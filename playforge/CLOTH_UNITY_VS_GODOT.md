@@ -216,3 +216,21 @@ Godot 4.7.2의 `thirdparty/jolt_physics`를 직접 확인한 결과, **Unity의 
 3. **Phase 3 — 고급 물리 & 선택적 Jolt 코어 개방 (Track B)**
    - 공간 해시 기반 **Self-Collision / Inter-Collision** + 난류·Moving Wind.
    - 월드 강체와 **양방향 충돌(2-Way Coupling)**이 필요한 깃발·천막 등에 한해, Jolt에 이미 내장된 `EBendType::Dihedral`·`ELRAType`·`Skinned(Backstop/MaxDistance)`·`SaveState/RestoreState`를 `SoftBody3D`/`JoltSoftBody3D`에 최소 패치(SSOT E3 ADR)로 선별 노출.
+
+---
+
+## 7. Phase 1 구현 및 검증 기록 · 2026-11-27
+
+엔진 코어 패치 0건으로 [playforge/cloth](cloth/README.md)에 `PlayForgeCloth` 1단계(`BoneCloth` + `ClothWorld` 영구 워커 풀)를 구현하고 Windows x64 C++ GDExtension DLL을 빌드·검증했다.
+
+- **핵심 구현**:
+  - 엔진 독립 백엔드([cloth_solver_backend.h](cloth/native/cloth_solver_backend.h), [cloth_solver_backend.cpp](cloth/native/cloth_solver_backend.cpp)): `IClothSolverBackend` + `XPBDBoneClothInstance` (Structural · Lateral 360° 루프 · Shear · 2-hop Bending · LRA Tether · Backstop · Cone Limit · Sphere/Tapered Capsule/Plane + Inside + Edge 충돌 · World Inertia/속도 상한/Teleport 자동 리셋/Anchor · 난류/Moving Wind · 비트 결정성 스냅샷)
+  - GDExtension 월드([playforge_cloth_world.h](cloth/native/playforge_cloth_world.h), [playforge_cloth_world.cpp](cloth/native/playforge_cloth_world.cpp)): 영구 C++ 워커 스레드 풀 배치 병렬 평가(`step_batch_parallel`), Distance/Frustum Culling, `SIMULATE ↔ SKIN_ONLY` 상태 전환
+  - 애드온·데모([cloth_modifier_3d.gd](cloth/addons/playforge_cloth/cloth_modifier_3d.gd), [cloth_collider_3d.gd](cloth/addons/playforge_cloth/cloth_collider_3d.gd), [cloth_wind_zone_3d.gd](cloth/addons/playforge_cloth/cloth_wind_zone_3d.gd), [cloth_lab.tscn](cloth/demo/cloth_lab.tscn)): `SkeletonModifier3D` 기반 실시간 A/B 랩(좌 `SpringBoneSimulator3D` vs 우 `PlayForgeBoneCloth`)
+- **검증 결과 (Godot 4.7.2 공식 빌드 `ed1daf0bf` · PlayForge 포크 `31e7ebb19` 양쪽 + RTX 4070 GPU 실렌더링)**:
+
+| 시험 | 결과 | 측정 근거 |
+| --- | --- | --- |
+| 핵심 기능 회귀 ([test_bone_cloth_core.gd](cloth/tests/test_bone_cloth_core.gd)) | **11/11 PASS** | 횡방향 신장 `SpringBone3D 57.2% → PlayForge 28.7%`(절반 축소), 테이퍼드 캡슐+엣지 충돌 최대 관통 `0.00006 m`, Inside 구체 포함 `0.3950 m <= 0.42 m`, Backstop 방어 `0.7743 m → 0.0149 m`, 100m+180° 텔레포트 자동 리셋 무폭발, 20 m/s Anchor 이동 드리프트 `0.0199 m`, 6 m/s Moving Wind 펄럭임 `0.3700 m`, Distance/Frustum Culling `2/2`, `SKIN_ONLY` 오차 `0.000000 rad`, 스냅샷 복원 결정성 오차 **`0.00000000 m`** |
+| 100캐릭터 군중 벤치마크 ([test_cloth_crowd_benchmark.gd](cloth/tests/test_cloth_crowd_benchmark.gd)) | **PASS** | 100캐릭터 × 32본(3,200 클로스 본 + 500 콜라이더): `SpringBoneSimulator3D` p50 **3.442 ms** / p95 **4.897 ms** vs `PlayForgeClothWorld` C++ 1T `9.895 ms`(solve `9.118 ms`) vs **8T p50 2.430 ms / p95 3.188 ms**(solve `1.522 ms`, **5.99배 병렬 가속**, 단선 SpringBone보다 1.42배 빠름) vs **8T+Culling(50/50) p50 1.202 ms**(2.86배 빠름) |
+| GPU A/B 시각 검수 ([capture_cloth_lab.gd](cloth/tests/capture_cloth_lab.gd)) | **PASS** | 1280×720 OpenGL 3.3 실렌더링 0 오류 확인 (`SpringBone3D 45.6%` vs `PlayForge XPBD 26.5%`, `Max Pen 0.0000 m`, `Solve 0.081 ms`) |

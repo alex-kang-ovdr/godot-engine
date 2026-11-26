@@ -1,0 +1,4 @@
+.godot/
+*.uid
+tests/cloth_lab_ab.png
+addons/playforge_cloth/bin/
