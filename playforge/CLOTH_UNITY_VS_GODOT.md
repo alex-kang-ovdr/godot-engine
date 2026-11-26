@@ -234,3 +234,27 @@ Godot 4.7.2의 `thirdparty/jolt_physics`를 직접 확인한 결과, **Unity의 
 | 핵심 기능 회귀 ([test_bone_cloth_core.gd](cloth/tests/test_bone_cloth_core.gd)) | **11/11 PASS** | 횡방향 신장 `SpringBone3D 57.2% → PlayForge 28.7%`(절반 축소), 테이퍼드 캡슐+엣지 충돌 최대 관통 `0.00006 m`, Inside 구체 포함 `0.3950 m <= 0.42 m`, Backstop 방어 `0.7743 m → 0.0149 m`, 100m+180° 텔레포트 자동 리셋 무폭발, 20 m/s Anchor 이동 드리프트 `0.0199 m`, 6 m/s Moving Wind 펄럭임 `0.3700 m`, Distance/Frustum Culling `2/2`, `SKIN_ONLY` 오차 `0.000000 rad`, 스냅샷 복원 결정성 오차 **`0.00000000 m`** |
 | 100캐릭터 군중 벤치마크 ([test_cloth_crowd_benchmark.gd](cloth/tests/test_cloth_crowd_benchmark.gd)) | **PASS** | 100캐릭터 × 32본(3,200 클로스 본 + 500 콜라이더): `SpringBoneSimulator3D` p50 **3.442 ms** / p95 **4.897 ms** vs `PlayForgeClothWorld` C++ 1T `9.895 ms`(solve `9.118 ms`) vs **8T p50 2.430 ms / p95 3.188 ms**(solve `1.522 ms`, **5.99배 병렬 가속**, 단선 SpringBone보다 1.42배 빠름) vs **8T+Culling(50/50) p50 1.202 ms**(2.86배 빠름) |
 | GPU A/B 시각 검수 ([capture_cloth_lab.gd](cloth/tests/capture_cloth_lab.gd)) | **PASS** | 1280×720 OpenGL 3.3 실렌더링 0 오류 확인 (`SpringBone3D 45.6%` vs `PlayForge XPBD 26.5%`, `Max Pen 0.0000 m`, `Solve 0.081 ms`) |
+
+---
+
+## 8. Phase 2 구현 및 검증 기록 (`Skinned MeshCloth` + Proxy Reduction + 에디터 페인트) · 2026-11-27
+
+엔진 코어 패치 0건으로 [playforge/cloth](cloth/README.md)에 2단계 `Skinned MeshCloth` 파이프라인을 추가하고 Windows x64 GDExtension DLL에 통합 빌드·검증했다.
+
+- **핵심 구현**:
+  - **C++ XPBD Skinned MeshCloth & Proxy Reduction** ([mesh_cloth_backend.h](cloth/native/mesh_cloth_backend.h), [mesh_cloth_backend.cpp](cloth/native/mesh_cloth_backend.cpp)):
+    - 공간 격자 정점 클러스터링 기반 **Proxy Mesh 자동 리덕션** + 무게중심·법선 오프셋 기반 고해상도 렌더 메시 바인딩(Skinmap)
+    - 4본 LBS 스키닝 평가 + **Stretch · True Dihedral Bend · Geodesic/Euclidean LRA Tether · 정점별 Backstop/MaxDistance · Tapered Capsule/Edge 충돌**
+    - 워커 스레드 병렬 풀에서 시뮬레이션·고해상도 정점 복원·옥타헤드럴 법선 버퍼 패킹까지 일괄 처리 후 `RenderingServer::mesh_surface_update_vertex_region()` + `mesh_set_custom_aabb()` 업로드 ([playforge_cloth_world.cpp](cloth/native/playforge_cloth_world.cpp))
+  - **저작 리소스 · 모디파이어 · 에디터 플러그인**:
+    - [cloth_data.gd](cloth/addons/playforge_cloth/cloth_data.gd): 정점별 `FIXED`/`MOVE`/`INVALID` · `MaxDistance` · `Backstop` · `Stiffness` 저장, **RGBA 마스크 텍스처 임포트(`import_from_mask_texture`)**, 3D 구체 브러시 페인트(`paint_sphere`)
+    - [mesh_cloth_modifier_3d.gd](cloth/addons/playforge_cloth/mesh_cloth_modifier_3d.gd): `SkeletonModifier3D` 기반 `SIMULATE ↔ SKIN_ONLY` LOD 전환(`SKIN_ONLY` 시 원본 메시·GPU 스킨 복원으로 0.000 ms CPU)
+    - [editor_plugin.gd](cloth/addons/playforge_cloth/editor_plugin.gd): Godot 3D 뷰포트 좌클릭 드래그 3D 브러시 페인트 + 실시간 정점 컬러 오버레이 + 마스크 텍스처 임포트 하단 도크
+    - [mesh_cloth_lab.tscn](cloth/demo/mesh_cloth_lab.tscn): 4,036 렌더 정점(1,536 치마 + 2,500 망토) 캐릭터 2체 Soft Bend(0.05) vs Dihedral Bend(0.80) 실시간 비교 씬
+- **검증 결과 (Godot 4.7.2 공식 `ed1daf0bf` · PlayForge 포크 `31e7ebb19` 양쪽 + RTX 4070 GPU 실렌더링)**:
+
+| 시험 | 결과 | 측정 근거 |
+| --- | --- | --- |
+| Phase 1 BoneCloth 회귀 ([test_bone_cloth_core.gd](cloth/tests/test_bone_cloth_core.gd)) | **11/11 PASS** | 기존 Phase 1 항목 무회귀 확인 |
+| Phase 2 MeshCloth 검증 ([test_mesh_cloth_phase2.gd](cloth/tests/test_mesh_cloth_phase2.gd)) | **7/7 PASS** *(공식 & 포크 양쪽)* | • 프록시 리덕션: 2,500 렌더 정점 → **109 프록시 정점(95.6% 절감)**, `bends=244`, `lra=102`, `buffer_ready=true`<br>• True Dihedral Bend 저항: `bend=0.01` 끝단 `y=0.3192 m (6.3°)` vs **`bend=0.95` 끝단 `y=0.9523 m (0.5°)`**<br>• Geodesic LRA 과신장 방지: 35 m/s² 중력 하 `max_lra_stretch_ratio = 1.0300` (상한 1.035)<br>• 스키닝 고정·Backstop 방어: `inward_no_bs = 0.8856 m` → **`inward_with_bs = 0.0153 m`**, Spine 회전 추종 `0.1669 m`<br>• RGBA 마스크 임포트 + 3D 브러시 페인트: `import_fixed=600`, `brush_painted=175`, 페인트 고정 끝단 드리프트 **`0.00000 m`**<br>• LOD·텔레포트·스냅샷 결정성: `SKIN_ONLY` GPU 스킨 복원(CPU 0.000 ms), 120m+180° 텔레포트 자동 리셋, 스냅샷 복원 오차 **`0.00000000 m`**<br>• 50캐릭터 군중(**125,000 렌더 정점** → 4,050 프록시 정점): 1T `20.373 ms` → **8T 총 `3.871 ms` (solve `3.707 ms`, 5.50배 가속)**, **8T+Culling(25/25) `2.041 ms`** |
+| Phase 2 GPU 시각 검수 ([capture_mesh_cloth_lab.gd](cloth/tests/capture_mesh_cloth_lab.gd)) | **PASS** | 1280×720 OpenGL 3.3 실렌더링 0 오류 (`4,036 → 413 Proxy Verts (89.8% Reduced)`, `GPU Upload 0.008 ms`, `Max Pen 0.0000 m`) |

@@ -53,7 +53,7 @@ output_dir = os.path.normpath(os.path.join("..", "addons", "playforge_cloth", "b
 os.makedirs(output_dir, exist_ok=True)
 library = lib_env.SharedLibrary(
 	os.path.join(output_dir, "playforge_cloth{}{}".format(lib_env["suffix"], lib_env["SHLIBSUFFIX"])),
-	["cloth_solver_backend.cpp", "playforge_cloth_world.cpp", "register_types.cpp"],
+	["cloth_solver_backend.cpp", "mesh_cloth_backend.cpp", "playforge_cloth_world.cpp", "register_types.cpp"],
 )
 lib_env.NoCache(library)
 
