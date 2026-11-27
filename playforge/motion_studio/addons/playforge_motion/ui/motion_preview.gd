@@ -14,6 +14,9 @@ var _world: Node3D
 var _camera: Camera3D
 var _body: Node3D
 var _ghost: Node3D
+var _skin_skeleton: Skeleton3D = null
+var _skin_bone_indices: Dictionary = {}
+var _skin_loaded_id: String = ""
 var _overlay: Control
 var _joints: Dictionary = {}
 var _limbs: Dictionary = {}
@@ -269,12 +272,48 @@ func _create_volume(id: String, parent: Node3D, is_ghost: bool) -> MeshInstance3
 func _rebuild(skeleton: Dictionary) -> void:
 	_shadows.left.visible = false
 	_shadows.right.visible = false
+	_skin_skeleton = null
+	_skin_bone_indices.clear()
+	_skin_loaded_id = ""
 	for group in [_body, _ghost]:
 		for child in group.get_children():
 			group.remove_child(child)
 			child.queue_free()
 	for data in [_joints, _limbs, _ghost_joints, _ghost_limbs, _volumes, _ghost_volumes]: data.clear()
 	_bone_data = skeleton.get("bones", [])
+	# If this skeleton has a registered GLB skin (e.g. Hero 85-bone), attach the real skinned mesh.
+	var skel_id := str(skeleton.get("id", ""))
+	if skel_id == "rig:hero_85" and FileAccess.file_exists("res://samples/hero/hero_skin.glb"):
+		var builder = load("res://samples/hero/hero_demo_builder.gd")
+		var io = load("res://addons/playforge_motion/io/motion_io.gd")
+		if builder != null and io != null:
+			var skel_node := Skeleton3D.new()
+			skel_node.name = "SkinnedRig"
+			_body.add_child(skel_node)
+			var indices := {}
+			for b in _bone_data:
+				skel_node.add_bone(str(b.id))
+				indices[str(b.id)] = skel_node.get_bone_count() - 1
+			for b in _bone_data:
+				var idx: int = int(indices[str(b.id)])
+				if b.get("parentId") != null and indices.has(str(b.parentId)):
+					skel_node.set_bone_parent(idx, int(indices[str(b.parentId)]))
+				var trn: Array = b.get("translation", [0.0, 0.0, 0.0])
+				var rot: Array = b.get("rotation", [0.0, 0.0, 0.0])
+				var scl: Array = b.get("scale", [1.0, 1.0, 1.0])
+				var rest := Transform3D(io.rotation_basis(rot).scaled_local(Vector3(float(scl[0]), float(scl[1]), float(scl[2]))), Vector3(float(trn[0]), float(trn[1]), float(trn[2])))
+				skel_node.set_bone_rest(idx, rest)
+				skel_node.set_bone_pose_position(idx, rest.origin)
+				skel_node.set_bone_pose_rotation(idx, rest.basis.orthonormalized().get_rotation_quaternion().normalized())
+				skel_node.set_bone_pose_scale(idx, rest.basis.get_scale())
+			var res: Dictionary = builder.load_hero_skin_on_skeleton(skel_node)
+			if res.get("ok", false):
+				_skin_skeleton = skel_node
+				_skin_bone_indices = indices
+				_skin_loaded_id = skel_id
+			else:
+				_body.remove_child(skel_node)
+				skel_node.free()
 	for bone in _bone_data:
 		var id: String = str(bone.id)
 		_joints[id] = _create_joint(id, _body, false)
@@ -319,9 +358,29 @@ func show_pose(skeleton: Dictionary, world: Dictionary, selected_bone: String = 
 
 
 func _apply_pose(world: Dictionary, joints: Dictionary, limbs: Dictionary, volumes: Dictionary, is_ghost: bool) -> void:
+	var use_skin: bool = (not is_ghost) and is_instance_valid(_skin_skeleton) and not _skin_bone_indices.is_empty()
+	if use_skin:
+		for bone in _bone_data:
+			var bid: String = str(bone.id)
+			if not world.has(bid) or not _skin_bone_indices.has(bid):
+				continue
+			var idx: int = int(_skin_bone_indices[bid])
+			var w_cur: Transform3D = world[bid]
+			var pid = bone.get("parentId")
+			var local_xf: Transform3D = w_cur
+			if pid != null and world.has(str(pid)):
+				local_xf = (world[str(pid)] as Transform3D).affine_inverse() * w_cur
+			_skin_skeleton.set_bone_pose_position(idx, local_xf.origin)
+			_skin_skeleton.set_bone_pose_rotation(idx, local_xf.basis.orthonormalized().get_rotation_quaternion().normalized())
+			_skin_skeleton.set_bone_pose_scale(idx, local_xf.basis.get_scale())
 	for bone in _bone_data:
 		var id: String = str(bone.id)
 		var joint: MeshInstance3D = joints[id]
+		if use_skin:
+			joint.visible = false
+			if limbs.has(id): limbs[id].visible = false
+			if volumes.has(id): volumes[id].visible = false
+			continue
 		joint.visible = world.has(id)
 		if limbs.has(id): limbs[id].visible = false
 		if volumes.has(id): volumes[id].visible = world.has(id)

@@ -22,6 +22,7 @@ var runtime_status_label: Label
 var runtime_rewind_slider: HSlider
 var runtime_rewind_label: Label
 var events_runtime_label: Label
+var hero_demo_button: Button
 var agent_panel
 var key_clipboard: Dictionary = {}
 var batch_selection: Array = []
@@ -259,6 +260,8 @@ func _build() -> void:
 	_button("Scene .tscn", tools, func(): _choose_file("scene"))
 	_button("기록 저장", tools, _save_current)
 	_button("기록 열기", tools, func(): _choose_file("load"))
+	hero_demo_button = _button("Hero 데모 · 제작과정", tools, func(): load_hero_demo_replay(true))
+	hero_demo_button.tooltip_text = "85본 스킨 Hero 데모와 9단계 제작과정(c000~c008)을 불러와 Agent Review 리플레이로 재생합니다."
 	var context_row = _row(self)
 	context = _label("", context_row, 12)
 	context.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -1945,6 +1948,39 @@ func _exit_tree() -> void:
 	if motion_runtime != null:
 		motion_runtime.dispose()
 		motion_runtime = null
+
+
+func load_hero_demo_replay(auto_play: bool = true) -> Dictionary:
+	var builder = load("res://samples/hero/hero_demo_builder.gd")
+	if builder == null:
+		_notice("Hero 데모 빌더를 찾을 수 없습니다.")
+		return {"ok": false, "error": {"code": "HERO_BUILDER_MISSING", "message": "hero_demo_builder.gd를 찾을 수 없습니다."}}
+	var built_res: Dictionary = builder.build_hero_authoring_session()
+	if not built_res.get("ok", false):
+		_show_result("Hero 데모 로드 실패", built_res)
+		return built_res
+	var loaded: Dictionary = controller.load_session_data(built_res.session, "Hero 85본 데모 · 제작과정")
+	if not loaded.get("ok", false):
+		_show_result("Hero 세션 로드 실패", loaded)
+		return loaded
+	playing = false
+	network_playing = false
+	clip_id = "clip:hero_walk" if _doc().get("animationLibrary", {}).get("clips", {}).has("clip:hero_walk") else "clip:hero_idle"
+	bone_id = "LeftLegFoot"
+	frame = 0.0
+	tabs.current_tab = 3
+	controller.review("c000")
+	replaying = auto_play
+	replay_clock = 0.0
+	_refresh()
+	_notice("Hero 85본 데모 · 9단계 제작과정 다시 보기 시작 (c000→c008 · Live로 최종본 편집/Runtime 구동)")
+	return {
+		"ok": true,
+		"commits": built_res.commit_count,
+		"bones": built_res.bone_count,
+		"clips": built_res.clip_count,
+		"total_keys": built_res.total_keys,
+	}
 
 
 func _notification(what: int) -> void:

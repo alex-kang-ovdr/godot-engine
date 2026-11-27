@@ -207,6 +207,22 @@ func load_session(path: String) -> Dictionary:
 	notice.emit("작업 기록 복원 · " + path.get_file())
 	return r
 
+func load_session_data(data: Dictionary, label: String = "작업 세션 불러오기") -> Dictionary:
+	if busy or (journal and not journal.gesture_owner.is_empty()):
+		return failure("GESTURE_BUSY", "드래그를 먼저 완료하세요.")
+	var j = Journal.new()
+	var r = j.load_session(data)
+	if not r.get("ok", false):
+		return r
+	var previous = journal
+	_activate(j)
+	_record(label, _activate.bind(j), _activate.bind(previous))
+	saved_path = ""
+	saved_stamps[journal.get_instance_id()] = _session_stamp()
+	changed.emit()
+	notice.emit(label + " · %d단계 기록 로드됨" % j.entries.size())
+	return r
+
 func import_prepared(prepared: Dictionary, replace_id: String = "") -> Dictionary:
 	if not prepared.get("ok", false):
 		return prepared

@@ -74,6 +74,7 @@ SUITES = [
     ("motion_studio_io", "res://tests/test_io.gd", [], [], 60, "Motion Studio FBX+Native IO", MOTION_PROJECT),
     ("motion_studio_studio_v03", "res://tests/test_studio_v03.gd", [], [], 90, "Motion Studio UI v0.3", MOTION_PROJECT),
     ("motion_studio_runtime_integration", "res://tests/test_runtime_integration.gd", [], [], 90, "Motion Studio Standalone Animation Runtime", MOTION_PROJECT),
+    ("motion_studio_hero_demo", "res://tests/test_hero_demo.gd", [], [], 180, "Motion Studio Hero 85-Bone Demo & Authoring Replay", MOTION_PROJECT),
 ]
 
 # 실행으로 관찰할 수 없는 패치(빌드 플래그 등)는 소스에 표식이 남아 있는지만 확인한다.

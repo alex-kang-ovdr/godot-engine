@@ -653,43 +653,50 @@ static func build_runtime_scene(document: Dictionary, options: Dictionary = {}) 
 	skel.add_child(mod)
 	mod.owner = root
 
-	# Attach lightweight joint/limb visual preview so the exported runtime scene is immediately visible on F6.
-	var names := IO._bone_names(skel_dict)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color("86cbb9")
-	mat.metallic = 0.25
-	mat.roughness = 0.4
-	for bone in skel_dict.bones:
-		var att := BoneAttachment3D.new()
-		att.name = "Joint_" + str(names[bone.id])
-		att.bone_name = str(names[bone.id])
-		skel.add_child(att)
-		att.owner = root
-		var sph := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.04
-		sm.height = 0.08
-		sph.mesh = sm
-		sph.material_override = mat
-		att.add_child(sph)
-		sph.owner = root
-		for child_bone in skel_dict.bones:
-			if child_bone.parentId != bone.id:
-				continue
-			var d := _vec3(child_bone.translation)
-			if d.length() < 0.001:
-				continue
-			var limb := MeshInstance3D.new()
-			var cm := CylinderMesh.new()
-			cm.top_radius = 0.025
-			cm.bottom_radius = 0.035
-			cm.height = d.length()
-			limb.mesh = cm
-			limb.material_override = mat
-			limb.position = d * 0.5
-			limb.quaternion = Quaternion(Vector3.UP, d.normalized())
-			att.add_child(limb)
-			limb.owner = root
+	# Attach real GLB skin when registered (e.g. Hero 85-bone), otherwise lightweight joint/limb geometry.
+	var skinned := false
+	if skeleton_id == "rig:hero_85" and FileAccess.file_exists("res://samples/hero/hero_skin.glb"):
+		var hero_builder = load("res://samples/hero/hero_demo_builder.gd")
+		if hero_builder != null:
+			var skin_res: Dictionary = hero_builder.load_hero_skin_on_skeleton(skel, root)
+			skinned = skin_res.get("ok", false)
+	if not skinned:
+		var names := IO._bone_names(skel_dict)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color("86cbb9")
+		mat.metallic = 0.25
+		mat.roughness = 0.4
+		for bone in skel_dict.bones:
+			var att := BoneAttachment3D.new()
+			att.name = "Joint_" + str(names[bone.id])
+			att.bone_name = str(names[bone.id])
+			skel.add_child(att)
+			att.owner = root
+			var sph := MeshInstance3D.new()
+			var sm := SphereMesh.new()
+			sm.radius = 0.04
+			sm.height = 0.08
+			sph.mesh = sm
+			sph.material_override = mat
+			att.add_child(sph)
+			sph.owner = root
+			for child_bone in skel_dict.bones:
+				if child_bone.parentId != bone.id:
+					continue
+				var d := _vec3(child_bone.translation)
+				if d.length() < 0.001:
+					continue
+				var limb := MeshInstance3D.new()
+				var cm := CylinderMesh.new()
+				cm.top_radius = 0.025
+				cm.bottom_radius = 0.035
+				cm.height = d.length()
+				limb.mesh = cm
+				limb.material_override = mat
+				limb.position = d * 0.5
+				limb.quaternion = Quaternion(Vector3.UP, d.normalized())
+				att.add_child(limb)
+				limb.owner = root
 
 	var cam := Camera3D.new()
 	cam.name = "Camera3D"
