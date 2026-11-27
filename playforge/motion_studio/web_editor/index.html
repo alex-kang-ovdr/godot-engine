@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#14232c">
+  <link rel="icon" href="/vendor/favicon.png" type="image/png">
+  <title>PlayForge Motion Studio · Hero 85본 데모 &amp; 제작과정 다시 보기</title>
+  <style>
+    *{box-sizing:border-box}
+    html,body{width:100%;height:100%;margin:0;background:#14232c;color:#e4ece6;font:13px "Pretendard","Noto Sans KR",system-ui,-apple-system,"Malgun Gothic",sans-serif;overflow:hidden}
+    #topbar{height:38px;display:flex;align-items:center;padding:0 12px;gap:10px;background:#192b35;border-bottom:1px solid #30434c}
+    #brand{font-weight:700;color:#e7bf78;letter-spacing:.3px;white-space:nowrap;display:flex;align-items:center;gap:6px}
+    #brand-dot{width:8px;height:8px;border-radius:2px;background:#a6c8ad;transform:rotate(45deg);display:inline-block}
+    #subtitle{color:#9ab2b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}
+    .pill{padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap}
+    .pill-sage{background:#203630;border:1px solid #7fa88b;color:#b8dec0}
+    .pill-amber{background:#322819;border:1px solid #d5ab66;color:#f3d298}
+    #status{margin-left:auto;color:#a7bdbb;font-size:12px;white-space:nowrap}
+    .top-btn{padding:4px 10px;border:1px solid #3c555e;border-radius:5px;background:#253a44;color:#e2eae0;font-size:12px;cursor:pointer;text-decoration:none;white-space:nowrap}
+    .top-btn:hover{background:#324d58;border-color:#7fa88b}
+    .top-btn-accent{border-color:#d5ab66;background:#322819;color:#f3d298;font-weight:600}
+    #editor-frame{display:block;width:100%;height:calc(100% - 38px);border:0;background:#14232c}
+    #loading{position:fixed;inset:38px 0 0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#14232c;padding:24px;text-align:center}
+    #loading[hidden]{display:none}
+    #loading-title{font-size:16px;font-weight:700;color:#edf5ee}
+    #loading-bar-wrap{width:min(420px,84vw);height:8px;border-radius:999px;background:#1d303a;border:1px solid #354c56;overflow:hidden}
+    #loading-bar{width:6%;height:100%;background:linear-gradient(90deg,#a6c8ad,#e7bf78);transition:width .18s ease}
+    #loading-detail{font-size:12px;color:#99b1b2;max-width:520px}
+    #error-box{display:none;max-width:540px;padding:12px 14px;border:1px solid #d96b6b;border-radius:6px;background:#2a171b;color:#ffd3d3;font-size:12px;text-align:left;white-space:pre-wrap}
+  </style>
+</head>
+<body>
+  <div id="topbar">
+    <span id="brand"><span id="brand-dot"></span>PLAYFORGE MOTION STUDIO</span>
+    <span id="subtitle">Godot 4.7.2 Web Editor · Hero 85본 데모 · 9단계 제작과정 다시 보기 · 독립 Animation Runtime</span>
+    <span class="pill pill-sage">Runtime Integrated</span>
+    <span class="pill pill-amber">Hero 85-Bone GLB</span>
+    <span id="status">초기화 중…</span>
+    <a class="top-btn top-btn-accent" href="/gallery" target="_blank" rel="noopener">증거 스샷 갤러리 ↗</a>
+    <a class="top-btn" href="/docs/index.html" target="_blank" rel="noopener">시각 가이드 ↗</a>
+    <a id="local-hero-btn" class="top-btn" href="/launch-local-demo?scene=hero" target="_blank" rel="noopener">로컬 Hero 3D 실행</a>
+    <a id="local-ed-btn" class="top-btn" href="/launch-local-editor" target="_blank" rel="noopener">로컬 에디터</a>
+  </div>
+  <iframe id="editor-frame" src="/editor-frame.html" title="PlayForge Motion Studio Godot 4.7.2 Web Editor"></iframe>
+  <div id="loading">
+    <div id="loading-title">PlayForge Motion Studio + Hero 85본 데모(WASM) 준비 중…</div>
+    <div id="loading-bar-wrap"><div id="loading-bar"></div></div>
+    <div id="loading-detail">상단 Motion Studio 탭 → 「Hero 데모 · 제작과정」 버튼으로 85본 GLB 스킨 Hero 9단계 리플레이를 바로 확인할 수 있습니다.</div>
+    <div id="error-box"></div>
+  </div>
+  <script>
+    (() => {
+      'use strict';
+      const statusEl = document.getElementById('status');
+      const loadingEl = document.getElementById('loading');
+      const titleEl = document.getElementById('loading-title');
+      const barEl = document.getElementById('loading-bar');
+      const detailEl = document.getElementById('loading-detail');
+      const errorEl = document.getElementById('error-box');
+      const isLocal = ['127.0.0.1', 'localhost', '::1'].includes(window.location.hostname);
+      if (!isLocal) {
+        document.getElementById('local-hero-btn').style.display = 'none';
+        document.getElementById('local-ed-btn').style.display = 'none';
+      }
+      window.addEventListener('message', (ev) => {
+        if (ev.origin !== window.location.origin) return;
+        const m = ev.data;
+        if (!m || m.source !== 'motion-studio-godot') return;
+        if (m.type === 'progress') {
+          if (m.title) titleEl.textContent = m.title;
+          if (m.detail) detailEl.textContent = m.detail;
+          if (Number.isFinite(m.pct)) barEl.style.width = `${Math.max(4, Math.min(100, Math.round(m.pct)))}%`;
+          statusEl.textContent = m.detail || m.title || statusEl.textContent;
+        } else if (m.type === 'started') {
+          loadingEl.hidden = true;
+          statusEl.textContent = 'Motion Studio 실행 중 · 상단 「Hero 데모 · 제작과정」 클릭';
+        } else if (m.type === 'fatal') {
+          errorEl.style.display = 'block';
+          errorEl.textContent = m.message;
+          statusEl.textContent = '오류 발생';
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -159,7 +159,7 @@ func _build_hud() -> void:
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
 	var panel := PanelContainer.new()
-	panel.position = Vector2(14, 14)
+	panel.position = Vector2(14, 58)
 	panel.custom_minimum_size = Vector2(560, 0)
 	canvas.add_child(panel)
 	var box := VBoxContainer.new()

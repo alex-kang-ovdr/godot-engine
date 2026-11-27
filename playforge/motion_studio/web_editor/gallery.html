@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PlayForge Motion Studio · Hero 85본 데모 &amp; 제작과정 증거 스샷 갤러리</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;padding:24px;background:#122028;color:#e4ece6;font:14px/1.6 "Pretendard","Noto Sans KR",system-ui,sans-serif}
+    header{max-width:1280px;margin:0 auto 24px;display:flex;flex-wrap:wrap;align-items:center;gap:12px;border-bottom:1px solid #2d444e;padding-bottom:16px}
+    h1{margin:0;font-size:22px;color:#e7bf78}
+    .meta{color:#9ab2b3;font-size:13px}
+    .btn{padding:6px 12px;border-radius:6px;border:1px solid #7fa88b;background:#203630;color:#cbead2;text-decoration:none;font-weight:600;margin-left:auto}
+    .grid{max-width:1280px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:20px}
+    .card{background:#192b35;border:1px solid #304853;border-radius:10px;overflow:hidden}
+    .card img{display:block;width:100%;height:auto;background:#0e1b22}
+    .cap{padding:12px 14px}
+    .cap h2{margin:0 0 4px;font-size:15px;color:#d6eee0}
+    .cap p{margin:0;font-size:12px;color:#9bb2b4}
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>PlayForge Motion Studio · Hero 85본 데모 &amp; 제작과정 실 GPU 증거 스크린샷</h1>
+      <div class="meta">Godot 4.7.2 로컬 포크 실 GPU 렌더링 캡처 · 런타임 통합 / 툴타임 분리 · motion_studio_hero_demo 25/25 PASS</div>
+    </div>
+    <a class="btn" href="/">← Godot 4.7.2 Web Editor 열기</a>
+  </header>
+  <main class="grid" id="grid"></main>
+  <script>
+    const CAPTIONS = {
+      '01_motion_studio_hero_authoring_review.png': ['01 · Agent Review — Hero 85본 9단계 제작과정 다시 보기 (c007 Foot IK)', '실제 18,050정점 텍스처 GLB 스킨 + 부모 단계 Amber 고스트 비교 + 변경 전후 Diff 표 + Replay/Fork 제어'],
+      '02_motion_studio_hero_runtime_network.png': ['02 · Motion Network — 독립 Animation Runtime ON (PoseGraph + 관성 블렌딩 + IK)', 'PoseGraph 5차 관성 전환(clips=1) · 상체 마스크 레이어 · LeftLegFoot Two-Bone IK · 300f Rewind · 200체 85본 0.57ms 벤치마크'],
+      '03_motion_studio_hero_assets_curves.png': ['03 · Animation Assets — 85본 Hero 스켈레톤 트리 · 5클립 · Curves/Dope Sheet', 'Hero_Idle / Idle_To_Walk / Walk / Run / Turn 5개 클립(총 7,101키) 다중 키 편집 & 실제 GLB 프리뷰'],
+      '04_hero_demo_3d_authoring_step7_ik.png': ['04 · 독립 3D 씬 (hero_demo.tscn) — 제작과정 8/9단계 (Foot IK + 와이어프레임 + 지형)', '평지·2단 계단·10° 경사면 지형 위에서 전·역방향 단계 슬라이더로 Hero 제작과정을 재현'],
+      '05_hero_demo_3d_live_runtime.png': ['05 · 독립 3D 씬 (hero_demo.tscn) — 실시간 255틱 Animation Runtime 구동', '툴타임 없이 MotionRuntime(PoseGraph + InertialBlender + Events + Pelvis PD + Rewind) 단독 구동'],
+    };
+    fetch('/api/screenshots').then(r => r.json()).then(d => {
+      const g = document.getElementById('grid');
+      for (const it of (d.items || [])) {
+        const [title, desc] = CAPTIONS[it.name] || [it.name, ''];
+        const el = document.createElement('article');
+        el.className = 'card';
+        el.innerHTML = `<a href="${it.url}" target="_blank" rel="noopener"><img src="${it.url}" alt="${title}"></a><div class="cap"><h2>${title}</h2><p>${desc}</p></div>`;
+        g.appendChild(el);
+      }
+    });
+  </script>
+</body>
+</html>
