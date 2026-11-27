@@ -1,0 +1,33 @@
+{
+  "before": {
+    "bake_ms": 10631.781,
+    "bake_ok": true,
+    "bones": 17,
+    "dense_keys": 9333,
+    "engine": "4.7.2-stable (official)",
+    "final_pose_bones": 17,
+    "public_evaluate_mean_ms": 195.12075,
+    "samples": 24,
+    "scene_ms": 21105.464,
+    "scene_ok": true,
+    "source_clips": 6,
+    "verified_bone_frames": 1037
+  },
+  "after": {
+    "bake_ms": 459.459,
+    "bake_ok": true,
+    "bones": 17,
+    "dense_keys": 9333,
+    "engine": "4.7.2-stable (official)",
+    "final_pose_bones": 17,
+    "prepare_ms": 299.764,
+    "prepared_evaluate_mean_ms": 1.356875,
+    "public_evaluate_mean_ms": 176.491416666667,
+    "samples": 24,
+    "scene_ms": 842.14,
+    "scene_ok": true,
+    "source_clips": 6,
+    "verified_bone_frames": 1037,
+    "source_document_hash_scheme": "playforge.motion-document/canonical-json-number-v1"
+  }
+}
