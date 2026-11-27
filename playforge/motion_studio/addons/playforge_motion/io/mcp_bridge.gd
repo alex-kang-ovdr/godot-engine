@@ -22,6 +22,8 @@ func _ready() -> void:
 
 
 func start(controller) -> Dictionary:
+	if OS.has_feature("web"):
+		return _fail("WEB_UNSUPPORTED", "Web Editor(WASM) 환경에서는 로컬 TCP MCP 브리지를 지원하지 않습니다.")
 	if is_running():
 		return {"ok": true, "port": port, "config_path": config_path}
 	if controller == null or controller.journal == null:

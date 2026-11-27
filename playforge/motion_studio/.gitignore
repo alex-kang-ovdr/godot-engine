@@ -2,3 +2,4 @@
 *.tmp
 __pycache__/
 output/
+addons/playforge_motion/bin/

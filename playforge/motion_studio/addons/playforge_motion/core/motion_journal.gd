@@ -181,7 +181,7 @@ func record_artifact(receipt: Dictionary) -> Dictionary:
 	return {"ok": true, "artifact": receipt.duplicate(true)}
 
 static func _artifact_source_error(receipt: Dictionary, snapshot_doc: Dictionary) -> String:
-	if receipt.get("kind") == "graph-scene":
+	if receipt.get("kind") in ["graph-scene", "runtime-scene"]:
 		if not Model._id(receipt.get("outputNodeId")): return "그래프 출력 노드 ID를 확인하세요."
 		var node = Model.entity(snapshot_doc.nodes, receipt.outputNodeId)
 		if node.is_empty() or node.type == "param": return "출력의 원본 Pose 노드를 찾을 수 없습니다."

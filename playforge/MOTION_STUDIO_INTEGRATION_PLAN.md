@@ -204,3 +204,44 @@ flowchart TB
    - **대안**: 처음부터 `playforge/motion_studio/` 자체를 메인 프로젝트로 승격해 `animation_studio` 자산을 이쪽으로 이전.
 3. **착수 범위**:
    - Phase 0(Windows 전수 테스트 + `run.py` 편입)부터 순차 구현할지, 아니면 우선순위 높은 특정 Phase(예: Phase 1+2 키프레임/FBX/30종 로스터 연동 또는 Phase 5 MCP 연동)부터 바로 진행할지 결정 필요.
+
+---
+
+## 7. 확정 아키텍처 및 구현 완료 기록 — 런타임만 통합, 툴타임 분리 · 2026-11-27
+
+사용자 결정(**"Motion Studio를 독립적으로 구동 가능하게 Animation 런타임 연결 — 런타임만 통합, 툴타임은 분리"**)에 따라, `playforge/animation_studio/`의 에디터 툴타임(3D 도크 3종·`AnimationStudioInstance`·Havok 비교 뷰어)과 **완전히 분리된 독립 Animation Runtime 계층**을 `playforge/motion_studio/addons/playforge_motion/runtime/`에 구축·연결했다.
+
+### 7.1 엔진/확장 변경 영향 범위 (구현 완료 기준)
+- **`[엔진 수정]`**: **없음 (0건)**
+- **`[엔진 추가]`**: **없음 (0건)**
+- **`[확장 추가]`**:
+  - `playforge/motion_studio/addons/playforge_motion/runtime/pose_buffer.gd` (`PoseBuffer`) — 로컬 본 포즈 버퍼·브랜치/본 리스트 마스크·Motion canonical locals 양방향 변환
+  - `playforge/motion_studio/addons/playforge_motion/runtime/inertial_blender.gd` (`InertialBlender`) — Bollo 2016 5차 다항식 관성 블렌더
+  - `playforge/motion_studio/addons/playforge_motion/runtime/pose_graph.gd` (`PoseGraph`) — 단일 베이스 클립 관성 전환 + 상체 마스크 오버레이 슬롯
+  - `playforge/motion_studio/addons/playforge_motion/runtime/pose_graph_modifier.gd` (`PoseGraphModifier`) — `SkeletonModifier3D` 기반 포즈 그래프 실행기
+  - `playforge/motion_studio/addons/playforge_motion/runtime/pose_clip.gd` (`PoseClip`) / `pose_modifier.gd` (`PoseModifier`) — `AnimationPlayer` 공존 런타임(C++ GDExtension 선택 가속 + GDScript 폴백)
+  - `playforge/motion_studio/addons/playforge_motion/runtime/crowd_evaluator.gd` (`CrowdEvaluator`, `QuantizedClip`) — 16-bit 양자화 클립 + C++ GDExtension 8워커 풀 / GDScript `WorkerThreadPool` 자동 폴백
+  - `playforge/motion_studio/addons/playforge_motion/runtime/rewind_recorder.gd` (`RewindRecorder`) — 300프레임 결정론적 Rewind 링 버퍼
+  - `playforge/motion_studio/addons/playforge_motion/runtime/active_ragdoll_joint.gd` (`ActiveRagdollJoint`) — 공개 `RigidBody3D` + `Generic6DOFJoint3D` PD 토크 제어 및 `physics.strength`/`limit`/`balance` 바인딩
+  - `playforge/motion_studio/addons/playforge_motion/runtime/motion_runtime.gd` (`MotionRuntime`) — Motion Studio 문서(`playforge.motion-document/v1`/`v2`) → `PoseGraph`·`InertialBlender`·`AnalyticIK`·Behaviour Event 스케줄러·PD 응답·`RewindRecorder`·16-bit `CrowdEvaluator`·독립 `.tscn` Runtime Scene 컴파일러/실행기
+  - `playforge/motion_studio/addons/playforge_motion/runtime/motion_runtime_player.gd` (`MotionRuntimePlayer`) — 에디터 UI 없이 게임 씬에서 단독 구동되는 `Node3D` 런타임 플레이어
+  - `playforge/motion_studio/runtime_demo.tscn` / `runtime_demo.gd` — 툴타임 없이 `addons/playforge_motion/runtime/`만 로드해 실행하는 독립 런타임 데모 씬
+  - `playforge/motion_studio/tools/sync_native_runtime.py` — 선택적 C++ GDExtension DLL 로컬 동기화 헬퍼 (`addons/playforge_motion/bin/` gitignore)
+  - `playforge/motion_studio/tests/test_runtime_integration.gd` — 독립 Animation Runtime 31개 항목 통합 검증 스위트
+- **`[확장 수정]`**:
+  - `playforge/motion_studio/addons/playforge_motion/controller.gd` (`Controller`) — `compile_runtime()`, `export_runtime_scene()` (SHA-256 `runtime-scene` receipt 기록) 추가
+  - `playforge/motion_studio/addons/playforge_motion/core/motion_journal.gd` (`MotionJournal`) — `_artifact_source_error()`에 `runtime-scene` 출력 기록 검증 허용
+  - `playforge/motion_studio/addons/playforge_motion/io/mcp_bridge.gd` (`MotionMcpBridge`) — Web Editor(WASM)용 `OS.has_feature("web")` 가드 추가
+  - `playforge/motion_studio/addons/playforge_motion/ui/motion_studio.gd` (`MotionStudio`) — 기존 5탭 구조 유지, `Motion Network`에 `Runtime: ON/OFF`·`Idle/Walk/Run` 관성 전환·`Layer Slot`·`Rewind` 스크러버·`200체 벤치`·`Runtime Scene` 출력 연동, `Events & Physics`에 실시간 PD 충격 응답 테스트 추가
+  - `playforge/motion_studio/.gitignore` — `addons/playforge_motion/bin/` 제외 추가
+  - `playforge/tests/run.py` — `motion_studio_*` 6종 스위트 등록 및 출력 파서 지원
+
+### 7.2 Windows 로컬 포크 검증 결과 (`4.7.2.stable.custom_build.31e7ebb19`)
+- **독립 Runtime 통합 (`test_runtime_integration.gd`)**:
+  - **C++ GDExtension (8T)**: **31/31 PASS** — 200체(3,400본/틱) p50 **`0.309 ms`**, 16-bit 메모리 절감 **`73.0%`**
+  - **순수 GDScript 폴백 (`bin/` 제거 클린 체크아웃 모의)**: **31/31 PASS** — 200체 p50 **`4.821 ms`** (C++ 대비 15.6배 가속), 메모리 절감 **`73.0%`**
+  - **독립 런타임 데모 (`runtime_demo.tscn`)**: 툴타임 미로드 단독 기동 ExitCode 0, 오류 0건
+- **Motion Studio 기존 회귀 전수 (18종 + MCP 12그룹, 회귀 0건)**:
+  - `test_core` 50/50 · `test_controller` 21/21 · `test_controller_v02` 30/30 · `test_keys_v03` 58/58 · `test_graph` 36/36 · `test_graph_v03` 37/37 · `test_graph_export` 33/33 · `test_io` 25/25 · `test_ui` 82/82 · `test_visual_components_v02` 35/35 · `test_workflow_v02` 41/41 · `test_ui_limits_v02` 19/19 · `test_agent_v03` 47/47 · `test_studio_v03` 37/37 · `test_session_precision_v03` 43/43 · `test_source_hash_v03` 22/22 · `test_recorded_v03` 49/49 · `test_mcp.py` 12/12 OK
+- **Animation Studio 기존 회귀**: `animation_graph_rewind` 12/12 PASS · `animation_motion_v3` 7/7 PASS (툴타임 무변경·회귀 0건)
+

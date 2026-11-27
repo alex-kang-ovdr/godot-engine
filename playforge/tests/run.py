@@ -23,6 +23,7 @@ from pathlib import Path
 TESTS_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = TESTS_DIR / "project"
 ANIMATION_PROJECT = TESTS_DIR.parent / "animation_studio"
+MOTION_PROJECT = TESTS_DIR.parent / "motion_studio"
 REPO_ROOT = TESTS_DIR.parent.parent
 RESULTS_DIR = TESTS_DIR / "results"
 DEFAULT_BIN = REPO_ROOT / "bin" / "godot.windows.editor.x86_64.console.exe"
@@ -67,6 +68,12 @@ SUITES = [
     ("animation_gallery", "res://tests/animation_gallery.gd", ["--fixed-fps", "60"], [], 120, "Animation Studio", ANIMATION_PROJECT),
     ("animation_pose_parity", "res://tests/native_parity.gd", ["--fixed-fps", "60"], [], 30, "Animation Studio", ANIMATION_PROJECT),
     ("animation_compressed_parity", "res://tests/native_parity.gd", ["--fixed-fps", "60"], ["--compressed"], 30, "Animation Studio", ANIMATION_PROJECT),
+    ("motion_studio_core", "res://tests/test_core.gd", [], [], 60, "Motion Studio Core", MOTION_PROJECT),
+    ("motion_studio_keys_v03", "res://tests/test_keys_v03.gd", [], [], 60, "Motion Studio Multi-Key", MOTION_PROJECT),
+    ("motion_studio_graph_v03", "res://tests/test_graph_v03.gd", [], [], 60, "Motion Studio Graph+IK", MOTION_PROJECT),
+    ("motion_studio_io", "res://tests/test_io.gd", [], [], 60, "Motion Studio FBX+Native IO", MOTION_PROJECT),
+    ("motion_studio_studio_v03", "res://tests/test_studio_v03.gd", [], [], 90, "Motion Studio UI v0.3", MOTION_PROJECT),
+    ("motion_studio_runtime_integration", "res://tests/test_runtime_integration.gd", [], [], 90, "Motion Studio Standalone Animation Runtime", MOTION_PROJECT),
 ]
 
 # 실행으로 관찰할 수 없는 패치(빌드 플래그 등)는 소스에 표식이 남아 있는지만 확인한다.
@@ -130,6 +137,24 @@ def run_suite(godot: Path, name: str, scene: str, engine_args: list[str], user_a
                 records.append(json.loads(line[len(PREFIX):]))
             except json.JSONDecodeError:
                 records.append({"status": "FAIL", "test": "unparseable_output", "detail": line})
+    if project_dir == MOTION_PROJECT and not records:
+        for line in out.splitlines():
+            if line.startswith("PASS: "):
+                records.append({"status": "PASS", "test": line[6:].strip(), "detail": ""})
+            elif line.startswith("FAIL: "):
+                records.append({"status": "FAIL", "test": line[6:].strip(), "detail": ""})
+            elif line.startswith("PLAYFORGE_IO_RESULT=") or line.startswith("GRAPH EXPORT RESULT: ") or line.startswith("RECORDED V03 RESULT: "):
+                raw_json = line.split("=", 1)[1] if "=" in line else line.split(": ", 1)[1]
+                try:
+                    payload = json.loads(raw_json)
+                    for chk in payload.get("checks", []):
+                        records.append({"status": "PASS" if chk.get("passed") else "FAIL", "test": str(chk.get("name", "")), "detail": ""})
+                except json.JSONDecodeError:
+                    pass
+        m_pass = sum(1 for r in records if r.get("status") == "PASS")
+        m_fail = sum(1 for r in records if r.get("status") == "FAIL")
+        if m_pass + m_fail > 0 and not timed_out:
+            records.append({"status": "SUMMARY", "pass": m_pass, "fail": m_fail})
     tests = [r for r in records if r.get("status") in ("PASS", "FAIL")]
     summary = next((r for r in records if r.get("status") == "SUMMARY"), None)
     start = next((r for r in records if r.get("status") == "START"), {})

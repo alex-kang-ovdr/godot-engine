@@ -328,6 +328,33 @@ func export_graph_scene(path: String, options: Dictionary = {}) -> Dictionary:
 		notice.emit("그래프 결과 장면 저장 · " + path.get_file())
 	return result
 
+func compile_runtime(options: Dictionary = {}) -> Dictionary:
+	var runtime_script = load("res://addons/playforge_motion/runtime/motion_runtime.gd")
+	var rt = runtime_script.new()
+	var compiled = rt.compile_document(journal.get_view().document, options)
+	if not compiled.get("ok", false):
+		rt.dispose()
+		return compiled
+	compiled["runtime"] = rt
+	return compiled
+
+func export_runtime_scene(path: String, options: Dictionary = {}) -> Dictionary:
+	var runtime_script = load("res://addons/playforge_motion/runtime/motion_runtime.gd")
+	var result = runtime_script.save_runtime_scene(journal.get_view().document, path, options)
+	if result.get("ok", false):
+		var receipt = result.get("receipt", {}).duplicate(true)
+		var selected = journal.get_view().selected_id
+		receipt["id"] = "artifact_" + str(Time.get_ticks_usec()) + "_" + str(randi())
+		receipt["sourceCommitId"] = selected
+		receipt["sourceRevision"] = journal.entry(selected).get("revision", journal.revision)
+		receipt["kind"] = "runtime-scene"
+		receipt["outputNodeId"] = str(options.get("output_id", "output"))
+		result["receipt"] = receipt
+		result["receipt_recorded"] = journal.record_artifact(receipt).get("ok", false)
+		notice.emit("Animation Runtime 씬 저장 · " + path.get_file())
+		changed.emit()
+	return result
+
 func failure(code: String, text: String) -> Dictionary:
 	notice.emit(text)
 	return {"ok": false, "error": {"code": code, "message": text}}

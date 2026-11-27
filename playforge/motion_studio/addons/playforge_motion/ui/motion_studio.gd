@@ -10,7 +10,18 @@ const EventTimeline = preload("res://addons/playforge_motion/ui/motion_event_tim
 const KeyBatch = preload("res://addons/playforge_motion/core/key_batch.gd")
 const AgentPanel = preload("res://addons/playforge_motion/ui/motion_agent_panel.gd")
 const Timeline = preload("res://addons/playforge_motion/ui/motion_timeline.gd")
+const MotionRuntime = preload("res://addons/playforge_motion/runtime/motion_runtime.gd")
 var controller
+var motion_runtime
+var runtime_mode := false
+var runtime_last_step: Dictionary = {}
+var runtime_scene_button: Button
+var runtime_mode_button: Button
+var runtime_layer_button: Button
+var runtime_status_label: Label
+var runtime_rewind_slider: HSlider
+var runtime_rewind_label: Label
+var events_runtime_label: Label
 var agent_panel
 var key_clipboard: Dictionary = {}
 var batch_selection: Array = []
@@ -430,6 +441,8 @@ func _build_network() -> void:
 		_button("+ " + type.capitalize(), bar, func(): _add_graph_node(type))
 	network_bake_button = _button("그래프 Bake", bar, _bake_network)
 	network_scene_button = _button("Graph Scene", bar, func(): _choose_file("graph_scene"))
+	runtime_scene_button = _button("Runtime Scene", bar, func(): _choose_file("runtime_scene"))
+	runtime_scene_button.tooltip_text = "PoseGraph + InertialBlender + Events가 내장된 독립 실행 Animation Runtime 씬(.tscn)을 저장합니다."
 	var split = HSplitContainer.new()
 	split.size_flags_vertical = SIZE_EXPAND_FILL
 	box.add_child(split)
@@ -493,6 +506,27 @@ func _build_network() -> void:
 	side.add_child(network_time)
 	network_weights = _row(side)
 	network_weights.custom_minimum_size.y = 48
+	var rt_bar = HFlowContainer.new()
+	side.add_child(rt_bar)
+	runtime_mode_button = _button("Runtime: OFF", rt_bar, _toggle_runtime_mode)
+	runtime_mode_button.tooltip_text = "ON: 독립 Animation Runtime(PoseGraph 관성 블렌딩·마스크 슬롯·Rewind·Events)으로 실시간 평가합니다."
+	_button("Idle", rt_bar, func(): _trigger_runtime_state("idle"))
+	_button("Walk", rt_bar, func(): _trigger_runtime_state("walk"))
+	_button("Run", rt_bar, func(): _trigger_runtime_state("run"))
+	runtime_layer_button = _button("Layer Slot", rt_bar, _toggle_runtime_layer)
+	_button("200체 벤치", rt_bar, _run_runtime_crowd_benchmark)
+	var rw_row = _row(side)
+	runtime_rewind_label = _label("Rewind 0f", rw_row, 11)
+	runtime_rewind_slider = HSlider.new()
+	runtime_rewind_slider.size_flags_horizontal = SIZE_EXPAND_FILL
+	runtime_rewind_slider.min_value = 0
+	runtime_rewind_slider.max_value = 0
+	runtime_rewind_slider.step = 1
+	runtime_rewind_slider.editable = false
+	runtime_rewind_slider.value_changed.connect(_on_runtime_rewind_scrub)
+	rw_row.add_child(runtime_rewind_slider)
+	runtime_status_label = _label("Runtime 대기 · Graph 평가 모드", side, 11)
+	runtime_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -684,6 +718,9 @@ func _refresh() -> void:
 	active_document = view.document
 	node_draft_active = false
 	node_draft_program = null
+	if motion_runtime != null:
+		motion_runtime.dispose()
+		motion_runtime = null
 	_prepare_current_graph(view)
 	if displayed_session_id != controller.journal.session_id:
 		displayed_session_id = controller.journal.session_id
@@ -1050,6 +1087,14 @@ func _refresh_events() -> void:
 		_label(transition.from + " → " + transition.to, row).custom_minimum_size.x = 220
 		var duration = _spin(row, "Blend seconds", transition.duration, 0.01, 5, 0.01)
 		_button("적용", row, func(): _apply([{ "op":"set_transition", "transition_id":transition.id, "values":{"duration":duration.value}}], "전이 시간 편집"))
+	_label("LIVE RUNTIME PHYSICS & EVENTS PROBE", events_box, 19)
+	var probe_row = _row(events_box)
+	_button("물리 충격 테스트 (PD 응답)", probe_row, _run_runtime_physics_probe)
+	var ph: Dictionary = _doc().get("physics", {})
+	var st_val := float(ph.get("strength", 0.65))
+	var lim_val := float(ph.get("limit", 45.0))
+	events_runtime_label = _label("Drive=%.2f · Limit=%.0f° · Balance=%s (Animation Runtime ActiveRagdoll PD 연결됨)" % [st_val, lim_val, str(bool(ph.get("balance", true)))], events_box, 12)
+	events_runtime_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 func _refresh_review(view: Dictionary = {}) -> void:
 	if not history_list: return
@@ -1187,10 +1232,10 @@ func _choose_file(task: String) -> void:
 	file_task = task
 	file_dialog.clear_filters()
 	file_dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE if task in ["import", "reimport", "load"] else FileDialog.FILE_MODE_SAVE_FILE
-	var extension = "json" if task in ["save", "load", "commands"] else "tres" if task == "library" else "tscn" if task in ["scene", "graph_scene"] else "fbx"
+	var extension = "json" if task in ["save", "load", "commands"] else "tres" if task == "library" else "tscn" if task in ["scene", "graph_scene", "runtime_scene"] else "fbx"
 	file_dialog.add_filter("*." + extension, extension.to_upper())
-	file_dialog.current_file = "" if file_dialog.file_mode == FileDialog.FILE_MODE_OPEN_FILE else ("Step_Commands" if task == "commands" else "MotionSession" if task == "save" else _clip().get("name", "Animation")) + "." + extension
-	file_dialog.title = {"import":"FBX 가져오기", "reimport":"선택 클립 재임포트", "export":"ASCII FBX 저장", "library":"AnimationLibrary 저장", "scene":"Skeleton + AnimationPlayer 씬 저장", "graph_scene":"그래프 Bake · AnimationPlayer Scene 저장", "commands":"전체 단계 명령 JSON 저장", "save":"작업 기록 저장", "load":"작업 기록 불러오기"}[task]
+	file_dialog.current_file = "" if file_dialog.file_mode == FileDialog.FILE_MODE_OPEN_FILE else ("Step_Commands" if task == "commands" else "MotionSession" if task == "save" else "MotionRuntimeScene" if task == "runtime_scene" else _clip().get("name", "Animation")) + "." + extension
+	file_dialog.title = {"import":"FBX 가져오기", "reimport":"선택 클립 재임포트", "export":"ASCII FBX 저장", "library":"AnimationLibrary 저장", "scene":"Skeleton + AnimationPlayer 씬 저장", "graph_scene":"그래프 Bake · AnimationPlayer Scene 저장", "runtime_scene":"독립 Animation Runtime 씬 저장 (PoseGraph + Inertial)", "commands":"전체 단계 명령 JSON 저장", "save":"작업 기록 저장", "load":"작업 기록 불러오기"}[task]
 	file_dialog.popup_centered(Vector2i(950, 620))
 
 func _file_selected(path: String) -> void:
@@ -1216,6 +1261,7 @@ func _file_selected(path: String) -> void:
 		"library": _show_result("AnimationLibrary 저장", IO.save_animation_library(_doc().animationLibrary, path, _clip().skeletonId)); _scan_files()
 		"scene": _show_result("Animation Scene 저장", IO.save_preview_scene(_doc().animationLibrary, clip_id, path)); _scan_files()
 		"graph_scene": _show_result("Graph Scene 저장", controller.export_graph_scene(path, _graph_bake_options())); _scan_files()
+		"runtime_scene": _show_result("Animation Runtime Scene 저장", controller.export_runtime_scene(path, {"speed": network_speed.value})); _scan_files()
 		"commands": _show_result("명령 JSON 저장", _save_review_commands(path))
 		"save": controller.save_session(path)
 		"load": _show_result("작업 세션 불러오기", controller.load_session(path))
@@ -1297,9 +1343,12 @@ func _scan_files() -> void:
 func _process(delta: float) -> void:
 	if not built or not is_visible_in_tree(): return
 	if network_playing and tabs.current_tab == 1:
-		network_seconds = fmod(network_seconds + delta, network_time.max_value)
-		network_time.set_value_no_signal(network_seconds)
-		_refresh_network_pose()
+		if runtime_mode:
+			_step_runtime_preview(delta)
+		else:
+			network_seconds = fmod(network_seconds + delta, network_time.max_value)
+			network_time.set_value_no_signal(network_seconds)
+			_refresh_network_pose()
 	if replay_button: replay_button.text = "Pause" if replaying else "Replay"
 	if playing and not _clip().is_empty():
 		var c = _clip()
@@ -1749,3 +1798,156 @@ func _fill_ik_from_tip() -> void:
 	filling_ik_fields = false
 	_invalidate_node_draft()
 	_notice("체인과 현재 목표를 채웠습니다. Target을 조절하고 미리보기 → 적용하세요.")
+
+
+func _ensure_motion_runtime(force_recompile: bool = false) -> bool:
+	if motion_runtime == null:
+		motion_runtime = MotionRuntime.new()
+		force_recompile = true
+	if force_recompile or not motion_runtime.is_compiled():
+		var compiled = motion_runtime.compile_document(_doc())
+		if not compiled.get("ok", false):
+			if runtime_status_label:
+				runtime_status_label.text = "Runtime 컴파일 실패 · " + str(compiled.get("error", {}).get("message", ""))
+			return false
+		runtime_last_step = compiled.get("first_step", {})
+	return true
+
+
+func _toggle_runtime_mode() -> void:
+	runtime_mode = not runtime_mode
+	if runtime_mode_button:
+		runtime_mode_button.text = "Runtime: ON (PoseGraph)" if runtime_mode else "Runtime: OFF"
+	if runtime_mode:
+		if _ensure_motion_runtime(true):
+			_display_runtime_step(runtime_last_step)
+			_notice("Animation Runtime 활성화 · PoseGraph 관성 전환·마스크 슬롯·Rewind 구동 중")
+		else:
+			runtime_mode = false
+			if runtime_mode_button:
+				runtime_mode_button.text = "Runtime: OFF"
+	else:
+		if runtime_status_label:
+			runtime_status_label.text = "Runtime 대기 · Graph 평가 모드"
+		_refresh_network_pose()
+
+
+func _trigger_runtime_state(state_id: String) -> void:
+	if not runtime_mode:
+		_toggle_runtime_mode()
+	if not runtime_mode or not _ensure_motion_runtime(false):
+		return
+	var tr = motion_runtime.transition_to(state_id)
+	if tr.get("ok", false):
+		_step_runtime_preview(1.0 / 60.0)
+		_notice("관성 전환 · %s → %s (%.2fs)" % [str(tr.get("from", "")), str(tr.get("to", state_id)), float(tr.get("duration", 0.2))])
+	else:
+		_notice(str(tr.get("error", {}).get("message", "상태 전환 실패")))
+
+
+func _toggle_runtime_layer() -> void:
+	if not runtime_mode:
+		_toggle_runtime_mode()
+	if not runtime_mode or not _ensure_motion_runtime(false):
+		return
+	if motion_runtime.pose_graph != null and motion_runtime.pose_graph.is_slot_active():
+		motion_runtime.cancel_layer(0.1)
+		if runtime_layer_button:
+			runtime_layer_button.text = "Layer Slot"
+	else:
+		var r = motion_runtime.play_layer()
+		if r.get("ok", false) and runtime_layer_button:
+			runtime_layer_button.text = "Layer: ON"
+	_step_runtime_preview(1.0 / 60.0)
+
+
+func _step_runtime_preview(delta: float) -> void:
+	if not _ensure_motion_runtime(false):
+		return
+	runtime_last_step = motion_runtime.step(delta, {"speed": network_speed.value}, true)
+	_display_runtime_step(runtime_last_step)
+
+
+func _display_runtime_step(step_res: Dictionary) -> void:
+	if not built or not network_preview or not step_res.get("ok", false):
+		return
+	network_preview.visible = true
+	network_empty.visible = false
+	network_preview.show_pose(step_res.skeleton, step_res.world)
+	network_preview.set_ik_markers(step_res.get("ik", {}))
+	if network_preview.has_method("set_hud_metadata"):
+		network_preview.set_hud_metadata({"clip_name": "RT:" + str(step_res.get("state", "")), "frame": float(step_res.get("event_frame", 0)), "fps": 30, "mode": "RUNTIME"})
+	var rw_count: int = int(step_res.get("rewind_frames", 0))
+	if runtime_rewind_slider:
+		runtime_rewind_slider.editable = rw_count > 1
+		runtime_rewind_slider.max_value = maxi(0, rw_count - 1)
+		runtime_rewind_slider.set_value_no_signal(maxi(0, rw_count - 1))
+	if runtime_rewind_label:
+		runtime_rewind_label.text = "Rewind %df" % rw_count
+	if runtime_status_label:
+		var ev_ids: Array = step_res.get("events", {}).get("active_ids", [])
+		var pd: Dictionary = step_res.get("physics_drive", {})
+		runtime_status_label.text = "RT %s%s · clips=%d · slot=%s(%.2f) · ev[%df]=%s · PD=%.1f°/%.1fNm" % [
+			str(step_res.get("state", "")),
+			" (Inertial %.0f%%)" % (float(step_res.get("inertial_progress", 1.0)) * 100.0) if bool(step_res.get("inertial_active", false)) else "",
+			int(step_res.get("total_clips_evaluated", 1)),
+			str(step_res.get("slot_name", "-")),
+			float(step_res.get("slot_weight", 0.0)),
+			int(step_res.get("event_frame", 0)),
+			",".join(ev_ids) if not ev_ids.is_empty() else "-",
+			float(pd.get("angle_deg", 0.0)),
+			float(pd.get("torque", 0.0)),
+		]
+	graph_playback_text.text = "%.2fs · Runtime" % float(step_res.get("runtime_time", 0.0))
+
+
+func _on_runtime_rewind_scrub(value: float) -> void:
+	if motion_runtime == null or not motion_runtime.is_compiled():
+		return
+	network_playing = false
+	if network_play_button:
+		network_play_button.text = "Play Graph"
+	var rw = motion_runtime.rewind_to_frame(int(value))
+	if rw.get("ok", false) and network_preview:
+		network_preview.show_pose(rw.skeleton, rw.world)
+		var meta: Dictionary = rw.get("meta", {})
+		if runtime_status_label:
+			runtime_status_label.text = "REWIND #%d · state=%s · ev=%df · PD=%.1f°" % [int(value), str(meta.get("state", "")), int(meta.get("event_frame", 0)), float(meta.get("physics_angle_deg", 0.0))]
+
+
+func _run_runtime_crowd_benchmark() -> void:
+	if not _ensure_motion_runtime(true):
+		return
+	var res = motion_runtime.run_crowd_benchmark("", 200, 10, true)
+	_show_result("16-bit Quantized Crowd Benchmark (200 agents)", res)
+
+
+func _run_runtime_physics_probe() -> void:
+	if not _ensure_motion_runtime(false):
+		return
+	motion_runtime.update_physics_settings(_doc().get("physics", {}))
+	motion_runtime.apply_physics_impulse(3.5)
+	var peak_deg := 0.0
+	var final_step := {}
+	for _i in 60:
+		final_step = motion_runtime.step(1.0 / 60.0, {}, false)
+		peak_deg = maxf(peak_deg, absf(float(final_step.get("physics_drive", {}).get("angle_deg", 0.0))))
+	runtime_last_step = final_step
+	var pd: Dictionary = final_step.get("physics_drive", {})
+	if events_runtime_label:
+		events_runtime_label.text = "충격 응답 완료 · Peak=%.2f° (Limit=%.0f°) → 1.0s 후 %.2f° · Torque=%.2f N·m (kp=%.1f, kd=%.1f)" % [
+			peak_deg, float(pd.get("limit_deg", 45.0)), float(pd.get("angle_deg", 0.0)),
+			float(pd.get("torque", 0.0)), float(pd.get("kp", 0.0)), float(pd.get("kd", 0.0))
+		]
+
+
+func _exit_tree() -> void:
+	if motion_runtime != null:
+		motion_runtime.dispose()
+		motion_runtime = null
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and motion_runtime != null:
+		motion_runtime.dispose()
+		motion_runtime = null
