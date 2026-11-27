@@ -20,6 +20,7 @@ const DEMO_SCENES = {
   demo: 'res://demo.tscn',
   hero: 'res://hero_demo.tscn',
   runtime: 'res://runtime_demo.tscn',
+  compare: 'res://havok_47_compare.tscn',
 };
 
 function parseArgs(argv) {
@@ -166,6 +167,24 @@ const server = http.createServer((req, res) => {
   }
   if (p === '/gallery' || p === '/gallery.html') {
     return sendFile(res, path.join(WEB_DIR, 'gallery.html'));
+  }
+  if (p === '/compare' || p === '/compare.html') {
+    return sendFile(res, path.join(WEB_DIR, 'compare.html'));
+  }
+  if (p === '/api/havok-47-report') {
+    const repPath = path.join(PROJECT_DIR, 'docs', 'havok_47_comparison_report.json');
+    return sendFile(res, repPath);
+  }
+  if (p === '/api/havok-47-screenshots') {
+    const dir = path.join(PROJECT_DIR, 'docs', 'screenshots_havok_47');
+    const items = fs.existsSync(dir)
+      ? fs.readdirSync(dir).filter((f) => f.endsWith('.png')).sort().map((f) => ({
+          name: f,
+          url: '/docs/screenshots_havok_47/' + encodeURIComponent(f),
+          bytes: fs.statSync(path.join(dir, f)).size,
+        }))
+      : [];
+    return sendJson(res, 200, { ok: true, items });
   }
   if (p === '/api/health') {
     return sendJson(res, 200, {
