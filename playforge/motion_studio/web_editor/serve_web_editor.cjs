@@ -91,7 +91,7 @@ const MIME = {
 };
 
 // Mount only the lean project files needed for fast Web Editor WASM boot
-const SKIP_DIRS = new Set(['.godot', 'web_editor', 'bin', '__pycache__', 'tests', 'docs', 'recorded', 'recorded_v03', 'generated', 'fixtures']);
+const SKIP_DIRS = new Set(['.godot', 'web_editor', 'bin', '__pycache__', 'tests', 'docs', 'recorded', 'recorded_v03', 'generated', 'fixtures', 'havok_compare']);
 const SKIP_FILES = new Set(['.gitignore', '.gdignore', 'MANIFEST.json', 'SHA256SUMS.txt', 'Web_v4_Review_Session.json']);
 const SKIP_EXTS = new Set(['.py', '.md', '.dll', '.lib', '.exp', '.obj', '.uid', '.import', '.cmd']);
 
@@ -200,6 +200,17 @@ const server = http.createServer((req, res) => {
     const files = collectProjectFiles(PROJECT_DIR);
     const totalBytes = files.reduce((acc, f) => acc + f.size, 0);
     return sendJson(res, 200, { ok: true, files, totalBytes });
+  }
+  if (p === '/api/editor-dock-screenshots') {
+    const dir = path.join(PROJECT_DIR, 'docs', 'screenshots_editor_docks');
+    const items = fs.existsSync(dir)
+      ? fs.readdirSync(dir).filter((f) => f.endsWith('.png')).sort().map((f) => ({
+          name: f,
+          url: '/docs/screenshots_editor_docks/' + encodeURIComponent(f),
+          bytes: fs.statSync(path.join(dir, f)).size,
+        }))
+      : [];
+    return sendJson(res, 200, { ok: true, items });
   }
   if (p === '/api/screenshots') {
     const dir = path.join(PROJECT_DIR, 'docs', 'screenshots_hero');

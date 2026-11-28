@@ -11,6 +11,17 @@ const KeyBatch = preload("res://addons/playforge_motion/core/key_batch.gd")
 const AgentPanel = preload("res://addons/playforge_motion/ui/motion_agent_panel.gd")
 const Timeline = preload("res://addons/playforge_motion/ui/motion_timeline.gd")
 const MotionRuntime = preload("res://addons/playforge_motion/runtime/motion_runtime.gd")
+
+signal preview_source_changed(source: String)
+signal viewport_mode_requested(mode: String)
+signal dock_focus_requested(dock_key: String)
+
+var docked_mode: bool = false
+var external_preview_sink = null
+var preview_source: String = "clip" # "clip" | "network" | "review"
+var dock_panels: Dictionary = {}
+var inspector_tabs: TabContainer = null
+var review_agent_tabs: TabContainer = null
 var controller
 var motion_runtime
 var runtime_mode := false
@@ -134,17 +145,79 @@ var export_root_value := "in_place"
 func configure(c) -> void:
 	controller = c
 
-func _ready() -> void:
+func configure_docked(c, stage_sink = null) -> void:
+	controller = c
+	docked_mode = true
+	set_external_preview_sink(stage_sink)
+
+func set_external_preview_sink(stage_sink) -> void:
+	if is_instance_valid(external_preview_sink) and external_preview_sink.has_signal("bone_selected"):
+		if external_preview_sink.bone_selected.is_connected(_on_external_bone_selected):
+			external_preview_sink.bone_selected.disconnect(_on_external_bone_selected)
+	external_preview_sink = stage_sink
+	if is_instance_valid(external_preview_sink) and external_preview_sink.has_signal("bone_selected"):
+		if not external_preview_sink.bone_selected.is_connected(_on_external_bone_selected):
+			external_preview_sink.bone_selected.connect(_on_external_bone_selected)
+	if built and docked_mode:
+		_sync_active_preview_sink()
+
+func _on_external_bone_selected(id: String) -> void:
+	bone_id = id
+	key_id = ""
+	if is_instance_valid(inspector_tabs):
+		inspector_tabs.current_tab = 0
+	_refresh_inspector()
+	_refresh_pose()
+	_refresh_timeline()
+
+func set_preview_source(src: String) -> void:
+	if not (src in ["clip", "network", "review"]):
+		return
+	var changed_src: bool = (preview_source != src)
+	preview_source = src
+	if built and docked_mode:
+		_sync_active_preview_sink()
+	if changed_src:
+		preview_source_changed.emit(preview_source)
+
+func _sync_active_preview_sink() -> void:
+	if not built or not docked_mode:
+		return
+	match preview_source:
+		"network":
+			if runtime_mode and not runtime_last_step.is_empty():
+				_display_runtime_step(runtime_last_step)
+			else:
+				_refresh_network_pose()
+		"review":
+			_refresh_review_pose()
+		_:
+			_refresh_pose()
+
+func get_dock_panels() -> Dictionary:
+	return dock_panels
+
+func ensure_built() -> void:
+	if built:
+		return
 	if not controller:
 		controller = Controller.new()
 		add_child(controller)
 		controller.configure()
 	_create_theme()
-	_build()
+	if docked_mode:
+		_build_docked()
+	else:
+		_build()
 	built = true
-	controller.changed.connect(_refresh)
-	controller.notice.connect(_notice)
-	if controller.has_signal("gesture_cancel_requested"):
+
+func _ready() -> void:
+	ensure_built()
+	if not controller.changed.is_connected(_refresh):
+		controller.changed.connect(_refresh)
+	if not controller.notice.is_connected(_notice):
+		controller.notice.connect(_notice)
+	if controller.has_signal("gesture_cancel_requested") and not controller.gesture_cancel_requested.is_connected(_cancel_gesture):
 		controller.gesture_cancel_requested.connect(_cancel_gesture)
 	_refresh()
 	set_process(true)
@@ -284,6 +357,440 @@ func _build() -> void:
 	status = _label("준비됨 · 키 편집 → 그래프 조합 → Bake → 파일 출력", self, 11)
 	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	status.modulate = Color("9fb7ad")
+	_build_dialogs()
+
+func _make_dock_root(dock_name: String) -> VBoxContainer:
+	var root_box := VBoxContainer.new()
+	root_box.name = dock_name
+	root_box.theme = theme
+	root_box.size_flags_horizontal = SIZE_EXPAND_FILL
+	root_box.size_flags_vertical = SIZE_EXPAND_FILL
+	root_box.add_theme_constant_override("separation", 6)
+	return root_box
+
+func _build_docked() -> void:
+	dock_panels.clear()
+
+	# 1) Motion · 에셋 & 본 (Assets, Skeleton Bone Tree, Session/Undo-Redo, 3D/Script Viewport Switcher)
+	var assets_root := _make_dock_root("Motion · 에셋 & 본")
+	var hdr := _row(assets_root)
+	_label("PLAYFORGE · Motion", hdr, 14).size_flags_horizontal = SIZE_EXPAND_FILL
+	save_state = _label("", hdr, 11)
+	var vp_row := HFlowContainer.new()
+	vp_row.add_theme_constant_override("h_separation", 4)
+	assets_root.add_child(vp_row)
+	var btn_3d := _button("3D 뷰포트", vp_row, func(): viewport_mode_requested.emit("3d"))
+	btn_3d.tooltip_text = "Godot 기본 3D 뷰포트로 전환하여 캐릭터 포즈·IK·고스트를 미리봅니다."
+	var btn_script := _button("Script 편집", vp_row, func(): viewport_mode_requested.emit("script"))
+	btn_script.tooltip_text = "중앙 메인 뷰포트 영역을 Godot 기본 Script 편집기로 전환합니다."
+	hero_demo_button = _button("Hero 데모 · 제작과정", vp_row, func(): load_hero_demo_replay(true))
+	hero_demo_button.tooltip_text = "85본 스킨 Hero 데모와 9단계 제작과정(c000~c008)을 불러와 Godot 기본 3D 뷰포트에서 리플레이합니다."
+
+	var tools := HFlowContainer.new()
+	tools.add_theme_constant_override("h_separation", 4)
+	assets_root.add_child(tools)
+	_button("새 클립", tools, func(): _new_clip(false))
+	_button("복제", tools, func(): _new_clip(true))
+	_button("FBX Import", tools, func(): _choose_file("import"))
+	_button("Reimport", tools, func(): _choose_file("reimport"))
+	_button("FBX Export", tools, func(): _choose_file("export"))
+	_button("Library", tools, func(): _choose_file("library"))
+	_button("Scene", tools, func(): _choose_file("scene"))
+	_button("기록 저장", tools, _save_current)
+	_button("기록 열기", tools, func(): _choose_file("load"))
+
+	var hist_row := HFlowContainer.new()
+	hist_row.add_theme_constant_override("h_separation", 4)
+	assets_root.add_child(hist_row)
+	undo_button = _button("Undo", hist_row, func(): controller.undo())
+	redo_button = _button("Redo", hist_row, func(): controller.redo())
+	_button("현재 작업", hist_row, func(): replaying = false; controller.review(""); set_preview_source("clip"))
+	_button("분기", hist_row, _fork_current)
+
+	context = _label("", assets_root, 11)
+	context.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+	var lib_split := VSplitContainer.new()
+	lib_split.size_flags_vertical = SIZE_EXPAND_FILL
+	lib_split.split_offset = 170
+	assets_root.add_child(lib_split)
+
+	var lib_col := _column(lib_split)
+	var lib_title := _row(lib_col)
+	_label("ANIMATION LIBRARY", lib_title, 11).size_flags_horizontal = SIZE_EXPAND_FILL
+	asset_count = _label("", lib_title, 11)
+	asset_search = LineEdit.new()
+	asset_search.placeholder_text = "에셋 검색…"
+	asset_search.clear_button_enabled = true
+	asset_search.text_changed.connect(func(_t): _refresh_asset_list())
+	lib_col.add_child(asset_search)
+	asset_list = ItemList.new()
+	asset_list.custom_minimum_size.y = 90
+	asset_list.size_flags_vertical = SIZE_EXPAND_FILL
+	asset_list.item_selected.connect(func(idx: int): set_preview_source("clip"); _select_asset(idx))
+	lib_col.add_child(asset_list)
+	asset_metadata = _label("", lib_col, 11)
+	asset_metadata.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	asset_metadata.modulate = Color("98b4a8")
+
+	var skel_col := _column(lib_split)
+	_label("SKELETON HIERARCHY", skel_col, 11)
+	bone_tree = Tree.new()
+	bone_tree.hide_root = true
+	bone_tree.custom_minimum_size.y = 110
+	bone_tree.size_flags_vertical = SIZE_EXPAND_FILL
+	bone_tree.item_selected.connect(func():
+		if not refreshing and bone_tree.get_selected():
+			bone_id = bone_tree.get_selected().get_metadata(0)
+			key_id = ""
+			if is_instance_valid(inspector_tabs):
+				inspector_tabs.current_tab = 0
+			set_preview_source("clip")
+			_refresh_inspector()
+			_refresh_pose()
+			_refresh_timeline())
+	skel_col.add_child(bone_tree)
+
+	status = _label("준비됨 · Godot 기본 3D 뷰포트 미리보기 + 도킹 창 분리 모드", assets_root, 11)
+	status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	status.modulate = Color("9fb7ad")
+	dock_panels["assets"] = assets_root
+
+	# 2) Motion · 인스펙터 (Key / Clip / Output Inspector + Network Node / IK Inspector)
+	var insp_root := _make_dock_root("Motion · 인스펙터")
+	inspector_tabs = TabContainer.new()
+	inspector_tabs.use_hidden_tabs_for_min_size = false
+	inspector_tabs.size_flags_vertical = SIZE_EXPAND_FILL
+	insp_root.add_child(inspector_tabs)
+
+	var key_clip_scroll := ScrollContainer.new()
+	key_clip_scroll.name = "클립 · 키"
+	key_clip_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	key_clip_scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	inspector_tabs.add_child(key_clip_scroll)
+	inspector = _column(key_clip_scroll, 220)
+	inspector.size_flags_horizontal = SIZE_EXPAND_FILL
+
+	var node_insp_scroll := ScrollContainer.new()
+	node_insp_scroll.name = "노드 · IK"
+	node_insp_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	node_insp_scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	inspector_tabs.add_child(node_insp_scroll)
+	node_inspector = _column(node_insp_scroll, 220)
+	node_inspector.size_flags_horizontal = SIZE_EXPAND_FILL
+	dock_panels["inspector"] = insp_root
+
+	# 3) Motion · 타임라인 (Transport + Curves / Dope Sheet + Batch Keys + Scrub)
+	var tl_root := _make_dock_root("Motion · 타임라인")
+	var timeline_bar := _row(tl_root)
+	_button("|<", timeline_bar, func(): set_preview_source("clip"); frame = _clip().get("rangeStart", 0); _refresh_pose(); _refresh_timeline())
+	play_button = _button("Play", timeline_bar, func():
+		set_preview_source("clip")
+		playing = not playing
+		play_button.text = "Pause" if playing else "Play")
+	_button("+1f", timeline_bar, func(): set_preview_source("clip"); frame = minf(frame + 1, _clip().get("durationFrames", 60)); _refresh_pose(); _refresh_timeline())
+	transport = _label("", timeline_bar, 11)
+	var ghost_chk := CheckButton.new()
+	ghost_chk.text = "이전 포즈"
+	ghost_chk.toggled.connect(func(on: bool): compare_pose = on; _refresh_pose())
+	timeline_bar.add_child(ghost_chk)
+	var bones_chk := CheckButton.new()
+	bones_chk.text = "Bones"
+	bones_chk.toggled.connect(func(on: bool):
+		if is_instance_valid(external_preview_sink) and external_preview_sink.has_method("set_show_skeleton"):
+			external_preview_sink.set_show_skeleton(on))
+	timeline_bar.add_child(bones_chk)
+	key_selection_label = _label("TIMELINE · 키를 선택하세요", timeline_bar, 11)
+	key_selection_label.size_flags_horizontal = SIZE_EXPAND_FILL
+	_button("Curves", timeline_bar, func(): timeline.set_mode("curves"))
+	_button("Dope Sheet", timeline_bar, func(): timeline.set_mode("dope"))
+	_button("−", timeline_bar, func(): timeline.set_zoom(timeline.get_zoom() / 1.4, frame))
+	_button("Fit", timeline_bar, func(): timeline.zoom_to_fit())
+	_button("+", timeline_bar, func(): timeline.set_zoom(timeline.get_zoom() * 1.4, frame))
+	timeline_zoom = _label("100%", timeline_bar, 11)
+	timeline_zoom.custom_minimum_size.x = 44
+
+	var edit_bar := HFlowContainer.new()
+	edit_bar.add_theme_constant_override("h_separation", 5)
+	tl_root.add_child(edit_bar)
+	_button("전체 선택", edit_bar, func(): timeline.select_all_keys())
+	batch_buttons.copy = _button("복사", edit_bar, _copy_keys)
+	batch_buttons.paste = _button("붙여넣기", edit_bar, _paste_keys)
+	key_shift = SpinBox.new()
+	key_shift.min_value = -36000
+	key_shift.max_value = 36000
+	key_shift.value = 5
+	key_shift.suffix = "f"
+	key_shift.custom_minimum_size.x = 96
+	edit_bar.add_child(key_shift)
+	batch_buttons.move = _button("이동", edit_bar, func(): _transform_keys("move", int(key_shift.value)))
+	batch_buttons.duplicate = _button("복제", edit_bar, func(): _transform_keys("duplicate", int(key_shift.value)))
+	batch_buttons.delete = _button("삭제", edit_bar, func(): _transform_keys("delete"))
+	var interpolation := _option(edit_bar, "", ["보간 변경…", "linear", "step", "cubic"], "보간 변경…")
+	interpolation.item_selected.connect(func(index: int):
+		if index > 0:
+			_transform_keys("interpolation", 0, 0.0, interpolation.get_item_text(index))
+			interpolation.select(0))
+	batch_buttons.interpolation = interpolation
+
+	timeline = Timeline.new()
+	timeline.custom_minimum_size.y = 140
+	timeline.size_flags_vertical = SIZE_EXPAND_FILL
+	tl_root.add_child(timeline)
+	timeline.frame_selected.connect(func(f: float): set_preview_source("clip"); frame = f; key_id = ""; _refresh_pose(); _refresh_inspector())
+	timeline.key_selected.connect(func(tr_id: String, sel_k: String): set_preview_source("clip"); _select_key(tr_id, sel_k))
+	timeline.key_moved.connect(_move_key)
+	timeline.selection_changed.connect(_selection_changed)
+	timeline.keys_transform_requested.connect(func(selection: Array, offset: int, value_offset: float, dup: bool):
+		_end_gesture()
+		batch_selection = selection.duplicate(true)
+		_transform_keys("duplicate" if dup else "move", offset, value_offset))
+	timeline.keys_delete_requested.connect(func(selection: Array):
+		batch_selection = selection.duplicate(true)
+		_transform_keys("delete"))
+	timeline.copy_requested.connect(_copy_keys)
+	timeline.paste_requested.connect(_paste_keys)
+	timeline.key_delete_requested.connect(func(track: String, selected: String): _select_key(track, selected); _delete_key())
+	timeline.gesture_started.connect(func(): _begin_gesture("timeline"))
+	timeline.gesture_ended.connect(func(_cancelled): _end_gesture())
+	if timeline.has_signal("zoom_changed"):
+		timeline.zoom_changed.connect(func(z: float, _s, _e): timeline_zoom.text = "%d%%" % roundi(z * 100))
+	scrub = HSlider.new()
+	scrub.step = 1
+	scrub.value_changed.connect(func(f: float):
+		if not refreshing:
+			set_preview_source("clip")
+			frame = f
+			key_id = ""
+			_refresh_pose()
+			_refresh_timeline()
+			_refresh_inspector())
+	tl_root.add_child(scrub)
+	dock_panels["timeline"] = tl_root
+
+	# 4) Motion · 네트워크 (GraphEdit + Bake + Live Animation Runtime -> drives Godot 3D Viewport!)
+	var net_root := _make_dock_root("Motion · 네트워크")
+	var net_bar := HFlowContainer.new()
+	net_bar.add_theme_constant_override("h_separation", 4)
+	net_root.add_child(net_bar)
+	for type in ["clip", "blend", "blend2", "layer", "param", "ik", "output"]:
+		_button("+ " + type.capitalize(), net_bar, func(): set_preview_source("network"); _add_graph_node(type))
+	network_bake_button = _button("그래프 Bake", net_bar, _bake_network)
+	network_scene_button = _button("Graph Scene", net_bar, func(): _choose_file("graph_scene"))
+	runtime_scene_button = _button("Runtime Scene", net_bar, func(): _choose_file("runtime_scene"))
+
+	var net_ctrl := HFlowContainer.new()
+	net_ctrl.add_theme_constant_override("h_separation", 5)
+	net_root.add_child(net_ctrl)
+	_label("Speed", net_ctrl, 11)
+	network_speed = SpinBox.new()
+	network_speed.min_value = 0
+	network_speed.max_value = 6
+	network_speed.step = 0.1
+	network_speed.custom_minimum_size.x = 84
+	network_speed.value_changed.connect(func(_v: float):
+		if not refreshing:
+			set_preview_source("network")
+			_refresh_network_pose())
+	net_ctrl.add_child(network_speed)
+	_button("제어 값 기록", net_ctrl, func(): _apply([{"op": "set_parameters", "values": {"speed": network_speed.value}}], "Network Speed"))
+	_label("Bake", net_ctrl, 11)
+	network_bake_frames = SpinBox.new()
+	network_bake_frames.min_value = 1
+	network_bake_frames.max_value = 900
+	network_bake_frames.value = 60
+	network_bake_frames.suffix = "f"
+	network_bake_frames.custom_minimum_size.x = 88
+	net_ctrl.add_child(network_bake_frames)
+	network_play_button = _button("Play Graph", net_ctrl, func():
+		set_preview_source("network")
+		network_playing = not network_playing
+		network_play_button.text = "Pause" if network_playing else "Play Graph")
+	graph_playback_text = _label("0.50s", net_ctrl, 11)
+	network_time = HSlider.new()
+	network_time.custom_minimum_size.x = 120
+	network_time.max_value = 4
+	network_time.step = 1.0 / 30.0
+	network_time.value = network_seconds
+	network_time.value_changed.connect(func(value: float):
+		set_preview_source("network")
+		network_seconds = value
+		_refresh_network_pose())
+	net_ctrl.add_child(network_time)
+	runtime_mode_button = _button("Runtime: OFF", net_ctrl, func(): set_preview_source("network"); _toggle_runtime_mode())
+	_button("Idle", net_ctrl, func(): set_preview_source("network"); _trigger_runtime_state("idle"))
+	_button("Walk", net_ctrl, func(): set_preview_source("network"); _trigger_runtime_state("walk"))
+	_button("Run", net_ctrl, func(): set_preview_source("network"); _trigger_runtime_state("run"))
+	runtime_layer_button = _button("Layer Slot", net_ctrl, func(): set_preview_source("network"); _toggle_runtime_layer())
+	_button("200체 벤치", net_ctrl, _run_runtime_crowd_benchmark)
+
+	var rw_row := _row(net_root)
+	runtime_rewind_label = _label("Rewind 0f", rw_row, 11)
+	runtime_rewind_slider = HSlider.new()
+	runtime_rewind_slider.size_flags_horizontal = SIZE_EXPAND_FILL
+	runtime_rewind_slider.min_value = 0
+	runtime_rewind_slider.max_value = 0
+	runtime_rewind_slider.step = 1
+	runtime_rewind_slider.editable = false
+	runtime_rewind_slider.value_changed.connect(func(v: float): set_preview_source("network"); _on_runtime_rewind_scrub(v))
+	rw_row.add_child(runtime_rewind_slider)
+	network_weights = _row(rw_row)
+
+	graph = GraphEdit.new()
+	graph.size_flags_vertical = SIZE_EXPAND_FILL
+	graph.custom_minimum_size.y = 180
+	graph.minimap_enabled = true
+	graph.minimap_size = Vector2(140, 86)
+	graph.zoom = 0.88
+	graph.set_deferred("scroll_offset", Vector2(-24, -55))
+	graph.connection_request.connect(_connect_graph)
+	graph.disconnection_request.connect(_disconnect_graph)
+	graph.node_selected.connect(func(node: Node):
+		if not refreshing and str(node.name) != selected_node_id:
+			selected_node_id = str(node.name)
+			if is_instance_valid(inspector_tabs):
+				inspector_tabs.current_tab = 1
+			dock_focus_requested.emit("inspector")
+			set_preview_source("network")
+			_refresh_node_inspector()
+			_refresh_network_pose())
+	graph.right_disconnects = true
+	graph.begin_node_move.connect(func(): _begin_gesture("network"))
+	graph.end_node_move.connect(_finish_graph_move)
+	net_root.add_child(graph)
+
+	var net_foot := _row(net_root)
+	graph_info = _label("", net_foot, 11)
+	graph_info.size_flags_horizontal = SIZE_EXPAND_FILL
+	runtime_status_label = _label("Runtime 대기 · 3D 뷰포트 연동", net_foot, 11)
+	network_empty = _label("", net_foot, 11)
+	network_empty.visible = false
+	dock_panels["network"] = net_root
+
+	# 5) Motion · 이벤트 & 물리 (Behaviour Schedule + ActiveRagdoll PD + Transitions)
+	var ev_root := _make_dock_root("Motion · 이벤트 & 물리")
+	var ev_scroll := ScrollContainer.new()
+	ev_scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	ev_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	ev_root.add_child(ev_scroll)
+	events_box = _column(ev_scroll)
+	events_box.size_flags_horizontal = SIZE_EXPAND_FILL
+	dock_panels["events"] = ev_root
+
+	# 6) Motion · 리뷰 & Agent (Operation Journal Replay + Semantic Diff + Agent & Local MCP Bridge)
+	var rev_root := _make_dock_root("Motion · 리뷰 & Agent")
+	review_agent_tabs = TabContainer.new()
+	review_agent_tabs.use_hidden_tabs_for_min_size = false
+	review_agent_tabs.size_flags_vertical = SIZE_EXPAND_FILL
+	rev_root.add_child(review_agent_tabs)
+
+	var rev_split := VSplitContainer.new()
+	rev_split.name = "작업 기록 · Review"
+	rev_split.size_flags_vertical = SIZE_EXPAND_FILL
+	rev_split.split_offset = 210
+	review_agent_tabs.add_child(rev_split)
+
+	var rev_top := _column(rev_split)
+	branch_picker = OptionButton.new()
+	branch_picker.clip_text = true
+	branch_picker.item_selected.connect(func(i: int): history_branch_id = str(branch_picker.get_item_metadata(i)); _fill_history(history_branch_id))
+	rev_top.add_child(branch_picker)
+	history_list = ItemList.new()
+	history_list.custom_minimum_size.y = 110
+	history_list.size_flags_vertical = SIZE_EXPAND_FILL
+	history_list.item_selected.connect(func(i: int):
+		selected_history_id = str(history_list.get_item_metadata(i))
+		set_preview_source("review")
+		controller.review(selected_history_id))
+	rev_top.add_child(history_list)
+	var rev_bar := _row(rev_top)
+	_button("‹", rev_bar, func(): set_preview_source("review"); _review_step(-1))
+	replay_button = _button("Replay", rev_bar, func():
+		set_preview_source("review")
+		replaying = not replaying
+		replay_clock = 0
+		if replay_ids.size() > 0:
+			controller.review(str(replay_ids[0])))
+	_button("›", rev_bar, func(): set_preview_source("review"); _review_step(1))
+	_button("Live", rev_bar, func(): replaying = false; controller.review(""); set_preview_source("clip"))
+	_button("Fork", rev_bar, _fork_current)
+
+	var rev_bot := _column(rev_split)
+	review_summary = _label("", rev_bot, 13)
+	review_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var rev_detail_tabs := TabContainer.new()
+	rev_detail_tabs.use_hidden_tabs_for_min_size = false
+	rev_detail_tabs.size_flags_vertical = SIZE_EXPAND_FILL
+	rev_bot.add_child(rev_detail_tabs)
+
+	change_tree = Tree.new()
+	change_tree.name = "변경 내역"
+	change_tree.columns = 3
+	change_tree.column_titles_visible = true
+	change_tree.set_column_title(0, "변경 항목")
+	change_tree.set_column_title(1, "이전")
+	change_tree.set_column_title(2, "이후")
+	change_tree.set_column_expand_ratio(0, 2)
+	change_tree.hide_root = true
+	change_tree.custom_minimum_size.y = 110
+	change_tree.size_flags_vertical = SIZE_EXPAND_FILL
+	rev_detail_tabs.add_child(change_tree)
+
+	var commands_box := _column(rev_detail_tabs)
+	commands_box.name = "단계 편집"
+	edit_commands = TextEdit.new()
+	edit_commands.custom_minimum_size.y = 95
+	edit_commands.size_flags_vertical = SIZE_EXPAND_FILL
+	commands_box.add_child(edit_commands)
+	var cmd_actions := HFlowContainer.new()
+	commands_box.add_child(cmd_actions)
+	review_edit_buttons.append(_button("수정안 검사", cmd_actions, func(): _review_edit(false)))
+	review_edit_buttons.append(_button("단계 교체 · 분기", cmd_actions, func(): _review_edit(true)))
+	_button("JSON 저장", cmd_actions, func(): _choose_file("commands"))
+
+	diff_text = TextEdit.new()
+	diff_text.name = "Raw diff"
+	diff_text.editable = false
+	diff_text.custom_minimum_size.y = 100
+	rev_detail_tabs.add_child(diff_text)
+
+	var ag_scroll := ScrollContainer.new()
+	ag_scroll.name = "Agent & MCP"
+	ag_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	ag_scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	review_agent_tabs.add_child(ag_scroll)
+	var ag_box := _column(ag_scroll, 220)
+	ag_box.size_flags_horizontal = SIZE_EXPAND_FILL
+	ag_box.size_flags_vertical = SIZE_EXPAND_FILL
+	var ag_controls := HFlowContainer.new()
+	ag_box.add_child(ag_controls)
+	var allow := CheckButton.new()
+	allow.text = "Agent 쓰기 허용"
+	allow.button_pressed = true
+	allow.toggled.connect(func(v: bool): controller.agent_write_enabled = v; _refresh_agent_context())
+	ag_controls.add_child(allow)
+	_button("예제 명령", ag_controls, _agent_example)
+	var bridge_toggle := CheckButton.new()
+	bridge_toggle.text = "로컬 MCP 브리지"
+	bridge_toggle.toggled.connect(_toggle_bridge)
+	ag_controls.add_child(bridge_toggle)
+	_button("경로 복사", ag_controls, func():
+		if bridge_config_path != "":
+			DisplayServer.clipboard_set(bridge_config_path)
+			_notice("MCP 연결 설정 파일 경로를 복사했습니다."))
+	bridge_label = _label("OFF · 현재 실행의 localhost 연결을 명시적으로 켭니다.", ag_box, 11)
+	bridge_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	agent_panel = AgentPanel.new()
+	agent_panel.size_flags_vertical = SIZE_EXPAND_FILL
+	ag_box.add_child(agent_panel)
+	agent_commands = agent_panel.commands
+	agent_result = agent_panel.result_text
+	agent_panel.preview_requested.connect(func(_commands): _agent_apply(false))
+	agent_panel.apply_requested.connect(func(_commands): _agent_apply(true))
+	agent_panel.invalid_commands.connect(_notice)
+	_agent_example()
+
+	dock_panels["review_agent"] = rev_root
 	_build_dialogs()
 
 func _build_assets() -> void:
@@ -873,9 +1380,17 @@ func _refresh_pose() -> void:
 		if before.get("animationLibrary", {}).get("clips", {}).has(clip_id):
 			var old_pose = Model.sample_pose(before, clip_id, frame)
 			if old_pose.get("ok", false) and Model.same_skeleton(old_pose.skeleton, pose.skeleton): ghost = old_pose.world
-	preview.show_pose(pose.skeleton, pose.world, bone_id, ghost)
-	if preview.has_method("set_hud_metadata"):
-		preview.set_hud_metadata({"clip_name":_clip().name, "frame":frame, "fps":_clip().fps, "mode":"REVIEW" if controller.journal.review_id != "" else "AUTHOR", "comparison_label":"Parent snapshot" if not ghost.is_empty() else ""})
+	var hud_meta := {"clip_name":_clip().name, "frame":frame, "fps":_clip().fps, "mode":"REVIEW" if controller.journal.review_id != "" else "AUTHOR", "comparison_label":"Parent snapshot" if not ghost.is_empty() else ""}
+	if is_instance_valid(preview):
+		preview.show_pose(pose.skeleton, pose.world, bone_id, ghost)
+		if preview.has_method("set_hud_metadata"):
+			preview.set_hud_metadata(hud_meta)
+	if docked_mode and preview_source == "clip" and is_instance_valid(external_preview_sink):
+		external_preview_sink.show_pose(pose.skeleton, pose.world, bone_id, ghost)
+		if external_preview_sink.has_method("set_ik_markers"):
+			external_preview_sink.set_ik_markers({})
+		if external_preview_sink.has_method("set_hud_metadata"):
+			external_preview_sink.set_hud_metadata(hud_meta)
 	transport.text = "%03df / %df  ·  %.2fs" % [frame, _clip().durationFrames, frame / _clip().fps]
 
 func _refresh_timeline() -> void:
@@ -1344,8 +1859,8 @@ func _scan_files() -> void:
 	if Engine.is_editor_hint(): EditorInterface.get_resource_filesystem().scan()
 
 func _process(delta: float) -> void:
-	if not built or not is_visible_in_tree(): return
-	if network_playing and tabs.current_tab == 1:
+	if not built or (not docked_mode and not is_visible_in_tree()): return
+	if network_playing and (docked_mode or (is_instance_valid(tabs) and tabs.current_tab == 1)):
 		if runtime_mode:
 			_step_runtime_preview(delta)
 		else:
@@ -1425,7 +1940,8 @@ func _review_step(direction: int) -> void:
 	if not replay_ids.is_empty(): controller.review(str(replay_ids[next]))
 
 func _refresh_review_pose() -> void:
-	if not built or not review_preview or _clip().is_empty(): return
+	if not built or _clip().is_empty(): return
+	if not docked_mode and not is_instance_valid(review_preview): return
 	var entry = controller.journal.entry(controller.journal.review_id if controller.journal.review_id != "" else controller.journal.cursor_id)
 	var graph_change = false
 	for command in entry.get("arguments", {}).get("commands", []):
@@ -1438,9 +1954,17 @@ func _refresh_review_pose() -> void:
 	if before.get("animationLibrary", {}).get("clips", {}).has(clip_id):
 		var old = Graph.evaluate(before, frame / float(_clip().fps)) if graph_change else Model.sample_pose(before, clip_id, frame)
 		if old.get("ok", false) and Model.same_skeleton(old.skeleton, current.skeleton): ghost = old.world
-	review_preview.show_pose(current.skeleton, current.world, bone_id, ghost)
-	if review_preview.has_method("set_hud_metadata"):
-		review_preview.set_hud_metadata({"clip_name":"Graph Output" if graph_change else _clip().name,"frame":frame,"fps":_clip().fps,"mode":"COMPARE","comparison_label":"Parent snapshot" if not ghost.is_empty() else "Baseline"})
+	var hud_meta := {"clip_name":"Graph Output" if graph_change else _clip().name,"frame":frame,"fps":_clip().fps,"mode":"COMPARE","comparison_label":"Parent snapshot" if not ghost.is_empty() else "Baseline"}
+	if is_instance_valid(review_preview):
+		review_preview.show_pose(current.skeleton, current.world, bone_id, ghost)
+		if review_preview.has_method("set_hud_metadata"):
+			review_preview.set_hud_metadata(hud_meta)
+	if docked_mode and preview_source == "review" and is_instance_valid(external_preview_sink):
+		external_preview_sink.show_pose(current.skeleton, current.world, bone_id, ghost)
+		if external_preview_sink.has_method("set_ik_markers"):
+			external_preview_sink.set_ik_markers(current.get("ik", {}))
+		if external_preview_sink.has_method("set_hud_metadata"):
+			external_preview_sink.set_hud_metadata(hud_meta)
 
 func _refresh_node_inspector() -> void:
 	if not node_inspector: return
@@ -1558,6 +2082,8 @@ func _preview_node_settings() -> void:
 		return
 	node_draft_program = prepared.program
 	node_draft_active = true
+	if docked_mode:
+		set_preview_source("network")
 	_refresh_network_pose()
 	_notice("설정 미리보기 · 적용하면 작업 기록과 Undo에 반영됩니다.")
 
@@ -1568,30 +2094,45 @@ func _invalidate_node_draft() -> void:
 	_refresh_network_pose()
 
 func _refresh_network_pose() -> void:
-	if not built or not network_preview: return
+	if not built: return
+	if not docked_mode and not is_instance_valid(network_preview): return
 	var program = node_draft_program if node_draft_active else graph_program
 	graph_last_result = program.evaluate(network_seconds, {"speed":network_speed.value}) if program != null else graph_prepare_error.duplicate(true)
 	var ok = graph_last_result.get("ok", false)
-	network_preview.visible = ok
-	network_empty.visible = not ok
+	if is_instance_valid(network_preview):
+		network_preview.visible = ok
+	if is_instance_valid(network_empty):
+		network_empty.visible = not ok
 	var messages: Array[String] = []
 	for diagnostic in graph_last_result.get("diagnostics", []):
 		messages.append("%s · %s" % [diagnostic.get("node_id", ""), diagnostic.get("message", "")])
 	if ok:
 		network_bake_frames.max_value = mini(900, int(floor(100000.0 / (graph_last_result.skeleton.bones.size() * 9))) - 1)
-		network_preview.show_pose(graph_last_result.skeleton, graph_last_result.world)
-		network_preview.set_ik_markers(graph_last_result.get("ik", {}))
+		var hud_meta := {"clip_name":"Final Pose", "frame":network_seconds * 30, "fps":30,"mode":"GRAPH"}
+		if is_instance_valid(network_preview):
+			network_preview.show_pose(graph_last_result.skeleton, graph_last_result.world)
+			network_preview.set_ik_markers(graph_last_result.get("ik", {}))
+			if network_preview.has_method("set_hud_metadata"):
+				network_preview.set_hud_metadata(hud_meta)
+		if docked_mode and preview_source == "network" and is_instance_valid(external_preview_sink):
+			external_preview_sink.show_pose(graph_last_result.skeleton, graph_last_result.world)
+			if external_preview_sink.has_method("set_ik_markers"):
+				external_preview_sink.set_ik_markers(graph_last_result.get("ik", {}))
+			if external_preview_sink.has_method("set_hud_metadata"):
+				external_preview_sink.set_hud_metadata(hud_meta)
 		_refresh_weights(graph_last_result.get("weights", {}))
-		if network_preview.has_method("set_hud_metadata"):
-			network_preview.set_hud_metadata({"clip_name":"Final Pose", "frame":network_seconds * 30, "fps":30,"mode":"GRAPH"})
 		graph_info.text = ("READY  ·  %d bones  ·  30 FPS preview" % graph_last_result.skeleton.bones.size()) if messages.is_empty() else "WARNING  ·  " + " / ".join(messages)
 		graph_info.modulate = Color("a4cbb0") if messages.is_empty() else Color("dfbe80")
 	else:
-		network_preview.set_ik_markers({})
+		if is_instance_valid(network_preview):
+			network_preview.set_ik_markers({})
+		if docked_mode and preview_source == "network" and is_instance_valid(external_preview_sink) and external_preview_sink.has_method("set_ik_markers"):
+			external_preview_sink.set_ik_markers({})
 		_refresh_weights({})
 		graph_info.text = "ERROR  ·  " + " / ".join(messages)
 		graph_info.modulate = Color("e8a491")
-		network_empty.text = "출력 포즈를 계산할 수 없습니다.\n연결과 에셋 바인딩을 확인하세요."
+		if is_instance_valid(network_empty):
+			network_empty.text = "출력 포즈를 계산할 수 없습니다.\n연결과 에셋 바인딩을 확인하세요."
 	if node_draft_active:
 		graph_info.text = "미적용 설정  ·  " + graph_info.text
 		graph_info.modulate = Color("e0be80")
@@ -1618,7 +2159,11 @@ func _bake_network() -> void:
 		frame = 0
 		key_id = ""
 		asset_search.clear()
-		tabs.current_tab = 0
+		if is_instance_valid(tabs):
+			tabs.current_tab = 0
+		if docked_mode:
+			set_preview_source("clip")
+			dock_focus_requested.emit("timeline")
 		_refresh()
 		_notice("그래프를 새 클립으로 Bake했습니다. 키 수정과 FBX 출력이 가능합니다.")
 	else: _show_result("Graph Bake", result)
@@ -1872,14 +2417,25 @@ func _step_runtime_preview(delta: float) -> void:
 
 
 func _display_runtime_step(step_res: Dictionary) -> void:
-	if not built or not network_preview or not step_res.get("ok", false):
+	if not built or not step_res.get("ok", false):
 		return
-	network_preview.visible = true
-	network_empty.visible = false
-	network_preview.show_pose(step_res.skeleton, step_res.world)
-	network_preview.set_ik_markers(step_res.get("ik", {}))
-	if network_preview.has_method("set_hud_metadata"):
-		network_preview.set_hud_metadata({"clip_name": "RT:" + str(step_res.get("state", "")), "frame": float(step_res.get("event_frame", 0)), "fps": 30, "mode": "RUNTIME"})
+	if not docked_mode and not is_instance_valid(network_preview):
+		return
+	var hud_meta := {"clip_name": "RT:" + str(step_res.get("state", "")), "frame": float(step_res.get("event_frame", 0)), "fps": 30, "mode": "RUNTIME"}
+	if is_instance_valid(network_preview):
+		network_preview.visible = true
+		if is_instance_valid(network_empty):
+			network_empty.visible = false
+		network_preview.show_pose(step_res.skeleton, step_res.world)
+		network_preview.set_ik_markers(step_res.get("ik", {}))
+		if network_preview.has_method("set_hud_metadata"):
+			network_preview.set_hud_metadata(hud_meta)
+	if docked_mode and preview_source == "network" and is_instance_valid(external_preview_sink):
+		external_preview_sink.show_pose(step_res.skeleton, step_res.world)
+		if external_preview_sink.has_method("set_ik_markers"):
+			external_preview_sink.set_ik_markers(step_res.get("ik", {}))
+		if external_preview_sink.has_method("set_hud_metadata"):
+			external_preview_sink.set_hud_metadata(hud_meta)
 	var rw_count: int = int(step_res.get("rewind_frames", 0))
 	if runtime_rewind_slider:
 		runtime_rewind_slider.editable = rw_count > 1
@@ -1911,8 +2467,11 @@ func _on_runtime_rewind_scrub(value: float) -> void:
 	if network_play_button:
 		network_play_button.text = "Play Graph"
 	var rw = motion_runtime.rewind_to_frame(int(value))
-	if rw.get("ok", false) and network_preview:
-		network_preview.show_pose(rw.skeleton, rw.world)
+	if rw.get("ok", false):
+		if is_instance_valid(network_preview):
+			network_preview.show_pose(rw.skeleton, rw.world)
+		if docked_mode and is_instance_valid(external_preview_sink):
+			external_preview_sink.show_pose(rw.skeleton, rw.world)
 		var meta: Dictionary = rw.get("meta", {})
 		if runtime_status_label:
 			runtime_status_label.text = "REWIND #%d · state=%s · ev=%df · PD=%.1f°" % [int(value), str(meta.get("state", "")), int(meta.get("event_frame", 0)), float(meta.get("physics_angle_deg", 0.0))]
@@ -1968,7 +2527,14 @@ func load_hero_demo_replay(auto_play: bool = true) -> Dictionary:
 	clip_id = "clip:hero_walk" if _doc().get("animationLibrary", {}).get("clips", {}).has("clip:hero_walk") else "clip:hero_idle"
 	bone_id = "LeftLegFoot"
 	frame = 0.0
-	tabs.current_tab = 3
+	if is_instance_valid(tabs):
+		tabs.current_tab = 3
+	if docked_mode:
+		preview_source = "review"
+		preview_source_changed.emit("review")
+		if is_instance_valid(review_agent_tabs):
+			review_agent_tabs.current_tab = 0
+		dock_focus_requested.emit("review_agent")
 	controller.review("c000")
 	replaying = auto_play
 	replay_clock = 0.0

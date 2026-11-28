@@ -76,6 +76,7 @@ SUITES = [
     ("motion_studio_runtime_integration", "res://tests/test_runtime_integration.gd", [], [], 90, "Motion Studio Standalone Animation Runtime", MOTION_PROJECT),
     ("motion_studio_hero_demo", "res://tests/test_hero_demo.gd", [], [], 180, "Motion Studio Hero 85-Bone Demo & Authoring Replay", MOTION_PROJECT),
     ("motion_studio_havok_47_compare", "res://tests/test_havok_47_compare.gd", [], [], 240, "Motion Studio 47-Demo Havok Hero+Soldier 1:1 Compare", MOTION_PROJECT),
+    ("motion_studio_editor_docks", "res://tests/test_editor_docks_split.gd", [], [], 120, "Motion Studio Standard 3D Viewport + 6 Split Docks + Script Viewport", MOTION_PROJECT),
 ]
 
 # 실행으로 관찰할 수 없는 패치(빌드 플래그 등)는 소스에 표식이 남아 있는지만 확인한다.
