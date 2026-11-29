@@ -53,8 +53,11 @@ ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WIT
 #include "core/variant/variant.h"
 
 #include <Jolt/Core/Memory.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 
 namespace {
+
+constexpr uint64_t MAX_AUTO_GROW_CAPACITY_B = 128ULL * 1024ULL * 1024ULL;
 
 template <typename TValue, typename TAlignment>
 constexpr TValue align_up(TValue p_value, TAlignment p_alignment) {
@@ -80,16 +83,22 @@ void *JoltTempAllocator::Allocate(uint32_t p_size) {
 	p_size = align_up(p_size, 16U);
 
 	const uint64_t new_top = top + p_size;
+	if (new_top > peak_top) {
+		peak_top = new_top;
+	}
 
 	void *ptr = nullptr;
 
 	if (new_top <= capacity) {
 		ptr = base + top;
 	} else {
-		WARN_PRINT_ONCE(vformat("Jolt Physics temporary memory allocator exceeded capacity of %d MiB. "
-								"Falling back to slower general-purpose allocator. "
-								"Consider increasing maximum temporary memory in project settings.",
-				JoltProjectSettings::temp_memory_mib));
+		const bool auto_grow = (JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed) & 1) != 0;
+		if (!auto_grow || capacity >= MAX_AUTO_GROW_CAPACITY_B) {
+			WARN_PRINT_ONCE(vformat("Jolt Physics temporary memory allocator exceeded capacity of %d MiB. "
+									"Falling back to slower general-purpose allocator. "
+									"Consider increasing maximum temporary memory in project settings.",
+					(int)(capacity / (1024ULL * 1024ULL))));
+		}
 
 		ptr = JPH::Allocate(p_size);
 	}
@@ -117,4 +126,31 @@ void JoltTempAllocator::Free(void *p_ptr, uint32_t p_size) {
 	}
 
 	top = new_top;
+}
+
+void JoltTempAllocator::maybe_grow_for_next_step() {
+	if ((JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed) & 1) == 0) {
+		return;
+	}
+	if (top != 0 || peak_top <= capacity || capacity >= MAX_AUTO_GROW_CAPACITY_B) {
+		return;
+	}
+
+	uint64_t target = capacity > 0 ? capacity : (1024ULL * 1024ULL);
+	while (target < peak_top && target < MAX_AUTO_GROW_CAPACITY_B) {
+		target *= 2ULL;
+	}
+	if (target > MAX_AUTO_GROW_CAPACITY_B) {
+		target = MAX_AUTO_GROW_CAPACITY_B;
+	}
+	if (target <= capacity) {
+		return;
+	}
+
+	uint8_t *new_base = static_cast<uint8_t *>(JPH::Allocate((size_t)target));
+	if (new_base != nullptr) {
+		JPH::Free(base);
+		base = new_base;
+		capacity = target;
+	}
 }

@@ -97,4 +97,31 @@ inline std::atomic<bool> g_playforge_narrow_stats_enabled { false };
 inline PlayForgeGskStats g_playforge_gsk_stats;
 inline thread_local PlayForgeGskThreadCtx g_playforge_gsk_tls;
 
+// PlayForge Stage 4/4B mega-explosion optimization bitmask (default 31 = all ON; env PLAYFORGE_JOLT_STAGE4):
+// bit 0 (1):  JoltTempAllocator auto-grow (32 MiB -> up to 128 MiB between steps)
+// bit 1 (2):  LargeIslandSplitter 64-bit SplitMask (63 parallel colors vs stock 31)
+// bit 2 (4):  Adaptive velocity solver steps for mega-scale spikes (>= 12k active rigid bodies: 6 vel / stock 2 pos)
+// bit 3 (8):  Analytical 15-axis SAT BoxShape vs BoxShape narrowphase collider (zero GJK/EPA)
+// bit 4 (16): L2-cache Schwartzian ContactConstraintManager::SortContacts (100% bit-exact)
+inline std::atomic<int> g_playforge_stage4_flags { 31 };
+
+// Env-gated sub-phase profiler (PLAYFORGE_JOLT_PROFILE=1; zero overhead when false)
+inline std::atomic<bool> g_playforge_jolt_profile { false };
+struct PlayForgeStepProfile {
+	int64_t t_start_ns = 0;
+	int64_t t_find_end_ns = 0;
+	int64_t t_fin_end_ns = 0;
+	int64_t t_vel_end_ns = 0;
+	int64_t t_int_end_ns = 0;
+	int64_t t_pos_end_ns = 0;
+	int64_t t_end_ns = 0;
+	uint32_t active_rb = 0;
+	uint32_t num_contacts = 0;
+	uint32_t num_islands = 0;
+	uint32_t max_island_bodies = 0;
+	uint32_t max_island_contacts = 0;
+	uint32_t can_sleep_in_max_island = 0;
+};
+inline PlayForgeStepProfile g_playforge_last_step_profile;
+
 JPH_NAMESPACE_END

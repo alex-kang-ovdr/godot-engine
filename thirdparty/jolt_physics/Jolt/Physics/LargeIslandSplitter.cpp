@@ -11,10 +11,22 @@
 #include <Jolt/Physics/Body/BodyManager.h>
 #include <Jolt/Core/Profiler.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 
 //#define JPH_LARGE_ISLAND_SPLITTER_DEBUG
 
 JPH_NAMESPACE_BEGIN
+
+namespace
+{
+inline uint PlayForgeCountTrailingZeros64(uint64 inValue)
+{
+	const uint32 lo = uint32(inValue);
+	if (lo != 0)
+		return CountTrailingZeros(lo);
+	return 32 + CountTrailingZeros(uint32(inValue >> 32));
+}
+}
 
 LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration)
 {
@@ -236,6 +248,7 @@ uint LargeIslandSplitter::AssignSplit(const Body *inBody1, const Body *inBody2)
 {
 	uint32 idx1 = inBody1->GetIndexInActiveBodiesInternal();
 	uint32 idx2 = inBody2->GetIndexInActiveBodiesInternal();
+	const uint max_parallel_splits = (g_playforge_stage4_flags.load(std::memory_order_relaxed) & 2) != 0 ? cNonParallelSplitIdx : 31U;
 
 	// Test if either index is negative
 	if (idx1 == Body::cInactiveIndex || !inBody1->IsDynamic())
@@ -243,8 +256,10 @@ uint LargeIslandSplitter::AssignSplit(const Body *inBody1, const Body *inBody2)
 		// Body 1 is not active or a kinematic body, so we only need to set 1 body
 		JPH_ASSERT(idx2 < mNumActiveBodies);
 		SplitMask &mask = mSplitMasks[idx2];
-		uint split = min(CountTrailingZeros(~uint32(mask)), cNonParallelSplitIdx);
-		mask |= SplitMask(1U << split);
+		uint split = PlayForgeCountTrailingZeros64(~uint64(mask));
+		if (split >= max_parallel_splits)
+			split = cNonParallelSplitIdx;
+		mask |= SplitMask(1ULL << split);
 		return split;
 	}
 	else if (idx2 == Body::cInactiveIndex || !inBody2->IsDynamic())
@@ -252,8 +267,10 @@ uint LargeIslandSplitter::AssignSplit(const Body *inBody1, const Body *inBody2)
 		// Body 2 is not active or a kinematic body, so we only need to set 1 body
 		JPH_ASSERT(idx1 < mNumActiveBodies);
 		SplitMask &mask = mSplitMasks[idx1];
-		uint split = min(CountTrailingZeros(~uint32(mask)), cNonParallelSplitIdx);
-		mask |= SplitMask(1U << split);
+		uint split = PlayForgeCountTrailingZeros64(~uint64(mask));
+		if (split >= max_parallel_splits)
+			split = cNonParallelSplitIdx;
+		mask |= SplitMask(1ULL << split);
 		return split;
 	}
 	else
@@ -263,8 +280,10 @@ uint LargeIslandSplitter::AssignSplit(const Body *inBody1, const Body *inBody2)
 		JPH_ASSERT(idx2 < mNumActiveBodies);
 		SplitMask &mask1 = mSplitMasks[idx1];
 		SplitMask &mask2 = mSplitMasks[idx2];
-		uint split = min(CountTrailingZeros((~uint32(mask1)) & (~uint32(mask2))), cNonParallelSplitIdx);
-		SplitMask mask = SplitMask(1U << split);
+		uint split = PlayForgeCountTrailingZeros64((~uint64(mask1)) & (~uint64(mask2)));
+		if (split >= max_parallel_splits)
+			split = cNonParallelSplitIdx;
+		SplitMask mask = SplitMask(1ULL << split);
 		mask1 |= mask;
 		mask2 |= mask;
 		return split;
@@ -277,7 +296,7 @@ uint LargeIslandSplitter::AssignToNonParallelSplit(const Body *inBody)
 	if (idx != Body::cInactiveIndex)
 	{
 		JPH_ASSERT(idx < mNumActiveBodies);
-		mSplitMasks[idx] |= 1U << cNonParallelSplitIdx;
+		mSplitMasks[idx] |= SplitMask(1ULL << cNonParallelSplitIdx);
 	}
 
 	return cNonParallelSplitIdx;

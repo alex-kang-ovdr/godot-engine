@@ -10,10 +10,14 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollidePointResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionDispatch.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
 #include <Jolt/Physics/Collision/CollideSoftBodyVertexIterator.h>
 #include <Jolt/Geometry/RayAABox.h>
 #include <Jolt/ObjectStream/TypeDeclarations.h>
+#include <Jolt/Core/Profiler.h>
 #include <Jolt/Core/StreamIn.h>
 #include <Jolt/Core/StreamOut.h>
 #ifdef JPH_DEBUG_RENDERER
@@ -308,11 +312,268 @@ void BoxShape::RestoreBinaryState(StreamIn &inStream)
 	inStream.Read(mConvexRadius);
 }
 
+void BoxShape::sCollideBoxVsBox(const Shape *inShape1, const Shape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, const ShapeFilter &inShapeFilter)
+{
+	JPH_PROFILE_FUNCTION();
+
+	if ((g_playforge_stage4_flags.load(std::memory_order_relaxed) & 8) == 0)
+	{
+		ConvexShape::sCollideConvexVsConvex(inShape1, inShape2, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1, inSubShapeIDCreator2, inCollideShapeSettings, ioCollector, inShapeFilter);
+		return;
+	}
+
+	JPH_ASSERT(inShape1->GetSubType() == EShapeSubType::Box);
+	JPH_ASSERT(inShape2->GetSubType() == EShapeSubType::Box);
+	const BoxShape *shape1 = static_cast<const BoxShape *>(inShape1);
+	const BoxShape *shape2 = static_cast<const BoxShape *>(inShape2);
+
+	const Vec3 he1 = inScale1.Abs() * shape1->mHalfExtent;
+	const Vec3 he2 = inScale2.Abs() * shape2->mHalfExtent;
+	const float a0 = he1.GetX(), a1 = he1.GetY(), a2 = he1.GetZ();
+	const float b0 = he2.GetX(), b1 = he2.GetY(), b2 = he2.GetZ();
+
+	// Transform Box 2 into Box 1's local frame
+	const Mat44 inv1 = inCenterOfMassTransform1.InversedRotationTranslation();
+	const Mat44 xf2_to_1 = inv1 * inCenterOfMassTransform2;
+	const Vec3 t = xf2_to_1.GetTranslation();
+	const float tx = t.GetX(), ty = t.GetY(), tz = t.GetZ();
+
+	const Vec3 r0 = xf2_to_1.GetColumn3(0);
+	const Vec3 r1 = xf2_to_1.GetColumn3(1);
+	const Vec3 r2 = xf2_to_1.GetColumn3(2);
+
+	const float R00 = r0.GetX(), R10 = r0.GetY(), R20 = r0.GetZ();
+	const float R01 = r1.GetX(), R11 = r1.GetY(), R21 = r1.GetZ();
+	const float R02 = r2.GetX(), R12 = r2.GetY(), R22 = r2.GetZ();
+
+	const float A00 = std::fabs(R00), A10 = std::fabs(R10), A20 = std::fabs(R20);
+	const float A01 = std::fabs(R01), A11 = std::fabs(R11), A21 = std::fabs(R21);
+	const float A02 = std::fabs(R02), A12 = std::fabs(R12), A22 = std::fabs(R22);
+
+	const float max_sep = inCollideShapeSettings.mMaxSeparationDistance;
+	const float cr1 = ScaleHelpers::ScaleConvexRadius(shape1->mConvexRadius, inScale1);
+	const float cr2 = ScaleHelpers::ScaleConvexRadius(shape2->mConvexRadius, inScale2);
+	const float cr_sum = cr1 + cr2;
+	const float ia0 = max(0.0f, a0 - cr1), ia1 = max(0.0f, a1 - cr1), ia2 = max(0.0f, a2 - cr1);
+	const float ib0 = max(0.0f, b0 - cr2), ib1 = max(0.0f, b1 - cr2), ib2 = max(0.0f, b2 - cr2);
+
+	float best_sep = -FLT_MAX;
+	int best_axis = -1;
+	Vec3 best_n = Vec3::sAxisX();
+
+	// 1. Box 1 face axes (0, 1, 2)
+	const float sep0 = std::fabs(tx) - (a0 + b0 * A00 + b1 * A01 + b2 * A02);
+	if (sep0 > max_sep)
+		return;
+	best_sep = sep0;
+	best_axis = 0;
+	best_n = Vec3(tx >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
+
+	const float sep1 = std::fabs(ty) - (a1 + b0 * A10 + b1 * A11 + b2 * A12);
+	if (sep1 > max_sep)
+		return;
+	if (sep1 > best_sep)
+	{
+		best_sep = sep1;
+		best_axis = 1;
+		best_n = Vec3(0.0f, ty >= 0.0f ? 1.0f : -1.0f, 0.0f);
+	}
+
+	const float sep2 = std::fabs(tz) - (a2 + b0 * A20 + b1 * A21 + b2 * A22);
+	if (sep2 > max_sep)
+		return;
+	if (sep2 > best_sep)
+	{
+		best_sep = sep2;
+		best_axis = 2;
+		best_n = Vec3(0.0f, 0.0f, tz >= 0.0f ? 1.0f : -1.0f);
+	}
+
+	// 2. Box 2 face axes (3, 4, 5)
+	const float tp3 = tx * R00 + ty * R10 + tz * R20;
+	const float sep3 = std::fabs(tp3) - (a0 * A00 + a1 * A10 + a2 * A20 + b0);
+	if (sep3 > max_sep)
+		return;
+	if (sep3 > best_sep)
+	{
+		best_sep = sep3;
+		best_axis = 3;
+		best_n = tp3 >= 0.0f ? r0 : -r0;
+	}
+
+	const float tp4 = tx * R01 + ty * R11 + tz * R21;
+	const float sep4 = std::fabs(tp4) - (a0 * A01 + a1 * A11 + a2 * A21 + b1);
+	if (sep4 > max_sep)
+		return;
+	if (sep4 > best_sep)
+	{
+		best_sep = sep4;
+		best_axis = 4;
+		best_n = tp4 >= 0.0f ? r1 : -r1;
+	}
+
+	const float tp5 = tx * R02 + ty * R12 + tz * R22;
+	const float sep5 = std::fabs(tp5) - (a0 * A02 + a1 * A12 + a2 * A22 + b2);
+	if (sep5 > max_sep)
+		return;
+	if (sep5 > best_sep)
+	{
+		best_sep = sep5;
+		best_axis = 5;
+		best_n = tp5 >= 0.0f ? r2 : -r2;
+	}
+
+	// Exact Minkowski rounded-box early reject: prevents phantom diagonal edge/corner contacts
+	// on aligned/adjacent grids when BoxShape has a non-zero convex radius (matching GJK/EPA behavior).
+	if (cr_sum > 0.0f)
+	{
+		const float thresh = max_sep + cr_sum;
+		const float thresh_sq = thresh * thresh;
+		const float d1x = max(0.0f, sep0 + cr_sum);
+		const float d1y = max(0.0f, sep1 + cr_sum);
+		const float d1z = max(0.0f, sep2 + cr_sum);
+		if (d1x * d1x + d1y * d1y + d1z * d1z > thresh_sq)
+			return;
+		const float d2x = max(0.0f, sep3 + cr_sum);
+		const float d2y = max(0.0f, sep4 + cr_sum);
+		const float d2z = max(0.0f, sep5 + cr_sum);
+		if (d2x * d2x + d2y * d2y + d2z * d2z > thresh_sq)
+			return;
+	}
+
+	// 3. Edge-edge cross axes (6..14), with Dirk Gregorius face preference bias
+	const float edge_threshold = best_sep + 0.001f + 0.05f * std::fabs(best_sep);
+	float best_edge_sep = edge_threshold;
+
+	auto test_edge = [&](int axis_id, float nx, float ny, float nz, float tp, float ra_inner, float rb_inner) -> bool {
+		const float len_sq = nx * nx + ny * ny + nz * nz;
+		if (len_sq < 1.0e-4f)
+			return true; // nearly parallel edges covered by face axes
+		const float inv_len = 1.0f / std::sqrt(len_sq);
+		const float sep = (std::fabs(tp) - (ra_inner + rb_inner)) * inv_len - cr_sum;
+		if (sep > max_sep)
+			return false;
+		if (sep > best_edge_sep)
+		{
+			best_edge_sep = sep;
+			best_sep = sep;
+			best_axis = axis_id;
+			const float s = tp >= 0.0f ? inv_len : -inv_len;
+			best_n = Vec3(nx * s, ny * s, nz * s);
+		}
+		return true;
+	};
+
+	// e0 x r0, e0 x r1, e0 x r2 (exact Minkowski rounded-box edge-edge separation)
+	if (!test_edge(6,  0.0f, -R20, R10, -ty * R20 + tz * R10, ia1 * A20 + ia2 * A10, ib1 * A02 + ib2 * A01)) return;
+	if (!test_edge(7,  0.0f, -R21, R11, -ty * R21 + tz * R11, ia1 * A21 + ia2 * A11, ib0 * A02 + ib2 * A00)) return;
+	if (!test_edge(8,  0.0f, -R22, R12, -ty * R22 + tz * R12, ia1 * A22 + ia2 * A12, ib0 * A01 + ib1 * A00)) return;
+
+	// e1 x r0, e1 x r1, e1 x r2
+	if (!test_edge(9,  R20, 0.0f, -R00,  tx * R20 - tz * R00, ia0 * A20 + ia2 * A00, ib1 * A12 + ib2 * A11)) return;
+	if (!test_edge(10, R21, 0.0f, -R01,  tx * R21 - tz * R01, ia0 * A21 + ia2 * A01, ib0 * A12 + ib2 * A10)) return;
+	if (!test_edge(11, R22, 0.0f, -R02,  tx * R22 - tz * R02, ia0 * A22 + ia2 * A02, ib0 * A11 + ib1 * A10)) return;
+
+	// e2 x r0, e2 x r1, e2 x r2
+	if (!test_edge(12, -R10, R00, 0.0f, -tx * R10 + ty * R00, ia0 * A10 + ia1 * A00, ib1 * A22 + ib2 * A21)) return;
+	if (!test_edge(13, -R11, R01, 0.0f, -tx * R11 + ty * R01, ia0 * A11 + ia1 * A01, ib0 * A22 + ib2 * A20)) return;
+	if (!test_edge(14, -R12, R02, 0.0f, -tx * R12 + ty * R02, ia0 * A12 + ia1 * A02, ib0 * A21 + ib1 * A20)) return;
+
+	const float penetration_depth = -best_sep;
+	if (-penetration_depth >= ioCollector.GetEarlyOutFraction())
+		return;
+
+	const Vec3 n_in_2 = xf2_to_1.Multiply3x3Transposed(best_n);
+
+	Vec3 point1, point2;
+	if (best_axis < 3)
+	{
+		// Box 1 face normal: pick deepest vertex of Box 2 along -best_n
+		const Vec3 p2_local(
+			n_in_2.GetX() >= 0.0f ? -b0 : b0,
+			n_in_2.GetY() >= 0.0f ? -b1 : b1,
+			n_in_2.GetZ() >= 0.0f ? -b2 : b2);
+		point2 = xf2_to_1 * p2_local;
+		point1 = point2 + best_n * penetration_depth;
+	}
+	else if (best_axis < 6)
+	{
+		// Box 2 face normal: pick deepest vertex of Box 1 along +best_n
+		point1 = Vec3(
+			best_n.GetX() >= 0.0f ? a0 : -a0,
+			best_n.GetY() >= 0.0f ? a1 : -a1,
+			best_n.GetZ() >= 0.0f ? a2 : -a2);
+		point2 = point1 - best_n * penetration_depth;
+	}
+	else
+	{
+		// Edge-edge contact: closest points on the two supporting edges
+		const int ea = (best_axis - 6) / 3;
+		const int eb = (best_axis - 6) % 3;
+
+		Vec3 c1(
+			best_n.GetX() >= 0.0f ? a0 : -a0,
+			best_n.GetY() >= 0.0f ? a1 : -a1,
+			best_n.GetZ() >= 0.0f ? a2 : -a2);
+		c1.SetComponent(ea, 0.0f);
+		Vec3 u1 = Vec3::sZero();
+		u1.SetComponent(ea, 1.0f);
+		const float h1 = he1[ea];
+
+		Vec3 c2_local(
+			n_in_2.GetX() >= 0.0f ? -b0 : b0,
+			n_in_2.GetY() >= 0.0f ? -b1 : b1,
+			n_in_2.GetZ() >= 0.0f ? -b2 : b2);
+		c2_local.SetComponent(eb, 0.0f);
+		const Vec3 c2 = xf2_to_1 * c2_local;
+		const Vec3 u2 = xf2_to_1.GetColumn3(eb);
+		const float h2 = he2[eb];
+
+		const Vec3 d = c1 - c2;
+		const float dot12 = u1.Dot(u2);
+		const float denom = 1.0f - dot12 * dot12;
+		const float b1_dot = u1.Dot(d);
+		const float b2_dot = u2.Dot(d);
+		float s = 0.0f, w = 0.0f;
+		if (denom > 1.0e-6f)
+		{
+			const float inv_denom = 1.0f / denom;
+			s = Clamp((dot12 * b2_dot - b1_dot) * inv_denom, -h1, h1);
+			w = Clamp((b2_dot - dot12 * b1_dot) * inv_denom, -h2, h2);
+		}
+		point1 = c1 + u1 * s;
+		point2 = c2 + u2 * w;
+	}
+
+	// Transform to world space
+	const Vec3 point1_world = inCenterOfMassTransform1 * point1;
+	const Vec3 point2_world = inCenterOfMassTransform1 * point2;
+	const Vec3 pen_axis_world = inCenterOfMassTransform1.Multiply3x3(best_n);
+
+	CollideShapeResult result(point1_world, point2_world, pen_axis_world, penetration_depth, inSubShapeIDCreator1.GetID(), inSubShapeIDCreator2.GetID(), TransformedShape::sGetBodyID(ioCollector.GetContext()));
+
+	if (inCollideShapeSettings.mCollectFacesMode == ECollectFacesMode::CollectFaces)
+	{
+		AABox(-he1, he1).GetSupportingFace(-best_n, result.mShape1Face);
+		for (Vec3 &v : result.mShape1Face)
+			v = inCenterOfMassTransform1 * v;
+
+		AABox(-he2, he2).GetSupportingFace(n_in_2, result.mShape2Face);
+		for (Vec3 &v : result.mShape2Face)
+			v = inCenterOfMassTransform2 * v;
+	}
+
+	ioCollector.AddHit(result);
+}
+
 void BoxShape::sRegister()
 {
 	ShapeFunctions &f = ShapeFunctions::sGet(EShapeSubType::Box);
 	f.mConstruct = []() -> Shape * { return new BoxShape; };
 	f.mColor = Color::sGreen;
+
+	// Register dedicated analytical 15-axis SAT Box vs Box narrowphase collider
+	CollisionDispatch::sRegisterCollideShape(EShapeSubType::Box, EShapeSubType::Box, sCollideBoxVsBox);
 }
 
 JPH_NAMESPACE_END

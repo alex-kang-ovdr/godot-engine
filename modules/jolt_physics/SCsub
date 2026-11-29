@@ -165,13 +165,14 @@ if env["precision"] == "double":
 env_thirdparty = env_jolt.Clone()
 env_thirdparty.disable_warnings()
 
-# On mobile/web size-optimized builds (-Os/-Oz), promote ONLY the 5 hottest Jolt physics
+# On mobile/web size-optimized builds (-Os/-Oz), promote ONLY the 6 hottest Jolt physics
 # kernel TUs to -O3 (Clang/Emscripten ignore #pragma GCC optimize("O3"), so per-TU flags
-# keep binary growth under ~20 KB while accelerating broad-phase, GJK/EPA, and solver loops).
+# keep binary growth minimal while accelerating broad-phase, SAT Box-vs-Box, GJK/EPA, and solver loops).
 thirdparty_obj = []
 if env["platform"] in ("android", "ios", "web") and not env.msvc:
     jolt_hot_files = {
         thirdparty_dir + "Jolt/Physics/PhysicsSystem.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/Shape/BoxShape.cpp",
         thirdparty_dir + "Jolt/Physics/Collision/Shape/ConvexShape.cpp",
         thirdparty_dir + "Jolt/Physics/Constraints/ContactConstraintManager.cpp",
         thirdparty_dir + "Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.cpp",

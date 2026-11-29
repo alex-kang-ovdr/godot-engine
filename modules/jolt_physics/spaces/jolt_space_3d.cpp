@@ -51,6 +51,7 @@
 
 #include <Jolt/Physics/Collision/CollideShapeVsShapePerLeaf.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Physics/PhysicsScene.h>
 
 namespace {
@@ -162,6 +163,9 @@ JoltSpace3D::JoltSpace3D(JPH::JobSystem *p_job_system, JPH::TempAllocator *p_tem
 	settings.mUseBodyPairContactCache = JoltProjectSettings::body_pair_contact_cache_enabled;
 	settings.mAllowSleeping = JoltProjectSettings::sleep_allowed;
 
+	last_solver_vel_steps = settings.mNumVelocitySteps;
+	last_solver_pos_steps = settings.mNumPositionSteps;
+
 	physics_system->SetPhysicsSettings(settings);
 	physics_system->SetGravity(JPH::Vec3::sZero());
 	physics_system->SetContactListener(contact_listener);
@@ -221,7 +225,48 @@ void JoltSpace3D::step(float p_step) {
 
 	_pre_step(p_step);
 
+	if ((JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed) & 4) != 0) {
+		const JPH::uint32 active_rb = physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+		const JPH::uint base_vel = (JPH::uint)JoltProjectSettings::simulation_velocity_steps;
+		const JPH::uint base_pos = (JPH::uint)JoltProjectSettings::simulation_position_steps;
+		// Preserve stock (10 vel / 2 pos) up to 11,999 active bodies (100% bit-exact for normal/large scenes).
+		// Only engage velocity step scaling (6 vel, keeping pos_steps = 2 for clean stacking & sleep) on mega-scale (>= 12k) spikes.
+		const JPH::uint target_vel = (active_rb >= 12000U) ? MIN(base_vel, 6U) : base_vel;
+		const JPH::uint target_pos = base_pos;
+		if (target_vel != last_solver_vel_steps || target_pos != last_solver_pos_steps) {
+			JPH::PhysicsSettings settings = physics_system->GetPhysicsSettings();
+			settings.mNumVelocitySteps = target_vel;
+			settings.mNumPositionSteps = target_pos;
+			physics_system->SetPhysicsSettings(settings);
+			last_solver_vel_steps = target_vel;
+			last_solver_pos_steps = target_pos;
+		}
+	}
+
 	const JPH::EPhysicsUpdateError update_error = physics_system->Update(p_step, 1, temp_allocator, job_system);
+
+	if (unlikely(JPH::g_playforge_jolt_profile.load(std::memory_order_relaxed))) {
+		static uint64_t prof_tick = 0;
+		const auto &p = JPH::g_playforge_last_step_profile;
+		const int64_t t_end = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		if (p.active_rb >= 1000 && (prof_tick % 10 == 0 || (prof_tick >= 25 && prof_tick <= 65 && prof_tick % 5 == 0))) {
+			const double total_ms = (t_end - p.t_start_ns) * 1e-6;
+			const double find_ms = (p.t_find_end_ns - p.t_start_ns) * 1e-6;
+			const double fin_ms = (p.t_fin_end_ns - p.t_find_end_ns) * 1e-6;
+			const double vel_ms = (p.t_vel_end_ns - p.t_fin_end_ns) * 1e-6;
+			const double int_ms = (p.t_int_end_ns - p.t_vel_end_ns) * 1e-6;
+			const double pos_ms = (p.t_pos_end_ns - p.t_int_end_ns) * 1e-6;
+			const double rest_ms = (t_end - p.t_pos_end_ns) * 1e-6;
+			print_line(vformat("JOLT_PROF tick=%d total=%.2fms [find=%.2f fin=%.2f vel=%.2f int=%.2f pos=%.2f rest=%.2f] active=%d contacts=%d islands=%d max_isl=%d(can_sleep=%d, contacts=%d) steps=%d/%d",
+					(int64_t)prof_tick, total_ms, find_ms, fin_ms, vel_ms, int_ms, pos_ms, rest_ms,
+					(int64_t)p.active_rb, (int64_t)p.num_contacts, (int64_t)p.num_islands,
+					(int64_t)p.max_island_bodies, (int64_t)p.can_sleep_in_max_island, (int64_t)p.max_island_contacts,
+					(int64_t)last_solver_vel_steps, (int64_t)last_solver_pos_steps));
+		}
+		if (p.active_rb >= 1000) {
+			prof_tick++;
+		}
+	}
 
 	if ((update_error & JPH::EPhysicsUpdateError::ManifoldCacheFull) != JPH::EPhysicsUpdateError::None) {
 		WARN_PRINT_ONCE(vformat("Jolt Physics manifold cache exceeded capacity and contacts were ignored. "

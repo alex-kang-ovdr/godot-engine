@@ -1615,8 +1615,24 @@ void JoltPhysicsServer3D::set_active(bool p_active) {
 }
 
 void JoltPhysicsServer3D::init() {
+	const String env_stage4 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE4");
+	if (!env_stage4.is_empty() && env_stage4.is_valid_int()) {
+		JPH::g_playforge_stage4_flags.store(env_stage4.to_int(), std::memory_order_relaxed);
+	}
+	const String env_prof = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_PROFILE");
+	if (env_prof == "1" || env_prof == "true") {
+		JPH::g_playforge_jolt_profile.store(true, std::memory_order_relaxed);
+	}
 #ifndef WEB_ENABLED
-	const int worker_threads = MAX(1, OS::get_singleton()->get_processor_count() - 1);
+	int total_threads = OS::get_singleton()->get_processor_count();
+	const String env_threads = OS::get_singleton()->get_environment("PLAYFORGE_PHYSICS_THREADS");
+	if (!env_threads.is_empty() && env_threads.is_valid_int()) {
+		const int req = env_threads.to_int();
+		if (req >= 1 && req < total_threads) {
+			total_threads = req;
+		}
+	}
+	const int worker_threads = (total_threads <= 1) ? 0 : (total_threads - 1);
 	job_system = new JPH::JobSystemThreadPool(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, worker_threads);
 	godot_job_system = nullptr;
 #elif !defined(THREADS_ENABLED)
@@ -1645,6 +1661,10 @@ void JoltPhysicsServer3D::finish() {
 void JoltPhysicsServer3D::step(real_t p_step) {
 	if (!active) {
 		return;
+	}
+
+	if (temp_allocator != nullptr) {
+		temp_allocator->maybe_grow_for_next_step();
 	}
 
 	for (JoltSpace3D *active_space : active_spaces) {

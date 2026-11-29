@@ -183,6 +183,11 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	JPH_ASSERT(inDeltaTime >= 0.0f);
 
 	// Sync point for the broadphase. This will allow it to do clean up operations without having any mutexes locked yet.
+	const bool pf_prof = g_playforge_jolt_profile.load(std::memory_order_relaxed);
+	if (pf_prof) {
+		g_playforge_last_step_profile = PlayForgeStepProfile{};
+		g_playforge_last_step_profile.t_start_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
 	mBroadPhase->FrameSync();
 
 	// If there are no active bodies (and no step listener to wake them up) or there's no time delta
@@ -505,6 +510,8 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 			// This job will prepare the position update of all active bodies
 			step.mPreIntegrateVelocity = inJobSystem->CreateJob("PreIntegrateVelocity", cColorPreIntegrateVelocity, [&context, &step]()
 				{
+					if (g_playforge_jolt_profile.load(std::memory_order_relaxed))
+						g_playforge_last_step_profile.t_vel_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 					context.mPhysicsSystem->JobPreIntegrateVelocity(&context, &step);
 
 					JobHandle::sRemoveDependencies(step.mIntegrateVelocity);
@@ -541,6 +548,8 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 			// This job will update the positions and velocities for all bodies that need continuous collision detection
 			step.mResolveCCDContacts = inJobSystem->CreateJob("ResolveCCDContacts", cColorResolveCCDContacts, [&context, &step]()
 				{
+					if (g_playforge_jolt_profile.load(std::memory_order_relaxed))
+						g_playforge_last_step_profile.t_int_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 					context.mPhysicsSystem->JobResolveCCDContacts(&context, &step);
 
 					JobHandle::sRemoveDependencies(step.mSolvePositionConstraints);
@@ -568,6 +577,8 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 			// The soft body prepare job will create other jobs if needed
 			step.mSoftBodyPrepare = inJobSystem->CreateJob("SoftBodyPrepare", cColorSoftBodyPrepare, [&context, &step]()
 				{
+					if (g_playforge_jolt_profile.load(std::memory_order_relaxed))
+						g_playforge_last_step_profile.t_pos_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 					context.mPhysicsSystem->JobSoftBodyPrepare(&context, &step);
 				}, max_concurrency); // depends on: solve position constraints.
 
@@ -1395,11 +1406,30 @@ void PhysicsSystem::JobFinalizeIslands(PhysicsUpdateContext *ioContext)
 #endif
 
 	// Finish collecting the islands, at this point the active body list doesn't change so it's safe to access
+	const bool pf_prof = g_playforge_jolt_profile.load(std::memory_order_relaxed);
+	if (pf_prof)
+		g_playforge_last_step_profile.t_find_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+
 	mIslandBuilder.Finalize(mBodyManager.GetActiveBodiesUnsafe(EBodyType::RigidBody), mBodyManager.GetNumActiveBodies(EBodyType::RigidBody), mContactManager.GetNumConstraints(), ioContext->mTempAllocator);
 
 	// Prepare the large island splitter
 	if (mPhysicsSettings.mUseLargeIslandSplitter)
 		mLargeIslandSplitter.Prepare(mIslandBuilder, mBodyManager.GetNumActiveBodies(EBodyType::RigidBody), ioContext->mTempAllocator);
+
+	if (pf_prof) {
+		g_playforge_last_step_profile.t_fin_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		g_playforge_last_step_profile.active_rb = mBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
+		g_playforge_last_step_profile.num_contacts = mContactManager.GetNumConstraints();
+		g_playforge_last_step_profile.num_islands = mIslandBuilder.GetNumIslands();
+		if (mIslandBuilder.GetNumIslands() > 0) {
+			BodyID *bb, *be;
+			uint32 *cb, *ce;
+			mIslandBuilder.GetBodiesInIsland(0, bb, be);
+			mIslandBuilder.GetContactsInIsland(0, cb, ce);
+			g_playforge_last_step_profile.max_island_bodies = (uint32_t)(be - bb);
+			g_playforge_last_step_profile.max_island_contacts = (uint32_t)(ce - cb);
+		}
+	}
 }
 
 void PhysicsSystem::JobBodySetIslandIndex()
@@ -2529,6 +2559,8 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 		float time_before_sleep = mPhysicsSettings.mTimeBeforeSleep;
 		float max_movement = mPhysicsSettings.mPointVelocitySleepThreshold * time_before_sleep;
 
+		uint32_t pf_can_sleep_cnt = 0;
+		const bool pf_prof_isl0 = (inIslandIndex == 0) && g_playforge_jolt_profile.load(std::memory_order_relaxed);
 		for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
 		{
 			Body &body = mBodyManager.GetBody(*body_id);
@@ -2537,13 +2569,18 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 			body.CalculateWorldSpaceBoundsInternal();
 
 			// Update sleeping
-			all_can_sleep &= int(body.UpdateSleepStateInternal(ioContext->mStepDeltaTime, max_movement, time_before_sleep));
+			const int cs = int(body.UpdateSleepStateInternal(ioContext->mStepDeltaTime, max_movement, time_before_sleep));
+			all_can_sleep &= cs;
+			if (pf_prof_isl0)
+				pf_can_sleep_cnt += (uint32_t)cs;
 
 			// Reset force and torque
 			MotionProperties *mp = body.GetMotionProperties();
 			mp->ResetForce();
 			mp->ResetTorque();
 		}
+		if (pf_prof_isl0)
+			g_playforge_last_step_profile.can_sleep_in_max_island = pf_can_sleep_cnt;
 
 		// If all bodies indicate they can sleep we can deactivate them
 		if (all_can_sleep == int(ECanSleep::CanSleep))

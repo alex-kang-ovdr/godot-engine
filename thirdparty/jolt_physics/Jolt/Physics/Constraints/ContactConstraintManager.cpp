@@ -1493,6 +1493,47 @@ void ContactConstraintManager::SortContacts(uint32 *inConstraintIdxBegin, uint32
 {
 	JPH_PROFILE_FUNCTION();
 
+	const size_t count = size_t(inConstraintIdxEnd - inConstraintIdxBegin);
+	if (count >= 64 && (g_playforge_stage4_flags.load(std::memory_order_relaxed) & 16) != 0)
+	{
+		struct SortEntry
+		{
+			uint64 mSortKey;
+			uint32 mIdx;
+		};
+#if defined(JPH_CPU_WASM) && !defined(__EMSCRIPTEN_PTHREADS__)
+		static Array<SortEntry> s_entries;
+#else
+		thread_local Array<SortEntry> s_entries;
+#endif
+		s_entries.resize(count);
+		SortEntry *entries = s_entries.data();
+		for (size_t i = 0; i < count; ++i)
+		{
+			const uint32 idx = inConstraintIdxBegin[i];
+			entries[i] = { mConstraints[idx].mSortKey, idx };
+		}
+
+		QuickSort(entries, entries + count, [this](const SortEntry &inLHS, const SortEntry &inRHS) {
+			if (inLHS.mSortKey != inRHS.mSortKey)
+				return inLHS.mSortKey < inRHS.mSortKey;
+
+			const ContactConstraint &lhs = mConstraints[inLHS.mIdx];
+			const ContactConstraint &rhs = mConstraints[inRHS.mIdx];
+			if (lhs.mBody1 != rhs.mBody1)
+				return lhs.mBody1->GetID() < rhs.mBody1->GetID();
+			if (lhs.mBody2 != rhs.mBody2)
+				return lhs.mBody2->GetID() < rhs.mBody2->GetID();
+
+			JPH_ASSERT(inLHS.mIdx == inRHS.mIdx, "Hash collision, ordering will be inconsistent");
+			return false;
+		});
+
+		for (size_t i = 0; i < count; ++i)
+			inConstraintIdxBegin[i] = entries[i].mIdx;
+		return;
+	}
+
 	QuickSort(inConstraintIdxBegin, inConstraintIdxEnd, [this](uint32 inLHS, uint32 inRHS) {
 		const ContactConstraint &lhs = mConstraints[inLHS];
 		const ContactConstraint &rhs = mConstraints[inRHS];

@@ -110,12 +110,16 @@ func _make_world() -> SubViewport:
 
 
 func _spawn_pile(parent: Node3D, n: int) -> void:
-	var shape := BoxShape3D.new()
-	shape.size = Vector3(0.5, 0.5, 0.5)
+	# Stage 4B의 BoxShape::sCollideBoxVsBox 해석적 SAT와 일반 Convex(GJK/EPA + 4B GSK 워밍업) 경로를 모두 검증한다.
+	var box_shape := BoxShape3D.new()
+	box_shape.size = Vector3(0.5, 0.5, 0.5)
+	var cyl_shape := CylinderShape3D.new()
+	cyl_shape.radius = 0.25
+	cyl_shape.height = 0.5
 	for i in n:
 		var rb := RigidBody3D.new()
 		var c := CollisionShape3D.new()
-		c.shape = shape
+		c.shape = box_shape if (i % 2 == 0) else cyl_shape
 		rb.add_child(c)
 		rb.position = Vector3((i % 4) * 0.55 - 0.8, 0.3 + (i / 4) * 0.55, ((i / 2) % 2) * 0.55)
 		parent.add_child(rb)

@@ -26,7 +26,7 @@ class CalculateSolverSteps;
 class LargeIslandSplitter : public NonCopyable
 {
 private:
-	using					SplitMask = uint32;
+	using					SplitMask = uint64;
 
 public:
 	static constexpr uint	cNumSplits = sizeof(SplitMask) * 8;
@@ -168,7 +168,7 @@ public:
 
 private:
 	static constexpr uint	cSplitCombineTreshold = 32;							///< If the number of constraints + contacts in a split is lower than this, we will merge this split into the 'non-parallel split'
-	static constexpr uint	cBatchSize = 16;									///< Number of items to process in a constraint batch
+	static constexpr uint	cBatchSize = 64;									///< Number of items to process in a constraint batch (reduced atomic contention on mega-islands)
 
 	uint32					mNumActiveBodies = 0;								///< Cached number of active bodies
 
