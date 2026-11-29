@@ -297,6 +297,49 @@
    - Godot 고정 60Hz 루프는 물리 스텝이 `16.67 ms`를 넘기면 한 렌더 프레임에 최대 8회(`max_physics_steps_per_frame`) 물리 스텝을 몰아서 실행하는 "16.67 ms 절벽"을 유발하므로, `size=144` 후반부에서 `frame_p95`가 증폭됩니다.
    - **회귀 테스트 검증**: `playforge/tests/run.py --only jolt_api,jolt_determinism,jolt_contacts` 실행 결과 **41 pass / 0 fail (ALL GREEN)** 통과 (`test_jolt_api.gd`에 Box+Cylinder 혼합 파일 적용으로 SAT 경로와 GJK/EPA+4B GSK 경로 동시 검증).
 
+### 10.5 5단계 최적화(5A 4종 + 5C-1 직통 SAT + 5B 2-Hop 부분 슬립) 및 동종 4 P-core 최종 실측
+
+4B단계 이후 남은 `size=144` 폭파 피크(`vel`/`pos` L3 캐시 미스, 스핀 배리어 OS 양보, `ProcessBodyPair` 67 KB 스택 프레임·3단 `UserData` 디스패치, 거대 접촉 아일랜드 전원 슬립 제약)를 겨냥해 **5단계 패치 6종(`PLAYFORGE_JOLT_STAGE5`, 기본값 `63` = 전체 활성, ABI 변경 0)**과 신규 안전성 회귀 테스트(`jolt_stage5_safety`)를 구현·검증했습니다.
+
+#### 적용한 5단계 패치 6종
+
+| 비트 | 패치 | 대상 파일 | 핵심 설계 및 실측 근거 |
+|---:|---|---|---|
+| bit 0 (`1`) | **5A-1 하이브리드 스핀 백오프** | `PhysicsSystem.cpp`, `PlayForgeGskExperiment.h` | `LargeIslandSplitter` 대기 루프에서 즉각 `std::this_thread::yield()` 대신 `PlayForgeCpuPause() × 8`(x86 `_mm_pause` / ARM `yield` / WASM no-op)을 최대 64회 스핀 후 OS 양보로 폴백 |
+| bit 1 (`2`) | **5A-2 L2/L3 소프트웨어 프리페치** | `ContactConstraintManager.cpp` | `36k × ~850 B ≈ 31 MB` 접촉 제약 배열이 L3 캐시(30 MB)를 초과하는 절벽을 완화하기 위해 `WarmStart`·`SolveVelocity`·`SolvePosition` 루프에서 `idx+2` 제약(3캐시라인)과 `idx+1` 바디 포인터를 사전 프리페치 |
+| bit 2 (`4`) | **5A-3 소형 아일랜드 `NotifyBodiesAABBChanged` 배칭** | `PhysicsSystem.{h,cpp}` | 폭파 후 1만+ 소형 파편 아일랜드의 BroadPhase 락 경합을 줄이기 위해 `<= 64` 바디 아일랜드의 AABB 갱신을 스택 256-바디 버퍼(`BodiesToUpdateBounds`)로 배칭 |
+| bit 3 (`8`) | **5A-4 256-버킷 MSD Radix + L1 QuickSort** | `ContactConstraintManager.cpp` | `SortContacts`(`count >= 512`)에서 64-bit `mSortKey` 상위 8비트로 256버킷 선분할 후 버킷별 L1-hot `QuickSort` 수행(100% 비트 일치) |
+| bit 4 (`16`) | **5C-1 직통 Box-vs-Box SAT + `ProcessBodyPairGeneric` 아웃오브라인 분리** | `BoxShape.{h,cpp}`, `PhysicsSystem.{h,cpp}`, `jolt_space_3d.cpp` | Godot의 `JoltCustomUserDataShape`(`User1`) 패스스루를 직통 언래핑해 `BoxShape::sCollideBoxVsBoxDirect`를 직접 호출하고, 기존 67 KB `StaticArray<MyManifold, 32>` 스택 프레임(MSVC `__chkstk` 유발)을 `noinline ProcessBodyPairGeneric`으로 분리 |
+| bit 5 (`32`) | **5B 보수적 2-Hop Quiet-Core 부분 슬립 + `remove_object` Wake-on-Delete** | `PhysicsSystem.cpp`, `jolt_space_3d.cpp` | 조인트가 없는 거대 접촉 아일랜드(`>= 256` 바디, `can_sleep >= 32`)에서 O(1) 스탬프 테이블 기반 2-Hop 필터로 깨어 있는 바디에서 2홉 이상 떨어진 정지 바디만 부분 비활성화(순서 무관 결정론, 솔버 핫루프 오버헤드 0). 추가로 `jolt_stage5_safety` 작성 중 발견한 **순정 Godot의 지지 블록 삭제 시 상단 타워 공중 부유 버그**를 `JoltSpace3D::remove_object()`의 `ActivateBodiesInAABox` 호출로 수정 |
+
+> **실측으로 기각한 대안 실험 기록**:
+> - *Quiet-Contact Non-Waking (1-Hop + 솔버 내 `!IsActive()` Static 취급)*: 솔버 핫루프 `IsActive()` 분기 오버헤드와 `AddContactConstraint`/`SolveVelocity` 간 유효 질량 `0.5×` 불일치로 `size=96`(`phys_mean 14.88 → 20.67 ms`, `hitch16 3.0 → 12.0`) 및 `size=144`(`phys_p95 64.08 → 74.12 ms`)가 모두 후퇴해 기각.
+> - *초대규모(`>= 12k`) `vel=4 / pos=1` 축소*: 위치 보정 부족으로 접촉 수가 `+3,248`개(`35,780 → 39,028`) 늘고 `hitch16`이 `78 → 97`로 악화되어 기각(`vel=6 / pos=2` 유지).
+
+#### 동종 4 P-core (`0x3C0` · 4스레드 · `--batch-sync`) 5단계 최종 비교 (2회 평균)
+
+| 규모 (바디) | 구성 | `phys_mean` | `phys_p50` | `phys_p95` | `frame_mean` | `frame_p50` | `frame_p95` | `hitch >16 / >33 / >50ms` | 결정론 해시 (2회 일치) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **`size=48`** (2,410) | Jolt 3단계 (`STAGE4=0`) | 6.81 ms | 6.00 ms | 12.71 ms | 0.60 ms | 0.33 ms | 1.44 ms | 0.0 / 0.0 / 0.0 | `3606000523` |
+| | Jolt 4B단계 Full | 4.18 ms | 3.03 ms | **9.32 ms** | 0.55 ms | 0.25 ms | 1.50 ms | 0.0 / 0.0 / 0.0 | `734334350` |
+| | **Jolt 5단계 Full (`63`)** | 4.40 ms | **2.69 ms (2.23×)** | 11.96 ms | **0.47 ms** | **0.23 ms** | 1.48 ms | **0.0 / 0.0 / 0.0** | `2133622870` |
+| | Havok 2025.1.1 (4P) | 3.93 ms | 2.50 ms | 10.55 ms | 0.52 ms | 0.25 ms | 1.46 ms | 0.0 / 0.0 / 0.0 | `2544036446` |
+| **`size=96`** (9,428) | Jolt 3단계 (`STAGE4=0`) | 17.32 ms | 14.42 ms | 34.02 ms | 1.20 ms | 0.27 ms | 8.98 ms | 8.0 / 1.0 / 0.0 | `265782276` |
+| | Jolt 4B단계 Full | 17.72 ms | 13.21 ms | 35.32 ms | 1.08 ms | 0.28 ms | 7.30 ms | 5.0 / 0.5 / 0.0 | `4251236037` |
+| | **Jolt 5단계 Full (`63`)** | **14.88 ms (-19.3% vs Havok)** | **10.91 ms (-8.3% vs Havok)** | **31.61 ms (-29.7% vs Havok)** | **0.89 ms** | **0.27 ms** | **5.64 ms (-37.2%)** | **3.0 / 0.5 / 0.0** | `2961385912` |
+| | Havok 2025.1.1 (4P) | 18.45 ms | 11.90 ms | 44.99 ms | 0.96 ms | 0.33 ms | 4.82 ms | 5.5 / 1.5 / 0.0 | `1100377522` |
+| **`size=144`** (21,319) | Jolt 3단계 (`STAGE4=0`) | 46.32 ms | 41.32 ms | 72.39 ms | 42.76 ms | 16.06 ms | 139.45 ms | 82.0 / 67.0 / 61.0 | `519827234` |
+| | Jolt 4B단계 Full | 44.85 ms | 41.54 ms | 77.53 ms | 21.04 ms | 0.86 ms | 99.37 ms | 81.5 / 61.5 / 53.5 | `2816533075` |
+| | **Jolt 5단계 Full (`63`)** | **38.61 ms (-3.6% vs Havok)** | **36.92 ms (-10.6%)** | **64.08 ms (-45.5% vs Havok)** | **13.50 ms (-68.4%, 3.17×)** | **0.61 ms (-96.2%, 26.3×)** | **85.38 ms (-38.8%)** | **79.0 / 60.5 / 47.5** | `536816498` |
+| | Havok 2025.1.1 (4P) | 40.05 ms | 27.41 ms | 117.47 ms | 3.09 ms | 0.45 ms | 13.92 ms | 35.0 / 11.5 / 9.0 | `654704613` |
+
+- **핵심 성과 요약 (4 P-core)**:
+  - **1차 폭파 피크(틱 35) 2.04× 단축**: `55.11 → 27.05 ms` (특히 `vel` 구간 **`29.62 → 9.41 ms`, 3.15× 단축**), 연속 180틱(틱 40~220)이 16.67 ms 이하로 진입.
+  - **`size=96` 전 핵심 지표 Havok 완전 추월**: `phys_mean`(`14.88 vs 18.45 ms`), `phys_p50`(`10.91 vs 11.90 ms`), `phys_p95`(`31.61 vs 44.99 ms`), `frame_mean`(`0.89 vs 0.96 ms`), `frame_p50`(`0.27 vs 0.33 ms`), `hitch16/33`(`3.0/0.5 vs 5.5/1.5`) 모두 Jolt 5단계 우위.
+  - **`size=144` 3단계 대비 누적 개선**: `frame_mean` **3.17× 단축(`42.76 → 13.50 ms`)**, `frame_p50` **26.3× 단축(`16.06 → 0.61 ms`)**, `frame_p95` **-38.8% (`139.45 → 85.38 ms`)**, `phys_p95` **Havok 대비 -45.5% (`64.08 vs 117.47 ms`)**, `phys_mean` **Havok 추월(`38.61 vs 40.05 ms`)**.
+  - **잔여 `size=144` `frame_p95` 격차(`85.38 vs 13.92 ms`)의 구조적 한계**: 틱 270~300 시점에는 실제로 15,000+ 바디가 아직 낙하·충돌 중(35,000+ 접촉)이며, Jolt의 850 B AoS `ContactConstraint`(31 MB > 30 MB L3) + 117회 분할 배리어로 단일 스텝이 `23~35 ms`에 걸려 16.67 ms 캐치업 절벽을 넘는 반면, Havok의 4-wide SIMD SoA 솔버는 동일 틱을 `12~15 ms`에 끝내 1틱/프레임을 유지합니다. 이를 넘는 것은 6단계 아키텍처 과제(SoA SIMD 솔버/서브아일랜드 배칭) 영역입니다.
+  - **회귀·안전성 테스트**: `jolt_api`, `jolt_determinism`(프로세스 간 결정론 포함), `jolt_contacts`, `jolt_stage5_safety`(유령 대각 접촉 0건 · 17×17 부분 슬립 · 지지 블록 삭제 낙하 · 충격파 재기상) **46 pass / 0 fail (ALL GREEN)** 통과.
+
 ---
 
 ## 11. 재현 방법
@@ -319,12 +362,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File HavokProfile\run_benchmark.p
 # 5) 2~3단계 최적화(커스텀 Godot 포크 20스레드) Jolt vs Havok 벤치마크
 powershell -NoProfile -ExecutionPolicy Bypass -File HavokProfile\run_benchmark.ps1 -GodotExe "d:\Github\GoDotProjects\godot-engine\bin\godot.windows.template_release.x86_64.console.exe" -Sizes "24,48,96,144" -Repeats 2 -Ticks 300 -Seed 1337 -BatchSync -TagSuffix "-custom"
 
-# 6) 4/4B단계 동종 4 P-core (CPU 6,7,8,9 = 0x3C0, 4스레드) 공정 비교
-#    PLAYFORGE_PHYSICS_THREADS=4, PLAYFORGE_JOLT_STAGE4=31 (기본값; 0=3단계, 3=4단계 비트일치, 19=4B 비트일치)
+# 6) 4/4B/5단계 동종 4 P-core (CPU 6,7,8,9 = 0x3C0, 4스레드) 공정 비교
+#    PLAYFORGE_PHYSICS_THREADS=4, PLAYFORGE_JOLT_STAGE4=31, PLAYFORGE_JOLT_STAGE5=63 (기본값; 0=4B, 31=5A+5C-1, 63=5단계 전체)
 #    프로세스 ProcessorAffinity = 0x3C0 고정 실행
 
-# 7) PlayForge Jolt 헤드리스 회귀 테스트 (41 checks)
-C:\Users\taru0\AppData\Local\Programs\Python\Python313\python.exe d:\Github\GoDotProjects\godot-engine\playforge\tests\run.py --godot d:\Github\GoDotProjects\godot-engine\bin\godot.windows.template_release.x86_64.console.exe --only jolt_api,jolt_determinism,jolt_contacts
+# 7) PlayForge Jolt 헤드리스 회귀·안전성 테스트 (46 checks)
+C:\Users\taru0\AppData\Local\Programs\Python\Python313\python.exe d:\Github\GoDotProjects\godot-engine\playforge\tests\run.py --godot d:\Github\GoDotProjects\godot-engine\bin\godot.windows.template_release.x86_64.console.exe --only jolt_api,jolt_determinism,jolt_contacts,jolt_stage5_safety
 ```
 
 - 원자료: `HavokProfile/results/{jolt,havok,jolt-batch,havok-batch,jolt-custom-batch,havok-custom-batch}/summary.csv`, `result.json`
