@@ -1619,6 +1619,10 @@ void JoltPhysicsServer3D::init() {
 	if (!env_stage4.is_empty() && env_stage4.is_valid_int()) {
 		JPH::g_playforge_stage4_flags.store(env_stage4.to_int(), std::memory_order_relaxed);
 	}
+	const String env_stage5 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE5");
+	if (!env_stage5.is_empty() && env_stage5.is_valid_int()) {
+		JPH::g_playforge_stage5_flags.store(env_stage5.to_int(), std::memory_order_relaxed);
+	}
 	const String env_prof = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_PROFILE");
 	if (env_prof == "1" || env_prof == "true") {
 		JPH::g_playforge_jolt_profile.store(true, std::memory_order_relaxed);

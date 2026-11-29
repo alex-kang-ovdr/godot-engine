@@ -1503,18 +1503,12 @@ void ContactConstraintManager::SortContacts(uint32 *inConstraintIdxBegin, uint32
 		};
 #if defined(JPH_CPU_WASM) && !defined(__EMSCRIPTEN_PTHREADS__)
 		static Array<SortEntry> s_entries;
+		static Array<SortEntry> s_radix_tmp;
 #else
 		thread_local Array<SortEntry> s_entries;
+		thread_local Array<SortEntry> s_radix_tmp;
 #endif
-		s_entries.resize(count);
-		SortEntry *entries = s_entries.data();
-		for (size_t i = 0; i < count; ++i)
-		{
-			const uint32 idx = inConstraintIdxBegin[i];
-			entries[i] = { mConstraints[idx].mSortKey, idx };
-		}
-
-		QuickSort(entries, entries + count, [this](const SortEntry &inLHS, const SortEntry &inRHS) {
+		auto cmp_entry = [this](const SortEntry &inLHS, const SortEntry &inRHS) {
 			if (inLHS.mSortKey != inRHS.mSortKey)
 				return inLHS.mSortKey < inRHS.mSortKey;
 
@@ -1527,7 +1521,63 @@ void ContactConstraintManager::SortContacts(uint32 *inConstraintIdxBegin, uint32
 
 			JPH_ASSERT(inLHS.mIdx == inRHS.mIdx, "Hash collision, ordering will be inconsistent");
 			return false;
-		});
+		};
+
+		s_entries.resize(count);
+		SortEntry *entries = s_entries.data();
+
+		// Stage 5A-4: 256-bucket MSD Radix partition on top 8 bits of the 64-bit hash key, then L1-hot QuickSort per bucket (100% bit-exact)
+		if (count >= 512 && (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 8) != 0)
+		{
+			uint32 bucket_counts[256] = {};
+			for (size_t i = 0; i < count; ++i)
+			{
+				const uint32 idx = inConstraintIdxBegin[i];
+				const uint64 key = mConstraints[idx].mSortKey;
+				entries[i] = { key, idx };
+				bucket_counts[uint32(key >> 56)]++;
+			}
+
+			uint32 bucket_offsets[256];
+			uint32 running = 0;
+			for (uint32 b = 0; b < 256; ++b)
+			{
+				bucket_offsets[b] = running;
+				running += bucket_counts[b];
+			}
+
+			s_radix_tmp.resize(count);
+			SortEntry *dst = s_radix_tmp.data();
+			uint32 write_pos[256];
+			memcpy(write_pos, bucket_offsets, sizeof(write_pos));
+			for (size_t i = 0; i < count; ++i)
+			{
+				const SortEntry &e = entries[i];
+				dst[write_pos[uint32(e.mSortKey >> 56)]++] = e;
+			}
+
+			for (uint32 b = 0; b < 256; ++b)
+			{
+				const uint32 n = bucket_counts[b];
+				if (n > 1)
+				{
+					SortEntry *b_begin = dst + bucket_offsets[b];
+					QuickSort(b_begin, b_begin + n, cmp_entry);
+				}
+			}
+
+			for (size_t i = 0; i < count; ++i)
+				inConstraintIdxBegin[i] = dst[i].mIdx;
+			return;
+		}
+
+		for (size_t i = 0; i < count; ++i)
+		{
+			const uint32 idx = inConstraintIdxBegin[i];
+			entries[i] = { mConstraints[idx].mSortKey, idx };
+		}
+
+		QuickSort(entries, entries + count, cmp_entry);
 
 		for (size_t i = 0; i < count; ++i)
 			inConstraintIdxBegin[i] = entries[i].mIdx;
@@ -1626,8 +1676,27 @@ void ContactConstraintManager::WarmStartVelocityConstraints(const uint32 *inCons
 {
 	JPH_PROFILE_FUNCTION();
 
+	const bool do_prefetch = (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 2) != 0;
+
 	for (const uint32 *constraint_idx = inConstraintIdxBegin; constraint_idx < inConstraintIdxEnd; ++constraint_idx)
 	{
+		if (do_prefetch)
+		{
+			if (constraint_idx + 2 < inConstraintIdxEnd)
+			{
+				const char *pf_c = reinterpret_cast<const char *>(&mConstraints[constraint_idx[2]]);
+				PlayForgePrefetch(pf_c);
+				PlayForgePrefetch(pf_c + 64);
+				PlayForgePrefetch(pf_c + 128);
+			}
+			if (constraint_idx + 1 < inConstraintIdxEnd)
+			{
+				const ContactConstraint &next_c = mConstraints[constraint_idx[1]];
+				PlayForgePrefetch(next_c.mBody1);
+				PlayForgePrefetch(next_c.mBody2);
+			}
+		}
+
 		ContactConstraint &constraint = mConstraints[*constraint_idx];
 
 		// Fetch bodies
@@ -1729,8 +1798,27 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 
 	bool any_impulse_applied = false;
 
+	const bool do_prefetch = (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 2) != 0;
+
 	for (const uint32 *constraint_idx = inConstraintIdxBegin; constraint_idx < inConstraintIdxEnd; ++constraint_idx)
 	{
+		if (do_prefetch)
+		{
+			if (constraint_idx + 2 < inConstraintIdxEnd)
+			{
+				const char *pf_c = reinterpret_cast<const char *>(&mConstraints[constraint_idx[2]]);
+				PlayForgePrefetch(pf_c);
+				PlayForgePrefetch(pf_c + 64);
+				PlayForgePrefetch(pf_c + 128);
+			}
+			if (constraint_idx + 1 < inConstraintIdxEnd)
+			{
+				const ContactConstraint &next_c = mConstraints[constraint_idx[1]];
+				PlayForgePrefetch(next_c.mBody1);
+				PlayForgePrefetch(next_c.mBody2);
+			}
+		}
+
 		ContactConstraint &constraint = mConstraints[*constraint_idx];
 
 		// Fetch bodies
@@ -1807,8 +1895,27 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 
 	bool any_impulse_applied = false;
 
+	const bool do_prefetch = (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 2) != 0;
+
 	for (const uint32 *constraint_idx = inConstraintIdxBegin; constraint_idx < inConstraintIdxEnd; ++constraint_idx)
 	{
+		if (do_prefetch)
+		{
+			if (constraint_idx + 2 < inConstraintIdxEnd)
+			{
+				const char *pf_c = reinterpret_cast<const char *>(&mConstraints[constraint_idx[2]]);
+				PlayForgePrefetch(pf_c);
+				PlayForgePrefetch(pf_c + 64);
+				PlayForgePrefetch(pf_c + 128);
+			}
+			if (constraint_idx + 1 < inConstraintIdxEnd)
+			{
+				const ContactConstraint &next_c = mConstraints[constraint_idx[1]];
+				PlayForgePrefetch(next_c.mBody1);
+				PlayForgePrefetch(next_c.mBody2);
+			}
+		}
+
 		ContactConstraint &constraint = mConstraints[*constraint_idx];
 
 		// Fetch bodies

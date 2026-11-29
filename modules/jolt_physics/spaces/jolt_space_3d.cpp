@@ -38,6 +38,7 @@
 #include "../misc/jolt_stream_wrappers.h"
 #include "../objects/jolt_area_3d.h"
 #include "../objects/jolt_body_3d.h"
+#include "../shapes/jolt_custom_shape_type.h"
 #include "../shapes/jolt_shape_3d.h"
 #include "jolt_body_activation_listener_3d.h"
 #include "jolt_contact_listener_3d.h"
@@ -190,6 +191,13 @@ JoltSpace3D::JoltSpace3D(JPH::JobSystem *p_job_system, JPH::TempAllocator *p_tem
 	physics_system->SetCombineRestitution([](const JPH::Body &p_body1, const JPH::SubShapeID &p_sub_shape_id1, const JPH::Body &p_body2, const JPH::SubShapeID &p_sub_shape_id2) {
 		return CLAMP(p_body1.GetRestitution() + p_body2.GetRestitution(), 0.0f, 1.0f);
 	});
+
+	// Stage 5C-1: Inform Jolt that OVERRIDE_USER_DATA is a pure pass-through DecoratedShape,
+	// non-sensor SetSimCollideBodyVsBody delegates straight to sDefaultSimCollideBodyVsBody,
+	// and JoltContactListener3D does not override OnContactValidate.
+	JPH::g_playforge_passthrough_decorated_subtype.store((uint8_t)JoltCustomShapeSubType::OVERRIDE_USER_DATA, std::memory_order_relaxed);
+	JPH::g_playforge_default_non_sensor_collide.store(true, std::memory_order_relaxed);
+	JPH::g_playforge_skip_contact_validate.store(true, std::memory_order_relaxed);
 }
 
 JoltSpace3D::~JoltSpace3D() {
@@ -502,11 +510,27 @@ JPH::Body *JoltSpace3D::add_object(const JoltObject3D &p_object, const JPH::Soft
 void JoltSpace3D::remove_object(const JPH::BodyID &p_jolt_id) {
 	JPH::BodyInterface &body_iface = get_body_iface();
 
+	JPH::AABox wake_bounds;
+	bool should_wake_neighbors = false;
+
 	if (!pending_objects_sleeping.erase_unordered(p_jolt_id) && !pending_objects_awake.erase_unordered(p_jolt_id)) {
+		if (JoltPhysicsServer3D::get_singleton()->is_active() && physics_system->GetNumBodies() > 1) {
+			const JPH::BodyLockRead lock(physics_system->GetBodyLockInterfaceNoLock(), p_jolt_id);
+			if (lock.SucceededAndIsInBroadPhase() && !lock.GetBody().IsSensor()) {
+				wake_bounds = lock.GetBody().GetWorldSpaceBounds();
+				wake_bounds.ExpandBy(JPH::Vec3::sReplicate(0.05f));
+				should_wake_neighbors = true;
+			}
+		}
 		body_iface.RemoveBody(p_jolt_id);
 	}
 
 	body_iface.DestroyBody(p_jolt_id);
+
+	// Stage 5B safety: wake resting/sleeping bodies whose support was just removed (prevents floating towers/debris).
+	if (should_wake_neighbors) {
+		body_iface.ActivateBodiesInAABox(wake_bounds, JPH::BroadPhaseLayerFilter(), JPH::ObjectLayerFilter());
+	}
 
 	// If we're never going to step this space, like in the editor viewport, we need to manually clean up Jolt's broad phase instead, otherwise performance can degrade when doing things like switching scenes.
 	// We'll never actually have zero bodies in any space though, since we always have the default area, so we check if there's one or fewer left instead.

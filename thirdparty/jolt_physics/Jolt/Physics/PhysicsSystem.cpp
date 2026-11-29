@@ -18,7 +18,9 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideConvexVsTriangles.h>
 #include <Jolt/Physics/Collision/ManifoldBetweenTwoFaces.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/SimShapeFilterWrapper.h>
 #include <Jolt/Physics/Collision/InternalEdgeRemovingCollector.h>
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
@@ -1117,6 +1119,97 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 		if (body_pair_handle == nullptr)
 			return; // Out of cache space
 
+		// Stage 5C-1: Direct Box-vs-Box fast-path bypassing 67KB ReductionCollideShapeCollector stack frame,
+		// 3-deep UserData DecoratedShape dispatch, CollideShapeResult face copies, and virtual collector calls.
+		bool used_box_direct = false;
+		if ((g_playforge_stage5_flags.load(std::memory_order_relaxed) & 16) != 0
+			&& (g_playforge_stage4_flags.load(std::memory_order_relaxed) & 8) != 0
+			&& !(body1->IsSensor() || body2->IsSensor())
+			&& mSimShapeFilter == nullptr
+			&& g_playforge_default_non_sensor_collide.load(std::memory_order_relaxed)
+			&& g_playforge_skip_contact_validate.load(std::memory_order_relaxed))
+		{
+			const uint8_t passthrough_sub = g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed);
+			const Shape *s1 = body1->GetShape();
+			if ((uint8_t)s1->GetSubType() == passthrough_sub)
+				s1 = static_cast<const DecoratedShape *>(s1)->GetInnerShape();
+			const Shape *s2 = body2->GetShape();
+			if ((uint8_t)s2->GetSubType() == passthrough_sub)
+				s2 = static_cast<const DecoratedShape *>(s2)->GetInnerShape();
+
+			if (s1->GetSubType() == EShapeSubType::Box && s2->GetSubType() == EShapeSubType::Box)
+			{
+				used_box_direct = true;
+				const RVec3 offset = body1->GetCenterOfMassPosition();
+				const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
+				const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
+				ContactManifold manifold;
+				if (BoxShape::sCollideBoxVsBoxDirect(
+					static_cast<const BoxShape *>(s1),
+					static_cast<const BoxShape *>(s2),
+					transform1,
+					transform2,
+					mPhysicsSettings.mSpeculativeContactDistance,
+					mPhysicsSettings.mSpeculativeContactDistance + mPhysicsSettings.mManifoldTolerance,
+					offset,
+					manifold))
+				{
+					constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+				}
+			}
+		}
+
+		if (!used_box_direct)
+			ProcessBodyPairGeneric(ioContactAllocator, body1, body2, body_pair_handle, constraint_created);
+
+		if (g_playforge_gsk_tls.has_out_axis)
+			mContactManager.SetBodyPairGskAxis(body_pair_handle, *body1, *body2, g_playforge_gsk_tls.out_axis);
+
+	#ifdef JPH_TRACK_SIMULATION_STATS
+		// Track time spent processing collision for this body pair
+		uint64 num_ticks = GetProcessorTickCount() - start_ticks;
+		if (body1->GetMotionType() > body2->GetMotionType())
+		{
+			// Assign all ticks to the body with the higher motion type
+			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
+		}
+		else
+		{
+			// When two bodies with the same motion type are involved, we give both bodies half the ticks
+			JPH_ASSERT(body1->GetMotionType() == body2->GetMotionType());
+			num_ticks /= 2;
+			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
+			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
+		}
+	#endif
+	}
+
+	// If a contact constraint was created, we need to do some extra work
+	if (constraint_created)
+	{
+		// Wake up sleeping bodies
+		BodyID body_ids[2];
+		int num_bodies = 0;
+		if (body1->IsDynamic() && !body1->IsActive())
+			body_ids[num_bodies++] = body1->GetID();
+		if (body2->IsDynamic() && !body2->IsActive())
+			body_ids[num_bodies++] = body2->GetID();
+		if (num_bodies > 0)
+			mBodyManager.ActivateBodies(body_ids, num_bodies);
+
+		// Link the two bodies
+		mIslandBuilder.LinkBodies(body1->GetIndexInActiveBodiesInternal(), body2->GetIndexInActiveBodiesInternal());
+	}
+
+	if (track_stats)
+	{
+		const auto np_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - np_t0).count();
+		g_playforge_gsk_stats.narrow_phase_ns.fetch_add((uint64_t)np_ns, std::memory_order_relaxed);
+	}
+}
+
+void PhysicsSystem::ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator, Body *body1, Body *body2, ContactConstraintManager::BodyPairHandle body_pair_handle, bool &constraint_created)
+{
 		// Create the query settings
 		CollideShapeSettings settings;
 		settings.mCollectFacesMode = ECollectFacesMode::CollectFaces;
@@ -1351,51 +1444,6 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 
 			constraint_created = collector.mConstraintCreated;
 		}
-
-		if (g_playforge_gsk_tls.has_out_axis)
-			mContactManager.SetBodyPairGskAxis(body_pair_handle, *body1, *body2, g_playforge_gsk_tls.out_axis);
-
-	#ifdef JPH_TRACK_SIMULATION_STATS
-		// Track time spent processing collision for this body pair
-		uint64 num_ticks = GetProcessorTickCount() - start_ticks;
-		if (body1->GetMotionType() > body2->GetMotionType())
-		{
-			// Assign all ticks to the body with the higher motion type
-			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
-		}
-		else
-		{
-			// When two bodies with the same motion type are involved, we give both bodies half the ticks
-			JPH_ASSERT(body1->GetMotionType() == body2->GetMotionType());
-			num_ticks /= 2;
-			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
-			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
-		}
-	#endif
-	}
-
-	// If a contact constraint was created, we need to do some extra work
-	if (constraint_created)
-	{
-		// Wake up sleeping bodies
-		BodyID body_ids[2];
-		int num_bodies = 0;
-		if (body1->IsDynamic() && !body1->IsActive())
-			body_ids[num_bodies++] = body1->GetID();
-		if (body2->IsDynamic() && !body2->IsActive())
-			body_ids[num_bodies++] = body2->GetID();
-		if (num_bodies > 0)
-			mBodyManager.ActivateBodies(body_ids, num_bodies);
-
-		// Link the two bodies
-		mIslandBuilder.LinkBodies(body1->GetIndexInActiveBodiesInternal(), body2->GetIndexInActiveBodiesInternal());
-	}
-
-	if (track_stats)
-	{
-		const auto np_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - np_t0).count();
-		g_playforge_gsk_stats.narrow_phase_ns.fetch_add((uint64_t)np_ns, std::memory_order_relaxed);
-	}
 }
 
 void PhysicsSystem::JobFinalizeIslands(PhysicsUpdateContext *ioContext)
@@ -1466,6 +1514,8 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 	float warm_start_impulse_ratio = ioStep->mIsFirst? ioContext->mWarmStartImpulseRatio : 1.0f;
 
 	bool check_islands = true, check_split_islands = mPhysicsSettings.mUseLargeIslandSplitter;
+	const bool use_spin_backoff = (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 1) != 0;
+	uint32 wait_spins = 0;
 	for (;;)
 	{
 		// First try to get work from large islands
@@ -1478,6 +1528,7 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{
+					wait_spins = 0;
 				#ifdef JPH_TRACK_SIMULATION_STATS
 					uint64 start_tick = GetProcessorTickCount();
 				#endif
@@ -1615,6 +1666,7 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		#endif
 
 			// We processed work, loop again
+			wait_spins = 0;
 			continue;
 		}
 
@@ -1625,8 +1677,17 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		}
 		else if (check_split_islands)
 		{
-			// If there are split islands, but we didn't do any work, give up a time slice
-			std::this_thread::yield();
+			// Stage 5A-1: Short CPU pause spin before falling back to OS SwitchToThread() yield
+			if (use_spin_backoff && wait_spins < 64)
+			{
+				for (int s = 0; s < 8; ++s)
+					PlayForgeCpuPause();
+				++wait_spins;
+			}
+			else
+			{
+				std::this_thread::yield();
+			}
 		}
 		else
 		{
@@ -2541,7 +2602,51 @@ private:
 	BodyID *				mBodiesToSleepCur;
 };
 
-void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *ioStep, BodiesToSleep &ioBodiesToSleep)
+class PhysicsSystem::BodiesToUpdateBounds
+{
+public:
+	static constexpr int	cBufferSize = 256;
+	static constexpr int	cMaxBatchCount = 64;
+
+	inline					BodiesToUpdateBounds(BroadPhase *inBroadPhase, BodyID *inBuffer, bool inEnabled) :
+		mBroadPhase(inBroadPhase), mBuffer(inBuffer), mCur(inBuffer), mEnabled(inEnabled) { }
+
+	inline					~BodiesToUpdateBounds()
+	{
+		Flush();
+	}
+
+	inline void				Flush()
+	{
+		int count = int(mCur - mBuffer);
+		if (count > 0)
+		{
+			mBroadPhase->NotifyBodiesAABBChanged(mBuffer, count, false);
+			mCur = mBuffer;
+		}
+	}
+
+	inline void				NotifyChanged(BodyID *inBegin, int inCount)
+	{
+		if (!mEnabled || inCount > cMaxBatchCount)
+		{
+			mBroadPhase->NotifyBodiesAABBChanged(inBegin, inCount, false);
+			return;
+		}
+		if (int(mCur - mBuffer) + inCount > cBufferSize)
+			Flush();
+		memcpy(mCur, inBegin, inCount * sizeof(BodyID));
+		mCur += inCount;
+	}
+
+private:
+	BroadPhase *			mBroadPhase;
+	BodyID *				mBuffer;
+	BodyID *				mCur;
+	bool					mEnabled;
+};
+
+void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *ioStep, BodiesToSleep &ioBodiesToSleep, BodiesToUpdateBounds &ioBodiesToUpdateBounds)
 {
 	// Get the bodies that belong to this island
 	BodyID *bodies_begin, *bodies_end;
@@ -2560,7 +2665,47 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 		float max_movement = mPhysicsSettings.mPointVelocitySleepThreshold * time_before_sleep;
 
 		uint32_t pf_can_sleep_cnt = 0;
+		const uint32 island_body_count = uint32(bodies_end - bodies_begin);
 		const bool pf_prof_isl0 = (inIslandIndex == 0) && g_playforge_jolt_profile.load(std::memory_order_relaxed);
+		bool pf_try_partial = mPhysicsSettings.mAllowSleeping
+			&& island_body_count >= 256
+			&& (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 32) != 0;
+		if (pf_try_partial)
+		{
+			// Never partially sleep islands containing non-contact constraints (joints/ragdolls/vehicles)
+			uint32 *jc_begin = nullptr, *jc_end = nullptr;
+			if (mIslandBuilder.GetConstraintsInIsland(inIslandIndex, jc_begin, jc_end))
+				pf_try_partial = false;
+		}
+
+#if defined(JPH_CPU_WASM) && !defined(__EMSCRIPTEN_PTHREADS__)
+		static Array<uint32> s_ps_stamps;
+		static uint32 s_ps_epoch = 4;
+		static Array<BodyID> s_ps_sleep_ids;
+#else
+		thread_local Array<uint32> s_ps_stamps;
+		thread_local uint32 s_ps_epoch = 4;
+		thread_local Array<BodyID> s_ps_sleep_ids;
+#endif
+		uint32 ps_can_sleep = 0, ps_hop1 = 0, ps_hop2 = 0;
+		uint32 *ps_stamps = nullptr;
+		if (pf_try_partial)
+		{
+			const size_t max_bodies = mBodyManager.GetMaxBodies();
+			if (s_ps_stamps.size() < max_bodies)
+				s_ps_stamps.resize(max_bodies, 0);
+			if (s_ps_epoch >= 0xFFFFFFF0u)
+			{
+				memset(s_ps_stamps.data(), 0, s_ps_stamps.size() * sizeof(uint32));
+				s_ps_epoch = 4;
+			}
+			ps_can_sleep = s_ps_epoch;
+			ps_hop1 = s_ps_epoch + 1;
+			ps_hop2 = s_ps_epoch + 2;
+			s_ps_epoch += 4;
+			ps_stamps = s_ps_stamps.data();
+		}
+
 		for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
 		{
 			Body &body = mBodyManager.GetBody(*body_id);
@@ -2571,8 +2716,12 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 			// Update sleeping
 			const int cs = int(body.UpdateSleepStateInternal(ioContext->mStepDeltaTime, max_movement, time_before_sleep));
 			all_can_sleep &= cs;
-			if (pf_prof_isl0)
-				pf_can_sleep_cnt += (uint32_t)cs;
+			if (cs)
+			{
+				++pf_can_sleep_cnt;
+				if (pf_try_partial && body.IsDynamic() && !body.IsSensor())
+					ps_stamps[body_id->GetIndex()] = ps_can_sleep;
+			}
 
 			// Reset force and torque
 			MotionProperties *mp = body.GetMotionProperties();
@@ -2584,7 +2733,59 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 
 		// If all bodies indicate they can sleep we can deactivate them
 		if (all_can_sleep == int(ECanSleep::CanSleep))
+		{
 			ioBodiesToSleep.PutToSleep(bodies_begin, bodies_end);
+		}
+		else if (pf_try_partial && pf_can_sleep_cnt >= 32)
+		{
+			// Stage 5B: Conservative 2-Hop Quiet-Core Partial Island Deactivation.
+			// Deactivate only CanSleep dynamic bodies separated by >= 2 contact hops from any
+			// awake Dynamic/Kinematic body (order-independent, zero solver hot-loop overhead,
+			// 100% stock Jolt wake semantics when any neighbor wakes or collides).
+			uint32 *contacts_begin = nullptr, *contacts_end = nullptr;
+			if (mIslandBuilder.GetContactsInIsland(inIslandIndex, contacts_begin, contacts_end))
+			{
+				// Hop 1: mark CanSleep bodies directly touching an awake Dynamic or Kinematic body
+				for (const uint32 *c = contacts_begin; c < contacts_end; ++c)
+				{
+					const Body *b1, *b2;
+					mContactManager.GetAffectedBodies(*c, b1, b2);
+					const uint32 idx1 = b1->GetID().GetIndex();
+					const uint32 idx2 = b2->GetID().GetIndex();
+					const uint32 st1 = ps_stamps[idx1];
+					const uint32 st2 = ps_stamps[idx2];
+					const bool b1_awake = b1->IsKinematic() || (b1->IsDynamic() && b1->IsActive() && st1 != ps_can_sleep && st1 != ps_hop1);
+					const bool b2_awake = b2->IsKinematic() || (b2->IsDynamic() && b2->IsActive() && st2 != ps_can_sleep && st2 != ps_hop1);
+					if (b1_awake && st2 == ps_can_sleep)
+						ps_stamps[idx2] = ps_hop1;
+					if (b2_awake && st1 == ps_can_sleep)
+						ps_stamps[idx1] = ps_hop1;
+				}
+				// Hop 2: mark CanSleep bodies touching a Hop 1 body so sleeping core has a 2-body quiet buffer
+				for (const uint32 *c = contacts_begin; c < contacts_end; ++c)
+				{
+					const Body *b1, *b2;
+					mContactManager.GetAffectedBodies(*c, b1, b2);
+					const uint32 idx1 = b1->GetID().GetIndex();
+					const uint32 idx2 = b2->GetID().GetIndex();
+					const uint32 st1 = ps_stamps[idx1];
+					const uint32 st2 = ps_stamps[idx2];
+					if (st1 == ps_hop1 && st2 == ps_can_sleep)
+						ps_stamps[idx2] = ps_hop2;
+					if (st2 == ps_hop1 && st1 == ps_can_sleep)
+						ps_stamps[idx1] = ps_hop2;
+				}
+			}
+
+			s_ps_sleep_ids.clear();
+			for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
+			{
+				if (ps_stamps[body_id->GetIndex()] == ps_can_sleep)
+					s_ps_sleep_ids.push_back(*body_id);
+			}
+			if (!s_ps_sleep_ids.empty())
+				ioBodiesToSleep.PutToSleep(s_ps_sleep_ids.data(), s_ps_sleep_ids.data() + s_ps_sleep_ids.size());
+		}
 	}
 	else
 	{
@@ -2600,7 +2801,7 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 
 	// Notify broadphase of changed objects (find ccd contacts can do linear casts in the next step, so we need to do this every step)
 	// Note: Shuffles the BodyID's around!!!
-	mBroadPhase->NotifyBodiesAABBChanged(bodies_begin, int(bodies_end - bodies_begin), false);
+	ioBodiesToUpdateBounds.NotifyChanged(bodies_begin, int(bodies_end - bodies_begin));
 }
 
 void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep)
@@ -2617,10 +2818,16 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 	float baumgarte = mPhysicsSettings.mBaumgarte;
 	Constraint **active_constraints = ioContext->mActiveConstraints;
 
+	const int stage5_flags = g_playforge_stage5_flags.load(std::memory_order_relaxed);
+	const bool use_spin_backoff = (stage5_flags & 1) != 0;
+	const bool batch_aabb = (stage5_flags & 4) != 0;
+
 	// Keep a buffer of bodies that need to go to sleep in order to not constantly lock the active bodies mutex and create contention between all solving threads
 	BodiesToSleep bodies_to_sleep(mBodyManager, (BodyID *)JPH_STACK_ALLOC(BodiesToSleep::cBodiesToSleepSize * sizeof(BodyID)));
+	BodiesToUpdateBounds bodies_to_update_bounds(mBroadPhase, (BodyID *)JPH_STACK_ALLOC(BodiesToUpdateBounds::cBufferSize * sizeof(BodyID)), batch_aabb);
 
 	bool check_islands = true, check_split_islands = mPhysicsSettings.mUseLargeIslandSplitter;
+	uint32 wait_spins = 0;
 	for (;;)
 	{
 		// First try to get work from large islands
@@ -2633,6 +2840,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{
+					wait_spins = 0;
 				#ifdef JPH_TRACK_SIMULATION_STATS
 					uint64 start_tick = GetProcessorTickCount();
 				#endif
@@ -2647,7 +2855,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 
 					// The final batch will update all bounds and check sleeping
 					if (final_batch)
-						CheckSleepAndUpdateBounds(mLargeIslandSplitter.GetIslandIndex(split_island_index), ioContext, ioStep, bodies_to_sleep);
+						CheckSleepAndUpdateBounds(mLargeIslandSplitter.GetIslandIndex(split_island_index), ioContext, ioStep, bodies_to_sleep, bodies_to_update_bounds);
 
 				#ifdef JPH_TRACK_SIMULATION_STATS
 					uint64 num_ticks = GetProcessorTickCount() - start_tick;
@@ -2718,7 +2926,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		#endif
 
 			// After solving we will update all bounds and check sleeping
-			CheckSleepAndUpdateBounds(island_idx, ioContext, ioStep, bodies_to_sleep);
+			CheckSleepAndUpdateBounds(island_idx, ioContext, ioStep, bodies_to_sleep, bodies_to_update_bounds);
 
 		#ifdef JPH_TRACK_SIMULATION_STATS
 			// Accumulate time spent in updating bounding box
@@ -2726,6 +2934,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		#endif
 
 			// We processed work, loop again
+			wait_spins = 0;
 			continue;
 		}
 
@@ -2736,8 +2945,17 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		}
 		else if (check_split_islands)
 		{
-			// If there are split islands, but we didn't do any work, give up a time slice
-			std::this_thread::yield();
+			// Stage 5A-1: Short CPU pause spin before falling back to OS SwitchToThread() yield
+			if (use_spin_backoff && wait_spins < 64)
+			{
+				for (int s = 0; s < 8; ++s)
+					PlayForgeCpuPause();
+				++wait_spins;
+			}
+			else
+			{
+				std::this_thread::yield();
+			}
 		}
 		else
 		{

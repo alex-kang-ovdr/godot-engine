@@ -8,8 +8,33 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <immintrin.h>
+#endif
 
 JPH_NAMESPACE_BEGIN
+
+// Portable low-latency CPU pause hint for spin-backoff loops (Stage 5A-1)
+JPH_INLINE void PlayForgeCpuPause() {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+	_mm_pause();
+#elif defined(__x86_64__) || defined(__i386__)
+	__builtin_ia32_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+	__asm__ __volatile__("yield" ::: "memory");
+#endif
+}
+
+// Portable L1/L2 software prefetch hint for solver indirect constraint lookups (Stage 5A-2)
+JPH_INLINE void PlayForgePrefetch(const void *inPtr) {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+	_mm_prefetch(static_cast<const char *>(inPtr), _MM_HINT_T0);
+#elif (defined(__GNUC__) || defined(__clang__)) && !defined(JPH_CPU_WASM)
+	__builtin_prefetch(inPtr, 0, 3);
+#else
+	(void)inPtr;
+#endif
+}
 
 struct PlayForgeGskStats {
 	std::atomic<uint64_t> pair_total { 0 };
@@ -104,6 +129,20 @@ inline thread_local PlayForgeGskThreadCtx g_playforge_gsk_tls;
 // bit 3 (8):  Analytical 15-axis SAT BoxShape vs BoxShape narrowphase collider (zero GJK/EPA)
 // bit 4 (16): L2-cache Schwartzian ContactConstraintManager::SortContacts (100% bit-exact)
 inline std::atomic<int> g_playforge_stage4_flags { 31 };
+
+// PlayForge Stage 5 optimization bitmask (default 63 = all ON; env PLAYFORGE_JOLT_STAGE5):
+// bit 0 (1):  5A-1 Hybrid spin-backoff in LargeIslandSplitter wait loops (avoids OS SwitchToThread penalty)
+// bit 1 (2):  5A-2 L2/L3 software prefetch in ContactConstraintManager solver loops
+// bit 2 (4):  5A-3 Batched NotifyBodiesAABBChanged for small islands in JobSolvePositionConstraints
+// bit 3 (8):  5A-4 256-bucket MSD Radix + L1 QuickSort in ContactConstraintManager::SortContacts (count >= 512)
+// bit 4 (16): 5C-1 Direct Box-vs-Box fast-path in ProcessBodyPair + out-of-line ProcessBodyPairGeneric (eliminates 67KB stack)
+// bit 5 (32): 5B   2-Hop Quiet-Core Partial Island Deactivation (deactivates settled core >= 2 hops from awake bodies in mega-islands)
+inline std::atomic<int> g_playforge_stage5_flags { 63 };
+
+// Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
+inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };
+inline std::atomic<bool> g_playforge_default_non_sensor_collide { false };
+inline std::atomic<bool> g_playforge_skip_contact_validate { false };
 
 // Env-gated sub-phase profiler (PLAYFORGE_JOLT_PROFILE=1; zero overhead when false)
 inline std::atomic<bool> g_playforge_jolt_profile { false };

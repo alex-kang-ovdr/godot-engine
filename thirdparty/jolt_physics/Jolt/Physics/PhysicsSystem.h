@@ -299,11 +299,22 @@ private:
 	/// Process narrow phase for a single body pair
 	void						ProcessBodyPair(ContactAllocator &ioContactAllocator, const BodyPair &inBodyPair);
 
+	/// Out-of-line generic narrow phase fallback (keeps 67KB ReductionCollideShapeCollector off ProcessBodyPair's stack)
+#if defined(_MSC_VER)
+	__declspec(noinline)
+#else
+	__attribute__((noinline))
+#endif
+	void						ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator, Body *inBody1, Body *inBody2, ContactConstraintManager::BodyPairHandle inBodyPairHandle, bool &ioConstraintCreated);
+
 	/// This helper batches up bodies that need to put to sleep to avoid contention on the activation mutex
 	class BodiesToSleep;
 
+	/// Stage 5A-3: Batches small-island broadphase AABB updates per worker thread
+	class BodiesToUpdateBounds;
+
 	/// Called at the end of JobSolveVelocityConstraints to check if bodies need to go to sleep and to update their bounding box in the broadphase
-	void						CheckSleepAndUpdateBounds(uint32 inIslandIndex, const PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *ioStep, BodiesToSleep &ioBodiesToSleep);
+	void						CheckSleepAndUpdateBounds(uint32 inIslandIndex, const PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *ioStep, BodiesToSleep &ioBodiesToSleep, BodiesToUpdateBounds &ioBodiesToUpdateBounds);
 
 	/// Number of constraints to process at once in JobDetermineActiveConstraints
 	static constexpr int		cDetermineActiveConstraintsBatchSize = 64;
