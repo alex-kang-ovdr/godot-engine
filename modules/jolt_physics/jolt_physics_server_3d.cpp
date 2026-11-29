@@ -56,10 +56,12 @@
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 
-#ifndef WEB_ENABLED
-#include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Physics/PhysicsSettings.h>
+#ifndef WEB_ENABLED
+#include <Jolt/Core/JobSystemThreadPool.h>
+#elif !defined(THREADS_ENABLED)
+#include <Jolt/Core/JobSystemSingleThreaded.h>
 #endif
 
 JoltPhysicsServer3D::JoltPhysicsServer3D(bool p_on_separate_thread) :
@@ -1616,6 +1618,9 @@ void JoltPhysicsServer3D::init() {
 #ifndef WEB_ENABLED
 	const int worker_threads = MAX(1, OS::get_singleton()->get_processor_count() - 1);
 	job_system = new JPH::JobSystemThreadPool(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, worker_threads);
+	godot_job_system = nullptr;
+#elif !defined(THREADS_ENABLED)
+	job_system = new JPH::JobSystemSingleThreaded(JPH::cMaxPhysicsJobs);
 	godot_job_system = nullptr;
 #else
 	godot_job_system = new JoltJobSystem();

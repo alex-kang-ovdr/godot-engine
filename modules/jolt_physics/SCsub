@@ -165,8 +165,26 @@ if env["precision"] == "double":
 env_thirdparty = env_jolt.Clone()
 env_thirdparty.disable_warnings()
 
+# On mobile/web size-optimized builds (-Os/-Oz), promote ONLY the 5 hottest Jolt physics
+# kernel TUs to -O3 (Clang/Emscripten ignore #pragma GCC optimize("O3"), so per-TU flags
+# keep binary growth under ~20 KB while accelerating broad-phase, GJK/EPA, and solver loops).
 thirdparty_obj = []
-env_thirdparty.add_source_files(thirdparty_obj, thirdparty_sources)
+if env["platform"] in ("android", "ios", "web") and not env.msvc:
+    jolt_hot_files = {
+        thirdparty_dir + "Jolt/Physics/PhysicsSystem.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/Shape/ConvexShape.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/ContactConstraintManager.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/BroadPhase/QuadTree.cpp",
+    }
+    env_thirdparty_hot = env_thirdparty.Clone()
+    env_thirdparty_hot.Append(CCFLAGS=["-O3"])
+    hot_sources = [f for f in thirdparty_sources if f in jolt_hot_files]
+    cold_sources = [f for f in thirdparty_sources if f not in jolt_hot_files]
+    env_thirdparty_hot.add_source_files(thirdparty_obj, hot_sources)
+    env_thirdparty.add_source_files(thirdparty_obj, cold_sources)
+else:
+    env_thirdparty.add_source_files(thirdparty_obj, thirdparty_sources)
 env.modules_sources += thirdparty_obj
 
 # Godot source files
