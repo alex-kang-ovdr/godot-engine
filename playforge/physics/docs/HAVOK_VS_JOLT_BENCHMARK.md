@@ -211,7 +211,35 @@
 
 ---
 
-## 9. 재현 방법
+## 9. 웹(WASM) 수정 전/후 프로파일링 및 웹·안드로이드 런타임 용량 추적 (`Forge-Refactoring-Physics`)
+
+모바일·웹 타깃에서도 용량 증가를 최소화하면서 물리 성능을 끌어올리기 위해 `Forge-Refactoring-Physics` 브랜치에 아래 2개 패치를 추가하고, **공식 4.7.2(수정 전)** vs **커스텀 포크(수정 후)**의 성능과 런타임 바이너리 용량 변화를 함께 추적했습니다.
+
+1. **웹 싱글스레드(`WEB_ENABLED && !THREADS_ENABLED`) `JPH::JobSystemSingleThreaded` 직결** (`modules/jolt_physics/jolt_physics_server_3d.cpp`)
+2. **모바일/웹 Jolt 핫 5개 파일만 `-O3` 승격** (`modules/jolt_physics/SCsub`: `PhysicsSystem.cpp`, `ConvexShape.cpp`, `ContactConstraintManager.cpp`, `BroadPhaseQuadTree.cpp`, `QuadTree.cpp` — 나머지 125개 Jolt 파일은 `-Os`/`-Oz` 유지)
+
+### 9.1 웹(Chrome WebGL2 · WASM SIMD128 `nothreads`) 수정 전/후 실측
+
+| 규모 (동적 바디) | 지표 | 수정 전 (공식 4.7.2) | **수정 후 (커스텀 포크)** | 개선 |
+|---|---|---:|---:|---:|
+| **`size=24` (629)** | `sync_p50_ms` / `phys_p50_ms` / `phys_p95_ms` | 0.50 / 5.40 / 33.30 ms | **0.10 / 2.20 / 5.50 ms** | **5.0× / 2.45× / 6.05×** |
+| **`size=48` (2,410)** | `sync_p50_ms` / `phys_p50_ms` / `frame_p95_ms` | 2.50 / 16.10 / 38.50 ms | **0.30 / 9.40 / 18.60 ms** | **8.3× / 1.71× / 2.07×** |
+| **`size=96` (9,428)** | `sync_p50_ms` / `phys_p50_ms` / `frame_p50_ms` | 4.90 / 72.50 / 203.70 ms | **0.60 / 43.40 / 122.40 ms** | **8.2× / 1.67× / 1.66×** |
+| **결정론 해시** | 24 / 48 / 96 | `1247904155` / `3606000523` / `265782276` | **100% 동일 (PC Jolt와도 비트 일치)** | **100% 일치** |
+
+### 9.2 웹 WASM · 안드로이드 ARM64 런타임 용량 추적 (지속 관찰 기준선)
+
+| 타깃 런타임 | 지표 | 수정 전 (공식 4.7.2) | **수정 후 (커스텀 포크)** | 증감 | 변화 원인 |
+|---|---|---:|---:|---:|---|
+| **Web `index.wasm`** (`nothreads`, SIMD128) | Raw | 39,514,754 B (37.68 MiB) | **29,909,562 B (28.52 MiB)** | **-9.61 MB (-24.3%)** | 증가: Jolt 핫 5파일 `-O3` + `playforge_core`/`PlayForgePhysicsBatch`/4B GSK(~+20~60 KB) / 감소: `optimize=size_extra`(`-Oz`) + OpenXR/WebXR/MobileVR/Camera 제거 |
+| | Gzip-9 | 10,153,810 B (9.68 MiB) | **9,294,628 B (8.86 MiB)** | **-859 KB (-8.5%)** | 동일 |
+| | **Brotli-9** | 7,996,785 B (7.63 MiB) | **7,486,369 B (7.14 MiB)** | **-510 KB (-6.4%)** | 동일 (실제 CDN 전송 용량 순감) |
+| **Android ARM64 `libgodot_android.so`** | Raw | 71,114,944 B (67.82 MiB) | **59,143,424 B (56.40 MiB)** | **-11.97 MB (-16.8%)** | 증가: Jolt 핫 5파일 `-O3` + `playforge_core`/4B GSK(~+30~80 KB) / 감소: `optimize=size`(`-Os`) + OpenXR/WebXR/MobileVR/Camera 제거 |
+| | **APK 압축(Deflate)** | 24,023,949 B (22.91 MiB) | **20,304,778 B (19.36 MiB)** | **-3.72 MB (-15.5%)** | 동일 (APK 설치 용량 순감) |
+
+---
+
+## 10. 재현 방법
 
 ```powershell
 # 0) 수동 대규모 폭파 렌더링 확인 (더블클릭 또는 콘솔 실행)

@@ -100,16 +100,22 @@ func _ready() -> void:
 		ClassDB.class_call_static(&"PlayForgePhysicsBatch", &"set_jolt_gsk_mode", int(opt.jolt_gsk_mode))
 		ClassDB.class_call_static(&"PlayForgePhysicsBatch", &"set_jolt_narrow_stats_enabled", bool(opt.jolt_narrow_stats))
 
-	if not is_headless:
+	if not is_headless and OS.get_name() != "Web" and OS.get_name() != "Android":
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 		Engine.max_fps = 0
 		get_window().size = Vector2i(1440, 900)
 		get_window().mode = Window.MODE_WINDOWED
+	elif OS.get_name() == "Android":
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+		Engine.max_fps = 0
 
 	_setup_static_scene()
 
 	if opt.out == "":
-		opt.out = ProjectSettings.globalize_path("res://").path_join("../results/%s" % opt.tag)
+		if OS.get_name() == "Web" or OS.get_name() == "Android":
+			opt.out = OS.get_user_data_dir().path_join("results_%s" % opt.tag)
+		else:
+			opt.out = ProjectSettings.globalize_path("res://").path_join("../results/%s" % opt.tag)
 	DirAccess.make_dir_recursive_absolute(opt.out)
 
 	_build_cases()
@@ -123,6 +129,33 @@ func _ready() -> void:
 
 
 func _parse_args() -> void:
+	if OS.get_name() == "Android":
+		opt.sizes = [24, 48, 96]
+		opt.repeats = 1
+		opt.ticks = 300
+		opt.batch_sync = ClassDB.class_exists(&"PlayForgePhysicsBatch")
+		opt.tag = "android-after" if opt.batch_sync else "android-before"
+	elif OS.get_name() == "Web":
+		opt.sizes = [24, 48, 96]
+		opt.repeats = 1
+		opt.ticks = 300
+		opt.batch_sync = ClassDB.class_exists(&"PlayForgePhysicsBatch")
+		opt.tag = "web-after" if opt.batch_sync else "web-before"
+		var qs := str(JavaScriptBridge.eval("window.location.search || ''"))
+		if qs.begins_with("?"):
+			for pair in qs.substr(1).split("&"):
+				var kv := pair.split("=", true, 1)
+				var k := kv[0]
+				var v := kv[1] if kv.size() > 1 else "1"
+				match k:
+					"sizes": opt.sizes = Array(v.split(",")).map(func(s): return int(s))
+					"repeats": opt.repeats = int(v)
+					"ticks": opt.ticks = int(v)
+					"batch_sync": opt.batch_sync = (v == "1" or v == "true")
+					"tag": opt.tag = v
+					"shape": opt.shape = v
+					"jolt_gsk_mode": opt.jolt_gsk_mode = int(v)
+
 	for a in OS.get_cmdline_user_args():
 		if not a.begins_with("--"):
 			continue
@@ -682,9 +715,9 @@ func _finish_case() -> void:
 		size_hashes[size] = []
 	size_hashes[size].append(state_hash_end)
 
-	print("CASE %d/%d [%s] size=%d blocks=%d rep=%d build=%.2fms phys_p50=%.3fms phys_p95=%.3fms phys_max=%.3fms frame_p50=%.3fms frame_p95=%.3fms hitch16=%d mem_delta_peak=%.2fMB hash=%d" % [
+	print("CASE %d/%d [%s] size=%d blocks=%d rep=%d build=%.2fms sync_p50=%.3fms phys_p50=%.3fms phys_p95=%.3fms phys_max=%.3fms frame_p50=%.3fms frame_p95=%.3fms hitch16=%d mem_delta_peak=%.2fMB hash=%d" % [
 		case_index + 1, cases.size(), engine_name, size, layout_blocks, cur_case.repeat,
-		build_ms, p_p50, p_p95, p_max, f_p50, f_p95, h16, mem_peak_mb - mem_baseline_mb, state_hash_end
+		build_ms, _pct(s_sync, 0.50), p_p50, p_p95, p_max, f_p50, f_p95, h16, mem_peak_mb - mem_baseline_mb, state_hash_end
 	])
 	if not np_stats.is_empty():
 		var gjk_calls: int = int(np_stats.get("gjk_calls", 0))
@@ -760,5 +793,7 @@ func _finish_suite() -> void:
 	print("HAVOK_PROFILE_COMPLETE engine=%s passed=%s deterministic=%s cases=%d out=%s" % [
 		engine_name, passed, det_ok, case_index, opt.out
 	])
-	if not opt.no_quit:
+	if OS.get_name() == "Web":
+		JavaScriptBridge.eval("window.__HAVOK_PROFILE_DONE__ = true; window.__HAVOK_PROFILE_CSV__ = %s;" % JSON.stringify(summary_csv))
+	elif not opt.no_quit:
 		get_tree().quit(0 if passed else 1)
