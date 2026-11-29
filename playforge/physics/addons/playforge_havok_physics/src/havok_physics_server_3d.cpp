@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -517,7 +518,24 @@ public:
         ensure_havok_init();
         if (!m_task_queue) {
             m_task_queue = std::make_unique<hkDefaultTaskQueue>();
-            const int hw = hkHardwareInfo::getNumHardwareThreads();
+            int hw = hkHardwareInfo::getNumHardwareThreads();
+            DWORD_PTR proc_mask = 0, sys_mask = 0;
+            if (GetProcessAffinityMask(GetCurrentProcess(), &proc_mask, &sys_mask) && proc_mask != 0) {
+                int affinity_cpus = 0;
+                for (DWORD_PTR m = proc_mask; m != 0; m &= (m - 1)) {
+                    ++affinity_cpus;
+                }
+                if (affinity_cpus > 0 && affinity_cpus < hw) {
+                    hw = affinity_cpus;
+                }
+            }
+            char env_threads[32] = {};
+            if (GetEnvironmentVariableA("PLAYFORGE_PHYSICS_THREADS", env_threads, sizeof(env_threads)) > 0) {
+                const int req = std::atoi(env_threads);
+                if (req >= 1 && req < hw) {
+                    hw = req;
+                }
+            }
             const int maxT = m_task_queue->getMaxNumSupportedThreads();
             m_num_threads = hkMath::min2(hw, maxT);
             if (m_num_threads < 1) m_num_threads = 1;

@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Godot 4.7.2 + Jolt Physics 대규모 물리 최적화 강의노트</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --bg-elev: #121a30;
+    --bg-card: #16213d;
+    --bg-code: #0d1324;
+    --border: rgba(148, 163, 184, 0.18);
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent2: #818cf8;
+    --good: #34d399;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --havok: #f472b6;
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  }
+  [data-theme="light"] {
+    --bg: #f8fafc;
+    --bg-elev: #ffffff;
+    --bg-card: #ffffff;
+    --bg-code: #0f172a;
+    --border: rgba(15, 23, 42, 0.12);
+    --text: #0f172a;
+    --muted: #475569;
+    --accent: #0284c7;
+    --accent2: #4f46e5;
+    --good: #059669;
+    --warn: #d97706;
+    --bad: #dc2626;
+    --havok: #db2777;
+    --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans KR', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.72;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr);
+    min-height: 100vh;
+  }
+  aside.sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+    padding: 24px 18px;
+    background: var(--bg-elev);
+    border-right: 1px solid var(--border);
+  }
+  .brand {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 6px;
+  }
+  .side-title {
+    font-size: 17px;
+    font-weight: 800;
+    margin: 0 0 16px;
+    line-height: 1.35;
+  }
+  .toc a {
+    display: block;
+    padding: 7px 10px;
+    margin: 2px 0;
+    border-radius: 8px;
+    color: var(--muted);
+    text-decoration: none;
+    font-size: 13.5px;
+    transition: all 0.15s ease;
+  }
+  .toc a:hover, .toc a.active {
+    background: rgba(56, 189, 248, 0.12);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .theme-btn {
+    margin-top: 16px;
+    width: 100%;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  main {
+    max-width: 1040px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 36px 28px 96px;
+  }
+  .hero {
+    background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(129, 140, 248, 0.14));
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 32px 28px;
+    box-shadow: var(--shadow);
+    margin-bottom: 28px;
+  }
+  .badge-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .badge {
+    font-size: 12px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.16);
+    color: var(--accent);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+  }
+  .badge.good { background: rgba(52, 211, 153, 0.15); color: var(--good); border-color: rgba(52, 211, 153, 0.3); }
+  .badge.havok { background: rgba(244, 114, 182, 0.15); color: var(--havok); border-color: rgba(244, 114, 182, 0.3); }
+  h1 { margin: 0 0 10px; font-size: clamp(24px, 3.2vw, 34px); line-height: 1.25; }
+  .hero p { margin: 0; color: var(--muted); font-size: 15.5px; }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 14px;
+    margin: 22px 0 32px;
+  }
+  .kpi {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 18px;
+    box-shadow: var(--shadow);
+  }
+  .kpi .label { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+  .kpi .val { font-size: 26px; font-weight: 800; margin: 4px 0; color: var(--good); }
+  .kpi .sub { font-size: 12.5px; color: var(--muted); }
+
+  section.chapter {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 26px 24px;
+    margin-bottom: 24px;
+    box-shadow: var(--shadow);
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 21px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    line-height: 1.3;
+  }
+  .ch-num {
+    font-size: 12px;
+    font-weight: 800;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: rgba(129, 140, 248, 0.18);
+    color: var(--accent2);
+  }
+  h3 { margin: 20px 0 8px; font-size: 16px; color: var(--accent); }
+  p { margin: 0 0 12px; }
+  ul { margin: 0 0 12px; padding-left: 20px; }
+  li { margin-bottom: 6px; }
+
+  .callout {
+    border-left: 4px solid var(--accent);
+    background: rgba(56, 189, 248, 0.08);
+    padding: 12px 15px;
+    border-radius: 0 10px 10px 0;
+    margin: 14px 0;
+    font-size: 14.5px;
+  }
+  .callout.good { border-left-color: var(--good); background: rgba(52, 211, 153, 0.09); }
+  .callout.warn { border-left-color: var(--warn); background: rgba(251, 191, 36, 0.10); }
+
+  .code-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 12px;
+    margin: 14px 0;
+  }
+  .code-box {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .code-head {
+    padding: 7px 12px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #cbd5e1;
+    background: rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    justify-content: space-between;
+  }
+  .code-head .tag-bad { color: #f87171; }
+  .code-head .tag-good { color: #34d399; }
+  pre {
+    margin: 0;
+    padding: 12px 14px;
+    overflow-x: auto;
+    font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #e2e8f0;
+  }
+  code {
+    font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+    font-size: 0.9em;
+    background: rgba(148, 163, 184, 0.15);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  pre code { background: none; padding: 0; }
+
+  .table-wrap { overflow-x: auto; margin: 14px 0; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  th, td {
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--border);
+    text-align: right;
+    white-space: nowrap;
+  }
+  th:first-child, td:first-child { text-align: left; }
+  th {
+    font-size: 12.5px;
+    color: var(--muted);
+    background: rgba(148, 163, 184, 0.07);
+    font-weight: 700;
+  }
+  td.win { color: var(--good); font-weight: 700; }
+  td.hav { color: var(--havok); font-weight: 700; }
+  td.bad { color: var(--bad); }
+
+  /* Interactive Bar Chart */
+  .chart-panel {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px;
+    margin: 16px 0;
+  }
+  .tab-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .tab-btn {
+    padding: 7px 13px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .tab-btn.active {
+    background: var(--accent);
+    color: #0b1020;
+    border-color: var(--accent);
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 185px minmax(0, 1fr) 92px;
+    align-items: center;
+    gap: 10px;
+    margin: 10px 0;
+    font-size: 13px;
+  }
+  .bar-track {
+    height: 22px;
+    background: rgba(148, 163, 184, 0.12);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 6px;
+    transition: width 0.45s cubic-bezier(.22, 1, .36, 1);
+  }
+  .bar-val { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .chart-note { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+
+  .mobile-nav { display: none; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    aside.sidebar { display: none; }
+    .mobile-nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 16px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    main { padding: 18px 14px 64px; }
+    section.chapter { padding: 18px 15px; }
+    .bar-row { grid-template-columns: 130px minmax(0, 1fr) 74px; font-size: 12px; }
+  }
+</style>
+</head>
+<body>
+<div class="mobile-nav">
+  <strong style="font-size:14px;color:var(--accent)">PlayForge Physics 강의노트</strong>
+  <button class="theme-btn" style="width:auto;margin:0;padding:6px 10px" onclick="toggleTheme()">테마 전환</button>
+</div>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">PlayForge Engine Study</div>
+    <h2 class="side-title" style="display:block">Godot 4.7.2 + Jolt Physics<br/>대규모 물리 최적화 강의노트</h2>
+    <nav class="toc">
+      <a href="#overview">0. 전체 성과 대시보드</a>
+      <a href="#ch0">1. 실험 설계와 결정론 검증</a>
+      <a href="#ch1">2. [1단계] C++ MultiMesh 배치 동기화</a>
+      <a href="#ch2">3. [2단계] 락프리 JobSystem · 병렬 Pre-Step · 무분기 AABB</a>
+      <a href="#ch3">4. [3단계 P0-1/3] ContactListener 락프리 &amp; Fast-Path</a>
+      <a href="#ch4">5. [3단계 P0-2] x86_64 AVX2/FMA SIMD 활성화</a>
+      <a href="#ch5">6. [3단계 A/B] hkcdGsk vs BodyPairContactCache &amp; 4B 옥타헤드럴</a>
+      <a href="#ch6">7. [모바일·웹] 핫 6파일 -O3 · SingleThreaded · 용량 추적</a>
+      <a href="#ch7">8. [4·4B단계] 동종 4 P-core · 민코프스키 SAT · L2 SortContacts</a>
+      <a href="#ch8">9. 실무 의사결정 가이드 (Jolt vs Havok)</a>
+    </nav>
+    <button class="theme-btn" onclick="toggleTheme()">라이트 / 다크 모드 전환</button>
+  </aside>
+
+  <main>
+    <div class="hero" id="overview">
+      <div class="badge-row">
+        <span class="badge">Godot 4.7.2 Custom Fork (Stage 4B)</span>
+        <span class="badge good">ABI 불변 · 결정론 100% 보존 · 41/41 회귀 통과</span>
+        <span class="badge havok">Havok 2025.1.1 20T &amp; 동종 4 P-core 대조</span>
+      </div>
+      <h1>Godot 4.7.2 + Jolt Physics 대규모 물리 최적화 웹 강의노트</h1>
+      <p>
+        21,319개 동적 충돌 바디 폭파 씬에서 <strong>상용 Havok 2025.1.1</strong>과 대조하며 병목을 계측하고,
+        <strong>1단계(동기화) → 2단계(스레드/알고리즘) → 3단계(락프리/AVX2/4B GSK) → 4·4B단계(4 P-core 아일랜드 분할·민코프스키 Box SAT·L2 정렬) → 웹·모바일 최적화</strong>까지
+        적용해 <strong>20스레드·4 P-core·WASM 전 플랫폼 성능을 끌어올리고 바이너리 용량까지 절감</strong>한 실전 기록입니다.
+      </p>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="label">PC 20T 21,319 바디 물리 틱 p50</div>
+        <div class="val">16.63 ms</div>
+        <div class="sub">기본 30.07 ms → <strong>-44.7%</strong> (Havok 20.11 ms 추월)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">동종 4 P-core 21,319 바디 프레임 p50 / p95</div>
+        <div class="val">0.86 / 99.37 ms</div>
+        <div class="sub">3단계 16.06 / 139.45 ms → <strong>18.7× / -28.7%</strong> (mean -50.8%)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">웹 WASM 4B 물리 틱 (size=48 / 96)</div>
+        <div class="val">-53.4% / -44.3%</div>
+        <div class="sub">16.1→7.5 ms · 72.5→40.4 ms (PC와 96 해시 비트 일치)</div>
+      </div>
+      <div class="kpi">
+        <div class="label">런타임 용량 (Web / Android ARM64)</div>
+        <div class="val">-24.3% / -13.0%</div>
+        <div class="sub">WASM 4B 증분 +13.6 KB (Brotli +4 B) · APK -11.1%</div>
+      </div>
+    </div>
+
+    <!-- Interactive Benchmark Visualizer -->
+    <section class="chapter">
+      <h2><span class="ch-num">LAB</span> 인터랙티브 단계별 성과 비교 그래프</h2>
+      <p>아래 탭을 눌러 <strong>PC 20스레드(size=144)</strong>, <strong>동종 4 P-core(0x3C0, size=144)</strong>, <strong>웹 WASM(size=48/96)</strong>에서의 단계별 개선 추이를 직접 비교해 보세요. (낮을수록 우수)</p>
+      <div class="chart-panel">
+        <div class="tab-row" id="chart-tabs">
+          <button class="tab-btn active" data-key="pc144_phys">PC 20T · 21,319 바디 물리 p50 (ms)</button>
+          <button class="tab-btn" data-key="pc144_frame95">PC 20T · 21,319 바디 프레임 p95 (ms)</button>
+          <button class="tab-btn" data-key="p4_144_frame50">4 P-core · 21,319 바디 프레임 p50 (ms)</button>
+          <button class="tab-btn" data-key="p4_144_frame95">4 P-core · 21,319 바디 프레임 p95 (ms)</button>
+          <button class="tab-btn" data-key="p4_144_phys95">4 P-core · 21,319 바디 물리 피크 p95 (ms)</button>
+          <button class="tab-btn" data-key="pc144_sync">PC 20T · MultiMesh 동기화 p50 (ms)</button>
+          <button class="tab-btn" data-key="web96_phys">Web WASM · 9,428 바디 물리 p50 (ms)</button>
+        </div>
+        <div id="chart-bars"></div>
+        <div class="chart-note" id="chart-note"></div>
+      </div>
+    </section>
+
+    <!-- Chapter 1: Experimental Design -->
+    <section class="chapter" id="ch0">
+      <h2><span class="ch-num">CH 01</span> 실험 설계: 왜 "21,319 바디 결정론적 폭파"인가?</h2>
+      <p>
+        물리 엔진 최적화에서 가장 흔한 실수는 <strong>체감 없는 소규모 씬(수백 바디)</strong>이나 <strong>비결정론적 랜덤 씬</strong>으로 측정하는 것입니다.
+        본 연구에서는 <code>Forge-ISM-profile</code>의 결정론적 복셀 지형 레이아웃(<code>seed=1337</code>) 위에
+        <strong>629 / 2,410 / 9,428 / 21,319개의 동적 리지드바디</strong>를 배치하고, 60Hz 고정 스텝 300틱 동안 2단계 결정론적 폭파(틱 30 중앙 + 틱 150 양측)를 가했습니다.
+      </p>
+      <ul>
+        <li><strong>측정 환경</strong>: Intel Core Ultra 7 265K (20 threads) · RTX 4070 Ti (Vulkan Forward+, 1440×900, VSync off) · Chrome WebGL2 WASM SIMD128</li>
+        <li><strong>기준선(Reference)</strong>: 동일 시나리오를 <strong>Havok Physics 2025.1.1 r1</strong>(20 워커 스레드 GDExtension)으로 먼저 측정해 "업계 최고 수준 상용 물리 엔진과의 실제 격차"를 계량화했습니다.</li>
+        <li><strong>결정론 게이트</strong>: 매 실행 틱 60·180·300에 모든 바디의 좌표를 1cm 양자화해 FNV-1a 해시를 계산합니다. 모든 패치는 <strong>2회 반복 해시 100% 일치</strong>를 통과해야 채택했습니다.</li>
+      </ul>
+      <div class="callout warn">
+        <strong>초기 진단 (Stock Godot 4.7.2 Jolt @ 21,319 바디)</strong>:
+        <code>phys_p50 = 30.07 ms</code>로 60Hz 예산(16.67 ms)을 초과하면서 Godot의 고정 스텝 catch-up 루프가 연쇄 발동(스파이럴)했고,
+        그 결과 <code>frame_p50 = 82.76 ms (~12 FPS)</code>, 50ms 초과 심각 히치 <strong>67.5회</strong>가 발생했습니다.
+      </div>
+    </section>
+
+    <!-- Chapter 2: Stage 1 -->
+    <section class="chapter" id="ch1">
+      <h2><span class="ch-num">CH 02</span> [1단계] 물리↔MultiMesh C++ 배치 동기화 &amp; WrapMT 포워딩</h2>
+      <h3>병목의 원리</h3>
+      <p>
+        21,319개 동적 바디의 위치를 매 틱 <code>MultiMesh</code>로 옮길 때, GDScript에서 루프를 돌며 <code>PhysicsServer3D.body_get_state(rid, BODY_STATE_TRANSFORM)</code>를 호출하면
+        <strong>21,319회 × (GDScript VM 디스패치 + RID 해시 조회 + Variant(Transform3D) 박싱/언박싱 + 12개 float 프로퍼티 접근)</strong>이 발생합니다.
+        순수 동기화만으로 <strong>8.79 ms</strong>(60Hz 예산의 53%)를 소모했습니다.
+      </p>
+      <h3>해결 패치</h3>
+      <div class="code-grid">
+        <div class="code-box">
+          <div class="code-head"><span>기존 GDScript 루프</span><span class="tag-bad">8.790 ms @ 21,319 바디</span></div>
+<pre><code>for i in range(count):
+    var xf: Transform3D = PhysicsServer3D.body_get_state(
+        body_rids[i], PhysicsServer3D.BODY_STATE_TRANSFORM)
+    mm_buf[o + 0] = xf.basis.x.x  # Variant/프로퍼티 반복 접근
+    ...
+RenderingServer.multimesh_set_buffer(mm, mm_buf)</code></pre>
+        </div>
+        <div class="code-box">
+          <div class="code-head"><span>커스텀 엔진 무박싱 병렬 패킹 (PlayForgePhysicsBatch)</span><span class="tag-good">1.098 ms (8.0× 단축)</span></div>
+<pre><code>// JoltPhysicsServer3D::batch_fill_multimesh_buffer
+// 2,048 바디 이상이면 512 청크로 WorkerThreadPool 병렬 패킹
+const JPH::RMat44 mat = jolt_body->GetWorldTransform();
+// Variant/Transform3D 생성 0회 -> 16-float 버퍼 직기입
+out[0] = c0.GetX(); ... out[3] = (float)t.GetX();</code></pre>
+        </div>
+      </div>
+      <div class="callout">
+        <strong>실전에서 만난 핵심 함정 — <code>PhysicsServer3DWrapMT</code></strong>:
+        Godot은 기본적으로 <code>JoltPhysicsServer3D</code>를 <code>PhysicsServer3DWrapMT</code> 프록시로 감싸서 노출합니다.
+        래퍼에 3줄 포워딩 오버라이드를 빠뜨리면 기반 클래스 폴백(<code>body_get_state</code>)이 타면서 <code>4.5 ms</code>에 머물렀으나,
+        <code>physics_server_3d_wrap_mt.h</code>에 포워딩을 추가하자 즉시 <strong>1.098 ms</strong>로 떨어졌습니다.
+      </div>
+      <p><strong>적용 성과</strong>: <code>sync_p50</code> <strong>8.790 → 1.098 ms (8.0×)</strong> · 웹 WASM 9,428 바디에서도 <strong>4.90 → 0.60 ms (8.2×)</strong>.</p>
+    </section>
+
+    <!-- Chapter 3: Stage 2 -->
+    <section class="chapter" id="ch2">
+      <h2><span class="ch-num">CH 03</span> [2단계] 락프리 JobSystem · 병렬 Pre-Step · 무분기 AABB</h2>
+      <h3>1) 네이티브 락프리 <code>JPH::JobSystemThreadPool</code> 전환</h3>
+      <p>
+        Godot의 기본 <code>JoltJobSystem</code>은 Jolt의 미세 잡(Job)을 Godot <code>WorkerThreadPool</code>로 매번 중계하며,
+        디버그/프로파일링 훅의 전역 <code>SpinLock</code>(<code>timings_lock</code>) 경합까지 발생합니다.
+        비웹(<code>!WEB_ENABLED</code>) 플랫폼에서 Jolt 고유의 <strong>락프리 Work-Stealing 큐(<code>JPH::JobSystemThreadPool</code>)</strong>를 직접 구동하도록 전환했습니다.
+      </p>
+      <h3>2) <code>JoltSpace3D::_pre_step</code> 활성 바디 루프 병렬화</h3>
+      <p>
+        매 물리 틱 시작 시 21,319개 활성 바디의 중력·감쇠·외력을 적용하는 <code>_pre_step</code>이 단일 스레드 루프로 돌고 있었습니다.
+        활성 리지드바디 512개 이상일 때 <strong>256바디 청크 단위 <code>WorkerThreadPool::add_native_group_task</code></strong>로 병렬화했습니다.
+      </p>
+      <h3>3) 무분기(Branchless) <code>AABB::intersects_convex_shape</code></h3>
+      <p>
+        절두체 컬링에서 평면마다 3축 분기(<code>normal.x &gt; 0 ? ...</code>)로 최원점 꼭짓점을 고르던 루프를
+        <code>center·n + half_extents·|n|</code> 무분기 내적으로 치환해 CPU 분기 예측 실패(Branch Misprediction)를 제거했습니다.
+      </p>
+      <div class="callout good">
+        <strong>2단계 적용 성과 (size=144, 21,319 바디)</strong>:
+        60Hz catch-up 스파이럴이 완전히 해소되어 <code>frame_p50</code> <strong>82.76 → 0.40 ms (207×)</strong>,
+        <code>frame_p95</code> <strong>116.82 → 9.31 ms (12.5×)</strong>,
+        <code>phys_p95</code> <strong>65.75 → 54.24 ms (-17.5%)</strong>,
+        <code>size=96</code>(9,428 바디)에서는 <strong>히치 0회</strong>를 달성했습니다.
+      </div>
+    </section>
+
+    <!-- Chapter 4: Stage 3 P0-1 & P0-3 -->
+    <section class="chapter" id="ch3">
+      <h2><span class="ch-num">CH 04</span> [3단계 P0-1/3] ContactListener 20스레드 락프리 &amp; Fast-Path</h2>
+      <h3>숨어 있던 거대 병목: <code>OnContactRemoved</code>의 2중 전역 Mutex</h3>
+      <p>
+        Jolt는 멀티스레드로 충돌을 처리하면서 접촉이 끊어질 때마다 <code>JoltContactListener3D::OnContactRemoved</code>를 호출합니다.
+        그런데 Godot의 구현은 <strong>접촉 리포팅(<code>max_contacts_reported &gt; 0</code>)을 쓰는 바디나 Area가 씬에 단 하나도 없는데도</strong>
+        <code>_try_remove_contacts</code>와 <code>_try_remove_area_overlap</code>에서 <strong>단일 전역 <code>write_mutex</code>를 연속 2회 잠근 뒤</strong> 빈 해시맵에서 <code>erase()</code>를 시도했습니다.
+        폭파 순간 수만 개의 접촉이 동시에 끊어지며 20개 워커 스레드가 하나의 뮤텍스 앞에 줄을 섰습니다.
+      </p>
+      <div class="code-grid">
+        <div class="code-box">
+          <div class="code-head"><span>기존 코드 (매 접촉 해제마다 2회 전역 락)</span><span class="tag-bad">20스레드 직렬화</span></div>
+<pre><code>bool JoltContactListener3D::_try_remove_contacts(const SubShapeIDPair &amp;p) {
+    const MutexLock write_lock(write_mutex); // 빈 맵이어도 항상 락!
+    return manifolds_by_shape_pair.erase(p);
+}</code></pre>
+        </div>
+        <div class="code-box">
+          <div class="code-head"><span>패치 후 (락프리 atomic 가드 + 대칭 레이어 Fast-Path)</span><span class="tag-good">락 경합 0회</span></div>
+<pre><code>bool JoltContactListener3D::_try_remove_contacts(const SubShapeIDPair &amp;p) {
+    if (likely(!has_reported_contacts.load(std::memory_order_relaxed)))
+        return false; // 99.9% 즉시 반환 (뮤텍스 0회)
+    const MutexLock write_lock(write_mutex);
+    return manifolds_by_shape_pair.erase(p);
+}</code></pre>
+        </div>
+      </div>
+      <p>
+        더불어 <code>OnContactAdded</code> / <code>OnContactPersisted</code>에서도 <code>IsSensor()</code>·<code>GetUserData()</code> 3~4회 중복 역참조를 1회로 통합하고,
+        두 바디의 <code>(collision_layer, collision_mask)</code>가 동일하면 수학적으로 대칭 충돌이므로 <code>can_collide_with()</code> 양방향 검사를 생략했습니다.
+      </p>
+    </section>
+
+    <!-- Chapter 5: Stage 3 P0-2 -->
+    <section class="chapter" id="ch4">
+      <h2><span class="ch-num">CH 05</span> [3단계 P0-2] x86_64 AVX2/FMA SIMD 빌드 활성화</h2>
+      <h3>왜 Jolt가 Havok보다 느렸는가? — SSE2 전용 컴파일 함정</h3>
+      <p>
+        <code>modules/jolt_physics/SCsub</code>를 분석한 결과, Web 타깃에는 <code>-msse4.2</code>를 주면서도
+        <strong>Windows/Linux x86_64 데스크톱 빌드에는 SIMD 플래그를 전혀 전달하지 않고 있었습니다.</strong>
+        MSVC x64 기본값은 2003년 규격인 <strong>SSE2 전용</strong>이므로, Jolt 내부의
+        <code>JPH_USE_AVX2</code>, <code>JPH_USE_FMADD</code>, <code>JPH_USE_SSE4_2</code>, <code>JPH_USE_LZCNT</code>, <code>JPH_USE_TZCNT</code>가 <strong>전부 꺼진 채</strong> 빌드되고 있었습니다.
+      </p>
+      <div class="code-box" style="margin:12px 0">
+        <div class="code-head"><span>modules/jolt_physics/SCsub (6줄 패치)</span><span class="tag-good">Narrow-Phase CPU -29.3%</span></div>
+<pre><code>elif env["arch"] == "x86_64" and env["platform"] in ("windows", "linuxbsd", "macos"):
+    if env.msvc:
+        env_jolt.Append(CCFLAGS=["/arch:AVX2"])  # JPH_USE_AVX2/FMADD/SSE4_2/LZCNT/TZCNT 자동 활성
+    else:
+        env_jolt.Append(CCFLAGS=["-mavx2", "-mfma", "-msse4.2", "-mlzcnt", "-mbmi"])</code></pre>
+      </div>
+      <div class="callout good">
+        <strong>P0-1 + P0-2(AVX2) + P0-3 합산 성과</strong>:
+        Box 21,319 바디의 <code>phys_p50</code>가 <strong>26.92 ms → 16.63 ms (-38.2%)</strong>로 급락하며
+        <strong>상용 Havok 2025.1.1(20.11 ms)을 추월</strong>했고, <code>frame_p99</code>가 <strong>15.77 ms(60Hz 예산 이내)</strong>, 50ms+ 히치가 <strong>4.0회</strong>까지 줄었습니다.
+      </div>
+    </section>
+
+    <!-- Chapter 6: Stage 3 A/B GSK -->
+    <section class="chapter" id="ch5">
+      <h2><span class="ch-num">CH 06</span> [3단계 A/B 실험] hkcdGsk 방식 vs Jolt BodyPairContactCache</h2>
+      <h3>가설과 A/B/C 실험 설계</h3>
+      <p>
+        Jolt의 <code>BodyPairContactCache</code>는 상대 변위가 <strong>1mm / 2° 이내</strong>인 정지 페어에서만 적중하고,
+        이동·회전 중인 페어(폭파 시 76.5%가 미스)에서는 이전 축을 버리고 매 틱 <code>COM2 - COM1</code>으로 GJK를 냉시동합니다.
+        반면 Havok의 <code>hkcdGsk::Cache</code>는 이전 틱의 최근접 특징을 캐싱해 워밍업합니다.
+        이를 검증하기 위해 동일 바이너리에 3개 모드를 구현하고 <strong>Box(평면/모서리)</strong>와 <strong>32정점 ConvexHull(구형 볼록다면체)</strong> 양쪽에서 계측했습니다.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>모드 (Box size=96, SSE2 A/B)</th>
+              <th>Narrow-Phase CPU</th>
+              <th>GJK 호출 수</th>
+              <th>GJK 평균 반복</th>
+              <th>1회차 조기 분리</th>
+              <th>EPA 진입 수</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Mode 0: Jolt 기본 (BodyPairCache + 냉시동)</td>
+              <td>15,245 ms</td>
+              <td>2,042,463</td>
+              <td>5.596</td>
+              <td>2.0%</td>
+              <td>397,397</td>
+            </tr>
+            <tr>
+              <td>Mode 1: 순수 GSK 대체 (BodyPairCache OFF)</td>
+              <td class="bad">15,910 ms (+4.4%)</td>
+              <td class="bad">3,562,323 (+74%)</td>
+              <td class="win">3.767 (-32.7%)</td>
+              <td class="win">26.7% (13×)</td>
+              <td class="bad">515,153 (+30%)</td>
+            </tr>
+            <tr>
+              <td><strong>Mode 2: 하이브리드 (Cache ON + 미스 시 GSK 워밍업)</strong></td>
+              <td class="win">12,105 ms (-20.6%)</td>
+              <td>2,064,382</td>
+              <td class="win">4.923 (-12.0%)</td>
+              <td class="win">13.3% (6.7×)</td>
+              <td class="win">378,862 (-4.7%)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>엔지니어링 교훈: 44B Float3 → 32B 무-<code>sqrt</code> 4바이트 옥타헤드럴 인코딩</h3>
+      <p>
+        1차 실험에서 <code>CachedBodyPair</code>에 <code>Float3 + flags</code>(16B)를 붙여 28B → 44B(+57%)로 늘렸더니,
+        구형 32정점 ConvexHull에서는 EPA가 -34.9% 줄고도 캐시 풋프린트·<code>Normalized()</code> 비용 때문에 총 CPU가 +5% 느려졌습니다.
+        이를 해결하기 위해 <strong>L1 정규화 기반 4바이트 옥타헤드럴 인코딩(<code>int16 × 2</code>, <code>sqrt()</code> 0회)</strong>으로 압축해
+        <code>CachedBodyPair</code>를 <strong>딱 32바이트(캐시라인 정렬)</strong>로 맞추자,
+        ConvexHull의 +5% 손실이 <strong>0%로 완전히 사라지면서 EPA -20.4% 절감</strong>을 그대로 얻었습니다.
+      </p>
+    </section>
+
+    <!-- Chapter 7: Mobile & Web -->
+    <section class="chapter" id="ch6">
+      <h2><span class="ch-num">CH 07</span> [모바일·웹] 핫 6파일 -O3 · SingleThreaded · 런타임 용량 추적</h2>
+      <h3>1) Clang/Emscripten에서 <code>#pragma</code> 대신 핫 6파일만 <code>-O3</code>로 승격</h3>
+      <p>
+        모바일(Android/iOS ARM64)은 <code>JPH_USE_NEON</code>이, 웹(WASM)은 <code>WASM SIMD128 → SSE4.2</code>가 이미 켜져 있습니다.
+        진짜 손실은 <strong>크기 최적화 프로파일(<code>-Os</code> / <code>-Oz</code>)</strong>이 Jolt 물리 핫 루프 인라이닝까지 막는 데 있었습니다.
+        Clang은 <code>#pragma GCC optimize("O3")</code>를 무시하므로, <code>SCsub</code>에서 Jolt 130개 파일 중
+        <strong>가장 뜨거운 6개 파일</strong>(<code>PhysicsSystem.cpp</code>, <code>BoxShape.cpp</code> <em>(4B 추가)</em>, <code>ConvexShape.cpp</code>, <code>ContactConstraintManager.cpp</code>, <code>BroadPhaseQuadTree.cpp</code>, <code>QuadTree.cpp</code>)만
+        <code>-O3</code>로 승격하고 나머지 124개는 <code>-Os/-Oz</code>를 유지했습니다.
+      </p>
+      <h3>2) 웹 싱글스레드(<code>nothreads</code>) <code>JPH::JobSystemSingleThreaded</code> 직결</h3>
+      <p>
+        웹 게임 실행본은 <code>SharedArrayBuffer</code> 없이 싱글스레드로 동작합니다. <code>WEB_ENABLED &amp;&amp; !THREADS_ENABLED</code>에서
+        <code>JoltJobSystem</code> 래퍼 대신 Jolt 내장 <code>JobSystemSingleThreaded</code>를 직결해 잡 큐 오버헤드를 없앴습니다.
+      </p>
+
+      <h3>웹(Chrome WebGL2 WASM SIMD128) 단계별 실측</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>규모 (동적 바디)</th>
+              <th>지표</th>
+              <th>공식 4.7.2</th>
+              <th>3단계 커스텀</th>
+              <th>4B단계 (SAT+Sort)</th>
+              <th>공식 대비 개선</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>size=24 (629)</td><td>sync_p50 / phys_p50</td><td>0.50 / 5.40 ms</td><td class="win">0.10 / 2.20 ms</td><td class="win">0.10 / 2.60 ms</td><td class="win">5.0× / 2.08×</td></tr>
+            <tr><td>size=48 (2,410)</td><td>sync_p50 / phys_p50</td><td>2.50 / 16.10 ms</td><td>0.30 / 9.40 ms</td><td class="win">0.30 / 7.50 ms</td><td class="win">8.3× / -53.4%</td></tr>
+            <tr><td>size=96 (9,428)</td><td>sync_p50 / phys_p50</td><td>4.90 / 72.50 ms</td><td>0.60 / 43.40 ms</td><td class="win">0.90 / 40.40 ms</td><td class="win">5.4× / -44.3%</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout good">
+        <strong>크로스플랫폼 결정론 실측</strong>: 4B단계 <code>size=96</code>(9,428 바디 × 300틱)에서
+        <strong>Chrome Web WASM32 싱글스레드 SIMD128</strong>과 <strong>Windows x86_64 4 P-core AVX2</strong>가
+        동일한 최종 해시 <code>4251236037</code>로 <strong>비트 단위 100% 일치</strong>했습니다.
+      </div>
+
+      <h3>웹 WASM · 안드로이드 ARM64 런타임 용량 추적 (지속 관찰 기준선)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>타깃 런타임</th>
+              <th>항목</th>
+              <th>공식 4.7.2</th>
+              <th>3단계</th>
+              <th>4B단계 (현재)</th>
+              <th>공식 대비 증감</th>
+              <th>원인 요약</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Web <code>index.wasm</code></td>
+              <td>Raw / Brotli-9</td>
+              <td>39.51 MB / 8.00 MB</td>
+              <td>29.91 MB / 7.49 MB</td>
+              <td class="win">29.92 MB / 7.49 MB</td>
+              <td class="win">-24.3% / -6.4%</td>
+              <td>3→4B 증분 <strong>+13.6 KB Raw / +4 B Brotli-9</strong> (Box SAT + <code>-O3</code> + SortContacts)</td>
+            </tr>
+            <tr>
+              <td>Android ARM64 <code>libgodot_android.so</code></td>
+              <td>Raw / APK Deflate-9</td>
+              <td>71.11 MB / 24.02 MB</td>
+              <td><em>(59.14 MB*)</em></td>
+              <td class="win">61.86 MB / 21.36 MB</td>
+              <td class="win">-13.0% / -11.1%</td>
+              <td>순차 클린 기준선 (4B Jolt <code>.text</code> 증분 ~+15~20 KB; <code>-Os</code> + XR/Camera 제거로 순감)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout warn">
+        <strong>용량 추적 감사 교훈 (*Android 59.14 → 61.86 MB 교정)</strong>:
+        3단계 당시 Web WASM과 Android ARM64 빌드를 동일 디렉터리에서 병렬 실행하면서 Web(<code>vulkan=False</code>)이 생성한
+        <code>modules_enabled.gen.h</code>(<code>MODULE_GLSLANG_ENABLED</code> 미정의)를 Android가 읽어 <code>libmodule_glslang.a</code>(6.26 MB)가
+        <code>--gc-sections</code>로 누락된 경합 아티팩트가 있었습니다. 4B단계에서는 <strong>Web→Android 순차 클린 빌드</strong>로 교정해
+        Vulkan/GLSLang이 온전히 포함된 <strong>61.86 MB (APK 21.36 MB)</strong>를 정식 기준선으로 확정했습니다.
+      </div>
+    </section>
+
+    <!-- Chapter 8: Stage 4 / 4B & 4 P-Core Comparison -->
+    <section class="chapter" id="ch7">
+      <h2><span class="ch-num">CH 08</span> [4·4B단계] 동종 4 P-core 피크 히치 · 민코프스키 Box SAT · L2 SortContacts</h2>
+
+      <h3>1) 공정 측정의 전제 — Arrow Lake P/E 하이브리드 토폴로지 교정 (<code>0x0F</code> vs <code>0x3C0</code>)</h3>
+      <p>
+        20스레드 워크스테이션 결과만으로는 일반 중·저사양 PC/콘솔(4코어급) 체감을 대변하기 어렵습니다.
+        4코어 비교를 시작하며 <code>GetSystemCpuSetInformation</code>으로 Core Ultra 7 265K 토폴로지를 확인한 결과,
+        <strong>P-core = <code>[0, 1, 6, 7, 8, 9, 18, 19]</code></strong>, <strong>E-core = <code>[2, 3, 4, 5, 10..17]</code></strong>로 코어가 교차 배치되어 있었습니다.
+        관행적인 <code>0x0F</code>(CPU 0~3) 마스크는 <strong>2P+2E 하이브리드</strong>가 되어 메인 스레드 배치에 따라 ~1.7× 편차가 났으므로,
+        OS 인터럽트(CPU 0)를 제외한 <strong>동종 4 P-core(<code>0x3C0</code> = CPU 6, 7, 8, 9)</strong> + 양측 <code>PLAYFORGE_PHYSICS_THREADS=4</code>로 공정 조건을 통일했습니다.
+      </p>
+
+      <h3>2) 4단계 / 4B단계 핵심 최적화 5종 (<code>PLAYFORGE_JOLT_STAGE4</code> 비트마스크, 기본 <code>31</code>)</h3>
+      <ul>
+        <li><strong>bit 0 (<code>1</code>) · <code>JoltTempAllocator</code> 스텝 간 자동 증설</strong>: 32 MiB 선할당을 초과할 때 스텝 중 fallback <code>malloc/free</code> 락 경합 대신, 스텝 경계(<code>top == 0</code>)에서 2배수로 최대 <strong>128 MiB</strong>까지 자동 증설합니다.</li>
+        <li><strong>bit 1 (<code>2</code>) · <code>LargeIslandSplitter</code> 64-bit 63색 + <code>cBatchSize=64</code></strong>: <code>SplitMask</code>를 <code>uint32</code>(31색) → <code>uint64</code>(63색)로 확장해 단일 거대 폭파 아일랜드의 직렬 꼬리(<code>non-parallel split</code>)를 절반으로 줄이고, 배치 단위를 <code>16→64</code>로 키워 atomic 경합을 4× 줄였습니다.</li>
+        <li><strong>bit 2 (<code>4</code>) · 초대규모(<code>&gt;=12,000</code> 활성 바디) 적응형 속도 반복</strong>: 12,000 바디 이상에서만 <code>vel=6 / pos=2</code>를 적용(11,999 이하 100% stock <code>10/2</code> 비트 일치).
+          <em>실험 교훈</em>: 위치 반복을 <code>pos=2→1</code>로 줄이면 미세 관통 진동 때문에 바디가 슬립에 진입하지 못해 <code>size=96</code> settle이 <strong>2.8× 악화</strong>(8.87→24.62 ms)되어 즉시 기각했습니다.</li>
+        <li><strong>bit 3 (<code>8</code>) · 해석적 15축 민코프스키 둥근 박스 SAT (<code>BoxShape::sCollideBoxVsBox</code>)</strong>: Box-vs-Box에서 GJK/EPA + 가상 <code>GetSupportingFace</code> 호출을 우회해 Box 1 로컬 프레임에서 15축(6면 + 9교차엣지) 해석적 SAT + 인라인 면 클리핑을 직접 수행합니다.</li>
+        <li><strong>bit 4 (<code>16</code>) · L2 캐시 슈와츠안 <code>ContactConstraintManager::SortContacts</code></strong>: 접촉 수 <code>&gt;= 64</code>일 때 <code>{ uint64 mSortKey; uint32 mIdx; }</code>를 연속 <code>thread_local</code>(단일 스레드 WASM은 <code>static</code>) 버퍼에 패킹해 정렬합니다(<strong>100% 비트 일치</strong>).</li>
+      </ul>
+
+      <div class="code-grid">
+        <div class="code-box">
+          <div class="code-head"><span>함정: 날카로운 OBB SAT → 유령 접촉 +47,584건</span><span class="tag-bad">Jolt mConvexRadius=0.04m 무시</span></div>
+<pre><code>// 대각 인접 1x1x1m 복셀 (중심거리 sqrt(2)=1.4142m):
+// 날카로운 OBB는 거리 0.000m -> 접촉 생성!
+// 실제 Jolt 둥근 박스는 모서리 반경 0.04m로 인해
+// 민코프스키 거리 = +0.0331m > max_sep(0.02m) -> 비접촉!
+// 해결: 6연산 민코프스키 조기 기각 + 둥근 엣지 분리식
+float sep = (fabs(tp) - (ra_inner + rb_inner)) * inv_len - cr_sum;
+// 결과: 틱 0 접촉 수 36,789 == 36,789 정확 일치!</code></pre>
+        </div>
+        <div class="code-box">
+          <div class="code-head"><span>L2 캐시 슈와츠안 SortContacts (100% 비트 일치)</span><span class="tag-good">틱 300 vel -4.0 ms</span></div>
+<pre><code>// 기존: QuickSort 중 매 비교마다 대형 ContactConstraint 배열 랜덤 역참조
+// 개선: { uint64 mSortKey; uint32 mIdx; } 12~16B 구조체를
+// L2 상주 thread_local 버퍼에 패킹 -> 키 정렬 -> 인덱스 복원
+if (count >= 64) {
+    // 동일 키에 동일 순서 -> 100% 비트 결정론 보존
+    QuickSort(entries.begin(), entries.end(), cmp_key);
+}</code></pre>
+        </div>
+      </div>
+
+      <h3>3) 동종 4 P-core (<code>0x3C0</code> · 4스레드 · <code>--batch-sync</code>) 전 구간 비교 (2회 평균)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>규모 (바디)</th>
+              <th>구성</th>
+              <th>phys_p50</th>
+              <th>phys_p95</th>
+              <th>frame_mean</th>
+              <th>frame_p50</th>
+              <th>frame_p95</th>
+              <th>&gt;16 / &gt;33 / &gt;50ms</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>size=48 (2,410)</td><td>Jolt 3단계 (<code>0</code>)</td><td>6.00 ms</td><td>12.71 ms</td><td>0.60 ms</td><td>0.33 ms</td><td>1.44 ms</td><td>0 / 0 / 0</td></tr>
+            <tr><td></td><td><strong>Jolt 4B단계 Full (<code>31</code>)</strong></td><td class="win">3.03 ms (-49.5%)</td><td class="win">9.32 ms</td><td>0.55 ms</td><td class="win">0.25 ms</td><td>1.50 ms</td><td>0 / 0 / 0</td></tr>
+            <tr><td></td><td>Havok 2025.1.1 (4P)</td><td class="hav">2.50 ms</td><td>10.55 ms</td><td class="hav">0.52 ms</td><td>0.25 ms</td><td>1.46 ms</td><td>0 / 0 / 0</td></tr>
+            <tr><td>size=96 (9,428)</td><td>Jolt 3단계 (<code>0</code>)</td><td>14.42 ms</td><td>34.02 ms</td><td>1.20 ms</td><td>0.27 ms</td><td>8.98 ms</td><td>8.0 / 1.0 / 0.0</td></tr>
+            <tr><td></td><td>Jolt 4단계 Bit-Exact (<code>3</code>)</td><td>13.29 ms</td><td class="win">30.13 ms</td><td>1.12 ms</td><td>0.27 ms</td><td>8.14 ms</td><td class="win">3.5 / 0.0 / 0.0</td></tr>
+            <tr><td></td><td><strong>Jolt 4B단계 Full (<code>31</code>)</strong></td><td class="win">13.21 ms</td><td>35.32 ms</td><td class="win">1.08 ms</td><td>0.28 ms</td><td class="win">7.30 ms (-18.7%)</td><td>5.0 / 0.5 / 0.0</td></tr>
+            <tr><td></td><td>Havok 2025.1.1 (4P)</td><td class="hav">11.90 ms</td><td class="bad">44.99 ms</td><td class="hav">0.96 ms</td><td>0.33 ms</td><td class="hav">4.82 ms</td><td>5.5 / 1.5 / 0.0</td></tr>
+            <tr><td>size=144 (21,319)</td><td>Jolt 3단계 (<code>0</code>)</td><td>41.32 ms</td><td>72.39 ms</td><td>42.76 ms</td><td>16.06 ms</td><td>139.45 ms</td><td>82.0 / 67.0 / 61.0</td></tr>
+            <tr><td></td><td>Jolt 4B Bit-Exact (<code>19</code>)</td><td class="win">40.16 ms</td><td>69.76 ms</td><td>26.17 ms</td><td>1.35 ms</td><td>117.04 ms</td><td>77.5 / 63.5 / 57.5</td></tr>
+            <tr><td></td><td><strong>Jolt 4B단계 Full (<code>31</code>)</strong></td><td>41.54 ms</td><td class="win">77.53 ms</td><td class="win">21.04 ms (-50.8%)</td><td class="win">0.86 ms (18.7×)</td><td class="win">99.37 ms (-28.7%)</td><td>81.5 / 61.5 / 53.5</td></tr>
+            <tr><td></td><td>Havok 2025.1.1 (4P)</td><td class="hav">27.41 ms</td><td class="bad">117.47 ms</td><td class="hav">3.09 ms</td><td class="hav">0.45 ms</td><td class="hav">13.92 ms</td><td class="hav">35.0 / 11.5 / 9.0</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>4) 서브페이즈 프로파일과 남은 틱 210~299 <code>frame_p95</code> 격차의 구조적 이유</h3>
+      <p>
+        <code>PLAYFORGE_JOLT_PROFILE=1</code>로 <code>size=144</code> 스텝 내부를 계측한 결과, 4B단계의 Box SAT는
+        협역 충돌(<code>find</code>) 시간을 <strong>-15% ~ -32%</strong>(틱 120 <code>12.35→8.38 ms</code>, 틱 200 <code>11.14→8.56 ms</code>, 틱 300 <code>17.44→14.64 ms</code>) 단축했고,
+        <strong>연속 150틱(틱 50~200) 전체를 60Hz 예산(16.67 ms) 아래로 끌어내려</strong> <code>frame_p50</code> <strong>18.7×</strong>, <code>frame_mean</code> <strong>-50.8%</strong> 개선을 만들었습니다.
+        또한 폭파 직후 피크 물리 시간(<code>phys_p95</code>)은 4 P-core 전 구간(48/96/144)에서 Jolt가 Havok을 앞섭니다.
+      </p>
+      <div class="callout">
+        <strong>왜 후반부(틱 210~299) <code>frame_p95</code>는 여전히 Havok이 빠른가?</strong><br/>
+        파편이 바닥에 안착하는 후반부에 <strong>Havok은 바디 단위 비활성화(<code>hknpDeactivationManager</code>)</strong>로 정지한 바디부터 즉시 잠재워
+        단일 스텝이 <code>16.67 ms</code> 이하로 떨어지는 반면, <strong>Jolt는 아일랜드 전원 조건(<code>all_can_sleep &amp;= ...</code>)</strong> 때문에
+        거대 접촉 아일랜드 속 단 1개 바디만 미세 진동해도 17,000+ 바디 전체가 깨어 있어 단일 스텝이 <code>35~48 ms</code>에 머물며
+        Godot 60Hz catch-up 절벽(프레임당 다중 물리 스텝 몰림)이 발생합니다.
+      </div>
+    </section>
+
+    <!-- Chapter 9: Decision Guide -->
+    <section class="chapter" id="ch8">
+      <h2><span class="ch-num">CH 09</span> 실무 의사결정 가이드: 패치된 Jolt (4B단계) vs Havok 2025.1.1</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>기준</th>
+              <th>패치된 커스텀 Jolt Physics (4B단계)</th>
+              <th>Havok Physics 2025.1.1 (GDExtension)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>라이선스 / 비용</td><td class="win">MIT 오픈소스 (0원)</td><td>상용 라이선스 필요</td></tr>
+            <tr><td>플랫폼 &amp; 배포 용량</td><td class="win">PC · Android(-13%) · iOS · Web(-24.3%, 4B Brotli +4 B)</td><td>데스크톱/콘솔 중심 (WASM/모바일 제약 + SDK 바이너리 추가)</td></tr>
+            <tr><td>~1만 동적 바디 (size=96)</td><td class="win">20T phys_p50 7.47 ms · 히치 0회 / 4P phys_p95 35.3 ms (Havok 45.0 ms 우위)</td><td>20T phys_p50 8.73 ms / 4P frame_p95 4.82 ms</td></tr>
+            <tr><td>2만+ 초대규모 폭파 (size=144)</td><td>20T phys_p50 16.63 ms · 4P phys_p95 <strong>77.5 ms</strong> · frame_p50 <strong>0.86 ms</strong></td><td class="hav">4P 후반부 바디 단위 슬립으로 frame_p95 13.92 ms · 50ms+ 9.0회</td></tr>
+            <tr><td>권장 용도</td><td><strong>PlayHub / PlayForge 전 플랫폼 기본 물리 엔진</strong></td><td>PC/콘솔 특화 초대규모 파괴 실험·옵션 플러그인</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout good">
+        <strong>핵심 요약</strong>: 엔진 코어 ABI(<code>Variant</code>, <code>Vector3</code>, <code>Transform3D</code>)를 단 1바이트도 깨뜨리지 않고도,
+        <strong>동기화 병목 제거 + 락프리 스레딩 + AVX2/FMA SIMD + 64-bit 아일랜드 분할 + 민코프스키 Box SAT + L2 SortContacts + 핫 6파일 -O3</strong>로
+        오픈소스 Jolt Physics의 전 플랫폼(PC 20T / 4 P-core / Web WASM / Android) 성능과 바이너리 용량을 동시에 혁신했습니다.
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+const DATASETS = {
+  pc144_phys: {
+    unit: 'ms',
+    note: 'PC 21,319 동적 바디 (size=144, 300틱 2회 평균). 3단계 Jolt(16.63 ms)가 Havok 2025.1.1(20.11 ms)을 추월했습니다.',
+    items: [
+      { name: 'Jolt 기본 (공식 4.7.2)', val: 30.07, color: '#f87171' },
+      { name: 'Jolt 1단계 (GDExt Batch)', val: 33.99, color: '#fb923c' },
+      { name: 'Jolt 2단계 (커스텀 포크)', val: 26.92, color: '#fbbf24' },
+      { name: 'Jolt 3단계 (AVX2+P0+4B GSK)', val: 16.63, color: '#34d399' },
+      { name: 'Havok 2025.1.1 (커스텀)', val: 20.11, color: '#f472b6' },
+    ]
+  },
+  pc144_frame95: {
+    unit: 'ms',
+    note: 'PC 20스레드 21,319 동적 바디 프레임 p95. 기본 Jolt의 60Hz catch-up 스파이럴(116.82 ms)이 8.82 ms로 13.2배 단축되었습니다.',
+    items: [
+      { name: 'Jolt 기본 (공식 4.7.2)', val: 116.82, color: '#f87171' },
+      { name: 'Jolt 1단계 (GDExt Batch)', val: 89.01, color: '#fb923c' },
+      { name: 'Jolt 2단계 (커스텀 포크)', val: 9.31, color: '#fbbf24' },
+      { name: 'Jolt 3단계 (AVX2+P0+4B GSK)', val: 8.82, color: '#34d399' },
+      { name: 'Havok 2025.1.1 (커스텀)', val: 1.04, color: '#f472b6' },
+    ]
+  },
+  p4_144_frame50: {
+    unit: 'ms',
+    note: '동종 4 P-core (0x3C0, CPU 6~9) 21,319 바디 프레임 p50. 4B단계 Box SAT로 틱 50~200 전원 16.67ms 이하 진입 → 16.06 → 0.86 ms (18.7배 단축).',
+    items: [
+      { name: 'Jolt 3단계 (4P, STAGE4=0)', val: 16.06, color: '#f87171' },
+      { name: 'Jolt 4단계 Bit-Exact (4P)', val: 1.51, color: '#fbbf24' },
+      { name: 'Jolt 4B Bit-Exact (4P)', val: 1.35, color: '#38bdf8' },
+      { name: 'Jolt 4B단계 Full (4P)', val: 0.86, color: '#34d399' },
+      { name: 'Havok 2025.1.1 (4P)', val: 0.45, color: '#f472b6' },
+    ]
+  },
+  p4_144_frame95: {
+    unit: 'ms',
+    note: '동종 4 P-core (0x3C0) 21,319 바디 프레임 p95. 3단계 139.45 ms → 4B Full 99.37 ms (-28.7%). 후반부(틱 210~299) 바디 단위 슬립 유무가 Havok(13.92 ms)과의 핵심 구조 차이입니다.',
+    items: [
+      { name: 'Jolt 3단계 (4P, STAGE4=0)', val: 139.45, color: '#f87171' },
+      { name: 'Jolt 4단계 Final (4P, 7)', val: 116.25, color: '#fbbf24' },
+      { name: 'Jolt 4B단계 Full (4P, 31)', val: 99.37, color: '#34d399' },
+      { name: 'Havok 2025.1.1 (4P)', val: 13.92, color: '#f472b6' },
+    ]
+  },
+  p4_144_phys95: {
+    unit: 'ms',
+    note: '동종 4 P-core (0x3C0) 21,319 바디 폭파 직후 피크 물리 시간 p95. Jolt 4단계(65.72 ms) 및 4B Full(77.53 ms) 모두 Havok(117.47 ms)보다 현저히 낮습니다.',
+    items: [
+      { name: 'Jolt 3단계 (4P, STAGE4=0)', val: 72.39, color: '#fb923c' },
+      { name: 'Jolt 4단계 Final (4P, 7)', val: 65.72, color: '#34d399' },
+      { name: 'Jolt 4B단계 Full (4P, 31)', val: 77.53, color: '#38bdf8' },
+      { name: 'Havok 2025.1.1 (4P)', val: 117.47, color: '#f472b6' },
+    ]
+  },
+  pc144_sync: {
+    unit: 'ms',
+    note: 'PC 21,319 바디 물리→MultiMesh 트랜스폼 동기화 p50. 무박싱 병렬 패킹으로 8.79 ms → 1.10 ms (8.0배 단축).',
+    items: [
+      { name: 'Jolt 기본 (GDScript 루프)', val: 8.79, color: '#f87171' },
+      { name: 'Jolt 1단계 (GDExt ptrcall)', val: 4.99, color: '#fb923c' },
+      { name: 'Jolt 2~4B단계 (PlayForgeBatch)', val: 1.10, color: '#34d399' },
+      { name: 'Havok 2025.1.1 (직접 패킹)', val: 0.94, color: '#f472b6' },
+    ]
+  },
+  web96_phys: {
+    unit: 'ms',
+    note: 'Chrome WebGL2 WASM SIMD128 (nothreads) 9,428 동적 바디. 4B단계 SAT+SortContacts로 공식 대비 -44.3% 단축(size=48은 -53.4%) + index.wasm -24.3% 경량화.',
+    items: [
+      { name: 'Web 공식 4.7.2', val: 72.5, color: '#f87171' },
+      { name: 'Web 3단계 (핫5 -O3 + SingleThread)', val: 43.4, color: '#fbbf24' },
+      { name: 'Web 4B단계 (+Box SAT +L2 Sort)', val: 40.4, color: '#34d399' },
+    ]
+  }
+};
+
+function renderChart(key) {
+  const ds = DATASETS[key];
+  const maxV = Math.max(...ds.items.map(i => i.val));
+  const wrap = document.getElementById('chart-bars');
+  wrap.innerHTML = ds.items.map(i => {
+    const pct = Math.max(2, (i.val / maxV) * 100);
+    return `<div class="bar-row">
+      <div>${i.name}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${i.color}"></div></div>
+      <div class="bar-val">${i.val} ${ds.unit}</div>
+    </div>`;
+  }).join('');
+  document.getElementById('chart-note').textContent = ds.note;
+}
+
+document.getElementById('chart-tabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.tab-btn');
+  if (!btn) return;
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderChart(btn.dataset.key);
+});
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme');
+  document.documentElement.setAttribute('data-theme', cur === 'light' ? 'dark' : 'light');
+}
+
+renderChart('pc144_phys');
+</script>
+</body>
+</html>

@@ -213,33 +213,93 @@
 
 ## 9. 웹(WASM) 수정 전/후 프로파일링 및 웹·안드로이드 런타임 용량 추적 (`Forge-Refactoring-Physics`)
 
-모바일·웹 타깃에서도 용량 증가를 최소화하면서 물리 성능을 끌어올리기 위해 `Forge-Refactoring-Physics` 브랜치에 아래 2개 패치를 추가하고, **공식 4.7.2(수정 전)** vs **커스텀 포크(수정 후)**의 성능과 런타임 바이너리 용량 변화를 함께 추적했습니다.
+모바일·웹 타깃에서도 용량 증가를 최소화하면서 물리 성능을 끌어올리기 위해 `Forge-Refactoring-Physics` 브랜치에 아래 패치를 적용하고, **공식 4.7.2(수정 전)** → **3단계** → **4B단계**의 성능과 런타임 바이너리 용량 변화를 지속적으로 추적했습니다.
 
 1. **웹 싱글스레드(`WEB_ENABLED && !THREADS_ENABLED`) `JPH::JobSystemSingleThreaded` 직결** (`modules/jolt_physics/jolt_physics_server_3d.cpp`)
-2. **모바일/웹 Jolt 핫 5개 파일만 `-O3` 승격** (`modules/jolt_physics/SCsub`: `PhysicsSystem.cpp`, `ConvexShape.cpp`, `ContactConstraintManager.cpp`, `BroadPhaseQuadTree.cpp`, `QuadTree.cpp` — 나머지 125개 Jolt 파일은 `-Os`/`-Oz` 유지)
+2. **모바일/웹 Jolt 핫 6개 파일만 `-O3` 승격** (`modules/jolt_physics/SCsub`: `PhysicsSystem.cpp`, `BoxShape.cpp` *(4B 추가)*, `ConvexShape.cpp`, `ContactConstraintManager.cpp`, `BroadPhaseQuadTree.cpp`, `QuadTree.cpp` — 나머지 124개 Jolt 파일은 `-Os`/`-Oz` 유지)
+3. **4B단계 해석적 15축 민코프스키 Box-vs-Box SAT + L2 `SortContacts`** — 단일 스레드 WASM에서도 GJK/EPA 대신 직접 SAT 경로를 타고 `SortContacts` 캐시 미스를 줄여 추가 성능 향상을 확보했습니다.
 
-### 9.1 웹(Chrome WebGL2 · WASM SIMD128 `nothreads`) 수정 전/후 실측
+### 9.1 웹(Chrome WebGL2 · WASM SIMD128 `nothreads`) 단계별 실측
 
-| 규모 (동적 바디) | 지표 | 수정 전 (공식 4.7.2) | **수정 후 (커스텀 포크)** | 개선 |
-|---|---|---:|---:|---:|
-| **`size=24` (629)** | `sync_p50_ms` / `phys_p50_ms` / `phys_p95_ms` | 0.50 / 5.40 / 33.30 ms | **0.10 / 2.20 / 5.50 ms** | **5.0× / 2.45× / 6.05×** |
-| **`size=48` (2,410)** | `sync_p50_ms` / `phys_p50_ms` / `frame_p95_ms` | 2.50 / 16.10 / 38.50 ms | **0.30 / 9.40 / 18.60 ms** | **8.3× / 1.71× / 2.07×** |
-| **`size=96` (9,428)** | `sync_p50_ms` / `phys_p50_ms` / `frame_p50_ms` | 4.90 / 72.50 / 203.70 ms | **0.60 / 43.40 / 122.40 ms** | **8.2× / 1.67× / 1.66×** |
-| **결정론 해시** | 24 / 48 / 96 | `1247904155` / `3606000523` / `265782276` | **100% 동일 (PC Jolt와도 비트 일치)** | **100% 일치** |
+| 규모 (동적 바디) | 지표 | 공식 4.7.2 (수정 전) | 3단계 커스텀 (`a86f1aa6`) | **4B단계 커스텀 (SAT+Sort)** | 공식 대비 개선 |
+|---|---|---:|---:|---:|---:|
+| **`size=24` (629)** | `sync_p50` / `phys_p50` / `phys_p95` | 0.50 / 5.40 / 33.30 ms | 0.10 / **2.20** / **5.50 ms** | **0.10 / 2.60 / 14.80 ms** | **5.0× / 2.08× / 2.25×** |
+| **`size=48` (2,410)** | `sync_p50` / `phys_p50` / `phys_p95` | 2.50 / 16.10 / — ms | 0.30 / 9.40 / — ms | **0.30 / 7.50 / 20.00 ms** | **8.3× / 2.15× (-53.4%)** |
+| **`size=96` (9,428)** | `sync_p50` / `phys_p50` / `frame_p50` | 4.90 / 72.50 / 203.70 ms | 0.60 / 43.40 / 122.40 ms | **0.90 / 40.40 / 125.70 ms** | **5.4× / 1.79× (-44.3%)** |
+| **결정론 해시** | `size=96` (`state_hash_end`) | `265782276` | `265782276` (PC 일치) | **`4251236037` (PC 4P-core x86_64 AVX2와 비트 100% 일치)** | **크로스플랫폼 100% 일치** |
 
 ### 9.2 웹 WASM · 안드로이드 ARM64 런타임 용량 추적 (지속 관찰 기준선)
 
-| 타깃 런타임 | 지표 | 수정 전 (공식 4.7.2) | **수정 후 (커스텀 포크)** | 증감 | 변화 원인 |
-|---|---|---:|---:|---:|---|
-| **Web `index.wasm`** (`nothreads`, SIMD128) | Raw | 39,514,754 B (37.68 MiB) | **29,909,562 B (28.52 MiB)** | **-9.61 MB (-24.3%)** | 증가: Jolt 핫 5파일 `-O3` + `playforge_core`/`PlayForgePhysicsBatch`/4B GSK(~+20~60 KB) / 감소: `optimize=size_extra`(`-Oz`) + OpenXR/WebXR/MobileVR/Camera 제거 |
-| | Gzip-9 | 10,153,810 B (9.68 MiB) | **9,294,628 B (8.86 MiB)** | **-859 KB (-8.5%)** | 동일 |
-| | **Brotli-9** | 7,996,785 B (7.63 MiB) | **7,486,369 B (7.14 MiB)** | **-510 KB (-6.4%)** | 동일 (실제 CDN 전송 용량 순감) |
-| **Android ARM64 `libgodot_android.so`** | Raw | 71,114,944 B (67.82 MiB) | **59,143,424 B (56.40 MiB)** | **-11.97 MB (-16.8%)** | 증가: Jolt 핫 5파일 `-O3` + `playforge_core`/4B GSK(~+30~80 KB) / 감소: `optimize=size`(`-Os`) + OpenXR/WebXR/MobileVR/Camera 제거 |
-| | **APK 압축(Deflate)** | 24,023,949 B (22.91 MiB) | **20,304,778 B (19.36 MiB)** | **-3.72 MB (-15.5%)** | 동일 (APK 설치 용량 순감) |
+| 타깃 런타임 | 지표 | 공식 4.7.2 (기준) | 3단계 (`a86f1aa6` / `0c65b1f3`) | **4B단계 (현재)** | 공식 대비 증감 | 변화 원인 (실측 검증) |
+|---|---|---:|---:|---:|---:|---|
+| **Web `index.wasm`** (`nothreads`, SIMD128) | Raw | 39,514,754 B (37.68 MiB) | 29,909,562 B (28.52 MiB) | **29,923,513 B (28.54 MiB)** | **-9.59 MB (-24.3%)** | 3단계→4B 증분은 **`+13,951 B` (+13.6 KB, +0.047%)**: `BoxShape::sCollideBoxVsBox` SAT + `-O3` 승격 + 64-bit `LargeIslandSplitter` + `SortContacts` + `JoltTempAllocator` 자동 증설 |
+| | Gzip-9 | 10,153,810 B (9.68 MiB) | 9,294,628 B (8.86 MiB) | **9,298,998 B (8.87 MiB)** | **-855 KB (-8.4%)** | 3단계→4B `+4,370 B` |
+| | **Brotli-9** | 7,996,785 B (7.63 MiB) | 7,486,369 B (7.14 MiB) | **7,486,373 B (7.14 MiB)** | **-510 KB (-6.4%)** | 3단계→4B **`+4 B` (실질 0 B 증가)** — 실제 CDN 전송 용량 변동 없음 |
+| **Android ARM64 `libgodot_android.so`** | Raw | 71,114,944 B (67.82 MiB) | *(참고: 59,143,424 B\*)* | **61,861,744 B (59.00 MiB)** | **-9.25 MB (-13.0%)** | **순차 클린 빌드 기준선**. `-Os` + OpenXR/WebXR/MobileVR/Camera 제거로 공식 대비 `-9.25 MB` 순감. 4B 자체 Jolt `.text` 증분은 `BoxShape.o` 전체 14.3 KB 포함 **~+15~20 KB** 수준 |
+| | **APK 압축(Deflate-9)** | 24,023,949 B (22.91 MiB) | *(참고: 20,304,778 B\*)* | **21,362,592 B (20.37 MiB)** | **-2.66 MB (-11.1%)** | 동일 (APK 설치 용량 순감) |
+
+> **\* Android 3단계(59.14 MB) → 4B단계(61.86 MB, +2.59 MiB) 차이 원인 검증 결과**: `task-965` 로그와 `modules/modules_enabled.gen.h` 대조 결과, 3단계 측정 당시 Web WASM과 Android ARM64 빌드를 동일 체크아웃에서 병렬 실행하면서 Web(`vulkan=False`)이 생성한 `modules_enabled.gen.h`(`MODULE_GLSLANG_ENABLED` 미정의)를 Android가 그대로 사용해 `rendering_device.cpp`의 GLSLang 경로와 `libmodule_glslang.a`(6.26 MB)가 `-Wl,--gc-sections`로 탈락한 경합 아티팩트였습니다. 4B단계에서 Web→Android **순차 클린 빌드**로 교정해 Vulkan/GLSLang이 온전히 링크된 **`61,861,744 B`(Deflate-9 `21,362,592 B`)**을 안드로이드 정식 추적 기준선으로 확정했습니다. (향후 동일 체크아웃에서 서로 다른 플랫폼 SCons 빌드를 병렬 실행하지 않도록 운영 규칙화)
 
 ---
 
-## 10. 재현 방법
+## 10. 4단계 / 4B단계 최적화 및 동종 4코어(4 P-core) 비교 실측 (`Forge-Refactoring-Physics`)
+
+3단계(20스레드)에서 Jolt는 `phys_p50`에서 Havok을 추월했으나, **21,319 동적 바디 폭파의 `frame_p95` 히치**에서는 여전히 Havok이 앞섰습니다. 중·저사양 실기기 기준 공정 비교를 위해 **동종 4코어(4 P-core)** 환경에서 병목의 근본 원인을 분석하고 4단계·4B단계 패치를 설계·검증했습니다.
+
+### 10.1 공정 측정 보정 — Arrow Lake 하이브리드 토폴로지 (`0x0F` vs `0x3C0`)
+
+- `GetSystemCpuSetInformation` 실측 결과, `Core Ultra 7 265K`의 논리 코어는 P-core와 E-core가 교차 배치되어 있습니다:
+  - **P-core (8개)**: `CPU 0, 1, 6, 7, 8, 9, 18, 19`
+  - **E-core (12개)**: `CPU 2, 3, 4, 5, 10, 11, 12, 13, 14, 15, 16, 17`
+- 흔히 쓰는 `0x0F`(CPU 0~3) 마스크는 **2 P-core + 2 E-core 하이브리드**가 되어 메인 스레드가 E-core에 배정될 때마다 ~1.7× 편차가 발생했습니다.
+- 따라서 **OS 인터럽트(CPU 0)까지 배제한 동종 4 P-core 마스크 `0x3C0` (CPU 6, 7, 8, 9)**에 고정하고, Jolt(`JoltPhysicsServer3D`)와 Havok(`HavokPhysicsServer3D`) 양쪽에 `PLAYFORGE_PHYSICS_THREADS=4` + 프로세스 Affinity 팝카운트 상한을 동일 적용했습니다.
+
+### 10.2 적용한 4단계 / 4B단계 패치 5종 (`PLAYFORGE_JOLT_STAGE4`, 기본 `31` = 전체 활성)
+
+| 비트 | 패치 | 대상 파일 | 설계 요점 및 실측 교훈 |
+|---:|---|---|---|
+| bit 0 (`1`) | **`JoltTempAllocator` 스텝 간 자동 증설** | `modules/jolt_physics/spaces/jolt_temp_allocator.{h,cpp}` | 고정 32 MiB를 초과할 때 스텝 내부 fallback `malloc/free` 경합 대신, 스텝 경계(`top == 0`)에서 2배수로 최대 128 MiB까지 자동 증설 |
+| bit 1 (`2`) | **`LargeIslandSplitter` 64-bit 63색 + `cBatchSize=64`** | `thirdparty/jolt_physics/Jolt/Physics/LargeIslandSplitter.{h,cpp}` | `SplitMask`를 `uint32`(31색)→`uint64`(63색)로 확장해 거대 폭파 아일랜드의 직렬 꼬리(`non-parallel split`)를 절반으로 축소하고, 배치 크기를 `16→64`로 키워 워커 간 atomic 경합 4× 감소 |
+| bit 2 (`4`) | **초대규모(`>=12,000` 활성 바디) 적응형 속도 반복** | `modules/jolt_physics/spaces/jolt_space_3d.{h,cpp}` | 12,000 활성 바디 이상에서만 `vel=6 / pos=2` 적용(11,999 이하 100% stock `10/2` 비트 일치). *실험 교훈*: `pos=2→1` 축소는 미세 관통 진동으로 슬립 진입을 깨뜨려 `size=96` settle이 2.8× 악화(`8.87→24.62 ms`)했고, `vel=4`는 `size=144` tail 수렴을 늦춰 모두 기각 |
+| bit 3 (`8`) | **해석적 15축 민코프스키 둥근 박스 SAT (`sCollideBoxVsBox`)** | `thirdparty/jolt_physics/Jolt/Physics/Collision/Shape/BoxShape.{h,cpp}` | Box-vs-Box에서 GJK/EPA + 가상 `GetSupportingFace` 대신 Box 1 로컬 프레임 15축 해석적 SAT + 인라인 면 클리핑을 직접 수행. *핵심 버그 수정*: Jolt `BoxShape`는 `mConvexRadius=0.04m` 둥근 모서리이므로 날카로운 OBB SAT는 대각 인접 복셀에서 `+47,584`개 유령 접촉을 유발 → 6연산 민코프스키 조기 기각과 정확한 둥근 엣지 분리식 `(fabs(tp)-(ra_in+rb_in))*inv_len - cr_sum`을 추가해 틱 0 접촉 수 **`36,789 == 36,789` 정확 일치** 달성 |
+| bit 4 (`16`) | **L2 캐시 슈와츠안 `ContactConstraintManager::SortContacts`** | `thirdparty/jolt_physics/Jolt/Physics/Constraints/ContactConstraintManager.cpp` | `count >= 64`일 때 `{ uint64 mSortKey; uint32 mIdx; }`를 `thread_local`(싱글스레드 WASM은 `static`) 연속 버퍼에 패킹해 정렬(100% 비트 일치). 거대 접촉 배열 간접 참조 캐시 미스 제거 |
+
+> **환경변수 게이트 서브페이즈 프로파일러(`PLAYFORGE_JOLT_PROFILE=1`)**: 기본값 꺼짐(오버헤드 0)으로 `PhysicsSystem.cpp` 배리어 시각(`find`, `fin`, `vel`, `int`, `pos`, `rest`)과 아일랜드/접촉/슬립 수를 출력해 실측 기반 최적화를 수행했습니다.
+
+### 10.3 동종 4 P-core (`0x3C0` · 4스레드 · `--batch-sync`) 전 구간 비교 (2회 평균)
+
+| 규모 (바디) | 구성 | `phys_mean` | `phys_p50` | `phys_p95` | `frame_mean` | `frame_p50` | `frame_p95` | `hitch >16 / >33 / >50ms` | 결정론 해시 (2회 일치) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **`size=48`** (2,410) | Jolt 3단계 (`STAGE4=0`) | 6.81 ms | 6.00 ms | 12.71 ms | 0.60 ms | 0.33 ms | 1.44 ms | 0.0 / 0.0 / 0.0 | `3606000523` |
+| | Jolt 4단계 Bit-Exact (`3`) | 4.32 ms | 3.30 ms | **9.21 ms** | 0.55 ms | 0.26 ms | 1.48 ms | 0.0 / 0.0 / 0.0 | `3606000523` (비트 일치) |
+| | **Jolt 4B단계 Full (`31`)** | **4.18 ms** | **3.03 ms (-49.5%)** | 9.32 ms | 0.55 ms | **0.25 ms** | 1.50 ms | 0.0 / 0.0 / 0.0 | `734334350` |
+| | Havok 2025.1.1 (4P) | 3.93 ms | 2.50 ms | 10.55 ms | 0.52 ms | 0.25 ms | 1.46 ms | 0.0 / 0.0 / 0.0 | `2544036446` |
+| **`size=96`** (9,428) | Jolt 3단계 (`STAGE4=0`) | 17.32 ms | 14.42 ms | 34.02 ms | 1.20 ms | 0.27 ms | 8.98 ms | 8.0 / 1.0 / 0.0 | `265782276` |
+| | Jolt 4단계 Bit-Exact (`3`) | **15.89 ms** | 13.29 ms | **30.13 ms** | 1.12 ms | 0.27 ms | 8.14 ms | **3.5 / 0.0 / 0.0** | `265782276` (비트 일치) |
+| | **Jolt 4B단계 Full (`31`)** | 17.72 ms | **13.21 ms** | 35.32 ms | **1.08 ms** | 0.28 ms | **7.30 ms (-18.7%)** | 5.0 / 0.5 / 0.0 | `4251236037` |
+| | Havok 2025.1.1 (4P) | 18.45 ms | 11.90 ms | 44.99 ms | 0.96 ms | 0.33 ms | 4.82 ms | 5.5 / 1.5 / 0.0 | `1100377522` |
+| **`size=144`** (21,319) | Jolt 3단계 (`STAGE4=0`) | 46.32 ms | 41.32 ms | 72.39 ms | 42.76 ms | 16.06 ms | 139.45 ms | 82.0 / 67.0 / 61.0 | `519827234` |
+| | Jolt 4단계 Bit-Exact (`3`) | 44.06 ms | 40.92 ms | 75.85 ms | 26.99 ms | 1.51 ms | 116.92 ms | 79.5 / 62.5 / 55.5 | `519827234` (비트 일치) |
+| | Jolt 4단계 Final (`7`) | 43.92 ms | 40.37 ms | **65.72 ms** | 28.12 ms | 7.30 ms | 116.25 ms | 82.0 / 62.5 / 58.0 | `2376585130` |
+| | Jolt 4B단계 Bit-Exact (`19`) | **43.67 ms** | **40.16 ms** | 69.76 ms | 26.17 ms | 1.35 ms | 117.04 ms | **77.5** / 63.5 / 57.5 | `519827234` (비트 일치) |
+| | **Jolt 4B단계 Full (`31`)** | 44.85 ms | 41.54 ms | 77.53 ms | **21.04 ms (-50.8%)** | **0.86 ms (-94.6%, 18.7×)** | **99.37 ms (-28.7%)** | 81.5 / **61.5 / 53.5** | `2816533075` |
+| | Havok 2025.1.1 (4P) | 40.05 ms | 27.41 ms | 117.47 ms | 3.09 ms | 0.45 ms | 13.92 ms | 35.0 / 11.5 / 9.0 | `654704613` |
+
+### 10.4 `size=144` 서브페이즈 실측과 남은 `frame_p95` 격차의 구조적 원인
+
+1. **4B단계의 실측 성과 (4 P-core `size=144`)**:
+   - **협역 충돌(`find`) -15% ~ -32% 단축**: `BoxShape::sCollideBoxVsBox` 적용 후 틱 120 `12.35 → 8.38 ms`, 틱 200 `11.14 → 8.56 ms`, 틱 300 `17.44 → 14.64 ms`.
+   - **60Hz 예산(16.67 ms) 돌파 — 연속 150틱(틱 50~200) 전원 16.67 ms 이하**: 틱 120~200 단일 스텝이 `18.0~21.7 ms → 11.3~15.8 ms`로 떨어지며 `blast2(틱 150~209)` 평균 `-31.2%` (`35.98 → 24.75 ms`), `frame_p50` **18.7× 단축(`16.06 → 0.86 ms`)**, `frame_mean` **-50.8% (`42.76 → 21.04 ms`)**, `frame_p95` **-28.7% (`139.45 → 99.37 ms`)** 달성.
+   - **정렬·배치 경합 해소(`SortContacts` + `cBatchSize=64`)**: 100% 비트 일치 조건(`STAGE4=19`)만으로도 틱 300 솔버 `vel` 구간이 `23.40 → 19.41 ms` (`-4.0 ms`) 단축.
+   - **피크 물리 스파이크(`phys_p95`) 전 구간 Havok 우위**: 4 P-core 기준 `size=48` (`9.32 vs 10.55 ms`), `size=96` (`35.32 vs 44.99 ms`), `size=144` (`77.53 vs 117.47 ms`) 전 구간에서 Jolt가 Havok보다 낮은 피크 물리 시간을 기록했습니다.
+2. **왜 틱 210~299에서 Havok이 여전히 `frame_p95` 우위인가 (16.67ms 절벽 + 아일랜드 슬립)**:
+   - 2차 폭파 직후 파편이 바닥에 안착하는 후반부(틱 210~299)에 **Havok은 바디 단위 비활성화(`hknpDeactivationManager`)**로 정지한 바디부터 즉시 슬립시켜 단일 스텝이 `16.67 ms` 아래로 내려가는 반면, **Jolt는 아일랜드 단위 전원 조건(`all_can_sleep &= ...`)**을 요구해 거대 접촉 아일랜드 안에 단 1개의 바디만 움직여도 17,000+ 바디 전체가 깨어 있어 단일 스텝이 `35~48 ms`에 머뭅니다.
+   - Godot 고정 60Hz 루프는 물리 스텝이 `16.67 ms`를 넘기면 한 렌더 프레임에 최대 8회(`max_physics_steps_per_frame`) 물리 스텝을 몰아서 실행하는 "16.67 ms 절벽"을 유발하므로, `size=144` 후반부에서 `frame_p95`가 증폭됩니다.
+   - **회귀 테스트 검증**: `playforge/tests/run.py --only jolt_api,jolt_determinism,jolt_contacts` 실행 결과 **41 pass / 0 fail (ALL GREEN)** 통과 (`test_jolt_api.gd`에 Box+Cylinder 혼합 파일 적용으로 SAT 경로와 GJK/EPA+4B GSK 경로 동시 검증).
+
+---
+
+## 11. 재현 방법
 
 ```powershell
 # 0) 수동 대규모 폭파 렌더링 확인 (더블클릭 또는 콘솔 실행)
@@ -256,8 +316,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File HavokProfile\run_benchmark.p
 # 4) 1단계 최적화(공식 Godot 4.7.2 + GDExtension C++ 배치 동기화) Jolt vs Havok 벤치마크
 powershell -NoProfile -ExecutionPolicy Bypass -File HavokProfile\run_benchmark.ps1 -Sizes "24,48,96,144" -Repeats 2 -Ticks 300 -Seed 1337 -BatchSync
 
-# 5) 2단계 최적화(커스텀 Godot 포크 + PlayForgePhysicsBatch / Havok 배치 동기화) Jolt vs Havok 벤치마크
+# 5) 2~3단계 최적화(커스텀 Godot 포크 20스레드) Jolt vs Havok 벤치마크
 powershell -NoProfile -ExecutionPolicy Bypass -File HavokProfile\run_benchmark.ps1 -GodotExe "d:\Github\GoDotProjects\godot-engine\bin\godot.windows.template_release.x86_64.console.exe" -Sizes "24,48,96,144" -Repeats 2 -Ticks 300 -Seed 1337 -BatchSync -TagSuffix "-custom"
+
+# 6) 4/4B단계 동종 4 P-core (CPU 6,7,8,9 = 0x3C0, 4스레드) 공정 비교
+#    PLAYFORGE_PHYSICS_THREADS=4, PLAYFORGE_JOLT_STAGE4=31 (기본값; 0=3단계, 3=4단계 비트일치, 19=4B 비트일치)
+#    프로세스 ProcessorAffinity = 0x3C0 고정 실행
+
+# 7) PlayForge Jolt 헤드리스 회귀 테스트 (41 checks)
+C:\Users\taru0\AppData\Local\Programs\Python\Python313\python.exe d:\Github\GoDotProjects\godot-engine\playforge\tests\run.py --godot d:\Github\GoDotProjects\godot-engine\bin\godot.windows.template_release.x86_64.console.exe --only jolt_api,jolt_determinism,jolt_contacts
 ```
 
 - 원자료: `HavokProfile/results/{jolt,havok,jolt-batch,havok-batch,jolt-custom-batch,havok-custom-batch}/summary.csv`, `result.json`
