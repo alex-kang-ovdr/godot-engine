@@ -1596,11 +1596,19 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 		uint64 start_ticks = GetProcessorTickCount();
 	#endif
 
-		// Create entry in the cache for this body pair
-		// Needs to happen irrespective if we found a collision or not (we want to remember that no collision was found too)
-		ContactConstraintManager::BodyPairHandle body_pair_handle = mContactManager.AddBodyPair(ioContactAllocator, *body1, *body2);
-		if (body_pair_handle == nullptr)
-			return; // Out of cache space
+		// Stage 8C-1: Lazy AddBodyPair avoids LockFreeHashMap::Create atomic CAS + Quat delta on OBB-rejected direct collider misses
+		const bool lazy_add_pair = (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 16) != 0;
+		ContactConstraintManager::BodyPairHandle body_pair_handle = nullptr;
+		auto ensure_body_pair = [&]() -> bool {
+			if (body_pair_handle == nullptr)
+				body_pair_handle = mContactManager.AddBodyPair(ioContactAllocator, *body1, *body2);
+			return body_pair_handle != nullptr;
+		};
+		if (!lazy_add_pair)
+		{
+			if (!ensure_body_pair())
+				return; // Out of cache space
+		}
 
 		// Stage 5C-1, Stage 6C & Stage 7B: Direct analytical/stackless fast-paths (Box/Capsule/Sphere/ConvexHull)
 		// bypassing ReductionCollideShapeCollector, UserData DecoratedShape dispatch, and 16.6KB SupportBuffer.
@@ -1644,6 +1652,8 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 					offset,
 					manifold))
 				{
+					if (!ensure_body_pair())
+						return;
 					constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
 				}
 			}
@@ -1710,7 +1720,11 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 					{
 						used_direct = true;
 						if (res == 1)
+						{
+							if (!ensure_body_pair())
+								return;
 							constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+						}
 					}
 				}
 				else
@@ -1778,16 +1792,27 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 				{
 					used_direct = true;
 					if (res == 1)
+					{
+						if (!ensure_body_pair())
+							return;
 						constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+					}
 				}
 			}
 		}
 
 		if (!used_direct)
+		{
+			if (!ensure_body_pair())
+				return;
 			ProcessBodyPairGeneric(ioContactAllocator, body1, body2, body_pair_handle, constraint_created);
+		}
 
 		if (g_playforge_gsk_tls.has_out_axis)
-			mContactManager.SetBodyPairGskAxis(body_pair_handle, *body1, *body2, g_playforge_gsk_tls.out_axis);
+		{
+			if (ensure_body_pair())
+				mContactManager.SetBodyPairGskAxis(body_pair_handle, *body1, *body2, g_playforge_gsk_tls.out_axis);
+		}
 
 	#ifdef JPH_TRACK_SIMULATION_STATS
 		// Track time spent processing collision for this body pair

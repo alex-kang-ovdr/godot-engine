@@ -148,10 +148,15 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 	// Calculate friction part
 	if (inSettings.mCombinedFriction > 0.0f)
 	{
-		// Get surface velocity relative to tangents
-		Vec3 ws_surface_velocity = inSettings.mRelativeLinearSurfaceVelocity + inSettings.mRelativeAngularSurfaceVelocity.Cross(r1);
-		float surface_velocity1 = inWorldSpaceTangent1.Dot(ws_surface_velocity);
-		float surface_velocity2 = inWorldSpaceTangent2.Dot(ws_surface_velocity);
+		// Get surface velocity relative to tangents (skip cross + 2 dots when both surface velocities are zero)
+		float surface_velocity1 = 0.0f;
+		float surface_velocity2 = 0.0f;
+		if (inSettings.mRelativeLinearSurfaceVelocity != Vec3::sZero() || inSettings.mRelativeAngularSurfaceVelocity != Vec3::sZero())
+		{
+			Vec3 ws_surface_velocity = inSettings.mRelativeLinearSurfaceVelocity + inSettings.mRelativeAngularSurfaceVelocity.Cross(r1);
+			surface_velocity1 = inWorldSpaceTangent1.Dot(ws_surface_velocity);
+			surface_velocity2 = inWorldSpaceTangent2.Dot(ws_surface_velocity);
+		}
 
 		// Implement friction as 2 AxisConstraintParts
 		mFrictionConstraint1.TemplatedCalculateConstraintProperties<Type1, Type2>(inInvM1, inInvI1, r1, inInvM2, inInvI2, r2, inWorldSpaceTangent1, surface_velocity1);
@@ -160,6 +165,82 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 	else
 	{
 		// Turn off friction constraint
+		mFrictionConstraint1.Deactivate();
+		mFrictionConstraint2.Deactivate();
+	}
+}
+
+template <EMotionType Type1, EMotionType Type2>
+JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, float inIsoInvI1, float inIsoInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution)
+{
+	RVec3 p = 0.5_r * (inWorldSpacePosition1 + inWorldSpacePosition2);
+	Vec3 r1 = Vec3(p - inBody1.GetCenterOfMassPosition());
+	Vec3 r2 = Vec3(p - inBody2.GetCenterOfMassPosition());
+
+	const MotionProperties *mp1 = inBody1.GetMotionPropertiesUnchecked();
+	const MotionProperties *mp2 = inBody2.GetMotionPropertiesUnchecked();
+
+	Vec3 relative_velocity;
+	if constexpr (Type1 != EMotionType::Static && Type2 != EMotionType::Static)
+		relative_velocity = mp2->GetPointVelocityCOM(r2) - mp1->GetPointVelocityCOM(r1);
+	else if constexpr (Type1 != EMotionType::Static)
+		relative_velocity = -mp1->GetPointVelocityCOM(r1);
+	else
+		relative_velocity = mp2->GetPointVelocityCOM(r2);
+
+	const float normal_velocity = relative_velocity.Dot(inWorldSpaceNormal);
+	const float penetration = Vec3(inWorldSpacePosition1 - inWorldSpacePosition2).Dot(inWorldSpaceNormal);
+	const float speculative_contact_velocity_bias = max(0.0f, -penetration / inDeltaTime);
+
+	float normal_velocity_bias;
+	if (inSettings.mCombinedRestitution > 0.0f && normal_velocity < -inMinVelocityForRestitution)
+	{
+		if (normal_velocity < -speculative_contact_velocity_bias)
+		{
+			Vec3 relative_acceleration;
+			if constexpr (Type1 != EMotionType::Static && Type2 != EMotionType::Static)
+				relative_acceleration = inGravity * (mp2->GetGravityFactor() - mp1->GetGravityFactor());
+			else if constexpr (Type1 != EMotionType::Static)
+				relative_acceleration = -inGravity * mp1->GetGravityFactor();
+			else
+				relative_acceleration = inGravity * mp2->GetGravityFactor();
+
+			if constexpr (Type1 == EMotionType::Dynamic)
+				relative_acceleration -= mp1->GetAccumulatedForce() * mp1->GetInverseMass();
+			if constexpr (Type2 == EMotionType::Dynamic)
+				relative_acceleration += mp2->GetAccumulatedForce() * mp2->GetInverseMass();
+
+			float force_delta_velocity = min(0.0f, relative_acceleration.Dot(inWorldSpaceNormal) * inDeltaTime);
+			normal_velocity_bias = inSettings.mCombinedRestitution * (normal_velocity - force_delta_velocity);
+		}
+		else
+		{
+			normal_velocity_bias = speculative_contact_velocity_bias;
+		}
+	}
+	else
+	{
+		normal_velocity_bias = speculative_contact_velocity_bias;
+	}
+
+	mNonPenetrationConstraint.TemplatedCalculateConstraintPropertiesIso<Type1, Type2>(inInvM1, inIsoInvI1, r1, inInvM2, inIsoInvI2, r2, inWorldSpaceNormal, normal_velocity_bias);
+
+	if (inSettings.mCombinedFriction > 0.0f)
+	{
+		float surface_velocity1 = 0.0f;
+		float surface_velocity2 = 0.0f;
+		if (inSettings.mRelativeLinearSurfaceVelocity != Vec3::sZero() || inSettings.mRelativeAngularSurfaceVelocity != Vec3::sZero())
+		{
+			Vec3 ws_surface_velocity = inSettings.mRelativeLinearSurfaceVelocity + inSettings.mRelativeAngularSurfaceVelocity.Cross(r1);
+			surface_velocity1 = inWorldSpaceTangent1.Dot(ws_surface_velocity);
+			surface_velocity2 = inWorldSpaceTangent2.Dot(ws_surface_velocity);
+		}
+
+		mFrictionConstraint1.TemplatedCalculateConstraintPropertiesIso<Type1, Type2>(inInvM1, inIsoInvI1, r1, inInvM2, inIsoInvI2, r2, inWorldSpaceTangent1, surface_velocity1);
+		mFrictionConstraint2.TemplatedCalculateConstraintPropertiesIso<Type1, Type2>(inInvM1, inIsoInvI1, r1, inInvM2, inIsoInvI2, r2, inWorldSpaceTangent2, surface_velocity2);
+	}
+	else
+	{
 		mFrictionConstraint1.Deactivate();
 		mFrictionConstraint2.Deactivate();
 	}
@@ -956,9 +1037,55 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 	}
 }
 
+static JPH_INLINE float sTryGetIsoInvI(const Body &inBody, float inInvInertiaScale)
+{
+	const MotionProperties *mp = inBody.GetMotionPropertiesUnchecked();
+	if ((uint8(mp->GetAllowedDOFs()) & 0x38u) != 0x38u)
+		return 0.0f;
+	const Vec3 diag = mp->GetInverseInertiaDiagonal();
+	const float ix = diag.GetX();
+	const float tol = 1.0e-5f * ix;
+	if (ix > 0.0f && fabsf(ix - diag.GetY()) <= tol && fabsf(ix - diag.GetZ()) <= tol)
+		return ix * inInvInertiaScale;
+	return 0.0f;
+}
+
 template <EMotionType Type1, EMotionType Type2>
 JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(ContactConstraint &ioConstraint, const ContactSettings &inSettings, float inDeltaTime, Vec3Arg inGravity, RMat44Arg inTransformBody1, RMat44Arg inTransformBody2, const Body &inBody1, const Body &inBody2)
 {
+	// Calculate tangents
+	Vec3 t1, t2;
+	ioConstraint.GetTangents(t1, t2);
+	Vec3 ws_normal = ioConstraint.GetWorldSpaceNormal();
+	float min_velocity_for_restitution = mPhysicsSettings.mMinVelocityForRestitution;
+
+	// Stage 8C-2: Isotropic scalar-invI fast-path (eliminates 2x GetInverseInertiaForRotation + 24x Multiply3x3 per contact)
+	if ((g_playforge_stage8_flags.load(std::memory_order_relaxed) & 32) != 0)
+	{
+		float iso1 = 0.0f, iso2 = 0.0f;
+		bool ok1 = true, ok2 = true;
+		if constexpr (Type1 == EMotionType::Dynamic)
+		{
+			iso1 = sTryGetIsoInvI(inBody1, inSettings.mInvInertiaScale1);
+			ok1 = (iso1 > 0.0f);
+		}
+		if constexpr (Type2 == EMotionType::Dynamic)
+		{
+			iso2 = sTryGetIsoInvI(inBody2, inSettings.mInvInertiaScale2);
+			ok2 = (iso2 > 0.0f);
+		}
+		if (ok1 && ok2)
+		{
+			for (WorldContactPoint &wcp : ioConstraint.mContactPoints)
+			{
+				RVec3 p1 = inTransformBody1 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition1);
+				RVec3 p2 = inTransformBody2 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition2);
+				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso<Type1, Type2>(inDeltaTime, inGravity, inBody1, inBody2, ioConstraint.mInvMass1, ioConstraint.mInvMass2, iso1, iso2, p1, p2, ws_normal, t1, t2, inSettings, min_velocity_for_restitution);
+			}
+			return;
+		}
+	}
+
 	// Calculate scaled mass and inertia
 	Mat44 inv_i1;
 	if constexpr (Type1 == EMotionType::Dynamic)
@@ -982,14 +1109,7 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 		inv_i2 = Mat44::sZero();
 	}
 
-	// Calculate tangents
-	Vec3 t1, t2;
-	ioConstraint.GetTangents(t1, t2);
-
-	Vec3 ws_normal = ioConstraint.GetWorldSpaceNormal();
-
 	// Setup velocity constraint properties
-	float min_velocity_for_restitution = mPhysicsSettings.mMinVelocityForRestitution;
 	for (WorldContactPoint &wcp : ioConstraint.mContactPoints)
 	{
 		RVec3 p1 = inTransformBody1 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition1);
@@ -1160,8 +1280,16 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 
 		// Calculate default contact settings
 		ContactSettings settings;
-		settings.mCombinedFriction = mCombineFriction(*body1, input_key.GetSubShapeID1(), *body2, input_key.GetSubShapeID2());
-		settings.mCombinedRestitution = mCombineRestitution(*body1, input_key.GetSubShapeID1(), *body2, input_key.GetSubShapeID2());
+		if ((g_playforge_stage8_flags.load(std::memory_order_relaxed) & 32) != 0)
+		{
+			settings.mCombinedFriction = CombineFrictionFast(*body1, input_key.GetSubShapeID1(), *body2, input_key.GetSubShapeID2());
+			settings.mCombinedRestitution = CombineRestitutionFast(*body1, input_key.GetSubShapeID1(), *body2, input_key.GetSubShapeID2());
+		}
+		else
+		{
+			settings.mCombinedFriction = mCombineFriction(*body1, input_key.GetSubShapeID1(), *body2, input_key.GetSubShapeID2());
+			settings.mCombinedRestitution = mCombineRestitution(*body1, input_key.GetSubShapeID1(), *body2, input_key.GetSubShapeID2());
+		}
 		settings.mIsSensor = body1->IsSensor() || body2->IsSensor();
 
 		// Calculate world space contact normal
@@ -1347,8 +1475,17 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 
 	// Settings object that gets passed to the callback
 	ContactSettings settings;
-	settings.mCombinedFriction = mCombineFriction(inBody1, inManifold.mSubShapeID1, inBody2, inManifold.mSubShapeID2);
-	settings.mCombinedRestitution = mCombineRestitution(inBody1, inManifold.mSubShapeID1, inBody2, inManifold.mSubShapeID2);
+	const bool pf_fast_setup = (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 32) != 0;
+	if (pf_fast_setup)
+	{
+		settings.mCombinedFriction = CombineFrictionFast(inBody1, inManifold.mSubShapeID1, inBody2, inManifold.mSubShapeID2);
+		settings.mCombinedRestitution = CombineRestitutionFast(inBody1, inManifold.mSubShapeID1, inBody2, inManifold.mSubShapeID2);
+	}
+	else
+	{
+		settings.mCombinedFriction = mCombineFriction(inBody1, inManifold.mSubShapeID1, inBody2, inManifold.mSubShapeID2);
+		settings.mCombinedRestitution = mCombineRestitution(inBody1, inManifold.mSubShapeID1, inBody2, inManifold.mSubShapeID2);
+	}
 	settings.mIsSensor = inBody1.IsSensor() || inBody2.IsSensor();
 
 	// Get the contact points for the old cache entry
@@ -1430,32 +1567,42 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 		Vec3 gravity = mUpdateContext->mPhysicsSystem->GetGravity();
 
 		// Calculate scaled mass and inertia
-		float inv_m1;
-		Mat44 inv_i1;
+		float inv_m1 = 0.0f, inv_m2 = 0.0f;
+		float iso_inv_i1 = 0.0f, iso_inv_i2 = 0.0f;
+		bool use_iso_setup = pf_fast_setup;
 		if constexpr (Type1 == EMotionType::Dynamic)
 		{
 			const MotionProperties *mp1 = inBody1.GetMotionPropertiesUnchecked();
 			inv_m1 = settings.mInvMassScale1 * mp1->GetInverseMass();
-			inv_i1 = settings.mInvInertiaScale1 * mp1->GetInverseInertiaForRotation(inverse_transform_body1.Transposed3x3());
+			if (use_iso_setup)
+			{
+				iso_inv_i1 = sTryGetIsoInvI(inBody1, settings.mInvInertiaScale1);
+				if (iso_inv_i1 <= 0.0f) use_iso_setup = false;
+			}
 		}
-		else
-		{
-			inv_m1 = 0.0f;
-			inv_i1 = Mat44::sZero();
-		}
-
-		float inv_m2;
-		Mat44 inv_i2;
 		if constexpr (Type2 == EMotionType::Dynamic)
 		{
 			const MotionProperties *mp2 = inBody2.GetMotionPropertiesUnchecked();
 			inv_m2 = settings.mInvMassScale2 * mp2->GetInverseMass();
-			inv_i2 = settings.mInvInertiaScale2 * mp2->GetInverseInertiaForRotation(inverse_transform_body2.Transposed3x3());
+			if (use_iso_setup)
+			{
+				iso_inv_i2 = sTryGetIsoInvI(inBody2, settings.mInvInertiaScale2);
+				if (iso_inv_i2 <= 0.0f) use_iso_setup = false;
+			}
 		}
-		else
+
+		Mat44 inv_i1, inv_i2;
+		if (!use_iso_setup)
 		{
-			inv_m2 = 0.0f;
-			inv_i2 = Mat44::sZero();
+			if constexpr (Type1 == EMotionType::Dynamic)
+				inv_i1 = settings.mInvInertiaScale1 * inBody1.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(inverse_transform_body1.Transposed3x3());
+			else
+				inv_i1 = Mat44::sZero();
+
+			if constexpr (Type2 == EMotionType::Dynamic)
+				inv_i2 = settings.mInvInertiaScale2 * inBody2.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(inverse_transform_body2.Transposed3x3());
+			else
+				inv_i2 = Mat44::sZero();
 		}
 
 		// Calculate tangents
@@ -1501,7 +1648,10 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 			wcp.mContactPoint = &cp;
 
 			// Setup velocity constraint
-			wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<Type1, Type2>(delta_time, gravity, inBody1, inBody2, inv_m1, inv_m2, inv_i1, inv_i2, p1_ws, p2_ws, inManifold.mWorldSpaceNormal, t1, t2, settings, mPhysicsSettings.mMinVelocityForRestitution);
+			if (use_iso_setup)
+				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso<Type1, Type2>(delta_time, gravity, inBody1, inBody2, inv_m1, inv_m2, iso_inv_i1, iso_inv_i2, p1_ws, p2_ws, inManifold.mWorldSpaceNormal, t1, t2, settings, mPhysicsSettings.mMinVelocityForRestitution);
+			else
+				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<Type1, Type2>(delta_time, gravity, inBody1, inBody2, inv_m1, inv_m2, inv_i1, inv_i2, p1_ws, p2_ws, inManifold.mWorldSpaceNormal, t1, t2, settings, mPhysicsSettings.mMinVelocityForRestitution);
 		}
 
 	#ifdef JPH_DEBUG_RENDERER
@@ -3967,7 +4117,7 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 	}
 }
 
-template <bool Dyn1, bool Dyn2>
+template <bool Dyn1, bool Dyn2, bool Stage8Pos>
 static JPH_INLINE bool sSolvePositionFastPoints(
 	Body &body1,
 	Body &body2,
@@ -3975,6 +4125,8 @@ static JPH_INLINE bool sSolvePositionFastPoints(
 	float inv_i_scale1,
 	float inv_m2,
 	float inv_i_scale2,
+	float iso_inv_i1,
+	float iso_inv_i2,
 	Vec3Arg ws_normal,
 	uint32 num_pts,
 	const Float3 *inLocalPos1,
@@ -3984,6 +4136,129 @@ static JPH_INLINE bool sSolvePositionFastPoints(
 	float inMaxPenDist,
 	float inBaumgarte)
 {
+	if constexpr (Stage8Pos)
+	{
+		// Stage 8C-3: Exact projection early-out (dot(p2-p1, N) == dot(c2-c1, N) + dot(l2, q2^-1*N) - dot(l1, q1^-1*N))
+		// Skips BOTH Mat44 transform builds and ALL 8 matrix-vector multiplies when separation >= 0 (80-95% of contacts!)
+		const RVec3 c1 = body1.GetCenterOfMassPosition();
+		const RVec3 c2 = body2.GetCenterOfMassPosition();
+		const Quat q1 = body1.GetRotation();
+		const Quat q2 = body2.GetRotation();
+		const Vec3 n_loc1 = q1.Conjugated() * ws_normal;
+		const Vec3 n_loc2 = q2.Conjugated() * ws_normal;
+		const float base_sep = Vec3(c2 - c1).Dot(ws_normal) + inPenSlop;
+
+		bool have_xf = false;
+		RMat44 transform1, transform2;
+		bool have_inv_i1 = false;
+		bool have_inv_i2 = false;
+		bool rot1_dirty = false;
+		bool rot2_dirty = false;
+		Mat44 inv_i1;
+		Mat44 inv_i2;
+		bool any_applied = false;
+
+		const char *p1_ptr = reinterpret_cast<const char *>(inLocalPos1);
+		const char *p2_ptr = reinterpret_cast<const char *>(inLocalPos2);
+
+		for (uint32 i = 0; i < num_pts; ++i, p1_ptr += inPosStrideBytes, p2_ptr += inPosStrideBytes)
+		{
+			const Vec3 lp1 = Vec3::sLoadFloat3Unsafe(*reinterpret_cast<const Float3 *>(p1_ptr));
+			const Vec3 lp2 = Vec3::sLoadFloat3Unsafe(*reinterpret_cast<const Float3 *>(p2_ptr));
+			const float raw_sep = base_sep + PlayForgeFusedDot2(lp2, n_loc2, -lp1, n_loc1);
+			if (raw_sep >= 0.0f)
+				continue;
+
+			const float separation = max(raw_sep, -inMaxPenDist);
+			if (!have_xf)
+			{
+				transform1 = RMat44::sRotationTranslation(q1, c1);
+				transform2 = RMat44::sRotationTranslation(q2, c2);
+				have_xf = true;
+			}
+
+			const RVec3 p1 = transform1 * lp1;
+			const RVec3 p2 = transform2 * lp2;
+			const RVec3 p = 0.5_r * (p1 + p2);
+			float inv_eff_mass = 0.0f;
+			Vec3 invI1_r1xN, invI2_r2xN;
+
+			if constexpr (Dyn1)
+			{
+				const Vec3 r1 = Vec3(p - body1.GetCenterOfMassPosition());
+				const Vec3 r1xN = r1.Cross(ws_normal);
+				if (iso_inv_i1 > 0.0f)
+				{
+					invI1_r1xN = iso_inv_i1 * r1xN;
+					inv_eff_mass += inv_m1 + iso_inv_i1 * r1xN.LengthSq();
+				}
+				else
+				{
+					if (!have_inv_i1)
+					{
+						const MotionProperties *mp1 = body1.GetMotionPropertiesUnchecked();
+						inv_i1 = inv_i_scale1 * mp1->GetInverseInertiaForRotation(rot1_dirty ? Mat44::sRotation(body1.GetRotation()) : transform1.GetRotation());
+						have_inv_i1 = true;
+					}
+					invI1_r1xN = inv_i1.Multiply3x3(r1xN);
+					inv_eff_mass += inv_m1 + invI1_r1xN.Dot(r1xN);
+				}
+			}
+			if constexpr (Dyn2)
+			{
+				const Vec3 r2 = Vec3(p - body2.GetCenterOfMassPosition());
+				const Vec3 r2xN = r2.Cross(ws_normal);
+				if (iso_inv_i2 > 0.0f)
+				{
+					invI2_r2xN = iso_inv_i2 * r2xN;
+					inv_eff_mass += inv_m2 + iso_inv_i2 * r2xN.LengthSq();
+				}
+				else
+				{
+					if (!have_inv_i2)
+					{
+						const MotionProperties *mp2 = body2.GetMotionPropertiesUnchecked();
+						inv_i2 = inv_i_scale2 * mp2->GetInverseInertiaForRotation(rot2_dirty ? Mat44::sRotation(body2.GetRotation()) : transform2.GetRotation());
+						have_inv_i2 = true;
+					}
+					invI2_r2xN = inv_i2.Multiply3x3(r2xN);
+					inv_eff_mass += inv_m2 + invI2_r2xN.Dot(r2xN);
+				}
+			}
+
+			if (inv_eff_mass != 0.0f)
+			{
+				const float eff_mass = 1.0f / inv_eff_mass;
+				const float lambda = -eff_mass * inBaumgarte * separation;
+				if constexpr (Dyn1)
+				{
+					body1.SubPositionStep((lambda * inv_m1) * ws_normal);
+					const Vec3 d_rot1 = lambda * invI1_r1xN;
+					body1.SubRotationStep(d_rot1);
+					if (iso_inv_i1 <= 0.0f && i + 1 < num_pts && d_rot1.LengthSq() > 1.0e-4f)
+					{
+						rot1_dirty = true;
+						have_inv_i1 = false;
+					}
+				}
+				if constexpr (Dyn2)
+				{
+					body2.AddPositionStep((lambda * inv_m2) * ws_normal);
+					const Vec3 d_rot2 = lambda * invI2_r2xN;
+					body2.AddRotationStep(d_rot2);
+					if (iso_inv_i2 <= 0.0f && i + 1 < num_pts && d_rot2.LengthSq() > 1.0e-4f)
+					{
+						rot2_dirty = true;
+						have_inv_i2 = false;
+					}
+				}
+				any_applied = true;
+			}
+		}
+
+		return any_applied;
+	}
+
 	const RMat44 transform1 = body1.GetCenterOfMassTransform();
 	const RMat44 transform2 = body2.GetCenterOfMassTransform();
 
@@ -4081,6 +4356,9 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 	bool any_impulse_applied = false;
 	const bool do_prefetch = (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 2) != 0;
 	const bool fast_pos = (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 32) != 0;
+	const bool stage8_pos = (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 64) != 0;
+	const bool use_sb = mUseSolverBodies;
+	const SolverBodyVel *sb_all = use_sb ? mSolverBodies.data() : nullptr;
 	const float pen_slop = mPhysicsSettings.mPenetrationSlop;
 	const float max_pen = mPhysicsSettings.mMaxPenetrationDistance;
 	const float baumgarte = mPhysicsSettings.mBaumgarte;
@@ -4111,18 +4389,39 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 			if (fast_pos)
 			{
 				const Vec3 ws_normal = Vec3::sLoadFloat3Unsafe(hdr.mNormal);
-				switch (hdr.mMotionPairType)
+				if (stage8_pos)
 				{
-				case 0:
-					any_impulse_applied |= sSolvePositionFastPoints<true, true>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
-					break;
-				case 1:
-				case 3:
-					any_impulse_applied |= sSolvePositionFastPoints<true, false>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
-					break;
-				default:
-					any_impulse_applied |= sSolvePositionFastPoints<false, true>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
-					break;
+					const float iso1 = (use_sb && hdr.mBodyIdx1 != Body::cInactiveIndex) ? (sb_all[hdr.mBodyIdx1].mIsoInvI * pos_hdr.mInvInertiaScale1) : 0.0f;
+					const float iso2 = (use_sb && hdr.mBodyIdx2 != Body::cInactiveIndex) ? (sb_all[hdr.mBodyIdx2].mIsoInvI * pos_hdr.mInvInertiaScale2) : 0.0f;
+					switch (hdr.mMotionPairType)
+					{
+					case 0:
+						any_impulse_applied |= sSolvePositionFastPoints<true, true, true>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, iso1, iso2, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+						break;
+					case 1:
+					case 3:
+						any_impulse_applied |= sSolvePositionFastPoints<true, false, true>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, iso1, 0.0f, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+						break;
+					default:
+						any_impulse_applied |= sSolvePositionFastPoints<false, true, true>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, 0.0f, iso2, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+						break;
+					}
+				}
+				else
+				{
+					switch (hdr.mMotionPairType)
+					{
+					case 0:
+						any_impulse_applied |= sSolvePositionFastPoints<true, true, false>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+						break;
+					case 1:
+					case 3:
+						any_impulse_applied |= sSolvePositionFastPoints<true, false, false>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+						break;
+					default:
+						any_impulse_applied |= sSolvePositionFastPoints<false, true, false>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+						break;
+					}
 				}
 			}
 			else
@@ -4186,16 +4485,37 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 				lp1[i] = constraint.mContactPoints[i].mContactPoint->mPosition1;
 				lp2[i] = constraint.mContactPoints[i].mContactPoint->mPosition2;
 			}
-			if (body1.IsDynamic())
+			if (stage8_pos)
+			{
+				if (body1.IsDynamic())
+				{
+					const float iso1 = use_sb ? (sb_all[body1.GetIndexInActiveBodiesInternal()].mIsoInvI * constraint.mInvInertiaScale1) : 0.0f;
+					if (body2.IsDynamic())
+					{
+						const float iso2 = use_sb ? (sb_all[body2.GetIndexInActiveBodiesInternal()].mIsoInvI * constraint.mInvInertiaScale2) : 0.0f;
+						any_impulse_applied |= sSolvePositionFastPoints<true, true, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, iso1, iso2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+					}
+					else
+					{
+						any_impulse_applied |= sSolvePositionFastPoints<true, false, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, iso1, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+					}
+				}
+				else
+				{
+					const float iso2 = use_sb ? (sb_all[body2.GetIndexInActiveBodiesInternal()].mIsoInvI * constraint.mInvInertiaScale2) : 0.0f;
+					any_impulse_applied |= sSolvePositionFastPoints<false, true, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, iso2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+				}
+			}
+			else if (body1.IsDynamic())
 			{
 				if (body2.IsDynamic())
-					any_impulse_applied |= sSolvePositionFastPoints<true, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+					any_impulse_applied |= sSolvePositionFastPoints<true, true, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
 				else
-					any_impulse_applied |= sSolvePositionFastPoints<true, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+					any_impulse_applied |= sSolvePositionFastPoints<true, false, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
 			}
 			else
 			{
-				any_impulse_applied |= sSolvePositionFastPoints<false, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+				any_impulse_applied |= sSolvePositionFastPoints<false, true, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
 			}
 			continue;
 		}
