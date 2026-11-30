@@ -733,12 +733,34 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	mSolverPosPointCap = 0;
 	mSolverBodyCount = 0;
 	mUseSolverBodies = false;
+#if defined(__AVX2__)
+	mSimdDescCount.store(0, memory_order_relaxed);
+	mSimdIsoBatchCount.store(0, memory_order_relaxed);
+	mSimdIsoPointCount.store(0, memory_order_relaxed);
+	mSimdGenBatchCount.store(0, memory_order_relaxed);
+	mSimdGenPointCount.store(0, memory_order_relaxed);
+	mSimdRemCount.store(0, memory_order_relaxed);
+	mSimdDescCap = 0;
+	mSimdIsoBatchCap = 0;
+	mSimdIsoPointCap = 0;
+	mSimdGenBatchCap = 0;
+	mSimdGenPointCap = 0;
+	mSimdRemCap = 0;
+#endif
 }
 
 void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyManager, bool inAllowSolverBodies)
 {
 	mUseSolverBodies = false;
 	mSolverBodyCount = 0;
+#if defined(__AVX2__)
+	mSimdDescCap = 0;
+	mSimdIsoBatchCap = 0;
+	mSimdIsoPointCap = 0;
+	mSimdGenBatchCap = 0;
+	mSimdGenPointCap = 0;
+	mSimdRemCap = 0;
+#endif
 
 	if ((g_playforge_stage6_flags.load(std::memory_order_relaxed) & 16) == 0)
 	{
@@ -829,10 +851,12 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 		const uint32 num_active = inBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
 		if (num_active > 0)
 		{
-			if (mSolverBodies.size() < num_active)
+			// +1 trailing read-only zeroed slot for static bodies in Stage 8B 8-wide SIMD batches
+			const uint32 need_bodies = num_active + 1u;
+			if (mSolverBodies.size() < need_bodies)
 			{
 				const uint32 cur = uint32(mSolverBodies.size());
-				const uint32 next_cap = max<uint32>(num_active, max<uint32>(cur * 2u, 1024u));
+				const uint32 next_cap = max<uint32>(need_bodies, max<uint32>(cur * 2u, 1024u));
 				mSolverBodies.clear();
 				mSolverBodies.resize(next_cap);
 			}
@@ -859,9 +883,75 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 				}
 				sb_out[i].mIsoInvI = iso_inv_i;
 			}
+			// Read-only zeroed static dummy slot (never written back by scatter)
+			sb_out[num_active].mLinearVelocity = Vec3::sZero();
+			sb_out[num_active].mAngularVelocity = Vec3::sZero();
+			sb_out[num_active].mIsoInvI = 0.0f;
 
 			mSolverBodyCount = num_active;
 			mUseSolverBodies = true;
+
+#if defined(__AVX2__)
+			// Stage 8B: Prepare persistent 8-wide AVX2 AoSoA batch buffers
+			if ((stage8_flags & 8) != 0)
+			{
+				const uint32 need_descs = max_batches;
+				const uint32 need_simd_batches = (n / 8u) + max_batches * 2u;
+				const uint32 need_simd_pts = need_simd_batches * MaxContactPoints;
+				const uint32 need_rem = n + max_batches;
+
+				if (mSimdBatchDescs.size() < need_descs)
+				{
+					const uint32 cur = uint32(mSimdBatchDescs.size());
+					mSimdBatchDescs.clear();
+					mSimdBatchDescs.resize(max<uint32>(need_descs, max<uint32>(cur * 2u, 256u)));
+				}
+				if (mSimdIsoBatches.size() < need_simd_batches)
+				{
+					const uint32 cur = uint32(mSimdIsoBatches.size());
+					mSimdIsoBatches.clear();
+					mSimdIsoBatches.resize(max<uint32>(need_simd_batches, max<uint32>(cur * 2u, 512u)));
+				}
+				if (mSimdIsoPoints.size() < need_simd_pts)
+				{
+					const uint32 cur = uint32(mSimdIsoPoints.size());
+					mSimdIsoPoints.clear();
+					mSimdIsoPoints.resize(max<uint32>(need_simd_pts, max<uint32>(cur * 2u, 2048u)));
+				}
+				if (mSimdGenBatches.size() < need_simd_batches)
+				{
+					const uint32 cur = uint32(mSimdGenBatches.size());
+					mSimdGenBatches.clear();
+					mSimdGenBatches.resize(max<uint32>(need_simd_batches, max<uint32>(cur * 2u, 512u)));
+				}
+				if (mSimdGenPoints.size() < need_simd_pts)
+				{
+					const uint32 cur = uint32(mSimdGenPoints.size());
+					mSimdGenPoints.clear();
+					mSimdGenPoints.resize(max<uint32>(need_simd_pts, max<uint32>(cur * 2u, 2048u)));
+				}
+				if (mSimdRemIndices.size() < need_rem)
+				{
+					const uint32 cur = uint32(mSimdRemIndices.size());
+					mSimdRemIndices.clear();
+					mSimdRemIndices.resize(max<uint32>(need_rem, max<uint32>(cur * 2u, 1024u)));
+				}
+
+				mSimdDescCap = uint32(mSimdBatchDescs.size());
+				mSimdIsoBatchCap = uint32(mSimdIsoBatches.size());
+				mSimdIsoPointCap = uint32(mSimdIsoPoints.size());
+				mSimdGenBatchCap = uint32(mSimdGenBatches.size());
+				mSimdGenPointCap = uint32(mSimdGenPoints.size());
+				mSimdRemCap = uint32(mSimdRemIndices.size());
+
+				mSimdDescCount.store(0, memory_order_relaxed);
+				mSimdIsoBatchCount.store(0, memory_order_relaxed);
+				mSimdIsoPointCount.store(0, memory_order_relaxed);
+				mSimdGenBatchCount.store(0, memory_order_relaxed);
+				mSimdGenPointCount.store(0, memory_order_relaxed);
+				mSimdRemCount.store(0, memory_order_relaxed);
+			}
+#endif
 		}
 	}
 }
@@ -2442,7 +2532,7 @@ JPH_INLINE bool ContactConstraintManager::sSolveVelocityPacked(const SolverVelHe
 }
 
 template <class MotionPropertiesCallback>
-void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback)
+void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback, bool inIsBodyDisjoint)
 {
 	JPH_PROFILE_FUNCTION();
 
@@ -2452,8 +2542,534 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 
 	const bool do_prefetch = (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 2) != 0;
 	const bool use_sb = mUseSolverBodies;
-	const bool allow_iso = use_sb && mSolverIsoPointCap > 0 && (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 2) != 0;
-	const SolverBodyVel *sb_all_ws = allow_iso ? mSolverBodies.data() : nullptr;
+	const int stage8_flags = g_playforge_stage8_flags.load(std::memory_order_relaxed);
+	const bool allow_iso = use_sb && mSolverIsoPointCap > 0 && (stage8_flags & 2) != 0;
+	const SolverBodyVel *sb_all_ws = use_sb ? mSolverBodies.data() : nullptr;
+
+#if defined(__AVX2__)
+	// Stage 8B: 8-Wide AVX2 AoSoA packing & warm-start for body-disjoint parallel splits from LargeIslandSplitter
+	if (inIsBodyDisjoint && count >= 8 && count <= 64 && use_sb
+		&& (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 16) != 0
+		&& (stage8_flags & 8) != 0 && mSimdDescCap > 0 && mSolverHeaderCap > 0)
+	{
+		uint8 iso34[64], iso12[64], gen34[64], gen12[64], rem_k[64];
+		uint32 n_iso34 = 0, n_iso12 = 0, n_gen34 = 0, n_gen12 = 0, n_rem = 0;
+		uint32 batch_pos_pts = 0;
+
+		for (uint32 k = 0; k < count; ++k)
+		{
+			if (do_prefetch && k + 2 < count)
+				PlayForgePrefetch(&mConstraints[inConstraintIdxBegin[k + 2]]);
+			const ContactConstraint &src = mConstraints[inConstraintIdxBegin[k]];
+			const uint32 np = uint32(src.mContactPoints.size());
+			batch_pos_pts += np;
+
+			const Body *b1 = src.mBody1;
+			const Body *b2 = src.mBody2;
+			const EMotionType mt1 = b1->GetMotionType();
+			const EMotionType mt2 = b2->GetMotionType();
+			const MotionProperties *mp1 = b1->GetMotionPropertiesUnchecked();
+			const MotionProperties *mp2 = b2->GetMotionPropertiesUnchecked();
+
+			bool simd_ok = (mt1 != EMotionType::Kinematic && mt2 != EMotionType::Kinematic);
+			if (simd_ok && ((mp1 != nullptr && (uint8(mp1->GetAllowedDOFs()) & 0x07u) != 0x07u)
+				|| (mp2 != nullptr && (uint8(mp2->GetAllowedDOFs()) & 0x07u) != 0x07u)))
+				simd_ok = false;
+
+			if (simd_ok)
+			{
+				for (uint32 i = 0; i < np; ++i)
+				{
+					const WorldContactPoint &wcp = src.mContactPoints[i];
+					if ((wcp.mFrictionConstraint1.IsActive() && wcp.mFrictionConstraint1.mSpringPart.GetBias(0.0f) != 0.0f)
+						|| (wcp.mFrictionConstraint2.IsActive() && wcp.mFrictionConstraint2.mSpringPart.GetBias(0.0f) != 0.0f))
+					{
+						simd_ok = false;
+						break;
+					}
+				}
+			}
+
+			if (!simd_ok)
+			{
+				rem_k[n_rem++] = uint8(k);
+			}
+			else
+			{
+				const bool ok_iso1 = (mt1 == EMotionType::Static) || (sb_all_ws[b1->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
+				const bool ok_iso2 = (mt2 == EMotionType::Static) || (sb_all_ws[b2->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
+				if (allow_iso && ok_iso1 && ok_iso2)
+				{
+					if (np >= 3) iso34[n_iso34++] = uint8(k);
+					else iso12[n_iso12++] = uint8(k);
+				}
+				else
+				{
+					if (np >= 3) gen34[n_gen34++] = uint8(k);
+					else gen12[n_gen12++] = uint8(k);
+				}
+			}
+		}
+
+		// Form full 8-lane groups (bucketed by point count so 1-2 pt contacts don't pay 4-pt loop cost)
+		uint8 iso_groups[8][8];
+		uint8 iso_group_max_np[8];
+		uint32 n_iso_groups = 0;
+		uint32 iso_pts_needed = 0;
+
+		uint8 gen_groups[8][8];
+		uint8 gen_group_max_np[8];
+		uint32 n_gen_groups = 0;
+		uint32 gen_pts_needed = 0;
+
+		auto emit_groups = [&](const uint8 *arr, uint32 n, uint32 &consumed, uint8 groups[][8], uint8 group_np[], uint32 &n_groups, uint32 &pts_needed)
+		{
+			consumed = 0;
+			while (consumed + 8u <= n)
+			{
+				uint8 max_np = 1;
+				for (uint32 lane = 0; lane < 8; ++lane)
+				{
+					const uint8 k = arr[consumed + lane];
+					groups[n_groups][lane] = k;
+					const uint8 np = uint8(mConstraints[inConstraintIdxBegin[k]].mContactPoints.size());
+					if (np > max_np) max_np = np;
+				}
+				group_np[n_groups] = max_np;
+				pts_needed += max_np;
+				++n_groups;
+				consumed += 8u;
+			}
+		};
+
+		uint32 c_iso34 = 0, c_iso12 = 0, c_gen34 = 0, c_gen12 = 0;
+		emit_groups(iso34, n_iso34, c_iso34, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
+		emit_groups(iso12, n_iso12, c_iso12, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
+
+		// Combine leftover iso34 + iso12 into 1 iso group if >= 8
+		uint8 iso_left[16];
+		uint32 n_iso_left = 0;
+		for (uint32 i = c_iso34; i < n_iso34; ++i) iso_left[n_iso_left++] = iso34[i];
+		for (uint32 i = c_iso12; i < n_iso12; ++i) iso_left[n_iso_left++] = iso12[i];
+		uint32 c_iso_left = 0;
+		emit_groups(iso_left, n_iso_left, c_iso_left, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
+
+		emit_groups(gen34, n_gen34, c_gen34, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
+		emit_groups(gen12, n_gen12, c_gen12, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
+
+		// Combine leftover gen34 + gen12 + remaining iso_left into gen groups if >= 8
+		uint8 gen_left[24];
+		uint32 n_gen_left = 0;
+		for (uint32 i = c_gen34; i < n_gen34; ++i) gen_left[n_gen_left++] = gen34[i];
+		for (uint32 i = c_gen12; i < n_gen12; ++i) gen_left[n_gen_left++] = gen12[i];
+		for (uint32 i = c_iso_left; i < n_iso_left; ++i) gen_left[n_gen_left++] = iso_left[i];
+		uint32 c_gen_left = 0;
+		emit_groups(gen_left, n_gen_left, c_gen_left, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
+
+		for (uint32 i = c_gen_left; i < n_gen_left; ++i)
+			rem_k[n_rem++] = gen_left[i];
+
+		if (n_iso_groups + n_gen_groups > 0)
+		{
+			uint32 rem_vel_pts = 0;
+			for (uint32 r = 0; r < n_rem; ++r)
+				rem_vel_pts += uint32(mConstraints[inConstraintIdxBegin[rem_k[r]]].mContactPoints.size());
+
+			const uint32 hdr_base = mSolverHeaderCount.fetch_add(count + 1u, memory_order_relaxed);
+			const uint32 pos_base = mSolverPosPointCount.fetch_add(batch_pos_pts + 2u, memory_order_relaxed);
+			const uint32 desc_idx = mSimdDescCount.fetch_add(1u, memory_order_relaxed);
+			const uint32 iso_b_base = n_iso_groups > 0 ? mSimdIsoBatchCount.fetch_add(n_iso_groups, memory_order_relaxed) : 0u;
+			const uint32 iso_p_base = iso_pts_needed > 0 ? mSimdIsoPointCount.fetch_add(iso_pts_needed, memory_order_relaxed) : 0u;
+			const uint32 gen_b_base = n_gen_groups > 0 ? mSimdGenBatchCount.fetch_add(n_gen_groups, memory_order_relaxed) : 0u;
+			const uint32 gen_p_base = gen_pts_needed > 0 ? mSimdGenPointCount.fetch_add(gen_pts_needed, memory_order_relaxed) : 0u;
+			const uint32 rem_base = n_rem > 0 ? mSimdRemCount.fetch_add(n_rem, memory_order_relaxed) : 0u;
+			const uint32 rem_vel_base = rem_vel_pts > 0 ? mSolverPointCount.fetch_add(rem_vel_pts + 2u, memory_order_relaxed) : 0u;
+
+			if (hdr_base + count <= mSolverHeaderCap
+				&& pos_base + batch_pos_pts <= mSolverPosPointCap
+				&& desc_idx < mSimdDescCap
+				&& (n_iso_groups == 0 || (iso_b_base + n_iso_groups <= mSimdIsoBatchCap && iso_p_base + iso_pts_needed <= mSimdIsoPointCap))
+				&& (n_gen_groups == 0 || (gen_b_base + n_gen_groups <= mSimdGenBatchCap && gen_p_base + gen_pts_needed <= mSimdGenPointCap))
+				&& (n_rem == 0 || (rem_base + n_rem <= mSimdRemCap && rem_vel_base + rem_vel_pts <= mSolverPointCap)))
+			{
+				SolverVelHeader *hdr_out = mSolverHeaders.data() + hdr_base;
+				SolverPosHeader *pos_hdr_out = mSolverPosHeaders.data() + hdr_base;
+				SolverPosPoint *pos_out = mSolverPosPoints.data() + pos_base;
+				uint32 orig_idx[64];
+				uint32 pos_cur = pos_base;
+
+				// 1. Populate SolverVelHeader (position-solve fields), SolverPosHeader, SolverPosPoint & tag indices
+				for (uint32 k = 0; k < count; ++k)
+				{
+					orig_idx[k] = inConstraintIdxBegin[k];
+					const ContactConstraint &src = mConstraints[orig_idx[k]];
+					Body *body1 = src.mBody1;
+					Body *body2 = src.mBody2;
+					const EMotionType mt1 = body1->GetMotionType();
+					const EMotionType mt2 = body2->GetMotionType();
+					MotionProperties *mp1 = body1->GetMotionPropertiesUnchecked();
+					MotionProperties *mp2 = body2->GetMotionPropertiesUnchecked();
+
+					SolverVelHeader &hdr = hdr_out[k];
+					SolverPosHeader &pos_hdr = pos_hdr_out[k];
+					hdr.mBodyIdx1 = (mt1 != EMotionType::Static) ? body1->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+					hdr.mBodyIdx2 = (mt2 != EMotionType::Static) ? body2->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+					hdr.mFirstPoint = 0;
+					hdr.mNormal = src.mWorldSpaceNormal;
+					hdr.mCombinedFriction = src.mCombinedFriction;
+					hdr.mInvMass1 = src.mInvMass1;
+					hdr.mInvMass2 = src.mInvMass2;
+					const uint32 np = uint32(src.mContactPoints.size());
+					hdr.mNumPoints = uint8(np);
+					uint8 pair_type = 0;
+					if (mt1 == EMotionType::Dynamic)
+						pair_type = (mt2 == EMotionType::Dynamic) ? 0 : ((mt2 == EMotionType::Static) ? 1 : 3);
+					else
+						pair_type = (mt1 == EMotionType::Static) ? 2 : 4;
+					hdr.mMotionPairType = pair_type;
+					hdr.mFlags = 0;
+
+					pos_hdr.mMP1 = mp1;
+					pos_hdr.mMP2 = mp2;
+					pos_hdr.mBody1 = body1;
+					pos_hdr.mBody2 = body2;
+					pos_hdr.mFirstPosPoint = pos_cur;
+					pos_hdr.mSimdDescIdx = 0xFFFFFFFFu;
+					pos_hdr.mInvInertiaScale1 = src.mInvInertiaScale1;
+					pos_hdr.mInvInertiaScale2 = src.mInvInertiaScale2;
+
+					SolverPosPoint *pp_base = pos_out + (pos_cur - pos_base);
+					for (uint32 i = 0; i < np; ++i)
+					{
+						const CachedContactPoint *cp = src.mContactPoints[i].mContactPoint;
+						pp_base[i].mCachedPoint = const_cast<CachedContactPoint *>(cp);
+						pp_base[i].mLocalPos1 = cp->mPosition1;
+						pp_base[i].mLocalPos2 = cp->mPosition2;
+					}
+					pos_cur += np;
+					inConstraintIdxBegin[k] = (hdr_base + k) | cPackedConstraintFlag;
+
+					if (mt1 == EMotionType::Dynamic) ioCallback(mp1);
+					if (mt2 == EMotionType::Dynamic) ioCallback(mp2);
+				}
+
+				const uint32 dummy_static_idx = mSolverBodyCount;
+				SolverBodyVel *sb_mut = mSolverBodies.data();
+
+				// 2. Pack & warm-start 8-wide isotropic SIMD batches
+				uint32 iso_p_cur = iso_p_base;
+				for (uint32 g = 0; g < n_iso_groups; ++g)
+				{
+					PlayForgeSimdBatch8Iso &batch = mSimdIsoBatches[iso_b_base + g];
+					const uint32 max_np = iso_group_max_np[g];
+					batch.numPoints = uint8(max_np);
+					batch.firstPoint = iso_p_cur;
+					batch.dynMask1 = 0;
+					batch.dynMask2 = 0;
+					batch.hasFriction = 0;
+
+					PlayForgeSimdPoint8Iso *bpts = mSimdIsoPoints.data() + iso_p_cur;
+					std::memset(bpts, 0, sizeof(PlayForgeSimdPoint8Iso) * max_np);
+
+					for (uint32 lane = 0; lane < 8; ++lane)
+					{
+						const uint32 k = iso_groups[g][lane];
+						const ContactConstraint &src = mConstraints[orig_idx[k]];
+						const SolverVelHeader &hdr = hdr_out[k];
+						batch.hdrIdx[lane] = hdr_base + k;
+
+						const bool dyn1 = (hdr.mMotionPairType == 0 || hdr.mMotionPairType == 1);
+						const bool dyn2 = (hdr.mMotionPairType == 0 || hdr.mMotionPairType == 2);
+						batch.bodyIdx1[lane] = dyn1 ? hdr.mBodyIdx1 : dummy_static_idx;
+						batch.bodyIdx2[lane] = dyn2 ? hdr.mBodyIdx2 : dummy_static_idx;
+						if (dyn1) batch.dynMask1 |= uint8(1u << lane);
+						if (dyn2) batch.dynMask2 |= uint8(1u << lane);
+
+						batch.invM1[lane] = dyn1 ? src.mInvMass1 : 0.0f;
+						batch.invM2[lane] = dyn2 ? src.mInvMass2 : 0.0f;
+						batch.invI1[lane] = dyn1 ? (sb_mut[hdr.mBodyIdx1].mIsoInvI * src.mInvInertiaScale1) : 0.0f;
+						batch.invI2[lane] = dyn2 ? (sb_mut[hdr.mBodyIdx2].mIsoInvI * src.mInvInertiaScale2) : 0.0f;
+						batch.mu[lane] = src.mCombinedFriction;
+
+						Vec3 t1, t2;
+						src.GetTangents(t1, t2);
+						batch.nx[lane] = src.mWorldSpaceNormal.x;
+						batch.ny[lane] = src.mWorldSpaceNormal.y;
+						batch.nz[lane] = src.mWorldSpaceNormal.z;
+						batch.t1x[lane] = t1.GetX(); batch.t1y[lane] = t1.GetY(); batch.t1z[lane] = t1.GetZ();
+						batch.t2x[lane] = t2.GetX(); batch.t2y[lane] = t2.GetY(); batch.t2z[lane] = t2.GetZ();
+
+						const uint32 np = uint32(src.mContactPoints.size());
+						for (uint32 i = 0; i < np; ++i)
+						{
+							const WorldContactPoint &wcp = src.mContactPoints[i];
+							const AxisConstraintPart &np_c = wcp.mNonPenetrationConstraint;
+							const AxisConstraintPart &f1_c = wcp.mFrictionConstraint1;
+							const AxisConstraintPart &f2_c = wcp.mFrictionConstraint2;
+							PlayForgeSimdPoint8Iso &pt = bpts[i];
+
+							if (dyn1)
+							{
+								pt.r1xN_x[lane] = np_c.mR1PlusUxAxis.x;
+								pt.r1xN_y[lane] = np_c.mR1PlusUxAxis.y;
+								pt.r1xN_z[lane] = np_c.mR1PlusUxAxis.z;
+							}
+							if (dyn2)
+							{
+								pt.r2xN_x[lane] = np_c.mR2xAxis.x;
+								pt.r2xN_y[lane] = np_c.mR2xAxis.y;
+								pt.r2xN_z[lane] = np_c.mR2xAxis.z;
+							}
+							pt.effMassN[lane] = np_c.mEffectiveMass;
+							pt.biasN[lane] = np_c.mSpringPart.GetBias(0.0f);
+							pt.lambdaN[lane] = np_c.mTotalLambda;
+
+							if (f1_c.IsActive() || f2_c.IsActive())
+							{
+								batch.hasFriction = 1;
+								if (dyn1)
+								{
+									pt.r1xT1_x[lane] = f1_c.mR1PlusUxAxis.x;
+									pt.r1xT1_y[lane] = f1_c.mR1PlusUxAxis.y;
+									pt.r1xT1_z[lane] = f1_c.mR1PlusUxAxis.z;
+									pt.r1xT2_x[lane] = f2_c.mR1PlusUxAxis.x;
+									pt.r1xT2_y[lane] = f2_c.mR1PlusUxAxis.y;
+									pt.r1xT2_z[lane] = f2_c.mR1PlusUxAxis.z;
+								}
+								if (dyn2)
+								{
+									pt.r2xT1_x[lane] = f1_c.mR2xAxis.x;
+									pt.r2xT1_y[lane] = f1_c.mR2xAxis.y;
+									pt.r2xT1_z[lane] = f1_c.mR2xAxis.z;
+									pt.r2xT2_x[lane] = f2_c.mR2xAxis.x;
+									pt.r2xT2_y[lane] = f2_c.mR2xAxis.y;
+									pt.r2xT2_z[lane] = f2_c.mR2xAxis.z;
+								}
+								pt.effMassF1[lane] = f1_c.mEffectiveMass;
+								pt.lambdaF1[lane] = f1_c.mTotalLambda;
+								pt.effMassF2[lane] = f2_c.mEffectiveMass;
+								pt.lambdaF2[lane] = f2_c.mTotalLambda;
+							}
+						}
+					}
+
+					PlayForgeWarmStartSimdBatch8Iso(batch, bpts, sb_mut, inWarmStartImpulseRatio);
+					iso_p_cur += max_np;
+				}
+
+				// 3. Pack & warm-start 8-wide general (non-isotropic) SIMD batches
+				uint32 gen_p_cur = gen_p_base;
+				for (uint32 g = 0; g < n_gen_groups; ++g)
+				{
+					PlayForgeSimdBatch8Gen &batch = mSimdGenBatches[gen_b_base + g];
+					const uint32 max_np = gen_group_max_np[g];
+					batch.numPoints = uint8(max_np);
+					batch.firstPoint = gen_p_cur;
+					batch.dynMask1 = 0;
+					batch.dynMask2 = 0;
+					batch.hasFriction = 0;
+
+					PlayForgeSimdPoint8Gen *bpts = mSimdGenPoints.data() + gen_p_cur;
+					std::memset(bpts, 0, sizeof(PlayForgeSimdPoint8Gen) * max_np);
+
+					for (uint32 lane = 0; lane < 8; ++lane)
+					{
+						const uint32 k = gen_groups[g][lane];
+						const ContactConstraint &src = mConstraints[orig_idx[k]];
+						const SolverVelHeader &hdr = hdr_out[k];
+						batch.hdrIdx[lane] = hdr_base + k;
+
+						const bool dyn1 = (hdr.mMotionPairType == 0 || hdr.mMotionPairType == 1);
+						const bool dyn2 = (hdr.mMotionPairType == 0 || hdr.mMotionPairType == 2);
+						batch.bodyIdx1[lane] = dyn1 ? hdr.mBodyIdx1 : dummy_static_idx;
+						batch.bodyIdx2[lane] = dyn2 ? hdr.mBodyIdx2 : dummy_static_idx;
+						if (dyn1) batch.dynMask1 |= uint8(1u << lane);
+						if (dyn2) batch.dynMask2 |= uint8(1u << lane);
+
+						batch.invM1[lane] = dyn1 ? src.mInvMass1 : 0.0f;
+						batch.invM2[lane] = dyn2 ? src.mInvMass2 : 0.0f;
+						batch.mu[lane] = src.mCombinedFriction;
+
+						Vec3 t1, t2;
+						src.GetTangents(t1, t2);
+						batch.nx[lane] = src.mWorldSpaceNormal.x;
+						batch.ny[lane] = src.mWorldSpaceNormal.y;
+						batch.nz[lane] = src.mWorldSpaceNormal.z;
+						batch.t1x[lane] = t1.GetX(); batch.t1y[lane] = t1.GetY(); batch.t1z[lane] = t1.GetZ();
+						batch.t2x[lane] = t2.GetX(); batch.t2y[lane] = t2.GetY(); batch.t2z[lane] = t2.GetZ();
+
+						const uint32 np = uint32(src.mContactPoints.size());
+						for (uint32 i = 0; i < np; ++i)
+						{
+							const WorldContactPoint &wcp = src.mContactPoints[i];
+							const AxisConstraintPart &np_c = wcp.mNonPenetrationConstraint;
+							const AxisConstraintPart &f1_c = wcp.mFrictionConstraint1;
+							const AxisConstraintPart &f2_c = wcp.mFrictionConstraint2;
+							PlayForgeSimdPoint8Gen &pt = bpts[i];
+
+							if (dyn1)
+							{
+								pt.r1xN_x[lane] = np_c.mR1PlusUxAxis.x;
+								pt.r1xN_y[lane] = np_c.mR1PlusUxAxis.y;
+								pt.r1xN_z[lane] = np_c.mR1PlusUxAxis.z;
+								pt.invI1_r1xN_x[lane] = np_c.mInvI1_R1PlusUxAxis.x;
+								pt.invI1_r1xN_y[lane] = np_c.mInvI1_R1PlusUxAxis.y;
+								pt.invI1_r1xN_z[lane] = np_c.mInvI1_R1PlusUxAxis.z;
+							}
+							if (dyn2)
+							{
+								pt.r2xN_x[lane] = np_c.mR2xAxis.x;
+								pt.r2xN_y[lane] = np_c.mR2xAxis.y;
+								pt.r2xN_z[lane] = np_c.mR2xAxis.z;
+								pt.invI2_r2xN_x[lane] = np_c.mInvI2_R2xAxis.x;
+								pt.invI2_r2xN_y[lane] = np_c.mInvI2_R2xAxis.y;
+								pt.invI2_r2xN_z[lane] = np_c.mInvI2_R2xAxis.z;
+							}
+							pt.effMassN[lane] = np_c.mEffectiveMass;
+							pt.biasN[lane] = np_c.mSpringPart.GetBias(0.0f);
+							pt.lambdaN[lane] = np_c.mTotalLambda;
+
+							if (f1_c.IsActive() || f2_c.IsActive())
+							{
+								batch.hasFriction = 1;
+								if (dyn1)
+								{
+									pt.r1xT1_x[lane] = f1_c.mR1PlusUxAxis.x;
+									pt.r1xT1_y[lane] = f1_c.mR1PlusUxAxis.y;
+									pt.r1xT1_z[lane] = f1_c.mR1PlusUxAxis.z;
+									pt.invI1_r1xT1_x[lane] = f1_c.mInvI1_R1PlusUxAxis.x;
+									pt.invI1_r1xT1_y[lane] = f1_c.mInvI1_R1PlusUxAxis.y;
+									pt.invI1_r1xT1_z[lane] = f1_c.mInvI1_R1PlusUxAxis.z;
+									pt.r1xT2_x[lane] = f2_c.mR1PlusUxAxis.x;
+									pt.r1xT2_y[lane] = f2_c.mR1PlusUxAxis.y;
+									pt.r1xT2_z[lane] = f2_c.mR1PlusUxAxis.z;
+									pt.invI1_r1xT2_x[lane] = f2_c.mInvI1_R1PlusUxAxis.x;
+									pt.invI1_r1xT2_y[lane] = f2_c.mInvI1_R1PlusUxAxis.y;
+									pt.invI1_r1xT2_z[lane] = f2_c.mInvI1_R1PlusUxAxis.z;
+								}
+								if (dyn2)
+								{
+									pt.r2xT1_x[lane] = f1_c.mR2xAxis.x;
+									pt.r2xT1_y[lane] = f1_c.mR2xAxis.y;
+									pt.r2xT1_z[lane] = f1_c.mR2xAxis.z;
+									pt.invI2_r2xT1_x[lane] = f1_c.mInvI2_R2xAxis.x;
+									pt.invI2_r2xT1_y[lane] = f1_c.mInvI2_R2xAxis.y;
+									pt.invI2_r2xT1_z[lane] = f1_c.mInvI2_R2xAxis.z;
+									pt.r2xT2_x[lane] = f2_c.mR2xAxis.x;
+									pt.r2xT2_y[lane] = f2_c.mR2xAxis.y;
+									pt.r2xT2_z[lane] = f2_c.mR2xAxis.z;
+									pt.invI2_r2xT2_x[lane] = f2_c.mInvI2_R2xAxis.x;
+									pt.invI2_r2xT2_y[lane] = f2_c.mInvI2_R2xAxis.y;
+									pt.invI2_r2xT2_z[lane] = f2_c.mInvI2_R2xAxis.z;
+								}
+								pt.effMassF1[lane] = f1_c.mEffectiveMass;
+								pt.lambdaF1[lane] = f1_c.mTotalLambda;
+								pt.effMassF2[lane] = f2_c.mEffectiveMass;
+								pt.lambdaF2[lane] = f2_c.mTotalLambda;
+							}
+						}
+					}
+
+					PlayForgeWarmStartSimdBatch8Gen(batch, bpts, sb_mut, inWarmStartImpulseRatio);
+					gen_p_cur += max_np;
+				}
+
+				// 4. Pack & warm-start scalar remainder contacts (0..7 leftovers + rare kinematic/DOF-locked contacts)
+				uint32 rem_vel_cur = rem_vel_base;
+				SolverVelPoint *rem_vel_out = rem_vel_pts > 0 ? (mSolverVelPoints.data() + rem_vel_base) : nullptr;
+				for (uint32 r = 0; r < n_rem; ++r)
+				{
+					const uint32 k = rem_k[r];
+					const ContactConstraint &src = mConstraints[orig_idx[k]];
+					SolverVelHeader &hdr = hdr_out[k];
+					const SolverPosHeader &pos_hdr = pos_hdr_out[k];
+					mSimdRemIndices[rem_base + r] = hdr_base + k;
+
+					Vec3 t1, t2;
+					src.GetTangents(t1, t2);
+					t1.StoreFloat3(&hdr.mTangent1);
+					t2.StoreFloat3(&hdr.mTangent2);
+					hdr.mFirstPoint = rem_vel_cur;
+
+					uint8 flags = 0;
+					if ((pos_hdr.mMP1 != nullptr && (uint8(pos_hdr.mMP1->GetAllowedDOFs()) & 0x07u) != 0x07u)
+						|| (pos_hdr.mMP2 != nullptr && (uint8(pos_hdr.mMP2->GetAllowedDOFs()) & 0x07u) != 0x07u))
+						flags |= 4;
+
+					const uint32 np = hdr.mNumPoints;
+					SolverVelPoint *vp_base = rem_vel_out + (rem_vel_cur - rem_vel_base);
+					for (uint32 i = 0; i < np; ++i)
+					{
+						const WorldContactPoint &wcp = src.mContactPoints[i];
+						SolverVelPoint &vp = vp_base[i];
+						const AxisConstraintPart &np_c = wcp.mNonPenetrationConstraint;
+						const AxisConstraintPart &f1_c = wcp.mFrictionConstraint1;
+						const AxisConstraintPart &f2_c = wcp.mFrictionConstraint2;
+
+						vp.mR1xN = np_c.mR1PlusUxAxis;
+						vp.mR2xN = np_c.mR2xAxis;
+						vp.mInvI1_R1xN = np_c.mInvI1_R1PlusUxAxis;
+						vp.mInvI2_R2xN = np_c.mInvI2_R2xAxis;
+						vp.mEffMassN = np_c.mEffectiveMass;
+						vp.mBiasN = np_c.mSpringPart.GetBias(0.0f);
+						vp.mLambdaN = np_c.mTotalLambda;
+
+						if (f1_c.IsActive() || f2_c.IsActive())
+						{
+							flags |= 1;
+							vp.mR1xT1 = f1_c.mR1PlusUxAxis;
+							vp.mR2xT1 = f1_c.mR2xAxis;
+							vp.mInvI1_R1xT1 = f1_c.mInvI1_R1PlusUxAxis;
+							vp.mInvI2_R2xT1 = f1_c.mInvI2_R2xAxis;
+							vp.mEffMassF1 = f1_c.mEffectiveMass;
+							vp.mBiasF1 = f1_c.mSpringPart.GetBias(0.0f);
+							vp.mLambdaF1 = f1_c.mTotalLambda;
+
+							vp.mR1xT2 = f2_c.mR1PlusUxAxis;
+							vp.mR2xT2 = f2_c.mR2xAxis;
+							vp.mInvI1_R1xT2 = f2_c.mInvI1_R1PlusUxAxis;
+							vp.mInvI2_R2xT2 = f2_c.mInvI2_R2xAxis;
+							vp.mEffMassF2 = f2_c.mEffectiveMass;
+							vp.mBiasF2 = f2_c.mSpringPart.GetBias(0.0f);
+							vp.mLambdaF2 = f2_c.mTotalLambda;
+
+							if (vp.mBiasF1 != 0.0f || vp.mBiasF2 != 0.0f)
+								flags |= 2;
+						}
+						else
+						{
+							vp.mEffMassF1 = 0.0f; vp.mBiasF1 = 0.0f; vp.mLambdaF1 = 0.0f;
+							vp.mEffMassF2 = 0.0f; vp.mBiasF2 = 0.0f; vp.mLambdaF2 = 0.0f;
+						}
+					}
+					hdr.mFlags = flags;
+					rem_vel_cur += np;
+
+					if (hdr.mMotionPairType == 0)
+						sWarmStartPacked<EMotionType::Dynamic, EMotionType::Dynamic>(hdr, pos_hdr, vp_base, inWarmStartImpulseRatio);
+					else if (hdr.mMotionPairType == 1 || hdr.mMotionPairType == 3)
+						sWarmStartPacked<EMotionType::Dynamic, EMotionType::Static>(hdr, pos_hdr, vp_base, inWarmStartImpulseRatio);
+					else
+						sWarmStartPacked<EMotionType::Static, EMotionType::Dynamic>(hdr, pos_hdr, vp_base, inWarmStartImpulseRatio);
+				}
+
+				PlayForgeSimdBatchDesc &desc = mSimdBatchDescs[desc_idx];
+				desc.isoBatchBegin = iso_b_base;
+				desc.isoBatchEnd = iso_b_base + n_iso_groups;
+				desc.genBatchBegin = gen_b_base;
+				desc.genBatchEnd = gen_b_base + n_gen_groups;
+				desc.remBegin = rem_base;
+				desc.remEnd = rem_base + n_rem;
+
+				hdr_out[0].mFlags |= 16; // cFlagHasSimdBatch
+				pos_hdr_out[0].mSimdDescIdx = desc_idx;
+				return;
+			}
+		}
+	}
+#else
+	(void)inIsBodyDisjoint;
+#endif
 
 	// Stage 6E/8A: Pack batch sequentially into compact solver buffers during WarmStart (1 pass)
 	// so all subsequent velocity iterations, StoreAppliedImpulses, and PositionSolve walk linearly with zero Body* chases.
@@ -2863,8 +3479,8 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 }
 
 // Specialize for the two body callback types
-template void ContactConstraintManager::WarmStartVelocityConstraints<CalculateSolverSteps>(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, CalculateSolverSteps &ioCallback);
-template void ContactConstraintManager::WarmStartVelocityConstraints<DummyCalculateSolverSteps>(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, DummyCalculateSolverSteps &ioCallback);
+template void ContactConstraintManager::WarmStartVelocityConstraints<CalculateSolverSteps>(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, CalculateSolverSteps &ioCallback, bool inIsBodyDisjoint);
+template void ContactConstraintManager::WarmStartVelocityConstraints<DummyCalculateSolverSteps>(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, DummyCalculateSolverSteps &ioCallback, bool inIsBodyDisjoint);
 
 template <EMotionType Type1, EMotionType Type2>
 JPH_INLINE bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraint &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2)
@@ -2947,6 +3563,66 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 
 		if (use_sb)
 		{
+#if defined(__AVX2__)
+			// Stage 8B: 8-Wide AVX2 AoSoA batch velocity solve (zero _mm_dp_ps, zero horizontal sums)
+			if (contiguous && (hdr_all[base].mFlags & 16) != 0)
+			{
+				const PlayForgeSimdBatchDesc &desc = mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx];
+				SolverBodyVel *sb_mut = mSolverBodies.data();
+				const PlayForgeSimdBatch8Iso *iso_batches = mSimdIsoBatches.data();
+				PlayForgeSimdPoint8Iso *iso_pts = mSimdIsoPoints.data();
+				for (uint32 b = desc.isoBatchBegin; b < desc.isoBatchEnd; ++b)
+				{
+					const PlayForgeSimdBatch8Iso &batch = iso_batches[b];
+					any_impulse_applied |= PlayForgeSolveSimdBatch8Iso(batch, iso_pts + batch.firstPoint, sb_mut, use_eps_rsqrt);
+				}
+
+				const PlayForgeSimdBatch8Gen *gen_batches = mSimdGenBatches.data();
+				PlayForgeSimdPoint8Gen *gen_pts = mSimdGenPoints.data();
+				for (uint32 b = desc.genBatchBegin; b < desc.genBatchEnd; ++b)
+				{
+					const PlayForgeSimdBatch8Gen &batch = gen_batches[b];
+					any_impulse_applied |= PlayForgeSolveSimdBatch8Gen(batch, gen_pts + batch.firstPoint, sb_mut, use_eps_rsqrt);
+				}
+
+				if (desc.remBegin < desc.remEnd)
+				{
+					const uint32 *rem_all = mSimdRemIndices.data();
+					for (uint32 r = desc.remBegin; r < desc.remEnd; ++r)
+					{
+						const uint32 hdr_idx = rem_all[r];
+						const SolverVelHeader &hdr = hdr_all[hdr_idx];
+						const SolverPosHeader &pos_hdr = pos_hdr_all[hdr_idx];
+						SolverVelPoint *pts = pts_all + hdr.mFirstPoint;
+						if (use_eps_rsqrt)
+						{
+							switch (hdr.mMotionPairType)
+							{
+							case 0: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Dynamic, true, true, true>(hdr, pos_hdr, pts); break;
+							case 1: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Static, true, true, true>(hdr, pos_hdr, pts); break;
+							case 2: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Static, EMotionType::Dynamic, true, true, true>(hdr, pos_hdr, pts); break;
+							case 3: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Kinematic, true, true, true>(hdr, pos_hdr, pts); break;
+							case 4: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Kinematic, EMotionType::Dynamic, true, true, true>(hdr, pos_hdr, pts); break;
+							default: JPH_ASSERT(false); break;
+							}
+						}
+						else
+						{
+							switch (hdr.mMotionPairType)
+							{
+							case 0: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Dynamic, true, true, false>(hdr, pos_hdr, pts); break;
+							case 1: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Static, true, true, false>(hdr, pos_hdr, pts); break;
+							case 2: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Static, EMotionType::Dynamic, true, true, false>(hdr, pos_hdr, pts); break;
+							case 3: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Kinematic, true, true, false>(hdr, pos_hdr, pts); break;
+							case 4: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Kinematic, EMotionType::Dynamic, true, true, false>(hdr, pos_hdr, pts); break;
+							default: JPH_ASSERT(false); break;
+							}
+						}
+					}
+				}
+				return any_impulse_applied;
+			}
+#endif
 			const SolverBodyVel *sb_all = mSolverBodies.data();
 			auto solve_sb_batch = [&](auto use_fma_tag, auto use_eps_tag)
 			{
@@ -3176,6 +3852,73 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 		const SolverVelPoint *vp_all = mSolverVelPoints.data();
 		const SolverVelPointIso *iso_all = mSolverVelPointsIso.data();
 		const SolverPosPoint *pp_all = mSolverPosPoints.data();
+
+#if defined(__AVX2__)
+		if (contiguous && (hdr_all[base].mFlags & 16) != 0)
+		{
+			const PlayForgeSimdBatchDesc &desc = mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx];
+			const PlayForgeSimdBatch8Iso *iso_batches = mSimdIsoBatches.data();
+			const PlayForgeSimdPoint8Iso *iso_pts = mSimdIsoPoints.data();
+			for (uint32 b = desc.isoBatchBegin; b < desc.isoBatchEnd; ++b)
+			{
+				const PlayForgeSimdBatch8Iso &batch = iso_batches[b];
+				const PlayForgeSimdPoint8Iso *bpts = iso_pts + batch.firstPoint;
+				for (uint32 lane = 0; lane < 8; ++lane)
+				{
+					const uint32 hdr_idx = batch.hdrIdx[lane];
+					const uint32 np = hdr_all[hdr_idx].mNumPoints;
+					const SolverPosPoint *pp = pp_all + pos_hdr_all[hdr_idx].mFirstPosPoint;
+					for (uint32 i = 0; i < np; ++i)
+					{
+						CachedContactPoint *cp = pp[i].mCachedPoint;
+						cp->mNonPenetrationLambda = bpts[i].lambdaN[lane];
+						cp->mFrictionLambda[0] = bpts[i].lambdaF1[lane];
+						cp->mFrictionLambda[1] = bpts[i].lambdaF2[lane];
+					}
+				}
+			}
+
+			const PlayForgeSimdBatch8Gen *gen_batches = mSimdGenBatches.data();
+			const PlayForgeSimdPoint8Gen *gen_pts = mSimdGenPoints.data();
+			for (uint32 b = desc.genBatchBegin; b < desc.genBatchEnd; ++b)
+			{
+				const PlayForgeSimdBatch8Gen &batch = gen_batches[b];
+				const PlayForgeSimdPoint8Gen *bpts = gen_pts + batch.firstPoint;
+				for (uint32 lane = 0; lane < 8; ++lane)
+				{
+					const uint32 hdr_idx = batch.hdrIdx[lane];
+					const uint32 np = hdr_all[hdr_idx].mNumPoints;
+					const SolverPosPoint *pp = pp_all + pos_hdr_all[hdr_idx].mFirstPosPoint;
+					for (uint32 i = 0; i < np; ++i)
+					{
+						CachedContactPoint *cp = pp[i].mCachedPoint;
+						cp->mNonPenetrationLambda = bpts[i].lambdaN[lane];
+						cp->mFrictionLambda[0] = bpts[i].lambdaF1[lane];
+						cp->mFrictionLambda[1] = bpts[i].lambdaF2[lane];
+					}
+				}
+			}
+
+			const uint32 *rem_all = mSimdRemIndices.data();
+			for (uint32 r = desc.remBegin; r < desc.remEnd; ++r)
+			{
+				const uint32 hdr_idx = rem_all[r];
+				const SolverVelHeader &hdr = hdr_all[hdr_idx];
+				const SolverPosHeader &pos_hdr = pos_hdr_all[hdr_idx];
+				const uint32 np = hdr.mNumPoints;
+				const SolverPosPoint *pp = pp_all + pos_hdr.mFirstPosPoint;
+				const SolverVelPoint *vp = vp_all + hdr.mFirstPoint;
+				for (uint32 i = 0; i < np; ++i)
+				{
+					CachedContactPoint *cp = pp[i].mCachedPoint;
+					cp->mNonPenetrationLambda = vp[i].mLambdaN;
+					cp->mFrictionLambda[0] = vp[i].mLambdaF1;
+					cp->mFrictionLambda[1] = vp[i].mLambdaF2;
+				}
+			}
+			return;
+		}
+#endif
 
 		for (uint32 k = 0; k < count; ++k)
 		{
@@ -3503,6 +4246,20 @@ void ContactConstraintManager::RecycleConstraintBuffer()
 	mSolverPosPointCap = 0;
 	mSolverBodyCount = 0;
 	mUseSolverBodies = false;
+#if defined(__AVX2__)
+	mSimdDescCount = 0;
+	mSimdIsoBatchCount = 0;
+	mSimdIsoPointCount = 0;
+	mSimdGenBatchCount = 0;
+	mSimdGenPointCount = 0;
+	mSimdRemCount = 0;
+	mSimdDescCap = 0;
+	mSimdIsoBatchCap = 0;
+	mSimdIsoPointCap = 0;
+	mSimdGenBatchCap = 0;
+	mSimdGenPointCap = 0;
+	mSimdRemCap = 0;
+#endif
 }
 
 void ContactConstraintManager::FinishConstraintBuffer()
@@ -3522,6 +4279,20 @@ void ContactConstraintManager::FinishConstraintBuffer()
 	mSolverPosPointCap = 0;
 	mSolverBodyCount = 0;
 	mUseSolverBodies = false;
+#if defined(__AVX2__)
+	mSimdDescCount = 0;
+	mSimdIsoBatchCount = 0;
+	mSimdIsoPointCount = 0;
+	mSimdGenBatchCount = 0;
+	mSimdGenPointCount = 0;
+	mSimdRemCount = 0;
+	mSimdDescCap = 0;
+	mSimdIsoBatchCap = 0;
+	mSimdIsoPointCap = 0;
+	mSimdGenBatchCap = 0;
+	mSimdGenPointCap = 0;
+	mSimdRemCap = 0;
+#endif
 
 	// Reset update context
 	mUpdateContext = nullptr;

@@ -12,6 +12,7 @@
 #include <Jolt/Physics/Collision/ManifoldBetweenTwoFaces.h>
 #include <Jolt/Physics/Constraints/ConstraintPart/AxisConstraintPart.h>
 #include <Jolt/Physics/Constraints/ConstraintPart/DualAxisConstraintPart.h>
+#include <Jolt/Physics/Constraints/PlayForgeSimdContactSolver.h>
 #include <Jolt/Core/HashCombine.h>
 #include <Jolt/Core/NonCopyable.h>
 
@@ -208,7 +209,7 @@ public:
 
 	/// Apply last frame's impulses as an initial guess for this frame's impulses
 	template <class MotionPropertiesCallback>
-	void						WarmStartVelocityConstraints(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback);
+	void						WarmStartVelocityConstraints(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback, bool inIsBodyDisjoint = false);
 
 	/// Solve velocity constraints, when almost nothing changes this should only apply very small impulses
 	/// since we're warm starting with the total impulse applied in the last frame above.
@@ -551,7 +552,7 @@ private:
 		uint32					mFirstPoint;
 		uint8					mNumPoints;
 		uint8					mMotionPairType; // 0=DynDyn, 1=DynStat, 2=StatDyn, 3=DynKin, 4=KinDyn
-		uint8					mFlags;          // bit0=hasFriction, bit1=hasFrictionBias, bit2=hasDofLock, bit3=isIsoPoint
+		uint8					mFlags;          // bit0=hasFriction, bit1=hasFrictionBias, bit2=hasDofLock, bit3=isIsoPoint, bit4=hasSimdBatch
 		uint8					mPad;
 		Float3					mNormal;
 		float					mCombinedFriction;
@@ -562,7 +563,7 @@ private:
 	};
 	static_assert(sizeof(SolverVelHeader) == 64, "SolverVelHeader must be 64 bytes");
 
-	// Cold header (PositionSolve, fallback when SolverBodyVel disabled, DOF mask lookup)
+	// Cold header (PositionSolve, fallback when SolverBodyVel disabled, DOF mask lookup, Stage 8B SIMD batch desc)
 	struct SolverPosHeader
 	{
 		MotionProperties *		mMP1;
@@ -570,6 +571,7 @@ private:
 		Body *					mBody1;
 		Body *					mBody2;
 		uint32					mFirstPosPoint;
+		uint32					mSimdDescIdx;
 		float					mInvInertiaScale1;
 		float					mInvInertiaScale2;
 	};
@@ -678,6 +680,28 @@ private:
 	uint32						mSolverPosPointCap = 0;
 	uint32						mSolverBodyCount = 0;
 	bool						mUseSolverBodies = false;
+
+#if defined(__AVX2__)
+	/// Stage 8B: 8-Wide AVX2 AoSoA body-disjoint contact batch buffers (persistent, zero TempAllocator LIFO impact)
+	Array<PlayForgeSimdBatchDesc>	mSimdBatchDescs;
+	Array<PlayForgeSimdBatch8Iso>	mSimdIsoBatches;
+	Array<PlayForgeSimdPoint8Iso>	mSimdIsoPoints;
+	Array<PlayForgeSimdBatch8Gen>	mSimdGenBatches;
+	Array<PlayForgeSimdPoint8Gen>	mSimdGenPoints;
+	Array<uint32>					mSimdRemIndices;
+	atomic<uint32>					mSimdDescCount { 0 };
+	atomic<uint32>					mSimdIsoBatchCount { 0 };
+	atomic<uint32>					mSimdIsoPointCount { 0 };
+	atomic<uint32>					mSimdGenBatchCount { 0 };
+	atomic<uint32>					mSimdGenPointCount { 0 };
+	atomic<uint32>					mSimdRemCount { 0 };
+	uint32							mSimdDescCap = 0;
+	uint32							mSimdIsoBatchCap = 0;
+	uint32							mSimdIsoPointCap = 0;
+	uint32							mSimdGenBatchCap = 0;
+	uint32							mSimdGenPointCap = 0;
+	uint32							mSimdRemCap = 0;
+#endif
 
 	/// Context used for this physics update
 	PhysicsUpdateContext *		mUpdateContext;
