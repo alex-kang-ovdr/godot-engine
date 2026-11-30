@@ -649,7 +649,7 @@ struct GuiBlastFx
 };
 
 static constexpr double kGuiChargeMin = 0.10;
-static constexpr double kGuiChargeMaxMs = 3000.0;
+static constexpr double kGuiChargeMaxMs = 2000.0;
 
 static int gGuiThreads = 1;
 static int gGuiMaxThreads = 12;

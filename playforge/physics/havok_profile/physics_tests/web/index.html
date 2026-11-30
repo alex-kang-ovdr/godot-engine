@@ -484,7 +484,7 @@
           </div>
 
           <div class="spacer"></div>
-          <div class="net-stat" id="netStat">드래그: 회전 · 휠: 줌 · 우드래그: 패닝 · 우클릭 홀드→떼기: 💥 차지 폭파 (10%→100%, 3s=MAX)</div>
+          <div class="net-stat" id="netStat">드래그: 회전 · 휠: 줌 · 우드래그: 패닝 · 우클릭 홀드→떼기: 💥 차지 폭파 (10%→100%, 2s=MAX)</div>
         </div>
 
         <div class="spark-wrap">
@@ -1998,7 +1998,7 @@
   // Synchronized Orbit / Pan / Pinch-Zoom Camera Controls (Desktop + Mobile)
   // =========================================================================
   const CHARGE_MIN = 0.10;
-  const CHARGE_MAX_MS = 3000.0;
+  const CHARGE_MAX_MS = 2000.0;
   const CHARGE_CIRCUM = 2.0 * Math.PI * 24.0;
 
   function computeChargeRatio(holdMs) {
@@ -2119,7 +2119,7 @@
         if (ray) {
           const holdMs = Math.max(0, performance.now() - (prev.downMs || performance.now()));
           const charge = computeChargeRatio(holdMs);
-          // Starts at 10% immediately on press and reaches 100% MAX at >= 3.0s hold
+          // Starts at 10% immediately on press and reaches 100% MAX at >= 2.0s hold
           const maxRadius = Math.max(10, Math.min(45, state.cam.zoom * 0.25));
           const radius = maxRadius * (0.35 + 0.65 * charge);
           const strength = 28.0 * charge;

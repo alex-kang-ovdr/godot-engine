@@ -17,7 +17,7 @@ import java.util.Locale;
  * Full-viewport touch overlay providing:
  * - Single-finger drag: 3D camera look rotation (yaw/pitch)
  * - Two-finger pinch: camera dolly zoom
- * - Long-press (hold -> release): 10% -> 100% (3.0s MAX) circular charge blast across ALL active engines
+ * - Long-press (hold -> release): 10% -> 100% (2.0s MAX) circular charge blast across ALL active engines
  * - Bottom-left virtual thumbstick + Up(E)/Down(Q) buttons: smooth 3D Fly movement
  * - Bottom-right virtual thumbstick (LOOK): smooth continuous 3D camera yaw/pitch rotation
  */
@@ -30,7 +30,7 @@ public class TouchOverlayView extends View {
     }
 
     private static final float CHARGE_MIN = 0.10f;
-    private static final float CHARGE_MAX_MS = 3000.0f;
+    private static final float CHARGE_MAX_MS = 2000.0f;
     private static final long LONG_PRESS_START_MS = 220L;
     // Right LOOK thumbstick angular speed expressed in androidGlesCameraLook px/sec (0.22 deg/px => ~110 deg/s yaw, ~80 deg/s pitch)
     private static final float LOOK_STICK_YAW_PX_PER_SEC = 500.0f;
