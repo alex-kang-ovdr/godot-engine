@@ -13,11 +13,34 @@ $ErrorActionPreference = "Stop"
 
 $Root = $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($Godot)) {
-    $localFork = Join-Path $Root "..\..\..\bin\godot.windows.template_release.x86_64.console.exe"
-    if (Test-Path $localFork) {
-        $Godot = (Resolve-Path $localFork).Path
-    } else {
-        $Godot = "D:\Github\GoDot-Engine\Godot_v4.7.2-stable_win64_console.exe"
+    $candidates = @($env:GODOT_BIN, $env:GODOT_EXE)
+    foreach ($rel in @(
+        "..\..\..\bin\godot.windows.template_release.x86_64.console.exe",
+        "..\..\..\bin\godot.windows.editor.x86_64.console.exe",
+        "..\..\..\bin\godot.windows.template_release.x86_64.exe",
+        "..\..\..\bin\godot.windows.editor.x86_64.exe",
+        "..\godot-engine\bin\godot.windows.template_release.x86_64.console.exe",
+        "..\godot-engine\bin\godot.windows.editor.x86_64.console.exe"
+    )) {
+        $candidates += (Join-Path $Root $rel)
+    }
+    foreach ($cmdName in @("godot", "godot4", "Godot_v4.7.2-stable_win64_console.exe")) {
+        $cmd = Get-Command $cmdName -ErrorAction SilentlyContinue
+        if ($cmd) { $candidates += $cmd.Source }
+    }
+    if ($env:USERPROFILE) { $candidates += (Join-Path $env:USERPROFILE "Godot\Godot_v4.7.2-stable_win64_console.exe") }
+    foreach ($drv in @("C:", "D:", "E:")) {
+        $candidates += "$drv\Godot\Godot_v4.7.2-stable_win64_console.exe"
+        $candidates += "$drv\Github\GoDot-Engine\Godot_v4.7.2-stable_win64_console.exe"
+    }
+    foreach ($c in $candidates) {
+        if (-not [string]::IsNullOrWhiteSpace($c) -and (Test-Path $c)) {
+            $Godot = (Resolve-Path $c).Path
+            break
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($Godot)) {
+        throw "Godot executable not found. Pass -Godot <path> or set GODOT_BIN=<path-to-godot.exe>."
     }
 }
 $Proj = Join-Path $Root "godot"

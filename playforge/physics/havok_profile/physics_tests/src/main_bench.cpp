@@ -19,7 +19,7 @@
 
 #include <Physics/pbWorld.h>
 #include "pbJoltBridge.h"
-#include "pbHavok2025World.h"
+#include "pbHavokBridge.h"
 #include "pbBullet276World.h"
 
 #include <Benchmarks/pbClock.h>
@@ -245,6 +245,49 @@ struct JoltDllHandle
 static JoltDllHandle gJoltForgeDll;
 static JoltDllHandle gJoltStockDll;
 
+struct HavokDllHandle
+{
+	HMODULE hMod = nullptr;
+	PbCreateHavokWorldFn createFn = nullptr;
+	PbDestroyHavokWorldFn destroyFn = nullptr;
+	PbSetHavokConfigFn configFn = nullptr;
+	PbShutdownHavokGlobalFn shutdownFn = nullptr;
+
+	bool load(const char* dllName = "pb_havok2025.dll")
+	{
+		if (hMod) return true;
+		char exePath[MAX_PATH] = {};
+		GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+		std::string dir(exePath);
+		size_t slash = dir.find_last_of("\\/");
+		if (slash != std::string::npos) dir = dir.substr(0, slash + 1);
+		else dir.clear();
+
+		std::string fullPath = dir + dllName;
+		hMod = LoadLibraryA(fullPath.c_str());
+		if (!hMod) hMod = LoadLibraryA(dllName);
+		if (!hMod)
+		{
+			std::fprintf(stderr, "ERROR: Failed to load %s (err=%lu)\n", fullPath.c_str(), GetLastError());
+			return false;
+		}
+		createFn = reinterpret_cast<PbCreateHavokWorldFn>(GetProcAddress(hMod, "CreatePbHavokWorld"));
+		destroyFn = reinterpret_cast<PbDestroyHavokWorldFn>(GetProcAddress(hMod, "DestroyPbHavokWorld"));
+		configFn = reinterpret_cast<PbSetHavokConfigFn>(GetProcAddress(hMod, "SetPbHavokConfig"));
+		shutdownFn = reinterpret_cast<PbShutdownHavokGlobalFn>(GetProcAddress(hMod, "ShutdownPbHavokGlobal"));
+		if (!createFn || !destroyFn)
+		{
+			std::fprintf(stderr, "ERROR: Missing exports in %s\n", dllName);
+			FreeLibrary(hMod);
+			hMod = nullptr;
+			return false;
+		}
+		return true;
+	}
+};
+
+static HavokDllHandle gHavok2025Dll;
+
 static const float kColorJoltForge[4] = { 0.0f, 0.85f, 1.0f, 1.0f };
 static const float kColorJoltStock[4] = { 0.2f, 0.45f, 1.0f, 1.0f };
 
@@ -283,8 +326,9 @@ static pbWorld* createEngineWorld(PbBenchEngine engine, int threadCount)
 	switch (engine)
 	{
 	case PB_ENGINE_HAVOK2025:
-		pbHavok2025SetAllowSleep(gAllowSleep);
-		return new pbHavok2025World(threadCount);
+		if (!gHavok2025Dll.load()) return nullptr;
+		if (gHavok2025Dll.configFn) gHavok2025Dll.configFn(gAllowSleep);
+		return gHavok2025Dll.createFn(threadCount);
 	case PB_ENGINE_JOLT_FORGE:
 		if (!gJoltForgeDll.load("pb_jolt_forge.dll")) return nullptr;
 		if (gJoltForgeDll.configFn) gJoltForgeDll.configFn(gAllowSleep, gStage4Flags);
@@ -304,6 +348,11 @@ static pbWorld* createEngineWorld(PbBenchEngine engine, int threadCount)
 static void destroyEngineWorld(PbBenchEngine engine, pbWorld* pWorld)
 {
 	if (!pWorld) return;
+	if (engine == PB_ENGINE_HAVOK2025 && gHavok2025Dll.destroyFn)
+	{
+		gHavok2025Dll.destroyFn(pWorld);
+		return;
+	}
 	if (engine == PB_ENGINE_JOLT_FORGE && gJoltForgeDll.destroyFn)
 	{
 		gJoltForgeDll.destroyFn(pWorld);
@@ -755,7 +804,7 @@ int main(int argc, char* argv[])
 		GuiStartup(true);
 		fwSimulationLoop();
 		GuiShutdown();
-		pbHavok2025GlobalShutdown();
+		if (gHavok2025Dll.shutdownFn) gHavok2025Dll.shutdownFn();
 		return 0;
 	}
 
@@ -936,6 +985,6 @@ int main(int argc, char* argv[])
 	}
 
 	if (csvFile) std::fclose(csvFile);
-	pbHavok2025GlobalShutdown();
+	if (gHavok2025Dll.shutdownFn) gHavok2025Dll.shutdownFn();
 	return (failures == 0) ? 0 : 1;
 }

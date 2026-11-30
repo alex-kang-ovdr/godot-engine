@@ -8,5 +8,8 @@ bin/
 *.pdb
 *.ilk
 *.exp
+!prebuilt/
+!prebuilt/*.exe
+!prebuilt/*.dll
 results/*/console.log
 results/*/raw_frames.csv

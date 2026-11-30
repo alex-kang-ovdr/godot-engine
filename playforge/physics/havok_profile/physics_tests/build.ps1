@@ -1,25 +1,131 @@
 param(
-    [string]$PhysicsTestsRoot = "D:\HavokSDK\PhysicsTests",
-    [string]$HavokRoot = "D:\HavokSDK\hk2025_1_1_r1",
+    [string]$PhysicsTestsRoot = "",
+    [string]$HavokRoot = "",
     [string]$GodotEngineRepo = "",
     [string]$JoltStockCommit = "ed003ce5",
     [string]$JoltForgeCommit = "HEAD",
-    [string]$VsVars = "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat",
+    [string]$VsVars = "",
     [switch]$UseWorkingTree,
     [switch]$ForgeOnly,
     [switch]$WebWorkerOnly,
+    [switch]$NoHavok,
+    [switch]$UsePrebuiltHavok,
+    [switch]$UpdatePrebuilt,
     [switch]$ForceRebuildLibs
 )
 
 $ErrorActionPreference = "Stop"
 
+function Resolve-FirstExisting([string[]]$Candidates) {
+    foreach ($c in $Candidates) {
+        if (-not [string]::IsNullOrWhiteSpace($c) -and (Test-Path $c)) {
+            return (Resolve-Path $c).Path
+        }
+    }
+    return ""
+}
+
+function Find-VsVars64([string]$Explicit) {
+    if (-not [string]::IsNullOrWhiteSpace($Explicit) -and (Test-Path $Explicit)) {
+        return (Resolve-Path $Explicit).Path
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:VCVARS64) -and (Test-Path $env:VCVARS64)) {
+        return (Resolve-Path $env:VCVARS64).Path
+    }
+    $vswhereCandidates = @(
+        "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe",
+        "$env:ProgramFiles\Microsoft Visual Studio\Installer\vswhere.exe"
+    )
+    $vswhere = Resolve-FirstExisting $vswhereCandidates
+    if ($vswhere) {
+        $inst = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null | Select-Object -First 1)
+        if ($inst) {
+            $cand = Join-Path $inst.Trim() "VC\Auxiliary\Build\vcvars64.bat"
+            if (Test-Path $cand) { return $cand }
+        }
+    }
+    $fallback = @()
+    foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if ([string]::IsNullOrWhiteSpace($pf)) { continue }
+        foreach ($ver in @("2022", "18", "2019")) {
+            foreach ($ed in @("Community", "Professional", "Enterprise", "BuildTools", "Preview")) {
+                $fallback += "$pf\Microsoft Visual Studio\$ver\$ed\VC\Auxiliary\Build\vcvars64.bat"
+            }
+        }
+    }
+    return Resolve-FirstExisting $fallback
+}
+
+function Find-SdkDir([string]$Explicit, [string]$EnvVal, [string]$SubPath, [string]$AnchorRoot) {
+    $candidates = @($Explicit, $EnvVal)
+    if ($AnchorRoot) {
+        $parent = Split-Path -Parent $AnchorRoot
+        if ($parent) {
+            $candidates += (Join-Path $parent $SubPath)
+            $grand = Split-Path -Parent $parent
+            if ($grand) { $candidates += (Join-Path $grand $SubPath) }
+        }
+    }
+    if ($env:USERPROFILE) { $candidates += (Join-Path $env:USERPROFILE $SubPath) }
+    foreach ($drv in @("C:", "D:", "E:", "F:")) {
+        $candidates += "$drv\$SubPath"
+    }
+    return Resolve-FirstExisting $candidates
+}
+
 $Root = $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($GodotEngineRepo)) {
-    $GodotEngineRepo = (Resolve-Path (Join-Path $Root "..\..\..\..")).Path
+    # Auto-detect godot-engine root (works inside playforge/physics/... or external HavokProfile/...)
+    $probe4 = Join-Path $Root "..\..\..\.."
+    if (Test-Path (Join-Path $probe4 "thirdparty\jolt_physics")) {
+        $GodotEngineRepo = (Resolve-Path $probe4).Path
+    } elseif ($env:GODOT_ENGINE_REPO -and (Test-Path (Join-Path $env:GODOT_ENGINE_REPO "thirdparty\jolt_physics"))) {
+        $GodotEngineRepo = (Resolve-Path $env:GODOT_ENGINE_REPO).Path
+    } else {
+        $probeSub = Join-Path $Root "..\..\godot-engine"
+        $probeSib = Join-Path $Root "..\..\..\GoDotProjects\godot-engine"
+        $GodotEngineRepo = Resolve-FirstExisting @($probeSub, $probeSib)
+    }
+}
+if ([string]::IsNullOrWhiteSpace($GodotEngineRepo) -or -not (Test-Path (Join-Path $GodotEngineRepo "thirdparty\jolt_physics"))) {
+    throw "godot-engine repository not found. Pass -GodotEngineRepo <path> or set GODOT_ENGINE_REPO."
 }
 if ($JoltForgeCommit -eq "HEAD") {
     $JoltForgeCommit = (& git -C $GodotEngineRepo rev-parse --short=8 HEAD).Trim()
 }
+
+$VsVars = Find-VsVars64 $VsVars
+if ([string]::IsNullOrWhiteSpace($VsVars)) {
+    throw "MSVC vcvars64.bat not found. Install Visual Studio C++ Build Tools or set VCVARS64=<path-to-vcvars64.bat>."
+}
+
+$BundledPt = Join-Path $Root "thirdparty\physicstests"
+$PrebuiltDir = Join-Path $Root "prebuilt"
+if ([string]::IsNullOrWhiteSpace($PhysicsTestsRoot) -and (Test-Path (Join-Path $BundledPt "Application\App_Testsuite\Src"))) {
+    $PhysicsTestsRoot = (Resolve-Path $BundledPt).Path
+} else {
+    $PhysicsTestsRoot = Find-SdkDir $PhysicsTestsRoot $env:PHYSICSTESTS_ROOT "HavokSDK\PhysicsTests" $GodotEngineRepo
+}
+if ([string]::IsNullOrWhiteSpace($PhysicsTestsRoot)) {
+    throw "PhysicsTests source not found. Expected bundled thirdparty\physicstests or set PHYSICSTESTS_ROOT."
+}
+
+$BuildHavokFromSdk = $false
+$HavokInc = ""
+$HavokLib = ""
+if (-not $NoHavok -and -not $UsePrebuiltHavok) {
+    $HavokRoot = Find-SdkDir $HavokRoot $env:HAVOK_ROOT "HavokSDK\hk2025_1_1_r1" $GodotEngineRepo
+    if (-not [string]::IsNullOrWhiteSpace($HavokRoot)) {
+        $candInc = Join-Path $HavokRoot "Public\HavokSDK"
+        $candLib = Join-Path $HavokRoot "Lib\x64_vs2022\release"
+        if ((Test-Path $candInc) -and (Test-Path $candLib)) {
+            $BuildHavokFromSdk = $true
+            $HavokInc = $candInc
+            $HavokLib = $candLib
+        }
+    }
+}
+
 $SrcDir = Join-Path $Root "src"
 $StagingDir = Join-Path $Root "build_staging"
 $ObjDir = Join-Path $Root "build_obj"
@@ -30,12 +136,16 @@ New-Item -ItemType Directory -Force $StagingDir, $ObjDir, $BinDir | Out-Null
 $PtSrc = Join-Path $PhysicsTestsRoot "Application\App_Testsuite\Src"
 $FwSrc = Join-Path $PhysicsTestsRoot "libraries\Lib_Framework\Src"
 $BulletSrc = Join-Path $PhysicsTestsRoot "Externals\Bullet\bullet-2.76\src"
-$HavokInc = Join-Path $HavokRoot "Public\HavokSDK"
-$HavokLib = Join-Path $HavokRoot "Lib\x64_vs2022\release"
 
-foreach ($p in @($PtSrc, $FwSrc, $BulletSrc, $HavokInc, $HavokLib, $GodotEngineRepo, $VsVars)) {
+foreach ($p in @($PtSrc, $FwSrc, $BulletSrc)) {
     if (-not (Test-Path $p)) { throw "Required path not found: $p" }
 }
+$PrebuiltHavokDll = Join-Path $PrebuiltDir "pb_havok2025.dll"
+$havokModeDesc = if ($BuildHavokFromSdk) { "BUILD FROM SDK ($HavokRoot)" } elseif ((Test-Path $PrebuiltHavokDll) -and -not $NoHavok) { "USE PREBUILT ($PrebuiltHavokDll)" } else { "DISABLED (3-engine mode)" }
+Write-Host "[Config] VsVars=$VsVars"
+Write-Host "[Config] GodotEngineRepo=$GodotEngineRepo (Forge=$JoltForgeCommit, Stock=$JoltStockCommit)"
+Write-Host "[Config] PhysicsTestsRoot=$PhysicsTestsRoot"
+Write-Host "[Config] Havok2025=$havokModeDesc"
 
 # 1. Extract read-only Jolt snapshots via git archive (never touches godot-engine working tree)
 function Extract-JoltSnapshot([string]$Commit, [string]$DestDir) {
@@ -305,8 +415,10 @@ lib.exe /nologo /OUT:"$joltLib" "$joltObj\*.obj"
 # Stock Jolt (Godot 4.7.2 baseline: SSE2/x64 default without AVX2)
 $StockDll = Join-Path $BinDir "pb_jolt_stock.dll"
 $ForgeDll = Join-Path $BinDir "pb_jolt_forge.dll"
+$HavokDll = Join-Path $BinDir "pb_havok2025.dll"
 $ExeObjDir = Join-Path $ObjDir "exe"
 $OutExe = Join-Path $BinDir "PhysicsBench_x64.exe"
+$OutWebExe = Join-Path $BinDir "PhysicsWebWorker_x64.exe"
 
 if (-not $WebWorkerOnly) {
     if (-not $ForgeOnly -or -not (Test-Path $StockDll)) {
@@ -317,6 +429,52 @@ if (-not $WebWorkerOnly) {
     $forgeStamp = if ($UseWorkingTree) { "WORKING_TREE" } else { $JoltForgeCommit }
     Build-JoltDll -Tag "forge" -JoltInc $JoltForgeInc -ExtraFlags "/arch:AVX2 /DPB_JOLT_FORGE" -OutDll $ForgeDll -CommitTag $forgeStamp
 
+    # 4B. Build pb_havok2025.dll (from Havok 2025 SDK if installed, else copy embedded prebuilt DLL)
+    if (-not $NoHavok) {
+        if ($BuildHavokFromSdk) {
+            $HkObjDir = Join-Path $ObjDir "havok2025_dll"
+            New-Item -ItemType Directory -Force $HkObjDir | Out-Null
+
+            $rspHkObj = Join-Path $ObjDir "havok2025_obj.rsp"
+            Set-Content -Path $rspHkObj -Encoding ASCII -Value @(
+                "/nologo /c /O2 /Oi /Ot /MD /GR /EHs-c- /fp:strict /std:c++17 /W2"
+                "/DHK_SET_FP_CONTRACT_OFF /D_WIN32 /DWIN32 /D_WINDOWS /DNDEBUG /D_HAS_EXCEPTIONS=0 /D_CRT_SECURE_NO_WARNINGS"
+                "/D_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH /DHK_FORCE_INLINE_DEPTH_TO_ZERO /DHK_TARGET_NAME=X64Vs2022"
+                "/I`"$SrcDir`" /I`"$PtSrc`" /I`"$FwSrc`" /I`"$HavokInc`""
+                "/Fo`"$HkObjDir\pbHavok2025World.obj`""
+                "`"$(Join-Path $SrcDir 'pbHavok2025World.cpp')`""
+            )
+            Invoke-MsvcBatch "pbHavok2025World_obj" "cl.exe @`"$rspHkObj`""
+
+            $rspHkBase = Join-Path $ObjDir "havok2025_base.rsp"
+            Set-Content -Path $rspHkBase -Encoding ASCII -Value @(
+                "/nologo /c /MP /O2 /Oi /Ot /MD /GR /EHsc /std:c++17 /W2"
+                "/D_WIN32 /DWIN32 /DNOMINMAX /DNDEBUG /D_CRT_SECURE_NO_WARNINGS"
+                "/I`"$SrcDir`" /I`"$PtSrc`" /I`"$FwSrc`""
+                "/Fo`"$($HkObjDir -replace '\\','/')/`""
+                "`"$(Join-Path $PtSrc 'Physics\pbWorld.cpp')`""
+                "`"$(Join-Path $PtSrc 'Physics\pbHull.cpp')`""
+            )
+            Invoke-MsvcBatch "pbHavok2025_base" "cl.exe @`"$rspHkBase`""
+
+            $rspHkLink = Join-Path $ObjDir "havok2025_dll_link.rsp"
+            Set-Content -Path $rspHkLink -Encoding ASCII -Value @(
+                "/nologo /DLL /OPT:REF /OPT:ICF /ignore:4221 /ignore:4049 /ignore:4099"
+                "/OUT:`"$HavokDll`""
+                "/LIBPATH:`"$HavokLib`""
+                "`"$HkObjDir\pbHavok2025World.obj`""
+                "`"$HkObjDir\pbWorld.obj`""
+                "`"$HkObjDir\pbHull.obj`""
+                "hkBase.lib hkSerialize.lib hkVisualize.lib hkGeometryUtilities.lib hkcdCollide.lib hkInternal.lib hknpPhysics.lib"
+                "user32.lib advapi32.lib ws2_32.lib psapi.lib"
+            )
+            Invoke-MsvcBatch "pb_havok2025" "link.exe @`"$rspHkLink`""
+        } elseif (Test-Path $PrebuiltHavokDll) {
+            Copy-Item -Force $PrebuiltHavokDll $HavokDll
+            Write-Host "[Prebuilt] Copied $PrebuiltHavokDll -> $HavokDll"
+        }
+    }
+
     if ($ForgeOnly -and (Test-Path $OutExe)) {
         Write-Host ""
         Write-Host "=== ForgeOnly Build Complete ==="
@@ -324,28 +482,14 @@ if (-not $WebWorkerOnly) {
         exit 0
     }
 
-    # 5. Build PhysicsBench_x64.exe (links Havok 2025.1.1 + Bullet 2.76 + Lib_Framework + dynamic Jolt DLLs)
+    # 5. Build PhysicsBench_x64.exe (Zero Havok SDK compile dependency - dynamically loads pb_havok2025.dll + pb_jolt_*.dll)
     New-Item -ItemType Directory -Force $ExeObjDir | Out-Null
 
-    # Compile Havok 2025 adapter with Havok flags (/EHs-c- /fp:strict /D_HAS_EXCEPTIONS=0)
-    $rspHk = Join-Path $ObjDir "havok2025_obj.rsp"
-    Set-Content -Path $rspHk -Encoding ASCII -Value @(
-        "/nologo /c /O2 /Oi /Ot /MD /GR /EHs-c- /fp:strict /std:c++17 /W2"
-        "/DHK_SET_FP_CONTRACT_OFF /D_WIN32 /DWIN32 /D_WINDOWS /DNDEBUG /D_HAS_EXCEPTIONS=0 /D_CRT_SECURE_NO_WARNINGS"
-        "/D_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH /DHK_FORCE_INLINE_DEPTH_TO_ZERO /DHK_TARGET_NAME=X64Vs2022"
-        "/I`"$SrcDir`" /I`"$PtSrc`" /I`"$FwSrc`" /I`"$HavokInc`""
-        "/Fo`"$ExeObjDir\pbHavok2025World.obj`""
-        "`"$(Join-Path $SrcDir 'pbHavok2025World.cpp')`""
-    )
-    Invoke-MsvcBatch "pbHavok2025World" "cl.exe @`"$rspHk`""
-
-    # Compile main_bench + pbBullet276World + pbWorld + pbHull + pbBenchmark + pbClock64 (standard C++17 + /EHa for SEH)
     $rspMain = Join-Path $ObjDir "main_bench_obj.rsp"
     Set-Content -Path $rspMain -Encoding ASCII -Value @(
         "/nologo /c /MP /O2 /Oi /Ot /MD /GR /EHa /std:c++17 /W2"
         "/D_WIN32 /DWIN32 /DNOMINMAX /DNDEBUG /D_CRT_SECURE_NO_WARNINGS"
-        "/D_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH /DHK_FORCE_INLINE_DEPTH_TO_ZERO /DHK_TARGET_NAME=X64Vs2022"
-        "/I`"$SrcDir`" /I`"$PtSrc`" /I`"$FwSrc`" /I`"$BulletSrc`" /I`"$HavokInc`""
+        "/I`"$SrcDir`" /I`"$PtSrc`" /I`"$FwSrc`" /I`"$BulletSrc`""
         "/Fo`"$($ExeObjDir -replace '\\','/')/`""
         "`"$(Join-Path $SrcDir 'main_bench.cpp')`""
         "`"$(Join-Path $SrcDir 'pbBullet276World.cpp')`""
@@ -360,9 +504,7 @@ if (-not $WebWorkerOnly) {
     Set-Content -Path $rspLink -Encoding ASCII -Value @(
         "/nologo /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF /ignore:4221 /ignore:4049 /ignore:4099"
         "/OUT:`"$OutExe`""
-        "/LIBPATH:`"$HavokLib`""
         "`"$ExeObjDir\main_bench.obj`""
-        "`"$ExeObjDir\pbHavok2025World.obj`""
         "`"$ExeObjDir\pbBullet276World.obj`""
         "`"$ExeObjDir\pbClock64.obj`""
         "`"$ExeObjDir\pbWorld.obj`""
@@ -370,23 +512,20 @@ if (-not $WebWorkerOnly) {
         "`"$ExeObjDir\pbBenchmark.obj`""
         "`"$FwLib`""
         "`"$BulletLib`""
-        "hkBase.lib hkSerialize.lib hkVisualize.lib hkGeometryUtilities.lib hkcdCollide.lib hkInternal.lib hknpPhysics.lib"
         "opengl32.lib glu32.lib user32.lib gdi32.lib advapi32.lib ws2_32.lib psapi.lib"
     )
     Invoke-MsvcBatch "PhysicsBench_x64" "link.exe @`"$rspLink`""
 }
 
-# 6. Build PhysicsWebWorker_x64.exe (Headless live 3D web streaming worker: no OpenGL/Win32 GUI)
+# 6. Build PhysicsWebWorker_x64.exe (Headless live 3D web streaming worker: zero OpenGL/Win32/Havok compile deps)
 $WebObjDir = Join-Path $ObjDir "web_worker"
 New-Item -ItemType Directory -Force $WebObjDir | Out-Null
-$OutWebExe = Join-Path $BinDir "PhysicsWebWorker_x64.exe"
 
 $rspWebObj = Join-Path $ObjDir "web_worker_obj.rsp"
 Set-Content -Path $rspWebObj -Encoding ASCII -Value @(
     "/nologo /c /MP /O2 /Oi /Ot /MD /GR /EHa /std:c++17 /W2"
     "/D_WIN32 /DWIN32 /DNOMINMAX /DNDEBUG /D_CRT_SECURE_NO_WARNINGS"
-    "/D_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH /DHK_FORCE_INLINE_DEPTH_TO_ZERO /DHK_TARGET_NAME=X64Vs2022"
-    "/I`"$SrcDir`" /I`"$PtSrc`" /I`"$FwSrc`" /I`"$BulletSrc`" /I`"$HavokInc`""
+    "/I`"$SrcDir`" /I`"$PtSrc`" /I`"$FwSrc`" /I`"$BulletSrc`""
     "/Fo`"$($WebObjDir -replace '\\','/')/`""
     "`"$(Join-Path $SrcDir 'web_worker.cpp')`""
     "`"$(Join-Path $SrcDir 'fw_web_capture.cpp')`""
@@ -398,22 +537,29 @@ $rspWebLink = Join-Path $ObjDir "link_web_worker.rsp"
 Set-Content -Path $rspWebLink -Encoding ASCII -Value @(
     "/nologo /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF /ignore:4221 /ignore:4049 /ignore:4099"
     "/OUT:`"$OutWebExe`""
-    "/LIBPATH:`"$HavokLib`""
     "`"$WebObjDir\web_worker.obj`""
     "`"$WebObjDir\fw_web_capture.obj`""
     "`"$WebObjDir\fwMatrix.obj`""
-    "`"$ExeObjDir\pbHavok2025World.obj`""
     "`"$ExeObjDir\pbBullet276World.obj`""
     "`"$ExeObjDir\pbClock64.obj`""
     "`"$ExeObjDir\pbWorld.obj`""
     "`"$ExeObjDir\pbHull.obj`""
     "`"$ExeObjDir\pbBenchmark.obj`""
     "`"$BulletLib`""
-    "hkBase.lib hkSerialize.lib hkVisualize.lib hkGeometryUtilities.lib hkcdCollide.lib hkInternal.lib hknpPhysics.lib"
     "advapi32.lib ws2_32.lib psapi.lib"
 )
 Invoke-MsvcBatch "PhysicsWebWorker_x64" "link.exe @`"$rspWebLink`""
 
+if ($UpdatePrebuilt) {
+    New-Item -ItemType Directory -Force $PrebuiltDir | Out-Null
+    foreach ($f in @($OutExe, $OutWebExe, $HavokDll, $ForgeDll, $StockDll)) {
+        if (Test-Path $f) {
+            Copy-Item -Force $f (Join-Path $PrebuiltDir (Split-Path -Leaf $f))
+        }
+    }
+    Write-Host "[Prebuilt] Updated $PrebuiltDir"
+}
+
 Write-Host ""
 Write-Host "=== Build Complete ==="
-Get-Item $OutExe, $OutWebExe, $ForgeDll, $StockDll | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
+@($OutExe, $OutWebExe, $HavokDll, $ForgeDll, $StockDll) | Where-Object { Test-Path $_ } | Get-Item | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
