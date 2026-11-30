@@ -19,6 +19,7 @@ import java.util.Locale;
  * - Two-finger pinch: camera dolly zoom
  * - Long-press (hold -> release): 10% -> 100% (3.0s MAX) circular charge blast across ALL active engines
  * - Bottom-left virtual thumbstick + Up(E)/Down(Q) buttons: smooth 3D Fly movement
+ * - Bottom-right virtual thumbstick (LOOK): smooth continuous 3D camera yaw/pitch rotation
  */
 public class TouchOverlayView extends View {
     public interface Listener {
@@ -31,6 +32,10 @@ public class TouchOverlayView extends View {
     private static final float CHARGE_MIN = 0.10f;
     private static final float CHARGE_MAX_MS = 3000.0f;
     private static final long LONG_PRESS_START_MS = 220L;
+    // Right LOOK thumbstick angular speed expressed in androidGlesCameraLook px/sec (0.22 deg/px => ~110 deg/s yaw, ~80 deg/s pitch)
+    private static final float LOOK_STICK_YAW_PX_PER_SEC = 500.0f;
+    private static final float LOOK_STICK_PITCH_PX_PER_SEC = 365.0f;
+    private static final float LOOK_STICK_DEADZONE = 0.06f;
 
     private final Listener listener;
     private final float dp;
@@ -42,6 +47,11 @@ public class TouchOverlayView extends View {
     private int stickPointerId = -1;
     private float stickFwd = 0f, stickRight = 0f;
     private int upPointerId = -1, dnPointerId = -1;
+
+    // Virtual camera rotation thumbstick (bottom-right)
+    private float lookStickCx, lookStickCy;
+    private int lookStickPointerId = -1;
+    private float lookStickX = 0f, lookStickY = 0f;
 
     // Camera look / pinch / charge-blast pointers
     private int lookPointerId = -1;
@@ -59,6 +69,9 @@ public class TouchOverlayView extends View {
     private final Paint stickBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stickBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stickKnobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lookStickBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lookStickKnobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint lookStickTickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint btnTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringTrackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringArcPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -66,6 +79,14 @@ public class TouchOverlayView extends View {
     private final Paint pillTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF arcRect = new RectF();
     private final RectF pillRect = new RectF();
+
+    private static float shapeLookAxis(float v) {
+        float mag = Math.abs(v);
+        if (mag <= LOOK_STICK_DEADZONE) return 0f;
+        float norm = (mag - LOOK_STICK_DEADZONE) / (1f - LOOK_STICK_DEADZONE);
+        float curved = 0.40f * norm + 0.60f * norm * norm;
+        return (v >= 0f) ? curved : -curved;
+    }
 
     private final Runnable tickRunnable = new Runnable() {
         @Override
@@ -89,6 +110,14 @@ public class TouchOverlayView extends View {
                 listener.onCameraFly(stickFwd, stickRight, upAxis, dt);
             }
 
+            float yawAxis = shapeLookAxis(lookStickX);
+            float pitchAxis = shapeLookAxis(lookStickY);
+            if (yawAxis != 0f || pitchAxis != 0f) {
+                listener.onCameraLook(
+                    yawAxis * LOOK_STICK_YAW_PX_PER_SEC * dt,
+                    pitchAxis * LOOK_STICK_PITCH_PX_PER_SEC * dt);
+            }
+
             if (charging) {
                 invalidate();
             }
@@ -110,6 +139,18 @@ public class TouchOverlayView extends View {
 
         stickKnobPaint.setColor(Color.argb(215, 56, 189, 248));
         stickKnobPaint.setStyle(Paint.Style.FILL);
+
+        lookStickBorderPaint.setColor(Color.argb(185, 251, 191, 36));
+        lookStickBorderPaint.setStyle(Paint.Style.STROKE);
+        lookStickBorderPaint.setStrokeWidth(1.6f * dp);
+
+        lookStickKnobPaint.setColor(Color.argb(215, 251, 191, 36));
+        lookStickKnobPaint.setStyle(Paint.Style.FILL);
+
+        lookStickTickPaint.setColor(Color.argb(150, 253, 224, 71));
+        lookStickTickPaint.setStyle(Paint.Style.STROKE);
+        lookStickTickPaint.setStrokeWidth(1.4f * dp);
+        lookStickTickPaint.setStrokeCap(Paint.Cap.ROUND);
 
         btnTextPaint.setColor(Color.WHITE);
         btnTextPaint.setTextSize(12f * dp);
@@ -150,10 +191,13 @@ public class TouchOverlayView extends View {
         super.onSizeChanged(w, h, oldw, oldh);
         stickOuterR = 46f * dp;
         stickInnerR = 18f * dp;
-        // Position fly thumbstick cleanly above the bottom performance graph
+        // Position both virtual thumbsticks cleanly above the bottom performance graph
         float baseBottom = h - 132f * dp;
         stickCx = 66f * dp;
         stickCy = Math.max(150f * dp, baseBottom);
+
+        lookStickCx = Math.max(stickCx + stickOuterR * 3.5f, w - 66f * dp);
+        lookStickCy = stickCy;
 
         btnR = 20f * dp;
         btnUpCx = stickCx + stickOuterR + 30f * dp;
@@ -185,6 +229,12 @@ public class TouchOverlayView extends View {
                 if (stickPointerId == -1 && dist(px, py, stickCx, stickCy) <= stickOuterR * 1.35f) {
                     stickPointerId = pid;
                     updateStick(px, py);
+                    invalidate();
+                    return true;
+                }
+                if (lookStickPointerId == -1 && dist(px, py, lookStickCx, lookStickCy) <= stickOuterR * 1.35f) {
+                    lookStickPointerId = pid;
+                    updateLookStick(px, py);
                     invalidate();
                     return true;
                 }
@@ -224,6 +274,9 @@ public class TouchOverlayView extends View {
                     if (id == stickPointerId) {
                         updateStick(x, y);
                         invalidate();
+                    } else if (id == lookStickPointerId) {
+                        updateLookStick(x, y);
+                        invalidate();
                     } else if (id == lookPointerId && pinchPointerId == -1) {
                         float dx = x - lookLastX;
                         float dy = y - lookLastY;
@@ -253,13 +306,33 @@ public class TouchOverlayView extends View {
                 }
                 return true;
             }
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_CANCEL: {
+                stickPointerId = -1;
+                stickFwd = 0f;
+                stickRight = 0f;
+                lookStickPointerId = -1;
+                lookStickX = 0f;
+                lookStickY = 0f;
+                upPointerId = -1;
+                dnPointerId = -1;
+                charging = false;
+                lookPointerId = -1;
+                pinchPointerId = -1;
+                lastPinchDist = 0f;
+                invalidate();
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_POINTER_UP: {
                 if (pid == stickPointerId) {
                     stickPointerId = -1;
                     stickFwd = 0f;
                     stickRight = 0f;
+                    invalidate();
+                } else if (pid == lookStickPointerId) {
+                    lookStickPointerId = -1;
+                    lookStickX = 0f;
+                    lookStickY = 0f;
                     invalidate();
                 } else if (pid == upPointerId) {
                     upPointerId = -1;
@@ -268,7 +341,7 @@ public class TouchOverlayView extends View {
                     dnPointerId = -1;
                     invalidate();
                 } else if (pid == lookPointerId) {
-                    if (charging && action != MotionEvent.ACTION_CANCEL) {
+                    if (charging) {
                         long holdMs = Math.max(0L, SystemClock.uptimeMillis() - chargeStartMs);
                         float charge = computeCharge(holdMs);
                         listener.onBlastDetonate(chargeX, chargeY, charge);
@@ -298,11 +371,23 @@ public class TouchOverlayView extends View {
         stickFwd = -dy / stickOuterR;
     }
 
+    private void updateLookStick(float px, float py) {
+        float dx = px - lookStickCx;
+        float dy = py - lookStickCy;
+        float d = (float) Math.hypot(dx, dy);
+        if (d > stickOuterR && d > 1e-4f) {
+            dx = dx * stickOuterR / d;
+            dy = dy * stickOuterR / d;
+        }
+        lookStickX = dx / stickOuterR;
+        lookStickY = dy / stickOuterR;
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
 
-        // 1. Virtual Fly Thumbstick (WASD)
+        // 1. Virtual Fly Thumbstick (bottom-left, WASD)
         canvas.drawCircle(stickCx, stickCy, stickOuterR, stickBgPaint);
         canvas.drawCircle(stickCx, stickCy, stickOuterR, stickBorderPaint);
         float kx = stickCx + stickRight * (stickOuterR - stickInnerR * 0.6f);
@@ -323,6 +408,27 @@ public class TouchOverlayView extends View {
         canvas.drawCircle(btnDnCx, btnDnCy, btnR, stickBorderPaint);
         canvas.drawText("▼Q", btnDnCx, btnDnCy + 4.5f * dp, btnTextPaint);
         stickBgPaint.setColor(Color.argb(110, 10, 16, 30));
+
+        // 3. Virtual Camera Rotation Thumbstick (bottom-right, LOOK yaw/pitch)
+        canvas.drawCircle(lookStickCx, lookStickCy, stickOuterR, stickBgPaint);
+        lookStickBorderPaint.setColor(lookStickPointerId != -1
+            ? Color.argb(235, 251, 191, 36)
+            : Color.argb(175, 148, 163, 184));
+        canvas.drawCircle(lookStickCx, lookStickCy, stickOuterR, lookStickBorderPaint);
+
+        // Subtle 4-way directional ticks inside the LOOK ring
+        float tickIn = stickOuterR - 9f * dp;
+        float tickOut = stickOuterR - 3.5f * dp;
+        canvas.drawLine(lookStickCx, lookStickCy - tickOut, lookStickCx, lookStickCy - tickIn, lookStickTickPaint);
+        canvas.drawLine(lookStickCx, lookStickCy + tickIn, lookStickCx, lookStickCy + tickOut, lookStickTickPaint);
+        canvas.drawLine(lookStickCx - tickOut, lookStickCy, lookStickCx - tickIn, lookStickCy, lookStickTickPaint);
+        canvas.drawLine(lookStickCx + tickIn, lookStickCy, lookStickCx + tickOut, lookStickCy, lookStickTickPaint);
+
+        float lkx = lookStickCx + lookStickX * (stickOuterR - stickInnerR * 0.6f);
+        float lky = lookStickCy + lookStickY * (stickOuterR - stickInnerR * 0.6f);
+        canvas.drawCircle(lkx, lky, stickInnerR, lookStickKnobPaint);
+        btnTextPaint.setTextSize(9f * dp);
+        canvas.drawText("LOOK", lookStickCx, lookStickCy + stickOuterR + 12f * dp, btnTextPaint);
 
         // 3. Long-Press 10% -> 100% Charge Blast Circular Ring
         if (charging) {

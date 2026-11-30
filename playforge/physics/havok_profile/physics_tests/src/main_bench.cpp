@@ -652,7 +652,7 @@ static constexpr double kGuiChargeMin = 0.10;
 static constexpr double kGuiChargeMaxMs = 3000.0;
 
 static int gGuiThreads = 1;
-static int gGuiMaxThreads = 16;
+static int gGuiMaxThreads = 12;
 static int gGuiDemoIdx = 0;
 static int gGuiBenchSelect = -1;
 static bool gGuiCtrlDown = false;
@@ -1499,9 +1499,9 @@ static void GuiOnKeyboard(int key, bool bKeyDown, bool)
 
 	if (!bKeyDown) return;
 
-	if ((key >= '1' && key <= '8') || key == '0')
+	if ((key >= '1' && key <= '9') || key == '0')
 	{
-		int req = (key == '0') ? 16 : (key - '0');
+		int req = (key == '0') ? 12 : (key - '0');
 		if (req <= gGuiMaxThreads)
 		{
 			GuiShutdown();
@@ -1589,7 +1589,7 @@ int main(int argc, char* argv[])
 
 	SYSTEM_INFO sysInfo{};
 	GetSystemInfo(&sysInfo);
-	gGuiMaxThreads = std::max(1, std::min(static_cast<int>(sysInfo.dwNumberOfProcessors), 16));
+	gGuiMaxThreads = std::max(1, std::min(static_cast<int>(sysInfo.dwNumberOfProcessors), 12));
 
 	for (int i = 1; i < argc; ++i)
 	{
@@ -1602,7 +1602,7 @@ int main(int argc, char* argv[])
 		else if (arg == "--median-repeats") useMedianRepeats = true;
 		else if (arg == "--priority" && i + 1 < argc) prioritySpec = argv[++i];
 		else if ((arg == "--engine" || arg == "--engines") && i + 1 < argc) engineSpec = argv[++i];
-		else if (arg == "--threads" && i + 1 < argc) threads = std::max(1, std::atoi(argv[++i]));
+		else if (arg == "--threads" && i + 1 < argc) threads = std::max(1, std::min(12, std::atoi(argv[++i])));
 		else if (arg == "--repeats" && i + 1 < argc) repeats = std::max(1, std::atoi(argv[++i]));
 		else if (arg == "--max-frames" && i + 1 < argc) maxFrames = std::max(0, std::atoi(argv[++i]));
 		else if (arg == "--demos" && i + 1 < argc) demoSpec = argv[++i];
@@ -1619,7 +1619,7 @@ int main(int argc, char* argv[])
 		}
 		else if (arg == "-mt" && i + 1 < argc)
 		{
-			threads = std::max(1, std::atoi(argv[++i]));
+			threads = std::max(1, std::min(12, std::atoi(argv[++i])));
 		}
 		else if (arg == "--screenshot-dir" && i + 1 < argc)
 		{

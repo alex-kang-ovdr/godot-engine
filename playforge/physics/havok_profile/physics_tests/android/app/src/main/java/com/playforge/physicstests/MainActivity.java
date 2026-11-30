@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
     private boolean showGraph = true;
     private float dp;
 
-    private static final int[] THREAD_CHOICES = new int[] { 1, 2, 4, 8 };
+    private static final int[] THREAD_CHOICES = new int[] { 1, 2, 4 };
 
     private final Runnable hudPollRunnable = new Runnable() {
         @Override
@@ -111,7 +111,7 @@ public class MainActivity extends Activity {
         root.addView(glView, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 2. Touch Overlay (Look + Virtual Fly Thumbstick + Long-Press 10%-100% Charge Blast)
+        // 2. Touch Overlay (Look + Left Fly / Right Look Thumbsticks + Long-Press 10%-100% Charge Blast)
         touchOverlay = new TouchOverlayView(this, new TouchOverlayView.Listener() {
             @Override
             public void onCameraLook(float dx, float dy) {

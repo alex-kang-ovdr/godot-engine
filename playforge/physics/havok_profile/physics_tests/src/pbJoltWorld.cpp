@@ -526,8 +526,14 @@ void pbJoltParticleSystem::update(float dt, pbJoltWorld* pWorld)
 // ---------------------------------------------------------------------------
 // pbJoltWorld
 // ---------------------------------------------------------------------------
+#ifdef __ANDROID__
+static constexpr int kPbJoltMaxThreads = 4;
+#else
+static constexpr int kPbJoltMaxThreads = 12;
+#endif
+
 pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* colorRgba)
-	: mThreadCount(std::max(1, threadCount))
+	: mThreadCount(std::max(1, std::min(kPbJoltMaxThreads, threadCount)))
 	, mNextGroupId(1)
 	, mBroadPhaseDirty(false)
 	, mShowContacts(false)

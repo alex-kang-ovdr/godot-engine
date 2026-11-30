@@ -385,7 +385,7 @@
         <button class="pill-btn" data-threads="1">1T</button>
         <button class="pill-btn active" data-threads="4">4T (4 P-Core)</button>
         <button class="pill-btn" data-threads="8">8T</button>
-        <button class="pill-btn" data-threads="16">16T</button>
+        <button class="pill-btn" data-threads="12">12T</button>
       </div>
       <label class="chk" title="Body Sleep 허용 여부 (벤치마크 기본값 OFF)">
         <input type="checkbox" id="chkSleep" /> Sleep
@@ -1479,7 +1479,7 @@
     mode: urlParams.get('mode') === 'single' ? 'single' : 'compare',
     left: urlParams.get('left') || 'jolt-stock',
     right: urlParams.get('right') || 'jolt-forge-s6',
-    threads: [1, 4, 8, 16].includes(Number(urlParams.get('threads'))) ? Number(urlParams.get('threads')) : 4,
+    threads: [1, 4, 8, 12].includes(Number(urlParams.get('threads'))) ? Number(urlParams.get('threads')) : 4,
     sleep: urlParams.get('sleep') === '1',
     playing: true,
     speed: 1,

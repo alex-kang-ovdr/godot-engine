@@ -476,7 +476,7 @@ JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeToggle
 JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeSetThreads(JNIEnv*, jclass, jint threads)
 {
 	std::lock_guard<std::mutex> lock(gSimMutex);
-	gThreads = std::max(1, std::min(16, static_cast<int>(threads)));
+	gThreads = std::max(1, std::min(4, static_cast<int>(threads)));
 	gNeedRebuild = true;
 	gResetViewOnRebuild = false;
 }

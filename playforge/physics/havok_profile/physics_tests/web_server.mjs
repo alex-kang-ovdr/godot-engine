@@ -576,7 +576,7 @@ class WorkerSession {
       const leftSpec = ENGINE_SPECS[msg.left] || ENGINE_SPECS['jolt-stock'];
       const rightSpec = ENGINE_SPECS[msg.right] || ENGINE_SPECS['jolt-forge-s6'];
       const reqT = Math.floor(Number(msg.threads));
-      const threads = [1, 4, 8, 16].includes(reqT) ? reqT : 4;
+      const threads = [1, 4, 8, 12].includes(reqT) ? reqT : 4;
       const sleep = msg.sleep ? 1 : 0;
 
       this._sendLine(

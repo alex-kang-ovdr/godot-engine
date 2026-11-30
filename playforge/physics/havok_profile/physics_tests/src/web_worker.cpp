@@ -548,7 +548,7 @@ static bool parseEngine(const std::string& s, PbBenchEngine& out)
 
 static void applyAffinityForThreads(int threads)
 {
-	// Match benchmark P-core pinning for 1T (0x40) / 4T (0x3C0); unlock all cores for 8T / 16T
+	// Match benchmark P-core pinning for 1T (0x40) / 4T (0x3C0); unlock all cores for 8T / 12T
 	DWORD_PTR procMask = 0, sysMask = 0;
 	if (!GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask))
 		return;
@@ -732,7 +732,7 @@ int main(int argc, char** argv)
 			cfg.compare = (modeStr == "compare");
 			cfg.left.engineId = leftStr;
 			cfg.right.engineId = rightStr;
-			cfg.left.threads = std::max(1, std::min(16, threads));
+			cfg.left.threads = std::max(1, std::min(12, threads));
 			cfg.right.threads = cfg.left.threads;
 			cfg.left.allowSleep = allowSleep ? 1 : 0;
 			cfg.right.allowSleep = cfg.left.allowSleep;
