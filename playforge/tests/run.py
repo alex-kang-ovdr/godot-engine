@@ -39,6 +39,11 @@ SUITES = [
     ("hide_budget", "res://avatar/hide_budget.tscn", [], [], 120, "ed003ce5"),
     ("vfs_seal", "res://avatar/vfs_seal.tscn", [], [], 60, "a18fb005"),
     ("seal_gaps", "res://avatar/seal_gaps.tscn", [], [], 60, "a18fb005 (관찰 전용)"),
+    # 물리 스위트는 --fixed-fps 로 실시간 동기화를 끄고 최대 속도로 틱을 돌린다(틱 수는 같으므로 결과도 같다).
+    ("jolt_api", "res://jolt/jolt_api.tscn", ["--fixed-fps", "60"], [], 120, "83f5f345 e7a83dd7"),
+    ("jolt_determinism", "res://jolt/jolt_determinism.tscn", ["--fixed-fps", "60"], [], 300, "83f5f345 c9050da1 e7a83dd7"),
+    ("jolt_contacts", "res://jolt/jolt_contacts.tscn", ["--fixed-fps", "60"], [], 120, "c9050da1"),
+    ("jolt_stage5_safety", "res://jolt/jolt_stage5_safety.tscn", ["--fixed-fps", "60"], [], 120, "stage5"),
 ]
 
 # 실행으로 관찰할 수 없는 패치(빌드 플래그 등)는 소스에 표식이 남아 있는지만 확인한다.
@@ -50,6 +55,15 @@ SOURCE_MARKERS = [
     ("fe0b4fe1", "scene/gui/control.cpp", ["platform_min_size", "Control.set_scale"]),
     ("fe0b4fe1", "scene/main/canvas_item.cpp", ["0.85f"]),
     ("ed003ce5", "modules/playforge_core/playforge_platform.h", ["AVATAR_HIDE_MAX_BUDGET_SEC = 30.0", "AVATAR_HIDE_RECHARGE_RATE = 0.2"]),
+    ("83f5f345", "modules/jolt_physics/jolt_physics_server_3d.cpp", ["JPH::JobSystemThreadPool", "batch_fill_multimesh_buffer"]),
+    ("83f5f345", "modules/jolt_physics/spaces/jolt_space_3d.cpp", ["JoltPreStep"]),
+    ("83f5f345", "modules/playforge_core/register_types.cpp", ["GDREGISTER_CLASS(PlayForgePhysicsBatch)"]),
+    ("70892ae8", "modules/jolt_physics/SCsub", ["/arch:AVX2", "-mavx2", "-mfma"]),
+    ("c9050da1", "modules/jolt_physics/spaces/jolt_contact_listener_3d.h", ["has_reported_contacts", "has_area_overlaps"]),
+    ("c9050da1", "modules/jolt_physics/spaces/jolt_contact_listener_3d.cpp", ["OnContactAdded(p_body1, p_body2, p_manifold, p_settings);"]),
+    ("e7a83dd7", "thirdparty/jolt_physics/Jolt/Physics/Collision/PlayForgeGskExperiment.h", ["g_playforge_gsk_mode", "PlayForgeGskStats"]),
+    ("e7a83dd7", "thirdparty/jolt_physics/Jolt/Physics/PhysicsSystem.cpp", ["g_playforge_gsk_stats", "SetBodyPairGskAxis"]),
+    ("e7a83dd7", "modules/playforge_core/playforge_physics_batch.cpp", ["get_jolt_narrow_stats"]),
 ]
 
 
