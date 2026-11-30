@@ -278,6 +278,108 @@ int JoltPhysicsServer3D::space_get_contact_count(RID p_space) const {
 #endif
 }
 
+void JoltPhysicsServer3D::space_set_manual_step(RID p_space, bool p_enabled) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+	ERR_FAIL_COND_MSG(space->is_stepping(), "Cannot switch space manual-step mode while space is stepping.");
+	space->set_manual_step(p_enabled);
+}
+
+bool JoltPhysicsServer3D::space_is_manual_step(RID p_space) const {
+	const JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, false);
+	return space->is_manual_step();
+}
+
+Error JoltPhysicsServer3D::space_step(RID p_space, real_t p_step, bool p_flush_queries, bool p_suppress_events) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V_MSG(!space->is_manual_step(), ERR_UNAVAILABLE, "space_step() requires space_set_manual_step(space, true).");
+	ERR_FAIL_COND_V_MSG(space->is_stepping(), ERR_BUSY, "space_step() cannot be called re-entrantly while space is stepping.");
+	ERR_FAIL_COND_V_MSG(p_step <= 0.0 || !Math::is_finite(p_step), ERR_INVALID_PARAMETER, "space_step() requires a finite positive timestep.");
+
+	if (temp_allocator != nullptr) {
+		temp_allocator->maybe_grow_for_next_step();
+	}
+
+	if (godot_job_system != nullptr) {
+		godot_job_system->pre_step();
+	}
+
+	space->step((float)p_step, p_suppress_events);
+
+	if (godot_job_system != nullptr) {
+		godot_job_system->post_step();
+	}
+
+	if (p_flush_queries && !p_suppress_events) {
+		flushing_queries = true;
+		space->call_queries();
+		flushing_queries = false;
+	}
+
+	return OK;
+}
+
+void JoltPhysicsServer3D::space_flush_queries(RID p_space) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+	ERR_FAIL_COND_MSG(space->is_stepping(), "space_flush_queries() cannot be called while space is stepping.");
+
+	flushing_queries = true;
+	space->call_queries();
+	flushing_queries = false;
+}
+
+int64_t JoltPhysicsServer3D::space_get_step_count(RID p_space) const {
+	const JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, 0);
+	return (int64_t)space->get_step_count();
+}
+
+Dictionary JoltPhysicsServer3D::space_get_capabilities(RID p_space) const {
+	JoltSpace3D *space = p_space.is_valid() ? space_owner.get_or_null(p_space) : nullptr;
+	if (space != nullptr) {
+		return space->get_capabilities();
+	}
+	Dictionary caps;
+	caps["backend_id"] = "JoltPhysics3D";
+	caps["backend_revision"] = "jolt-5.2.0-playforge-stage6";
+	caps["capability_tier"] = "C2";
+	caps["supports_manual_step"] = true;
+	caps["supports_native_snapshot"] = true;
+	caps["supports_replay_event_suppression"] = true;
+	caps["deterministic_same_host"] = true;
+	caps["cross_platform_deterministic"] = false;
+	caps["snapshot_version"] = 1;
+	caps["settings_hash"] = (int64_t)0;
+	caps["topology_hash"] = (int64_t)0;
+	return caps;
+}
+
+Dictionary JoltPhysicsServer3D::space_capture_snapshot(RID p_space, int64_t p_tick) const {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	if (space == nullptr) {
+		Dictionary err;
+		err["ok"] = false;
+		err["error"] = (int)ERR_INVALID_PARAMETER;
+		return err;
+	}
+	return space->capture_snapshot(p_tick);
+}
+
+Error JoltPhysicsServer3D::space_restore_snapshot(RID p_space, const Dictionary &p_snapshot) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, ERR_INVALID_PARAMETER);
+	return space->restore_snapshot(p_snapshot);
+}
+
+int64_t JoltPhysicsServer3D::space_compute_state_hash(RID p_space, real_t p_quantize) const {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, 0);
+	return (int64_t)space->compute_state_hash(p_quantize);
+}
+
 RID JoltPhysicsServer3D::area_create() {
 	JoltArea3D *area = memnew(JoltArea3D);
 	RID rid = area_owner.make_rid(area);
@@ -1627,6 +1729,10 @@ void JoltPhysicsServer3D::init() {
 	if (!env_stage6.is_empty() && env_stage6.is_valid_int()) {
 		JPH::g_playforge_stage6_flags.store(env_stage6.to_int(), std::memory_order_relaxed);
 	}
+	const String env_stage7 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE7");
+	if (!env_stage7.is_empty() && env_stage7.is_valid_int()) {
+		JPH::g_playforge_stage7_flags.store(env_stage7.to_int(), std::memory_order_relaxed);
+	}
 	const String env_prof = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_PROFILE");
 	if (env_prof == "1" || env_prof == "true") {
 		JPH::g_playforge_jolt_profile.store(true, std::memory_order_relaxed);
@@ -1676,6 +1782,9 @@ void JoltPhysicsServer3D::step(real_t p_step) {
 	}
 
 	for (JoltSpace3D *active_space : active_spaces) {
+		if (active_space->is_manual_step()) {
+			continue;
+		}
 		if (godot_job_system != nullptr) {
 			godot_job_system->pre_step();
 		}
@@ -1704,6 +1813,9 @@ void JoltPhysicsServer3D::flush_queries() {
 	flushing_queries = true;
 
 	for (JoltSpace3D *space : active_spaces) {
+		if (space->is_manual_step()) {
+			continue;
+		}
 		space->call_queries();
 	}
 
@@ -2203,4 +2315,12 @@ extern "C" void playforge_jolt_get_narrow_stats(uint64_t *p_out9) {
 	p_out9[6] = JPH::g_playforge_gsk_stats.gjk_iters.load(std::memory_order_relaxed);
 	p_out9[7] = JPH::g_playforge_gsk_stats.epa_calls.load(std::memory_order_relaxed);
 	p_out9[8] = JPH::g_playforge_gsk_stats.narrow_phase_ns.load(std::memory_order_relaxed);
+}
+
+extern "C" void playforge_jolt_set_stage7_flags(int p_flags) {
+	JPH::g_playforge_stage7_flags.store(p_flags, std::memory_order_relaxed);
+}
+
+extern "C" int playforge_jolt_get_stage7_flags() {
+	return JPH::g_playforge_stage7_flags.load(std::memory_order_relaxed);
 }

@@ -11,6 +11,8 @@
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -26,6 +28,7 @@
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #endif
 
+#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -34,6 +37,7 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -160,6 +164,12 @@ struct pbJoltWorld::ConstrainedPairGroupFilter : public JPH::GroupFilter
 
 	bool CanCollide(const JPH::CollisionGroup& inGroup1, const JPH::CollisionGroup& inGroup2) const override
 	{
+		const uint32_t p1 = inGroup1.GetSubGroupID();
+		const uint32_t p2 = inGroup2.GetSubGroupID();
+		if (p1 == pbWorld::PB_PROFILE_NO_COLLISION || p2 == pbWorld::PB_PROFILE_NO_COLLISION)
+			return false;
+		if (p1 != pbWorld::PB_PROFILE_DEFAULT && p2 != pbWorld::PB_PROFILE_DEFAULT && p1 != p2)
+			return false;
 		if (mDisabledPairs.empty())
 			return true;
 		const uint32_t g1 = inGroup1.GetGroupID();
@@ -530,6 +540,7 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 		char envBuf[32] = {};
 		if (!gJoltStageExplicit)
 		{
+#ifdef _WIN32
 			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE4", envBuf, sizeof(envBuf)) > 0)
 			{
 				flags = std::atoi(envBuf);
@@ -542,15 +553,25 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 			{
 				stage6 = std::atoi(envBuf);
 			}
+#else
+			(void)envBuf;
+			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE4")) flags = std::atoi(v);
+			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE5")) stage5 = std::atoi(v);
+			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE6")) stage6 = std::atoi(v);
+#endif
 		}
 		JPH::g_playforge_stage4_flags.store(flags, std::memory_order_relaxed);
 		JPH::g_playforge_stage5_flags.store(stage5, std::memory_order_relaxed);
 		JPH::g_playforge_stage6_flags.store(stage6, std::memory_order_relaxed);
 		int prof = 0;
+#ifdef _WIN32
 		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_PROFILE", envBuf, sizeof(envBuf)) > 0)
 		{
 			prof = std::atoi(envBuf);
 		}
+#else
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_PROFILE")) prof = std::atoi(v);
+#endif
 		JPH::g_playforge_jolt_profile.store(prof != 0, std::memory_order_relaxed);
 		gProfAccum = {};
 		JPH::g_playforge_gsk_mode.store(2, std::memory_order_relaxed);
@@ -691,12 +712,14 @@ const char* pbJoltWorld::getName(void) const
 
 int pbJoltWorld::getMemory(void) const
 {
+#ifdef _WIN32
 	PROCESS_MEMORY_COUNTERS_EX pmc{};
 	if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc)))
 	{
 		const SIZE_T bytes = pmc.PrivateUsage;
 		return (bytes > static_cast<SIZE_T>(INT_MAX)) ? INT_MAX : static_cast<int>(bytes);
 	}
+#endif
 	return 0;
 }
 
@@ -920,6 +943,10 @@ pbBody* pbJoltWorld::createBody(const pbBodyDesc& desc)
 		pJoltBody->mKinematicAngVel = desc.mAngularVelocity;
 		mKinematicBodies.push_back(pJoltBody);
 	}
+	else if (!isStatic)
+	{
+		mDynamicBodyIds.push_back(body->GetID());
+	}
 
 	bi.AddBody(body->GetID(), isStatic ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
 	mBodyMap[body->GetID().GetIndexAndSequenceNumber()] = pJoltBody;
@@ -936,6 +963,13 @@ void pbJoltWorld::destroyBody(pbBody* pBody)
 	auto itKin = std::find(mKinematicBodies.begin(), mKinematicBodies.end(), jb);
 	if (itKin != mKinematicBodies.end())
 		mKinematicBodies.erase(itKin);
+
+	auto itDyn = std::find(mDynamicBodyIds.begin(), mDynamicBodyIds.end(), id);
+	if (itDyn != mDynamicBodyIds.end())
+	{
+		*itDyn = mDynamicBodyIds.back();
+		mDynamicBodyIds.pop_back();
+	}
 
 	for (auto it = mConstraints.begin(); it != mConstraints.end(); )
 	{
@@ -1186,26 +1220,142 @@ const float* pbJoltWorld::getWorldColor() const
 	return mColor;
 }
 
+void pbJoltWorld::setBodyCollisionProfile(pbBody* pBody, unsigned int profile)
+{
+	if (!pBody || !mPhysicsSystem) return;
+	auto* jb = static_cast<pbJoltBody*>(pBody);
+	const JPH::BodyID id = jb->getBodyId();
+	{
+		JPH::BodyLockWrite lock(mPhysicsSystem->GetBodyLockInterfaceNoLock(), id);
+		if (lock.Succeeded())
+		{
+			JPH::Body& b = lock.GetBody();
+			JPH::CollisionGroup grp = b.GetCollisionGroup();
+			grp.SetSubGroupID(static_cast<JPH::CollisionGroup::SubGroupID>(profile));
+			b.SetCollisionGroup(grp);
+		}
+	}
+	// Wake up dynamic bodies so stacks resting on a rotated floor immediately drop through
+	JPH::BodyInterface& bi = mPhysicsSystem->GetBodyInterfaceNoLock();
+	for (const JPH::BodyID& did : mDynamicBodyIds)
+	{
+		bi.ActivateBody(did);
+	}
+}
+
+void pbJoltWorld::setBodyStaticNoCollision(pbBody* pBody)
+{
+	if (!pBody || !mPhysicsSystem) return;
+	auto* jb = static_cast<pbJoltBody*>(pBody);
+	const JPH::BodyID id = jb->getBodyId();
+	JPH::BodyInterface& bi = mPhysicsSystem->GetBodyInterfaceNoLock();
+	bi.SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+	bi.SetMotionType(id, JPH::EMotionType::Static, JPH::EActivation::DontActivate);
+	{
+		JPH::BodyLockWrite lock(mPhysicsSystem->GetBodyLockInterfaceNoLock(), id);
+		if (lock.Succeeded())
+		{
+			JPH::Body& b = lock.GetBody();
+			JPH::CollisionGroup grp = b.GetCollisionGroup();
+			grp.SetSubGroupID(static_cast<JPH::CollisionGroup::SubGroupID>(PB_PROFILE_NO_COLLISION));
+			b.SetCollisionGroup(grp);
+		}
+	}
+	auto it = std::find(mDynamicBodyIds.begin(), mDynamicBodyIds.end(), id);
+	if (it != mDynamicBodyIds.end())
+		mDynamicBodyIds.erase(it);
+}
+
+void pbJoltWorld::queryBoxOverlap(const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies) const
+{
+	outBodies.clear();
+	if (!mPhysicsSystem) return;
+	ensureBroadPhaseOptimized();
+
+	const JPH::Vec3 c = toJphVec(center);
+	const JPH::Vec3 h = toJphVec(halfExtents);
+	const JPH::AABox box(c - h, c + h);
+
+	JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> collector;
+	mPhysicsSystem->GetBroadPhaseQuery().CollideAABox(box, collector);
+
+	const JPH::BodyLockInterfaceNoLock& lockIface = mPhysicsSystem->GetBodyLockInterfaceNoLock();
+	for (const JPH::BodyID& hitId : collector.mHits)
+	{
+		JPH::BodyLockRead lock(lockIface, hitId);
+		if (!lock.Succeeded()) continue;
+		const JPH::Body& b = lock.GetBody();
+		if (b.IsStatic()) continue;
+		const uint32_t prof = b.GetCollisionGroup().GetSubGroupID();
+		if (prof == PB_PROFILE_NO_COLLISION) continue;
+		if (channelProfile != PB_PROFILE_DEFAULT && prof != channelProfile) continue;
+		auto it = mBodyMap.find(hitId.GetIndexAndSequenceNumber());
+		if (it != mBodyMap.end() && it->second)
+			outBodies.push_back(it->second);
+	}
+}
+
+uint32_t pbJoltWorld::getSleepingBodyCount() const
+{
+	if (!mPhysicsSystem) return 0;
+	const JPH::BodyInterface& bi = mPhysicsSystem->GetBodyInterfaceNoLock();
+	uint32_t sleeping = 0;
+	for (const JPH::BodyID& id : mDynamicBodyIds)
+	{
+		if (!bi.IsActive(id))
+			++sleeping;
+	}
+	return sleeping;
+}
+
+uint32_t pbJoltWorld::applyExplosion(float cx, float cy, float cz, float radius, float strength, float upward)
+{
+	if (!mPhysicsSystem || radius <= 1e-4f) return 0;
+	JPH::BodyInterface& bi = mPhysicsSystem->GetBodyInterfaceNoLock();
+	const JPH::Vec3 center(cx, cy, cz);
+	const JPH::Vec3 up(0.0f, 1.0f, 0.0f);
+	const float radiusSq = radius * radius;
+	uint32_t affected = 0;
+	for (const JPH::BodyID& id : mDynamicBodyIds)
+	{
+		const JPH::Vec3 pos = bi.GetCenterOfMassPosition(id);
+		const JPH::Vec3 d = pos - center;
+		const float distSq = d.LengthSq();
+		if (distSq >= radiusSq)
+			continue;
+		const float dist = std::sqrt(distSq);
+		const float t = 1.0f - (dist / radius);
+		const float falloff = t * (0.4f + 0.6f * t);
+		const JPH::Vec3 dir = (dist > 1e-4f) ? (d / dist) : up;
+		const JPH::Vec3 dv = dir * (strength * falloff) + JPH::Vec3(0.0f, upward * falloff, 0.0f);
+		const JPH::Vec3 dw = up.Cross(dir) * (strength * 0.25f * falloff);
+		bi.ActivateBody(id);
+		bi.SetLinearAndAngularVelocity(id, bi.GetLinearVelocity(id) + dv, bi.GetAngularVelocity(id) + dw);
+		++affected;
+	}
+	return affected;
+}
+
 // ---------------------------------------------------------------------------
 // C-ABI DLL Exports
 // ---------------------------------------------------------------------------
-extern "C" __declspec(dllexport) pbWorld* __cdecl CreatePbJoltWorld(int threadCount, const char* customName, const float* colorRgba)
+extern "C" PB_EXPORT pbWorld* PB_CDECL CreatePbJoltWorld(int threadCount, const char* customName, const float* colorRgba)
 {
 	return new pbJoltWorld(threadCount, customName, colorRgba);
 }
 
-extern "C" __declspec(dllexport) void __cdecl DestroyPbJoltWorld(pbWorld* pWorld)
+extern "C" PB_EXPORT void PB_CDECL DestroyPbJoltWorld(pbWorld* pWorld)
 {
 	delete pWorld;
 }
 
-extern "C" __declspec(dllexport) void __cdecl SetPbJoltConfig(int allowSleep, int stage4Flags)
+extern "C" PB_EXPORT void PB_CDECL SetPbJoltConfig(int allowSleep, int stage4Flags)
 {
 	gJoltAllowSleep = allowSleep;
 	gJoltStage4Flags = stage4Flags;
 }
 
-extern "C" __declspec(dllexport) void __cdecl SetPbJoltStageFlags(int stage4Flags, int stage5Flags, int stage6Flags)
+extern "C" PB_EXPORT void PB_CDECL SetPbJoltStageFlags(int stage4Flags, int stage5Flags, int stage6Flags)
 {
 	gJoltStage4Flags = stage4Flags;
 	gJoltStage5Flags = stage5Flags;
@@ -1216,4 +1366,16 @@ extern "C" __declspec(dllexport) void __cdecl SetPbJoltStageFlags(int stage4Flag
 	JPH::g_playforge_stage5_flags.store(stage5Flags, std::memory_order_relaxed);
 	JPH::g_playforge_stage6_flags.store(stage6Flags, std::memory_order_relaxed);
 #endif
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL GetPbJoltSleepingBodyCount(pbWorld* pWorld)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbJoltWorld*>(pWorld)->getSleepingBodyCount();
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL ApplyPbJoltExplosion(pbWorld* pWorld, float cx, float cy, float cz, float radius, float strength, float upward)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbJoltWorld*>(pWorld)->applyExplosion(cx, cy, cz, radius, strength, upward);
 }

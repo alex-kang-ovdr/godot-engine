@@ -154,6 +154,14 @@ inline std::atomic<int> g_playforge_stage5_flags { 63 };
 // bit 5 (32): 6F   Sequential hoisted-invI position solver (inline local contact positions, zero ManifoldCache chase)
 inline std::atomic<int> g_playforge_stage6_flags { 63 };
 
+// PlayForge Stage 7 optimization bitmask (default 31 = all ON; env PLAYFORGE_JOLT_STAGE7):
+// bit 0 (1):  7D-1 Out-of-line partial-sleep TLS (zero TLS guard on small/joint islands) + !mAllowSleeping fast-path
+// bit 1 (2):  7D-2 PointConstraintPart skew-symmetric cross-product identity + HingeConstraint shared-rotation position solver
+// bit 2 (4):  7B-1 O(1) 1-axis separating axis early-out (mGskOct / COM axis) for ConvexHull vs ConvexHull & ConvexHull vs Box
+// bit 3 (8):  7B-2 BoxShape::sCollideBoxVsBoxDirect cached separating axis early-out + save separating axis to mGskOct
+// bit 4 (16): 7B-3 Direct stackless ConvexHull vs ConvexHull collider (AVX2 face-normal SAT rejection + zero-SupportBuffer GJK/EPA)
+inline std::atomic<int> g_playforge_stage7_flags { 31 };
+
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };
 inline std::atomic<bool> g_playforge_default_non_sensor_collide { false };

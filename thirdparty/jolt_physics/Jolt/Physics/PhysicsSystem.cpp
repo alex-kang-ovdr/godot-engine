@@ -21,6 +21,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
 #include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/SimShapeFilterWrapper.h>
@@ -1601,12 +1602,13 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 		if (body_pair_handle == nullptr)
 			return; // Out of cache space
 
-		// Stage 5C-1 & Stage 6C: Direct analytical fast-paths (Box/Capsule/Sphere) bypassing
-		// ReductionCollideShapeCollector, 3-deep UserData DecoratedShape dispatch, and GJK/EPA.
+		// Stage 5C-1, Stage 6C & Stage 7B: Direct analytical/stackless fast-paths (Box/Capsule/Sphere/ConvexHull)
+		// bypassing ReductionCollideShapeCollector, UserData DecoratedShape dispatch, and 16.6KB SupportBuffer.
 		bool used_direct = false;
 		const int pf_s5 = g_playforge_stage5_flags.load(std::memory_order_relaxed);
 		const int pf_s6 = g_playforge_stage6_flags.load(std::memory_order_relaxed);
-		if (((pf_s5 & 16) != 0 || (pf_s6 & 4) != 0)
+		const int pf_s7 = g_playforge_stage7_flags.load(std::memory_order_relaxed);
+		if (((pf_s5 & 16) != 0 || (pf_s6 & 4) != 0 || (pf_s7 & (4 | 16)) != 0)
 			&& !(body1->IsSensor() || body2->IsSensor())
 			&& mSimShapeFilter == nullptr
 			&& g_playforge_default_non_sensor_collide.load(std::memory_order_relaxed)
@@ -1643,6 +1645,87 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 					manifold))
 				{
 					constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+				}
+			}
+			else if ((pf_s7 & (4 | 16)) != 0
+				&& ((st1 == EShapeSubType::ConvexHull && (st2 == EShapeSubType::ConvexHull || st2 == EShapeSubType::Box))
+					|| (st1 == EShapeSubType::Box && st2 == EShapeSubType::ConvexHull)))
+			{
+				const RVec3 offset = body1->GetCenterOfMassPosition();
+				const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
+				const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
+				const float max_sep = mPhysicsSettings.mSpeculativeContactDistance;
+
+				if ((pf_s7 & 16) != 0)
+				{
+					const float man_tol = max_sep + mPhysicsSettings.mManifoldTolerance;
+					ContactManifold manifold;
+					int res = -1;
+					if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::ConvexHull)
+					{
+						res = ConvexHullShape::sCollideConvexHullVsConvexHullDirect(
+							static_cast<const ConvexHullShape *>(s1),
+							static_cast<const ConvexHullShape *>(s2),
+							transform1,
+							transform2,
+							max_sep,
+							cDefaultCollisionTolerance,
+							cDefaultPenetrationTolerance,
+							man_tol,
+							offset,
+							manifold);
+					}
+					else if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::Box)
+					{
+						res = ConvexHullShape::sCollideConvexHullVsBoxDirect(
+							static_cast<const ConvexHullShape *>(s1),
+							static_cast<const BoxShape *>(s2),
+							transform1,
+							transform2,
+							false,
+							max_sep,
+							cDefaultCollisionTolerance,
+							cDefaultPenetrationTolerance,
+							man_tol,
+							offset,
+							manifold);
+					}
+					else
+					{
+						res = ConvexHullShape::sCollideConvexHullVsBoxDirect(
+							static_cast<const ConvexHullShape *>(s2),
+							static_cast<const BoxShape *>(s1),
+							transform2,
+							transform1,
+							true,
+							max_sep,
+							cDefaultCollisionTolerance,
+							cDefaultPenetrationTolerance,
+							man_tol,
+							offset,
+							manifold);
+					}
+
+					if (res >= 0)
+					{
+						used_direct = true;
+						if (res == 1)
+							constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+					}
+				}
+				else
+				{
+					// Pure Stage 7B-1 1-axis early-out without 7B-3 direct collider
+					bool separated = false;
+					if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::ConvexHull)
+						separated = ConvexHullShape::sEarlyOutConvexHullVsConvexHull(static_cast<const ConvexHullShape *>(s1), static_cast<const ConvexHullShape *>(s2), transform1, transform2, max_sep);
+					else if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::Box)
+						separated = ConvexHullShape::sEarlyOutConvexHullVsBox(static_cast<const ConvexHullShape *>(s1), static_cast<const BoxShape *>(s2), transform1, transform2, false, max_sep);
+					else
+						separated = ConvexHullShape::sEarlyOutConvexHullVsBox(static_cast<const ConvexHullShape *>(s2), static_cast<const BoxShape *>(s1), transform2, transform1, true, max_sep);
+
+					if (separated)
+						used_direct = true;
 				}
 			}
 			else if ((pf_s6 & 4) != 0
@@ -3227,6 +3310,103 @@ private:
 	bool					mEnabled;
 };
 
+void PhysicsSystem::RunPartialIslandDeactivation(uint32 inIslandIndex, const BodyID *inBodiesBegin, const BodyID *inBodiesEnd, const PhysicsUpdateContext *ioContext, float inMaxMovement, float inTimeBeforeSleep, bool inProfIsl0, BodiesToSleep &ioBodiesToSleep)
+{
+#if defined(JPH_CPU_WASM) && !defined(__EMSCRIPTEN_PTHREADS__)
+	static Array<uint32> s_ps_stamps;
+	static uint32 s_ps_epoch = 4;
+	static Array<BodyID> s_ps_sleep_ids;
+#else
+	thread_local Array<uint32> s_ps_stamps;
+	thread_local uint32 s_ps_epoch = 4;
+	thread_local Array<BodyID> s_ps_sleep_ids;
+#endif
+	const size_t max_bodies = mBodyManager.GetMaxBodies();
+	if (s_ps_stamps.size() < max_bodies)
+		s_ps_stamps.resize(max_bodies, 0);
+	if (s_ps_epoch >= 0xFFFFFFF0u)
+	{
+		memset(s_ps_stamps.data(), 0, s_ps_stamps.size() * sizeof(uint32));
+		s_ps_epoch = 4;
+	}
+	const uint32 ps_can_sleep = s_ps_epoch;
+	const uint32 ps_hop1 = s_ps_epoch + 1;
+	const uint32 ps_hop2 = s_ps_epoch + 2;
+	s_ps_epoch += 4;
+	uint32 *ps_stamps = s_ps_stamps.data();
+
+	int all_can_sleep = int(ECanSleep::CanSleep);
+	uint32_t pf_can_sleep_cnt = 0;
+
+	for (const BodyID *body_id = inBodiesBegin; body_id < inBodiesEnd; ++body_id)
+	{
+		Body &body = mBodyManager.GetBody(*body_id);
+		body.CalculateWorldSpaceBoundsInternal();
+		const int cs = int(body.UpdateSleepStateInternal(ioContext->mStepDeltaTime, inMaxMovement, inTimeBeforeSleep));
+		all_can_sleep &= cs;
+		if (cs)
+		{
+			++pf_can_sleep_cnt;
+			if (body.IsDynamic() && !body.IsSensor())
+				ps_stamps[body_id->GetIndex()] = ps_can_sleep;
+		}
+		MotionProperties *mp = body.GetMotionProperties();
+		mp->ResetForce();
+		mp->ResetTorque();
+	}
+	if (inProfIsl0)
+		g_playforge_last_step_profile.can_sleep_in_max_island = pf_can_sleep_cnt;
+
+	if (all_can_sleep == int(ECanSleep::CanSleep))
+	{
+		ioBodiesToSleep.PutToSleep(inBodiesBegin, inBodiesEnd);
+	}
+	else if (pf_can_sleep_cnt >= 32)
+	{
+		uint32 *contacts_begin = nullptr, *contacts_end = nullptr;
+		if (mIslandBuilder.GetContactsInIsland(inIslandIndex, contacts_begin, contacts_end))
+		{
+			for (const uint32 *c = contacts_begin; c < contacts_end; ++c)
+			{
+				const Body *b1, *b2;
+				mContactManager.GetAffectedBodies(*c, b1, b2);
+				const uint32 idx1 = b1->GetID().GetIndex();
+				const uint32 idx2 = b2->GetID().GetIndex();
+				const uint32 st1 = ps_stamps[idx1];
+				const uint32 st2 = ps_stamps[idx2];
+				const bool b1_awake = b1->IsKinematic() || (b1->IsDynamic() && b1->IsActive() && st1 != ps_can_sleep && st1 != ps_hop1);
+				const bool b2_awake = b2->IsKinematic() || (b2->IsDynamic() && b2->IsActive() && st2 != ps_can_sleep && st2 != ps_hop1);
+				if (b1_awake && st2 == ps_can_sleep)
+					ps_stamps[idx2] = ps_hop1;
+				if (b2_awake && st1 == ps_can_sleep)
+					ps_stamps[idx1] = ps_hop1;
+			}
+			for (const uint32 *c = contacts_begin; c < contacts_end; ++c)
+			{
+				const Body *b1, *b2;
+				mContactManager.GetAffectedBodies(*c, b1, b2);
+				const uint32 idx1 = b1->GetID().GetIndex();
+				const uint32 idx2 = b2->GetID().GetIndex();
+				const uint32 st1 = ps_stamps[idx1];
+				const uint32 st2 = ps_stamps[idx2];
+				if (st1 == ps_hop1 && st2 == ps_can_sleep)
+					ps_stamps[idx2] = ps_hop2;
+				if (st2 == ps_hop1 && st1 == ps_can_sleep)
+					ps_stamps[idx1] = ps_hop2;
+			}
+		}
+
+		s_ps_sleep_ids.clear();
+		for (const BodyID *body_id = inBodiesBegin; body_id < inBodiesEnd; ++body_id)
+		{
+			if (ps_stamps[body_id->GetIndex()] == ps_can_sleep)
+				s_ps_sleep_ids.push_back(*body_id);
+		}
+		if (!s_ps_sleep_ids.empty())
+			ioBodiesToSleep.PutToSleep(s_ps_sleep_ids.data(), s_ps_sleep_ids.data() + s_ps_sleep_ids.size());
+	}
+}
+
 void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *ioStep, BodiesToSleep &ioBodiesToSleep, BodiesToUpdateBounds &ioBodiesToUpdateBounds)
 {
 	// Get the bodies that belong to this island
@@ -3240,132 +3420,64 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 		JPH_PROFILE("Check Sleeping");
 
 		static_assert(int(ECanSleep::CannotSleep) == 0 && int(ECanSleep::CanSleep) == 1, "Loop below makes this assumption");
-		int all_can_sleep = mPhysicsSettings.mAllowSleeping? int(ECanSleep::CanSleep) : int(ECanSleep::CannotSleep);
+		const bool allow_sleep = mPhysicsSettings.mAllowSleeping;
+		const bool fast_7d1 = (g_playforge_stage7_flags.load(std::memory_order_relaxed) & 1) != 0;
 
-		float time_before_sleep = mPhysicsSettings.mTimeBeforeSleep;
-		float max_movement = mPhysicsSettings.mPointVelocitySleepThreshold * time_before_sleep;
-
-		uint32_t pf_can_sleep_cnt = 0;
-		const uint32 island_body_count = uint32(bodies_end - bodies_begin);
-		const bool pf_prof_isl0 = (inIslandIndex == 0) && g_playforge_jolt_profile.load(std::memory_order_relaxed);
-		bool pf_try_partial = mPhysicsSettings.mAllowSleeping
-			&& island_body_count >= 256
-			&& (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 32) != 0;
-		if (pf_try_partial)
+		if (fast_7d1 && !allow_sleep)
 		{
-			// Never partially sleep islands containing non-contact constraints (joints/ragdolls/vehicles)
-			uint32 *jc_begin = nullptr, *jc_end = nullptr;
-			if (mIslandBuilder.GetConstraintsInIsland(inIslandIndex, jc_begin, jc_end))
-				pf_try_partial = false;
-		}
-
-#if defined(JPH_CPU_WASM) && !defined(__EMSCRIPTEN_PTHREADS__)
-		static Array<uint32> s_ps_stamps;
-		static uint32 s_ps_epoch = 4;
-		static Array<BodyID> s_ps_sleep_ids;
-#else
-		thread_local Array<uint32> s_ps_stamps;
-		thread_local uint32 s_ps_epoch = 4;
-		thread_local Array<BodyID> s_ps_sleep_ids;
-#endif
-		uint32 ps_can_sleep = 0, ps_hop1 = 0, ps_hop2 = 0;
-		uint32 *ps_stamps = nullptr;
-		if (pf_try_partial)
-		{
-			const size_t max_bodies = mBodyManager.GetMaxBodies();
-			if (s_ps_stamps.size() < max_bodies)
-				s_ps_stamps.resize(max_bodies, 0);
-			if (s_ps_epoch >= 0xFFFFFFF0u)
-			{
-				memset(s_ps_stamps.data(), 0, s_ps_stamps.size() * sizeof(uint32));
-				s_ps_epoch = 4;
-			}
-			ps_can_sleep = s_ps_epoch;
-			ps_hop1 = s_ps_epoch + 1;
-			ps_hop2 = s_ps_epoch + 2;
-			s_ps_epoch += 4;
-			ps_stamps = s_ps_stamps.data();
-		}
-
-		for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
-		{
-			Body &body = mBodyManager.GetBody(*body_id);
-
-			// Update bounding box
-			body.CalculateWorldSpaceBoundsInternal();
-
-			// Update sleeping
-			const int cs = int(body.UpdateSleepStateInternal(ioContext->mStepDeltaTime, max_movement, time_before_sleep));
-			all_can_sleep &= cs;
-			if (cs)
-			{
-				++pf_can_sleep_cnt;
-				if (pf_try_partial && body.IsDynamic() && !body.IsSensor())
-					ps_stamps[body_id->GetIndex()] = ps_can_sleep;
-			}
-
-			// Reset force and torque
-			MotionProperties *mp = body.GetMotionProperties();
-			mp->ResetForce();
-			mp->ResetTorque();
-		}
-		if (pf_prof_isl0)
-			g_playforge_last_step_profile.can_sleep_in_max_island = pf_can_sleep_cnt;
-
-		// If all bodies indicate they can sleep we can deactivate them
-		if (all_can_sleep == int(ECanSleep::CanSleep))
-		{
-			ioBodiesToSleep.PutToSleep(bodies_begin, bodies_end);
-		}
-		else if (pf_try_partial && pf_can_sleep_cnt >= 32)
-		{
-			// Stage 5B: Conservative 2-Hop Quiet-Core Partial Island Deactivation.
-			// Deactivate only CanSleep dynamic bodies separated by >= 2 contact hops from any
-			// awake Dynamic/Kinematic body (order-independent, zero solver hot-loop overhead,
-			// 100% stock Jolt wake semantics when any neighbor wakes or collides).
-			uint32 *contacts_begin = nullptr, *contacts_end = nullptr;
-			if (mIslandBuilder.GetContactsInIsland(inIslandIndex, contacts_begin, contacts_end))
-			{
-				// Hop 1: mark CanSleep bodies directly touching an awake Dynamic or Kinematic body
-				for (const uint32 *c = contacts_begin; c < contacts_end; ++c)
-				{
-					const Body *b1, *b2;
-					mContactManager.GetAffectedBodies(*c, b1, b2);
-					const uint32 idx1 = b1->GetID().GetIndex();
-					const uint32 idx2 = b2->GetID().GetIndex();
-					const uint32 st1 = ps_stamps[idx1];
-					const uint32 st2 = ps_stamps[idx2];
-					const bool b1_awake = b1->IsKinematic() || (b1->IsDynamic() && b1->IsActive() && st1 != ps_can_sleep && st1 != ps_hop1);
-					const bool b2_awake = b2->IsKinematic() || (b2->IsDynamic() && b2->IsActive() && st2 != ps_can_sleep && st2 != ps_hop1);
-					if (b1_awake && st2 == ps_can_sleep)
-						ps_stamps[idx2] = ps_hop1;
-					if (b2_awake && st1 == ps_can_sleep)
-						ps_stamps[idx1] = ps_hop1;
-				}
-				// Hop 2: mark CanSleep bodies touching a Hop 1 body so sleeping core has a 2-body quiet buffer
-				for (const uint32 *c = contacts_begin; c < contacts_end; ++c)
-				{
-					const Body *b1, *b2;
-					mContactManager.GetAffectedBodies(*c, b1, b2);
-					const uint32 idx1 = b1->GetID().GetIndex();
-					const uint32 idx2 = b2->GetID().GetIndex();
-					const uint32 st1 = ps_stamps[idx1];
-					const uint32 st2 = ps_stamps[idx2];
-					if (st1 == ps_hop1 && st2 == ps_can_sleep)
-						ps_stamps[idx2] = ps_hop2;
-					if (st2 == ps_hop1 && st1 == ps_can_sleep)
-						ps_stamps[idx1] = ps_hop2;
-				}
-			}
-
-			s_ps_sleep_ids.clear();
+			// Stage 7D-1: When sleeping is globally disabled, skip UpdateSleepStateInternal & TLS guards completely.
 			for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
 			{
-				if (ps_stamps[body_id->GetIndex()] == ps_can_sleep)
-					s_ps_sleep_ids.push_back(*body_id);
+				Body &body = mBodyManager.GetBody(*body_id);
+				body.CalculateWorldSpaceBoundsInternal();
+				MotionProperties *mp = body.GetMotionProperties();
+				mp->ResetForce();
+				mp->ResetTorque();
 			}
-			if (!s_ps_sleep_ids.empty())
-				ioBodiesToSleep.PutToSleep(s_ps_sleep_ids.data(), s_ps_sleep_ids.data() + s_ps_sleep_ids.size());
+		}
+		else
+		{
+			const float time_before_sleep = mPhysicsSettings.mTimeBeforeSleep;
+			const float max_movement = mPhysicsSettings.mPointVelocitySleepThreshold * time_before_sleep;
+			const uint32 island_body_count = uint32(bodies_end - bodies_begin);
+			const bool pf_prof_isl0 = (inIslandIndex == 0) && g_playforge_jolt_profile.load(std::memory_order_relaxed);
+			bool pf_try_partial = allow_sleep
+				&& island_body_count >= 256
+				&& (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 32) != 0;
+			if (pf_try_partial)
+			{
+				uint32 *jc_begin = nullptr, *jc_end = nullptr;
+				if (mIslandBuilder.GetConstraintsInIsland(inIslandIndex, jc_begin, jc_end))
+					pf_try_partial = false;
+			}
+
+			if (pf_try_partial)
+			{
+				RunPartialIslandDeactivation(inIslandIndex, bodies_begin, bodies_end, ioContext, max_movement, time_before_sleep, pf_prof_isl0, ioBodiesToSleep);
+			}
+			else
+			{
+				int all_can_sleep = allow_sleep ? int(ECanSleep::CanSleep) : int(ECanSleep::CannotSleep);
+				uint32_t pf_can_sleep_cnt = 0;
+
+				for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
+				{
+					Body &body = mBodyManager.GetBody(*body_id);
+					body.CalculateWorldSpaceBoundsInternal();
+					const int cs = int(body.UpdateSleepStateInternal(ioContext->mStepDeltaTime, max_movement, time_before_sleep));
+					all_can_sleep &= cs;
+					if (cs)
+						++pf_can_sleep_cnt;
+					MotionProperties *mp = body.GetMotionProperties();
+					mp->ResetForce();
+					mp->ResetTorque();
+				}
+				if (pf_prof_isl0)
+					g_playforge_last_step_profile.can_sleep_in_max_island = pf_can_sleep_cnt;
+
+				if (all_can_sleep == int(ECanSleep::CanSleep))
+					ioBodiesToSleep.PutToSleep(bodies_begin, bodies_end);
+			}
 		}
 	}
 	else

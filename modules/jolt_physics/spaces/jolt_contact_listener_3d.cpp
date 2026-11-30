@@ -42,7 +42,9 @@
 
 void JoltContactListener3D::OnContactAdded(const JPH::Body &p_body1, const JPH::Body &p_body2, const JPH::ContactManifold &p_manifold, JPH::ContactSettings &p_settings) {
 	if (unlikely(p_body1.IsSensor() || p_body2.IsSensor())) {
-		_try_evaluate_area_overlap(p_body1, p_body2, p_manifold.mSubShapeID1, p_manifold.mSubShapeID2);
+		if (!suppress_events) {
+			_try_evaluate_area_overlap(p_body1, p_body2, p_manifold.mSubShapeID1, p_manifold.mSubShapeID2);
+		}
 		return;
 	}
 
@@ -69,12 +71,14 @@ void JoltContactListener3D::OnContactAdded(const JPH::Body &p_body1, const JPH::
 		_try_apply_surface_velocities(p_body1, p_body2, p_settings);
 	}
 
-	if (unlikely(body1->reports_contacts() || body2->reports_contacts())) {
+	if (!suppress_events && unlikely(body1->reports_contacts() || body2->reports_contacts())) {
 		_try_add_contacts(p_body1, p_body2, p_manifold, p_settings);
 	}
 
 #ifdef DEBUG_ENABLED
-	_try_add_debug_contacts(p_body1, p_body2, p_manifold);
+	if (!suppress_events) {
+		_try_add_debug_contacts(p_body1, p_body2, p_manifold);
+	}
 #endif
 }
 
@@ -98,15 +102,17 @@ JPH::SoftBodyValidateResult JoltContactListener3D::OnSoftBodyContactValidate(con
 }
 
 void JoltContactListener3D::OnSoftBodyContactAdded(const JPH::Body &p_soft_body, const JPH::SoftBodyManifold &p_manifold) {
-	for (JPH::uint i = 0; i < p_manifold.GetNumSensorContacts(); i++) {
-		if (JPH::Body *other_jolt_body = space->try_get_jolt_body(p_manifold.GetSensorContactBodyID(i))) {
-			_try_evaluate_area_overlap(p_soft_body, *other_jolt_body, JPH::SubShapeID(), JPH::SubShapeID());
+	if (!suppress_events) {
+		for (JPH::uint i = 0; i < p_manifold.GetNumSensorContacts(); i++) {
+			if (JPH::Body *other_jolt_body = space->try_get_jolt_body(p_manifold.GetSensorContactBodyID(i))) {
+				_try_evaluate_area_overlap(p_soft_body, *other_jolt_body, JPH::SubShapeID(), JPH::SubShapeID());
+			}
 		}
-	}
 
 #ifdef DEBUG_ENABLED
-	_try_add_debug_contacts(p_soft_body, p_manifold);
+		_try_add_debug_contacts(p_soft_body, p_manifold);
 #endif
+	}
 }
 
 bool JoltContactListener3D::_try_override_collision_response(const JPH::Body &p_jolt_body1, const JPH::Body &p_jolt_body2, JPH::ContactSettings &p_settings) {
@@ -591,6 +597,17 @@ void JoltContactListener3D::pre_step() {
 }
 
 void JoltContactListener3D::post_step() {
+	if (suppress_events) {
+		manifolds_by_shape_pair.clear();
+		area_enters.clear();
+		area_exits.clear();
+		has_reported_contacts.store(false, std::memory_order_relaxed);
+		if (area_overlaps.is_empty()) {
+			has_area_overlaps.store(false, std::memory_order_relaxed);
+		}
+		return;
+	}
+
 	_flush_contacts();
 	_flush_area_exits();
 	_flush_area_enters();
@@ -600,4 +617,18 @@ void JoltContactListener3D::post_step() {
 	if (area_overlaps.is_empty()) {
 		has_area_overlaps.store(false, std::memory_order_relaxed);
 	}
+}
+
+void JoltContactListener3D::reset_for_restore() {
+	MutexLock lock(write_mutex);
+	manifolds_by_shape_pair.clear();
+	area_overlaps.clear();
+	area_enters.clear();
+	area_exits.clear();
+	area_soft_body_overlaps.clear();
+	has_reported_contacts.store(false, std::memory_order_relaxed);
+	has_area_overlaps.store(false, std::memory_order_relaxed);
+#ifdef DEBUG_ENABLED
+	debug_contact_count.store(0, std::memory_order_relaxed);
+#endif
 }

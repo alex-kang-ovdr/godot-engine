@@ -1,6 +1,7 @@
 
 
 #include <Physics/pbWorld.h>
+#include <cmath>
 
 
 const pbVector pbVector::kZero( 0.0f, 0.0f, 0.0f );

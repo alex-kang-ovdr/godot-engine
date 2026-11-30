@@ -251,12 +251,14 @@ void ContactConstraintManager::CachedBodyPair::SaveState(StateRecorder &inStream
 {
 	inStream.Write(mDeltaPosition);
 	inStream.Write(mDeltaRotation);
+	inStream.Write(mGskOct);
 }
 
 void ContactConstraintManager::CachedBodyPair::RestoreState(StateRecorder &inStream)
 {
 	inStream.Read(mDeltaPosition);
 	inStream.Read(mDeltaRotation);
+	inStream.Read(mGskOct);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////

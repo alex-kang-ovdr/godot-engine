@@ -56,6 +56,9 @@
 
 #include <Benchmarks/Particle/pbParticlesOnInclinedPlanes.h>
 
+#include "pbTeamProfileCollideTest.h"
+#include "pbTeamProfileOverlapTest.h"
+
 static char gRegCubes[] = "on cubes";
 static char gRegSlabs[] = "on slabs";
 static char gRegPoles[] = "on poles";
@@ -156,6 +159,10 @@ static pbBenchmarkEntry gBenchmarkEntries[] =
 	{ "Raycast", pb1000RaysShootingAcrossMeshAndCylinders::create },
 	{ "Raycast", pb1000RaysMovingOverMatrixOfBoxes::create },
 	{ "Raycast", pb1000RaysShootingIntoMatrixOfBoxes::create },
+
+	// CollisionProfile (75..76)
+	{ "CollisionProfile", pbTeamProfileCollideTest::create },
+	{ "CollisionProfile", pbTeamProfileOverlapTest::create },
 };
 
 static const int kMaxEntries = static_cast<int>(sizeof(gBenchmarkEntries) / sizeof(pbBenchmarkEntry));

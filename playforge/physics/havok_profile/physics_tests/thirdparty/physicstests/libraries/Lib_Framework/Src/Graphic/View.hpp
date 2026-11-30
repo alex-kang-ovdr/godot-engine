@@ -34,6 +34,9 @@ class View
 		//! Set the view transform
 		void SetViewMatrix( void ) const;
 
+		//! Advance free-fly WASD/EC camera movement using wall-clock dt
+		void Update( void );
+
 		//! Handle keyboard events
 		void HandleKeyboardEvent( int key, bool bKeyDown, bool bAltDown );
 
@@ -46,15 +49,27 @@ class View
 		//! Private construction
 		View( float zoom, float azimuth, float elevation, float dx, float dy, float speed );
 
+		void ComputeBasis( float outRight[3], float outUp[3], float outForward[3] ) const;
 
-		float mZoom;							//!< The distance from the center			
-		float mAzimuth;							//!< The azimuth angle
-		float mElevation;						//!< The elevation angle
-		float mDeltaX;							//!< The offset in x-direction
-		float mDeltaY;							//!< The offset in y-direction	
+		float mZoom;							//!< Reference orbit distance
+		float mAzimuth;							//!< The azimuth angle (deg)
+		float mElevation;						//!< The elevation angle (deg)
+		float mDeltaX;							//!< Legacy offset in x-direction
+		float mDeltaY;							//!< Legacy offset in y-direction
 		float mSpeed;							//!< The zoom speed
 
+		float mPosX, mPosY, mPosZ;				//!< World-space camera eye position
+		float mFlySpeed;						//!< Free-fly movement speed (units/sec)
+		long long mLastUpdateTicks;				//!< QPC timestamp for smooth fly update
+		long long mQpcFreq;						//!< QPC frequency
+
 		int mCursorX, mCursorY;					//!< Cursor reference position
+		bool mHasCursor;
+		bool mPrevLButton;
+		bool mPrevMButton;
+		bool mPrevRButton;
+
+		bool mKeyW, mKeyA, mKeyS, mKeyD, mKeyQ, mKeyE;
 	};
 
 

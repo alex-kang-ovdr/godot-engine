@@ -46,6 +46,9 @@ SUITES = [
     ("jolt_determinism", "res://jolt/jolt_determinism.tscn", ["--fixed-fps", "60"], [], 300, "83f5f345 c9050da1 e7a83dd7"),
     ("jolt_contacts", "res://jolt/jolt_contacts.tscn", ["--fixed-fps", "60"], [], 120, "c9050da1"),
     ("jolt_stage5_safety", "res://jolt/jolt_stage5_safety.tscn", ["--fixed-fps", "60"], [], 120, "stage5"),
+    ("jolt_manual_step_snapshot", "res://jolt/jolt_manual_step_snapshot.tscn", ["--fixed-fps", "60"], [], 180, "imp12"),
+    ("jolt_joint_stability", "res://jolt/jolt_joint_stability.tscn", ["--fixed-fps", "60"], [], 180, "imp12"),
+    ("jolt_stage7_ab", "res://jolt/jolt_stage7_ab.tscn", ["--fixed-fps", "60"], [], 180, "stage7"),
     ("enet_rpc_netdebug", "res://network/net_debug.tscn", [], [], 60, "Forge-Refactoring-Multiplayer E3"),
     ("animation_coexistence", "res://tests/coexistence.tscn", ["--fixed-fps", "60"], [], 30, "Animation Studio", ANIMATION_PROJECT),
     ("animation_graph_rewind", "res://tests/graph_rewind.gd", ["--fixed-fps", "60"], [], 30, "Animation Studio Stage 2", ANIMATION_PROJECT),
@@ -98,6 +101,15 @@ SOURCE_MARKERS = [
     ("e7a83dd7", "thirdparty/jolt_physics/Jolt/Physics/Collision/PlayForgeGskExperiment.h", ["g_playforge_gsk_mode", "PlayForgeGskStats"]),
     ("e7a83dd7", "thirdparty/jolt_physics/Jolt/Physics/PhysicsSystem.cpp", ["g_playforge_gsk_stats", "SetBodyPairGskAxis"]),
     ("e7a83dd7", "modules/playforge_core/playforge_physics_batch.cpp", ["get_jolt_narrow_stats"]),
+    ("imp12", "servers/physics_3d/physics_server_3d.h", ["space_set_manual_step", "space_step", "space_capture_snapshot", "space_restore_snapshot", "space_get_capabilities"]),
+    ("imp12", "modules/jolt_physics/spaces/jolt_space_3d.cpp", ["JoltBufferStateRecorder", "compute_settings_hash", "compute_topology_hash", "compute_state_hash"]),
+    ("imp12", "thirdparty/jolt_physics/Jolt/Physics/Constraints/ContactConstraintManager.cpp", ["inStream.Write(mGskOct)", "inStream.Read(mGskOct)"]),
+    ("stage7", "thirdparty/jolt_physics/Jolt/Physics/Collision/PlayForgeGskExperiment.h", ["g_playforge_stage7_flags"]),
+    ("stage7", "thirdparty/jolt_physics/Jolt/Physics/PhysicsSystem.cpp", ["RunPartialIslandDeactivation", "sCollideConvexHullVsConvexHullDirect", "sCollideConvexHullVsBoxDirect"]),
+    ("stage7", "thirdparty/jolt_physics/Jolt/Physics/Constraints/ConstraintPart/PointConstraintPart.h", ["SolvePositionConstraintDirect"]),
+    ("stage7", "thirdparty/jolt_physics/Jolt/Physics/Constraints/ConstraintPart/HingeRotationConstraintPart.h", ["SolvePositionConstraintDirect"]),
+    ("stage7", "thirdparty/jolt_physics/Jolt/Physics/Collision/Shape/ConvexHullShape.cpp", ["sMaxDotSoA", "sCollideConvexHullVsConvexHullDirect", "sCollideConvexHullVsBoxDirect"]),
+    ("stage7", "thirdparty/jolt_physics/Jolt/Physics/Collision/Shape/BoxShape.cpp", ["Stage 7B-2"]),
 ]
 
 

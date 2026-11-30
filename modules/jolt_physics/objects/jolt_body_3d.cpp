@@ -1328,3 +1328,55 @@ bool JoltBody3D::can_interact_with(const JoltSoftBody3D &p_other) const {
 bool JoltBody3D::can_interact_with(const JoltArea3D &p_other) const {
 	return p_other.can_interact_with(*this);
 }
+
+void JoltBody3D::write_snapshot_extra(SnapshotExtraState &r_out) const {
+	r_out.jolt_body_id = in_space() ? get_jolt_id().GetIndexAndSequenceNumber() : 0u;
+	r_out.flags = (sleep_allowed ? 1u : 0u) | (custom_integrator ? 2u : 0u);
+	for (int r = 0; r < 3; ++r) {
+		for (int c = 0; c < 3; ++c) {
+			r_out.kinematic_basis[r * 3 + c] = (float)kinematic_transform.basis.rows[r][c];
+		}
+	}
+	r_out.kinematic_origin[0] = (float)kinematic_transform.origin.x;
+	r_out.kinematic_origin[1] = (float)kinematic_transform.origin.y;
+	r_out.kinematic_origin[2] = (float)kinematic_transform.origin.z;
+	r_out.constant_force[0] = (float)constant_force.x;
+	r_out.constant_force[1] = (float)constant_force.y;
+	r_out.constant_force[2] = (float)constant_force.z;
+	r_out.constant_torque[0] = (float)constant_torque.x;
+	r_out.constant_torque[1] = (float)constant_torque.y;
+	r_out.constant_torque[2] = (float)constant_torque.z;
+	r_out.total_gravity[0] = (float)total_gravity.x;
+	r_out.total_gravity[1] = (float)total_gravity.y;
+	r_out.total_gravity[2] = (float)total_gravity.z;
+	r_out.linear_surface_velocity[0] = (float)linear_surface_velocity.x;
+	r_out.linear_surface_velocity[1] = (float)linear_surface_velocity.y;
+	r_out.linear_surface_velocity[2] = (float)linear_surface_velocity.z;
+	r_out.angular_surface_velocity[0] = (float)angular_surface_velocity.x;
+	r_out.angular_surface_velocity[1] = (float)angular_surface_velocity.y;
+	r_out.angular_surface_velocity[2] = (float)angular_surface_velocity.z;
+	r_out.total_linear_damp = total_linear_damp;
+	r_out.total_angular_damp = total_angular_damp;
+}
+
+void JoltBody3D::restore_snapshot_extra(const SnapshotExtraState &p_in) {
+	sleep_allowed = (p_in.flags & 1u) != 0;
+	custom_integrator = (p_in.flags & 2u) != 0;
+	for (int r = 0; r < 3; ++r) {
+		for (int c = 0; c < 3; ++c) {
+			kinematic_transform.basis.rows[r][c] = (real_t)p_in.kinematic_basis[r * 3 + c];
+		}
+	}
+	kinematic_transform.origin = Vector3(p_in.kinematic_origin[0], p_in.kinematic_origin[1], p_in.kinematic_origin[2]);
+	constant_force = Vector3(p_in.constant_force[0], p_in.constant_force[1], p_in.constant_force[2]);
+	constant_torque = Vector3(p_in.constant_torque[0], p_in.constant_torque[1], p_in.constant_torque[2]);
+	total_gravity = Vector3(p_in.total_gravity[0], p_in.total_gravity[1], p_in.total_gravity[2]);
+	linear_surface_velocity = Vector3(p_in.linear_surface_velocity[0], p_in.linear_surface_velocity[1], p_in.linear_surface_velocity[2]);
+	angular_surface_velocity = Vector3(p_in.angular_surface_velocity[0], p_in.angular_surface_velocity[1], p_in.angular_surface_velocity[2]);
+	total_linear_damp = p_in.total_linear_damp;
+	total_angular_damp = p_in.total_angular_damp;
+	contact_count = 0;
+	if (_should_call_queries()) {
+		_enqueue_call_queries();
+	}
+}

@@ -17,4 +17,6 @@ public:
 	static void set_jolt_narrow_stats_enabled(bool p_enabled);
 	static void reset_jolt_narrow_stats();
 	static Dictionary get_jolt_narrow_stats();
+	static void set_jolt_stage7_flags(int p_flags);
+	static int get_jolt_stage7_flags();
 };

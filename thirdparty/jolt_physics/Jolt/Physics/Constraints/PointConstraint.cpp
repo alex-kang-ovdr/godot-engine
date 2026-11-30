@@ -115,6 +115,14 @@ bool PointConstraint::SolveVelocityConstraint(float inDeltaTime)
 
 bool PointConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumgarte)
 {
+	if ((g_playforge_stage7_flags.load(std::memory_order_relaxed) & 2) != 0)
+	{
+		return mPointConstraintPart.SolvePositionConstraintDirect(
+			*mBody1, Mat44::sRotation(mBody1->GetRotation()), mLocalSpacePosition1,
+			*mBody2, Mat44::sRotation(mBody2->GetRotation()), mLocalSpacePosition2,
+			inBaumgarte);
+	}
+
 	// Update constraint properties (bodies may have moved)
 	CalculateConstraintProperties();
 

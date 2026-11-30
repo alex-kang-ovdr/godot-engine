@@ -91,6 +91,7 @@ class JoltContactListener3D final
 	Mutex write_mutex;
 	std::atomic<bool> has_reported_contacts { false };
 	std::atomic<bool> has_area_overlaps { false };
+	bool suppress_events = false;
 	JoltSpace3D *space = nullptr;
 
 #ifdef DEBUG_ENABLED
@@ -135,6 +136,10 @@ public:
 
 	void pre_step();
 	void post_step();
+
+	void set_suppress_events(bool p_suppress) { suppress_events = p_suppress; }
+	bool is_suppressing_events() const { return suppress_events; }
+	void reset_for_restore();
 
 #ifdef DEBUG_ENABLED
 	const PackedVector3Array &get_debug_contacts() const { return debug_contacts; }

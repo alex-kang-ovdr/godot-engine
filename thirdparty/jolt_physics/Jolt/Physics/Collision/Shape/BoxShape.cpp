@@ -667,6 +667,9 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 	}
 
 	// Exact Minkowski rounded-box early reject
+	const int pf_s7 = g_playforge_stage7_flags.load(std::memory_order_relaxed);
+	const int gsk_mode = g_playforge_gsk_mode.load(std::memory_order_relaxed);
+	const bool use_7b2 = ((pf_s7 & 8) != 0) && (gsk_mode >= 1);
 	if (cr_sum > 0.0f)
 	{
 		const float thresh = max_sep + cr_sum;
@@ -675,18 +678,58 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 		const float d1y = max(0.0f, sep1 + cr_sum);
 		const float d1z = max(0.0f, sep2 + cr_sum);
 		if (d1x * d1x + d1y * d1y + d1z * d1z > thresh_sq)
+		{
+			if (use_7b2)
+			{
+				g_playforge_gsk_tls.out_axis = Vec3(tx >= 0.0f ? d1x : -d1x, ty >= 0.0f ? d1y : -d1y, tz >= 0.0f ? d1z : -d1z);
+				g_playforge_gsk_tls.has_out_axis = true;
+			}
 			return false;
+		}
 		const float d2x = max(0.0f, sep3 + cr_sum);
 		const float d2y = max(0.0f, sep4 + cr_sum);
 		const float d2z = max(0.0f, sep5 + cr_sum);
 		if (d2x * d2x + d2y * d2y + d2z * d2z > thresh_sq)
+		{
+			if (use_7b2)
+			{
+				const float sx = tp3 >= 0.0f ? d2x : -d2x;
+				const float sy = tp4 >= 0.0f ? d2y : -d2y;
+				const float sz = tp5 >= 0.0f ? d2z : -d2z;
+				g_playforge_gsk_tls.out_axis = r0 * sx + r1 * sy + r2 * sz;
+				g_playforge_gsk_tls.has_out_axis = true;
+			}
 			return false;
+		}
+	}
+
+	// Stage 7B-2: Sqrt-free cached separating axis O(1) early-out before 9 edge-cross SAT tests
+	const float m_thresh_sq = (max_sep + cr_sum) * (max_sep + cr_sum);
+	if (use_7b2 && g_playforge_gsk_tls.has_warm_axis)
+	{
+		const Vec3 wa = g_playforge_gsk_tls.warm_axis;
+		const float wa_len_sq = wa.LengthSq();
+		if (wa_len_sq > 1.0e-8f)
+		{
+			const Vec3 u2 = xf2_to_1.Multiply3x3Transposed(wa);
+			const float sup1 = ia0 * std::fabs(wa.GetX()) + ia1 * std::fabs(wa.GetY()) + ia2 * std::fabs(wa.GetZ());
+			const float sup2 = ib0 * std::fabs(u2.GetX()) + ib1 * std::fabs(u2.GetY()) + ib2 * std::fabs(u2.GetZ());
+			const float dp = wa.Dot(t);
+			const float num = std::fabs(dp) - (sup1 + sup2);
+			if (num > 0.0f && num * num > m_thresh_sq * wa_len_sq)
+			{
+				g_playforge_gsk_tls.out_axis = dp >= 0.0f ? wa : -wa;
+				g_playforge_gsk_tls.has_out_axis = true;
+				if (g_playforge_narrow_stats_enabled.load(std::memory_order_relaxed))
+					g_playforge_gsk_stats.gsk_early_sep.fetch_add(1, std::memory_order_relaxed);
+				return false;
+			}
+		}
 	}
 
 	// 3. Edge-edge cross axes (6..14)
 	const float edge_threshold = best_sep + 0.001f + 0.05f * std::fabs(best_sep);
 	float best_edge_sep = edge_threshold;
-	const float m_thresh_sq = (max_sep + cr_sum) * (max_sep + cr_sum);
 
 	auto test_edge = [&](int axis_id, float nx, float ny, float nz, float tp, float ra_inner, float rb_inner) -> bool {
 		const float len_sq = nx * nx + ny * ny + nz * nz;
@@ -695,7 +738,15 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 		const float num = std::fabs(tp) - (ra_inner + rb_inner);
 		// Exact sqrt-free early reject (num > 0 and sep > max_sep)
 		if (num > 0.0f && num * num > m_thresh_sq * len_sq)
+		{
+			if (use_7b2)
+			{
+				const float s = tp >= 0.0f ? 1.0f : -1.0f;
+				g_playforge_gsk_tls.out_axis = Vec3(nx * s, ny * s, nz * s);
+				g_playforge_gsk_tls.has_out_axis = true;
+			}
 			return false;
+		}
 		// Exact sqrt-free skip when this edge axis cannot beat best_edge_sep
 		const float e_thresh = best_edge_sep + cr_sum;
 		if (e_thresh >= 0.0f)
@@ -710,7 +761,15 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 		const float inv_len = 1.0f / std::sqrt(len_sq);
 		const float sep = num * inv_len - cr_sum;
 		if (sep > max_sep)
+		{
+			if (use_7b2)
+			{
+				const float s = tp >= 0.0f ? inv_len : -inv_len;
+				g_playforge_gsk_tls.out_axis = Vec3(nx * s, ny * s, nz * s);
+				g_playforge_gsk_tls.has_out_axis = true;
+			}
 			return false;
+		}
 		if (sep > best_edge_sep)
 		{
 			best_edge_sep = sep;

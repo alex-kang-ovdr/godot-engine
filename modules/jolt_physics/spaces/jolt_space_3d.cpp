@@ -54,6 +54,10 @@
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Physics/PhysicsScene.h>
+#include <Jolt/Physics/StateRecorder.h>
+
+#include <algorithm>
+#include <cstring>
 
 namespace {
 
@@ -227,9 +231,10 @@ JoltSpace3D::~JoltSpace3D() {
 	}
 }
 
-void JoltSpace3D::step(float p_step) {
+void JoltSpace3D::step(float p_step, bool p_suppress_events) {
 	stepping = true;
 	last_step = p_step;
+	contact_listener->set_suppress_events(p_suppress_events);
 
 	_pre_step(p_step);
 
@@ -299,6 +304,8 @@ void JoltSpace3D::step(float p_step) {
 
 	_post_step(p_step);
 
+	contact_listener->set_suppress_events(false);
+	step_count++;
 	stepping = false;
 }
 
@@ -635,6 +642,7 @@ void JoltSpace3D::dequeue_needs_optimization(SelfList<JoltShapedObject3D> *p_obj
 
 void JoltSpace3D::add_joint(JPH::Constraint *p_jolt_ref) {
 	physics_system->AddConstraint(p_jolt_ref);
+	constraint_count++;
 }
 
 void JoltSpace3D::add_joint(JoltJoint3D *p_joint) {
@@ -643,10 +651,377 @@ void JoltSpace3D::add_joint(JoltJoint3D *p_joint) {
 
 void JoltSpace3D::remove_joint(JPH::Constraint *p_jolt_ref) {
 	physics_system->RemoveConstraint(p_jolt_ref);
+	if (constraint_count > 0) {
+		constraint_count--;
+	}
 }
 
 void JoltSpace3D::remove_joint(JoltJoint3D *p_joint) {
 	remove_joint(p_joint->get_jolt_ref());
+}
+
+namespace {
+
+constexpr uint64_t PF_FNV1A_OFFSET = 14695981039346656037ULL;
+constexpr uint64_t PF_FNV1A_PRIME = 1099511628211ULL;
+constexpr int PF_JOLT_SNAPSHOT_VERSION = 1;
+
+static inline uint64_t pf_fnv1a_bytes(uint64_t p_hash, const void *p_data, size_t p_size) {
+	const uint8_t *bytes = static_cast<const uint8_t *>(p_data);
+	for (size_t i = 0; i < p_size; ++i) {
+		p_hash ^= (uint64_t)bytes[i];
+		p_hash *= PF_FNV1A_PRIME;
+	}
+	return p_hash;
+}
+
+template <typename T>
+static inline uint64_t pf_fnv1a_pod(uint64_t p_hash, const T &p_val) {
+	return pf_fnv1a_bytes(p_hash, &p_val, sizeof(T));
+}
+
+static inline uint64_t pf_fnv1a_float(uint64_t p_hash, float p_val, double p_quantize) {
+	if (p_quantize > 0.0) {
+		const int64_t q = (int64_t)Math::round((double)p_val / p_quantize);
+		return pf_fnv1a_pod(p_hash, q);
+	}
+	const float norm = (p_val == 0.0f) ? 0.0f : p_val;
+	uint32_t bits = 0;
+	memcpy(&bits, &norm, sizeof(bits));
+	return pf_fnv1a_pod(p_hash, bits);
+}
+
+class JoltBufferStateRecorder final : public JPH::StateRecorder {
+	LocalVector<uint8_t> write_buf;
+	const uint8_t *read_ptr = nullptr;
+	size_t read_size = 0;
+	size_t read_pos = 0;
+	bool eof = false;
+	bool failed = false;
+
+public:
+	JoltBufferStateRecorder() = default;
+	JoltBufferStateRecorder(const uint8_t *p_data, size_t p_size) :
+			read_ptr(p_data), read_size(p_size) {}
+
+	virtual void WriteBytes(const void *inData, size_t inNumBytes) override {
+		if (inNumBytes == 0) {
+			return;
+		}
+		const uint32_t old_size = write_buf.size();
+		write_buf.resize(old_size + (uint32_t)inNumBytes);
+		memcpy(write_buf.ptr() + old_size, inData, inNumBytes);
+	}
+
+	virtual void ReadBytes(void *outData, size_t inNumBytes) override {
+		if (inNumBytes == 0) {
+			return;
+		}
+		if (read_ptr == nullptr || read_pos + inNumBytes > read_size) {
+			eof = true;
+			failed = true;
+			return;
+		}
+		memcpy(outData, read_ptr + read_pos, inNumBytes);
+		read_pos += inNumBytes;
+	}
+
+	virtual bool IsEOF() const override { return eof; }
+	virtual bool IsFailed() const override { return failed; }
+
+	const LocalVector<uint8_t> &get_write_buffer() const { return write_buf; }
+};
+
+} // namespace
+
+uint64_t JoltSpace3D::compute_settings_hash() const {
+	uint64_t h = PF_FNV1A_OFFSET;
+	const JPH::PhysicsSettings s = physics_system->GetPhysicsSettings();
+	h = pf_fnv1a_pod(h, s.mBaumgarte);
+	h = pf_fnv1a_pod(h, s.mSpeculativeContactDistance);
+	h = pf_fnv1a_pod(h, s.mPenetrationSlop);
+	h = pf_fnv1a_pod(h, s.mLinearCastThreshold);
+	h = pf_fnv1a_pod(h, s.mLinearCastMaxPenetration);
+	h = pf_fnv1a_pod(h, s.mBodyPairCacheMaxDeltaPositionSq);
+	h = pf_fnv1a_pod(h, s.mBodyPairCacheCosMaxDeltaRotationDiv2);
+	h = pf_fnv1a_pod(h, s.mNumVelocitySteps);
+	h = pf_fnv1a_pod(h, s.mNumPositionSteps);
+	h = pf_fnv1a_pod(h, s.mMinVelocityForRestitution);
+	h = pf_fnv1a_pod(h, s.mTimeBeforeSleep);
+	h = pf_fnv1a_pod(h, s.mPointVelocitySleepThreshold);
+	const uint8_t b_flags = (s.mUseBodyPairContactCache ? 1u : 0u) | (s.mAllowSleeping ? 2u : 0u);
+	h = pf_fnv1a_pod(h, b_flags);
+	const JPH::Vec3 g = physics_system->GetGravity();
+	h = pf_fnv1a_float(h, g.GetX(), 0.0);
+	h = pf_fnv1a_float(h, g.GetY(), 0.0);
+	h = pf_fnv1a_float(h, g.GetZ(), 0.0);
+	const int32_t gsk_mode = JPH::g_playforge_gsk_mode.load(std::memory_order_relaxed);
+	const int32_t s4 = JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed);
+	const int32_t s5 = JPH::g_playforge_stage5_flags.load(std::memory_order_relaxed);
+	const int32_t s6 = JPH::g_playforge_stage6_flags.load(std::memory_order_relaxed);
+	const int32_t s7 = JPH::g_playforge_stage7_flags.load(std::memory_order_relaxed);
+	h = pf_fnv1a_pod(h, gsk_mode);
+	h = pf_fnv1a_pod(h, s4);
+	h = pf_fnv1a_pod(h, s5);
+	h = pf_fnv1a_pod(h, s6);
+	h = pf_fnv1a_pod(h, s7);
+	return h;
+}
+
+uint64_t JoltSpace3D::compute_topology_hash() {
+	if (!stepping) {
+		flush_pending_objects();
+	}
+	JPH::BodyIDVector body_ids;
+	physics_system->GetBodies(body_ids);
+	std::sort(body_ids.begin(), body_ids.end(), [](const JPH::BodyID &p_a, const JPH::BodyID &p_b) {
+		return p_a.GetIndexAndSequenceNumber() < p_b.GetIndexAndSequenceNumber();
+	});
+
+	uint64_t h = PF_FNV1A_OFFSET;
+	const uint32_t num_bodies = (uint32_t)body_ids.size();
+	h = pf_fnv1a_pod(h, num_bodies);
+	h = pf_fnv1a_pod(h, constraint_count);
+	for (const JPH::BodyID &id : body_ids) {
+		const uint32_t raw_id = id.GetIndexAndSequenceNumber();
+		h = pf_fnv1a_pod(h, raw_id);
+	}
+	return h;
+}
+
+uint64_t JoltSpace3D::compute_state_hash(real_t p_quantize) {
+	if (!stepping) {
+		flush_pending_objects();
+	}
+	JPH::BodyIDVector body_ids;
+	physics_system->GetBodies(body_ids);
+	std::sort(body_ids.begin(), body_ids.end(), [](const JPH::BodyID &p_a, const JPH::BodyID &p_b) {
+		return p_a.GetIndexAndSequenceNumber() < p_b.GetIndexAndSequenceNumber();
+	});
+
+	const double q = (double)p_quantize;
+	uint64_t h = PF_FNV1A_OFFSET;
+	for (const JPH::BodyID &id : body_ids) {
+		const JPH::Body *jb = try_get_jolt_body(id);
+		if (jb == nullptr || jb->IsSensor()) {
+			continue;
+		}
+		const uint32_t raw_id = id.GetIndexAndSequenceNumber();
+		const uint8_t active_flag = jb->IsActive() ? 1u : 0u;
+		h = pf_fnv1a_pod(h, raw_id);
+		h = pf_fnv1a_pod(h, active_flag);
+
+		const JPH::RVec3 pos = jb->GetPosition();
+		h = pf_fnv1a_float(h, (float)pos.GetX(), q);
+		h = pf_fnv1a_float(h, (float)pos.GetY(), q);
+		h = pf_fnv1a_float(h, (float)pos.GetZ(), q);
+
+		JPH::Quat rot = jb->GetRotation();
+		if (rot.GetW() < 0.0f) {
+			rot = -rot;
+		}
+		h = pf_fnv1a_float(h, rot.GetX(), q);
+		h = pf_fnv1a_float(h, rot.GetY(), q);
+		h = pf_fnv1a_float(h, rot.GetZ(), q);
+		h = pf_fnv1a_float(h, rot.GetW(), q);
+
+		const JPH::Vec3 lv = jb->GetLinearVelocity();
+		h = pf_fnv1a_float(h, lv.GetX(), q);
+		h = pf_fnv1a_float(h, lv.GetY(), q);
+		h = pf_fnv1a_float(h, lv.GetZ(), q);
+
+		const JPH::Vec3 av = jb->GetAngularVelocity();
+		h = pf_fnv1a_float(h, av.GetX(), q);
+		h = pf_fnv1a_float(h, av.GetY(), q);
+		h = pf_fnv1a_float(h, av.GetZ(), q);
+	}
+	return h;
+}
+
+Dictionary JoltSpace3D::get_capabilities() {
+	Dictionary caps;
+	caps["backend_id"] = "JoltPhysics3D";
+	caps["backend_revision"] = "jolt-5.2.0-playforge-stage6";
+	caps["capability_tier"] = "C2";
+	caps["supports_manual_step"] = true;
+	caps["supports_native_snapshot"] = true;
+	caps["supports_replay_event_suppression"] = true;
+	caps["deterministic_same_host"] = true;
+	caps["cross_platform_deterministic"] = false;
+	caps["snapshot_version"] = PF_JOLT_SNAPSHOT_VERSION;
+	caps["settings_hash"] = (int64_t)compute_settings_hash();
+	caps["topology_hash"] = (int64_t)compute_topology_hash();
+	caps["step_count"] = (int64_t)step_count;
+	caps["manual_step"] = manual_step;
+	caps["body_count"] = (int64_t)physics_system->GetNumBodies();
+	caps["constraint_count"] = (int64_t)constraint_count;
+	return caps;
+}
+
+Dictionary JoltSpace3D::capture_snapshot(int64_t p_tick) {
+	Dictionary snap;
+	if (stepping) {
+		snap["ok"] = false;
+		snap["error"] = (int)ERR_BUSY;
+		return snap;
+	}
+
+	flush_pending_objects();
+	while (needs_optimization_list.first()) {
+		JoltShapedObject3D *object = needs_optimization_list.first()->self();
+		needs_optimization_list.remove(needs_optimization_list.first());
+		object->commit_shapes(true);
+	}
+
+	JPH::BodyIDVector body_ids;
+	physics_system->GetBodies(body_ids);
+	std::sort(body_ids.begin(), body_ids.end(), [](const JPH::BodyID &p_a, const JPH::BodyID &p_b) {
+		return p_a.GetIndexAndSequenceNumber() < p_b.GetIndexAndSequenceNumber();
+	});
+
+	JoltBufferStateRecorder recorder;
+	physics_system->SaveState(recorder, JPH::EStateRecorderState::All);
+	if (recorder.IsFailed()) {
+		snap["ok"] = false;
+		snap["error"] = (int)FAILED;
+		return snap;
+	}
+
+	const LocalVector<uint8_t> &raw_jolt = recorder.get_write_buffer();
+	PackedByteArray backend_blob;
+	backend_blob.resize((int64_t)raw_jolt.size());
+	if (!raw_jolt.is_empty()) {
+		memcpy(backend_blob.ptrw(), raw_jolt.ptr(), raw_jolt.size());
+	}
+
+	LocalVector<JoltBody3D::SnapshotExtraState> extra_states;
+	extra_states.reserve(body_ids.size());
+	PackedInt64Array body_id_map;
+	body_id_map.resize((int64_t)body_ids.size() * 2);
+	int64_t *id_map_w = body_id_map.ptrw();
+
+	for (size_t i = 0; i < body_ids.size(); ++i) {
+		const JPH::BodyID &id = body_ids[i];
+		const JoltObject3D *obj = try_get_object(id);
+		id_map_w[i * 2] = obj ? (int64_t)obj->get_rid().get_id() : 0;
+		id_map_w[i * 2 + 1] = (int64_t)id.GetIndexAndSequenceNumber();
+		if (obj != nullptr) {
+			if (const JoltBody3D *body = obj->as_body()) {
+				JoltBody3D::SnapshotExtraState extra;
+				body->write_snapshot_extra(extra);
+				extra_states.push_back(extra);
+			}
+		}
+	}
+
+	PackedByteArray godot_body_blob;
+	const size_t extra_bytes = extra_states.size() * sizeof(JoltBody3D::SnapshotExtraState);
+	godot_body_blob.resize((int64_t)extra_bytes);
+	if (extra_bytes > 0) {
+		memcpy(godot_body_blob.ptrw(), extra_states.ptr(), extra_bytes);
+	}
+
+	snap["ok"] = true;
+	snap["error"] = (int)OK;
+	snap["snapshot_version"] = PF_JOLT_SNAPSHOT_VERSION;
+	snap["tick"] = (p_tick >= 0) ? p_tick : (int64_t)step_count;
+	snap["step_count"] = (int64_t)step_count;
+	snap["last_step"] = (double)last_step;
+	snap["solver_vel_steps"] = (int64_t)last_solver_vel_steps;
+	snap["solver_pos_steps"] = (int64_t)last_solver_pos_steps;
+	snap["backend_id"] = "JoltPhysics3D";
+	snap["backend_revision"] = "jolt-5.2.0-playforge-stage6";
+	snap["settings_hash"] = (int64_t)compute_settings_hash();
+	snap["topology_hash"] = (int64_t)compute_topology_hash();
+	snap["body_count"] = (int64_t)body_ids.size();
+	snap["constraint_count"] = (int64_t)constraint_count;
+	snap["body_id_map"] = body_id_map;
+	snap["backend_blob"] = backend_blob;
+	snap["godot_body_blob"] = godot_body_blob;
+	return snap;
+}
+
+Error JoltSpace3D::restore_snapshot(const Dictionary &p_snapshot) {
+	if (stepping) {
+		return ERR_BUSY;
+	}
+	if (!p_snapshot.get("ok", false)) {
+		return ERR_INVALID_DATA;
+	}
+	if ((int)p_snapshot.get("snapshot_version", 0) != PF_JOLT_SNAPSHOT_VERSION) {
+		return ERR_INVALID_DATA;
+	}
+	if (String(p_snapshot.get("backend_id", "")) != "JoltPhysics3D") {
+		return ERR_INVALID_DATA;
+	}
+
+	flush_pending_objects();
+	while (needs_optimization_list.first()) {
+		JoltShapedObject3D *object = needs_optimization_list.first()->self();
+		needs_optimization_list.remove(needs_optimization_list.first());
+		object->commit_shapes(true);
+	}
+
+	const uint64_t snap_settings_hash = (uint64_t)(int64_t)p_snapshot.get("settings_hash", 0);
+	const uint64_t cur_settings_hash = compute_settings_hash();
+	if (snap_settings_hash != cur_settings_hash) {
+		return ERR_INVALID_DATA;
+	}
+
+	const uint64_t snap_topology_hash = (uint64_t)(int64_t)p_snapshot.get("topology_hash", 0);
+	const uint64_t cur_topology_hash = compute_topology_hash();
+	if (snap_topology_hash != cur_topology_hash) {
+		return ERR_INVALID_DATA;
+	}
+
+	const PackedByteArray backend_blob = p_snapshot.get("backend_blob", PackedByteArray());
+	if (backend_blob.is_empty()) {
+		return ERR_INVALID_DATA;
+	}
+
+	const PackedByteArray godot_body_blob = p_snapshot.get("godot_body_blob", PackedByteArray());
+	if ((size_t)godot_body_blob.size() % sizeof(JoltBody3D::SnapshotExtraState) != 0) {
+		return ERR_INVALID_DATA;
+	}
+
+	// Clear stale callbacks & contact buffers before restoring internal Jolt state.
+	while (body_call_queries_list.first()) {
+		body_call_queries_list.remove(body_call_queries_list.first());
+	}
+	while (area_call_queries_list.first()) {
+		area_call_queries_list.remove(area_call_queries_list.first());
+	}
+	contact_listener->reset_for_restore();
+
+	JoltBufferStateRecorder recorder(backend_blob.ptr(), (size_t)backend_blob.size());
+	if (!physics_system->RestoreState(recorder) || recorder.IsFailed()) {
+		return ERR_FILE_CORRUPT;
+	}
+
+	// Restore Godot-side per-body dynamic state (constant forces, kinematic targets, dampings).
+	const size_t extra_count = (size_t)godot_body_blob.size() / sizeof(JoltBody3D::SnapshotExtraState);
+	const JoltBody3D::SnapshotExtraState *extras = reinterpret_cast<const JoltBody3D::SnapshotExtraState *>(godot_body_blob.ptr());
+	for (size_t i = 0; i < extra_count; ++i) {
+		const JPH::BodyID bid(extras[i].jolt_body_id);
+		if (JoltBody3D *body = try_get_body(bid)) {
+			body->restore_snapshot_extra(extras[i]);
+		}
+	}
+
+	const JPH::uint vel_steps = (JPH::uint)(int64_t)p_snapshot.get("solver_vel_steps", (int64_t)last_solver_vel_steps);
+	const JPH::uint pos_steps = (JPH::uint)(int64_t)p_snapshot.get("solver_pos_steps", (int64_t)last_solver_pos_steps);
+	if (vel_steps != last_solver_vel_steps || pos_steps != last_solver_pos_steps) {
+		JPH::PhysicsSettings settings = physics_system->GetPhysicsSettings();
+		settings.mNumVelocitySteps = vel_steps;
+		settings.mNumPositionSteps = pos_steps;
+		physics_system->SetPhysicsSettings(settings);
+		last_solver_vel_steps = vel_steps;
+		last_solver_pos_steps = pos_steps;
+	}
+
+	step_count = (uint64_t)(int64_t)p_snapshot.get("step_count", 0);
+	last_step = (float)(double)p_snapshot.get("last_step", 0.0);
+	return OK;
 }
 
 #ifdef DEBUG_ENABLED

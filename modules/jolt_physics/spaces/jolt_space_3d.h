@@ -81,10 +81,14 @@ class JoltSpace3D {
 	JPH::uint last_solver_vel_steps = 0;
 	JPH::uint last_solver_pos_steps = 0;
 
+	uint64_t step_count = 0;
+	uint32_t constraint_count = 0;
+
 	uint16_t default_area_changed_count = 0;
 
 	bool active = false;
 	bool stepping = false;
+	bool manual_step = false;
 
 	void _pre_step(float p_step);
 	void _post_step(float p_step);
@@ -93,7 +97,7 @@ public:
 	explicit JoltSpace3D(JPH::JobSystem *p_job_system, JPH::TempAllocator *p_temp_allocator);
 	~JoltSpace3D();
 
-	void step(float p_step);
+	void step(float p_step, bool p_suppress_events = false);
 
 	void call_queries();
 
@@ -104,6 +108,17 @@ public:
 	void set_active(bool p_active) { active = p_active; }
 
 	bool is_stepping() const { return stepping; }
+
+	bool is_manual_step() const { return manual_step; }
+	void set_manual_step(bool p_enabled) { manual_step = p_enabled; }
+	uint64_t get_step_count() const { return step_count; }
+
+	uint64_t compute_settings_hash() const;
+	uint64_t compute_topology_hash();
+	uint64_t compute_state_hash(real_t p_quantize = 0.0);
+	Dictionary get_capabilities();
+	Dictionary capture_snapshot(int64_t p_tick = -1);
+	Error restore_snapshot(const Dictionary &p_snapshot);
 
 	double get_param(PhysicsServer3D::SpaceParameter p_param) const;
 	void set_param(PhysicsServer3D::SpaceParameter p_param, double p_value);

@@ -889,15 +889,15 @@ void pbMeshShape::setPlane( float xLen, float zLen, int xUnits, int zUnits, floa
 		for( int k = 0; k < xUnits; ++k )
 		{
 			// Triangle #1  ACB
-			pIndices[ 0 ] = unsigned short( (i + 0) * (xUnits + 1) + (k + 0) );
-			pIndices[ 1 ] = unsigned short( (i + 0) * (xUnits + 1) + (k + 1) );
-			pIndices[ 2 ] = unsigned short( (i + 1) * (xUnits + 1) + (k + 1) );
+			pIndices[ 0 ] = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 0) );
+			pIndices[ 1 ] = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 1) );
+			pIndices[ 2 ] = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 1) );
 			pIndices += 3;
 
 			// Triangle #2  BCD
-			pIndices[ 0 ] = unsigned short( (i + 0) * (xUnits + 1) + (k + 0) );
-			pIndices[ 1 ] = unsigned short( (i + 1) * (xUnits + 1) + (k + 1) );
-			pIndices[ 2 ] = unsigned short( (i + 1) * (xUnits + 1) + (k + 0) );
+			pIndices[ 0 ] = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 0) );
+			pIndices[ 1 ] = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 1) );
+			pIndices[ 2 ] = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 0) );
 			pIndices += 3;
 		}
 	}
@@ -946,14 +946,14 @@ void pbMeshShape::setHeightfield(  float xLen, float zLen, int xUnits, int zUnit
 		for( int k = 0; k < xUnits; ++k )
 		{
 			// Triangle #1  ACB
-			*pIndices++ = unsigned short( (i + 0) * (xUnits + 1) + (k + 0) );
-			*pIndices++ = unsigned short( (i + 0) * (xUnits + 1) + (k + 1) );
-			*pIndices++ = unsigned short( (i + 1) * (xUnits + 1) + (k + 1) );
+			*pIndices++ = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 0) );
+			*pIndices++ = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 1) );
+			*pIndices++ = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 1) );
 
 			// Triangle #2  BCD
-			*pIndices++ = unsigned short( (i + 0) * (xUnits + 1) + (k + 0) );
-			*pIndices++ = unsigned short( (i + 1) * (xUnits + 1) + (k + 1) );
-			*pIndices++ = unsigned short( (i + 1) * (xUnits + 1) + (k + 0) );
+			*pIndices++ = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 0) );
+			*pIndices++ = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 1) );
+			*pIndices++ = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 0) );
 		}
 	}
 }

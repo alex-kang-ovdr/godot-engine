@@ -134,11 +134,17 @@ public:
 
 	const float* getWorldColor() const override;
 
+	void setBodyCollisionProfile(pbBody* pBody, unsigned int profile) override;
+	void setBodyStaticNoCollision(pbBody* pBody) override;
+	void queryBoxOverlap(const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies) const override;
+
 	JPH::PhysicsSystem& getSystem() { return *mPhysicsSystem; }
 	const JPH::PhysicsSystem& getSystem() const { return *mPhysicsSystem; }
 
 	void ensureBroadPhaseOptimized() const;
 	void recordContactPoint(const pbVector& p);
+	uint32_t getSleepingBodyCount() const;
+	uint32_t applyExplosion(float cx, float cy, float cz, float radius, float strength, float upward);
 
 private:
 	struct ConstrainedPairGroupFilter;
@@ -173,6 +179,7 @@ private:
 	};
 	std::vector<ConstraintEntry> mConstraints;
 	std::vector<pbJoltBody*> mKinematicBodies;
+	std::vector<JPH::BodyID> mDynamicBodyIds;
 	std::vector<pbJoltParticleSystem*> mParticleSystems;
 	std::unordered_map<uint32_t, pbJoltBody*> mBodyMap;
 

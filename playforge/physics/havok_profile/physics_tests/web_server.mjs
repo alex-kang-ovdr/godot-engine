@@ -122,6 +122,8 @@ const FEATURED_DEMOS = [
   { id: 67, tag: '컴파운드', note: '1,024 Compound 형상 낙하' },
   { id: 65, tag: '파티클', note: '경사면 500/s 파티클 충돌' },
   { id: 71, tag: '레이캐스트', note: '1,000 Rays × 100×100 메시 (S6 2.13×)' },
+  { id: 75, tag: '팀 프로필 충돌', note: 'TeamProfileCollideTest (RGB 3단 바닥 7.5초 순환 충돌 필터)' },
+  { id: 76, tag: '팀 프로필 오버랩', note: 'TeamProfileOverlapTest (채널별 Box Overlap 쿼리 동결)' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -206,8 +208,9 @@ function buildDemoCatalog() {
     }
   }
 
+  const totalDemos = Math.max(77, Array.isArray(workerMeta) ? workerMeta.length : 77);
   const demos = [];
-  for (let i = 0; i < 75; i++) {
+  for (let i = 0; i < totalDemos; i++) {
     const m = workerMeta?.[i];
     const r4 = csv4t.get(i);
     const r1 = csv1t.get(i);
@@ -553,16 +556,27 @@ class WorkerSession {
       this._sendLine(`STEP ${count}`);
       return;
     }
+    if (msg.cmd === 'explode') {
+      const vals = [msg.ox, msg.oy, msg.oz, msg.dx, msg.dy, msg.dz].map(Number);
+      if (vals.every(Number.isFinite)) {
+        const radius = Number.isFinite(Number(msg.radius)) ? Number(msg.radius) : 18;
+        const strength = Number.isFinite(Number(msg.strength)) ? Number(msg.strength) : 28;
+        const upward = Number.isFinite(Number(msg.upward)) ? Number(msg.upward) : 9;
+        this._sendLine(`EXPLODE ${vals.join(' ')} ${radius} ${strength} ${upward}`);
+      }
+      return;
+    }
     if (msg.cmd === 'load') {
       const demoIdx = Math.floor(Number(msg.demoIdx));
-      if (!Number.isFinite(demoIdx) || demoIdx < 0 || demoIdx >= 75) {
+      if (!Number.isFinite(demoIdx) || demoIdx < 0 || demoIdx >= DEMO_CATALOG.length) {
         this.ws.sendText(JSON.stringify({ type: 'error', message: '유효하지 않은 데모 인덱스입니다.' }));
         return;
       }
       const mode = msg.mode === 'single' ? 'single' : 'compare';
       const leftSpec = ENGINE_SPECS[msg.left] || ENGINE_SPECS['jolt-stock'];
       const rightSpec = ENGINE_SPECS[msg.right] || ENGINE_SPECS['jolt-forge-s6'];
-      const threads = Number(msg.threads) <= 1 ? 1 : 4;
+      const reqT = Math.floor(Number(msg.threads));
+      const threads = [1, 4, 8, 16].includes(reqT) ? reqT : 4;
       const sleep = msg.sleep ? 1 : 0;
 
       this._sendLine(
@@ -603,6 +617,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.apk': 'application/vnd.android.package-archive',
 };
 
 function serveFile(res, filePath) {
@@ -654,6 +669,18 @@ const server = http.createServer((req, res) => {
   if (p === '/lecture' || p === '/physics_optimization_lecture_note.html') {
     serveFile(res, path.join(DOCS_HAVOK_DIR, 'physics_optimization_lecture_note.html'));
     return;
+  }
+
+  const evidenceDir = process.env.PHYSICSTESTS_EVIDENCE_DIR ? path.resolve(process.env.PHYSICSTESTS_EVIDENCE_DIR) : '';
+  if (evidenceDir && (p === '/evidence' || p.startsWith('/evidence/'))) {
+    const sub = p === '/evidence' || p === '/evidence/' ? 'index.html' : p.slice('/evidence/'.length);
+    if (!sub.includes('..') && !sub.includes('\\')) {
+      const target = path.resolve(evidenceDir, sub);
+      if (target.startsWith(evidenceDir) && fs.existsSync(target) && fs.statSync(target).isFile()) {
+        serveFile(res, target);
+        return;
+      }
+    }
   }
 
   // Safe static files under docs/havok or web/
