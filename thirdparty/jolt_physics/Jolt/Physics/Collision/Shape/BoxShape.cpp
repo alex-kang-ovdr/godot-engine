@@ -686,13 +686,29 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 	// 3. Edge-edge cross axes (6..14)
 	const float edge_threshold = best_sep + 0.001f + 0.05f * std::fabs(best_sep);
 	float best_edge_sep = edge_threshold;
+	const float m_thresh_sq = (max_sep + cr_sum) * (max_sep + cr_sum);
 
 	auto test_edge = [&](int axis_id, float nx, float ny, float nz, float tp, float ra_inner, float rb_inner) -> bool {
 		const float len_sq = nx * nx + ny * ny + nz * nz;
 		if (len_sq < 1.0e-4f)
 			return true;
+		const float num = std::fabs(tp) - (ra_inner + rb_inner);
+		// Exact sqrt-free early reject (num > 0 and sep > max_sep)
+		if (num > 0.0f && num * num > m_thresh_sq * len_sq)
+			return false;
+		// Exact sqrt-free skip when this edge axis cannot beat best_edge_sep
+		const float e_thresh = best_edge_sep + cr_sum;
+		if (e_thresh >= 0.0f)
+		{
+			if (num <= 0.0f || num * num <= e_thresh * e_thresh * len_sq)
+				return true;
+		}
+		else if (num < 0.0f && num * num >= e_thresh * e_thresh * len_sq)
+		{
+			return true;
+		}
 		const float inv_len = 1.0f / std::sqrt(len_sq);
-		const float sep = (std::fabs(tp) - (ra_inner + rb_inner)) * inv_len - cr_sum;
+		const float sep = num * inv_len - cr_sum;
 		if (sep > max_sep)
 			return false;
 		if (sep > best_edge_sep)

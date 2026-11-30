@@ -14,6 +14,12 @@
 
 JPH_NAMESPACE_BEGIN
 
+#if defined(_MSC_VER)
+#define PLAYFORGE_NOINLINE __declspec(noinline)
+#else
+#define PLAYFORGE_NOINLINE __attribute__((noinline))
+#endif
+
 // Portable low-latency CPU pause hint for spin-backoff loops (Stage 5A-1)
 JPH_INLINE void PlayForgeCpuPause() {
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
@@ -138,6 +144,15 @@ inline std::atomic<int> g_playforge_stage4_flags { 31 };
 // bit 4 (16): 5C-1 Direct Box-vs-Box fast-path in ProcessBodyPair + out-of-line ProcessBodyPairGeneric (eliminates 67KB stack)
 // bit 5 (32): 5B   2-Hop Quiet-Core Partial Island Deactivation (deactivates settled core >= 2 hops from awake bodies in mega-islands)
 inline std::atomic<int> g_playforge_stage5_flags { 63 };
+
+// PlayForge Stage 6 optimization bitmask (default 63 = all ON; env PLAYFORGE_JOLT_STAGE6):
+// bit 0 (1):  6A   thread_local ReductionCollideShapeCollector (zero 67KB __chkstk) + batched BodyPairQueue claim
+// bit 1 (2):  6B   Precomputed shrunk vertices + 8-wide AVX2 / 4-wide SIMD SoA GetSupport in ConvexHullShape
+// bit 2 (4):  6C   Direct analytical Sphere/Capsule/Box narrowphase colliders in ProcessBodyPair
+// bit 3 (8):  6D   Lazy CollideConvexVsTriangles (zero 8.3KB __chkstk on miss) + unscaled Mesh BVH traversal
+// bit 4 (16): 6E   Compact sequential register-cached velocity solver (precomputed tangents, direct MotionProperties*, zero softness)
+// bit 5 (32): 6F   Sequential hoisted-invI position solver (inline local contact positions, zero ManifoldCache chase)
+inline std::atomic<int> g_playforge_stage6_flags { 63 };
 
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };

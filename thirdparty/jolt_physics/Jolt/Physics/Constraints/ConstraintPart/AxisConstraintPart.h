@@ -670,6 +670,8 @@ public:
 	}
 
 private:
+	friend class ContactConstraintManager;
+
 	Float3						mR1PlusUxAxis;
 	Float3						mR2xAxis;
 	Float3						mInvI1_R1PlusUxAxis;

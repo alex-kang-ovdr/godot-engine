@@ -719,6 +719,66 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	// Allocate temporary constraint buffer
 	JPH_ASSERT(mConstraints == nullptr);
 	mConstraints = (ContactConstraint *)inContext->mTempAllocator->Allocate(mMaxConstraints * sizeof(ContactConstraint));
+	mTotalContactPoints.store(0, memory_order_relaxed);
+	mSolverHeaderCount.store(0, memory_order_relaxed);
+	mSolverPointCount.store(0, memory_order_relaxed);
+	mSolverHeaderCap = 0;
+	mSolverPointCap = 0;
+}
+
+void ContactConstraintManager::PrepareSolverBuffer()
+{
+	if ((g_playforge_stage6_flags.load(std::memory_order_relaxed) & 16) == 0)
+	{
+		mSolverHeaderCap = 0;
+		mSolverPointCap = 0;
+		return;
+	}
+
+	const uint32 n = GetNumConstraints();
+	if (n == 0)
+	{
+		mSolverHeaderCap = 0;
+		mSolverPointCap = 0;
+		return;
+	}
+
+	uint32 total_pts = mTotalContactPoints.load(memory_order_relaxed);
+	if (total_pts < n)
+		total_pts = n * MaxContactPoints;
+
+	// Account for per-batch cache-line guard slots (+1 header, +2 points per packed batch of >=4 constraints)
+	const uint32 max_batches = (n / 4u) + 16u;
+	const uint32 need_hdrs = n + max_batches;
+	const uint32 need_pts = total_pts + max_batches * 2u;
+
+	// Geometric 2x growth with zero-copy clear (JPH::Array::resize grows to exact size, which would realloc on every monotonic contact increase)
+	if (mSolverHeaders.size() < need_hdrs)
+	{
+		const uint32 cur = uint32(mSolverHeaders.size());
+		const uint32 next_cap = max<uint32>(need_hdrs, max<uint32>(cur * 2u, 1024u));
+		mSolverHeaders.clear();
+		mSolverHeaders.resize(next_cap);
+	}
+	if (mSolverVelPoints.size() < need_pts)
+	{
+		const uint32 cur = uint32(mSolverVelPoints.size());
+		const uint32 next_cap = max<uint32>(need_pts, max<uint32>(cur * 2u, 4096u));
+		mSolverVelPoints.clear();
+		mSolverVelPoints.resize(next_cap);
+	}
+	if (mSolverPosPoints.size() < need_pts)
+	{
+		const uint32 cur = uint32(mSolverPosPoints.size());
+		const uint32 next_cap = max<uint32>(need_pts, max<uint32>(cur * 2u, 4096u));
+		mSolverPosPoints.clear();
+		mSolverPosPoints.resize(next_cap);
+	}
+
+	mSolverHeaderCap = uint32(mSolverHeaders.size());
+	mSolverPointCap = uint32(mSolverVelPoints.size());
+	mSolverHeaderCount.store(0, memory_order_relaxed);
+	mSolverPointCount.store(0, memory_order_relaxed);
 }
 
 template <EMotionType Type1, EMotionType Type2>
@@ -973,6 +1033,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 
 			// A constraint will be created
 			outConstraintCreated = true;
+			ioContactAllocator.mNumContactPoints += output_cm->mNumContactPoints;
 
 			ContactConstraint &constraint = mConstraints[constraint_idx];
 			new (&constraint) ContactConstraint();
@@ -1170,6 +1231,7 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 
 		// We will create a contact constraint
 		contact_constraint_created = true;
+		ioContactAllocator.mNumContactPoints += uint(num_contact_points);
 
 		ContactConstraint &constraint = mConstraints[constraint_idx];
 		new (&constraint) ContactConstraint();
@@ -1671,12 +1733,439 @@ JPH_INLINE void ContactConstraintManager::sWarmStartConstraint(ContactConstraint
 	}
 }
 
+template <EMotionType Type1, EMotionType Type2>
+JPH_INLINE void ContactConstraintManager::sWarmStartPacked(const SolverContactHeader &inHdr, SolverVelPoint *ioPts, float inWarmStartImpulseRatio)
+{
+	const Vec3 ws_normal = Vec3::sLoadFloat3Unsafe(inHdr.mNormal);
+	const Vec3 t1 = Vec3::sLoadFloat3Unsafe(inHdr.mTangent1);
+	const Vec3 t2 = Vec3::sLoadFloat3Unsafe(inHdr.mTangent2);
+	const bool has_friction = (inHdr.mFlags & 1) != 0;
+	const bool has_dof_lock = (inHdr.mFlags & 4) != 0;
+
+	Vec3 v1, w1, v2, w2;
+	Vec3 mask1 = Vec3::sZero(), mask2 = Vec3::sZero();
+	if constexpr (Type1 == EMotionType::Dynamic)
+	{
+		v1 = inHdr.mMP1->mLinearVelocity;
+		w1 = inHdr.mMP1->mAngularVelocity;
+		if (has_dof_lock)
+			mask1 = Vec3(inHdr.mMP1->GetLinearDOFsMask().ReinterpretAsFloat());
+	}
+	if constexpr (Type2 == EMotionType::Dynamic)
+	{
+		v2 = inHdr.mMP2->mLinearVelocity;
+		w2 = inHdr.mMP2->mAngularVelocity;
+		if (has_dof_lock)
+			mask2 = Vec3(inHdr.mMP2->GetLinearDOFsMask().ReinterpretAsFloat());
+	}
+
+	const uint32 num_pts = inHdr.mNumPoints;
+	bool any_applied = false;
+	for (uint32 i = 0; i < num_pts; ++i)
+	{
+		SolverVelPoint &pt = ioPts[i];
+		if (has_friction)
+		{
+			const float lf1 = pt.mLambdaF1 * inWarmStartImpulseRatio;
+			const float lf2 = pt.mLambdaF2 * inWarmStartImpulseRatio;
+			pt.mLambdaF1 = lf1;
+			pt.mLambdaF2 = lf2;
+			if (lf1 != 0.0f || lf2 != 0.0f)
+			{
+				any_applied = true;
+				const Vec3 lin_imp = t1 * lf1 + t2 * lf2;
+				if constexpr (Type1 == EMotionType::Dynamic)
+				{
+					v1 -= inHdr.mInvMass1 * lin_imp;
+					if (has_dof_lock) v1 = Vec3::sAnd(v1, mask1);
+					w1 -= lf1 * Vec3::sLoadFloat3Unsafe(pt.mInvI1_R1xT1) + lf2 * Vec3::sLoadFloat3Unsafe(pt.mInvI1_R1xT2);
+				}
+				if constexpr (Type2 == EMotionType::Dynamic)
+				{
+					v2 += inHdr.mInvMass2 * lin_imp;
+					if (has_dof_lock) v2 = Vec3::sAnd(v2, mask2);
+					w2 += lf1 * Vec3::sLoadFloat3Unsafe(pt.mInvI2_R2xT1) + lf2 * Vec3::sLoadFloat3Unsafe(pt.mInvI2_R2xT2);
+				}
+			}
+		}
+
+		const float ln = pt.mLambdaN * inWarmStartImpulseRatio;
+		pt.mLambdaN = ln;
+		if (ln != 0.0f)
+		{
+			any_applied = true;
+			if constexpr (Type1 == EMotionType::Dynamic)
+			{
+				v1 -= (ln * inHdr.mInvMass1) * ws_normal;
+				if (has_dof_lock) v1 = Vec3::sAnd(v1, mask1);
+				w1 -= ln * Vec3::sLoadFloat3Unsafe(pt.mInvI1_R1xN);
+			}
+			if constexpr (Type2 == EMotionType::Dynamic)
+			{
+				v2 += (ln * inHdr.mInvMass2) * ws_normal;
+				if (has_dof_lock) v2 = Vec3::sAnd(v2, mask2);
+				w2 += ln * Vec3::sLoadFloat3Unsafe(pt.mInvI2_R2xN);
+			}
+		}
+	}
+
+	if (any_applied)
+	{
+		if constexpr (Type1 == EMotionType::Dynamic)
+		{
+			inHdr.mMP1->mLinearVelocity = v1;
+			inHdr.mMP1->mAngularVelocity = w1;
+		}
+		if constexpr (Type2 == EMotionType::Dynamic)
+		{
+			inHdr.mMP2->mLinearVelocity = v2;
+			inHdr.mMP2->mAngularVelocity = w2;
+		}
+	}
+}
+
+template <EMotionType Type1, EMotionType Type2, bool HasDofLock>
+JPH_INLINE bool ContactConstraintManager::sSolveVelocityPackedImpl(const SolverContactHeader &inHdr, SolverVelPoint *ioPts)
+{
+	Vec3 v1 = Vec3::sZero(), w1 = Vec3::sZero();
+	Vec3 v2 = Vec3::sZero(), w2 = Vec3::sZero();
+	Vec3 mask1 = Vec3::sZero(), mask2 = Vec3::sZero();
+
+	if constexpr (Type1 != EMotionType::Static)
+	{
+		v1 = inHdr.mMP1->mLinearVelocity;
+		w1 = inHdr.mMP1->mAngularVelocity;
+		if constexpr (Type1 == EMotionType::Dynamic && HasDofLock)
+			mask1 = Vec3(inHdr.mMP1->GetLinearDOFsMask().ReinterpretAsFloat());
+	}
+	if constexpr (Type2 != EMotionType::Static)
+	{
+		v2 = inHdr.mMP2->mLinearVelocity;
+		w2 = inHdr.mMP2->mAngularVelocity;
+		if constexpr (Type2 == EMotionType::Dynamic && HasDofLock)
+			mask2 = Vec3(inHdr.mMP2->GetLinearDOFsMask().ReinterpretAsFloat());
+	}
+
+	const uint32 num_pts = inHdr.mNumPoints;
+	bool any_impulse_applied = false;
+
+	// 1. Friction pass (skipped completely when friction is disabled)
+	if ((inHdr.mFlags & 1) != 0)
+	{
+		const Vec3 t1 = Vec3::sLoadFloat3Unsafe(inHdr.mTangent1);
+		const Vec3 t2 = Vec3::sLoadFloat3Unsafe(inHdr.mTangent2);
+		const float mu = inHdr.mCombinedFriction;
+		const bool has_f_bias = (inHdr.mFlags & 2) != 0;
+
+		for (uint32 i = 0; i < num_pts; ++i)
+		{
+			SolverVelPoint &pt = ioPts[i];
+			float jv1, jv2;
+			if constexpr (Type1 != EMotionType::Static && Type2 != EMotionType::Static)
+			{
+				const Vec3 dv = v1 - v2;
+				jv1 = t1.Dot(dv) + Vec3::sLoadFloat3Unsafe(pt.mR1xT1).Dot(w1) - Vec3::sLoadFloat3Unsafe(pt.mR2xT1).Dot(w2);
+				jv2 = t2.Dot(dv) + Vec3::sLoadFloat3Unsafe(pt.mR1xT2).Dot(w1) - Vec3::sLoadFloat3Unsafe(pt.mR2xT2).Dot(w2);
+			}
+			else if constexpr (Type1 != EMotionType::Static)
+			{
+				jv1 = t1.Dot(v1) + Vec3::sLoadFloat3Unsafe(pt.mR1xT1).Dot(w1);
+				jv2 = t2.Dot(v1) + Vec3::sLoadFloat3Unsafe(pt.mR1xT2).Dot(w1);
+			}
+			else
+			{
+				jv1 = -(t1.Dot(v2) + Vec3::sLoadFloat3Unsafe(pt.mR2xT1).Dot(w2));
+				jv2 = -(t2.Dot(v2) + Vec3::sLoadFloat3Unsafe(pt.mR2xT2).Dot(w2));
+			}
+
+			if (has_f_bias)
+			{
+				jv1 -= pt.mBiasF1;
+				jv2 -= pt.mBiasF2;
+			}
+
+			float l1 = pt.mLambdaF1 + pt.mEffMassF1 * jv1;
+			float l2 = pt.mLambdaF2 + pt.mEffMassF2 * jv2;
+			const float sq = l1 * l1 + l2 * l2;
+			const float max_f = mu * pt.mLambdaN;
+			if (sq > max_f * max_f)
+			{
+				const float scale = max_f / sqrt(sq);
+				l1 *= scale;
+				l2 *= scale;
+			}
+
+			const float d1 = l1 - pt.mLambdaF1;
+			const float d2 = l2 - pt.mLambdaF2;
+			pt.mLambdaF1 = l1;
+			pt.mLambdaF2 = l2;
+			any_impulse_applied |= (d1 != 0.0f) | (d2 != 0.0f);
+
+			const Vec3 lin_imp = t1 * d1 + t2 * d2;
+			if constexpr (Type1 == EMotionType::Dynamic)
+			{
+				v1 -= inHdr.mInvMass1 * lin_imp;
+				if constexpr (HasDofLock) v1 = Vec3::sAnd(v1, mask1);
+				w1 -= d1 * Vec3::sLoadFloat3Unsafe(pt.mInvI1_R1xT1) + d2 * Vec3::sLoadFloat3Unsafe(pt.mInvI1_R1xT2);
+			}
+			if constexpr (Type2 == EMotionType::Dynamic)
+			{
+				v2 += inHdr.mInvMass2 * lin_imp;
+				if constexpr (HasDofLock) v2 = Vec3::sAnd(v2, mask2);
+				w2 += d1 * Vec3::sLoadFloat3Unsafe(pt.mInvI2_R2xT1) + d2 * Vec3::sLoadFloat3Unsafe(pt.mInvI2_R2xT2);
+			}
+		}
+	}
+
+	// 2. Non-penetration pass (branchless FMA in registers)
+	const Vec3 ws_normal = Vec3::sLoadFloat3Unsafe(inHdr.mNormal);
+	const Vec3 n_inv_m1 = ws_normal * inHdr.mInvMass1;
+	const Vec3 n_inv_m2 = ws_normal * inHdr.mInvMass2;
+
+	for (uint32 i = 0; i < num_pts; ++i)
+	{
+		SolverVelPoint &pt = ioPts[i];
+		float jv;
+		if constexpr (Type1 != EMotionType::Static && Type2 != EMotionType::Static)
+			jv = ws_normal.Dot(v1 - v2) + Vec3::sLoadFloat3Unsafe(pt.mR1xN).Dot(w1) - Vec3::sLoadFloat3Unsafe(pt.mR2xN).Dot(w2);
+		else if constexpr (Type1 != EMotionType::Static)
+			jv = ws_normal.Dot(v1) + Vec3::sLoadFloat3Unsafe(pt.mR1xN).Dot(w1);
+		else
+			jv = -(ws_normal.Dot(v2) + Vec3::sLoadFloat3Unsafe(pt.mR2xN).Dot(w2));
+
+		const float new_l = max(0.0f, pt.mLambdaN + pt.mEffMassN * (jv - pt.mBiasN));
+		const float dl = new_l - pt.mLambdaN;
+		pt.mLambdaN = new_l;
+		any_impulse_applied |= (dl != 0.0f);
+
+		if constexpr (Type1 == EMotionType::Dynamic)
+		{
+			v1 -= dl * n_inv_m1;
+			if constexpr (HasDofLock) v1 = Vec3::sAnd(v1, mask1);
+			w1 -= dl * Vec3::sLoadFloat3Unsafe(pt.mInvI1_R1xN);
+		}
+		if constexpr (Type2 == EMotionType::Dynamic)
+		{
+			v2 += dl * n_inv_m2;
+			if constexpr (HasDofLock) v2 = Vec3::sAnd(v2, mask2);
+			w2 += dl * Vec3::sLoadFloat3Unsafe(pt.mInvI2_R2xN);
+		}
+	}
+
+	if (any_impulse_applied)
+	{
+		if constexpr (Type1 == EMotionType::Dynamic)
+		{
+			inHdr.mMP1->mLinearVelocity = v1;
+			inHdr.mMP1->mAngularVelocity = w1;
+		}
+		if constexpr (Type2 == EMotionType::Dynamic)
+		{
+			inHdr.mMP2->mLinearVelocity = v2;
+			inHdr.mMP2->mAngularVelocity = w2;
+		}
+	}
+
+	return any_impulse_applied;
+}
+
+template <EMotionType Type1, EMotionType Type2>
+JPH_INLINE bool ContactConstraintManager::sSolveVelocityPacked(const SolverContactHeader &inHdr, SolverVelPoint *ioPts)
+{
+	if ((inHdr.mFlags & 4) == 0)
+		return sSolveVelocityPackedImpl<Type1, Type2, false>(inHdr, ioPts);
+	return sSolveVelocityPackedImpl<Type1, Type2, true>(inHdr, ioPts);
+}
+
 template <class MotionPropertiesCallback>
-void ContactConstraintManager::WarmStartVelocityConstraints(const uint32 *inConstraintIdxBegin, const uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback)
+void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback)
 {
 	JPH_PROFILE_FUNCTION();
 
+	const uint32 count = uint32(inConstraintIdxEnd - inConstraintIdxBegin);
+	if (count == 0)
+		return;
+
 	const bool do_prefetch = (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 2) != 0;
+
+	// Stage 6E: Pack batch sequentially into compact solver buffers during WarmStart (1 pass)
+	// so all subsequent velocity iterations, StoreAppliedImpulses, and PositionSolve walk linearly with zero Body* chases.
+	// Skip tiny islands (<4 constraints) to avoid atomic contention, copy overhead, and false sharing on 1-body floor islands.
+	// Reserve +1 header guard slot (96 B > 64 B) and +2 point guard slots (360 B / 64 B) between batches to eliminate cross-thread false sharing.
+	if (count >= 4 && (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 16) != 0 && mSolverHeaderCap > 0)
+	{
+		uint32 batch_pts = 0;
+		for (uint32 k = 0; k < count; ++k)
+		{
+			if (do_prefetch && k + 2 < count)
+				PlayForgePrefetch(&mConstraints[inConstraintIdxBegin[k + 2]]);
+			batch_pts += uint32(mConstraints[inConstraintIdxBegin[k]].mContactPoints.size());
+		}
+
+		const uint32 hdr_base = mSolverHeaderCount.fetch_add(count + 1u, memory_order_relaxed);
+		const uint32 pt_base = mSolverPointCount.fetch_add(batch_pts + 2u, memory_order_relaxed);
+		if (hdr_base + count <= mSolverHeaderCap && pt_base + batch_pts <= mSolverPointCap)
+		{
+			SolverContactHeader *hdr_out = mSolverHeaders.data() + hdr_base;
+			SolverVelPoint *vel_out = mSolverVelPoints.data() + pt_base;
+			SolverPosPoint *pos_out = mSolverPosPoints.data() + pt_base;
+			uint32 pt_cur = pt_base;
+
+			for (uint32 k = 0; k < count; ++k)
+			{
+				if (do_prefetch)
+				{
+					if (k + 2 < count)
+					{
+						const char *pf_c = reinterpret_cast<const char *>(&mConstraints[inConstraintIdxBegin[k + 2]]);
+						PlayForgePrefetch(pf_c);
+						PlayForgePrefetch(pf_c + 64);
+						PlayForgePrefetch(pf_c + 128);
+					}
+					if (k + 1 < count)
+					{
+						const ContactConstraint &next_c = mConstraints[inConstraintIdxBegin[k + 1]];
+						PlayForgePrefetch(next_c.mBody1);
+						PlayForgePrefetch(next_c.mBody2);
+					}
+				}
+
+				const ContactConstraint &src = mConstraints[inConstraintIdxBegin[k]];
+				Body *body1 = src.mBody1;
+				Body *body2 = src.mBody2;
+				const EMotionType mt1 = body1->GetMotionType();
+				const EMotionType mt2 = body2->GetMotionType();
+				MotionProperties *mp1 = body1->GetMotionPropertiesUnchecked();
+				MotionProperties *mp2 = body2->GetMotionPropertiesUnchecked();
+
+				Vec3 t1, t2;
+				src.GetTangents(t1, t2);
+
+				SolverContactHeader &hdr = hdr_out[k];
+				hdr.mMP1 = mp1;
+				hdr.mMP2 = mp2;
+				hdr.mBody1 = body1;
+				hdr.mBody2 = body2;
+				hdr.mNormal = src.mWorldSpaceNormal;
+				hdr.mCombinedFriction = src.mCombinedFriction;
+				t1.StoreFloat3(&hdr.mTangent1);
+				hdr.mInvMass1 = src.mInvMass1;
+				t2.StoreFloat3(&hdr.mTangent2);
+				hdr.mInvMass2 = src.mInvMass2;
+				hdr.mFirstPoint = pt_cur;
+				hdr.mInvInertiaScale1 = src.mInvInertiaScale1;
+				hdr.mInvInertiaScale2 = src.mInvInertiaScale2;
+				const uint32 np = uint32(src.mContactPoints.size());
+				hdr.mNumPoints = uint8(np);
+
+				uint8 pair_type = 0;
+				if (mt1 == EMotionType::Dynamic)
+				{
+					if (mt2 == EMotionType::Dynamic) pair_type = 0;
+					else if (mt2 == EMotionType::Static) pair_type = 1;
+					else pair_type = 3;
+				}
+				else if (mt1 == EMotionType::Static)
+				{
+					pair_type = 2;
+				}
+				else
+				{
+					pair_type = 4;
+				}
+				hdr.mMotionPairType = pair_type;
+
+				uint8 flags = 0;
+				if ((mp1 != nullptr && (uint8(mp1->GetAllowedDOFs()) & 0x07u) != 0x07u)
+					|| (mp2 != nullptr && (uint8(mp2->GetAllowedDOFs()) & 0x07u) != 0x07u))
+					flags |= 4;
+
+				SolverVelPoint *vp_base = vel_out + (pt_cur - pt_base);
+				SolverPosPoint *pp_base = pos_out + (pt_cur - pt_base);
+				for (uint32 i = 0; i < np; ++i)
+				{
+					const WorldContactPoint &wcp = src.mContactPoints[i];
+					SolverVelPoint &vp = vp_base[i];
+					const AxisConstraintPart &np_c = wcp.mNonPenetrationConstraint;
+					const AxisConstraintPart &f1_c = wcp.mFrictionConstraint1;
+					const AxisConstraintPart &f2_c = wcp.mFrictionConstraint2;
+
+					vp.mR1xN = np_c.mR1PlusUxAxis;
+					vp.mR2xN = np_c.mR2xAxis;
+					vp.mInvI1_R1xN = np_c.mInvI1_R1PlusUxAxis;
+					vp.mInvI2_R2xN = np_c.mInvI2_R2xAxis;
+					vp.mEffMassN = np_c.mEffectiveMass;
+					vp.mBiasN = np_c.mSpringPart.GetBias(0.0f);
+					vp.mLambdaN = np_c.mTotalLambda;
+
+					const bool pt_has_f = f1_c.IsActive() || f2_c.IsActive();
+					if (pt_has_f)
+					{
+						flags |= 1;
+						vp.mR1xT1 = f1_c.mR1PlusUxAxis;
+						vp.mR2xT1 = f1_c.mR2xAxis;
+						vp.mInvI1_R1xT1 = f1_c.mInvI1_R1PlusUxAxis;
+						vp.mInvI2_R2xT1 = f1_c.mInvI2_R2xAxis;
+						vp.mEffMassF1 = f1_c.mEffectiveMass;
+						vp.mBiasF1 = f1_c.mSpringPart.GetBias(0.0f);
+						vp.mLambdaF1 = f1_c.mTotalLambda;
+
+						vp.mR1xT2 = f2_c.mR1PlusUxAxis;
+						vp.mR2xT2 = f2_c.mR2xAxis;
+						vp.mInvI1_R1xT2 = f2_c.mInvI1_R1PlusUxAxis;
+						vp.mInvI2_R2xT2 = f2_c.mInvI2_R2xAxis;
+						vp.mEffMassF2 = f2_c.mEffectiveMass;
+						vp.mBiasF2 = f2_c.mSpringPart.GetBias(0.0f);
+						vp.mLambdaF2 = f2_c.mTotalLambda;
+
+						if (vp.mBiasF1 != 0.0f || vp.mBiasF2 != 0.0f)
+							flags |= 2;
+					}
+					else
+					{
+						vp.mEffMassF1 = 0.0f;
+						vp.mBiasF1 = 0.0f;
+						vp.mLambdaF1 = 0.0f;
+						vp.mEffMassF2 = 0.0f;
+						vp.mBiasF2 = 0.0f;
+						vp.mLambdaF2 = 0.0f;
+					}
+
+					SolverPosPoint &pp = pp_base[i];
+					pp.mCachedPoint = wcp.mContactPoint;
+					pp.mLocalPos1 = wcp.mContactPoint->mPosition1;
+					pp.mLocalPos2 = wcp.mContactPoint->mPosition2;
+				}
+				hdr.mFlags = flags;
+				pt_cur += np;
+
+				// Tag index with packed slot for all subsequent iterations
+				inConstraintIdxBegin[k] = (hdr_base + k) | cPackedConstraintFlag;
+
+				// Run register-cached warm start + solver steps callback
+				if (mt1 == EMotionType::Dynamic)
+				{
+					if (mt2 == EMotionType::Dynamic)
+					{
+						sWarmStartPacked<EMotionType::Dynamic, EMotionType::Dynamic>(hdr, vp_base, inWarmStartImpulseRatio);
+						ioCallback(mp2);
+					}
+					else
+					{
+						sWarmStartPacked<EMotionType::Dynamic, EMotionType::Static>(hdr, vp_base, inWarmStartImpulseRatio);
+					}
+					ioCallback(mp1);
+				}
+				else
+				{
+					JPH_ASSERT(mt2 == EMotionType::Dynamic);
+					sWarmStartPacked<EMotionType::Static, EMotionType::Dynamic>(hdr, vp_base, inWarmStartImpulseRatio);
+					ioCallback(mp2);
+				}
+			}
+			return;
+		}
+	}
 
 	for (const uint32 *constraint_idx = inConstraintIdxBegin; constraint_idx < inConstraintIdxEnd; ++constraint_idx)
 	{
@@ -1735,8 +2224,8 @@ void ContactConstraintManager::WarmStartVelocityConstraints(const uint32 *inCons
 }
 
 // Specialize for the two body callback types
-template void ContactConstraintManager::WarmStartVelocityConstraints<CalculateSolverSteps>(const uint32 *inConstraintIdxBegin, const uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, CalculateSolverSteps &ioCallback);
-template void ContactConstraintManager::WarmStartVelocityConstraints<DummyCalculateSolverSteps>(const uint32 *inConstraintIdxBegin, const uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, DummyCalculateSolverSteps &ioCallback);
+template void ContactConstraintManager::WarmStartVelocityConstraints<CalculateSolverSteps>(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, CalculateSolverSteps &ioCallback);
+template void ContactConstraintManager::WarmStartVelocityConstraints<DummyCalculateSolverSteps>(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, DummyCalculateSolverSteps &ioCallback);
 
 template <EMotionType Type1, EMotionType Type2>
 JPH_INLINE bool ContactConstraintManager::sSolveVelocityConstraint(ContactConstraint &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2)
@@ -1796,9 +2285,65 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 {
 	JPH_PROFILE_FUNCTION();
 
-	bool any_impulse_applied = false;
+	const uint32 count = uint32(inConstraintIdxEnd - inConstraintIdxBegin);
+	if (count == 0)
+		return false;
 
+	bool any_impulse_applied = false;
 	const bool do_prefetch = (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 2) != 0;
+
+	// Stage 6E: Zero-indirection sequential register-cached velocity solver
+	if ((inConstraintIdxBegin[0] & cPackedConstraintFlag) != 0)
+	{
+		const uint32 base = inConstraintIdxBegin[0] & ~cPackedConstraintFlag;
+		const bool contiguous = ((inConstraintIdxBegin[count - 1] & ~cPackedConstraintFlag) == base + count - 1);
+		SolverContactHeader *hdr_all = mSolverHeaders.data();
+		SolverVelPoint *pts_all = mSolverVelPoints.data();
+
+		if (contiguous)
+		{
+			const SolverContactHeader *hdr_arr = hdr_all + base;
+			for (uint32 k = 0; k < count; ++k)
+			{
+				if (do_prefetch && k + 2 < count)
+				{
+					const SolverContactHeader &pf = hdr_arr[k + 2];
+					if (pf.mMP1 != nullptr) PlayForgePrefetch(pf.mMP1);
+					if (pf.mMP2 != nullptr) PlayForgePrefetch(pf.mMP2);
+				}
+
+				const SolverContactHeader &hdr = hdr_arr[k];
+				SolverVelPoint *pts = pts_all + hdr.mFirstPoint;
+				switch (hdr.mMotionPairType)
+				{
+				case 0: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Dynamic>(hdr, pts); break;
+				case 1: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Static>(hdr, pts); break;
+				case 2: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Static, EMotionType::Dynamic>(hdr, pts); break;
+				case 3: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Kinematic>(hdr, pts); break;
+				case 4: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Kinematic, EMotionType::Dynamic>(hdr, pts); break;
+				default: JPH_ASSERT(false); break;
+				}
+			}
+		}
+		else
+		{
+			for (uint32 k = 0; k < count; ++k)
+			{
+				const SolverContactHeader &hdr = hdr_all[inConstraintIdxBegin[k] & ~cPackedConstraintFlag];
+				SolverVelPoint *pts = pts_all + hdr.mFirstPoint;
+				switch (hdr.mMotionPairType)
+				{
+				case 0: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Dynamic>(hdr, pts); break;
+				case 1: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Static>(hdr, pts); break;
+				case 2: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Static, EMotionType::Dynamic>(hdr, pts); break;
+				case 3: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Dynamic, EMotionType::Kinematic>(hdr, pts); break;
+				case 4: any_impulse_applied |= sSolveVelocityPacked<EMotionType::Kinematic, EMotionType::Dynamic>(hdr, pts); break;
+				default: JPH_ASSERT(false); break;
+				}
+			}
+		}
+		return any_impulse_applied;
+	}
 
 	for (const uint32 *constraint_idx = inConstraintIdxBegin; constraint_idx < inConstraintIdxEnd; ++constraint_idx)
 	{
@@ -1875,6 +2420,48 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 
 void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintIdxBegin, const uint32 *inConstraintIdxEnd) const
 {
+	const uint32 count = uint32(inConstraintIdxEnd - inConstraintIdxBegin);
+	if (count == 0)
+		return;
+
+	if ((inConstraintIdxBegin[0] & cPackedConstraintFlag) != 0)
+	{
+		const uint32 base = inConstraintIdxBegin[0] & ~cPackedConstraintFlag;
+		const bool contiguous = ((inConstraintIdxBegin[count - 1] & ~cPackedConstraintFlag) == base + count - 1);
+		const SolverContactHeader *hdr_all = mSolverHeaders.data();
+		const SolverVelPoint *vp_all = mSolverVelPoints.data();
+		const SolverPosPoint *pp_all = mSolverPosPoints.data();
+		if (contiguous)
+		{
+			const uint32 first_pt = hdr_all[base].mFirstPoint;
+			const SolverContactHeader &last_hdr = hdr_all[base + count - 1];
+			const uint32 end_pt = last_hdr.mFirstPoint + last_hdr.mNumPoints;
+			for (uint32 p = first_pt; p < end_pt; ++p)
+			{
+				CachedContactPoint *cp = pp_all[p].mCachedPoint;
+				cp->mNonPenetrationLambda = vp_all[p].mLambdaN;
+				cp->mFrictionLambda[0] = vp_all[p].mLambdaF1;
+				cp->mFrictionLambda[1] = vp_all[p].mLambdaF2;
+			}
+		}
+		else
+		{
+			for (uint32 k = 0; k < count; ++k)
+			{
+				const SolverContactHeader &hdr = hdr_all[inConstraintIdxBegin[k] & ~cPackedConstraintFlag];
+				const uint32 end_pt = hdr.mFirstPoint + hdr.mNumPoints;
+				for (uint32 p = hdr.mFirstPoint; p < end_pt; ++p)
+				{
+					CachedContactPoint *cp = pp_all[p].mCachedPoint;
+					cp->mNonPenetrationLambda = vp_all[p].mLambdaN;
+					cp->mFrictionLambda[0] = vp_all[p].mLambdaF1;
+					cp->mFrictionLambda[1] = vp_all[p].mLambdaF2;
+				}
+			}
+		}
+		return;
+	}
+
 	// Copy back total applied impulse to cache for the next frame
 	for (const uint32 *constraint_idx = inConstraintIdxBegin; constraint_idx < inConstraintIdxEnd; ++constraint_idx)
 	{
@@ -1889,13 +2476,186 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 	}
 }
 
+template <bool Dyn1, bool Dyn2>
+static JPH_INLINE bool sSolvePositionFastPoints(
+	Body &body1,
+	Body &body2,
+	float inv_m1,
+	float inv_i_scale1,
+	float inv_m2,
+	float inv_i_scale2,
+	Vec3Arg ws_normal,
+	uint32 num_pts,
+	const Float3 *inLocalPos1,
+	const Float3 *inLocalPos2,
+	size_t inPosStrideBytes,
+	float inPenSlop,
+	float inMaxPenDist,
+	float inBaumgarte)
+{
+	const RMat44 transform1 = body1.GetCenterOfMassTransform();
+	const RMat44 transform2 = body2.GetCenterOfMassTransform();
+
+	bool have_inv_i1 = false;
+	bool have_inv_i2 = false;
+	bool rot1_dirty = false;
+	bool rot2_dirty = false;
+	Mat44 inv_i1;
+	Mat44 inv_i2;
+	bool any_applied = false;
+
+	const char *p1_ptr = reinterpret_cast<const char *>(inLocalPos1);
+	const char *p2_ptr = reinterpret_cast<const char *>(inLocalPos2);
+
+	for (uint32 i = 0; i < num_pts; ++i, p1_ptr += inPosStrideBytes, p2_ptr += inPosStrideBytes)
+	{
+		const RVec3 p1 = transform1 * Vec3::sLoadFloat3Unsafe(*reinterpret_cast<const Float3 *>(p1_ptr));
+		const RVec3 p2 = transform2 * Vec3::sLoadFloat3Unsafe(*reinterpret_cast<const Float3 *>(p2_ptr));
+		const float separation = max(Vec3(p2 - p1).Dot(ws_normal) + inPenSlop, -inMaxPenDist);
+		if (separation < 0.0f)
+		{
+			const RVec3 p = 0.5_r * (p1 + p2);
+			float inv_eff_mass = 0.0f;
+			Vec3 invI1_r1xN, invI2_r2xN;
+
+			if constexpr (Dyn1)
+			{
+				if (!have_inv_i1)
+				{
+					const MotionProperties *mp1 = body1.GetMotionPropertiesUnchecked();
+					inv_i1 = inv_i_scale1 * mp1->GetInverseInertiaForRotation(rot1_dirty ? Mat44::sRotation(body1.GetRotation()) : transform1.GetRotation());
+					have_inv_i1 = true;
+				}
+				const Vec3 r1 = Vec3(p - body1.GetCenterOfMassPosition());
+				const Vec3 r1xN = r1.Cross(ws_normal);
+				invI1_r1xN = inv_i1.Multiply3x3(r1xN);
+				inv_eff_mass += inv_m1 + invI1_r1xN.Dot(r1xN);
+			}
+			if constexpr (Dyn2)
+			{
+				if (!have_inv_i2)
+				{
+					const MotionProperties *mp2 = body2.GetMotionPropertiesUnchecked();
+					inv_i2 = inv_i_scale2 * mp2->GetInverseInertiaForRotation(rot2_dirty ? Mat44::sRotation(body2.GetRotation()) : transform2.GetRotation());
+					have_inv_i2 = true;
+				}
+				const Vec3 r2 = Vec3(p - body2.GetCenterOfMassPosition());
+				const Vec3 r2xN = r2.Cross(ws_normal);
+				invI2_r2xN = inv_i2.Multiply3x3(r2xN);
+				inv_eff_mass += inv_m2 + invI2_r2xN.Dot(r2xN);
+			}
+
+			if (inv_eff_mass != 0.0f)
+			{
+				const float eff_mass = 1.0f / inv_eff_mass;
+				const float lambda = -eff_mass * inBaumgarte * separation;
+				if constexpr (Dyn1)
+				{
+					body1.SubPositionStep((lambda * inv_m1) * ws_normal);
+					const Vec3 d_rot1 = lambda * invI1_r1xN;
+					body1.SubRotationStep(d_rot1);
+					if (i + 1 < num_pts && d_rot1.LengthSq() > 1.0e-4f)
+					{
+						rot1_dirty = true;
+						have_inv_i1 = false;
+					}
+				}
+				if constexpr (Dyn2)
+				{
+					body2.AddPositionStep((lambda * inv_m2) * ws_normal);
+					const Vec3 d_rot2 = lambda * invI2_r2xN;
+					body2.AddRotationStep(d_rot2);
+					if (i + 1 < num_pts && d_rot2.LengthSq() > 1.0e-4f)
+					{
+						rot2_dirty = true;
+						have_inv_i2 = false;
+					}
+				}
+				any_applied = true;
+			}
+		}
+	}
+
+	return any_applied;
+}
+
 bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstraintIdxBegin, const uint32 *inConstraintIdxEnd)
 {
 	JPH_PROFILE_FUNCTION();
 
-	bool any_impulse_applied = false;
+	const uint32 count = uint32(inConstraintIdxEnd - inConstraintIdxBegin);
+	if (count == 0)
+		return false;
 
+	bool any_impulse_applied = false;
 	const bool do_prefetch = (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 2) != 0;
+	const bool fast_pos = (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 32) != 0;
+	const float pen_slop = mPhysicsSettings.mPenetrationSlop;
+	const float max_pen = mPhysicsSettings.mMaxPenetrationDistance;
+	const float baumgarte = mPhysicsSettings.mBaumgarte;
+
+	// Packed path (when Stage 6E packed constraints during WarmStart)
+	if ((inConstraintIdxBegin[0] & cPackedConstraintFlag) != 0)
+	{
+		const uint32 base = inConstraintIdxBegin[0] & ~cPackedConstraintFlag;
+		const bool contiguous = ((inConstraintIdxBegin[count - 1] & ~cPackedConstraintFlag) == base + count - 1);
+		const SolverContactHeader *hdr_all = mSolverHeaders.data();
+		const SolverPosPoint *pp_all = mSolverPosPoints.data();
+
+		for (uint32 k = 0; k < count; ++k)
+		{
+			const uint32 hdr_idx = contiguous ? (base + k) : (inConstraintIdxBegin[k] & ~cPackedConstraintFlag);
+			if (do_prefetch && k + 2 < count)
+			{
+				const uint32 pf_idx = contiguous ? (base + k + 2) : (inConstraintIdxBegin[k + 2] & ~cPackedConstraintFlag);
+				const SolverContactHeader &pf = hdr_all[pf_idx];
+				PlayForgePrefetch(pf.mBody1);
+				PlayForgePrefetch(pf.mBody2);
+			}
+
+			const SolverContactHeader &hdr = hdr_all[hdr_idx];
+			const SolverPosPoint *pp = pp_all + hdr.mFirstPoint;
+			if (fast_pos)
+			{
+				const Vec3 ws_normal = Vec3::sLoadFloat3Unsafe(hdr.mNormal);
+				switch (hdr.mMotionPairType)
+				{
+				case 0:
+					any_impulse_applied |= sSolvePositionFastPoints<true, true>(*hdr.mBody1, *hdr.mBody2, hdr.mInvMass1, hdr.mInvInertiaScale1, hdr.mInvMass2, hdr.mInvInertiaScale2, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+					break;
+				case 1:
+				case 3:
+					any_impulse_applied |= sSolvePositionFastPoints<true, false>(*hdr.mBody1, *hdr.mBody2, hdr.mInvMass1, hdr.mInvInertiaScale1, hdr.mInvMass2, hdr.mInvInertiaScale2, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+					break;
+				default:
+					any_impulse_applied |= sSolvePositionFastPoints<false, true>(*hdr.mBody1, *hdr.mBody2, hdr.mInvMass1, hdr.mInvInertiaScale1, hdr.mInvMass2, hdr.mInvInertiaScale2, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+					break;
+				}
+			}
+			else
+			{
+				Body &body1 = *hdr.mBody1;
+				Body &body2 = *hdr.mBody2;
+				const RMat44 transform1 = body1.GetCenterOfMassTransform();
+				const RMat44 transform2 = body2.GetCenterOfMassTransform();
+				const Vec3 ws_normal = Vec3::sLoadFloat3Unsafe(hdr.mNormal);
+				for (uint32 i = 0; i < hdr.mNumPoints; ++i)
+				{
+					const RVec3 p1 = transform1 * Vec3::sLoadFloat3Unsafe(pp[i].mLocalPos1);
+					const RVec3 p2 = transform2 * Vec3::sLoadFloat3Unsafe(pp[i].mLocalPos2);
+					const float separation = max(Vec3(p2 - p1).Dot(ws_normal) + pen_slop, -max_pen);
+					if (separation < 0.0f)
+					{
+						WorldContactPoint tmp_wcp;
+						tmp_wcp.CalculateNonPenetrationConstraintProperties(body1, hdr.mInvMass1, hdr.mInvInertiaScale1, body2, hdr.mInvMass2, hdr.mInvInertiaScale2, p1, p2, ws_normal);
+						if (tmp_wcp.mNonPenetrationConstraint.SolvePositionConstraintWithMassOverride(body1, hdr.mInvMass1, body2, hdr.mInvMass2, ws_normal, separation, baumgarte))
+							any_impulse_applied = true;
+					}
+				}
+			}
+		}
+		return any_impulse_applied;
+	}
 
 	for (const uint32 *constraint_idx = inConstraintIdxBegin; constraint_idx < inConstraintIdxEnd; ++constraint_idx)
 	{
@@ -1922,11 +2682,34 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 		Body &body1 = *constraint.mBody1;
 		Body &body2 = *constraint.mBody2;
 
+		Vec3 ws_normal = constraint.GetWorldSpaceNormal();
+
+		if (fast_pos)
+		{
+			Float3 lp1[MaxContactPoints], lp2[MaxContactPoints];
+			const uint32 np = uint32(constraint.mContactPoints.size());
+			for (uint32 i = 0; i < np; ++i)
+			{
+				lp1[i] = constraint.mContactPoints[i].mContactPoint->mPosition1;
+				lp2[i] = constraint.mContactPoints[i].mContactPoint->mPosition2;
+			}
+			if (body1.IsDynamic())
+			{
+				if (body2.IsDynamic())
+					any_impulse_applied |= sSolvePositionFastPoints<true, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+				else
+					any_impulse_applied |= sSolvePositionFastPoints<true, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+			}
+			else
+			{
+				any_impulse_applied |= sSolvePositionFastPoints<false, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+			}
+			continue;
+		}
+
 		// Get transforms
 		RMat44 transform1 = body1.GetCenterOfMassTransform();
 		RMat44 transform2 = body2.GetCenterOfMassTransform();
-
-		Vec3 ws_normal = constraint.GetWorldSpaceNormal();
 
 		for (WorldContactPoint &wcp : constraint.mContactPoints)
 		{
@@ -1937,7 +2720,7 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 			// Calculate separation along the normal (negative if interpenetrating)
 			// Allow a little penetration by default (PhysicsSettings::mPenetrationSlop) to avoid jittering between contact/no-contact which wipes out the contact cache and warm start impulses
 			// Clamp penetration to a max PhysicsSettings::mMaxPenetrationDistance so that we don't apply a huge impulse if we're penetrating a lot
-			float separation = max(Vec3(p2 - p1).Dot(ws_normal) + mPhysicsSettings.mPenetrationSlop, -mPhysicsSettings.mMaxPenetrationDistance);
+			float separation = max(Vec3(p2 - p1).Dot(ws_normal) + pen_slop, -max_pen);
 
 			// Only enforce constraint when separation < 0 (otherwise we're apart)
 			if (separation < 0.0f)
@@ -1946,7 +2729,7 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 				wcp.CalculateNonPenetrationConstraintProperties(body1, constraint.mInvMass1, constraint.mInvInertiaScale1, body2, constraint.mInvMass2, constraint.mInvInertiaScale2, p1, p2, ws_normal);
 
 				// Solve position errors
-				if (wcp.mNonPenetrationConstraint.SolvePositionConstraintWithMassOverride(body1, constraint.mInvMass1, body2, constraint.mInvMass2, ws_normal, separation, mPhysicsSettings.mBaumgarte))
+				if (wcp.mNonPenetrationConstraint.SolvePositionConstraintWithMassOverride(body1, constraint.mInvMass1, body2, constraint.mInvMass2, ws_normal, separation, baumgarte))
 					any_impulse_applied = true;
 			}
 		}
@@ -1959,6 +2742,11 @@ void ContactConstraintManager::RecycleConstraintBuffer()
 {
 	// Reset constraint array
 	mNumConstraints = 0;
+	mTotalContactPoints = 0;
+	mSolverHeaderCount = 0;
+	mSolverPointCount = 0;
+	mSolverHeaderCap = 0;
+	mSolverPointCap = 0;
 }
 
 void ContactConstraintManager::FinishConstraintBuffer()
@@ -1967,6 +2755,11 @@ void ContactConstraintManager::FinishConstraintBuffer()
 	mUpdateContext->mTempAllocator->Free(mConstraints, mMaxConstraints * sizeof(ContactConstraint));
 	mConstraints = nullptr;
 	mNumConstraints = 0;
+	mTotalContactPoints = 0;
+	mSolverHeaderCount = 0;
+	mSolverPointCount = 0;
+	mSolverHeaderCap = 0;
+	mSolverPointCap = 0;
 
 	// Reset update context
 	mUpdateContext = nullptr;

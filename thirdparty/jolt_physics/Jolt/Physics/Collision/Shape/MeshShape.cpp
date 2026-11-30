@@ -31,6 +31,7 @@
 #include <Jolt/Geometry/Indexify.h>
 #include <Jolt/Geometry/Plane.h>
 #include <Jolt/Geometry/OrientedBox.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/TriangleSplitter/TriangleSplitterBinning.h>
 #include <Jolt/TriangleSplitter/TriangleSplitterMean.h>
 #include <Jolt/AABBTree/AABBTreeBuilder.h>
@@ -879,10 +880,130 @@ void MeshShape::CollideSoftBodyVertices(Mat44Arg inCenterOfMassTransform, Vec3Ar
 		}
 }
 
-void MeshShape::sCastConvexVsMesh(const ShapeCast &inShapeCast, const ShapeCastSettings &inShapeCastSettings, const Shape *inShape, Vec3Arg inScale, [[maybe_unused]] const ShapeFilter &inShapeFilter, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, CastShapeCollector &ioCollector)
+namespace
 {
-	JPH_PROFILE_FUNCTION();
+struct PlayForgeLazyCastConvexSlot
+{
+	alignas(CastConvexVsTriangles) uint8 mStorage[sizeof(CastConvexVsTriangles)];
+	bool mInUse = false;
+};
 
+struct PlayForgeLazyCollideConvexSlot
+{
+	alignas(CollideConvexVsTriangles) uint8 mStorage[sizeof(CollideConvexVsTriangles)];
+	bool mInUse = false;
+};
+
+#if defined(JPH_CPU_WASM) && !defined(__EMSCRIPTEN_PTHREADS__)
+static PlayForgeLazyCastConvexSlot s_pf_cast_convex_slot;
+static PlayForgeLazyCollideConvexSlot s_pf_collide_convex_slot;
+#else
+static thread_local PlayForgeLazyCastConvexSlot s_pf_cast_convex_slot;
+static thread_local PlayForgeLazyCollideConvexSlot s_pf_collide_convex_slot;
+#endif
+}
+
+template <bool Unscaled>
+void MeshShape::sWalkCastConvexVsMeshFast(const MeshShape *inShape, const ShapeCast &inShapeCast, const ShapeCastSettings &inShapeCastSettings, Vec3Arg inScale, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, CastShapeCollector &ioCollector)
+{
+	struct LightCastVisitor
+	{
+		LightCastVisitor(const ShapeCast &inSC, const ShapeCastSettings &inSettings, Vec3Arg inS, Mat44Arg inT2, const SubShapeIDCreator &inSub1, CastShapeCollector &ioCol) :
+			mShapeCast(inSC),
+			mSettings(inSettings),
+			mTransform2(inT2),
+			mScale(inS),
+			mSubShapeIDCreator1(inSub1),
+			mCollector(ioCol),
+			mBoxCenter(inSC.mShapeWorldBounds.GetCenter()),
+			mBoxExtent(inSC.mShapeWorldBounds.GetExtent())
+		{
+			mInvDirection.Set(inSC.mDirection);
+		}
+
+		~LightCastVisitor()
+		{
+			if (mCaster != nullptr)
+			{
+				if (mOwnsHeap)
+					delete mCaster;
+				else
+				{
+					mCaster->~CastConvexVsTriangles();
+					s_pf_cast_convex_slot.mInUse = false;
+				}
+			}
+		}
+
+		JPH_INLINE bool ShouldAbort() const
+		{
+			return mCollector.ShouldEarlyOut();
+		}
+
+		JPH_INLINE bool ShouldVisitNode(int inStackTop) const
+		{
+			return mDistanceStack[inStackTop] < mCollector.GetPositiveEarlyOutFraction();
+		}
+
+		JPH_INLINE int VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, int inStackTop)
+		{
+			Vec4 bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z;
+			if constexpr (Unscaled)
+			{
+				bounds_min_x = inBoundsMinX;
+				bounds_min_y = inBoundsMinY;
+				bounds_min_z = inBoundsMinZ;
+				bounds_max_x = inBoundsMaxX;
+				bounds_max_y = inBoundsMaxY;
+				bounds_max_z = inBoundsMaxZ;
+			}
+			else
+			{
+				AABox4Scale(mScale, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+			}
+			AABox4EnlargeWithExtent(mBoxExtent, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+			Vec4 distance = RayAABox4(mBoxCenter, mInvDirection, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+			return SortReverseAndStore(distance, mCollector.GetPositiveEarlyOutFraction(), ioProperties, &mDistanceStack[inStackTop]);
+		}
+
+		JPH_INLINE void VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, SubShapeID inSubShapeID2)
+		{
+			if (mCaster == nullptr)
+			{
+				if (!s_pf_cast_convex_slot.mInUse)
+				{
+					s_pf_cast_convex_slot.mInUse = true;
+					mCaster = new (s_pf_cast_convex_slot.mStorage) CastConvexVsTriangles(mShapeCast, mSettings, mScale, mTransform2, mSubShapeIDCreator1, mCollector);
+				}
+				else
+				{
+					mCaster = new CastConvexVsTriangles(mShapeCast, mSettings, mScale, mTransform2, mSubShapeIDCreator1, mCollector);
+					mOwnsHeap = true;
+				}
+			}
+			mCaster->Cast(inV0, inV1, inV2, inActiveEdges, inSubShapeID2);
+		}
+
+		const ShapeCast &		mShapeCast;
+		const ShapeCastSettings &mSettings;
+		const Mat44 &			mTransform2;
+		Vec3					mScale;
+		SubShapeIDCreator		mSubShapeIDCreator1;
+		CastShapeCollector &	mCollector;
+		RayInvDirection			mInvDirection;
+		Vec3					mBoxCenter;
+		Vec3					mBoxExtent;
+		CastConvexVsTriangles *	mCaster = nullptr;
+		bool					mOwnsHeap = false;
+		float					mDistanceStack[128];
+	};
+
+	LightCastVisitor visitor(inShapeCast, inShapeCastSettings, inScale, inCenterOfMassTransform2, inSubShapeIDCreator1, ioCollector);
+	inShape->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
+}
+
+PLAYFORGE_NOINLINE void MeshShape::sCastConvexVsMeshStock(const MeshShape *shape, const ShapeCast &inShapeCast, const ShapeCastSettings &inShapeCastSettings, Vec3Arg inScale, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, CastShapeCollector &ioCollector)
+{
 	struct Visitor : public CastConvexVsTriangles
 	{
 		using CastConvexVsTriangles::CastConvexVsTriangles;
@@ -921,17 +1042,33 @@ void MeshShape::sCastConvexVsMesh(const ShapeCast &inShapeCast, const ShapeCastS
 		RayInvDirection		mInvDirection;
 		Vec3				mBoxCenter;
 		Vec3				mBoxExtent;
-		float				mDistanceStack[NodeCodec::StackSize];
+		float				mDistanceStack[128];
 	};
-
-	JPH_ASSERT(inShape->GetSubType() == EShapeSubType::Mesh);
-	const MeshShape *shape = static_cast<const MeshShape *>(inShape);
 
 	Visitor visitor(inShapeCast, inShapeCastSettings, inScale, inCenterOfMassTransform2, inSubShapeIDCreator1, ioCollector);
 	visitor.mInvDirection.Set(inShapeCast.mDirection);
 	visitor.mBoxCenter = inShapeCast.mShapeWorldBounds.GetCenter();
 	visitor.mBoxExtent = inShapeCast.mShapeWorldBounds.GetExtent();
 	shape->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
+}
+
+void MeshShape::sCastConvexVsMesh(const ShapeCast &inShapeCast, const ShapeCastSettings &inShapeCastSettings, const Shape *inShape, Vec3Arg inScale, [[maybe_unused]] const ShapeFilter &inShapeFilter, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, CastShapeCollector &ioCollector)
+{
+	JPH_PROFILE_FUNCTION();
+
+	JPH_ASSERT(inShape->GetSubType() == EShapeSubType::Mesh);
+	const MeshShape *shape = static_cast<const MeshShape *>(inShape);
+
+	if ((g_playforge_stage6_flags.load(std::memory_order_relaxed) & 8) != 0)
+	{
+		if (ScaleHelpers::IsNotScaled(inScale))
+			sWalkCastConvexVsMeshFast<true>(shape, inShapeCast, inShapeCastSettings, inScale, inCenterOfMassTransform2, inSubShapeIDCreator1, inSubShapeIDCreator2, ioCollector);
+		else
+			sWalkCastConvexVsMeshFast<false>(shape, inShapeCast, inShapeCastSettings, inScale, inCenterOfMassTransform2, inSubShapeIDCreator1, inSubShapeIDCreator2, ioCollector);
+		return;
+	}
+
+	sCastConvexVsMeshStock(shape, inShapeCast, inShapeCastSettings, inScale, inCenterOfMassTransform2, inSubShapeIDCreator1, inSubShapeIDCreator2, ioCollector);
 }
 
 void MeshShape::sCastSphereVsMesh(const ShapeCast &inShapeCast, const ShapeCastSettings &inShapeCastSettings, const Shape *inShape, Vec3Arg inScale, [[maybe_unused]] const ShapeFilter &inShapeFilter, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, CastShapeCollector &ioCollector)
@@ -1120,16 +1257,105 @@ int MeshShape::GetTrianglesNext(GetTrianglesContext &ioContext, int inMaxTriangl
 	return context.mNumTrianglesFound;
 }
 
-void MeshShape::sCollideConvexVsMesh(const Shape *inShape1, const Shape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, [[maybe_unused]] const ShapeFilter &inShapeFilter)
+template <bool Unscaled>
+void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const MeshShape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector)
 {
-	JPH_PROFILE_FUNCTION();
+	struct LightCollideVisitor
+	{
+		LightCollideVisitor(const ConvexShape *inS1, Vec3Arg inSc1, Vec3Arg inSc2, Mat44Arg inT1, Mat44Arg inT2, const SubShapeID &inSub1, const CollideShapeSettings &inSettings, CollideShapeCollector &ioCol) :
+			mShape1(inS1),
+			mScale1(inSc1),
+			mScale2(inSc2),
+			mTransform1(inT1),
+			mTransform2(inT2),
+			mSubShapeID1(inSub1),
+			mSettings(inSettings),
+			mCollector(ioCol)
+		{
+			Mat44 inverse_transform2 = inT2.InversedRotationTranslation();
+			Mat44 transform1_to_2 = inverse_transform2 * inT1;
+			AABox bounds_of_1 = inS1->GetLocalBounds().Scaled(inSc1);
+			bounds_of_1.ExpandBy(Vec3::sReplicate(inSettings.mMaxSeparationDistance));
+			mBoundsOf1InSpaceOf2 = bounds_of_1.Transformed(transform1_to_2);
+		}
 
-	// Get the shapes
-	JPH_ASSERT(inShape1->GetType() == EShapeType::Convex);
-	JPH_ASSERT(inShape2->GetType() == EShapeType::Mesh);
-	const ConvexShape *shape1 = static_cast<const ConvexShape *>(inShape1);
-	const MeshShape *shape2 = static_cast<const MeshShape *>(inShape2);
+		~LightCollideVisitor()
+		{
+			if (mCollider != nullptr)
+			{
+				if (mOwnsHeap)
+					delete mCollider;
+				else
+				{
+					mCollider->~CollideConvexVsTriangles();
+					s_pf_collide_convex_slot.mInUse = false;
+				}
+			}
+		}
 
+		JPH_INLINE bool ShouldAbort() const
+		{
+			return mCollector.ShouldEarlyOut();
+		}
+
+		JPH_INLINE bool ShouldVisitNode([[maybe_unused]] int inStackTop) const
+		{
+			return true;
+		}
+
+		JPH_INLINE int VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, [[maybe_unused]] int inStackTop) const
+		{
+			if constexpr (Unscaled)
+			{
+				UVec4 collides = AABox4VsBox(mBoundsOf1InSpaceOf2, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+				return CountAndSortTrues(collides, ioProperties);
+			}
+			else
+			{
+				Vec4 bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z;
+				AABox4Scale(mScale2, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+				UVec4 collides = AABox4VsBox(mBoundsOf1InSpaceOf2, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+				return CountAndSortTrues(collides, ioProperties);
+			}
+		}
+
+		JPH_INLINE void VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, SubShapeID inSubShapeID2)
+		{
+			if (mCollider == nullptr)
+			{
+				if (!s_pf_collide_convex_slot.mInUse)
+				{
+					s_pf_collide_convex_slot.mInUse = true;
+					mCollider = new (s_pf_collide_convex_slot.mStorage) CollideConvexVsTriangles(mShape1, mScale1, mScale2, mTransform1, mTransform2, mSubShapeID1, mSettings, mCollector);
+				}
+				else
+				{
+					mCollider = new CollideConvexVsTriangles(mShape1, mScale1, mScale2, mTransform1, mTransform2, mSubShapeID1, mSettings, mCollector);
+					mOwnsHeap = true;
+				}
+			}
+			mCollider->Collide(inV0, inV1, inV2, inActiveEdges, inSubShapeID2);
+		}
+
+		const ConvexShape *			mShape1;
+		Vec3						mScale1;
+		Vec3						mScale2;
+		Mat44						mTransform1;
+		Mat44						mTransform2;
+		SubShapeID					mSubShapeID1;
+		const CollideShapeSettings &mSettings;
+		CollideShapeCollector &		mCollector;
+		AABox						mBoundsOf1InSpaceOf2;
+		CollideConvexVsTriangles *	mCollider = nullptr;
+		bool						mOwnsHeap = false;
+	};
+
+	LightCollideVisitor visitor(inShape1, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1.GetID(), inCollideShapeSettings, ioCollector);
+	inShape2->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
+}
+
+PLAYFORGE_NOINLINE void MeshShape::sCollideConvexVsMeshStock(const ConvexShape *shape1, const MeshShape *shape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector)
+{
 	struct Visitor : public CollideConvexVsTriangles
 	{
 		using CollideConvexVsTriangles::CollideConvexVsTriangles;
@@ -1163,6 +1389,28 @@ void MeshShape::sCollideConvexVsMesh(const Shape *inShape1, const Shape *inShape
 
 	Visitor visitor(shape1, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1.GetID(), inCollideShapeSettings, ioCollector);
 	shape2->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
+}
+
+void MeshShape::sCollideConvexVsMesh(const Shape *inShape1, const Shape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, [[maybe_unused]] const ShapeFilter &inShapeFilter)
+{
+	JPH_PROFILE_FUNCTION();
+
+	// Get the shapes
+	JPH_ASSERT(inShape1->GetType() == EShapeType::Convex);
+	JPH_ASSERT(inShape2->GetType() == EShapeType::Mesh);
+	const ConvexShape *shape1 = static_cast<const ConvexShape *>(inShape1);
+	const MeshShape *shape2 = static_cast<const MeshShape *>(inShape2);
+
+	if ((g_playforge_stage6_flags.load(std::memory_order_relaxed) & 8) != 0)
+	{
+		if (ScaleHelpers::IsNotScaled(inScale2))
+			sWalkCollideConvexVsMeshFast<true>(shape1, shape2, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1, inSubShapeIDCreator2, inCollideShapeSettings, ioCollector);
+		else
+			sWalkCollideConvexVsMeshFast<false>(shape1, shape2, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1, inSubShapeIDCreator2, inCollideShapeSettings, ioCollector);
+		return;
+	}
+
+	sCollideConvexVsMeshStock(shape1, shape2, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1, inSubShapeIDCreator2, inCollideShapeSettings, ioCollector);
 }
 
 void MeshShape::sCollideSphereVsMesh(const Shape *inShape1, const Shape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, [[maybe_unused]] const ShapeFilter &inShapeFilter)

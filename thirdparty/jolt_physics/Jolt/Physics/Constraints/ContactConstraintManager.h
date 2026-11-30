@@ -86,6 +86,7 @@ public:
 
 		uint					mNumBodyPairs = 0;													///< Total number of body pairs added using this allocator
 		uint					mNumManifolds = 0;													///< Total number of manifolds added using this allocator
+		uint					mNumContactPoints = 0;												///< Total number of contact points added using this allocator (Stage 6E)
 		EPhysicsUpdateError		mErrors = EPhysicsUpdateError::None;								///< Errors reported on this allocator
 	};
 
@@ -164,9 +165,22 @@ public:
 	/// Sort contact constraints deterministically
 	void						SortContacts(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd) const;
 
+	/// Prepare compact sequential solver buffers once contact count is finalized (Stage 6E/6F)
+	void						PrepareSolverBuffer();
+
+	/// Accumulate contact point count from a finished ContactAllocator (Stage 6E/6F)
+	void						AddContactPointsCount(uint inCount)									{ mTotalContactPoints.fetch_add(inCount, memory_order_relaxed); }
+
 	/// Get the affected bodies for a given constraint
 	inline void					GetAffectedBodies(uint32 inConstraintIdx, const Body *&outBody1, const Body *&outBody2) const
 	{
+		if ((inConstraintIdx & cPackedConstraintFlag) != 0)
+		{
+			const SolverContactHeader &hdr = mSolverHeaders[inConstraintIdx & ~cPackedConstraintFlag];
+			outBody1 = hdr.mBody1;
+			outBody2 = hdr.mBody2;
+			return;
+		}
 		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
 		outBody1 = constraint.mBody1;
 		outBody2 = constraint.mBody2;
@@ -174,7 +188,7 @@ public:
 
 	/// Apply last frame's impulses as an initial guess for this frame's impulses
 	template <class MotionPropertiesCallback>
-	void						WarmStartVelocityConstraints(const uint32 *inConstraintIdxBegin, const uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback);
+	void						WarmStartVelocityConstraints(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback);
 
 	/// Solve velocity constraints, when almost nothing changes this should only apply very small impulses
 	/// since we're warm starting with the total impulse applied in the last frame above.
@@ -506,6 +520,74 @@ private:
 	template <EMotionType Type1, EMotionType Type2>
 	JPH_INLINE static bool		sSolveVelocityConstraint(ContactConstraint &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2);
 
+	// Stage 6E/6F: Compact sequential solver buffers (allocated persistently, reused each step with zero TempAllocator LIFO impact)
+	static constexpr uint32		cPackedConstraintFlag = 0x80000000u;
+
+	struct alignas(16) SolverContactHeader
+	{
+		MotionProperties *		mMP1;
+		MotionProperties *		mMP2;
+		Body *					mBody1;
+		Body *					mBody2;
+		Float3					mNormal;
+		float					mCombinedFriction;
+		Float3					mTangent1;
+		float					mInvMass1;
+		Float3					mTangent2;
+		float					mInvMass2;
+		uint32					mFirstPoint;
+		float					mInvInertiaScale1;
+		float					mInvInertiaScale2;
+		uint8					mNumPoints;
+		uint8					mMotionPairType; // 0=DynDyn, 1=DynStat, 2=StatDyn, 3=DynKin, 4=KinDyn
+		uint8					mFlags;          // bit0=hasFriction, bit1=hasFrictionBias, bit2=hasDofLock
+		uint8					mPad;
+	};
+
+	struct SolverVelPoint
+	{
+		// Normal non-penetration axis
+		Float3					mR1xN;
+		Float3					mR2xN;
+		Float3					mInvI1_R1xN;
+		Float3					mInvI2_R2xN;
+		float					mEffMassN;
+		float					mBiasN;
+		float					mLambdaN;
+		// Friction tangent 1
+		Float3					mR1xT1;
+		Float3					mR2xT1;
+		Float3					mInvI1_R1xT1;
+		Float3					mInvI2_R2xT1;
+		float					mEffMassF1;
+		float					mBiasF1;
+		float					mLambdaF1;
+		// Friction tangent 2
+		Float3					mR1xT2;
+		Float3					mR2xT2;
+		Float3					mInvI1_R1xT2;
+		Float3					mInvI2_R2xT2;
+		float					mEffMassF2;
+		float					mBiasF2;
+		float					mLambdaF2;
+	};
+
+	struct SolverPosPoint
+	{
+		Float3					mLocalPos1;
+		Float3					mLocalPos2;
+		CachedContactPoint *	mCachedPoint;
+	};
+
+	template <EMotionType Type1, EMotionType Type2>
+	JPH_INLINE static void		sWarmStartPacked(const SolverContactHeader &inHdr, SolverVelPoint *ioPts, float inWarmStartImpulseRatio);
+
+	template <EMotionType Type1, EMotionType Type2, bool HasDofLock>
+	JPH_INLINE static bool		sSolveVelocityPackedImpl(const SolverContactHeader &inHdr, SolverVelPoint *ioPts);
+
+	template <EMotionType Type1, EMotionType Type2>
+	JPH_INLINE static bool		sSolveVelocityPacked(const SolverContactHeader &inHdr, SolverVelPoint *ioPts);
+
 	/// The main physics settings instance
 	const PhysicsSettings &		mPhysicsSettings;
 
@@ -520,6 +602,16 @@ private:
 	ContactConstraint *			mConstraints = nullptr;
 	uint32						mMaxConstraints = 0;
 	atomic<uint32>				mNumConstraints { 0 };
+	atomic<uint32>				mTotalContactPoints { 0 };
+
+	/// Compact sequential solver buffers (Stage 6E/6F)
+	Array<SolverContactHeader>	mSolverHeaders;
+	Array<SolverVelPoint>		mSolverVelPoints;
+	Array<SolverPosPoint>		mSolverPosPoints;
+	atomic<uint32>				mSolverHeaderCount { 0 };
+	atomic<uint32>				mSolverPointCount { 0 };
+	uint32						mSolverHeaderCap = 0;
+	uint32						mSolverPointCap = 0;
 
 	/// Context used for this physics update
 	PhysicsUpdateContext *		mUpdateContext;

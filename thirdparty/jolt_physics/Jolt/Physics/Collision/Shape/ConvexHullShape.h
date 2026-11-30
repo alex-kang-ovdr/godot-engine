@@ -161,8 +161,12 @@ private:
 
 	/// Classes for GetSupportFunction
 	class					HullNoConvex;
+	class					HullNoConvexCached;
 	class					HullWithConvex;
 	class					HullWithConvexScaled;
+
+	/// Precompute unscaled shrunk vertices and SoA SIMD arrays (Stage 6B)
+	void					CacheSupportPoints();
 
 	struct Face
 	{
@@ -193,6 +197,14 @@ private:
 	float					mConvexRadius = 0.0f;		///< Convex radius
 	float					mVolume;					///< Total volume of the convex hull
 	float					mInnerRadius = FLT_MAX;		///< Radius of the biggest sphere that fits entirely in the convex hull
+
+	// Stage 6B: Precomputed SoA vertex arrays (padded to multiple of 8) & precomputed unscaled shrunk vertices
+	Array<float>			mPointsSoaX;
+	Array<float>			mPointsSoaY;
+	Array<float>			mPointsSoaZ;
+	Array<float>			mShrunkSoaX;
+	Array<float>			mShrunkSoaY;
+	Array<float>			mShrunkSoaZ;
 
 #ifdef JPH_DEBUG_RENDERER
 	mutable DebugRenderer::GeometryRef mGeometry;
