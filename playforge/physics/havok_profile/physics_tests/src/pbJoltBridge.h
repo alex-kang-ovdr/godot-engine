@@ -16,4 +16,5 @@ extern "C"
 	typedef pbWorld* (__cdecl *PbCreateJoltWorldFn)(int threadCount, const char* customName, const float* colorRgba);
 	typedef void (__cdecl *PbDestroyJoltWorldFn)(pbWorld* pWorld);
 	typedef void (__cdecl *PbSetJoltConfigFn)(int allowSleep, int stage4Flags);
+	typedef void (__cdecl *PbSetJoltStageFlagsFn)(int stage4Flags, int stage5Flags, int stage6Flags);
 }

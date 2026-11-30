@@ -3,10 +3,11 @@ param(
     [string]$HavokRoot = "D:\HavokSDK\hk2025_1_1_r1",
     [string]$GodotEngineRepo = "D:\Github\GoDotProjects\godot-engine",
     [string]$JoltStockCommit = "ed003ce5",
-    [string]$JoltForgeCommit = "c1469f4b",
+    [string]$JoltForgeCommit = "b78c4070",
     [string]$VsVars = "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat",
     [switch]$UseWorkingTree,
     [switch]$ForgeOnly,
+    [switch]$WebWorkerOnly,
     [switch]$ForceRebuildLibs
 )
 
@@ -297,75 +298,116 @@ lib.exe /nologo /OUT:"$joltLib" "$joltObj\*.obj"
 
 # Stock Jolt (Godot 4.7.2 baseline: SSE2/x64 default without AVX2)
 $StockDll = Join-Path $BinDir "pb_jolt_stock.dll"
-if (-not $ForgeOnly -or -not (Test-Path $StockDll)) {
-    Build-JoltDll -Tag "stock" -JoltInc $JoltStockInc -ExtraFlags "" -OutDll $StockDll -CommitTag $JoltStockCommit
-}
-
-# Forge-Refactoring-Physics Jolt (/arch:AVX2 + Stage 3/4/4B/5/6)
 $ForgeDll = Join-Path $BinDir "pb_jolt_forge.dll"
-$forgeStamp = if ($UseWorkingTree) { "WORKING_TREE" } else { $JoltForgeCommit }
-Build-JoltDll -Tag "forge" -JoltInc $JoltForgeInc -ExtraFlags "/arch:AVX2 /DPB_JOLT_FORGE" -OutDll $ForgeDll -CommitTag $forgeStamp
-
-if ($ForgeOnly -and (Test-Path (Join-Path $BinDir "PhysicsBench_x64.exe"))) {
-    Write-Host ""
-    Write-Host "=== ForgeOnly Build Complete ==="
-    Get-Item $ForgeDll | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
-    exit 0
-}
-
-# 5. Build PhysicsBench_x64.exe (links Havok 2025.1.1 + Bullet 2.76 + Lib_Framework + dynamic Jolt DLLs)
 $ExeObjDir = Join-Path $ObjDir "exe"
-New-Item -ItemType Directory -Force $ExeObjDir | Out-Null
 $OutExe = Join-Path $BinDir "PhysicsBench_x64.exe"
 
-# Compile Havok 2025 adapter with Havok flags (/EHs-c- /fp:strict /D_HAS_EXCEPTIONS=0)
-$rspHk = Join-Path $ObjDir "havok2025_obj.rsp"
-Set-Content -Path $rspHk -Encoding ASCII -Value @(
-    "/nologo /c /O2 /Oi /Ot /MD /GR /EHs-c- /fp:strict /std:c++17 /W2"
-    "/DHK_SET_FP_CONTRACT_OFF /D_WIN32 /DWIN32 /D_WINDOWS /DNDEBUG /D_HAS_EXCEPTIONS=0 /D_CRT_SECURE_NO_WARNINGS"
-    "/D_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH /DHK_FORCE_INLINE_DEPTH_TO_ZERO /DHK_TARGET_NAME=X64Vs2022"
-    "/I`"$SrcDir`" /I`"$PtSrc`" /I`"$FwSrc`" /I`"$HavokInc`""
-    "/Fo`"$ExeObjDir\pbHavok2025World.obj`""
-    "`"$(Join-Path $SrcDir 'pbHavok2025World.cpp')`""
-)
-Invoke-MsvcBatch "pbHavok2025World" "cl.exe @`"$rspHk`""
+if (-not $WebWorkerOnly) {
+    if (-not $ForgeOnly -or -not (Test-Path $StockDll)) {
+        Build-JoltDll -Tag "stock" -JoltInc $JoltStockInc -ExtraFlags "" -OutDll $StockDll -CommitTag $JoltStockCommit
+    }
 
-# Compile main_bench + pbBullet276World + pbWorld + pbHull + pbBenchmark + pbClock64 (standard C++17 + /EHa for SEH)
-$rspMain = Join-Path $ObjDir "main_bench_obj.rsp"
-Set-Content -Path $rspMain -Encoding ASCII -Value @(
+    # Forge-Refactoring-Physics Jolt (/arch:AVX2 + Stage 3/4/4B/5/6)
+    $forgeStamp = if ($UseWorkingTree) { "WORKING_TREE" } else { $JoltForgeCommit }
+    Build-JoltDll -Tag "forge" -JoltInc $JoltForgeInc -ExtraFlags "/arch:AVX2 /DPB_JOLT_FORGE" -OutDll $ForgeDll -CommitTag $forgeStamp
+
+    if ($ForgeOnly -and (Test-Path $OutExe)) {
+        Write-Host ""
+        Write-Host "=== ForgeOnly Build Complete ==="
+        Get-Item $ForgeDll | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
+        exit 0
+    }
+
+    # 5. Build PhysicsBench_x64.exe (links Havok 2025.1.1 + Bullet 2.76 + Lib_Framework + dynamic Jolt DLLs)
+    New-Item -ItemType Directory -Force $ExeObjDir | Out-Null
+
+    # Compile Havok 2025 adapter with Havok flags (/EHs-c- /fp:strict /D_HAS_EXCEPTIONS=0)
+    $rspHk = Join-Path $ObjDir "havok2025_obj.rsp"
+    Set-Content -Path $rspHk -Encoding ASCII -Value @(
+        "/nologo /c /O2 /Oi /Ot /MD /GR /EHs-c- /fp:strict /std:c++17 /W2"
+        "/DHK_SET_FP_CONTRACT_OFF /D_WIN32 /DWIN32 /D_WINDOWS /DNDEBUG /D_HAS_EXCEPTIONS=0 /D_CRT_SECURE_NO_WARNINGS"
+        "/D_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH /DHK_FORCE_INLINE_DEPTH_TO_ZERO /DHK_TARGET_NAME=X64Vs2022"
+        "/I`"$SrcDir`" /I`"$PtSrc`" /I`"$FwSrc`" /I`"$HavokInc`""
+        "/Fo`"$ExeObjDir\pbHavok2025World.obj`""
+        "`"$(Join-Path $SrcDir 'pbHavok2025World.cpp')`""
+    )
+    Invoke-MsvcBatch "pbHavok2025World" "cl.exe @`"$rspHk`""
+
+    # Compile main_bench + pbBullet276World + pbWorld + pbHull + pbBenchmark + pbClock64 (standard C++17 + /EHa for SEH)
+    $rspMain = Join-Path $ObjDir "main_bench_obj.rsp"
+    Set-Content -Path $rspMain -Encoding ASCII -Value @(
+        "/nologo /c /MP /O2 /Oi /Ot /MD /GR /EHa /std:c++17 /W2"
+        "/D_WIN32 /DWIN32 /DNOMINMAX /DNDEBUG /D_CRT_SECURE_NO_WARNINGS"
+        "/D_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH /DHK_FORCE_INLINE_DEPTH_TO_ZERO /DHK_TARGET_NAME=X64Vs2022"
+        "/I`"$SrcDir`" /I`"$PtSrc`" /I`"$FwSrc`" /I`"$BulletSrc`" /I`"$HavokInc`""
+        "/Fo`"$($ExeObjDir -replace '\\','/')/`""
+        "`"$(Join-Path $SrcDir 'main_bench.cpp')`""
+        "`"$(Join-Path $SrcDir 'pbBullet276World.cpp')`""
+        "`"$(Join-Path $SrcDir 'pbClock64.cpp')`""
+        "`"$(Join-Path $PtSrc 'Physics\pbWorld.cpp')`""
+        "`"$(Join-Path $PtSrc 'Physics\pbHull.cpp')`""
+        "`"$(Join-Path $PtSrc 'Benchmarks\pbBenchmark.cpp')`""
+    )
+    Invoke-MsvcBatch "main_bench_objs" "cl.exe @`"$rspMain`""
+
+    $rspLink = Join-Path $ObjDir "link_exe.rsp"
+    Set-Content -Path $rspLink -Encoding ASCII -Value @(
+        "/nologo /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF /ignore:4221 /ignore:4049 /ignore:4099"
+        "/OUT:`"$OutExe`""
+        "/LIBPATH:`"$HavokLib`""
+        "`"$ExeObjDir\main_bench.obj`""
+        "`"$ExeObjDir\pbHavok2025World.obj`""
+        "`"$ExeObjDir\pbBullet276World.obj`""
+        "`"$ExeObjDir\pbClock64.obj`""
+        "`"$ExeObjDir\pbWorld.obj`""
+        "`"$ExeObjDir\pbHull.obj`""
+        "`"$ExeObjDir\pbBenchmark.obj`""
+        "`"$FwLib`""
+        "`"$BulletLib`""
+        "hkBase.lib hkSerialize.lib hkVisualize.lib hkGeometryUtilities.lib hkcdCollide.lib hkInternal.lib hknpPhysics.lib"
+        "opengl32.lib glu32.lib user32.lib gdi32.lib advapi32.lib ws2_32.lib psapi.lib"
+    )
+    Invoke-MsvcBatch "PhysicsBench_x64" "link.exe @`"$rspLink`""
+}
+
+# 6. Build PhysicsWebWorker_x64.exe (Headless live 3D web streaming worker: no OpenGL/Win32 GUI)
+$WebObjDir = Join-Path $ObjDir "web_worker"
+New-Item -ItemType Directory -Force $WebObjDir | Out-Null
+$OutWebExe = Join-Path $BinDir "PhysicsWebWorker_x64.exe"
+
+$rspWebObj = Join-Path $ObjDir "web_worker_obj.rsp"
+Set-Content -Path $rspWebObj -Encoding ASCII -Value @(
     "/nologo /c /MP /O2 /Oi /Ot /MD /GR /EHa /std:c++17 /W2"
     "/D_WIN32 /DWIN32 /DNOMINMAX /DNDEBUG /D_CRT_SECURE_NO_WARNINGS"
     "/D_ALLOW_ITERATOR_DEBUG_LEVEL_MISMATCH /DHK_FORCE_INLINE_DEPTH_TO_ZERO /DHK_TARGET_NAME=X64Vs2022"
     "/I`"$SrcDir`" /I`"$PtSrc`" /I`"$FwSrc`" /I`"$BulletSrc`" /I`"$HavokInc`""
-    "/Fo`"$($ExeObjDir -replace '\\','/')/`""
-    "`"$(Join-Path $SrcDir 'main_bench.cpp')`""
-    "`"$(Join-Path $SrcDir 'pbBullet276World.cpp')`""
-    "`"$(Join-Path $SrcDir 'pbClock64.cpp')`""
-    "`"$(Join-Path $PtSrc 'Physics\pbWorld.cpp')`""
-    "`"$(Join-Path $PtSrc 'Physics\pbHull.cpp')`""
-    "`"$(Join-Path $PtSrc 'Benchmarks\pbBenchmark.cpp')`""
+    "/Fo`"$($WebObjDir -replace '\\','/')/`""
+    "`"$(Join-Path $SrcDir 'web_worker.cpp')`""
+    "`"$(Join-Path $SrcDir 'fw_web_capture.cpp')`""
+    "`"$(Join-Path $FwSrc 'fwMatrix.cpp')`""
 )
-Invoke-MsvcBatch "main_bench_objs" "cl.exe @`"$rspMain`""
+Invoke-MsvcBatch "web_worker_objs" "cl.exe @`"$rspWebObj`""
 
-$rspLink = Join-Path $ObjDir "link_exe.rsp"
-Set-Content -Path $rspLink -Encoding ASCII -Value @(
+$rspWebLink = Join-Path $ObjDir "link_web_worker.rsp"
+Set-Content -Path $rspWebLink -Encoding ASCII -Value @(
     "/nologo /SUBSYSTEM:CONSOLE /OPT:REF /OPT:ICF /ignore:4221 /ignore:4049 /ignore:4099"
-    "/OUT:`"$OutExe`""
+    "/OUT:`"$OutWebExe`""
     "/LIBPATH:`"$HavokLib`""
-    "`"$ExeObjDir\main_bench.obj`""
+    "`"$WebObjDir\web_worker.obj`""
+    "`"$WebObjDir\fw_web_capture.obj`""
+    "`"$WebObjDir\fwMatrix.obj`""
     "`"$ExeObjDir\pbHavok2025World.obj`""
     "`"$ExeObjDir\pbBullet276World.obj`""
     "`"$ExeObjDir\pbClock64.obj`""
     "`"$ExeObjDir\pbWorld.obj`""
     "`"$ExeObjDir\pbHull.obj`""
     "`"$ExeObjDir\pbBenchmark.obj`""
-    "`"$FwLib`""
     "`"$BulletLib`""
     "hkBase.lib hkSerialize.lib hkVisualize.lib hkGeometryUtilities.lib hkcdCollide.lib hkInternal.lib hknpPhysics.lib"
-    "opengl32.lib glu32.lib user32.lib gdi32.lib advapi32.lib ws2_32.lib psapi.lib"
+    "advapi32.lib ws2_32.lib psapi.lib"
 )
-Invoke-MsvcBatch "PhysicsBench_x64" "link.exe @`"$rspLink`""
+Invoke-MsvcBatch "PhysicsWebWorker_x64" "link.exe @`"$rspWebLink`""
 
 Write-Host ""
 Write-Host "=== Build Complete ==="
-Get-Item $OutExe, $ForgeDll, $StockDll | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
+Get-Item $OutExe, $OutWebExe, $ForgeDll, $StockDll | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize

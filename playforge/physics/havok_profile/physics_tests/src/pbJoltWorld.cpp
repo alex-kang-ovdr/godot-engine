@@ -48,6 +48,9 @@ namespace
 static std::once_flag gJoltInitOnce;
 static int gJoltAllowSleep = 0;
 static int gJoltStage4Flags = 31;
+static int gJoltStage5Flags = 63;
+static int gJoltStage6Flags = 63;
+static bool gJoltStageExplicit = false;
 #ifdef PB_JOLT_FORGE
 struct JoltProfAccum
 {
@@ -522,23 +525,26 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 #ifdef PB_JOLT_FORGE
 	{
 		int flags = gJoltStage4Flags;
+		int stage5 = gJoltStage5Flags;
+		int stage6 = gJoltStage6Flags;
 		char envBuf[32] = {};
-		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE4", envBuf, sizeof(envBuf)) > 0)
+		if (!gJoltStageExplicit)
 		{
-			flags = std::atoi(envBuf);
+			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE4", envBuf, sizeof(envBuf)) > 0)
+			{
+				flags = std::atoi(envBuf);
+			}
+			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE5", envBuf, sizeof(envBuf)) > 0)
+			{
+				stage5 = std::atoi(envBuf);
+			}
+			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE6", envBuf, sizeof(envBuf)) > 0)
+			{
+				stage6 = std::atoi(envBuf);
+			}
 		}
 		JPH::g_playforge_stage4_flags.store(flags, std::memory_order_relaxed);
-		int stage5 = 63;
-		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE5", envBuf, sizeof(envBuf)) > 0)
-		{
-			stage5 = std::atoi(envBuf);
-		}
 		JPH::g_playforge_stage5_flags.store(stage5, std::memory_order_relaxed);
-		int stage6 = 63;
-		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE6", envBuf, sizeof(envBuf)) > 0)
-		{
-			stage6 = std::atoi(envBuf);
-		}
 		JPH::g_playforge_stage6_flags.store(stage6, std::memory_order_relaxed);
 		int prof = 0;
 		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_PROFILE", envBuf, sizeof(envBuf)) > 0)
@@ -1197,4 +1203,17 @@ extern "C" __declspec(dllexport) void __cdecl SetPbJoltConfig(int allowSleep, in
 {
 	gJoltAllowSleep = allowSleep;
 	gJoltStage4Flags = stage4Flags;
+}
+
+extern "C" __declspec(dllexport) void __cdecl SetPbJoltStageFlags(int stage4Flags, int stage5Flags, int stage6Flags)
+{
+	gJoltStage4Flags = stage4Flags;
+	gJoltStage5Flags = stage5Flags;
+	gJoltStage6Flags = stage6Flags;
+	gJoltStageExplicit = true;
+#ifdef PB_JOLT_FORGE
+	JPH::g_playforge_stage4_flags.store(stage4Flags, std::memory_order_relaxed);
+	JPH::g_playforge_stage5_flags.store(stage5Flags, std::memory_order_relaxed);
+	JPH::g_playforge_stage6_flags.store(stage6Flags, std::memory_order_relaxed);
+#endif
 }
