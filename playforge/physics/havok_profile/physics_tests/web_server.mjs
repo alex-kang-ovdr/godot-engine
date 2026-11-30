@@ -21,8 +21,8 @@ import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const DOCS_HAVOK_DIR = path.join(REPO_ROOT, 'docs', 'havok');
+const PHYSICS_ROOT = path.resolve(__dirname, '..', '..');
+const DOCS_HAVOK_DIR = path.join(PHYSICS_ROOT, 'docs');
 const WEB_DIR = path.join(__dirname, 'web');
 const BIN_DIR = path.join(__dirname, 'bin');
 const WORKER_EXE = path.join(BIN_DIR, 'PhysicsWebWorker_x64.exe');

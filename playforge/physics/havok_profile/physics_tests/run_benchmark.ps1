@@ -32,7 +32,7 @@ $osCaption = try {
     "$($cv.ProductName) (Build $($cv.CurrentBuildNumber))"
 } catch { [System.Environment]::OSVersion.VersionString }
 $stockCommit = if (Test-Path "$Root\build_staging\jolt_stock\.commit") { (Get-Content "$Root\build_staging\jolt_stock\.commit" -Raw).Trim() } else { "ed003ce5" }
-$forgeCommit = if (Test-Path "$Root\build_staging\jolt_forge\.commit") { (Get-Content "$Root\build_staging\jolt_forge\.commit" -Raw).Trim() } else { "c1469f4b" }
+$forgeCommit = if (Test-Path "$Root\build_staging\jolt_forge\.commit") { (Get-Content "$Root\build_staging\jolt_forge\.commit" -Raw).Trim() } else { "2ae083f3" }
 
 $envMeta = [ordered]@{
     timestamp_utc    = (Get-Date).ToUniversalTime().ToString("o")

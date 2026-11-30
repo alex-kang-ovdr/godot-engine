@@ -1,9 +1,9 @@
 param(
     [string]$PhysicsTestsRoot = "D:\HavokSDK\PhysicsTests",
     [string]$HavokRoot = "D:\HavokSDK\hk2025_1_1_r1",
-    [string]$GodotEngineRepo = "D:\Github\GoDotProjects\godot-engine",
+    [string]$GodotEngineRepo = "",
     [string]$JoltStockCommit = "ed003ce5",
-    [string]$JoltForgeCommit = "b78c4070",
+    [string]$JoltForgeCommit = "HEAD",
     [string]$VsVars = "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat",
     [switch]$UseWorkingTree,
     [switch]$ForgeOnly,
@@ -14,6 +14,12 @@ param(
 $ErrorActionPreference = "Stop"
 
 $Root = $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($GodotEngineRepo)) {
+    $GodotEngineRepo = (Resolve-Path (Join-Path $Root "..\..\..\..")).Path
+}
+if ($JoltForgeCommit -eq "HEAD") {
+    $JoltForgeCommit = (& git -C $GodotEngineRepo rev-parse --short=8 HEAD).Trim()
+}
 $SrcDir = Join-Path $Root "src"
 $StagingDir = Join-Path $Root "build_staging"
 $ObjDir = Join-Path $Root "build_obj"

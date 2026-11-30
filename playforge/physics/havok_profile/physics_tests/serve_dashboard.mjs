@@ -7,8 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const repoRoot = path.resolve(__dirname, '..', '..');
-const docsDir = path.join(repoRoot, 'docs', 'havok');
+const physicsRoot = path.resolve(__dirname, '..', '..');
+const docsDir = path.join(physicsRoot, 'docs');
 const resultsDir = path.join(__dirname, 'results');
 const port = Number(process.argv[2] || process.env.PORT || 18195);
 const host = '127.0.0.1';

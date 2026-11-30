@@ -5,7 +5,7 @@ set "SCRIPT_DIR=%~dp0"
 set "PROJ_DIR=%SCRIPT_DIR%godot"
 set "PROJ_FILE=%PROJ_DIR%\project.godot"
 
-set "GODOT_CUSTOM=d:\Github\GoDotProjects\godot-engine\bin\godot.windows.template_release.x86_64.console.exe"
+set "GODOT_CUSTOM=%SCRIPT_DIR%..\..\..\bin\godot.windows.template_release.x86_64.console.exe"
 set "GODOT_STOCK=D:\Github\GoDot-Engine\Godot_v4.7.2-stable_win64_console.exe"
 
 if exist "%GODOT_CUSTOM%" (

@@ -7,9 +7,9 @@ import os
 from collections import defaultdict
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
+PHYSICS_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 RESULTS_DIR = os.path.join(SCRIPT_DIR, "results")
-OUT_HTML = os.path.join(REPO_ROOT, "docs", "havok", "physicstests_4engine_dashboard.html")
+OUT_HTML = os.path.join(PHYSICS_ROOT, "docs", "physicstests_4engine_dashboard.html")
 
 
 def load_csv(path):

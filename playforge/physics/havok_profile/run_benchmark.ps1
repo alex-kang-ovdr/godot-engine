@@ -1,5 +1,5 @@
 param(
-    [string]$Godot = "D:\Github\GoDot-Engine\Godot_v4.7.2-stable_win64_console.exe",
+    [string]$Godot = "",
     [string]$Sizes = "24,48,96",
     [int]$Repeats = 2,
     [int]$Ticks = 300,
@@ -12,6 +12,14 @@ param(
 $ErrorActionPreference = "Stop"
 
 $Root = $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($Godot)) {
+    $localFork = Join-Path $Root "..\..\..\bin\godot.windows.template_release.x86_64.console.exe"
+    if (Test-Path $localFork) {
+        $Godot = (Resolve-Path $localFork).Path
+    } else {
+        $Godot = "D:\Github\GoDot-Engine\Godot_v4.7.2-stable_win64_console.exe"
+    }
+}
 $Proj = Join-Path $Root "godot"
 $Results = Join-Path $Root "results"
 New-Item -ItemType Directory -Force $Results | Out-Null
