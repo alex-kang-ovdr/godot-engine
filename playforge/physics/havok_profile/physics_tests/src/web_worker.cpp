@@ -25,7 +25,7 @@
 
 #include <Physics/pbWorld.h>
 #include "pbJoltBridge.h"
-#include "pbHavok2025World.h"
+#include "pbHavokBridge.h"
 #include "pbBullet276World.h"
 #include "pbBenchmarkRegistry.h"
 
@@ -91,6 +91,48 @@ struct JoltDllHandle
 
 static JoltDllHandle gJoltForgeDll;
 static JoltDllHandle gJoltStockDll;
+
+struct HavokDllHandle
+{
+	HMODULE hMod = nullptr;
+	PbCreateHavokWorldFn createFn = nullptr;
+	PbDestroyHavokWorldFn destroyFn = nullptr;
+	PbSetHavokConfigFn configFn = nullptr;
+	PbShutdownHavokGlobalFn shutdownFn = nullptr;
+
+	bool load(const char* dllName = "pb_havok2025.dll")
+	{
+		if (hMod) return true;
+		char exePath[MAX_PATH] = {};
+		GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+		std::string dir(exePath);
+		size_t slash = dir.find_last_of("\\/");
+		if (slash != std::string::npos) dir = dir.substr(0, slash + 1);
+		else dir.clear();
+
+		std::string fullPath = dir + dllName;
+		hMod = LoadLibraryA(fullPath.c_str());
+		if (!hMod) hMod = LoadLibraryA(dllName);
+		if (!hMod)
+		{
+			std::fprintf(stderr, "[WebWorker] Failed to load %s (err=%lu)\n", fullPath.c_str(), GetLastError());
+			return false;
+		}
+		createFn = reinterpret_cast<PbCreateHavokWorldFn>(GetProcAddress(hMod, "CreatePbHavokWorld"));
+		destroyFn = reinterpret_cast<PbDestroyHavokWorldFn>(GetProcAddress(hMod, "DestroyPbHavokWorld"));
+		configFn = reinterpret_cast<PbSetHavokConfigFn>(GetProcAddress(hMod, "SetPbHavokConfig"));
+		shutdownFn = reinterpret_cast<PbShutdownHavokGlobalFn>(GetProcAddress(hMod, "ShutdownPbHavokGlobal"));
+		if (!createFn || !destroyFn)
+		{
+			FreeLibrary(hMod);
+			hMod = nullptr;
+			return false;
+		}
+		return true;
+	}
+};
+
+static HavokDllHandle gHavok2025Dll;
 
 // Distinct crisp world colors per engine so side-by-side comparison is visually clear
 static const float kColorForge[4]  = { 0.08f, 0.78f, 0.96f, 1.0f };
@@ -238,7 +280,9 @@ struct SimPane
 		}
 		if (world)
 		{
-			if (spec.engine == PB_ENGINE_JOLT_FORGE && gJoltForgeDll.destroyFn)
+			if (spec.engine == PB_ENGINE_HAVOK2025 && gHavok2025Dll.destroyFn)
+				gHavok2025Dll.destroyFn(world);
+			else if (spec.engine == PB_ENGINE_JOLT_FORGE && gJoltForgeDll.destroyFn)
 				gJoltForgeDll.destroyFn(world);
 			else if (spec.engine == PB_ENGINE_JOLT_STOCK && gJoltStockDll.destroyFn)
 				gJoltStockDll.destroyFn(world);
@@ -270,8 +314,9 @@ struct SimPane
 		switch (spec.engine)
 		{
 		case PB_ENGINE_HAVOK2025:
-			pbHavok2025SetAllowSleep(spec.allowSleep);
-			world = new pbHavok2025World(spec.threads);
+			if (!gHavok2025Dll.load()) return false;
+			if (gHavok2025Dll.configFn) gHavok2025Dll.configFn(spec.allowSleep);
+			world = gHavok2025Dll.createFn(spec.threads);
 			break;
 		case PB_ENGINE_JOLT_FORGE:
 			if (!gJoltForgeDll.load("pb_jolt_forge.dll")) return false;

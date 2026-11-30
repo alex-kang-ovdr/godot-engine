@@ -10,23 +10,33 @@
 | `playforge/tests/project/jolt/` | Jolt 헤드리스 회귀·결정론·안전성 테스트 스위트 (`jolt_api`, `jolt_contacts`, `jolt_determinism`, `jolt_stage5_safety`) |
 | `playforge/physics/addons/playforge_havok_physics/` | Havok Physics 2025.1.1 r1 (`hknp`) 비교 기준선용 C++ GDExtension 소스 및 빌드 스크립트 (`build.ps1`, 상용 SDK 바이너리 미포함) |
 | `playforge/physics/havok_profile/` | 대규모 복셀 폭파(629~21,319 바디) Jolt vs Havok 결정론 벤치마크 프로젝트·결과·수동 시각 테스트(`Run_Explosion_Visual_Test.bat`) |
-| `playforge/physics/havok_profile/physics_tests/` | 원본 `D:\HavokSDK\PhysicsTests` 75종 4-엔진 벤치마크 하네스(`PhysicsBench_x64.exe`) + 실시간 3D 웹 실행기(`PhysicsWebWorker_x64.exe`, `web_server.mjs`, `web/index.html`, `Run_PhysicsTests_Web.bat`) |
+| `playforge/physics/havok_profile/physics_tests/` | 원본 PhysicsTests 75종 4-엔진 하네스 + 내장 소스(`thirdparty/physicstests/`) + **Prebuilt 4-엔진 바이너리(`prebuilt/`: `PhysicsBench_x64.exe`, `PhysicsWebWorker_x64.exe`, `pb_havok2025.dll`, `pb_jolt_forge.dll`, `pb_jolt_stock.dll`)** + 실시간 3D 웹 실행기(`web_server.mjs`, `web/index.html`, `Run_PhysicsTests_Web.bat`) |
 | `playforge/physics/docs/` | 벤치마크 종합 리포트(`HAVOK_VS_JOLT_BENCHMARK.md`, `PHYSICSTESTS_4ENGINE_BENCHMARK.md`), 75종 인터랙티브 대시보드(`physicstests_4engine_dashboard.html`), 단계별 최적화 강의노트(`physics_optimization_lecture_note.html`) |
 
-## 빠른 실행
+## 빠른 실행 (다른 PC에서 `git pull` 직후 경로 지정 없이 바로 실행)
+
+`thirdparty/physicstests/`(원본 75종 벤치마크 + Bullet 2.76 소스)와 `prebuilt/`(Havok 2025 DLL 포함 4-엔진 실행 바이너리), `godot/addons/playforge_havok_physics/prebuilt/`(Havok 2025 GDExtension DLL)이 **전부 저장소에 내장**되어 있어 외부 SDK나 경로 지정 없이 바로 실행할 수 있습니다.
 
 ```powershell
-# 1. PhysicsTests 75종 4-엔진 하네스 + 실시간 3D 웹 워커 빌드 (저장소 HEAD Jolt 기준)
+# 1. 원본 PhysicsTests 75데모 실시간 3D 웹 실행기 (빌드 불필요, prebuilt 즉시 실행 / Node.js만 필요)
+playforge\physics\havok_profile\physics_tests\Run_PhysicsTests_Web.bat
+playforge\physics\havok_profile\physics_tests\Run_PhysicsTests_Web.bat 18140 tunnel
+
+# 2. 원본 PhysicsTests 4-엔진 네이티브 OpenGL GUI 실행 (빌드 불필요, prebuilt 즉시 실행)
+playforge\physics\havok_profile\physics_tests\Run_PhysicsTests_GUI.bat
+
+# 3. Jolt 코어 수정 후 로컬 재빌드 (외부 PhysicsTests·Havok SDK 없이도 prebuilt pb_havok2025.dll 재사용으로 4-엔진 빌드 가능)
 powershell -NoProfile -ExecutionPolicy Bypass -File playforge\physics\havok_profile\physics_tests\build.ps1
 
-# 2. 원본 PhysicsTests 75데모 실시간 3D 웹 실행기 (http://127.0.0.1:18140/)
-playforge\physics\havok_profile\physics_tests\Run_PhysicsTests_Web.bat 18140
-
-# 3. 75종 대시보드 HTML 재생성
+# 4. 75종 대시보드 HTML 재생성 / Godot 헤드리스 Jolt 회귀 테스트
 python playforge\physics\havok_profile\physics_tests\build_dashboard.py
-
-# 4. Godot 헤드리스 Jolt 회귀·결정론 테스트
 python playforge\tests\run.py --only jolt_api,jolt_contacts,jolt_determinism,jolt_stage5_safety
 ```
 
-> 외부 SDK(`D:\HavokSDK\PhysicsTests`, `D:\HavokSDK\hk2025_1_1_r1`)는 로컬 빌드 시 읽기 전용으로만 참조되며, 상용 바이너리·빌드 산출물(`bin/`, `build_obj/`, `build_staging/`)은 `.gitignore`로 제외됩니다.
+## 다른 PC 환경 변수 오버라이드 (모두 선택 사항)
+
+- `NODE_EXE`: Node.js 20+ 경로 수동 지정 (미지정 시 레포 `artifacts\local-runtime\node24`, `Program Files\nodejs`, `PATH` 자동 탐색)
+- `GODOT_BIN`: 복셀 폭파 시각 테스트(`Run_Explosion_Visual_Test.bat`)용 Godot 실행 파일 경로 (미지정 시 `godot-engine\bin\`, `PATH` 자동 탐색)
+- `VCVARS64`: 재빌드 시 MSVC `vcvars64.bat` 수동 지정 (미지정 시 `vswhere.exe`로 Community/Professional/Enterprise/BuildTools 자동 탐색)
+- `HAVOK_ROOT`: Havok 2025 SDK에서 `pb_havok2025.dll`을 직접 재빌드할 때만 필요 (미지정 시 내장 `prebuilt\pb_havok2025.dll` 자동 사용)
+- `PHYSICSTESTS_ROOT`: 내장 `thirdparty\physicstests` 대신 외부 원본 경로를 쓸 때만 지정

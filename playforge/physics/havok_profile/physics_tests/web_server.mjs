@@ -24,7 +24,11 @@ const __dirname = path.dirname(__filename);
 const PHYSICS_ROOT = path.resolve(__dirname, '..', '..');
 const DOCS_HAVOK_DIR = path.join(PHYSICS_ROOT, 'docs');
 const WEB_DIR = path.join(__dirname, 'web');
-const BIN_DIR = path.join(__dirname, 'bin');
+const BIN_DIR_LOCAL = path.join(__dirname, 'bin');
+const PREBUILT_DIR = path.join(__dirname, 'prebuilt');
+const BIN_DIR = fs.existsSync(path.join(BIN_DIR_LOCAL, 'PhysicsWebWorker_x64.exe'))
+  ? BIN_DIR_LOCAL
+  : (fs.existsSync(path.join(PREBUILT_DIR, 'PhysicsWebWorker_x64.exe')) ? PREBUILT_DIR : BIN_DIR_LOCAL);
 const WORKER_EXE = path.join(BIN_DIR, 'PhysicsWebWorker_x64.exe');
 const RESULTS_DIR = path.join(__dirname, 'results');
 

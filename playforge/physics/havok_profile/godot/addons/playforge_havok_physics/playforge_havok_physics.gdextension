@@ -6,5 +6,5 @@ reloadable = false
 
 [libraries]
 
-windows.debug.x86_64 = "res://addons/playforge_havok_physics/bin/libplayforge_havok_physics.windows.template_release.x86_64.dll"
-windows.release.x86_64 = "res://addons/playforge_havok_physics/bin/libplayforge_havok_physics.windows.template_release.x86_64.dll"
+windows.debug.x86_64 = "res://addons/playforge_havok_physics/prebuilt/libplayforge_havok_physics.windows.template_release.x86_64.dll"
+windows.release.x86_64 = "res://addons/playforge_havok_physics/prebuilt/libplayforge_havok_physics.windows.template_release.x86_64.dll"

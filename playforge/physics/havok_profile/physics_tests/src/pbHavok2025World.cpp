@@ -1007,3 +1007,26 @@ const float* pbHavok2025World::getWorldColor() const
 {
 	return FW_COLOR_GREEN;
 }
+
+// ---------------------------------------------------------------------------
+// C-ABI DLL Exports (isolates Havok 2025 SDK into prebuilt pb_havok2025.dll)
+// ---------------------------------------------------------------------------
+extern "C" __declspec(dllexport) pbWorld* __cdecl CreatePbHavokWorld(int threadCount)
+{
+	return new pbHavok2025World(threadCount);
+}
+
+extern "C" __declspec(dllexport) void __cdecl DestroyPbHavokWorld(pbWorld* pWorld)
+{
+	delete pWorld;
+}
+
+extern "C" __declspec(dllexport) void __cdecl SetPbHavokConfig(int allowSleep)
+{
+	pbHavok2025SetAllowSleep(allowSleep);
+}
+
+extern "C" __declspec(dllexport) void __cdecl ShutdownPbHavokGlobal(void)
+{
+	pbHavok2025GlobalShutdown();
+}
