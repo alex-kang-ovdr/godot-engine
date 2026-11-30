@@ -3,4 +3,5 @@
 *.import
 tests/cloth_lab_ab.png
 tests/mesh_cloth_lab_ab.png
+tests/unified_cloth_lab.png
 addons/playforge_cloth/bin/

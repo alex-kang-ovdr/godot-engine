@@ -158,6 +158,14 @@ struct ColliderDesc {
 	int32_t bone_index = -1; // Optional skeleton bone index (-1 = world space).
 	Vec3 local_p0;
 	Vec3 local_p1;
+	float friction = -1.0f; // < 0 uses instance params.contact_friction; 0..1 overrides per collider.
+
+	// Previous simulation-space state for collider surface velocity & tangential friction.
+	Vec3 prev_p0;
+	Vec3 prev_p1;
+	Vec3 linear_vel;
+	Vec3 angular_vel;
+	bool has_prev = false;
 };
 
 struct WindParams {

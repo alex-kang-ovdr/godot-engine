@@ -32,9 +32,8 @@ class PlayForgeClothWorld : public RefCounted {
 		std::unique_ptr<playforge_cloth::XPBDBoneClothInstance> solver;
 	};
 
-	struct RegisteredMeshInstance {
-		int32_t id = -1;
-		std::unique_ptr<playforge_cloth::XPBDMeshClothInstance> solver;
+	struct GPUSurfaceBinding {
+		int32_t target_id = -1; // -1 = primary mesh surface, >= 1 = deformed target_id
 		RID mesh_rid;
 		int32_t surface_index = 0;
 		PackedByteArray vertex_buffer;
@@ -44,6 +43,14 @@ class PlayForgeClothWorld : public RefCounted {
 		uint32_t offset_normal = 0;
 		bool has_normal_channel = false;
 		bool buffer_ready = false;
+	};
+
+	struct RegisteredMeshInstance {
+		int32_t id = -1;
+		std::unique_ptr<playforge_cloth::XPBDMeshClothInstance> solver;
+		GPUSurfaceBinding primary_gpu;
+		std::vector<GPUSurfaceBinding> deformed_gpus;
+		bool upload_primary = true;
 	};
 
 	enum class BatchKind : uint8_t {
@@ -61,7 +68,7 @@ class PlayForgeClothWorld : public RefCounted {
 
 	playforge_cloth::WindParams wind;
 
-	// Persistent C++ worker thread pool shared across BoneCloth and MeshCloth batches.
+	// Persistent C++ worker thread pool shared across BoneCloth and unified MeshCloth batches.
 	std::vector<std::thread> workers;
 	std::mutex pool_mutex;
 	std::condition_variable cv_start;
@@ -91,13 +98,18 @@ class PlayForgeClothWorld : public RefCounted {
 			const playforge_cloth::XPBDBoneClothInstance &p_inst,
 			Skeleton3D *p_skeleton);
 
-	void _prepare_mesh_gpu_buffer(RegisteredMeshInstance &r_reg);
+	void _prepare_surface_gpu_buffer(GPUSurfaceBinding &r_gpu, int32_t p_expected_vcount);
+	void _pack_surface_gpu_buffer(
+			GPUSurfaceBinding &r_gpu,
+			const std::vector<playforge_cloth::Vec3> &p_pos,
+			const std::vector<playforge_cloth::Vec3> &p_norm);
 	void _ingest_mesh_inputs(
 			playforge_cloth::XPBDMeshClothInstance &r_inst,
 			Skeleton3D *p_skeleton,
 			const Transform3D &p_root_transform,
 			const Transform3D &p_anchor_transform,
-			bool p_has_anchor);
+			bool p_has_anchor,
+			float p_dt);
 	void _pack_mesh_vertex_buffer(RegisteredMeshInstance &r_reg);
 	void _upload_mesh_vertex_buffer(const RegisteredMeshInstance &p_reg);
 
@@ -148,7 +160,7 @@ public:
 	PackedVector3Array get_instance_particle_positions(int32_t p_id) const;
 	Dictionary get_instance_diagnostics(int32_t p_id) const;
 
-	// ---- Phase 2: Skinned MeshCloth + Proxy Reduction API ----
+	// ---- Phase 2 & 3: Unified StaticMesh + SkeletalMesh Cloth API ----
 	int32_t create_mesh_cloth(
 			const RID &p_mesh_rid,
 			int32_t p_surface_index,
@@ -159,15 +171,30 @@ public:
 	bool remove_mesh_cloth(int32_t p_id);
 	int32_t get_mesh_instance_count() const { return static_cast<int32_t>(mesh_instances.size()); }
 
+	bool update_mesh_cloth_config(int32_t p_id, const Dictionary &p_config);
 	bool update_mesh_cloth_masks(int32_t p_id, const Dictionary &p_masks);
 	bool set_mesh_cloth_colliders(int32_t p_id, const Array &p_colliders);
 	bool set_mesh_cloth_state(int32_t p_id, int32_t p_state);
+	bool set_mesh_cloth_upload_primary(int32_t p_id, bool p_upload_primary);
 	bool reset_mesh_cloth(
 			int32_t p_id,
 			Skeleton3D *p_skeleton,
 			const Transform3D &p_root_transform = Transform3D(),
 			const Transform3D &p_anchor_transform = Transform3D(),
 			bool p_has_anchor = false);
+
+	// Multi-Triangle Sim-Section -> Display-Section deformation attachment.
+	int32_t attach_deformed_surface(
+			int32_t p_id,
+			const RID &p_mesh_rid,
+			int32_t p_surface_index,
+			const Array &p_surface_arrays,
+			int32_t p_max_tris_per_vert = 4,
+			float p_influence_radius = 0.25f,
+			bool p_allow_skin_fallback = false);
+	bool clear_deformed_surfaces(int32_t p_id);
+	bool set_deformed_surface_explode(int32_t p_id, int32_t p_target_id, float p_explode_offset);
+	PackedVector3Array get_mesh_cloth_deformed_vertices(int32_t p_id, int32_t p_target_id) const;
 
 	PackedByteArray save_mesh_cloth_state(int32_t p_id) const;
 	bool restore_mesh_cloth_state(int32_t p_id, const PackedByteArray &p_bytes);
@@ -196,6 +223,7 @@ public:
 	PackedVector3Array get_mesh_cloth_render_vertices(int32_t p_id) const;
 	PackedVector3Array get_mesh_cloth_proxy_positions(int32_t p_id) const;
 	Dictionary get_mesh_cloth_diagnostics(int32_t p_id) const;
+	Dictionary get_mesh_cloth_debug_data(int32_t p_id) const;
 };
 
 } // namespace godot

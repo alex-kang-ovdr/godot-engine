@@ -5,6 +5,7 @@
 #include <limits>
 #include <queue>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace playforge_cloth {
 
@@ -16,6 +17,14 @@ constexpr float kRadToDeg = 180.0f / kPi;
 
 inline float clampf(float v, float lo, float hi) {
 	return std::fmax(lo, std::fmin(hi, v));
+}
+
+inline float mapped_range_clamped(float value, float in_min, float in_max, float out_min, float out_max) {
+	if (std::fabs(in_max - in_min) < 1e-6f) {
+		return value >= in_max ? out_max : out_min;
+	}
+	const float t = clampf((value - in_min) / (in_max - in_min), 0.0f, 1.0f);
+	return out_min + (out_max - out_min) * t;
 }
 
 inline float stiffness_to_compliance(float p_stiffness) {
@@ -188,8 +197,18 @@ void closest_points_segments_mesh(
 	out_s = s; out_t = t;
 }
 
-float signed_penetration_mesh(const Vec3 &p, float p_radius, const ColliderDesc &c, Vec3 &out_push) {
+float signed_penetration_mesh_ex(
+		const Vec3 &p,
+		float p_radius,
+		const ColliderDesc &c,
+		Vec3 &out_push,
+		Vec3 &out_contact_pt,
+		Vec3 &out_contact_normal,
+		Vec3 &out_col_center) {
 	out_push = Vec3();
+	out_contact_pt = p;
+	out_contact_normal = Vec3(0.0f, 1.0f, 0.0f);
+	out_col_center = c.p0;
 	if (c.type == ColliderType::SPHERE) {
 		const Vec3 diff = p - c.p0;
 		const float dist = diff.length();
@@ -199,6 +218,8 @@ float signed_penetration_mesh(const Vec3 &p, float p_radius, const ColliderDesc 
 				const Vec3 n = dist > 1e-6f ? (diff / dist) : Vec3(0.0f, 1.0f, 0.0f);
 				const float pen = min_d - dist;
 				out_push = n * pen;
+				out_contact_normal = n;
+				out_contact_pt = c.p0 + n * c.r0;
 				return pen;
 			}
 		} else {
@@ -207,6 +228,8 @@ float signed_penetration_mesh(const Vec3 &p, float p_radius, const ColliderDesc 
 				const Vec3 n = dist > 1e-6f ? (diff / dist) : Vec3(0.0f, 1.0f, 0.0f);
 				const float pen = dist - max_d;
 				out_push = -n * pen;
+				out_contact_normal = -n;
+				out_contact_pt = c.p0 + n * c.r0;
 				return pen;
 			}
 		}
@@ -220,12 +243,15 @@ float signed_penetration_mesh(const Vec3 &p, float p_radius, const ColliderDesc 
 		const float cap_r = c.r0 + (c.r1 - c.r0) * t;
 		const Vec3 diff = p - closest;
 		const float dist = diff.length();
+		out_col_center = (c.p0 + c.p1) * 0.5f;
 		if (!c.inside) {
 			const float min_d = cap_r + p_radius;
 			if (dist < min_d) {
 				const Vec3 n = dist > 1e-6f ? (diff / dist) : Vec3(0.0f, 1.0f, 0.0f);
 				const float pen = min_d - dist;
 				out_push = n * pen;
+				out_contact_normal = n;
+				out_contact_pt = closest + n * cap_r;
 				return pen;
 			}
 		} else {
@@ -234,6 +260,8 @@ float signed_penetration_mesh(const Vec3 &p, float p_radius, const ColliderDesc 
 				const Vec3 n = dist > 1e-6f ? (diff / dist) : Vec3(0.0f, 1.0f, 0.0f);
 				const float pen = dist - max_d;
 				out_push = -n * pen;
+				out_contact_normal = -n;
+				out_contact_pt = closest + n * cap_r;
 				return pen;
 			}
 		}
@@ -244,12 +272,35 @@ float signed_penetration_mesh(const Vec3 &p, float p_radius, const ColliderDesc 
 	if (signed_d < p_radius) {
 		const float pen = p_radius - signed_d;
 		out_push = n * pen;
+		out_contact_normal = n;
+		out_contact_pt = p - n * signed_d;
 		return pen;
 	}
 	return 0.0f;
 }
 
 } // namespace
+
+TriFrame XPBDMeshClothInstance::_compute_tri_frame(const Vec3 &a, const Vec3 &b, const Vec3 &c) {
+	TriFrame f;
+	f.origin = (a + b + c) * (1.0f / 3.0f);
+	const Vec3 ab = b - a;
+	const Vec3 ac = c - a;
+	const Vec3 t = ab.normalized();
+	const Vec3 n = cross(ab, ac).normalized();
+	if (t.length_sq() < 0.25f || n.length_sq() < 0.25f) {
+		f.tangent = Vec3(1.0f, 0.0f, 0.0f);
+		f.normal = Vec3(0.0f, 1.0f, 0.0f);
+		f.bitangent = Vec3(0.0f, 0.0f, 1.0f);
+		f.valid = false;
+		return f;
+	}
+	f.tangent = t;
+	f.normal = n;
+	f.bitangent = cross(n, t).normalized();
+	f.valid = true;
+	return f;
+}
 
 bool XPBDMeshClothInstance::configure_mesh(
 		const std::vector<Vec3> &p_render_pos,
@@ -260,6 +311,7 @@ bool XPBDMeshClothInstance::configure_mesh(
 		const std::vector<float> &p_render_max_dist,
 		const std::vector<float> &p_render_backstop_dist,
 		const std::vector<float> &p_render_stiffness,
+		const std::vector<float> &p_render_stitch_weights,
 		const std::vector<Xform> &p_inv_bind_xforms,
 		const MeshClothParams &p_params) {
 	if (p_render_pos.empty() || p_render_indices.size() < 3) {
@@ -283,10 +335,13 @@ bool XPBDMeshClothInstance::configure_mesh(
 
 	render_out_pos = render_rest_pos;
 	render_out_normal = render_rest_normal;
+	deformed_targets.clear();
 
-	_build_proxy_and_bindings(p_render_states, p_render_max_dist, p_render_backstop_dist, p_render_stiffness);
+	_build_proxy_and_bindings(p_render_states, p_render_max_dist, p_render_backstop_dist, p_render_stiffness, p_render_stitch_weights);
+	_build_floating_islands();
 	_build_constraints();
 	_build_lra_constraints();
+	_build_stitch_constraints();
 
 	pos.assign(proxy_vertex_count, Vec3());
 	prev_pos.assign(proxy_vertex_count, Vec3());
@@ -303,9 +358,12 @@ void XPBDMeshClothInstance::_build_proxy_and_bindings(
 		const std::vector<uint8_t> &p_render_states,
 		const std::vector<float> &p_render_max_dist,
 		const std::vector<float> &p_render_backstop_dist,
-		const std::vector<float> &p_render_stiffness) {
-	// Spatial vertex clustering: welds duplicates (at 1e-4m) or reduces high-poly mesh by reduction_cell_size.
-	const float cell = params.reduction_cell_size > 1e-4f ? params.reduction_cell_size : 0.0005f;
+		const std::vector<float> &p_render_stiffness,
+		const std::vector<float> &p_render_stitch_weights) {
+	// Spatial vertex clustering: reduces high-poly mesh by reduction_cell_size, or welds UV-seam duplicates via seam_weld_epsilon.
+	const float cell = params.reduction_cell_size > 1e-4f
+			? params.reduction_cell_size
+			: std::fmax(1e-5f, params.seam_weld_epsilon);
 	const float inv_cell = 1.0f / cell;
 
 	std::unordered_map<CellKey, int32_t, CellKeyHash> cell_to_proxy;
@@ -402,10 +460,18 @@ void XPBDMeshClothInstance::_build_proxy_and_bindings(
 		proxy_vert_tris[p2].push_back(pt_idx);
 	}
 
-	// Bind every high-res render vertex to the closest proxy triangle incident to its cluster
-	// (barycentric coordinates + signed normal offset for smooth surface riding).
-	render_bindings.resize(render_vertex_count);
+	// Precompute rest triangle frames for floating island & Sim->Display multi-triangle deformation.
 	const int32_t proxy_tri_count = static_cast<int32_t>(proxy_triangles.size() / 3);
+	proxy_rest_frames.resize(proxy_tri_count);
+	for (int32_t pt = 0; pt < proxy_tri_count; ++pt) {
+		proxy_rest_frames[pt] = _compute_tri_frame(
+				proxy_rest_pos[proxy_triangles[pt * 3 + 0]],
+				proxy_rest_pos[proxy_triangles[pt * 3 + 1]],
+				proxy_rest_pos[proxy_triangles[pt * 3 + 2]]);
+	}
+
+	// Bind every high-res render vertex to the closest proxy triangle incident to its cluster.
+	render_bindings.resize(render_vertex_count);
 	for (int32_t i = 0; i < render_vertex_count; ++i) {
 		const int32_t pid = render_to_proxy_cluster[i];
 		RenderVertexBinding bind;
@@ -439,7 +505,6 @@ void XPBDMeshClothInstance::_build_proxy_and_bindings(
 				eval_tri(pt);
 			}
 		} else if (proxy_tri_count > 0) {
-			// Fallback search for isolated reduced vertices.
 			for (int32_t pt = 0; pt < proxy_tri_count; ++pt) {
 				eval_tri(pt);
 			}
@@ -459,24 +524,27 @@ void XPBDMeshClothInstance::_build_proxy_and_bindings(
 		render_bindings[i] = bind;
 	}
 
-	apply_render_masks(p_render_states, p_render_max_dist, p_render_backstop_dist, p_render_stiffness);
+	apply_render_masks(p_render_states, p_render_max_dist, p_render_backstop_dist, p_render_stiffness, p_render_stitch_weights);
 }
 
 void XPBDMeshClothInstance::apply_render_masks(
 		const std::vector<uint8_t> &p_render_states,
 		const std::vector<float> &p_render_max_dist,
 		const std::vector<float> &p_render_backstop_dist,
-		const std::vector<float> &p_render_stiffness) {
+		const std::vector<float> &p_render_stiffness,
+		const std::vector<float> &p_render_stitch_weights) {
 	proxy_state.assign(proxy_vertex_count, VertexMaskState::MOVE);
 	proxy_max_distance.assign(proxy_vertex_count, params.default_max_distance);
 	proxy_backstop_distance.assign(proxy_vertex_count, params.default_backstop_distance);
 	proxy_backstop_radius.assign(proxy_vertex_count, params.default_backstop_radius);
 	proxy_stiffness_scale.assign(proxy_vertex_count, 1.0f);
+	proxy_stitch_weight.assign(proxy_vertex_count, 1.0f);
 
 	std::vector<int32_t> counts(proxy_vertex_count, 0);
 	std::vector<float> sum_md(proxy_vertex_count, 0.0f);
 	std::vector<float> sum_bs(proxy_vertex_count, 0.0f);
 	std::vector<float> sum_st(proxy_vertex_count, 0.0f);
+	std::vector<float> sum_sw(proxy_vertex_count, 0.0f);
 	std::vector<bool> any_fixed(proxy_vertex_count, false);
 	std::vector<bool> all_invalid(proxy_vertex_count, true);
 
@@ -484,6 +552,7 @@ void XPBDMeshClothInstance::apply_render_masks(
 	const bool has_md = static_cast<int32_t>(p_render_max_dist.size()) == render_vertex_count;
 	const bool has_bs = static_cast<int32_t>(p_render_backstop_dist.size()) == render_vertex_count;
 	const bool has_st = static_cast<int32_t>(p_render_stiffness.size()) == render_vertex_count;
+	const bool has_sw = static_cast<int32_t>(p_render_stitch_weights.size()) == render_vertex_count;
 
 	for (int32_t i = 0; i < render_vertex_count; ++i) {
 		const int32_t p = render_to_proxy_cluster[i];
@@ -498,6 +567,7 @@ void XPBDMeshClothInstance::apply_render_masks(
 		sum_md[p] += has_md ? p_render_max_dist[i] : params.default_max_distance;
 		sum_bs[p] += has_bs ? p_render_backstop_dist[i] : params.default_backstop_distance;
 		sum_st[p] += has_st ? p_render_stiffness[i] : 1.0f;
+		sum_sw[p] += has_sw ? p_render_stitch_weights[i] : 1.0f;
 	}
 
 	inv_mass.assign(proxy_vertex_count, 1.0f);
@@ -517,12 +587,137 @@ void XPBDMeshClothInstance::apply_render_masks(
 			proxy_max_distance[p] = sum_md[p] * inv_c;
 			proxy_backstop_distance[p] = sum_bs[p] * inv_c;
 			proxy_stiffness_scale[p] = clampf(sum_st[p] * inv_c, 0.05f, 1.0f);
+			proxy_stitch_weight[p] = clampf(sum_sw[p] * inv_c, 0.0f, 1.0f);
 		}
 	}
 
 	if (!edge_constraints.empty()) {
+		_build_floating_islands();
 		_build_constraints();
 		_build_lra_constraints();
+		_build_stitch_constraints();
+	}
+}
+
+void XPBDMeshClothInstance::update_params(const MeshClothParams &p_params) {
+	const bool rebuild_constraints =
+			(std::fabs(params.stretch_stiffness - p_params.stretch_stiffness) > 1e-5f) ||
+			(std::fabs(params.bend_stiffness - p_params.bend_stiffness) > 1e-5f) ||
+			(std::fabs(params.lra_max_ratio - p_params.lra_max_ratio) > 1e-5f) ||
+			(params.use_geodesic_lra != p_params.use_geodesic_lra) ||
+			(params.auto_bind_floating_islands != p_params.auto_bind_floating_islands) ||
+			(std::fabs(params.stitch_overlap_distance - p_params.stitch_overlap_distance) > 1e-5f) ||
+			(std::fabs(params.stitch_allowed_distance - p_params.stitch_allowed_distance) > 1e-5f) ||
+			(std::fabs(params.stitch_stiffness - p_params.stitch_stiffness) > 1e-5f);
+	params = p_params;
+	if (rebuild_constraints && proxy_vertex_count > 0) {
+		// Restore base inv_mass from proxy_state before recomputing floating islands.
+		for (int32_t p = 0; p < proxy_vertex_count; ++p) {
+			inv_mass[p] = (proxy_state[p] == VertexMaskState::MOVE) ? 1.0f : 0.0f;
+		}
+		_build_floating_islands();
+		_build_constraints();
+		_build_lra_constraints();
+		_build_stitch_constraints();
+	}
+}
+
+void XPBDMeshClothInstance::_build_floating_islands() {
+	proxy_is_floating_island.assign(proxy_vertex_count, 0);
+	floating_island_bindings.clear();
+	if (!params.auto_bind_floating_islands || proxy_vertex_count <= 0) {
+		return;
+	}
+
+	// Only detect floating islands if the mesh actually has anchored FIXED vertices.
+	int32_t total_fixed = 0;
+	for (int32_t p = 0; p < proxy_vertex_count; ++p) {
+		if (proxy_state[p] == VertexMaskState::FIXED) {
+			total_fixed++;
+		}
+	}
+	if (total_fixed == 0) {
+		return;
+	}
+
+	const int32_t tri_count = static_cast<int32_t>(proxy_triangles.size() / 3);
+	std::vector<std::vector<int32_t>> adj(proxy_vertex_count);
+	for (int32_t t = 0; t < tri_count; ++t) {
+		const int32_t a = proxy_triangles[t * 3 + 0];
+		const int32_t b = proxy_triangles[t * 3 + 1];
+		const int32_t c = proxy_triangles[t * 3 + 2];
+		adj[a].push_back(b); adj[a].push_back(c);
+		adj[b].push_back(a); adj[b].push_back(c);
+		adj[c].push_back(a); adj[c].push_back(b);
+	}
+
+	std::vector<int32_t> comp_id(proxy_vertex_count, -1);
+	std::vector<bool> comp_anchored;
+	std::queue<int32_t> q;
+
+	for (int32_t p = 0; p < proxy_vertex_count; ++p) {
+		if (comp_id[p] >= 0) {
+			continue;
+		}
+		const int32_t cid = static_cast<int32_t>(comp_anchored.size());
+		bool has_fixed = false;
+		comp_id[p] = cid;
+		q.push(p);
+		while (!q.empty()) {
+			const int32_t u = q.front();
+			q.pop();
+			if (proxy_state[u] == VertexMaskState::FIXED) {
+				has_fixed = true;
+			}
+			for (int32_t v : adj[u]) {
+				if (comp_id[v] < 0) {
+					comp_id[v] = cid;
+					q.push(v);
+				}
+			}
+		}
+		comp_anchored.push_back(has_fixed);
+	}
+
+	std::vector<int32_t> anchored_tris;
+	anchored_tris.reserve(tri_count);
+	for (int32_t t = 0; t < tri_count; ++t) {
+		const int32_t a = proxy_triangles[t * 3 + 0];
+		if (comp_id[a] >= 0 && comp_anchored[comp_id[a]] && proxy_rest_frames[t].valid) {
+			anchored_tris.push_back(t);
+		}
+	}
+	if (anchored_tris.empty()) {
+		return;
+	}
+
+	for (int32_t p = 0; p < proxy_vertex_count; ++p) {
+		if (comp_id[p] < 0 || comp_anchored[comp_id[p]]) {
+			continue;
+		}
+		if (proxy_state[p] != VertexMaskState::MOVE) {
+			continue;
+		}
+		// Floating island vertex: bind to closest anchored triangle frame so it rides smoothly without falling away.
+		float best_d2 = std::numeric_limits<float>::max();
+		int32_t best_tri = -1;
+		for (int32_t t : anchored_tris) {
+			const Vec3 &a = proxy_rest_pos[proxy_triangles[t * 3 + 0]];
+			const Vec3 &b = proxy_rest_pos[proxy_triangles[t * 3 + 1]];
+			const Vec3 &c = proxy_rest_pos[proxy_triangles[t * 3 + 2]];
+			float u, v, w;
+			Vec3 cl;
+			const float d2 = closest_point_on_triangle(proxy_rest_pos[p], a, b, c, u, v, w, cl);
+			if (d2 < best_d2) {
+				best_d2 = d2;
+				best_tri = t;
+			}
+		}
+		if (best_tri >= 0) {
+			proxy_is_floating_island[p] = 1;
+			inv_mass[p] = 0.0f;
+			floating_island_bindings.push_back({ p, best_tri, proxy_rest_frames[best_tri].to_local(proxy_rest_pos[p]) });
+		}
 	}
 }
 
@@ -546,6 +741,9 @@ void XPBDMeshClothInstance::_build_constraints() {
 			proxy_triangles[t * 3 + 1],
 			proxy_triangles[t * 3 + 2],
 		};
+		if (proxy_is_floating_island[v[0]] && proxy_is_floating_island[v[1]] && proxy_is_floating_island[v[2]]) {
+			continue;
+		}
 		for (int32_t e = 0; e < 3; ++e) {
 			const int32_t a = v[e];
 			const int32_t b = v[(e + 1) % 3];
@@ -595,7 +793,6 @@ void XPBDMeshClothInstance::_build_lra_constraints() {
 		return;
 	}
 
-	// Build adjacency list from edge constraints for Dijkstra geodesic distance to nearest FIXED vertex.
 	std::vector<std::vector<std::pair<int32_t, float>>> adj(proxy_vertex_count);
 	for (const DistanceConstraint &ec : edge_constraints) {
 		adj[ec.a].emplace_back(ec.b, ec.rest_length);
@@ -617,7 +814,7 @@ void XPBDMeshClothInstance::_build_lra_constraints() {
 	}
 
 	if (pq.empty()) {
-		return; // No fixed anchor vertices => no LRA tethers.
+		return;
 	}
 
 	while (!pq.empty()) {
@@ -645,7 +842,7 @@ void XPBDMeshClothInstance::_build_lra_constraints() {
 
 	for (int32_t i = 0; i < proxy_vertex_count; ++i) {
 		const int32_t root = nearest_fixed[i];
-		if (root < 0 || proxy_state[i] != VertexMaskState::MOVE) {
+		if (root < 0 || proxy_state[i] != VertexMaskState::MOVE || proxy_is_floating_island[i]) {
 			geodesic_depth[i] = 0.0f;
 			continue;
 		}
@@ -657,6 +854,262 @@ void XPBDMeshClothInstance::_build_lra_constraints() {
 			lra_constraints.push_back({ root, i, base_len * params.lra_max_ratio });
 		}
 	}
+}
+
+void XPBDMeshClothInstance::_build_stitch_constraints() {
+	stitch_constraints.clear();
+	if (params.stitch_overlap_distance <= 1e-5f || params.stitch_stiffness <= 0.001f || proxy_vertex_count <= 1) {
+		return;
+	}
+
+	std::unordered_set<uint64_t> existing_edges;
+	existing_edges.reserve(edge_constraints.size() * 2);
+	for (const DistanceConstraint &ec : edge_constraints) {
+		existing_edges.insert(make_edge_key(ec.a, ec.b));
+	}
+
+	const float cell = params.stitch_overlap_distance;
+	const float inv_cell = 1.0f / cell;
+	const float max_d2 = cell * cell;
+
+	std::unordered_map<CellKey, std::vector<int32_t>, CellKeyHash> grid;
+	grid.reserve(static_cast<size_t>(proxy_vertex_count));
+	for (int32_t i = 0; i < proxy_vertex_count; ++i) {
+		if (inv_mass[i] <= 0.0f || proxy_is_floating_island[i] || proxy_stitch_weight[i] <= 0.01f) {
+			continue;
+		}
+		const Vec3 &p = proxy_rest_pos[i];
+		const CellKey k{
+			static_cast<int32_t>(std::floor(p.x * inv_cell)),
+			static_cast<int32_t>(std::floor(p.y * inv_cell)),
+			static_cast<int32_t>(std::floor(p.z * inv_cell)),
+		};
+		grid[k].push_back(i);
+	}
+
+	std::unordered_set<uint64_t> seen_stitches;
+	for (int32_t a = 0; a < proxy_vertex_count; ++a) {
+		if (inv_mass[a] <= 0.0f || proxy_is_floating_island[a] || proxy_stitch_weight[a] <= 0.01f) {
+			continue;
+		}
+		const Vec3 &pa = proxy_rest_pos[a];
+		const int32_t cx = static_cast<int32_t>(std::floor(pa.x * inv_cell));
+		const int32_t cy = static_cast<int32_t>(std::floor(pa.y * inv_cell));
+		const int32_t cz = static_cast<int32_t>(std::floor(pa.z * inv_cell));
+
+		int32_t best_b = -1;
+		float best_d2 = max_d2;
+		for (int32_t dx = -1; dx <= 1; ++dx) {
+			for (int32_t dy = -1; dy <= 1; ++dy) {
+				for (int32_t dz = -1; dz <= 1; ++dz) {
+					auto it = grid.find(CellKey{ cx + dx, cy + dy, cz + dz });
+					if (it == grid.end()) {
+						continue;
+					}
+					for (int32_t b : it->second) {
+						if (b == a) {
+							continue;
+						}
+						const uint64_t ek = make_edge_key(a, b);
+						if (existing_edges.find(ek) != existing_edges.end()) {
+							continue;
+						}
+						const float d2 = (proxy_rest_pos[b] - pa).length_sq();
+						if (d2 < best_d2) {
+							best_d2 = d2;
+							best_b = b;
+						}
+					}
+				}
+			}
+		}
+
+		if (best_b >= 0) {
+			const uint64_t sk = make_edge_key(a, best_b);
+			if (seen_stitches.insert(sk).second) {
+				const float eff_s = clampf(params.stitch_stiffness * 0.5f * (proxy_stitch_weight[a] + proxy_stitch_weight[best_b]), 0.0f, 1.0f);
+				stitch_constraints.push_back({
+					a,
+					best_b,
+					std::fmax(0.0f, params.stitch_allowed_distance),
+					stiffness_to_compliance(eff_s)
+				});
+			}
+		}
+	}
+}
+
+int32_t XPBDMeshClothInstance::attach_deformed_surface(
+		const std::vector<Vec3> &p_pos,
+		const std::vector<Vec3> &p_normal,
+		const std::vector<int32_t> &p_indices,
+		const std::vector<VertexSkinWeights> &p_skin,
+		int32_t p_max_tris_per_vert,
+		float p_influence_radius,
+		bool p_allow_skin_fallback) {
+	if (p_pos.empty() || proxy_triangles.empty()) {
+		return -1;
+	}
+
+	const int32_t max_k = std::max<int32_t>(1, std::min<int32_t>(4, p_max_tris_per_vert));
+	const int32_t vcount = static_cast<int32_t>(p_pos.size());
+	const int32_t pt_count = static_cast<int32_t>(proxy_triangles.size() / 3);
+	const float radius_sq = p_influence_radius > 0.0f ? (p_influence_radius * p_influence_radius) : -1.0f;
+
+	DeformedSurfaceTarget target;
+	target.target_id = next_deformed_target_id++;
+	target.vertex_count = vcount;
+	target.rest_pos = p_pos;
+	target.rest_normal = p_normal;
+	if (static_cast<int32_t>(target.rest_normal.size()) != vcount) {
+		target.rest_normal.assign(vcount, Vec3(0.0f, 0.0f, 1.0f));
+	}
+	target.indices = p_indices;
+	target.skin = p_skin;
+	if (static_cast<int32_t>(target.skin.size()) != vcount) {
+		target.skin.assign(vcount, VertexSkinWeights());
+	}
+	target.out_pos = target.rest_pos;
+	target.out_normal = target.rest_normal;
+	target.bindings.resize(vcount);
+	target.allow_skin_fallback = p_allow_skin_fallback;
+
+	// Precompute proxy triangle bounding radii for quick pruning.
+	std::vector<Vec3> tri_center(pt_count);
+	std::vector<float> tri_rad(pt_count, 0.0f);
+	for (int32_t t = 0; t < pt_count; ++t) {
+		const Vec3 &a = proxy_rest_pos[proxy_triangles[t * 3 + 0]];
+		const Vec3 &b = proxy_rest_pos[proxy_triangles[t * 3 + 1]];
+		const Vec3 &c = proxy_rest_pos[proxy_triangles[t * 3 + 2]];
+		const Vec3 cen = (a + b + c) * (1.0f / 3.0f);
+		tri_center[t] = cen;
+		tri_rad[t] = std::sqrt(std::fmax((a - cen).length_sq(), std::fmax((b - cen).length_sq(), (c - cen).length_sq())));
+	}
+
+	for (int32_t i = 0; i < vcount; ++i) {
+		const Vec3 &vp = target.rest_pos[i];
+		const Vec3 &vn = target.rest_normal[i];
+
+		int32_t top_tri[4] = { -1, -1, -1, -1 };
+		float top_d2[4] = {
+			std::numeric_limits<float>::max(),
+			std::numeric_limits<float>::max(),
+			std::numeric_limits<float>::max(),
+			std::numeric_limits<float>::max(),
+		};
+		int32_t found = 0;
+
+		int32_t nearest_any_tri = -1;
+		float nearest_any_d2 = std::numeric_limits<float>::max();
+
+		for (int32_t t = 0; t < pt_count; ++t) {
+			if (!proxy_rest_frames[t].valid) {
+				continue;
+			}
+			// Quick bounding-sphere rejection against worst current slot.
+			const float max_need = (found == max_k) ? std::sqrt(top_d2[max_k - 1]) : (radius_sq > 0.0f ? p_influence_radius : 1e9f);
+			if (found == max_k) {
+				const float cen_d = (vp - tri_center[t]).length();
+				if (cen_d - tri_rad[t] > max_need) {
+					continue;
+				}
+			}
+
+			const Vec3 &a = proxy_rest_pos[proxy_triangles[t * 3 + 0]];
+			const Vec3 &b = proxy_rest_pos[proxy_triangles[t * 3 + 1]];
+			const Vec3 &c = proxy_rest_pos[proxy_triangles[t * 3 + 2]];
+			float u, v, w;
+			Vec3 cl;
+			const float d2 = closest_point_on_triangle(vp, a, b, c, u, v, w, cl);
+
+			if (d2 < nearest_any_d2) {
+				nearest_any_d2 = d2;
+				nearest_any_tri = t;
+			}
+			if (radius_sq > 0.0f && d2 > radius_sq) {
+				continue;
+			}
+
+			// Insert into sorted top-k array.
+			int32_t insert_at = -1;
+			for (int32_t k = 0; k < max_k; ++k) {
+				if (d2 < top_d2[k]) {
+					insert_at = k;
+					break;
+				}
+			}
+			if (insert_at >= 0) {
+				const int32_t limit = std::min<int32_t>(found, max_k - 1);
+				for (int32_t k = limit; k > insert_at; --k) {
+					top_tri[k] = top_tri[k - 1];
+					top_d2[k] = top_d2[k - 1];
+				}
+				top_tri[insert_at] = t;
+				top_d2[insert_at] = d2;
+				if (found < max_k) {
+					found++;
+				}
+			}
+		}
+
+		// If nothing fell within influence_radius and skin fallback is disabled, bind to single nearest triangle.
+		if (found == 0 && !p_allow_skin_fallback && nearest_any_tri >= 0) {
+			top_tri[0] = nearest_any_tri;
+			top_d2[0] = nearest_any_d2;
+			found = 1;
+		}
+
+		MultiTriVertexBinding bind;
+		bind.count = found;
+		float wsum = 0.0f;
+		for (int32_t k = 0; k < found; ++k) {
+			const int32_t pt = top_tri[k];
+			bind.tri[k] = pt;
+			const float d = std::sqrt(std::fmax(0.0f, top_d2[k]));
+			const float w = 1.0f / ((d + 0.002f) * (d + 0.002f));
+			bind.weight[k] = w;
+			bind.local_pos[k] = proxy_rest_frames[pt].to_local(vp);
+			bind.local_normal[k] = proxy_rest_frames[pt].dir_to_local(vn);
+			wsum += w;
+		}
+		if (wsum > 1e-8f) {
+			const float inv_w = 1.0f / wsum;
+			for (int32_t k = 0; k < found; ++k) {
+				bind.weight[k] *= inv_w;
+			}
+		}
+		target.bindings[i] = bind;
+	}
+
+	const int32_t tid = target.target_id;
+	deformed_targets.push_back(std::move(target));
+	if (initialized) {
+		reconstruct_render_mesh();
+	}
+	return tid;
+}
+
+void XPBDMeshClothInstance::clear_deformed_surfaces() {
+	deformed_targets.clear();
+}
+
+bool XPBDMeshClothInstance::set_deformed_surface_explode(int32_t p_target_id, float p_explode_offset) {
+	for (DeformedSurfaceTarget &t : deformed_targets) {
+		if (t.target_id == p_target_id) {
+			t.explode_offset = p_explode_offset;
+			return true;
+		}
+	}
+	return false;
+}
+
+const DeformedSurfaceTarget *XPBDMeshClothInstance::find_deformed_surface(int32_t p_target_id) const {
+	for (const DeformedSurfaceTarget &t : deformed_targets) {
+		if (t.target_id == p_target_id) {
+			return &t;
+		}
+	}
+	return nullptr;
 }
 
 void XPBDMeshClothInstance::evaluate_skinned_anim_pose() {
@@ -695,10 +1148,17 @@ void XPBDMeshClothInstance::evaluate_skinned_anim_pose() {
 
 void XPBDMeshClothInstance::reset() {
 	const Xform cur_sim_root = has_anchor ? (anchor_world.inverse() * root_world) : root_world;
+	const Xform cur_motion_root = has_anchor ? (anchor_world.inverse() * motion_root_world) : motion_root_world;
 	prev_sim_root = cur_sim_root;
+	prev_motion_root = cur_motion_root;
 	pos = anim_pos;
 	prev_pos = anim_pos;
 	prev_anim_pos = anim_pos;
+	for (ColliderDesc &c : colliders) {
+		c.has_prev = false;
+		c.linear_vel = Vec3();
+		c.angular_vel = Vec3();
+	}
 	teleported_last_step = false;
 	initialized = true;
 	reconstruct_render_mesh();
@@ -710,6 +1170,7 @@ MeshClothSnapshot XPBDMeshClothInstance::capture_snapshot() const {
 	snap.prev_pos = prev_pos;
 	snap.prev_anim_pos = prev_anim_pos;
 	snap.prev_sim_root = prev_sim_root;
+	snap.prev_motion_root = prev_motion_root;
 	snap.sim_time = sim_time;
 	snap.initialized = initialized;
 	return snap;
@@ -725,6 +1186,7 @@ bool XPBDMeshClothInstance::restore_snapshot(const MeshClothSnapshot &p_snap) {
 	prev_pos = p_snap.prev_pos;
 	prev_anim_pos = p_snap.prev_anim_pos;
 	prev_sim_root = p_snap.prev_sim_root;
+	prev_motion_root = p_snap.prev_motion_root;
 	sim_time = p_snap.sim_time;
 	initialized = p_snap.initialized;
 	teleported_last_step = false;
@@ -732,10 +1194,14 @@ bool XPBDMeshClothInstance::restore_snapshot(const MeshClothSnapshot &p_snap) {
 	return true;
 }
 
-void XPBDMeshClothInstance::_apply_inertia_and_teleport(float p_dt, const Xform &p_cur_sim_root, Vec3 &r_root_vel_sim) {
+void XPBDMeshClothInstance::_apply_inertia_and_teleport(
+		float p_dt,
+		const Xform &p_cur_sim_root,
+		const Xform &p_cur_motion_root,
+		Vec3 &r_root_vel_sim) {
 	teleported_last_step = false;
-	const Vec3 delta_pos = p_cur_sim_root.origin - prev_sim_root.origin;
-	const Quat delta_rot = (p_cur_sim_root.rot * prev_sim_root.rot.inverse()).normalized();
+	const Vec3 delta_pos = p_cur_motion_root.origin - prev_motion_root.origin;
+	const Quat delta_rot = (p_cur_motion_root.rot * prev_motion_root.rot.inverse()).normalized();
 	const float move_dist = delta_pos.length();
 	const float rot_angle = delta_rot.angle();
 
@@ -751,7 +1217,7 @@ void XPBDMeshClothInstance::_apply_inertia_and_teleport(float p_dt, const Xform 
 			prev_pos = anim_pos;
 			prev_anim_pos = anim_pos;
 		} else {
-			const Xform transport = p_cur_sim_root * prev_sim_root.inverse();
+			const Xform transport = p_cur_motion_root * prev_motion_root.inverse();
 			for (int32_t i = 0; i < proxy_vertex_count; ++i) {
 				pos[i] = transport.xform(pos[i]);
 				prev_pos[i] = transport.xform(prev_pos[i]);
@@ -759,24 +1225,38 @@ void XPBDMeshClothInstance::_apply_inertia_and_teleport(float p_dt, const Xform 
 			prev_anim_pos = anim_pos;
 		}
 		prev_sim_root = p_cur_sim_root;
+		prev_motion_root = p_cur_motion_root;
 		return;
 	}
 
-	float keep_move_ratio = clampf(params.world_inertia, 0.0f, 1.0f);
-	if (params.max_move_speed > 0.0f && p_dt > 1e-6f && move_dist > 1e-6f) {
-		const float max_dist = params.max_move_speed * p_dt;
-		if (move_dist * keep_move_ratio > max_dist) {
-			keep_move_ratio = max_dist / move_dist;
-		}
-	}
-	const float absorb_move_ratio = 1.0f - keep_move_ratio;
+	float absorb_move_ratio = 0.0f;
+	float absorb_rot_ratio = 0.0f;
 
-	float keep_rot_ratio = clampf(params.world_inertia, 0.0f, 1.0f);
-	const float max_rot_rad = params.max_rot_speed_deg * kDegToRad * p_dt;
-	if (max_rot_rad > 0.0f && rot_angle > 1e-6f && rot_angle * keep_rot_ratio > max_rot_rad) {
-		keep_rot_ratio = max_rot_rad / rot_angle;
+	if (params.use_transfer_motion_ramp) {
+		const float speed = (p_dt > 1e-6f) ? (move_dist / p_dt) : 0.0f;
+		const float ang_speed_deg = (p_dt > 1e-6f) ? (rot_angle * kRadToDeg / p_dt) : 0.0f;
+		const float trans_ramp = mapped_range_clamped(speed, params.min_trans_speed, params.max_trans_speed, params.min_trans_blend, params.max_trans_blend);
+		const float rot_ramp = mapped_range_clamped(ang_speed_deg, params.min_rot_speed_deg, params.max_rot_speed_deg_ramp, params.min_rot_blend, params.max_rot_blend);
+		const float base_absorb = 1.0f - clampf(params.world_inertia, 0.0f, 1.0f);
+		absorb_move_ratio = clampf(std::fmax(base_absorb, trans_ramp), 0.0f, 1.0f);
+		absorb_rot_ratio = clampf(std::fmax(base_absorb, rot_ramp), 0.0f, 1.0f);
+	} else {
+		float keep_move_ratio = clampf(params.world_inertia, 0.0f, 1.0f);
+		if (params.max_move_speed > 0.0f && p_dt > 1e-6f && move_dist > 1e-6f) {
+			const float max_dist = params.max_move_speed * p_dt;
+			if (move_dist * keep_move_ratio > max_dist) {
+				keep_move_ratio = max_dist / move_dist;
+			}
+		}
+		absorb_move_ratio = 1.0f - keep_move_ratio;
+
+		float keep_rot_ratio = clampf(params.world_inertia, 0.0f, 1.0f);
+		const float max_rot_rad = params.max_rot_speed_deg * kDegToRad * p_dt;
+		if (max_rot_rad > 0.0f && rot_angle > 1e-6f && rot_angle * keep_rot_ratio > max_rot_rad) {
+			keep_rot_ratio = max_rot_rad / rot_angle;
+		}
+		absorb_rot_ratio = 1.0f - keep_rot_ratio;
 	}
-	const float absorb_rot_ratio = 1.0f - keep_rot_ratio;
 
 	if (absorb_move_ratio > 1e-5f || absorb_rot_ratio > 1e-5f) {
 		const Vec3 shift = delta_pos * absorb_move_ratio;
@@ -789,7 +1269,7 @@ void XPBDMeshClothInstance::_apply_inertia_and_teleport(float p_dt, const Xform 
 				rot_shift = Quat::from_axis_angle(axis_v / sin_half, sign * rot_angle * absorb_rot_ratio);
 			}
 		}
-		const Vec3 pivot = prev_sim_root.origin;
+		const Vec3 pivot = prev_motion_root.origin;
 		for (int32_t i = 0; i < proxy_vertex_count; ++i) {
 			if (inv_mass[i] <= 0.0f) {
 				continue;
@@ -797,10 +1277,11 @@ void XPBDMeshClothInstance::_apply_inertia_and_teleport(float p_dt, const Xform 
 			pos[i] = pivot + rot_shift.rotate(pos[i] - pivot) + shift;
 			prev_pos[i] = pivot + rot_shift.rotate(prev_pos[i] - pivot) + shift;
 		}
-		r_root_vel_sim *= keep_move_ratio;
+		r_root_vel_sim *= (1.0f - absorb_move_ratio);
 	}
 
 	prev_sim_root = p_cur_sim_root;
+	prev_motion_root = p_cur_motion_root;
 }
 
 void XPBDMeshClothInstance::_solve_edge_constraint(const DistanceConstraint &p_c, float p_inv_dt2) {
@@ -820,6 +1301,25 @@ void XPBDMeshClothInstance::_solve_edge_constraint(const DistanceConstraint &p_c
 	const Vec3 corr = (diff / dist) * lambda;
 	if (w0 > 0.0f) { pos[p_c.a] -= corr * w0; }
 	if (w1 > 0.0f) { pos[p_c.b] += corr * w1; }
+}
+
+void XPBDMeshClothInstance::_solve_stitch_constraint(const StitchConstraint &p_s, float p_inv_dt2) {
+	const float w0 = inv_mass[p_s.a];
+	const float w1 = inv_mass[p_s.b];
+	const float w_sum = w0 + w1;
+	if (w_sum <= 0.0f) {
+		return;
+	}
+	const Vec3 diff = pos[p_s.b] - pos[p_s.a];
+	const float dist = diff.length();
+	if (dist <= p_s.allowed_distance || dist < 1e-7f) {
+		return;
+	}
+	const float C = dist - p_s.allowed_distance;
+	const float lambda = -C / (w_sum + p_s.compliance * p_inv_dt2);
+	const Vec3 corr = (diff / dist) * lambda;
+	if (w0 > 0.0f) { pos[p_s.a] -= corr * w0; }
+	if (w1 > 0.0f) { pos[p_s.b] += corr * w1; }
 }
 
 void XPBDMeshClothInstance::_solve_dihedral_bend(const DihedralBendConstraint &p_b, float p_inv_dt2) {
@@ -861,7 +1361,6 @@ void XPBDMeshClothInstance::_solve_dihedral_bend(const DihedralBendConstraint &p
 		return;
 	}
 
-	// Exact zero-momentum Bridson/XPBD dihedral gradients (sum q_i == 0).
 	const Vec3 q2 = n1 * (elen / A1);
 	const Vec3 q3 = n2 * (elen / A2);
 	const Vec3 q0 = n1 * (dot(x2 - x1, e_hat) / A1) + n2 * (dot(x3 - x1, e_hat) / A2);
@@ -878,14 +1377,27 @@ void XPBDMeshClothInstance::_solve_dihedral_bend(const DihedralBendConstraint &p
 	if (w3 > 0.0f) { pos[p_b.p3] += q3 * (lambda * w3); }
 }
 
-void XPBDMeshClothInstance::_solve_colliders_vertex(int32_t p_idx) {
+void XPBDMeshClothInstance::_solve_colliders_vertex(int32_t p_idx, float p_sub_dt, bool p_apply_friction) {
 	if (inv_mass[p_idx] <= 0.0f) {
 		return;
 	}
 	Vec3 push;
+	Vec3 contact_pt;
+	Vec3 contact_normal;
+	Vec3 col_center;
 	for (const ColliderDesc &c : colliders) {
-		if (signed_penetration_mesh(pos[p_idx], params.particle_radius, c, push) > 0.0f) {
+		if (signed_penetration_mesh_ex(pos[p_idx], params.particle_radius, c, push, contact_pt, contact_normal, col_center) > 0.0f) {
 			pos[p_idx] += push;
+			if (p_apply_friction) {
+				const float mu = clampf(c.friction >= 0.0f ? c.friction : params.contact_friction, 0.0f, 1.0f);
+				if (mu > 1e-4f) {
+					const Vec3 col_vel = c.linear_vel + cross(c.angular_vel, contact_pt - col_center);
+					const Vec3 col_disp = col_vel * p_sub_dt;
+					const Vec3 rel_disp = (pos[p_idx] - prev_pos[p_idx]) - col_disp;
+					const Vec3 tan_slip = rel_disp - contact_normal * dot(rel_disp, contact_normal);
+					pos[p_idx] -= tan_slip * mu;
+				}
+			}
 		}
 	}
 }
@@ -965,9 +1477,9 @@ void XPBDMeshClothInstance::_solve_backstop_and_max_distance(int32_t p_idx) {
 		}
 	}
 
-	if (params.enable_backstop) {
-		const Vec3 &n = anim_normal[p_idx];
-		if (n.length_sq() > 0.5f) {
+	const Vec3 &n = anim_normal[p_idx];
+	if (n.length_sq() > 0.5f) {
+		if (params.enable_backstop) {
 			const float bs_r = std::fmax(0.01f, proxy_backstop_radius[p_idx]);
 			const float bs_d = std::fmax(0.0f, proxy_backstop_distance[p_idx]);
 			const Vec3 center = ap - n * (bs_d + bs_r);
@@ -978,7 +1490,111 @@ void XPBDMeshClothInstance::_solve_backstop_and_max_distance(int32_t p_idx) {
 				pos[p_idx] = center + push_dir * bs_r;
 			}
 		}
+
+		// Bidirectional normal distance limits (EzCloth ClothDistanceSpring Min/MaxNormalDistance).
+		if (params.min_normal_distance >= 0.0f || params.max_normal_distance >= 0.0f) {
+			const float n_proj = dot(pos[p_idx] - ap, n);
+			if (params.min_normal_distance >= 0.0f && n_proj < -params.min_normal_distance) {
+				pos[p_idx] += n * (-params.min_normal_distance - n_proj);
+			}
+			if (params.max_normal_distance >= 0.0f && n_proj > params.max_normal_distance) {
+				pos[p_idx] -= n * (n_proj - params.max_normal_distance);
+			}
+		}
 	}
+}
+
+void XPBDMeshClothInstance::_update_floating_island_positions() {
+	if (floating_island_bindings.empty()) {
+		return;
+	}
+	for (const FloatingIslandBinding &fb : floating_island_bindings) {
+		const int32_t t = fb.host_tri;
+		const TriFrame cur = _compute_tri_frame(
+				pos[proxy_triangles[t * 3 + 0]],
+				pos[proxy_triangles[t * 3 + 1]],
+				pos[proxy_triangles[t * 3 + 2]]);
+		if (cur.valid) {
+			prev_pos[fb.proxy_idx] = pos[fb.proxy_idx];
+			pos[fb.proxy_idx] = cur.to_world(fb.local_pos);
+		}
+	}
+}
+
+void XPBDMeshClothInstance::_reconstruct_deformed_targets(
+		const std::vector<Vec3> &p_proxy_local,
+		const std::vector<TriFrame> &p_cur_frames) {
+	if (deformed_targets.empty()) {
+		return;
+	}
+	const int32_t bcount = static_cast<int32_t>(bone_skin_xforms.size());
+	const int32_t pt_count = static_cast<int32_t>(p_cur_frames.size());
+
+	for (DeformedSurfaceTarget &target : deformed_targets) {
+		target.aabb_min = Vec3(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
+		target.aabb_max = Vec3(-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max());
+
+		for (int32_t i = 0; i < target.vertex_count; ++i) {
+			const MultiTriVertexBinding &b = target.bindings[i];
+			Vec3 out_p;
+			Vec3 out_n;
+			if (b.count > 0) {
+				float wsum = 0.0f;
+				for (int32_t k = 0; k < b.count; ++k) {
+					const int32_t pt = b.tri[k];
+					if (pt >= 0 && pt < pt_count && p_cur_frames[pt].valid) {
+						out_p += p_cur_frames[pt].to_world(b.local_pos[k]) * b.weight[k];
+						out_n += p_cur_frames[pt].dir_to_world(b.local_normal[k]) * b.weight[k];
+						wsum += b.weight[k];
+					}
+				}
+				if (wsum > 1e-6f) {
+					out_p /= wsum;
+					out_n = out_n.normalized();
+				} else {
+					out_p = target.rest_pos[i];
+					out_n = target.rest_normal[i];
+				}
+			} else if (target.allow_skin_fallback && target.skin[i].has_skin && bcount > 0) {
+				const VertexSkinWeights &sw = target.skin[i];
+				float wsum = 0.0f;
+				for (int k = 0; k < 4; ++k) {
+					if (sw.weight[k] > 1e-5f && sw.bone[k] >= 0 && sw.bone[k] < bcount) {
+						out_p += bone_skin_xforms[sw.bone[k]].xform(target.rest_pos[i]) * sw.weight[k];
+						out_n += bone_skin_xforms[sw.bone[k]].rot.rotate(target.rest_normal[i]) * sw.weight[k];
+						wsum += sw.weight[k];
+					}
+				}
+				if (wsum > 1e-5f) {
+					out_p /= wsum;
+					out_n = out_n.normalized();
+				} else {
+					out_p = target.rest_pos[i];
+					out_n = target.rest_normal[i];
+				}
+			} else {
+				out_p = target.rest_pos[i];
+				out_n = target.rest_normal[i];
+			}
+
+			if (out_n.length_sq() < 0.25f) {
+				out_n = Vec3(0.0f, 1.0f, 0.0f);
+			}
+			if (std::fabs(target.explode_offset) > 1e-5f) {
+				out_p += out_n * target.explode_offset;
+			}
+
+			target.out_pos[i] = out_p;
+			target.out_normal[i] = out_n;
+			target.aabb_min.x = std::fmin(target.aabb_min.x, out_p.x);
+			target.aabb_min.y = std::fmin(target.aabb_min.y, out_p.y);
+			target.aabb_min.z = std::fmin(target.aabb_min.z, out_p.z);
+			target.aabb_max.x = std::fmax(target.aabb_max.x, out_p.x);
+			target.aabb_max.y = std::fmax(target.aabb_max.y, out_p.y);
+			target.aabb_max.z = std::fmax(target.aabb_max.z, out_p.z);
+		}
+	}
+	(void)p_proxy_local;
 }
 
 void XPBDMeshClothInstance::reconstruct_render_mesh() {
@@ -995,9 +1611,13 @@ void XPBDMeshClothInstance::reconstruct_render_mesh() {
 		proxy_local[p] = skel_from_sim.xform(pos[p]);
 	}
 
-	// Precompute proxy triangle normals in mesh-local space.
 	const int32_t pt_count = static_cast<int32_t>(proxy_triangles.size() / 3);
 	std::vector<Vec3> proxy_tri_normals(pt_count, Vec3(0.0f, 0.0f, 1.0f));
+	std::vector<TriFrame> cur_frames;
+	const bool need_frames = !deformed_targets.empty();
+	if (need_frames) {
+		cur_frames.resize(pt_count);
+	}
 	for (int32_t t = 0; t < pt_count; ++t) {
 		const Vec3 &a = proxy_local[proxy_triangles[t * 3 + 0]];
 		const Vec3 &b = proxy_local[proxy_triangles[t * 3 + 1]];
@@ -1006,12 +1626,14 @@ void XPBDMeshClothInstance::reconstruct_render_mesh() {
 		if (n.length_sq() > 0.25f) {
 			proxy_tri_normals[t] = n;
 		}
+		if (need_frames) {
+			cur_frames[t] = _compute_tri_frame(a, b, c);
+		}
 	}
 
 	render_aabb_min = Vec3(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
 	render_aabb_max = Vec3(-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max());
 
-	// Reconstruct high-res render vertex positions from deformed proxy triangles.
 	for (int32_t i = 0; i < render_vertex_count; ++i) {
 		const RenderVertexBinding &b = render_bindings[i];
 		Vec3 out_p;
@@ -1035,7 +1657,6 @@ void XPBDMeshClothInstance::reconstruct_render_mesh() {
 		render_aabb_max.z = std::fmax(render_aabb_max.z, out_p.z);
 	}
 
-	// Compute smooth render vertex normals from deformed render triangles.
 	const size_t rtri_count = render_indices.size() / 3;
 	for (size_t t = 0; t < rtri_count; ++t) {
 		const int32_t i0 = render_indices[t * 3 + 0];
@@ -1050,6 +1671,10 @@ void XPBDMeshClothInstance::reconstruct_render_mesh() {
 		const Vec3 n = render_out_normal[i].normalized();
 		render_out_normal[i] = n.length_sq() > 0.25f ? n : Vec3(0.0f, 1.0f, 0.0f);
 	}
+
+	if (need_frames) {
+		_reconstruct_deformed_targets(proxy_local, cur_frames);
+	}
 }
 
 void XPBDMeshClothInstance::step(float p_dt, const WindParams &p_wind) {
@@ -1059,6 +1684,7 @@ void XPBDMeshClothInstance::step(float p_dt, const WindParams &p_wind) {
 
 	evaluate_skinned_anim_pose();
 	const Xform cur_sim_root = has_anchor ? (anchor_world.inverse() * root_world) : root_world;
+	const Xform cur_motion_root = has_anchor ? (anchor_world.inverse() * motion_root_world) : motion_root_world;
 
 	if (!initialized) {
 		reset();
@@ -1070,6 +1696,7 @@ void XPBDMeshClothInstance::step(float p_dt, const WindParams &p_wind) {
 		prev_pos = anim_pos;
 		prev_anim_pos = anim_pos;
 		prev_sim_root = cur_sim_root;
+		prev_motion_root = cur_motion_root;
 		teleported_last_step = false;
 		if (!culled) {
 			reconstruct_render_mesh();
@@ -1077,16 +1704,30 @@ void XPBDMeshClothInstance::step(float p_dt, const WindParams &p_wind) {
 		return;
 	}
 
+	// Variable timestep fixup (EzCloth FixupVariableTimeStep) to prevent frame-drop explosions.
+	float eff_dt = p_dt;
+	if (params.max_fixup_dt > 1e-4f && p_dt > params.max_fixup_dt) {
+		const float fixup_ratio = params.max_fixup_dt / p_dt;
+		for (int32_t i = 0; i < proxy_vertex_count; ++i) {
+			if (inv_mass[i] > 0.0f) {
+				const Vec3 diff = pos[i] - prev_pos[i];
+				prev_pos[i] = pos[i] - diff * fixup_ratio;
+			}
+		}
+		eff_dt = params.max_fixup_dt;
+	}
+
 	Vec3 root_vel_sim;
-	_apply_inertia_and_teleport(p_dt, cur_sim_root, root_vel_sim);
+	_apply_inertia_and_teleport(eff_dt, cur_sim_root, cur_motion_root, root_vel_sim);
 	if (teleported_last_step && params.teleport_mode == TeleportMode::RESET) {
+		_update_floating_island_positions();
 		reconstruct_render_mesh();
 		return;
 	}
 
 	const int32_t substeps = std::max<int32_t>(1, params.substeps);
 	const int32_t iterations = std::max<int32_t>(1, params.iterations);
-	const float sub_dt = p_dt / static_cast<float>(substeps);
+	const float sub_dt = eff_dt / static_cast<float>(substeps);
 	const float sub_dt2 = sub_dt * sub_dt;
 	const float inv_sub_dt2 = 1.0f / std::fmax(1e-10f, sub_dt2);
 	const float damp_factor = std::exp(-std::fmax(0.0f, params.damping) * sub_dt);
@@ -1102,6 +1743,9 @@ void XPBDMeshClothInstance::step(float p_dt, const WindParams &p_wind) {
 
 		// 1. Predict dynamic vertices & interpolate fixed vertices.
 		for (int32_t i = 0; i < proxy_vertex_count; ++i) {
+			if (proxy_is_floating_island[i]) {
+				continue;
+			}
 			if (inv_mass[i] <= 0.0f) {
 				const Vec3 pin = prev_anim_pos[i] * (1.0f - alpha_sub) + anim_pos[i] * alpha_sub;
 				prev_pos[i] = pos[i];
@@ -1130,8 +1774,9 @@ void XPBDMeshClothInstance::step(float p_dt, const WindParams &p_wind) {
 			pos[i] += vel + (grav_acc + wind_acc + pose_acc) * sub_dt2;
 		}
 
-		// 2. XPBD Constraint iterations: Collide -> Stretch -> Dihedral Bend -> LRA -> Backstop/MaxDist.
+		// 2. XPBD Constraint iterations: Collide -> Stretch -> Stitch -> Dihedral Bend -> LRA -> Backstop/NormalLimits.
 		for (int32_t iter = 0; iter < iterations; ++iter) {
+			const bool apply_fric = (iter == 0);
 			if (!colliders.empty()) {
 				if (params.edge_collision && iter >= iterations - 2) {
 					for (const DistanceConstraint &ec : edge_constraints) {
@@ -1139,12 +1784,16 @@ void XPBDMeshClothInstance::step(float p_dt, const WindParams &p_wind) {
 					}
 				}
 				for (int32_t i = 0; i < proxy_vertex_count; ++i) {
-					_solve_colliders_vertex(i);
+					_solve_colliders_vertex(i, sub_dt, apply_fric);
 				}
 			}
 
 			for (const DistanceConstraint &ec : edge_constraints) {
 				_solve_edge_constraint(ec, inv_sub_dt2);
+			}
+
+			for (const StitchConstraint &sc : stitch_constraints) {
+				_solve_stitch_constraint(sc, inv_sub_dt2);
 			}
 
 			if (params.bend_stiffness > 0.001f) {
@@ -1169,9 +1818,12 @@ void XPBDMeshClothInstance::step(float p_dt, const WindParams &p_wind) {
 		// Final collider projection for clean penetration guarantee.
 		if (!colliders.empty()) {
 			for (int32_t i = 0; i < proxy_vertex_count; ++i) {
-				_solve_colliders_vertex(i);
+				_solve_colliders_vertex(i, sub_dt, false);
 			}
 		}
+
+		// Update floating islands bound to anchored host triangles.
+		_update_floating_island_positions();
 	}
 
 	prev_anim_pos = anim_pos;
@@ -1216,16 +1868,24 @@ float XPBDMeshClothInstance::compute_mean_dihedral_angle_deg() const {
 
 float XPBDMeshClothInstance::compute_max_collider_penetration() const {
 	float max_pen = 0.0f;
-	Vec3 push;
+	Vec3 push, cp, cn, cc;
 	for (int32_t i = 0; i < proxy_vertex_count; ++i) {
 		if (inv_mass[i] <= 0.0f) {
 			continue;
 		}
 		for (const ColliderDesc &c : colliders) {
-			max_pen = std::fmax(max_pen, signed_penetration_mesh(pos[i], params.particle_radius, c, push));
+			max_pen = std::fmax(max_pen, signed_penetration_mesh_ex(pos[i], params.particle_radius, c, push, cp, cn, cc));
 		}
 	}
 	return max_pen;
+}
+
+float XPBDMeshClothInstance::compute_max_stitch_distance() const {
+	float max_d = 0.0f;
+	for (const StitchConstraint &sc : stitch_constraints) {
+		max_d = std::fmax(max_d, (pos[sc.b] - pos[sc.a]).length());
+	}
+	return max_d;
 }
 
 } // namespace playforge_cloth

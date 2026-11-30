@@ -4,9 +4,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 #include <godot_cpp/classes/mesh.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/skin.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/aabb.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
@@ -103,20 +105,43 @@ void parse_mesh_cloth_params(const Dictionary &p_dict, MeshClothParams &r_params
 	if (p_dict.has("backstop_distance")) { r_params.default_backstop_distance = static_cast<float>(double(p_dict["backstop_distance"])); }
 	if (p_dict.has("backstop_radius")) { r_params.default_backstop_radius = static_cast<float>(double(p_dict["backstop_radius"])); }
 	if (p_dict.has("max_distance")) { r_params.default_max_distance = static_cast<float>(double(p_dict["max_distance"])); }
+	if (p_dict.has("min_normal_distance")) { r_params.min_normal_distance = static_cast<float>(double(p_dict["min_normal_distance"])); }
+	if (p_dict.has("max_normal_distance")) { r_params.max_normal_distance = static_cast<float>(double(p_dict["max_normal_distance"])); }
 	if (p_dict.has("edge_collision")) { r_params.edge_collision = bool(p_dict["edge_collision"]); }
+	if (p_dict.has("contact_friction")) { r_params.contact_friction = static_cast<float>(double(p_dict["contact_friction"])); }
 	if (p_dict.has("world_inertia")) { r_params.world_inertia = static_cast<float>(double(p_dict["world_inertia"])); }
 	if (p_dict.has("max_move_speed")) { r_params.max_move_speed = static_cast<float>(double(p_dict["max_move_speed"])); }
 	if (p_dict.has("max_rot_speed_deg")) { r_params.max_rot_speed_deg = static_cast<float>(double(p_dict["max_rot_speed_deg"])); }
+	if (p_dict.has("use_transfer_motion_ramp")) { r_params.use_transfer_motion_ramp = bool(p_dict["use_transfer_motion_ramp"]); }
+	if (p_dict.has("min_trans_speed")) { r_params.min_trans_speed = static_cast<float>(double(p_dict["min_trans_speed"])); }
+	if (p_dict.has("max_trans_speed")) { r_params.max_trans_speed = static_cast<float>(double(p_dict["max_trans_speed"])); }
+	if (p_dict.has("min_trans_blend")) { r_params.min_trans_blend = static_cast<float>(double(p_dict["min_trans_blend"])); }
+	if (p_dict.has("max_trans_blend")) { r_params.max_trans_blend = static_cast<float>(double(p_dict["max_trans_blend"])); }
+	if (p_dict.has("min_rot_speed_deg")) { r_params.min_rot_speed_deg = static_cast<float>(double(p_dict["min_rot_speed_deg"])); }
+	if (p_dict.has("max_rot_speed_deg_ramp")) { r_params.max_rot_speed_deg_ramp = static_cast<float>(double(p_dict["max_rot_speed_deg_ramp"])); }
+	if (p_dict.has("min_rot_blend")) { r_params.min_rot_blend = static_cast<float>(double(p_dict["min_rot_blend"])); }
+	if (p_dict.has("max_rot_blend")) { r_params.max_rot_blend = static_cast<float>(double(p_dict["max_rot_blend"])); }
+	if (p_dict.has("reference_bone_index")) { r_params.reference_bone_index = static_cast<int32_t>(p_dict["reference_bone_index"]); }
 	if (p_dict.has("teleport_distance")) { r_params.teleport_distance = static_cast<float>(double(p_dict["teleport_distance"])); }
 	if (p_dict.has("teleport_angle_deg")) { r_params.teleport_angle_deg = static_cast<float>(double(p_dict["teleport_angle_deg"])); }
 	if (p_dict.has("teleport_mode")) {
 		r_params.teleport_mode = (static_cast<int32_t>(p_dict["teleport_mode"]) == 1) ? TeleportMode::KEEP : TeleportMode::RESET;
 	}
+	if (p_dict.has("max_fixup_dt")) { r_params.max_fixup_dt = static_cast<float>(double(p_dict["max_fixup_dt"])); }
 	if (p_dict.has("reduction_cell_size")) { r_params.reduction_cell_size = static_cast<float>(double(p_dict["reduction_cell_size"])); }
+	if (p_dict.has("seam_weld_epsilon")) { r_params.seam_weld_epsilon = static_cast<float>(double(p_dict["seam_weld_epsilon"])); }
+	if (p_dict.has("auto_bind_floating_islands")) { r_params.auto_bind_floating_islands = bool(p_dict["auto_bind_floating_islands"]); }
+	if (p_dict.has("stitch_overlap_distance")) { r_params.stitch_overlap_distance = static_cast<float>(double(p_dict["stitch_overlap_distance"])); }
+	if (p_dict.has("stitch_allowed_distance")) { r_params.stitch_allowed_distance = static_cast<float>(double(p_dict["stitch_allowed_distance"])); }
+	if (p_dict.has("stitch_stiffness")) { r_params.stitch_stiffness = static_cast<float>(double(p_dict["stitch_stiffness"])); }
 	if (p_dict.has("cull_distance")) { r_params.cull_distance = static_cast<float>(double(p_dict["cull_distance"])); }
 }
 
-void parse_collider_array(const Array &p_colliders, std::vector<ColliderDesc> &r_out) {
+void parse_collider_array(const Array &p_colliders, std::vector<ColliderDesc> &r_out, bool p_preserve_prev) {
+	std::vector<ColliderDesc> old_copy;
+	if (p_preserve_prev) {
+		old_copy = r_out;
+	}
 	r_out.clear();
 	r_out.reserve(static_cast<size_t>(p_colliders.size()));
 	for (int32_t i = 0; i < p_colliders.size(); ++i) {
@@ -132,6 +157,14 @@ void parse_collider_array(const Array &p_colliders, std::vector<ColliderDesc> &r
 		col.r1 = d.has("r1") ? static_cast<float>(double(d["r1"])) : col.r0;
 		col.inside = d.has("inside") ? bool(d["inside"]) : false;
 		col.bone_index = d.has("bone_index") ? static_cast<int32_t>(d["bone_index"]) : -1;
+		col.friction = d.has("friction") ? static_cast<float>(double(d["friction"])) : -1.0f;
+		if (p_preserve_prev && static_cast<size_t>(i) < old_copy.size() && old_copy[i].type == col.type) {
+			col.prev_p0 = old_copy[i].prev_p0;
+			col.prev_p1 = old_copy[i].prev_p1;
+			col.linear_vel = old_copy[i].linear_vel;
+			col.angular_vel = old_copy[i].angular_vel;
+			col.has_prev = old_copy[i].has_prev;
+		}
 		r_out.push_back(col);
 	}
 }
@@ -141,11 +174,13 @@ void extract_mask_arrays(
 		std::vector<uint8_t> &r_states,
 		std::vector<float> &r_max_dist,
 		std::vector<float> &r_backstop_dist,
-		std::vector<float> &r_stiffness) {
+		std::vector<float> &r_stiffness,
+		std::vector<float> &r_stitch_weights) {
 	r_states.clear();
 	r_max_dist.clear();
 	r_backstop_dist.clear();
 	r_stiffness.clear();
+	r_stitch_weights.clear();
 	if (p_masks.has("states")) {
 		const PackedByteArray a = p_masks["states"];
 		r_states.resize(static_cast<size_t>(a.size()));
@@ -174,6 +209,82 @@ void extract_mask_arrays(
 			std::memcpy(r_stiffness.data(), a.ptr(), static_cast<size_t>(a.size()) * sizeof(float));
 		}
 	}
+	if (p_masks.has("stitch_weight")) {
+		const PackedFloat32Array a = p_masks["stitch_weight"];
+		r_stitch_weights.resize(static_cast<size_t>(a.size()));
+		if (a.size() > 0) {
+			std::memcpy(r_stitch_weights.data(), a.ptr(), static_cast<size_t>(a.size()) * sizeof(float));
+		}
+	}
+}
+
+bool extract_surface_geometry(
+		const Array &p_surface_arrays,
+		std::vector<Vec3> &r_pos,
+		std::vector<Vec3> &r_norm,
+		std::vector<int32_t> &r_idx,
+		std::vector<VertexSkinWeights> &r_skin) {
+	if (p_surface_arrays.size() <= Mesh::ARRAY_VERTEX) {
+		return false;
+	}
+	const PackedVector3Array gd_verts = p_surface_arrays[Mesh::ARRAY_VERTEX];
+	if (gd_verts.is_empty()) {
+		return false;
+	}
+	const int32_t vcount = static_cast<int32_t>(gd_verts.size());
+	r_pos.resize(vcount);
+	for (int32_t i = 0; i < vcount; ++i) {
+		r_pos[i] = to_pc(gd_verts[i]);
+	}
+
+	r_norm.assign(vcount, Vec3(0.0f, 0.0f, 1.0f));
+	if (p_surface_arrays.size() > Mesh::ARRAY_NORMAL && p_surface_arrays[Mesh::ARRAY_NORMAL].get_type() == Variant::PACKED_VECTOR3_ARRAY) {
+		const PackedVector3Array gd_norms = p_surface_arrays[Mesh::ARRAY_NORMAL];
+		if (gd_norms.size() == vcount) {
+			for (int32_t i = 0; i < vcount; ++i) {
+				r_norm[i] = to_pc(gd_norms[i]).normalized();
+			}
+		}
+	}
+
+	r_idx.clear();
+	if (p_surface_arrays.size() > Mesh::ARRAY_INDEX && p_surface_arrays[Mesh::ARRAY_INDEX].get_type() == Variant::PACKED_INT32_ARRAY) {
+		const PackedInt32Array gd_indices = p_surface_arrays[Mesh::ARRAY_INDEX];
+		if (gd_indices.size() >= 3) {
+			r_idx.resize(static_cast<size_t>(gd_indices.size()));
+			std::memcpy(r_idx.data(), gd_indices.ptr(), static_cast<size_t>(gd_indices.size()) * sizeof(int32_t));
+		}
+	}
+	// Support non-indexed triangle surfaces (common in some procedural/imported meshes).
+	if (r_idx.empty() && vcount >= 3 && (vcount % 3) == 0) {
+		r_idx.resize(static_cast<size_t>(vcount));
+		for (int32_t i = 0; i < vcount; ++i) {
+			r_idx[i] = i;
+		}
+	}
+
+	r_skin.assign(vcount, VertexSkinWeights());
+	if (p_surface_arrays.size() > Mesh::ARRAY_WEIGHTS &&
+			p_surface_arrays[Mesh::ARRAY_BONES].get_type() == Variant::PACKED_INT32_ARRAY &&
+			p_surface_arrays[Mesh::ARRAY_WEIGHTS].get_type() == Variant::PACKED_FLOAT32_ARRAY) {
+		const PackedInt32Array gd_bones = p_surface_arrays[Mesh::ARRAY_BONES];
+		const PackedFloat32Array gd_weights = p_surface_arrays[Mesh::ARRAY_WEIGHTS];
+		const int32_t weights_per_vert = (gd_bones.size() == vcount * 8) ? 8 : ((gd_bones.size() == vcount * 4) ? 4 : 0);
+		if (weights_per_vert >= 4 && gd_weights.size() == vcount * weights_per_vert) {
+			for (int32_t i = 0; i < vcount; ++i) {
+				VertexSkinWeights sw;
+				float wsum = 0.0f;
+				for (int32_t k = 0; k < 4; ++k) {
+					sw.bone[k] = gd_bones[i * weights_per_vert + k];
+					sw.weight[k] = gd_weights[i * weights_per_vert + k];
+					wsum += sw.weight[k];
+				}
+				sw.has_skin = (wsum > 1e-5f);
+				r_skin[i] = sw;
+			}
+		}
+	}
+	return true;
 }
 
 } // namespace
@@ -213,17 +324,25 @@ void PlayForgeClothWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_instance_particle_positions", "id"), &PlayForgeClothWorld::get_instance_particle_positions);
 	ClassDB::bind_method(D_METHOD("get_instance_diagnostics", "id"), &PlayForgeClothWorld::get_instance_diagnostics);
 
-	// Phase 2: Skinned MeshCloth.
+	// Phase 2 & 3: Unified StaticMesh + SkeletalMesh Cloth.
 	ClassDB::bind_method(D_METHOD("create_mesh_cloth", "mesh_rid", "surface_index", "skeleton", "surface_arrays", "masks", "config"),
 			&PlayForgeClothWorld::create_mesh_cloth);
 	ClassDB::bind_method(D_METHOD("remove_mesh_cloth", "id"), &PlayForgeClothWorld::remove_mesh_cloth);
 	ClassDB::bind_method(D_METHOD("get_mesh_instance_count"), &PlayForgeClothWorld::get_mesh_instance_count);
 
+	ClassDB::bind_method(D_METHOD("update_mesh_cloth_config", "id", "config"), &PlayForgeClothWorld::update_mesh_cloth_config);
 	ClassDB::bind_method(D_METHOD("update_mesh_cloth_masks", "id", "masks"), &PlayForgeClothWorld::update_mesh_cloth_masks);
 	ClassDB::bind_method(D_METHOD("set_mesh_cloth_colliders", "id", "colliders"), &PlayForgeClothWorld::set_mesh_cloth_colliders);
 	ClassDB::bind_method(D_METHOD("set_mesh_cloth_state", "id", "state"), &PlayForgeClothWorld::set_mesh_cloth_state);
+	ClassDB::bind_method(D_METHOD("set_mesh_cloth_upload_primary", "id", "upload_primary"), &PlayForgeClothWorld::set_mesh_cloth_upload_primary);
 	ClassDB::bind_method(D_METHOD("reset_mesh_cloth", "id", "skeleton", "root_transform", "anchor_transform", "has_anchor"),
 			&PlayForgeClothWorld::reset_mesh_cloth, DEFVAL(Transform3D()), DEFVAL(Transform3D()), DEFVAL(false));
+
+	ClassDB::bind_method(D_METHOD("attach_deformed_surface", "id", "mesh_rid", "surface_index", "surface_arrays", "max_tris_per_vert", "influence_radius", "allow_skin_fallback"),
+			&PlayForgeClothWorld::attach_deformed_surface, DEFVAL(4), DEFVAL(0.25f), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("clear_deformed_surfaces", "id"), &PlayForgeClothWorld::clear_deformed_surfaces);
+	ClassDB::bind_method(D_METHOD("set_deformed_surface_explode", "id", "target_id", "explode_offset"), &PlayForgeClothWorld::set_deformed_surface_explode);
+	ClassDB::bind_method(D_METHOD("get_mesh_cloth_deformed_vertices", "id", "target_id"), &PlayForgeClothWorld::get_mesh_cloth_deformed_vertices);
 
 	ClassDB::bind_method(D_METHOD("save_mesh_cloth_state", "id"), &PlayForgeClothWorld::save_mesh_cloth_state);
 	ClassDB::bind_method(D_METHOD("restore_mesh_cloth_state", "id", "bytes"), &PlayForgeClothWorld::restore_mesh_cloth_state);
@@ -236,6 +355,7 @@ void PlayForgeClothWorld::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_mesh_cloth_render_vertices", "id"), &PlayForgeClothWorld::get_mesh_cloth_render_vertices);
 	ClassDB::bind_method(D_METHOD("get_mesh_cloth_proxy_positions", "id"), &PlayForgeClothWorld::get_mesh_cloth_proxy_positions);
 	ClassDB::bind_method(D_METHOD("get_mesh_cloth_diagnostics", "id"), &PlayForgeClothWorld::get_mesh_cloth_diagnostics);
+	ClassDB::bind_method(D_METHOD("get_mesh_cloth_debug_data", "id"), &PlayForgeClothWorld::get_mesh_cloth_debug_data);
 }
 
 void PlayForgeClothWorld::_start_pool(int32_t p_thread_count) {
@@ -607,7 +727,7 @@ bool PlayForgeClothWorld::set_instance_colliders(int32_t p_id, const Array &p_co
 	if (inst == nullptr) {
 		return false;
 	}
-	parse_collider_array(p_colliders, inst->colliders);
+	parse_collider_array(p_colliders, inst->colliders, false);
 	return true;
 }
 
@@ -886,40 +1006,69 @@ Dictionary PlayForgeClothWorld::get_instance_diagnostics(int32_t p_id) const {
 }
 
 // ============================================================================
-// Phase 2: Skinned MeshCloth + Proxy Reduction + RenderingServer GPU Writeback
+// Phase 2 & 3: Unified StaticMesh + SkeletalMesh Cloth + Multi-Surface GPU Writeback
 // ============================================================================
 
-void PlayForgeClothWorld::_prepare_mesh_gpu_buffer(RegisteredMeshInstance &r_reg) {
-	r_reg.buffer_ready = false;
-	if (!r_reg.mesh_rid.is_valid()) {
+void PlayForgeClothWorld::_prepare_surface_gpu_buffer(GPUSurfaceBinding &r_gpu, int32_t p_expected_vcount) {
+	r_gpu.buffer_ready = false;
+	if (!r_gpu.mesh_rid.is_valid()) {
 		return;
 	}
 	RenderingServer *rs = RenderingServer::get_singleton();
-	if (rs == nullptr || r_reg.surface_index < 0 || r_reg.surface_index >= rs->mesh_get_surface_count(r_reg.mesh_rid)) {
+	if (rs == nullptr || r_gpu.surface_index < 0 || r_gpu.surface_index >= rs->mesh_get_surface_count(r_gpu.mesh_rid)) {
 		return;
 	}
 
-	const Dictionary sdata = rs->mesh_get_surface(r_reg.mesh_rid, r_reg.surface_index);
+	const Dictionary sdata = rs->mesh_get_surface(r_gpu.mesh_rid, r_gpu.surface_index);
 	if (sdata.is_empty() || !sdata.has("format") || !sdata.has("vertex_count") || !sdata.has("vertex_data")) {
 		return;
 	}
 
 	const uint64_t format_bits = static_cast<uint64_t>(int64_t(sdata["format"]));
 	const int32_t vcount = static_cast<int32_t>(sdata["vertex_count"]);
-	if (vcount != r_reg.solver->render_vertex_count) {
+	if (vcount != p_expected_vcount) {
 		return;
 	}
 
 	const BitField<RenderingServer::ArrayFormat> fmt(format_bits);
-	r_reg.vertex_buffer = PackedByteArray(sdata["vertex_data"]);
-	r_reg.vertex_stride = rs->mesh_surface_get_format_vertex_stride(fmt, vcount);
-	r_reg.normal_stride = rs->mesh_surface_get_format_normal_tangent_stride(fmt, vcount);
-	r_reg.offset_vertices = rs->mesh_surface_get_format_offset(fmt, vcount, RenderingServer::ARRAY_VERTEX);
-	r_reg.has_normal_channel = (format_bits & static_cast<uint64_t>(RenderingServer::ARRAY_FORMAT_NORMAL)) != 0;
-	r_reg.offset_normal = r_reg.has_normal_channel
+	r_gpu.vertex_buffer = PackedByteArray(sdata["vertex_data"]);
+	r_gpu.vertex_stride = rs->mesh_surface_get_format_vertex_stride(fmt, vcount);
+	r_gpu.normal_stride = rs->mesh_surface_get_format_normal_tangent_stride(fmt, vcount);
+	r_gpu.offset_vertices = rs->mesh_surface_get_format_offset(fmt, vcount, RenderingServer::ARRAY_VERTEX);
+	r_gpu.has_normal_channel = (format_bits & static_cast<uint64_t>(RenderingServer::ARRAY_FORMAT_NORMAL)) != 0;
+	r_gpu.offset_normal = r_gpu.has_normal_channel
 			? rs->mesh_surface_get_format_offset(fmt, vcount, RenderingServer::ARRAY_NORMAL)
 			: 0;
-	r_reg.buffer_ready = (r_reg.vertex_buffer.size() > 0 && r_reg.vertex_stride >= 12);
+	r_gpu.buffer_ready = (r_gpu.vertex_buffer.size() > 0 && r_gpu.vertex_stride >= 12);
+}
+
+void PlayForgeClothWorld::_pack_surface_gpu_buffer(
+		GPUSurfaceBinding &r_gpu,
+		const std::vector<Vec3> &p_pos,
+		const std::vector<Vec3> &p_norm) {
+	if (!r_gpu.buffer_ready) {
+		return;
+	}
+	const int32_t vcount = static_cast<int32_t>(p_pos.size());
+	const size_t buf_sz = static_cast<size_t>(r_gpu.vertex_buffer.size());
+	uint8_t *w = r_gpu.vertex_buffer.ptrw();
+
+	for (int32_t i = 0; i < vcount; ++i) {
+		const size_t v_off = static_cast<size_t>(i) * r_gpu.vertex_stride + r_gpu.offset_vertices;
+		if (v_off + 12 <= buf_sz) {
+			float *vf = reinterpret_cast<float *>(w + v_off);
+			vf[0] = p_pos[i].x;
+			vf[1] = p_pos[i].y;
+			vf[2] = p_pos[i].z;
+		}
+		if (r_gpu.has_normal_channel && r_gpu.normal_stride >= 4) {
+			const size_t n_off = static_cast<size_t>(i) * r_gpu.normal_stride + r_gpu.offset_normal;
+			if (n_off + 4 <= buf_sz) {
+				const uint32_t enc = encode_octahedron_normal(p_norm[i]);
+				std::memcpy(w + n_off, &enc, sizeof(uint32_t));
+			}
+		}
+	}
 }
 
 void PlayForgeClothWorld::_ingest_mesh_inputs(
@@ -927,8 +1076,10 @@ void PlayForgeClothWorld::_ingest_mesh_inputs(
 		Skeleton3D *p_skeleton,
 		const Transform3D &p_root_transform,
 		const Transform3D &p_anchor_transform,
-		bool p_has_anchor) {
+		bool p_has_anchor,
+		float p_dt) {
 	r_inst.root_world = to_pc(p_skeleton != nullptr ? p_skeleton->get_global_transform() : p_root_transform);
+	r_inst.motion_root_world = r_inst.root_world;
 	r_inst.anchor_world = p_has_anchor ? to_pc(p_anchor_transform) : Xform();
 	r_inst.has_anchor = p_has_anchor;
 
@@ -937,73 +1088,139 @@ void PlayForgeClothWorld::_ingest_mesh_inputs(
 			: r_inst.root_world;
 
 	if (p_skeleton != nullptr) {
-		const int32_t bcount = std::min<int32_t>(p_skeleton->get_bone_count(), static_cast<int32_t>(r_inst.inv_bind_xforms.size()));
+		const int32_t skel_bones = p_skeleton->get_bone_count();
+		const int32_t bcount = std::min<int32_t>(skel_bones, static_cast<int32_t>(r_inst.inv_bind_xforms.size()));
 		r_inst.bone_skin_xforms.resize(static_cast<size_t>(bcount));
 		for (int32_t b = 0; b < bcount; ++b) {
 			const Xform gp = to_pc(p_skeleton->get_bone_global_pose(b));
 			r_inst.bone_skin_xforms[b] = gp * r_inst.inv_bind_xforms[b];
 		}
+		if (r_inst.params.reference_bone_index >= 0 && r_inst.params.reference_bone_index < skel_bones) {
+			const Xform ref_gp = to_pc(p_skeleton->get_bone_global_pose(r_inst.params.reference_bone_index));
+			r_inst.motion_root_world = r_inst.root_world * ref_gp;
+		}
 	}
 
 	const Xform inv_anchor = p_has_anchor ? r_inst.anchor_world.inverse() : Xform();
 	const int32_t skel_bones = p_skeleton != nullptr ? p_skeleton->get_bone_count() : 0;
+	const float inv_dt = p_dt > 1e-5f ? (1.0f / p_dt) : 0.0f;
+
 	for (ColliderDesc &col : r_inst.colliders) {
+		Vec3 new_p0;
+		Vec3 new_p1;
 		if (p_skeleton != nullptr && col.bone_index >= 0 && col.bone_index < skel_bones) {
 			const Xform bone_sim = sim_from_skel * to_pc(p_skeleton->get_bone_global_pose(col.bone_index));
-			col.p0 = bone_sim.xform(col.local_p0);
-			col.p1 = (col.type == ColliderType::PLANE)
+			new_p0 = bone_sim.xform(col.local_p0);
+			new_p1 = (col.type == ColliderType::PLANE)
 					? bone_sim.rot.rotate(col.local_p1).normalized()
 					: bone_sim.xform(col.local_p1);
 		} else {
-			col.p0 = inv_anchor.xform(col.local_p0);
-			col.p1 = (col.type == ColliderType::PLANE)
+			new_p0 = inv_anchor.xform(col.local_p0);
+			new_p1 = (col.type == ColliderType::PLANE)
 					? inv_anchor.rot.rotate(col.local_p1).normalized()
 					: inv_anchor.xform(col.local_p1);
 		}
+
+		if (col.has_prev && inv_dt > 0.0f) {
+			const Vec3 prev_center = (col.type == ColliderType::TAPERED_CAPSULE) ? ((col.prev_p0 + col.prev_p1) * 0.5f) : col.prev_p0;
+			const Vec3 cur_center = (col.type == ColliderType::TAPERED_CAPSULE) ? ((new_p0 + new_p1) * 0.5f) : new_p0;
+			col.linear_vel = (cur_center - prev_center) * inv_dt;
+			if (col.type == ColliderType::TAPERED_CAPSULE) {
+				const Vec3 prev_axis = (col.prev_p1 - col.prev_p0).normalized();
+				const Vec3 cur_axis = (new_p1 - new_p0).normalized();
+				if (prev_axis.length_sq() > 0.5f && cur_axis.length_sq() > 0.5f) {
+					const Quat dq = Quat::from_to(prev_axis, cur_axis);
+					const float ang = dq.angle();
+					const Vec3 qv(dq.x, dq.y, dq.z);
+					const float qv_len = qv.length();
+					col.angular_vel = (qv_len > 1e-6f && ang > 1e-6f) ? ((qv / qv_len) * (ang * inv_dt)) : Vec3();
+				} else {
+					col.angular_vel = Vec3();
+				}
+			} else {
+				col.angular_vel = Vec3();
+			}
+		} else {
+			col.linear_vel = Vec3();
+			col.angular_vel = Vec3();
+		}
+
+		col.p0 = new_p0;
+		col.p1 = new_p1;
+		col.prev_p0 = new_p0;
+		col.prev_p1 = new_p1;
+		col.has_prev = true;
 	}
 }
 
 void PlayForgeClothWorld::_pack_mesh_vertex_buffer(RegisteredMeshInstance &r_reg) {
-	if (!r_reg.buffer_ready) {
-		return;
-	}
 	const XPBDMeshClothInstance &inst = *r_reg.solver;
-	const int32_t vcount = inst.render_vertex_count;
-	const size_t buf_sz = static_cast<size_t>(r_reg.vertex_buffer.size());
-	uint8_t *w = r_reg.vertex_buffer.ptrw();
-
-	for (int32_t i = 0; i < vcount; ++i) {
-		const size_t v_off = static_cast<size_t>(i) * r_reg.vertex_stride + r_reg.offset_vertices;
-		if (v_off + 12 <= buf_sz) {
-			float *vf = reinterpret_cast<float *>(w + v_off);
-			vf[0] = inst.render_out_pos[i].x;
-			vf[1] = inst.render_out_pos[i].y;
-			vf[2] = inst.render_out_pos[i].z;
+	if (r_reg.upload_primary && r_reg.primary_gpu.buffer_ready) {
+		_pack_surface_gpu_buffer(r_reg.primary_gpu, inst.render_out_pos, inst.render_out_normal);
+	}
+	for (GPUSurfaceBinding &dgpu : r_reg.deformed_gpus) {
+		if (!dgpu.buffer_ready) {
+			continue;
 		}
-		if (r_reg.has_normal_channel && r_reg.normal_stride >= 4) {
-			const size_t n_off = static_cast<size_t>(i) * r_reg.normal_stride + r_reg.offset_normal;
-			if (n_off + 4 <= buf_sz) {
-				const uint32_t enc = encode_octahedron_normal(inst.render_out_normal[i]);
-				std::memcpy(w + n_off, &enc, sizeof(uint32_t));
-			}
+		const DeformedSurfaceTarget *target = inst.find_deformed_surface(dgpu.target_id);
+		if (target != nullptr) {
+			_pack_surface_gpu_buffer(dgpu, target->out_pos, target->out_normal);
 		}
 	}
 }
 
 void PlayForgeClothWorld::_upload_mesh_vertex_buffer(const RegisteredMeshInstance &p_reg) {
-	if (!p_reg.buffer_ready || !p_reg.mesh_rid.is_valid()) {
-		return;
-	}
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (rs == nullptr) {
 		return;
 	}
-	rs->mesh_surface_update_vertex_region(p_reg.mesh_rid, p_reg.surface_index, 0, p_reg.vertex_buffer);
 	const XPBDMeshClothInstance &inst = *p_reg.solver;
-	const Vector3 amin = to_gd(inst.render_aabb_min);
-	const Vector3 amax = to_gd(inst.render_aabb_max);
-	const Vector3 size = (amax - amin).max(Vector3(0.01f, 0.01f, 0.01f));
-	rs->mesh_set_custom_aabb(p_reg.mesh_rid, AABB(amin, size));
+
+	bool has_primary_aabb = false;
+	Vec3 merged_min = inst.render_aabb_min;
+	Vec3 merged_max = inst.render_aabb_max;
+
+	if (p_reg.upload_primary && p_reg.primary_gpu.buffer_ready && p_reg.primary_gpu.mesh_rid.is_valid()) {
+		rs->mesh_surface_update_vertex_region(p_reg.primary_gpu.mesh_rid, p_reg.primary_gpu.surface_index, 0, p_reg.primary_gpu.vertex_buffer);
+		has_primary_aabb = true;
+	}
+
+	for (const GPUSurfaceBinding &dgpu : p_reg.deformed_gpus) {
+		if (!dgpu.buffer_ready || !dgpu.mesh_rid.is_valid()) {
+			continue;
+		}
+		const DeformedSurfaceTarget *target = inst.find_deformed_surface(dgpu.target_id);
+		if (target == nullptr) {
+			continue;
+		}
+		rs->mesh_surface_update_vertex_region(dgpu.mesh_rid, dgpu.surface_index, 0, dgpu.vertex_buffer);
+		if (dgpu.mesh_rid == p_reg.primary_gpu.mesh_rid) {
+			if (!has_primary_aabb) {
+				merged_min = target->aabb_min;
+				merged_max = target->aabb_max;
+				has_primary_aabb = true;
+			} else {
+				merged_min.x = std::fmin(merged_min.x, target->aabb_min.x);
+				merged_min.y = std::fmin(merged_min.y, target->aabb_min.y);
+				merged_min.z = std::fmin(merged_min.z, target->aabb_min.z);
+				merged_max.x = std::fmax(merged_max.x, target->aabb_max.x);
+				merged_max.y = std::fmax(merged_max.y, target->aabb_max.y);
+				merged_max.z = std::fmax(merged_max.z, target->aabb_max.z);
+			}
+		} else {
+			const Vector3 amin = to_gd(target->aabb_min);
+			const Vector3 amax = to_gd(target->aabb_max);
+			const Vector3 size = (amax - amin).max(Vector3(0.01f, 0.01f, 0.01f));
+			rs->mesh_set_custom_aabb(dgpu.mesh_rid, AABB(amin, size));
+		}
+	}
+
+	if (has_primary_aabb && p_reg.primary_gpu.mesh_rid.is_valid()) {
+		const Vector3 amin = to_gd(merged_min);
+		const Vector3 amax = to_gd(merged_max);
+		const Vector3 size = (amax - amin).max(Vector3(0.01f, 0.01f, 0.01f));
+		rs->mesh_set_custom_aabb(p_reg.primary_gpu.mesh_rid, AABB(amin, size));
+	}
 }
 
 int32_t PlayForgeClothWorld::create_mesh_cloth(
@@ -1013,54 +1230,12 @@ int32_t PlayForgeClothWorld::create_mesh_cloth(
 		const Array &p_surface_arrays,
 		const Dictionary &p_masks,
 		const Dictionary &p_config) {
-	if (p_surface_arrays.size() <= Mesh::ARRAY_INDEX) {
+	std::vector<Vec3> r_pos;
+	std::vector<Vec3> r_norm;
+	std::vector<int32_t> r_idx;
+	std::vector<VertexSkinWeights> r_skin;
+	if (!extract_surface_geometry(p_surface_arrays, r_pos, r_norm, r_idx, r_skin) || r_idx.size() < 3) {
 		return -1;
-	}
-
-	const PackedVector3Array gd_verts = p_surface_arrays[Mesh::ARRAY_VERTEX];
-	const PackedInt32Array gd_indices = p_surface_arrays[Mesh::ARRAY_INDEX];
-	if (gd_verts.is_empty() || gd_indices.size() < 3) {
-		return -1;
-	}
-
-	const int32_t vcount = static_cast<int32_t>(gd_verts.size());
-	std::vector<Vec3> r_pos(vcount);
-	for (int32_t i = 0; i < vcount; ++i) {
-		r_pos[i] = to_pc(gd_verts[i]);
-	}
-
-	std::vector<Vec3> r_norm(vcount, Vec3(0.0f, 0.0f, 1.0f));
-	if (p_surface_arrays[Mesh::ARRAY_NORMAL].get_type() == Variant::PACKED_VECTOR3_ARRAY) {
-		const PackedVector3Array gd_norms = p_surface_arrays[Mesh::ARRAY_NORMAL];
-		if (gd_norms.size() == vcount) {
-			for (int32_t i = 0; i < vcount; ++i) {
-				r_norm[i] = to_pc(gd_norms[i]).normalized();
-			}
-		}
-	}
-
-	std::vector<int32_t> r_idx(static_cast<size_t>(gd_indices.size()));
-	std::memcpy(r_idx.data(), gd_indices.ptr(), static_cast<size_t>(gd_indices.size()) * sizeof(int32_t));
-
-	std::vector<VertexSkinWeights> r_skin(vcount);
-	if (p_surface_arrays[Mesh::ARRAY_BONES].get_type() == Variant::PACKED_INT32_ARRAY &&
-			p_surface_arrays[Mesh::ARRAY_WEIGHTS].get_type() == Variant::PACKED_FLOAT32_ARRAY) {
-		const PackedInt32Array gd_bones = p_surface_arrays[Mesh::ARRAY_BONES];
-		const PackedFloat32Array gd_weights = p_surface_arrays[Mesh::ARRAY_WEIGHTS];
-		const int32_t weights_per_vert = (gd_bones.size() == vcount * 8) ? 8 : ((gd_bones.size() == vcount * 4) ? 4 : 0);
-		if (weights_per_vert >= 4 && gd_weights.size() == vcount * weights_per_vert) {
-			for (int32_t i = 0; i < vcount; ++i) {
-				VertexSkinWeights sw;
-				float wsum = 0.0f;
-				for (int32_t k = 0; k < 4; ++k) {
-					sw.bone[k] = gd_bones[i * weights_per_vert + k];
-					sw.weight[k] = gd_weights[i * weights_per_vert + k];
-					wsum += sw.weight[k];
-				}
-				sw.has_skin = (wsum > 1e-5f);
-				r_skin[i] = sw;
-			}
-		}
 	}
 
 	std::vector<Xform> inv_binds;
@@ -1070,19 +1245,39 @@ int32_t PlayForgeClothWorld::create_mesh_cloth(
 		for (int32_t b = 0; b < bcount; ++b) {
 			inv_binds[b] = to_pc(p_skeleton->get_bone_global_rest(b)).inverse();
 		}
+		// Override with exact Godot Skin bind poses when provided (critical for imported .glb / FBX characters).
+		if (p_config.has("skin")) {
+			Skin *skin = Object::cast_to<Skin>(p_config["skin"]);
+			if (skin != nullptr) {
+				const int32_t bind_count = skin->get_bind_count();
+				for (int32_t k = 0; k < bind_count; ++k) {
+					int32_t bidx = skin->get_bind_bone(k);
+					if (bidx < 0) {
+						const String bname = skin->get_bind_name(k);
+						if (!bname.is_empty()) {
+							bidx = p_skeleton->find_bone(bname);
+						}
+					}
+					if (bidx >= 0 && bidx < bcount) {
+						inv_binds[bidx] = to_pc(skin->get_bind_pose(k));
+					}
+				}
+			}
+		}
 	}
 
 	std::vector<uint8_t> states;
 	std::vector<float> max_dist;
 	std::vector<float> backstop_dist;
 	std::vector<float> stiffness;
-	extract_mask_arrays(p_masks, states, max_dist, backstop_dist, stiffness);
+	std::vector<float> stitch_weights;
+	extract_mask_arrays(p_masks, states, max_dist, backstop_dist, stiffness, stitch_weights);
 
 	MeshClothParams params;
 	parse_mesh_cloth_params(p_config, params);
 
 	auto solver = std::make_unique<XPBDMeshClothInstance>();
-	if (!solver->configure_mesh(r_pos, r_norm, r_idx, r_skin, states, max_dist, backstop_dist, stiffness, inv_binds, params)) {
+	if (!solver->configure_mesh(r_pos, r_norm, r_idx, r_skin, states, max_dist, backstop_dist, stiffness, stitch_weights, inv_binds, params)) {
 		return -1;
 	}
 
@@ -1091,10 +1286,12 @@ int32_t PlayForgeClothWorld::create_mesh_cloth(
 	RegisteredMeshInstance reg;
 	reg.id = id;
 	reg.solver = std::move(solver);
-	reg.mesh_rid = p_mesh_rid;
-	reg.surface_index = p_surface_index;
-	_prepare_mesh_gpu_buffer(reg);
-	_ingest_mesh_inputs(*reg.solver, p_skeleton, Transform3D(), Transform3D(), false);
+	reg.primary_gpu.target_id = -1;
+	reg.primary_gpu.mesh_rid = p_mesh_rid;
+	reg.primary_gpu.surface_index = p_surface_index;
+	reg.upload_primary = p_config.has("upload_primary") ? bool(p_config["upload_primary"]) : true;
+	_prepare_surface_gpu_buffer(reg.primary_gpu, reg.solver->render_vertex_count);
+	_ingest_mesh_inputs(*reg.solver, p_skeleton, Transform3D(), Transform3D(), false, 0.0f);
 	reg.solver->evaluate_skinned_anim_pose();
 	reg.solver->reset();
 	_pack_mesh_vertex_buffer(reg);
@@ -1120,6 +1317,20 @@ bool PlayForgeClothWorld::remove_mesh_cloth(int32_t p_id) {
 	return true;
 }
 
+bool PlayForgeClothWorld::update_mesh_cloth_config(int32_t p_id, const Dictionary &p_config) {
+	RegisteredMeshInstance *reg = _find_mesh_instance(p_id);
+	if (reg == nullptr) {
+		return false;
+	}
+	MeshClothParams p = reg->solver->params;
+	parse_mesh_cloth_params(p_config, p);
+	reg->solver->update_params(p);
+	if (p_config.has("upload_primary")) {
+		reg->upload_primary = bool(p_config["upload_primary"]);
+	}
+	return true;
+}
+
 bool PlayForgeClothWorld::update_mesh_cloth_masks(int32_t p_id, const Dictionary &p_masks) {
 	RegisteredMeshInstance *reg = _find_mesh_instance(p_id);
 	if (reg == nullptr) {
@@ -1129,8 +1340,9 @@ bool PlayForgeClothWorld::update_mesh_cloth_masks(int32_t p_id, const Dictionary
 	std::vector<float> max_dist;
 	std::vector<float> backstop_dist;
 	std::vector<float> stiffness;
-	extract_mask_arrays(p_masks, states, max_dist, backstop_dist, stiffness);
-	reg->solver->apply_render_masks(states, max_dist, backstop_dist, stiffness);
+	std::vector<float> stitch_weights;
+	extract_mask_arrays(p_masks, states, max_dist, backstop_dist, stiffness, stitch_weights);
+	reg->solver->apply_render_masks(states, max_dist, backstop_dist, stiffness, stitch_weights);
 	return true;
 }
 
@@ -1139,7 +1351,7 @@ bool PlayForgeClothWorld::set_mesh_cloth_colliders(int32_t p_id, const Array &p_
 	if (reg == nullptr) {
 		return false;
 	}
-	parse_collider_array(p_colliders, reg->solver->colliders);
+	parse_collider_array(p_colliders, reg->solver->colliders, true);
 	return true;
 }
 
@@ -1149,6 +1361,15 @@ bool PlayForgeClothWorld::set_mesh_cloth_state(int32_t p_id, int32_t p_state) {
 		return false;
 	}
 	reg->solver->state = (p_state == 1) ? ClothSimState::SKIN_ONLY : ClothSimState::SIMULATE;
+	return true;
+}
+
+bool PlayForgeClothWorld::set_mesh_cloth_upload_primary(int32_t p_id, bool p_upload_primary) {
+	RegisteredMeshInstance *reg = _find_mesh_instance(p_id);
+	if (reg == nullptr) {
+		return false;
+	}
+	reg->upload_primary = p_upload_primary;
 	return true;
 }
 
@@ -1162,12 +1383,90 @@ bool PlayForgeClothWorld::reset_mesh_cloth(
 	if (reg == nullptr) {
 		return false;
 	}
-	_ingest_mesh_inputs(*reg->solver, p_skeleton, p_root_transform, p_anchor_transform, p_has_anchor);
+	_ingest_mesh_inputs(*reg->solver, p_skeleton, p_root_transform, p_anchor_transform, p_has_anchor, 0.0f);
 	reg->solver->evaluate_skinned_anim_pose();
 	reg->solver->reset();
 	_pack_mesh_vertex_buffer(*reg);
 	_upload_mesh_vertex_buffer(*reg);
 	return true;
+}
+
+int32_t PlayForgeClothWorld::attach_deformed_surface(
+		int32_t p_id,
+		const RID &p_mesh_rid,
+		int32_t p_surface_index,
+		const Array &p_surface_arrays,
+		int32_t p_max_tris_per_vert,
+		float p_influence_radius,
+		bool p_allow_skin_fallback) {
+	RegisteredMeshInstance *reg = _find_mesh_instance(p_id);
+	if (reg == nullptr) {
+		return -1;
+	}
+	std::vector<Vec3> d_pos;
+	std::vector<Vec3> d_norm;
+	std::vector<int32_t> d_idx;
+	std::vector<VertexSkinWeights> d_skin;
+	if (!extract_surface_geometry(p_surface_arrays, d_pos, d_norm, d_idx, d_skin)) {
+		return -1;
+	}
+	const int32_t target_id = reg->solver->attach_deformed_surface(
+			d_pos, d_norm, d_idx, d_skin,
+			p_max_tris_per_vert, p_influence_radius, p_allow_skin_fallback);
+	if (target_id < 0) {
+		return -1;
+	}
+
+	GPUSurfaceBinding gpu;
+	gpu.target_id = target_id;
+	gpu.mesh_rid = p_mesh_rid;
+	gpu.surface_index = p_surface_index;
+	_prepare_surface_gpu_buffer(gpu, static_cast<int32_t>(d_pos.size()));
+	reg->deformed_gpus.push_back(std::move(gpu));
+
+	_pack_mesh_vertex_buffer(*reg);
+	return target_id;
+}
+
+bool PlayForgeClothWorld::clear_deformed_surfaces(int32_t p_id) {
+	RegisteredMeshInstance *reg = _find_mesh_instance(p_id);
+	if (reg == nullptr) {
+		return false;
+	}
+	reg->solver->clear_deformed_surfaces();
+	reg->deformed_gpus.clear();
+	return true;
+}
+
+bool PlayForgeClothWorld::set_deformed_surface_explode(int32_t p_id, int32_t p_target_id, float p_explode_offset) {
+	RegisteredMeshInstance *reg = _find_mesh_instance(p_id);
+	if (reg == nullptr) {
+		return false;
+	}
+	const bool ok = reg->solver->set_deformed_surface_explode(p_target_id, p_explode_offset);
+	if (ok) {
+		reg->solver->reconstruct_render_mesh();
+		_pack_mesh_vertex_buffer(*reg);
+		_upload_mesh_vertex_buffer(*reg);
+	}
+	return ok;
+}
+
+PackedVector3Array PlayForgeClothWorld::get_mesh_cloth_deformed_vertices(int32_t p_id, int32_t p_target_id) const {
+	PackedVector3Array out;
+	const RegisteredMeshInstance *reg = _find_mesh_instance(p_id);
+	if (reg == nullptr) {
+		return out;
+	}
+	const DeformedSurfaceTarget *target = reg->solver->find_deformed_surface(p_target_id);
+	if (target == nullptr) {
+		return out;
+	}
+	out.resize(target->vertex_count);
+	for (int32_t i = 0; i < target->vertex_count; ++i) {
+		out.set(i, to_gd(target->out_pos[i]));
+	}
+	return out;
 }
 
 PackedByteArray PlayForgeClothWorld::save_mesh_cloth_state(int32_t p_id) const {
@@ -1178,13 +1477,14 @@ PackedByteArray PlayForgeClothWorld::save_mesh_cloth_state(int32_t p_id) const {
 	}
 	const MeshClothSnapshot snap = reg->solver->capture_snapshot();
 	const int32_t n = static_cast<int32_t>(snap.pos.size());
-	const size_t header_sz = sizeof(int32_t) + sizeof(Xform) + sizeof(double) + sizeof(uint8_t);
+	const size_t header_sz = sizeof(int32_t) + sizeof(Xform) * 2 + sizeof(double) + sizeof(uint8_t);
 	const size_t total_sz = header_sz + static_cast<size_t>(n) * sizeof(Vec3) * 3;
 	bytes.resize(static_cast<int64_t>(total_sz));
 	uint8_t *w = bytes.ptrw();
 	size_t off = 0;
 	std::memcpy(w + off, &n, sizeof(int32_t)); off += sizeof(int32_t);
 	std::memcpy(w + off, &snap.prev_sim_root, sizeof(Xform)); off += sizeof(Xform);
+	std::memcpy(w + off, &snap.prev_motion_root, sizeof(Xform)); off += sizeof(Xform);
 	std::memcpy(w + off, &snap.sim_time, sizeof(double)); off += sizeof(double);
 	const uint8_t init_b = snap.initialized ? 1 : 0;
 	std::memcpy(w + off, &init_b, sizeof(uint8_t)); off += sizeof(uint8_t);
@@ -1202,7 +1502,7 @@ bool PlayForgeClothWorld::restore_mesh_cloth_state(int32_t p_id, const PackedByt
 	if (reg == nullptr) {
 		return false;
 	}
-	const size_t header_sz = sizeof(int32_t) + sizeof(Xform) + sizeof(double) + sizeof(uint8_t);
+	const size_t header_sz = sizeof(int32_t) + sizeof(Xform) * 2 + sizeof(double) + sizeof(uint8_t);
 	if (static_cast<size_t>(p_bytes.size()) < header_sz) {
 		return false;
 	}
@@ -1213,6 +1513,7 @@ bool PlayForgeClothWorld::restore_mesh_cloth_state(int32_t p_id, const PackedByt
 	uint8_t init_b = 0;
 	std::memcpy(&n, r + off, sizeof(int32_t)); off += sizeof(int32_t);
 	std::memcpy(&snap.prev_sim_root, r + off, sizeof(Xform)); off += sizeof(Xform);
+	std::memcpy(&snap.prev_motion_root, r + off, sizeof(Xform)); off += sizeof(Xform);
 	std::memcpy(&snap.sim_time, r + off, sizeof(double)); off += sizeof(double);
 	std::memcpy(&init_b, r + off, sizeof(uint8_t)); off += sizeof(uint8_t);
 	snap.initialized = (init_b != 0);
@@ -1254,7 +1555,7 @@ Dictionary PlayForgeClothWorld::step_mesh_cloth(
 
 	const auto t0 = std::chrono::steady_clock::now();
 	reg->solver->culled = p_culled;
-	_ingest_mesh_inputs(*reg->solver, p_skeleton, p_root_transform, p_anchor_transform, p_has_anchor);
+	_ingest_mesh_inputs(*reg->solver, p_skeleton, p_root_transform, p_anchor_transform, p_has_anchor, static_cast<float>(p_delta));
 	const auto t1 = std::chrono::steady_clock::now();
 	reg->solver->step(static_cast<float>(p_delta), wind);
 	_pack_mesh_vertex_buffer(*reg);
@@ -1335,7 +1636,7 @@ Dictionary PlayForgeClothWorld::step_mesh_batch_parallel(
 			continue;
 		}
 
-		_ingest_mesh_inputs(*reg.solver, sk, rt, Transform3D(), false);
+		_ingest_mesh_inputs(*reg.solver, sk, rt, Transform3D(), false, static_cast<float>(p_delta));
 		active_slots.push_back(slot);
 		simulated_count++;
 	}
@@ -1434,13 +1735,62 @@ Dictionary PlayForgeClothWorld::get_mesh_cloth_diagnostics(int32_t p_id) const {
 	d["edge_count"] = static_cast<int32_t>(inst.edge_constraints.size());
 	d["dihedral_bend_count"] = static_cast<int32_t>(inst.bend_constraints.size());
 	d["lra_count"] = static_cast<int32_t>(inst.lra_constraints.size());
+	d["stitch_count"] = static_cast<int32_t>(inst.stitch_constraints.size());
+	d["floating_island_count"] = inst.get_floating_island_vertex_count();
+	d["deformed_surface_count"] = static_cast<int32_t>(inst.deformed_targets.size());
 	d["collider_count"] = static_cast<int32_t>(inst.colliders.size());
-	d["buffer_ready"] = reg->buffer_ready;
+	d["buffer_ready"] = reg->primary_gpu.buffer_ready;
 	d["culled"] = inst.culled;
 	d["teleported"] = inst.teleported_last_step;
 	d["max_edge_stretch_ratio"] = inst.compute_max_edge_stretch_ratio();
 	d["max_lra_stretch_ratio"] = inst.compute_max_lra_stretch_ratio();
 	d["mean_dihedral_angle_deg"] = inst.compute_mean_dihedral_angle_deg();
 	d["max_collider_penetration"] = inst.compute_max_collider_penetration();
+	d["max_stitch_distance"] = inst.compute_max_stitch_distance();
+	return d;
+}
+
+Dictionary PlayForgeClothWorld::get_mesh_cloth_debug_data(int32_t p_id) const {
+	Dictionary d;
+	const RegisteredMeshInstance *reg = _find_mesh_instance(p_id);
+	if (reg == nullptr) {
+		d["ok"] = false;
+		return d;
+	}
+	const XPBDMeshClothInstance &inst = *reg->solver;
+	const Xform sim_from_skel = inst.has_anchor ? (inst.anchor_world.inverse() * inst.root_world) : inst.root_world;
+	const Xform skel_from_sim = sim_from_skel.inverse();
+
+	PackedVector3Array p_local;
+	p_local.resize(inst.proxy_vertex_count);
+	PackedByteArray p_states;
+	p_states.resize(inst.proxy_vertex_count);
+	PackedByteArray p_floating;
+	p_floating.resize(inst.proxy_vertex_count);
+	for (int32_t i = 0; i < inst.proxy_vertex_count; ++i) {
+		p_local.set(i, to_gd(skel_from_sim.xform(inst.pos[i])));
+		p_states.set(i, static_cast<uint8_t>(inst.proxy_state[i]));
+		p_floating.set(i, inst.proxy_is_floating_island[i]);
+	}
+
+	PackedInt32Array p_tris;
+	p_tris.resize(static_cast<int64_t>(inst.proxy_triangles.size()));
+	if (!inst.proxy_triangles.empty()) {
+		std::memcpy(p_tris.ptrw(), inst.proxy_triangles.data(), inst.proxy_triangles.size() * sizeof(int32_t));
+	}
+
+	PackedInt32Array stitch_pairs;
+	stitch_pairs.resize(static_cast<int64_t>(inst.stitch_constraints.size() * 2));
+	for (size_t i = 0; i < inst.stitch_constraints.size(); ++i) {
+		stitch_pairs.set(static_cast<int64_t>(i * 2), inst.stitch_constraints[i].a);
+		stitch_pairs.set(static_cast<int64_t>(i * 2 + 1), inst.stitch_constraints[i].b);
+	}
+
+	d["ok"] = true;
+	d["proxy_local_positions"] = p_local;
+	d["proxy_states"] = p_states;
+	d["proxy_floating"] = p_floating;
+	d["proxy_triangles"] = p_tris;
+	d["stitch_pairs"] = stitch_pairs;
 	return d;
 }

@@ -15,6 +15,7 @@ enum ShapeType {
 @export var radius_0: float = 0.11
 @export var radius_1: float = 0.075
 @export var inside: bool = false
+@export_range(-1.0, 1.0) var friction: float = -1.0 # < 0 uses cloth profile contact_friction; 0..1 overrides.
 
 
 func to_descriptor(skeleton: Skeleton3D) -> Dictionary:
@@ -40,4 +41,5 @@ func to_descriptor(skeleton: Skeleton3D) -> Dictionary:
 		"r1": radius_1,
 		"inside": inside,
 		"bone_index": bone_idx,
+		"friction": friction,
 	}
