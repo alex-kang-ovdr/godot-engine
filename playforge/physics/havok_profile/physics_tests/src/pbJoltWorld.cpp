@@ -36,6 +36,7 @@
 #include <psapi.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -47,6 +48,15 @@ namespace
 static std::once_flag gJoltInitOnce;
 static int gJoltAllowSleep = 0;
 static int gJoltStage4Flags = 31;
+#ifdef PB_JOLT_FORGE
+struct JoltProfAccum
+{
+	uint64_t ticks = 0;
+	double total_ms = 0.0, find_ms = 0.0, fin_ms = 0.0, vel_ms = 0.0, int_ms = 0.0, pos_ms = 0.0, rest_ms = 0.0;
+	uint64_t sum_active = 0, sum_contacts = 0, sum_islands = 0, max_isl_peak = 0, max_contacts_peak = 0;
+};
+static thread_local JoltProfAccum gProfAccum;
+#endif
 
 static void joltTraceImpl(const char* inFMT, ...)
 {
@@ -518,7 +528,29 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 			flags = std::atoi(envBuf);
 		}
 		JPH::g_playforge_stage4_flags.store(flags, std::memory_order_relaxed);
+		int stage5 = 63;
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE5", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage5 = std::atoi(envBuf);
+		}
+		JPH::g_playforge_stage5_flags.store(stage5, std::memory_order_relaxed);
+		int stage6 = 63;
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE6", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage6 = std::atoi(envBuf);
+		}
+		JPH::g_playforge_stage6_flags.store(stage6, std::memory_order_relaxed);
+		int prof = 0;
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_PROFILE", envBuf, sizeof(envBuf)) > 0)
+		{
+			prof = std::atoi(envBuf);
+		}
+		JPH::g_playforge_jolt_profile.store(prof != 0, std::memory_order_relaxed);
+		gProfAccum = {};
 		JPH::g_playforge_gsk_mode.store(2, std::memory_order_relaxed);
+		// pbJoltWorld uses stock sDefaultSimCollideBodyVsBody and ContactRecorder does not override OnContactValidate
+		JPH::g_playforge_default_non_sensor_collide.store(true, std::memory_order_relaxed);
+		JPH::g_playforge_skip_contact_validate.store(true, std::memory_order_relaxed);
 	}
 #endif
 
@@ -586,6 +618,29 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 
 pbJoltWorld::~pbJoltWorld(void)
 {
+#ifdef PB_JOLT_FORGE
+	if (JPH::g_playforge_jolt_profile.load(std::memory_order_relaxed) && gProfAccum.ticks > 0)
+	{
+		const double inv = 1.0 / static_cast<double>(gProfAccum.ticks);
+		std::fprintf(stderr,
+			"[JOLT_PROF_AVG %s] ticks=%llu avg=%.3fms [find=%.3f(%.0f%%) fin=%.3f(%.0f%%) vel=%.3f(%.0f%%) int=%.3f(%.0f%%) pos=%.3f(%.0f%%) rest=%.3f] active=%.0f contacts=%.0f(peak=%llu) islands=%.0f max_isl_peak=%llu\n",
+			mName.c_str(),
+			static_cast<unsigned long long>(gProfAccum.ticks),
+			gProfAccum.total_ms * inv,
+			gProfAccum.find_ms * inv, 100.0 * gProfAccum.find_ms / std::max(1e-9, gProfAccum.total_ms),
+			gProfAccum.fin_ms * inv, 100.0 * gProfAccum.fin_ms / std::max(1e-9, gProfAccum.total_ms),
+			gProfAccum.vel_ms * inv, 100.0 * gProfAccum.vel_ms / std::max(1e-9, gProfAccum.total_ms),
+			gProfAccum.int_ms * inv, 100.0 * gProfAccum.int_ms / std::max(1e-9, gProfAccum.total_ms),
+			gProfAccum.pos_ms * inv, 100.0 * gProfAccum.pos_ms / std::max(1e-9, gProfAccum.total_ms),
+			gProfAccum.rest_ms * inv,
+			gProfAccum.sum_active * inv,
+			gProfAccum.sum_contacts * inv,
+			static_cast<unsigned long long>(gProfAccum.max_contacts_peak),
+			gProfAccum.sum_islands * inv,
+			static_cast<unsigned long long>(gProfAccum.max_isl_peak));
+		std::fflush(stderr);
+	}
+#endif
 	if (mPhysicsSystem)
 	{
 		mPhysicsSystem->SetContactListener(nullptr);
@@ -1070,6 +1125,26 @@ void pbJoltWorld::step(float dt)
 	}
 
 	mPhysicsSystem->Update(dt, 1, mTempAllocator.get(), mJobSystem.get());
+#ifdef PB_JOLT_FORGE
+	if (JPH::g_playforge_jolt_profile.load(std::memory_order_relaxed))
+	{
+		const int64_t t_end = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		const auto& p = JPH::g_playforge_last_step_profile;
+		gProfAccum.ticks++;
+		gProfAccum.total_ms += (t_end - p.t_start_ns) * 1e-6;
+		gProfAccum.find_ms += (p.t_find_end_ns - p.t_start_ns) * 1e-6;
+		gProfAccum.fin_ms += (p.t_fin_end_ns - p.t_find_end_ns) * 1e-6;
+		gProfAccum.vel_ms += (p.t_vel_end_ns - p.t_fin_end_ns) * 1e-6;
+		gProfAccum.int_ms += (p.t_int_end_ns - p.t_vel_end_ns) * 1e-6;
+		gProfAccum.pos_ms += (p.t_pos_end_ns - p.t_int_end_ns) * 1e-6;
+		gProfAccum.rest_ms += (t_end - p.t_pos_end_ns) * 1e-6;
+		gProfAccum.sum_active += p.active_rb;
+		gProfAccum.sum_contacts += p.num_contacts;
+		gProfAccum.sum_islands += p.num_islands;
+		if (p.max_island_bodies > gProfAccum.max_isl_peak) gProfAccum.max_isl_peak = p.max_island_bodies;
+		if (p.num_contacts > gProfAccum.max_contacts_peak) gProfAccum.max_contacts_peak = p.num_contacts;
+	}
+#endif
 }
 
 pbParticleSystem* pbJoltWorld::createParticleSystem(const pbParticleSystemDesc& desc)

@@ -382,14 +382,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <section class="hero">
     <h1>D:\HavokSDK\PhysicsTests 75종 표준 벤치마크 — 4-엔진 실측 비교</h1>
     <p class="hero-sub">
-      <strong>Havok Physics 2025.1.1 r1 (hknp)</strong> · <strong>Jolt Physics (Forge-Refactoring-Physics <code>c5d16751</code>)</strong> ·
+      <strong>Havok Physics 2025.1.1 r1 (hknp)</strong> · <strong>Jolt Physics (Forge-Refactoring <code>c1469f4b</code> Stage 3~6)</strong> ·
       <strong>Jolt Physics (Godot 4.7.2 Stock <code>ed003ce5</code>)</strong> · <strong>Bullet 2.76 (x64 1T)</strong>
-      — 3회 반복 중앙값, 슬립 비활성(<code>allow_sleep=0</code>), 크래시 0건(627/627 PASS), 궤적 정합성 검증 완료.
+      — 3회 반복 중앙값, 슬립 비활성(<code>allow_sleep=0</code>), 크래시 0건(705/705 PASS), 4-엔진 궤적 정합성 검증 완료.
     </p>
     <div class="meta-pills" id="metaPills"></div>
     <div class="legend">
       <span class="leg-item"><span class="dot" style="background:var(--havok)"></span>Havok 2025.1.1 (4 iters)</span>
-      <span class="leg-item"><span class="dot" style="background:var(--forge)"></span>Jolt Forge c5d16751 (AVX2 + Stage 3/4B, 10v/2p)</span>
+      <span class="leg-item"><span class="dot" style="background:var(--forge)"></span>Jolt Forge c1469f4b (AVX2 + Stage 3~6, 10v/2p)</span>
       <span class="leg-item"><span class="dot" style="background:var(--stock)"></span>Jolt Stock ed003ce5 (SSE2, 10v/2p)</span>
       <span class="leg-item"><span class="dot" style="background:var(--bullet)"></span>Bullet 2.76 (x64 1T, 10 iters)</span>
     </div>
@@ -415,8 +415,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <section class="section" style="margin-bottom:0">
       <div class="sec-head">
         <div>
-          <h2>Jolt Forge Stage 3 vs Stage 4B 절제 실험 (17종)</h2>
-          <div class="sec-note">Stock SSE2 → Stage 3 (AVX2 + 4B GSK) → Stage 4B (+Box SAT · 64-bit Island · SortContacts)</div>
+          <h2>Jolt Forge 5단계 절제 실험 (18종: Stock → S3 → S4B → S5 → S6)</h2>
+          <div class="sec-note">Stock SSE2 → Stage 3(AVX2/GSK) → 4B(Box SAT/64-bit) → 5(Prefetch/Radix/5C-1) → 6(순차 패킹 솔버·SoA ConvexHull·해석적 프리미티브·경량 Mesh BVH)</div>
         </div>
       </div>
       <div class="table-wrap" style="max-height:430px">
@@ -428,14 +428,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div class="sec-head">
         <div>
           <h2>핵심 인사이트 및 1T → 4T 스케일링</h2>
-          <div class="sec-note">Forge-Refactoring-Physics 실측 성과와 Stage 5+ 다음 최적화 표적</div>
+          <div class="sec-note">Stage 6 (c1469f4b) 실측 돌파구와 잔여 Havok 격차 구조 진단</div>
         </div>
       </div>
       <ul class="insight-list">
-        <li><strong>메시 레이캐스트·파티클 대폭 가속</strong>: <code>/arch:AVX2</code> + FMA/BMI BVH 순회로 Raycast 6종 기하평균 <strong>1.43× (1T) / 1.36× (4T)</strong>, 메시 레이캐스트 최대 <strong>1.76×</strong>, 레이캐스트 파티클 <strong>1.62× (1T) / 1.53× (4T)</strong> 달성 (4T에서 Havok 2025와 <strong>1.00× 동률</strong>).</li>
-        <li><strong>대규모 박스 충돌 Stage 4B 효과</strong>: 4T 절제 실험에서 <code>3200 falling boxes in basket (Demo 41)</code>이 <code>Stock 7.53 → Stage 3 6.34 → Stage 4B 5.86 ms</code>로 <strong>1.29× 단축</strong> (해석적 15축 둥근 박스 SAT + L2 <code>SortContacts</code>).</li>
-        <li><strong>경량~중규모 4T 씬 20/75 Havok 추월</strong>: <code>Basic</code> 15종(<strong>1.40× 우위</strong>), <code>Joints</code> 5종(<strong>1.52× 우위</strong>), <code>Debris Welding (Demo 60)</code>(<strong>1.19× 우위</strong>)에서 Jolt 락프리 <code>JobSystemThreadPool</code>이 Havok <code>hknpTaskGraph</code> 오버헤드를 앞섬.</li>
-        <li><strong>남은 대규모 스택 격차 원인</strong>: 무슬립(<code>allow_sleep=0</code>) 피라미드·박스 스택의 3.4×~7.3× 격차는 <strong>기본 솔버 반복 수(4회 vs 12회)</strong> + <strong>Havok 4-wide SIMD 제약 패킹</strong>이 핵심 → Stage 5+ 우선 표적은 <em>솔버 SIMD 배치화·적응형 반복·서브아일랜드 슬립</em>.</li>
+        <li><strong>Stage 6 순차 패킹 솔버·SoA ConvexHull 전면 도약</strong>: 4T 동종 4 P-core에서 Jolt Forge가 Stock 대비 전체 기하평균 <strong>1.188×</strong>(고부하 55종 <strong>1.249×</strong>, 총시간 <code>34.66s → 24.60s</code> <strong>-29.0%</strong>), 1T에서 <strong>1.184×</strong>(61/75 승, Bullet 대비 <strong>1.38×</strong>·피라미드 20종 Bullet 1.24× 역전) 달성.</li>
+        <li><strong>대규모 스택·컨벡스·박스 Havok 격차 대폭 축소</strong>: Stage 4B → Stage 6에서 4T <code>Performance-Pyramid</code> Havok 배율 <code>3.38× → 2.63×</code>(Stock 대비 <strong>1.40×</strong>), <code>Boxes</code> <code>7.33× → 5.55×</code>(<strong>1.34×</strong>), <code>Convex</code> <code>4.05× → 2.66×</code>(<strong>1.53×</strong>). <em>※ Demo 45(캡슐 1,024)는 해석적 충돌기가 8개 X-평면 2D 대칭을 정확 보존해 접촉 수가 감소(1,983→1,211)한 효과가 포함됨.</em></li>
+        <li><strong>4T 20/75 Havok 2025 추월 + Particle 역전</strong>: <code>Basic</code> 15종(<strong>1.32× 우위</strong>), <code>Joints</code> 5종(<strong>1.58× 우위</strong>), <code>Particle Test</code>(Demo 65, <strong>0.357 vs 0.368 ms 추월</strong>), <code>Debris Welding</code>(Demo 60, <strong>1.16× 우위</strong>), <code>Compound asteroids</code>(<strong>1.69× 우위</strong>).</li>
+        <li><strong>잔여 대규모 무슬립 스택 격차 원인</strong>: 무슬립(<code>allow_sleep=0</code>) 조건의 2.6×~5.5× 격차는 <strong>기본 솔버 반복 수(Havok 4회 vs Jolt 10v+2p=12회)</strong>와 <strong>4-wide SoA 다중 제약 병렬 패킹</strong>의 아키텍처 차이이며, 실제 Godot 복셀 폭파 4P-core에서는 Stage 6가 <code>size=96</code> 히치 0회·<code>phys_mean -27.2%</code>, <code>size=144</code> <code>phys_mean -12.7%</code>·<code>phys_p95 -43.4%</code>로 Havok을 앞섬.</li>
       </ul>
       <div class="table-wrap" style="margin-top:12px;max-height:235px">
         <table id="scalingTable"></table>
@@ -554,29 +554,33 @@ function renderKpis() {
   }
   const sfGm = gms['jolt-stock'] / gms['jolt-forge'];
   const sfTotPct = ((totals['jolt-stock'] - totals['jolt-forge']) / totals['jolt-stock']) * 100;
+  const heavyDemos = DATA.demos.filter(d => d.id >= 20);
+  const sfHeavyGm = gmean(heavyDemos.map(d => d[mode]['jolt-stock'].mean)) / gmean(heavyDemos.map(d => d[mode]['jolt-forge'].mean));
   const winStock = DATA.demos.filter(d => d[mode]['jolt-forge'].mean < d[mode]['jolt-stock'].mean).length;
   const winHavok = DATA.demos.filter(d => d[mode]['jolt-forge'].mean < d[mode]['havok2025'].mean).length;
-  const rayDemos = DATA.demos.filter(d => d.cat === 'Raycast');
-  const raySf = gmean(rayDemos.map(d => d[mode]['jolt-stock'].mean)) / gmean(rayDemos.map(d => d[mode]['jolt-forge'].mean));
+  const t1ForgeTot = DATA.demos.reduce((s, d) => s + d.t1['jolt-forge'].total, 0) / 1000.0;
+  const t4ForgeTot = DATA.demos.reduce((s, d) => s + d.t4['jolt-forge'].total, 0) / 1000.0;
+  const t1HkTot = DATA.demos.reduce((s, d) => s + d.t1['havok2025'].total, 0) / 1000.0;
+  const t4HkTot = DATA.demos.reduce((s, d) => s + d.t4['havok2025'].total, 0) / 1000.0;
 
   const cards = [
     {
       label: `Jolt Forge vs Stock (${mode === 't4' ? '4T' : '1T'})`,
       val: `${sfGm.toFixed(3)}×`,
       color: 'var(--forge)',
-      desc: `기하평균 우위 · <strong>${winStock}/75</strong> 승리 · 총 시간 ${totals['jolt-stock'].toFixed(1)}s → <strong>${totals['jolt-forge'].toFixed(1)}s (-${sfTotPct.toFixed(1)}%)</strong>`
+      desc: `고부하 55종 <strong>${sfHeavyGm.toFixed(3)}×</strong> · <strong>${winStock}/75</strong> 승 · 총 ${totals['jolt-stock'].toFixed(1)}s → <strong>${totals['jolt-forge'].toFixed(1)}s (-${sfTotPct.toFixed(1)}%)</strong>`
     },
     {
-      label: `Raycast 6종 가속 (${mode === 't4' ? '4T' : '1T'})`,
-      val: `${raySf.toFixed(2)}×`,
+      label: `대규모 스택·컨벡스 가속 (${mode === 't4' ? '4T' : '1T'})`,
+      val: `${(gmean(DATA.demos.filter(d => d.cat === 'Performance-Pyramid').map(d => d[mode]['jolt-stock'].mean)) / gmean(DATA.demos.filter(d => d.cat === 'Performance-Pyramid').map(d => d[mode]['jolt-forge'].mean))).toFixed(2)}×`,
       color: 'var(--good)',
-      desc: `메시 레이캐스트 최대 <strong>1.76×</strong> · Particle Test <strong>${mode === 't4' ? '1.53× (Havok 동률)' : '1.62×'}</strong>`
+      desc: `Pyramid 20종 · Boxes <strong>${(gmean(DATA.demos.filter(d => d.cat === 'Performance-Boxes').map(d => d[mode]['jolt-stock'].mean)) / gmean(DATA.demos.filter(d => d.cat === 'Performance-Boxes').map(d => d[mode]['jolt-forge'].mean))).toFixed(2)}×</strong> · Convex <strong>${(gmean(DATA.demos.filter(d => d.cat === 'Performance-Convex').map(d => d[mode]['jolt-stock'].mean)) / gmean(DATA.demos.filter(d => d.cat === 'Performance-Convex').map(d => d[mode]['jolt-forge'].mean))).toFixed(2)}×</strong>`
     },
     {
       label: `Havok 2025 기준선 (${mode === 't4' ? '4T' : '1T'})`,
       val: `${gms['havok2025'].toFixed(4)} ms`,
       color: 'var(--havok)',
-      desc: `총 ${totals['havok2025'].toFixed(2)}s · Jolt Forge가 <strong>${winHavok}/75</strong> 추월 (Basic/Joints/Welding)`
+      desc: `총 ${totals['havok2025'].toFixed(2)}s · Jolt Forge <strong>${winHavok}/75</strong> 추월 (Basic/Joints/Particle/Welding)`
     },
     mode === 't1'
       ? {
@@ -587,9 +591,9 @@ function renderKpis() {
         }
       : {
           label: '1T → 4T 멀티스레드 총 가속',
-          val: `${(DATA.demos.reduce((s, d) => s + d.t1['jolt-forge'].total, 0) / DATA.demos.reduce((s, d) => s + d.t4['jolt-forge'].total, 0)).toFixed(2)}×`,
+          val: `${(t1ForgeTot / t4ForgeTot).toFixed(2)}×`,
           color: 'var(--stock)',
-          desc: `Jolt Forge 85.4s → 33.1s (<strong>Demo 41 4.58×</strong>, Demo 55 3.55×) · Havok 2.49×`
+          desc: `Jolt Forge ${t1ForgeTot.toFixed(1)}s → <strong>${t4ForgeTot.toFixed(1)}s</strong> (Demo 46 3.93×) · Havok ${(t1HkTot / t4HkTot).toFixed(2)}×`
         }
   ];
 
@@ -651,10 +655,31 @@ function renderCategoryChart() {
 }
 
 function renderAblation() {
+  const hasS56 = DATA.ablation.length > 0 && DATA.ablation[0][mode]['jolt-forge-stage6'];
   const rows = DATA.ablation.map(a => {
     const st = a[mode]['jolt-stock-sse2'].mean;
     const s3 = a[mode]['jolt-forge-stage3'].mean;
     const s4 = a[mode]['jolt-forge-stage4b'].mean;
+    if (hasS56) {
+      const s5 = a[mode]['jolt-forge-stage5'].mean;
+      const s6 = a[mode]['jolt-forge-stage6'].mean;
+      const rTot = st / s6;
+      const r65 = s5 / s6;
+      const minV = Math.min(st, s3, s4, s5, s6);
+      return `
+        <tr>
+          <td>${a.id}</td>
+          <td class="left">${a.name}</td>
+          <td>${fmtMs(st)}</td>
+          <td>${fmtMs(s3)}</td>
+          <td>${fmtMs(s4)}</td>
+          <td>${fmtMs(s5)}</td>
+          <td class="${s6 === minV ? 'win-cell' : ''}">${fmtMs(s6)}</td>
+          <td>${ratioBadge(r65, '')}</td>
+          <td>${ratioBadge(rTot, '')}</td>
+        </tr>
+      `;
+    }
     const rTot = st / s4;
     const r43 = s3 / s4;
     return `
@@ -670,7 +695,44 @@ function renderAblation() {
     `;
   }).join('');
 
-  document.getElementById('ablationTable').innerHTML = `
+  let footerRow = '';
+  if (hasS56) {
+    const gmSt = gmean(DATA.ablation.map(a => a[mode]['jolt-stock-sse2'].mean));
+    const gmS3 = gmean(DATA.ablation.map(a => a[mode]['jolt-forge-stage3'].mean));
+    const gmS4 = gmean(DATA.ablation.map(a => a[mode]['jolt-forge-stage4b'].mean));
+    const gmS5 = gmean(DATA.ablation.map(a => a[mode]['jolt-forge-stage5'].mean));
+    const gmS6 = gmean(DATA.ablation.map(a => a[mode]['jolt-forge-stage6'].mean));
+    footerRow = `
+      <tr style="font-weight:800;background:var(--bg-soft)">
+        <td>Σ</td>
+        <td class="left">18종 기하평균 (${mode === 't4' ? '4T' : '1T'})</td>
+        <td>${fmtMs(gmSt)}</td>
+        <td>${fmtMs(gmS3)}</td>
+        <td>${fmtMs(gmS4)}</td>
+        <td>${fmtMs(gmS5)}</td>
+        <td class="win-cell">${fmtMs(gmS6)}</td>
+        <td>${ratioBadge(gmS5 / gmS6, '')}</td>
+        <td>${ratioBadge(gmSt / gmS6, '')}</td>
+      </tr>
+    `;
+  }
+
+  document.getElementById('ablationTable').innerHTML = hasS56 ? `
+    <thead>
+      <tr>
+        <th>#</th>
+        <th class="left">시나리오 (${mode === 't4' ? '4T' : '1T'})</th>
+        <th>Stock</th>
+        <th>S3</th>
+        <th>S4B</th>
+        <th>S5</th>
+        <th style="color:var(--forge)">S6</th>
+        <th>S6/S5</th>
+        <th>S6/Stk</th>
+      </tr>
+    </thead>
+    <tbody>${rows}${footerRow}</tbody>
+  ` : `
     <thead>
       <tr>
         <th>#</th>

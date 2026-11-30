@@ -3,8 +3,10 @@ param(
     [string]$HavokRoot = "D:\HavokSDK\hk2025_1_1_r1",
     [string]$GodotEngineRepo = "D:\Github\GoDotProjects\godot-engine",
     [string]$JoltStockCommit = "ed003ce5",
-    [string]$JoltForgeCommit = "c5d16751",
+    [string]$JoltForgeCommit = "c1469f4b",
     [string]$VsVars = "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat",
+    [switch]$UseWorkingTree,
+    [switch]$ForgeOnly,
     [switch]$ForceRebuildLibs
 )
 
@@ -50,10 +52,15 @@ function Extract-JoltSnapshot([string]$Commit, [string]$DestDir) {
 $JoltStockDir = Join-Path $StagingDir "jolt_stock"
 $JoltForgeDir = Join-Path $StagingDir "jolt_forge"
 Extract-JoltSnapshot -Commit $JoltStockCommit -DestDir $JoltStockDir
-Extract-JoltSnapshot -Commit $JoltForgeCommit -DestDir $JoltForgeDir
+if ($UseWorkingTree) {
+    $JoltForgeInc = Join-Path $GodotEngineRepo "thirdparty\jolt_physics"
+    Write-Host "[WorkingTree] Building pb_jolt_forge.dll directly from $JoltForgeInc"
+} else {
+    Extract-JoltSnapshot -Commit $JoltForgeCommit -DestDir $JoltForgeDir
+    $JoltForgeInc = Join-Path $JoltForgeDir "thirdparty\jolt_physics"
+}
 
 $JoltStockInc = Join-Path $JoltStockDir "thirdparty\jolt_physics"
-$JoltForgeInc = Join-Path $JoltForgeDir "thirdparty\jolt_physics"
 
 function Invoke-MsvcBatch([string]$Name, [string]$Body) {
     $batPath = Join-Path $ObjDir "build_$Name.bat"
@@ -239,10 +246,13 @@ lib.exe /nologo /OUT:"$BulletLib" "$BulletObjDir\*.obj"
 }
 
 # 4. Build Jolt DLL helper (compiles Jolt static lib once per commit, then links DLL with pbJoltWorld.cpp)
-function Build-JoltDll([string]$Tag, [string]$JoltInc, [string]$ExtraFlags, [string]$OutDll) {
+function Build-JoltDll([string]$Tag, [string]$JoltInc, [string]$ExtraFlags, [string]$OutDll, [string]$CommitTag = "") {
     $joltLib = Join-Path $ObjDir "jolt_$Tag.lib"
+    $joltLibStamp = Join-Path $ObjDir "jolt_$Tag.lib.commit"
     $joltObj = Join-Path $ObjDir "jolt_$Tag"
-    if ($ForceRebuildLibs -or -not (Test-Path $joltLib)) {
+    $stampMatches = ($CommitTag -ne "") -and (Test-Path $joltLibStamp) -and ((Get-Content $joltLibStamp -Raw).Trim() -eq $CommitTag)
+    if ($ForceRebuildLibs -or -not (Test-Path $joltLib) -or ($CommitTag -eq "WORKING_TREE") -or -not $stampMatches) {
+        if (Test-Path $joltObj) { Remove-Item -Recurse -Force $joltObj }
         New-Item -ItemType Directory -Force $joltObj | Out-Null
         $jFiles = @()
         foreach ($rel in $JoltRelSources) {
@@ -262,8 +272,9 @@ cl.exe @"$rspJ"
 if errorlevel 1 exit /b 1
 lib.exe /nologo /OUT:"$joltLib" "$joltObj\*.obj"
 "@
+        Set-Content -Path $joltLibStamp -Value $CommitTag -Encoding ASCII
     } else {
-        Write-Host "[OK] Cached $joltLib"
+        Write-Host "[OK] Cached $joltLib ($CommitTag)"
     }
 
     $wrapObj = Join-Path $ObjDir "jolt_${Tag}_wrap"
@@ -286,11 +297,21 @@ lib.exe /nologo /OUT:"$joltLib" "$joltObj\*.obj"
 
 # Stock Jolt (Godot 4.7.2 baseline: SSE2/x64 default without AVX2)
 $StockDll = Join-Path $BinDir "pb_jolt_stock.dll"
-Build-JoltDll -Tag "stock" -JoltInc $JoltStockInc -ExtraFlags "" -OutDll $StockDll
+if (-not $ForgeOnly -or -not (Test-Path $StockDll)) {
+    Build-JoltDll -Tag "stock" -JoltInc $JoltStockInc -ExtraFlags "" -OutDll $StockDll -CommitTag $JoltStockCommit
+}
 
-# Forge-Refactoring-Physics Jolt (c5d16751: /arch:AVX2 + Stage 3 4B GSK + Stage 4/4B 64-bit Island + Box SAT + L2 SortContacts)
+# Forge-Refactoring-Physics Jolt (/arch:AVX2 + Stage 3/4/4B/5/6)
 $ForgeDll = Join-Path $BinDir "pb_jolt_forge.dll"
-Build-JoltDll -Tag "forge" -JoltInc $JoltForgeInc -ExtraFlags "/arch:AVX2 /DPB_JOLT_FORGE" -OutDll $ForgeDll
+$forgeStamp = if ($UseWorkingTree) { "WORKING_TREE" } else { $JoltForgeCommit }
+Build-JoltDll -Tag "forge" -JoltInc $JoltForgeInc -ExtraFlags "/arch:AVX2 /DPB_JOLT_FORGE" -OutDll $ForgeDll -CommitTag $forgeStamp
+
+if ($ForgeOnly -and (Test-Path (Join-Path $BinDir "PhysicsBench_x64.exe"))) {
+    Write-Host ""
+    Write-Host "=== ForgeOnly Build Complete ==="
+    Get-Item $ForgeDll | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize
+    exit 0
+}
 
 # 5. Build PhysicsBench_x64.exe (links Havok 2025.1.1 + Bullet 2.76 + Lib_Framework + dynamic Jolt DLLs)
 $ExeObjDir = Join-Path $ObjDir "exe"

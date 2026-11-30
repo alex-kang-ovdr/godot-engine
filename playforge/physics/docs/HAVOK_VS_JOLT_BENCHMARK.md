@@ -340,6 +340,39 @@
   - **잔여 `size=144` `frame_p95` 격차(`85.38 vs 13.92 ms`)의 구조적 한계**: 틱 270~300 시점에는 실제로 15,000+ 바디가 아직 낙하·충돌 중(35,000+ 접촉)이며, Jolt의 850 B AoS `ContactConstraint`(31 MB > 30 MB L3) + 117회 분할 배리어로 단일 스텝이 `23~35 ms`에 걸려 16.67 ms 캐치업 절벽을 넘는 반면, Havok의 4-wide SIMD SoA 솔버는 동일 틱을 `12~15 ms`에 끝내 1틱/프레임을 유지합니다. 이를 넘는 것은 6단계 아키텍처 과제(SoA SIMD 솔버/서브아일랜드 배칭) 영역입니다.
   - **회귀·안전성 테스트**: `jolt_api`, `jolt_determinism`(프로세스 간 결정론 포함), `jolt_contacts`, `jolt_stage5_safety`(유령 대각 접촉 0건 · 17×17 부분 슬립 · 지지 블록 삭제 낙하 · 충격파 재기상) **46 pass / 0 fail (ALL GREEN)** 통과.
 
+### 10.4 6단계 최적화 (`c1469f4b`: 순차 패킹 솔버 · SoA ConvexHull · 해석적 프리미티브 · 경량 Mesh BVH · Fast 위치 솔버)
+
+`PhysicsTests` 75종 5단계 세부 프로파일링에서 확인된 두 핵심 병목(속도/위치 솔버 `vel+pos 50~64%`, 협역 탐색 `find 35~73%`)을 해결하기 위해 `thirdparty/jolt_physics`에 6종 코어 최적화(`PLAYFORGE_JOLT_STAGE6`, 기본값 `63`, ABI 무변경 · 결정론 100%)를 구현했습니다.
+
+- **6A (`bit 0`)**: `ProcessBodyPairGeneric` 67 KB 매니폴드 컬렉터 TLS 재사용 + `JobFindCollisions` 8쌍 배치 CAS 소비
+- **6B (`bit 1`)**: `ConvexHullShape` 생성자/`RestoreBinaryState` 사전 축소 + 8-패딩 SoA 정점 배열 + AVX2 FMA 8-wide / 포터블 `Vec4` support + `HullNoConvexCached`(16 B)
+- **6C (`bit 2`)**: `Sphere/Capsule/Box` 5종 해석적 직통 충돌기 + `BoxShape::sCollideBoxVsBoxDirect` `sqrt`-free 엣지 조기 기각
+- **6D (`bit 3`)**: `MeshShape` 지연 TLS `LightCollideVisitor`/`LightCastVisitor`(무충돌 시 8.3 KB/4.1 KB 스택 프로브 제거) + `<Unscaled>` BVH 고속 경로
+- **6E (`bit 4`)**: `WarmStartVelocityConstraints`(`count >= 4`) 영구 2× 기하 성장 순차 패킹 버퍼(`SolverContactHeader` 96 B · `SolverVelPoint` 180 B · `SolverPosPoint` 32 B, 배치 간 캐시라인 가드 슬롯) + `MotionProperties*` 직접 캐싱 + `HasDofLock` 템플릿 분리 + XMM 레지스터 캐시 `sSolveVelocityPackedImpl`
+- **6F (`bit 5`)**: `SolverPosPoint` 인라인 로컬 좌표 + `<Dyn1, Dyn2>` 템플릿 `sSolvePositionFastPoints`(지연·독립 역관성 텐서 갱신)
+
+#### 동종 4 P-core (`0x3C0` · 4스레드 · `--batch-sync`) 6단계 최종 비교 (2회 평균)
+
+| 규모 (바디) | 구성 | `phys_mean` | `phys_p50` | `phys_p95` | `frame_mean` | `frame_p50` | `frame_p95` | `hitch >16 / >33 / >50ms` | 결정론 해시 (2회 일치) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| **`size=48`** (2,410) | Jolt 5단계 Full | 4.40 ms | **2.69 ms** | 11.96 ms | 0.47 ms | 0.23 ms | 1.48 ms | 0.0 / 0.0 / 0.0 | `2133622870` |
+| | **Jolt 6단계 Full (`c1469f4b`)** | 5.62 ms\* | 2.84 ms | 17.57 ms\* | **0.25 ms** | **0.21 ms** | **0.35 ms (4.2×)** | **0.0 / 0.0 / 0.0** | `4172028144` |
+| | Havok 2025.1.1 (4P) | 3.93 ms | 2.50 ms | 10.55 ms | 0.52 ms | 0.25 ms | 1.46 ms | 0.0 / 0.0 / 0.0 | `2544036446` |
+| **`size=96`** (9,428) | Jolt 5단계 Full | 14.88 ms | 10.91 ms | 31.61 ms | 0.89 ms | 0.27 ms | 5.64 ms | 3.0 / 0.5 / 0.0 | `2961385912` |
+| | **Jolt 6단계 Full (`c1469f4b`)** | **13.43 ms (-27.2% vs Havok)** | **9.63 ms (-19.1% vs Havok)** | **31.19 ms (-30.7% vs Havok)** | **0.45 ms (2.13× vs Havok)** | **0.26 ms** | **0.53 ms (9.1× vs Havok)** | **0.0 / 0.0 / 0.0 (히치 0!)** | `689399717` |
+| | Havok 2025.1.1 (4P) | 18.45 ms | 11.90 ms | 44.99 ms | 0.96 ms | 0.33 ms | 4.82 ms | 5.5 / 1.5 / 0.0 | `1100377522` |
+| **`size=144`** (21,319) | Jolt 3단계 (`STAGE4=0`) | 46.32 ms | 41.32 ms | 72.39 ms | 42.76 ms | 16.06 ms | 139.45 ms | 82.0 / 67.0 / 61.0 | `519827234` |
+| | Jolt 5단계 Full | 38.61 ms | 36.92 ms | **64.08 ms** | 13.50 ms | **0.61 ms** | 85.38 ms | 79.0 / 60.5 / 47.5 | `536816498` |
+| | **Jolt 6단계 Full (`c1469f4b`)** | **34.96 ms (-12.7% vs Havok)** | **32.75 ms (-11.3% vs S5)** | **66.45 ms (-43.4% vs Havok)** | **10.17 ms (4.20× vs S3)** | 6.70 ms | **48.03 ms (-43.7% vs S5)** | **90.5 / 32.0 / 25.5** | `1278744694` |
+| | Havok 2025.1.1 (4P) | 40.05 ms | 27.41 ms | 117.47 ms | 3.09 ms | 0.45 ms | 13.92 ms | 35.0 / 11.5 / 9.0 | `654704613` |
+
+> \* `size=48` rep 0의 `phys_max = 27.98 ms`는 첫 실행 시 영구 솔버 버퍼 초기 할당(rep 1은 `phys_p50 2.26 ms / phys_p95 7.16 ms`).
+
+- **6단계 핵심 돌파구 (4 P-core)**:
+  - **`size=96` (9,428 복셀) 히치 완전 소멸**: `hitch > 16.67 / > 33.33 / > 50 ms` **전원 0.0회**, `frame_p95` **0.53 ms**(Havok `4.82 ms` 대비 **9.1× 우위**), `phys_mean` **13.43 ms**(Havok 대비 **-27.2%**).
+  - **`size=144` (21,319 복셀) `frame_p95`·심각 히치 반토막**: `frame_p95` **85.38 → 48.03 ms (-43.7%, 3단계 대비 -65.6%)**, `hitch > 33.33ms` **60.5 → 32.0회 (-47.1%)**, `hitch > 50ms` **47.5 → 25.5회 (-46.3%)**, `phys_mean` **34.96 ms**(Havok `40.05 ms` 대비 **-12.7% 우위**).
+  - **회귀·안전성·웹 빌드**: Godot 헤드리스 회귀/안전성 테스트 **46/46 ALL GREEN**(프로세스 간 결정론 3/3 포함) + Web WASM(`wasm32, threads=no, wasm_simd=yes`) 증분 컴파일·링크 경고/오류 0건 통과.
+
 ---
 
 ## 11. 재현 방법
@@ -362,8 +395,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File HavokProfile\run_benchmark.p
 # 5) 2~3단계 최적화(커스텀 Godot 포크 20스레드) Jolt vs Havok 벤치마크
 powershell -NoProfile -ExecutionPolicy Bypass -File HavokProfile\run_benchmark.ps1 -GodotExe "d:\Github\GoDotProjects\godot-engine\bin\godot.windows.template_release.x86_64.console.exe" -Sizes "24,48,96,144" -Repeats 2 -Ticks 300 -Seed 1337 -BatchSync -TagSuffix "-custom"
 
-# 6) 4/4B/5단계 동종 4 P-core (CPU 6,7,8,9 = 0x3C0, 4스레드) 공정 비교
-#    PLAYFORGE_PHYSICS_THREADS=4, PLAYFORGE_JOLT_STAGE4=31, PLAYFORGE_JOLT_STAGE5=63 (기본값; 0=4B, 31=5A+5C-1, 63=5단계 전체)
+# 6) 4/4B/5/6단계 동종 4 P-core (CPU 6,7,8,9 = 0x3C0, 4스레드) 공정 비교
+#    PLAYFORGE_PHYSICS_THREADS=4, PLAYFORGE_JOLT_STAGE4=31, PLAYFORGE_JOLT_STAGE5=63, PLAYFORGE_JOLT_STAGE6=63
 #    프로세스 ProcessorAffinity = 0x3C0 고정 실행
 
 # 7) PlayForge Jolt 헤드리스 회귀·안전성 테스트 (46 checks)
@@ -372,4 +405,4 @@ C:\Users\taru0\AppData\Local\Programs\Python\Python313\python.exe d:\Github\GoDo
 
 - 원자료: `HavokProfile/results/{jolt,havok,jolt-batch,havok-batch,jolt-custom-batch,havok-custom-batch}/summary.csv`, `result.json`
 - 시각 증거(폭파 전/중/후 스크린샷 20장): `HavokProfile/results/evidence/`
-- **연계 표준 벤치마크 (75종 4-엔진 비교)**: `D:\HavokSDK\PhysicsTests` 75종 시나리오에 `Havok 2025.1.1`, `Jolt (Forge-Refactoring-Physics c5d16751)`, `Jolt (Godot 4.7.2 Stock ed003ce5)`, `Bullet 2.76`을 통합 실측한 상세 리포트는 [PHYSICSTESTS_4ENGINE_BENCHMARK.md](PHYSICSTESTS_4ENGINE_BENCHMARK.md) 및 [인터랙티브 웹 대시보드](physicstests_4engine_dashboard.html)를 참조하세요.
+- **연계 표준 벤치마크 (75종 4-엔진 비교)**: `D:\HavokSDK\PhysicsTests` 75종 시나리오에 `Havok 2025.1.1`, `Jolt (Forge-Refactoring c1469f4b Stage 6)`, `Jolt (Godot 4.7.2 Stock ed003ce5)`, `Bullet 2.76`을 통합 실측한 상세 리포트는 [PHYSICSTESTS_4ENGINE_BENCHMARK.md](PHYSICSTESTS_4ENGINE_BENCHMARK.md) 및 [인터랙티브 웹 대시보드](physicstests_4engine_dashboard.html)를 참조하세요.

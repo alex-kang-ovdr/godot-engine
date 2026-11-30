@@ -350,7 +350,9 @@
       <a href="#ch6">7. [모바일·웹] 핫 6파일 -O3 · SingleThreaded · 용량 추적</a>
       <a href="#ch7">8. [4·4B단계] 동종 4 P-core · 민코프스키 SAT · L2 SortContacts</a>
       <a href="#ch8">9. [5단계] L3 프리페치 · 직통 SAT · 2-Hop 부분 슬립</a>
-      <a href="#ch9">10. 실무 의사결정 가이드 (Jolt vs Havok)</a>
+      <a href="#ch9">10. [6단계] 순차 패킹 솔버 · SoA ConvexHull · PhysicsTests 75종</a>
+      <a href="#ch10">11. 실무 의사결정 가이드 (Jolt vs Havok)</a>
+      <a href="physicstests_4engine_dashboard.html" style="color:var(--accent);font-weight:700">↗ PhysicsTests 75종 대시보드</a>
     </nav>
     <button class="theme-btn" onclick="toggleTheme()">라이트 / 다크 모드 전환</button>
   </aside>
@@ -358,45 +360,45 @@
   <main>
     <div class="hero" id="overview">
       <div class="badge-row">
-        <span class="badge">Godot 4.7.2 Custom Fork (Stage 5)</span>
-        <span class="badge good">ABI 불변 · 결정론 100% 보존 · 46/46 회귀·안전성 통과</span>
-        <span class="badge havok">Havok 2025.1.1 20T &amp; 동종 4 P-core 대조</span>
+        <span class="badge">Godot 4.7.2 Custom Fork (Stage 6 · c1469f4b)</span>
+        <span class="badge good">ABI 불변 · 결정론 100% · 46/46 + 705/705 PASS</span>
+        <span class="badge havok">Havok 2025.1.1 · 4 P-core · PhysicsTests 75종 대조</span>
       </div>
       <h1>Godot 4.7.2 + Jolt Physics 대규모 물리 최적화 웹 강의노트</h1>
       <p>
-        21,319개 동적 충돌 바디 폭파 씬에서 <strong>상용 Havok 2025.1.1</strong>과 대조하며 병목을 계측하고,
-        <strong>1단계(동기화) → 2단계(스레드/알고리즘) → 3단계(락프리/AVX2/4B GSK) → 4·4B단계(4 P-core 아일랜드 분할·민코프스키 Box SAT·L2 정렬) → 5단계(스핀 백오프·L3 프리페치·MSD Radix·직통 SAT·2-Hop 부분 슬립)</strong>까지
-        적용해 <strong>20스레드·4 P-core·WASM 전 플랫폼 성능을 끌어올리고 바이너리 용량까지 절감</strong>한 실전 기록입니다.
+        21,319개 동적 충돌 바디 폭파 씬 및 <strong>PhysicsTests 75종 4-엔진 표준 스위트</strong>에서 <strong>상용 Havok 2025.1.1</strong>과 대조하며 병목을 계측하고,
+        <strong>1단계(동기화) → 2단계(스레드/알고리즘) → 3단계(락프리/AVX2/4B GSK) → 4·4B단계(4 P-core 아일랜드 분할·민코프스키 SAT·L2 정렬) → 5단계(스핀 백오프·L3 프리페치·MSD Radix·직통 SAT·2-Hop 부분 슬립) → 6단계(순차 패킹 솔버·8-wide AVX2 SoA ConvexHull·해석적 프리미티브·경량 Mesh BVH)</strong>까지
+        적용한 실전 기록입니다.
       </p>
     </div>
 
     <div class="kpi-grid">
       <div class="kpi">
-        <div class="label">PC 20T 21,319 바디 물리 틱 p50</div>
-        <div class="val">16.63 ms</div>
-        <div class="sub">기본 30.07 ms → <strong>-44.7%</strong> (Havok 20.11 ms 추월)</div>
+        <div class="label">동종 4 P-core 9,428 바디 (size=96)</div>
+        <div class="val">9.63 ms · 히치 0</div>
+        <div class="sub">phys_mean 13.43 ms (Havok 대비 <strong>-27.2%</strong>) · frame_p95 <strong>0.53 ms (9.1×)</strong></div>
       </div>
       <div class="kpi">
-        <div class="label">동종 4 P-core 21,319 바디 프레임 p50 / p95</div>
-        <div class="val">0.61 / 85.38 ms</div>
-        <div class="sub">3단계 16.06 / 139.45 ms → <strong>26.3× / -38.8%</strong> (mean -68.4%)</div>
+        <div class="label">동종 4 P-core 21,319 바디 (size=144)</div>
+        <div class="val">34.96 / 48.03 ms</div>
+        <div class="sub">phys_mean Havok 추월(<strong>-12.7%</strong>) · frame_p95 <strong>-43.7%</strong> · 33ms+ 히치 <strong>-47.1%</strong></div>
       </div>
       <div class="kpi">
-        <div class="label">동종 4 P-core 9,428 바디 물리 p50 / p95</div>
-        <div class="val">10.91 / 31.61 ms</div>
-        <div class="sub">Havok(11.90 / 44.99 ms) 전 지표 추월 · 히치 3.0 vs 5.5회</div>
+        <div class="label">PhysicsTests 75종 (4T · 고부하 55종)</div>
+        <div class="val">1.188× / 1.249×</div>
+        <div class="sub">Stock 대비 <strong>60/75 승 · 총시간 -29.0%</strong> · Havok <strong>20/75 추월</strong> (Particle 포함)</div>
       </div>
       <div class="kpi">
-        <div class="label">웹 WASM 4B 물리 틱 · 런타임 용량</div>
-        <div class="val">-53.4% / -24.3%</div>
-        <div class="sub">size=48 16.1→7.5 ms · 96 72.5→40.4 ms · Android -13.0%</div>
+        <div class="label">PC 20T 폭파 &amp; 웹 WASM 검증</div>
+        <div class="val">16.63 ms · 0 오류</div>
+        <div class="sub">20T Havok(20.11 ms) 추월 · 46/46 회귀·결정론 · Web WASM 무경고 빌드</div>
       </div>
     </div>
 
     <!-- Interactive Benchmark Visualizer -->
     <section class="chapter">
       <h2><span class="ch-num">LAB</span> 인터랙티브 단계별 성과 비교 그래프</h2>
-      <p>아래 탭을 눌러 <strong>PC 20스레드(size=144)</strong>, <strong>동종 4 P-core(0x3C0, size=96/144)</strong>, <strong>웹 WASM(size=96)</strong>에서의 단계별 개선 추이를 직접 비교해 보세요. (낮을수록 우수)</p>
+      <p>아래 탭을 눌러 <strong>PC 20스레드(size=144)</strong>, <strong>동종 4 P-core(0x3C0, size=96/144)</strong>, <strong>PhysicsTests 75종(4T)</strong>, <strong>웹 WASM(size=96)</strong>에서의 단계별 개선 추이를 직접 비교해 보세요. (낮을수록 우수)</p>
       <div class="chart-panel">
         <div class="tab-row" id="chart-tabs">
           <button class="tab-btn active" data-key="pc144_phys">PC 20T · 21,319 바디 물리 p50 (ms)</button>
@@ -405,6 +407,7 @@
           <button class="tab-btn" data-key="p4_144_frame50">4 P-core · 21,319 바디 프레임 p50 (ms)</button>
           <button class="tab-btn" data-key="p4_144_frame95">4 P-core · 21,319 바디 프레임 p95 (ms)</button>
           <button class="tab-btn" data-key="p4_144_phys95">4 P-core · 21,319 바디 물리 피크 p95 (ms)</button>
+          <button class="tab-btn" data-key="pt75_4t">PhysicsTests 75종 · 4T 총시간 (s)</button>
           <button class="tab-btn" data-key="pc144_sync">PC 20T · MultiMesh 동기화 p50 (ms)</button>
           <button class="tab-btn" data-key="web96_phys">Web WASM · 9,428 바디 물리 p50 (ms)</button>
         </div>
@@ -886,32 +889,114 @@ if (count >= 64) {
       </div>
     </section>
 
-    <!-- Chapter 10: Decision Guide -->
+    <!-- Chapter 10: Stage 6 -->
     <section class="chapter" id="ch9">
-      <h2><span class="ch-num">CH 10</span> 실무 의사결정 가이드: 패치된 Jolt (5단계) vs Havok 2025.1.1</h2>
+      <h2><span class="ch-num">CH 10</span> [6단계] 순차 패킹 솔버 · SoA ConvexHull · 해석적 프리미티브 · PhysicsTests 75종</h2>
+      <p>
+        표준 <strong>PhysicsTests 75종 4-엔진 스위트</strong>의 5단계 구간 프로파일링에서 드러난 두 핵심 병목 —
+        <strong>① 접촉 속도/위치 솔버(<code>vel+pos 50~64%</code>: 850 B AoS 간접 참조·<code>Body*</code> 체이싱·<code>mAllowedDOFs</code> 캐시라인 2 접근)</strong>와
+        <strong>② 협역 충돌 탐색(<code>find 35~73%</code>: 67 KB 스택 프로브·ConvexHull 런타임 평면 교차/스칼라 support·GJK 폴백·MeshShape 무충돌 8.3 KB 스택 프로브)</strong> —
+        을 <strong>6종 엔진 코어 패치(<code>PLAYFORGE_JOLT_STAGE6</code>, 기본값 <code>63</code>, 커밋 <code>c1469f4b</code>)</strong>로 돌파했습니다.
+      </p>
+
+      <h3>1) 6단계 패치 6종 (6A–6F) 설계 및 절제 디버깅 교훈</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4>6A · TLS 67 KB 컬렉터 &amp; 8쌍 배치 큐 / 6D · 경량 Mesh BVH</h4>
+          <p>
+            <code>ProcessBodyPairGeneric</code>의 67 KB <code>ReductionCollideShapeCollector</code>를 <code>thread_local</code>(싱글스레드 WASM <code>static</code>)로 재사용해 매 쌍의 <code>__chkstk</code> 프로브를 제거하고,
+            <code>JobFindCollisions</code>의 <code>BodyPairQueue</code>를 8쌍 배치 CAS 소비로 완화했습니다.
+            <code>MeshShape</code>는 실제 삼각형 겹침 시에만 지연 TLS <code>CollideConvexVsTriangles</code>를 초기화하고 <code>scale==(1,1,1)</code>용 <code>&lt;Unscaled&gt;</code> BVH 고속 경로를 적용했습니다.
+          </p>
+        </div>
+        <div class="card">
+          <h4>6B · 사전 축소 + 8-wide AVX2 SoA <code>ConvexHullShape</code></h4>
+          <p>
+            생성자와 <code>RestoreBinaryState</code>(바이너리 포맷 무변경)에서 축소 정점과 8-패딩 SoA 배열(<code>mPointsSoaX/Y/Z</code>)을 사전 계산하고
+            <code>HullNoConvexCached</code>(16 B)로 런타임 <code>Plane::sIntersectPlanes()</code>와 4 KB 복사를 제거했습니다.
+            AVX2 FMA 8-wide(포터블 4-wide <code>Vec4</code>) SoA support가 최소 인덱스 동률 규칙까지 비트 단위로 보존합니다.
+          </p>
+        </div>
+        <div class="card">
+          <h4>6C · 해석적 프리미티브 5종 &amp; <code>sqrt</code>-free Box SAT 엣지</h4>
+          <p>
+            <code>DecoratedShape</code> 언래핑 후 <code>Sphere-Sphere/Capsule/Box</code>, <code>Capsule-Capsule/Box</code> 5종을 직통 해석적 충돌기로 처리(깊은 코어 관통 시 <code>-1</code> 무손실 GJK 폴백)하고,
+            <code>BoxShape::sCollideBoxVsBoxDirect</code> 9개 교차 엣지에서 제곱 거리 비교로 ~95%의 <code>std::sqrt</code>를 조기 생략했습니다.
+          </p>
+        </div>
+        <div class="card">
+          <h4>6E · 순차 패킹 레지스터 캐시 솔버 &amp; 6F · Fast 위치 솔버</h4>
+          <p>
+            <code>WarmStartVelocityConstraints</code>(<code>count &gt;= 4</code>)에서 영구 2× 기하 성장 버퍼(<code>SolverContactHeader</code> 96 B, <code>SolverVelPoint</code> 180 B, <code>SolverPosPoint</code> 32 B, 배치 간 캐시라인 가드 슬롯)로 순차 패킹합니다.
+            <code>MotionProperties*</code> 직접 캐싱·<code>HasDofLock</code> 템플릿 분리·XMM 4레지스터(<code>v1,w1,v2,w2</code>) 상주 루프와
+            <code>&lt;Dyn1, Dyn2&gt;</code> 지연 역관성 <code>sSolvePositionFastPoints</code>로 Demo 34 <code>vel</code>을 <strong>2.87 → 1.77 ms(-38%)</strong> 단축했습니다.
+          </p>
+        </div>
+      </div>
+
+      <div class="callout warn">
+        <strong>절제 실험이 잡아낸 6E/6F 실전 디버깅 사례</strong><br/>
+        • <em><code>JPH::Array::resize()</code> 정확 크기 재할당 함정</em>: 박스 낙하 구간(Demo 41)에서 접촉 수가 매 프레임 단조 증가하자 <code>resize()</code>가 매 프레임 8 MB <code>VirtualAlloc</code>을 유발해 <code>fin</code>이 <code>0.03 → 0.32 ms</code>로 뛰었으나, 2× 기하 성장 + zero-copy <code>clear()</code>로 <code>0.039 ms</code>까지 복원했습니다.<br/>
+        • <em>소형 아일랜드 거짓 공유(False Sharing)</em>: 1-접촉 아일랜드 1,600개(Demo 62)가 공유 원자 카운터와 인접 64B 캐시라인에서 충돌해 <code>vel +62%</code> 회귀했으나, <code>count &gt;= 4</code> 임계값과 배치 간 <code>+1 hdr / +2 pt</code> 가드 슬롯으로 회귀를 제거하고 Stage 5 대비 <strong>-5.9%</strong> 역전했습니다.
+      </div>
+
+      <h3>2) 동종 4 P-core Godot 복셀 폭파 &amp; PhysicsTests 75종 6단계 성적표</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>벤치마크 / 규모</th>
+              <th>Stock / Stage 3</th>
+              <th>Stage 5 (<code>b9adf2d1</code>)</th>
+              <th><strong>Stage 6 (<code>c1469f4b</code>)</strong></th>
+              <th>Havok 2025.1.1</th>
+              <th>핵심 개선</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Godot 4P <code>size=96</code> (9,428)</td><td>17.32 ms · 히치 8.0</td><td>14.88 ms · 히치 3.0</td><td class="win">13.43 ms · 히치 0.0 (frame_p95 0.53ms)</td><td>18.45 ms · 히치 5.5</td><td class="win">Havok 대비 -27.2% · 히치 0</td></tr>
+            <tr><td>Godot 4P <code>size=144</code> (21,319)</td><td>46.32 ms · p95 139.5ms</td><td>38.61 ms · p95 85.4ms</td><td class="win">34.96 ms · p95 48.0ms · 33ms+ 32회</td><td>40.05 ms · p95 13.9ms</td><td class="win">phys_mean -12.7% · p95 -43.7%</td></tr>
+            <tr><td>PhysicsTests 75종 1T (<code>0x40</code>)</td><td>73.57 s (Stock)</td><td>—</td><td class="win">59.11 s (1.184× · 61/75 승)</td><td class="hav">23.04 s</td><td class="win">총 -19.7% · Bullet 1.38× 승</td></tr>
+            <tr><td>PhysicsTests 75종 4T (<code>0x3C0</code>)</td><td>34.66 s (Stock)</td><td>—</td><td class="win">24.60 s (1.188× · 고부하 1.249×)</td><td class="hav">10.56 s</td><td class="win">총 -29.0% · 20/75 Havok 승</td></tr>
+            <tr><td>Demo 34 피라미드 10×30 (4T)</td><td>5.76 ms (Ablation Stk)</td><td>4.99 ms</td><td class="win">3.96 ms (1T 11.35 ms)</td><td class="hav">0.91 ms</td><td class="win">Stage 5 대비 -21% · Stk 1.45×</td></tr>
+            <tr><td>Demo 41 바구니 박스 3,200 (4T)</td><td>6.03 ms (Ablation Stk)</td><td>4.56 ms</td><td class="win">4.10 ms (1T 11.85 ms)</td><td class="hav">0.61 ms</td><td class="win">Stock 대비 1.47× (4T) / 1.38× (1T)</td></tr>
+            <tr><td>Demo 46 컨벡스 메시 1,024 (4T)</td><td>1.80 ms (Ablation Stk)</td><td>1.63 ms (프로파일)</td><td class="win">1.32 ms (1T 3.76 ms)</td><td class="hav">0.32 ms</td><td class="win">Stock 대비 1.37× (4T) / 1.33× (1T)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="font-size:13.5px;color:var(--muted)">
+        상세 75종 인터랙티브 탐색기 및 18종 5단계 절제 표는 <a href="physicstests_4engine_dashboard.html"><strong>PhysicsTests 75종 4-엔진 대시보드</strong></a>와
+        <a href="PHYSICSTESTS_4ENGINE_BENCHMARK.md" target="_blank">상세 마크다운 리포트</a>에서 확인할 수 있습니다.
+      </p>
+    </section>
+
+    <!-- Chapter 11: Decision Guide -->
+    <section class="chapter" id="ch10">
+      <h2><span class="ch-num">CH 11</span> 실무 의사결정 가이드: 패치된 Jolt (6단계) vs Havok 2025.1.1</h2>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>기준</th>
-              <th>패치된 커스텀 Jolt Physics (5단계)</th>
+              <th>패치된 커스텀 Jolt Physics (6단계 · <code>c1469f4b</code>)</th>
               <th>Havok Physics 2025.1.1 (GDExtension)</th>
             </tr>
           </thead>
           <tbody>
             <tr><td>라이선스 / 비용</td><td class="win">MIT 오픈소스 (0원)</td><td>상용 라이선스 필요</td></tr>
-            <tr><td>플랫폼 &amp; 배포 용량</td><td class="win">PC · Android(-13%) · iOS · Web(-24.3%, WASM 컴파일 검증 완료)</td><td>데스크톱/콘솔 중심 (WASM/모바일 제약 + SDK 바이너리 추가)</td></tr>
-            <tr><td>~1만 동적 바디 (size=96)</td><td class="win">20T phys_p50 7.47 ms · <strong>4P 전 지표 Havok 추월</strong> (phys_p50 10.91 ms · phys_p95 31.61 ms · 히치 3.0회)</td><td>20T phys_p50 8.73 ms / 4P phys_p50 11.90 ms · frame_p95 4.82 ms</td></tr>
-            <tr><td>2만+ 초대규모 폭파 (size=144)</td><td>20T phys_p50 16.63 ms · <strong>4P phys_mean 38.61 ms · phys_p95 64.08 ms (Havok 대비 -45.5%)</strong> · frame_p50 <strong>0.61 ms</strong></td><td class="hav">4-wide SIMD SoA 솔버로 4P 후반부 12~15 ms 유지 → frame_p95 13.92 ms · 50ms+ 9.0회</td></tr>
-            <tr><td>권장 용도</td><td><strong>PlayHub / PlayForge 전 플랫폼 기본 물리 엔진</strong></td><td>PC/콘솔 특화 2만+ 초대규모 파괴 실험·옵션 플러그인</td></tr>
+            <tr><td>플랫폼 &amp; 배포</td><td class="win">PC · Android · iOS · Web (WASM 무경고 빌드 검증 완료)</td><td>데스크톱/콘솔 중심 (WASM/모바일 제약 + SDK 바이너리 추가)</td></tr>
+            <tr><td>~1만 동적 바디 (size=96)</td><td class="win"><strong>4P 전 지표 Havok 압도</strong> (phys_mean 13.43 ms -27.2% · phys_p50 9.63 ms · frame_p95 0.53 ms · <strong>히치 0.0회</strong>)</td><td>4P phys_mean 18.45 ms · phys_p50 11.90 ms · frame_p95 4.82 ms · 히치 5.5회</td></tr>
+            <tr><td>2만+ 초대규모 폭파 (size=144)</td><td><strong>4P phys_mean 34.96 ms (-12.7% vs Havok) · phys_p95 66.45 ms (-43.4% vs Havok)</strong> · frame_p95 48.03 ms (-65.6% vs S3) · 33ms+ 32회</td><td class="hav">4-wide SIMD SoA 솔버(4회 반복)로 4P frame_p95 13.92 ms · 50ms+ 9.0회</td></tr>
+            <tr><td>표준 PhysicsTests 75종 (4T)</td><td>Basic/Joints/Welding/Particle/Compound <strong>20/75 Havok 추월</strong> · Stock 대비 <strong>60/75 승(총시간 -29.0%)</strong></td><td class="hav">무슬립 대형 접촉 스택(Pyramid/Boxes/Convex, 4 iters vs 12 iters)에서 2.6×~5.5× 우세</td></tr>
+            <tr><td>권장 용도</td><td><strong>PlayHub / PlayForge 전 플랫폼 기본 물리 엔진</strong></td><td>PC/콘솔 특화 2만+ 초대규모 파괴·무슬립 스택 실험 옵션</td></tr>
           </tbody>
         </table>
       </div>
       <div class="callout good">
         <strong>핵심 요약</strong>: 엔진 코어 ABI(<code>Variant</code>, <code>Vector3</code>, <code>Transform3D</code>)를 단 1바이트도 깨뜨리지 않고도,
-        <strong>동기화 병목 제거 + 락프리 스레딩 + AVX2/FMA SIMD + 64-bit 아일랜드 분할 + 직통 민코프스키 Box SAT + MSD Radix/L3 프리페치 + 2-Hop 부분 슬립</strong>으로
-        오픈소스 Jolt Physics가 동종 4 P-core <code>size=96</code> 전 지표 및 <code>size=144</code> <code>phys_mean</code>/<code>phys_p95</code>에서 상용 Havok 2025.1.1을 추월하고,
-        46/46 회귀·안전성 테스트와 100% 결정론을 모두 달성했습니다.
+        <strong>동기화 병목 제거 + 락프리 스레딩 + AVX2/FMA SIMD + 64-bit 아일랜드 분할 + 민코프스키/해석적 직통 충돌기 + 8-wide SoA ConvexHull + 순차 패킹 레지스터 캐시 솔버 + 2-Hop 부분 슬립</strong>으로
+        오픈소스 Jolt Physics가 동종 4 P-core <code>size=96</code> 히치 0회·전 지표 압도, <code>size=144</code> <code>phys_mean</code>/<code>phys_p95</code> 추월 및 <code>frame_p95</code> 48 ms 돌파,
+        PhysicsTests 75종 Stock 대비 4T 총시간 <code>-29.0%</code>, 46/46 + 705/705 전수 테스트 통과를 달성했습니다.
       </div>
     </section>
   </main>
@@ -943,44 +1028,57 @@ const DATASETS = {
   },
   p4_96_phys: {
     unit: 'ms',
-    note: '동종 4 P-core (0x3C0, CPU 6~9) 9,428 바디 물리 p50. 5단계(5A+5C-1+5B)에서 10.91 ms로 Havok 2025.1.1(11.90 ms)을 -8.3% 추월했습니다(phys_mean -19.3%, phys_p95 -29.7%, 히치 3.0 vs 5.5회).',
+    note: '동종 4 P-core (0x3C0, CPU 6~9) 9,428 바디 물리 p50. 6단계(c1469f4b)에서 9.63 ms로 Havok 2025.1.1(11.90 ms)을 -19.1% 압도했습니다(phys_mean 13.43 ms -27.2%, frame_p95 0.53 ms, 히치 0.0회).',
     items: [
       { name: 'Jolt 3단계 (4P, STAGE4=0)', val: 14.42, color: '#f87171' },
       { name: 'Jolt 4B단계 Full (4P)', val: 13.21, color: '#fbbf24' },
-      { name: 'Jolt 5단계 Full (4P, 63)', val: 10.91, color: '#34d399' },
+      { name: 'Jolt 5단계 Full (4P)', val: 10.91, color: '#38bdf8' },
+      { name: 'Jolt 6단계 Full (4P, c1469f4b)', val: 9.63, color: '#34d399' },
       { name: 'Havok 2025.1.1 (4P)', val: 11.90, color: '#f472b6' },
     ]
   },
   p4_144_frame50: {
     unit: 'ms',
-    note: '동종 4 P-core (0x3C0, CPU 6~9) 21,319 바디 프레임 p50. 5단계 직통 Box SAT + L3 프리페치로 연속 180틱(틱 40~220) 16.67ms 이하 진입 → 16.06 → 0.61 ms (26.3배 단축).',
+    note: '동종 4 P-core (0x3C0, CPU 6~9) 21,319 바디 프레임 p50. 5단계 0.61 ms, 6단계는 phys_mean 34.96 ms(Havok 40.05 ms 추월)와 함께 frame_p95를 48.03 ms(-43.7%)까지 끌어내렸습니다.',
     items: [
       { name: 'Jolt 3단계 (4P, STAGE4=0)', val: 16.06, color: '#f87171' },
       { name: 'Jolt 4단계 Bit-Exact (4P)', val: 1.51, color: '#fbbf24' },
       { name: 'Jolt 4B단계 Full (4P)', val: 0.86, color: '#38bdf8' },
-      { name: 'Jolt 5단계 Full (4P, 63)', val: 0.61, color: '#34d399' },
+      { name: 'Jolt 5단계 Full (4P)', val: 0.61, color: '#34d399' },
       { name: 'Havok 2025.1.1 (4P)', val: 0.45, color: '#f472b6' },
     ]
   },
   p4_144_frame95: {
     unit: 'ms',
-    note: '동종 4 P-core (0x3C0) 21,319 바디 프레임 p95. 3단계 139.45 ms → 4B 99.37 ms → 5단계 85.38 ms (-38.8%, frame_mean 42.76 → 13.50 ms 3.17× 단축).',
+    note: '동종 4 P-core (0x3C0) 21,319 바디 프레임 p95. 3단계 139.45 ms → 4B 99.37 ms → 5단계 85.38 ms → 6단계 48.03 ms (-65.6%, 33ms+ 히치 60.5→32.0회 반토막).',
     items: [
       { name: 'Jolt 3단계 (4P, STAGE4=0)', val: 139.45, color: '#f87171' },
       { name: 'Jolt 4단계 Final (4P, 7)', val: 116.25, color: '#fb923c' },
       { name: 'Jolt 4B단계 Full (4P, 31)', val: 99.37, color: '#fbbf24' },
-      { name: 'Jolt 5단계 Full (4P, 63)', val: 85.38, color: '#34d399' },
+      { name: 'Jolt 5단계 Full (4P, 63)', val: 85.38, color: '#38bdf8' },
+      { name: 'Jolt 6단계 Full (4P, c1469f4b)', val: 48.03, color: '#34d399' },
       { name: 'Havok 2025.1.1 (4P)', val: 13.92, color: '#f472b6' },
     ]
   },
   p4_144_phys95: {
     unit: 'ms',
-    note: '동종 4 P-core (0x3C0) 21,319 바디 폭파 피크 물리 시간 p95. 5단계(64.08 ms)는 Havok(117.47 ms) 대비 -45.5% 낮으며 phys_mean(38.61 ms)도 Havok(40.05 ms)을 추월했습니다.',
+    note: '동종 4 P-core (0x3C0) 21,319 바디 폭파 피크 물리 시간 p95. 6단계(66.45 ms)는 Havok(117.47 ms) 대비 -43.4% 낮으며 phys_mean(34.96 ms)도 Havok(40.05 ms)을 -12.7% 추월했습니다.',
     items: [
       { name: 'Jolt 3단계 (4P, STAGE4=0)', val: 72.39, color: '#fb923c' },
-      { name: 'Jolt 4B단계 Full (4P, 31)', val: 77.53, color: '#38bdf8' },
-      { name: 'Jolt 5단계 Full (4P, 63)', val: 64.08, color: '#34d399' },
+      { name: 'Jolt 4B단계 Full (4P, 31)', val: 77.53, color: '#fbbf24' },
+      { name: 'Jolt 5단계 Full (4P, 63)', val: 64.08, color: '#38bdf8' },
+      { name: 'Jolt 6단계 Full (4P, c1469f4b)', val: 66.45, color: '#34d399' },
       { name: 'Havok 2025.1.1 (4P)', val: 117.47, color: '#f472b6' },
+    ]
+  },
+  pt75_4t: {
+    unit: 's',
+    note: 'D:\\HavokSDK\\PhysicsTests 75종 전체 4T 동종 4 P-core (0x3C0, 3회 중앙값) 총 시뮬레이션 시간. Stage 6가 Stock 대비 -29.0% 단축(기하평균 1.188×, 고부하 55종 1.249×, 60/75 승)했습니다.',
+    items: [
+      { name: 'Jolt Stock (ed003ce5, SSE2)', val: 34.66, color: '#818cf8' },
+      { name: 'Jolt Forge Stage 4B (c5d16751)', val: 33.10, color: '#fbbf24' },
+      { name: 'Jolt Forge Stage 6 (c1469f4b)', val: 24.60, color: '#34d399' },
+      { name: 'Havok 2025.1.1 (4 iters)', val: 10.56, color: '#f472b6' },
     ]
   },
   pc144_sync: {

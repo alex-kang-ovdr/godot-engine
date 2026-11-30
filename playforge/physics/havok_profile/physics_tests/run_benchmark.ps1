@@ -32,7 +32,7 @@ $osCaption = try {
     "$($cv.ProductName) (Build $($cv.CurrentBuildNumber))"
 } catch { [System.Environment]::OSVersion.VersionString }
 $stockCommit = if (Test-Path "$Root\build_staging\jolt_stock\.commit") { (Get-Content "$Root\build_staging\jolt_stock\.commit" -Raw).Trim() } else { "ed003ce5" }
-$forgeCommit = if (Test-Path "$Root\build_staging\jolt_forge\.commit") { (Get-Content "$Root\build_staging\jolt_forge\.commit" -Raw).Trim() } else { "c5d16751" }
+$forgeCommit = if (Test-Path "$Root\build_staging\jolt_forge\.commit") { (Get-Content "$Root\build_staging\jolt_forge\.commit" -Raw).Trim() } else { "c1469f4b" }
 
 $envMeta = [ordered]@{
     timestamp_utc    = (Get-Date).ToUniversalTime().ToString("o")
@@ -49,7 +49,7 @@ $envMeta = [ordered]@{
     demos            = $Demos
     engines          = [ordered]@{
         havok2025  = "Havok Physics 2025.1.1 r1 (hknp, SOLVER_TYPE_4ITERS_MEDIUM, VS2022 x64 Release)"
-        jolt_forge = "Jolt Physics Forge-Refactoring-Physics ($forgeCommit, /arch:AVX2, Stage 3 4B GSK mode 2 + Stage 4B flags=31)"
+        jolt_forge = "Jolt Physics Forge-Refactoring ($forgeCommit, /arch:AVX2, Stage 3-6: stage4=31 stage5=63 stage6=63)"
         jolt_stock = "Jolt Physics Godot 4.7.2 Stock ($stockCommit, x64 SSE2 default, no AVX2)"
         bullet276  = "Bullet 2.76 (D:\HavokSDK\PhysicsTests\Externals\Bullet\bullet-2.76, VS2022 x64 Release, 1T)"
     }
@@ -58,7 +58,7 @@ $envMeta | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $ResultsRoot "
 
 $medianArgs = if ($Repeats -ge 3) { @("--median-repeats") } else { @() }
 
-function Invoke-BenchRun([string]$OutSubDir, [string]$Engines, [int]$Threads, [string]$Affinity, [string]$DemoSpec, [int]$Stage4, [switch]$Append) {
+function Invoke-BenchRun([string]$OutSubDir, [string]$Engines, [int]$Threads, [string]$Affinity, [string]$DemoSpec, [int]$Stage4, [int]$Stage5 = 63, [int]$Stage6 = 63, [switch]$Append) {
     $dir = Join-Path $ResultsRoot $OutSubDir
     New-Item -ItemType Directory -Force $dir | Out-Null
     $csv = Join-Path $dir "summary.csv"
@@ -77,8 +77,12 @@ function Invoke-BenchRun([string]$OutSubDir, [string]$Engines, [int]$Threads, [s
     if ($MaxFrames -gt 0) { $args += @("--max-frames", $MaxFrames) }
     if ($Append) { $args += @("--append-csv") }
 
+    $env:PLAYFORGE_JOLT_STAGE5 = "$Stage5"
+    $env:PLAYFORGE_JOLT_STAGE6 = "$Stage6"
+    $env:PLAYFORGE_JOLT_PROFILE = "0"
+
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    Write-Host ("=== Running {0} | engines={1} threads={2} affinity={3} stage4={4} repeats={5} ===" -f $OutSubDir, $Engines, $Threads, $Affinity, $Stage4, $Repeats)
+    Write-Host ("=== Running {0} | engines={1} threads={2} affinity={3} s4={4} s5={5} s6={6} repeats={7} ===" -f $OutSubDir, $Engines, $Threads, $Affinity, $Stage4, $Stage5, $Stage6, $Repeats)
     & $Exe @args
     $ec = $LASTEXITCODE
     $sw.Stop()
@@ -87,30 +91,33 @@ function Invoke-BenchRun([string]$OutSubDir, [string]$Engines, [int]$Threads, [s
 }
 
 if ($Suite -eq "all" -or $Suite -eq "1t") {
-    Invoke-BenchRun -OutSubDir "1t_pcore" -Engines "havok2025,jolt-forge,jolt-stock,bullet276" -Threads 1 -Affinity $Affinity1T -DemoSpec $Demos -Stage4 31
+    Invoke-BenchRun -OutSubDir "1t_pcore" -Engines "havok2025,jolt-forge,jolt-stock,bullet276" -Threads 1 -Affinity $Affinity1T -DemoSpec $Demos -Stage4 31 -Stage5 63 -Stage6 63
 }
 
 if ($Suite -eq "all" -or $Suite -eq "4t") {
-    Invoke-BenchRun -OutSubDir "4t_4pcore" -Engines "havok2025,jolt-forge,jolt-stock" -Threads 4 -Affinity $Affinity4T -DemoSpec $Demos -Stage4 31
+    Invoke-BenchRun -OutSubDir "4t_4pcore" -Engines "havok2025,jolt-forge,jolt-stock" -Threads 4 -Affinity $Affinity4T -DemoSpec $Demos -Stage4 31 -Stage5 63 -Stage6 63
 }
 
 if ($Suite -eq "all" -or $Suite -eq "ablation") {
-    $ablationDemos = "24,29,34,40,41,44,46,47,48,55,58,67,68,70,71,73,74"
+    $ablationDemos = "24,29,34,40,41,44,46,47,48,55,58,62,67,68,70,71,73,74"
     $abDir = Join-Path $ResultsRoot "ablation"
     New-Item -ItemType Directory -Force $abDir | Out-Null
     $abCsv = Join-Path $abDir "summary.csv"
     if (Test-Path $abCsv) { Remove-Item -Force $abCsv }
 
-    # 1T ablation: Stock (SSE2) vs Forge Stage 3 (AVX2+GSK, stage4=0) vs Forge Full (stage4=31)
-    Invoke-BenchRun -OutSubDir "ablation" -Engines "jolt-stock" -Threads 1 -Affinity $Affinity1T -DemoSpec $ablationDemos -Stage4 0
-    # Rename engine label post-hoc by writing separate CSVs for stage4=0 vs stage4=31 cleanly
-    Invoke-BenchRun -OutSubDir "ablation_s3_1t" -Engines "jolt-forge" -Threads 1 -Affinity $Affinity1T -DemoSpec $ablationDemos -Stage4 0
-    Invoke-BenchRun -OutSubDir "ablation_s4b_1t" -Engines "jolt-forge" -Threads 1 -Affinity $Affinity1T -DemoSpec $ablationDemos -Stage4 31
+    # 1T ablation: Stock SSE2 -> Stage 3 -> Stage 4B -> Stage 5 -> Stage 6
+    Invoke-BenchRun -OutSubDir "ablation"         -Engines "jolt-stock" -Threads 1 -Affinity $Affinity1T -DemoSpec $ablationDemos -Stage4 0  -Stage5 0  -Stage6 0
+    Invoke-BenchRun -OutSubDir "ablation_s3_1t"   -Engines "jolt-forge" -Threads 1 -Affinity $Affinity1T -DemoSpec $ablationDemos -Stage4 0  -Stage5 0  -Stage6 0
+    Invoke-BenchRun -OutSubDir "ablation_s4b_1t"  -Engines "jolt-forge" -Threads 1 -Affinity $Affinity1T -DemoSpec $ablationDemos -Stage4 31 -Stage5 0  -Stage6 0
+    Invoke-BenchRun -OutSubDir "ablation_s5_1t"   -Engines "jolt-forge" -Threads 1 -Affinity $Affinity1T -DemoSpec $ablationDemos -Stage4 31 -Stage5 63 -Stage6 0
+    Invoke-BenchRun -OutSubDir "ablation_s6_1t"   -Engines "jolt-forge" -Threads 1 -Affinity $Affinity1T -DemoSpec $ablationDemos -Stage4 31 -Stage5 63 -Stage6 63
 
     # 4T ablation (4 P-cores 0x3C0)
-    Invoke-BenchRun -OutSubDir "ablation_stock_4t" -Engines "jolt-stock" -Threads 4 -Affinity $Affinity4T -DemoSpec $ablationDemos -Stage4 0
-    Invoke-BenchRun -OutSubDir "ablation_s3_4t" -Engines "jolt-forge" -Threads 4 -Affinity $Affinity4T -DemoSpec $ablationDemos -Stage4 0
-    Invoke-BenchRun -OutSubDir "ablation_s4b_4t" -Engines "jolt-forge" -Threads 4 -Affinity $Affinity4T -DemoSpec $ablationDemos -Stage4 31
+    Invoke-BenchRun -OutSubDir "ablation_stock_4t" -Engines "jolt-stock" -Threads 4 -Affinity $Affinity4T -DemoSpec $ablationDemos -Stage4 0  -Stage5 0  -Stage6 0
+    Invoke-BenchRun -OutSubDir "ablation_s3_4t"    -Engines "jolt-forge" -Threads 4 -Affinity $Affinity4T -DemoSpec $ablationDemos -Stage4 0  -Stage5 0  -Stage6 0
+    Invoke-BenchRun -OutSubDir "ablation_s4b_4t"   -Engines "jolt-forge" -Threads 4 -Affinity $Affinity4T -DemoSpec $ablationDemos -Stage4 31 -Stage5 0  -Stage6 0
+    Invoke-BenchRun -OutSubDir "ablation_s5_4t"    -Engines "jolt-forge" -Threads 4 -Affinity $Affinity4T -DemoSpec $ablationDemos -Stage4 31 -Stage5 63 -Stage6 0
+    Invoke-BenchRun -OutSubDir "ablation_s6_4t"    -Engines "jolt-forge" -Threads 4 -Affinity $Affinity4T -DemoSpec $ablationDemos -Stage4 31 -Stage5 63 -Stage6 63
 
     # Merge into unified results/ablation/summary.csv with explicit config column
     $merged = @()
@@ -118,9 +125,13 @@ if ($Suite -eq "all" -or $Suite -eq "ablation") {
         @{ Path = "$ResultsRoot\ablation\summary.csv";          Config = "jolt-stock-sse2";    Threads = 1 },
         @{ Path = "$ResultsRoot\ablation_s3_1t\summary.csv";    Config = "jolt-forge-stage3";  Threads = 1 },
         @{ Path = "$ResultsRoot\ablation_s4b_1t\summary.csv";   Config = "jolt-forge-stage4b"; Threads = 1 },
+        @{ Path = "$ResultsRoot\ablation_s5_1t\summary.csv";    Config = "jolt-forge-stage5";  Threads = 1 },
+        @{ Path = "$ResultsRoot\ablation_s6_1t\summary.csv";    Config = "jolt-forge-stage6";  Threads = 1 },
         @{ Path = "$ResultsRoot\ablation_stock_4t\summary.csv"; Config = "jolt-stock-sse2";    Threads = 4 },
         @{ Path = "$ResultsRoot\ablation_s3_4t\summary.csv";    Config = "jolt-forge-stage3";  Threads = 4 },
-        @{ Path = "$ResultsRoot\ablation_s4b_4t\summary.csv";   Config = "jolt-forge-stage4b"; Threads = 4 }
+        @{ Path = "$ResultsRoot\ablation_s4b_4t\summary.csv";   Config = "jolt-forge-stage4b"; Threads = 4 },
+        @{ Path = "$ResultsRoot\ablation_s5_4t\summary.csv";    Config = "jolt-forge-stage5";  Threads = 4 },
+        @{ Path = "$ResultsRoot\ablation_s6_4t\summary.csv";    Config = "jolt-forge-stage6";  Threads = 4 }
     )
     foreach ($item in $map) {
         if (Test-Path $item.Path) {
@@ -132,8 +143,8 @@ if ($Suite -eq "all" -or $Suite -eq "ablation") {
     }
     $merged | Export-Csv -NoTypeInformation -Path $abCsv
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue `
-        "$ResultsRoot\ablation_s3_1t", "$ResultsRoot\ablation_s4b_1t", `
-        "$ResultsRoot\ablation_stock_4t", "$ResultsRoot\ablation_s3_4t", "$ResultsRoot\ablation_s4b_4t"
+        "$ResultsRoot\ablation_s3_1t", "$ResultsRoot\ablation_s4b_1t", "$ResultsRoot\ablation_s5_1t", "$ResultsRoot\ablation_s6_1t", `
+        "$ResultsRoot\ablation_stock_4t", "$ResultsRoot\ablation_s3_4t", "$ResultsRoot\ablation_s4b_4t", "$ResultsRoot\ablation_s5_4t", "$ResultsRoot\ablation_s6_4t"
 }
 
 Write-Host ""
