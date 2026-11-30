@@ -91,6 +91,7 @@ public:
 		uint					mNumContactPoints = 0;												///< Total number of contact points added using this allocator (Stage 6E)
 		uint32					mConstraintSlotCur = 0;												///< Stage 8D-1: next thread-local pre-reserved constraint slot
 		uint32					mConstraintSlotEnd = 0;												///< Stage 8D-1: end of thread-local pre-reserved constraint chunk
+		BodyID					mQuietStaticBodyID;													///< Stage 5B-2: Sleeping dynamic body kept static on a quiet boundary contact
 		EPhysicsUpdateError		mErrors = EPhysicsUpdateError::None;								///< Errors reported on this allocator
 	};
 
@@ -213,6 +214,15 @@ public:
 		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
 		outBody1 = constraint.mBody1;
 		outBody2 = constraint.mBody2;
+	}
+
+	/// Stage 5B-2: Get affected bodies and quiet-static mask (bit0=body1 treated as static, bit1=body2 treated as static)
+	inline void					GetAffectedBodiesWithQuietMask(uint32 inConstraintIdx, const Body *&outBody1, const Body *&outBody2, uint8 &outQuietMask) const
+	{
+		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
+		outBody1 = constraint.mBody1;
+		outBody2 = constraint.mBody2;
+		outQuietMask = constraint.mQuietStaticMask;
 	}
 
 	/// Apply last frame's impulses as an initial guess for this frame's impulses
@@ -513,6 +523,16 @@ private:
 			outTangent2 = ws_normal.Cross(outTangent1);
 		}
 
+		inline EMotionType		GetEffectiveMotionType1() const
+		{
+			return (mQuietStaticMask & 1u) != 0 ? EMotionType::Static : mBody1->GetMotionType();
+		}
+
+		inline EMotionType		GetEffectiveMotionType2() const
+		{
+			return (mQuietStaticMask & 2u) != 0 ? EMotionType::Static : mBody2->GetMotionType();
+		}
+
 		Body *					mBody1;
 		Body *					mBody2;
 		uint64					mSortKey;
@@ -522,6 +542,7 @@ private:
 		float					mInvInertiaScale1;
 		float					mInvMass2;
 		float					mInvInertiaScale2;
+		uint8					mQuietStaticMask = 0;												///< Stage 5B-2: bit0=mBody1 treated as static, bit1=mBody2 treated as static
 		WorldContactPoints		mContactPoints;
 	};
 

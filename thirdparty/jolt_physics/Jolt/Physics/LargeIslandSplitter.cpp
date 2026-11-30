@@ -268,15 +268,15 @@ void LargeIslandSplitter::Prepare(const IslandBuilder &inIslandBuilder, uint32 i
 
 uint LargeIslandSplitter::AssignSplit(const Body *inBody1, const Body *inBody2)
 {
-	uint32 idx1 = inBody1->GetIndexInActiveBodiesInternal();
-	uint32 idx2 = inBody2->GetIndexInActiveBodiesInternal();
+	uint32 idx1 = inBody1 != nullptr ? inBody1->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+	uint32 idx2 = inBody2 != nullptr ? inBody2->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
 	const uint max_parallel_splits = (g_playforge_stage4_flags.load(std::memory_order_relaxed) & 2) != 0 ? cNonParallelSplitIdx : 31U;
 
 	// Test if either index is negative
-	if (idx1 == Body::cInactiveIndex || !inBody1->IsDynamic())
+	if (inBody1 == nullptr || idx1 == Body::cInactiveIndex || !inBody1->IsDynamic())
 	{
 		// Body 1 is not active or a kinematic body, so we only need to set 1 body
-		JPH_ASSERT(idx2 < mNumActiveBodies);
+		JPH_ASSERT(inBody2 != nullptr && idx2 < mNumActiveBodies);
 		SplitMask &mask = mSplitMasks[idx2];
 		uint split = PlayForgeCountTrailingZeros64(~uint64(mask));
 		if (split >= max_parallel_splits)
@@ -284,7 +284,7 @@ uint LargeIslandSplitter::AssignSplit(const Body *inBody1, const Body *inBody2)
 		mask |= SplitMask(1ULL << split);
 		return split;
 	}
-	else if (idx2 == Body::cInactiveIndex || !inBody2->IsDynamic())
+	else if (inBody2 == nullptr || idx2 == Body::cInactiveIndex || !inBody2->IsDynamic())
 	{
 		// Body 2 is not active or a kinematic body, so we only need to set 1 body
 		JPH_ASSERT(idx1 < mNumActiveBodies);
@@ -366,15 +366,18 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 	for (const uint32 *c = contacts_start; c < contacts_end; ++c)
 	{
 		const Body *body1, *body2;
-		inContactManager.GetAffectedBodies(*c, body1, body2);
-		uint split = AssignSplit(body1, body2);
+		uint8 quiet_mask = 0;
+		inContactManager.GetAffectedBodiesWithQuietMask(*c, body1, body2, quiet_mask);
+		const Body *eff_b1 = (quiet_mask & 1u) != 0 ? nullptr : body1;
+		const Body *eff_b2 = (quiet_mask & 2u) != 0 ? nullptr : body2;
+		uint split = AssignSplit(eff_b1, eff_b2);
 		num_contacts_in_split[split]++;
 		*cur_contact_split_idx++ = split;
 
-		if (body1->IsDynamic())
-			ioStepsCalculator(body1->GetMotionPropertiesUnchecked());
-		if (body2->IsDynamic())
-			ioStepsCalculator(body2->GetMotionPropertiesUnchecked());
+		if (eff_b1 != nullptr && eff_b1->IsDynamic())
+			ioStepsCalculator(eff_b1->GetMotionPropertiesUnchecked());
+		if (eff_b2 != nullptr && eff_b2->IsDynamic())
+			ioStepsCalculator(eff_b2->GetMotionPropertiesUnchecked());
 	}
 
 	// Assign the constraints to a split

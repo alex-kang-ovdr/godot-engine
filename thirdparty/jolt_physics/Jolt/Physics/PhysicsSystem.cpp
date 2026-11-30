@@ -1577,6 +1577,35 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 		|| (body1->GetMotionType() == body2->GetMotionType() && inBodyPair.mBodyB < inBodyPair.mBodyA))
 		std::swap(body1, body2);
 
+	// Stage 5B-2: Quiet-Boundary Partial Sleep - if a quietly settling active dynamic body touches a sleeping dynamic body,
+	// keep the sleeping body asleep as a temporary static boundary instead of triggering a domino wake-up cascade across the whole pile.
+	BodyID quiet_static_id;
+	if (mPhysicsSettings.mAllowSleeping
+		&& (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 32) != 0
+		&& body1->IsDynamic() && body2->IsDynamic()
+		&& (body1->IsActive() != body2->IsActive())
+		&& !body1->IsSensor() && !body2->IsSensor())
+	{
+		const Body *active_b = body1->IsActive() ? body1 : body2;
+		const Body *sleep_b = body1->IsActive() ? body2 : body1;
+		const MotionProperties *amp = active_b->GetMotionPropertiesUnchecked();
+		const float dt_g = (mPreviousStepDeltaTime > 0.0f) ? mPreviousStepDeltaTime : (1.0f / 60.0f);
+		const Vec3 v_pre = amp->GetLinearVelocity() - (amp->GetGravityFactor() * dt_g) * mGravity;
+		const Vec3 w_cur = amp->GetAngularVelocity();
+		// Support-removal guard: if the sleeping body rests above an active body moving downward, wake it immediately so it never floats.
+		const bool support_drop = (sleep_b->GetCenterOfMassPosition().GetY() > active_b->GetCenterOfMassPosition().GetY() + 0.05f)
+			&& (v_pre.GetY() < -0.05f);
+		if (!support_drop && v_pre.LengthSq() <= 0.0625f && w_cur.LengthSq() <= 0.16f)
+			quiet_static_id = sleep_b->GetID();
+	}
+	struct QuietStaticScopeGuard
+	{
+		ContactAllocator &alloc;
+		~QuietStaticScopeGuard() { alloc.mQuietStaticBodyID = BodyID(); }
+	};
+	ioContactAllocator.mQuietStaticBodyID = quiet_static_id;
+	QuietStaticScopeGuard quiet_guard { ioContactAllocator };
+
 	// Check if the contact points from the previous frame are reusable and if so copy them
 	const bool track_stats = g_playforge_narrow_stats_enabled.load(std::memory_order_relaxed);
 	const auto np_t0 = track_stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
@@ -1843,18 +1872,21 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 	// If a contact constraint was created, we need to do some extra work
 	if (constraint_created)
 	{
-		// Wake up sleeping bodies
-		BodyID body_ids[2];
-		int num_bodies = 0;
-		if (body1->IsDynamic() && !body1->IsActive())
-			body_ids[num_bodies++] = body1->GetID();
-		if (body2->IsDynamic() && !body2->IsActive())
-			body_ids[num_bodies++] = body2->GetID();
-		if (num_bodies > 0)
-			mBodyManager.ActivateBodies(body_ids, num_bodies);
+		if (quiet_static_id.IsInvalid())
+		{
+			// Wake up sleeping bodies
+			BodyID body_ids[2];
+			int num_bodies = 0;
+			if (body1->IsDynamic() && !body1->IsActive())
+				body_ids[num_bodies++] = body1->GetID();
+			if (body2->IsDynamic() && !body2->IsActive())
+				body_ids[num_bodies++] = body2->GetID();
+			if (num_bodies > 0)
+				mBodyManager.ActivateBodies(body_ids, num_bodies);
 
-		// Link the two bodies
-		mIslandBuilder.LinkBodies(body1->GetIndexInActiveBodiesInternal(), body2->GetIndexInActiveBodiesInternal());
+			// Link the two bodies
+			mIslandBuilder.LinkBodies(body1->GetIndexInActiveBodiesInternal(), body2->GetIndexInActiveBodiesInternal());
+		}
 	}
 
 	if (track_stats)
@@ -3385,7 +3417,6 @@ void PhysicsSystem::RunPartialIslandDeactivation(uint32 inIslandIndex, const Bod
 	}
 	const uint32 ps_can_sleep = s_ps_epoch;
 	const uint32 ps_hop1 = s_ps_epoch + 1;
-	const uint32 ps_hop2 = s_ps_epoch + 2;
 	s_ps_epoch += 4;
 	uint32 *ps_stamps = s_ps_stamps.data();
 
@@ -3415,11 +3446,21 @@ void PhysicsSystem::RunPartialIslandDeactivation(uint32 inIslandIndex, const Bod
 	{
 		ioBodiesToSleep.PutToSleep(inBodiesBegin, inBodiesEnd);
 	}
-	else if (pf_can_sleep_cnt >= 32)
+	else if (pf_can_sleep_cnt >= 8)
 	{
+		// Stage 5B-2: Only block sleeping for direct (1-hop) neighbors of truly moving/kinematic bodies.
+		// Quietly settling neighbors (|v| <= 0.20 m/s, |w| <= 0.30 rad/s) won't wake sleeping bodies on the next frame (quiet boundary).
 		uint32 *contacts_begin = nullptr, *contacts_end = nullptr;
 		if (mIslandBuilder.GetContactsInIsland(inIslandIndex, contacts_begin, contacts_end))
 		{
+			auto is_moving_disturber = [&](const Body *b, uint32 st) -> bool {
+				if (b->IsKinematic())
+					return true;
+				if (!b->IsDynamic() || !b->IsActive() || st == ps_can_sleep || st == ps_hop1)
+					return false;
+				const MotionProperties *mp = b->GetMotionPropertiesUnchecked();
+				return mp->GetLinearVelocity().LengthSq() > 0.04f || mp->GetAngularVelocity().LengthSq() > 0.09f;
+			};
 			for (const uint32 *c = contacts_begin; c < contacts_end; ++c)
 			{
 				const Body *b1, *b2;
@@ -3428,25 +3469,10 @@ void PhysicsSystem::RunPartialIslandDeactivation(uint32 inIslandIndex, const Bod
 				const uint32 idx2 = b2->GetID().GetIndex();
 				const uint32 st1 = ps_stamps[idx1];
 				const uint32 st2 = ps_stamps[idx2];
-				const bool b1_awake = b1->IsKinematic() || (b1->IsDynamic() && b1->IsActive() && st1 != ps_can_sleep && st1 != ps_hop1);
-				const bool b2_awake = b2->IsKinematic() || (b2->IsDynamic() && b2->IsActive() && st2 != ps_can_sleep && st2 != ps_hop1);
-				if (b1_awake && st2 == ps_can_sleep)
+				if (st2 == ps_can_sleep && is_moving_disturber(b1, st1))
 					ps_stamps[idx2] = ps_hop1;
-				if (b2_awake && st1 == ps_can_sleep)
+				if (st1 == ps_can_sleep && is_moving_disturber(b2, st2))
 					ps_stamps[idx1] = ps_hop1;
-			}
-			for (const uint32 *c = contacts_begin; c < contacts_end; ++c)
-			{
-				const Body *b1, *b2;
-				mContactManager.GetAffectedBodies(*c, b1, b2);
-				const uint32 idx1 = b1->GetID().GetIndex();
-				const uint32 idx2 = b2->GetID().GetIndex();
-				const uint32 st1 = ps_stamps[idx1];
-				const uint32 st2 = ps_stamps[idx2];
-				if (st1 == ps_hop1 && st2 == ps_can_sleep)
-					ps_stamps[idx2] = ps_hop2;
-				if (st2 == ps_hop1 && st1 == ps_can_sleep)
-					ps_stamps[idx1] = ps_hop2;
 			}
 		}
 
@@ -3496,7 +3522,7 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 			const uint32 island_body_count = uint32(bodies_end - bodies_begin);
 			const bool pf_prof_isl0 = (inIslandIndex == 0) && g_playforge_jolt_profile.load(std::memory_order_relaxed);
 			bool pf_try_partial = allow_sleep
-				&& island_body_count >= 256
+				&& island_body_count >= 32
 				&& (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 32) != 0;
 			if (pf_try_partial)
 			{

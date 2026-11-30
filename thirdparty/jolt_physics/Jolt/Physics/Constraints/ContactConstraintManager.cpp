@@ -1120,11 +1120,11 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 
 inline void ContactConstraintManager::CalculateFrictionAndNonPenetrationConstraintProperties(ContactConstraint &ioConstraint, const ContactSettings &inSettings, float inDeltaTime, Vec3Arg inGravity, RMat44Arg inTransformBody1, RMat44Arg inTransformBody2, const Body &inBody1, const Body &inBody2)
 {
-	// Dispatch to the correct templated form
-	switch (inBody1.GetMotionType())
+	// Dispatch to the correct templated form (Stage 5B-2: respects quiet-static sleeping bodies)
+	switch (ioConstraint.GetEffectiveMotionType1())
 	{
 	case EMotionType::Dynamic:
-		switch (inBody2.GetMotionType())
+		switch (ioConstraint.GetEffectiveMotionType2())
 		{
 		case EMotionType::Dynamic:
 			TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<EMotionType::Dynamic, EMotionType::Dynamic>(ioConstraint, inSettings, inDeltaTime, inGravity, inTransformBody1, inTransformBody2, inBody1, inBody2);
@@ -1145,12 +1145,12 @@ inline void ContactConstraintManager::CalculateFrictionAndNonPenetrationConstrai
 		break;
 
 	case EMotionType::Kinematic:
-		JPH_ASSERT(inBody2.IsDynamic());
+		JPH_ASSERT(ioConstraint.GetEffectiveMotionType2() == EMotionType::Dynamic);
 		TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<EMotionType::Kinematic, EMotionType::Dynamic>(ioConstraint, inSettings, inDeltaTime, inGravity, inTransformBody1, inTransformBody2, inBody1, inBody2);
 		break;
 
 	case EMotionType::Static:
-		JPH_ASSERT(inBody2.IsDynamic());
+		JPH_ASSERT(ioConstraint.GetEffectiveMotionType2() == EMotionType::Dynamic);
 		TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<EMotionType::Static, EMotionType::Dynamic>(ioConstraint, inSettings, inDeltaTime, inGravity, inTransformBody1, inTransformBody2, inBody1, inBody2);
 		break;
 
@@ -1349,10 +1349,23 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			mContactListener->OnContactPersisted(*body1, *body2, manifold, settings);
 		}
 
+		const bool quiet1 = !ioContactAllocator.mQuietStaticBodyID.IsInvalid() && body1->GetID() == ioContactAllocator.mQuietStaticBodyID;
+		const bool quiet2 = !ioContactAllocator.mQuietStaticBodyID.IsInvalid() && body2->GetID() == ioContactAllocator.mQuietStaticBodyID;
+		if (quiet1)
+		{
+			settings.mInvMassScale1 = 0.0f;
+			settings.mInvInertiaScale1 = 0.0f;
+		}
+		if (quiet2)
+		{
+			settings.mInvMassScale2 = 0.0f;
+			settings.mInvInertiaScale2 = 0.0f;
+		}
+
 		JPH_ASSERT(settings.mIsSensor || !(body1->IsSensor() || body2->IsSensor()), "Sensors cannot be converted into regular bodies by a contact callback!");
 		if (!settings.mIsSensor // If one of the bodies is a sensor, don't actually create the constraint
-			&& ((body1->IsDynamic() && settings.mInvMassScale1 != 0.0f) // One of the bodies must have mass to be able to create a contact constraint
-				|| (body2->IsDynamic() && settings.mInvMassScale2 != 0.0f)))
+			&& ((!quiet1 && body1->IsDynamic() && settings.mInvMassScale1 != 0.0f) // One of the bodies must have mass to be able to create a contact constraint
+				|| (!quiet2 && body2->IsDynamic() && settings.mInvMassScale2 != 0.0f)))
 		{
 			// Add contact constraint in world space for the solver
 			uint32 constraint_idx = AllocateConstraintIndex(ioContactAllocator);
@@ -1373,10 +1386,11 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			constraint.mSortKey = input_hash;
 			world_space_normal.StoreFloat3(&constraint.mWorldSpaceNormal);
 			constraint.mCombinedFriction = settings.mCombinedFriction;
-			constraint.mInvMass1 = body1->GetMotionPropertiesUnchecked() != nullptr? settings.mInvMassScale1 * body1->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
-			constraint.mInvInertiaScale1 = settings.mInvInertiaScale1;
-			constraint.mInvMass2 = body2->GetMotionPropertiesUnchecked() != nullptr? settings.mInvMassScale2 * body2->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
-			constraint.mInvInertiaScale2 = settings.mInvInertiaScale2;
+			constraint.mQuietStaticMask = uint8((quiet1 ? 1u : 0u) | (quiet2 ? 2u : 0u));
+			constraint.mInvMass1 = (!quiet1 && body1->GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale1 * body1->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
+			constraint.mInvInertiaScale1 = quiet1 ? 0.0f : settings.mInvInertiaScale1;
+			constraint.mInvMass2 = (!quiet2 && body2->GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale2 * body2->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
+			constraint.mInvInertiaScale2 = quiet2 ? 0.0f : settings.mInvInertiaScale2;
 			constraint.mContactPoints.resize(output_cm->mNumContactPoints);
 			for (uint32 i = 0; i < output_cm->mNumContactPoints; ++i)
 			{
@@ -1394,7 +1408,9 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			CalculateFrictionAndNonPenetrationConstraintProperties(constraint, settings, delta_time, gravity, transform_body1, transform_body2, *body1, *body2);
 
 			// Notify island builder
-			mUpdateContext->mIslandBuilder->LinkContact(constraint_idx, body1->GetIndexInActiveBodiesInternal(), body2->GetIndexInActiveBodiesInternal());
+			mUpdateContext->mIslandBuilder->LinkContact(constraint_idx,
+				quiet1 ? Body::cInactiveIndex : body1->GetIndexInActiveBodiesInternal(),
+				quiet2 ? Body::cInactiveIndex : body2->GetIndexInActiveBodiesInternal());
 
 		#ifdef JPH_DEBUG_RENDERER
 			// Draw the manifold
@@ -1554,8 +1570,8 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 	// If one of the bodies is a sensor, don't actually create the constraint
 	JPH_ASSERT(settings.mIsSensor || !(inBody1.IsSensor() || inBody2.IsSensor()), "Sensors cannot be converted into regular bodies by a contact callback!");
 	if (!settings.mIsSensor
-		&& ((inBody1.IsDynamic() && settings.mInvMassScale1 != 0.0f) // One of the bodies must have mass to be able to create a contact constraint
-			|| (inBody2.IsDynamic() && settings.mInvMassScale2 != 0.0f)))
+		&& ((Type1 == EMotionType::Dynamic && settings.mInvMassScale1 != 0.0f) // One of the bodies must have mass to be able to create a contact constraint
+			|| (Type2 == EMotionType::Dynamic && settings.mInvMassScale2 != 0.0f)))
 	{
 		// Add contact constraint
 		uint32 constraint_idx = AllocateConstraintIndex(ioContactAllocator);
@@ -1580,15 +1596,19 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 		constraint.mSortKey = key_hash;
 		inManifold.mWorldSpaceNormal.StoreFloat3(&constraint.mWorldSpaceNormal);
 		constraint.mCombinedFriction = settings.mCombinedFriction;
-		constraint.mInvMass1 = inBody1.GetMotionPropertiesUnchecked() != nullptr? settings.mInvMassScale1 * inBody1.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
-		constraint.mInvInertiaScale1 = settings.mInvInertiaScale1;
-		constraint.mInvMass2 = inBody2.GetMotionPropertiesUnchecked() != nullptr? settings.mInvMassScale2 * inBody2.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
-		constraint.mInvInertiaScale2 = settings.mInvInertiaScale2;
+		constraint.mQuietStaticMask = uint8(((Type1 == EMotionType::Static && inBody1.IsDynamic()) ? 1u : 0u)
+			| ((Type2 == EMotionType::Static && inBody2.IsDynamic()) ? 2u : 0u));
+		constraint.mInvMass1 = (Type1 != EMotionType::Static && inBody1.GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale1 * inBody1.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
+		constraint.mInvInertiaScale1 = (Type1 != EMotionType::Static) ? settings.mInvInertiaScale1 : 0.0f;
+		constraint.mInvMass2 = (Type2 != EMotionType::Static && inBody2.GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale2 * inBody2.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
+		constraint.mInvInertiaScale2 = (Type2 != EMotionType::Static) ? settings.mInvInertiaScale2 : 0.0f;
 
 		JPH_DET_LOG("TemplatedAddContactConstraint: id1: " << constraint.mBody1->GetID() << " id2: " << constraint.mBody2->GetID() << " key: " << constraint.mSortKey);
 
 		// Notify island builder
-		mUpdateContext->mIslandBuilder->LinkContact(constraint_idx, inBody1.GetIndexInActiveBodiesInternal(), inBody2.GetIndexInActiveBodiesInternal());
+		mUpdateContext->mIslandBuilder->LinkContact(constraint_idx,
+			Type1 == EMotionType::Static ? Body::cInactiveIndex : inBody1.GetIndexInActiveBodiesInternal(),
+			Type2 == EMotionType::Static ? Body::cInactiveIndex : inBody2.GetIndexInActiveBodiesInternal());
 
 		// Get time step and gravity
 		float delta_time = mUpdateContext->mStepDeltaTime;
@@ -1754,13 +1774,17 @@ bool ContactConstraintManager::AddContactConstraint(ContactAllocator &ioContactA
 		manifold = &inManifold;
 	}
 
-	// Dispatch to the correct templated form
+	// Dispatch to the correct templated form (Stage 5B-2: quiet-static sleeping body dispatches as Static)
 	// Note: Non-dynamic vs non-dynamic can happen in this case due to one body being a sensor, so we need to have an extended switch case here
-	switch (body1->GetMotionType())
+	const bool quiet1 = !ioContactAllocator.mQuietStaticBodyID.IsInvalid() && body1->GetID() == ioContactAllocator.mQuietStaticBodyID;
+	const bool quiet2 = !ioContactAllocator.mQuietStaticBodyID.IsInvalid() && body2->GetID() == ioContactAllocator.mQuietStaticBodyID;
+	const EMotionType eff_mt1 = quiet1 ? EMotionType::Static : body1->GetMotionType();
+	const EMotionType eff_mt2 = quiet2 ? EMotionType::Static : body2->GetMotionType();
+	switch (eff_mt1)
 	{
 	case EMotionType::Dynamic:
 		{
-			switch (body2->GetMotionType())
+			switch (eff_mt2)
 			{
 			case EMotionType::Dynamic:
 				return TemplatedAddContactConstraint<EMotionType::Dynamic, EMotionType::Dynamic>(ioContactAllocator, inBodyPairHandle, *body1, *body2, *manifold);
@@ -1779,7 +1803,7 @@ bool ContactConstraintManager::AddContactConstraint(ContactAllocator &ioContactA
 		}
 
 	case EMotionType::Kinematic:
-		switch (body2->GetMotionType())
+		switch (eff_mt2)
 		{
 		case EMotionType::Dynamic:
 			return TemplatedAddContactConstraint<EMotionType::Kinematic, EMotionType::Dynamic>(ioContactAllocator, inBodyPairHandle, *body1, *body2, *manifold);
@@ -1797,7 +1821,7 @@ bool ContactConstraintManager::AddContactConstraint(ContactAllocator &ioContactA
 		break;
 
 	case EMotionType::Static:
-		switch (body2->GetMotionType())
+		switch (eff_mt2)
 		{
 		case EMotionType::Dynamic:
 			return TemplatedAddContactConstraint<EMotionType::Static, EMotionType::Dynamic>(ioContactAllocator, inBodyPairHandle, *body1, *body2, *manifold);
@@ -2744,10 +2768,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 
 			const Body *b1 = src.mBody1;
 			const Body *b2 = src.mBody2;
-			const EMotionType mt1 = b1->GetMotionType();
-			const EMotionType mt2 = b2->GetMotionType();
-			const MotionProperties *mp1 = b1->GetMotionPropertiesUnchecked();
-			const MotionProperties *mp2 = b2->GetMotionPropertiesUnchecked();
+			const EMotionType mt1 = src.GetEffectiveMotionType1();
+			const EMotionType mt2 = src.GetEffectiveMotionType2();
+			const MotionProperties *mp1 = (mt1 != EMotionType::Static) ? b1->GetMotionPropertiesUnchecked() : nullptr;
+			const MotionProperties *mp2 = (mt2 != EMotionType::Static) ? b2->GetMotionPropertiesUnchecked() : nullptr;
 
 			bool simd_ok = (mt1 != EMotionType::Kinematic && mt2 != EMotionType::Kinematic);
 			if (simd_ok && ((mp1 != nullptr && (uint8(mp1->GetAllowedDOFs()) & 0x07u) != 0x07u)
@@ -2774,8 +2798,8 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 			}
 			else
 			{
-				const bool ok_iso1 = (mt1 == EMotionType::Static) || (sb_all_ws[b1->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
-				const bool ok_iso2 = (mt2 == EMotionType::Static) || (sb_all_ws[b2->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
+				const bool ok_iso1 = (mt1 == EMotionType::Static) || (src.mInvInertiaScale1 == 1.0f && sb_all_ws[b1->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
+				const bool ok_iso2 = (mt2 == EMotionType::Static) || (src.mInvInertiaScale2 == 1.0f && sb_all_ws[b2->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
 				if (allow_iso && ok_iso1 && ok_iso2)
 				{
 					if (np >= 3) iso34[n_iso34++] = uint8(k);
@@ -2883,10 +2907,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 					const ContactConstraint &src = mConstraints[orig_idx[k]];
 					Body *body1 = src.mBody1;
 					Body *body2 = src.mBody2;
-					const EMotionType mt1 = body1->GetMotionType();
-					const EMotionType mt2 = body2->GetMotionType();
-					MotionProperties *mp1 = body1->GetMotionPropertiesUnchecked();
-					MotionProperties *mp2 = body2->GetMotionPropertiesUnchecked();
+					const EMotionType mt1 = src.GetEffectiveMotionType1();
+					const EMotionType mt2 = src.GetEffectiveMotionType2();
+					MotionProperties *mp1 = (mt1 != EMotionType::Static) ? body1->GetMotionPropertiesUnchecked() : nullptr;
+					MotionProperties *mp2 = (mt2 != EMotionType::Static) ? body2->GetMotionPropertiesUnchecked() : nullptr;
 
 					SolverVelHeader &hdr = hdr_out[k];
 					SolverPosHeader &pos_hdr = pos_hdr_out[k];
@@ -3264,14 +3288,14 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 			const uint32 np = uint32(src.mContactPoints.size());
 			batch_pos_pts += np;
 			bool is_iso = false;
-			if (allow_iso && src.mInvInertiaScale1 == 1.0f && src.mInvInertiaScale2 == 1.0f)
+			if (allow_iso)
 			{
 				const Body *b1 = src.mBody1;
 				const Body *b2 = src.mBody2;
-				const EMotionType mt1 = b1->GetMotionType();
-				const EMotionType mt2 = b2->GetMotionType();
-				const bool ok1 = (mt1 == EMotionType::Static) || (mt1 == EMotionType::Dynamic && sb_all_ws[b1->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
-				const bool ok2 = (mt2 == EMotionType::Static) || (mt2 == EMotionType::Dynamic && sb_all_ws[b2->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
+				const EMotionType mt1 = src.GetEffectiveMotionType1();
+				const EMotionType mt2 = src.GetEffectiveMotionType2();
+				const bool ok1 = (mt1 == EMotionType::Static) || (mt1 == EMotionType::Dynamic && src.mInvInertiaScale1 == 1.0f && sb_all_ws[b1->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
+				const bool ok2 = (mt2 == EMotionType::Static) || (mt2 == EMotionType::Dynamic && src.mInvInertiaScale2 == 1.0f && sb_all_ws[b2->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
 				if (ok1 && ok2)
 				{
 					is_iso = true;
@@ -3334,10 +3358,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				const ContactConstraint &src = mConstraints[inConstraintIdxBegin[k]];
 				Body *body1 = src.mBody1;
 				Body *body2 = src.mBody2;
-				const EMotionType mt1 = body1->GetMotionType();
-				const EMotionType mt2 = body2->GetMotionType();
-				MotionProperties *mp1 = body1->GetMotionPropertiesUnchecked();
-				MotionProperties *mp2 = body2->GetMotionPropertiesUnchecked();
+				const EMotionType mt1 = src.GetEffectiveMotionType1();
+				const EMotionType mt2 = src.GetEffectiveMotionType2();
+				MotionProperties *mp1 = (mt1 != EMotionType::Static) ? body1->GetMotionPropertiesUnchecked() : nullptr;
+				MotionProperties *mp2 = (mt2 != EMotionType::Static) ? body2->GetMotionPropertiesUnchecked() : nullptr;
 				const uint32 bidx1 = (mt1 != EMotionType::Static) ? body1->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
 				const uint32 bidx2 = (mt2 != EMotionType::Static) ? body2->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
 
@@ -3388,10 +3412,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 					flags |= 4;
 
 				bool is_iso = false;
-				if (allow_iso && batch_iso_pts > 0 && src.mInvInertiaScale1 == 1.0f && src.mInvInertiaScale2 == 1.0f)
+				if (allow_iso && batch_iso_pts > 0)
 				{
-					const bool ok1 = (mt1 == EMotionType::Static) || (mt1 == EMotionType::Dynamic && sb_all_ws[bidx1].mIsoInvI > 0.0f);
-					const bool ok2 = (mt2 == EMotionType::Static) || (mt2 == EMotionType::Dynamic && sb_all_ws[bidx2].mIsoInvI > 0.0f);
+					const bool ok1 = (mt1 == EMotionType::Static) || (mt1 == EMotionType::Dynamic && src.mInvInertiaScale1 == 1.0f && sb_all_ws[bidx1].mIsoInvI > 0.0f);
+					const bool ok2 = (mt2 == EMotionType::Static) || (mt2 == EMotionType::Dynamic && src.mInvInertiaScale2 == 1.0f && sb_all_ws[bidx2].mIsoInvI > 0.0f);
 					if (ok1 && ok2)
 					{
 						is_iso = true;
@@ -3592,12 +3616,12 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 
 		// Fetch bodies
 		Body &body1 = *constraint.mBody1;
-		EMotionType motion_type1 = body1.GetMotionType();
-		MotionProperties *motion_properties1 = body1.GetMotionPropertiesUnchecked();
+		EMotionType motion_type1 = constraint.GetEffectiveMotionType1();
+		MotionProperties *motion_properties1 = (motion_type1 != EMotionType::Static) ? body1.GetMotionPropertiesUnchecked() : nullptr;
 
 		Body &body2 = *constraint.mBody2;
-		EMotionType motion_type2 = body2.GetMotionType();
-		MotionProperties *motion_properties2 = body2.GetMotionPropertiesUnchecked();
+		EMotionType motion_type2 = constraint.GetEffectiveMotionType2();
+		MotionProperties *motion_properties2 = (motion_type2 != EMotionType::Static) ? body2.GetMotionPropertiesUnchecked() : nullptr;
 
 		uint32 idx1 = Body::cInactiveIndex, idx2 = Body::cInactiveIndex;
 		if (use_sb)
@@ -3932,12 +3956,12 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 
 		// Fetch bodies
 		Body &body1 = *constraint.mBody1;
-		EMotionType motion_type1 = body1.GetMotionType();
-		MotionProperties *motion_properties1 = body1.GetMotionPropertiesUnchecked();
+		EMotionType motion_type1 = constraint.GetEffectiveMotionType1();
+		MotionProperties *motion_properties1 = (motion_type1 != EMotionType::Static) ? body1.GetMotionPropertiesUnchecked() : nullptr;
 
 		Body &body2 = *constraint.mBody2;
-		EMotionType motion_type2 = body2.GetMotionType();
-		MotionProperties *motion_properties2 = body2.GetMotionPropertiesUnchecked();
+		EMotionType motion_type2 = constraint.GetEffectiveMotionType2();
+		MotionProperties *motion_properties2 = (motion_type2 != EMotionType::Static) ? body2.GetMotionPropertiesUnchecked() : nullptr;
 
 		uint32 idx1 = Body::cInactiveIndex, idx2 = Body::cInactiveIndex;
 		if (use_sb)
@@ -4513,12 +4537,14 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 				lp1[i] = constraint.mContactPoints[i].mContactPoint->mPosition1;
 				lp2[i] = constraint.mContactPoints[i].mContactPoint->mPosition2;
 			}
+			const bool dyn1 = constraint.GetEffectiveMotionType1() == EMotionType::Dynamic;
+			const bool dyn2 = constraint.GetEffectiveMotionType2() == EMotionType::Dynamic;
 			if (stage8_pos)
 			{
-				if (body1.IsDynamic())
+				if (dyn1)
 				{
 					const float iso1 = use_sb ? (sb_all[body1.GetIndexInActiveBodiesInternal()].mIsoInvI * constraint.mInvInertiaScale1) : 0.0f;
-					if (body2.IsDynamic())
+					if (dyn2)
 					{
 						const float iso2 = use_sb ? (sb_all[body2.GetIndexInActiveBodiesInternal()].mIsoInvI * constraint.mInvInertiaScale2) : 0.0f;
 						any_impulse_applied |= sSolvePositionFastPoints<true, true, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, iso1, iso2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
@@ -4528,20 +4554,20 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 						any_impulse_applied |= sSolvePositionFastPoints<true, false, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, iso1, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
 					}
 				}
-				else
+				else if (dyn2)
 				{
 					const float iso2 = use_sb ? (sb_all[body2.GetIndexInActiveBodiesInternal()].mIsoInvI * constraint.mInvInertiaScale2) : 0.0f;
 					any_impulse_applied |= sSolvePositionFastPoints<false, true, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, iso2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
 				}
 			}
-			else if (body1.IsDynamic())
+			else if (dyn1)
 			{
-				if (body2.IsDynamic())
+				if (dyn2)
 					any_impulse_applied |= sSolvePositionFastPoints<true, true, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
 				else
 					any_impulse_applied |= sSolvePositionFastPoints<true, false, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
 			}
-			else
+			else if (dyn2)
 			{
 				any_impulse_applied |= sSolvePositionFastPoints<false, true, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
 			}
