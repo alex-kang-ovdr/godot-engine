@@ -1,0 +1,20 @@
+{
+  "timestamp_utc": "2026-11-29T23:09:18.6380199Z",
+  "cpu": "Intel(R) Core(TM) Ultra 7 265K",
+  "logical_threads": 20,
+  "os": "Windows 10 Pro (Build 26300)",
+  "affinity_1t": "0x40",
+  "affinity_4t": "0x3C0",
+  "priority": "above-normal (high-spread demos & 4T ablation re-verified at high priority)",
+  "repeats": 3,
+  "aggregation": "median",
+  "allow_sleep": 0,
+  "max_frames": 0,
+  "demos": "all",
+  "engines": {
+    "havok2025": "Havok Physics 2025.1.1 r1 (hknp, SOLVER_TYPE_4ITERS_MEDIUM, VS2022 x64 Release)",
+    "jolt_forge": "Jolt Physics Forge-Refactoring-Physics (c5d16751, /arch:AVX2, Stage 3 4B GSK mode 2 + Stage 4B flags=31)",
+    "jolt_stock": "Jolt Physics Godot 4.7.2 Stock (ed003ce5, x64 SSE2 default, no AVX2)",
+    "bullet276": "Bullet 2.76 (D:\\HavokSDK\\PhysicsTests\\Externals\\Bullet\\bullet-2.76, VS2022 x64 Release, 1T)"
+  }
+}

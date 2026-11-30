@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PhysicsTests 75종 4-엔진 벤치마크 대시보드 (Havok 2025 vs Jolt Forge vs Jolt Stock vs Bullet 2.76)</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --bg-elev: #11192e;
+    --bg-card: #16213d;
+    --bg-soft: rgba(148, 163, 184, 0.08);
+    --border: rgba(148, 163, 184, 0.18);
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --havok: #f472b6;
+    --forge: #38bdf8;
+    --stock: #818cf8;
+    --bullet: #fbbf24;
+    --good: #34d399;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  }
+  [data-theme="light"] {
+    --bg: #f8fafc;
+    --bg-elev: #ffffff;
+    --bg-card: #ffffff;
+    --bg-soft: rgba(15, 23, 42, 0.05);
+    --border: rgba(15, 23, 42, 0.12);
+    --text: #0f172a;
+    --muted: #475569;
+    --havok: #db2777;
+    --forge: #0284c7;
+    --stock: #4f46e5;
+    --bullet: #d97706;
+    --good: #059669;
+    --warn: #d97706;
+    --bad: #dc2626;
+    --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans KR', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.55;
+  }
+  a { color: var(--forge); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    background: color-mix(in srgb, var(--bg-elev) 92%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 20px;
+  }
+  .topbar-inner {
+    max-width: 1360px;
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .brand-wrap { display: flex; align-items: center; gap: 10px; }
+  .brand-badge {
+    background: linear-gradient(135deg, var(--forge), var(--stock));
+    color: #fff;
+    font-weight: 800;
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    padding: 4px 9px;
+    border-radius: 999px;
+  }
+  .brand-title { font-size: 16px; font-weight: 800; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .seg {
+    display: inline-flex;
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 3px;
+  }
+  .seg button, .btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 6px 12px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .seg button.active {
+    background: var(--forge);
+    color: #04131c;
+  }
+  .btn {
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .btn:hover { border-color: var(--forge); }
+
+  main {
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 22px 20px 64px;
+  }
+  .hero {
+    background: linear-gradient(135deg, color-mix(in srgb, var(--bg-card) 92%, var(--forge) 8%), var(--bg-card));
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 24px;
+    box-shadow: var(--shadow);
+    margin-bottom: 22px;
+  }
+  .hero h1 { margin: 0 0 8px; font-size: clamp(20px, 3vw, 28px); line-height: 1.25; }
+  .hero-sub { color: var(--muted); font-size: 14px; margin: 0 0 14px; }
+  .meta-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .pill {
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; font-weight: 600; }
+  .leg-item { display: inline-flex; align-items: center; gap: 7px; }
+  .dot { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 22px;
+  }
+  .kpi {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 18px;
+    box-shadow: var(--shadow);
+  }
+  .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi-val { font-size: 26px; font-weight: 800; margin: 6px 0 4px; font-variant-numeric: tabular-nums; }
+  .kpi-desc { font-size: 12.5px; color: var(--muted); }
+
+  .section {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px;
+    box-shadow: var(--shadow);
+    margin-bottom: 22px;
+  }
+  .sec-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .sec-head h2 { margin: 0; font-size: 18px; }
+  .sec-note { font-size: 13px; color: var(--muted); }
+
+  /* Bar Chart rows */
+  .chart-list { display: flex; flex-direction: column; gap: 12px; }
+  .chart-row {
+    display: grid;
+    grid-template-columns: 180px minmax(0, 1fr) 128px;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--bg-soft);
+  }
+  .chart-cat { font-weight: 700; font-size: 13.5px; }
+  .chart-cat small { display: block; color: var(--muted); font-weight: 500; font-size: 11.5px; }
+  .bars { display: flex; flex-direction: column; gap: 5px; }
+  .bar-line { display: grid; grid-template-columns: 82px minmax(0, 1fr) 74px; gap: 8px; align-items: center; font-size: 12px; }
+  .bar-lbl { color: var(--muted); font-weight: 600; }
+  .bar-track { height: 10px; background: rgba(148,163,184,0.14); border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+  .bar-num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .chart-badges { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+
+  .badge {
+    display: inline-block;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .b-good { background: rgba(52, 211, 153, 0.16); color: var(--good); border: 1px solid rgba(52, 211, 153, 0.35); }
+  .b-mid  { background: rgba(56, 189, 248, 0.14); color: var(--forge); border: 1px solid rgba(56, 189, 248, 0.3); }
+  .b-warn { background: rgba(251, 191, 36, 0.16); color: var(--warn); border: 1px solid rgba(251, 191, 36, 0.35); }
+  .b-bad  { background: rgba(248, 113, 113, 0.16); color: var(--bad); border: 1px solid rgba(248, 113, 113, 0.35); }
+
+  /* Two-column insights */
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-bottom: 22px; }
+  .insight-list { margin: 0; padding-left: 18px; font-size: 13.5px; }
+  .insight-list li { margin-bottom: 8px; }
+
+  /* Table */
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .search-input {
+    flex: 1 1 220px;
+    min-width: 180px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--text);
+    font: inherit;
+    font-size: 13.5px;
+  }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .chip {
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .chip.active { background: var(--forge); color: #04131c; border-color: var(--forge); }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+  th { background: var(--bg-elev); color: var(--muted); font-weight: 700; position: sticky; top: 0; cursor: pointer; user-select: none; }
+  th:hover { color: var(--text); }
+  th.left, td.left { text-align: left; white-space: normal; }
+  tbody tr:hover { background: var(--bg-soft); }
+  td.win-cell { font-weight: 800; color: var(--good); }
+  .sort-ind { margin-left: 4px; font-size: 10px; opacity: 0.8; }
+
+  .footer-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 13px; }
+
+  @media (max-width: 980px) {
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-2 { grid-template-columns: 1fr; }
+    .chart-row { grid-template-columns: 1fr; }
+    .chart-badges { flex-direction: row; justify-content: flex-start; }
+  }
+  @media (max-width: 560px) {
+    .kpi-grid { grid-template-columns: 1fr; }
+    .topbar { padding: 10px 12px; }
+    main { padding: 14px 12px 48px; }
+    .bar-line { grid-template-columns: 68px minmax(0, 1fr) 64px; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand-wrap">
+      <span class="brand-badge">PLAYFORGE PHYSICS</span>
+      <span class="brand-title">PhysicsTests 75종 4-엔진 벤치마크</span>
+    </div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="스레드 모드">
+        <button id="btn4T" class="active" onclick="setMode('t4')">4T 동종 4 P-core (0x3C0)</button>
+        <button id="btn1T" onclick="setMode('t1')">1T 단일 P-core (0x40)</button>
+      </div>
+      <a class="btn" href="physics_optimization_lecture_note.html">최적화 강의노트</a>
+      <button class="btn" onclick="toggleTheme()" id="themeBtn">라이트</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>D:\HavokSDK\PhysicsTests 75종 표준 벤치마크 — 4-엔진 실측 비교</h1>
+    <p class="hero-sub">
+      <strong>Havok Physics 2025.1.1 r1 (hknp)</strong> · <strong>Jolt Physics (Forge-Refactoring-Physics <code>c5d16751</code>)</strong> ·
+      <strong>Jolt Physics (Godot 4.7.2 Stock <code>ed003ce5</code>)</strong> · <strong>Bullet 2.76 (x64 1T)</strong>
+      — 3회 반복 중앙값, 슬립 비활성(<code>allow_sleep=0</code>), 크래시 0건(627/627 PASS), 궤적 정합성 검증 완료.
+    </p>
+    <div class="meta-pills" id="metaPills"></div>
+    <div class="legend">
+      <span class="leg-item"><span class="dot" style="background:var(--havok)"></span>Havok 2025.1.1 (4 iters)</span>
+      <span class="leg-item"><span class="dot" style="background:var(--forge)"></span>Jolt Forge c5d16751 (AVX2 + Stage 3/4B, 10v/2p)</span>
+      <span class="leg-item"><span class="dot" style="background:var(--stock)"></span>Jolt Stock ed003ce5 (SSE2, 10v/2p)</span>
+      <span class="leg-item"><span class="dot" style="background:var(--bullet)"></span>Bullet 2.76 (x64 1T, 10 iters)</span>
+    </div>
+  </section>
+
+  <section class="kpi-grid" id="kpiGrid"></section>
+
+  <section class="section">
+    <div class="sec-head">
+      <div>
+        <h2>카테고리별 기하평균 스텝 시간 (<span id="catModeLbl">4T 동종 4 P-core</span>)</h2>
+        <div class="sec-note">낮을수록 빠름 (`ms/frame`). 로그 스케일에서 0.01 ms 경량 씬과 6 ms 고부하 씬을 동시에 비교할 수 있습니다.</div>
+      </div>
+      <div class="seg">
+        <button id="scaleLog" class="active" onclick="setScale('log')">로그 스케일</button>
+        <button id="scaleLin" onclick="setScale('lin')">선형 스케일</button>
+      </div>
+    </div>
+    <div class="chart-list" id="catChart"></div>
+  </section>
+
+  <div class="grid-2">
+    <section class="section" style="margin-bottom:0">
+      <div class="sec-head">
+        <div>
+          <h2>Jolt Forge Stage 3 vs Stage 4B 절제 실험 (17종)</h2>
+          <div class="sec-note">Stock SSE2 → Stage 3 (AVX2 + 4B GSK) → Stage 4B (+Box SAT · 64-bit Island · SortContacts)</div>
+        </div>
+      </div>
+      <div class="table-wrap" style="max-height:430px">
+        <table id="ablationTable"></table>
+      </div>
+    </section>
+
+    <section class="section" style="margin-bottom:0">
+      <div class="sec-head">
+        <div>
+          <h2>핵심 인사이트 및 1T → 4T 스케일링</h2>
+          <div class="sec-note">Forge-Refactoring-Physics 실측 성과와 Stage 5+ 다음 최적화 표적</div>
+        </div>
+      </div>
+      <ul class="insight-list">
+        <li><strong>메시 레이캐스트·파티클 대폭 가속</strong>: <code>/arch:AVX2</code> + FMA/BMI BVH 순회로 Raycast 6종 기하평균 <strong>1.43× (1T) / 1.36× (4T)</strong>, 메시 레이캐스트 최대 <strong>1.76×</strong>, 레이캐스트 파티클 <strong>1.62× (1T) / 1.53× (4T)</strong> 달성 (4T에서 Havok 2025와 <strong>1.00× 동률</strong>).</li>
+        <li><strong>대규모 박스 충돌 Stage 4B 효과</strong>: 4T 절제 실험에서 <code>3200 falling boxes in basket (Demo 41)</code>이 <code>Stock 7.53 → Stage 3 6.34 → Stage 4B 5.86 ms</code>로 <strong>1.29× 단축</strong> (해석적 15축 둥근 박스 SAT + L2 <code>SortContacts</code>).</li>
+        <li><strong>경량~중규모 4T 씬 20/75 Havok 추월</strong>: <code>Basic</code> 15종(<strong>1.40× 우위</strong>), <code>Joints</code> 5종(<strong>1.52× 우위</strong>), <code>Debris Welding (Demo 60)</code>(<strong>1.19× 우위</strong>)에서 Jolt 락프리 <code>JobSystemThreadPool</code>이 Havok <code>hknpTaskGraph</code> 오버헤드를 앞섬.</li>
+        <li><strong>남은 대규모 스택 격차 원인</strong>: 무슬립(<code>allow_sleep=0</code>) 피라미드·박스 스택의 3.4×~7.3× 격차는 <strong>기본 솔버 반복 수(4회 vs 12회)</strong> + <strong>Havok 4-wide SIMD 제약 패킹</strong>이 핵심 → Stage 5+ 우선 표적은 <em>솔버 SIMD 배치화·적응형 반복·서브아일랜드 슬립</em>.</li>
+      </ul>
+      <div class="table-wrap" style="margin-top:12px;max-height:235px">
+        <table id="scalingTable"></table>
+      </div>
+    </section>
+  </div>
+
+  <section class="section">
+    <div class="sec-head">
+      <div>
+        <h2>전체 75종 벤치마크 상세 탐색기</h2>
+        <div class="sec-note">열 제목을 클릭해 정렬하거나 카테고리·검색·승리 조건으로 필터링할 수 있습니다. (단위: <code>ms/frame</code>, 3회 중앙값)</div>
+      </div>
+      <div class="seg">
+        <button id="fltAll" class="active" onclick="setWinFilter('all')">전체 75종</button>
+        <button id="fltStock" onclick="setWinFilter('beat-stock')">Forge &lt; Stock</button>
+        <button id="fltHavok" onclick="setWinFilter('beat-havok')">Forge &lt; Havok</button>
+      </div>
+    </div>
+    <div class="filter-bar">
+      <input id="searchBox" class="search-input" type="search" placeholder="시나리오 이름 검색 (예: pyramid, ray, box, joint, convex, particle...)" oninput="renderTable()" />
+      <span class="sec-note" id="rowCountLbl"></span>
+    </div>
+    <div class="chips" id="catChips"></div>
+    <div class="table-wrap" style="max-height:620px">
+      <table id="fullTable"></table>
+    </div>
+    <div class="footer-links">
+      <a href="PHYSICSTESTS_4ENGINE_BENCHMARK.md" target="_blank">Markdown 상세 리포트</a>
+      <a href="HAVOK_VS_JOLT_BENCHMARK.md" target="_blank">Godot 복셀 폭파 벤치마크 리포트</a>
+      <a href="physics_optimization_lecture_note.html">물리 최적화 웹 강의노트</a>
+      <a href="results/1t_pcore/summary.csv" download>1T CSV 다운로드</a>
+      <a href="results/4t_4pcore/summary.csv" download>4T CSV 다운로드</a>
+      <a href="results/ablation/summary.csv" download>Ablation CSV 다운로드</a>
+    </div>
+  </section>
+</main>
+
+<script>
+const DATA = {"env":{"timestamp_utc":"2026-11-29T23:09:18.6380199Z","cpu":"Intel(R) Core(TM) Ultra 7 265K","logical_threads":20,"os":"Windows 10 Pro (Build 26300)","affinity_1t":"0x40","affinity_4t":"0x3C0","priority":"above-normal (high-spread demos & 4T ablation re-verified at high priority)","repeats":3,"aggregation":"median","allow_sleep":0,"max_frames":0,"demos":"all","engines":{"havok2025":"Havok Physics 2025.1.1 r1 (hknp, SOLVER_TYPE_4ITERS_MEDIUM, VS2022 x64 Release)","jolt_forge":"Jolt Physics Forge-Refactoring-Physics (c5d16751, /arch:AVX2, Stage 3 4B GSK mode 2 + Stage 4B flags=31)","jolt_stock":"Jolt Physics Godot 4.7.2 Stock (ed003ce5, x64 SSE2 default, no AVX2)","bullet276":"Bullet 2.76 (D:\\HavokSDK\\PhysicsTests\\Externals\\Bullet\\bullet-2.76, VS2022 x64 Release, 1T)"}},"demos":[{"id":0,"cat":"Basic","name":"A falling box","frames":200,"t1":{"havok2025":{"mean":0.00166,"p50":0.0017,"p95":0.0019,"peak":0.0111,"total":0.333,"start":0.17},"jolt-forge":{"mean":0.00347,"p50":0.0031,"p95":0.0045,"peak":0.0288,"total":0.694,"start":0.44},"jolt-stock":{"mean":0.00399,"p50":0.0033,"p95":0.0048,"peak":0.0574,"total":0.797,"start":24.0},"bullet276":{"mean":0.00239,"p50":0.0023,"p95":0.0025,"peak":0.0889,"total":0.477,"start":0.41}},"t4":{"havok2025":{"mean":0.03672,"p50":0.03325,"p95":0.05275,"peak":0.1975,"total":7.344,"start":0.62},"jolt-forge":{"mean":0.01654,"p50":0.01575,"p95":0.02236,"peak":0.0537,"total":3.307,"start":0.52},"jolt-stock":{"mean":0.07303,"p50":0.01575,"p95":0.02414,"peak":11.5364,"total":14.607,"start":0.62}}},{"id":1,"cat":"Basic","name":"Falling convex shapes on triangle mesh plane","frames":300,"t1":{"havok2025":{"mean":0.00429,"p50":0.0045,"p95":0.00561,"peak":0.0514,"total":1.286,"start":1.66},"jolt-forge":{"mean":0.01364,"p50":0.0132,"p95":0.02967,"peak":0.1247,"total":4.093,"start":0.7},"jolt-stock":{"mean":0.01314,"p50":0.0098,"p95":0.03235,"peak":0.0935,"total":3.941,"start":0.92},"bullet276":{"mean":0.02407,"p50":0.02695,"p95":0.03061,"peak":0.1746,"total":7.222,"start":0.65}},"t4":{"havok2025":{"mean":0.0452,"p50":0.04325,"p95":0.06051,"peak":0.1932,"total":13.559,"start":1.76},"jolt-forge":{"mean":0.02866,"p50":0.0269,"p95":0.04793,"peak":0.1443,"total":8.597,"start":0.95},"jolt-stock":{"mean":0.02731,"p50":0.02615,"p95":0.0462,"peak":0.1357,"total":8.193,"start":1.04}}},{"id":2,"cat":"Basic","name":"Varying restitution","frames":400,"t1":{"havok2025":{"mean":0.00235,"p50":0.0023,"p95":0.0033,"peak":0.0195,"total":0.941,"start":0.13},"jolt-forge":{"mean":0.00355,"p50":0.0033,"p95":0.004,"peak":0.0229,"total":1.421,"start":0.32},"jolt-stock":{"mean":0.00348,"p50":0.0034,"p95":0.004,"peak":0.0223,"total":1.392,"start":0.55},"bullet276":{"mean":0.00364,"p50":0.00345,"p95":0.0044,"peak":0.1755,"total":1.457,"start":0.45}},"t4":{"havok2025":{"mean":0.03559,"p50":0.0336,"p95":0.0451,"peak":0.4959,"total":14.236,"start":0.73},"jolt-forge":{"mean":0.01708,"p50":0.0166,"p95":0.0237,"peak":0.0523,"total":6.832,"start":0.63},"jolt-stock":{"mean":0.04532,"p50":0.0157,"p95":0.0236,"peak":12.0874,"total":18.129,"start":0.65}}},{"id":3,"cat":"Basic","name":"Varying friction on cubes","frames":400,"t1":{"havok2025":{"mean":0.00343,"p50":0.0033,"p95":0.0042,"peak":0.0334,"total":1.373,"start":0.65},"jolt-forge":{"mean":0.00898,"p50":0.0082,"p95":0.0099,"peak":0.1757,"total":3.594,"start":0.48},"jolt-stock":{"mean":0.0098,"p50":0.0097,"p95":0.0119,"peak":0.0867,"total":3.922,"start":0.49},"bullet276":{"mean":0.0066,"p50":0.0064,"p95":0.0078,"peak":0.1255,"total":2.639,"start":0.42}},"t4":{"havok2025":{"mean":0.03639,"p50":0.03575,"p95":0.0467,"peak":0.1089,"total":14.557,"start":0.86},"jolt-forge":{"mean":0.02432,"p50":0.0209,"p95":0.02691,"peak":1.5427,"total":9.727,"start":0.66},"jolt-stock":{"mean":0.02195,"p50":0.02205,"p95":0.0294,"peak":0.0678,"total":8.779,"start":0.67}}},{"id":4,"cat":"Basic","name":"Varying friction on slabs","frames":400,"t1":{"havok2025":{"mean":0.00356,"p50":0.0033,"p95":0.0039,"peak":0.1195,"total":1.423,"start":0.15},"jolt-forge":{"mean":0.00913,"p50":0.008,"p95":0.0114,"peak":0.1932,"total":3.652,"start":0.36},"jolt-stock":{"mean":0.00936,"p50":0.00905,"p95":0.0124,"peak":0.0223,"total":3.745,"start":0.47},"bullet276":{"mean":0.00674,"p50":0.0069,"p95":0.0078,"peak":0.0293,"total":2.696,"start":0.86}},"t4":{"havok2025":{"mean":0.03802,"p50":0.0356,"p95":0.0473,"peak":0.5897,"total":15.207,"start":0.71},"jolt-forge":{"mean":0.02023,"p50":0.021,"p95":0.0271,"peak":0.0394,"total":8.092,"start":0.67},"jolt-stock":{"mean":0.02074,"p50":0.0206,"p95":0.02861,"peak":0.0513,"total":8.298,"start":0.66}}},{"id":5,"cat":"Basic","name":"Varying friction on poles","frames":400,"t1":{"havok2025":{"mean":0.00375,"p50":0.0033,"p95":0.0042,"peak":0.1806,"total":1.5,"start":0.16},"jolt-forge":{"mean":0.01008,"p50":0.00765,"p95":0.0113,"peak":0.8347,"total":4.031,"start":0.48},"jolt-stock":{"mean":0.00953,"p50":0.009,"p95":0.013,"peak":0.0366,"total":3.813,"start":0.45},"bullet276":{"mean":0.00611,"p50":0.0065,"p95":0.0076,"peak":0.0149,"total":2.443,"start":0.54}},"t4":{"havok2025":{"mean":0.03825,"p50":0.036,"p95":0.04731,"peak":0.3084,"total":15.301,"start":0.69},"jolt-forge":{"mean":0.02095,"p50":0.02145,"p95":0.0283,"peak":0.0815,"total":8.379,"start":0.68},"jolt-stock":{"mean":0.02227,"p50":0.0224,"p95":0.02941,"peak":0.0794,"total":8.906,"start":0.64}}},{"id":6,"cat":"Basic","name":"Friction test","frames":250,"t1":{"havok2025":{"mean":0.0126,"p50":0.0116,"p95":0.0127,"peak":0.1359,"total":3.151,"start":0.29},"jolt-forge":{"mean":0.04169,"p50":0.04025,"p95":0.04375,"peak":0.1212,"total":10.422,"start":0.47},"jolt-stock":{"mean":0.08165,"p50":0.0445,"p95":0.04971,"peak":8.9277,"total":20.412,"start":0.46},"bullet276":{"mean":0.03434,"p50":0.0306,"p95":0.0335,"peak":0.7774,"total":8.584,"start":0.48}},"t4":{"havok2025":{"mean":0.04517,"p50":0.04325,"p95":0.05236,"peak":0.2764,"total":11.293,"start":0.78},"jolt-forge":{"mean":0.04185,"p50":0.0409,"p95":0.04826,"peak":0.0906,"total":10.464,"start":0.65},"jolt-stock":{"mean":0.04459,"p50":0.044,"p95":0.05129,"peak":0.0898,"total":11.148,"start":0.64}}},{"id":7,"cat":"Basic","name":"A tilted  box moving along the tilted axis","frames":200,"t1":{"havok2025":{"mean":0.00184,"p50":0.0017,"p95":0.00221,"peak":0.0252,"total":0.369,"start":0.64},"jolt-forge":{"mean":0.00341,"p50":0.0033,"p95":0.0042,"peak":0.0218,"total":0.682,"start":0.48},"jolt-stock":{"mean":0.0033,"p50":0.0033,"p95":0.0041,"peak":0.014,"total":0.659,"start":0.45},"bullet276":{"mean":0.00192,"p50":0.0022,"p95":0.0024,"peak":0.0033,"total":0.383,"start":0.56}},"t4":{"havok2025":{"mean":0.03367,"p50":0.0332,"p95":0.0423,"peak":0.0734,"total":6.735,"start":0.74},"jolt-forge":{"mean":0.01529,"p50":0.0147,"p95":0.02123,"peak":0.0488,"total":3.057,"start":0.63},"jolt-stock":{"mean":0.01576,"p50":0.01495,"p95":0.02055,"peak":0.0472,"total":3.152,"start":0.62}}},{"id":8,"cat":"Basic","name":"Friction on varying slopes","frames":250,"t1":{"havok2025":{"mean":0.00629,"p50":0.006,"p95":0.00695,"peak":0.065,"total":1.572,"start":0.82},"jolt-forge":{"mean":0.01822,"p50":0.01695,"p95":0.02285,"peak":0.1497,"total":4.554,"start":0.37},"jolt-stock":{"mean":0.01954,"p50":0.0193,"p95":0.02315,"peak":0.0445,"total":4.886,"start":0.47},"bullet276":{"mean":0.01665,"p50":0.0165,"p95":0.01965,"peak":0.0356,"total":4.163,"start":0.45}},"t4":{"havok2025":{"mean":0.04357,"p50":0.0429,"p95":0.05315,"peak":0.1335,"total":10.893,"start":0.93},"jolt-forge":{"mean":0.02959,"p50":0.0288,"p95":0.03613,"peak":0.0841,"total":7.397,"start":0.64},"jolt-stock":{"mean":0.03153,"p50":0.0305,"p95":0.03881,"peak":0.0931,"total":7.883,"start":0.65}}},{"id":9,"cat":"Basic","name":"Sliding box on inclined box","frames":600,"t1":{"havok2025":{"mean":0.00244,"p50":0.0023,"p95":0.0032,"peak":0.0546,"total":1.462,"start":0.79},"jolt-forge":{"mean":0.00516,"p50":0.005,"p95":0.006,"peak":0.0827,"total":3.095,"start":0.47},"jolt-stock":{"mean":0.00559,"p50":0.0057,"p95":0.0069,"peak":0.0435,"total":3.352,"start":0.5},"bullet276":{"mean":0.00372,"p50":0.00365,"p95":0.0046,"peak":0.0242,"total":2.23,"start":0.49}},"t4":{"havok2025":{"mean":0.03632,"p50":0.0355,"p95":0.04482,"peak":0.1624,"total":21.791,"start":0.96},"jolt-forge":{"mean":0.01775,"p50":0.0181,"p95":0.0245,"peak":0.0602,"total":10.652,"start":0.63},"jolt-stock":{"mean":0.01884,"p50":0.0189,"p95":0.0251,"peak":0.0485,"total":11.302,"start":0.64}}},{"id":10,"cat":"Basic","name":"Sliding box on inclined plane","frames":600,"t1":{"havok2025":{"mean":0.00441,"p50":0.0042,"p95":0.0066,"peak":0.13,"total":2.645,"start":0.24},"jolt-forge":{"mean":0.00847,"p50":0.0073,"p95":0.01581,"peak":0.7242,"total":5.081,"start":0.56},"jolt-stock":{"mean":0.00747,"p50":0.0077,"p95":0.01404,"peak":0.0963,"total":4.483,"start":0.53},"bullet276":{"mean":0.00546,"p50":0.00455,"p95":0.0093,"peak":0.1248,"total":3.275,"start":0.61}},"t4":{"havok2025":{"mean":0.03854,"p50":0.0379,"p95":0.04931,"peak":0.1634,"total":23.122,"start":1.05},"jolt-forge":{"mean":0.01974,"p50":0.0199,"p95":0.029,"peak":0.0706,"total":11.842,"start":0.7},"jolt-stock":{"mean":0.02022,"p50":0.0196,"p95":0.0292,"peak":0.0684,"total":12.13,"start":0.7}}},{"id":11,"cat":"Basic","name":"Box sliding on wedge on triangle mesh plane","frames":600,"t1":{"havok2025":{"mean":0.0064,"p50":0.007,"p95":0.0097,"peak":0.0549,"total":3.839,"start":0.93},"jolt-forge":{"mean":0.01459,"p50":0.0135,"p95":0.0302,"peak":0.061,"total":8.752,"start":0.41},"jolt-stock":{"mean":0.01333,"p50":0.00795,"p95":0.0316,"peak":0.0846,"total":7.999,"start":0.55},"bullet276":{"mean":0.00793,"p50":0.0058,"p95":0.0133,"peak":0.0751,"total":4.76,"start":0.48}},"t4":{"havok2025":{"mean":0.04115,"p50":0.0405,"p95":0.052,"peak":0.1808,"total":24.692,"start":0.64},"jolt-forge":{"mean":0.02895,"p50":0.02455,"p95":0.0423,"peak":1.5507,"total":17.37,"start":0.72},"jolt-stock":{"mean":0.02606,"p50":0.02295,"p95":0.0419,"peak":0.0871,"total":15.637,"start":0.72}}},{"id":12,"cat":"Basic","name":"Penetration recovery","frames":400,"t1":{"havok2025":{"mean":0.01088,"p50":0.0082,"p95":0.0145,"peak":0.6522,"total":4.35,"start":0.24},"jolt-forge":{"mean":0.04214,"p50":0.03525,"p95":0.05874,"peak":1.0508,"total":16.855,"start":0.49},"jolt-stock":{"mean":0.05374,"p50":0.04505,"p95":0.09581,"peak":1.6404,"total":21.498,"start":0.48},"bullet276":{"mean":0.01242,"p50":0.0139,"p95":0.0144,"peak":0.0846,"total":4.969,"start":0.45}},"t4":{"havok2025":{"mean":0.04807,"p50":0.0477,"p95":0.05931,"peak":0.2155,"total":19.229,"start":0.76},"jolt-forge":{"mean":0.05842,"p50":0.0578,"p95":0.07558,"peak":0.1837,"total":23.366,"start":0.66},"jolt-stock":{"mean":0.06711,"p50":0.0648,"p95":0.09321,"peak":0.2746,"total":26.842,"start":0.67}}},{"id":13,"cat":"Basic","name":"Plunger Normal quality","frames":1000,"t1":{"havok2025":{"mean":0.35735,"p50":0.15695,"p95":1.2124,"peak":15.5406,"total":357.351,"start":0.69},"jolt-forge":{"mean":0.51282,"p50":0.38765,"p95":1.239,"peak":15.6341,"total":512.821,"start":0.73},"jolt-stock":{"mean":0.56874,"p50":0.4613,"p95":1.62165,"peak":10.2821,"total":568.744,"start":0.85},"bullet276":{"mean":0.30594,"p50":0.34595,"p95":0.64557,"peak":6.8069,"total":305.936,"start":0.87}},"t4":{"havok2025":{"mean":0.14125,"p50":0.1305,"p95":0.30924,"peak":0.9693,"total":141.255,"start":1.17},"jolt-forge":{"mean":0.31322,"p50":0.29145,"p95":0.69327,"peak":4.6244,"total":313.223,"start":0.91},"jolt-stock":{"mean":0.32534,"p50":0.28925,"p95":0.6784,"peak":4.7157,"total":325.342,"start":0.94}}},{"id":14,"cat":"Basic","name":"Plunger Critical quality-Continous Physics","frames":1000,"t1":{"havok2025":{"mean":0.39003,"p50":0.2,"p95":1.28287,"peak":10.0761,"total":390.032,"start":0.8},"jolt-forge":{"mean":0.42358,"p50":0.38595,"p95":0.98825,"peak":10.306,"total":423.584,"start":0.8},"jolt-stock":{"mean":0.5472,"p50":0.46655,"p95":1.5367,"peak":6.674,"total":547.195,"start":0.74},"bullet276":{"mean":0.35945,"p50":0.3733,"p95":0.74851,"peak":10.5068,"total":359.447,"start":0.71}},"t4":{"havok2025":{"mean":0.16742,"p50":0.1466,"p95":0.49514,"peak":1.5266,"total":167.419,"start":1.5},"jolt-forge":{"mean":0.3039,"p50":0.2927,"p95":0.68373,"peak":4.5291,"total":303.899,"start":0.95},"jolt-stock":{"mean":0.33173,"p50":0.29195,"p95":0.74885,"peak":3.5375,"total":331.726,"start":0.94}}},{"id":15,"cat":"Joints","name":"A 30 links chain","frames":600,"t1":{"havok2025":{"mean":0.02438,"p50":0.0164,"p95":0.0188,"peak":4.461,"total":14.629,"start":0.19},"jolt-forge":{"mean":0.02817,"p50":0.0217,"p95":0.0223,"peak":3.6753,"total":16.901,"start":0.58},"jolt-stock":{"mean":0.02381,"p50":0.0208,"p95":0.0216,"peak":1.298,"total":14.286,"start":0.54},"bullet276":{"mean":0.03053,"p50":0.0296,"p95":0.03381,"peak":0.2917,"total":18.318,"start":0.53}},"t4":{"havok2025":{"mean":0.05088,"p50":0.05,"p95":0.0602,"peak":0.1781,"total":30.529,"start":1.17},"jolt-forge":{"mean":0.0377,"p50":0.0376,"p95":0.0442,"peak":0.0671,"total":22.622,"start":0.67},"jolt-stock":{"mean":0.03563,"p50":0.0359,"p95":0.04251,"peak":0.1001,"total":21.379,"start":0.66}}},{"id":16,"cat":"Joints","name":"A 30 links suspension bridge","frames":600,"t1":{"havok2025":{"mean":0.02313,"p50":0.0215,"p95":0.0239,"peak":0.6287,"total":13.879,"start":0.27},"jolt-forge":{"mean":0.05066,"p50":0.0534,"p95":0.0582,"peak":0.2722,"total":30.399,"start":0.51},"jolt-stock":{"mean":0.05299,"p50":0.0545,"p95":0.05951,"peak":1.3294,"total":31.796,"start":0.51},"bullet276":{"mean":0.03793,"p50":0.03695,"p95":0.0429,"peak":0.2715,"total":22.757,"start":0.54}},"t4":{"havok2025":{"mean":0.06089,"p50":0.0606,"p95":0.0704,"peak":0.1823,"total":36.537,"start":0.78},"jolt-forge":{"mean":0.06717,"p50":0.07085,"p95":0.0807,"peak":0.1442,"total":40.303,"start":0.67},"jolt-stock":{"mean":0.09005,"p50":0.0997,"p95":0.12184,"peak":0.3284,"total":54.032,"start":0.7}}},{"id":17,"cat":"Joints","name":"A slider crank","frames":600,"t1":{"havok2025":{"mean":0.0036,"p50":0.0033,"p95":0.004,"peak":0.0432,"total":2.158,"start":0.6},"jolt-forge":{"mean":0.00554,"p50":0.005,"p95":0.0071,"peak":0.0489,"total":3.325,"start":0.36},"jolt-stock":{"mean":0.00545,"p50":0.0048,"p95":0.0073,"peak":0.0263,"total":3.269,"start":0.52},"bullet276":{"mean":0.00507,"p50":0.0047,"p95":0.006,"peak":0.0235,"total":3.041,"start":0.43}},"t4":{"havok2025":{"mean":0.06789,"p50":0.0647,"p95":0.08602,"peak":0.516,"total":40.736,"start":1.74},"jolt-forge":{"mean":0.04819,"p50":0.03065,"p95":0.0475,"peak":10.9412,"total":28.913,"start":1.1},"jolt-stock":{"mean":0.0358,"p50":0.0312,"p95":0.04921,"peak":3.0745,"total":21.482,"start":1.17}}},{"id":18,"cat":"Joints","name":"A heavy box with mass 500 hanging on a lighter rope","frames":300,"t1":{"havok2025":{"mean":0.00245,"p50":0.0024,"p95":0.0026,"peak":0.0081,"total":0.736,"start":0.16},"jolt-forge":{"mean":0.00352,"p50":0.0033,"p95":0.0034,"peak":0.0322,"total":1.056,"start":0.49},"jolt-stock":{"mean":0.00331,"p50":0.0032,"p95":0.0033,"peak":0.0186,"total":0.993,"start":0.48},"bullet276":{"mean":0.00269,"p50":0.0026,"p95":0.0029,"peak":0.0118,"total":0.808,"start":0.44}},"t4":{"havok2025":{"mean":0.06661,"p50":0.06525,"p95":0.08649,"peak":0.2657,"total":19.983,"start":1.72},"jolt-forge":{"mean":0.02334,"p50":0.0267,"p95":0.0363,"peak":0.0655,"total":7.002,"start":1.09},"jolt-stock":{"mean":0.03335,"p50":0.02645,"p95":0.0366,"peak":2.7222,"total":10.005,"start":1.07}}},{"id":19,"cat":"Joints","name":"A heavy box swinging by sperichal constraints","frames":300,"t1":{"havok2025":{"mean":0.0025,"p50":0.0024,"p95":0.0025,"peak":0.0184,"total":0.749,"start":0.14},"jolt-forge":{"mean":0.00361,"p50":0.0035,"p95":0.0036,"peak":0.0276,"total":1.082,"start":0.37},"jolt-stock":{"mean":0.00355,"p50":0.0034,"p95":0.0035,"peak":0.0288,"total":1.064,"start":0.49},"bullet276":{"mean":0.00285,"p50":0.0028,"p95":0.003,"peak":0.006,"total":0.854,"start":0.41}},"t4":{"havok2025":{"mean":0.06722,"p50":0.06495,"p95":0.08645,"peak":0.3539,"total":20.166,"start":1.25},"jolt-forge":{"mean":0.04084,"p50":0.02875,"p95":0.04212,"peak":4.3775,"total":12.252,"start":1.13},"jolt-stock":{"mean":0.02434,"p50":0.027,"p95":0.04031,"peak":0.0936,"total":7.301,"start":1.05}}},{"id":20,"cat":"Performance-Pyramid","name":"1 pyramids of height 10","frames":400,"t1":{"havok2025":{"mean":0.02803,"p50":0.0259,"p95":0.0289,"peak":0.2562,"total":11.211,"start":0.29},"jolt-forge":{"mean":0.12853,"p50":0.1167,"p95":0.13141,"peak":2.1015,"total":51.411,"start":0.51},"jolt-stock":{"mean":0.12819,"p50":0.1207,"p95":0.14323,"peak":0.9842,"total":51.275,"start":0.55},"bullet276":{"mean":0.14424,"p50":0.1139,"p95":0.1261,"peak":5.6365,"total":57.697,"start":0.46}},"t4":{"havok2025":{"mean":0.11878,"p50":0.11365,"p95":0.14602,"peak":0.317,"total":47.514,"start":1.22},"jolt-forge":{"mean":0.18967,"p50":0.18815,"p95":0.21151,"peak":0.3642,"total":75.869,"start":1.08},"jolt-stock":{"mean":0.19416,"p50":0.19365,"p95":0.21134,"peak":0.3775,"total":77.665,"start":1.1}}},{"id":21,"cat":"Performance-Pyramid","name":"2 pyramids of height 10","frames":400,"t1":{"havok2025":{"mean":0.06477,"p50":0.0497,"p95":0.05752,"peak":4.8479,"total":25.91,"start":0.36},"jolt-forge":{"mean":0.30027,"p50":0.2355,"p95":0.29234,"peak":4.6872,"total":120.108,"start":0.51},"jolt-stock":{"mean":0.30998,"p50":0.2434,"p95":0.31159,"peak":7.3392,"total":123.991,"start":8.71},"bullet276":{"mean":0.2771,"p50":0.22475,"p95":0.27542,"peak":5.402,"total":110.838,"start":0.61}},"t4":{"havok2025":{"mean":0.17208,"p50":0.1646,"p95":0.19962,"peak":0.5723,"total":68.832,"start":1.42},"jolt-forge":{"mean":0.32702,"p50":0.32575,"p95":0.36552,"peak":0.4999,"total":130.806,"start":1.2},"jolt-stock":{"mean":0.3316,"p50":0.3313,"p95":0.37525,"peak":0.6363,"total":132.64,"start":1.16}}},{"id":22,"cat":"Performance-Pyramid","name":"3 pyramids of height 10","frames":400,"t1":{"havok2025":{"mean":0.09251,"p50":0.074,"p95":0.08998,"peak":5.2386,"total":37.002,"start":0.35},"jolt-forge":{"mean":0.41146,"p50":0.35785,"p95":0.43984,"peak":6.2674,"total":164.583,"start":0.47},"jolt-stock":{"mean":0.43646,"p50":0.36995,"p95":0.45278,"peak":10.1953,"total":174.585,"start":0.56},"bullet276":{"mean":0.36414,"p50":0.3388,"p95":0.36133,"peak":4.9624,"total":145.655,"start":0.67}},"t4":{"havok2025":{"mean":0.21214,"p50":0.2047,"p95":0.25442,"peak":0.5109,"total":84.857,"start":1.46},"jolt-forge":{"mean":0.38794,"p50":0.38285,"p95":0.4605,"peak":0.6745,"total":155.177,"start":1.28},"jolt-stock":{"mean":0.40009,"p50":0.39175,"p95":0.4736,"peak":2.1551,"total":160.036,"start":1.22}}},{"id":23,"cat":"Performance-Pyramid","name":"5 pyramids of height 10","frames":400,"t1":{"havok2025":{"mean":0.16138,"p50":0.12355,"p95":0.15153,"peak":4.8473,"total":64.55,"start":0.36},"jolt-forge":{"mean":0.67319,"p50":0.60765,"p95":0.72533,"peak":5.7903,"total":269.277,"start":0.58},"jolt-stock":{"mean":0.76574,"p50":0.6333,"p95":0.97535,"peak":7.8728,"total":306.294,"start":0.62},"bullet276":{"mean":0.67491,"p50":0.57305,"p95":0.78256,"peak":5.9038,"total":269.964,"start":0.59}},"t4":{"havok2025":{"mean":0.23412,"p50":0.223,"p95":0.28908,"peak":0.6054,"total":93.65,"start":2.04},"jolt-forge":{"mean":0.5947,"p50":0.57855,"p95":0.67483,"peak":1.149,"total":237.879,"start":1.63},"jolt-stock":{"mean":0.61331,"p50":0.599,"p95":0.69823,"peak":0.9521,"total":245.322,"start":1.36}}},{"id":24,"cat":"Performance-Pyramid","name":"10 pyramids of height 10","frames":400,"t1":{"havok2025":{"mean":0.30961,"p50":0.24705,"p95":0.28696,"peak":10.2095,"total":123.846,"start":1.13},"jolt-forge":{"mean":1.41656,"p50":1.23195,"p95":2.38007,"peak":8.3225,"total":566.625,"start":0.64},"jolt-stock":{"mean":1.36753,"p50":1.27495,"p95":1.42586,"peak":6.622,"total":547.014,"start":0.77},"bullet276":{"mean":1.29301,"p50":1.1444,"p95":2.96454,"peak":5.5031,"total":517.205,"start":1.04}},"t4":{"havok2025":{"mean":0.17129,"p50":0.1548,"p95":0.18991,"peak":3.8904,"total":68.516,"start":0.88},"jolt-forge":{"mean":0.581,"p50":0.5719,"p95":0.66716,"peak":0.8617,"total":232.4,"start":0.94},"jolt-stock":{"mean":0.59302,"p50":0.5888,"p95":0.61361,"peak":1.029,"total":237.208,"start":1.82}}},{"id":25,"cat":"Performance-Pyramid","name":"1 pyramids of height 20","frames":400,"t1":{"havok2025":{"mean":0.11214,"p50":0.1075,"p95":0.11561,"peak":0.8635,"total":44.856,"start":0.35},"jolt-forge":{"mean":0.50854,"p50":0.4727,"p95":0.52917,"peak":6.0438,"total":203.415,"start":0.7},"jolt-stock":{"mean":0.58756,"p50":0.5053,"p95":0.616,"peak":8.2046,"total":235.023,"start":0.57},"bullet276":{"mean":0.51032,"p50":0.45765,"p95":0.50484,"peak":2.7592,"total":204.13,"start":0.74}},"t4":{"havok2025":{"mean":0.13511,"p50":0.12885,"p95":0.15611,"peak":1.2566,"total":54.044,"start":0.81},"jolt-forge":{"mean":0.50991,"p50":0.4929,"p95":0.54166,"peak":2.1314,"total":203.965,"start":0.76},"jolt-stock":{"mean":0.43036,"p50":0.3987,"p95":0.50269,"peak":2.9804,"total":172.145,"start":0.76}}},{"id":26,"cat":"Performance-Pyramid","name":"2 pyramids of height 20","frames":400,"t1":{"havok2025":{"mean":0.248,"p50":0.21525,"p95":0.23112,"peak":3.2594,"total":99.202,"start":0.46},"jolt-forge":{"mean":1.0747,"p50":0.9805,"p95":1.09885,"peak":6.4857,"total":429.882,"start":0.75},"jolt-stock":{"mean":1.19567,"p50":1.0291,"p95":2.97144,"peak":4.0131,"total":478.267,"start":0.7},"bullet276":{"mean":1.07805,"p50":0.91805,"p95":2.82034,"peak":5.2041,"total":431.221,"start":0.87}},"t4":{"havok2025":{"mean":0.16839,"p50":0.15945,"p95":0.2114,"peak":0.3941,"total":67.358,"start":0.62},"jolt-forge":{"mean":0.65145,"p50":0.62285,"p95":0.77071,"peak":2.1842,"total":260.58,"start":0.9},"jolt-stock":{"mean":0.69914,"p50":0.6382,"p95":0.849,"peak":5.5053,"total":279.655,"start":0.88}}},{"id":27,"cat":"Performance-Pyramid","name":"3 pyramids of height 20","frames":400,"t1":{"havok2025":{"mean":0.3397,"p50":0.3227,"p95":0.34063,"peak":3.7127,"total":135.879,"start":0.53},"jolt-forge":{"mean":1.59364,"p50":1.5016,"p95":1.72334,"peak":6.9151,"total":637.457,"start":0.87},"jolt-stock":{"mean":1.74433,"p50":1.5657,"p95":3.63319,"peak":6.9105,"total":697.733,"start":0.8},"bullet276":{"mean":1.58533,"p50":1.39565,"p95":3.34238,"peak":6.8997,"total":634.132,"start":1.2}},"t4":{"havok2025":{"mean":0.20865,"p50":0.19615,"p95":0.26374,"peak":0.5123,"total":83.461,"start":1.37},"jolt-forge":{"mean":0.88177,"p50":0.8368,"p95":1.06089,"peak":1.9348,"total":352.708,"start":1.08},"jolt-stock":{"mean":0.93474,"p50":0.87465,"p95":1.06179,"peak":5.2273,"total":373.896,"start":1.01}}},{"id":28,"cat":"Performance-Pyramid","name":"5 pyramids of height 20","frames":400,"t1":{"havok2025":{"mean":0.54177,"p50":0.5366,"p95":0.5557,"peak":1.847,"total":216.707,"start":0.76},"jolt-forge":{"mean":2.61132,"p50":2.5839,"p95":2.77072,"peak":4.0408,"total":1044.529,"start":1.83},"jolt-stock":{"mean":2.79647,"p50":2.6679,"p95":2.97767,"peak":35.494,"total":1118.59,"start":0.94},"bullet276":{"mean":2.43612,"p50":2.40155,"p95":2.48927,"peak":8.091,"total":974.447,"start":1.65}},"t4":{"havok2025":{"mean":0.27699,"p50":0.2587,"p95":0.34997,"peak":0.6186,"total":110.795,"start":1.23},"jolt-forge":{"mean":1.45257,"p50":1.34755,"p95":1.57486,"peak":11.9511,"total":581.027,"start":1.2},"jolt-stock":{"mean":1.49702,"p50":1.3703,"p95":1.7487,"peak":10.5149,"total":598.807,"start":1.26}}},{"id":29,"cat":"Performance-Pyramid","name":"10 pyramids of height 20","frames":400,"t1":{"havok2025":{"mean":1.1098,"p50":1.0979,"p95":1.14103,"peak":2.4719,"total":443.92,"start":1.3},"jolt-forge":{"mean":5.80536,"p50":5.6484,"p95":6.22584,"peak":30.6302,"total":2322.142,"start":1.75},"jolt-stock":{"mean":6.0745,"p50":5.99115,"p95":6.61067,"peak":10.338,"total":2429.799,"start":1.79},"bullet276":{"mean":5.66497,"p50":5.5097,"p95":5.9498,"peak":38.055,"total":2265.989,"start":3.01}},"t4":{"havok2025":{"mean":0.47843,"p50":0.43115,"p95":0.58325,"peak":3.905,"total":191.371,"start":1.8},"jolt-forge":{"mean":2.73359,"p50":2.4767,"p95":3.08596,"peak":25.3945,"total":1093.437,"start":1.89},"jolt-stock":{"mean":2.7682,"p50":2.64265,"p95":3.1985,"peak":8.3735,"total":1107.279,"start":1.67}}},{"id":30,"cat":"Performance-Pyramid","name":"1 pyramids of height 30","frames":400,"t1":{"havok2025":{"mean":0.31372,"p50":0.2609,"p95":0.289,"peak":10.3671,"total":125.489,"start":1.12},"jolt-forge":{"mean":1.32921,"p50":1.11965,"p95":1.50881,"peak":18.3841,"total":531.685,"start":5.65},"jolt-stock":{"mean":1.31547,"p50":1.1888,"p95":1.60134,"peak":7.5014,"total":526.188,"start":0.73},"bullet276":{"mean":1.21283,"p50":1.03405,"p95":1.79326,"peak":7.3197,"total":485.131,"start":1.01}},"t4":{"havok2025":{"mean":0.18801,"p50":0.1744,"p95":0.23798,"peak":0.738,"total":75.202,"start":1.03},"jolt-forge":{"mean":0.87433,"p50":0.82445,"p95":0.98218,"peak":6.3203,"total":349.733,"start":0.91},"jolt-stock":{"mean":0.86862,"p50":0.7707,"p95":1.07005,"peak":5.7536,"total":347.449,"start":0.91}}},{"id":31,"cat":"Performance-Pyramid","name":"2 pyramids of height 30","frames":400,"t1":{"havok2025":{"mean":0.52431,"p50":0.5227,"p95":0.53861,"peak":1.2413,"total":209.725,"start":0.72},"jolt-forge":{"mean":2.35572,"p50":2.30985,"p95":2.52856,"peak":7.8819,"total":942.289,"start":0.89},"jolt-stock":{"mean":2.47874,"p50":2.41505,"p95":2.81654,"peak":4.4773,"total":991.497,"start":0.93},"bullet276":{"mean":2.1446,"p50":2.1245,"p95":2.21061,"peak":3.8092,"total":857.839,"start":1.52}},"t4":{"havok2025":{"mean":0.25852,"p50":0.2544,"p95":0.28558,"peak":0.6041,"total":103.406,"start":1.6},"jolt-forge":{"mean":1.2723,"p50":1.24945,"p95":1.36452,"peak":2.2154,"total":508.919,"start":1.19},"jolt-stock":{"mean":1.33959,"p50":1.3056,"p95":1.52019,"peak":2.3522,"total":535.834,"start":1.05}}},{"id":32,"cat":"Performance-Pyramid","name":"3 pyramids of height 30","frames":400,"t1":{"havok2025":{"mean":0.79487,"p50":0.79035,"p95":0.81629,"peak":1.7456,"total":317.948,"start":1.5},"jolt-forge":{"mean":3.76943,"p50":3.60605,"p95":4.01374,"peak":36.8324,"total":1507.774,"start":1.2},"jolt-stock":{"mean":5.01476,"p50":4.87025,"p95":5.88097,"peak":9.7283,"total":2005.904,"start":2.02},"bullet276":{"mean":3.54492,"p50":3.3978,"p95":3.64244,"peak":37.6791,"total":1417.968,"start":1.97}},"t4":{"havok2025":{"mean":0.34611,"p50":0.3389,"p95":0.39254,"peak":0.7741,"total":138.446,"start":1.4},"jolt-forge":{"mean":1.91426,"p50":1.85295,"p95":2.16895,"peak":3.5844,"total":765.704,"start":1.29},"jolt-stock":{"mean":1.88106,"p50":1.8489,"p95":2.02626,"peak":2.7785,"total":752.424,"start":1.29}}},{"id":33,"cat":"Performance-Pyramid","name":"5 pyramids of height 30","frames":400,"t1":{"havok2025":{"mean":1.44537,"p50":1.3467,"p95":1.4106,"peak":33.6694,"total":578.146,"start":1.38},"jolt-forge":{"mean":6.87899,"p50":6.58215,"p95":7.30329,"peak":40.2522,"total":2751.597,"start":1.88},"jolt-stock":{"mean":7.07478,"p50":6.8664,"p95":7.90828,"peak":25.3201,"total":2829.913,"start":1.84},"bullet276":{"mean":6.70009,"p50":6.50685,"p95":7.25761,"peak":39.8524,"total":2680.036,"start":3.46}},"t4":{"havok2025":{"mean":0.58121,"p50":0.52355,"p95":0.74277,"peak":5.7561,"total":232.484,"start":1.83},"jolt-forge":{"mean":3.22608,"p50":2.95425,"p95":3.91419,"peak":34.7401,"total":1290.433,"start":2.05},"jolt-stock":{"mean":3.23148,"p50":3.05655,"p95":3.94288,"peak":9.1187,"total":1292.592,"start":2.08}}},{"id":34,"cat":"Performance-Pyramid","name":"10 pyramids of height 30","frames":400,"t1":{"havok2025":{"mean":3.40737,"p50":3.24215,"p95":3.76706,"peak":37.6903,"total":1362.948,"start":4.27},"jolt-forge":{"mean":15.4117,"p50":14.9752,"p95":16.59114,"peak":48.2988,"total":6164.681,"start":3.03},"jolt-stock":{"mean":16.50115,"p50":15.96815,"p95":18.14708,"peak":49.246,"total":6600.46,"start":5.47},"bullet276":{"mean":15.83098,"p50":15.4076,"p95":16.46788,"peak":48.1783,"total":6332.393,"start":6.98}},"t4":{"havok2025":{"mean":1.02908,"p50":0.95235,"p95":1.29265,"peak":3.0791,"total":411.631,"start":2.85},"jolt-forge":{"mean":6.30123,"p50":6.00495,"p95":8.03015,"peak":18.837,"total":2520.49,"start":3.3},"jolt-stock":{"mean":6.48366,"p50":6.1082,"p95":8.72512,"peak":15.6471,"total":2593.465,"start":3.25}}},{"id":35,"cat":"Performance-Pyramid","name":"5 pyramids of height 5","frames":400,"t1":{"havok2025":{"mean":0.03209,"p50":0.0311,"p95":0.0348,"peak":0.1437,"total":12.834,"start":0.2},"jolt-forge":{"mean":0.15554,"p50":0.1474,"p95":0.16786,"peak":2.4653,"total":62.216,"start":0.2},"jolt-stock":{"mean":0.15163,"p50":0.1511,"p95":0.16351,"peak":0.7338,"total":60.652,"start":0.21},"bullet276":{"mean":0.15594,"p50":0.14535,"p95":0.15543,"peak":3.5269,"total":62.376,"start":0.57}},"t4":{"havok2025":{"mean":0.07439,"p50":0.0735,"p95":0.08563,"peak":0.2264,"total":29.756,"start":0.74},"jolt-forge":{"mean":0.10752,"p50":0.1067,"p95":0.11711,"peak":0.2504,"total":43.008,"start":0.68},"jolt-stock":{"mean":0.10819,"p50":0.1071,"p95":0.1224,"peak":0.2142,"total":43.275,"start":0.34}}},{"id":36,"cat":"Performance-Pyramid","name":"10 pyramids of height 5","frames":400,"t1":{"havok2025":{"mean":0.09953,"p50":0.0612,"p95":0.07157,"peak":7.8369,"total":39.81,"start":0.36},"jolt-forge":{"mean":0.35139,"p50":0.294,"p95":0.35954,"peak":10.1634,"total":140.554,"start":0.22},"jolt-stock":{"mean":0.35325,"p50":0.3011,"p95":0.34586,"peak":7.4399,"total":141.299,"start":0.27},"bullet276":{"mean":0.30874,"p50":0.2928,"p95":0.31795,"peak":2.4457,"total":123.495,"start":0.53}},"t4":{"havok2025":{"mean":0.09783,"p50":0.0958,"p95":0.11285,"peak":0.2159,"total":39.134,"start":0.77},"jolt-forge":{"mean":0.17496,"p50":0.1687,"p95":0.21053,"peak":0.3551,"total":69.984,"start":0.38},"jolt-stock":{"mean":0.17587,"p50":0.17165,"p95":0.21166,"peak":0.431,"total":70.347,"start":0.4}}},{"id":37,"cat":"Performance-Pyramid","name":"20 pyramids of height 5","frames":400,"t1":{"havok2025":{"mean":0.14202,"p50":0.1207,"p95":0.13432,"peak":2.3327,"total":56.807,"start":0.42},"jolt-forge":{"mean":0.6904,"p50":0.59805,"p95":0.70703,"peak":7.7814,"total":276.16,"start":0.34},"jolt-stock":{"mean":0.73623,"p50":0.61245,"p95":1.2577,"peak":9.4044,"total":294.493,"start":0.27},"bullet276":{"mean":0.65896,"p50":0.5893,"p95":0.68061,"peak":8.8491,"total":263.585,"start":0.63}},"t4":{"havok2025":{"mean":0.10287,"p50":0.09885,"p95":0.12572,"peak":0.4389,"total":41.148,"start":1.08},"jolt-forge":{"mean":0.29358,"p50":0.284,"p95":0.34302,"peak":0.5577,"total":117.434,"start":0.45},"jolt-stock":{"mean":0.29756,"p50":0.28875,"p95":0.35968,"peak":0.5781,"total":119.026,"start":0.86}}},{"id":38,"cat":"Performance-Pyramid","name":"30 pyramids of height 5","frames":400,"t1":{"havok2025":{"mean":0.2087,"p50":0.1804,"p95":0.21011,"peak":5.7211,"total":83.48,"start":1.05},"jolt-forge":{"mean":1.11882,"p50":0.9055,"p95":1.63545,"peak":19.1208,"total":447.529,"start":0.73},"jolt-stock":{"mean":1.03166,"p50":0.91395,"p95":1.08978,"peak":9.9298,"total":412.663,"start":0.72},"bullet276":{"mean":1.07426,"p50":0.888,"p95":1.66252,"peak":9.8588,"total":429.703,"start":1.01}},"t4":{"havok2025":{"mean":0.12576,"p50":0.11955,"p95":0.16202,"peak":0.334,"total":50.306,"start":1.02},"jolt-forge":{"mean":0.42967,"p50":0.41175,"p95":0.50173,"peak":1.0041,"total":171.868,"start":0.63},"jolt-stock":{"mean":0.4216,"p50":0.4077,"p95":0.51901,"peak":0.9407,"total":168.639,"start":0.95}}},{"id":39,"cat":"Performance-Pyramid","name":"50 pyramids of height 5","frames":400,"t1":{"havok2025":{"mean":0.39804,"p50":0.301,"p95":0.37593,"peak":8.4068,"total":159.214,"start":0.57},"jolt-forge":{"mean":1.91589,"p50":1.54305,"p95":4.96764,"peak":14.944,"total":766.357,"start":0.89},"jolt-stock":{"mean":1.85515,"p50":1.56895,"p95":3.26622,"peak":10.6202,"total":742.062,"start":1.01},"bullet276":{"mean":1.85235,"p50":1.5083,"p95":3.83578,"peak":17.44,"total":740.939,"start":1.39}},"t4":{"havok2025":{"mean":0.17009,"p50":0.1579,"p95":0.22831,"peak":0.555,"total":68.035,"start":1.47},"jolt-forge":{"mean":0.66308,"p50":0.641,"p95":0.78801,"peak":0.9677,"total":265.231,"start":1.06},"jolt-stock":{"mean":0.65828,"p50":0.63675,"p95":0.7764,"peak":1.7497,"total":263.313,"start":1.1}}},{"id":40,"cat":"Performance-Boxes","name":"3200 falling boxes","frames":600,"t1":{"havok2025":{"mean":1.70278,"p50":1.58225,"p95":3.75287,"peak":37.6271,"total":1021.665,"start":1.76},"jolt-forge":{"mean":9.60691,"p50":11.9049,"p95":16.86615,"peak":50.2684,"total":5764.148,"start":2.16},"jolt-stock":{"mean":10.69146,"p50":13.3591,"p95":19.7085,"peak":46.7256,"total":6414.878,"start":2.35},"bullet276":{"mean":9.67549,"p50":12.13425,"p95":17.62179,"peak":38.4121,"total":5805.292,"start":4.9}},"t4":{"havok2025":{"mean":0.66975,"p50":0.60145,"p95":1.27171,"peak":3.3448,"total":401.849,"start":2.2},"jolt-forge":{"mean":3.84154,"p50":4.57545,"p95":6.96777,"peak":16.0644,"total":2304.921,"start":2.48},"jolt-stock":{"mean":4.09894,"p50":4.8234,"p95":7.97048,"peak":24.8706,"total":2459.361,"start":2.51}}},{"id":41,"cat":"Performance-Boxes","name":"3200 falling boxes into a basket","frames":600,"t1":{"havok2025":{"mean":2.23304,"p50":1.658,"p95":5.62512,"peak":22.8082,"total":1339.826,"start":1.87},"jolt-forge":{"mean":27.19789,"p50":19.98055,"p95":77.25145,"peak":119.5095,"total":16318.734,"start":2.07},"jolt-stock":{"mean":26.64167,"p50":29.0092,"p95":58.76612,"peak":89.314,"total":15985.0,"start":4.7},"bullet276":{"mean":14.36443,"p50":16.83235,"p95":27.97812,"peak":48.6726,"total":8618.659,"start":4.89}},"t4":{"havok2025":{"mean":0.63357,"p50":0.6344,"p95":1.16545,"peak":1.8586,"total":380.142,"start":2.27},"jolt-forge":{"mean":5.93503,"p50":6.32255,"p95":10.87695,"peak":20.0882,"total":3561.019,"start":2.51},"jolt-stock":{"mean":5.96271,"p50":6.6199,"p95":10.91903,"peak":14.5786,"total":3577.623,"start":2.56}}},{"id":42,"cat":"Performance-Convex","name":"1024 toothpicks into a basket Normal quality","frames":500,"t1":{"havok2025":{"mean":3.76427,"p50":1.8195,"p95":12.07312,"peak":44.6454,"total":1882.135,"start":18.04},"jolt-forge":{"mean":10.81009,"p50":4.71285,"p95":32.57314,"peak":62.8548,"total":5405.044,"start":7.47},"jolt-stock":{"mean":11.76425,"p50":4.8348,"p95":36.71678,"peak":65.3906,"total":5882.123,"start":7.67},"bullet276":{"mean":16.47134,"p50":8.3214,"p95":44.67615,"peak":133.533,"total":8235.669,"start":2.97}},"t4":{"havok2025":{"mean":0.99672,"p50":0.63025,"p95":2.81413,"peak":6.9779,"total":498.36,"start":19.86},"jolt-forge":{"mean":3.35671,"p50":1.92075,"p95":8.74413,"peak":17.6213,"total":1678.353,"start":7.32},"jolt-stock":{"mean":3.27965,"p50":1.6991,"p95":8.68088,"peak":22.3801,"total":1639.824,"start":8.06}}},{"id":43,"cat":"Performance-Convex","name":"1024 toothpicks into a basket Critical quality-Continuos physics","frames":500,"t1":{"havok2025":{"mean":5.69673,"p50":3.35535,"p95":18.62635,"peak":31.7455,"total":2848.363,"start":18.46},"jolt-forge":{"mean":8.65466,"p50":5.99965,"p95":21.73929,"peak":30.6246,"total":4327.328,"start":8.64},"jolt-stock":{"mean":9.17484,"p50":5.0862,"p95":24.76495,"peak":54.9125,"total":4587.42,"start":7.64},"bullet276":{"mean":13.86372,"p50":6.8361,"p95":34.58044,"peak":68.2497,"total":6931.859,"start":2.14}},"t4":{"havok2025":{"mean":1.75588,"p50":1.1419,"p95":5.33294,"peak":16.9282,"total":877.942,"start":19.46},"jolt-forge":{"mean":3.13375,"p50":2.42325,"p95":7.85395,"peak":10.3572,"total":1566.877,"start":8.01},"jolt-stock":{"mean":3.2855,"p50":1.968,"p95":8.25519,"peak":15.3534,"total":1642.752,"start":7.93}}},{"id":44,"cat":"Performance-Convex","name":"1024 falling convex shapes into a basket","frames":500,"t1":{"havok2025":{"mean":1.02388,"p50":1.16545,"p95":1.89506,"peak":35.0241,"total":511.938,"start":41.4},"jolt-forge":{"mean":4.83251,"p50":6.06755,"p95":9.63387,"peak":13.817,"total":2416.257,"start":14.68},"jolt-stock":{"mean":5.27238,"p50":6.27855,"p95":10.73733,"peak":40.9584,"total":2636.191,"start":14.82},"bullet276":{"mean":8.43462,"p50":12.49785,"p95":14.25032,"peak":40.3678,"total":4217.312,"start":2.01}},"t4":{"havok2025":{"mean":0.40557,"p50":0.47195,"p95":0.69445,"peak":1.0291,"total":202.784,"start":41.87},"jolt-forge":{"mean":2.01946,"p50":2.73835,"p95":3.58395,"peak":4.21,"total":1009.731,"start":14.86},"jolt-stock":{"mean":2.06989,"p50":2.70745,"p95":3.80157,"peak":5.024,"total":1034.945,"start":16.14}}},{"id":45,"cat":"Performance-Convex","name":"1024 falling capsules in a basket","frames":500,"t1":{"havok2025":{"mean":0.4718,"p50":0.3511,"p95":0.83259,"peak":11.3175,"total":235.9,"start":1.49},"jolt-forge":{"mean":2.92403,"p50":1.8771,"p95":8.14957,"peak":21.6906,"total":1462.015,"start":0.6},"jolt-stock":{"mean":2.90264,"p50":1.9684,"p95":7.56489,"peak":15.5263,"total":1451.321,"start":0.58},"bullet276":{"mean":2.96891,"p50":2.36135,"p95":8.45742,"peak":12.9769,"total":1484.455,"start":1.56}},"t4":{"havok2025":{"mean":0.25255,"p50":0.2266,"p95":0.46143,"peak":0.6681,"total":126.275,"start":1.28},"jolt-forge":{"mean":1.20443,"p50":0.94765,"p95":2.42156,"peak":3.0991,"total":602.213,"start":1.22},"jolt-stock":{"mean":1.25831,"p50":0.954,"p95":2.59184,"peak":3.315,"total":629.155,"start":1.21}}},{"id":46,"cat":"Performance-Convex","name":"1024 falling convex meshes","frames":500,"t1":{"havok2025":{"mean":0.83474,"p50":0.8465,"p95":2.17171,"peak":5.8459,"total":417.371,"start":91.41},"jolt-forge":{"mean":5.47671,"p50":4.3973,"p95":14.80951,"peak":57.8172,"total":2738.355,"start":30.38},"jolt-stock":{"mean":6.59674,"p50":5.3514,"p95":18.80811,"peak":42.2629,"total":3298.369,"start":34.06},"bullet276":{"mean":7.55375,"p50":6.04215,"p95":18.79108,"peak":47.8556,"total":3776.875,"start":1.84}},"t4":{"havok2025":{"mean":0.35653,"p50":0.38725,"p95":0.71057,"peak":2.9024,"total":178.263,"start":90.73},"jolt-forge":{"mean":1.98452,"p50":1.65485,"p95":4.32961,"peak":12.2972,"total":992.258,"start":31.41},"jolt-stock":{"mean":2.00152,"p50":1.75745,"p95":4.40544,"peak":17.9738,"total":1000.758,"start":32.42}}},{"id":47,"cat":"Performance-Convex","name":"1024 random falling convex meshes","frames":500,"t1":{"havok2025":{"mean":0.98635,"p50":0.85205,"p95":3.06875,"peak":7.9647,"total":493.175,"start":33.07},"jolt-forge":{"mean":6.42797,"p50":4.7924,"p95":18.6967,"peak":29.9845,"total":3213.984,"start":11.48},"jolt-stock":{"mean":6.6315,"p50":4.6329,"p95":17.6628,"peak":31.91,"total":3315.751,"start":12.97},"bullet276":{"mean":9.68631,"p50":7.1487,"p95":22.5378,"peak":67.2191,"total":4843.154,"start":5.49}},"t4":{"havok2025":{"mean":0.33032,"p50":0.3591,"p95":0.6958,"peak":1.1664,"total":165.159,"start":31.63},"jolt-forge":{"mean":1.84843,"p50":1.5876,"p95":4.03259,"peak":4.9242,"total":924.215,"start":11.5},"jolt-stock":{"mean":1.90856,"p50":1.5671,"p95":4.33598,"peak":6.1924,"total":954.281,"start":12.04}}},{"id":48,"cat":"Performance-Mesh","name":"Convex shapes falling Randomly on mesh","frames":500,"t1":{"havok2025":{"mean":1.08246,"p50":0.962,"p95":1.51292,"peak":34.2805,"total":541.227,"start":56.05},"jolt-forge":{"mean":2.3958,"p50":2.04305,"p95":6.12741,"peak":14.0184,"total":1197.901,"start":26.26},"jolt-stock":{"mean":2.46026,"p50":2.056,"p95":6.05103,"peak":11.9034,"total":1230.129,"start":25.33},"bullet276":{"mean":7.1369,"p50":7.14345,"p95":13.46604,"peak":39.5299,"total":3568.451,"start":4.17}},"t4":{"havok2025":{"mean":0.49919,"p50":0.44925,"p95":0.81233,"peak":4.5947,"total":249.597,"start":63.92},"jolt-forge":{"mean":0.88746,"p50":0.9098,"p95":1.27298,"peak":2.0944,"total":443.732,"start":23.05},"jolt-stock":{"mean":0.89432,"p50":0.91385,"p95":1.35522,"peak":2.1718,"total":447.16,"start":24.54}}},{"id":49,"cat":"Performance-Mesh","name":"Convex shapes falling on mesh with heavy boxes falling on them Normal quality","frames":500,"t1":{"havok2025":{"mean":1.50427,"p50":1.3616,"p95":4.75938,"peak":11.4568,"total":752.135,"start":64.1},"jolt-forge":{"mean":2.35735,"p50":1.73465,"p95":6.66272,"peak":20.7343,"total":1178.675,"start":28.03},"jolt-stock":{"mean":2.3186,"p50":1.7233,"p95":6.99241,"peak":23.0283,"total":1159.298,"start":41.8},"bullet276":{"mean":9.32231,"p50":8.68785,"p95":18.72277,"peak":45.9999,"total":4661.154,"start":4.92}},"t4":{"havok2025":{"mean":0.51051,"p50":0.50755,"p95":0.8138,"peak":2.9926,"total":255.257,"start":55.02},"jolt-forge":{"mean":1.04212,"p50":1.01875,"p95":1.67181,"peak":7.1705,"total":521.06,"start":23.44},"jolt-stock":{"mean":0.95198,"p50":0.877,"p95":1.66172,"peak":5.6432,"total":475.991,"start":23.94}}},{"id":50,"cat":"Performance-Mesh","name":"Convex shapes falling on mesh with heavy boxes falling on them Critical quality-Continous physics","frames":500,"t1":{"havok2025":{"mean":3.30008,"p50":2.8834,"p95":8.1054,"peak":24.6339,"total":1650.042,"start":68.26},"jolt-forge":{"mean":6.54282,"p50":4.5244,"p95":22.86847,"peak":42.5982,"total":3271.409,"start":32.91},"jolt-stock":{"mean":6.9859,"p50":4.5962,"p95":22.40054,"peak":66.5837,"total":3492.949,"start":23.74},"bullet276":{"mean":9.83331,"p50":9.13915,"p95":18.85625,"peak":48.2538,"total":4916.657,"start":8.19}},"t4":{"havok2025":{"mean":0.6201,"p50":0.595,"p95":1.04154,"peak":5.4306,"total":310.051,"start":56.45},"jolt-forge":{"mean":2.58205,"p50":2.17265,"p95":7.79674,"peak":16.9424,"total":1291.023,"start":23.73},"jolt-stock":{"mean":2.33049,"p50":1.9019,"p95":6.97587,"peak":17.8196,"total":1165.246,"start":24.02}}},{"id":51,"cat":"Performance-Mesh","name":"Convex shapes falling on irregular mesh","frames":500,"t1":{"havok2025":{"mean":1.59349,"p50":1.3341,"p95":2.3255,"peak":14.0939,"total":796.745,"start":23.75},"jolt-forge":{"mean":3.16739,"p50":2.58845,"p95":6.60443,"peak":36.2179,"total":1583.696,"start":10.96},"jolt-stock":{"mean":3.09909,"p50":2.5871,"p95":6.69667,"peak":35.6861,"total":1549.547,"start":15.69},"bullet276":{"mean":16.8003,"p50":15.2427,"p95":24.43697,"peak":51.6538,"total":8400.149,"start":13.58}},"t4":{"havok2025":{"mean":0.50861,"p50":0.46735,"p95":0.68452,"peak":2.4934,"total":254.304,"start":24.58},"jolt-forge":{"mean":1.19094,"p50":1.16135,"p95":1.44721,"peak":2.2529,"total":595.468,"start":11.67},"jolt-stock":{"mean":1.20086,"p50":1.17675,"p95":1.45656,"peak":2.5115,"total":600.429,"start":12.32}}},{"id":52,"cat":"Performance-Mesh","name":"Convex shapes falling regularly on mesh","frames":500,"t1":{"havok2025":{"mean":1.62053,"p50":1.3382,"p95":2.90183,"peak":33.7315,"total":810.265,"start":58.57},"jolt-forge":{"mean":1.57768,"p50":1.30945,"p95":2.8331,"peak":35.1007,"total":788.842,"start":23.16},"jolt-stock":{"mean":1.63631,"p50":1.33505,"p95":3.63187,"peak":15.1845,"total":818.157,"start":24.2},"bullet276":{"mean":7.38993,"p50":6.6208,"p95":12.0199,"peak":24.4379,"total":3694.966,"start":4.4}},"t4":{"havok2025":{"mean":0.47196,"p50":0.4528,"p95":0.61953,"peak":0.825,"total":235.98,"start":57.32},"jolt-forge":{"mean":0.71625,"p50":0.6916,"p95":0.87283,"peak":1.3629,"total":358.123,"start":23.72},"jolt-stock":{"mean":0.72008,"p50":0.688,"p95":0.88357,"peak":1.5125,"total":360.041,"start":24.38}}},{"id":53,"cat":"Performance-Joints","name":"100 revolute joint chains of length 5","frames":400,"t1":{"havok2025":{"mean":0.3073,"p50":0.2508,"p95":0.32103,"peak":4.524,"total":122.921,"start":1.31},"jolt-forge":{"mean":0.39538,"p50":0.3275,"p95":0.36992,"peak":8.6661,"total":158.152,"start":0.69},"jolt-stock":{"mean":0.37281,"p50":0.31585,"p95":0.34745,"peak":4.8233,"total":149.124,"start":0.66},"bullet276":{"mean":0.5789,"p50":0.52185,"p95":0.60537,"peak":11.9935,"total":231.558,"start":0.84}},"t4":{"havok2025":{"mean":0.16152,"p50":0.15585,"p95":0.21232,"peak":0.3382,"total":64.607,"start":1.08},"jolt-forge":{"mean":0.17254,"p50":0.1648,"p95":0.20534,"peak":0.2799,"total":69.016,"start":0.95},"jolt-stock":{"mean":0.16474,"p50":0.15585,"p95":0.21851,"peak":0.2485,"total":65.897,"start":0.8}}},{"id":54,"cat":"Performance-Joints","name":"400 revolute joint chains of length 5","frames":400,"t1":{"havok2025":{"mean":1.25666,"p50":1.06155,"p95":1.38817,"peak":13.4304,"total":502.663,"start":1.73},"jolt-forge":{"mean":1.64825,"p50":1.36575,"p95":2.15157,"peak":13.3506,"total":659.299,"start":3.4},"jolt-stock":{"mean":1.64372,"p50":1.3018,"p95":2.09244,"peak":34.936,"total":657.488,"start":3.44},"bullet276":{"mean":3.34365,"p50":2.919,"p95":6.23497,"peak":36.3836,"total":1337.459,"start":2.58}},"t4":{"havok2025":{"mean":0.46438,"p50":0.4362,"p95":0.58883,"peak":0.8267,"total":185.753,"start":2.45},"jolt-forge":{"mean":0.56341,"p50":0.5387,"p95":0.67151,"peak":1.5992,"total":225.363,"start":3.63},"jolt-stock":{"mean":0.54712,"p50":0.5272,"p95":0.65096,"peak":0.9302,"total":218.849,"start":3.71}}},{"id":55,"cat":"Performance-Joints","name":"400 revolute joint chains of length 10","frames":400,"t1":{"havok2025":{"mean":3.4765,"p50":3.052,"p95":6.60468,"peak":16.9254,"total":1390.602,"start":4.77},"jolt-forge":{"mean":3.78978,"p50":3.08205,"p95":7.82428,"peak":16.5153,"total":1515.91,"start":8.01},"jolt-stock":{"mean":3.45553,"p50":3.0821,"p95":6.10744,"peak":14.0491,"total":1382.212,"start":10.69},"bullet276":{"mean":8.51243,"p50":7.45875,"p95":14.98634,"peak":23.0775,"total":3404.97,"start":6.81}},"t4":{"havok2025":{"mean":0.88604,"p50":0.8319,"p95":1.07761,"peak":2.8671,"total":354.417,"start":4.7},"jolt-forge":{"mean":1.06606,"p50":1.0134,"p95":1.30342,"peak":1.7614,"total":426.424,"start":8.93},"jolt-stock":{"mean":1.02154,"p50":0.9816,"p95":1.24167,"peak":1.7564,"total":408.617,"start":8.97}}},{"id":56,"cat":"Performance-Joints","name":"100 spherical joint chains of length 5","frames":400,"t1":{"havok2025":{"mean":0.21303,"p50":0.1514,"p95":0.17497,"peak":8.8194,"total":85.212,"start":0.73},"jolt-forge":{"mean":0.23535,"p50":0.21155,"p95":0.23841,"peak":4.1328,"total":94.14,"start":0.52},"jolt-stock":{"mean":0.25702,"p50":0.2036,"p95":0.25034,"peak":4.5834,"total":102.808,"start":0.52},"bullet276":{"mean":0.46801,"p50":0.36025,"p95":0.56561,"peak":15.7556,"total":187.204,"start":1.5}},"t4":{"havok2025":{"mean":0.10752,"p50":0.1013,"p95":0.13905,"peak":0.2603,"total":43.006,"start":1.34},"jolt-forge":{"mean":0.14309,"p50":0.137,"p95":0.18378,"peak":0.3355,"total":57.234,"start":0.71},"jolt-stock":{"mean":0.13008,"p50":0.1262,"p95":0.15754,"peak":0.2013,"total":52.032,"start":0.71}}},{"id":57,"cat":"Performance-Joints","name":"400 spherical joint chains of length 5","frames":400,"t1":{"havok2025":{"mean":0.62777,"p50":0.60965,"p95":0.62974,"peak":6.2012,"total":251.11,"start":1.48},"jolt-forge":{"mean":0.87255,"p50":0.86885,"p95":0.9023,"peak":1.4282,"total":349.021,"start":1.91},"jolt-stock":{"mean":0.83494,"p50":0.8322,"p95":0.86381,"peak":1.8267,"total":333.975,"start":2.61},"bullet276":{"mean":2.11684,"p50":2.03895,"p95":2.33017,"peak":35.6845,"total":846.737,"start":2.02}},"t4":{"havok2025":{"mean":0.2927,"p50":0.2757,"p95":0.36621,"peak":0.6592,"total":117.081,"start":1.97},"jolt-forge":{"mean":0.43841,"p50":0.42355,"p95":0.5133,"peak":0.8576,"total":175.365,"start":2.52},"jolt-stock":{"mean":0.43512,"p50":0.4149,"p95":0.50653,"peak":0.6835,"total":174.049,"start":2.97}}},{"id":58,"cat":"Performance-Joints","name":"400 spherical joint chains of length 10","frames":400,"t1":{"havok2025":{"mean":2.08782,"p50":1.7784,"p95":2.91417,"peak":22.463,"total":835.13,"start":10.29},"jolt-forge":{"mean":2.58978,"p50":2.22305,"p95":4.73267,"peak":9.5339,"total":1035.911,"start":15.68},"jolt-stock":{"mean":2.62921,"p50":2.1976,"p95":4.89809,"peak":11.0556,"total":1051.685,"start":6.99},"bullet276":{"mean":7.59398,"p50":6.6548,"p95":12.19463,"peak":42.5692,"total":3037.592,"start":5.74}},"t4":{"havok2025":{"mean":0.64162,"p50":0.5944,"p95":0.77073,"peak":3.0646,"total":256.649,"start":3.31},"jolt-forge":{"mean":0.90582,"p50":0.8528,"p95":1.10267,"peak":1.9857,"total":362.328,"start":7.21},"jolt-stock":{"mean":0.88719,"p50":0.82025,"p95":1.17758,"peak":1.753,"total":354.876,"start":7.27}}},{"id":59,"cat":"Performance-Compound","name":"Compound asteroids in space near a planet","frames":600,"t1":{"havok2025":{"mean":0.0134,"p50":0.003,"p95":0.0626,"peak":0.0826,"total":8.04,"start":1.13},"jolt-forge":{"mean":0.00897,"p50":0.00565,"p95":0.02451,"peak":0.3074,"total":5.383,"start":0.49},"jolt-stock":{"mean":0.00937,"p50":0.0059,"p95":0.03172,"peak":0.0396,"total":5.622,"start":0.49},"bullet276":{"mean":0.01215,"p50":0.0065,"p95":0.04738,"peak":0.0724,"total":7.29,"start":1.08}},"t4":{"havok2025":{"mean":0.04128,"p50":0.03675,"p95":0.07014,"peak":0.1448,"total":24.769,"start":1.6},"jolt-forge":{"mean":0.0209,"p50":0.0198,"p95":0.0311,"peak":0.0497,"total":12.543,"start":0.76},"jolt-stock":{"mean":0.02557,"p50":0.0205,"p95":0.03761,"peak":2.5082,"total":15.341,"start":0.77}}},{"id":60,"cat":"Performance-Mesh","name":"Convex object falling of bumpy plane Welding quality","frames":500,"t1":{"havok2025":{"mean":5.18542,"p50":4.6505,"p95":12.06065,"peak":29.8142,"total":2592.711,"start":99.36},"jolt-forge":{"mean":3.70399,"p50":3.2187,"p95":8.20098,"peak":38.0702,"total":1851.996,"start":32.03},"jolt-stock":{"mean":3.8141,"p50":3.4749,"p95":7.66042,"peak":36.9339,"total":1907.05,"start":38.67},"bullet276":{"mean":5.77729,"p50":5.90575,"p95":11.43161,"peak":18.3719,"total":2888.644,"start":15.09}},"t4":{"havok2025":{"mean":1.26268,"p50":1.1806,"p95":2.30878,"peak":8.777,"total":631.339,"start":83.79},"jolt-forge":{"mean":1.06236,"p50":1.09035,"p95":1.64425,"peak":2.675,"total":531.178,"start":31.52},"jolt-stock":{"mean":1.1156,"p50":1.1462,"p95":1.79265,"peak":2.3205,"total":557.798,"start":32.81}}},{"id":61,"cat":"Performance-Mesh","name":"Convex object falling of bumpy plane Debris quality","frames":500,"t1":{"havok2025":{"mean":3.05743,"p50":3.24335,"p95":5.9939,"peak":18.3015,"total":1528.715,"start":92.72},"jolt-forge":{"mean":3.83821,"p50":3.29,"p95":8.16109,"peak":39.2301,"total":1919.105,"start":35.44},"jolt-stock":{"mean":4.30679,"p50":3.73505,"p95":9.09422,"peak":41.9084,"total":2153.397,"start":43.49},"bullet276":{"mean":6.02143,"p50":6.06995,"p95":12.29262,"peak":38.8537,"total":3010.713,"start":11.99}},"t4":{"havok2025":{"mean":0.8161,"p50":0.93285,"p95":1.19917,"peak":4.8241,"total":408.049,"start":81.64},"jolt-forge":{"mean":1.08554,"p50":1.10015,"p95":1.69854,"peak":2.0873,"total":542.768,"start":32.62},"jolt-stock":{"mean":1.1719,"p50":1.2001,"p95":1.8406,"peak":2.3554,"total":585.952,"start":32.3}}},{"id":62,"cat":"Performance-Mesh","name":"Convex objects falling in the aabb of other objects without collision","frames":200,"t1":{"havok2025":{"mean":0.49375,"p50":0.58015,"p95":0.76666,"peak":4.8758,"total":98.749,"start":75.01},"jolt-forge":{"mean":2.18408,"p50":2.4106,"p95":4.67447,"peak":14.567,"total":436.815,"start":28.66},"jolt-stock":{"mean":2.21766,"p50":2.4034,"p95":4.82618,"peak":15.3497,"total":443.532,"start":27.45},"bullet276":{"mean":5.51073,"p50":6.5006,"p95":11.04987,"peak":33.0378,"total":1102.147,"start":11.54}},"t4":{"havok2025":{"mean":0.262,"p50":0.28955,"p95":0.40876,"peak":0.4873,"total":52.399,"start":77.35},"jolt-forge":{"mean":0.81466,"p50":0.9642,"p95":1.48817,"peak":1.9781,"total":162.932,"start":28.12},"jolt-stock":{"mean":0.84504,"p50":1.0063,"p95":1.54762,"peak":2.0459,"total":169.009,"start":29.79}}},{"id":63,"cat":"Performance-Mesh","name":"Convex shapes dropped in triangle soup","frames":500,"t1":{"havok2025":{"mean":0.50853,"p50":0.49245,"p95":0.59246,"peak":13.0472,"total":254.266,"start":62.77},"jolt-forge":{"mean":1.59459,"p50":1.34025,"p95":2.50518,"peak":17.1447,"total":797.295,"start":21.45},"jolt-stock":{"mean":1.64667,"p50":1.51015,"p95":2.60339,"peak":34.0462,"total":823.334,"start":26.19},"bullet276":{"mean":2.38553,"p50":2.2218,"p95":4.82586,"peak":35.1124,"total":1192.764,"start":3.31}},"t4":{"havok2025":{"mean":0.23917,"p50":0.23335,"p95":0.33179,"peak":0.5226,"total":119.585,"start":52.36},"jolt-forge":{"mean":0.61538,"p50":0.64235,"p95":0.87462,"peak":1.4421,"total":307.688,"start":21.37},"jolt-stock":{"mean":0.63542,"p50":0.66195,"p95":0.9091,"peak":1.2018,"total":317.71,"start":23.57}}},{"id":64,"cat":"Performance-Mesh","name":"Convex shapes dropped in triangle soup (continuous)","frames":500,"t1":{"havok2025":{"mean":0.55984,"p50":0.50935,"p95":0.69603,"peak":6.007,"total":279.918,"start":53.44},"jolt-forge":{"mean":2.64007,"p50":2.3709,"p95":6.34442,"peak":35.0517,"total":1320.033,"start":20.88},"jolt-stock":{"mean":2.8184,"p50":2.656,"p95":6.46908,"peak":34.5034,"total":1409.198,"start":22.44},"bullet276":{"mean":3.88384,"p50":3.6928,"p95":8.32602,"peak":21.1746,"total":1941.918,"start":3.28}},"t4":{"havok2025":{"mean":0.24668,"p50":0.2465,"p95":0.3419,"peak":0.5388,"total":123.338,"start":52.57},"jolt-forge":{"mean":0.93308,"p50":0.98635,"p95":1.22145,"peak":2.0624,"total":466.539,"start":21.66},"jolt-stock":{"mean":0.98473,"p50":1.0531,"p95":1.28384,"peak":1.6816,"total":492.363,"start":21.77}}},{"id":65,"cat":"Particle","name":"Particle Test","frames":1000,"t1":{"havok2025":{"mean":0.3448,"p50":0.28405,"p95":0.64377,"peak":7.79,"total":344.796,"start":0.28},"jolt-forge":{"mean":0.4175,"p50":0.3506,"p95":0.74441,"peak":8.6068,"total":417.5,"start":0.24},"jolt-stock":{"mean":0.67647,"p50":0.5304,"p95":1.06097,"peak":18.3877,"total":676.467,"start":0.24},"bullet276":{"mean":0.53474,"p50":0.5321,"p95":0.77733,"peak":33.7575,"total":534.741,"start":0.53}},"t4":{"havok2025":{"mean":0.35426,"p50":0.3305,"p95":0.68281,"peak":0.9007,"total":354.264,"start":0.64},"jolt-forge":{"mean":0.35583,"p50":0.34565,"p95":0.68055,"peak":0.7608,"total":355.826,"start":0.75},"jolt-stock":{"mean":0.54493,"p50":0.5264,"p95":1.02905,"peak":1.5583,"total":544.928,"start":0.4}}},{"id":66,"cat":"Compounds","name":"Simple compound shape falling","frames":200,"t1":{"havok2025":{"mean":0.00177,"p50":0.0018,"p95":0.0021,"peak":0.0081,"total":0.353,"start":0.19},"jolt-forge":{"mean":0.00287,"p50":0.0027,"p95":0.0038,"peak":0.0114,"total":0.574,"start":0.07},"jolt-stock":{"mean":0.00296,"p50":0.0027,"p95":0.00401,"peak":0.02,"total":0.593,"start":0.06},"bullet276":{"mean":0.00276,"p50":0.0032,"p95":0.0041,"peak":0.0077,"total":0.552,"start":0.42}},"t4":{"havok2025":{"mean":0.04172,"p50":0.04215,"p95":0.06082,"peak":0.0844,"total":8.344,"start":0.8},"jolt-forge":{"mean":0.01496,"p50":0.0145,"p95":0.0244,"peak":0.0582,"total":2.992,"start":0.28},"jolt-stock":{"mean":0.01524,"p50":0.0143,"p95":0.02512,"peak":0.0573,"total":3.048,"start":0.3}}},{"id":67,"cat":"Compounds","name":"1024 simple compound shapes falling into a basket","frames":400,"t1":{"havok2025":{"mean":1.65543,"p50":0.4857,"p95":6.06785,"peak":31.5278,"total":662.171,"start":26.29},"jolt-forge":{"mean":3.48642,"p50":1.05595,"p95":11.84461,"peak":22.6338,"total":1394.568,"start":11.65},"jolt-stock":{"mean":3.56738,"p50":0.9951,"p95":11.84131,"peak":19.4489,"total":1426.951,"start":12.2},"bullet276":{"mean":6.7643,"p50":1.85435,"p95":22.0401,"peak":42.7396,"total":2705.72,"start":2.76}},"t4":{"havok2025":{"mean":0.49221,"p50":0.26265,"p95":1.31872,"peak":5.4068,"total":196.885,"start":28.39},"jolt-forge":{"mean":1.21892,"p50":0.42315,"p95":3.69222,"peak":5.431,"total":487.568,"start":11.6},"jolt-stock":{"mean":1.22049,"p50":0.42745,"p95":3.60925,"peak":8.0575,"total":488.195,"start":12.56}}},{"id":68,"cat":"Compounds","name":"1024 complicated compound shapes falling into a basket","frames":400,"t1":{"havok2025":{"mean":0.27719,"p50":0.0718,"p95":0.77319,"peak":8.1158,"total":110.874,"start":30.43},"jolt-forge":{"mean":0.50058,"p50":0.1263,"p95":1.36918,"peak":13.8457,"total":200.233,"start":16.07},"jolt-stock":{"mean":0.49984,"p50":0.1396,"p95":1.49357,"peak":5.4727,"total":199.935,"start":6.92},"bullet276":{"mean":0.69954,"p50":0.22015,"p95":1.96872,"peak":7.2143,"total":279.818,"start":1.06}},"t4":{"havok2025":{"mean":0.15877,"p50":0.087,"p95":0.3995,"peak":0.8241,"total":63.509,"start":15.99},"jolt-forge":{"mean":0.27624,"p50":0.08705,"p95":0.82317,"peak":1.4964,"total":110.495,"start":7.02},"jolt-stock":{"mean":0.27128,"p50":0.09495,"p95":0.74888,"peak":1.3449,"total":108.512,"start":7.21}}},{"id":69,"cat":"Raycast","name":"200 rays on some shapes","frames":800,"t1":{"havok2025":{"mean":0.03796,"p50":0.0365,"p95":0.03961,"peak":0.4772,"total":30.367,"start":0.39},"jolt-forge":{"mean":0.03432,"p50":0.0347,"p95":0.03741,"peak":0.0883,"total":27.459,"start":0.22},"jolt-stock":{"mean":0.04959,"p50":0.0338,"p95":0.0351,"peak":3.7356,"total":39.672,"start":0.19},"bullet276":{"mean":0.23249,"p50":0.20855,"p95":0.23002,"peak":3.8289,"total":185.99,"start":0.46}},"t4":{"havok2025":{"mean":0.07219,"p50":0.0713,"p95":0.08471,"peak":0.2044,"total":57.75,"start":1.16},"jolt-forge":{"mean":0.04718,"p50":0.0471,"p95":0.055,"peak":0.0902,"total":37.742,"start":0.38},"jolt-stock":{"mean":0.04673,"p50":0.0468,"p95":0.0535,"peak":0.1243,"total":37.386,"start":0.37}}},{"id":70,"cat":"Raycast","name":"1000 rays moving over a mesh","frames":800,"t1":{"havok2025":{"mean":0.64662,"p50":0.5567,"p95":0.70836,"peak":8.6874,"total":517.297,"start":7.65},"jolt-forge":{"mean":0.93182,"p50":0.76735,"p95":1.45586,"peak":7.4323,"total":745.457,"start":2.17},"jolt-stock":{"mean":1.48578,"p50":1.27855,"p95":2.48616,"peak":12.3034,"total":1188.621,"start":2.17},"bullet276":{"mean":1.94606,"p50":1.64765,"p95":2.76248,"peak":23.086,"total":1556.847,"start":2.92}},"t4":{"havok2025":{"mean":0.61167,"p50":0.61115,"p95":0.67845,"peak":2.0061,"total":489.335,"start":7.76},"jolt-forge":{"mean":0.79265,"p50":0.7778,"p95":0.93626,"peak":2.0409,"total":634.121,"start":3.57},"jolt-stock":{"mean":1.36303,"p50":1.3439,"p95":1.6113,"peak":2.2564,"total":1090.424,"start":3.39}}},{"id":71,"cat":"Raycast","name":"1000 rays shooting across a mesh","frames":800,"t1":{"havok2025":{"mean":0.86675,"p50":0.66485,"p95":1.11559,"peak":34.2264,"total":693.404,"start":21.17},"jolt-forge":{"mean":1.61378,"p50":1.35505,"p95":2.54494,"peak":17.0838,"total":1291.026,"start":11.78},"jolt-stock":{"mean":2.72279,"p50":2.2073,"p95":5.60968,"peak":35.0489,"total":2178.232,"start":6.98},"bullet276":{"mean":2.5486,"p50":2.0664,"p95":5.70382,"peak":30.874,"total":2038.876,"start":7.8}},"t4":{"havok2025":{"mean":0.89727,"p50":0.8496,"p95":0.98645,"peak":9.079,"total":717.817,"start":27.33},"jolt-forge":{"mean":1.43281,"p50":1.3907,"p95":1.53887,"peak":6.392,"total":1146.246,"start":12.79},"jolt-stock":{"mean":2.5181,"p50":2.42575,"p95":2.93927,"peak":10.4962,"total":2014.479,"start":13.75}}},{"id":72,"cat":"Raycast","name":"1000 rays shooting across a mesh and some cylinders","frames":800,"t1":{"havok2025":{"mean":0.32189,"p50":0.22605,"p95":0.46236,"peak":7.157,"total":257.51,"start":60.15},"jolt-forge":{"mean":0.66763,"p50":0.50265,"p95":0.84734,"peak":8.716,"total":534.105,"start":30.95},"jolt-stock":{"mean":1.02334,"p50":0.7734,"p95":1.57779,"peak":8.5911,"total":818.668,"start":26.27},"bullet276":{"mean":4.27874,"p50":3.43285,"p95":9.1224,"peak":29.392,"total":3422.989,"start":8.41}},"t4":{"havok2025":{"mean":0.38942,"p50":0.3596,"p95":0.60801,"peak":2.1323,"total":311.539,"start":60.29},"jolt-forge":{"mean":0.57275,"p50":0.5155,"p95":0.76291,"peak":1.2461,"total":458.202,"start":19.4},"jolt-stock":{"mean":0.85148,"p50":0.76495,"p95":1.16731,"peak":2.1891,"total":681.182,"start":19.21}}},{"id":73,"cat":"Raycast","name":"1000 rays moving over a matrix of boxes","frames":800,"t1":{"havok2025":{"mean":0.08162,"p50":0.06515,"p95":0.13671,"peak":2.3036,"total":65.292,"start":3.98},"jolt-forge":{"mean":0.18707,"p50":0.17395,"p95":0.27012,"peak":5.7088,"total":149.654,"start":2.19},"jolt-stock":{"mean":0.23034,"p50":0.2131,"p95":0.33203,"peak":7.554,"total":184.273,"start":1.75},"bullet276":{"mean":0.75281,"p50":0.50335,"p95":1.4185,"peak":13.4192,"total":602.246,"start":5.88}},"t4":{"havok2025":{"mean":0.11883,"p50":0.1093,"p95":0.17378,"peak":1.9373,"total":95.063,"start":1.73},"jolt-forge":{"mean":0.16834,"p50":0.1748,"p95":0.26991,"peak":0.4684,"total":134.674,"start":1.41},"jolt-stock":{"mean":0.19725,"p50":0.2088,"p95":0.3224,"peak":0.5182,"total":157.799,"start":1.43}}},{"id":74,"cat":"Raycast","name":"1000 rays shooting into a matrix of boxes","frames":800,"t1":{"havok2025":{"mean":0.18681,"p50":0.1473,"p95":0.23861,"peak":9.1029,"total":149.452,"start":2.46},"jolt-forge":{"mean":0.40601,"p50":0.33265,"p95":0.44789,"peak":9.7951,"total":324.808,"start":1.88},"jolt-stock":{"mean":0.46543,"p50":0.4013,"p95":0.50391,"peak":8.5629,"total":372.343,"start":1.22},"bullet276":{"mean":1.81387,"p50":1.63145,"p95":3.25361,"peak":11.8679,"total":1451.098,"start":5.55}},"t4":{"havok2025":{"mean":0.19189,"p50":0.18795,"p95":0.24031,"peak":2.5402,"total":153.515,"start":2.49},"jolt-forge":{"mean":0.32226,"p50":0.32535,"p95":0.39951,"peak":1.4731,"total":257.808,"start":1.51},"jolt-stock":{"mean":0.39933,"p50":0.406,"p95":0.4993,"peak":0.7402,"total":319.461,"start":1.5}}}],"ablation":[{"t1":{"jolt-stock-sse2":{"mean":1.50074,"p50":1.2795,"p95":3.74277},"jolt-forge-stage3":{"mean":1.45838,"p50":1.24185,"p95":2.14817},"jolt-forge-stage4b":{"mean":1.50329,"p50":1.2365,"p95":4.24263}},"t4":{"jolt-stock-sse2":{"mean":0.59685,"p50":0.5831,"p95":0.69393},"jolt-forge-stage3":{"mean":0.58752,"p50":0.5813,"p95":0.6168},"jolt-forge-stage4b":{"mean":0.58671,"p50":0.58155,"p95":0.61113}},"id":24,"name":"10 pyramids of height 10","cat":"Performance-Pyramid"},{"t1":{"jolt-stock-sse2":{"mean":7.13821,"p50":6.1481,"p95":11.56201},"jolt-forge-stage3":{"mean":7.28437,"p50":6.1489,"p95":11.85533},"jolt-forge-stage4b":{"mean":7.33175,"p50":6.03025,"p95":13.00061}},"t4":{"jolt-stock-sse2":{"mean":2.64011,"p50":2.60745,"p95":2.78838},"jolt-forge-stage3":{"mean":3.50054,"p50":2.679,"p95":4.72128},"jolt-forge-stage4b":{"mean":2.4949,"p50":2.4695,"p95":2.62843}},"id":29,"name":"10 pyramids of height 20","cat":"Performance-Pyramid"},{"t1":{"jolt-stock-sse2":{"mean":21.10548,"p50":19.9427,"p95":31.17827},"jolt-forge-stage3":{"mean":19.54585,"p50":17.8849,"p95":30.04471},"jolt-forge-stage4b":{"mean":18.97265,"p50":17.04115,"p95":27.74098}},"t4":{"jolt-stock-sse2":{"mean":6.10235,"p50":5.97395,"p95":6.79019},"jolt-forge-stage3":{"mean":7.16652,"p50":5.79275,"p95":11.644},"jolt-forge-stage4b":{"mean":5.89065,"p50":5.7626,"p95":6.33331}},"id":34,"name":"10 pyramids of height 30","cat":"Performance-Pyramid"},{"t1":{"jolt-stock-sse2":{"mean":13.68993,"p50":14.88255,"p95":29.64568},"jolt-forge-stage3":{"mean":12.54337,"p50":14.6595,"p95":26.95302},"jolt-forge-stage4b":{"mean":12.04562,"p50":14.198,"p95":27.62944}},"t4":{"jolt-stock-sse2":{"mean":3.75696,"p50":4.5719,"p95":6.66426},"jolt-forge-stage3":{"mean":3.74629,"p50":4.49535,"p95":6.38801},"jolt-forge-stage4b":{"mean":3.55407,"p50":4.08555,"p95":6.09226}},"id":40,"name":"3200 falling boxes","cat":"Performance-Boxes"},{"t1":{"jolt-stock-sse2":{"mean":25.23668,"p50":26.6501,"p95":55.41223},"jolt-forge-stage3":{"mean":27.03562,"p50":25.63545,"p95":59.89639},"jolt-forge-stage4b":{"mean":24.86588,"p50":23.74845,"p95":57.5789}},"t4":{"jolt-stock-sse2":{"mean":7.53224,"p50":9.6433,"p95":17.55231},"jolt-forge-stage3":{"mean":6.34261,"p50":7.8064,"p95":11.52882},"jolt-forge-stage4b":{"mean":5.856,"p50":6.5084,"p95":10.65404}},"id":41,"name":"3200 falling boxes into a basket","cat":"Performance-Boxes"},{"t1":{"jolt-stock-sse2":{"mean":6.46345,"p50":6.74855,"p95":15.7575},"jolt-forge-stage3":{"mean":6.08417,"p50":6.40825,"p95":14.90137},"jolt-forge-stage4b":{"mean":6.34208,"p50":6.4875,"p95":15.77645}},"t4":{"jolt-stock-sse2":{"mean":2.0375,"p50":2.6999,"p95":3.70211},"jolt-forge-stage3":{"mean":2.04076,"p50":2.77885,"p95":3.60978},"jolt-forge-stage4b":{"mean":2.02053,"p50":2.72025,"p95":3.52317}},"id":44,"name":"1024 falling convex shapes into a basket","cat":"Performance-Convex"},{"t1":{"jolt-stock-sse2":{"mean":6.18342,"p50":5.3776,"p95":16.80688},"jolt-forge-stage3":{"mean":5.94065,"p50":4.60485,"p95":16.56457},"jolt-forge-stage4b":{"mean":6.21304,"p50":4.56665,"p95":17.12973}},"t4":{"jolt-stock-sse2":{"mean":1.86444,"p50":1.5501,"p95":4.2736},"jolt-forge-stage3":{"mean":1.82616,"p50":1.5691,"p95":4.07541},"jolt-forge-stage4b":{"mean":1.83043,"p50":1.5632,"p95":4.08162}},"id":46,"name":"1024 falling convex meshes","cat":"Performance-Convex"},{"t1":{"jolt-stock-sse2":{"mean":6.76236,"p50":5.03565,"p95":18.4511},"jolt-forge-stage3":{"mean":6.20631,"p50":4.2821,"p95":17.03141},"jolt-forge-stage4b":{"mean":6.02828,"p50":4.61895,"p95":16.11467}},"t4":{"jolt-stock-sse2":{"mean":1.89721,"p50":1.54495,"p95":4.29062},"jolt-forge-stage3":{"mean":1.85797,"p50":1.6439,"p95":4.10567},"jolt-forge-stage4b":{"mean":1.82935,"p50":1.5957,"p95":4.06438}},"id":47,"name":"1024 random falling convex meshes","cat":"Performance-Convex"},{"t1":{"jolt-stock-sse2":{"mean":3.81999,"p50":3.37225,"p95":8.75933},"jolt-forge-stage3":{"mean":2.42103,"p50":2.01215,"p95":6.4357},"jolt-forge-stage4b":{"mean":2.45515,"p50":2.05715,"p95":5.80403}},"t4":{"jolt-stock-sse2":{"mean":0.84482,"p50":0.8845,"p95":1.23027},"jolt-forge-stage3":{"mean":0.84746,"p50":0.8865,"p95":1.22082},"jolt-forge-stage4b":{"mean":0.84384,"p50":0.887,"p95":1.23078}},"id":48,"name":"Convex shapes falling Randomly on mesh","cat":"Performance-Mesh"},{"t1":{"jolt-stock-sse2":{"mean":3.6869,"p50":2.95685,"p95":7.53487},"jolt-forge-stage3":{"mean":3.86558,"p50":3.03765,"p95":8.88965},"jolt-forge-stage4b":{"mean":3.88746,"p50":3.04905,"p95":8.04908}},"t4":{"jolt-stock-sse2":{"mean":0.99262,"p50":0.9723,"p95":1.22681},"jolt-forge-stage3":{"mean":1.0138,"p50":1.00315,"p95":1.06003},"jolt-forge-stage4b":{"mean":1.00593,"p50":0.99815,"p95":1.04581}},"id":55,"name":"400 revolute joint chains of length 10","cat":"Performance-Joints"},{"t1":{"jolt-stock-sse2":{"mean":2.59174,"p50":2.04875,"p95":6.08617},"jolt-forge-stage3":{"mean":2.67075,"p50":2.122,"p95":5.99549},"jolt-forge-stage4b":{"mean":2.64356,"p50":2.11065,"p95":5.66247}},"t4":{"jolt-stock-sse2":{"mean":0.85862,"p50":0.8244,"p95":1.02785},"jolt-forge-stage3":{"mean":0.87172,"p50":0.84305,"p95":1.0324},"jolt-forge-stage4b":{"mean":0.87073,"p50":0.84025,"p95":1.05144}},"id":58,"name":"400 spherical joint chains of length 10","cat":"Performance-Joints"},{"t1":{"jolt-stock-sse2":{"mean":3.8432,"p50":1.07255,"p95":13.05887},"jolt-forge-stage3":{"mean":3.42228,"p50":0.9422,"p95":11.43183},"jolt-forge-stage4b":{"mean":3.45573,"p50":1.00195,"p95":12.89216}},"t4":{"jolt-stock-sse2":{"mean":1.11355,"p50":0.40665,"p95":3.33089},"jolt-forge-stage3":{"mean":1.15588,"p50":0.39375,"p95":3.46896},"jolt-forge-stage4b":{"mean":1.15172,"p50":0.4033,"p95":3.41122}},"id":67,"name":"1024 simple compound shapes falling into a basket","cat":"Compounds"},{"t1":{"jolt-stock-sse2":{"mean":0.58374,"p50":0.14265,"p95":1.53879},"jolt-forge-stage3":{"mean":0.52529,"p50":0.12395,"p95":1.38603},"jolt-forge-stage4b":{"mean":0.48018,"p50":0.12885,"p95":1.36741}},"t4":{"jolt-stock-sse2":{"mean":0.26238,"p50":0.08955,"p95":0.70765},"jolt-forge-stage3":{"mean":0.25818,"p50":0.08685,"p95":0.7778},"jolt-forge-stage4b":{"mean":0.25883,"p50":0.08125,"p95":0.77407}},"id":68,"name":"1024 complicated compound shapes falling into a basket","cat":"Compounds"},{"t1":{"jolt-stock-sse2":{"mean":1.53302,"p50":1.30375,"p95":3.45421},"jolt-forge-stage3":{"mean":0.90379,"p50":0.74695,"p95":1.13273},"jolt-forge-stage4b":{"mean":0.90044,"p50":0.74615,"p95":1.21023}},"t4":{"jolt-stock-sse2":{"mean":1.2685,"p50":1.26235,"p95":1.41421},"jolt-forge-stage3":{"mean":0.74491,"p50":0.74225,"p95":0.82242},"jolt-forge-stage4b":{"mean":0.74149,"p50":0.74015,"p95":0.82061}},"id":70,"name":"1000 rays moving over a mesh","cat":"Raycast"},{"t1":{"jolt-stock-sse2":{"mean":2.86589,"p50":2.2206,"p95":6.15001},"jolt-forge-stage3":{"mean":1.63963,"p50":1.35075,"p95":4.20311},"jolt-forge-stage4b":{"mean":1.732,"p50":1.35455,"p95":4.41052}},"t4":{"jolt-stock-sse2":{"mean":2.22455,"p50":2.1898,"p95":2.25903},"jolt-forge-stage3":{"mean":1.36861,"p50":1.33755,"p95":1.37981},"jolt-forge-stage4b":{"mean":1.37425,"p50":1.3417,"p95":1.39405}},"id":71,"name":"1000 rays shooting across a mesh","cat":"Raycast"},{"t1":{"jolt-stock-sse2":{"mean":0.22183,"p50":0.21195,"p95":0.32823},"jolt-forge-stage3":{"mean":0.19771,"p50":0.17305,"p95":0.26912},"jolt-forge-stage4b":{"mean":0.19567,"p50":0.17445,"p95":0.27091}},"t4":{"jolt-stock-sse2":{"mean":0.19596,"p50":0.2083,"p95":0.32061},"jolt-forge-stage3":{"mean":0.16606,"p50":0.17315,"p95":0.2689},"jolt-forge-stage4b":{"mean":0.16589,"p50":0.1735,"p95":0.2692}},"id":73,"name":"1000 rays moving over a matrix of boxes","cat":"Raycast"},{"t1":{"jolt-stock-sse2":{"mean":0.48861,"p50":0.4041,"p95":0.52078},"jolt-forge-stage3":{"mean":0.39067,"p50":0.323,"p95":0.40971},"jolt-forge-stage4b":{"mean":0.36798,"p50":0.3209,"p95":0.4011}},"t4":{"jolt-stock-sse2":{"mean":0.38953,"p50":0.3958,"p95":0.4839},"jolt-forge-stage3":{"mean":0.31597,"p50":0.319,"p95":0.3938},"jolt-forge-stage4b":{"mean":0.317,"p50":0.32095,"p95":0.3973}},"id":74,"name":"1000 rays shooting into a matrix of boxes","cat":"Raycast"}]};
+
+let mode = 't4';
+let scaleMode = 'log';
+let selectedCat = 'ALL';
+let winFilter = 'all';
+let sortKey = 'id';
+let sortDir = 1;
+
+function gmean(vals) {
+  const s = vals.reduce((acc, v) => acc + Math.log(Math.max(v, 1e-6)), 0);
+  return Math.exp(s / Math.max(vals.length, 1));
+}
+
+function fmtMs(v) {
+  if (v == null || !isFinite(v)) return '-';
+  if (v >= 10) return v.toFixed(2);
+  if (v >= 1) return v.toFixed(3);
+  return v.toFixed(4);
+}
+
+function ratioBadge(r, label) {
+  const cls = r >= 1.15 ? 'b-good' : (r >= 1.0 ? 'b-mid' : (r >= 0.85 ? 'b-warn' : 'b-bad'));
+  return `<span class="badge ${cls}">${label ? label + ' ' : ''}${r.toFixed(2)}×</span>`;
+}
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('btn4T').classList.toggle('active', m === 't4');
+  document.getElementById('btn1T').classList.toggle('active', m === 't1');
+  document.getElementById('catModeLbl').textContent = m === 't4' ? '4T 동종 4 P-core (0x3C0)' : '1T 단일 P-core (0x40)';
+  renderAll();
+}
+
+function setScale(s) {
+  scaleMode = s;
+  document.getElementById('scaleLog').classList.toggle('active', s === 'log');
+  document.getElementById('scaleLin').classList.toggle('active', s === 'lin');
+  renderCategoryChart();
+}
+
+function setWinFilter(f) {
+  winFilter = f;
+  document.getElementById('fltAll').classList.toggle('active', f === 'all');
+  document.getElementById('fltStock').classList.toggle('active', f === 'beat-stock');
+  document.getElementById('fltHavok').classList.toggle('active', f === 'beat-havok');
+  renderTable();
+}
+
+function toggleTheme() {
+  const root = document.documentElement;
+  const isDark = root.getAttribute('data-theme') === 'dark';
+  root.setAttribute('data-theme', isDark ? 'light' : 'dark');
+  document.getElementById('themeBtn').textContent = isDark ? '다크' : '라이트';
+}
+
+function renderMeta() {
+  const e = DATA.env;
+  const pills = [
+    `CPU: ${e.cpu}`,
+    `OS: ${e.os}`,
+    `1T Affinity: ${e.affinity_1t}`,
+    `4T Affinity: ${e.affinity_4t}`,
+    `반복: ${e.repeats}회 ${e.aggregation}`,
+    `슬립: OFF (allow_sleep=${e.allow_sleep})`,
+    `시나리오: ${DATA.demos.length}종 전원 PASS`
+  ];
+  document.getElementById('metaPills').innerHTML = pills.map(p => `<span class="pill">${p}</span>`).join('');
+}
+
+function renderKpis() {
+  const engs = mode === 't4' ? ['havok2025', 'jolt-forge', 'jolt-stock'] : ['havok2025', 'jolt-forge', 'jolt-stock', 'bullet276'];
+  const totals = {}, gms = {};
+  for (const e of engs) {
+    totals[e] = DATA.demos.reduce((s, d) => s + d[mode][e].total, 0) / 1000.0;
+    gms[e] = gmean(DATA.demos.map(d => d[mode][e].mean));
+  }
+  const sfGm = gms['jolt-stock'] / gms['jolt-forge'];
+  const sfTotPct = ((totals['jolt-stock'] - totals['jolt-forge']) / totals['jolt-stock']) * 100;
+  const winStock = DATA.demos.filter(d => d[mode]['jolt-forge'].mean < d[mode]['jolt-stock'].mean).length;
+  const winHavok = DATA.demos.filter(d => d[mode]['jolt-forge'].mean < d[mode]['havok2025'].mean).length;
+  const rayDemos = DATA.demos.filter(d => d.cat === 'Raycast');
+  const raySf = gmean(rayDemos.map(d => d[mode]['jolt-stock'].mean)) / gmean(rayDemos.map(d => d[mode]['jolt-forge'].mean));
+
+  const cards = [
+    {
+      label: `Jolt Forge vs Stock (${mode === 't4' ? '4T' : '1T'})`,
+      val: `${sfGm.toFixed(3)}×`,
+      color: 'var(--forge)',
+      desc: `기하평균 우위 · <strong>${winStock}/75</strong> 승리 · 총 시간 ${totals['jolt-stock'].toFixed(1)}s → <strong>${totals['jolt-forge'].toFixed(1)}s (-${sfTotPct.toFixed(1)}%)</strong>`
+    },
+    {
+      label: `Raycast 6종 가속 (${mode === 't4' ? '4T' : '1T'})`,
+      val: `${raySf.toFixed(2)}×`,
+      color: 'var(--good)',
+      desc: `메시 레이캐스트 최대 <strong>1.76×</strong> · Particle Test <strong>${mode === 't4' ? '1.53× (Havok 동률)' : '1.62×'}</strong>`
+    },
+    {
+      label: `Havok 2025 기준선 (${mode === 't4' ? '4T' : '1T'})`,
+      val: `${gms['havok2025'].toFixed(4)} ms`,
+      color: 'var(--havok)',
+      desc: `총 ${totals['havok2025'].toFixed(2)}s · Jolt Forge가 <strong>${winHavok}/75</strong> 추월 (Basic/Joints/Welding)`
+    },
+    mode === 't1'
+      ? {
+          label: 'Bullet 2.76 (x64 1T 기준)',
+          val: `${(gms['bullet276'] / gms['jolt-forge']).toFixed(2)}×`,
+          color: 'var(--bullet)',
+          desc: `Jolt Forge가 Bullet 대비 기하평균 <strong>${(gms['bullet276'] / gms['jolt-forge']).toFixed(2)}×</strong> 빠름 (${totals['bullet276'].toFixed(1)}s → ${totals['jolt-forge'].toFixed(1)}s)`
+        }
+      : {
+          label: '1T → 4T 멀티스레드 총 가속',
+          val: `${(DATA.demos.reduce((s, d) => s + d.t1['jolt-forge'].total, 0) / DATA.demos.reduce((s, d) => s + d.t4['jolt-forge'].total, 0)).toFixed(2)}×`,
+          color: 'var(--stock)',
+          desc: `Jolt Forge 85.4s → 33.1s (<strong>Demo 41 4.58×</strong>, Demo 55 3.55×) · Havok 2.49×`
+        }
+  ];
+
+  document.getElementById('kpiGrid').innerHTML = cards.map(c => `
+    <div class="kpi">
+      <div class="kpi-label">${c.label}</div>
+      <div class="kpi-val" style="color:${c.color}">${c.val}</div>
+      <div class="kpi-desc">${c.desc}</div>
+    </div>
+  `).join('');
+}
+
+function renderCategoryChart() {
+  const catOrder = [];
+  for (const d of DATA.demos) if (!catOrder.includes(d.cat)) catOrder.push(d.cat);
+  const engs = mode === 't4'
+    ? [['havok2025', 'Havok 2025', 'var(--havok)'], ['jolt-forge', 'Jolt Forge', 'var(--forge)'], ['jolt-stock', 'Jolt Stock', 'var(--stock)']]
+    : [['havok2025', 'Havok 2025', 'var(--havok)'], ['jolt-forge', 'Jolt Forge', 'var(--forge)'], ['jolt-stock', 'Jolt Stock', 'var(--stock)'], ['bullet276', 'Bullet 2.76', 'var(--bullet)']];
+
+  const rows = catOrder.map(cat => {
+    const items = DATA.demos.filter(d => d.cat === cat);
+    const vals = {};
+    for (const [k] of engs) vals[k] = gmean(items.map(d => d[mode][k].mean));
+    return { cat, count: items.length, vals };
+  });
+
+  const allVals = rows.flatMap(r => engs.map(([k]) => r.vals[k]));
+  const maxVal = Math.max(...allVals);
+  const minLog = Math.log10(0.004);
+  const maxLog = Math.log10(Math.max(maxVal * 1.15, 1));
+
+  function barPct(v) {
+    if (scaleMode === 'lin') return Math.max(1.5, (v / maxVal) * 100);
+    const lv = Math.log10(Math.max(v, 0.004));
+    return Math.max(3, ((lv - minLog) / (maxLog - minLog)) * 100);
+  }
+
+  document.getElementById('catChart').innerHTML = rows.map(r => {
+    const sf = r.vals['jolt-stock'] / r.vals['jolt-forge'];
+    const hf = r.vals['havok2025'] / r.vals['jolt-forge'];
+    const barsHtml = engs.map(([k, lbl, col]) => `
+      <div class="bar-line">
+        <span class="bar-lbl">${lbl}</span>
+        <div class="bar-track"><div class="bar-fill" style="width:${barPct(r.vals[k]).toFixed(1)}%;background:${col}"></div></div>
+        <span class="bar-num">${fmtMs(r.vals[k])} ms</span>
+      </div>
+    `).join('');
+    return `
+      <div class="chart-row">
+        <div class="chart-cat">${r.cat}<small>${r.count}개 시나리오</small></div>
+        <div class="bars">${barsHtml}</div>
+        <div class="chart-badges">
+          ${ratioBadge(sf, 'vs Stock')}
+          ${ratioBadge(hf, 'vs Havok')}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderAblation() {
+  const rows = DATA.ablation.map(a => {
+    const st = a[mode]['jolt-stock-sse2'].mean;
+    const s3 = a[mode]['jolt-forge-stage3'].mean;
+    const s4 = a[mode]['jolt-forge-stage4b'].mean;
+    const rTot = st / s4;
+    const r43 = s3 / s4;
+    return `
+      <tr>
+        <td>${a.id}</td>
+        <td class="left">${a.name}</td>
+        <td>${fmtMs(st)}</td>
+        <td>${fmtMs(s3)}</td>
+        <td class="${s4 <= st ? 'win-cell' : ''}">${fmtMs(s4)}</td>
+        <td>${ratioBadge(r43, '')}</td>
+        <td>${ratioBadge(rTot, '')}</td>
+      </tr>
+    `;
+  }).join('');
+
+  document.getElementById('ablationTable').innerHTML = `
+    <thead>
+      <tr>
+        <th>#</th>
+        <th class="left">시나리오 (${mode === 't4' ? '4T' : '1T'})</th>
+        <th>Stock</th>
+        <th>Stage 3</th>
+        <th>Stage 4B</th>
+        <th>4B/S3</th>
+        <th>4B/Stock</th>
+      </tr>
+    </thead>
+    <tbody>${rows}</tbody>
+  `;
+}
+
+function renderScaling() {
+  const ids = [34, 40, 41, 42, 43, 47, 55, 58, 60, 67];
+  const byId = Object.fromEntries(DATA.demos.map(d => [d.id, d]));
+  const rows = ids.map(id => {
+    const d = byId[id];
+    const hk = d.t1.havok2025.mean / d.t4.havok2025.mean;
+    const jf = d.t1['jolt-forge'].mean / d.t4['jolt-forge'].mean;
+    const js = d.t1['jolt-stock'].mean / d.t4['jolt-stock'].mean;
+    return `
+      <tr>
+        <td>${id}</td>
+        <td class="left">${d.name}</td>
+        <td>${hk.toFixed(2)}×</td>
+        <td class="win-cell">${jf.toFixed(2)}×</td>
+        <td>${js.toFixed(2)}×</td>
+      </tr>
+    `;
+  }).join('');
+
+  document.getElementById('scalingTable').innerHTML = `
+    <thead>
+      <tr>
+        <th>#</th>
+        <th class="left">고부하 씬 1T → 4T (4 P-core) 스케일링</th>
+        <th>Havok</th>
+        <th>Jolt Forge</th>
+        <th>Jolt Stock</th>
+      </tr>
+    </thead>
+    <tbody>${rows}</tbody>
+  `;
+}
+
+function renderChips() {
+  const cats = ['ALL'];
+  for (const d of DATA.demos) if (!cats.includes(d.cat)) cats.push(d.cat);
+  document.getElementById('catChips').innerHTML = cats.map(c =>
+    `<button class="chip ${selectedCat === c ? 'active' : ''}" onclick="selectCat('${c}')">${c === 'ALL' ? '전체 (75)' : c}</button>`
+  ).join('');
+}
+
+function selectCat(c) {
+  selectedCat = c;
+  renderChips();
+  renderTable();
+}
+
+function sortBy(key) {
+  if (sortKey === key) sortDir *= -1;
+  else { sortKey = key; sortDir = key === 'id' ? 1 : -1; }
+  renderTable();
+}
+
+function renderTable() {
+  const q = (document.getElementById('searchBox').value || '').trim().toLowerCase();
+  let items = DATA.demos.filter(d => {
+    if (selectedCat !== 'ALL' && d.cat !== selectedCat) return false;
+    if (q && !d.name.toLowerCase().includes(q) && !d.cat.toLowerCase().includes(q) && String(d.id) !== q) return false;
+    const jf = d[mode]['jolt-forge'].mean;
+    if (winFilter === 'beat-stock' && !(jf < d[mode]['jolt-stock'].mean)) return false;
+    if (winFilter === 'beat-havok' && !(jf < d[mode]['havok2025'].mean)) return false;
+    return true;
+  });
+
+  function getVal(d, k) {
+    if (k === 'id') return d.id;
+    if (k === 'frames') return d.frames;
+    if (k === 'havok') return d[mode].havok2025.mean;
+    if (k === 'forge') return d[mode]['jolt-forge'].mean;
+    if (k === 'stock') return d[mode]['jolt-stock'].mean;
+    if (k === 'bullet') return d.t1.bullet276.mean;
+    if (k === 'sf') return d[mode]['jolt-stock'].mean / d[mode]['jolt-forge'].mean;
+    if (k === 'hf') return d[mode].havok2025.mean / d[mode]['jolt-forge'].mean;
+    if (k === 'scale') return d.t1['jolt-forge'].mean / d.t4['jolt-forge'].mean;
+    return d.id;
+  }
+
+  items.sort((a, b) => (getVal(a, sortKey) - getVal(b, sortKey)) * sortDir);
+  document.getElementById('rowCountLbl').textContent = `표시 중: ${items.length} / ${DATA.demos.length}종`;
+
+  const arrow = k => sortKey === k ? `<span class="sort-ind">${sortDir > 0 ? '▲' : '▼'}</span>` : '';
+
+  const rowsHtml = items.map(d => {
+    const hk = d[mode].havok2025.mean;
+    const jf = d[mode]['jolt-forge'].mean;
+    const js = d[mode]['jolt-stock'].mean;
+    const bt = d.t1.bullet276.mean;
+    const sf = js / jf;
+    const hf = hk / jf;
+    const sc = d.t1['jolt-forge'].mean / d.t4['jolt-forge'].mean;
+    const minEng = mode === 't4' ? Math.min(hk, jf, js) : Math.min(hk, jf, js, bt);
+    return `
+      <tr>
+        <td>${d.id}</td>
+        <td class="left"><span style="color:var(--muted);font-size:11.5px">${d.cat}</span></td>
+        <td class="left"><strong>${d.name}</strong></td>
+        <td>${d.frames}</td>
+        <td class="${hk === minEng ? 'win-cell' : ''}">${fmtMs(hk)}</td>
+        <td class="${jf === minEng ? 'win-cell' : ''}">${fmtMs(jf)}</td>
+        <td class="${js === minEng ? 'win-cell' : ''}">${fmtMs(js)}</td>
+        <td class="${mode === 't1' && bt === minEng ? 'win-cell' : ''}" style="${mode === 't4' ? 'opacity:0.55' : ''}">${fmtMs(bt)}</td>
+        <td>${ratioBadge(sf, '')}</td>
+        <td>${ratioBadge(hf, '')}</td>
+        <td>${sc.toFixed(2)}×</td>
+      </tr>
+    `;
+  }).join('');
+
+  document.getElementById('fullTable').innerHTML = `
+    <thead>
+      <tr>
+        <th onclick="sortBy('id')">#${arrow('id')}</th>
+        <th class="left">카테고리</th>
+        <th class="left">시나리오</th>
+        <th onclick="sortBy('frames')">프레임${arrow('frames')}</th>
+        <th onclick="sortBy('havok')" style="color:var(--havok)">Havok${arrow('havok')}</th>
+        <th onclick="sortBy('forge')" style="color:var(--forge)">Jolt-Forge${arrow('forge')}</th>
+        <th onclick="sortBy('stock')" style="color:var(--stock)">Jolt-Stock${arrow('stock')}</th>
+        <th onclick="sortBy('bullet')" style="color:var(--bullet)">Bullet(1T)${arrow('bullet')}</th>
+        <th onclick="sortBy('sf')">Forge/Stock${arrow('sf')}</th>
+        <th onclick="sortBy('hf')">Forge/Havok${arrow('hf')}</th>
+        <th onclick="sortBy('scale')">4T배율${arrow('scale')}</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  `;
+}
+
+function renderAll() {
+  renderKpis();
+  renderCategoryChart();
+  renderAblation();
+  renderScaling();
+  renderTable();
+}
+
+renderMeta();
+renderChips();
+renderAll();
+</script>
+</body>
+</html>

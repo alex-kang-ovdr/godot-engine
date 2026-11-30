@@ -372,3 +372,4 @@ C:\Users\taru0\AppData\Local\Programs\Python\Python313\python.exe d:\Github\GoDo
 
 - 원자료: `HavokProfile/results/{jolt,havok,jolt-batch,havok-batch,jolt-custom-batch,havok-custom-batch}/summary.csv`, `result.json`
 - 시각 증거(폭파 전/중/후 스크린샷 20장): `HavokProfile/results/evidence/`
+- **연계 표준 벤치마크 (75종 4-엔진 비교)**: `D:\HavokSDK\PhysicsTests` 75종 시나리오에 `Havok 2025.1.1`, `Jolt (Forge-Refactoring-Physics c5d16751)`, `Jolt (Godot 4.7.2 Stock ed003ce5)`, `Bullet 2.76`을 통합 실측한 상세 리포트는 [PHYSICSTESTS_4ENGINE_BENCHMARK.md](PHYSICSTESTS_4ENGINE_BENCHMARK.md) 및 [인터랙티브 웹 대시보드](physicstests_4engine_dashboard.html)를 참조하세요.
