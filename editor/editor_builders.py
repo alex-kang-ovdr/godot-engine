@@ -74,6 +74,18 @@ def make_translations(target, source, env):
     category = os.path.basename(target_h).split("_")[0]
     sorted_paths = sorted([src.abspath for src in source], key=lambda path: os.path.splitext(os.path.basename(path))[0])
 
+    # Opt-in PlayForge slim web editor translation filtering (no-op unless env vars are set)
+    skip_doc_xl = os.environ.get("PLAYFORGE_SKIP_DOC_TRANSLATIONS", "").strip().lower() in ("1", "true", "yes")
+    allowed_locales_raw = os.environ.get("PLAYFORGE_EDITOR_LOCALES", "").strip()
+    if skip_doc_xl and category == "doc":
+        sorted_paths = []
+    elif allowed_locales_raw:
+        allowed_locales = {loc.strip() for loc in allowed_locales_raw.split(",") if loc.strip()}
+        sorted_paths = [
+            p for p in sorted_paths
+            if os.path.splitext(os.path.basename(p))[0] in allowed_locales
+        ]
+
     xl_names = []
     msgfmt = env.Detect("msgfmt")
     if not msgfmt:
