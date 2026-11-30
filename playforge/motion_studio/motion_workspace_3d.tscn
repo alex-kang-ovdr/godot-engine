@@ -1,0 +1,47 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://motion_workspace_3d.gd" id="1_ws"]
+[ext_resource type="Script" path="res://addons/playforge_motion/ui/motion_viewport_stage.gd" id="2_stage"]
+
+[sub_resource type="Environment" id="Environment_ws"]
+background_mode = 1
+background_color = Color(0.086, 0.145, 0.18, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.72, 0.81, 0.84, 1)
+ambient_light_energy = 0.65
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_floor"]
+size = Vector2(36, 36)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_floor"]
+albedo_color = Color(0.075, 0.13, 0.16, 1)
+roughness = 0.94
+
+[node name="MotionWorkspace3D" type="Node3D"]
+script = ExtResource("1_ws")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_ws")
+
+[node name="KeyLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.848048, -0.356822, 0.391904, 0, 0.739631, 0.673013, -0.529919, -0.570747, 0.627242, 0, 4.5, 0)
+light_color = Color(0.97, 0.95, 0.89, 1)
+light_energy = 1.15
+shadow_enabled = true
+
+[node name="FillLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.819152, 0.178606, -0.545007, 0, 0.951057, 0.309017, 0.573576, 0.253132, -0.779059, 0, 3.2, 0)
+light_color = Color(0.56, 0.75, 0.8, 1)
+light_energy = 0.35
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.005, 0)
+mesh = SubResource("PlaneMesh_floor")
+surface_material_override/0 = SubResource("StandardMaterial3D_floor")
+
+[node name="PlayForgeMotionPreview3D" type="Node3D" parent="."]
+script = ExtResource("2_stage")
+
+[node name="RuntimeCamera3D" type="Camera3D" parent="."]
+transform = Transform3D(0.921061, -0.0998334, 0.376402, 0, 0.966798, 0.255541, -0.389418, -0.235369, 0.89048, 1.35, 1.85, 3.25)
+fov = 42.0

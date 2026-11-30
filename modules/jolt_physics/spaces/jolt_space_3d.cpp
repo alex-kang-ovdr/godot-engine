@@ -30,12 +30,15 @@
 
 #include "jolt_space_3d.h"
 
+#include "core/object/worker_thread_pool.h"
+
 #include "../joints/jolt_joint_3d.h"
 #include "../jolt_physics_server_3d.h"
 #include "../jolt_project_settings.h"
 #include "../misc/jolt_stream_wrappers.h"
 #include "../objects/jolt_area_3d.h"
 #include "../objects/jolt_body_3d.h"
+#include "../shapes/jolt_custom_shape_type.h"
 #include "../shapes/jolt_shape_3d.h"
 #include "jolt_body_activation_listener_3d.h"
 #include "jolt_contact_listener_3d.h"
@@ -49,6 +52,7 @@
 
 #include <Jolt/Physics/Collision/CollideShapeVsShapePerLeaf.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Physics/PhysicsScene.h>
 
 namespace {
@@ -78,10 +82,36 @@ void JoltSpace3D::_pre_step(float p_step) {
 	const JPH::BodyID *active_rigid_bodies = physics_system->GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
 	const JPH::uint32 active_rigid_body_count = physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
 
-	for (JPH::uint32 i = 0; i < active_rigid_body_count; i++) {
-		JPH::Body *jolt_body = lock_iface.TryGetBody(active_rigid_bodies[i]);
-		JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
-		object->pre_step(p_step);
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	if (active_rigid_body_count >= 512 && wtp != nullptr) {
+		constexpr JPH::uint32 CHUNK_SIZE = 256;
+		struct PreStepCtx {
+			const JPH::BodyLockInterface *lock_iface;
+			const JPH::BodyID *bodies;
+			JPH::uint32 count;
+			float step;
+		} ctx{ &lock_iface, active_rigid_bodies, active_rigid_body_count, p_step };
+
+		const int num_chunks = (int)((active_rigid_body_count + CHUNK_SIZE - 1) / CHUNK_SIZE);
+		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
+				[](void *p_ud, uint32_t p_idx) {
+					const PreStepCtx *c = static_cast<const PreStepCtx *>(p_ud);
+					const JPH::uint32 start = p_idx * CHUNK_SIZE;
+					const JPH::uint32 end = MIN(start + CHUNK_SIZE, c->count);
+					for (JPH::uint32 i = start; i < end; ++i) {
+						JPH::Body *jolt_body = c->lock_iface->TryGetBody(c->bodies[i]);
+						JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
+						object->pre_step(c->step);
+					}
+				},
+				&ctx, num_chunks, -1, true, SNAME("JoltPreStep"));
+		wtp->wait_for_group_task_completion(gid);
+	} else {
+		for (JPH::uint32 i = 0; i < active_rigid_body_count; i++) {
+			JPH::Body *jolt_body = lock_iface.TryGetBody(active_rigid_bodies[i]);
+			JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
+			object->pre_step(p_step);
+		}
 	}
 
 	const JPH::BodyID *active_soft_bodies = physics_system->GetActiveBodiesUnsafe(JPH::EBodyType::SoftBody);
@@ -134,6 +164,9 @@ JoltSpace3D::JoltSpace3D(JPH::JobSystem *p_job_system, JPH::TempAllocator *p_tem
 	settings.mUseBodyPairContactCache = JoltProjectSettings::body_pair_contact_cache_enabled;
 	settings.mAllowSleeping = JoltProjectSettings::sleep_allowed;
 
+	last_solver_vel_steps = settings.mNumVelocitySteps;
+	last_solver_pos_steps = settings.mNumPositionSteps;
+
 	physics_system->SetPhysicsSettings(settings);
 	physics_system->SetGravity(JPH::Vec3::sZero());
 	physics_system->SetContactListener(contact_listener);
@@ -158,6 +191,13 @@ JoltSpace3D::JoltSpace3D(JPH::JobSystem *p_job_system, JPH::TempAllocator *p_tem
 	physics_system->SetCombineRestitution([](const JPH::Body &p_body1, const JPH::SubShapeID &p_sub_shape_id1, const JPH::Body &p_body2, const JPH::SubShapeID &p_sub_shape_id2) {
 		return CLAMP(p_body1.GetRestitution() + p_body2.GetRestitution(), 0.0f, 1.0f);
 	});
+
+	// Stage 5C-1: Inform Jolt that OVERRIDE_USER_DATA is a pure pass-through DecoratedShape,
+	// non-sensor SetSimCollideBodyVsBody delegates straight to sDefaultSimCollideBodyVsBody,
+	// and JoltContactListener3D does not override OnContactValidate.
+	JPH::g_playforge_passthrough_decorated_subtype.store((uint8_t)JoltCustomShapeSubType::OVERRIDE_USER_DATA, std::memory_order_relaxed);
+	JPH::g_playforge_default_non_sensor_collide.store(true, std::memory_order_relaxed);
+	JPH::g_playforge_skip_contact_validate.store(true, std::memory_order_relaxed);
 }
 
 JoltSpace3D::~JoltSpace3D() {
@@ -193,7 +233,48 @@ void JoltSpace3D::step(float p_step) {
 
 	_pre_step(p_step);
 
+	if ((JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed) & 4) != 0) {
+		const JPH::uint32 active_rb = physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+		const JPH::uint base_vel = (JPH::uint)JoltProjectSettings::simulation_velocity_steps;
+		const JPH::uint base_pos = (JPH::uint)JoltProjectSettings::simulation_position_steps;
+		// Preserve stock (10 vel / 2 pos) up to 11,999 active bodies (100% bit-exact for normal/large scenes).
+		// Only engage velocity step scaling (6 vel, keeping pos_steps = 2 for clean stacking & sleep) on mega-scale (>= 12k) spikes.
+		const JPH::uint target_vel = (active_rb >= 12000U) ? MIN(base_vel, 6U) : base_vel;
+		const JPH::uint target_pos = base_pos;
+		if (target_vel != last_solver_vel_steps || target_pos != last_solver_pos_steps) {
+			JPH::PhysicsSettings settings = physics_system->GetPhysicsSettings();
+			settings.mNumVelocitySteps = target_vel;
+			settings.mNumPositionSteps = target_pos;
+			physics_system->SetPhysicsSettings(settings);
+			last_solver_vel_steps = target_vel;
+			last_solver_pos_steps = target_pos;
+		}
+	}
+
 	const JPH::EPhysicsUpdateError update_error = physics_system->Update(p_step, 1, temp_allocator, job_system);
+
+	if (unlikely(JPH::g_playforge_jolt_profile.load(std::memory_order_relaxed))) {
+		static uint64_t prof_tick = 0;
+		const auto &p = JPH::g_playforge_last_step_profile;
+		const int64_t t_end = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		if (p.active_rb >= 1000 && (prof_tick % 10 == 0 || (prof_tick >= 25 && prof_tick <= 65 && prof_tick % 5 == 0))) {
+			const double total_ms = (t_end - p.t_start_ns) * 1e-6;
+			const double find_ms = (p.t_find_end_ns - p.t_start_ns) * 1e-6;
+			const double fin_ms = (p.t_fin_end_ns - p.t_find_end_ns) * 1e-6;
+			const double vel_ms = (p.t_vel_end_ns - p.t_fin_end_ns) * 1e-6;
+			const double int_ms = (p.t_int_end_ns - p.t_vel_end_ns) * 1e-6;
+			const double pos_ms = (p.t_pos_end_ns - p.t_int_end_ns) * 1e-6;
+			const double rest_ms = (t_end - p.t_pos_end_ns) * 1e-6;
+			print_line(vformat("JOLT_PROF tick=%d total=%.2fms [find=%.2f fin=%.2f vel=%.2f int=%.2f pos=%.2f rest=%.2f] active=%d contacts=%d islands=%d max_isl=%d(can_sleep=%d, contacts=%d) steps=%d/%d",
+					(int64_t)prof_tick, total_ms, find_ms, fin_ms, vel_ms, int_ms, pos_ms, rest_ms,
+					(int64_t)p.active_rb, (int64_t)p.num_contacts, (int64_t)p.num_islands,
+					(int64_t)p.max_island_bodies, (int64_t)p.can_sleep_in_max_island, (int64_t)p.max_island_contacts,
+					(int64_t)last_solver_vel_steps, (int64_t)last_solver_pos_steps));
+		}
+		if (p.active_rb >= 1000) {
+			prof_tick++;
+		}
+	}
 
 	if ((update_error & JPH::EPhysicsUpdateError::ManifoldCacheFull) != JPH::EPhysicsUpdateError::None) {
 		WARN_PRINT_ONCE(vformat("Jolt Physics manifold cache exceeded capacity and contacts were ignored. "
@@ -429,11 +510,27 @@ JPH::Body *JoltSpace3D::add_object(const JoltObject3D &p_object, const JPH::Soft
 void JoltSpace3D::remove_object(const JPH::BodyID &p_jolt_id) {
 	JPH::BodyInterface &body_iface = get_body_iface();
 
+	JPH::AABox wake_bounds;
+	bool should_wake_neighbors = false;
+
 	if (!pending_objects_sleeping.erase_unordered(p_jolt_id) && !pending_objects_awake.erase_unordered(p_jolt_id)) {
+		if (JoltPhysicsServer3D::get_singleton()->is_active() && physics_system->GetNumBodies() > 1) {
+			const JPH::BodyLockRead lock(physics_system->GetBodyLockInterfaceNoLock(), p_jolt_id);
+			if (lock.SucceededAndIsInBroadPhase() && !lock.GetBody().IsSensor()) {
+				wake_bounds = lock.GetBody().GetWorldSpaceBounds();
+				wake_bounds.ExpandBy(JPH::Vec3::sReplicate(0.05f));
+				should_wake_neighbors = true;
+			}
+		}
 		body_iface.RemoveBody(p_jolt_id);
 	}
 
 	body_iface.DestroyBody(p_jolt_id);
+
+	// Stage 5B safety: wake resting/sleeping bodies whose support was just removed (prevents floating towers/debris).
+	if (should_wake_neighbors) {
+		body_iface.ActivateBodiesInAABox(wake_bounds, JPH::BroadPhaseLayerFilter(), JPH::ObjectLayerFilter());
+	}
 
 	// If we're never going to step this space, like in the editor viewport, we need to manually clean up Jolt's broad phase instead, otherwise performance can degrade when doing things like switching scenes.
 	// We'll never actually have zero bodies in any space though, since we always have the default area, so we check if there's one or fewer left instead.

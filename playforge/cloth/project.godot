@@ -1,0 +1,19 @@
+; PlayForge Cloth Phase 1 demo and headless verification project.
+config_version=5
+
+[application]
+config/name="PlayForge Cloth — Phase 1 BoneCloth Lab"
+run/main_scene="res://demo/cloth_lab.tscn"
+run/flush_stdout_on_print=true
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+
+[physics]
+common/physics_ticks_per_second=60
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+anti_aliasing/quality/msaa_3d=2

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="880" viewBox="0 0 1280 880" role="img" aria-labelledby="title description">
+  <title id="title">PlayForge Motion Studio v0.3 작업 흐름 — 수정안, 검증, Journal, Replay, Bake</title>
+  <desc id="description">다중 키 편집, IK draft, Agent와 MCP의 수정안은 공통 Controller의 Preview 검증을 거쳐 한 번의 Journal 트랜잭션으로 적용됩니다. Journal snapshot은 Review와 Replay에 사용되며 Fork 후 수정안으로 돌아올 수 있습니다. 준비된 그래프 snapshot을 Bake하면 편집 가능한 클립을 새 트랜잭션으로 추가하거나 FBX와 독립 Godot 씬으로 저장할 수 있습니다. 파일 출력 receipt는 출처를 기록하고 Undo는 이미 내보낸 파일을 삭제하지 않습니다.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9" fill="none" stroke="#b3d1b6" stroke-width="1.6"/></marker>
+    <marker id="data-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9" fill="none" stroke="#93b5c1" stroke-width="1.6"/></marker>
+    <style>
+      text{font-family:"Noto Sans CJK KR","Noto Sans KR",Inter,Arial,sans-serif;fill:#e7eee8}
+      .title{font-size:29px;font-weight:700;letter-spacing:-.6px}
+      .heading{font-size:23px;font-weight:700;letter-spacing:-.4px}
+      .body{font-size:17px;fill:#c8d5d5}
+      .small{font-size:14px;fill:#a8bfc3}
+      .label{font-size:12px;font-weight:700;letter-spacing:1.5px;fill:#9eb6bd}
+      .sage{fill:#b3d1b6}.amber{fill:#dcc183}
+      .box{fill:#182b33;stroke:#354b52;stroke-width:1.4}
+      .action{fill:none;stroke:#b3d1b6;stroke-width:2;marker-end:url(#arrow)}
+      .data{fill:none;stroke:#93b5c1;stroke-width:1.8;stroke-dasharray:6 5;marker-end:url(#data-arrow)}
+    </style>
+  </defs>
+  <rect width="1280" height="880" rx="18" fill="#101d23"/>
+  <text x="44" y="38" class="label sage">PLAYFORGE / AUTHORING WORKFLOW</text>
+  <text x="1236" y="38" class="small" text-anchor="end">v0.3.0 · GODOT ADDON</text>
+  <text x="44" y="81" class="title">수정안을 확인하고, 작업을 기록하고, 과정을 다시 편집합니다.</text>
+  <path d="M44 110H76" class="action"/><text x="88" y="115" class="small">명령 · 상태 변경</text>
+  <path d="M282 110H314" class="data"/><text x="326" y="115" class="small">읽기 전용 snapshot · 포즈 데이터</text>
+
+  <rect x="44" y="144" width="376" height="124" rx="12" class="box"/>
+  <text x="66" y="171" class="label">01 / ANIMATION ASSETS</text>
+  <text x="66" y="204" class="heading">다중 키 편집</text>
+  <text x="66" y="233" class="body">이동 · 값 변경 · 복제 · 삭제</text>
+  <text x="66" y="255" class="small">선택한 키 ID를 하나의 명령으로 처리</text>
+  <rect x="452" y="144" width="376" height="124" rx="12" class="box"/>
+  <text x="474" y="171" class="label">02 / MOTION NETWORK</text>
+  <text x="474" y="204" class="heading">IK draft · 포즈 미리보기</text>
+  <text x="474" y="233" class="body">Root–Mid–Tip · Target · Pole · 영향도</text>
+  <text x="474" y="255" class="small">체인 설정과 도달 상태를 확인</text>
+  <rect x="860" y="144" width="376" height="124" rx="12" class="box"/>
+  <text x="882" y="171" class="label">03 / AGENT + MCP</text>
+  <text x="882" y="204" class="heading">Agent 수정안</text>
+  <text x="882" y="233" class="body">의미 명령 묶음 + 기준 revision</text>
+  <text x="882" y="255" class="small">UI와 같은 Controller로 Preview / Apply</text>
+  <path d="M232 268V309" class="action"/>
+  <path d="M640 268V309" class="action"/>
+  <path d="M1048 268V309" class="action"/>
+
+  <rect x="44" y="314" width="1192" height="112" rx="12" fill="#294238" stroke="#7f9f85" stroke-width="1.4"/>
+  <text x="66" y="342" class="label sage">SHARED PREVIEW / CONTROLLER VALIDATION</text>
+  <text x="66" y="375" class="heading">공통 검증 → 변경 내용과 포즈 확인</text>
+  <text x="66" y="405" class="body">명령 · 키 범위 · IK 체인 · 파라미터 · revision 검사. Preview는 문서와 작업 이력을 바꾸지 않습니다.</text>
+  <path d="M394 426V475" class="action"/>
+  <text x="410" y="458" class="small sage">Apply</text>
+  <path d="M1010 480V432" class="action"/>
+  <text x="1026" y="458" class="small sage">Fork → 수정안</text>
+
+  <rect x="44" y="480" width="700" height="132" rx="12" class="box"/>
+  <text x="66" y="508" class="label sage">ONE AUTHORING TRANSACTION</text>
+  <text x="66" y="542" class="heading">Journal에 기록 · Undo / Redo</text>
+  <text x="66" y="572" class="body">명령 · diff · snapshot · 부모 commit · 작업 출처</text>
+  <text x="66" y="597" class="small">한 번 적용한 편집 묶음을 한 번에 되돌리고 다시 적용</text>
+  <rect x="784" y="480" width="452" height="132" rx="12" class="box"/>
+  <text x="806" y="508" class="label">REVIEW / PROCESS REPLAY</text>
+  <text x="806" y="542" class="heading">단계 선택 · 비교 · 다시보기</text>
+  <text x="806" y="572" class="body">과거 snapshot에서 Fork하여 이어서 편집</text>
+  <text x="806" y="597" class="small">원래 분기를 보존하며 중간 단계를 수정</text>
+  <path d="M744 548H779" class="data"/>
+
+  <path d="M394 612V674" class="data"/>
+  <text x="410" y="646" class="small">선택한 snapshot + 고정 파라미터</text>
+  <rect x="44" y="680" width="700" height="132" rx="12" class="box"/>
+  <text x="66" y="708" class="label sage">PREPARED GRAPH / SAMPLED MOTION</text>
+  <text x="66" y="741" class="heading">Graph Bake → 편집 가능한 클립</text>
+  <text x="66" y="771" class="body">Clip · Blend · Layer · Two-bone IK → 본별 TRS 키</text>
+  <text x="66" y="796" class="small">준비된 불변 snapshot 재사용 · 새 clip 추가도 한 트랜잭션</text>
+  <path d="M44 746H24V548H39" class="action"/>
+  <rect x="784" y="680" width="452" height="132" rx="12" fill="#2b302b" stroke="#687e68" stroke-width="1.4"/>
+  <text x="806" y="708" class="label amber">NATIVE OUTPUT / FILE RECEIPT</text>
+  <text x="806" y="741" class="heading">FBX · Library · Graph Scene</text>
+  <text x="806" y="771" class="body">개별 클립 또는 Bake 결과를 파일로 저장</text>
+  <text x="806" y="796" class="small">출처 hash · commit · revision · 실제 파일 receipt</text>
+  <path d="M744 746H779" class="data"/>
+
+  <path d="M44 836H1236" stroke="#354b52"/>
+  <text x="44" y="861" class="small">저작 Undo는 문서 상태를 복원합니다. 내보낸 파일은 유지되며, Graph Scene은 고정 파라미터로 샘플링한 독립 AnimationPlayer 씬입니다.</text>
+</svg>

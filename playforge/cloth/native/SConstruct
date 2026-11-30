@@ -1,0 +1,70 @@
+import os
+import sys
+
+from SCons.Errors import UserError
+from SCons.Script import ARGUMENTS, Action, Default, SConscript
+
+
+API_VERSION = "4.7"
+
+
+def get_godot_cpp_dir():
+	godot_cpp_dir = os.environ.get("GODOT_CPP_DIR")
+	if not godot_cpp_dir:
+		raise UserError("Set GODOT_CPP_DIR to a compatible godot-cpp checkout")
+	godot_cpp_dir = os.path.abspath(godot_cpp_dir)
+	if not os.path.isfile(os.path.join(godot_cpp_dir, "SConstruct")):
+		raise UserError("GODOT_CPP_DIR does not contain godot-cpp/SConstruct: {}".format(godot_cpp_dir))
+	return godot_cpp_dir
+
+
+def write_descriptor(target, source, env):
+	descriptor = """[configuration]
+entry_symbol = "playforge_cloth_library_init"
+compatibility_minimum = "4.7"
+
+[libraries]
+windows.debug.x86_64 = "res://addons/playforge_cloth/bin/playforge_cloth.windows.template_debug.x86_64.dll"
+"""
+	with open(target[0].abspath, "w", encoding="utf-8", newline="\n") as descriptor_file:
+		descriptor_file.write(descriptor)
+	return 0
+
+
+def write_scan_ignore(target, source, env):
+	with open(target[0].abspath, "w", encoding="utf-8", newline="\n") as ignore_file:
+		ignore_file.write("")
+	return 0
+
+
+if sys.platform != "win32":
+	raise UserError("PlayForgeCloth native extension is currently configured for Windows x86_64")
+if ARGUMENTS.get("platform", "windows") != "windows" or ARGUMENTS.get("arch", "x86_64") != "x86_64" or ARGUMENTS.get("target", "template_debug") != "template_debug":
+	raise UserError("PlayForgeCloth native extension currently supports platform=windows arch=x86_64 target=template_debug")
+
+godot_cpp_dir = get_godot_cpp_dir()
+env = SConscript(os.path.join(godot_cpp_dir, "SConstruct"), {"api_version": API_VERSION})
+lib_env = env.Clone()
+for flag_key in ("CCFLAGS", "CXXFLAGS"):
+	lib_env[flag_key] = [f for f in lib_env.get(flag_key, []) if f not in ("/Od", "/RTC1")]
+lib_env.Append(CXXFLAGS=["/O2", "/Oi", "/fp:fast"])
+
+output_dir = os.path.normpath(os.path.join("..", "addons", "playforge_cloth", "bin"))
+os.makedirs(output_dir, exist_ok=True)
+library = lib_env.SharedLibrary(
+	os.path.join(output_dir, "playforge_cloth{}{}".format(lib_env["suffix"], lib_env["SHLIBSUFFIX"])),
+	["cloth_solver_backend.cpp", "mesh_cloth_backend.cpp", "playforge_cloth_world.cpp", "register_types.cpp"],
+)
+lib_env.NoCache(library)
+
+descriptor = lib_env.Command(
+	os.path.normpath(os.path.join("..", "addons", "playforge_cloth", "playforge_cloth.gdextension")),
+	library,
+	Action(write_descriptor, "Generating $TARGET after the PlayForgeCloth library links"),
+)
+scan_ignore = lib_env.Command(
+	os.path.join(output_dir, ".gdignore"),
+	descriptor,
+	Action(write_scan_ignore, "Ignoring native output directory during automatic project scans"),
+)
+Default(scan_ignore)

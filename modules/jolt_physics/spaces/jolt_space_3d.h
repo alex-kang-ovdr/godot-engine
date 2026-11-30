@@ -78,6 +78,9 @@ class JoltSpace3D {
 
 	float last_step = 0.0f;
 
+	JPH::uint last_solver_vel_steps = 0;
+	JPH::uint last_solver_pos_steps = 0;
+
 	uint16_t default_area_changed_count = 0;
 
 	bool active = false;

@@ -18,9 +18,14 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideConvexVsTriangles.h>
 #include <Jolt/Physics/Collision/ManifoldBetweenTwoFaces.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/SimShapeFilterWrapper.h>
 #include <Jolt/Physics/Collision/InternalEdgeRemovingCollector.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Physics/Constraints/CalculateSolverSteps.h>
 #include <Jolt/Physics/Constraints/ConstraintPart/AxisConstraintPart.h>
 #include <Jolt/Physics/DeterminismLog.h>
@@ -182,6 +187,11 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	JPH_ASSERT(inDeltaTime >= 0.0f);
 
 	// Sync point for the broadphase. This will allow it to do clean up operations without having any mutexes locked yet.
+	const bool pf_prof = g_playforge_jolt_profile.load(std::memory_order_relaxed);
+	if (pf_prof) {
+		g_playforge_last_step_profile = PlayForgeStepProfile{};
+		g_playforge_last_step_profile.t_start_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
 	mBroadPhase->FrameSync();
 
 	// If there are no active bodies (and no step listener to wake them up) or there's no time delta
@@ -504,6 +514,8 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 			// This job will prepare the position update of all active bodies
 			step.mPreIntegrateVelocity = inJobSystem->CreateJob("PreIntegrateVelocity", cColorPreIntegrateVelocity, [&context, &step]()
 				{
+					if (g_playforge_jolt_profile.load(std::memory_order_relaxed))
+						g_playforge_last_step_profile.t_vel_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 					context.mPhysicsSystem->JobPreIntegrateVelocity(&context, &step);
 
 					JobHandle::sRemoveDependencies(step.mIntegrateVelocity);
@@ -540,6 +552,8 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 			// This job will update the positions and velocities for all bodies that need continuous collision detection
 			step.mResolveCCDContacts = inJobSystem->CreateJob("ResolveCCDContacts", cColorResolveCCDContacts, [&context, &step]()
 				{
+					if (g_playforge_jolt_profile.load(std::memory_order_relaxed))
+						g_playforge_last_step_profile.t_int_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 					context.mPhysicsSystem->JobResolveCCDContacts(&context, &step);
 
 					JobHandle::sRemoveDependencies(step.mSolvePositionConstraints);
@@ -567,6 +581,8 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 			// The soft body prepare job will create other jobs if needed
 			step.mSoftBodyPrepare = inJobSystem->CreateJob("SoftBodyPrepare", cColorSoftBodyPrepare, [&context, &step]()
 				{
+					if (g_playforge_jolt_profile.load(std::memory_order_relaxed))
+						g_playforge_last_step_profile.t_pos_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 					context.mPhysicsSystem->JobSoftBodyPrepare(&context, &step);
 				}, max_concurrency); // depends on: solve position constraints.
 
@@ -973,8 +989,10 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 		}
 		else
 		{
-			// Lockless loop to get the next body pair from the pairs buffer
+			// Lockless loop to get the next body pair(s) from the pairs buffer
 			const PhysicsUpdateContext *context = ioStep->mContext;
+			const bool batch_claim = (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 1) != 0;
+			const uint32 max_q = ioStep->mMaxBodyPairsPerQueue;
 			int first_read_queue_idx = read_queue_idx;
 			for (;;)
 			{
@@ -984,7 +1002,8 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 				uint32 pair_idx = queue.mReadIdx;
 
 				// If the pair hasn't been written yet
-				if (pair_idx >= queue.mWriteIdx)
+				uint32 write_idx = queue.mWriteIdx;
+				if (pair_idx >= write_idx)
 				{
 					// Go to the next queue
 					read_queue_idx = (read_queue_idx + 1) % ioStep->mBodyPairQueues.size();
@@ -994,6 +1013,7 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 					{
 						// Collect information from the contact allocator and accumulate it in the step.
 						sFinalizeContactAllocator(*ioStep, contact_allocator);
+						mContactManager.AddContactPointsCount(contact_allocator.mNumContactPoints);
 
 						// Mark this job as inactive
 						ioStep->mActiveFindCollisionJobs.fetch_and(~PhysicsUpdateContext::JobMask(1 << inJobIndex), memory_order_release);
@@ -1008,15 +1028,34 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 					continue;
 				}
 
-				// Copy the body pair out of the buffer
-				const BodyPair bp = context->mBodyPairs[read_queue_idx * ioStep->mMaxBodyPairsPerQueue + pair_idx % ioStep->mMaxBodyPairsPerQueue];
-
-				// Mark this pair as taken
-				if (queue.mReadIdx.compare_exchange_strong(pair_idx, pair_idx + 1))
+				if (batch_claim)
 				{
-					// Process the actual body pair
-					ProcessBodyPair(contact_allocator, bp);
-					break;
+					uint32 avail = write_idx - pair_idx;
+					uint32 batch = avail > 8u ? 8u : avail;
+					BodyPair local_pairs[8];
+					const BodyPair *q_base = context->mBodyPairs + read_queue_idx * max_q;
+					for (uint32 k = 0; k < batch; ++k)
+						local_pairs[k] = q_base[(pair_idx + k) % max_q];
+
+					if (queue.mReadIdx.compare_exchange_strong(pair_idx, pair_idx + batch))
+					{
+						for (uint32 k = 0; k < batch; ++k)
+							ProcessBodyPair(contact_allocator, local_pairs[k]);
+						break;
+					}
+				}
+				else
+				{
+					// Copy the body pair out of the buffer
+					const BodyPair bp = context->mBodyPairs[read_queue_idx * max_q + pair_idx % max_q];
+
+					// Mark this pair as taken
+					if (queue.mReadIdx.compare_exchange_strong(pair_idx, pair_idx + 1))
+					{
+						// Process the actual body pair
+						ProcessBodyPair(contact_allocator, bp);
+						break;
+					}
 				}
 			}
 		}
@@ -1043,6 +1082,463 @@ void PhysicsSystem::sDefaultSimCollideBodyVsBody(const Body &inBody1, const Body
 		CollisionDispatch::sCollideShapeVsShape(inBody1.GetShape(), inBody2.GetShape(), Vec3::sOne(), Vec3::sOne(), inCenterOfMassTransform1, inCenterOfMassTransform2, part1, part2, ioCollideShapeSettings, ioCollector, inShapeFilter);
 	}
 }
+
+namespace
+{
+// Stage 6C: Direct analytical Sphere/Capsule/Box narrowphase colliders (zero GJK/EPA, zero virtual dispatch, zero 67KB stack)
+static constexpr float cPlayForgeCapsuleProjSlop = 0.08715574f; // sin(5 deg), matches CapsuleShape
+
+static JPH_INLINE bool sCollideSphereVsSphereDirect(
+	const SphereShape *inS1,
+	const SphereShape *inS2,
+	Mat44Arg inTransform2,
+	float inMaxSep,
+	RVec3Arg inBaseOffset,
+	ContactManifold &outManifold)
+{
+	const float r1 = inS1->GetRadius();
+	const float r2 = inS2->GetRadius();
+	const float r_sum = r1 + r2;
+	const float max_dist = r_sum + inMaxSep;
+	const Vec3 c2 = inTransform2.GetTranslation();
+	const float dist_sq = c2.LengthSq();
+	if (dist_sq > max_dist * max_dist)
+		return false;
+
+	const float dist = std::sqrt(dist_sq);
+	const Vec3 normal = (dist > 1.0e-6f) ? (c2 / dist) : Vec3::sAxisY();
+	outManifold.mBaseOffset = inBaseOffset;
+	outManifold.mWorldSpaceNormal = normal;
+	outManifold.mPenetrationDepth = r_sum - dist;
+	outManifold.mSubShapeID1 = SubShapeID();
+	outManifold.mSubShapeID2 = SubShapeID();
+	outManifold.mRelativeContactPointsOn1.clear();
+	outManifold.mRelativeContactPointsOn2.clear();
+	outManifold.mRelativeContactPointsOn1.push_back(normal * r1);
+	outManifold.mRelativeContactPointsOn2.push_back(c2 - normal * r2);
+	return true;
+}
+
+static JPH_INLINE bool sCollideSphereVsCapsuleDirect(
+	const SphereShape *inSphere,
+	const CapsuleShape *inCapsule,
+	Mat44Arg inSphereXf,
+	Mat44Arg inCapsuleXf,
+	bool inSwapOrder,
+	float inMaxSep,
+	RVec3Arg inBaseOffset,
+	ContactManifold &outManifold)
+{
+	const float rS = inSphere->GetRadius();
+	const float rC = inCapsule->GetRadius();
+	const float hC = inCapsule->GetHalfHeightOfCylinder();
+	const Vec3 cS = inSphereXf.GetTranslation();
+	const Vec3 cC = inCapsuleXf.GetTranslation();
+	const Vec3 uC = inCapsuleXf.GetColumn3(1);
+
+	const float t = Clamp((cS - cC).Dot(uC), -hC, hC);
+	const Vec3 qC = cC + uC * t;
+	const Vec3 diff = qC - cS; // Sphere -> Capsule
+	const float r_sum = rS + rC;
+	const float max_dist = r_sum + inMaxSep;
+	const float dist_sq = diff.LengthSq();
+	if (dist_sq > max_dist * max_dist)
+		return false;
+
+	const float dist = std::sqrt(dist_sq);
+	Vec3 n = (dist > 1.0e-6f) ? (diff / dist) : uC.GetNormalizedPerpendicular();
+	Vec3 pS = cS + n * rS;
+	Vec3 pC = qC - n * rC;
+
+	outManifold.mBaseOffset = inBaseOffset;
+	outManifold.mPenetrationDepth = r_sum - dist;
+	outManifold.mSubShapeID1 = SubShapeID();
+	outManifold.mSubShapeID2 = SubShapeID();
+	outManifold.mRelativeContactPointsOn1.clear();
+	outManifold.mRelativeContactPointsOn2.clear();
+	if (inSwapOrder)
+	{
+		outManifold.mWorldSpaceNormal = -n;
+		outManifold.mRelativeContactPointsOn1.push_back(pC);
+		outManifold.mRelativeContactPointsOn2.push_back(pS);
+	}
+	else
+	{
+		outManifold.mWorldSpaceNormal = n;
+		outManifold.mRelativeContactPointsOn1.push_back(pS);
+		outManifold.mRelativeContactPointsOn2.push_back(pC);
+	}
+	return true;
+}
+
+// Returns: 0 = separated, 1 = hit (outManifold filled), -1 = deep interior fallback to generic
+static JPH_INLINE int sCollideSphereVsBoxDirect(
+	const SphereShape *inSphere,
+	const BoxShape *inBox,
+	Mat44Arg inSphereXf,
+	Mat44Arg inBoxXf,
+	bool inSwapOrder,
+	float inMaxSep,
+	RVec3Arg inBaseOffset,
+	ContactManifold &outManifold)
+{
+	const float rS = inSphere->GetRadius();
+	const Vec3 he = inBox->GetHalfExtent();
+	const float crB = inBox->GetConvexRadius();
+	const Vec3 inner_he = Vec3::sMax(he - Vec3::sReplicate(crB), Vec3::sZero());
+
+	const Mat44 inv_box = inBoxXf.InversedRotationTranslation();
+	const Vec3 p_local = inv_box * inSphereXf.GetTranslation();
+	const Vec3 q_local = Vec3::sClamp(p_local, -inner_he, inner_he);
+	const Vec3 diff = q_local - p_local; // Sphere -> Box
+	const float r_eff = rS + crB;
+	const float max_dist = r_eff + inMaxSep;
+	const float dist_sq = diff.LengthSq();
+	if (dist_sq > max_dist * max_dist)
+		return 0;
+	if (dist_sq <= 1.0e-12f)
+		return -1;
+
+	const float dist = std::sqrt(dist_sq);
+	const Vec3 n_local = diff / dist;
+	const Vec3 pS_world = inBoxXf * (p_local + n_local * rS);
+	const Vec3 pB_world = inBoxXf * (q_local - n_local * crB);
+	const Vec3 n_world = inBoxXf.Multiply3x3(n_local);
+
+	outManifold.mBaseOffset = inBaseOffset;
+	outManifold.mPenetrationDepth = r_eff - dist;
+	outManifold.mSubShapeID1 = SubShapeID();
+	outManifold.mSubShapeID2 = SubShapeID();
+	outManifold.mRelativeContactPointsOn1.clear();
+	outManifold.mRelativeContactPointsOn2.clear();
+	if (inSwapOrder)
+	{
+		outManifold.mWorldSpaceNormal = -n_world;
+		outManifold.mRelativeContactPointsOn1.push_back(pB_world);
+		outManifold.mRelativeContactPointsOn2.push_back(pS_world);
+	}
+	else
+	{
+		outManifold.mWorldSpaceNormal = n_world;
+		outManifold.mRelativeContactPointsOn1.push_back(pS_world);
+		outManifold.mRelativeContactPointsOn2.push_back(pB_world);
+	}
+	return 1;
+}
+
+static JPH_INLINE bool sCollideCapsuleVsCapsuleDirect(
+	const CapsuleShape *inC1,
+	const CapsuleShape *inC2,
+	Mat44Arg inTransform1,
+	Mat44Arg inTransform2,
+	float inMaxSep,
+	float inManifoldTol,
+	RVec3Arg inBaseOffset,
+	ContactManifold &outManifold)
+{
+	const float r1 = inC1->GetRadius();
+	const float h1 = inC1->GetHalfHeightOfCylinder();
+	const float r2 = inC2->GetRadius();
+	const float h2 = inC2->GetHalfHeightOfCylinder();
+	const float r_sum = r1 + r2;
+	const float max_dist = r_sum + inMaxSep;
+	const float max_dist_sq = max_dist * max_dist;
+
+	const Vec3 c2 = inTransform2.GetTranslation();
+	// Quick bounding-sphere reject before segment math
+	const float bs_r = h1 + h2 + max_dist;
+	if (c2.LengthSq() > bs_r * bs_r)
+		return false;
+
+	const Vec3 u1 = inTransform1.GetColumn3(1);
+	const Vec3 u2 = inTransform2.GetColumn3(1);
+
+	const float b = u1.Dot(u2);
+	const float e1 = u1.Dot(c2);
+	const float e2 = u2.Dot(c2);
+	const float denom = 1.0f - b * b;
+
+	float s, t;
+	if (denom > 1.0e-5f)
+	{
+		s = Clamp((e1 - b * e2) / denom, -h1, h1);
+		t = b * s - e2;
+		if (t < -h2)
+		{
+			t = -h2;
+			s = Clamp(e1 + b * t, -h1, h1);
+		}
+		else if (t > h2)
+		{
+			t = h2;
+			s = Clamp(e1 + b * t, -h1, h1);
+		}
+	}
+	else
+	{
+		// Parallel capsule axes: pick midpoint of overlap interval
+		const float s_b0 = e1 - b * h2;
+		const float s_b1 = e1 + b * h2;
+		const float lo = max(-h1, min(s_b0, s_b1));
+		const float hi = min(h1, max(s_b0, s_b1));
+		s = (lo <= hi) ? (0.5f * (lo + hi)) : Clamp(e1, -h1, h1);
+		t = Clamp(b * s - e2, -h2, h2);
+	}
+
+	const Vec3 p_seg = u1 * s;
+	const Vec3 q_seg = c2 + u2 * t;
+	const Vec3 diff = q_seg - p_seg; // 1 -> 2
+	const float dist_sq = diff.LengthSq();
+	if (dist_sq > max_dist_sq)
+		return false;
+
+	const float dist = std::sqrt(dist_sq);
+	const Vec3 normal = (dist > 1.0e-6f) ? (diff / dist) : u1.GetNormalizedPerpendicular();
+
+	outManifold.mBaseOffset = inBaseOffset;
+	outManifold.mWorldSpaceNormal = normal;
+	outManifold.mPenetrationDepth = r_sum - dist;
+	outManifold.mSubShapeID1 = SubShapeID();
+	outManifold.mSubShapeID2 = SubShapeID();
+	outManifold.mRelativeContactPointsOn1.clear();
+	outManifold.mRelativeContactPointsOn2.clear();
+
+	// 2-point manifold when both capsule axes are nearly perpendicular to normal and parallel to each other
+	if (std::fabs(u1.Dot(normal)) < cPlayForgeCapsuleProjSlop
+		&& std::fabs(u2.Dot(normal)) < cPlayForgeCapsuleProjSlop
+		&& std::fabs(b) > 0.985f)
+	{
+		const float s_b0 = (c2 - u2 * h2).Dot(u1);
+		const float s_b1 = (c2 + u2 * h2).Dot(u1);
+		const float s_lo = max(-h1, min(s_b0, s_b1));
+		const float s_hi = min(h1, max(s_b0, s_b1));
+		if (s_hi - s_lo > 1.0e-3f)
+		{
+			const Vec3 p_lo = u1 * s_lo + normal * r1;
+			const float t_lo = Clamp((u1 * s_lo - c2).Dot(u2), -h2, h2);
+			const Vec3 q_lo = c2 + u2 * t_lo - normal * r2;
+
+			const Vec3 p_hi = u1 * s_hi + normal * r1;
+			const float t_hi = Clamp((u1 * s_hi - c2).Dot(u2), -h2, h2);
+			const Vec3 q_hi = c2 + u2 * t_hi - normal * r2;
+
+			if ((p_lo - q_lo).Dot(normal) >= -inManifoldTol && (p_hi - q_hi).Dot(normal) >= -inManifoldTol)
+			{
+				outManifold.mRelativeContactPointsOn1.push_back(p_lo);
+				outManifold.mRelativeContactPointsOn2.push_back(q_lo);
+				outManifold.mRelativeContactPointsOn1.push_back(p_hi);
+				outManifold.mRelativeContactPointsOn2.push_back(q_hi);
+				return true;
+			}
+		}
+	}
+
+	outManifold.mRelativeContactPointsOn1.push_back(p_seg + normal * r1);
+	outManifold.mRelativeContactPointsOn2.push_back(q_seg - normal * r2);
+	return true;
+}
+
+// Returns: 0 = separated, 1 = hit (outManifold filled), -1 = segment enters inner box core (fallback to generic)
+static JPH_INLINE int sCollideCapsuleVsBoxDirect(
+	const CapsuleShape *inCapsule,
+	const BoxShape *inBox,
+	Mat44Arg inCapXf,
+	Mat44Arg inBoxXf,
+	bool inSwapOrder,
+	float inMaxSep,
+	float inManifoldTol,
+	RVec3Arg inBaseOffset,
+	ContactManifold &outManifold)
+{
+	const float rC = inCapsule->GetRadius();
+	const float hC = inCapsule->GetHalfHeightOfCylinder();
+	const Vec3 he = inBox->GetHalfExtent();
+	const float crB = inBox->GetConvexRadius();
+	const Vec3 inner_he = Vec3::sMax(he - Vec3::sReplicate(crB), Vec3::sZero());
+	const float r_eff = rC + crB;
+	const float max_dist = r_eff + inMaxSep;
+
+	const Mat44 inv_box = inBoxXf.InversedRotationTranslation();
+	const Vec3 C = inv_box * inCapXf.GetTranslation();
+	const Vec3 d = inv_box.Multiply3x3(inCapXf.GetColumn3(1));
+
+	// Fast AABB reject in box local space
+	const Vec3 seg_ext = d.Abs() * hC;
+	const Vec3 expanded = he + Vec3::sReplicate(rC + inMaxSep);
+	if (C.GetX() - seg_ext.GetX() > expanded.GetX() || C.GetX() + seg_ext.GetX() < -expanded.GetX()
+		|| C.GetY() - seg_ext.GetY() > expanded.GetY() || C.GetY() + seg_ext.GetY() < -expanded.GetY()
+		|| C.GetZ() - seg_ext.GetZ() > expanded.GetZ() || C.GetZ() + seg_ext.GetZ() < -expanded.GetZ())
+		return 0;
+
+	// Exact piecewise-quadratic minimization of distSq(C + s*d, [-inner_he, +inner_he]) over s in [-hC, +hC]
+	float ts[8];
+	ts[0] = -hC;
+	ts[1] = hC;
+	int n = 2;
+	const float cf[3] = { C.GetX(), C.GetY(), C.GetZ() };
+	const float df[3] = { d.GetX(), d.GetY(), d.GetZ() };
+	const float hf[3] = { inner_he.GetX(), inner_he.GetY(), inner_he.GetZ() };
+
+	for (int k = 0; k < 3; ++k)
+	{
+		if (std::fabs(df[k]) > 1.0e-6f)
+		{
+			const float inv_dk = 1.0f / df[k];
+			const float s_neg = (-hf[k] - cf[k]) * inv_dk;
+			if (s_neg > -hC && s_neg < hC)
+				ts[n++] = s_neg;
+			const float s_pos = (hf[k] - cf[k]) * inv_dk;
+			if (s_pos > -hC && s_pos < hC)
+				ts[n++] = s_pos;
+		}
+	}
+	for (int i = 1; i < n; ++i)
+	{
+		const float key = ts[i];
+		int j = i - 1;
+		while (j >= 0 && ts[j] > key)
+		{
+			ts[j + 1] = ts[j];
+			--j;
+		}
+		ts[j + 1] = key;
+	}
+
+	float best_d2 = FLT_MAX;
+	Vec3 best_P = Vec3::sZero();
+	Vec3 best_Q = Vec3::sZero();
+
+	for (int i = 0; i < n - 1; ++i)
+	{
+		const float a = ts[i];
+		const float b = ts[i + 1];
+		if (b - a <= 1.0e-7f)
+			continue;
+		const float mid = 0.5f * (a + b);
+		float A = 0.0f, B = 0.0f;
+		bool any_outside = false;
+		for (int k = 0; k < 3; ++k)
+		{
+			const float pm = cf[k] + mid * df[k];
+			if (pm > hf[k])
+			{
+				const float off = cf[k] - hf[k];
+				A += df[k] * df[k];
+				B += off * df[k];
+				any_outside = true;
+			}
+			else if (pm < -hf[k])
+			{
+				const float off = cf[k] + hf[k];
+				A += df[k] * df[k];
+				B += off * df[k];
+				any_outside = true;
+			}
+		}
+		if (!any_outside)
+			return -1; // Segment passes inside inner box core -> fallback to generic GJK/EPA
+
+		const float s_opt = (A > 1.0e-12f) ? Clamp(-B / A, a, b) : a;
+		const Vec3 P_cand = C + d * s_opt;
+		const Vec3 Q_cand = Vec3::sClamp(P_cand, -inner_he, inner_he);
+		const float d2 = (P_cand - Q_cand).LengthSq();
+		if (d2 < best_d2)
+		{
+			best_d2 = d2;
+			best_P = P_cand;
+			best_Q = Q_cand;
+		}
+	}
+
+	if (best_d2 > max_dist * max_dist)
+		return 0;
+	if (best_d2 <= 1.0e-12f)
+		return -1;
+
+	const float dist = std::sqrt(best_d2);
+	const Vec3 n_local = (best_Q - best_P) / dist; // Capsule -> Box
+	const Vec3 n_world = inBoxXf.Multiply3x3(n_local);
+
+	outManifold.mBaseOffset = inBaseOffset;
+	outManifold.mWorldSpaceNormal = inSwapOrder ? -n_world : n_world;
+	outManifold.mPenetrationDepth = r_eff - dist;
+	outManifold.mSubShapeID1 = SubShapeID();
+	outManifold.mSubShapeID2 = SubShapeID();
+	outManifold.mRelativeContactPointsOn1.clear();
+	outManifold.mRelativeContactPointsOn2.clear();
+
+	auto emit_point = [&](Vec3Arg pCapLocal, Vec3Arg pBoxLocal) {
+		const Vec3 pCapW = inBoxXf * pCapLocal;
+		const Vec3 pBoxW = inBoxXf * pBoxLocal;
+		if (inSwapOrder)
+		{
+			outManifold.mRelativeContactPointsOn1.push_back(pBoxW);
+			outManifold.mRelativeContactPointsOn2.push_back(pCapW);
+		}
+		else
+		{
+			outManifold.mRelativeContactPointsOn1.push_back(pCapW);
+			outManifold.mRelativeContactPointsOn2.push_back(pBoxW);
+		}
+	};
+
+	// 2-point manifold when capsule lies nearly parallel to a flat box face
+	if (std::fabs(d.Dot(n_local)) < cPlayForgeCapsuleProjSlop)
+	{
+		const float nx = std::fabs(n_local.GetX());
+		const float ny = std::fabs(n_local.GetY());
+		const float nz = std::fabs(n_local.GetZ());
+		int ax = -1;
+		if (nx > 0.996f) ax = 0;
+		else if (ny > 0.996f) ax = 1;
+		else if (nz > 0.996f) ax = 2;
+
+		if (ax >= 0)
+		{
+			float s_lo = -hC, s_hi = hC;
+			const int lat[2] = { (ax + 1) % 3, (ax + 2) % 3 };
+			for (int m = 0; m < 2; ++m)
+			{
+				const int k = lat[m];
+				if (std::fabs(df[k]) > 1.0e-6f)
+				{
+					float t1 = (-hf[k] - cf[k]) / df[k];
+					float t2 = (hf[k] - cf[k]) / df[k];
+					if (t1 > t2) std::swap(t1, t2);
+					s_lo = max(s_lo, t1);
+					s_hi = min(s_hi, t2);
+				}
+				else if (std::fabs(cf[k]) > hf[k] + r_eff)
+				{
+					s_lo = 1.0f;
+					s_hi = -1.0f;
+					break;
+				}
+			}
+			if (s_hi - s_lo > 1.0e-3f)
+			{
+				const Vec3 c_lo = C + d * s_lo;
+				const Vec3 p_lo = c_lo + n_local * rC;
+				const Vec3 q_lo = Vec3::sClamp(c_lo, -inner_he, inner_he) - n_local * crB;
+
+				const Vec3 c_hi = C + d * s_hi;
+				const Vec3 p_hi = c_hi + n_local * rC;
+				const Vec3 q_hi = Vec3::sClamp(c_hi, -inner_he, inner_he) - n_local * crB;
+
+				if ((p_lo - q_lo).Dot(n_local) >= -inManifoldTol && (p_hi - q_hi).Dot(n_local) >= -inManifoldTol)
+				{
+					emit_point(p_lo, q_lo);
+					emit_point(p_hi, q_hi);
+					return 1;
+				}
+			}
+		}
+	}
+
+	emit_point(best_P + n_local * rC, best_Q - n_local * crB);
+	return 1;
+}
+} // namespace
 
 void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const BodyPair &inBodyPair)
 {
@@ -1074,9 +1570,23 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 		std::swap(body1, body2);
 
 	// Check if the contact points from the previous frame are reusable and if so copy them
+	const bool track_stats = g_playforge_narrow_stats_enabled.load(std::memory_order_relaxed);
+	const auto np_t0 = track_stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
+	g_playforge_gsk_tls.has_warm_axis = false;
+	g_playforge_gsk_tls.has_out_axis = false;
+
 	bool pair_handled = false, constraint_created = false;
 	if (mPhysicsSettings.mUseBodyPairContactCache && !(body1->IsCollisionCacheInvalid() || body2->IsCollisionCacheInvalid()))
 		mContactManager.GetContactsFromCache(ioContactAllocator, *body1, *body2, pair_handled, constraint_created);
+
+	if (track_stats)
+	{
+		g_playforge_gsk_stats.pair_total.fetch_add(1, std::memory_order_relaxed);
+		if (pair_handled)
+			g_playforge_gsk_stats.pair_cache_hits.fetch_add(1, std::memory_order_relaxed);
+		else
+			g_playforge_gsk_stats.pair_cache_misses.fetch_add(1, std::memory_order_relaxed);
+	}
 
 	// If the cache hasn't handled this body pair do actual collision detection
 	if (!pair_handled)
@@ -1091,6 +1601,156 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 		if (body_pair_handle == nullptr)
 			return; // Out of cache space
 
+		// Stage 5C-1 & Stage 6C: Direct analytical fast-paths (Box/Capsule/Sphere) bypassing
+		// ReductionCollideShapeCollector, 3-deep UserData DecoratedShape dispatch, and GJK/EPA.
+		bool used_direct = false;
+		const int pf_s5 = g_playforge_stage5_flags.load(std::memory_order_relaxed);
+		const int pf_s6 = g_playforge_stage6_flags.load(std::memory_order_relaxed);
+		if (((pf_s5 & 16) != 0 || (pf_s6 & 4) != 0)
+			&& !(body1->IsSensor() || body2->IsSensor())
+			&& mSimShapeFilter == nullptr
+			&& g_playforge_default_non_sensor_collide.load(std::memory_order_relaxed)
+			&& g_playforge_skip_contact_validate.load(std::memory_order_relaxed))
+		{
+			const uint8_t passthrough_sub = g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed);
+			const Shape *s1 = body1->GetShape();
+			if ((uint8_t)s1->GetSubType() == passthrough_sub)
+				s1 = static_cast<const DecoratedShape *>(s1)->GetInnerShape();
+			const Shape *s2 = body2->GetShape();
+			if ((uint8_t)s2->GetSubType() == passthrough_sub)
+				s2 = static_cast<const DecoratedShape *>(s2)->GetInnerShape();
+
+			const EShapeSubType st1 = s1->GetSubType();
+			const EShapeSubType st2 = s2->GetSubType();
+
+			if (st1 == EShapeSubType::Box && st2 == EShapeSubType::Box
+				&& (pf_s5 & 16) != 0
+				&& (g_playforge_stage4_flags.load(std::memory_order_relaxed) & 8) != 0)
+			{
+				used_direct = true;
+				const RVec3 offset = body1->GetCenterOfMassPosition();
+				const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
+				const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
+				ContactManifold manifold;
+				if (BoxShape::sCollideBoxVsBoxDirect(
+					static_cast<const BoxShape *>(s1),
+					static_cast<const BoxShape *>(s2),
+					transform1,
+					transform2,
+					mPhysicsSettings.mSpeculativeContactDistance,
+					mPhysicsSettings.mSpeculativeContactDistance + mPhysicsSettings.mManifoldTolerance,
+					offset,
+					manifold))
+				{
+					constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+				}
+			}
+			else if ((pf_s6 & 4) != 0
+				&& (st1 == EShapeSubType::Capsule || st1 == EShapeSubType::Sphere || st1 == EShapeSubType::Box)
+				&& (st2 == EShapeSubType::Capsule || st2 == EShapeSubType::Sphere || st2 == EShapeSubType::Box)
+				&& !(st1 == EShapeSubType::Box && st2 == EShapeSubType::Box))
+			{
+				const RVec3 offset = body1->GetCenterOfMassPosition();
+				const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
+				const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
+				const float max_sep = mPhysicsSettings.mSpeculativeContactDistance;
+				const float man_tol = max_sep + mPhysicsSettings.mManifoldTolerance;
+				ContactManifold manifold;
+				int res = -1; // -1 = fallback, 0 = miss, 1 = hit
+
+				if (st1 == EShapeSubType::Capsule && st2 == EShapeSubType::Capsule)
+				{
+					res = sCollideCapsuleVsCapsuleDirect(static_cast<const CapsuleShape *>(s1), static_cast<const CapsuleShape *>(s2), transform1, transform2, max_sep, man_tol, offset, manifold) ? 1 : 0;
+				}
+				else if (st1 == EShapeSubType::Capsule && st2 == EShapeSubType::Box)
+				{
+					res = sCollideCapsuleVsBoxDirect(static_cast<const CapsuleShape *>(s1), static_cast<const BoxShape *>(s2), transform1, transform2, false, max_sep, man_tol, offset, manifold);
+				}
+				else if (st1 == EShapeSubType::Box && st2 == EShapeSubType::Capsule)
+				{
+					res = sCollideCapsuleVsBoxDirect(static_cast<const CapsuleShape *>(s2), static_cast<const BoxShape *>(s1), transform2, transform1, true, max_sep, man_tol, offset, manifold);
+				}
+				else if (st1 == EShapeSubType::Sphere && st2 == EShapeSubType::Sphere)
+				{
+					res = sCollideSphereVsSphereDirect(static_cast<const SphereShape *>(s1), static_cast<const SphereShape *>(s2), transform2, max_sep, offset, manifold) ? 1 : 0;
+				}
+				else if (st1 == EShapeSubType::Sphere && st2 == EShapeSubType::Capsule)
+				{
+					res = sCollideSphereVsCapsuleDirect(static_cast<const SphereShape *>(s1), static_cast<const CapsuleShape *>(s2), transform1, transform2, false, max_sep, offset, manifold) ? 1 : 0;
+				}
+				else if (st1 == EShapeSubType::Capsule && st2 == EShapeSubType::Sphere)
+				{
+					res = sCollideSphereVsCapsuleDirect(static_cast<const SphereShape *>(s2), static_cast<const CapsuleShape *>(s1), transform2, transform1, true, max_sep, offset, manifold) ? 1 : 0;
+				}
+				else if (st1 == EShapeSubType::Sphere && st2 == EShapeSubType::Box)
+				{
+					res = sCollideSphereVsBoxDirect(static_cast<const SphereShape *>(s1), static_cast<const BoxShape *>(s2), transform1, transform2, false, max_sep, offset, manifold);
+				}
+				else if (st1 == EShapeSubType::Box && st2 == EShapeSubType::Sphere)
+				{
+					res = sCollideSphereVsBoxDirect(static_cast<const SphereShape *>(s2), static_cast<const BoxShape *>(s1), transform2, transform1, true, max_sep, offset, manifold);
+				}
+
+				if (res >= 0)
+				{
+					used_direct = true;
+					if (res == 1)
+						constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+				}
+			}
+		}
+
+		if (!used_direct)
+			ProcessBodyPairGeneric(ioContactAllocator, body1, body2, body_pair_handle, constraint_created);
+
+		if (g_playforge_gsk_tls.has_out_axis)
+			mContactManager.SetBodyPairGskAxis(body_pair_handle, *body1, *body2, g_playforge_gsk_tls.out_axis);
+
+	#ifdef JPH_TRACK_SIMULATION_STATS
+		// Track time spent processing collision for this body pair
+		uint64 num_ticks = GetProcessorTickCount() - start_ticks;
+		if (body1->GetMotionType() > body2->GetMotionType())
+		{
+			// Assign all ticks to the body with the higher motion type
+			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
+		}
+		else
+		{
+			// When two bodies with the same motion type are involved, we give both bodies half the ticks
+			JPH_ASSERT(body1->GetMotionType() == body2->GetMotionType());
+			num_ticks /= 2;
+			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
+			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
+		}
+	#endif
+	}
+
+	// If a contact constraint was created, we need to do some extra work
+	if (constraint_created)
+	{
+		// Wake up sleeping bodies
+		BodyID body_ids[2];
+		int num_bodies = 0;
+		if (body1->IsDynamic() && !body1->IsActive())
+			body_ids[num_bodies++] = body1->GetID();
+		if (body2->IsDynamic() && !body2->IsActive())
+			body_ids[num_bodies++] = body2->GetID();
+		if (num_bodies > 0)
+			mBodyManager.ActivateBodies(body_ids, num_bodies);
+
+		// Link the two bodies
+		mIslandBuilder.LinkBodies(body1->GetIndexInActiveBodiesInternal(), body2->GetIndexInActiveBodiesInternal());
+	}
+
+	if (track_stats)
+	{
+		const auto np_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - np_t0).count();
+		g_playforge_gsk_stats.narrow_phase_ns.fetch_add((uint64_t)np_ns, std::memory_order_relaxed);
+	}
+}
+
+void PhysicsSystem::ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator, Body *body1, Body *body2, ContactConstraintManager::BodyPairHandle body_pair_handle, bool &constraint_created)
+{
 		// Create the query settings
 		CollideShapeSettings settings;
 		settings.mCollectFacesMode = ECollectFacesMode::CollectFaces;
@@ -1122,14 +1782,26 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 			// A temporary structure that allows us to keep track of the all manifolds between this body pair
 			using Manifolds = StaticArray<MyManifold, 32>;
 
-			// Create collector
+			struct ReductionManifoldsTLS
+			{
+				Manifolds	mManifolds;
+				bool		mInUse = false;
+			};
+#if defined(JPH_CPU_WASM) && !defined(__EMSCRIPTEN_PTHREADS__)
+			static ReductionManifoldsTLS s_pf_red_tls;
+#else
+			static thread_local ReductionManifoldsTLS s_pf_red_tls;
+#endif
+
+			// Create collector (Stage 6A: uses thread_local Manifolds buffer to eliminate 67KB stack __chkstk)
 			class ReductionCollideShapeCollector : public CollideShapeCollector
 			{
 			public:
-								ReductionCollideShapeCollector(PhysicsSystem *inSystem, const Body *inBody1, const Body *inBody2) :
+								ReductionCollideShapeCollector(PhysicsSystem *inSystem, const Body *inBody1, const Body *inBody2, Manifolds &ioManifolds) :
 					mSystem(inSystem),
 					mBody1(inBody1),
-					mBody2(inBody2)
+					mBody2(inBody2),
+					mManifolds(ioManifolds)
 				{
 				}
 
@@ -1217,25 +1889,50 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 				const Body *		mBody1;
 				const Body *		mBody2;
 				bool				mValidateBodyPair = true;
-				Manifolds			mManifolds;
+				Manifolds &			mManifolds;
 			};
-			ReductionCollideShapeCollector collector(this, body1, body2);
 
-			// Perform collision detection between the two shapes
-			mSimCollideBodyVsBody(*body1, *body2, transform1, transform2, settings, collector, shape_filter.GetFilter());
-
-			// Add the contacts
-			for (ContactManifold &manifold : collector.mManifolds)
+			const bool use_tls = (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 1) != 0 && !s_pf_red_tls.mInUse;
+			if (use_tls)
 			{
-				// Normalize the normal (is a sum of all normals from merged manifolds)
-				manifold.mWorldSpaceNormal = manifold.mWorldSpaceNormal.Normalized();
+				s_pf_red_tls.mInUse = true;
+				s_pf_red_tls.mManifolds.clear();
+				JPH_SCOPE_EXIT([&]() {
+					s_pf_red_tls.mManifolds.clear();
+					s_pf_red_tls.mInUse = false;
+				});
 
-				// If we still have too many points, prune them now
-				if (manifold.mRelativeContactPointsOn1.size() > 4)
-					PruneContactPoints(manifold.mWorldSpaceNormal, manifold.mRelativeContactPointsOn1, manifold.mRelativeContactPointsOn2 JPH_IF_DEBUG_RENDERER(, manifold.mBaseOffset));
+				ReductionCollideShapeCollector collector(this, body1, body2, s_pf_red_tls.mManifolds);
+				mSimCollideBodyVsBody(*body1, *body2, transform1, transform2, settings, collector, shape_filter.GetFilter());
 
-				// Actually add the contact points to the manager
-				constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+				for (ContactManifold &manifold : s_pf_red_tls.mManifolds)
+				{
+					manifold.mWorldSpaceNormal = manifold.mWorldSpaceNormal.Normalized();
+					if (manifold.mRelativeContactPointsOn1.size() > 4)
+						PruneContactPoints(manifold.mWorldSpaceNormal, manifold.mRelativeContactPointsOn1, manifold.mRelativeContactPointsOn2 JPH_IF_DEBUG_RENDERER(, manifold.mBaseOffset));
+					constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+				}
+			}
+			else
+			{
+				struct StackFallback
+				{
+					static PLAYFORGE_NOINLINE void Run(PhysicsSystem *inSelf, ContactAllocator &ioCA, Body *inB1, Body *inB2, ContactConstraintManager::BodyPairHandle inHandle, Mat44Arg inT1, Mat44Arg inT2, CollideShapeSettings &ioSettings, const ShapeFilter &inFilter, bool &ioCreated)
+					{
+						Manifolds stack_manifolds;
+						ReductionCollideShapeCollector collector(inSelf, inB1, inB2, stack_manifolds);
+						inSelf->mSimCollideBodyVsBody(*inB1, *inB2, inT1, inT2, ioSettings, collector, inFilter);
+
+						for (ContactManifold &manifold : stack_manifolds)
+						{
+							manifold.mWorldSpaceNormal = manifold.mWorldSpaceNormal.Normalized();
+							if (manifold.mRelativeContactPointsOn1.size() > 4)
+								PruneContactPoints(manifold.mWorldSpaceNormal, manifold.mRelativeContactPointsOn1, manifold.mRelativeContactPointsOn2 JPH_IF_DEBUG_RENDERER(, manifold.mBaseOffset));
+							ioCreated |= inSelf->mContactManager.AddContactConstraint(ioCA, inHandle, *inB1, *inB2, manifold);
+						}
+					}
+				};
+				StackFallback::Run(this, ioContactAllocator, body1, body2, body_pair_handle, transform1, transform2, settings, shape_filter.GetFilter(), constraint_created);
 			}
 		}
 		else
@@ -1325,42 +2022,6 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 
 			constraint_created = collector.mConstraintCreated;
 		}
-
-	#ifdef JPH_TRACK_SIMULATION_STATS
-		// Track time spent processing collision for this body pair
-		uint64 num_ticks = GetProcessorTickCount() - start_ticks;
-		if (body1->GetMotionType() > body2->GetMotionType())
-		{
-			// Assign all ticks to the body with the higher motion type
-			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
-		}
-		else
-		{
-			// When two bodies with the same motion type are involved, we give both bodies half the ticks
-			JPH_ASSERT(body1->GetMotionType() == body2->GetMotionType());
-			num_ticks /= 2;
-			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
-			body1->GetMotionProperties()->GetSimulationStats().mNarrowPhaseTicks.fetch_add(num_ticks, memory_order_relaxed);
-		}
-	#endif
-	}
-
-	// If a contact constraint was created, we need to do some extra work
-	if (constraint_created)
-	{
-		// Wake up sleeping bodies
-		BodyID body_ids[2];
-		int num_bodies = 0;
-		if (body1->IsDynamic() && !body1->IsActive())
-			body_ids[num_bodies++] = body1->GetID();
-		if (body2->IsDynamic() && !body2->IsActive())
-			body_ids[num_bodies++] = body2->GetID();
-		if (num_bodies > 0)
-			mBodyManager.ActivateBodies(body_ids, num_bodies);
-
-		// Link the two bodies
-		mIslandBuilder.LinkBodies(body1->GetIndexInActiveBodiesInternal(), body2->GetIndexInActiveBodiesInternal());
-	}
 }
 
 void PhysicsSystem::JobFinalizeIslands(PhysicsUpdateContext *ioContext)
@@ -1371,11 +2032,33 @@ void PhysicsSystem::JobFinalizeIslands(PhysicsUpdateContext *ioContext)
 #endif
 
 	// Finish collecting the islands, at this point the active body list doesn't change so it's safe to access
+	const bool pf_prof = g_playforge_jolt_profile.load(std::memory_order_relaxed);
+	if (pf_prof)
+		g_playforge_last_step_profile.t_find_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+
 	mIslandBuilder.Finalize(mBodyManager.GetActiveBodiesUnsafe(EBodyType::RigidBody), mBodyManager.GetNumActiveBodies(EBodyType::RigidBody), mContactManager.GetNumConstraints(), ioContext->mTempAllocator);
 
 	// Prepare the large island splitter
 	if (mPhysicsSettings.mUseLargeIslandSplitter)
 		mLargeIslandSplitter.Prepare(mIslandBuilder, mBodyManager.GetNumActiveBodies(EBodyType::RigidBody), ioContext->mTempAllocator);
+
+	// Stage 6E/6F: Prepare compact sequential solver buffers for the finalized constraint count
+	mContactManager.PrepareSolverBuffer();
+
+	if (pf_prof) {
+		g_playforge_last_step_profile.t_fin_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		g_playforge_last_step_profile.active_rb = mBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
+		g_playforge_last_step_profile.num_contacts = mContactManager.GetNumConstraints();
+		g_playforge_last_step_profile.num_islands = mIslandBuilder.GetNumIslands();
+		if (mIslandBuilder.GetNumIslands() > 0) {
+			BodyID *bb, *be;
+			uint32 *cb, *ce;
+			mIslandBuilder.GetBodiesInIsland(0, bb, be);
+			mIslandBuilder.GetContactsInIsland(0, cb, ce);
+			g_playforge_last_step_profile.max_island_bodies = (uint32_t)(be - bb);
+			g_playforge_last_step_profile.max_island_contacts = (uint32_t)(ce - cb);
+		}
+	}
 }
 
 void PhysicsSystem::JobBodySetIslandIndex()
@@ -1412,6 +2095,8 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 	float warm_start_impulse_ratio = ioStep->mIsFirst? ioContext->mWarmStartImpulseRatio : 1.0f;
 
 	bool check_islands = true, check_split_islands = mPhysicsSettings.mUseLargeIslandSplitter;
+	const bool use_spin_backoff = (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 1) != 0;
+	uint32 wait_spins = 0;
 	for (;;)
 	{
 		// First try to get work from large islands
@@ -1424,6 +2109,7 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{
+					wait_spins = 0;
 				#ifdef JPH_TRACK_SIMULATION_STATS
 					uint64 start_tick = GetProcessorTickCount();
 				#endif
@@ -1561,6 +2247,7 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		#endif
 
 			// We processed work, loop again
+			wait_spins = 0;
 			continue;
 		}
 
@@ -1571,8 +2258,17 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		}
 		else if (check_split_islands)
 		{
-			// If there are split islands, but we didn't do any work, give up a time slice
-			std::this_thread::yield();
+			// Stage 5A-1: Short CPU pause spin before falling back to OS SwitchToThread() yield
+			if (use_spin_backoff && wait_spins < 64)
+			{
+				for (int s = 0; s < 8; ++s)
+					PlayForgeCpuPause();
+				++wait_spins;
+			}
+			else
+			{
+				std::this_thread::yield();
+			}
 		}
 		else
 		{
@@ -2487,7 +3183,51 @@ private:
 	BodyID *				mBodiesToSleepCur;
 };
 
-void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *ioStep, BodiesToSleep &ioBodiesToSleep)
+class PhysicsSystem::BodiesToUpdateBounds
+{
+public:
+	static constexpr int	cBufferSize = 256;
+	static constexpr int	cMaxBatchCount = 64;
+
+	inline					BodiesToUpdateBounds(BroadPhase *inBroadPhase, BodyID *inBuffer, bool inEnabled) :
+		mBroadPhase(inBroadPhase), mBuffer(inBuffer), mCur(inBuffer), mEnabled(inEnabled) { }
+
+	inline					~BodiesToUpdateBounds()
+	{
+		Flush();
+	}
+
+	inline void				Flush()
+	{
+		int count = int(mCur - mBuffer);
+		if (count > 0)
+		{
+			mBroadPhase->NotifyBodiesAABBChanged(mBuffer, count, false);
+			mCur = mBuffer;
+		}
+	}
+
+	inline void				NotifyChanged(BodyID *inBegin, int inCount)
+	{
+		if (!mEnabled || inCount > cMaxBatchCount)
+		{
+			mBroadPhase->NotifyBodiesAABBChanged(inBegin, inCount, false);
+			return;
+		}
+		if (int(mCur - mBuffer) + inCount > cBufferSize)
+			Flush();
+		memcpy(mCur, inBegin, inCount * sizeof(BodyID));
+		mCur += inCount;
+	}
+
+private:
+	BroadPhase *			mBroadPhase;
+	BodyID *				mBuffer;
+	BodyID *				mCur;
+	bool					mEnabled;
+};
+
+void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *ioStep, BodiesToSleep &ioBodiesToSleep, BodiesToUpdateBounds &ioBodiesToUpdateBounds)
 {
 	// Get the bodies that belong to this island
 	BodyID *bodies_begin, *bodies_end;
@@ -2505,6 +3245,48 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 		float time_before_sleep = mPhysicsSettings.mTimeBeforeSleep;
 		float max_movement = mPhysicsSettings.mPointVelocitySleepThreshold * time_before_sleep;
 
+		uint32_t pf_can_sleep_cnt = 0;
+		const uint32 island_body_count = uint32(bodies_end - bodies_begin);
+		const bool pf_prof_isl0 = (inIslandIndex == 0) && g_playforge_jolt_profile.load(std::memory_order_relaxed);
+		bool pf_try_partial = mPhysicsSettings.mAllowSleeping
+			&& island_body_count >= 256
+			&& (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 32) != 0;
+		if (pf_try_partial)
+		{
+			// Never partially sleep islands containing non-contact constraints (joints/ragdolls/vehicles)
+			uint32 *jc_begin = nullptr, *jc_end = nullptr;
+			if (mIslandBuilder.GetConstraintsInIsland(inIslandIndex, jc_begin, jc_end))
+				pf_try_partial = false;
+		}
+
+#if defined(JPH_CPU_WASM) && !defined(__EMSCRIPTEN_PTHREADS__)
+		static Array<uint32> s_ps_stamps;
+		static uint32 s_ps_epoch = 4;
+		static Array<BodyID> s_ps_sleep_ids;
+#else
+		thread_local Array<uint32> s_ps_stamps;
+		thread_local uint32 s_ps_epoch = 4;
+		thread_local Array<BodyID> s_ps_sleep_ids;
+#endif
+		uint32 ps_can_sleep = 0, ps_hop1 = 0, ps_hop2 = 0;
+		uint32 *ps_stamps = nullptr;
+		if (pf_try_partial)
+		{
+			const size_t max_bodies = mBodyManager.GetMaxBodies();
+			if (s_ps_stamps.size() < max_bodies)
+				s_ps_stamps.resize(max_bodies, 0);
+			if (s_ps_epoch >= 0xFFFFFFF0u)
+			{
+				memset(s_ps_stamps.data(), 0, s_ps_stamps.size() * sizeof(uint32));
+				s_ps_epoch = 4;
+			}
+			ps_can_sleep = s_ps_epoch;
+			ps_hop1 = s_ps_epoch + 1;
+			ps_hop2 = s_ps_epoch + 2;
+			s_ps_epoch += 4;
+			ps_stamps = s_ps_stamps.data();
+		}
+
 		for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
 		{
 			Body &body = mBodyManager.GetBody(*body_id);
@@ -2513,17 +3295,78 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 			body.CalculateWorldSpaceBoundsInternal();
 
 			// Update sleeping
-			all_can_sleep &= int(body.UpdateSleepStateInternal(ioContext->mStepDeltaTime, max_movement, time_before_sleep));
+			const int cs = int(body.UpdateSleepStateInternal(ioContext->mStepDeltaTime, max_movement, time_before_sleep));
+			all_can_sleep &= cs;
+			if (cs)
+			{
+				++pf_can_sleep_cnt;
+				if (pf_try_partial && body.IsDynamic() && !body.IsSensor())
+					ps_stamps[body_id->GetIndex()] = ps_can_sleep;
+			}
 
 			// Reset force and torque
 			MotionProperties *mp = body.GetMotionProperties();
 			mp->ResetForce();
 			mp->ResetTorque();
 		}
+		if (pf_prof_isl0)
+			g_playforge_last_step_profile.can_sleep_in_max_island = pf_can_sleep_cnt;
 
 		// If all bodies indicate they can sleep we can deactivate them
 		if (all_can_sleep == int(ECanSleep::CanSleep))
+		{
 			ioBodiesToSleep.PutToSleep(bodies_begin, bodies_end);
+		}
+		else if (pf_try_partial && pf_can_sleep_cnt >= 32)
+		{
+			// Stage 5B: Conservative 2-Hop Quiet-Core Partial Island Deactivation.
+			// Deactivate only CanSleep dynamic bodies separated by >= 2 contact hops from any
+			// awake Dynamic/Kinematic body (order-independent, zero solver hot-loop overhead,
+			// 100% stock Jolt wake semantics when any neighbor wakes or collides).
+			uint32 *contacts_begin = nullptr, *contacts_end = nullptr;
+			if (mIslandBuilder.GetContactsInIsland(inIslandIndex, contacts_begin, contacts_end))
+			{
+				// Hop 1: mark CanSleep bodies directly touching an awake Dynamic or Kinematic body
+				for (const uint32 *c = contacts_begin; c < contacts_end; ++c)
+				{
+					const Body *b1, *b2;
+					mContactManager.GetAffectedBodies(*c, b1, b2);
+					const uint32 idx1 = b1->GetID().GetIndex();
+					const uint32 idx2 = b2->GetID().GetIndex();
+					const uint32 st1 = ps_stamps[idx1];
+					const uint32 st2 = ps_stamps[idx2];
+					const bool b1_awake = b1->IsKinematic() || (b1->IsDynamic() && b1->IsActive() && st1 != ps_can_sleep && st1 != ps_hop1);
+					const bool b2_awake = b2->IsKinematic() || (b2->IsDynamic() && b2->IsActive() && st2 != ps_can_sleep && st2 != ps_hop1);
+					if (b1_awake && st2 == ps_can_sleep)
+						ps_stamps[idx2] = ps_hop1;
+					if (b2_awake && st1 == ps_can_sleep)
+						ps_stamps[idx1] = ps_hop1;
+				}
+				// Hop 2: mark CanSleep bodies touching a Hop 1 body so sleeping core has a 2-body quiet buffer
+				for (const uint32 *c = contacts_begin; c < contacts_end; ++c)
+				{
+					const Body *b1, *b2;
+					mContactManager.GetAffectedBodies(*c, b1, b2);
+					const uint32 idx1 = b1->GetID().GetIndex();
+					const uint32 idx2 = b2->GetID().GetIndex();
+					const uint32 st1 = ps_stamps[idx1];
+					const uint32 st2 = ps_stamps[idx2];
+					if (st1 == ps_hop1 && st2 == ps_can_sleep)
+						ps_stamps[idx2] = ps_hop2;
+					if (st2 == ps_hop1 && st1 == ps_can_sleep)
+						ps_stamps[idx1] = ps_hop2;
+				}
+			}
+
+			s_ps_sleep_ids.clear();
+			for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
+			{
+				if (ps_stamps[body_id->GetIndex()] == ps_can_sleep)
+					s_ps_sleep_ids.push_back(*body_id);
+			}
+			if (!s_ps_sleep_ids.empty())
+				ioBodiesToSleep.PutToSleep(s_ps_sleep_ids.data(), s_ps_sleep_ids.data() + s_ps_sleep_ids.size());
+		}
 	}
 	else
 	{
@@ -2539,7 +3382,7 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 
 	// Notify broadphase of changed objects (find ccd contacts can do linear casts in the next step, so we need to do this every step)
 	// Note: Shuffles the BodyID's around!!!
-	mBroadPhase->NotifyBodiesAABBChanged(bodies_begin, int(bodies_end - bodies_begin), false);
+	ioBodiesToUpdateBounds.NotifyChanged(bodies_begin, int(bodies_end - bodies_begin));
 }
 
 void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep)
@@ -2556,10 +3399,16 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 	float baumgarte = mPhysicsSettings.mBaumgarte;
 	Constraint **active_constraints = ioContext->mActiveConstraints;
 
+	const int stage5_flags = g_playforge_stage5_flags.load(std::memory_order_relaxed);
+	const bool use_spin_backoff = (stage5_flags & 1) != 0;
+	const bool batch_aabb = (stage5_flags & 4) != 0;
+
 	// Keep a buffer of bodies that need to go to sleep in order to not constantly lock the active bodies mutex and create contention between all solving threads
 	BodiesToSleep bodies_to_sleep(mBodyManager, (BodyID *)JPH_STACK_ALLOC(BodiesToSleep::cBodiesToSleepSize * sizeof(BodyID)));
+	BodiesToUpdateBounds bodies_to_update_bounds(mBroadPhase, (BodyID *)JPH_STACK_ALLOC(BodiesToUpdateBounds::cBufferSize * sizeof(BodyID)), batch_aabb);
 
 	bool check_islands = true, check_split_islands = mPhysicsSettings.mUseLargeIslandSplitter;
+	uint32 wait_spins = 0;
 	for (;;)
 	{
 		// First try to get work from large islands
@@ -2572,6 +3421,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{
+					wait_spins = 0;
 				#ifdef JPH_TRACK_SIMULATION_STATS
 					uint64 start_tick = GetProcessorTickCount();
 				#endif
@@ -2586,7 +3436,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 
 					// The final batch will update all bounds and check sleeping
 					if (final_batch)
-						CheckSleepAndUpdateBounds(mLargeIslandSplitter.GetIslandIndex(split_island_index), ioContext, ioStep, bodies_to_sleep);
+						CheckSleepAndUpdateBounds(mLargeIslandSplitter.GetIslandIndex(split_island_index), ioContext, ioStep, bodies_to_sleep, bodies_to_update_bounds);
 
 				#ifdef JPH_TRACK_SIMULATION_STATS
 					uint64 num_ticks = GetProcessorTickCount() - start_tick;
@@ -2657,7 +3507,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		#endif
 
 			// After solving we will update all bounds and check sleeping
-			CheckSleepAndUpdateBounds(island_idx, ioContext, ioStep, bodies_to_sleep);
+			CheckSleepAndUpdateBounds(island_idx, ioContext, ioStep, bodies_to_sleep, bodies_to_update_bounds);
 
 		#ifdef JPH_TRACK_SIMULATION_STATS
 			// Accumulate time spent in updating bounding box
@@ -2665,6 +3515,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		#endif
 
 			// We processed work, loop again
+			wait_spins = 0;
 			continue;
 		}
 
@@ -2675,8 +3526,17 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		}
 		else if (check_split_islands)
 		{
-			// If there are split islands, but we didn't do any work, give up a time slice
-			std::this_thread::yield();
+			// Stage 5A-1: Short CPU pause spin before falling back to OS SwitchToThread() yield
+			if (use_spin_backoff && wait_spins < 64)
+			{
+				for (int s = 0; s < 8; ++s)
+					PlayForgeCpuPause();
+				++wait_spins;
+			}
+			else
+			{
+				std::this_thread::yield();
+			}
 		}
 		else
 		{

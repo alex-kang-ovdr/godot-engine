@@ -1,0 +1,83 @@
+{
+  "name": "PlayForge Motion Studio",
+  "package_version": "0.3.0",
+  "date": "2026-11-27",
+  "type": "native Godot EditorPlugin functional design prototype",
+  "engine_tested": "4.7.2.stable.official.ed1daf0bf",
+  "platform_tested": "Linux",
+  "entry": "project.godot",
+  "addon": "addons/playforge_motion",
+  "visual_guide": "docs/index.html",
+  "install_guide": "README_KO.md",
+  "recorded_workflow": "samples/recorded_v03/Native_v03_Review_Session.json",
+  "recorded_validation": "samples/recorded_v03/validation.json",
+  "legacy_recorded_workflow": "samples/recorded/Native_v02_Review_Session.json",
+  "source_hash_scheme": "playforge.motion-document/canonical-json-number-v1",
+  "validation": {
+    "core_assertions": 50,
+    "legacy_graph_assertions": 36,
+    "graph_v03_assertions": 37,
+    "controller_assertions": 21,
+    "controller_v02_assertions": 30,
+    "io_assertions": 25,
+    "graph_export_assertions": 33,
+    "opened_scene_editor_undo_assertions": 22,
+    "ui_assertions": 82,
+    "visual_component_assertions": 35,
+    "workflow_assertions": 41,
+    "ui_limits_assertions": 19,
+    "key_batch_assertions": 58,
+    "agent_panel_assertions": 47,
+    "studio_v03_assertions": 37,
+    "session_precision_assertions": 43,
+    "source_hash_assertions": 22,
+    "recorded_v03_assertions": 49,
+    "mcp_test_groups": 12,
+    "mcp_tools": 15,
+    "recorded_session_commits": 6,
+    "recorded_artifact_hash_checks": 4,
+    "recorded_float64_corrections": 666,
+    "recorded_live_commit": "c005",
+    "recorded_review_commit": "c002",
+    "recorded_revision": 7,
+    "legacy_v02_native_sample_checks": 15,
+    "legacy_v02_graph_sample_checks": 10,
+    "native_gui_screenshots": 15,
+    "offline_html_static_checks": true,
+    "offline_html_browser_render_checked": false
+  },
+  "runtime_dependencies": {
+    "addon": [
+      "Godot 4.7.2"
+    ],
+    "mcp_stdio": [
+      "Python >= 3.10 (standard library only)"
+    ]
+  },
+  "included": [
+    "native addon GDScript source and runnable example Godot project",
+    "offline visual web guide with fifteen actual editor screenshots (v02 and v03 labeled)",
+    "architecture and workflow diagrams in editable SVG and PNG",
+    "five starter clips and a 17-bone generated sample rig",
+    "multi-key editing and transactional copy/paste",
+    "prepared graph evaluation and analytic two-bone positional IK",
+    "fixed-parameter graph clip bake and AnimationPlayer scene export",
+    "AnimationLibrary, preview scenes, ASCII FBX and binary/ASCII source fixtures",
+    "actual six-commit v03 GUI session with four corresponding output artifacts",
+    "strict selective float64 session restoration and versioned source provenance",
+    "MCP stdio server, fifteen tools and native loopback bridge",
+    "source tests, sample generators, benchmarks and validation documentation"
+  ],
+  "implementation_limits": [
+    "Working design prototype; NaturalMotion behavior/physics engine is not included",
+    "IK supports one direct root-mid-tip chain, unit scale and positional target only",
+    "No active ragdoll, physics simulation, automatic ground contact or cross-skeleton retargeting",
+    "Graph Scene is a fixed-parameter AnimationPlayer bake, not an AnimationTree compiler",
+    "No external LLM service configured; deterministic example proposals and MCP interfaces are provided",
+    "FBX export is skeleton+animation ASCII 7.4; no binary writer or mesh/skin export",
+    "Dense import/export and session saving are synchronous; measured 15.5 MB session saving peaked near 1 GB RSS",
+    "One native process exit after saving was not reproduced after a fresh launch; cause remains unconfirmed; see docs/VALIDATION.md",
+    "Roblox/Unreal/DCC compatibility and non-Linux platforms are not tested",
+    "Offline web guide statically checked; browser rendering not verified"
+  ]
+}
