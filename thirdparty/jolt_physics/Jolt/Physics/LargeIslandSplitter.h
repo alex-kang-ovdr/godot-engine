@@ -127,8 +127,10 @@ public:
 		int					mNumIterations;										///< Number of iterations to do
 		int					mNumVelocitySteps;									///< Number of velocity steps to do (cached for 2nd sub step)
 		int					mNumPositionSteps;									///< Number of position steps to do
+		bool				mIsVelocityPhase;									///< Stage 8A-3: true during velocity solve, false during position solve
 		atomic<uint64>		mStatus;											///< Status of the split, see EIterationStatus
 		atomic<uint>		mItemsProcessed;									///< Number of items that have been marked as processed
+		atomic<bool>		mIterationAppliedImpulse;							///< Stage 8A-3: set if any batch applied significant impulse during current iteration
 	};
 
 public:
@@ -152,6 +154,15 @@ public:
 
 	/// Mark a batch as processed
 	void					MarkBatchProcessed(uint inSplitIslandIndex, const uint32 *inConstraintsBegin, const uint32 *inConstraintsEnd, const uint32 *inContactsBegin, const uint32 *inContactsEnd, bool &outLastIteration, bool &outFinalBatch);
+
+	/// Stage 8A-3: Record that a batch applied significant impulse during the current velocity iteration (read-before-write avoids cache-line ping-pong)
+	inline void				NotifyBatchAppliedImpulse(uint inSplitIslandIndex)
+	{
+		JPH_ASSERT(inSplitIslandIndex < mNumSplitIslands);
+		atomic<bool> &flag = mSplitIslands[inSplitIslandIndex].mIterationAppliedImpulse;
+		if (!flag.load(memory_order_relaxed))
+			flag.store(true, memory_order_relaxed);
+	}
 
 	/// Get the island index of the island that was split for a particular split island index
 	inline uint32			GetIslandIndex(uint inSplitIslandIndex) const

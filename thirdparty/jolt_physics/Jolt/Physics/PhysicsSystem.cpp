@@ -419,7 +419,7 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 					// Validate that all find collision jobs have stopped
 					JPH_ASSERT(step.mActiveFindCollisionJobs.load(memory_order_relaxed) == 0);
 
-					context.mPhysicsSystem->JobFinalizeIslands(&context);
+					context.mPhysicsSystem->JobFinalizeIslands(&context, &step);
 
 					JobHandle::sRemoveDependencies(step.mSolveVelocityConstraints);
 					step.mBodySetIslandIndex.RemoveDependency();
@@ -2107,11 +2107,11 @@ void PhysicsSystem::ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator,
 		}
 }
 
-void PhysicsSystem::JobFinalizeIslands(PhysicsUpdateContext *ioContext)
+void PhysicsSystem::JobFinalizeIslands(PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *inStep)
 {
 #ifdef JPH_ENABLE_ASSERTS
-	// We only touch island data
-	BodyAccess::Grant grant(BodyAccess::EAccess::None, BodyAccess::EAccess::None);
+	// Stage 8A-1 reads active body velocities into compact SolverBodyVel array after ApplyGravity & FindCollisions completed
+	BodyAccess::Grant grant(BodyAccess::EAccess::Read, BodyAccess::EAccess::None);
 #endif
 
 	// Finish collecting the islands, at this point the active body list doesn't change so it's safe to access
@@ -2125,8 +2125,8 @@ void PhysicsSystem::JobFinalizeIslands(PhysicsUpdateContext *ioContext)
 	if (mPhysicsSettings.mUseLargeIslandSplitter)
 		mLargeIslandSplitter.Prepare(mIslandBuilder, mBodyManager.GetNumActiveBodies(EBodyType::RigidBody), ioContext->mTempAllocator);
 
-	// Stage 6E/6F: Prepare compact sequential solver buffers for the finalized constraint count
-	mContactManager.PrepareSolverBuffer();
+	// Stage 6E/6F/8A: Prepare compact sequential solver buffers & L1-resident SolverBodyVel table
+	mContactManager.PrepareSolverBuffer(mBodyManager, inStep->mNumActiveConstraints.load(memory_order_relaxed) == 0);
 
 	if (pf_prof) {
 		g_playforge_last_step_profile.t_fin_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -2207,8 +2207,10 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 					else
 					{
 						// Solve velocity constraints
-						ConstraintManager::sSolveVelocityConstraints(active_constraints, constraints_begin, constraints_end, delta_time);
-						mContactManager.SolveVelocityConstraints(contacts_begin, contacts_end);
+						bool applied_impulse = ConstraintManager::sSolveVelocityConstraints(active_constraints, constraints_begin, constraints_end, delta_time);
+						applied_impulse |= mContactManager.SolveVelocityConstraints(contacts_begin, contacts_end);
+						if (applied_impulse)
+							mLargeIslandSplitter.NotifyBatchAppliedImpulse(split_island_index);
 					}
 
 					// Mark the batch as processed
@@ -2408,6 +2410,7 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 		uint32 active_body_idx_end = min(num_active_bodies, active_body_idx + cIntegrateVelocityBatchSize);
 
 		// Process the batch
+		const bool has_solver_bodies = mContactManager.HasSolverBodies();
 		while (active_body_idx < active_body_idx_end)
 		{
 			// Update the positions using an Symplectic Euler step (which integrates using the updated velocity v1' rather
@@ -2417,6 +2420,10 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 			BodyID body_id = active_bodies[active_body_idx];
 			Body &body = mBodyManager.GetBody(body_id);
 			MotionProperties *mp = body.GetMotionProperties();
+
+			// Stage 8A-1: Parallel writeback from compact L1-resident SolverBodyVel into Body::MotionProperties
+			if (has_solver_bodies && body.IsDynamic())
+				mContactManager.WriteBackSolverBodyVel(active_body_idx, mp);
 
 			JPH_DET_LOG("JobIntegrateVelocity: id: " << body_id << " v: " << body.GetLinearVelocity() << " w: " << body.GetAngularVelocity());
 

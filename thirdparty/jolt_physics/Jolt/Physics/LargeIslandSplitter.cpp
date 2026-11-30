@@ -159,6 +159,7 @@ void LargeIslandSplitter::Splits::MarkBatchProcessed(uint inNumProcessed, bool &
 		mItemsProcessed.store(0, memory_order_release);
 
 		// Determine next split
+		const int prev_iteration = iteration;
 		do
 		{
 			if (split_index == cNonParallelSplitIdx)
@@ -179,6 +180,23 @@ void LargeIslandSplitter::Splits::MarkBatchProcessed(uint inNumProcessed, bool &
 		}
 		while (iteration < mNumIterations
 			&& mSplits[split_index].GetNumItems() == 0); // We don't support processing empty splits, skip to the next split in this case
+
+		// Stage 8A-3: If an entire velocity iteration converged (max |delta_lambda| <= 1e-5 across all batches),
+		// skip directly to the final iteration so StoreAppliedImpulses still runs cleanly on every batch.
+		if (iteration != prev_iteration)
+		{
+			const bool had_impulse = mIterationAppliedImpulse.exchange(false, memory_order_relaxed);
+			if (mIsVelocityPhase && prev_iteration >= 1 && !had_impulse && iteration < mNumIterations - 1
+				&& (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 4) != 0)
+			{
+				iteration = mNumIterations - 1;
+				split_index = mNumSplits > 0 ? 0 : cNonParallelSplitIdx;
+				while (split_index < mNumSplits && mSplits[split_index].GetNumItems() == 0)
+					++split_index;
+				if (split_index >= mNumSplits)
+					split_index = cNonParallelSplitIdx;
+			}
+		}
 
 		mStatus.store((uint64(iteration) << StatusIterationShift) | (uint64(split_index) << StatusSplitShift), memory_order_release);
 	}
@@ -379,7 +397,9 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 	splits.mNumIterations = ioStepsCalculator.GetNumVelocitySteps() + 1; // Iteration 0 is used for warm starting
 	splits.mNumVelocitySteps = ioStepsCalculator.GetNumVelocitySteps();
 	splits.mNumPositionSteps = ioStepsCalculator.GetNumPositionSteps();
+	splits.mIsVelocityPhase = true;
 	splits.mItemsProcessed.store(0, memory_order_release);
+	splits.mIterationAppliedImpulse.store(false, memory_order_relaxed);
 
 	// Allocate space to store the sorted constraint and contact indices per split
 	uint32 *constraint_buffer_cur[cNumSplits], *contact_buffer_cur[cNumSplits];
@@ -550,6 +570,7 @@ void LargeIslandSplitter::PrepareForSolvePositions()
 	for (Splits *s = mSplitIslands, *s_end = mSplitIslands + mNumSplitIslands; s < s_end; ++s)
 	{
 		// Set the number of iterations to the number of position steps
+		s->mIsVelocityPhase = false;
 		s->mNumIterations = s->mNumPositionSteps;
 
 		// We can start again from the first batch

@@ -42,6 +42,60 @@ JPH_INLINE void PlayForgePrefetch(const void *inPtr) {
 #endif
 }
 
+// Stage 8A-2: Fused-FMA multi-term 3D dot products (replaces 2-3x 13-cycle _mm_dp_ps with 1 mul + 1-2 FMA + 1 3-lane hsum; lane w ignored)
+#if defined(JPH_USE_SSE)
+JPH_INLINE float PlayForgeHsum3(__m128 inAcc) {
+	__m128 shuf_y = _mm_movehdup_ps(inAcc); // [y, y, w, w]
+	__m128 sum_xy = _mm_add_ss(inAcc, shuf_y);
+	__m128 shuf_z = _mm_movehl_ps(shuf_y, inAcc); // [z, ...]
+	return _mm_cvtss_f32(_mm_add_ss(sum_xy, shuf_z));
+}
+#endif
+
+// Computes dot(a1, b1) + dot(a2, b2)
+JPH_INLINE float PlayForgeFusedDot2(Vec3Arg a1, Vec3Arg b1, Vec3Arg a2, Vec3Arg b2) {
+#if defined(JPH_USE_FMADD) && defined(JPH_USE_SSE)
+	__m128 acc = _mm_mul_ps(a1.mValue, b1.mValue);
+	acc = _mm_fmadd_ps(a2.mValue, b2.mValue, acc);
+	return PlayForgeHsum3(acc);
+#elif defined(JPH_USE_SSE)
+	__m128 acc = _mm_add_ps(_mm_mul_ps(a1.mValue, b1.mValue), _mm_mul_ps(a2.mValue, b2.mValue));
+	return PlayForgeHsum3(acc);
+#else
+	return a1.Dot(b1) + a2.Dot(b2);
+#endif
+}
+
+// Computes dot(a1, b1) + dot(a2, b2) - dot(a3, b3)
+JPH_INLINE float PlayForgeFusedDot3Sub(Vec3Arg a1, Vec3Arg b1, Vec3Arg a2, Vec3Arg b2, Vec3Arg a3, Vec3Arg b3) {
+#if defined(JPH_USE_FMADD) && defined(JPH_USE_SSE)
+	__m128 acc = _mm_mul_ps(a1.mValue, b1.mValue);
+	acc = _mm_fmadd_ps(a2.mValue, b2.mValue, acc);
+	acc = _mm_fnmadd_ps(a3.mValue, b3.mValue, acc);
+	return PlayForgeHsum3(acc);
+#elif defined(JPH_USE_SSE)
+	__m128 acc = _mm_sub_ps(_mm_add_ps(_mm_mul_ps(a1.mValue, b1.mValue), _mm_mul_ps(a2.mValue, b2.mValue)), _mm_mul_ps(a3.mValue, b3.mValue));
+	return PlayForgeHsum3(acc);
+#else
+	return a1.Dot(b1) + a2.Dot(b2) - a3.Dot(b3);
+#endif
+}
+
+// Stage 8A-3: Fast 1/sqrt(x) with 1 Newton-Raphson step (~23-bit IEEE precision, ~6 cycles vs ~18 cycles sqrt+div)
+JPH_INLINE float PlayForgeFastRsqrt(float inX) {
+#if defined(JPH_USE_SSE)
+	__m128 x = _mm_set_ss(inX);
+	__m128 r = _mm_rsqrt_ss(x);
+	// r = r * (1.5f - 0.5f * x * r * r)
+	__m128 half_x = _mm_mul_ss(_mm_set_ss(0.5f), x);
+	__m128 r2 = _mm_mul_ss(r, r);
+	__m128 term = _mm_sub_ss(_mm_set_ss(1.5f), _mm_mul_ss(half_x, r2));
+	return _mm_cvtss_f32(_mm_mul_ss(r, term));
+#else
+	return 1.0f / std::sqrt(inX);
+#endif
+}
+
 struct PlayForgeGskStats {
 	std::atomic<uint64_t> pair_total { 0 };
 	std::atomic<uint64_t> pair_cache_hits { 0 };
@@ -161,6 +215,12 @@ inline std::atomic<int> g_playforge_stage6_flags { 63 };
 // bit 3 (8):  7B-2 BoxShape::sCollideBoxVsBoxDirect cached separating axis early-out + save separating axis to mGskOct
 // bit 4 (16): 7B-3 Direct stackless ConvexHull vs ConvexHull collider (AVX2 face-normal SAT rejection + zero-SupportBuffer GJK/EPA)
 inline std::atomic<int> g_playforge_stage7_flags { 31 };
+
+// PlayForge Stage 8 optimization bitmask (default 7 = P0-A ON; env PLAYFORGE_JOLT_STAGE8):
+// bit 0 (1):  8A-1 Compact 32B SolverBodyVel + 64B Split SolverVelHeader/SolverPosHeader + parallel JobIntegrateVelocity writeback
+// bit 1 (2):  8A-2 Fused-FMA PlayForgeFusedDot (replaces _mm_dp_ps) + 100B Isotropic SolverVelPointIso (-44% vel bandwidth)
+// bit 2 (4):  8A-3 Fast rsqrt friction cone clamping + epsilon convergence early-out (1e-5)
+inline std::atomic<int> g_playforge_stage8_flags { 7 };
 
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };

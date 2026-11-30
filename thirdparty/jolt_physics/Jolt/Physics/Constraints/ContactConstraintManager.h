@@ -23,6 +23,7 @@ JPH_NAMESPACE_BEGIN
 
 struct PhysicsSettings;
 class PhysicsUpdateContext;
+class BodyManager;
 
 /// A contact constraint manager manages all contacts between two bodies
 ///
@@ -165,8 +166,27 @@ public:
 	/// Sort contact constraints deterministically
 	void						SortContacts(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd) const;
 
-	/// Prepare compact sequential solver buffers once contact count is finalized (Stage 6E/6F)
-	void						PrepareSolverBuffer();
+	/// Stage 8A-1: Cache-line isolated 64-byte L1-resident active body velocity + scalar isotropic invI (zero false sharing across cores)
+	struct alignas(64) SolverBodyVel
+	{
+		Vec3					mLinearVelocity;
+		Vec3					mAngularVelocity;
+		float					mIsoInvI;
+		uint8					mPad[28];
+	};
+	static_assert(sizeof(SolverBodyVel) == 64, "SolverBodyVel must be 64 bytes (1 cache line per body)");
+
+	/// Prepare compact sequential solver buffers once contact count is finalized (Stage 6E/6F/8A)
+	void						PrepareSolverBuffer(const BodyManager &inBodyManager, bool inAllowSolverBodies);
+
+	/// Stage 8A-1: Query compact solver body velocity table for parallel writeback in JobIntegrateVelocity
+	inline bool					HasSolverBodies() const												{ return mUseSolverBodies; }
+	inline void					WriteBackSolverBodyVel(uint32 inActiveBodyIdx, MotionProperties *ioMP) const
+	{
+		const SolverBodyVel &sb = mSolverBodies[inActiveBodyIdx];
+		ioMP->mLinearVelocity = sb.mLinearVelocity;
+		ioMP->mAngularVelocity = sb.mAngularVelocity;
+	}
 
 	/// Accumulate contact point count from a finished ContactAllocator (Stage 6E/6F)
 	void						AddContactPointsCount(uint inCount)									{ mTotalContactPoints.fetch_add(inCount, memory_order_relaxed); }
@@ -176,9 +196,9 @@ public:
 	{
 		if ((inConstraintIdx & cPackedConstraintFlag) != 0)
 		{
-			const SolverContactHeader &hdr = mSolverHeaders[inConstraintIdx & ~cPackedConstraintFlag];
-			outBody1 = hdr.mBody1;
-			outBody2 = hdr.mBody2;
+			const SolverPosHeader &pos_hdr = mSolverPosHeaders[inConstraintIdx & ~cPackedConstraintFlag];
+			outBody1 = pos_hdr.mBody1;
+			outBody2 = pos_hdr.mBody2;
 			return;
 		}
 		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
@@ -520,28 +540,38 @@ private:
 	template <EMotionType Type1, EMotionType Type2>
 	JPH_INLINE static bool		sSolveVelocityConstraint(ContactConstraint &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2);
 
-	// Stage 6E/6F: Compact sequential solver buffers (allocated persistently, reused each step with zero TempAllocator LIFO impact)
+	// Stage 6E/6F/8A: Compact sequential solver buffers (allocated persistently, reused each step with zero TempAllocator LIFO impact)
 	static constexpr uint32		cPackedConstraintFlag = 0x80000000u;
 
-	struct alignas(16) SolverContactHeader
+	// Hot velocity header: exactly 1 cache line (64B)
+	struct alignas(64) SolverVelHeader
 	{
-		MotionProperties *		mMP1;
-		MotionProperties *		mMP2;
-		Body *					mBody1;
-		Body *					mBody2;
+		uint32					mBodyIdx1;
+		uint32					mBodyIdx2;
+		uint32					mFirstPoint;
+		uint8					mNumPoints;
+		uint8					mMotionPairType; // 0=DynDyn, 1=DynStat, 2=StatDyn, 3=DynKin, 4=KinDyn
+		uint8					mFlags;          // bit0=hasFriction, bit1=hasFrictionBias, bit2=hasDofLock, bit3=isIsoPoint
+		uint8					mPad;
 		Float3					mNormal;
 		float					mCombinedFriction;
 		Float3					mTangent1;
 		float					mInvMass1;
 		Float3					mTangent2;
 		float					mInvMass2;
-		uint32					mFirstPoint;
+	};
+	static_assert(sizeof(SolverVelHeader) == 64, "SolverVelHeader must be 64 bytes");
+
+	// Cold header (PositionSolve, fallback when SolverBodyVel disabled, DOF mask lookup)
+	struct SolverPosHeader
+	{
+		MotionProperties *		mMP1;
+		MotionProperties *		mMP2;
+		Body *					mBody1;
+		Body *					mBody2;
+		uint32					mFirstPosPoint;
 		float					mInvInertiaScale1;
 		float					mInvInertiaScale2;
-		uint8					mNumPoints;
-		uint8					mMotionPairType; // 0=DynDyn, 1=DynStat, 2=StatDyn, 3=DynKin, 4=KinDyn
-		uint8					mFlags;          // bit0=hasFriction, bit1=hasFrictionBias, bit2=hasDofLock
-		uint8					mPad;
 	};
 
 	struct SolverVelPoint
@@ -572,6 +602,27 @@ private:
 		float					mLambdaF2;
 	};
 
+	// Stage 8A-2: 100B isotropic contact point (-44.4% vs 180B SolverVelPoint; eliminates redundant invI * rxN/T vectors)
+	struct SolverVelPointIso
+	{
+		// Normal non-penetration axis (36B)
+		Float3					mR1xN;
+		Float3					mR2xN;
+		float					mEffMassN;
+		float					mBiasN;
+		float					mLambdaN;
+		// Friction tangent 1 (32B)
+		Float3					mR1xT1;
+		Float3					mR2xT1;
+		float					mEffMassF1;
+		float					mLambdaF1;
+		// Friction tangent 2 (32B)
+		Float3					mR1xT2;
+		Float3					mR2xT2;
+		float					mEffMassF2;
+		float					mLambdaF2;
+	};
+
 	struct SolverPosPoint
 	{
 		Float3					mLocalPos1;
@@ -580,13 +631,19 @@ private:
 	};
 
 	template <EMotionType Type1, EMotionType Type2>
-	JPH_INLINE static void		sWarmStartPacked(const SolverContactHeader &inHdr, SolverVelPoint *ioPts, float inWarmStartImpulseRatio);
-
-	template <EMotionType Type1, EMotionType Type2, bool HasDofLock>
-	JPH_INLINE static bool		sSolveVelocityPackedImpl(const SolverContactHeader &inHdr, SolverVelPoint *ioPts);
+	JPH_INLINE void				sWarmStartPacked(const SolverVelHeader &inHdr, const SolverPosHeader &inPosHdr, SolverVelPoint *ioPts, float inWarmStartImpulseRatio);
 
 	template <EMotionType Type1, EMotionType Type2>
-	JPH_INLINE static bool		sSolveVelocityPacked(const SolverContactHeader &inHdr, SolverVelPoint *ioPts);
+	JPH_INLINE void				sWarmStartPackedIso(const SolverVelHeader &inHdr, const SolverPosHeader &inPosHdr, SolverVelPointIso *ioPts, float inWarmStartImpulseRatio);
+
+	template <EMotionType Type1, EMotionType Type2, bool HasDofLock, bool UseSolverBodies, bool UseFma, bool UseEpsRsqrt>
+	JPH_INLINE bool				sSolveVelocityPackedImpl(const SolverVelHeader &inHdr, const SolverPosHeader &inPosHdr, SolverVelPoint *ioPts);
+
+	template <EMotionType Type1, EMotionType Type2, bool HasDofLock, bool UseEpsRsqrt>
+	JPH_INLINE bool				sSolveVelocityPackedIsoImpl(const SolverVelHeader &inHdr, const SolverPosHeader &inPosHdr, SolverVelPointIso *ioPts);
+
+	template <EMotionType Type1, EMotionType Type2, bool UseSolverBodies, bool UseFma, bool UseEpsRsqrt>
+	JPH_INLINE bool				sSolveVelocityPacked(const SolverVelHeader &inHdr, const SolverPosHeader &inPosHdr, SolverVelPoint *ioPts);
 
 	/// The main physics settings instance
 	const PhysicsSettings &		mPhysicsSettings;
@@ -604,14 +661,23 @@ private:
 	atomic<uint32>				mNumConstraints { 0 };
 	atomic<uint32>				mTotalContactPoints { 0 };
 
-	/// Compact sequential solver buffers (Stage 6E/6F)
-	Array<SolverContactHeader>	mSolverHeaders;
+	/// Compact sequential solver buffers (Stage 6E/6F/8A)
+	Array<SolverVelHeader>		mSolverHeaders;
+	Array<SolverPosHeader>		mSolverPosHeaders;
 	Array<SolverVelPoint>		mSolverVelPoints;
+	Array<SolverVelPointIso>	mSolverVelPointsIso;
 	Array<SolverPosPoint>		mSolverPosPoints;
+	Array<SolverBodyVel>		mSolverBodies;
 	atomic<uint32>				mSolverHeaderCount { 0 };
 	atomic<uint32>				mSolverPointCount { 0 };
+	atomic<uint32>				mSolverIsoPointCount { 0 };
+	atomic<uint32>				mSolverPosPointCount { 0 };
 	uint32						mSolverHeaderCap = 0;
 	uint32						mSolverPointCap = 0;
+	uint32						mSolverIsoPointCap = 0;
+	uint32						mSolverPosPointCap = 0;
+	uint32						mSolverBodyCount = 0;
+	bool						mUseSolverBodies = false;
 
 	/// Context used for this physics update
 	PhysicsUpdateContext *		mUpdateContext;
