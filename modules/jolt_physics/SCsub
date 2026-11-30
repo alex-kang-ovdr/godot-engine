@@ -11,6 +11,12 @@ if env["platform"] == "web" and env["wasm_simd"]:
     # Enable SSE 4.2 so that WebAssembly SIMD can benefit from it.
     # SSE 4.2 is the highest version supported by WebAssembly SIMD.
     env_jolt.Append(CCFLAGS=["-msse4.2"])
+elif env["arch"] == "x86_64" and env["platform"] in ("windows", "linuxbsd", "macos"):
+    # Enable AVX2/FMA/SSE4.2/LZCNT/BMI SIMD for Jolt Physics on x86_64 desktop targets.
+    if env.msvc:
+        env_jolt.Append(CCFLAGS=["/arch:AVX2"])
+    else:
+        env_jolt.Append(CCFLAGS=["-mavx2", "-mfma", "-msse4.2", "-mlzcnt", "-mbmi"])
 
 # Thirdparty source files
 
@@ -159,8 +165,27 @@ if env["precision"] == "double":
 env_thirdparty = env_jolt.Clone()
 env_thirdparty.disable_warnings()
 
+# On mobile/web size-optimized builds (-Os/-Oz), promote ONLY the 6 hottest Jolt physics
+# kernel TUs to -O3 (Clang/Emscripten ignore #pragma GCC optimize("O3"), so per-TU flags
+# keep binary growth minimal while accelerating broad-phase, SAT Box-vs-Box, GJK/EPA, and solver loops).
 thirdparty_obj = []
-env_thirdparty.add_source_files(thirdparty_obj, thirdparty_sources)
+if env["platform"] in ("android", "ios", "web") and not env.msvc:
+    jolt_hot_files = {
+        thirdparty_dir + "Jolt/Physics/PhysicsSystem.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/Shape/BoxShape.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/Shape/ConvexShape.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/ContactConstraintManager.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/BroadPhase/QuadTree.cpp",
+    }
+    env_thirdparty_hot = env_thirdparty.Clone()
+    env_thirdparty_hot.Append(CCFLAGS=["-O3"])
+    hot_sources = [f for f in thirdparty_sources if f in jolt_hot_files]
+    cold_sources = [f for f in thirdparty_sources if f not in jolt_hot_files]
+    env_thirdparty_hot.add_source_files(thirdparty_obj, hot_sources)
+    env_thirdparty.add_source_files(thirdparty_obj, cold_sources)
+else:
+    env_thirdparty.add_source_files(thirdparty_obj, thirdparty_sources)
 env.modules_sources += thirdparty_obj
 
 # Godot source files

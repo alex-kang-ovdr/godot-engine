@@ -39,6 +39,7 @@
 class JoltTempAllocator final : public JPH::TempAllocator {
 	uint64_t capacity = 0;
 	uint64_t top = 0;
+	uint64_t peak_top = 0;
 	uint8_t *base = nullptr;
 
 public:
@@ -47,4 +48,6 @@ public:
 
 	virtual void *Allocate(JPH::uint p_size) override;
 	virtual void Free(void *p_ptr, JPH::uint p_size) override;
+
+	void maybe_grow_for_next_step();
 };

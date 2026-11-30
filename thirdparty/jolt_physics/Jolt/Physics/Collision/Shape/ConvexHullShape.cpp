@@ -19,6 +19,7 @@
 #include <Jolt/Core/StreamIn.h>
 #include <Jolt/Core/StreamOut.h>
 #include <Jolt/Core/UnorderedMap.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 
 JPH_NAMESPACE_BEGIN
 
@@ -350,7 +351,82 @@ ConvexHullShape::ConvexHullShape(const ConvexHullShapeSettings &inSettings, Shap
 		mInnerRadius = min(mInnerRadius, -p.GetConstant());
 	mInnerRadius = max(0.0f, mInnerRadius); // Clamp against zero, this should do nothing as the shape is centered around the center of mass but for flat convex hulls there may be numerical round off issues
 
+	// Stage 6B: Precompute SoA vertex arrays and unscaled shrunk vertices once at creation time
+	CacheSupportPoints();
+
 	outResult.Set(this);
+}
+
+void ConvexHullShape::CacheSupportPoints()
+{
+	mPointsSoaX.clear();
+	mPointsSoaY.clear();
+	mPointsSoaZ.clear();
+	mShrunkSoaX.clear();
+	mShrunkSoaY.clear();
+	mShrunkSoaZ.clear();
+
+	const uint count = uint(mPoints.size());
+	if (count == 0)
+		return;
+
+	const uint padded = (count + 7u) & ~7u;
+	mPointsSoaX.resize(padded);
+	mPointsSoaY.resize(padded);
+	mPointsSoaZ.resize(padded);
+	for (uint i = 0; i < count; ++i)
+	{
+		const Vec3 p = mPoints[i].mPosition;
+		mPointsSoaX[i] = p.GetX();
+		mPointsSoaY[i] = p.GetY();
+		mPointsSoaZ[i] = p.GetZ();
+	}
+	const Vec3 last_p = mPoints[count - 1].mPosition;
+	for (uint i = count; i < padded; ++i)
+	{
+		mPointsSoaX[i] = last_p.GetX();
+		mPointsSoaY[i] = last_p.GetY();
+		mPointsSoaZ[i] = last_p.GetZ();
+	}
+
+	if (mConvexRadius > 0.0f)
+	{
+		mShrunkSoaX.resize(padded);
+		mShrunkSoaY.resize(padded);
+		mShrunkSoaZ.resize(padded);
+		Vec3 last_shrunk = Vec3::sZero();
+		for (uint i = 0; i < count; ++i)
+		{
+			const Point &point = mPoints[i];
+			Vec3 new_point;
+			if (point.mNumFaces == 1)
+			{
+				new_point = point.mPosition - mPlanes[point.mFaces[0]].GetNormal() * mConvexRadius;
+			}
+			else
+			{
+				Plane p1 = mPlanes[point.mFaces[0]].Offset(-mConvexRadius);
+				Plane p2 = mPlanes[point.mFaces[1]].Offset(-mConvexRadius);
+				Plane p3;
+				if (point.mNumFaces == 3)
+					p3 = mPlanes[point.mFaces[2]].Offset(-mConvexRadius);
+				else
+					p3 = Plane::sFromPointAndNormal(point.mPosition, p1.GetNormal().Cross(p2.GetNormal()));
+				if (!Plane::sIntersectPlanes(p1, p2, p3, new_point))
+					new_point = point.mPosition - p1.GetNormal() * mConvexRadius;
+			}
+			mShrunkSoaX[i] = new_point.GetX();
+			mShrunkSoaY[i] = new_point.GetY();
+			mShrunkSoaZ[i] = new_point.GetZ();
+			last_shrunk = new_point;
+		}
+		for (uint i = count; i < padded; ++i)
+		{
+			mShrunkSoaX[i] = last_shrunk.GetX();
+			mShrunkSoaY[i] = last_shrunk.GetY();
+			mShrunkSoaZ[i] = last_shrunk.GetZ();
+		}
+	}
 }
 
 MassProperties ConvexHullShape::GetMassProperties() const
@@ -445,6 +521,115 @@ private:
 	PointsArray				mPoints;
 };
 
+static JPH_INLINE Vec3 sFindConvexHullSupportSoA(const float *inX, const float *inY, const float *inZ, uint inPaddedCount, Vec3Arg inDirection)
+{
+	if (inPaddedCount == 0)
+		return Vec3::sZero();
+
+#if defined(JPH_USE_AVX2)
+	const __m256 dx = _mm256_set1_ps(inDirection.GetX());
+	const __m256 dy = _mm256_set1_ps(inDirection.GetY());
+	const __m256 dz = _mm256_set1_ps(inDirection.GetZ());
+	const __m256i step8 = _mm256_set1_epi32(8);
+	__m256i cur_idx = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+	__m256 best_dot = _mm256_set1_ps(-FLT_MAX);
+	__m256i best_idx = _mm256_setzero_si256();
+	for (uint i = 0; i < inPaddedCount; i += 8)
+	{
+		const __m256 px = _mm256_loadu_ps(inX + i);
+		const __m256 py = _mm256_loadu_ps(inY + i);
+		const __m256 pz = _mm256_loadu_ps(inZ + i);
+	#if defined(JPH_USE_FMADD)
+		const __m256 dot = _mm256_fmadd_ps(px, dx, _mm256_fmadd_ps(py, dy, _mm256_mul_ps(pz, dz)));
+	#else
+		const __m256 dot = _mm256_add_ps(_mm256_mul_ps(px, dx), _mm256_add_ps(_mm256_mul_ps(py, dy), _mm256_mul_ps(pz, dz)));
+	#endif
+		const __m256 gt = _mm256_cmp_ps(dot, best_dot, _CMP_GT_OQ);
+		best_dot = _mm256_blendv_ps(best_dot, dot, gt);
+		best_idx = _mm256_blendv_epi8(best_idx, cur_idx, _mm256_castps_si256(gt));
+		cur_idx = _mm256_add_epi32(cur_idx, step8);
+	}
+	alignas(32) float dots[8];
+	alignas(32) int idxs[8];
+	_mm256_store_ps(dots, best_dot);
+	_mm256_store_si256(reinterpret_cast<__m256i *>(idxs), best_idx);
+	float max_d = dots[0];
+	int max_i = idxs[0];
+	for (int k = 1; k < 8; ++k)
+	{
+		if (dots[k] > max_d || (dots[k] == max_d && idxs[k] < max_i))
+		{
+			max_d = dots[k];
+			max_i = idxs[k];
+		}
+	}
+	return Vec3(inX[max_i], inY[max_i], inZ[max_i]);
+#else
+	const Vec4 dx = Vec4::sReplicate(inDirection.GetX());
+	const Vec4 dy = Vec4::sReplicate(inDirection.GetY());
+	const Vec4 dz = Vec4::sReplicate(inDirection.GetZ());
+	const UVec4 step4 = UVec4::sReplicate(4u);
+	UVec4 cur_idx(0u, 1u, 2u, 3u);
+	Vec4 best_dot = Vec4::sReplicate(-FLT_MAX);
+	UVec4 best_idx = UVec4::sZero();
+	for (uint i = 0; i < inPaddedCount; i += 4)
+	{
+		const Vec4 px = Vec4::sLoadFloat4(reinterpret_cast<const Float4 *>(inX + i));
+		const Vec4 py = Vec4::sLoadFloat4(reinterpret_cast<const Float4 *>(inY + i));
+		const Vec4 pz = Vec4::sLoadFloat4(reinterpret_cast<const Float4 *>(inZ + i));
+		const Vec4 dot = Vec4::sFusedMultiplyAdd(px, dx, Vec4::sFusedMultiplyAdd(py, dy, pz * dz));
+		const UVec4 gt = Vec4::sGreater(dot, best_dot);
+		best_dot = Vec4::sSelect(best_dot, dot, gt);
+		best_idx = UVec4::sSelect(best_idx, cur_idx, gt);
+		cur_idx = cur_idx + step4;
+	}
+	float dots[4];
+	uint32 idxs[4];
+	best_dot.StoreFloat4(reinterpret_cast<Float4 *>(dots));
+	best_idx.StoreInt4(idxs);
+	float max_d = dots[0];
+	uint32 max_i = idxs[0];
+	for (int k = 1; k < 4; ++k)
+	{
+		if (dots[k] > max_d || (dots[k] == max_d && idxs[k] < max_i))
+		{
+			max_d = dots[k];
+			max_i = idxs[k];
+		}
+	}
+	return Vec3(inX[max_i], inY[max_i], inZ[max_i]);
+#endif
+}
+
+class ConvexHullShape::HullNoConvexCached final : public Support
+{
+public:
+	explicit				HullNoConvexCached(const ConvexHullShape *inShape) :
+		mShape(inShape)
+	{
+		static_assert(sizeof(HullNoConvexCached) <= sizeof(SupportBuffer), "Buffer size too small");
+		JPH_ASSERT(IsAligned(this, alignof(HullNoConvexCached)));
+	}
+
+	virtual Vec3			GetSupport(Vec3Arg inDirection) const override
+	{
+		return sFindConvexHullSupportSoA(
+			mShape->mShrunkSoaX.data(),
+			mShape->mShrunkSoaY.data(),
+			mShape->mShrunkSoaZ.data(),
+			uint(mShape->mShrunkSoaX.size()),
+			inDirection);
+	}
+
+	virtual float			GetConvexRadius() const override
+	{
+		return mShape->mConvexRadius;
+	}
+
+private:
+	const ConvexHullShape *	mShape;
+};
+
 class ConvexHullShape::HullWithConvex final : public Support
 {
 public:
@@ -457,6 +642,16 @@ public:
 
 	virtual Vec3			GetSupport(Vec3Arg inDirection) const override
 	{
+		if ((g_playforge_stage6_flags.load(std::memory_order_relaxed) & 2) != 0 && !mShape->mPointsSoaX.empty())
+		{
+			return sFindConvexHullSupportSoA(
+				mShape->mPointsSoaX.data(),
+				mShape->mPointsSoaY.data(),
+				mShape->mPointsSoaZ.data(),
+				uint(mShape->mPointsSoaX.size()),
+				inDirection);
+		}
+
 		// Find the point with the highest projection on inDirection
 		float best_dot = -FLT_MAX;
 		Vec3 best_point = Vec3::sZero();
@@ -497,6 +692,16 @@ public:
 
 	virtual Vec3			GetSupport(Vec3Arg inDirection) const override
 	{
+		if ((g_playforge_stage6_flags.load(std::memory_order_relaxed) & 2) != 0 && !mShape->mPointsSoaX.empty())
+		{
+			return mScale * sFindConvexHullSupportSoA(
+				mShape->mPointsSoaX.data(),
+				mShape->mPointsSoaY.data(),
+				mShape->mPointsSoaZ.data(),
+				uint(mShape->mPointsSoaX.size()),
+				mScale * inDirection);
+		}
+
 		// Find the point with the highest projection on inDirection
 		float best_dot = -FLT_MAX;
 		Vec3 best_point = Vec3::sZero();
@@ -551,6 +756,10 @@ const ConvexShape::Support *ConvexHullShape::GetSupportFunction(ESupportMode inM
 	case ESupportMode::ExcludeConvexRadius:
 		if (ScaleHelpers::IsNotScaled(inScale))
 		{
+			// Stage 6B: O(1) cached shrunk-vertex support (zero Plane::sIntersectPlanes, zero 4KB copy)
+			if ((g_playforge_stage6_flags.load(std::memory_order_relaxed) & 2) != 0 && !mShrunkSoaX.empty())
+				return new (&inBuffer) HullNoConvexCached(this);
+
 			// Create support function
 			HullNoConvex *hull = new (&inBuffer) HullNoConvex(mConvexRadius);
 			HullNoConvex::PointsArray &transformed_points = hull->GetPoints();
@@ -1283,6 +1492,7 @@ void ConvexHullShape::RestoreBinaryState(StreamIn &inStream)
 	inStream.Read(mConvexRadius);
 	inStream.Read(mVolume);
 	inStream.Read(mInnerRadius);
+	CacheSupportPoints();
 }
 
 Shape::Stats ConvexHullShape::GetStats() const

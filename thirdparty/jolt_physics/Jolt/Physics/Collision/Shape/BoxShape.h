@@ -9,6 +9,8 @@
 
 JPH_NAMESPACE_BEGIN
 
+class ContactManifold;
+
 /// Class that constructs a BoxShape
 class JPH_EXPORT BoxShapeSettings final : public ConvexShapeSettings
 {
@@ -99,6 +101,13 @@ public:
 
 	// Register shape functions with the registry
 	static void				sRegister();
+
+	// Stage 5C-1: Direct unit-scale Box vs Box narrowphase producing a single ContactManifold (zero 67KB Collector / dispatch overhead)
+	static bool				sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *inBox2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, float inMaxSeparationDistance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold);
+
+private:
+	// Analytical 15-axis SAT Box vs Box narrowphase collider
+	static void				sCollideBoxVsBox(const Shape *inShape1, const Shape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, const ShapeFilter &inShapeFilter);
 
 protected:
 	// See: Shape::RestoreBinaryState
