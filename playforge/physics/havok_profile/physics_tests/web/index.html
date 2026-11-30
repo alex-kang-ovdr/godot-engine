@@ -1,0 +1,1965 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>PhysicsTests Live 3D — 원본 75데모 &amp; Jolt Stage 6 실시간 비교</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --bg-panel: #111827;
+    --bg-elev: #1e293b;
+    --bg-canvas: #0f172a;
+    --border: rgba(148, 163, 184, 0.18);
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #06b6d4;
+    --accent-soft: rgba(6, 182, 212, 0.15);
+    --good: #10b981;
+    --good-soft: rgba(16, 185, 129, 0.16);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.16);
+    --bad: #ef4444;
+    --blue: #3b82f6;
+    --orange: #f97316;
+    --purple: #a855f7;
+    --hud-bg: rgba(11, 17, 32, 0.80);
+    --radius: 10px;
+  }
+  body.light {
+    --bg: #f1f5f9;
+    --bg-panel: #ffffff;
+    --bg-elev: #e2e8f0;
+    --bg-canvas: #dbe4f0;
+    --border: rgba(15, 23, 42, 0.12);
+    --text: #0f172a;
+    --muted: #475569;
+    --hud-bg: rgba(255, 255, 255, 0.88);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; width: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', sans-serif;
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app {
+    display: flex; flex-direction: column; height: 100dvh; width: 100vw;
+  }
+
+  /* Header */
+  header.topbar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border);
+    z-index: 20; flex-shrink: 0;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px;
+    letter-spacing: -0.02em; white-space: nowrap;
+  }
+  .brand-dot {
+    width: 10px; height: 10px; border-radius: 50%; background: var(--accent);
+    box-shadow: 0 0 10px var(--accent);
+  }
+  .brand-sub { font-weight: 500; font-size: 11px; color: var(--muted); }
+  .pill-group {
+    display: inline-flex; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 2px; gap: 2px;
+  }
+  .pill-btn {
+    border: none; background: transparent; color: var(--muted); padding: 4px 10px;
+    border-radius: 6px; font-size: 12px; font-weight: 600; cursor: pointer;
+    transition: all 0.15s; white-space: nowrap;
+  }
+  .pill-btn:hover { color: var(--text); }
+  .pill-btn.active { background: var(--accent); color: #04131c; }
+  .spacer { flex: 1; }
+  .nav-links { display: flex; align-items: center; gap: 6px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--bg-elev); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 600;
+    cursor: pointer; text-decoration: none; white-space: nowrap; transition: border-color 0.15s, background 0.15s;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #04131c; border-color: transparent; }
+  .btn.primary:hover { filter: brightness(1.08); }
+  .btn.sm { padding: 3px 8px; font-size: 11px; }
+  .ws-badge {
+    display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px;
+    border-radius: 99px; font-size: 11px; font-weight: 600;
+    background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+  }
+  .ws-badge .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+  .ws-badge.ok .dot { background: var(--good); box-shadow: 0 0 6px var(--good); }
+  .ws-badge.err .dot { background: var(--bad); }
+
+  /* Compare bar */
+  .compare-bar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 7px 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .presets-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .preset-chip {
+    border: 1px solid var(--border); background: var(--bg); color: var(--muted);
+    border-radius: 99px; padding: 3px 9px; font-size: 11px; font-weight: 600;
+    cursor: pointer; transition: all 0.15s; white-space: nowrap;
+  }
+  .preset-chip:hover { color: var(--text); border-color: var(--accent); }
+  .preset-chip.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  .engine-pickers { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .picker-box {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 2px 7px;
+  }
+  .picker-tag {
+    font-size: 10px; font-weight: 800; padding: 1px 5px; border-radius: 4px;
+    background: var(--bg-elev); color: var(--text);
+  }
+  select.eng-select {
+    background: transparent; color: var(--text); border: none; outline: none;
+    font-size: 12px; font-weight: 600; padding: 3px 2px; cursor: pointer;
+  }
+  select.eng-select option { background: var(--bg-panel); color: var(--text); }
+
+  /* Main body */
+  .main-area {
+    display: flex; flex: 1; min-height: 0; position: relative;
+  }
+
+  /* Sidebar */
+  aside.sidebar {
+    width: 300px; flex-shrink: 0; display: flex; flex-direction: column;
+    background: var(--bg-panel); border-right: 1px solid var(--border);
+    min-height: 0; z-index: 15; transition: transform 0.2s ease;
+  }
+  .sidebar-head { padding: 8px 10px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+  .search-input {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 9px; font-size: 12px; outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+  .cat-chips {
+    display: flex; gap: 4px; overflow-x: auto; padding-bottom: 2px;
+    scrollbar-width: thin;
+  }
+  .cat-chip {
+    flex-shrink: 0; border: 1px solid var(--border); background: var(--bg);
+    color: var(--muted); border-radius: 6px; padding: 2px 7px; font-size: 11px;
+    font-weight: 600; cursor: pointer;
+  }
+  .cat-chip.active { background: var(--accent); color: #04131c; border-color: transparent; }
+  .demo-list {
+    flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 4px;
+    scrollbar-width: thin;
+  }
+  .demo-item {
+    display: flex; flex-direction: column; gap: 3px; text-align: left; width: 100%;
+    background: transparent; border: 1px solid transparent; border-radius: 8px;
+    padding: 7px 8px; cursor: pointer; color: var(--text); transition: all 0.12s;
+  }
+  .demo-item:hover { background: var(--bg-elev); }
+  .demo-item.active {
+    background: var(--accent-soft); border-color: var(--accent);
+  }
+  .demo-item-top { display: flex; align-items: center; gap: 6px; }
+  .demo-idx {
+    font-size: 10px; font-weight: 800; color: var(--accent); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .demo-title { font-size: 12px; font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .demo-meta { display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--muted); flex-wrap: wrap; }
+  .badge-speed {
+    font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
+    background: var(--good-soft); color: var(--good); font-variant-numeric: tabular-nums;
+  }
+  .badge-feat {
+    font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
+    background: var(--warn-soft); color: var(--warn);
+  }
+
+  /* Viewport area */
+  .stage-wrap {
+    flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative;
+  }
+  .viewport-grid {
+    flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
+    background: var(--border); min-height: 0; position: relative;
+  }
+  .viewport-grid.single { grid-template-columns: 1fr; }
+  .pane {
+    position: relative; background: var(--bg-canvas); overflow: hidden; min-width: 0; min-height: 0;
+  }
+  .pane.hidden { display: none; }
+  .pane canvas {
+    display: block; width: 100%; height: 100%; touch-action: none; cursor: grab;
+  }
+  .pane canvas:active { cursor: grabbing; }
+
+  /* HUD Overlays */
+  .pane-hud {
+    position: absolute; top: 10px; left: 10px; pointer-events: none;
+    background: var(--hud-bg); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); border-radius: 9px;
+    padding: 8px 11px; min-width: 210px; max-width: calc(100% - 20px);
+    font-variant-numeric: tabular-nums;
+  }
+  #pane1 .pane-hud { left: auto; right: 10px; }
+  .hud-title-row { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+  .hud-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+  .hud-eng { font-weight: 800; font-size: 13px; }
+  .hud-badge { font-size: 10px; color: var(--muted); font-weight: 600; margin-left: auto; }
+  .hud-metrics {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
+  }
+  .hud-metric { display: flex; flex-direction: column; }
+  .hud-metric .k { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .hud-metric .v { font-size: 13px; font-weight: 800; }
+  .hud-sub { margin-top: 4px; font-size: 10px; color: var(--muted); display: flex; gap: 10px; }
+
+  .speedup-banner {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 12;
+    pointer-events: none; background: var(--hud-bg); backdrop-filter: blur(10px);
+    border: 1px solid var(--accent); border-radius: 99px;
+    padding: 5px 14px; font-size: 12px; font-weight: 800;
+    box-shadow: 0 4px 18px rgba(0,0,0,0.35); white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .speedup-banner.hidden { display: none; }
+  .speedup-banner.good { border-color: var(--good); color: var(--good); }
+  .speedup-banner.warn { border-color: var(--warn); color: var(--warn); }
+
+  .demo-title-pill {
+    position: absolute; bottom: 10px; left: 10px; z-index: 10; pointer-events: none;
+    background: var(--hud-bg); backdrop-filter: blur(6px);
+    border: 1px solid var(--border); border-radius: 7px; padding: 4px 9px;
+    font-size: 11px; color: var(--muted); max-width: calc(100% - 20px);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .demo-title-pill strong { color: var(--text); }
+
+  .error-toast {
+    position: absolute; bottom: 14px; right: 14px; z-index: 25;
+    background: rgba(127, 29, 29, 0.95); color: #fecaca; border: 1px solid #ef4444;
+    border-radius: 8px; padding: 8px 12px; font-size: 12px; font-weight: 600;
+    max-width: 420px; display: none;
+  }
+  .error-toast.show { display: block; }
+
+  /* Bottom transport & chart bar */
+  .transport-bar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 7px 12px; background: var(--bg-panel); border-top: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .transport-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .progress-wrap {
+    display: flex; align-items: center; gap: 7px; min-width: 150px;
+    font-variant-numeric: tabular-nums; font-size: 11px; color: var(--muted);
+  }
+  .progress-track {
+    width: 90px; height: 6px; border-radius: 99px; background: var(--bg);
+    border: 1px solid var(--border); overflow: hidden;
+  }
+  .progress-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.08s linear; }
+  .spark-wrap {
+    flex: 1; min-width: 180px; height: 42px; background: var(--bg);
+    border: 1px solid var(--border); border-radius: 7px; position: relative; overflow: hidden;
+  }
+  .spark-wrap canvas { width: 100%; height: 100%; display: block; }
+  .spark-label {
+    position: absolute; top: 2px; left: 6px; font-size: 9px; color: var(--muted);
+    pointer-events: none; font-variant-numeric: tabular-nums;
+  }
+  .net-stat {
+    font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  label.chk {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11px;
+    color: var(--muted); cursor: pointer; user-select: none;
+  }
+
+  .mobile-only { display: none; }
+
+  @media (max-width: 960px) {
+    .mobile-only { display: inline-flex; }
+    aside.sidebar {
+      position: absolute; top: 0; bottom: 0; left: 0; width: 290px; max-width: 85vw;
+      transform: translateX(-105%); box-shadow: 6px 0 24px rgba(0,0,0,0.45);
+    }
+    aside.sidebar.open { transform: translateX(0); }
+    .brand-sub { display: none; }
+  }
+  @media (max-width: 720px) {
+    header.topbar { padding: 6px 8px; gap: 6px; }
+    .brand { font-size: 13px; }
+    .pill-btn { padding: 3px 7px; font-size: 11px; }
+    .compare-bar { padding: 5px 8px; gap: 5px; }
+    .viewport-grid:not(.single) {
+      grid-template-columns: 1fr; grid-template-rows: 1fr 1fr;
+    }
+    #pane1 .pane-hud { left: 8px; right: auto; }
+    .pane-hud { top: 6px; left: 8px; padding: 4px 8px; min-width: 0; max-width: calc(100% - 16px); }
+    .hud-eng { font-size: 11px; }
+    .hud-badge { display: none; }
+    .hud-metric .v { font-size: 11px; }
+    .hud-sub { font-size: 9px; margin-top: 2px; }
+    .speedup-banner {
+      top: auto; bottom: 8px; left: auto; right: 8px; transform: none;
+      font-size: 10px; padding: 3px 9px;
+    }
+    .demo-title-pill { bottom: 6px; left: 8px; font-size: 10px; padding: 2px 7px; }
+    .transport-bar { padding: 5px 8px; gap: 6px; }
+    .spark-wrap, .net-stat { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Header -->
+  <header class="topbar">
+    <button class="btn sm mobile-only" id="btnDrawer">📋 데모 75</button>
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>PhysicsTests Live 3D</span>
+      <span class="brand-sub">원본 75데모 · 4엔진 &amp; Jolt Stage 6 실시간 비교</span>
+    </div>
+    <div class="pill-group" id="modeGroup">
+      <button class="pill-btn active" data-mode="compare">Side-by-Side 비교</button>
+      <button class="pill-btn" data-mode="single">단일 뷰</button>
+    </div>
+    <div class="spacer"></div>
+    <span class="ws-badge" id="wsBadge"><span class="dot"></span><span id="wsText">연결 중...</span></span>
+    <div class="nav-links">
+      <a class="btn sm" href="/dashboard" target="_blank" rel="noopener">📊 75데모 대시보드</a>
+      <a class="btn sm" href="/lecture" target="_blank" rel="noopener">📘 최적화 강의노트</a>
+      <button class="btn sm" id="btnTheme" title="다크/라이트 테마">☀️</button>
+    </div>
+  </header>
+
+  <!-- Compare & Engine Control Bar -->
+  <div class="compare-bar">
+    <div class="presets-row" id="presetsRow"></div>
+    <div class="spacer"></div>
+    <div class="engine-pickers">
+      <div class="picker-box">
+        <span class="picker-tag" id="leftTag">L</span>
+        <select class="eng-select" id="selLeft" aria-label="Left Engine"></select>
+      </div>
+      <button class="btn sm" id="btnSwap" title="좌우 엔진 교체">⇄</button>
+      <div class="picker-box" id="rightPickerWrap">
+        <span class="picker-tag">R</span>
+        <select class="eng-select" id="selRight" aria-label="Right Engine"></select>
+      </div>
+      <div class="pill-group" id="threadGroup">
+        <button class="pill-btn active" data-threads="4">4T (4 P-Core)</button>
+        <button class="pill-btn" data-threads="1">1T</button>
+      </div>
+      <label class="chk" title="Body Sleep 허용 여부 (벤치마크 기본값 OFF)">
+        <input type="checkbox" id="chkSleep" /> Sleep
+      </label>
+    </div>
+  </div>
+
+  <!-- Main Workspace -->
+  <div class="main-area">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-head">
+        <input type="search" class="search-input" id="searchInput" placeholder="75개 데모 검색 (예: pyramid, convex, ray, 34)..." />
+        <div class="cat-chips" id="catChips"></div>
+      </div>
+      <div class="demo-list" id="demoList"></div>
+    </aside>
+
+    <div class="stage-wrap">
+      <div class="viewport-grid" id="viewportGrid">
+        <div class="speedup-banner hidden" id="speedupBanner"></div>
+        <div class="pane" id="pane0">
+          <canvas id="canvas0"></canvas>
+          <div class="pane-hud" id="hud0">
+            <div class="hud-title-row">
+              <span class="hud-dot" id="dot0" style="background:var(--blue)"></span>
+              <span class="hud-eng" id="engName0">Jolt Stock</span>
+              <span class="hud-badge" id="engBadge0">ed003ce5</span>
+            </div>
+            <div class="hud-metrics">
+              <div class="hud-metric"><span class="k">Step</span><span class="v" id="step0">-</span></div>
+              <div class="hud-metric"><span class="k">Mean</span><span class="v" id="mean0">-</span></div>
+              <div class="hud-metric"><span class="k">P50</span><span class="v" id="p50_0">-</span></div>
+              <div class="hud-metric"><span class="k">P95</span><span class="v" id="p95_0">-</span></div>
+            </div>
+            <div class="hud-sub">
+              <span id="bodies0">Bodies: -</span>
+              <span id="prims0">Prims: -</span>
+            </div>
+          </div>
+          <div class="demo-title-pill" id="demoInfoPill">로딩 중...</div>
+        </div>
+
+        <div class="pane" id="pane1">
+          <canvas id="canvas1"></canvas>
+          <div class="pane-hud" id="hud1">
+            <div class="hud-title-row">
+              <span class="hud-dot" id="dot1" style="background:var(--accent)"></span>
+              <span class="hud-eng" id="engName1">Jolt Forge S6</span>
+              <span class="hud-badge" id="engBadge1">b78c4070</span>
+            </div>
+            <div class="hud-metrics">
+              <div class="hud-metric"><span class="k">Step</span><span class="v" id="step1">-</span></div>
+              <div class="hud-metric"><span class="k">Mean</span><span class="v" id="mean1">-</span></div>
+              <div class="hud-metric"><span class="k">P50</span><span class="v" id="p50_1">-</span></div>
+              <div class="hud-metric"><span class="k">P95</span><span class="v" id="p95_1">-</span></div>
+            </div>
+            <div class="hud-sub">
+              <span id="bodies1">Bodies: -</span>
+              <span id="prims1">Prims: -</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="error-toast" id="errorToast"></div>
+
+      <!-- Bottom Transport + Sparkline -->
+      <div class="transport-bar">
+        <div class="transport-controls">
+          <button class="btn primary sm" id="btnPlay">⏸ 일시정지</button>
+          <button class="btn sm" id="btnStep">⏭ +1 스텝</button>
+          <button class="btn sm" id="btnReset">↺ 리셋</button>
+          <button class="btn sm" id="btnCamReset">🎥 카메라</button>
+          <div class="pill-group" id="speedGroup">
+            <button class="pill-btn active" data-speed="1">1×</button>
+            <button class="pill-btn" data-speed="2">2×</button>
+            <button class="pill-btn" data-speed="4">Fast</button>
+          </div>
+          <label class="chk"><input type="checkbox" id="chkLoop" checked /> 자동반복</label>
+          <label class="chk"><input type="checkbox" id="chkGrid" checked /> 그리드</label>
+        </div>
+
+        <div class="progress-wrap">
+          <span id="frameLabel">F 0 / 0</span>
+          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+        </div>
+
+        <div class="spark-wrap">
+          <canvas id="sparkCanvas"></canvas>
+          <div class="spark-label" id="sparkLabel">실시간 Step Time (ms/frame)</div>
+        </div>
+
+        <div class="net-stat" id="netStat">드래그: 회전 · 휠/핀치: 줌 · 우드래그: 패닝</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // Minimal Column-Major Mat4 Helpers
+  // =========================================================================
+  function mat4Perspective(fovDeg, aspect, near, far) {
+    const f = 1.0 / Math.tan((fovDeg * Math.PI) / 360.0);
+    const nf = 1.0 / (near - far);
+    const out = new Float32Array(16);
+    out[0] = f / Math.max(aspect, 0.01);
+    out[5] = f;
+    out[10] = (far + near) * nf;
+    out[11] = -1.0;
+    out[14] = 2.0 * far * near * nf;
+    return out;
+  }
+
+  function mat4Mul(a, b) {
+    const out = new Float32Array(16);
+    for (let col = 0; col < 4; col++) {
+      const b0 = b[col * 4], b1 = b[col * 4 + 1], b2 = b[col * 4 + 2], b3 = b[col * 4 + 3];
+      out[col * 4 + 0] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+      out[col * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+      out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+      out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+    }
+    return out;
+  }
+
+  function mat4Translate(x, y, z) {
+    const m = new Float32Array(16);
+    m[0] = m[5] = m[10] = m[15] = 1;
+    m[12] = x; m[13] = y; m[14] = z;
+    return m;
+  }
+
+  function mat4RotX(deg) {
+    const r = (deg * Math.PI) / 180.0, c = Math.cos(r), s = Math.sin(r);
+    const m = new Float32Array(16);
+    m[0] = m[15] = 1;
+    m[5] = c; m[6] = s; m[9] = -s; m[10] = c;
+    return m;
+  }
+
+  function mat4RotY(deg) {
+    const r = (deg * Math.PI) / 180.0, c = Math.cos(r), s = Math.sin(r);
+    const m = new Float32Array(16);
+    m[5] = m[15] = 1;
+    m[0] = c; m[2] = -s; m[8] = s; m[10] = c;
+    return m;
+  }
+
+  // Exact match to original Lib_Framework View::SetViewMatrix()
+  function buildViewMatrix(cam) {
+    const T = mat4Translate(-cam.dx, -cam.dy, -cam.zoom);
+    const Rx = mat4RotX(cam.elevation);
+    const Ry = mat4RotY(-cam.azimuth);
+    return mat4Mul(mat4Mul(T, Rx), Ry);
+  }
+
+  // =========================================================================
+  // Procedural Unit Meshes (Matching Lib_Framework Geometry.cpp exact scales)
+  // =========================================================================
+  function buildUnitBox() {
+    // Half-extents [-1, +1]^3 matching Geometry.cpp Box::BuildData(ex, ey, ez)
+    const faces = [
+      { n: [0, 0, 1],  v: [[1,1,1], [-1,1,1], [-1,-1,1], [1,-1,1]] },
+      { n: [0, 0, -1], v: [[1,1,-1], [1,-1,-1], [-1,-1,-1], [-1,1,-1]] },
+      { n: [-1, 0, 0], v: [[-1,1,1], [-1,1,-1], [-1,-1,-1], [-1,-1,1]] },
+      { n: [1, 0, 0],  v: [[1,1,1], [1,-1,1], [1,-1,-1], [1,1,-1]] },
+      { n: [0, 1, 0],  v: [[1,1,1], [1,1,-1], [-1,1,-1], [-1,1,1]] },
+      { n: [0, -1, 0], v: [[1,-1,1], [-1,-1,1], [-1,-1,-1], [1,-1,-1]] },
+    ];
+    const pos = [], norm = [], idx = [];
+    for (const f of faces) {
+      const base = pos.length / 3;
+      for (const p of f.v) { pos.push(...p); norm.push(...f.n); }
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+    return { pos: new Float32Array(pos), norm: new Float32Array(norm), idx: new Uint16Array(idx) };
+  }
+
+  function buildUnitSphere(slices = 16, stacks = 10) {
+    const pos = [], norm = [], idx = [];
+    for (let y = 0; y <= stacks; y++) {
+      const phi = (y * Math.PI) / stacks;
+      const cp = Math.cos(phi), sp = Math.sin(phi);
+      for (let x = 0; x <= slices; x++) {
+        const th = (x * 2 * Math.PI) / slices;
+        const nx = sp * Math.cos(th), ny = cp, nz = -sp * Math.sin(th);
+        pos.push(nx, ny, nz);
+        norm.push(nx, ny, nz);
+      }
+    }
+    const stride = slices + 1;
+    for (let y = 0; y < stacks; y++) {
+      for (let x = 0; x < slices; x++) {
+        const a = y * stride + x, b = a + stride;
+        idx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+    return { pos: new Float32Array(pos), norm: new Float32Array(norm), idx: new Uint16Array(idx) };
+  }
+
+  // Unit capsule: sphere split cleanly into upper (halfSign=+1) and lower (halfSign=-1) rings
+  function buildUnitCapsule(slices = 14, hemiStacks = 5) {
+    const pos = [], norm = [], halfSign = [], idx = [];
+    const rings = [];
+    for (let i = 0; i <= hemiStacks; i++) rings.push({ phi: (i * Math.PI * 0.5) / hemiStacks, sign: +1.0 });
+    for (let i = 0; i <= hemiStacks; i++) rings.push({ phi: Math.PI * 0.5 + (i * Math.PI * 0.5) / hemiStacks, sign: -1.0 });
+
+    for (const r of rings) {
+      const cp = Math.cos(r.phi), sp = Math.sin(r.phi);
+      for (let x = 0; x <= slices; x++) {
+        const th = (x * 2 * Math.PI) / slices;
+        const nx = sp * Math.cos(th), ny = cp, nz = -sp * Math.sin(th);
+        pos.push(nx, ny, nz);
+        norm.push(nx, ny, nz);
+        halfSign.push(r.sign);
+      }
+    }
+    const stride = slices + 1;
+    for (let y = 0; y < rings.length - 1; y++) {
+      for (let x = 0; x < slices; x++) {
+        const a = y * stride + x, b = a + stride;
+        idx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+    return {
+      pos: new Float32Array(pos),
+      norm: new Float32Array(norm),
+      halfSign: new Float32Array(halfSign),
+      idx: new Uint16Array(idx),
+    };
+  }
+
+  function buildUnitCylinder(slices = 16) {
+    const pos = [], norm = [], idx = [];
+    // Side
+    for (let i = 0; i <= slices; i++) {
+      const th = (i * 2 * Math.PI) / slices;
+      const c = Math.cos(th), s = Math.sin(th);
+      pos.push(c, 0.5, s, c, -0.5, s);
+      norm.push(c, 0, s, c, 0, s);
+    }
+    for (let i = 0; i < slices; i++) {
+      const a = i * 2;
+      idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+    }
+    // Top cap
+    const topCenter = pos.length / 3;
+    pos.push(0, 0.5, 0); norm.push(0, 1, 0);
+    for (let i = 0; i <= slices; i++) {
+      const th = (i * 2 * Math.PI) / slices;
+      pos.push(Math.cos(th), 0.5, Math.sin(th)); norm.push(0, 1, 0);
+    }
+    for (let i = 0; i < slices; i++) idx.push(topCenter, topCenter + 1 + i + 1, topCenter + 1 + i);
+    // Bottom cap
+    const botCenter = pos.length / 3;
+    pos.push(0, -0.5, 0); norm.push(0, -1, 0);
+    for (let i = 0; i <= slices; i++) {
+      const th = (i * 2 * Math.PI) / slices;
+      pos.push(Math.cos(th), -0.5, Math.sin(th)); norm.push(0, -1, 0);
+    }
+    for (let i = 0; i < slices; i++) idx.push(botCenter, botCenter + 1 + i, botCenter + 1 + i + 1);
+    return { pos: new Float32Array(pos), norm: new Float32Array(norm), idx: new Uint16Array(idx) };
+  }
+
+  function buildUnitCone(slices = 16) {
+    const pos = [], norm = [], idx = [];
+    const slope = 1.0 / Math.hypot(1.0, 0.5);
+    const ny = 0.5 * slope, nr = 1.0 * slope;
+    for (let i = 0; i < slices; i++) {
+      const th0 = (i * 2 * Math.PI) / slices;
+      const th1 = ((i + 1) * 2 * Math.PI) / slices;
+      const thM = 0.5 * (th0 + th1);
+      const base = pos.length / 3;
+      pos.push(0, 0.5, 0); norm.push(Math.cos(thM) * nr, ny, Math.sin(thM) * nr);
+      pos.push(Math.cos(th1), -0.5, Math.sin(th1)); norm.push(Math.cos(th1) * nr, ny, Math.sin(th1) * nr);
+      pos.push(Math.cos(th0), -0.5, Math.sin(th0)); norm.push(Math.cos(th0) * nr, ny, Math.sin(th0) * nr);
+      idx.push(base, base + 1, base + 2);
+    }
+    const botCenter = pos.length / 3;
+    pos.push(0, -0.5, 0); norm.push(0, -1, 0);
+    for (let i = 0; i <= slices; i++) {
+      const th = (i * 2 * Math.PI) / slices;
+      pos.push(Math.cos(th), -0.5, Math.sin(th)); norm.push(0, -1, 0);
+    }
+    for (let i = 0; i < slices; i++) idx.push(botCenter, botCenter + 1 + i, botCenter + 1 + i + 1);
+    return { pos: new Float32Array(pos), norm: new Float32Array(norm), idx: new Uint16Array(idx) };
+  }
+
+  function buildUnitWedge() {
+    // Triangular prism ridge at (0, +0.5, +-0.5), base at (+-0.5, -0.5, +-0.5)
+    const p = [
+      [0, 0.5, 0.5], [0, 0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, -0.5, -0.5],
+      [0.5, -0.5, 0.5], [0.5, -0.5, -0.5],
+    ];
+    const tris = [
+      [p[0], p[2], p[4]], // front
+      [p[1], p[5], p[3]], // back
+      [p[0], p[1], p[3]], [p[0], p[3], p[2]], // left slope
+      [p[0], p[4], p[5]], [p[0], p[5], p[1]], // right slope
+      [p[2], p[3], p[5]], [p[2], p[5], p[4]], // bottom
+    ];
+    const pos = [], norm = [], idx = [];
+    for (const [a, b, c] of tris) {
+      const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+      let nx = e1[1] * e2[2] - e1[2] * e2[1];
+      let ny = e1[2] * e2[0] - e1[0] * e2[2];
+      let nz = e1[0] * e2[1] - e1[1] * e2[0];
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      const base = pos.length / 3;
+      pos.push(...a, ...b, ...c);
+      norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      idx.push(base, base + 1, base + 2);
+    }
+    return { pos: new Float32Array(pos), norm: new Float32Array(norm), idx: new Uint16Array(idx) };
+  }
+
+  function buildUnitPlane() {
+    return {
+      pos: new Float32Array([-0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, -0.5, 0, 0.5]),
+      norm: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
+      idx: new Uint16Array([0, 2, 1, 0, 3, 2]),
+    };
+  }
+
+  function buildUnitCircle(slices = 32) {
+    const pos = [0, 0, 0], norm = [0, 1, 0], idx = [];
+    for (let i = 0; i <= slices; i++) {
+      const th = (i * 2 * Math.PI) / slices;
+      pos.push(Math.cos(th), 0, Math.sin(th));
+      norm.push(0, 1, 0);
+    }
+    for (let i = 0; i < slices; i++) idx.push(0, i + 2, i + 1);
+    return { pos: new Float32Array(pos), norm: new Float32Array(norm), idx: new Uint16Array(idx) };
+  }
+
+  const UNIT_GEOMS = [
+    buildUnitBox(),
+    buildUnitSphere(),
+    buildUnitCapsule(),
+    buildUnitCylinder(),
+    buildUnitCone(),
+    buildUnitWedge(),
+    buildUnitPlane(),
+    buildUnitCircle(),
+  ];
+
+  // =========================================================================
+  // Shared Mesh Asset Store (deduplicated across Left & Right renderers)
+  // =========================================================================
+  const sharedMeshAssets = new Map();
+
+  // =========================================================================
+  // WebGL2 Per-Pane Instanced 3D Renderer
+  // =========================================================================
+  class PhysicsPaneRenderer {
+    constructor(canvas) {
+      this.canvas = canvas;
+      const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
+      this.gl = gl;
+      this.gpuMeshes = new Map();
+      this.frameData = null;
+      if (!gl) return;
+
+      this._initShaders();
+      this._initUnitVAOs();
+      this._initGrid();
+      this._initDebugBuffers();
+    }
+
+    _compile(type, src) {
+      const gl = this.gl;
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        console.error('Shader error:', gl.getShaderInfoLog(sh));
+      }
+      return sh;
+    }
+
+    _link(vsSrc, fsSrc) {
+      const gl = this.gl;
+      const p = gl.createProgram();
+      gl.attachShader(p, this._compile(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(p, this._compile(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        console.error('Program link error:', gl.getProgramInfoLog(p));
+      }
+      return p;
+    }
+
+    _initShaders() {
+      const primVS = `#version 300 es
+        precision highp float;
+        layout(location=0) in vec3 aPos;
+        layout(location=1) in vec3 aNorm;
+        layout(location=2) in float aHalfSign;
+        layout(location=3) in vec3 iPos;
+        layout(location=4) in vec4 iQuat;
+        layout(location=5) in vec3 iDims;
+        layout(location=6) in vec4 iColor;
+
+        uniform mat4 uViewProj;
+        uniform int uIsCapsule;
+
+        out vec3 vNormal;
+        out vec3 vWorldPos;
+        out vec4 vColor;
+
+        vec3 qrot(vec4 q, vec3 v) {
+          vec3 t = 2.0 * cross(q.xyz, v);
+          return v + q.w * t + cross(q.xyz, t);
+        }
+
+        void main() {
+          vec3 localPos;
+          vec3 localNorm;
+          if (uIsCapsule == 1) {
+            localPos = vec3(aPos.x * iDims.x, aPos.y * iDims.x + aHalfSign * 0.5 * iDims.y, aPos.z * iDims.x);
+            localNorm = aNorm;
+          } else {
+            localPos = aPos * iDims;
+            localNorm = normalize(aNorm / max(abs(iDims), vec3(1e-4)));
+          }
+          vec3 wp = iPos + qrot(iQuat, localPos);
+          vWorldPos = wp;
+          vNormal = normalize(qrot(iQuat, localNorm));
+          vColor = iColor;
+          gl_Position = uViewProj * vec4(wp, 1.0);
+        }`;
+
+      const litFS = `#version 300 es
+        precision highp float;
+        in vec3 vNormal;
+        in vec3 vWorldPos;
+        in vec4 vColor;
+        uniform vec3 uCamPos;
+        uniform float uLightTheme;
+        out vec4 fragColor;
+
+        void main() {
+          vec3 N = vNormal;
+          if (length(N) < 0.05) {
+            N = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
+          } else {
+            N = normalize(N);
+          }
+          if (!gl_FrontFacing) N = -N;
+
+          // Lift pure black grounds slightly so shadows/edges remain readable
+          vec3 base = max(vColor.rgb, mix(vec3(0.15, 0.19, 0.26), vec3(0.24, 0.28, 0.34), uLightTheme));
+          vec3 L1 = normalize(vec3(0.45, 0.85, 0.35));
+          vec3 L2 = normalize(vec3(-0.6, 0.3, -0.5));
+          vec3 V = normalize(uCamPos - vWorldPos);
+          vec3 H = normalize(L1 + V);
+
+          float diff1 = max(dot(N, L1), 0.0);
+          float diff2 = max(dot(N, L2), 0.0) * 0.32;
+          float hemi = 0.28 + 0.16 * (N.y * 0.5 + 0.5);
+          float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.22;
+
+          vec3 col = base * (hemi + diff1 * 0.68 + diff2) + vec3(spec);
+          fragColor = vec4(col, 1.0);
+        }`;
+
+      const meshVS = `#version 300 es
+        precision highp float;
+        layout(location=0) in vec3 aPos;
+        layout(location=1) in vec3 aNorm;
+        layout(location=3) in vec3 iPos;
+        layout(location=4) in vec4 iQuat;
+        layout(location=6) in vec4 iColor;
+
+        uniform mat4 uViewProj;
+        out vec3 vNormal;
+        out vec3 vWorldPos;
+        out vec4 vColor;
+
+        vec3 qrot(vec4 q, vec3 v) {
+          vec3 t = 2.0 * cross(q.xyz, v);
+          return v + q.w * t + cross(q.xyz, t);
+        }
+
+        void main() {
+          vec3 wp = iPos + qrot(iQuat, aPos);
+          vWorldPos = wp;
+          vNormal = qrot(iQuat, aNorm);
+          vColor = iColor;
+          gl_Position = uViewProj * vec4(wp, 1.0);
+        }`;
+
+      const unlitVS = `#version 300 es
+        precision highp float;
+        layout(location=0) in vec3 aPos;
+        layout(location=1) in vec4 aColor;
+        uniform mat4 uViewProj;
+        uniform float uPointSize;
+        out vec4 vColor;
+        void main() {
+          vColor = aColor;
+          gl_PointSize = uPointSize;
+          gl_Position = uViewProj * vec4(aPos, 1.0);
+        }`;
+
+      const unlitFS = `#version 300 es
+        precision highp float;
+        in vec4 vColor;
+        uniform int uRoundPoint;
+        out vec4 fragColor;
+        void main() {
+          if (uRoundPoint == 1) {
+            vec2 c = gl_PointCoord - 0.5;
+            if (dot(c, c) > 0.25) discard;
+          }
+          fragColor = vColor;
+        }`;
+
+      this.primProg = this._link(primVS, litFS);
+      this.meshProg = this._link(meshVS, litFS);
+      this.unlitProg = this._link(unlitVS, unlitFS);
+
+      const gl = this.gl;
+      this.uPrimVP = gl.getUniformLocation(this.primProg, 'uViewProj');
+      this.uPrimCam = gl.getUniformLocation(this.primProg, 'uCamPos');
+      this.uPrimIsCap = gl.getUniformLocation(this.primProg, 'uIsCapsule');
+      this.uPrimLight = gl.getUniformLocation(this.primProg, 'uLightTheme');
+
+      this.uMeshVP = gl.getUniformLocation(this.meshProg, 'uViewProj');
+      this.uMeshCam = gl.getUniformLocation(this.meshProg, 'uCamPos');
+      this.uMeshLight = gl.getUniformLocation(this.meshProg, 'uLightTheme');
+
+      this.uUnlitVP = gl.getUniformLocation(this.unlitProg, 'uViewProj');
+      this.uUnlitPtSize = gl.getUniformLocation(this.unlitProg, 'uPointSize');
+      this.uUnlitRound = gl.getUniformLocation(this.unlitProg, 'uRoundPoint');
+    }
+
+    _initUnitVAOs() {
+      const gl = this.gl;
+      this.primInstVBO = gl.createBuffer();
+      this.meshInstVBO = gl.createBuffer();
+      this.unitVAOs = UNIT_GEOMS.map((g, typeIdx) => {
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+
+        const posBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, g.pos, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+
+        const normBuf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
+        gl.bufferData(gl.ARRAY_BUFFER, g.norm, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(1);
+        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+
+        if (typeIdx === 2 && g.halfSign) {
+          const hsBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, hsBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, g.halfSign, gl.STATIC_DRAW);
+          gl.enableVertexAttribArray(2);
+          gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
+        }
+
+        const ibo = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.idx, gl.STATIC_DRAW);
+
+        // Per-instance attributes (48-byte stride matching WebPrimInst)
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.primInstVBO);
+        gl.enableVertexAttribArray(3);
+        gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 48, 0);
+        gl.vertexAttribDivisor(3, 1);
+
+        gl.enableVertexAttribArray(4);
+        gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 48, 12);
+        gl.vertexAttribDivisor(4, 1);
+
+        gl.enableVertexAttribArray(5);
+        gl.vertexAttribPointer(5, 3, gl.FLOAT, false, 48, 28);
+        gl.vertexAttribDivisor(5, 1);
+
+        gl.enableVertexAttribArray(6);
+        gl.vertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, 48, 40);
+        gl.vertexAttribDivisor(6, 1);
+
+        gl.bindVertexArray(null);
+        return { vao, idxCount: g.idx.length };
+      });
+    }
+
+    _initGrid() {
+      const gl = this.gl;
+      const verts = [];
+      const size = 40;
+      const pushLine = (x0, z0, x1, z1, r, g, b, a) => {
+        verts.push(x0, 0, z0, r, g, b, a, x1, 0, z1, r, g, b, a);
+      };
+      for (let i = -size; i <= size; i += 2) {
+        const major = (i % 10 === 0);
+        const axis = (i === 0);
+        const c = axis ? [0.45, 0.58, 0.72, 0.6] : (major ? [0.32, 0.42, 0.56, 0.45] : [0.25, 0.33, 0.45, 0.25]);
+        pushLine(i, -size, i, size, ...c);
+        pushLine(-size, i, size, i, ...c);
+      }
+      const data = new Float32Array(verts);
+      this.gridCount = data.length / 7;
+      this.gridVAO = gl.createVertexArray();
+      gl.bindVertexArray(this.gridVAO);
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+      gl.bindVertexArray(null);
+    }
+
+    _initDebugBuffers() {
+      const gl = this.gl;
+      // Line buffer: packed [x, y, z, rgba_u32] = 16 bytes per vertex
+      this.lineVAO = gl.createVertexArray();
+      this.lineVBO = gl.createBuffer();
+      gl.bindVertexArray(this.lineVAO);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVBO);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 16, 12);
+      gl.bindVertexArray(null);
+
+      // Point buffer: WebPointVert [x, y, z, rgba_u32] = 16 bytes per vertex
+      this.ptVAO = gl.createVertexArray();
+      this.ptVBO = gl.createBuffer();
+      gl.bindVertexArray(this.ptVAO);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.ptVBO);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 16, 12);
+      gl.bindVertexArray(null);
+    }
+
+    clearMeshCache() {
+      const gl = this.gl;
+      if (!gl) return;
+      for (const m of this.gpuMeshes.values()) {
+        gl.deleteVertexArray(m.vao);
+        gl.deleteBuffer(m.posBuf);
+        gl.deleteBuffer(m.normBuf);
+        gl.deleteBuffer(m.ibo);
+      }
+      this.gpuMeshes.clear();
+    }
+
+    _getOrUploadMesh(meshId) {
+      let gpu = this.gpuMeshes.get(meshId);
+      if (gpu) return gpu;
+      const asset = sharedMeshAssets.get(meshId);
+      if (!asset) return null;
+      const gl = this.gl;
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+
+      const posBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, asset.verts, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+
+      const normBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, asset.norms, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+
+      const ibo = gl.createBuffer();
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, asset.indices, gl.STATIC_DRAW);
+
+      // Instance attributes (36-byte WebMeshInst: px,py,pz, qx,qy,qz,qw, meshId, rgba)
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.meshInstVBO);
+      gl.enableVertexAttribArray(3);
+      gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 36, 0);
+      gl.vertexAttribDivisor(3, 1);
+
+      gl.enableVertexAttribArray(4);
+      gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 36, 12);
+      gl.vertexAttribDivisor(4, 1);
+
+      gl.enableVertexAttribArray(6);
+      gl.vertexAttribPointer(6, 4, gl.UNSIGNED_BYTE, true, 36, 32);
+      gl.vertexAttribDivisor(6, 1);
+
+      gl.bindVertexArray(null);
+      gpu = { vao, posBuf, normBuf, ibo, iCount: asset.iCount };
+      this.gpuMeshes.set(meshId, gpu);
+      return gpu;
+    }
+
+    setFrame(parsedFrame) {
+      this.frameData = parsedFrame;
+    }
+
+    render(cam, showGrid, isLight) {
+      const gl = this.gl;
+      if (!gl) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cw = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
+      const ch = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
+      if (this.canvas.width !== cw || this.canvas.height !== ch) {
+        this.canvas.width = cw;
+        this.canvas.height = ch;
+      }
+
+      gl.viewport(0, 0, cw, ch);
+      if (isLight) gl.clearColor(0.86, 0.90, 0.94, 1.0);
+      else gl.clearColor(0.06, 0.09, 0.16, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+
+      const aspect = cw / ch;
+      const fovDeg = aspect < 1.15 ? Math.min(64.0, 45.0 + (1.15 - aspect) * 32.0) : 45.0;
+      const proj = mat4Perspective(fovDeg, aspect, 0.2, 2500.0);
+      const view = buildViewMatrix(cam);
+      const vp = mat4Mul(proj, view);
+
+      // Compute approximate camera world position for specular
+      const azR = (cam.azimuth * Math.PI) / 180.0;
+      const elR = (cam.elevation * Math.PI) / 180.0;
+      const camX = cam.dx + cam.zoom * Math.cos(elR) * Math.sin(azR);
+      const camY = cam.dy + cam.zoom * Math.sin(elR);
+      const camZ = cam.zoom * Math.cos(elR) * Math.cos(azR);
+
+      // 1. Optional world grid
+      if (showGrid) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(this.unlitProg);
+        gl.uniformMatrix4fv(this.uUnlitVP, false, vp);
+        gl.uniform1f(this.uUnlitPtSize, 1.0);
+        gl.uniform1i(this.uUnlitRound, 0);
+        gl.bindVertexArray(this.gridVAO);
+        gl.drawArrays(gl.LINES, 0, this.gridCount);
+        gl.disable(gl.BLEND);
+      }
+
+      const fd = this.frameData;
+      if (!fd) return;
+
+      // 2. Primitives (batched instanced by primType 0..7)
+      if (fd.primGroups && fd.primGroups.length > 0) {
+        gl.useProgram(this.primProg);
+        gl.uniformMatrix4fv(this.uPrimVP, false, vp);
+        gl.uniform3f(this.uPrimCam, camX, camY, camZ);
+        gl.uniform1f(this.uPrimLight, isLight ? 1.0 : 0.0);
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.primInstVBO);
+        for (const grp of fd.primGroups) {
+          const u = this.unitVAOs[grp.type];
+          if (!u || grp.count === 0) continue;
+          gl.bufferData(gl.ARRAY_BUFFER, grp.bytes, gl.STREAM_DRAW);
+          gl.uniform1i(this.uPrimIsCap, grp.type === 2 ? 1 : 0);
+          gl.bindVertexArray(u.vao);
+          gl.drawElementsInstanced(gl.TRIANGLES, u.idxCount, gl.UNSIGNED_SHORT, 0, grp.count);
+        }
+      }
+
+      // 3. Meshes (batched instanced by meshId)
+      if (fd.meshGroups && fd.meshGroups.length > 0) {
+        gl.useProgram(this.meshProg);
+        gl.uniformMatrix4fv(this.uMeshVP, false, vp);
+        gl.uniform3f(this.uMeshCam, camX, camY, camZ);
+        gl.uniform1f(this.uMeshLight, isLight ? 1.0 : 0.0);
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.meshInstVBO);
+        for (const grp of fd.meshGroups) {
+          const gpu = this._getOrUploadMesh(grp.meshId);
+          if (!gpu || grp.count === 0) continue;
+          gl.bufferData(gl.ARRAY_BUFFER, grp.bytes, gl.STREAM_DRAW);
+          gl.bindVertexArray(gpu.vao);
+          gl.drawElementsInstanced(gl.TRIANGLES, gpu.iCount, gl.UNSIGNED_INT, 0, grp.count);
+        }
+      }
+
+      // 4. Lines (raycasts, normals)
+      if (fd.lineVerts && fd.lineVertCount > 0) {
+        gl.useProgram(this.unlitProg);
+        gl.uniformMatrix4fv(this.uUnlitVP, false, vp);
+        gl.uniform1f(this.uUnlitPtSize, 1.0);
+        gl.uniform1i(this.uUnlitRound, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVBO);
+        gl.bufferData(gl.ARRAY_BUFFER, fd.lineVerts, gl.STREAM_DRAW);
+        gl.bindVertexArray(this.lineVAO);
+        gl.drawArrays(gl.LINES, 0, fd.lineVertCount);
+      }
+
+      // 5. Points (particles, raycast hits)
+      if (fd.pointBytes && fd.pointCount > 0) {
+        gl.useProgram(this.unlitProg);
+        gl.uniformMatrix4fv(this.uUnlitVP, false, vp);
+        gl.uniform1f(this.uUnlitPtSize, Math.max(4.5, 5.0 * dpr));
+        gl.uniform1i(this.uUnlitRound, 1);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.ptVBO);
+        gl.bufferData(gl.ARRAY_BUFFER, fd.pointBytes, gl.STREAM_DRAW);
+        gl.bindVertexArray(this.ptVAO);
+        gl.drawArrays(gl.POINTS, 0, fd.pointCount);
+      }
+
+      gl.bindVertexArray(null);
+    }
+  }
+
+  // =========================================================================
+  // Binary Frame & Mesh Decoders
+  // =========================================================================
+  async function inflateRaw(uint8) {
+    const ds = new DecompressionStream('deflate-raw');
+    const stream = new Blob([uint8]).stream().pipeThrough(ds);
+    const ab = await new Response(stream).arrayBuffer();
+    return new Uint8Array(ab);
+  }
+
+  function decodeMeshPacket(u8) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const meshId = dv.getUint32(0, true);
+    const vCount = dv.getUint32(4, true);
+    const iCount = dv.getUint32(8, true);
+    const vBytes = vCount * 3 * 4;
+    const nBytes = vCount * 3 * 4;
+    const iBytes = iCount * 4;
+    const verts = new Float32Array(u8.slice(12, 12 + vBytes).buffer);
+    const norms = new Float32Array(u8.slice(12 + vBytes, 12 + vBytes + nBytes).buffer);
+    const indices = new Uint32Array(u8.slice(12 + vBytes + nBytes, 12 + vBytes + nBytes + iBytes).buffer);
+    sharedMeshAssets.set(meshId, { meshId, vCount, iCount, verts, norms, indices });
+  }
+
+  function decodeFramePacket(u8) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const magic = dv.getUint32(0, true);
+    if (magic !== 0x31464250) return null;
+
+    const header = {
+      pane: dv.getUint32(4, true),
+      demoIdx: dv.getUint32(8, true),
+      frame: dv.getUint32(12, true),
+      maxFrames: dv.getUint32(16, true),
+      bodyCount: dv.getUint32(20, true),
+      primCount: dv.getUint32(24, true),
+      meshInstCount: dv.getUint32(28, true),
+      lineCount: dv.getUint32(32, true),
+      pointCount: dv.getUint32(36, true),
+      stepMs: dv.getFloat32(40, true),
+      meanMs: dv.getFloat32(44, true),
+      p50Ms: dv.getFloat32(48, true),
+      p95Ms: dv.getFloat32(52, true),
+    };
+
+    let off = 56;
+    const primGroups = [];
+    if (header.primCount > 0) {
+      // Bucket by primType (0..7)
+      const buckets = Array.from({ length: 8 }, () => []);
+      for (let i = 0; i < header.primCount; i++) {
+        const recOff = off + i * 48;
+        const ptype = dv.getUint32(recOff + 44, true);
+        if (ptype < 8) buckets[ptype].push(recOff);
+      }
+      for (let t = 0; t < 8; t++) {
+        const arr = buckets[t];
+        if (arr.length === 0) continue;
+        const packed = new Uint8Array(arr.length * 48);
+        for (let k = 0; k < arr.length; k++) {
+          packed.set(u8.subarray(arr[k], arr[k] + 48), k * 48);
+        }
+        primGroups.push({ type: t, count: arr.length, bytes: packed });
+      }
+      off += header.primCount * 48;
+    }
+
+    const meshGroups = [];
+    if (header.meshInstCount > 0) {
+      const buckets = new Map();
+      for (let i = 0; i < header.meshInstCount; i++) {
+        const recOff = off + i * 36;
+        const meshId = dv.getUint32(recOff + 28, true);
+        let arr = buckets.get(meshId);
+        if (!arr) { arr = []; buckets.set(meshId, arr); }
+        arr.push(recOff);
+      }
+      for (const [meshId, arr] of buckets.entries()) {
+        const packed = new Uint8Array(arr.length * 36);
+        for (let k = 0; k < arr.length; k++) {
+          packed.set(u8.subarray(arr[k], arr[k] + 36), k * 36);
+        }
+        meshGroups.push({ meshId, count: arr.length, bytes: packed });
+      }
+      off += header.meshInstCount * 36;
+    }
+
+    let lineVerts = null;
+    let lineVertCount = 0;
+    if (header.lineCount > 0) {
+      // Expand each 28-byte WebLineSeg -> two 16-byte vertices [x,y,z,rgba]
+      const buf = new ArrayBuffer(header.lineCount * 2 * 16);
+      const outDv = new DataView(buf);
+      for (let i = 0; i < header.lineCount; i++) {
+        const s = off + i * 28;
+        const d0 = i * 32;
+        const d1 = d0 + 16;
+        const rgba = dv.getUint32(s + 24, true);
+        outDv.setFloat32(d0 + 0, dv.getFloat32(s + 0, true), true);
+        outDv.setFloat32(d0 + 4, dv.getFloat32(s + 4, true), true);
+        outDv.setFloat32(d0 + 8, dv.getFloat32(s + 8, true), true);
+        outDv.setUint32(d0 + 12, rgba, true);
+        outDv.setFloat32(d1 + 0, dv.getFloat32(s + 12, true), true);
+        outDv.setFloat32(d1 + 4, dv.getFloat32(s + 16, true), true);
+        outDv.setFloat32(d1 + 8, dv.getFloat32(s + 20, true), true);
+        outDv.setUint32(d1 + 12, rgba, true);
+      }
+      lineVerts = new Uint8Array(buf);
+      lineVertCount = header.lineCount * 2;
+      off += header.lineCount * 28;
+    }
+
+    let pointBytes = null;
+    if (header.pointCount > 0) {
+      pointBytes = u8.slice(off, off + header.pointCount * 16);
+    }
+
+    return { header, primGroups, meshGroups, lineVerts, lineVertCount, pointBytes, pointCount: header.pointCount };
+  }
+
+  // =========================================================================
+  // Application State & UI Wiring
+  // =========================================================================
+  const urlParams = new URLSearchParams(window.location.search);
+  const state = {
+    demos: [],
+    engines: [],
+    engineMap: new Map(),
+    presets: [],
+    demoIdx: Number.isFinite(Number(urlParams.get('demo'))) && urlParams.has('demo')
+      ? Math.max(0, Math.min(74, Number(urlParams.get('demo')))) : 34,
+    mode: urlParams.get('mode') === 'single' ? 'single' : 'compare',
+    left: urlParams.get('left') || 'jolt-stock',
+    right: urlParams.get('right') || 'jolt-forge-s6',
+    threads: Number(urlParams.get('threads')) === 1 ? 1 : 4,
+    sleep: urlParams.get('sleep') === '1',
+    playing: true,
+    speed: 1,
+    autoLoop: true,
+    showGrid: true,
+    lightTheme: false,
+    catFilter: 'FEATURED',
+    searchQuery: '',
+    cam: { zoom: 90, azimuth: 90, elevation: 20, dx: 0, dy: 0 },
+    defaultCam: { zoom: 90, azimuth: 90, elevation: 20, dx: 0, dy: 0 },
+    ws: null,
+    workerReady: false,
+    loaded: false,
+    awaitingPanes: 0,
+    lastStepSentAt: 0,
+    loopResetTimer: null,
+    paneStats: [null, null],
+    sparkHistory: [[], []],
+    bytesRecvWindow: 0,
+    lastNetTick: performance.now(),
+    kbps: 0,
+    fpsCount: 0,
+    fps: 0,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const renderer0 = new PhysicsPaneRenderer($('canvas0'));
+  const renderer1 = new PhysicsPaneRenderer($('canvas1'));
+
+  function showError(msg) {
+    const el = $('errorToast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(showError._t);
+    showError._t = setTimeout(() => el.classList.remove('show'), 6500);
+  }
+
+  function updateWsBadge(status, text) {
+    const b = $('wsBadge');
+    b.className = 'ws-badge ' + status;
+    $('wsText').textContent = text;
+  }
+
+  function fmtMs(v) {
+    if (!Number.isFinite(v) || v <= 0) return '-';
+    return v < 1 ? v.toFixed(3) + 'ms' : v.toFixed(2) + 'ms';
+  }
+
+  function syncUrl() {
+    const p = new URLSearchParams();
+    p.set('demo', String(state.demoIdx));
+    p.set('mode', state.mode);
+    p.set('left', state.left);
+    if (state.mode === 'compare') p.set('right', state.right);
+    p.set('threads', String(state.threads));
+    if (state.sleep) p.set('sleep', '1');
+    history.replaceState(null, '', '?' + p.toString());
+  }
+
+  function syncPaneLayout() {
+    const isSingle = state.mode === 'single';
+    $('viewportGrid').classList.toggle('single', isSingle);
+    $('pane1').classList.toggle('hidden', isSingle);
+    $('rightPickerWrap').style.display = isSingle ? 'none' : 'inline-flex';
+    $('btnSwap').style.display = isSingle ? 'none' : 'inline-flex';
+    $('leftTag').textContent = isSingle ? '엔진' : 'L';
+    if (isSingle) $('speedupBanner').classList.add('hidden');
+
+    for (const btn of $('modeGroup').querySelectorAll('.pill-btn')) {
+      btn.classList.toggle('active', btn.dataset.mode === state.mode);
+    }
+    for (const btn of $('threadGroup').querySelectorAll('.pill-btn')) {
+      btn.classList.toggle('active', Number(btn.dataset.threads) === state.threads);
+    }
+    $('chkSleep').checked = state.sleep;
+    updatePresetHighlight();
+    updateEngineHudHeaders();
+  }
+
+  function updateEngineHudHeaders() {
+    const l = state.engineMap.get(state.left);
+    const r = state.engineMap.get(state.right);
+    if (l) {
+      $('dot0').style.background = l.color;
+      $('engName0').textContent = l.shortLabel;
+      $('engBadge0').textContent = l.badge;
+    }
+    if (r) {
+      $('dot1').style.background = r.color;
+      $('engName1').textContent = r.shortLabel;
+      $('engBadge1').textContent = r.badge;
+    }
+  }
+
+  function updatePresetHighlight() {
+    for (const chip of $('presetsRow').querySelectorAll('.preset-chip')) {
+      const match = state.mode === 'compare' && chip.dataset.left === state.left && chip.dataset.right === state.right;
+      chip.classList.toggle('active', match);
+    }
+  }
+
+  function buildSelectorsAndPresets() {
+    const selL = $('selLeft');
+    const selR = $('selRight');
+    selL.innerHTML = '';
+    selR.innerHTML = '';
+    for (const e of state.engines) {
+      state.engineMap.set(e.id, e);
+      selL.add(new Option(e.label, e.id));
+      selR.add(new Option(e.label, e.id));
+    }
+    if (!state.engineMap.has(state.left)) state.left = 'jolt-stock';
+    if (!state.engineMap.has(state.right)) state.right = 'jolt-forge-s6';
+    selL.value = state.left;
+    selR.value = state.right;
+
+    const prow = $('presetsRow');
+    prow.innerHTML = '';
+    for (const pr of state.presets) {
+      const btn = document.createElement('button');
+      btn.className = 'preset-chip';
+      btn.textContent = pr.label;
+      btn.title = pr.desc;
+      btn.dataset.left = pr.left;
+      btn.dataset.right = pr.right;
+      btn.onclick = () => {
+        state.mode = 'compare';
+        state.left = pr.left;
+        state.right = pr.right;
+        selL.value = state.left;
+        selR.value = state.right;
+        syncPaneLayout();
+        sendLoad();
+      };
+      prow.appendChild(btn);
+    }
+    syncPaneLayout();
+  }
+
+  function buildCategories() {
+    const cats = [
+      { key: 'FEATURED', label: '★ 추천' },
+      { key: 'ALL', label: '전체 75' },
+      { key: 'Basic', label: 'Basic' },
+      { key: 'Joints', label: 'Joints' },
+      { key: 'Performance-Pyramid', label: 'Pyramid' },
+      { key: 'Performance-Boxes', label: 'Boxes' },
+      { key: 'Performance-Convex', label: 'Convex' },
+      { key: 'Performance-Mesh', label: 'Mesh' },
+      { key: 'Performance-Joints', label: 'Perf-Joints' },
+      { key: 'Performance-Compound', label: 'Asteroid' },
+      { key: 'Particle', label: 'Particle' },
+      { key: 'Compounds', label: 'Compounds' },
+      { key: 'Raycast', label: 'Raycast' },
+    ];
+    const row = $('catChips');
+    row.innerHTML = '';
+    for (const c of cats) {
+      const btn = document.createElement('button');
+      btn.className = 'cat-chip' + (state.catFilter === c.key ? ' active' : '');
+      btn.textContent = c.label;
+      btn.onclick = () => {
+        state.catFilter = c.key;
+        for (const el of row.querySelectorAll('.cat-chip')) el.classList.remove('active');
+        btn.classList.add('active');
+        renderDemoList();
+      };
+      row.appendChild(btn);
+    }
+  }
+
+  function renderDemoList() {
+    const list = $('demoList');
+    const q = state.searchQuery.trim().toLowerCase();
+    list.innerHTML = '';
+    for (const d of state.demos) {
+      if (q) {
+        const hay = `${d.id} ${d.name} ${d.category} ${d.featuredTag || ''}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+      } else if (state.catFilter === 'FEATURED') {
+        if (!d.featuredTag) continue;
+      } else if (state.catFilter !== 'ALL') {
+        if (d.category !== state.catFilter) continue;
+      }
+
+      const item = document.createElement('button');
+      item.className = 'demo-item' + (d.id === state.demoIdx ? ' active' : '');
+      const sp = d.ref4t?.speedupVsStock;
+      const spHtml = (sp && sp >= 1.05) ? `<span class="badge-speed">S6 ${sp.toFixed(2)}×</span>` : '';
+      const featHtml = d.featuredTag ? `<span class="badge-feat">${d.featuredTag}</span>` : '';
+      const bodyStr = d.bodies != null ? `${d.bodies} bodies` : `${d.maxFrames}f`;
+      item.innerHTML = `
+        <div class="demo-item-top">
+          <span class="demo-idx">#${d.id}</span>
+          <span class="demo-title" title="${d.name}">${d.name}</span>
+          ${spHtml}
+        </div>
+        <div class="demo-meta">
+          ${featHtml}
+          <span>${d.category}</span>
+          <span>· ${bodyStr} · ${d.maxFrames}f</span>
+        </div>`;
+      item.onclick = () => {
+        state.demoIdx = d.id;
+        renderDemoList();
+        sendLoad();
+        $('sidebar').classList.remove('open');
+      };
+      list.appendChild(item);
+    }
+  }
+
+  // =========================================================================
+  // Sparkline Real-Time Step Time Chart
+  // =========================================================================
+  function drawSparkline() {
+    const canvas = $('sparkCanvas');
+    const ctx = canvas.getContext('2d');
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(10, Math.floor(canvas.clientWidth * dpr));
+    const h = Math.max(10, Math.floor(canvas.clientHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+
+    ctx.clearRect(0, 0, w, h);
+    const h0 = state.sparkHistory[0];
+    const h1 = state.mode === 'compare' ? state.sparkHistory[1] : [];
+    const maxLen = Math.max(h0.length, h1.length);
+    if (maxLen < 2) return;
+
+    let maxVal = 0.2;
+    for (const v of h0) if (v > maxVal) maxVal = v;
+    for (const v of h1) if (v > maxVal) maxVal = v;
+    maxVal *= 1.15;
+
+    const plot = (arr, color) => {
+      if (arr.length < 2) return;
+      ctx.beginPath();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.6 * dpr;
+      const n = arr.length;
+      for (let i = 0; i < n; i++) {
+        const x = (i / Math.max(1, maxLen - 1)) * (w - 4) + 2;
+        const y = h - 3 - (arr[i] / maxVal) * (h - 14 * dpr);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    };
+
+    const colL = state.engineMap.get(state.left)?.color || '#3b82f6';
+    const colR = state.engineMap.get(state.right)?.color || '#06b6d4';
+    plot(h0, colL);
+    if (state.mode === 'compare') plot(h1, colR);
+
+    $('sparkLabel').textContent = `Step Time (max ${maxVal.toFixed(2)} ms)`;
+  }
+
+  function updatePaneHud(paneIdx, hdr) {
+    state.paneStats[paneIdx] = hdr;
+    $(`step${paneIdx}`).textContent = fmtMs(hdr.stepMs);
+    $(`mean${paneIdx}`).textContent = fmtMs(hdr.meanMs);
+    $(`p50_${paneIdx}`).textContent = fmtMs(hdr.p50Ms);
+    $(`p95_${paneIdx}`).textContent = fmtMs(hdr.p95Ms);
+    $(`bodies${paneIdx}`).textContent = `Bodies: ${hdr.bodyCount.toLocaleString()}`;
+    const geoCount = hdr.primCount + hdr.meshInstCount + hdr.pointCount + hdr.lineCount;
+    $(`prims${paneIdx}`).textContent = `Draw: ${geoCount.toLocaleString()}`;
+
+    if (hdr.frame > 0 && hdr.stepMs > 0) {
+      const arr = state.sparkHistory[paneIdx];
+      arr.push(hdr.stepMs);
+      if (arr.length > 180) arr.shift();
+    }
+
+    if (paneIdx === 0) {
+      $('frameLabel').textContent = `F ${hdr.frame} / ${hdr.maxFrames}`;
+      const pct = Math.min(100, (hdr.frame / Math.max(1, hdr.maxFrames)) * 100);
+      $('progressFill').style.width = pct.toFixed(1) + '%';
+    }
+
+    // Update center live comparison speedup badge
+    const s0 = state.paneStats[0], s1 = state.paneStats[1];
+    const banner = $('speedupBanner');
+    if (state.mode === 'compare' && s0 && s1 && s0.meanMs > 0 && s1.meanMs > 0) {
+      const lName = state.engineMap.get(state.left)?.shortLabel || 'Left';
+      const rName = state.engineMap.get(state.right)?.shortLabel || 'Right';
+      const ratio = s0.meanMs / s1.meanMs;
+      banner.classList.remove('hidden', 'good', 'warn');
+      if (ratio >= 1.02) {
+        const pct = (1 - s1.meanMs / s0.meanMs) * 100;
+        banner.classList.add('good');
+        banner.textContent = `⚡ ${rName} ${ratio.toFixed(2)}× 빠름 (-${pct.toFixed(1)}% mean ms)`;
+      } else if (ratio <= 0.98) {
+        const inv = s1.meanMs / s0.meanMs;
+        const pct = (1 - s0.meanMs / s1.meanMs) * 100;
+        banner.classList.add('warn');
+        banner.textContent = `⚡ ${lName} ${inv.toFixed(2)}× 빠름 (-${pct.toFixed(1)}% mean ms)`;
+      } else {
+        banner.textContent = `≈ 동등 (${s0.meanMs.toFixed(2)} ms vs ${s1.meanMs.toFixed(2)} ms)`;
+      }
+    } else if (state.mode === 'compare') {
+      banner.classList.add('hidden');
+    }
+    drawSparkline();
+  }
+
+  // =========================================================================
+  // WebSocket Connection & Frame Pacing Loop
+  // =========================================================================
+  function wsSend(obj) {
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.ws.send(JSON.stringify(obj));
+    }
+  }
+
+  function sendLoad() {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    clearTimeout(state.loopResetTimer);
+    sharedMeshAssets.clear();
+    renderer0.clearMeshCache();
+    renderer1.clearMeshCache();
+    state.loaded = false;
+    state.paneStats = [null, null];
+    state.sparkHistory = [[], []];
+    state.awaitingPanes = state.mode === 'compare' ? 2 : 1;
+    $('speedupBanner').classList.add('hidden');
+    syncUrl();
+    wsSend({
+      cmd: 'load',
+      demoIdx: state.demoIdx,
+      mode: state.mode,
+      left: state.left,
+      right: state.right,
+      threads: state.threads,
+      sleep: state.sleep ? 1 : 0,
+    });
+  }
+
+  function sendReset() {
+    clearTimeout(state.loopResetTimer);
+    state.paneStats = [null, null];
+    state.sparkHistory = [[], []];
+    state.awaitingPanes = state.mode === 'compare' ? 2 : 1;
+    wsSend({ cmd: 'reset' });
+  }
+
+  function requestStep(count = 1) {
+    if (!state.loaded || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    if (state.awaitingPanes > 0) return;
+    state.awaitingPanes = state.mode === 'compare' ? 2 : 1;
+    state.lastStepSentAt = performance.now();
+    wsSend({ cmd: 'step', count });
+  }
+
+  function scheduleNextStep() {
+    if (!state.playing || !state.loaded || state.awaitingPanes > 0) return;
+    const s0 = state.paneStats[0];
+    if (s0 && s0.frame >= s0.maxFrames) {
+      if (state.autoLoop) {
+        clearTimeout(state.loopResetTimer);
+        state.loopResetTimer = setTimeout(() => {
+          if (state.playing && state.autoLoop) sendReset();
+        }, 700);
+      } else {
+        setPlaying(false);
+      }
+      return;
+    }
+    const targetMs = state.speed >= 4 ? 0 : (state.speed === 2 ? 12 : 16);
+    const elapsed = performance.now() - state.lastStepSentAt;
+    const wait = Math.max(0, targetMs - elapsed);
+    const burst = state.speed >= 4 ? 3 : (state.speed === 2 ? 2 : 1);
+    setTimeout(() => {
+      if (state.playing && state.loaded && state.awaitingPanes === 0) {
+        requestStep(burst);
+      }
+    }, wait);
+  }
+
+  function setPlaying(p) {
+    state.playing = p;
+    $('btnPlay').textContent = p ? '⏸ 일시정지' : '▶ 재생';
+    if (p) scheduleNextStep();
+  }
+
+  function connectWs() {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${location.host}/ws`;
+    updateWsBadge('', '연결 중...');
+    const ws = new WebSocket(wsUrl);
+    ws.binaryType = 'arraybuffer';
+    state.ws = ws;
+
+    ws.onopen = () => {
+      updateWsBadge('ok', '실시간 연결');
+      wsSend({ cmd: 'hello', deflate: typeof DecompressionStream !== 'undefined' });
+    };
+
+    ws.onmessage = async (ev) => {
+      if (typeof ev.data === 'string') {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'init') {
+          state.demos = msg.demos || [];
+          state.engines = msg.engines || [];
+          state.presets = msg.presets || [];
+          buildSelectorsAndPresets();
+          buildCategories();
+          renderDemoList();
+          if (state.workerReady) sendLoad();
+        } else if (msg.type === 'ready') {
+          state.workerReady = true;
+          if (state.demos.length > 0) sendLoad();
+        } else if (msg.type === 'loaded') {
+          state.loaded = true;
+          if (msg.cam) {
+            state.cam = { ...msg.cam };
+            state.defaultCam = { ...msg.cam };
+          }
+          $('demoInfoPill').innerHTML = `<strong>#${msg.demoIdx} ${msg.name}</strong> · ${msg.category} · ${msg.threads}T · Sleep ${msg.sleep ? 'ON' : 'OFF'}`;
+          updateEngineHudHeaders();
+        } else if (msg.type === 'error') {
+          state.awaitingPanes = 0;
+          showError(msg.message || 'Worker error');
+        }
+        return;
+      }
+
+      // Binary packet: [flags(1), msgType(1), payload...]
+      const raw = new Uint8Array(ev.data);
+      state.bytesRecvWindow += raw.byteLength;
+      if (raw.byteLength < 2) return;
+      const flags = raw[0];
+      const msgType = raw[1];
+      let payload = raw.subarray(2);
+      if (flags === 1) {
+        payload = await inflateRaw(payload);
+      }
+
+      if (msgType === 2) {
+        decodeMeshPacket(payload);
+      } else if (msgType === 3) {
+        const parsed = decodeFramePacket(payload);
+        if (!parsed || parsed.header.demoIdx !== state.demoIdx) return;
+        const pIdx = parsed.header.pane;
+        if (pIdx === 0) renderer0.setFrame(parsed);
+        else if (pIdx === 1) renderer1.setFrame(parsed);
+        updatePaneHud(pIdx, parsed.header);
+
+        if (state.awaitingPanes > 0) {
+          state.awaitingPanes--;
+          if (state.awaitingPanes === 0) scheduleNextStep();
+        }
+      }
+    };
+
+    ws.onclose = () => {
+      updateWsBadge('err', '재연결 중...');
+      state.workerReady = false;
+      state.loaded = false;
+      state.awaitingPanes = 0;
+      setTimeout(connectWs, 2000);
+    };
+
+    ws.onerror = () => {
+      updateWsBadge('err', '연결 오류');
+    };
+  }
+
+  // =========================================================================
+  // Synchronized Orbit / Pan / Pinch-Zoom Camera Controls (Desktop + Mobile)
+  // =========================================================================
+  function bindCameraControls(canvas) {
+    const pointers = new Map();
+    let lastDist = 0;
+    let lastCenter = null;
+
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey });
+      if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        lastDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        lastCenter = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      const prev = pointers.get(e.pointerId);
+      if (!prev) return;
+      const dx = e.clientX - prev.x;
+      const dy = e.clientY - prev.y;
+      prev.x = e.clientX;
+      prev.y = e.clientY;
+
+      if (pointers.size === 1) {
+        if (prev.button === 2 || prev.button === 1 || e.shiftKey) {
+          const panScale = Math.max(0.02, state.cam.zoom * 0.0018);
+          state.cam.dx -= dx * panScale;
+          state.cam.dy += dy * panScale;
+        } else {
+          state.cam.azimuth += dx * 0.42;
+          state.cam.elevation = Math.max(-85, Math.min(89, state.cam.elevation + dy * 0.42));
+        }
+      } else if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const center = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+        if (lastDist > 0 && dist > 0) {
+          state.cam.zoom = Math.max(2, Math.min(600, state.cam.zoom * (lastDist / dist)));
+        }
+        if (lastCenter) {
+          const panScale = Math.max(0.02, state.cam.zoom * 0.0018);
+          state.cam.dx -= (center.x - lastCenter.x) * panScale;
+          state.cam.dy += (center.y - lastCenter.y) * panScale;
+        }
+        lastDist = dist;
+        lastCenter = center;
+      }
+    });
+
+    const release = (e) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) { lastDist = 0; lastCenter = null; }
+    };
+    canvas.addEventListener('pointerup', release);
+    canvas.addEventListener('pointercancel', release);
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = Math.exp(e.deltaY * 0.0012);
+      state.cam.zoom = Math.max(2, Math.min(600, state.cam.zoom * factor));
+    }, { passive: false });
+  }
+
+  bindCameraControls($('canvas0'));
+  bindCameraControls($('canvas1'));
+
+  // =========================================================================
+  // UI Event Handlers
+  // =========================================================================
+  $('modeGroup').addEventListener('click', (e) => {
+    const btn = e.target.closest('.pill-btn');
+    if (!btn) return;
+    state.mode = btn.dataset.mode;
+    syncPaneLayout();
+    sendLoad();
+  });
+
+  $('threadGroup').addEventListener('click', (e) => {
+    const btn = e.target.closest('.pill-btn');
+    if (!btn) return;
+    state.threads = Number(btn.dataset.threads);
+    syncPaneLayout();
+    sendLoad();
+  });
+
+  $('selLeft').addEventListener('change', (e) => {
+    state.left = e.target.value;
+    syncPaneLayout();
+    sendLoad();
+  });
+
+  $('selRight').addEventListener('change', (e) => {
+    state.right = e.target.value;
+    syncPaneLayout();
+    sendLoad();
+  });
+
+  $('btnSwap').addEventListener('click', () => {
+    const tmp = state.left;
+    state.left = state.right;
+    state.right = tmp;
+    $('selLeft').value = state.left;
+    $('selRight').value = state.right;
+    syncPaneLayout();
+    sendLoad();
+  });
+
+  $('chkSleep').addEventListener('change', (e) => {
+    state.sleep = e.target.checked;
+    sendLoad();
+  });
+
+  $('btnPlay').addEventListener('click', () => setPlaying(!state.playing));
+  $('btnStep').addEventListener('click', () => { setPlaying(false); requestStep(1); });
+  $('btnReset').addEventListener('click', () => sendReset());
+  $('btnCamReset').addEventListener('click', () => { state.cam = { ...state.defaultCam }; });
+
+  $('speedGroup').addEventListener('click', (e) => {
+    const btn = e.target.closest('.pill-btn');
+    if (!btn) return;
+    state.speed = Number(btn.dataset.speed);
+    for (const b of $('speedGroup').querySelectorAll('.pill-btn')) {
+      b.classList.toggle('active', b === btn);
+    }
+  });
+
+  $('chkLoop').addEventListener('change', (e) => { state.autoLoop = e.target.checked; });
+  $('chkGrid').addEventListener('change', (e) => { state.showGrid = e.target.checked; });
+  $('searchInput').addEventListener('input', (e) => {
+    state.searchQuery = e.target.value;
+    renderDemoList();
+  });
+  $('btnDrawer').addEventListener('click', () => $('sidebar').classList.toggle('open'));
+  $('btnTheme').addEventListener('click', () => {
+    state.lightTheme = !state.lightTheme;
+    document.body.classList.toggle('light', state.lightTheme);
+    $('btnTheme').textContent = state.lightTheme ? '🌙' : '☀️';
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+    if (e.code === 'Space') { e.preventDefault(); setPlaying(!state.playing); }
+    else if (e.code === 'KeyR') { sendReset(); }
+    else if (e.code === 'ArrowRight') { setPlaying(false); requestStep(1); }
+  });
+
+  // =========================================================================
+  // 60 FPS Render Loop (Independent of WS Latency — Zero Orbit Lag!)
+  // =========================================================================
+  function rafLoop(now) {
+    renderer0.render(state.cam, state.showGrid, state.lightTheme);
+    if (state.mode === 'compare') {
+      renderer1.render(state.cam, state.showGrid, state.lightTheme);
+    }
+    state.fpsCount++;
+    if (now - state.lastNetTick >= 1000) {
+      const dt = (now - state.lastNetTick) / 1000;
+      state.fps = Math.round(state.fpsCount / dt);
+      state.kbps = Math.round((state.bytesRecvWindow / 1024) / dt);
+      state.fpsCount = 0;
+      state.bytesRecvWindow = 0;
+      state.lastNetTick = now;
+      $('netStat').textContent = `Render ${state.fps} FPS · Stream ${state.kbps} KB/s`;
+    }
+    // Watchdog: if worker didn't answer within 4s (e.g. heavy frame), allow retry
+    if (state.playing && state.awaitingPanes > 0 && performance.now() - state.lastStepSentAt > 6000) {
+      state.awaitingPanes = 0;
+      scheduleNextStep();
+    }
+    requestAnimationFrame(rafLoop);
+  }
+  requestAnimationFrame(rafLoop);
+
+  connectWs();
+})();
+</script>
+</body>
+</html>

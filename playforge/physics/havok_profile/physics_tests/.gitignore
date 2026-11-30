@@ -1,0 +1,12 @@
+# Build staging (read-only git archive extracts of Jolt, compiled libs/objs/bins)
+build_staging/
+build_obj/
+bin/
+*.exe
+*.dll
+*.lib
+*.pdb
+*.ilk
+*.exp
+results/*/console.log
+results/*/raw_frames.csv
