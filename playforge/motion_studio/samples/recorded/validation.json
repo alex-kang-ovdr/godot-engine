@@ -1,0 +1,68 @@
+{
+  "artifacts": [
+    {
+      "bytes": 442608,
+      "filename": "GUI_Graph_Baked.fbx",
+      "hash_matches": true,
+      "kind": "fbx-export",
+      "recorded_bytes": 442608.0,
+      "recorded_sha256": "02bc26c69b6735fd3414a3b6dce0c7b8e9da0336b9706b88b6e6f68cb6b2b627",
+      "sha256": "02bc26c69b6735fd3414a3b6dce0c7b8e9da0336b9706b88b6e6f68cb6b2b627",
+      "size_matches": true,
+      "source_commit": "c003",
+      "source_revision": 5.0
+    },
+    {
+      "bytes": 61398,
+      "filename": "GUI_Roundtrip_v02.fbx",
+      "hash_matches": true,
+      "kind": "fbx-export",
+      "recorded_bytes": 61398.0,
+      "recorded_sha256": "12e50c5df0f44e025e6a732c820130214560aba23a45b08c7483c9707179a118",
+      "sha256": "12e50c5df0f44e025e6a732c820130214560aba23a45b08c7483c9707179a118",
+      "size_matches": true,
+      "source_commit": "c004",
+      "source_revision": 6.0
+    },
+    {
+      "bytes": 126451,
+      "filename": "GUI_Graph_Baked.tscn",
+      "hash_matches": true,
+      "kind": "graph-scene",
+      "recorded_bytes": 126451.0,
+      "recorded_sha256": "9593de3938bab97ec62d3add85c19e8040679ad64400db00c7a5e56bf2839c99",
+      "sha256": "9593de3938bab97ec62d3add85c19e8040679ad64400db00c7a5e56bf2839c99",
+      "size_matches": true,
+      "source_commit": "c004",
+      "source_revision": 6.0
+    }
+  ],
+  "elapsed_ms": 2094,
+  "errors": [],
+  "graph": {
+    "diagnostics": [],
+    "ok": true,
+    "output_id": "output",
+    "weights": {
+      "locomotion": {
+        "a": 0.0,
+        "b": 0.6842105263157896,
+        "c": 0.31578947368421045
+      },
+      "upper": {
+        "base": 0.35,
+        "overlay": 0.65
+      }
+    },
+    "world_bones": 17
+  },
+  "ok": true,
+  "state": {
+    "artifacts": 3,
+    "branches": 1,
+    "commits": 6,
+    "cursor_id": "c005",
+    "review_id": "c001",
+    "revision": 7
+  }
+}

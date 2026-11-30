@@ -1,0 +1,130 @@
+{
+  "animation_tree_compiled": false,
+  "artifacts": [
+    {
+      "bytes": 106346,
+      "kind": "AnimationLibrary",
+      "path": "samples/generated/Graph_Locomotion.tres",
+      "sha256": "3773443c07c5feac298b9dd15ddb13e554cc4abf088cb036ef0d5b178f3cbc56"
+    },
+    {
+      "bytes": 126311,
+      "kind": "PackedScene",
+      "path": "samples/generated/Graph_Locomotion_Preview.tscn",
+      "sha256": "6bd19c8447b97977dbd7f49886e053f6e99e0f40d7d4835342901e9432efb224"
+    },
+    {
+      "bytes": 442611,
+      "kind": "FBX-ASCII-7.4",
+      "path": "samples/generated/Graph_Locomotion_ASCII_7400.fbx",
+      "sha256": "ecc6471b68b4d9ab3a8b2a8ffeaa392c9dbbf402c7ef372d56e9f01b2bdade27"
+    }
+  ],
+  "engine": "4.7.2-stable (official)",
+  "external_engine_compatibility": "not-validated",
+  "generated_at_utc": "2026-11-27T09:23:21Z",
+  "generator": "tools/generate_samples.gd",
+  "graph_bake": {
+    "animation_tree_compiled": false,
+    "bone_count": 17,
+    "diagnostics": [],
+    "duration_frames": 60,
+    "fps": 30,
+    "method": "sampled-graph",
+    "output_id": "output",
+    "parameters": {
+      "blend": 0.65,
+      "speed": 3.4,
+      "turn": 0.1
+    },
+    "scalar_keys": 9333,
+    "scalar_tracks": 153,
+    "source_document_sha256": "f4b29f9ad66052a58f790c916d031b4a8e776fa1f610fc420b1251156424e043",
+    "start_seconds": 0.0,
+    "warnings": [
+      "파라미터는 Bake 시점의 값으로 고정됩니다. 생성 클립·씬은 AnimationTree가 아닌 프레임별 TRS 샘플을 재생합니다.",
+      "샘플 프레임 사이에는 linear translation/scale 및 quaternion interpolation을 사용하므로 연속 그래프 결과와 미세하게 다를 수 있습니다."
+    ]
+  },
+  "options": {
+    "clip_id": "clip:graph_demo",
+    "duration_frames": 60,
+    "fps": 30,
+    "loop": false,
+    "name": "Graph_Locomotion",
+    "parameters": {
+      "speed": 3.4
+    }
+  },
+  "parameters_change_after_bake": false,
+  "platform": "Linux",
+  "scene_verification": {
+    "bone_samples": 1037,
+    "max_basis_column_error": 0.000000252881079632061,
+    "max_translation_m": 0.0,
+    "ok": true,
+    "tolerance": 0.00002
+  },
+  "schema": "playforge.graph-sample-manifest/v1",
+  "source": {
+    "bytes": 53756,
+    "kind": "PlayForgeDocument",
+    "path": "addons/playforge_motion/resources/default_document.json",
+    "sha256": "b8b4b433e4e2429a393a786b7ca2e90e19fb442fa99dbf9a0aadc83db408d50d"
+  },
+  "verification": {
+    "checks": [
+      {
+        "name": "Graph: bake actual blend and masked layer evaluator",
+        "passed": true
+      },
+      {
+        "name": "Graph: save real AnimationLibrary",
+        "passed": true
+      },
+      {
+        "name": "Graph: reload AnimationLibrary",
+        "passed": true
+      },
+      {
+        "name": "Graph: retain bake recipe on native Animation",
+        "passed": true
+      },
+      {
+        "name": "Graph: save native scene and verify saved frames against evaluator",
+        "passed": true
+      },
+      {
+        "name": "Graph: reload actual PackedScene",
+        "passed": true
+      },
+      {
+        "name": "Graph: actual AnimationPlayer matches 1037 baked sample poses",
+        "passed": true
+      },
+      {
+        "name": "Graph: export actual ASCII FBX",
+        "passed": true
+      },
+      {
+        "name": "Graph: native FBXDocument reads generated graph FBX",
+        "passed": true
+      },
+      {
+        "name": "Graph: native FBX roundtrip matches baked pose data",
+        "passed": true
+      }
+    ],
+    "failures": [],
+    "native_fbx_roundtrip": {
+      "bone_samples": 1037,
+      "max_basis_column_error": 0.000000216964181731782,
+      "max_translation_m": 0.0
+    },
+    "standalone_library": {
+      "bone_samples": 1037,
+      "max_basis_column_error": 0.000000245756240246919,
+      "max_translation_m": 0.0
+    }
+  }
+}

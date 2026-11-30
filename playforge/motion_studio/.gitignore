@@ -1,0 +1,7 @@
+.godot/
+*.tmp
+*.uid
+*.import
+__pycache__/
+output/
+addons/playforge_motion/bin/

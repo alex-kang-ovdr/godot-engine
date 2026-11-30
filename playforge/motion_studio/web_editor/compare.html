@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Havok 2015.1.0-r1 vs Godot 4.7.2 Motion Studio · 공식 47종 1:1 비교 검증</title>
+  <style>
+    :root{--bg:#0d161d;--card:#14232d;--border:#263e4b;--text:#e6f0f4;--muted:#90aeb8;--mint:#5ce6c6;--amber:#ffbd59;--coral:#ff6b7d;--blue:#6ec6ff}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 "Pretendard","Noto Sans KR",system-ui,-apple-system,"Malgun Gothic",sans-serif}
+    header{padding:18px 24px;background:#111f28;border-bottom:1px solid var(--border);display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+    header h1{margin:0;font-size:19px;color:var(--mint);letter-spacing:.2px}
+    .badge{padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;border:1px solid var(--border);background:#182c38}
+    .b-mint{border-color:#3a8b78;color:var(--mint);background:#122b27}
+    .b-amber{border-color:#9e712f;color:var(--amber);background:#2a2012}
+    .nav-links{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+    .btn{padding:6px 12px;border-radius:6px;border:1px solid #355260;background:#1b313e;color:var(--text);text-decoration:none;font-size:12px;font-weight:600;cursor:pointer}
+    .btn:hover{border-color:var(--mint);background:#223f4f}
+    main{max-width:1440px;margin:0 auto;padding:20px 24px 60px}
+    .kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:22px}
+    .kpi{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+    .kpi .label{font-size:12px;color:var(--muted)}
+    .kpi .val{font-size:24px;font-weight:700;margin-top:4px;color:var(--mint)}
+    .kpi .sub{font-size:11.5px;color:#b4cbd4;margin-top:4px}
+    .kpi.amber .val{color:var(--amber)}
+    .kpi.blue .val{color:var(--blue)}
+    h2{font-size:16px;margin:26px 0 12px;color:#d9f3ec;border-left:3px solid var(--mint);padding-left:10px}
+    .shot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px}
+    .shot-card{background:var(--card);border:1px solid var(--border);border-radius:10px;overflow:hidden}
+    .shot-card img{display:block;width:100%;height:auto;background:#0a1116;cursor:zoom-in}
+    .shot-card .cap{padding:10px 12px;font-size:12.5px;color:#cfe2ea;display:flex;justify-content:space-between;align-items:center;gap:8px}
+    .shot-card a{color:var(--mint);text-decoration:none;font-weight:600;white-space:nowrap}
+    .contact-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(460px,1fr));gap:14px}
+    .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+    .toolbar input,.toolbar select{background:#122029;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:7px 10px;font-size:13px}
+    .table-wrap{overflow-x:auto;background:var(--card);border:1px solid var(--border);border-radius:10px}
+    table{width:100%;border-collapse:collapse;font-size:12.5px}
+    th,td{padding:8px 10px;border-bottom:1px solid #1e333f;text-align:left;white-space:nowrap}
+    th{background:#101c24;color:var(--muted);position:sticky;top:0;font-weight:600}
+    tr:hover td{background:#192d3a}
+    .tier{padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700}
+    .t-EXACT_CLIP{background:#12342c;color:#62f2cf}
+    .t-REF_POSE{background:#192c3e;color:#7cc8ff}
+    .t-HYBRID_CLIP{background:#342914;color:#ffc86b}
+    .t-PROXY_CLIP{background:#3a1d24;color:#ff8a9b}
+    .fam-hero{color:#76ebd0;font-weight:600}
+    .fam-soldier{color:#ffc46b;font-weight:600}
+    .fam-hs{color:#a8b8ff;font-weight:600}
+    .ok{color:#62f2cf;font-weight:700}
+    .note{background:#13232e;border:1px solid #2b4757;border-radius:8px;padding:12px 14px;font-size:12.5px;color:#bdd3dd;margin-top:14px}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>HAVOK 2015.1.0-r1 vs GODOT 4.7.2 MOTION RUNTIME · 공식 47종 1:1 비교 검증</h1>
+    <span class="badge b-mint">Hero 25종 (85본) + Soldier 22종 (114본 + M4)</span>
+    <span class="badge b-amber">원본 .cpp 43개 · 활성 등록 47종 · 15,665틱 @ 60 Hz · 1,545 이벤트</span>
+    <div class="nav-links">
+      <a class="btn" href="/">Web Editor (WASM) ↗</a>
+      <a class="btn" href="/gallery">Hero 9단계 갤러리 ↗</a>
+      <a class="btn" href="/docs/havok_47_comparison_report.json" target="_blank" rel="noopener">JSON 원시 리포트 ↗</a>
+    </div>
+  </header>
+
+  <main>
+    <div id="kpis" class="kpi-grid"></div>
+
+    <h2>1. Godot 4.7.2 Motion Studio 실 GPU(RTX 4070 · 1440×900) 1:1 비교 렌더링 증거</h2>
+    <div id="godot-shots" class="shot-grid"></div>
+
+    <h2>2. 원본 Havok C++ DX11 공식 47종 컨택트 시트 (Hero 25종 · Soldier 22종 · 220장 전수 비공백)</h2>
+    <div class="contact-grid">
+      <div class="shot-card">
+        <a href="/docs/screenshots_havok_47/havok_real_hero_contact_sheet.png" target="_blank" rel="noopener">
+          <img src="/docs/screenshots_havok_47/havok_real_hero_contact_sheet.png" alt="Havok DX11 Hero 25종 컨택트 시트" loading="lazy">
+        </a>
+        <div class="cap">
+          <span>Havok C++ DX11 원본 · Hero 25종 (Hero+Soldier 첨부 2종 포함)</span>
+          <a href="/docs/screenshots_havok_47/havok_real_hero_contact_sheet.png" target="_blank" rel="noopener">원본 열기 ↗</a>
+        </div>
+      </div>
+      <div class="shot-card">
+        <a href="/docs/screenshots_havok_47/havok_real_soldier_contact_sheet.png" target="_blank" rel="noopener">
+          <img src="/docs/screenshots_havok_47/havok_real_soldier_contact_sheet.png" alt="Havok DX11 Soldier 22종 컨택트 시트" loading="lazy">
+        </a>
+        <div class="cap">
+          <span>Havok C++ DX11 원본 · Soldier 22종 (114본 + M4 소총)</span>
+          <a href="/docs/screenshots_havok_47/havok_real_soldier_contact_sheet.png" target="_blank" rel="noopener">원본 열기 ↗</a>
+        </div>
+      </div>
+    </div>
+
+    <h2>3. 공식 47종 전수 1:1 비교 메트릭 매트릭스 (결정론 · 이벤트 · 상태머신 · 클립 · 6-랜드마크 mm)</h2>
+    <div class="toolbar">
+      <select id="fam-filter">
+        <option value="all">전체 47종</option>
+        <option value="hero">Hero 계열 (25종)</option>
+        <option value="soldier">Soldier 계열 (22종)</option>
+      </select>
+      <select id="tier-filter">
+        <option value="all">모든 클립 티어</option>
+        <option value="EXACT_CLIP">EXACT_CLIP (정확 클립 100%)</option>
+        <option value="HYBRID_CLIP">HYBRID_CLIP (혼합)</option>
+        <option value="REF_POSE">REF_POSE (레퍼런스 포즈)</option>
+        <option value="PROXY_CLIP">PROXY_CLIP (프록시 클립)</option>
+      </select>
+      <input id="search-box" type="search" placeholder="데모 이름·경로 검색…" style="min-width:240px">
+      <span id="row-count" style="color:var(--muted);font-size:12.5px"></span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>에셋</th>
+            <th>데모 (Slug)</th>
+            <th>틱 (60Hz)</th>
+            <th>이벤트 (Δtick)</th>
+            <th>상태 일치</th>
+            <th>클립 티어 (정확%)</th>
+            <th>단일정확 RMS</th>
+            <th>전체포즈 RMS</th>
+            <th>결정론 (HK/GD)</th>
+          </tr>
+        </thead>
+        <tbody id="demo-tbody"></tbody>
+      </table>
+    </div>
+    <div class="note">
+      <strong>측정 투명성 안내:</strong> 단일 정확 클립(<code>EXACT_CLIP</code>) 구간은 동일 내재화 <code>.res</code> 클립을 <code>PoseBuffer</code>로 직접 평가하여 <strong>0.00 mm ~ 1.47 mm</strong> 수준 정밀 일치함을 검증합니다.
+      다중 클립 블렌딩·FootIK·Ragdoll·물리 시뮬레이션·미포함 Soldier 전용 클립(<code>PROXY_CLIP</code>) 구간은 실제 측정된 mm 차이를 보정 없이 그대로 투명하게 표시합니다.
+      또한 Havok Soldier 22종 중 Z-up 월드(<code>world_up_hk=(0,0,1)</code>)로 기록된 18종은 Y-up Soldier 리그 축 정규화(<code>(x,-z,y)</code>)를 적용해 0.07 mm 수준으로 정렬했습니다.
+    </div>
+  </main>
+
+  <script>
+    (async () => {
+      const SHOT_LABELS = {
+        '01_hero_docking_blend_overlap.png': '01 · Hero DockingBlend (#00) 겹침 비교 · 1.47 mm RMS',
+        '02_hero_docking_blend_side_by_side.png': '02 · Hero DockingBlend (#00) 나란히 비교 (Godot vs Havok)',
+        '03_hero_foot_ik_overlap.png': '03 · Hero FootIK (#08) 85본 GLB + 궤적 리본 + 6-랜드마크',
+        '04_soldier_clip_modes_overlap.png': '04 · Soldier ClipGeneratorModes (#14) 114본 + M4 겹침 비교',
+        '05_soldier_blender_gen_side_by_side.png': '05 · Soldier BlenderGenerator (#13) 114본 + M4 나란히 비교',
+        '06_hero_symbol_linking_overlap.png': '06 · Hero SymbolLinking (#45) 261 이벤트 · Seeded==Unseeded',
+      };
+
+      const [repRes, shotRes] = await Promise.all([
+        fetch('/api/havok-47-report').then(r => r.json()),
+        fetch('/api/havok-47-screenshots').then(r => r.json()),
+      ]);
+
+      const s = repRes.summary || {};
+      const q = repRes.quantized_and_crowd || {};
+      const qh = q.hero_85_run || {};
+      const qs = q.soldier_114_walk || {};
+
+      document.getElementById('kpis').innerHTML = [
+        { label: '공식 등록 데모 전수 비교', val: `${s.registered_demos || 47} / 47`, sub: `Hero ${s.hero_demos}종 · Soldier ${s.soldier_demos}종 · SDK비활성 ${s.sdk_disabled_files}건`, cls: '' },
+        { label: '양측 결정론 (Havok / Godot)', val: `${s.havok_deterministic_ok}/${s.registered_demos} · ${s.godot_deterministic_ok}/${s.registered_demos}`, sub: `Seeded == Unseeded 해시 일치: ${s.seeded_equals_unseeded ? 'PASS' : 'FAIL'}`, cls: '' },
+        { label: '전수 이벤트 타이밍 (60 Hz)', val: `${s.total_events_godot} / ${s.total_events_havok}`, sub: `일치율 ${s.event_match_pct}% · 최대 Δ${s.max_event_dtick} tick (0.00 ms)`, cls: '' },
+        { label: '상태 머신 전이·활성 상태 일치', val: `${s.state_match_pct}%`, sub: `${s.state_matches} / ${s.state_checks} 체크 · 총 ${s.total_ticks_60hz} 틱 시뮬레이션`, cls: 'blue' },
+        { label: '정확 클립 커버리지 (EXACT/REF)', val: `${(s.clip_tiers?.EXACT_CLIP || 0) + (s.clip_tiers?.REF_POSE || 0)} / 47`, sub: `EXACT ${s.clip_tiers?.EXACT_CLIP} · HYBRID ${s.clip_tiers?.HYBRID_CLIP} · REF ${s.clip_tiers?.REF_POSE} · PROXY ${s.clip_tiers?.PROXY_CLIP}`, cls: 'amber' },
+        { label: '16-bit Quantized + 200체 C++ 8T', val: `${qh.crowd_200_p50_ms || '-'} / ${qs.crowd_200_p50_ms || '-'} ms`, sub: `Hero 85b(${qh.q16_max_mm}mm·${qh.memory_saving_pct}%↓) · Sol 114b(${qs.q16_max_mm}mm·${qs.memory_saving_pct}%↓)`, cls: 'blue' },
+      ].map(k => `<div class="kpi ${k.cls}"><div class="label">${k.label}</div><div class="val">${k.val}</div><div class="sub">${k.sub}</div></div>`).join('');
+
+      const shotEl = document.getElementById('godot-shots');
+      const shots = (shotRes.items || []).filter(it => !it.name.includes('contact_sheet'));
+      shotEl.innerHTML = shots.map(it => `
+        <div class="shot-card">
+          <a href="${it.url}" target="_blank" rel="noopener"><img src="${it.url}" alt="${it.name}" loading="lazy"></a>
+          <div class="cap">
+            <span>${SHOT_LABELS[it.name] || it.name}</span>
+            <a href="${it.url}" target="_blank" rel="noopener">원본 ↗</a>
+          </div>
+        </div>
+      `).join('');
+
+      const demos = repRes.demos || [];
+      const tbody = document.getElementById('demo-tbody');
+      const famSel = document.getElementById('fam-filter');
+      const tierSel = document.getElementById('tier-filter');
+      const searchBox = document.getElementById('search-box');
+      const countEl = document.getElementById('row-count');
+
+      function renderRows() {
+        const fam = famSel.value;
+        const tier = tierSel.value;
+        const qstr = searchBox.value.trim().toLowerCase();
+        const filtered = demos.filter(d => {
+          if (fam === 'hero' && d.asset_family === 'soldier') return false;
+          if (fam === 'soldier' && d.asset_family !== 'soldier') return false;
+          if (tier !== 'all' && d.clip_tier !== tier) return false;
+          if (qstr && !(`${d.slug} ${d.menu_path}`).toLowerCase().includes(qstr)) return false;
+          return true;
+        });
+        countEl.textContent = `표시 중: ${filtered.length} / ${demos.length}개 데모`;
+        tbody.innerHTML = filtered.map(d => {
+          const famCls = d.asset_family === 'soldier' ? 'fam-soldier' : (d.asset_family === 'hero+soldier' ? 'fam-hs' : 'fam-hero');
+          const sRms = d.single_exact_pose_rms_mm >= 0 ? `${d.single_exact_pose_rms_mm.toFixed(2)} mm` : '—';
+          return `<tr>
+            <td>${String(d.demo_index + 1).padStart(2, '0')}</td>
+            <td class="${famCls}">${d.asset_family.toUpperCase()} (${d.bones}b)</td>
+            <td title="${d.menu_path}">${d.slug}</td>
+            <td>${d.executed_ticks}</td>
+            <td>${d.godot_events}/${d.havok_events} (Δ${d.max_event_dtick})</td>
+            <td>${d.state_match_pct.toFixed(1)}%</td>
+            <td><span class="tier t-${d.clip_tier}">${d.clip_tier}</span> ${d.exact_clip_coverage_pct.toFixed(0)}%</td>
+            <td>${sRms}</td>
+            <td>${d.all_pose_rms_mm.toFixed(2)} mm</td>
+            <td class="ok">${d.havok_deterministic ? 'OK' : 'FAIL'} / ${d.godot_deterministic ? 'OK' : 'FAIL'}</td>
+          </tr>`;
+        }).join('');
+      }
+      famSel.onchange = renderRows;
+      tierSel.onchange = renderRows;
+      searchBox.oninput = renderRows;
+      renderRows();
+    })();
+  </script>
+</body>
+</html>

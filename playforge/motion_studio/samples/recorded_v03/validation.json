@@ -1,0 +1,393 @@
+{
+	"bones": 17,
+	"check_count": 49,
+	"checks": [
+		{
+			"name": "Recorded native session is readable JSON",
+			"passed": true
+		},
+		{
+			"name": "Actual Controller.load_session validates and restores recorded native session",
+			"passed": true
+		},
+		{
+			"name": "Recorded authoring commits and original Main branch survive load",
+			"passed": true
+		},
+		{
+			"name": "Review c002 stays separate from the saved live cursor and revision",
+			"passed": true
+		},
+		{
+			"name": "Displayed review and live documents match their saved snapshots",
+			"passed": true
+		},
+		{
+			"name": "Recorded key IDs moved exactly from 15/30 to 20/35",
+			"passed": true
+		},
+		{
+			"name": "Two-key move is one semantic command and one commit with two changes",
+			"passed": true
+		},
+		{
+			"name": "Saved Undo/Redo navigation records c001 to c000 to c001 without duplicate commits",
+			"passed": true
+		},
+		{
+			"name": "Recorded IK chain, target, pole and full influence match native settings",
+			"passed": true
+		},
+		{
+			"name": "Agent commit records speed 3.4, blend 0.72 and stabilise strength 0.72",
+			"passed": true
+		},
+		{
+			"name": "Agent request identity survives session load",
+			"passed": true
+		},
+		{
+			"name": "All recorded artifact receipts survive Controller load",
+			"passed": true
+		},
+		{
+			"name": "Preserved historical output bytes match original receipt for GUI_IK_Baked_v03.fbx",
+			"passed": true
+		},
+		{
+			"name": "Preserved historical output bytes match original receipt for GUI_IK_Graph_v03.tscn",
+			"passed": true
+		},
+		{
+			"name": "Receipt basename, byte count and SHA-256 match actual GUI_IK_Baked_v03_Final.fbx",
+			"passed": true
+		},
+		{
+			"name": "Receipt revision resolves to its source commit for GUI_IK_Baked_v03_Final.fbx",
+			"passed": true
+		},
+		{
+			"name": "Receipt basename, byte count and SHA-256 match actual GUI_IK_Graph_v03_Final.tscn",
+			"passed": true
+		},
+		{
+			"name": "Receipt revision resolves to its source commit for GUI_IK_Graph_v03_Final.tscn",
+			"passed": true
+		},
+		{
+			"name": "Selected FBX work/in_place and Graph Scene output receipts identify their actual source commits",
+			"passed": true
+		},
+		{
+			"name": "Selected editable Bake first appears at its recorded commit with exact parent source provenance",
+			"passed": true
+		},
+		{
+			"name": "Recorded Bake contains 153 editable scalar tracks and 9333 keys for 61 samples",
+			"passed": true
+		},
+		{
+			"name": "Recorded IK and Agent source snapshots prepare successfully",
+			"passed": true
+		},
+		{
+			"name": "Selected baked clip canonical source hash matches its precision-restored source snapshot",
+			"passed": true
+		},
+		{
+			"name": "Selected Graph Scene canonical receipt hash matches its precision-restored source snapshot",
+			"passed": true
+		},
+		{
+			"name": "Actual graphs evaluate all 61 frames for both recorded output source snapshots",
+			"passed": true
+		},
+		{
+			"name": "Recorded IK reaches its target and preserves both segment lengths over every sample",
+			"passed": true
+		},
+		{
+			"name": "Recorded editable baked clip local poses match its source graph at all 1037 bone samples",
+			"passed": true
+		},
+		{
+			"name": "Recorded editable baked clip FK world poses match its source graph at all 1037 bone samples",
+			"passed": true
+		},
+		{
+			"name": "Final Graph Scene pose measurably reflects Agent parameters compared with pre-Agent c002",
+			"passed": true
+		},
+		{
+			"name": "Recorded work/in_place FBX policy preserves this already in-place graph pose",
+			"passed": true
+		},
+		{
+			"name": "Actual Godot FBXDocument import reconstructs the recorded FBX clip",
+			"passed": true
+		},
+		{
+			"name": "FBX import reports actual format, duration, rig size and source file hash",
+			"passed": true
+		},
+		{
+			"name": "Imported FBX retains bone IDs, hierarchy and rest transforms",
+			"passed": true
+		},
+		{
+			"name": "Imported FBX canonical local poses match all 1037 exported bone samples",
+			"passed": true
+		},
+		{
+			"name": "Imported FBX canonical FK world poses match all 1037 exported bone samples",
+			"passed": true
+		},
+		{
+			"name": "Embedded FBX identity metadata matches the recorded baked clip and rig",
+			"passed": true
+		},
+		{
+			"name": "Independent FBXDocument directly opens recorded FBX without import cache",
+			"passed": true
+		},
+		{
+			"name": "FBXDocument generates actual native scene for playback",
+			"passed": true
+		},
+		{
+			"name": "Native FBX scene contains one rig and AnimationPlayer",
+			"passed": true
+		},
+		{
+			"name": "Actual FBX AnimationPlayer reproduces all 1037 local bone poses",
+			"passed": true
+		},
+		{
+			"name": "Actual FBX Skeleton3D reproduces all 1037 world bone poses",
+			"passed": true
+		},
+		{
+			"name": "ResourceLoader directly reloads recorded Graph Scene TSCN without import cache",
+			"passed": true
+		},
+		{
+			"name": "Graph Scene metadata matches its source, hash scheme, fixed parameters, sample count and runtime limits",
+			"passed": true
+		},
+		{
+			"name": "Recorded Graph Scene contains one animation and the complete 17-bone rig",
+			"passed": true
+		},
+		{
+			"name": "Actual Animation resource retains derived clip ID, two-second duration and versioned source recipe",
+			"passed": true
+		},
+		{
+			"name": "Recorded Graph Scene AnimationPlayer matches its source graph at all 1037 local bone samples",
+			"passed": true
+		},
+		{
+			"name": "Recorded Graph Scene Skeleton3D matches its source graph at all 1037 world bone samples",
+			"passed": true
+		},
+		{
+			"name": "All independent inspection and playback leave loaded authoring session unchanged",
+			"passed": true
+		},
+		{
+			"name": "Original recorded session, FBX and TSCN bytes remain unchanged",
+			"passed": true
+		}
+	],
+	"comparisons": {
+		"baked_clip_local_vs_source": {
+			"bone_samples": 1037,
+			"max_basis_column_error": 0.0,
+			"max_translation_m": 0.0
+		},
+		"baked_clip_world_vs_source": {
+			"bone_samples": 1037,
+			"max_basis_column_error": 0.0,
+			"max_translation_m": 0.0
+		},
+		"fbx_export_policy_vs_source": {
+			"bone_samples": 1037,
+			"max_basis_column_error": 0.0,
+			"max_translation_m": 0.0
+		},
+		"fbx_import_local": {
+			"bone_samples": 1037,
+			"max_basis_column_error": 2.4575624024691933e-07,
+			"max_translation_m": 0.0
+		},
+		"fbx_import_world": {
+			"bone_samples": 1037,
+			"max_basis_column_error": 2.6656007889869215e-07,
+			"max_translation_m": 2.4632734607621387e-07
+		},
+		"fbx_native_animation_player": {
+			"bone_samples": 1037,
+			"max_basis_column_error": 1.9992005206859176e-07,
+			"max_translation_m": 0.0
+		},
+		"fbx_native_skeleton_world": {
+			"bone_samples": 1037,
+			"max_basis_column_error": 2.4575624024691933e-07,
+			"max_translation_m": 2.4620757699267415e-07
+		},
+		"graph_scene_animation_player_vs_source": {
+			"bone_samples": 1037,
+			"max_basis_column_error": 3.3320009151793784e-07,
+			"max_translation_m": 0.0
+		},
+		"graph_scene_skeleton_world_vs_source": {
+			"bone_samples": 1037,
+			"max_basis_column_error": 4.053554221172817e-07,
+			"max_translation_m": 2.6749555104288447e-07
+		}
+	},
+	"created_at": "2026-11-27T11:03:55Z",
+	"duration_frames": 60,
+	"engine": "4.7.2-stable (official)",
+	"failures": [],
+	"files": {
+		"GUI_IK_Baked_v03_Final.fbx": {
+			"bytes": 442764,
+			"filename": "GUI_IK_Baked_v03_Final.fbx",
+			"sha256": "92488bbe95c0cb89ef5782d21a8393f6d82721d5172f4c5fb52fbd831aaf0f42"
+		},
+		"GUI_IK_Graph_v03_Final.tscn": {
+			"bytes": 126418,
+			"filename": "GUI_IK_Graph_v03_Final.tscn",
+			"sha256": "ce5f94895f3fd55fe6be8f466370f90be828f852017d04fee163693246a9ebb5"
+		},
+		"Native_v03_Review_Session.json": {
+			"bytes": 15508851,
+			"filename": "Native_v03_Review_Session.json",
+			"sha256": "1f2e31b8fb537f56eea9af7a0a4de6c40a78710bc5b2d41575b74c12c4b7f050"
+		}
+	},
+	"fps": 30,
+	"graph_scene_metadata": {
+		"animation_tree_compiled": false,
+		"bone_count": 17,
+		"diagnostics": [],
+		"duration_frames": 60,
+		"fps": 30,
+		"method": "sampled-graph",
+		"output_id": "output",
+		"parameters": {
+			"blend": 0.72,
+			"speed": 3.4,
+			"turn": 0.1
+		},
+		"scalar_keys": 9333,
+		"scalar_tracks": 153,
+		"source_document_hash_scheme": "playforge.motion-document/canonical-json-number-v1",
+		"source_document_sha256": "6e776ab6810332d18c06100f3d3ce9fefd1d6654eaca459b272e5b0b60887afe",
+		"start_seconds": 0.0,
+		"warnings": [
+			"파라미터는 Bake 시점의 값으로 고정됩니다. 생성 클립·씬은 AnimationTree가 아닌 프레임별 TRS 샘플을 재생합니다.",
+			"샘플 프레임 사이에는 linear translation/scale 및 quaternion interpolation을 사용하므로 연속 그래프 결과와 미세하게 다를 수 있습니다."
+		]
+	},
+	"historical_files": [
+		{
+			"bytes": 442737,
+			"filename": "GUI_IK_Baked_v03.fbx",
+			"sha256": "16bc44a934848a1e0ad5a2d7fb123c565a6882ecf9c5b41b572ca87e2cb5b931"
+		},
+		{
+			"bytes": 126238,
+			"filename": "GUI_IK_Graph_v03.tscn",
+			"sha256": "a72bdf8b46a6cacded7321cf046cda68b10a9faa2fa3f7163b8aa5aef9b9f5c1"
+		}
+	],
+	"historical_receipts": [
+		{
+			"bytes": 442737.0,
+			"clipId": "clip:graph_427444503",
+			"createdAt": "2026-11-27T10:35:35",
+			"filename": "GUI_IK_Baked_v03.fbx",
+			"id": "artifact_461229313_2463048172",
+			"kind": "fbx-export",
+			"profile": "ASCII FBX 7.4 / native Godot TRS",
+			"range": "work",
+			"rootMotion": "in_place",
+			"sha256": "16bc44a934848a1e0ad5a2d7fb123c565a6882ecf9c5b41b572ca87e2cb5b931",
+			"sourceCommitId": "c003",
+			"sourceRevision": 5.0
+		},
+		{
+			"bytes": 126238.0,
+			"createdAt": "2026-11-27T10:37:06Z",
+			"derivedClipId": "clip:graph_551352113",
+			"filename": "GUI_IK_Graph_v03.tscn",
+			"id": "artifact_552395179_3431758832",
+			"kind": "graph-scene",
+			"outputNodeId": "output",
+			"profile": "Sampled Graph / Godot Skeleton3D + AnimationPlayer",
+			"sha256": "a72bdf8b46a6cacded7321cf046cda68b10a9faa2fa3f7163b8aa5aef9b9f5c1",
+			"sourceCommitId": "c004",
+			"sourceDocumentSha256": "6f04c993bc147dd234e931a710ee49724eb65083ebeb5f3113b86efaf18bd30e",
+			"sourceRevision": 6.0
+		}
+	],
+	"ik": {
+		"clamped_frames": 0,
+		"diagnostic_codes": [],
+		"max_segment_length_change_m": 5.960464477539063e-08,
+		"max_tip_distance_m": 1.9082797564351495e-07,
+		"sample_frames": 61
+	},
+	"legacy_graph_bakes": [
+		{
+			"clip_id": "clip:graph_427444503",
+			"hash_scope": "legacy-godot-variant-json",
+			"retained_unchanged": true,
+			"source_commit_id": "c002",
+			"source_document_sha256": "28cad91b2a3ad7085d6f5c2a5ba5430c72a278a9a55b9e36e2eb54756eca1dd5",
+			"source_revision": 4.0
+		}
+	],
+	"legacy_scope": "Earlier receipts and recipes without sourceDocumentHashScheme retain their original Godot Variant JSON digest. They are historical records; the canonical digest checks apply only to the selected final outputs. No historical digest or file was rewritten.",
+	"method": "Read recorded files; Controller session load, Graph evaluation, canonical clip sampling, actual FBXDocument scene generation, actual AnimationPlayer and Skeleton3D playback",
+	"passed": true,
+	"passed_count": 49,
+	"platform": "Linux",
+	"pose_tolerance": 2e-05,
+	"sample_frames": 61,
+	"schema": "playforge.recorded-v03-validation/1",
+	"sources": {
+		"artifact_receipt_count": 4,
+		"baked_clip": {
+			"asset_commit": "c005",
+			"clip_id": "clip:graph_83143203",
+			"commit": "c004",
+			"parameters": {
+				"blend": 0.72,
+				"speed": 3.4,
+				"turn": 0.1
+			},
+			"revision": 6.0,
+			"source_document_hash_scheme": "playforge.motion-document/canonical-json-number-v1",
+			"source_document_sha256": "dee6d67adc9c6fde3b54a561f5177885a871e2e3b46f001f51ce5e7053f9bf4d"
+		},
+		"commit_count": 6,
+		"graph_scene": {
+			"commit": "c005",
+			"parameters": {
+				"blend": 0.72,
+				"speed": 3.4,
+				"turn": 0.1
+			},
+			"revision": 7.0,
+			"source_document_hash_scheme": "playforge.motion-document/canonical-json-number-v1",
+			"source_document_sha256": "6e776ab6810332d18c06100f3d3ce9fefd1d6654eaca459b272e5b0b60887afe"
+		},
+		"live_commit": "c005",
+		"review_commit": "c002",
+		"revision": 7,
+		"undo_redo_navigation_events": 2
+	}
+}

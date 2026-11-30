@@ -1,0 +1,127 @@
+{
+  "artifacts": [
+    {
+      "bytes": 513776,
+      "kind": "AnimationLibrary",
+      "path": "samples/generated/ForgeBiped_Animations.tres",
+      "sha256": "49a11091a7073591f728b264677bc52d7dd68c54d54d204c920f7dd80ba7a421"
+    },
+    {
+      "bytes": 532979,
+      "kind": "PackedScene",
+      "path": "samples/generated/ForgeBiped_Preview.tscn",
+      "sha256": "1ba174289498b35c9c97bd6c95ecd22c01e25cc126d9fb6a7ea2a415c93b92a5"
+    },
+    {
+      "bytes": 41173,
+      "kind": "FBX-ASCII-7.4",
+      "path": "samples/generated/Walk_Fwd_Native_7400.fbx",
+      "sha256": "5a49ea3266c4944b8cf2d7f4b1dcd866dc1353167c9eecc758a0fd2eda3d81fe"
+    }
+  ],
+  "clip_mapping": {
+    "clip:aim": "UpperBody_Aim",
+    "clip:idle": "Idle",
+    "clip:jump": "Jump",
+    "clip:run": "Run_Fwd",
+    "clip:walk": "Walk_Fwd"
+  },
+  "coordinate_profile": "canonical meter / Y-up / local TRS / Rz*Ry*Rx degrees; FBX centimeter",
+  "engine": "4.7.2-stable (official)",
+  "external_engine_compatibility": "not-validated",
+  "fbx_range": "full",
+  "fbx_root_motion": "preserve",
+  "generated_at_utc": "2026-11-27T09:23:18Z",
+  "generator": "tools/generate_samples.gd",
+  "platform": "Linux",
+  "resource_root_motion": "Uses each source clip rootMotion policy",
+  "schema": "playforge.native-sample-manifest/v1",
+  "skeleton_id": "rig:forge_biped",
+  "source": {
+    "bytes": 53756,
+    "kind": "PlayForgeDocument",
+    "path": "addons/playforge_motion/resources/default_document.json",
+    "sha256": "b8b4b433e4e2429a393a786b7ca2e90e19fb442fa99dbf9a0aadc83db408d50d"
+  },
+  "verification": {
+    "checks": [
+      {
+        "name": "Create sample output directory",
+        "passed": true
+      },
+      {
+        "name": "Save all same-rig AnimationLibrary animations",
+        "passed": true
+      },
+      {
+        "name": "Save Skeleton3D and AnimationPlayer PackedScene",
+        "passed": true
+      },
+      {
+        "name": "Export actual ASCII FBX7.4 Walk with preserved root motion",
+        "passed": true
+      },
+      {
+        "name": "Reload standalone AnimationLibrary from disk",
+        "passed": true
+      },
+      {
+        "name": "Animation metadata and 51 TRS tracks: clip:walk",
+        "passed": true
+      },
+      {
+        "name": "Animation metadata and 51 TRS tracks: clip:jump",
+        "passed": true
+      },
+      {
+        "name": "Animation metadata and 51 TRS tracks: clip:idle",
+        "passed": true
+      },
+      {
+        "name": "Animation metadata and 51 TRS tracks: clip:run",
+        "passed": true
+      },
+      {
+        "name": "Animation metadata and 51 TRS tracks: clip:aim",
+        "passed": true
+      },
+      {
+        "name": "Reload preview PackedScene from disk",
+        "passed": true
+      },
+      {
+        "name": "Saved scene AnimationPlayer applies every source frame and bone",
+        "passed": true
+      },
+      {
+        "name": "Reloaded standalone library applies every source frame and bone",
+        "passed": true
+      },
+      {
+        "name": "Godot FBXDocument reimports saved FBX",
+        "passed": true
+      },
+      {
+        "name": "Native FBX reimport preserves 17 bones across 61 frames",
+        "passed": true
+      }
+    ],
+    "failures": [],
+    "native_fbx_roundtrip": {
+      "bone_samples": 1037,
+      "max_basis_column_error": 0.00000027028258386963,
+      "max_translation_m": 0.0000000596046447753906
+    },
+    "preview_scene": {
+      "bone_samples": 5865,
+      "max_basis_column_error": 0.000000326468097000543,
+      "max_translation_m": 0.000000119209289550781
+    },
+    "standalone_library": {
+      "bone_samples": 5865,
+      "max_basis_column_error": 0.000000326468097000543,
+      "max_translation_m": 0.000000119209289550781
+    },
+    "tolerance": 0.00001
+  }
+}

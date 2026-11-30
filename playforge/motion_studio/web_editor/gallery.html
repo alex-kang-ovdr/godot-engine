@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PlayForge Motion Studio · 기본 3D 뷰포트 &amp; 분리 도킹 창 · Hero 실 GPU 증거 갤러리</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;padding:24px;background:#122028;color:#e4ece6;font:14px/1.6 "Pretendard","Noto Sans KR",system-ui,sans-serif}
+    header{max-width:1360px;margin:0 auto 24px;display:flex;flex-wrap:wrap;align-items:center;gap:12px;border-bottom:1px solid #2d444e;padding-bottom:16px}
+    h1{margin:0;font-size:21px;color:#e7bf78}
+    h2.sec{max-width:1360px;margin:28px auto 14px;font-size:17px;color:#7ee6cc;border-left:3px solid #7ee6cc;padding-left:10px}
+    .meta{color:#9ab2b3;font-size:13px}
+    .nav{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+    .btn{padding:6px 12px;border-radius:6px;border:1px solid #7fa88b;background:#203630;color:#cbead2;text-decoration:none;font-weight:600;font-size:12.5px}
+    .btn-amber{border-color:#d5ab66;background:#322819;color:#f3d298}
+    .grid{max-width:1360px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(540px,1fr));gap:20px}
+    .card{background:#192b35;border:1px solid #304853;border-radius:10px;overflow:hidden}
+    .card img{display:block;width:100%;height:auto;background:#0e1b22}
+    .cap{padding:12px 14px}
+    .cap h3{margin:0 0 4px;font-size:15px;color:#d6eee0}
+    .cap p{margin:0;font-size:12px;color:#9bb2b4}
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>PlayForge Motion Studio · Godot 기본 3D 뷰포트 미리보기 + 6종 도킹 창 분리 + Script 뷰포트 실 GPU 증거</h1>
+      <div class="meta">Godot 4.7.2 로컬 포크 에디터 실 GPU(RTX 4070) 캡처 · 기본 3D 뷰포트 전용 프리뷰 · 모든 패널 EditorDock 분리 · 메인 뷰포트 Script 편집</div>
+    </div>
+    <div class="nav">
+      <a class="btn btn-amber" href="/compare">Havok 47종 1:1 비교 ↗</a>
+      <a class="btn" href="/">← Godot 4.7.2 Web Editor 열기</a>
+    </div>
+  </header>
+
+  <h2 class="sec">1. Godot 4.7.2 에디터 — 기본 3D 뷰포트 미리보기 · 6종 도킹가능 창 분리 · 플로팅 창 · 메인 뷰포트 Script 편집</h2>
+  <section class="grid" id="dock-grid"></section>
+
+  <h2 class="sec">2. Hero 85본 데모 &amp; 9단계 제작과정 다시 보기 · 독립 Animation Runtime 실 GPU 스크린샷</h2>
+  <section class="grid" id="grid"></section>
+
+  <script>
+    const DOCK_CAPTIONS = {
+      '01_godot_3d_viewport_and_split_docks.png': [
+        '01 · Godot 기본 3D 뷰포트 미리보기 + 좌·우·하단 분리 도킹 창',
+        '커스텀 메인 화면 없이 Godot 표준 3D 뷰포트에서 85본 Hero GLB 포즈를 직접 렌더링하고, 에셋&본(좌)·인스펙터(우상)·리뷰&Agent(우하)·타임라인(하단)을 독립 EditorDock으로 배치'
+      ],
+      '02_godot_3d_viewport_network_runtime_dock.png': [
+        '02 · Motion · 네트워크 도킹 창 + 실시간 PoseGraph Runtime & Two-Bone IK 기즈모',
+        '하단 Motion · 네트워크 도킹 창에서 PoseGraph 관성 전환(Run)을 구동하면 Godot 기본 3D 뷰포트의 캐릭터와 IK Target/Pole 3D 기즈모가 실시간 갱신됨'
+      ],
+      '03_godot_3d_viewport_review_and_floating_dock.png': [
+        '03 · 별도 플로팅 창 분리(Floating Dock) + 기본 3D 뷰포트 Review 어니언스킨 고스트',
+        'Motion · 인스펙터 도킹 창을 별도 플로팅 창(DOCK_LAYOUT_FLOATING)으로 분리하고, 기본 3D 뷰포트에서 c007 단계(Sage)와 부모 단계(Amber 고스트)를 비교'
+      ],
+      '04_godot_script_editor_in_main_viewport.png': [
+        '04 · 중앙 메인 뷰포트 영역에서 Godot 기본 Script 편집기 사용',
+        'Motion Studio가 메인 화면을 독점하지 않으므로(_has_main_screen() == false), 좌·우·하단 Motion 도킹 창을 유지한 채 중앙 뷰포트 영역 전체를 GDScript 편집에 그대로 사용 가능'
+      ],
+    };
+
+    const HERO_CAPTIONS = {
+      '01_motion_studio_hero_authoring_review.png': ['01 · Agent Review — Hero 85본 9단계 제작과정 다시 보기 (c007 Foot IK)', '실제 18,050정점 텍스처 GLB 스킨 + 부모 단계 Amber 고스트 비교 + 변경 전후 Diff 표 + Replay/Fork 제어'],
+      '02_motion_studio_hero_runtime_network.png': ['02 · Motion Network — 독립 Animation Runtime ON (PoseGraph + 관성 블렌딩 + IK)', 'PoseGraph 5차 관성 전환(clips=1) · 상체 마스크 레이어 · LeftLegFoot Two-Bone IK · 300f Rewind · 200체 85본 0.57ms 벤치마크'],
+      '03_motion_studio_hero_assets_curves.png': ['03 · Animation Assets — 85본 Hero 스켈레톤 트리 · 5클립 · Curves/Dope Sheet', 'Hero_Idle / Idle_To_Walk / Walk / Run / Turn 5개 클립(총 7,101키) 다중 키 편집 & 실제 GLB 프리뷰'],
+      '04_hero_demo_3d_authoring_step7_ik.png': ['04 · 독립 3D 씬 (hero_demo.tscn) — 제작과정 8/9단계 (Foot IK + 와이어프레임 + 지형)', '평지·2단 계단·10° 경사면 지형 위에서 전·역방향 단계 슬라이더로 Hero 제작과정을 재현'],
+      '05_hero_demo_3d_live_runtime.png': ['05 · 독립 3D 씬 (hero_demo.tscn) — 실시간 255틱 Animation Runtime 구동', '툴타임 없이 MotionRuntime(PoseGraph + InertialBlender + Events + Pelvis PD + Rewind) 단독 구동'],
+    };
+
+    function renderList(elId, items, map) {
+      const g = document.getElementById(elId);
+      for (const it of (items || [])) {
+        const [title, desc] = map[it.name] || [it.name, ''];
+        const el = document.createElement('article');
+        el.className = 'card';
+        el.innerHTML = `<a href="${it.url}" target="_blank" rel="noopener"><img src="${it.url}" alt="${title}" loading="lazy"></a><div class="cap"><h3>${title}</h3><p>${desc}</p></div>`;
+        g.appendChild(el);
+      }
+    }
+
+    Promise.all([
+      fetch('/api/editor-dock-screenshots').then(r => r.json()),
+      fetch('/api/screenshots').then(r => r.json()),
+    ]).then(([dockRes, heroRes]) => {
+      renderList('dock-grid', dockRes.items, DOCK_CAPTIONS);
+      renderList('grid', heroRes.items, HERO_CAPTIONS);
+    });
+  </script>
+</body>
+</html>

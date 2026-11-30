@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1440" viewBox="0 0 1280 1440" role="img" aria-labelledby="title description">
+  <title id="title">PlayForge Motion Studio v0.3.0 — authoring, graph evaluation, bake and provenance</title>
+  <desc id="description">Native UI and 15 MCP tools share semantic controller validation, multi-key transactions, explicit revisions and stable request IDs. Immutable prepared snapshots feed repeated graph sampling and review. The evaluator applies clip timing, quaternion blend, masked layers and configured two-bone IK. IK targets and poles are in skeleton space; the chain and all ancestors require unit scale. Bake preview does not author changes. Bake apply creates one editable clip with native Undo; an exact retry after Undo never recreates the asset. Fixed-parameter TRS samples can be exported, while FBX IK constraints are not serialized. The journal preserves recipes, snapshots and file receipts; undo does not delete output files.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9" fill="none" stroke="#a9c9ad" stroke-width="1.6" />
+    </marker>
+    <marker id="data-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9" fill="none" stroke="#88a7b2" stroke-width="1.6" />
+    </marker>
+    <marker id="amber-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9" fill="none" stroke="#d4b77a" stroke-width="1.6" />
+    </marker>
+    <style>text{font-family:Inter,"Noto Sans KR","Noto Sans CJK KR","Malgun Gothic",Arial,sans-serif;fill:#e7eee8}.mono{font-family:Consolas,monospace}.eyebrow{font-size:11px;font-weight:700;letter-spacing:1.7px;fill:#9eb2b8}.title{font-size:22px;font-weight:650;letter-spacing:-.3px}.body{font-size:14px;fill:#c0cecf}.small{font-size:12px;fill:#9eb2b8}.sage{fill:#b3d1b6}.amber{fill:#dcc183}.line{fill:none;stroke:#a9c9ad;stroke-width:2;marker-end:url(#arrow)}.data{fill:none;stroke:#88a7b2;stroke-width:1.6;stroke-dasharray:5 5;marker-end:url(#data-arrow)}.receipt{fill:none;stroke:#d4b77a;stroke-width:1.5;stroke-dasharray:4 5;marker-end:url(#amber-arrow)}.box{fill:#182b33;stroke:#354b52;stroke-width:1.2}</style>
+  </defs>
+  <rect width="1280" height="1440" rx="18" fill="#101d23" />
+  <text x="44" y="36" class="eyebrow sage">PLAYFORGE / NATIVE ARCHITECTURE</text>
+  <text x="1236" y="36" class="small" text-anchor="end">v0.3.0 · GODOT 4.7.2</text>
+  <path d="M44 64H78" class="line" />
+  <text x="89" y="68" class="small">Semantic command / state change</text>
+  <path d="M405 64H439" class="data" />
+  <text x="451" y="68" class="small">Read-only pose / sampled data</text>
+  <path d="M845 64H879" class="receipt" />
+  <text x="891" y="68" class="small">Recipe / external file receipt</text>
+  <rect x="44" y="100" width="550" height="126" rx="12" class="box" />
+  <text x="68" y="127" class="eyebrow">01 / HUMAN INPUT</text>
+  <text x="68" y="160" class="title">Native editor workspaces</text>
+  <text x="68" y="187" class="body">Assets · GraphEdit · Event timeline · Review</text>
+  <text x="68" y="210" class="small">Multi-key / box / Shift · copy / paste · pose comparison</text>
+  <rect x="634" y="100" width="602" height="126" rx="12" class="box" />
+  <text x="658" y="127" class="eyebrow">02 / EXPLICIT AGENT CONNECTION</text>
+  <text x="658" y="160" class="title">MCP client → stdio → local bridge</text>
+  <text x="658" y="187" class="body">15 tools · commands + graph query + Bake preview / apply</text>
+  <text x="658" y="210" class="small">Default OFF · 127.0.0.1 · per-run token · no file-path tools</text>
+  <path d="M319 226V266" class="line" />
+  <path d="M935 226V266" class="line" />
+  <rect x="44" y="270" width="1192" height="142" rx="12" class="box" style="fill:#294238;stroke:#7f9f85" />
+  <text x="68" y="299" class="eyebrow sage">SHARED CONTROLLER / TRANSACTION GATE</text>
+  <text x="68" y="332" class="title">UI와 Agent가 같은 검증·작업 기록·Undo 경로를 사용합니다.</text>
+  <text x="68" y="361" class="body">Semantic commands · atomic key / graph batches · permission + revision + request ID · gesture lock</text>
+  <text x="68" y="389" class="small">Read / Bake preview는 문서를 바꾸지 않습니다. Apply / Bake / fork / step replacement는 공통 Controller로 기록합니다.</text>
+  <path d="M319 412V458" class="line" />
+  <path d="M935 412V458" class="line" />
+  <rect x="44" y="462" width="550" height="150" rx="12" class="box" />
+  <text x="68" y="490" class="eyebrow">CANONICAL DOCUMENT / MODEL</text>
+  <text x="68" y="524" class="title">Animation assets + graph + events</text>
+  <text x="68" y="554" class="body">5 starter clips · 17-bone rig · local TRS keys</text>
+  <text x="68" y="580" class="small">FBX import → normalized Clip / Skeleton · stable IDs</text>
+  <text x="68" y="599" class="small">Live / selected snapshot · meter · Y-up · Rz × Ry × Rx</text>
+  <rect x="634" y="462" width="602" height="150" rx="12" class="box" />
+  <text x="658" y="490" class="eyebrow">JOURNAL / AUTHORING HISTORY</text>
+  <text x="658" y="524" class="title">Revision · snapshot · parent · branch</text>
+  <text x="658" y="554" class="body">Commands · changes · source · selected review snapshot</text>
+  <text x="658" y="580" class="small">저작 이력과 파일 receipt를 구분해 출처를 보존합니다.</text>
+  <text x="658" y="599" class="small">Saved session restores past branches for Review / Fork.</text>
+  <path d="M594 536H630" class="line" />
+  <path d="M634 590H598" class="data" />
+  <path d="M319 612V660" class="data" />
+  <path d="M935 612V660" class="data" />
+  <rect x="44" y="664" width="550" height="216" rx="12" class="box" />
+  <text x="68" y="693" class="eyebrow sage">READ-ONLY / ACTUAL GRAPH EVALUATION</text>
+  <text x="68" y="728" class="title">Timing → blend → layer → IK</text>
+  <text x="68" y="759" class="body">Clip FPS / speed / phase / loop → local pose samples</text>
+  <text x="68" y="785" class="body">Quaternion blend · Blend2 · descendant bone masks</text>
+  <text x="68" y="811" class="body">Two-bone IK · skeleton-space target / pole · FK pose</text>
+  <text x="68" y="840" class="small">Prepared snapshot → native preview / MCP query / Bake</text>
+  <text x="68" y="861" class="small">IK chain + all ancestors: scale (1, 1, 1) · no physics solver</text>
+  <rect x="634" y="664" width="602" height="216" rx="12" class="box" />
+  <text x="658" y="693" class="eyebrow sage">REVIEW / NATIVE EDITOR UNDO</text>
+  <text x="658" y="728" class="title">Compare the process. Edit a step.</text>
+  <text x="658" y="759" class="body">Replay → read-only snapshot + parent-pose ghost</text>
+  <text x="658" y="785" class="body">Fork → editable branch · original future preserved</text>
+  <text x="658" y="811" class="body">Replace step → stage branch + command → atomic swap</text>
+  <text x="658" y="840" class="small">EditorUndoRedoManager: one Undo restores prior review.</text>
+  <text x="658" y="861" class="small">History navigation cancels unfinished authoring gestures.</text>
+  <path d="M319 880V932" class="data" />
+  <rect x="145" y="896" width="348" height="23" fill="#101d23" />
+  <text x="319" y="910" class="small" text-anchor="middle">sample at fixed parameters + FPS + duration</text>
+  <rect x="44" y="936" width="550" height="210" rx="12" class="box" />
+  <text x="68" y="965" class="eyebrow sage">GRAPH BAKE / INDEPENDENT ANIMATION</text>
+  <text x="68" y="1000" class="title">Editable clip + reproducible recipe</text>
+  <text x="68" y="1031" class="body">Sample local TRS → scalar tracks → validated clip</text>
+  <text x="68" y="1057" class="body">Controller imports the new clip as one Undo action.</text>
+  <text x="68" y="1086" class="small">Output node · parameters · source hash · root samples</text>
+  <text x="68" y="1110" class="small">Preview → Apply · 같은 요청 재시도는 기존 commit 확인</text>
+  <text x="68" y="1131" class="small">Between-sample interpolation can differ from live evaluation.</text>
+  <rect x="634" y="936" width="602" height="210" rx="12" class="box" />
+  <text x="658" y="965" class="eyebrow">NATIVE OUTPUT / EXPLICIT FILE ACTION</text>
+  <text x="658" y="1000" class="title">Skeleton3D + AnimationPlayer</text>
+  <text x="658" y="1031" class="body">Graph Scene .tscn · AnimationLibrary .tres · ASCII FBX</text>
+  <text x="658" y="1057" class="body">Fixed parameter samples; no AnimationTree compilation</text>
+  <text x="658" y="1086" class="small">Reload saved scene → compare sample poses to evaluator.</text>
+  <text x="658" y="1110" class="small">FBXDocument imports ASCII / Binary; export uses ASCII 7.4.</text>
+  <text x="658" y="1131" class="small">IK results → sampled TRS; FBX constraints are not serialized.</text>
+  <path d="M594 1040H630" class="data" />
+  <path d="M44 1040H24V536H40" class="line" />
+  <text x="15" y="810" class="eyebrow sage" transform="rotate(-90 15 810)" text-anchor="middle" style="font-size:9px;letter-spacing:1px">BAKED CLIP → CONTROLLER → AUTHORING MODEL</text>
+  <path d="M319 1146V1204" class="receipt" />
+  <path d="M935 1146V1204" class="receipt" />
+  <rect x="44" y="1208" width="1192" height="148" rx="12" class="box" style="fill:#302f25;stroke:#7f9f85" />
+  <text x="68" y="1237" class="eyebrow amber">PROVENANCE / RECIPE + ARTIFACT LEDGER</text>
+  <text x="68" y="1272" class="title">Bake recipe</text>
+  <text x="658" y="1272" class="title">File receipt</text>
+  <text x="68" y="1300" class="body">Source commit / revision · output node · fixed parameters</text>
+  <text x="68" y="1325" class="small">FPS / duration · sourceDocumentSha256 · request ID</text>
+  <text x="658" y="1300" class="body">Filename · bytes · SHA-256 · source commit / revision</text>
+  <text x="658" y="1325" class="small">Graph Scene also records output node + source document hash.</text>
+  <path d="M1236 1280H1254V536H1240" class="receipt" />
+  <text x="1271" y="923" class="eyebrow amber" transform="rotate(-90 1271 923)" text-anchor="middle" style="font-size:9px;letter-spacing:1px">APPEND RECEIPT / NO AUTHORING REVISION CHANGE</text>
+  <path d="M44 1380H1236" stroke="#354b52" />
+  <text x="44" y="1405" class="small">Undo / Replay restores authoring state. Bake retry after Undo does not recreate the clip. Exported files stay on disk.</text>
+</svg>
