@@ -566,9 +566,9 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 			// Fixes up drift in positions and updates the broadphase with new body positions
 			step.mSolvePositionConstraints.resize(max_concurrency);
 			for (int i = 0; i < max_concurrency; ++i)
-				step.mSolvePositionConstraints[i] = inJobSystem->CreateJob("SolvePositionConstraints", cColorSolvePositionConstraints, [&context, &step]()
+				step.mSolvePositionConstraints[i] = inJobSystem->CreateJob("SolvePositionConstraints", cColorSolvePositionConstraints, [&context, &step, i]()
 					{
-						context.mPhysicsSystem->JobSolvePositionConstraints(&context, &step);
+						context.mPhysicsSystem->JobSolvePositionConstraints(&context, &step, i);
 
 						// Kick the next step
 						if (step.mSoftBodyPrepare.IsValid())
@@ -922,8 +922,10 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 	// (always start looking at results from the next job)
 	int read_queue_idx = (inJobIndex + 1) % ioStep->mBodyPairQueues.size();
 
-	// Allocate space to temporarily store a batch of active bodies
-	BodyID *active_bodies = (BodyID *)JPH_STACK_ALLOC(cActiveBodiesBatchSize * sizeof(BodyID));
+	// Allocate space to temporarily store a batch of active bodies (Stage 8D-2: up to 64 bodies per CAS claim)
+	const bool coarse_batch = (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 256) != 0;
+	static constexpr uint32 cCoarseActiveBodiesBatchSize = 64u;
+	BodyID *active_bodies = (BodyID *)JPH_STACK_ALLOC(cCoarseActiveBodiesBatchSize * sizeof(BodyID));
 
 	for (;;)
 	{
@@ -933,7 +935,8 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 		if (active_bodies_read_idx < num_active_bodies)
 		{
 			// Take a batch of active bodies
-			uint32 active_bodies_read_idx_end = min(num_active_bodies, active_bodies_read_idx + cActiveBodiesBatchSize);
+			const uint32 claim_size = (coarse_batch && num_active_bodies >= 512u) ? cCoarseActiveBodiesBatchSize : uint32(cActiveBodiesBatchSize);
+			uint32 active_bodies_read_idx_end = min(num_active_bodies, active_bodies_read_idx + claim_size);
 			if (ioStep->mActiveBodyReadIdx.compare_exchange_strong(active_bodies_read_idx, active_bodies_read_idx_end))
 			{
 				// Callback when a new body pair is found
@@ -1012,6 +1015,9 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 					// If we're back at the first queue, we've looked at all of them and found nothing
 					if (read_queue_idx == first_read_queue_idx)
 					{
+						// Stage 8D-1: Mark unused tail slots of thread-local constraint chunk as inactive sentinels
+						mContactManager.FinalizeContactAllocator(contact_allocator);
+
 						// Collect information from the contact allocator and accumulate it in the step.
 						sFinalizeContactAllocator(*ioStep, contact_allocator);
 						mContactManager.AddContactPointsCount(contact_allocator.mNumContactPoints);
@@ -1031,9 +1037,10 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 
 				if (batch_claim)
 				{
+					const uint32 max_batch = coarse_batch ? 32u : 8u;
 					uint32 avail = write_idx - pair_idx;
-					uint32 batch = avail > 8u ? 8u : avail;
-					BodyPair local_pairs[8];
+					uint32 batch = avail > max_batch ? max_batch : avail;
+					BodyPair local_pairs[32];
 					const BodyPair *q_base = context->mBodyPairs + read_queue_idx * max_q;
 					for (uint32 k = 0; k < batch; ++k)
 						local_pairs[k] = q_base[(pair_idx + k) % max_q];
@@ -2204,20 +2211,25 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 
 	bool check_islands = true, check_split_islands = mPhysicsSettings.mUseLargeIslandSplitter;
 	const bool use_spin_backoff = (g_playforge_stage5_flags.load(std::memory_order_relaxed) & 1) != 0;
+	const bool use_sticky_affinity = (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 512) != 0;
+	uint preferred_split_island = 0;
+	bool prefer_new_island = false;
 	uint32 wait_spins = 0;
 	for (;;)
 	{
-		// First try to get work from large islands
-		if (check_split_islands)
+		// First try to get work from large islands (Stage 8D-3: if we just finished an island and more unsplit islands remain, claim a fresh island first!)
+		if (check_split_islands && !(prefer_new_island && check_islands))
 		{
 			bool first_iteration, is_parallel_split = false;
 			uint split_island_index;
 			uint32 *constraints_begin, *constraints_end, *contacts_begin, *contacts_end;
-			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, &is_parallel_split))
+			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, &is_parallel_split, use_sticky_affinity ? preferred_split_island : 0u))
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{
 					wait_spins = 0;
+					if (use_sticky_affinity)
+						preferred_split_island = split_island_index;
 				#ifdef JPH_TRACK_SIMULATION_STATS
 					uint64 start_tick = GetProcessorTickCount();
 				#endif
@@ -2246,6 +2258,9 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 					if (last_iteration)
 						mContactManager.StoreAppliedImpulses(contacts_begin, contacts_end);
 
+					if (final_batch && use_sticky_affinity && check_islands)
+						prefer_new_island = true;
+
 				#ifdef JPH_TRACK_SIMULATION_STATS
 					uint64 num_ticks = GetProcessorTickCount() - start_tick;
 					mIslandBuilder.GetIslandStats(mLargeIslandSplitter.GetIslandIndex(split_island_index)).mVelocityConstraintTicks.fetch_add(num_ticks, memory_order_relaxed);
@@ -2267,6 +2282,7 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		// If that didn't succeed try to process an island
 		if (check_islands)
 		{
+			prefer_new_island = false;
 			// Next island
 			uint32 island_idx = ioStep->mSolveVelocityConstraintsNextIsland++;
 			if (island_idx >= mIslandBuilder.GetNumIslands())
@@ -2319,8 +2335,9 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 			bool is_large_island = true;
 		#endif
 			CalculateSolverSteps steps_calculator(mPhysicsSettings);
+			uint created_split_idx = 0;
 			if (!mPhysicsSettings.mUseLargeIslandSplitter
-				|| !mLargeIslandSplitter.SplitIsland(island_idx, mIslandBuilder, mBodyManager, mContactManager, active_constraints, steps_calculator))
+				|| !mLargeIslandSplitter.SplitIsland(island_idx, mIslandBuilder, mBodyManager, mContactManager, active_constraints, steps_calculator, &created_split_idx))
 			{
 			#ifdef JPH_TRACK_SIMULATION_STATS
 				is_large_island = false;
@@ -2345,6 +2362,11 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 
 				// Save back the lambdas in the contact cache for the warm start of the next physics update
 				mContactManager.StoreAppliedImpulses(contacts_begin, contacts_end);
+			}
+			else if (use_sticky_affinity)
+			{
+				// Stage 8D-3: Stick to the island we just split so its bodies stay hot in this core's L1/L2 cache
+				preferred_split_island = created_split_idx;
 			}
 
 		#ifdef JPH_TRACK_SIMULATION_STATS
@@ -3529,7 +3551,7 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 	ioBodiesToUpdateBounds.NotifyChanged(bodies_begin, int(bodies_end - bodies_begin));
 }
 
-void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep)
+void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep, int inJobIndex)
 {
 #ifdef JPH_ENABLE_ASSERTS
 	// We fix up position errors
@@ -3546,6 +3568,9 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 	const int stage5_flags = g_playforge_stage5_flags.load(std::memory_order_relaxed);
 	const bool use_spin_backoff = (stage5_flags & 1) != 0;
 	const bool batch_aabb = (stage5_flags & 4) != 0;
+	const bool use_sticky_affinity = (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 512) != 0;
+	const uint max_concurrency = uint(max(1, ioContext->GetMaxConcurrency()));
+	uint preferred_split_island = use_sticky_affinity ? uint(inJobIndex) : 0u;
 
 	// Keep a buffer of bodies that need to go to sleep in order to not constantly lock the active bodies mutex and create contention between all solving threads
 	BodiesToSleep bodies_to_sleep(mBodyManager, (BodyID *)JPH_STACK_ALLOC(BodiesToSleep::cBodiesToSleepSize * sizeof(BodyID)));
@@ -3561,11 +3586,13 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 			bool first_iteration;
 			uint split_island_index;
 			uint32 *constraints_begin, *constraints_end, *contacts_begin, *contacts_end;
-			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration))
+			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, nullptr, use_sticky_affinity ? preferred_split_island : 0u))
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{
 					wait_spins = 0;
+					if (use_sticky_affinity)
+						preferred_split_island = split_island_index;
 				#ifdef JPH_TRACK_SIMULATION_STATS
 					uint64 start_tick = GetProcessorTickCount();
 				#endif
@@ -3580,7 +3607,11 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 
 					// The final batch will update all bounds and check sleeping
 					if (final_batch)
+					{
 						CheckSleepAndUpdateBounds(mLargeIslandSplitter.GetIslandIndex(split_island_index), ioContext, ioStep, bodies_to_sleep, bodies_to_update_bounds);
+						if (use_sticky_affinity)
+							preferred_split_island = split_island_index + max_concurrency;
+					}
 
 				#ifdef JPH_TRACK_SIMULATION_STATS
 					uint64 num_ticks = GetProcessorTickCount() - start_tick;

@@ -1160,6 +1160,34 @@ inline void ContactConstraintManager::CalculateFrictionAndNonPenetrationConstrai
 	}
 }
 
+uint32 ContactConstraintManager::AllocateConstraintIndex(ContactAllocator &ioContactAllocator)
+{
+	if ((g_playforge_stage8_flags.load(std::memory_order_relaxed) & 128) == 0)
+		return mNumConstraints.fetch_add(1u, memory_order_relaxed);
+
+	if (ioContactAllocator.mConstraintSlotCur >= ioContactAllocator.mConstraintSlotEnd)
+	{
+		static constexpr uint32 cConstraintChunkSize = 32u;
+		const uint32 base = mNumConstraints.fetch_add(cConstraintChunkSize, memory_order_relaxed);
+		if (base >= mMaxConstraints)
+			return mMaxConstraints;
+		ioContactAllocator.mConstraintSlotCur = base;
+		ioContactAllocator.mConstraintSlotEnd = min<uint32>(base + cConstraintChunkSize, mMaxConstraints);
+	}
+	return ioContactAllocator.mConstraintSlotCur++;
+}
+
+void ContactConstraintManager::FinalizeContactAllocator(ContactAllocator &ioContactAllocator)
+{
+	if (ioContactAllocator.mConstraintSlotCur < ioContactAllocator.mConstraintSlotEnd)
+	{
+		IslandBuilder *ib = mUpdateContext->mIslandBuilder;
+		for (uint32 s = ioContactAllocator.mConstraintSlotCur; s < ioContactAllocator.mConstraintSlotEnd; ++s)
+			ib->LinkContact(s, Body::cInactiveIndex, Body::cInactiveIndex);
+		ioContactAllocator.mConstraintSlotCur = ioContactAllocator.mConstraintSlotEnd;
+	}
+}
+
 void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactAllocator, Body &inBody1, Body &inBody2, bool &outPairHandled, bool &outConstraintCreated)
 {
 	// Start with nothing found and not handled
@@ -1327,7 +1355,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 				|| (body2->IsDynamic() && settings.mInvMassScale2 != 0.0f)))
 		{
 			// Add contact constraint in world space for the solver
-			uint32 constraint_idx = mNumConstraints++;
+			uint32 constraint_idx = AllocateConstraintIndex(ioContactAllocator);
 			if (constraint_idx >= mMaxConstraints)
 			{
 				ioContactAllocator.mErrors |= EPhysicsUpdateError::ContactConstraintsFull;
@@ -1530,7 +1558,7 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 			|| (inBody2.IsDynamic() && settings.mInvMassScale2 != 0.0f)))
 	{
 		// Add contact constraint
-		uint32 constraint_idx = mNumConstraints++;
+		uint32 constraint_idx = AllocateConstraintIndex(ioContactAllocator);
 		if (constraint_idx >= mMaxConstraints)
 		{
 			ioContactAllocator.mErrors |= EPhysicsUpdateError::ContactConstraintsFull;

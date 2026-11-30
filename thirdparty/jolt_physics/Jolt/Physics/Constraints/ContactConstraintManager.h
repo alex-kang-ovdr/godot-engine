@@ -89,8 +89,16 @@ public:
 		uint					mNumBodyPairs = 0;													///< Total number of body pairs added using this allocator
 		uint					mNumManifolds = 0;													///< Total number of manifolds added using this allocator
 		uint					mNumContactPoints = 0;												///< Total number of contact points added using this allocator (Stage 6E)
+		uint32					mConstraintSlotCur = 0;												///< Stage 8D-1: next thread-local pre-reserved constraint slot
+		uint32					mConstraintSlotEnd = 0;												///< Stage 8D-1: end of thread-local pre-reserved constraint chunk
 		EPhysicsUpdateError		mErrors = EPhysicsUpdateError::None;								///< Errors reported on this allocator
 	};
+
+	/// Stage 8D-1: Allocate a constraint index from thread-local 32-slot chunk (eliminates mNumConstraints atomic contention & false sharing)
+	uint32						AllocateConstraintIndex(ContactAllocator &ioContactAllocator);
+
+	/// Stage 8D-1: Mark unused tail slots of a thread's constraint chunk as inactive sentinel before FinalizeIslands
+	void						FinalizeContactAllocator(ContactAllocator &ioContactAllocator);
 
 	/// Get a new allocator context for storing contacts. Note that you should call this once and then add multiple contacts using the context.
 	ContactAllocator			GetContactAllocator()												{ return mCache[mCacheWriteIdx].GetContactAllocator(); }

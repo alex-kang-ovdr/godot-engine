@@ -216,7 +216,7 @@ inline std::atomic<int> g_playforge_stage6_flags { 63 };
 // bit 4 (16): 7B-3 Direct stackless ConvexHull vs ConvexHull collider (AVX2 face-normal SAT rejection + zero-SupportBuffer GJK/EPA)
 inline std::atomic<int> g_playforge_stage7_flags { 31 };
 
-// PlayForge Stage 8 optimization bitmask (default 127 = P0-A + P0-B + P1 ON; env PLAYFORGE_JOLT_STAGE8):
+// PlayForge Stage 8 optimization bitmask (default 1023 = P0-A + P0-B + P1 + P2 ON; env PLAYFORGE_JOLT_STAGE8):
 // bit 0 (1):   8A-1 Cache-line isolated 64B SolverBodyVel + 64B Split SolverVelHeader/SolverPosHeader + parallel JobIntegrateVelocity writeback
 // bit 1 (2):   8A-2 Fused-FMA PlayForgeFusedDot (replaces _mm_dp_ps) + 100B Isotropic SolverVelPointIso (-44% vel bandwidth)
 // bit 2 (4):   8A-3 Fast rsqrt friction cone clamping + epsilon convergence early-out (1e-5) + LargeIslandSplitter early-out
@@ -224,7 +224,10 @@ inline std::atomic<int> g_playforge_stage7_flags { 31 };
 // bit 4 (16):  8C-1 Lazy AddBodyPair in ProcessBodyPair (skips LockFreeHashMap::Create + Quat delta on OBB-rejected non-colliding pairs)
 // bit 5 (32):  8C-2 Fast Contact Constraint Setup (inline default combine + isotropic invI fast-path + zero-surface-vel skip)
 // bit 6 (64):  8C-3 Position Solver exact projection early-out (skips Mat44 build on non-penetrating pairs) + isotropic invI fast-path
-inline std::atomic<int> g_playforge_stage8_flags { 127 };
+// bit 7 (128): 8D-1 Thread-local 32-slot chunked mNumConstraints allocation + sentinel-skip in IslandBuilder (eliminates atomic & false sharing)
+// bit 8 (256): 8D-2 Larger JobFindCollisions claim batches (64 active bodies / 32 body pairs) for 4T+ narrowphase scaling
+// bit 9 (512): 8D-3 Thread-sticky preferred_split_island affinity in LargeIslandSplitter (zero cross-core cache thrashing + tail load-balancing)
+inline std::atomic<int> g_playforge_stage8_flags { 1023 };
 
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };

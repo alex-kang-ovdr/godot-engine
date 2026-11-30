@@ -324,7 +324,7 @@ uint LargeIslandSplitter::AssignToNonParallelSplit(const Body *inBody)
 	return cNonParallelSplitIdx;
 }
 
-bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder &inIslandBuilder, const BodyManager &inBodyManager, const ContactConstraintManager &inContactManager, Constraint **inActiveConstraints, CalculateSolverSteps &ioStepsCalculator)
+bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder &inIslandBuilder, const BodyManager &inBodyManager, const ContactConstraintManager &inContactManager, Constraint **inActiveConstraints, CalculateSolverSteps &ioStepsCalculator, uint *outSplitIslandIndex)
 {
 	JPH_PROFILE_FUNCTION();
 
@@ -527,35 +527,47 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 
 	// Allow other threads to pick up this split island now
 	splits.StartFirstBatch();
+	if (outSplitIslandIndex != nullptr)
+		*outSplitIslandIndex = new_split_idx;
 	return true;
 }
 
-LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit)
+LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit, uint inPreferredStartSplit)
 {
 	// We can't be done when all islands haven't been submitted yet
 	uint num_splits_created = mNextSplitIsland.load(memory_order_acquire);
 	bool all_done = num_splits_created == mNumSplitIslands;
 
-	// Loop over all split islands to find work
-	uint32 constraints_begin, constraints_end, contacts_begin, contacts_end;
-	for (Splits *s = mSplitIslands; s < mSplitIslands + num_splits_created; ++s)
-		switch (s->FetchNextBatch(constraints_begin, constraints_end, contacts_begin, contacts_end, outFirstIteration, outIsParallelSplit))
+	// Stage 8D-3: Start scanning from the thread's preferred split island (wrapping around) to preserve per-island cache locality and avoid contention on mSplitIslands[0]
+	if (num_splits_created > 0)
+	{
+		const uint start_idx = inPreferredStartSplit < num_splits_created ? inPreferredStartSplit : (inPreferredStartSplit % num_splits_created);
+		uint32 constraints_begin, constraints_end, contacts_begin, contacts_end;
+		for (uint offset = 0; offset < num_splits_created; ++offset)
 		{
-		case EStatus::AllBatchesDone:
-			break;
+			uint idx = start_idx + offset;
+			if (idx >= num_splits_created)
+				idx -= num_splits_created;
+			Splits *s = mSplitIslands + idx;
+			switch (s->FetchNextBatch(constraints_begin, constraints_end, contacts_begin, contacts_end, outFirstIteration, outIsParallelSplit))
+			{
+			case EStatus::AllBatchesDone:
+				break;
 
-		case EStatus::WaitingForBatch:
-			all_done = false;
-			break;
+			case EStatus::WaitingForBatch:
+				all_done = false;
+				break;
 
-		case EStatus::BatchRetrieved:
-			outSplitIslandIndex = uint(s - mSplitIslands);
-			outConstraintsBegin = mContactAndConstraintIndices + constraints_begin;
-			outConstraintsEnd = mContactAndConstraintIndices + constraints_end;
-			outContactsBegin = mContactAndConstraintIndices + contacts_begin;
-			outContactsEnd = mContactAndConstraintIndices + contacts_end;
-			return EStatus::BatchRetrieved;
+			case EStatus::BatchRetrieved:
+				outSplitIslandIndex = idx;
+				outConstraintsBegin = mContactAndConstraintIndices + constraints_begin;
+				outConstraintsEnd = mContactAndConstraintIndices + constraints_end;
+				outContactsBegin = mContactAndConstraintIndices + contacts_begin;
+				outContactsEnd = mContactAndConstraintIndices + contacts_end;
+				return EStatus::BatchRetrieved;
+			}
 		}
+	}
 
 	return all_done? EStatus::AllBatchesDone : EStatus::WaitingForBatch;
 }
