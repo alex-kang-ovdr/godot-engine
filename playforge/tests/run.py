@@ -22,6 +22,7 @@ from pathlib import Path
 
 TESTS_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = TESTS_DIR / "project"
+ANIMATION_PROJECT = TESTS_DIR.parent / "animation_studio"
 REPO_ROOT = TESTS_DIR.parent.parent
 RESULTS_DIR = TESTS_DIR / "results"
 DEFAULT_BIN = REPO_ROOT / "bin" / "godot.windows.editor.x86_64.console.exe"
@@ -45,6 +46,28 @@ SUITES = [
     ("jolt_contacts", "res://jolt/jolt_contacts.tscn", ["--fixed-fps", "60"], [], 120, "c9050da1"),
     ("jolt_stage5_safety", "res://jolt/jolt_stage5_safety.tscn", ["--fixed-fps", "60"], [], 120, "stage5"),
     ("enet_rpc_netdebug", "res://network/net_debug.tscn", [], [], 60, "Forge-Refactoring-Multiplayer E3"),
+    ("animation_coexistence", "res://tests/coexistence.tscn", ["--fixed-fps", "60"], [], 30, "Animation Studio", ANIMATION_PROJECT),
+    ("animation_graph_rewind", "res://tests/graph_rewind.gd", ["--fixed-fps", "60"], [], 30, "Animation Studio Stage 2", ANIMATION_PROJECT),
+    ("animation_crowd_benchmark", "res://tests/crowd_benchmark.gd", ["--fixed-fps", "60"], [], 60, "Animation Studio Stage 3", ANIMATION_PROJECT),
+    ("animation_active_ragdoll", "res://tests/active_ragdoll.gd", ["--fixed-fps", "60"], [], 30, "Animation Studio Stage 3", ANIMATION_PROJECT),
+    ("animation_havok_demo", "res://tests/havok_demo.gd", ["--fixed-fps", "60"], [], 30, "Animation Studio", ANIMATION_PROJECT),
+    ("animation_hero_behavior", "res://tests/hero_behavior.gd", ["--fixed-fps", "60"], [], 90, "Hero locomotion and IK", ANIMATION_PROJECT),
+    ("animation_hero_behavior_native", "res://tests/hero_behavior.gd", ["--fixed-fps", "60"], ["--native"], 90, "Havok Hero Behavior SDK", ANIMATION_PROJECT),
+    ("animation_hero_parity", "res://tests/hero_parity.gd", ["--fixed-fps", "60"], [], 90, "Havok Hero SDK", ANIMATION_PROJECT),
+    ("animation_hero_same_asset", "res://tests/hero_same_asset_verify.gd", ["--fixed-fps", "60"], [], 90, "Havok Hero Same-Asset Perf+Pos", ANIMATION_PROJECT),
+    ("animation_hero_studio", "res://tests/hero_locomotion_studio.gd", ["--fixed-fps", "60"], [], 60, "Hero Editor State-Machine Rewind", ANIMATION_PROJECT),
+    ("animation_quadruped_locomotor", "res://tests/quadruped_locomotor.gd", ["--fixed-fps", "60"], [], 60, "Procedural Quadruped Locomotor", ANIMATION_PROJECT),
+    ("animation_soldier_compare", "res://tests/soldier_demo_compare.gd", ["--fixed-fps", "60"], [], 90, "Soldier 114-Bone Native & Compare", ANIMATION_PROJECT),
+    ("animation_character_roster", "res://tests/character_roster_verify.gd", ["--fixed-fps", "60"], [], 120, "All 30 Havok Characters Native Roster", ANIMATION_PROJECT),
+    ("animation_havok_port_parity", "res://tests/havok_port_parity_verify.gd", ["--fixed-fps", "60"], [], 120, "414 Havok Ports Same-Asset & Godot Standard Coord/Cam/Loop Parity", ANIMATION_PROJECT),
+    ("animation_havok_behavior_1to1", "res://tests/havok_behavior_1to1_verify.gd", ["--fixed-fps", "60"], [], 120, "Real Havok C++ SDK vs Godot Port 1:1 Event Timing & Position Parity", ANIMATION_PROJECT),
+    ("animation_hero_arena", "res://tests/hero_arena_lua_verify.gd", ["--fixed-fps", "60"], [], 90, "Hero Environment Map & 10 Lua Scripts Restored", ANIMATION_PROJECT),
+    ("animation_hero_ai_pathfinding", "res://tests/hero_ai_pathfinding_verify.gd", ["--fixed-fps", "60"], [], 120, "AI Pathfinding + Spatial Analysis + Behavior Hero Full-Map", ANIMATION_PROJECT),
+    ("animation_editor_docks", "res://tests/editor_docks_verify.gd", ["--fixed-fps", "60"], [], 90, "Standard Godot 3D Viewport & Dockable Addon Panels", ANIMATION_PROJECT),
+    ("animation_motion_v3", "res://tests/motion_journal_v3_verify.gd", ["--fixed-fps", "60"], [], 90, "PlayForge Motion Studio v3 UI, Journal & Agent Replay", ANIMATION_PROJECT),
+    ("animation_gallery", "res://tests/animation_gallery.gd", ["--fixed-fps", "60"], [], 120, "Animation Studio", ANIMATION_PROJECT),
+    ("animation_pose_parity", "res://tests/native_parity.gd", ["--fixed-fps", "60"], [], 30, "Animation Studio", ANIMATION_PROJECT),
+    ("animation_compressed_parity", "res://tests/native_parity.gd", ["--fixed-fps", "60"], ["--compressed"], 30, "Animation Studio", ANIMATION_PROJECT),
 ]
 
 # 실행으로 관찰할 수 없는 패치(빌드 플래그 등)는 소스에 표식이 남아 있는지만 확인한다.
@@ -82,8 +105,9 @@ def git_head() -> str:
         return ""
 
 
-def run_suite(godot: Path, name: str, scene: str, engine_args: list[str], user_args: list[str], timeout: int) -> dict:
-    cmd = [str(godot), "--headless", *engine_args, "--path", str(PROJECT_DIR), scene]
+def run_suite(godot: Path, name: str, scene: str, engine_args: list[str], user_args: list[str], timeout: int, project_dir: Path = PROJECT_DIR) -> dict:
+    entry = ["--script", scene] if scene.endswith(".gd") else [scene]
+    cmd = [str(godot), "--headless", *engine_args, "--path", str(project_dir), *entry]
     if user_args:
         cmd += ["--", *user_args]
     t0 = time.monotonic()
@@ -111,6 +135,8 @@ def run_suite(godot: Path, name: str, scene: str, engine_args: list[str], user_a
     summary = next((r for r in records if r.get("status") == "SUMMARY"), None)
     start = next((r for r in records if r.get("status") == "START"), {})
     problems = []
+    if project_dir == ANIMATION_PROJECT and "ERROR:" in err:
+        problems.append("engine reported an error")
     if timed_out:
         problems.append(f"timeout after {timeout}s")
     elif summary is None:
@@ -207,7 +233,12 @@ def main() -> int:
         results.append(check_source_markers())
     det_runs = []
     for rep in range(max(1, args.repeat)):
-        for name, scene, eargs, uargs, timeout, guards in SUITES:
+        for name, scene, eargs, uargs, timeout, guards, *project in SUITES:
+            if name == "animation_hero_behavior_native" and only is None:
+                continue
+            if name == "animation_hero_parity" and only is None and not (ANIMATION_PROJECT / "hero/generated/oracle.json").is_file():
+                print(f"[skip] {name} requires optional local SDK oracle.json")
+                continue
             if only and name not in only:
                 continue
             uargs = list(uargs) + (["--quick"] if args.quick and name == "hide_budget" else [])
@@ -216,7 +247,7 @@ def main() -> int:
             for k in range(n):
                 label = name if (rep == 0 and k == 0) else f"{name}#{rep * n + k + 1}"
                 print(f"[run] {label} ...", flush=True)
-                r = run_suite(godot, name, scene, eargs, uargs, timeout)
+                r = run_suite(godot, name, scene, eargs, uargs, timeout, *project)
                 r["label"] = label
                 r["guards"] = guards
                 results.append(r)
