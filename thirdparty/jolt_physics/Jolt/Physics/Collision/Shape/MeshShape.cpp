@@ -916,7 +916,10 @@ void MeshShape::sWalkCastConvexVsMeshFast(const MeshShape *inShape, const ShapeC
 			mSubShapeIDCreator1(inSub1),
 			mCollector(ioCol),
 			mBoxCenter(inSC.mShapeWorldBounds.GetCenter()),
-			mBoxExtent(inSC.mShapeWorldBounds.GetExtent())
+			mBoxExtent(inSC.mShapeWorldBounds.GetExtent()),
+			mSweptMin(Vec3::sMin(inSC.mShapeWorldBounds.mMin, inSC.mShapeWorldBounds.mMin + inSC.mDirection)),
+			mSweptMax(Vec3::sMax(inSC.mShapeWorldBounds.mMax, inSC.mShapeWorldBounds.mMax + inSC.mDirection)),
+			mUseStage10d((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 16) != 0)
 		{
 			mInvDirection.Set(inSC.mDirection);
 		}
@@ -968,6 +971,16 @@ void MeshShape::sWalkCastConvexVsMeshFast(const MeshShape *inShape, const ShapeC
 
 		JPH_INLINE void VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, SubShapeID inSubShapeID2)
 		{
+			if (mUseStage10d)
+			{
+				const Vec3 v0 = Unscaled ? inV0 : (mScale * inV0);
+				const Vec3 v1 = Unscaled ? inV1 : (mScale * inV1);
+				const Vec3 v2 = Unscaled ? inV2 : (mScale * inV2);
+				const Vec3 tri_min = Vec3::sMin(Vec3::sMin(v0, v1), v2);
+				const Vec3 tri_max = Vec3::sMax(Vec3::sMax(v0, v1), v2);
+				if (UVec4::sOr(Vec3::sGreater(tri_min, mSweptMax), Vec3::sLess(tri_max, mSweptMin)).TestAnyXYZTrue())
+					return;
+			}
 			if (mCaster == nullptr)
 			{
 				if (!s_pf_cast_convex_slot.mInUse)
@@ -993,8 +1006,11 @@ void MeshShape::sWalkCastConvexVsMeshFast(const MeshShape *inShape, const ShapeC
 		RayInvDirection			mInvDirection;
 		Vec3					mBoxCenter;
 		Vec3					mBoxExtent;
+		Vec3					mSweptMin;
+		Vec3					mSweptMax;
 		CastConvexVsTriangles *	mCaster = nullptr;
 		bool					mOwnsHeap = false;
+		bool					mUseStage10d = false;
 		float					mDistanceStack[128];
 	};
 
@@ -1270,7 +1286,8 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 			mTransform2(inT2),
 			mSubShapeID1(inSub1),
 			mSettings(inSettings),
-			mCollector(ioCol)
+			mCollector(ioCol),
+			mUseStage10d((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 16) != 0)
 		{
 			Mat44 inverse_transform2 = inT2.InversedRotationTranslation();
 			Mat44 transform1_to_2 = inverse_transform2 * inT1;
@@ -1321,6 +1338,16 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 
 		JPH_INLINE void VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, SubShapeID inSubShapeID2)
 		{
+			if (mUseStage10d)
+			{
+				const Vec3 v0 = Unscaled ? inV0 : (mScale2 * inV0);
+				const Vec3 v1 = Unscaled ? inV1 : (mScale2 * inV1);
+				const Vec3 v2 = Unscaled ? inV2 : (mScale2 * inV2);
+				const Vec3 tri_min = Vec3::sMin(Vec3::sMin(v0, v1), v2);
+				const Vec3 tri_max = Vec3::sMax(Vec3::sMax(v0, v1), v2);
+				if (UVec4::sOr(Vec3::sGreater(tri_min, mBoundsOf1InSpaceOf2.mMax), Vec3::sLess(tri_max, mBoundsOf1InSpaceOf2.mMin)).TestAnyXYZTrue())
+					return;
+			}
 			if (mCollider == nullptr)
 			{
 				if (!s_pf_collide_convex_slot.mInUse)
@@ -1348,6 +1375,7 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 		AABox						mBoundsOf1InSpaceOf2;
 		CollideConvexVsTriangles *	mCollider = nullptr;
 		bool						mOwnsHeap = false;
+		bool						mUseStage10d = false;
 	};
 
 	LightCollideVisitor visitor(inShape1, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1.GetID(), inCollideShapeSettings, ioCollector);

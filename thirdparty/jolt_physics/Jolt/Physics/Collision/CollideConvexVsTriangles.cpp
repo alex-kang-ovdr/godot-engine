@@ -10,6 +10,7 @@
 #include <Jolt/Physics/Collision/TransformedShape.h>
 #include <Jolt/Physics/Collision/ActiveEdges.h>
 #include <Jolt/Physics/Collision/NarrowPhaseStats.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Geometry/EPAPenetrationDepth.h>
 #include <Jolt/Geometry/Plane.h>
 
@@ -60,6 +61,14 @@ void CollideConvexVsTriangles::Collide(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2,
 	// Get intersection between triangle and shape box, if there is none, we're done
 	if (!triangle_bbox.Overlaps(mBoundsOf1))
 		return;
+
+	// Stage 10D: Conservative shape-AABB vs triangle-plane early-out before GJK
+	if ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 16) != 0)
+	{
+		const float r_plane = mBoundsOf1.GetExtent().Dot(triangle_normal.Abs()) * 1.0001f + 1.0e-5f;
+		if (abs(triangle_normal.Dot(mBoundsOf1.GetCenter() - v0)) > r_plane)
+			return;
+	}
 
 	// Create triangle support function
 	TriangleConvexSupport triangle(v0, v1, v2);
