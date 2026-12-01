@@ -96,6 +96,7 @@ public:
 
 		atomic<uint32>		mSolveVelocityConstraintsNextIsland { 0 };				///< Next island that needs to be processed for the solve velocity constraints step (doesn't need own cache line since position jobs don't run at same time)
 		atomic<uint32>		mSolvePositionConstraintsNextIsland { 0 };				///< Next island that needs to be processed for the solve position constraints step (doesn't need own cache line since velocity jobs don't run at same time)
+		atomic<uint32>		mMegaIslandBoundsReadIdx { 0 };							///< Stage 11C: Cooperative parallel chunk cursor for mega-island bounds update in JobSolvePositionConstraints
 
 		/// Contains the information needed to cast a body through the scene to do continuous collision detection
 		struct CCDBody

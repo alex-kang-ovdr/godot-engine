@@ -4065,6 +4065,8 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 	const bool use_sticky_affinity = (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 512) != 0;
 	const bool use_batch_island_claim = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 4) != 0;
 	const bool use_stage10_baumgarte = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0;
+	const bool use_stage10e = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0;
+	const bool use_stage11c = (g_playforge_stage11_flags.load(std::memory_order_relaxed) & 4) != 0;
 	const uint32 num_total_islands = mIslandBuilder.GetNumIslands();
 	uint32 batch_island_cur = 0, batch_island_end = 0;
 	const uint max_concurrency = uint(max(1, ioContext->GetMaxConcurrency()));
@@ -4073,6 +4075,73 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 	// Keep a buffer of bodies that need to go to sleep in order to not constantly lock the active bodies mutex and create contention between all solving threads
 	BodiesToSleep bodies_to_sleep(mBodyManager, (BodyID *)JPH_STACK_ALLOC(BodiesToSleep::cBodiesToSleepSize * sizeof(BodyID)));
 	BodiesToUpdateBounds bodies_to_update_bounds(mBroadPhase, (BodyID *)JPH_STACK_ALLOC(BodiesToUpdateBounds::cBufferSize * sizeof(BodyID)), batch_aabb);
+
+	// Stage 11C: Cooperative parallel bounds update for pure-contact mega-island (island 0 with >= 512 bodies)
+	// when sleeping is disabled (or non-last step), eliminating 1.0x single-thread stall on #41.
+	bool parallel_island0_bounds = false;
+	BodyID *mega_bodies_begin = nullptr, *mega_bodies_end = nullptr;
+	if (use_stage11c && use_stage10_baumgarte && max_concurrency > 1 && num_total_islands > 0
+		&& (!mPhysicsSettings.mAllowSleeping || !ioStep->mIsLast))
+	{
+		uint32 *c0_b, *c0_e;
+		if (!mIslandBuilder.GetConstraintsInIsland(0, c0_b, c0_e))
+		{
+			mIslandBuilder.GetBodiesInIsland(0, mega_bodies_begin, mega_bodies_end);
+			if (uint32(mega_bodies_end - mega_bodies_begin) >= 512u)
+				parallel_island0_bounds = true;
+		}
+	}
+	if (parallel_island0_bounds)
+	{
+		const uint32 mega_count = uint32(mega_bodies_end - mega_bodies_begin);
+		const bool reset_forces = ioStep->mIsLast;
+		BodyID changed_buf[256];
+		int changed_count = 0;
+		auto flush_changed = [&]() {
+			if (changed_count > 0)
+			{
+				bodies_to_update_bounds.NotifyChanged(changed_buf, changed_count);
+				changed_count = 0;
+			}
+		};
+		for (;;)
+		{
+			const uint32 start = ioStep->mMegaIslandBoundsReadIdx.fetch_add(128u, memory_order_relaxed);
+			if (start >= mega_count)
+				break;
+			const uint32 end = min(start + 128u, mega_count);
+			for (uint32 i = start; i < end; ++i)
+			{
+				const BodyID bid = mega_bodies_begin[i];
+				Body &body = mBodyManager.GetBody(bid);
+				if (use_stage10e)
+				{
+					const AABox prev_bounds = body.GetWorldSpaceBounds();
+					body.CalculateWorldSpaceBoundsInternal();
+					if (!prev_bounds.Contains(body.GetWorldSpaceBounds()))
+					{
+						changed_buf[changed_count++] = bid;
+						if (changed_count == 256)
+							flush_changed();
+					}
+				}
+				else
+				{
+					body.CalculateWorldSpaceBoundsInternal();
+					changed_buf[changed_count++] = bid;
+					if (changed_count == 256)
+						flush_changed();
+				}
+				if (reset_forces)
+				{
+					MotionProperties *mp = body.GetMotionProperties();
+					mp->ResetForce();
+					mp->ResetTorque();
+				}
+			}
+		}
+		flush_changed();
+	}
 
 	bool check_islands = true, check_split_islands = mPhysicsSettings.mUseLargeIslandSplitter;
 	uint32 wait_spins = 0;
@@ -4160,6 +4229,8 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 				continue;
 			}
 			uint32 island_idx = batch_island_cur++;
+			if (parallel_island0_bounds && island_idx == 0)
+				continue;
 
 			JPH_PROFILE("Island");
 

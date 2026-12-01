@@ -1127,10 +1127,196 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 	}
 
 	// HIT! Only now build world transforms & generate manifold
-	Mat44 xf2_to_1 = R;
-	xf2_to_1.SetTranslation(t);
 	const float penetration_depth = -best_sep;
 	const Vec3 n_in_2 = RT.Multiply3x3(best_n);
+
+	// Stage 11C: Direct 2D axis-aligned rectangle clipping for face-face/face-edge/face-vertex hits (best_axis < 6)
+	// Eliminates 2KB SupportingFace stack, 1x Mat44, 3D ManifoldBetweenTwoFaces, and 3D PruneContactPoints!
+	if (best_axis < 6 && (g_playforge_stage11_flags.load(std::memory_order_relaxed) & 4) != 0)
+	{
+		auto clip_1d = [](const Vec3 *inPts, int inN, Vec3 *outPts, int axis, float limit, bool keep_le) -> int {
+			if (inN <= 0)
+				return 0;
+			int outN = 0;
+			Vec3 prev = inPts[inN - 1];
+			float d_prev = keep_le ? (limit - prev[axis]) : (prev[axis] - limit);
+			for (int i = 0; i < inN; ++i)
+			{
+				const Vec3 curr = inPts[i];
+				const float d_curr = keep_le ? (limit - curr[axis]) : (curr[axis] - limit);
+				if (d_prev >= 0.0f)
+				{
+					if (d_curr >= 0.0f)
+					{
+						if (outN < 8) outPts[outN++] = curr;
+					}
+					else
+					{
+						const float f = d_prev / (d_prev - d_curr);
+						if (outN < 8) outPts[outN++] = prev + (curr - prev) * f;
+					}
+				}
+				else if (d_curr >= 0.0f)
+				{
+					const float f = d_prev / (d_prev - d_curr);
+					if (outN < 8) outPts[outN++] = prev + (curr - prev) * f;
+					if (outN < 8) outPts[outN++] = curr;
+				}
+				prev = curr;
+				d_prev = d_curr;
+			}
+			return outN;
+		};
+
+		const bool ref_is_1 = (best_axis < 3);
+		const int ax = ref_is_1 ? best_axis : (best_axis - 3);
+		const int u_ax = (ax + 1) % 3;
+		const int v_ax = (ax + 2) % 3;
+		const Vec3 ref_he = ref_is_1 ? he1 : he2;
+		const float ref_he_ax = ref_he[ax];
+		const float ru = ref_he[u_ax];
+		const float rv = ref_he[v_ax];
+		const float ref_sign = ref_is_1 ? (best_n[ax] >= 0.0f ? 1.0f : -1.0f) : (n_in_2[ax] >= 0.0f ? -1.0f : 1.0f);
+
+		Vec3 polyA[8], polyB[8];
+		if (ref_is_1)
+		{
+			// Incident face on Box 2 (most opposing best_n -> max |n_in_2[k]|)
+			const float ax0 = std::fabs(n_in_2.GetX()), ax1 = std::fabs(n_in_2.GetY()), ax2 = std::fabs(n_in_2.GetZ());
+			int inc_ax = (ax0 >= ax1 && ax0 >= ax2) ? 0 : ((ax1 >= ax2) ? 1 : 2);
+			const float inc_sign = (n_in_2[inc_ax] >= 0.0f) ? -1.0f : 1.0f;
+			const int i1 = (inc_ax + 1) % 3;
+			const int i2 = (inc_ax + 2) % 3;
+			const Vec3 c_inc = t + R.GetColumn3(inc_ax) * (inc_sign * he2[inc_ax]);
+			const Vec3 e1 = R.GetColumn3(i1) * he2[i1];
+			const Vec3 e2 = R.GetColumn3(i2) * he2[i2];
+			polyA[0] = c_inc - e1 - e2;
+			polyA[1] = c_inc + e1 - e2;
+			polyA[2] = c_inc + e1 + e2;
+			polyA[3] = c_inc - e1 + e2;
+		}
+		else
+		{
+			// Incident face on Box 1 in Box 2's frame (most along +best_n -> max |best_n[k]|)
+			const float ax0 = std::fabs(best_n.GetX()), ax1 = std::fabs(best_n.GetY()), ax2 = std::fabs(best_n.GetZ());
+			int inc_ax = (ax0 >= ax1 && ax0 >= ax2) ? 0 : ((ax1 >= ax2) ? 1 : 2);
+			const float inc_sign = (best_n[inc_ax] >= 0.0f) ? 1.0f : -1.0f;
+			const int i1 = (inc_ax + 1) % 3;
+			const int i2 = (inc_ax + 2) % 3;
+			const Vec3 t_1_in_2 = -RT.Multiply3x3(t);
+			const Vec3 c_inc = t_1_in_2 + RT.GetColumn3(inc_ax) * (inc_sign * he1[inc_ax]);
+			const Vec3 e1 = RT.GetColumn3(i1) * he1[i1];
+			const Vec3 e2 = RT.GetColumn3(i2) * he1[i2];
+			polyA[0] = c_inc - e1 - e2;
+			polyA[1] = c_inc + e1 - e2;
+			polyA[2] = c_inc + e1 + e2;
+			polyA[3] = c_inc - e1 + e2;
+		}
+
+		int n = 4;
+		n = clip_1d(polyA, n, polyB, u_ax, ru, true);
+		n = clip_1d(polyB, n, polyA, u_ax, -ru, false);
+		n = clip_1d(polyA, n, polyB, v_ax, rv, true);
+		n = clip_1d(polyB, n, polyA, v_ax, -rv, false);
+
+		Vec3 kept_pts[8];
+		float kept_depth[8];
+		int kept = 0;
+		const float ref_plane_coord = ref_sign * ref_he_ax;
+		for (int i = 0; i < n; ++i)
+		{
+			const float depth = ref_he_ax - ref_sign * polyA[i][ax];
+			if (depth >= -inManifoldTolerance)
+			{
+				kept_pts[kept] = polyA[i];
+				kept_depth[kept] = depth;
+				++kept;
+			}
+		}
+
+		int out_idx[4];
+		int out_cnt = 0;
+		if (kept <= 4)
+		{
+			for (int i = 0; i < kept; ++i)
+				out_idx[out_cnt++] = i;
+		}
+		else
+		{
+			// 2D 4-point quad area + depth reduction
+			int i0 = 0;
+			float best_d = kept_depth[0];
+			for (int i = 1; i < kept; ++i)
+				if (kept_depth[i] > best_d) { best_d = kept_depth[i]; i0 = i; }
+
+			const float u0 = kept_pts[i0][u_ax], v0 = kept_pts[i0][v_ax];
+			int i1 = (i0 == 0) ? 1 : 0;
+			float best_dist2 = -1.0f;
+			for (int i = 0; i < kept; ++i)
+			{
+				if (i == i0) continue;
+				const float du = kept_pts[i][u_ax] - u0, dv = kept_pts[i][v_ax] - v0;
+				const float d2 = du * du + dv * dv;
+				if (d2 > best_dist2) { best_dist2 = d2; i1 = i; }
+			}
+
+			const float eu = kept_pts[i1][u_ax] - u0, ev = kept_pts[i1][v_ax] - v0;
+			int i_pos = -1, i_neg = -1;
+			float max_pos = 0.0f, max_neg = 0.0f;
+			for (int i = 0; i < kept; ++i)
+			{
+				if (i == i0 || i == i1) continue;
+				const float area = eu * (kept_pts[i][v_ax] - v0) - ev * (kept_pts[i][u_ax] - u0);
+				if (area > max_pos) { max_pos = area; i_pos = i; }
+				if (-area > max_neg) { max_neg = -area; i_neg = i; }
+			}
+			out_idx[out_cnt++] = i0;
+			out_idx[out_cnt++] = i1;
+			if (i_pos >= 0) out_idx[out_cnt++] = i_pos;
+			if (i_neg >= 0) out_idx[out_cnt++] = i_neg;
+		}
+
+		outManifold.mBaseOffset = inBaseOffset;
+		outManifold.mPenetrationDepth = penetration_depth;
+		outManifold.mSubShapeID1 = SubShapeID();
+		outManifold.mSubShapeID2 = SubShapeID();
+		outManifold.mRelativeContactPointsOn1.clear();
+		outManifold.mRelativeContactPointsOn2.clear();
+
+		if (out_cnt > 0)
+		{
+			if (ref_is_1)
+			{
+				const Mat44 transform1 = Mat44::sRotation(inRot1);
+				outManifold.mWorldSpaceNormal = transform1.GetColumn3(ax) * ref_sign;
+				for (int k = 0; k < out_cnt; ++k)
+				{
+					const Vec3 p2 = kept_pts[out_idx[k]];
+					Vec3 p1 = p2;
+					p1.SetComponent(ax, ref_plane_coord);
+					outManifold.mRelativeContactPointsOn1.push_back(transform1.Multiply3x3(p1));
+					outManifold.mRelativeContactPointsOn2.push_back(transform1.Multiply3x3(p2));
+				}
+			}
+			else
+			{
+				const Mat44 transform2 = Mat44::sRotationTranslation(inRot2, inDeltaPos);
+				outManifold.mWorldSpaceNormal = transform2.GetColumn3(ax) * (-ref_sign);
+				for (int k = 0; k < out_cnt; ++k)
+				{
+					const Vec3 p1_in_2 = kept_pts[out_idx[k]];
+					Vec3 p2_in_2 = p1_in_2;
+					p2_in_2.SetComponent(ax, ref_plane_coord);
+					outManifold.mRelativeContactPointsOn1.push_back(transform2 * p1_in_2);
+					outManifold.mRelativeContactPointsOn2.push_back(transform2 * p2_in_2);
+				}
+			}
+			return true;
+		}
+	}
+
+	Mat44 xf2_to_1 = R;
+	xf2_to_1.SetTranslation(t);
 
 	Vec3 point1, point2;
 	if (best_axis < 3)

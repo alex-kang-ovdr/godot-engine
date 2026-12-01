@@ -58,7 +58,7 @@ static int gJoltStage7Flags = 31;
 static int gJoltStage8Flags = 1023;
 static int gJoltStage9Flags = 511;
 static int gJoltStage10Flags = 63;
-static int gJoltStage11Flags = 3;
+static int gJoltStage11Flags = 7;
 static bool gJoltStageExplicit = false;
 #ifdef PB_JOLT_FORGE
 struct JoltProfAccum
