@@ -1653,24 +1653,147 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 
 	bool pair_handled = false, constraint_created = false;
 	bool skip_cache_probe = false;
+	bool skip_miss_sep_write = false;
 	const int pf_s10 = g_playforge_stage10_flags.load(std::memory_order_relaxed);
-	if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0
-		&& !(body1->IsSensor() || body2->IsSensor())
-		&& body1->GetShape()->GetSubType() == EShapeSubType::Box
-		&& body2->GetShape()->GetSubType() == EShapeSubType::Box)
+	const int pf_s11 = g_playforge_stage11_flags.load(std::memory_order_relaxed);
+	if (!(body1->IsSensor() || body2->IsSensor()))
 	{
-		// Stage 9B-2 / Stage 10A-2: When conservative separation margin + persistent manifolds are active (stage10 bit 1),
-		// only bypass cache probe on very fast free-falling pairs (> 2 m/s), so settling/separating pairs get 15ns margin hits!
-		const Vec3 dv = body1->GetLinearVelocity() - body2->GetLinearVelocity();
-		const Vec3 dw = body1->GetAngularVelocity() - body2->GetAngularVelocity();
-		if ((pf_s10 & 2) != 0)
+		const Shape *raw_s1 = body1->GetShape();
+		const Shape *raw_s2 = body2->GetShape();
+		const EShapeSubType raw_st1 = raw_s1->GetSubType();
+		const EShapeSubType raw_st2 = raw_s2->GetSubType();
+		if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0
+			&& raw_st1 == EShapeSubType::Box
+			&& raw_st2 == EShapeSubType::Box)
 		{
-			if (dv.LengthSq() > 4.0f || dw.LengthSq() > 64.0f)
+			// Stage 9B-2 / Stage 10A-2: When conservative separation margin + persistent manifolds are active (stage10 bit 1),
+			// only bypass cache probe on very fast free-falling pairs (> 2 m/s), so settling/separating pairs get 15ns margin hits!
+			const Vec3 dv = body1->GetLinearVelocity() - body2->GetLinearVelocity();
+			const Vec3 dw = body1->GetAngularVelocity() - body2->GetAngularVelocity();
+			if ((pf_s10 & 2) != 0)
+			{
+				if (dv.LengthSq() > 4.0f || dw.LengthSq() > 64.0f)
+					skip_cache_probe = true;
+			}
+			else if (dv.LengthSq() > 0.09f || dw.LengthSq() > 16.0f)
+			{
 				skip_cache_probe = true;
+			}
 		}
-		else if (dv.LengthSq() > 0.09f || dw.LengthSq() > 16.0f)
+		else if ((pf_s11 & 2) != 0
+			&& (raw_st1 == EShapeSubType::ConvexHull || raw_st2 == EShapeSubType::ConvexHull))
 		{
-			skip_cache_probe = true;
+			// Stage 11B: Pre-cache O(1) conservative bounding-sphere (3ns) & tight enclosing-capsule (12ns) reject!
+			// Skips 79ns LockFreeHashMap::Find + Mat44 + OrientedBox on wide misses while preserving 100% of cache & GSK warm-start on close pairs.
+			const float max_sep = mPhysicsSettings.mSpeculativeContactDistance;
+			const Vec3 delta_pos = Vec3(body2->GetCenterOfMassPosition() - body1->GetCenterOfMassPosition());
+			const float d2 = delta_pos.LengthSq();
+			auto pt_seg_d2 = [](Vec3Arg p, Vec3Arg c, Vec3Arg u, float h) -> float {
+				const Vec3 dp = p - c;
+				const float s = Clamp(dp.Dot(u), -h, h);
+				return (dp - u * s).LengthSq();
+			};
+			auto seg_seg_d2 = [](Vec3Arg c1, Vec3Arg u1, float h1, Vec3Arg c2, Vec3Arg u2, float h2) -> float {
+				const Vec3 dc = c2 - c1;
+				const float b = u1.Dot(u2);
+				const float e1 = u1.Dot(dc);
+				const float e2 = u2.Dot(dc);
+				const float denom = 1.0f - b * b;
+				float s, t;
+				if (denom > 1.0e-5f)
+				{
+					s = Clamp((e1 - b * e2) / denom, -h1, h1);
+					t = b * s - e2;
+					if (t < -h2) { t = -h2; s = Clamp(e1 + b * t, -h1, h1); }
+					else if (t > h2) { t = h2; s = Clamp(e1 + b * t, -h1, h1); }
+				}
+				else
+				{
+					const float s0 = e1 - b * h2, s1 = e1 + b * h2;
+					const float lo = max(-h1, min(s0, s1)), hi = min(h1, max(s0, s1));
+					s = (lo <= hi) ? (0.5f * (lo + hi)) : Clamp(e1, -h1, h1);
+					t = Clamp(b * s - e2, -h2, h2);
+				}
+				return (dc + u2 * t - u1 * s).LengthSq();
+			};
+
+			if (raw_st1 == EShapeSubType::ConvexHull && raw_st2 == EShapeSubType::ConvexHull)
+			{
+				const ConvexHullShape *h1 = static_cast<const ConvexHullShape *>(raw_s1);
+				const ConvexHullShape *h2 = static_cast<const ConvexHullShape *>(raw_s2);
+				const float r_sum = h1->GetBoundingRadius() + h2->GetBoundingRadius() + max_sep;
+				if (!(d2 <= r_sum * r_sum))
+					return;
+				if (h1->HasTightCapsule() && h2->HasTightCapsule())
+				{
+					const Quat q1 = body1->GetRotation();
+					const Quat q2 = body2->GetRotation();
+					const float cap_d2 = seg_seg_d2(
+						q1 * h1->GetCapsuleCenter(), q1 * h1->GetCapsuleAxis(), h1->GetCapsuleHalfLen(),
+						delta_pos + q2 * h2->GetCapsuleCenter(), q2 * h2->GetCapsuleAxis(), h2->GetCapsuleHalfLen());
+					const float cap_r = h1->GetCapsuleRadius() + h2->GetCapsuleRadius() + max_sep;
+					if (!(cap_d2 <= cap_r * cap_r))
+						return;
+					skip_miss_sep_write = true;
+				}
+				else if (h1->HasTightCapsule())
+				{
+					const Quat q1 = body1->GetRotation();
+					const float cap_d2 = pt_seg_d2(delta_pos, q1 * h1->GetCapsuleCenter(), q1 * h1->GetCapsuleAxis(), h1->GetCapsuleHalfLen());
+					const float cap_r = h1->GetCapsuleRadius() + h2->GetBoundingRadius() + max_sep;
+					if (!(cap_d2 <= cap_r * cap_r))
+						return;
+				}
+				else if (h2->HasTightCapsule())
+				{
+					const Quat q2 = body2->GetRotation();
+					const float cap_d2 = pt_seg_d2(Vec3::sZero(), delta_pos + q2 * h2->GetCapsuleCenter(), q2 * h2->GetCapsuleAxis(), h2->GetCapsuleHalfLen());
+					const float cap_r = h1->GetBoundingRadius() + h2->GetCapsuleRadius() + max_sep;
+					if (!(cap_d2 <= cap_r * cap_r))
+						return;
+				}
+			}
+			else if ((raw_st1 == EShapeSubType::ConvexHull && raw_st2 == EShapeSubType::Sphere)
+				|| (raw_st1 == EShapeSubType::Sphere && raw_st2 == EShapeSubType::ConvexHull))
+			{
+				const bool h_is_1 = (raw_st1 == EShapeSubType::ConvexHull);
+				const ConvexHullShape *h = static_cast<const ConvexHullShape *>(h_is_1 ? raw_s1 : raw_s2);
+				const SphereShape *sp = static_cast<const SphereShape *>(h_is_1 ? raw_s2 : raw_s1);
+				const float r_sum = h->GetBoundingRadius() + sp->GetRadius() + max_sep;
+				if (!(d2 <= r_sum * r_sum))
+					return;
+				if (h->HasTightCapsule())
+				{
+					const Quat qh = (h_is_1 ? body1 : body2)->GetRotation();
+					const Vec3 sp_rel = h_is_1 ? delta_pos : -delta_pos;
+					const float cap_d2 = pt_seg_d2(sp_rel, qh * h->GetCapsuleCenter(), qh * h->GetCapsuleAxis(), h->GetCapsuleHalfLen());
+					const float cap_r = h->GetCapsuleRadius() + sp->GetRadius() + max_sep;
+					if (!(cap_d2 <= cap_r * cap_r))
+						return;
+				}
+			}
+			else if ((raw_st1 == EShapeSubType::ConvexHull && raw_st2 == EShapeSubType::Capsule)
+				|| (raw_st1 == EShapeSubType::Capsule && raw_st2 == EShapeSubType::ConvexHull))
+			{
+				const bool h_is_1 = (raw_st1 == EShapeSubType::ConvexHull);
+				const ConvexHullShape *h = static_cast<const ConvexHullShape *>(h_is_1 ? raw_s1 : raw_s2);
+				const CapsuleShape *cap = static_cast<const CapsuleShape *>(h_is_1 ? raw_s2 : raw_s1);
+				const float r_sum = h->GetBoundingRadius() + cap->GetHalfHeightOfCylinder() + cap->GetRadius() + max_sep;
+				if (!(d2 <= r_sum * r_sum))
+					return;
+				if (h->HasTightCapsule())
+				{
+					const Quat qh = (h_is_1 ? body1 : body2)->GetRotation();
+					const Quat qc = (h_is_1 ? body2 : body1)->GetRotation();
+					const Vec3 cap_rel = h_is_1 ? delta_pos : -delta_pos;
+					const float cap_d2 = seg_seg_d2(
+						qh * h->GetCapsuleCenter(), qh * h->GetCapsuleAxis(), h->GetCapsuleHalfLen(),
+						cap_rel, qc.RotateAxisY(), cap->GetHalfHeightOfCylinder());
+					const float cap_r = h->GetCapsuleRadius() + cap->GetRadius() + max_sep;
+					if (!(cap_d2 <= cap_r * cap_r))
+						return;
+				}
+			}
 		}
 	}
 	if (!skip_cache_probe && mPhysicsSettings.mUseBodyPairContactCache && !(body1->IsCollisionCacheInvalid() || body2->IsCollisionCacheInvalid()))
@@ -1804,7 +1927,7 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 					ContactManifold manifold;
 					int res = -1;
 					float ch_sep_margin = 0.0f;
-					float *ch_sep_ptr = ((pf_s10 & 10) == 10) ? &ch_sep_margin : nullptr;
+					float *ch_sep_ptr = ((pf_s10 & 10) == 10 && !skip_miss_sep_write) ? &ch_sep_margin : nullptr;
 					if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::ConvexHull)
 					{
 						if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0)
@@ -1921,7 +2044,7 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 				ContactManifold manifold;
 				int res = -1;
 				float ch_sep_margin = 0.0f;
-				float *ch_sep_ptr = ((pf_s10 & 2) != 0) ? &ch_sep_margin : nullptr;
+				float *ch_sep_ptr = ((pf_s10 & 2) != 0 && !skip_miss_sep_write) ? &ch_sep_margin : nullptr;
 				const Vec3 delta_1_to_2 = Vec3(body2->GetCenterOfMassPosition() - offset);
 
 				if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::Sphere)

@@ -110,6 +110,14 @@ public:
 	/// Get the convex radius of this convex hull
 	float					GetConvexRadius() const												{ return mConvexRadius; }
 
+	/// Stage 11B: Tight COM-centered bounding sphere & enclosing capsule getters
+	inline float			GetBoundingRadius() const											{ return mBoundingRadius; }
+	inline bool				HasTightCapsule() const												{ return mHasTightCapsule; }
+	inline Vec3				GetCapsuleCenter() const											{ return mCapsuleCenter; }
+	inline Vec3				GetCapsuleAxis() const												{ return mCapsuleAxis; }
+	inline float			GetCapsuleHalfLen() const											{ return mCapsuleHalfLen; }
+	inline float			GetCapsuleRadius() const											{ return mCapsuleRadius; }
+
 	/// Get the planes of this convex hull
 	const Array<Plane> &	GetPlanes() const													{ return mPlanes; }
 
@@ -210,6 +218,11 @@ private:
 	float					mVolume;					///< Total volume of the convex hull
 	float					mInnerRadius = FLT_MAX;		///< Radius of the biggest sphere that fits entirely in the convex hull
 	float					mBoundingRadius = 0.0f;		///< Stage 10C: Precomputed tight COM-centered bounding sphere radius
+	Vec3					mCapsuleCenter = Vec3::sZero();	///< Stage 11B: Precomputed enclosing capsule segment center (COM local)
+	Vec3					mCapsuleAxis = Vec3::sAxisY();	///< Stage 11B: Precomputed enclosing capsule unit axis (COM local)
+	float					mCapsuleHalfLen = 0.0f;		///< Stage 11B: Precomputed enclosing capsule segment half-length
+	float					mCapsuleRadius = 0.0f;		///< Stage 11B: Precomputed enclosing capsule radius
+	bool					mHasTightCapsule = false;	///< Stage 11B: True when enclosing capsule is strictly tighter than bounding sphere
 
 	// Stage 6B: Precomputed SoA vertex arrays (padded to multiple of 8) & precomputed unscaled shrunk vertices
 	Array<float>			mPointsSoaX;

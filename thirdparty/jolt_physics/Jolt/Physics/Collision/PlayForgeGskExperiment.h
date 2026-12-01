@@ -278,7 +278,7 @@ inline std::atomic<int> g_playforge_stage10_flags { 63 };
 // bit 1 (2):  11B  ConvexHull precomputed bounding-capsule O(1) reject + rotating high-aspect cache-probe/write skip (#42)
 // bit 2 (4):  11C  Parallel mega-island CheckSleepAndUpdateBounds + fast Box-Box face-face clip (#41)
 // bit 3 (8):  11D  Static-relative resting CachedManifold Jacobian reuse (#34)
-inline std::atomic<int> g_playforge_stage11_flags { 1 };
+inline std::atomic<int> g_playforge_stage11_flags { 3 };
 
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };

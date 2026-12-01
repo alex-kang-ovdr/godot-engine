@@ -391,6 +391,72 @@ void ConvexHullShape::CacheSupportPoints()
 		mPointsSoaZ[i] = p.GetZ();
 	}
 	mBoundingRadius = sqrt(max_r_sq);
+
+	// Stage 11B: Precompute exact conservative enclosing capsule along best local AABB axis for elongated hulls
+	mHasTightCapsule = false;
+	if (mBoundingRadius > 1.0e-4f)
+	{
+		int best_ax = 0;
+		float best_r_sq = FLT_MAX;
+		float best_c1 = 0.0f, best_c2 = 0.0f;
+		for (int ax = 0; ax < 3; ++ax)
+		{
+			const int o1 = (ax + 1) % 3;
+			const int o2 = (ax + 2) % 3;
+			const float c1 = 0.5f * (mLocalBounds.mMin[o1] + mLocalBounds.mMax[o1]);
+			const float c2 = 0.5f * (mLocalBounds.mMin[o2] + mLocalBounds.mMax[o2]);
+			float r_sq = 0.0f;
+			for (uint i = 0; i < count; ++i)
+			{
+				const Vec3 p = mPoints[i].mPosition;
+				const float d1 = p[o1] - c1;
+				const float d2 = p[o2] - c2;
+				r_sq = max(r_sq, d1 * d1 + d2 * d2);
+			}
+			if (r_sq < best_r_sq)
+			{
+				best_r_sq = r_sq;
+				best_ax = ax;
+				best_c1 = c1;
+				best_c2 = c2;
+			}
+		}
+		const float r_cap = sqrt(best_r_sq);
+		if (r_cap < 0.72f * mBoundingRadius)
+		{
+			const int o1 = (best_ax + 1) % 3;
+			const int o2 = (best_ax + 2) % 3;
+			float a_max = FLT_MAX;
+			float b_min = -FLT_MAX;
+			for (uint i = 0; i < count; ++i)
+			{
+				const Vec3 p = mPoints[i].mPosition;
+				const float d1 = p[o1] - best_c1;
+				const float d2 = p[o2] - best_c2;
+				const float rem = sqrt(max(0.0f, best_r_sq - (d1 * d1 + d2 * d2)));
+				const float z = p[best_ax];
+				a_max = min(a_max, z + rem);
+				b_min = max(b_min, z - rem);
+			}
+			if (a_max > b_min)
+			{
+				const float mid = 0.5f * (a_max + b_min);
+				a_max = mid;
+				b_min = mid;
+			}
+			Vec3 center = Vec3::sZero();
+			center.SetComponent(o1, best_c1);
+			center.SetComponent(o2, best_c2);
+			center.SetComponent(best_ax, 0.5f * (a_max + b_min));
+			Vec3 axis = Vec3::sZero();
+			axis.SetComponent(best_ax, 1.0f);
+			mCapsuleCenter = center;
+			mCapsuleAxis = axis;
+			mCapsuleHalfLen = 0.5f * (b_min - a_max);
+			mCapsuleRadius = r_cap + 1.0e-4f;
+			mHasTightCapsule = true;
+		}
+	}
 	const Vec3 last_p = mPoints[count - 1].mPosition;
 	for (uint i = count; i < padded; ++i)
 	{
@@ -2075,6 +2141,8 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullSh
 		}
 		return 0;
 	}
+
+	// Stage 11B: Pre-cache tight bounding-capsule early-out now runs before GetContactsFromCache in PhysicsSystem::ProcessBodyPair.
 
 	// Single relative rotation + translation (replaces 2x Mat44::sRotation + InversedRotationTranslation + Mat44*Mat44)
 	const Quat q1_inv = inRot1.Conjugated();
