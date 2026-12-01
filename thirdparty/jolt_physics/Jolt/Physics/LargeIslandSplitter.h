@@ -53,6 +53,8 @@ public:
 
 		uint32				mConstraintBufferBegin;								///< Begin of the constraint buffer (offset relative to mContactAndConstraintIndices)
 		uint32				mConstraintBufferEnd;								///< End of the constraint buffer
+
+		uint32				mBatchSize;											///< Stage 9A-2: Adaptive per-split batch size (multiple of 8 in [16..64])
 	};
 
 	/// Structure that describes the resulting splits from the large island splitter
@@ -128,9 +130,13 @@ public:
 		int					mNumVelocitySteps;									///< Number of velocity steps to do (cached for 2nd sub step)
 		int					mNumPositionSteps;									///< Number of position steps to do
 		bool				mIsVelocityPhase;									///< Stage 8A-3: true during velocity solve, false during position solve
+		uint8				mPad0[64];											///< Stage 9A-2: Separate read-mostly metadata from mStatus cache line
 		atomic<uint64>		mStatus;											///< Status of the split, see EIterationStatus
+		uint8				mPad1[64];											///< Stage 9A-2: Isolate mStatus from mItemsProcessed (eliminates FetchNextBatch vs MarkBatchProcessed false sharing)
 		atomic<uint>		mItemsProcessed;									///< Number of items that have been marked as processed
+		uint8				mPad2[64];											///< Stage 9A-2: Isolate mItemsProcessed from mIterationAppliedImpulse
 		atomic<bool>		mIterationAppliedImpulse;							///< Stage 8A-3: set if any batch applied significant impulse during current iteration
+		uint8				mPad3[64];
 	};
 
 public:
@@ -138,7 +144,7 @@ public:
 							~LargeIslandSplitter();
 
 	/// Prepare the island splitter by allocating memory
-	void					Prepare(const IslandBuilder &inIslandBuilder, uint32 inNumActiveBodies, TempAllocator *inTempAllocator);
+	void					Prepare(const IslandBuilder &inIslandBuilder, uint32 inNumActiveBodies, TempAllocator *inTempAllocator, uint inMaxConcurrency = 1);
 
 	/// Assign two bodies to a split. Returns the split index.
 	uint					AssignSplit(const Body *inBody1, const Body *inBody2);
@@ -193,6 +199,7 @@ private:
 	uint					mNumSplitIslands = 0;								///< Total number of islands that required splitting
 	Splits *				mSplitIslands = nullptr;							///< List of islands that required splitting
 	atomic<uint>			mNextSplitIsland = 0;								///< Next split island to pick from mSplitIslands
+	uint					mMaxConcurrency = 1;								///< Stage 9A-2: Active worker concurrency for adaptive per-split batch sizing
 };
 
 JPH_NAMESPACE_END

@@ -229,6 +229,12 @@ inline std::atomic<int> g_playforge_stage7_flags { 31 };
 // bit 9 (512): 8D-3 Thread-sticky preferred_split_island affinity in LargeIslandSplitter (zero cross-core cache thrashing + tail load-balancing)
 inline std::atomic<int> g_playforge_stage8_flags { 1023 };
 
+// PlayForge Stage 9 1T/4T gap-closing optimization bitmask (env PLAYFORGE_JOLT_STAGE9):
+// bit 0 (1):   9A-1 Small-island (count 1..3) direct inline SolverBodyVel velocity solver (zero MotionProperties copy, FMA, register loop)
+// bit 1 (2):   9A-2 LargeIslandSplitter cache-line isolated atomics + lower cSplitCombineTreshold(16) + adaptive per-split batch_idx sizing
+// bit 2 (4):   9A-3 Batch small-island claiming (16 islands per atomic) in JobSolveVelocityConstraints & JobSolvePositionConstraints
+inline std::atomic<int> g_playforge_stage9_flags { 7 };
+
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };
 inline std::atomic<bool> g_playforge_default_non_sensor_collide { false };
@@ -251,6 +257,36 @@ struct PlayForgeStepProfile {
 	uint32_t max_island_contacts = 0;
 	uint32_t can_sleep_in_max_island = 0;
 };
+struct PlayForgeFindBreakdown {
+	std::atomic<uint64_t> bp_ns { 0 };
+	std::atomic<uint64_t> cache_ns { 0 };
+	std::atomic<uint64_t> direct_ns { 0 };
+	std::atomic<uint64_t> generic_ns { 0 };
+	std::atomic<uint64_t> setup_ns { 0 };
+	std::atomic<uint64_t> bp_pairs { 0 };
+	std::atomic<uint64_t> cache_hits { 0 };
+	std::atomic<uint64_t> cache_misses { 0 };
+	std::atomic<uint64_t> direct_calls { 0 };
+	std::atomic<uint64_t> direct_hits { 0 };
+	std::atomic<uint64_t> generic_calls { 0 };
+	std::atomic<uint64_t> contacts_added { 0 };
+
+	void Reset() {
+		bp_ns.store(0, std::memory_order_relaxed);
+		cache_ns.store(0, std::memory_order_relaxed);
+		direct_ns.store(0, std::memory_order_relaxed);
+		generic_ns.store(0, std::memory_order_relaxed);
+		setup_ns.store(0, std::memory_order_relaxed);
+		bp_pairs.store(0, std::memory_order_relaxed);
+		cache_hits.store(0, std::memory_order_relaxed);
+		cache_misses.store(0, std::memory_order_relaxed);
+		direct_calls.store(0, std::memory_order_relaxed);
+		direct_hits.store(0, std::memory_order_relaxed);
+		generic_calls.store(0, std::memory_order_relaxed);
+		contacts_added.store(0, std::memory_order_relaxed);
+	}
+};
 inline PlayForgeStepProfile g_playforge_last_step_profile;
+inline PlayForgeFindBreakdown g_playforge_find_breakdown;
 
 JPH_NAMESPACE_END

@@ -25,6 +25,7 @@ JPH_NAMESPACE_BEGIN
 struct PhysicsSettings;
 class PhysicsUpdateContext;
 class BodyManager;
+class CalculateSolverSteps;
 
 /// A contact constraint manager manages all contacts between two bodies
 ///
@@ -228,6 +229,9 @@ public:
 	/// Apply last frame's impulses as an initial guess for this frame's impulses
 	template <class MotionPropertiesCallback>
 	void						WarmStartVelocityConstraints(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback, bool inIsBodyDisjoint = false);
+
+	/// Stage 9A-1: Fused WarmStart + SolveVelocity + StoreAppliedImpulses directly on SolverBodyVel for small contact-only islands (count 1..3)
+	bool						SolveSmallContactIslandVelocity(const uint32 *inConstraintIdxBegin, const uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, CalculateSolverSteps &ioStepsCalculator);
 
 	/// Solve velocity constraints, when almost nothing changes this should only apply very small impulses
 	/// since we're warm starting with the total impulse applied in the last frame above.

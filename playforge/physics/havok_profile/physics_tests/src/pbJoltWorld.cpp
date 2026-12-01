@@ -56,6 +56,7 @@ static int gJoltStage5Flags = 63;
 static int gJoltStage6Flags = 63;
 static int gJoltStage7Flags = 31;
 static int gJoltStage8Flags = 1023;
+static int gJoltStage9Flags = 7;
 static bool gJoltStageExplicit = false;
 #ifdef PB_JOLT_FORGE
 struct JoltProfAccum
@@ -63,6 +64,8 @@ struct JoltProfAccum
 	uint64_t ticks = 0;
 	double total_ms = 0.0, find_ms = 0.0, fin_ms = 0.0, vel_ms = 0.0, int_ms = 0.0, pos_ms = 0.0, rest_ms = 0.0;
 	uint64_t sum_active = 0, sum_contacts = 0, sum_islands = 0, max_isl_peak = 0, max_contacts_peak = 0;
+	double find_bp_ms = 0.0, find_cache_ms = 0.0, find_direct_ms = 0.0, find_generic_ms = 0.0, find_setup_ms = 0.0;
+	uint64_t sum_bp_pairs = 0, sum_cache_hits = 0, sum_cache_misses = 0, sum_direct_calls = 0, sum_direct_hits = 0, sum_generic_calls = 0, sum_contacts_added = 0;
 };
 static thread_local JoltProfAccum gProfAccum;
 #endif
@@ -547,6 +550,7 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 		int stage6 = gJoltStage6Flags;
 		int stage7 = gJoltStage7Flags;
 		int stage8 = gJoltStage8Flags;
+		int stage9 = gJoltStage9Flags;
 		char envBuf[32] = {};
 		if (!gJoltStageExplicit)
 		{
@@ -571,6 +575,10 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 			{
 				stage8 = std::atoi(envBuf);
 			}
+			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE9", envBuf, sizeof(envBuf)) > 0)
+			{
+				stage9 = std::atoi(envBuf);
+			}
 #else
 			(void)envBuf;
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE4")) flags = std::atoi(v);
@@ -578,6 +586,7 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE6")) stage6 = std::atoi(v);
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE7")) stage7 = std::atoi(v);
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE8")) stage8 = std::atoi(v);
+			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE9")) stage9 = std::atoi(v);
 #endif
 		}
 		JPH::g_playforge_stage4_flags.store(flags, std::memory_order_relaxed);
@@ -585,6 +594,7 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 		JPH::g_playforge_stage6_flags.store(stage6, std::memory_order_relaxed);
 		JPH::g_playforge_stage7_flags.store(stage7, std::memory_order_relaxed);
 		JPH::g_playforge_stage8_flags.store(stage8, std::memory_order_relaxed);
+		JPH::g_playforge_stage9_flags.store(stage9, std::memory_order_relaxed);
 		int prof = 0;
 #ifdef _WIN32
 		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_PROFILE", envBuf, sizeof(envBuf)) > 0)
@@ -687,6 +697,22 @@ pbJoltWorld::~pbJoltWorld(void)
 			static_cast<unsigned long long>(gProfAccum.max_contacts_peak),
 			gProfAccum.sum_islands * inv,
 			static_cast<unsigned long long>(gProfAccum.max_isl_peak));
+		const double bp_tot = gProfAccum.find_bp_ms * inv;
+		const double ca_tot = gProfAccum.find_cache_ms * inv;
+		const double di_tot = gProfAccum.find_direct_ms * inv;
+		const double ge_tot = gProfAccum.find_generic_ms * inv;
+		const double su_tot = gProfAccum.find_setup_ms * inv;
+		std::fprintf(stderr,
+			"[JOLT_FIND_AVG %s] thread_ms [bp=%.3f cache=%.3f direct_incl_setup=%.3f generic_incl_setup=%.3f setup=%.3f] pairs=%.0f cache_hit=%.0f(%.1f%%) dir=%.0f(hit=%.0f) gen=%.0f add=%.0f\n",
+			mName.c_str(),
+			bp_tot, ca_tot, di_tot, ge_tot, su_tot,
+			gProfAccum.sum_bp_pairs * inv,
+			gProfAccum.sum_cache_hits * inv,
+			100.0 * static_cast<double>(gProfAccum.sum_cache_hits) / std::max<double>(1.0, static_cast<double>(gProfAccum.sum_bp_pairs)),
+			gProfAccum.sum_direct_calls * inv,
+			gProfAccum.sum_direct_hits * inv,
+			gProfAccum.sum_generic_calls * inv,
+			gProfAccum.sum_contacts_added * inv);
 		std::fflush(stderr);
 	}
 #endif
@@ -1205,6 +1231,19 @@ void pbJoltWorld::step(float dt)
 		gProfAccum.sum_islands += p.num_islands;
 		if (p.max_island_bodies > gProfAccum.max_isl_peak) gProfAccum.max_isl_peak = p.max_island_bodies;
 		if (p.num_contacts > gProfAccum.max_contacts_peak) gProfAccum.max_contacts_peak = p.num_contacts;
+		const auto& fb = JPH::g_playforge_find_breakdown;
+		gProfAccum.find_bp_ms += fb.bp_ns.load(std::memory_order_relaxed) * 1e-6;
+		gProfAccum.find_cache_ms += fb.cache_ns.load(std::memory_order_relaxed) * 1e-6;
+		gProfAccum.find_direct_ms += fb.direct_ns.load(std::memory_order_relaxed) * 1e-6;
+		gProfAccum.find_generic_ms += fb.generic_ns.load(std::memory_order_relaxed) * 1e-6;
+		gProfAccum.find_setup_ms += fb.setup_ns.load(std::memory_order_relaxed) * 1e-6;
+		gProfAccum.sum_bp_pairs += fb.bp_pairs.load(std::memory_order_relaxed);
+		gProfAccum.sum_cache_hits += fb.cache_hits.load(std::memory_order_relaxed);
+		gProfAccum.sum_cache_misses += fb.cache_misses.load(std::memory_order_relaxed);
+		gProfAccum.sum_direct_calls += fb.direct_calls.load(std::memory_order_relaxed);
+		gProfAccum.sum_direct_hits += fb.direct_hits.load(std::memory_order_relaxed);
+		gProfAccum.sum_generic_calls += fb.generic_calls.load(std::memory_order_relaxed);
+		gProfAccum.sum_contacts_added += fb.contacts_added.load(std::memory_order_relaxed);
 	}
 #endif
 }

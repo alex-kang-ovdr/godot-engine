@@ -45,26 +45,26 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 		if (sGetIteration(status) >= mNumIterations)
 			return EStatus::AllBatchesDone;
 
-		uint item = sGetItem(status);
+		uint batch_idx = sGetItem(status);
 		uint split_index = sGetSplit(status);
 		if (split_index == cNonParallelSplitIdx)
 		{
-			// Non parallel split needs to be taken as a single batch, only the thread that takes element 0 will do it
-			if (item != 0)
+			// Non parallel split needs to be taken as a single batch, only the thread that takes batch 0 will do it
+			if (batch_idx != 0)
 				return EStatus::WaitingForBatch;
 		}
 		else
 		{
-			// Parallel split is split into batches
+			// Parallel split is split into adaptive batches indexed by batch_idx
 			JPH_ASSERT(split_index < mNumSplits);
 			const Split &split = mSplits[split_index];
-			if (item >= split.GetNumItems())
+			if (uint64(batch_idx) * uint64(split.mBatchSize) >= split.GetNumItems())
 				return EStatus::WaitingForBatch;
 		}
 	}
 
-	// Then try to actually get the batch
-	uint64 status = mStatus.fetch_add(cBatchSize, memory_order_acquire);
+	// Then try to actually get the batch (Stage 9A-2: atomic +1 batch_idx is race-free across varying per-split mBatchSize)
+	uint64 status = mStatus.fetch_add(1u, memory_order_acquire);
 	int iteration = sGetIteration(status);
 	if (iteration >= mNumIterations)
 		return EStatus::AllBatchesDone;
@@ -72,10 +72,10 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 	uint split_index = sGetSplit(status);
 	JPH_ASSERT(split_index < mNumSplits || split_index == cNonParallelSplitIdx);
 	const Split &split = mSplits[split_index];
-	uint item_begin = sGetItem(status);
+	uint batch_idx = sGetItem(status);
 	if (split_index == cNonParallelSplitIdx)
 	{
-		if (item_begin == 0)
+		if (batch_idx == 0)
 		{
 			// Non-parallel split always goes as a single batch
 			outConstraintsBegin = split.mConstraintBufferBegin;
@@ -98,10 +98,12 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 	uint num_constraints = split.GetNumConstraints();
 	uint num_contacts = split.GetNumContacts();
 	uint num_items = num_constraints + num_contacts;
-	if (item_begin >= num_items)
+	uint64 item_begin64 = uint64(batch_idx) * uint64(split.mBatchSize);
+	if (item_begin64 >= num_items)
 		return EStatus::WaitingForBatch;
 
-	uint item_end = min(item_begin + cBatchSize, num_items);
+	uint item_begin = uint(item_begin64);
+	uint item_end = min(item_begin + split.mBatchSize, num_items);
 	if (item_end >= num_constraints)
 	{
 		if (item_begin < num_constraints)
@@ -217,9 +219,11 @@ LargeIslandSplitter::~LargeIslandSplitter()
 	JPH_ASSERT(mSplitIslands == nullptr);
 }
 
-void LargeIslandSplitter::Prepare(const IslandBuilder &inIslandBuilder, uint32 inNumActiveBodies, TempAllocator *inTempAllocator)
+void LargeIslandSplitter::Prepare(const IslandBuilder &inIslandBuilder, uint32 inNumActiveBodies, TempAllocator *inTempAllocator, uint inMaxConcurrency)
 {
 	JPH_PROFILE_FUNCTION();
+
+	mMaxConcurrency = max(1u, inMaxConcurrency);
 
 	// Count the total number of constraints and contacts that we will be putting in splits
 	mContactAndConstraintsSize = 0;
@@ -409,11 +413,13 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 	splits.mIterationAppliedImpulse.store(false, memory_order_relaxed);
 
 	// Allocate space to store the sorted constraint and contact indices per split
+	const bool stage9_split = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 2) != 0;
+	const uint split_combine_treshold = stage9_split ? 16u : cSplitCombineTreshold;
 	uint32 *constraint_buffer_cur[cNumSplits], *contact_buffer_cur[cNumSplits];
 	for (uint s = 0; s < cNumSplits; ++s)
 	{
 		// If this split doesn't contain enough constraints and contacts, we will combine it with the non parallel split
-		if (num_constraints_in_split[s] + num_contacts_in_split[s] < cSplitCombineTreshold
+		if (num_constraints_in_split[s] + num_contacts_in_split[s] < split_combine_treshold
 			&& s < cNonParallelSplitIdx) // The non-parallel split cannot merge into itself
 		{
 			// Remap it
@@ -441,6 +447,21 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 			// Allocate space for constraints
 			split.mConstraintBufferBegin = split.mContactBufferEnd;
 			split.mConstraintBufferEnd = split.mConstraintBufferBegin + num_constraints_in_split[s];
+
+			// Stage 9A-2: Adaptive per-split batch size (8-wide AVX2 aligned in [16..64], eliminates idle threads on medium splits)
+			const uint split_items = num_contacts_in_split[s] + num_constraints_in_split[s];
+			if (!stage9_split || mMaxConcurrency <= 1u || target_split == cNonParallelSplitIdx || split_items >= cBatchSize * mMaxConcurrency)
+			{
+				split.mBatchSize = cBatchSize;
+			}
+			else
+			{
+				uint per_thread = (split_items + mMaxConcurrency - 1u) / mMaxConcurrency;
+				uint aligned8 = (per_thread + 7u) & ~7u;
+				if (aligned8 < 16u) aligned8 = 16u;
+				if (aligned8 > cBatchSize) aligned8 = cBatchSize;
+				split.mBatchSize = aligned8;
+			}
 
 			// Store start for each split
 			contact_buffer_cur[target_split] = mContactAndConstraintIndices + split.mContactBufferBegin;
