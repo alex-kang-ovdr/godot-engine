@@ -1803,6 +1803,8 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 					const float man_tol = max_sep + mPhysicsSettings.mManifoldTolerance;
 					ContactManifold manifold;
 					int res = -1;
+					float ch_sep_margin = 0.0f;
+					float *ch_sep_ptr = ((pf_s10 & 10) == 10) ? &ch_sep_margin : nullptr;
 					if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::ConvexHull)
 					{
 						if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0)
@@ -1819,7 +1821,8 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 								cDefaultPenetrationTolerance,
 								man_tol,
 								offset,
-								manifold);
+								manifold,
+								ch_sep_ptr);
 						}
 						else
 						{
@@ -1853,7 +1856,8 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 							cDefaultPenetrationTolerance,
 							man_tol,
 							offset,
-							manifold);
+							manifold,
+							ch_sep_ptr);
 					}
 					else
 					{
@@ -1870,7 +1874,8 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 							cDefaultPenetrationTolerance,
 							man_tol,
 							offset,
-							manifold);
+							manifold,
+							ch_sep_ptr);
 					}
 
 					if (res >= 0)
@@ -1881,6 +1886,11 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 							if (!ensure_body_pair())
 								return;
 							constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+						}
+						else if (ch_sep_margin > 0.005f)
+						{
+							if (ensure_body_pair())
+								mContactManager.SetBodyPairSepMargin(body_pair_handle, ch_sep_margin);
 						}
 					}
 				}

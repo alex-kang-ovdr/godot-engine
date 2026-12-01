@@ -379,13 +379,16 @@ void ConvexHullShape::CacheSupportPoints()
 	mPointsSoaX.resize(padded);
 	mPointsSoaY.resize(padded);
 	mPointsSoaZ.resize(padded);
+	float max_r_sq = 0.0f;
 	for (uint i = 0; i < count; ++i)
 	{
 		const Vec3 p = mPoints[i].mPosition;
+		max_r_sq = max(max_r_sq, p.LengthSq());
 		mPointsSoaX[i] = p.GetX();
 		mPointsSoaY[i] = p.GetY();
 		mPointsSoaZ[i] = p.GetZ();
 	}
+	mBoundingRadius = sqrt(max_r_sq);
 	const Vec3 last_p = mPoints[count - 1].mPosition;
 	for (uint i = count; i < padded; ++i)
 	{
@@ -1986,17 +1989,33 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirect(const ConvexHullShape 
 	return 1;
 }
 
-int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullShape *inHull1, const ConvexHullShape *inHull2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold)
+int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullShape *inHull1, const ConvexHullShape *inHull2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin)
 {
 	if (inHull1->mPointsSoaX.empty() || inHull2->mPointsSoaX.empty() || inHull1->mPlanes.empty() || inHull2->mPlanes.empty())
 		return -1;
 
+	const bool use_stage10c = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 8) != 0;
+
 	// Step 0: Conservative bounding-sphere early reject before quaternions or matrices
-	const Vec3 abs_ext1 = Vec3::sMax(inHull1->mLocalBounds.mMin.Abs(), inHull1->mLocalBounds.mMax.Abs());
-	const Vec3 abs_ext2 = Vec3::sMax(inHull2->mLocalBounds.mMin.Abs(), inHull2->mLocalBounds.mMax.Abs());
-	const float r_sum = abs_ext1.Length() + abs_ext2.Length() + inMaxSeparationDistance;
-	if (inDeltaPos.LengthSq() > r_sum * r_sum)
+	// Stage 10C: Use precomputed tight COM-centered mBoundingRadius (zero sqrt on non-miss & up to 1.73x tighter than AABB corners!)
+	float r_sum;
+	if (use_stage10c)
+	{
+		r_sum = inHull1->mBoundingRadius + inHull2->mBoundingRadius + inMaxSeparationDistance;
+	}
+	else
+	{
+		const Vec3 abs_ext1 = Vec3::sMax(inHull1->mLocalBounds.mMin.Abs(), inHull1->mLocalBounds.mMax.Abs());
+		const Vec3 abs_ext2 = Vec3::sMax(inHull2->mLocalBounds.mMin.Abs(), inHull2->mLocalBounds.mMax.Abs());
+		r_sum = abs_ext1.Length() + abs_ext2.Length() + inMaxSeparationDistance;
+	}
+	const float dist_sq = inDeltaPos.LengthSq();
+	if (dist_sq > r_sum * r_sum)
+	{
+		if (use_stage10c && outSepMargin != nullptr)
+			*outSepMargin = sqrt(dist_sq) - r_sum;
 		return 0;
+	}
 
 	// Single relative rotation + translation (replaces 2x Mat44::sRotation + InversedRotationTranslation + Mat44*Mat44)
 	const Quat q1_inv = inRot1.Conjugated();
@@ -2052,6 +2071,8 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullSh
 			const float thresh = inMaxSeparationDistance + cr1 + cr2;
 			if (gap_1axis > 0.0f && gap_1axis * gap_1axis > thresh * thresh * cand_len_sq)
 			{
+				if (use_stage10c && outSepMargin != nullptr)
+					*outSepMargin = gap_1axis / sqrt(cand_len_sq) - thresh;
 				if (has_warm && gsk_mode >= 1)
 				{
 					g_playforge_gsk_tls.out_axis = cand;
@@ -2069,49 +2090,106 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullSh
 		&& inHull1->mPlanes.size() <= 16 && inHull2->mPlanes.size() <= 16
 		&& inHull1->mPoints.size() <= 24 && inHull2->mPoints.size() <= 24)
 	{
-		const float thresh = inMaxSeparationDistance + cr1 + cr2;
-		for (const Plane &p1 : inHull1->mPlanes)
+		if (use_stage10c)
 		{
-			const Vec3 n1 = p1.GetNormal();
-			const float d1 = n1.Dot(t);
-			if (d1 <= thresh)
-				continue;
-			const float md1 = sMaxDotSoA(h1_excl.mX, h1_excl.mY, h1_excl.mZ, h1_excl.mPaddedCount, n1);
-			const Vec3 neg_n2 = -transform_2_to_1.Multiply3x3Transposed(n1);
-			const float md2 = sMaxDotSoA(h2_excl.mX, h2_excl.mY, h2_excl.mZ, h2_excl.mPaddedCount, neg_n2);
-			if (d1 - (md1 + md2) > thresh)
+			// Stage 10C: Zero self-sMaxDotSoA (max v.n1 == -p1.GetConstant() - cr1, so cr1 cancels!) + 1-FMA backface cull + exact margin export
+			const float thresh2 = inMaxSeparationDistance + cr2;
+			for (const Plane &p1 : inHull1->mPlanes)
 			{
-				if (gsk_mode >= 1)
+				const Vec3 n1 = p1.GetNormal();
+				const float signed_d = n1.Dot(t) + p1.GetConstant();
+				if (signed_d <= thresh2)
+					continue;
+				const Vec3 neg_n2 = -transform_2_to_1.Multiply3x3Transposed(n1);
+				const float md2 = sMaxDotSoA(h2_excl.mX, h2_excl.mY, h2_excl.mZ, h2_excl.mPaddedCount, neg_n2);
+				const float margin = signed_d - md2 - thresh2;
+				if (margin > 0.0f)
 				{
-					g_playforge_gsk_tls.out_axis = n1;
-					g_playforge_gsk_tls.has_out_axis = true;
+					if (outSepMargin != nullptr)
+						*outSepMargin = margin;
+					if (gsk_mode >= 1)
+					{
+						g_playforge_gsk_tls.out_axis = n1;
+						g_playforge_gsk_tls.has_out_axis = true;
+					}
+					if (track_stats)
+						g_playforge_gsk_stats.gsk_early_sep.fetch_add(1, std::memory_order_relaxed);
+					return 0;
 				}
-				if (track_stats)
-					g_playforge_gsk_stats.gsk_early_sep.fetch_add(1, std::memory_order_relaxed);
-				return 0;
+			}
+
+			const float thresh1 = inMaxSeparationDistance + cr1;
+			const Vec3 t_in_2 = transform_2_to_1.Multiply3x3Transposed(t);
+			for (const Plane &p2 : inHull2->mPlanes)
+			{
+				const Vec3 n2 = p2.GetNormal();
+				const float signed_d = -n2.Dot(t_in_2) + p2.GetConstant();
+				if (signed_d <= thresh1)
+					continue;
+				const Vec3 n1 = transform_2_to_1.Multiply3x3(n2);
+				const float md1 = sMaxDotSoA(h1_excl.mX, h1_excl.mY, h1_excl.mZ, h1_excl.mPaddedCount, -n1);
+				const float margin = signed_d - md1 - thresh1;
+				if (margin > 0.0f)
+				{
+					if (outSepMargin != nullptr)
+						*outSepMargin = margin;
+					if (gsk_mode >= 1)
+					{
+						g_playforge_gsk_tls.out_axis = -n1;
+						g_playforge_gsk_tls.has_out_axis = true;
+					}
+					if (track_stats)
+						g_playforge_gsk_stats.gsk_early_sep.fetch_add(1, std::memory_order_relaxed);
+					return 0;
+				}
 			}
 		}
-
-		const Vec3 t_in_2 = transform_2_to_1.Multiply3x3Transposed(t);
-		for (const Plane &p2 : inHull2->mPlanes)
+		else
 		{
-			const Vec3 n2 = p2.GetNormal();
-			const float d2 = -n2.Dot(t_in_2);
-			if (d2 <= thresh)
-				continue;
-			const Vec3 n1 = transform_2_to_1.Multiply3x3(n2);
-			const float md1 = sMaxDotSoA(h1_excl.mX, h1_excl.mY, h1_excl.mZ, h1_excl.mPaddedCount, -n1);
-			const float md2 = sMaxDotSoA(h2_excl.mX, h2_excl.mY, h2_excl.mZ, h2_excl.mPaddedCount, n2);
-			if (d2 - (md1 + md2) > thresh)
+			const float thresh = inMaxSeparationDistance + cr1 + cr2;
+			for (const Plane &p1 : inHull1->mPlanes)
 			{
-				if (gsk_mode >= 1)
+				const Vec3 n1 = p1.GetNormal();
+				const float d1 = n1.Dot(t);
+				if (d1 <= thresh)
+					continue;
+				const float md1 = sMaxDotSoA(h1_excl.mX, h1_excl.mY, h1_excl.mZ, h1_excl.mPaddedCount, n1);
+				const Vec3 neg_n2 = -transform_2_to_1.Multiply3x3Transposed(n1);
+				const float md2 = sMaxDotSoA(h2_excl.mX, h2_excl.mY, h2_excl.mZ, h2_excl.mPaddedCount, neg_n2);
+				if (d1 - (md1 + md2) > thresh)
 				{
-					g_playforge_gsk_tls.out_axis = -n1;
-					g_playforge_gsk_tls.has_out_axis = true;
+					if (gsk_mode >= 1)
+					{
+						g_playforge_gsk_tls.out_axis = n1;
+						g_playforge_gsk_tls.has_out_axis = true;
+					}
+					if (track_stats)
+						g_playforge_gsk_stats.gsk_early_sep.fetch_add(1, std::memory_order_relaxed);
+					return 0;
 				}
-				if (track_stats)
-					g_playforge_gsk_stats.gsk_early_sep.fetch_add(1, std::memory_order_relaxed);
-				return 0;
+			}
+
+			const Vec3 t_in_2 = transform_2_to_1.Multiply3x3Transposed(t);
+			for (const Plane &p2 : inHull2->mPlanes)
+			{
+				const Vec3 n2 = p2.GetNormal();
+				const float d2 = -n2.Dot(t_in_2);
+				if (d2 <= thresh)
+					continue;
+				const Vec3 n1 = transform_2_to_1.Multiply3x3(n2);
+				const float md1 = sMaxDotSoA(h1_excl.mX, h1_excl.mY, h1_excl.mZ, h1_excl.mPaddedCount, -n1);
+				const float md2 = sMaxDotSoA(h2_excl.mX, h2_excl.mY, h2_excl.mZ, h2_excl.mPaddedCount, n2);
+				if (d2 - (md1 + md2) > thresh)
+				{
+					if (gsk_mode >= 1)
+					{
+						g_playforge_gsk_tls.out_axis = -n1;
+						g_playforge_gsk_tls.has_out_axis = true;
+					}
+					if (track_stats)
+						g_playforge_gsk_stats.gsk_early_sep.fetch_add(1, std::memory_order_relaxed);
+					return 0;
+				}
 			}
 		}
 	}
@@ -2243,10 +2321,12 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullSh
 	return 1;
 }
 
-int ConvexHullShape::sCollideConvexHullVsBoxDirect(const ConvexHullShape *inHull, const BoxShape *inBox, Mat44Arg inHullTransform, Mat44Arg inBoxTransform, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold)
+int ConvexHullShape::sCollideConvexHullVsBoxDirect(const ConvexHullShape *inHull, const BoxShape *inBox, Mat44Arg inHullTransform, Mat44Arg inBoxTransform, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin)
 {
 	if (inHull->mPointsSoaX.empty() || inHull->mPlanes.empty())
 		return -1;
+
+	const bool use_stage10c = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 8) != 0;
 
 	const Mat44 box_to_hull = inHullTransform.InversedRotationTranslation() * inBoxTransform;
 	const Vec3 he = inBox->GetHalfExtent();
@@ -2297,6 +2377,8 @@ int ConvexHullShape::sCollideConvexHullVsBoxDirect(const ConvexHullShape *inHull
 			const float thresh = inMaxSeparationDistance + cr_hull + cr_box;
 			if (gap > 0.0f && gap * gap > thresh * thresh * cand_len_sq)
 			{
+				if (use_stage10c && outSepMargin != nullptr)
+					*outSepMargin = gap / sqrt(cand_len_sq) - thresh;
 				if (gsk_mode >= 1)
 				{
 					g_playforge_gsk_tls.out_axis = inSwap ? -a_box : cand;
