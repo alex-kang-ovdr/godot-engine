@@ -15,6 +15,7 @@
 #include <Jolt/Geometry/AABox4.h>
 #include <Jolt/Geometry/RayAABox.h>
 #include <Jolt/Geometry/OrientedBox.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Core/STLLocalAllocator.h>
 
 #ifdef JPH_DUMP_BROADPHASE_TREE
@@ -940,8 +941,15 @@ void QuadTree::NotifyBodiesAABBChanged(const BodyVector &inBodies, const Trackin
 	JPH_ASSERT(ioBodyIDs != nullptr);
 	JPH_ASSERT(inNumber > 0);
 
+	const bool pf_prefetch = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0;
 	for (const BodyID *cur = ioBodyIDs, *end = ioBodyIDs + inNumber; cur < end; ++cur)
 	{
+		if (pf_prefetch && cur + 2 < end)
+		{
+			const uint32 pf_idx = cur[2].GetIndex();
+			PlayForgePrefetch(inBodies[pf_idx]);
+			PlayForgePrefetch(&inTracking[pf_idx]);
+		}
 		// Check if BodyID is correct
 		const Body *body = inBodies[cur->GetIndex()];
 		JPH_ASSERT(body->GetID() == *cur, "Provided BodyID doesn't match BodyID in body manager");

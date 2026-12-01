@@ -8,6 +8,7 @@
 #include <Jolt/Physics/Collision/AABoxCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Body/BodyPair.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Core/QuickSort.h>
 
 JPH_NAMESPACE_BEGIN
@@ -358,23 +359,48 @@ void BroadPhaseQuadTree::NotifyBodiesAABBChanged(BodyID *ioBodies, int inNumber,
 
 	// Sort bodies on layer
 	const Tracking *tracking = mTracking.data(); // C pointer or else sort is incredibly slow in debug mode
-	QuickSort(ioBodies, ioBodies + inNumber, [tracking](BodyID inLHS, BodyID inRHS) { return tracking[inLHS.GetIndex()].mBroadPhaseLayer < tracking[inRHS.GetIndex()].mBroadPhaseLayer; });
-
-	BodyID *b_start = ioBodies, *b_end = ioBodies + inNumber;
-	while (b_start < b_end)
+	bool handled_single_layer = false;
+	if ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0)
 	{
-		// Get broadphase layer
-		BroadPhaseLayer::Type broadphase_layer = tracking[b_start->GetIndex()].mBroadPhaseLayer;
-		JPH_ASSERT(broadphase_layer != (BroadPhaseLayer::Type)cBroadPhaseLayerInvalid);
+		// Stage 10E: O(N) single-layer fast-path avoids O(N log N) QuickSort + random mTracking derefs on moving islands
+		const BroadPhaseLayer::Type first_layer = tracking[ioBodies[0].GetIndex()].mBroadPhaseLayer;
+		bool all_same = true;
+		for (int i = 1; i < inNumber; ++i)
+		{
+			if (tracking[ioBodies[i].GetIndex()].mBroadPhaseLayer != first_layer)
+			{
+				all_same = false;
+				break;
+			}
+		}
+		if (all_same)
+		{
+			JPH_ASSERT(first_layer != (BroadPhaseLayer::Type)cBroadPhaseLayerInvalid);
+			mLayers[first_layer].NotifyBodiesAABBChanged(bodies, mTracking, ioBodies, inNumber);
+			handled_single_layer = true;
+		}
+	}
 
-		// Find first body with different layer
-		BodyID *b_mid = std::upper_bound(b_start, b_end, broadphase_layer, [tracking](BroadPhaseLayer::Type inLayer, BodyID inBodyID) { return inLayer < tracking[inBodyID.GetIndex()].mBroadPhaseLayer; });
+	if (!handled_single_layer)
+	{
+		QuickSort(ioBodies, ioBodies + inNumber, [tracking](BodyID inLHS, BodyID inRHS) { return tracking[inLHS.GetIndex()].mBroadPhaseLayer < tracking[inRHS.GetIndex()].mBroadPhaseLayer; });
 
-		// Notify all bodies of the same layer changed
-		mLayers[broadphase_layer].NotifyBodiesAABBChanged(bodies, mTracking, b_start, int(b_mid - b_start));
+		BodyID *b_start = ioBodies, *b_end = ioBodies + inNumber;
+		while (b_start < b_end)
+		{
+			// Get broadphase layer
+			BroadPhaseLayer::Type broadphase_layer = tracking[b_start->GetIndex()].mBroadPhaseLayer;
+			JPH_ASSERT(broadphase_layer != (BroadPhaseLayer::Type)cBroadPhaseLayerInvalid);
 
-		// Repeat
-		b_start = b_mid;
+			// Find first body with different layer
+			BodyID *b_mid = std::upper_bound(b_start, b_end, broadphase_layer, [tracking](BroadPhaseLayer::Type inLayer, BodyID inBodyID) { return inLayer < tracking[inBodyID.GetIndex()].mBroadPhaseLayer; });
+
+			// Notify all bodies of the same layer changed
+			mLayers[broadphase_layer].NotifyBodiesAABBChanged(bodies, mTracking, b_start, int(b_mid - b_start));
+
+			// Repeat
+			b_start = b_mid;
+		}
 	}
 
 	if (inTakeLock)

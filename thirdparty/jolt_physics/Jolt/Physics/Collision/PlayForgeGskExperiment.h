@@ -272,7 +272,7 @@ inline std::atomic<int> g_playforge_stage9_flags { 511 };
 // bit 4 (16): 10D   CastConvexVsTriangles swept-AABB / triangle-plane early-out + lazy SupportBuffer
 // bit 5 (32): 10E   Lazy QuadTree AABB refit skip
 // bit 6 (64): 10B-exp Opt-in 4-iter pure-contact cap (default OFF)
-inline std::atomic<int> g_playforge_stage10_flags { 31 };
+inline std::atomic<int> g_playforge_stage10_flags { 63 };
 
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };

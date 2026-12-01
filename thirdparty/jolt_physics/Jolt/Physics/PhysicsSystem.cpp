@@ -3688,6 +3688,21 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 	BodyID *bodies_begin, *bodies_end;
 	mIslandBuilder.GetBodiesInIsland(inIslandIndex, bodies_begin, bodies_end);
 
+	// Stage 10E: Lazy QuadTree AABB refit skip - when a body's new AABB stays inside its previous AABB,
+	// QuadTree leaf bounds (>= prev_bounds) already contain it, making NotifyBodiesAABBChanged a guaranteed no-op!
+	const bool use_stage10e = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0;
+	BodyID changed_buf[256];
+	int changed_count = 0;
+	bool filtered_bounds = false;
+	auto emit_changed_bound = [&](BodyID inID) {
+		changed_buf[changed_count++] = inID;
+		if (changed_count == 256)
+		{
+			ioBodiesToUpdateBounds.NotifyChanged(changed_buf, changed_count);
+			changed_count = 0;
+		}
+	};
+
 	// Only check sleeping in the last step
 	// Also resets force and torque used during the apply gravity phase
 	if (ioStep->mIsLast)
@@ -3701,10 +3716,21 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 		if (fast_7d1 && !allow_sleep)
 		{
 			// Stage 7D-1: When sleeping is globally disabled, skip UpdateSleepStateInternal & TLS guards completely.
+			filtered_bounds = use_stage10e;
 			for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
 			{
 				Body &body = mBodyManager.GetBody(*body_id);
-				body.CalculateWorldSpaceBoundsInternal();
+				if (use_stage10e)
+				{
+					const AABox prev_bounds = body.GetWorldSpaceBounds();
+					body.CalculateWorldSpaceBoundsInternal();
+					if (!prev_bounds.Contains(body.GetWorldSpaceBounds()))
+						emit_changed_bound(*body_id);
+				}
+				else
+				{
+					body.CalculateWorldSpaceBoundsInternal();
+				}
 				MotionProperties *mp = body.GetMotionProperties();
 				mp->ResetForce();
 				mp->ResetTorque();
@@ -3734,11 +3760,22 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 			{
 				int all_can_sleep = allow_sleep ? int(ECanSleep::CanSleep) : int(ECanSleep::CannotSleep);
 				uint32_t pf_can_sleep_cnt = 0;
+				filtered_bounds = use_stage10e;
 
 				for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
 				{
 					Body &body = mBodyManager.GetBody(*body_id);
-					body.CalculateWorldSpaceBoundsInternal();
+					if (use_stage10e)
+					{
+						const AABox prev_bounds = body.GetWorldSpaceBounds();
+						body.CalculateWorldSpaceBoundsInternal();
+						if (!prev_bounds.Contains(body.GetWorldSpaceBounds()))
+							emit_changed_bound(*body_id);
+					}
+					else
+					{
+						body.CalculateWorldSpaceBoundsInternal();
+					}
 					const int cs = int(body.UpdateSleepStateInternal(ioContext->mStepDeltaTime, max_movement, time_before_sleep));
 					all_can_sleep &= cs;
 					if (cs)
@@ -3760,16 +3797,35 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 		JPH_PROFILE("Update Bounds");
 
 		// Update bounding box only for all other steps
+		filtered_bounds = use_stage10e;
 		for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
 		{
 			Body &body = mBodyManager.GetBody(*body_id);
-			body.CalculateWorldSpaceBoundsInternal();
+			if (use_stage10e)
+			{
+				const AABox prev_bounds = body.GetWorldSpaceBounds();
+				body.CalculateWorldSpaceBoundsInternal();
+				if (!prev_bounds.Contains(body.GetWorldSpaceBounds()))
+					emit_changed_bound(*body_id);
+			}
+			else
+			{
+				body.CalculateWorldSpaceBoundsInternal();
+			}
 		}
 	}
 
 	// Notify broadphase of changed objects (find ccd contacts can do linear casts in the next step, so we need to do this every step)
 	// Note: Shuffles the BodyID's around!!!
-	ioBodiesToUpdateBounds.NotifyChanged(bodies_begin, int(bodies_end - bodies_begin));
+	if (filtered_bounds)
+	{
+		if (changed_count > 0)
+			ioBodiesToUpdateBounds.NotifyChanged(changed_buf, changed_count);
+	}
+	else
+	{
+		ioBodiesToUpdateBounds.NotifyChanged(bodies_begin, int(bodies_end - bodies_begin));
+	}
 }
 
 void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep, int inJobIndex)
