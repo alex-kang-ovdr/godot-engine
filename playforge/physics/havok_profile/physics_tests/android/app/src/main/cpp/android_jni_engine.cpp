@@ -626,7 +626,7 @@ JNIEXPORT jstring JNICALL Java_com_playforge_physicstests_NativeBridge_nativeGet
 		<< ",\"engines\":[";
 
 	static const char* kNames[PB_ENGINE_COUNT] = { "Havok 2025", "Jolt-Forge", "Jolt-Stock", "Bullet 2.76" };
-	static const char* kSubs[PB_ENGINE_COUNT]  = { "hknp arm64", "Stage 6/7 NEON", "Godot Baseline", "1T Legacy SI" };
+	static const char* kSubs[PB_ENGINE_COUNT]  = { "hknp arm64", "Stage 11D NEON", "Godot Baseline", "1T Legacy SI" };
 
 	for (int i = 0; i < PB_ENGINE_COUNT; ++i)
 	{

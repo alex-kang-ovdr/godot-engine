@@ -162,13 +162,12 @@ enum PrimKind
 
 struct MeshKey
 {
-	const float* verts;
-	const unsigned int* indices;
+	uint64_t hash;
 	int vCount;
 	int iCount;
 	bool operator==(const MeshKey& o) const
 	{
-		return verts == o.verts && indices == o.indices && vCount == o.vCount && iCount == o.iCount;
+		return hash == o.hash && vCount == o.vCount && iCount == o.iCount;
 	}
 };
 
@@ -176,12 +175,23 @@ struct MeshKeyHash
 {
 	size_t operator()(const MeshKey& k) const
 	{
-		size_t h = reinterpret_cast<size_t>(k.verts);
-		h ^= reinterpret_cast<size_t>(k.indices) * 2654435761u;
-		h ^= static_cast<size_t>(k.vCount) * 31u + static_cast<size_t>(k.iCount);
+		size_t h = static_cast<size_t>(k.hash);
+		h ^= static_cast<size_t>(k.vCount) * 31u + static_cast<size_t>(k.iCount) * 131u;
 		return h;
 	}
 };
+
+static uint64_t fnv1a64(const void* data, size_t len, uint64_t seed = 14695981039346656037ull)
+{
+	const uint8_t* p = static_cast<const uint8_t*>(data);
+	uint64_t h = seed;
+	for (size_t i = 0; i < len; ++i)
+	{
+		h ^= static_cast<uint64_t>(p[i]);
+		h *= 1099511628211ull;
+	}
+	return h;
+}
 
 struct DebugVert
 {
@@ -566,7 +576,7 @@ void main() {
     mat4 model = mat4(iCol0, iCol1, iCol2, iCol3);
     vec4 wp = model * vec4(aPos, 1.0);
     vWorldPos = wp.xyz;
-    mat3 nmat = mat3(model);
+    mat3 nmat = transpose(inverse(mat3(model)));
     vNormal = normalize(nmat * aNorm);
     vColor = iColor;
     gl_Position = uViewProj * wp;
@@ -901,7 +911,8 @@ void fwDrawPlane(const float matrix[16], const float color[4], float extent)
 
 void fwDrawBox(const float matrix[16], const float color[4], float ex, float ey, float ez)
 {
-	pushPrimInstance(PRIM_BOX, matrix, ex, ey, ez, color);
+	// Unit box spans [-0.5, +0.5]^3; PhysicsTests passes half-extents (ex, ey, ez)
+	pushPrimInstance(PRIM_BOX, matrix, 2.0f * ex, 2.0f * ey, 2.0f * ez, color);
 }
 
 void fwDrawSphere(const float matrix[16], const float color[4], float radius)
@@ -943,7 +954,9 @@ void fwDrawWedge(const float matrix[16], const float color[4], float width, floa
 void fwDrawMesh(const float matrix[16], const float color[4], int vertex_count, const float* vertices, const float* normals, int index_count, const unsigned int* indices)
 {
 	if (!vertices || !indices || vertex_count <= 0 || index_count <= 0) return;
-	MeshKey key{ vertices, indices, vertex_count, index_count };
+	uint64_t h = fnv1a64(vertices, static_cast<size_t>(vertex_count) * 3 * sizeof(float));
+	h = fnv1a64(indices, static_cast<size_t>(index_count) * sizeof(unsigned int), h);
+	MeshKey key{ h, vertex_count, index_count };
 	if (gMeshCache.find(key) == gMeshCache.end())
 	{
 		std::vector<float> interleaved;
