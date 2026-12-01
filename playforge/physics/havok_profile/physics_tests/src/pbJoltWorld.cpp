@@ -1442,6 +1442,20 @@ uint32_t pbJoltWorld::applyExplosion(float cx, float cy, float cz, float radius,
 	return affected;
 }
 
+uint32_t pbJoltWorld::getWorkerThreadIds(int32_t* outTids, uint32_t maxTids) const
+{
+#if defined(PB_JOLT_FORGE) && defined(__ANDROID__)
+	if (mThreadCount > 1 && mJobSystem && outTids && maxTids > 0)
+	{
+		return static_cast<const JPH::JobSystemThreadPool*>(mJobSystem.get())->GetWorkerThreadIDs(outTids, maxTids);
+	}
+#else
+	(void)outTids;
+	(void)maxTids;
+#endif
+	return 0;
+}
+
 // ---------------------------------------------------------------------------
 // C-ABI DLL Exports
 // ---------------------------------------------------------------------------
@@ -1484,4 +1498,10 @@ extern "C" PB_EXPORT uint32_t PB_CDECL ApplyPbJoltExplosion(pbWorld* pWorld, flo
 {
 	if (!pWorld) return 0;
 	return static_cast<pbJoltWorld*>(pWorld)->applyExplosion(cx, cy, cz, radius, strength, upward);
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL GetPbJoltWorkerTids(pbWorld* pWorld, int32_t* outTids, uint32_t maxTids)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbJoltWorld*>(pWorld)->getWorkerThreadIds(outTids, maxTids);
 }

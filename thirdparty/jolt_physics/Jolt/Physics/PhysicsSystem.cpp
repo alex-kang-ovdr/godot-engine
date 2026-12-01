@@ -36,6 +36,9 @@
 #include <Jolt/Geometry/RayAABox.h>
 #include <Jolt/Geometry/ClosestPoint.h>
 #include <Jolt/Core/JobSystem.h>
+#ifdef JPH_PLATFORM_ANDROID
+	#include <Jolt/Core/JobSystemSingleThreaded.h>
+#endif
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Core/QuickSort.h>
 #include <Jolt/Core/ScopeExit.h>
@@ -78,6 +81,10 @@ static const Color cColorSoftBodyFinalize = Color::sGetDistinctColor(23);
 
 PhysicsSystem::~PhysicsSystem()
 {
+#ifdef JPH_PLATFORM_ANDROID
+	delete mMobileInlineJobSystem;
+	mMobileInlineJobSystem = nullptr;
+#endif
 	// Remove broadphase
 	delete mBroadPhase;
 }
@@ -226,6 +233,20 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	float step_delta_time = inDeltaTime / inCollisionSteps;
 	float warm_start_impulse_ratio = mPhysicsSettings.mConstraintWarmStart && mPreviousStepDeltaTime > 0.0f? step_delta_time / mPreviousStepDeltaTime : 0.0f;
 	mPreviousStepDeltaTime = step_delta_time;
+
+#ifdef JPH_PLATFORM_ANDROID
+	// PlayForge P0-1: On small active mobile scenes, executing inline on the calling Big/Prime core avoids MT barrier wakeup overhead.
+	if (inJobSystem->GetMaxConcurrency() > 1
+		&& num_active_rigid_bodies < 64u
+		&& num_active_soft_bodies == 0u
+		&& mConstraintManager.GetNumConstraints() < 64u
+		&& mStepListeners.empty())
+	{
+		if (mMobileInlineJobSystem == nullptr)
+			mMobileInlineJobSystem = new JobSystemSingleThreaded(cMaxPhysicsJobs);
+		inJobSystem = mMobileInlineJobSystem;
+	}
+#endif
 
 	// Create the context used for passing information between jobs
 	PhysicsUpdateContext context(*inTempAllocator);

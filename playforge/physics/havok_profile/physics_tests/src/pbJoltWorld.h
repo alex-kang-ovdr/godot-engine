@@ -145,6 +145,7 @@ public:
 	void recordContactPoint(const pbVector& p);
 	uint32_t getSleepingBodyCount() const;
 	uint32_t applyExplosion(float cx, float cy, float cz, float radius, float strength, float upward);
+	uint32_t getWorkerThreadIds(int32_t* outTids, uint32_t maxTids) const;
 
 private:
 	struct ConstrainedPairGroupFilter;

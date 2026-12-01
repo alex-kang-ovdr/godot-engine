@@ -22,7 +22,15 @@ endif()
 set(HAVOK_SDK_ROOT "D:/SDK/hk2025_1_1_r1" CACHE PATH "Havok 2025.1.1 SDK root")
 
 # Common flags
-set(COMMON_CXX_FLAGS -O3 -ffast-math -DNDEBUG -fPIC -fvisibility=hidden -Wno-deprecated-declarations -Wno-unused-parameter)
+set(COMMON_CXX_FLAGS -O3 -ffast-math -DNDEBUG -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -Wno-deprecated-declarations -Wno-unused-parameter)
+set(ARM64_FORGE_CXX_FLAGS "")
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    # PlayForge P0-2: Runtime ARMv8.1+ LSE single-instruction atomics with 100% ARMv8.0 fallback compatibility
+    list(APPEND ARM64_FORGE_CXX_FLAGS -moutline-atomics)
+endif()
+set(COMMON_STRIP_LINK_FLAGS -Wl,--gc-sections -Wl,--icf=safe -Wl,--strip-all)
+set(FORGE_LTO_CXX_FLAGS -flto=thin)
+set(FORGE_LTO_LINK_FLAGS -flto=thin -fuse-ld=lld ${COMMON_STRIP_LINK_FLAGS})
 
 # Shared PhysicsTests base sources
 set(PB_COMMON_SRCS
@@ -55,7 +63,8 @@ add_library(pb_jolt_forge SHARED
     ${PB_COMMON_SRCS}
 )
 target_compile_definitions(pb_jolt_forge PRIVATE PB_JOLT_FORGE NDEBUG)
-target_compile_options(pb_jolt_forge PRIVATE ${COMMON_CXX_FLAGS} -frtti -fno-exceptions)
+target_compile_options(pb_jolt_forge PRIVATE ${COMMON_CXX_FLAGS} ${ARM64_FORGE_CXX_FLAGS} ${FORGE_LTO_CXX_FLAGS} -frtti -fno-exceptions)
+target_link_options(pb_jolt_forge PRIVATE ${FORGE_LTO_LINK_FLAGS})
 target_include_directories(pb_jolt_forge PRIVATE
     "${JOLT_FORGE_ROOT}"
     "${PT_SRC}"
@@ -75,6 +84,7 @@ add_library(pb_jolt_stock SHARED
 )
 target_compile_definitions(pb_jolt_stock PRIVATE NDEBUG)
 target_compile_options(pb_jolt_stock PRIVATE ${COMMON_CXX_FLAGS} -frtti -fno-exceptions)
+target_link_options(pb_jolt_stock PRIVATE ${COMMON_STRIP_LINK_FLAGS})
 target_include_directories(pb_jolt_stock PRIVATE
     "${JOLT_STOCK_ROOT}"
     "${PT_SRC}"
@@ -103,6 +113,7 @@ if(ANDROID_ABI STREQUAL "arm64-v8a" AND EXISTS "${HAVOK_ARM64_LIB_DIR}/libhknpPh
         -O2 -DNDEBUG -fPIC -fvisibility=hidden -fno-exceptions -frtti
         -Wno-deprecated-declarations -Wno-unused-parameter -Wno-inconsistent-missing-override
     )
+    target_link_options(pb_havok2025 PRIVATE -Wl,--strip-all)
     target_include_directories(pb_havok2025 PRIVATE
         "${HAVOK_SDK_ROOT}/Public/HavokSDK"
         "${PT_SRC}"
@@ -150,7 +161,8 @@ add_library(physicstests_android SHARED
     ${PB_COMMON_SRCS}
 )
 target_compile_definitions(physicstests_android PRIVATE NDEBUG)
-target_compile_options(physicstests_android PRIVATE -O2 -DNDEBUG -fPIC -frtti -fexceptions -Wno-deprecated-declarations -Wno-unused-parameter)
+target_compile_options(physicstests_android PRIVATE -O3 -DNDEBUG -fPIC -ffunction-sections -fdata-sections ${ARM64_FORGE_CXX_FLAGS} -frtti -fexceptions -Wno-deprecated-declarations -Wno-unused-parameter)
+target_link_options(physicstests_android PRIVATE ${COMMON_STRIP_LINK_FLAGS})
 target_include_directories(physicstests_android PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}"
     "${PT_SRC}"
@@ -179,8 +191,8 @@ add_executable(physicstests_cli
     ${PB_COMMON_SRCS}
 )
 target_compile_definitions(physicstests_cli PRIVATE NDEBUG)
-target_compile_options(physicstests_cli PRIVATE -O2 -DNDEBUG -fPIE -frtti -fexceptions -Wno-deprecated-declarations -Wno-unused-parameter)
-target_link_options(physicstests_cli PRIVATE -pie)
+target_compile_options(physicstests_cli PRIVATE -O3 -DNDEBUG -fPIE -ffunction-sections -fdata-sections ${ARM64_FORGE_CXX_FLAGS} -frtti -fexceptions -Wno-deprecated-declarations -Wno-unused-parameter)
+target_link_options(physicstests_cli PRIVATE -pie ${COMMON_STRIP_LINK_FLAGS})
 target_include_directories(physicstests_cli PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}"
     "${PT_SRC}"

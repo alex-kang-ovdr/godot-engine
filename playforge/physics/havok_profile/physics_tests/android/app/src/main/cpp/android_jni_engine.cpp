@@ -3,6 +3,8 @@
 #include <jni.h>
 #include <android/log.h>
 #include <dlfcn.h>
+#include <unistd.h>
+#include <sys/syscall.h>
 
 #include <Physics/pbWorld.h>
 #include <Benchmarks/pbClock.h>
@@ -52,6 +54,7 @@ struct JoltSoHandle
 	PbSetJoltStageFlagsFn stageFlagsFn = nullptr;
 	PbGetJoltSleepingBodyCountFn sleepCountFn = nullptr;
 	PbApplyJoltExplosionFn explodeFn = nullptr;
+	PbGetJoltWorkerTidsFn workerTidsFn = nullptr;
 
 	bool load(const char* soName)
 	{
@@ -72,6 +75,7 @@ struct JoltSoHandle
 		stageFlagsFn = reinterpret_cast<PbSetJoltStageFlagsFn>(dlsym(handle, "SetPbJoltStageFlags"));
 		sleepCountFn = reinterpret_cast<PbGetJoltSleepingBodyCountFn>(dlsym(handle, "GetPbJoltSleepingBodyCount"));
 		explodeFn    = reinterpret_cast<PbApplyJoltExplosionFn>(dlsym(handle, "ApplyPbJoltExplosion"));
+		workerTidsFn = reinterpret_cast<PbGetJoltWorkerTidsFn>(dlsym(handle, "GetPbJoltWorkerTids"));
 		if (!createFn || !destroyFn)
 		{
 			LOGE("Missing Jolt C-ABI exports in %s", soName);
@@ -164,6 +168,112 @@ static float gLastBlastPct = 0.0f;
 static int gLastBlastAffected = 0;
 static double gLastBlastSec = -100.0;
 
+// ---------------------------------------------------------------------------
+// Android ADPF (APerformanceHintManager, API 31+ runtime dynamic loading)
+// ---------------------------------------------------------------------------
+struct AdpfController
+{
+	using GetManagerFn = void* (*)();
+	using CreateSessionFn = void* (*)(void*, const int32_t*, size_t, int64_t);
+	using ReportDurationFn = int (*)(void*, int64_t);
+	using CloseSessionFn = void (*)(void*);
+
+	bool probed = false;
+	bool available = false;
+	void* manager = nullptr;
+	void* session = nullptr;
+	size_t registeredThreads = 0;
+	bool needsRetryWorkers = false;
+
+	GetManagerFn getManager = nullptr;
+	CreateSessionFn createSession = nullptr;
+	ReportDurationFn reportDuration = nullptr;
+	CloseSessionFn closeSession = nullptr;
+
+	void init()
+	{
+		if (probed) return;
+		probed = true;
+		void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+		if (!lib) return;
+		getManager     = reinterpret_cast<GetManagerFn>(dlsym(lib, "APerformanceHint_getManager"));
+		createSession  = reinterpret_cast<CreateSessionFn>(dlsym(lib, "APerformanceHint_createSession"));
+		reportDuration = reinterpret_cast<ReportDurationFn>(dlsym(lib, "APerformanceHint_reportActualWorkDuration"));
+		closeSession   = reinterpret_cast<CloseSessionFn>(dlsym(lib, "APerformanceHint_closeSession"));
+		if (getManager && createSession && reportDuration && closeSession)
+		{
+			manager = getManager();
+			available = (manager != nullptr);
+			LOGI("ADPF APerformanceHintManager %s", available ? "AVAILABLE (API 31+)" : "unavailable");
+		}
+	}
+
+	void close()
+	{
+		if (session && closeSession)
+		{
+			closeSession(session);
+		}
+		session = nullptr;
+		registeredThreads = 0;
+		needsRetryWorkers = false;
+	}
+
+	void refreshSession(pbWorld* joltForgeWorld, int expectedWorkers)
+	{
+		init();
+		if (!available) return;
+
+		std::vector<int32_t> tids;
+		int32_t selfTid = static_cast<int32_t>(syscall(SYS_gettid));
+		if (selfTid > 0) tids.push_back(selfTid);
+
+		uint32_t foundWorkers = 0;
+		if (joltForgeWorld && gJoltForgeSo.workerTidsFn)
+		{
+			int32_t wtids[16] = {};
+			foundWorkers = gJoltForgeSo.workerTidsFn(joltForgeWorld, wtids, 16);
+			for (uint32_t i = 0; i < foundWorkers; ++i)
+			{
+				if (wtids[i] > 0 && std::find(tids.begin(), tids.end(), wtids[i]) == tids.end())
+					tids.push_back(wtids[i]);
+			}
+		}
+
+		needsRetryWorkers = (joltForgeWorld != nullptr && expectedWorkers > 0 && static_cast<int>(foundWorkers) < expectedWorkers);
+
+		if (session && tids.size() == registeredThreads)
+			return;
+
+		if (session && closeSession)
+		{
+			closeSession(session);
+			session = nullptr;
+		}
+		if (!tids.empty())
+		{
+			constexpr int64_t kTarget60HzNs = 16666667LL;
+			session = createSession(manager, tids.data(), tids.size(), kTarget60HzNs);
+			registeredThreads = session ? tids.size() : 0;
+			if (session)
+			{
+				LOGI("ADPF session active: %zu threads (GL=%d + %u Jolt workers, target=16.67ms)",
+					registeredThreads, selfTid, foundWorkers);
+			}
+		}
+	}
+
+	void reportWorkNs(int64_t durationNs)
+	{
+		if (session && reportDuration && durationNs > 0)
+		{
+			reportDuration(session, durationNs);
+		}
+	}
+};
+
+static AdpfController gAdpf;
+
 static double nowSeconds()
 {
 	return pbSystemClock::ticksToSeconds(pbSystemClock::getTicks());
@@ -246,6 +356,7 @@ static int countEnabledLocked()
 
 static void shutdownWorldsLocked()
 {
+	gAdpf.close();
 	for (int i = 0; i < PB_ENGINE_COUNT; ++i)
 	{
 		EngineSlot& s = gSlots[i];
@@ -304,6 +415,7 @@ static void startupWorldsLocked(bool resetView)
 	gFrame = 0;
 	gNeedRebuild = false;
 	gResetViewOnRebuild = false;
+	gAdpf.refreshSession(gSlots[PB_ENGINE_JOLT_FORGE].world, (gThreads > 1) ? (gThreads - 1) : 0);
 }
 
 static void stepOnceLocked()
@@ -404,6 +516,12 @@ JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeRender
 		shutdownWorldsLocked();
 		startupWorldsLocked(gResetViewOnRebuild);
 	}
+	else if (gAdpf.needsRetryWorkers)
+	{
+		gAdpf.refreshSession(gSlots[PB_ENGINE_JOLT_FORGE].world, (gThreads > 1) ? (gThreads - 1) : 0);
+	}
+
+	const pbTicks frameT0 = pbSystemClock::getTicks();
 
 	if (gPlaying)
 	{
@@ -427,6 +545,10 @@ JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeRender
 		}),
 		gBlasts.end());
 	androidGlesEndFrame(gBlasts, now);
+
+	const pbTicks frameT1 = pbSystemClock::getTicks();
+	const int64_t workNs = static_cast<int64_t>(pbSystemClock::ticksToSeconds(frameT1 - frameT0) * 1.0e9);
+	gAdpf.reportWorkNs(workNs);
 }
 
 JNIEXPORT jstring JNICALL Java_com_playforge_physicstests_NativeBridge_nativeGetDemoCatalogJson(JNIEnv* env, jclass)
