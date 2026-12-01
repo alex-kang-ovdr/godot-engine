@@ -1686,6 +1686,8 @@ bool ConvexHullShape::sEarlyOutConvexHullVsBox(const ConvexHullShape *inHull, co
 		return false;
 
 	const Mat44 box_to_hull = inHullTransform.InversedRotationTranslation() * inBoxTransform;
+	if (!(box_to_hull.GetTranslation().LengthSq() >= 0.0f) || !(box_to_hull.GetColumn3(0).LengthSq() >= 0.0f))
+		return true;
 	const Vec3 he = inBox->GetHalfExtent();
 
 	// Step 1: OBB overlap reject first
@@ -2010,10 +2012,14 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullSh
 		r_sum = abs_ext1.Length() + abs_ext2.Length() + inMaxSeparationDistance;
 	}
 	const float dist_sq = inDeltaPos.LengthSq();
-	if (dist_sq > r_sum * r_sum)
+	if (!(dist_sq <= r_sum * r_sum))
 	{
-		if (use_stage10c && outSepMargin != nullptr)
-			*outSepMargin = sqrt(dist_sq) - r_sum;
+		if (use_stage10c && outSepMargin != nullptr && dist_sq >= 0.0f)
+		{
+			const float m = sqrt(dist_sq) - r_sum;
+			if (m > 0.0f)
+				*outSepMargin = m;
+		}
 		return 0;
 	}
 
@@ -2021,6 +2027,8 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullSh
 	const Quat q1_inv = inRot1.Conjugated();
 	const Vec3 t = q1_inv * inDeltaPos;
 	const Mat44 transform_2_to_1 = Mat44::sRotationTranslation(q1_inv * inRot2, t);
+	if (!(transform_2_to_1.GetColumn3(0).LengthSq() >= 0.0f))
+		return 0;
 
 	// Step 1: OBB overlap reject
 	AABox shape1_bbox = inHull1->mLocalBounds;
@@ -2329,6 +2337,8 @@ int ConvexHullShape::sCollideConvexHullVsBoxDirect(const ConvexHullShape *inHull
 	const bool use_stage10c = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 8) != 0;
 
 	const Mat44 box_to_hull = inHullTransform.InversedRotationTranslation() * inBoxTransform;
+	if (!(box_to_hull.GetTranslation().LengthSq() >= 0.0f) || !(box_to_hull.GetColumn3(0).LengthSq() >= 0.0f))
+		return 0;
 	const Vec3 he = inBox->GetHalfExtent();
 
 	// Step 1: OBB overlap reject first

@@ -604,16 +604,16 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 	int best_axis = -1;
 	Vec3 best_n = Vec3::sAxisX();
 
-	// 1. Box 1 face axes (0, 1, 2)
+	// 1. Box 1 face axes (0, 1, 2) - use !(sep <= max_sep) so NaN transforms reject cleanly instead of emitting fake hits
 	const float sep0 = std::fabs(tx) - (a0 + b0 * A00 + b1 * A01 + b2 * A02);
-	if (sep0 > max_sep)
+	if (!(sep0 <= max_sep))
 		return false;
 	best_sep = sep0;
 	best_axis = 0;
 	best_n = Vec3(tx >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
 
 	const float sep1 = std::fabs(ty) - (a1 + b0 * A10 + b1 * A11 + b2 * A12);
-	if (sep1 > max_sep)
+	if (!(sep1 <= max_sep))
 		return false;
 	if (sep1 > best_sep)
 	{
@@ -623,7 +623,7 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 	}
 
 	const float sep2 = std::fabs(tz) - (a2 + b0 * A20 + b1 * A21 + b2 * A22);
-	if (sep2 > max_sep)
+	if (!(sep2 <= max_sep))
 		return false;
 	if (sep2 > best_sep)
 	{
@@ -635,7 +635,7 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 	// 2. Box 2 face axes (3, 4, 5)
 	const float tp3 = tx * R00 + ty * R10 + tz * R20;
 	const float sep3 = std::fabs(tp3) - (a0 * A00 + a1 * A10 + a2 * A20 + b0);
-	if (sep3 > max_sep)
+	if (!(sep3 <= max_sep))
 		return false;
 	if (sep3 > best_sep)
 	{
@@ -646,7 +646,7 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 
 	const float tp4 = tx * R01 + ty * R11 + tz * R21;
 	const float sep4 = std::fabs(tp4) - (a0 * A01 + a1 * A11 + a2 * A21 + b1);
-	if (sep4 > max_sep)
+	if (!(sep4 <= max_sep))
 		return false;
 	if (sep4 > best_sep)
 	{
@@ -657,7 +657,7 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 
 	const float tp5 = tx * R02 + ty * R12 + tz * R22;
 	const float sep5 = std::fabs(tp5) - (a0 * A02 + a1 * A12 + a2 * A22 + b2);
-	if (sep5 > max_sep)
+	if (!(sep5 <= max_sep))
 		return false;
 	if (sep5 > best_sep)
 	{
@@ -793,6 +793,9 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 	if (!test_edge(13, -R11, R01, 0.0f, -tx * R11 + ty * R01, ia0 * A11 + ia1 * A01, ib0 * A22 + ib2 * A20)) return false;
 	if (!test_edge(14, -R12, R02, 0.0f, -tx * R12 + ty * R02, ia0 * A12 + ia1 * A02, ib0 * A21 + ib1 * A20)) return false;
 
+	if (!(best_sep <= max_sep))
+		return false;
+
 	const float penetration_depth = -best_sep;
 	const Vec3 n_in_2 = xf2_to_1.Multiply3x3Transposed(best_n);
 
@@ -888,18 +891,22 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 	const Vec3 he2 = inBox2->mHalfExtent;
 	const float max_sep = inMaxSeparationDistance;
 
-	// 0. Fast zero-sqrt upper-bound sphere reject: (r1 + r2 + s)^2 <= 2*(r1^2 + r2^2) + ...; exact cheap conservative test
+	// 0. Fast zero-sqrt upper-bound sphere reject (also rejects NaN positions via !(d_len_sq <= ...))
 	const float d_len_sq = inDeltaPos.LengthSq();
 	const float r1_sq = he1.LengthSq();
 	const float r2_sq = he2.LengthSq();
 	const float r_upper_sq = 2.0f * (r1_sq + r2_sq);
-	if (d_len_sq > r_upper_sq + max_sep * max_sep + 4.0f * max_sep * max(1.0f, r1_sq + r2_sq))
+	if (!(d_len_sq <= r_upper_sq + max_sep * max_sep + 4.0f * max_sep * max(1.0f, r1_sq + r2_sq)))
 	{
 		const float r_exact = std::sqrt(r1_sq) + std::sqrt(r2_sq) + max_sep;
-		if (d_len_sq > r_exact * r_exact)
+		if (!(d_len_sq <= r_exact * r_exact))
 		{
-			if (outSepMargin != nullptr)
-				*outSepMargin = std::sqrt(d_len_sq) - r_exact;
+			if (outSepMargin != nullptr && d_len_sq >= 0.0f)
+			{
+				const float m = std::sqrt(d_len_sq) - r_exact;
+				if (m > 0.0f)
+					*outSepMargin = m;
+			}
 			return false;
 		}
 	}
@@ -924,24 +931,32 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 	const float b0 = he2.GetX(), b1 = he2.GetY(), b2 = he2.GetZ();
 	const Vec3 v_max_sep = Vec3::sReplicate(max_sep);
 
-	// 1. SIMD 3-axis Box 1 face reject
+	// 1. SIMD 3-axis Box 1 face reject (also rejects NaN rotations via !sLessOrEqual)
 	const Vec3 sep_a = t.Abs() - (he1 + Vec3::sReplicate(b0) * r0.Abs() + Vec3::sReplicate(b1) * r1.Abs() + Vec3::sReplicate(b2) * r2.Abs());
-	if (Vec3::sGreater(sep_a, v_max_sep).TestAnyXYZTrue())
+	if (!Vec3::sLessOrEqual(sep_a, v_max_sep).TestAllXYZTrue())
 	{
 		if (outSepMargin != nullptr)
-			*outSepMargin = max(sep_a.GetX(), max(sep_a.GetY(), sep_a.GetZ())) - max_sep;
+		{
+			const float m = max(sep_a.GetX(), max(sep_a.GetY(), sep_a.GetZ())) - max_sep;
+			if (m > 0.0f)
+				*outSepMargin = m;
+		}
 		return false;
 	}
 
-	// 2. SIMD 3-axis Box 2 face reject (zero horizontal dot products)
+	// 2. SIMD 3-axis Box 2 face reject (zero horizontal dot products, NaN-safe)
 	const float tx = t.GetX(), ty = t.GetY(), tz = t.GetZ();
 	const Vec3 tp_b = Vec3::sReplicate(tx) * row0 + Vec3::sReplicate(ty) * row1 + Vec3::sReplicate(tz) * row2;
 	const Vec3 ext_b = Vec3::sReplicate(a0) * arow0 + Vec3::sReplicate(a1) * arow1 + Vec3::sReplicate(a2) * arow2;
 	const Vec3 sep_b = tp_b.Abs() - (ext_b + he2);
-	if (Vec3::sGreater(sep_b, v_max_sep).TestAnyXYZTrue())
+	if (!Vec3::sLessOrEqual(sep_b, v_max_sep).TestAllXYZTrue())
 	{
 		if (outSepMargin != nullptr)
-			*outSepMargin = max(sep_b.GetX(), max(sep_b.GetY(), sep_b.GetZ())) - max_sep;
+		{
+			const float m = max(sep_b.GetX(), max(sep_b.GetY(), sep_b.GetZ())) - max_sep;
+			if (m > 0.0f)
+				*outSepMargin = m;
+		}
 		return false;
 	}
 
@@ -1100,10 +1115,14 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 	refine_edge_group(9, len_sq1, num1, tp1, 1);
 	refine_edge_group(12, len_sq2, num2, tp2, 2);
 
-	if (best_sep > max_sep)
+	if (!(best_sep <= max_sep))
 	{
 		if (outSepMargin != nullptr)
-			*outSepMargin = best_sep - max_sep;
+		{
+			const float m = best_sep - max_sep;
+			if (m > 0.0f)
+				*outSepMargin = m;
+		}
 		return false;
 	}
 

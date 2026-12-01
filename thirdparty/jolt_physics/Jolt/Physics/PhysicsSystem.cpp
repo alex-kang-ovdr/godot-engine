@@ -1148,7 +1148,7 @@ static JPH_INLINE bool sCollideSphereVsSphereDirect(
 	const float max_dist = r_sum + inMaxSep;
 	const Vec3 c2 = inTransform2.GetTranslation();
 	const float dist_sq = c2.LengthSq();
-	if (dist_sq > max_dist * max_dist)
+	if (!(dist_sq <= max_dist * max_dist))
 		return false;
 
 	const float dist = std::sqrt(dist_sq);
