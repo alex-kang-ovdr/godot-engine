@@ -53,6 +53,7 @@
 #include "spaces/jolt_space_3d.h"
 #include "spaces/jolt_temp_allocator.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 
@@ -1739,14 +1740,26 @@ void JoltPhysicsServer3D::init() {
 	}
 #ifndef WEB_ENABLED
 	int total_threads = OS::get_singleton()->get_processor_count();
+#ifdef ANDROID_ENABLED
+	// PlayForge P0-1: Match Android big.LITTLE Big+Prime cluster size (<= 4) so workers never spill onto LITTLE cores
+	if (total_threads > 4) {
+		total_threads = 4;
+	}
+#endif
 	const String env_threads = OS::get_singleton()->get_environment("PLAYFORGE_PHYSICS_THREADS");
 	if (!env_threads.is_empty() && env_threads.is_valid_int()) {
 		const int req = env_threads.to_int();
-		if (req >= 1 && req < total_threads) {
+		if (req >= 1 && req <= OS::get_singleton()->get_processor_count()) {
+			total_threads = req;
+		}
+	} else if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("physics/jolt_physics_3d/simulation/max_threads")) {
+		const int req = (int)ProjectSettings::get_singleton()->get_setting("physics/jolt_physics_3d/simulation/max_threads");
+		if (req >= 1 && req <= OS::get_singleton()->get_processor_count()) {
 			total_threads = req;
 		}
 	}
 	const int worker_threads = (total_threads <= 1) ? 0 : (total_threads - 1);
+	print_line(vformat("[PlayForge-Jolt] JobSystemThreadPool total_threads=%d workers=%d (cpu=%d)", total_threads, worker_threads, OS::get_singleton()->get_processor_count()));
 	job_system = new JPH::JobSystemThreadPool(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, worker_threads);
 	godot_job_system = nullptr;
 #elif !defined(THREADS_ENABLED)

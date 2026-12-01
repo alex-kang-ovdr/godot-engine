@@ -87,6 +87,10 @@ def get_flags():
 # Check if Android NDK version is installed
 # If not, install it.
 def install_ndk_if_needed(env: "SConsEnvironment"):
+    override_ndk = os.environ.get("ANDROID_NDK_ROOT", "")
+    if override_ndk and os.path.exists(override_ndk):
+        env["ANDROID_NDK_ROOT"] = override_ndk
+        return
     sdk_root = env["ANDROID_HOME"]
     if not os.path.exists(get_android_ndk_root(env)):
         extension = ".bat" if os.name == "nt" else ""
@@ -150,6 +154,8 @@ def configure(env: "SConsEnvironment"):
         target_triple = "armv7a-linux-androideabi"
     elif env["arch"] == "arm64":
         target_triple = "aarch64-linux-android"
+        # PlayForge P0-2: Runtime ARMv8.1+ LSE single-instruction atomics with 100% ARMv8.0 fallback compatibility
+        env.Append(CCFLAGS=["-moutline-atomics"])
     elif env["arch"] == "x86_32":
         target_triple = "i686-linux-android"
     elif env["arch"] == "x86_64":
