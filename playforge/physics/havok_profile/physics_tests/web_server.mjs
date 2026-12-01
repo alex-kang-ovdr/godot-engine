@@ -128,7 +128,7 @@ const FEATURED_DEMOS = [
   { id: 78, tag: 'Havok 고속차 레그돌', note: '고속 CCD 차량(1,600kg) + 16계단 24 레그돌 안정성' },
   { id: 79, tag: 'Havok 레이캐스트 차량', note: '64대 4륜 서스펜션 차량 × 3,200-Tri 지형 (256 레이/프레임)' },
   { id: 80, tag: 'Havok 굴절 트럭', note: '16대 10륜 트랙터-트레일러 (192 바디 · 176 조인트 · 험로)' },
-  { id: 81, tag: 'Havok 캐릭터 군중', note: '256 캡슐 RB 캐릭터 × 4,802-Tri createFlatLand 지형' },
+  { id: 81, tag: 'Havok 캐릭터 군중', note: '1,024 캡슐 RB 캐릭터 × 4,802-Tri createFlatLand 지형 (1,024 레이/프레임)' },
   { id: 82, tag: 'Havok 계단·밀침 스트레스', note: '4종 계단 + 3종 경사로 + 회전 스위퍼 + 48 RB 캐릭터' },
 ];
 

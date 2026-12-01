@@ -6,8 +6,8 @@
 // Ported from Havok 2025 SDK NpMultipleCharacterRbsDemo + NpMultipleCharactersDemo
 // Large-scale RigidBody character controller crowd benchmark:
 // - Exact Havok createFlatLand 4,802-triangle undulating terrain mesh (50x50 vertices, 3m border rim)
-// - 256 autonomous RigidBody capsule character controllers (16x16 grid, upright-locked)
-// - Per-frame ground & slope castRay (256 world raycasts/step), waypoint steering, crowd collisions & jumping
+// - 1,024 autonomous RigidBody capsule character controllers (32x32 grid, upright-locked)
+// - Per-frame ground & slope castRay (1,024 world raycasts/step), waypoint steering, crowd collisions & jumping
 class pbHavokCharacterCrowd : public pbBenchmark
 {
 public:
@@ -94,18 +94,36 @@ public:
 		addStaticBox( mpWorld, mBodies, pbVector( -14.0f, 1.8f,  14.0f ), pbVector( 2.2f, 2.2f, 2.2f ), pbMatrix::kIdentity, 0.5f, 0.05f, colorWall() );
 		addStaticBox( mpWorld, mBodies, pbVector(  14.0f, 1.8f,  14.0f ), pbVector( 2.2f, 2.2f, 2.2f ), pbMatrix::kIdentity, 0.5f, 0.05f, colorWall() );
 
-		// Spawn 16x16 = 256 RigidBody capsule character controllers
+		// Spawn 32x32 = 1,024 RigidBody capsule character controllers
 		Rng rng( 2025081u );
-		const int kGrid = 16;
-		const float spacing = 3.8f;
+		const int kGrid = 32;
+		const float spacing = 2.25f;
 		mCharacters.reserve( kGrid * kGrid );
+
+		static const float kPillarX[4] = { -14.0f,  14.0f, -14.0f,  14.0f };
+		static const float kPillarZ[4] = { -14.0f, -14.0f,  14.0f,  14.0f };
 
 		for ( int gx = 0; gx < kGrid; ++gx )
 		{
 			for ( int gz = 0; gz < kGrid; ++gz )
 			{
-				const float cx = ( gx - 0.5f * ( kGrid - 1 ) ) * spacing + rng.range( -0.35f, 0.35f );
-				const float cz = ( gz - 0.5f * ( kGrid - 1 ) ) * spacing + rng.range( -0.35f, 0.35f );
+				float cx = ( gx - 0.5f * ( kGrid - 1 ) ) * spacing + rng.range( -0.20f, 0.20f );
+				float cz = ( gz - 0.5f * ( kGrid - 1 ) ) * spacing + rng.range( -0.20f, 0.20f );
+
+				// Keep spawn clear of the 4 static scatter pillars (half-extent 2.2m + capsule radius 0.35m)
+				for ( int p = 0; p < 4; ++p )
+				{
+					const float dx = cx - kPillarX[p];
+					const float dz = cz - kPillarZ[p];
+					if ( fabsf( dx ) < 2.9f && fabsf( dz ) < 2.9f )
+					{
+						if ( fabsf( dx ) >= fabsf( dz ) )
+							cx = kPillarX[p] + ( dx >= 0.0f ? 3.1f : -3.1f );
+						else
+							cz = kPillarZ[p] + ( dz >= 0.0f ? 3.1f : -3.1f );
+					}
+				}
+
 				const int ix = static_cast< int >( clampf( ( cx + kHalf ) / kCell, 1.0f, static_cast< float >( kSide - 3 ) ) );
 				const int iz = static_cast< int >( clampf( ( kHalf - cz ) / kCell, 1.0f, static_cast< float >( kSide - 3 ) ) );
 				const float hQuadMax = std::max(
@@ -144,7 +162,7 @@ public:
 		}
 
 		if ( bResetView )
-			fwSetViewLocation( 64.0f, 38.0f, 32.0f, 0.0f, 2.0f );
+			fwSetViewLocation( 74.0f, 38.0f, 34.0f, 0.0f, 2.0f );
 	}
 
 	void step( float dt ) override
@@ -233,7 +251,7 @@ public:
 
 	const char* getName( void ) const override
 	{
-		return "Havok Character Crowd (256 Capsule RBs on 4802-Tri Terrain)";
+		return "Havok Character Crowd (1024 Capsule RBs on 4802-Tri Terrain)";
 	}
 
 	int getFrameCount( void ) const override
