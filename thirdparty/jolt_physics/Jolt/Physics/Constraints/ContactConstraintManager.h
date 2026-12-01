@@ -737,13 +737,13 @@ private:
 	uint32						mSolverBodyCount = 0;
 	bool						mUseSolverBodies = false;
 
-#if defined(__AVX2__)
-	/// Stage 8B: 8-Wide AVX2 AoSoA body-disjoint contact batch buffers (persistent, zero TempAllocator LIFO impact)
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
+	/// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA body-disjoint contact batch buffers (persistent, zero TempAllocator LIFO impact)
 	Array<PlayForgeSimdBatchDesc>	mSimdBatchDescs;
-	Array<PlayForgeSimdBatch8Iso>	mSimdIsoBatches;
-	Array<PlayForgeSimdPoint8Iso>	mSimdIsoPoints;
-	Array<PlayForgeSimdBatch8Gen>	mSimdGenBatches;
-	Array<PlayForgeSimdPoint8Gen>	mSimdGenPoints;
+	Array<PlayForgeSimdBatchIso>	mSimdIsoBatches;
+	Array<PlayForgeSimdPointIso>	mSimdIsoPoints;
+	Array<PlayForgeSimdBatchGen>	mSimdGenBatches;
+	Array<PlayForgeSimdPointGen>	mSimdGenPoints;
 	Array<uint32>					mSimdRemIndices;
 	atomic<uint32>					mSimdDescCount { 0 };
 	atomic<uint32>					mSimdIsoBatchCount { 0 };

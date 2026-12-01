@@ -814,7 +814,7 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	mSolverPosPointCap = 0;
 	mSolverBodyCount = 0;
 	mUseSolverBodies = false;
-#if defined(__AVX2__)
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 	mSimdDescCount.store(0, memory_order_relaxed);
 	mSimdIsoBatchCount.store(0, memory_order_relaxed);
 	mSimdIsoPointCount.store(0, memory_order_relaxed);
@@ -834,7 +834,7 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 {
 	mUseSolverBodies = false;
 	mSolverBodyCount = 0;
-#if defined(__AVX2__)
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 	mSimdDescCap = 0;
 	mSimdIsoBatchCap = 0;
 	mSimdIsoPointCap = 0;
@@ -972,12 +972,12 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 			mSolverBodyCount = num_active;
 			mUseSolverBodies = true;
 
-#if defined(__AVX2__)
-			// Stage 8B: Prepare persistent 8-wide AVX2 AoSoA batch buffers
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
+			// Stage 8B / Stage 9D: Prepare persistent 8-wide AVX2 / 4-wide ARM64 NEON AoSoA batch buffers
 			if ((stage8_flags & 8) != 0)
 			{
 				const uint32 need_descs = max_batches;
-				const uint32 need_simd_batches = (n / 8u) + max_batches * 2u;
+				const uint32 need_simd_batches = (n / cPlayForgeSimdWidth) + max_batches * 2u;
 				const uint32 need_simd_pts = need_simd_batches * MaxContactPoints;
 				const uint32 need_rem = n + max_batches;
 
@@ -2940,9 +2940,11 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 	const bool allow_iso = use_sb && mSolverIsoPointCap > 0 && (stage8_flags & 2) != 0;
 	const SolverBodyVel *sb_all_ws = use_sb ? mSolverBodies.data() : nullptr;
 
-#if defined(__AVX2__)
-	// Stage 8B: 8-Wide AVX2 AoSoA packing & warm-start for body-disjoint parallel splits from LargeIslandSplitter
-	if (inIsBodyDisjoint && count >= 8 && count <= 64 && use_sb
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
+	// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA packing & warm-start for body-disjoint parallel splits
+	constexpr uint32 cSimdW = cPlayForgeSimdWidth;
+	constexpr uint32 cMaxSimdGroups = 64u / cSimdW;
+	if (inIsBodyDisjoint && count >= cSimdW && count <= 64 && use_sb
 		&& (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 16) != 0
 		&& (stage8_flags & 8) != 0 && mSimdDescCap > 0 && mSolverHeaderCap > 0)
 	{
@@ -3005,24 +3007,24 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 			}
 		}
 
-		// Form full 8-lane groups (bucketed by point count so 1-2 pt contacts don't pay 4-pt loop cost)
-		uint8 iso_groups[8][8];
-		uint8 iso_group_max_np[8];
+		// Form full cSimdW-lane groups (bucketed by point count so 1-2 pt contacts don't pay 4-pt loop cost)
+		uint8 iso_groups[cMaxSimdGroups][cSimdW];
+		uint8 iso_group_max_np[cMaxSimdGroups];
 		uint32 n_iso_groups = 0;
 		uint32 iso_pts_needed = 0;
 
-		uint8 gen_groups[8][8];
-		uint8 gen_group_max_np[8];
+		uint8 gen_groups[cMaxSimdGroups][cSimdW];
+		uint8 gen_group_max_np[cMaxSimdGroups];
 		uint32 n_gen_groups = 0;
 		uint32 gen_pts_needed = 0;
 
-		auto emit_groups = [&](const uint8 *arr, uint32 n, uint32 &consumed, uint8 groups[][8], uint8 group_np[], uint32 &n_groups, uint32 &pts_needed)
+		auto emit_groups = [&](const uint8 *arr, uint32 n, uint32 &consumed, uint8 groups[][cSimdW], uint8 group_np[], uint32 &n_groups, uint32 &pts_needed)
 		{
 			consumed = 0;
-			while (consumed + 8u <= n)
+			while (consumed + cSimdW <= n)
 			{
 				uint8 max_np = 1;
-				for (uint32 lane = 0; lane < 8; ++lane)
+				for (uint32 lane = 0; lane < cSimdW; ++lane)
 				{
 					const uint8 k = arr[consumed + lane];
 					groups[n_groups][lane] = k;
@@ -3032,7 +3034,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				group_np[n_groups] = max_np;
 				pts_needed += max_np;
 				++n_groups;
-				consumed += 8u;
+				consumed += cSimdW;
 			}
 		};
 
@@ -3040,8 +3042,8 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 		emit_groups(iso34, n_iso34, c_iso34, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
 		emit_groups(iso12, n_iso12, c_iso12, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
 
-		// Combine leftover iso34 + iso12 into 1 iso group if >= 8
-		uint8 iso_left[16];
+		// Combine leftover iso34 + iso12 into 1 iso group if >= cSimdW
+		uint8 iso_left[2u * cSimdW];
 		uint32 n_iso_left = 0;
 		for (uint32 i = c_iso34; i < n_iso34; ++i) iso_left[n_iso_left++] = iso34[i];
 		for (uint32 i = c_iso12; i < n_iso12; ++i) iso_left[n_iso_left++] = iso12[i];
@@ -3051,8 +3053,8 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 		emit_groups(gen34, n_gen34, c_gen34, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
 		emit_groups(gen12, n_gen12, c_gen12, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
 
-		// Combine leftover gen34 + gen12 + remaining iso_left into gen groups if >= 8
-		uint8 gen_left[24];
+		// Combine leftover gen34 + gen12 + remaining iso_left into gen groups if >= cSimdW
+		uint8 gen_left[3u * cSimdW];
 		uint32 n_gen_left = 0;
 		for (uint32 i = c_gen34; i < n_gen34; ++i) gen_left[n_gen_left++] = gen34[i];
 		for (uint32 i = c_gen12; i < n_gen12; ++i) gen_left[n_gen_left++] = gen12[i];
@@ -3150,11 +3152,11 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				const uint32 dummy_static_idx = mSolverBodyCount;
 				SolverBodyVel *sb_mut = mSolverBodies.data();
 
-				// 2. Pack & warm-start 8-wide isotropic SIMD batches
+				// 2. Pack & warm-start SIMD isotropic batches
 				uint32 iso_p_cur = iso_p_base;
 				for (uint32 g = 0; g < n_iso_groups; ++g)
 				{
-					PlayForgeSimdBatch8Iso &batch = mSimdIsoBatches[iso_b_base + g];
+					PlayForgeSimdBatchIso &batch = mSimdIsoBatches[iso_b_base + g];
 					const uint32 max_np = iso_group_max_np[g];
 					batch.numPoints = uint8(max_np);
 					batch.firstPoint = iso_p_cur;
@@ -3162,10 +3164,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 					batch.dynMask2 = 0;
 					batch.hasFriction = 0;
 
-					PlayForgeSimdPoint8Iso *bpts = mSimdIsoPoints.data() + iso_p_cur;
-					std::memset(bpts, 0, sizeof(PlayForgeSimdPoint8Iso) * max_np);
+					PlayForgeSimdPointIso *bpts = mSimdIsoPoints.data() + iso_p_cur;
+					std::memset(bpts, 0, sizeof(PlayForgeSimdPointIso) * max_np);
 
-					for (uint32 lane = 0; lane < 8; ++lane)
+					for (uint32 lane = 0; lane < cSimdW; ++lane)
 					{
 						const uint32 k = iso_groups[g][lane];
 						const ContactConstraint &src = mConstraints[orig_idx[k]];
@@ -3200,7 +3202,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 							const AxisConstraintPart &np_c = wcp.mNonPenetrationConstraint;
 							const AxisConstraintPart &f1_c = wcp.mFrictionConstraint1;
 							const AxisConstraintPart &f2_c = wcp.mFrictionConstraint2;
-							PlayForgeSimdPoint8Iso &pt = bpts[i];
+							PlayForgeSimdPointIso &pt = bpts[i];
 
 							if (dyn1)
 							{
@@ -3247,15 +3249,15 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 						}
 					}
 
-					PlayForgeWarmStartSimdBatch8Iso(batch, bpts, sb_mut, inWarmStartImpulseRatio);
+					PlayForgeWarmStartSimdBatchIso(batch, bpts, sb_mut, inWarmStartImpulseRatio);
 					iso_p_cur += max_np;
 				}
 
-				// 3. Pack & warm-start 8-wide general (non-isotropic) SIMD batches
+				// 3. Pack & warm-start SIMD general (non-isotropic) batches
 				uint32 gen_p_cur = gen_p_base;
 				for (uint32 g = 0; g < n_gen_groups; ++g)
 				{
-					PlayForgeSimdBatch8Gen &batch = mSimdGenBatches[gen_b_base + g];
+					PlayForgeSimdBatchGen &batch = mSimdGenBatches[gen_b_base + g];
 					const uint32 max_np = gen_group_max_np[g];
 					batch.numPoints = uint8(max_np);
 					batch.firstPoint = gen_p_cur;
@@ -3263,10 +3265,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 					batch.dynMask2 = 0;
 					batch.hasFriction = 0;
 
-					PlayForgeSimdPoint8Gen *bpts = mSimdGenPoints.data() + gen_p_cur;
-					std::memset(bpts, 0, sizeof(PlayForgeSimdPoint8Gen) * max_np);
+					PlayForgeSimdPointGen *bpts = mSimdGenPoints.data() + gen_p_cur;
+					std::memset(bpts, 0, sizeof(PlayForgeSimdPointGen) * max_np);
 
-					for (uint32 lane = 0; lane < 8; ++lane)
+					for (uint32 lane = 0; lane < cSimdW; ++lane)
 					{
 						const uint32 k = gen_groups[g][lane];
 						const ContactConstraint &src = mConstraints[orig_idx[k]];
@@ -3299,7 +3301,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 							const AxisConstraintPart &np_c = wcp.mNonPenetrationConstraint;
 							const AxisConstraintPart &f1_c = wcp.mFrictionConstraint1;
 							const AxisConstraintPart &f2_c = wcp.mFrictionConstraint2;
-							PlayForgeSimdPoint8Gen &pt = bpts[i];
+							PlayForgeSimdPointGen &pt = bpts[i];
 
 							if (dyn1)
 							{
@@ -3364,7 +3366,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 						}
 					}
 
-					PlayForgeWarmStartSimdBatch8Gen(batch, bpts, sb_mut, inWarmStartImpulseRatio);
+					PlayForgeWarmStartSimdBatchGen(batch, bpts, sb_mut, inWarmStartImpulseRatio);
 					gen_p_cur += max_np;
 				}
 
@@ -4364,21 +4366,21 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 
 		if (use_sb)
 		{
-#if defined(__AVX2__)
-			// Stage 8B: 8-Wide AVX2 AoSoA batch velocity solve (zero _mm_dp_ps, zero horizontal sums)
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
+			// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA batch velocity solve (zero horizontal sums)
 			if (contiguous && (hdr_all[base].mFlags & 16) != 0)
 			{
 				const PlayForgeSimdBatchDesc &desc = mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx];
 				SolverBodyVel *sb_mut = mSolverBodies.data();
-				const PlayForgeSimdBatch8Iso *iso_batches = mSimdIsoBatches.data();
-				PlayForgeSimdPoint8Iso *iso_pts = mSimdIsoPoints.data();
+				const PlayForgeSimdBatchIso *iso_batches = mSimdIsoBatches.data();
+				PlayForgeSimdPointIso *iso_pts = mSimdIsoPoints.data();
 				const bool prefetch_simd = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 128) != 0;
 				for (uint32 b = desc.isoBatchBegin; b < desc.isoBatchEnd; ++b)
 				{
 					if (prefetch_simd && b + 1u < desc.isoBatchEnd)
 					{
-						const PlayForgeSimdBatch8Iso &next_b = iso_batches[b + 1u];
-						for (uint32 lane = 0; lane < 8u; ++lane)
+						const PlayForgeSimdBatchIso &next_b = iso_batches[b + 1u];
+						for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
 						{
 							PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
 							if ((next_b.dynMask2 & (1u << lane)) != 0u)
@@ -4386,18 +4388,18 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 						}
 						PlayForgePrefetch(iso_pts + next_b.firstPoint);
 					}
-					const PlayForgeSimdBatch8Iso &batch = iso_batches[b];
-					any_impulse_applied |= PlayForgeSolveSimdBatch8Iso(batch, iso_pts + batch.firstPoint, sb_mut, use_eps_rsqrt);
+					const PlayForgeSimdBatchIso &batch = iso_batches[b];
+					any_impulse_applied |= PlayForgeSolveSimdBatchIso(batch, iso_pts + batch.firstPoint, sb_mut, use_eps_rsqrt);
 				}
 
-				const PlayForgeSimdBatch8Gen *gen_batches = mSimdGenBatches.data();
-				PlayForgeSimdPoint8Gen *gen_pts = mSimdGenPoints.data();
+				const PlayForgeSimdBatchGen *gen_batches = mSimdGenBatches.data();
+				PlayForgeSimdPointGen *gen_pts = mSimdGenPoints.data();
 				for (uint32 b = desc.genBatchBegin; b < desc.genBatchEnd; ++b)
 				{
 					if (prefetch_simd && b + 1u < desc.genBatchEnd)
 					{
-						const PlayForgeSimdBatch8Gen &next_b = gen_batches[b + 1u];
-						for (uint32 lane = 0; lane < 8u; ++lane)
+						const PlayForgeSimdBatchGen &next_b = gen_batches[b + 1u];
+						for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
 						{
 							PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
 							if ((next_b.dynMask2 & (1u << lane)) != 0u)
@@ -4405,8 +4407,8 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 						}
 						PlayForgePrefetch(gen_pts + next_b.firstPoint);
 					}
-					const PlayForgeSimdBatch8Gen &batch = gen_batches[b];
-					any_impulse_applied |= PlayForgeSolveSimdBatch8Gen(batch, gen_pts + batch.firstPoint, sb_mut, use_eps_rsqrt);
+					const PlayForgeSimdBatchGen &batch = gen_batches[b];
+					any_impulse_applied |= PlayForgeSolveSimdBatchGen(batch, gen_pts + batch.firstPoint, sb_mut, use_eps_rsqrt);
 				}
 
 				if (desc.remBegin < desc.remEnd)
@@ -4677,17 +4679,17 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 		const SolverVelPointIso *iso_all = mSolverVelPointsIso.data();
 		const SolverPosPoint *pp_all = mSolverPosPoints.data();
 
-#if defined(__AVX2__)
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 		if (contiguous && (hdr_all[base].mFlags & 16) != 0)
 		{
 			const PlayForgeSimdBatchDesc &desc = mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx];
-			const PlayForgeSimdBatch8Iso *iso_batches = mSimdIsoBatches.data();
-			const PlayForgeSimdPoint8Iso *iso_pts = mSimdIsoPoints.data();
+			const PlayForgeSimdBatchIso *iso_batches = mSimdIsoBatches.data();
+			const PlayForgeSimdPointIso *iso_pts = mSimdIsoPoints.data();
 			for (uint32 b = desc.isoBatchBegin; b < desc.isoBatchEnd; ++b)
 			{
-				const PlayForgeSimdBatch8Iso &batch = iso_batches[b];
-				const PlayForgeSimdPoint8Iso *bpts = iso_pts + batch.firstPoint;
-				for (uint32 lane = 0; lane < 8; ++lane)
+				const PlayForgeSimdBatchIso &batch = iso_batches[b];
+				const PlayForgeSimdPointIso *bpts = iso_pts + batch.firstPoint;
+				for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
 				{
 					const uint32 hdr_idx = batch.hdrIdx[lane];
 					const uint32 np = hdr_all[hdr_idx].mNumPoints;
@@ -4702,13 +4704,13 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 				}
 			}
 
-			const PlayForgeSimdBatch8Gen *gen_batches = mSimdGenBatches.data();
-			const PlayForgeSimdPoint8Gen *gen_pts = mSimdGenPoints.data();
+			const PlayForgeSimdBatchGen *gen_batches = mSimdGenBatches.data();
+			const PlayForgeSimdPointGen *gen_pts = mSimdGenPoints.data();
 			for (uint32 b = desc.genBatchBegin; b < desc.genBatchEnd; ++b)
 			{
-				const PlayForgeSimdBatch8Gen &batch = gen_batches[b];
-				const PlayForgeSimdPoint8Gen *bpts = gen_pts + batch.firstPoint;
-				for (uint32 lane = 0; lane < 8; ++lane)
+				const PlayForgeSimdBatchGen &batch = gen_batches[b];
+				const PlayForgeSimdPointGen *bpts = gen_pts + batch.firstPoint;
+				for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
 				{
 					const uint32 hdr_idx = batch.hdrIdx[lane];
 					const uint32 np = hdr_all[hdr_idx].mNumPoints;
@@ -5248,7 +5250,7 @@ void ContactConstraintManager::RecycleConstraintBuffer()
 	mSolverPosPointCap = 0;
 	mSolverBodyCount = 0;
 	mUseSolverBodies = false;
-#if defined(__AVX2__)
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 	mSimdDescCount = 0;
 	mSimdIsoBatchCount = 0;
 	mSimdIsoPointCount = 0;
@@ -5281,7 +5283,7 @@ void ContactConstraintManager::FinishConstraintBuffer()
 	mSolverPosPointCap = 0;
 	mSolverBodyCount = 0;
 	mUseSolverBodies = false;
-#if defined(__AVX2__)
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 	mSimdDescCount = 0;
 	mSimdIsoBatchCount = 0;
 	mSimdIsoPointCount = 0;

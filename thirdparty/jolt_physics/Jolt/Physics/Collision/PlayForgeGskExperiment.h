@@ -10,6 +10,8 @@
 #include <cstdint>
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
 #include <immintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
 #endif
 
 JPH_NAMESPACE_BEGIN
@@ -42,13 +44,18 @@ JPH_INLINE void PlayForgePrefetch(const void *inPtr) {
 #endif
 }
 
-// Stage 8A-2: Fused-FMA multi-term 3D dot products (replaces 2-3x 13-cycle _mm_dp_ps with 1 mul + 1-2 FMA + 1 3-lane hsum; lane w ignored)
+// Stage 8A-2 / Stage 9D: Fused-FMA multi-term 3D dot products (x86 SSE/FMA + ARM64 NEON; lane w ignored)
 #if defined(JPH_USE_SSE)
 JPH_INLINE float PlayForgeHsum3(__m128 inAcc) {
 	__m128 shuf_y = _mm_movehdup_ps(inAcc); // [y, y, w, w]
 	__m128 sum_xy = _mm_add_ss(inAcc, shuf_y);
 	__m128 shuf_z = _mm_movehl_ps(shuf_y, inAcc); // [z, ...]
 	return _mm_cvtss_f32(_mm_add_ss(sum_xy, shuf_z));
+}
+#elif defined(__aarch64__) && defined(JPH_USE_NEON)
+JPH_INLINE float PlayForgeHsum3(float32x4_t inAcc) {
+	float32x2_t xy = vpadd_f32(vget_low_f32(inAcc), vget_low_f32(inAcc));
+	return vget_lane_f32(vadd_f32(xy, vget_high_f32(inAcc)), 0);
 }
 #endif
 
@@ -60,6 +67,10 @@ JPH_INLINE float PlayForgeFusedDot2(Vec3Arg a1, Vec3Arg b1, Vec3Arg a2, Vec3Arg 
 	return PlayForgeHsum3(acc);
 #elif defined(JPH_USE_SSE)
 	__m128 acc = _mm_add_ps(_mm_mul_ps(a1.mValue, b1.mValue), _mm_mul_ps(a2.mValue, b2.mValue));
+	return PlayForgeHsum3(acc);
+#elif defined(__aarch64__) && defined(JPH_USE_NEON)
+	float32x4_t acc = vmulq_f32(a1.mValue, b1.mValue);
+	acc = vfmaq_f32(acc, a2.mValue, b2.mValue);
 	return PlayForgeHsum3(acc);
 #else
 	return a1.Dot(b1) + a2.Dot(b2);
@@ -76,12 +87,17 @@ JPH_INLINE float PlayForgeFusedDot3Sub(Vec3Arg a1, Vec3Arg b1, Vec3Arg a2, Vec3A
 #elif defined(JPH_USE_SSE)
 	__m128 acc = _mm_sub_ps(_mm_add_ps(_mm_mul_ps(a1.mValue, b1.mValue), _mm_mul_ps(a2.mValue, b2.mValue)), _mm_mul_ps(a3.mValue, b3.mValue));
 	return PlayForgeHsum3(acc);
+#elif defined(__aarch64__) && defined(JPH_USE_NEON)
+	float32x4_t acc = vmulq_f32(a1.mValue, b1.mValue);
+	acc = vfmaq_f32(acc, a2.mValue, b2.mValue);
+	acc = vfmsq_f32(acc, a3.mValue, b3.mValue);
+	return PlayForgeHsum3(acc);
 #else
 	return a1.Dot(b1) + a2.Dot(b2) - a3.Dot(b3);
 #endif
 }
 
-// Stage 8A-3: Fast 1/sqrt(x) with 1 Newton-Raphson step (~23-bit IEEE precision, ~6 cycles vs ~18 cycles sqrt+div)
+// Stage 8A-3 / Stage 9D: Fast 1/sqrt(x) with Newton-Raphson refinement (~23-bit IEEE precision)
 JPH_INLINE float PlayForgeFastRsqrt(float inX) {
 #if defined(JPH_USE_SSE)
 	__m128 x = _mm_set_ss(inX);
@@ -91,6 +107,13 @@ JPH_INLINE float PlayForgeFastRsqrt(float inX) {
 	__m128 r2 = _mm_mul_ss(r, r);
 	__m128 term = _mm_sub_ss(_mm_set_ss(1.5f), _mm_mul_ss(half_x, r2));
 	return _mm_cvtss_f32(_mm_mul_ss(r, term));
+#elif defined(__aarch64__) && defined(JPH_USE_NEON)
+	float32x2_t x = vdup_n_f32(inX);
+	float32x2_t r = vrsqrte_f32(x);
+	// Two NR steps lift ARM64 8-bit rsqrt estimate to full 23-bit IEEE precision
+	r = vmul_f32(r, vrsqrts_f32(vmul_f32(x, r), r));
+	r = vmul_f32(r, vrsqrts_f32(vmul_f32(x, r), r));
+	return vget_lane_f32(r, 0);
 #else
 	return 1.0f / std::sqrt(inX);
 #endif
