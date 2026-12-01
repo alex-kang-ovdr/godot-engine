@@ -740,6 +740,46 @@ public:
 			}
 		}
 	}
+
+	// Interactive user charge blast (RMB / touch explosion):
+	// Fractures intact anchored structure within charge-scaled radius, runs Connectivity BFS
+	// to detach unsupported islands, and shatters nearby falling compound chunks into bricks.
+	unsigned int applyUserBlast(
+		const pbVector& center,
+		float radius,
+		float strength,
+		float upward,
+		pbWorld* pWorld,
+		std::vector< pbBody* >& bodies,
+		float* engineColor,
+		Rng& rng )
+	{
+		const float chargeFrac = clampf( strength / 28.0f, 0.10f, 1.0f );
+		const float fractureR = clampf( 1.55f + chargeFrac * 4.85f, 1.55f, ( radius * 0.65f > 1.55f ) ? ( radius * 0.65f ) : 1.55f );
+		const float blastSpeed = clampf( 5.5f + strength * 0.65f, 6.0f, 24.0f );
+		const pbVector biasDir( 0.0f, clampf( upward / 14.0f, 0.15f, 0.75f ), 0.0f );
+
+		unsigned int affected = static_cast< unsigned int >(
+			fractureSphere( center, fractureR, blastSpeed, biasDir, pWorld, bodies, engineColor, rng, true ) );
+
+		const float islandR = fractureR * 1.45f + 2.0f;
+		for ( size_t ii = 0; ii < mIslands.size(); ++ii )
+		{
+			DynamicIsland& isl = mIslands[ ii ];
+			if ( !isl.alive || !isl.body )
+				continue;
+			pbVector curPos;
+			pWorld->markForRead();
+			isl.body->getPosition( curPos );
+			pWorld->unmarkForRead();
+			if ( pbVecDistance( curPos, center ) <= islandR )
+			{
+				affected += static_cast< unsigned int >( isl.cellIds.size() );
+				shatterIsland( isl, center, blastSpeed * 0.55f, pWorld, bodies, engineColor, rng );
+			}
+		}
+		return affected;
+	}
 };
 
 // Build an irregular 3D Voronoi-like convex shard (10 vertices, guaranteed non-degenerate convex hull)

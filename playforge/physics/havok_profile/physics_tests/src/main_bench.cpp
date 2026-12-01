@@ -856,10 +856,14 @@ static void GuiTriggerExplosionAtScreen(int screenX, int screenY, double charge)
 	{
 		GuiEngineSlot& s = gGuiSlots[i];
 		if (!s.enabled || !s.world) continue;
-		const uint32_t aff = applyEngineExplosion(
+		uint32_t aff = applyEngineExplosion(
 			static_cast<PbBenchEngine>(i), s.world,
 			center.x, center.y, center.z,
 			radius, strength, upward);
+		if (s.bench)
+		{
+			aff += s.bench->onUserExplosion(center.x, center.y, center.z, radius, strength, upward);
+		}
 		if (aff > maxAffected) maxAffected = aff;
 	}
 

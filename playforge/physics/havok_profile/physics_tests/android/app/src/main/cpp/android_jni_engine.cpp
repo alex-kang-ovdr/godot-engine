@@ -587,6 +587,10 @@ JNIEXPORT jint JNICALL Java_com_playforge_physicstests_NativeBridge_nativeTrigge
 		if (!gSlots[i].enabled || !gSlots[i].world) continue;
 		uint32_t aff = applyExplosion(static_cast<PbBenchEngine>(i), gSlots[i].world,
 			center.x, center.y, center.z, radius, strength, upward);
+		if (gSlots[i].bench)
+		{
+			aff += gSlots[i].bench->onUserExplosion(center.x, center.y, center.z, radius, strength, upward);
+		}
 		if (aff > maxAff) maxAff = aff;
 	}
 

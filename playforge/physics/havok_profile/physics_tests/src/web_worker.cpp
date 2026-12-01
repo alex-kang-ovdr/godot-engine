@@ -799,10 +799,16 @@ int main(int argc, char** argv)
 				center = pbVector(ox + dx * 40.0f, oy + dy * 40.0f, oz + dz * 40.0f);
 			}
 
-			const uint32_t affL = paneL.applyExplosion(center.x, center.y, center.z, radius, strength, upward);
-			const uint32_t affR = (paneR.active && paneR.world)
-				? paneR.applyExplosion(center.x, center.y, center.z, radius, strength, upward)
-				: 0u;
+			uint32_t affL = paneL.applyExplosion(center.x, center.y, center.z, radius, strength, upward);
+			if (paneL.bench)
+				affL += paneL.bench->onUserExplosion(center.x, center.y, center.z, radius, strength, upward);
+			uint32_t affR = 0u;
+			if (paneR.active && paneR.world)
+			{
+				affR = paneR.applyExplosion(center.x, center.y, center.z, radius, strength, upward);
+				if (paneR.bench)
+					affR += paneR.bench->onUserExplosion(center.x, center.y, center.z, radius, strength, upward);
+			}
 
 			std::ostringstream oss;
 			oss << "{\"type\":\"exploded\""

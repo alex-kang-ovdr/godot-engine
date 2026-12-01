@@ -110,6 +110,19 @@ public:
 		}
 	}
 
+	virtual unsigned int onUserExplosion( float cx, float cy, float cz, float radius, float strength, float upward )
+	{
+		float* engineCol = const_cast< float* >( mpWorld->getWorldColor() );
+		unsigned int total = mTower.applyUserBlast(
+			pbVector( cx, cy, cz ), radius, strength, upward,
+			mpWorld, mBodies, engineCol, mRng );
+		if ( total > 0u )
+		{
+			checkStructuralOverload( engineCol );
+		}
+		return total;
+	}
+
 private:
 	pbHavokStructuralBuildingCollapse( pbWorld* pWorld )
 		: pbBenchmark( pWorld )

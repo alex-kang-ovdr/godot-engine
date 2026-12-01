@@ -65,8 +65,8 @@ public:
 			{ 175, -7.5f, 4.2f, -16.0f,  0.0f, 0.8f,  34.0f, 0.58f, 240.0f },
 			// Strike 7: Back-Right Voronoi Pillar
 			{ 195,  7.5f, 4.2f, -16.0f,  0.0f, 0.8f,  34.0f, 0.58f, 240.0f },
-			// Strike 8: Heavy sweeping demolition shell along bridge deck
-			{ 245, -18.0f, 6.2f, 0.0f,  36.0f, 0.4f,   0.0f, 0.78f, 520.0f },
+			// Strike 8: Heavy diagonal demolition shell sweeping cleanly into bridge deck (clear of abutments)
+			{ 245, -10.5f, 6.5f, 14.5f, 18.0f, 1.5f, -32.0f, 0.78f, 520.0f },
 		};
 
 		const int nSalvos = static_cast< int >( sizeof( kSalvos ) / sizeof( kSalvos[ 0 ] ) );
@@ -92,6 +92,35 @@ public:
 
 		// 2. Step Voronoi Convex-Shard Pillars: check projectile impact -> shatter pillar connectivity!
 		stepVoronoiPillars( engineCol );
+	}
+
+	virtual unsigned int onUserExplosion( float cx, float cy, float cz, float radius, float strength, float upward )
+	{
+		using namespace pbHavokDestruction;
+		float* engineCol = const_cast< float* >( mpWorld->getWorldColor() );
+		const pbVector center( cx, cy, cz );
+		unsigned int total = mBridge.applyUserBlast( center, radius, strength, upward, mpWorld, mBodies, engineCol, mRng );
+
+		const float chargeFrac = clampf( strength / 28.0f, 0.10f, 1.0f );
+		const float hitR = clampf( 1.9f + chargeFrac * 5.0f, 1.9f, ( radius * 0.70f > 1.9f ) ? ( radius * 0.70f ) : 1.9f );
+		const float hitSpeed = clampf( 6.0f + strength * 0.65f, 6.5f, 24.0f );
+		const pbVector upBias( 0.0f, clampf( upward / 14.0f, 0.2f, 0.75f ), 0.0f );
+
+		for ( size_t i = 0; i < mPillars.size(); ++i )
+		{
+			VoronoiPillar& pil = mPillars[ i ];
+			if ( pil.shattered ) continue;
+			const float dx = center.x - pil.baseCenter.x;
+			const float dz = center.z - pil.baseCenter.z;
+			const float clampedY = clampf( center.y, 0.4f, 0.4f + pil.height );
+			const float dy = center.y - clampedY;
+			if ( dx * dx + dy * dy + dz * dz <= ( hitR + 1.2f ) * ( hitR + 1.2f ) )
+			{
+				shatterVoronoiPillar( pil, center, upBias, hitSpeed, engineCol );
+				total += static_cast< unsigned int >( pil.shards.size() ) + 1u;
+			}
+		}
+		return total;
 	}
 
 private:
@@ -387,50 +416,62 @@ private:
 			}
 
 			if ( !hit ) continue;
+			shatterVoronoiPillar( pil, hitPos, hitDir, hitSpeed, engineCol );
+		}
+	}
 
-			pil.shattered = true;
-			removeBodyFromWorld( mpWorld, mBodies, pil.intactBody );
-			pil.intactBody = NULL;
+	void shatterVoronoiPillar(
+		VoronoiPillar& pil,
+		const pbVector& hitPos,
+		const pbVector& hitDir,
+		float hitSpeed,
+		float* engineCol )
+	{
+		using namespace pbHavokDestruction;
+		if ( pil.shattered ) return;
 
-			// Convert heavy top lintel cap into a falling dynamic rigid body!
-			pbVector capPos( pil.baseCenter.x, 0.40f + pil.height + 0.42f, pil.baseCenter.z );
-			removeBodyFromWorld( mpWorld, mBodies, pil.capLintelBody );
-			pil.capLintelBody = spawnDynamicBox(
-				mpWorld, mBodies, capPos, pbMatrix::kIdentity,
-				pbVector( 1.55f, 0.42f, 1.55f ), 320.0f,
-				hitDir * 2.5f + pbVector( 0.0f, -1.0f, 0.0f ),
-				pbVector( mRng.range( -1.8f, 1.8f ), mRng.range( -1.0f, 1.0f ), mRng.range( -1.8f, 1.8f ) ),
-				colorAbutment() );
+		pil.shattered = true;
+		removeBodyFromWorld( mpWorld, mBodies, pil.intactBody );
+		pil.intactBody = NULL;
 
-			// Spawn 64 true 3D Voronoi ConvexHull shards (pbPolytopeShape) with engine color!
-			for ( size_t s = 0; s < pil.shards.size(); ++s )
-			{
-				const VoronoiPillar::ShardSpec& sp = pil.shards[ s ];
-				pbPolytopeShape* pHull = createVoronoiShardShape( sp.halfExtents, mRng, engineCol );
+		// Convert heavy top lintel cap into a falling dynamic rigid body!
+		pbVector capPos( pil.baseCenter.x, 0.40f + pil.height + 0.42f, pil.baseCenter.z );
+		removeBodyFromWorld( mpWorld, mBodies, pil.capLintelBody );
+		pil.capLintelBody = spawnDynamicBox(
+			mpWorld, mBodies, capPos, pbMatrix::kIdentity,
+			pbVector( 1.55f, 0.42f, 1.55f ), 320.0f,
+			hitDir * 2.5f + pbVector( 0.0f, -1.0f, 0.0f ),
+			pbVector( mRng.range( -1.8f, 1.8f ), mRng.range( -1.0f, 1.0f ), mRng.range( -1.8f, 1.8f ) ),
+			colorAbutment() );
 
-				pbVector d = sp.pos - hitPos;
-				float dist = pbVecLength( d );
-				pbVector radial = ( dist > 1e-4f ) ? ( d / dist ) : pbVector( 0.0f, 1.0f, 0.0f );
-				float falloff = clampf( 1.0f - dist / 6.5f, 0.20f, 1.0f );
-				pbVector v = radial * ( hitSpeed * falloff ) + hitDir * ( hitSpeed * 0.55f * falloff )
-					+ pbVector( mRng.range( -2.2f, 2.2f ), mRng.range( 0.5f, 3.0f ), mRng.range( -2.2f, 2.2f ) );
-				pbVector w( mRng.range( -8.0f, 8.0f ), mRng.range( -8.0f, 8.0f ), mRng.range( -8.0f, 8.0f ) );
+		// Spawn 64 true 3D Voronoi ConvexHull shards (pbPolytopeShape) with engine color!
+		for ( size_t s = 0; s < pil.shards.size(); ++s )
+		{
+			const VoronoiPillar::ShardSpec& sp = pil.shards[ s ];
+			pbPolytopeShape* pHull = createVoronoiShardShape( sp.halfExtents, mRng, engineCol );
 
-				pbBodyDesc sd;
-				sd.mQuality = PB_NORMAL_QUALITY;
-				sd.mMass = sp.mass;
-				sd.mPosition = sp.pos;
-				sd.mOrientation = sp.rot;
-				sd.mLinearVelocity = clampVecLength( v, 32.0f );
-				sd.mAngularVelocity = clampVecLength( w, 12.0f );
-				sd.mLinearDamping = 0.04f;
-				sd.mAngularDamping = 0.08f;
-				sd.mpShape = pHull;
+			pbVector d = sp.pos - hitPos;
+			float dist = pbVecLength( d );
+			pbVector radial = ( dist > 1e-4f ) ? ( d / dist ) : pbVector( 0.0f, 1.0f, 0.0f );
+			float falloff = clampf( 1.0f - dist / 6.5f, 0.20f, 1.0f );
+			pbVector v = radial * ( hitSpeed * falloff ) + hitDir * ( hitSpeed * 0.55f * falloff )
+				+ pbVector( mRng.range( -2.2f, 2.2f ), mRng.range( 0.5f, 3.0f ), mRng.range( -2.2f, 2.2f ) );
+			pbVector w( mRng.range( -8.0f, 8.0f ), mRng.range( -8.0f, 8.0f ), mRng.range( -8.0f, 8.0f ) );
 
-				pbBody* pShard = mpWorld->createBody( sd );
-				assert( pShard != NULL );
-				mBodies.push_back( pShard );
-			}
+			pbBodyDesc sd;
+			sd.mQuality = PB_NORMAL_QUALITY;
+			sd.mMass = sp.mass;
+			sd.mPosition = sp.pos;
+			sd.mOrientation = sp.rot;
+			sd.mLinearVelocity = clampVecLength( v, 32.0f );
+			sd.mAngularVelocity = clampVecLength( w, 12.0f );
+			sd.mLinearDamping = 0.04f;
+			sd.mAngularDamping = 0.08f;
+			sd.mpShape = pHull;
+
+			pbBody* pShard = mpWorld->createBody( sd );
+			assert( pShard != NULL );
+			mBodies.push_back( pShard );
 		}
 	}
 

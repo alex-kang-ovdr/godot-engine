@@ -92,6 +92,18 @@ public:
 		}
 	}
 
+	virtual unsigned int onUserExplosion( float cx, float cy, float cz, float radius, float strength, float upward )
+	{
+		float* engineCol = const_cast< float* >( mpWorld->getWorldColor() );
+		const pbVector center( cx, cy, cz );
+		unsigned int total = 0u;
+		for ( int w = 0; w < 3; ++w )
+		{
+			total += mWalls[ w ].applyUserBlast( center, radius, strength, upward, mpWorld, mBodies, engineCol, mRng );
+		}
+		return total;
+	}
+
 private:
 	pbHavokBreakableWalls( pbWorld* pWorld )
 		: pbBenchmark( pWorld )
