@@ -3138,8 +3138,8 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 		&& (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 16) != 0
 		&& (stage8_flags & 8) != 0 && mSimdDescCap > 0 && mSolverHeaderCap > 0)
 	{
-		uint8 iso34[64], iso12[64], gen34[64], gen12[64], rem_k[64];
-		uint32 n_iso34 = 0, n_iso12 = 0, n_gen34 = 0, n_gen12 = 0, n_rem = 0;
+		uint8 iso34[64], iso12[64], iso_stat[64], gen34[64], gen12[64], rem_k[64];
+		uint32 n_iso34 = 0, n_iso12 = 0, n_iso_stat = 0, n_gen34 = 0, n_gen12 = 0, n_rem = 0;
 		uint32 batch_pos_pts = 0;
 
 		for (uint32 k = 0; k < count; ++k)
@@ -3186,7 +3186,8 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				const bool ok_iso2 = (mt2 == EMotionType::Static) || (src.mInvInertiaScale2 == 1.0f && sb_all_ws[b2->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
 				if (allow_iso && ok_iso1 && ok_iso2)
 				{
-					if (np >= 3) iso34[n_iso34++] = uint8(k);
+					if (mt2 == EMotionType::Static) iso_stat[n_iso_stat++] = uint8(k);
+					else if (np >= 3) iso34[n_iso34++] = uint8(k);
 					else iso12[n_iso12++] = uint8(k);
 				}
 				else
@@ -3228,13 +3229,15 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 			}
 		};
 
-		uint32 c_iso34 = 0, c_iso12 = 0, c_gen34 = 0, c_gen12 = 0;
+		uint32 c_iso34 = 0, c_iso12 = 0, c_iso_stat = 0, c_gen34 = 0, c_gen12 = 0;
+		emit_groups(iso_stat, n_iso_stat, c_iso_stat, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
 		emit_groups(iso34, n_iso34, c_iso34, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
 		emit_groups(iso12, n_iso12, c_iso12, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
 
-		// Combine leftover iso34 + iso12 into 1 iso group if >= cSimdW
-		uint8 iso_left[2u * cSimdW];
+		// Combine leftover iso_stat + iso34 + iso12 into iso groups if >= cSimdW
+		uint8 iso_left[3u * cSimdW];
 		uint32 n_iso_left = 0;
+		for (uint32 i = c_iso_stat; i < n_iso_stat; ++i) iso_left[n_iso_left++] = iso_stat[i];
 		for (uint32 i = c_iso34; i < n_iso34; ++i) iso_left[n_iso_left++] = iso34[i];
 		for (uint32 i = c_iso12; i < n_iso12; ++i) iso_left[n_iso_left++] = iso12[i];
 		uint32 c_iso_left = 0;
@@ -4586,16 +4589,23 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 				const bool prefetch_simd = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 128) != 0;
 				for (uint32 b = desc.isoBatchBegin; b < desc.isoBatchEnd; ++b)
 				{
-					if (prefetch_simd && b + 1u < desc.isoBatchEnd)
+					if (prefetch_simd)
 					{
-						const PlayForgeSimdBatchIso &next_b = iso_batches[b + 1u];
-						for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
+						if (b + 1u < desc.isoBatchEnd)
 						{
-							PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
-							if ((next_b.dynMask2 & (1u << lane)) != 0u)
-								PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
+							const PlayForgeSimdBatchIso &next_b = iso_batches[b + 1u];
+							for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
+							{
+								PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
+								if ((next_b.dynMask2 & (1u << lane)) != 0u)
+									PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
+							}
+							const char *pf_pt = reinterpret_cast<const char *>(iso_pts + next_b.firstPoint);
+							PlayForgePrefetch(pf_pt);
+							PlayForgePrefetch(pf_pt + 64);
+							PlayForgePrefetch(pf_pt + 128);
+							PlayForgePrefetch(pf_pt + 192);
 						}
-						PlayForgePrefetch(iso_pts + next_b.firstPoint);
 					}
 					const PlayForgeSimdBatchIso &batch = iso_batches[b];
 					any_impulse_applied |= PlayForgeSolveSimdBatchIso(batch, iso_pts + batch.firstPoint, sb_mut, use_eps_rsqrt);

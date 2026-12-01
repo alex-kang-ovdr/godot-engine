@@ -8,12 +8,14 @@
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaleHelpers.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/ShapeFilter.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideConvexVsTriangles.h>
 #include <Jolt/Physics/Collision/CollideSphereVsTriangles.h>
+#include <Jolt/Physics/Collision/CollideCapsuleVsTriangles.h>
 #include <Jolt/Physics/Collision/CastConvexVsTriangles.h>
 #include <Jolt/Physics/Collision/CastSphereVsTriangles.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
@@ -1486,6 +1488,64 @@ void MeshShape::sCollideSphereVsMesh(const Shape *inShape1, const Shape *inShape
 	shape2->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
 }
 
+void MeshShape::sCollideCapsuleVsMesh(const Shape *inShape1, const Shape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, [[maybe_unused]] const ShapeFilter &inShapeFilter)
+{
+	JPH_PROFILE_FUNCTION();
+
+	JPH_ASSERT(inShape1->GetSubType() == EShapeSubType::Capsule);
+	JPH_ASSERT(inShape2->GetType() == EShapeType::Mesh);
+	const CapsuleShape *shape1 = static_cast<const CapsuleShape *>(inShape1);
+	const MeshShape *shape2 = static_cast<const MeshShape *>(inShape2);
+
+	auto run_walk = [&](auto unscaled_tag)
+	{
+		constexpr bool cUnscaled = decltype(unscaled_tag)::value;
+		struct Visitor : public CollideCapsuleVsTriangles
+		{
+			using CollideCapsuleVsTriangles::CollideCapsuleVsTriangles;
+
+			JPH_INLINE bool ShouldAbort() const
+			{
+				return mCollector.ShouldEarlyOut();
+			}
+
+			JPH_INLINE bool ShouldVisitNode([[maybe_unused]] int inStackTop) const
+			{
+				return true;
+			}
+
+			JPH_INLINE int VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, [[maybe_unused]] int inStackTop) const
+			{
+				if constexpr (cUnscaled)
+				{
+					UVec4 collides = AABox4VsBox(mBoundsOf1InSpaceOf2, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+					return CountAndSortTrues(collides, ioProperties);
+				}
+				else
+				{
+					Vec4 bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z;
+					AABox4Scale(mScale2, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+					UVec4 collides = AABox4VsBox(mBoundsOf1InSpaceOf2, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+					return CountAndSortTrues(collides, ioProperties);
+				}
+			}
+
+			JPH_INLINE void VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, SubShapeID inSubShapeID2)
+			{
+				Collide<cUnscaled>(inV0, inV1, inV2, inActiveEdges, inSubShapeID2);
+			}
+		};
+
+		Visitor visitor(shape1, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1.GetID(), inCollideShapeSettings, ioCollector);
+		shape2->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
+	};
+
+	if (ScaleHelpers::IsNotScaled(inScale2))
+		run_walk(std::true_type {});
+	else
+		run_walk(std::false_type {});
+}
+
 void MeshShape::SaveBinaryState(StreamOut &inStream) const
 {
 	Shape::SaveBinaryState(inStream);
@@ -1575,6 +1635,7 @@ void MeshShape::sRegister()
 
 	// Specialized collision functions
 	CollisionDispatch::sRegisterCollideShape(EShapeSubType::Sphere, EShapeSubType::Mesh, sCollideSphereVsMesh);
+	CollisionDispatch::sRegisterCollideShape(EShapeSubType::Capsule, EShapeSubType::Mesh, sCollideCapsuleVsMesh);
 	CollisionDispatch::sRegisterCastShape(EShapeSubType::Sphere, EShapeSubType::Mesh, sCastSphereVsMesh);
 }
 
