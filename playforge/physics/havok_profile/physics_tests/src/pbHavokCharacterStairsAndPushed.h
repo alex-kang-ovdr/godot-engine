@@ -185,7 +185,7 @@ public:
 			pCap->setHeight( 1.06f ); // Total height = 1.70m
 			pCap->setFriction( 0.05f );
 			pCap->setRestitution( 0.0f );
-			pCap->setUserData( teamPalette( i ) );
+			pCap->setUserData( const_cast< float* >( mpWorld->getWorldColor() ) );
 
 			pbBodyDesc cd;
 			cd.mMass = 75.0f;

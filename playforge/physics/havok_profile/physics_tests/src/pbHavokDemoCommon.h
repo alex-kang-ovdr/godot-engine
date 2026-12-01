@@ -208,45 +208,46 @@ inline RagdollInstance createHavokRagdoll(
 	const float rest = 0.05f;
 	const float ld = 0.08f;
 	const float ad = 0.35f;
-	float* torsoCol = teamPalette( colorIdx );
+	(void)colorIdx;
+	float* engineCol = const_cast< float* >( pWorld->getWorldColor() );
 
 	RagdollInstance r = {};
 
 	// Pelvis (horizontal capsule, center Y = 0.96)
 	const pbVector pPelvis( 0.0f, 0.96f, 0.0f );
-	r.pelvis = addDynamicCapsule( pWorld, bodies, 22.0f, toWorld( pPelvis ), Rhoriz, 0.13f, 0.14f, fric, rest, ld, ad, colorPelvis(), initVel );
+	r.pelvis = addDynamicCapsule( pWorld, bodies, 22.0f, toWorld( pPelvis ), Rhoriz, 0.13f, 0.14f, fric, rest, ld, ad, engineCol, initVel );
 
 	// Torso / Spine (vertical capsule, center Y = 1.32)
 	const pbVector pTorso( 0.0f, 1.32f, 0.0f );
-	r.torso = addDynamicCapsule( pWorld, bodies, 24.0f, toWorld( pTorso ), Rw, 0.165f, 0.24f, fric, rest, ld, ad, torsoCol, initVel );
+	r.torso = addDynamicCapsule( pWorld, bodies, 24.0f, toWorld( pTorso ), Rw, 0.165f, 0.24f, fric, rest, ld, ad, engineCol, initVel );
 
 	// Head (vertical short capsule, center Y = 1.72)
 	const pbVector pHead( 0.0f, 1.72f, 0.0f );
-	r.head = addDynamicCapsule( pWorld, bodies, 5.0f, toWorld( pHead ), Rw, 0.125f, 0.04f, fric, rest, ld, ad, colorHead(), initVel );
+	r.head = addDynamicCapsule( pWorld, bodies, 5.0f, toWorld( pHead ), Rw, 0.125f, 0.04f, fric, rest, ld, ad, engineCol, initVel );
 
 	// Thighs (vertical capsules, center Y = 0.67)
 	const pbVector pLThigh( -0.11f, 0.67f, 0.0f );
 	const pbVector pRThigh(  0.11f, 0.67f, 0.0f );
-	r.leftThigh  = addDynamicCapsule( pWorld, bodies, 6.5f, toWorld( pLThigh ), Rw, 0.085f, 0.26f, fric, rest, ld, ad, colorLeg(), initVel );
-	r.rightThigh = addDynamicCapsule( pWorld, bodies, 6.5f, toWorld( pRThigh ), Rw, 0.085f, 0.26f, fric, rest, ld, ad, colorLeg(), initVel );
+	r.leftThigh  = addDynamicCapsule( pWorld, bodies, 6.5f, toWorld( pLThigh ), Rw, 0.085f, 0.26f, fric, rest, ld, ad, engineCol, initVel );
+	r.rightThigh = addDynamicCapsule( pWorld, bodies, 6.5f, toWorld( pRThigh ), Rw, 0.085f, 0.26f, fric, rest, ld, ad, engineCol, initVel );
 
 	// Calves (vertical capsules, center Y = 0.25)
 	const pbVector pLCalf( -0.11f, 0.25f, 0.0f );
 	const pbVector pRCalf(  0.11f, 0.25f, 0.0f );
-	r.leftCalf  = addDynamicCapsule( pWorld, bodies, 4.5f, toWorld( pLCalf ), Rw, 0.07f, 0.28f, fric, rest, ld, ad, colorLeg(), initVel );
-	r.rightCalf = addDynamicCapsule( pWorld, bodies, 4.5f, toWorld( pRCalf ), Rw, 0.07f, 0.28f, fric, rest, ld, ad, colorLeg(), initVel );
+	r.leftCalf  = addDynamicCapsule( pWorld, bodies, 4.5f, toWorld( pLCalf ), Rw, 0.07f, 0.28f, fric, rest, ld, ad, engineCol, initVel );
+	r.rightCalf = addDynamicCapsule( pWorld, bodies, 4.5f, toWorld( pRCalf ), Rw, 0.07f, 0.28f, fric, rest, ld, ad, engineCol, initVel );
 
 	// Upper Arms (horizontal capsules out to sides at shoulder height Y = 1.48)
 	const pbVector pLUArm( -0.35f, 1.48f, 0.0f );
 	const pbVector pRUArm(  0.35f, 1.48f, 0.0f );
-	r.leftUpperArm  = addDynamicCapsule( pWorld, bodies, 3.0f, toWorld( pLUArm ), Rhoriz, 0.062f, 0.18f, fric, rest, ld, ad, torsoCol, initVel );
-	r.rightUpperArm = addDynamicCapsule( pWorld, bodies, 3.0f, toWorld( pRUArm ), Rhoriz, 0.062f, 0.18f, fric, rest, ld, ad, torsoCol, initVel );
+	r.leftUpperArm  = addDynamicCapsule( pWorld, bodies, 3.0f, toWorld( pLUArm ), Rhoriz, 0.062f, 0.18f, fric, rest, ld, ad, engineCol, initVel );
+	r.rightUpperArm = addDynamicCapsule( pWorld, bodies, 3.0f, toWorld( pRUArm ), Rhoriz, 0.062f, 0.18f, fric, rest, ld, ad, engineCol, initVel );
 
 	// Forearms (horizontal capsules)
 	const pbVector pLFArm( -0.66f, 1.48f, 0.0f );
 	const pbVector pRFArm(  0.66f, 1.48f, 0.0f );
-	r.leftForearm  = addDynamicCapsule( pWorld, bodies, 2.0f, toWorld( pLFArm ), Rhoriz, 0.052f, 0.18f, fric, rest, ld, ad, colorArm(), initVel );
-	r.rightForearm = addDynamicCapsule( pWorld, bodies, 2.0f, toWorld( pRFArm ), Rhoriz, 0.052f, 0.18f, fric, rest, ld, ad, colorArm(), initVel );
+	r.leftForearm  = addDynamicCapsule( pWorld, bodies, 2.0f, toWorld( pLFArm ), Rhoriz, 0.052f, 0.18f, fric, rest, ld, ad, engineCol, initVel );
+	r.rightForearm = addDynamicCapsule( pWorld, bodies, 2.0f, toWorld( pRFArm ), Rhoriz, 0.052f, 0.18f, fric, rest, ld, ad, engineCol, initVel );
 
 	auto addSpherical = [&]( pbBody* b1, pbBody* b2, const pbVector& localAnchor ) {
 		pbSphericalJointDesc jd;

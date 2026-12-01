@@ -153,7 +153,8 @@ private:
 	void createArticulatedTruck( const pbVector& origin, float dirZ, int idx )
 	{
 		using namespace pbHavokDemo;
-		float* cabColor = teamPalette( idx );
+		(void)idx;
+		float* engineColor = const_cast< float* >( mpWorld->getWorldColor() );
 
 		const float wheelR = 0.48f;
 		const float wheelW = 0.34f;
@@ -164,20 +165,20 @@ private:
 		pbCompoundShape* pTractorShape = new pbCompoundShape;
 		pTractorShape->setFriction( 0.45f );
 		pTractorShape->setRestitution( 0.05f );
-		pTractorShape->setUserData( cabColor );
+		pTractorShape->setUserData( engineColor );
 
 		pbBoxShape* pBed = new pbBoxShape;
 		pBed->setExtent( 0.96f, 0.28f, 2.55f );
 		pBed->setFriction( 0.45f );
 		pBed->setRestitution( 0.05f );
-		pBed->setUserData( colorFloorMid() );
+		pBed->setUserData( engineColor );
 		pTractorShape->addShape( pBed, pbTransform( pbMatrix::kIdentity, pbVector( 0.0f, 0.0f, 0.0f ) ) );
 
 		pbBoxShape* pCab = new pbBoxShape;
 		pCab->setExtent( 0.98f, 0.72f, 1.05f );
 		pCab->setFriction( 0.45f );
 		pCab->setRestitution( 0.05f );
-		pCab->setUserData( cabColor );
+		pCab->setUserData( engineColor );
 		pTractorShape->addShape( pCab, pbTransform( pbMatrix::kIdentity, pbVector( 0.0f, 0.90f, dirZ * 1.15f ) ) );
 
 		const pbVector tractorPos = origin + pbVector( 0.0f, 0.92f, 0.0f );
@@ -215,7 +216,7 @@ private:
 		pTrailerShape->setExtent( 1.02f, 0.82f, 3.35f );
 		pTrailerShape->setFriction( 0.45f );
 		pTrailerShape->setRestitution( 0.05f );
-		pTrailerShape->setUserData( colorTrailer() );
+		pTrailerShape->setUserData( engineColor );
 
 		pbBodyDesc trd;
 		trd.mMass = 1800.0f;

@@ -78,8 +78,9 @@ public:
 		}
 
 		// Build 2 high-speed CCD vehicles (compound chassis + cabin, 1600 kg, PB_CRITICAL_QUALITY)
-		mCar1 = createFastCar( pbVector( -28.0f, 0.72f, -1.2f ), colorCarRed() );
-		mCar2 = createFastCar( pbVector( -34.0f, 0.72f,  1.4f ), colorCarBlue() );
+		float* engineCol = const_cast< float* >( mpWorld->getWorldColor() );
+		mCar1 = createFastCar( pbVector( -28.0f, 0.72f, -1.2f ), engineCol );
+		mCar2 = createFastCar( pbVector( -34.0f, 0.72f,  1.4f ), engineCol );
 
 		if ( bResetView )
 			fwSetViewLocation( 38.0f, 25.0f, 24.0f, 2.0f, 2.0f );
@@ -162,7 +163,7 @@ private:
 		pCabin->setExtent( 1.05f, 0.32f, 0.82f );
 		pCabin->setFriction( 0.35f );
 		pCabin->setRestitution( 0.1f );
-		pCabin->setUserData( colorTrailer() );
+		pCabin->setUserData( color );
 		pComp->addShape( pCabin, pbTransform( pbMatrix::kIdentity, pbVector( -0.25f, 0.62f, 0.0f ) ) );
 
 		// Wedge bumper nose (throws ragdolls upward over hood)

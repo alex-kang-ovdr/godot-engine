@@ -144,7 +144,7 @@ public:
 			const float yaw = atan2f( tx, tz );
 
 			Vehicle v = {};
-			v.chassis = createVehicleChassis( pbVector( vx, vy, vz ), pbMatRotationY( yaw ), teamPalette( i ) );
+			v.chassis = createVehicleChassis( pbVector( vx, vy, vz ), pbMatRotationY( yaw ), const_cast< float* >( mpWorld->getWorldColor() ) );
 			v.orbitRadius = orbitR;
 			v.orbitDir = dirSign;
 			v.targetSpeed = 13.0f + static_cast< float >( i % 5 ) * 1.6f;
@@ -354,7 +354,7 @@ private:
 		pCab->setExtent( 0.80f, 0.28f, 0.92f );
 		pCab->setFriction( 0.4f );
 		pCab->setRestitution( 0.1f );
-		pCab->setUserData( colorTrailer() );
+		pCab->setUserData( color );
 		pComp->addShape( pCab, pbTransform( pbMatrix::kIdentity, pbVector( 0.0f, 0.52f, -0.18f ) ) );
 
 		pbBodyDesc desc;

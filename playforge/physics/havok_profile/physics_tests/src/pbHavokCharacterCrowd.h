@@ -118,7 +118,7 @@ public:
 				pCap->setHeight( 1.10f ); // Total height = 1.80m
 				pCap->setFriction( 0.05f ); // Low-friction capsule shell; horizontal velocity controlled explicitly
 				pCap->setRestitution( 0.0f );
-				pCap->setUserData( teamPalette( gx + gz ) );
+				pCap->setUserData( const_cast< float* >( mpWorld->getWorldColor() ) );
 
 				pbBodyDesc cd;
 				cd.mQuality = PB_WELDING_QUALITY;

@@ -167,3 +167,30 @@ target_link_libraries(physicstests_android PRIVATE
     dl
     m
 )
+
+# ---------------------------------------------------------------------------
+# 6. physicstests_cli (Headless ARM64 CLI profiler for adb shell device testing)
+# ---------------------------------------------------------------------------
+add_executable(physicstests_cli
+    "${CMAKE_CURRENT_LIST_DIR}/android_bench_cli.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/pbClockPosix.cpp"
+    "${PT_SRC}/pbBullet276World.cpp"
+    "${PT_APP_SRC}/Benchmarks/pbBenchmark.cpp"
+    ${PB_COMMON_SRCS}
+)
+target_compile_definitions(physicstests_cli PRIVATE NDEBUG)
+target_compile_options(physicstests_cli PRIVATE -O2 -DNDEBUG -fPIE -frtti -fexceptions -Wno-deprecated-declarations -Wno-unused-parameter)
+target_link_options(physicstests_cli PRIVATE -pie)
+target_include_directories(physicstests_cli PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}"
+    "${PT_SRC}"
+    "${PT_APP_SRC}"
+    "${PT_FW_SRC}"
+    "${PT_BULLET_SRC}"
+)
+target_link_libraries(physicstests_cli PRIVATE
+    bullet276
+    log
+    dl
+    m
+)
