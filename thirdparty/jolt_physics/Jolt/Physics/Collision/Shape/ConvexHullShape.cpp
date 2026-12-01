@@ -6,6 +6,8 @@
 
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaleHelpers.h>
 #include <Jolt/Physics/Collision/Shape/PolyhedronSubmergedVolumeCalculator.h>
 #include <Jolt/Physics/Collision/RayCast.h>
@@ -1618,6 +1620,57 @@ static PLAYFORGE_NOINLINE bool sRunDirectHullBoxEPA(
 	return ioPenDepth.GetPenetrationDepthStepEPA(h_add, transformed_box_incl, inPenetrationTolerance, ioPenetrationAxis, outPointHull, outPointBox);
 }
 
+// Stage 11A: Zero-overhead point and capsule-segment support wrappers for direct ConvexHull vs Sphere/Capsule GJK/EPA
+struct DirectPointSupport
+{
+	Vec3 mPoint;
+	JPH_INLINE Vec3 GetSupport(Vec3Arg) const { return mPoint; }
+};
+
+struct DirectSegmentSupport
+{
+	Vec3 mA;
+	Vec3 mB;
+	Vec3 mBA;
+	JPH_INLINE Vec3 GetSupport(Vec3Arg inDirection) const
+	{
+		return (mBA.Dot(inDirection) > 0.0f) ? mB : mA;
+	}
+};
+
+static PLAYFORGE_NOINLINE bool sRunDirectHullSphereEPA(
+	EPAPenetrationDepth &ioPenDepth,
+	const DirectHullSoASupport &inHullIncl,
+	Vec3Arg inSphereCenter,
+	float inSphereRadius,
+	float inMaxSep,
+	float inPenetrationTolerance,
+	Vec3 &ioPenetrationAxis,
+	Vec3 &outPointHull,
+	Vec3 &outPointSphere)
+{
+	const AddConvexRadius<DirectHullSoASupport> h_add(inHullIncl, inMaxSep);
+	const DirectPointSupport pt { inSphereCenter };
+	const AddConvexRadius<DirectPointSupport> s_add(pt, inSphereRadius);
+	return ioPenDepth.GetPenetrationDepthStepEPA(h_add, s_add, inPenetrationTolerance, ioPenetrationAxis, outPointHull, outPointSphere);
+}
+
+static PLAYFORGE_NOINLINE bool sRunDirectHullSegmentEPA(
+	EPAPenetrationDepth &ioPenDepth,
+	const DirectHullSoASupport &inHullIncl,
+	const DirectSegmentSupport &inSeg,
+	float inCapRadius,
+	float inMaxSep,
+	float inPenetrationTolerance,
+	Vec3 &ioPenetrationAxis,
+	Vec3 &outPointHull,
+	Vec3 &outPointCap)
+{
+	const AddConvexRadius<DirectHullSoASupport> h_add(inHullIncl, inMaxSep);
+	const AddConvexRadius<DirectSegmentSupport> c_add(inSeg, inCapRadius);
+	return ioPenDepth.GetPenetrationDepthStepEPA(h_add, c_add, inPenetrationTolerance, ioPenetrationAxis, outPointHull, outPointCap);
+}
+
 bool ConvexHullShape::sEarlyOutConvexHullVsConvexHull(const ConvexHullShape *inHull1, const ConvexHullShape *inHull2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, float inMaxSeparationDistance)
 {
 	if (inHull1->mPointsSoaX.empty() || inHull2->mPointsSoaX.empty())
@@ -2094,9 +2147,12 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullSh
 	}
 
 	// Step 3: Small-hull face-normal SAT rejection (only when grazing/not firmly colliding)
+	const bool use_stage11a_sat = (g_playforge_stage11_flags.load(std::memory_order_relaxed) & 1) != 0;
+	const size_t sat_max_planes = use_stage11a_sat ? 24 : 16;
+	const size_t sat_max_points = use_stage11a_sat ? 36 : 24;
 	if (gap_1axis >= 0.0f
-		&& inHull1->mPlanes.size() <= 16 && inHull2->mPlanes.size() <= 16
-		&& inHull1->mPoints.size() <= 24 && inHull2->mPoints.size() <= 24)
+		&& inHull1->mPlanes.size() <= sat_max_planes && inHull2->mPlanes.size() <= sat_max_planes
+		&& inHull1->mPoints.size() <= sat_max_points && inHull2->mPoints.size() <= sat_max_points)
 	{
 		if (use_stage10c)
 		{
@@ -2522,6 +2578,339 @@ int ConvexHullShape::sCollideConvexHullVsBoxDirect(const ConvexHullShape *inHull
 		const Vec3 pen_w = -pen_hull_w;
 		outManifold.mWorldSpaceNormal = pen_w.Normalized();
 		ManifoldBetweenTwoFaces(p_box_w, p_hull_w, pen_w, inManifoldTolerance, box_face, hull_face, outManifold.mRelativeContactPointsOn1, outManifold.mRelativeContactPointsOn2 JPH_IF_DEBUG_RENDERER(, inBaseOffset));
+	}
+
+	if (outManifold.mRelativeContactPointsOn1.size() > 4)
+		PruneContactPoints(outManifold.mWorldSpaceNormal, outManifold.mRelativeContactPointsOn1, outManifold.mRelativeContactPointsOn2 JPH_IF_DEBUG_RENDERER(, inBaseOffset));
+
+	return 1;
+}
+
+int ConvexHullShape::sCollideConvexHullVsSphereDirect(const ConvexHullShape *inHull, const SphereShape *inSphere, QuatArg inHullRot, Vec3Arg inDeltaPos, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin)
+{
+	if (inHull->mPointsSoaX.empty() || inHull->mPlanes.empty())
+		return -1;
+
+	const float rS = inSphere->GetRadius();
+	const float max_dist = rS + inMaxSeparationDistance;
+
+	// Step 0: Tight bounding sphere early-out (zero Mat44, NaN-safe)
+	const float d2 = inDeltaPos.LengthSq();
+	const float r_sum = inHull->mBoundingRadius + max_dist;
+	if (!(d2 <= r_sum * r_sum))
+	{
+		if (outSepMargin != nullptr && d2 >= 0.0f)
+			*outSepMargin = sqrt(d2) - r_sum;
+		return 0;
+	}
+
+	const Vec3 c_local = inHullRot.Conjugated() * inDeltaPos;
+	if (!(c_local.LengthSq() >= 0.0f))
+		return 0;
+
+	// Step 1: Local AABB distance early-out
+	const Vec3 closest_aabb = Vec3::sClamp(c_local, inHull->mLocalBounds.mMin, inHull->mLocalBounds.mMax);
+	const float aabb_d2 = (c_local - closest_aabb).LengthSq();
+	if (!(aabb_d2 <= max_dist * max_dist))
+	{
+		if (outSepMargin != nullptr && aabb_d2 >= 0.0f)
+			*outSepMargin = sqrt(aabb_d2) - max_dist;
+		return 0;
+	}
+
+	// Step 2: Exact hull face-plane signed distance check (O(F) dot products, zero sMaxDotSoA)
+	const Plane *planes = inHull->mPlanes.data();
+	const uint num_planes = uint(inHull->mPlanes.size());
+	float max_sd = -FLT_MAX;
+	uint best_plane_idx = 0;
+	for (uint i = 0; i < num_planes; ++i)
+	{
+		const float sd = planes[i].SignedDistance(c_local);
+		if (!(sd <= max_dist))
+		{
+			if (outSepMargin != nullptr && sd >= 0.0f)
+				*outSepMargin = sd - max_dist;
+			return 0;
+		}
+		if (sd > max_sd)
+		{
+			max_sd = sd;
+			best_plane_idx = i;
+		}
+	}
+
+	const Vec3 hull_rel_offset = inSwap ? -inDeltaPos : Vec3::sZero();
+	auto emit_sphere_contact = [&](Vec3Arg inNormalLocal, Vec3Arg inPointHullLocal, Vec3Arg inPointSphereLocal, float inPenDepth) -> int {
+		const Vec3 n_world = inHullRot * inNormalLocal;
+		const Vec3 p_hull_w = (inHullRot * inPointHullLocal) + hull_rel_offset;
+		const Vec3 p_sphere_w = (inHullRot * inPointSphereLocal) + hull_rel_offset;
+		outManifold.mBaseOffset = inBaseOffset;
+		outManifold.mPenetrationDepth = inPenDepth;
+		outManifold.mSubShapeID1 = SubShapeID();
+		outManifold.mSubShapeID2 = SubShapeID();
+		outManifold.mRelativeContactPointsOn1.clear();
+		outManifold.mRelativeContactPointsOn2.clear();
+		if (!inSwap)
+		{
+			outManifold.mWorldSpaceNormal = n_world;
+			outManifold.mRelativeContactPointsOn1.push_back(p_hull_w);
+			outManifold.mRelativeContactPointsOn2.push_back(p_sphere_w);
+		}
+		else
+		{
+			outManifold.mWorldSpaceNormal = -n_world;
+			outManifold.mRelativeContactPointsOn1.push_back(p_sphere_w);
+			outManifold.mRelativeContactPointsOn2.push_back(p_hull_w);
+		}
+		return 1;
+	};
+
+	const bool h_cr = inHull->mConvexRadius > 0.0f && !inHull->mShrunkSoaX.empty();
+	const float cr_hull = h_cr ? inHull->mConvexRadius : 0.0f;
+
+	// Analytical hit shortcut 1: sphere center strictly inside hull
+	if (max_sd <= 0.0f)
+	{
+		const Vec3 n_local = planes[best_plane_idx].GetNormal();
+		const Vec3 p_hull = c_local - n_local * max_sd;
+		const Vec3 p_sphere = c_local - n_local * rS;
+		return emit_sphere_contact(n_local, p_hull, p_sphere, rS - max_sd);
+	}
+
+	// Analytical hit shortcut 2: sphere center projects strictly onto flat interior of best_plane (outside rounded edge margin)
+	{
+		const Vec3 n_best = planes[best_plane_idx].GetNormal();
+		const Vec3 p_proj = c_local - n_best * max_sd;
+		const float edge_tol = -cr_hull - 1.0e-5f;
+		bool inside_flat_face = true;
+		for (uint i = 0; i < num_planes; ++i)
+		{
+			if (i != best_plane_idx && planes[i].SignedDistance(p_proj) > edge_tol)
+			{
+				inside_flat_face = false;
+				break;
+			}
+		}
+		if (inside_flat_face)
+		{
+			const Vec3 p_sphere = c_local - n_best * rS;
+			return emit_sphere_contact(n_best, p_proj, p_sphere, rS - max_sd);
+		}
+	}
+
+	// Step 3: Edge/vertex Voronoi region -> direct stackless AVX2 GJK (+ out-of-line EPA if needed)
+	const DirectHullSoASupport h_excl {
+		h_cr ? inHull->mShrunkSoaX.data() : inHull->mPointsSoaX.data(),
+		h_cr ? inHull->mShrunkSoaY.data() : inHull->mPointsSoaY.data(),
+		h_cr ? inHull->mShrunkSoaZ.data() : inHull->mPointsSoaZ.data(),
+		h_cr ? uint(inHull->mShrunkSoaX.size()) : uint(inHull->mPointsSoaX.size())
+	};
+
+	Vec3 penetration_axis = c_local.IsNearZero() ? planes[best_plane_idx].GetNormal() : c_local;
+	float max_sep = inMaxSeparationDistance;
+	Vec3 point_hull, point_sphere;
+	EPAPenetrationDepth pen_depth;
+	const DirectPointSupport pt_support { c_local };
+	const EPAPenetrationDepth::EStatus status = pen_depth.GetPenetrationDepthStepGJK(
+		h_excl, cr_hull + max_sep, pt_support, rS, inCollisionTolerance, penetration_axis, point_hull, point_sphere);
+
+	switch (status)
+	{
+	case EPAPenetrationDepth::EStatus::Colliding:
+		break;
+
+	case EPAPenetrationDepth::EStatus::NotColliding:
+		return 0;
+
+	case EPAPenetrationDepth::EStatus::Indeterminate:
+		{
+			max_sep = min(max_sep, 1.0f);
+			const DirectHullSoASupport h_incl { inHull->mPointsSoaX.data(), inHull->mPointsSoaY.data(), inHull->mPointsSoaZ.data(), uint(inHull->mPointsSoaX.size()) };
+			if (!sRunDirectHullSphereEPA(pen_depth, h_incl, c_local, rS, max_sep, inPenetrationTolerance, penetration_axis, point_hull, point_sphere))
+				return 0;
+			break;
+		}
+	}
+
+	const float pen_len = penetration_axis.Length();
+	if (!(pen_len > 1.0e-6f))
+		return -1;
+
+	const Vec3 n_local = penetration_axis / pen_len;
+	const float pen_depth_val = (point_sphere - point_hull).Length() - max_sep;
+	if (!(pen_depth_val >= -10.0f && pen_depth_val <= 10.0f) || point_hull.IsNaN() || point_sphere.IsNaN() || n_local.IsNaN())
+		return -1;
+	point_hull -= n_local * max_sep;
+	return emit_sphere_contact(n_local, point_hull, point_sphere, pen_depth_val);
+}
+
+int ConvexHullShape::sCollideConvexHullVsCapsuleDirect(const ConvexHullShape *inHull, const CapsuleShape *inCapsule, QuatArg inHullRot, QuatArg inCapRot, Vec3Arg inDeltaPos, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin)
+{
+	if (inHull->mPointsSoaX.empty() || inHull->mPlanes.empty())
+		return -1;
+
+	const float rC = inCapsule->GetRadius();
+	const float hC = inCapsule->GetHalfHeightOfCylinder();
+	const float max_dist = rC + inMaxSeparationDistance;
+
+	// Step 0: Tight bounding sphere early-out (zero Mat44, NaN-safe)
+	const float d2 = inDeltaPos.LengthSq();
+	const float r_sum = inHull->mBoundingRadius + hC + max_dist;
+	if (!(d2 <= r_sum * r_sum))
+	{
+		if (outSepMargin != nullptr && d2 >= 0.0f)
+			*outSepMargin = sqrt(d2) - r_sum;
+		return 0;
+	}
+
+	const Quat inv_hull_rot = inHullRot.Conjugated();
+	const Vec3 C = inv_hull_rot * inDeltaPos;
+	const Vec3 d = (inv_hull_rot * inCapRot).RotateAxisY();
+	if (!(C.LengthSq() >= 0.0f) || !(d.LengthSq() >= 0.0f))
+		return 0;
+
+	// Step 1: Local AABB vs capsule-segment AABB early-out (NaN-safe)
+	const Vec3 seg_ext = d.Abs() * hC + Vec3::sReplicate(max_dist);
+	if (!Vec3::sLessOrEqual(C - seg_ext, inHull->mLocalBounds.mMax).TestAllXYZTrue()
+		|| !Vec3::sLessOrEqual(inHull->mLocalBounds.mMin, C + seg_ext).TestAllXYZTrue())
+		return 0;
+
+	// Step 2: Exact hull face-plane SAT check against capsule segment (O(F), zero sMaxDotSoA)
+	const Plane *planes = inHull->mPlanes.data();
+	const uint num_planes = uint(inHull->mPlanes.size());
+	for (uint i = 0; i < num_planes; ++i)
+	{
+		const Vec3 n = planes[i].GetNormal();
+		const float sd_min = n.Dot(C) + planes[i].GetConstant() - hC * abs(n.Dot(d));
+		if (!(sd_min <= max_dist))
+		{
+			if (outSepMargin != nullptr && sd_min >= 0.0f)
+				*outSepMargin = sd_min - max_dist;
+			return 0;
+		}
+	}
+
+	// Step 3: Direct stackless AVX2 GJK (+ out-of-line EPA if needed) with 2-point segment support
+	const bool h_cr = inHull->mConvexRadius > 0.0f && !inHull->mShrunkSoaX.empty();
+	const float cr_hull = h_cr ? inHull->mConvexRadius : 0.0f;
+	const DirectHullSoASupport h_excl {
+		h_cr ? inHull->mShrunkSoaX.data() : inHull->mPointsSoaX.data(),
+		h_cr ? inHull->mShrunkSoaY.data() : inHull->mPointsSoaY.data(),
+		h_cr ? inHull->mShrunkSoaZ.data() : inHull->mPointsSoaZ.data(),
+		h_cr ? uint(inHull->mShrunkSoaX.size()) : uint(inHull->mPointsSoaX.size())
+	};
+
+	const Vec3 pA = C - d * hC;
+	const Vec3 pB = C + d * hC;
+	const DirectSegmentSupport seg_support { pA, pB, pB - pA };
+
+	Vec3 penetration_axis = C.IsNearZero() ? Vec3::sAxisX() : C;
+	float max_sep = inMaxSeparationDistance;
+	Vec3 point_hull, point_cap;
+	EPAPenetrationDepth pen_depth;
+	const EPAPenetrationDepth::EStatus status = pen_depth.GetPenetrationDepthStepGJK(
+		h_excl, cr_hull + max_sep, seg_support, rC, inCollisionTolerance, penetration_axis, point_hull, point_cap);
+
+	switch (status)
+	{
+	case EPAPenetrationDepth::EStatus::Colliding:
+		break;
+
+	case EPAPenetrationDepth::EStatus::NotColliding:
+		return 0;
+
+	case EPAPenetrationDepth::EStatus::Indeterminate:
+		{
+			max_sep = min(max_sep, 1.0f);
+			const DirectHullSoASupport h_incl { inHull->mPointsSoaX.data(), inHull->mPointsSoaY.data(), inHull->mPointsSoaZ.data(), uint(inHull->mPointsSoaX.size()) };
+			if (!sRunDirectHullSegmentEPA(pen_depth, h_incl, seg_support, rC, max_sep, inPenetrationTolerance, penetration_axis, point_hull, point_cap))
+				return 0;
+			break;
+		}
+	}
+
+	const float pen_len = penetration_axis.Length();
+	if (!(pen_len > 1.0e-6f))
+		return -1;
+
+	const Vec3 n_local = penetration_axis / pen_len;
+	const float pen_depth_val = (point_cap - point_hull).Length() - max_sep;
+	if (!(pen_depth_val >= -10.0f && pen_depth_val <= 10.0f) || point_hull.IsNaN() || point_cap.IsNaN() || n_local.IsNaN())
+		return -1;
+	point_hull -= n_local * max_sep;
+
+	const Vec3 hull_rel_offset = inSwap ? -inDeltaPos : Vec3::sZero();
+	const Vec3 n_world = inHullRot * n_local;
+	const Vec3 p_hull_w = (inHullRot * point_hull) + hull_rel_offset;
+	const Vec3 p_cap_w = (inHullRot * point_cap) + hull_rel_offset;
+
+	outManifold.mBaseOffset = inBaseOffset;
+	outManifold.mPenetrationDepth = pen_depth_val;
+	outManifold.mSubShapeID1 = SubShapeID();
+	outManifold.mSubShapeID2 = SubShapeID();
+	outManifold.mRelativeContactPointsOn1.clear();
+	outManifold.mRelativeContactPointsOn2.clear();
+
+	// Fast 1-point path when capsule axis is not nearly parallel to the contact plane (matches CapsuleShape::GetSupportingFace cCapsuleProjectionSlop=0.02)
+	const float dn = d.Dot(n_local);
+	if (2.0f * hC * abs(dn) >= 0.02f)
+	{
+		if (!inSwap)
+		{
+			outManifold.mWorldSpaceNormal = n_world;
+			outManifold.mRelativeContactPointsOn1.push_back(p_hull_w);
+			outManifold.mRelativeContactPointsOn2.push_back(p_cap_w);
+		}
+		else
+		{
+			outManifold.mWorldSpaceNormal = -n_world;
+			outManifold.mRelativeContactPointsOn1.push_back(p_cap_w);
+			outManifold.mRelativeContactPointsOn2.push_back(p_hull_w);
+		}
+		return 1;
+	}
+
+	// Parallel capsule-on-face case: build 2-point clipped manifold via SupportingFace
+	SupportingFace hull_face, cap_face;
+	{
+		const Vec3 dir = -n_local;
+		float best_dot = planes[0].GetNormal().Dot(dir);
+		uint best_face_idx = 0;
+		for (uint i = 1; i < num_planes; ++i)
+		{
+			const float dot = planes[i].GetNormal().Dot(dir);
+			if (dot < best_dot)
+			{
+				best_dot = dot;
+				best_face_idx = i;
+			}
+		}
+		const Face &best_face = inHull->mFaces[best_face_idx];
+		const uint8 *first_vtx = inHull->mVertexIdx.data() + best_face.mFirstVertex;
+		const uint8 *end_vtx = first_vtx + best_face.mNumVertices;
+		const int max_vertices = int(hull_face.capacity()) / 2;
+		const int delta_vtx = (int(best_face.mNumVertices) + max_vertices) / max_vertices;
+		const Point *pts = inHull->mPoints.data();
+		for (const uint8 *v = first_vtx; v < end_vtx; v += delta_vtx)
+			hull_face.push_back((inHullRot * pts[*v].mPosition) + hull_rel_offset);
+	}
+
+	const Vec3 n_perp = n_local - d * dn;
+	const float n_perp_len = n_perp.Length();
+	const Vec3 cap_shift = (n_perp_len > 1.0e-6f) ? (n_perp * (-rC / n_perp_len)) : (-n_local * rC);
+	cap_face.push_back((inHullRot * (pA + cap_shift)) + hull_rel_offset);
+	cap_face.push_back((inHullRot * (pB + cap_shift)) + hull_rel_offset);
+
+	if (!inSwap)
+	{
+		outManifold.mWorldSpaceNormal = n_world;
+		ManifoldBetweenTwoFaces(p_hull_w, p_cap_w, n_world, inManifoldTolerance, hull_face, cap_face, outManifold.mRelativeContactPointsOn1, outManifold.mRelativeContactPointsOn2 JPH_IF_DEBUG_RENDERER(, inBaseOffset));
+	}
+	else
+	{
+		const Vec3 pen_w = -n_world;
+		outManifold.mWorldSpaceNormal = pen_w;
+		ManifoldBetweenTwoFaces(p_cap_w, p_hull_w, pen_w, inManifoldTolerance, cap_face, hull_face, outManifold.mRelativeContactPointsOn1, outManifold.mRelativeContactPointsOn2 JPH_IF_DEBUG_RENDERER(, inBaseOffset));
 	}
 
 	if (outManifold.mRelativeContactPointsOn1.size() > 4)

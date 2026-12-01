@@ -97,25 +97,24 @@ JPH_INLINE float PlayForgeFusedDot3Sub(Vec3Arg a1, Vec3Arg b1, Vec3Arg a2, Vec3A
 #endif
 }
 
-// Stage 8A-3 / Stage 9D: Fast 1/sqrt(x) with Newton-Raphson refinement (~23-bit IEEE precision)
+// Stage 8A-3 / Stage 9D / Stage 11A: Fast 1/sqrt(x) with Newton-Raphson refinement (~23-bit IEEE precision, denormal/zero safe)
 JPH_INLINE float PlayForgeFastRsqrt(float inX) {
 #if defined(JPH_USE_SSE)
-	__m128 x = _mm_set_ss(inX);
+	__m128 x = _mm_max_ss(_mm_set_ss(inX), _mm_set_ss(1.0e-30f));
 	__m128 r = _mm_rsqrt_ss(x);
-	// r = r * (1.5f - 0.5f * x * r * r)
-	__m128 half_x = _mm_mul_ss(_mm_set_ss(0.5f), x);
-	__m128 r2 = _mm_mul_ss(r, r);
-	__m128 term = _mm_sub_ss(_mm_set_ss(1.5f), _mm_mul_ss(half_x, r2));
+	// r = r * (1.5f - (0.5f * x * r) * r) -- avoids r*r overflow for tiny x
+	__m128 half_xr = _mm_mul_ss(_mm_mul_ss(_mm_set_ss(0.5f), x), r);
+	__m128 term = _mm_sub_ss(_mm_set_ss(1.5f), _mm_mul_ss(half_xr, r));
 	return _mm_cvtss_f32(_mm_mul_ss(r, term));
 #elif defined(__aarch64__) && defined(JPH_USE_NEON)
-	float32x2_t x = vdup_n_f32(inX);
+	float32x2_t x = vmax_f32(vdup_n_f32(inX), vdup_n_f32(1.0e-30f));
 	float32x2_t r = vrsqrte_f32(x);
 	// Two NR steps lift ARM64 8-bit rsqrt estimate to full 23-bit IEEE precision
 	r = vmul_f32(r, vrsqrts_f32(vmul_f32(x, r), r));
 	r = vmul_f32(r, vrsqrts_f32(vmul_f32(x, r), r));
 	return vget_lane_f32(r, 0);
 #else
-	return 1.0f / std::sqrt(inX);
+	return 1.0f / std::sqrt(inX > 1.0e-30f ? inX : 1.0e-30f);
 #endif
 }
 
@@ -273,6 +272,13 @@ inline std::atomic<int> g_playforge_stage9_flags { 511 };
 // bit 5 (32): 10E   Lazy QuadTree AABB refit skip
 // bit 6 (64): 10B-exp Opt-in 4-iter pure-contact cap (default OFF)
 inline std::atomic<int> g_playforge_stage10_flags { 63 };
+
+// PlayForge Stage 11 targeted bottleneck optimization bitmask (env PLAYFORGE_JOLT_STAGE11):
+// bit 0 (1):  11A  Direct stackless ConvexHull-vs-Sphere & ConvexHull-vs-Capsule colliders + raised Step 3 face-SAT cap (#44)
+// bit 1 (2):  11B  ConvexHull precomputed bounding-capsule O(1) reject + rotating high-aspect cache-probe/write skip (#42)
+// bit 2 (4):  11C  Parallel mega-island CheckSleepAndUpdateBounds + fast Box-Box face-face clip (#41)
+// bit 3 (8):  11D  Static-relative resting CachedManifold Jacobian reuse (#34)
+inline std::atomic<int> g_playforge_stage11_flags { 1 };
 
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };

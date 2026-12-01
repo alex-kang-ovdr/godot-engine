@@ -1188,7 +1188,7 @@ static JPH_INLINE bool sCollideSphereVsCapsuleDirect(
 	const float r_sum = rS + rC;
 	const float max_dist = r_sum + inMaxSep;
 	const float dist_sq = diff.LengthSq();
-	if (dist_sq > max_dist * max_dist)
+	if (!(dist_sq <= max_dist * max_dist))
 		return false;
 
 	const float dist = std::sqrt(dist_sq);
@@ -1240,9 +1240,9 @@ static JPH_INLINE int sCollideSphereVsBoxDirect(
 	const float r_eff = rS + crB;
 	const float max_dist = r_eff + inMaxSep;
 	const float dist_sq = diff.LengthSq();
-	if (dist_sq > max_dist * max_dist)
+	if (!(dist_sq <= max_dist * max_dist))
 		return 0;
-	if (dist_sq <= 1.0e-12f)
+	if (!(dist_sq > 1.0e-12f))
 		return -1;
 
 	const float dist = std::sqrt(dist_sq);
@@ -1293,7 +1293,7 @@ static JPH_INLINE bool sCollideCapsuleVsCapsuleDirect(
 	const Vec3 c2 = inTransform2.GetTranslation();
 	// Quick bounding-sphere reject before segment math
 	const float bs_r = h1 + h2 + max_dist;
-	if (c2.LengthSq() > bs_r * bs_r)
+	if (!(c2.LengthSq() <= bs_r * bs_r))
 		return false;
 
 	const Vec3 u1 = inTransform1.GetColumn3(1);
@@ -1335,7 +1335,7 @@ static JPH_INLINE bool sCollideCapsuleVsCapsuleDirect(
 	const Vec3 q_seg = c2 + u2 * t;
 	const Vec3 diff = q_seg - p_seg; // 1 -> 2
 	const float dist_sq = diff.LengthSq();
-	if (dist_sq > max_dist_sq)
+	if (!(dist_sq <= max_dist_sq))
 		return false;
 
 	const float dist = std::sqrt(dist_sq);
@@ -1496,9 +1496,9 @@ static JPH_INLINE int sCollideCapsuleVsBoxDirect(
 		}
 	}
 
-	if (best_d2 > max_dist * max_dist)
+	if (!(best_d2 <= max_dist * max_dist))
 		return 0;
-	if (best_d2 <= 1.0e-12f)
+	if (!(best_d2 > 1.0e-12f))
 		return -1;
 
 	const float dist = std::sqrt(best_d2);
@@ -1909,6 +1909,100 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 
 					if (separated)
 						used_direct = true;
+				}
+			}
+			else if ((g_playforge_stage11_flags.load(std::memory_order_relaxed) & 1) != 0
+				&& ((st1 == EShapeSubType::ConvexHull && (st2 == EShapeSubType::Sphere || st2 == EShapeSubType::Capsule))
+					|| ((st1 == EShapeSubType::Sphere || st1 == EShapeSubType::Capsule) && st2 == EShapeSubType::ConvexHull)))
+			{
+				const RVec3 offset = body1->GetCenterOfMassPosition();
+				const float max_sep = mPhysicsSettings.mSpeculativeContactDistance;
+				const float man_tol = max_sep + mPhysicsSettings.mManifoldTolerance;
+				ContactManifold manifold;
+				int res = -1;
+				float ch_sep_margin = 0.0f;
+				float *ch_sep_ptr = ((pf_s10 & 2) != 0) ? &ch_sep_margin : nullptr;
+				const Vec3 delta_1_to_2 = Vec3(body2->GetCenterOfMassPosition() - offset);
+
+				if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::Sphere)
+				{
+					res = ConvexHullShape::sCollideConvexHullVsSphereDirect(
+						static_cast<const ConvexHullShape *>(s1),
+						static_cast<const SphereShape *>(s2),
+						body1->GetRotation(),
+						delta_1_to_2,
+						false,
+						max_sep,
+						cDefaultCollisionTolerance,
+						cDefaultPenetrationTolerance,
+						offset,
+						manifold,
+						ch_sep_ptr);
+				}
+				else if (st1 == EShapeSubType::Sphere && st2 == EShapeSubType::ConvexHull)
+				{
+					res = ConvexHullShape::sCollideConvexHullVsSphereDirect(
+						static_cast<const ConvexHullShape *>(s2),
+						static_cast<const SphereShape *>(s1),
+						body2->GetRotation(),
+						-delta_1_to_2,
+						true,
+						max_sep,
+						cDefaultCollisionTolerance,
+						cDefaultPenetrationTolerance,
+						offset,
+						manifold,
+						ch_sep_ptr);
+				}
+				else if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::Capsule)
+				{
+					res = ConvexHullShape::sCollideConvexHullVsCapsuleDirect(
+						static_cast<const ConvexHullShape *>(s1),
+						static_cast<const CapsuleShape *>(s2),
+						body1->GetRotation(),
+						body2->GetRotation(),
+						delta_1_to_2,
+						false,
+						max_sep,
+						cDefaultCollisionTolerance,
+						cDefaultPenetrationTolerance,
+						man_tol,
+						offset,
+						manifold,
+						ch_sep_ptr);
+				}
+				else
+				{
+					res = ConvexHullShape::sCollideConvexHullVsCapsuleDirect(
+						static_cast<const ConvexHullShape *>(s2),
+						static_cast<const CapsuleShape *>(s1),
+						body2->GetRotation(),
+						body1->GetRotation(),
+						-delta_1_to_2,
+						true,
+						max_sep,
+						cDefaultCollisionTolerance,
+						cDefaultPenetrationTolerance,
+						man_tol,
+						offset,
+						manifold,
+						ch_sep_ptr);
+				}
+
+				if (res >= 0)
+				{
+					used_direct = true;
+					if (res == 1)
+					{
+						if (!ensure_body_pair())
+							return;
+						constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+					}
+					else if (ch_sep_margin > 0.005f)
+					{
+						if (ensure_body_pair())
+							mContactManager.SetBodyPairSepMargin(body_pair_handle, ch_sep_margin);
+					}
 				}
 			}
 			else if ((pf_s6 & 4) != 0

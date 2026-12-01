@@ -58,6 +58,7 @@ static int gJoltStage7Flags = 31;
 static int gJoltStage8Flags = 1023;
 static int gJoltStage9Flags = 511;
 static int gJoltStage10Flags = 63;
+static int gJoltStage11Flags = 1;
 static bool gJoltStageExplicit = false;
 #ifdef PB_JOLT_FORGE
 struct JoltProfAccum
@@ -553,6 +554,7 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 		int stage8 = gJoltStage8Flags;
 		int stage9 = gJoltStage9Flags;
 		int stage10 = gJoltStage10Flags;
+		int stage11 = gJoltStage11Flags;
 		char envBuf[32] = {};
 		if (!gJoltStageExplicit)
 		{
@@ -585,6 +587,10 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 			{
 				stage10 = std::atoi(envBuf);
 			}
+			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE11", envBuf, sizeof(envBuf)) > 0)
+			{
+				stage11 = std::atoi(envBuf);
+			}
 #else
 			(void)envBuf;
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE4")) flags = std::atoi(v);
@@ -594,6 +600,7 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE8")) stage8 = std::atoi(v);
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE9")) stage9 = std::atoi(v);
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE10")) stage10 = std::atoi(v);
+			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE11")) stage11 = std::atoi(v);
 #endif
 		}
 		JPH::g_playforge_stage4_flags.store(flags, std::memory_order_relaxed);
@@ -603,6 +610,7 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 		JPH::g_playforge_stage8_flags.store(stage8, std::memory_order_relaxed);
 		JPH::g_playforge_stage9_flags.store(stage9, std::memory_order_relaxed);
 		JPH::g_playforge_stage10_flags.store(stage10, std::memory_order_relaxed);
+		JPH::g_playforge_stage11_flags.store(stage11, std::memory_order_relaxed);
 		int prof = 0;
 #ifdef _WIN32
 		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_PROFILE", envBuf, sizeof(envBuf)) > 0)
@@ -613,6 +621,8 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 		if (const char* v = std::getenv("PLAYFORGE_JOLT_PROFILE")) prof = std::atoi(v);
 #endif
 		JPH::g_playforge_jolt_profile.store(prof != 0, std::memory_order_relaxed);
+		JPH::g_playforge_narrow_stats_enabled.store(prof != 0, std::memory_order_relaxed);
+		JPH::g_playforge_gsk_stats.Reset();
 		gProfAccum = {};
 		JPH::g_playforge_gsk_mode.store(2, std::memory_order_relaxed);
 		// pbJoltWorld uses stock sDefaultSimCollideBodyVsBody and ContactRecorder does not override OnContactValidate
@@ -721,6 +731,13 @@ pbJoltWorld::~pbJoltWorld(void)
 			gProfAccum.sum_direct_hits * inv,
 			gProfAccum.sum_generic_calls * inv,
 			gProfAccum.sum_contacts_added * inv);
+		std::fprintf(stderr,
+			"[JOLT_GSK_AVG %s] early_sep=%.0f gjk=%.0f epa=%.0f warm=%.0f\n",
+			mName.c_str(),
+			JPH::g_playforge_gsk_stats.gsk_early_sep.load(std::memory_order_relaxed) * inv,
+			JPH::g_playforge_gsk_stats.gjk_calls.load(std::memory_order_relaxed) * inv,
+			JPH::g_playforge_gsk_stats.epa_calls.load(std::memory_order_relaxed) * inv,
+			JPH::g_playforge_gsk_stats.gsk_warm_hits.load(std::memory_order_relaxed) * inv);
 		std::fflush(stderr);
 	}
 #endif
