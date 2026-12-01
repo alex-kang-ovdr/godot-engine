@@ -57,6 +57,7 @@ static int gJoltStage6Flags = 63;
 static int gJoltStage7Flags = 31;
 static int gJoltStage8Flags = 1023;
 static int gJoltStage9Flags = 511;
+static int gJoltStage10Flags = 3;
 static bool gJoltStageExplicit = false;
 #ifdef PB_JOLT_FORGE
 struct JoltProfAccum
@@ -551,6 +552,7 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 		int stage7 = gJoltStage7Flags;
 		int stage8 = gJoltStage8Flags;
 		int stage9 = gJoltStage9Flags;
+		int stage10 = gJoltStage10Flags;
 		char envBuf[32] = {};
 		if (!gJoltStageExplicit)
 		{
@@ -579,6 +581,10 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 			{
 				stage9 = std::atoi(envBuf);
 			}
+			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE10", envBuf, sizeof(envBuf)) > 0)
+			{
+				stage10 = std::atoi(envBuf);
+			}
 #else
 			(void)envBuf;
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE4")) flags = std::atoi(v);
@@ -587,6 +593,7 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE7")) stage7 = std::atoi(v);
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE8")) stage8 = std::atoi(v);
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE9")) stage9 = std::atoi(v);
+			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE10")) stage10 = std::atoi(v);
 #endif
 		}
 		JPH::g_playforge_stage4_flags.store(flags, std::memory_order_relaxed);
@@ -595,6 +602,7 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 		JPH::g_playforge_stage7_flags.store(stage7, std::memory_order_relaxed);
 		JPH::g_playforge_stage8_flags.store(stage8, std::memory_order_relaxed);
 		JPH::g_playforge_stage9_flags.store(stage9, std::memory_order_relaxed);
+		JPH::g_playforge_stage10_flags.store(stage10, std::memory_order_relaxed);
 		int prof = 0;
 #ifdef _WIN32
 		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_PROFILE", envBuf, sizeof(envBuf)) > 0)

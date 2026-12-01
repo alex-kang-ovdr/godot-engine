@@ -117,6 +117,7 @@ public:
 	/// Needs to be called once per body pair per frame before calling AddContactConstraint.
 	BodyPairHandle				AddBodyPair(ContactAllocator &ioContactAllocator, const Body &inBody1, const Body &inBody2);
 	void						SetBodyPairGskAxis(BodyPairHandle inBodyPairHandle, const Body &inBody1, const Body &inBody2, Vec3Arg inAxisInBody1Space);
+	void						SetBodyPairSepMargin(BodyPairHandle inBodyPairHandle, float inSepMargin);
 
 	/// Add a contact constraint for this frame.
 	///
@@ -367,8 +368,9 @@ private:
 		/// @see EFlags
 		mutable atomic<uint16>	mFlags { 0 };
 
-		/// Number of contact points in the array below
-		uint16					mNumContactPoints;
+		/// Number of contact points in the array below (Stage 10A: split uint16 into numPoints + allocated capacity, same 56B layout)
+		uint8					mNumContactPoints;
+		uint8					mCapacity;
 
 		/// Contact points that this manifold consists of
 		CachedContactPoint		mContactPoints[1];
@@ -403,9 +405,12 @@ private:
 
 		/// PlayForge compact 4-byte octahedral GSK warm-start axis (0 = empty)
 		uint32					mGskOct = 0;
+
+		/// Stage 10A-2: Exact conservative separating distance margin (> 0 for separated pairs: gap - max_sep)
+		float					mSepMargin = 0.0f;
 	};
 
-	static_assert(sizeof(CachedBodyPair) == 32, "Unexpected size");
+	static_assert(sizeof(CachedBodyPair) == 36, "Unexpected size");
 	static_assert(alignof(CachedBodyPair) == 4, "Assuming 4 byte aligned");
 
 	/// Define a map that maps BodyPair -> CachedBodyPair
@@ -432,13 +437,21 @@ private:
 		/// Find / create cached entry for SubShapeIDPair -> CachedManifold
 		const MKeyValue *		Find(const SubShapeIDPair &inKey, uint64 inKeyHash) const;
 		MKeyValue *				Create(ContactAllocator &ioContactAllocator, const SubShapeIDPair &inKey, uint64 inKeyHash, int inNumContactPoints);
+		MKeyValue *				CreateWithCapacity(ContactAllocator &ioContactAllocator, const SubShapeIDPair &inKey, uint64 inKeyHash, int inNumContactPoints, int inCapacity);
 		MKVAndCreated			FindOrCreate(ContactAllocator &ioContactAllocator, const SubShapeIDPair &inKey, uint64 inKeyHash, int inNumContactPoints);
 		uint32					ToHandle(const MKeyValue *inKeyValue) const;
 		const MKeyValue *		FromHandle(uint32 inHandle) const;
+		MKeyValue *				FindLive(const SubShapeIDPair &inKey, uint64 inKeyHash)				{ return const_cast<MKeyValue *>(mCachedManifolds.Find(inKey, inKeyHash)); }
+		MKeyValue *				FromHandleLive(uint32 inHandle)										{ return const_cast<MKeyValue *>(mCachedManifolds.FromHandle(inHandle)); }
 
 		/// Find / create entry for BodyPair -> CachedBodyPair
 		const BPKeyValue *		Find(const BodyPair &inKey, uint64 inKeyHash) const;
 		BPKeyValue *			Create(ContactAllocator &ioContactAllocator, const BodyPair &inKey, uint64 inKeyHash);
+		BPKeyValue *			FindLive(const BodyPair &inKey, uint64 inKeyHash)					{ return const_cast<BPKeyValue *>(mCachedBodyPairs.Find(inKey, inKeyHash)); }
+		uint32					GetNumUsedBytes() const												{ return mAllocator.GetNumUsedBytes(); }
+		uint32					GetMaxBytes() const													{ return mAllocator.GetMaxBytes(); }
+		uint32					GetNumBodyPairBuckets() const										{ return mCachedBodyPairs.GetNumBuckets(); }
+		uint32					GetNumManifoldBuckets() const										{ return mCachedManifolds.GetNumBuckets(); }
 		void					GetAllBodyPairsSorted(Array<const BPKeyValue *> &outAll) const;
 		void					GetAllManifoldsSorted(const CachedBodyPair &inBodyPair, Array<const MKeyValue *> &outAll) const;
 		void					GetAllCCDManifoldsSorted(Array<const MKeyValue *> &outAll) const;
@@ -479,6 +492,8 @@ private:
 
 	ManifoldCache				mCache[2];									///< We have one cache to read from and one to write to
 	int							mCacheWriteIdx = 0;							///< Which cache we're currently writing to
+	bool						mInPlaceCacheActive = false;				///< Stage 10A-1: Single-buffer zero-copy persistent cache active when mContactListener == nullptr
+	uint32						mInPlaceStepCounter = 1;					///< Stage 10A-1: 14-bit rolling step tag to prevent duplicate subshape cycles
 
 	/// World space contact point, used for solving penetrations
 	class WorldContactPoint

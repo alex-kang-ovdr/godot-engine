@@ -1653,17 +1653,25 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 
 	bool pair_handled = false, constraint_created = false;
 	bool skip_cache_probe = false;
+	const int pf_s10 = g_playforge_stage10_flags.load(std::memory_order_relaxed);
 	if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0
 		&& !(body1->IsSensor() || body2->IsSensor())
 		&& body1->GetShape()->GetSubType() == EShapeSubType::Box
 		&& body2->GetShape()->GetSubType() == EShapeSubType::Box)
 	{
-		// Stage 9B-2: Fast-moving Box-Box pairs (> 0.3 m/s or > 4 rad/s relative) cannot hit the 1mm/2deg BodyPairContactCache;
-		// bypass L3 LockFreeHashMap::Find probe and go straight to 15ns SIMD Box-Box DirectQuat (AddContactConstraint still warm-starts hits!).
+		// Stage 9B-2 / Stage 10A-2: When conservative separation margin + persistent manifolds are active (stage10 bit 1),
+		// only bypass cache probe on very fast free-falling pairs (> 2 m/s), so settling/separating pairs get 15ns margin hits!
 		const Vec3 dv = body1->GetLinearVelocity() - body2->GetLinearVelocity();
 		const Vec3 dw = body1->GetAngularVelocity() - body2->GetAngularVelocity();
-		if (dv.LengthSq() > 0.09f || dw.LengthSq() > 16.0f)
+		if ((pf_s10 & 2) != 0)
+		{
+			if (dv.LengthSq() > 4.0f || dw.LengthSq() > 64.0f)
+				skip_cache_probe = true;
+		}
+		else if (dv.LengthSq() > 0.09f || dw.LengthSq() > 16.0f)
+		{
 			skip_cache_probe = true;
+		}
 	}
 	if (!skip_cache_probe && mPhysicsSettings.mUseBodyPairContactCache && !(body1->IsCollisionCacheInvalid() || body2->IsCollisionCacheInvalid()))
 		mContactManager.GetContactsFromCache(ioContactAllocator, *body1, *body2, pair_handled, constraint_created);
@@ -1744,6 +1752,7 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 				if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0)
 				{
 					const Vec3 delta_pos = Vec3(body2->GetCenterOfMassPosition() - offset);
+					float sep_margin = 0.0f;
 					box_hit = BoxShape::sCollideBoxVsBoxDirectQuat(
 						static_cast<const BoxShape *>(s1),
 						static_cast<const BoxShape *>(s2),
@@ -1753,7 +1762,13 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 						mPhysicsSettings.mSpeculativeContactDistance,
 						mPhysicsSettings.mSpeculativeContactDistance + mPhysicsSettings.mManifoldTolerance,
 						offset,
-						manifold);
+						manifold,
+						((pf_s10 & 2) != 0 && !skip_cache_probe) ? &sep_margin : nullptr);
+					if (!box_hit && (pf_s10 & 2) != 0 && !skip_cache_probe && sep_margin > 0.005f)
+					{
+						if (ensure_body_pair())
+							mContactManager.SetBodyPairSepMargin(body_pair_handle, sep_margin);
+					}
 				}
 				else
 				{

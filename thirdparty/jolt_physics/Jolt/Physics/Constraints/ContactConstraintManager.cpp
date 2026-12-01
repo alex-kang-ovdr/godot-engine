@@ -334,6 +334,7 @@ void ContactConstraintManager::CachedBodyPair::SaveState(StateRecorder &inStream
 	inStream.Write(mDeltaPosition);
 	inStream.Write(mDeltaRotation);
 	inStream.Write(mGskOct);
+	inStream.Write(mSepMargin);
 }
 
 void ContactConstraintManager::CachedBodyPair::RestoreState(StateRecorder &inStream)
@@ -341,6 +342,7 @@ void ContactConstraintManager::CachedBodyPair::RestoreState(StateRecorder &inStr
 	inStream.Read(mDeltaPosition);
 	inStream.Read(mDeltaRotation);
 	inStream.Read(mGskOct);
+	inStream.Read(mSepMargin);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -391,14 +393,21 @@ const ContactConstraintManager::MKeyValue *ContactConstraintManager::ManifoldCac
 
 ContactConstraintManager::MKeyValue *ContactConstraintManager::ManifoldCache::Create(ContactAllocator &ioContactAllocator, const SubShapeIDPair &inKey, uint64 inKeyHash, int inNumContactPoints)
 {
+	return CreateWithCapacity(ioContactAllocator, inKey, inKeyHash, inNumContactPoints, inNumContactPoints);
+}
+
+ContactConstraintManager::MKeyValue *ContactConstraintManager::ManifoldCache::CreateWithCapacity(ContactAllocator &ioContactAllocator, const SubShapeIDPair &inKey, uint64 inKeyHash, int inNumContactPoints, int inCapacity)
+{
 	JPH_ASSERT(!mIsFinalized);
-	MKeyValue *kv = mCachedManifolds.Create(ioContactAllocator, inKey, inKeyHash, CachedManifold::sGetRequiredExtraSize(inNumContactPoints));
+	const int cap = max(inNumContactPoints, inCapacity);
+	MKeyValue *kv = mCachedManifolds.Create(ioContactAllocator, inKey, inKeyHash, CachedManifold::sGetRequiredExtraSize(cap));
 	if (kv == nullptr)
 	{
 		ioContactAllocator.mErrors |= EPhysicsUpdateError::ManifoldCacheFull;
 		return nullptr;
 	}
-	kv->GetValue().mNumContactPoints = uint16(inNumContactPoints);
+	kv->GetValue().mNumContactPoints = uint8(inNumContactPoints);
+	kv->GetValue().mCapacity = uint8(cap);
 	++ioContactAllocator.mNumManifolds;
 	return kv;
 }
@@ -1370,8 +1379,10 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	// Find the cached body pair
 	BodyPair body_pair_key(body1->GetID(), body2->GetID());
 	uint64 body_pair_hash = body_pair_key.GetHash();
-	const ManifoldCache &read_cache = mCache[mCacheWriteIdx ^ 1];
-	const BPKeyValue *kv = read_cache.Find(body_pair_key, body_pair_hash);
+	const bool in_place = mInPlaceCacheActive;
+	ManifoldCache &write_cache = mCache[mCacheWriteIdx];
+	const ManifoldCache &read_cache = in_place ? write_cache : mCache[mCacheWriteIdx ^ 1];
+	const BPKeyValue *kv = in_place ? write_cache.FindLive(body_pair_key, body_pair_hash) : read_cache.Find(body_pair_key, body_pair_hash);
 	if (kv == nullptr)
 		return;
 	const CachedBodyPair &input_cbp = kv->GetValue();
@@ -1408,25 +1419,43 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 
 	// Get old position delta
 	Vec3 old_delta_position = Vec3::sLoadFloat3Unsafe(input_cbp.mDeltaPosition);
-
-	// Check if bodies are still roughly in the same relative position
-	if ((delta_position - old_delta_position).LengthSq() > mPhysicsSettings.mBodyPairCacheMaxDeltaPositionSq)
-	{
-		if (defer_gsk) decode_gsk_axis();
-		return;
-	}
+	const float dp_sq = (delta_position - old_delta_position).LengthSq();
 
 	// Determine relative orientation
 	Quat delta_rotation = inv_r1 * body2->GetRotation();
-
-	// Reconstruct old quaternion delta
 	Quat old_delta_rotation = Quat::sLoadFloat3Unsafe(input_cbp.mDeltaRotation);
+	const float cos_half = abs(delta_rotation.Dot(old_delta_rotation));
 
-	// Check if bodies are still roughly in the same relative orientation
-	// The delta between 2 quaternions p and q is: p q^* = [rotation_axis * sin(angle / 2), cos(angle / 2)]
-	// From the W component we can extract the angle: cos(angle / 2) = px * qx + py * qy + pz * qz + pw * qw = p . q
-	// Since we want to abort if the rotation is smaller than -angle or bigger than angle, we can write the comparison as |p . q| < cos(angle / 2)
-	if (abs(delta_rotation.Dot(old_delta_rotation)) < mPhysicsSettings.mBodyPairCacheCosMaxDeltaRotationDiv2)
+	bool cache_valid = (dp_sq <= mPhysicsSettings.mBodyPairCacheMaxDeltaPositionSq)
+		&& (cos_half >= mPhysicsSettings.mBodyPairCacheCosMaxDeltaRotationDiv2);
+
+	const bool use_stage10_margin = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 2) != 0;
+	if (!cache_valid && use_stage10_margin)
+	{
+		if (input_cbp.mFirstCachedManifold == ManifoldMap::cInvalidHandle)
+		{
+			// Stage 10A-2: Exact conservative separating-distance check (zero false negatives: |dp| + 2*R2*sin(dtheta/2) < mSepMargin)
+			if (input_cbp.mSepMargin > 0.0f)
+			{
+				const float r2_sq = body2->GetWorldSpaceBounds().GetExtent().LengthSq();
+				const float rot_disp_sq = 4.0f * r2_sq * max(0.0f, 1.0f - cos_half * cos_half);
+				const float margin = input_cbp.mSepMargin;
+				if (2.0f * (dp_sq + rot_disp_sq) < margin * margin * 0.90f)
+					cache_valid = true;
+			}
+		}
+		else if (dp_sq <= Square(0.004f) && cos_half >= 0.9996573249755573f) // 4 mm & 3 degrees for persistent 3-4pt face manifolds
+		{
+			const MKeyValue *first_mv = in_place
+				? write_cache.FromHandleLive(input_cbp.mFirstCachedManifold)
+				: read_cache.FromHandle(input_cbp.mFirstCachedManifold);
+			const CachedManifold &first_cm = first_mv->GetValue();
+			if (first_cm.mNumContactPoints >= 3 && first_cm.mNextWithSameBodyPair == ManifoldMap::cInvalidHandle)
+				cache_valid = true;
+		}
+	}
+
+	if (!cache_valid)
 	{
 		if (defer_gsk) decode_gsk_axis();
 		return;
@@ -1435,13 +1464,16 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	// The cache is valid, return that we've handled this body pair
 	outPairHandled = true;
 
-	// Copy the cached body pair to this frame
-	ManifoldCache &write_cache = mCache[mCacheWriteIdx];
-	BPKeyValue *output_bp_kv = write_cache.Create(ioContactAllocator, body_pair_key, body_pair_hash);
-	if (output_bp_kv == nullptr)
-		return; // Out of cache space
-	CachedBodyPair *output_cbp = &output_bp_kv->GetValue();
-	memcpy(output_cbp, &input_cbp, sizeof(CachedBodyPair));
+	// Stage 10A-1: Zero-copy in-place reuse when mInPlaceCacheActive (skips LockFreeHashMap::Create + memcpy!)
+	CachedBodyPair *output_cbp = nullptr;
+	if (!in_place)
+	{
+		BPKeyValue *output_bp_kv = write_cache.Create(ioContactAllocator, body_pair_key, body_pair_hash);
+		if (output_bp_kv == nullptr)
+			return; // Out of cache space
+		output_cbp = &output_bp_kv->GetValue();
+		memcpy(output_cbp, &input_cbp, sizeof(CachedBodyPair));
+	}
 
 	// If there were no contacts, we have handled the contact
 	if (input_cbp.mFirstCachedManifold == ManifoldMap::cInvalidHandle)
@@ -1455,7 +1487,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	float delta_time = mUpdateContext->mStepDeltaTime;
 	Vec3 gravity = mUpdateContext->mPhysicsSystem->GetGravity();
 
-	// Copy manifolds
+	// Copy or reuse manifolds in-place
 	uint32 output_handle = ManifoldMap::cInvalidHandle;
 	uint32 input_handle = input_cbp.mFirstCachedManifold;
 	do
@@ -1463,22 +1495,36 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		JPH_PROFILE("Add Constraint From Cached Manifold");
 
 		// Find the existing manifold
-		const MKeyValue *input_kv = read_cache.FromHandle(input_handle);
+		MKeyValue *live_kv = in_place ? write_cache.FromHandleLive(input_handle) : nullptr;
+		const MKeyValue *input_kv = in_place ? live_kv : read_cache.FromHandle(input_handle);
 		const SubShapeIDPair &input_key = input_kv->GetKey();
 		const CachedManifold &input_cm = input_kv->GetValue();
 		JPH_ASSERT(input_cm.mNumContactPoints > 0); // There should be contact points in this manifold!
 
-		// Create room for manifold in write buffer and copy data
 		uint64 input_hash = input_key.GetHash();
-		MKeyValue *output_kv = write_cache.Create(ioContactAllocator, input_key, input_hash, input_cm.mNumContactPoints);
-		if (output_kv == nullptr)
-			break; // Out of cache space
-		CachedManifold *output_cm = &output_kv->GetValue();
-		memcpy(output_cm, &input_cm, CachedManifold::sGetRequiredTotalSize(input_cm.mNumContactPoints));
+		CachedManifold *output_cm = nullptr;
+		if (in_place)
+		{
+			output_cm = &live_kv->GetValue();
+		}
+		else
+		{
+			// Create room for manifold in write buffer and copy data
+			const bool alloc_max_cap = (mContactListener == nullptr) && ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 1) != 0);
+			MKeyValue *output_kv = alloc_max_cap
+				? write_cache.CreateWithCapacity(ioContactAllocator, input_key, input_hash, input_cm.mNumContactPoints, MaxContactPoints)
+				: write_cache.Create(ioContactAllocator, input_key, input_hash, input_cm.mNumContactPoints);
+			if (output_kv == nullptr)
+				break; // Out of cache space
+			output_cm = &output_kv->GetValue();
+			const uint8 saved_cap = output_cm->mCapacity;
+			memcpy(output_cm, &input_cm, CachedManifold::sGetRequiredTotalSize(input_cm.mNumContactPoints));
+			output_cm->mCapacity = saved_cap;
 
-		// Link the object under the body pairs
-		output_cm->mNextWithSameBodyPair = output_handle;
-		output_handle = write_cache.ToHandle(output_kv);
+			// Link the object under the body pairs
+			output_cm->mNextWithSameBodyPair = output_handle;
+			output_handle = write_cache.ToHandle(output_kv);
+		}
 
 		// Calculate default contact settings
 		ContactSettings settings;
@@ -1602,13 +1648,15 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		}
 
 		// Mark contact as persisted so that we won't fire OnContactRemoved callbacks
-		input_cm.mFlags |= (uint16)CachedManifold::EFlags::ContactPersisted;
+		if (!in_place)
+			input_cm.mFlags |= (uint16)CachedManifold::EFlags::ContactPersisted;
 
 		// Fetch the next manifold
 		input_handle = input_cm.mNextWithSameBodyPair;
 	}
 	while (input_handle != ManifoldMap::cInvalidHandle);
-	output_cbp->mFirstCachedManifold = output_handle;
+	if (!in_place)
+		output_cbp->mFirstCachedManifold = output_handle;
 }
 
 ContactConstraintManager::BodyPairHandle ContactConstraintManager::AddBodyPair(ContactAllocator &ioContactAllocator, const Body &inBody1, const Body &inBody2)
@@ -1626,15 +1674,19 @@ ContactConstraintManager::BodyPairHandle ContactConstraintManager::AddBodyPair(C
 		body2 = &inBody1;
 	}
 
-	// Add an entry
+	// Add or reuse an entry in-place (Stage 10A-1)
 	BodyPair body_pair_key(body1->GetID(), body2->GetID());
 	uint64 body_pair_hash = body_pair_key.GetHash();
-	BPKeyValue *body_pair_kv = mCache[mCacheWriteIdx].Create(ioContactAllocator, body_pair_key, body_pair_hash);
+	ManifoldCache &write_cache = mCache[mCacheWriteIdx];
+	BPKeyValue *body_pair_kv = mInPlaceCacheActive ? write_cache.FindLive(body_pair_key, body_pair_hash) : nullptr;
+	if (body_pair_kv == nullptr)
+		body_pair_kv = write_cache.Create(ioContactAllocator, body_pair_key, body_pair_hash);
 	if (body_pair_kv == nullptr)
 		return nullptr; // Out of cache space
 	CachedBodyPair *cbp = &body_pair_kv->GetValue();
 	cbp->mFirstCachedManifold = ManifoldMap::cInvalidHandle;
 	cbp->mGskOct = 0u;
+	cbp->mSepMargin = 0.0f;
 
 	// Get relative translation
 	Quat inv_r1 = body1->GetRotation().Conjugated();
@@ -1666,6 +1718,13 @@ void ContactConstraintManager::SetBodyPairGskAxis(BodyPairHandle inBodyPairHandl
 	cbp->mGskOct = PlayForgeEncodeOctAxis(axis_canonical);
 }
 
+void ContactConstraintManager::SetBodyPairSepMargin(BodyPairHandle inBodyPairHandle, float inSepMargin)
+{
+	if (inBodyPairHandle == nullptr)
+		return;
+	reinterpret_cast<CachedBodyPair *>(inBodyPairHandle)->mSepMargin = inSepMargin;
+}
+
 template <EMotionType Type1, EMotionType Type2>
 bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &ioContactAllocator, BodyPairHandle inBodyPairHandle, Body &inBody1, Body &inBody2, const ContactManifold &inManifold)
 {
@@ -1678,13 +1737,65 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 	JPH_ASSERT(num_contact_points <= MaxContactPoints);
 	JPH_ASSERT(num_contact_points == (int)inManifold.mRelativeContactPointsOn2.size());
 
-	// Reserve space for new contact cache entry
+	// Reserve space for new contact cache entry (Stage 10A-1: reuse existing CachedManifold in-place when mInPlaceCacheActive!)
 	// Note that for dynamic vs dynamic we always require the first body to have a lower body id to get a consistent key
 	// under which to look up the contact
 	ManifoldCache &write_cache = mCache[mCacheWriteIdx];
-	MKeyValue *new_manifold_kv = write_cache.Create(ioContactAllocator, key, key_hash, num_contact_points);
-	if (new_manifold_kv == nullptr)
-		return false; // Out of cache space
+	const bool in_place = mInPlaceCacheActive;
+	const bool alloc_max_cap = (mContactListener == nullptr) && ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 1) != 0);
+	CachedContactPoint saved_old_pts[MaxContactPoints];
+	const CachedContactPoint *ccp_start = nullptr;
+	const CachedContactPoint *ccp_end = nullptr;
+	MKeyValue *new_manifold_kv = nullptr;
+	bool link_manifold = true;
+	if (in_place)
+	{
+		const uint16 cur_tag = uint16((mInPlaceStepCounter & 0x3FFFu) << 2);
+		MKeyValue *existing_kv = write_cache.FindLive(key, key_hash);
+		if (existing_kv != nullptr)
+		{
+			CachedManifold *existing_cm = &existing_kv->GetValue();
+			const int old_n = min<int>(existing_cm->mNumContactPoints, MaxContactPoints);
+			if (old_n > 0)
+			{
+				memcpy(saved_old_pts, existing_cm->mContactPoints, sizeof(CachedContactPoint) * old_n);
+				ccp_start = saved_old_pts;
+				ccp_end = saved_old_pts + old_n;
+			}
+			const uint16 prev_flags = existing_cm->mFlags.load(memory_order_relaxed);
+			if (existing_cm->mCapacity >= num_contact_points)
+			{
+				new_manifold_kv = existing_kv;
+				existing_cm->mNumContactPoints = uint8(num_contact_points);
+				existing_cm->mFlags.store(uint16(cur_tag | uint16(CachedManifold::EFlags::ContactPersisted)), memory_order_relaxed);
+				// If already linked in this step (rare duplicate subshape), do not re-push onto cbp list (prevents cycle)
+				if ((prev_flags & 0xFFFCu) == cur_tag)
+					link_manifold = false;
+			}
+			else
+			{
+				new_manifold_kv = write_cache.CreateWithCapacity(ioContactAllocator, key, key_hash, num_contact_points, MaxContactPoints);
+				if (new_manifold_kv == nullptr)
+					return false;
+				new_manifold_kv->GetValue().mFlags.store(cur_tag, memory_order_relaxed);
+			}
+		}
+		else
+		{
+			new_manifold_kv = write_cache.CreateWithCapacity(ioContactAllocator, key, key_hash, num_contact_points, MaxContactPoints);
+			if (new_manifold_kv == nullptr)
+				return false;
+			new_manifold_kv->GetValue().mFlags.store(cur_tag, memory_order_relaxed);
+		}
+	}
+	else
+	{
+		new_manifold_kv = alloc_max_cap
+			? write_cache.CreateWithCapacity(ioContactAllocator, key, key_hash, num_contact_points, MaxContactPoints)
+			: write_cache.Create(ioContactAllocator, key, key_hash, num_contact_points);
+		if (new_manifold_kv == nullptr)
+			return false; // Out of cache space
+	}
 	CachedManifold *new_manifold = &new_manifold_kv->GetValue();
 
 	// Transform the world space normal to the space of body 2 (this is usually the static body)
@@ -1706,34 +1817,31 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 	}
 	settings.mIsSensor = inBody1.IsSensor() || inBody2.IsSensor();
 
-	// Get the contact points for the old cache entry
-	const ManifoldCache &read_cache = mCache[mCacheWriteIdx ^ 1];
-	const MKeyValue *old_manifold_kv = read_cache.Find(key, key_hash);
-	const CachedContactPoint *ccp_start;
-	const CachedContactPoint *ccp_end;
-	if (old_manifold_kv != nullptr)
+	// Get the contact points for the old cache entry (in-place mode already fetched them above!)
+	if (!in_place)
 	{
-		// Call point persisted listener
-		if (mContactListener != nullptr)
-			mContactListener->OnContactPersisted(inBody1, inBody2, inManifold, settings);
+		const ManifoldCache &read_cache = mCache[mCacheWriteIdx ^ 1];
+		const MKeyValue *old_manifold_kv = read_cache.Find(key, key_hash);
+		if (old_manifold_kv != nullptr)
+		{
+			// Call point persisted listener
+			if (mContactListener != nullptr)
+				mContactListener->OnContactPersisted(inBody1, inBody2, inManifold, settings);
 
-		// Fetch the contact points from the old manifold
-		const CachedManifold *old_manifold = &old_manifold_kv->GetValue();
-		ccp_start = old_manifold->mContactPoints;
-		ccp_end = ccp_start + old_manifold->mNumContactPoints;
+			// Fetch the contact points from the old manifold
+			const CachedManifold *old_manifold = &old_manifold_kv->GetValue();
+			ccp_start = old_manifold->mContactPoints;
+			ccp_end = ccp_start + old_manifold->mNumContactPoints;
 
-		// Mark contact as persisted so that we won't fire OnContactRemoved callbacks
-		old_manifold->mFlags |= (uint16)CachedManifold::EFlags::ContactPersisted;
-	}
-	else
-	{
-		// Call point added listener
-		if (mContactListener != nullptr)
-			mContactListener->OnContactAdded(inBody1, inBody2, inManifold, settings);
-
-		// No contact points available from old manifold
-		ccp_start = nullptr;
-		ccp_end = nullptr;
+			// Mark contact as persisted so that we won't fire OnContactRemoved callbacks
+			old_manifold->mFlags |= (uint16)CachedManifold::EFlags::ContactPersisted;
+		}
+		else
+		{
+			// Call point added listener
+			if (mContactListener != nullptr)
+				mContactListener->OnContactAdded(inBody1, inBody2, inManifold, settings);
+		}
 	}
 
 	// Get inverse transform for body 1
@@ -1912,9 +2020,12 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 	}
 
 	// Store cached contact point in body pair cache
-	CachedBodyPair *cbp = reinterpret_cast<CachedBodyPair *>(inBodyPairHandle);
-	new_manifold->mNextWithSameBodyPair = cbp->mFirstCachedManifold;
-	cbp->mFirstCachedManifold = write_cache.ToHandle(new_manifold_kv);
+	if (link_manifold)
+	{
+		CachedBodyPair *cbp = reinterpret_cast<CachedBodyPair *>(inBodyPairHandle);
+		new_manifold->mNextWithSameBodyPair = cbp->mFirstCachedManifold;
+		cbp->mFirstCachedManifold = write_cache.ToHandle(new_manifold_kv);
+	}
 
 	// A contact constraint was added
 	return contact_constraint_created;
@@ -2240,14 +2351,35 @@ void ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCal
 {
 	JPH_PROFILE_FUNCTION();
 
+	// Stage 10A-1: Zero-copy in-place persistent ManifoldCache when no contact listener is attached.
+	// Stay in-place across steps (zero LockFreeHashMap::Create / memcpy on cache hits!) until buckets need growth or allocator hits 75%.
+	const bool want_in_place = (mContactListener == nullptr) && ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 1) != 0);
+	if (want_in_place)
+	{
+		ManifoldCache &cur_cache = mCache[mCacheWriteIdx];
+		const bool need_grow_buckets = (inExpectedNumBodyPairs > cur_cache.GetNumBodyPairBuckets())
+			|| (inExpectedNumManifolds > cur_cache.GetNumManifoldBuckets());
+		const bool near_full = (cur_cache.GetNumUsedBytes() >= (cur_cache.GetMaxBytes() * 3u) / 4u);
+		if (!need_grow_buckets && !near_full)
+		{
+			mInPlaceCacheActive = true;
+			mInPlaceStepCounter = (mInPlaceStepCounter + 1u) & 0x3FFFu;
+			if (mInPlaceStepCounter == 0u)
+				mInPlaceStepCounter = 1u;
+			return;
+		}
+		// Swap once to freshly sized / compacted other buffer; next step migrates live pairs and resumes in-place.
+		mInPlaceCacheActive = false;
+	}
+	else
+	{
+		mInPlaceCacheActive = false;
+	}
+
 #ifdef JPH_ENABLE_ASSERTS
 	// Mark cache as finalized
 	ManifoldCache &old_write_cache = mCache[mCacheWriteIdx];
 	old_write_cache.Finalize();
-
-	// Check that the count of body pairs and manifolds that we tracked outside of the cache (to avoid contention on an atomic) is correct
-	JPH_ASSERT(old_write_cache.GetNumBodyPairs() == inExpectedNumBodyPairs);
-	JPH_ASSERT(old_write_cache.GetNumManifolds() == inExpectedNumManifolds);
 #endif
 
 	// Buffers are now complete, make write buffer the read buffer
@@ -2264,20 +2396,25 @@ void ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCal
 	old_read_cache.Clear();
 
 	// Use the amount of contacts from the last iteration to determine the amount of buckets to use in the hash map for the next iteration
-	old_read_cache.Prepare(inExpectedNumBodyPairs, inExpectedNumManifolds);
+	// Give 2x bucket headroom when preparing for in-place persistent reuse so chain length stays < 0.5
+	const uint prep_bp = want_in_place ? max(inExpectedNumBodyPairs * 2u, 4096u) : inExpectedNumBodyPairs;
+	const uint prep_mf = want_in_place ? max(inExpectedNumManifolds * 2u, 4096u) : inExpectedNumManifolds;
+	old_read_cache.Prepare(prep_bp, prep_mf);
 }
 
 bool ContactConstraintManager::WereBodiesInContact(const BodyID &inBody1ID, const BodyID &inBody2ID) const
 {
 	// The body pair needs to be in the cache and it needs to have a manifold (otherwise it's just a record indicating that there are no collisions)
-	const ManifoldCache &read_cache = mCache[mCacheWriteIdx ^ 1];
+	const ManifoldCache &read_cache = mCache[mInPlaceCacheActive ? mCacheWriteIdx : (mCacheWriteIdx ^ 1)];
 	BodyPair key;
 	if (inBody1ID < inBody2ID)
 		key = BodyPair(inBody1ID, inBody2ID);
 	else
 		key = BodyPair(inBody2ID, inBody1ID);
 	uint64 key_hash = key.GetHash();
-	const BPKeyValue *kv = read_cache.Find(key, key_hash);
+	const BPKeyValue *kv = mInPlaceCacheActive
+		? const_cast<ManifoldCache &>(read_cache).FindLive(key, key_hash)
+		: read_cache.Find(key, key_hash);
 	return kv != nullptr && kv->GetValue().mFirstCachedManifold != ManifoldMap::cInvalidHandle;
 }
 
@@ -5304,11 +5441,12 @@ void ContactConstraintManager::FinishConstraintBuffer()
 
 void ContactConstraintManager::SaveState(StateRecorder &inStream, const StateRecorderFilter *inFilter) const
 {
-	mCache[mCacheWriteIdx ^ 1].SaveState(inStream, inFilter);
+	mCache[mInPlaceCacheActive ? mCacheWriteIdx : (mCacheWriteIdx ^ 1)].SaveState(inStream, inFilter);
 }
 
 bool ContactConstraintManager::RestoreState(StateRecorder &inStream, const StateRecorderFilter *inFilter)
 {
+	mInPlaceCacheActive = false;
 	bool success = mCache[mCacheWriteIdx].RestoreState(mCache[mCacheWriteIdx ^ 1], inStream, inFilter);
 
 	// If this is the last part, the cache is finalized
