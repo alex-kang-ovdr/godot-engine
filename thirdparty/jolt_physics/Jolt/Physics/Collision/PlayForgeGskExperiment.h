@@ -4,6 +4,7 @@
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Math/Vec3.h>
+#include <Jolt/Math/Vec4.h>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -115,6 +116,28 @@ JPH_INLINE float PlayForgeFastRsqrt(float inX) {
 	return vget_lane_f32(r, 0);
 #else
 	return 1.0f / std::sqrt(inX > 1.0e-30f ? inX : 1.0e-30f);
+#endif
+}
+
+// Stage 11D: Fast 4-lane 1/x with 1 Newton-Raphson refinement (~23-bit IEEE precision, 4 cycles vs 14-cycle divps)
+JPH_INLINE Vec4 PlayForgeFastRcp4(Vec4Arg inV) {
+#if defined(JPH_USE_SSE)
+	__m128 v = inV.mValue;
+	__m128 r = _mm_rcp_ps(v);
+#if defined(JPH_USE_FMADD)
+	r = _mm_mul_ps(r, _mm_fnmadd_ps(v, r, _mm_set1_ps(2.0f)));
+#else
+	r = _mm_mul_ps(r, _mm_sub_ps(_mm_set1_ps(2.0f), _mm_mul_ps(v, r)));
+#endif
+	return Vec4(r);
+#elif defined(__aarch64__) && defined(JPH_USE_NEON)
+	float32x4_t v = inV.mValue;
+	float32x4_t r = vrecpeq_f32(v);
+	r = vmulq_f32(r, vrecpsq_f32(v, r));
+	r = vmulq_f32(r, vrecpsq_f32(v, r));
+	return Vec4(r);
+#else
+	return Vec4::sReplicate(1.0f) / inV;
 #endif
 }
 
@@ -277,8 +300,8 @@ inline std::atomic<int> g_playforge_stage10_flags { 63 };
 // bit 0 (1):  11A  Direct stackless ConvexHull-vs-Sphere & ConvexHull-vs-Capsule colliders + raised Step 3 face-SAT cap (#44)
 // bit 1 (2):  11B  ConvexHull precomputed bounding-capsule O(1) reject + rotating high-aspect cache-probe/write skip (#42)
 // bit 2 (4):  11C  Parallel mega-island CheckSleepAndUpdateBounds + fast Box-Box face-face clip (#41)
-// bit 3 (8):  11D  Static-relative resting CachedManifold Jacobian reuse (#34)
-inline std::atomic<int> g_playforge_stage11_flags { 7 };
+// bit 3 (8):  11D  Fast rotation-only contact setup + PlayForgeFastRcp4 + zero-memset SIMD iso batch packing (#34, #41)
+inline std::atomic<int> g_playforge_stage11_flags { 15 };
 
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };

@@ -1104,9 +1104,11 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 		{
 			if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 32) != 0)
 			{
-				// Stage 9B-3: Hoisted body state + single 4-lane SIMD reciprocal per contact point (replaces 4x scalar divs & repeated MP loads)
+				// Stage 9B-3 / Stage 11D: Hoisted body state + rotation-only 3x3 point transform + 4-lane NR rcp
 				const RVec3 com1 = inBody1.GetCenterOfMassPosition();
 				const RVec3 com2 = inBody2.GetCenterOfMassPosition();
+				const Vec3 d_com = Vec3(com2 - com1);
+				const bool use_stage11d = (g_playforge_stage11_flags.load(std::memory_order_relaxed) & 8) != 0;
 				const MotionProperties *mp1 = (Type1 != EMotionType::Static) ? inBody1.GetMotionPropertiesUnchecked() : nullptr;
 				const MotionProperties *mp2 = (Type2 != EMotionType::Static) ? inBody2.GetMotionPropertiesUnchecked() : nullptr;
 				const Vec3 v1 = (Type1 != EMotionType::Static) ? mp1->GetLinearVelocity() : Vec3::sZero();
@@ -1123,13 +1125,25 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 
 				for (WorldContactPoint &wcp : ioConstraint.mContactPoints)
 				{
-					const RVec3 p1 = inTransformBody1 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition1);
-					const RVec3 p2 = inTransformBody2 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition2);
-					const RVec3 p = 0.5_r * (p1 + p2);
-					const Vec3 r1 = Vec3(p - com1);
-					const Vec3 r2 = Vec3(p - com2);
-
-					const float penetration = Vec3(p1 - p2).Dot(ws_normal);
+					Vec3 r1, r2;
+					float penetration;
+					if (use_stage11d)
+					{
+						const Vec3 v1_rel = inTransformBody1.Multiply3x3(Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition1));
+						const Vec3 v2_rel = d_com + inTransformBody2.Multiply3x3(Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition2));
+						r1 = 0.5f * (v1_rel + v2_rel);
+						r2 = r1 - d_com;
+						penetration = (v1_rel - v2_rel).Dot(ws_normal);
+					}
+					else
+					{
+						const RVec3 p1 = inTransformBody1 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition1);
+						const RVec3 p2 = inTransformBody2 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition2);
+						const RVec3 p = 0.5_r * (p1 + p2);
+						r1 = Vec3(p - com1);
+						r2 = Vec3(p - com2);
+						penetration = Vec3(p1 - p2).Dot(ws_normal);
+					}
 					const float spec_bias = max(0.0f, -penetration * inv_dt);
 					float normal_bias = spec_bias;
 					if (has_restitution)
@@ -1221,9 +1235,9 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 							}
 						}
 
-						// Single 4-lane SIMD division for all 3 effective masses!
+						// Single 4-lane SIMD reciprocal (Stage 11D: 4-cycle NR rcp vs 14-cycle divps)
 						const Vec4 inv_v(inv_eff_n, inv_eff_f1, inv_eff_f2, 1.0f);
-						const Vec4 eff_v = Vec4::sReplicate(1.0f) / inv_v;
+						const Vec4 eff_v = use_stage11d ? PlayForgeFastRcp4(inv_v) : (Vec4::sReplicate(1.0f) / inv_v);
 
 						if (inv_eff_n == 0.0f) wcp.mNonPenetrationConstraint.Deactivate();
 						else
@@ -1560,8 +1574,11 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		}
 		settings.mIsSensor = body1->IsSensor() || body2->IsSensor();
 
-		// Calculate world space contact normal (keep .Normalized() to guarantee clean W-lane & exact unit length)
-		Vec3 world_space_normal = transform_body2.Multiply3x3(Vec3::sLoadFloat3Unsafe(output_cm->mContactNormal)).Normalized();
+		// Calculate world space contact normal (Stage 11D: skip sqrt+div Normalized() when already unit-length!)
+		const bool use_stage11d = (g_playforge_stage11_flags.load(std::memory_order_relaxed) & 8) != 0;
+		Vec3 world_space_normal = transform_body2.Multiply3x3(Vec3::sLoadFloat3Unsafe(output_cm->mContactNormal));
+		if (!use_stage11d || abs(world_space_normal.LengthSq() - 1.0f) > 1.0e-3f)
+			world_space_normal = world_space_normal.Normalized();
 
 		// Call contact listener to update settings
 		if (mContactListener != nullptr)
@@ -1620,7 +1637,10 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			ioContactAllocator.mNumContactPoints += output_cm->mNumContactPoints;
 
 			ContactConstraint &constraint = mConstraints[constraint_idx];
-			new (&constraint) ContactConstraint();
+			if (use_stage11d)
+				new (&constraint.mContactPoints) WorldContactPoints();
+			else
+				new (&constraint) ContactConstraint();
 			constraint.mBody1 = body1;
 			constraint.mBody2 = body2;
 			constraint.mSortKey = input_hash;
@@ -3335,7 +3355,26 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 					batch.hasFriction = 0;
 
 					PlayForgeSimdPointIso *bpts = mSimdIsoPoints.data() + iso_p_cur;
-					std::memset(bpts, 0, sizeof(PlayForgeSimdPointIso) * max_np);
+					bool need_zero_bpts = true;
+					if ((g_playforge_stage11_flags.load(std::memory_order_relaxed) & 8) != 0)
+					{
+						// Stage 11D: Skip 3.2KB dead zero-store memset when all 8 lanes fill every point & friction field
+						bool all_full = true;
+						for (uint32 lane = 0; lane < cSimdW; ++lane)
+						{
+							const uint32 k = iso_groups[g][lane];
+							const ContactConstraint &src = mConstraints[orig_idx[k]];
+							const SolverVelHeader &hdr = hdr_out[k];
+							if (hdr.mMotionPairType != 0 || uint32(src.mContactPoints.size()) != max_np || src.mCombinedFriction <= 0.0f)
+							{
+								all_full = false;
+								break;
+							}
+						}
+						need_zero_bpts = !all_full;
+					}
+					if (need_zero_bpts)
+						std::memset(bpts, 0, sizeof(PlayForgeSimdPointIso) * max_np);
 
 					for (uint32 lane = 0; lane < cSimdW; ++lane)
 					{
