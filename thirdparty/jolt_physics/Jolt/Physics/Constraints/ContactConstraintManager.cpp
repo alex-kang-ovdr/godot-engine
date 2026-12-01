@@ -48,7 +48,7 @@ void ContactConstraintManager::WorldContactPoint::CalculateNonPenetrationConstra
 }
 
 template <EMotionType Type1, EMotionType Type2>
-JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, Mat44Arg inInvI1, Mat44Arg inInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution)
+JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, Mat44Arg inInvI1, Mat44Arg inInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop, float inBaumgarteRate)
 {
 	JPH_DET_LOG("TemplatedCalculateFrictionAndNonPenetrationConstraintProperties: p1: " << inWorldSpacePosition1 << " p2: " << inWorldSpacePosition2
 		<< " normal: " << inWorldSpaceNormal << " tangent1: " << inWorldSpaceTangent1 << " tangent2: " << inWorldSpaceTangent2
@@ -143,6 +143,13 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 		normal_velocity_bias = speculative_contact_velocity_bias;
 	}
 
+	// Stage 10B-1: Velocity-level Baumgarte penetration stabilization (clamped to prevent popping)
+	if (inBaumgarteRate > 0.0f && penetration > inBaumgartePenSlop)
+	{
+		const float baumgarte_vel = min((penetration - inBaumgartePenSlop) * inBaumgarteRate, 2.0f);
+		normal_velocity_bias = min(normal_velocity_bias, -baumgarte_vel);
+	}
+
 	mNonPenetrationConstraint.TemplatedCalculateConstraintProperties<Type1, Type2>(inInvM1, inInvI1, r1, inInvM2, inInvI2, r2, inWorldSpaceNormal, normal_velocity_bias);
 
 	// Calculate friction part
@@ -171,7 +178,7 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 }
 
 template <EMotionType Type1, EMotionType Type2>
-JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, float inIsoInvI1, float inIsoInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution)
+JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, float inIsoInvI1, float inIsoInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop, float inBaumgarteRate)
 {
 	RVec3 p = 0.5_r * (inWorldSpacePosition1 + inWorldSpacePosition2);
 	Vec3 r1 = Vec3(p - inBody1.GetCenterOfMassPosition());
@@ -221,6 +228,13 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 	else
 	{
 		normal_velocity_bias = speculative_contact_velocity_bias;
+	}
+
+	// Stage 10B-1: Velocity-level Baumgarte penetration stabilization (clamped to prevent popping)
+	if (inBaumgarteRate > 0.0f && penetration > inBaumgartePenSlop)
+	{
+		const float baumgarte_vel = min((penetration - inBaumgartePenSlop) * inBaumgarteRate, 2.0f);
+		normal_velocity_bias = min(normal_velocity_bias, -baumgarte_vel);
 	}
 
 	mNonPenetrationConstraint.TemplatedCalculateConstraintPropertiesIso<Type1, Type2>(inInvM1, inIsoInvI1, r1, inInvM2, inIsoInvI2, r2, inWorldSpaceNormal, normal_velocity_bias);
@@ -1067,6 +1081,9 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 	ioConstraint.GetTangents(t1, t2);
 	Vec3 ws_normal = ioConstraint.GetWorldSpaceNormal();
 	float min_velocity_for_restitution = mPhysicsSettings.mMinVelocityForRestitution;
+	const bool stage10_baumgarte = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0;
+	const float pf_pen_slop = mPhysicsSettings.mPenetrationSlop;
+	const float pf_baumgarte_rate = stage10_baumgarte ? (mPhysicsSettings.mBaumgarte / inDeltaTime) : 0.0f;
 
 	// Stage 8C-2: Isotropic scalar-invI fast-path (eliminates 2x GetInverseInertiaForRotation + 24x Multiply3x3 per contact)
 	if ((g_playforge_stage8_flags.load(std::memory_order_relaxed) & 32) != 0)
@@ -1141,6 +1158,11 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 							const float fdv = min(0.0f, rel_acc.Dot(ws_normal) * inDeltaTime);
 							normal_bias = inSettings.mCombinedRestitution * (nv - fdv);
 						}
+					}
+					if (pf_baumgarte_rate > 0.0f && penetration > pf_pen_slop)
+					{
+						const float baumgarte_vel = min((penetration - pf_pen_slop) * pf_baumgarte_rate, 2.0f);
+						normal_bias = min(normal_bias, -baumgarte_vel);
 					}
 
 					// Normal Jacobian
@@ -1249,7 +1271,7 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 			{
 				RVec3 p1 = inTransformBody1 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition1);
 				RVec3 p2 = inTransformBody2 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition2);
-				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso<Type1, Type2>(inDeltaTime, inGravity, inBody1, inBody2, ioConstraint.mInvMass1, ioConstraint.mInvMass2, iso1, iso2, p1, p2, ws_normal, t1, t2, inSettings, min_velocity_for_restitution);
+				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso<Type1, Type2>(inDeltaTime, inGravity, inBody1, inBody2, ioConstraint.mInvMass1, ioConstraint.mInvMass2, iso1, iso2, p1, p2, ws_normal, t1, t2, inSettings, min_velocity_for_restitution, pf_pen_slop, pf_baumgarte_rate);
 			}
 			return;
 		}
@@ -1283,7 +1305,7 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 	{
 		RVec3 p1 = inTransformBody1 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition1);
 		RVec3 p2 = inTransformBody2 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition2);
-		wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<Type1, Type2>(inDeltaTime, inGravity, inBody1, inBody2, ioConstraint.mInvMass1, ioConstraint.mInvMass2, inv_i1, inv_i2, p1, p2, ws_normal, t1, t2, inSettings, min_velocity_for_restitution);
+		wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<Type1, Type2>(inDeltaTime, inGravity, inBody1, inBody2, ioConstraint.mInvMass1, ioConstraint.mInvMass2, inv_i1, inv_i2, p1, p2, ws_normal, t1, t2, inSettings, min_velocity_for_restitution, pf_pen_slop, pf_baumgarte_rate);
 	}
 }
 
@@ -1386,6 +1408,9 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	if (kv == nullptr)
 		return;
 	const CachedBodyPair &input_cbp = kv->GetValue();
+	// Stage 10A-1: Reject stale entries that were not active on the immediately preceding step (100% double-buffer parity!)
+	if (in_place && input_cbp.mStepTag != (mInPlaceStepCounter - 1u))
+		return;
 
 	// Stage 9B-3: Defer octahedral GSK warm-axis decode + Quat multiply until cache MISS (avoids 8500+ wasted decodes/frame on resting piles!)
 	const int gsk_mode = g_playforge_gsk_mode.load(std::memory_order_relaxed);
@@ -1430,29 +1455,16 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		&& (cos_half >= mPhysicsSettings.mBodyPairCacheCosMaxDeltaRotationDiv2);
 
 	const bool use_stage10_margin = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 2) != 0;
-	if (!cache_valid && use_stage10_margin)
+	if (!cache_valid && use_stage10_margin && input_cbp.mFirstCachedManifold == ManifoldMap::cInvalidHandle && input_cbp.mSepMargin > 0.0f)
 	{
-		if (input_cbp.mFirstCachedManifold == ManifoldMap::cInvalidHandle)
-		{
-			// Stage 10A-2: Exact conservative separating-distance check (zero false negatives: |dp| + 2*R2*sin(dtheta/2) < mSepMargin)
-			if (input_cbp.mSepMargin > 0.0f)
-			{
-				const float r2_sq = body2->GetWorldSpaceBounds().GetExtent().LengthSq();
-				const float rot_disp_sq = 4.0f * r2_sq * max(0.0f, 1.0f - cos_half * cos_half);
-				const float margin = input_cbp.mSepMargin;
-				if (2.0f * (dp_sq + rot_disp_sq) < margin * margin * 0.90f)
-					cache_valid = true;
-			}
-		}
-		else if (dp_sq <= Square(0.004f) && cos_half >= 0.9996573249755573f) // 4 mm & 3 degrees for persistent 3-4pt face manifolds
-		{
-			const MKeyValue *first_mv = in_place
-				? write_cache.FromHandleLive(input_cbp.mFirstCachedManifold)
-				: read_cache.FromHandle(input_cbp.mFirstCachedManifold);
-			const CachedManifold &first_cm = first_mv->GetValue();
-			if (first_cm.mNumContactPoints >= 3 && first_cm.mNextWithSameBodyPair == ManifoldMap::cInvalidHandle)
-				cache_valid = true;
-		}
+		// Stage 10A-2: Exact conservative separating-distance check for cached misses (zero false negatives: |dp| + 2*R2*sin(dtheta/2) < mSepMargin)
+		const AABox &b2_bounds = body2->GetWorldSpaceBounds();
+		const Vec3 com_off = Vec3(b2_bounds.GetCenter() - body2->GetCenterOfMassPosition()).Abs();
+		const float r2_sq = (b2_bounds.GetExtent() + com_off).LengthSq();
+		const float rot_disp_sq = 4.0f * r2_sq * max(0.0f, 1.0f - cos_half * cos_half);
+		const float margin = input_cbp.mSepMargin;
+		if (2.0f * (dp_sq + rot_disp_sq) < margin * margin * 0.90f)
+			cache_valid = true;
 	}
 
 	if (!cache_valid)
@@ -1473,6 +1485,11 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			return; // Out of cache space
 		output_cbp = &output_bp_kv->GetValue();
 		memcpy(output_cbp, &input_cbp, sizeof(CachedBodyPair));
+		output_cbp->mStepTag = mInPlaceStepCounter;
+	}
+	else
+	{
+		const_cast<CachedBodyPair &>(input_cbp).mStepTag = mInPlaceStepCounter;
 	}
 
 	// If there were no contacts, we have handled the contact
@@ -1488,6 +1505,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	Vec3 gravity = mUpdateContext->mPhysicsSystem->GetGravity();
 
 	// Copy or reuse manifolds in-place
+	const uint16 cur_mf_tag = uint16((mInPlaceStepCounter & 0x3FFFu) << 2);
 	uint32 output_handle = ManifoldMap::cInvalidHandle;
 	uint32 input_handle = input_cbp.mFirstCachedManifold;
 	do
@@ -1506,6 +1524,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		if (in_place)
 		{
 			output_cm = &live_kv->GetValue();
+			output_cm->mFlags.store(uint16(cur_mf_tag | uint16(CachedManifold::EFlags::ContactPersisted)), memory_order_relaxed);
 		}
 		else
 		{
@@ -1520,6 +1539,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			const uint8 saved_cap = output_cm->mCapacity;
 			memcpy(output_cm, &input_cm, CachedManifold::sGetRequiredTotalSize(input_cm.mNumContactPoints));
 			output_cm->mCapacity = saved_cap;
+			output_cm->mFlags.store(cur_mf_tag, memory_order_relaxed);
 
 			// Link the object under the body pairs
 			output_cm->mNextWithSameBodyPair = output_handle;
@@ -1687,6 +1707,7 @@ ContactConstraintManager::BodyPairHandle ContactConstraintManager::AddBodyPair(C
 	cbp->mFirstCachedManifold = ManifoldMap::cInvalidHandle;
 	cbp->mGskOct = 0u;
 	cbp->mSepMargin = 0.0f;
+	cbp->mStepTag = mInPlaceStepCounter;
 
 	// Get relative translation
 	Quat inv_r1 = body1->GetRotation().Conjugated();
@@ -1748,21 +1769,26 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 	const CachedContactPoint *ccp_end = nullptr;
 	MKeyValue *new_manifold_kv = nullptr;
 	bool link_manifold = true;
+	const uint16 cur_tag = uint16((mInPlaceStepCounter & 0x3FFFu) << 2);
+	const uint16 prev_tag = uint16(((mInPlaceStepCounter - 1u) & 0x3FFFu) << 2);
 	if (in_place)
 	{
-		const uint16 cur_tag = uint16((mInPlaceStepCounter & 0x3FFFu) << 2);
 		MKeyValue *existing_kv = write_cache.FindLive(key, key_hash);
 		if (existing_kv != nullptr)
 		{
 			CachedManifold *existing_cm = &existing_kv->GetValue();
-			const int old_n = min<int>(existing_cm->mNumContactPoints, MaxContactPoints);
-			if (old_n > 0)
-			{
-				memcpy(saved_old_pts, existing_cm->mContactPoints, sizeof(CachedContactPoint) * old_n);
-				ccp_start = saved_old_pts;
-				ccp_end = saved_old_pts + old_n;
-			}
 			const uint16 prev_flags = existing_cm->mFlags.load(memory_order_relaxed);
+			// Only inherit warm-start impulses if this manifold was active on the immediately preceding step (zero stale lambda leaks!)
+			if ((prev_flags & 0xFFFCu) == prev_tag)
+			{
+				const int old_n = min<int>(existing_cm->mNumContactPoints, MaxContactPoints);
+				if (old_n > 0)
+				{
+					memcpy(saved_old_pts, existing_cm->mContactPoints, sizeof(CachedContactPoint) * old_n);
+					ccp_start = saved_old_pts;
+					ccp_end = saved_old_pts + old_n;
+				}
+			}
 			if (existing_cm->mCapacity >= num_contact_points)
 			{
 				new_manifold_kv = existing_kv;
@@ -1795,6 +1821,7 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 			: write_cache.Create(ioContactAllocator, key, key_hash, num_contact_points);
 		if (new_manifold_kv == nullptr)
 			return false; // Out of cache space
+		new_manifold_kv->GetValue().mFlags.store(cur_tag, memory_order_relaxed);
 	}
 	CachedManifold *new_manifold = &new_manifold_kv->GetValue();
 
@@ -2354,18 +2381,20 @@ void ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCal
 	// Stage 10A-1: Zero-copy in-place persistent ManifoldCache when no contact listener is attached.
 	// Stay in-place across steps (zero LockFreeHashMap::Create / memcpy on cache hits!) until buckets need growth or allocator hits 75%.
 	const bool want_in_place = (mContactListener == nullptr) && ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 1) != 0);
+	++mInPlaceStepCounter;
+	if (mInPlaceStepCounter == 0u)
+		mInPlaceStepCounter = 1u;
 	if (want_in_place)
 	{
 		ManifoldCache &cur_cache = mCache[mCacheWriteIdx];
 		const bool need_grow_buckets = (inExpectedNumBodyPairs > cur_cache.GetNumBodyPairBuckets())
 			|| (inExpectedNumManifolds > cur_cache.GetNumManifoldBuckets());
 		const bool near_full = (cur_cache.GetNumUsedBytes() >= (cur_cache.GetMaxBytes() * 3u) / 4u);
-		if (!need_grow_buckets && !near_full)
+		// Force a clean compaction swap once every 16,384 steps so 14-bit manifold tags never alias stale entries
+		const bool tag_wrap = ((mInPlaceStepCounter & 0x3FFFu) == 0u);
+		if (!need_grow_buckets && !near_full && !tag_wrap)
 		{
 			mInPlaceCacheActive = true;
-			mInPlaceStepCounter = (mInPlaceStepCounter + 1u) & 0x3FFFu;
-			if (mInPlaceStepCounter == 0u)
-				mInPlaceStepCounter = 1u;
 			return;
 		}
 		// Swap once to freshly sized / compacted other buffer; next step migrates live pairs and resumes in-place.
@@ -2415,7 +2444,11 @@ bool ContactConstraintManager::WereBodiesInContact(const BodyID &inBody1ID, cons
 	const BPKeyValue *kv = mInPlaceCacheActive
 		? const_cast<ManifoldCache &>(read_cache).FindLive(key, key_hash)
 		: read_cache.Find(key, key_hash);
-	return kv != nullptr && kv->GetValue().mFirstCachedManifold != ManifoldMap::cInvalidHandle;
+	if (kv == nullptr)
+		return false;
+	if (mInPlaceCacheActive && kv->GetValue().mStepTag != (mInPlaceStepCounter - 1u))
+		return false;
+	return kv->GetValue().mFirstCachedManifold != ManifoldMap::cInvalidHandle;
 }
 
 template <EMotionType Type1, EMotionType Type2>
@@ -4070,7 +4103,7 @@ bool ContactConstraintManager::SolveSmallContactIslandVelocity(const uint32 *inC
 			v2 = sb2.mLinearVelocity;
 			w2 = sb2.mAngularVelocity;
 		}
-		ioStepsCalculator.Finalize();
+		ioStepsCalculator.Finalize(true);
 		const uint num_vel_steps = ioStepsCalculator.GetNumVelocitySteps();
 
 		const Vec3 ws_normal = src.GetWorldSpaceNormal();
@@ -4379,7 +4412,7 @@ bool ContactConstraintManager::SolveSmallContactIslandVelocity(const uint32 *inC
 		pt_cur += np;
 	}
 
-	ioStepsCalculator.Finalize();
+	ioStepsCalculator.Finalize(true);
 	const uint num_vel_steps = ioStepsCalculator.GetNumVelocitySteps();
 
 	for (uint step = 0; step < num_vel_steps; ++step)

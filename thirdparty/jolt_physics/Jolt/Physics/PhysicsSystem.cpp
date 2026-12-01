@@ -2551,7 +2551,7 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 					// We didn't create a split, just run the solver now for this entire island. Begin by warm starting.
 					ConstraintManager::sWarmStartVelocityConstraints(active_constraints, constraints_begin, constraints_end, warm_start_impulse_ratio, steps_calculator);
 					mContactManager.WarmStartVelocityConstraints(contacts_begin, contacts_end, warm_start_impulse_ratio, steps_calculator);
-					steps_calculator.Finalize();
+					steps_calculator.Finalize(!has_constraints);
 
 					// Store the number of position steps for later
 					mIslandBuilder.SetNumPositionSteps(island_idx, steps_calculator.GetNumPositionSteps());
@@ -3781,6 +3781,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 	const bool batch_aabb = (stage5_flags & 4) != 0;
 	const bool use_sticky_affinity = (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 512) != 0;
 	const bool use_batch_island_claim = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 4) != 0;
+	const bool use_stage10_baumgarte = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0;
 	const uint32 num_total_islands = mIslandBuilder.GetNumIslands();
 	uint32 batch_island_cur = 0, batch_island_end = 0;
 	const uint max_concurrency = uint(max(1, ioContext->GetMaxConcurrency()));
@@ -3881,13 +3882,18 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 
 			// Get iterators for this island
 			uint32 *constraints_begin, *constraints_end, *contacts_begin, *contacts_end;
-			mIslandBuilder.GetConstraintsInIsland(island_idx, constraints_begin, constraints_end);
+			const bool has_constraints = mIslandBuilder.GetConstraintsInIsland(island_idx, constraints_begin, constraints_end);
 			mIslandBuilder.GetContactsInIsland(island_idx, contacts_begin, contacts_end);
+
+			// Stage 10B-1: Pure-contact islands use velocity-level Baumgarte stabilization and skip NGS position passes,
+			// so even large pure-contact islands bypass LargeIslandSplitter's position phase and run CheckSleepAndUpdateBounds directly here.
+			const bool skip_pure_contact_pos = use_stage10_baumgarte && !has_constraints;
 
 			// If this island is a large island, it will be picked up as a batch and we don't need to do anything here
 			uint num_items = uint(constraints_end - constraints_begin) + uint(contacts_end - contacts_begin);
 			if (mPhysicsSettings.mUseLargeIslandSplitter
-				&& num_items >= LargeIslandSplitter::cLargeIslandTreshold)
+				&& num_items >= LargeIslandSplitter::cLargeIslandTreshold
+				&& !skip_pure_contact_pos)
 				continue;
 
 		#ifdef JPH_TRACK_SIMULATION_STATS
@@ -3895,7 +3901,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		#endif
 
 			// Check if this island needs solving
-			if (num_items > 0)
+			if (num_items > 0 && !skip_pure_contact_pos)
 			{
 				// Iterate
 				uint num_position_steps = mIslandBuilder.GetNumPositionSteps(island_idx);

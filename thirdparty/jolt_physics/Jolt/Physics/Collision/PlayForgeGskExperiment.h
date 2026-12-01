@@ -267,11 +267,12 @@ inline std::atomic<int> g_playforge_stage9_flags { 511 };
 // PlayForge Stage 10 Havok-gap-closing optimization bitmask (env PLAYFORGE_JOLT_STAGE10):
 // bit 0 (1):  10A-1 Zero-copy in-place persistent ManifoldCache (eliminates double-buffered hash copy on cache hits & steady-state contacts)
 // bit 1 (2):  10A-2 Exact conservative separating-distance margin (mSepMargin) + SIMD 9-edge Box-Box SAT + persistent 3-4pt manifold tracking
-// bit 2 (4):  10B   Velocity-level Baumgarte penetration stabilization + solver iteration parity
+// bit 2 (4):  10B   Velocity-level Baumgarte penetration stabilization + pure-contact zero-NGS-position pass
 // bit 3 (8):  10C   ConvexHull precomputed bounding radius + zero-sMaxDotSoA self-plane SAT + miss margin export
 // bit 4 (16): 10D   CastConvexVsTriangles swept-AABB / triangle-plane early-out + lazy SupportBuffer
 // bit 5 (32): 10E   Lazy QuadTree AABB refit skip
-inline std::atomic<int> g_playforge_stage10_flags { 3 };
+// bit 6 (64): 10B-exp Opt-in 4-iter pure-contact cap (default OFF)
+inline std::atomic<int> g_playforge_stage10_flags { 7 };
 
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };
