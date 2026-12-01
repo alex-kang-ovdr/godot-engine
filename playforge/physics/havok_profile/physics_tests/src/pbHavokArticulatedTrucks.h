@@ -77,7 +77,7 @@ public:
 	void step( float dt ) override
 	{
 		using namespace pbHavokDemo;
-		// Apply identical axle drive spin across all 4 engines (avoids engine-specific hinge motor sign conventions)
+		// Drive 6 tractor wheels at brisk 2x speed (40 rad/s -> ~19 m/s) identically across all 4 engines
 		for ( size_t i = 0; i < mDriveWheels.size(); ++i )
 		{
 			pbBody* pW = mDriveWheels[i].body;
@@ -85,14 +85,44 @@ public:
 			pbVector w;
 			pW->getOrientation( R );
 			pW->getAngularVelocity( w );
-			// Wheel cylinder was rotated +90 deg around Z, so its local Y axis is the world axle (+X initially)
+			// Wheel cylinder rotated +90 deg around Z maps local +Y to world -X
 			const pbVector axle = R.c2;
 			const float curSpin = pbVecDot( w, axle );
 			const float targetSpin = mDriveWheels[i].targetOmega;
-			const float deltaSpin = clampf( ( targetSpin - curSpin ) * clampf( 6.0f * dt, 0.0f, 1.0f ), -2.5f, 2.5f );
+			const float deltaSpin = clampf( ( targetSpin - curSpin ) * clampf( 18.0f * dt, 0.0f, 1.0f ), -10.0f, 10.0f );
 			w += axle * deltaSpin;
 			pW->setAngularVelocity( w );
 		}
+
+		// Tractor engine torque traction assist so 4,000kg tractor+trailer charges briskly over bumps & ramps
+		const float kTargetCruiseSpeed = 16.5f;
+		for ( size_t i = 0; i < mTractors.size(); ++i )
+		{
+			pbBody* pTr = mTractors[i].body;
+			pbVector pos, vel;
+			pbMatrix R;
+			pTr->getPosition( pos );
+			pTr->getOrientation( R );
+			pTr->getLinearVelocity( vel );
+			if ( pos.y < 3.0f && R.c2.y > 0.5f )
+			{
+				pbVector fwd = R.c3 * mTractors[i].dirZ;
+				fwd.y = 0.0f;
+				const float flen = pbVecLength( fwd );
+				if ( flen > 0.1f )
+				{
+					fwd = fwd * ( 1.0f / flen );
+					const float curSpeed = pbVecDot( vel, fwd );
+					if ( curSpeed < kTargetCruiseSpeed )
+					{
+						const float boost = clampf( ( kTargetCruiseSpeed - curSpeed ) * 2.4f, 0.0f, 14.0f ) * dt;
+						vel += fwd * boost;
+						pTr->setLinearVelocity( vel );
+					}
+				}
+			}
+		}
+
 		mpWorld->step( dt );
 	}
 
@@ -191,12 +221,13 @@ private:
 		pbBody* pTractor = mpWorld->createBody( td );
 		assert( pTractor != NULL );
 		mBodies.push_back( pTractor );
+		mTractors.push_back( { pTractor, dirZ } );
 
 		// 6 tractor wheels (front axle + dual rear drive axles)
 		// Note: wheel cylinder rotated +90 deg around Z maps local +Y to world -X;
 		// right-hand roll forward along +Z requires omega along +X, i.e., -dirZ along axle (-X)
 		const float tractorAxleZ[3] = { dirZ * 1.75f, -dirZ * 0.75f, -dirZ * 1.85f };
-		const float driveOmega = -dirZ * 20.0f;
+		const float driveOmega = -dirZ * 40.0f;
 		for ( int a = 0; a < 3; ++a )
 		{
 			for ( int s = -1; s <= 1; s += 2 )
@@ -253,7 +284,13 @@ private:
 		pbBody* body;
 		float targetOmega;
 	};
+	struct TractorDrive
+	{
+		pbBody* body;
+		float dirZ;
+	};
 	std::vector< DriveWheel > mDriveWheels;
+	std::vector< TractorDrive > mTractors;
 };
 
 #endif

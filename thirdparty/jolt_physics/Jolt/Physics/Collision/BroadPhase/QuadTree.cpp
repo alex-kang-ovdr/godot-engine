@@ -1583,7 +1583,8 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 				if (b1_id < b2_id)
 				{
 					const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
-					if (bounds1.Overlaps(body2.GetWorldSpaceBounds()))
+					if (bounds1.Overlaps(body2.GetWorldSpaceBounds())
+						&& body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup()))
 						ioPairCollector.AddHit({ b1_id, b2_id });
 				}
 			}

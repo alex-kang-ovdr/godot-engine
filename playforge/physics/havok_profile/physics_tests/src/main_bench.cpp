@@ -534,24 +534,30 @@ static void runOneBenchmarkInner(
 	{
 		const auto& bodies = static_cast<const pbBenchmarkAccessor*>(pBench)->getBodies();
 		int moved = 0, fellBelow = 0, nanCount = 0;
-		double sumY0 = 0.0, sumY1 = 0.0;
-		float minY = 1e30f, maxY = -1e30f;
+		double sumY0 = 0.0, sumY1 = 0.0, sumLin = 0.0, sumAng = 0.0;
+		float minY = 1e30f, maxY = -1e30f, maxAng = 0.0f;
 		for (size_t i = 0; i < bodies.size(); ++i)
 		{
-			pbVector p1;
+			pbVector p1, v1, w1;
 			bodies[i]->getPosition(p1);
+			bodies[i]->getLinearVelocity(v1);
+			bodies[i]->getAngularVelocity(w1);
 			if (!std::isfinite(p1.x) || !std::isfinite(p1.y) || !std::isfinite(p1.z)) { ++nanCount; continue; }
 			sumY0 += initPos[i].y;
 			sumY1 += p1.y;
+			sumLin += pbVecLength(v1);
+			float wMag = pbVecLength(w1);
+			sumAng += wMag;
+			if (wMag > maxAng) maxAng = wMag;
 			if (p1.y < minY) minY = p1.y;
 			if (p1.y > maxY) maxY = p1.y;
 			if (p1.y < -10.0f) ++fellBelow;
 			if (pbVecDistance(initPos[i], p1) > 0.01f) ++moved;
 		}
 		double invN = bodies.empty() ? 0.0 : (1.0 / static_cast<double>(bodies.size()));
-		std::printf("   [VERIFY] demo=%2d %-10s n=%zu moved=%d nan=%d below-10=%d meanY=%.2f->%.2f minY=%.2f maxY=%.2f\n",
+		std::printf("   [VERIFY] demo=%2d %-10s n=%zu moved=%d nan=%d below-10=%d meanY=%.2f->%.2f minY=%.2f maxY=%.2f meanV=%.3f meanW=%.3f maxW=%.2f\n",
 			demoIdx, engineIdStr(engine), bodies.size(), moved, nanCount, fellBelow,
-			sumY0 * invN, sumY1 * invN, minY, maxY);
+			sumY0 * invN, sumY1 * invN, minY, maxY, sumLin * invN, sumAng * invN, maxAng);
 		std::fflush(stdout);
 	}
 

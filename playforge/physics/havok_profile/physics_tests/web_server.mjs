@@ -124,7 +124,7 @@ const FEATURED_DEMOS = [
   { id: 71, tag: '레이캐스트', note: '1,000 Rays × 100×100 메시 (S6 2.13×)' },
   { id: 75, tag: '팀 프로필 충돌', note: 'TeamProfileCollideTest (RGB 3단 바닥 7.5초 순환 충돌 필터)' },
   { id: 76, tag: '팀 프로필 오버랩', note: 'TeamProfileOverlapTest (채널별 Box Overlap 쿼리 동결)' },
-  { id: 77, tag: 'Havok 레그돌 군중', note: '100 Ragdolls (1,100 바디 · 1,000 조인트 · 대규모 군중 솔버)' },
+  { id: 77, tag: 'Havok 레그돌 군중', note: '200 Ragdolls (2,200 바디 · 2,000 조인트 · 대규모 군중 솔버)' },
   { id: 78, tag: 'Havok 고속차 레그돌', note: '고속 CCD 차량(1,600kg) + 16계단 24 레그돌 안정성' },
   { id: 79, tag: 'Havok 레이캐스트 차량', note: '64대 4륜 서스펜션 차량 × 3,200-Tri 지형 (256 레이/프레임)' },
   { id: 80, tag: 'Havok 굴절 트럭', note: '16대 10륜 트랙터-트레일러 (192 바디 · 176 조인트 · 험로)' },
