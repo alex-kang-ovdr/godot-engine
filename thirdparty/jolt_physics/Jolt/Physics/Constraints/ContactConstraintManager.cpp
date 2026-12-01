@@ -4372,8 +4372,20 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 				SolverBodyVel *sb_mut = mSolverBodies.data();
 				const PlayForgeSimdBatch8Iso *iso_batches = mSimdIsoBatches.data();
 				PlayForgeSimdPoint8Iso *iso_pts = mSimdIsoPoints.data();
+				const bool prefetch_simd = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 128) != 0;
 				for (uint32 b = desc.isoBatchBegin; b < desc.isoBatchEnd; ++b)
 				{
+					if (prefetch_simd && b + 1u < desc.isoBatchEnd)
+					{
+						const PlayForgeSimdBatch8Iso &next_b = iso_batches[b + 1u];
+						for (uint32 lane = 0; lane < 8u; ++lane)
+						{
+							PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
+							if ((next_b.dynMask2 & (1u << lane)) != 0u)
+								PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
+						}
+						PlayForgePrefetch(iso_pts + next_b.firstPoint);
+					}
 					const PlayForgeSimdBatch8Iso &batch = iso_batches[b];
 					any_impulse_applied |= PlayForgeSolveSimdBatch8Iso(batch, iso_pts + batch.firstPoint, sb_mut, use_eps_rsqrt);
 				}
@@ -4382,6 +4394,17 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 				PlayForgeSimdPoint8Gen *gen_pts = mSimdGenPoints.data();
 				for (uint32 b = desc.genBatchBegin; b < desc.genBatchEnd; ++b)
 				{
+					if (prefetch_simd && b + 1u < desc.genBatchEnd)
+					{
+						const PlayForgeSimdBatch8Gen &next_b = gen_batches[b + 1u];
+						for (uint32 lane = 0; lane < 8u; ++lane)
+						{
+							PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
+							if ((next_b.dynMask2 & (1u << lane)) != 0u)
+								PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
+						}
+						PlayForgePrefetch(gen_pts + next_b.firstPoint);
+					}
 					const PlayForgeSimdBatch8Gen &batch = gen_batches[b];
 					any_impulse_applied |= PlayForgeSolveSimdBatch8Gen(batch, gen_pts + batch.firstPoint, sb_mut, use_eps_rsqrt);
 				}
@@ -4885,7 +4908,10 @@ static JPH_INLINE bool sSolvePositionFastPoints(
 				{
 					body1.SubPositionStep((lambda * inv_m1) * ws_normal);
 					const Vec3 d_rot1 = lambda * invI1_r1xN;
-					body1.SubRotationStep(d_rot1);
+					if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 64) != 0)
+						body1.SubRotationStepFast(d_rot1);
+					else
+						body1.SubRotationStep(d_rot1);
 					if (iso_inv_i1 <= 0.0f && i + 1 < num_pts && d_rot1.LengthSq() > 1.0e-4f)
 					{
 						rot1_dirty = true;
@@ -4896,7 +4922,10 @@ static JPH_INLINE bool sSolvePositionFastPoints(
 				{
 					body2.AddPositionStep((lambda * inv_m2) * ws_normal);
 					const Vec3 d_rot2 = lambda * invI2_r2xN;
-					body2.AddRotationStep(d_rot2);
+					if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 64) != 0)
+						body2.AddRotationStepFast(d_rot2);
+					else
+						body2.AddRotationStep(d_rot2);
 					if (iso_inv_i2 <= 0.0f && i + 1 < num_pts && d_rot2.LengthSq() > 1.0e-4f)
 					{
 						rot2_dirty = true;

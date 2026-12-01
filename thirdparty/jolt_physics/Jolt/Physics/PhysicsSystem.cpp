@@ -2843,12 +2843,23 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
 	settings.mCollectFacesMode = ECollectFacesMode::CollectFaces;
 	settings.mActiveEdgeMode = mPhysicsSettings.mCheckActiveEdges? EActiveEdgeMode::CollideOnlyWithActive : EActiveEdgeMode::CollideWithAll;
 
+	const bool use_ccd_batch = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 256) != 0;
+	const uint32 total_ccd = ioStep->mNumCCDBodies;
+	uint32 ccd_cur = 0, ccd_end = 0;
 	for (;;)
 	{
-		// Fetch the next body to cast
-		uint32 idx = ioStep->mNextCCDBody++;
-		if (idx >= ioStep->mNumCCDBodies)
-			break;
+		// Stage 9C-3: Batch-claim 8 CCD bodies per atomic + prefetch next Body*
+		if (ccd_cur >= ccd_end)
+		{
+			const uint32 claim = use_ccd_batch ? 8u : 1u;
+			ccd_cur = ioStep->mNextCCDBody.fetch_add(claim, memory_order_relaxed);
+			if (ccd_cur >= total_ccd)
+				break;
+			ccd_end = min(ccd_cur + claim, total_ccd);
+		}
+		const uint32 idx = ccd_cur++;
+		if (use_ccd_batch && ccd_cur < ccd_end)
+			PlayForgePrefetch(&mBodyManager.GetBody(ioStep->mCCDBodies[ccd_cur].mBodyID1));
 		CCDBody &ccd_body = ioStep->mCCDBodies[idx];
 		const Body &body = mBodyManager.GetBody(ccd_body.mBodyID1);
 
@@ -3785,9 +3796,11 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 					uint64 start_tick = GetProcessorTickCount();
 				#endif
 
-					// Solve the batch
-					ConstraintManager::sSolvePositionConstraints(active_constraints, constraints_begin, constraints_end, delta_time, baumgarte);
-					mContactManager.SolvePositionConstraints(contacts_begin, contacts_end);
+					// Solve the batch (Stage 9C-1: track convergence to skip redundant 2nd NGS position iteration!)
+					bool applied_impulse = ConstraintManager::sSolvePositionConstraints(active_constraints, constraints_begin, constraints_end, delta_time, baumgarte);
+					applied_impulse |= mContactManager.SolvePositionConstraints(contacts_begin, contacts_end);
+					if (applied_impulse)
+						mLargeIslandSplitter.NotifyBatchAppliedImpulse(split_island_index);
 
 					// Mark the batch as processed
 					bool last_iteration, final_batch;

@@ -236,7 +236,10 @@ inline std::atomic<int> g_playforge_stage8_flags { 1023 };
 // bit 3 (8):   9B-1 3D QuadTree FindCollidingPairsAllActiveDynamic (b1_id < b2_id before Body* deref = -50% L2/L3 misses, zero virtual ShouldCollide, skip non-self-colliding layer)
 // bit 4 (16):  9B-2 Zero-Mat44 SIMD Box-Box & Fast ConvexHull-ConvexHull direct narrowphase + velocity-gated Box-Box cache-probe bypass + skip AddBodyPair on cheap misses
 // bit 5 (32):  9B-3 Fast GetContactsFromCache (defer GSK decode to misses) + hoisted/SIMD-rcp isotropic contact setup
-inline std::atomic<int> g_playforge_stage9_flags { 63 };
+// bit 6 (64):  9C-1 1-ULP exact zero-sin/cos small-angle rotation step in position solver + large-island 2nd NGS pass early-out
+// bit 7 (128): 9C-2 Next-batch SolverBodyVel L1 prefetch + dynMask==0 skip in 8-Wide AVX2 contact batch velocity solver
+// bit 8 (256): 9C-3 JobFindCCDContacts 8-body batch atomic claim + layer-filter hoisting + Body* prefetch
+inline std::atomic<int> g_playforge_stage9_flags { 511 };
 
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };

@@ -394,14 +394,20 @@ JPH_INLINE bool PlayForgeSolveSimdBatch8Iso(
 {
 	__m256 v1x, v1y, v1z, w1x, w1y, w1z;
 	__m256 v2x, v2y, v2z, w2x, w2y, w2z;
-	PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
-	PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx2, v2x, v2y, v2z, w2x, w2y, w2z);
+	const __m256 zero = _mm256_setzero_ps();
+	if (inBatch.dynMask1 != 0)
+		PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
+	else
+		v1x = v1y = v1z = w1x = w1y = w1z = zero;
+	if (inBatch.dynMask2 != 0)
+		PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx2, v2x, v2y, v2z, w2x, w2y, w2z);
+	else
+		v2x = v2y = v2z = w2x = w2y = w2z = zero;
 
 	const __m256 invM1 = _mm256_loadu_ps(inBatch.invM1);
 	const __m256 invM2 = _mm256_loadu_ps(inBatch.invM2);
 	const __m256 invI1 = _mm256_loadu_ps(inBatch.invI1);
 	const __m256 invI2 = _mm256_loadu_ps(inBatch.invI2);
-	const __m256 zero = _mm256_setzero_ps();
 	const __m256 abs_mask = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
 	__m256 max_delta = zero;
 
@@ -590,12 +596,18 @@ JPH_INLINE bool PlayForgeSolveSimdBatch8Gen(
 {
 	__m256 v1x, v1y, v1z, w1x, w1y, w1z;
 	__m256 v2x, v2y, v2z, w2x, w2y, w2z;
-	PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
-	PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx2, v2x, v2y, v2z, w2x, w2y, w2z);
+	const __m256 zero = _mm256_setzero_ps();
+	if (inBatch.dynMask1 != 0)
+		PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
+	else
+		v1x = v1y = v1z = w1x = w1y = w1z = zero;
+	if (inBatch.dynMask2 != 0)
+		PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx2, v2x, v2y, v2z, w2x, w2y, w2z);
+	else
+		v2x = v2y = v2z = w2x = w2y = w2z = zero;
 
 	const __m256 invM1 = _mm256_loadu_ps(inBatch.invM1);
 	const __m256 invM2 = _mm256_loadu_ps(inBatch.invM2);
-	const __m256 zero = _mm256_setzero_ps();
 	const __m256 abs_mask = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
 	__m256 max_delta = zero;
 

@@ -187,8 +187,7 @@ void LargeIslandSplitter::Splits::MarkBatchProcessed(uint inNumProcessed, bool &
 		while (iteration < mNumIterations
 			&& mSplits[split_index].GetNumItems() == 0); // We don't support processing empty splits, skip to the next split in this case
 
-		// Stage 8A-3: If an entire velocity iteration converged (max |delta_lambda| <= 1e-5 across all batches),
-		// skip directly to the final iteration so StoreAppliedImpulses still runs cleanly on every batch.
+		// Stage 8A-3 / 9C-1: Early-out on converged velocity or position iterations
 		if (iteration != prev_iteration)
 		{
 			const bool had_impulse = mIterationAppliedImpulse.exchange(false, memory_order_relaxed);
@@ -201,6 +200,11 @@ void LargeIslandSplitter::Splits::MarkBatchProcessed(uint inNumProcessed, bool &
 					++split_index;
 				if (split_index >= mNumSplits)
 					split_index = cNonParallelSplitIdx;
+			}
+			else if (!mIsVelocityPhase && !had_impulse && iteration < mNumIterations
+				&& (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 64) != 0)
+			{
+				iteration = mNumIterations;
 			}
 		}
 
@@ -612,6 +616,7 @@ void LargeIslandSplitter::PrepareForSolvePositions()
 		// Set the number of iterations to the number of position steps
 		s->mIsVelocityPhase = false;
 		s->mNumIterations = s->mNumPositionSteps;
+		s->mIterationAppliedImpulse.store(false, memory_order_relaxed);
 
 		// We can start again from the first batch
 		s->StartFirstBatch();

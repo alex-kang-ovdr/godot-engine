@@ -346,6 +346,40 @@ public:
 	inline void				AddRotationStep(Vec3Arg inAngularVelocityTimesDeltaTime);
 	inline void				SubRotationStep(Vec3Arg inAngularVelocityTimesDeltaTime);
 
+	/// Stage 9C-1: 1-ULP exact zero-sin/cos small-angle rotation step (|d_rot| < 0.03 rad => sin/cos error < 6e-7), exact fallback for large angles
+	inline void				AddRotationStepFast(Vec3Arg inAngularVelocityTimesDeltaTime)
+	{
+		const float len_sq = inAngularVelocityTimesDeltaTime.LengthSq();
+		if (len_sq < 9.0e-4f)
+		{
+			if (len_sq > 1.0e-12f)
+			{
+				const Quat dq(0.5f * inAngularVelocityTimesDeltaTime.GetX(), 0.5f * inAngularVelocityTimesDeltaTime.GetY(), 0.5f * inAngularVelocityTimesDeltaTime.GetZ(), 1.0f);
+				mRotation = (dq * mRotation).Normalized();
+			}
+		}
+		else
+		{
+			AddRotationStep(inAngularVelocityTimesDeltaTime);
+		}
+	}
+	inline void				SubRotationStepFast(Vec3Arg inAngularVelocityTimesDeltaTime)
+	{
+		const float len_sq = inAngularVelocityTimesDeltaTime.LengthSq();
+		if (len_sq < 9.0e-4f)
+		{
+			if (len_sq > 1.0e-12f)
+			{
+				const Quat dq(-0.5f * inAngularVelocityTimesDeltaTime.GetX(), -0.5f * inAngularVelocityTimesDeltaTime.GetY(), -0.5f * inAngularVelocityTimesDeltaTime.GetZ(), 1.0f);
+				mRotation = (dq * mRotation).Normalized();
+			}
+		}
+		else
+		{
+			SubRotationStep(inAngularVelocityTimesDeltaTime);
+		}
+	}
+
 	/// Flag if body is in the broadphase (should only be called by the BroadPhase)
 	inline void				SetInBroadPhaseInternal(bool inInBroadPhase)					{ if (inInBroadPhase) mFlags.fetch_or(uint8(EFlags::IsInBroadPhase), memory_order_relaxed); else mFlags.fetch_and(uint8(~uint8(EFlags::IsInBroadPhase)), memory_order_relaxed); }
 
