@@ -695,7 +695,7 @@ int main(int argc, char** argv)
 		lastCfg.valid = true;
 	};
 
-	sendJson("{\"type\":\"ready\",\"demoCount\":75}");
+	sendJson(std::string("{\"type\":\"ready\",\"demoCount\":") + std::to_string(kMaxEntries) + "}");
 
 	std::string line;
 	while (std::getline(std::cin, line))

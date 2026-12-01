@@ -42,9 +42,9 @@ const ENGINE_SPECS = {
     id: 'jolt-forge-s6',
     workerEngine: 'jolt-forge',
     s4: 31, s5: 63, s6: 63,
-    label: 'Jolt Forge Stage 6 (최신)',
-    shortLabel: 'Jolt Forge S6',
-    badge: 'b78c4070 · AVX2 + S3–S6',
+    label: 'Jolt Forge Stage 11D (최신)',
+    shortLabel: 'Jolt Forge S11D',
+    badge: 'AVX2 + S3–S11D',
     color: '#06b6d4',
   },
   'jolt-stock': {
@@ -63,7 +63,7 @@ const ENGINE_SPECS = {
     label: 'Havok 2025.1.1 r1 (hknp)',
     shortLabel: 'Havok 2025',
     badge: 'hknp · 4-iter Medium',
-    color: '#f97316',
+    color: '#22c55e',
   },
   'bullet276': {
     id: 'bullet276',
@@ -72,43 +72,43 @@ const ENGINE_SPECS = {
     label: 'Bullet 2.76 (Original)',
     shortLabel: 'Bullet 2.76',
     badge: 'PhysicsTests Original',
-    color: '#a855f7',
+    color: '#ef4444',
   },
   'jolt-forge-s5': {
     id: 'jolt-forge-s5',
     workerEngine: 'jolt-forge',
     s4: 31, s5: 63, s6: 0,
-    label: 'Jolt Forge Stage 5 (S6 OFF)',
-    shortLabel: 'Jolt Forge S5',
-    badge: 'AVX2 + S3–S5',
+    label: 'Jolt Forge (S6 Flags OFF)',
+    shortLabel: 'Jolt Forge S6-OFF',
+    badge: 'AVX2 + S6 OFF',
     color: '#14b8a6',
   },
   'jolt-forge-s4b': {
     id: 'jolt-forge-s4b',
     workerEngine: 'jolt-forge',
     s4: 31, s5: 0, s6: 0,
-    label: 'Jolt Forge Stage 4B (S5–6 OFF)',
-    shortLabel: 'Jolt Forge S4B',
-    badge: 'AVX2 + S3–S4B',
+    label: 'Jolt Forge (S5–6 Flags OFF)',
+    shortLabel: 'Jolt Forge S5-6 OFF',
+    badge: 'AVX2 + S5–6 OFF',
     color: '#eab308',
   },
   'jolt-forge-s3': {
     id: 'jolt-forge-s3',
     workerEngine: 'jolt-forge',
     s4: 0, s5: 0, s6: 0,
-    label: 'Jolt Forge Stage 3 (AVX2 Only)',
-    shortLabel: 'Jolt Forge S3',
-    badge: 'AVX2 Baseline',
+    label: 'Jolt Forge (S4–6 Flags OFF)',
+    shortLabel: 'Jolt Forge S4-6 OFF',
+    badge: 'AVX2 + S4–6 OFF',
     color: '#f59e0b',
   },
 };
 
 const QUICK_PRESETS = [
-  { id: 'stock-vs-s6', label: 'Stock vs Forge S6', left: 'jolt-stock', right: 'jolt-forge-s6', desc: 'Godot 4.7.2 기본 Jolt vs 최신 Stage 6 패치' },
-  { id: 'havok-vs-s6', label: 'Havok vs Forge S6', left: 'havok2025', right: 'jolt-forge-s6', desc: '상용 Havok 2025.1.1 vs 최신 Jolt Forge Stage 6' },
-  { id: 's5-vs-s6', label: 'Stage 5 vs Stage 6', left: 'jolt-forge-s5', right: 'jolt-forge-s6', desc: 'Stage 6 (6A–6F) 증분 개선 실시간 비교' },
-  { id: 's3-vs-s6', label: 'Stage 3 vs Stage 6', left: 'jolt-forge-s3', right: 'jolt-forge-s6', desc: 'AVX2 단독 vs Stage 4B–6 전체 패치 비교' },
-  { id: 'bullet-vs-s6', label: 'Bullet vs Forge S6', left: 'bullet276', right: 'jolt-forge-s6', desc: '원본 Bullet 2.76 vs 최신 Jolt Forge Stage 6' },
+  { id: 'stock-vs-s6', label: 'Stock vs Forge S11D', left: 'jolt-stock', right: 'jolt-forge-s6', desc: 'Godot 4.7.2 기본 Jolt vs 최신 Stage 11D 패치' },
+  { id: 'havok-vs-s6', label: 'Havok vs Forge S11D', left: 'havok2025', right: 'jolt-forge-s6', desc: '상용 Havok 2025.1.1 vs 최신 Jolt Forge Stage 11D' },
+  { id: 's5-vs-s6', label: 'S6-OFF vs S11D', left: 'jolt-forge-s5', right: 'jolt-forge-s6', desc: 'Stage 6 플래그 OFF vs 최신 Stage 11D 실시간 비교' },
+  { id: 's3-vs-s6', label: 'S4-6 OFF vs S11D', left: 'jolt-forge-s3', right: 'jolt-forge-s6', desc: 'Stage 4~6 OFF vs 최신 Stage 11D 전체 패치 비교' },
+  { id: 'bullet-vs-s6', label: 'Bullet vs Forge S11D', left: 'bullet276', right: 'jolt-forge-s6', desc: '원본 Bullet 2.76 vs 최신 Jolt Forge Stage 11D' },
 ];
 
 const FEATURED_DEMOS = [
@@ -130,6 +130,9 @@ const FEATURED_DEMOS = [
   { id: 80, tag: 'Havok 굴절 트럭', note: '16대 10륜 트랙터-트레일러 (192 바디 · 176 조인트 · 험로)' },
   { id: 81, tag: 'Havok 캐릭터 군중', note: '1,024 캡슐 RB 캐릭터 × 4,802-Tri createFlatLand 지형 (1,024 레이/프레임)' },
   { id: 82, tag: 'Havok 계단·밀침 스트레스', note: '4종 계단 + 3종 경사로 + 회전 스위퍼 + 48 RB 캐릭터' },
+  { id: 83, tag: 'Havok 연결성 벽 파괴', note: '3종 앵커 벽 720 브릭 (지면 / 좌우 철골 / 상단 보 연결성 BFS + 2차 파쇄)' },
+  { id: 84, tag: 'Havok 8층 빌딩 붕괴', note: '608 부재 하중 전달 연결성 그래프 + 대형 레킹볼·과하중 연쇄 붕괴' },
+  { id: 85, tag: 'Havok 아치교·보로노이 파쇄', note: '2경간 파괴 아치교 + 4기둥 256 3D ConvexHull 보로노이 파편' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -458,7 +461,7 @@ class WorkerSession {
       presets: QUICK_PRESETS,
       featured: FEATURED_DEMOS,
       commits: {
-        forge: 'b78c4070 (Godot-Refactoring · Stage 6 AVX2)',
+        forge: 'Godot-Refactoring-Physics · Stage 11D AVX2',
         stock: 'ed003ce5 (Godot 4.7.2 Stock · SSE2)',
         havok: 'Havok 2025.1.1 r1 (hknp)',
         bullet: 'Bullet 2.76 (Original PhysicsTests)',

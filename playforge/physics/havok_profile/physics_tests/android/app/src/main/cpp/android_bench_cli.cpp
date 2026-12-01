@@ -238,7 +238,7 @@ int main(int argc, char** argv)
 
 	if (demos.empty())
 	{
-		demos = { 34, 41, 42, 44, 77, 78, 79, 80, 81, 82 };
+		demos = { 34, 41, 42, 44, 77, 78, 79, 80, 81, 82, 83, 84, 85 };
 	}
 
 	std::printf("PhysicsTests Android ARM64 CLI | demos=%zu engines=%zu threads=%d repeats=%d sleep=%d\n",
@@ -293,6 +293,10 @@ int main(int argc, char** argv)
 					int moved = 0, nanCnt = 0, below10 = 0;
 					double meanY0 = 0.0, meanY1 = 0.0;
 					float minY = 1e9f, maxY = -1e9f;
+					for (size_t b = 0; b < initPos.size(); ++b)
+					{
+						if (std::isfinite(initPos[b].y)) meanY0 += initPos[b].y;
+					}
 					for (size_t b = 0; b < bodies.size(); ++b)
 					{
 						pbVector p;
@@ -302,17 +306,17 @@ int main(int argc, char** argv)
 							++nanCnt;
 							continue;
 						}
-						meanY0 += initPos[b].y;
 						meanY1 += p.y;
 						if (p.y < minY) minY = p.y;
 						if (p.y > maxY) maxY = p.y;
 						if (p.y < -10.0f) ++below10;
-						if (pbVecDistance(p, initPos[b]) > 0.01f) ++moved;
+						if (b >= initPos.size() || pbVecDistance(p, initPos[b]) > 0.01f) ++moved;
 					}
-					const double invN = bodies.empty() ? 0.0 : (1.0 / static_cast<double>(bodies.size()));
+					const double invN0 = initPos.empty() ? 0.0 : (1.0 / static_cast<double>(initPos.size()));
+					const double invN1 = bodies.empty() ? 0.0 : (1.0 / static_cast<double>(bodies.size()));
 					std::printf("   [VERIFY] demo=%d %-10s n=%zu moved=%d nan=%d below-10=%d meanY=%.2f->%.2f minY=%.2f maxY=%.2f\n",
 						demoIdx, engineName(eng), bodies.size(), moved, nanCnt, below10,
-						meanY0 * invN, meanY1 * invN, minY, maxY);
+						meanY0 * invN0, meanY1 * invN1, minY, maxY);
 				}
 
 				delete pBench;

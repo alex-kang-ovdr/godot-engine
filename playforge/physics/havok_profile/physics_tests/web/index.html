@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>PhysicsTests Live 3D — 원본 75데모 &amp; Jolt Stage 6 실시간 비교</title>
+<title>PhysicsTests Live 3D — 4엔진 &amp; Jolt Stage 11D 실시간 비교</title>
 <style>
   :root {
     --bg: #0b1120;
@@ -348,11 +348,11 @@
 <div class="app">
   <!-- Header -->
   <header class="topbar">
-    <button class="btn sm mobile-only" id="btnDrawer">📋 데모 75</button>
+    <button class="btn sm mobile-only" id="btnDrawer">📋 데모</button>
     <div class="brand">
       <span class="brand-dot"></span>
       <span>PhysicsTests Live 3D</span>
-      <span class="brand-sub">원본 75데모 · 4엔진 &amp; Jolt Stage 6 실시간 비교</span>
+      <span class="brand-sub" id="brandSub">4엔진 &amp; Jolt Stage 11D 실시간 비교</span>
     </div>
     <div class="pill-group" id="modeGroup">
       <button class="pill-btn active" data-mode="compare">Side-by-Side 비교</button>
@@ -361,7 +361,7 @@
     <div class="spacer"></div>
     <span class="ws-badge" id="wsBadge"><span class="dot"></span><span id="wsText">연결 중...</span></span>
     <div class="nav-links">
-      <a class="btn sm" href="/dashboard" target="_blank" rel="noopener">📊 75데모 대시보드</a>
+      <a class="btn sm" href="/dashboard" target="_blank" rel="noopener">📊 벤치마크 대시보드</a>
       <a class="btn sm" href="/lecture" target="_blank" rel="noopener">📘 최적화 강의노트</a>
       <button class="btn sm" id="btnTheme" title="다크/라이트 테마">☀️</button>
     </div>
@@ -397,7 +397,7 @@
   <div class="main-area">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-head">
-        <input type="search" class="search-input" id="searchInput" placeholder="75개 데모 검색 (예: pyramid, convex, ray, 34)..." />
+        <input type="search" class="search-input" id="searchInput" placeholder="데모 검색 (예: pyramid, ragdoll, wall, 83)..." />
         <div class="cat-chips" id="catChips"></div>
       </div>
       <div class="demo-list" id="demoList"></div>
@@ -434,8 +434,8 @@
           <div class="pane-hud" id="hud1">
             <div class="hud-title-row">
               <span class="hud-dot" id="dot1" style="background:var(--accent)"></span>
-              <span class="hud-eng" id="engName1">Jolt Forge S6</span>
-              <span class="hud-badge" id="engBadge1">b78c4070</span>
+              <span class="hud-eng" id="engName1">Jolt Forge S11D</span>
+              <span class="hud-badge" id="engBadge1">AVX2 + S3–S11D</span>
             </div>
             <div class="hud-metrics">
               <div class="hud-metric"><span class="k">Step</span><span class="v" id="step1">-</span></div>
@@ -484,7 +484,7 @@
           </div>
 
           <div class="spacer"></div>
-          <div class="net-stat" id="netStat">드래그: 회전 · 휠: 줌 · 우드래그: 패닝 · 우클릭 홀드→떼기: 💥 차지 폭파 (10%→100%, 2s=MAX)</div>
+          <div class="net-stat" id="netStat">드래그: 회전 · 휠: 줌 · 우드래그: 패닝 · 우클릭 홀드→떼기: 💥 차지 폭파 · Space: 일시정지/재생</div>
         </div>
 
         <div class="spark-wrap">
@@ -1475,7 +1475,7 @@
     engineMap: new Map(),
     presets: [],
     demoIdx: Number.isFinite(Number(urlParams.get('demo'))) && urlParams.has('demo')
-      ? Math.max(0, Math.min(76, Number(urlParams.get('demo')))) : 34,
+      ? Math.max(0, Math.floor(Number(urlParams.get('demo')))) : 34,
     mode: urlParams.get('mode') === 'single' ? 'single' : 'compare',
     left: urlParams.get('left') || 'jolt-stock',
     right: urlParams.get('right') || 'jolt-forge-s6',
@@ -1624,7 +1624,7 @@
   function buildCategories() {
     const cats = [
       { key: 'FEATURED', label: '★ 추천' },
-      { key: 'ALL', label: '전체 77' },
+      { key: 'ALL', label: `전체 ${state.demos.length}` },
       { key: 'CollisionProfile', label: 'TeamProfile' },
       { key: 'Basic', label: 'Basic' },
       { key: 'Joints', label: 'Joints' },
@@ -1922,6 +1922,15 @@
           state.demos = msg.demos || [];
           state.engines = msg.engines || [];
           state.presets = msg.presets || [];
+          if (state.demos.length > 0 && state.demoIdx >= state.demos.length) {
+            state.demoIdx = state.demos.length - 1;
+          }
+          if (state.demos.length > 0) {
+            const sub = $('brandSub');
+            if (sub) sub.textContent = `${state.demos.length}데모 · 4엔진 & Jolt Stage 11D 실시간 비교`;
+            const inp = $('searchInput');
+            if (inp) inp.placeholder = `${state.demos.length}개 데모 검색 (예: pyramid, ragdoll, wall, 83)...`;
+          }
           buildSelectorsAndPresets();
           buildCategories();
           renderDemoList();
@@ -2031,15 +2040,37 @@
       : `💥 ${pct}% (${(holdMs / 1000).toFixed(1)}s)`;
   }
 
+  // Suppress native OS context menu across the entire 3D viewport and during
+  // right-button gestures (in Chromium/Electron on Windows, an unblocked native
+  // contextmenu stalls/pauses the renderer loop until dismissed).
+  let suppressGlobalContextMenuUntil = 0;
+  $('viewportGrid').addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
+  $('viewportGrid').addEventListener('auxclick', (e) => { if (e.button === 2) { e.preventDefault(); e.stopPropagation(); } });
+  window.addEventListener('contextmenu', (e) => {
+    if (performance.now() <= suppressGlobalContextMenuUntil || e.target?.closest?.('.viewport-grid')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
   function bindCameraControls(canvas) {
     const pointers = new Map();
     let lastDist = 0;
     let lastCenter = null;
 
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
+    canvas.addEventListener('auxclick', (e) => { if (e.button === 2) { e.preventDefault(); e.stopPropagation(); } });
 
     canvas.addEventListener('pointerdown', (e) => {
-      canvas.setPointerCapture(e.pointerId);
+      if (e.button === 2) {
+        e.preventDefault();
+        suppressGlobalContextMenuUntil = performance.now() + 5000;
+      }
+      if (document.activeElement && document.activeElement !== document.body &&
+          document.activeElement.tagName !== 'INPUT') {
+        document.activeElement.blur();
+      }
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
       const nowMs = performance.now();
       pointers.set(e.pointerId, {
         x: e.clientX, y: e.clientY,
@@ -2134,6 +2165,9 @@
           });
         }
       }
+      if (prev && prev.button === 2) {
+        suppressGlobalContextMenuUntil = performance.now() + 600;
+      }
       pointers.delete(e.pointerId);
       if (pointers.size < 2) { lastDist = 0; lastCenter = null; }
     };
@@ -2196,10 +2230,13 @@
     sendLoad();
   });
 
-  $('btnPlay').addEventListener('click', () => setPlaying(!state.playing));
-  $('btnStep').addEventListener('click', () => { setPlaying(false); requestStep(1); });
-  $('btnReset').addEventListener('click', () => sendReset());
-  $('btnCamReset').addEventListener('click', () => { state.cam = { ...state.defaultCam }; });
+  $('btnPlay').addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    setPlaying(!state.playing);
+  });
+  $('btnStep').addEventListener('click', (e) => { e.currentTarget.blur(); setPlaying(false); requestStep(1); });
+  $('btnReset').addEventListener('click', (e) => { e.currentTarget.blur(); sendReset(); });
+  $('btnCamReset').addEventListener('click', (e) => { e.currentTarget.blur(); state.cam = { ...state.defaultCam }; });
 
   $('speedGroup').addEventListener('click', (e) => {
     const btn = e.target.closest('.pill-btn');
@@ -2224,10 +2261,25 @@
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
-    if (e.code === 'Space') { e.preventDefault(); setPlaying(!state.playing); }
-    else if (e.code === 'KeyR') { sendReset(); }
-    else if (e.code === 'ArrowRight') { setPlaying(false); requestStep(1); }
+    const tag = e.target ? e.target.tagName : '';
+    const isTextInput = (tag === 'TEXTAREA') ||
+      (tag === 'INPUT' && !['checkbox', 'radio', 'button', 'range'].includes((e.target.type || '').toLowerCase()));
+    if (isTextInput) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (document.activeElement && document.activeElement !== document.body) {
+        document.activeElement.blur();
+      }
+      setPlaying(!state.playing);
+    } else if (tag === 'SELECT') {
+      return;
+    } else if (e.code === 'KeyR') {
+      sendReset();
+    } else if (e.code === 'ArrowRight') {
+      setPlaying(false);
+      requestStep(1);
+    }
   });
 
   // =========================================================================
