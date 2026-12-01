@@ -149,6 +149,16 @@ private:
 		using namespace pbHavokDestruction;
 		float* engineCol = const_cast< float* >( pWorld->getWorldColor() );
 
+		// Pre-build 6 reusable Voronoi shard convex hull templates once at startup
+		// so shattering 64 shards/pillar requires ZERO runtime QuickHull recomputation
+		// and renders in just 6 instanced GPU draw calls across all 4 pillars.
+		const float sliceH = 6.4f / 16.0f;
+		const pbVector shardExt( 0.44f, sliceH * 0.48f, 0.44f );
+		for ( int v = 0; v < kNumShardVariants; ++v )
+		{
+			mShardTemplates[ v ] = createVoronoiShardVariant( v, shardExt, engineCol );
+		}
+
 		// Wide canyon floor so artillery shells & Voronoi shards stay in-bounds
 		addStaticBox( pWorld, mBodies, pbVector( 0.0f, -0.5f, 0.0f ), pbVector( 140.0f, 0.5f, 140.0f ), pbMatrix::kIdentity, 0.62f, 0.05f, colorFloorDark() );
 
@@ -444,11 +454,16 @@ private:
 			pbVector( mRng.range( -1.8f, 1.8f ), mRng.range( -1.0f, 1.0f ), mRng.range( -1.8f, 1.8f ) ),
 			colorAbutment() );
 
-		// Spawn 64 true 3D Voronoi ConvexHull shards (pbPolytopeShape) with engine color!
+		// Spawn 64 true 3D Voronoi ConvexHull shards (pbPolytopeShape) cloned from 6 pre-built templates
 		for ( size_t s = 0; s < pil.shards.size(); ++s )
 		{
 			const VoronoiPillar::ShardSpec& sp = pil.shards[ s ];
-			pbPolytopeShape* pHull = createVoronoiShardShape( sp.halfExtents, mRng, engineCol );
+			const int vIdx = static_cast< int >( s % kNumShardVariants );
+			pbPolytopeShape* pHull = new pbPolytopeShape;
+			pHull->copyConvexHullFrom( *mShardTemplates[ vIdx ] );
+			pHull->setFriction( 0.55f );
+			pHull->setRestitution( 0.12f );
+			pHull->setUserData( engineCol );
 
 			pbVector d = sp.pos - hitPos;
 			float dist = pbVecLength( d );
@@ -462,7 +477,7 @@ private:
 			sd.mQuality = PB_NORMAL_QUALITY;
 			sd.mMass = sp.mass;
 			sd.mPosition = sp.pos;
-			sd.mOrientation = sp.rot;
+			sd.mOrientation = sp.rot * pbMatRotationX( mRng.range( -0.35f, 0.35f ) );
 			sd.mLinearVelocity = clampVecLength( v, 32.0f );
 			sd.mAngularVelocity = clampVecLength( w, 12.0f );
 			sd.mLinearDamping = 0.04f;
@@ -475,6 +490,19 @@ private:
 		}
 	}
 
+public:
+	virtual ~pbHavokShatterTowerAndBridge( void )
+	{
+		for ( int v = 0; v < kNumShardVariants; ++v )
+		{
+			delete mShardTemplates[ v ];
+			mShardTemplates[ v ] = NULL;
+		}
+	}
+
+private:
+	static const int kNumShardVariants = 6;
+	pbPolytopeShape* mShardTemplates[ kNumShardVariants ];
 	int mFrame;
 	pbHavokDemo::Rng mRng;
 	pbHavokDestruction::BreakableStructure mBridge;

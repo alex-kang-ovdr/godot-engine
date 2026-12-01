@@ -162,6 +162,7 @@ private:
 	std::vector<std::unique_ptr<WorkerThread>> mWorkers;
 
 	std::unordered_map<uint32_t, hknpMaterialId> mMaterialCache;
+	std::unordered_map<uint64_t, hkRefPtr<hknpShape>> mConvexShapeCache;
 	std::vector<hkRefPtr<hknpShape>> mOwnedShapes;
 	std::vector<pbHavok2025Body*> mKinematicBodies;
 	std::vector<hknpBodyId> mDynamicBodyIds;

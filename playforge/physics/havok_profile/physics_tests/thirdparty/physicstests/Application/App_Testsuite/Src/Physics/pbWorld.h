@@ -298,6 +298,7 @@ public:
 	void setCone( float r, float h, int slices );
 	void setCylinder( float r, float h, int slices );
 	void setConvexHull(int vertexCount, const pbVector * vertices );
+	void copyConvexHullFrom( const pbPolytopeShape& src );
 	void setMesh( int vertexCount, const pbVector* vertices, int indexCount, const unsigned int* indices );
 
 	void buildVertices( std::vector< pbVector >& out ) const;

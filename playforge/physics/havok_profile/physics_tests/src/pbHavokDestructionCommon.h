@@ -782,14 +782,17 @@ public:
 	}
 };
 
-// Build an irregular 3D Voronoi-like convex shard (10 vertices, guaranteed non-degenerate convex hull)
-inline pbPolytopeShape* createVoronoiShardShape(
+// Build a deterministic irregular 3D Voronoi convex shard template (variant 0..5)
+// Reusing a small bank of distinct faceted convex templates eliminates per-shard
+// QuickHull / GPU VBO / draw-call explosions while 3D rotations preserve visual variety.
+inline pbPolytopeShape* createVoronoiShardVariant(
+	int variantIdx,
 	const pbVector& halfExtents,
-	Rng& rng,
 	float* color,
 	float friction = 0.55f,
 	float restitution = 0.12f )
 {
+	Rng vrng( 0x51A2D001u + static_cast< uint32_t >( ( variantIdx % 6 ) * 7919 ) );
 	pbVector verts[ 10 ];
 	const float ex = halfExtents.x;
 	const float ey = halfExtents.y;
@@ -798,19 +801,19 @@ inline pbPolytopeShape* createVoronoiShardShape(
 	// Bottom pentagon ring with organic irregularity
 	for ( int i = 0; i < 5; ++i )
 	{
-		float ang = ( 2.0f * PB_PI * static_cast< float >( i ) ) / 5.0f + rng.range( -0.18f, 0.18f );
-		float rx = ex * rng.range( 0.72f, 1.05f );
-		float rz = ez * rng.range( 0.72f, 1.05f );
-		float yOff = -ey * rng.range( 0.80f, 1.05f );
+		float ang = ( 2.0f * PB_PI * static_cast< float >( i ) ) / 5.0f + vrng.range( -0.22f, 0.22f );
+		float rx = ex * vrng.range( 0.70f, 1.06f );
+		float rz = ez * vrng.range( 0.70f, 1.06f );
+		float yOff = -ey * vrng.range( 0.78f, 1.05f );
 		verts[ i ] = pbVector( std::cos( ang ) * rx, yOff, std::sin( ang ) * rz );
 	}
 	// Top pentagon ring with twist + bevel
 	for ( int i = 0; i < 5; ++i )
 	{
-		float ang = ( 2.0f * PB_PI * static_cast< float >( i ) ) / 5.0f + 0.31f + rng.range( -0.18f, 0.18f );
-		float rx = ex * rng.range( 0.65f, 1.02f );
-		float rz = ez * rng.range( 0.65f, 1.02f );
-		float yOff = ey * rng.range( 0.80f, 1.05f );
+		float ang = ( 2.0f * PB_PI * static_cast< float >( i ) ) / 5.0f + 0.34f + vrng.range( -0.22f, 0.22f );
+		float rx = ex * vrng.range( 0.62f, 1.02f );
+		float rz = ez * vrng.range( 0.62f, 1.02f );
+		float yOff = ey * vrng.range( 0.78f, 1.05f );
 		verts[ 5 + i ] = pbVector( std::cos( ang ) * rx, yOff, std::sin( ang ) * rz );
 	}
 
@@ -820,6 +823,16 @@ inline pbPolytopeShape* createVoronoiShardShape(
 	pShape->setRestitution( restitution );
 	pShape->setUserData( color );
 	return pShape;
+}
+
+inline pbPolytopeShape* createVoronoiShardShape(
+	const pbVector& halfExtents,
+	Rng& rng,
+	float* color,
+	float friction = 0.55f,
+	float restitution = 0.12f )
+{
+	return createVoronoiShardVariant( static_cast< int >( rng.nextU32() % 6u ), halfExtents, color, friction, restitution );
 }
 
 } // namespace pbHavokDestruction

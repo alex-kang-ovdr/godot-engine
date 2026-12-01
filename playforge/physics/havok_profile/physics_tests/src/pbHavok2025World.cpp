@@ -500,6 +500,7 @@ pbHavok2025World::~pbHavok2025World(void)
 	mParticleSystems.clear();
 
 	mKinematicBodies.clear();
+	mConvexShapeCache.clear();
 	mOwnedShapes.clear();
 	mpWorld = nullptr;
 	mBlockAllocator.reset();
@@ -594,6 +595,19 @@ hkRefPtr<hknpShape> pbHavok2025World::buildShape(const pbShape* pPbShape)
 
 		if (verts.size() >= 4)
 		{
+			uint64_t vh = 14695981039346656037ull;
+			const uint8_t* vb = reinterpret_cast<const uint8_t*>(verts.data());
+			const size_t vlen = verts.size() * sizeof(pbVector);
+			for (size_t i = 0; i < vlen; ++i)
+			{
+				vh ^= static_cast<uint64_t>(vb[i]);
+				vh *= 1099511628211ull;
+			}
+			vh ^= static_cast<uint64_t>(verts.size()) * 2654435761ull;
+			auto cit = mConvexShapeCache.find(vh);
+			if (cit != mConvexShapeCache.end() && cit->second)
+				return cit->second;
+
 			hkStridedVertices sv;
 			sv.m_numVertices = static_cast<int>(verts.size());
 			sv.m_striding = sizeof(pbVector);
@@ -604,7 +618,10 @@ hkRefPtr<hknpShape> pbHavok2025World::buildShape(const pbShape* pPbShape)
 			cfg.m_simplificationTolerance = 0.005f;
 			hkRefPtr<hknpShape> sh = hknpShape::makeConvex(sv, HKNP_SHAPE_DEFAULT_CONVEX_RADIUS, cfg);
 			if (sh)
+			{
+				mConvexShapeCache[vh] = sh;
 				return sh;
+			}
 		}
 		return hknpShape::makeBoxFromHalfExtents(hkVector4(0.5f, 0.5f, 0.5f));
 	}

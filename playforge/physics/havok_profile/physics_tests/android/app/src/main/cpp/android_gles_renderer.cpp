@@ -219,9 +219,21 @@ static GLuint gDebugVao = 0;
 static GLuint gDebugVbo = 0;
 static size_t gDebugCap = 0;
 
+struct PtrMeshEntry
+{
+	const unsigned int* indices;
+	int vCount;
+	int iCount;
+	float sentinelFirst;
+	float sentinelLast;
+	MeshKey key;
+};
+
 static std::vector<InstanceData> gPrimBatches[PRIM_COUNT];
 static std::unordered_map<MeshKey, GpuGeom, MeshKeyHash> gMeshCache;
 static std::unordered_map<MeshKey, std::vector<InstanceData>, MeshKeyHash> gMeshBatches;
+static std::unordered_map<const float*, PtrMeshEntry> gPtrToMeshKey;
+static std::vector<InstanceData> gFrameInsts;
 static std::vector<DebugVert> gLineVerts;
 static std::vector<DebugVert> gPointVerts;
 static std::vector<DebugVert> gGridVerts;
@@ -516,19 +528,43 @@ static void pushPrimInstance(PrimKind kind, const float matrix[16], float sx, fl
 	gPrimBatches[kind].push_back(inst);
 }
 
-static void drawBatch(const GpuGeom& geom, const std::vector<InstanceData>& insts)
+struct DrawSpan
 {
-	if (insts.empty() || geom.vao == 0) return;
-	glBindBuffer(GL_ARRAY_BUFFER, gInstVbo);
-	if (insts.size() > gInstCap)
-	{
-		gInstCap = std::max(insts.size() * 2, static_cast<size_t>(1024));
-		glBufferData(GL_ARRAY_BUFFER, gInstCap * sizeof(InstanceData), nullptr, GL_DYNAMIC_DRAW);
-	}
-	glBufferSubData(GL_ARRAY_BUFFER, 0, insts.size() * sizeof(InstanceData), insts.data());
+	const GpuGeom* geom;
+	size_t baseInst;
+	size_t count;
+};
 
-	glBindVertexArray(geom.vao);
-	glDrawElementsInstanced(GL_TRIANGLES, geom.indexCount, GL_UNSIGNED_INT, nullptr, static_cast<GLsizei>(insts.size()));
+static void drawPackedBatches(const std::vector<DrawSpan>& spans)
+{
+	if (gFrameInsts.empty() || spans.empty()) return;
+
+	// Upload ALL primitive + mesh instances for the entire frame in ONE buffer orphan + upload
+	// (eliminates per-batch Adreno GLES3 pipeline stalls from repeated glBufferSubData(0, ...))
+	glBindBuffer(GL_ARRAY_BUFFER, gInstVbo);
+	if (gFrameInsts.size() > gInstCap)
+	{
+		gInstCap = std::max(gFrameInsts.size() * 2, static_cast<size_t>(4096));
+	}
+	glBufferData(GL_ARRAY_BUFFER, gInstCap * sizeof(InstanceData), nullptr, GL_STREAM_DRAW);
+	glBufferSubData(GL_ARRAY_BUFFER, 0, gFrameInsts.size() * sizeof(InstanceData), gFrameInsts.data());
+
+	for (const DrawSpan& sp : spans)
+	{
+		if (!sp.geom || sp.geom->vao == 0 || sp.count == 0) continue;
+		glBindVertexArray(sp.geom->vao);
+		glBindBuffer(GL_ARRAY_BUFFER, gInstVbo);
+		const size_t baseByte = sp.baseInst * sizeof(InstanceData);
+		for (int c = 0; c < 4; ++c)
+		{
+			glVertexAttribPointer(2 + c, 4, GL_FLOAT, GL_FALSE, sizeof(InstanceData),
+				reinterpret_cast<void*>(baseByte + c * 4 * sizeof(float)));
+		}
+		glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, sizeof(InstanceData),
+			reinterpret_cast<void*>(baseByte + 16 * sizeof(float)));
+		glDrawElementsInstanced(GL_TRIANGLES, sp.geom->indexCount, GL_UNSIGNED_INT, nullptr,
+			static_cast<GLsizei>(sp.count));
+	}
 }
 
 static void drawDebugVerts(GLenum mode, const std::vector<DebugVert>& verts)
@@ -554,6 +590,7 @@ void androidGlesOnSurfaceCreated()
 	// Destroy any stale GL handles on context recreate
 	for (int i = 0; i < PRIM_COUNT; ++i) gPrimGeoms[i] = {};
 	gMeshCache.clear();
+	gPtrToMeshKey.clear();
 	gInstVbo = 0; gInstCap = 0;
 	gDebugVao = 0; gDebugVbo = 0; gDebugCap = 0;
 
@@ -697,22 +734,32 @@ void androidGlesEndFrame(const std::vector<AndroidBlastFx>& blasts, double nowSe
 	Mat4 view = buildViewMatrix(gCam);
 	gViewProj = mat4Mul(proj, view);
 
-	// 1. Draw instanced lit 3D primitives & meshes
+	// 1. Draw instanced lit 3D primitives & meshes via single packed VBO upload
 	glEnable(GL_DEPTH_TEST);
 	glDisable(GL_BLEND);
 	glUseProgram(gLitProg);
 	glUniformMatrix4fv(gLitUViewProj, 1, GL_FALSE, gViewProj.m);
 	glUniform3f(gLitUCamPos, gCam.posX, gCam.posY, gCam.posZ);
 
-	for (int i = 0; i < PRIM_COUNT; ++i)
-		drawBatch(gPrimGeoms[i], gPrimBatches[i]);
+	gFrameInsts.clear();
+	std::vector<DrawSpan> spans;
+	spans.reserve(PRIM_COUNT + gMeshBatches.size());
 
+	for (int i = 0; i < PRIM_COUNT; ++i)
+	{
+		if (gPrimBatches[i].empty()) continue;
+		spans.push_back({ &gPrimGeoms[i], gFrameInsts.size(), gPrimBatches[i].size() });
+		gFrameInsts.insert(gFrameInsts.end(), gPrimBatches[i].begin(), gPrimBatches[i].end());
+	}
 	for (const auto& kv : gMeshBatches)
 	{
+		if (kv.second.empty()) continue;
 		auto it = gMeshCache.find(kv.first);
-		if (it != gMeshCache.end())
-			drawBatch(it->second, kv.second);
+		if (it == gMeshCache.end()) continue;
+		spans.push_back({ &it->second, gFrameInsts.size(), kv.second.size() });
+		gFrameInsts.insert(gFrameInsts.end(), kv.second.begin(), kv.second.end());
 	}
+	drawPackedBatches(spans);
 
 	// 2. Draw ground grid + debug lines/points + 3D expanding shockwave rings
 	glEnable(GL_BLEND);
@@ -866,6 +913,7 @@ void androidGlesClearMeshCache()
 		destroyGeom(kv.second);
 	gMeshCache.clear();
 	gMeshBatches.clear();
+	gPtrToMeshKey.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -954,9 +1002,26 @@ void fwDrawWedge(const float matrix[16], const float color[4], float width, floa
 void fwDrawMesh(const float matrix[16], const float color[4], int vertex_count, const float* vertices, const float* normals, int index_count, const unsigned int* indices)
 {
 	if (!vertices || !indices || vertex_count <= 0 || index_count <= 0) return;
-	uint64_t h = fnv1a64(vertices, static_cast<size_t>(vertex_count) * 3 * sizeof(float));
-	h = fnv1a64(indices, static_cast<size_t>(index_count) * sizeof(unsigned int), h);
-	MeshKey key{ h, vertex_count, index_count };
+	const float sFirst = vertices[0];
+	const float sLast = vertices[(vertex_count - 1) * 3 + 2];
+	MeshKey key{};
+	auto pit = gPtrToMeshKey.find(vertices);
+	if (pit != gPtrToMeshKey.end() &&
+		pit->second.indices == indices &&
+		pit->second.vCount == vertex_count &&
+		pit->second.iCount == index_count &&
+		pit->second.sentinelFirst == sFirst &&
+		pit->second.sentinelLast == sLast)
+	{
+		key = pit->second.key;
+	}
+	else
+	{
+		uint64_t h = fnv1a64(vertices, static_cast<size_t>(vertex_count) * 3 * sizeof(float));
+		h = fnv1a64(indices, static_cast<size_t>(index_count) * sizeof(unsigned int), h);
+		key = MeshKey{ h, vertex_count, index_count };
+		gPtrToMeshKey[vertices] = PtrMeshEntry{ indices, vertex_count, index_count, sFirst, sLast, key };
+	}
 	if (gMeshCache.find(key) == gMeshCache.end())
 	{
 		std::vector<float> interleaved;

@@ -765,6 +765,7 @@ pbJoltWorld::~pbJoltWorld(void)
 	for (auto* ps : mParticleSystems)
 		delete ps;
 	mParticleSystems.clear();
+	mConvexShapeCache.clear();
 
 	mPhysicsSystem.reset();
 	mContactRecorder.reset();
@@ -858,16 +859,35 @@ JPH::RefConst<JPH::Shape> pbJoltWorld::buildShape(const pbShape* pPbShape)
 
 		if (pts.size() >= 4)
 		{
+			uint64_t vh = 14695981039346656037ull;
+			const uint8_t* vb = reinterpret_cast<const uint8_t*>(verts.data());
+			const size_t vlen = verts.size() * sizeof(pbVector);
+			for (size_t i = 0; i < vlen; ++i)
+			{
+				vh ^= static_cast<uint64_t>(vb[i]);
+				vh *= 1099511628211ull;
+			}
+			vh ^= static_cast<uint64_t>(verts.size()) * 2654435761ull;
+			auto cit = mConvexShapeCache.find(vh);
+			if (cit != mConvexShapeCache.end() && cit->second)
+				return cit->second;
+
 			JPH::ConvexHullShapeSettings settings(pts.data(), static_cast<int>(pts.size()), cr);
 			JPH::ShapeSettings::ShapeResult res = settings.Create();
 			if (res.IsValid())
+			{
+				mConvexShapeCache[vh] = res.Get();
 				return res.Get();
+			}
 
 			JPH::ConvexHullShapeSettings settings0(pts.data(), static_cast<int>(pts.size()), 0.0f);
 			settings0.mHullTolerance = 1e-4f;
 			res = settings0.Create();
 			if (res.IsValid())
+			{
+				mConvexShapeCache[vh] = res.Get();
 				return res.Get();
+			}
 		}
 
 		// Degenerate hull fallback (e.g., coplanar random 8-point set)

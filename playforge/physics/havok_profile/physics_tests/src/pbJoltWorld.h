@@ -182,6 +182,7 @@ private:
 	std::vector<JPH::BodyID> mDynamicBodyIds;
 	std::vector<pbJoltParticleSystem*> mParticleSystems;
 	std::unordered_map<uint32_t, pbJoltBody*> mBodyMap;
+	std::unordered_map<uint64_t, JPH::RefConst<JPH::Shape>> mConvexShapeCache;
 
 	std::mutex mContactMutex;
 	std::vector<pbVector> mContactPoints;

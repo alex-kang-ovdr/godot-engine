@@ -738,6 +738,37 @@ void pbPolytopeShape::setConvexHull(int vertexCount, const pbVector * vertices )
 
 
 inline
+void pbPolytopeShape::copyConvexHullFrom( const pbPolytopeShape& src )
+{
+	delete [] mVertices; mVertices = NULL;
+	delete [] mNormals;  mNormals = NULL;
+	delete [] mIndices;  mIndices = NULL;
+
+	mPolytopeType = src.mPolytopeType;
+	mGeometry = src.mGeometry;
+	mSlices = src.mSlices;
+	mVertexCount = src.mVertexCount;
+	mIndexCount = src.mIndexCount;
+
+	if ( mVertexCount > 0 && src.mVertices != NULL )
+	{
+		mVertices = new pbVector[ mVertexCount ];
+		memcpy( mVertices, src.mVertices, mVertexCount * sizeof( pbVector ) );
+	}
+	if ( mVertexCount > 0 && src.mNormals != NULL )
+	{
+		mNormals = new pbVector[ mVertexCount ];
+		memcpy( mNormals, src.mNormals, mVertexCount * sizeof( pbVector ) );
+	}
+	if ( mIndexCount > 0 && src.mIndices != NULL )
+	{
+		mIndices = new unsigned int[ mIndexCount ];
+		memcpy( mIndices, src.mIndices, mIndexCount * sizeof( unsigned int ) );
+	}
+}
+
+
+inline
 void pbPolytopeShape::setMesh( int vertexCount, const pbVector* vertices, int indexCount, const unsigned int* indices )
 {
 	assert( vertexCount > 0 );
