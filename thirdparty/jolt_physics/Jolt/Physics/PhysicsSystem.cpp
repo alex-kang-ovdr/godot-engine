@@ -340,6 +340,19 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 				// Store the number of active bodies at the start of the step
 				step.mNumActiveBodiesAtStepStart = mBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
 
+				// Stage 9B-1: Prepare fast 3D QuadTree all-active-dynamic query metadata (zero overhead, 50% fewer Body* chases)
+				if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 8) != 0
+					&& num_step_listener_jobs == 0
+					&& mBodyManager.GetNumActiveBodies(EBodyType::SoftBody) == 0
+					&& step.mNumActiveBodiesAtStepStart >= 64u)
+				{
+					mBroadPhase->PrepareActiveSap(mBodyManager.GetActiveBodiesUnsafe(EBodyType::RigidBody), step.mNumActiveBodiesAtStepStart, *mObjectVsBroadPhaseLayerFilter, *mObjectLayerPairFilter);
+				}
+				else
+				{
+					mBroadPhase->PrepareActiveSap(nullptr, 0u, *mObjectVsBroadPhaseLayerFilter, *mObjectLayerPairFilter);
+				}
+
 				// Lock all constraints
 				mConstraintManager.LockAllConstraints();
 
@@ -935,9 +948,11 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 		uint32 num_active_bodies = mBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
 		if (active_bodies_read_idx < num_active_bodies)
 		{
+			const bool use_sap_batch = ioStep->mUseActiveSap && active_bodies_read_idx < ioStep->mSapNumActive;
+			const uint32 limit_idx = use_sap_batch ? ioStep->mSapNumActive : num_active_bodies;
 			// Take a batch of active bodies
 			const uint32 claim_size = (coarse_batch && num_active_bodies >= 512u) ? cCoarseActiveBodiesBatchSize : uint32(cActiveBodiesBatchSize);
-			uint32 active_bodies_read_idx_end = min(num_active_bodies, active_bodies_read_idx + claim_size);
+			uint32 active_bodies_read_idx_end = min(limit_idx, active_bodies_read_idx + claim_size);
 			if (ioStep->mActiveBodyReadIdx.compare_exchange_strong(active_bodies_read_idx, active_bodies_read_idx_end))
 			{
 				// Callback when a new body pair is found
@@ -945,10 +960,11 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 				{
 				public:
 					// Constructor
-											MyBodyPairCallback(PhysicsUpdateContext::Step *inStep, ContactAllocator &ioContactAllocator, int inJobIndex) :
+											MyBodyPairCallback(PhysicsUpdateContext::Step *inStep, ContactAllocator &ioContactAllocator, int inJobIndex, bool inProf) :
 						mStep(inStep),
 						mContactAllocator(ioContactAllocator),
-						mJobIndex(inJobIndex)
+						mJobIndex(inJobIndex),
+						mProf(inProf)
 					{
 					}
 
@@ -961,7 +977,10 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 						if (body_pairs_in_queue >= mStep->mMaxBodyPairsPerQueue)
 						{
 							// Buffer full, process the pair now
+							const auto t0 = mProf ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
 							mStep->mContext->mPhysicsSystem->ProcessBodyPair(mContactAllocator, inPair);
+							if (mProf)
+								mInlineNpNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
 						}
 						else
 						{
@@ -971,25 +990,36 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 						}
 					}
 
+					int64_t					mInlineNpNs = 0;
+
 				private:
 					PhysicsUpdateContext::Step *	mStep;
 					ContactAllocator &				mContactAllocator;
 					int								mJobIndex;
+					bool							mProf;
 				};
-				MyBodyPairCallback add_pair(ioStep, contact_allocator, inJobIndex);
-
-				// Copy active bodies to temporary array, broadphase will reorder them
-				uint32 batch_size = active_bodies_read_idx_end - active_bodies_read_idx;
-				memcpy(active_bodies, mBodyManager.GetActiveBodiesUnsafe(EBodyType::RigidBody) + active_bodies_read_idx, batch_size * sizeof(BodyID));
-
-				// Find pairs in the broadphase
 				const bool pf_prof_bp = g_playforge_jolt_profile.load(std::memory_order_relaxed);
+				MyBodyPairCallback add_pair(ioStep, contact_allocator, inJobIndex, pf_prof_bp);
+
 				const auto bp_t0 = pf_prof_bp ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
-				mBroadPhase->FindCollidingPairs(active_bodies, batch_size, mPhysicsSettings.mSpeculativeContactDistance, *mObjectVsBroadPhaseLayerFilter, *mObjectLayerPairFilter, add_pair);
+				if (use_sap_batch)
+				{
+					mBroadPhase->FindCollidingPairsSapRange(active_bodies_read_idx, active_bodies_read_idx_end, mPhysicsSettings.mSpeculativeContactDistance, *mObjectVsBroadPhaseLayerFilter, *mObjectLayerPairFilter, add_pair);
+				}
+				else
+				{
+					// Copy active bodies to temporary array, broadphase will reorder them
+					uint32 batch_size = active_bodies_read_idx_end - active_bodies_read_idx;
+					memcpy(active_bodies, mBodyManager.GetActiveBodiesUnsafe(EBodyType::RigidBody) + active_bodies_read_idx, batch_size * sizeof(BodyID));
+
+					// Find pairs in the broadphase
+					mBroadPhase->FindCollidingPairs(active_bodies, batch_size, mPhysicsSettings.mSpeculativeContactDistance, *mObjectVsBroadPhaseLayerFilter, *mObjectLayerPairFilter, add_pair);
+				}
 				if (pf_prof_bp)
 				{
-					const auto bp_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - bp_t0).count();
-					g_playforge_find_breakdown.bp_ns.fetch_add((uint64_t)bp_ns, std::memory_order_relaxed);
+					const int64_t total_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - bp_t0).count();
+					const int64_t pure_bp_ns = max<int64_t>(0, total_ns - add_pair.mInlineNpNs);
+					g_playforge_find_breakdown.bp_ns.fetch_add((uint64_t)pure_bp_ns, std::memory_order_relaxed);
 				}
 
 				// Check if we have enough pairs in the buffer to start a new job
@@ -1622,7 +1652,20 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 	g_playforge_gsk_tls.has_out_axis = false;
 
 	bool pair_handled = false, constraint_created = false;
-	if (mPhysicsSettings.mUseBodyPairContactCache && !(body1->IsCollisionCacheInvalid() || body2->IsCollisionCacheInvalid()))
+	bool skip_cache_probe = false;
+	if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0
+		&& !(body1->IsSensor() || body2->IsSensor())
+		&& body1->GetShape()->GetSubType() == EShapeSubType::Box
+		&& body2->GetShape()->GetSubType() == EShapeSubType::Box)
+	{
+		// Stage 9B-2: Fast-moving Box-Box pairs (> 0.3 m/s or > 4 rad/s relative) cannot hit the 1mm/2deg BodyPairContactCache;
+		// bypass L3 LockFreeHashMap::Find probe and go straight to 15ns SIMD Box-Box DirectQuat (AddContactConstraint still warm-starts hits!).
+		const Vec3 dv = body1->GetLinearVelocity() - body2->GetLinearVelocity();
+		const Vec3 dw = body1->GetAngularVelocity() - body2->GetAngularVelocity();
+		if (dv.LengthSq() > 0.09f || dw.LengthSq() > 16.0f)
+			skip_cache_probe = true;
+	}
+	if (!skip_cache_probe && mPhysicsSettings.mUseBodyPairContactCache && !(body1->IsCollisionCacheInvalid() || body2->IsCollisionCacheInvalid()))
 		mContactManager.GetContactsFromCache(ioContactAllocator, *body1, *body2, pair_handled, constraint_created);
 
 	if (pf_prof_np)
@@ -1696,18 +1739,37 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 			{
 				used_direct = true;
 				const RVec3 offset = body1->GetCenterOfMassPosition();
-				const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
-				const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
 				ContactManifold manifold;
-				if (BoxShape::sCollideBoxVsBoxDirect(
-					static_cast<const BoxShape *>(s1),
-					static_cast<const BoxShape *>(s2),
-					transform1,
-					transform2,
-					mPhysicsSettings.mSpeculativeContactDistance,
-					mPhysicsSettings.mSpeculativeContactDistance + mPhysicsSettings.mManifoldTolerance,
-					offset,
-					manifold))
+				bool box_hit = false;
+				if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0)
+				{
+					const Vec3 delta_pos = Vec3(body2->GetCenterOfMassPosition() - offset);
+					box_hit = BoxShape::sCollideBoxVsBoxDirectQuat(
+						static_cast<const BoxShape *>(s1),
+						static_cast<const BoxShape *>(s2),
+						body1->GetRotation(),
+						body2->GetRotation(),
+						delta_pos,
+						mPhysicsSettings.mSpeculativeContactDistance,
+						mPhysicsSettings.mSpeculativeContactDistance + mPhysicsSettings.mManifoldTolerance,
+						offset,
+						manifold);
+				}
+				else
+				{
+					const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
+					const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
+					box_hit = BoxShape::sCollideBoxVsBoxDirect(
+						static_cast<const BoxShape *>(s1),
+						static_cast<const BoxShape *>(s2),
+						transform1,
+						transform2,
+						mPhysicsSettings.mSpeculativeContactDistance,
+						mPhysicsSettings.mSpeculativeContactDistance + mPhysicsSettings.mManifoldTolerance,
+						offset,
+						manifold);
+				}
+				if (box_hit)
 				{
 					if (!ensure_body_pair())
 						return;
@@ -1719,8 +1781,6 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 					|| (st1 == EShapeSubType::Box && st2 == EShapeSubType::ConvexHull)))
 			{
 				const RVec3 offset = body1->GetCenterOfMassPosition();
-				const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
-				const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
 				const float max_sep = mPhysicsSettings.mSpeculativeContactDistance;
 
 				if ((pf_s7 & 16) != 0)
@@ -1730,20 +1790,43 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 					int res = -1;
 					if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::ConvexHull)
 					{
-						res = ConvexHullShape::sCollideConvexHullVsConvexHullDirect(
-							static_cast<const ConvexHullShape *>(s1),
-							static_cast<const ConvexHullShape *>(s2),
-							transform1,
-							transform2,
-							max_sep,
-							cDefaultCollisionTolerance,
-							cDefaultPenetrationTolerance,
-							man_tol,
-							offset,
-							manifold);
+						if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0)
+						{
+							const Vec3 delta_pos = Vec3(body2->GetCenterOfMassPosition() - offset);
+							res = ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(
+								static_cast<const ConvexHullShape *>(s1),
+								static_cast<const ConvexHullShape *>(s2),
+								body1->GetRotation(),
+								body2->GetRotation(),
+								delta_pos,
+								max_sep,
+								cDefaultCollisionTolerance,
+								cDefaultPenetrationTolerance,
+								man_tol,
+								offset,
+								manifold);
+						}
+						else
+						{
+							const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
+							const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
+							res = ConvexHullShape::sCollideConvexHullVsConvexHullDirect(
+								static_cast<const ConvexHullShape *>(s1),
+								static_cast<const ConvexHullShape *>(s2),
+								transform1,
+								transform2,
+								max_sep,
+								cDefaultCollisionTolerance,
+								cDefaultPenetrationTolerance,
+								man_tol,
+								offset,
+								manifold);
+						}
 					}
 					else if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::Box)
 					{
+						const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
+						const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
 						res = ConvexHullShape::sCollideConvexHullVsBoxDirect(
 							static_cast<const ConvexHullShape *>(s1),
 							static_cast<const BoxShape *>(s2),
@@ -1759,6 +1842,8 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 					}
 					else
 					{
+						const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
+						const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
 						res = ConvexHullShape::sCollideConvexHullVsBoxDirect(
 							static_cast<const ConvexHullShape *>(s2),
 							static_cast<const BoxShape *>(s1),
@@ -1787,6 +1872,8 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 				else
 				{
 					// Pure Stage 7B-1 1-axis early-out without 7B-3 direct collider
+					const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
+					const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
 					bool separated = false;
 					if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::ConvexHull)
 						separated = ConvexHullShape::sEarlyOutConvexHullVsConvexHull(static_cast<const ConvexHullShape *>(s1), static_cast<const ConvexHullShape *>(s2), transform1, transform2, max_sep);

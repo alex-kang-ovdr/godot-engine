@@ -1076,6 +1076,166 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 		}
 		if (ok1 && ok2)
 		{
+			if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 32) != 0)
+			{
+				// Stage 9B-3: Hoisted body state + single 4-lane SIMD reciprocal per contact point (replaces 4x scalar divs & repeated MP loads)
+				const RVec3 com1 = inBody1.GetCenterOfMassPosition();
+				const RVec3 com2 = inBody2.GetCenterOfMassPosition();
+				const MotionProperties *mp1 = (Type1 != EMotionType::Static) ? inBody1.GetMotionPropertiesUnchecked() : nullptr;
+				const MotionProperties *mp2 = (Type2 != EMotionType::Static) ? inBody2.GetMotionPropertiesUnchecked() : nullptr;
+				const Vec3 v1 = (Type1 != EMotionType::Static) ? mp1->GetLinearVelocity() : Vec3::sZero();
+				const Vec3 w1 = (Type1 != EMotionType::Static) ? mp1->GetAngularVelocity() : Vec3::sZero();
+				const Vec3 v2 = (Type2 != EMotionType::Static) ? mp2->GetLinearVelocity() : Vec3::sZero();
+				const Vec3 w2 = (Type2 != EMotionType::Static) ? mp2->GetAngularVelocity() : Vec3::sZero();
+				const float inv_m1 = ioConstraint.mInvMass1;
+				const float inv_m2 = ioConstraint.mInvMass2;
+				const float inv_m_sum = ((Type1 == EMotionType::Dynamic) ? inv_m1 : 0.0f) + ((Type2 == EMotionType::Dynamic) ? inv_m2 : 0.0f);
+				const float inv_dt = 1.0f / inDeltaTime;
+				const bool has_friction = inSettings.mCombinedFriction > 0.0f;
+				const bool has_surf_vel = has_friction && (inSettings.mRelativeLinearSurfaceVelocity != Vec3::sZero() || inSettings.mRelativeAngularSurfaceVelocity != Vec3::sZero());
+				const bool has_restitution = inSettings.mCombinedRestitution > 0.0f;
+
+				for (WorldContactPoint &wcp : ioConstraint.mContactPoints)
+				{
+					const RVec3 p1 = inTransformBody1 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition1);
+					const RVec3 p2 = inTransformBody2 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition2);
+					const RVec3 p = 0.5_r * (p1 + p2);
+					const Vec3 r1 = Vec3(p - com1);
+					const Vec3 r2 = Vec3(p - com2);
+
+					const float penetration = Vec3(p1 - p2).Dot(ws_normal);
+					const float spec_bias = max(0.0f, -penetration * inv_dt);
+					float normal_bias = spec_bias;
+					if (has_restitution)
+					{
+						Vec3 rel_v;
+						if constexpr (Type1 != EMotionType::Static && Type2 != EMotionType::Static)
+							rel_v = (v2 + w2.Cross(r2)) - (v1 + w1.Cross(r1));
+						else if constexpr (Type1 != EMotionType::Static)
+							rel_v = -(v1 + w1.Cross(r1));
+						else
+							rel_v = v2 + w2.Cross(r2);
+						const float nv = rel_v.Dot(ws_normal);
+						if (nv < -min_velocity_for_restitution && nv < -spec_bias)
+						{
+							Vec3 rel_acc;
+							if constexpr (Type1 != EMotionType::Static && Type2 != EMotionType::Static)
+								rel_acc = inGravity * (mp2->GetGravityFactor() - mp1->GetGravityFactor());
+							else if constexpr (Type1 != EMotionType::Static)
+								rel_acc = -inGravity * mp1->GetGravityFactor();
+							else
+								rel_acc = inGravity * mp2->GetGravityFactor();
+							if constexpr (Type1 == EMotionType::Dynamic)
+								rel_acc -= mp1->GetAccumulatedForce() * mp1->GetInverseMass();
+							if constexpr (Type2 == EMotionType::Dynamic)
+								rel_acc += mp2->GetAccumulatedForce() * mp2->GetInverseMass();
+							const float fdv = min(0.0f, rel_acc.Dot(ws_normal) * inDeltaTime);
+							normal_bias = inSettings.mCombinedRestitution * (nv - fdv);
+						}
+					}
+
+					// Normal Jacobian
+					float inv_eff_n = inv_m_sum;
+					if constexpr (Type1 != EMotionType::Static)
+					{
+						const Vec3 r1xN = r1.Cross(ws_normal);
+						r1xN.StoreFloat3(&wcp.mNonPenetrationConstraint.mR1PlusUxAxis);
+						if constexpr (Type1 == EMotionType::Dynamic)
+						{
+							(r1xN * iso1).StoreFloat3(&wcp.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis);
+							inv_eff_n += iso1 * r1xN.LengthSq();
+						}
+					}
+					if constexpr (Type2 != EMotionType::Static)
+					{
+						const Vec3 r2xN = r2.Cross(ws_normal);
+						r2xN.StoreFloat3(&wcp.mNonPenetrationConstraint.mR2xAxis);
+						if constexpr (Type2 == EMotionType::Dynamic)
+						{
+							(r2xN * iso2).StoreFloat3(&wcp.mNonPenetrationConstraint.mInvI2_R2xAxis);
+							inv_eff_n += iso2 * r2xN.LengthSq();
+						}
+					}
+
+					if (has_friction)
+					{
+						float inv_eff_f1 = inv_m_sum;
+						float inv_eff_f2 = inv_m_sum;
+						if constexpr (Type1 != EMotionType::Static)
+						{
+							const Vec3 r1xT1 = r1.Cross(t1);
+							const Vec3 r1xT2 = r1.Cross(t2);
+							r1xT1.StoreFloat3(&wcp.mFrictionConstraint1.mR1PlusUxAxis);
+							r1xT2.StoreFloat3(&wcp.mFrictionConstraint2.mR1PlusUxAxis);
+							if constexpr (Type1 == EMotionType::Dynamic)
+							{
+								(r1xT1 * iso1).StoreFloat3(&wcp.mFrictionConstraint1.mInvI1_R1PlusUxAxis);
+								(r1xT2 * iso1).StoreFloat3(&wcp.mFrictionConstraint2.mInvI1_R1PlusUxAxis);
+								inv_eff_f1 += iso1 * r1xT1.LengthSq();
+								inv_eff_f2 += iso1 * r1xT2.LengthSq();
+							}
+						}
+						if constexpr (Type2 != EMotionType::Static)
+						{
+							const Vec3 r2xT1 = r2.Cross(t1);
+							const Vec3 r2xT2 = r2.Cross(t2);
+							r2xT1.StoreFloat3(&wcp.mFrictionConstraint1.mR2xAxis);
+							r2xT2.StoreFloat3(&wcp.mFrictionConstraint2.mR2xAxis);
+							if constexpr (Type2 == EMotionType::Dynamic)
+							{
+								(r2xT1 * iso2).StoreFloat3(&wcp.mFrictionConstraint1.mInvI2_R2xAxis);
+								(r2xT2 * iso2).StoreFloat3(&wcp.mFrictionConstraint2.mInvI2_R2xAxis);
+								inv_eff_f1 += iso2 * r2xT1.LengthSq();
+								inv_eff_f2 += iso2 * r2xT2.LengthSq();
+							}
+						}
+
+						// Single 4-lane SIMD division for all 3 effective masses!
+						const Vec4 inv_v(inv_eff_n, inv_eff_f1, inv_eff_f2, 1.0f);
+						const Vec4 eff_v = Vec4::sReplicate(1.0f) / inv_v;
+
+						if (inv_eff_n == 0.0f) wcp.mNonPenetrationConstraint.Deactivate();
+						else
+						{
+							wcp.mNonPenetrationConstraint.mEffectiveMass = eff_v.GetX();
+							wcp.mNonPenetrationConstraint.mSpringPart.CalculateSpringPropertiesWithBias(normal_bias);
+						}
+
+						float sv1 = 0.0f, sv2 = 0.0f;
+						if (has_surf_vel)
+						{
+							const Vec3 ws_sv = inSettings.mRelativeLinearSurfaceVelocity + inSettings.mRelativeAngularSurfaceVelocity.Cross(r1);
+							sv1 = t1.Dot(ws_sv);
+							sv2 = t2.Dot(ws_sv);
+						}
+						if (inv_eff_f1 == 0.0f) wcp.mFrictionConstraint1.Deactivate();
+						else
+						{
+							wcp.mFrictionConstraint1.mEffectiveMass = eff_v.GetY();
+							wcp.mFrictionConstraint1.mSpringPart.CalculateSpringPropertiesWithBias(sv1);
+						}
+						if (inv_eff_f2 == 0.0f) wcp.mFrictionConstraint2.Deactivate();
+						else
+						{
+							wcp.mFrictionConstraint2.mEffectiveMass = eff_v.GetZ();
+							wcp.mFrictionConstraint2.mSpringPart.CalculateSpringPropertiesWithBias(sv2);
+						}
+					}
+					else
+					{
+						if (inv_eff_n == 0.0f) wcp.mNonPenetrationConstraint.Deactivate();
+						else
+						{
+							wcp.mNonPenetrationConstraint.mEffectiveMass = 1.0f / inv_eff_n;
+							wcp.mNonPenetrationConstraint.mSpringPart.CalculateSpringPropertiesWithBias(normal_bias);
+						}
+						wcp.mFrictionConstraint1.Deactivate();
+						wcp.mFrictionConstraint2.Deactivate();
+					}
+				}
+				return;
+			}
+
 			for (WorldContactPoint &wcp : ioConstraint.mContactPoints)
 			{
 				RVec3 p1 = inTransformBody1 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition1);
@@ -1216,23 +1376,31 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		return;
 	const CachedBodyPair &input_cbp = kv->GetValue();
 
-	// PlayForge compact 4-byte octahedral GSK warm-start axis extraction
+	// Stage 9B-3: Defer octahedral GSK warm-axis decode + Quat multiply until cache MISS (avoids 8500+ wasted decodes/frame on resting piles!)
 	const int gsk_mode = g_playforge_gsk_mode.load(std::memory_order_relaxed);
-	if (gsk_mode >= 1 && input_cbp.mGskOct != 0u)
-	{
-		Vec3 cached_axis = PlayForgeDecodeOctAxis(input_cbp.mGskOct);
-		if (body1 != &inBody1)
+	const bool defer_gsk = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 32) != 0;
+	auto decode_gsk_axis = [&]() {
+		if (gsk_mode >= 1 && input_cbp.mGskOct != 0u)
 		{
-			Quat q_2_to_1 = inBody1.GetRotation().Conjugated() * inBody2.GetRotation();
-			cached_axis = -(q_2_to_1 * cached_axis);
+			Vec3 cached_axis = PlayForgeDecodeOctAxis(input_cbp.mGskOct);
+			if (body1 != &inBody1)
+			{
+				Quat q_2_to_1 = inBody1.GetRotation().Conjugated() * inBody2.GetRotation();
+				cached_axis = -(q_2_to_1 * cached_axis);
+			}
+			g_playforge_gsk_tls.warm_axis = cached_axis;
+			g_playforge_gsk_tls.has_warm_axis = true;
 		}
-		g_playforge_gsk_tls.warm_axis = cached_axis;
-		g_playforge_gsk_tls.has_warm_axis = true;
-	}
+	};
+	if (!defer_gsk)
+		decode_gsk_axis();
 
 	// Mode 1 (Pure GSK replacement): bypass Jolt's 1mm/2deg BodyPairContactCache early-out and always run warm-started GSK
 	if (gsk_mode == 1)
+	{
+		if (defer_gsk) decode_gsk_axis();
 		return;
+	}
 
 	// Get relative translation
 	Quat inv_r1 = body1->GetRotation().Conjugated();
@@ -1243,7 +1411,10 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 
 	// Check if bodies are still roughly in the same relative position
 	if ((delta_position - old_delta_position).LengthSq() > mPhysicsSettings.mBodyPairCacheMaxDeltaPositionSq)
+	{
+		if (defer_gsk) decode_gsk_axis();
 		return;
+	}
 
 	// Determine relative orientation
 	Quat delta_rotation = inv_r1 * body2->GetRotation();
@@ -1256,7 +1427,10 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	// From the W component we can extract the angle: cos(angle / 2) = px * qx + py * qy + pz * qz + pw * qw = p . q
 	// Since we want to abort if the rotation is smaller than -angle or bigger than angle, we can write the comparison as |p . q| < cos(angle / 2)
 	if (abs(delta_rotation.Dot(old_delta_rotation)) < mPhysicsSettings.mBodyPairCacheCosMaxDeltaRotationDiv2)
+	{
+		if (defer_gsk) decode_gsk_axis();
 		return;
+	}
 
 	// The cache is valid, return that we've handled this body pair
 	outPairHandled = true;
@@ -1320,7 +1494,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		}
 		settings.mIsSensor = body1->IsSensor() || body2->IsSensor();
 
-		// Calculate world space contact normal
+		// Calculate world space contact normal (keep .Normalized() to guarantee clean W-lane & exact unit length)
 		Vec3 world_space_normal = transform_body2.Multiply3x3(Vec3::sLoadFloat3Unsafe(output_cm->mContactNormal)).Normalized();
 
 		// Call contact listener to update settings

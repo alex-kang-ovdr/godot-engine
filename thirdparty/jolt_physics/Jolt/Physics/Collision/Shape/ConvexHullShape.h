@@ -150,6 +150,7 @@ public:
 	// Stage 7B-3: Direct stackless ConvexHull colliders (zero SupportBuffer, zero ReductionCollideShapeCollector, inlined AVX2 GJK/EPA + small-hull face SAT)
 	// Returns 0 = separated, 1 = hit (outManifold populated), -1 = fallback to generic path.
 	static int				sCollideConvexHullVsConvexHullDirect(const ConvexHullShape *inHull1, const ConvexHullShape *inHull2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, class ContactManifold &outManifold);
+	static int				sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullShape *inHull1, const ConvexHullShape *inHull2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, class ContactManifold &outManifold);
 	static int				sCollideConvexHullVsBoxDirect(const ConvexHullShape *inHull, const class BoxShape *inBox, Mat44Arg inHullTransform, Mat44Arg inBoxTransform, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, class ContactManifold &outManifold);
 
 #ifdef JPH_DEBUG_RENDERER

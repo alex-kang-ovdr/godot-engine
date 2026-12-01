@@ -1986,6 +1986,263 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirect(const ConvexHullShape 
 	return 1;
 }
 
+int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullShape *inHull1, const ConvexHullShape *inHull2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold)
+{
+	if (inHull1->mPointsSoaX.empty() || inHull2->mPointsSoaX.empty() || inHull1->mPlanes.empty() || inHull2->mPlanes.empty())
+		return -1;
+
+	// Step 0: Conservative bounding-sphere early reject before quaternions or matrices
+	const Vec3 abs_ext1 = Vec3::sMax(inHull1->mLocalBounds.mMin.Abs(), inHull1->mLocalBounds.mMax.Abs());
+	const Vec3 abs_ext2 = Vec3::sMax(inHull2->mLocalBounds.mMin.Abs(), inHull2->mLocalBounds.mMax.Abs());
+	const float r_sum = abs_ext1.Length() + abs_ext2.Length() + inMaxSeparationDistance;
+	if (inDeltaPos.LengthSq() > r_sum * r_sum)
+		return 0;
+
+	// Single relative rotation + translation (replaces 2x Mat44::sRotation + InversedRotationTranslation + Mat44*Mat44)
+	const Quat q1_inv = inRot1.Conjugated();
+	const Vec3 t = q1_inv * inDeltaPos;
+	const Mat44 transform_2_to_1 = Mat44::sRotationTranslation(q1_inv * inRot2, t);
+
+	// Step 1: OBB overlap reject
+	AABox shape1_bbox = inHull1->mLocalBounds;
+	shape1_bbox.ExpandBy(Vec3::sReplicate(inMaxSeparationDistance));
+	if (!OrientedBox(transform_2_to_1, inHull2->mLocalBounds).Overlaps(shape1_bbox))
+		return 0;
+
+	const bool h1_cr = inHull1->mConvexRadius > 0.0f && !inHull1->mShrunkSoaX.empty();
+	const bool h2_cr = inHull2->mConvexRadius > 0.0f && !inHull2->mShrunkSoaX.empty();
+	const DirectHullSoASupport h1_excl {
+		h1_cr ? inHull1->mShrunkSoaX.data() : inHull1->mPointsSoaX.data(),
+		h1_cr ? inHull1->mShrunkSoaY.data() : inHull1->mPointsSoaY.data(),
+		h1_cr ? inHull1->mShrunkSoaZ.data() : inHull1->mPointsSoaZ.data(),
+		h1_cr ? uint(inHull1->mShrunkSoaX.size()) : uint(inHull1->mPointsSoaX.size())
+	};
+	const DirectHullSoASupport h2_excl {
+		h2_cr ? inHull2->mShrunkSoaX.data() : inHull2->mPointsSoaX.data(),
+		h2_cr ? inHull2->mShrunkSoaY.data() : inHull2->mPointsSoaY.data(),
+		h2_cr ? inHull2->mShrunkSoaZ.data() : inHull2->mPointsSoaZ.data(),
+		h2_cr ? uint(inHull2->mShrunkSoaX.size()) : uint(inHull2->mPointsSoaX.size())
+	};
+	const float cr1 = h1_cr ? inHull1->mConvexRadius : 0.0f;
+	const float cr2 = h2_cr ? inHull2->mConvexRadius : 0.0f;
+
+	const int pf_s7 = g_playforge_stage7_flags.load(std::memory_order_relaxed);
+	const int gsk_mode = g_playforge_gsk_mode.load(std::memory_order_relaxed);
+	const bool track_stats = g_playforge_narrow_stats_enabled.load(std::memory_order_relaxed);
+	const bool has_warm = (gsk_mode >= 1 && g_playforge_gsk_tls.has_warm_axis && !g_playforge_gsk_tls.warm_axis.IsNearZero());
+
+	// Step 2: Sqrt-free O(1) 1-axis separating axis early-out (skip AddBodyPair write when free COM axis already separates!)
+	float gap_1axis = -FLT_MAX;
+	if ((pf_s7 & 4) != 0)
+	{
+		Vec3 cand = has_warm ? g_playforge_gsk_tls.warm_axis : t;
+		const float cand_len_sq = cand.LengthSq();
+		if (cand_len_sq > 1.0e-8f)
+		{
+			float dt = cand.Dot(t);
+			if (dt < 0.0f)
+			{
+				cand = -cand;
+				dt = -dt;
+			}
+			const float md1 = sMaxDotSoA(h1_excl.mX, h1_excl.mY, h1_excl.mZ, h1_excl.mPaddedCount, cand);
+			const Vec3 neg_a2 = -transform_2_to_1.Multiply3x3Transposed(cand);
+			const float md2 = sMaxDotSoA(h2_excl.mX, h2_excl.mY, h2_excl.mZ, h2_excl.mPaddedCount, neg_a2);
+			gap_1axis = dt - (md1 + md2);
+			const float thresh = inMaxSeparationDistance + cr1 + cr2;
+			if (gap_1axis > 0.0f && gap_1axis * gap_1axis > thresh * thresh * cand_len_sq)
+			{
+				if (has_warm && gsk_mode >= 1)
+				{
+					g_playforge_gsk_tls.out_axis = cand;
+					g_playforge_gsk_tls.has_out_axis = true;
+				}
+				if (track_stats)
+					g_playforge_gsk_stats.gsk_early_sep.fetch_add(1, std::memory_order_relaxed);
+				return 0;
+			}
+		}
+	}
+
+	// Step 3: Small-hull face-normal SAT rejection (only when grazing/not firmly colliding)
+	if (gap_1axis >= 0.0f
+		&& inHull1->mPlanes.size() <= 16 && inHull2->mPlanes.size() <= 16
+		&& inHull1->mPoints.size() <= 24 && inHull2->mPoints.size() <= 24)
+	{
+		const float thresh = inMaxSeparationDistance + cr1 + cr2;
+		for (const Plane &p1 : inHull1->mPlanes)
+		{
+			const Vec3 n1 = p1.GetNormal();
+			const float d1 = n1.Dot(t);
+			if (d1 <= thresh)
+				continue;
+			const float md1 = sMaxDotSoA(h1_excl.mX, h1_excl.mY, h1_excl.mZ, h1_excl.mPaddedCount, n1);
+			const Vec3 neg_n2 = -transform_2_to_1.Multiply3x3Transposed(n1);
+			const float md2 = sMaxDotSoA(h2_excl.mX, h2_excl.mY, h2_excl.mZ, h2_excl.mPaddedCount, neg_n2);
+			if (d1 - (md1 + md2) > thresh)
+			{
+				if (gsk_mode >= 1)
+				{
+					g_playforge_gsk_tls.out_axis = n1;
+					g_playforge_gsk_tls.has_out_axis = true;
+				}
+				if (track_stats)
+					g_playforge_gsk_stats.gsk_early_sep.fetch_add(1, std::memory_order_relaxed);
+				return 0;
+			}
+		}
+
+		const Vec3 t_in_2 = transform_2_to_1.Multiply3x3Transposed(t);
+		for (const Plane &p2 : inHull2->mPlanes)
+		{
+			const Vec3 n2 = p2.GetNormal();
+			const float d2 = -n2.Dot(t_in_2);
+			if (d2 <= thresh)
+				continue;
+			const Vec3 n1 = transform_2_to_1.Multiply3x3(n2);
+			const float md1 = sMaxDotSoA(h1_excl.mX, h1_excl.mY, h1_excl.mZ, h1_excl.mPaddedCount, -n1);
+			const float md2 = sMaxDotSoA(h2_excl.mX, h2_excl.mY, h2_excl.mZ, h2_excl.mPaddedCount, n2);
+			if (d2 - (md1 + md2) > thresh)
+			{
+				if (gsk_mode >= 1)
+				{
+					g_playforge_gsk_tls.out_axis = -n1;
+					g_playforge_gsk_tls.has_out_axis = true;
+				}
+				if (track_stats)
+					g_playforge_gsk_stats.gsk_early_sep.fetch_add(1, std::memory_order_relaxed);
+				return 0;
+			}
+		}
+	}
+
+	// Step 4: Direct zero-SupportBuffer, non-virtual inlined AVX2 GJK + out-of-line EPA
+	Vec3 penetration_axis;
+	if (has_warm)
+	{
+		penetration_axis = g_playforge_gsk_tls.warm_axis;
+		if (track_stats)
+			g_playforge_gsk_stats.gsk_warm_hits.fetch_add(1, std::memory_order_relaxed);
+	}
+	else
+	{
+		penetration_axis = t;
+		if (penetration_axis.IsNearZero())
+			penetration_axis = Vec3::sAxisX();
+	}
+
+	if (track_stats)
+		g_playforge_gsk_stats.gjk_calls.fetch_add(1, std::memory_order_relaxed);
+
+	float max_sep = inMaxSeparationDistance;
+	Vec3 point1, point2;
+	EPAPenetrationDepth pen_depth;
+	const TransformedConvexObject<DirectHullSoASupport> transformed2_excl(transform_2_to_1, h2_excl);
+	const EPAPenetrationDepth::EStatus status = pen_depth.GetPenetrationDepthStepGJK(
+		h1_excl, cr1 + max_sep, transformed2_excl, cr2, inCollisionTolerance, penetration_axis, point1, point2);
+
+	switch (status)
+	{
+	case EPAPenetrationDepth::EStatus::Colliding:
+		if (gsk_mode >= 1)
+		{
+			g_playforge_gsk_tls.out_axis = penetration_axis;
+			g_playforge_gsk_tls.has_out_axis = true;
+		}
+		break;
+
+	case EPAPenetrationDepth::EStatus::NotColliding:
+		if (gsk_mode >= 1)
+		{
+			g_playforge_gsk_tls.out_axis = penetration_axis;
+			g_playforge_gsk_tls.has_out_axis = true;
+		}
+		return 0;
+
+	case EPAPenetrationDepth::EStatus::Indeterminate:
+		{
+			if (track_stats)
+				g_playforge_gsk_stats.epa_calls.fetch_add(1, std::memory_order_relaxed);
+
+			max_sep = min(max_sep, 1.0f);
+			const DirectHullSoASupport h1_incl { inHull1->mPointsSoaX.data(), inHull1->mPointsSoaY.data(), inHull1->mPointsSoaZ.data(), uint(inHull1->mPointsSoaX.size()) };
+			const DirectHullSoASupport h2_incl { inHull2->mPointsSoaX.data(), inHull2->mPointsSoaY.data(), inHull2->mPointsSoaZ.data(), uint(inHull2->mPointsSoaX.size()) };
+			if (!sRunDirectHullHullEPA(pen_depth, h1_incl, h2_incl, transform_2_to_1, max_sep, inPenetrationTolerance, penetration_axis, point1, point2))
+			{
+				if (gsk_mode >= 1)
+				{
+					g_playforge_gsk_tls.out_axis = penetration_axis;
+					g_playforge_gsk_tls.has_out_axis = true;
+				}
+				return 0;
+			}
+			if (gsk_mode >= 1)
+			{
+				g_playforge_gsk_tls.out_axis = penetration_axis;
+				g_playforge_gsk_tls.has_out_axis = true;
+			}
+			break;
+		}
+	}
+
+	const float penetration_axis_len = penetration_axis.Length();
+	if (penetration_axis_len <= 0.0f)
+		return -1;
+
+	const float penetration_depth = (point2 - point1).Length() - max_sep;
+	point1 -= penetration_axis * (max_sep / penetration_axis_len);
+
+	// HIT! Build world transforms only now
+	const Mat44 transform1 = Mat44::sRotation(inRot1);
+	const Mat44 transform2 = Mat44::sRotationTranslation(inRot2, inDeltaPos);
+	const Vec3 point1_world = transform1.Multiply3x3(point1);
+	const Vec3 point2_world = transform1.Multiply3x3(point2);
+	const Vec3 pen_axis_world = transform1.Multiply3x3(penetration_axis);
+
+	auto get_supporting_face_unscaled = [](const ConvexHullShape *inHull, Vec3Arg inDir, Mat44Arg inTransform, SupportingFace &outVertices) {
+		const Plane *planes = inHull->mPlanes.data();
+		const uint num_planes = uint(inHull->mPlanes.size());
+		float best_dot = planes[0].GetNormal().Dot(inDir);
+		uint best_face_idx = 0;
+		for (uint i = 1; i < num_planes; ++i)
+		{
+			const float dot = planes[i].GetNormal().Dot(inDir);
+			if (dot < best_dot)
+			{
+				best_dot = dot;
+				best_face_idx = i;
+			}
+		}
+		const Face &best_face = inHull->mFaces[best_face_idx];
+		const uint8 *first_vtx = inHull->mVertexIdx.data() + best_face.mFirstVertex;
+		const uint8 *end_vtx = first_vtx + best_face.mNumVertices;
+		const int max_vertices = int(outVertices.capacity()) / 2;
+		const int delta_vtx = (int(best_face.mNumVertices) + max_vertices) / max_vertices;
+		const Point *pts = inHull->mPoints.data();
+		for (const uint8 *v = first_vtx; v < end_vtx; v += delta_vtx)
+			outVertices.push_back(inTransform * pts[*v].mPosition);
+	};
+
+	SupportingFace face1, face2;
+	get_supporting_face_unscaled(inHull1, -penetration_axis, transform1, face1);
+	get_supporting_face_unscaled(inHull2, transform_2_to_1.Multiply3x3Transposed(penetration_axis), transform2, face2);
+
+	outManifold.mBaseOffset = inBaseOffset;
+	outManifold.mWorldSpaceNormal = pen_axis_world.Normalized();
+	outManifold.mPenetrationDepth = penetration_depth;
+	outManifold.mSubShapeID1 = SubShapeID();
+	outManifold.mSubShapeID2 = SubShapeID();
+	outManifold.mRelativeContactPointsOn1.clear();
+	outManifold.mRelativeContactPointsOn2.clear();
+
+	ManifoldBetweenTwoFaces(point1_world, point2_world, pen_axis_world, inManifoldTolerance, face1, face2, outManifold.mRelativeContactPointsOn1, outManifold.mRelativeContactPointsOn2 JPH_IF_DEBUG_RENDERER(, inBaseOffset));
+
+	if (outManifold.mRelativeContactPointsOn1.size() > 4)
+		PruneContactPoints(outManifold.mWorldSpaceNormal, outManifold.mRelativeContactPointsOn1, outManifold.mRelativeContactPointsOn2 JPH_IF_DEBUG_RENDERER(, inBaseOffset));
+
+	return 1;
+}
+
 int ConvexHullShape::sCollideConvexHullVsBoxDirect(const ConvexHullShape *inHull, const BoxShape *inBox, Mat44Arg inHullTransform, Mat44Arg inBoxTransform, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold)
 {
 	if (inHull->mPointsSoaX.empty() || inHull->mPlanes.empty())

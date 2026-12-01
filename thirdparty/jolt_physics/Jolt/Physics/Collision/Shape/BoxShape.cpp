@@ -882,6 +882,265 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 	return true;
 }
 
+bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape *inBox2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold)
+{
+	const Vec3 he1 = inBox1->mHalfExtent;
+	const Vec3 he2 = inBox2->mHalfExtent;
+	const float max_sep = inMaxSeparationDistance;
+
+	// 0. Fast zero-sqrt upper-bound sphere reject: (r1 + r2 + s)^2 <= 2*(r1^2 + r2^2) + ...; exact cheap conservative test
+	const float d_len_sq = inDeltaPos.LengthSq();
+	const float r1_sq = he1.LengthSq();
+	const float r2_sq = he2.LengthSq();
+	const float r_upper_sq = 2.0f * (r1_sq + r2_sq);
+	if (d_len_sq > r_upper_sq + max_sep * max_sep + 4.0f * max_sep * max(1.0f, r1_sq + r2_sq))
+	{
+		// Exact sphere radius check only when outside loose upper bound (usually already > exact bound!)
+		const float r_exact = std::sqrt(r1_sq) + std::sqrt(r2_sq) + max_sep;
+		if (d_len_sq > r_exact * r_exact)
+			return false;
+	}
+
+	// Single relative rotation + translation (replaces 2x Mat44::sRotation + InversedRotationTranslation + Mat44*Mat44!)
+	const Quat q1_inv = inRot1.Conjugated();
+	const Vec3 t = q1_inv * inDeltaPos;
+	const Mat44 R = Mat44::sRotation(q1_inv * inRot2);
+
+	const Vec3 r0 = R.GetColumn3(0);
+	const Vec3 r1 = R.GetColumn3(1);
+	const Vec3 r2 = R.GetColumn3(2);
+	const Vec3 a_r0 = r0.Abs();
+	const Vec3 a_r1 = r1.Abs();
+	const Vec3 a_r2 = r2.Abs();
+
+	const float a0 = he1.GetX(), a1 = he1.GetY(), a2 = he1.GetZ();
+	const float b0 = he2.GetX(), b1 = he2.GetY(), b2 = he2.GetZ();
+	const Vec3 v_max_sep = Vec3::sReplicate(max_sep);
+
+	// 1. SIMD 3-axis Box 1 face reject (4 SSE instructions)
+	const Vec3 sep_a = t.Abs() - (he1 + Vec3::sReplicate(b0) * a_r0 + Vec3::sReplicate(b1) * a_r1 + Vec3::sReplicate(b2) * a_r2);
+	if (Vec3::sGreater(sep_a, v_max_sep).TestAnyXYZTrue())
+		return false;
+
+	// 2. SIMD 3-axis Box 2 face reject
+	const float tp3 = t.Dot(r0);
+	const float tp4 = t.Dot(r1);
+	const float tp5 = t.Dot(r2);
+	const Vec3 tp_b(tp3, tp4, tp5);
+	const Vec3 ext_b(a_r0.Dot(he1), a_r1.Dot(he1), a_r2.Dot(he1));
+	const Vec3 sep_b = tp_b.Abs() - (ext_b + he2);
+	if (Vec3::sGreater(sep_b, v_max_sep).TestAnyXYZTrue())
+		return false;
+
+	const float sep0 = sep_a.GetX(), sep1 = sep_a.GetY(), sep2 = sep_a.GetZ();
+	const float sep3 = sep_b.GetX(), sep4 = sep_b.GetY(), sep5 = sep_b.GetZ();
+
+	const float cr1 = inBox1->mConvexRadius;
+	const float cr2 = inBox2->mConvexRadius;
+	const float cr_sum = cr1 + cr2;
+	if (cr_sum > 0.0f)
+	{
+		const float thresh = max_sep + cr_sum;
+		const float thresh_sq = thresh * thresh;
+		const Vec3 v_cr = Vec3::sReplicate(cr_sum);
+		const Vec3 d1 = Vec3::sMax(Vec3::sZero(), sep_a + v_cr);
+		if (d1.LengthSq() > thresh_sq)
+			return false;
+		const Vec3 d2 = Vec3::sMax(Vec3::sZero(), sep_b + v_cr);
+		if (d2.LengthSq() > thresh_sq)
+			return false;
+	}
+
+	const float tx = t.GetX(), ty = t.GetY(), tz = t.GetZ();
+	const float R00 = r0.GetX(), R10 = r0.GetY(), R20 = r0.GetZ();
+	const float R01 = r1.GetX(), R11 = r1.GetY(), R21 = r1.GetZ();
+	const float R02 = r2.GetX(), R12 = r2.GetY(), R22 = r2.GetZ();
+	const float A00 = a_r0.GetX(), A10 = a_r0.GetY(), A20 = a_r0.GetZ();
+	const float A01 = a_r1.GetX(), A11 = a_r1.GetY(), A21 = a_r1.GetZ();
+	const float A02 = a_r2.GetX(), A12 = a_r2.GetY(), A22 = a_r2.GetZ();
+
+	const float ia0 = max(0.0f, a0 - cr1), ia1 = max(0.0f, a1 - cr1), ia2 = max(0.0f, a2 - cr1);
+	const float ib0 = max(0.0f, b0 - cr2), ib1 = max(0.0f, b1 - cr2), ib2 = max(0.0f, b2 - cr2);
+	const float m_thresh_sq = (max_sep + cr_sum) * (max_sep + cr_sum);
+
+	// Track best face axis
+	float best_sep = sep0;
+	int best_axis = 0;
+	Vec3 best_n(tx >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
+	if (sep1 > best_sep) { best_sep = sep1; best_axis = 1; best_n = Vec3(0.0f, ty >= 0.0f ? 1.0f : -1.0f, 0.0f); }
+	if (sep2 > best_sep) { best_sep = sep2; best_axis = 2; best_n = Vec3(0.0f, 0.0f, tz >= 0.0f ? 1.0f : -1.0f); }
+	if (sep3 > best_sep) { best_sep = sep3; best_axis = 3; best_n = tp3 >= 0.0f ? r0 : -r0; }
+	if (sep4 > best_sep) { best_sep = sep4; best_axis = 4; best_n = tp4 >= 0.0f ? r1 : -r1; }
+	if (sep5 > best_sep) { best_sep = sep5; best_axis = 5; best_n = tp5 >= 0.0f ? r2 : -r2; }
+
+	// 3. Edge-edge cross axes (6..14): fast sqrt-free rejection (zero AddBodyPair/mGskOct writes on miss!)
+	const float edge_threshold = best_sep + 0.001f + 0.05f * std::fabs(best_sep);
+	float best_edge_sep = edge_threshold;
+
+	auto test_edge = [&](int axis_id, float nx, float ny, float nz, float tp, float ra_inner, float rb_inner) -> bool {
+		const float len_sq = nx * nx + ny * ny + nz * nz;
+		if (len_sq < 1.0e-4f)
+			return true;
+		const float num = std::fabs(tp) - (ra_inner + rb_inner);
+		if (num > 0.0f && num * num > m_thresh_sq * len_sq)
+			return false;
+		const float e_thresh = best_edge_sep + cr_sum;
+		if (e_thresh >= 0.0f)
+		{
+			if (num <= 0.0f || num * num <= e_thresh * e_thresh * len_sq)
+				return true;
+		}
+		else if (num < 0.0f && num * num >= e_thresh * e_thresh * len_sq)
+		{
+			return true;
+		}
+		const float inv_len = PlayForgeFastRsqrt(len_sq);
+		const float sep = num * inv_len - cr_sum;
+		if (sep > max_sep)
+			return false;
+		if (sep > best_edge_sep)
+		{
+			best_edge_sep = sep;
+			best_sep = sep;
+			best_axis = axis_id;
+			const float s = tp >= 0.0f ? inv_len : -inv_len;
+			best_n = Vec3(nx * s, ny * s, nz * s);
+		}
+		return true;
+	};
+
+	// For elongated boxes (toothpicks, rods), test long1 x long2 FIRST to reject ~85% of crossing pairs in 1 test
+	int skip_edge = -1;
+	const float max_a = max(a0, max(a1, a2));
+	const float min_a = min(a0, min(a1, a2));
+	const float max_b = max(b0, max(b1, b2));
+	const float min_b = min(b0, min(b1, b2));
+	if (max_a > 3.0f * min_a && max_b > 3.0f * min_b)
+	{
+		const int la = (a0 >= a1 && a0 >= a2) ? 0 : ((a1 >= a2) ? 1 : 2);
+		const int lb = (b0 >= b1 && b0 >= b2) ? 0 : ((b1 >= b2) ? 1 : 2);
+		skip_edge = 6 + la * 3 + lb;
+		switch (skip_edge)
+		{
+		case 6:  if (!test_edge(6,  0.0f, -R20, R10, -ty * R20 + tz * R10, ia1 * A20 + ia2 * A10, ib1 * A02 + ib2 * A01)) return false; break;
+		case 7:  if (!test_edge(7,  0.0f, -R21, R11, -ty * R21 + tz * R11, ia1 * A21 + ia2 * A11, ib0 * A02 + ib2 * A00)) return false; break;
+		case 8:  if (!test_edge(8,  0.0f, -R22, R12, -ty * R22 + tz * R12, ia1 * A22 + ia2 * A12, ib0 * A01 + ib1 * A00)) return false; break;
+		case 9:  if (!test_edge(9,  R20, 0.0f, -R00,  tx * R20 - tz * R00, ia0 * A20 + ia2 * A00, ib1 * A12 + ib2 * A11)) return false; break;
+		case 10: if (!test_edge(10, R21, 0.0f, -R01,  tx * R21 - tz * R01, ia0 * A21 + ia2 * A01, ib0 * A12 + ib2 * A10)) return false; break;
+		case 11: if (!test_edge(11, R22, 0.0f, -R02,  tx * R22 - tz * R02, ia0 * A22 + ia2 * A02, ib0 * A11 + ib1 * A10)) return false; break;
+		case 12: if (!test_edge(12, -R10, R00, 0.0f, -tx * R10 + ty * R00, ia0 * A10 + ia1 * A00, ib1 * A22 + ib2 * A21)) return false; break;
+		case 13: if (!test_edge(13, -R11, R01, 0.0f, -tx * R11 + ty * R01, ia0 * A11 + ia1 * A01, ib0 * A22 + ib2 * A20)) return false; break;
+		case 14: if (!test_edge(14, -R12, R02, 0.0f, -tx * R12 + ty * R02, ia0 * A12 + ia1 * A02, ib0 * A21 + ib1 * A20)) return false; break;
+		default: break;
+		}
+	}
+
+	if (skip_edge != 6  && !test_edge(6,  0.0f, -R20, R10, -ty * R20 + tz * R10, ia1 * A20 + ia2 * A10, ib1 * A02 + ib2 * A01)) return false;
+	if (skip_edge != 7  && !test_edge(7,  0.0f, -R21, R11, -ty * R21 + tz * R11, ia1 * A21 + ia2 * A11, ib0 * A02 + ib2 * A00)) return false;
+	if (skip_edge != 8  && !test_edge(8,  0.0f, -R22, R12, -ty * R22 + tz * R12, ia1 * A22 + ia2 * A12, ib0 * A01 + ib1 * A00)) return false;
+
+	if (skip_edge != 9  && !test_edge(9,  R20, 0.0f, -R00,  tx * R20 - tz * R00, ia0 * A20 + ia2 * A00, ib1 * A12 + ib2 * A11)) return false;
+	if (skip_edge != 10 && !test_edge(10, R21, 0.0f, -R01,  tx * R21 - tz * R01, ia0 * A21 + ia2 * A01, ib0 * A12 + ib2 * A10)) return false;
+	if (skip_edge != 11 && !test_edge(11, R22, 0.0f, -R02,  tx * R22 - tz * R02, ia0 * A22 + ia2 * A02, ib0 * A11 + ib1 * A10)) return false;
+
+	if (skip_edge != 12 && !test_edge(12, -R10, R00, 0.0f, -tx * R10 + ty * R00, ia0 * A10 + ia1 * A00, ib1 * A22 + ib2 * A21)) return false;
+	if (skip_edge != 13 && !test_edge(13, -R11, R01, 0.0f, -tx * R11 + ty * R01, ia0 * A11 + ia1 * A01, ib0 * A22 + ib2 * A20)) return false;
+	if (skip_edge != 14 && !test_edge(14, -R12, R02, 0.0f, -tx * R12 + ty * R02, ia0 * A12 + ia1 * A02, ib0 * A21 + ib1 * A20)) return false;
+
+	// HIT! Only now build world transforms & generate manifold
+	Mat44 xf2_to_1 = R;
+	xf2_to_1.SetTranslation(t);
+	const float penetration_depth = -best_sep;
+	const Vec3 n_in_2 = xf2_to_1.Multiply3x3Transposed(best_n);
+
+	Vec3 point1, point2;
+	if (best_axis < 3)
+	{
+		const Vec3 p2_local(
+			n_in_2.GetX() >= 0.0f ? -b0 : b0,
+			n_in_2.GetY() >= 0.0f ? -b1 : b1,
+			n_in_2.GetZ() >= 0.0f ? -b2 : b2);
+		point2 = xf2_to_1 * p2_local;
+		point1 = point2 + best_n * penetration_depth;
+	}
+	else if (best_axis < 6)
+	{
+		point1 = Vec3(
+			best_n.GetX() >= 0.0f ? a0 : -a0,
+			best_n.GetY() >= 0.0f ? a1 : -a1,
+			best_n.GetZ() >= 0.0f ? a2 : -a2);
+		point2 = point1 - best_n * penetration_depth;
+	}
+	else
+	{
+		const int ea = (best_axis - 6) / 3;
+		const int eb = (best_axis - 6) % 3;
+
+		Vec3 c1(
+			best_n.GetX() >= 0.0f ? a0 : -a0,
+			best_n.GetY() >= 0.0f ? a1 : -a1,
+			best_n.GetZ() >= 0.0f ? a2 : -a2);
+		c1.SetComponent(ea, 0.0f);
+		Vec3 u1 = Vec3::sZero();
+		u1.SetComponent(ea, 1.0f);
+		const float h1 = he1[ea];
+
+		Vec3 c2_local(
+			n_in_2.GetX() >= 0.0f ? -b0 : b0,
+			n_in_2.GetY() >= 0.0f ? -b1 : b1,
+			n_in_2.GetZ() >= 0.0f ? -b2 : b2);
+		c2_local.SetComponent(eb, 0.0f);
+		const Vec3 c2 = xf2_to_1 * c2_local;
+		const Vec3 u2 = xf2_to_1.GetColumn3(eb);
+		const float h2 = he2[eb];
+
+		const Vec3 d = c1 - c2;
+		const float dot12 = u1.Dot(u2);
+		const float denom = 1.0f - dot12 * dot12;
+		const float b1_dot = u1.Dot(d);
+		const float b2_dot = u2.Dot(d);
+		float s = 0.0f, w = 0.0f;
+		if (denom > 1.0e-6f)
+		{
+			const float inv_denom = 1.0f / denom;
+			s = Clamp((dot12 * b2_dot - b1_dot) * inv_denom, -h1, h1);
+			w = Clamp((b2_dot - dot12 * b1_dot) * inv_denom, -h2, h2);
+		}
+		point1 = c1 + u1 * s;
+		point2 = c2 + u2 * w;
+	}
+
+	const Mat44 transform1 = Mat44::sRotation(inRot1);
+	const Mat44 transform2 = Mat44::sRotationTranslation(inRot2, inDeltaPos);
+	const Vec3 point1_world = transform1.Multiply3x3(point1);
+	const Vec3 point2_world = transform1.Multiply3x3(point2);
+	const Vec3 pen_axis_world = transform1.Multiply3x3(best_n);
+
+	Shape::SupportingFace face1, face2;
+	AABox(-he1, he1).GetSupportingFace(-best_n, face1);
+	for (Vec3 &v : face1)
+		v = transform1.Multiply3x3(v);
+
+	AABox(-he2, he2).GetSupportingFace(n_in_2, face2);
+	for (Vec3 &v : face2)
+		v = transform2 * v;
+
+	outManifold.mBaseOffset = inBaseOffset;
+	outManifold.mWorldSpaceNormal = pen_axis_world.Normalized();
+	outManifold.mPenetrationDepth = penetration_depth;
+	outManifold.mSubShapeID1 = SubShapeID();
+	outManifold.mSubShapeID2 = SubShapeID();
+	outManifold.mRelativeContactPointsOn1.clear();
+	outManifold.mRelativeContactPointsOn2.clear();
+
+	ManifoldBetweenTwoFaces(point1_world, point2_world, pen_axis_world, inManifoldTolerance, face1, face2, outManifold.mRelativeContactPointsOn1, outManifold.mRelativeContactPointsOn2 JPH_IF_DEBUG_RENDERER(, inBaseOffset));
+
+	if (outManifold.mRelativeContactPointsOn1.size() > 4)
+		PruneContactPoints(outManifold.mWorldSpaceNormal, outManifold.mRelativeContactPointsOn1, outManifold.mRelativeContactPointsOn2 JPH_IF_DEBUG_RENDERER(, inBaseOffset));
+
+	return true;
+}
+
 void BoxShape::sRegister()
 {
 	ShapeFunctions &f = ShapeFunctions::sGet(EShapeSubType::Box);

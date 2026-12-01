@@ -7,6 +7,7 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/AABoxCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Body/BodyPair.h>
 #include <Jolt/Core/QuickSort.h>
 
 JPH_NAMESPACE_BEGIN
@@ -590,13 +591,65 @@ void BroadPhaseQuadTree::FindCollidingPairs(BodyID *ioActiveBodies, int inNumAct
 			if (tree.HasBodies() && inObjectVsBroadPhaseLayerFilter.ShouldCollide(object_layer, BroadPhaseLayer(l)))
 			{
 				JPH_PROFILE(tree.GetName());
-				tree.FindCollidingPairs(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector, inObjectLayerPairFilter);
+				if (uint32(l) == mFastActiveBpLayer && object_layer == mFastSingleObjLayer)
+				{
+					if (mFastSelfCollides)
+						tree.FindCollidingPairsAllActiveDynamic(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector);
+				}
+				else
+				{
+					tree.FindCollidingPairs(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector, inObjectLayerPairFilter);
+				}
 			}
 		}
 
 		// Repeat
 		b_start = b_mid;
 	}
+}
+
+bool BroadPhaseQuadTree::PrepareActiveSap(const BodyID *inActiveBodies, uint32 inNumActiveBodies, const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, const ObjectLayerPairFilter &inObjectLayerPairFilter)
+{
+	(void)inObjectVsBroadPhaseLayerFilter;
+	mFastActiveBpLayer = 0xFFFFFFFFu;
+	mFastSingleObjLayer = 0;
+	mFastSelfCollides = true;
+
+	if (inNumActiveBodies < 64u || mNumLayers > 8u)
+		return false;
+
+	const Body *const *bodies = mBodyManager->GetBodies().data();
+	const Tracking *tracking = mTracking.data();
+	const Tracking &tr0 = tracking[inActiveBodies[0].GetIndex()];
+	const BroadPhaseLayer::Type bpl0 = tr0.mBroadPhaseLayer;
+	const ObjectLayer ol0 = tr0.mObjectLayer;
+	if (bpl0 >= mNumLayers || ol0 == cObjectLayerInvalid)
+		return false;
+
+	// Fast O(1) tree count check first: all bodies in layer bpl0 must be active (zero sleeping/static bodies in this tree)
+	if (mLayers[bpl0].GetNumBodies() != inNumActiveBodies)
+		return false;
+
+	for (uint32 i = 0; i < inNumActiveBodies; ++i)
+	{
+		const uint32 bidx = inActiveBodies[i].GetIndex();
+		const Tracking &tr = tracking[bidx];
+		if (tr.mBroadPhaseLayer != bpl0 || tr.mObjectLayer != ol0)
+			return false;
+		const Body *body = bodies[bidx];
+		if (!body->IsDynamic() || body->IsSoftBody())
+			return false;
+	}
+
+	mFastActiveBpLayer = uint32(bpl0);
+	mFastSingleObjLayer = ol0;
+	mFastSelfCollides = inObjectLayerPairFilter.ShouldCollide(ol0, ol0);
+	// Return false so JobFindCollisions still uses normal QuadTree::FindCollidingPairs (which now dispatches to FindCollidingPairsAllActiveDynamic!)
+	return false;
+}
+
+void BroadPhaseQuadTree::FindCollidingPairsSapRange(uint32, uint32, float, const ObjectVsBroadPhaseLayerFilter &, const ObjectLayerPairFilter &, BodyPairCollector &) const
+{
 }
 
 AABox BroadPhaseQuadTree::GetBounds() const
