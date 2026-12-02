@@ -65,6 +65,10 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #endif
 
+#ifndef WEB_ENABLED
+static JPH::JobSystemThreadPool *g_playforge_thread_pool = nullptr;
+#endif
+
 JoltPhysicsServer3D::JoltPhysicsServer3D(bool p_on_separate_thread) :
 		on_separate_thread(p_on_separate_thread) {
 	singleton = this;
@@ -1760,7 +1764,8 @@ void JoltPhysicsServer3D::init() {
 	}
 	const int worker_threads = (total_threads <= 1) ? 0 : (total_threads - 1);
 	print_line(vformat("[PlayForge-Jolt] JobSystemThreadPool total_threads=%d workers=%d (cpu=%d)", total_threads, worker_threads, OS::get_singleton()->get_processor_count()));
-	job_system = new JPH::JobSystemThreadPool(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, worker_threads);
+	g_playforge_thread_pool = new JPH::JobSystemThreadPool(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, worker_threads);
+	job_system = g_playforge_thread_pool;
 	godot_job_system = nullptr;
 #elif !defined(THREADS_ENABLED)
 	job_system = new JPH::JobSystemSingleThreaded(JPH::cMaxPhysicsJobs);
@@ -1779,6 +1784,9 @@ void JoltPhysicsServer3D::finish() {
 	}
 
 	if (job_system != nullptr) {
+#ifndef WEB_ENABLED
+		g_playforge_thread_pool = nullptr;
+#endif
 		delete job_system;
 		job_system = nullptr;
 		godot_job_system = nullptr;
@@ -2336,4 +2344,27 @@ extern "C" void playforge_jolt_set_stage7_flags(int p_flags) {
 
 extern "C" int playforge_jolt_get_stage7_flags() {
 	return JPH::g_playforge_stage7_flags.load(std::memory_order_relaxed);
+}
+
+extern "C" void playforge_jolt_set_thread_count(int p_threads) {
+#ifndef WEB_ENABLED
+	if (g_playforge_thread_pool == nullptr) {
+		return;
+	}
+	int max_cpu = OS::get_singleton() ? OS::get_singleton()->get_processor_count() : 4;
+	int clamped = CLAMP(p_threads, 1, max_cpu);
+	g_playforge_thread_pool->SetNumThreads(clamped - 1);
+	print_line(vformat("[PlayForge-Jolt] Runtime threads -> %d (workers=%d)", clamped, clamped - 1));
+#else
+	(void)p_threads;
+#endif
+}
+
+extern "C" int playforge_jolt_get_thread_count() {
+#ifndef WEB_ENABLED
+	if (g_playforge_thread_pool != nullptr) {
+		return g_playforge_thread_pool->GetMaxConcurrency();
+	}
+#endif
+	return OS::get_singleton() ? OS::get_singleton()->get_processor_count() : 1;
 }

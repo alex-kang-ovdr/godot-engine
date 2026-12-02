@@ -19,4 +19,6 @@ public:
 	static Dictionary get_jolt_narrow_stats();
 	static void set_jolt_stage7_flags(int p_flags);
 	static int get_jolt_stage7_flags();
+	static void set_jolt_thread_count(int p_threads);
+	static int get_jolt_thread_count();
 };

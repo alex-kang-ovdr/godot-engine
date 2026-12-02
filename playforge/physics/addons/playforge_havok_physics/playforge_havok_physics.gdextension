@@ -8,3 +8,5 @@ reloadable = false
 
 windows.debug.x86_64 = "res://addons/playforge_havok_physics/bin/libplayforge_havok_physics.windows.template_release.x86_64.dll"
 windows.release.x86_64 = "res://addons/playforge_havok_physics/bin/libplayforge_havok_physics.windows.template_release.x86_64.dll"
+android.debug.arm64 = "res://addons/playforge_havok_physics/bin/libplayforge_havok_physics.android.template_release.arm64.so"
+android.release.arm64 = "res://addons/playforge_havok_physics/bin/libplayforge_havok_physics.android.template_release.arm64.so"

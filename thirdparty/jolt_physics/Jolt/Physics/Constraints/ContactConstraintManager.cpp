@@ -3141,6 +3141,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 		uint8 iso34[64], iso12[64], iso_stat[64], gen34[64], gen12[64], rem_k[64];
 		uint32 n_iso34 = 0, n_iso12 = 0, n_iso_stat = 0, n_gen34 = 0, n_gen12 = 0, n_rem = 0;
 		uint32 batch_pos_pts = 0;
+		bool any_inactive_simd = false;
 
 		for (uint32 k = 0; k < count; ++k)
 		{
@@ -3176,14 +3177,23 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				}
 			}
 
+			const uint32 b1_idx = (mt1 != EMotionType::Static) ? b1->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+			const uint32 b2_idx = (mt2 != EMotionType::Static) ? b2->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+			if ((mt1 != EMotionType::Static && b1_idx == Body::cInactiveIndex)
+				|| (mt2 != EMotionType::Static && b2_idx == Body::cInactiveIndex))
+			{
+				simd_ok = false;
+				any_inactive_simd = true;
+			}
+
 			if (!simd_ok)
 			{
 				rem_k[n_rem++] = uint8(k);
 			}
 			else
 			{
-				const bool ok_iso1 = (mt1 == EMotionType::Static) || (src.mInvInertiaScale1 == 1.0f && sb_all_ws[b1->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
-				const bool ok_iso2 = (mt2 == EMotionType::Static) || (src.mInvInertiaScale2 == 1.0f && sb_all_ws[b2->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
+				const bool ok_iso1 = (mt1 == EMotionType::Static) || (src.mInvInertiaScale1 == 1.0f && sb_all_ws[b1_idx].mIsoInvI > 0.0f);
+				const bool ok_iso2 = (mt2 == EMotionType::Static) || (src.mInvInertiaScale2 == 1.0f && sb_all_ws[b2_idx].mIsoInvI > 0.0f);
 				if (allow_iso && ok_iso1 && ok_iso2)
 				{
 					if (mt2 == EMotionType::Static) iso_stat[n_iso_stat++] = uint8(k);
@@ -3258,7 +3268,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 		for (uint32 i = c_gen_left; i < n_gen_left; ++i)
 			rem_k[n_rem++] = gen_left[i];
 
-		if (n_iso_groups + n_gen_groups > 0)
+		if (!any_inactive_simd && n_iso_groups + n_gen_groups > 0)
 		{
 			uint32 rem_vel_pts = 0;
 			for (uint32 r = 0; r < n_rem; ++r)
@@ -3686,22 +3696,31 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 		uint32 batch_pos_pts = 0;
 		uint32 batch_gen_pts = 0;
 		uint32 batch_iso_pts = 0;
+		bool any_inactive_nonstatic = false;
 		for (uint32 k = 0; k < count; ++k)
 		{
 			if (do_prefetch && k + 2 < count)
 				PlayForgePrefetch(&mConstraints[inConstraintIdxBegin[k + 2]]);
 			const ContactConstraint &src = mConstraints[inConstraintIdxBegin[k]];
+			const Body *b1 = src.mBody1;
+			const Body *b2 = src.mBody2;
+			const EMotionType mt1 = src.GetEffectiveMotionType1();
+			const EMotionType mt2 = src.GetEffectiveMotionType2();
+			const uint32 b1i = (mt1 != EMotionType::Static) ? b1->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+			const uint32 b2i = (mt2 != EMotionType::Static) ? b2->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+			if ((mt1 != EMotionType::Static && b1i == Body::cInactiveIndex)
+				|| (mt2 != EMotionType::Static && b2i == Body::cInactiveIndex))
+			{
+				any_inactive_nonstatic = true;
+				break;
+			}
 			const uint32 np = uint32(src.mContactPoints.size());
 			batch_pos_pts += np;
 			bool is_iso = false;
 			if (allow_iso)
 			{
-				const Body *b1 = src.mBody1;
-				const Body *b2 = src.mBody2;
-				const EMotionType mt1 = src.GetEffectiveMotionType1();
-				const EMotionType mt2 = src.GetEffectiveMotionType2();
-				const bool ok1 = (mt1 == EMotionType::Static) || (mt1 == EMotionType::Dynamic && src.mInvInertiaScale1 == 1.0f && sb_all_ws[b1->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
-				const bool ok2 = (mt2 == EMotionType::Static) || (mt2 == EMotionType::Dynamic && src.mInvInertiaScale2 == 1.0f && sb_all_ws[b2->GetIndexInActiveBodiesInternal()].mIsoInvI > 0.0f);
+				const bool ok1 = (mt1 == EMotionType::Static) || (mt1 == EMotionType::Dynamic && src.mInvInertiaScale1 == 1.0f && sb_all_ws[b1i].mIsoInvI > 0.0f);
+				const bool ok2 = (mt2 == EMotionType::Static) || (mt2 == EMotionType::Dynamic && src.mInvInertiaScale2 == 1.0f && sb_all_ws[b2i].mIsoInvI > 0.0f);
 				if (ok1 && ok2)
 				{
 					is_iso = true;
@@ -3723,12 +3742,13 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				batch_gen_pts += np;
 		}
 
-		const uint32 hdr_base = mSolverHeaderCount.fetch_add(count + 1u, memory_order_relaxed);
-		const uint32 pos_base = mSolverPosPointCount.fetch_add(batch_pos_pts + 2u, memory_order_relaxed);
-		const uint32 gen_base = batch_gen_pts > 0 ? mSolverPointCount.fetch_add(batch_gen_pts + 2u, memory_order_relaxed) : 0u;
-		const uint32 iso_base = batch_iso_pts > 0 ? mSolverIsoPointCount.fetch_add(batch_iso_pts + 2u, memory_order_relaxed) : 0u;
+		const uint32 hdr_base = any_inactive_nonstatic ? mSolverHeaderCap : mSolverHeaderCount.fetch_add(count + 1u, memory_order_relaxed);
+		const uint32 pos_base = any_inactive_nonstatic ? mSolverPosPointCap : mSolverPosPointCount.fetch_add(batch_pos_pts + 2u, memory_order_relaxed);
+		const uint32 gen_base = (!any_inactive_nonstatic && batch_gen_pts > 0) ? mSolverPointCount.fetch_add(batch_gen_pts + 2u, memory_order_relaxed) : 0u;
+		const uint32 iso_base = (!any_inactive_nonstatic && batch_iso_pts > 0) ? mSolverIsoPointCount.fetch_add(batch_iso_pts + 2u, memory_order_relaxed) : 0u;
 
-		if (hdr_base + count <= mSolverHeaderCap
+		if (!any_inactive_nonstatic
+			&& hdr_base + count <= mSolverHeaderCap
 			&& pos_base + batch_pos_pts <= mSolverPosPointCap
 			&& (batch_gen_pts == 0 || gen_base + batch_gen_pts <= mSolverPointCap)
 			&& (batch_iso_pts == 0 || iso_base + batch_iso_pts <= mSolverIsoPointCap))
@@ -4035,14 +4055,20 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 			if (motion_type1 != EMotionType::Static)
 			{
 				idx1 = body1.GetIndexInActiveBodiesInternal();
-				motion_properties1->mLinearVelocity = mSolverBodies[idx1].mLinearVelocity;
-				motion_properties1->mAngularVelocity = mSolverBodies[idx1].mAngularVelocity;
+				if (idx1 != Body::cInactiveIndex)
+				{
+					motion_properties1->mLinearVelocity = mSolverBodies[idx1].mLinearVelocity;
+					motion_properties1->mAngularVelocity = mSolverBodies[idx1].mAngularVelocity;
+				}
 			}
 			if (motion_type2 != EMotionType::Static)
 			{
 				idx2 = body2.GetIndexInActiveBodiesInternal();
-				motion_properties2->mLinearVelocity = mSolverBodies[idx2].mLinearVelocity;
-				motion_properties2->mAngularVelocity = mSolverBodies[idx2].mAngularVelocity;
+				if (idx2 != Body::cInactiveIndex)
+				{
+					motion_properties2->mLinearVelocity = mSolverBodies[idx2].mLinearVelocity;
+					motion_properties2->mAngularVelocity = mSolverBodies[idx2].mAngularVelocity;
+				}
 			}
 		}
 
@@ -4072,12 +4098,12 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 
 		if (use_sb)
 		{
-			if (motion_type1 == EMotionType::Dynamic)
+			if (motion_type1 == EMotionType::Dynamic && idx1 != Body::cInactiveIndex)
 			{
 				mSolverBodies[idx1].mLinearVelocity = motion_properties1->mLinearVelocity;
 				mSolverBodies[idx1].mAngularVelocity = motion_properties1->mAngularVelocity;
 			}
-			if (motion_type2 == EMotionType::Dynamic)
+			if (motion_type2 == EMotionType::Dynamic && idx2 != Body::cInactiveIndex)
 			{
 				mSolverBodies[idx2].mLinearVelocity = motion_properties2->mLinearVelocity;
 				mSolverBodies[idx2].mAngularVelocity = motion_properties2->mAngularVelocity;
@@ -4104,9 +4130,9 @@ bool ContactConstraintManager::SolveSmallContactIslandVelocity(const uint32 *inC
 		const EMotionType mt2 = src.GetEffectiveMotionType2();
 		if (mt1 == EMotionType::Kinematic || mt2 == EMotionType::Kinematic)
 			return false;
-		if (mt1 == EMotionType::Dynamic && (uint8(src.mBody1->GetMotionPropertiesUnchecked()->GetAllowedDOFs()) & 0x07u) != 0x07u)
+		if (mt1 == EMotionType::Dynamic && (src.mBody1->GetIndexInActiveBodiesInternal() == Body::cInactiveIndex || (uint8(src.mBody1->GetMotionPropertiesUnchecked()->GetAllowedDOFs()) & 0x07u) != 0x07u))
 			return false;
-		if (mt2 == EMotionType::Dynamic && (uint8(src.mBody2->GetMotionPropertiesUnchecked()->GetAllowedDOFs()) & 0x07u) != 0x07u)
+		if (mt2 == EMotionType::Dynamic && (src.mBody2->GetIndexInActiveBodiesInternal() == Body::cInactiveIndex || (uint8(src.mBody2->GetMotionPropertiesUnchecked()->GetAllowedDOFs()) & 0x07u) != 0x07u))
 			return false;
 	}
 
@@ -4812,14 +4838,20 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 			if (motion_type1 != EMotionType::Static)
 			{
 				idx1 = body1.GetIndexInActiveBodiesInternal();
-				motion_properties1->mLinearVelocity = mSolverBodies[idx1].mLinearVelocity;
-				motion_properties1->mAngularVelocity = mSolverBodies[idx1].mAngularVelocity;
+				if (idx1 != Body::cInactiveIndex)
+				{
+					motion_properties1->mLinearVelocity = mSolverBodies[idx1].mLinearVelocity;
+					motion_properties1->mAngularVelocity = mSolverBodies[idx1].mAngularVelocity;
+				}
 			}
 			if (motion_type2 != EMotionType::Static)
 			{
 				idx2 = body2.GetIndexInActiveBodiesInternal();
-				motion_properties2->mLinearVelocity = mSolverBodies[idx2].mLinearVelocity;
-				motion_properties2->mAngularVelocity = mSolverBodies[idx2].mAngularVelocity;
+				if (idx2 != Body::cInactiveIndex)
+				{
+					motion_properties2->mLinearVelocity = mSolverBodies[idx2].mLinearVelocity;
+					motion_properties2->mAngularVelocity = mSolverBodies[idx2].mAngularVelocity;
+				}
 			}
 		}
 
@@ -4866,12 +4898,12 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 
 		if (use_sb && constraint_applied)
 		{
-			if (motion_type1 == EMotionType::Dynamic)
+			if (motion_type1 == EMotionType::Dynamic && idx1 != Body::cInactiveIndex)
 			{
 				mSolverBodies[idx1].mLinearVelocity = motion_properties1->mLinearVelocity;
 				mSolverBodies[idx1].mAngularVelocity = motion_properties1->mAngularVelocity;
 			}
-			if (motion_type2 == EMotionType::Dynamic)
+			if (motion_type2 == EMotionType::Dynamic && idx2 != Body::cInactiveIndex)
 			{
 				mSolverBodies[idx2].mLinearVelocity = motion_properties2->mLinearVelocity;
 				mSolverBodies[idx2].mAngularVelocity = motion_properties2->mAngularVelocity;
@@ -5392,10 +5424,12 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 			{
 				if (dyn1)
 				{
-					const float iso1 = use_sb ? (sb_all[body1.GetIndexInActiveBodiesInternal()].mIsoInvI * constraint.mInvInertiaScale1) : 0.0f;
+					const uint32 b1i = body1.GetIndexInActiveBodiesInternal();
+					const float iso1 = (use_sb && b1i != Body::cInactiveIndex) ? (sb_all[b1i].mIsoInvI * constraint.mInvInertiaScale1) : 0.0f;
 					if (dyn2)
 					{
-						const float iso2 = use_sb ? (sb_all[body2.GetIndexInActiveBodiesInternal()].mIsoInvI * constraint.mInvInertiaScale2) : 0.0f;
+						const uint32 b2i = body2.GetIndexInActiveBodiesInternal();
+						const float iso2 = (use_sb && b2i != Body::cInactiveIndex) ? (sb_all[b2i].mIsoInvI * constraint.mInvInertiaScale2) : 0.0f;
 						any_impulse_applied |= sSolvePositionFastPoints<true, true, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, iso1, iso2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
 					}
 					else
@@ -5405,7 +5439,8 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 				}
 				else if (dyn2)
 				{
-					const float iso2 = use_sb ? (sb_all[body2.GetIndexInActiveBodiesInternal()].mIsoInvI * constraint.mInvInertiaScale2) : 0.0f;
+					const uint32 b2i = body2.GetIndexInActiveBodiesInternal();
+					const float iso2 = (use_sb && b2i != Body::cInactiveIndex) ? (sb_all[b2i].mIsoInvI * constraint.mInvInertiaScale2) : 0.0f;
 					any_impulse_applied |= sSolvePositionFastPoints<false, true, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, iso2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
 				}
 			}
