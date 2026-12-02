@@ -446,6 +446,7 @@ public:
 	virtual int get_process_info(PhysicsServer3D::ProcessInfo p_process_info) override;
 
 	virtual int64_t batch_fill_multimesh_buffer(const int64_t *p_body_rids, const float *p_custom_r, int64_t p_count, float *r_dst) const override;
+	virtual int64_t batch_fill_multimesh_buffer_scaled(const int64_t *p_body_rids, const Vector3 *p_scales, const float *p_colors_rgba, int64_t p_count, float *r_dst) const override;
 
 	bool is_on_separate_thread() const { return on_separate_thread; }
 	bool is_active() const { return active; }

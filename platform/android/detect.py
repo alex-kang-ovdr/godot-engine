@@ -169,12 +169,9 @@ def configure(env: "SConsEnvironment"):
     # LTO
 
     if env["lto"] == "auto":
-        if env["target"] == "template_release" and env["arch"] == "arm64":
-            # PlayForge P0-2: Enable ThinLTO by default for Android ARM64 release templates
-            # to inline across Jolt/engine TUs and reduce libgodot_android.so footprint.
-            env["lto"] = "thin"
-        else:
-            env["lto"] = "none"
+        # PlayForge: Keep global LTO disabled to prevent +9.3MB .text bloat / L1i pressure across 3,000+ non-physics TUs;
+        # hot physics modules (modules/jolt_physics/SCsub) opt into selective ThinLTO mixed-object linking instead.
+        env["lto"] = "none"
 
     if env["lto"] != "none":
         if env["lto"] == "thin":
@@ -183,6 +180,9 @@ def configure(env: "SConsEnvironment"):
         else:
             env.Append(CCFLAGS=["-flto"])
             env.Append(LINKFLAGS=["-flto"])
+    elif env["target"] == "template_release" and env["arch"] == "arm64":
+        # Allow LLD mixed ThinLTO linking for selective bitcode modules (e.g. modules/jolt_physics).
+        env.Append(LINKFLAGS=["-flto=thin"])
 
     # Compiler configuration
 

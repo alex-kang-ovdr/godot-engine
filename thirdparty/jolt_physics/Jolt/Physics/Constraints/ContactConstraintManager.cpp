@@ -937,6 +937,17 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 	}
 	mIdleShrinkFrames = 0;
 
+	// PlayForge: Skip scalar packed-buffer copy overhead on joint-heavy scenes (where SolverBodyVel & SIMD AoSoA are
+	// disabled) or very small contact counts (< 32) — in-place Jolt solver avoids pack/unpack overhead and extra RAM.
+	if (!inAllowSolverBodies || n < 32u)
+	{
+		mSolverHeaderCap = 0;
+		mSolverPointCap = 0;
+		mSolverIsoPointCap = 0;
+		mSolverPosPointCap = 0;
+		return;
+	}
+
 	uint32 total_pts = mTotalContactPoints.load(memory_order_relaxed);
 	if (total_pts < n)
 		total_pts = n * MaxContactPoints;

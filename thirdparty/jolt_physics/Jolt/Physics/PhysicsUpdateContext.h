@@ -150,8 +150,10 @@ public:
 
 	using Steps = Array<Step, STLTempAllocator<Step>>;
 
-	/// Maximum amount of concurrent jobs on this machine
-	int						GetMaxConcurrency() const								{ const int max_concurrency = PhysicsUpdateContext::cMaxConcurrency; return min(max_concurrency, mJobSystem->GetMaxConcurrency()); } ///< Need to put max concurrency in temp var as min requires a reference
+	/// Maximum amount of concurrent jobs on this machine (capped dynamically by PhysicsSystem::Update for small/medium scenes)
+	int						GetMaxConcurrency() const								{ const int max_concurrency = min(PhysicsUpdateContext::cMaxConcurrency, mMaxConcurrencyCap); return min(max_concurrency, mJobSystem->GetMaxConcurrency()); }
+
+	int						mMaxConcurrencyCap = cMaxConcurrency;					///< Dynamic per-step concurrency cap based on active workload
 
 	PhysicsSystem *			mPhysicsSystem;											///< The physics system we belong to
 	TempAllocator *			mTempAllocator;											///< Temporary allocator used during the update

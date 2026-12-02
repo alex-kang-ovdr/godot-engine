@@ -36,9 +36,7 @@
 #include <Jolt/Geometry/RayAABox.h>
 #include <Jolt/Geometry/ClosestPoint.h>
 #include <Jolt/Core/JobSystem.h>
-#ifdef JPH_PLATFORM_ANDROID
-	#include <Jolt/Core/JobSystemSingleThreaded.h>
-#endif
+#include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Core/QuickSort.h>
 #include <Jolt/Core/ScopeExit.h>
@@ -81,10 +79,8 @@ static const Color cColorSoftBodyFinalize = Color::sGetDistinctColor(23);
 
 PhysicsSystem::~PhysicsSystem()
 {
-#ifdef JPH_PLATFORM_ANDROID
 	delete mMobileInlineJobSystem;
 	mMobileInlineJobSystem = nullptr;
-#endif
 	// Remove broadphase
 	delete mBroadPhase;
 }
@@ -234,8 +230,8 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	float warm_start_impulse_ratio = mPhysicsSettings.mConstraintWarmStart && mPreviousStepDeltaTime > 0.0f? step_delta_time / mPreviousStepDeltaTime : 0.0f;
 	mPreviousStepDeltaTime = step_delta_time;
 
-#ifdef JPH_PLATFORM_ANDROID
-	// PlayForge P0-1: On small active mobile scenes, executing inline on the calling Big/Prime core avoids MT barrier wakeup overhead.
+	// PlayForge: On small active scenes (desktop & mobile), executing inline avoids MT barrier wakeup overhead.
+	const uint32 pf_total_work = num_active_rigid_bodies + mConstraintManager.GetNumConstraints();
 	if (inJobSystem->GetMaxConcurrency() > 1
 		&& num_active_rigid_bodies < 64u
 		&& num_active_soft_bodies == 0u
@@ -246,12 +242,21 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 			mMobileInlineJobSystem = new JobSystemSingleThreaded(cMaxPhysicsJobs);
 		inJobSystem = mMobileInlineJobSystem;
 	}
-#endif
 
 	// Create the context used for passing information between jobs
 	PhysicsUpdateContext context(*inTempAllocator);
 	context.mPhysicsSystem = this;
 	context.mJobSystem = inJobSystem;
+	// PlayForge: Dynamically cap concurrency by active workload so 16T/32T pools don't pay excessive barrier overhead on medium scenes.
+	if (num_active_soft_bodies == 0u && mStepListeners.empty())
+	{
+		if (pf_total_work < 256u)
+			context.mMaxConcurrencyCap = 2;
+		else if (pf_total_work < 768u)
+			context.mMaxConcurrencyCap = 4;
+		else if (pf_total_work < 2400u)
+			context.mMaxConcurrencyCap = 8;
+	}
 	context.mBarrier = inJobSystem->CreateBarrier();
 	context.mIslandBuilder = &mIslandBuilder;
 	context.mStepDeltaTime = step_delta_time;

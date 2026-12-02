@@ -1203,6 +1203,47 @@ int64_t PhysicsServer3D::batch_fill_multimesh_buffer(const int64_t *p_body_rids,
 	return written;
 }
 
+int64_t PhysicsServer3D::batch_fill_multimesh_buffer_scaled(const int64_t *p_body_rids, const Vector3 *p_scales, const float *p_colors_rgba, int64_t p_count, float *r_dst) const {
+	if (!p_body_rids || !r_dst || p_count <= 0) {
+		return 0;
+	}
+	const int64_t stride = p_colors_rgba ? 16 : 12;
+	int64_t written = 0;
+	for (int64_t i = 0; i < p_count; ++i) {
+		const RID rid = RID::from_uint64(static_cast<uint64_t>(p_body_rids[i]));
+		const Variant state = body_get_state(rid, BODY_STATE_TRANSFORM);
+		if (state.get_type() != Variant::TRANSFORM3D) {
+			continue;
+		}
+		const Transform3D xf = state;
+		const float sx = p_scales ? (float)p_scales[i].x : 1.0f;
+		const float sy = p_scales ? (float)p_scales[i].y : 1.0f;
+		const float sz = p_scales ? (float)p_scales[i].z : 1.0f;
+		float *out = r_dst + i * stride;
+		out[0] = (float)xf.basis.rows[0].x * sx;
+		out[1] = (float)xf.basis.rows[0].y * sy;
+		out[2] = (float)xf.basis.rows[0].z * sz;
+		out[3] = (float)xf.origin.x;
+		out[4] = (float)xf.basis.rows[1].x * sx;
+		out[5] = (float)xf.basis.rows[1].y * sy;
+		out[6] = (float)xf.basis.rows[1].z * sz;
+		out[7] = (float)xf.origin.y;
+		out[8] = (float)xf.basis.rows[2].x * sx;
+		out[9] = (float)xf.basis.rows[2].y * sy;
+		out[10] = (float)xf.basis.rows[2].z * sz;
+		out[11] = (float)xf.origin.z;
+		if (p_colors_rgba) {
+			const float *c = p_colors_rgba + i * 4;
+			out[12] = c[0];
+			out[13] = c[1];
+			out[14] = c[2];
+			out[15] = c[3];
+		}
+		++written;
+	}
+	return written;
+}
+
 void PhysicsServer3D::space_set_manual_step(RID p_space, bool p_enabled) {
 	ERR_FAIL_MSG("Manual space stepping is not supported by the active PhysicsServer3D backend.");
 }

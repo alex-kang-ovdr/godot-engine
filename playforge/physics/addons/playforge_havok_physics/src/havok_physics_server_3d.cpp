@@ -53,6 +53,11 @@
 #define HAVOK_GDEXT_EXPORT __declspec(dllexport)
 #else
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#include <sched.h>
+#include <sys/syscall.h>
+#endif
 #define HAVOK_GDEXT_EXPORT __attribute__((visibility("default")))
 #endif
 
@@ -425,11 +430,136 @@ static void HK_CALL havok_error_report(const char* msg, void*) {
     }
 }
 
+#ifdef __ANDROID__
+// PlayForge: Android big.LITTLE Big+Prime affinity + ADPF (APerformanceHintManager, API 31+ dynamic lookup)
+static cpu_set_t get_android_big_prime_mask(int* out_count = nullptr) {
+    static bool s_inited = false;
+    static cpu_set_t s_mask;
+    static int s_big_count = 0;
+    if (!s_inited) {
+        CPU_ZERO(&s_mask);
+        int ncpu = static_cast<int>(sysconf(_SC_NPROCESSORS_CONF));
+        if (ncpu < 1) ncpu = 1;
+        if (ncpu > CPU_SETSIZE) ncpu = CPU_SETSIZE;
+        std::vector<long> freqs(ncpu, 0);
+        long min_f = LONG_MAX;
+        long max_f = 0;
+        for (int i = 0; i < ncpu; ++i) {
+            char path[128];
+            std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+            long f = 0;
+            if (FILE* fp = std::fopen(path, "r")) {
+                if (std::fscanf(fp, "%ld", &f) == 1 && f > 0) {
+                    freqs[i] = f;
+                    if (f < min_f) min_f = f;
+                    if (f > max_f) max_f = f;
+                }
+                std::fclose(fp);
+            }
+        }
+        if (max_f > min_f && min_f > 0) {
+            for (int i = 0; i < ncpu; ++i) {
+                if (freqs[i] > min_f) {
+                    CPU_SET(i, &s_mask);
+                    ++s_big_count;
+                }
+            }
+        }
+        if (s_big_count == 0) {
+            for (int i = 0; i < ncpu; ++i) {
+                CPU_SET(i, &s_mask);
+            }
+            s_big_count = ncpu;
+        }
+        s_inited = true;
+    }
+    if (out_count) *out_count = s_big_count;
+    return s_mask;
+}
+
+static void pin_current_thread_big_prime() {
+    cpu_set_t mask = get_android_big_prime_mask();
+    sched_setaffinity(0, sizeof(cpu_set_t), &mask);
+}
+
+class HavokAndroidAdpf {
+    struct APerformanceHintManager;
+    struct APerformanceHintSession;
+    using FnGetMgr = APerformanceHintManager* (*)();
+    using FnCreate = APerformanceHintSession* (*)(APerformanceHintManager*, const int32_t*, size_t, int64_t);
+    using FnReport = int (*)(APerformanceHintSession*, int64_t);
+    using FnClose = void (*)(APerformanceHintSession*);
+
+    void* m_lib = nullptr;
+    FnGetMgr m_get_mgr = nullptr;
+    FnCreate m_create = nullptr;
+    FnReport m_report = nullptr;
+    FnClose m_close = nullptr;
+    APerformanceHintSession* m_session = nullptr;
+    bool m_probed = false;
+    bool m_dirty = true;
+    int64_t m_target_ns = 16666667LL;
+
+    void probe() {
+        if (m_probed) return;
+        m_probed = true;
+        m_lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+        if (!m_lib) return;
+        m_get_mgr = reinterpret_cast<FnGetMgr>(dlsym(m_lib, "APerformanceHint_getManager"));
+        m_create = reinterpret_cast<FnCreate>(dlsym(m_lib, "APerformanceHint_createSession"));
+        m_report = reinterpret_cast<FnReport>(dlsym(m_lib, "APerformanceHint_reportActualWorkDuration"));
+        m_close = reinterpret_cast<FnClose>(dlsym(m_lib, "APerformanceHint_closeSession"));
+    }
+
+public:
+    void mark_dirty() { m_dirty = true; }
+
+    void ensure_session(const std::vector<int32_t>& tids, int64_t target_ns) {
+        if (!m_dirty && m_session != nullptr && m_target_ns == target_ns) return;
+        probe();
+        if (!m_get_mgr || !m_create || !m_report || !m_close || tids.empty()) {
+            m_dirty = false;
+            return;
+        }
+        if (m_session) {
+            m_close(m_session);
+            m_session = nullptr;
+        }
+        APerformanceHintManager* mgr = m_get_mgr();
+        if (mgr) {
+            m_session = m_create(mgr, tids.data(), tids.size(), target_ns);
+            m_target_ns = target_ns;
+        }
+        m_dirty = false;
+    }
+
+    void report(int64_t actual_ns) {
+        if (m_session && m_report && actual_ns > 0) {
+            m_report(m_session, actual_ns);
+        }
+    }
+
+    void shutdown() {
+        if (m_session && m_close) {
+            m_close(m_session);
+            m_session = nullptr;
+        }
+        m_dirty = true;
+    }
+};
+
+static HavokAndroidAdpf g_havok_adpf;
+#endif
+
 struct HavokWorkerThread {
     HK_DECLARE_CLASS(HavokWorkerThread, New);
 
     explicit HavokWorkerThread(hkTaskQueue* taskQueue) : m_taskQueue(taskQueue) {
         m_thread = hkThread::make([this] {
+#ifdef __ANDROID__
+            pin_current_thread_big_prime();
+            m_tid.store(static_cast<int32_t>(syscall(SYS_gettid)), std::memory_order_release);
+#endif
             while (true) {
                 m_workAvailable.acquire();
                 if (m_taskQueue) {
@@ -457,11 +587,14 @@ struct HavokWorkerThread {
         m_workFinished.acquire();
     }
 
+    int32_t get_tid() const { return m_tid.load(std::memory_order_acquire); }
+
     hkScopedPtr<hkThread> m_thread;
     hkTaskQueue* m_taskQueue = nullptr;
     hkTaskQueue::Handle m_handleToWaitFor;
     hkSemaphore m_workAvailable;
     hkSemaphore m_workFinished;
+    std::atomic<int32_t> m_tid{0};
 };
 
 struct HavokTelemetry {
@@ -681,10 +814,16 @@ public:
         for (int i = 0; i < m_num_threads - 1; ++i) {
             m_workers.push_back(std::make_unique<HavokWorkerThread>(m_task_queue.get()));
         }
+#ifdef __ANDROID__
+        g_havok_adpf.mark_dirty();
+#endif
         g_telemetry.worker_threads.store(m_num_threads, std::memory_order_relaxed);
     }
 
     void finish() {
+#ifdef __ANDROID__
+        g_havok_adpf.shutdown();
+#endif
         if (g_active_havok_server == this) {
             g_active_havok_server = nullptr;
         }
@@ -1467,6 +1606,28 @@ public:
         if (!m_active || delta <= 0.0) return;
 
         auto t0 = std::chrono::steady_clock::now();
+#ifdef __ANDROID__
+        {
+            static bool s_main_pinned = false;
+            if (!s_main_pinned) {
+                pin_current_thread_big_prime();
+                s_main_pinned = true;
+            }
+            std::vector<int32_t> tids;
+            tids.reserve(m_workers.size() + 1);
+            tids.push_back(static_cast<int32_t>(syscall(SYS_gettid)));
+            bool all_ready = true;
+            for (const auto& w : m_workers) {
+                int32_t wt = w->get_tid();
+                if (wt > 0) tids.push_back(wt);
+                else all_ready = false;
+            }
+            if (all_ready) {
+                const int64_t target_ns = static_cast<int64_t>(delta * 1e9);
+                g_havok_adpf.ensure_session(tids, target_ns > 0 ? target_ns : 16666667LL);
+            }
+        }
+#endif
         int64_t collide_us_total = 0;
         int64_t solve_us_total = 0;
         int64_t total_bodies = 0;
@@ -1501,15 +1662,26 @@ public:
             }
             sp->broadphase_dirty = false;
 
-            // Inline task execution on main thread when 1T or small scene (< 64 bodies) to avoid worker wakeup overhead
-            const bool use_workers = (m_num_threads > 1 && nb >= 64);
+            // Dynamically cap active workers by body count so small/medium scenes avoid semaphore wakeup & LITTLE-core straggler stalls
+            const int max_w = static_cast<int>(m_workers.size());
+            int active_workers = max_w;
+#ifdef __ANDROID__
+            if (nb < 256u) active_workers = 0;
+            else if (nb < 1500u) active_workers = std::min(max_w, 1);
+            else active_workers = std::min(max_w, 3);
+#else
+            if (nb < 128u) active_workers = 0;
+            else if (nb < 600u) active_workers = std::min(max_w, 3);
+            else if (nb < 2000u) active_workers = std::min(max_w, 7);
+#endif
+            stepInput.m_maxNumThreads = active_workers + 1;
 
             // Phase 1: Collide tasks
             auto tc0 = std::chrono::steady_clock::now();
             {
                 hknpTaskGraph taskGraph;
                 world->generateCollideTasks(stepInput, taskGraph);
-                run_task_graph(taskGraph, use_workers);
+                run_task_graph(taskGraph, active_workers);
             }
             auto tc1 = std::chrono::steady_clock::now();
             collide_us_total += std::chrono::duration_cast<std::chrono::microseconds>(tc1 - tc0).count();
@@ -1519,7 +1691,7 @@ public:
             {
                 hknpTaskGraph taskGraph;
                 world->generateSolveTasks(taskGraph);
-                run_task_graph(taskGraph, use_workers);
+                run_task_graph(taskGraph, active_workers);
             }
             auto ts1 = std::chrono::steady_clock::now();
             solve_us_total += std::chrono::duration_cast<std::chrono::microseconds>(ts1 - ts0).count();
@@ -1527,7 +1699,11 @@ public:
         }
 
         auto t1 = std::chrono::steady_clock::now();
-        int64_t step_us = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+        int64_t step_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+#ifdef __ANDROID__
+        g_havok_adpf.report(step_ns);
+#endif
+        int64_t step_us = step_ns / 1000;
 
         m_last_active_objects = active_bodies;
         g_telemetry.last_step_us.store(step_us, std::memory_order_relaxed);
@@ -1568,6 +1744,43 @@ public:
                 out[8]  = c0(2); out[9]  = c1(2); out[10] = c2(2); out[11] = static_cast<float>(p(2));
                 out[12] = custom_r ? custom_r[i] : 0.0f;
                 out[13] = 0.0f; out[14] = 0.0f; out[15] = 0.0f;
+                ++written;
+            }
+        }
+        return written;
+    }
+
+    int64_t batch_fill_multimesh_buffer_scaled(
+        const int64_t* rids,
+        const GdVector3* scales,
+        const float* colors_rgba,
+        int64_t count,
+        float* dst) const {
+        if (!rids || !dst || count <= 0) return 0;
+        const size_t table_sz = m_fast_bodies.size();
+        const int64_t stride = colors_rgba ? 16 : 12;
+        int64_t written = 0;
+        for (int64_t i = 0; i < count; ++i) {
+            const uint64_t rid = static_cast<uint64_t>(rids[i]);
+            float* out = dst + i * stride;
+            const float sx = scales ? scales[i].x : 1.0f;
+            const float sy = scales ? scales[i].y : 1.0f;
+            const float sz = scales ? scales[i].z : 1.0f;
+            if (rid < table_sz && m_fast_bodies[rid].world != nullptr) {
+                const FastBodySlot& slot = m_fast_bodies[rid];
+                const hkPreciseTransform& hk = slot.world->getBodyTransform(slot.id);
+                const hkRotation& r = hk.getRotation();
+                const hkVector4& c0 = r.getColumn<0>();
+                const hkVector4& c1 = r.getColumn<1>();
+                const hkVector4& c2 = r.getColumn<2>();
+                const hkVector4d& p = hk.getTranslation();
+                out[0]  = c0(0) * sx; out[1]  = c1(0) * sy; out[2]  = c2(0) * sz; out[3]  = static_cast<float>(p(0));
+                out[4]  = c0(1) * sx; out[5]  = c1(1) * sy; out[6]  = c2(1) * sz; out[7]  = static_cast<float>(p(1));
+                out[8]  = c0(2) * sx; out[9]  = c1(2) * sy; out[10] = c2(2) * sz; out[11] = static_cast<float>(p(2));
+                if (colors_rgba) {
+                    const float* c = colors_rgba + i * 4;
+                    out[12] = c[0]; out[13] = c[1]; out[14] = c[2]; out[15] = c[3];
+                }
                 ++written;
             }
         }
@@ -1704,15 +1917,16 @@ private:
         sit->second->world->setBodyMaterial(b.hk_body_id, mid);
     }
 
-    void run_task_graph(hknpTaskGraph& taskGraph, bool use_workers = true) {
+    void run_task_graph(hknpTaskGraph& taskGraph, int active_workers) {
         hkTaskQueue::Handle finalHandle = taskGraph.submitToTaskQueue(*m_task_queue);
-        if (use_workers && !m_workers.empty()) {
-            for (auto& w : m_workers) {
-                w->processTasks(finalHandle);
+        const int n_wake = std::min(active_workers, static_cast<int>(m_workers.size()));
+        if (n_wake > 0) {
+            for (int i = 0; i < n_wake; ++i) {
+                m_workers[i]->processTasks(finalHandle);
             }
             m_task_queue->processUntilFinished(finalHandle);
-            for (auto& w : m_workers) {
-                w->waitUntilFinished();
+            for (int i = 0; i < n_wake; ++i) {
+                m_workers[i]->waitUntilFinished();
             }
         } else {
             m_task_queue->processUntilFinished(finalHandle);
@@ -2402,6 +2616,123 @@ static void batch_sync_ptrcall(
     *static_cast<int64_t*>(r_ret) = sync_multimesh_from_bodies_impl(mm_rid, body_rids, custom_r);
 }
 
+static int64_t sync_multimesh_from_bodies_scaled_impl(
+    uint64_t mm_rid,
+    const GdPackedArray* body_rids,
+    const GdPackedArray* scales,
+    const GdPackedArray* colors_rgba) {
+    if (mm_rid == 0 || !body_rids) return 0;
+    ensure_batch_binds();
+    if (!g_batch_mm_buf_inited || !g_cached_rs || !g_mb_mm_set_buf) return 0;
+
+    int64_t count = 0;
+    g_api.packed_int64_size(const_cast<GdPackedArray*>(body_rids), nullptr, &count, 0);
+    if (count <= 0) return 0;
+
+    int64_t scale_count = 0;
+    if (scales && g_api.packed_vec3_size) {
+        g_api.packed_vec3_size(const_cast<GdPackedArray*>(scales), nullptr, &scale_count, 0);
+    }
+    int64_t color_floats = 0;
+    if (colors_rgba && g_api.packed_float32_size) {
+        g_api.packed_float32_size(const_cast<GdPackedArray*>(colors_rgba), nullptr, &color_floats, 0);
+    }
+
+    const int64_t* rid_ptr = g_api.packed_int64_index_const(body_rids, 0);
+    const GdVector3* scale_ptr = (scales && scale_count >= count && g_api.packed_vec3_index_const)
+        ? static_cast<const GdVector3*>(g_api.packed_vec3_index_const(scales, 0))
+        : nullptr;
+    const bool has_colors = (colors_rgba && color_floats >= count * 4);
+    const float* color_ptr = has_colors ? g_api.packed_float32_index_const(colors_rgba, 0) : nullptr;
+    if (!rid_ptr) return 0;
+
+    const int64_t stride = has_colors ? 16 : 12;
+    const int64_t needed_floats = count * stride;
+    if (g_batch_mm_buf_len != needed_floats) {
+        int64_t err = 0;
+        const GDExtensionConstTypePtr rargs[1] = {&needed_floats};
+        g_api.packed_float32_resize(&g_batch_mm_buf, rargs, &err, 1);
+        g_batch_mm_buf_len = needed_floats;
+    }
+
+    float* dst = g_api.packed_float32_index(&g_batch_mm_buf, 0);
+    if (!dst) return 0;
+
+    int64_t written = 0;
+    if (g_active_havok_server != nullptr) {
+        written = g_active_havok_server->batch_fill_multimesh_buffer_scaled(rid_ptr, scale_ptr, color_ptr, count, dst);
+    } else if (g_cached_ps && g_mb_body_get_state) {
+        const int64_t state_xform = BODY_STATE_TRANSFORM;
+        for (int64_t i = 0; i < count; ++i) {
+            uint64_t rid = static_cast<uint64_t>(rid_ptr[i]);
+            GdVariant ret_var{};
+            g_api.variant_new_nil(&ret_var);
+            const GDExtensionConstTypePtr call_args[2] = {&rid, &state_xform};
+            g_api.object_method_bind_ptrcall(g_mb_body_get_state, g_cached_ps, call_args, &ret_var);
+            GdTransform3D xf = variant_to_xform3d(&ret_var);
+            g_api.variant_destroy(&ret_var);
+
+            const float sx = scale_ptr ? scale_ptr[i].x : 1.0f;
+            const float sy = scale_ptr ? scale_ptr[i].y : 1.0f;
+            const float sz = scale_ptr ? scale_ptr[i].z : 1.0f;
+            float* out = dst + i * stride;
+            out[0]  = xf.basis.rows[0].x * sx; out[1]  = xf.basis.rows[0].y * sy; out[2]  = xf.basis.rows[0].z * sz; out[3]  = xf.origin.x;
+            out[4]  = xf.basis.rows[1].x * sx; out[5]  = xf.basis.rows[1].y * sy; out[6]  = xf.basis.rows[1].z * sz; out[7]  = xf.origin.y;
+            out[8]  = xf.basis.rows[2].x * sx; out[9]  = xf.basis.rows[2].y * sy; out[10] = xf.basis.rows[2].z * sz; out[11] = xf.origin.z;
+            if (color_ptr) {
+                const float* c = color_ptr + i * 4;
+                out[12] = c[0]; out[13] = c[1]; out[14] = c[2]; out[15] = c[3];
+            }
+            ++written;
+        }
+    }
+
+    const GDExtensionConstTypePtr set_args[2] = {&mm_rid, &g_batch_mm_buf};
+    g_api.object_method_bind_ptrcall(g_mb_mm_set_buf, g_cached_rs, set_args, nullptr);
+    return written;
+}
+
+static void batch_sync_scaled_call(
+    void*,
+    GDExtensionClassInstancePtr,
+    const GDExtensionConstVariantPtr* p_args,
+    GDExtensionInt p_arg_count,
+    GDExtensionVariantPtr r_return,
+    GDExtensionCallError* r_error) {
+    if (p_arg_count < 4) {
+        if (r_error) r_error->error = GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS;
+        return;
+    }
+    uint64_t mm_rid = 0;
+    GdPackedArray body_rids{};
+    GdPackedArray scales{};
+    GdPackedArray colors{};
+    g_api.rid_from_var(&mm_rid, const_cast<void*>(p_args[0]));
+    g_api.packed_int64_from_var(&body_rids, const_cast<void*>(p_args[1]));
+    g_api.packed_vec3_from_var(&scales, const_cast<void*>(p_args[2]));
+    g_api.packed_float32_from_var(&colors, const_cast<void*>(p_args[3]));
+
+    int64_t written = sync_multimesh_from_bodies_scaled_impl(mm_rid, &body_rids, &scales, &colors);
+    g_api.packed_int64_destroy(&body_rids);
+    if (g_api.packed_vec3_destroy) g_api.packed_vec3_destroy(&scales);
+    g_api.packed_float32_destroy(&colors);
+
+    g_api.var_from_int(r_return, &written);
+    if (r_error) r_error->error = GDEXTENSION_CALL_OK;
+}
+
+static void batch_sync_scaled_ptrcall(
+    void*,
+    GDExtensionClassInstancePtr,
+    const GDExtensionConstTypePtr* p_args,
+    GDExtensionTypePtr r_ret) {
+    uint64_t mm_rid = *static_cast<const uint64_t*>(p_args[0]);
+    const auto* body_rids = static_cast<const GdPackedArray*>(p_args[1]);
+    const auto* scales = static_cast<const GdPackedArray*>(p_args[2]);
+    const auto* colors = static_cast<const GdPackedArray*>(p_args[3]);
+    *static_cast<int64_t*>(r_ret) = sync_multimesh_from_bodies_scaled_impl(mm_rid, body_rids, scales, colors);
+}
+
 static void set_thread_count_call(
     void*,
     GDExtensionClassInstancePtr,
@@ -2631,6 +2962,70 @@ static void register_batch_sync_method() {
     free_sn(arg2_sn);
 }
 
+static void register_batch_sync_scaled_method() {
+    GdStringName mn = make_sn("sync_multimesh_from_bodies_scaled");
+    GdStringName empty_sn = make_sn("");
+    GdStringName arg0_sn = make_sn("multimesh_rid");
+    GdStringName arg1_sn = make_sn("body_rids");
+    GdStringName arg2_sn = make_sn("scales");
+    GdStringName arg3_sn = make_sn("colors_rgba");
+
+    GDExtensionPropertyInfo ret_info{};
+    ret_info.type = GDEXTENSION_VARIANT_TYPE_INT;
+    ret_info.name = &empty_sn;
+    ret_info.class_name = &empty_sn;
+    ret_info.hint_string = &empty_sn;
+
+    GDExtensionPropertyInfo arg_info[4]{};
+    arg_info[0].type = GDEXTENSION_VARIANT_TYPE_RID;
+    arg_info[0].name = &arg0_sn;
+    arg_info[0].class_name = &empty_sn;
+    arg_info[0].hint_string = &empty_sn;
+
+    arg_info[1].type = GDEXTENSION_VARIANT_TYPE_PACKED_INT64_ARRAY;
+    arg_info[1].name = &arg1_sn;
+    arg_info[1].class_name = &empty_sn;
+    arg_info[1].hint_string = &empty_sn;
+
+    arg_info[2].type = GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY;
+    arg_info[2].name = &arg2_sn;
+    arg_info[2].class_name = &empty_sn;
+    arg_info[2].hint_string = &empty_sn;
+
+    arg_info[3].type = GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY;
+    arg_info[3].name = &arg3_sn;
+    arg_info[3].class_name = &empty_sn;
+    arg_info[3].hint_string = &empty_sn;
+
+    GDExtensionClassMethodArgumentMetadata arg_meta[4] = {
+        GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE,
+        GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE,
+        GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE,
+        GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE,
+    };
+
+    GDExtensionClassMethodInfo mi{};
+    mi.name = &mn;
+    mi.call_func = batch_sync_scaled_call;
+    mi.ptrcall_func = batch_sync_scaled_ptrcall;
+    mi.method_flags = GDEXTENSION_METHOD_FLAG_STATIC;
+    mi.has_return_value = 1;
+    mi.return_value_info = &ret_info;
+    mi.return_value_metadata = GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE;
+    mi.argument_count = 4;
+    mi.arguments_info = arg_info;
+    mi.arguments_metadata = arg_meta;
+
+    g_api.classdb_register_method(g_api.library, &g_sn_havok_stats, &mi);
+
+    free_sn(mn);
+    free_sn(empty_sn);
+    free_sn(arg0_sn);
+    free_sn(arg1_sn);
+    free_sn(arg2_sn);
+    free_sn(arg3_sn);
+}
+
 // ---------------------------------------------------------------------------
 // Extension Lifecycle
 // ---------------------------------------------------------------------------
@@ -2694,6 +3089,7 @@ static void initialize_level(void*, GDExtensionInitializationLevel p_level) {
     register_stat_method("get_step_count", STAT_STEP_COUNT);
     register_set_thread_count_method();
     register_batch_sync_method();
+    register_batch_sync_scaled_method();
     register_cast_rays_batch_count_method();
 
     // 3. Register "HavokPhysics" in PhysicsServer3DManager

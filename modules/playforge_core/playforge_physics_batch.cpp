@@ -18,6 +18,7 @@ extern "C" int playforge_jolt_get_thread_count();
 
 void PlayForgePhysicsBatch::_bind_methods() {
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("sync_multimesh_from_bodies", "multimesh_rid", "body_rids", "custom_data"), &PlayForgePhysicsBatch::sync_multimesh_from_bodies);
+	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("sync_multimesh_from_bodies_scaled", "multimesh_rid", "body_rids", "scales", "colors_rgba"), &PlayForgePhysicsBatch::sync_multimesh_from_bodies_scaled);
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("cast_rays_batch", "space_rid", "from_points", "to_points", "collision_mask", "collide_with_bodies", "collide_with_areas"), &PlayForgePhysicsBatch::cast_rays_batch, DEFVAL(0xFFFFFFFFu), DEFVAL(true), DEFVAL(false));
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("cast_rays_batch_count", "space_rid", "from_points", "to_points", "collision_mask", "collide_with_bodies", "collide_with_areas"), &PlayForgePhysicsBatch::cast_rays_batch_count, DEFVAL(0xFFFFFFFFu), DEFVAL(true), DEFVAL(false));
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("clear_cache"), &PlayForgePhysicsBatch::clear_cache);
@@ -56,6 +57,36 @@ int64_t PlayForgePhysicsBatch::sync_multimesh_from_bodies(RID p_multimesh, const
 	float *dst = g_playforge_mm_buffer.ptrw();
 
 	const int64_t written = ps->batch_fill_multimesh_buffer(rids_ptr, custom_ptr, count, dst);
+	rs->multimesh_set_buffer(p_multimesh, g_playforge_mm_buffer);
+	return written;
+}
+
+int64_t PlayForgePhysicsBatch::sync_multimesh_from_bodies_scaled(RID p_multimesh, const PackedInt64Array &p_body_rids, const PackedVector3Array &p_scales, const PackedFloat32Array &p_colors_rgba) {
+	if (!p_multimesh.is_valid()) {
+		return 0;
+	}
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (!ps || !rs) {
+		return 0;
+	}
+	const int64_t count = p_body_rids.size();
+	if (count <= 0) {
+		return 0;
+	}
+
+	const bool has_colors = (p_colors_rgba.size() >= count * 4);
+	const int64_t needed = count * (has_colors ? 16 : 12);
+	if (g_playforge_mm_buffer.size() != needed) {
+		g_playforge_mm_buffer.resize(needed);
+	}
+
+	const int64_t *rids_ptr = p_body_rids.ptr();
+	const Vector3 *scales_ptr = (p_scales.size() >= count) ? p_scales.ptr() : nullptr;
+	const float *colors_ptr = has_colors ? p_colors_rgba.ptr() : nullptr;
+	float *dst = g_playforge_mm_buffer.ptrw();
+
+	const int64_t written = ps->batch_fill_multimesh_buffer_scaled(rids_ptr, scales_ptr, colors_ptr, count, dst);
 	rs->multimesh_set_buffer(p_multimesh, g_playforge_mm_buffer);
 	return written;
 }
