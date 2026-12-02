@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://jolt/test_jolt_stage7_ab.gd" id="1"]
+
+[node name="JoltStage7AB" type="Node"]
+script = ExtResource("1")

@@ -738,6 +738,37 @@ void pbPolytopeShape::setConvexHull(int vertexCount, const pbVector * vertices )
 
 
 inline
+void pbPolytopeShape::copyConvexHullFrom( const pbPolytopeShape& src )
+{
+	delete [] mVertices; mVertices = NULL;
+	delete [] mNormals;  mNormals = NULL;
+	delete [] mIndices;  mIndices = NULL;
+
+	mPolytopeType = src.mPolytopeType;
+	mGeometry = src.mGeometry;
+	mSlices = src.mSlices;
+	mVertexCount = src.mVertexCount;
+	mIndexCount = src.mIndexCount;
+
+	if ( mVertexCount > 0 && src.mVertices != NULL )
+	{
+		mVertices = new pbVector[ mVertexCount ];
+		memcpy( mVertices, src.mVertices, mVertexCount * sizeof( pbVector ) );
+	}
+	if ( mVertexCount > 0 && src.mNormals != NULL )
+	{
+		mNormals = new pbVector[ mVertexCount ];
+		memcpy( mNormals, src.mNormals, mVertexCount * sizeof( pbVector ) );
+	}
+	if ( mIndexCount > 0 && src.mIndices != NULL )
+	{
+		mIndices = new unsigned int[ mIndexCount ];
+		memcpy( mIndices, src.mIndices, mIndexCount * sizeof( unsigned int ) );
+	}
+}
+
+
+inline
 void pbPolytopeShape::setMesh( int vertexCount, const pbVector* vertices, int indexCount, const unsigned int* indices )
 {
 	assert( vertexCount > 0 );
@@ -889,15 +920,15 @@ void pbMeshShape::setPlane( float xLen, float zLen, int xUnits, int zUnits, floa
 		for( int k = 0; k < xUnits; ++k )
 		{
 			// Triangle #1  ACB
-			pIndices[ 0 ] = unsigned short( (i + 0) * (xUnits + 1) + (k + 0) );
-			pIndices[ 1 ] = unsigned short( (i + 0) * (xUnits + 1) + (k + 1) );
-			pIndices[ 2 ] = unsigned short( (i + 1) * (xUnits + 1) + (k + 1) );
+			pIndices[ 0 ] = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 0) );
+			pIndices[ 1 ] = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 1) );
+			pIndices[ 2 ] = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 1) );
 			pIndices += 3;
 
 			// Triangle #2  BCD
-			pIndices[ 0 ] = unsigned short( (i + 0) * (xUnits + 1) + (k + 0) );
-			pIndices[ 1 ] = unsigned short( (i + 1) * (xUnits + 1) + (k + 1) );
-			pIndices[ 2 ] = unsigned short( (i + 1) * (xUnits + 1) + (k + 0) );
+			pIndices[ 0 ] = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 0) );
+			pIndices[ 1 ] = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 1) );
+			pIndices[ 2 ] = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 0) );
 			pIndices += 3;
 		}
 	}
@@ -946,14 +977,14 @@ void pbMeshShape::setHeightfield(  float xLen, float zLen, int xUnits, int zUnit
 		for( int k = 0; k < xUnits; ++k )
 		{
 			// Triangle #1  ACB
-			*pIndices++ = unsigned short( (i + 0) * (xUnits + 1) + (k + 0) );
-			*pIndices++ = unsigned short( (i + 0) * (xUnits + 1) + (k + 1) );
-			*pIndices++ = unsigned short( (i + 1) * (xUnits + 1) + (k + 1) );
+			*pIndices++ = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 0) );
+			*pIndices++ = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 1) );
+			*pIndices++ = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 1) );
 
 			// Triangle #2  BCD
-			*pIndices++ = unsigned short( (i + 0) * (xUnits + 1) + (k + 0) );
-			*pIndices++ = unsigned short( (i + 1) * (xUnits + 1) + (k + 1) );
-			*pIndices++ = unsigned short( (i + 1) * (xUnits + 1) + (k + 0) );
+			*pIndices++ = static_cast<unsigned short>( (i + 0) * (xUnits + 1) + (k + 0) );
+			*pIndices++ = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 1) );
+			*pIndices++ = static_cast<unsigned short>( (i + 1) * (xUnits + 1) + (k + 0) );
 		}
 	}
 }

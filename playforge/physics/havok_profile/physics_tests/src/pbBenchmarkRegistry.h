@@ -56,6 +56,18 @@
 
 #include <Benchmarks/Particle/pbParticlesOnInclinedPlanes.h>
 
+#include "pbTeamProfileCollideTest.h"
+#include "pbTeamProfileOverlapTest.h"
+#include "pbHavokRagdollCrowd.h"
+#include "pbHavokFastCarRagdollStairs.h"
+#include "pbHavokVehicleFleet.h"
+#include "pbHavokArticulatedTrucks.h"
+#include "pbHavokCharacterCrowd.h"
+#include "pbHavokCharacterStairsAndPushed.h"
+#include "pbHavokBreakableWalls.h"
+#include "pbHavokStructuralBuildingCollapse.h"
+#include "pbHavokShatterTowerAndBridge.h"
+
 static char gRegCubes[] = "on cubes";
 static char gRegSlabs[] = "on slabs";
 static char gRegPoles[] = "on poles";
@@ -156,6 +168,21 @@ static pbBenchmarkEntry gBenchmarkEntries[] =
 	{ "Raycast", pb1000RaysShootingAcrossMeshAndCylinders::create },
 	{ "Raycast", pb1000RaysMovingOverMatrixOfBoxes::create },
 	{ "Raycast", pb1000RaysShootingIntoMatrixOfBoxes::create },
+
+	// CollisionProfile (75..76)
+	{ "CollisionProfile", pbTeamProfileCollideTest::create },
+	{ "CollisionProfile", pbTeamProfileOverlapTest::create },
+
+	// Havok SDK Ported Stress & Performance Demos (77..85)
+	{ "Havok-Ragdoll",     pbHavokRagdollCrowd::create },
+	{ "Havok-Ragdoll",     pbHavokFastCarRagdollStairs::create },
+	{ "Havok-Vehicle",     pbHavokVehicleFleet::create },
+	{ "Havok-Vehicle",     pbHavokArticulatedTrucks::create },
+	{ "Havok-Character",   pbHavokCharacterCrowd::create },
+	{ "Havok-Character",   pbHavokCharacterStairsAndPushed::create },
+	{ "Havok-Destruction", pbHavokBreakableWalls::create },
+	{ "Havok-Destruction", pbHavokStructuralBuildingCollapse::create },
+	{ "Havok-Destruction", pbHavokShatterTowerAndBridge::create },
 };
 
 static const int kMaxEntries = static_cast<int>(sizeof(gBenchmarkEntries) / sizeof(pbBenchmarkEntry));

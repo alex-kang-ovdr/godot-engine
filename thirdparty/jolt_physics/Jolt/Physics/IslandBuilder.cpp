@@ -301,6 +301,8 @@ void IslandBuilder::BuildConstraintIslands(const uint32 *inConstraintToBody, uin
 	for (uint32 constraint = 0; constraint < inNumConstraints; ++constraint)
 	{
 		uint32 body_idx = inConstraintToBody[constraint];
+		if (body_idx == Body::cInactiveIndex)
+			continue; // Stage 8D-1: unused chunk tail slot
 		uint32 next_island_idx = mBodyLinks[body_idx].mIslandIndex + 1;
 		JPH_ASSERT(next_island_idx <= mNumIslands);
 		constraint_ends[next_island_idx]++;
@@ -314,6 +316,8 @@ void IslandBuilder::BuildConstraintIslands(const uint32 *inConstraintToBody, uin
 	for (uint32 constraint = 0; constraint < inNumConstraints; ++constraint)
 	{
 		uint32 body_idx = inConstraintToBody[constraint];
+		if (body_idx == Body::cInactiveIndex)
+			continue; // Stage 8D-1: unused chunk tail slot
 		uint32 island_idx = mBodyLinks[body_idx].mIslandIndex;
 		constraints[constraint_ends[island_idx]++] = constraint;
 	}

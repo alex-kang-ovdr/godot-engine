@@ -7,7 +7,12 @@
 //--------------------------
 // System clock
 //--------------------------
+#ifdef _MSC_VER
 typedef __int64	pbTicks;
+#else
+#include <stdint.h>
+typedef int64_t	pbTicks;
+#endif
 
 class pbSystemClock
 	{

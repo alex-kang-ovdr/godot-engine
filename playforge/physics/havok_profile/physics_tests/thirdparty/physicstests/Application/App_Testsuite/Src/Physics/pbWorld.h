@@ -298,6 +298,7 @@ public:
 	void setCone( float r, float h, int slices );
 	void setCylinder( float r, float h, int slices );
 	void setConvexHull(int vertexCount, const pbVector * vertices );
+	void copyConvexHullFrom( const pbPolytopeShape& src );
 	void setMesh( int vertexCount, const pbVector* vertices, int indexCount, const unsigned int* indices );
 
 	void buildVertices( std::vector< pbVector >& out ) const;
@@ -630,6 +631,20 @@ public:
 
 
 	virtual const float * getWorldColor() const =0;
+
+	// Team / Channel Collision Profile & Overlap Query extensions (default no-op for legacy backends)
+	enum pbCollisionProfile
+	{
+		PB_PROFILE_DEFAULT = 0,
+		PB_PROFILE_RED = 1,
+		PB_PROFILE_GREEN = 2,
+		PB_PROFILE_BLUE = 3,
+		PB_PROFILE_NO_COLLISION = 4
+	};
+
+	virtual void setBodyCollisionProfile( pbBody* pBody, unsigned int profile ) { (void)pBody; (void)profile; }
+	virtual void setBodyStaticNoCollision( pbBody* pBody ) { (void)pBody; }
+	virtual void queryBoxOverlap( const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies ) const { (void)center; (void)halfExtents; (void)channelProfile; outBodies.clear(); }
 
 	
 };

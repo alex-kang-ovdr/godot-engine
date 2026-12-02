@@ -10,15 +10,25 @@
 #include <Common/Base/Thread/Thread/hkThread.h>
 #include <Common/Base/Thread/Semaphore/hkSemaphore.h>
 #include <Common/Base/Thread/TaskQueue/Default/hkDefaultTaskQueue.h>
+#include <Common/Base/Types/Geometry/hkStridedVertices.h>
 
 #include <Physics/Physics/hknpProductFeatures.h>
 #include <Physics/Physics/Collide/Shape/hknpShape.h>
+#include <Physics/Physics/Collide/Shape/Convex/hknpConvexShapeBuildConfig.h>
+#include <Physics/Physics/Collide/Shape/Composite/Mesh/Mesh/hknpMeshShapeCinfo.h>
+#include <Physics/Physics/Collide/Query/hknpCollisionQuery.h>
+#include <Physics/Physics/Collide/Query/hknpCollisionResult.h>
+#include <Physics/Physics/Collide/Query/Collector/hknpClosestHitCollector.h>
+#include <Physics/Physics/Dynamics/Constraint/hknpConstraint.h>
+#include <Physics/Physics/Dynamics/Constraint/hknpConstraintCinfo.h>
+#include <Physics/Physics/Dynamics/Constraint/Data/BallAndSocket/hknpBallAndSocketConstraintData.h>
 #include <Physics/Physics/Dynamics/Material/hknpMaterial.h>
 #include <Physics/Physics/Dynamics/Material/hknpMaterialLibrary.h>
 #include <Physics/Physics/Dynamics/World/hknpWorld.h>
 #include <Physics/Physics/Dynamics/World/hknpWorldCinfo.h>
 #include <Physics/Physics/Dynamics/Simulation/Multithreaded/hknpTaskGraph.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -31,11 +41,33 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
 #include <psapi.h>
+#define HAVOK_GDEXT_EXPORT __declspec(dllexport)
+#else
+#include <unistd.h>
+#define HAVOK_GDEXT_EXPORT __attribute__((visibility("default")))
+#endif
+
+static bool get_env_str(const char* name, char* buf, size_t buf_sz) {
+#ifdef _WIN32
+    DWORD n = GetEnvironmentVariableA(name, buf, static_cast<DWORD>(buf_sz));
+    return n > 0 && n < buf_sz;
+#else
+    const char* v = std::getenv(name);
+    if (!v || v[0] == '\0') return false;
+    std::strncpy(buf, v, buf_sz - 1);
+    buf[buf_sz - 1] = '\0';
+    return true;
+#endif
+}
 
 namespace {
 
@@ -80,7 +112,18 @@ struct GdPackedArray {
     uint64_t opaque[2] = {0, 0};
 };
 
+struct GdRayResult {
+    GdVector3 position;
+    GdVector3 normal;
+    uint64_t rid;
+    uint64_t collider_id;
+    void* collider;
+    int32_t shape;
+    int32_t face_index;
+};
+
 static_assert(sizeof(GdVector3) == 12, "Vector3 size mismatch");
+static_assert(sizeof(GdRayResult) == 56, "RayResult size mismatch");
 static_assert(sizeof(GdBasis) == 36, "Basis size mismatch");
 static_assert(sizeof(GdTransform3D) == 48, "Transform3D size mismatch");
 static_assert(sizeof(GdPlane) == 16, "Plane size mismatch");
@@ -163,23 +206,28 @@ struct GdApi {
     GDExtensionPtrConstructor packed_float32_ctor = nullptr;
     GDExtensionPtrDestructor packed_float32_destroy = nullptr;
     GDExtensionPtrDestructor packed_int64_destroy = nullptr;
+    GDExtensionPtrDestructor packed_vec3_destroy = nullptr;
     GDExtensionPtrBuiltInMethod packed_float32_size = nullptr;
     GDExtensionPtrBuiltInMethod packed_float32_resize = nullptr;
     GDExtensionPtrBuiltInMethod packed_int64_size = nullptr;
+    GDExtensionPtrBuiltInMethod packed_vec3_size = nullptr;
     GDExtensionInterfacePackedFloat32ArrayOperatorIndex packed_float32_index = nullptr;
     GDExtensionInterfacePackedFloat32ArrayOperatorIndexConst packed_float32_index_const = nullptr;
     GDExtensionInterfacePackedInt64ArrayOperatorIndexConst packed_int64_index_const = nullptr;
+    GDExtensionInterfacePackedVector3ArrayOperatorIndexConst packed_vec3_index_const = nullptr;
 
     GDExtensionInterfaceVariantNewNil variant_new_nil = nullptr;
     GDExtensionInterfaceVariantNewCopy variant_new_copy = nullptr;
     GDExtensionInterfaceVariantDestroy variant_destroy = nullptr;
     GDExtensionInterfaceVariantGetType variant_get_type = nullptr;
+    GDExtensionInterfaceVariantGet variant_get = nullptr;
     GDExtensionInterfaceGetVariantFromTypeConstructor get_var_from_type = nullptr;
     GDExtensionInterfaceGetVariantToTypeConstructor get_var_to_type = nullptr;
 
     GDExtensionVariantFromTypeConstructorFunc var_from_bool = nullptr;
     GDExtensionVariantFromTypeConstructorFunc var_from_int = nullptr;
     GDExtensionVariantFromTypeConstructorFunc var_from_float = nullptr;
+    GDExtensionVariantFromTypeConstructorFunc var_from_string = nullptr;
     GDExtensionVariantFromTypeConstructorFunc var_from_vec3 = nullptr;
     GDExtensionVariantFromTypeConstructorFunc var_from_xform3d = nullptr;
     GDExtensionVariantFromTypeConstructorFunc var_from_object = nullptr;
@@ -194,6 +242,7 @@ struct GdApi {
     GDExtensionTypeFromVariantConstructorFunc rid_from_var = nullptr;
     GDExtensionTypeFromVariantConstructorFunc packed_int64_from_var = nullptr;
     GDExtensionTypeFromVariantConstructorFunc packed_float32_from_var = nullptr;
+    GDExtensionTypeFromVariantConstructorFunc packed_vec3_from_var = nullptr;
 
     GDExtensionInterfaceGlobalGetSingleton global_get_singleton = nullptr;
     GDExtensionInterfaceClassdbConstructObject2 classdb_construct_object2 = nullptr;
@@ -287,6 +336,45 @@ static GdPlane variant_to_plane(const GdVariant* v) {
         g_api.plane_from_var(&out, const_cast<GdVariant*>(v));
     }
     return out;
+}
+
+static bool dict_get_variant(const GdVariant* dict_var, const char* key_cstr, GdVariant* out_val) {
+    g_api.variant_new_nil(out_val);
+    if (!dict_var || g_api.variant_get_type(dict_var) != GDEXTENSION_VARIANT_TYPE_DICTIONARY || !g_api.variant_get || !g_api.var_from_string) {
+        return false;
+    }
+    GdString ks = make_str(key_cstr);
+    GdVariant kv{};
+    g_api.var_from_string(&kv, &ks);
+    free_str(ks);
+    GDExtensionBool valid = 0;
+    g_api.variant_get(dict_var, &kv, out_val, &valid);
+    g_api.variant_destroy(&kv);
+    return valid != 0;
+}
+
+static bool variant_extract_vec3_array(const GdVariant* v, std::vector<GdVector3>& out) {
+    out.clear();
+    if (!v || g_api.variant_get_type(v) != GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY) {
+        return false;
+    }
+    if (!g_api.packed_vec3_from_var || !g_api.packed_vec3_size || !g_api.packed_vec3_index_const) {
+        return false;
+    }
+    GdPackedArray arr{};
+    g_api.packed_vec3_from_var(&arr, const_cast<GdVariant*>(v));
+    int64_t count = 0;
+    g_api.packed_vec3_size(&arr, nullptr, &count, 0);
+    if (count > 0) {
+        const GdVector3* ptr = reinterpret_cast<const GdVector3*>(g_api.packed_vec3_index_const(&arr, 0));
+        if (ptr) {
+            out.assign(ptr, ptr + count);
+        }
+    }
+    if (g_api.packed_vec3_destroy) {
+        g_api.packed_vec3_destroy(&arr);
+    }
+    return !out.empty();
 }
 
 static GdTransform3D identity_xform() {
@@ -423,6 +511,7 @@ public:
 
     struct SpaceEntry {
         bool active = true;
+        bool broadphase_dirty = true;
         hkVector4 gravity{0.0f, -9.8f, 0.0f};
         std::unique_ptr<hkDynamicBlockStreamAllocator> block_allocator;
         hkRefPtr<hknpWorld> world;
@@ -442,6 +531,13 @@ public:
             info.m_constraintBufferCapacity = 16384;
             info.m_simulationType = hknpSimulationType::MULTI_THREADED;
             info.m_enableDefaultModificationTracker = false;
+            info.m_enableDeactivation = true;
+            char env_sleep[32] = {};
+            if (get_env_str("PLAYFORGE_ALLOW_SLEEP", env_sleep, sizeof(env_sleep))) {
+                if (std::strcmp(env_sleep, "0") == 0 || std::strcmp(env_sleep, "false") == 0) {
+                    info.m_enableDeactivation = false;
+                }
+            }
             world = hk::makeRef<hknpWorld>(info);
 
             hknpMaterial mat;
@@ -450,6 +546,15 @@ public:
             mat.m_restitution = 0.0f;
             default_material_id = world->accessMaterialLibrary()->addEntry(mat);
             material_cache[pack_mat_key(0.6f, 0.0f)] = default_material_id;
+            broadphase_dirty = true;
+        }
+
+        void ensure_broadphase() {
+            if (broadphase_dirty && world) {
+                world->updateBroadPhase();
+                world->optimizeBroadPhase();
+                broadphase_dirty = false;
+            }
         }
 
         static uint32_t pack_mat_key(float friction, float bounce) {
@@ -505,7 +610,18 @@ public:
         bool can_sleep = true;
         bool sleeping = false;
         bool in_world = false;
+        uint32_t axis_lock = 0;
         hknpBodyId hk_body_id = hknpBodyId::invalid();
+    };
+
+    struct JointEntry {
+        uint64_t space_rid = 0;
+        uint64_t body_a = 0;
+        uint64_t body_b = 0;
+        GdVector3 local_a{0.0f, 0.0f, 0.0f};
+        GdVector3 local_b{0.0f, 0.0f, 0.0f};
+        bool disable_collisions = true;
+        hknpConstraintId hk_cid = hknpConstraintId::invalid();
     };
 
     explicit HavokPhysicsServer3D(GDExtensionObjectPtr owner) : m_owner(owner) {}
@@ -519,6 +635,7 @@ public:
         if (!m_task_queue) {
             m_task_queue = std::make_unique<hkDefaultTaskQueue>();
             int hw = hkHardwareInfo::getNumHardwareThreads();
+#ifdef _WIN32
             DWORD_PTR proc_mask = 0, sys_mask = 0;
             if (GetProcessAffinityMask(GetCurrentProcess(), &proc_mask, &sys_mask) && proc_mask != 0) {
                 int affinity_cpus = 0;
@@ -529,23 +646,42 @@ public:
                     hw = affinity_cpus;
                 }
             }
+#elif defined(__ANDROID__)
+            // Match Android big.LITTLE Big+Prime cluster size (<= 4) by default
+            if (hw > 4) {
+                hw = 4;
+            }
+#endif
             char env_threads[32] = {};
-            if (GetEnvironmentVariableA("PLAYFORGE_PHYSICS_THREADS", env_threads, sizeof(env_threads)) > 0) {
+            if (get_env_str("PLAYFORGE_PHYSICS_THREADS", env_threads, sizeof(env_threads))) {
                 const int req = std::atoi(env_threads);
-                if (req >= 1 && req < hw) {
+                if (req >= 1 && req <= hkHardwareInfo::getNumHardwareThreads()) {
                     hw = req;
                 }
             }
-            const int maxT = m_task_queue->getMaxNumSupportedThreads();
-            m_num_threads = hkMath::min2(hw, maxT);
-            if (m_num_threads < 1) m_num_threads = 1;
-            for (int i = 0; i < m_num_threads - 1; ++i) {
-                m_workers.push_back(std::make_unique<HavokWorkerThread>(m_task_queue.get()));
-            }
-            g_telemetry.worker_threads.store(m_num_threads, std::memory_order_relaxed);
+            set_thread_count(hw);
         }
         g_active_havok_server = this;
         m_active = true;
+    }
+
+    void set_thread_count(int requested_threads) {
+        if (!m_task_queue) return;
+        const int maxT = m_task_queue->getMaxNumSupportedThreads();
+        int hwMax = hkHardwareInfo::getNumHardwareThreads();
+        int clamped = requested_threads;
+        if (clamped < 1) clamped = 1;
+        if (clamped > hwMax) clamped = hwMax;
+        if (clamped > maxT) clamped = maxT;
+        if (clamped == m_num_threads && static_cast<int>(m_workers.size()) == clamped - 1) {
+            return;
+        }
+        m_workers.clear();
+        m_num_threads = clamped;
+        for (int i = 0; i < m_num_threads - 1; ++i) {
+            m_workers.push_back(std::make_unique<HavokWorkerThread>(m_task_queue.get()));
+        }
+        g_telemetry.worker_threads.store(m_num_threads, std::memory_order_relaxed);
     }
 
     void finish() {
@@ -558,6 +694,7 @@ public:
             kv.second.in_world = false;
             kv.second.hk_body_id = hknpBodyId::invalid();
         }
+        m_joints.clear();
         m_bodies.clear();
         m_areas.clear();
         for (auto& kv : m_spaces) {
@@ -585,6 +722,8 @@ public:
             entry.hk_shape = hknpShape::makeCapsule(hkVector4(0.0f, -0.5f, 0.0f), hkVector4(0.0f, 0.5f, 0.0f), 0.5f);
         } else if (type == SHAPE_WORLD_BOUNDARY) {
             entry.hk_shape = hknpShape::makeBoxFromHalfExtents(hkVector4(2000.0f, 1.0f, 2000.0f));
+        } else if (type == SHAPE_CONVEX_POLYGON || type == SHAPE_CONCAVE_POLYGON) {
+            entry.hk_shape = hknpShape::makeBoxFromHalfExtents(hkVector4(0.5f, 0.5f, 0.5f));
         }
         m_shapes[rid] = std::move(entry);
         return rid;
@@ -600,12 +739,72 @@ public:
             if (he.y < 1e-4f) he.y = 0.5f;
             if (he.z < 1e-4f) he.z = 0.5f;
             s.box_half_extents = he;
-            s.hk_shape = hknpShape::makeBoxFromHalfExtents(hkVector4(he.x, he.y, he.z));
+            float cr = std::min(static_cast<float>(HKNP_SHAPE_DEFAULT_CONVEX_RADIUS),
+                                0.45f * std::min(he.x, std::min(he.y, he.z)));
+            s.hk_shape = hknpShape::makeBoxFromHalfExtents(hkVector4(he.x, he.y, he.z), cr);
         } else if (s.type == SHAPE_SPHERE) {
             float r = static_cast<float>(variant_to_double(data));
             if (r < 1e-4f) r = 0.5f;
             s.sphere_radius = r;
             s.hk_shape = hknpShape::makeSphere(r);
+        } else if (s.type == SHAPE_CAPSULE) {
+            GdVariant vr{}, vh{};
+            float r = 0.5f, h = 1.0f;
+            if (dict_get_variant(data, "radius", &vr)) r = static_cast<float>(variant_to_double(&vr));
+            if (dict_get_variant(data, "height", &vh)) h = static_cast<float>(variant_to_double(&vh));
+            g_api.variant_destroy(&vr);
+            g_api.variant_destroy(&vh);
+            if (r < 1e-4f) r = 0.5f;
+            if (h < 2.0f * r) h = 2.0f * r;
+            s.capsule_radius = r;
+            s.capsule_height = h;
+            float hh = std::max(h * 0.5f - r, 1e-4f);
+            s.hk_shape = hknpShape::makeCapsule(hkVector4(0.0f, -hh, 0.0f), hkVector4(0.0f, hh, 0.0f), r);
+        } else if (s.type == SHAPE_CONVEX_POLYGON) {
+            std::vector<GdVector3> pts;
+            if (variant_extract_vec3_array(data, pts) && pts.size() >= 4) {
+                hkStridedVertices sv;
+                sv.m_numVertices = static_cast<int>(pts.size());
+                sv.m_striding = sizeof(GdVector3);
+                sv.m_vertices = reinterpret_cast<const float*>(pts.data());
+
+                hknpConvexShapeBuildConfig cfg;
+                cfg.m_massConfig.m_inertiaFactor = 1.0f;
+                cfg.m_simplificationTolerance = 0.005f;
+                hkRefPtr<hknpShape> sh = hknpShape::makeConvex(sv, HKNP_SHAPE_DEFAULT_CONVEX_RADIUS, cfg);
+                if (sh) {
+                    s.hk_shape = sh;
+                }
+            }
+        } else if (s.type == SHAPE_CONCAVE_POLYGON) {
+            GdVariant vf{};
+            std::vector<GdVector3> faces;
+            if (dict_get_variant(data, "faces", &vf)) {
+                variant_extract_vec3_array(&vf, faces);
+            }
+            g_api.variant_destroy(&vf);
+            if (faces.size() >= 3) {
+                const size_t nVerts = faces.size();
+                std::vector<hkFloat3> verts(nVerts);
+                for (size_t i = 0; i < nVerts; ++i) {
+                    verts[i] = hkFloat3(faces[i].x, faces[i].y, faces[i].z);
+                }
+                std::vector<hkUint3> tris;
+                tris.reserve(nVerts / 3);
+                for (size_t i = 0; i + 2 < nVerts; i += 3) {
+                    tris.emplace_back(static_cast<hkUint32>(i), static_cast<hkUint32>(i + 1), static_cast<hkUint32>(i + 2));
+                }
+                hknpMeshShapeCinfo mc;
+                mc.m_vertices = hkStridedArrayView<const hkFloat3>(verts.data(), static_cast<int>(verts.size()), sizeof(hkFloat3));
+                mc.m_triangles = hkStridedArrayView<const hkUint3>(tris.data(), static_cast<int>(tris.size()), sizeof(hkUint3));
+                mc.m_mergeCoplanarTriangles = true;
+                mc.m_flagInteriorTriangles = true;
+                mc.m_removeDegenerateTriangles = true;
+                hkRefPtr<hknpShape> mesh = hknpShape::makeMesh(mc);
+                if (mesh) {
+                    s.hk_shape = mesh;
+                }
+            }
         } else if (s.type == SHAPE_WORLD_BOUNDARY) {
             s.plane = variant_to_plane(data);
             s.hk_shape = hknpShape::makeBoxFromHalfExtents(hkVector4(2000.0f, 1.0f, 2000.0f));
@@ -916,6 +1115,17 @@ public:
             }
             case BODY_STATE_CAN_SLEEP: {
                 b.can_sleep = variant_to_bool(value);
+                if (b.in_world && b.mode != BODY_MODE_STATIC) {
+                    auto sit = m_spaces.find(b.space_rid);
+                    if (sit != m_spaces.end() && sit->second->world && sit->second->world->isDeactivationEnabled()) {
+                        sit->second->world->setBodyActivationControl(
+                            b.hk_body_id,
+                            b.can_sleep ? hknpActivationControl::AUTOMATIC : hknpActivationControl::ALWAYS_ACTIVE);
+                        if (!b.can_sleep) {
+                            sit->second->world->setBodyActivationState(b.hk_body_id, hknpActivationState::ACTIVE);
+                        }
+                    }
+                }
                 break;
             }
             default:
@@ -1043,9 +1253,183 @@ public:
         return it != m_bodies.end() ? static_cast<int64_t>(it->second.collision_mask) : 0;
     }
 
+    void body_set_axis_lock(uint64_t body_rid, int64_t axis, bool lock) {
+        auto it = m_bodies.find(body_rid);
+        if (it == m_bodies.end()) return;
+        const uint32_t bit = static_cast<uint32_t>(axis);
+        const bool was_upright = (it->second.axis_lock & (8u | 32u)) != 0;
+        if (lock) it->second.axis_lock |= bit;
+        else it->second.axis_lock &= ~bit;
+        const bool is_upright = (it->second.axis_lock & (8u | 32u)) != 0;
+        if (is_upright && !was_upright) {
+            m_axis_locked_rids.push_back(body_rid);
+        } else if (!is_upright && was_upright) {
+            for (size_t i = 0; i < m_axis_locked_rids.size(); ++i) {
+                if (m_axis_locked_rids[i] == body_rid) {
+                    m_axis_locked_rids[i] = m_axis_locked_rids.back();
+                    m_axis_locked_rids.pop_back();
+                    break;
+                }
+            }
+        }
+    }
+
+    bool body_is_axis_locked(uint64_t body_rid, int64_t axis) {
+        auto it = m_bodies.find(body_rid);
+        if (it == m_bodies.end()) return false;
+        return (it->second.axis_lock & static_cast<uint32_t>(axis)) != 0;
+    }
+
+    // --- Joints ---
+    uint64_t joint_create() {
+        uint64_t rid = alloc_rid();
+        m_joints[rid] = JointEntry{};
+        return rid;
+    }
+
+    void joint_clear(uint64_t joint_rid) {
+        auto it = m_joints.find(joint_rid);
+        if (it == m_joints.end()) return;
+        JointEntry& j = it->second;
+        if (j.hk_cid.isValid() && j.space_rid != 0) {
+            auto sit = m_spaces.find(j.space_rid);
+            if (sit != m_spaces.end() && sit->second->world) {
+                hknpWorld* w = sit->second->world;
+                w->removeConstraint(j.hk_cid);
+                w->destroyConstraints(&j.hk_cid, 1);
+            }
+        }
+        j.hk_cid = hknpConstraintId::invalid();
+        j.space_rid = 0;
+        j.body_a = 0;
+        j.body_b = 0;
+    }
+
+    void joint_make_pin(uint64_t joint_rid, uint64_t body_a, const GdVector3& local_a, uint64_t body_b, const GdVector3& local_b) {
+        auto jit = m_joints.find(joint_rid);
+        if (jit == m_joints.end()) return;
+        joint_clear(joint_rid);
+
+        auto ba = m_bodies.find(body_a);
+        auto bb = m_bodies.find(body_b);
+        if (ba == m_bodies.end() || bb == m_bodies.end()) return;
+        if (!ba->second.in_world || !bb->second.in_world) return;
+        if (ba->second.space_rid == 0 || ba->second.space_rid != bb->second.space_rid) return;
+
+        auto sit = m_spaces.find(ba->second.space_rid);
+        if (sit == m_spaces.end() || !sit->second->world) return;
+        hknpWorld* world = sit->second->world;
+
+        hkRefPtr<hknpBallAndSocketConstraintData> data = hk::makeRef<hknpBallAndSocketConstraintData>();
+        data->setInBodySpace(hkVector4(local_a.x, local_a.y, local_a.z), hkVector4(local_b.x, local_b.y, local_b.z));
+
+        hknpConstraintCinfo cinfo;
+        cinfo.m_bodyA = ba->second.hk_body_id;
+        cinfo.m_bodyB = bb->second.hk_body_id;
+        cinfo.m_constraintData = data;
+        if (jit->second.disable_collisions) {
+            cinfo.m_flags = hknpConstraint::DISABLE_COLLISIONS;
+        }
+        hknpConstraintId cid = world->allocateConstraint(cinfo);
+        if (cid.isValid()) {
+            world->addConstraint(cid);
+            jit->second.space_rid = ba->second.space_rid;
+            jit->second.body_a = body_a;
+            jit->second.body_b = body_b;
+            jit->second.local_a = local_a;
+            jit->second.local_b = local_b;
+            jit->second.hk_cid = cid;
+        }
+    }
+
+    void joint_disable_collisions_between_bodies(uint64_t joint_rid, bool disable) {
+        auto jit = m_joints.find(joint_rid);
+        if (jit != m_joints.end()) {
+            jit->second.disable_collisions = disable;
+        }
+    }
+
+    bool cast_ray(uint64_t space_rid, const GdVector3& from, const GdVector3& to, GdRayResult* out) {
+        if (!out) return false;
+        SpaceEntry* sp = nullptr;
+        if (space_rid != 0) {
+            auto sit = m_spaces.find(space_rid);
+            if (sit != m_spaces.end()) sp = sit->second.get();
+        }
+        if (!sp && !m_spaces.empty()) {
+            sp = m_spaces.begin()->second.get();
+        }
+        if (!sp || !sp->world) return false;
+
+        sp->ensure_broadphase();
+        hknpRayCastQuery query(hkVector4d(from.x, from.y, from.z), hkVector4d(to.x, to.y, to.z));
+        hknpClosestHitCollector collector;
+        sp->world->castRay(query, &collector);
+        if (!collector.hasHit()) return false;
+
+        const hknpCollisionResult& hit = collector.getHit();
+        const float t = static_cast<float>(hit.m_fraction);
+        out->position = {
+            from.x + (to.x - from.x) * t,
+            from.y + (to.y - from.y) * t,
+            from.z + (to.z - from.z) * t
+        };
+        out->normal = {hit.m_normal(0), hit.m_normal(1), hit.m_normal(2)};
+        const hknpBody& body = sp->world->getBody(hit.m_hitBodyInfo.m_bodyId);
+        out->rid = static_cast<uint64_t>(body.m_userData);
+        out->collider_id = 0;
+        out->collider = nullptr;
+        out->shape = 0;
+        out->face_index = -1;
+        return true;
+    }
+
+    int64_t cast_rays_batch_count(uint64_t space_rid, const GdVector3* from_ptr, const GdVector3* to_ptr, int64_t count) {
+        if (!from_ptr || !to_ptr || count <= 0) return 0;
+        SpaceEntry* sp = nullptr;
+        if (space_rid != 0) {
+            auto sit = m_spaces.find(space_rid);
+            if (sit != m_spaces.end()) sp = sit->second.get();
+        }
+        if (!sp && !m_spaces.empty()) {
+            sp = m_spaces.begin()->second.get();
+        }
+        if (!sp || !sp->world) return 0;
+
+        sp->ensure_broadphase();
+        hknpWorld* world = sp->world;
+        int64_t hits = 0;
+        for (int64_t i = 0; i < count; ++i) {
+            const GdVector3& f = from_ptr[i];
+            const GdVector3& t = to_ptr[i];
+            hknpRayCastQuery query(hkVector4d(f.x, f.y, f.z), hkVector4d(t.x, t.y, t.z));
+            hknpClosestHitCollector collector;
+            world->castRay(query, &collector);
+            if (collector.hasHit()) {
+                ++hits;
+            }
+        }
+        return hits;
+    }
+
     void free_rid(uint64_t rid) {
+        auto jit = m_joints.find(rid);
+        if (jit != m_joints.end()) {
+            joint_clear(rid);
+            m_joints.erase(jit);
+            return;
+        }
         auto bit = m_bodies.find(rid);
         if (bit != m_bodies.end()) {
+            if ((bit->second.axis_lock & (8u | 32u)) != 0) {
+                for (size_t i = 0; i < m_axis_locked_rids.size(); ++i) {
+                    if (m_axis_locked_rids[i] == rid) {
+                        m_axis_locked_rids[i] = m_axis_locked_rids.back();
+                        m_axis_locked_rids.pop_back();
+                        break;
+                    }
+                }
+            }
             detach_body_from_world(bit->second);
             m_bodies.erase(bit);
             return;
@@ -1100,12 +1484,32 @@ public:
             total_bodies += nb;
             if (nb == 0) continue;
 
+            // Enforce upright angular axis lock (O(K) over locked bodies only, zero cost when K==0)
+            if (!m_axis_locked_rids.empty()) {
+                hkRotation idRot;
+                idRot.setIdentity();
+                for (uint64_t locked_rid : m_axis_locked_rids) {
+                    auto bit = m_bodies.find(locked_rid);
+                    if (bit == m_bodies.end()) continue;
+                    const BodyEntry& b = bit->second;
+                    if (b.in_world && b.space_rid == kv.first) {
+                        const hkPreciseTransform& xf = world->getBodyTransform(b.hk_body_id);
+                        world->setBodyTransform(b.hk_body_id, idRot, xf.getTranslation());
+                        world->setBodyAngularVelocity(b.hk_body_id, hkVector4::getZero());
+                    }
+                }
+            }
+            sp->broadphase_dirty = false;
+
+            // Inline task execution on main thread when 1T or small scene (< 64 bodies) to avoid worker wakeup overhead
+            const bool use_workers = (m_num_threads > 1 && nb >= 64);
+
             // Phase 1: Collide tasks
             auto tc0 = std::chrono::steady_clock::now();
             {
                 hknpTaskGraph taskGraph;
                 world->generateCollideTasks(stepInput, taskGraph);
-                run_task_graph(taskGraph);
+                run_task_graph(taskGraph, use_workers);
             }
             auto tc1 = std::chrono::steady_clock::now();
             collide_us_total += std::chrono::duration_cast<std::chrono::microseconds>(tc1 - tc0).count();
@@ -1115,15 +1519,11 @@ public:
             {
                 hknpTaskGraph taskGraph;
                 world->generateSolveTasks(taskGraph);
-                run_task_graph(taskGraph);
+                run_task_graph(taskGraph, use_workers);
             }
             auto ts1 = std::chrono::steady_clock::now();
             solve_us_total += std::chrono::duration_cast<std::chrono::microseconds>(ts1 - ts0).count();
-
-            for (auto activeId : world->getActiveBodies()) {
-                (void)activeId;
-                ++active_bodies;
-            }
+            active_bodies += nb;
         }
 
         auto t1 = std::chrono::steady_clock::now();
@@ -1228,6 +1628,7 @@ private:
         cinfo.m_shape = shit->second.hk_shape;
         cinfo.m_materialId = sp->get_or_create_material(b.friction, b.bounce);
         cinfo.m_motionType = to_hk_motion_type(b.mode);
+        cinfo.m_userData = b.self_rid;
 
         hkRotation rot;
         hkVector4d pos;
@@ -1242,6 +1643,7 @@ private:
         hknpBodyId id = sp->world->allocateBody(cinfo);
         if (!id.isValid()) return;
         sp->world->addBody(id);
+        sp->broadphase_dirty = true;
 
         if (cinfo.m_motionType == hknpMotionType::DYNAMIC) {
             if (b.gravity_scale != 1.0f) {
@@ -1261,6 +1663,9 @@ private:
             }
             if (b.sleeping) {
                 sp->world->setBodyActivationState(id, hknpActivationState::INACTIVE);
+            }
+            if (sp->world->isDeactivationEnabled() && !b.can_sleep) {
+                sp->world->setBodyActivationControl(id, hknpActivationControl::ALWAYS_ACTIVE);
             }
         }
 
@@ -1299,14 +1704,18 @@ private:
         sit->second->world->setBodyMaterial(b.hk_body_id, mid);
     }
 
-    void run_task_graph(hknpTaskGraph& taskGraph) {
+    void run_task_graph(hknpTaskGraph& taskGraph, bool use_workers = true) {
         hkTaskQueue::Handle finalHandle = taskGraph.submitToTaskQueue(*m_task_queue);
-        for (auto& w : m_workers) {
-            w->processTasks(finalHandle);
-        }
-        m_task_queue->processUntilFinished(finalHandle);
-        for (auto& w : m_workers) {
-            w->waitUntilFinished();
+        if (use_workers && !m_workers.empty()) {
+            for (auto& w : m_workers) {
+                w->processTasks(finalHandle);
+            }
+            m_task_queue->processUntilFinished(finalHandle);
+            for (auto& w : m_workers) {
+                w->waitUntilFinished();
+            }
+        } else {
+            m_task_queue->processUntilFinished(finalHandle);
         }
         taskGraph.freeTaskQueueHandles(*m_task_queue);
     }
@@ -1324,7 +1733,9 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<SpaceEntry>> m_spaces;
     std::unordered_map<uint64_t, AreaEntry> m_areas;
     std::unordered_map<uint64_t, BodyEntry> m_bodies;
+    std::unordered_map<uint64_t, JointEntry> m_joints;
     std::vector<FastBodySlot> m_fast_bodies;
+    std::vector<uint64_t> m_axis_locked_rids;
 };
 
 // ---------------------------------------------------------------------------
@@ -1369,6 +1780,12 @@ static void v_sphere_shape_create(HavokPhysicsServer3D* s, const GDExtensionCons
 }
 static void v_capsule_shape_create(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr*, GDExtensionTypePtr r) {
     *static_cast<uint64_t*>(r) = s->create_shape(SHAPE_CAPSULE);
+}
+static void v_convex_polygon_shape_create(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr*, GDExtensionTypePtr r) {
+    *static_cast<uint64_t*>(r) = s->create_shape(SHAPE_CONVEX_POLYGON);
+}
+static void v_concave_polygon_shape_create(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr*, GDExtensionTypePtr r) {
+    *static_cast<uint64_t*>(r) = s->create_shape(SHAPE_CONCAVE_POLYGON);
 }
 static void v_world_boundary_shape_create(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr*, GDExtensionTypePtr r) {
     *static_cast<uint64_t*>(r) = s->create_shape(SHAPE_WORLD_BOUNDARY);
@@ -1474,6 +1891,29 @@ static void v_body_set_collision_mask(HavokPhysicsServer3D* s, const GDExtension
 static void v_body_get_collision_mask(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr r) {
     *static_cast<int64_t*>(r) = s->body_get_collision_mask(*static_cast<const uint64_t*>(a[0]));
 }
+static void v_body_set_axis_lock(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->body_set_axis_lock(*static_cast<const uint64_t*>(a[0]), *static_cast<const int64_t*>(a[1]), *static_cast<const GDExtensionBool*>(a[2]) != 0);
+}
+static void v_body_is_axis_locked(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr r) {
+    *static_cast<GDExtensionBool*>(r) = s->body_is_axis_locked(*static_cast<const uint64_t*>(a[0]), *static_cast<const int64_t*>(a[1])) ? 1 : 0;
+}
+static void v_joint_create(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr*, GDExtensionTypePtr r) {
+    *static_cast<uint64_t*>(r) = s->joint_create();
+}
+static void v_joint_clear(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->joint_clear(*static_cast<const uint64_t*>(a[0]));
+}
+static void v_joint_make_pin(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->joint_make_pin(
+        *static_cast<const uint64_t*>(a[0]),
+        *static_cast<const uint64_t*>(a[1]),
+        *static_cast<const GdVector3*>(a[2]),
+        *static_cast<const uint64_t*>(a[3]),
+        *static_cast<const GdVector3*>(a[4]));
+}
+static void v_joint_disable_collisions(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->joint_disable_collisions_between_bodies(*static_cast<const uint64_t*>(a[0]), *static_cast<const GDExtensionBool*>(a[1]) != 0);
+}
 static void v_noop(HavokPhysicsServer3D*, const GDExtensionConstTypePtr*, GDExtensionTypePtr) {}
 static void v_ret_null_obj(HavokPhysicsServer3D*, const GDExtensionConstTypePtr*, GDExtensionTypePtr r) {
     if (r) *static_cast<GDExtensionObjectPtr*>(r) = nullptr;
@@ -1509,8 +1949,8 @@ static void init_virtual_table() {
     add("_sphere_shape_create", v_sphere_shape_create);
     add("_capsule_shape_create", v_capsule_shape_create);
     add("_cylinder_shape_create", v_capsule_shape_create);
-    add("_convex_polygon_shape_create", v_box_shape_create);
-    add("_concave_polygon_shape_create", v_box_shape_create);
+    add("_convex_polygon_shape_create", v_convex_polygon_shape_create);
+    add("_concave_polygon_shape_create", v_concave_polygon_shape_create);
     add("_heightmap_shape_create", v_box_shape_create);
     add("_world_boundary_shape_create", v_world_boundary_shape_create);
     add("_separation_ray_shape_create", v_sphere_shape_create);
@@ -1577,10 +2017,17 @@ static void init_virtual_table() {
     add("_body_get_max_contacts_reported", v_ret_zero_i64);
     add("_body_set_omit_force_integration", v_noop);
     add("_body_is_omitting_force_integration", v_ret_false);
-    add("_body_set_axis_lock", v_noop);
-    add("_body_is_axis_locked", v_ret_false);
+    add("_body_set_axis_lock", v_body_set_axis_lock);
+    add("_body_is_axis_locked", v_body_is_axis_locked);
     add("_body_get_direct_state", v_ret_null_obj);
     add("_body_test_motion", v_ret_false);
+
+    add("_joint_create", v_joint_create);
+    add("_joint_clear", v_joint_clear);
+    add("_joint_make_pin", v_joint_make_pin);
+    add("_joint_disable_collisions_between_bodies", v_joint_disable_collisions);
+    add("_joint_set_solver_priority", v_noop);
+    add("_pin_joint_set_param", v_noop);
 }
 
 static void clear_virtual_table() {
@@ -1600,18 +2047,67 @@ static GdStringName g_sn_parent_space_state;
 static GdStringName g_sn_havok_stats;
 static GdStringName g_sn_object;
 
-static GDExtensionObjectPtr g_dummy_space_state = nullptr;
+struct HavokSpaceStateInstance {
+    HavokPhysicsServer3D* server = nullptr;
+    uint64_t space_rid = 0;
+};
+
+static GdStringName g_sn_intersect_ray;
+static std::unordered_map<uint64_t, GDExtensionObjectPtr> g_space_states;
+static uint64_t g_pending_space_rid = 0;
+
+static const GDExtensionInstanceBindingCallbacks g_ss_binding_callbacks = {nullptr, nullptr, nullptr};
 
 static GDExtensionObjectPtr space_state_create_instance(void*, GDExtensionBool) {
-    return g_api.classdb_construct_object2(&g_sn_parent_space_state);
+    GDExtensionObjectPtr obj = g_api.classdb_construct_object2(&g_sn_parent_space_state);
+    auto* inst = new HavokSpaceStateInstance{g_active_havok_server, g_pending_space_rid};
+    g_api.object_set_instance(obj, &g_sn_havok_space_state, inst);
+    g_api.object_set_instance_binding(obj, g_api.library, inst, &g_ss_binding_callbacks);
+    return obj;
 }
-static void space_state_free_instance(void*, GDExtensionClassInstancePtr) {}
+static void space_state_free_instance(void*, GDExtensionClassInstancePtr p_inst) {
+    delete static_cast<HavokSpaceStateInstance*>(p_inst);
+}
 
-static void v_space_get_direct_state(HavokPhysicsServer3D*, const GDExtensionConstTypePtr*, GDExtensionTypePtr r) {
-    if (!g_dummy_space_state) {
-        g_dummy_space_state = g_api.classdb_construct_object2(&g_sn_havok_space_state);
+static void* space_state_get_virtual_call_data(void*, GDExtensionConstStringNamePtr p_name, uint32_t) {
+    const uint64_t key = *static_cast<const uint64_t*>(p_name);
+    if (g_sn_intersect_ray.opaque && key == g_sn_intersect_ray.opaque) {
+        return reinterpret_cast<void*>(static_cast<uintptr_t>(1));
     }
-    if (r) *static_cast<GDExtensionObjectPtr*>(r) = g_dummy_space_state;
+    return nullptr;
+}
+
+static void space_state_call_virtual_with_data(
+    GDExtensionClassInstancePtr p_instance,
+    GDExtensionConstStringNamePtr,
+    void* p_userdata,
+    const GDExtensionConstTypePtr* p_args,
+    GDExtensionTypePtr r_ret) {
+    if (reinterpret_cast<uintptr_t>(p_userdata) == 1 && p_instance && r_ret) {
+        auto* ss = static_cast<HavokSpaceStateInstance*>(p_instance);
+        const GdVector3& from = *static_cast<const GdVector3*>(p_args[0]);
+        const GdVector3& to = *static_cast<const GdVector3*>(p_args[1]);
+        GdRayResult* res_ptr = *static_cast<GdRayResult* const*>(p_args[8]);
+        HavokPhysicsServer3D* srv = ss->server ? ss->server : g_active_havok_server;
+        bool hit = (srv && res_ptr) ? srv->cast_ray(ss->space_rid, from, to, res_ptr) : false;
+        *static_cast<GDExtensionBool*>(r_ret) = hit ? 1 : 0;
+    }
+}
+
+static void v_space_get_direct_state(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr r) {
+    uint64_t space_rid = a ? *static_cast<const uint64_t*>(a[0]) : 0;
+    auto it = g_space_states.find(space_rid);
+    GDExtensionObjectPtr obj = nullptr;
+    if (it != g_space_states.end()) {
+        obj = it->second;
+    } else {
+        g_pending_space_rid = space_rid;
+        obj = g_api.classdb_construct_object2(&g_sn_havok_space_state);
+        g_pending_space_rid = 0;
+        g_space_states[space_rid] = obj;
+    }
+    if (r) *static_cast<GDExtensionObjectPtr*>(r) = obj;
+    (void)s;
 }
 
 static const GDExtensionInstanceBindingCallbacks g_binding_callbacks = {nullptr, nullptr, nullptr};
@@ -1690,11 +2186,13 @@ static int64_t read_stat(StatKind kind) {
         case STAT_TOTAL_BODIES: return g_telemetry.total_bodies.load(std::memory_order_relaxed);
         case STAT_STEP_COUNT: return g_telemetry.step_count.load(std::memory_order_relaxed);
         case STAT_HAVOK_MEM_BYTES: {
+#ifdef _WIN32
             PROCESS_MEMORY_COUNTERS_EX pmc{};
             pmc.cb = sizeof(pmc);
             if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
                 return static_cast<int64_t>(pmc.PrivateUsage);
             }
+#endif
             return 0;
         }
         default: return 0;
@@ -1904,6 +2402,179 @@ static void batch_sync_ptrcall(
     *static_cast<int64_t*>(r_ret) = sync_multimesh_from_bodies_impl(mm_rid, body_rids, custom_r);
 }
 
+static void set_thread_count_call(
+    void*,
+    GDExtensionClassInstancePtr,
+    const GDExtensionConstVariantPtr* p_args,
+    GDExtensionInt p_arg_count,
+    GDExtensionVariantPtr r_return,
+    GDExtensionCallError* r_error) {
+    int64_t req = 4;
+    if (p_arg_count >= 1 && p_args[0]) {
+        g_api.int_from_var(&req, const_cast<void*>(p_args[0]));
+    }
+    if (g_active_havok_server) {
+        g_active_havok_server->set_thread_count(static_cast<int>(req));
+    }
+    int64_t cur = g_telemetry.worker_threads.load(std::memory_order_relaxed);
+    if (r_return) g_api.var_from_int(r_return, &cur);
+    if (r_error) r_error->error = GDEXTENSION_CALL_OK;
+}
+
+static void set_thread_count_ptrcall(
+    void*,
+    GDExtensionClassInstancePtr,
+    const GDExtensionConstTypePtr* p_args,
+    GDExtensionTypePtr r_ret) {
+    int64_t req = *static_cast<const int64_t*>(p_args[0]);
+    if (g_active_havok_server) {
+        g_active_havok_server->set_thread_count(static_cast<int>(req));
+    }
+    if (r_ret) *static_cast<int64_t*>(r_ret) = g_telemetry.worker_threads.load(std::memory_order_relaxed);
+}
+
+static void register_set_thread_count_method() {
+    GdStringName mn = make_sn("set_thread_count");
+    GdStringName empty_sn = make_sn("");
+    GdStringName arg0_sn = make_sn("threads");
+
+    GDExtensionPropertyInfo ret_info{};
+    ret_info.type = GDEXTENSION_VARIANT_TYPE_INT;
+    ret_info.name = &empty_sn;
+    ret_info.class_name = &empty_sn;
+    ret_info.hint_string = &empty_sn;
+
+    GDExtensionPropertyInfo arg_info[1]{};
+    arg_info[0].type = GDEXTENSION_VARIANT_TYPE_INT;
+    arg_info[0].name = &arg0_sn;
+    arg_info[0].class_name = &empty_sn;
+    arg_info[0].hint_string = &empty_sn;
+
+    GDExtensionClassMethodArgumentMetadata arg_meta[1] = {
+        GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE,
+    };
+
+    GDExtensionClassMethodInfo mi{};
+    mi.name = &mn;
+    mi.call_func = set_thread_count_call;
+    mi.ptrcall_func = set_thread_count_ptrcall;
+    mi.method_flags = GDEXTENSION_METHOD_FLAG_STATIC;
+    mi.has_return_value = 1;
+    mi.return_value_info = &ret_info;
+    mi.return_value_metadata = GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE;
+    mi.argument_count = 1;
+    mi.arguments_info = arg_info;
+    mi.arguments_metadata = arg_meta;
+
+    g_api.classdb_register_method(g_api.library, &g_sn_havok_stats, &mi);
+    free_sn(mn);
+    free_sn(empty_sn);
+    free_sn(arg0_sn);
+}
+
+static int64_t cast_rays_batch_count_impl(uint64_t space_rid, const GdPackedArray* from_arr, const GdPackedArray* to_arr) {
+    if (!g_active_havok_server || !from_arr || !to_arr) return 0;
+    int64_t n_from = 0, n_to = 0;
+    g_api.packed_vec3_size(const_cast<GdPackedArray*>(from_arr), nullptr, &n_from, 0);
+    g_api.packed_vec3_size(const_cast<GdPackedArray*>(to_arr), nullptr, &n_to, 0);
+    const int64_t n = (n_from < n_to) ? n_from : n_to;
+    if (n <= 0) return 0;
+    const auto* from_ptr = reinterpret_cast<const GdVector3*>(g_api.packed_vec3_index_const(from_arr, 0));
+    const auto* to_ptr = reinterpret_cast<const GdVector3*>(g_api.packed_vec3_index_const(to_arr, 0));
+    return g_active_havok_server->cast_rays_batch_count(space_rid, from_ptr, to_ptr, n);
+}
+
+static void cast_rays_batch_count_call(
+    void*,
+    GDExtensionClassInstancePtr,
+    const GDExtensionConstVariantPtr* p_args,
+    GDExtensionInt p_arg_count,
+    GDExtensionVariantPtr r_return,
+    GDExtensionCallError* r_error) {
+    int64_t hits = 0;
+    if (p_arg_count >= 3 && p_args[0] && p_args[1] && p_args[2]) {
+        uint64_t space_rid = 0;
+        GdPackedArray from_arr{}, to_arr{};
+        g_api.rid_from_var(&space_rid, const_cast<void*>(p_args[0]));
+        g_api.packed_vec3_from_var(&from_arr, const_cast<void*>(p_args[1]));
+        g_api.packed_vec3_from_var(&to_arr, const_cast<void*>(p_args[2]));
+        hits = cast_rays_batch_count_impl(space_rid, &from_arr, &to_arr);
+        if (g_api.packed_vec3_destroy) {
+            g_api.packed_vec3_destroy(&from_arr);
+            g_api.packed_vec3_destroy(&to_arr);
+        }
+    }
+    if (r_return) g_api.var_from_int(r_return, &hits);
+    if (r_error) r_error->error = GDEXTENSION_CALL_OK;
+}
+
+static void cast_rays_batch_count_ptrcall(
+    void*,
+    GDExtensionClassInstancePtr,
+    const GDExtensionConstTypePtr* p_args,
+    GDExtensionTypePtr r_ret) {
+    uint64_t space_rid = *static_cast<const uint64_t*>(p_args[0]);
+    const auto* from_arr = static_cast<const GdPackedArray*>(p_args[1]);
+    const auto* to_arr = static_cast<const GdPackedArray*>(p_args[2]);
+    *static_cast<int64_t*>(r_ret) = cast_rays_batch_count_impl(space_rid, from_arr, to_arr);
+}
+
+static void register_cast_rays_batch_count_method() {
+    GdStringName mn = make_sn("cast_rays_batch_count");
+    GdStringName empty_sn = make_sn("");
+    GdStringName arg0_sn = make_sn("space_rid");
+    GdStringName arg1_sn = make_sn("from_points");
+    GdStringName arg2_sn = make_sn("to_points");
+
+    GDExtensionPropertyInfo ret_info{};
+    ret_info.type = GDEXTENSION_VARIANT_TYPE_INT;
+    ret_info.name = &empty_sn;
+    ret_info.class_name = &empty_sn;
+    ret_info.hint_string = &empty_sn;
+
+    GDExtensionPropertyInfo arg_info[3]{};
+    arg_info[0].type = GDEXTENSION_VARIANT_TYPE_RID;
+    arg_info[0].name = &arg0_sn;
+    arg_info[0].class_name = &empty_sn;
+    arg_info[0].hint_string = &empty_sn;
+
+    arg_info[1].type = GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY;
+    arg_info[1].name = &arg1_sn;
+    arg_info[1].class_name = &empty_sn;
+    arg_info[1].hint_string = &empty_sn;
+
+    arg_info[2].type = GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY;
+    arg_info[2].name = &arg2_sn;
+    arg_info[2].class_name = &empty_sn;
+    arg_info[2].hint_string = &empty_sn;
+
+    GDExtensionClassMethodArgumentMetadata arg_meta[3] = {
+        GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE,
+        GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE,
+        GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE,
+    };
+
+    GDExtensionClassMethodInfo mi{};
+    mi.name = &mn;
+    mi.call_func = cast_rays_batch_count_call;
+    mi.ptrcall_func = cast_rays_batch_count_ptrcall;
+    mi.method_flags = GDEXTENSION_METHOD_FLAG_STATIC;
+    mi.has_return_value = 1;
+    mi.return_value_info = &ret_info;
+    mi.return_value_metadata = GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE;
+    mi.argument_count = 3;
+    mi.arguments_info = arg_info;
+    mi.arguments_metadata = arg_meta;
+
+    g_api.classdb_register_method(g_api.library, &g_sn_havok_stats, &mi);
+
+    free_sn(mn);
+    free_sn(empty_sn);
+    free_sn(arg0_sn);
+    free_sn(arg1_sn);
+    free_sn(arg2_sn);
+}
+
 static void register_batch_sync_method() {
     GdStringName mn = make_sn("sync_multimesh_from_bodies");
     GdStringName empty_sn = make_sn("");
@@ -1974,10 +2645,11 @@ static void initialize_level(void*, GDExtensionInitializationLevel p_level) {
     g_sn_parent_server = make_sn("PhysicsServer3DExtension");
     g_sn_havok_space_state = make_sn("HavokDirectSpaceState3D");
     g_sn_parent_space_state = make_sn("PhysicsDirectSpaceState3DExtension");
+    g_sn_intersect_ray = make_sn("_intersect_ray");
     g_sn_havok_stats = make_sn("HavokPhysicsStats");
     g_sn_object = make_sn("Object");
 
-    // 0. Register HavokDirectSpaceState3D stub
+    // 0. Register HavokDirectSpaceState3D with _intersect_ray virtual
     GDExtensionClassCreationInfo4 ssinfo{};
     ssinfo.is_virtual = 0;
     ssinfo.is_abstract = 0;
@@ -1985,6 +2657,8 @@ static void initialize_level(void*, GDExtensionInitializationLevel p_level) {
     ssinfo.is_runtime = 0;
     ssinfo.create_instance_func = space_state_create_instance;
     ssinfo.free_instance_func = space_state_free_instance;
+    ssinfo.get_virtual_call_data_func = space_state_get_virtual_call_data;
+    ssinfo.call_virtual_with_data_func = space_state_call_virtual_with_data;
     g_api.classdb_register_class4(g_api.library, &g_sn_havok_space_state, &g_sn_parent_space_state, &ssinfo);
 
     // 1. Register HavokPhysicsServer3D
@@ -2018,7 +2692,9 @@ static void initialize_level(void*, GDExtensionInitializationLevel p_level) {
     register_stat_method("get_total_body_count", STAT_TOTAL_BODIES);
     register_stat_method("get_havok_memory_bytes", STAT_HAVOK_MEM_BYTES);
     register_stat_method("get_step_count", STAT_STEP_COUNT);
+    register_set_thread_count_method();
     register_batch_sync_method();
+    register_cast_rays_batch_count_method();
 
     // 3. Register "HavokPhysics" in PhysicsServer3DManager
     GdStringName mgr_cls = make_sn("PhysicsServer3DManager");
@@ -2049,7 +2725,7 @@ static void deinitialize_level(void*, GDExtensionInitializationLevel p_level) {
         return;
     }
     shutdown_batch_buf();
-    g_dummy_space_state = nullptr;
+    g_space_states.clear();
     g_api.classdb_unregister_class(g_api.library, &g_sn_havok_stats);
     g_api.classdb_unregister_class(g_api.library, &g_sn_havok_space_state);
     g_api.classdb_unregister_class(g_api.library, &g_sn_havok_server);
@@ -2057,6 +2733,7 @@ static void deinitialize_level(void*, GDExtensionInitializationLevel p_level) {
     free_sn(g_sn_parent_server);
     free_sn(g_sn_havok_space_state);
     free_sn(g_sn_parent_space_state);
+    free_sn(g_sn_intersect_ray);
     free_sn(g_sn_havok_stats);
     free_sn(g_sn_object);
     clear_virtual_table();
@@ -2067,7 +2744,7 @@ static void deinitialize_level(void*, GDExtensionInitializationLevel p_level) {
 
 extern "C" {
 
-__declspec(dllexport) GDExtensionBool playforge_havok_physics_init(
+HAVOK_GDEXT_EXPORT GDExtensionBool playforge_havok_physics_init(
     GDExtensionInterfaceGetProcAddress p_get_proc_address,
     GDExtensionClassLibraryPtr p_library,
     GDExtensionInitialization* r_initialization) {
@@ -2089,29 +2766,34 @@ __declspec(dllexport) GDExtensionBool playforge_havok_physics_init(
     g_api.packed_float32_ctor = g_api.variant_get_ptr_constructor(GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY, 0);
     g_api.packed_float32_destroy = g_api.variant_get_ptr_destructor(GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY);
     g_api.packed_int64_destroy = g_api.variant_get_ptr_destructor(GDEXTENSION_VARIANT_TYPE_PACKED_INT64_ARRAY);
+    g_api.packed_vec3_destroy = g_api.variant_get_ptr_destructor(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY);
     {
         GdStringName sn_size = make_sn("size");
         GdStringName sn_resize = make_sn("resize");
         g_api.packed_float32_size = g_api.variant_get_ptr_builtin_method(GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY, &sn_size, 3173160232);
         g_api.packed_float32_resize = g_api.variant_get_ptr_builtin_method(GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY, &sn_resize, 848867239);
         g_api.packed_int64_size = g_api.variant_get_ptr_builtin_method(GDEXTENSION_VARIANT_TYPE_PACKED_INT64_ARRAY, &sn_size, 3173160232);
+        g_api.packed_vec3_size = g_api.variant_get_ptr_builtin_method(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY, &sn_size, 3173160232);
         free_sn(sn_size);
         free_sn(sn_resize);
     }
     g_api.packed_float32_index = reinterpret_cast<GDExtensionInterfacePackedFloat32ArrayOperatorIndex>(load("packed_float32_array_operator_index"));
     g_api.packed_float32_index_const = reinterpret_cast<GDExtensionInterfacePackedFloat32ArrayOperatorIndexConst>(load("packed_float32_array_operator_index_const"));
     g_api.packed_int64_index_const = reinterpret_cast<GDExtensionInterfacePackedInt64ArrayOperatorIndexConst>(load("packed_int64_array_operator_index_const"));
+    g_api.packed_vec3_index_const = reinterpret_cast<GDExtensionInterfacePackedVector3ArrayOperatorIndexConst>(load("packed_vector3_array_operator_index_const"));
 
     g_api.variant_new_nil = reinterpret_cast<GDExtensionInterfaceVariantNewNil>(load("variant_new_nil"));
     g_api.variant_new_copy = reinterpret_cast<GDExtensionInterfaceVariantNewCopy>(load("variant_new_copy"));
     g_api.variant_destroy = reinterpret_cast<GDExtensionInterfaceVariantDestroy>(load("variant_destroy"));
     g_api.variant_get_type = reinterpret_cast<GDExtensionInterfaceVariantGetType>(load("variant_get_type"));
+    g_api.variant_get = reinterpret_cast<GDExtensionInterfaceVariantGet>(load("variant_get"));
     g_api.get_var_from_type = reinterpret_cast<GDExtensionInterfaceGetVariantFromTypeConstructor>(load("get_variant_from_type_constructor"));
     g_api.get_var_to_type = reinterpret_cast<GDExtensionInterfaceGetVariantToTypeConstructor>(load("get_variant_to_type_constructor"));
 
     g_api.var_from_bool = g_api.get_var_from_type(GDEXTENSION_VARIANT_TYPE_BOOL);
     g_api.var_from_int = g_api.get_var_from_type(GDEXTENSION_VARIANT_TYPE_INT);
     g_api.var_from_float = g_api.get_var_from_type(GDEXTENSION_VARIANT_TYPE_FLOAT);
+    g_api.var_from_string = g_api.get_var_from_type(GDEXTENSION_VARIANT_TYPE_STRING);
     g_api.var_from_vec3 = g_api.get_var_from_type(GDEXTENSION_VARIANT_TYPE_VECTOR3);
     g_api.var_from_xform3d = g_api.get_var_from_type(GDEXTENSION_VARIANT_TYPE_TRANSFORM3D);
     g_api.var_from_object = g_api.get_var_from_type(GDEXTENSION_VARIANT_TYPE_OBJECT);
@@ -2126,6 +2808,7 @@ __declspec(dllexport) GDExtensionBool playforge_havok_physics_init(
     g_api.rid_from_var = g_api.get_var_to_type(GDEXTENSION_VARIANT_TYPE_RID);
     g_api.packed_int64_from_var = g_api.get_var_to_type(GDEXTENSION_VARIANT_TYPE_PACKED_INT64_ARRAY);
     g_api.packed_float32_from_var = g_api.get_var_to_type(GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY);
+    g_api.packed_vec3_from_var = g_api.get_var_to_type(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY);
 
     g_api.global_get_singleton = reinterpret_cast<GDExtensionInterfaceGlobalGetSingleton>(load("global_get_singleton"));
     g_api.classdb_construct_object2 = reinterpret_cast<GDExtensionInterfaceClassdbConstructObject2>(load("classdb_construct_object2"));

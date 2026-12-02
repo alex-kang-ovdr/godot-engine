@@ -51,6 +51,11 @@ public:
 	/// Change the max concurrency after initialization
 	void					SetNumThreads(int inNumThreads)					{ StopThreads(); StartThreads(inNumThreads); }
 
+#ifdef JPH_PLATFORM_ANDROID
+	/// Retrieve Linux thread IDs (gettid) of active worker threads for Android ADPF PerformanceHintSession registration.
+	uint					GetWorkerThreadIDs(int32_t *outTids, uint inMaxTids) const;
+#endif
+
 protected:
 	// See JobSystem
 	virtual void			QueueJob(Job *inJob) override;
@@ -96,6 +101,14 @@ private:
 
 	/// Boolean to indicate that we want to stop the job system
 	atomic<bool>			mQuit = false;
+
+#ifdef JPH_PLATFORM_ANDROID
+	/// Linux TIDs of worker threads for ADPF session registration
+	atomic<int32_t> *		mWorkerTids = nullptr;
+	bool					mRestoredMainAffinity = false;
+	uint64					mSavedMainAffinityLo = 0;
+	uint64					mSavedMainAffinityHi = 0;
+#endif
 };
 
 JPH_NAMESPACE_END

@@ -723,6 +723,16 @@ void PhysicsServer3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("space_get_param", "space", "param"), &PhysicsServer3D::space_get_param);
 	ClassDB::bind_method(D_METHOD("space_get_direct_state", "space"), &PhysicsServer3D::space_get_direct_state);
 
+	ClassDB::bind_method(D_METHOD("space_set_manual_step", "space", "enabled"), &PhysicsServer3D::space_set_manual_step);
+	ClassDB::bind_method(D_METHOD("space_is_manual_step", "space"), &PhysicsServer3D::space_is_manual_step);
+	ClassDB::bind_method(D_METHOD("space_step", "space", "step", "flush_queries", "suppress_events"), &PhysicsServer3D::space_step, DEFVAL(true), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("space_flush_queries", "space"), &PhysicsServer3D::space_flush_queries);
+	ClassDB::bind_method(D_METHOD("space_get_step_count", "space"), &PhysicsServer3D::space_get_step_count);
+	ClassDB::bind_method(D_METHOD("space_get_capabilities", "space"), &PhysicsServer3D::space_get_capabilities);
+	ClassDB::bind_method(D_METHOD("space_capture_snapshot", "space", "tick"), &PhysicsServer3D::space_capture_snapshot, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("space_restore_snapshot", "space", "snapshot"), &PhysicsServer3D::space_restore_snapshot);
+	ClassDB::bind_method(D_METHOD("space_compute_state_hash", "space", "quantize"), &PhysicsServer3D::space_compute_state_hash, DEFVAL(0.0));
+
 	ClassDB::bind_method(D_METHOD("area_create"), &PhysicsServer3D::area_create);
 	ClassDB::bind_method(D_METHOD("area_set_space", "area", "space"), &PhysicsServer3D::area_set_space);
 	ClassDB::bind_method(D_METHOD("area_get_space", "area"), &PhysicsServer3D::area_get_space);
@@ -1191,6 +1201,58 @@ int64_t PhysicsServer3D::batch_fill_multimesh_buffer(const int64_t *p_body_rids,
 		++written;
 	}
 	return written;
+}
+
+void PhysicsServer3D::space_set_manual_step(RID p_space, bool p_enabled) {
+	ERR_FAIL_MSG("Manual space stepping is not supported by the active PhysicsServer3D backend.");
+}
+
+bool PhysicsServer3D::space_is_manual_step(RID p_space) const {
+	return false;
+}
+
+Error PhysicsServer3D::space_step(RID p_space, real_t p_step, bool p_flush_queries, bool p_suppress_events) {
+	return ERR_UNAVAILABLE;
+}
+
+void PhysicsServer3D::space_flush_queries(RID p_space) {
+	ERR_FAIL_MSG("Per-space query flushing is not supported by the active PhysicsServer3D backend.");
+}
+
+int64_t PhysicsServer3D::space_get_step_count(RID p_space) const {
+	return 0;
+}
+
+Dictionary PhysicsServer3D::space_get_capabilities(RID p_space) const {
+	Dictionary caps;
+	caps["backend_id"] = get_class();
+	caps["backend_revision"] = "unknown";
+	caps["capability_tier"] = "C0";
+	caps["supports_manual_step"] = false;
+	caps["supports_native_snapshot"] = false;
+	caps["supports_replay_event_suppression"] = false;
+	caps["deterministic_same_host"] = false;
+	caps["cross_platform_deterministic"] = false;
+	caps["snapshot_version"] = 0;
+	caps["settings_hash"] = (int64_t)0;
+	caps["topology_hash"] = (int64_t)0;
+	return caps;
+}
+
+Dictionary PhysicsServer3D::space_capture_snapshot(RID p_space, int64_t p_tick) const {
+	Dictionary snap;
+	snap["ok"] = false;
+	snap["error"] = (int)ERR_UNAVAILABLE;
+	snap["backend_id"] = get_class();
+	return snap;
+}
+
+Error PhysicsServer3D::space_restore_snapshot(RID p_space, const Dictionary &p_snapshot) {
+	return ERR_UNAVAILABLE;
+}
+
+int64_t PhysicsServer3D::space_compute_state_hash(RID p_space, real_t p_quantize) const {
+	return 0;
 }
 
 PhysicsServer3DManager *PhysicsServer3DManager::singleton = nullptr;

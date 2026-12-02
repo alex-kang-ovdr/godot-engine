@@ -44,7 +44,7 @@ static constexpr float kTimestep = 1.0f / 60.0f;
 static constexpr uint8_t kMsgJson = 1;
 static constexpr uint8_t kMsgMesh = 2;
 static constexpr uint8_t kMsgFrame = 3;
-static constexpr uint32_t kFrameMagic = 0x31464250u; // 'PBF1'
+static constexpr uint32_t kFrameMagic = 0x32464250u; // 'PBF2'
 
 // ---------------------------------------------------------------------------
 // Dynamic Jolt DLL Loader
@@ -56,6 +56,8 @@ struct JoltDllHandle
 	PbDestroyJoltWorldFn destroyFn = nullptr;
 	PbSetJoltConfigFn configFn = nullptr;
 	PbSetJoltStageFlagsFn stageFlagsFn = nullptr;
+	PbGetJoltSleepingBodyCountFn sleepCountFn = nullptr;
+	PbApplyJoltExplosionFn explodeFn = nullptr;
 
 	bool load(const char* dllName)
 	{
@@ -79,6 +81,8 @@ struct JoltDllHandle
 		destroyFn = reinterpret_cast<PbDestroyJoltWorldFn>(GetProcAddress(hMod, "DestroyPbJoltWorld"));
 		configFn = reinterpret_cast<PbSetJoltConfigFn>(GetProcAddress(hMod, "SetPbJoltConfig"));
 		stageFlagsFn = reinterpret_cast<PbSetJoltStageFlagsFn>(GetProcAddress(hMod, "SetPbJoltStageFlags"));
+		sleepCountFn = reinterpret_cast<PbGetJoltSleepingBodyCountFn>(GetProcAddress(hMod, "GetPbJoltSleepingBodyCount"));
+		explodeFn = reinterpret_cast<PbApplyJoltExplosionFn>(GetProcAddress(hMod, "ApplyPbJoltExplosion"));
 		if (!createFn || !destroyFn)
 		{
 			FreeLibrary(hMod);
@@ -99,6 +103,8 @@ struct HavokDllHandle
 	PbDestroyHavokWorldFn destroyFn = nullptr;
 	PbSetHavokConfigFn configFn = nullptr;
 	PbShutdownHavokGlobalFn shutdownFn = nullptr;
+	PbGetHavokSleepingBodyCountFn sleepCountFn = nullptr;
+	PbApplyHavokExplosionFn explodeFn = nullptr;
 
 	bool load(const char* dllName = "pb_havok2025.dll")
 	{
@@ -122,6 +128,8 @@ struct HavokDllHandle
 		destroyFn = reinterpret_cast<PbDestroyHavokWorldFn>(GetProcAddress(hMod, "DestroyPbHavokWorld"));
 		configFn = reinterpret_cast<PbSetHavokConfigFn>(GetProcAddress(hMod, "SetPbHavokConfig"));
 		shutdownFn = reinterpret_cast<PbShutdownHavokGlobalFn>(GetProcAddress(hMod, "ShutdownPbHavokGlobal"));
+		sleepCountFn = reinterpret_cast<PbGetHavokSleepingBodyCountFn>(GetProcAddress(hMod, "GetPbHavokSleepingBodyCount"));
+		explodeFn = reinterpret_cast<PbApplyHavokExplosionFn>(GetProcAddress(hMod, "ApplyPbHavokExplosion"));
 		if (!createFn || !destroyFn)
 		{
 			FreeLibrary(hMod);
@@ -226,6 +234,7 @@ struct FramePacketHeader
 	uint32_t frame;
 	uint32_t maxFrames;
 	uint32_t bodyCount;
+	uint32_t sleepCount;
 	uint32_t primCount;
 	uint32_t meshInstCount;
 	uint32_t lineCount;
@@ -237,7 +246,7 @@ struct FramePacketHeader
 };
 #pragma pack(pop)
 
-static_assert(sizeof(FramePacketHeader) == 56, "FramePacketHeader must be 56 bytes");
+static_assert(sizeof(FramePacketHeader) == 60, "FramePacketHeader must be 60 bytes");
 
 struct pbBenchmarkAccessor : public pbBenchmark
 {
@@ -302,6 +311,42 @@ struct SimPane
 		if (spec.engine == PB_ENGINE_JOLT_FORGE && gJoltForgeDll.stageFlagsFn)
 		{
 			gJoltForgeDll.stageFlagsFn(spec.s4, spec.s5, spec.s6);
+		}
+	}
+
+	uint32_t getSleepingBodyCount() const
+	{
+		if (!world) return 0;
+		switch (spec.engine)
+		{
+		case PB_ENGINE_JOLT_FORGE:
+			return gJoltForgeDll.sleepCountFn ? gJoltForgeDll.sleepCountFn(world) : 0;
+		case PB_ENGINE_JOLT_STOCK:
+			return gJoltStockDll.sleepCountFn ? gJoltStockDll.sleepCountFn(world) : 0;
+		case PB_ENGINE_HAVOK2025:
+			return gHavok2025Dll.sleepCountFn ? gHavok2025Dll.sleepCountFn(world) : 0;
+		case PB_ENGINE_BULLET276:
+			return static_cast<pbBullet276World*>(world)->getSleepingBodyCount();
+		default:
+			return 0;
+		}
+	}
+
+	uint32_t applyExplosion(float cx, float cy, float cz, float radius, float strength, float upward)
+	{
+		if (!world) return 0;
+		switch (spec.engine)
+		{
+		case PB_ENGINE_JOLT_FORGE:
+			return gJoltForgeDll.explodeFn ? gJoltForgeDll.explodeFn(world, cx, cy, cz, radius, strength, upward) : 0;
+		case PB_ENGINE_JOLT_STOCK:
+			return gJoltStockDll.explodeFn ? gJoltStockDll.explodeFn(world, cx, cy, cz, radius, strength, upward) : 0;
+		case PB_ENGINE_HAVOK2025:
+			return gHavok2025Dll.explodeFn ? gHavok2025Dll.explodeFn(world, cx, cy, cz, radius, strength, upward) : 0;
+		case PB_ENGINE_BULLET276:
+			return static_cast<pbBullet276World*>(world)->applyExplosion(cx, cy, cz, radius, strength, upward);
+		default:
+			return 0;
 		}
 	}
 
@@ -450,6 +495,7 @@ static void drawAndSendInner(SimPane& pane, uint32_t paneIdx)
 	hdr.frame = static_cast<uint32_t>(pane.frame);
 	hdr.maxFrames = static_cast<uint32_t>(pane.maxFrames);
 	hdr.bodyCount = static_cast<uint32_t>(static_cast<const pbBenchmarkAccessor*>(pane.bench)->getBodies().size());
+	hdr.sleepCount = pane.getSleepingBodyCount();
 	hdr.primCount = static_cast<uint32_t>(cap.prims.size());
 	hdr.meshInstCount = static_cast<uint32_t>(cap.meshInsts.size());
 	hdr.lineCount = static_cast<uint32_t>(cap.lines.size());
@@ -502,14 +548,23 @@ static bool parseEngine(const std::string& s, PbBenchEngine& out)
 
 static void applyAffinityForThreads(int threads)
 {
-	// Match benchmark P-core pinning when available (0x40 for 1T, 0x3C0 for 4T)
+	// Match benchmark P-core pinning for 1T (0x40) / 4T (0x3C0); unlock all cores for 8T / 12T
 	DWORD_PTR procMask = 0, sysMask = 0;
 	if (!GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask))
 		return;
-	DWORD_PTR desired = (threads <= 1) ? static_cast<DWORD_PTR>(0x40ull) : static_cast<DWORD_PTR>(0x3C0ull);
+	DWORD_PTR desired = sysMask;
+	if (threads <= 1)
+		desired = static_cast<DWORD_PTR>(0x40ull);
+	else if (threads <= 4)
+		desired = static_cast<DWORD_PTR>(0x3C0ull);
+
 	if ((desired & sysMask) == desired)
 	{
 		SetProcessAffinityMask(GetCurrentProcess(), desired);
+	}
+	else
+	{
+		SetProcessAffinityMask(GetCurrentProcess(), sysMask);
 	}
 }
 
@@ -640,7 +695,7 @@ int main(int argc, char** argv)
 		lastCfg.valid = true;
 	};
 
-	sendJson("{\"type\":\"ready\",\"demoCount\":75}");
+	sendJson(std::string("{\"type\":\"ready\",\"demoCount\":") + std::to_string(kMaxEntries) + "}");
 
 	std::string line;
 	while (std::getline(std::cin, line))
@@ -677,7 +732,7 @@ int main(int argc, char** argv)
 			cfg.compare = (modeStr == "compare");
 			cfg.left.engineId = leftStr;
 			cfg.right.engineId = rightStr;
-			cfg.left.threads = (threads <= 1) ? 1 : 4;
+			cfg.left.threads = std::max(1, std::min(12, threads));
 			cfg.right.threads = cfg.left.threads;
 			cfg.left.allowSleep = allowSleep ? 1 : 0;
 			cfg.right.allowSleep = cfg.left.allowSleep;
@@ -698,6 +753,72 @@ int main(int argc, char** argv)
 		{
 			if (lastCfg.valid)
 				doLoad(lastCfg);
+		}
+		else if (cmd == "EXPLODE")
+		{
+			float ox = 0.0f, oy = 0.0f, oz = 0.0f;
+			float dx = 0.0f, dy = -1.0f, dz = 0.0f;
+			float radius = 18.0f, strength = 28.0f, upward = 9.0f;
+			if (!(iss >> ox >> oy >> oz >> dx >> dy >> dz))
+			{
+				sendError("Malformed EXPLODE command");
+				continue;
+			}
+			if (iss >> radius) { /* optional */ }
+			if (iss >> strength) { /* optional */ }
+			if (iss >> upward) { /* optional */ }
+			radius = std::max(2.0f, std::min(150.0f, radius));
+			strength = std::max(1.0f, std::min(150.0f, strength));
+			upward = std::max(0.0f, std::min(80.0f, upward));
+
+			if (!paneL.active || !paneL.world)
+				continue;
+
+			const float dLen = std::sqrt(dx * dx + dy * dy + dz * dz);
+			if (dLen > 1e-6f) { dx /= dLen; dy /= dLen; dz /= dLen; }
+			else { dx = 0.0f; dy = -1.0f; dz = 0.0f; }
+
+			const pbVector p0(ox, oy, oz);
+			const pbVector p1(ox + dx * 2000.0f, oy + dy * 2000.0f, oz + dz * 2000.0f);
+			pbWorldRayCastResult hit{};
+			hit.mpBody = nullptr;
+			paneL.world->castRay(hit, p0, p1);
+
+			pbVector center;
+			if (hit.mpBody != nullptr)
+			{
+				center = hit.mHitPosition;
+			}
+			else if (std::fabs(dy) > 1e-4f && (-oy / dy) > 0.5f && (-oy / dy) < 1500.0f)
+			{
+				const float tPlane = -oy / dy;
+				center = pbVector(ox + dx * tPlane, 1.0f, oz + dz * tPlane);
+			}
+			else
+			{
+				center = pbVector(ox + dx * 40.0f, oy + dy * 40.0f, oz + dz * 40.0f);
+			}
+
+			uint32_t affL = paneL.applyExplosion(center.x, center.y, center.z, radius, strength, upward);
+			if (paneL.bench)
+				affL += paneL.bench->onUserExplosion(center.x, center.y, center.z, radius, strength, upward);
+			uint32_t affR = 0u;
+			if (paneR.active && paneR.world)
+			{
+				affR = paneR.applyExplosion(center.x, center.y, center.z, radius, strength, upward);
+				if (paneR.bench)
+					affR += paneR.bench->onUserExplosion(center.x, center.y, center.z, radius, strength, upward);
+			}
+
+			std::ostringstream oss;
+			oss << "{\"type\":\"exploded\""
+				<< ",\"x\":" << center.x
+				<< ",\"y\":" << center.y
+				<< ",\"z\":" << center.z
+				<< ",\"radius\":" << radius
+				<< ",\"affectedL\":" << affL
+				<< ",\"affectedR\":" << affR << "}";
+			sendJson(oss.str());
 		}
 		else if (cmd == "STEP")
 		{

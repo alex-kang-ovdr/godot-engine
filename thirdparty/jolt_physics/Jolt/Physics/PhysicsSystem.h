@@ -17,6 +17,7 @@
 JPH_NAMESPACE_BEGIN
 
 class JobSystem;
+class JobSystemSingleThreaded;
 class StateRecorder;
 class TempAllocator;
 class PhysicsStepListener;
@@ -271,7 +272,7 @@ private:
 	void						JobSetupVelocityConstraints(float inDeltaTime, PhysicsUpdateContext::Step *ioStep) const;
 	void						JobBuildIslandsFromConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
 	void						JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int inJobIndex);
-	void						JobFinalizeIslands(PhysicsUpdateContext *ioContext);
+	void						JobFinalizeIslands(PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *inStep);
 	void						JobBodySetIslandIndex();
 	void						JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
 	void						JobPreIntegrateVelocity(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
@@ -280,7 +281,7 @@ private:
 	void						JobFindCCDContacts(const PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
 	void						JobResolveCCDContacts(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
 	void						JobContactRemovedCallbacks(const PhysicsUpdateContext::Step *ioStep);
-	void						JobSolvePositionConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
+	void						JobSolvePositionConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep, int inJobIndex);
 	void						JobSoftBodyPrepare(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
 	void						JobSoftBodyCollide(PhysicsUpdateContext *ioContext) const;
 	void						JobSoftBodySimulate(PhysicsUpdateContext *ioContext, uint inThreadIndex) const;
@@ -315,6 +316,14 @@ private:
 
 	/// Called at the end of JobSolveVelocityConstraints to check if bodies need to go to sleep and to update their bounding box in the broadphase
 	void						CheckSleepAndUpdateBounds(uint32 inIslandIndex, const PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *ioStep, BodiesToSleep &ioBodiesToSleep, BodiesToUpdateBounds &ioBodiesToUpdateBounds);
+
+	/// Stage 7D-1: Out-of-line Stage 5B partial island deactivation (keeps thread_local Array TLS guards off CheckSleepAndUpdateBounds hot path)
+#if defined(_MSC_VER)
+	__declspec(noinline)
+#else
+	__attribute__((noinline))
+#endif
+	void						RunPartialIslandDeactivation(uint32 inIslandIndex, const BodyID *inBodiesBegin, const BodyID *inBodiesEnd, const PhysicsUpdateContext *ioContext, float inMaxMovement, float inTimeBeforeSleep, bool inProfIsl0, BodiesToSleep &ioBodiesToSleep);
 
 	/// Number of constraints to process at once in JobDetermineActiveConstraints
 	static constexpr int		cDetermineActiveConstraintsBatchSize = 64;
@@ -397,6 +406,11 @@ private:
 
 	/// Previous frame's delta time of one sub step to allow scaling previous frame's constraint impulses
 	float						mPreviousStepDeltaTime = 0.0f;
+
+#ifdef JPH_PLATFORM_ANDROID
+	/// PlayForge P0-1: Lazy single-threaded inline job system for small active scenes (avoids MT barrier wake overhead on mobile)
+	JobSystemSingleThreaded *	mMobileInlineJobSystem = nullptr;
+#endif
 };
 
 JPH_NAMESPACE_END

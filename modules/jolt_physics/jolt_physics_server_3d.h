@@ -169,6 +169,16 @@ public:
 	virtual PackedVector3Array space_get_contacts(RID p_space) const override;
 	virtual int space_get_contact_count(RID p_space) const override;
 
+	virtual void space_set_manual_step(RID p_space, bool p_enabled) override;
+	virtual bool space_is_manual_step(RID p_space) const override;
+	virtual Error space_step(RID p_space, real_t p_step, bool p_flush_queries = true, bool p_suppress_events = false) override;
+	virtual void space_flush_queries(RID p_space) override;
+	virtual int64_t space_get_step_count(RID p_space) const override;
+	virtual Dictionary space_get_capabilities(RID p_space) const override;
+	virtual Dictionary space_capture_snapshot(RID p_space, int64_t p_tick = -1) const override;
+	virtual Error space_restore_snapshot(RID p_space, const Dictionary &p_snapshot) override;
+	virtual int64_t space_compute_state_hash(RID p_space, real_t p_quantize = 0.0) const override;
+
 	virtual RID area_create() override;
 
 	virtual void area_set_space(RID p_area, RID p_space) override;

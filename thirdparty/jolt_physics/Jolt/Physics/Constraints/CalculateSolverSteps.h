@@ -5,6 +5,7 @@
 #pragma once
 
 #include <Jolt/Physics/PhysicsSettings.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 
 JPH_NAMESPACE_BEGIN
 
@@ -30,13 +31,24 @@ public:
 	}
 
 	/// Must be called after all bodies/constraints have been processed
-	JPH_INLINE void				Finalize()
+	JPH_INLINE void				Finalize(bool inPureContact = false)
 	{
+		const int stage10_flags = inPureContact ? g_playforge_stage10_flags.load(std::memory_order_relaxed) : 0;
 		// If we have a default velocity/position step count, take the max of the default and the overrides
 		if (mApplyDefaultVelocity)
-			mNumVelocitySteps = max(mNumVelocitySteps, mSettings.mNumVelocitySteps);
+		{
+			uint default_vel = mSettings.mNumVelocitySteps;
+			// Opt-in Stage 10B-4iter parity experiment (bit 6 = 64, default OFF; 10-iter + Stage 8A-3 early-out is faster & tighter on stacks)
+			if ((stage10_flags & 64) != 0 && default_vel > 4u)
+				default_vel = 4u;
+			mNumVelocitySteps = max(mNumVelocitySteps, default_vel);
+		}
 		if (mApplyDefaultPosition)
-			mNumPositionSteps = max(mNumPositionSteps, mSettings.mNumPositionSteps);
+		{
+			// Stage 10B-1: Pure-contact islands rely on velocity-level Baumgarte stabilization instead of separate NGS position passes
+			uint default_pos = ((stage10_flags & 4) != 0) ? 0u : mSettings.mNumPositionSteps;
+			mNumPositionSteps = max(mNumPositionSteps, default_pos);
+		}
 	}
 
 	/// Get the results of the calculation

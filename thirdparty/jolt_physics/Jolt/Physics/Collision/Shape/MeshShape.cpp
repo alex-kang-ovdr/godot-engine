@@ -8,12 +8,14 @@
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaleHelpers.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/ShapeFilter.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideConvexVsTriangles.h>
 #include <Jolt/Physics/Collision/CollideSphereVsTriangles.h>
+#include <Jolt/Physics/Collision/CollideCapsuleVsTriangles.h>
 #include <Jolt/Physics/Collision/CastConvexVsTriangles.h>
 #include <Jolt/Physics/Collision/CastSphereVsTriangles.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
@@ -916,7 +918,10 @@ void MeshShape::sWalkCastConvexVsMeshFast(const MeshShape *inShape, const ShapeC
 			mSubShapeIDCreator1(inSub1),
 			mCollector(ioCol),
 			mBoxCenter(inSC.mShapeWorldBounds.GetCenter()),
-			mBoxExtent(inSC.mShapeWorldBounds.GetExtent())
+			mBoxExtent(inSC.mShapeWorldBounds.GetExtent()),
+			mSweptMin(Vec3::sMin(inSC.mShapeWorldBounds.mMin, inSC.mShapeWorldBounds.mMin + inSC.mDirection)),
+			mSweptMax(Vec3::sMax(inSC.mShapeWorldBounds.mMax, inSC.mShapeWorldBounds.mMax + inSC.mDirection)),
+			mUseStage10d((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 16) != 0)
 		{
 			mInvDirection.Set(inSC.mDirection);
 		}
@@ -968,6 +973,16 @@ void MeshShape::sWalkCastConvexVsMeshFast(const MeshShape *inShape, const ShapeC
 
 		JPH_INLINE void VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, SubShapeID inSubShapeID2)
 		{
+			if (mUseStage10d)
+			{
+				const Vec3 v0 = Unscaled ? inV0 : (mScale * inV0);
+				const Vec3 v1 = Unscaled ? inV1 : (mScale * inV1);
+				const Vec3 v2 = Unscaled ? inV2 : (mScale * inV2);
+				const Vec3 tri_min = Vec3::sMin(Vec3::sMin(v0, v1), v2);
+				const Vec3 tri_max = Vec3::sMax(Vec3::sMax(v0, v1), v2);
+				if (UVec4::sOr(Vec3::sGreater(tri_min, mSweptMax), Vec3::sLess(tri_max, mSweptMin)).TestAnyXYZTrue())
+					return;
+			}
 			if (mCaster == nullptr)
 			{
 				if (!s_pf_cast_convex_slot.mInUse)
@@ -993,8 +1008,11 @@ void MeshShape::sWalkCastConvexVsMeshFast(const MeshShape *inShape, const ShapeC
 		RayInvDirection			mInvDirection;
 		Vec3					mBoxCenter;
 		Vec3					mBoxExtent;
+		Vec3					mSweptMin;
+		Vec3					mSweptMax;
 		CastConvexVsTriangles *	mCaster = nullptr;
 		bool					mOwnsHeap = false;
+		bool					mUseStage10d = false;
 		float					mDistanceStack[128];
 	};
 
@@ -1270,7 +1288,8 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 			mTransform2(inT2),
 			mSubShapeID1(inSub1),
 			mSettings(inSettings),
-			mCollector(ioCol)
+			mCollector(ioCol),
+			mUseStage10d((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 16) != 0)
 		{
 			Mat44 inverse_transform2 = inT2.InversedRotationTranslation();
 			Mat44 transform1_to_2 = inverse_transform2 * inT1;
@@ -1321,6 +1340,16 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 
 		JPH_INLINE void VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, SubShapeID inSubShapeID2)
 		{
+			if (mUseStage10d)
+			{
+				const Vec3 v0 = Unscaled ? inV0 : (mScale2 * inV0);
+				const Vec3 v1 = Unscaled ? inV1 : (mScale2 * inV1);
+				const Vec3 v2 = Unscaled ? inV2 : (mScale2 * inV2);
+				const Vec3 tri_min = Vec3::sMin(Vec3::sMin(v0, v1), v2);
+				const Vec3 tri_max = Vec3::sMax(Vec3::sMax(v0, v1), v2);
+				if (UVec4::sOr(Vec3::sGreater(tri_min, mBoundsOf1InSpaceOf2.mMax), Vec3::sLess(tri_max, mBoundsOf1InSpaceOf2.mMin)).TestAnyXYZTrue())
+					return;
+			}
 			if (mCollider == nullptr)
 			{
 				if (!s_pf_collide_convex_slot.mInUse)
@@ -1348,6 +1377,7 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 		AABox						mBoundsOf1InSpaceOf2;
 		CollideConvexVsTriangles *	mCollider = nullptr;
 		bool						mOwnsHeap = false;
+		bool						mUseStage10d = false;
 	};
 
 	LightCollideVisitor visitor(inShape1, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1.GetID(), inCollideShapeSettings, ioCollector);
@@ -1458,6 +1488,64 @@ void MeshShape::sCollideSphereVsMesh(const Shape *inShape1, const Shape *inShape
 	shape2->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
 }
 
+void MeshShape::sCollideCapsuleVsMesh(const Shape *inShape1, const Shape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, [[maybe_unused]] const ShapeFilter &inShapeFilter)
+{
+	JPH_PROFILE_FUNCTION();
+
+	JPH_ASSERT(inShape1->GetSubType() == EShapeSubType::Capsule);
+	JPH_ASSERT(inShape2->GetType() == EShapeType::Mesh);
+	const CapsuleShape *shape1 = static_cast<const CapsuleShape *>(inShape1);
+	const MeshShape *shape2 = static_cast<const MeshShape *>(inShape2);
+
+	auto run_walk = [&](auto unscaled_tag)
+	{
+		constexpr bool cUnscaled = decltype(unscaled_tag)::value;
+		struct Visitor : public CollideCapsuleVsTriangles
+		{
+			using CollideCapsuleVsTriangles::CollideCapsuleVsTriangles;
+
+			JPH_INLINE bool ShouldAbort() const
+			{
+				return mCollector.ShouldEarlyOut();
+			}
+
+			JPH_INLINE bool ShouldVisitNode([[maybe_unused]] int inStackTop) const
+			{
+				return true;
+			}
+
+			JPH_INLINE int VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, [[maybe_unused]] int inStackTop) const
+			{
+				if constexpr (cUnscaled)
+				{
+					UVec4 collides = AABox4VsBox(mBoundsOf1InSpaceOf2, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+					return CountAndSortTrues(collides, ioProperties);
+				}
+				else
+				{
+					Vec4 bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z;
+					AABox4Scale(mScale2, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+					UVec4 collides = AABox4VsBox(mBoundsOf1InSpaceOf2, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+					return CountAndSortTrues(collides, ioProperties);
+				}
+			}
+
+			JPH_INLINE void VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, SubShapeID inSubShapeID2)
+			{
+				Collide<cUnscaled>(inV0, inV1, inV2, inActiveEdges, inSubShapeID2);
+			}
+		};
+
+		Visitor visitor(shape1, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1.GetID(), inCollideShapeSettings, ioCollector);
+		shape2->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
+	};
+
+	if (ScaleHelpers::IsNotScaled(inScale2))
+		run_walk(std::true_type {});
+	else
+		run_walk(std::false_type {});
+}
+
 void MeshShape::SaveBinaryState(StreamOut &inStream) const
 {
 	Shape::SaveBinaryState(inStream);
@@ -1547,6 +1635,7 @@ void MeshShape::sRegister()
 
 	// Specialized collision functions
 	CollisionDispatch::sRegisterCollideShape(EShapeSubType::Sphere, EShapeSubType::Mesh, sCollideSphereVsMesh);
+	CollisionDispatch::sRegisterCollideShape(EShapeSubType::Capsule, EShapeSubType::Mesh, sCollideCapsuleVsMesh);
 	CollisionDispatch::sRegisterCastShape(EShapeSubType::Sphere, EShapeSubType::Mesh, sCastSphereVsMesh);
 }
 

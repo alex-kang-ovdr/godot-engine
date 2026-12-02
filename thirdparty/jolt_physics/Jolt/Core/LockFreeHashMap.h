@@ -37,6 +37,10 @@ public:
 	template <class T>
 	inline T *				FromOffset(uint32 inOffset) const;
 
+	/// Stage 10A: Query allocator usage for in-place persistent cache pressure detection
+	inline uint32			GetNumUsedBytes() const			{ return mWriteOffset.load(memory_order_relaxed); }
+	inline uint32			GetMaxBytes() const				{ return mObjectStoreSizeBytes; }
+
 private:
 	uint8 *					mObjectStore = nullptr;			///< This contains a contiguous list of objects (possibly of varying size)
 	uint32					mObjectStoreSizeBytes = 0;		///< The size of mObjectStore in bytes

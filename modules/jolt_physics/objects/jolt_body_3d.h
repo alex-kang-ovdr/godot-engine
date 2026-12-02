@@ -55,6 +55,20 @@ public:
 		int collider_shape_index = 0;
 	};
 
+	struct SnapshotExtraState {
+		uint32_t jolt_body_id = 0;
+		uint32_t flags = 0; // bit0=sleep_allowed, bit1=custom_integrator
+		float kinematic_basis[9] = {};
+		float kinematic_origin[3] = {};
+		float constant_force[3] = {};
+		float constant_torque[3] = {};
+		float total_gravity[3] = {};
+		float linear_surface_velocity[3] = {};
+		float angular_surface_velocity[3] = {};
+		float total_linear_damp = 0.0f;
+		float total_angular_damp = 0.0f;
+	};
+
 private:
 	friend class JoltBodyActivationListener3D;
 
@@ -309,4 +323,7 @@ public:
 	virtual bool can_interact_with(const JoltBody3D &p_other) const override;
 	virtual bool can_interact_with(const JoltSoftBody3D &p_other) const override;
 	virtual bool can_interact_with(const JoltArea3D &p_other) const override;
+
+	void write_snapshot_extra(SnapshotExtraState &r_out) const;
+	void restore_snapshot_extra(const SnapshotExtraState &p_in);
 };

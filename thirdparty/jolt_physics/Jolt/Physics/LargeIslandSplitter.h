@@ -53,6 +53,8 @@ public:
 
 		uint32				mConstraintBufferBegin;								///< Begin of the constraint buffer (offset relative to mContactAndConstraintIndices)
 		uint32				mConstraintBufferEnd;								///< End of the constraint buffer
+
+		uint32				mBatchSize;											///< Stage 9A-2: Adaptive per-split batch size (multiple of 8 in [16..64])
 	};
 
 	/// Structure that describes the resulting splits from the large island splitter
@@ -92,7 +94,7 @@ public:
 		}
 
 		/// Fetch the next batch to process
-		EStatus				FetchNextBatch(uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration);
+		EStatus				FetchNextBatch(uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit = nullptr);
 
 		/// Mark a batch as processed
 		void				MarkBatchProcessed(uint inNumProcessed, bool &outLastIteration, bool &outFinalBatch);
@@ -127,8 +129,14 @@ public:
 		int					mNumIterations;										///< Number of iterations to do
 		int					mNumVelocitySteps;									///< Number of velocity steps to do (cached for 2nd sub step)
 		int					mNumPositionSteps;									///< Number of position steps to do
+		bool				mIsVelocityPhase;									///< Stage 8A-3: true during velocity solve, false during position solve
+		uint8				mPad0[64];											///< Stage 9A-2: Separate read-mostly metadata from mStatus cache line
 		atomic<uint64>		mStatus;											///< Status of the split, see EIterationStatus
+		uint8				mPad1[64];											///< Stage 9A-2: Isolate mStatus from mItemsProcessed (eliminates FetchNextBatch vs MarkBatchProcessed false sharing)
 		atomic<uint>		mItemsProcessed;									///< Number of items that have been marked as processed
+		uint8				mPad2[64];											///< Stage 9A-2: Isolate mItemsProcessed from mIterationAppliedImpulse
+		atomic<bool>		mIterationAppliedImpulse;							///< Stage 8A-3: set if any batch applied significant impulse during current iteration
+		uint8				mPad3[64];
 	};
 
 public:
@@ -136,7 +144,7 @@ public:
 							~LargeIslandSplitter();
 
 	/// Prepare the island splitter by allocating memory
-	void					Prepare(const IslandBuilder &inIslandBuilder, uint32 inNumActiveBodies, TempAllocator *inTempAllocator);
+	void					Prepare(const IslandBuilder &inIslandBuilder, uint32 inNumActiveBodies, TempAllocator *inTempAllocator, uint inMaxConcurrency = 1);
 
 	/// Assign two bodies to a split. Returns the split index.
 	uint					AssignSplit(const Body *inBody1, const Body *inBody2);
@@ -145,13 +153,22 @@ public:
 	uint					AssignToNonParallelSplit(const Body *inBody);
 
 	/// Splits up an island, the created splits will be added to the list of batches and can be fetched with FetchNextBatch. Returns false if the island did not need splitting.
-	bool					SplitIsland(uint32 inIslandIndex, const IslandBuilder &inIslandBuilder, const BodyManager &inBodyManager, const ContactConstraintManager &inContactManager, Constraint **inActiveConstraints, CalculateSolverSteps &ioStepsCalculator);
+	bool					SplitIsland(uint32 inIslandIndex, const IslandBuilder &inIslandBuilder, const BodyManager &inBodyManager, const ContactConstraintManager &inContactManager, Constraint **inActiveConstraints, CalculateSolverSteps &ioStepsCalculator, uint *outSplitIslandIndex = nullptr);
 
 	/// Fetch the next batch to process, returns a handle in outSplitIslandIndex that must be provided to MarkBatchProcessed when complete
-	EStatus					FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration);
+	EStatus					FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit = nullptr, uint inPreferredStartSplit = 0);
 
 	/// Mark a batch as processed
 	void					MarkBatchProcessed(uint inSplitIslandIndex, const uint32 *inConstraintsBegin, const uint32 *inConstraintsEnd, const uint32 *inContactsBegin, const uint32 *inContactsEnd, bool &outLastIteration, bool &outFinalBatch);
+
+	/// Stage 8A-3: Record that a batch applied significant impulse during the current velocity iteration (read-before-write avoids cache-line ping-pong)
+	inline void				NotifyBatchAppliedImpulse(uint inSplitIslandIndex)
+	{
+		JPH_ASSERT(inSplitIslandIndex < mNumSplitIslands);
+		atomic<bool> &flag = mSplitIslands[inSplitIslandIndex].mIterationAppliedImpulse;
+		if (!flag.load(memory_order_relaxed))
+			flag.store(true, memory_order_relaxed);
+	}
 
 	/// Get the island index of the island that was split for a particular split island index
 	inline uint32			GetIslandIndex(uint inSplitIslandIndex) const
@@ -182,6 +199,7 @@ private:
 	uint					mNumSplitIslands = 0;								///< Total number of islands that required splitting
 	Splits *				mSplitIslands = nullptr;							///< List of islands that required splitting
 	atomic<uint>			mNextSplitIsland = 0;								///< Next split island to pick from mSplitIslands
+	uint					mMaxConcurrency = 1;								///< Stage 9A-2: Active worker concurrency for adaptive per-split batch sizing
 };
 
 JPH_NAMESPACE_END

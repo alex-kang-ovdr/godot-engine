@@ -53,6 +53,7 @@
 #include "spaces/jolt_space_3d.h"
 #include "spaces/jolt_temp_allocator.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 
@@ -62,6 +63,111 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #elif !defined(THREADS_ENABLED)
 #include <Jolt/Core/JobSystemSingleThreaded.h>
+#endif
+
+#ifndef WEB_ENABLED
+static JPH::JobSystemThreadPool *g_playforge_thread_pool = nullptr;
+#endif
+
+#ifdef ANDROID_ENABLED
+#include <chrono>
+#include <dlfcn.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+namespace {
+// PlayForge P0-1: Platform-wide Android ADPF (APerformanceHintManager, API 31+, dynamic lookup).
+// Registers main physics thread + Jolt worker TIDs with Android PowerHAL so big.LITTLE SoCs
+// keep physics workers on Big/Prime cores and proactively boost DVFS without app-side code.
+class PlayForgeAndroidAdpf {
+	struct APerformanceHintManager;
+	struct APerformanceHintSession;
+	using GetMgrFn = APerformanceHintManager *(*)();
+	using CreateSessFn = APerformanceHintSession *(*)(APerformanceHintManager *, const int32_t *, size_t, int64_t);
+	using ReportFn = int (*)(APerformanceHintSession *, int64_t);
+	using CloseFn = void (*)(APerformanceHintSession *);
+
+	void *lib = nullptr;
+	GetMgrFn fn_get_mgr = nullptr;
+	CreateSessFn fn_create = nullptr;
+	ReportFn fn_report = nullptr;
+	CloseFn fn_close = nullptr;
+	APerformanceHintManager *mgr = nullptr;
+	APerformanceHintSession *sess = nullptr;
+	bool initialized = false;
+	bool dirty = true;
+
+	void ensure_loaded() {
+		if (initialized) {
+			return;
+		}
+		initialized = true;
+		lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+		if (!lib) {
+			return;
+		}
+		fn_get_mgr = reinterpret_cast<GetMgrFn>(dlsym(lib, "APerformanceHint_getManager"));
+		fn_create = reinterpret_cast<CreateSessFn>(dlsym(lib, "APerformanceHint_createSession"));
+		fn_report = reinterpret_cast<ReportFn>(dlsym(lib, "APerformanceHint_reportActualWorkDuration"));
+		fn_close = reinterpret_cast<CloseFn>(dlsym(lib, "APerformanceHint_closeSession"));
+		if (fn_get_mgr && fn_create && fn_report && fn_close) {
+			mgr = fn_get_mgr();
+		}
+	}
+
+public:
+	void mark_dirty() {
+		dirty = true;
+	}
+
+	void ensure_session(JPH::JobSystemThreadPool *p_pool, int64_t p_target_ns) {
+		if (!dirty) {
+			return;
+		}
+		dirty = false;
+		ensure_loaded();
+		if (!mgr) {
+			return;
+		}
+		if (sess) {
+			fn_close(sess);
+			sess = nullptr;
+		}
+		int32_t tids[32] = {};
+		size_t count = 0;
+		const int32_t main_tid = static_cast<int32_t>(syscall(SYS_gettid));
+		if (main_tid > 0) {
+			tids[count++] = main_tid;
+		}
+		if (p_pool) {
+			const uint32_t nw = p_pool->GetWorkerThreadIDs(tids + count, static_cast<uint32_t>(32 - count));
+			count += nw;
+		}
+		if (count > 0) {
+			sess = fn_create(mgr, tids, count, p_target_ns > 0 ? p_target_ns : 16666667LL);
+			if (sess) {
+				print_line(vformat("[PlayForge-ADPF] PerformanceHintSession active (%d physics threads, target=%.2fms)", (int)count, (double)p_target_ns / 1e6));
+			}
+		}
+	}
+
+	void report(int64_t p_actual_ns) {
+		if (sess && fn_report && p_actual_ns > 0) {
+			fn_report(sess, p_actual_ns);
+		}
+	}
+
+	void shutdown() {
+		if (sess && fn_close) {
+			fn_close(sess);
+			sess = nullptr;
+		}
+		dirty = true;
+	}
+};
+
+static PlayForgeAndroidAdpf g_playforge_adpf;
+} // namespace
 #endif
 
 JoltPhysicsServer3D::JoltPhysicsServer3D(bool p_on_separate_thread) :
@@ -276,6 +382,108 @@ int JoltPhysicsServer3D::space_get_contact_count(RID p_space) const {
 #else
 	return 0;
 #endif
+}
+
+void JoltPhysicsServer3D::space_set_manual_step(RID p_space, bool p_enabled) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+	ERR_FAIL_COND_MSG(space->is_stepping(), "Cannot switch space manual-step mode while space is stepping.");
+	space->set_manual_step(p_enabled);
+}
+
+bool JoltPhysicsServer3D::space_is_manual_step(RID p_space) const {
+	const JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, false);
+	return space->is_manual_step();
+}
+
+Error JoltPhysicsServer3D::space_step(RID p_space, real_t p_step, bool p_flush_queries, bool p_suppress_events) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V_MSG(!space->is_manual_step(), ERR_UNAVAILABLE, "space_step() requires space_set_manual_step(space, true).");
+	ERR_FAIL_COND_V_MSG(space->is_stepping(), ERR_BUSY, "space_step() cannot be called re-entrantly while space is stepping.");
+	ERR_FAIL_COND_V_MSG(p_step <= 0.0 || !Math::is_finite(p_step), ERR_INVALID_PARAMETER, "space_step() requires a finite positive timestep.");
+
+	if (temp_allocator != nullptr) {
+		temp_allocator->maybe_grow_for_next_step();
+	}
+
+	if (godot_job_system != nullptr) {
+		godot_job_system->pre_step();
+	}
+
+	space->step((float)p_step, p_suppress_events);
+
+	if (godot_job_system != nullptr) {
+		godot_job_system->post_step();
+	}
+
+	if (p_flush_queries && !p_suppress_events) {
+		flushing_queries = true;
+		space->call_queries();
+		flushing_queries = false;
+	}
+
+	return OK;
+}
+
+void JoltPhysicsServer3D::space_flush_queries(RID p_space) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+	ERR_FAIL_COND_MSG(space->is_stepping(), "space_flush_queries() cannot be called while space is stepping.");
+
+	flushing_queries = true;
+	space->call_queries();
+	flushing_queries = false;
+}
+
+int64_t JoltPhysicsServer3D::space_get_step_count(RID p_space) const {
+	const JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, 0);
+	return (int64_t)space->get_step_count();
+}
+
+Dictionary JoltPhysicsServer3D::space_get_capabilities(RID p_space) const {
+	JoltSpace3D *space = p_space.is_valid() ? space_owner.get_or_null(p_space) : nullptr;
+	if (space != nullptr) {
+		return space->get_capabilities();
+	}
+	Dictionary caps;
+	caps["backend_id"] = "JoltPhysics3D";
+	caps["backend_revision"] = "jolt-5.2.0-playforge-stage6";
+	caps["capability_tier"] = "C2";
+	caps["supports_manual_step"] = true;
+	caps["supports_native_snapshot"] = true;
+	caps["supports_replay_event_suppression"] = true;
+	caps["deterministic_same_host"] = true;
+	caps["cross_platform_deterministic"] = false;
+	caps["snapshot_version"] = 1;
+	caps["settings_hash"] = (int64_t)0;
+	caps["topology_hash"] = (int64_t)0;
+	return caps;
+}
+
+Dictionary JoltPhysicsServer3D::space_capture_snapshot(RID p_space, int64_t p_tick) const {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	if (space == nullptr) {
+		Dictionary err;
+		err["ok"] = false;
+		err["error"] = (int)ERR_INVALID_PARAMETER;
+		return err;
+	}
+	return space->capture_snapshot(p_tick);
+}
+
+Error JoltPhysicsServer3D::space_restore_snapshot(RID p_space, const Dictionary &p_snapshot) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, ERR_INVALID_PARAMETER);
+	return space->restore_snapshot(p_snapshot);
+}
+
+int64_t JoltPhysicsServer3D::space_compute_state_hash(RID p_space, real_t p_quantize) const {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, 0);
+	return (int64_t)space->compute_state_hash(p_quantize);
 }
 
 RID JoltPhysicsServer3D::area_create() {
@@ -1627,21 +1835,38 @@ void JoltPhysicsServer3D::init() {
 	if (!env_stage6.is_empty() && env_stage6.is_valid_int()) {
 		JPH::g_playforge_stage6_flags.store(env_stage6.to_int(), std::memory_order_relaxed);
 	}
+	const String env_stage7 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE7");
+	if (!env_stage7.is_empty() && env_stage7.is_valid_int()) {
+		JPH::g_playforge_stage7_flags.store(env_stage7.to_int(), std::memory_order_relaxed);
+	}
 	const String env_prof = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_PROFILE");
 	if (env_prof == "1" || env_prof == "true") {
 		JPH::g_playforge_jolt_profile.store(true, std::memory_order_relaxed);
 	}
 #ifndef WEB_ENABLED
 	int total_threads = OS::get_singleton()->get_processor_count();
+#ifdef ANDROID_ENABLED
+	// PlayForge P0-1: Match Android big.LITTLE Big+Prime cluster size (<= 4) so workers never spill onto LITTLE cores
+	if (total_threads > 4) {
+		total_threads = 4;
+	}
+#endif
 	const String env_threads = OS::get_singleton()->get_environment("PLAYFORGE_PHYSICS_THREADS");
 	if (!env_threads.is_empty() && env_threads.is_valid_int()) {
 		const int req = env_threads.to_int();
-		if (req >= 1 && req < total_threads) {
+		if (req >= 1 && req <= OS::get_singleton()->get_processor_count()) {
+			total_threads = req;
+		}
+	} else if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("physics/jolt_physics_3d/simulation/max_threads")) {
+		const int req = (int)ProjectSettings::get_singleton()->get_setting("physics/jolt_physics_3d/simulation/max_threads");
+		if (req >= 1 && req <= OS::get_singleton()->get_processor_count()) {
 			total_threads = req;
 		}
 	}
 	const int worker_threads = (total_threads <= 1) ? 0 : (total_threads - 1);
-	job_system = new JPH::JobSystemThreadPool(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, worker_threads);
+	print_line(vformat("[PlayForge-Jolt] JobSystemThreadPool total_threads=%d workers=%d (cpu=%d)", total_threads, worker_threads, OS::get_singleton()->get_processor_count()));
+	g_playforge_thread_pool = new JPH::JobSystemThreadPool(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, worker_threads);
+	job_system = g_playforge_thread_pool;
 	godot_job_system = nullptr;
 #elif !defined(THREADS_ENABLED)
 	job_system = new JPH::JobSystemSingleThreaded(JPH::cMaxPhysicsJobs);
@@ -1654,12 +1879,18 @@ void JoltPhysicsServer3D::init() {
 }
 
 void JoltPhysicsServer3D::finish() {
+#ifdef ANDROID_ENABLED
+	g_playforge_adpf.shutdown();
+#endif
 	if (temp_allocator != nullptr) {
 		delete temp_allocator;
 		temp_allocator = nullptr;
 	}
 
 	if (job_system != nullptr) {
+#ifndef WEB_ENABLED
+		g_playforge_thread_pool = nullptr;
+#endif
 		delete job_system;
 		job_system = nullptr;
 		godot_job_system = nullptr;
@@ -1671,11 +1902,20 @@ void JoltPhysicsServer3D::step(real_t p_step) {
 		return;
 	}
 
+#ifdef ANDROID_ENABLED
+	const int64_t target_ns = (p_step > 0.0) ? static_cast<int64_t>(p_step * 1e9) : 16666667LL;
+	g_playforge_adpf.ensure_session(g_playforge_thread_pool, target_ns);
+	const auto adpf_t0 = std::chrono::steady_clock::now();
+#endif
+
 	if (temp_allocator != nullptr) {
 		temp_allocator->maybe_grow_for_next_step();
 	}
 
 	for (JoltSpace3D *active_space : active_spaces) {
+		if (active_space->is_manual_step()) {
+			continue;
+		}
 		if (godot_job_system != nullptr) {
 			godot_job_system->pre_step();
 		}
@@ -1686,6 +1926,12 @@ void JoltPhysicsServer3D::step(real_t p_step) {
 			godot_job_system->post_step();
 		}
 	}
+
+#ifdef ANDROID_ENABLED
+	const auto adpf_t1 = std::chrono::steady_clock::now();
+	const int64_t actual_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(adpf_t1 - adpf_t0).count();
+	g_playforge_adpf.report(actual_ns);
+#endif
 }
 
 void JoltPhysicsServer3D::sync() {
@@ -1704,6 +1950,9 @@ void JoltPhysicsServer3D::flush_queries() {
 	flushing_queries = true;
 
 	for (JoltSpace3D *space : active_spaces) {
+		if (space->is_manual_step()) {
+			continue;
+		}
 		space->call_queries();
 	}
 
@@ -2203,4 +2452,38 @@ extern "C" void playforge_jolt_get_narrow_stats(uint64_t *p_out9) {
 	p_out9[6] = JPH::g_playforge_gsk_stats.gjk_iters.load(std::memory_order_relaxed);
 	p_out9[7] = JPH::g_playforge_gsk_stats.epa_calls.load(std::memory_order_relaxed);
 	p_out9[8] = JPH::g_playforge_gsk_stats.narrow_phase_ns.load(std::memory_order_relaxed);
+}
+
+extern "C" void playforge_jolt_set_stage7_flags(int p_flags) {
+	JPH::g_playforge_stage7_flags.store(p_flags, std::memory_order_relaxed);
+}
+
+extern "C" int playforge_jolt_get_stage7_flags() {
+	return JPH::g_playforge_stage7_flags.load(std::memory_order_relaxed);
+}
+
+extern "C" void playforge_jolt_set_thread_count(int p_threads) {
+#ifndef WEB_ENABLED
+	if (g_playforge_thread_pool == nullptr) {
+		return;
+	}
+	int max_cpu = OS::get_singleton() ? OS::get_singleton()->get_processor_count() : 4;
+	int clamped = CLAMP(p_threads, 1, max_cpu);
+	g_playforge_thread_pool->SetNumThreads(clamped - 1);
+#ifdef ANDROID_ENABLED
+	g_playforge_adpf.mark_dirty();
+#endif
+	print_line(vformat("[PlayForge-Jolt] Runtime threads -> %d (workers=%d)", clamped, clamped - 1));
+#else
+	(void)p_threads;
+#endif
+}
+
+extern "C" int playforge_jolt_get_thread_count() {
+#ifndef WEB_ENABLED
+	if (g_playforge_thread_pool != nullptr) {
+		return g_playforge_thread_pool->GetMaxConcurrency();
+	}
+#endif
+	return OS::get_singleton() ? OS::get_singleton()->get_processor_count() : 1;
 }

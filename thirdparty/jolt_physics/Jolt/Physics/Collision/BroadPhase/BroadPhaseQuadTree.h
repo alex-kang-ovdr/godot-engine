@@ -41,6 +41,8 @@ public:
 	virtual void			CastAABoxNoLock(const AABoxCast &inBox, CastShapeBodyCollector &ioCollector, const BroadPhaseLayerFilter &inBroadPhaseLayerFilter, const ObjectLayerFilter &inObjectLayerFilter) const override;
 	virtual void			CastAABox(const AABoxCast &inBox, CastShapeBodyCollector &ioCollector, const BroadPhaseLayerFilter &inBroadPhaseLayerFilter, const ObjectLayerFilter &inObjectLayerFilter) const override;
 	virtual void			FindCollidingPairs(BodyID *ioActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, const ObjectLayerPairFilter &inObjectLayerPairFilter, BodyPairCollector &ioPairCollector) const override;
+	virtual bool			PrepareActiveSap(const BodyID *inActiveBodies, uint32 inNumActiveBodies, const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, const ObjectLayerPairFilter &inObjectLayerPairFilter) override;
+	virtual void			FindCollidingPairsSapRange(uint32 inBeginIdx, uint32 inEndIdx, float inSpeculativeContactDistance, const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, const ObjectLayerPairFilter &inObjectLayerPairFilter, BodyPairCollector &ioPairCollector) const override;
 	virtual AABox			GetBounds() const override;
 #ifdef JPH_TRACK_BROADPHASE_STATS
 	virtual void			ReportStats() override;
@@ -103,6 +105,11 @@ private:
 
 	/// This is the next tree to update in UpdatePrepare()
 	uint32					mNextLayerToUpdate = 0;
+
+	/// Stage 9B-1: Cached fast-path metadata when all active bodies fill one all-dynamic single-layer QuadTree
+	uint32					mFastActiveBpLayer = 0xFFFFFFFFu;
+	ObjectLayer				mFastSingleObjLayer = 0;
+	bool					mFastSelfCollides = true;
 };
 
 JPH_NAMESPACE_END

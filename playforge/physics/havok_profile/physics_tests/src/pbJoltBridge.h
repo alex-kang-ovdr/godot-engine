@@ -11,10 +11,25 @@ enum PbBenchEngine
 	PB_ENGINE_COUNT = 4
 };
 
+#include <cstdint>
+
+#ifndef PB_CDECL
+#ifdef _WIN32
+#define PB_CDECL __cdecl
+#define PB_EXPORT __declspec(dllexport)
+#else
+#define PB_CDECL
+#define PB_EXPORT __attribute__((visibility("default")))
+#endif
+#endif
+
 extern "C"
 {
-	typedef pbWorld* (__cdecl *PbCreateJoltWorldFn)(int threadCount, const char* customName, const float* colorRgba);
-	typedef void (__cdecl *PbDestroyJoltWorldFn)(pbWorld* pWorld);
-	typedef void (__cdecl *PbSetJoltConfigFn)(int allowSleep, int stage4Flags);
-	typedef void (__cdecl *PbSetJoltStageFlagsFn)(int stage4Flags, int stage5Flags, int stage6Flags);
+	typedef pbWorld* (PB_CDECL *PbCreateJoltWorldFn)(int threadCount, const char* customName, const float* colorRgba);
+	typedef void (PB_CDECL *PbDestroyJoltWorldFn)(pbWorld* pWorld);
+	typedef void (PB_CDECL *PbSetJoltConfigFn)(int allowSleep, int stage4Flags);
+	typedef void (PB_CDECL *PbSetJoltStageFlagsFn)(int stage4Flags, int stage5Flags, int stage6Flags);
+	typedef uint32_t (PB_CDECL *PbGetJoltSleepingBodyCountFn)(pbWorld* pWorld);
+	typedef uint32_t (PB_CDECL *PbApplyJoltExplosionFn)(pbWorld* pWorld, float cx, float cy, float cz, float radius, float strength, float upward);
+	typedef uint32_t (PB_CDECL *PbGetJoltWorkerTidsFn)(pbWorld* pWorld, int32_t* outTids, uint32_t maxTids);
 }

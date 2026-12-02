@@ -110,6 +110,14 @@ public:
 	/// Get the convex radius of this convex hull
 	float					GetConvexRadius() const												{ return mConvexRadius; }
 
+	/// Stage 11B: Tight COM-centered bounding sphere & enclosing capsule getters
+	inline float			GetBoundingRadius() const											{ return mBoundingRadius; }
+	inline bool				HasTightCapsule() const												{ return mHasTightCapsule; }
+	inline Vec3				GetCapsuleCenter() const											{ return mCapsuleCenter; }
+	inline Vec3				GetCapsuleAxis() const												{ return mCapsuleAxis; }
+	inline float			GetCapsuleHalfLen() const											{ return mCapsuleHalfLen; }
+	inline float			GetCapsuleRadius() const											{ return mCapsuleRadius; }
+
 	/// Get the planes of this convex hull
 	const Array<Plane> &	GetPlanes() const													{ return mPlanes; }
 
@@ -142,6 +150,18 @@ public:
 
 	// Register shape functions with the registry
 	static void				sRegister();
+
+	// Stage 7B-1: O(1) 1-axis separating axis early-out (mGskOct warm axis / COM axis)
+	static bool				sEarlyOutConvexHullVsConvexHull(const ConvexHullShape *inHull1, const ConvexHullShape *inHull2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, float inMaxSeparationDistance);
+	static bool				sEarlyOutConvexHullVsBox(const ConvexHullShape *inHull, const class BoxShape *inBox, Mat44Arg inHullTransform, Mat44Arg inBoxTransform, bool inSwap, float inMaxSeparationDistance);
+
+	// Stage 7B-3: Direct stackless ConvexHull colliders (zero SupportBuffer, zero ReductionCollideShapeCollector, inlined AVX2 GJK/EPA + small-hull face SAT)
+	// Returns 0 = separated, 1 = hit (outManifold populated), -1 = fallback to generic path.
+	static int				sCollideConvexHullVsConvexHullDirect(const ConvexHullShape *inHull1, const ConvexHullShape *inHull2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, class ContactManifold &outManifold);
+	static int				sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullShape *inHull1, const ConvexHullShape *inHull2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, class ContactManifold &outManifold, float *outSepMargin = nullptr);
+	static int				sCollideConvexHullVsBoxDirect(const ConvexHullShape *inHull, const class BoxShape *inBox, Mat44Arg inHullTransform, Mat44Arg inBoxTransform, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, class ContactManifold &outManifold, float *outSepMargin = nullptr);
+	static int				sCollideConvexHullVsSphereDirect(const ConvexHullShape *inHull, const class SphereShape *inSphere, QuatArg inHullRot, Vec3Arg inDeltaPos, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, RVec3Arg inBaseOffset, class ContactManifold &outManifold, float *outSepMargin = nullptr);
+	static int				sCollideConvexHullVsCapsuleDirect(const ConvexHullShape *inHull, const class CapsuleShape *inCapsule, QuatArg inHullRot, QuatArg inCapRot, Vec3Arg inDeltaPos, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, class ContactManifold &outManifold, float *outSepMargin = nullptr);
 
 #ifdef JPH_DEBUG_RENDERER
 	/// Draw the outlines of the faces of the convex hull when drawing the shape
@@ -197,6 +217,12 @@ private:
 	float					mConvexRadius = 0.0f;		///< Convex radius
 	float					mVolume;					///< Total volume of the convex hull
 	float					mInnerRadius = FLT_MAX;		///< Radius of the biggest sphere that fits entirely in the convex hull
+	float					mBoundingRadius = 0.0f;		///< Stage 10C: Precomputed tight COM-centered bounding sphere radius
+	Vec3					mCapsuleCenter = Vec3::sZero();	///< Stage 11B: Precomputed enclosing capsule segment center (COM local)
+	Vec3					mCapsuleAxis = Vec3::sAxisY();	///< Stage 11B: Precomputed enclosing capsule unit axis (COM local)
+	float					mCapsuleHalfLen = 0.0f;		///< Stage 11B: Precomputed enclosing capsule segment half-length
+	float					mCapsuleRadius = 0.0f;		///< Stage 11B: Precomputed enclosing capsule radius
+	bool					mHasTightCapsule = false;	///< Stage 11B: True when enclosing capsule is strictly tighter than bounding sphere
 
 	// Stage 6B: Precomputed SoA vertex arrays (padded to multiple of 8) & precomputed unscaled shrunk vertices
 	Array<float>			mPointsSoaX;

@@ -64,6 +64,8 @@ public:
 		BroadPhase::UpdateState	mBroadPhaseUpdateState;								///< Handle returned by Broadphase::UpdatePrepare
 
 		uint32				mNumActiveBodiesAtStepStart;							///< Number of bodies that were active at the start of the physics update step. Only these bodies will receive gravity (they are the first N in the active body list).
+		bool				mUseActiveSap = false;									///< Stage 9B-1: True when active moving-vs-moving pairs use 1D Max-Variance SAP
+		uint32				mSapNumActive = 0;										///< Stage 9B-1: Number of active bodies indexed in SAP array
 
 		atomic<uint32>		mDetermineActiveConstraintReadIdx { 0 };				///< Next constraint for determine active constraints
 		uint8				mPadding1[JPH_CACHE_LINE_SIZE - sizeof(atomic<uint32>)];///< Padding to avoid sharing cache line with the next atomic
@@ -94,6 +96,7 @@ public:
 
 		atomic<uint32>		mSolveVelocityConstraintsNextIsland { 0 };				///< Next island that needs to be processed for the solve velocity constraints step (doesn't need own cache line since position jobs don't run at same time)
 		atomic<uint32>		mSolvePositionConstraintsNextIsland { 0 };				///< Next island that needs to be processed for the solve position constraints step (doesn't need own cache line since velocity jobs don't run at same time)
+		atomic<uint32>		mMegaIslandBoundsReadIdx { 0 };							///< Stage 11C: Cooperative parallel chunk cursor for mega-island bounds update in JobSolvePositionConstraints
 
 		/// Contains the information needed to cast a body through the scene to do continuous collision detection
 		struct CCDBody

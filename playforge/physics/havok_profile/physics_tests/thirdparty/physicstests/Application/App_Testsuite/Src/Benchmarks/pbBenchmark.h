@@ -28,6 +28,13 @@ public:
 	// Render the current state
 	virtual void draw( float dt ) const;
 
+	// Optional hook invoked when the user triggers an interactive charge blast (RMB / touch)
+	virtual unsigned int onUserExplosion( float cx, float cy, float cz, float radius, float strength, float upward )
+	{
+		(void)cx; (void)cy; (void)cz; (void)radius; (void)strength; (void)upward;
+		return 0u;
+	}
+
 
 protected:
 	// Construct the benchmark in the provided world

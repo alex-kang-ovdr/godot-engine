@@ -311,6 +311,19 @@ public:
 	virtual Vector<Vector3> space_get_contacts(RID p_space) const = 0;
 	virtual int space_get_contact_count(RID p_space) const = 0;
 
+	/* MANUAL STEP & SNAPSHOT API (IMP-12) */
+
+	virtual void space_set_manual_step(RID p_space, bool p_enabled);
+	virtual bool space_is_manual_step(RID p_space) const;
+	virtual Error space_step(RID p_space, real_t p_step, bool p_flush_queries = true, bool p_suppress_events = false);
+	virtual void space_flush_queries(RID p_space);
+	virtual int64_t space_get_step_count(RID p_space) const;
+
+	virtual Dictionary space_get_capabilities(RID p_space) const;
+	virtual Dictionary space_capture_snapshot(RID p_space, int64_t p_tick = -1) const;
+	virtual Error space_restore_snapshot(RID p_space, const Dictionary &p_snapshot);
+	virtual int64_t space_compute_state_hash(RID p_space, real_t p_quantize = 0.0) const;
+
 	//missing space parameters
 
 	/* AREA API */

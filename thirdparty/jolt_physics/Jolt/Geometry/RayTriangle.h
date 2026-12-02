@@ -120,6 +120,11 @@ JPH_INLINE Vec4 RayTriangle4(Vec3Arg inOrigin, Vec3Arg inDirection, Vec4Arg inV0
 	// Calculate u parameter and flip sign if determinant was negative
 	Vec4 u = Vec4::sXor(sx * px + sy * py + sz * pz, det_sign);
 
+	// PlayForge P1-3: Early-out when all 4 triangles fail u in [0, det] (skips q cross, v/t dots, and vector fdiv!)
+	UVec4 u_miss = UVec4::sOr(det_near_zero, UVec4::sOr(Vec4::sLess(u, zero), Vec4::sGreater(u, det)));
+	if (u_miss.TestAllTrue())
+		return Vec4::sReplicate(FLT_MAX);
+
 	// Prepare to test v parameter
 	Vec4 qx = sy * e1z - sz * e1y;
 	Vec4 qy = sz * e1x - sx * e1z;
@@ -137,11 +142,7 @@ JPH_INLINE Vec4 RayTriangle4(Vec3Arg inOrigin, Vec3Arg inDirection, Vec4Arg inV0
 		(
 			UVec4::sOr
 			(
-				UVec4::sOr
-				(
-					det_near_zero,
-					Vec4::sLess(u, zero)
-				),
+				u_miss,
 				UVec4::sOr
 				(
 					Vec4::sLess(v, zero),
@@ -150,6 +151,9 @@ JPH_INLINE Vec4 RayTriangle4(Vec3Arg inOrigin, Vec3Arg inDirection, Vec4Arg inV0
 			),
 			Vec4::sLess(t, zero)
 		);
+
+	if (no_intersection.TestAllTrue())
+		return Vec4::sReplicate(FLT_MAX);
 
 	// Select intersection point or FLT_MAX based on if there is an intersection or not
 	return Vec4::sSelect(t / det, Vec4::sReplicate(FLT_MAX), no_intersection);

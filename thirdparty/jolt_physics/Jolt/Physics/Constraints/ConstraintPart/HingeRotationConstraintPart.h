@@ -104,15 +104,71 @@ public:
 		mB2xA1 = mB2.Cross(mA1);
 		mC2xA1 = mC2.Cross(mA1);
 
-		// Calculate effective mass: K^-1 = (J M^-1 J^T)^-1
+		// Calculate effective mass: K^-1 = (J M^-1 J^T)^-1 (summed_inv_inertia is symmetric -> 2 mat-vec muls instead of 4)
 		Mat44 summed_inv_inertia = mInvI1 + mInvI2;
+		Vec3 si_b = summed_inv_inertia.Multiply3x3(mB2xA1);
+		Vec3 si_c = summed_inv_inertia.Multiply3x3(mC2xA1);
 		Mat22 inv_effective_mass;
-		inv_effective_mass(0, 0) = mB2xA1.Dot(summed_inv_inertia.Multiply3x3(mB2xA1));
-		inv_effective_mass(0, 1) = mB2xA1.Dot(summed_inv_inertia.Multiply3x3(mC2xA1));
-		inv_effective_mass(1, 0) = mC2xA1.Dot(summed_inv_inertia.Multiply3x3(mB2xA1));
-		inv_effective_mass(1, 1) = mC2xA1.Dot(summed_inv_inertia.Multiply3x3(mC2xA1));
+		inv_effective_mass(0, 0) = mB2xA1.Dot(si_b);
+		const float off_diag = mB2xA1.Dot(si_c);
+		inv_effective_mass(0, 1) = off_diag;
+		inv_effective_mass(1, 0) = off_diag;
+		inv_effective_mass(1, 1) = mC2xA1.Dot(si_c);
 		if (!mEffectiveMass.SetInversed(inv_effective_mass))
 			Deactivate();
+	}
+
+	/// Stage 7D-2: Fused position constraint solve that checks angular error == 0 BEFORE computing inertia/2x2 inverse.
+	inline bool					SolvePositionConstraintDirect(Body &ioBody1, Mat44Arg inRotation1, Vec3Arg inWorldSpaceHingeAxis1, Body &ioBody2, Mat44Arg inRotation2, Vec3Arg inWorldSpaceHingeAxis2, float inBaumgarte)
+	{
+		mA1 = inWorldSpaceHingeAxis1;
+		Vec3 a2 = inWorldSpaceHingeAxis2;
+		float dot = mA1.Dot(a2);
+		if (dot <= 1.0e-3f)
+		{
+			Vec3 perp = a2 - dot * mA1;
+			if (perp.LengthSq() < 1.0e-6f)
+				perp = mA1.GetNormalizedPerpendicular();
+			a2 = (0.99f * perp.Normalized() + 0.01f * mA1).Normalized();
+		}
+		mB2 = a2.GetNormalizedPerpendicular();
+		mC2 = a2.Cross(mB2);
+
+		Vec2 c;
+		c[0] = mA1.Dot(mB2);
+		c[1] = mA1.Dot(mC2);
+		if (c.IsZero())
+			return false;
+
+		const bool dyn1 = ioBody1.IsDynamic();
+		const bool dyn2 = ioBody2.IsDynamic();
+		mInvI1 = dyn1 ? ioBody1.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(inRotation1) : Mat44::sZero();
+		mInvI2 = dyn2 ? ioBody2.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(inRotation2) : Mat44::sZero();
+		mB2xA1 = mB2.Cross(mA1);
+		mC2xA1 = mC2.Cross(mA1);
+
+		const Mat44 summed_inv_inertia = mInvI1 + mInvI2;
+		const Vec3 si_b = summed_inv_inertia.Multiply3x3(mB2xA1);
+		const Vec3 si_c = summed_inv_inertia.Multiply3x3(mC2xA1);
+		Mat22 inv_effective_mass;
+		inv_effective_mass(0, 0) = mB2xA1.Dot(si_b);
+		const float off_diag = mB2xA1.Dot(si_c);
+		inv_effective_mass(0, 1) = off_diag;
+		inv_effective_mass(1, 0) = off_diag;
+		inv_effective_mass(1, 1) = mC2xA1.Dot(si_c);
+		if (!mEffectiveMass.SetInversed(inv_effective_mass))
+		{
+			Deactivate();
+			return false;
+		}
+
+		const Vec2 lambda = -inBaumgarte * (mEffectiveMass * c);
+		const Vec3 impulse = mB2xA1 * lambda[0] + mC2xA1 * lambda[1];
+		if (dyn1)
+			ioBody1.SubRotationStep(mInvI1.Multiply3x3(impulse));
+		if (dyn2)
+			ioBody2.AddRotationStep(mInvI2.Multiply3x3(impulse));
+		return true;
 	}
 
 	/// Deactivate this constraint

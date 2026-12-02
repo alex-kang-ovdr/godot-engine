@@ -15,6 +15,7 @@
 #include <Jolt/Geometry/AABox4.h>
 #include <Jolt/Geometry/RayAABox.h>
 #include <Jolt/Geometry/OrientedBox.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Core/STLLocalAllocator.h>
 
 #ifdef JPH_DUMP_BROADPHASE_TREE
@@ -940,8 +941,15 @@ void QuadTree::NotifyBodiesAABBChanged(const BodyVector &inBodies, const Trackin
 	JPH_ASSERT(ioBodyIDs != nullptr);
 	JPH_ASSERT(inNumber > 0);
 
+	const bool pf_prefetch = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0;
 	for (const BodyID *cur = ioBodyIDs, *end = ioBodyIDs + inNumber; cur < end; ++cur)
 	{
+		if (pf_prefetch && cur + 2 < end)
+		{
+			const uint32 pf_idx = cur[2].GetIndex();
+			PlayForgePrefetch(inBodies[pf_idx]);
+			PlayForgePrefetch(&inTracking[pf_idx]);
+		}
 		// Check if BodyID is correct
 		const Body *body = inBodies[cur->GetIndex()];
 		JPH_ASSERT(body->GetID() == *cur, "Provided BodyID doesn't match BodyID in body manager");
@@ -1475,9 +1483,9 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 				{
 					// Collision between dynamic pairs need to be picked up only once
 					const Body &body2 = *inBodies[b2_id.GetIndex()];
-					if (inObjectLayerPairFilter.ShouldCollide(body1.GetObjectLayer(), body2.GetObjectLayer())
+					if (bounds1.Overlaps(body2.GetWorldSpaceBounds()) // Cheap inline AABB check before virtual ShouldCollide
 						&& Body::sFindCollidingPairsCanCollide(body1, body2)
-						&& bounds1.Overlaps(body2.GetWorldSpaceBounds())) // In the broadphase we widen the bounding box when a body moves, do a final check to see if the bounding boxes actually overlap
+						&& inObjectLayerPairFilter.ShouldCollide(body1.GetObjectLayer(), body2.GetObjectLayer()))
 					{
 						// Store potential hit between bodies
 						ioPairCollector.AddHit({ b1_id, b2_id });
@@ -1536,6 +1544,84 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 	// This would mean that UpdateFinalize/DiscardOldTree ran during collision detection which should not be possible due to the way the jobs are scheduled.
 	JPH_ASSERT(root_node.mIndex != cInvalidNodeIndex);
 	JPH_ASSERT(&root_node == &GetCurrentRoot());
+}
+
+void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector) const
+{
+	JPH_PROFILE_FUNCTION();
+
+	const RootNode &root_node = GetCurrentRoot();
+	if (root_node.mIndex == cInvalidNodeIndex)
+		return;
+
+	JPH_ASSERT(inActiveBodies != nullptr);
+	JPH_ASSERT(inNumActiveBodies > 0);
+
+	Array<NodeID, STLLocalAllocator<NodeID, cStackSize>> node_stack_array;
+	node_stack_array.resize(cStackSize);
+	NodeID *node_stack = node_stack_array.data();
+
+	const Body *const *bodies_ptr = inBodies.data();
+	const Vec3 expand = Vec3::sReplicate(inSpeculativeContactDistance);
+
+	for (int b1 = 0; b1 < inNumActiveBodies; ++b1)
+	{
+		BodyID b1_id = inActiveBodies[b1];
+		const Body &body1 = *bodies_ptr[b1_id.GetIndex()];
+		AABox bounds1 = body1.GetWorldSpaceBounds();
+		bounds1.ExpandBy(expand);
+
+		node_stack[0] = root_node.GetNodeID();
+		int top = 0;
+		do
+		{
+			NodeID child_node_id = node_stack[top];
+			if (child_node_id.IsBody())
+			{
+				// Stage 9B-1: Canonical pair check b1_id < b2_id BEFORE dereferencing Body* (cuts random L2/L3 Body* misses in half!)
+				BodyID b2_id = child_node_id.GetBodyID();
+				if (b1_id < b2_id)
+				{
+					const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
+					if (bounds1.Overlaps(body2.GetWorldSpaceBounds())
+						&& body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup()))
+						ioPairCollector.AddHit({ b1_id, b2_id });
+				}
+			}
+			else if (child_node_id.IsValid())
+			{
+				const Node &node = mAllocator->Get(child_node_id.GetNodeIndex());
+				JPH_ASSERT(IsAligned(&node, JPH_CACHE_LINE_SIZE));
+
+				Vec4 bounds_minx = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinX);
+				Vec4 bounds_miny = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinY);
+				Vec4 bounds_minz = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinZ);
+				Vec4 bounds_maxx = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxX);
+				Vec4 bounds_maxy = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxY);
+				Vec4 bounds_maxz = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxZ);
+
+				UVec4 overlap = AABox4VsBox(bounds1, bounds_minx, bounds_miny, bounds_minz, bounds_maxx, bounds_maxy, bounds_maxz);
+				int num_results = overlap.CountTrues();
+				if (num_results > 0)
+				{
+					UVec4 child_ids = UVec4::sLoadInt4Aligned((const uint32 *)&node.mChildNodeID[0]);
+					child_ids = UVec4::sSort4True(overlap, child_ids);
+
+					if (top + 4 >= (int)node_stack_array.size())
+					{
+						sQuadTreePerformanceWarning();
+						node_stack_array.resize(node_stack_array.size() << 1);
+						node_stack = node_stack_array.data();
+					}
+
+					child_ids.StoreInt4((uint32 *)&node_stack[top]);
+					top += num_results;
+				}
+			}
+			--top;
+		}
+		while (top >= 0);
+	}
 }
 
 #ifdef JPH_DEBUG

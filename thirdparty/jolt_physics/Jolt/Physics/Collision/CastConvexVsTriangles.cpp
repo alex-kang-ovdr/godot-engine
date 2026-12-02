@@ -9,6 +9,7 @@
 #include <Jolt/Physics/Collision/Shape/ScaleHelpers.h>
 #include <Jolt/Physics/Collision/ActiveEdges.h>
 #include <Jolt/Physics/Collision/NarrowPhaseStats.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Geometry/EPAPenetrationDepth.h>
 
 JPH_NAMESPACE_BEGIN
@@ -25,6 +26,19 @@ CastConvexVsTriangles::CastConvexVsTriangles(const ShapeCast &inShapeCast, const
 
 	// Determine if shape is inside out or not
 	mScaleSign = ScaleHelpers::IsInsideOut(inScale)? -1.0f : 1.0f;
+
+	// Stage 10D: Precompute swept AABB & Minkowski slab ray data once per cast
+	mUseStage10d = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 16) != 0;
+	if (mUseStage10d)
+	{
+		const Vec3 bmin = inShapeCast.mShapeWorldBounds.mMin;
+		const Vec3 bmax = inShapeCast.mShapeWorldBounds.mMax;
+		mSweptMin = Vec3::sMin(bmin, bmin + inShapeCast.mDirection);
+		mSweptMax = Vec3::sMax(bmax, bmax + inShapeCast.mDirection);
+		mBoxCenter = inShapeCast.mShapeWorldBounds.GetCenter();
+		mBoxExtent = inShapeCast.mShapeWorldBounds.GetExtent();
+		mInvDirection.Set(inShapeCast.mDirection);
+	}
 }
 
 void CastConvexVsTriangles::Cast(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, const SubShapeID &inSubShapeID2)
@@ -34,13 +48,40 @@ void CastConvexVsTriangles::Cast(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8
 	Vec3 v1 = mScale * inV1;
 	Vec3 v2 = mScale * inV2;
 
+	float early_out_pos = 1.0f;
+	if (mUseStage10d)
+	{
+		// Stage 10D-1: 2ns per-triangle swept-AABB reject before cross product or GJK
+		const Vec3 tri_min = Vec3::sMin(Vec3::sMin(v0, v1), v2);
+		const Vec3 tri_max = Vec3::sMax(Vec3::sMax(v0, v1), v2);
+		if (UVec4::sOr(Vec3::sGreater(tri_min, mSweptMax), Vec3::sLess(tri_max, mSweptMin)).TestAnyXYZTrue())
+			return;
+
+		// Stage 10D-2: Exact Ray-vs-(TriangleAABB + BoxExtent) slab test against current early-out fraction
+		early_out_pos = mCollector.GetPositiveEarlyOutFraction();
+		const float hit_t = RayAABox(mBoxCenter, mInvDirection, tri_min - mBoxExtent, tri_max + mBoxExtent);
+		if (hit_t > early_out_pos + 1.0e-5f)
+			return;
+	}
+
 	// Calculate triangle normal
 	Vec3 triangle_normal = mScaleSign * (v1 - v0).Cross(v2 - v0);
 
 	// Backface check
-	bool back_facing = triangle_normal.Dot(mShapeCast.mDirection) > 0.0f;
+	const float n_dot_dir = triangle_normal.Dot(mShapeCast.mDirection);
+	bool back_facing = n_dot_dir > 0.0f;
 	if (mShapeCastSettings.mBackFaceModeTriangles == EBackFaceMode::IgnoreBackFaces && back_facing)
 		return;
+
+	if (mUseStage10d)
+	{
+		// Stage 10D-3: Conservative swept-box vs triangle-plane slab early-out
+		const float r_plane = mBoxExtent.Dot(triangle_normal.Abs()) * 1.0001f + 1.0e-5f;
+		const float d0 = triangle_normal.Dot(mBoxCenter - v0);
+		const float d1 = d0 + min(early_out_pos, 1.0f) * n_dot_dir;
+		if ((d0 > r_plane && d1 > r_plane) || (d0 < -r_plane && d1 < -r_plane))
+			return;
+	}
 
 	// Create triangle support function
 	TriangleConvexSupport triangle { v0, v1, v2 };

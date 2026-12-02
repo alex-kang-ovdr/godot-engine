@@ -42,9 +42,9 @@ const ENGINE_SPECS = {
     id: 'jolt-forge-s6',
     workerEngine: 'jolt-forge',
     s4: 31, s5: 63, s6: 63,
-    label: 'Jolt Forge Stage 6 (최신)',
-    shortLabel: 'Jolt Forge S6',
-    badge: 'b78c4070 · AVX2 + S3–S6',
+    label: 'Jolt Forge Stage 11D (최신)',
+    shortLabel: 'Jolt Forge S11D',
+    badge: 'AVX2 + S3–S11D',
     color: '#06b6d4',
   },
   'jolt-stock': {
@@ -63,7 +63,7 @@ const ENGINE_SPECS = {
     label: 'Havok 2025.1.1 r1 (hknp)',
     shortLabel: 'Havok 2025',
     badge: 'hknp · 4-iter Medium',
-    color: '#f97316',
+    color: '#22c55e',
   },
   'bullet276': {
     id: 'bullet276',
@@ -72,43 +72,43 @@ const ENGINE_SPECS = {
     label: 'Bullet 2.76 (Original)',
     shortLabel: 'Bullet 2.76',
     badge: 'PhysicsTests Original',
-    color: '#a855f7',
+    color: '#ef4444',
   },
   'jolt-forge-s5': {
     id: 'jolt-forge-s5',
     workerEngine: 'jolt-forge',
     s4: 31, s5: 63, s6: 0,
-    label: 'Jolt Forge Stage 5 (S6 OFF)',
-    shortLabel: 'Jolt Forge S5',
-    badge: 'AVX2 + S3–S5',
+    label: 'Jolt Forge (S6 Flags OFF)',
+    shortLabel: 'Jolt Forge S6-OFF',
+    badge: 'AVX2 + S6 OFF',
     color: '#14b8a6',
   },
   'jolt-forge-s4b': {
     id: 'jolt-forge-s4b',
     workerEngine: 'jolt-forge',
     s4: 31, s5: 0, s6: 0,
-    label: 'Jolt Forge Stage 4B (S5–6 OFF)',
-    shortLabel: 'Jolt Forge S4B',
-    badge: 'AVX2 + S3–S4B',
+    label: 'Jolt Forge (S5–6 Flags OFF)',
+    shortLabel: 'Jolt Forge S5-6 OFF',
+    badge: 'AVX2 + S5–6 OFF',
     color: '#eab308',
   },
   'jolt-forge-s3': {
     id: 'jolt-forge-s3',
     workerEngine: 'jolt-forge',
     s4: 0, s5: 0, s6: 0,
-    label: 'Jolt Forge Stage 3 (AVX2 Only)',
-    shortLabel: 'Jolt Forge S3',
-    badge: 'AVX2 Baseline',
+    label: 'Jolt Forge (S4–6 Flags OFF)',
+    shortLabel: 'Jolt Forge S4-6 OFF',
+    badge: 'AVX2 + S4–6 OFF',
     color: '#f59e0b',
   },
 };
 
 const QUICK_PRESETS = [
-  { id: 'stock-vs-s6', label: 'Stock vs Forge S6', left: 'jolt-stock', right: 'jolt-forge-s6', desc: 'Godot 4.7.2 기본 Jolt vs 최신 Stage 6 패치' },
-  { id: 'havok-vs-s6', label: 'Havok vs Forge S6', left: 'havok2025', right: 'jolt-forge-s6', desc: '상용 Havok 2025.1.1 vs 최신 Jolt Forge Stage 6' },
-  { id: 's5-vs-s6', label: 'Stage 5 vs Stage 6', left: 'jolt-forge-s5', right: 'jolt-forge-s6', desc: 'Stage 6 (6A–6F) 증분 개선 실시간 비교' },
-  { id: 's3-vs-s6', label: 'Stage 3 vs Stage 6', left: 'jolt-forge-s3', right: 'jolt-forge-s6', desc: 'AVX2 단독 vs Stage 4B–6 전체 패치 비교' },
-  { id: 'bullet-vs-s6', label: 'Bullet vs Forge S6', left: 'bullet276', right: 'jolt-forge-s6', desc: '원본 Bullet 2.76 vs 최신 Jolt Forge Stage 6' },
+  { id: 'stock-vs-s6', label: 'Stock vs Forge S11D', left: 'jolt-stock', right: 'jolt-forge-s6', desc: 'Godot 4.7.2 기본 Jolt vs 최신 Stage 11D 패치' },
+  { id: 'havok-vs-s6', label: 'Havok vs Forge S11D', left: 'havok2025', right: 'jolt-forge-s6', desc: '상용 Havok 2025.1.1 vs 최신 Jolt Forge Stage 11D' },
+  { id: 's5-vs-s6', label: 'S6-OFF vs S11D', left: 'jolt-forge-s5', right: 'jolt-forge-s6', desc: 'Stage 6 플래그 OFF vs 최신 Stage 11D 실시간 비교' },
+  { id: 's3-vs-s6', label: 'S4-6 OFF vs S11D', left: 'jolt-forge-s3', right: 'jolt-forge-s6', desc: 'Stage 4~6 OFF vs 최신 Stage 11D 전체 패치 비교' },
+  { id: 'bullet-vs-s6', label: 'Bullet vs Forge S11D', left: 'bullet276', right: 'jolt-forge-s6', desc: '원본 Bullet 2.76 vs 최신 Jolt Forge Stage 11D' },
 ];
 
 const FEATURED_DEMOS = [
@@ -122,6 +122,17 @@ const FEATURED_DEMOS = [
   { id: 67, tag: '컴파운드', note: '1,024 Compound 형상 낙하' },
   { id: 65, tag: '파티클', note: '경사면 500/s 파티클 충돌' },
   { id: 71, tag: '레이캐스트', note: '1,000 Rays × 100×100 메시 (S6 2.13×)' },
+  { id: 75, tag: '팀 프로필 충돌', note: 'TeamProfileCollideTest (RGB 3단 바닥 7.5초 순환 충돌 필터)' },
+  { id: 76, tag: '팀 프로필 오버랩', note: 'TeamProfileOverlapTest (채널별 Box Overlap 쿼리 동결)' },
+  { id: 77, tag: 'Havok 레그돌 군중', note: '200 Ragdolls (2,200 바디 · 2,000 조인트 · 대규모 군중 솔버)' },
+  { id: 78, tag: 'Havok 고속차 레그돌', note: '고속 CCD 차량(1,600kg) + 16계단 24 레그돌 안정성' },
+  { id: 79, tag: 'Havok 레이캐스트 차량', note: '64대 4륜 서스펜션 차량 × 3,200-Tri 지형 (256 레이/프레임)' },
+  { id: 80, tag: 'Havok 굴절 트럭', note: '16대 10륜 트랙터-트레일러 (192 바디 · 176 조인트 · 험로)' },
+  { id: 81, tag: 'Havok 캐릭터 군중', note: '1,024 캡슐 RB 캐릭터 × 4,802-Tri createFlatLand 지형 (1,024 레이/프레임)' },
+  { id: 82, tag: 'Havok 계단·밀침 스트레스', note: '4종 계단 + 3종 경사로 + 회전 스위퍼 + 48 RB 캐릭터' },
+  { id: 83, tag: 'Havok 연결성 벽 파괴', note: '3종 앵커 벽 720 브릭 (지면 / 좌우 철골 / 상단 보 연결성 BFS + 2차 파쇄)' },
+  { id: 84, tag: 'Havok 8층 빌딩 붕괴', note: '608 부재 하중 전달 연결성 그래프 + 대형 레킹볼·과하중 연쇄 붕괴' },
+  { id: 85, tag: 'Havok 아치교·보로노이 파쇄', note: '2경간 파괴 아치교 + 4기둥 256 3D ConvexHull 보로노이 파편' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -206,8 +217,9 @@ function buildDemoCatalog() {
     }
   }
 
+  const totalDemos = Math.max(77, Array.isArray(workerMeta) ? workerMeta.length : 77);
   const demos = [];
-  for (let i = 0; i < 75; i++) {
+  for (let i = 0; i < totalDemos; i++) {
     const m = workerMeta?.[i];
     const r4 = csv4t.get(i);
     const r1 = csv1t.get(i);
@@ -449,7 +461,7 @@ class WorkerSession {
       presets: QUICK_PRESETS,
       featured: FEATURED_DEMOS,
       commits: {
-        forge: 'b78c4070 (Godot-Refactoring · Stage 6 AVX2)',
+        forge: 'Godot-Refactoring-Physics · Stage 11D AVX2',
         stock: 'ed003ce5 (Godot 4.7.2 Stock · SSE2)',
         havok: 'Havok 2025.1.1 r1 (hknp)',
         bullet: 'Bullet 2.76 (Original PhysicsTests)',
@@ -553,16 +565,27 @@ class WorkerSession {
       this._sendLine(`STEP ${count}`);
       return;
     }
+    if (msg.cmd === 'explode') {
+      const vals = [msg.ox, msg.oy, msg.oz, msg.dx, msg.dy, msg.dz].map(Number);
+      if (vals.every(Number.isFinite)) {
+        const radius = Number.isFinite(Number(msg.radius)) ? Number(msg.radius) : 18;
+        const strength = Number.isFinite(Number(msg.strength)) ? Number(msg.strength) : 28;
+        const upward = Number.isFinite(Number(msg.upward)) ? Number(msg.upward) : 9;
+        this._sendLine(`EXPLODE ${vals.join(' ')} ${radius} ${strength} ${upward}`);
+      }
+      return;
+    }
     if (msg.cmd === 'load') {
       const demoIdx = Math.floor(Number(msg.demoIdx));
-      if (!Number.isFinite(demoIdx) || demoIdx < 0 || demoIdx >= 75) {
+      if (!Number.isFinite(demoIdx) || demoIdx < 0 || demoIdx >= DEMO_CATALOG.length) {
         this.ws.sendText(JSON.stringify({ type: 'error', message: '유효하지 않은 데모 인덱스입니다.' }));
         return;
       }
       const mode = msg.mode === 'single' ? 'single' : 'compare';
       const leftSpec = ENGINE_SPECS[msg.left] || ENGINE_SPECS['jolt-stock'];
       const rightSpec = ENGINE_SPECS[msg.right] || ENGINE_SPECS['jolt-forge-s6'];
-      const threads = Number(msg.threads) <= 1 ? 1 : 4;
+      const reqT = Math.floor(Number(msg.threads));
+      const threads = [1, 4, 8, 12].includes(reqT) ? reqT : 4;
       const sleep = msg.sleep ? 1 : 0;
 
       this._sendLine(
@@ -603,6 +626,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.apk': 'application/vnd.android.package-archive',
 };
 
 function serveFile(res, filePath) {
@@ -654,6 +678,18 @@ const server = http.createServer((req, res) => {
   if (p === '/lecture' || p === '/physics_optimization_lecture_note.html') {
     serveFile(res, path.join(DOCS_HAVOK_DIR, 'physics_optimization_lecture_note.html'));
     return;
+  }
+
+  const evidenceDir = process.env.PHYSICSTESTS_EVIDENCE_DIR ? path.resolve(process.env.PHYSICSTESTS_EVIDENCE_DIR) : '';
+  if (evidenceDir && (p === '/evidence' || p.startsWith('/evidence/'))) {
+    const sub = p === '/evidence' || p === '/evidence/' ? 'index.html' : p.slice('/evidence/'.length);
+    if (!sub.includes('..') && !sub.includes('\\')) {
+      const target = path.resolve(evidenceDir, sub);
+      if (target.startsWith(evidenceDir) && fs.existsSync(target) && fs.statSync(target).isFile()) {
+        serveFile(res, target);
+        return;
+      }
+    }
   }
 
   // Safe static files under docs/havok or web/

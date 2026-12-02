@@ -1,4 +1,5 @@
 #include "pbHavok2025World.h"
+#include "pbHavokBridge.h"
 
 #include <Common/Base/System/hkBaseSystem.h>
 #include <Common/Base/System/Hardware/hkHardwareInfo.h>
@@ -13,6 +14,7 @@
 #include <Physics/Physics/Collide/Query/hknpCollisionQuery.h>
 #include <Physics/Physics/Collide/Query/hknpCollisionResult.h>
 #include <Physics/Physics/Collide/Query/Collector/hknpClosestHitCollector.h>
+#include <Physics/Physics/Collide/Filter/Group/hknpGroupCollisionFilter.h>
 #include <Physics/Physics/Dynamics/Body/hknpBodyCinfo.h>
 #include <Physics/Physics/Dynamics/Body/hknpBodyQualityId.h>
 #include <Physics/Physics/Dynamics/World/hknpWorldCinfo.h>
@@ -26,6 +28,7 @@
 
 #include <fw.h>
 
+#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -34,6 +37,7 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -434,8 +438,14 @@ void pbHavok2025ParticleSystem::update(float dt, pbHavok2025World* pWorld)
 // ---------------------------------------------------------------------------
 // pbHavok2025World
 // ---------------------------------------------------------------------------
+#ifdef __ANDROID__
+static constexpr int kPbHavokMaxThreads = 4;
+#else
+static constexpr int kPbHavokMaxThreads = 12;
+#endif
+
 pbHavok2025World::pbHavok2025World(int threadCount)
-	: mThreadCount(std::max(1, threadCount))
+	: mThreadCount(std::max(1, std::min(kPbHavokMaxThreads, threadCount)))
 	, mBroadPhaseDirty(false)
 	, mShowContacts(false)
 {
@@ -473,6 +483,14 @@ pbHavok2025World::pbHavok2025World(int threadCount)
 	info.m_enableTracing = false;
 
 	mpWorld = hk::makeRef<hknpWorld>(info);
+
+	// Configure 5-layer Team Collision Profile filter (0=Default, 1=Red, 2=Green, 3=Blue, 4=NoCollision)
+	hkRefPtr<hknpGroupCollisionFilter> filter = hk::makeRef<hknpGroupCollisionFilter>();
+	filter->disableCollisionsBetween(PB_PROFILE_RED, PB_PROFILE_GREEN);
+	filter->disableCollisionsBetween(PB_PROFILE_RED, PB_PROFILE_BLUE);
+	filter->disableCollisionsBetween(PB_PROFILE_GREEN, PB_PROFILE_BLUE);
+	filter->disableCollisionsUsingBitfield(1u << PB_PROFILE_NO_COLLISION, 0xFFFFFFFFu);
+	mpWorld->setCollisionFilter(filter);
 }
 
 pbHavok2025World::~pbHavok2025World(void)
@@ -482,6 +500,7 @@ pbHavok2025World::~pbHavok2025World(void)
 	mParticleSystems.clear();
 
 	mKinematicBodies.clear();
+	mConvexShapeCache.clear();
 	mOwnedShapes.clear();
 	mpWorld = nullptr;
 	mBlockAllocator.reset();
@@ -501,12 +520,14 @@ const char* pbHavok2025World::getName(void) const
 
 int pbHavok2025World::getMemory(void) const
 {
+#ifdef _WIN32
 	PROCESS_MEMORY_COUNTERS_EX pmc{};
 	if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc)))
 	{
 		const SIZE_T bytes = pmc.PrivateUsage;
 		return (bytes > static_cast<SIZE_T>(INT_MAX)) ? INT_MAX : static_cast<int>(bytes);
 	}
+#endif
 	return 0;
 }
 
@@ -574,6 +595,19 @@ hkRefPtr<hknpShape> pbHavok2025World::buildShape(const pbShape* pPbShape)
 
 		if (verts.size() >= 4)
 		{
+			uint64_t vh = 14695981039346656037ull;
+			const uint8_t* vb = reinterpret_cast<const uint8_t*>(verts.data());
+			const size_t vlen = verts.size() * sizeof(pbVector);
+			for (size_t i = 0; i < vlen; ++i)
+			{
+				vh ^= static_cast<uint64_t>(vb[i]);
+				vh *= 1099511628211ull;
+			}
+			vh ^= static_cast<uint64_t>(verts.size()) * 2654435761ull;
+			auto cit = mConvexShapeCache.find(vh);
+			if (cit != mConvexShapeCache.end() && cit->second)
+				return cit->second;
+
 			hkStridedVertices sv;
 			sv.m_numVertices = static_cast<int>(verts.size());
 			sv.m_striding = sizeof(pbVector);
@@ -584,7 +618,10 @@ hkRefPtr<hknpShape> pbHavok2025World::buildShape(const pbShape* pPbShape)
 			cfg.m_simplificationTolerance = 0.005f;
 			hkRefPtr<hknpShape> sh = hknpShape::makeConvex(sv, HKNP_SHAPE_DEFAULT_CONVEX_RADIUS, cfg);
 			if (sh)
+			{
+				mConvexShapeCache[vh] = sh;
 				return sh;
+			}
 		}
 		return hknpShape::makeBoxFromHalfExtents(hkVector4(0.5f, 0.5f, 0.5f));
 	}
@@ -729,6 +766,7 @@ pbBody* pbHavok2025World::createBody(const pbBodyDesc& desc)
 
 	if (!isStatic && !desc.mKeyframed)
 	{
+		mDynamicBodyIds.push_back(id);
 		if (desc.mLinearDamping > 0.0f)
 			mpWorld->setBodyLinearDamping(id, desc.mLinearDamping);
 		if (desc.mAngularDamping > 0.0f)
@@ -754,6 +792,13 @@ void pbHavok2025World::destroyBody(pbBody* pBody)
 	auto itKin = std::find(mKinematicBodies.begin(), mKinematicBodies.end(), hb);
 	if (itKin != mKinematicBodies.end())
 		mKinematicBodies.erase(itKin);
+
+	auto itDyn = std::find(mDynamicBodyIds.begin(), mDynamicBodyIds.end(), id);
+	if (itDyn != mDynamicBodyIds.end())
+	{
+		*itDyn = mDynamicBodyIds.back();
+		mDynamicBodyIds.pop_back();
+	}
 
 	if (mpWorld && id.isValid())
 	{
@@ -1008,25 +1053,160 @@ const float* pbHavok2025World::getWorldColor() const
 	return FW_COLOR_GREEN;
 }
 
+void pbHavok2025World::setBodyCollisionProfile(pbBody* pBody, unsigned int profile)
+{
+	if (!pBody || !mpWorld) return;
+	auto* hb = static_cast<pbHavok2025Body*>(pBody);
+	const hknpBodyId id = hb->getBodyId();
+	if (!mpWorld->isBodyValid(id)) return;
+
+	const hkUint32 info = hknpGroupCollisionFilter::calcFilterInfo(static_cast<int>(profile));
+	mpWorld->setBodyCollisionFilterInfo(id, info, hknpWorld::ACTIVATE, hknpWorld::REBUILD_COLLISION_CACHES);
+
+	// Wake dynamic bodies so stacks resting on a rotated floor immediately drop through
+	hkAabb wakeBox;
+	wakeBox.m_min.set(-1000.0f, -1000.0f, -1000.0f, 0.0f);
+	wakeBox.m_max.set( 1000.0f,  1000.0f,  1000.0f, 0.0f);
+	mpWorld->activateBodiesInAabb(wakeBox);
+}
+
+void pbHavok2025World::setBodyStaticNoCollision(pbBody* pBody)
+{
+	if (!pBody || !mpWorld) return;
+	auto* hb = static_cast<pbHavok2025Body*>(pBody);
+	const hknpBodyId id = hb->getBodyId();
+	if (!mpWorld->isBodyValid(id)) return;
+
+	mpWorld->setBodyVelocity(id, hkVector4::getZero(), hkVector4::getZero(), hknpWorld::DONT_ACTIVATE);
+	mpWorld->setBodyMotionType(id, hknpMotionType::STATIC);
+	const hkUint32 info = hknpGroupCollisionFilter::calcFilterInfo(static_cast<int>(PB_PROFILE_NO_COLLISION));
+	mpWorld->setBodyCollisionFilterInfo(id, info, hknpWorld::DONT_ACTIVATE, hknpWorld::REBUILD_COLLISION_CACHES);
+
+	auto it = std::find(mDynamicBodyIds.begin(), mDynamicBodyIds.end(), id);
+	if (it != mDynamicBodyIds.end())
+		mDynamicBodyIds.erase(it);
+}
+
+void pbHavok2025World::queryBoxOverlap(const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies) const
+{
+	outBodies.clear();
+	if (!mpWorld) return;
+	ensureBroadPhaseUpdated();
+
+	hkAabb aabb;
+	aabb.m_min.set(center.x - halfExtents.x, center.y - halfExtents.y, center.z - halfExtents.z, 0.0f);
+	aabb.m_max.set(center.x + halfExtents.x, center.y + halfExtents.y, center.z + halfExtents.z, 0.0f);
+
+	hknpAabbQuery query(aabb);
+	hkArray<hknpBodyId> hits;
+	mpWorld->queryAabb(query, hits);
+
+	for (int i = 0; i < hits.getSize(); ++i)
+	{
+		const hknpBodyId hid = hits[i];
+		if (!mpWorld->isBodyValid(hid)) continue;
+		const hknpBody& b = mpWorld->getBody(hid);
+		if (b.isStatic()) continue;
+		const int layer = hknpGroupCollisionFilter::getLayerFromFilterInfo(b.m_collisionFilterInfo);
+		if (layer == static_cast<int>(PB_PROFILE_NO_COLLISION)) continue;
+		if (channelProfile != PB_PROFILE_DEFAULT && layer != static_cast<int>(channelProfile)) continue;
+		auto* pb = reinterpret_cast<pbBody*>(b.m_userData);
+		if (pb) outBodies.push_back(pb);
+	}
+}
+
+uint32_t pbHavok2025World::getSleepingBodyCount() const
+{
+	if (!mpWorld) return 0;
+	uint32_t sleeping = 0;
+	for (const hknpBodyId& id : mDynamicBodyIds)
+	{
+		if (!mpWorld->isBodyValid(id)) continue;
+		const hknpBody& b = mpWorld->getBody(id);
+		if (b.isDynamic() && !b.isActive())
+			++sleeping;
+	}
+	return sleeping;
+}
+
+uint32_t pbHavok2025World::applyExplosion(float cx, float cy, float cz, float radius, float strength, float upward)
+{
+	if (!mpWorld || radius <= 1e-4f) return 0;
+	const float radiusSq = radius * radius;
+	uint32_t affected = 0;
+	for (const hknpBodyId& id : mDynamicBodyIds)
+	{
+		if (!mpWorld->isBodyValid(id)) continue;
+		const hkVector4d& p = mpWorld->getBodyTransform(id).getTranslation();
+		const float dx = static_cast<float>(static_cast<double>(p.getComponent<0>())) - cx;
+		const float dy = static_cast<float>(static_cast<double>(p.getComponent<1>())) - cy;
+		const float dz = static_cast<float>(static_cast<double>(p.getComponent<2>())) - cz;
+		const float distSq = dx * dx + dy * dy + dz * dz;
+		if (distSq >= radiusSq)
+			continue;
+		const float dist = std::sqrt(distSq);
+		const float t = 1.0f - (dist / radius);
+		const float falloff = t * (0.4f + 0.6f * t);
+		float dirX = 0.0f, dirY = 1.0f, dirZ = 0.0f;
+		if (dist > 1e-4f)
+		{
+			const float inv = 1.0f / dist;
+			dirX = dx * inv;
+			dirY = dy * inv;
+			dirZ = dz * inv;
+		}
+		const float dvx = dirX * (strength * falloff);
+		const float dvy = dirY * (strength * falloff) + upward * falloff;
+		const float dvz = dirZ * (strength * falloff);
+		// cross((0,1,0), dir) = (dirZ, 0, -dirX)
+		const float wScale = strength * 0.25f * falloff;
+		const float dwx = dirZ * wScale;
+		const float dwz = -dirX * wScale;
+
+		hkVector4 lv, av;
+		mpWorld->getBodyVelocity(id, lv, av);
+		hkVector4 dv, dw;
+		dv.set(dvx, dvy, dvz, 0.0f);
+		dw.set(dwx, 0.0f, dwz, 0.0f);
+		lv.add(dv);
+		av.add(dw);
+		mpWorld->setBodyVelocity(id, lv, av, hknpWorld::ACTIVATE);
+		++affected;
+	}
+	return affected;
+}
+
 // ---------------------------------------------------------------------------
 // C-ABI DLL Exports (isolates Havok 2025 SDK into prebuilt pb_havok2025.dll)
 // ---------------------------------------------------------------------------
-extern "C" __declspec(dllexport) pbWorld* __cdecl CreatePbHavokWorld(int threadCount)
+extern "C" PB_EXPORT pbWorld* PB_CDECL CreatePbHavokWorld(int threadCount)
 {
 	return new pbHavok2025World(threadCount);
 }
 
-extern "C" __declspec(dllexport) void __cdecl DestroyPbHavokWorld(pbWorld* pWorld)
+extern "C" PB_EXPORT void PB_CDECL DestroyPbHavokWorld(pbWorld* pWorld)
 {
 	delete pWorld;
 }
 
-extern "C" __declspec(dllexport) void __cdecl SetPbHavokConfig(int allowSleep)
+extern "C" PB_EXPORT void PB_CDECL SetPbHavokConfig(int allowSleep)
 {
 	pbHavok2025SetAllowSleep(allowSleep);
 }
 
-extern "C" __declspec(dllexport) void __cdecl ShutdownPbHavokGlobal(void)
+extern "C" PB_EXPORT void PB_CDECL ShutdownPbHavokGlobal(void)
 {
 	pbHavok2025GlobalShutdown();
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL GetPbHavokSleepingBodyCount(pbWorld* pWorld)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbHavok2025World*>(pWorld)->getSleepingBodyCount();
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL ApplyPbHavokExplosion(pbWorld* pWorld, float cx, float cy, float cz, float radius, float strength, float upward)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbHavok2025World*>(pWorld)->applyExplosion(cx, cy, cz, radius, strength, upward);
 }

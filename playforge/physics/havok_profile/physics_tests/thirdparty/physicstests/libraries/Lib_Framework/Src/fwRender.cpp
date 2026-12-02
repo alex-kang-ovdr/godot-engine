@@ -158,7 +158,8 @@ void fwBeginFrame( float dt, float t )
 	float position[ 4 ] = { 0.0f, 0.0f, 1.0f, 0.0f };
 	glLightfv( GL_LIGHT0, GL_POSITION, position );
 
-	// Set camera
+	// Advance fly camera and apply view matrix
+	gpView->Update();
 	gpView->SetViewMatrix();
 	}
 

@@ -214,6 +214,71 @@ int GodotPhysicsServer3D::space_get_contact_count(RID p_space) const {
 	return space->get_debug_contact_count();
 }
 
+void GodotPhysicsServer3D::space_set_manual_step(RID p_space, bool p_enabled) {
+	GodotSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+	ERR_FAIL_COND_MSG(space->is_locked(), "Cannot switch space manual-step mode while space is locked/stepping.");
+	space->set_manual_step(p_enabled);
+}
+
+bool GodotPhysicsServer3D::space_is_manual_step(RID p_space) const {
+	const GodotSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, false);
+	return space->is_manual_step();
+}
+
+Error GodotPhysicsServer3D::space_step(RID p_space, real_t p_step, bool p_flush_queries, bool p_suppress_events) {
+	GodotSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V_MSG(!space->is_manual_step(), ERR_UNAVAILABLE, "space_step() requires space_set_manual_step(space, true).");
+	ERR_FAIL_COND_V_MSG(space->is_locked(), ERR_BUSY, "space_step() cannot be called re-entrantly while space is locked.");
+	ERR_FAIL_COND_V_MSG(p_step <= 0.0 || !Math::is_finite(p_step), ERR_INVALID_PARAMETER, "space_step() requires a finite positive timestep.");
+
+	_update_shapes();
+	stepper->step(space, p_step);
+	space->increment_step_count();
+
+	if (p_flush_queries && !p_suppress_events) {
+		flushing_queries = true;
+		space->call_queries();
+		flushing_queries = false;
+	}
+
+	return OK;
+}
+
+void GodotPhysicsServer3D::space_flush_queries(RID p_space) {
+	GodotSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+	ERR_FAIL_COND_MSG(space->is_locked(), "space_flush_queries() cannot be called while space is locked.");
+	flushing_queries = true;
+	space->call_queries();
+	flushing_queries = false;
+}
+
+int64_t GodotPhysicsServer3D::space_get_step_count(RID p_space) const {
+	const GodotSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, 0);
+	return (int64_t)space->get_step_count();
+}
+
+Dictionary GodotPhysicsServer3D::space_get_capabilities(RID p_space) const {
+	const GodotSpace3D *space = p_space.is_valid() ? space_owner.get_or_null(p_space) : nullptr;
+	Dictionary caps;
+	caps["backend_id"] = "GodotPhysics3D";
+	caps["backend_revision"] = "godot-physics-3d-4.7.2";
+	caps["capability_tier"] = "C1";
+	caps["supports_manual_step"] = true;
+	caps["supports_native_snapshot"] = false;
+	caps["supports_replay_event_suppression"] = true;
+	caps["deterministic_same_host"] = false;
+	caps["cross_platform_deterministic"] = false;
+	caps["snapshot_version"] = 0;
+	caps["settings_hash"] = (int64_t)0;
+	caps["topology_hash"] = (int64_t)(space ? space->get_objects().size() : 0);
+	return caps;
+}
+
 RID GodotPhysicsServer3D::area_create() {
 	GodotArea3D *area = memnew(GodotArea3D);
 	RID rid = area_owner.make_rid(area);
@@ -1682,7 +1747,11 @@ void GodotPhysicsServer3D::step(real_t p_step) {
 	active_objects = 0;
 	collision_pairs = 0;
 	for (GodotSpace3D *E : active_spaces) {
+		if (E->is_manual_step()) {
+			continue;
+		}
 		stepper->step(E, p_step);
+		E->increment_step_count();
 		island_count += E->get_island_count();
 		active_objects += E->get_active_objects();
 		collision_pairs += E->get_collision_pairs();
@@ -1703,6 +1772,9 @@ void GodotPhysicsServer3D::flush_queries() {
 	uint64_t time_beg = OS::get_singleton()->get_ticks_usec();
 
 	for (GodotSpace3D *E : active_spaces) {
+		if (E->is_manual_step()) {
+			continue;
+		}
 		GodotSpace3D *space = E;
 		space->call_queries();
 	}

@@ -5,6 +5,7 @@
 #pragma once
 
 #include <Jolt/Physics/Body/Body.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Physics/StateRecorder.h>
 
 JPH_NAMESPACE_BEGIN
@@ -83,19 +84,40 @@ public:
 		mR1 = inRotation1.Multiply3x3(inR1);
 		mR2 = inRotation2.Multiply3x3(inR2);
 
+		const bool fast_cross = (g_playforge_stage7_flags.load(std::memory_order_relaxed) & 2) != 0;
+
 		// Calculate effective mass: K^-1 = (J M^-1 J^T)^-1
 		// Using: I^-1 = R * Ibody^-1 * R^T
 		float summed_inv_mass;
 		Mat44 inv_effective_mass;
 		if (inBody1.IsDynamic())
 		{
-			const MotionProperties *mp1 = inBody1.GetMotionProperties();
+			const MotionProperties *mp1 = inBody1.GetMotionPropertiesUnchecked();
 			Mat44 inv_i1 = mp1->GetInverseInertiaForRotation(inRotation1);
 			summed_inv_mass = mp1->GetInverseMass();
 
-			Mat44 r1x = Mat44::sCrossProduct(mR1);
-			mInvI1_R1X = inv_i1.Multiply3x3(r1x);
-			inv_effective_mass = r1x.Multiply3x3(inv_i1).Multiply3x3RightTransposed(r1x);
+			if (fast_cross)
+			{
+				// Stage 7D-2: Exact skew-symmetric identity replaces 3 full 3x3 matmuls with 6 cross products:
+				// M = I * [r]_x = (-[r]_x * I)^T = [I_col_j x r]^T
+				// [r]_x * I * [r]_x^T = -[r]_x * M = [M_col_j x r]
+				mInvI1_R1X = Mat44(
+					Vec4(inv_i1.GetColumn3(0).Cross(mR1), 0.0f),
+					Vec4(inv_i1.GetColumn3(1).Cross(mR1), 0.0f),
+					Vec4(inv_i1.GetColumn3(2).Cross(mR1), 0.0f),
+					Vec4(0.0f, 0.0f, 0.0f, 1.0f)).Transposed3x3();
+				inv_effective_mass = Mat44(
+					Vec4(mInvI1_R1X.GetColumn3(0).Cross(mR1), 0.0f),
+					Vec4(mInvI1_R1X.GetColumn3(1).Cross(mR1), 0.0f),
+					Vec4(mInvI1_R1X.GetColumn3(2).Cross(mR1), 0.0f),
+					Vec4(0.0f, 0.0f, 0.0f, 1.0f));
+			}
+			else
+			{
+				Mat44 r1x = Mat44::sCrossProduct(mR1);
+				mInvI1_R1X = inv_i1.Multiply3x3(r1x);
+				inv_effective_mass = r1x.Multiply3x3(inv_i1).Multiply3x3RightTransposed(r1x);
+			}
 		}
 		else
 		{
@@ -107,13 +129,29 @@ public:
 
 		if (inBody2.IsDynamic())
 		{
-			const MotionProperties *mp2 = inBody2.GetMotionProperties();
+			const MotionProperties *mp2 = inBody2.GetMotionPropertiesUnchecked();
 			Mat44 inv_i2 = mp2->GetInverseInertiaForRotation(inRotation2);
 			summed_inv_mass += mp2->GetInverseMass();
 
-			Mat44 r2x = Mat44::sCrossProduct(mR2);
-			mInvI2_R2X = inv_i2.Multiply3x3(r2x);
-			inv_effective_mass += r2x.Multiply3x3(inv_i2).Multiply3x3RightTransposed(r2x);
+			if (fast_cross)
+			{
+				mInvI2_R2X = Mat44(
+					Vec4(inv_i2.GetColumn3(0).Cross(mR2), 0.0f),
+					Vec4(inv_i2.GetColumn3(1).Cross(mR2), 0.0f),
+					Vec4(inv_i2.GetColumn3(2).Cross(mR2), 0.0f),
+					Vec4(0.0f, 0.0f, 0.0f, 1.0f)).Transposed3x3();
+				inv_effective_mass += Mat44(
+					Vec4(mInvI2_R2X.GetColumn3(0).Cross(mR2), 0.0f),
+					Vec4(mInvI2_R2X.GetColumn3(1).Cross(mR2), 0.0f),
+					Vec4(mInvI2_R2X.GetColumn3(2).Cross(mR2), 0.0f),
+					Vec4(0.0f, 0.0f, 0.0f, 1.0f));
+			}
+			else
+			{
+				Mat44 r2x = Mat44::sCrossProduct(mR2);
+				mInvI2_R2X = inv_i2.Multiply3x3(r2x);
+				inv_effective_mass += r2x.Multiply3x3(inv_i2).Multiply3x3RightTransposed(r2x);
+			}
 		}
 		else
 		{
@@ -123,6 +161,85 @@ public:
 		inv_effective_mass += Mat44::sScale(summed_inv_mass);
 		if (!mEffectiveMass.SetInversed3x3(inv_effective_mass))
 			Deactivate();
+	}
+
+	/// Stage 7D-2: Fused position constraint solve that checks separation == 0 BEFORE computing inertia/3x3 inverse.
+	inline bool					SolvePositionConstraintDirect(Body &ioBody1, Mat44Arg inRotation1, Vec3Arg inR1, Body &ioBody2, Mat44Arg inRotation2, Vec3Arg inR2, float inBaumgarte)
+	{
+		mR1 = inRotation1.Multiply3x3(inR1);
+		mR2 = inRotation2.Multiply3x3(inR2);
+
+		const Vec3 separation = Vec3(ioBody2.GetCenterOfMassPosition() - ioBody1.GetCenterOfMassPosition()) + mR2 - mR1;
+		if (separation == Vec3::sZero())
+			return false;
+
+		float summed_inv_mass = 0.0f;
+		Mat44 inv_effective_mass;
+		const bool dyn1 = ioBody1.IsDynamic();
+		const bool dyn2 = ioBody2.IsDynamic();
+
+		if (dyn1)
+		{
+			const MotionProperties *mp1 = ioBody1.GetMotionPropertiesUnchecked();
+			const Mat44 inv_i1 = mp1->GetInverseInertiaForRotation(inRotation1);
+			summed_inv_mass = mp1->GetInverseMass();
+			mInvI1_R1X = Mat44(
+				Vec4(inv_i1.GetColumn3(0).Cross(mR1), 0.0f),
+				Vec4(inv_i1.GetColumn3(1).Cross(mR1), 0.0f),
+				Vec4(inv_i1.GetColumn3(2).Cross(mR1), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f)).Transposed3x3();
+			inv_effective_mass = Mat44(
+				Vec4(mInvI1_R1X.GetColumn3(0).Cross(mR1), 0.0f),
+				Vec4(mInvI1_R1X.GetColumn3(1).Cross(mR1), 0.0f),
+				Vec4(mInvI1_R1X.GetColumn3(2).Cross(mR1), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f));
+		}
+		else
+		{
+			JPH_IF_DEBUG(mInvI1_R1X = Mat44::sNaN();)
+			inv_effective_mass = Mat44::sZero();
+		}
+
+		if (dyn2)
+		{
+			const MotionProperties *mp2 = ioBody2.GetMotionPropertiesUnchecked();
+			const Mat44 inv_i2 = mp2->GetInverseInertiaForRotation(inRotation2);
+			summed_inv_mass += mp2->GetInverseMass();
+			mInvI2_R2X = Mat44(
+				Vec4(inv_i2.GetColumn3(0).Cross(mR2), 0.0f),
+				Vec4(inv_i2.GetColumn3(1).Cross(mR2), 0.0f),
+				Vec4(inv_i2.GetColumn3(2).Cross(mR2), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f)).Transposed3x3();
+			inv_effective_mass += Mat44(
+				Vec4(mInvI2_R2X.GetColumn3(0).Cross(mR2), 0.0f),
+				Vec4(mInvI2_R2X.GetColumn3(1).Cross(mR2), 0.0f),
+				Vec4(mInvI2_R2X.GetColumn3(2).Cross(mR2), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f));
+		}
+		else
+		{
+			JPH_IF_DEBUG(mInvI2_R2X = Mat44::sNaN();)
+		}
+
+		inv_effective_mass += Mat44::sScale(summed_inv_mass);
+		if (!mEffectiveMass.SetInversed3x3(inv_effective_mass))
+		{
+			Deactivate();
+			return false;
+		}
+
+		const Vec3 lambda = mEffectiveMass * (-inBaumgarte * separation);
+		if (dyn1)
+		{
+			ioBody1.SubPositionStep(ioBody1.GetMotionPropertiesUnchecked()->GetInverseMass() * lambda);
+			ioBody1.SubRotationStep(mInvI1_R1X * lambda);
+		}
+		if (dyn2)
+		{
+			ioBody2.AddPositionStep(ioBody2.GetMotionPropertiesUnchecked()->GetInverseMass() * lambda);
+			ioBody2.AddRotationStep(mInvI2_R2X * lambda);
+		}
+		return true;
 	}
 
 	/// Deactivate this constraint
