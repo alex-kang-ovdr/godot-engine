@@ -753,7 +753,10 @@ private:
 	uint32						mSolverIsoPointCap = 0;
 	uint32						mSolverPosPointCap = 0;
 	uint32						mSolverBodyCount = 0;
+	uint32						mIdleShrinkFrames = 0;
 	bool						mUseSolverBodies = false;
+
+	void						ReleaseSolverBuffers();
 
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 	/// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA body-disjoint contact batch buffers (persistent, zero TempAllocator LIFO impact)

@@ -853,8 +853,50 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 #endif
 }
 
+void ContactConstraintManager::ReleaseSolverBuffers()
+{
+	mSolverHeaders = Array<SolverVelHeader>();
+	mSolverPosHeaders = Array<SolverPosHeader>();
+	mSolverVelPoints = Array<SolverVelPoint>();
+	mSolverVelPointsIso = Array<SolverVelPointIso>();
+	mSolverPosPoints = Array<SolverPosPoint>();
+	mSolverBodies = Array<SolverBodyVel>();
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
+	mSimdBatchDescs = Array<PlayForgeSimdBatchDesc>();
+	mSimdIsoBatches = Array<PlayForgeSimdBatchIso>();
+	mSimdIsoPoints = Array<PlayForgeSimdPointIso>();
+	mSimdGenBatches = Array<PlayForgeSimdBatchGen>();
+	mSimdGenPoints = Array<PlayForgeSimdPointGen>();
+	mSimdRemIndices = Array<uint32>();
+#endif
+}
+
+template <typename T>
+static void sEnsureSolverBufCap(Array<T> &ioArr, uint32 inNeed, uint32 inMinCap)
+{
+	if (inNeed == 0)
+		return;
+	if (ioArr.size() < inNeed)
+	{
+		// Gentle 1.25x headroom avoids both per-frame reallocations and 2x geometric memory overshoot
+		const uint32 next_cap = max<uint32>(inNeed + (inNeed >> 2) + 64u, inMinCap);
+		ioArr.clear();
+		ioArr.resize(next_cap);
+	}
+}
+
 void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyManager, bool inAllowSolverBodies)
 {
+	// Capture previous frame's actual usage / overflow demand before resetting capacities & counters
+	const uint32 prev_vel_gen_pts = mSolverPointCount.load(memory_order_relaxed);
+	const uint32 prev_vel_iso_pts = mSolverIsoPointCount.load(memory_order_relaxed);
+	const bool prev_vel_gen_overflow = (mSolverPointCap > 0 && prev_vel_gen_pts > mSolverPointCap);
+	const bool prev_vel_iso_overflow = (mSolverIsoPointCap > 0 && prev_vel_iso_pts > mSolverIsoPointCap);
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
+	const uint32 prev_simd_gen_batches = mSimdGenBatchCount.load(memory_order_relaxed);
+	const uint32 prev_simd_iso_batches = mSimdIsoBatchCount.load(memory_order_relaxed);
+#endif
+
 	mUseSolverBodies = false;
 	mSolverBodyCount = 0;
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
@@ -882,8 +924,18 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 		mSolverPointCap = 0;
 		mSolverIsoPointCap = 0;
 		mSolverPosPointCap = 0;
+		mSolverPointCount.store(0, memory_order_relaxed);
+		mSolverIsoPointCount.store(0, memory_order_relaxed);
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
+		mSimdIsoBatchCount.store(0, memory_order_relaxed);
+		mSimdGenBatchCount.store(0, memory_order_relaxed);
+#endif
+		// Release persistent solver arrays after 30 idle frames (0.5s) so scene unload / sleep returns RAM to OS
+		if (++mIdleShrinkFrames == 30u)
+			ReleaseSolverBuffers();
 		return;
 	}
+	mIdleShrinkFrames = 0;
 
 	uint32 total_pts = mTotalContactPoints.load(memory_order_relaxed);
 	if (total_pts < n)
@@ -892,83 +944,27 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 	// Account for per-batch cache-line guard slots (+1 header, +2 points per packed batch of >=4 constraints)
 	const uint32 max_batches = (n / 4u) + 16u;
 	const uint32 need_hdrs = n + max_batches;
-	const uint32 need_pts = total_pts + max_batches * 2u;
-
-	// Geometric 2x growth with zero-copy clear (JPH::Array::resize grows to exact size, which would realloc on every monotonic contact increase)
-	if (mSolverHeaders.size() < need_hdrs)
-	{
-		const uint32 cur = uint32(mSolverHeaders.size());
-		const uint32 next_cap = max<uint32>(need_hdrs, max<uint32>(cur * 2u, 1024u));
-		mSolverHeaders.clear();
-		mSolverHeaders.resize(next_cap);
-	}
-	if (mSolverPosHeaders.size() < need_hdrs)
-	{
-		const uint32 cur = uint32(mSolverPosHeaders.size());
-		const uint32 next_cap = max<uint32>(need_hdrs, max<uint32>(cur * 2u, 1024u));
-		mSolverPosHeaders.clear();
-		mSolverPosHeaders.resize(next_cap);
-	}
-	if (mSolverVelPoints.size() < need_pts)
-	{
-		const uint32 cur = uint32(mSolverVelPoints.size());
-		const uint32 next_cap = max<uint32>(need_pts, max<uint32>(cur * 2u, 4096u));
-		mSolverVelPoints.clear();
-		mSolverVelPoints.resize(next_cap);
-	}
-	if (mSolverPosPoints.size() < need_pts)
-	{
-		const uint32 cur = uint32(mSolverPosPoints.size());
-		const uint32 next_cap = max<uint32>(need_pts, max<uint32>(cur * 2u, 4096u));
-		mSolverPosPoints.clear();
-		mSolverPosPoints.resize(next_cap);
-	}
+	const uint32 need_pos_pts = total_pts + max_batches * 2u;
 
 	const int stage8_flags = g_playforge_stage8_flags.load(std::memory_order_relaxed);
-	if ((stage8_flags & 2) != 0)
-	{
-		if (mSolverVelPointsIso.size() < need_pts)
-		{
-			const uint32 cur = uint32(mSolverVelPointsIso.size());
-			const uint32 next_cap = max<uint32>(need_pts, max<uint32>(cur * 2u, 4096u));
-			mSolverVelPointsIso.clear();
-			mSolverVelPointsIso.resize(next_cap);
-		}
-		mSolverIsoPointCap = uint32(mSolverVelPointsIso.size());
-	}
-	else
-	{
-		mSolverIsoPointCap = 0;
-	}
+	const bool want_iso = (stage8_flags & 2) != 0;
 
-	mSolverHeaderCap = uint32(mSolverHeaders.size());
-	mSolverPointCap = uint32(mSolverVelPoints.size());
-	mSolverPosPointCap = uint32(mSolverPosPoints.size());
-	mSolverHeaderCount.store(0, memory_order_relaxed);
-	mSolverPointCount.store(0, memory_order_relaxed);
-	mSolverIsoPointCount.store(0, memory_order_relaxed);
-	mSolverPosPointCount.store(0, memory_order_relaxed);
-
-	// Stage 8A-1: Populate cache-line isolated 64B SolverBodyVel table for contact-only steps
+	// Stage 8A-1: Populate cache-line isolated 64B SolverBodyVel table FIRST so we know exact iso vs gen body counts
+	// before sizing any velocity point or SIMD AoSoA buffers (prevents committing unused 1,376B/688B Gen buffers on Iso scenes).
+	uint32 num_iso_bodies = 0;
+	uint32 num_gen_bodies = 0;
 	if (inAllowSolverBodies && (stage8_flags & 1) != 0)
 	{
 		const uint32 num_active = inBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
 		if (num_active > 0)
 		{
-			// +1 trailing read-only zeroed slot for static bodies in Stage 8B 8-wide SIMD batches
+			// +1 trailing read-only zeroed slot for static bodies in Stage 8B/9D SIMD batches
 			const uint32 need_bodies = num_active + 1u;
-			if (mSolverBodies.size() < need_bodies)
-			{
-				const uint32 cur = uint32(mSolverBodies.size());
-				const uint32 next_cap = max<uint32>(need_bodies, max<uint32>(cur * 2u, 1024u));
-				mSolverBodies.clear();
-				mSolverBodies.resize(next_cap);
-			}
+			sEnsureSolverBufCap(mSolverBodies, need_bodies, 256u);
 
 			const BodyID *active_ids = inBodyManager.GetActiveBodiesUnsafe(EBodyType::RigidBody);
 			const Body *const *all_bodies = inBodyManager.GetBodies().data();
 			SolverBodyVel *sb_out = mSolverBodies.data();
-			const bool want_iso = (stage8_flags & 2) != 0;
 
 			for (uint32 i = 0; i < num_active; ++i)
 			{
@@ -986,6 +982,10 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 						iso_inv_i = ix;
 				}
 				sb_out[i].mIsoInvI = iso_inv_i;
+				if (iso_inv_i > 0.0f)
+					++num_iso_bodies;
+				else
+					++num_gen_bodies;
 			}
 			// Read-only zeroed static dummy slot (never written back by scatter)
 			sb_out[num_active].mLinearVelocity = Vec3::sZero();
@@ -994,70 +994,113 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 
 			mSolverBodyCount = num_active;
 			mUseSolverBodies = true;
-
-#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
-			// Stage 8B / Stage 9D: Prepare persistent 8-wide AVX2 / 4-wide ARM64 NEON AoSoA batch buffers
-			if ((stage8_flags & 8) != 0)
-			{
-				const uint32 need_descs = max_batches;
-				const uint32 need_simd_batches = (n / cPlayForgeSimdWidth) + max_batches * 2u;
-				const uint32 need_simd_pts = need_simd_batches * MaxContactPoints;
-				const uint32 need_rem = n + max_batches;
-
-				if (mSimdBatchDescs.size() < need_descs)
-				{
-					const uint32 cur = uint32(mSimdBatchDescs.size());
-					mSimdBatchDescs.clear();
-					mSimdBatchDescs.resize(max<uint32>(need_descs, max<uint32>(cur * 2u, 256u)));
-				}
-				if (mSimdIsoBatches.size() < need_simd_batches)
-				{
-					const uint32 cur = uint32(mSimdIsoBatches.size());
-					mSimdIsoBatches.clear();
-					mSimdIsoBatches.resize(max<uint32>(need_simd_batches, max<uint32>(cur * 2u, 512u)));
-				}
-				if (mSimdIsoPoints.size() < need_simd_pts)
-				{
-					const uint32 cur = uint32(mSimdIsoPoints.size());
-					mSimdIsoPoints.clear();
-					mSimdIsoPoints.resize(max<uint32>(need_simd_pts, max<uint32>(cur * 2u, 2048u)));
-				}
-				if (mSimdGenBatches.size() < need_simd_batches)
-				{
-					const uint32 cur = uint32(mSimdGenBatches.size());
-					mSimdGenBatches.clear();
-					mSimdGenBatches.resize(max<uint32>(need_simd_batches, max<uint32>(cur * 2u, 512u)));
-				}
-				if (mSimdGenPoints.size() < need_simd_pts)
-				{
-					const uint32 cur = uint32(mSimdGenPoints.size());
-					mSimdGenPoints.clear();
-					mSimdGenPoints.resize(max<uint32>(need_simd_pts, max<uint32>(cur * 2u, 2048u)));
-				}
-				if (mSimdRemIndices.size() < need_rem)
-				{
-					const uint32 cur = uint32(mSimdRemIndices.size());
-					mSimdRemIndices.clear();
-					mSimdRemIndices.resize(max<uint32>(need_rem, max<uint32>(cur * 2u, 1024u)));
-				}
-
-				mSimdDescCap = uint32(mSimdBatchDescs.size());
-				mSimdIsoBatchCap = uint32(mSimdIsoBatches.size());
-				mSimdIsoPointCap = uint32(mSimdIsoPoints.size());
-				mSimdGenBatchCap = uint32(mSimdGenBatches.size());
-				mSimdGenPointCap = uint32(mSimdGenPoints.size());
-				mSimdRemCap = uint32(mSimdRemIndices.size());
-
-				mSimdDescCount.store(0, memory_order_relaxed);
-				mSimdIsoBatchCount.store(0, memory_order_relaxed);
-				mSimdIsoPointCount.store(0, memory_order_relaxed);
-				mSimdGenBatchCount.store(0, memory_order_relaxed);
-				mSimdGenPointCount.store(0, memory_order_relaxed);
-				mSimdRemCount.store(0, memory_order_relaxed);
-			}
-#endif
 		}
 	}
+
+	sEnsureSolverBufCap(mSolverHeaders, need_hdrs, 256u);
+	sEnsureSolverBufCap(mSolverPosHeaders, need_hdrs, 256u);
+	sEnsureSolverBufCap(mSolverPosPoints, need_pos_pts, 1024u);
+
+	bool simd_active = false;
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
+	// Stage 8B / Stage 9D: Prepare persistent 8-wide AVX2 / 4-wide ARM64 NEON AoSoA batch buffers
+	// Mathematical upper bound: every SIMD group consumes exactly cPlayForgeSimdWidth constraints,
+	// so total (iso + gen) SIMD groups across all splits is strictly <= n / cPlayForgeSimdWidth.
+	if (mUseSolverBodies && (stage8_flags & 8) != 0 && n >= cPlayForgeSimdWidth)
+	{
+		simd_active = true;
+		const uint32 max_simd_batches = n / cPlayForgeSimdWidth;
+		const uint32 need_descs = max_simd_batches + 1u;
+		const uint32 need_rem = n;
+
+		sEnsureSolverBufCap(mSimdBatchDescs, need_descs, 64u);
+		sEnsureSolverBufCap(mSimdRemIndices, need_rem, 256u);
+
+		const bool need_iso_simd = want_iso && (num_iso_bodies > 0 || prev_simd_iso_batches > 0);
+		if (need_iso_simd)
+		{
+			const uint32 need_iso_pts = min<uint32>(total_pts, max_simd_batches * MaxContactPoints);
+			sEnsureSolverBufCap(mSimdIsoBatches, max_simd_batches, 64u);
+			sEnsureSolverBufCap(mSimdIsoPoints, need_iso_pts, 256u);
+			mSimdIsoBatchCap = uint32(mSimdIsoBatches.size());
+			mSimdIsoPointCap = uint32(mSimdIsoPoints.size());
+		}
+
+		const bool need_gen_simd = (!want_iso) || (num_gen_bodies > 0) || (prev_simd_gen_batches > 0);
+		if (need_gen_simd)
+		{
+			const uint32 need_gen_pts = min<uint32>(total_pts, max_simd_batches * MaxContactPoints);
+			sEnsureSolverBufCap(mSimdGenBatches, max_simd_batches, 64u);
+			sEnsureSolverBufCap(mSimdGenPoints, need_gen_pts, 256u);
+			mSimdGenBatchCap = uint32(mSimdGenBatches.size());
+			mSimdGenPointCap = uint32(mSimdGenPoints.size());
+		}
+
+		mSimdDescCap = uint32(mSimdBatchDescs.size());
+		mSimdRemCap = uint32(mSimdRemIndices.size());
+
+		mSimdDescCount.store(0, memory_order_relaxed);
+		mSimdIsoBatchCount.store(0, memory_order_relaxed);
+		mSimdIsoPointCount.store(0, memory_order_relaxed);
+		mSimdGenBatchCount.store(0, memory_order_relaxed);
+		mSimdGenPointCount.store(0, memory_order_relaxed);
+		mSimdRemCount.store(0, memory_order_relaxed);
+	}
+#endif
+
+	// Demand-driven sizing for scalar packed velocity point buffers:
+	// - When SIMD is active, most contacts pack into AoSoA SIMD buffers; scalar arrays only hold 0..W-1 remainders + small islands.
+	// - If a frame overflows either scalar buffer, it gracefully falls back for that single frame and auto-grows on the next step.
+	uint32 need_vel_gen_pts = 0;
+	uint32 need_vel_iso_pts = 0;
+	if (!mUseSolverBodies || !want_iso)
+	{
+		// Scalar-only general path (e.g. joint islands where mUseSolverBodies == false)
+		need_vel_gen_pts = need_pos_pts;
+		need_vel_iso_pts = 0;
+	}
+	else if (simd_active)
+	{
+		const uint32 base_rem_budget = max<uint32>(need_pos_pts / 4u, 512u);
+		const uint32 demanded_gen = prev_vel_gen_pts + (prev_vel_gen_pts >> 2) + 256u;
+		need_vel_gen_pts = prev_vel_gen_overflow ? min<uint32>(need_pos_pts, max<uint32>(demanded_gen, need_pos_pts / 2u)) : min<uint32>(need_pos_pts, max<uint32>(demanded_gen, base_rem_budget));
+		if (num_iso_bodies > 0 || prev_vel_iso_pts > 0)
+		{
+			const uint32 demanded_iso = prev_vel_iso_pts + (prev_vel_iso_pts >> 2) + 256u;
+			need_vel_iso_pts = prev_vel_iso_overflow ? min<uint32>(need_pos_pts, max<uint32>(demanded_iso, need_pos_pts)) : min<uint32>(need_pos_pts, max<uint32>(demanded_iso, base_rem_budget));
+		}
+	}
+	else
+	{
+		// Non-SIMD with SolverBodies (e.g. small n < cPlayForgeSimdWidth or SIMD disabled)
+		if (num_iso_bodies > 0 && num_gen_bodies == 0)
+		{
+			need_vel_iso_pts = need_pos_pts;
+			need_vel_gen_pts = prev_vel_gen_overflow ? need_pos_pts : min<uint32>(need_pos_pts, max<uint32>(prev_vel_gen_pts + 256u, need_pos_pts / 8u));
+		}
+		else if (num_gen_bodies > 0 && num_iso_bodies == 0)
+		{
+			need_vel_gen_pts = need_pos_pts;
+			need_vel_iso_pts = 0;
+		}
+		else
+		{
+			need_vel_gen_pts = need_pos_pts;
+			need_vel_iso_pts = need_pos_pts;
+		}
+	}
+
+	sEnsureSolverBufCap(mSolverVelPoints, need_vel_gen_pts, 512u);
+	sEnsureSolverBufCap(mSolverVelPointsIso, need_vel_iso_pts, 512u);
+
+	mSolverHeaderCap = uint32(mSolverHeaders.size());
+	mSolverPointCap = (need_vel_gen_pts > 0) ? uint32(mSolverVelPoints.size()) : 0u;
+	mSolverIsoPointCap = (need_vel_iso_pts > 0) ? uint32(mSolverVelPointsIso.size()) : 0u;
+	mSolverPosPointCap = uint32(mSolverPosPoints.size());
+	mSolverHeaderCount.store(0, memory_order_relaxed);
+	mSolverPointCount.store(0, memory_order_relaxed);
+	mSolverIsoPointCount.store(0, memory_order_relaxed);
+	mSolverPosPointCount.store(0, memory_order_relaxed);
 }
 
 static JPH_INLINE float sTryGetIsoInvI(const Body &inBody, float inInvInertiaScale)
