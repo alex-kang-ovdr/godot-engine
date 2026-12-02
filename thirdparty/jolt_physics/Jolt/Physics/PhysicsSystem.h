@@ -407,10 +407,8 @@ private:
 	/// Previous frame's delta time of one sub step to allow scaling previous frame's constraint impulses
 	float						mPreviousStepDeltaTime = 0.0f;
 
-#ifdef JPH_PLATFORM_ANDROID
-	/// PlayForge P0-1: Lazy single-threaded inline job system for small active scenes (avoids MT barrier wake overhead on mobile)
+	/// PlayForge P0-1: Lazy single-threaded inline job system for small active scenes (avoids MT barrier wake overhead)
 	JobSystemSingleThreaded *	mMobileInlineJobSystem = nullptr;
-#endif
 };
 
 JPH_NAMESPACE_END

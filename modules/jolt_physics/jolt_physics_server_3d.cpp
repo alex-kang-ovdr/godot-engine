@@ -2044,8 +2044,9 @@ int64_t JoltPhysicsServer3D::batch_fill_multimesh_buffer(const int64_t *p_body_r
 	};
 
 	constexpr int64_t CHUNK_SIZE = 512;
+#ifndef ANDROID_ENABLED
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-	if (p_count >= 2048 && wtp != nullptr) {
+	if (p_count >= 4096 && wtp != nullptr) {
 		struct BatchCtx {
 			decltype(fill_range) *fn;
 			int64_t count;
@@ -2062,7 +2063,100 @@ int64_t JoltPhysicsServer3D::batch_fill_multimesh_buffer(const int64_t *p_body_r
 				},
 				&ctx, num_chunks, -1, true, SNAME("JoltBatchSync"));
 		wtp->wait_for_group_task_completion(gid);
-	} else {
+	} else
+#endif
+	{
+		fill_range(0, p_count);
+	}
+
+	return p_count;
+}
+
+int64_t JoltPhysicsServer3D::batch_fill_multimesh_buffer_scaled(const int64_t *p_body_rids, const Vector3 *p_scales, const float *p_colors_rgba, int64_t p_count, float *r_dst) const {
+	if (!p_body_rids || !r_dst || p_count <= 0) {
+		return 0;
+	}
+
+	const int64_t stride = p_colors_rgba ? 16 : 12;
+
+	auto fill_range = [&](int64_t p_start, int64_t p_end) {
+		for (int64_t i = p_start; i < p_end; ++i) {
+			const RID rid = RID::from_uint64(static_cast<uint64_t>(p_body_rids[i]));
+			JoltBody3D *body = body_owner.get_or_null(rid);
+			if (unlikely(body == nullptr)) {
+				continue;
+			}
+			const float sx = p_scales ? (float)p_scales[i].x : 1.0f;
+			const float sy = p_scales ? (float)p_scales[i].y : 1.0f;
+			const float sz = p_scales ? (float)p_scales[i].z : 1.0f;
+			float *out = r_dst + i * stride;
+			if (likely(body->in_space())) {
+				const JPH::Body *jb = body->get_jolt_body();
+				const JPH::RMat44 m = jb->GetWorldTransform();
+				const JPH::Vec3 c0 = m.GetColumn3(0);
+				const JPH::Vec3 c1 = m.GetColumn3(1);
+				const JPH::Vec3 c2 = m.GetColumn3(2);
+				const JPH::RVec3 t = m.GetTranslation();
+				out[0] = c0.GetX() * sx;
+				out[1] = c1.GetX() * sy;
+				out[2] = c2.GetX() * sz;
+				out[3] = (float)t.GetX();
+				out[4] = c0.GetY() * sx;
+				out[5] = c1.GetY() * sy;
+				out[6] = c2.GetY() * sz;
+				out[7] = (float)t.GetY();
+				out[8] = c0.GetZ() * sx;
+				out[9] = c1.GetZ() * sy;
+				out[10] = c2.GetZ() * sz;
+				out[11] = (float)t.GetZ();
+			} else {
+				const Transform3D xf = body->get_transform_scaled();
+				out[0] = (float)xf.basis.rows[0].x * sx;
+				out[1] = (float)xf.basis.rows[0].y * sy;
+				out[2] = (float)xf.basis.rows[0].z * sz;
+				out[3] = (float)xf.origin.x;
+				out[4] = (float)xf.basis.rows[1].x * sx;
+				out[5] = (float)xf.basis.rows[1].y * sy;
+				out[6] = (float)xf.basis.rows[1].z * sz;
+				out[7] = (float)xf.origin.y;
+				out[8] = (float)xf.basis.rows[2].x * sx;
+				out[9] = (float)xf.basis.rows[2].y * sy;
+				out[10] = (float)xf.basis.rows[2].z * sz;
+				out[11] = (float)xf.origin.z;
+			}
+			if (p_colors_rgba) {
+				const float *c = p_colors_rgba + i * 4;
+				out[12] = c[0];
+				out[13] = c[1];
+				out[14] = c[2];
+				out[15] = c[3];
+			}
+		}
+	};
+
+#ifndef ANDROID_ENABLED
+	constexpr int64_t CHUNK_SIZE = 512;
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	if (p_count >= 4096 && wtp != nullptr) {
+		struct BatchCtx {
+			decltype(fill_range) *fn;
+			int64_t count;
+			int64_t chunk_size;
+		} ctx{ &fill_range, p_count, CHUNK_SIZE };
+
+		const int num_chunks = (int)((p_count + CHUNK_SIZE - 1) / CHUNK_SIZE);
+		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
+				[](void *p_ud, uint32_t p_idx) {
+					const BatchCtx *c = static_cast<const BatchCtx *>(p_ud);
+					const int64_t start = (int64_t)p_idx * c->chunk_size;
+					const int64_t end = MIN(start + c->chunk_size, c->count);
+					(*c->fn)(start, end);
+				},
+				&ctx, num_chunks, -1, true, SNAME("JoltBatchSyncScaled"));
+		wtp->wait_for_group_task_completion(gid);
+	} else
+#endif
+	{
 		fill_range(0, p_count);
 	}
 

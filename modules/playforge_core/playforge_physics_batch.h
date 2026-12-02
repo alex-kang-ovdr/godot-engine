@@ -11,6 +11,7 @@ protected:
 
 public:
 	static int64_t sync_multimesh_from_bodies(RID p_multimesh, const PackedInt64Array &p_body_rids, const PackedFloat32Array &p_custom_data);
+	static int64_t sync_multimesh_from_bodies_scaled(RID p_multimesh, const PackedInt64Array &p_body_rids, const PackedVector3Array &p_scales, const PackedFloat32Array &p_colors_rgba);
 	static PackedFloat32Array cast_rays_batch(RID p_space, const PackedVector3Array &p_from, const PackedVector3Array &p_to, uint32_t p_collision_mask = 0xFFFFFFFF, bool p_collide_with_bodies = true, bool p_collide_with_areas = false);
 	static int64_t cast_rays_batch_count(RID p_space, const PackedVector3Array &p_from, const PackedVector3Array &p_to, uint32_t p_collision_mask = 0xFFFFFFFF, bool p_collide_with_bodies = true, bool p_collide_with_areas = false);
 	static void clear_cache();
