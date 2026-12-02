@@ -86,9 +86,20 @@ void JoltSpace3D::_pre_step(float p_step) {
 	const JPH::BodyID *active_rigid_bodies = physics_system->GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
 	const JPH::uint32 active_rigid_body_count = physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
 
+#ifdef ANDROID_ENABLED
+	// PlayForge platform optimization: Avoid dispatching JoltPreStep onto Godot's shared
+	// WorkerThreadPool on Android big.LITTLE devices where Cortex-A55 LITTLE cores cause
+	// 0.5-1.4ms straggler barrier stalls; running inline on the ADPF-boosted physics thread
+	// is consistently faster and jitter-free.
+	for (JPH::uint32 i = 0; i < active_rigid_body_count; i++) {
+		JPH::Body *jolt_body = lock_iface.TryGetBody(active_rigid_bodies[i]);
+		JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
+		object->pre_step(p_step);
+	}
+#else
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-	if (active_rigid_body_count >= 512 && wtp != nullptr) {
-		constexpr JPH::uint32 CHUNK_SIZE = 256;
+	if (active_rigid_body_count >= 4096 && wtp != nullptr) {
+		constexpr JPH::uint32 CHUNK_SIZE = 512;
 		struct PreStepCtx {
 			const JPH::BodyLockInterface *lock_iface;
 			const JPH::BodyID *bodies;
@@ -117,6 +128,7 @@ void JoltSpace3D::_pre_step(float p_step) {
 			object->pre_step(p_step);
 		}
 	}
+#endif
 
 	const JPH::BodyID *active_soft_bodies = physics_system->GetActiveBodiesUnsafe(JPH::EBodyType::SoftBody);
 	const JPH::uint32 active_soft_body_count = physics_system->GetNumActiveBodies(JPH::EBodyType::SoftBody);

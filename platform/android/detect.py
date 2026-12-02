@@ -168,8 +168,13 @@ def configure(env: "SConsEnvironment"):
 
     # LTO
 
-    if env["lto"] == "auto":  # LTO benefits for Android (size, performance) haven't been clearly established yet.
-        env["lto"] = "none"
+    if env["lto"] == "auto":
+        if env["target"] == "template_release" and env["arch"] == "arm64":
+            # PlayForge P0-2: Enable ThinLTO by default for Android ARM64 release templates
+            # to inline across Jolt/engine TUs and reduce libgodot_android.so footprint.
+            env["lto"] = "thin"
+        else:
+            env["lto"] = "none"
 
     if env["lto"] != "none":
         if env["lto"] == "thin":

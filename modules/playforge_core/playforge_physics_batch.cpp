@@ -18,6 +18,8 @@ extern "C" int playforge_jolt_get_thread_count();
 
 void PlayForgePhysicsBatch::_bind_methods() {
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("sync_multimesh_from_bodies", "multimesh_rid", "body_rids", "custom_data"), &PlayForgePhysicsBatch::sync_multimesh_from_bodies);
+	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("cast_rays_batch", "space_rid", "from_points", "to_points", "collision_mask", "collide_with_bodies", "collide_with_areas"), &PlayForgePhysicsBatch::cast_rays_batch, DEFVAL(0xFFFFFFFFu), DEFVAL(true), DEFVAL(false));
+	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("cast_rays_batch_count", "space_rid", "from_points", "to_points", "collision_mask", "collide_with_bodies", "collide_with_areas"), &PlayForgePhysicsBatch::cast_rays_batch_count, DEFVAL(0xFFFFFFFFu), DEFVAL(true), DEFVAL(false));
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("clear_cache"), &PlayForgePhysicsBatch::clear_cache);
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("set_jolt_gsk_mode", "mode"), &PlayForgePhysicsBatch::set_jolt_gsk_mode);
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("get_jolt_gsk_mode"), &PlayForgePhysicsBatch::get_jolt_gsk_mode);
@@ -56,6 +58,95 @@ int64_t PlayForgePhysicsBatch::sync_multimesh_from_bodies(RID p_multimesh, const
 	const int64_t written = ps->batch_fill_multimesh_buffer(rids_ptr, custom_ptr, count, dst);
 	rs->multimesh_set_buffer(p_multimesh, g_playforge_mm_buffer);
 	return written;
+}
+
+PackedFloat32Array PlayForgePhysicsBatch::cast_rays_batch(RID p_space, const PackedVector3Array &p_from, const PackedVector3Array &p_to, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas) {
+	PackedFloat32Array out;
+	if (!p_space.is_valid()) {
+		return out;
+	}
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	if (!ps) {
+		return out;
+	}
+	PhysicsDirectSpaceState3D *dss = ps->space_get_direct_state(p_space);
+	if (!dss) {
+		return out;
+	}
+	const int64_t count = MIN(p_from.size(), p_to.size());
+	if (count <= 0) {
+		return out;
+	}
+	out.resize(count * 7);
+	float *dst = out.ptrw();
+	const Vector3 *from_ptr = p_from.ptr();
+	const Vector3 *to_ptr = p_to.ptr();
+
+	PhysicsDirectSpaceState3D::RayParameters rp;
+	rp.collision_mask = p_collision_mask;
+	rp.collide_with_bodies = p_collide_with_bodies;
+	rp.collide_with_areas = p_collide_with_areas;
+	PhysicsDirectSpaceState3D::RayResult rr;
+
+	for (int64_t i = 0; i < count; ++i) {
+		rp.from = from_ptr[i];
+		rp.to = to_ptr[i];
+		float *o = dst + i * 7;
+		if (dss->intersect_ray(rp, rr)) {
+			o[0] = 1.0f;
+			o[1] = (float)rr.position.x;
+			o[2] = (float)rr.position.y;
+			o[3] = (float)rr.position.z;
+			o[4] = (float)rr.normal.x;
+			o[5] = (float)rr.normal.y;
+			o[6] = (float)rr.normal.z;
+		} else {
+			o[0] = 0.0f;
+			o[1] = 0.0f;
+			o[2] = 0.0f;
+			o[3] = 0.0f;
+			o[4] = 0.0f;
+			o[5] = 0.0f;
+			o[6] = 0.0f;
+		}
+	}
+	return out;
+}
+
+int64_t PlayForgePhysicsBatch::cast_rays_batch_count(RID p_space, const PackedVector3Array &p_from, const PackedVector3Array &p_to, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas) {
+	if (!p_space.is_valid()) {
+		return 0;
+	}
+	PhysicsServer3D *ps = PhysicsServer3D::get_singleton();
+	if (!ps) {
+		return 0;
+	}
+	PhysicsDirectSpaceState3D *dss = ps->space_get_direct_state(p_space);
+	if (!dss) {
+		return 0;
+	}
+	const int64_t count = MIN(p_from.size(), p_to.size());
+	if (count <= 0) {
+		return 0;
+	}
+	const Vector3 *from_ptr = p_from.ptr();
+	const Vector3 *to_ptr = p_to.ptr();
+
+	PhysicsDirectSpaceState3D::RayParameters rp;
+	rp.collision_mask = p_collision_mask;
+	rp.collide_with_bodies = p_collide_with_bodies;
+	rp.collide_with_areas = p_collide_with_areas;
+	PhysicsDirectSpaceState3D::RayResult rr;
+
+	int64_t hits = 0;
+	for (int64_t i = 0; i < count; ++i) {
+		rp.from = from_ptr[i];
+		rp.to = to_ptr[i];
+		if (dss->intersect_ray(rp, rr)) {
+			++hits;
+		}
+	}
+	return hits;
 }
 
 void PlayForgePhysicsBatch::clear_cache() {
