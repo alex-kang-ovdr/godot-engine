@@ -232,8 +232,13 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 
 	// PlayForge: On small active scenes (desktop & mobile), executing inline avoids MT barrier wakeup overhead.
 	const uint32 pf_total_work = num_active_rigid_bodies + mConstraintManager.GetNumConstraints();
+#ifdef JPH_PLATFORM_ANDROID
+	constexpr uint32 cPlayForgeInlineBodyLimit = 64u;
+#else
+	constexpr uint32 cPlayForgeInlineBodyLimit = 128u;
+#endif
 	if (inJobSystem->GetMaxConcurrency() > 1
-		&& num_active_rigid_bodies < 64u
+		&& num_active_rigid_bodies < cPlayForgeInlineBodyLimit
 		&& num_active_soft_bodies == 0u
 		&& mConstraintManager.GetNumConstraints() < 64u
 		&& mStepListeners.empty())

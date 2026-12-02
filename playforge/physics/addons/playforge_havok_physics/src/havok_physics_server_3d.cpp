@@ -672,6 +672,12 @@ public:
                 }
             }
             world = hk::makeRef<hknpWorld>(info);
+            // Raise material library capacity well above the 64-entry Havok default so long sessions / multi-scene runs never return invalid hknpMaterialId.
+            if (hknpMaterialLibrary* matLib = world->accessMaterialLibrary()) {
+                if (matLib->getCapacity() < 4096) {
+                    matLib->setCapacity(4096);
+                }
+            }
 
             hknpMaterial mat;
             mat.m_staticFriction = 0.6f;
@@ -705,7 +711,18 @@ public:
             mat.m_staticFriction = friction;
             mat.m_dynamicFriction = friction;
             mat.m_restitution = bounce;
-            hknpMaterialId id = world->accessMaterialLibrary()->addEntry(mat);
+            hknpMaterialLibrary* matLib = world->accessMaterialLibrary();
+            hknpMaterialId id = matLib->addEntry(mat);
+            if (!id.isValid()) {
+                int cap = matLib->getCapacity();
+                int next_cap = cap < 32768 ? std::max(cap * 2, 4096) : 65534;
+                if (next_cap > cap && matLib->setCapacity(next_cap).isSuccess()) {
+                    id = matLib->addEntry(mat);
+                }
+            }
+            if (!id.isValid()) {
+                return default_material_id;
+            }
             material_cache[key] = id;
             return id;
         }
@@ -1914,7 +1931,9 @@ private:
         auto sit = m_spaces.find(b.space_rid);
         if (sit == m_spaces.end() || !sit->second->world) return;
         hknpMaterialId mid = sit->second->get_or_create_material(b.friction, b.bounce);
-        sit->second->world->setBodyMaterial(b.hk_body_id, mid);
+        if (mid.isValid()) {
+            sit->second->world->setBodyMaterial(b.hk_body_id, mid);
+        }
     }
 
     void run_task_graph(hknpTaskGraph& taskGraph, int active_workers) {
