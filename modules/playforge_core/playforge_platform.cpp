@@ -102,8 +102,85 @@ Node *PlayForgePlatform::_find_script_path_recursive(Node *p_root, const String 
 	return nullptr;
 }
 
+bool PlayForgePlatform::is_platform_hud_enabled() const {
+	if (hud_enabled_override >= 0) {
+		return hud_enabled_override == 1;
+	}
+	if (OS::get_singleton()) {
+		List<String> all_args = OS::get_singleton()->get_cmdline_user_args();
+		for (const String &arg : OS::get_singleton()->get_cmdline_args()) {
+			all_args.push_back(arg);
+		}
+		for (const String &raw : all_args) {
+			String cleaned = raw.strip_edges().to_lower();
+			if (cleaned == "--playforge-hud=off" || cleaned == "--playforge-hud=0" || cleaned == "--playforge-platform-ui=off" || cleaned == "--playforge-platform-ui=0") {
+				return false;
+			}
+			if (cleaned == "--playforge-hud=on" || cleaned == "--playforge-hud=1" || cleaned == "--playforge-platform-ui=on" || cleaned == "--playforge-platform-ui=1") {
+				return true;
+			}
+		}
+	}
+	if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("playforge/hud/enabled")) {
+		return ProjectSettings::get_singleton()->get_setting("playforge/hud/enabled", false).booleanize();
+	}
+	return false;
+}
+
+void PlayForgePlatform::set_platform_hud_enabled(bool p_enabled) {
+	hud_enabled_override = p_enabled ? 1 : 0;
+	if (p_enabled) {
+		SceneTree *tree = SceneTree::get_singleton();
+		if (tree) {
+			_ensure_hud(tree);
+		}
+		_apply_hud_visibility(!hud_temp_hidden);
+	} else {
+		_apply_hud_visibility(false);
+	}
+}
+
+bool PlayForgePlatform::is_platform_avatar_enabled() const {
+	if (avatar_enabled_override >= 0) {
+		return avatar_enabled_override == 1;
+	}
+	if (OS::get_singleton()) {
+		List<String> all_args = OS::get_singleton()->get_cmdline_user_args();
+		for (const String &arg : OS::get_singleton()->get_cmdline_args()) {
+			all_args.push_back(arg);
+		}
+		for (const String &raw : all_args) {
+			String cleaned = raw.strip_edges().to_lower();
+			if (cleaned == "--playforge-avatar=off" || cleaned == "--playforge-avatar=0" || cleaned == "--playforge-pie-avatar=off" || cleaned == "--playforge-pie-avatar=0" || cleaned == "--playforge-platform-ui=off" || cleaned == "--playforge-platform-ui=0") {
+				return false;
+			}
+			if (cleaned == "--playforge-avatar=on" || cleaned == "--playforge-avatar=1" || cleaned == "--playforge-pie-avatar=on" || cleaned == "--playforge-pie-avatar=1" || cleaned == "--playforge-platform-ui=on" || cleaned == "--playforge-platform-ui=1") {
+				return true;
+			}
+		}
+	}
+	if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("playforge/avatar/enabled")) {
+		return ProjectSettings::get_singleton()->get_setting("playforge/avatar/enabled", false).booleanize();
+	}
+	return false;
+}
+
+void PlayForgePlatform::set_platform_avatar_enabled(bool p_enabled) {
+	avatar_enabled_override = p_enabled ? 1 : 0;
+	if (p_enabled) {
+		SceneTree *tree = SceneTree::get_singleton();
+		if (tree && tree->get_current_scene()) {
+			ensure_scene_avatar(tree->get_current_scene());
+		}
+		_apply_avatar_visibility(!avatar_temp_hidden);
+	} else {
+		_apply_avatar_visibility(false);
+		_remove_portrait_ui();
+	}
+}
+
 void PlayForgePlatform::_ensure_hud(SceneTree *p_tree) {
-	if (!p_tree || !p_tree->get_root() || Engine::get_singleton()->is_editor_hint()) {
+	if (!p_tree || !p_tree->get_root() || Engine::get_singleton()->is_editor_hint() || !is_platform_hud_enabled()) {
 		return;
 	}
 	if (hud_layer_id.is_valid() && ObjectDB::get_instance<CanvasLayer>(hud_layer_id) != nullptr) {
@@ -789,12 +866,13 @@ void PlayForgePlatform::_apply_avatar_visibility(bool p_visible) {
 }
 
 void PlayForgePlatform::_apply_hud_visibility(bool p_visible) {
+	bool effective_visible = p_visible && is_platform_hud_enabled();
 	Object::PlatformSealScope seal_scope;
 	CanvasLayer *hud = ObjectDB::get_instance<CanvasLayer>(hud_layer_id);
-	if (hud && hud->is_visible() != p_visible) {
-		hud->set_visible(p_visible);
+	if (hud && hud->is_visible() != effective_visible) {
+		hud->set_visible(effective_visible);
 	}
-	if (!p_visible && menu_open) {
+	if (!effective_visible && menu_open) {
 		set_platform_menu_open(false);
 	}
 }
@@ -1011,7 +1089,9 @@ void PlayForgePlatform::on_tree_initialized(SceneTree *p_tree) {
 				singleton->hide_last_tick_usec = OS::get_singleton()->get_ticks_usec();
 			}
 		}
-		singleton->_ensure_hud(p_tree);
+		if (singleton->is_platform_hud_enabled()) {
+			singleton->_ensure_hud(p_tree);
+		}
 		Node *avatar = singleton->get_local_avatar();
 		if (avatar) {
 			singleton->_seal_avatar_instance(avatar);
@@ -1026,8 +1106,12 @@ void PlayForgePlatform::on_tree_initialized(SceneTree *p_tree) {
 
 void PlayForgePlatform::on_scene_loaded(SceneTree *p_tree, Node *p_scene) {
 	if (singleton) {
-		singleton->_ensure_hud(p_tree);
-		singleton->ensure_scene_avatar(p_scene);
+		if (singleton->is_platform_hud_enabled()) {
+			singleton->_ensure_hud(p_tree);
+		}
+		if (singleton->is_platform_avatar_enabled()) {
+			singleton->ensure_scene_avatar(p_scene);
+		}
 		singleton->_tick_temporary_hide();
 	}
 }
@@ -1106,6 +1190,10 @@ void PlayForgePlatform::_on_leave_pressed() {
 
 void PlayForgePlatform::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_engine_sealed"), &PlayForgePlatform::is_engine_sealed);
+	ClassDB::bind_method(D_METHOD("is_platform_hud_enabled"), &PlayForgePlatform::is_platform_hud_enabled);
+	ClassDB::bind_method(D_METHOD("set_platform_hud_enabled", "enabled"), &PlayForgePlatform::set_platform_hud_enabled);
+	ClassDB::bind_method(D_METHOD("is_platform_avatar_enabled"), &PlayForgePlatform::is_platform_avatar_enabled);
+	ClassDB::bind_method(D_METHOD("set_platform_avatar_enabled", "enabled"), &PlayForgePlatform::set_platform_avatar_enabled);
 	ClassDB::bind_method(D_METHOD("is_platform_hud_active"), &PlayForgePlatform::is_platform_hud_active);
 	ClassDB::bind_method(D_METHOD("get_topbar_safe_inset"), &PlayForgePlatform::get_topbar_safe_inset);
 	ClassDB::bind_method(D_METHOD("get_local_avatar"), &PlayForgePlatform::get_local_avatar);

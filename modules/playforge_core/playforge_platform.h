@@ -20,6 +20,8 @@ class PlayForgePlatform : public Object {
 	ObjectID portrait_layer_id;
 	ObjectID portrait_ui_id;
 	bool menu_open = false;
+	int hud_enabled_override = -1; // -1=auto (default OFF unless CLI/ProjectSettings opt-in), 0=OFF, 1=ON
+	int avatar_enabled_override = -1; // -1=auto (default OFF unless CLI/ProjectSettings opt-in), 0=OFF, 1=ON
 	int presentation_mode = 0; // 0=WORLD_3D, 1=PORTRAIT_UPPER_BODY, 2=PORTRAIT_FULL_BODY, 3=WORLD_3D_WITH_PORTRAIT
 	int portrait_framing = 0; // 0=UPPER_BODY, 1=FULL_BODY
 	int portrait_corner = 0; // 0=BOTTOM_LEFT, 1=TOP_RIGHT, 2=BOTTOM_RIGHT, 3=TOP_LEFT_BELOW_HUD, 4=CUSTOM
@@ -76,6 +78,10 @@ public:
 	static void on_scene_loaded(SceneTree *p_tree, Node *p_scene);
 
 	bool is_engine_sealed() const { return true; }
+	bool is_platform_hud_enabled() const;
+	void set_platform_hud_enabled(bool p_enabled);
+	bool is_platform_avatar_enabled() const;
+	void set_platform_avatar_enabled(bool p_enabled);
 	bool is_platform_hud_active() const;
 	Rect2 get_topbar_safe_inset() const { return topbar_safe_inset; }
 	Node *get_local_avatar() const;
