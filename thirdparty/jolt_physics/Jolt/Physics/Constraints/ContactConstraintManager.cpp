@@ -1014,13 +1014,15 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 
 	bool simd_active = false;
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
-	// Stage 8B / Stage 9D: Prepare persistent 8-wide AVX2 / 4-wide ARM64 NEON AoSoA batch buffers
-	// Mathematical upper bound: every SIMD group consumes exactly cPlayForgeSimdWidth constraints,
-	// so total (iso + gen) SIMD groups across all splits is strictly <= n / cPlayForgeSimdWidth.
+	// Stage 8B / Stage 9D / P3: Prepare persistent 8-wide AVX2 / 4-wide ARM64 NEON AoSoA batch buffers.
+	// Every SIMD group consumes at least min(4, cPlayForgeSimdWidth) constraints (full cPlayForgeSimdWidth
+	// for LargeIslandSplitter splits, >=4 padded lanes for greedy-colored non-split small/medium islands).
 	if (mUseSolverBodies && (stage8_flags & 8) != 0 && n >= cPlayForgeSimdWidth)
 	{
 		simd_active = true;
-		const uint32 max_simd_batches = n / cPlayForgeSimdWidth;
+		const uint32 full_batches = n / cPlayForgeSimdWidth;
+		const uint32 partial_headroom = (cPlayForgeSimdWidth > 4u) ? min<uint32>((n / 4u) - full_batches, 128u) : 0u;
+		const uint32 max_simd_batches = full_batches + partial_headroom + 1u;
 		const uint32 need_descs = max_simd_batches + 1u;
 		const uint32 need_rem = n;
 
@@ -1030,7 +1032,7 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 		const bool need_iso_simd = want_iso && (num_iso_bodies > 0 || prev_simd_iso_batches > 0);
 		if (need_iso_simd)
 		{
-			const uint32 need_iso_pts = min<uint32>(total_pts, max_simd_batches * MaxContactPoints);
+			const uint32 need_iso_pts = min<uint32>(total_pts + MaxContactPoints, max_simd_batches * MaxContactPoints);
 			sEnsureSolverBufCap(mSimdIsoBatches, max_simd_batches, 64u);
 			sEnsureSolverBufCap(mSimdIsoPoints, need_iso_pts, 256u);
 			mSimdIsoBatchCap = uint32(mSimdIsoBatches.size());
@@ -1040,7 +1042,7 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 		const bool need_gen_simd = (!want_iso) || (num_gen_bodies > 0) || (prev_simd_gen_batches > 0);
 		if (need_gen_simd)
 		{
-			const uint32 need_gen_pts = min<uint32>(total_pts, max_simd_batches * MaxContactPoints);
+			const uint32 need_gen_pts = min<uint32>(total_pts + MaxContactPoints, max_simd_batches * MaxContactPoints);
 			sEnsureSolverBufCap(mSimdGenBatches, max_simd_batches, 64u);
 			sEnsureSolverBufCap(mSimdGenPoints, need_gen_pts, 256u);
 			mSimdGenBatchCap = uint32(mSimdGenBatches.size());
@@ -3185,14 +3187,21 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 	const SolverBodyVel *sb_all_ws = use_sb ? mSolverBodies.data() : nullptr;
 
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
-	// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA packing & warm-start for body-disjoint parallel splits
+	// Stage 8B / Stage 9D / P3: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA packing & warm-start for
+	// both LargeIslandSplitter body-disjoint splits AND greedy-colored non-split small/medium islands (count 16..256).
 	constexpr uint32 cSimdW = cPlayForgeSimdWidth;
-	constexpr uint32 cMaxSimdGroups = 64u / cSimdW;
-	if (inIsBodyDisjoint && count >= cSimdW && count <= 64 && use_sb
+	constexpr uint32 cMinPartialLanes = (cSimdW >= 8u) ? 4u : cSimdW;
+	constexpr uint32 cMaxSimdCount = 256u;
+	constexpr uint32 cMaxSimdGroups = cMaxSimdCount / cMinPartialLanes;
+	constexpr uint16 cSimdPadLane = 0xFFFFu;
+	if (((inIsBodyDisjoint && count >= cSimdW) || (!inIsBodyDisjoint && count >= 16u))
+		&& count <= cMaxSimdCount && use_sb
 		&& (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 16) != 0
 		&& (stage8_flags & 8) != 0 && mSimdDescCap > 0 && mSolverHeaderCap > 0)
 	{
-		uint8 iso34[64], iso12[64], iso_stat[64], gen34[64], gen12[64], rem_k[64];
+		uint16 iso34[cMaxSimdCount], iso12[cMaxSimdCount], iso_stat[cMaxSimdCount], gen34[cMaxSimdCount], gen12[cMaxSimdCount], rem_k[cMaxSimdCount];
+		uint32 k_b1[cMaxSimdCount], k_b2[cMaxSimdCount];
+		uint8 k_np[cMaxSimdCount];
 		uint32 n_iso34 = 0, n_iso12 = 0, n_iso_stat = 0, n_gen34 = 0, n_gen12 = 0, n_rem = 0;
 		uint32 batch_pos_pts = 0;
 		bool any_inactive_simd = false;
@@ -3203,6 +3212,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				PlayForgePrefetch(&mConstraints[inConstraintIdxBegin[k + 2]]);
 			const ContactConstraint &src = mConstraints[inConstraintIdxBegin[k]];
 			const uint32 np = uint32(src.mContactPoints.size());
+			k_np[k] = uint8(np);
 			batch_pos_pts += np;
 
 			const Body *b1 = src.mBody1;
@@ -3233,6 +3243,8 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 
 			const uint32 b1_idx = (mt1 != EMotionType::Static) ? b1->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
 			const uint32 b2_idx = (mt2 != EMotionType::Static) ? b2->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+			k_b1[k] = b1_idx;
+			k_b2[k] = b2_idx;
 			if ((mt1 != EMotionType::Static && b1_idx == Body::cInactiveIndex)
 				|| (mt2 != EMotionType::Static && b2_idx == Body::cInactiveIndex))
 			{
@@ -3242,7 +3254,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 
 			if (!simd_ok)
 			{
-				rem_k[n_rem++] = uint8(k);
+				rem_k[n_rem++] = uint16(k);
 			}
 			else
 			{
@@ -3250,79 +3262,218 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				const bool ok_iso2 = (mt2 == EMotionType::Static) || (src.mInvInertiaScale2 == 1.0f && sb_all_ws[b2_idx].mIsoInvI > 0.0f);
 				if (allow_iso && ok_iso1 && ok_iso2)
 				{
-					if (mt2 == EMotionType::Static) iso_stat[n_iso_stat++] = uint8(k);
-					else if (np >= 3) iso34[n_iso34++] = uint8(k);
-					else iso12[n_iso12++] = uint8(k);
+					if (mt2 == EMotionType::Static) iso_stat[n_iso_stat++] = uint16(k);
+					else if (np >= 3) iso34[n_iso34++] = uint16(k);
+					else iso12[n_iso12++] = uint16(k);
 				}
 				else
 				{
-					if (np >= 3) gen34[n_gen34++] = uint8(k);
-					else gen12[n_gen12++] = uint8(k);
+					if (np >= 3) gen34[n_gen34++] = uint16(k);
+					else gen12[n_gen12++] = uint16(k);
 				}
 			}
 		}
 
-		// Form full cSimdW-lane groups (bucketed by point count so 1-2 pt contacts don't pay 4-pt loop cost)
-		uint8 iso_groups[cMaxSimdGroups][cSimdW];
+		// Form body-disjoint SIMD groups (either direct bucketing when already disjoint, or O(count) greedy coloring)
+		uint16 iso_groups[cMaxSimdGroups][cSimdW];
 		uint8 iso_group_max_np[cMaxSimdGroups];
 		uint32 n_iso_groups = 0;
 		uint32 iso_pts_needed = 0;
 
-		uint8 gen_groups[cMaxSimdGroups][cSimdW];
+		uint16 gen_groups[cMaxSimdGroups][cSimdW];
 		uint8 gen_group_max_np[cMaxSimdGroups];
 		uint32 n_gen_groups = 0;
 		uint32 gen_pts_needed = 0;
+		uint32 simd_covered = 0;
 
-		auto emit_groups = [&](const uint8 *arr, uint32 n, uint32 &consumed, uint8 groups[][cSimdW], uint8 group_np[], uint32 &n_groups, uint32 &pts_needed)
+		if (inIsBodyDisjoint)
 		{
-			consumed = 0;
-			while (consumed + cSimdW <= n)
+			auto emit_groups = [&](const uint16 *arr, uint32 n, uint32 &consumed, uint16 groups[][cSimdW], uint8 group_np[], uint32 &n_groups, uint32 &pts_needed)
 			{
-				uint8 max_np = 1;
-				for (uint32 lane = 0; lane < cSimdW; ++lane)
+				consumed = 0;
+				while (consumed + cSimdW <= n)
 				{
-					const uint8 k = arr[consumed + lane];
-					groups[n_groups][lane] = k;
-					const uint8 np = uint8(mConstraints[inConstraintIdxBegin[k]].mContactPoints.size());
-					if (np > max_np) max_np = np;
+					uint8 max_np = 1;
+					for (uint32 lane = 0; lane < cSimdW; ++lane)
+					{
+						const uint16 k = arr[consumed + lane];
+						groups[n_groups][lane] = k;
+						if (k_np[k] > max_np) max_np = k_np[k];
+					}
+					group_np[n_groups] = max_np;
+					pts_needed += max_np;
+					++n_groups;
+					consumed += cSimdW;
+					simd_covered += cSimdW;
 				}
-				group_np[n_groups] = max_np;
-				pts_needed += max_np;
-				++n_groups;
-				consumed += cSimdW;
+			};
+
+			uint32 c_iso34 = 0, c_iso12 = 0, c_iso_stat = 0, c_gen34 = 0, c_gen12 = 0;
+			emit_groups(iso_stat, n_iso_stat, c_iso_stat, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
+			emit_groups(iso34, n_iso34, c_iso34, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
+			emit_groups(iso12, n_iso12, c_iso12, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
+
+			// Combine leftover iso_stat + iso34 + iso12 into iso groups if >= cSimdW
+			uint16 iso_left[3u * cSimdW];
+			uint32 n_iso_left = 0;
+			for (uint32 i = c_iso_stat; i < n_iso_stat; ++i) iso_left[n_iso_left++] = iso_stat[i];
+			for (uint32 i = c_iso34; i < n_iso34; ++i) iso_left[n_iso_left++] = iso34[i];
+			for (uint32 i = c_iso12; i < n_iso12; ++i) iso_left[n_iso_left++] = iso12[i];
+			uint32 c_iso_left = 0;
+			emit_groups(iso_left, n_iso_left, c_iso_left, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
+
+			emit_groups(gen34, n_gen34, c_gen34, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
+			emit_groups(gen12, n_gen12, c_gen12, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
+
+			// Combine leftover gen34 + gen12 + remaining iso_left into gen groups if >= cSimdW
+			uint16 gen_left[3u * cSimdW];
+			uint32 n_gen_left = 0;
+			for (uint32 i = c_gen34; i < n_gen34; ++i) gen_left[n_gen_left++] = gen34[i];
+			for (uint32 i = c_gen12; i < n_gen12; ++i) gen_left[n_gen_left++] = gen12[i];
+			for (uint32 i = c_iso_left; i < n_iso_left; ++i) gen_left[n_gen_left++] = iso_left[i];
+			uint32 c_gen_left = 0;
+			emit_groups(gen_left, n_gen_left, c_gen_left, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
+
+			for (uint32 i = c_gen_left; i < n_gen_left; ++i)
+				rem_k[n_rem++] = gen_left[i];
+		}
+		else
+		{
+			// Greedy O(count) body-disjoint batch colorer for non-split small/medium islands.
+			// Static bodies (Body::cInactiveIndex) never conflict; dynamic bodies are strictly unique per SIMD batch.
+			constexpr uint32 cMaxOpen = 24u;
+			struct SimdColorSlot
+			{
+				uint32 bodies[2u * cSimdW];
+				uint16 k_idx[cSimdW];
+				uint8 lane_cnt;
+				uint8 n_bodies;
+				uint8 max_np;
+			};
+			SimdColorSlot slots[cMaxOpen];
+
+			auto color_stream = [&](const uint16 * const *lists, const uint32 *lens, uint32 n_lists,
+				uint16 groups[][cSimdW], uint8 group_np[], uint32 &n_groups, uint32 &pts_needed,
+				uint16 *leftover_out, uint32 &n_leftover_out)
+			{
+				uint32 n_open = 0;
+				for (uint32 li = 0; li < n_lists; ++li)
+				{
+					const uint16 *arr = lists[li];
+					const uint32 len = lens[li];
+					for (uint32 idx = 0; idx < len; ++idx)
+					{
+						const uint16 k = arr[idx];
+						const uint32 b1 = k_b1[k];
+						const uint32 b2 = k_b2[k];
+						const uint8 np = k_np[k];
+
+						uint32 chosen = cMaxOpen;
+						for (uint32 s = 0; s < n_open; ++s)
+						{
+							const SimdColorSlot &sl = slots[s];
+							bool conflict = false;
+							const uint32 nb = sl.n_bodies;
+							for (uint32 j = 0; j < nb; ++j)
+							{
+								const uint32 sb = sl.bodies[j];
+								if (sb == b1 || sb == b2)
+								{
+									conflict = true;
+									break;
+								}
+							}
+							if (!conflict)
+							{
+								chosen = s;
+								break;
+							}
+						}
+
+						if (chosen < n_open)
+						{
+							SimdColorSlot &sl = slots[chosen];
+							sl.k_idx[sl.lane_cnt++] = k;
+							if (b1 != Body::cInactiveIndex) sl.bodies[sl.n_bodies++] = b1;
+							if (b2 != Body::cInactiveIndex) sl.bodies[sl.n_bodies++] = b2;
+							if (np > sl.max_np) sl.max_np = np;
+							if (sl.lane_cnt == cSimdW)
+							{
+								for (uint32 lane = 0; lane < cSimdW; ++lane)
+									groups[n_groups][lane] = sl.k_idx[lane];
+								group_np[n_groups] = sl.max_np;
+								pts_needed += sl.max_np;
+								++n_groups;
+								simd_covered += cSimdW;
+								slots[chosen] = slots[--n_open];
+							}
+						}
+						else if (n_open < cMaxOpen)
+						{
+							SimdColorSlot &sl = slots[n_open++];
+							sl.k_idx[0] = k;
+							sl.lane_cnt = 1;
+							sl.n_bodies = 0;
+							if (b1 != Body::cInactiveIndex) sl.bodies[sl.n_bodies++] = b1;
+							if (b2 != Body::cInactiveIndex) sl.bodies[sl.n_bodies++] = b2;
+							sl.max_np = np;
+						}
+						else
+						{
+							leftover_out[n_leftover_out++] = k;
+						}
+					}
+				}
+
+				for (uint32 s = 0; s < n_open; ++s)
+				{
+					const SimdColorSlot &sl = slots[s];
+					if (sl.lane_cnt >= cMinPartialLanes)
+					{
+						for (uint32 lane = 0; lane < sl.lane_cnt; ++lane)
+							groups[n_groups][lane] = sl.k_idx[lane];
+						for (uint32 lane = sl.lane_cnt; lane < cSimdW; ++lane)
+							groups[n_groups][lane] = cSimdPadLane;
+						group_np[n_groups] = sl.max_np;
+						pts_needed += sl.max_np;
+						++n_groups;
+						simd_covered += sl.lane_cnt;
+					}
+					else
+					{
+						for (uint32 lane = 0; lane < sl.lane_cnt; ++lane)
+							leftover_out[n_leftover_out++] = sl.k_idx[lane];
+					}
+				}
+			};
+
+			uint16 iso_leftover[cMaxSimdCount];
+			uint32 n_iso_leftover = 0;
+			if (n_iso_stat + n_iso34 + n_iso12 > 0)
+			{
+				const uint16 *iso_lists[3] = { iso_stat, iso34, iso12 };
+				const uint32 iso_lens[3] = { n_iso_stat, n_iso34, n_iso12 };
+				color_stream(iso_lists, iso_lens, 3u, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed, iso_leftover, n_iso_leftover);
 			}
-		};
 
-		uint32 c_iso34 = 0, c_iso12 = 0, c_iso_stat = 0, c_gen34 = 0, c_gen12 = 0;
-		emit_groups(iso_stat, n_iso_stat, c_iso_stat, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
-		emit_groups(iso34, n_iso34, c_iso34, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
-		emit_groups(iso12, n_iso12, c_iso12, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
+			if (n_gen34 + n_gen12 > 0)
+			{
+				const uint16 *gen_lists[3] = { gen34, gen12, iso_leftover };
+				const uint32 gen_lens[3] = { n_gen34, n_gen12, n_iso_leftover };
+				color_stream(gen_lists, gen_lens, 3u, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed, rem_k, n_rem);
+			}
+			else
+			{
+				for (uint32 i = 0; i < n_iso_leftover; ++i)
+					rem_k[n_rem++] = iso_leftover[i];
+			}
+		}
 
-		// Combine leftover iso_stat + iso34 + iso12 into iso groups if >= cSimdW
-		uint8 iso_left[3u * cSimdW];
-		uint32 n_iso_left = 0;
-		for (uint32 i = c_iso_stat; i < n_iso_stat; ++i) iso_left[n_iso_left++] = iso_stat[i];
-		for (uint32 i = c_iso34; i < n_iso34; ++i) iso_left[n_iso_left++] = iso34[i];
-		for (uint32 i = c_iso12; i < n_iso12; ++i) iso_left[n_iso_left++] = iso12[i];
-		uint32 c_iso_left = 0;
-		emit_groups(iso_left, n_iso_left, c_iso_left, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
+		// On non-split islands, only commit to SIMD if coloring achieved meaningful coverage (>= 50% of contacts)
+		const bool simd_worthwhile = inIsBodyDisjoint ? (n_iso_groups + n_gen_groups > 0)
+			: (n_iso_groups + n_gen_groups > 0 && simd_covered * 2u >= count);
 
-		emit_groups(gen34, n_gen34, c_gen34, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
-		emit_groups(gen12, n_gen12, c_gen12, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
-
-		// Combine leftover gen34 + gen12 + remaining iso_left into gen groups if >= cSimdW
-		uint8 gen_left[3u * cSimdW];
-		uint32 n_gen_left = 0;
-		for (uint32 i = c_gen34; i < n_gen34; ++i) gen_left[n_gen_left++] = gen34[i];
-		for (uint32 i = c_gen12; i < n_gen12; ++i) gen_left[n_gen_left++] = gen12[i];
-		for (uint32 i = c_iso_left; i < n_iso_left; ++i) gen_left[n_gen_left++] = iso_left[i];
-		uint32 c_gen_left = 0;
-		emit_groups(gen_left, n_gen_left, c_gen_left, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
-
-		for (uint32 i = c_gen_left; i < n_gen_left; ++i)
-			rem_k[n_rem++] = gen_left[i];
-
-		if (!any_inactive_simd && n_iso_groups + n_gen_groups > 0)
+		if (!any_inactive_simd && simd_worthwhile)
 		{
 			uint32 rem_vel_pts = 0;
 			for (uint32 r = 0; r < n_rem; ++r)
@@ -3348,7 +3499,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				SolverVelHeader *hdr_out = mSolverHeaders.data() + hdr_base;
 				SolverPosHeader *pos_hdr_out = mSolverPosHeaders.data() + hdr_base;
 				SolverPosPoint *pos_out = mSolverPosPoints.data() + pos_base;
-				uint32 orig_idx[64];
+				uint32 orig_idx[cMaxSimdCount];
 				uint32 pos_cur = pos_base;
 
 				// 1. Populate SolverVelHeader (position-solve fields), SolverPosHeader, SolverPosPoint & tag indices
@@ -3429,7 +3580,12 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 						bool all_full = true;
 						for (uint32 lane = 0; lane < cSimdW; ++lane)
 						{
-							const uint32 k = iso_groups[g][lane];
+							const uint16 k = iso_groups[g][lane];
+							if (k == cSimdPadLane)
+							{
+								all_full = false;
+								break;
+							}
 							const ContactConstraint &src = mConstraints[orig_idx[k]];
 							const SolverVelHeader &hdr = hdr_out[k];
 							if (hdr.mMotionPairType != 0 || uint32(src.mContactPoints.size()) != max_np || src.mCombinedFriction <= 0.0f)
@@ -3445,7 +3601,22 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 
 					for (uint32 lane = 0; lane < cSimdW; ++lane)
 					{
-						const uint32 k = iso_groups[g][lane];
+						const uint16 k = iso_groups[g][lane];
+						if (k == cSimdPadLane)
+						{
+							batch.hdrIdx[lane] = 0xFFFFFFFFu;
+							batch.bodyIdx1[lane] = dummy_static_idx;
+							batch.bodyIdx2[lane] = dummy_static_idx;
+							batch.invM1[lane] = 0.0f;
+							batch.invM2[lane] = 0.0f;
+							batch.invI1[lane] = 0.0f;
+							batch.invI2[lane] = 0.0f;
+							batch.mu[lane] = 0.0f;
+							batch.nx[lane] = 0.0f; batch.ny[lane] = 0.0f; batch.nz[lane] = 0.0f;
+							batch.t1x[lane] = 0.0f; batch.t1y[lane] = 0.0f; batch.t1z[lane] = 0.0f;
+							batch.t2x[lane] = 0.0f; batch.t2y[lane] = 0.0f; batch.t2z[lane] = 0.0f;
+							continue;
+						}
 						const ContactConstraint &src = mConstraints[orig_idx[k]];
 						const SolverVelHeader &hdr = hdr_out[k];
 						batch.hdrIdx[lane] = hdr_base + k;
@@ -3546,7 +3717,20 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 
 					for (uint32 lane = 0; lane < cSimdW; ++lane)
 					{
-						const uint32 k = gen_groups[g][lane];
+						const uint16 k = gen_groups[g][lane];
+						if (k == cSimdPadLane)
+						{
+							batch.hdrIdx[lane] = 0xFFFFFFFFu;
+							batch.bodyIdx1[lane] = dummy_static_idx;
+							batch.bodyIdx2[lane] = dummy_static_idx;
+							batch.invM1[lane] = 0.0f;
+							batch.invM2[lane] = 0.0f;
+							batch.mu[lane] = 0.0f;
+							batch.nx[lane] = 0.0f; batch.ny[lane] = 0.0f; batch.nz[lane] = 0.0f;
+							batch.t1x[lane] = 0.0f; batch.t1y[lane] = 0.0f; batch.t1z[lane] = 0.0f;
+							batch.t2x[lane] = 0.0f; batch.t2y[lane] = 0.0f; batch.t2z[lane] = 0.0f;
+							continue;
+						}
 						const ContactConstraint &src = mConstraints[orig_idx[k]];
 						const SolverVelHeader &hdr = hdr_out[k];
 						batch.hdrIdx[lane] = hdr_base + k;
@@ -4997,6 +5181,8 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 				for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
 				{
 					const uint32 hdr_idx = batch.hdrIdx[lane];
+					if (hdr_idx == 0xFFFFFFFFu)
+						continue;
 					const uint32 np = hdr_all[hdr_idx].mNumPoints;
 					const SolverPosPoint *pp = pp_all + pos_hdr_all[hdr_idx].mFirstPosPoint;
 					for (uint32 i = 0; i < np; ++i)
@@ -5018,6 +5204,8 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 				for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
 				{
 					const uint32 hdr_idx = batch.hdrIdx[lane];
+					if (hdr_idx == 0xFFFFFFFFu)
+						continue;
 					const uint32 np = hdr_all[hdr_idx].mNumPoints;
 					const SolverPosPoint *pp = pp_all + pos_hdr_all[hdr_idx].mFirstPosPoint;
 					for (uint32 i = 0; i < np; ++i)

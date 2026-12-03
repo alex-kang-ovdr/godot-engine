@@ -165,6 +165,7 @@ private:
 
 	std::unique_ptr<JPH::TempAllocatorImplWithMallocFallback> mTempAllocator;
 	std::unique_ptr<JPH::JobSystem> mJobSystem;
+	std::unique_ptr<JPH::JobSystem> mMedJobSystem;
 	std::unique_ptr<BroadPhaseLayerInterfaceImpl> mBpLayerInterface;
 	std::unique_ptr<ObjectVsBroadPhaseLayerFilterImpl> mObjVsBpFilter;
 	std::unique_ptr<ObjectLayerPairFilterImpl> mObjPairFilter;

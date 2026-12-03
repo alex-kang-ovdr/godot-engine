@@ -685,12 +685,18 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 	mPhysicsSystem->SetPhysicsSettings(settings);
 
 	mPhysicsSystem->SetGravity(JPH::Vec3(0.0f, -10.0f, 0.0f));
+#ifdef PB_JOLT_FORGE
+	// Built-in inlined min() friction/restitution combiner (zero indirect function-pointer call per contact)
+	mPhysicsSystem->SetCombineFrictionMin();
+	mPhysicsSystem->SetCombineRestitutionMin();
+#else
 	mPhysicsSystem->SetCombineFriction([](const JPH::Body& b1, const JPH::SubShapeID&, const JPH::Body& b2, const JPH::SubShapeID&) {
 		return std::min(b1.GetFriction(), b2.GetFriction());
 	});
 	mPhysicsSystem->SetCombineRestitution([](const JPH::Body& b1, const JPH::SubShapeID&, const JPH::Body& b2, const JPH::SubShapeID&) {
 		return std::min(b1.GetRestitution(), b2.GetRestitution());
 	});
+#endif
 }
 
 pbJoltWorld::~pbJoltWorld(void)
@@ -770,6 +776,7 @@ pbJoltWorld::~pbJoltWorld(void)
 	mPhysicsSystem.reset();
 	mContactRecorder.reset();
 	mGroupFilter = nullptr;
+	mMedJobSystem.reset();
 	mJobSystem.reset();
 	mTempAllocator.reset();
 }
@@ -1209,12 +1216,10 @@ void pbJoltWorld::castRay(pbWorldRayCastResult& out, const pbVector& p, const pb
 		const JPH::RVec3 hitPosJ = ray.GetPointOnRay(hit.mFraction);
 		out.mHitPosition = pbVector(static_cast<float>(hitPosJ.GetX()), static_cast<float>(hitPosJ.GetY()), static_cast<float>(hitPosJ.GetZ()));
 
-		JPH::BodyLockRead lock(mPhysicsSystem->GetBodyLockInterfaceNoLock(), hit.mBodyID);
-		if (lock.Succeeded())
+		if (const JPH::Body* b = mPhysicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(hit.mBodyID))
 		{
-			const JPH::Body& b = lock.GetBody();
-			out.mpBody = reinterpret_cast<pbBody*>(b.GetUserData());
-			out.mHitNormal = fromJphVec(b.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
+			out.mpBody = reinterpret_cast<pbBody*>(b->GetUserData());
+			out.mHitNormal = fromJphVec(b->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
 		}
 	}
 }
@@ -1257,7 +1262,22 @@ void pbJoltWorld::step(float dt)
 		ps->update(dt, this);
 	}
 
-	mPhysicsSystem->Update(dt, 1, mTempAllocator.get(), mJobSystem.get());
+	JPH::JobSystem* activeJobSystem = mJobSystem.get();
+#ifdef PB_JOLT_FORGE
+	// Avoid waking 11+ worker threads across CCDs on medium scenes (128..1499 active bodies):
+	// reuse a dedicated 4-thread (3-worker) pool so L1/L2 cache lines stay localized.
+	if (mThreadCount > 4)
+	{
+		const JPH::uint32 numActive = mPhysicsSystem->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+		if (numActive >= 128u && numActive < 1500u)
+		{
+			if (!mMedJobSystem)
+				mMedJobSystem = std::make_unique<JPH::JobSystemThreadPool>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, 3);
+			activeJobSystem = mMedJobSystem.get();
+		}
+	}
+#endif
+	mPhysicsSystem->Update(dt, 1, mTempAllocator.get(), activeJobSystem);
 #ifdef PB_JOLT_FORGE
 	if (JPH::g_playforge_jolt_profile.load(std::memory_order_relaxed))
 	{

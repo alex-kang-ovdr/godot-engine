@@ -159,4 +159,59 @@ JPH_INLINE Vec4 RayTriangle4(Vec3Arg inOrigin, Vec3Arg inDirection, Vec4Arg inV0
 	return Vec4::sSelect(t / det, Vec4::sReplicate(FLT_MAX), no_intersection);
 }
 
+/// PlayForge: Closest-aware 4-wide SOA ray-triangle test.
+/// Early-outs BEFORE e2.q dot and BEFORE vector fdiv when all 4 lanes fail (v < 0 || u + v > det) or (t >= closest * det).
+JPH_INLINE Vec4 RayTriangle4Closest(Vec3Arg inOrigin, Vec3Arg inDirection, Vec4Arg inV0X, Vec4Arg inV0Y, Vec4Arg inV0Z, Vec4Arg inV1X, Vec4Arg inV1Y, Vec4Arg inV1Z, Vec4Arg inV2X, Vec4Arg inV2Y, Vec4Arg inV2Z, Vec4Arg inClosest)
+{
+	const Vec4 epsilon = Vec4::sReplicate(1.0e-12f);
+	const Vec4 zero = Vec4::sZero();
+
+	const Vec4 e1x = inV1X - inV0X;
+	const Vec4 e1y = inV1Y - inV0Y;
+	const Vec4 e1z = inV1Z - inV0Z;
+	const Vec4 e2x = inV2X - inV0X;
+	const Vec4 e2y = inV2Y - inV0Y;
+	const Vec4 e2z = inV2Z - inV0Z;
+
+	const Vec4 dx = inDirection.SplatX();
+	const Vec4 dy = inDirection.SplatY();
+	const Vec4 dz = inDirection.SplatZ();
+
+	const Vec4 px = dy * e2z - dz * e2y;
+	const Vec4 py = dz * e2x - dx * e2z;
+	const Vec4 pz = dx * e2y - dy * e2x;
+
+	Vec4 det = e1x * px + e1y * py + e1z * pz;
+	const Vec4 det_sign = Vec4::sAnd(det, UVec4::sReplicate(0x80000000).ReinterpretAsFloat());
+	det = Vec4::sXor(det, det_sign);
+
+	const UVec4 det_near_zero = Vec4::sLess(det, epsilon);
+	det = Vec4::sSelect(det, Vec4::sOne(), det_near_zero);
+
+	const Vec4 sx = inOrigin.SplatX() - inV0X;
+	const Vec4 sy = inOrigin.SplatY() - inV0Y;
+	const Vec4 sz = inOrigin.SplatZ() - inV0Z;
+
+	const Vec4 u = Vec4::sXor(sx * px + sy * py + sz * pz, det_sign);
+	const UVec4 u_miss = UVec4::sOr(det_near_zero, UVec4::sOr(Vec4::sLess(u, zero), Vec4::sGreater(u, det)));
+	if (u_miss.TestAllTrue())
+		return Vec4::sReplicate(FLT_MAX);
+
+	const Vec4 qx = sy * e1z - sz * e1y;
+	const Vec4 qy = sz * e1x - sx * e1z;
+	const Vec4 qz = sx * e1y - sy * e1x;
+
+	const Vec4 v = Vec4::sXor(dx * qx + dy * qy + dz * qz, det_sign);
+	const UVec4 uv_miss = UVec4::sOr(u_miss, UVec4::sOr(Vec4::sLess(v, zero), Vec4::sGreater(u + v, det)));
+	if (uv_miss.TestAllTrue())
+		return Vec4::sReplicate(FLT_MAX);
+
+	const Vec4 t = Vec4::sXor(e2x * qx + e2y * qy + e2z * qz, det_sign);
+	const UVec4 no_intersection = UVec4::sOr(uv_miss, UVec4::sOr(Vec4::sLess(t, zero), Vec4::sGreaterOrEqual(t, inClosest * det)));
+	if (no_intersection.TestAllTrue())
+		return Vec4::sReplicate(FLT_MAX);
+
+	return Vec4::sSelect(t / det, Vec4::sReplicate(FLT_MAX), no_intersection);
+}
+
 JPH_NAMESPACE_END

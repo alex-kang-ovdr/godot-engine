@@ -67,6 +67,23 @@ JPH_INLINE float RayAABox(Vec3Arg inOrigin, const RayInvDirection &inInvDirectio
 	return Vec3::sSelect(t_min, flt_max, no_intersection).GetX();
 }
 
+/// PlayForge: Precomputed non-parallel 4-AABB ray intersection (hoists invdir / -origin*invdir splats out of BVH node loop)
+JPH_INLINE Vec4 RayAABox4Precomputed(Vec4Arg inInvDirX, Vec4Arg inInvDirY, Vec4Arg inInvDirZ, Vec4Arg inNegOrgInvX, Vec4Arg inNegOrgInvY, Vec4Arg inNegOrgInvZ, Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ)
+{
+	const Vec4 t1x = Vec4::sFusedMultiplyAdd(inBoundsMinX, inInvDirX, inNegOrgInvX);
+	const Vec4 t1y = Vec4::sFusedMultiplyAdd(inBoundsMinY, inInvDirY, inNegOrgInvY);
+	const Vec4 t1z = Vec4::sFusedMultiplyAdd(inBoundsMinZ, inInvDirZ, inNegOrgInvZ);
+	const Vec4 t2x = Vec4::sFusedMultiplyAdd(inBoundsMaxX, inInvDirX, inNegOrgInvX);
+	const Vec4 t2y = Vec4::sFusedMultiplyAdd(inBoundsMaxY, inInvDirY, inNegOrgInvY);
+	const Vec4 t2z = Vec4::sFusedMultiplyAdd(inBoundsMaxZ, inInvDirZ, inNegOrgInvZ);
+
+	const Vec4 t_min = Vec4::sMax(Vec4::sMax(Vec4::sMin(t1x, t2x), Vec4::sMin(t1y, t2y)), Vec4::sMin(t1z, t2z));
+	const Vec4 t_max = Vec4::sMin(Vec4::sMin(Vec4::sMax(t1x, t2x), Vec4::sMax(t1y, t2y)), Vec4::sMax(t1z, t2z));
+	const UVec4 no_intersection = UVec4::sOr(Vec4::sGreater(t_min, t_max), Vec4::sLess(t_max, Vec4::sZero()));
+	const UVec4 bounds_invalid = UVec4::sOr(UVec4::sOr(Vec4::sGreater(inBoundsMinX, inBoundsMaxX), Vec4::sGreater(inBoundsMinY, inBoundsMaxY)), Vec4::sGreater(inBoundsMinZ, inBoundsMaxZ));
+	return Vec4::sSelect(t_min, Vec4::sReplicate(FLT_MAX), UVec4::sOr(no_intersection, bounds_invalid));
+}
+
 /// Intersect 4 AABBs with ray, returns minimal distance along ray or FLT_MAX if no hit
 /// Note: Can return negative value if ray starts in box
 JPH_INLINE Vec4 RayAABox4(Vec3Arg inOrigin, const RayInvDirection &inInvDirection, Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ)
