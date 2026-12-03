@@ -202,6 +202,9 @@ int main(int argc, char** argv)
 	std::vector<PbBenchEngine> engines = { PB_ENGINE_HAVOK2025, PB_ENGINE_JOLT_FORGE, PB_ENGINE_JOLT_STOCK };
 	int threads = 4;
 	int repeats = 1;
+	int maxFrames = 0;
+	int exactFrames = 0;
+	float simFps = 60.0f;
 	bool verify = false;
 
 	for (int i = 1; i < argc; ++i)
@@ -210,6 +213,9 @@ int main(int argc, char** argv)
 		if (a == "--lib-dir" && i + 1 < argc) { gLibDir = argv[++i]; }
 		else if (a == "--threads" && i + 1 < argc) { threads = std::max(1, std::atoi(argv[++i])); }
 		else if (a == "--repeats" && i + 1 < argc) { repeats = std::max(1, std::atoi(argv[++i])); }
+		else if (a == "--max-frames" && i + 1 < argc) { maxFrames = std::max(0, std::atoi(argv[++i])); }
+		else if (a == "--frames" && i + 1 < argc) { exactFrames = std::max(0, std::atoi(argv[++i])); }
+		else if (a == "--fps" && i + 1 < argc) { simFps = std::max(1.0f, static_cast<float>(std::atof(argv[++i]))); }
 		else if (a == "--sleep" && i + 1 < argc) { gAllowSleep = std::atoi(argv[++i]) != 0 ? 1 : 0; }
 		else if (a == "--verify") { verify = true; }
 		else if (a == "--demos" && i + 1 < argc)
@@ -241,8 +247,9 @@ int main(int argc, char** argv)
 		demos = { 34, 41, 42, 44, 77, 78, 79, 80, 81, 82, 83, 84, 85 };
 	}
 
-	std::printf("PhysicsTests Android ARM64 CLI | demos=%zu engines=%zu threads=%d repeats=%d sleep=%d\n",
-		demos.size(), engines.size(), threads, repeats, gAllowSleep);
+	const float stepDt = 1.0f / simFps;
+	std::printf("PhysicsTests Android ARM64 CLI | demos=%zu engines=%zu threads=%d repeats=%d sleep=%d fps=%.1f frames=%d max_frames=%d\n",
+		demos.size(), engines.size(), threads, repeats, gAllowSleep, simFps, exactFrames, maxFrames);
 	std::fflush(stdout);
 
 	for (int demoIdx : demos)
@@ -268,7 +275,8 @@ int main(int argc, char** argv)
 				const pbTicks t1 = pbSystemClock::getTicks();
 				totalStartMs += pbSystemClock::ticksToMilliSeconds(t1 - t0);
 				dName = pBench->getName();
-				const int frames = pBench->getFrameCount();
+				int frames = (exactFrames > 0) ? exactFrames : pBench->getFrameCount();
+				if (exactFrames == 0 && maxFrames > 0 && frames > maxFrames) frames = maxFrames;
 
 				std::vector<pbVector> initPos;
 				if (verify)
@@ -282,7 +290,7 @@ int main(int argc, char** argv)
 				for (int f = 0; f < frames; ++f)
 				{
 					const pbTicks s0 = pbSystemClock::getTicks();
-					pBench->step(kTimestep);
+					pBench->step(stepDt);
 					const pbTicks s1 = pbSystemClock::getTicks();
 					allFrames.push_back(pbSystemClock::ticksToMilliSeconds(s1 - s0));
 				}

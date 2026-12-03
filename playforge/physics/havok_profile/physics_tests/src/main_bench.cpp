@@ -476,6 +476,9 @@ static double percentile(std::vector<double> v, double p)
 	return v[lo] * (1.0 - frac) + v[hi] * frac;
 }
 
+static int gExactFrames = 0;
+static float gSimFps = 60.0f;
+
 static void runOneBenchmarkInner(
 	int demoIdx,
 	PbBenchEngine engine,
@@ -499,9 +502,10 @@ static void runOneBenchmarkInner(
 	out->startupMs = pbSystemClock::ticksToMilliSeconds(t1 - t0);
 	out->demoName = pBench->getName();
 
-	int nFrames = pBench->getFrameCount();
-	if (maxFrames > 0 && nFrames > maxFrames) nFrames = maxFrames;
+	int nFrames = (gExactFrames > 0) ? gExactFrames : pBench->getFrameCount();
+	if (gExactFrames == 0 && maxFrames > 0 && nFrames > maxFrames) nFrames = maxFrames;
 	out->frames = nFrames;
+	const float stepDt = (gSimFps > 0.0f) ? (1.0f / gSimFps) : WORLD_TIMESTEP;
 
 	std::vector<double> samples;
 	samples.reserve(nFrames);
@@ -528,7 +532,7 @@ static void runOneBenchmarkInner(
 			}
 		}
 		pbTicks s0 = pbSystemClock::getTicks();
-		pBench->step(WORLD_TIMESTEP);
+		pBench->step(stepDt);
 		pbTicks s1 = pbSystemClock::getTicks();
 		double ms = pbSystemClock::ticksToMilliSeconds(s1 - s0);
 		samples.push_back(ms);
@@ -1639,6 +1643,8 @@ int main(int argc, char* argv[])
 		else if (arg == "--threads" && i + 1 < argc) threads = std::max(1, std::min(32, std::atoi(argv[++i])));
 		else if (arg == "--repeats" && i + 1 < argc) repeats = std::max(1, std::atoi(argv[++i]));
 		else if (arg == "--max-frames" && i + 1 < argc) maxFrames = std::max(0, std::atoi(argv[++i]));
+		else if (arg == "--frames" && i + 1 < argc) gExactFrames = std::max(0, std::atoi(argv[++i]));
+		else if (arg == "--fps" && i + 1 < argc) gSimFps = std::max(1.0f, static_cast<float>(std::atof(argv[++i])));
 		else if (arg == "--demos" && i + 1 < argc) demoSpec = argv[++i];
 		else if (arg == "--csv" && i + 1 < argc) csvPath = argv[++i];
 		else if (arg == "--allow-sleep" && i + 1 < argc) gAllowSleep = std::atoi(argv[++i]);
