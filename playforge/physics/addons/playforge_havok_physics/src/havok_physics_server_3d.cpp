@@ -499,6 +499,8 @@ class HavokAndroidAdpf {
     bool m_probed = false;
     bool m_dirty = true;
     int64_t m_target_ns = 16666667LL;
+    int64_t m_last_report_ns = 0;
+    int64_t m_window_max_ns = 0;
 
     void probe() {
         if (m_probed) return;
@@ -512,13 +514,15 @@ class HavokAndroidAdpf {
     }
 
 public:
+    bool is_dirty() const { return m_dirty; }
     void mark_dirty() { m_dirty = true; }
 
     void ensure_session(const std::vector<int32_t>& tids, int64_t target_ns) {
-        if (!m_dirty && m_session != nullptr && m_target_ns == target_ns) return;
+        if (!m_dirty && m_target_ns == target_ns) return;
+        m_dirty = false;
+        m_target_ns = target_ns;
         probe();
         if (!m_get_mgr || !m_create || !m_report || !m_close || tids.empty()) {
-            m_dirty = false;
             return;
         }
         if (m_session) {
@@ -528,14 +532,27 @@ public:
         APerformanceHintManager* mgr = m_get_mgr();
         if (mgr) {
             m_session = m_create(mgr, tids.data(), tids.size(), target_ns);
-            m_target_ns = target_ns;
+            if (m_session) {
+                m_report(m_session, target_ns);
+                m_last_report_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                m_window_max_ns = 0;
+            }
         }
-        m_dirty = false;
     }
 
-    void report(int64_t actual_ns) {
-        if (m_session && m_report && actual_ns > 0) {
-            m_report(m_session, actual_ns);
+    void report(int64_t actual_ns, int64_t now_ns) {
+        if (!m_session || !m_report || actual_ns <= 0) return;
+        if (actual_ns > m_window_max_ns) m_window_max_ns = actual_ns;
+        // Throttle synchronous Binder IPC (~250-350 us/call) to <= 4 Hz when heavy (>= 1.5 ms)
+        constexpr int64_t kReportIntervalNs = 250000000LL;
+        constexpr int64_t kHeavyThresholdNs = 1500000LL;
+        if ((now_ns - m_last_report_ns) >= kReportIntervalNs) {
+            m_last_report_ns = now_ns;
+            const int64_t to_report = m_window_max_ns;
+            m_window_max_ns = 0;
+            if (to_report >= kHeavyThresholdNs) {
+                m_report(m_session, to_report);
+            }
         }
     }
 
@@ -598,6 +615,7 @@ struct HavokWorkerThread {
 };
 
 struct HavokTelemetry {
+    std::atomic<int64_t> last_step_ns{0};
     std::atomic<int64_t> last_step_us{0};
     std::atomic<int64_t> last_collide_us{0};
     std::atomic<int64_t> last_solve_us{0};
@@ -1622,7 +1640,6 @@ public:
     void step(double delta) {
         if (!m_active || delta <= 0.0) return;
 
-        auto t0 = std::chrono::steady_clock::now();
 #ifdef __ANDROID__
         {
             static bool s_main_pinned = false;
@@ -1630,21 +1647,24 @@ public:
                 pin_current_thread_big_prime();
                 s_main_pinned = true;
             }
-            std::vector<int32_t> tids;
-            tids.reserve(m_workers.size() + 1);
-            tids.push_back(static_cast<int32_t>(syscall(SYS_gettid)));
-            bool all_ready = true;
-            for (const auto& w : m_workers) {
-                int32_t wt = w->get_tid();
-                if (wt > 0) tids.push_back(wt);
-                else all_ready = false;
-            }
-            if (all_ready) {
-                const int64_t target_ns = static_cast<int64_t>(delta * 1e9);
-                g_havok_adpf.ensure_session(tids, target_ns > 0 ? target_ns : 16666667LL);
+            if (g_havok_adpf.is_dirty()) {
+                std::vector<int32_t> tids;
+                tids.reserve(m_workers.size() + 1);
+                tids.push_back(static_cast<int32_t>(syscall(SYS_gettid)));
+                bool all_ready = true;
+                for (const auto& w : m_workers) {
+                    int32_t wt = w->get_tid();
+                    if (wt > 0) tids.push_back(wt);
+                    else all_ready = false;
+                }
+                if (all_ready) {
+                    const int64_t target_ns = static_cast<int64_t>(delta * 1e9);
+                    g_havok_adpf.ensure_session(tids, target_ns > 0 ? target_ns : 16666667LL);
+                }
             }
         }
 #endif
+        auto t0 = std::chrono::steady_clock::now();
         int64_t collide_us_total = 0;
         int64_t solve_us_total = 0;
         int64_t total_bodies = 0;
@@ -1718,11 +1738,13 @@ public:
         auto t1 = std::chrono::steady_clock::now();
         int64_t step_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
 #ifdef __ANDROID__
-        g_havok_adpf.report(step_ns);
+        int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t1.time_since_epoch()).count();
+        g_havok_adpf.report(step_ns, now_ns);
 #endif
         int64_t step_us = step_ns / 1000;
 
         m_last_active_objects = active_bodies;
+        g_telemetry.last_step_ns.store(step_ns, std::memory_order_relaxed);
         g_telemetry.last_step_us.store(step_us, std::memory_order_relaxed);
         g_telemetry.last_collide_us.store(collide_us_total, std::memory_order_relaxed);
         g_telemetry.last_solve_us.store(solve_us_total, std::memory_order_relaxed);
@@ -2407,10 +2429,12 @@ enum StatKind : intptr_t {
     STAT_TOTAL_BODIES = 6,
     STAT_HAVOK_MEM_BYTES = 7,
     STAT_STEP_COUNT = 8,
+    STAT_LAST_STEP_NS = 9,
 };
 
 static int64_t read_stat(StatKind kind) {
     switch (kind) {
+        case STAT_LAST_STEP_NS: return g_telemetry.last_step_ns.load(std::memory_order_relaxed);
         case STAT_LAST_STEP_US: return g_telemetry.last_step_us.load(std::memory_order_relaxed);
         case STAT_LAST_COLLIDE_US: return g_telemetry.last_collide_us.load(std::memory_order_relaxed);
         case STAT_LAST_SOLVE_US: return g_telemetry.last_solve_us.load(std::memory_order_relaxed);
@@ -3098,6 +3122,7 @@ static void initialize_level(void*, GDExtensionInitializationLevel p_level) {
     sinfo.free_instance_func = stats_free_instance;
     g_api.classdb_register_class4(g_api.library, &g_sn_havok_stats, &g_sn_object, &sinfo);
 
+    register_stat_method("get_last_step_ns", STAT_LAST_STEP_NS);
     register_stat_method("get_last_step_us", STAT_LAST_STEP_US);
     register_stat_method("get_last_collide_us", STAT_LAST_COLLIDE_US);
     register_stat_method("get_last_solve_us", STAT_LAST_SOLVE_US);

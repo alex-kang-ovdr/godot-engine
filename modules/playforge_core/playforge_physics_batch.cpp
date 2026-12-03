@@ -15,6 +15,8 @@ extern "C" void playforge_jolt_set_stage7_flags(int p_flags);
 extern "C" int playforge_jolt_get_stage7_flags();
 extern "C" void playforge_jolt_set_thread_count(int p_threads);
 extern "C" int playforge_jolt_get_thread_count();
+extern "C" int64_t playforge_jolt_get_last_step_ns();
+extern "C" int64_t playforge_jolt_get_last_step_us();
 
 void PlayForgePhysicsBatch::_bind_methods() {
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("sync_multimesh_from_bodies", "multimesh_rid", "body_rids", "custom_data"), &PlayForgePhysicsBatch::sync_multimesh_from_bodies);
@@ -31,6 +33,8 @@ void PlayForgePhysicsBatch::_bind_methods() {
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("get_jolt_stage7_flags"), &PlayForgePhysicsBatch::get_jolt_stage7_flags);
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("set_jolt_thread_count", "threads"), &PlayForgePhysicsBatch::set_jolt_thread_count);
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("get_jolt_thread_count"), &PlayForgePhysicsBatch::get_jolt_thread_count);
+	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("get_last_step_ns"), &PlayForgePhysicsBatch::get_last_step_ns);
+	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("get_last_step_us"), &PlayForgePhysicsBatch::get_last_step_us);
 }
 
 int64_t PlayForgePhysicsBatch::sync_multimesh_from_bodies(RID p_multimesh, const PackedInt64Array &p_body_rids, const PackedFloat32Array &p_custom_data) {
@@ -230,4 +234,12 @@ void PlayForgePhysicsBatch::set_jolt_thread_count(int p_threads) {
 
 int PlayForgePhysicsBatch::get_jolt_thread_count() {
 	return playforge_jolt_get_thread_count();
+}
+
+int64_t PlayForgePhysicsBatch::get_last_step_ns() {
+	return playforge_jolt_get_last_step_ns();
+}
+
+int64_t PlayForgePhysicsBatch::get_last_step_us() {
+	return playforge_jolt_get_last_step_us();
 }
