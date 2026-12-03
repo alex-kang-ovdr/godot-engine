@@ -11,6 +11,8 @@
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/StateRecorder.h>
 #include <Jolt/Physics/Collision/Shape/EmptyShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Core/StringTools.h>
 #include <Jolt/Core/Profiler.h>
 #ifdef JPH_DEBUG_RENDERER
@@ -124,6 +126,24 @@ void Body::UpdateCenterOfMassInternal(Vec3Arg inPreviousCenterOfMass, bool inUpd
 		mMotionProperties->SetMassProperties(mMotionProperties->GetAllowedDOFs(), mShape->GetMassProperties());
 }
 
+void Body::CacheShapeMetadataInternal(const Shape *inShape)
+{
+	if (inShape == nullptr)
+	{
+		mCachedShapeSubType = EShapeSubType::Empty;
+		mCachedIsMeshShape = 0;
+		return;
+	}
+	const uint8_t passthrough_sub = g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed);
+	const Shape *s = inShape;
+	while (s->GetType() == EShapeType::Decorated && uint8_t(s->GetSubType()) == passthrough_sub)
+		s = static_cast<const DecoratedShape *>(s)->GetInnerShape();
+	mCachedShapeSubType = s->GetSubType();
+	while (s->GetType() == EShapeType::Decorated)
+		s = static_cast<const DecoratedShape *>(s)->GetInnerShape();
+	mCachedIsMeshShape = (s->GetSubType() == EShapeSubType::Mesh) ? 1u : 0u;
+}
+
 void Body::SetShapeInternal(const Shape *inShape, bool inUpdateMassProperties)
 {
 	JPH_ASSERT(IsRigidBody()); // Only valid for rigid bodies
@@ -134,6 +154,7 @@ void Body::SetShapeInternal(const Shape *inShape, bool inUpdateMassProperties)
 
 	// Update the shape
 	mShape = inShape;
+	CacheShapeMetadataInternal(inShape);
 
 	// Update center of mass
 	UpdateCenterOfMassInternal(old_com, inUpdateMassProperties);

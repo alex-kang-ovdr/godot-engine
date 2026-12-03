@@ -57,6 +57,32 @@ JPH_INLINE uint16 PlayForgePackIsoArmScalar(float inVal)
 {
 	return uint16(_mm_extract_epi16(_mm_cvtps_ph(_mm_set_ss(inVal), _MM_FROUND_TO_NEAREST_INT), 0));
 }
+
+// PlayForge v7-2: Zero-STLF 8-wide AVX2+F16C AoS->SoA lever-arm packer (1x 16B store per axis vs 8x 2B scalar stores!)
+JPH_INLINE void PlayForgePackIsoArms8(
+	const float *inP0, const float *inP1, const float *inP2, const float *inP3,
+	const float *inP4, const float *inP5, const float *inP6, const float *inP7,
+	uint16 *outX, uint16 *outY, uint16 *outZ)
+{
+	__m128 v0 = _mm_loadu_ps(inP0);
+	__m128 v1 = _mm_loadu_ps(inP1);
+	__m128 v2 = _mm_loadu_ps(inP2);
+	__m128 v3 = _mm_loadu_ps(inP3);
+	_MM_TRANSPOSE4_PS(v0, v1, v2, v3);
+
+	__m128 v4 = _mm_loadu_ps(inP4);
+	__m128 v5 = _mm_loadu_ps(inP5);
+	__m128 v6 = _mm_loadu_ps(inP6);
+	__m128 v7 = _mm_loadu_ps(inP7);
+	_MM_TRANSPOSE4_PS(v4, v5, v6, v7);
+
+	const __m256 x8 = _mm256_insertf128_ps(_mm256_castps128_ps256(v0), v4, 1);
+	const __m256 y8 = _mm256_insertf128_ps(_mm256_castps128_ps256(v1), v5, 1);
+	const __m256 z8 = _mm256_insertf128_ps(_mm256_castps128_ps256(v2), v6, 1);
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outX), _mm256_cvtps_ph(x8, _MM_FROUND_TO_NEAREST_INT));
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outY), _mm256_cvtps_ph(y8, _MM_FROUND_TO_NEAREST_INT));
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outZ), _mm256_cvtps_ph(z8, _MM_FROUND_TO_NEAREST_INT));
+}
 #else
 struct alignas(32) PlayForgeSimdPoint8Iso
 {
@@ -87,7 +113,87 @@ JPH_INLINE float PlayForgePackIsoArmScalar(float inVal)
 {
 	return inVal;
 }
+
+JPH_INLINE void PlayForgePackIsoArms8(
+	const float *inP0, const float *inP1, const float *inP2, const float *inP3,
+	const float *inP4, const float *inP5, const float *inP6, const float *inP7,
+	float *outX, float *outY, float *outZ)
+{
+	__m128 v0 = _mm_loadu_ps(inP0);
+	__m128 v1 = _mm_loadu_ps(inP1);
+	__m128 v2 = _mm_loadu_ps(inP2);
+	__m128 v3 = _mm_loadu_ps(inP3);
+	_MM_TRANSPOSE4_PS(v0, v1, v2, v3);
+
+	__m128 v4 = _mm_loadu_ps(inP4);
+	__m128 v5 = _mm_loadu_ps(inP5);
+	__m128 v6 = _mm_loadu_ps(inP6);
+	__m128 v7 = _mm_loadu_ps(inP7);
+	_MM_TRANSPOSE4_PS(v4, v5, v6, v7);
+
+	_mm256_storeu_ps(outX, _mm256_insertf128_ps(_mm256_castps128_ps256(v0), v4, 1));
+	_mm256_storeu_ps(outY, _mm256_insertf128_ps(_mm256_castps128_ps256(v1), v5, 1));
+	_mm256_storeu_ps(outZ, _mm256_insertf128_ps(_mm256_castps128_ps256(v2), v6, 1));
+}
 #endif
+
+// PlayForge v7-2: Zero-STLF 8-wide AVX2 batch header packer for (nx, ny, nz, mu) + vectorized exact GetTangents(t1, t2)
+JPH_INLINE void PlayForgePackIsoNormalsMuTangents8(
+	const float *inN0, const float *inN1, const float *inN2, const float *inN3,
+	const float *inN4, const float *inN5, const float *inN6, const float *inN7,
+	float *outNx, float *outNy, float *outNz, float *outMu,
+	float *outT1x, float *outT1y, float *outT1z,
+	float *outT2x, float *outT2y, float *outT2z)
+{
+	__m128 v0 = _mm_loadu_ps(inN0);
+	__m128 v1 = _mm_loadu_ps(inN1);
+	__m128 v2 = _mm_loadu_ps(inN2);
+	__m128 v3 = _mm_loadu_ps(inN3);
+	_MM_TRANSPOSE4_PS(v0, v1, v2, v3);
+
+	__m128 v4 = _mm_loadu_ps(inN4);
+	__m128 v5 = _mm_loadu_ps(inN5);
+	__m128 v6 = _mm_loadu_ps(inN6);
+	__m128 v7 = _mm_loadu_ps(inN7);
+	_MM_TRANSPOSE4_PS(v4, v5, v6, v7);
+
+	const __m256 nx = _mm256_insertf128_ps(_mm256_castps128_ps256(v0), v4, 1);
+	const __m256 ny = _mm256_insertf128_ps(_mm256_castps128_ps256(v1), v5, 1);
+	const __m256 nz = _mm256_insertf128_ps(_mm256_castps128_ps256(v2), v6, 1);
+	const __m256 mu = _mm256_insertf128_ps(_mm256_castps128_ps256(v3), v7, 1);
+	_mm256_storeu_ps(outNx, nx);
+	_mm256_storeu_ps(outNy, ny);
+	_mm256_storeu_ps(outNz, nz);
+	_mm256_storeu_ps(outMu, mu);
+
+	// Exact vectorized Vec3::GetNormalizedPerpendicular() + n.Cross(t1)
+	const __m256 abs_mask = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
+	const __m256 zero = _mm256_setzero_ps();
+	const __m256 one = _mm256_set1_ps(1.0f);
+	const __m256 cmp_xy = _mm256_cmp_ps(_mm256_and_ps(nx, abs_mask), _mm256_and_ps(ny, abs_mask), _CMP_GT_OQ);
+	const __m256 a = _mm256_blendv_ps(ny, nx, cmp_xy);
+	const __m256 len = _mm256_sqrt_ps(_mm256_fmadd_ps(a, a, _mm256_mul_ps(nz, nz)));
+	const __m256 inv_len = _mm256_div_ps(one, len);
+	const __m256 nz_il = _mm256_mul_ps(nz, inv_len);
+	const __m256 t1x = _mm256_and_ps(nz_il, cmp_xy);
+	const __m256 t1y = _mm256_andnot_ps(cmp_xy, nz_il);
+	const __m256 t1z = _mm256_sub_ps(zero, _mm256_mul_ps(a, inv_len));
+	const __m256 t2x = _mm256_fmsub_ps(ny, t1z, _mm256_mul_ps(nz, t1y));
+	const __m256 t2y = _mm256_fmsub_ps(nz, t1x, _mm256_mul_ps(nx, t1z));
+	const __m256 t2z = _mm256_fmsub_ps(nx, t1y, _mm256_mul_ps(ny, t1x));
+
+	_mm256_storeu_ps(outT1x, t1x);
+	_mm256_storeu_ps(outT1y, t1y);
+	_mm256_storeu_ps(outT1z, t1z);
+	_mm256_storeu_ps(outT2x, t2x);
+	_mm256_storeu_ps(outT2y, t2y);
+	_mm256_storeu_ps(outT2z, t2z);
+}
+
+JPH_INLINE void PlayForgeStore8Floats(float *outDst, float v0, float v1, float v2, float v3, float v4, float v5, float v6, float v7)
+{
+	_mm256_storeu_ps(outDst, _mm256_setr_ps(v0, v1, v2, v3, v4, v5, v6, v7));
+}
 
 // 8-wide SoA contact batch for isotropic pairs (handles DynDyn, DynStat, StatDyn mixed in the same 8 lanes!)
 struct alignas(32) PlayForgeSimdBatch8Iso
@@ -1070,6 +1176,79 @@ JPH_INLINE float32x4_t PlayForgeLoadF16x4(const float16_t *inPtr)
 JPH_INLINE float16_t PlayForgePackIsoArmScalar(float inVal)
 {
 	return float16_t(inVal);
+}
+
+// PlayForge v7-2: Zero-STLF 4-wide ARM64 NEON FP16 AoS->SoA lever-arm packer (1x 8B vst1_f16 per axis vs 4x 2B scalar stores!)
+JPH_INLINE void PlayForgePackIsoArms4(
+	const float *inP0, const float *inP1, const float *inP2, const float *inP3,
+	float16_t *outX, float16_t *outY, float16_t *outZ)
+{
+	const float32x4_t v0 = vld1q_f32(inP0);
+	const float32x4_t v1 = vld1q_f32(inP1);
+	const float32x4_t v2 = vld1q_f32(inP2);
+	const float32x4_t v3 = vld1q_f32(inP3);
+	const float32x4_t t0 = vtrn1q_f32(v0, v1);
+	const float32x4_t t1 = vtrn2q_f32(v0, v1);
+	const float32x4_t t2 = vtrn1q_f32(v2, v3);
+	const float32x4_t t3 = vtrn2q_f32(v2, v3);
+	const float32x4_t x4 = vcombine_f32(vget_low_f32(t0), vget_low_f32(t2));
+	const float32x4_t y4 = vcombine_f32(vget_low_f32(t1), vget_low_f32(t3));
+	const float32x4_t z4 = vcombine_f32(vget_high_f32(t0), vget_high_f32(t2));
+	vst1_f16(outX, vcvt_f16_f32(x4));
+	vst1_f16(outY, vcvt_f16_f32(y4));
+	vst1_f16(outZ, vcvt_f16_f32(z4));
+}
+
+// PlayForge v7-2: Zero-STLF 4-wide ARM64 NEON batch header packer for (nx, ny, nz, mu) + vectorized exact GetTangents(t1, t2)
+JPH_INLINE void PlayForgePackIsoNormalsMuTangents4(
+	const float *inN0, const float *inN1, const float *inN2, const float *inN3,
+	float *outNx, float *outNy, float *outNz, float *outMu,
+	float *outT1x, float *outT1y, float *outT1z,
+	float *outT2x, float *outT2y, float *outT2z)
+{
+	const float32x4_t v0 = vld1q_f32(inN0);
+	const float32x4_t v1 = vld1q_f32(inN1);
+	const float32x4_t v2 = vld1q_f32(inN2);
+	const float32x4_t v3 = vld1q_f32(inN3);
+	const float32x4_t t0 = vtrn1q_f32(v0, v1);
+	const float32x4_t t1 = vtrn2q_f32(v0, v1);
+	const float32x4_t t2 = vtrn1q_f32(v2, v3);
+	const float32x4_t t3 = vtrn2q_f32(v2, v3);
+	const float32x4_t nx = vcombine_f32(vget_low_f32(t0), vget_low_f32(t2));
+	const float32x4_t ny = vcombine_f32(vget_low_f32(t1), vget_low_f32(t3));
+	const float32x4_t nz = vcombine_f32(vget_high_f32(t0), vget_high_f32(t2));
+	const float32x4_t mu = vcombine_f32(vget_high_f32(t1), vget_high_f32(t3));
+	vst1q_f32(outNx, nx);
+	vst1q_f32(outNy, ny);
+	vst1q_f32(outNz, nz);
+	vst1q_f32(outMu, mu);
+
+	const float32x4_t zero = vdupq_n_f32(0.0f);
+	const float32x4_t one = vdupq_n_f32(1.0f);
+	const uint32x4_t cmp_xy = vcgtq_f32(vabsq_f32(nx), vabsq_f32(ny));
+	const float32x4_t a = vbslq_f32(cmp_xy, nx, ny);
+	const float32x4_t len = vsqrtq_f32(vfmaq_f32(vmulq_f32(nz, nz), a, a));
+	const float32x4_t inv_len = vdivq_f32(one, len);
+	const float32x4_t nz_il = vmulq_f32(nz, inv_len);
+	const float32x4_t t1x = vbslq_f32(cmp_xy, nz_il, zero);
+	const float32x4_t t1y = vbslq_f32(cmp_xy, zero, nz_il);
+	const float32x4_t t1z = vnegq_f32(vmulq_f32(a, inv_len));
+	const float32x4_t t2x = vfmsq_f32(vmulq_f32(ny, t1z), nz, t1y);
+	const float32x4_t t2y = vfmsq_f32(vmulq_f32(nz, t1x), nx, t1z);
+	const float32x4_t t2z = vfmsq_f32(vmulq_f32(nx, t1y), ny, t1x);
+
+	vst1q_f32(outT1x, t1x);
+	vst1q_f32(outT1y, t1y);
+	vst1q_f32(outT1z, t1z);
+	vst1q_f32(outT2x, t2x);
+	vst1q_f32(outT2y, t2y);
+	vst1q_f32(outT2z, t2z);
+}
+
+JPH_INLINE void PlayForgeStore4Floats(float *outDst, float v0, float v1, float v2, float v3)
+{
+	const float tmp[4] = { v0, v1, v2, v3 };
+	vst1q_f32(outDst, vld1q_f32(tmp));
 }
 
 // 4-wide SoA contact batch for isotropic pairs (handles DynDyn, DynStat, StatDyn mixed in the same 4 lanes)

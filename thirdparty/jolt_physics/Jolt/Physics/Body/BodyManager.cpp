@@ -199,6 +199,7 @@ Body *BodyManager::AllocateBody(const BodyCreationSettings &inBodyCreationSettin
 	}
 	body->mBodyType = EBodyType::RigidBody;
 	body->mShape = inBodyCreationSettings.GetShape();
+	body->CacheShapeMetadataInternal(body->mShape);
 	body->mUserData = inBodyCreationSettings.mUserData;
 	body->SetFriction(inBodyCreationSettings.mFriction);
 	body->SetRestitution(inBodyCreationSettings.mRestitution);
@@ -254,6 +255,7 @@ Body *BodyManager::AllocateSoftBody(const SoftBodyCreationSettings &inSoftBodyCr
 	body->mBodyType = EBodyType::SoftBody;
 	body->mMotionProperties = mp;
 	body->mShape = shape;
+	body->CacheShapeMetadataInternal(shape);
 	body->mUserData = inSoftBodyCreationSettings.mUserData;
 	body->SetFriction(inSoftBodyCreationSettings.mFriction);
 	body->SetRestitution(inSoftBodyCreationSettings.mRestitution);
