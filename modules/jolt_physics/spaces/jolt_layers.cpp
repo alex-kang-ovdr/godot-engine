@@ -175,6 +175,25 @@ bool JoltLayers::ShouldCollide(JPH::ObjectLayer p_encoded_layer1, JPH::BroadPhas
 JPH::ObjectLayer JoltLayers::_allocate_object_layer(uint64_t p_collision) {
 	const JPH::ObjectLayer new_object_layer = next_object_layer++;
 
+	if (!asymmetric_collision && p_collision != 0) {
+		uint32_t layer1 = 0;
+		uint32_t mask1 = 0;
+		decode_collision(p_collision, layer1, mask1);
+		for (uint32_t i = 0; i < collisions_by_layer.size(); ++i) {
+			const uint64_t other = collisions_by_layer[i];
+			if (other == 0) {
+				continue;
+			}
+			uint32_t layer2 = 0;
+			uint32_t mask2 = 0;
+			decode_collision(other, layer2, mask2);
+			if (((mask1 & layer2) != 0) != ((mask2 & layer1) != 0)) {
+				asymmetric_collision = true;
+				break;
+			}
+		}
+	}
+
 	collisions_by_layer.resize(new_object_layer + 1);
 	collisions_by_layer[new_object_layer] = p_collision;
 

@@ -36,6 +36,7 @@
 #include "../jolt_physics_server_3d.h"
 #include "../jolt_project_settings.h"
 #include "../misc/jolt_stream_wrappers.h"
+#include "../misc/jolt_type_conversions.h"
 #include "../objects/jolt_area_3d.h"
 #include "../objects/jolt_body_3d.h"
 #include "../shapes/jolt_custom_shape_type.h"
@@ -80,63 +81,92 @@ void JoltSpace3D::_pre_step(float p_step) {
 		object->commit_shapes(true);
 	}
 
-	contact_listener->pre_step();
+	if (contact_listener_attached) {
+		contact_listener->pre_step();
+	}
 
-	const JPH::BodyLockInterface &lock_iface = get_lock_iface();
-	const JPH::BodyID *active_rigid_bodies = physics_system->GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
-	const JPH::uint32 active_rigid_body_count = physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+	const bool use_native_gravity = (default_area != nullptr)
+			&& !default_area->is_point_gravity()
+			&& (custom_pre_step_env_count == 0)
+			&& (default_area_changed_count == last_synced_default_area_changed_count);
+
+	if (use_native_gravity) {
+		// PlayForge v7-1: Delegate uniform gravity + Godot-order pre-damping to Jolt's parallel JobApplyGravity
+		// and only visit bodies with kinematic motion, constant forces/torques, callbacks, or contact reporting.
+		physics_system->SetGravity(to_jolt(default_area->compute_gravity(Vector3())));
+		physics_system->SetPlayForgePreDamping(default_area->get_linear_damp(), default_area->get_angular_damp());
+		native_gravity_active = true;
+
+		for (SelfList<JoltBody3D> *elem = special_pre_step_list.first(); elem != nullptr; elem = elem->next()) {
+			elem->self()->pre_step_fast(p_step);
+		}
+	} else {
+		if (native_gravity_active) {
+			physics_system->SetGravity(JPH::Vec3::sZero());
+			physics_system->SetPlayForgePreDamping(0.0f, 0.0f);
+			native_gravity_active = false;
+		}
+
+		const JPH::BodyLockInterface &lock_iface = get_lock_iface();
+		const JPH::BodyID *active_rigid_bodies = physics_system->GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
+		const JPH::uint32 active_rigid_body_count = physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
 
 #ifdef ANDROID_ENABLED
-	// PlayForge platform optimization: Avoid dispatching JoltPreStep onto Godot's shared
-	// WorkerThreadPool on Android big.LITTLE devices where Cortex-A55 LITTLE cores cause
-	// 0.5-1.4ms straggler barrier stalls; running inline on the ADPF-boosted physics thread
-	// is consistently faster and jitter-free.
-	for (JPH::uint32 i = 0; i < active_rigid_body_count; i++) {
-		JPH::Body *jolt_body = lock_iface.TryGetBody(active_rigid_bodies[i]);
-		JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
-		object->pre_step(p_step);
-	}
-#else
-	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-	if (active_rigid_body_count >= 4096 && wtp != nullptr) {
-		constexpr JPH::uint32 CHUNK_SIZE = 512;
-		struct PreStepCtx {
-			const JPH::BodyLockInterface *lock_iface;
-			const JPH::BodyID *bodies;
-			JPH::uint32 count;
-			float step;
-		} ctx{ &lock_iface, active_rigid_bodies, active_rigid_body_count, p_step };
-
-		const int num_chunks = (int)((active_rigid_body_count + CHUNK_SIZE - 1) / CHUNK_SIZE);
-		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
-				[](void *p_ud, uint32_t p_idx) {
-					const PreStepCtx *c = static_cast<const PreStepCtx *>(p_ud);
-					const JPH::uint32 start = p_idx * CHUNK_SIZE;
-					const JPH::uint32 end = MIN(start + CHUNK_SIZE, c->count);
-					for (JPH::uint32 i = start; i < end; ++i) {
-						JPH::Body *jolt_body = c->lock_iface->TryGetBody(c->bodies[i]);
-						JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
-						object->pre_step(c->step);
-					}
-				},
-				&ctx, num_chunks, -1, true, SNAME("JoltPreStep"));
-		wtp->wait_for_group_task_completion(gid);
-	} else {
+		// PlayForge platform optimization: Avoid dispatching JoltPreStep onto Godot's shared
+		// WorkerThreadPool on Android big.LITTLE devices where Cortex-A55 LITTLE cores cause
+		// 0.5-1.4ms straggler barrier stalls; running inline on the ADPF-boosted physics thread
+		// is consistently faster and jitter-free.
 		for (JPH::uint32 i = 0; i < active_rigid_body_count; i++) {
 			JPH::Body *jolt_body = lock_iface.TryGetBody(active_rigid_bodies[i]);
 			JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
 			object->pre_step(p_step);
 		}
-	}
+#else
+		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+		if (active_rigid_body_count >= 4096 && wtp != nullptr) {
+			constexpr JPH::uint32 CHUNK_SIZE = 512;
+			struct PreStepCtx {
+				const JPH::BodyLockInterface *lock_iface;
+				const JPH::BodyID *bodies;
+				JPH::uint32 count;
+				float step;
+			} ctx{ &lock_iface, active_rigid_bodies, active_rigid_body_count, p_step };
+
+			const int num_chunks = (int)((active_rigid_body_count + CHUNK_SIZE - 1) / CHUNK_SIZE);
+			WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
+					[](void *p_ud, uint32_t p_idx) {
+						const PreStepCtx *c = static_cast<const PreStepCtx *>(p_ud);
+						const JPH::uint32 start = p_idx * CHUNK_SIZE;
+						const JPH::uint32 end = MIN(start + CHUNK_SIZE, c->count);
+						for (JPH::uint32 i = start; i < end; ++i) {
+							JPH::Body *jolt_body = c->lock_iface->TryGetBody(c->bodies[i]);
+							JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
+							object->pre_step(c->step);
+						}
+					},
+					&ctx, num_chunks, -1, true, SNAME("JoltPreStep"));
+			wtp->wait_for_group_task_completion(gid);
+		} else {
+			for (JPH::uint32 i = 0; i < active_rigid_body_count; i++) {
+				JPH::Body *jolt_body = lock_iface.TryGetBody(active_rigid_bodies[i]);
+				JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
+				object->pre_step(p_step);
+			}
+		}
 #endif
+		last_synced_default_area_changed_count = default_area_changed_count;
+	}
 
 	const JPH::BodyID *active_soft_bodies = physics_system->GetActiveBodiesUnsafe(JPH::EBodyType::SoftBody);
 	const JPH::uint32 active_soft_body_count = physics_system->GetNumActiveBodies(JPH::EBodyType::SoftBody);
 
-	for (JPH::uint32 i = 0; i < active_soft_body_count; i++) {
-		JPH::Body *jolt_body = lock_iface.TryGetBody(active_soft_bodies[i]);
-		JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
-		object->pre_step(p_step);
+	if (unlikely(active_soft_body_count > 0)) {
+		const JPH::BodyLockInterface &lock_iface = get_lock_iface();
+		for (JPH::uint32 i = 0; i < active_soft_body_count; i++) {
+			JPH::Body *jolt_body = lock_iface.TryGetBody(active_soft_bodies[i]);
+			JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
+			object->pre_step(p_step);
+		}
 	}
 
 	physics_system->SetBodyActivationListener(body_activation_listener);
@@ -146,7 +176,9 @@ void JoltSpace3D::_post_step(float p_step) {
 	// We only want a listener during the step, as it will otherwise be called when pending bodies are flushed, which causes issues (e.g. GH-115322).
 	physics_system->SetBodyActivationListener(nullptr);
 
-	contact_listener->post_step();
+	if (contact_listener_attached) {
+		contact_listener->post_step();
+	}
 
 	while (shapes_changed_list.first()) {
 		JoltShapedObject3D *object = shapes_changed_list.first()->self();
@@ -200,13 +232,9 @@ JoltSpace3D::JoltSpace3D(JPH::JobSystem *p_job_system, JPH::TempAllocator *p_tem
 		}
 	});
 
-	physics_system->SetCombineFriction([](const JPH::Body &p_body1, const JPH::SubShapeID &p_sub_shape_id1, const JPH::Body &p_body2, const JPH::SubShapeID &p_sub_shape_id2) {
-		return Math::abs(MIN(p_body1.GetFriction(), p_body2.GetFriction()));
-	});
-
-	physics_system->SetCombineRestitution([](const JPH::Body &p_body1, const JPH::SubShapeID &p_sub_shape_id1, const JPH::Body &p_body2, const JPH::SubShapeID &p_sub_shape_id2) {
-		return CLAMP(p_body1.GetRestitution() + p_body2.GetRestitution(), 0.0f, 1.0f);
-	});
+	// PlayForge v7-1: Use inline AbsMin / ClampedSum modes instead of per-contact indirect lambda calls
+	physics_system->SetCombineFrictionAbsMin();
+	physics_system->SetCombineRestitutionClampedSum();
 
 	// Stage 5C-1: Inform Jolt that OVERRIDE_USER_DATA is a pure pass-through DecoratedShape,
 	// non-sensor SetSimCollideBodyVsBody delegates straight to sDefaultSimCollideBodyVsBody,
@@ -247,6 +275,23 @@ void JoltSpace3D::step(float p_step, bool p_suppress_events) {
 	stepping = true;
 	last_step = p_step;
 	contact_listener->set_suppress_events(p_suppress_events);
+
+	// PlayForge v7-1: Detach ContactListener when no sensors, contact reporters, surface velocities,
+	// asymmetric collision layers, or debug contacts exist (eliminates 512B ContactManifold build +
+	// 2x JoltBody3D heap chase + OnContactPersisted/Removed callbacks on every cached contact!).
+	bool need_contact_listener = (contact_reporter_count > 0)
+			|| (active_sensor_count > 0)
+			|| (surface_velocity_body_count > 0)
+			|| layers->has_asymmetric_collision();
+#ifdef DEBUG_ENABLED
+	if (contact_listener->get_max_debug_contacts() > 0) {
+		need_contact_listener = true;
+	}
+#endif
+	if (need_contact_listener != contact_listener_attached) {
+		physics_system->SetContactListener(need_contact_listener ? contact_listener : nullptr);
+		contact_listener_attached = need_contact_listener;
+	}
 
 	_pre_step(p_step);
 
@@ -496,6 +541,10 @@ JPH::Body *JoltSpace3D::add_object(const JoltObject3D &p_object, const JPH::Body
 		return nullptr;
 	}
 
+	if (p_settings.mIsSensor && &p_object != default_area) {
+		active_sensor_count++;
+	}
+
 	if (p_sleeping) {
 		pending_objects_sleeping.push_back(jolt_body->GetID());
 	} else {
@@ -527,6 +576,12 @@ JPH::Body *JoltSpace3D::add_object(const JoltObject3D &p_object, const JPH::Soft
 }
 
 void JoltSpace3D::remove_object(const JPH::BodyID &p_jolt_id) {
+	if (const JoltObject3D *obj = try_get_object(p_jolt_id)) {
+		if (obj->is_area() && obj != default_area && active_sensor_count > 0) {
+			active_sensor_count--;
+		}
+	}
+
 	JPH::BodyInterface &body_iface = get_body_iface();
 
 	JPH::AABox wake_bounds;
@@ -625,6 +680,18 @@ void JoltSpace3D::dequeue_call_queries(SelfList<JoltBody3D> *p_body) {
 void JoltSpace3D::dequeue_call_queries(SelfList<JoltArea3D> *p_area) {
 	if (p_area->in_list()) {
 		area_call_queries_list.remove(p_area);
+	}
+}
+
+void JoltSpace3D::enqueue_special_pre_step(SelfList<JoltBody3D> *p_body) {
+	if (!p_body->in_list()) {
+		special_pre_step_list.add(p_body);
+	}
+}
+
+void JoltSpace3D::dequeue_special_pre_step(SelfList<JoltBody3D> *p_body) {
+	if (p_body->in_list()) {
+		special_pre_step_list.remove(p_body);
 	}
 }
 

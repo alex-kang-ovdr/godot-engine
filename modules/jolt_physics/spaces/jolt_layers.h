@@ -45,6 +45,7 @@ class JoltLayers final
 	LocalVector<uint64_t> collisions_by_layer;
 	HashMap<uint64_t, JPH::ObjectLayer> layers_by_collision;
 	JPH::ObjectLayer next_object_layer = 0;
+	bool asymmetric_collision = false;
 
 	virtual uint32_t GetNumBroadPhaseLayers() const override;
 	virtual JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer p_layer) const override;
@@ -64,4 +65,5 @@ public:
 
 	JPH::ObjectLayer to_object_layer(JPH::BroadPhaseLayer p_broad_phase_layer, uint32_t p_collision_layer, uint32_t p_collision_mask);
 	void from_object_layer(JPH::ObjectLayer p_encoded_layer, JPH::BroadPhaseLayer &r_broad_phase_layer, uint32_t &r_collision_layer, uint32_t &r_collision_mask) const;
+	bool has_asymmetric_collision() const { return asymmetric_collision; }
 };

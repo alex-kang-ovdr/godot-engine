@@ -819,6 +819,9 @@ void PhysicsSystem::JobApplyGravity(const PhysicsUpdateContext *ioContext, Physi
 
 	// Fetch delta time once outside the loop
 	float delta_time = ioContext->mStepDeltaTime;
+	const float pre_lin_mul = (mPlayForgePreLinearDamp > 0.0f) ? max(1.0f - mPlayForgePreLinearDamp * delta_time, 0.0f) : 1.0f;
+	const float pre_ang_mul = (mPlayForgePreAngularDamp > 0.0f) ? max(1.0f - mPlayForgePreAngularDamp * delta_time, 0.0f) : 1.0f;
+	const bool apply_pre_damp = (pre_lin_mul != 1.0f || pre_ang_mul != 1.0f);
 
 	// Update velocities from forces
 	for (;;)
@@ -838,6 +841,11 @@ void PhysicsSystem::JobApplyGravity(const PhysicsUpdateContext *ioContext, Physi
 			if (body.IsDynamic())
 			{
 				MotionProperties *mp = body.GetMotionProperties();
+				if (apply_pre_damp)
+				{
+					mp->SetLinearVelocity(mp->GetLinearVelocity() * pre_lin_mul);
+					mp->SetAngularVelocity(mp->GetAngularVelocity() * pre_ang_mul);
+				}
 				Quat rotation = body.GetRotation();
 
 				if (body.GetApplyGyroscopicForce())
