@@ -1741,6 +1741,8 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 			}
 		}
 		else if ((pf_s11 & 2) != 0
+			&& !body1->IsCachedMeshShape()
+			&& !body2->IsCachedMeshShape()
 			&& (raw_st1 == EShapeSubType::ConvexHull || raw_st2 == EShapeSubType::ConvexHull))
 		{
 			const uint8_t passthrough_sub = g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed);
@@ -2470,7 +2472,7 @@ void PhysicsSystem::ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator,
 				PhysicsSystem *		mSystem;
 				const Body *		mBody1;
 				const Body *		mBody2;
-				bool				mValidateBodyPair = true;
+				bool				mValidateBodyPair = !g_playforge_skip_contact_validate.load(std::memory_order_relaxed);
 				Manifolds &			mManifolds;
 			};
 
@@ -2594,7 +2596,7 @@ void PhysicsSystem::ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator,
 				Body *				mBody1;
 				Body *				mBody2;
 				ContactConstraintManager::BodyPairHandle mBodyPairHandle;
-				bool				mValidateBodyPair = true;
+				bool				mValidateBodyPair = !g_playforge_skip_contact_validate.load(std::memory_order_relaxed);
 				bool				mConstraintCreated = false;
 			};
 			NonReductionCollideShapeCollector collector(this, ioContactAllocator, body1, body2, body_pair_handle);

@@ -235,6 +235,12 @@ private:
 	Array<float>			mShrunkSoaY;
 	Array<float>			mShrunkSoaZ;
 
+	// PlayForge v7-4: Precomputed SoA face-plane arrays (padded to multiple of 8) for 8-wide AVX2 / 4-wide NEON SAT early-out
+	Array<float>			mPlanesSoaNX;
+	Array<float>			mPlanesSoaNY;
+	Array<float>			mPlanesSoaNZ;
+	Array<float>			mPlanesSoaC;
+
 #ifdef JPH_DEBUG_RENDERER
 	mutable DebugRenderer::GeometryRef mGeometry;
 #endif // JPH_DEBUG_RENDERER

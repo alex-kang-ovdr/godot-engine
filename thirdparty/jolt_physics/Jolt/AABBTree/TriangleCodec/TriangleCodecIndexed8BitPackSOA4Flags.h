@@ -400,6 +400,31 @@ public:
 		{
 		}
 
+		/// PlayForge v7-4: Native 4-wide SOA block unpacker (zero matrix transpose for rejected triangles during MeshShape AABB culling)
+		template <class Callback>
+		JPH_INLINE void				UnpackSOA(const void *inTriangleStart, uint32 inNumTriangles, Callback &&inCallback) const
+		{
+			JPH_ASSERT(inNumTriangles > 0);
+			const TriangleBlockHeader *header = reinterpret_cast<const TriangleBlockHeader *>(inTriangleStart);
+			const VertexData *vertices = header->GetVertexData();
+			const TriangleBlock *t = header->GetTriangleBlock();
+			const TriangleBlock *end = t + ((inNumTriangles + 3) >> 2);
+
+			uint32 start_idx = 0;
+			int triangles_left = int(inNumTriangles);
+			do
+			{
+				Vec4 v1x, v1y, v1z, v2x, v2y, v2z, v3x, v3y, v3z;
+				Unpack(t, vertices, v1x, v1y, v1z, v2x, v2y, v2z, v3x, v3y, v3z);
+				const int block_count = triangles_left < 4 ? triangles_left : 4;
+				inCallback(v1x, v1y, v1z, v2x, v2y, v2z, v3x, v3y, v3z, t->mFlags, start_idx, block_count);
+				++t;
+				start_idx += 4;
+				triangles_left -= 4;
+			}
+			while (t < end);
+		}
+
 		/// Unpacks triangles in the format t1v1,t1v2,t1v3, t2v1,t2v2,t2v3, ...
 		JPH_INLINE void				Unpack(const void *inTriangleStart, uint32 inNumTriangles, Vec3 *outTriangles) const
 		{
