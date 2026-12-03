@@ -528,13 +528,87 @@ void pbJoltParticleSystem::update(float dt, pbJoltWorld* pWorld)
 	}
 }
 
+// PlayForge v7-3: Demand-grown reusable TempAllocator (starts at 2 MB so small/medium scenes beat Havok RAM,
+// grows once between steps when heavy scenes exceed capacity — zero per-frame VirtualAlloc/page-fault overhead!)
+class PlayForgeGrowableTempAllocator final : public JPH::TempAllocator
+{
+public:
+	explicit PlayForgeGrowableTempAllocator(JPH::uint inInitialSize)
+		: mCapacity(inInitialSize)
+		, mPeakNeeded(inInitialSize)
+	{
+		mBase = static_cast<JPH::uint8*>(JPH::AlignedAllocate(mCapacity, 64));
+	}
+
+	~PlayForgeGrowableTempAllocator() override
+	{
+		JPH::AlignedFree(mBase);
+	}
+
+	void* Allocate(JPH::uint inSize) override
+	{
+		if (inSize == 0)
+			return nullptr;
+		const JPH::uint aligned = (inSize + 15u) & ~15u;
+		const JPH::uint new_top = mTop + aligned;
+		if (new_top <= mCapacity)
+		{
+			void* ptr = mBase + mTop;
+			mTop = new_top;
+			if (mOverflowBytes > 0 && mTop + mOverflowBytes > mPeakNeeded)
+				mPeakNeeded = mTop + mOverflowBytes;
+			return ptr;
+		}
+		mOverflowBytes += aligned;
+		if (mTop + mOverflowBytes > mPeakNeeded)
+			mPeakNeeded = mTop + mOverflowBytes;
+		return mFallback.Allocate(inSize);
+	}
+
+	void Free(void* inAddress, JPH::uint inSize) override
+	{
+		if (inAddress == nullptr)
+			return;
+		const JPH::uint aligned = (inSize + 15u) & ~15u;
+		const auto* p = static_cast<const JPH::uint8*>(inAddress);
+		if (p >= mBase && p < mBase + mCapacity)
+		{
+			mTop -= aligned;
+		}
+		else
+		{
+			mFallback.Free(inAddress, inSize);
+			if (mOverflowBytes >= aligned)
+				mOverflowBytes -= aligned;
+			else
+				mOverflowBytes = 0;
+		}
+		if (mTop == 0 && mOverflowBytes == 0 && mPeakNeeded > mCapacity)
+		{
+			const JPH::uint target = mPeakNeeded + (mPeakNeeded >> 2);
+			const JPH::uint new_cap = (target + (1024u * 1024u - 1u)) & ~(1024u * 1024u - 1u);
+			JPH::AlignedFree(mBase);
+			mCapacity = new_cap;
+			mBase = static_cast<JPH::uint8*>(JPH::AlignedAllocate(mCapacity, 64));
+		}
+	}
+
+private:
+	JPH::uint8* mBase = nullptr;
+	JPH::uint mCapacity = 0;
+	JPH::uint mTop = 0;
+	JPH::uint mOverflowBytes = 0;
+	JPH::uint mPeakNeeded = 0;
+	JPH::TempAllocatorMalloc mFallback;
+};
+
 // ---------------------------------------------------------------------------
 // pbJoltWorld
 // ---------------------------------------------------------------------------
 #ifdef __ANDROID__
 static constexpr int kPbJoltMaxThreads = 4;
 #else
-static constexpr int kPbJoltMaxThreads = 12;
+static constexpr int kPbJoltMaxThreads = 32;
 #endif
 
 pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* colorRgba)
@@ -660,7 +734,8 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 #endif
 	}
 
-	mTempAllocator = std::make_unique<JPH::TempAllocatorImplWithMallocFallback>(96 * 1024 * 1024);
+	// PlayForge v7-3: Demand-grown 2 MB initial TempAllocator (grows once between steps on heavy scenes, zero per-frame page-faults)
+	mTempAllocator = std::make_unique<PlayForgeGrowableTempAllocator>(2 * 1024 * 1024);
 	if (mThreadCount <= 1)
 	{
 		mJobSystem = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
@@ -678,8 +753,8 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 	mPhysicsSystem = std::make_unique<JPH::PhysicsSystem>();
 	constexpr JPH::uint cMaxBodies = 16384;
 	constexpr JPH::uint cNumBodyMutexes = 0;
-	constexpr JPH::uint cMaxBodyPairs = 65536;
-	constexpr JPH::uint cMaxContactConstraints = 65536;
+	constexpr JPH::uint cMaxBodyPairs = 32768;
+	constexpr JPH::uint cMaxContactConstraints = 20480;
 	mPhysicsSystem->Init(cMaxBodies, cNumBodyMutexes, cMaxBodyPairs, cMaxContactConstraints,
 		*mBpLayerInterface, *mObjVsBpFilter, *mObjPairFilter);
 

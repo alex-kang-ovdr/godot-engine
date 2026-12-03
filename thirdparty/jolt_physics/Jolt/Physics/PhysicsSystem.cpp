@@ -395,7 +395,7 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 				mContactManager.PrepareConstraintBuffer(&context);
 
 				// Setup island builder
-				mIslandBuilder.PrepareContactConstraints(mContactManager.GetMaxConstraints(), context.mTempAllocator);
+				mIslandBuilder.PrepareContactConstraints(mContactManager.GetStepMaxConstraints(), context.mTempAllocator);
 			}
 
 			// This job applies gravity to all active bodies
@@ -519,7 +519,7 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 						mIslandBuilder.ResetIslands(temp_allocator);
 
 						// Setup island builder
-						mIslandBuilder.PrepareContactConstraints(mContactManager.GetMaxConstraints(), temp_allocator);
+						mIslandBuilder.PrepareContactConstraints(mContactManager.GetStepMaxConstraints(), temp_allocator);
 
 						// Restart the contact manager
 						mContactManager.RecycleConstraintBuffer();
