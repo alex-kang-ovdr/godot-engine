@@ -31,7 +31,7 @@ public:
 	}
 
 	/// Must be called after all bodies/constraints have been processed
-	JPH_INLINE void				Finalize(bool inPureContact = false)
+	JPH_INLINE void				Finalize(bool inPureContact = false, bool inAllowBaumgarteSkipPos = true)
 	{
 		const int stage10_flags = inPureContact ? g_playforge_stage10_flags.load(std::memory_order_relaxed) : 0;
 		// If we have a default velocity/position step count, take the max of the default and the overrides
@@ -45,8 +45,8 @@ public:
 		}
 		if (mApplyDefaultPosition)
 		{
-			// Stage 10B-1: Pure-contact islands rely on velocity-level Baumgarte stabilization instead of separate NGS position passes
-			uint default_pos = ((stage10_flags & 4) != 0) ? 0u : mSettings.mNumPositionSteps;
+			// Stage 10B-1: Pure-contact non-mesh islands rely on velocity-level Baumgarte stabilization instead of separate NGS position passes
+			uint default_pos = ((stage10_flags & 4) != 0 && inAllowBaumgarteSkipPos) ? 0u : mSettings.mNumPositionSteps;
 			mNumPositionSteps = max(mNumPositionSteps, default_pos);
 		}
 	}

@@ -571,38 +571,41 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 			{
 				stage6 = std::atoi(envBuf);
 			}
-			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE7", envBuf, sizeof(envBuf)) > 0)
-			{
-				stage7 = std::atoi(envBuf);
-			}
-			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE8", envBuf, sizeof(envBuf)) > 0)
-			{
-				stage8 = std::atoi(envBuf);
-			}
-			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE9", envBuf, sizeof(envBuf)) > 0)
-			{
-				stage9 = std::atoi(envBuf);
-			}
-			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE10", envBuf, sizeof(envBuf)) > 0)
-			{
-				stage10 = std::atoi(envBuf);
-			}
-			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE11", envBuf, sizeof(envBuf)) > 0)
-			{
-				stage11 = std::atoi(envBuf);
-			}
 #else
-			(void)envBuf;
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE4")) flags = std::atoi(v);
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE5")) stage5 = std::atoi(v);
 			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE6")) stage6 = std::atoi(v);
-			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE7")) stage7 = std::atoi(v);
-			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE8")) stage8 = std::atoi(v);
-			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE9")) stage9 = std::atoi(v);
-			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE10")) stage10 = std::atoi(v);
-			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE11")) stage11 = std::atoi(v);
 #endif
 		}
+#ifdef _WIN32
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE7", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage7 = std::atoi(envBuf);
+		}
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE8", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage8 = std::atoi(envBuf);
+		}
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE9", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage9 = std::atoi(envBuf);
+		}
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE10", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage10 = std::atoi(envBuf);
+		}
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE11", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage11 = std::atoi(envBuf);
+		}
+#else
+		(void)envBuf;
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE7")) stage7 = std::atoi(v);
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE8")) stage8 = std::atoi(v);
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE9")) stage9 = std::atoi(v);
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE10")) stage10 = std::atoi(v);
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE11")) stage11 = std::atoi(v);
+#endif
 		JPH::g_playforge_stage4_flags.store(flags, std::memory_order_relaxed);
 		JPH::g_playforge_stage5_flags.store(stage5, std::memory_order_relaxed);
 		JPH::g_playforge_stage6_flags.store(stage6, std::memory_order_relaxed);

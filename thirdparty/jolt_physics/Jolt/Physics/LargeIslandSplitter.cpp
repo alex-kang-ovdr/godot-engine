@@ -401,7 +401,8 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 	}
 
 	const bool is_pure_contact = (num_constraints_in_island == 0);
-	ioStepsCalculator.Finalize(is_pure_contact);
+	const bool allow_baumgarte_skip_pos = !inContactManager.HasMeshContact();
+	ioStepsCalculator.Finalize(is_pure_contact, allow_baumgarte_skip_pos);
 
 	// Start with 0 splits
 	uint split_remap_table[cNumSplits];
@@ -412,7 +413,7 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 	splits.mNumSplits = 0;
 	splits.mNumIterations = ioStepsCalculator.GetNumVelocitySteps() + 1; // Iteration 0 is used for warm starting
 	splits.mNumVelocitySteps = ioStepsCalculator.GetNumVelocitySteps();
-	const bool stage10_skip_pos = is_pure_contact && ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0);
+	const bool stage10_skip_pos = is_pure_contact && allow_baumgarte_skip_pos && ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0);
 	splits.mNumPositionSteps = stage10_skip_pos ? 0u : ioStepsCalculator.GetNumPositionSteps();
 	splits.mIsVelocityPhase = true;
 	splits.mItemsProcessed.store(0, memory_order_release);

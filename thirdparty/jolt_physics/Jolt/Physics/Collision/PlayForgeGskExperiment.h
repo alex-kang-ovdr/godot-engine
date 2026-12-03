@@ -289,7 +289,7 @@ inline std::atomic<int> g_playforge_stage9_flags { 511 };
 // PlayForge Stage 10 Havok-gap-closing optimization bitmask (env PLAYFORGE_JOLT_STAGE10):
 // bit 0 (1):  10A-1 Zero-copy in-place persistent ManifoldCache (eliminates double-buffered hash copy on cache hits & steady-state contacts)
 // bit 1 (2):  10A-2 Exact conservative separating-distance margin (mSepMargin) + SIMD 9-edge Box-Box SAT + persistent 3-4pt manifold tracking
-// bit 2 (4):  10B   Velocity-level Baumgarte penetration stabilization + pure-contact zero-NGS-position pass
+// bit 2 (4):  10B   Velocity-level Baumgarte penetration stabilization + pure-contact zero-NGS-position pass (auto-exempts thin MeshShape contacts so dynamic mesh landings #48-#50 keep Split-Impulse NGS & high BodyPairContactCache hit rates while solid stacks #34/#41 keep Baumgarte + Stage 11C)
 // bit 3 (8):  10C   ConvexHull precomputed bounding radius + zero-sMaxDotSoA self-plane SAT + miss margin export
 // bit 4 (16): 10D   CastConvexVsTriangles swept-AABB / triangle-plane early-out + lazy SupportBuffer
 // bit 5 (32): 10E   Lazy QuadTree AABB refit skip

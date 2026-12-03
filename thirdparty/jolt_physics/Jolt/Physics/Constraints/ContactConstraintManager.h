@@ -295,6 +295,9 @@ public:
 	/// Terminate the constraint buffer. Should be called after simulation ends.
 	void						FinishConstraintBuffer();
 
+	/// PlayForge v5: Returns true if the current or previous step contained thin MeshShape contacts (exempts from velocity-level Baumgarte rebound)
+	JPH_INLINE bool				HasMeshContact() const												{ return mHasMeshContact.load(memory_order_relaxed) || mPrevStepHasMeshContact; }
+
 	/// Called by continuous collision detection to notify the contact listener that a contact was added
 	/// @param ioContactAllocator The allocator that reserves memory for the contacts
 	/// @param inBody1 The first body that is colliding
@@ -789,6 +792,10 @@ private:
 
 	/// Context used for this physics update
 	PhysicsUpdateContext *		mUpdateContext;
+
+	/// PlayForge v5: Tracks whether this/previous step has MeshShape contacts (exempt from Stage 10B Baumgarte rebound)
+	mutable atomic<bool>		mHasMeshContact { false };
+	bool						mPrevStepHasMeshContact = false;
 };
 
 JPH_NAMESPACE_END
