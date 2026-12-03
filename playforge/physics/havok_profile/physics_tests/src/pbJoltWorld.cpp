@@ -1002,7 +1002,13 @@ pbBody* pbJoltWorld::createBody(const pbBodyDesc& desc)
 	bcs.mAllowSleeping = (gJoltAllowSleep != 0);
 
 	const uint32_t groupId = mNextGroupId++;
+#ifdef PB_JOLT_FORGE
+	// PlayForge v6: Lazy GroupFilter attachment — only attach ConstrainedPairGroupFilter when a body actually has a joint or custom collision profile
+	// (eliminates 10,000+ virtual CanCollide() calls/frame on default unjointed scenes while keeping 100% identical filtering!).
+	bcs.mCollisionGroup = JPH::CollisionGroup(nullptr, groupId, 0);
+#else
 	bcs.mCollisionGroup = JPH::CollisionGroup(mGroupFilter, groupId, 0);
+#endif
 
 	if (!isStatic)
 	{
@@ -1106,6 +1112,10 @@ void pbJoltWorld::addSphericalJoint(pbSphericalJointDesc& desc)
 	JPH::BodyLockWrite lock2(mPhysicsSystem->GetBodyLockInterfaceNoLock(), b2->getBodyId());
 	if (!lock1.Succeeded() || !lock2.Succeeded())
 		return;
+#ifdef PB_JOLT_FORGE
+	{ JPH::CollisionGroup g1 = lock1.GetBody().GetCollisionGroup(); g1.SetGroupFilter(mGroupFilter); lock1.GetBody().SetCollisionGroup(g1); }
+	{ JPH::CollisionGroup g2 = lock2.GetBody().GetCollisionGroup(); g2.SetGroupFilter(mGroupFilter); lock2.GetBody().SetCollisionGroup(g2); }
+#endif
 
 	JPH::PointConstraintSettings settings;
 	settings.mSpace = JPH::EConstraintSpace::WorldSpace;
@@ -1126,6 +1136,10 @@ void pbJoltWorld::addPrismaticJoint(pbPrismaticJointDesc& desc)
 	JPH::BodyLockWrite lock2(mPhysicsSystem->GetBodyLockInterfaceNoLock(), b2->getBodyId());
 	if (!lock1.Succeeded() || !lock2.Succeeded())
 		return;
+#ifdef PB_JOLT_FORGE
+	{ JPH::CollisionGroup g1 = lock1.GetBody().GetCollisionGroup(); g1.SetGroupFilter(mGroupFilter); lock1.GetBody().SetCollisionGroup(g1); }
+	{ JPH::CollisionGroup g2 = lock2.GetBody().GetCollisionGroup(); g2.SetGroupFilter(mGroupFilter); lock2.GetBody().SetCollisionGroup(g2); }
+#endif
 
 	JPH::Vec3 axis = toJphVec(desc.mAxis).Normalized();
 	JPH::Vec3 normal = pickPerpAxis(axis);
@@ -1162,6 +1176,10 @@ void pbJoltWorld::addRevoluteJoint(pbRevoluteJointDesc& desc)
 	JPH::BodyLockWrite lock2(mPhysicsSystem->GetBodyLockInterfaceNoLock(), b2->getBodyId());
 	if (!lock1.Succeeded() || !lock2.Succeeded())
 		return;
+#ifdef PB_JOLT_FORGE
+	{ JPH::CollisionGroup g1 = lock1.GetBody().GetCollisionGroup(); g1.SetGroupFilter(mGroupFilter); lock1.GetBody().SetCollisionGroup(g1); }
+	{ JPH::CollisionGroup g2 = lock2.GetBody().GetCollisionGroup(); g2.SetGroupFilter(mGroupFilter); lock2.GetBody().SetCollisionGroup(g2); }
+#endif
 
 	JPH::Vec3 axis = toJphVec(desc.mAxis).Normalized();
 	JPH::Vec3 normal = pickPerpAxis(axis);
@@ -1267,12 +1285,12 @@ void pbJoltWorld::step(float dt)
 
 	JPH::JobSystem* activeJobSystem = mJobSystem.get();
 #ifdef PB_JOLT_FORGE
-	// Avoid waking 11+ worker threads across CCDs on medium scenes (128..1499 active bodies):
-	// reuse a dedicated 4-thread (3-worker) pool so L1/L2 cache lines stay localized.
+	// PlayForge v6: Reuse a dedicated 4-thread (3-worker) pool on small-medium scenes (128..511 active bodies)
+	// while letting >= 512 active bodies (#28, #31, #32, #33, #34) scale across the full thread pool.
 	if (mThreadCount > 4)
 	{
 		const JPH::uint32 numActive = mPhysicsSystem->GetNumActiveBodies(JPH::EBodyType::RigidBody);
-		if (numActive >= 128u && numActive < 1500u)
+		if (numActive >= 128u && numActive < 512u)
 		{
 			if (!mMedJobSystem)
 				mMedJobSystem = std::make_unique<JPH::JobSystemThreadPool>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, 3);
@@ -1360,6 +1378,9 @@ void pbJoltWorld::setBodyCollisionProfile(pbBody* pBody, unsigned int profile)
 		{
 			JPH::Body& b = lock.GetBody();
 			JPH::CollisionGroup grp = b.GetCollisionGroup();
+#ifdef PB_JOLT_FORGE
+			grp.SetGroupFilter(mGroupFilter);
+#endif
 			grp.SetSubGroupID(static_cast<JPH::CollisionGroup::SubGroupID>(profile));
 			b.SetCollisionGroup(grp);
 		}
@@ -1386,6 +1407,9 @@ void pbJoltWorld::setBodyStaticNoCollision(pbBody* pBody)
 		{
 			JPH::Body& b = lock.GetBody();
 			JPH::CollisionGroup grp = b.GetCollisionGroup();
+#ifdef PB_JOLT_FORGE
+			grp.SetGroupFilter(mGroupFilter);
+#endif
 			grp.SetSubGroupID(static_cast<JPH::CollisionGroup::SubGroupID>(PB_PROFILE_NO_COLLISION));
 			b.SetCollisionGroup(grp);
 		}

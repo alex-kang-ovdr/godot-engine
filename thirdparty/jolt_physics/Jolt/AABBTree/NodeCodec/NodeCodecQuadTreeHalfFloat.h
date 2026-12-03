@@ -305,12 +305,18 @@ public:
 					--mTop;
 				while (mTop >= 0 && !ioVisitor.ShouldVisitNode(mTop));
 
-				// PlayForge P1-3: Prefetch next BVH child / triangle block to hide mobile L2 latency
+				// PlayForge P1-3 / v6: Prefetch next BVH child / triangle block on both Clang/GCC (ARM64/x64) and MSVC (x64)
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(JPH_CPU_WASM)
 				if (mTop > 0)
 				{
 					const uint32 next_props = mNodeStack[mTop - 1];
 					__builtin_prefetch(inBufferStart + ((next_props & OFFSET_MASK) << OFFSET_NON_SIGNIFICANT_BITS), 0, 3);
+				}
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+				if (mTop > 0)
+				{
+					const uint32 next_props = mNodeStack[mTop - 1];
+					_mm_prefetch(reinterpret_cast<const char *>(inBufferStart + ((next_props & OFFSET_MASK) << OFFSET_NON_SIGNIFICANT_BITS)), _MM_HINT_T0);
 				}
 #endif
 			}
