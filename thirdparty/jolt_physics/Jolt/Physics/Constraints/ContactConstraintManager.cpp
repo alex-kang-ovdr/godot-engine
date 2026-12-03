@@ -14,6 +14,7 @@
 #include <Jolt/Physics/IslandBuilder.h>
 #include <Jolt/Physics/DeterminismLog.h>
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Core/QuickSort.h>
 #ifdef JPH_DEBUG_RENDERER
@@ -1129,15 +1130,46 @@ static JPH_INLINE float sTryGetIsoInvI(const Body &inBody, float inInvInertiaSca
 	return 0.0f;
 }
 
+// Fast 16-byte unaligned SIMD store for contiguous Float3 fields in AxisConstraintPart.
+// Safe ONLY when fields are written in strictly ascending offset order followed by mEffectiveMass.
+static JPH_INLINE void PlayForgeStoreFloat3Unsafe16(Vec4Arg inV, Float3 *outDst)
+{
+#if defined(JPH_USE_SSE)
+	_mm_storeu_ps(&outDst->x, inV.mValue);
+#elif defined(JPH_USE_NEON)
+	vst1q_f32(&outDst->x, inV.mValue);
+#else
+	outDst->x = inV.GetX();
+	outDst->y = inV.GetY();
+	outDst->z = inV.GetZ();
+#endif
+}
+
+static JPH_INLINE bool sIsMeshShape(const Shape *inShape)
+{
+	while (inShape->GetType() == EShapeType::Decorated)
+		inShape = static_cast<const DecoratedShape *>(inShape)->GetInnerShape();
+	return inShape->GetSubType() == EShapeSubType::Mesh;
+}
+
 template <EMotionType Type1, EMotionType Type2>
 JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(ContactConstraint &ioConstraint, const ContactSettings &inSettings, float inDeltaTime, Vec3Arg inGravity, RMat44Arg inTransformBody1, RMat44Arg inTransformBody2, const Body &inBody1, const Body &inBody2)
 {
+	static_assert(offsetof(AxisConstraintPart, mR1PlusUxAxis) == 0
+		&& offsetof(AxisConstraintPart, mR2xAxis) == 12
+		&& offsetof(AxisConstraintPart, mInvI1_R1PlusUxAxis) == 24
+		&& offsetof(AxisConstraintPart, mInvI2_R2xAxis) == 36
+		&& offsetof(AxisConstraintPart, mEffectiveMass) == 48,
+		"PlayForgeStoreFloat3Unsafe16 requires contiguous AxisConstraintPart layout");
 	// Calculate tangents
 	Vec3 t1, t2;
 	ioConstraint.GetTangents(t1, t2);
 	Vec3 ws_normal = ioConstraint.GetWorldSpaceNormal();
 	float min_velocity_for_restitution = mPhysicsSettings.mMinVelocityForRestitution;
-	const bool stage10_baumgarte = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0;
+	const bool is_mesh_contact = sIsMeshShape(inBody1.GetShape()) || sIsMeshShape(inBody2.GetShape());
+	if (is_mesh_contact && !mHasMeshContact.load(memory_order_relaxed))
+		mHasMeshContact.store(true, memory_order_relaxed);
+	const bool stage10_baumgarte = ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0) && !is_mesh_contact && !mPrevStepHasMeshContact;
 	const float pf_pen_slop = mPhysicsSettings.mPenetrationSlop;
 	const float pf_baumgarte_rate = stage10_baumgarte ? (mPhysicsSettings.mBaumgarte / inDeltaTime) : 0.0f;
 
@@ -1178,6 +1210,124 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 				const bool has_friction = inSettings.mCombinedFriction > 0.0f;
 				const bool has_surf_vel = has_friction && (inSettings.mRelativeLinearSurfaceVelocity != Vec3::sZero() || inSettings.mRelativeAngularSurfaceVelocity != Vec3::sZero());
 				const bool has_restitution = inSettings.mCombinedRestitution > 0.0f;
+
+				// PlayForge v5: 4-wide SIMD SoA contact Jacobian setup for 4-point isotropic contacts (95%+ of stacked box/pyramid contacts)
+				// Computes all 4 points in parallel (0 cross-product shuffles, 3 vector reciprocals, 16-byte SIMD stores)
+				if (use_stage11d && ioConstraint.mContactPoints.size() == 4 && has_friction && !has_surf_vel && !has_restitution && inv_m_sum > 0.0f)
+				{
+					WorldContactPoint *wcps = ioConstraint.mContactPoints.data();
+					// Load & transpose 4x3 local positions on body 1 and body 2 into 4-wide SoA (x, y, z)
+					const Mat44 p1_t = Mat44(
+						Vec4(Vec3::sLoadFloat3Unsafe(wcps[0].mContactPoint->mPosition1)),
+						Vec4(Vec3::sLoadFloat3Unsafe(wcps[1].mContactPoint->mPosition1)),
+						Vec4(Vec3::sLoadFloat3Unsafe(wcps[2].mContactPoint->mPosition1)),
+						Vec4(Vec3::sLoadFloat3Unsafe(wcps[3].mContactPoint->mPosition1))).Transposed();
+					const Vec4 p1x = p1_t.GetColumn4(0), p1y = p1_t.GetColumn4(1), p1z = p1_t.GetColumn4(2);
+
+					const Mat44 p2_t = Mat44(
+						Vec4(Vec3::sLoadFloat3Unsafe(wcps[0].mContactPoint->mPosition2)),
+						Vec4(Vec3::sLoadFloat3Unsafe(wcps[1].mContactPoint->mPosition2)),
+						Vec4(Vec3::sLoadFloat3Unsafe(wcps[2].mContactPoint->mPosition2)),
+						Vec4(Vec3::sLoadFloat3Unsafe(wcps[3].mContactPoint->mPosition2))).Transposed();
+					const Vec4 p2x = p2_t.GetColumn4(0), p2y = p2_t.GetColumn4(1), p2z = p2_t.GetColumn4(2);
+
+					// Rotate all 4 points by R1 and R2 (pure FMA, 0 shuffles)
+					const Vec3 r1c0 = inTransformBody1.GetAxisX(), r1c1 = inTransformBody1.GetAxisY(), r1c2 = inTransformBody1.GetAxisZ();
+					const Vec4 v1x = Vec4::sReplicate(r1c0.GetX()) * p1x + Vec4::sReplicate(r1c1.GetX()) * p1y + Vec4::sReplicate(r1c2.GetX()) * p1z;
+					const Vec4 v1y = Vec4::sReplicate(r1c0.GetY()) * p1x + Vec4::sReplicate(r1c1.GetY()) * p1y + Vec4::sReplicate(r1c2.GetY()) * p1z;
+					const Vec4 v1z = Vec4::sReplicate(r1c0.GetZ()) * p1x + Vec4::sReplicate(r1c1.GetZ()) * p1y + Vec4::sReplicate(r1c2.GetZ()) * p1z;
+
+					const Vec3 r2c0 = inTransformBody2.GetAxisX(), r2c1 = inTransformBody2.GetAxisY(), r2c2 = inTransformBody2.GetAxisZ();
+					const Vec4 dcx = Vec4::sReplicate(d_com.GetX()), dcy = Vec4::sReplicate(d_com.GetY()), dcz = Vec4::sReplicate(d_com.GetZ());
+					const Vec4 v2x = dcx + Vec4::sReplicate(r2c0.GetX()) * p2x + Vec4::sReplicate(r2c1.GetX()) * p2y + Vec4::sReplicate(r2c2.GetX()) * p2z;
+					const Vec4 v2y = dcy + Vec4::sReplicate(r2c0.GetY()) * p2x + Vec4::sReplicate(r2c1.GetY()) * p2y + Vec4::sReplicate(r2c2.GetY()) * p2z;
+					const Vec4 v2z = dcz + Vec4::sReplicate(r2c0.GetZ()) * p2x + Vec4::sReplicate(r2c1.GetZ()) * p2y + Vec4::sReplicate(r2c2.GetZ()) * p2z;
+
+					const Vec4 half = Vec4::sReplicate(0.5f);
+					const Vec4 r1x = half * (v1x + v2x), r1y = half * (v1y + v2y), r1z = half * (v1z + v2z);
+					const Vec4 r2x = r1x - dcx, r2y = r1y - dcy, r2z = r1z - dcz;
+
+					const Vec4 nx = Vec4::sReplicate(ws_normal.GetX()), ny = Vec4::sReplicate(ws_normal.GetY()), nz = Vec4::sReplicate(ws_normal.GetZ());
+					const Vec4 pen = (v1x - v2x) * nx + (v1y - v2y) * ny + (v1z - v2z) * nz;
+					Vec4 nbias = Vec4::sMax(Vec4::sZero(), -pen * Vec4::sReplicate(inv_dt));
+					if (pf_baumgarte_rate > 0.0f)
+					{
+						const Vec4 excess = pen - Vec4::sReplicate(pf_pen_slop);
+						const Vec4 bvel = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(2.0f));
+						nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -bvel), Vec4::sGreater(excess, Vec4::sZero()));
+					}
+
+					const Vec4 t1x = Vec4::sReplicate(t1.GetX()), t1y = Vec4::sReplicate(t1.GetY()), t1z = Vec4::sReplicate(t1.GetZ());
+					const Vec4 t2x = Vec4::sReplicate(t2.GetX()), t2y = Vec4::sReplicate(t2.GetY()), t2z = Vec4::sReplicate(t2.GetZ());
+					const Vec4 v_zero = Vec4::sZero();
+					const Vec4 v_invm = Vec4::sReplicate(inv_m_sum);
+					const Vec4 v_iso1 = Vec4::sReplicate(iso1);
+					const Vec4 v_iso2 = Vec4::sReplicate(iso2);
+
+					auto emit_axis4 = [&](Vec4Arg ax, Vec4Arg ay, Vec4Arg az, Vec4Arg bias, AxisConstraintPart WorldContactPoint::*part_ptr) {
+						Vec4 inv_eff = v_invm;
+						Vec4 c1x = v_zero, c1y = v_zero, c1z = v_zero;
+						Vec4 c2x = v_zero, c2y = v_zero, c2z = v_zero;
+						if constexpr (Type1 != EMotionType::Static)
+						{
+							c1x = r1y * az - r1z * ay;
+							c1y = r1z * ax - r1x * az;
+							c1z = r1x * ay - r1y * ax;
+							const Mat44 m1 = Mat44(c1x, c1y, c1z, v_zero).Transposed();
+							PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(0), &(wcps[0].*part_ptr).mR1PlusUxAxis);
+							PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(1), &(wcps[1].*part_ptr).mR1PlusUxAxis);
+							PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(2), &(wcps[2].*part_ptr).mR1PlusUxAxis);
+							PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(3), &(wcps[3].*part_ptr).mR1PlusUxAxis);
+							if constexpr (Type1 == EMotionType::Dynamic)
+								inv_eff += v_iso1 * (c1x * c1x + c1y * c1y + c1z * c1z);
+						}
+						if constexpr (Type2 != EMotionType::Static)
+						{
+							c2x = r2y * az - r2z * ay;
+							c2y = r2z * ax - r2x * az;
+							c2z = r2x * ay - r2y * ax;
+							const Mat44 m2 = Mat44(c2x, c2y, c2z, v_zero).Transposed();
+							PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(0), &(wcps[0].*part_ptr).mR2xAxis);
+							PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(1), &(wcps[1].*part_ptr).mR2xAxis);
+							PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(2), &(wcps[2].*part_ptr).mR2xAxis);
+							PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(3), &(wcps[3].*part_ptr).mR2xAxis);
+							if constexpr (Type2 == EMotionType::Dynamic)
+								inv_eff += v_iso2 * (c2x * c2x + c2y * c2y + c2z * c2z);
+						}
+						if constexpr (Type1 == EMotionType::Dynamic)
+						{
+							const Mat44 mi1 = Mat44(c1x * v_iso1, c1y * v_iso1, c1z * v_iso1, v_zero).Transposed();
+							PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(0), &(wcps[0].*part_ptr).mInvI1_R1PlusUxAxis);
+							PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(1), &(wcps[1].*part_ptr).mInvI1_R1PlusUxAxis);
+							PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(2), &(wcps[2].*part_ptr).mInvI1_R1PlusUxAxis);
+							PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(3), &(wcps[3].*part_ptr).mInvI1_R1PlusUxAxis);
+						}
+						if constexpr (Type2 == EMotionType::Dynamic)
+						{
+							const Mat44 mi2 = Mat44(c2x * v_iso2, c2y * v_iso2, c2z * v_iso2, v_zero).Transposed();
+							PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(0), &(wcps[0].*part_ptr).mInvI2_R2xAxis);
+							PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(1), &(wcps[1].*part_ptr).mInvI2_R2xAxis);
+							PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(2), &(wcps[2].*part_ptr).mInvI2_R2xAxis);
+							PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(3), &(wcps[3].*part_ptr).mInvI2_R2xAxis);
+						}
+						const Vec4 eff = PlayForgeFastRcp4(inv_eff);
+						alignas(16) float eff_arr[4];
+						alignas(16) float bias_arr[4];
+						eff.StoreFloat4(reinterpret_cast<Float4 *>(eff_arr));
+						bias.StoreFloat4(reinterpret_cast<Float4 *>(bias_arr));
+						for (int k = 0; k < 4; ++k)
+						{
+							AxisConstraintPart &part = wcps[k].*part_ptr;
+							part.mEffectiveMass = eff_arr[k];
+							part.mSpringPart.CalculateSpringPropertiesWithBias(bias_arr[k]);
+						}
+					};
+
+					emit_axis4(nx, ny, nz, nbias, &WorldContactPoint::mNonPenetrationConstraint);
+					emit_axis4(t1x, t1y, t1z, v_zero, &WorldContactPoint::mFrictionConstraint1);
+					emit_axis4(t2x, t2y, t2z, v_zero, &WorldContactPoint::mFrictionConstraint2);
+					return;
+				}
 
 				for (WorldContactPoint &wcp : ioConstraint.mContactPoints)
 				{
@@ -4409,7 +4559,7 @@ bool ContactConstraintManager::SolveSmallContactIslandVelocity(const uint32 *inC
 			v2 = sb2.mLinearVelocity;
 			w2 = sb2.mAngularVelocity;
 		}
-		ioStepsCalculator.Finalize(true);
+		ioStepsCalculator.Finalize(true, !HasMeshContact());
 		const uint num_vel_steps = ioStepsCalculator.GetNumVelocitySteps();
 
 		const Vec3 ws_normal = src.GetWorldSpaceNormal();
@@ -4718,7 +4868,7 @@ bool ContactConstraintManager::SolveSmallContactIslandVelocity(const uint32 *inC
 		pt_cur += np;
 	}
 
-	ioStepsCalculator.Finalize(true);
+	ioStepsCalculator.Finalize(true, !HasMeshContact());
 	const uint num_vel_steps = ioStepsCalculator.GetNumVelocitySteps();
 
 	for (uint step = 0; step < num_vel_steps; ++step)
@@ -5733,6 +5883,7 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 
 void ContactConstraintManager::RecycleConstraintBuffer()
 {
+	mPrevStepHasMeshContact = mHasMeshContact.exchange(false, memory_order_relaxed);
 	// Reset constraint array
 	mNumConstraints = 0;
 	mTotalContactPoints = 0;
@@ -5764,6 +5915,7 @@ void ContactConstraintManager::RecycleConstraintBuffer()
 
 void ContactConstraintManager::FinishConstraintBuffer()
 {
+	mPrevStepHasMeshContact = mHasMeshContact.exchange(false, memory_order_relaxed);
 	// Free constraints buffer
 	mUpdateContext->mTempAllocator->Free(mConstraints, mMaxConstraints * sizeof(ContactConstraint));
 	mConstraints = nullptr;

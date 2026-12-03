@@ -2809,7 +2809,7 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 					// We didn't create a split, just run the solver now for this entire island. Begin by warm starting.
 					ConstraintManager::sWarmStartVelocityConstraints(active_constraints, constraints_begin, constraints_end, warm_start_impulse_ratio, steps_calculator);
 					mContactManager.WarmStartVelocityConstraints(contacts_begin, contacts_end, warm_start_impulse_ratio, steps_calculator);
-					steps_calculator.Finalize(!has_constraints);
+					steps_calculator.Finalize(!has_constraints, !mContactManager.HasMeshContact());
 
 					// Store the number of position steps for later
 					mIslandBuilder.SetNumPositionSteps(island_idx, steps_calculator.GetNumPositionSteps());
@@ -4095,7 +4095,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 	const bool batch_aabb = (stage5_flags & 4) != 0;
 	const bool use_sticky_affinity = (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 512) != 0;
 	const bool use_batch_island_claim = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 4) != 0;
-	const bool use_stage10_baumgarte = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0;
+	const bool use_stage10_baumgarte = ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0) && !mContactManager.HasMeshContact();
 	const bool use_stage10e = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0;
 	const bool use_stage11c = (g_playforge_stage11_flags.load(std::memory_order_relaxed) & 4) != 0;
 	const uint32 num_total_islands = mIslandBuilder.GetNumIslands();
@@ -4234,10 +4234,11 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		// If that didn't succeed try to process an island
 		if (check_islands)
 		{
-			// Stage 9A-3: Batch-claim 16 small islands per atomic once islands shrink to <= 8 items
+			// Stage 9A-3 / PlayForge v5: Batch-claim 16 small islands (or 128 empty 0-item islands) per atomic
 			if (batch_island_cur >= batch_island_end)
 			{
 				uint32 claim_count = 1u;
+				bool claimed_empty_tail = false;
 				if (use_batch_island_claim)
 				{
 					uint32 peek_idx = ioStep->mSolvePositionConstraintsNextIsland.load(memory_order_relaxed);
@@ -4246,12 +4247,80 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 						uint32 *pc_b, *pc_e, *pk_b, *pk_e;
 						mIslandBuilder.GetConstraintsInIsland(peek_idx, pc_b, pc_e);
 						mIslandBuilder.GetContactsInIsland(peek_idx, pk_b, pk_e);
-						if (uint(pc_e - pc_b) + uint(pk_e - pk_b) <= 8u)
+						const uint peek_items = uint(pc_e - pc_b) + uint(pk_e - pk_b);
+						if (peek_items == 0u)
+						{
+							claim_count = 128u;
+							claimed_empty_tail = true;
+						}
+						else if (peek_items <= 8u)
+						{
 							claim_count = 16u;
+						}
 					}
 				}
 				batch_island_cur = ioStep->mSolvePositionConstraintsNextIsland.fetch_add(claim_count, memory_order_relaxed);
 				batch_island_end = min(batch_island_cur + claim_count, num_total_islands);
+
+			#ifndef JPH_TRACK_SIMULATION_STATS
+				// PlayForge v5: Fast flat bounds-update loop for empty 0-item island tail (eliminates 1,600-3,000 per-island CheckSleepAndUpdateBounds calls & 4B NotifyChanged churn on #41/#48/#64)
+				if (claimed_empty_tail && batch_island_cur < batch_island_end
+					&& ioStep->mIsLast && !mPhysicsSettings.mAllowSleeping
+					&& (g_playforge_stage7_flags.load(std::memory_order_relaxed) & 1) != 0)
+				{
+					uint32 *ec_b, *ec_e, *ek_b, *ek_e;
+					mIslandBuilder.GetConstraintsInIsland(batch_island_cur, ec_b, ec_e);
+					mIslandBuilder.GetContactsInIsland(batch_island_cur, ek_b, ek_e);
+					if (ec_b == ec_e && ek_b == ek_e)
+					{
+						BodyID changed_buf[256];
+						int changed_count = 0;
+						auto flush_empty = [&]() {
+							if (changed_count > 0)
+							{
+								bodies_to_update_bounds.NotifyChanged(changed_buf, changed_count);
+								changed_count = 0;
+							}
+						};
+						for (uint32 ei = batch_island_cur; ei < batch_island_end; ++ei)
+						{
+							if (parallel_island0_bounds && ei == 0)
+								continue;
+							BodyID *eb_b, *eb_e;
+							mIslandBuilder.GetBodiesInIsland(ei, eb_b, eb_e);
+							for (const BodyID *bid = eb_b; bid < eb_e; ++bid)
+							{
+								Body &body = mBodyManager.GetBody(*bid);
+								if (use_stage10e)
+								{
+									const AABox prev_bounds = body.GetWorldSpaceBounds();
+									body.CalculateWorldSpaceBoundsInternal();
+									if (!prev_bounds.Contains(body.GetWorldSpaceBounds()))
+									{
+										changed_buf[changed_count++] = *bid;
+										if (changed_count == 256)
+											flush_empty();
+									}
+								}
+								else
+								{
+									body.CalculateWorldSpaceBoundsInternal();
+									changed_buf[changed_count++] = *bid;
+									if (changed_count == 256)
+										flush_empty();
+								}
+								MotionProperties *mp = body.GetMotionProperties();
+								mp->ResetForce();
+								mp->ResetTorque();
+							}
+						}
+						flush_empty();
+						batch_island_cur = batch_island_end;
+						wait_spins = 0;
+						continue;
+					}
+				}
+			#endif
 			}
 			if (batch_island_cur >= batch_island_end)
 			{
