@@ -58,6 +58,7 @@ class JoltSpace3D {
 	Mutex body_call_queries_mutex;
 
 	SelfList<JoltBody3D>::List body_call_queries_list;
+	SelfList<JoltBody3D>::List special_pre_step_list;
 	SelfList<JoltArea3D>::List area_call_queries_list;
 	SelfList<JoltShapedObject3D>::List shapes_changed_list;
 	SelfList<JoltShapedObject3D>::List needs_optimization_list;
@@ -84,11 +85,19 @@ class JoltSpace3D {
 	uint64_t step_count = 0;
 	uint32_t constraint_count = 0;
 
+	int32_t contact_reporter_count = 0;
+	int32_t active_sensor_count = 0;
+	int32_t surface_velocity_body_count = 0;
+	int32_t custom_pre_step_env_count = 0;
+
 	uint16_t default_area_changed_count = 0;
+	uint16_t last_synced_default_area_changed_count = 0xFFFFu;
 
 	bool active = false;
 	bool stepping = false;
 	bool manual_step = false;
+	bool contact_listener_attached = true;
+	bool native_gravity_active = false;
 
 	void _pre_step(float p_step);
 	void _post_step(float p_step);
@@ -165,6 +174,12 @@ public:
 	void enqueue_call_queries(SelfList<JoltArea3D> *p_area);
 	void dequeue_call_queries(SelfList<JoltBody3D> *p_body);
 	void dequeue_call_queries(SelfList<JoltArea3D> *p_area);
+
+	void enqueue_special_pre_step(SelfList<JoltBody3D> *p_body);
+	void dequeue_special_pre_step(SelfList<JoltBody3D> *p_body);
+	void adjust_contact_reporter_count(int32_t p_delta) { contact_reporter_count += p_delta; }
+	void adjust_surface_velocity_body_count(int32_t p_delta) { surface_velocity_body_count += p_delta; }
+	void adjust_custom_pre_step_env_count(int32_t p_delta) { custom_pre_step_env_count += p_delta; }
 
 	void enqueue_shapes_changed(SelfList<JoltShapedObject3D> *p_object);
 	void dequeue_shapes_changed(SelfList<JoltShapedObject3D> *p_object);

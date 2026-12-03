@@ -76,12 +76,14 @@ public:
 	/// Default method is the geometric mean: sqrt(friction1 * friction2).
 	void						SetCombineFriction(ContactConstraintManager::CombineFunction inCombineFriction) { mContactManager.SetCombineFriction(inCombineFriction); }
 	void						SetCombineFrictionMin()							{ mContactManager.SetCombineFrictionMin(); }
+	void						SetCombineFrictionAbsMin()						{ mContactManager.SetCombineFrictionAbsMin(); }
 	ContactConstraintManager::CombineFunction GetCombineFriction() const					{ return mContactManager.GetCombineFriction(); }
 
 	/// Set the function that combines the restitution of two bodies and returns it
 	/// Default method is max(restitution1, restitution1)
 	void						SetCombineRestitution(ContactConstraintManager::CombineFunction inCombineRestitution) { mContactManager.SetCombineRestitution(inCombineRestitution); }
 	void						SetCombineRestitutionMin()						{ mContactManager.SetCombineRestitutionMin(); }
+	void						SetCombineRestitutionClampedSum()				{ mContactManager.SetCombineRestitutionClampedSum(); }
 	ContactConstraintManager::CombineFunction GetCombineRestitution() const					{ return mContactManager.GetCombineRestitution(); }
 
 	/// Set/get the shape filter that will be used during simulation. This can be used to exclude shapes within a body from colliding with each other.
@@ -196,6 +198,9 @@ public:
 	/// Set gravity value
 	void						SetGravity(Vec3Arg inGravity)								{ mGravity = inGravity; }
 	Vec3						GetGravity() const											{ return mGravity; }
+
+	/// PlayForge v7-1: Optional Godot-compatible pre-force damping applied in parallel inside JobApplyGravity
+	void						SetPlayForgePreDamping(float inLinearDamp, float inAngularDamp) { mPlayForgePreLinearDamp = inLinearDamp; mPlayForgePreAngularDamp = inAngularDamp; }
 
 	/// Returns a locking interface that won't actually lock the body. Use with great care!
 	inline const BodyLockInterfaceNoLock &	GetBodyLockInterfaceNoLock() const				{ return mBodyLockInterfaceNoLock; }
@@ -411,6 +416,10 @@ private:
 
 	/// PlayForge P0-1: Lazy single-threaded inline job system for small active scenes (avoids MT barrier wake overhead)
 	JobSystemSingleThreaded *	mMobileInlineJobSystem = nullptr;
+
+	/// PlayForge v7-1: Uniform pre-force damping (Godot-compatible order, applied inside parallel JobApplyGravity)
+	float						mPlayForgePreLinearDamp = 0.0f;
+	float						mPlayForgePreAngularDamp = 0.0f;
 };
 
 JPH_NAMESPACE_END

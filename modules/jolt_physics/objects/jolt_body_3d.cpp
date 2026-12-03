@@ -359,6 +359,7 @@ void JoltBody3D::_update_environmental_properties() {
 	}
 
 	default_area_changed_count = space->get_default_area_changed_count();
+	_sync_space_fast_path_flags();
 }
 
 void JoltBody3D::_update_kinematic_transform() {
@@ -418,11 +419,54 @@ void JoltBody3D::_update_group_filter() {
 	}
 }
 
+void JoltBody3D::_sync_space_fast_path_flags(bool p_leaving_space) {
+	if (space == nullptr) {
+		tracked_contact_reporter = false;
+		tracked_surface_velocity = false;
+		tracked_custom_pre_step_env = false;
+		return;
+	}
+
+	const bool active_in_space = !p_leaving_space && in_space();
+	const bool want_contact_reporter = active_in_space && reports_contacts();
+	const bool want_surface_velocity = active_in_space && (linear_surface_velocity != Vector3() || angular_surface_velocity != Vector3());
+	const bool want_custom_pre_step_env = active_in_space && is_rigid() && (custom_integrator
+			|| !areas.is_empty()
+			|| linear_damp != 0.0f
+			|| angular_damp != 0.0f
+			|| linear_damp_mode == PhysicsServer3D::BODY_DAMP_MODE_REPLACE
+			|| angular_damp_mode == PhysicsServer3D::BODY_DAMP_MODE_REPLACE);
+	const bool want_special_pre_step = active_in_space && !is_static() && (is_kinematic()
+			|| constant_force != Vector3()
+			|| constant_torque != Vector3()
+			|| _should_call_queries()
+			|| reports_contacts());
+
+	if (want_contact_reporter != tracked_contact_reporter) {
+		space->adjust_contact_reporter_count(want_contact_reporter ? 1 : -1);
+		tracked_contact_reporter = want_contact_reporter;
+	}
+	if (want_surface_velocity != tracked_surface_velocity) {
+		space->adjust_surface_velocity_body_count(want_surface_velocity ? 1 : -1);
+		tracked_surface_velocity = want_surface_velocity;
+	}
+	if (want_custom_pre_step_env != tracked_custom_pre_step_env) {
+		space->adjust_custom_pre_step_env_count(want_custom_pre_step_env ? 1 : -1);
+		tracked_custom_pre_step_env = want_custom_pre_step_env;
+	}
+	if (want_special_pre_step) {
+		space->enqueue_special_pre_step(&special_pre_step_element);
+	} else {
+		space->dequeue_special_pre_step(&special_pre_step_element);
+	}
+}
+
 void JoltBody3D::_mode_changed() {
 	_update_object_layer();
 	_update_kinematic_transform();
 	_update_mass_properties();
 	_update_sleep_allowed();
+	_sync_space_fast_path_flags();
 	wake_up();
 }
 
@@ -435,6 +479,8 @@ void JoltBody3D::_shapes_committed() {
 }
 
 void JoltBody3D::_space_changing() {
+	_sync_space_fast_path_flags(true);
+
 	JoltShapedObject3D::_space_changing();
 
 	sleep_initially = is_sleeping();
@@ -452,6 +498,7 @@ void JoltBody3D::_space_changed() {
 	_update_joint_constraints();
 	_update_sleep_allowed();
 	_update_environmental_properties();
+	_sync_space_fast_path_flags();
 }
 
 void JoltBody3D::_areas_changed() {
@@ -480,6 +527,7 @@ void JoltBody3D::_transform_changed() {
 }
 
 void JoltBody3D::_motion_changed() {
+	_sync_space_fast_path_flags();
 	wake_up();
 }
 
@@ -495,6 +543,7 @@ void JoltBody3D::_axis_lock_changed() {
 void JoltBody3D::_contact_reporting_changed() {
 	_update_possible_kinematic_contacts();
 	_update_sleep_allowed();
+	_sync_space_fast_path_flags();
 	wake_up();
 }
 
@@ -505,7 +554,8 @@ void JoltBody3D::_sleep_allowed_changed() {
 
 JoltBody3D::JoltBody3D() :
 		JoltShapedObject3D(OBJECT_TYPE_BODY),
-		call_queries_element(this) {
+		call_queries_element(this),
+		special_pre_step_element(this) {
 }
 
 JoltBody3D::~JoltBody3D() {
@@ -1131,6 +1181,41 @@ void JoltBody3D::pre_step(float p_step) {
 	contact_count = 0;
 }
 
+void JoltBody3D::pre_step_fast(float p_step) {
+	if (unlikely(!in_space())) {
+		return;
+	}
+
+	if (is_kinematic()) {
+		_move_kinematic(p_step);
+		if (_should_call_queries() && !is_sleeping()) {
+			_enqueue_call_queries();
+		}
+		contact_count = 0;
+		return;
+	}
+
+	if (is_sleeping()) {
+		contact_count = 0;
+		return;
+	}
+
+	if (is_rigid()) {
+		if (constant_force != Vector3()) {
+			jolt_body->AddForce(to_jolt(constant_force));
+		}
+		if (constant_torque != Vector3()) {
+			jolt_body->AddTorque(to_jolt(constant_torque));
+		}
+	}
+
+	if (_should_call_queries()) {
+		_enqueue_call_queries();
+	}
+
+	contact_count = 0;
+}
+
 JoltPhysicsDirectBodyState3D *JoltBody3D::get_direct_state() {
 	if (direct_state == nullptr) {
 		direct_state = memnew(JoltPhysicsDirectBodyState3D(this));
@@ -1376,6 +1461,7 @@ void JoltBody3D::restore_snapshot_extra(const SnapshotExtraState &p_in) {
 	total_linear_damp = p_in.total_linear_damp;
 	total_angular_damp = p_in.total_angular_damp;
 	contact_count = 0;
+	_sync_space_fast_path_flags();
 	if (_should_call_queries()) {
 		_enqueue_call_queries();
 	}

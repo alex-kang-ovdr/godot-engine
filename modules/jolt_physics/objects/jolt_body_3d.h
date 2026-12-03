@@ -73,6 +73,7 @@ private:
 	friend class JoltBodyActivationListener3D;
 
 	SelfList<JoltBody3D> call_queries_element;
+	SelfList<JoltBody3D> special_pre_step_element;
 
 	LocalVector<RID> exceptions;
 	LocalVector<Contact> contacts;
@@ -119,6 +120,11 @@ private:
 	bool custom_center_of_mass = false;
 	bool custom_integrator = false;
 	bool has_point_gravity = false;
+	bool tracked_contact_reporter = false;
+	bool tracked_surface_velocity = false;
+	bool tracked_custom_pre_step_env = false;
+
+	void _sync_space_fast_path_flags(bool p_leaving_space = false);
 
 	virtual JPH::BroadPhaseLayer _get_broad_phase_layer() const override;
 	virtual JPH::ObjectLayer _get_object_layer() const override;
@@ -180,12 +186,16 @@ public:
 	void set_param(PhysicsServer3D::BodyParameter p_param, const Variant &p_value);
 
 	bool has_state_sync_callback() const { return state_sync_callback.is_valid(); }
-	void set_state_sync_callback(const Callable &p_callback) { state_sync_callback = p_callback; }
+	void set_state_sync_callback(const Callable &p_callback) {
+		state_sync_callback = p_callback;
+		_sync_space_fast_path_flags();
+	}
 
 	bool has_custom_integration_callback() const { return custom_integration_callback.is_valid(); }
 	void set_custom_integration_callback(const Callable &p_callback, const Variant &p_userdata) {
 		custom_integration_callback = p_callback;
 		custom_integration_userdata = p_userdata;
+		_sync_space_fast_path_flags();
 	}
 
 	bool has_custom_integrator() const { return custom_integrator; }
@@ -265,6 +275,7 @@ public:
 	void call_queries();
 
 	virtual void pre_step(float p_step) override;
+	void pre_step_fast(float p_step);
 
 	JoltPhysicsDirectBodyState3D *get_direct_state();
 
