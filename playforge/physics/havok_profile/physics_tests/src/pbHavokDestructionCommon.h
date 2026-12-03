@@ -642,7 +642,13 @@ public:
 		float* engineColor,
 		Rng& rng )
 	{
-		// 1. Check high-speed projectiles hitting intact anchored structure
+		// 1. Check high-speed projectiles hitting intact anchored structure (FPS-independent swept segment + pre-impact velocity)
+		if ( mPrevProjPos.size() < projectiles.size() )
+		{
+			mPrevProjPos.resize( projectiles.size(), pbVector( 0.0f, 0.0f, 0.0f ) );
+			mPrevProjVel.resize( projectiles.size(), pbVector( 0.0f, 0.0f, 0.0f ) );
+			mPrevProjValid.resize( projectiles.size(), 0 );
+		}
 		for ( size_t pi = 0; pi < projectiles.size(); ++pi )
 		{
 			pbBody* proj = projectiles[ pi ];
@@ -653,34 +659,57 @@ public:
 			proj->getLinearVelocity( pVel );
 			pWorld->unmarkForRead();
 
-			const float speed = pbVecLength( pVel );
-			if ( speed < 5.5f )
+			const bool hasPrev = ( mPrevProjValid[ pi ] != 0 );
+			const pbVector prevPos = hasPrev ? mPrevProjPos[ pi ] : pPos;
+			const pbVector prevVel = hasPrev ? mPrevProjVel[ pi ] : pVel;
+			mPrevProjPos[ pi ] = pPos;
+			mPrevProjVel[ pi ] = pVel;
+			mPrevProjValid[ pi ] = 1;
+
+			const float curSpeed = pbVecLength( pVel );
+			const float prevSpeed = pbVecLength( prevVel );
+			const float effSpeed = ( curSpeed >= prevSpeed ) ? curSpeed : prevSpeed;
+			if ( effSpeed < 5.5f )
 				continue;
 
-			// Find closest intact cell within hit tolerance
+			// Find closest intact cell within swept segment [prevPos, pPos]
 			bool hit = false;
+			pbVector hitPt = pPos;
 			const float hitTol = projectileRadius + 0.55f;
 			const float hitTolSq = hitTol * hitTol;
+			const pbVector seg = pPos - prevPos;
+			const float segLenSq = pbVecDot( seg, seg );
 			for ( size_t ci = 0; ci < mCells.size(); ++ci )
 			{
 				if ( mCells[ ci ].state != CELL_INTACT_ANCHORED )
 					continue;
-				pbVector d = mCells[ ci ].pos - pPos;
+				pbVector closest = pPos;
+				if ( segLenSq > 1e-6f )
+				{
+					float t = pbVecDot( mCells[ ci ].pos - prevPos, seg ) / segLenSq;
+					t = clampf( t, 0.0f, 1.0f );
+					closest = prevPos + seg * t;
+				}
+				pbVector d = mCells[ ci ].pos - closest;
 				if ( pbVecDot( d, d ) <= hitTolSq )
 				{
 					hit = true;
+					hitPt = closest;
 					break;
 				}
 			}
 
 			if ( hit )
 			{
-				pbVector dir = pVel / speed;
-				int broken = fractureSphere( pPos, fractureRadius, clampf( speed * 0.45f, 6.0f, 18.0f ), dir, pWorld, bodies, engineColor, rng, true );
+				const pbVector& refVel = ( curSpeed >= prevSpeed ) ? pVel : prevVel;
+				pbVector dir = refVel / effSpeed;
+				int broken = fractureSphere( hitPt, fractureRadius, clampf( effSpeed * 0.45f, 6.0f, 18.0f ), dir, pWorld, bodies, engineColor, rng, true );
 				if ( broken > 0 )
 				{
-					// Momentum transfer: slightly damp projectile speed after punching through
-					proj->setLinearVelocity( pVel * 0.84f );
+					// Momentum transfer: keep forward punch-through velocity even if CCD bounced during dt=1/30s
+					pbVector postVel = dir * ( effSpeed * 0.84f );
+					proj->setLinearVelocity( postVel );
+					mPrevProjVel[ pi ] = postVel;
 				}
 			}
 		}
@@ -780,6 +809,10 @@ public:
 		}
 		return affected;
 	}
+
+	std::vector< pbVector > mPrevProjPos;
+	std::vector< pbVector > mPrevProjVel;
+	std::vector< uint8_t > mPrevProjValid;
 };
 
 // Build a deterministic irregular 3D Voronoi convex shard template (variant 0..5)

@@ -2,7 +2,9 @@
 
 #include <jni.h>
 #include <android/log.h>
+#include <climits>
 #include <dlfcn.h>
+#include <sched.h>
 #include <unistd.h>
 #include <sys/syscall.h>
 
@@ -19,6 +21,7 @@
 #include "pbBenchmarkRegistry.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -98,6 +101,7 @@ struct HavokSoHandle
 	PbShutdownHavokGlobalFn shutdownFn = nullptr;
 	PbGetHavokSleepingBodyCountFn sleepCountFn = nullptr;
 	PbApplyHavokExplosionFn explodeFn = nullptr;
+	PbGetHavokWorkerTidsFn workerTidsFn = nullptr;
 
 	bool load(const char* soName = "libpb_havok2025.so")
 	{
@@ -118,6 +122,7 @@ struct HavokSoHandle
 		shutdownFn   = reinterpret_cast<PbShutdownHavokGlobalFn>(dlsym(handle, "ShutdownPbHavokGlobal"));
 		sleepCountFn = reinterpret_cast<PbGetHavokSleepingBodyCountFn>(dlsym(handle, "GetPbHavokSleepingBodyCount"));
 		explodeFn    = reinterpret_cast<PbApplyHavokExplosionFn>(dlsym(handle, "ApplyPbHavokExplosion"));
+		workerTidsFn = reinterpret_cast<PbGetHavokWorkerTidsFn>(dlsym(handle, "GetPbHavokWorkerTids"));
 		if (!createFn || !destroyFn)
 		{
 			LOGE("Missing Havok C-ABI exports in %s", soName);
@@ -154,6 +159,9 @@ struct EngineSlot
 };
 
 static std::mutex gSimMutex;
+static std::mutex gHudMutex;
+static std::string gCachedHudJson = "{\"demoIdx\":34,\"frame\":0,\"maxFrames\":600,\"threads\":4,\"sleep\":false,\"playing\":true,\"blastRecent\":false,\"blastPct\":0,\"blastAffected\":0,\"engines\":[]}";
+static double gLastHudSnapSec = -10.0;
 static EngineSlot gSlots[PB_ENGINE_COUNT];
 static int gDemoIdx = 34; // Default: #34 10 pyramids of height 30
 static int gThreads = 4;
@@ -167,6 +175,51 @@ static std::vector<AndroidBlastFx> gBlasts;
 static float gLastBlastPct = 0.0f;
 static int gLastBlastAffected = 0;
 static double gLastBlastSec = -100.0;
+
+static void pinCurrentThreadBigPrime()
+{
+	static bool sInited = false;
+	static cpu_set_t sMask;
+	if (!sInited)
+	{
+		CPU_ZERO(&sMask);
+		int ncpu = static_cast<int>(sysconf(_SC_NPROCESSORS_CONF));
+		if (ncpu < 1) ncpu = 1;
+		if (ncpu > CPU_SETSIZE) ncpu = CPU_SETSIZE;
+		std::vector<long> freqs(ncpu, 0);
+		long minF = LONG_MAX, maxF = 0;
+		for (int i = 0; i < ncpu; ++i)
+		{
+			char path[128];
+			std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+			long f = 0;
+			if (FILE* fp = std::fopen(path, "r"))
+			{
+				if (std::fscanf(fp, "%ld", &f) == 1 && f > 0)
+				{
+					freqs[i] = f;
+					if (f < minF) minF = f;
+					if (f > maxF) maxF = f;
+				}
+				std::fclose(fp);
+			}
+		}
+		int bigCnt = 0;
+		if (maxF > minF && minF > 0)
+		{
+			for (int i = 0; i < ncpu; ++i)
+			{
+				if (freqs[i] > minF) { CPU_SET(i, &sMask); ++bigCnt; }
+			}
+		}
+		if (bigCnt == 0)
+		{
+			for (int i = 0; i < ncpu; ++i) CPU_SET(i, &sMask);
+		}
+		sInited = true;
+	}
+	sched_setaffinity(0, sizeof(cpu_set_t), &sMask);
+}
 
 // ---------------------------------------------------------------------------
 // Android ADPF (APerformanceHintManager, API 31+ runtime dynamic loading)
@@ -184,6 +237,8 @@ struct AdpfController
 	void* session = nullptr;
 	size_t registeredThreads = 0;
 	bool needsRetryWorkers = false;
+	int64_t lastReportNs = 0;
+	int64_t windowMaxNs = 0;
 
 	GetManagerFn getManager = nullptr;
 	CreateSessionFn createSession = nullptr;
@@ -217,9 +272,12 @@ struct AdpfController
 		session = nullptr;
 		registeredThreads = 0;
 		needsRetryWorkers = false;
+		lastReportNs = 0;
+		windowMaxNs = 0;
 	}
 
-	void refreshSession(pbWorld* joltForgeWorld, int expectedWorkers)
+	// Symmetric ADPF registration: registers GL thread + worker TIDs of ALL active engines (Havok + Jolt-Forge + Jolt-Stock) equally.
+	void refreshSessionAll(int expectedPerEngine)
 	{
 		init();
 		if (!available) return;
@@ -228,19 +286,36 @@ struct AdpfController
 		int32_t selfTid = static_cast<int32_t>(syscall(SYS_gettid));
 		if (selfTid > 0) tids.push_back(selfTid);
 
-		uint32_t foundWorkers = 0;
-		if (joltForgeWorld && gJoltForgeSo.workerTidsFn)
-		{
-			int32_t wtids[16] = {};
-			foundWorkers = gJoltForgeSo.workerTidsFn(joltForgeWorld, wtids, 16);
-			for (uint32_t i = 0; i < foundWorkers; ++i)
+		auto addTids = [&](const int32_t* arr, uint32_t n) {
+			for (uint32_t i = 0; i < n; ++i)
 			{
-				if (wtids[i] > 0 && std::find(tids.begin(), tids.end(), wtids[i]) == tids.end())
-					tids.push_back(wtids[i]);
+				if (arr[i] > 0 && std::find(tids.begin(), tids.end(), arr[i]) == tids.end())
+					tids.push_back(arr[i]);
 			}
+		};
+
+		bool missingWorkers = false;
+		int32_t wtids[16] = {};
+		if (gSlots[PB_ENGINE_HAVOK2025].enabled && gSlots[PB_ENGINE_HAVOK2025].world && gHavokSo.workerTidsFn)
+		{
+			uint32_t nw = gHavokSo.workerTidsFn(gSlots[PB_ENGINE_HAVOK2025].world, wtids, 16);
+			addTids(wtids, nw);
+			if (expectedPerEngine > 0 && static_cast<int>(nw) < expectedPerEngine) missingWorkers = true;
+		}
+		if (gSlots[PB_ENGINE_JOLT_FORGE].enabled && gSlots[PB_ENGINE_JOLT_FORGE].world && gJoltForgeSo.workerTidsFn)
+		{
+			uint32_t nw = gJoltForgeSo.workerTidsFn(gSlots[PB_ENGINE_JOLT_FORGE].world, wtids, 16);
+			addTids(wtids, nw);
+			if (expectedPerEngine > 0 && static_cast<int>(nw) < expectedPerEngine) missingWorkers = true;
+		}
+		if (gSlots[PB_ENGINE_JOLT_STOCK].enabled && gSlots[PB_ENGINE_JOLT_STOCK].world && gJoltStockSo.workerTidsFn)
+		{
+			uint32_t nw = gJoltStockSo.workerTidsFn(gSlots[PB_ENGINE_JOLT_STOCK].world, wtids, 16);
+			addTids(wtids, nw);
+			if (expectedPerEngine > 0 && static_cast<int>(nw) < expectedPerEngine) missingWorkers = true;
 		}
 
-		needsRetryWorkers = (joltForgeWorld != nullptr && expectedWorkers > 0 && static_cast<int>(foundWorkers) < expectedWorkers);
+		needsRetryWorkers = missingWorkers;
 
 		if (session && tids.size() == registeredThreads)
 			return;
@@ -257,17 +332,36 @@ struct AdpfController
 			registeredThreads = session ? tids.size() : 0;
 			if (session)
 			{
-				LOGI("ADPF session active: %zu threads (GL=%d + %u Jolt workers, target=16.67ms)",
-					registeredThreads, selfTid, foundWorkers);
+				reportDuration(session, kTarget60HzNs);
+				lastReportNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+					std::chrono::steady_clock::now().time_since_epoch()).count();
+				windowMaxNs = 0;
+				LOGI("ADPF symmetric session active: %zu threads (GL=%d + all active engine workers, target=16.67ms)",
+					registeredThreads, selfTid);
 			}
 		}
 	}
 
+	// Throttled ADPF reporting (<= 4 Hz / 250ms, heavy >= 1.5ms) matching Godot Forge & Havok — eliminates per-frame Binder IPC!
 	void reportWorkNs(int64_t durationNs)
 	{
-		if (session && reportDuration && durationNs > 0)
+		if (!session || !reportDuration || durationNs <= 0)
+			return;
+		if (durationNs > windowMaxNs)
+			windowMaxNs = durationNs;
+		const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count();
+		constexpr int64_t kReportIntervalNs = 250000000LL; // 250 ms
+		constexpr int64_t kHeavyThresholdNs = 1500000LL;   // 1.5 ms
+		if ((nowNs - lastReportNs) >= kReportIntervalNs)
 		{
-			reportDuration(session, durationNs);
+			lastReportNs = nowNs;
+			const int64_t toReport = windowMaxNs;
+			windowMaxNs = 0;
+			if (toReport >= kHeavyThresholdNs)
+			{
+				reportDuration(session, toReport);
+			}
 		}
 	}
 };
@@ -415,7 +509,9 @@ static void startupWorldsLocked(bool resetView)
 	gFrame = 0;
 	gNeedRebuild = false;
 	gResetViewOnRebuild = false;
-	gAdpf.refreshSession(gSlots[PB_ENGINE_JOLT_FORGE].world, (gThreads > 1) ? (gThreads - 1) : 0);
+	pinCurrentThreadBigPrime();
+	gAdpf.refreshSessionAll((gThreads > 1) ? (gThreads - 1) : 0);
+	gLastHudSnapSec = -10.0;
 }
 
 static void stepOnceLocked()
@@ -454,6 +550,58 @@ static std::string jsonEscape(const char* s)
 	}
 	return out;
 }
+
+static void publishHudSnapshotLocked()
+{
+	std::ostringstream oss;
+	oss << "{\"demoIdx\":" << gDemoIdx
+		<< ",\"frame\":" << gFrame
+		<< ",\"maxFrames\":" << gMaxFrames
+		<< ",\"threads\":" << gThreads
+		<< ",\"sleep\":" << (gAllowSleep ? "true" : "false")
+		<< ",\"playing\":" << (gPlaying ? "true" : "false")
+		<< ",\"blastRecent\":" << ((nowSeconds() - gLastBlastSec) < 2.5 ? "true" : "false")
+		<< ",\"blastPct\":" << static_cast<int>(std::round(gLastBlastPct))
+		<< ",\"blastAffected\":" << gLastBlastAffected
+		<< ",\"engines\":[";
+
+	static const char* kNames[PB_ENGINE_COUNT] = { "Havok 2025", "Jolt-Forge", "Jolt-Stock", "Bullet 2.76" };
+	static const char* kSubs[PB_ENGINE_COUNT]  = { "hknp arm64", "Stage 11D NEON", "Godot Baseline", "1T Legacy SI" };
+
+	for (int i = 0; i < PB_ENGINE_COUNT; ++i)
+	{
+		const EngineSlot& s = gSlots[i];
+		const double mean = (s.stepCount > 0) ? (s.stepSumMs / static_cast<double>(s.stepCount)) : 0.0;
+		const double p50  = s.samples.empty() ? 0.0 : calcPercentile(s.samples, 0.50);
+		const double p95  = s.samples.empty() ? 0.0 : calcPercentile(s.samples, 0.95);
+		if (i > 0) oss << ",";
+		oss << "{\"id\":" << i
+			<< ",\"name\":\"" << kNames[i] << "\""
+			<< ",\"sub\":\"" << kSubs[i] << "\""
+			<< ",\"available\":" << (s.available ? "true" : "false")
+			<< ",\"enabled\":" << (s.enabled ? "true" : "false")
+			<< ",\"step\":" << s.stepMs
+			<< ",\"mean\":" << mean
+			<< ",\"p50\":" << p50
+			<< ",\"p95\":" << p95
+			<< ",\"start\":" << s.startupMs
+			<< ",\"bodies\":" << s.bodyCount
+			<< ",\"sleep\":" << s.sleepCount
+			<< ",\"hist\":[";
+		for (size_t k = 0; k < s.history.size(); ++k)
+		{
+			if (k > 0) oss << ",";
+			char buf[24];
+			std::snprintf(buf, sizeof(buf), "%.2f", s.history[k]);
+			oss << buf;
+		}
+		oss << "]}";
+	}
+	oss << "]}";
+	std::string snap = oss.str();
+	std::lock_guard<std::mutex> hlock(gHudMutex);
+	gCachedHudJson = std::move(snap);
+}
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -479,10 +627,10 @@ JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeInit(
 	gSlots[PB_ENGINE_JOLT_STOCK].available = gJoltStockSo.load("libpb_jolt_stock.so");
 	gSlots[PB_ENGINE_BULLET276].available  = true;
 
-	// Default active engines: Havok2025 (if arm64) + Jolt-Forge + Jolt-Stock simultaneously!
+	// Default active engines: Havok2025 + Jolt-Forge (2 engines = fair 1v1 without 12-thread Big-core saturation; Stock/Bullet remain 1-tap toggleable)
 	gSlots[PB_ENGINE_HAVOK2025].enabled  = gSlots[PB_ENGINE_HAVOK2025].available;
 	gSlots[PB_ENGINE_JOLT_FORGE].enabled = gSlots[PB_ENGINE_JOLT_FORGE].available;
-	gSlots[PB_ENGINE_JOLT_STOCK].enabled = gSlots[PB_ENGINE_JOLT_STOCK].available;
+	gSlots[PB_ENGINE_JOLT_STOCK].enabled = (!gSlots[PB_ENGINE_HAVOK2025].available && gSlots[PB_ENGINE_JOLT_STOCK].available);
 	gSlots[PB_ENGINE_BULLET276].enabled  = (!gSlots[PB_ENGINE_HAVOK2025].available && !gSlots[PB_ENGINE_JOLT_FORGE].available);
 
 	gNeedRebuild = true;
@@ -494,11 +642,13 @@ JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeInit(
 JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeSurfaceCreated(JNIEnv*, jclass)
 {
 	std::lock_guard<std::mutex> lock(gSimMutex);
+	pinCurrentThreadBigPrime();
 	androidGlesOnSurfaceCreated();
 	if (gNeedRebuild)
 	{
 		shutdownWorldsLocked();
 		startupWorldsLocked(gResetViewOnRebuild);
+		publishHudSnapshotLocked();
 	}
 }
 
@@ -518,7 +668,7 @@ JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeRender
 	}
 	else if (gAdpf.needsRetryWorkers)
 	{
-		gAdpf.refreshSession(gSlots[PB_ENGINE_JOLT_FORGE].world, (gThreads > 1) ? (gThreads - 1) : 0);
+		gAdpf.refreshSessionAll((gThreads > 1) ? (gThreads - 1) : 0);
 	}
 
 	const pbTicks frameT0 = pbSystemClock::getTicks();
@@ -549,6 +699,13 @@ JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeRender
 	const pbTicks frameT1 = pbSystemClock::getTicks();
 	const int64_t workNs = static_cast<int64_t>(pbSystemClock::ticksToSeconds(frameT1 - frameT0) * 1.0e9);
 	gAdpf.reportWorkNs(workNs);
+
+	// Publish HUD snapshot at <= 5 Hz OUTSIDE physics timing so UI polling never blocks gSimMutex
+	if ((now - gLastHudSnapSec) >= 0.19)
+	{
+		gLastHudSnapSec = now;
+		publishHudSnapshotLocked();
+	}
 }
 
 JNIEXPORT jstring JNICALL Java_com_playforge_physicstests_NativeBridge_nativeGetDemoCatalogJson(JNIEnv* env, jclass)
@@ -634,6 +791,7 @@ JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeStepOn
 		startupWorldsLocked(gResetViewOnRebuild);
 	}
 	stepOnceLocked();
+	publishHudSnapshotLocked();
 }
 
 JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeResetCamera(JNIEnv*, jclass)
@@ -731,56 +889,15 @@ JNIEXPORT jint JNICALL Java_com_playforge_physicstests_NativeBridge_nativeTrigge
 	return static_cast<jint>(maxAff);
 }
 
-// Compact JSON HUD + Graph telemetry snapshot polled at ~15-20Hz by Java UI thread
+// Lock-free-from-physics HUD snapshot read (~1 us mutex copy; never contends with gSimMutex!)
 JNIEXPORT jstring JNICALL Java_com_playforge_physicstests_NativeBridge_nativeGetHudStateJson(JNIEnv* env, jclass)
 {
-	std::lock_guard<std::mutex> lock(gSimMutex);
-	std::ostringstream oss;
-	oss << "{\"demoIdx\":" << gDemoIdx
-		<< ",\"frame\":" << gFrame
-		<< ",\"maxFrames\":" << gMaxFrames
-		<< ",\"threads\":" << gThreads
-		<< ",\"sleep\":" << (gAllowSleep ? "true" : "false")
-		<< ",\"playing\":" << (gPlaying ? "true" : "false")
-		<< ",\"blastRecent\":" << ((nowSeconds() - gLastBlastSec) < 2.5 ? "true" : "false")
-		<< ",\"blastPct\":" << static_cast<int>(std::round(gLastBlastPct))
-		<< ",\"blastAffected\":" << gLastBlastAffected
-		<< ",\"engines\":[";
-
-	static const char* kNames[PB_ENGINE_COUNT] = { "Havok 2025", "Jolt-Forge", "Jolt-Stock", "Bullet 2.76" };
-	static const char* kSubs[PB_ENGINE_COUNT]  = { "hknp arm64", "Stage 11D NEON", "Godot Baseline", "1T Legacy SI" };
-
-	for (int i = 0; i < PB_ENGINE_COUNT; ++i)
+	std::string copy;
 	{
-		const EngineSlot& s = gSlots[i];
-		const double mean = (s.stepCount > 0) ? (s.stepSumMs / static_cast<double>(s.stepCount)) : 0.0;
-		const double p50  = s.samples.empty() ? 0.0 : calcPercentile(s.samples, 0.50);
-		const double p95  = s.samples.empty() ? 0.0 : calcPercentile(s.samples, 0.95);
-		if (i > 0) oss << ",";
-		oss << "{\"id\":" << i
-			<< ",\"name\":\"" << kNames[i] << "\""
-			<< ",\"sub\":\"" << kSubs[i] << "\""
-			<< ",\"available\":" << (s.available ? "true" : "false")
-			<< ",\"enabled\":" << (s.enabled ? "true" : "false")
-			<< ",\"step\":" << s.stepMs
-			<< ",\"mean\":" << mean
-			<< ",\"p50\":" << p50
-			<< ",\"p95\":" << p95
-			<< ",\"start\":" << s.startupMs
-			<< ",\"bodies\":" << s.bodyCount
-			<< ",\"sleep\":" << s.sleepCount
-			<< ",\"hist\":[";
-		for (size_t k = 0; k < s.history.size(); ++k)
-		{
-			if (k > 0) oss << ",";
-			char buf[24];
-			std::snprintf(buf, sizeof(buf), "%.2f", s.history[k]);
-			oss << buf;
-		}
-		oss << "]}";
+		std::lock_guard<std::mutex> hlock(gHudMutex);
+		copy = gCachedHudJson;
 	}
-	oss << "]}";
-	return env->NewStringUTF(oss.str().c_str());
+	return env->NewStringUTF(copy.c_str());
 }
 
 } // extern "C"

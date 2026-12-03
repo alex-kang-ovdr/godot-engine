@@ -1632,7 +1632,16 @@ int main(int argc, char* argv[])
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string arg = argv[i];
-		if (arg == "--headless") headless = true;
+		if (arg == "--help" || arg == "-h")
+		{
+			std::printf(
+				"PhysicsBench_x64 usage:\n"
+				"  --headless [--demos all|0-85|0,1,...] [--engines jolt-forge,havok2025] [--threads N]\n"
+				"  [--fps F] [--frames N] [--max-frames N] [--repeats N] [--allow-sleep 0|1 | --sleep 0|1]\n"
+				"  [--priority above-normal|high] [--affinity HEX] [--verify] [--csv PATH] [--append-csv]\n");
+			return 0;
+		}
+		else if (arg == "--headless") headless = true;
 		else if (arg == "--list") listOnly = true;
 		else if (arg == "--verify") gVerifyPhysics = true;
 		else if (arg == "--clear-cache") clearCache = true;
@@ -1647,7 +1656,7 @@ int main(int argc, char* argv[])
 		else if (arg == "--fps" && i + 1 < argc) gSimFps = std::max(1.0f, static_cast<float>(std::atof(argv[++i])));
 		else if (arg == "--demos" && i + 1 < argc) demoSpec = argv[++i];
 		else if (arg == "--csv" && i + 1 < argc) csvPath = argv[++i];
-		else if (arg == "--allow-sleep" && i + 1 < argc) gAllowSleep = std::atoi(argv[++i]);
+		else if ((arg == "--allow-sleep" || arg == "--sleep") && i + 1 < argc) gAllowSleep = std::atoi(argv[++i]);
 		else if (arg == "--stage4" && i + 1 < argc) gStage4Flags = std::atoi(argv[++i]);
 		else if (arg == "--affinity" && i + 1 < argc)
 		{
@@ -1664,6 +1673,11 @@ int main(int argc, char* argv[])
 		else if (arg == "--screenshot-dir" && i + 1 < argc)
 		{
 			gGuiScreenshotDir = argv[++i];
+		}
+		else
+		{
+			std::fprintf(stderr, "ERROR: Unknown or incomplete CLI argument '%s'. Use --help for valid options (did you mean --headless?).\n", arg.c_str());
+			return 2;
 		}
 	}
 

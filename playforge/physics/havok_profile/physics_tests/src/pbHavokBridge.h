@@ -27,4 +27,5 @@ extern "C"
 	typedef void (PB_CDECL *PbShutdownHavokGlobalFn)(void);
 	typedef uint32_t (PB_CDECL *PbGetHavokSleepingBodyCountFn)(pbWorld* pWorld);
 	typedef uint32_t (PB_CDECL *PbApplyHavokExplosionFn)(pbWorld* pWorld, float cx, float cy, float cz, float radius, float strength, float upward);
+	typedef uint32_t (PB_CDECL *PbGetHavokWorkerTidsFn)(pbWorld* pWorld, int32_t* outTids, uint32_t maxTids);
 }

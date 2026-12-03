@@ -15,10 +15,14 @@
 #include <Physics/Physics/hknpProductFeatures.h>
 #include <Physics/Physics/Collide/Shape/hknpShape.h>
 #include <Physics/Physics/Collide/Shape/Convex/hknpConvexShapeBuildConfig.h>
+#include <Physics/Physics/Collide/Shape/Composite/Compound/hknpCompoundShapeCinfo.h>
+#include <Physics/Physics/Collide/Shape/Composite/Compound/hknpShapeInstance.h>
 #include <Physics/Physics/Collide/Shape/Composite/Mesh/Mesh/hknpMeshShapeCinfo.h>
 #include <Physics/Physics/Collide/Query/hknpCollisionQuery.h>
 #include <Physics/Physics/Collide/Query/hknpCollisionResult.h>
 #include <Physics/Physics/Collide/Query/Collector/hknpClosestHitCollector.h>
+#include <Physics/Physics/Dynamics/Body/hknpBodyCinfo.h>
+#include <Physics/Physics/Dynamics/Body/hknpBodyQualityId.h>
 #include <Physics/Physics/Dynamics/Constraint/hknpConstraint.h>
 #include <Physics/Physics/Dynamics/Constraint/hknpConstraintCinfo.h>
 #include <Physics/Physics/Dynamics/Constraint/Data/BallAndSocket/hknpBallAndSocketConstraintData.h>
@@ -681,7 +685,9 @@ public:
             info.m_motionBufferCapacity = 65536;
             info.m_constraintBufferCapacity = 16384;
             info.m_simulationType = hknpSimulationType::MULTI_THREADED;
+            info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_4ITERS_MEDIUM);
             info.m_enableDefaultModificationTracker = false;
+            info.m_enableTracing = false;
             info.m_enableDeactivation = true;
             char env_sleep[32] = {};
             if (get_env_str("PLAYFORGE_ALLOW_SLEEP", env_sleep, sizeof(env_sleep))) {
@@ -757,12 +763,20 @@ public:
         hknpBodyId id = hknpBodyId::invalid();
     };
 
+    struct BodyShapeInst {
+        uint64_t shape_rid = 0;
+        GdTransform3D local_xform = identity_xform();
+        bool disabled = false;
+    };
+
     struct BodyEntry {
         uint64_t self_rid = 0;
         uint64_t space_rid = 0;
         uint64_t shape_rid = 0;
         GdTransform3D shape_local_xform = identity_xform();
         bool shape_disabled = false;
+        std::vector<BodyShapeInst> shapes;
+        hkRefPtr<hknpShape> owned_compound_shape;
         GdBodyMode mode = BODY_MODE_RIGID;
         GdTransform3D transform = identity_xform();
         GdVector3 linear_velocity{0.0f, 0.0f, 0.0f};
@@ -777,6 +791,7 @@ public:
         uint32_t collision_mask = 1;
         bool can_sleep = true;
         bool sleeping = false;
+        bool ccd = false;
         bool in_world = false;
         uint32_t axis_lock = 0;
         hknpBodyId hk_body_id = hknpBodyId::invalid();
@@ -1074,8 +1089,8 @@ public:
 
         detach_body_from_world(b);
         b.space_rid = space_rid;
-        if (b.space_rid != 0 && b.shape_rid != 0 && !b.shape_disabled) {
-            attach_body_to_world(b);
+        if (b.space_rid != 0) {
+            refresh_body_shape(b);
         }
     }
 
@@ -1108,39 +1123,133 @@ public:
         return it != m_bodies.end() ? it->second.mode : BODY_MODE_RIGID;
     }
 
-    void body_add_shape(uint64_t body_rid, uint64_t shape_rid, const GdTransform3D& xform, bool disabled) {
-        auto it = m_bodies.find(body_rid);
-        if (it == m_bodies.end()) return;
-        BodyEntry& b = it->second;
-        b.shape_rid = shape_rid;
-        b.shape_local_xform = xform;
-        b.shape_disabled = disabled;
-        if (b.space_rid != 0 && !disabled) {
-            if (!b.in_world) {
-                attach_body_to_world(b);
-            } else {
-                auto sit = m_spaces.find(b.space_rid);
-                auto shit = m_shapes.find(shape_rid);
-                if (sit != m_spaces.end() && sit->second->world && shit != m_shapes.end() && shit->second.hk_shape) {
-                    sit->second->world->setBodyShape(b.hk_body_id, shit->second.hk_shape);
+    static bool is_identity_xform(const GdTransform3D& xf) {
+        return std::fabs(xf.origin.x) < 1e-5f && std::fabs(xf.origin.y) < 1e-5f && std::fabs(xf.origin.z) < 1e-5f &&
+               std::fabs(xf.basis.rows[0].x - 1.0f) < 1e-5f && std::fabs(xf.basis.rows[0].y) < 1e-5f && std::fabs(xf.basis.rows[0].z) < 1e-5f &&
+               std::fabs(xf.basis.rows[1].x) < 1e-5f && std::fabs(xf.basis.rows[1].y - 1.0f) < 1e-5f && std::fabs(xf.basis.rows[1].z) < 1e-5f &&
+               std::fabs(xf.basis.rows[2].x) < 1e-5f && std::fabs(xf.basis.rows[2].y) < 1e-5f && std::fabs(xf.basis.rows[2].z - 1.0f) < 1e-5f;
+    }
+
+    hknpShape* build_effective_shape(BodyEntry& b) {
+        std::vector<const BodyShapeInst*> active;
+        active.reserve(b.shapes.size());
+        for (const auto& inst : b.shapes) {
+            if (inst.disabled || inst.shape_rid == 0) continue;
+            auto shit = m_shapes.find(inst.shape_rid);
+            if (shit != m_shapes.end() && shit->second.hk_shape) {
+                active.push_back(&inst);
+            }
+        }
+        if (active.empty()) {
+            b.owned_compound_shape = nullptr;
+            if (b.shape_rid != 0 && !b.shape_disabled) {
+                auto shit = m_shapes.find(b.shape_rid);
+                if (shit != m_shapes.end() && shit->second.hk_shape) {
+                    return shit->second.hk_shape.val();
+                }
+            }
+            return nullptr;
+        }
+        if (active.size() == 1 && is_identity_xform(active[0]->local_xform)) {
+            b.owned_compound_shape = nullptr;
+            auto shit = m_shapes.find(active[0]->shape_rid);
+            return (shit != m_shapes.end()) ? shit->second.hk_shape.val() : nullptr;
+        }
+        const int count = static_cast<int>(active.size());
+        std::vector<hknpShapeInstance> instances(count);
+        for (int i = 0; i < count; ++i) {
+            auto shit = m_shapes.find(active[i]->shape_rid);
+            instances[i].setShape(shit->second.hk_shape.val());
+            hkRotation lrot;
+            hkVector4d lpos;
+            godot_to_havok_xform(active[i]->local_xform, lrot, lpos);
+            hkQuaternion lq;
+            lq.set(lrot);
+            hkQTransform qt(lq, hkVector4(static_cast<float>(lpos(0)), static_cast<float>(lpos(1)), static_cast<float>(lpos(2))));
+            instances[i].setTransform(qt);
+        }
+        hknpShape::MassConfig mc = hknpShape::MassConfig::fromMass(b.mass > 1e-4f ? b.mass : 1.0f, 1.0f);
+        hknpCompoundShapeCinfo cc(instances.data(), count, &mc);
+        b.owned_compound_shape = hknpShape::makeCompound(cc);
+        if (b.owned_compound_shape) {
+            return b.owned_compound_shape.val();
+        }
+        auto shit = m_shapes.find(active[0]->shape_rid);
+        return (shit != m_shapes.end()) ? shit->second.hk_shape.val() : nullptr;
+    }
+
+    void refresh_body_shape(BodyEntry& b) {
+        if (b.space_rid == 0) return;
+        hknpShape* eff = build_effective_shape(b);
+        if (!eff) {
+            if (b.in_world) detach_body_from_world(b);
+            return;
+        }
+        if (!b.in_world) {
+            attach_body_to_world(b);
+        } else {
+            auto sit = m_spaces.find(b.space_rid);
+            if (sit != m_spaces.end() && sit->second->world) {
+                sit->second->world->setBodyShape(b.hk_body_id, eff);
+                if (b.mode != BODY_MODE_STATIC) {
+                    sit->second->world->setBodyMass(b.hk_body_id, b.mass > 1e-4f ? b.mass : 1.0f);
                 }
             }
         }
     }
 
-    void body_set_shape(uint64_t body_rid, int64_t /*idx*/, uint64_t shape_rid) {
+    void body_add_shape(uint64_t body_rid, uint64_t shape_rid, const GdTransform3D& xform, bool disabled) {
         auto it = m_bodies.find(body_rid);
         if (it == m_bodies.end()) return;
         BodyEntry& b = it->second;
-        b.shape_rid = shape_rid;
-        if (b.in_world) {
-            auto sit = m_spaces.find(b.space_rid);
-            auto shit = m_shapes.find(shape_rid);
-            if (sit != m_spaces.end() && sit->second->world && shit != m_shapes.end() && shit->second.hk_shape) {
-                sit->second->world->setBodyShape(b.hk_body_id, shit->second.hk_shape);
-            }
-        } else if (b.space_rid != 0 && !b.shape_disabled) {
-            attach_body_to_world(b);
+        BodyShapeInst inst{};
+        inst.shape_rid = shape_rid;
+        inst.local_xform = xform;
+        inst.disabled = disabled;
+        b.shapes.push_back(inst);
+        if (b.shapes.size() == 1) {
+            b.shape_rid = shape_rid;
+            b.shape_local_xform = xform;
+            b.shape_disabled = disabled;
+        }
+        refresh_body_shape(b);
+    }
+
+    void body_set_shape(uint64_t body_rid, int64_t idx, uint64_t shape_rid) {
+        auto it = m_bodies.find(body_rid);
+        if (it == m_bodies.end()) return;
+        BodyEntry& b = it->second;
+        if (idx >= 0 && static_cast<size_t>(idx) < b.shapes.size()) {
+            b.shapes[static_cast<size_t>(idx)].shape_rid = shape_rid;
+            if (idx == 0) b.shape_rid = shape_rid;
+        } else if (b.shapes.empty()) {
+            BodyShapeInst inst{};
+            inst.shape_rid = shape_rid;
+            b.shapes.push_back(inst);
+            b.shape_rid = shape_rid;
+        }
+        refresh_body_shape(b);
+    }
+
+    void body_set_shape_transform(uint64_t body_rid, int64_t idx, const GdTransform3D& xform) {
+        auto it = m_bodies.find(body_rid);
+        if (it == m_bodies.end()) return;
+        BodyEntry& b = it->second;
+        if (idx >= 0 && static_cast<size_t>(idx) < b.shapes.size()) {
+            b.shapes[static_cast<size_t>(idx)].local_xform = xform;
+            if (idx == 0) b.shape_local_xform = xform;
+            refresh_body_shape(b);
+        }
+    }
+
+    void body_set_shape_disabled(uint64_t body_rid, int64_t idx, bool disabled) {
+        auto it = m_bodies.find(body_rid);
+        if (it == m_bodies.end()) return;
+        BodyEntry& b = it->second;
+        if (idx >= 0 && static_cast<size_t>(idx) < b.shapes.size()) {
+            b.shapes[static_cast<size_t>(idx)].disabled = disabled;
+            if (idx == 0) b.shape_disabled = disabled;
+            refresh_body_shape(b);
         }
     }
 
@@ -1148,13 +1257,37 @@ public:
         auto it = m_bodies.find(body_rid);
         if (it == m_bodies.end()) return;
         detach_body_from_world(it->second);
+        it->second.shapes.clear();
+        it->second.owned_compound_shape = nullptr;
         it->second.shape_rid = 0;
     }
 
     int64_t body_get_shape_count(uint64_t body_rid) {
         auto it = m_bodies.find(body_rid);
         if (it == m_bodies.end()) return 0;
+        if (!it->second.shapes.empty()) return static_cast<int64_t>(it->second.shapes.size());
         return it->second.shape_rid != 0 ? 1 : 0;
+    }
+
+    void body_set_enable_continuous_collision_detection(uint64_t body_rid, bool enabled) {
+        auto it = m_bodies.find(body_rid);
+        if (it == m_bodies.end()) return;
+        BodyEntry& b = it->second;
+        if (b.ccd == enabled) return;
+        b.ccd = enabled;
+        if (b.in_world && b.mode != BODY_MODE_STATIC) {
+            auto sit = m_spaces.find(b.space_rid);
+            if (sit != m_spaces.end() && sit->second->world) {
+                sit->second->world->setBodyQuality(
+                    b.hk_body_id,
+                    hknpBodyQualityId(b.ccd ? hknpBodyQualityId::PRESET_CRITICAL : hknpBodyQualityId::PRESET_DYNAMIC));
+            }
+        }
+    }
+
+    bool body_is_continuous_collision_detection_enabled(uint64_t body_rid) {
+        auto it = m_bodies.find(body_rid);
+        return it != m_bodies.end() ? it->second.ccd : false;
     }
 
     void body_set_param(uint64_t body_rid, int64_t param, const GdVariant* value) {
@@ -1868,16 +2001,17 @@ private:
     }
 
     void attach_body_to_world(BodyEntry& b) {
-        if (b.in_world || b.space_rid == 0 || b.shape_rid == 0) return;
+        if (b.in_world || b.space_rid == 0) return;
         auto sit = m_spaces.find(b.space_rid);
-        auto shit = m_shapes.find(b.shape_rid);
-        if (sit == m_spaces.end() || shit == m_shapes.end() || !shit->second.hk_shape) return;
+        if (sit == m_spaces.end()) return;
+        hknpShape* eff_shape = build_effective_shape(b);
+        if (!eff_shape) return;
 
         SpaceEntry* sp = sit->second.get();
         sp->ensure_world();
 
         hknpBodyCinfo cinfo;
-        cinfo.m_shape = shit->second.hk_shape;
+        cinfo.m_shape = eff_shape;
         cinfo.m_materialId = sp->get_or_create_material(b.friction, b.bounce);
         cinfo.m_motionType = to_hk_motion_type(b.mode);
         cinfo.m_userData = b.self_rid;
@@ -1890,6 +2024,7 @@ private:
 
         if (cinfo.m_motionType == hknpMotionType::DYNAMIC) {
             cinfo.m_mass = b.mass > 1e-4f ? b.mass : 1.0f;
+            cinfo.m_qualityId = hknpBodyQualityId(b.ccd ? hknpBodyQualityId::PRESET_CRITICAL : hknpBodyQualityId::PRESET_DYNAMIC);
         }
 
         hknpBodyId id = sp->world->allocateBody(cinfo);
@@ -2107,6 +2242,18 @@ static void v_body_add_shape(HavokPhysicsServer3D* s, const GDExtensionConstType
 static void v_body_set_shape(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
     s->body_set_shape(*static_cast<const uint64_t*>(a[0]), *static_cast<const int64_t*>(a[1]), *static_cast<const uint64_t*>(a[2]));
 }
+static void v_body_set_shape_transform(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->body_set_shape_transform(*static_cast<const uint64_t*>(a[0]), *static_cast<const int64_t*>(a[1]), *static_cast<const GdTransform3D*>(a[2]));
+}
+static void v_body_set_shape_disabled(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->body_set_shape_disabled(*static_cast<const uint64_t*>(a[0]), *static_cast<const int64_t*>(a[1]), *static_cast<const GDExtensionBool*>(a[2]) != 0);
+}
+static void v_body_set_ccd(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->body_set_enable_continuous_collision_detection(*static_cast<const uint64_t*>(a[0]), *static_cast<const GDExtensionBool*>(a[1]) != 0);
+}
+static void v_body_is_ccd(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr r) {
+    *static_cast<GDExtensionBool*>(r) = s->body_is_continuous_collision_detection_enabled(*static_cast<const uint64_t*>(a[0])) ? 1 : 0;
+}
 static void v_body_clear_shapes(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
     s->body_clear_shapes(*static_cast<const uint64_t*>(a[0]));
 }
@@ -2262,10 +2409,11 @@ static void init_virtual_table() {
     add("_body_reset_mass_properties", v_noop);
     add("_body_set_state_sync_callback", v_noop);
     add("_body_set_force_integration_callback", v_noop);
-    add("_body_set_enable_continuous_collision_detection", v_noop);
+    add("_body_set_enable_continuous_collision_detection", v_body_set_ccd);
+    add("_body_is_continuous_collision_detection_enabled", v_body_is_ccd);
     add("_body_set_collision_priority", v_noop);
-    add("_body_set_shape_transform", v_noop);
-    add("_body_set_shape_disabled", v_noop);
+    add("_body_set_shape_transform", v_body_set_shape_transform);
+    add("_body_set_shape_disabled", v_body_set_shape_disabled);
     add("_body_attach_object_instance_id", v_noop);
     add("_body_get_object_instance_id", v_ret_zero_i64);
     add("_body_set_max_contacts_reported", v_noop);

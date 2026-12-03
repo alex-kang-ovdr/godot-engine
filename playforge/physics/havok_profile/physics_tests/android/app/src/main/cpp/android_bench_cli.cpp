@@ -210,35 +210,88 @@ int main(int argc, char** argv)
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string a = argv[i];
-		if (a == "--lib-dir" && i + 1 < argc) { gLibDir = argv[++i]; }
+		if (a == "--help" || a == "-h")
+		{
+			std::printf(
+				"physicstests_cli usage:\n"
+				"  [--lib-dir DIR] [--demos all|0-85|0,1,...] [--engines havok2025,jolt-forge]\n"
+				"  [--threads N] [--fps F] [--frames N] [--max-frames N] [--repeats N]\n"
+				"  [--allow-sleep 0|1 | --sleep 0|1] [--verify]\n");
+			return 0;
+		}
+		else if (a == "--lib-dir" && i + 1 < argc) { gLibDir = argv[++i]; }
 		else if (a == "--threads" && i + 1 < argc) { threads = std::max(1, std::atoi(argv[++i])); }
 		else if (a == "--repeats" && i + 1 < argc) { repeats = std::max(1, std::atoi(argv[++i])); }
 		else if (a == "--max-frames" && i + 1 < argc) { maxFrames = std::max(0, std::atoi(argv[++i])); }
 		else if (a == "--frames" && i + 1 < argc) { exactFrames = std::max(0, std::atoi(argv[++i])); }
 		else if (a == "--fps" && i + 1 < argc) { simFps = std::max(1.0f, static_cast<float>(std::atof(argv[++i]))); }
-		else if (a == "--sleep" && i + 1 < argc) { gAllowSleep = std::atoi(argv[++i]) != 0 ? 1 : 0; }
+		else if ((a == "--sleep" || a == "--allow-sleep") && i + 1 < argc) { gAllowSleep = std::atoi(argv[++i]) != 0 ? 1 : 0; }
 		else if (a == "--verify") { verify = true; }
 		else if (a == "--demos" && i + 1 < argc)
 		{
 			demos.clear();
-			std::stringstream ss(argv[++i]);
-			std::string tok;
-			while (std::getline(ss, tok, ','))
+			std::string spec = argv[++i];
+			if (spec == "all")
 			{
-				int id = std::atoi(tok.c_str());
-				if (id >= 0 && id < kMaxEntries) demos.push_back(id);
+				for (int id = 0; id < kMaxEntries; ++id) demos.push_back(id);
+			}
+			else
+			{
+				std::stringstream ss(spec);
+				std::string tok;
+				while (std::getline(ss, tok, ','))
+				{
+					size_t dash = tok.find('-');
+					if (dash != std::string::npos)
+					{
+						int lo = std::atoi(tok.substr(0, dash).c_str());
+						int hi = std::atoi(tok.substr(dash + 1).c_str());
+						if (lo < 0 || hi >= kMaxEntries || lo > hi)
+						{
+							std::fprintf(stderr, "ERROR: Invalid --demos range '%s' (valid 0-%d)\n", tok.c_str(), kMaxEntries - 1);
+							return 2;
+						}
+						for (int id = lo; id <= hi; ++id) demos.push_back(id);
+					}
+					else if (!tok.empty())
+					{
+						int id = std::atoi(tok.c_str());
+						if (id < 0 || id >= kMaxEntries)
+						{
+							std::fprintf(stderr, "ERROR: Invalid demo id '%s' (valid 0-%d)\n", tok.c_str(), kMaxEntries - 1);
+							return 2;
+						}
+						demos.push_back(id);
+					}
+				}
+			}
+			if (demos.empty())
+			{
+				std::fprintf(stderr, "ERROR: --demos '%s' resolved to 0 demos.\n", spec.c_str());
+				return 2;
 			}
 		}
-		else if (a == "--engines" && i + 1 < argc)
+		else if ((a == "--engines" || a == "--engine") && i + 1 < argc)
 		{
 			engines.clear();
-			std::stringstream ss(argv[++i]);
+			std::string spec = argv[++i];
+			std::stringstream ss(spec);
 			std::string tok;
 			while (std::getline(ss, tok, ','))
 			{
 				PbBenchEngine e;
-				if (parseEngine(tok, e)) engines.push_back(e);
+				if (!parseEngine(tok, e))
+				{
+					std::fprintf(stderr, "ERROR: Unknown engine '%s'\n", tok.c_str());
+					return 2;
+				}
+				engines.push_back(e);
 			}
+		}
+		else
+		{
+			std::fprintf(stderr, "ERROR: Unknown or incomplete CLI argument '%s'. Use --help for valid options.\n", a.c_str());
+			return 2;
 		}
 	}
 

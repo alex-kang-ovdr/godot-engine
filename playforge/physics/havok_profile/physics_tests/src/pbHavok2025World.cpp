@@ -39,12 +39,78 @@
 #include <psapi.h>
 #endif
 
+#ifdef __ANDROID__
+#include <climits>
+#include <sched.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 
 namespace
 {
+#ifdef __ANDROID__
+static cpu_set_t getAndroidBigPrimeMask()
+{
+	static bool sInited = false;
+	static cpu_set_t sMask;
+	if (!sInited)
+	{
+		CPU_ZERO(&sMask);
+		int ncpu = static_cast<int>(sysconf(_SC_NPROCESSORS_CONF));
+		if (ncpu < 1) ncpu = 1;
+		if (ncpu > CPU_SETSIZE) ncpu = CPU_SETSIZE;
+		std::vector<long> freqs(ncpu, 0);
+		long minF = LONG_MAX;
+		long maxF = 0;
+		for (int i = 0; i < ncpu; ++i)
+		{
+			char path[128];
+			std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+			long f = 0;
+			if (FILE* fp = std::fopen(path, "r"))
+			{
+				if (std::fscanf(fp, "%ld", &f) == 1 && f > 0)
+				{
+					freqs[i] = f;
+					if (f < minF) minF = f;
+					if (f > maxF) maxF = f;
+				}
+				std::fclose(fp);
+			}
+		}
+		int bigCnt = 0;
+		if (maxF > minF && minF > 0)
+		{
+			for (int i = 0; i < ncpu; ++i)
+			{
+				if (freqs[i] > minF)
+				{
+					CPU_SET(i, &sMask);
+					++bigCnt;
+				}
+			}
+		}
+		if (bigCnt == 0)
+		{
+			for (int i = 0; i < ncpu; ++i) CPU_SET(i, &sMask);
+		}
+		sInited = true;
+	}
+	return sMask;
+}
+
+static void pinCurrentThreadBigPrime()
+{
+	cpu_set_t mask = getAndroidBigPrimeMask();
+	sched_setaffinity(0, sizeof(cpu_set_t), &mask);
+}
+#endif
+
 static bool gHavokBaseInit = false;
 static int gHavokAllowSleep = 0;
 
@@ -142,6 +208,10 @@ struct pbHavok2025World::WorkerThread
 	explicit WorkerThread(hkTaskQueue* taskQueue) : m_taskQueue(taskQueue)
 	{
 		m_thread = hkThread::make([this] {
+#ifdef __ANDROID__
+			m_tid.store(static_cast<int32_t>(syscall(SYS_gettid)), std::memory_order_release);
+			pinCurrentThreadBigPrime();
+#endif
 			while (true)
 			{
 				m_workAvailable.acquire();
@@ -157,6 +227,8 @@ struct pbHavok2025World::WorkerThread
 			}
 		});
 	}
+
+	int32_t getTid() const { return m_tid.load(std::memory_order_acquire); }
 
 	~WorkerThread()
 	{
@@ -181,6 +253,7 @@ struct pbHavok2025World::WorkerThread
 	hkTaskQueue::Handle m_handleToWaitFor;
 	hkSemaphore m_workAvailable;
 	hkSemaphore m_workFinished;
+	std::atomic<int32_t> m_tid{ 0 };
 };
 
 // ---------------------------------------------------------------------------
@@ -450,6 +523,9 @@ pbHavok2025World::pbHavok2025World(int threadCount)
 	, mShowContacts(false)
 {
 	ensureHavokInit();
+#ifdef __ANDROID__
+	pinCurrentThreadBigPrime();
+#endif
 
 	int hw = hkHardwareInfo::getNumHardwareThreads();
 	if (mThreadCount > hw) mThreadCount = hw;
@@ -1204,6 +1280,26 @@ uint32_t pbHavok2025World::applyExplosion(float cx, float cy, float cz, float ra
 	return affected;
 }
 
+uint32_t pbHavok2025World::getWorkerThreadIds(int32_t* outTids, uint32_t maxTids) const
+{
+#ifdef __ANDROID__
+	if (!outTids || maxTids == 0) return 0;
+	uint32_t written = 0;
+	for (const auto& w : mWorkers)
+	{
+		if (written >= maxTids) break;
+		const int32_t tid = w ? w->getTid() : 0;
+		if (tid > 0)
+			outTids[written++] = tid;
+	}
+	return written;
+#else
+	(void)outTids;
+	(void)maxTids;
+	return 0;
+#endif
+}
+
 // ---------------------------------------------------------------------------
 // C-ABI DLL Exports (isolates Havok 2025 SDK into prebuilt pb_havok2025.dll)
 // ---------------------------------------------------------------------------
@@ -1237,4 +1333,10 @@ extern "C" PB_EXPORT uint32_t PB_CDECL ApplyPbHavokExplosion(pbWorld* pWorld, fl
 {
 	if (!pWorld) return 0;
 	return static_cast<pbHavok2025World*>(pWorld)->applyExplosion(cx, cy, cz, radius, strength, upward);
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL GetPbHavokWorkerTids(pbWorld* pWorld, int32_t* outTids, uint32_t maxTids)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbHavok2025World*>(pWorld)->getWorkerThreadIds(outTids, maxTids);
 }
