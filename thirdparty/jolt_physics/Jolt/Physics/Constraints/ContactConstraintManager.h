@@ -177,7 +177,10 @@ public:
 	bool						WereBodiesInContact(const BodyID &inBody1ID, const BodyID &inBody2ID) const;
 
 	/// Get the number of contact constraints that were found
-	uint32						GetNumConstraints() const											{ return min<uint32>(mNumConstraints, mMaxConstraints); }
+	uint32						GetNumConstraints() const											{ return min<uint32>(mNumConstraints, mStepMaxConstraints > 0 ? mStepMaxConstraints : mMaxConstraints); }
+
+	/// PlayForge v7-3: Dynamic per-step allocated constraint capacity (<= mMaxConstraints)
+	uint32						GetStepMaxConstraints() const										{ return mStepMaxConstraints > 0 ? mStepMaxConstraints : mMaxConstraints; }
 
 	/// Sort contact constraints deterministically
 	void						SortContacts(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd) const;
@@ -504,6 +507,10 @@ private:
 	int							mCacheWriteIdx = 0;							///< Which cache we're currently writing to
 	bool						mInPlaceCacheActive = false;				///< Stage 10A-1: Single-buffer zero-copy persistent cache active when mContactListener == nullptr
 	uint32						mInPlaceStepCounter = 1;					///< Stage 10A-1: 14-bit rolling step tag to prevent duplicate subshape cycles
+	uint						mCacheMaxBodyPairs = 0;						///< PlayForge v7-3: Deferred mCache[1] init parameters
+	uint						mCacheManifoldsSize = 0;
+	bool						mCache1Initialized = false;
+	void						EnsureCache1Initialized();
 
 	/// World space contact point, used for solving penetrations
 	class WorldContactPoint
@@ -753,6 +760,8 @@ private:
 	/// The constraints that were added this frame
 	ContactConstraint *			mConstraints = nullptr;
 	uint32						mMaxConstraints = 0;
+	uint32						mStepMaxConstraints = 0;
+	uint32						mPrevStepConstraints = 0;
 	atomic<uint32>				mNumConstraints { 0 };
 	atomic<uint32>				mTotalContactPoints { 0 };
 

@@ -55,6 +55,10 @@ protected:
 	bool							mIsUnscaled2 = false;					///< True when mScale2 == (1,1,1)
 	bool							mUseStage10d = false;					///< Cached Stage 10D flag
 	const ConvexHullShape *			mDirectHull1 = nullptr;					///< Non-null when unscaled ConvexHullShape direct SoA path is eligible
+	bool							mDirectBox1 = false;					///< PlayForge v7-4: True when BoxShape direct SAT + zero-vtable GJK/EPA path is eligible
+	Vec3							mBoxHalfExtent = Vec3::sZero();			///< PlayForge v7-4: Scaled BoxShape half-extent (excluding convex radius for GJK)
+	Vec3							mBoxHalfExtentIncl = Vec3::sZero();		///< PlayForge v7-4: Scaled BoxShape full half-extent (including convex radius)
+	float							mBoxConvexRadius = 0.0f;				///< PlayForge v7-4: Scaled BoxShape convex radius
 	bool							mHasCachedFace = false;					///< Coplanar supporting-face cache valid
 	Vec3							mCachedFaceAxis = Vec3::sZero();		///< Unit local axis for cached supporting face
 	Shape::SupportingFace			mCachedFace;							///< Cached world-space supporting face of shape 1

@@ -503,6 +503,38 @@ void ConvexHullShape::CacheSupportPoints()
 			mShrunkSoaZ[i] = last_shrunk.GetZ();
 		}
 	}
+
+	// PlayForge v7-4: Precompute padded 8-wide SoA face planes for SIMD Hull-Face SAT early-out
+	mPlanesSoaNX.clear();
+	mPlanesSoaNY.clear();
+	mPlanesSoaNZ.clear();
+	mPlanesSoaC.clear();
+	const uint pcount = uint(mPlanes.size());
+	if (pcount > 0)
+	{
+		const uint ppadded = (pcount + 7u) & ~7u;
+		mPlanesSoaNX.resize(ppadded);
+		mPlanesSoaNY.resize(ppadded);
+		mPlanesSoaNZ.resize(ppadded);
+		mPlanesSoaC.resize(ppadded);
+		for (uint i = 0; i < pcount; ++i)
+		{
+			const Vec3 n = mPlanes[i].GetNormal();
+			mPlanesSoaNX[i] = n.GetX();
+			mPlanesSoaNY[i] = n.GetY();
+			mPlanesSoaNZ[i] = n.GetZ();
+			mPlanesSoaC[i] = mPlanes[i].GetConstant();
+		}
+		const Vec3 last_n = mPlanes[pcount - 1].GetNormal();
+		const float last_c = mPlanes[pcount - 1].GetConstant();
+		for (uint i = pcount; i < ppadded; ++i)
+		{
+			mPlanesSoaNX[i] = last_n.GetX();
+			mPlanesSoaNY[i] = last_n.GetY();
+			mPlanesSoaNZ[i] = last_n.GetZ();
+			mPlanesSoaC[i] = last_c;
+		}
+	}
 }
 
 MassProperties ConvexHullShape::GetMassProperties() const
@@ -1632,9 +1664,73 @@ static JPH_INLINE float sMaxDotSoA(const float *inX, const float *inY, const flo
 		const Vec4 dot = Vec4::sFusedMultiplyAdd(px, dx, Vec4::sFusedMultiplyAdd(py, dy, pz * dz));
 		best = Vec4::sMax(best, dot);
 	}
+#if defined(JPH_USE_NEON) && (defined(__aarch64__) || defined(_M_ARM64))
+	return vmaxvq_f32(best.mValue);
+#else
 	float dots[4];
 	best.StoreFloat4(reinterpret_cast<Float4 *>(dots));
 	return max(max(dots[0], dots[1]), max(dots[2], dots[3]));
+#endif
+#endif
+}
+
+// PlayForge v7-4: 8-wide AVX2 / 4-wide NEON SoA Hull-Face-Plane SAT early-out against a triangle (in hull local space).
+// Returns true iff there exists a hull face plane strictly separating all 3 triangle vertices beyond inMaxSep.
+static JPH_INLINE bool sTriangleOutsideHullPlanesSoA(
+	const float *inNX,
+	const float *inNY,
+	const float *inNZ,
+	const float *inC,
+	uint inPaddedCount,
+	Vec3Arg inV0,
+	Vec3Arg inV1,
+	Vec3Arg inV2,
+	float inMaxSep)
+{
+#if defined(JPH_USE_AVX2)
+	const __m256 v0x = _mm256_set1_ps(inV0.GetX()), v0y = _mm256_set1_ps(inV0.GetY()), v0z = _mm256_set1_ps(inV0.GetZ());
+	const __m256 v1x = _mm256_set1_ps(inV1.GetX()), v1y = _mm256_set1_ps(inV1.GetY()), v1z = _mm256_set1_ps(inV1.GetZ());
+	const __m256 v2x = _mm256_set1_ps(inV2.GetX()), v2y = _mm256_set1_ps(inV2.GetY()), v2z = _mm256_set1_ps(inV2.GetZ());
+	const __m256 vsep = _mm256_set1_ps(inMaxSep);
+	for (uint i = 0; i < inPaddedCount; i += 8)
+	{
+		const __m256 nx = _mm256_loadu_ps(inNX + i);
+		const __m256 ny = _mm256_loadu_ps(inNY + i);
+		const __m256 nz = _mm256_loadu_ps(inNZ + i);
+		const __m256 c  = _mm256_loadu_ps(inC + i);
+	#if defined(JPH_USE_FMADD)
+		const __m256 d0 = _mm256_fmadd_ps(nx, v0x, _mm256_fmadd_ps(ny, v0y, _mm256_fmadd_ps(nz, v0z, c)));
+		const __m256 d1 = _mm256_fmadd_ps(nx, v1x, _mm256_fmadd_ps(ny, v1y, _mm256_fmadd_ps(nz, v1z, c)));
+		const __m256 d2 = _mm256_fmadd_ps(nx, v2x, _mm256_fmadd_ps(ny, v2y, _mm256_fmadd_ps(nz, v2z, c)));
+	#else
+		const __m256 d0 = _mm256_add_ps(_mm256_mul_ps(nx, v0x), _mm256_add_ps(_mm256_mul_ps(ny, v0y), _mm256_add_ps(_mm256_mul_ps(nz, v0z), c)));
+		const __m256 d1 = _mm256_add_ps(_mm256_mul_ps(nx, v1x), _mm256_add_ps(_mm256_mul_ps(ny, v1y), _mm256_add_ps(_mm256_mul_ps(nz, v1z), c)));
+		const __m256 d2 = _mm256_add_ps(_mm256_mul_ps(nx, v2x), _mm256_add_ps(_mm256_mul_ps(ny, v2y), _mm256_add_ps(_mm256_mul_ps(nz, v2z), c)));
+	#endif
+		const __m256 dmin = _mm256_min_ps(d0, _mm256_min_ps(d1, d2));
+		if (_mm256_movemask_ps(_mm256_cmp_ps(dmin, vsep, _CMP_GT_OQ)) != 0)
+			return true;
+	}
+	return false;
+#else
+	const Vec4 v0x = inV0.SplatX(), v0y = inV0.SplatY(), v0z = inV0.SplatZ();
+	const Vec4 v1x = inV1.SplatX(), v1y = inV1.SplatY(), v1z = inV1.SplatZ();
+	const Vec4 v2x = inV2.SplatX(), v2y = inV2.SplatY(), v2z = inV2.SplatZ();
+	const Vec4 vsep = Vec4::sReplicate(inMaxSep);
+	for (uint i = 0; i < inPaddedCount; i += 4)
+	{
+		const Vec4 nx = Vec4::sLoadFloat4(reinterpret_cast<const Float4 *>(inNX + i));
+		const Vec4 ny = Vec4::sLoadFloat4(reinterpret_cast<const Float4 *>(inNY + i));
+		const Vec4 nz = Vec4::sLoadFloat4(reinterpret_cast<const Float4 *>(inNZ + i));
+		const Vec4 c  = Vec4::sLoadFloat4(reinterpret_cast<const Float4 *>(inC + i));
+		const Vec4 d0 = Vec4::sFusedMultiplyAdd(nx, v0x, Vec4::sFusedMultiplyAdd(ny, v0y, Vec4::sFusedMultiplyAdd(nz, v0z, c)));
+		const Vec4 d1 = Vec4::sFusedMultiplyAdd(nx, v1x, Vec4::sFusedMultiplyAdd(ny, v1y, Vec4::sFusedMultiplyAdd(nz, v1z, c)));
+		const Vec4 d2 = Vec4::sFusedMultiplyAdd(nx, v2x, Vec4::sFusedMultiplyAdd(ny, v2y, Vec4::sFusedMultiplyAdd(nz, v2z, c)));
+		const Vec4 dmin = Vec4::sMin(d0, Vec4::sMin(d1, d2));
+		if (Vec4::sGreater(dmin, vsep).TestAnyTrue())
+			return true;
+	}
+	return false;
 #endif
 }
 
@@ -3047,6 +3143,13 @@ int ConvexHullShape::sCollideConvexHullVsTriangleDirect(
 				return 0;
 		}
 	}
+
+	// PlayForge v7-4: Exact Hull-Face-Plane SAT early-out via 8-wide AVX2 / 4-wide NEON SoA (rejects non-colliding neighbor mesh triangles before GJK/EPA)
+	if (!inHull->mPlanesSoaNX.empty()
+		&& sTriangleOutsideHullPlanesSoA(
+			inHull->mPlanesSoaNX.data(), inHull->mPlanesSoaNY.data(), inHull->mPlanesSoaNZ.data(), inHull->mPlanesSoaC.data(),
+			uint(inHull->mPlanesSoaNX.size()), inV0, inV1, inV2, inMaxSeparationDistance))
+		return 0;
 
 	const DirectHullSoASupport hull_ex { ex_x, ex_y, ex_z, ex_cnt };
 	const TriangleConvexSupport triangle(inV0, inV1, inV2);

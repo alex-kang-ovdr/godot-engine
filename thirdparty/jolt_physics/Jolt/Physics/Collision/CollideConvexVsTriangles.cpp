@@ -5,6 +5,7 @@
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Physics/Collision/CollideConvexVsTriangles.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaleHelpers.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
@@ -44,6 +45,69 @@ static PLAYFORGE_CT_NOINLINE bool sRunGenericConvexTriEPA(
 	return ioPenDepth.GetPenetrationDepthStepEPA(shape1_add_max_separation_distance, inTriangle, inPenetrationTolerance, ioPenetrationAxis, outPoint1, outPoint2);
 }
 
+// PlayForge v7-4: Out-of-line direct Box vs Triangle EPA helper (zero virtual Support dispatch, zero SupportBuffer)
+static PLAYFORGE_CT_NOINLINE bool sRunDirectBoxTriEPA(
+	EPAPenetrationDepth &ioPenDepth,
+	Vec3Arg inBoxHalfExtentIncl,
+	const TriangleConvexSupport &inTriangle,
+	float inMaxSep,
+	float inPenetrationTolerance,
+	Vec3 &ioPenetrationAxis,
+	Vec3 &outPoint1,
+	Vec3 &outPoint2)
+{
+	const AABox box_incl(-inBoxHalfExtentIncl, inBoxHalfExtentIncl);
+	const AddConvexRadius<AABox> box_add(box_incl, inMaxSep);
+	return ioPenDepth.GetPenetrationDepthStepEPA(box_add, inTriangle, inPenetrationTolerance, ioPenetrationAxis, outPoint1, outPoint2);
+}
+
+// PlayForge v7-4: Akenine-Moller 9 edge-cross SAT early-out for origin-centered box [-he, +he] vs triangle (v0, v1, v2)
+static JPH_INLINE bool sBoxTriangleSeparatedByEdgeCross(Vec3Arg inHe, Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2)
+{
+	const float hx = inHe.GetX(), hy = inHe.GetY(), hz = inHe.GetZ();
+	const float v0x = inV0.GetX(), v0y = inV0.GetY(), v0z = inV0.GetZ();
+	const float v1x = inV1.GetX(), v1y = inV1.GetY(), v1z = inV1.GetZ();
+	const float v2x = inV2.GetX(), v2y = inV2.GetY(), v2z = inV2.GetZ();
+
+	auto test_edge = [&](float ex, float ey, float ez, float ax, float ay, float az, float bx, float by, float bz) -> bool
+	{
+		const float fex = abs(ex), fey = abs(ey), fez = abs(ez);
+		// Axis X x e = (0, -ez, ey)
+		{
+			const float p0 = -ez * ay + ey * az;
+			const float p1 = -ez * by + ey * bz;
+			const float r = fez * hy + fey * hz + 1.0e-5f;
+			if (min(p0, p1) > r || max(p0, p1) < -r)
+				return true;
+		}
+		// Axis Y x e = (ez, 0, -ex)
+		{
+			const float p0 = ez * ax - ex * az;
+			const float p1 = ez * bx - ex * bz;
+			const float r = fez * hx + fex * hz + 1.0e-5f;
+			if (min(p0, p1) > r || max(p0, p1) < -r)
+				return true;
+		}
+		// Axis Z x e = (-ey, ex, 0)
+		{
+			const float p0 = -ey * ax + ex * ay;
+			const float p1 = -ey * bx + ex * by;
+			const float r = fey * hx + fex * hy + 1.0e-5f;
+			if (min(p0, p1) > r || max(p0, p1) < -r)
+				return true;
+		}
+		return false;
+	};
+
+	if (test_edge(v1x - v0x, v1y - v0y, v1z - v0z, v0x, v0y, v0z, v2x, v2y, v2z))
+		return true;
+	if (test_edge(v2x - v1x, v2y - v1y, v2z - v1z, v1x, v1y, v1z, v0x, v0y, v0z))
+		return true;
+	if (test_edge(v0x - v2x, v0y - v2y, v0z - v2z, v2x, v2y, v2z, v1x, v1y, v1z))
+		return true;
+	return false;
+}
+
 CollideConvexVsTriangles::CollideConvexVsTriangles(const ConvexShape *inShape1, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeID &inSubShapeID1, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector) :
 	mCollideShapeSettings(inCollideShapeSettings),
 	mCollector(ioCollector),
@@ -74,6 +138,17 @@ CollideConvexVsTriangles::CollideConvexVsTriangles(const ConvexShape *inShape1, 
 		&& (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 2) != 0)
 	{
 		mDirectHull1 = static_cast<const ConvexHullShape *>(inShape1);
+	}
+	else if (inShape1->GetSubType() == EShapeSubType::Box
+		&& (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 2) != 0)
+	{
+		const BoxShape *box = static_cast<const BoxShape *>(inShape1);
+		const Vec3 abs_scale = inScale1.Abs();
+		const float min_scale = min(min(abs_scale.GetX(), abs_scale.GetY()), abs_scale.GetZ());
+		mBoxHalfExtentIncl = abs_scale * box->GetHalfExtent();
+		mBoxConvexRadius = min(min_scale * box->GetConvexRadius(), min(min(mBoxHalfExtentIncl.GetX(), mBoxHalfExtentIncl.GetY()), mBoxHalfExtentIncl.GetZ()));
+		mBoxHalfExtent = mBoxHalfExtentIncl - Vec3::sReplicate(mBoxConvexRadius);
+		mDirectBox1 = true;
 	}
 }
 
@@ -204,6 +279,33 @@ void CollideConvexVsTriangles::Collide(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2,
 			EmitHit(v0, v1, v2, triangle_normal, back_facing, inActiveEdges, inSubShapeID2, point1, point2, penetration_axis, penetration_depth, max_separation_distance);
 			return;
 		}
+	}
+
+	// PlayForge v7-4: Direct BoxShape vs Triangle fast path (Akenine-Moller 9 edge-cross SAT + zero-vtable AABox GJK + out-of-line EPA)
+	if (mDirectBox1)
+	{
+		if (sBoxTriangleSeparatedByEdgeCross(mBoundsExtent1, v0, v1, v2))
+			return;
+
+		TriangleConvexSupport triangle(v0, v1, v2);
+		penetration_axis = -triangle_normal;
+		EPAPenetrationDepth pen_depth;
+		const AABox box_excl(-mBoxHalfExtent, mBoxHalfExtent);
+		const EPAPenetrationDepth::EStatus status = pen_depth.GetPenetrationDepthStepGJK(
+			box_excl, mBoxConvexRadius + max_separation_distance, triangle, 0.0f, mCollideShapeSettings.mCollisionTolerance, penetration_axis, point1, point2);
+		if (status == EPAPenetrationDepth::EStatus::NotColliding)
+			return;
+		if (status == EPAPenetrationDepth::EStatus::Indeterminate)
+		{
+			max_separation_distance = min(max_separation_distance, 1.0f);
+			if (!sRunDirectBoxTriEPA(pen_depth, mBoxHalfExtentIncl, triangle, max_separation_distance, mCollideShapeSettings.mPenetrationTolerance, penetration_axis, point1, point2))
+				return;
+		}
+		float penetration_depth = (point2 - point1).Length() - max_separation_distance;
+		if (-penetration_depth >= mCollector.GetEarlyOutFraction())
+			return;
+		EmitHit(v0, v1, v2, triangle_normal, back_facing, inActiveEdges, inSubShapeID2, point1, point2, penetration_axis, penetration_depth, max_separation_distance);
+		return;
 	}
 
 	// Generic ConvexShape vs Triangle path

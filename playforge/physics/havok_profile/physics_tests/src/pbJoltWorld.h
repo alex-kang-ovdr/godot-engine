@@ -163,7 +163,7 @@ private:
 	mutable bool mBroadPhaseDirty;
 	bool mShowContacts;
 
-	std::unique_ptr<JPH::TempAllocatorImplWithMallocFallback> mTempAllocator;
+	std::unique_ptr<JPH::TempAllocator> mTempAllocator;
 	std::unique_ptr<JPH::JobSystem> mJobSystem;
 	std::unique_ptr<JPH::JobSystem> mMedJobSystem;
 	std::unique_ptr<BroadPhaseLayerInterfaceImpl> mBpLayerInterface;

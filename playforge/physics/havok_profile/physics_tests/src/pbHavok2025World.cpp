@@ -441,7 +441,7 @@ void pbHavok2025ParticleSystem::update(float dt, pbHavok2025World* pWorld)
 #ifdef __ANDROID__
 static constexpr int kPbHavokMaxThreads = 4;
 #else
-static constexpr int kPbHavokMaxThreads = 12;
+static constexpr int kPbHavokMaxThreads = 32;
 #endif
 
 pbHavok2025World::pbHavok2025World(int threadCount)

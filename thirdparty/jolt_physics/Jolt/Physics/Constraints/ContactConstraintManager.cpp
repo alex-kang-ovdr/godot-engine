@@ -803,6 +803,15 @@ ContactConstraintManager::~ContactConstraintManager()
 	JPH_ASSERT(mConstraints == nullptr);
 }
 
+void ContactConstraintManager::EnsureCache1Initialized()
+{
+	if (!mCache1Initialized)
+	{
+		mCache[1].Init(mCacheMaxBodyPairs, mMaxConstraints, mCacheManifoldsSize);
+		mCache1Initialized = true;
+	}
+}
+
 void ContactConstraintManager::Init(uint inMaxBodyPairs, uint inMaxContactConstraints)
 {
 	// Limit the number of constraints so that the allocation size fits in an unsigned integer
@@ -814,9 +823,11 @@ void ContactConstraintManager::Init(uint inMaxBodyPairs, uint inMaxContactConstr
 	static_assert(cMaxManifoldSizePerConstraint < sizeof(ContactConstraint)); // If not true, then the next line can overflow
 	uint cached_manifolds_size = mMaxConstraints * cMaxManifoldSizePerConstraint;
 
-	// Init the caches
+	// PlayForge v7-3: Initialize mCache[0] upfront and defer mCache[1] until double-buffer swap is actually needed
+	mCacheMaxBodyPairs = inMaxBodyPairs;
+	mCacheManifoldsSize = cached_manifolds_size;
+	mCache1Initialized = false;
 	mCache[0].Init(inMaxBodyPairs, mMaxConstraints, cached_manifolds_size);
-	mCache[1].Init(inMaxBodyPairs, mMaxConstraints, cached_manifolds_size);
 }
 
 void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inContext)
@@ -824,9 +835,20 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	// Store context
 	mUpdateContext = inContext;
 
-	// Allocate temporary constraint buffer
+	// PlayForge v7-3: Start in-place immediately on step 1 when no contact listener is attached (avoids allocating mCache[1] on small/medium scenes)
+	if (!mCache1Initialized && mInPlaceStepCounter == 1u && mCacheWriteIdx == 0
+		&& mContactListener == nullptr && (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 1) != 0)
+		mInPlaceCacheActive = true;
+
+	// PlayForge v7-3: Dynamically size per-step ContactConstraint buffer to active workload (eliminates 17-54MB TempAllocator bloat on small/medium scenes!)
 	JPH_ASSERT(mConstraints == nullptr);
-	mConstraints = (ContactConstraint *)inContext->mTempAllocator->Allocate(mMaxConstraints * sizeof(ContactConstraint));
+	const uint32 active_rb = inContext->mPhysicsSystem->GetNumActiveBodies(EBodyType::RigidBody);
+	const uint32 floor_cap = max<uint32>(2048u, active_rb * 2u + 512u);
+	const uint32 prev_cap = (mPrevStepConstraints > 0u)
+		? (mPrevStepConstraints + (mPrevStepConstraints >> 1) + 512u)
+		: (active_rb * 3u + 512u);
+	mStepMaxConstraints = min<uint32>(mMaxConstraints, max<uint32>(floor_cap, prev_cap));
+	mConstraints = (ContactConstraint *)inContext->mTempAllocator->Allocate(mStepMaxConstraints * sizeof(ContactConstraint));
 	mTotalContactPoints.store(0, memory_order_relaxed);
 	mSolverHeaderCount.store(0, memory_order_relaxed);
 	mSolverPointCount.store(0, memory_order_relaxed);
@@ -1646,10 +1668,10 @@ uint32 ContactConstraintManager::AllocateConstraintIndex(ContactAllocator &ioCon
 	{
 		static constexpr uint32 cConstraintChunkSize = 32u;
 		const uint32 base = mNumConstraints.fetch_add(cConstraintChunkSize, memory_order_relaxed);
-		if (base >= mMaxConstraints)
-			return mMaxConstraints;
+		if (base >= mStepMaxConstraints)
+			return mStepMaxConstraints;
 		ioContactAllocator.mConstraintSlotCur = base;
-		ioContactAllocator.mConstraintSlotEnd = min<uint32>(base + cConstraintChunkSize, mMaxConstraints);
+		ioContactAllocator.mConstraintSlotEnd = min<uint32>(base + cConstraintChunkSize, mStepMaxConstraints);
 	}
 	return ioContactAllocator.mConstraintSlotCur++;
 }
@@ -1688,6 +1710,8 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	BodyPair body_pair_key(body1->GetID(), body2->GetID());
 	uint64 body_pair_hash = body_pair_key.GetHash();
 	const bool in_place = mInPlaceCacheActive;
+	if (!in_place && (mCacheWriteIdx ^ 1) == 1 && !mCache1Initialized)
+		return;
 	ManifoldCache &write_cache = mCache[mCacheWriteIdx];
 	const ManifoldCache &read_cache = in_place ? write_cache : mCache[mCacheWriteIdx ^ 1];
 	const BPKeyValue *kv = in_place ? write_cache.FindLive(body_pair_key, body_pair_hash) : read_cache.Find(body_pair_key, body_pair_hash);
@@ -1902,7 +1926,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		{
 			// Add contact constraint in world space for the solver
 			uint32 constraint_idx = AllocateConstraintIndex(ioContactAllocator);
-			if (constraint_idx >= mMaxConstraints)
+			if (constraint_idx >= mStepMaxConstraints)
 			{
 				ioContactAllocator.mErrors |= EPhysicsUpdateError::ContactConstraintsFull;
 				break;
@@ -2146,8 +2170,9 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 	// Get the contact points for the old cache entry (in-place mode already fetched them above!)
 	if (!in_place)
 	{
-		const ManifoldCache &read_cache = mCache[mCacheWriteIdx ^ 1];
-		const MKeyValue *old_manifold_kv = read_cache.Find(key, key_hash);
+		const MKeyValue *old_manifold_kv = ((mCacheWriteIdx ^ 1) == 1 && !mCache1Initialized)
+			? nullptr
+			: mCache[mCacheWriteIdx ^ 1].Find(key, key_hash);
 		if (old_manifold_kv != nullptr)
 		{
 			// Call point persisted listener
@@ -2183,7 +2208,7 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 	{
 		// Add contact constraint
 		uint32 constraint_idx = AllocateConstraintIndex(ioContactAllocator);
-		if (constraint_idx >= mMaxConstraints)
+		if (constraint_idx >= mStepMaxConstraints)
 		{
 			ioContactAllocator.mErrors |= EPhysicsUpdateError::ContactConstraintsFull;
 
@@ -2515,8 +2540,9 @@ void ContactConstraintManager::OnCCDContactAdded(ContactAllocator &ioContactAllo
 		if (new_manifold_kv.second)
 		{
 			// This contact is new for this physics update, check if previous update we already had this contact.
-			const ManifoldCache &read_cache = mCache[mCacheWriteIdx ^ 1];
-			const MKeyValue *old_manifold_kv = read_cache.Find(key, key_hash);
+			const MKeyValue *old_manifold_kv = ((mCacheWriteIdx ^ 1) == 1 && !mCache1Initialized)
+				? nullptr
+				: mCache[mCacheWriteIdx ^ 1].Find(key, key_hash);
 			if (old_manifold_kv == nullptr)
 			{
 				// New contact
@@ -2713,6 +2739,8 @@ void ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCal
 #endif
 
 	// Buffers are now complete, make write buffer the read buffer
+	if ((mCacheWriteIdx ^ 1) == 1 && !mCache1Initialized)
+		EnsureCache1Initialized();
 	mCacheWriteIdx ^= 1;
 
 	// Get the old read cache / new write cache
@@ -2735,7 +2763,10 @@ void ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCal
 bool ContactConstraintManager::WereBodiesInContact(const BodyID &inBody1ID, const BodyID &inBody2ID) const
 {
 	// The body pair needs to be in the cache and it needs to have a manifold (otherwise it's just a record indicating that there are no collisions)
-	const ManifoldCache &read_cache = mCache[mInPlaceCacheActive ? mCacheWriteIdx : (mCacheWriteIdx ^ 1)];
+	const int read_idx = mInPlaceCacheActive ? mCacheWriteIdx : (mCacheWriteIdx ^ 1);
+	if (read_idx == 1 && !mCache1Initialized)
+		return false;
+	const ManifoldCache &read_cache = mCache[read_idx];
 	BodyPair key;
 	if (inBody1ID < inBody2ID)
 		key = BodyPair(inBody1ID, inBody2ID);
@@ -6227,6 +6258,7 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 void ContactConstraintManager::RecycleConstraintBuffer()
 {
 	mPrevStepHasMeshContact = mHasMeshContact.exchange(false, memory_order_relaxed);
+	mPrevStepConstraints = max(mPrevStepConstraints, min<uint32>(mNumConstraints.load(memory_order_relaxed), mStepMaxConstraints));
 	// Reset constraint array
 	mNumConstraints = 0;
 	mTotalContactPoints = 0;
@@ -6259,9 +6291,11 @@ void ContactConstraintManager::RecycleConstraintBuffer()
 void ContactConstraintManager::FinishConstraintBuffer()
 {
 	mPrevStepHasMeshContact = mHasMeshContact.exchange(false, memory_order_relaxed);
+	mPrevStepConstraints = min<uint32>(mNumConstraints.load(memory_order_relaxed), mStepMaxConstraints);
 	// Free constraints buffer
-	mUpdateContext->mTempAllocator->Free(mConstraints, mMaxConstraints * sizeof(ContactConstraint));
+	mUpdateContext->mTempAllocator->Free(mConstraints, mStepMaxConstraints * sizeof(ContactConstraint));
 	mConstraints = nullptr;
+	mStepMaxConstraints = 0;
 	mNumConstraints = 0;
 	mTotalContactPoints = 0;
 	mSolverHeaderCount = 0;
@@ -6295,11 +6329,15 @@ void ContactConstraintManager::FinishConstraintBuffer()
 
 void ContactConstraintManager::SaveState(StateRecorder &inStream, const StateRecorderFilter *inFilter) const
 {
-	mCache[mInPlaceCacheActive ? mCacheWriteIdx : (mCacheWriteIdx ^ 1)].SaveState(inStream, inFilter);
+	const int read_idx = mInPlaceCacheActive ? mCacheWriteIdx : (mCacheWriteIdx ^ 1);
+	if (read_idx == 1 && !mCache1Initialized)
+		return;
+	mCache[read_idx].SaveState(inStream, inFilter);
 }
 
 bool ContactConstraintManager::RestoreState(StateRecorder &inStream, const StateRecorderFilter *inFilter)
 {
+	EnsureCache1Initialized();
 	mInPlaceCacheActive = false;
 	bool success = mCache[mCacheWriteIdx].RestoreState(mCache[mCacheWriteIdx ^ 1], inStream, inFilter);
 
