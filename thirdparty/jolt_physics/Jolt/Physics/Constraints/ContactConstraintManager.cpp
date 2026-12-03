@@ -1765,8 +1765,20 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	Quat old_delta_rotation = Quat::sLoadFloat3Unsafe(input_cbp.mDeltaRotation);
 	const float cos_half = abs(delta_rotation.Dot(old_delta_rotation));
 
-	bool cache_valid = (dp_sq <= mPhysicsSettings.mBodyPairCacheMaxDeltaPositionSq)
-		&& (cos_half >= mPhysicsSettings.mBodyPairCacheCosMaxDeltaRotationDiv2);
+	// PlayForge v7-8: Scale body-pair cache tolerance proportionally at low tick rates (e.g. 30fps dt=1/30s -> 2mm / 4deg,
+	// preserving the exact same 0.06 m/s linear and 120 deg/s angular velocity threshold as 60fps; zero change at >=50fps).
+	float max_dp_sq = mPhysicsSettings.mBodyPairCacheMaxDeltaPositionSq;
+	float min_cos_half = mPhysicsSettings.mBodyPairCacheCosMaxDeltaRotationDiv2;
+	if (mUpdateContext != nullptr && mUpdateContext->mStepDeltaTime > 0.020f)
+	{
+		const float dt_scale = min(mUpdateContext->mStepDeltaTime * 60.0f, 2.0f);
+		const float s2 = dt_scale * dt_scale;
+		max_dp_sq *= s2;
+		min_cos_half = 1.0f - (1.0f - min_cos_half) * s2;
+	}
+
+	bool cache_valid = (dp_sq <= max_dp_sq)
+		&& (cos_half >= min_cos_half);
 
 	const bool use_stage10_margin = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 2) != 0;
 	if (!cache_valid && use_stage10_margin && input_cbp.mFirstCachedManifold == ManifoldMap::cInvalidHandle && input_cbp.mSepMargin > 0.0f)
@@ -3498,7 +3510,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 	// both LargeIslandSplitter body-disjoint splits AND greedy-colored non-split small/medium islands (count 16..256).
 	constexpr uint32 cSimdW = cPlayForgeSimdWidth;
 	constexpr uint32 cMinPartialLanes = (cSimdW >= 8u) ? 4u : cSimdW;
-	constexpr uint32 cMaxSimdCount = 256u;
+	constexpr uint32 cMaxSimdCount = 512u;
 	constexpr uint32 cMaxSimdGroups = cMaxSimdCount / cMinPartialLanes;
 	constexpr uint16 cSimdPadLane = 0xFFFFu;
 	if (((inIsBodyDisjoint && count >= cSimdW) || (!inIsBodyDisjoint && count >= 16u))

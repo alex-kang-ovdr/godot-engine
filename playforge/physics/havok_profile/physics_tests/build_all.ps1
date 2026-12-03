@@ -43,7 +43,7 @@ Copy-Item -Force $outSo "$gptDir\addons\playforge_havok_physics\bin\libplayforge
 Write-Host "=== [3/5] Build PhysicsTests Windows ==="
 Get-Process | Where-Object { $_.Name -like "*Physics*" } | Stop-Process -Force -ErrorAction SilentlyContinue
 Push-Location $ptDir
-& ".\build.ps1" -HavokRoot $HavokRoot -UpdatePrebuilt
+& ".\build.ps1" -UseWorkingTree -HavokRoot $HavokRoot -UpdatePrebuilt
 if ($LASTEXITCODE -ne 0) { throw "PhysicsTests Win build failed" }
 Pop-Location
 

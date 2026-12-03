@@ -455,16 +455,19 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 			split.mConstraintBufferBegin = split.mContactBufferEnd;
 			split.mConstraintBufferEnd = split.mConstraintBufferBegin + num_constraints_in_split[s];
 
-			// Stage 9A-2: Adaptive per-split batch size (8-wide AVX2 aligned in [16..64], eliminates idle threads on medium splits)
+			// Stage 9A-2 / PlayForge v7-8: Wave-balanced per-split batch size (8-wide AVX2 aligned in [16..64])
+			// Divides split_items evenly across integer waves of mMaxConcurrency threads to eliminate 1-tail-batch barrier stalls!
 			const uint split_items = num_contacts_in_split[s] + num_constraints_in_split[s];
-			if (!stage9_split || mMaxConcurrency <= 1u || target_split == cNonParallelSplitIdx || split_items >= cBatchSize * mMaxConcurrency)
+			if (!stage9_split || mMaxConcurrency <= 1u || target_split == cNonParallelSplitIdx)
 			{
 				split.mBatchSize = cBatchSize;
 			}
 			else
 			{
-				uint per_thread = (split_items + mMaxConcurrency - 1u) / mMaxConcurrency;
-				uint aligned8 = (per_thread + 7u) & ~7u;
+				const uint waves = (split_items + cBatchSize * mMaxConcurrency - 1u) / (cBatchSize * mMaxConcurrency);
+				const uint target_batches = waves * mMaxConcurrency;
+				uint per_batch = (split_items + target_batches - 1u) / target_batches;
+				uint aligned8 = (per_batch + 7u) & ~7u;
 				if (aligned8 < 16u) aligned8 = 16u;
 				if (aligned8 > cBatchSize) aligned8 = cBatchSize;
 				split.mBatchSize = aligned8;

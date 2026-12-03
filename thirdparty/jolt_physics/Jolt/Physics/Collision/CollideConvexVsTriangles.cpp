@@ -45,7 +45,7 @@ static PLAYFORGE_CT_NOINLINE bool sRunGenericConvexTriEPA(
 	return ioPenDepth.GetPenetrationDepthStepEPA(shape1_add_max_separation_distance, inTriangle, inPenetrationTolerance, ioPenetrationAxis, outPoint1, outPoint2);
 }
 
-// PlayForge v7-4: Out-of-line direct Box vs Triangle EPA helper (zero virtual Support dispatch, zero SupportBuffer)
+// PlayForge v7-4 / v7-8: Out-of-line direct Box vs Triangle EPA helper (zero virtual Support dispatch, zero SupportBuffer, zero-rounding flat EPA when inMaxSep <= 0)
 static PLAYFORGE_CT_NOINLINE bool sRunDirectBoxTriEPA(
 	EPAPenetrationDepth &ioPenDepth,
 	Vec3Arg inBoxHalfExtentIncl,
@@ -57,6 +57,8 @@ static PLAYFORGE_CT_NOINLINE bool sRunDirectBoxTriEPA(
 	Vec3 &outPoint2)
 {
 	const AABox box_incl(-inBoxHalfExtentIncl, inBoxHalfExtentIncl);
+	if (inMaxSep <= 0.0f)
+		return ioPenDepth.GetPenetrationDepthStepEPA(box_incl, inTriangle, inPenetrationTolerance, ioPenetrationAxis, outPoint1, outPoint2);
 	const AddConvexRadius<AABox> box_add(box_incl, inMaxSep);
 	return ioPenDepth.GetPenetrationDepthStepEPA(box_add, inTriangle, inPenetrationTolerance, ioPenetrationAxis, outPoint1, outPoint2);
 }
@@ -297,7 +299,8 @@ void CollideConvexVsTriangles::Collide(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2,
 			return;
 		if (status == EPAPenetrationDepth::EStatus::Indeterminate)
 		{
-			max_separation_distance = min(max_separation_distance, 1.0f);
+			// PlayForge v7-8: Shrunk box (mBoxConvexRadius > 0) already penetrates triangle -> unshrunk flat box penetrates deeply; skip spherical AddConvexRadius rounding!
+			max_separation_distance = (mBoxConvexRadius > 0.0f) ? 0.0f : min(max_separation_distance, 1.0f);
 			if (!sRunDirectBoxTriEPA(pen_depth, mBoxHalfExtentIncl, triangle, max_separation_distance, mCollideShapeSettings.mPenetrationTolerance, penetration_axis, point1, point2))
 				return;
 		}

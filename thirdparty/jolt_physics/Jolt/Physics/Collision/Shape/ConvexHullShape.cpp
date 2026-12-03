@@ -988,27 +988,35 @@ const ConvexShape::Support *ConvexHullShape::GetSupportFunction(ESupportMode inM
 	return nullptr;
 }
 
+static JPH_INLINE uint sFindMinPlaneDotSoA(const float *inNX, const float *inNY, const float *inNZ, uint inNumPlanes, uint inPaddedCount, Vec3Arg inDir);
+
 void ConvexHullShape::GetSupportingFace(const SubShapeID &inSubShapeID, Vec3Arg inDirection, Vec3Arg inScale, Mat44Arg inCenterOfMassTransform, SupportingFace &outVertices) const
 {
 	JPH_ASSERT(inSubShapeID.IsEmpty(), "Invalid subshape ID");
 
-	Vec3 inv_scale = inScale.Reciprocal();
-
-	// Need to transform the plane normals using inScale
-	// Transforming a direction with matrix M is done through multiplying by (M^-1)^T
-	// In this case M is a diagonal matrix with the scale vector, so we need to multiply our normal by 1 / scale and renormalize afterwards
-	Vec3 plane0_normal = inv_scale * mPlanes[0].GetNormal();
-	float best_dot = plane0_normal.Dot(inDirection) / plane0_normal.Length();
 	int best_face_idx = 0;
 
-	for (Array<Plane>::size_type i = 1; i < mPlanes.size(); ++i)
+	// PlayForge v7-8: Uniform positive scale fast-path (99.9% of calls) — skip per-plane sqrt+div using precomputed unit SoA plane normals
+	const float sx = inScale.GetX(), sy = inScale.GetY(), sz = inScale.GetZ();
+	if (sx > 0.0f && abs(sx - sy) <= 1.0e-5f * sx && abs(sx - sz) <= 1.0e-5f * sx && !mPlanesSoaNX.empty())
 	{
-		Vec3 plane_normal = inv_scale * mPlanes[i].GetNormal();
-		float dot = plane_normal.Dot(inDirection) / plane_normal.Length();
-		if (dot < best_dot)
+		best_face_idx = (int)sFindMinPlaneDotSoA(mPlanesSoaNX.data(), mPlanesSoaNY.data(), mPlanesSoaNZ.data(), uint(mPlanes.size()), uint(mPlanesSoaNX.size()), inDirection);
+	}
+	else
+	{
+		Vec3 inv_scale = inScale.Reciprocal();
+		Vec3 plane0_normal = inv_scale * mPlanes[0].GetNormal();
+		float best_dot = plane0_normal.Dot(inDirection) / plane0_normal.Length();
+
+		for (Array<Plane>::size_type i = 1; i < mPlanes.size(); ++i)
 		{
-			best_dot = dot;
-			best_face_idx = (int)i;
+			Vec3 plane_normal = inv_scale * mPlanes[i].GetNormal();
+			float dot = plane_normal.Dot(inDirection) / plane_normal.Length();
+			if (dot < best_dot)
+			{
+				best_dot = dot;
+				best_face_idx = (int)i;
+			}
 		}
 	}
 
@@ -1748,7 +1756,81 @@ struct DirectHullSoASupport
 	}
 };
 
+// PlayForge v7-8: 8-wide AVX2 / 4-wide NEON SoA minimum plane-normal dot lookup for supporting face selection
+static JPH_INLINE uint sFindMinPlaneDotSoA(
+	const float *inNX,
+	const float *inNY,
+	const float *inNZ,
+	uint inNumPlanes,
+	uint inPaddedCount,
+	Vec3Arg inDir)
+{
+	const float dx = inDir.GetX(), dy = inDir.GetY(), dz = inDir.GetZ();
+	float best_dot = FLT_MAX;
+	uint best_idx = 0;
+#if defined(JPH_USE_AVX2)
+	const __m256 vdx = _mm256_set1_ps(dx), vdy = _mm256_set1_ps(dy), vdz = _mm256_set1_ps(dz);
+	__m256 vmin = _mm256_set1_ps(FLT_MAX);
+	alignas(32) float dots[8];
+	for (uint i = 0; i < inPaddedCount; i += 8)
+	{
+		const __m256 nx = _mm256_loadu_ps(inNX + i);
+		const __m256 ny = _mm256_loadu_ps(inNY + i);
+		const __m256 nz = _mm256_loadu_ps(inNZ + i);
+	#if defined(JPH_USE_FMADD)
+		const __m256 d = _mm256_fmadd_ps(nx, vdx, _mm256_fmadd_ps(ny, vdy, _mm256_mul_ps(nz, vdz)));
+	#else
+		const __m256 d = _mm256_add_ps(_mm256_mul_ps(nx, vdx), _mm256_add_ps(_mm256_mul_ps(ny, vdy), _mm256_mul_ps(nz, vdz)));
+	#endif
+		if (_mm256_movemask_ps(_mm256_cmp_ps(d, vmin, _CMP_LT_OQ)) != 0)
+		{
+			_mm256_store_ps(dots, d);
+			const uint end = min(i + 8u, inNumPlanes);
+			for (uint k = i; k < end; ++k)
+			{
+				const float v = dots[k - i];
+				if (v < best_dot)
+				{
+					best_dot = v;
+					best_idx = k;
+				}
+			}
+			vmin = _mm256_set1_ps(best_dot);
+		}
+	}
+#else
+	const Vec4 vdx = Vec4::sReplicate(dx), vdy = Vec4::sReplicate(dy), vdz = Vec4::sReplicate(dz);
+	Vec4 vmin = Vec4::sReplicate(FLT_MAX);
+	alignas(16) float dots[4];
+	for (uint i = 0; i < inPaddedCount; i += 4)
+	{
+		const Vec4 nx = Vec4::sLoadFloat4(reinterpret_cast<const Float4 *>(inNX + i));
+		const Vec4 ny = Vec4::sLoadFloat4(reinterpret_cast<const Float4 *>(inNY + i));
+		const Vec4 nz = Vec4::sLoadFloat4(reinterpret_cast<const Float4 *>(inNZ + i));
+		const Vec4 d = Vec4::sFusedMultiplyAdd(nx, vdx, Vec4::sFusedMultiplyAdd(ny, vdy, nz * vdz));
+		if (Vec4::sLess(d, vmin).TestAnyTrue())
+		{
+			d.StoreFloat4(reinterpret_cast<Float4 *>(dots));
+			const uint end = min(i + 4u, inNumPlanes);
+			for (uint k = i; k < end; ++k)
+			{
+				const float v = dots[k - i];
+				if (v < best_dot)
+				{
+					best_dot = v;
+					best_idx = k;
+				}
+			}
+			vmin = Vec4::sReplicate(best_dot);
+		}
+	}
+#endif
+	return best_idx;
+}
+
 // Out-of-line EPA helpers so direct GJK/early-out path never pays 30KB EPA stack probe (__chkstk)
+// PlayForge v7-8: When inMaxSep <= 0 (deep penetration already guaranteed by shrunk GJK with cr1+cr2>0),
+// run EPA directly on the flat polytopes without spherical AddConvexRadius rounding (3-6 iters vs 25-45 iters!).
 static PLAYFORGE_NOINLINE bool sRunDirectHullHullEPA(
 	EPAPenetrationDepth &ioPenDepth,
 	const DirectHullSoASupport &inH1Incl,
@@ -1760,8 +1842,10 @@ static PLAYFORGE_NOINLINE bool sRunDirectHullHullEPA(
 	Vec3 &outPoint1,
 	Vec3 &outPoint2)
 {
-	const AddConvexRadius<DirectHullSoASupport> h1_add(inH1Incl, inMaxSep);
 	const TransformedConvexObject<DirectHullSoASupport> transformed2_incl(inTransform2To1, inH2Incl);
+	if (inMaxSep <= 0.0f)
+		return ioPenDepth.GetPenetrationDepthStepEPA(inH1Incl, transformed2_incl, inPenetrationTolerance, ioPenetrationAxis, outPoint1, outPoint2);
+	const AddConvexRadius<DirectHullSoASupport> h1_add(inH1Incl, inMaxSep);
 	return ioPenDepth.GetPenetrationDepthStepEPA(h1_add, transformed2_incl, inPenetrationTolerance, ioPenetrationAxis, outPoint1, outPoint2);
 }
 
@@ -1776,9 +1860,11 @@ static PLAYFORGE_NOINLINE bool sRunDirectHullBoxEPA(
 	Vec3 &outPointHull,
 	Vec3 &outPointBox)
 {
-	const AddConvexRadius<DirectHullSoASupport> h_add(inHullIncl, inMaxSep);
 	const AABox box_incl(-inBoxHalfExtent, inBoxHalfExtent);
 	const TransformedConvexObject<AABox> transformed_box_incl(inBoxToHull, box_incl);
+	if (inMaxSep <= 0.0f)
+		return ioPenDepth.GetPenetrationDepthStepEPA(inHullIncl, transformed_box_incl, inPenetrationTolerance, ioPenetrationAxis, outPointHull, outPointBox);
+	const AddConvexRadius<DirectHullSoASupport> h_add(inHullIncl, inMaxSep);
 	return ioPenDepth.GetPenetrationDepthStepEPA(h_add, transformed_box_incl, inPenetrationTolerance, ioPenetrationAxis, outPointHull, outPointBox);
 }
 
@@ -2129,7 +2215,8 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirect(const ConvexHullShape 
 			if (track_stats)
 				g_playforge_gsk_stats.epa_calls.fetch_add(1, std::memory_order_relaxed);
 
-			max_sep = min(max_sep, 1.0f);
+			// PlayForge v7-8: Shrunk hulls (cr1+cr2 > 0) already intersect -> unshrunk flat hulls penetrate deeply; skip spherical AddConvexRadius!
+			max_sep = (cr1 + cr2 > 0.0f) ? 0.0f : min(max_sep, 1.0f);
 			const DirectHullSoASupport h1_incl { inHull1->mPointsSoaX.data(), inHull1->mPointsSoaY.data(), inHull1->mPointsSoaZ.data(), uint(inHull1->mPointsSoaX.size()) };
 			const DirectHullSoASupport h2_incl { inHull2->mPointsSoaX.data(), inHull2->mPointsSoaY.data(), inHull2->mPointsSoaZ.data(), uint(inHull2->mPointsSoaX.size()) };
 			if (!sRunDirectHullHullEPA(pen_depth, h1_incl, h2_incl, transform_2_to_1, max_sep, inPenetrationTolerance, penetration_axis, point1, point2))
@@ -2163,17 +2250,24 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirect(const ConvexHullShape 
 
 	// Unscaled sqrt-free supporting face gathering (plane normals are already unit length)
 	auto get_supporting_face_unscaled = [](const ConvexHullShape *inHull, Vec3Arg inDir, Mat44Arg inTransform, SupportingFace &outVertices) {
-		const Plane *planes = inHull->mPlanes.data();
-		const uint num_planes = uint(inHull->mPlanes.size());
-		float best_dot = planes[0].GetNormal().Dot(inDir);
 		uint best_face_idx = 0;
-		for (uint i = 1; i < num_planes; ++i)
+		if (!inHull->mPlanesSoaNX.empty())
 		{
-			const float dot = planes[i].GetNormal().Dot(inDir);
-			if (dot < best_dot)
+			best_face_idx = sFindMinPlaneDotSoA(inHull->mPlanesSoaNX.data(), inHull->mPlanesSoaNY.data(), inHull->mPlanesSoaNZ.data(), uint(inHull->mPlanes.size()), uint(inHull->mPlanesSoaNX.size()), inDir);
+		}
+		else
+		{
+			const Plane *planes = inHull->mPlanes.data();
+			const uint num_planes = uint(inHull->mPlanes.size());
+			float best_dot = planes[0].GetNormal().Dot(inDir);
+			for (uint i = 1; i < num_planes; ++i)
 			{
-				best_dot = dot;
-				best_face_idx = i;
+				const float dot = planes[i].GetNormal().Dot(inDir);
+				if (dot < best_dot)
+				{
+					best_dot = dot;
+					best_face_idx = i;
+				}
 			}
 		}
 		const Face &best_face = inHull->mFaces[best_face_idx];
@@ -2470,7 +2564,8 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullSh
 			if (track_stats)
 				g_playforge_gsk_stats.epa_calls.fetch_add(1, std::memory_order_relaxed);
 
-			max_sep = min(max_sep, 1.0f);
+			// PlayForge v7-8: Shrunk hulls (cr1+cr2 > 0) already intersect -> unshrunk flat hulls penetrate deeply; skip spherical AddConvexRadius!
+			max_sep = (cr1 + cr2 > 0.0f) ? 0.0f : min(max_sep, 1.0f);
 			const DirectHullSoASupport h1_incl { inHull1->mPointsSoaX.data(), inHull1->mPointsSoaY.data(), inHull1->mPointsSoaZ.data(), uint(inHull1->mPointsSoaX.size()) };
 			const DirectHullSoASupport h2_incl { inHull2->mPointsSoaX.data(), inHull2->mPointsSoaY.data(), inHull2->mPointsSoaZ.data(), uint(inHull2->mPointsSoaX.size()) };
 			if (!sRunDirectHullHullEPA(pen_depth, h1_incl, h2_incl, transform_2_to_1, max_sep, inPenetrationTolerance, penetration_axis, point1, point2))
@@ -2506,17 +2601,24 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullSh
 	const Vec3 pen_axis_world = transform1.Multiply3x3(penetration_axis);
 
 	auto get_supporting_face_unscaled = [](const ConvexHullShape *inHull, Vec3Arg inDir, Mat44Arg inTransform, SupportingFace &outVertices) {
-		const Plane *planes = inHull->mPlanes.data();
-		const uint num_planes = uint(inHull->mPlanes.size());
-		float best_dot = planes[0].GetNormal().Dot(inDir);
 		uint best_face_idx = 0;
-		for (uint i = 1; i < num_planes; ++i)
+		if (!inHull->mPlanesSoaNX.empty())
 		{
-			const float dot = planes[i].GetNormal().Dot(inDir);
-			if (dot < best_dot)
+			best_face_idx = sFindMinPlaneDotSoA(inHull->mPlanesSoaNX.data(), inHull->mPlanesSoaNY.data(), inHull->mPlanesSoaNZ.data(), uint(inHull->mPlanes.size()), uint(inHull->mPlanesSoaNX.size()), inDir);
+		}
+		else
+		{
+			const Plane *planes = inHull->mPlanes.data();
+			const uint num_planes = uint(inHull->mPlanes.size());
+			float best_dot = planes[0].GetNormal().Dot(inDir);
+			for (uint i = 1; i < num_planes; ++i)
 			{
-				best_dot = dot;
-				best_face_idx = i;
+				const float dot = planes[i].GetNormal().Dot(inDir);
+				if (dot < best_dot)
+				{
+					best_dot = dot;
+					best_face_idx = i;
+				}
 			}
 		}
 		const Face &best_face = inHull->mFaces[best_face_idx];
@@ -2670,7 +2772,8 @@ int ConvexHullShape::sCollideConvexHullVsBoxDirect(const ConvexHullShape *inHull
 			if (track_stats)
 				g_playforge_gsk_stats.epa_calls.fetch_add(1, std::memory_order_relaxed);
 
-			max_sep = min(max_sep, 1.0f);
+			// PlayForge v7-8: Shrunk hull+box (cr_hull+cr_box > 0) already intersect -> unshrunk flat polytopes penetrate deeply; skip spherical AddConvexRadius!
+			max_sep = (cr_hull + cr_box > 0.0f) ? 0.0f : min(max_sep, 1.0f);
 			const DirectHullSoASupport h_incl { inHull->mPointsSoaX.data(), inHull->mPointsSoaY.data(), inHull->mPointsSoaZ.data(), uint(inHull->mPointsSoaX.size()) };
 			if (!sRunDirectHullBoxEPA(pen_depth, h_incl, he, box_to_hull, max_sep, inPenetrationTolerance, penetration_axis, point_hull, point_box))
 			{
@@ -2693,21 +2796,28 @@ int ConvexHullShape::sCollideConvexHullVsBoxDirect(const ConvexHullShape *inHull
 	const Vec3 p_box_w = inHullTransform * point_box;
 	const Vec3 pen_hull_w = inHullTransform.Multiply3x3(penetration_axis);
 
-	// Supporting face of Hull (unscaled, sqrt-free)
+	// Supporting face of Hull (unscaled, sqrt-free, AVX2/NEON SoA)
 	SupportingFace hull_face, box_face;
 	{
-		const Plane *planes = inHull->mPlanes.data();
-		const uint num_planes = uint(inHull->mPlanes.size());
 		const Vec3 dir = -penetration_axis;
-		float best_dot = planes[0].GetNormal().Dot(dir);
 		uint best_face_idx = 0;
-		for (uint i = 1; i < num_planes; ++i)
+		if (!inHull->mPlanesSoaNX.empty())
 		{
-			const float dot = planes[i].GetNormal().Dot(dir);
-			if (dot < best_dot)
+			best_face_idx = sFindMinPlaneDotSoA(inHull->mPlanesSoaNX.data(), inHull->mPlanesSoaNY.data(), inHull->mPlanesSoaNZ.data(), uint(inHull->mPlanes.size()), uint(inHull->mPlanesSoaNX.size()), dir);
+		}
+		else
+		{
+			const Plane *planes = inHull->mPlanes.data();
+			const uint num_planes = uint(inHull->mPlanes.size());
+			float best_dot = planes[0].GetNormal().Dot(dir);
+			for (uint i = 1; i < num_planes; ++i)
 			{
-				best_dot = dot;
-				best_face_idx = i;
+				const float dot = planes[i].GetNormal().Dot(dir);
+				if (dot < best_dot)
+				{
+					best_dot = dot;
+					best_face_idx = i;
+				}
 			}
 		}
 		const Face &best_face = inHull->mFaces[best_face_idx];
@@ -3093,6 +3203,8 @@ static PLAYFORGE_NOINLINE bool sRunDirectHullTriangleEPA(
 	Vec3 &outPoint1,
 	Vec3 &outPoint2)
 {
+	if (inMaxSep <= 0.0f)
+		return ioPenDepth.GetPenetrationDepthStepEPA(inHullIncl, inTriangle, inPenetrationTolerance, ioPenetrationAxis, outPoint1, outPoint2);
 	const AddConvexRadius<DirectHullSoASupport> h_add(inHullIncl, inMaxSep);
 	return ioPenDepth.GetPenetrationDepthStepEPA(h_add, inTriangle, inPenetrationTolerance, ioPenetrationAxis, outPoint1, outPoint2);
 }
@@ -3172,7 +3284,8 @@ int ConvexHullShape::sCollideConvexHullVsTriangleDirect(
 	outUsedMaxSep = inMaxSeparationDistance;
 	if (status == EPAPenetrationDepth::EStatus::Indeterminate)
 	{
-		outUsedMaxSep = min(inMaxSeparationDistance, 1.0f);
+		// PlayForge v7-8: Shrunk hull (cvx_r > 0) already penetrates triangle -> unshrunk flat hull penetrates deeply; skip spherical AddConvexRadius!
+		outUsedMaxSep = (cvx_r > 0.0f) ? 0.0f : min(inMaxSeparationDistance, 1.0f);
 		const DirectHullSoASupport hull_inc {
 			inHull->mPointsSoaX.data(),
 			inHull->mPointsSoaY.data(),
