@@ -1865,8 +1865,10 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 			}
 		}
 	}
+	ContactConstraintManager::BodyPairCacheContext cache_ctx;
+	cache_ctx.mSwapped = !(body1->GetID() < body2->GetID());
 	if (!skip_cache_probe && mPhysicsSettings.mUseBodyPairContactCache && !(body1->IsCollisionCacheInvalid() || body2->IsCollisionCacheInvalid()))
-		mContactManager.GetContactsFromCache(ioContactAllocator, *body1, *body2, pair_handled, constraint_created);
+		mContactManager.GetContactsFromCache(ioContactAllocator, *body1, *body2, pair_handled, constraint_created, &cache_ctx);
 
 	if (pf_prof_np)
 	{
@@ -1900,7 +1902,7 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 		ContactConstraintManager::BodyPairHandle body_pair_handle = nullptr;
 		auto ensure_body_pair = [&]() -> bool {
 			if (body_pair_handle == nullptr)
-				body_pair_handle = mContactManager.AddBodyPair(ioContactAllocator, *body1, *body2);
+				body_pair_handle = mContactManager.AddBodyPair(ioContactAllocator, *body1, *body2, &cache_ctx);
 			return body_pair_handle != nullptr;
 		};
 		if (!lazy_add_pair)
@@ -1945,6 +1947,27 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 				{
 					const Vec3 delta_pos = Vec3(body2->GetCenterOfMassPosition() - offset);
 					float sep_margin = 0.0f;
+					Vec3 swap_t;
+					Quat swap_q;
+					bool swap_valid = false;
+					Vec3 *rel_t_ptr = nullptr;
+					Quat *rel_q_ptr = nullptr;
+					bool *rel_valid_ptr = nullptr;
+					if (!cache_ctx.mSwapped)
+					{
+						rel_t_ptr = &cache_ctx.mDeltaPos;
+						rel_q_ptr = &cache_ctx.mDeltaRot;
+						rel_valid_ptr = &cache_ctx.mHasDelta;
+					}
+					else if (cache_ctx.mHasDelta)
+					{
+						swap_q = cache_ctx.mDeltaRot.Conjugated();
+						swap_t = -(swap_q * cache_ctx.mDeltaPos);
+						swap_valid = true;
+						rel_t_ptr = &swap_t;
+						rel_q_ptr = &swap_q;
+						rel_valid_ptr = &swap_valid;
+					}
 					box_hit = BoxShape::sCollideBoxVsBoxDirectQuat(
 						static_cast<const BoxShape *>(s1),
 						static_cast<const BoxShape *>(s2),
@@ -1955,7 +1978,10 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 						mPhysicsSettings.mSpeculativeContactDistance + mPhysicsSettings.mManifoldTolerance,
 						offset,
 						manifold,
-						((pf_s10 & 2) != 0 && !skip_cache_probe) ? &sep_margin : nullptr);
+						((pf_s10 & 2) != 0 && !skip_cache_probe) ? &sep_margin : nullptr,
+						rel_t_ptr,
+						rel_q_ptr,
+						rel_valid_ptr);
 					if (!box_hit && (pf_s10 & 2) != 0 && !skip_cache_probe && sep_margin > 0.005f)
 					{
 						if (ensure_body_pair())
@@ -2002,6 +2028,27 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 						if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0)
 						{
 							const Vec3 delta_pos = Vec3(body2->GetCenterOfMassPosition() - offset);
+							Vec3 swap_t;
+							Quat swap_q;
+							bool swap_valid = false;
+							Vec3 *rel_t_ptr = nullptr;
+							Quat *rel_q_ptr = nullptr;
+							bool *rel_valid_ptr = nullptr;
+							if (!cache_ctx.mSwapped)
+							{
+								rel_t_ptr = &cache_ctx.mDeltaPos;
+								rel_q_ptr = &cache_ctx.mDeltaRot;
+								rel_valid_ptr = &cache_ctx.mHasDelta;
+							}
+							else if (cache_ctx.mHasDelta)
+							{
+								swap_q = cache_ctx.mDeltaRot.Conjugated();
+								swap_t = -(swap_q * cache_ctx.mDeltaPos);
+								swap_valid = true;
+								rel_t_ptr = &swap_t;
+								rel_q_ptr = &swap_q;
+								rel_valid_ptr = &swap_valid;
+							}
 							res = ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(
 								static_cast<const ConvexHullShape *>(s1),
 								static_cast<const ConvexHullShape *>(s2),
@@ -2014,7 +2061,10 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 								man_tol,
 								offset,
 								manifold,
-								ch_sep_ptr);
+								ch_sep_ptr,
+								rel_t_ptr,
+								rel_q_ptr,
+								rel_valid_ptr);
 						}
 						else
 						{

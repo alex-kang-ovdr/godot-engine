@@ -2300,7 +2300,7 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirect(const ConvexHullShape 
 	return 1;
 }
 
-int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullShape *inHull1, const ConvexHullShape *inHull2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin)
+int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullShape *inHull1, const ConvexHullShape *inHull2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin, Vec3 *ioRelPos, Quat *ioRelRot, bool *ioHasRel)
 {
 	if (inHull1->mPointsSoaX.empty() || inHull2->mPointsSoaX.empty() || inHull1->mPlanes.empty() || inHull2->mPlanes.empty())
 		return -1;
@@ -2334,10 +2334,27 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullSh
 
 	// Stage 11B: Pre-cache tight bounding-capsule early-out now runs before GetContactsFromCache in PhysicsSystem::ProcessBodyPair.
 
-	// Single relative rotation + translation (replaces 2x Mat44::sRotation + InversedRotationTranslation + Mat44*Mat44)
-	const Quat q1_inv = inRot1.Conjugated();
-	const Vec3 t = q1_inv * inDeltaPos;
-	const Mat44 transform_2_to_1 = Mat44::sRotationTranslation(q1_inv * inRot2, t);
+	// PlayForge v7-9: Reuse relative transform from GetContactsFromCache or export it for AddBodyPair
+	Vec3 t;
+	Quat q_2_to_1;
+	if (ioHasRel != nullptr && *ioHasRel)
+	{
+		t = *ioRelPos;
+		q_2_to_1 = *ioRelRot;
+	}
+	else
+	{
+		const Quat q1_inv = inRot1.Conjugated();
+		t = q1_inv * inDeltaPos;
+		q_2_to_1 = q1_inv * inRot2;
+		if (ioHasRel != nullptr)
+		{
+			*ioRelPos = t;
+			*ioRelRot = q_2_to_1;
+			*ioHasRel = true;
+		}
+	}
+	const Mat44 transform_2_to_1 = Mat44::sRotationTranslation(q_2_to_1, t);
 	if (!(transform_2_to_1.GetColumn3(0).LengthSq() >= 0.0f))
 		return 0;
 

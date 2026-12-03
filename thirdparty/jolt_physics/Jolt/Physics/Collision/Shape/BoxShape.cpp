@@ -885,7 +885,7 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 	return true;
 }
 
-bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape *inBox2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin)
+bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape *inBox2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin, Vec3 *ioRelPos, Quat *ioRelRot, bool *ioHasRel)
 {
 	const Vec3 he1 = inBox1->mHalfExtent;
 	const Vec3 he2 = inBox2->mHalfExtent;
@@ -911,10 +911,27 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 		}
 	}
 
-	// Single relative rotation + translation (replaces 2x Mat44::sRotation + InversedRotationTranslation + Mat44*Mat44)
-	const Quat q1_inv = inRot1.Conjugated();
-	const Vec3 t = q1_inv * inDeltaPos;
-	const Mat44 R = Mat44::sRotation(q1_inv * inRot2);
+	// PlayForge v7-9: Reuse relative transform from GetContactsFromCache or export it for AddBodyPair
+	Vec3 t;
+	Quat q_2_to_1;
+	if (ioHasRel != nullptr && *ioHasRel)
+	{
+		t = *ioRelPos;
+		q_2_to_1 = *ioRelRot;
+	}
+	else
+	{
+		const Quat q1_inv = inRot1.Conjugated();
+		t = q1_inv * inDeltaPos;
+		q_2_to_1 = q1_inv * inRot2;
+		if (ioHasRel != nullptr)
+		{
+			*ioRelPos = t;
+			*ioRelRot = q_2_to_1;
+			*ioHasRel = true;
+		}
+	}
+	const Mat44 R = Mat44::sRotation(q_2_to_1);
 	const Mat44 RT = R.Transposed3x3();
 
 	const Vec3 r0 = R.GetColumn3(0);

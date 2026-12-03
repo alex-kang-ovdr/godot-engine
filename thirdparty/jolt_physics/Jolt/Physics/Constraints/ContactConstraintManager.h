@@ -109,17 +109,31 @@ public:
 	/// Get a new allocator context for storing contacts. Note that you should call this once and then add multiple contacts using the context.
 	ContactAllocator			GetContactAllocator()												{ return mCache[mCacheWriteIdx].GetContactAllocator(); }
 
-	/// Check if the contact points from the previous frame are reusable and if so copy them.
-	/// When the cache was usable and the pair has been handled: outPairHandled = true.
-	/// When a contact constraint was produced: outConstraintCreated = true.
-	void						GetContactsFromCache(ContactAllocator &ioContactAllocator, Body &inBody1, Body &inBody2, bool &outPairHandled, bool &outConstraintCreated);
-
 	/// Handle used to keep track of the current body pair
 	using BodyPairHandle = void *;
 
+	/// PlayForge v7-9: Shares canonical relative transform, pair hash, and live in-place cache slot across
+	/// GetContactsFromCache -> direct narrow-phase -> AddBodyPair (eliminates duplicate hash probes & 3x quat math).
+	struct BodyPairCacheContext
+	{
+		BodyPairHandle			mLiveEntry = nullptr;
+		uint64					mHash = 0;
+		Vec3					mDeltaPos = Vec3::sZero();
+		Quat					mDeltaRot = Quat::sIdentity();
+		bool					mHasHash = false;
+		bool					mHasDelta = false;
+		bool					mSwapped = false;
+		bool					mProbedLiveNotFound = false;
+	};
+
+	/// Check if the contact points from the previous frame are reusable and if so copy them.
+	/// When the cache was usable and the pair has been handled: outPairHandled = true.
+	/// When a contact constraint was produced: outConstraintCreated = true.
+	void						GetContactsFromCache(ContactAllocator &ioContactAllocator, Body &inBody1, Body &inBody2, bool &outPairHandled, bool &outConstraintCreated, BodyPairCacheContext *ioCacheCtx = nullptr);
+
 	/// Create a handle for a colliding body pair so that contact constraints can be added between them.
 	/// Needs to be called once per body pair per frame before calling AddContactConstraint.
-	BodyPairHandle				AddBodyPair(ContactAllocator &ioContactAllocator, const Body &inBody1, const Body &inBody2);
+	BodyPairHandle				AddBodyPair(ContactAllocator &ioContactAllocator, const Body &inBody1, const Body &inBody2, const BodyPairCacheContext *inCacheCtx = nullptr);
 	void						SetBodyPairGskAxis(BodyPairHandle inBodyPairHandle, const Body &inBody1, const Body &inBody2, Vec3Arg inAxisInBody1Space);
 	void						SetBodyPairSepMargin(BodyPairHandle inBodyPairHandle, float inSepMargin);
 

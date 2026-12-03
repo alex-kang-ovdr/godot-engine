@@ -7,6 +7,7 @@
 param(
     [string]$OutDir = "C:\Users\taru0\.gemini\antigravity\brain\9796b4d4-4d32-4fe4-bad2-4c355e15c9e6\scratch\full_86tc",
     [string[]]$Targets = @("pw", "pa", "gw", "ga"),
+    [int]$AndroidCooldownSec = -1,
     [switch]$SkipAndroidApkInstall
 )
 
@@ -17,6 +18,33 @@ $prof = Get-Content $profPath -Raw -Encoding utf8 | ConvertFrom-Json
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $expectedDemos = [int]$prof.demo_count
+$gaCooldownSec = if ($AndroidCooldownSec -ge 0) { $AndroidCooldownSec } elseif ($prof.android.PSObject.Properties.Name -contains "ga_cooldown_sec") { [int]$prof.android.ga_cooldown_sec } else { 20 }
+
+function Get-AndroidTempC([string]$adbExe, [string]$serial) {
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = (& $adbExe -s $serial shell "dumpsys battery" 2>&1) -join "`n"
+        if ($out -match '(?m)^\s*temperature:\s*(\d+)') {
+            return ([double]$Matches[1] / 10.0)
+        }
+    } catch { }
+    finally {
+        $ErrorActionPreference = $prevPref
+    }
+    return $null
+}
+
+function Invoke-AndroidThermalCooldown([string]$adbExe, [string]$serial, [int]$seconds, [string]$label) {
+    if ($seconds -le 0) { return }
+    $t0 = Get-AndroidTempC $adbExe $serial
+    $t0Str = if ($null -ne $t0) { "{0:F1}C" -f $t0 } else { "n/a" }
+    Write-Host "  [Thermal Cooldown] $label : sleeping ${seconds}s (battery temp=$t0Str)..." -ForegroundColor DarkCyan
+    Start-Sleep -Seconds $seconds
+    $t1 = Get-AndroidTempC $adbExe $serial
+    $t1Str = if ($null -ne $t1) { "{0:F1}C" -f $t1 } else { "n/a" }
+    Write-Host "  [Thermal Cooldown] $label done (battery temp=${t0Str} -> ${t1Str})" -ForegroundColor DarkCyan
+}
 
 function Expand-RangeList([string]$spec) {
     $ids = @()
@@ -69,7 +97,9 @@ if ($Targets -contains "pw") {
 
 # 2. PhysicsTests Android (4T, 30fps*240f, chunked with cooldown)
 if ($Targets -contains "pa") {
-    Write-Host "=== [PA] PhysicsTests Android ($($prof.android.threads)T, $($prof.android.fps)fps*$($prof.android.frames)f) ==="
+    $paT0 = Get-AndroidTempC $prof.android.adb $prof.android.serial
+    $paTStr = if ($null -ne $paT0) { "{0:F1}C" -f $paT0 } else { "n/a" }
+    Write-Host "=== [PA] PhysicsTests Android ($($prof.android.threads)T, $($prof.android.fps)fps*$($prof.android.frames)f, temp=$paTStr) ==="
     $adb = $prof.android.adb
     $ser = $prof.android.serial
     $rem = $prof.android.pt_remote_dir
@@ -192,12 +222,21 @@ if ($Targets -contains "ga") {
         }
     }
 
+    if ($Targets -contains "pa") {
+        Invoke-AndroidThermalCooldown $adb $ser $gaCooldownSec "PA -> GA Forge"
+    }
+    $gaFT = Get-AndroidTempC $adb $ser
+    $gaFTStr = if ($null -ne $gaFT) { "{0:F1}C" -f $gaFT } else { "n/a" }
+    Write-Host "  [GA Forge] starting (battery temp=$gaFTStr)" -ForegroundColor Cyan
     $gaForgeLog = Join-Path $OutDir "godot_android_Forge_86tc.log"
     Run-GodotAndroidApk (Join-Path $apkDir "FullTC86_godot_forge_30fps_240t.apk") "com.godot.game" $gaForgeLog
     $fRows = (Select-String -Path $gaForgeLog -Pattern '\[GODOT_BENCH\] demo=').Count
     Assert-Count "GA Forge" $fRows $expectedDemos
 
-    Start-Sleep -Seconds ([int]$prof.android.chunk_cooldown_sec)
+    Invoke-AndroidThermalCooldown $adb $ser $gaCooldownSec "GA Forge -> GA Havok"
+    $gaHT = Get-AndroidTempC $adb $ser
+    $gaHTStr = if ($null -ne $gaHT) { "{0:F1}C" -f $gaHT } else { "n/a" }
+    Write-Host "  [GA Havok] starting (battery temp=$gaHTStr)" -ForegroundColor Cyan
     $gaHavokLog = Join-Path $OutDir "godot_android_Havok_86tc_merged.log"
     Run-GodotAndroidApk (Join-Path $apkDir "FullTC86_godot_havok_30fps_240t.apk") "com.godot.game" $gaHavokLog
     $hRows = (Select-String -Path $gaHavokLog -Pattern '\[GODOT_BENCH\] demo=').Count

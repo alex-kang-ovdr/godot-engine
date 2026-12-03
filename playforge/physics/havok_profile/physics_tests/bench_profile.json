@@ -22,7 +22,8 @@
     "frames": 240,
     "pt_remote_dir": "/data/local/tmp/pt_bench",
     "pt_chunks": ["0-29", "30-59", "60-85"],
-    "chunk_cooldown_sec": 5
+    "chunk_cooldown_sec": 5,
+    "ga_cooldown_sec": 20
   },
   "sanity_thresholds": {
     "max_nan": 0,

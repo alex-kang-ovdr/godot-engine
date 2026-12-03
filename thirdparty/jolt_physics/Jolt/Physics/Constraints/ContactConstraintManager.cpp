@@ -1687,7 +1687,7 @@ void ContactConstraintManager::FinalizeContactAllocator(ContactAllocator &ioCont
 	}
 }
 
-void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactAllocator, Body &inBody1, Body &inBody2, bool &outPairHandled, bool &outConstraintCreated)
+void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactAllocator, Body &inBody1, Body &inBody2, bool &outPairHandled, bool &outConstraintCreated, BodyPairCacheContext *ioCacheCtx)
 {
 	// Start with nothing found and not handled
 	outConstraintCreated = false;
@@ -1695,7 +1695,8 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 
 	// Swap bodies so that body 1 id < body 2 id
 	Body *body1, *body2;
-	if (inBody1.GetID() < inBody2.GetID())
+	const bool swapped = !(inBody1.GetID() < inBody2.GetID());
+	if (!swapped)
 	{
 		body1 = &inBody1;
 		body2 = &inBody2;
@@ -1710,14 +1711,26 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	BodyPair body_pair_key(body1->GetID(), body2->GetID());
 	uint64 body_pair_hash = body_pair_key.GetHash();
 	const bool in_place = mInPlaceCacheActive;
+	if (ioCacheCtx != nullptr)
+	{
+		ioCacheCtx->mHash = body_pair_hash;
+		ioCacheCtx->mHasHash = true;
+		ioCacheCtx->mSwapped = swapped;
+	}
 	if (!in_place && (mCacheWriteIdx ^ 1) == 1 && !mCache1Initialized)
 		return;
 	ManifoldCache &write_cache = mCache[mCacheWriteIdx];
 	const ManifoldCache &read_cache = in_place ? write_cache : mCache[mCacheWriteIdx ^ 1];
 	const BPKeyValue *kv = in_place ? write_cache.FindLive(body_pair_key, body_pair_hash) : read_cache.Find(body_pair_key, body_pair_hash);
 	if (kv == nullptr)
+	{
+		if (ioCacheCtx != nullptr && in_place)
+			ioCacheCtx->mProbedLiveNotFound = true;
 		return;
+	}
 	const CachedBodyPair &input_cbp = kv->GetValue();
+	if (ioCacheCtx != nullptr && in_place)
+		ioCacheCtx->mLiveEntry = const_cast<CachedBodyPair *>(&input_cbp);
 	// Stage 10A-1: Reject stale entries that were not active on the immediately preceding step (100% double-buffer parity!)
 	if (in_place && input_cbp.mStepTag != (mInPlaceStepCounter - 1u))
 		return;
@@ -1725,13 +1738,13 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	// Stage 9B-3: Defer octahedral GSK warm-axis decode + Quat multiply until cache MISS (avoids 8500+ wasted decodes/frame on resting piles!)
 	const int gsk_mode = g_playforge_gsk_mode.load(std::memory_order_relaxed);
 	const bool defer_gsk = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 32) != 0;
-	auto decode_gsk_axis = [&]() {
+	auto decode_gsk_axis = [&](const Quat *inCanonicalDeltaRot) {
 		if (gsk_mode >= 1 && input_cbp.mGskOct != 0u)
 		{
 			Vec3 cached_axis = PlayForgeDecodeOctAxis(input_cbp.mGskOct);
-			if (body1 != &inBody1)
+			if (swapped)
 			{
-				Quat q_2_to_1 = inBody1.GetRotation().Conjugated() * inBody2.GetRotation();
+				Quat q_2_to_1 = (inCanonicalDeltaRot != nullptr) ? inCanonicalDeltaRot->Conjugated() : (inBody1.GetRotation().Conjugated() * inBody2.GetRotation());
 				cached_axis = -(q_2_to_1 * cached_axis);
 			}
 			g_playforge_gsk_tls.warm_axis = cached_axis;
@@ -1739,12 +1752,12 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		}
 	};
 	if (!defer_gsk)
-		decode_gsk_axis();
+		decode_gsk_axis(nullptr);
 
 	// Mode 1 (Pure GSK replacement): bypass Jolt's 1mm/2deg BodyPairContactCache early-out and always run warm-started GSK
 	if (gsk_mode == 1)
 	{
-		if (defer_gsk) decode_gsk_axis();
+		if (defer_gsk) decode_gsk_axis(nullptr);
 		return;
 	}
 
@@ -1762,6 +1775,12 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 
 	// Determine relative orientation
 	Quat delta_rotation = inv_r1 * rot2;
+	if (ioCacheCtx != nullptr)
+	{
+		ioCacheCtx->mDeltaPos = delta_position;
+		ioCacheCtx->mDeltaRot = delta_rotation;
+		ioCacheCtx->mHasDelta = true;
+	}
 	Quat old_delta_rotation = Quat::sLoadFloat3Unsafe(input_cbp.mDeltaRotation);
 	const float cos_half = abs(delta_rotation.Dot(old_delta_rotation));
 
@@ -1795,7 +1814,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 
 	if (!cache_valid)
 	{
-		if (defer_gsk) decode_gsk_axis();
+		if (defer_gsk) decode_gsk_axis(&delta_rotation);
 		return;
 	}
 
@@ -2039,35 +2058,71 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		output_cbp->mFirstCachedManifold = output_handle;
 }
 
-ContactConstraintManager::BodyPairHandle ContactConstraintManager::AddBodyPair(ContactAllocator &ioContactAllocator, const Body &inBody1, const Body &inBody2)
+ContactConstraintManager::BodyPairHandle ContactConstraintManager::AddBodyPair(ContactAllocator &ioContactAllocator, const Body &inBody1, const Body &inBody2, const BodyPairCacheContext *inCacheCtx)
 {
-	// Swap bodies so that body 1 id < body 2 id
-	const Body *body1, *body2;
-	if (inBody1.GetID() < inBody2.GetID())
+	CachedBodyPair *cbp = nullptr;
+	const Body *body1 = nullptr;
+	const Body *body2 = nullptr;
+
+	// PlayForge v7-9: Reuse live in-place cache entry found by GetContactsFromCache (skips re-hash & FindLive!)
+	if (mInPlaceCacheActive && inCacheCtx != nullptr && inCacheCtx->mLiveEntry != nullptr)
 	{
-		body1 = &inBody1;
-		body2 = &inBody2;
+		cbp = reinterpret_cast<CachedBodyPair *>(inCacheCtx->mLiveEntry);
 	}
 	else
 	{
-		body1 = &inBody2;
-		body2 = &inBody1;
+		// Swap bodies so that body 1 id < body 2 id
+		if (inBody1.GetID() < inBody2.GetID())
+		{
+			body1 = &inBody1;
+			body2 = &inBody2;
+		}
+		else
+		{
+			body1 = &inBody2;
+			body2 = &inBody1;
+		}
+
+		// Add or reuse an entry in-place (Stage 10A-1)
+		BodyPair body_pair_key(body1->GetID(), body2->GetID());
+		uint64 body_pair_hash = (inCacheCtx != nullptr && inCacheCtx->mHasHash) ? inCacheCtx->mHash : body_pair_key.GetHash();
+		ManifoldCache &write_cache = mCache[mCacheWriteIdx];
+		BPKeyValue *body_pair_kv = (mInPlaceCacheActive && !(inCacheCtx != nullptr && inCacheCtx->mProbedLiveNotFound))
+			? write_cache.FindLive(body_pair_key, body_pair_hash)
+			: nullptr;
+		if (body_pair_kv == nullptr)
+			body_pair_kv = write_cache.Create(ioContactAllocator, body_pair_key, body_pair_hash);
+		if (body_pair_kv == nullptr)
+			return nullptr; // Out of cache space
+		cbp = &body_pair_kv->GetValue();
 	}
 
-	// Add or reuse an entry in-place (Stage 10A-1)
-	BodyPair body_pair_key(body1->GetID(), body2->GetID());
-	uint64 body_pair_hash = body_pair_key.GetHash();
-	ManifoldCache &write_cache = mCache[mCacheWriteIdx];
-	BPKeyValue *body_pair_kv = mInPlaceCacheActive ? write_cache.FindLive(body_pair_key, body_pair_hash) : nullptr;
-	if (body_pair_kv == nullptr)
-		body_pair_kv = write_cache.Create(ioContactAllocator, body_pair_key, body_pair_hash);
-	if (body_pair_kv == nullptr)
-		return nullptr; // Out of cache space
-	CachedBodyPair *cbp = &body_pair_kv->GetValue();
 	cbp->mFirstCachedManifold = ManifoldMap::cInvalidHandle;
 	cbp->mGskOct = 0u;
 	cbp->mSepMargin = 0.0f;
 	cbp->mStepTag = mInPlaceStepCounter;
+
+	// PlayForge v7-9: Reuse canonical relative transform already computed in GetContactsFromCache or DirectQuat
+	if (inCacheCtx != nullptr && inCacheCtx->mHasDelta)
+	{
+		inCacheCtx->mDeltaPos.StoreFloat3(&cbp->mDeltaPosition);
+		inCacheCtx->mDeltaRot.StoreFloat3(&cbp->mDeltaRotation);
+		return cbp;
+	}
+
+	if (body1 == nullptr)
+	{
+		if (inBody1.GetID() < inBody2.GetID())
+		{
+			body1 = &inBody1;
+			body2 = &inBody2;
+		}
+		else
+		{
+			body1 = &inBody2;
+			body2 = &inBody1;
+		}
+	}
 
 	// Get relative translation
 	Quat inv_r1 = body1->GetRotation().Conjugated();
