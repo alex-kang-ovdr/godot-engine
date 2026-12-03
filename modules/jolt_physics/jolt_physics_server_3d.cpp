@@ -1929,6 +1929,11 @@ void JoltPhysicsServer3D::step(real_t p_step) {
 	}
 
 #ifdef ANDROID_ENABLED
+	static thread_local bool s_step_thread_affinity_set = false;
+	if (unlikely(!s_step_thread_affinity_set && g_playforge_thread_pool != nullptr)) {
+		s_step_thread_affinity_set = true;
+		g_playforge_thread_pool->EnsureCurrentThreadBigCoreAffinity();
+	}
 	const int64_t target_ns = (p_step > 0.0) ? static_cast<int64_t>(p_step * 1e9) : 16666667LL;
 	g_playforge_adpf.ensure_session(g_playforge_thread_pool, target_ns);
 #endif
@@ -2593,6 +2598,9 @@ extern "C" void playforge_jolt_set_thread_count(int p_threads) {
 	}
 	int max_cpu = OS::get_singleton() ? OS::get_singleton()->get_processor_count() : 4;
 	int clamped = CLAMP(p_threads, 1, max_cpu);
+	if (clamped == g_playforge_thread_pool->GetMaxConcurrency()) {
+		return;
+	}
 	g_playforge_thread_pool->SetNumThreads(clamped - 1);
 #ifdef ANDROID_ENABLED
 	g_playforge_adpf.mark_dirty();

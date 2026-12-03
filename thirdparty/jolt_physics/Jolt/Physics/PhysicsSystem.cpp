@@ -1158,11 +1158,21 @@ void PhysicsSystem::sDefaultSimCollideBodyVsBody(const Body &inBody1, const Body
 {
 	SubShapeIDCreator part1, part2;
 
+	// PlayForge v7-10: Unwrap pass-through DecoratedShape (e.g., Godot JoltCustomUserDataShape OVERRIDE_USER_DATA)
+	// directly before table dispatch — eliminates 2 indirect dispatches + ERR_FAIL_COND per generic/Mesh/Compound pair.
+	const Shape *s1 = inBody1.GetShape();
+	const Shape *s2 = inBody2.GetShape();
+	const uint8_t passthrough_sub = g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed);
+	if (uint8_t(s1->GetSubType()) == passthrough_sub)
+		s1 = static_cast<const DecoratedShape *>(s1)->GetInnerShape();
+	if (uint8_t(s2->GetSubType()) == passthrough_sub)
+		s2 = static_cast<const DecoratedShape *>(s2)->GetInnerShape();
+
 	if (inBody1.GetEnhancedInternalEdgeRemovalWithBody(inBody2))
 	{
 		// Collide with enhanced internal edge removal
 		ioCollideShapeSettings.mActiveEdgeMode = EActiveEdgeMode::CollideWithAll;
-		InternalEdgeRemovingCollector::sCollideShapeVsShape(inBody1.GetShape(), inBody2.GetShape(), Vec3::sOne(), Vec3::sOne(), inCenterOfMassTransform1, inCenterOfMassTransform2, part1, part2, ioCollideShapeSettings, ioCollector, inShapeFilter
+		InternalEdgeRemovingCollector::sCollideShapeVsShape(s1, s2, Vec3::sOne(), Vec3::sOne(), inCenterOfMassTransform1, inCenterOfMassTransform2, part1, part2, ioCollideShapeSettings, ioCollector, inShapeFilter
 		#ifdef JPH_INTERNAL_EDGE_REMOVING_COLLECTOR_DEBUG
 			, inBody1.GetCenterOfMassPosition() // Query is done relative to the position of body 1
 		#endif // JPH_INTERNAL_EDGE_REMOVING_COLLECTOR_DEBUG
@@ -1171,7 +1181,7 @@ void PhysicsSystem::sDefaultSimCollideBodyVsBody(const Body &inBody1, const Body
 	else
 	{
 		// Regular collide
-		CollisionDispatch::sCollideShapeVsShape(inBody1.GetShape(), inBody2.GetShape(), Vec3::sOne(), Vec3::sOne(), inCenterOfMassTransform1, inCenterOfMassTransform2, part1, part2, ioCollideShapeSettings, ioCollector, inShapeFilter);
+		CollisionDispatch::sCollideShapeVsShape(s1, s2, Vec3::sOne(), Vec3::sOne(), inCenterOfMassTransform1, inCenterOfMassTransform2, part1, part2, ioCollideShapeSettings, ioCollector, inShapeFilter);
 	}
 }
 
@@ -3927,7 +3937,7 @@ private:
 	bool					mEnabled;
 };
 
-void PhysicsSystem::RunPartialIslandDeactivation(uint32 inIslandIndex, const BodyID *inBodiesBegin, const BodyID *inBodiesEnd, const PhysicsUpdateContext *ioContext, float inMaxMovement, float inTimeBeforeSleep, bool inProfIsl0, BodiesToSleep &ioBodiesToSleep)
+void PhysicsSystem::RunPartialIslandDeactivation(uint32 inIslandIndex, BodyID *inBodiesBegin, BodyID *inBodiesEnd, const PhysicsUpdateContext *ioContext, float inMaxMovement, float inTimeBeforeSleep, bool inProfIsl0, BodiesToSleep &ioBodiesToSleep, BodiesToUpdateBounds &ioBodiesToUpdateBounds, bool inUseStage10e)
 {
 #if defined(JPH_CPU_WASM) && !defined(__EMSCRIPTEN_PTHREADS__)
 	static Array<uint32> s_ps_stamps;
@@ -3954,10 +3964,34 @@ void PhysicsSystem::RunPartialIslandDeactivation(uint32 inIslandIndex, const Bod
 	int all_can_sleep = int(ECanSleep::CanSleep);
 	uint32_t pf_can_sleep_cnt = 0;
 
+	BodyID changed_buf[256];
+	int changed_count = 0;
+	auto flush_changed = [&]() {
+		if (changed_count > 0)
+		{
+			ioBodiesToUpdateBounds.NotifyChanged(changed_buf, changed_count);
+			changed_count = 0;
+		}
+	};
+
 	for (const BodyID *body_id = inBodiesBegin; body_id < inBodiesEnd; ++body_id)
 	{
 		Body &body = mBodyManager.GetBody(*body_id);
-		body.CalculateWorldSpaceBoundsInternal();
+		if (inUseStage10e)
+		{
+			const AABox prev_bounds = body.GetWorldSpaceBounds();
+			body.CalculateWorldSpaceBoundsInternal();
+			if (!prev_bounds.Contains(body.GetWorldSpaceBounds()))
+			{
+				changed_buf[changed_count++] = *body_id;
+				if (changed_count == 256)
+					flush_changed();
+			}
+		}
+		else
+		{
+			body.CalculateWorldSpaceBoundsInternal();
+		}
 		const int cs = int(body.UpdateSleepStateInternal(ioContext->mStepDeltaTime, inMaxMovement, inTimeBeforeSleep));
 		all_can_sleep &= cs;
 		if (cs)
@@ -3970,6 +4004,11 @@ void PhysicsSystem::RunPartialIslandDeactivation(uint32 inIslandIndex, const Bod
 		mp->ResetForce();
 		mp->ResetTorque();
 	}
+	if (inUseStage10e)
+		flush_changed();
+	else
+		ioBodiesToUpdateBounds.NotifyChanged(inBodiesBegin, int(inBodiesEnd - inBodiesBegin));
+
 	if (inProfIsl0)
 		g_playforge_last_step_profile.can_sleep_in_max_island = pf_can_sleep_cnt;
 
@@ -4016,6 +4055,73 @@ void PhysicsSystem::RunPartialIslandDeactivation(uint32 inIslandIndex, const Bod
 		if (!s_ps_sleep_ids.empty())
 			ioBodiesToSleep.PutToSleep(s_ps_sleep_ids.data(), s_ps_sleep_ids.data() + s_ps_sleep_ids.size());
 	}
+}
+
+void PhysicsSystem::RunPartialIslandDeactivationPostSleep(uint32 inIslandIndex, const BodyID *inBodiesBegin, const BodyID *inBodiesEnd, float inTimeBeforeSleep, BodiesToSleep &ioBodiesToSleep)
+{
+#if defined(JPH_CPU_WASM) && !defined(__EMSCRIPTEN_PTHREADS__)
+	static Array<uint32> s_ps_stamps;
+	static uint32 s_ps_epoch = 4;
+	static Array<BodyID> s_ps_sleep_ids;
+#else
+	thread_local Array<uint32> s_ps_stamps;
+	thread_local uint32 s_ps_epoch = 4;
+	thread_local Array<BodyID> s_ps_sleep_ids;
+#endif
+	const size_t max_bodies = mBodyManager.GetMaxBodies();
+	if (s_ps_stamps.size() < max_bodies)
+		s_ps_stamps.resize(max_bodies, 0);
+	if (s_ps_epoch >= 0xFFFFFFF0u)
+	{
+		memset(s_ps_stamps.data(), 0, s_ps_stamps.size() * sizeof(uint32));
+		s_ps_epoch = 4;
+	}
+	const uint32 ps_can_sleep = s_ps_epoch;
+	const uint32 ps_hop1 = s_ps_epoch + 1;
+	s_ps_epoch += 4;
+	uint32 *ps_stamps = s_ps_stamps.data();
+
+	for (const BodyID *body_id = inBodiesBegin; body_id < inBodiesEnd; ++body_id)
+	{
+		const Body &body = mBodyManager.GetBody(*body_id);
+		if (body.IsDynamic() && !body.IsSensor() && body.GetAllowSleeping() && body.GetMotionPropertiesUnchecked()->GetSleepTestTimer() >= inTimeBeforeSleep)
+			ps_stamps[body_id->GetIndex()] = ps_can_sleep;
+	}
+
+	uint32 *contacts_begin = nullptr, *contacts_end = nullptr;
+	if (mIslandBuilder.GetContactsInIsland(inIslandIndex, contacts_begin, contacts_end))
+	{
+		auto is_moving_disturber = [&](const Body *b, uint32 st) -> bool {
+			if (b->IsKinematic())
+				return true;
+			if (!b->IsDynamic() || !b->IsActive() || st == ps_can_sleep || st == ps_hop1)
+				return false;
+			const MotionProperties *mp = b->GetMotionPropertiesUnchecked();
+			return mp->GetLinearVelocity().LengthSq() > 0.04f || mp->GetAngularVelocity().LengthSq() > 0.09f;
+		};
+		for (const uint32 *c = contacts_begin; c < contacts_end; ++c)
+		{
+			const Body *b1, *b2;
+			mContactManager.GetAffectedBodies(*c, b1, b2);
+			const uint32 idx1 = b1->GetID().GetIndex();
+			const uint32 idx2 = b2->GetID().GetIndex();
+			const uint32 st1 = ps_stamps[idx1];
+			const uint32 st2 = ps_stamps[idx2];
+			if (st2 == ps_can_sleep && is_moving_disturber(b1, st1))
+				ps_stamps[idx2] = ps_hop1;
+			if (st1 == ps_can_sleep && is_moving_disturber(b2, st2))
+				ps_stamps[idx1] = ps_hop1;
+		}
+	}
+
+	s_ps_sleep_ids.clear();
+	for (const BodyID *body_id = inBodiesBegin; body_id < inBodiesEnd; ++body_id)
+	{
+		if (ps_stamps[body_id->GetIndex()] == ps_can_sleep)
+			s_ps_sleep_ids.push_back(*body_id);
+	}
+	if (!s_ps_sleep_ids.empty())
+		ioBodiesToSleep.PutToSleep(s_ps_sleep_ids.data(), s_ps_sleep_ids.data() + s_ps_sleep_ids.size());
 }
 
 void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *ioStep, BodiesToSleep &ioBodiesToSleep, BodiesToUpdateBounds &ioBodiesToUpdateBounds)
@@ -4090,7 +4196,8 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 
 			if (pf_try_partial)
 			{
-				RunPartialIslandDeactivation(inIslandIndex, bodies_begin, bodies_end, ioContext, max_movement, time_before_sleep, pf_prof_isl0, ioBodiesToSleep);
+				RunPartialIslandDeactivation(inIslandIndex, bodies_begin, bodies_end, ioContext, max_movement, time_before_sleep, pf_prof_isl0, ioBodiesToSleep, ioBodiesToUpdateBounds, use_stage10e);
+				return;
 			}
 			else
 			{
@@ -4195,12 +4302,12 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 	BodiesToSleep bodies_to_sleep(mBodyManager, (BodyID *)JPH_STACK_ALLOC(BodiesToSleep::cBodiesToSleepSize * sizeof(BodyID)));
 	BodiesToUpdateBounds bodies_to_update_bounds(mBroadPhase, (BodyID *)JPH_STACK_ALLOC(BodiesToUpdateBounds::cBufferSize * sizeof(BodyID)), batch_aabb);
 
-	// Stage 11C: Cooperative parallel bounds update for pure-contact mega-island (island 0 with >= 512 bodies)
-	// when sleeping is disabled (or non-last step), eliminating 1.0x single-thread stall on #41.
+	// Stage 11C / PlayForge v7-10: Cooperative parallel bounds + sleep check for pure-contact mega-island
+	// (island 0 with >= 512 bodies) works BOTH with allow_sleep=false AND allow_sleep=true (unlocks 16T/4T bounds +
+	// Stage 10E lazy QuadTree skip in Godot default allow_sleep=true projects!).
 	bool parallel_island0_bounds = false;
 	BodyID *mega_bodies_begin = nullptr, *mega_bodies_end = nullptr;
-	if (use_stage11c && use_stage10_baumgarte && max_concurrency > 1 && num_total_islands > 0
-		&& (!mPhysicsSettings.mAllowSleeping || !ioStep->mIsLast))
+	if (use_stage11c && use_stage10_baumgarte && max_concurrency > 1 && num_total_islands > 0)
 	{
 		uint32 *c0_b, *c0_e;
 		if (!mIslandBuilder.GetConstraintsInIsland(0, c0_b, c0_e))
@@ -4213,7 +4320,11 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 	if (parallel_island0_bounds)
 	{
 		const uint32 mega_count = uint32(mega_bodies_end - mega_bodies_begin);
+		const uint32 total_chunks = (mega_count + 127u) >> 7;
 		const bool reset_forces = ioStep->mIsLast;
+		const bool check_sleep = reset_forces && mPhysicsSettings.mAllowSleeping;
+		const float time_before_sleep = mPhysicsSettings.mTimeBeforeSleep;
+		const float max_movement = mPhysicsSettings.mPointVelocitySleepThreshold * time_before_sleep;
 		BodyID changed_buf[256];
 		int changed_count = 0;
 		auto flush_changed = [&]() {
@@ -4229,6 +4340,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 			if (start >= mega_count)
 				break;
 			const uint32 end = min(start + 128u, mega_count);
+			uint32 chunk_can_sleep = 0;
 			for (uint32 i = start; i < end; ++i)
 			{
 				const BodyID bid = mega_bodies_begin[i];
@@ -4253,10 +4365,25 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 				}
 				if (reset_forces)
 				{
+					if (check_sleep && body.UpdateSleepStateInternal(delta_time, max_movement, time_before_sleep) == ECanSleep::CanSleep)
+						++chunk_can_sleep;
 					MotionProperties *mp = body.GetMotionProperties();
 					mp->ResetForce();
 					mp->ResetTorque();
 				}
+			}
+			if (chunk_can_sleep > 0)
+				ioStep->mMegaIslandCanSleepCount.fetch_add(chunk_can_sleep, memory_order_relaxed);
+			const uint32 done = ioStep->mMegaIslandChunksDone.fetch_add(1u, memory_order_acq_rel) + 1u;
+			if (done == total_chunks && check_sleep)
+			{
+				const uint32 total_can_sleep = ioStep->mMegaIslandCanSleepCount.load(memory_order_relaxed);
+				if (g_playforge_jolt_profile.load(std::memory_order_relaxed))
+					g_playforge_last_step_profile.can_sleep_in_max_island = total_can_sleep;
+				if (total_can_sleep == mega_count)
+					bodies_to_sleep.PutToSleep(mega_bodies_begin, mega_bodies_end);
+				else if (total_can_sleep >= 8u && (stage5_flags & 32) != 0)
+					RunPartialIslandDeactivationPostSleep(0, mega_bodies_begin, mega_bodies_end, time_before_sleep, bodies_to_sleep);
 			}
 		}
 		flush_changed();
@@ -4351,9 +4478,9 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 				batch_island_end = min(batch_island_cur + claim_count, num_total_islands);
 
 			#ifndef JPH_TRACK_SIMULATION_STATS
-				// PlayForge v5: Fast flat bounds-update loop for empty 0-item island tail (eliminates 1,600-3,000 per-island CheckSleepAndUpdateBounds calls & 4B NotifyChanged churn on #41/#48/#64)
+				// PlayForge v5 / v7-10: Fast flat bounds + sleep loop for empty 0-item island tail (works for both allow_sleep=false & true!)
 				if (claimed_empty_tail && batch_island_cur < batch_island_end
-					&& ioStep->mIsLast && !mPhysicsSettings.mAllowSleeping
+					&& ioStep->mIsLast
 					&& (g_playforge_stage7_flags.load(std::memory_order_relaxed) & 1) != 0)
 				{
 					uint32 *ec_b, *ec_e, *ek_b, *ek_e;
@@ -4361,6 +4488,9 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 					mIslandBuilder.GetContactsInIsland(batch_island_cur, ek_b, ek_e);
 					if (ec_b == ec_e && ek_b == ek_e)
 					{
+						const bool allow_sleep = mPhysicsSettings.mAllowSleeping;
+						const float time_before_sleep = mPhysicsSettings.mTimeBeforeSleep;
+						const float max_movement = mPhysicsSettings.mPointVelocitySleepThreshold * time_before_sleep;
 						BodyID changed_buf[256];
 						int changed_count = 0;
 						auto flush_empty = [&]() {
@@ -4376,6 +4506,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 								continue;
 							BodyID *eb_b, *eb_e;
 							mIslandBuilder.GetBodiesInIsland(ei, eb_b, eb_e);
+							int all_can_sleep = allow_sleep ? int(ECanSleep::CanSleep) : int(ECanSleep::CannotSleep);
 							for (const BodyID *bid = eb_b; bid < eb_e; ++bid)
 							{
 								Body &body = mBodyManager.GetBody(*bid);
@@ -4397,10 +4528,14 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 									if (changed_count == 256)
 										flush_empty();
 								}
+								if (allow_sleep)
+									all_can_sleep &= int(body.UpdateSleepStateInternal(delta_time, max_movement, time_before_sleep));
 								MotionProperties *mp = body.GetMotionProperties();
 								mp->ResetForce();
 								mp->ResetTorque();
 							}
+							if (all_can_sleep == int(ECanSleep::CanSleep))
+								bodies_to_sleep.PutToSleep(eb_b, eb_e);
 						}
 						flush_empty();
 						batch_island_cur = batch_island_end;

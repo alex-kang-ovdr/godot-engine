@@ -89,9 +89,14 @@ class JoltSpace3D {
 	int32_t active_sensor_count = 0;
 	int32_t surface_velocity_body_count = 0;
 	int32_t custom_pre_step_env_count = 0;
+	int32_t soft_body_count = 0;
 
 	uint16_t default_area_changed_count = 0;
 	uint16_t last_synced_default_area_changed_count = 0xFFFFu;
+
+	JPH::Vec3 cached_native_gravity = JPH::Vec3::sZero();
+	float cached_native_lin_damp = 0.0f;
+	float cached_native_ang_damp = 0.0f;
 
 	bool active = false;
 	bool stepping = false;

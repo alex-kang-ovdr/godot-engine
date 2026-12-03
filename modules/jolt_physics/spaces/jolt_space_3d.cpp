@@ -91,10 +91,20 @@ void JoltSpace3D::_pre_step(float p_step) {
 			&& (default_area_changed_count == last_synced_default_area_changed_count);
 
 	if (use_native_gravity) {
-		// PlayForge v7-1: Delegate uniform gravity + Godot-order pre-damping to Jolt's parallel JobApplyGravity
-		// and only visit bodies with kinematic motion, constant forces/torques, callbacks, or contact reporting.
-		physics_system->SetGravity(to_jolt(default_area->compute_gravity(Vector3())));
-		physics_system->SetPlayForgePreDamping(default_area->get_linear_damp(), default_area->get_angular_damp());
+		// PlayForge v7-1 / v7-10: Delegate uniform gravity + Godot-order pre-damping to Jolt's parallel JobApplyGravity
+		// and only update PhysicsSystem when values actually change.
+		const JPH::Vec3 grav = to_jolt(default_area->compute_gravity(Vector3()));
+		const float lin_damp = default_area->get_linear_damp();
+		const float ang_damp = default_area->get_angular_damp();
+		if (!native_gravity_active || grav != cached_native_gravity) {
+			physics_system->SetGravity(grav);
+			cached_native_gravity = grav;
+		}
+		if (!native_gravity_active || lin_damp != cached_native_lin_damp || ang_damp != cached_native_ang_damp) {
+			physics_system->SetPlayForgePreDamping(lin_damp, ang_damp);
+			cached_native_lin_damp = lin_damp;
+			cached_native_ang_damp = ang_damp;
+		}
 		native_gravity_active = true;
 
 		for (SelfList<JoltBody3D> *elem = special_pre_step_list.first(); elem != nullptr; elem = elem->next()) {
@@ -104,6 +114,9 @@ void JoltSpace3D::_pre_step(float p_step) {
 		if (native_gravity_active) {
 			physics_system->SetGravity(JPH::Vec3::sZero());
 			physics_system->SetPlayForgePreDamping(0.0f, 0.0f);
+			cached_native_gravity = JPH::Vec3::sZero();
+			cached_native_lin_damp = 0.0f;
+			cached_native_ang_damp = 0.0f;
 			native_gravity_active = false;
 		}
 
@@ -157,15 +170,16 @@ void JoltSpace3D::_pre_step(float p_step) {
 		last_synced_default_area_changed_count = default_area_changed_count;
 	}
 
-	const JPH::BodyID *active_soft_bodies = physics_system->GetActiveBodiesUnsafe(JPH::EBodyType::SoftBody);
-	const JPH::uint32 active_soft_body_count = physics_system->GetNumActiveBodies(JPH::EBodyType::SoftBody);
-
-	if (unlikely(active_soft_body_count > 0)) {
-		const JPH::BodyLockInterface &lock_iface = get_lock_iface();
-		for (JPH::uint32 i = 0; i < active_soft_body_count; i++) {
-			JPH::Body *jolt_body = lock_iface.TryGetBody(active_soft_bodies[i]);
-			JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
-			object->pre_step(p_step);
+	if (unlikely(soft_body_count > 0)) {
+		const JPH::BodyID *active_soft_bodies = physics_system->GetActiveBodiesUnsafe(JPH::EBodyType::SoftBody);
+		const JPH::uint32 active_soft_body_count = physics_system->GetNumActiveBodies(JPH::EBodyType::SoftBody);
+		if (active_soft_body_count > 0) {
+			const JPH::BodyLockInterface &lock_iface = get_lock_iface();
+			for (JPH::uint32 i = 0; i < active_soft_body_count; i++) {
+				JPH::Body *jolt_body = lock_iface.TryGetBody(active_soft_bodies[i]);
+				JoltObject3D *object = reinterpret_cast<JoltObject3D *>(jolt_body->GetUserData());
+				object->pre_step(p_step);
+			}
 		}
 	}
 
@@ -572,6 +586,8 @@ JPH::Body *JoltSpace3D::add_object(const JoltObject3D &p_object, const JPH::Soft
 		pending_objects_awake.push_back(jolt_body->GetID());
 	}
 
+	soft_body_count++;
+
 	return jolt_body;
 }
 
@@ -579,6 +595,8 @@ void JoltSpace3D::remove_object(const JPH::BodyID &p_jolt_id) {
 	if (const JoltObject3D *obj = try_get_object(p_jolt_id)) {
 		if (obj->is_area() && obj != default_area && active_sensor_count > 0) {
 			active_sensor_count--;
+		} else if (obj->is_soft_body() && soft_body_count > 0) {
+			soft_body_count--;
 		}
 	}
 
@@ -623,16 +641,26 @@ void JoltSpace3D::flush_pending_objects() {
 
 	JPH::BodyInterface &body_iface = get_body_iface();
 
+	uint32_t total_added = 0;
+
 	if (!pending_objects_sleeping.is_empty()) {
+		total_added += pending_objects_sleeping.size();
 		JPH::BodyInterface::AddState add_state = body_iface.AddBodiesPrepare(pending_objects_sleeping.ptr(), pending_objects_sleeping.size());
 		body_iface.AddBodiesFinalize(pending_objects_sleeping.ptr(), pending_objects_sleeping.size(), add_state, JPH::EActivation::DontActivate);
 		pending_objects_sleeping.reset();
 	}
 
 	if (!pending_objects_awake.is_empty()) {
+		total_added += pending_objects_awake.size();
 		JPH::BodyInterface::AddState add_state = body_iface.AddBodiesPrepare(pending_objects_awake.ptr(), pending_objects_awake.size());
 		body_iface.AddBodiesFinalize(pending_objects_awake.ptr(), pending_objects_awake.size(), add_state, JPH::EActivation::Activate);
 		pending_objects_awake.reset();
+	}
+
+	// PlayForge v7-10: Optimize broadphase QuadTree once after bulk scene/wave insertion (>= 64 bodies)
+	// so newly spawned worlds start with balanced broadphase trees from Tick 0 (matching native Jolt best practice).
+	if (total_added >= 64u) {
+		physics_system->OptimizeBroadPhase();
 	}
 }
 
