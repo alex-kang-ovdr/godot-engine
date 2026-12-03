@@ -718,8 +718,10 @@ bool MeshShape::CastRay(const RayCast &inRay, const SubShapeIDCreator &inSubShap
 
 		JPH_INLINE int		VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, int inStackTop)
 		{
-			// Test bounds of 4 children
-			Vec4 distance = RayAABox4(mRayOrigin, mRayInvDirection, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+			// Test bounds of 4 children (hoisted FMA splats for >99% non-parallel rays)
+			Vec4 distance = mHasParallel
+				? RayAABox4(mRayOrigin, mRayInvDirection, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ)
+				: RayAABox4Precomputed(mInvDirX, mInvDirY, mInvDirZ, mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
 
 			// Sort so that highest values are first (we want to first process closer hits and we process stack top to bottom)
 			return SortReverseAndStore(distance, mHit.mFraction, ioProperties, &mDistanceStack[inStackTop]);
@@ -742,6 +744,9 @@ bool MeshShape::CastRay(const RayCast &inRay, const SubShapeIDCreator &inSubShap
 		Vec3				mRayOrigin;
 		Vec3				mRayDirection;
 		RayInvDirection		mRayInvDirection;
+		Vec4				mInvDirX, mInvDirY, mInvDirZ;
+		Vec4				mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ;
+		bool				mHasParallel = false;
 		uint				mTriangleBlockIDBits;
 		SubShapeIDCreator	mSubShapeIDCreator;
 		bool				mReturnValue = false;
@@ -752,6 +757,17 @@ bool MeshShape::CastRay(const RayCast &inRay, const SubShapeIDCreator &inSubShap
 	visitor.mRayOrigin = inRay.mOrigin;
 	visitor.mRayDirection = inRay.mDirection;
 	visitor.mRayInvDirection.Set(inRay.mDirection);
+	visitor.mHasParallel = visitor.mRayInvDirection.mIsParallel.TestAnyXYZTrue();
+	if (!visitor.mHasParallel)
+	{
+		visitor.mInvDirX = visitor.mRayInvDirection.mInvDirection.SplatX();
+		visitor.mInvDirY = visitor.mRayInvDirection.mInvDirection.SplatY();
+		visitor.mInvDirZ = visitor.mRayInvDirection.mInvDirection.SplatZ();
+		Vec3 neg_org_inv = -(inRay.mOrigin * visitor.mRayInvDirection.mInvDirection);
+		visitor.mNegOrgInvX = neg_org_inv.SplatX();
+		visitor.mNegOrgInvY = neg_org_inv.SplatY();
+		visitor.mNegOrgInvZ = neg_org_inv.SplatZ();
+	}
 	visitor.mTriangleBlockIDBits = NodeCodec::DecodingContext::sTriangleBlockIDBits(sGetNodeHeader(mTree));
 	visitor.mSubShapeIDCreator = inSubShapeIDCreator;
 	WalkTree(visitor);
@@ -786,8 +802,10 @@ void MeshShape::CastRay(const RayCast &inRay, const RayCastSettings &inRayCastSe
 
 		JPH_INLINE int		VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, int inStackTop)
 		{
-			// Test bounds of 4 children
-			Vec4 distance = RayAABox4(mRayOrigin, mRayInvDirection, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+			// Test bounds of 4 children (hoisted FMA splats for >99% non-parallel rays)
+			Vec4 distance = mHasParallel
+				? RayAABox4(mRayOrigin, mRayInvDirection, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ)
+				: RayAABox4Precomputed(mInvDirX, mInvDirY, mInvDirZ, mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
 
 			// Sort so that highest values are first (we want to first process closer hits and we process stack top to bottom)
 			return SortReverseAndStore(distance, mCollector.GetEarlyOutFraction(), ioProperties, &mDistanceStack[inStackTop]);
@@ -815,6 +833,9 @@ void MeshShape::CastRay(const RayCast &inRay, const RayCastSettings &inRayCastSe
 		Vec3				mRayOrigin;
 		Vec3				mRayDirection;
 		RayInvDirection		mRayInvDirection;
+		Vec4				mInvDirX, mInvDirY, mInvDirZ;
+		Vec4				mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ;
+		bool				mHasParallel = false;
 		EBackFaceMode		mBackFaceMode;
 		float				mDistanceStack[NodeCodec::StackSize];
 	};
@@ -824,6 +845,17 @@ void MeshShape::CastRay(const RayCast &inRay, const RayCastSettings &inRayCastSe
 	visitor.mRayOrigin = inRay.mOrigin;
 	visitor.mRayDirection = inRay.mDirection;
 	visitor.mRayInvDirection.Set(inRay.mDirection);
+	visitor.mHasParallel = visitor.mRayInvDirection.mIsParallel.TestAnyXYZTrue();
+	if (!visitor.mHasParallel)
+	{
+		visitor.mInvDirX = visitor.mRayInvDirection.mInvDirection.SplatX();
+		visitor.mInvDirY = visitor.mRayInvDirection.mInvDirection.SplatY();
+		visitor.mInvDirZ = visitor.mRayInvDirection.mInvDirection.SplatZ();
+		Vec3 neg_org_inv = -(inRay.mOrigin * visitor.mRayInvDirection.mInvDirection);
+		visitor.mNegOrgInvX = neg_org_inv.SplatX();
+		visitor.mNegOrgInvY = neg_org_inv.SplatY();
+		visitor.mNegOrgInvZ = neg_org_inv.SplatZ();
+	}
 	WalkTreePerTriangle(inSubShapeIDCreator, visitor);
 }
 

@@ -55,12 +55,14 @@ public:
 
 	/// Set the function that combines the friction of two bodies and returns it
 	/// Default method is the geometric mean: sqrt(friction1 * friction2).
-	void						SetCombineFriction(CombineFunction inCombineFriction)				{ mCombineFriction = inCombineFriction; mUsingDefaultCombineFriction = false; }
+	void						SetCombineFriction(CombineFunction inCombineFriction)				{ mCombineFriction = inCombineFriction; mCombineFrictionMode = ECombineMode::Custom; }
+	void						SetCombineFrictionMin()												{ mCombineFriction = [](const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &) { return min(inBody1.GetFriction(), inBody2.GetFriction()); }; mCombineFrictionMode = ECombineMode::Min; }
 	CombineFunction				GetCombineFriction() const											{ return mCombineFriction; }
 
 	/// Set the function that combines the restitution of two bodies and returns it
 	/// Default method is max(restitution1, restitution1)
-	void						SetCombineRestitution(CombineFunction inCombineRestitution)			{ mCombineRestitution = inCombineRestitution; mUsingDefaultCombineRestitution = false; }
+	void						SetCombineRestitution(CombineFunction inCombineRestitution)			{ mCombineRestitution = inCombineRestitution; mCombineRestitutionMode = ECombineMode::Custom; }
+	void						SetCombineRestitutionMin()											{ mCombineRestitution = [](const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &) { return min(inBody1.GetRestitution(), inBody2.GetRestitution()); }; mCombineRestitutionMode = ECombineMode::Min; }
 	CombineFunction				GetCombineRestitution() const										{ return mCombineRestitution; }
 
 	/// Get the max number of contact constraints that are allowed
@@ -708,26 +710,31 @@ private:
 	ContactListener *			mContactListener = nullptr;
 
 	/// Functions that are used to combine friction and restitution of 2 bodies
+	enum class ECombineMode : uint8 { Default, Min, Custom };
 	CombineFunction				mCombineFriction = [](const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &) { return sqrt(inBody1.GetFriction() * inBody2.GetFriction()); };
 	CombineFunction				mCombineRestitution = [](const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &) { return max(inBody1.GetRestitution(), inBody2.GetRestitution()); };
-	bool						mUsingDefaultCombineFriction = true;
-	bool						mUsingDefaultCombineRestitution = true;
+	ECombineMode				mCombineFrictionMode = ECombineMode::Default;
+	ECombineMode				mCombineRestitutionMode = ECombineMode::Default;
 
 	JPH_INLINE float			CombineFrictionFast(const Body &inBody1, const SubShapeID &inSub1, const Body &inBody2, const SubShapeID &inSub2) const
 	{
-		if (mUsingDefaultCombineFriction)
+		if (mCombineFrictionMode == ECombineMode::Default)
 		{
 			const float f1 = inBody1.GetFriction();
 			const float f2 = inBody2.GetFriction();
 			return (f1 == f2 && f1 >= 0.0f) ? f1 : sqrt(f1 * f2);
 		}
+		if (mCombineFrictionMode == ECombineMode::Min)
+			return min(inBody1.GetFriction(), inBody2.GetFriction());
 		return mCombineFriction(inBody1, inSub1, inBody2, inSub2);
 	}
 
 	JPH_INLINE float			CombineRestitutionFast(const Body &inBody1, const SubShapeID &inSub1, const Body &inBody2, const SubShapeID &inSub2) const
 	{
-		if (mUsingDefaultCombineRestitution)
+		if (mCombineRestitutionMode == ECombineMode::Default)
 			return max(inBody1.GetRestitution(), inBody2.GetRestitution());
+		if (mCombineRestitutionMode == ECombineMode::Min)
+			return min(inBody1.GetRestitution(), inBody2.GetRestitution());
 		return mCombineRestitution(inBody1, inSub1, inBody2, inSub2);
 	}
 

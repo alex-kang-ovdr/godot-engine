@@ -435,6 +435,7 @@ public:
 
 			Vec4 closest = Vec4::sReplicate(inClosest);
 			UVec4 closest_triangle_idx = UVec4::sZero();
+			bool any_hit = false;
 
 			UVec4 start_triangle_idx = UVec4::sZero();
 			do
@@ -443,22 +444,27 @@ public:
 				Vec4 v1x, v1y, v1z, v2x, v2y, v2z, v3x, v3y, v3z;
 				Unpack(t, vertices, v1x, v1y, v1z, v2x, v2y, v2z, v3x, v3y, v3z);
 
-				// Perform ray vs triangle test
-				Vec4 distance = RayTriangle4(inRayOrigin, inRayDirection, v1x, v1y, v1z, v2x, v2y, v2z, v3x, v3y, v3z);
+				// Perform closest-aware ray vs triangle test (skips vector fdiv when no lane beats closest)
+				Vec4 distance = RayTriangle4Closest(inRayOrigin, inRayDirection, v1x, v1y, v1z, v2x, v2y, v2z, v3x, v3y, v3z, closest);
 
 				// Update closest with the smaller values
 				UVec4 smaller = Vec4::sLess(distance, closest);
-				closest = Vec4::sSelect(closest, distance, smaller);
-
-				// Update triangle index with the smallest values
-				UVec4 triangle_idx = start_triangle_idx + UVec4(0, 1, 2, 3);
-				closest_triangle_idx = UVec4::sSelect(closest_triangle_idx, triangle_idx, smaller);
+				if (smaller.TestAnyTrue())
+				{
+					any_hit = true;
+					closest = Vec4::sSelect(closest, distance, smaller);
+					UVec4 triangle_idx = start_triangle_idx + UVec4(0, 1, 2, 3);
+					closest_triangle_idx = UVec4::sSelect(closest_triangle_idx, triangle_idx, smaller);
+				}
 
 				// Next block
 				++t;
 				start_triangle_idx += UVec4::sReplicate(4);
 			}
 			while (t < end);
+
+			if (!any_hit)
+				return inClosest;
 
 			// Get the smallest component
 			Vec4::sSort4(closest, closest_triangle_idx);
