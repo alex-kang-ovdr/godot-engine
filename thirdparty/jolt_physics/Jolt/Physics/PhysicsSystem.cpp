@@ -252,14 +252,14 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	PhysicsUpdateContext context(*inTempAllocator);
 	context.mPhysicsSystem = this;
 	context.mJobSystem = inJobSystem;
-	// PlayForge: Dynamically cap concurrency by active workload so 16T/32T pools don't pay excessive barrier overhead on medium scenes.
+	// PlayForge v6: Dynamically cap concurrency by active workload so 16T/32T pools don't pay excessive barrier overhead on small scenes while letting medium/large stacks (#25-#33) scale.
 	if (num_active_soft_bodies == 0u && mStepListeners.empty())
 	{
-		if (pf_total_work < 256u)
+		if (pf_total_work < 192u)
 			context.mMaxConcurrencyCap = 2;
-		else if (pf_total_work < 768u)
+		else if (pf_total_work < 448u)
 			context.mMaxConcurrencyCap = 4;
-		else if (pf_total_work < 2400u)
+		else if (pf_total_work < 1024u)
 			context.mMaxConcurrencyCap = 8;
 	}
 	context.mBarrier = inJobSystem->CreateBarrier();

@@ -581,6 +581,9 @@ public:
 	static constexpr uint		cMaxBodyPairsLimit = ~uint(0) / sizeof(BodyPairMap::KeyValue);
 
 private:
+	/// PlayForge v6: Materialize deferred isotropic invI*rxAxis Jacobians ONLY on rare fallback paths
+	static void					sMaterializeDeferredIsoInvI(ContactConstraint &ioConstraint);
+
 	/// Internal helper function to calculate the friction and non-penetration constraint properties. Templated to the motion type to reduce the amount of branches and calculations.
 	template <EMotionType Type1, EMotionType Type2>
 	JPH_INLINE void				TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(ContactConstraint &ioConstraint, const ContactSettings &inSettings, float inDeltaTime, Vec3Arg inGravity, RMat44Arg inTransformBody1, RMat44Arg inTransformBody2, const Body &inBody1, const Body &inBody2);
@@ -765,6 +768,7 @@ private:
 	uint32						mSolverBodyCount = 0;
 	uint32						mIdleShrinkFrames = 0;
 	bool						mUseSolverBodies = false;
+	bool						mSkipPosPack = false;
 
 	void						ReleaseSolverBuffers();
 

@@ -24,7 +24,40 @@ struct PlayForgeSimdBatchDesc
 	uint32 remEnd;
 };
 
-// 8-wide SoA contact point for isotropic body pairs (invI = scalar * I): 36B+32B+32B = 100B/contact (800B per 8-contact SIMD point)
+// 8-wide SoA contact point for isotropic body pairs (invI = scalar * I):
+// PlayForge v6: FP32 solver state/effMass (224B) + F16C FP16 lever-arms (288B) = 512B (exact 8 cache lines, -36% L1/L2/L3 bandwidth!)
+#if defined(__F16C__) || (defined(_MSC_VER) && defined(__AVX2__))
+#define PLAYFORGE_AVX2_FP16_SOLVER 1
+struct alignas(64) PlayForgeSimdPoint8Iso
+{
+	// Full FP32 solver state & effective masses (224B)
+	float effMassN[8];
+	float biasN[8];
+	float lambdaN[8];
+	float effMassF1[8];
+	float lambdaF1[8];
+	float effMassF2[8];
+	float lambdaF2[8];
+	// F16C FP16 lever-arm cross products (288B; single-cycle vcvtph2ps load)
+	uint16 r1xN_x[8], r1xN_y[8], r1xN_z[8];
+	uint16 r2xN_x[8], r2xN_y[8], r2xN_z[8];
+	uint16 r1xT1_x[8], r1xT1_y[8], r1xT1_z[8];
+	uint16 r2xT1_x[8], r2xT1_y[8], r2xT1_z[8];
+	uint16 r1xT2_x[8], r1xT2_y[8], r1xT2_z[8];
+	uint16 r2xT2_x[8], r2xT2_y[8], r2xT2_z[8];
+};
+static_assert(sizeof(PlayForgeSimdPoint8Iso) == 512, "PlayForgeSimdPoint8Iso must be 512 bytes (8 cache lines)");
+
+JPH_INLINE __m256 PlayForgeLoadIsoArm8(const uint16 *inPtr)
+{
+	return _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i *>(inPtr)));
+}
+
+JPH_INLINE uint16 PlayForgePackIsoArmScalar(float inVal)
+{
+	return uint16(_mm_extract_epi16(_mm_cvtps_ph(_mm_set_ss(inVal), _MM_FROUND_TO_NEAREST_INT), 0));
+}
+#else
 struct alignas(32) PlayForgeSimdPoint8Iso
 {
 	// Normal axis
@@ -45,18 +78,30 @@ struct alignas(32) PlayForgeSimdPoint8Iso
 	float lambdaF2[8];
 };
 
+JPH_INLINE __m256 PlayForgeLoadIsoArm8(const float *inPtr)
+{
+	return _mm256_loadu_ps(inPtr);
+}
+
+JPH_INLINE float PlayForgePackIsoArmScalar(float inVal)
+{
+	return inVal;
+}
+#endif
+
 // 8-wide SoA contact batch for isotropic pairs (handles DynDyn, DynStat, StatDyn mixed in the same 8 lanes!)
 struct alignas(32) PlayForgeSimdBatch8Iso
 {
 	uint32 bodyIdx1[8];
 	uint32 bodyIdx2[8];
-	uint32 hdrIdx[8];
+	void *cachedPtBase[8];
 	float nx[8], ny[8], nz[8];
 	float t1x[8], t1y[8], t1z[8];
 	float t2x[8], t2y[8], t2z[8];
 	float invM1[8], invM2[8];
 	float invI1[8], invI2[8];
 	float mu[8];
+	uint8 laneNumPoints[8];
 	uint8 dynMask1;
 	uint8 dynMask2;
 	uint8 numPoints;    // max(np[0..7]), 1..4
@@ -96,12 +141,13 @@ struct alignas(32) PlayForgeSimdBatch8Gen
 {
 	uint32 bodyIdx1[8];
 	uint32 bodyIdx2[8];
-	uint32 hdrIdx[8];
+	void *cachedPtBase[8];
 	float nx[8], ny[8], nz[8];
 	float t1x[8], t1y[8], t1z[8];
 	float t2x[8], t2y[8], t2z[8];
 	float invM1[8], invM2[8];
 	float mu[8];
+	uint8 laneNumPoints[8];
 	uint8 dynMask1;
 	uint8 dynMask2;
 	uint8 numPoints;    // max(np[0..7]), 1..4
@@ -219,7 +265,7 @@ JPH_INLINE void PlayForgeScatter8Bodies(
 	}
 }
 
-// 8-wide AVX2 Warm-Start for isotropic batch
+// 8-wide AVX2 Warm-Start for isotropic batch (PlayForge v6: F16C lever-arms + DynStat fast path)
 template <class SolverBodyT>
 JPH_INLINE void PlayForgeWarmStartSimdBatch8Iso(
 	const PlayForgeSimdBatch8Iso &inBatch,
@@ -227,11 +273,6 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch8Iso(
 	SolverBodyT *ioBodies,
 	float inWarmStartRatio)
 {
-	__m256 v1x, v1y, v1z, w1x, w1y, w1z;
-	__m256 v2x, v2y, v2z, w2x, w2y, w2z;
-	PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
-	PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx2, v2x, v2y, v2z, w2x, w2y, w2z);
-
 	const __m256 ratio = _mm256_set1_ps(inWarmStartRatio);
 	const __m256 nx = _mm256_loadu_ps(inBatch.nx);
 	const __m256 ny = _mm256_loadu_ps(inBatch.ny);
@@ -243,11 +284,69 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch8Iso(
 	const __m256 t2y = _mm256_loadu_ps(inBatch.t2y);
 	const __m256 t2z = _mm256_loadu_ps(inBatch.t2z);
 	const __m256 invM1 = _mm256_loadu_ps(inBatch.invM1);
-	const __m256 invM2 = _mm256_loadu_ps(inBatch.invM2);
 	const __m256 invI1 = _mm256_loadu_ps(inBatch.invI1);
+	const uint32 np = inBatch.numPoints;
+
+	if (inBatch.dynMask2 == 0)
+	{
+		if (inBatch.dynMask1 == 0)
+			return;
+		__m256 v1x, v1y, v1z, w1x, w1y, w1z;
+		PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
+		for (uint32 i = 0; i < np; ++i)
+		{
+			PlayForgeSimdPoint8Iso &pt = ioPts[i];
+			if (inBatch.hasFriction)
+			{
+				const __m256 lf1 = _mm256_mul_ps(_mm256_loadu_ps(pt.lambdaF1), ratio);
+				const __m256 lf2 = _mm256_mul_ps(_mm256_loadu_ps(pt.lambdaF2), ratio);
+				_mm256_storeu_ps(pt.lambdaF1, lf1);
+				_mm256_storeu_ps(pt.lambdaF2, lf2);
+
+				const __m256 lix = _mm256_fmadd_ps(t1x, lf1, _mm256_mul_ps(t2x, lf2));
+				const __m256 liy = _mm256_fmadd_ps(t1y, lf1, _mm256_mul_ps(t2y, lf2));
+				const __m256 liz = _mm256_fmadd_ps(t1z, lf1, _mm256_mul_ps(t2z, lf2));
+
+				v1x = _mm256_fnmadd_ps(invM1, lix, v1x);
+				v1y = _mm256_fnmadd_ps(invM1, liy, v1y);
+				v1z = _mm256_fnmadd_ps(invM1, liz, v1z);
+
+				const __m256 s1_f1 = _mm256_mul_ps(lf1, invI1);
+				const __m256 s1_f2 = _mm256_mul_ps(lf2, invI1);
+				w1x = _mm256_fnmadd_ps(s1_f1, PlayForgeLoadIsoArm8(pt.r1xT1_x), _mm256_fnmadd_ps(s1_f2, PlayForgeLoadIsoArm8(pt.r1xT2_x), w1x));
+				w1y = _mm256_fnmadd_ps(s1_f1, PlayForgeLoadIsoArm8(pt.r1xT1_y), _mm256_fnmadd_ps(s1_f2, PlayForgeLoadIsoArm8(pt.r1xT2_y), w1y));
+				w1z = _mm256_fnmadd_ps(s1_f1, PlayForgeLoadIsoArm8(pt.r1xT1_z), _mm256_fnmadd_ps(s1_f2, PlayForgeLoadIsoArm8(pt.r1xT2_z), w1z));
+			}
+
+			const __m256 ln = _mm256_mul_ps(_mm256_loadu_ps(pt.lambdaN), ratio);
+			_mm256_storeu_ps(pt.lambdaN, ln);
+
+			const __m256 ln_m1 = _mm256_mul_ps(ln, invM1);
+			v1x = _mm256_fnmadd_ps(ln_m1, nx, v1x);
+			v1y = _mm256_fnmadd_ps(ln_m1, ny, v1y);
+			v1z = _mm256_fnmadd_ps(ln_m1, nz, v1z);
+
+			const __m256 s1_n = _mm256_mul_ps(ln, invI1);
+			w1x = _mm256_fnmadd_ps(s1_n, PlayForgeLoadIsoArm8(pt.r1xN_x), w1x);
+			w1y = _mm256_fnmadd_ps(s1_n, PlayForgeLoadIsoArm8(pt.r1xN_y), w1y);
+			w1z = _mm256_fnmadd_ps(s1_n, PlayForgeLoadIsoArm8(pt.r1xN_z), w1z);
+		}
+		PlayForgeScatter8Bodies(ioBodies, inBatch.bodyIdx1, inBatch.dynMask1, v1x, v1y, v1z, w1x, w1y, w1z);
+		return;
+	}
+
+	__m256 v1x, v1y, v1z, w1x, w1y, w1z;
+	__m256 v2x, v2y, v2z, w2x, w2y, w2z;
+	const __m256 zero = _mm256_setzero_ps();
+	if (inBatch.dynMask1 != 0)
+		PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
+	else
+		v1x = v1y = v1z = w1x = w1y = w1z = zero;
+	PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx2, v2x, v2y, v2z, w2x, w2y, w2z);
+
+	const __m256 invM2 = _mm256_loadu_ps(inBatch.invM2);
 	const __m256 invI2 = _mm256_loadu_ps(inBatch.invI2);
 
-	const uint32 np = inBatch.numPoints;
 	for (uint32 i = 0; i < np; ++i)
 	{
 		PlayForgeSimdPoint8Iso &pt = ioPts[i];
@@ -271,15 +370,15 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch8Iso(
 
 			const __m256 s1_f1 = _mm256_mul_ps(lf1, invI1);
 			const __m256 s1_f2 = _mm256_mul_ps(lf2, invI1);
-			w1x = _mm256_fnmadd_ps(s1_f1, _mm256_loadu_ps(pt.r1xT1_x), _mm256_fnmadd_ps(s1_f2, _mm256_loadu_ps(pt.r1xT2_x), w1x));
-			w1y = _mm256_fnmadd_ps(s1_f1, _mm256_loadu_ps(pt.r1xT1_y), _mm256_fnmadd_ps(s1_f2, _mm256_loadu_ps(pt.r1xT2_y), w1y));
-			w1z = _mm256_fnmadd_ps(s1_f1, _mm256_loadu_ps(pt.r1xT1_z), _mm256_fnmadd_ps(s1_f2, _mm256_loadu_ps(pt.r1xT2_z), w1z));
+			w1x = _mm256_fnmadd_ps(s1_f1, PlayForgeLoadIsoArm8(pt.r1xT1_x), _mm256_fnmadd_ps(s1_f2, PlayForgeLoadIsoArm8(pt.r1xT2_x), w1x));
+			w1y = _mm256_fnmadd_ps(s1_f1, PlayForgeLoadIsoArm8(pt.r1xT1_y), _mm256_fnmadd_ps(s1_f2, PlayForgeLoadIsoArm8(pt.r1xT2_y), w1y));
+			w1z = _mm256_fnmadd_ps(s1_f1, PlayForgeLoadIsoArm8(pt.r1xT1_z), _mm256_fnmadd_ps(s1_f2, PlayForgeLoadIsoArm8(pt.r1xT2_z), w1z));
 
 			const __m256 s2_f1 = _mm256_mul_ps(lf1, invI2);
 			const __m256 s2_f2 = _mm256_mul_ps(lf2, invI2);
-			w2x = _mm256_fmadd_ps(s2_f1, _mm256_loadu_ps(pt.r2xT1_x), _mm256_fmadd_ps(s2_f2, _mm256_loadu_ps(pt.r2xT2_x), w2x));
-			w2y = _mm256_fmadd_ps(s2_f1, _mm256_loadu_ps(pt.r2xT1_y), _mm256_fmadd_ps(s2_f2, _mm256_loadu_ps(pt.r2xT2_y), w2y));
-			w2z = _mm256_fmadd_ps(s2_f1, _mm256_loadu_ps(pt.r2xT1_z), _mm256_fmadd_ps(s2_f2, _mm256_loadu_ps(pt.r2xT2_z), w2z));
+			w2x = _mm256_fmadd_ps(s2_f1, PlayForgeLoadIsoArm8(pt.r2xT1_x), _mm256_fmadd_ps(s2_f2, PlayForgeLoadIsoArm8(pt.r2xT2_x), w2x));
+			w2y = _mm256_fmadd_ps(s2_f1, PlayForgeLoadIsoArm8(pt.r2xT1_y), _mm256_fmadd_ps(s2_f2, PlayForgeLoadIsoArm8(pt.r2xT2_y), w2y));
+			w2z = _mm256_fmadd_ps(s2_f1, PlayForgeLoadIsoArm8(pt.r2xT1_z), _mm256_fmadd_ps(s2_f2, PlayForgeLoadIsoArm8(pt.r2xT2_z), w2z));
 		}
 
 		const __m256 ln = _mm256_mul_ps(_mm256_loadu_ps(pt.lambdaN), ratio);
@@ -296,12 +395,12 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch8Iso(
 
 		const __m256 s1_n = _mm256_mul_ps(ln, invI1);
 		const __m256 s2_n = _mm256_mul_ps(ln, invI2);
-		w1x = _mm256_fnmadd_ps(s1_n, _mm256_loadu_ps(pt.r1xN_x), w1x);
-		w1y = _mm256_fnmadd_ps(s1_n, _mm256_loadu_ps(pt.r1xN_y), w1y);
-		w1z = _mm256_fnmadd_ps(s1_n, _mm256_loadu_ps(pt.r1xN_z), w1z);
-		w2x = _mm256_fmadd_ps(s2_n, _mm256_loadu_ps(pt.r2xN_x), w2x);
-		w2y = _mm256_fmadd_ps(s2_n, _mm256_loadu_ps(pt.r2xN_y), w2y);
-		w2z = _mm256_fmadd_ps(s2_n, _mm256_loadu_ps(pt.r2xN_z), w2z);
+		w1x = _mm256_fnmadd_ps(s1_n, PlayForgeLoadIsoArm8(pt.r1xN_x), w1x);
+		w1y = _mm256_fnmadd_ps(s1_n, PlayForgeLoadIsoArm8(pt.r1xN_y), w1y);
+		w1z = _mm256_fnmadd_ps(s1_n, PlayForgeLoadIsoArm8(pt.r1xN_z), w1z);
+		w2x = _mm256_fmadd_ps(s2_n, PlayForgeLoadIsoArm8(pt.r2xN_x), w2x);
+		w2y = _mm256_fmadd_ps(s2_n, PlayForgeLoadIsoArm8(pt.r2xN_y), w2y);
+		w2z = _mm256_fmadd_ps(s2_n, PlayForgeLoadIsoArm8(pt.r2xN_z), w2z);
 	}
 
 	PlayForgeScatter8Bodies(ioBodies, inBatch.bodyIdx1, inBatch.dynMask1, v1x, v1y, v1z, w1x, w1y, w1z);
@@ -388,7 +487,7 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch8Gen(
 	PlayForgeScatter8Bodies(ioBodies, inBatch.bodyIdx2, inBatch.dynMask2, v2x, v2y, v2z, w2x, w2y, w2z);
 }
 
-// 8-wide AVX2 Velocity Solver for isotropic batch (pure FMA, zero _mm_dp_ps, zero horizontal sums!)
+// 8-wide AVX2 Velocity Solver for isotropic batch (PlayForge v6: F16C lever-arms + DynStat fast path)
 template <class SolverBodyT>
 JPH_INLINE bool PlayForgeSolveSimdBatch8Iso(
 	const PlayForgeSimdBatch8Iso &inBatch,
@@ -396,26 +495,154 @@ JPH_INLINE bool PlayForgeSolveSimdBatch8Iso(
 	SolverBodyT *ioBodies,
 	bool inUseEps)
 {
+	const __m256 zero = _mm256_setzero_ps();
+	const __m256 invM1 = _mm256_loadu_ps(inBatch.invM1);
+	const __m256 invI1 = _mm256_loadu_ps(inBatch.invI1);
+	const __m256 abs_mask = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
+	__m256 max_delta = zero;
+	const uint32 np = inBatch.numPoints;
+
+	// PlayForge v6: Dedicated DynStat fast path (zero body2 gather/loads/FMAs/scatter)
+	if (inBatch.dynMask2 == 0)
+	{
+		if (inBatch.dynMask1 == 0)
+			return false;
+		__m256 v1x, v1y, v1z, w1x, w1y, w1z;
+		PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
+
+		if (inBatch.hasFriction)
+		{
+			const __m256 t1x = _mm256_loadu_ps(inBatch.t1x);
+			const __m256 t1y = _mm256_loadu_ps(inBatch.t1y);
+			const __m256 t1z = _mm256_loadu_ps(inBatch.t1z);
+			const __m256 t2x = _mm256_loadu_ps(inBatch.t2x);
+			const __m256 t2y = _mm256_loadu_ps(inBatch.t2y);
+			const __m256 t2z = _mm256_loadu_ps(inBatch.t2z);
+			const __m256 mu = _mm256_loadu_ps(inBatch.mu);
+			const __m256 half = _mm256_set1_ps(0.5f);
+			const __m256 one_half = _mm256_set1_ps(1.5f);
+			const __m256 tiny = _mm256_set1_ps(1.0e-30f);
+
+			for (uint32 i = 0; i < np; ++i)
+			{
+				PlayForgeSimdPoint8Iso &pt = ioPts[i];
+				const __m256 r1xT1x = PlayForgeLoadIsoArm8(pt.r1xT1_x);
+				const __m256 r1xT1y = PlayForgeLoadIsoArm8(pt.r1xT1_y);
+				const __m256 r1xT1z = PlayForgeLoadIsoArm8(pt.r1xT1_z);
+
+				__m256 jv1 = _mm256_mul_ps(t1x, v1x);
+				jv1 = _mm256_fmadd_ps(t1y, v1y, jv1);
+				jv1 = _mm256_fmadd_ps(t1z, v1z, jv1);
+				jv1 = _mm256_fmadd_ps(r1xT1x, w1x, jv1);
+				jv1 = _mm256_fmadd_ps(r1xT1y, w1y, jv1);
+				jv1 = _mm256_fmadd_ps(r1xT1z, w1z, jv1);
+
+				const __m256 r1xT2x = PlayForgeLoadIsoArm8(pt.r1xT2_x);
+				const __m256 r1xT2y = PlayForgeLoadIsoArm8(pt.r1xT2_y);
+				const __m256 r1xT2z = PlayForgeLoadIsoArm8(pt.r1xT2_z);
+
+				__m256 jv2 = _mm256_mul_ps(t2x, v1x);
+				jv2 = _mm256_fmadd_ps(t2y, v1y, jv2);
+				jv2 = _mm256_fmadd_ps(t2z, v1z, jv2);
+				jv2 = _mm256_fmadd_ps(r1xT2x, w1x, jv2);
+				jv2 = _mm256_fmadd_ps(r1xT2y, w1y, jv2);
+				jv2 = _mm256_fmadd_ps(r1xT2z, w1z, jv2);
+
+				const __m256 old_l1 = _mm256_loadu_ps(pt.lambdaF1);
+				const __m256 old_l2 = _mm256_loadu_ps(pt.lambdaF2);
+				__m256 l1 = _mm256_fmadd_ps(_mm256_loadu_ps(pt.effMassF1), jv1, old_l1);
+				__m256 l2 = _mm256_fmadd_ps(_mm256_loadu_ps(pt.effMassF2), jv2, old_l2);
+
+				const __m256 sq = _mm256_fmadd_ps(l1, l1, _mm256_mul_ps(l2, l2));
+				const __m256 max_f = _mm256_mul_ps(mu, _mm256_loadu_ps(pt.lambdaN));
+				const __m256 max_f_sq = _mm256_mul_ps(max_f, max_f);
+				const __m256 clamp_mask = _mm256_cmp_ps(sq, max_f_sq, _CMP_GT_OQ);
+				if (_mm256_movemask_ps(clamp_mask) != 0)
+				{
+					const __m256 safe_sq = _mm256_max_ps(sq, tiny);
+					__m256 r = _mm256_rsqrt_ps(safe_sq);
+					r = _mm256_mul_ps(r, _mm256_fnmadd_ps(_mm256_mul_ps(half, safe_sq), _mm256_mul_ps(r, r), one_half));
+					const __m256 scale = _mm256_mul_ps(max_f, r);
+					l1 = _mm256_blendv_ps(l1, _mm256_mul_ps(l1, scale), clamp_mask);
+					l2 = _mm256_blendv_ps(l2, _mm256_mul_ps(l2, scale), clamp_mask);
+				}
+
+				const __m256 d1 = _mm256_sub_ps(l1, old_l1);
+				const __m256 d2 = _mm256_sub_ps(l2, old_l2);
+				_mm256_storeu_ps(pt.lambdaF1, l1);
+				_mm256_storeu_ps(pt.lambdaF2, l2);
+				max_delta = _mm256_max_ps(max_delta, _mm256_max_ps(_mm256_and_ps(d1, abs_mask), _mm256_and_ps(d2, abs_mask)));
+
+				const __m256 lix = _mm256_fmadd_ps(t1x, d1, _mm256_mul_ps(t2x, d2));
+				const __m256 liy = _mm256_fmadd_ps(t1y, d1, _mm256_mul_ps(t2y, d2));
+				const __m256 liz = _mm256_fmadd_ps(t1z, d1, _mm256_mul_ps(t2z, d2));
+				v1x = _mm256_fnmadd_ps(invM1, lix, v1x);
+				v1y = _mm256_fnmadd_ps(invM1, liy, v1y);
+				v1z = _mm256_fnmadd_ps(invM1, liz, v1z);
+
+				const __m256 s1_d1 = _mm256_mul_ps(d1, invI1);
+				const __m256 s1_d2 = _mm256_mul_ps(d2, invI1);
+				w1x = _mm256_fnmadd_ps(s1_d1, r1xT1x, _mm256_fnmadd_ps(s1_d2, r1xT2x, w1x));
+				w1y = _mm256_fnmadd_ps(s1_d1, r1xT1y, _mm256_fnmadd_ps(s1_d2, r1xT2y, w1y));
+				w1z = _mm256_fnmadd_ps(s1_d1, r1xT1z, _mm256_fnmadd_ps(s1_d2, r1xT2z, w1z));
+			}
+		}
+
+		const __m256 nx = _mm256_loadu_ps(inBatch.nx);
+		const __m256 ny = _mm256_loadu_ps(inBatch.ny);
+		const __m256 nz = _mm256_loadu_ps(inBatch.nz);
+		const __m256 nm1x = _mm256_mul_ps(nx, invM1);
+		const __m256 nm1y = _mm256_mul_ps(ny, invM1);
+		const __m256 nm1z = _mm256_mul_ps(nz, invM1);
+
+		for (uint32 i = 0; i < np; ++i)
+		{
+			PlayForgeSimdPoint8Iso &pt = ioPts[i];
+			const __m256 r1xNx = PlayForgeLoadIsoArm8(pt.r1xN_x);
+			const __m256 r1xNy = PlayForgeLoadIsoArm8(pt.r1xN_y);
+			const __m256 r1xNz = PlayForgeLoadIsoArm8(pt.r1xN_z);
+
+			__m256 jv = _mm256_mul_ps(nx, v1x);
+			jv = _mm256_fmadd_ps(ny, v1y, jv);
+			jv = _mm256_fmadd_ps(nz, v1z, jv);
+			jv = _mm256_fmadd_ps(r1xNx, w1x, jv);
+			jv = _mm256_fmadd_ps(r1xNy, w1y, jv);
+			jv = _mm256_fmadd_ps(r1xNz, w1z, jv);
+
+			const __m256 old_l = _mm256_loadu_ps(pt.lambdaN);
+			const __m256 new_l = _mm256_max_ps(zero, _mm256_fmadd_ps(_mm256_loadu_ps(pt.effMassN), _mm256_sub_ps(jv, _mm256_loadu_ps(pt.biasN)), old_l));
+			const __m256 dl = _mm256_sub_ps(new_l, old_l);
+			_mm256_storeu_ps(pt.lambdaN, new_l);
+			max_delta = _mm256_max_ps(max_delta, _mm256_and_ps(dl, abs_mask));
+
+			v1x = _mm256_fnmadd_ps(dl, nm1x, v1x);
+			v1y = _mm256_fnmadd_ps(dl, nm1y, v1y);
+			v1z = _mm256_fnmadd_ps(dl, nm1z, v1z);
+
+			const __m256 s1_dl = _mm256_mul_ps(dl, invI1);
+			w1x = _mm256_fnmadd_ps(s1_dl, r1xNx, w1x);
+			w1y = _mm256_fnmadd_ps(s1_dl, r1xNy, w1y);
+			w1z = _mm256_fnmadd_ps(s1_dl, r1xNz, w1z);
+		}
+
+		const bool any_changed = _mm256_movemask_ps(_mm256_cmp_ps(max_delta, zero, _CMP_GT_OQ)) != 0;
+		if (any_changed)
+			PlayForgeScatter8Bodies(ioBodies, inBatch.bodyIdx1, inBatch.dynMask1, v1x, v1y, v1z, w1x, w1y, w1z);
+		if (inUseEps)
+			return _mm256_movemask_ps(_mm256_cmp_ps(max_delta, _mm256_set1_ps(1.0e-5f), _CMP_GT_OQ)) != 0;
+		return any_changed;
+	}
+
 	__m256 v1x, v1y, v1z, w1x, w1y, w1z;
 	__m256 v2x, v2y, v2z, w2x, w2y, w2z;
-	const __m256 zero = _mm256_setzero_ps();
 	if (inBatch.dynMask1 != 0)
 		PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
 	else
 		v1x = v1y = v1z = w1x = w1y = w1z = zero;
-	if (inBatch.dynMask2 != 0)
-		PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx2, v2x, v2y, v2z, w2x, w2y, w2z);
-	else
-		v2x = v2y = v2z = w2x = w2y = w2z = zero;
+	PlayForgeGather8Bodies(ioBodies, inBatch.bodyIdx2, v2x, v2y, v2z, w2x, w2y, w2z);
 
-	const __m256 invM1 = _mm256_loadu_ps(inBatch.invM1);
 	const __m256 invM2 = _mm256_loadu_ps(inBatch.invM2);
-	const __m256 invI1 = _mm256_loadu_ps(inBatch.invI1);
 	const __m256 invI2 = _mm256_loadu_ps(inBatch.invI2);
-	const __m256 abs_mask = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
-	__m256 max_delta = zero;
-
-	const uint32 np = inBatch.numPoints;
 
 	// 1. Friction pass
 	if (inBatch.hasFriction)
@@ -438,12 +665,12 @@ JPH_INLINE bool PlayForgeSolveSimdBatch8Iso(
 			const __m256 dvy = _mm256_sub_ps(v1y, v2y);
 			const __m256 dvz = _mm256_sub_ps(v1z, v2z);
 
-			const __m256 r1xT1x = _mm256_loadu_ps(pt.r1xT1_x);
-			const __m256 r1xT1y = _mm256_loadu_ps(pt.r1xT1_y);
-			const __m256 r1xT1z = _mm256_loadu_ps(pt.r1xT1_z);
-			const __m256 r2xT1x = _mm256_loadu_ps(pt.r2xT1_x);
-			const __m256 r2xT1y = _mm256_loadu_ps(pt.r2xT1_y);
-			const __m256 r2xT1z = _mm256_loadu_ps(pt.r2xT1_z);
+			const __m256 r1xT1x = PlayForgeLoadIsoArm8(pt.r1xT1_x);
+			const __m256 r1xT1y = PlayForgeLoadIsoArm8(pt.r1xT1_y);
+			const __m256 r1xT1z = PlayForgeLoadIsoArm8(pt.r1xT1_z);
+			const __m256 r2xT1x = PlayForgeLoadIsoArm8(pt.r2xT1_x);
+			const __m256 r2xT1y = PlayForgeLoadIsoArm8(pt.r2xT1_y);
+			const __m256 r2xT1z = PlayForgeLoadIsoArm8(pt.r2xT1_z);
 
 			__m256 jv1 = _mm256_mul_ps(t1x, dvx);
 			jv1 = _mm256_fmadd_ps(t1y, dvy, jv1);
@@ -455,12 +682,12 @@ JPH_INLINE bool PlayForgeSolveSimdBatch8Iso(
 			jv1 = _mm256_fnmadd_ps(r2xT1y, w2y, jv1);
 			jv1 = _mm256_fnmadd_ps(r2xT1z, w2z, jv1);
 
-			const __m256 r1xT2x = _mm256_loadu_ps(pt.r1xT2_x);
-			const __m256 r1xT2y = _mm256_loadu_ps(pt.r1xT2_y);
-			const __m256 r1xT2z = _mm256_loadu_ps(pt.r1xT2_z);
-			const __m256 r2xT2x = _mm256_loadu_ps(pt.r2xT2_x);
-			const __m256 r2xT2y = _mm256_loadu_ps(pt.r2xT2_y);
-			const __m256 r2xT2z = _mm256_loadu_ps(pt.r2xT2_z);
+			const __m256 r1xT2x = PlayForgeLoadIsoArm8(pt.r1xT2_x);
+			const __m256 r1xT2y = PlayForgeLoadIsoArm8(pt.r1xT2_y);
+			const __m256 r1xT2z = PlayForgeLoadIsoArm8(pt.r1xT2_z);
+			const __m256 r2xT2x = PlayForgeLoadIsoArm8(pt.r2xT2_x);
+			const __m256 r2xT2y = PlayForgeLoadIsoArm8(pt.r2xT2_y);
+			const __m256 r2xT2z = PlayForgeLoadIsoArm8(pt.r2xT2_z);
 
 			__m256 jv2 = _mm256_mul_ps(t2x, dvx);
 			jv2 = _mm256_fmadd_ps(t2y, dvy, jv2);
@@ -537,12 +764,12 @@ JPH_INLINE bool PlayForgeSolveSimdBatch8Iso(
 	for (uint32 i = 0; i < np; ++i)
 	{
 		PlayForgeSimdPoint8Iso &pt = ioPts[i];
-		const __m256 r1xNx = _mm256_loadu_ps(pt.r1xN_x);
-		const __m256 r1xNy = _mm256_loadu_ps(pt.r1xN_y);
-		const __m256 r1xNz = _mm256_loadu_ps(pt.r1xN_z);
-		const __m256 r2xNx = _mm256_loadu_ps(pt.r2xN_x);
-		const __m256 r2xNy = _mm256_loadu_ps(pt.r2xN_y);
-		const __m256 r2xNz = _mm256_loadu_ps(pt.r2xN_z);
+		const __m256 r1xNx = PlayForgeLoadIsoArm8(pt.r1xN_x);
+		const __m256 r1xNy = PlayForgeLoadIsoArm8(pt.r1xN_y);
+		const __m256 r1xNz = PlayForgeLoadIsoArm8(pt.r1xN_z);
+		const __m256 r2xNx = PlayForgeLoadIsoArm8(pt.r2xN_x);
+		const __m256 r2xNy = PlayForgeLoadIsoArm8(pt.r2xN_y);
+		const __m256 r2xNz = PlayForgeLoadIsoArm8(pt.r2xN_z);
 
 		__m256 jv = _mm256_mul_ps(nx, _mm256_sub_ps(v1x, v2x));
 		jv = _mm256_fmadd_ps(ny, _mm256_sub_ps(v1y, v2y), jv);
@@ -840,18 +1067,24 @@ JPH_INLINE float32x4_t PlayForgeLoadF16x4(const float16_t *inPtr)
 	return vcvt_f32_f16(vld1_f16(inPtr));
 }
 
+JPH_INLINE float16_t PlayForgePackIsoArmScalar(float inVal)
+{
+	return float16_t(inVal);
+}
+
 // 4-wide SoA contact batch for isotropic pairs (handles DynDyn, DynStat, StatDyn mixed in the same 4 lanes)
 struct alignas(16) PlayForgeSimdBatch4Iso
 {
 	uint32 bodyIdx1[4];
 	uint32 bodyIdx2[4];
-	uint32 hdrIdx[4];
+	void *cachedPtBase[4];
 	float nx[4], ny[4], nz[4];
 	float t1x[4], t1y[4], t1z[4];
 	float t2x[4], t2y[4], t2z[4];
 	float invM1[4], invM2[4];
 	float invI1[4], invI2[4];
 	float mu[4];
+	uint8 laneNumPoints[4];
 	uint8 dynMask1;
 	uint8 dynMask2;
 	uint8 numPoints;    // max(np[0..3]), 1..4
@@ -891,12 +1124,13 @@ struct alignas(16) PlayForgeSimdBatch4Gen
 {
 	uint32 bodyIdx1[4];
 	uint32 bodyIdx2[4];
-	uint32 hdrIdx[4];
+	void *cachedPtBase[4];
 	float nx[4], ny[4], nz[4];
 	float t1x[4], t1y[4], t1z[4];
 	float t2x[4], t2y[4], t2z[4];
 	float invM1[4], invM2[4];
 	float mu[4];
+	uint8 laneNumPoints[4];
 	uint8 dynMask1;
 	uint8 dynMask2;
 	uint8 numPoints;    // max(np[0..3]), 1..4

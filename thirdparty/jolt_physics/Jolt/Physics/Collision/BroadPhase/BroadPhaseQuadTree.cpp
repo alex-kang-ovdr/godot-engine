@@ -596,6 +596,30 @@ void BroadPhaseQuadTree::FindCollidingPairs(BodyID *ioActiveBodies, int inNumAct
 
 	// Note that we don't take any locks at this point. We know that the tree is not going to be swapped or deleted while finding collision pairs due to the way the jobs are scheduled in the PhysicsSystem::Update.
 
+	// PlayForge v6: When PrepareActiveSap proved all active bodies share mFastSingleObjLayer, skip per-batch QuickSort + upper_bound!
+	if (mFastActiveBpLayer != 0xFFFFFFFFu)
+	{
+		const ObjectLayer object_layer = mFastSingleObjLayer;
+		for (BroadPhaseLayer::Type l = 0; l < mNumLayers; ++l)
+		{
+			const QuadTree &tree = mLayers[l];
+			if (tree.HasBodies() && inObjectVsBroadPhaseLayerFilter.ShouldCollide(object_layer, BroadPhaseLayer(l)))
+			{
+				JPH_PROFILE(tree.GetName());
+				if (uint32(l) == mFastActiveBpLayer)
+				{
+					if (mFastSelfCollides)
+						tree.FindCollidingPairsAllActiveDynamic(bodies, ioActiveBodies, inNumActiveBodies, inSpeculativeContactDistance, ioPairCollector);
+				}
+				else
+				{
+					tree.FindCollidingPairs(bodies, ioActiveBodies, inNumActiveBodies, inSpeculativeContactDistance, ioPairCollector, inObjectLayerPairFilter);
+				}
+			}
+		}
+		return;
+	}
+
 	// Sort bodies on layer
 	const Tracking *tracking = mTracking.data(); // C pointer or else sort is incredibly slow in debug mode
 	QuickSort(ioActiveBodies, ioActiveBodies + inNumActiveBodies, [tracking](BodyID inLHS, BodyID inRHS) { return tracking[inLHS.GetIndex()].mObjectLayer < tracking[inRHS.GetIndex()].mObjectLayer; });
