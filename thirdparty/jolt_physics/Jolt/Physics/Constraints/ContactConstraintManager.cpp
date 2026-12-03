@@ -1947,6 +1947,31 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			world_space_normal.StoreFloat3(&constraint.mWorldSpaceNormal);
 			constraint.mCombinedFriction = settings.mCombinedFriction;
 			constraint.mQuietStaticMask = uint8((quiet1 ? 1u : 0u) | (quiet2 ? 2u : 0u) | (has_f_bias ? 0x40u : 0u));
+			// PlayForge v7-5 (30 FPS stability): Cap extreme dynamic-dynamic mass ratio (> 8:1) at sub-50Hz tickrates
+			// so ultra-heavy bodies (e.g. 500:1 in #49/#50) cannot crush light bodies through zero-thickness meshes
+			// during Gauss-Seidel iterations. Zero effect on normal mass ratios and zero effect at >= 50Hz.
+			if (delta_time > 0.020f && !quiet1 && !quiet2 && body1->IsDynamic() && body2->IsDynamic())
+			{
+				const float raw_im1 = settings.mInvMassScale1 * body1->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
+				const float raw_im2 = settings.mInvMassScale2 * body2->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
+				if (raw_im1 > 0.0f && raw_im2 > 0.0f)
+				{
+					constexpr float cMaxMassRatio = 8.0f;
+					if (raw_im1 > cMaxMassRatio * raw_im2)
+					{
+						const float scale = (cMaxMassRatio * raw_im2) / raw_im1;
+						settings.mInvMassScale1 *= scale;
+						settings.mInvInertiaScale1 *= scale;
+					}
+					else if (raw_im2 > cMaxMassRatio * raw_im1)
+					{
+						const float scale = (cMaxMassRatio * raw_im1) / raw_im2;
+						settings.mInvMassScale2 *= scale;
+						settings.mInvInertiaScale2 *= scale;
+					}
+				}
+			}
+
 			constraint.mInvMass1 = (!quiet1 && body1->GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale1 * body1->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
 			constraint.mInvInertiaScale1 = quiet1 ? 0.0f : settings.mInvInertiaScale1;
 			constraint.mInvMass2 = (!quiet2 && body2->GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale2 * body2->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
@@ -2233,6 +2258,36 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 		constraint.mQuietStaticMask = uint8(((Type1 == EMotionType::Static && inBody1.IsDynamic()) ? 1u : 0u)
 			| ((Type2 == EMotionType::Static && inBody2.IsDynamic()) ? 2u : 0u)
 			| (has_f_bias ? 0x40u : 0u));
+		// Get time step and gravity
+		float delta_time = mUpdateContext->mStepDeltaTime;
+		Vec3 gravity = mUpdateContext->mPhysicsSystem->GetGravity();
+
+		// PlayForge v7-5 (30 FPS stability): Cap extreme dynamic-dynamic mass ratio (> 8:1) at sub-50Hz tickrates
+		if constexpr (Type1 == EMotionType::Dynamic && Type2 == EMotionType::Dynamic)
+		{
+			if (delta_time > 0.020f)
+			{
+				const float raw_im1 = settings.mInvMassScale1 * inBody1.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
+				const float raw_im2 = settings.mInvMassScale2 * inBody2.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
+				if (raw_im1 > 0.0f && raw_im2 > 0.0f)
+				{
+					constexpr float cMaxMassRatio = 8.0f;
+					if (raw_im1 > cMaxMassRatio * raw_im2)
+					{
+						const float scale = (cMaxMassRatio * raw_im2) / raw_im1;
+						settings.mInvMassScale1 *= scale;
+						settings.mInvInertiaScale1 *= scale;
+					}
+					else if (raw_im2 > cMaxMassRatio * raw_im1)
+					{
+						const float scale = (cMaxMassRatio * raw_im1) / raw_im2;
+						settings.mInvMassScale2 *= scale;
+						settings.mInvInertiaScale2 *= scale;
+					}
+				}
+			}
+		}
+
 		constraint.mInvMass1 = (Type1 != EMotionType::Static && inBody1.GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale1 * inBody1.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
 		constraint.mInvInertiaScale1 = (Type1 != EMotionType::Static) ? settings.mInvInertiaScale1 : 0.0f;
 		constraint.mInvMass2 = (Type2 != EMotionType::Static && inBody2.GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale2 * inBody2.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
@@ -2244,10 +2299,6 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 		mUpdateContext->mIslandBuilder->LinkContact(constraint_idx,
 			Type1 == EMotionType::Static ? Body::cInactiveIndex : inBody1.GetIndexInActiveBodiesInternal(),
 			Type2 == EMotionType::Static ? Body::cInactiveIndex : inBody2.GetIndexInActiveBodiesInternal());
-
-		// Get time step and gravity
-		float delta_time = mUpdateContext->mStepDeltaTime;
-		Vec3 gravity = mUpdateContext->mPhysicsSystem->GetGravity();
 
 		// Calculate scaled mass and inertia
 		float inv_m1 = 0.0f, inv_m2 = 0.0f;
@@ -5920,7 +5971,12 @@ static JPH_INLINE bool sSolvePositionFastPoints(
 			if (inv_eff_mass != 0.0f)
 			{
 				const float eff_mass = 1.0f / inv_eff_mass;
-				const float lambda = -eff_mass * inBaumgarte * separation;
+				// PlayForge v7-5: Negative inBaumgarte signals 30Hz Dynamic-vs-Static adaptive recovery
+				// (use stock |inBaumgarte| for normal shallow contacts, boost to 0.55 only on deep sink < -0.04m).
+				const float eff_baumgarte = (inBaumgarte < 0.0f)
+					? ((separation < -0.04f) ? max(-inBaumgarte, 0.55f) : -inBaumgarte)
+					: inBaumgarte;
+				const float lambda = -eff_mass * eff_baumgarte * separation;
 				if constexpr (Dyn1)
 				{
 					body1.SubPositionStep((lambda * inv_m1) * ws_normal);
@@ -6011,7 +6067,12 @@ static JPH_INLINE bool sSolvePositionFastPoints(
 			if (inv_eff_mass != 0.0f)
 			{
 				const float eff_mass = 1.0f / inv_eff_mass;
-				const float lambda = -eff_mass * inBaumgarte * separation;
+				// PlayForge v7-5: Negative inBaumgarte signals 30Hz Dynamic-vs-Static adaptive recovery
+				// (use stock |inBaumgarte| for normal shallow contacts, boost to 0.55 only on deep sink < -0.04m).
+				const float eff_baumgarte = (inBaumgarte < 0.0f)
+					? ((separation < -0.04f) ? max(-inBaumgarte, 0.55f) : -inBaumgarte)
+					: inBaumgarte;
+				const float lambda = -eff_mass * eff_baumgarte * separation;
 				if constexpr (Dyn1)
 				{
 					body1.SubPositionStep((lambda * inv_m1) * ws_normal);
@@ -6059,6 +6120,9 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 	const float pen_slop = mPhysicsSettings.mPenetrationSlop;
 	const float max_pen = mPhysicsSettings.mMaxPenetrationDistance;
 	const float baumgarte = mPhysicsSettings.mBaumgarte;
+	// PlayForge v7-5 (30 FPS stability): Pass negated baumgarte for Dynamic-vs-Static at sub-50Hz tickrates
+	// so shallow contacts keep exact stock baumgarte (0.2) while deep sink (separation < -0.04m) recovers at 0.55.
+	const float baumgarte_static = (mUpdateContext != nullptr && mUpdateContext->mStepDeltaTime > 0.020f) ? -baumgarte : baumgarte;
 
 	// Packed path (when Stage 6E packed constraints during WarmStart)
 	if ((inConstraintIdxBegin[0] & cPackedConstraintFlag) != 0)
@@ -6097,10 +6161,10 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 						break;
 					case 1:
 					case 3:
-						any_impulse_applied |= sSolvePositionFastPoints<true, false, true>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, iso1, 0.0f, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+						any_impulse_applied |= sSolvePositionFastPoints<true, false, true>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, iso1, 0.0f, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte_static);
 						break;
 					default:
-						any_impulse_applied |= sSolvePositionFastPoints<false, true, true>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, 0.0f, iso2, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+						any_impulse_applied |= sSolvePositionFastPoints<false, true, true>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, 0.0f, iso2, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte_static);
 						break;
 					}
 				}
@@ -6113,10 +6177,10 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 						break;
 					case 1:
 					case 3:
-						any_impulse_applied |= sSolvePositionFastPoints<true, false, false>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+						any_impulse_applied |= sSolvePositionFastPoints<true, false, false>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte_static);
 						break;
 					default:
-						any_impulse_applied |= sSolvePositionFastPoints<false, true, false>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte);
+						any_impulse_applied |= sSolvePositionFastPoints<false, true, false>(*pos_hdr.mBody1, *pos_hdr.mBody2, hdr.mInvMass1, pos_hdr.mInvInertiaScale1, hdr.mInvMass2, pos_hdr.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, hdr.mNumPoints, &pp[0].mLocalPos1, &pp[0].mLocalPos2, sizeof(SolverPosPoint), pen_slop, max_pen, baumgarte_static);
 						break;
 					}
 				}
@@ -6200,14 +6264,14 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 					}
 					else
 					{
-						any_impulse_applied |= sSolvePositionFastPoints<true, false, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, iso1, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+						any_impulse_applied |= sSolvePositionFastPoints<true, false, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, iso1, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte_static);
 					}
 				}
 				else if (dyn2)
 				{
 					const uint32 b2i = body2.GetIndexInActiveBodiesInternal();
 					const float iso2 = (use_sb && b2i != Body::cInactiveIndex) ? (sb_all[b2i].mIsoInvI * constraint.mInvInertiaScale2) : 0.0f;
-					any_impulse_applied |= sSolvePositionFastPoints<false, true, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, iso2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+					any_impulse_applied |= sSolvePositionFastPoints<false, true, true>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, iso2, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte_static);
 				}
 			}
 			else if (dyn1)
@@ -6215,11 +6279,11 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 				if (dyn2)
 					any_impulse_applied |= sSolvePositionFastPoints<true, true, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
 				else
-					any_impulse_applied |= sSolvePositionFastPoints<true, false, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+					any_impulse_applied |= sSolvePositionFastPoints<true, false, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte_static);
 			}
 			else if (dyn2)
 			{
-				any_impulse_applied |= sSolvePositionFastPoints<false, true, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte);
+				any_impulse_applied |= sSolvePositionFastPoints<false, true, false>(body1, body2, constraint.mInvMass1, constraint.mInvInertiaScale1, constraint.mInvMass2, constraint.mInvInertiaScale2, 0.0f, 0.0f, ws_normal, np, lp1, lp2, sizeof(Float3), pen_slop, max_pen, baumgarte_static);
 			}
 			continue;
 		}
