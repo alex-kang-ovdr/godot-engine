@@ -405,6 +405,11 @@ public:
 	/// @param inUpdateMassProperties When true, the mass and inertia tensor is recalculated
 	void					SetShapeInternal(const Shape *inShape, bool inUpdateMassProperties);
 
+	/// PlayForge v7-2: Zero-deref cached shape metadata stored in Body's trailing padding (zero size increase)
+	void					CacheShapeMetadataInternal(const Shape *inShape);
+	inline EShapeSubType	GetCachedShapeSubType() const									{ return mCachedShapeSubType; }
+	inline bool				IsCachedMeshShape() const										{ return mCachedIsMeshShape != 0; }
+
 	// TSAN detects a race between BodyManager::AddBodyToActiveBodies coming from PhysicsSystem::ProcessBodyPair and Body::GetIndexInActiveBodiesInternal coming from PhysicsSystem::ProcessBodyPair.
 	// When PhysicsSystem::ProcessBodyPair activates a body, it updates mIndexInActiveBodies and then updates BodyManager::mNumActiveBodies with release semantics. PhysicsSystem::ProcessBodyPair will
 	// then finish its loop of active bodies and at the end of the loop it will read BodyManager::mNumActiveBodies with acquire semantics to see if any bodies were activated during the loop.
@@ -474,8 +479,10 @@ private:
 	BroadPhaseLayer			mBroadPhaseLayer;												///< The broad phase layer this body belongs to
 	EMotionType				mMotionType;													///< Type of motion (static, dynamic or kinematic)
 	atomic<uint8>			mFlags = 0;														///< See EFlags for possible flags
+	EShapeSubType			mCachedShapeSubType = EShapeSubType::Empty;						///< PlayForge v7-2: Cached mShape->GetSubType() in trailing padding
+	uint8					mCachedIsMeshShape = 0;											///< PlayForge v7-2: 1 if unwrapped inner shape is EShapeSubType::Mesh
 
-	// 122 bytes up to here (64-bit mode, single precision, 16-bit ObjectLayer)
+	// 124 bytes up to here (64-bit mode, single precision, 16-bit ObjectLayer; sizeof(Body) stays 128)
 };
 
 static_assert(sizeof(void *) != 8 || JPH_RVECTOR_ALIGNMENT < 16 || sizeof(Body) == JPH_IF_SINGLE_PRECISION_ELSE(128, 160), "Body size is incorrect");

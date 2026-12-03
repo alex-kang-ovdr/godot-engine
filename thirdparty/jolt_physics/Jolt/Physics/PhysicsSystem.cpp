@@ -1125,7 +1125,14 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 					if (queue.mReadIdx.compare_exchange_strong(pair_idx, pair_idx + batch))
 					{
 						for (uint32 k = 0; k < batch; ++k)
+						{
+							if (k + 2u < batch)
+							{
+								PlayForgePrefetch(&mBodyManager.GetBody(local_pairs[k + 2u].mBodyA));
+								PlayForgePrefetch(&mBodyManager.GetBody(local_pairs[k + 2u].mBodyB));
+							}
 							ProcessBodyPair(contact_allocator, local_pairs[k]);
+						}
 						break;
 					}
 				}
@@ -1697,31 +1704,52 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 	const int pf_s11 = g_playforge_stage11_flags.load(std::memory_order_relaxed);
 	if (!(body1->IsSensor() || body2->IsSensor()))
 	{
-		const Shape *raw_s1 = body1->GetShape();
-		const Shape *raw_s2 = body2->GetShape();
-		const EShapeSubType raw_st1 = raw_s1->GetSubType();
-		const EShapeSubType raw_st2 = raw_s2->GetSubType();
+		// PlayForge v7-2: Read cached shape subtype directly from Body padding (zero cold Shape dereferences on Box/Sphere/Capsule cache hits!)
+		const EShapeSubType raw_st1 = body1->GetCachedShapeSubType();
+		const EShapeSubType raw_st2 = body2->GetCachedShapeSubType();
 		if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0
 			&& raw_st1 == EShapeSubType::Box
 			&& raw_st2 == EShapeSubType::Box)
 		{
 			// Stage 9B-2 / Stage 10A-2: When conservative separation margin + persistent manifolds are active (stage10 bit 1),
 			// only bypass cache probe on very fast free-falling pairs (> 2 m/s), so settling/separating pairs get 15ns margin hits!
-			const Vec3 dv = body1->GetLinearVelocity() - body2->GetLinearVelocity();
-			const Vec3 dw = body1->GetAngularVelocity() - body2->GetAngularVelocity();
+			const MotionProperties *mp1 = body1->GetMotionPropertiesUnchecked();
+			const MotionProperties *mp2 = body2->GetMotionPropertiesUnchecked();
+			const Vec3 v1 = mp1 != nullptr ? mp1->GetLinearVelocity() : Vec3::sZero();
+			const Vec3 v2 = mp2 != nullptr ? mp2->GetLinearVelocity() : Vec3::sZero();
+			const Vec3 dv = v1 - v2;
 			if ((pf_s10 & 2) != 0)
 			{
-				if (dv.LengthSq() > 4.0f || dw.LengthSq() > 64.0f)
+				if (dv.LengthSq() > 4.0f)
+				{
 					skip_cache_probe = true;
+				}
+				else
+				{
+					const Vec3 w1 = mp1 != nullptr ? mp1->GetAngularVelocity() : Vec3::sZero();
+					const Vec3 w2 = mp2 != nullptr ? mp2->GetAngularVelocity() : Vec3::sZero();
+					if ((w1 - w2).LengthSq() > 64.0f)
+						skip_cache_probe = true;
+				}
 			}
-			else if (dv.LengthSq() > 0.09f || dw.LengthSq() > 16.0f)
+			else
 			{
-				skip_cache_probe = true;
+				const Vec3 w1 = mp1 != nullptr ? mp1->GetAngularVelocity() : Vec3::sZero();
+				const Vec3 w2 = mp2 != nullptr ? mp2->GetAngularVelocity() : Vec3::sZero();
+				if (dv.LengthSq() > 0.09f || (w1 - w2).LengthSq() > 16.0f)
+					skip_cache_probe = true;
 			}
 		}
 		else if ((pf_s11 & 2) != 0
 			&& (raw_st1 == EShapeSubType::ConvexHull || raw_st2 == EShapeSubType::ConvexHull))
 		{
+			const uint8_t passthrough_sub = g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed);
+			const Shape *raw_s1 = body1->GetShape();
+			const Shape *raw_s2 = body2->GetShape();
+			while (raw_s1->GetType() == EShapeType::Decorated && uint8_t(raw_s1->GetSubType()) == passthrough_sub)
+				raw_s1 = static_cast<const DecoratedShape *>(raw_s1)->GetInnerShape();
+			while (raw_s2->GetType() == EShapeType::Decorated && uint8_t(raw_s2->GetSubType()) == passthrough_sub)
+				raw_s2 = static_cast<const DecoratedShape *>(raw_s2)->GetInnerShape();
 			// Stage 11B: Pre-cache O(1) conservative bounding-sphere (3ns) & tight enclosing-capsule (12ns) reject!
 			// Skips 79ns LockFreeHashMap::Find + Mat44 + OrientedBox on wide misses while preserving 100% of cache & GSK warm-start on close pairs.
 			const float max_sep = mPhysicsSettings.mSpeculativeContactDistance;
