@@ -149,7 +149,7 @@ private:
 
 	hkRefPtr<hknpShape> buildShape(const pbShape* pPbShape);
 	hknpMaterialId getOrCreateMaterial(float friction, float restitution);
-	void runTaskGraph(struct hknpTaskGraph& taskGraph);
+	void runTaskGraph(struct hknpTaskGraph& taskGraph, int activeWorkers);
 
 	int mThreadCount;
 	std::string mName;

@@ -162,6 +162,9 @@ public:
 	static int				sCollideConvexHullVsBoxDirect(const ConvexHullShape *inHull, const class BoxShape *inBox, Mat44Arg inHullTransform, Mat44Arg inBoxTransform, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, class ContactManifold &outManifold, float *outSepMargin = nullptr);
 	static int				sCollideConvexHullVsSphereDirect(const ConvexHullShape *inHull, const class SphereShape *inSphere, QuatArg inHullRot, Vec3Arg inDeltaPos, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, RVec3Arg inBaseOffset, class ContactManifold &outManifold, float *outSepMargin = nullptr);
 	static int				sCollideConvexHullVsCapsuleDirect(const ConvexHullShape *inHull, const class CapsuleShape *inCapsule, QuatArg inHullRot, QuatArg inCapRot, Vec3Arg inDeltaPos, bool inSwap, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, float inManifoldTolerance, RVec3Arg inBaseOffset, class ContactManifold &outManifold, float *outSepMargin = nullptr);
+	// Direct stackless ConvexHull vs Triangle collider (AVX2/NEON SoA plane SAT + zero-vtable GJK + out-of-line EPA).
+	// Returns 0 = separated, 1 = hit (outputs filled), -1 = fallback to generic path.
+	static int				sCollideConvexHullVsTriangleDirect(const ConvexHullShape *inHull, Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, Vec3Arg inTriNormal, bool inBackFacing, float inMaxSeparationDistance, float inCollisionTolerance, float inPenetrationTolerance, Vec3 &ioPenetrationAxis, Vec3 &outPoint1, Vec3 &outPoint2, float &outUsedMaxSep);
 
 #ifdef JPH_DEBUG_RENDERER
 	/// Draw the outlines of the faces of the convex hull when drawing the shape

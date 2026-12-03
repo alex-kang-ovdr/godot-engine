@@ -483,6 +483,11 @@ pbHavok2025World::pbHavok2025World(int threadCount)
 	info.m_enableTracing = false;
 
 	mpWorld = hk::makeRef<hknpWorld>(info);
+	if (hknpMaterialLibrary* matLib = mpWorld->accessMaterialLibrary())
+	{
+		if (matLib->getCapacity() < 4096)
+			matLib->setCapacity(4096);
+	}
 
 	// Configure 5-layer Team Collision Profile filter (0=Default, 1=Red, 2=Green, 3=Blue, 4=NoCollision)
 	hkRefPtr<hknpGroupCollisionFilter> filter = hk::makeRef<hknpGroupCollisionFilter>();
@@ -944,14 +949,22 @@ void pbHavok2025World::castRay(pbWorldRayCastResult& out, const pbVector& p, con
 	}
 }
 
-void pbHavok2025World::runTaskGraph(hknpTaskGraph& taskGraph)
+void pbHavok2025World::runTaskGraph(hknpTaskGraph& taskGraph, int activeWorkers)
 {
 	hkTaskQueue::Handle finalHandle = taskGraph.submitToTaskQueue(*mTaskQueue);
-	for (auto& w : mWorkers)
-		w->processTasks(finalHandle);
-	mTaskQueue->processUntilFinished(finalHandle);
-	for (auto& w : mWorkers)
-		w->waitUntilFinished();
+	const int nWake = std::min(activeWorkers, static_cast<int>(mWorkers.size()));
+	if (nWake > 0)
+	{
+		for (int i = 0; i < nWake; ++i)
+			mWorkers[i]->processTasks(finalHandle);
+		mTaskQueue->processUntilFinished(finalHandle);
+		for (int i = 0; i < nWake; ++i)
+			mWorkers[i]->waitUntilFinished();
+	}
+	else
+	{
+		mTaskQueue->processUntilFinished(finalHandle);
+	}
 	taskGraph.freeTaskQueueHandles(*mTaskQueue);
 }
 
@@ -1018,15 +1031,30 @@ void pbHavok2025World::step(float dt)
 	}
 	else
 	{
+		// Dynamically cap active workers by body count so small/medium scenes avoid semaphore wakeup overhead
+		const uint32_t nb = mpWorld->getNumBodies();
+		const int maxW = static_cast<int>(mWorkers.size());
+		int activeWorkers = maxW;
+#ifdef __ANDROID__
+		if (nb < 256u) activeWorkers = 0;
+		else if (nb < 1500u) activeWorkers = std::min(maxW, 1);
+		else activeWorkers = std::min(maxW, 3);
+#else
+		if (nb < 128u) activeWorkers = 0;
+		else if (nb < 600u) activeWorkers = std::min(maxW, 3);
+		else if (nb < 2000u) activeWorkers = std::min(maxW, 7);
+#endif
+		stepInput.m_maxNumThreads = activeWorkers + 1;
+
 		{
 			hknpTaskGraph graph;
 			mpWorld->generateCollideTasks(stepInput, graph);
-			runTaskGraph(graph);
+			runTaskGraph(graph, activeWorkers);
 		}
 		{
 			hknpTaskGraph graph;
 			mpWorld->generateSolveTasks(graph);
-			runTaskGraph(graph);
+			runTaskGraph(graph, activeWorkers);
 		}
 	}
 }

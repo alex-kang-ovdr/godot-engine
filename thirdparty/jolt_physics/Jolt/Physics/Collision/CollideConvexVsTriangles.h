@@ -12,6 +12,7 @@
 JPH_NAMESPACE_BEGIN
 
 class CollideShapeSettings;
+class ConvexHullShape;
 
 /// Collision detection helper that collides a convex object vs one or more triangles
 class JPH_EXPORT CollideConvexVsTriangles
@@ -36,6 +37,8 @@ public:
 	void							Collide(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, const SubShapeID &inSubShapeID2);
 
 protected:
+	void							EmitHit(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, Vec3Arg inTriNormal, bool inBackFacing, uint8 inActiveEdges, const SubShapeID &inSubShapeID2, Vec3Arg inPoint1, Vec3Arg inPoint2, Vec3Arg inPenetrationAxis, float inPenetrationDepth, float inMaxSep);
+
 	const CollideShapeSettings &	mCollideShapeSettings;					///< Settings for this collision operation
 	CollideShapeCollector &			mCollector;								///< The collector that will receive the results
 	const ConvexShape *				mShape1;								///< The shape that we're colliding with
@@ -45,8 +48,16 @@ protected:
 	Mat44							mTransform2To1;							///< Transform that takes a point in space of the colliding shape to the shape we're colliding with
 	AABox							mBoundsOf1;								///< Bounds of the colliding shape in local space
 	AABox							mBoundsOf1InSpaceOf2;					///< Bounds of the colliding shape in space of shape we're colliding with
+	Vec3							mBoundsCenter1;							///< Cached center of mBoundsOf1
+	Vec3							mBoundsExtent1;							///< Cached half-extent of mBoundsOf1
 	SubShapeID						mSubShapeID1;							///< Sub shape ID of colliding shape
 	float							mScaleSign2;							///< Sign of the scale of object 2, -1 if object is inside out, 1 if not
+	bool							mIsUnscaled2 = false;					///< True when mScale2 == (1,1,1)
+	bool							mUseStage10d = false;					///< Cached Stage 10D flag
+	const ConvexHullShape *			mDirectHull1 = nullptr;					///< Non-null when unscaled ConvexHullShape direct SoA path is eligible
+	bool							mHasCachedFace = false;					///< Coplanar supporting-face cache valid
+	Vec3							mCachedFaceAxis = Vec3::sZero();		///< Unit local axis for cached supporting face
+	Shape::SupportingFace			mCachedFace;							///< Cached world-space supporting face of shape 1
 	ConvexShape::SupportBuffer		mBufferExCvxRadius;						///< Buffer that holds the support function data excluding convex radius
 	ConvexShape::SupportBuffer		mBufferIncCvxRadius;					///< Buffer that holds the support function data including convex radius
 	const ConvexShape::Support *	mShape1ExCvxRadius = nullptr;			///< Actual support function object excluding convex radius

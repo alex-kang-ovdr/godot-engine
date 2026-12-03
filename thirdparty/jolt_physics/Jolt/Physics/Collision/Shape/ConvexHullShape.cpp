@@ -2987,4 +2987,100 @@ int ConvexHullShape::sCollideConvexHullVsCapsuleDirect(const ConvexHullShape *in
 	return 1;
 }
 
+static PLAYFORGE_NOINLINE bool sRunDirectHullTriangleEPA(
+	EPAPenetrationDepth &ioPenDepth,
+	const DirectHullSoASupport &inHullIncl,
+	const TriangleConvexSupport &inTriangle,
+	float inMaxSep,
+	float inPenetrationTolerance,
+	Vec3 &ioPenetrationAxis,
+	Vec3 &outPoint1,
+	Vec3 &outPoint2)
+{
+	const AddConvexRadius<DirectHullSoASupport> h_add(inHullIncl, inMaxSep);
+	return ioPenDepth.GetPenetrationDepthStepEPA(h_add, inTriangle, inPenetrationTolerance, ioPenetrationAxis, outPoint1, outPoint2);
+}
+
+int ConvexHullShape::sCollideConvexHullVsTriangleDirect(
+	const ConvexHullShape *inHull,
+	Vec3Arg inV0,
+	Vec3Arg inV1,
+	Vec3Arg inV2,
+	Vec3Arg inTriNormal,
+	bool inBackFacing,
+	float inMaxSeparationDistance,
+	float inCollisionTolerance,
+	float inPenetrationTolerance,
+	Vec3 &ioPenetrationAxis,
+	Vec3 &outPoint1,
+	Vec3 &outPoint2,
+	float &outUsedMaxSep)
+{
+	if (inHull->mPointsSoaX.empty())
+		return -1;
+
+	const bool has_cr = inHull->mConvexRadius > 0.0f && !inHull->mShrunkSoaX.empty();
+	const float *ex_x = has_cr ? inHull->mShrunkSoaX.data() : inHull->mPointsSoaX.data();
+	const float *ex_y = has_cr ? inHull->mShrunkSoaY.data() : inHull->mPointsSoaY.data();
+	const float *ex_z = has_cr ? inHull->mShrunkSoaZ.data() : inHull->mPointsSoaZ.data();
+	const uint ex_cnt = has_cr ? uint(inHull->mShrunkSoaX.size()) : uint(inHull->mPointsSoaX.size());
+	const float cvx_r = has_cr ? inHull->mConvexRadius : 0.0f;
+
+	// Exact ConvexHull vs Triangle-plane SAT early-out via AVX2/NEON SoA max-dot (skips GJK/EPA completely when separated by triangle plane)
+	const float n_len_sq = inTriNormal.LengthSq();
+	if (n_len_sq > 1.0e-12f)
+	{
+		const float d_tri = inTriNormal.Dot(inV0);
+		const float thresh = cvx_r + inMaxSeparationDistance;
+		if (!inBackFacing)
+		{
+			const float max_neg = sMaxDotSoA(ex_x, ex_y, ex_z, ex_cnt, -inTriNormal);
+			const float gap = (-max_neg) - d_tri;
+			if (gap > 0.0f && gap * gap > thresh * thresh * n_len_sq)
+				return 0;
+		}
+		else
+		{
+			const float max_pos = sMaxDotSoA(ex_x, ex_y, ex_z, ex_cnt, inTriNormal);
+			const float gap = d_tri - max_pos;
+			if (gap > 0.0f && gap * gap > thresh * thresh * n_len_sq)
+				return 0;
+		}
+	}
+
+	const DirectHullSoASupport hull_ex { ex_x, ex_y, ex_z, ex_cnt };
+	const TriangleConvexSupport triangle(inV0, inV1, inV2);
+
+	ioPenetrationAxis = -inTriNormal;
+	EPAPenetrationDepth pen_depth;
+	const EPAPenetrationDepth::EStatus status = pen_depth.GetPenetrationDepthStepGJK(
+		hull_ex,
+		cvx_r + inMaxSeparationDistance,
+		triangle,
+		0.0f,
+		inCollisionTolerance,
+		ioPenetrationAxis,
+		outPoint1,
+		outPoint2);
+
+	if (status == EPAPenetrationDepth::EStatus::NotColliding)
+		return 0;
+
+	outUsedMaxSep = inMaxSeparationDistance;
+	if (status == EPAPenetrationDepth::EStatus::Indeterminate)
+	{
+		outUsedMaxSep = min(inMaxSeparationDistance, 1.0f);
+		const DirectHullSoASupport hull_inc {
+			inHull->mPointsSoaX.data(),
+			inHull->mPointsSoaY.data(),
+			inHull->mPointsSoaZ.data(),
+			uint(inHull->mPointsSoaX.size())
+		};
+		if (!sRunDirectHullTriangleEPA(pen_depth, hull_inc, triangle, outUsedMaxSep, inPenetrationTolerance, ioPenetrationAxis, outPoint1, outPoint2))
+			return 0;
+	}
+
+	return 1;
+}
+
 JPH_NAMESPACE_END
