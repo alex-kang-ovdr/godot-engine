@@ -3456,7 +3456,27 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
 
 				// Do narrow phase collision check
 				RShapeCast relative_cast(mShapeCast.mShape, mShapeCast.mScale, mShapeCast.mCenterOfMassStart, direction, mShapeCast.mShapeWorldBounds);
-				body2.GetTransformedShape().CastShape(relative_cast, mShapeCastSettings, mShapeCast.mCenterOfMassStart.GetTranslation(), mCollector, mShapeFilter.GetFilter());
+				if (body2.IsRigidBody())
+				{
+					// PlayForge v7-11: Avoid atomic Shape RefConst add/release contention across threads & unwrap pass-through decorators
+					const Shape *s2 = body2.GetShape();
+					const uint8_t passthrough_sub = g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed);
+					if (passthrough_sub != 0xFF && s2->GetType() == EShapeType::Decorated && uint8_t(s2->GetSubType()) == passthrough_sub)
+						s2 = static_cast<const DecoratedShape *>(s2)->GetInnerShape();
+					const RVec3 base_offset = mShapeCast.mCenterOfMassStart.GetTranslation();
+					TransformedShape body2_ctx(body2.GetCenterOfMassPosition(), body2.GetRotation(), nullptr, body2.GetID());
+					mCollector.SetContext(&body2_ctx);
+					const ShapeFilter &sf = mShapeFilter.GetFilter();
+					sf.mBodyID2 = body2.GetID();
+					ShapeCast local_cast(relative_cast.PostTranslated(-base_offset));
+					Mat44 com2 = body2.GetCenterOfMassTransform().PostTranslated(-base_offset).ToMat44();
+					SubShapeIDCreator sub_id1, sub_id2;
+					CollisionDispatch::sCastShapeVsShapeWorldSpace(local_cast, mShapeCastSettings, s2, Vec3::sOne(), sf, com2, sub_id1, sub_id2, mCollector);
+				}
+				else
+				{
+					body2.GetTransformedShape().CastShape(relative_cast, mShapeCastSettings, mShapeCast.mCenterOfMassStart.GetTranslation(), mCollector, mShapeFilter.GetFilter());
+				}
 
 				// Update early out fraction based on narrow phase collector
 				if (!mCollector.mRejectAll)
@@ -3483,7 +3503,11 @@ void PhysicsSystem::JobFindCCDContacts(const PhysicsUpdateContext *ioContext, Ph
 	#endif
 
 		// Check if we collide with any other body. Note that we use the non-locking interface as we know the broadphase cannot be modified at this point.
-		RShapeCast shape_cast(body.GetShape(), Vec3::sOne(), body.GetCenterOfMassTransform(), ccd_body.mDeltaPosition);
+		const Shape *ccd_shape1 = body.GetShape();
+		const uint8_t passthrough_sub = g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed);
+		if (passthrough_sub != 0xFF && ccd_shape1->GetType() == EShapeType::Decorated && uint8_t(ccd_shape1->GetSubType()) == passthrough_sub)
+			ccd_shape1 = static_cast<const DecoratedShape *>(ccd_shape1)->GetInnerShape();
+		RShapeCast shape_cast(ccd_shape1, Vec3::sOne(), body.GetCenterOfMassTransform(), ccd_body.mDeltaPosition);
 		CCDBroadPhaseCollector bp_collector(ccd_body, body, shape_cast, settings, shape_filter, np_collector, mBodyManager, ioStep, ioContext->mStepDeltaTime);
 		mBroadPhase->CastAABoxNoLock({ shape_cast.mShapeWorldBounds, shape_cast.mDirection }, bp_collector, broadphase_layer_filter, object_layer_filter);
 

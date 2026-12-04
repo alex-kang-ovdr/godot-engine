@@ -26,6 +26,7 @@
 #include <Physics/Physics/Dynamics/Constraint/hknpConstraint.h>
 #include <Physics/Physics/Dynamics/Constraint/hknpConstraintCinfo.h>
 #include <Physics/Physics/Dynamics/Constraint/Data/BallAndSocket/hknpBallAndSocketConstraintData.h>
+#include <Physics/Physics/Dynamics/Constraint/Data/Hinge/hknpHingeConstraintData.h>
 #include <Physics/Physics/Dynamics/Material/hknpMaterial.h>
 #include <Physics/Physics/Dynamics/Material/hknpMaterialLibrary.h>
 #include <Physics/Physics/Dynamics/World/hknpWorld.h>
@@ -667,6 +668,8 @@ public:
     struct SpaceEntry {
         bool active = true;
         bool broadphase_dirty = true;
+        float default_gravity = 9.8f;
+        GdVector3 default_gravity_vec{0.0f, -1.0f, 0.0f};
         hkVector4 gravity{0.0f, -9.8f, 0.0f};
         std::unique_ptr<hkDynamicBlockStreamAllocator> block_allocator;
         hkRefPtr<hknpWorld> world;
@@ -973,25 +976,63 @@ public:
             }
             g_api.variant_destroy(&vf);
             if (faces.size() >= 3) {
+                // Weld identical vertex positions so hknpMeshShape can merge coplanar quads
+                // and flag interior edges (exact parity with indexed pbMeshShape in PhysicsTests),
+                // and swizzle (v0,v1,v2) -> (v2,v1,v0) to convert Godot CW front faces to Havok CCW
+                // (exact parity with JoltConcavePolygonShape3D::_build()).
+                struct VertKey {
+                    uint32_t x, y, z;
+                    bool operator==(const VertKey& o) const { return x == o.x && y == o.y && z == o.z; }
+                };
+                struct VertKeyHash {
+                    size_t operator()(const VertKey& k) const {
+                        uint64_t h = (static_cast<uint64_t>(k.x) * 73856093ull) ^
+                                     (static_cast<uint64_t>(k.y) * 19349663ull) ^
+                                     (static_cast<uint64_t>(k.z) * 83492791ull);
+                        return static_cast<size_t>(h ^ (h >> 33));
+                    }
+                };
+                auto float_bits = [](float f) -> uint32_t {
+                    if (f == 0.0f) f = 0.0f; // normalize -0.0f to +0.0f
+                    uint32_t u = 0;
+                    std::memcpy(&u, &f, sizeof(uint32_t));
+                    return u;
+                };
                 const size_t nVerts = faces.size();
-                std::vector<hkFloat3> verts(nVerts);
-                for (size_t i = 0; i < nVerts; ++i) {
-                    verts[i] = hkFloat3(faces[i].x, faces[i].y, faces[i].z);
-                }
+                std::vector<hkFloat3> verts;
+                verts.reserve(nVerts / 2);
+                std::unordered_map<VertKey, hkUint32, VertKeyHash> vert_map;
+                vert_map.reserve(nVerts / 2);
+                auto intern_vert = [&](const GdVector3& v) -> hkUint32 {
+                    VertKey key{float_bits(v.x), float_bits(v.y), float_bits(v.z)};
+                    auto vit = vert_map.find(key);
+                    if (vit != vert_map.end()) return vit->second;
+                    hkUint32 idx = static_cast<hkUint32>(verts.size());
+                    verts.emplace_back(v.x, v.y, v.z);
+                    vert_map.emplace(key, idx);
+                    return idx;
+                };
                 std::vector<hkUint3> tris;
                 tris.reserve(nVerts / 3);
                 for (size_t i = 0; i + 2 < nVerts; i += 3) {
-                    tris.emplace_back(static_cast<hkUint32>(i), static_cast<hkUint32>(i + 1), static_cast<hkUint32>(i + 2));
+                    hkUint32 i0 = intern_vert(faces[i + 0]);
+                    hkUint32 i1 = intern_vert(faces[i + 1]);
+                    hkUint32 i2 = intern_vert(faces[i + 2]);
+                    if (i0 != i1 && i1 != i2 && i2 != i0) {
+                        tris.emplace_back(i2, i1, i0);
+                    }
                 }
-                hknpMeshShapeCinfo mc;
-                mc.m_vertices = hkStridedArrayView<const hkFloat3>(verts.data(), static_cast<int>(verts.size()), sizeof(hkFloat3));
-                mc.m_triangles = hkStridedArrayView<const hkUint3>(tris.data(), static_cast<int>(tris.size()), sizeof(hkUint3));
-                mc.m_mergeCoplanarTriangles = true;
-                mc.m_flagInteriorTriangles = true;
-                mc.m_removeDegenerateTriangles = true;
-                hkRefPtr<hknpShape> mesh = hknpShape::makeMesh(mc);
-                if (mesh) {
-                    s.hk_shape = mesh;
+                if (!tris.empty()) {
+                    hknpMeshShapeCinfo mc;
+                    mc.m_vertices = hkStridedArrayView<const hkFloat3>(verts.data(), static_cast<int>(verts.size()), sizeof(hkFloat3));
+                    mc.m_triangles = hkStridedArrayView<const hkUint3>(tris.data(), static_cast<int>(tris.size()), sizeof(hkUint3));
+                    mc.m_mergeCoplanarTriangles = true;
+                    mc.m_flagInteriorTriangles = true;
+                    mc.m_removeDegenerateTriangles = true;
+                    hkRefPtr<hknpShape> mesh = hknpShape::makeMesh(mc);
+                    if (mesh) {
+                        s.hk_shape = mesh;
+                    }
                 }
             }
         } else if (s.type == SHAPE_WORLD_BOUNDARY) {
@@ -1062,13 +1103,34 @@ public:
 
     void area_set_param(uint64_t area_rid, int64_t param, const GdVariant* value) {
         auto it = m_areas.find(area_rid);
-        if (it == m_areas.end()) return;
-        if (param == AREA_PARAM_GRAVITY) {
-            it->second.gravity = static_cast<float>(variant_to_double(value));
-            sync_area_gravity(it->second);
-        } else if (param == AREA_PARAM_GRAVITY_VECTOR) {
-            it->second.gravity_vec = variant_to_vec3(value);
-            sync_area_gravity(it->second);
+        if (it != m_areas.end()) {
+            if (param == AREA_PARAM_GRAVITY) {
+                it->second.gravity = static_cast<float>(variant_to_double(value));
+                sync_area_gravity(it->second);
+            } else if (param == AREA_PARAM_GRAVITY_VECTOR) {
+                it->second.gravity_vec = variant_to_vec3(value);
+                sync_area_gravity(it->second);
+            }
+            return;
+        }
+        // Godot addresses a space's default area by passing space_rid directly to area_set_param.
+        auto sit = m_spaces.find(area_rid);
+        if (sit != m_spaces.end()) {
+            SpaceEntry& sp = *sit->second;
+            if (param == AREA_PARAM_GRAVITY) {
+                sp.default_gravity = static_cast<float>(variant_to_double(value));
+            } else if (param == AREA_PARAM_GRAVITY_VECTOR) {
+                sp.default_gravity_vec = variant_to_vec3(value);
+            } else {
+                return;
+            }
+            hkVector4 g(sp.default_gravity_vec.x * sp.default_gravity,
+                        sp.default_gravity_vec.y * sp.default_gravity,
+                        sp.default_gravity_vec.z * sp.default_gravity);
+            sp.gravity = g;
+            if (sp.world) {
+                sp.world->setGravity(g);
+            }
         }
     }
 
@@ -1649,6 +1711,103 @@ public:
         }
     }
 
+    void joint_make_hinge(uint64_t joint_rid, uint64_t body_a, const GdTransform3D& hinge_a, uint64_t body_b, const GdTransform3D& hinge_b) {
+        auto jit = m_joints.find(joint_rid);
+        if (jit == m_joints.end()) return;
+        joint_clear(joint_rid);
+
+        auto ba = m_bodies.find(body_a);
+        auto bb = m_bodies.find(body_b);
+        if (ba == m_bodies.end() || bb == m_bodies.end()) return;
+        if (!ba->second.in_world || !bb->second.in_world) return;
+        if (ba->second.space_rid == 0 || ba->second.space_rid != bb->second.space_rid) return;
+
+        auto sit = m_spaces.find(ba->second.space_rid);
+        if (sit == m_spaces.end() || !sit->second->world) return;
+        hknpWorld* world = sit->second->world;
+
+        // Godot hinge axis is local Basis column 2 (AXIS_Z)
+        hkVector4 axisA(hinge_a.basis.rows[0].z, hinge_a.basis.rows[1].z, hinge_a.basis.rows[2].z);
+        hkVector4 axisB(hinge_b.basis.rows[0].z, hinge_b.basis.rows[1].z, hinge_b.basis.rows[2].z);
+        if (axisA.lengthSquared<3>().getReal() < 1e-8f) axisA.set(0.0f, 0.0f, 1.0f);
+        else axisA.normalize<3>();
+        if (axisB.lengthSquared<3>().getReal() < 1e-8f) axisB.set(0.0f, 0.0f, 1.0f);
+        else axisB.normalize<3>();
+
+        hkRefPtr<hknpHingeConstraintData> data = hk::makeRef<hknpHingeConstraintData>();
+        data->setInBodySpace(
+            hkVector4(hinge_a.origin.x, hinge_a.origin.y, hinge_a.origin.z),
+            hkVector4(hinge_b.origin.x, hinge_b.origin.y, hinge_b.origin.z),
+            axisA,
+            axisB);
+
+        hknpConstraintCinfo cinfo;
+        cinfo.m_bodyA = ba->second.hk_body_id;
+        cinfo.m_bodyB = bb->second.hk_body_id;
+        cinfo.m_constraintData = data;
+        if (jit->second.disable_collisions) {
+            cinfo.m_flags = hknpConstraint::DISABLE_COLLISIONS;
+        }
+        hknpConstraintId cid = world->allocateConstraint(cinfo);
+        if (cid.isValid()) {
+            world->addConstraint(cid);
+            jit->second.space_rid = ba->second.space_rid;
+            jit->second.body_a = body_a;
+            jit->second.body_b = body_b;
+            jit->second.local_a = hinge_a.origin;
+            jit->second.local_b = hinge_b.origin;
+            jit->second.hk_cid = cid;
+        }
+    }
+
+    void joint_make_hinge_simple(uint64_t joint_rid, uint64_t body_a, const GdVector3& pivot_a, const GdVector3& axis_a, uint64_t body_b, const GdVector3& pivot_b, const GdVector3& axis_b) {
+        auto jit = m_joints.find(joint_rid);
+        if (jit == m_joints.end()) return;
+        joint_clear(joint_rid);
+
+        auto ba = m_bodies.find(body_a);
+        auto bb = m_bodies.find(body_b);
+        if (ba == m_bodies.end() || bb == m_bodies.end()) return;
+        if (!ba->second.in_world || !bb->second.in_world) return;
+        if (ba->second.space_rid == 0 || ba->second.space_rid != bb->second.space_rid) return;
+
+        auto sit = m_spaces.find(ba->second.space_rid);
+        if (sit == m_spaces.end() || !sit->second->world) return;
+        hknpWorld* world = sit->second->world;
+
+        hkVector4 axA(axis_a.x, axis_a.y, axis_a.z);
+        hkVector4 axB(axis_b.x, axis_b.y, axis_b.z);
+        if (axA.lengthSquared<3>().getReal() < 1e-8f) axA.set(0.0f, 0.0f, 1.0f);
+        else axA.normalize<3>();
+        if (axB.lengthSquared<3>().getReal() < 1e-8f) axB.set(0.0f, 0.0f, 1.0f);
+        else axB.normalize<3>();
+
+        hkRefPtr<hknpHingeConstraintData> data = hk::makeRef<hknpHingeConstraintData>();
+        data->setInBodySpace(
+            hkVector4(pivot_a.x, pivot_a.y, pivot_a.z),
+            hkVector4(pivot_b.x, pivot_b.y, pivot_b.z),
+            axA,
+            axB);
+
+        hknpConstraintCinfo cinfo;
+        cinfo.m_bodyA = ba->second.hk_body_id;
+        cinfo.m_bodyB = bb->second.hk_body_id;
+        cinfo.m_constraintData = data;
+        if (jit->second.disable_collisions) {
+            cinfo.m_flags = hknpConstraint::DISABLE_COLLISIONS;
+        }
+        hknpConstraintId cid = world->allocateConstraint(cinfo);
+        if (cid.isValid()) {
+            world->addConstraint(cid);
+            jit->second.space_rid = ba->second.space_rid;
+            jit->second.body_a = body_a;
+            jit->second.body_b = body_b;
+            jit->second.local_a = pivot_a;
+            jit->second.local_b = pivot_b;
+            jit->second.hk_cid = cid;
+        }
+    }
+
     void joint_disable_collisions_between_bodies(uint64_t joint_rid, bool disable) {
         auto jit = m_joints.find(joint_rid);
         if (jit != m_joints.end()) {
@@ -1791,8 +1950,9 @@ public:
                     else all_ready = false;
                 }
                 if (all_ready) {
-                    const int64_t target_ns = static_cast<int64_t>(delta * 1e9);
-                    g_havok_adpf.ensure_session(tids, target_ns > 0 ? target_ns : 16666667LL);
+                    const int64_t frame_ns = static_cast<int64_t>(delta * 1e9);
+                    const int64_t target_ns = std::min<int64_t>((frame_ns > 0 ? frame_ns : 16666667LL) / 4LL, 4000000LL);
+                    g_havok_adpf.ensure_session(tids, target_ns);
                 }
             }
         }
@@ -2313,6 +2473,24 @@ static void v_joint_make_pin(HavokPhysicsServer3D* s, const GDExtensionConstType
         *static_cast<const uint64_t*>(a[3]),
         *static_cast<const GdVector3*>(a[4]));
 }
+static void v_joint_make_hinge(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->joint_make_hinge(
+        *static_cast<const uint64_t*>(a[0]),
+        *static_cast<const uint64_t*>(a[1]),
+        *static_cast<const GdTransform3D*>(a[2]),
+        *static_cast<const uint64_t*>(a[3]),
+        *static_cast<const GdTransform3D*>(a[4]));
+}
+static void v_joint_make_hinge_simple(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->joint_make_hinge_simple(
+        *static_cast<const uint64_t*>(a[0]),
+        *static_cast<const uint64_t*>(a[1]),
+        *static_cast<const GdVector3*>(a[2]),
+        *static_cast<const GdVector3*>(a[3]),
+        *static_cast<const uint64_t*>(a[4]),
+        *static_cast<const GdVector3*>(a[5]),
+        *static_cast<const GdVector3*>(a[6]));
+}
 static void v_joint_disable_collisions(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
     s->joint_disable_collisions_between_bodies(*static_cast<const uint64_t*>(a[0]), *static_cast<const GDExtensionBool*>(a[1]) != 0);
 }
@@ -2428,9 +2606,13 @@ static void init_virtual_table() {
     add("_joint_create", v_joint_create);
     add("_joint_clear", v_joint_clear);
     add("_joint_make_pin", v_joint_make_pin);
+    add("_joint_make_hinge", v_joint_make_hinge);
+    add("_joint_make_hinge_simple", v_joint_make_hinge_simple);
     add("_joint_disable_collisions_between_bodies", v_joint_disable_collisions);
     add("_joint_set_solver_priority", v_noop);
     add("_pin_joint_set_param", v_noop);
+    add("_hinge_joint_set_param", v_noop);
+    add("_hinge_joint_set_flag", v_noop);
 }
 
 static void clear_virtual_table() {

@@ -1934,7 +1934,10 @@ void JoltPhysicsServer3D::step(real_t p_step) {
 		s_step_thread_affinity_set = true;
 		g_playforge_thread_pool->EnsureCurrentThreadBigCoreAffinity();
 	}
-	const int64_t target_ns = (p_step > 0.0) ? static_cast<int64_t>(p_step * 1e9) : 16666667LL;
+	const int64_t frame_ns = (p_step > 0.0) ? static_cast<int64_t>(p_step * 1e9) : 16666667LL;
+	// PlayForge v7-11: Physics step budget is a fraction of frame time (<= 4.0 ms) so 30fps (33.3ms) runs
+	// do not report 5-6ms steps as "under budget" and trigger PowerHAL DVFS downclocking.
+	const int64_t target_ns = MIN(frame_ns / 4LL, 4000000LL);
 	g_playforge_adpf.ensure_session(g_playforge_thread_pool, target_ns);
 #endif
 

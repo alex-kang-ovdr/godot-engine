@@ -414,7 +414,7 @@ void JoltBody3D::_update_group_filter() {
 
 	if (!in_space()) {
 		jolt_settings->mCollisionGroup.SetGroupFilter(group_filter);
-	} else {
+	} else if (jolt_body->GetCollisionGroup().GetGroupFilter() != group_filter) {
 		jolt_body->GetCollisionGroup().SetGroupFilter(group_filter);
 	}
 }
@@ -1068,17 +1068,31 @@ void JoltBody3D::set_constant_torque(const Vector3 &p_torque) {
 void JoltBody3D::add_collision_exception(const RID &p_excepted_body) {
 	exceptions.push_back(p_excepted_body);
 
+	if (unlikely(exceptions.size() > 8)) {
+		if (exception_set.is_empty()) {
+			for (const RID &r : exceptions) {
+				exception_set.insert(r);
+			}
+		} else {
+			exception_set.insert(p_excepted_body);
+		}
+	}
+
 	_exceptions_changed();
 }
 
 void JoltBody3D::remove_collision_exception(const RID &p_excepted_body) {
 	exceptions.erase(p_excepted_body);
 
-	_exceptions_changed();
-}
+	if (unlikely(!exception_set.is_empty())) {
+		if (exceptions.size() <= 4) {
+			exception_set.clear();
+		} else if (exceptions.find(p_excepted_body) < 0) {
+			exception_set.erase(p_excepted_body);
+		}
+	}
 
-bool JoltBody3D::has_collision_exception(const RID &p_excepted_body) const {
-	return exceptions.find(p_excepted_body) >= 0;
+	_exceptions_changed();
 }
 
 void JoltBody3D::add_area(JoltArea3D *p_area) {

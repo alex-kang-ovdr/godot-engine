@@ -33,6 +33,8 @@
 #include "jolt_physics_direct_body_state_3d.h"
 #include "jolt_shaped_object_3d.h"
 
+#include "core/templates/hash_set.h"
+
 class JoltArea3D;
 class JoltJoint3D;
 class JoltSoftBody3D;
@@ -76,6 +78,7 @@ private:
 	SelfList<JoltBody3D> special_pre_step_element;
 
 	LocalVector<RID> exceptions;
+	HashSet<RID> exception_set;
 	LocalVector<Contact> contacts;
 	LocalVector<JoltArea3D *> areas;
 	LocalVector<JoltJoint3D *> joints;
@@ -261,7 +264,23 @@ public:
 
 	void add_collision_exception(const RID &p_excepted_body);
 	void remove_collision_exception(const RID &p_excepted_body);
-	bool has_collision_exception(const RID &p_excepted_body) const;
+	_FORCE_INLINE_ bool has_collision_exception(const RID &p_excepted_body) const {
+		const uint32_t count = exceptions.size();
+		if (likely(count == 0)) {
+			return false;
+		}
+		if (unlikely(!exception_set.is_empty())) {
+			return exception_set.has(p_excepted_body);
+		}
+		const RID *ptr = exceptions.ptr();
+		for (uint32_t i = 0; i < count; ++i) {
+			if (ptr[i] == p_excepted_body) {
+				return true;
+			}
+		}
+		return false;
+	}
+	_FORCE_INLINE_ uint32_t get_collision_exception_count() const { return exceptions.size(); }
 
 	const LocalVector<RID> &get_collision_exceptions() const { return exceptions; }
 
