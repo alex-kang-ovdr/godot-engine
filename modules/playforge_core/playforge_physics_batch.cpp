@@ -17,6 +17,8 @@ extern "C" void playforge_jolt_set_thread_count(int p_threads);
 extern "C" int playforge_jolt_get_thread_count();
 extern "C" int64_t playforge_jolt_get_last_step_ns();
 extern "C" int64_t playforge_jolt_get_last_step_us();
+extern "C" int64_t playforge_jolt_cast_rays_batch_count(PhysicsDirectSpaceState3D *p_dss, const Vector3 *p_from, const Vector3 *p_to, int64_t p_count, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas);
+extern "C" bool playforge_jolt_cast_rays_batch(PhysicsDirectSpaceState3D *p_dss, const Vector3 *p_from, const Vector3 *p_to, int64_t p_count, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas, float *p_out_7f);
 
 void PlayForgePhysicsBatch::_bind_methods() {
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("sync_multimesh_from_bodies", "multimesh_rid", "body_rids", "custom_data"), &PlayForgePhysicsBatch::sync_multimesh_from_bodies);
@@ -117,6 +119,10 @@ PackedFloat32Array PlayForgePhysicsBatch::cast_rays_batch(RID p_space, const Pac
 	const Vector3 *from_ptr = p_from.ptr();
 	const Vector3 *to_ptr = p_to.ptr();
 
+	if (playforge_jolt_cast_rays_batch(dss, from_ptr, to_ptr, count, p_collision_mask, p_collide_with_bodies, p_collide_with_areas, dst)) {
+		return out;
+	}
+
 	PhysicsDirectSpaceState3D::RayParameters rp;
 	rp.collision_mask = p_collision_mask;
 	rp.collide_with_bodies = p_collide_with_bodies;
@@ -166,6 +172,11 @@ int64_t PlayForgePhysicsBatch::cast_rays_batch_count(RID p_space, const PackedVe
 	}
 	const Vector3 *from_ptr = p_from.ptr();
 	const Vector3 *to_ptr = p_to.ptr();
+
+	const int64_t fast_hits = playforge_jolt_cast_rays_batch_count(dss, from_ptr, to_ptr, count, p_collision_mask, p_collide_with_bodies, p_collide_with_areas);
+	if (fast_hits >= 0) {
+		return fast_hits;
+	}
 
 	PhysicsDirectSpaceState3D::RayParameters rp;
 	rp.collision_mask = p_collision_mask;

@@ -37,7 +37,9 @@
 #include "../objects/jolt_area_3d.h"
 #include "../objects/jolt_body_3d.h"
 #include "../objects/jolt_object_3d.h"
+#include "../shapes/jolt_custom_double_sided_shape.h"
 #include "../shapes/jolt_custom_motion_shape.h"
+#include "../shapes/jolt_custom_shape_type.h"
 #include "../shapes/jolt_shape_3d.h"
 #include "jolt_motion_filter_3d.h"
 #include "jolt_query_collectors.h"
@@ -52,6 +54,7 @@
 #include <Jolt/Physics/Collision/CollidePointResult.h>
 #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
@@ -448,6 +451,124 @@ JoltPhysicsDirectSpaceState3D::JoltPhysicsDirectSpaceState3D(JoltSpace3D *p_spac
 		space(p_space) {
 }
 
+namespace {
+
+class ClosestSingleRayCollector final : public JPH::CastRayCollector {
+public:
+	JPH::RayCastResult result;
+	bool had_hit = false;
+
+	explicit ClosestSingleRayCollector(float p_early_out) {
+		ResetEarlyOutFraction(p_early_out);
+	}
+
+	virtual void AddHit(const JPH::RayCastResult &in_result) override {
+		if (in_result.mFraction < GetEarlyOutFraction()) {
+			result = in_result;
+			had_hit = true;
+			UpdateEarlyOutFraction(in_result.mFraction);
+		}
+	}
+};
+
+// PlayForge v7-12: Zero-RefConst<Shape> closest-ray query that unwraps OVERRIDE_USER_DATA and
+// DOUBLE_SIDED decorators so backface-culled MeshShapes dispatch straight to 2-arg MeshShape::CastRay
+// (4-wide AVX2/NEON zero-gather SIMD ioContext.TestRay instead of scalar WalkTreePerTriangle + virtual AddHit).
+static bool playforge_cast_ray_closest(
+		const JoltSpace3D &p_space,
+		const JPH::RRayCast &p_ray,
+		bool p_hit_from_inside,
+		bool p_hit_back_faces,
+		const JPH::BroadPhaseLayerFilter &p_bp_filter,
+		const JPH::ObjectLayerFilter &p_ol_filter,
+		const JPH::BodyFilter &p_body_filter,
+		JPH::RayCastResult &r_hit) {
+	class FastClosestRayBodyCollector final : public JPH::RayCastBodyCollector {
+	public:
+		const JPH::RRayCast &ray;
+		JPH::RayCastResult &hit;
+		const JPH::BodyLockInterface &lock_iface;
+		const JPH::BodyFilter &body_filter;
+		bool hit_from_inside;
+		bool hit_back_faces;
+
+		FastClosestRayBodyCollector(
+				const JPH::RRayCast &p_ray,
+				JPH::RayCastResult &r_hit,
+				const JPH::BodyLockInterface &p_lock_iface,
+				const JPH::BodyFilter &p_body_filter,
+				bool p_hit_from_inside,
+				bool p_hit_back_faces) :
+				ray(p_ray),
+				hit(r_hit),
+				lock_iface(p_lock_iface),
+				body_filter(p_body_filter),
+				hit_from_inside(p_hit_from_inside),
+				hit_back_faces(p_hit_back_faces) {
+			ResetEarlyOutFraction(hit.mFraction);
+		}
+
+		virtual void AddHit(const ResultType &in_result) override {
+			if (!body_filter.ShouldCollide(in_result.mBodyID)) {
+				return;
+			}
+			JPH::BodyLockRead lock(lock_iface, in_result.mBodyID);
+			if (!lock.SucceededAndIsInBroadPhase()) {
+				return;
+			}
+			const JPH::Body &body = lock.GetBody();
+			if (!body_filter.ShouldCollideLocked(body)) {
+				return;
+			}
+			const JPH::Shape *shape = body.GetShape();
+			if (unlikely(shape == nullptr)) {
+				return;
+			}
+
+			bool ignore_bf = !hit_back_faces;
+			while (shape->GetType() == JPH::EShapeType::Decorated) {
+				const JPH::EShapeSubType st = shape->GetSubType();
+				if (st == JoltCustomShapeSubType::OVERRIDE_USER_DATA) {
+					shape = static_cast<const JPH::DecoratedShape *>(shape)->GetInnerShape();
+				} else if (st == JoltCustomShapeSubType::DOUBLE_SIDED) {
+					const JoltCustomDoubleSidedShape *ds = static_cast<const JoltCustomDoubleSidedShape *>(shape);
+					if (!ds->should_collide_with_back_faces()) {
+						ignore_bf = true;
+					}
+					shape = ds->GetInnerShape();
+				} else {
+					break;
+				}
+			}
+
+			const JPH::RayCast local_ray(ray.Transformed(body.GetInverseCenterOfMassTransform()));
+			if ((shape->GetType() == JPH::EShapeType::Mesh && ignore_bf) || (hit_from_inside && ignore_bf)) {
+				if (shape->CastRay(local_ray, JPH::SubShapeIDCreator(), hit)) {
+					hit.mBodyID = body.GetID();
+					UpdateEarlyOutFraction(hit.mFraction);
+				}
+			} else {
+				JPH::RayCastSettings settings;
+				settings.mTreatConvexAsSolid = hit_from_inside;
+				settings.mBackFaceModeTriangles = ignore_bf ? JPH::EBackFaceMode::IgnoreBackFaces : JPH::EBackFaceMode::CollideWithBackFaces;
+				ClosestSingleRayCollector sub_collector(hit.mFraction);
+				shape->CastRay(local_ray, settings, JPH::SubShapeIDCreator(), sub_collector, JPH::ShapeFilter());
+				if (sub_collector.had_hit) {
+					hit = sub_collector.result;
+					hit.mBodyID = body.GetID();
+					UpdateEarlyOutFraction(hit.mFraction);
+				}
+			}
+		}
+	};
+
+	FastClosestRayBodyCollector collector(p_ray, r_hit, p_space.get_lock_iface(), p_body_filter, p_hit_from_inside, p_hit_back_faces);
+	p_space.get_broad_phase_query().CastRay(JPH::RayCast(p_ray), collector, p_bp_filter, p_ol_filter);
+	return r_hit.mFraction <= 1.0f;
+}
+
+} // namespace
+
 bool JoltPhysicsDirectSpaceState3D::intersect_ray(const RayParameters &p_parameters, RayResult &r_result) {
 	ERR_FAIL_COND_V_MSG(space->is_stepping(), false, "intersect_ray must not be called while the physics space is being stepped.");
 
@@ -460,20 +581,10 @@ bool JoltPhysicsDirectSpaceState3D::intersect_ray(const RayParameters &p_paramet
 	const JPH::Vec3 vector = JPH::Vec3(to - from);
 	const JPH::RRayCast ray(from, vector);
 
-	const JPH::EBackFaceMode back_face_mode = p_parameters.hit_back_faces ? JPH::EBackFaceMode::CollideWithBackFaces : JPH::EBackFaceMode::IgnoreBackFaces;
-
-	JPH::RayCastSettings settings;
-	settings.mTreatConvexAsSolid = p_parameters.hit_from_inside;
-	settings.mBackFaceModeTriangles = back_face_mode;
-
-	JoltQueryCollectorClosest<JPH::CastRayCollector> collector;
-	space->get_narrow_phase_query().CastRay(ray, settings, collector, query_filter, query_filter, query_filter);
-
-	if (!collector.had_hit()) {
+	JPH::RayCastResult hit;
+	if (!playforge_cast_ray_closest(*space, ray, p_parameters.hit_from_inside, p_parameters.hit_back_faces, query_filter, query_filter, query_filter, hit)) {
 		return false;
 	}
-
-	const JPH::RayCastResult &hit = collector.get_hit();
 
 	const JPH::BodyID &body_id = hit.mBodyID;
 	const JPH::SubShapeID &sub_shape_id = hit.mSubShapeID2;
@@ -509,6 +620,96 @@ bool JoltPhysicsDirectSpaceState3D::intersect_ray(const RayParameters &p_paramet
 	}
 
 	return true;
+}
+
+int64_t JoltPhysicsDirectSpaceState3D::intersect_rays_batch_count(const Vector3 *p_from, const Vector3 *p_to, int64_t p_count, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas, bool p_hit_back_faces) {
+	ERR_FAIL_COND_V_MSG(space->is_stepping(), 0, "intersect_rays_batch_count must not be called while the physics space is being stepped.");
+	if (p_count <= 0 || p_from == nullptr || p_to == nullptr) {
+		return 0;
+	}
+
+	space->flush_pending_objects();
+
+	const HashSet<RID> empty_exclude;
+	const JoltQueryFilter3D query_filter(*this, p_collision_mask, p_collide_with_bodies, p_collide_with_areas, empty_exclude, false);
+	const JPH::BodyFilter default_body_filter;
+
+	int64_t hits = 0;
+	for (int64_t i = 0; i < p_count; ++i) {
+		const JPH::RVec3 from = to_jolt_r(p_from[i]);
+		const JPH::RVec3 to = to_jolt_r(p_to[i]);
+		const JPH::RRayCast ray(from, JPH::Vec3(to - from));
+		JPH::RayCastResult hit;
+		if (playforge_cast_ray_closest(*space, ray, false, p_hit_back_faces, query_filter, query_filter, default_body_filter, hit)) {
+			++hits;
+		}
+	}
+	return hits;
+}
+
+bool JoltPhysicsDirectSpaceState3D::intersect_rays_batch(const Vector3 *p_from, const Vector3 *p_to, int64_t p_count, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas, bool p_hit_back_faces, float *p_out_7f) {
+	ERR_FAIL_COND_V_MSG(space->is_stepping(), false, "intersect_rays_batch must not be called while the physics space is being stepped.");
+	if (p_count <= 0 || p_from == nullptr || p_to == nullptr || p_out_7f == nullptr) {
+		return true;
+	}
+
+	space->flush_pending_objects();
+
+	const HashSet<RID> empty_exclude;
+	const JoltQueryFilter3D query_filter(*this, p_collision_mask, p_collide_with_bodies, p_collide_with_areas, empty_exclude, false);
+	const JPH::BodyFilter default_body_filter;
+	const JPH::BodyLockInterface &lock_iface = space->get_lock_iface();
+
+	for (int64_t i = 0; i < p_count; ++i) {
+		const JPH::RVec3 from = to_jolt_r(p_from[i]);
+		const JPH::RVec3 to = to_jolt_r(p_to[i]);
+		const JPH::Vec3 vector(to - from);
+		const JPH::RRayCast ray(from, vector);
+		JPH::RayCastResult hit;
+		float *o = p_out_7f + i * 7;
+		if (playforge_cast_ray_closest(*space, ray, false, p_hit_back_faces, query_filter, query_filter, default_body_filter, hit)) {
+			const JPH::RVec3 pos = ray.GetPointOnRay(hit.mFraction);
+			JPH::Vec3 nrm = JPH::Vec3::sZero();
+			if (const JPH::Body *body = lock_iface.TryGetBody(hit.mBodyID)) {
+				nrm = body->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, pos);
+				if (nrm.Dot(vector) > 0.0f) {
+					nrm = -nrm;
+				}
+			}
+			o[0] = 1.0f;
+			o[1] = (float)pos.GetX();
+			o[2] = (float)pos.GetY();
+			o[3] = (float)pos.GetZ();
+			o[4] = (float)nrm.GetX();
+			o[5] = (float)nrm.GetY();
+			o[6] = (float)nrm.GetZ();
+		} else {
+			o[0] = 0.0f;
+			o[1] = 0.0f;
+			o[2] = 0.0f;
+			o[3] = 0.0f;
+			o[4] = 0.0f;
+			o[5] = 0.0f;
+			o[6] = 0.0f;
+		}
+	}
+	return true;
+}
+
+extern "C" int64_t playforge_jolt_cast_rays_batch_count(PhysicsDirectSpaceState3D *p_dss, const Vector3 *p_from, const Vector3 *p_to, int64_t p_count, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas) {
+	JoltPhysicsDirectSpaceState3D *jolt_dss = Object::cast_to<JoltPhysicsDirectSpaceState3D>(p_dss);
+	if (jolt_dss == nullptr) {
+		return -1;
+	}
+	return jolt_dss->intersect_rays_batch_count(p_from, p_to, p_count, p_collision_mask, p_collide_with_bodies, p_collide_with_areas, false);
+}
+
+extern "C" bool playforge_jolt_cast_rays_batch(PhysicsDirectSpaceState3D *p_dss, const Vector3 *p_from, const Vector3 *p_to, int64_t p_count, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas, float *p_out_7f) {
+	JoltPhysicsDirectSpaceState3D *jolt_dss = Object::cast_to<JoltPhysicsDirectSpaceState3D>(p_dss);
+	if (jolt_dss == nullptr) {
+		return false;
+	}
+	return jolt_dss->intersect_rays_batch(p_from, p_to, p_count, p_collision_mask, p_collide_with_bodies, p_collide_with_areas, false, p_out_7f);
 }
 
 int JoltPhysicsDirectSpaceState3D::intersect_point(const PointParameters &p_parameters, ShapeResult *r_results, int p_result_max) {

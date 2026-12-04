@@ -78,6 +78,9 @@ bool JoltQueryFilter3D::ShouldCollide(const JPH::BodyID &p_body_id) const {
 }
 
 bool JoltQueryFilter3D::ShouldCollideLocked(const JPH::Body &p_body) const {
+	if (likely(!picking && excluded.is_empty())) {
+		return true;
+	}
 	JoltObject3D *object = reinterpret_cast<JoltObject3D *>(p_body.GetUserData());
 	return (!picking || object->is_pickable()) && !excluded.has(object->get_rid());
 }
