@@ -1784,16 +1784,22 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	Quat old_delta_rotation = Quat::sLoadFloat3Unsafe(input_cbp.mDeltaRotation);
 	const float cos_half = abs(delta_rotation.Dot(old_delta_rotation));
 
-	// PlayForge v7-8: Scale body-pair cache tolerance proportionally at low tick rates (e.g. 30fps dt=1/30s -> 2mm / 4deg,
+	// PlayForge v7-8/v7-13: Scale body-pair cache tolerance proportionally at low tick rates (e.g. 30fps dt=1/30s -> 2mm / 4deg,
 	// preserving the exact same 0.06 m/s linear and 120 deg/s angular velocity threshold as 60fps; zero change at >=50fps).
+	// Skip relaxation for LinearCast (CCD) bodies so critical-quality contacts always keep exact stock manifold precision.
 	float max_dp_sq = mPhysicsSettings.mBodyPairCacheMaxDeltaPositionSq;
 	float min_cos_half = mPhysicsSettings.mBodyPairCacheCosMaxDeltaRotationDiv2;
 	if (mUpdateContext != nullptr && mUpdateContext->mStepDeltaTime > 0.020f)
 	{
-		const float dt_scale = min(mUpdateContext->mStepDeltaTime * 60.0f, 2.0f);
-		const float s2 = dt_scale * dt_scale;
-		max_dp_sq *= s2;
-		min_cos_half = 1.0f - (1.0f - min_cos_half) * s2;
+		const bool is_ccd_pair = (body1->IsDynamic() && body1->GetMotionPropertiesUnchecked()->GetMotionQuality() == EMotionQuality::LinearCast)
+			|| (body2->IsDynamic() && body2->GetMotionPropertiesUnchecked()->GetMotionQuality() == EMotionQuality::LinearCast);
+		if (!is_ccd_pair)
+		{
+			const float dt_scale = min(mUpdateContext->mStepDeltaTime * 60.0f, 2.0f);
+			const float s2 = dt_scale * dt_scale;
+			max_dp_sq *= s2;
+			min_cos_half = 1.0f - (1.0f - min_cos_half) * s2;
+		}
 	}
 
 	bool cache_valid = (dp_sq <= max_dp_sq)
@@ -1978,10 +1984,10 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			world_space_normal.StoreFloat3(&constraint.mWorldSpaceNormal);
 			constraint.mCombinedFriction = settings.mCombinedFriction;
 			constraint.mQuietStaticMask = uint8((quiet1 ? 1u : 0u) | (quiet2 ? 2u : 0u) | (has_f_bias ? 0x40u : 0u));
-			// PlayForge v7-5 (30 FPS stability): Cap extreme dynamic-dynamic mass ratio (> 8:1) at sub-50Hz tickrates
+			// PlayForge v7-5/v7-13: Cap extreme dynamic-dynamic mass ratio (> 8:1) at all tickrates (30fps & 60fps)
 			// so ultra-heavy bodies (e.g. 500:1 in #49/#50) cannot crush light bodies through zero-thickness meshes
-			// during Gauss-Seidel iterations. Zero effect on normal mass ratios and zero effect at >= 50Hz.
-			if (delta_time > 0.020f && !quiet1 && !quiet2 && body1->IsDynamic() && body2->IsDynamic())
+			// during Gauss-Seidel iterations. Zero effect on normal mass ratios (<= 8:1).
+			if (!quiet1 && !quiet2 && body1->IsDynamic() && body2->IsDynamic())
 			{
 				const float raw_im1 = settings.mInvMassScale1 * body1->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
 				const float raw_im2 = settings.mInvMassScale2 * body2->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
@@ -2329,10 +2335,9 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 		float delta_time = mUpdateContext->mStepDeltaTime;
 		Vec3 gravity = mUpdateContext->mPhysicsSystem->GetGravity();
 
-		// PlayForge v7-5 (30 FPS stability): Cap extreme dynamic-dynamic mass ratio (> 8:1) at sub-50Hz tickrates
+		// PlayForge v7-5/v7-13: Cap extreme dynamic-dynamic mass ratio (> 8:1) at all tickrates (30fps & 60fps)
 		if constexpr (Type1 == EMotionType::Dynamic && Type2 == EMotionType::Dynamic)
 		{
-			if (delta_time > 0.020f)
 			{
 				const float raw_im1 = settings.mInvMassScale1 * inBody1.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
 				const float raw_im2 = settings.mInvMassScale2 * inBody2.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
@@ -6187,9 +6192,9 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 	const float pen_slop = mPhysicsSettings.mPenetrationSlop;
 	const float max_pen = mPhysicsSettings.mMaxPenetrationDistance;
 	const float baumgarte = mPhysicsSettings.mBaumgarte;
-	// PlayForge v7-5 (30 FPS stability): Pass negated baumgarte for Dynamic-vs-Static at sub-50Hz tickrates
+	// PlayForge v7-5/v7-13: Pass negated baumgarte for Dynamic-vs-Static at all tickrates (30fps & 60fps)
 	// so shallow contacts keep exact stock baumgarte (0.2) while deep sink (separation < -0.04m) recovers at 0.55.
-	const float baumgarte_static = (mUpdateContext != nullptr && mUpdateContext->mStepDeltaTime > 0.020f) ? -baumgarte : baumgarte;
+	const float baumgarte_static = -baumgarte;
 
 	// Packed path (when Stage 6E packed constraints during WarmStart)
 	if ((inConstraintIdxBegin[0] & cPackedConstraintFlag) != 0)

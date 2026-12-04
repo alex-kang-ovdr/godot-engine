@@ -3301,8 +3301,8 @@ int ConvexHullShape::sCollideConvexHullVsTriangleDirect(
 	outUsedMaxSep = inMaxSeparationDistance;
 	if (status == EPAPenetrationDepth::EStatus::Indeterminate)
 	{
-		// PlayForge v7-8: Shrunk hull (cvx_r > 0) already penetrates triangle -> unshrunk flat hull penetrates deeply; skip spherical AddConvexRadius!
-		outUsedMaxSep = (cvx_r > 0.0f) ? 0.0f : min(inMaxSeparationDistance, 1.0f);
+		// Keep AddConvexRadius on zero-thickness triangles so deep coplanar hull-vs-triangle EPA never drops contacts (#50 0-tunneling).
+		outUsedMaxSep = min(inMaxSeparationDistance, 1.0f);
 		const DirectHullSoASupport hull_inc {
 			inHull->mPointsSoaX.data(),
 			inHull->mPointsSoaY.data(),

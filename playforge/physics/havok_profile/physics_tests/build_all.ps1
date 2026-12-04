@@ -66,14 +66,16 @@ if (-not $SkipDeviceDeploy) {
     & $adb -s $AndroidSerial install -r "$ptDir\android\dist\PhysicsTests_Android.apk"
 }
 
-Write-Host "=== [5/5] Export Godot-PhysicsTest 4 APKs ==="
+Write-Host "=== [5/5] Export Single Unified Godot-PhysicsTest APK (Forge + Havok, runtime launch args) ==="
 Push-Location $gptDir
-& ".\export_android_apk.ps1" -Variant forge
-Copy-Item -Force "$gptDir\dist\GodotPhysicsTest_Forge.apk" "$galDir\GodotPhysicsTest_Forge.apk"
-& ".\export_android_apk.ps1" -Variant havok
-Copy-Item -Force "$gptDir\dist\GodotPhysicsTest_Havok.apk" "$galDir\GodotPhysicsTest_Havok.apk"
-& ".\export_android_apk.ps1" -Variant forge -AutoBench -BenchDemos "all" -BenchTicks 240 -PhysicsFps 30 -MaxThreads 4 -AllowSleep 0 -FixedFps 1 -OutputName "FullTC86_godot_forge_30fps_240t.apk"
-& ".\export_android_apk.ps1" -Variant havok -AutoBench -BenchDemos "all" -BenchTicks 240 -PhysicsFps 30 -MaxThreads 4 -AllowSleep 0 -FixedFps 1 -OutputName "FullTC86_godot_havok_30fps_240t.apk"
+& ".\export_android_apk.ps1" -Variant unified -OutputName "GodotPhysicsTest.apk"
+Copy-Item -Force "$gptDir\dist\GodotPhysicsTest.apk" "$galDir\GodotPhysicsTest.apk"
+Copy-Item -Force "$gptDir\dist\GodotPhysicsTest.apk" "$galDir\GodotPhysicsTest_Forge.apk"
 Pop-Location
+if (-not $SkipDeviceDeploy) {
+    $prevPref = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    & $adb -s $AndroidSerial install -r "$gptDir\dist\GodotPhysicsTest.apk"
+    $ErrorActionPreference = $prevPref
+}
 
 Write-Host "=== ALL BUILDS & DEVICE DEPLOY COMPLETE ===" -ForegroundColor Green

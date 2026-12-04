@@ -42,14 +42,15 @@ function Get-AndroidThermal([string]$adbExe, [string]$serial) {
 
 function Set-AndroidAwakeDim([string]$adbExe, [string]$serial) {
     $prevPref = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-    & $adbExe -s $serial shell "settings put system screen_brightness 5; svc power stayon usb; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard" 2>&1 | Out-Null
+    # Keep brightness >= 35% (90/255) per user rule (never dim below 30%)
+    & $adbExe -s $serial shell "settings put system screen_brightness 90; svc power stayon usb; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard" 2>&1 | Out-Null
     $ErrorActionPreference = $prevPref
 }
 
 function Invoke-AndroidThermalCooldown([string]$adbExe, [string]$serial, [int]$seconds, [string]$label, [double]$targetSkinC = 34.8, [int]$maxWaitSec = 90) {
-    # Never send KEYCODE_SLEEP (which locks keyguard on PIN-protected devices); dim brightness to minimum while keeping USB awake.
+    # Never send KEYCODE_SLEEP (locks keyguard) and never dim brightness below 30% (keep >= 90/255 = 35%).
     $prevPref = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-    & $adbExe -s $serial shell "settings put system screen_brightness 1; svc power stayon usb" 2>&1 | Out-Null
+    & $adbExe -s $serial shell "settings put system screen_brightness 90; svc power stayon usb" 2>&1 | Out-Null
     $ErrorActionPreference = $prevPref
     $t0 = Get-AndroidThermal $adbExe $serial
     $s0 = if ($null -ne $t0.SkinC) { "skin={0:F1}C bat={1:F1}C st={2}" -f $t0.SkinC, $t0.BatC, $t0.Status } else { "n/a" }
@@ -186,90 +187,106 @@ if ($Targets -contains "gw") {
     }
 
     # Forge 86/86
-    Invoke-GodotPinned @("--headless", "--fixed-fps", "$($prof.windows.fps)", "--path", "`"$projDir`"", "--", "--bench", "--quit", "--demos=all", "--ticks=$($prof.windows.frames)", "--threads=$($prof.windows.threads)", "--sleep=$($prof.allow_sleep)", "--tag=Godot-Forge") $forgeOut
+    Invoke-GodotPinned @("--headless", "--fixed-fps", "$($prof.windows.fps)", "--physics-engine", "forge", "--path", "`"$projDir`"", "--", "--bench", "--quit", "--demos=all", "--ticks=$($prof.windows.frames)", "--threads=$($prof.windows.threads)", "--sleep=$($prof.allow_sleep)", "--tag=Godot-Forge") $forgeOut
     $fRows = (Select-String -Path $forgeOut -Pattern '^\[GODOT_BENCH\] demo=').Count
     Assert-Count "GW Forge" $fRows $expectedDemos
 
-    # Havok 86/86 (chunked cleanly via project_havok override)
+    # Havok 86/86 (chunked cleanly via --physics-engine havok CLI arg, zero project.godot mutation)
     Set-Content -Path $havokOut -Value "" -Encoding utf8
-    $projFile = Join-Path $projDir "project.godot"
-    $origProj = Get-Content $projFile -Raw -Encoding utf8
-    try {
-        $havokProj = $origProj -replace '3d/physics_engine="Jolt Physics"', '3d/physics_engine="HavokPhysics"'
-        [System.IO.File]::WriteAllText($projFile, $havokProj, [System.Text.UTF8Encoding]::new($false))
-        foreach ($ch in $prof.windows.godot_havok_chunks) {
-            $csvList = Expand-RangeList $ch
-            $tmpOut = Join-Path $OutDir "godot_win_havok_chunk.tmp.log"
-            Invoke-GodotPinned @("--headless", "--fixed-fps", "$($prof.windows.fps)", "--path", "`"$projDir`"", "--", "--bench", "--quit", "--demos=$csvList", "--ticks=$($prof.windows.frames)", "--threads=$($prof.windows.threads)", "--sleep=$($prof.allow_sleep)", "--tag=Godot-Havok") $tmpOut
-            Get-Content $tmpOut | Add-Content -Path $havokOut -Encoding utf8
-        }
-    } finally {
-        [System.IO.File]::WriteAllText($projFile, $origProj, [System.Text.UTF8Encoding]::new($false))
+    foreach ($ch in $prof.windows.godot_havok_chunks) {
+        $csvList = Expand-RangeList $ch
+        $tmpOut = Join-Path $OutDir "godot_win_havok_chunk.tmp.log"
+        Invoke-GodotPinned @("--headless", "--fixed-fps", "$($prof.windows.fps)", "--physics-engine", "havok", "--path", "`"$projDir`"", "--", "--bench", "--quit", "--demos=$csvList", "--ticks=$($prof.windows.frames)", "--threads=$($prof.windows.threads)", "--sleep=$($prof.allow_sleep)", "--tag=Godot-Havok") $tmpOut
+        Get-Content $tmpOut | Add-Content -Path $havokOut -Encoding utf8
     }
     $hRows = (Select-String -Path $havokOut -Pattern '^\[GODOT_BENCH\] demo=').Count
     Assert-Count "GW Havok" $hRows $expectedDemos
 }
 
-# 4. Godot Android (4T, 30fps*240t, Forge + Havok via AutoBench APKs)
+# 4. Godot Android (4T, 30fps*240t, Single Unified APK controlled via Intent extra pf_args)
 if ($Targets -contains "ga") {
-    Write-Host "=== [GA] Godot Android ($($prof.android.threads)T, $($prof.android.fps)fps*$($prof.android.frames)t) ==="
+    Write-Host "=== [GA] Godot Android ($($prof.android.threads)T, $($prof.android.fps)fps*$($prof.android.frames)t, Single Unified APK + pf_args) ==="
     $adb = $prof.android.adb
     $ser = $prof.android.serial
-    $gal = "C:\Users\taru0\.gemini\antigravity\brain\9796b4d4-4d32-4fe4-bad2-4c355e15c9e6\evidence_gallery"
     $apkDir = Join-Path $prof.windows.godot_project "dist"
+    $unifiedApk = Join-Path $apkDir "GodotPhysicsTest.apk"
+    $pkg = "com.godot.game"
+    $component = "com.godot.game/com.godot.game.GodotAppLauncher"
 
-    function Run-GodotAndroidApk([string]$apkPath, [string]$pkg, [string]$outLog) {
+    if (-not $SkipAndroidApkInstall) {
+        $prevPref = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        $instOut = (& $adb -s $ser install -r $unifiedApk 2>&1) -join "`n"
+        $instCode = $LASTEXITCODE
+        $ErrorActionPreference = $prevPref
+        if ($instCode -ne 0 -or $instOut -match 'Failure') {
+            throw "ADB install failed for $unifiedApk : $instOut"
+        }
+    }
+
+    function Run-GodotAndroidBench([string]$engineArg, [string]$tagName, [string]$outLog) {
         $prevPref = $ErrorActionPreference
         $ErrorActionPreference = "Continue"
         try {
-            if (-not $SkipAndroidApkInstall) {
-                $instOut = (& $adb -s $ser install -r $apkPath 2>&1) -join "`n"
-                if ($LASTEXITCODE -ne 0 -or $instOut -match 'Failure') {
-                    throw "ADB install failed for $apkPath : $instOut"
+            Set-Content -Path $outLog -Value "" -Encoding utf8
+            $chunks = @("0-29", "30-59", "60-85")
+            $batchSteps = [Math]::Max(4, [int]$prof.android.fps)
+            for ($ci = 0; $ci -lt $chunks.Count; $ci++) {
+                $ch = $chunks[$ci]
+                $csvList = Expand-RangeList $ch
+                if ($ci -gt 0) {
+                    Invoke-AndroidThermalCooldown $adb $ser 5 "GA $engineArg chunk $ci->$($ci+1)" 34.8 60
+                }
+                $cth = Get-AndroidThermal $adb $ser
+                $cstr = if ($null -ne $cth.SkinC) { "skin={0:F1}C bat={1:F1}C st={2}" -f $cth.SkinC, $cth.BatC, $cth.Status } else { "n/a" }
+                Write-Host "    GA $engineArg chunk $($ci+1)/$($chunks.Count) ($ch, $cstr)" -ForegroundColor DarkGray
+                Set-AndroidAwakeDim $adb $ser
+                & $adb -s $ser logcat -c 2>&1 | Out-Null
+                & $adb -s $ser shell am force-stop $pkg 2>&1 | Out-Null
+                $pfArgs = "args: --fixed-fps 1 --physics-engine $engineArg -- --bench --demos=$csvList --ticks=$($prof.android.frames) --physics-fps=$($prof.android.fps) --max-physics-steps=$batchSteps --threads=$($prof.android.threads) --sleep=$($prof.allow_sleep) --tag=$tagName"
+                $amOut = (& $adb -s $ser shell "am start -W -n $component --es pf_args '$pfArgs'" 2>&1) -join "`n"
+                if ($LASTEXITCODE -ne 0 -or $amOut -match 'Error:|Exception|does not exist') {
+                    throw "ADB am start failed for $component ($engineArg, $ch) : $amOut"
+                }
+                $done = $false
+                $deadline = (Get-Date).AddMinutes(4)
+                while ((Get-Date) -lt $deadline) {
+                    Start-Sleep -Seconds 2
+                    $log = & $adb -s $ser logcat -d -s godot:I 2>&1
+                    if ($log -match '\[GODOT_BENCH_DONE\]') {
+                        $log | Add-Content -Path $outLog -Encoding utf8
+                        & $adb -s $ser shell am force-stop $pkg 2>&1 | Out-Null
+                        $done = $true
+                        break
+                    }
+                }
+                if (-not $done) {
+                    throw "Timeout waiting for [GODOT_BENCH_DONE] from $pkg ($engineArg, $ch)"
                 }
             }
-            Set-AndroidAwakeDim $adb $ser
-            & $adb -s $ser logcat -c 2>&1 | Out-Null
-            & $adb -s $ser shell am force-stop $pkg 2>&1 | Out-Null
-            $amOut = (& $adb -s $ser shell monkey -p $pkg -c android.intent.category.LAUNCHER 1 2>&1) -join "`n"
-            if ($LASTEXITCODE -ne 0 -or $amOut -match 'No activities found|Error|Exception') {
-                throw "ADB launch failed for $pkg : $amOut"
-            }
-            $deadline = (Get-Date).AddMinutes(6)
-            while ((Get-Date) -lt $deadline) {
-                Start-Sleep -Seconds 3
-                $log = & $adb -s $ser logcat -d -s godot:I 2>&1
-                if ($log -match '\[GODOT_BENCH_DONE\]') {
-                    $log | Out-File -FilePath $outLog -Encoding utf8
-                    & $adb -s $ser shell am force-stop $pkg 2>&1 | Out-Null
-                    return
-                }
-            }
-            throw "Timeout waiting for [GODOT_BENCH_DONE] from $pkg"
         } finally {
             $ErrorActionPreference = $prevPref
         }
     }
 
     if ($Targets -contains "pa") {
-        Invoke-AndroidThermalCooldown $adb $ser $gaCooldownSec "PA -> GA Forge"
+        Invoke-AndroidThermalCooldown $adb $ser $gaCooldownSec "PA -> GA Forge" 34.8 60
     } else {
-        Invoke-AndroidThermalCooldown $adb $ser 0 "Pre-GA Forge thermal gate"
+        Invoke-AndroidThermalCooldown $adb $ser 0 "Pre-GA Forge thermal gate" 34.8 60
     }
     $gaFTh = Get-AndroidThermal $adb $ser
     $gaFTStr = if ($null -ne $gaFTh.SkinC) { "skin={0:F1}C bat={1:F1}C st={2}" -f $gaFTh.SkinC, $gaFTh.BatC, $gaFTh.Status } else { "n/a" }
     Write-Host "  [GA Forge] starting ($gaFTStr)" -ForegroundColor Cyan
     $gaForgeLog = Join-Path $OutDir "godot_android_Forge_86tc.log"
-    Run-GodotAndroidApk (Join-Path $apkDir "FullTC86_godot_forge_30fps_240t.apk") "com.godot.game" $gaForgeLog
+    Run-GodotAndroidBench "forge" "Godot-Forge-Android-4T" $gaForgeLog
     $fRows = (Select-String -Path $gaForgeLog -Pattern '\[GODOT_BENCH\] demo=').Count
     Assert-Count "GA Forge" $fRows $expectedDemos
 
-    Invoke-AndroidThermalCooldown $adb $ser $gaCooldownSec "GA Forge -> GA Havok"
+    Invoke-AndroidThermalCooldown $adb $ser $gaCooldownSec "GA Forge -> GA Havok" 34.8 60
     $gaHTh = Get-AndroidThermal $adb $ser
     $gaHTStr = if ($null -ne $gaHTh.SkinC) { "skin={0:F1}C bat={1:F1}C st={2}" -f $gaHTh.SkinC, $gaHTh.BatC, $gaHTh.Status } else { "n/a" }
     Write-Host "  [GA Havok] starting ($gaHTStr)" -ForegroundColor Cyan
     $gaHavokLog = Join-Path $OutDir "godot_android_Havok_86tc_merged.log"
-    Run-GodotAndroidApk (Join-Path $apkDir "FullTC86_godot_havok_30fps_240t.apk") "com.godot.game" $gaHavokLog
+    Run-GodotAndroidBench "havok" "Godot-Havok-Android-4T" $gaHavokLog
     $hRows = (Select-String -Path $gaHavokLog -Pattern '\[GODOT_BENCH\] demo=').Count
     Assert-Count "GA Havok" $hRows $expectedDemos
 

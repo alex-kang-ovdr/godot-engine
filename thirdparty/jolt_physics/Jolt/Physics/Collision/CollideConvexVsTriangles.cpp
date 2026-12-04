@@ -299,8 +299,8 @@ void CollideConvexVsTriangles::Collide(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2,
 			return;
 		if (status == EPAPenetrationDepth::EStatus::Indeterminate)
 		{
-			// PlayForge v7-8: Shrunk box (mBoxConvexRadius > 0) already penetrates triangle -> unshrunk flat box penetrates deeply; skip spherical AddConvexRadius rounding!
-			max_separation_distance = (mBoxConvexRadius > 0.0f) ? 0.0f : min(max_separation_distance, 1.0f);
+			// Keep AddConvexRadius on zero-thickness triangles so deep coplanar box-vs-triangle EPA never drops contacts (#50 0-tunneling).
+			max_separation_distance = min(max_separation_distance, 1.0f);
 			if (!sRunDirectBoxTriEPA(pen_depth, mBoxHalfExtentIncl, triangle, max_separation_distance, mCollideShapeSettings.mPenetrationTolerance, penetration_axis, point1, point2))
 				return;
 		}

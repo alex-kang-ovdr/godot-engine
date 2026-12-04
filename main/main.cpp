@@ -236,6 +236,7 @@ static int converter_max_line_length = 100000;
 HashMap<Main::CLIScope, Vector<String>> forwardable_cli_arguments;
 #endif
 static bool single_threaded_scene = false;
+static String physics_engine_override;
 
 // Display
 
@@ -358,6 +359,9 @@ static Vector<String> get_files_with_extension(const String &p_root, const Strin
 // FIXME: Could maybe be moved to have less code in main.cpp.
 void initialize_physics() {
 #ifndef PHYSICS_3D_DISABLED
+	if (!physics_engine_override.is_empty()) {
+		ProjectSettings::get_singleton()->set_setting(PhysicsServer3DManager::setting_property_name, physics_engine_override);
+	}
 	/// 3D Physics Server
 	physics_server_3d = PhysicsServer3DManager::get_singleton()->new_server(
 			GLOBAL_GET(PhysicsServer3DManager::setting_property_name));
@@ -1974,6 +1978,22 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 				N = N->next();
 			} else {
 				OS::get_singleton()->print("Missing fixed-fps argument, aborting.\n");
+				goto error;
+			}
+		} else if (arg == "--physics-engine") {
+			if (N) {
+				String pe = N->get().strip_edges();
+				String pe_l = pe.to_lower();
+				if (pe_l == "forge" || pe_l == "jolt" || pe_l == "joltphysics" || pe_l == "jolt_physics") {
+					physics_engine_override = "Jolt Physics";
+				} else if (pe_l == "havok" || pe_l == "havokphysics") {
+					physics_engine_override = "HavokPhysics";
+				} else {
+					physics_engine_override = pe;
+				}
+				N = N->next();
+			} else {
+				OS::get_singleton()->print("Missing physics-engine argument, aborting.\n");
 				goto error;
 			}
 		} else if (arg == "--write-movie") {
