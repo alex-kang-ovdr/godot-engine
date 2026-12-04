@@ -199,13 +199,14 @@ public:
 	/// Sort contact constraints deterministically
 	void						SortContacts(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd) const;
 
-	/// Stage 8A-1: Cache-line isolated 64-byte L1-resident active body velocity + scalar isotropic invI (zero false sharing across cores)
+	/// Stage 8A-1 / v7-16: Cache-line isolated 64-byte L1-resident active body velocity + scalar isotropic invI + max invI spectral norm (zero false sharing across cores)
 	struct alignas(64) SolverBodyVel
 	{
 		Vec3					mLinearVelocity;
 		Vec3					mAngularVelocity;
 		float					mIsoInvI;
-		uint8					mPad[28];
+		float					mMaxInvI;
+		uint8					mPad[24];
 	};
 	static_assert(sizeof(SolverBodyVel) == 64, "SolverBodyVel must be 64 bytes (1 cache line per body)");
 

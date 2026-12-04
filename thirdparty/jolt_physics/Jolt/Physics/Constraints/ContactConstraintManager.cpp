@@ -1013,15 +1013,23 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 				if (mp->GetNumPositionStepsOverride() != 0)
 					any_pos_override = true;
 				float iso_inv_i = 0.0f;
-				if (want_iso && b->IsDynamic() && (uint8(mp->GetAllowedDOFs()) & 0x38u) == 0x38u)
+				float max_inv_i = 0.0f;
+				if (b->IsDynamic())
 				{
 					const Vec3 diag = mp->GetInverseInertiaDiagonal();
 					const float ix = diag.GetX();
-					const float tol = 1.0e-5f * ix;
-					if (ix > 0.0f && fabsf(ix - diag.GetY()) <= tol && fabsf(ix - diag.GetZ()) <= tol)
-						iso_inv_i = ix;
+					const float iy = diag.GetY();
+					const float iz = diag.GetZ();
+					max_inv_i = max(ix, max(iy, iz));
+					if (want_iso && (uint8(mp->GetAllowedDOFs()) & 0x38u) == 0x38u)
+					{
+						const float tol = 1.0e-5f * ix;
+						if (ix > 0.0f && fabsf(ix - iy) <= tol && fabsf(ix - iz) <= tol)
+							iso_inv_i = ix;
+					}
 				}
 				sb_out[i].mIsoInvI = iso_inv_i;
+				sb_out[i].mMaxInvI = max_inv_i;
 				if (iso_inv_i > 0.0f)
 					++num_iso_bodies;
 				else
@@ -1031,6 +1039,7 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 			sb_out[num_active].mLinearVelocity = Vec3::sZero();
 			sb_out[num_active].mAngularVelocity = Vec3::sZero();
 			sb_out[num_active].mIsoInvI = 0.0f;
+			sb_out[num_active].mMaxInvI = 0.0f;
 
 			mSolverBodyCount = num_active;
 			mUseSolverBodies = true;
@@ -1608,6 +1617,158 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 		inv_i2 = Mat44::sZero();
 	}
 
+	// PlayForge v7-16: 4-wide SIMD SoA contact Jacobian setup for 4-point non-isotropic contacts
+	// (convex hulls, toothpicks, rectangular bricks, compounds — replaces 12 scalar 1/inv_eff divisions & 24 scalar Multiply3x3 calls!)
+	const bool use_stage11d_gen = (g_playforge_stage11_flags.load(std::memory_order_relaxed) & 8) != 0;
+	const float inv_m_sum_gen = ((Type1 == EMotionType::Dynamic) ? ioConstraint.mInvMass1 : 0.0f) + ((Type2 == EMotionType::Dynamic) ? ioConstraint.mInvMass2 : 0.0f);
+	const bool has_friction_gen = inSettings.mCombinedFriction > 0.0f;
+	const bool has_surf_vel_gen = has_friction_gen && (inSettings.mRelativeLinearSurfaceVelocity != Vec3::sZero() || inSettings.mRelativeAngularSurfaceVelocity != Vec3::sZero());
+	const bool has_restitution_gen = inSettings.mCombinedRestitution > 0.0f;
+	if (use_stage11d_gen && ioConstraint.mContactPoints.size() == 4 && has_friction_gen && !has_surf_vel_gen && !has_restitution_gen && inv_m_sum_gen > 0.0f)
+	{
+		WorldContactPoint *wcps = ioConstraint.mContactPoints.data();
+		const RVec3 com1 = inTransformBody1.GetTranslation();
+		const RVec3 com2 = inTransformBody2.GetTranslation();
+		const Vec3 d_com = Vec3(com2 - com1);
+		const float inv_dt = 1.0f / inDeltaTime;
+
+		const Mat44 p1_t = Mat44(
+			Vec4(Vec3::sLoadFloat3Unsafe(wcps[0].mContactPoint->mPosition1)),
+			Vec4(Vec3::sLoadFloat3Unsafe(wcps[1].mContactPoint->mPosition1)),
+			Vec4(Vec3::sLoadFloat3Unsafe(wcps[2].mContactPoint->mPosition1)),
+			Vec4(Vec3::sLoadFloat3Unsafe(wcps[3].mContactPoint->mPosition1))).Transposed();
+		const Vec4 p1x = p1_t.GetColumn4(0), p1y = p1_t.GetColumn4(1), p1z = p1_t.GetColumn4(2);
+
+		const Mat44 p2_t = Mat44(
+			Vec4(Vec3::sLoadFloat3Unsafe(wcps[0].mContactPoint->mPosition2)),
+			Vec4(Vec3::sLoadFloat3Unsafe(wcps[1].mContactPoint->mPosition2)),
+			Vec4(Vec3::sLoadFloat3Unsafe(wcps[2].mContactPoint->mPosition2)),
+			Vec4(Vec3::sLoadFloat3Unsafe(wcps[3].mContactPoint->mPosition2))).Transposed();
+		const Vec4 p2x = p2_t.GetColumn4(0), p2y = p2_t.GetColumn4(1), p2z = p2_t.GetColumn4(2);
+
+		const Vec4 r1c0 = inTransformBody1.GetColumn4(0), r1c1 = inTransformBody1.GetColumn4(1), r1c2 = inTransformBody1.GetColumn4(2);
+		const Vec4 v1x = r1c0.SplatX() * p1x + r1c1.SplatX() * p1y + r1c2.SplatX() * p1z;
+		const Vec4 v1y = r1c0.SplatY() * p1x + r1c1.SplatY() * p1y + r1c2.SplatY() * p1z;
+		const Vec4 v1z = r1c0.SplatZ() * p1x + r1c1.SplatZ() * p1y + r1c2.SplatZ() * p1z;
+
+		const Vec4 r2c0 = inTransformBody2.GetColumn4(0), r2c1 = inTransformBody2.GetColumn4(1), r2c2 = inTransformBody2.GetColumn4(2);
+		const Vec4 dc4(d_com);
+		const Vec4 dcx = dc4.SplatX(), dcy = dc4.SplatY(), dcz = dc4.SplatZ();
+		const Vec4 v2x = dcx + r2c0.SplatX() * p2x + r2c1.SplatX() * p2y + r2c2.SplatX() * p2z;
+		const Vec4 v2y = dcy + r2c0.SplatY() * p2x + r2c1.SplatY() * p2y + r2c2.SplatY() * p2z;
+		const Vec4 v2z = dcz + r2c0.SplatZ() * p2x + r2c1.SplatZ() * p2y + r2c2.SplatZ() * p2z;
+
+		const Vec4 half = Vec4::sReplicate(0.5f);
+		const Vec4 r1x = half * (v1x + v2x), r1y = half * (v1y + v2y), r1z = half * (v1z + v2z);
+		const Vec4 r2x = r1x - dcx, r2y = r1y - dcy, r2z = r1z - dcz;
+
+		const Vec4 n4(ws_normal);
+		const Vec4 nx = n4.SplatX(), ny = n4.SplatY(), nz = n4.SplatZ();
+		const Vec4 pen = (v1x - v2x) * nx + (v1y - v2y) * ny + (v1z - v2z) * nz;
+		Vec4 nbias = Vec4::sMax(Vec4::sZero(), -pen * Vec4::sReplicate(inv_dt));
+		if (pf_baumgarte_rate > 0.0f)
+		{
+			const Vec4 excess = pen - Vec4::sReplicate(pf_pen_slop);
+			const Vec4 bvel = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(2.0f));
+			nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -bvel), Vec4::sGreater(excess, Vec4::sZero()));
+		}
+
+		const Vec4 t1_4(t1), t2_4(t2);
+		const Vec4 t1x = t1_4.SplatX(), t1y = t1_4.SplatY(), t1z = t1_4.SplatZ();
+		const Vec4 t2x = t2_4.SplatX(), t2y = t2_4.SplatY(), t2z = t2_4.SplatZ();
+		const Vec4 v_zero = Vec4::sZero();
+		const Vec4 v_invm = Vec4::sReplicate(inv_m_sum_gen);
+
+		const Vec4 i1c0 = inv_i1.GetColumn4(0), i1c1 = inv_i1.GetColumn4(1), i1c2 = inv_i1.GetColumn4(2);
+		const Vec4 m1_00 = i1c0.SplatX(), m1_01 = i1c1.SplatX(), m1_02 = i1c2.SplatX();
+		const Vec4 m1_10 = i1c0.SplatY(), m1_11 = i1c1.SplatY(), m1_12 = i1c2.SplatY();
+		const Vec4 m1_20 = i1c0.SplatZ(), m1_21 = i1c1.SplatZ(), m1_22 = i1c2.SplatZ();
+
+		const Vec4 i2c0 = inv_i2.GetColumn4(0), i2c1 = inv_i2.GetColumn4(1), i2c2 = inv_i2.GetColumn4(2);
+		const Vec4 m2_00 = i2c0.SplatX(), m2_01 = i2c1.SplatX(), m2_02 = i2c2.SplatX();
+		const Vec4 m2_10 = i2c0.SplatY(), m2_11 = i2c1.SplatY(), m2_12 = i2c2.SplatY();
+		const Vec4 m2_20 = i2c0.SplatZ(), m2_21 = i2c1.SplatZ(), m2_22 = i2c2.SplatZ();
+
+		auto emit_axis4_gen = [&](auto has_bias_tag, Vec4Arg ax, Vec4Arg ay, Vec4Arg az, Vec4Arg bias, AxisConstraintPart WorldContactPoint::*part_ptr) {
+			constexpr bool cHasBias = decltype(has_bias_tag)::value;
+			Vec4 inv_eff = v_invm;
+			if constexpr (Type1 != EMotionType::Static)
+			{
+				const Vec4 c1x = r1y * az - r1z * ay;
+				const Vec4 c1y = r1z * ax - r1x * az;
+				const Vec4 c1z = r1x * ay - r1y * ax;
+				const Mat44 m1 = Mat44(c1x, c1y, c1z, v_zero).Transposed();
+				PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(0), &(wcps[0].*part_ptr).mR1PlusUxAxis);
+				PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(1), &(wcps[1].*part_ptr).mR1PlusUxAxis);
+				PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(2), &(wcps[2].*part_ptr).mR1PlusUxAxis);
+				PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(3), &(wcps[3].*part_ptr).mR1PlusUxAxis);
+				if constexpr (Type1 == EMotionType::Dynamic)
+				{
+					const Vec4 ic1x = m1_00 * c1x + m1_01 * c1y + m1_02 * c1z;
+					const Vec4 ic1y = m1_10 * c1x + m1_11 * c1y + m1_12 * c1z;
+					const Vec4 ic1z = m1_20 * c1x + m1_21 * c1y + m1_22 * c1z;
+					inv_eff += c1x * ic1x + c1y * ic1y + c1z * ic1z;
+					const Mat44 mi1 = Mat44(ic1x, ic1y, ic1z, v_zero).Transposed();
+					PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(0), &(wcps[0].*part_ptr).mInvI1_R1PlusUxAxis);
+					PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(1), &(wcps[1].*part_ptr).mInvI1_R1PlusUxAxis);
+					PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(2), &(wcps[2].*part_ptr).mInvI1_R1PlusUxAxis);
+					PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(3), &(wcps[3].*part_ptr).mInvI1_R1PlusUxAxis);
+				}
+			}
+			if constexpr (Type2 != EMotionType::Static)
+			{
+				const Vec4 c2x = r2y * az - r2z * ay;
+				const Vec4 c2y = r2z * ax - r2x * az;
+				const Vec4 c2z = r2x * ay - r2y * ax;
+				const Mat44 m2 = Mat44(c2x, c2y, c2z, v_zero).Transposed();
+				PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(0), &(wcps[0].*part_ptr).mR2xAxis);
+				PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(1), &(wcps[1].*part_ptr).mR2xAxis);
+				PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(2), &(wcps[2].*part_ptr).mR2xAxis);
+				PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(3), &(wcps[3].*part_ptr).mR2xAxis);
+				if constexpr (Type2 == EMotionType::Dynamic)
+				{
+					const Vec4 ic2x = m2_00 * c2x + m2_01 * c2y + m2_02 * c2z;
+					const Vec4 ic2y = m2_10 * c2x + m2_11 * c2y + m2_12 * c2z;
+					const Vec4 ic2z = m2_20 * c2x + m2_21 * c2y + m2_22 * c2z;
+					inv_eff += c2x * ic2x + c2y * ic2y + c2z * ic2z;
+					const Mat44 mi2 = Mat44(ic2x, ic2y, ic2z, v_zero).Transposed();
+					PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(0), &(wcps[0].*part_ptr).mInvI2_R2xAxis);
+					PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(1), &(wcps[1].*part_ptr).mInvI2_R2xAxis);
+					PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(2), &(wcps[2].*part_ptr).mInvI2_R2xAxis);
+					PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(3), &(wcps[3].*part_ptr).mInvI2_R2xAxis);
+				}
+			}
+			const Vec4 eff = PlayForgeFastRcp4(inv_eff);
+			alignas(16) float eff_arr[4];
+			eff.StoreFloat4(reinterpret_cast<Float4 *>(eff_arr));
+			if constexpr (cHasBias)
+			{
+				alignas(16) float bias_arr[4];
+				bias.StoreFloat4(reinterpret_cast<Float4 *>(bias_arr));
+				for (int k = 0; k < 4; ++k)
+				{
+					AxisConstraintPart &part = wcps[k].*part_ptr;
+					part.mEffectiveMass = eff_arr[k];
+					part.mSpringPart.CalculateSpringPropertiesWithBias(bias_arr[k]);
+				}
+			}
+			else
+			{
+				for (int k = 0; k < 4; ++k)
+				{
+					AxisConstraintPart &part = wcps[k].*part_ptr;
+					part.mEffectiveMass = eff_arr[k];
+					part.mSpringPart.CalculateSpringPropertiesWithBias(0.0f);
+				}
+			}
+		};
+
+		emit_axis4_gen(std::true_type {}, nx, ny, nz, nbias, &WorldContactPoint::mNonPenetrationConstraint);
+		emit_axis4_gen(std::false_type {}, t1x, t1y, t1z, v_zero, &WorldContactPoint::mFrictionConstraint1);
+		emit_axis4_gen(std::false_type {}, t2x, t2y, t2z, v_zero, &WorldContactPoint::mFrictionConstraint2);
+		return;
+	}
+
 	// Setup velocity constraint properties
 	for (WorldContactPoint &wcp : ioConstraint.mContactPoints)
 	{
@@ -1734,6 +1895,16 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	// Stage 10A-1: Reject stale entries that were not active on the immediately preceding step (100% double-buffer parity!)
 	if (in_place && input_cbp.mStepTag != (mInPlaceStepCounter - 1u))
 		return;
+	// PlayForge v7-16: Prefetch CachedManifold before ~30cy quaternion cache-validity math to hide L2/L3 load latency on #34
+	if (input_cbp.mFirstCachedManifold != ManifoldMap::cInvalidHandle)
+	{
+		const MKeyValue *pf_mf = in_place
+			? write_cache.FromHandleLive(input_cbp.mFirstCachedManifold)
+			: read_cache.FromHandle(input_cbp.mFirstCachedManifold);
+		PlayForgePrefetch(pf_mf);
+		PlayForgePrefetch(reinterpret_cast<const char *>(pf_mf) + 64);
+		PlayForgePrefetch(reinterpret_cast<const char *>(pf_mf) + 128);
+	}
 
 	// Stage 9B-3: Defer octahedral GSK warm-axis decode + Quat multiply until cache MISS (avoids 8500+ wasted decodes/frame on resting piles!)
 	const int gsk_mode = g_playforge_gsk_mode.load(std::memory_order_relaxed);
@@ -3578,12 +3749,12 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 		&& (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 16) != 0
 		&& (stage8_flags & 8) != 0 && mSimdDescCap > 0 && mSolverHeaderCap > 0)
 	{
-		uint16 iso34[cMaxSimdCount], iso12[cMaxSimdCount], iso_stat[cMaxSimdCount], gen34[cMaxSimdCount], gen12[cMaxSimdCount], rem_k[cMaxSimdCount];
+		uint16 iso34[cMaxSimdCount], iso12[cMaxSimdCount], iso_stat[cMaxSimdCount], gen_stat[cMaxSimdCount], gen34[cMaxSimdCount], gen12[cMaxSimdCount], rem_k[cMaxSimdCount];
 		uint32 k_b1[cMaxSimdCount], k_b2[cMaxSimdCount];
 		Body *k_body1[cMaxSimdCount], *k_body2[cMaxSimdCount];
 		MotionProperties *k_mp1[cMaxSimdCount], *k_mp2[cMaxSimdCount];
 		uint8 k_np[cMaxSimdCount], k_pair_type[cMaxSimdCount], k_has_f[cMaxSimdCount];
-		uint32 n_iso34 = 0, n_iso12 = 0, n_iso_stat = 0, n_gen34 = 0, n_gen12 = 0, n_rem = 0;
+		uint32 n_iso34 = 0, n_iso12 = 0, n_iso_stat = 0, n_gen_stat = 0, n_gen34 = 0, n_gen12 = 0, n_rem = 0;
 		uint32 batch_pos_pts = 0;
 		bool any_inactive_simd = false;
 
@@ -3647,7 +3818,8 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				}
 				else
 				{
-					if (np >= 3) gen34[n_gen34++] = uint16(k);
+					if (mt2 == EMotionType::Static) gen_stat[n_gen_stat++] = uint16(k);
+					else if (np >= 3) gen34[n_gen34++] = uint16(k);
 					else gen12[n_gen12++] = uint16(k);
 				}
 			}
@@ -3687,7 +3859,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				}
 			};
 
-			uint32 c_iso34 = 0, c_iso12 = 0, c_iso_stat = 0, c_gen34 = 0, c_gen12 = 0;
+			uint32 c_iso34 = 0, c_iso12 = 0, c_iso_stat = 0, c_gen_stat = 0, c_gen34 = 0, c_gen12 = 0;
 			emit_groups(iso_stat, n_iso_stat, c_iso_stat, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
 			emit_groups(iso34, n_iso34, c_iso34, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
 			emit_groups(iso12, n_iso12, c_iso12, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
@@ -3701,12 +3873,14 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 			uint32 c_iso_left = 0;
 			emit_groups(iso_left, n_iso_left, c_iso_left, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed);
 
+			emit_groups(gen_stat, n_gen_stat, c_gen_stat, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
 			emit_groups(gen34, n_gen34, c_gen34, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
 			emit_groups(gen12, n_gen12, c_gen12, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed);
 
-			// Combine leftover gen34 + gen12 + remaining iso_left into gen groups if >= cSimdW
-			uint16 gen_left[3u * cSimdW];
+			// Combine leftover gen_stat + gen34 + gen12 + remaining iso_left into gen groups if >= cSimdW
+			uint16 gen_left[4u * cSimdW];
 			uint32 n_gen_left = 0;
+			for (uint32 i = c_gen_stat; i < n_gen_stat; ++i) gen_left[n_gen_left++] = gen_stat[i];
 			for (uint32 i = c_gen34; i < n_gen34; ++i) gen_left[n_gen_left++] = gen34[i];
 			for (uint32 i = c_gen12; i < n_gen12; ++i) gen_left[n_gen_left++] = gen12[i];
 			for (uint32 i = c_iso_left; i < n_iso_left; ++i) gen_left[n_gen_left++] = iso_left[i];
@@ -3835,11 +4009,11 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				color_stream(iso_lists, iso_lens, 3u, iso_groups, iso_group_max_np, n_iso_groups, iso_pts_needed, iso_leftover, n_iso_leftover);
 			}
 
-			if (n_gen34 + n_gen12 > 0)
+			if (n_gen_stat + n_gen34 + n_gen12 > 0)
 			{
-				const uint16 *gen_lists[3] = { gen34, gen12, iso_leftover };
-				const uint32 gen_lens[3] = { n_gen34, n_gen12, n_iso_leftover };
-				color_stream(gen_lists, gen_lens, 3u, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed, rem_k, n_rem);
+				const uint16 *gen_lists[4] = { gen_stat, gen34, gen12, iso_leftover };
+				const uint32 gen_lens[4] = { n_gen_stat, n_gen34, n_gen12, n_iso_leftover };
+				color_stream(gen_lists, gen_lens, 4u, gen_groups, gen_group_max_np, n_gen_groups, gen_pts_needed, rem_k, n_rem);
 			}
 			else
 			{
@@ -4321,10 +4495,19 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 					iso_p_cur += max_np;
 				}
 
-				// 3. Pack & warm-start SIMD general (non-isotropic) batches
+				// 3. Pack & warm-start SIMD general (non-isotropic) batches (PlayForge v7-16: vectorized FP16 + spectral-norm invI + DynStat fast-pack)
 				uint32 gen_p_cur = gen_p_base;
 				for (uint32 g = 0; g < n_gen_groups; ++g)
 				{
+					if (do_prefetch && g + 1u < n_gen_groups)
+					{
+						for (uint32 lane = 0; lane < cSimdW; ++lane)
+						{
+							const uint16 nk = gen_groups[g + 1u][lane];
+							if (nk != cSimdPadLane)
+								PlayForgePrefetch(&mConstraints[orig_idx[nk]]);
+						}
+					}
 					PlayForgeSimdBatchGen &batch = mSimdGenBatches[gen_b_base + g];
 					const uint32 max_np = gen_group_max_np[g];
 					batch.numPoints = uint8(max_np);
@@ -4334,119 +4517,447 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 					batch.hasFriction = 0;
 
 					PlayForgeSimdPointGen *bpts = mSimdGenPoints.data() + gen_p_cur;
-					std::memset(bpts, 0, sizeof(PlayForgeSimdPointGen) * max_np);
-
-					for (uint32 lane = 0; lane < cSimdW; ++lane)
+					bool all_full_dyndyn = false;
+					bool all_full_dynstat = false;
+					if (use_vec_pack)
 					{
-						const uint16 k = gen_groups[g][lane];
-						if (k == cSimdPadLane)
+						bool ok_dd = true, ok_ds = true;
+						for (uint32 lane = 0; lane < cSimdW; ++lane)
 						{
-							batch.cachedPtBase[lane] = nullptr;
-							batch.laneNumPoints[lane] = 0;
-							batch.bodyIdx1[lane] = dummy_static_idx;
-							batch.bodyIdx2[lane] = dummy_static_idx;
-							batch.invM1[lane] = 0.0f;
-							batch.invM2[lane] = 0.0f;
-							batch.mu[lane] = 0.0f;
-							batch.nx[lane] = 0.0f; batch.ny[lane] = 0.0f; batch.nz[lane] = 0.0f;
-							batch.t1x[lane] = 0.0f; batch.t1y[lane] = 0.0f; batch.t1z[lane] = 0.0f;
-							batch.t2x[lane] = 0.0f; batch.t2y[lane] = 0.0f; batch.t2z[lane] = 0.0f;
-							continue;
+							const uint16 k = gen_groups[g][lane];
+							if (k == cSimdPadLane || k_np[k] != max_np || k_has_f[k] == 0u)
+							{
+								ok_dd = false;
+								ok_ds = false;
+								break;
+							}
+							const uint8 pt = k_pair_type[k];
+							if (pt != 0u) ok_dd = false;
+							if (pt != 1u) ok_ds = false;
 						}
-						ContactConstraint &src = mConstraints[orig_idx[k]];
-						if ((src.mQuietStaticMask & 0x80u) != 0u)
-							sMaterializeDeferredIsoInvI(src);
-						const SolverVelHeader &hdr = hdr_out[k];
-						const uint32 np = uint32(src.mContactPoints.size());
-						batch.cachedPtBase[lane] = (np > 0) ? static_cast<void *>(src.mContactPoints[0].mContactPoint) : nullptr;
-						batch.laneNumPoints[lane] = uint8(np);
+						all_full_dyndyn = ok_dd;
+						all_full_dynstat = ok_ds;
+					}
 
-						const bool dyn1 = (hdr.mMotionPairType == 0 || hdr.mMotionPairType == 1);
-						const bool dyn2 = (hdr.mMotionPairType == 0 || hdr.mMotionPairType == 2);
-						batch.bodyIdx1[lane] = dyn1 ? hdr.mBodyIdx1 : dummy_static_idx;
-						batch.bodyIdx2[lane] = dyn2 ? hdr.mBodyIdx2 : dummy_static_idx;
-						if (dyn1) batch.dynMask1 |= uint8(1u << lane);
-						if (dyn2) batch.dynMask2 |= uint8(1u << lane);
-
-						batch.invM1[lane] = dyn1 ? src.mInvMass1 : 0.0f;
-						batch.invM2[lane] = dyn2 ? src.mInvMass2 : 0.0f;
-						batch.mu[lane] = src.mCombinedFriction;
-
-						Vec3 t1, t2;
-						src.GetTangents(t1, t2);
-						batch.nx[lane] = src.mWorldSpaceNormal.x;
-						batch.ny[lane] = src.mWorldSpaceNormal.y;
-						batch.nz[lane] = src.mWorldSpaceNormal.z;
-						batch.t1x[lane] = t1.GetX(); batch.t1y[lane] = t1.GetY(); batch.t1z[lane] = t1.GetZ();
-						batch.t2x[lane] = t2.GetX(); batch.t2y[lane] = t2.GetY(); batch.t2z[lane] = t2.GetZ();
-
-						for (uint32 i = 0; i < np; ++i)
+					if (all_full_dyndyn || all_full_dynstat)
+					{
+						const ContactConstraint *srcs[cSimdW];
+						uint32 bi1[cSimdW], bi2[cSimdW];
+						float s1[cSimdW], is1[cSimdW], s2[cSimdW], is2[cSimdW];
+						for (uint32 lane = 0; lane < cSimdW; ++lane)
 						{
-							const WorldContactPoint &wcp = src.mContactPoints[i];
-							const AxisConstraintPart &np_c = wcp.mNonPenetrationConstraint;
-							const AxisConstraintPart &f1_c = wcp.mFrictionConstraint1;
-							const AxisConstraintPart &f2_c = wcp.mFrictionConstraint2;
+							const uint16 k = gen_groups[g][lane];
+							ContactConstraint &src = mConstraints[orig_idx[k]];
+							if ((src.mQuietStaticMask & 0x80u) != 0u)
+								sMaterializeDeferredIsoInvI(src);
+							srcs[lane] = &src;
+							bi1[lane] = k_b1[k];
+							bi2[lane] = all_full_dyndyn ? k_b2[k] : dummy_static_idx;
+							batch.bodyIdx1[lane] = bi1[lane];
+							batch.bodyIdx2[lane] = bi2[lane];
+							batch.cachedPtBase[lane] = static_cast<void *>(src.mContactPoints[0].mContactPoint);
+							batch.laneNumPoints[lane] = uint8(max_np);
+							const float sc1 = sb_mut[bi1[lane]].mMaxInvI * src.mInvInertiaScale1;
+							s1[lane] = sc1;
+							is1[lane] = (sc1 > 0.0f) ? (1.0f / sc1) : 0.0f;
+							if (all_full_dyndyn)
+							{
+								const float sc2 = sb_mut[bi2[lane]].mMaxInvI * src.mInvInertiaScale2;
+								s2[lane] = sc2;
+								is2[lane] = (sc2 > 0.0f) ? (1.0f / sc2) : 0.0f;
+							}
+						}
+						constexpr uint8 cFullMask = (cSimdW == 8u) ? 0xFFu : 0x0Fu;
+						batch.dynMask1 = cFullMask;
+						batch.dynMask2 = all_full_dyndyn ? cFullMask : 0u;
+						batch.hasFriction = 1u;
+
+#if defined(__AVX2__)
+						PlayForgePackIsoNormalsMuTangents8(
+							&srcs[0]->mWorldSpaceNormal.x, &srcs[1]->mWorldSpaceNormal.x, &srcs[2]->mWorldSpaceNormal.x, &srcs[3]->mWorldSpaceNormal.x,
+							&srcs[4]->mWorldSpaceNormal.x, &srcs[5]->mWorldSpaceNormal.x, &srcs[6]->mWorldSpaceNormal.x, &srcs[7]->mWorldSpaceNormal.x,
+							batch.nx, batch.ny, batch.nz, batch.mu,
+							batch.t1x, batch.t1y, batch.t1z,
+							batch.t2x, batch.t2y, batch.t2z);
+						PlayForgeStore8Floats(batch.invM1,
+							srcs[0]->mInvMass1, srcs[1]->mInvMass1, srcs[2]->mInvMass1, srcs[3]->mInvMass1,
+							srcs[4]->mInvMass1, srcs[5]->mInvMass1, srcs[6]->mInvMass1, srcs[7]->mInvMass1);
+						_mm256_storeu_ps(batch.invI1Scale, _mm256_loadu_ps(s1));
+						const __m256 v_is1 = _mm256_loadu_ps(is1);
+						__m256 v_is2 = _mm256_setzero_ps();
+						if (all_full_dyndyn)
+						{
+							PlayForgeStore8Floats(batch.invM2,
+								srcs[0]->mInvMass2, srcs[1]->mInvMass2, srcs[2]->mInvMass2, srcs[3]->mInvMass2,
+								srcs[4]->mInvMass2, srcs[5]->mInvMass2, srcs[6]->mInvMass2, srcs[7]->mInvMass2);
+							_mm256_storeu_ps(batch.invI2Scale, _mm256_loadu_ps(s2));
+							v_is2 = _mm256_loadu_ps(is2);
+						}
+						else
+						{
+							_mm256_storeu_ps(batch.invM2, _mm256_setzero_ps());
+							_mm256_storeu_ps(batch.invI2Scale, _mm256_setzero_ps());
+						}
+
+						for (uint32 i = 0; i < max_np; ++i)
+						{
+							const WorldContactPoint &w0 = srcs[0]->mContactPoints[i];
+							const WorldContactPoint &w1 = srcs[1]->mContactPoints[i];
+							const WorldContactPoint &w2 = srcs[2]->mContactPoints[i];
+							const WorldContactPoint &w3 = srcs[3]->mContactPoints[i];
+							const WorldContactPoint &w4 = srcs[4]->mContactPoints[i];
+							const WorldContactPoint &w5 = srcs[5]->mContactPoints[i];
+							const WorldContactPoint &w6 = srcs[6]->mContactPoints[i];
+							const WorldContactPoint &w7 = srcs[7]->mContactPoints[i];
 							PlayForgeSimdPointGen &pt = bpts[i];
 
-							if (dyn1)
-							{
-								pt.r1xN_x[lane] = np_c.mR1PlusUxAxis.x;
-								pt.r1xN_y[lane] = np_c.mR1PlusUxAxis.y;
-								pt.r1xN_z[lane] = np_c.mR1PlusUxAxis.z;
-								pt.invI1_r1xN_x[lane] = np_c.mInvI1_R1PlusUxAxis.x;
-								pt.invI1_r1xN_y[lane] = np_c.mInvI1_R1PlusUxAxis.y;
-								pt.invI1_r1xN_z[lane] = np_c.mInvI1_R1PlusUxAxis.z;
-							}
-							if (dyn2)
-							{
-								pt.r2xN_x[lane] = np_c.mR2xAxis.x;
-								pt.r2xN_y[lane] = np_c.mR2xAxis.y;
-								pt.r2xN_z[lane] = np_c.mR2xAxis.z;
-								pt.invI2_r2xN_x[lane] = np_c.mInvI2_R2xAxis.x;
-								pt.invI2_r2xN_y[lane] = np_c.mInvI2_R2xAxis.y;
-								pt.invI2_r2xN_z[lane] = np_c.mInvI2_R2xAxis.z;
-							}
-							pt.effMassN[lane] = np_c.mEffectiveMass;
-							pt.biasN[lane] = np_c.mSpringPart.GetBias(0.0f);
-							pt.lambdaN[lane] = np_c.mTotalLambda;
+							PlayForgeStore8Floats(pt.effMassN,
+								w0.mNonPenetrationConstraint.mEffectiveMass, w1.mNonPenetrationConstraint.mEffectiveMass,
+								w2.mNonPenetrationConstraint.mEffectiveMass, w3.mNonPenetrationConstraint.mEffectiveMass,
+								w4.mNonPenetrationConstraint.mEffectiveMass, w5.mNonPenetrationConstraint.mEffectiveMass,
+								w6.mNonPenetrationConstraint.mEffectiveMass, w7.mNonPenetrationConstraint.mEffectiveMass);
+							PlayForgeStore8Floats(pt.biasN,
+								w0.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f), w1.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f),
+								w2.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f), w3.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f),
+								w4.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f), w5.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f),
+								w6.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f), w7.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f));
+							PlayForgeStore8Floats(pt.lambdaN,
+								w0.mNonPenetrationConstraint.mTotalLambda, w1.mNonPenetrationConstraint.mTotalLambda,
+								w2.mNonPenetrationConstraint.mTotalLambda, w3.mNonPenetrationConstraint.mTotalLambda,
+								w4.mNonPenetrationConstraint.mTotalLambda, w5.mNonPenetrationConstraint.mTotalLambda,
+								w6.mNonPenetrationConstraint.mTotalLambda, w7.mNonPenetrationConstraint.mTotalLambda);
+							PlayForgeStore8Floats(pt.effMassF1,
+								w0.mFrictionConstraint1.mEffectiveMass, w1.mFrictionConstraint1.mEffectiveMass,
+								w2.mFrictionConstraint1.mEffectiveMass, w3.mFrictionConstraint1.mEffectiveMass,
+								w4.mFrictionConstraint1.mEffectiveMass, w5.mFrictionConstraint1.mEffectiveMass,
+								w6.mFrictionConstraint1.mEffectiveMass, w7.mFrictionConstraint1.mEffectiveMass);
+							PlayForgeStore8Floats(pt.lambdaF1,
+								w0.mFrictionConstraint1.mTotalLambda, w1.mFrictionConstraint1.mTotalLambda,
+								w2.mFrictionConstraint1.mTotalLambda, w3.mFrictionConstraint1.mTotalLambda,
+								w4.mFrictionConstraint1.mTotalLambda, w5.mFrictionConstraint1.mTotalLambda,
+								w6.mFrictionConstraint1.mTotalLambda, w7.mFrictionConstraint1.mTotalLambda);
+							PlayForgeStore8Floats(pt.effMassF2,
+								w0.mFrictionConstraint2.mEffectiveMass, w1.mFrictionConstraint2.mEffectiveMass,
+								w2.mFrictionConstraint2.mEffectiveMass, w3.mFrictionConstraint2.mEffectiveMass,
+								w4.mFrictionConstraint2.mEffectiveMass, w5.mFrictionConstraint2.mEffectiveMass,
+								w6.mFrictionConstraint2.mEffectiveMass, w7.mFrictionConstraint2.mEffectiveMass);
+							PlayForgeStore8Floats(pt.lambdaF2,
+								w0.mFrictionConstraint2.mTotalLambda, w1.mFrictionConstraint2.mTotalLambda,
+								w2.mFrictionConstraint2.mTotalLambda, w3.mFrictionConstraint2.mTotalLambda,
+								w4.mFrictionConstraint2.mTotalLambda, w5.mFrictionConstraint2.mTotalLambda,
+								w6.mFrictionConstraint2.mTotalLambda, w7.mFrictionConstraint2.mTotalLambda);
 
-							if (f1_c.IsActive() || f2_c.IsActive())
+							PlayForgePackIsoArms8(
+								&w0.mNonPenetrationConstraint.mR1PlusUxAxis.x, &w1.mNonPenetrationConstraint.mR1PlusUxAxis.x,
+								&w2.mNonPenetrationConstraint.mR1PlusUxAxis.x, &w3.mNonPenetrationConstraint.mR1PlusUxAxis.x,
+								&w4.mNonPenetrationConstraint.mR1PlusUxAxis.x, &w5.mNonPenetrationConstraint.mR1PlusUxAxis.x,
+								&w6.mNonPenetrationConstraint.mR1PlusUxAxis.x, &w7.mNonPenetrationConstraint.mR1PlusUxAxis.x,
+								pt.r1xN_x, pt.r1xN_y, pt.r1xN_z);
+							PlayForgePackScaledArms8(
+								&w0.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x, &w1.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x,
+								&w2.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x, &w3.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x,
+								&w4.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x, &w5.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x,
+								&w6.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x, &w7.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x,
+								v_is1, pt.invI1_r1xN_x, pt.invI1_r1xN_y, pt.invI1_r1xN_z);
+							PlayForgePackIsoArms8(
+								&w0.mFrictionConstraint1.mR1PlusUxAxis.x, &w1.mFrictionConstraint1.mR1PlusUxAxis.x,
+								&w2.mFrictionConstraint1.mR1PlusUxAxis.x, &w3.mFrictionConstraint1.mR1PlusUxAxis.x,
+								&w4.mFrictionConstraint1.mR1PlusUxAxis.x, &w5.mFrictionConstraint1.mR1PlusUxAxis.x,
+								&w6.mFrictionConstraint1.mR1PlusUxAxis.x, &w7.mFrictionConstraint1.mR1PlusUxAxis.x,
+								pt.r1xT1_x, pt.r1xT1_y, pt.r1xT1_z);
+							PlayForgePackScaledArms8(
+								&w0.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x, &w1.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x,
+								&w2.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x, &w3.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x,
+								&w4.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x, &w5.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x,
+								&w6.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x, &w7.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x,
+								v_is1, pt.invI1_r1xT1_x, pt.invI1_r1xT1_y, pt.invI1_r1xT1_z);
+							PlayForgePackIsoArms8(
+								&w0.mFrictionConstraint2.mR1PlusUxAxis.x, &w1.mFrictionConstraint2.mR1PlusUxAxis.x,
+								&w2.mFrictionConstraint2.mR1PlusUxAxis.x, &w3.mFrictionConstraint2.mR1PlusUxAxis.x,
+								&w4.mFrictionConstraint2.mR1PlusUxAxis.x, &w5.mFrictionConstraint2.mR1PlusUxAxis.x,
+								&w6.mFrictionConstraint2.mR1PlusUxAxis.x, &w7.mFrictionConstraint2.mR1PlusUxAxis.x,
+								pt.r1xT2_x, pt.r1xT2_y, pt.r1xT2_z);
+							PlayForgePackScaledArms8(
+								&w0.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x, &w1.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x,
+								&w2.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x, &w3.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x,
+								&w4.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x, &w5.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x,
+								&w6.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x, &w7.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x,
+								v_is1, pt.invI1_r1xT2_x, pt.invI1_r1xT2_y, pt.invI1_r1xT2_z);
+
+							if (all_full_dyndyn)
 							{
-								batch.hasFriction = 1;
+								PlayForgePackIsoArms8(
+									&w0.mNonPenetrationConstraint.mR2xAxis.x, &w1.mNonPenetrationConstraint.mR2xAxis.x,
+									&w2.mNonPenetrationConstraint.mR2xAxis.x, &w3.mNonPenetrationConstraint.mR2xAxis.x,
+									&w4.mNonPenetrationConstraint.mR2xAxis.x, &w5.mNonPenetrationConstraint.mR2xAxis.x,
+									&w6.mNonPenetrationConstraint.mR2xAxis.x, &w7.mNonPenetrationConstraint.mR2xAxis.x,
+									pt.r2xN_x, pt.r2xN_y, pt.r2xN_z);
+								PlayForgePackScaledArms8(
+									&w0.mNonPenetrationConstraint.mInvI2_R2xAxis.x, &w1.mNonPenetrationConstraint.mInvI2_R2xAxis.x,
+									&w2.mNonPenetrationConstraint.mInvI2_R2xAxis.x, &w3.mNonPenetrationConstraint.mInvI2_R2xAxis.x,
+									&w4.mNonPenetrationConstraint.mInvI2_R2xAxis.x, &w5.mNonPenetrationConstraint.mInvI2_R2xAxis.x,
+									&w6.mNonPenetrationConstraint.mInvI2_R2xAxis.x, &w7.mNonPenetrationConstraint.mInvI2_R2xAxis.x,
+									v_is2, pt.invI2_r2xN_x, pt.invI2_r2xN_y, pt.invI2_r2xN_z);
+								PlayForgePackIsoArms8(
+									&w0.mFrictionConstraint1.mR2xAxis.x, &w1.mFrictionConstraint1.mR2xAxis.x,
+									&w2.mFrictionConstraint1.mR2xAxis.x, &w3.mFrictionConstraint1.mR2xAxis.x,
+									&w4.mFrictionConstraint1.mR2xAxis.x, &w5.mFrictionConstraint1.mR2xAxis.x,
+									&w6.mFrictionConstraint1.mR2xAxis.x, &w7.mFrictionConstraint1.mR2xAxis.x,
+									pt.r2xT1_x, pt.r2xT1_y, pt.r2xT1_z);
+								PlayForgePackScaledArms8(
+									&w0.mFrictionConstraint1.mInvI2_R2xAxis.x, &w1.mFrictionConstraint1.mInvI2_R2xAxis.x,
+									&w2.mFrictionConstraint1.mInvI2_R2xAxis.x, &w3.mFrictionConstraint1.mInvI2_R2xAxis.x,
+									&w4.mFrictionConstraint1.mInvI2_R2xAxis.x, &w5.mFrictionConstraint1.mInvI2_R2xAxis.x,
+									&w6.mFrictionConstraint1.mInvI2_R2xAxis.x, &w7.mFrictionConstraint1.mInvI2_R2xAxis.x,
+									v_is2, pt.invI2_r2xT1_x, pt.invI2_r2xT1_y, pt.invI2_r2xT1_z);
+								PlayForgePackIsoArms8(
+									&w0.mFrictionConstraint2.mR2xAxis.x, &w1.mFrictionConstraint2.mR2xAxis.x,
+									&w2.mFrictionConstraint2.mR2xAxis.x, &w3.mFrictionConstraint2.mR2xAxis.x,
+									&w4.mFrictionConstraint2.mR2xAxis.x, &w5.mFrictionConstraint2.mR2xAxis.x,
+									&w6.mFrictionConstraint2.mR2xAxis.x, &w7.mFrictionConstraint2.mR2xAxis.x,
+									pt.r2xT2_x, pt.r2xT2_y, pt.r2xT2_z);
+								PlayForgePackScaledArms8(
+									&w0.mFrictionConstraint2.mInvI2_R2xAxis.x, &w1.mFrictionConstraint2.mInvI2_R2xAxis.x,
+									&w2.mFrictionConstraint2.mInvI2_R2xAxis.x, &w3.mFrictionConstraint2.mInvI2_R2xAxis.x,
+									&w4.mFrictionConstraint2.mInvI2_R2xAxis.x, &w5.mFrictionConstraint2.mInvI2_R2xAxis.x,
+									&w6.mFrictionConstraint2.mInvI2_R2xAxis.x, &w7.mFrictionConstraint2.mInvI2_R2xAxis.x,
+									v_is2, pt.invI2_r2xT2_x, pt.invI2_r2xT2_y, pt.invI2_r2xT2_z);
+							}
+						}
+#elif defined(__aarch64__)
+						PlayForgePackIsoNormalsMuTangents4(
+							&srcs[0]->mWorldSpaceNormal.x, &srcs[1]->mWorldSpaceNormal.x, &srcs[2]->mWorldSpaceNormal.x, &srcs[3]->mWorldSpaceNormal.x,
+							batch.nx, batch.ny, batch.nz, batch.mu,
+							batch.t1x, batch.t1y, batch.t1z,
+							batch.t2x, batch.t2y, batch.t2z);
+						PlayForgeStore4Floats(batch.invM1,
+							srcs[0]->mInvMass1, srcs[1]->mInvMass1, srcs[2]->mInvMass1, srcs[3]->mInvMass1);
+						vst1q_f32(batch.invI1Scale, vld1q_f32(s1));
+						const float32x4_t v_is1 = vld1q_f32(is1);
+						float32x4_t v_is2 = vdupq_n_f32(0.0f);
+						if (all_full_dyndyn)
+						{
+							PlayForgeStore4Floats(batch.invM2,
+								srcs[0]->mInvMass2, srcs[1]->mInvMass2, srcs[2]->mInvMass2, srcs[3]->mInvMass2);
+							vst1q_f32(batch.invI2Scale, vld1q_f32(s2));
+							v_is2 = vld1q_f32(is2);
+						}
+						else
+						{
+							const float32x4_t vz = vdupq_n_f32(0.0f);
+							vst1q_f32(batch.invM2, vz);
+							vst1q_f32(batch.invI2Scale, vz);
+						}
+
+						for (uint32 i = 0; i < max_np; ++i)
+						{
+							const WorldContactPoint &w0 = srcs[0]->mContactPoints[i];
+							const WorldContactPoint &w1 = srcs[1]->mContactPoints[i];
+							const WorldContactPoint &w2 = srcs[2]->mContactPoints[i];
+							const WorldContactPoint &w3 = srcs[3]->mContactPoints[i];
+							PlayForgeSimdPointGen &pt = bpts[i];
+
+							PlayForgeStore4Floats(pt.effMassN,
+								w0.mNonPenetrationConstraint.mEffectiveMass, w1.mNonPenetrationConstraint.mEffectiveMass,
+								w2.mNonPenetrationConstraint.mEffectiveMass, w3.mNonPenetrationConstraint.mEffectiveMass);
+							PlayForgeStore4Floats(pt.biasN,
+								w0.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f), w1.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f),
+								w2.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f), w3.mNonPenetrationConstraint.mSpringPart.GetBias(0.0f));
+							PlayForgeStore4Floats(pt.lambdaN,
+								w0.mNonPenetrationConstraint.mTotalLambda, w1.mNonPenetrationConstraint.mTotalLambda,
+								w2.mNonPenetrationConstraint.mTotalLambda, w3.mNonPenetrationConstraint.mTotalLambda);
+							PlayForgeStore4Floats(pt.effMassF1,
+								w0.mFrictionConstraint1.mEffectiveMass, w1.mFrictionConstraint1.mEffectiveMass,
+								w2.mFrictionConstraint1.mEffectiveMass, w3.mFrictionConstraint1.mEffectiveMass);
+							PlayForgeStore4Floats(pt.lambdaF1,
+								w0.mFrictionConstraint1.mTotalLambda, w1.mFrictionConstraint1.mTotalLambda,
+								w2.mFrictionConstraint1.mTotalLambda, w3.mFrictionConstraint1.mTotalLambda);
+							PlayForgeStore4Floats(pt.effMassF2,
+								w0.mFrictionConstraint2.mEffectiveMass, w1.mFrictionConstraint2.mEffectiveMass,
+								w2.mFrictionConstraint2.mEffectiveMass, w3.mFrictionConstraint2.mEffectiveMass);
+							PlayForgeStore4Floats(pt.lambdaF2,
+								w0.mFrictionConstraint2.mTotalLambda, w1.mFrictionConstraint2.mTotalLambda,
+								w2.mFrictionConstraint2.mTotalLambda, w3.mFrictionConstraint2.mTotalLambda);
+
+							PlayForgePackIsoArms4(
+								&w0.mNonPenetrationConstraint.mR1PlusUxAxis.x, &w1.mNonPenetrationConstraint.mR1PlusUxAxis.x,
+								&w2.mNonPenetrationConstraint.mR1PlusUxAxis.x, &w3.mNonPenetrationConstraint.mR1PlusUxAxis.x,
+								pt.r1xN_x, pt.r1xN_y, pt.r1xN_z);
+							PlayForgePackScaledArms4(
+								&w0.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x, &w1.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x,
+								&w2.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x, &w3.mNonPenetrationConstraint.mInvI1_R1PlusUxAxis.x,
+								v_is1, pt.invI1_r1xN_x, pt.invI1_r1xN_y, pt.invI1_r1xN_z);
+							PlayForgePackIsoArms4(
+								&w0.mFrictionConstraint1.mR1PlusUxAxis.x, &w1.mFrictionConstraint1.mR1PlusUxAxis.x,
+								&w2.mFrictionConstraint1.mR1PlusUxAxis.x, &w3.mFrictionConstraint1.mR1PlusUxAxis.x,
+								pt.r1xT1_x, pt.r1xT1_y, pt.r1xT1_z);
+							PlayForgePackScaledArms4(
+								&w0.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x, &w1.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x,
+								&w2.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x, &w3.mFrictionConstraint1.mInvI1_R1PlusUxAxis.x,
+								v_is1, pt.invI1_r1xT1_x, pt.invI1_r1xT1_y, pt.invI1_r1xT1_z);
+							PlayForgePackIsoArms4(
+								&w0.mFrictionConstraint2.mR1PlusUxAxis.x, &w1.mFrictionConstraint2.mR1PlusUxAxis.x,
+								&w2.mFrictionConstraint2.mR1PlusUxAxis.x, &w3.mFrictionConstraint2.mR1PlusUxAxis.x,
+								pt.r1xT2_x, pt.r1xT2_y, pt.r1xT2_z);
+							PlayForgePackScaledArms4(
+								&w0.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x, &w1.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x,
+								&w2.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x, &w3.mFrictionConstraint2.mInvI1_R1PlusUxAxis.x,
+								v_is1, pt.invI1_r1xT2_x, pt.invI1_r1xT2_y, pt.invI1_r1xT2_z);
+
+							if (all_full_dyndyn)
+							{
+								PlayForgePackIsoArms4(
+									&w0.mNonPenetrationConstraint.mR2xAxis.x, &w1.mNonPenetrationConstraint.mR2xAxis.x,
+									&w2.mNonPenetrationConstraint.mR2xAxis.x, &w3.mNonPenetrationConstraint.mR2xAxis.x,
+									pt.r2xN_x, pt.r2xN_y, pt.r2xN_z);
+								PlayForgePackScaledArms4(
+									&w0.mNonPenetrationConstraint.mInvI2_R2xAxis.x, &w1.mNonPenetrationConstraint.mInvI2_R2xAxis.x,
+									&w2.mNonPenetrationConstraint.mInvI2_R2xAxis.x, &w3.mNonPenetrationConstraint.mInvI2_R2xAxis.x,
+									v_is2, pt.invI2_r2xN_x, pt.invI2_r2xN_y, pt.invI2_r2xN_z);
+								PlayForgePackIsoArms4(
+									&w0.mFrictionConstraint1.mR2xAxis.x, &w1.mFrictionConstraint1.mR2xAxis.x,
+									&w2.mFrictionConstraint1.mR2xAxis.x, &w3.mFrictionConstraint1.mR2xAxis.x,
+									pt.r2xT1_x, pt.r2xT1_y, pt.r2xT1_z);
+								PlayForgePackScaledArms4(
+									&w0.mFrictionConstraint1.mInvI2_R2xAxis.x, &w1.mFrictionConstraint1.mInvI2_R2xAxis.x,
+									&w2.mFrictionConstraint1.mInvI2_R2xAxis.x, &w3.mFrictionConstraint1.mInvI2_R2xAxis.x,
+									v_is2, pt.invI2_r2xT1_x, pt.invI2_r2xT1_y, pt.invI2_r2xT1_z);
+								PlayForgePackIsoArms4(
+									&w0.mFrictionConstraint2.mR2xAxis.x, &w1.mFrictionConstraint2.mR2xAxis.x,
+									&w2.mFrictionConstraint2.mR2xAxis.x, &w3.mFrictionConstraint2.mR2xAxis.x,
+									pt.r2xT2_x, pt.r2xT2_y, pt.r2xT2_z);
+								PlayForgePackScaledArms4(
+									&w0.mFrictionConstraint2.mInvI2_R2xAxis.x, &w1.mFrictionConstraint2.mInvI2_R2xAxis.x,
+									&w2.mFrictionConstraint2.mInvI2_R2xAxis.x, &w3.mFrictionConstraint2.mInvI2_R2xAxis.x,
+									v_is2, pt.invI2_r2xT2_x, pt.invI2_r2xT2_y, pt.invI2_r2xT2_z);
+							}
+						}
+#endif
+					}
+					else
+					{
+						std::memset(bpts, 0, sizeof(PlayForgeSimdPointGen) * max_np);
+
+						for (uint32 lane = 0; lane < cSimdW; ++lane)
+						{
+							const uint16 k = gen_groups[g][lane];
+							if (k == cSimdPadLane)
+							{
+								batch.cachedPtBase[lane] = nullptr;
+								batch.laneNumPoints[lane] = 0;
+								batch.bodyIdx1[lane] = dummy_static_idx;
+								batch.bodyIdx2[lane] = dummy_static_idx;
+								batch.invM1[lane] = 0.0f;
+								batch.invM2[lane] = 0.0f;
+								batch.invI1Scale[lane] = 0.0f;
+								batch.invI2Scale[lane] = 0.0f;
+								batch.mu[lane] = 0.0f;
+								batch.nx[lane] = 0.0f; batch.ny[lane] = 0.0f; batch.nz[lane] = 0.0f;
+								batch.t1x[lane] = 0.0f; batch.t1y[lane] = 0.0f; batch.t1z[lane] = 0.0f;
+								batch.t2x[lane] = 0.0f; batch.t2y[lane] = 0.0f; batch.t2z[lane] = 0.0f;
+								continue;
+							}
+							ContactConstraint &src = mConstraints[orig_idx[k]];
+							if ((src.mQuietStaticMask & 0x80u) != 0u)
+								sMaterializeDeferredIsoInvI(src);
+							const SolverVelHeader &hdr = hdr_out[k];
+							const uint32 np = uint32(src.mContactPoints.size());
+							batch.cachedPtBase[lane] = (np > 0) ? static_cast<void *>(src.mContactPoints[0].mContactPoint) : nullptr;
+							batch.laneNumPoints[lane] = uint8(np);
+
+							const bool dyn1 = (hdr.mMotionPairType == 0 || hdr.mMotionPairType == 1);
+							const bool dyn2 = (hdr.mMotionPairType == 0 || hdr.mMotionPairType == 2);
+							batch.bodyIdx1[lane] = dyn1 ? hdr.mBodyIdx1 : dummy_static_idx;
+							batch.bodyIdx2[lane] = dyn2 ? hdr.mBodyIdx2 : dummy_static_idx;
+							if (dyn1) batch.dynMask1 |= uint8(1u << lane);
+							if (dyn2) batch.dynMask2 |= uint8(1u << lane);
+
+							batch.invM1[lane] = dyn1 ? src.mInvMass1 : 0.0f;
+							batch.invM2[lane] = dyn2 ? src.mInvMass2 : 0.0f;
+							const float sc1 = dyn1 ? (sb_mut[hdr.mBodyIdx1].mMaxInvI * src.mInvInertiaScale1) : 0.0f;
+							const float sc2 = dyn2 ? (sb_mut[hdr.mBodyIdx2].mMaxInvI * src.mInvInertiaScale2) : 0.0f;
+							const float is1 = (sc1 > 0.0f) ? (1.0f / sc1) : 0.0f;
+							const float is2 = (sc2 > 0.0f) ? (1.0f / sc2) : 0.0f;
+							batch.invI1Scale[lane] = sc1;
+							batch.invI2Scale[lane] = sc2;
+							batch.mu[lane] = src.mCombinedFriction;
+
+							Vec3 t1, t2;
+							src.GetTangents(t1, t2);
+							batch.nx[lane] = src.mWorldSpaceNormal.x;
+							batch.ny[lane] = src.mWorldSpaceNormal.y;
+							batch.nz[lane] = src.mWorldSpaceNormal.z;
+							batch.t1x[lane] = t1.GetX(); batch.t1y[lane] = t1.GetY(); batch.t1z[lane] = t1.GetZ();
+							batch.t2x[lane] = t2.GetX(); batch.t2y[lane] = t2.GetY(); batch.t2z[lane] = t2.GetZ();
+
+							for (uint32 i = 0; i < np; ++i)
+							{
+								const WorldContactPoint &wcp = src.mContactPoints[i];
+								const AxisConstraintPart &np_c = wcp.mNonPenetrationConstraint;
+								const AxisConstraintPart &f1_c = wcp.mFrictionConstraint1;
+								const AxisConstraintPart &f2_c = wcp.mFrictionConstraint2;
+								PlayForgeSimdPointGen &pt = bpts[i];
+
 								if (dyn1)
 								{
-									pt.r1xT1_x[lane] = f1_c.mR1PlusUxAxis.x;
-									pt.r1xT1_y[lane] = f1_c.mR1PlusUxAxis.y;
-									pt.r1xT1_z[lane] = f1_c.mR1PlusUxAxis.z;
-									pt.invI1_r1xT1_x[lane] = f1_c.mInvI1_R1PlusUxAxis.x;
-									pt.invI1_r1xT1_y[lane] = f1_c.mInvI1_R1PlusUxAxis.y;
-									pt.invI1_r1xT1_z[lane] = f1_c.mInvI1_R1PlusUxAxis.z;
-									pt.r1xT2_x[lane] = f2_c.mR1PlusUxAxis.x;
-									pt.r1xT2_y[lane] = f2_c.mR1PlusUxAxis.y;
-									pt.r1xT2_z[lane] = f2_c.mR1PlusUxAxis.z;
-									pt.invI1_r1xT2_x[lane] = f2_c.mInvI1_R1PlusUxAxis.x;
-									pt.invI1_r1xT2_y[lane] = f2_c.mInvI1_R1PlusUxAxis.y;
-									pt.invI1_r1xT2_z[lane] = f2_c.mInvI1_R1PlusUxAxis.z;
+									pt.r1xN_x[lane] = PlayForgePackIsoArmScalar(np_c.mR1PlusUxAxis.x);
+									pt.r1xN_y[lane] = PlayForgePackIsoArmScalar(np_c.mR1PlusUxAxis.y);
+									pt.r1xN_z[lane] = PlayForgePackIsoArmScalar(np_c.mR1PlusUxAxis.z);
+									pt.invI1_r1xN_x[lane] = PlayForgePackIsoArmScalar(np_c.mInvI1_R1PlusUxAxis.x * is1);
+									pt.invI1_r1xN_y[lane] = PlayForgePackIsoArmScalar(np_c.mInvI1_R1PlusUxAxis.y * is1);
+									pt.invI1_r1xN_z[lane] = PlayForgePackIsoArmScalar(np_c.mInvI1_R1PlusUxAxis.z * is1);
 								}
 								if (dyn2)
 								{
-									pt.r2xT1_x[lane] = f1_c.mR2xAxis.x;
-									pt.r2xT1_y[lane] = f1_c.mR2xAxis.y;
-									pt.r2xT1_z[lane] = f1_c.mR2xAxis.z;
-									pt.invI2_r2xT1_x[lane] = f1_c.mInvI2_R2xAxis.x;
-									pt.invI2_r2xT1_y[lane] = f1_c.mInvI2_R2xAxis.y;
-									pt.invI2_r2xT1_z[lane] = f1_c.mInvI2_R2xAxis.z;
-									pt.r2xT2_x[lane] = f2_c.mR2xAxis.x;
-									pt.r2xT2_y[lane] = f2_c.mR2xAxis.y;
-									pt.r2xT2_z[lane] = f2_c.mR2xAxis.z;
-									pt.invI2_r2xT2_x[lane] = f2_c.mInvI2_R2xAxis.x;
-									pt.invI2_r2xT2_y[lane] = f2_c.mInvI2_R2xAxis.y;
-									pt.invI2_r2xT2_z[lane] = f2_c.mInvI2_R2xAxis.z;
+									pt.r2xN_x[lane] = PlayForgePackIsoArmScalar(np_c.mR2xAxis.x);
+									pt.r2xN_y[lane] = PlayForgePackIsoArmScalar(np_c.mR2xAxis.y);
+									pt.r2xN_z[lane] = PlayForgePackIsoArmScalar(np_c.mR2xAxis.z);
+									pt.invI2_r2xN_x[lane] = PlayForgePackIsoArmScalar(np_c.mInvI2_R2xAxis.x * is2);
+									pt.invI2_r2xN_y[lane] = PlayForgePackIsoArmScalar(np_c.mInvI2_R2xAxis.y * is2);
+									pt.invI2_r2xN_z[lane] = PlayForgePackIsoArmScalar(np_c.mInvI2_R2xAxis.z * is2);
 								}
-								pt.effMassF1[lane] = f1_c.mEffectiveMass;
-								pt.lambdaF1[lane] = f1_c.mTotalLambda;
-								pt.effMassF2[lane] = f2_c.mEffectiveMass;
-								pt.lambdaF2[lane] = f2_c.mTotalLambda;
+								pt.effMassN[lane] = np_c.mEffectiveMass;
+								pt.biasN[lane] = np_c.mSpringPart.GetBias(0.0f);
+								pt.lambdaN[lane] = np_c.mTotalLambda;
+
+								if (f1_c.IsActive() || f2_c.IsActive())
+								{
+									batch.hasFriction = 1;
+									if (dyn1)
+									{
+										pt.r1xT1_x[lane] = PlayForgePackIsoArmScalar(f1_c.mR1PlusUxAxis.x);
+										pt.r1xT1_y[lane] = PlayForgePackIsoArmScalar(f1_c.mR1PlusUxAxis.y);
+										pt.r1xT1_z[lane] = PlayForgePackIsoArmScalar(f1_c.mR1PlusUxAxis.z);
+										pt.invI1_r1xT1_x[lane] = PlayForgePackIsoArmScalar(f1_c.mInvI1_R1PlusUxAxis.x * is1);
+										pt.invI1_r1xT1_y[lane] = PlayForgePackIsoArmScalar(f1_c.mInvI1_R1PlusUxAxis.y * is1);
+										pt.invI1_r1xT1_z[lane] = PlayForgePackIsoArmScalar(f1_c.mInvI1_R1PlusUxAxis.z * is1);
+										pt.r1xT2_x[lane] = PlayForgePackIsoArmScalar(f2_c.mR1PlusUxAxis.x);
+										pt.r1xT2_y[lane] = PlayForgePackIsoArmScalar(f2_c.mR1PlusUxAxis.y);
+										pt.r1xT2_z[lane] = PlayForgePackIsoArmScalar(f2_c.mR1PlusUxAxis.z);
+										pt.invI1_r1xT2_x[lane] = PlayForgePackIsoArmScalar(f2_c.mInvI1_R1PlusUxAxis.x * is1);
+										pt.invI1_r1xT2_y[lane] = PlayForgePackIsoArmScalar(f2_c.mInvI1_R1PlusUxAxis.y * is1);
+										pt.invI1_r1xT2_z[lane] = PlayForgePackIsoArmScalar(f2_c.mInvI1_R1PlusUxAxis.z * is1);
+									}
+									if (dyn2)
+									{
+										pt.r2xT1_x[lane] = PlayForgePackIsoArmScalar(f1_c.mR2xAxis.x);
+										pt.r2xT1_y[lane] = PlayForgePackIsoArmScalar(f1_c.mR2xAxis.y);
+										pt.r2xT1_z[lane] = PlayForgePackIsoArmScalar(f1_c.mR2xAxis.z);
+										pt.invI2_r2xT1_x[lane] = PlayForgePackIsoArmScalar(f1_c.mInvI2_R2xAxis.x * is2);
+										pt.invI2_r2xT1_y[lane] = PlayForgePackIsoArmScalar(f1_c.mInvI2_R2xAxis.y * is2);
+										pt.invI2_r2xT1_z[lane] = PlayForgePackIsoArmScalar(f1_c.mInvI2_R2xAxis.z * is2);
+										pt.r2xT2_x[lane] = PlayForgePackIsoArmScalar(f2_c.mR2xAxis.x);
+										pt.r2xT2_y[lane] = PlayForgePackIsoArmScalar(f2_c.mR2xAxis.y);
+										pt.r2xT2_z[lane] = PlayForgePackIsoArmScalar(f2_c.mR2xAxis.z);
+										pt.invI2_r2xT2_x[lane] = PlayForgePackIsoArmScalar(f2_c.mInvI2_R2xAxis.x * is2);
+										pt.invI2_r2xT2_y[lane] = PlayForgePackIsoArmScalar(f2_c.mInvI2_R2xAxis.y * is2);
+										pt.invI2_r2xT2_z[lane] = PlayForgePackIsoArmScalar(f2_c.mInvI2_R2xAxis.z * is2);
+									}
+									pt.effMassF1[lane] = f1_c.mEffectiveMass;
+									pt.lambdaF1[lane] = f1_c.mTotalLambda;
+									pt.effMassF2[lane] = f2_c.mEffectiveMass;
+									pt.lambdaF2[lane] = f2_c.mTotalLambda;
+								}
 							}
 						}
 					}
@@ -5531,7 +6042,11 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 							if ((next_b.dynMask2 & (1u << lane)) != 0u)
 								PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
 						}
-						PlayForgePrefetch(gen_pts + next_b.firstPoint);
+						const char *pf_pt = reinterpret_cast<const char *>(gen_pts + next_b.firstPoint);
+						PlayForgePrefetch(pf_pt);
+						PlayForgePrefetch(pf_pt + 64);
+						PlayForgePrefetch(pf_pt + 128);
+						PlayForgePrefetch(pf_pt + 192);
 					}
 					const PlayForgeSimdBatchGen &batch = gen_batches[b];
 					any_impulse_applied |= PlayForgeSolveSimdBatchGen(batch, gen_pts + batch.firstPoint, sb_mut, use_eps_rsqrt);
