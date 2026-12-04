@@ -216,6 +216,8 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 		if (inDeltaTime > 0.0f)
 			mContactManager.FinalizeContactCacheAndCallContactPointRemovedCallbacks(0, 0);
 
+		mPreviousStepNumBodyPairs = 0;
+		mPreviousStepNumManifolds = 0;
 		mBodyManager.UnlockAllBodies();
 		return EPhysicsUpdateError::None;
 	}
@@ -230,8 +232,11 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	float warm_start_impulse_ratio = mPhysicsSettings.mConstraintWarmStart && mPreviousStepDeltaTime > 0.0f? step_delta_time / mPreviousStepDeltaTime : 0.0f;
 	mPreviousStepDeltaTime = step_delta_time;
 
-	// PlayForge: On small active scenes (desktop & mobile), executing inline avoids MT barrier wakeup overhead.
+	// PlayForge v7-15: Workload-aware inline & concurrency cap incorporating previous-step body pairs.
+	// Unblocks dense medium-body-count scenes (#68 128 compounds/568 pairs -> 8T, #43/#46/#47 1024 hulls -> 16T)
+	// while keeping small scenes inline and 2-island stacks (#25/#31) free from 16T splitter over-contention.
 	const uint32 pf_total_work = num_active_rigid_bodies + mConstraintManager.GetNumConstraints();
+	const uint32 pf_work_score = max(pf_total_work, mPreviousStepNumBodyPairs);
 #ifdef JPH_PLATFORM_ANDROID
 	constexpr uint32 cPlayForgeInlineBodyLimit = 64u;
 #else
@@ -239,6 +244,7 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 #endif
 	if (inJobSystem->GetMaxConcurrency() > 1
 		&& num_active_rigid_bodies < cPlayForgeInlineBodyLimit
+		&& mPreviousStepNumBodyPairs < 256u
 		&& num_active_soft_bodies == 0u
 		&& mConstraintManager.GetNumConstraints() < 64u
 		&& mStepListeners.empty())
@@ -252,14 +258,13 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	PhysicsUpdateContext context(*inTempAllocator);
 	context.mPhysicsSystem = this;
 	context.mJobSystem = inJobSystem;
-	// PlayForge v6: Dynamically cap concurrency by active workload so 16T/32T pools don't pay excessive barrier overhead on small scenes while letting medium/large stacks (#25-#33) scale.
 	if (num_active_soft_bodies == 0u && mStepListeners.empty())
 	{
-		if (pf_total_work < 192u)
+		if (pf_work_score < 192u)
 			context.mMaxConcurrencyCap = 2;
-		else if (pf_total_work < 448u)
+		else if (pf_work_score < 448u)
 			context.mMaxConcurrencyCap = 4;
-		else if (pf_total_work < 1024u)
+		else if (pf_total_work < 1000u && mPreviousStepNumBodyPairs < 2400u)
 			context.mMaxConcurrencyCap = 8;
 	}
 	context.mBarrier = inJobSystem->CreateBarrier();
@@ -690,6 +695,14 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	// We're done with the barrier for this update
 	inJobSystem->DestroyBarrier(barrier);
 
+	// PlayForge v7-15: Remember step pair/manifold workload for next step's workload-aware concurrency cap
+	if (!context.mSteps.empty())
+	{
+		const PhysicsUpdateContext::Step &last_step = context.mSteps.back();
+		mPreviousStepNumBodyPairs = uint32(last_step.mNumBodyPairs.load(memory_order_relaxed));
+		mPreviousStepNumManifolds = uint32(last_step.mNumManifolds.load(memory_order_relaxed));
+	}
+
 #ifdef JPH_DEBUG
 	// Validate that the cached bounds are correct
 	mBodyManager.ValidateActiveBodyBounds();
@@ -913,7 +926,10 @@ void PhysicsSystem::TrySpawnJobFindCollisions(PhysicsUpdateContext::Step *ioStep
 	// Calculate how many jobs we would like
 	uint desired_num_jobs = min((num_body_pairs + cNarrowPhaseBatchSize - 1) / cNarrowPhaseBatchSize + (num_active_bodies + cActiveBodiesBatchSize - 1) / cActiveBodiesBatchSize, max_jobs);
 
-	for (;;)
+	// PlayForge v7-15: Bounded wake-up (up to 4 jobs per burst, finite attempts) so dense queues (#68/#44/#46/#47) wake idle cores without unbounded job-pool churn
+	uint spawned = 0;
+	const uint max_spawns = min<uint>(4u, desired_num_jobs);
+	for (uint attempt = 0; attempt < max_jobs && spawned < max_spawns; ++attempt)
 	{
 		// Get the bit mask of active jobs and see if we can spawn more
 		PhysicsUpdateContext::JobMask current_active_jobs = ioStep->mActiveFindCollisionJobs.load(memory_order_relaxed);
@@ -939,8 +955,7 @@ void PhysicsSystem::TrySpawnJobFindCollisions(PhysicsUpdateContext::Step *ioStep
 			// Add the job to the job barrier so the main updating thread can execute the job too
 			ioStep->mContext->mBarrier->AddJob(job);
 
-			// Spawn only 1 extra job at a time
-			return;
+			++spawned;
 		}
 	}
 }
@@ -989,8 +1004,14 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 		{
 			const bool use_sap_batch = ioStep->mUseActiveSap && active_bodies_read_idx < ioStep->mSapNumActive;
 			const uint32 limit_idx = use_sap_batch ? ioStep->mSapNumActive : num_active_bodies;
-			// Take a batch of active bodies
-			const uint32 claim_size = (coarse_batch && num_active_bodies >= 512u) ? cCoarseActiveBodiesBatchSize : uint32(cActiveBodiesBatchSize);
+			// PlayForge v7-15: Guided self-scheduling active-body claim avoids starving 16T on 512..1024-body scenes
+			uint32 claim_size = uint32(cActiveBodiesBatchSize);
+			if (coarse_batch && num_active_bodies >= 512u)
+			{
+				const uint32 max_conc = uint32(max(1, ioStep->mContext->GetMaxConcurrency()));
+				const uint32 rem_b = limit_idx - active_bodies_read_idx;
+				claim_size = Clamp(rem_b / (max_conc * 2u), uint32(cActiveBodiesBatchSize), cCoarseActiveBodiesBatchSize);
+			}
 			uint32 active_bodies_read_idx_end = min(limit_idx, active_bodies_read_idx + claim_size);
 			if (ioStep->mActiveBodyReadIdx.compare_exchange_strong(active_bodies_read_idx, active_bodies_read_idx_end))
 			{
@@ -1114,8 +1135,9 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 
 				if (batch_claim)
 				{
-					const uint32 max_batch = coarse_batch ? 32u : 8u;
 					uint32 avail = write_idx - pair_idx;
+					// PlayForge v7-15: Keep low-CAS 32-pair batching on high-volume queues (#34/#40/#41) and drop smoothly to 4..16 on small/tail queues (#68/#44/#46/#47)
+					const uint32 max_batch = coarse_batch ? ((avail >= 128u) ? 32u : Clamp(avail >> 2, 4u, 16u)) : 8u;
 					uint32 batch = avail > max_batch ? max_batch : avail;
 					BodyPair local_pairs[32];
 					const BodyPair *q_base = context->mBodyPairs + read_queue_idx * max_q;
@@ -2095,39 +2117,129 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 					}
 					else if (st1 == EShapeSubType::ConvexHull && st2 == EShapeSubType::Box)
 					{
-						const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
-						const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
-						res = ConvexHullShape::sCollideConvexHullVsBoxDirect(
-							static_cast<const ConvexHullShape *>(s1),
-							static_cast<const BoxShape *>(s2),
-							transform1,
-							transform2,
-							false,
-							max_sep,
-							cDefaultCollisionTolerance,
-							cDefaultPenetrationTolerance,
-							man_tol,
-							offset,
-							manifold,
-							ch_sep_ptr);
+						if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0)
+						{
+							const Vec3 delta_pos = Vec3(body2->GetCenterOfMassPosition() - offset);
+							Vec3 swap_t;
+							Quat swap_q;
+							bool swap_valid = false;
+							Vec3 *rel_t_ptr = nullptr;
+							Quat *rel_q_ptr = nullptr;
+							bool *rel_valid_ptr = nullptr;
+							if (!cache_ctx.mSwapped)
+							{
+								rel_t_ptr = &cache_ctx.mDeltaPos;
+								rel_q_ptr = &cache_ctx.mDeltaRot;
+								rel_valid_ptr = &cache_ctx.mHasDelta;
+							}
+							else if (cache_ctx.mHasDelta)
+							{
+								swap_q = cache_ctx.mDeltaRot.Conjugated();
+								swap_t = -(swap_q * cache_ctx.mDeltaPos);
+								swap_valid = true;
+								rel_t_ptr = &swap_t;
+								rel_q_ptr = &swap_q;
+								rel_valid_ptr = &swap_valid;
+							}
+							res = ConvexHullShape::sCollideConvexHullVsBoxDirectQuat(
+								static_cast<const ConvexHullShape *>(s1),
+								static_cast<const BoxShape *>(s2),
+								body1->GetRotation(),
+								body2->GetRotation(),
+								delta_pos,
+								false,
+								max_sep,
+								cDefaultCollisionTolerance,
+								cDefaultPenetrationTolerance,
+								man_tol,
+								offset,
+								manifold,
+								ch_sep_ptr,
+								rel_t_ptr,
+								rel_q_ptr,
+								rel_valid_ptr);
+						}
+						else
+						{
+							const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
+							const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
+							res = ConvexHullShape::sCollideConvexHullVsBoxDirect(
+								static_cast<const ConvexHullShape *>(s1),
+								static_cast<const BoxShape *>(s2),
+								transform1,
+								transform2,
+								false,
+								max_sep,
+								cDefaultCollisionTolerance,
+								cDefaultPenetrationTolerance,
+								man_tol,
+								offset,
+								manifold,
+								ch_sep_ptr);
+						}
 					}
 					else
 					{
-						const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
-						const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
-						res = ConvexHullShape::sCollideConvexHullVsBoxDirect(
-							static_cast<const ConvexHullShape *>(s2),
-							static_cast<const BoxShape *>(s1),
-							transform2,
-							transform1,
-							true,
-							max_sep,
-							cDefaultCollisionTolerance,
-							cDefaultPenetrationTolerance,
-							man_tol,
-							offset,
-							manifold,
-							ch_sep_ptr);
+						if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0)
+						{
+							const Vec3 hull_to_box = Vec3(offset - body2->GetCenterOfMassPosition());
+							Vec3 swap_t;
+							Quat swap_q;
+							bool swap_valid = false;
+							Vec3 *rel_t_ptr = nullptr;
+							Quat *rel_q_ptr = nullptr;
+							bool *rel_valid_ptr = nullptr;
+							if (cache_ctx.mSwapped)
+							{
+								rel_t_ptr = &cache_ctx.mDeltaPos;
+								rel_q_ptr = &cache_ctx.mDeltaRot;
+								rel_valid_ptr = &cache_ctx.mHasDelta;
+							}
+							else if (cache_ctx.mHasDelta)
+							{
+								swap_q = cache_ctx.mDeltaRot.Conjugated();
+								swap_t = -(swap_q * cache_ctx.mDeltaPos);
+								swap_valid = true;
+								rel_t_ptr = &swap_t;
+								rel_q_ptr = &swap_q;
+								rel_valid_ptr = &swap_valid;
+							}
+							res = ConvexHullShape::sCollideConvexHullVsBoxDirectQuat(
+								static_cast<const ConvexHullShape *>(s2),
+								static_cast<const BoxShape *>(s1),
+								body2->GetRotation(),
+								body1->GetRotation(),
+								hull_to_box,
+								true,
+								max_sep,
+								cDefaultCollisionTolerance,
+								cDefaultPenetrationTolerance,
+								man_tol,
+								offset,
+								manifold,
+								ch_sep_ptr,
+								rel_t_ptr,
+								rel_q_ptr,
+								rel_valid_ptr);
+						}
+						else
+						{
+							const Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
+							const Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
+							res = ConvexHullShape::sCollideConvexHullVsBoxDirect(
+								static_cast<const ConvexHullShape *>(s2),
+								static_cast<const BoxShape *>(s1),
+								transform2,
+								transform1,
+								true,
+								max_sep,
+								cDefaultCollisionTolerance,
+								cDefaultPenetrationTolerance,
+								man_tol,
+								offset,
+								manifold,
+								ch_sep_ptr);
+						}
 					}
 
 					if (res >= 0)

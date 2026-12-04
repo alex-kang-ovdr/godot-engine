@@ -16,9 +16,10 @@ void ClipPolyVsPlane(const VERTEX_ARRAY &inPolygonToClip, Vec3Arg inPlaneOrigin,
 	JPH_ASSERT(inPolygonToClip.size() >= 2);
 	JPH_ASSERT(outClippedPolygon.empty());
 
-	// Determine state of last point
+	// PlayForge v7-15: Hoist plane_d = origin.Dot(normal) and reuse denom = prev_num - num (saves 1 Dot + 1 sub per vertex/crossing)
+	const float plane_d = inPlaneOrigin.Dot(inPlaneNormal);
 	Vec3 e1 = inPolygonToClip[inPolygonToClip.size() - 1];
-	float prev_num = (inPlaneOrigin - e1).Dot(inPlaneNormal);
+	float prev_num = plane_d - e1.Dot(inPlaneNormal);
 	bool prev_inside = prev_num < 0.0f;
 
 	// Loop through all vertices
@@ -26,17 +27,17 @@ void ClipPolyVsPlane(const VERTEX_ARRAY &inPolygonToClip, Vec3Arg inPlaneOrigin,
 	{
 		// Check if second point is inside
 		Vec3Arg e2 = inPolygonToClip[j];
-		float num = (inPlaneOrigin - e2).Dot(inPlaneNormal);
+		float num = plane_d - e2.Dot(inPlaneNormal);
 		bool cur_inside = num < 0.0f;
 
 		// In -> Out or Out -> In: Add point on clipping plane
 		if (cur_inside != prev_inside)
 		{
 			// Solve: (X - inPlaneOrigin) . inPlaneNormal = 0 and X = e1 + t * (e2 - e1) for X
-			Vec3 e12 = e2 - e1;
-			float denom = e12.Dot(inPlaneNormal);
+			// Note: (e2 - e1) . inPlaneNormal == prev_num - num
+			float denom = prev_num - num;
 			if (denom != 0.0f)
-				outClippedPolygon.push_back(e1 + (prev_num / denom) * e12);
+				outClippedPolygon.push_back(e1 + (prev_num / denom) * (e2 - e1));
 			else
 				cur_inside = prev_inside; // Edge is parallel to plane, treat point as if it were on the same side as the last point
 		}
@@ -65,31 +66,48 @@ void ClipPolyVsPoly(const VERTEX_ARRAY &inPolygonToClip, const VERTEX_ARRAY &inC
 	JPH_ASSERT(inClippingPolygon.size() >= 3);
 
 	VERTEX_ARRAY tmp_vertices[2];
+	const VERTEX_ARRAY *cur_src = &inPolygonToClip;
 	int tmp_vertices_idx = 0;
+	const typename VERTEX_ARRAY::size_type n_clip = inClippingPolygon.size();
 
-	for (typename VERTEX_ARRAY::size_type i = 0; i < inClippingPolygon.size(); ++i)
+	for (typename VERTEX_ARRAY::size_type i = 0; i < n_clip; ++i)
 	{
 		// Get edge to clip against
 		Vec3 clip_e1 = inClippingPolygon[i];
-		Vec3 clip_e2 = inClippingPolygon[(i + 1) % inClippingPolygon.size()];
+		Vec3 clip_e2 = inClippingPolygon[(i + 1 < n_clip) ? (i + 1) : 0];
 		Vec3 clip_normal = inClippingPolygonNormal.Cross(clip_e2 - clip_e1); // Pointing inward to the clipping polygon
 
-		// Get source and target polygon
-		const VERTEX_ARRAY &src_polygon = (i == 0)? inPolygonToClip : tmp_vertices[tmp_vertices_idx];
+		// PlayForge v7-15: Fast trivial-accept scan skips buffer copy when all vertices lie inside this clipping edge
+		const float plane_d = clip_e1.Dot(clip_normal);
+		bool all_inside = true;
+		for (typename VERTEX_ARRAY::size_type j = 0, m = cur_src->size(); j < m; ++j)
+		{
+			if ((*cur_src)[j].Dot(clip_normal) <= plane_d)
+			{
+				all_inside = false;
+				break;
+			}
+		}
+		if (all_inside)
+			continue;
+
+		VERTEX_ARRAY &tgt_polygon = tmp_vertices[tmp_vertices_idx];
 		tmp_vertices_idx ^= 1;
-		VERTEX_ARRAY &tgt_polygon = (i == inClippingPolygon.size() - 1)? outClippedPolygon : tmp_vertices[tmp_vertices_idx];
 		tgt_polygon.clear();
 
 		// Clip against the edge
-		ClipPolyVsPlane(src_polygon, clip_e1, clip_normal, tgt_polygon);
+		ClipPolyVsPlane(*cur_src, clip_e1, clip_normal, tgt_polygon);
 
 		// Break out if no polygon left
 		if (tgt_polygon.size() < 3)
 		{
 			outClippedPolygon.clear();
-			break;
+			return;
 		}
+		cur_src = &tgt_polygon;
 	}
+
+	outClippedPolygon = *cur_src;
 }
 
 /// Clip inPolygonToClip against an edge, the edge is projected on inPolygonToClip using inClippingEdgeNormal.

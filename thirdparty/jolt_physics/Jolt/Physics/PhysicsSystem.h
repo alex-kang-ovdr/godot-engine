@@ -428,6 +428,10 @@ private:
 	/// PlayForge v7-1: Uniform pre-force damping (Godot-compatible order, applied inside parallel JobApplyGravity)
 	float						mPlayForgePreLinearDamp = 0.0f;
 	float						mPlayForgePreAngularDamp = 0.0f;
+
+	/// PlayForge v7-15: Previous step workload counters for workload-aware concurrency scaling (avoids starving dense Compound/ConvexHull/Pyramid scenes)
+	uint32						mPreviousStepNumBodyPairs = 0;
+	uint32						mPreviousStepNumManifolds = 0;
 };
 
 JPH_NAMESPACE_END
