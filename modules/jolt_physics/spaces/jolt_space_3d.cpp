@@ -566,6 +566,8 @@ JPH::Body *JoltSpace3D::add_object(const JoltObject3D &p_object, const JPH::Body
 		active_sensor_count++;
 	}
 
+	layers->add_object_layer_ref(p_settings.mObjectLayer);
+
 	if (p_sleeping) {
 		pending_objects_sleeping.push_back(jolt_body->GetID());
 	} else {
@@ -587,6 +589,8 @@ JPH::Body *JoltSpace3D::add_object(const JoltObject3D &p_object, const JPH::Soft
 		return nullptr;
 	}
 
+	layers->add_object_layer_ref(p_settings.mObjectLayer);
+
 	if (p_sleeping) {
 		pending_objects_sleeping.push_back(jolt_body->GetID());
 	} else {
@@ -598,12 +602,31 @@ JPH::Body *JoltSpace3D::add_object(const JoltObject3D &p_object, const JPH::Soft
 	return jolt_body;
 }
 
+void JoltSpace3D::set_object_layer(const JPH::BodyID &p_jolt_id, JPH::ObjectLayer p_object_layer) {
+	const JPH::Body *jolt_body = try_get_jolt_body(p_jolt_id);
+	if (unlikely(jolt_body == nullptr)) {
+		return;
+	}
+
+	const JPH::ObjectLayer prev_layer = jolt_body->GetObjectLayer();
+	if (prev_layer == p_object_layer) {
+		return;
+	}
+
+	layers->remove_object_layer_ref(prev_layer);
+	get_body_iface().SetObjectLayer(p_jolt_id, p_object_layer);
+	layers->add_object_layer_ref(p_object_layer);
+}
+
 void JoltSpace3D::remove_object(const JPH::BodyID &p_jolt_id) {
-	if (const JoltObject3D *obj = try_get_object(p_jolt_id)) {
-		if (obj->is_area() && obj != default_area && active_sensor_count > 0) {
-			active_sensor_count--;
-		} else if (obj->is_soft_body() && soft_body_count > 0) {
-			soft_body_count--;
+	if (const JPH::Body *jolt_body = try_get_jolt_body(p_jolt_id)) {
+		layers->remove_object_layer_ref(jolt_body->GetObjectLayer());
+		if (const JoltObject3D *obj = reinterpret_cast<const JoltObject3D *>(jolt_body->GetUserData())) {
+			if (obj->is_area() && obj != default_area && active_sensor_count > 0) {
+				active_sensor_count--;
+			} else if (obj->is_soft_body() && soft_body_count > 0) {
+				soft_body_count--;
+			}
 		}
 	}
 

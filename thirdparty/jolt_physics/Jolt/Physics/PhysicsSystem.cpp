@@ -2745,6 +2745,7 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 	const bool use_small_island_fast = (stage9_flags & 1) != 0;
 	const bool use_batch_island_claim = (stage9_flags & 4) != 0;
 	const uint32 num_total_islands = mIslandBuilder.GetNumIslands();
+	const uint max_concurrency = uint(max(1, ioContext->GetMaxConcurrency()));
 	uint32 batch_island_cur = 0, batch_island_end = 0;
 	uint preferred_split_island = 0;
 	bool prefer_new_island = false;
@@ -2817,7 +2818,8 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		if (check_islands)
 		{
 			prefer_new_island = false;
-			// Stage 9A-3: Batch-claim 16 small islands per atomic once islands shrink to <= 8 items (islands are sorted largest-to-smallest)
+			// Stage 9A-3 / PlayForge v7-14: Guided self-scheduling batch-claim for small islands (<= 32 items),
+			// capped by rem / (max_concurrency * 4) to avoid tail straggler imbalance across 16T/4T.
 			if (batch_island_cur >= batch_island_end)
 			{
 				uint32 claim_count = 1u;
@@ -2829,8 +2831,23 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 						uint32 *pc_b, *pc_e, *pk_b, *pk_e;
 						mIslandBuilder.GetConstraintsInIsland(peek_idx, pc_b, pc_e);
 						mIslandBuilder.GetContactsInIsland(peek_idx, pk_b, pk_e);
-						if (uint(pc_e - pc_b) + uint(pk_e - pk_b) <= 8u)
-							claim_count = 16u;
+						const uint peek_items = uint(pc_e - pc_b) + uint(pk_e - pk_b);
+						uint32 base_claim = 1u;
+						if (peek_items > 0u)
+						{
+							if (peek_items <= 8u)
+								base_claim = 16u;
+							else if (peek_items <= 16u)
+								base_claim = 8u;
+							else if (peek_items <= 32u)
+								base_claim = 4u;
+						}
+						if (base_claim > 1u)
+						{
+							const uint32 rem = num_total_islands - peek_idx;
+							const uint32 max_fair = max(1u, rem / (max_concurrency * 4u));
+							claim_count = min(base_claim, max_fair);
+						}
 					}
 				}
 				batch_island_cur = ioStep->mSolveVelocityConstraintsNextIsland.fetch_add(claim_count, memory_order_relaxed);
@@ -3920,8 +3937,10 @@ private:
 class PhysicsSystem::BodiesToUpdateBounds
 {
 public:
-	static constexpr int	cBufferSize = 256;
-	static constexpr int	cMaxBatchCount = 64;
+	// PlayForge v7-14: Keep batching for tiny 1..8 body islands (#29/#30/#57/#60) while capping buffer to 64 (L1-resident)
+	// and flushing 9+ body islands (#55/#58/#77) immediately while Body structs remain hot in L1 cache.
+	static constexpr int	cBufferSize = 64;
+	static constexpr int	cMaxBatchCount = 8;
 
 	inline					BodiesToUpdateBounds(BroadPhase *inBroadPhase, BodyID *inBuffer, bool inEnabled) :
 		mBroadPhase(inBroadPhase), mBuffer(inBuffer), mCur(inBuffer), mEnabled(inEnabled) { }
@@ -4311,15 +4330,15 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 
 	const int stage5_flags = g_playforge_stage5_flags.load(std::memory_order_relaxed);
 	const bool use_spin_backoff = (stage5_flags & 1) != 0;
-	const bool batch_aabb = (stage5_flags & 4) != 0;
 	const bool use_sticky_affinity = (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 512) != 0;
 	const bool use_batch_island_claim = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 4) != 0;
 	const bool use_stage10_baumgarte = ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0) && !mContactManager.HasMeshContact();
 	const bool use_stage10e = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0;
+	const bool batch_aabb = (stage5_flags & 4) != 0;
 	const bool use_stage11c = (g_playforge_stage11_flags.load(std::memory_order_relaxed) & 4) != 0;
 	const uint32 num_total_islands = mIslandBuilder.GetNumIslands();
-	uint32 batch_island_cur = 0, batch_island_end = 0;
 	const uint max_concurrency = uint(max(1, ioContext->GetMaxConcurrency()));
+	uint32 batch_island_cur = 0, batch_island_end = 0;
 	uint preferred_split_island = use_sticky_affinity ? uint(inJobIndex) : 0u;
 
 	// Keep a buffer of bodies that need to go to sleep in order to not constantly lock the active bodies mutex and create contention between all solving threads
@@ -4492,9 +4511,21 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 							claim_count = 128u;
 							claimed_empty_tail = true;
 						}
-						else if (peek_items <= 8u)
+						else
 						{
-							claim_count = 16u;
+							uint32 base_claim = 1u;
+							if (peek_items <= 8u)
+								base_claim = 16u;
+							else if (peek_items <= 16u)
+								base_claim = 8u;
+							else if (peek_items <= 32u)
+								base_claim = 4u;
+							if (base_claim > 1u)
+							{
+								const uint32 rem = num_total_islands - peek_idx;
+								const uint32 max_fair = max(1u, rem / (max_concurrency * 4u));
+								claim_count = min(base_claim, max_fair);
+							}
 						}
 					}
 				}

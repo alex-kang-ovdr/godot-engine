@@ -118,9 +118,12 @@ public:
 			Deactivate();
 	}
 
-	/// Stage 7D-2: Fused position constraint solve that checks angular error == 0 BEFORE computing inertia/2x2 inverse.
-	inline bool					SolvePositionConstraintDirect(Body &ioBody1, Mat44Arg inRotation1, Vec3Arg inWorldSpaceHingeAxis1, Body &ioBody2, Mat44Arg inRotation2, Vec3Arg inWorldSpaceHingeAxis2, float inBaumgarte)
+	/// PlayForge v7-14: Calculate properties reusing precomputed world inverse inertia matrices from HingeConstraint::SetupVelocityConstraint.
+	inline void					CalculateConstraintPropertiesWithInvInertia(Mat44Arg inInvI1, Vec3Arg inWorldSpaceHingeAxis1, Mat44Arg inInvI2, Vec3Arg inWorldSpaceHingeAxis2)
 	{
+		JPH_ASSERT(inWorldSpaceHingeAxis1.IsNormalized(1.0e-5f));
+		JPH_ASSERT(inWorldSpaceHingeAxis2.IsNormalized(1.0e-5f));
+
 		mA1 = inWorldSpaceHingeAxis1;
 		Vec3 a2 = inWorldSpaceHingeAxis2;
 		float dot = mA1.Dot(a2);
@@ -134,22 +137,14 @@ public:
 		mB2 = a2.GetNormalizedPerpendicular();
 		mC2 = a2.Cross(mB2);
 
-		Vec2 c;
-		c[0] = mA1.Dot(mB2);
-		c[1] = mA1.Dot(mC2);
-		if (c.IsZero())
-			return false;
-
-		const bool dyn1 = ioBody1.IsDynamic();
-		const bool dyn2 = ioBody2.IsDynamic();
-		mInvI1 = dyn1 ? ioBody1.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(inRotation1) : Mat44::sZero();
-		mInvI2 = dyn2 ? ioBody2.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(inRotation2) : Mat44::sZero();
+		mInvI1 = inInvI1;
+		mInvI2 = inInvI2;
 		mB2xA1 = mB2.Cross(mA1);
 		mC2xA1 = mC2.Cross(mA1);
 
-		const Mat44 summed_inv_inertia = mInvI1 + mInvI2;
-		const Vec3 si_b = summed_inv_inertia.Multiply3x3(mB2xA1);
-		const Vec3 si_c = summed_inv_inertia.Multiply3x3(mC2xA1);
+		Mat44 summed_inv_inertia = mInvI1 + mInvI2;
+		Vec3 si_b = summed_inv_inertia.Multiply3x3(mB2xA1);
+		Vec3 si_c = summed_inv_inertia.Multiply3x3(mC2xA1);
 		Mat22 inv_effective_mass;
 		inv_effective_mass(0, 0) = mB2xA1.Dot(si_b);
 		const float off_diag = mB2xA1.Dot(si_c);
@@ -157,17 +152,121 @@ public:
 		inv_effective_mass(1, 0) = off_diag;
 		inv_effective_mass(1, 1) = mC2xA1.Dot(si_c);
 		if (!mEffectiveMass.SetInversed(inv_effective_mass))
+			Deactivate();
+	}
+
+	/// PlayForge v7-14: Zero-heap-write position constraint solve taking Quat directly.
+	/// Checks |a1 x a2|^2 <= 1e-10 (1e-5 rad) BEFORE building perpendicular basis, Mat44::sRotation, or inverse inertia.
+	inline bool					SolvePositionConstraintDirectQuat(Body &ioBody1, QuatArg inRotation1, Vec3Arg inLocalAxis1, Body &ioBody2, QuatArg inRotation2, Vec3Arg inLocalAxis2, float inBaumgarte)
+	{
+		const Vec3 a1 = inRotation1 * inLocalAxis1;
+		Vec3 a2 = inRotation2 * inLocalAxis2;
+		const float dot = a1.Dot(a2);
+		if (dot > 0.0f && a1.Cross(a2).LengthSq() <= 1.0e-10f)
+			return false;
+
+		if (dot <= 1.0e-3f)
+		{
+			Vec3 perp = a2 - dot * a1;
+			if (perp.LengthSq() < 1.0e-6f)
+				perp = a1.GetNormalizedPerpendicular();
+			a2 = (0.99f * perp.Normalized() + 0.01f * a1).Normalized();
+		}
+		const Vec3 b2 = a2.GetNormalizedPerpendicular();
+		const Vec3 c2 = a2.Cross(b2);
+
+		Vec2 c;
+		c[0] = a1.Dot(b2);
+		c[1] = a1.Dot(c2);
+		if (c.LengthSq() <= 1.0e-10f)
+			return false;
+
+		const bool dyn1 = ioBody1.IsDynamic();
+		const bool dyn2 = ioBody2.IsDynamic();
+		const Mat44 inv_i1 = dyn1 ? ioBody1.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(Mat44::sRotation(inRotation1)) : Mat44::sZero();
+		const Mat44 inv_i2 = dyn2 ? ioBody2.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(Mat44::sRotation(inRotation2)) : Mat44::sZero();
+		const Vec3 b2xa1 = b2.Cross(a1);
+		const Vec3 c2xa1 = c2.Cross(a1);
+
+		const Mat44 summed_inv_inertia = inv_i1 + inv_i2;
+		const Vec3 si_b = summed_inv_inertia.Multiply3x3(b2xa1);
+		const Vec3 si_c = summed_inv_inertia.Multiply3x3(c2xa1);
+		Mat22 inv_effective_mass;
+		inv_effective_mass(0, 0) = b2xa1.Dot(si_b);
+		const float off_diag = b2xa1.Dot(si_c);
+		inv_effective_mass(0, 1) = off_diag;
+		inv_effective_mass(1, 0) = off_diag;
+		inv_effective_mass(1, 1) = c2xa1.Dot(si_c);
+		Mat22 effective_mass;
+		if (!effective_mass.SetInversed(inv_effective_mass))
 		{
 			Deactivate();
 			return false;
 		}
 
-		const Vec2 lambda = -inBaumgarte * (mEffectiveMass * c);
-		const Vec3 impulse = mB2xA1 * lambda[0] + mC2xA1 * lambda[1];
+		const Vec2 lambda = -inBaumgarte * (effective_mass * c);
+		const Vec3 impulse = b2xa1 * lambda[0] + c2xa1 * lambda[1];
 		if (dyn1)
-			ioBody1.SubRotationStep(mInvI1.Multiply3x3(impulse));
+			ioBody1.SubRotationStep(inv_i1.Multiply3x3(impulse));
 		if (dyn2)
-			ioBody2.AddRotationStep(mInvI2.Multiply3x3(impulse));
+			ioBody2.AddRotationStep(inv_i2.Multiply3x3(impulse));
+		return true;
+	}
+
+	/// Stage 7D-2: Fused position constraint solve that checks angular error tolerance BEFORE computing inertia/2x2 inverse.
+	inline bool					SolvePositionConstraintDirect(Body &ioBody1, Mat44Arg inRotation1, Vec3Arg inWorldSpaceHingeAxis1, Body &ioBody2, Mat44Arg inRotation2, Vec3Arg inWorldSpaceHingeAxis2, float inBaumgarte)
+	{
+		const Vec3 a1 = inWorldSpaceHingeAxis1;
+		Vec3 a2 = inWorldSpaceHingeAxis2;
+		const float dot = a1.Dot(a2);
+		if (dot > 0.0f && a1.Cross(a2).LengthSq() <= 1.0e-10f)
+			return false;
+
+		if (dot <= 1.0e-3f)
+		{
+			Vec3 perp = a2 - dot * a1;
+			if (perp.LengthSq() < 1.0e-6f)
+				perp = a1.GetNormalizedPerpendicular();
+			a2 = (0.99f * perp.Normalized() + 0.01f * a1).Normalized();
+		}
+		const Vec3 b2 = a2.GetNormalizedPerpendicular();
+		const Vec3 c2 = a2.Cross(b2);
+
+		Vec2 c;
+		c[0] = a1.Dot(b2);
+		c[1] = a1.Dot(c2);
+		if (c.LengthSq() <= 1.0e-10f)
+			return false;
+
+		const bool dyn1 = ioBody1.IsDynamic();
+		const bool dyn2 = ioBody2.IsDynamic();
+		const Mat44 inv_i1 = dyn1 ? ioBody1.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(inRotation1) : Mat44::sZero();
+		const Mat44 inv_i2 = dyn2 ? ioBody2.GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(inRotation2) : Mat44::sZero();
+		const Vec3 b2xa1 = b2.Cross(a1);
+		const Vec3 c2xa1 = c2.Cross(a1);
+
+		const Mat44 summed_inv_inertia = inv_i1 + inv_i2;
+		const Vec3 si_b = summed_inv_inertia.Multiply3x3(b2xa1);
+		const Vec3 si_c = summed_inv_inertia.Multiply3x3(c2xa1);
+		Mat22 inv_effective_mass;
+		inv_effective_mass(0, 0) = b2xa1.Dot(si_b);
+		const float off_diag = b2xa1.Dot(si_c);
+		inv_effective_mass(0, 1) = off_diag;
+		inv_effective_mass(1, 0) = off_diag;
+		inv_effective_mass(1, 1) = c2xa1.Dot(si_c);
+		Mat22 effective_mass;
+		if (!effective_mass.SetInversed(inv_effective_mass))
+		{
+			Deactivate();
+			return false;
+		}
+
+		const Vec2 lambda = -inBaumgarte * (effective_mass * c);
+		const Vec3 impulse = b2xa1 * lambda[0] + c2xa1 * lambda[1];
+		if (dyn1)
+			ioBody1.SubRotationStep(inv_i1.Multiply3x3(impulse));
+		if (dyn2)
+			ioBody2.AddRotationStep(inv_i2.Multiply3x3(impulse));
 		return true;
 	}
 
@@ -191,10 +290,14 @@ public:
 		// Calculate lagrange multiplier:
 		//
 		// lambda = -K^-1 (J v + b)
-		Vec3 delta_ang = ioBody1.GetAngularVelocity() - ioBody2.GetAngularVelocity();
+		const Vec3 delta_ang = ioBody1.GetAngularVelocity() - ioBody2.GetAngularVelocity();
+		const float jv0 = mB2xA1.Dot(delta_ang);
+		const float jv1 = mC2xA1.Dot(delta_ang);
+		if (jv0 * jv0 + jv1 * jv1 <= 1.0e-12f)
+			return false;
 		Vec2 jv;
-		jv[0] = mB2xA1.Dot(delta_ang);
-		jv[1] = mC2xA1.Dot(delta_ang);
+		jv[0] = jv0;
+		jv[1] = jv1;
 		Vec2 lambda = mEffectiveMass * jv;
 
 		// Store accumulated lambda

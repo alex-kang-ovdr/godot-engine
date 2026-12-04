@@ -170,6 +170,7 @@ public:
 
 	JPH::Body *add_object(const JoltObject3D &p_object, const JPH::BodyCreationSettings &p_settings, bool p_sleeping = false);
 	JPH::Body *add_object(const JoltObject3D &p_object, const JPH::SoftBodyCreationSettings &p_settings, bool p_sleeping = false);
+	void set_object_layer(const JPH::BodyID &p_jolt_id, JPH::ObjectLayer p_object_layer);
 	void remove_object(const JPH::BodyID &p_jolt_id);
 	void flush_pending_objects();
 
