@@ -56,6 +56,7 @@ struct JoltDllHandle
 	PbDestroyJoltWorldFn destroyFn = nullptr;
 	PbSetJoltConfigFn configFn = nullptr;
 	PbSetJoltStageFlagsFn stageFlagsFn = nullptr;
+	PbSetJoltSolverIterationsFn solverIterFn = nullptr;
 	PbGetJoltSleepingBodyCountFn sleepCountFn = nullptr;
 	PbApplyJoltExplosionFn explodeFn = nullptr;
 
@@ -81,6 +82,7 @@ struct JoltDllHandle
 		destroyFn = reinterpret_cast<PbDestroyJoltWorldFn>(GetProcAddress(hMod, "DestroyPbJoltWorld"));
 		configFn = reinterpret_cast<PbSetJoltConfigFn>(GetProcAddress(hMod, "SetPbJoltConfig"));
 		stageFlagsFn = reinterpret_cast<PbSetJoltStageFlagsFn>(GetProcAddress(hMod, "SetPbJoltStageFlags"));
+		solverIterFn = reinterpret_cast<PbSetJoltSolverIterationsFn>(GetProcAddress(hMod, "SetPbJoltSolverIterations"));
 		sleepCountFn = reinterpret_cast<PbGetJoltSleepingBodyCountFn>(GetProcAddress(hMod, "GetPbJoltSleepingBodyCount"));
 		explodeFn = reinterpret_cast<PbApplyJoltExplosionFn>(GetProcAddress(hMod, "ApplyPbJoltExplosion"));
 		if (!createFn || !destroyFn)
@@ -102,6 +104,7 @@ struct HavokDllHandle
 	PbCreateHavokWorldFn createFn = nullptr;
 	PbDestroyHavokWorldFn destroyFn = nullptr;
 	PbSetHavokConfigFn configFn = nullptr;
+	PbSetHavokSolverIterationsFn solverIterFn = nullptr;
 	PbShutdownHavokGlobalFn shutdownFn = nullptr;
 	PbGetHavokSleepingBodyCountFn sleepCountFn = nullptr;
 	PbApplyHavokExplosionFn explodeFn = nullptr;
@@ -127,6 +130,7 @@ struct HavokDllHandle
 		createFn = reinterpret_cast<PbCreateHavokWorldFn>(GetProcAddress(hMod, "CreatePbHavokWorld"));
 		destroyFn = reinterpret_cast<PbDestroyHavokWorldFn>(GetProcAddress(hMod, "DestroyPbHavokWorld"));
 		configFn = reinterpret_cast<PbSetHavokConfigFn>(GetProcAddress(hMod, "SetPbHavokConfig"));
+		solverIterFn = reinterpret_cast<PbSetHavokSolverIterationsFn>(GetProcAddress(hMod, "SetPbHavokSolverIterations"));
 		shutdownFn = reinterpret_cast<PbShutdownHavokGlobalFn>(GetProcAddress(hMod, "ShutdownPbHavokGlobal"));
 		sleepCountFn = reinterpret_cast<PbGetHavokSleepingBodyCountFn>(GetProcAddress(hMod, "GetPbHavokSleepingBodyCount"));
 		explodeFn = reinterpret_cast<PbApplyHavokExplosionFn>(GetProcAddress(hMod, "ApplyPbHavokExplosion"));
@@ -265,6 +269,9 @@ struct PaneSpec
 	int s6 = 63;
 	int threads = 4;
 	int allowSleep = 0;
+	int joltVelSteps = 10;
+	int joltPosSteps = 2;
+	int havokIters = 4;
 };
 
 struct SimPane
@@ -361,12 +368,14 @@ struct SimPane
 		case PB_ENGINE_HAVOK2025:
 			if (!gHavok2025Dll.load()) return false;
 			if (gHavok2025Dll.configFn) gHavok2025Dll.configFn(spec.allowSleep);
+			if (gHavok2025Dll.solverIterFn) gHavok2025Dll.solverIterFn(spec.havokIters);
 			world = gHavok2025Dll.createFn(spec.threads);
 			break;
 		case PB_ENGINE_JOLT_FORGE:
 			if (!gJoltForgeDll.load("pb_jolt_forge.dll")) return false;
 			if (gJoltForgeDll.configFn) gJoltForgeDll.configFn(spec.allowSleep, spec.s4);
 			if (gJoltForgeDll.stageFlagsFn) gJoltForgeDll.stageFlagsFn(spec.s4, spec.s5, spec.s6);
+			if (gJoltForgeDll.solverIterFn) gJoltForgeDll.solverIterFn(spec.joltVelSteps, spec.joltPosSteps);
 			world = gJoltForgeDll.createFn(
 				spec.threads,
 				(spec.threads > 1) ? "Jolt-Forge MT" : "Jolt-Forge ST",
@@ -375,6 +384,7 @@ struct SimPane
 		case PB_ENGINE_JOLT_STOCK:
 			if (!gJoltStockDll.load("pb_jolt_stock.dll")) return false;
 			if (gJoltStockDll.configFn) gJoltStockDll.configFn(spec.allowSleep, 0);
+			if (gJoltStockDll.solverIterFn) gJoltStockDll.solverIterFn(spec.joltVelSteps, spec.joltPosSteps);
 			world = gJoltStockDll.createFn(
 				spec.threads,
 				(spec.threads > 1) ? "Jolt-Stock MT" : "Jolt-Stock ST",
@@ -548,7 +558,7 @@ static bool parseEngine(const std::string& s, PbBenchEngine& out)
 
 static void applyAffinityForThreads(int threads)
 {
-	// Match benchmark P-core pinning for 1T (0x40) / 4T (0x3C0); unlock all cores for 8T / 12T
+	// Match benchmark P-core pinning for 1T (0x40) / 4T (0x3C0) / 16T (0xFFFF); unlock all cores otherwise
 	DWORD_PTR procMask = 0, sysMask = 0;
 	if (!GetProcessAffinityMask(GetCurrentProcess(), &procMask, &sysMask))
 		return;
@@ -557,6 +567,8 @@ static void applyAffinityForThreads(int threads)
 		desired = static_cast<DWORD_PTR>(0x40ull);
 	else if (threads <= 4)
 		desired = static_cast<DWORD_PTR>(0x3C0ull);
+	else if (threads == 16)
+		desired = static_cast<DWORD_PTR>(0xFFFFull);
 
 	if ((desired & sysMask) == desired)
 	{
@@ -717,10 +729,11 @@ int main(int argc, char** argv)
 		}
 		else if (cmd == "LOAD")
 		{
-			// LOAD <demoIdx> <mode> <leftEng> <lS4> <lS5> <lS6> <rightEng> <rS4> <rS5> <rS6> <threads> <sleep>
+			// LOAD <demoIdx> <mode> <leftEng> <lS4> <lS5> <lS6> <rightEng> <rS4> <rS5> <rS6> <threads> <sleep> [joltVel joltPos havokIters]
 			LastLoadConfig cfg;
 			std::string modeStr, leftStr, rightStr;
 			int threads = 4, allowSleep = 0;
+			int joltVel = 10, joltPos = 2, havokIters = 4;
 			if (!(iss >> cfg.demoIdx >> modeStr
 				>> leftStr >> cfg.left.s4 >> cfg.left.s5 >> cfg.left.s6
 				>> rightStr >> cfg.right.s4 >> cfg.right.s5 >> cfg.right.s6
@@ -729,13 +742,22 @@ int main(int argc, char** argv)
 				sendError("Malformed LOAD command");
 				continue;
 			}
+			if (iss >> joltVel) { /* optional */ }
+			if (iss >> joltPos) { /* optional */ }
+			if (iss >> havokIters) { /* optional */ }
 			cfg.compare = (modeStr == "compare");
 			cfg.left.engineId = leftStr;
 			cfg.right.engineId = rightStr;
-			cfg.left.threads = std::max(1, std::min(12, threads));
+			cfg.left.threads = std::max(1, std::min(16, threads));
 			cfg.right.threads = cfg.left.threads;
 			cfg.left.allowSleep = allowSleep ? 1 : 0;
 			cfg.right.allowSleep = cfg.left.allowSleep;
+			cfg.left.joltVelSteps = std::max(1, std::min(32, joltVel));
+			cfg.right.joltVelSteps = cfg.left.joltVelSteps;
+			cfg.left.joltPosSteps = std::max(1, std::min(16, joltPos));
+			cfg.right.joltPosSteps = cfg.left.joltPosSteps;
+			cfg.left.havokIters = std::max(1, std::min(16, havokIters));
+			cfg.right.havokIters = cfg.left.havokIters;
 
 			if (!parseEngine(leftStr, cfg.left.engine))
 			{

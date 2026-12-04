@@ -60,6 +60,8 @@
 #include <algorithm>
 #include <cstring>
 
+extern "C" bool playforge_jolt_has_explicit_solver_steps();
+
 namespace {
 
 constexpr double SPACE_DEFAULT_CONTACT_RECYCLE_RADIUS = 0.01;
@@ -309,13 +311,18 @@ void JoltSpace3D::step(float p_step, bool p_suppress_events) {
 
 	_pre_step(p_step);
 
-	if ((JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed) & 4) != 0) {
-		const JPH::uint32 active_rb = physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
-		const JPH::uint base_vel = (JPH::uint)JoltProjectSettings::simulation_velocity_steps;
-		const JPH::uint base_pos = (JPH::uint)JoltProjectSettings::simulation_position_steps;
-		// Preserve stock (10 vel / 2 pos) up to 11,999 active bodies (100% bit-exact for normal/large scenes).
-		// Only engage velocity step scaling (6 vel, keeping pos_steps = 2 for clean stacking & sleep) on mega-scale (>= 12k) spikes.
-		const JPH::uint target_vel = (active_rb >= 12000U) ? MIN(base_vel, 6U) : base_vel;
+	{
+		const JPH::uint base_vel = (JPH::uint)CLAMP(JoltProjectSettings::simulation_velocity_steps, 1, 32);
+		const JPH::uint base_pos = (JPH::uint)CLAMP(JoltProjectSettings::simulation_position_steps, 1, 16);
+		JPH::uint target_vel = base_vel;
+		if (!playforge_jolt_has_explicit_solver_steps() && (JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed) & 4) != 0) {
+			const JPH::uint32 active_rb = physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+			// Preserve stock (10 vel / 2 pos) up to 11,999 active bodies (100% bit-exact for normal/large scenes).
+			// Only engage velocity step scaling (6 vel, keeping pos_steps = 2 for clean stacking & sleep) on mega-scale (>= 12k) spikes.
+			if (active_rb >= 12000U) {
+				target_vel = MIN(base_vel, 6U);
+			}
+		}
 		const JPH::uint target_pos = base_pos;
 		if (target_vel != last_solver_vel_steps || target_pos != last_solver_pos_steps) {
 			JPH::PhysicsSettings settings = physics_system->GetPhysicsSettings();

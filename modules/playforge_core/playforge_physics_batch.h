@@ -24,6 +24,9 @@ public:
 	static int get_jolt_stage7_flags();
 	static void set_jolt_thread_count(int p_threads);
 	static int get_jolt_thread_count();
+	static void set_jolt_solver_steps(int p_vel_steps, int p_pos_steps);
+	static int get_jolt_velocity_steps();
+	static int get_jolt_position_steps();
 	static int64_t get_last_step_ns();
 	static int64_t get_last_step_us();
 };

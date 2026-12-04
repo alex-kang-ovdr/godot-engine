@@ -149,7 +149,7 @@ if ($Targets -contains "pa") {
         }
     }
     $prevPref = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-    & $adb -s $ser shell "settings put system screen_brightness 1; svc power stayon usb" 2>&1 | Out-Null
+    & $adb -s $ser shell "settings put system screen_brightness 90; svc power stayon usb" 2>&1 | Out-Null
     $ErrorActionPreference = $prevPref
     $rows = (Select-String -Path $outLog -Pattern '^\[[\s0-9]+\]\s+(havok2025|jolt-forge)').Count
     Assert-Count "PA Log" $rows ($expectedDemos * 2)

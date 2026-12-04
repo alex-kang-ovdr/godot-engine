@@ -628,6 +628,7 @@ struct HavokTelemetry {
     std::atomic<int64_t> active_bodies{0};
     std::atomic<int64_t> total_bodies{0};
     std::atomic<int64_t> step_count{0};
+    std::atomic<int64_t> solver_iterations{4};
 };
 
 static HavokTelemetry g_telemetry;
@@ -688,7 +689,15 @@ public:
             info.m_motionBufferCapacity = 65536;
             info.m_constraintBufferCapacity = 16384;
             info.m_simulationType = hknpSimulationType::MULTI_THREADED;
-            info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_4ITERS_MEDIUM);
+            const int target_iters = std::clamp(static_cast<int>(g_telemetry.solver_iterations.load(std::memory_order_relaxed)), 1, 16);
+            if (target_iters <= 2) {
+                info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_2ITERS_MEDIUM);
+            } else if (target_iters >= 8) {
+                info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_8ITERS_MEDIUM);
+            } else {
+                info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_4ITERS_MEDIUM);
+            }
+            info.m_solverIterations = target_iters;
             info.m_enableDefaultModificationTracker = false;
             info.m_enableTracing = false;
             info.m_enableDeactivation = true;
@@ -846,9 +855,29 @@ public:
                 }
             }
             set_thread_count(hw);
+            char env_iters[32] = {};
+            if (get_env_str("PLAYFORGE_HAVOK_SOLVER_ITERS", env_iters, sizeof(env_iters))) {
+                const int req_i = std::atoi(env_iters);
+                if (req_i >= 1 && req_i <= 16) {
+                    g_telemetry.solver_iterations.store(req_i, std::memory_order_relaxed);
+                }
+            }
         }
         g_active_havok_server = this;
         m_active = true;
+    }
+
+    void set_solver_iterations(int requested_iters) {
+        const int clamped = std::clamp(requested_iters, 1, 16);
+        g_telemetry.solver_iterations.store(clamped, std::memory_order_relaxed);
+        for (auto& kv : m_spaces) {
+            SpaceEntry* sp = kv.second.get();
+            if (!sp || !sp->world) continue;
+            hknpWorld* w = sp->world;
+            const hkReal dt = (w->m_solverInfo.m_deltaTime.getReal() > 1e-5f) ? w->m_solverInfo.m_deltaTime.getReal() : (1.0f / 60.0f);
+            const int micro = std::max(1, w->m_solverInfo.m_numMicroSteps);
+            w->m_solverInfo.setStepInfo(sp->gravity, dt, dt, clamped, micro);
+        }
     }
 
     void set_thread_count(int requested_threads) {
@@ -2006,6 +2035,13 @@ public:
 #endif
             stepInput.m_maxNumThreads = active_workers + 1;
 
+            // Live runtime solver iteration synchronization
+            const int target_iters = std::clamp(static_cast<int>(g_telemetry.solver_iterations.load(std::memory_order_relaxed)), 1, 16);
+            if (world->m_solverInfo.m_numSteps != target_iters) {
+                const int micro = std::max(1, world->m_solverInfo.m_numMicroSteps);
+                world->m_solverInfo.setStepInfo(sp->gravity, static_cast<hkReal>(delta), static_cast<hkReal>(delta), target_iters, micro);
+            }
+
             // Phase 1: Collide tasks
             auto tc0 = std::chrono::steady_clock::now();
             {
@@ -2760,6 +2796,7 @@ enum StatKind : intptr_t {
     STAT_HAVOK_MEM_BYTES = 7,
     STAT_STEP_COUNT = 8,
     STAT_LAST_STEP_NS = 9,
+    STAT_SOLVER_ITERS = 10,
 };
 
 static int64_t read_stat(StatKind kind) {
@@ -2772,6 +2809,7 @@ static int64_t read_stat(StatKind kind) {
         case STAT_ACTIVE_BODIES: return g_telemetry.active_bodies.load(std::memory_order_relaxed);
         case STAT_TOTAL_BODIES: return g_telemetry.total_bodies.load(std::memory_order_relaxed);
         case STAT_STEP_COUNT: return g_telemetry.step_count.load(std::memory_order_relaxed);
+        case STAT_SOLVER_ITERS: return g_telemetry.solver_iterations.load(std::memory_order_relaxed);
         case STAT_HAVOK_MEM_BYTES: {
 #ifdef _WIN32
             PROCESS_MEMORY_COUNTERS_EX pmc{};
@@ -3176,6 +3214,82 @@ static void register_set_thread_count_method() {
     free_sn(arg0_sn);
 }
 
+static void set_solver_iterations_call(
+    void*,
+    GDExtensionClassInstancePtr,
+    const GDExtensionConstVariantPtr* p_args,
+    GDExtensionInt p_arg_count,
+    GDExtensionVariantPtr r_return,
+    GDExtensionCallError* r_error) {
+    int64_t req = 4;
+    if (p_arg_count >= 1 && p_args[0]) {
+        g_api.int_from_var(&req, const_cast<void*>(p_args[0]));
+    }
+    const int clamped = std::clamp(static_cast<int>(req), 1, 16);
+    if (g_active_havok_server) {
+        g_active_havok_server->set_solver_iterations(clamped);
+    } else {
+        g_telemetry.solver_iterations.store(clamped, std::memory_order_relaxed);
+    }
+    int64_t cur = g_telemetry.solver_iterations.load(std::memory_order_relaxed);
+    if (r_return) g_api.var_from_int(r_return, &cur);
+    if (r_error) r_error->error = GDEXTENSION_CALL_OK;
+}
+
+static void set_solver_iterations_ptrcall(
+    void*,
+    GDExtensionClassInstancePtr,
+    const GDExtensionConstTypePtr* p_args,
+    GDExtensionTypePtr r_ret) {
+    int64_t req = *static_cast<const int64_t*>(p_args[0]);
+    const int clamped = std::clamp(static_cast<int>(req), 1, 16);
+    if (g_active_havok_server) {
+        g_active_havok_server->set_solver_iterations(clamped);
+    } else {
+        g_telemetry.solver_iterations.store(clamped, std::memory_order_relaxed);
+    }
+    if (r_ret) *static_cast<int64_t*>(r_ret) = g_telemetry.solver_iterations.load(std::memory_order_relaxed);
+}
+
+static void register_set_solver_iterations_method() {
+    GdStringName mn = make_sn("set_solver_iterations");
+    GdStringName empty_sn = make_sn("");
+    GdStringName arg0_sn = make_sn("iterations");
+
+    GDExtensionPropertyInfo ret_info{};
+    ret_info.type = GDEXTENSION_VARIANT_TYPE_INT;
+    ret_info.name = &empty_sn;
+    ret_info.class_name = &empty_sn;
+    ret_info.hint_string = &empty_sn;
+
+    GDExtensionPropertyInfo arg_info[1]{};
+    arg_info[0].type = GDEXTENSION_VARIANT_TYPE_INT;
+    arg_info[0].name = &arg0_sn;
+    arg_info[0].class_name = &empty_sn;
+    arg_info[0].hint_string = &empty_sn;
+
+    GDExtensionClassMethodArgumentMetadata arg_meta[1] = {
+        GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE,
+    };
+
+    GDExtensionClassMethodInfo mi{};
+    mi.name = &mn;
+    mi.call_func = set_solver_iterations_call;
+    mi.ptrcall_func = set_solver_iterations_ptrcall;
+    mi.method_flags = GDEXTENSION_METHOD_FLAG_STATIC;
+    mi.has_return_value = 1;
+    mi.return_value_info = &ret_info;
+    mi.return_value_metadata = GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE;
+    mi.argument_count = 1;
+    mi.arguments_info = arg_info;
+    mi.arguments_metadata = arg_meta;
+
+    g_api.classdb_register_method(g_api.library, &g_sn_havok_stats, &mi);
+    free_sn(mn);
+    free_sn(empty_sn);
+    free_sn(arg0_sn);
+}
+
 static int64_t cast_rays_batch_count_impl(uint64_t space_rid, const GdPackedArray* from_arr, const GdPackedArray* to_arr) {
     if (!g_active_havok_server || !from_arr || !to_arr) return 0;
     int64_t n_from = 0, n_to = 0;
@@ -3461,7 +3575,9 @@ static void initialize_level(void*, GDExtensionInitializationLevel p_level) {
     register_stat_method("get_total_body_count", STAT_TOTAL_BODIES);
     register_stat_method("get_havok_memory_bytes", STAT_HAVOK_MEM_BYTES);
     register_stat_method("get_step_count", STAT_STEP_COUNT);
+    register_stat_method("get_solver_iterations", STAT_SOLVER_ITERS);
     register_set_thread_count_method();
+    register_set_solver_iterations_method();
     register_batch_sync_method();
     register_batch_sync_scaled_method();
     register_cast_rays_batch_count_method();

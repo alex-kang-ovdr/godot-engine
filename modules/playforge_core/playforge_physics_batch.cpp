@@ -15,6 +15,9 @@ extern "C" void playforge_jolt_set_stage7_flags(int p_flags);
 extern "C" int playforge_jolt_get_stage7_flags();
 extern "C" void playforge_jolt_set_thread_count(int p_threads);
 extern "C" int playforge_jolt_get_thread_count();
+extern "C" void playforge_jolt_set_solver_steps(int p_vel_steps, int p_pos_steps);
+extern "C" int playforge_jolt_get_velocity_steps();
+extern "C" int playforge_jolt_get_position_steps();
 extern "C" int64_t playforge_jolt_get_last_step_ns();
 extern "C" int64_t playforge_jolt_get_last_step_us();
 extern "C" int64_t playforge_jolt_cast_rays_batch_count(PhysicsDirectSpaceState3D *p_dss, const Vector3 *p_from, const Vector3 *p_to, int64_t p_count, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas);
@@ -35,6 +38,9 @@ void PlayForgePhysicsBatch::_bind_methods() {
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("get_jolt_stage7_flags"), &PlayForgePhysicsBatch::get_jolt_stage7_flags);
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("set_jolt_thread_count", "threads"), &PlayForgePhysicsBatch::set_jolt_thread_count);
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("get_jolt_thread_count"), &PlayForgePhysicsBatch::get_jolt_thread_count);
+	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("set_jolt_solver_steps", "vel_steps", "pos_steps"), &PlayForgePhysicsBatch::set_jolt_solver_steps);
+	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("get_jolt_velocity_steps"), &PlayForgePhysicsBatch::get_jolt_velocity_steps);
+	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("get_jolt_position_steps"), &PlayForgePhysicsBatch::get_jolt_position_steps);
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("get_last_step_ns"), &PlayForgePhysicsBatch::get_last_step_ns);
 	ClassDB::bind_static_method("PlayForgePhysicsBatch", D_METHOD("get_last_step_us"), &PlayForgePhysicsBatch::get_last_step_us);
 }
@@ -249,6 +255,18 @@ int PlayForgePhysicsBatch::get_jolt_thread_count() {
 
 int64_t PlayForgePhysicsBatch::get_last_step_ns() {
 	return playforge_jolt_get_last_step_ns();
+}
+
+void PlayForgePhysicsBatch::set_jolt_solver_steps(int p_vel_steps, int p_pos_steps) {
+	playforge_jolt_set_solver_steps(p_vel_steps, p_pos_steps);
+}
+
+int PlayForgePhysicsBatch::get_jolt_velocity_steps() {
+	return playforge_jolt_get_velocity_steps();
+}
+
+int PlayForgePhysicsBatch::get_jolt_position_steps() {
+	return playforge_jolt_get_position_steps();
 }
 
 int64_t PlayForgePhysicsBatch::get_last_step_us() {

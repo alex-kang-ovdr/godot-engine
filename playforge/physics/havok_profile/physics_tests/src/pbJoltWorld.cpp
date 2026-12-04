@@ -51,6 +51,9 @@ namespace
 {
 static std::once_flag gJoltInitOnce;
 static int gJoltAllowSleep = 0;
+static int gJoltVelSteps = 10;
+static int gJoltPosSteps = 2;
+static bool gJoltSolverExplicit = false;
 static int gJoltStage4Flags = 31;
 static int gJoltStage5Flags = 63;
 static int gJoltStage6Flags = 63;
@@ -760,6 +763,21 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 
 	JPH::PhysicsSettings settings = mPhysicsSystem->GetPhysicsSettings();
 	settings.mAllowSleeping = (gJoltAllowSleep != 0);
+	int velSteps = gJoltVelSteps;
+	int posSteps = gJoltPosSteps;
+	if (!gJoltSolverExplicit)
+	{
+#ifdef _WIN32
+		char sbuf[32] = {};
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_VEL_STEPS", sbuf, sizeof(sbuf)) > 0) velSteps = std::atoi(sbuf);
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_POS_STEPS", sbuf, sizeof(sbuf)) > 0) posSteps = std::atoi(sbuf);
+#else
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_VEL_STEPS")) velSteps = std::atoi(v);
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_POS_STEPS")) posSteps = std::atoi(v);
+#endif
+	}
+	settings.mNumVelocitySteps = static_cast<JPH::uint>(std::max(1, std::min(32, velSteps)));
+	settings.mNumPositionSteps = static_cast<JPH::uint>(std::max(1, std::min(16, posSteps)));
 	mPhysicsSystem->SetPhysicsSettings(settings);
 
 	mPhysicsSystem->SetGravity(JPH::Vec3(0.0f, -10.0f, 0.0f));
@@ -1595,6 +1613,13 @@ extern "C" PB_EXPORT void PB_CDECL SetPbJoltConfig(int allowSleep, int stage4Fla
 {
 	gJoltAllowSleep = allowSleep;
 	gJoltStage4Flags = stage4Flags;
+}
+
+extern "C" PB_EXPORT void PB_CDECL SetPbJoltSolverIterations(int velSteps, int posSteps)
+{
+	gJoltVelSteps = std::max(1, std::min(32, velSteps));
+	gJoltPosSteps = std::max(1, std::min(16, posSteps));
+	gJoltSolverExplicit = true;
 }
 
 extern "C" PB_EXPORT void PB_CDECL SetPbJoltStageFlags(int stage4Flags, int stage5Flags, int stage6Flags)

@@ -64,6 +64,7 @@ struct JoltSo
 	PbDestroyJoltWorldFn destroyFn = nullptr;
 	PbSetJoltConfigFn configFn = nullptr;
 	PbSetJoltStageFlagsFn stageFlagsFn = nullptr;
+	PbSetJoltSolverIterationsFn solverIterFn = nullptr;
 
 	bool load(const std::string& libDir, const char* soName)
 	{
@@ -80,6 +81,7 @@ struct JoltSo
 		destroyFn = reinterpret_cast<PbDestroyJoltWorldFn>(dlsym(handle, "DestroyPbJoltWorld"));
 		configFn = reinterpret_cast<PbSetJoltConfigFn>(dlsym(handle, "SetPbJoltConfig"));
 		stageFlagsFn = reinterpret_cast<PbSetJoltStageFlagsFn>(dlsym(handle, "SetPbJoltStageFlags"));
+		solverIterFn = reinterpret_cast<PbSetJoltSolverIterationsFn>(dlsym(handle, "SetPbJoltSolverIterations"));
 		return (createFn != nullptr && destroyFn != nullptr);
 	}
 };
@@ -90,6 +92,7 @@ struct HavokSo
 	PbCreateHavokWorldFn createFn = nullptr;
 	PbDestroyHavokWorldFn destroyFn = nullptr;
 	PbSetHavokConfigFn configFn = nullptr;
+	PbSetHavokSolverIterationsFn solverIterFn = nullptr;
 	PbShutdownHavokGlobalFn shutdownFn = nullptr;
 
 	bool load(const std::string& libDir, const char* soName = "libpb_havok2025.so")
@@ -106,6 +109,7 @@ struct HavokSo
 		createFn = reinterpret_cast<PbCreateHavokWorldFn>(dlsym(handle, "CreatePbHavokWorld"));
 		destroyFn = reinterpret_cast<PbDestroyHavokWorldFn>(dlsym(handle, "DestroyPbHavokWorld"));
 		configFn = reinterpret_cast<PbSetHavokConfigFn>(dlsym(handle, "SetPbHavokConfig"));
+		solverIterFn = reinterpret_cast<PbSetHavokSolverIterationsFn>(dlsym(handle, "SetPbHavokSolverIterations"));
 		shutdownFn = reinterpret_cast<PbShutdownHavokGlobalFn>(dlsym(handle, "ShutdownPbHavokGlobal"));
 		return (createFn != nullptr && destroyFn != nullptr);
 	}
@@ -116,6 +120,9 @@ static JoltSo gStockSo;
 static HavokSo gHavokSo;
 static std::string gLibDir = ".";
 static int gAllowSleep = 0;
+static int gJoltVelSteps = 10;
+static int gJoltPosSteps = 2;
+static int gHavokSolverIters = 4;
 
 static const char* engineName(PbBenchEngine e)
 {
@@ -145,16 +152,19 @@ static pbWorld* createWorld(PbBenchEngine e, int threads)
 	case PB_ENGINE_HAVOK2025:
 		if (!gHavokSo.load(gLibDir)) return nullptr;
 		if (gHavokSo.configFn) gHavokSo.configFn(gAllowSleep);
+		if (gHavokSo.solverIterFn) gHavokSo.solverIterFn(gHavokSolverIters);
 		return gHavokSo.createFn(threads);
 	case PB_ENGINE_JOLT_FORGE:
 		if (!gForgeSo.load(gLibDir, "libpb_jolt_forge.so")) return nullptr;
 		if (gForgeSo.configFn) gForgeSo.configFn(gAllowSleep, 31);
 		if (gForgeSo.stageFlagsFn) gForgeSo.stageFlagsFn(31, 63, 63);
+		if (gForgeSo.solverIterFn) gForgeSo.solverIterFn(gJoltVelSteps, gJoltPosSteps);
 		return gForgeSo.createFn(threads, "Jolt (Forge)", kColorJoltForge);
 	case PB_ENGINE_JOLT_STOCK:
 		if (!gStockSo.load(gLibDir, "libpb_jolt_stock.so")) return nullptr;
 		if (gStockSo.configFn) gStockSo.configFn(gAllowSleep, 0);
 		if (gStockSo.stageFlagsFn) gStockSo.stageFlagsFn(0, 0, 0);
+		if (gStockSo.solverIterFn) gStockSo.solverIterFn(gJoltVelSteps, gJoltPosSteps);
 		return gStockSo.createFn(threads, "Jolt (Stock)", kColorJoltStock);
 	case PB_ENGINE_BULLET276:
 		return new pbBullet276World(1);
@@ -226,6 +236,9 @@ int main(int argc, char** argv)
 		else if (a == "--frames" && i + 1 < argc) { exactFrames = std::max(0, std::atoi(argv[++i])); }
 		else if (a == "--fps" && i + 1 < argc) { simFps = std::max(1.0f, static_cast<float>(std::atof(argv[++i]))); }
 		else if ((a == "--sleep" || a == "--allow-sleep") && i + 1 < argc) { gAllowSleep = std::atoi(argv[++i]) != 0 ? 1 : 0; }
+		else if (a == "--vel-steps" && i + 1 < argc) { gJoltVelSteps = std::max(1, std::min(32, std::atoi(argv[++i]))); }
+		else if (a == "--pos-steps" && i + 1 < argc) { gJoltPosSteps = std::max(1, std::min(16, std::atoi(argv[++i]))); }
+		else if (a == "--havok-iters" && i + 1 < argc) { gHavokSolverIters = std::max(1, std::min(16, std::atoi(argv[++i]))); }
 		else if (a == "--verify") { verify = true; }
 		else if (a == "--demos" && i + 1 < argc)
 		{

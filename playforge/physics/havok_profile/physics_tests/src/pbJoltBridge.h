@@ -29,6 +29,7 @@ extern "C"
 	typedef void (PB_CDECL *PbDestroyJoltWorldFn)(pbWorld* pWorld);
 	typedef void (PB_CDECL *PbSetJoltConfigFn)(int allowSleep, int stage4Flags);
 	typedef void (PB_CDECL *PbSetJoltStageFlagsFn)(int stage4Flags, int stage5Flags, int stage6Flags);
+	typedef void (PB_CDECL *PbSetJoltSolverIterationsFn)(int velSteps, int posSteps);
 	typedef uint32_t (PB_CDECL *PbGetJoltSleepingBodyCountFn)(pbWorld* pWorld);
 	typedef uint32_t (PB_CDECL *PbApplyJoltExplosionFn)(pbWorld* pWorld, float cx, float cy, float cz, float radius, float strength, float upward);
 	typedef uint32_t (PB_CDECL *PbGetJoltWorkerTidsFn)(pbWorld* pWorld, int32_t* outTids, uint32_t maxTids);

@@ -385,7 +385,20 @@
         <button class="pill-btn" data-threads="1">1T</button>
         <button class="pill-btn active" data-threads="4">4T (4 P-Core)</button>
         <button class="pill-btn" data-threads="8">8T</button>
-        <button class="pill-btn" data-threads="12">12T</button>
+        <button class="pill-btn" data-threads="16">16T</button>
+      </div>
+      <div class="picker-box" title="솔버 이터레이션 선택 (Jolt vel/pos · Havok iters)">
+        <span class="picker-tag">Iter</span>
+        <select class="eng-select" id="selSolver" aria-label="Solver Iterations">
+          <option value="2,1,1">Min (J 2/1 · H 1)</option>
+          <option value="4,1,2">Low (J 4/1 · H 2)</option>
+          <option value="6,1,3">Fast (J 6/1 · H 3)</option>
+          <option value="8,2,4">Med (J 8/2 · H 4)</option>
+          <option value="10,2,4" selected>Default (J 10/2 · H 4)</option>
+          <option value="12,3,6">High (J 12/3 · H 6)</option>
+          <option value="16,4,8">Ultra (J 16/4 · H 8)</option>
+          <option value="20,4,12">Max (J 20/4 · H 12)</option>
+        </select>
       </div>
       <label class="chk" title="Body Sleep 허용 여부 (벤치마크 기본값 OFF)">
         <input type="checkbox" id="chkSleep" /> Sleep
@@ -1479,7 +1492,8 @@
     mode: urlParams.get('mode') === 'single' ? 'single' : 'compare',
     left: urlParams.get('left') || 'jolt-stock',
     right: urlParams.get('right') || 'jolt-forge-s6',
-    threads: [1, 4, 8, 12].includes(Number(urlParams.get('threads'))) ? Number(urlParams.get('threads')) : 4,
+    threads: [1, 4, 8, 16].includes(Number(urlParams.get('threads'))) ? Number(urlParams.get('threads')) : 4,
+    solver: urlParams.get('solver') || '10,2,4',
     sleep: urlParams.get('sleep') === '1',
     playing: true,
     speed: 1,
@@ -1537,6 +1551,7 @@
     p.set('left', state.left);
     if (state.mode === 'compare') p.set('right', state.right);
     p.set('threads', String(state.threads));
+    if (state.solver && state.solver !== '10,2,4') p.set('solver', state.solver);
     if (state.sleep) p.set('sleep', '1');
     history.replaceState(null, '', '?' + p.toString());
   }
@@ -1557,6 +1572,13 @@
       btn.classList.toggle('active', Number(btn.dataset.threads) === state.threads);
     }
     $('chkSleep').checked = state.sleep;
+    const selSolverEl = $('selSolver');
+    if (selSolverEl) {
+      if (![...selSolverEl.options].some((o) => o.value === state.solver)) {
+        state.solver = '10,2,4';
+      }
+      selSolverEl.value = state.solver;
+    }
     updatePresetHighlight();
     updateEngineHudHeaders();
   }
@@ -1844,6 +1866,7 @@
     state.awaitingPanes = state.mode === 'compare' ? 2 : 1;
     $('speedupBanner').classList.add('hidden');
     syncUrl();
+    const [joltVel, joltPos, havokIters] = (state.solver || '10,2,4').split(',').map((n) => Math.max(1, Number(n) || 1));
     wsSend({
       cmd: 'load',
       demoIdx: state.demoIdx,
@@ -1852,6 +1875,9 @@
       right: state.right,
       threads: state.threads,
       sleep: state.sleep ? 1 : 0,
+      joltVel,
+      joltPos,
+      havokIters,
     });
   }
 
@@ -2221,6 +2247,12 @@
     state.right = tmp;
     $('selLeft').value = state.left;
     $('selRight').value = state.right;
+    syncPaneLayout();
+    sendLoad();
+  });
+
+  $('selSolver').addEventListener('change', (e) => {
+    state.solver = e.target.value;
     syncPaneLayout();
     sendLoad();
   });

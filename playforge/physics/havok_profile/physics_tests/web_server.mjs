@@ -585,14 +585,17 @@ class WorkerSession {
       const leftSpec = ENGINE_SPECS[msg.left] || ENGINE_SPECS['jolt-stock'];
       const rightSpec = ENGINE_SPECS[msg.right] || ENGINE_SPECS['jolt-forge-s6'];
       const reqT = Math.floor(Number(msg.threads));
-      const threads = [1, 4, 8, 12].includes(reqT) ? reqT : 4;
+      const threads = [1, 4, 8, 12, 16].includes(reqT) ? reqT : 4;
       const sleep = msg.sleep ? 1 : 0;
+      const joltVel = Math.max(1, Math.min(32, Math.floor(Number(msg.joltVel) || 10)));
+      const joltPos = Math.max(1, Math.min(16, Math.floor(Number(msg.joltPos) || 2)));
+      const havokIters = Math.max(1, Math.min(16, Math.floor(Number(msg.havokIters) || 4)));
 
       this._sendLine(
         `LOAD ${demoIdx} ${mode} ` +
         `${leftSpec.workerEngine} ${leftSpec.s4} ${leftSpec.s5} ${leftSpec.s6} ` +
         `${rightSpec.workerEngine} ${rightSpec.s4} ${rightSpec.s5} ${rightSpec.s6} ` +
-        `${threads} ${sleep}`
+        `${threads} ${sleep} ${joltVel} ${joltPos} ${havokIters}`
       );
     }
   }

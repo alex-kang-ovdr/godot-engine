@@ -55,6 +55,7 @@ struct JoltSoHandle
 	PbDestroyJoltWorldFn destroyFn = nullptr;
 	PbSetJoltConfigFn configFn = nullptr;
 	PbSetJoltStageFlagsFn stageFlagsFn = nullptr;
+	PbSetJoltSolverIterationsFn solverIterFn = nullptr;
 	PbGetJoltSleepingBodyCountFn sleepCountFn = nullptr;
 	PbApplyJoltExplosionFn explodeFn = nullptr;
 	PbGetJoltWorkerTidsFn workerTidsFn = nullptr;
@@ -76,6 +77,7 @@ struct JoltSoHandle
 		destroyFn    = reinterpret_cast<PbDestroyJoltWorldFn>(dlsym(handle, "DestroyPbJoltWorld"));
 		configFn     = reinterpret_cast<PbSetJoltConfigFn>(dlsym(handle, "SetPbJoltConfig"));
 		stageFlagsFn = reinterpret_cast<PbSetJoltStageFlagsFn>(dlsym(handle, "SetPbJoltStageFlags"));
+		solverIterFn = reinterpret_cast<PbSetJoltSolverIterationsFn>(dlsym(handle, "SetPbJoltSolverIterations"));
 		sleepCountFn = reinterpret_cast<PbGetJoltSleepingBodyCountFn>(dlsym(handle, "GetPbJoltSleepingBodyCount"));
 		explodeFn    = reinterpret_cast<PbApplyJoltExplosionFn>(dlsym(handle, "ApplyPbJoltExplosion"));
 		workerTidsFn = reinterpret_cast<PbGetJoltWorkerTidsFn>(dlsym(handle, "GetPbJoltWorkerTids"));
@@ -98,6 +100,7 @@ struct HavokSoHandle
 	PbCreateHavokWorldFn createFn = nullptr;
 	PbDestroyHavokWorldFn destroyFn = nullptr;
 	PbSetHavokConfigFn configFn = nullptr;
+	PbSetHavokSolverIterationsFn solverIterFn = nullptr;
 	PbShutdownHavokGlobalFn shutdownFn = nullptr;
 	PbGetHavokSleepingBodyCountFn sleepCountFn = nullptr;
 	PbApplyHavokExplosionFn explodeFn = nullptr;
@@ -119,6 +122,7 @@ struct HavokSoHandle
 		createFn     = reinterpret_cast<PbCreateHavokWorldFn>(dlsym(handle, "CreatePbHavokWorld"));
 		destroyFn    = reinterpret_cast<PbDestroyHavokWorldFn>(dlsym(handle, "DestroyPbHavokWorld"));
 		configFn     = reinterpret_cast<PbSetHavokConfigFn>(dlsym(handle, "SetPbHavokConfig"));
+		solverIterFn = reinterpret_cast<PbSetHavokSolverIterationsFn>(dlsym(handle, "SetPbHavokSolverIterations"));
 		shutdownFn   = reinterpret_cast<PbShutdownHavokGlobalFn>(dlsym(handle, "ShutdownPbHavokGlobal"));
 		sleepCountFn = reinterpret_cast<PbGetHavokSleepingBodyCountFn>(dlsym(handle, "GetPbHavokSleepingBodyCount"));
 		explodeFn    = reinterpret_cast<PbApplyHavokExplosionFn>(dlsym(handle, "ApplyPbHavokExplosion"));
@@ -166,6 +170,9 @@ static EngineSlot gSlots[PB_ENGINE_COUNT];
 static int gDemoIdx = 34; // Default: #34 10 pyramids of height 30
 static int gThreads = 4;
 static int gAllowSleep = 0;
+static int gJoltVelSteps = 10;
+static int gJoltPosSteps = 2;
+static int gHavokSolverIters = 4;
 static uint64_t gFrame = 0;
 static int gMaxFrames = 600;
 static bool gPlaying = true;
@@ -392,16 +399,19 @@ static pbWorld* createEngineWorld(PbBenchEngine eng, int threads)
 	case PB_ENGINE_HAVOK2025:
 		if (!gHavokSo.load()) return nullptr;
 		if (gHavokSo.configFn) gHavokSo.configFn(gAllowSleep);
+		if (gHavokSo.solverIterFn) gHavokSo.solverIterFn(gHavokSolverIters);
 		return gHavokSo.createFn(threads);
 	case PB_ENGINE_JOLT_FORGE:
 		if (!gJoltForgeSo.load("libpb_jolt_forge.so")) return nullptr;
 		if (gJoltForgeSo.configFn) gJoltForgeSo.configFn(gAllowSleep, 31);
 		if (gJoltForgeSo.stageFlagsFn) gJoltForgeSo.stageFlagsFn(31, 63, 63);
+		if (gJoltForgeSo.solverIterFn) gJoltForgeSo.solverIterFn(gJoltVelSteps, gJoltPosSteps);
 		return gJoltForgeSo.createFn(threads, (threads > 1) ? "Jolt-Forge MT" : "Jolt-Forge ST", kColorJoltForge);
 	case PB_ENGINE_JOLT_STOCK:
 		if (!gJoltStockSo.load("libpb_jolt_stock.so")) return nullptr;
 		if (gJoltStockSo.configFn) gJoltStockSo.configFn(gAllowSleep, 0);
 		if (gJoltStockSo.stageFlagsFn) gJoltStockSo.stageFlagsFn(0, 0, 0);
+		if (gJoltStockSo.solverIterFn) gJoltStockSo.solverIterFn(gJoltVelSteps, gJoltPosSteps);
 		return gJoltStockSo.createFn(threads, (threads > 1) ? "Jolt-Stock MT" : "Jolt-Stock ST", kColorJoltStock);
 	case PB_ENGINE_BULLET276:
 		pbBullet276SetAllowSleep(gAllowSleep);
@@ -764,6 +774,16 @@ JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeSetSle
 {
 	std::lock_guard<std::mutex> lock(gSimMutex);
 	gAllowSleep = allow ? 1 : 0;
+	gNeedRebuild = true;
+	gResetViewOnRebuild = false;
+}
+
+JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeSetSolverIterations(JNIEnv*, jclass, jint joltVel, jint joltPos, jint havokIters)
+{
+	std::lock_guard<std::mutex> lock(gSimMutex);
+	gJoltVelSteps = std::max(1, std::min(32, static_cast<int>(joltVel)));
+	gJoltPosSteps = std::max(1, std::min(16, static_cast<int>(joltPos)));
+	gHavokSolverIters = std::max(1, std::min(16, static_cast<int>(havokIters)));
 	gNeedRebuild = true;
 	gResetViewOnRebuild = false;
 }

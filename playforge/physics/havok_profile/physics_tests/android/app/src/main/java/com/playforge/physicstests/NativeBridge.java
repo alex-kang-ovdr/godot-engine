@@ -15,6 +15,7 @@ public final class NativeBridge {
     public static native void nativeToggleEngine(int engineIdx);
     public static native void nativeSetThreads(int threads);
     public static native void nativeSetSleep(boolean allowSleep);
+    public static native void nativeSetSolverIterations(int joltVel, int joltPos, int havokIters);
     public static native void nativeSetPlaying(boolean playing);
     public static native void nativeReset();
     public static native void nativeStepOnce();

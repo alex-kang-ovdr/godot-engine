@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "jolt_physics_server_3d.h"
+#include "jolt_project_settings.h"
 
 #include "joints/jolt_cone_twist_joint_3d.h"
 #include "joints/jolt_generic_6dof_joint_3d.h"
@@ -2621,6 +2622,33 @@ extern "C" int playforge_jolt_get_thread_count() {
 	}
 #endif
 	return OS::get_singleton() ? OS::get_singleton()->get_processor_count() : 1;
+}
+
+static std::atomic<bool> g_playforge_solver_steps_explicit{ false };
+
+extern "C" void playforge_jolt_set_solver_steps(int p_vel_steps, int p_pos_steps) {
+	const int vel = CLAMP(p_vel_steps, 1, 32);
+	const int pos = CLAMP(p_pos_steps, 1, 16);
+	JoltProjectSettings::simulation_velocity_steps = vel;
+	JoltProjectSettings::simulation_position_steps = pos;
+	g_playforge_solver_steps_explicit.store(true, std::memory_order_relaxed);
+	if (ProjectSettings::get_singleton() != nullptr) {
+		ProjectSettings::get_singleton()->set_setting("physics/jolt_physics_3d/simulation/velocity_steps", vel);
+		ProjectSettings::get_singleton()->set_setting("physics/jolt_physics_3d/simulation/position_steps", pos);
+	}
+	print_line(vformat("[PlayForge-Jolt] Runtime solver steps -> %d/%d", vel, pos));
+}
+
+extern "C" int playforge_jolt_get_velocity_steps() {
+	return JoltProjectSettings::simulation_velocity_steps;
+}
+
+extern "C" int playforge_jolt_get_position_steps() {
+	return JoltProjectSettings::simulation_position_steps;
+}
+
+extern "C" bool playforge_jolt_has_explicit_solver_steps() {
+	return g_playforge_solver_steps_explicit.load(std::memory_order_relaxed);
 }
 
 extern "C" int64_t playforge_jolt_get_last_step_ns() {

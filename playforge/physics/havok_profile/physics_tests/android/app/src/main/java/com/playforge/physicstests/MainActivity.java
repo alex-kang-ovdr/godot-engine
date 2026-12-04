@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private final Button[] btnEngines = new Button[4];
     private Button btnThreads;
     private Button btnSleep;
+    private Button btnSolver;
     private Button btnPlay;
     private Button btnGraph;
     private TextView txtSpeedupBanner;
@@ -63,11 +64,28 @@ public class MainActivity extends Activity {
     private int curDemoIdx = 34;
     private int curThreads = 4;
     private boolean curSleep = false;
+    private int curSolverPresetIdx = 4; // Default: Jolt 10/2 · Havok 4
+    private int curJoltVel = 10;
+    private int curJoltPos = 2;
+    private int curHavokIters = 4;
     private boolean curPlaying = true;
     private boolean showGraph = true;
     private float dp;
 
     private static final int[] THREAD_CHOICES = new int[] { 1, 2, 4 };
+    private static final String[] SOLVER_LABELS = new String[] {
+        "Min   — Jolt 2/1  · Havok 1 it",
+        "Low   — Jolt 4/1  · Havok 2 it",
+        "Fast  — Jolt 6/1  · Havok 3 it",
+        "Med   — Jolt 8/2  · Havok 4 it",
+        "Default — Jolt 10/2 · Havok 4 it",
+        "High  — Jolt 12/3 · Havok 6 it",
+        "Ultra — Jolt 16/4 · Havok 8 it",
+        "Max   — Jolt 20/4 · Havok 12 it"
+    };
+    private static final int[] SOLVER_JOLT_VEL = new int[] { 2, 4, 6, 8, 10, 12, 16, 20 };
+    private static final int[] SOLVER_JOLT_POS = new int[] { 1, 1, 1, 2, 2, 3, 4, 4 };
+    private static final int[] SOLVER_HAVOK_IT = new int[] { 1, 2, 3, 4, 4, 6, 8, 12 };
     private final int[] lastBtnState = new int[] { -1, -1, -1, -1 };
     private volatile long lastHudPostMs = 0L;
     private volatile boolean hudUiPending = false;
@@ -84,6 +102,22 @@ public class MainActivity extends Activity {
         if (intentDemo >= 0 && intentDemo < demos.size()) {
             curDemoIdx = intentDemo;
             NativeBridge.nativeSetDemo(curDemoIdx);
+        }
+        int intentJVel = getIntent().getIntExtra("jolt_vel", -1);
+        int intentJPos = getIntent().getIntExtra("jolt_pos", -1);
+        int intentHIt = getIntent().getIntExtra("havok_iters", -1);
+        if (intentJVel > 0 || intentJPos > 0 || intentHIt > 0) {
+            if (intentJVel > 0) curJoltVel = Math.max(1, Math.min(32, intentJVel));
+            if (intentJPos > 0) curJoltPos = Math.max(1, Math.min(16, intentJPos));
+            if (intentHIt > 0) curHavokIters = Math.max(1, Math.min(16, intentHIt));
+            curSolverPresetIdx = -1;
+            for (int i = 0; i < SOLVER_JOLT_VEL.length; i++) {
+                if (SOLVER_JOLT_VEL[i] == curJoltVel && SOLVER_JOLT_POS[i] == curJoltPos && SOLVER_HAVOK_IT[i] == curHavokIters) {
+                    curSolverPresetIdx = i;
+                    break;
+                }
+            }
+            NativeBridge.nativeSetSolverIterations(curJoltVel, curJoltPos, curHavokIters);
         }
 
         FrameLayout root = new FrameLayout(this);
@@ -260,6 +294,11 @@ public class MainActivity extends Activity {
         });
         row.addView(btnSleep);
 
+        btnSolver = makeMiniBtn("Iter:10/2·H4 ▾", Color.rgb(30, 41, 59));
+        btnSolver.setOnClickListener(v -> showSolverDialog());
+        updateSolverButtonStyle();
+        row.addView(btnSolver);
+
         btnPlay = makeMiniBtn("⏸", Color.rgb(30, 41, 59));
         btnPlay.setOnClickListener(v -> {
             curPlaying = !curPlaying;
@@ -424,6 +463,33 @@ public class MainActivity extends Activity {
             .setTitle("Select Demo (" + demos.size() + " tests)")
             .setSingleChoiceItems(labels, curDemoIdx, (dlg, which) -> {
                 selectDemo(which);
+                dlg.dismiss();
+            })
+            .setNegativeButton("Close", null)
+            .show();
+    }
+
+    private void updateSolverButtonStyle() {
+        if (btnSolver == null) return;
+        boolean isDef = (curJoltVel == 10 && curJoltPos == 2 && curHavokIters == 4);
+        btnSolver.setText(String.format(Locale.US, "Iter:%d/%d·H%d ▾", curJoltVel, curJoltPos, curHavokIters));
+        if (isDef) {
+            btnSolver.setBackground(makeRoundedBg(Color.rgb(30, 41, 59), Color.argb(140, 100, 116, 139), dp(6)));
+        } else {
+            btnSolver.setBackground(makeRoundedBg(Color.rgb(71, 48, 15), Color.rgb(245, 184, 51), dp(6)));
+        }
+    }
+
+    private void showSolverDialog() {
+        new AlertDialog.Builder(this)
+            .setTitle("Solver Iterations (Jolt vel/pos · Havok iters)")
+            .setSingleChoiceItems(SOLVER_LABELS, curSolverPresetIdx, (dlg, which) -> {
+                curSolverPresetIdx = which;
+                curJoltVel = SOLVER_JOLT_VEL[which];
+                curJoltPos = SOLVER_JOLT_POS[which];
+                curHavokIters = SOLVER_HAVOK_IT[which];
+                NativeBridge.nativeSetSolverIterations(curJoltVel, curJoltPos, curHavokIters);
+                updateSolverButtonStyle();
                 dlg.dismiss();
             })
             .setNegativeButton("Close", null)

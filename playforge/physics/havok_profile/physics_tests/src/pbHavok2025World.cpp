@@ -113,6 +113,8 @@ static void pinCurrentThreadBigPrime()
 
 static bool gHavokBaseInit = false;
 static int gHavokAllowSleep = 0;
+static int gHavokSolverIters = 4;
+static bool gHavokSolverExplicit = false;
 
 static void HK_CALL pbHavokErrorReport(const char* msg, void*)
 {
@@ -548,7 +550,24 @@ pbHavok2025World::pbHavok2025World(int threadCount)
 
 	hknpWorldCinfo info;
 	info.m_simulationType = (mThreadCount > 1) ? hknpSimulationType::MULTI_THREADED : hknpSimulationType::SINGLE_THREADED;
-	info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_4ITERS_MEDIUM);
+	int solverIters = gHavokSolverIters;
+	if (!gHavokSolverExplicit)
+	{
+#ifdef _WIN32
+		char sbuf[32] = {};
+		if (GetEnvironmentVariableA("PLAYFORGE_HAVOK_SOLVER_ITERS", sbuf, sizeof(sbuf)) > 0) solverIters = std::atoi(sbuf);
+#else
+		if (const char* v = std::getenv("PLAYFORGE_HAVOK_SOLVER_ITERS")) solverIters = std::atoi(v);
+#endif
+	}
+	solverIters = std::max(1, std::min(16, solverIters));
+	if (solverIters <= 2)
+		info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_2ITERS_MEDIUM);
+	else if (solverIters >= 8)
+		info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_8ITERS_MEDIUM);
+	else
+		info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_4ITERS_MEDIUM);
+	info.m_solverIterations = solverIters;
 	info.m_gravity = hkVector4(0.0f, -10.0f, 0.0f);
 	info.m_enableDeactivation = (gHavokAllowSleep != 0);
 	info.m_bodyBufferCapacity = 32768;
@@ -1316,6 +1335,12 @@ extern "C" PB_EXPORT void PB_CDECL DestroyPbHavokWorld(pbWorld* pWorld)
 extern "C" PB_EXPORT void PB_CDECL SetPbHavokConfig(int allowSleep)
 {
 	pbHavok2025SetAllowSleep(allowSleep);
+}
+
+extern "C" PB_EXPORT void PB_CDECL SetPbHavokSolverIterations(int iters)
+{
+	gHavokSolverIters = std::max(1, std::min(16, iters));
+	gHavokSolverExplicit = true;
 }
 
 extern "C" PB_EXPORT void PB_CDECL ShutdownPbHavokGlobal(void)
