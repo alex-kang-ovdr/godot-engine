@@ -1,0 +1,24 @@
+Godot Engine v4.7.2.stable.custom_build.b536ce124 (2026-12-05 08:34:30 UTC) - https://godotengine.org
+[PlayForge-Jolt] JobSystemThreadPool total_threads=32 workers=31 (cpu=32)
+[PlayForge-Jolt] Runtime threads -> 1 (workers=0)
+World mode=ISM phys=dynamic sync=batch seed=1337 size=144 blocks=21319 hash=598475029 build_ms=46.665 first_frame_ms=4.6
+JOLT_PROF tick=0 total=48.42ms [find=36.23 fin=0.96 vel=8.82 int=0.45 pos=1.13 rest=0.83] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=10 total=33.78ms [find=22.70 fin=0.64 vel=8.46 int=0.47 pos=1.51 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=20 total=34.97ms [find=24.74 fin=0.59 vel=7.78 int=0.49 pos=1.38 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=25 total=36.50ms [find=25.52 fin=0.74 vel=8.39 int=0.45 pos=1.40 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=30 total=37.68ms [find=26.53 fin=0.77 vel=8.38 int=0.50 pos=1.49 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=35 total=33.54ms [find=23.18 fin=0.61 vel=7.84 int=0.47 pos=1.44 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=40 total=34.12ms [find=23.87 fin=0.68 vel=7.74 int=0.43 pos=1.40 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=45 total=33.64ms [find=23.42 fin=0.62 vel=7.74 int=0.46 pos=1.40 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=50 total=34.29ms [find=24.19 fin=0.68 vel=7.60 int=0.43 pos=1.38 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=55 total=34.39ms [find=24.00 fin=0.73 vel=7.69 int=0.44 pos=1.52 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=60 total=34.04ms [find=23.61 fin=0.60 vel=7.93 int=0.47 pos=1.42 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=65 total=34.46ms [find=24.20 fin=0.64 vel=7.73 int=0.44 pos=1.44 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+JOLT_PROF tick=70 total=34.42ms [find=24.03 fin=0.70 vel=7.83 int=0.42 pos=1.45 rest=0.00] active=21319 contacts=36864 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/2
+EXPLOSION_TRIGGERED size=144 radius=50.40m vel=25.0m/s affected=6886
+JOLT_PROF tick=80 total=55.15ms [find=33.36 fin=0.75 vel=17.86 int=0.94 pos=2.25 rest=0.00] active=21319 contacts=40096 islands=853 max_isl=15912(can_sleep=0, contacts=32279) steps=6/2
+JOLT_PROF tick=90 total=68.14ms [find=40.89 fin=0.80 vel=23.08 int=1.12 pos=2.24 rest=0.00] active=21319 contacts=52736 islands=989 max_isl=17980(can_sleep=0, contacts=49202) steps=6/2
+JOLT_PROF tick=100 total=74.07ms [find=43.32 fin=1.00 vel=26.42 int=1.17 pos=2.15 rest=0.00] active=21319 contacts=60864 islands=1164 max_isl=18597(can_sleep=0, contacts=58600) steps=6/2
+JOLT_PROF tick=110 total=74.78ms [find=44.39 fin=0.80 vel=26.31 int=1.04 pos=2.24 rest=0.00] active=21319 contacts=62496 islands=1149 max_isl=19662(can_sleep=0, contacts=61860) steps=6/2
+ISM_CSV_ROW: 0,0,ISM,1337,144,21319,598475029,1,0,1,7.1360,46.6650,4.61,29,177.892552,141.982000,302.970000,1.577000,0.121000,0.474000,694.281,4,511660,4,55.48,0.00,1,0.012000,dynamic,batch,305.358000,305.358000,29,111,45.368935,35.202400,76.405900,80.278600,0.740000,21.9940,649.75,1,10,2,6886
+Case 1/1 complete mode=ISM phys=dynamic sync=batch blocks=21319 p50=141.982 p95=302.970 p99=305.358 max=305.358 phys(mean=45.369 p50=35.202 p95=76.406 max=80.279) vis_sync=0.740 hitches=29 moved=649.7cm draws=4 mem=694.3MB valid=true

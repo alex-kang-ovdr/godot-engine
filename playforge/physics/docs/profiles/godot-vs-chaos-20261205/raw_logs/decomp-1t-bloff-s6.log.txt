@@ -1,0 +1,24 @@
+Godot Engine v4.7.2.stable.custom_build.b536ce124 (2026-12-05 08:34:30 UTC) - https://godotengine.org
+[PlayForge-Jolt] JobSystemThreadPool total_threads=32 workers=31 (cpu=32)
+[PlayForge-Jolt] Runtime threads -> 1 (workers=0)
+[PlayForge-Jolt] Runtime solver steps -> 6/1
+World mode=ISM phys=dynamic sync=batch seed=1337 size=144 blocks=21319 hash=598475029 build_ms=46.747 first_frame_ms=4.6
+JOLT_PROF tick=0 total=53.28ms [find=39.46 fin=0.95 vel=10.09 int=0.47 pos=1.36 rest=0.96] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/1
+JOLT_PROF tick=10 total=31.38ms [find=21.80 fin=0.56 vel=7.16 int=0.41 pos=1.45 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/1
+JOLT_PROF tick=20 total=32.31ms [find=22.61 fin=0.59 vel=7.32 int=0.41 pos=1.39 rest=0.01] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/1
+JOLT_PROF tick=25 total=31.63ms [find=21.98 fin=0.56 vel=7.26 int=0.44 pos=1.39 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/1
+JOLT_PROF tick=30 total=32.35ms [find=22.27 fin=0.62 vel=7.55 int=0.44 pos=1.47 rest=0.01] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/1
+JOLT_PROF tick=35 total=34.55ms [find=24.44 fin=0.63 vel=7.59 int=0.50 pos=1.39 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/1
+JOLT_PROF tick=40 total=32.63ms [find=23.08 fin=0.58 vel=7.24 int=0.41 pos=1.31 rest=0.00] active=21319 contacts=36800 islands=180 max_isl=6574(can_sleep=0, contacts=11704) steps=6/1
+EXPLOSION_TRIGGERED size=144 radius=50.40m vel=25.0m/s affected=6286
+JOLT_PROF tick=45 total=45.42ms [find=29.97 fin=0.64 vel=12.31 int=0.63 pos=1.87 rest=0.00] active=21319 contacts=37056 islands=138 max_isl=12700(can_sleep=0, contacts=22608) steps=6/1
+JOLT_PROF tick=50 total=49.96ms [find=30.43 fin=0.67 vel=15.68 int=0.91 pos=2.26 rest=0.00] active=21319 contacts=39072 islands=712 max_isl=14022(can_sleep=0, contacts=27964) steps=6/1
+JOLT_PROF tick=55 total=44.03ms [find=27.73 fin=0.69 vel=12.95 int=0.70 pos=1.95 rest=0.00] active=21319 contacts=39008 islands=872 max_isl=13884(can_sleep=0, contacts=27928) steps=6/1
+JOLT_PROF tick=60 total=48.09ms [find=29.67 fin=0.67 vel=15.09 int=0.73 pos=1.92 rest=0.00] active=21319 contacts=38592 islands=927 max_isl=14296(can_sleep=0, contacts=28451) steps=6/1
+JOLT_PROF tick=65 total=43.95ms [find=27.58 fin=0.62 vel=13.05 int=0.80 pos=1.90 rest=0.00] active=21319 contacts=38080 islands=1044 max_isl=13904(can_sleep=0, contacts=27642) steps=6/1
+JOLT_PROF tick=70 total=44.41ms [find=27.78 fin=0.63 vel=13.34 int=0.73 pos=1.91 rest=0.00] active=21319 contacts=37792 islands=1154 max_isl=13984(can_sleep=0, contacts=27715) steps=6/1
+JOLT_PROF tick=80 total=49.05ms [find=30.14 fin=0.68 vel=15.48 int=0.79 pos=1.95 rest=0.00] active=21319 contacts=37728 islands=1438 max_isl=15594(can_sleep=0, contacts=30721) steps=6/1
+JOLT_PROF tick=90 total=68.39ms [find=37.88 fin=5.99 vel=21.21 int=1.12 pos=2.19 rest=0.00] active=21319 contacts=50656 islands=1709 max_isl=17625(can_sleep=0, contacts=47737) steps=6/1
+JOLT_PROF tick=100 total=81.05ms [find=48.30 fin=0.92 vel=27.92 int=1.28 pos=2.63 rest=0.00] active=21319 contacts=57888 islands=1778 max_isl=18649(can_sleep=0, contacts=56756) steps=6/1
+ISM_CSV_ROW: 0,0,ISM,1337,144,21319,598475029,1,0,1,9.8770,46.7470,4.62,26,180.304615,177.629000,280.169000,0.000000,0.000000,0.000000,682.410,4,511660,4,55.48,0.00,1,0.000000,dynamic,batch,354.670000,354.670000,26,100,45.449768,43.876700,71.396100,97.298900,0.737000,19.3430,649.53,1,6,1,6286
+Case 1/1 complete mode=ISM phys=dynamic sync=batch blocks=21319 p50=177.629 p95=280.169 p99=354.670 max=354.670 phys(mean=45.450 p50=43.877 p95=71.396 max=97.299) vis_sync=0.737 hitches=26 moved=649.5cm draws=4 mem=682.4MB valid=true
