@@ -6360,9 +6360,13 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				desc.genBatchEnd = gen_b_base + n_gen_groups;
 				desc.remBegin = rem_base;
 				desc.remEnd = rem_base + n_rem;
+				desc.batchCount = count;
 
+				// PlayForge v7-25.1: Store batch count in PlayForgeSimdBatchDesc::batchCount instead of
+				// hdr_out[0].mFirstPoint — when skip_simd_pos == false (e.g. MeshShape scenes #49/#50) and
+				// constraint k == 0 lands in rem_k, overwriting hdr_out[0].mFirstPoint clobbered its
+				// mSolverVelPoints offset with `count`, causing alien SolverVelPoint reads and blowups/NaNs!
 				hdr_out[0].mFlags |= 16; // cFlagHasSimdBatch
-				hdr_out[0].mFirstPoint = count;
 				pos_hdr_out[0].mSimdDescIdx = desc_idx;
 				return;
 			}
@@ -7299,7 +7303,7 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 		{
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 			// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA batch velocity solve (zero horizontal sums)
-			if ((hdr_all[base].mFlags & 16) != 0 && hdr_all[base].mFirstPoint == count)
+			if ((hdr_all[base].mFlags & 16) != 0 && mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx].batchCount == count)
 			{
 				const PlayForgeSimdBatchDesc &desc = mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx];
 				SolverBodyVel *sb_mut = mSolverBodies.data();
@@ -7637,7 +7641,7 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 		const SolverPosPoint *pp_all = mSolverPosPoints.data();
 
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
-		if ((hdr_all[base].mFlags & 16) != 0 && hdr_all[base].mFirstPoint == count)
+		if ((hdr_all[base].mFlags & 16) != 0 && mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx].batchCount == count)
 		{
 			const PlayForgeSimdBatchDesc &desc = mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx];
 			const PlayForgeSimdBatchIso *iso_batches = mSimdIsoBatches.data();
