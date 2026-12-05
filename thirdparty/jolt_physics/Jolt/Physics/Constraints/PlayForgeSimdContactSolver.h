@@ -84,6 +84,33 @@ JPH_INLINE void PlayForgePackIsoArms8(
 	_mm_storeu_si128(reinterpret_cast<__m128i *>(outZ), _mm256_cvtps_ph(z8, _MM_FROUND_TO_NEAREST_INT));
 }
 
+// PlayForge v7-22: Negated 8-wide AVX2+F16C lever-arm packer (for StatDyn -> DynStat normalization)
+JPH_INLINE void PlayForgePackIsoArms8Neg(
+	const float *inP0, const float *inP1, const float *inP2, const float *inP3,
+	const float *inP4, const float *inP5, const float *inP6, const float *inP7,
+	uint16 *outX, uint16 *outY, uint16 *outZ)
+{
+	__m128 v0 = _mm_loadu_ps(inP0);
+	__m128 v1 = _mm_loadu_ps(inP1);
+	__m128 v2 = _mm_loadu_ps(inP2);
+	__m128 v3 = _mm_loadu_ps(inP3);
+	_MM_TRANSPOSE4_PS(v0, v1, v2, v3);
+
+	__m128 v4 = _mm_loadu_ps(inP4);
+	__m128 v5 = _mm_loadu_ps(inP5);
+	__m128 v6 = _mm_loadu_ps(inP6);
+	__m128 v7 = _mm_loadu_ps(inP7);
+	_MM_TRANSPOSE4_PS(v4, v5, v6, v7);
+
+	const __m128i sign_mask = _mm_set1_epi16(short(0x8000));
+	const __m256 x8 = _mm256_insertf128_ps(_mm256_castps128_ps256(v0), v4, 1);
+	const __m256 y8 = _mm256_insertf128_ps(_mm256_castps128_ps256(v1), v5, 1);
+	const __m256 z8 = _mm256_insertf128_ps(_mm256_castps128_ps256(v2), v6, 1);
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outX), _mm_xor_si128(_mm256_cvtps_ph(x8, _MM_FROUND_TO_NEAREST_INT), sign_mask));
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outY), _mm_xor_si128(_mm256_cvtps_ph(y8, _MM_FROUND_TO_NEAREST_INT), sign_mask));
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outZ), _mm_xor_si128(_mm256_cvtps_ph(z8, _MM_FROUND_TO_NEAREST_INT), sign_mask));
+}
+
 // PlayForge v7-16: 8-wide AVX2+F16C scaled AoS->SoA packer for normalized invI*(r x axis) (bounded by |r|, zero FP16 overflow/underflow)
 JPH_INLINE void PlayForgePackScaledArms8(
 	const float *inP0, const float *inP1, const float *inP2, const float *inP3,
@@ -109,6 +136,96 @@ JPH_INLINE void PlayForgePackScaledArms8(
 	_mm_storeu_si128(reinterpret_cast<__m128i *>(outX), _mm256_cvtps_ph(x8, _MM_FROUND_TO_NEAREST_INT));
 	_mm_storeu_si128(reinterpret_cast<__m128i *>(outY), _mm256_cvtps_ph(y8, _MM_FROUND_TO_NEAREST_INT));
 	_mm_storeu_si128(reinterpret_cast<__m128i *>(outZ), _mm256_cvtps_ph(z8, _MM_FROUND_TO_NEAREST_INT));
+}
+
+// PlayForge v7-22: Direct 4-wide FP32 -> 4x FP16 store & load for 320B CompactIsoContact (zero Mat44::Transposed!)
+JPH_INLINE void PlayForgeStore4F16(Vec4Arg inVal, uint16 *out4)
+{
+	_mm_storel_epi64(reinterpret_cast<__m128i *>(out4), _mm_cvtps_ph(inVal.mValue, _MM_FROUND_TO_NEAREST_INT));
+}
+
+JPH_INLINE Vec4 PlayForgeLoad4F16(const uint16 *in4)
+{
+	return Vec4(_mm_cvtph_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(in4))));
+}
+
+// PlayForge v7-22: 8 lanes x 4 points FP32 transpose (aligned 16B SoA -> 4x 32B AVX2 SoA)
+JPH_INLINE void PlayForgeTranspose8x4F32(
+	const float *in0, const float *in1, const float *in2, const float *in3,
+	const float *in4, const float *in5, const float *in6, const float *in7,
+	float *outPt0, float *outPt1, float *outPt2, float *outPt3)
+{
+	__m128 a0 = _mm_load_ps(in0), a1 = _mm_load_ps(in1), a2 = _mm_load_ps(in2), a3 = _mm_load_ps(in3);
+	_MM_TRANSPOSE4_PS(a0, a1, a2, a3);
+	__m128 b0 = _mm_load_ps(in4), b1 = _mm_load_ps(in5), b2 = _mm_load_ps(in6), b3 = _mm_load_ps(in7);
+	_MM_TRANSPOSE4_PS(b0, b1, b2, b3);
+	_mm256_store_ps(outPt0, _mm256_insertf128_ps(_mm256_castps128_ps256(a0), b0, 1));
+	_mm256_store_ps(outPt1, _mm256_insertf128_ps(_mm256_castps128_ps256(a1), b1, 1));
+	_mm256_store_ps(outPt2, _mm256_insertf128_ps(_mm256_castps128_ps256(a2), b2, 1));
+	_mm256_store_ps(outPt3, _mm256_insertf128_ps(_mm256_castps128_ps256(a3), b3, 1));
+}
+
+// PlayForge v7-22: 8 lanes x 4 points FP16 transpose (pure SSE2 unpacklo/hi_epi16/32/64 — zero FP32->FP16 conversion!)
+JPH_INLINE void PlayForgeTranspose8x4U16(
+	const uint16 *in0, const uint16 *in1, const uint16 *in2, const uint16 *in3,
+	const uint16 *in4, const uint16 *in5, const uint16 *in6, const uint16 *in7,
+	uint16 *outPt0, uint16 *outPt1, uint16 *outPt2, uint16 *outPt3)
+{
+	const __m128i r0 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in0));
+	const __m128i r1 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in1));
+	const __m128i r2 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in2));
+	const __m128i r3 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in3));
+	const __m128i r4 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in4));
+	const __m128i r5 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in5));
+	const __m128i r6 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in6));
+	const __m128i r7 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in7));
+
+	const __m128i t01 = _mm_unpacklo_epi16(r0, r1);
+	const __m128i t23 = _mm_unpacklo_epi16(r2, r3);
+	const __m128i t45 = _mm_unpacklo_epi16(r4, r5);
+	const __m128i t67 = _mm_unpacklo_epi16(r6, r7);
+
+	const __m128i q03_01 = _mm_unpacklo_epi32(t01, t23);
+	const __m128i q03_23 = _mm_unpackhi_epi32(t01, t23);
+	const __m128i q47_01 = _mm_unpacklo_epi32(t45, t67);
+	const __m128i q47_23 = _mm_unpackhi_epi32(t45, t67);
+
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outPt0), _mm_unpacklo_epi64(q03_01, q47_01));
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outPt1), _mm_unpackhi_epi64(q03_01, q47_01));
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outPt2), _mm_unpacklo_epi64(q03_23, q47_23));
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outPt3), _mm_unpackhi_epi64(q03_23, q47_23));
+}
+
+// PlayForge v7-22: 8 lanes x 4 points FP16 transpose with IEEE-754 half sign flip (StatDyn -> DynStat normalization)
+JPH_INLINE void PlayForgeTranspose8x4U16Neg(
+	const uint16 *in0, const uint16 *in1, const uint16 *in2, const uint16 *in3,
+	const uint16 *in4, const uint16 *in5, const uint16 *in6, const uint16 *in7,
+	uint16 *outPt0, uint16 *outPt1, uint16 *outPt2, uint16 *outPt3)
+{
+	const __m128i sign_mask = _mm_set1_epi16(short(0x8000));
+	const __m128i r0 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in0));
+	const __m128i r1 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in1));
+	const __m128i r2 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in2));
+	const __m128i r3 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in3));
+	const __m128i r4 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in4));
+	const __m128i r5 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in5));
+	const __m128i r6 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in6));
+	const __m128i r7 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in7));
+
+	const __m128i t01 = _mm_unpacklo_epi16(r0, r1);
+	const __m128i t23 = _mm_unpacklo_epi16(r2, r3);
+	const __m128i t45 = _mm_unpacklo_epi16(r4, r5);
+	const __m128i t67 = _mm_unpacklo_epi16(r6, r7);
+
+	const __m128i q03_01 = _mm_unpacklo_epi32(t01, t23);
+	const __m128i q03_23 = _mm_unpackhi_epi32(t01, t23);
+	const __m128i q47_01 = _mm_unpacklo_epi32(t45, t67);
+	const __m128i q47_23 = _mm_unpackhi_epi32(t45, t67);
+
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outPt0), _mm_xor_si128(_mm_unpacklo_epi64(q03_01, q47_01), sign_mask));
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outPt1), _mm_xor_si128(_mm_unpackhi_epi64(q03_01, q47_01), sign_mask));
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outPt2), _mm_xor_si128(_mm_unpacklo_epi64(q03_23, q47_23), sign_mask));
+	_mm_storeu_si128(reinterpret_cast<__m128i *>(outPt3), _mm_xor_si128(_mm_unpackhi_epi64(q03_23, q47_23), sign_mask));
 }
 #else
 struct alignas(32) PlayForgeSimdPoint8Iso
@@ -163,6 +280,29 @@ JPH_INLINE void PlayForgePackIsoArms8(
 	_mm256_storeu_ps(outZ, _mm256_insertf128_ps(_mm256_castps128_ps256(v2), v6, 1));
 }
 
+JPH_INLINE void PlayForgePackIsoArms8Neg(
+	const float *inP0, const float *inP1, const float *inP2, const float *inP3,
+	const float *inP4, const float *inP5, const float *inP6, const float *inP7,
+	float *outX, float *outY, float *outZ)
+{
+	__m128 v0 = _mm_loadu_ps(inP0);
+	__m128 v1 = _mm_loadu_ps(inP1);
+	__m128 v2 = _mm_loadu_ps(inP2);
+	__m128 v3 = _mm_loadu_ps(inP3);
+	_MM_TRANSPOSE4_PS(v0, v1, v2, v3);
+
+	__m128 v4 = _mm_loadu_ps(inP4);
+	__m128 v5 = _mm_loadu_ps(inP5);
+	__m128 v6 = _mm_loadu_ps(inP6);
+	__m128 v7 = _mm_loadu_ps(inP7);
+	_MM_TRANSPOSE4_PS(v4, v5, v6, v7);
+
+	const __m256 neg = _mm256_set1_ps(-0.0f);
+	_mm256_storeu_ps(outX, _mm256_xor_ps(_mm256_insertf128_ps(_mm256_castps128_ps256(v0), v4, 1), neg));
+	_mm256_storeu_ps(outY, _mm256_xor_ps(_mm256_insertf128_ps(_mm256_castps128_ps256(v1), v5, 1), neg));
+	_mm256_storeu_ps(outZ, _mm256_xor_ps(_mm256_insertf128_ps(_mm256_castps128_ps256(v2), v6, 1), neg));
+}
+
 JPH_INLINE void PlayForgePackScaledArms8(
 	const float *inP0, const float *inP1, const float *inP2, const float *inP3,
 	const float *inP4, const float *inP5, const float *inP6, const float *inP7,
@@ -187,7 +327,8 @@ JPH_INLINE void PlayForgePackScaledArms8(
 }
 #endif
 
-// PlayForge v7-2: Zero-STLF 8-wide AVX2 batch header packer for (nx, ny, nz, mu) + vectorized exact GetTangents(t1, t2)
+// PlayForge v7-2 / v7-22: Zero-STLF 8-wide AVX2 batch header packer for (nx, ny, nz, mu) + vectorized exact GetTangents(t1, t2)
+template <bool NegateAxes = false>
 JPH_INLINE void PlayForgePackIsoNormalsMuTangents8(
 	const float *inN0, const float *inN1, const float *inN2, const float *inN3,
 	const float *inN4, const float *inN5, const float *inN6, const float *inN7,
@@ -211,10 +352,6 @@ JPH_INLINE void PlayForgePackIsoNormalsMuTangents8(
 	const __m256 ny = _mm256_insertf128_ps(_mm256_castps128_ps256(v1), v5, 1);
 	const __m256 nz = _mm256_insertf128_ps(_mm256_castps128_ps256(v2), v6, 1);
 	const __m256 mu = _mm256_insertf128_ps(_mm256_castps128_ps256(v3), v7, 1);
-	_mm256_storeu_ps(outNx, nx);
-	_mm256_storeu_ps(outNy, ny);
-	_mm256_storeu_ps(outNz, nz);
-	_mm256_storeu_ps(outMu, mu);
 
 	// Exact vectorized Vec3::GetNormalizedPerpendicular() + n.Cross(t1)
 	const __m256 abs_mask = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
@@ -232,12 +369,32 @@ JPH_INLINE void PlayForgePackIsoNormalsMuTangents8(
 	const __m256 t2y = _mm256_fmsub_ps(nz, t1x, _mm256_mul_ps(nx, t1z));
 	const __m256 t2z = _mm256_fmsub_ps(nx, t1y, _mm256_mul_ps(ny, t1x));
 
-	_mm256_storeu_ps(outT1x, t1x);
-	_mm256_storeu_ps(outT1y, t1y);
-	_mm256_storeu_ps(outT1z, t1z);
-	_mm256_storeu_ps(outT2x, t2x);
-	_mm256_storeu_ps(outT2y, t2y);
-	_mm256_storeu_ps(outT2z, t2z);
+	_mm256_storeu_ps(outMu, mu);
+	if constexpr (NegateAxes)
+	{
+		const __m256 neg = _mm256_set1_ps(-0.0f);
+		_mm256_storeu_ps(outNx, _mm256_xor_ps(nx, neg));
+		_mm256_storeu_ps(outNy, _mm256_xor_ps(ny, neg));
+		_mm256_storeu_ps(outNz, _mm256_xor_ps(nz, neg));
+		_mm256_storeu_ps(outT1x, _mm256_xor_ps(t1x, neg));
+		_mm256_storeu_ps(outT1y, _mm256_xor_ps(t1y, neg));
+		_mm256_storeu_ps(outT1z, _mm256_xor_ps(t1z, neg));
+		_mm256_storeu_ps(outT2x, _mm256_xor_ps(t2x, neg));
+		_mm256_storeu_ps(outT2y, _mm256_xor_ps(t2y, neg));
+		_mm256_storeu_ps(outT2z, _mm256_xor_ps(t2z, neg));
+	}
+	else
+	{
+		_mm256_storeu_ps(outNx, nx);
+		_mm256_storeu_ps(outNy, ny);
+		_mm256_storeu_ps(outNz, nz);
+		_mm256_storeu_ps(outT1x, t1x);
+		_mm256_storeu_ps(outT1y, t1y);
+		_mm256_storeu_ps(outT1z, t1z);
+		_mm256_storeu_ps(outT2x, t2x);
+		_mm256_storeu_ps(outT2y, t2y);
+		_mm256_storeu_ps(outT2z, t2z);
+	}
 }
 
 JPH_INLINE void PlayForgeStore8Floats(float *outDst, float v0, float v1, float v2, float v3, float v4, float v5, float v6, float v7)
