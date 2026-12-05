@@ -4598,7 +4598,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		const bool check_sleep = reset_forces && mPhysicsSettings.mAllowSleeping;
 		const float time_before_sleep = mPhysicsSettings.mTimeBeforeSleep;
 		const float max_movement = mPhysicsSettings.mPointVelocitySleepThreshold * time_before_sleep;
-		BodyID changed_buf[256];
+		BodyID changed_buf[512];
 		int changed_count = 0;
 		auto flush_changed = [&]() {
 			if (changed_count > 0)
@@ -4616,6 +4616,8 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 			uint32 chunk_can_sleep = 0;
 			for (uint32 i = start; i < end; ++i)
 			{
+				if (i + 4 < end)
+					PlayForgePrefetch(&mBodyManager.GetBody(mega_bodies_begin[i + 4]));
 				const BodyID bid = mega_bodies_begin[i];
 				Body &body = mBodyManager.GetBody(bid);
 				if (use_stage10e)
@@ -4625,7 +4627,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 					if (!prev_bounds.Contains(body.GetWorldSpaceBounds()))
 					{
 						changed_buf[changed_count++] = bid;
-						if (changed_count == 256)
+						if (changed_count == 512)
 							flush_changed();
 					}
 				}
@@ -4633,7 +4635,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 				{
 					body.CalculateWorldSpaceBoundsInternal();
 					changed_buf[changed_count++] = bid;
-					if (changed_count == 256)
+					if (changed_count == 512)
 						flush_changed();
 				}
 				if (reset_forces)
