@@ -30,6 +30,15 @@ public:
 		mApplyDefaultPosition |= num_position_steps == 0;
 	}
 
+	/// PlayForge v7-19: Merge pre-reduced slice overrides from parallel island prep
+	JPH_INLINE void				MergeRaw(uint inVelOvr, uint inPosOvr, bool inApplyDefVel, bool inApplyDefPos)
+	{
+		mNumVelocitySteps = max(mNumVelocitySteps, inVelOvr);
+		mApplyDefaultVelocity |= inApplyDefVel;
+		mNumPositionSteps = max(mNumPositionSteps, inPosOvr);
+		mApplyDefaultPosition |= inApplyDefPos;
+	}
+
 	/// Must be called after all bodies/constraints have been processed
 	JPH_INLINE void				Finalize(bool inPureContact = false, bool inAllowBaumgarteSkipPos = true)
 	{

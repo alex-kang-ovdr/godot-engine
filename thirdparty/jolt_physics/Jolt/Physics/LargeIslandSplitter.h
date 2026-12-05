@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <Jolt/Core/Array.h>
 #include <Jolt/Core/NonCopyable.h>
 #include <Jolt/Core/Atomics.h>
 
@@ -16,6 +17,7 @@ class Constraint;
 class BodyManager;
 class ContactConstraintManager;
 class CalculateSolverSteps;
+struct PhysicsSettings;
 
 /// Assigns bodies in large islands to multiple groups that can run in parallel
 ///
@@ -183,7 +185,22 @@ public:
 	/// Reset the island splitter
 	void					Reset(TempAllocator *inTempAllocator);
 
+	/// PlayForge v7-19: Cooperative multi-threaded fused SortContacts + L2-hot SplitIsland for mega-island 0 (100% bit-exact deterministic)
+	bool					ArmCoopPrep(uint32 inIslandIndex, const IslandBuilder &inIslandBuilder, const PhysicsSettings &inSettings, bool inHasMeshContact);
+	inline bool				IsIsland0CoopPrepped() const { return mCoopPrepArmed; }
+	void					RunCoopPrep(const IslandBuilder &inIslandBuilder, const BodyManager &inBodyManager, const ContactConstraintManager &inContactManager, Constraint **inActiveConstraints, const PhysicsSettings &inSettings);
+
 private:
+	struct PrepEdgeEntry
+	{
+		uint64				mSortKey;
+		uint32				mIdx;
+		uint32				mActIdx1;
+		uint32				mActIdx2;
+	};
+	static constexpr uint	cPrepMaxSlices = 64;
+	static constexpr uint	cCoopPrepMinContacts = 2048;
+
 	static constexpr uint	cSplitCombineTreshold = 32;							///< If the number of constraints + contacts in a split is lower than this, we will merge this split into the 'non-parallel split'
 	static constexpr uint	cBatchSize = 64;									///< Number of items to process in a constraint batch (reduced atomic contention on mega-islands)
 
@@ -200,6 +217,37 @@ private:
 	Splits *				mSplitIslands = nullptr;							///< List of islands that required splitting
 	atomic<uint>			mNextSplitIsland = 0;								///< Next split island to pick from mSplitIslands
 	uint					mMaxConcurrency = 1;								///< Stage 9A-2: Active worker concurrency for adaptive per-split batch sizing
+
+	// PlayForge v7-19: Cooperative mega-island Sort+Split state (allocated once, reused across steps)
+	bool					mCoopPrepArmed = false;
+	bool					mCoopDeterministic = true;
+	bool					mCoopHasMeshContact = false;
+	uint32					mCoopIslandIndex = 0;
+	uint32					mCoopNumContacts = 0;
+	uint32					mCoopNumConstraints = 0;
+	uint32 *				mCoopContactsStart = nullptr;
+	uint32 *				mCoopConstraintsStart = nullptr;
+	uint					mCoopNumSlices = 0;
+	int64_t					mCoopStartNs = 0;
+	Array<PrepEdgeEntry>	mPrepEntries;
+	Array<PrepEdgeEntry>	mPrepDst;
+	uint32					mPrepSliceHist[cPrepMaxSlices][256] = {};
+	uint32					mPrepSliceOffsets[cPrepMaxSlices][256] = {};
+	uint32					mPrepBucketOffsets[256] = {};
+	uint32					mPrepBucketCounts[256] = {};
+	uint32					mPrepSliceVelOvr[cPrepMaxSlices] = {};
+	uint32					mPrepSlicePosOvr[cPrepMaxSlices] = {};
+	uint8					mPrepSliceApplyDefVel[cPrepMaxSlices] = {};
+	uint8					mPrepSliceApplyDefPos[cPrepMaxSlices] = {};
+	uint8					mCoopPad0[64] = {};
+	atomic<uint>			mCoopPhase { 0 };
+	uint8					mCoopPad1[64] = {};
+	atomic<uint>			mCoopNextGather { 0 };
+	atomic<uint>			mCoopDoneGather { 0 };
+	atomic<uint>			mCoopNextScatter { 0 };
+	atomic<uint>			mCoopDoneScatter { 0 };
+	atomic<uint>			mCoopNextBucket { 0 };
+	atomic<uint>			mCoopDoneBucket { 0 };
 };
 
 JPH_NAMESPACE_END

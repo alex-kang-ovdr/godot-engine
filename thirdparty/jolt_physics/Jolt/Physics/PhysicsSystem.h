@@ -304,8 +304,18 @@ private:
 
 	using ContactAllocator = ContactConstraintManager::ContactAllocator;
 
+	/// PlayForge v7-19: Pre-fetched cache lookup entry for software-pipelined ProcessBodyPairBatch
+	struct PreFindPair
+	{
+		uint64					mHash;
+		const void *			mKV;
+	};
+
 	/// Process narrow phase for a single body pair
-	void						ProcessBodyPair(ContactAllocator &ioContactAllocator, const BodyPair &inBodyPair);
+	void						ProcessBodyPair(ContactAllocator &ioContactAllocator, const BodyPair &inBodyPair, const PreFindPair *inPreFind = nullptr);
+
+	/// PlayForge v7-19: 3-stage software-pipelined batch narrow phase (hides Body + Bucket + BPKeyValue + MKeyValue DRAM misses)
+	void						ProcessBodyPairBatch(ContactAllocator &ioContactAllocator, const BodyPair *inPairs, uint32 inCount);
 
 	/// Out-of-line generic narrow phase fallback (keeps 67KB ReductionCollideShapeCollector off ProcessBodyPair's stack)
 #if defined(_MSC_VER)

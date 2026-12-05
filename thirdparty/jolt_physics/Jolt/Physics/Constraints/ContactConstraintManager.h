@@ -117,6 +117,7 @@ public:
 	struct BodyPairCacheContext
 	{
 		BodyPairHandle			mLiveEntry = nullptr;
+		const void *			mPreFoundKV = nullptr;
 		uint64					mHash = 0;
 		Vec3					mDeltaPos = Vec3::sZero();
 		Quat					mDeltaRot = Quat::sIdentity();
@@ -124,7 +125,15 @@ public:
 		bool					mHasDelta = false;
 		bool					mSwapped = false;
 		bool					mProbedLiveNotFound = false;
+		bool					mHasPreFind = false;
 	};
+
+	/// PlayForge v7-19: Pipelined 3-stage cache prefetch/lookup helpers for ProcessBodyPairBatch
+	inline bool					IsBodyPairCacheReadable() const										{ return mInPlaceCacheActive || (mCacheWriteIdx ^ 1) == 0 || mCache1Initialized; }
+	inline const void *			GetBodyPairBucketPtr(uint64 inBodyPairHash) const;
+	inline uint32				GetBodyPairBucketHeadOffset(uint64 inBodyPairHash) const;
+	inline const void *			GetBodyPairNodePtr(uint32 inOffset) const;
+	inline const void *			FindBodyPairFromOffset(const BodyPair &inCanonicalKey, uint32 inOffset, const void *&outManifoldPtr) const;
 
 	/// Check if the contact points from the previous frame are reusable and if so copy them.
 	/// When the cache was usable and the pair has been handled: outPairHandled = true.
@@ -247,6 +256,34 @@ public:
 		outBody1 = constraint.mBody1;
 		outBody2 = constraint.mBody2;
 		outQuietMask = constraint.mQuietStaticMask;
+	}
+
+	/// PlayForge v7-19: Single-cache-line header address for software prefetching during fused Sort+Split
+	inline const void *			GetConstraintHeaderPtr(uint32 inConstraintIdx) const
+	{
+		return &mConstraints[inConstraintIdx];
+	}
+
+	/// PlayForge v7-19: Single-cache-line read of sort key, affected bodies, and quiet-static mask for fused Sort+Split
+	inline void					GetSortKeyAndAffectedBodies(uint32 inConstraintIdx, uint64 &outSortKey, const Body *&outBody1, const Body *&outBody2, uint8 &outQuietMask) const
+	{
+		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
+		outSortKey = constraint.mSortKey;
+		outBody1 = constraint.mBody1;
+		outBody2 = constraint.mBody2;
+		outQuietMask = constraint.mQuietStaticMask;
+	}
+
+	/// PlayForge v7-19: Exact deterministic tie-breaker matching ContactConstraintManager::SortContacts
+	inline bool					CompareContactTieBreak(uint32 inLHSIdx, uint32 inRHSIdx) const
+	{
+		const ContactConstraint &lhs = mConstraints[inLHSIdx];
+		const ContactConstraint &rhs = mConstraints[inRHSIdx];
+		if (lhs.mBody1 != rhs.mBody1)
+			return lhs.mBody1->GetID() < rhs.mBody1->GetID();
+		if (lhs.mBody2 != rhs.mBody2)
+			return lhs.mBody2->GetID() < rhs.mBody2->GetID();
+		return false;
 	}
 
 	/// Apply last frame's impulses as an initial guess for this frame's impulses
@@ -476,6 +513,11 @@ private:
 		const BPKeyValue *		Find(const BodyPair &inKey, uint64 inKeyHash) const;
 		BPKeyValue *			Create(ContactAllocator &ioContactAllocator, const BodyPair &inKey, uint64 inKeyHash);
 		BPKeyValue *			FindLive(const BodyPair &inKey, uint64 inKeyHash)					{ return const_cast<BPKeyValue *>(mCachedBodyPairs.Find(inKey, inKeyHash)); }
+		const void *			GetBodyPairBucketPtr(uint64 inKeyHash) const						{ return mCachedBodyPairs.GetBucketPtr(inKeyHash); }
+		uint32					GetBodyPairBucketHeadOffset(uint64 inKeyHash) const					{ return mCachedBodyPairs.GetBucketHeadOffset(inKeyHash); }
+		const void *			GetBodyPairNodePtr(uint32 inOffset) const							{ return mCachedBodyPairs.FromHandle(inOffset); }
+		const BPKeyValue *		FindBodyPairFromOffset(const BodyPair &inKey, uint32 inOffset) const{ return mCachedBodyPairs.FindFromOffset(inKey, inOffset); }
+		const MKeyValue *		FromHandleUnchecked(uint32 inHandle) const							{ return mCachedManifolds.FromHandle(inHandle); }
 		uint32					GetNumUsedBytes() const												{ return mAllocator.GetNumUsedBytes(); }
 		uint32					GetMaxBytes() const													{ return mAllocator.GetMaxBytes(); }
 		uint32					GetNumBodyPairBuckets() const										{ return mCachedBodyPairs.GetNumBuckets(); }
@@ -831,5 +873,38 @@ private:
 	mutable atomic<bool>		mHasMeshContact { false };
 	bool						mPrevStepHasMeshContact = false;
 };
+
+inline const void *ContactConstraintManager::GetBodyPairBucketPtr(uint64 inBodyPairHash) const
+{
+	const ManifoldCache &read_cache = mInPlaceCacheActive ? mCache[mCacheWriteIdx] : mCache[mCacheWriteIdx ^ 1];
+	return read_cache.GetBodyPairBucketPtr(inBodyPairHash);
+}
+
+inline uint32 ContactConstraintManager::GetBodyPairBucketHeadOffset(uint64 inBodyPairHash) const
+{
+	const ManifoldCache &read_cache = mInPlaceCacheActive ? mCache[mCacheWriteIdx] : mCache[mCacheWriteIdx ^ 1];
+	return read_cache.GetBodyPairBucketHeadOffset(inBodyPairHash);
+}
+
+inline const void *ContactConstraintManager::GetBodyPairNodePtr(uint32 inOffset) const
+{
+	const ManifoldCache &read_cache = mInPlaceCacheActive ? mCache[mCacheWriteIdx] : mCache[mCacheWriteIdx ^ 1];
+	return read_cache.GetBodyPairNodePtr(inOffset);
+}
+
+inline const void *ContactConstraintManager::FindBodyPairFromOffset(const BodyPair &inCanonicalKey, uint32 inOffset, const void *&outManifoldPtr) const
+{
+	outManifoldPtr = nullptr;
+	const ManifoldCache &read_cache = mInPlaceCacheActive ? mCache[mCacheWriteIdx] : mCache[mCacheWriteIdx ^ 1];
+	const BPKeyValue *kv = read_cache.FindBodyPairFromOffset(inCanonicalKey, inOffset);
+	if (kv != nullptr)
+	{
+		const CachedBodyPair &cbp = kv->GetValue();
+		if ((!mInPlaceCacheActive || cbp.mStepTag == (mInPlaceStepCounter - 1u))
+			&& cbp.mFirstCachedManifold != ManifoldMap::cInvalidHandle)
+			outManifoldPtr = read_cache.FromHandleUnchecked(cbp.mFirstCachedManifold);
+	}
+	return kv;
+}
 
 JPH_NAMESPACE_END

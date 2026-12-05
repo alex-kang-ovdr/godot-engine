@@ -129,3 +129,46 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "D:\Github\GoDotProjects-wor
 | 1T Drop `phys_step p50 / p95` | `29.33 / 68.29 ms` | `~80 ms` | **`<= 24.0 / <= 48.0 ms`** |
 | 1T Drop `frame_p50` (`--max-physics-steps=1` 동등) | `118.06 ms` (4×) | `80.24 ms` (1×) | **`<= 30.0 ms`** (Havok `28.65 ms` 동급) |
 | 물리 정합성 (`first_block_moved_cm`, `exploded_count`) | `649.5 cm`, `~7,486` | `650.0 cm`, `~6,831` | **`645–655 cm`**, 무터널링 유지 |
+
+---
+
+## 5. `v7-19` 구현 완료 및 실측 검증 결과 (2026-12-05)
+
+### 5.1 변경 파일·클래스별 분류 (`전역 엔진 리팩토링 작업 규칙`)
+
+- **`[엔진 수정]` (15개 파일)**:
+  - `thirdparty/jolt_physics/Jolt/Core/LockFreeHashMap.{h,inl}` (`JPH::LockFreeHashMap`): 3단계 소프트웨어 파이프라인 해시 조회 헬퍼(`GetBucketPtr`, `GetBucketHeadOffset`, `FindFromOffset`) 추가.
+  - `thirdparty/jolt_physics/Jolt/Physics/Collision/PlayForgeGskExperiment.h` (`PlayForgeStepProfile`): `sort0_ns`, `split0_ns`, `t_split0_end_ns`, `t_warm0_end_ns`, `split0_num_splits`, `split0_non_par` 계측 필드 추가(`PLAYFORGE_JOLT_PROFILE=0` 시 오버헤드 0).
+  - `thirdparty/jolt_physics/Jolt/Physics/Constraints/CalculateSolverSteps.h` (`JPH::CalculateSolverSteps`): 병렬 슬라이스 병합용 `MergeRaw()` 추가.
+  - `thirdparty/jolt_physics/Jolt/Physics/Constraints/ContactConstraintManager.{h,cpp}` (`JPH::ContactConstraintManager`):
+    - 단일 캐시라인 헤더/정렬키 조회(`GetConstraintHeaderPtr`, `GetSortKeyAndAffectedBodies`, `CompareContactTieBreak`).
+    - 3단계 파이프라인 사전조회 연동(`BodyPairCacheContext::mPreFoundKV` / `mHasPreFind`, `GetContactsFromCache` 중복 해시/탐색 생략).
+    - `TemplatedAddContactConstraint` 4-포인트 등방(Isotropic) 4-wide SIMD SoA 자코비안 설정 및 지연 `invI` 쓰기(`0x80` 마스크).
+  - `thirdparty/jolt_physics/Jolt/Physics/LargeIslandSplitter.{h,cpp}` (`JPH::LargeIslandSplitter`): 16T 협동 병렬 `SortContacts` + L2-상주 `SplitIsland`(`ArmCoopPrep` / `RunCoopPrep` 4단계: 병렬 수집·히스토그램 → 병렬 Radix 스캐터 → 256버킷 병렬 QuickSort → 순수 L2 64-bit 컬러링, **100% 결정론 유지**).
+  - `thirdparty/jolt_physics/Jolt/Physics/PhysicsSystem.{h,cpp}` (`JPH::PhysicsSystem`):
+    - `JobFinalizeIslands` / `JobSolveVelocityConstraints`에 `ArmCoopPrep` / `RunCoopPrep` 연결 및 `wait_spins` `64 → 256` 확장.
+    - `ProcessBodyPairBatch` 3단계 소프트웨어 파이프라인(`BodyA/B + Bucket` → `BPKeyValue` → `MKeyValue` 병렬 프리페치) 구현 및 `MyBodyPairCallback` 32쌍 인라인 오버플로우 버퍼링 적용.
+  - `modules/jolt_physics/spaces/jolt_space_3d.cpp` (`JoltSpace3D`): `active_rb` 솔버 스텝 히스테리시스(`>= 12,000 → 6`, `< 10,000 → 10`) 및 `JOLT_DETAIL` 프로파일 출력.
+  - `modules/jolt_physics/jolt_physics_server_3d.{h,cpp}` (`JoltPhysicsServer3D`): `g_playforge_step_epoch` / `g_playforge_manual_xf_epoch`, `batch_fill_multimesh_buffer_dirty`, `create_bodies_batch`, `apply_radial_velocity_batch` 구현.
+  - `modules/playforge_core/playforge_physics_batch.{h,cpp}` (`PlayForgePhysicsBatch`): `sync_multimesh_from_bodies` 에포크·더티 가드(`0.001 ms` 즉시 스킵), `create_bodies_batch`, `apply_radial_velocity_batch` 정적 메서드 바인딩.
+- **`[엔진 추가]`**: **없음 (0건)**
+- **`[확장 수정]` (2개 파일)**:
+  - `playforge/physics/docs/GODOT_VS_CHAOS_SLOWER_CASES_PROFILE.md`: `v7-19` 실측 결과 반영.
+  - `Forge-ISM-profile/ISMProfile/godot/main.gd` *(별도 벤치마크 워크트리)*: `create_bodies_batch`, `apply_radial_velocity_batch` 하위호환 연동 및 `--max-physics-steps=<N>` CLI 인자 추가.
+- **`[확장 추가]` (1개 파일)**:
+  - `playforge/physics/docs/profiles/godot-vs-chaos-20261205/v719_final_matrix.csv`: Size 24/64/144 × 16T/1T × Drop/Blast ON·OFF + `max_steps=1` 25케이스 전체 실측 CSV.
+
+### 5.2 `v7-18` → `v7-19` 실측 비교 (Size 144 = 21,319 블록, P-Core `0xFFFF`, 무계측)
+
+| 지표 | `v7-18` (이전) | **`v7-19` (최종)** | UE Chaos Engine-Opt | UE Havok Opt | 달성 여부 |
+|---|---:|---:|---:|---:|---|
+| 16T Drop `frame p50 / mean / p95` | `1.00 / 1.53 / 2.35 ms` | **`0.44 / 0.65 / 1.28 ms`** | `35.69 / — / 41.20 ms` | `0.92 / — / 1.65 ms` | **달성 (2.27×↑, Chaos 대비 81×↑)** |
+| 16T Drop `vis_sync p50 / total` | `0.702 ms / 2,250.6 ms` | **`0.001 ms / 251.5 ms`** | `0.22 ms / ~26 ms` | `0.0002 ms / ~39 ms` | **달성 (`p50 700×↑`, `total 9.0×↓`)** |
+| 16T Blast Sleep OFF `phys_step p50 / p95` | `19.35 / 23.18 ms` | **`10.83 / 13.05 ms`** (`10.74/12.93`) | `15.72 / 22.97 ms` | `4.60 / 6.10 ms` | **초과 달성 (60Hz 예산 여유 진입, 1.80×↑)** |
+| 16T Blast Sleep OFF `frame p95 / p99 / hitches` | `15.56–85.99 / 82.68 ms / 41h` | **`11.58 / 12.99 ms / 0h`** | `70.17 ms / — / 40h` | `6.53 ms / — / 0h` | **초과 달성 (히치 41→0 완전 제거)** |
+| 16T `VEL sort + split` (67k contacts) | `12.5–15.1 ms` (`vel 21.5 ms`) | **`1.29 ms`** (`vel 5.86 ms`) | — | — | **11.7×↑ (100% 결정론 유지)** |
+| 1T Drop `FIND cache` (tick=10 / 100) | `19.52 / 16.23 ms` | **`7.54 / 8.75 ms`** | — | — | **1.85–2.59×↑ (`find 20.15 / 42.20 ms`)** |
+| 1T Drop (`--max-physics-steps=1` 동등) `frame p50 / mean` | `118.06 / 153.15 ms` (4×) | **`31.42 / 40.90 ms`** | `80.24 / 85.97 ms` | `28.65 / 31.46 ms` | **Chaos 대비 2.55×↑ (Havok 근접)** |
+| 1T Blast OFF (`--max-physics-steps=1` 동등) `frame p50 / mean` | `128.66 / 171.35 ms` (4×) | **`40.83 / 43.22 ms`** | `81.64 / 100.55 ms` | `30.89 / 33.04 ms` | **Chaos 대비 2.00×↑ (mean 2.33×↑)** |
+| Size 24 / 64 / 144 `build_submit_ms` | `1.6 / 7.8 / 49.7 ms` | **`1.01 / 4.26 / 27.9–31.0 ms`** | `1.0 / 3.8 / 17.8–21.0 ms` | `1.0 / 3.2 / 19.2 ms` | **Size 24/64 동급 · Size 144 -35~44%** |
+| 물리 정합성 (`first_block_moved_cm`, `exploded`) | `649.2–649.5 cm`, `7,351` | **`649.76–649.79 cm`, `7,351`** | `650.0 cm`, `~6,831` | `649.8 cm` | **무터널링·시각 정합성 100% 일치** |

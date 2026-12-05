@@ -318,6 +318,12 @@ struct PlayForgeStepProfile {
 	int64_t t_int_end_ns = 0;
 	int64_t t_pos_end_ns = 0;
 	int64_t t_end_ns = 0;
+	int64_t sort0_ns = 0;
+	int64_t split0_ns = 0;
+	int64_t t_split0_end_ns = 0;
+	int64_t t_warm0_end_ns = 0;
+	uint32_t split0_num_splits = 0;
+	uint32_t split0_non_par = 0;
 	uint32_t active_rb = 0;
 	uint32_t num_contacts = 0;
 	uint32_t num_islands = 0;

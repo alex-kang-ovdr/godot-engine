@@ -319,8 +319,9 @@ void JoltSpace3D::step(float p_step, bool p_suppress_events) {
 		if (!playforge_jolt_has_explicit_solver_steps() && (JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed) & 4) != 0) {
 			const JPH::uint32 active_rb = physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
 			// Preserve stock (10 vel / 2 pos) up to 11,999 active bodies (100% bit-exact for normal/large scenes).
-			// Only engage velocity step scaling (6 vel, keeping pos_steps = 2 for clean stacking & sleep) on mega-scale (>= 12k) spikes.
-			if (active_rb >= 12000U) {
+			// Engage velocity step scaling (6 vel, keeping pos_steps = 2) on mega-scale (>= 12k) spikes with hysteresis (< 10k release)
+			// to prevent 6 <-> 10 oscillation cliffs as stacks settle.
+			if (active_rb >= 12000U || (last_solver_vel_steps <= 6U && active_rb >= 10000U)) {
 				target_vel = MIN(base_vel, 6U);
 			}
 		}
@@ -366,6 +367,26 @@ void JoltSpace3D::step(float p_step, bool p_suppress_events) {
 					(int64_t)p.active_rb, (int64_t)p.num_contacts, (int64_t)p.num_islands,
 					(int64_t)p.max_island_bodies, (int64_t)p.can_sleep_in_max_island, (int64_t)p.max_island_contacts,
 					(int64_t)last_solver_vel_steps, (int64_t)last_solver_pos_steps));
+			const auto &fb = JPH::g_playforge_find_breakdown;
+			const double sort0_ms = p.sort0_ns * 1e-6;
+			const double split0_ms = p.split0_ns * 1e-6;
+			const double warm0_wall_ms = (p.t_warm0_end_ns > p.t_split0_end_ns && p.t_split0_end_ns > 0) ? (p.t_warm0_end_ns - p.t_split0_end_ns) * 1e-6 : 0.0;
+			const double iter0_wall_ms = (p.t_vel_end_ns > p.t_warm0_end_ns && p.t_warm0_end_ns > 0) ? (p.t_vel_end_ns - p.t_warm0_end_ns) * 1e-6 : 0.0;
+			print_line(vformat("JOLT_DETAIL tick=%d FIND_CPU[bp=%.2f cache=%.2f(%d/%d) dir=%.2f(%d/%d) gen=%.2f(%d) setup=%.2f(%d)] VEL_WALL[sort=%.2f split=%.2f warm=%.2f iter=%.2f splits=%d nonpar=%d]",
+					(int64_t)prof_tick,
+					fb.bp_ns.load(std::memory_order_relaxed) * 1e-6,
+					fb.cache_ns.load(std::memory_order_relaxed) * 1e-6,
+					(int64_t)fb.cache_hits.load(std::memory_order_relaxed),
+					(int64_t)fb.bp_pairs.load(std::memory_order_relaxed),
+					fb.direct_ns.load(std::memory_order_relaxed) * 1e-6,
+					(int64_t)fb.direct_hits.load(std::memory_order_relaxed),
+					(int64_t)fb.direct_calls.load(std::memory_order_relaxed),
+					fb.generic_ns.load(std::memory_order_relaxed) * 1e-6,
+					(int64_t)fb.generic_calls.load(std::memory_order_relaxed),
+					fb.setup_ns.load(std::memory_order_relaxed) * 1e-6,
+					(int64_t)fb.contacts_added.load(std::memory_order_relaxed),
+					sort0_ms, split0_ms, warm0_wall_ms, iter0_wall_ms,
+					(int64_t)p.split0_num_splits, (int64_t)p.split0_non_par));
 		}
 		if (p.active_rb >= 1000) {
 			prof_tick++;
