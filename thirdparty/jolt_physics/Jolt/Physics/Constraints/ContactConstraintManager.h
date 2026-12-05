@@ -80,7 +80,7 @@ public:
 	}
 
 	/// Sets up the constraint buffer. Should be called before starting collision detection.
-	void						PrepareConstraintBuffer(PhysicsUpdateContext *inContext);
+	void						PrepareConstraintBuffer(PhysicsUpdateContext *inContext, bool inHasCCDBodies = false);
 
 	/// Max 4 contact points are needed for a stable manifold
 	static const int			MaxContactPoints = 4;
@@ -112,8 +112,8 @@ public:
 	/// Handle used to keep track of the current body pair
 	using BodyPairHandle = void *;
 
-	/// PlayForge v7-9: Shares canonical relative transform, pair hash, and live in-place cache slot across
-	/// GetContactsFromCache -> direct narrow-phase -> AddBodyPair (eliminates duplicate hash probes & 3x quat math).
+	/// PlayForge v7-9 / v7-20: Shares canonical relative transform, pair hash, live in-place cache slot,
+	/// and previous manifold handle across GetContactsFromCache -> direct narrow-phase -> AddBodyPair -> AddContactConstraint.
 	struct BodyPairCacheContext
 	{
 		BodyPairHandle			mLiveEntry = nullptr;
@@ -121,6 +121,7 @@ public:
 		uint64					mHash = 0;
 		Vec3					mDeltaPos = Vec3::sZero();
 		Quat					mDeltaRot = Quat::sIdentity();
+		uint32					mPrevFirstManifold = ~uint32(0);
 		bool					mHasHash = false;
 		bool					mHasDelta = false;
 		bool					mSwapped = false;
@@ -142,7 +143,7 @@ public:
 
 	/// Create a handle for a colliding body pair so that contact constraints can be added between them.
 	/// Needs to be called once per body pair per frame before calling AddContactConstraint.
-	BodyPairHandle				AddBodyPair(ContactAllocator &ioContactAllocator, const Body &inBody1, const Body &inBody2, const BodyPairCacheContext *inCacheCtx = nullptr);
+	BodyPairHandle				AddBodyPair(ContactAllocator &ioContactAllocator, const Body &inBody1, const Body &inBody2, BodyPairCacheContext *ioCacheCtx = nullptr);
 	void						SetBodyPairGskAxis(BodyPairHandle inBodyPairHandle, const Body &inBody1, const Body &inBody2, Vec3Arg inAxisInBody1Space);
 	void						SetBodyPairSepMargin(BodyPairHandle inBodyPairHandle, float inSepMargin);
 
@@ -187,7 +188,7 @@ public:
 	/// r1, r2 = contact point relative to center of mass of body 1 and body 2 (r1 = p1 - x1, r2 = p2 - x2).
 	/// v1, v2 = (linear velocity, angular velocity): 6 vectors containing linear and angular velocity for body 1 and 2.
 	/// M = mass matrix, a diagonal matrix of the mass and inertia with diagonal [m1, I1, m2, I2].
-	bool						AddContactConstraint(ContactAllocator &ioContactAllocator, BodyPairHandle inBodyPair, Body &inBody1, Body &inBody2, const ContactManifold &inManifold);
+	bool						AddContactConstraint(ContactAllocator &ioContactAllocator, BodyPairHandle inBodyPair, Body &inBody1, Body &inBody2, const ContactManifold &inManifold, const BodyPairCacheContext *inCacheCtx = nullptr);
 
 	/// Finalizes the contact cache, the contact cache that was generated during the calls to AddContactConstraint in this update
 	/// will be used from now on to read from. After finalizing the contact cache, the contact removed callbacks will be called.
@@ -659,7 +660,7 @@ private:
 
 	/// Internal helper function to add a contact constraint. Templated to the motion type to reduce the amount of branches and calculations.
 	template <EMotionType Type1, EMotionType Type2>
-	bool						TemplatedAddContactConstraint(ContactAllocator &ioContactAllocator, BodyPairHandle inBodyPairHandle, Body &inBody1, Body &inBody2, const ContactManifold &inManifold);
+	bool						TemplatedAddContactConstraint(ContactAllocator &ioContactAllocator, BodyPairHandle inBodyPairHandle, Body &inBody1, Body &inBody2, const ContactManifold &inManifold, const BodyPairCacheContext *inCacheCtx);
 
 	/// Internal helper function to warm start contact constraint. Templated to the motion type to reduce the amount of branches and calculations.
 	template <EMotionType Type1, EMotionType Type2>
@@ -841,6 +842,7 @@ private:
 	uint32						mIdleShrinkFrames = 0;
 	bool						mUseSolverBodies = false;
 	bool						mSkipPosPack = false;
+	bool						mStepHasCCDBodies = false;
 
 	void						ReleaseSolverBuffers();
 

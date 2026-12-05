@@ -397,7 +397,7 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 				context.mActiveConstraints = static_cast<Constraint **>(inTempAllocator->Allocate(mConstraintManager.GetNumConstraints() * sizeof(Constraint *)));
 
 				// Prepare contact buffer
-				mContactManager.PrepareConstraintBuffer(&context);
+				mContactManager.PrepareConstraintBuffer(&context, mBodyManager.GetNumActiveCCDBodies() > 0);
 
 				// Setup island builder
 				mIslandBuilder.PrepareContactConstraints(mContactManager.GetStepMaxConstraints(), context.mTempAllocator);
@@ -1822,6 +1822,7 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 	bool pair_handled = false, constraint_created = false;
 	bool skip_cache_probe = false;
 	bool skip_miss_sep_write = false;
+	float box_dv_sq = 0.0f;
 	const int pf_s10 = g_playforge_stage10_flags.load(std::memory_order_relaxed);
 	const int pf_s11 = g_playforge_stage11_flags.load(std::memory_order_relaxed);
 	if (!(body1->IsSensor() || body2->IsSensor()))
@@ -1840,9 +1841,10 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 			const Vec3 v1 = mp1 != nullptr ? mp1->GetLinearVelocity() : Vec3::sZero();
 			const Vec3 v2 = mp2 != nullptr ? mp2->GetLinearVelocity() : Vec3::sZero();
 			const Vec3 dv = v1 - v2;
+			box_dv_sq = dv.LengthSq();
 			if ((pf_s10 & 2) != 0)
 			{
-				if (dv.LengthSq() > 4.0f)
+				if (box_dv_sq > 4.0f)
 				{
 					skip_cache_probe = true;
 				}
@@ -2111,7 +2113,8 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 						rel_t_ptr,
 						rel_q_ptr,
 						rel_valid_ptr);
-					if (!box_hit && (pf_s10 & 2) != 0 && !skip_cache_probe && sep_margin > 0.005f)
+					if (!box_hit && (pf_s10 & 2) != 0 && !skip_cache_probe && sep_margin > 0.005f
+						&& (cache_ctx.mLiveEntry != nullptr || box_dv_sq <= 0.25f))
 					{
 						if (ensure_body_pair())
 							mContactManager.SetBodyPairSepMargin(body_pair_handle, sep_margin);
@@ -2135,7 +2138,7 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 				{
 					if (!ensure_body_pair())
 						return;
-					constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+					constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold, &cache_ctx);
 				}
 			}
 			else if ((pf_s7 & (4 | 16)) != 0
@@ -2346,7 +2349,7 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 						{
 							if (!ensure_body_pair())
 								return;
-							constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold);
+							constraint_created |= mContactManager.AddContactConstraint(ioContactAllocator, body_pair_handle, *body1, *body2, manifold, &cache_ctx);
 						}
 						else if (ch_sep_margin > 0.005f)
 						{

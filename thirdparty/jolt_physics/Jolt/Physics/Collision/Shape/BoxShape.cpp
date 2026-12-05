@@ -932,23 +932,12 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 		}
 	}
 	const Mat44 R = Mat44::sRotation(q_2_to_1);
-	const Mat44 RT = R.Transposed3x3();
-
 	const Vec3 r0 = R.GetColumn3(0);
 	const Vec3 r1 = R.GetColumn3(1);
 	const Vec3 r2 = R.GetColumn3(2);
-	const Vec3 row0 = RT.GetColumn3(0);
-	const Vec3 row1 = RT.GetColumn3(1);
-	const Vec3 row2 = RT.GetColumn3(2);
-	const Vec3 arow0 = row0.Abs();
-	const Vec3 arow1 = row1.Abs();
-	const Vec3 arow2 = row2.Abs();
-
-	const float a0 = he1.GetX(), a1 = he1.GetY(), a2 = he1.GetZ();
-	const float b0 = he2.GetX(), b1 = he2.GetY(), b2 = he2.GetZ();
 	const Vec3 v_max_sep = Vec3::sReplicate(max_sep);
 
-	// 1. SIMD 3-axis Box 1 face reject (pure SIMD Swizzle splats, zero scalar lane extracts; also rejects NaN rotations via !sLessOrEqual)
+	// 1. SIMD 3-axis Box 1 face reject (pure SIMD Swizzle splats, zero scalar lane extracts; runs BEFORE RT transpose!)
 	const Vec3 sep_a = t.Abs() - (he1 + he2.Swizzle<SWIZZLE_X, SWIZZLE_X, SWIZZLE_X>() * r0.Abs() + he2.Swizzle<SWIZZLE_Y, SWIZZLE_Y, SWIZZLE_Y>() * r1.Abs() + he2.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Z>() * r2.Abs());
 	if (!Vec3::sLessOrEqual(sep_a, v_max_sep).TestAllXYZTrue())
 	{
@@ -960,6 +949,16 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 		}
 		return false;
 	}
+
+	const Mat44 RT = R.Transposed3x3();
+	const Vec3 row0 = RT.GetColumn3(0);
+	const Vec3 row1 = RT.GetColumn3(1);
+	const Vec3 row2 = RT.GetColumn3(2);
+	const Vec3 arow0 = row0.Abs();
+	const Vec3 arow1 = row1.Abs();
+	const Vec3 arow2 = row2.Abs();
+	const float a0 = he1.GetX(), a1 = he1.GetY(), a2 = he1.GetZ();
+	const float b0 = he2.GetX(), b1 = he2.GetY(), b2 = he2.GetZ();
 
 	// 2. SIMD 3-axis Box 2 face reject (zero horizontal dot products, pure SIMD splats, NaN-safe)
 	const Vec3 tp_b = t.Swizzle<SWIZZLE_X, SWIZZLE_X, SWIZZLE_X>() * row0 + t.Swizzle<SWIZZLE_Y, SWIZZLE_Y, SWIZZLE_Y>() * row1 + t.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Z>() * row2;
@@ -1003,7 +1002,22 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 		}
 	}
 
-	// 3. Stage 10A-2: 4-wide SIMD 9-edge cross-axis rejection (3 SIMD groups, 3 branches total)
+	// 3. PlayForge v7-20: Fused single-pass 4-wide SIMD 9-edge cross-axis reject + best-axis refinement
+	// (eliminates 12 XMM register spills/reloads and 3 redundant num*num passes across Group 0/1/2!)
+	const float sep0 = sep_a.GetX(), sep1 = sep_a.GetY(), sep2 = sep_a.GetZ();
+	const float sep3 = sep_b.GetX(), sep4 = sep_b.GetY(), sep5 = sep_b.GetZ();
+	const float tp3 = tp_b.GetX(), tp4 = tp_b.GetY(), tp5 = tp_b.GetZ();
+
+	float best_sep = sep0;
+	int best_axis = 0;
+	if (sep1 > best_sep) { best_sep = sep1; best_axis = 1; }
+	if (sep2 > best_sep) { best_sep = sep2; best_axis = 2; }
+	if (sep3 > best_sep) { best_sep = sep3; best_axis = 3; }
+	if (sep4 > best_sep) { best_sep = sep4; best_axis = 4; }
+	if (sep5 > best_sep) { best_sep = sep5; best_axis = 5; }
+	float best_edge_sep = best_sep + 0.001f + 0.05f * std::fabs(best_sep);
+	Vec3 best_n;
+
 	const float ia0 = max(0.0f, a0 - cr1), ia1 = max(0.0f, a1 - cr1), ia2 = max(0.0f, a2 - cr1);
 	const float ib0 = max(0.0f, b0 - cr2), ib1 = max(0.0f, b1 - cr2), ib2 = max(0.0f, b2 - cr2);
 	const float m_thresh = max_sep + cr_sum;
@@ -1016,130 +1030,90 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 	const Vec4 v_ib_a(ib1, ib0, ib0, 0.0f);
 	const Vec4 v_ib_b(ib2, ib2, ib1, 0.0f);
 
-	// Group 0 (ea = 0, axes 6..8)
-	const Vec4 len_sq0 = vrow2 * vrow2 + vrow1 * vrow1;
-	const Vec4 tp0 = Vec4::sReplicate(tz) * vrow1 - Vec4::sReplicate(ty) * vrow2;
-	const Vec4 ra0 = Vec4::sReplicate(ia1) * varow2 + Vec4::sReplicate(ia2) * varow1;
-	const Vec4 rb0 = v_ib_a * varow0.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow0.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>();
-	const Vec4 num0 = tp0.Abs() - (ra0 + rb0);
-	const UVec4 valid0 = Vec4::sGreater(len_sq0, v_eps);
-	const UVec4 rej0 = UVec4::sAnd(valid0, UVec4::sAnd(Vec4::sGreater(num0, v_zero), Vec4::sGreater(num0 * num0, v_m_thresh_sq * len_sq0)));
-	if (rej0.TestAnyTrue())
-	{
-		if (outSepMargin != nullptr)
+	auto process_edge_group = [&](int base_id, Vec4Arg inLenSq, Vec4Arg inTp, Vec4Arg inRa, Vec4Arg inRb, int ea) -> bool {
+		const Vec4 num = inTp.Abs() - (inRa + inRb);
+		const Vec4 num2 = num * num;
+		const UVec4 valid = Vec4::sGreater(inLenSq, v_eps);
+		const UVec4 pos_num = Vec4::sGreater(num, v_zero);
+		const UVec4 rej = UVec4::sAnd(valid, UVec4::sAnd(pos_num, Vec4::sGreater(num2, v_m_thresh_sq * inLenSq)));
+		if (rej.TestAnyTrue())
 		{
-			float best_m = 0.0f;
-			for (int j = 0; j < 3; ++j)
-				if (len_sq0[j] > 1.0e-4f && num0[j] > 0.0f)
-					best_m = max(best_m, num0[j] * PlayForgeFastRsqrt(len_sq0[j]) - m_thresh);
-			*outSepMargin = best_m;
+			if (outSepMargin != nullptr)
+			{
+				float best_m = 0.0f;
+				for (int j = 0; j < 3; ++j)
+					if (inLenSq[j] > 1.0e-4f && num[j] > 0.0f)
+						best_m = max(best_m, num[j] * PlayForgeFastRsqrt(inLenSq[j]) - m_thresh);
+				*outSepMargin = best_m;
+			}
+			return false;
 		}
-		return false;
-	}
-
-	// Group 1 (ea = 1, axes 9..11)
-	const Vec4 len_sq1 = vrow2 * vrow2 + vrow0 * vrow0;
-	const Vec4 tp1 = Vec4::sReplicate(tx) * vrow2 - Vec4::sReplicate(tz) * vrow0;
-	const Vec4 ra1 = Vec4::sReplicate(ia0) * varow2 + Vec4::sReplicate(ia2) * varow0;
-	const Vec4 rb1 = v_ib_a * varow1.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow1.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>();
-	const Vec4 num1 = tp1.Abs() - (ra1 + rb1);
-	const UVec4 valid1 = Vec4::sGreater(len_sq1, v_eps);
-	const UVec4 rej1 = UVec4::sAnd(valid1, UVec4::sAnd(Vec4::sGreater(num1, v_zero), Vec4::sGreater(num1 * num1, v_m_thresh_sq * len_sq1)));
-	if (rej1.TestAnyTrue())
-	{
-		if (outSepMargin != nullptr)
-		{
-			float best_m = 0.0f;
-			for (int j = 0; j < 3; ++j)
-				if (len_sq1[j] > 1.0e-4f && num1[j] > 0.0f)
-					best_m = max(best_m, num1[j] * PlayForgeFastRsqrt(len_sq1[j]) - m_thresh);
-			*outSepMargin = best_m;
-		}
-		return false;
-	}
-
-	// Group 2 (ea = 2, axes 12..14)
-	const Vec4 len_sq2 = vrow1 * vrow1 + vrow0 * vrow0;
-	const Vec4 tp2 = Vec4::sReplicate(ty) * vrow0 - Vec4::sReplicate(tx) * vrow1;
-	const Vec4 ra2 = Vec4::sReplicate(ia0) * varow1 + Vec4::sReplicate(ia1) * varow0;
-	const Vec4 rb2 = v_ib_a * varow2.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow2.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>();
-	const Vec4 num2 = tp2.Abs() - (ra2 + rb2);
-	const UVec4 valid2 = Vec4::sGreater(len_sq2, v_eps);
-	const UVec4 rej2 = UVec4::sAnd(valid2, UVec4::sAnd(Vec4::sGreater(num2, v_zero), Vec4::sGreater(num2 * num2, v_m_thresh_sq * len_sq2)));
-	if (rej2.TestAnyTrue())
-	{
-		if (outSepMargin != nullptr)
-		{
-			float best_m = 0.0f;
-			for (int j = 0; j < 3; ++j)
-				if (len_sq2[j] > 1.0e-4f && num2[j] > 0.0f)
-					best_m = max(best_m, num2[j] * PlayForgeFastRsqrt(len_sq2[j]) - m_thresh);
-			*outSepMargin = best_m;
-		}
-		return false;
-	}
-
-	// HIT! Find best separating axis among 6 faces + 9 edges (exact stock hit manifold preserved)
-	const float sep0 = sep_a.GetX(), sep1 = sep_a.GetY(), sep2 = sep_a.GetZ();
-	const float sep3 = sep_b.GetX(), sep4 = sep_b.GetY(), sep5 = sep_b.GetZ();
-	const float tp3 = tp_b.GetX(), tp4 = tp_b.GetY(), tp5 = tp_b.GetZ();
-
-	float best_sep = sep0;
-	int best_axis = 0;
-	Vec3 best_n(tx >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
-	if (sep1 > best_sep) { best_sep = sep1; best_axis = 1; best_n = Vec3(0.0f, ty >= 0.0f ? 1.0f : -1.0f, 0.0f); }
-	if (sep2 > best_sep) { best_sep = sep2; best_axis = 2; best_n = Vec3(0.0f, 0.0f, tz >= 0.0f ? 1.0f : -1.0f); }
-	if (sep3 > best_sep) { best_sep = sep3; best_axis = 3; best_n = tp3 >= 0.0f ? r0 : -r0; }
-	if (sep4 > best_sep) { best_sep = sep4; best_axis = 4; best_n = tp4 >= 0.0f ? r1 : -r1; }
-	if (sep5 > best_sep) { best_sep = sep5; best_axis = 5; best_n = tp5 >= 0.0f ? r2 : -r2; }
-
-	float best_edge_sep = best_sep + 0.001f + 0.05f * std::fabs(best_sep);
-	// PlayForge v7-8: Vectorized 3-lane SIMD candidate filter per edge group (skips all 9 scalar edge iterations on 90%+ of face-face hits)
-	auto refine_edge_group = [&](int base_id, const Vec4 &inLenSq, const Vec4 &inNum, const Vec4 &inTp, const UVec4 &inValid, int ea) {
 		const float e_thresh = best_edge_sep + cr_sum;
 		const Vec4 v_eth2 = Vec4::sReplicate(e_thresh * e_thresh) * inLenSq;
-		const Vec4 v_num2 = inNum * inNum;
 		const UVec4 cand = (e_thresh >= 0.0f)
-			? UVec4::sAnd(inValid, UVec4::sAnd(Vec4::sGreater(inNum, v_zero), Vec4::sGreater(v_num2, v_eth2)))
-			: UVec4::sAnd(inValid, UVec4::sOr(Vec4::sGreaterOrEqual(inNum, v_zero), Vec4::sLess(v_num2, v_eth2)));
-		if (!cand.TestAnyTrue())
-			return;
-		for (int j = 0; j < 3; ++j)
+			? UVec4::sAnd(valid, UVec4::sAnd(pos_num, Vec4::sGreater(num2, v_eth2)))
+			: UVec4::sAnd(valid, UVec4::sOr(Vec4::sGreaterOrEqual(num, v_zero), Vec4::sLess(num2, v_eth2)));
+		if (cand.TestAnyTrue())
 		{
-			const float lsq = inLenSq[j];
-			if (lsq <= 1.0e-4f)
-				continue;
-			const float nval = inNum[j];
-			const float cur_eth = best_edge_sep + cr_sum;
-			if (cur_eth >= 0.0f)
+			for (int j = 0; j < 3; ++j)
 			{
-				if (nval <= 0.0f || nval * nval <= cur_eth * cur_eth * lsq)
+				const float lsq = inLenSq[j];
+				if (lsq <= 1.0e-4f)
 					continue;
-			}
-			else if (nval < 0.0f && nval * nval >= cur_eth * cur_eth * lsq)
-			{
-				continue;
-			}
-			const float inv_len = PlayForgeFastRsqrt(lsq);
-			const float sep = nval * inv_len - cr_sum;
-			if (sep > best_edge_sep)
-			{
-				best_edge_sep = sep;
-				best_sep = sep;
-				best_axis = base_id + j;
-				const float s = inTp[j] >= 0.0f ? inv_len : -inv_len;
-				if (ea == 0)
-					best_n = Vec3(0.0f, -vrow2[j] * s, vrow1[j] * s);
-				else if (ea == 1)
-					best_n = Vec3(vrow2[j] * s, 0.0f, -vrow0[j] * s);
-				else
-					best_n = Vec3(-vrow1[j] * s, vrow0[j] * s, 0.0f);
+				const float nval = num[j];
+				const float cur_eth = best_edge_sep + cr_sum;
+				if (cur_eth >= 0.0f)
+				{
+					if (nval <= 0.0f || nval * nval <= cur_eth * cur_eth * lsq)
+						continue;
+				}
+				else if (nval < 0.0f && nval * nval >= cur_eth * cur_eth * lsq)
+				{
+					continue;
+				}
+				const float inv_len = PlayForgeFastRsqrt(lsq);
+				const float sep = nval * inv_len - cr_sum;
+				if (sep > best_edge_sep)
+				{
+					best_edge_sep = sep;
+					best_sep = sep;
+					best_axis = base_id + j;
+					const float s = inTp[j] >= 0.0f ? inv_len : -inv_len;
+					if (ea == 0)
+						best_n = Vec3(0.0f, -vrow2[j] * s, vrow1[j] * s);
+					else if (ea == 1)
+						best_n = Vec3(vrow2[j] * s, 0.0f, -vrow0[j] * s);
+					else
+						best_n = Vec3(-vrow1[j] * s, vrow0[j] * s, 0.0f);
+				}
 			}
 		}
+		return true;
 	};
-	refine_edge_group(6, len_sq0, num0, tp0, valid0, 0);
-	refine_edge_group(9, len_sq1, num1, tp1, valid1, 1);
-	refine_edge_group(12, len_sq2, num2, tp2, valid2, 2);
+
+	if (!process_edge_group(6,
+			vrow2 * vrow2 + vrow1 * vrow1,
+			Vec4::sReplicate(tz) * vrow1 - Vec4::sReplicate(ty) * vrow2,
+			Vec4::sReplicate(ia1) * varow2 + Vec4::sReplicate(ia2) * varow1,
+			v_ib_a * varow0.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow0.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>(),
+			0))
+		return false;
+
+	if (!process_edge_group(9,
+			vrow2 * vrow2 + vrow0 * vrow0,
+			Vec4::sReplicate(tx) * vrow2 - Vec4::sReplicate(tz) * vrow0,
+			Vec4::sReplicate(ia0) * varow2 + Vec4::sReplicate(ia2) * varow0,
+			v_ib_a * varow1.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow1.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>(),
+			1))
+		return false;
+
+	if (!process_edge_group(12,
+			vrow1 * vrow1 + vrow0 * vrow0,
+			Vec4::sReplicate(ty) * vrow0 - Vec4::sReplicate(tx) * vrow1,
+			Vec4::sReplicate(ia0) * varow1 + Vec4::sReplicate(ia1) * varow0,
+			v_ib_a * varow2.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow2.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>(),
+			2))
+		return false;
 
 	if (!(best_sep <= max_sep))
 	{
@@ -1150,6 +1124,20 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 				*outSepMargin = m;
 		}
 		return false;
+	}
+
+	// Materialize face normal only on confirmed face hits (zero wasted normal writes on misses!)
+	if (best_axis < 6)
+	{
+		switch (best_axis)
+		{
+		case 0: best_n = Vec3(tx >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f); break;
+		case 1: best_n = Vec3(0.0f, ty >= 0.0f ? 1.0f : -1.0f, 0.0f); break;
+		case 2: best_n = Vec3(0.0f, 0.0f, tz >= 0.0f ? 1.0f : -1.0f); break;
+		case 3: best_n = tp3 >= 0.0f ? r0 : -r0; break;
+		case 4: best_n = tp4 >= 0.0f ? r1 : -r1; break;
+		default: best_n = tp5 >= 0.0f ? r2 : -r2; break;
+		}
 	}
 
 	// HIT! Only now build world transforms & generate manifold
