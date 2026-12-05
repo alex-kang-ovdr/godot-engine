@@ -990,9 +990,11 @@ JPH_INLINE void QuadTree::WalkTree(const ObjectLayerFilter &inObjectLayerFilter,
 	uint64 start = GetProcessorTickCount();
 #endif // JPH_TRACK_BROADPHASE_STATS
 
-	Array<NodeID, STLLocalAllocator<NodeID, cStackSize>> node_stack_array;
-	node_stack_array.resize(cStackSize);
-	NodeID *node_stack = node_stack_array.data();
+	// PlayForge v7-17: Uninitialized fixed stack avoids 512B memset on every BroadPhase query (spills to heap only on rare overflow).
+	NodeID local_node_stack[cStackSize];
+	Array<NodeID> heap_node_stack;
+	NodeID *node_stack = local_node_stack;
+	size_t node_stack_size = cStackSize;
 	node_stack[0] = root_node.GetNodeID();
 	int top = 0;
 	do
@@ -1032,12 +1034,22 @@ JPH_INLINE void QuadTree::WalkTree(const ObjectLayerFilter &inObjectLayerFilter,
 			JPH_IF_TRACK_BROADPHASE_STATS(++nodes_visited;)
 
 			// Ensure there is space on the stack (falls back to heap if there isn't)
-			if (top + 4 >= (int)node_stack_array.size())
+			if (top + 4 >= (int)node_stack_size)
 			{
 				sQuadTreePerformanceWarning();
-				node_stack_array.resize(node_stack_array.size() << 1);
-				node_stack = node_stack_array.data();
-				ioVisitor.OnStackResized(node_stack_array.size());
+				const size_t new_size = node_stack_size << 1;
+				if (heap_node_stack.empty())
+				{
+					heap_node_stack.resize(new_size);
+					std::memcpy(heap_node_stack.data(), local_node_stack, node_stack_size * sizeof(NodeID));
+				}
+				else
+				{
+					heap_node_stack.resize(new_size);
+				}
+				node_stack = heap_node_stack.data();
+				node_stack_size = new_size;
+				ioVisitor.OnStackResized(new_size);
 			}
 
 			// Process normal node
@@ -1088,64 +1100,107 @@ JPH_INLINE void QuadTree::WalkTree(const ObjectLayerFilter &inObjectLayerFilter,
 
 void QuadTree::CastRay(const RayCast &inRay, RayCastBodyCollector &ioCollector, const ObjectLayerFilter &inObjectLayerFilter, const TrackingVector &inTracking) const
 {
-	class Visitor
+	// PlayForge v7-17: Uninitialized local fraction stack (avoids 512B memset per ray) + hoisted FMA & axis-aligned parallel fast paths
+	const RayInvDirection inv_dir(inRay.mDirection);
+	const uint32 par_mask = uint32(inv_dir.mIsParallel.GetTrues()) & 7u;
+
+	auto run_ray = [&](auto mode_tag)
 	{
-	public:
-		/// Constructor
-		JPH_INLINE				Visitor(const RayCast &inRay, RayCastBodyCollector &ioCollector) :
-			mOrigin(inRay.mOrigin),
-			mInvDirection(inRay.mDirection),
-			mCollector(ioCollector)
+		constexpr uint8 cMode = decltype(mode_tag)::value;
+		class Visitor
 		{
-			mFractionStack.resize(cStackSize);
-			mFractionStack[0] = -1;
-		}
+		public:
+			JPH_INLINE				Visitor(const RayCast &inRay, const RayInvDirection &inInvDir, RayCastBodyCollector &ioCollector) :
+				mCollector(ioCollector)
+			{
+				mFractionStack = mLocalFractionStack;
+				mFractionStack[0] = -1.0f;
+				mOrgX = inRay.mOrigin.SplatX();
+				mOrgY = inRay.mOrigin.SplatY();
+				mOrgZ = inRay.mOrigin.SplatZ();
+				mInvDirX = inInvDir.mInvDirection.SplatX();
+				mInvDirY = inInvDir.mInvDirection.SplatY();
+				mInvDirZ = inInvDir.mInvDirection.SplatZ();
+				const Vec3 neg_org_inv = -(inRay.mOrigin * inInvDir.mInvDirection);
+				mNegOrgInvX = neg_org_inv.SplatX();
+				mNegOrgInvY = neg_org_inv.SplatY();
+				mNegOrgInvZ = neg_org_inv.SplatZ();
+				if constexpr (cMode == 3)
+				{
+					mParX = inInvDir.mIsParallel.SplatX();
+					mParY = inInvDir.mIsParallel.SplatY();
+					mParZ = inInvDir.mIsParallel.SplatZ();
+				}
+			}
 
-		/// Returns true if further processing of the tree should be aborted
-		JPH_INLINE bool			ShouldAbort() const
-		{
-			return mCollector.ShouldEarlyOut();
-		}
+			JPH_INLINE bool			ShouldAbort() const
+			{
+				return mCollector.ShouldEarlyOut();
+			}
 
-		/// Returns true if this node / body should be visited, false if no hit can be generated
-		JPH_INLINE bool			ShouldVisitNode(int inStackTop) const
-		{
-			return mFractionStack[inStackTop] < mCollector.GetEarlyOutFraction();
-		}
+			JPH_INLINE bool			ShouldVisitNode(int inStackTop) const
+			{
+				return mFractionStack[inStackTop] < mCollector.GetEarlyOutFraction();
+			}
 
-		/// Visit nodes, returns number of hits found and sorts ioChildNodeIDs so that they are at the beginning of the vector.
-		JPH_INLINE int			VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioChildNodeIDs, int inStackTop)
-		{
-			// Test the ray against 4 bounding boxes
-			Vec4 fraction = RayAABox4(mOrigin, mInvDirection, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+			JPH_INLINE int			VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioChildNodeIDs, int inStackTop)
+			{
+				Vec4 fraction;
+				if constexpr (cMode == 0)
+					fraction = RayAABox4Precomputed(mInvDirX, mInvDirY, mInvDirZ, mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+				else if constexpr (cMode == 1)
+					fraction = RayAABox4PrecomputedParallelX<true>(mOrgX, mInvDirY, mInvDirZ, mNegOrgInvY, mNegOrgInvZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+				else if constexpr (cMode == 2)
+					fraction = RayAABox4PrecomputedParallelXZ<true>(mOrgX, mOrgZ, mInvDirY, mNegOrgInvY, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+				else
+					fraction = RayAABox4PrecomputedGeneralParallel<true>(mOrgX, mOrgY, mOrgZ, mInvDirX, mInvDirY, mInvDirZ, mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ, mParX, mParY, mParZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
 
-			// Sort so that highest values are first (we want to first process closer hits and we process stack top to bottom)
-			return SortReverseAndStore(fraction, mCollector.GetEarlyOutFraction(), ioChildNodeIDs, &mFractionStack[inStackTop]);
-		}
+				return SortReverseAndStore(fraction, mCollector.GetEarlyOutFraction(), ioChildNodeIDs, &mFractionStack[inStackTop]);
+			}
 
-		/// Visit a body, returns false if the algorithm should terminate because no hits can be generated anymore
-		JPH_INLINE void			VisitBody(const BodyID &inBodyID, int inStackTop)
-		{
-			// Store potential hit with body
-			BroadPhaseCastResult result { inBodyID, mFractionStack[inStackTop] };
-			mCollector.AddHit(result);
-		}
+			JPH_INLINE void			VisitBody(const BodyID &inBodyID, int inStackTop)
+			{
+				BroadPhaseCastResult result { inBodyID, mFractionStack[inStackTop] };
+				mCollector.AddHit(result);
+			}
 
-		/// Called when the stack is resized, this allows us to resize the fraction stack to match the new stack size
-		JPH_INLINE void			OnStackResized(size_t inNewStackSize)
-		{
-			mFractionStack.resize(inNewStackSize);
-		}
+			JPH_INLINE void			OnStackResized(size_t inNewStackSize)
+			{
+				if (mHeapFractionStack.empty())
+				{
+					mHeapFractionStack.resize(inNewStackSize);
+					memcpy(mHeapFractionStack.data(), mLocalFractionStack, cStackSize * sizeof(float));
+				}
+				else
+				{
+					mHeapFractionStack.resize(inNewStackSize);
+				}
+				mFractionStack = mHeapFractionStack.data();
+			}
 
-	private:
-		Vec3					mOrigin;
-		RayInvDirection			mInvDirection;
-		RayCastBodyCollector &	mCollector;
-		Array<float, STLLocalAllocator<float, cStackSize>> mFractionStack;
+		private:
+			RayCastBodyCollector &	mCollector;
+			Vec4					mOrgX, mOrgY, mOrgZ;
+			Vec4					mInvDirX, mInvDirY, mInvDirZ;
+			Vec4					mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ;
+			UVec4					mParX, mParY, mParZ;
+			float *					mFractionStack;
+			float					mLocalFractionStack[cStackSize];
+			Array<float>			mHeapFractionStack;
+		};
+
+		Visitor visitor(inRay, inv_dir, ioCollector);
+		WalkTree(inObjectLayerFilter, inTracking, visitor JPH_IF_TRACK_BROADPHASE_STATS(, mCastRayStats));
 	};
 
-	Visitor visitor(inRay, ioCollector);
-	WalkTree(inObjectLayerFilter, inTracking, visitor JPH_IF_TRACK_BROADPHASE_STATS(, mCastRayStats));
+	if (par_mask == 0u)
+		run_ray(std::integral_constant<uint8, 0>{});
+	else if (par_mask == 1u)
+		run_ray(std::integral_constant<uint8, 1>{});
+	else if (par_mask == 5u)
+		run_ray(std::integral_constant<uint8, 2>{});
+	else
+		run_ray(std::integral_constant<uint8, 3>{});
 }
 
 void QuadTree::CollideAABox(const AABox &inBox, CollideShapeBodyCollector &ioCollector, const ObjectLayerFilter &inObjectLayerFilter, const TrackingVector &inTracking) const
@@ -1382,8 +1437,19 @@ void QuadTree::CastAABox(const AABoxCast &inBox, CastShapeBodyCollector &ioColle
 			mInvDirection(inBox.mDirection),
 			mCollector(ioCollector)
 		{
-			mFractionStack.resize(cStackSize);
-			mFractionStack[0] = -1;
+			mFractionStack = mLocalFractionStack;
+			mFractionStack[0] = -1.0f;
+			mHasParallel = mInvDirection.mIsParallel.TestAnyXYZTrue();
+			if (!mHasParallel)
+			{
+				mInvDirX = mInvDirection.mInvDirection.SplatX();
+				mInvDirY = mInvDirection.mInvDirection.SplatY();
+				mInvDirZ = mInvDirection.mInvDirection.SplatZ();
+				const Vec3 neg_org_inv = -(mOrigin * mInvDirection.mInvDirection);
+				mNegOrgInvX = neg_org_inv.SplatX();
+				mNegOrgInvY = neg_org_inv.SplatY();
+				mNegOrgInvZ = neg_org_inv.SplatZ();
+			}
 		}
 
 		/// Returns true if further processing of the tree should be aborted
@@ -1406,7 +1472,9 @@ void QuadTree::CastAABox(const AABoxCast &inBox, CastShapeBodyCollector &ioColle
 			AABox4EnlargeWithExtent(mExtent, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
 
 			// Test 4 children
-			Vec4 fraction = RayAABox4(mOrigin, mInvDirection, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+			Vec4 fraction = mHasParallel
+				? RayAABox4(mOrigin, mInvDirection, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z)
+				: RayAABox4Precomputed(mInvDirX, mInvDirY, mInvDirZ, mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
 
 			// Sort so that highest values are first (we want to first process closer hits and we process stack top to bottom)
 			return SortReverseAndStore(fraction, mCollector.GetPositiveEarlyOutFraction(), ioChildNodeIDs, &mFractionStack[inStackTop]);
@@ -1423,15 +1491,29 @@ void QuadTree::CastAABox(const AABoxCast &inBox, CastShapeBodyCollector &ioColle
 		/// Called when the stack is resized, this allows us to resize the fraction stack to match the new stack size
 		JPH_INLINE void				OnStackResized(size_t inNewStackSize)
 		{
-			mFractionStack.resize(inNewStackSize);
+			if (mHeapFractionStack.empty())
+			{
+				mHeapFractionStack.resize(inNewStackSize);
+				memcpy(mHeapFractionStack.data(), mLocalFractionStack, cStackSize * sizeof(float));
+			}
+			else
+			{
+				mHeapFractionStack.resize(inNewStackSize);
+			}
+			mFractionStack = mHeapFractionStack.data();
 		}
 
 	private:
 		Vec3						mOrigin;
 		Vec3						mExtent;
 		RayInvDirection				mInvDirection;
+		Vec4						mInvDirX, mInvDirY, mInvDirZ;
+		Vec4						mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ;
+		bool						mHasParallel = false;
 		CastShapeBodyCollector &	mCollector;
-		Array<float, STLLocalAllocator<float, cStackSize>> mFractionStack;
+		float *						mFractionStack;
+		float						mLocalFractionStack[cStackSize];
+		Array<float>				mHeapFractionStack;
 	};
 
 	Visitor visitor(inBox, ioCollector);

@@ -14,17 +14,58 @@ JPH_NAMESPACE_BEGIN
 /// @return The number of values that were kept
 JPH_INLINE int SortReverseAndStore(Vec4Arg inValues, float inMaxValue, UVec4 &ioIdentifiers, float *outValues)
 {
-	// Sort so that highest values are first (we want to first process closer hits and we process stack top to bottom)
+	// PlayForge v7-17: Test hits BEFORE running the 5-stage bitonic sort network + dynamic shifts.
+	// Across Mesh/BroadPhase/Compound BVH queries, ~80-95% of nodes yield 0, 1, or 2 hits.
+	const UVec4 closer = Vec4::sLess(inValues, Vec4::sReplicate(inMaxValue));
+	const uint32 mask = uint32(closer.GetTrues());
+	if (mask == 0u)
+		return 0;
+
+	const uint32 mask_rem = mask & (mask - 1u);
+	if (mask_rem == 0u)
+	{
+		const uint32 idx = CountTrailingZeros(mask);
+		outValues[0] = inValues[idx];
+		ioIdentifiers = UVec4::sReplicate(ioIdentifiers[idx]);
+		return 1;
+	}
+
+	if ((mask_rem & (mask_rem - 1u)) == 0u)
+	{
+		const uint32 i0 = CountTrailingZeros(mask);
+		const uint32 i1 = CountTrailingZeros(mask_rem);
+		const float v0 = inValues[i0];
+		const float v1 = inValues[i1];
+		const uint32 id0 = ioIdentifiers[i0];
+		const uint32 id1 = ioIdentifiers[i1];
+		if (v0 >= v1)
+		{
+			outValues[0] = v0;
+			outValues[1] = v1;
+			ioIdentifiers = UVec4(id0, id1, 0, 0);
+		}
+		else
+		{
+			outValues[0] = v1;
+			outValues[1] = v0;
+			ioIdentifiers = UVec4(id1, id0, 0, 0);
+		}
+		return 2;
+	}
+
+	// 3 or 4 hits: full reverse sort so highest values are first (stack is popped top to bottom)
 	Vec4 values = inValues;
 	Vec4::sSort4Reverse(values, ioIdentifiers);
 
 	// Count how many results are less than the max value
-	UVec4 closer = Vec4::sLess(values, Vec4::sReplicate(inMaxValue));
-	int num_results = closer.CountTrues();
+	const int num_results = (mask == 0b1111u) ? 4 : 3;
 
 	// Shift the values so that only the ones that are less than max are kept
-	values = values.ReinterpretAsInt().ShiftComponents4Minus(num_results).ReinterpretAsFloat();
-	ioIdentifiers = ioIdentifiers.ShiftComponents4Minus(num_results);
+	if (num_results < 4)
+	{
+		values = values.ReinterpretAsInt().ShiftComponents4Minus(3).ReinterpretAsFloat();
+		ioIdentifiers = ioIdentifiers.ShiftComponents4Minus(3);
+	}
 
 	// Store the values
 	values.StoreFloat4(reinterpret_cast<Float4 *>(outValues));

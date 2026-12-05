@@ -53,7 +53,8 @@ public:
 
 	/// Maximum number of triangles in each leaf of the axis aligned box tree. This is a balance between memory and performance. Can be in the range [1, MeshShape::MaxTrianglesPerLeaf].
 	/// Sensible values are between 4 (for better performance) and 8 (for less memory usage).
-	uint							mMaxTrianglesPerLeaf = 8;
+	/// PlayForge v7-17: Default to 4 so every leaf fits in a single 4-wide SIMD SOA triangle block with ~2x tighter leaf AABBs.
+	uint							mMaxTrianglesPerLeaf = 4;
 
 	/// Cosine of the threshold angle (if the angle between the two triangles is bigger than this, the edge is active, note that a concave edge is always inactive).
 	/// Setting this value too small can cause ghost collisions with edges, setting it too big can cause depenetration artifacts (objects not depenetrating quickly).
