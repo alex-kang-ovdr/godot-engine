@@ -133,6 +133,12 @@ const FEATURED_DEMOS = [
   { id: 83, tag: 'Havok 연결성 벽 파괴', note: '3종 앵커 벽 720 브릭 (지면 / 좌우 철골 / 상단 보 연결성 BFS + 2차 파쇄)' },
   { id: 84, tag: 'Havok 8층 빌딩 붕괴', note: '608 부재 하중 전달 연결성 그래프 + 대형 레킹볼·과하중 연쇄 붕괴' },
   { id: 85, tag: 'Havok 아치교·보로노이 파쇄', note: '2경간 파괴 아치교 + 4기둥 256 3D ConvexHull 보로노이 파편' },
+  { id: 86, tag: 'ISM 복셀 S24 낙하', note: 'ISMProfile Size 24 복셀 지형+나무 629 동적 박스 낙하 (Seed 1337)' },
+  { id: 87, tag: 'ISM 복셀 S24 폭파', note: 'ISMProfile Size 24 복셀 629 박스 낙하 + t=1.5s 방사 폭파(r=8.4m)' },
+  { id: 88, tag: 'ISM 복셀 S64 낙하', note: 'ISMProfile Size 64 복셀 지형+나무 4,149 동적 박스 낙하 (중규모)' },
+  { id: 89, tag: 'ISM 복셀 S64 폭파', note: 'ISMProfile Size 64 복셀 4,149 박스 낙하 + t=1.5s 방사 폭파(r=22.4m)' },
+  { id: 90, tag: 'ISM 복셀 S144 낙하', note: 'ISMProfile Size 144 초대형 복셀 21,319 동적 박스 낙하 (~65k 접촉)' },
+  { id: 91, tag: 'ISM 복셀 S144 폭파', note: 'ISMProfile Size 144 복셀 21,319 박스 + t=1.5s 방사 폭파(r=50.4m, ~72k 접촉)' },
 ];
 
 // ---------------------------------------------------------------------------

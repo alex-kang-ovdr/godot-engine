@@ -932,11 +932,9 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 	if (det && num_constraints_in_island > 0u)
 		ConstraintManager::sSortConstraints(inActiveConstraints, mCoopConstraintsStart, mCoopConstraintsStart + num_constraints_in_island);
 
-	BodyID *bodies_start, *bodies_end;
-	inIslandBuilder.GetBodiesInIsland(island_idx, bodies_start, bodies_end);
-	Body const * const *bodies = inBodyManager.GetBodies().data();
-	for (const BodyID *b = bodies_start; b < bodies_end; ++b)
-		mSplitMasks[bodies[b->GetIndex()]->GetIndexInActiveBodiesInternal()] = 0;
+	// PlayForge v7-21: Linear memset replaces 21k random Body* pointer chases on mega-island 0 (no other island has touched mSplitMasks yet)
+	if (mNumActiveBodies > 0u)
+		memset(mSplitMasks, 0, mNumActiveBodies * sizeof(SplitMask));
 
 	uint num_contacts_in_split[cNumSplits] = { };
 	uint num_constraints_in_split[cNumSplits] = { };
@@ -950,6 +948,13 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 
 	for (uint32 c = 0u; c < N; ++c)
 	{
+		if (c + 8u < N)
+		{
+			const uint32 pf1 = sorted_edges[c + 8u].mActIdx1;
+			const uint32 pf2 = sorted_edges[c + 8u].mActIdx2;
+			if (pf1 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf1]);
+			if (pf2 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf2]);
+		}
 		const uint32 idx1 = sorted_edges[c].mActIdx1;
 		const uint32 idx2 = sorted_edges[c].mActIdx2;
 		uint split;

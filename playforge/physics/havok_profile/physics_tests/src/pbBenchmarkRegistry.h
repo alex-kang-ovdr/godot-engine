@@ -67,6 +67,7 @@
 #include "pbHavokBreakableWalls.h"
 #include "pbHavokStructuralBuildingCollapse.h"
 #include "pbHavokShatterTowerAndBridge.h"
+#include "pbISMProfileVoxel.h"
 
 static char gRegCubes[] = "on cubes";
 static char gRegSlabs[] = "on slabs";
@@ -183,6 +184,14 @@ static pbBenchmarkEntry gBenchmarkEntries[] =
 	{ "Havok-Destruction", pbHavokBreakableWalls::create },
 	{ "Havok-Destruction", pbHavokStructuralBuildingCollapse::create },
 	{ "Havok-Destruction", pbHavokShatterTowerAndBridge::create },
+
+	// ISMProfile Voxel Terrain Drop & Blast Stress Demos (86..91)
+	{ "ISMProfile-Voxel",  pbISMProfileVoxel<24,  false>::create },
+	{ "ISMProfile-Voxel",  pbISMProfileVoxel<24,  true>::create },
+	{ "ISMProfile-Voxel",  pbISMProfileVoxel<64,  false>::create },
+	{ "ISMProfile-Voxel",  pbISMProfileVoxel<64,  true>::create },
+	{ "ISMProfile-Voxel",  pbISMProfileVoxel<144, false>::create },
+	{ "ISMProfile-Voxel",  pbISMProfileVoxel<144, true>::create },
 };
 
 static const int kMaxEntries = static_cast<int>(sizeof(gBenchmarkEntries) / sizeof(pbBenchmarkEntry));

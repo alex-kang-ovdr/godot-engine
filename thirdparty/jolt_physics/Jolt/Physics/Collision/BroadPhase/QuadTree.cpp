@@ -1535,11 +1535,43 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 	node_stack_array.resize(cStackSize);
 	NodeID *node_stack = node_stack_array.data();
 
-	// Loop over all active bodies
+	const Body *const *bodies_ptr = inBodies.data();
+	const Vec3 expand = Vec3::sReplicate(inSpeculativeContactDistance);
+	const NodeID root_id = root_node.GetNodeID();
+
+	// Handle degenerate single-body root
+	if (root_id.IsBody())
+	{
+		const BodyID b2_id = root_id.GetBodyID();
+		const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
+		const AABox bounds2 = body2.GetWorldSpaceBounds();
+		for (int b1 = 0; b1 < inNumActiveBodies; ++b1)
+		{
+			const BodyID b1_id = inActiveBodies[b1];
+			if (b1_id != b2_id)
+			{
+				const Body &body1 = *bodies_ptr[b1_id.GetIndex()];
+				AABox bounds1 = body1.GetWorldSpaceBounds();
+				bounds1.ExpandBy(expand);
+				if (bounds1.Overlaps(bounds2)
+					&& Body::sFindCollidingPairsCanCollide(body1, body2)
+					&& inObjectLayerPairFilter.ShouldCollide(body1.GetObjectLayer(), body2.GetObjectLayer()))
+					ioPairCollector.AddHit({ b1_id, b2_id });
+			}
+		}
+		JPH_ASSERT(root_node.mIndex != cInvalidNodeIndex);
+		JPH_ASSERT(&root_node == &GetCurrentRoot());
+		return;
+	}
+
+	// Loop over all active bodies (PlayForge v7-21: hoisted bounds1 splats, internal-only stack, dual-line Node prefetch + leaf MLP prefetch)
 	for (int b1 = 0; b1 < inNumActiveBodies; ++b1)
 	{
+		if (b1 + 4 < inNumActiveBodies)
+			PlayForgePrefetch(bodies_ptr[inActiveBodies[b1 + 4].GetIndex()]);
+
 		BodyID b1_id = inActiveBodies[b1];
-		const Body &body1 = *inBodies[b1_id.GetIndex()];
+		const Body &body1 = *bodies_ptr[b1_id.GetIndex()];
 		JPH_ASSERT(!body1.IsStatic());
 
 	#ifdef JPH_TRACK_SIMULATION_STATS
@@ -1548,71 +1580,86 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 
 		// Expand the bounding box by the speculative contact distance
 		AABox bounds1 = body1.GetWorldSpaceBounds();
-		bounds1.ExpandBy(Vec3::sReplicate(inSpeculativeContactDistance));
+		bounds1.ExpandBy(expand);
 
-		// Test each body with the tree
-		node_stack[0] = root_node.GetNodeID();
+		const Vec4 b1_minx = bounds1.mMin.SplatX();
+		const Vec4 b1_miny = bounds1.mMin.SplatY();
+		const Vec4 b1_minz = bounds1.mMin.SplatZ();
+		const Vec4 b1_maxx = bounds1.mMax.SplatX();
+		const Vec4 b1_maxy = bounds1.mMax.SplatY();
+		const Vec4 b1_maxz = bounds1.mMax.SplatZ();
+
+		// Test each body with the tree (internal-node-only stack)
+		node_stack[0] = root_id;
 		int top = 0;
 		do
 		{
-			// Check if node is a body
-			NodeID child_node_id = node_stack[top];
-			if (child_node_id.IsBody())
+			const Node &node = mAllocator->Get(node_stack[top--].GetNodeIndex());
+			JPH_ASSERT(IsAligned(&node, JPH_CACHE_LINE_SIZE));
+
+			if (top >= 0)
 			{
-				// Don't collide with self
-				BodyID b2_id = child_node_id.GetBodyID();
-				if (b1_id != b2_id)
+				const char *next_node_ptr = reinterpret_cast<const char *>(&mAllocator->Get(node_stack[top].GetNodeIndex()));
+				PlayForgePrefetch(next_node_ptr);
+				PlayForgePrefetch(next_node_ptr + 64);
+			}
+
+			const Vec4 bounds_minx = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinX);
+			const Vec4 bounds_miny = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinY);
+			const Vec4 bounds_minz = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinZ);
+			const Vec4 bounds_maxx = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxX);
+			const Vec4 bounds_maxy = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxY);
+			const Vec4 bounds_maxz = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxZ);
+
+			const UVec4 nooverlapx = UVec4::sOr(Vec4::sGreater(b1_minx, bounds_maxx), Vec4::sGreater(bounds_minx, b1_maxx));
+			const UVec4 nooverlapy = UVec4::sOr(Vec4::sGreater(b1_miny, bounds_maxy), Vec4::sGreater(bounds_miny, b1_maxy));
+			const UVec4 nooverlapz = UVec4::sOr(Vec4::sGreater(b1_minz, bounds_maxz), Vec4::sGreater(bounds_minz, b1_maxz));
+			uint32 mask = (~UVec4::sOr(UVec4::sOr(nooverlapx, nooverlapy), nooverlapz).GetTrues()) & 0xFu;
+
+			if (mask != 0u)
+			{
+				if (top + 4 >= (int)node_stack_array.size())
 				{
-					// Collision between dynamic pairs need to be picked up only once
-					const Body &body2 = *inBodies[b2_id.GetIndex()];
+					sQuadTreePerformanceWarning();
+					node_stack_array.resize(node_stack_array.size() << 1);
+					node_stack = node_stack_array.data();
+				}
+
+				BodyID leaf_ids[4];
+				int num_leaves = 0;
+				do
+				{
+					const uint32 c = CountTrailingZeros(mask);
+					mask &= mask - 1u;
+					const NodeID child_id = node.mChildNodeID[c];
+					if (child_id.IsBody())
+					{
+						const BodyID b2_id = child_id.GetBodyID();
+						if (b1_id != b2_id)
+						{
+							PlayForgePrefetch(bodies_ptr[b2_id.GetIndex()]);
+							leaf_ids[num_leaves++] = b2_id;
+						}
+					}
+					else if (child_id.IsValid())
+					{
+						node_stack[++top] = child_id;
+					}
+				}
+				while (mask != 0u);
+
+				for (int l = 0; l < num_leaves; ++l)
+				{
+					const BodyID b2_id = leaf_ids[l];
+					const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
 					if (bounds1.Overlaps(body2.GetWorldSpaceBounds()) // Cheap inline AABB check before virtual ShouldCollide
 						&& Body::sFindCollidingPairsCanCollide(body1, body2)
 						&& inObjectLayerPairFilter.ShouldCollide(body1.GetObjectLayer(), body2.GetObjectLayer()))
 					{
-						// Store potential hit between bodies
 						ioPairCollector.AddHit({ b1_id, b2_id });
 					}
 				}
 			}
-			else if (child_node_id.IsValid())
-			{
-				// Process normal node
-				const Node &node = mAllocator->Get(child_node_id.GetNodeIndex());
-				JPH_ASSERT(IsAligned(&node, JPH_CACHE_LINE_SIZE));
-
-				// Get bounds of 4 children
-				Vec4 bounds_minx = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinX);
-				Vec4 bounds_miny = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinY);
-				Vec4 bounds_minz = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinZ);
-				Vec4 bounds_maxx = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxX);
-				Vec4 bounds_maxy = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxY);
-				Vec4 bounds_maxz = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMaxZ);
-
-				// Test overlap
-				UVec4 overlap = AABox4VsBox(bounds1, bounds_minx, bounds_miny, bounds_minz, bounds_maxx, bounds_maxy, bounds_maxz);
-				int num_results = overlap.CountTrues();
-				if (num_results > 0)
-				{
-					// Load ids for 4 children
-					UVec4 child_ids = UVec4::sLoadInt4Aligned((const uint32 *)&node.mChildNodeID[0]);
-
-					// Sort so that overlaps are first
-					child_ids = UVec4::sSort4True(overlap, child_ids);
-
-					// Ensure there is space on the stack (falls back to heap if there isn't)
-					if (top + 4 >= (int)node_stack_array.size())
-					{
-						sQuadTreePerformanceWarning();
-						node_stack_array.resize(node_stack_array.size() << 1);
-						node_stack = node_stack_array.data();
-					}
-
-					// Push them onto the stack
-					child_ids.StoreInt4((uint32 *)&node_stack[top]);
-					top += num_results;
-				}
-			}
-			--top;
 		}
 		while (top >= 0);
 
@@ -1653,8 +1700,8 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 
 	for (int b1 = 0; b1 < inNumActiveBodies; ++b1)
 	{
-		if (b1 + 1 < inNumActiveBodies)
-			PlayForgePrefetch(bodies_ptr[inActiveBodies[b1 + 1].GetIndex()]);
+		if (b1 + 4 < inNumActiveBodies)
+			PlayForgePrefetch(bodies_ptr[inActiveBodies[b1 + 4].GetIndex()]);
 
 		BodyID b1_id = inActiveBodies[b1];
 		const Body &body1 = *bodies_ptr[b1_id.GetIndex()];
@@ -1669,7 +1716,7 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 		const Vec4 b1_maxy = bounds1.mMax.SplatY();
 		const Vec4 b1_maxz = bounds1.mMax.SplatZ();
 
-		// PlayForge v6: Internal-node-only stack (body leaves handled inline — zero IsBody() branch mispredictions, zero leaf stack traffic!)
+		// PlayForge v6 / v7-21: Internal-node-only stack + dual cache-line Node prefetch (+0,+64) + batched leaf Body prefetch
 		node_stack[0] = root_id;
 		int top = 0;
 		do
@@ -1678,7 +1725,11 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 			JPH_ASSERT(IsAligned(&node, JPH_CACHE_LINE_SIZE));
 
 			if (top >= 0)
-				PlayForgePrefetch(&mAllocator->Get(node_stack[top].GetNodeIndex()));
+			{
+				const char *next_node_ptr = reinterpret_cast<const char *>(&mAllocator->Get(node_stack[top].GetNodeIndex()));
+				PlayForgePrefetch(next_node_ptr);
+				PlayForgePrefetch(next_node_ptr + 64);
+			}
 
 			const Vec4 bounds_minx = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinX);
 			const Vec4 bounds_miny = Vec4::sLoadFloat4Aligned((const Float4 *)&node.mBoundsMinY);
@@ -1701,6 +1752,8 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 					node_stack = node_stack_array.data();
 				}
 
+				BodyID leaf_ids[4];
+				int num_leaves = 0;
 				do
 				{
 					const uint32 c = CountTrailingZeros(mask);
@@ -1712,10 +1765,8 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 						const BodyID b2_id = child_id.GetBodyID();
 						if (b1_id < b2_id)
 						{
-							const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
-							if (bounds1.Overlaps(body2.GetWorldSpaceBounds())
-								&& body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup()))
-								ioPairCollector.AddHit({ b1_id, b2_id });
+							PlayForgePrefetch(bodies_ptr[b2_id.GetIndex()]);
+							leaf_ids[num_leaves++] = b2_id;
 						}
 					}
 					else if (child_id.IsValid())
@@ -1724,6 +1775,15 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 					}
 				}
 				while (mask != 0u);
+
+				for (int l = 0; l < num_leaves; ++l)
+				{
+					const BodyID b2_id = leaf_ids[l];
+					const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
+					if (bounds1.Overlaps(body2.GetWorldSpaceBounds())
+						&& body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup()))
+						ioPairCollector.AddHit({ b1_id, b2_id });
+				}
 			}
 		}
 		while (top >= 0);
