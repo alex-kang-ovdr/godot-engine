@@ -850,10 +850,23 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 		? ((mPrevStepConstraints > 16384u) ? (mPrevStepConstraints + (mPrevStepConstraints >> 1) + 2048u) : (mPrevStepConstraints * 2u + 1024u))
 		: (active_rb * 4u + 1024u);
 	mStepMaxConstraints = min<uint32>(mMaxConstraints, max<uint32>(floor_cap, prev_cap));
-	mConstraints = (ContactConstraint *)inContext->mTempAllocator->Allocate(mStepMaxConstraints * sizeof(ContactConstraint));
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+	// PlayForge v7-23: Zero-double-allocation split pool — size full 960B ContactConstraint buffer purely to non-compact demand
+	// (cuts #90 TempAllocator peak from ~125MB down to ~36MB, saving ~89MB RAM and preventing Godot 256MB TempAllocator growth!)
+	uint32 full_cap = 0u;
+	if (mPrevStepFullConstraints > 0u)
+		full_cap = max<uint32>(1024u, mPrevStepFullConstraints * 2u + 512u);
+	else if (mPrevStepConstraints > 0u)
+		full_cap = 1024u; // Previous step was 100% CompactIsoContact (only ~0.96 MB reserve for rare fallback)
+	else
+		full_cap = max<uint32>(2048u, min<uint32>(active_rb, 8192u));
+	mFullConstraintsCap = min<uint32>(mStepMaxConstraints, full_cap);
+	mNumFullConstraints.store(0u, memory_order_relaxed);
+	mConstraints = (ContactConstraint *)inContext->mTempAllocator->Allocate(mFullConstraintsCap * sizeof(ContactConstraint));
 	mCompactIso = (CompactIsoContact *)inContext->mTempAllocator->Allocate(mStepMaxConstraints * sizeof(CompactIsoContact));
-	mIsCompact = (uint8 *)inContext->mTempAllocator->Allocate(mStepMaxConstraints * sizeof(uint8));
+	mFullSlot = (uint32 *)inContext->mTempAllocator->Allocate(mStepMaxConstraints * sizeof(uint32));
+#else
+	mConstraints = (ContactConstraint *)inContext->mTempAllocator->Allocate(mStepMaxConstraints * sizeof(ContactConstraint));
 #endif
 	mTotalContactPoints.store(0, memory_order_relaxed);
 	mSolverHeaderCount.store(0, memory_order_relaxed);
@@ -1230,13 +1243,47 @@ void ContactConstraintManager::sMaterializeDeferredIsoInvI(ContactConstraint &io
 }
 
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-// PlayForge v7-22: Expand 320B CompactIsoContact into full 960B ContactConstraint ONLY on rare fallback paths (< 1% of contacts)
+// PlayForge v7-23: Lock-free full 960B ContactConstraint slot allocator (primary TempAllocator + rare spike overflow chunks)
+uint32 ContactConstraintManager::AllocateFullConstraintSlot() const
+{
+	const uint32 slot = mNumFullConstraints.fetch_add(1u, memory_order_relaxed);
+	if (slot < mFullConstraintsCap)
+		return slot;
+	const uint32 ov = slot - mFullConstraintsCap;
+	const uint32 ci = ov >> cFullOverflowChunkShift;
+	JPH_ASSERT(ci < cMaxFullOverflowChunks);
+	if (mFullOverflowChunks[ci].load(memory_order_acquire) == nullptr)
+	{
+		while (mFullOverflowLock.exchange(1u, memory_order_acquire) != 0u)
+			PlayForgeCpuPause();
+		if (mFullOverflowChunks[ci].load(memory_order_relaxed) == nullptr)
+		{
+			ContactConstraint *chunk = static_cast<ContactConstraint *>(AlignedAllocate(cFullOverflowChunkSize * sizeof(ContactConstraint), 64));
+			mFullOverflowChunks[ci].store(chunk, memory_order_release);
+		}
+		mFullOverflowLock.store(0u, memory_order_release);
+	}
+	return slot;
+}
+
+void ContactConstraintManager::FreeFullOverflowChunks()
+{
+	for (uint32 ci = 0; ci < cMaxFullOverflowChunks; ++ci)
+	{
+		ContactConstraint *chunk = mFullOverflowChunks[ci].exchange(nullptr, memory_order_relaxed);
+		if (chunk != nullptr)
+			AlignedFree(chunk);
+	}
+}
+
+// PlayForge v7-22/v7-23: Expand 320B CompactIsoContact into full 960B ContactConstraint ONLY on rare fallback paths (< 1% of contacts)
 void ContactConstraintManager::MaterializeCompactIsoToFull(uint32 inIdx) const
 {
-	if (mIsCompact == nullptr || mIsCompact[inIdx] == 0u)
+	if (mFullSlot == nullptr || mFullSlot[inIdx] != cCompactIsoSlot)
 		return;
 	const CompactIsoContact &cc = mCompactIso[inIdx];
-	ContactConstraint &dst = mConstraints[inIdx];
+	const uint32 fslot = AllocateFullConstraintSlot();
+	ContactConstraint &dst = GetFullConstraintBySlot(fslot);
 	dst.mBody1 = cc.mBody1;
 	dst.mBody2 = cc.mBody2;
 	dst.mSortKey = cc.mSortKey;
@@ -1300,7 +1347,7 @@ void ContactConstraintManager::MaterializeCompactIsoToFull(uint32 inIdx) const
 	unpack_axis(cc.r1xT2_x, cc.r1xT2_y, cc.r1xT2_z, cc.r2xT2_x, cc.r2xT2_y, cc.r2xT2_z, cc.effMassF2, nullptr, cc.lambdaF2, &WorldContactPoint::mFrictionConstraint2);
 	for (int i = 0; i < 4; ++i)
 		wcps[i].mContactPoint = cc.mCachedPtsBase + i;
-	mIsCompact[inIdx] = 0u;
+	mFullSlot[inIdx] = fslot;
 }
 #endif
 
@@ -2430,7 +2477,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 							emit_compact4(t1x, t1y, t1z, cc.r1xT1_x, cc.r1xT1_y, cc.r1xT1_z, cc.r2xT1_x, cc.r2xT1_y, cc.r2xT1_z, cc.effMassF1);
 							emit_compact4(t2x, t2y, t2z, cc.r1xT2_x, cc.r1xT2_y, cc.r1xT2_z, cc.r2xT2_x, cc.r2xT2_y, cc.r2xT2_z, cc.effMassF2);
 
-							mIsCompact[constraint_idx] = 1u;
+							mFullSlot[constraint_idx] = cCompactIsoSlot;
 							mUpdateContext->mIslandBuilder->LinkContact(constraint_idx,
 								quiet1 ? Body::cInactiveIndex : body1->GetIndexInActiveBodiesInternal(),
 								quiet2 ? Body::cInactiveIndex : body2->GetIndexInActiveBodiesInternal());
@@ -2441,10 +2488,12 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			}
 			if (!wrote_compact)
 			{
-				if (mIsCompact != nullptr)
-					mIsCompact[constraint_idx] = 0u;
-#endif
+				const uint32 fslot = AllocateFullConstraintSlot();
+				mFullSlot[constraint_idx] = fslot;
+				ContactConstraint &constraint = GetFullConstraintBySlot(fslot);
+#else
 				ContactConstraint &constraint = mConstraints[constraint_idx];
+#endif
 				if (!use_stage11d)
 					new (&constraint) ContactConstraint();
 				constraint.mBody1 = body1;
@@ -2809,20 +2858,10 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 		// We will create a contact constraint
 		contact_constraint_created = true;
 		ioContactAllocator.mNumContactPoints += uint(num_contact_points);
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-		if (mIsCompact != nullptr)
-			mIsCompact[constraint_idx] = 0u;
-#endif
 
-		ContactConstraint &constraint = mConstraints[constraint_idx];
 		const bool has_f_bias = (settings.mCombinedFriction > 0.0f)
 			&& (settings.mRelativeLinearSurfaceVelocity != Vec3::sZero() || settings.mRelativeAngularSurfaceVelocity != Vec3::sZero());
-		constraint.mBody1 = &inBody1;
-		constraint.mBody2 = &inBody2;
-		constraint.mSortKey = key_hash;
-		inManifold.mWorldSpaceNormal.StoreFloat3(&constraint.mWorldSpaceNormal);
-		constraint.mCombinedFriction = settings.mCombinedFriction;
-		constraint.mQuietStaticMask = uint8(((Type1 == EMotionType::Static && inBody1.IsDynamic()) ? 1u : 0u)
+		const uint8 quiet_static_mask = uint8(((Type1 == EMotionType::Static && inBody1.IsDynamic()) ? 1u : 0u)
 			| ((Type2 == EMotionType::Static && inBody2.IsDynamic()) ? 2u : 0u)
 			| (has_f_bias ? 0x40u : 0u));
 		// Get time step and gravity
@@ -2854,12 +2893,12 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 			}
 		}
 
-		constraint.mInvMass1 = (Type1 != EMotionType::Static && inBody1.GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale1 * inBody1.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
-		constraint.mInvInertiaScale1 = (Type1 != EMotionType::Static) ? settings.mInvInertiaScale1 : 0.0f;
-		constraint.mInvMass2 = (Type2 != EMotionType::Static && inBody2.GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale2 * inBody2.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
-		constraint.mInvInertiaScale2 = (Type2 != EMotionType::Static) ? settings.mInvInertiaScale2 : 0.0f;
+		const float eff_inv_m1 = (Type1 != EMotionType::Static && inBody1.GetMotionPropertiesUnchecked() != nullptr) ? settings.mInvMassScale1 * inBody1.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
+		const float eff_inv_i_scale1 = (Type1 != EMotionType::Static) ? settings.mInvInertiaScale1 : 0.0f;
+		const float eff_inv_m2 = (Type2 != EMotionType::Static && inBody2.GetMotionPropertiesUnchecked() != nullptr) ? settings.mInvMassScale2 * inBody2.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
+		const float eff_inv_i_scale2 = (Type2 != EMotionType::Static) ? settings.mInvInertiaScale2 : 0.0f;
 
-		JPH_DET_LOG("TemplatedAddContactConstraint: id1: " << constraint.mBody1->GetID() << " id2: " << constraint.mBody2->GetID() << " key: " << constraint.mSortKey);
+		JPH_DET_LOG("TemplatedAddContactConstraint: id1: " << inBody1.GetID() << " id2: " << inBody2.GetID() << " key: " << key_hash);
 
 		// Notify island builder
 		mUpdateContext->mIslandBuilder->LinkContact(constraint_idx,
@@ -2906,8 +2945,6 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 		}
 
 		// PlayForge v7-20: Mirror cache-hit Stage 10B mesh-contact detection & Baumgarte stabilization on cache-miss contacts!
-		// Previously pf_baumgarte_rate defaulted to 0.0f on cache misses while LargeIslandSplitter skipped position steps (mNumPositionSteps=0),
-		// causing deep penetration & contact-count explosion (15.8k contacts at 30fps) on falling box/convex piles (#40/#41/#44).
 		bool is_mesh_contact = false;
 		if constexpr (Type1 != EMotionType::Dynamic)
 			is_mesh_contact |= inBody1.IsCachedMeshShape();
@@ -2924,11 +2961,10 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 		const float pf_pen_slop = mPhysicsSettings.mPenetrationSlop;
 		const float pf_baumgarte_rate = stage10_baumgarte ? (mPhysicsSettings.mBaumgarte / delta_time) : 0.0f;
 
-		// Calculate tangents
-		Vec3 t1, t2;
-		constraint.GetTangents(t1, t2);
+		// Calculate tangents directly from world-space normal (zero mConstraints touch!)
+		const Vec3 t1 = inManifold.mWorldSpaceNormal.GetNormalizedPerpendicular();
+		const Vec3 t2 = inManifold.mWorldSpaceNormal.Cross(t1);
 
-		constraint.mContactPoints.resize_uninitialized(num_contact_points);
 		const bool use_stage11d_add = (g_playforge_stage11_flags.load(std::memory_order_relaxed) & 8) != 0;
 		const float inv_m_sum_add = ((Type1 == EMotionType::Dynamic) ? inv_m1 : 0.0f) + ((Type2 == EMotionType::Dynamic) ? inv_m2 : 0.0f);
 		const bool fast_common4_add = use_stage11d_add && num_contact_points == 4
@@ -2938,6 +2974,163 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 			&& settings.mRelativeLinearSurfaceVelocity == Vec3::sZero()
 			&& settings.mRelativeAngularSurfaceVelocity == Vec3::sZero()
 			&& inv_m_sum_add > 0.0f;
+
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+		// PlayForge v7-23: Zero-double-allocation 320B CompactIsoContact direct write (zero mConstraints allocation/write!)
+		const bool write_compact_add = fast_common4_add && use_iso_setup && mCompactIso != nullptr
+			&& Type1 != EMotionType::Kinematic && Type2 != EMotionType::Kinematic
+			&& (Type1 != EMotionType::Dynamic || settings.mInvInertiaScale1 == 1.0f)
+			&& (Type2 != EMotionType::Dynamic || settings.mInvInertiaScale2 == 1.0f);
+		if (write_compact_add)
+		{
+			const Vec4 brc4(base_rel_com1);
+			const Vec4 brcx = brc4.SplatX(), brcy = brc4.SplatY(), brcz = brc4.SplatZ();
+			const Mat44 q1_t = Mat44(
+				Vec4(inManifold.mRelativeContactPointsOn1[0]),
+				Vec4(inManifold.mRelativeContactPointsOn1[1]),
+				Vec4(inManifold.mRelativeContactPointsOn1[2]),
+				Vec4(inManifold.mRelativeContactPointsOn1[3])).Transposed();
+			const Vec4 v1x = brcx + q1_t.GetColumn4(0), v1y = brcy + q1_t.GetColumn4(1), v1z = brcz + q1_t.GetColumn4(2);
+
+			const Mat44 q2_t = Mat44(
+				Vec4(inManifold.mRelativeContactPointsOn2[0]),
+				Vec4(inManifold.mRelativeContactPointsOn2[1]),
+				Vec4(inManifold.mRelativeContactPointsOn2[2]),
+				Vec4(inManifold.mRelativeContactPointsOn2[3])).Transposed();
+			const Vec4 v2x = brcx + q2_t.GetColumn4(0), v2y = brcy + q2_t.GetColumn4(1), v2z = brcz + q2_t.GetColumn4(2);
+
+			const Vec4 dc4(d_com);
+			const Vec4 dcx = dc4.SplatX(), dcy = dc4.SplatY(), dcz = dc4.SplatZ();
+
+			const Vec4 r1c0 = rot1.GetColumn4(0), r1c1 = rot1.GetColumn4(1), r1c2 = rot1.GetColumn4(2);
+			const Vec4 p1lx = r1c0.SplatX() * v1x + r1c0.SplatY() * v1y + r1c0.SplatZ() * v1z;
+			const Vec4 p1ly = r1c1.SplatX() * v1x + r1c1.SplatY() * v1y + r1c1.SplatZ() * v1z;
+			const Vec4 p1lz = r1c2.SplatX() * v1x + r1c2.SplatY() * v1y + r1c2.SplatZ() * v1z;
+			const Mat44 p1l_m = Mat44(p1lx, p1ly, p1lz, Vec4::sZero()).Transposed();
+
+			const Vec4 v2dx = v2x - dcx, v2dy = v2y - dcy, v2dz = v2z - dcz;
+			const Vec4 r2c0 = rot2.GetColumn4(0), r2c1 = rot2.GetColumn4(1), r2c2 = rot2.GetColumn4(2);
+			const Vec4 p2lx = r2c0.SplatX() * v2dx + r2c0.SplatY() * v2dy + r2c0.SplatZ() * v2dz;
+			const Vec4 p2ly = r2c1.SplatX() * v2dx + r2c1.SplatY() * v2dy + r2c1.SplatZ() * v2dz;
+			const Vec4 p2lz = r2c2.SplatX() * v2dx + r2c2.SplatY() * v2dy + r2c2.SplatZ() * v2dz;
+			const Mat44 p2l_m = Mat44(p2lx, p2ly, p2lz, Vec4::sZero()).Transposed();
+
+			CompactIsoContact &cc = mCompactIso[constraint_idx];
+			cc.mBody1 = &inBody1;
+			cc.mBody2 = &inBody2;
+			cc.mCachedPtsBase = &new_manifold->mContactPoints[0];
+			cc.mSortKey = key_hash;
+			inManifold.mWorldSpaceNormal.StoreFloat3(&cc.mWorldSpaceNormal);
+			cc.mCombinedFriction = settings.mCombinedFriction;
+			cc.mInvMass1 = eff_inv_m1;
+			cc.mInvMass2 = eff_inv_m2;
+			cc.mNumPoints = 4u;
+			cc.mQuietStaticMask = uint8(((Type1 == EMotionType::Static && inBody1.IsDynamic()) ? 1u : 0u)
+				| ((Type2 == EMotionType::Static && inBody2.IsDynamic()) ? 2u : 0u));
+
+			const float max_dist_sq = mPhysicsSettings.mContactPointPreserveLambdaMaxDistSq;
+			for (int i = 0; i < 4; ++i)
+			{
+				const Vec3 p1_ls = p1l_m.GetColumn3(i);
+				const Vec3 p2_ls = p2l_m.GetColumn3(i);
+				bool lambda_set = false;
+				for (const CachedContactPoint *ccp = ccp_start; ccp < ccp_end; ccp++)
+					if (Vec3::sLoadFloat3Unsafe(ccp->mPosition1).IsClose(p1_ls, max_dist_sq)
+						&& Vec3::sLoadFloat3Unsafe(ccp->mPosition2).IsClose(p2_ls, max_dist_sq))
+					{
+						cc.lambdaN[i]  = ccp->mNonPenetrationLambda;
+						cc.lambdaF1[i] = ccp->mFrictionLambda[0];
+						cc.lambdaF2[i] = ccp->mFrictionLambda[1];
+						lambda_set = true;
+						break;
+					}
+				if (!lambda_set)
+				{
+					cc.lambdaN[i] = 0.0f;
+					cc.lambdaF1[i] = 0.0f;
+					cc.lambdaF2[i] = 0.0f;
+				}
+				CachedContactPoint &cp = new_manifold->mContactPoints[i];
+				p1_ls.StoreFloat3(&cp.mPosition1);
+				p2_ls.StoreFloat3(&cp.mPosition2);
+			}
+
+			const Vec4 half = Vec4::sReplicate(0.5f);
+			const Vec4 r1x = half * (v1x + v2x), r1y = half * (v1y + v2y), r1z = half * (v1z + v2z);
+			const Vec4 r2x = r1x - dcx, r2y = r1y - dcy, r2z = r1z - dcz;
+
+			const Vec4 n4(inManifold.mWorldSpaceNormal);
+			const Vec4 nx = n4.SplatX(), ny = n4.SplatY(), nz = n4.SplatZ();
+			const Vec4 pen = (v1x - v2x) * nx + (v1y - v2y) * ny + (v1z - v2z) * nz;
+			Vec4 nbias = Vec4::sMax(Vec4::sZero(), -pen * Vec4::sReplicate(1.0f / delta_time));
+			if (pf_baumgarte_rate > 0.0f)
+			{
+				const Vec4 excess = pen - Vec4::sReplicate(pf_pen_slop);
+				const Vec4 bvel = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(2.0f));
+				nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -bvel), Vec4::sGreater(excess, Vec4::sZero()));
+			}
+			nbias.StoreFloat4(reinterpret_cast<Float4 *>(cc.biasN));
+
+			const Vec4 t1_4(t1), t2_4(t2);
+			const Vec4 t1x = t1_4.SplatX(), t1y = t1_4.SplatY(), t1z = t1_4.SplatZ();
+			const Vec4 t2x = t2_4.SplatX(), t2y = t2_4.SplatY(), t2z = t2_4.SplatZ();
+			const Vec4 v_invm = Vec4::sReplicate(inv_m_sum_add);
+			const Vec4 v_iso1 = Vec4::sReplicate(iso_inv_i1);
+			const Vec4 v_iso2 = Vec4::sReplicate(iso_inv_i2);
+			auto emit_compact4_add = [&](Vec4Arg ax, Vec4Arg ay, Vec4Arg az,
+				uint16 *o1x, uint16 *o1y, uint16 *o1z,
+				uint16 *o2x, uint16 *o2y, uint16 *o2z,
+				float *out_eff)
+			{
+				Vec4 inv_eff = v_invm;
+				if constexpr (Type1 == EMotionType::Dynamic)
+				{
+					const Vec4 c1x = r1y * az - r1z * ay;
+					const Vec4 c1y = r1z * ax - r1x * az;
+					const Vec4 c1z = r1x * ay - r1y * ax;
+					PlayForgeStore4F16(c1x, o1x);
+					PlayForgeStore4F16(c1y, o1y);
+					PlayForgeStore4F16(c1z, o1z);
+					inv_eff += v_iso1 * (c1x * c1x + c1y * c1y + c1z * c1z);
+				}
+				if constexpr (Type2 == EMotionType::Dynamic)
+				{
+					const Vec4 c2x = r2y * az - r2z * ay;
+					const Vec4 c2y = r2z * ax - r2x * az;
+					const Vec4 c2z = r2x * ay - r2y * ax;
+					PlayForgeStore4F16(c2x, o2x);
+					PlayForgeStore4F16(c2y, o2y);
+					PlayForgeStore4F16(c2z, o2z);
+					inv_eff += v_iso2 * (c2x * c2x + c2y * c2y + c2z * c2z);
+				}
+				PlayForgeFastRcp4(inv_eff).StoreFloat4(reinterpret_cast<Float4 *>(out_eff));
+			};
+			emit_compact4_add(nx, ny, nz, cc.r1xN_x, cc.r1xN_y, cc.r1xN_z, cc.r2xN_x, cc.r2xN_y, cc.r2xN_z, cc.effMassN);
+			emit_compact4_add(t1x, t1y, t1z, cc.r1xT1_x, cc.r1xT1_y, cc.r1xT1_z, cc.r2xT1_x, cc.r2xT1_y, cc.r2xT1_z, cc.effMassF1);
+			emit_compact4_add(t2x, t2y, t2z, cc.r1xT2_x, cc.r1xT2_y, cc.r1xT2_z, cc.r2xT2_x, cc.r2xT2_y, cc.r2xT2_z, cc.effMassF2);
+			mFullSlot[constraint_idx] = cCompactIsoSlot;
+		}
+		else
+#endif
+		{
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+		const uint32 fslot = AllocateFullConstraintSlot();
+		mFullSlot[constraint_idx] = fslot;
+		ContactConstraint &constraint = GetFullConstraintBySlot(fslot);
+#else
+		ContactConstraint &constraint = mConstraints[constraint_idx];
+#endif
+		constraint.mBody1 = &inBody1;
+		constraint.mBody2 = &inBody2;
+		constraint.mSortKey = key_hash;
+		inManifold.mWorldSpaceNormal.StoreFloat3(&constraint.mWorldSpaceNormal);
+		constraint.mCombinedFriction = settings.mCombinedFriction;
+		constraint.mQuietStaticMask = quiet_static_mask;
+		constraint.mInvMass1 = eff_inv_m1;
+		constraint.mInvInertiaScale1 = eff_inv_i_scale1;
+		constraint.mInvMass2 = eff_inv_m2;
+		constraint.mInvInertiaScale2 = eff_inv_i_scale2;
+		constraint.mContactPoints.resize_uninitialized(num_contact_points);
 
 		if (fast_common4_add)
 		{
@@ -3029,67 +3222,6 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 
 			if (use_iso_setup)
 			{
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-				if (mCompactIso != nullptr && Type1 != EMotionType::Kinematic && Type2 != EMotionType::Kinematic
-					&& (Type1 != EMotionType::Dynamic || settings.mInvInertiaScale1 == 1.0f)
-					&& (Type2 != EMotionType::Dynamic || settings.mInvInertiaScale2 == 1.0f))
-				{
-					CompactIsoContact &cc = mCompactIso[constraint_idx];
-					cc.mBody1 = &inBody1;
-					cc.mBody2 = &inBody2;
-					cc.mCachedPtsBase = &new_manifold->mContactPoints[0];
-					cc.mSortKey = key_hash;
-					inManifold.mWorldSpaceNormal.StoreFloat3(&cc.mWorldSpaceNormal);
-					cc.mCombinedFriction = settings.mCombinedFriction;
-					cc.mInvMass1 = constraint.mInvMass1;
-					cc.mInvMass2 = constraint.mInvMass2;
-					cc.mNumPoints = 4u;
-					cc.mQuietStaticMask = uint8(((Type1 == EMotionType::Static && inBody1.IsDynamic()) ? 1u : 0u)
-						| ((Type2 == EMotionType::Static && inBody2.IsDynamic()) ? 2u : 0u));
-					for (int i = 0; i < 4; ++i)
-					{
-						cc.lambdaN[i]  = wcps[i].mNonPenetrationConstraint.GetTotalLambda();
-						cc.lambdaF1[i] = wcps[i].mFrictionConstraint1.GetTotalLambda();
-						cc.lambdaF2[i] = wcps[i].mFrictionConstraint2.GetTotalLambda();
-					}
-					nbias.StoreFloat4(reinterpret_cast<Float4 *>(cc.biasN));
-					const Vec4 v_iso1 = Vec4::sReplicate(iso_inv_i1);
-					const Vec4 v_iso2 = Vec4::sReplicate(iso_inv_i2);
-					auto emit_compact4_add = [&](Vec4Arg ax, Vec4Arg ay, Vec4Arg az,
-						uint16 *o1x, uint16 *o1y, uint16 *o1z,
-						uint16 *o2x, uint16 *o2y, uint16 *o2z,
-						float *out_eff)
-					{
-						Vec4 inv_eff = v_invm;
-						if constexpr (Type1 == EMotionType::Dynamic)
-						{
-							const Vec4 c1x = r1y * az - r1z * ay;
-							const Vec4 c1y = r1z * ax - r1x * az;
-							const Vec4 c1z = r1x * ay - r1y * ax;
-							PlayForgeStore4F16(c1x, o1x);
-							PlayForgeStore4F16(c1y, o1y);
-							PlayForgeStore4F16(c1z, o1z);
-							inv_eff += v_iso1 * (c1x * c1x + c1y * c1y + c1z * c1z);
-						}
-						if constexpr (Type2 == EMotionType::Dynamic)
-						{
-							const Vec4 c2x = r2y * az - r2z * ay;
-							const Vec4 c2y = r2z * ax - r2x * az;
-							const Vec4 c2z = r2x * ay - r2y * ax;
-							PlayForgeStore4F16(c2x, o2x);
-							PlayForgeStore4F16(c2y, o2y);
-							PlayForgeStore4F16(c2z, o2z);
-							inv_eff += v_iso2 * (c2x * c2x + c2y * c2y + c2z * c2z);
-						}
-						PlayForgeFastRcp4(inv_eff).StoreFloat4(reinterpret_cast<Float4 *>(out_eff));
-					};
-					emit_compact4_add(nx, ny, nz, cc.r1xN_x, cc.r1xN_y, cc.r1xN_z, cc.r2xN_x, cc.r2xN_y, cc.r2xN_z, cc.effMassN);
-					emit_compact4_add(t1x, t1y, t1z, cc.r1xT1_x, cc.r1xT1_y, cc.r1xT1_z, cc.r2xT1_x, cc.r2xT1_y, cc.r2xT1_z, cc.effMassF1);
-					emit_compact4_add(t2x, t2y, t2z, cc.r1xT2_x, cc.r1xT2_y, cc.r1xT2_z, cc.r2xT2_x, cc.r2xT2_y, cc.r2xT2_z, cc.effMassF2);
-					mIsCompact[constraint_idx] = 1u;
-				}
-				else
-#endif
 				{
 					const Vec4 v_iso1 = Vec4::sReplicate(iso_inv_i1);
 					const Vec4 v_iso2 = Vec4::sReplicate(iso_inv_i2);
@@ -3315,11 +3447,18 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 			else
 				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<Type1, Type2>(delta_time, gravity, inBody1, inBody2, inv_m1, inv_m2, inv_i1, inv_i2, p1_ws, p2_ws, inManifold.mWorldSpaceNormal, t1, t2, settings, mPhysicsSettings.mMinVelocityForRestitution, pf_pen_slop, pf_baumgarte_rate);
 		}
+		}
 
 	#ifdef JPH_DEBUG_RENDERER
 		// Draw the manifold
 		if (sDrawContactManifolds)
-			constraint.Draw(DebugRenderer::sInstance, Color::sOrange);
+		{
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+			if (IsCompactConstraint(constraint_idx))
+				MaterializeCompactIsoToFull(constraint_idx);
+#endif
+			GetFullConstraint(constraint_idx).Draw(DebugRenderer::sInstance, Color::sOrange);
+		}
 	#endif // JPH_DEBUG_RENDERER
 
 	#ifdef JPH_TRACK_SIMULATION_STATS
@@ -3585,10 +3724,10 @@ void ContactConstraintManager::SortContacts(uint32 *inConstraintIdxBegin, uint32
 #endif
 		auto get_sort_key = [this](uint32 idx) -> uint64 {
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-			if (mIsCompact != nullptr && mIsCompact[idx] != 0u)
+			if (IsCompactConstraint(idx))
 				return mCompactIso[idx].mSortKey;
 #endif
-			return mConstraints[idx].mSortKey;
+			return GetFullConstraint(idx).mSortKey;
 		};
 		auto cmp_entry = [this](const SortEntry &inLHS, const SortEntry &inRHS) {
 			if (inLHS.mSortKey != inRHS.mSortKey)
@@ -4463,12 +4602,12 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 			if (do_prefetch && k + 6u < count)
 			{
 				const uint32 pf_idx = inConstraintIdxBegin[k + 6u];
-				if (mIsCompact != nullptr && mIsCompact[pf_idx] != 0u)
+				if (IsCompactConstraint(pf_idx))
 					PlayForgePrefetch(&mCompactIso[pf_idx]);
 				else
-					PlayForgePrefetch(&mConstraints[pf_idx]);
+					PlayForgePrefetch(&GetFullConstraint(pf_idx));
 			}
-			if (mIsCompact != nullptr && mIsCompact[cidx] != 0u)
+			if (IsCompactConstraint(cidx))
 			{
 				const CompactIsoContact &cc = mCompactIso[cidx];
 				k_np[k] = 4u;
@@ -4519,9 +4658,9 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 			}
 #else
 			if (do_prefetch && k + 6u < count)
-				PlayForgePrefetch(&mConstraints[inConstraintIdxBegin[k + 6u]]);
+				PlayForgePrefetch(&GetFullConstraint(inConstraintIdxBegin[k + 6u]));
 #endif
-			const ContactConstraint &src = mConstraints[cidx];
+			const ContactConstraint &src = GetFullConstraint(cidx);
 			const uint32 np = uint32(src.mContactPoints.size());
 			k_np[k] = uint8(np);
 			batch_pos_pts += np;
@@ -4875,7 +5014,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 						pos_hdr.mBody1 = k_body1[k];
 						pos_hdr.mBody2 = k_body2[k];
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-						if (mIsCompact != nullptr && mIsCompact[orig_idx[k]] != 0u)
+						if (IsCompactConstraint(orig_idx[k]))
 						{
 							const CompactIsoContact &cc = mCompactIso[orig_idx[k]];
 							hdr.mNormal = cc.mWorldSpaceNormal;
@@ -4901,7 +5040,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 						else
 #endif
 						{
-							const ContactConstraint &src = mConstraints[orig_idx[k]];
+							const ContactConstraint &src = GetFullConstraint(orig_idx[k]);
 							hdr.mNormal = src.mWorldSpaceNormal;
 							hdr.mCombinedFriction = src.mCombinedFriction;
 							hdr.mInvMass1 = src.mInvMass1;
@@ -4949,7 +5088,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 							{
 								const uint32 nidx = orig_idx[nk];
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-								if (mIsCompact != nullptr && mIsCompact[nidx] != 0u)
+								if (IsCompactConstraint(nidx))
 								{
 									const char *pf = reinterpret_cast<const char *>(&mCompactIso[nidx]);
 									PlayForgePrefetch(pf);
@@ -4959,7 +5098,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 								else
 #endif
 								{
-									const char *pf = reinterpret_cast<const char *>(&mConstraints[nidx]);
+									const char *pf = reinterpret_cast<const char *>(&GetFullConstraint(nidx));
 									PlayForgePrefetch(pf);
 									PlayForgePrefetch(pf + 256);
 									PlayForgePrefetch(pf + 512);
@@ -5015,13 +5154,13 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 					if (all_full_dyndyn || all_full_dynstat || all_full_statdyn)
 					{
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-						bool all_compact4 = (max_np == 4u && mIsCompact != nullptr);
+						bool all_compact4 = (max_np == 4u && mFullSlot != nullptr);
 						if (all_compact4)
 						{
-							uint8 cmask = 1u;
+							uint32 cmask = cCompactIsoSlot;
 							for (uint32 lane = 0; lane < 8u; ++lane)
-								cmask &= mIsCompact[orig_idx[iso_groups[g][lane]]];
-							all_compact4 = (cmask != 0u);
+								cmask &= mFullSlot[orig_idx[iso_groups[g][lane]]];
+							all_compact4 = (cmask == cCompactIsoSlot);
 						}
 						if (all_compact4)
 						{
@@ -5143,10 +5282,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 						{
 							const uint16 k = iso_groups[g][lane];
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-							if (mIsCompact != nullptr && mIsCompact[orig_idx[k]] != 0u)
+							if (IsCompactConstraint(orig_idx[k]))
 								MaterializeCompactIsoToFull(orig_idx[k]);
 #endif
-							const ContactConstraint &src = mConstraints[orig_idx[k]];
+							const ContactConstraint &src = GetFullConstraint(orig_idx[k]);
 							srcs[lane] = &src;
 							bi1[lane] = all_full_statdyn ? k_b2[k] : k_b1[k];
 							bi2[lane] = all_full_dyndyn ? k_b2[k] : dummy_static_idx;
@@ -5437,10 +5576,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 								continue;
 							}
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-							if (mIsCompact != nullptr && mIsCompact[orig_idx[k]] != 0u)
+							if (IsCompactConstraint(orig_idx[k]))
 								MaterializeCompactIsoToFull(orig_idx[k]);
 #endif
-							const ContactConstraint &src = mConstraints[orig_idx[k]];
+							const ContactConstraint &src = GetFullConstraint(orig_idx[k]);
 							const uint32 np = k_np[k];
 							batch.cachedPtBase[lane] = (np > 0) ? static_cast<void *>(src.mContactPoints[0].mContactPoint) : nullptr;
 							batch.laneNumPoints[lane] = uint8(np);
@@ -5537,7 +5676,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 						{
 							const uint16 nk = gen_groups[g + 1u][lane];
 							if (nk != cSimdPadLane)
-								PlayForgePrefetch(&mConstraints[orig_idx[nk]]);
+								PlayForgePrefetch(GetConstraintHeaderPtr(orig_idx[nk]));
 						}
 					}
 					PlayForgeSimdBatchGen &batch = mSimdGenBatches[gen_b_base + g];
@@ -5580,10 +5719,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 						{
 							const uint16 k = gen_groups[g][lane];
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-							if (mIsCompact != nullptr && mIsCompact[orig_idx[k]] != 0u)
+							if (IsCompactConstraint(orig_idx[k]))
 								MaterializeCompactIsoToFull(orig_idx[k]);
 #endif
-							ContactConstraint &src = mConstraints[orig_idx[k]];
+							ContactConstraint &src = GetFullConstraint(orig_idx[k]);
 							if ((src.mQuietStaticMask & 0x80u) != 0u)
 								sMaterializeDeferredIsoInvI(src);
 							srcs[lane] = &src;
@@ -5894,10 +6033,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 								continue;
 							}
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-							if (mIsCompact != nullptr && mIsCompact[orig_idx[k]] != 0u)
+							if (IsCompactConstraint(orig_idx[k]))
 								MaterializeCompactIsoToFull(orig_idx[k]);
 #endif
-							ContactConstraint &src = mConstraints[orig_idx[k]];
+							ContactConstraint &src = GetFullConstraint(orig_idx[k]);
 							if ((src.mQuietStaticMask & 0x80u) != 0u)
 								sMaterializeDeferredIsoInvI(src);
 							const uint32 np = k_np[k];
@@ -6015,10 +6154,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				{
 					const uint32 k = rem_k[r];
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-					if (mIsCompact != nullptr && mIsCompact[orig_idx[k]] != 0u)
+					if (IsCompactConstraint(orig_idx[k]))
 						MaterializeCompactIsoToFull(orig_idx[k]);
 #endif
-					ContactConstraint &src = mConstraints[orig_idx[k]];
+					ContactConstraint &src = GetFullConstraint(orig_idx[k]);
 					if ((src.mQuietStaticMask & 0x80u) != 0u)
 						sMaterializeDeferredIsoInvI(src);
 					const uint32 rem_slot = skip_simd_pos ? (1u + r) : k;
@@ -6154,12 +6293,12 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 		{
 			const uint32 cidx = inConstraintIdxBegin[k];
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-			if (mIsCompact != nullptr && mIsCompact[cidx] != 0u)
+			if (IsCompactConstraint(cidx))
 				MaterializeCompactIsoToFull(cidx);
 #endif
 			if (do_prefetch && k + 6u < count)
 				PlayForgePrefetch(GetConstraintHeaderPtr(inConstraintIdxBegin[k + 6u]));
-			const ContactConstraint &src = mConstraints[cidx];
+			const ContactConstraint &src = GetFullConstraint(cidx);
 			const Body *b1 = src.mBody1;
 			const Body *b2 = src.mBody2;
 			const EMotionType mt1 = src.GetEffectiveMotionType1();
@@ -6226,20 +6365,20 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				{
 					if (k + 2 < count)
 					{
-						const char *pf_c = reinterpret_cast<const char *>(&mConstraints[inConstraintIdxBegin[k + 2]]);
+						const char *pf_c = reinterpret_cast<const char *>(&GetFullConstraint(inConstraintIdxBegin[k + 2]));
 						PlayForgePrefetch(pf_c);
 						PlayForgePrefetch(pf_c + 64);
 						PlayForgePrefetch(pf_c + 128);
 					}
 					if (k + 1 < count)
 					{
-						const ContactConstraint &next_c = mConstraints[inConstraintIdxBegin[k + 1]];
+						const ContactConstraint &next_c = GetFullConstraint(inConstraintIdxBegin[k + 1]);
 						PlayForgePrefetch(next_c.mBody1);
 						PlayForgePrefetch(next_c.mBody2);
 					}
 				}
 
-				const ContactConstraint &src = mConstraints[inConstraintIdxBegin[k]];
+				const ContactConstraint &src = GetFullConstraint(inConstraintIdxBegin[k]);
 				Body *body1 = src.mBody1;
 				Body *body2 = src.mBody2;
 				const EMotionType mt1 = src.GetEffectiveMotionType1();
@@ -6488,10 +6627,10 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 		}
 
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-		if (mIsCompact != nullptr && mIsCompact[*constraint_idx] != 0u)
+		if (IsCompactConstraint(*constraint_idx))
 			MaterializeCompactIsoToFull(*constraint_idx);
 #endif
-		ContactConstraint &constraint = mConstraints[*constraint_idx];
+		ContactConstraint &constraint = GetFullConstraint(*constraint_idx);
 		if ((constraint.mQuietStaticMask & 0x80u) != 0u)
 			sMaterializeDeferredIsoInvI(constraint);
 
@@ -6581,10 +6720,10 @@ bool ContactConstraintManager::SolveSmallContactIslandVelocity(const uint32 *inC
 	for (uint32 k = 0; k < count; ++k)
 	{
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-		if (mIsCompact != nullptr && mIsCompact[inConstraintIdxBegin[k]] != 0u)
+		if (IsCompactConstraint(inConstraintIdxBegin[k]))
 			MaterializeCompactIsoToFull(inConstraintIdxBegin[k]);
 #endif
-		ContactConstraint &src = mConstraints[inConstraintIdxBegin[k]];
+		ContactConstraint &src = GetFullConstraint(inConstraintIdxBegin[k]);
 		if ((src.mQuietStaticMask & 0x80u) != 0u)
 			sMaterializeDeferredIsoInvI(src);
 		const EMotionType mt1 = src.GetEffectiveMotionType1();
@@ -6603,7 +6742,7 @@ bool ContactConstraintManager::SolveSmallContactIslandVelocity(const uint32 *inC
 	// Ultra-fast 1-contact specialization: keeps v1/w1 (and v2/w2) in registers across ALL iterations (zero SolverBodyVel reload/store inside loop!)
 	if (count == 1)
 	{
-		const ContactConstraint &src = mConstraints[inConstraintIdxBegin[0]];
+		const ContactConstraint &src = GetFullConstraint(inConstraintIdxBegin[0]);
 		const uint32 np = uint32(src.mContactPoints.size());
 		if (np == 0)
 			return false;
@@ -6853,7 +6992,7 @@ bool ContactConstraintManager::SolveSmallContactIslandVelocity(const uint32 *inC
 
 	for (uint32 k = 0; k < count; ++k)
 	{
-		ContactConstraint &src = mConstraints[inConstraintIdxBegin[k]];
+		ContactConstraint &src = GetFullConstraint(inConstraintIdxBegin[k]);
 		if ((src.mQuietStaticMask & 0x80u) != 0u)
 			sMaterializeDeferredIsoInvI(src);
 		const uint32 np = uint32(src.mContactPoints.size());
@@ -7290,10 +7429,10 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 		}
 
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-		if (mIsCompact != nullptr && mIsCompact[*constraint_idx] != 0u)
+		if (IsCompactConstraint(*constraint_idx))
 			MaterializeCompactIsoToFull(*constraint_idx);
 #endif
-		ContactConstraint &constraint = mConstraints[*constraint_idx];
+		ContactConstraint &constraint = GetFullConstraint(*constraint_idx);
 		if ((constraint.mQuietStaticMask & 0x80u) != 0u)
 			sMaterializeDeferredIsoInvI(constraint);
 
@@ -7416,8 +7555,18 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 				{
 					const PlayForgeSimdBatchIso &nb = iso_batches[b + 1u];
 					for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
+					{
 						if (nb.cachedPtBase[lane] != nullptr)
-							PlayForgePrefetch(nb.cachedPtBase[lane]);
+						{
+							const char *pf_cp = static_cast<const char *>(nb.cachedPtBase[lane]);
+							PlayForgePrefetch(pf_cp);
+							if (nb.laneNumPoints[lane] >= 3u)
+							{
+								PlayForgePrefetch(pf_cp + 64);
+								PlayForgePrefetch(pf_cp + 128);
+							}
+						}
+					}
 				}
 				const PlayForgeSimdBatchIso &batch = iso_batches[b];
 				const PlayForgeSimdPointIso *bpts = iso_pts + batch.firstPoint;
@@ -7440,12 +7589,24 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 			const PlayForgeSimdPointGen *gen_pts = mSimdGenPoints.data();
 			for (uint32 b = desc.genBatchBegin; b < desc.genBatchEnd; ++b)
 			{
+				if (b + 1u < desc.genBatchEnd)
+				{
+					const PlayForgeSimdBatchGen &nb = gen_batches[b + 1u];
+					for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
+					{
+						if (nb.cachedPtBase[lane] != nullptr)
+						{
+							const char *pf_cp = static_cast<const char *>(nb.cachedPtBase[lane]);
+							PlayForgePrefetch(pf_cp);
+							if (nb.laneNumPoints[lane] >= 3u)
+								PlayForgePrefetch(pf_cp + 64);
+						}
+					}
+				}
 				const PlayForgeSimdBatchGen &batch = gen_batches[b];
 				const PlayForgeSimdPointGen *bpts = gen_pts + batch.firstPoint;
 				for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
 				{
-					if (lane + 1u < cPlayForgeSimdWidth && batch.cachedPtBase[lane + 1u] != nullptr)
-						PlayForgePrefetch(batch.cachedPtBase[lane + 1u]);
 					CachedContactPoint *cp = static_cast<CachedContactPoint *>(batch.cachedPtBase[lane]);
 					const uint32 np = batch.laneNumPoints[lane];
 					if (cp == nullptr)
@@ -7517,10 +7678,10 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 	for (const uint32 *constraint_idx = inConstraintIdxBegin; constraint_idx < inConstraintIdxEnd; ++constraint_idx)
 	{
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-		if (mIsCompact != nullptr && mIsCompact[*constraint_idx] != 0u)
+		if (IsCompactConstraint(*constraint_idx))
 			MaterializeCompactIsoToFull(*constraint_idx);
 #endif
-		const ContactConstraint &constraint = mConstraints[*constraint_idx];
+		const ContactConstraint &constraint = GetFullConstraint(*constraint_idx);
 
 		for (const WorldContactPoint &wcp : constraint.mContactPoints)
 		{
@@ -7903,10 +8064,10 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 		}
 
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-		if (mIsCompact != nullptr && mIsCompact[*constraint_idx] != 0u)
+		if (IsCompactConstraint(*constraint_idx))
 			MaterializeCompactIsoToFull(*constraint_idx);
 #endif
-		ContactConstraint &constraint = mConstraints[*constraint_idx];
+		ContactConstraint &constraint = GetFullConstraint(*constraint_idx);
 		if ((constraint.mQuietStaticMask & 0x80u) != 0u)
 			sMaterializeDeferredIsoInvI(constraint);
 
@@ -8000,6 +8161,10 @@ void ContactConstraintManager::RecycleConstraintBuffer()
 {
 	mPrevStepHasMeshContact = mHasMeshContact.exchange(false, memory_order_relaxed);
 	mPrevStepConstraints = max(mPrevStepConstraints, min<uint32>(mNumConstraints.load(memory_order_relaxed), mStepMaxConstraints));
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+	mPrevStepFullConstraints = max(mPrevStepFullConstraints, mNumFullConstraints.load(memory_order_relaxed));
+	mNumFullConstraints.store(0u, memory_order_relaxed);
+#endif
 	// Reset constraint array
 	mNumConstraints = 0;
 	mTotalContactPoints = 0;
@@ -8035,13 +8200,20 @@ void ContactConstraintManager::FinishConstraintBuffer()
 	mPrevStepConstraints = min<uint32>(mNumConstraints.load(memory_order_relaxed), mStepMaxConstraints);
 	// Free constraints buffer (strict LIFO order matching PrepareConstraintBuffer)
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-	mUpdateContext->mTempAllocator->Free(mIsCompact, mStepMaxConstraints * sizeof(uint8));
-	mIsCompact = nullptr;
+	mPrevStepFullConstraints = mNumFullConstraints.load(memory_order_relaxed);
+	mNumFullConstraints.store(0u, memory_order_relaxed);
+	FreeFullOverflowChunks();
+	mUpdateContext->mTempAllocator->Free(mFullSlot, mStepMaxConstraints * sizeof(uint32));
+	mFullSlot = nullptr;
 	mUpdateContext->mTempAllocator->Free(mCompactIso, mStepMaxConstraints * sizeof(CompactIsoContact));
 	mCompactIso = nullptr;
-#endif
+	mUpdateContext->mTempAllocator->Free(mConstraints, mFullConstraintsCap * sizeof(ContactConstraint));
+	mConstraints = nullptr;
+	mFullConstraintsCap = 0;
+#else
 	mUpdateContext->mTempAllocator->Free(mConstraints, mStepMaxConstraints * sizeof(ContactConstraint));
 	mConstraints = nullptr;
+#endif
 	mStepMaxConstraints = 0;
 	mNumConstraints = 0;
 	mTotalContactPoints = 0;

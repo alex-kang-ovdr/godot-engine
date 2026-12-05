@@ -246,7 +246,7 @@ public:
 			return;
 		}
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-		if (mIsCompact != nullptr && mIsCompact[inConstraintIdx] != 0u)
+		if (IsCompactConstraint(inConstraintIdx))
 		{
 			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
 			outBody1 = cc.mBody1;
@@ -254,7 +254,7 @@ public:
 			return;
 		}
 #endif
-		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
+		const ContactConstraint &constraint = GetFullConstraint(inConstraintIdx);
 		outBody1 = constraint.mBody1;
 		outBody2 = constraint.mBody2;
 	}
@@ -263,7 +263,7 @@ public:
 	inline void					GetAffectedBodiesWithQuietMask(uint32 inConstraintIdx, const Body *&outBody1, const Body *&outBody2, uint8 &outQuietMask) const
 	{
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-		if (mIsCompact != nullptr && mIsCompact[inConstraintIdx] != 0u)
+		if (IsCompactConstraint(inConstraintIdx))
 		{
 			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
 			outBody1 = cc.mBody1;
@@ -272,27 +272,27 @@ public:
 			return;
 		}
 #endif
-		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
+		const ContactConstraint &constraint = GetFullConstraint(inConstraintIdx);
 		outBody1 = constraint.mBody1;
 		outBody2 = constraint.mBody2;
 		outQuietMask = constraint.mQuietStaticMask;
 	}
 
-	/// PlayForge v7-19/v7-22: Single-cache-line header address for software prefetching during fused Sort+Split
+	/// PlayForge v7-19/v7-22/v7-23: Single-cache-line header address for software prefetching during fused Sort+Split
 	inline const void *			GetConstraintHeaderPtr(uint32 inConstraintIdx) const
 	{
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-		if (mIsCompact != nullptr && mIsCompact[inConstraintIdx] != 0u)
+		if (IsCompactConstraint(inConstraintIdx))
 			return &mCompactIso[inConstraintIdx];
 #endif
-		return &mConstraints[inConstraintIdx];
+		return &GetFullConstraint(inConstraintIdx);
 	}
 
-	/// PlayForge v7-19/v7-22: Single-cache-line read of sort key, affected bodies, and quiet-static mask for fused Sort+Split
+	/// PlayForge v7-19/v7-22/v7-23: Single-cache-line read of sort key, affected bodies, and quiet-static mask for fused Sort+Split
 	inline void					GetSortKeyAndAffectedBodies(uint32 inConstraintIdx, uint64 &outSortKey, const Body *&outBody1, const Body *&outBody2, uint8 &outQuietMask) const
 	{
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-		if (mIsCompact != nullptr && mIsCompact[inConstraintIdx] != 0u)
+		if (IsCompactConstraint(inConstraintIdx))
 		{
 			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
 			outSortKey = cc.mSortKey;
@@ -302,7 +302,7 @@ public:
 			return;
 		}
 #endif
-		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
+		const ContactConstraint &constraint = GetFullConstraint(inConstraintIdx);
 		outSortKey = constraint.mSortKey;
 		outBody1 = constraint.mBody1;
 		outBody2 = constraint.mBody2;
@@ -894,9 +894,45 @@ private:
 	/// The constraints that were added this frame
 	ContactConstraint *			mConstraints = nullptr;
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+	// PlayForge v7-23: Zero-double-allocation split pool — 4pt isotropic contacts live ONLY in 320B mCompactIso;
+	// non-compact contacts allocate compactly from demand-sized mConstraints (plus lock-free rare overflow chunks).
+	static constexpr uint32		cCompactIsoSlot = 0xFFFFFFFFu;
+	static constexpr uint32		cFullOverflowChunkShift = 12u;
+	static constexpr uint32		cFullOverflowChunkSize = 1u << cFullOverflowChunkShift; // 4096 slots (~3.9 MB)
+	static constexpr uint32		cMaxFullOverflowChunks = 64u;                           // up to 262,144 overflow slots
+
 	CompactIsoContact *			mCompactIso = nullptr;
-	mutable uint8 *				mIsCompact = nullptr;
+	mutable uint32 *			mFullSlot = nullptr;
+	uint32						mFullConstraintsCap = 0;
+	uint32						mPrevStepFullConstraints = 0;
+	mutable atomic<uint32>		mNumFullConstraints { 0 };
+	mutable atomic<ContactConstraint *> mFullOverflowChunks[cMaxFullOverflowChunks] = {};
+	mutable atomic<uint32>		mFullOverflowLock { 0 };
+
+	JPH_INLINE bool				IsCompactConstraint(uint32 inIdx) const
+	{
+		return mFullSlot != nullptr && mFullSlot[inIdx] == cCompactIsoSlot;
+	}
+
+	JPH_INLINE ContactConstraint &GetFullConstraintBySlot(uint32 inSlot) const
+	{
+		if (inSlot < mFullConstraintsCap)
+			return mConstraints[inSlot];
+		const uint32 ov = inSlot - mFullConstraintsCap;
+		ContactConstraint *chunk = mFullOverflowChunks[ov >> cFullOverflowChunkShift].load(memory_order_acquire);
+		return chunk[ov & (cFullOverflowChunkSize - 1u)];
+	}
+
+	JPH_INLINE ContactConstraint &GetFullConstraint(uint32 inIdx) const
+	{
+		return GetFullConstraintBySlot(mFullSlot[inIdx]);
+	}
+
+	uint32						AllocateFullConstraintSlot() const;
+	void						FreeFullOverflowChunks();
 	void						MaterializeCompactIsoToFull(uint32 inIdx) const;
+#else
+	JPH_INLINE ContactConstraint &GetFullConstraint(uint32 inIdx) const { return mConstraints[inIdx]; }
 #endif
 	uint32						mMaxConstraints = 0;
 	uint32						mStepMaxConstraints = 0;

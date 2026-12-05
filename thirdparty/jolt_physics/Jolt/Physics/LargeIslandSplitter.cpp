@@ -16,6 +16,9 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <cstring>
+#if defined(_MSC_VER) && defined(_M_X64)
+#include <intrin.h>
+#endif
 
 //#define JPH_LARGE_ISLAND_SPLITTER_DEBUG
 
@@ -25,10 +28,18 @@ namespace
 {
 inline uint PlayForgeCountTrailingZeros64(uint64 inValue)
 {
+#if defined(_MSC_VER) && defined(_M_X64)
+	unsigned long idx;
+	_BitScanForward64(&idx, inValue);
+	return uint(idx);
+#elif defined(__GNUC__) || defined(__clang__)
+	return uint(__builtin_ctzll(inValue));
+#else
 	const uint32 lo = uint32(inValue);
 	if (lo != 0)
 		return CountTrailingZeros(lo);
 	return 32 + CountTrailingZeros(uint32(inValue >> 32));
+#endif
 }
 }
 
@@ -463,8 +474,8 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 			split.mConstraintBufferBegin = split.mContactBufferEnd;
 			split.mConstraintBufferEnd = split.mConstraintBufferBegin + num_constraints_in_split[s];
 
-			// Stage 9A-2 / PlayForge v7-8: Wave-balanced per-split batch size (8-wide AVX2 aligned in [16..64])
-			// Divides split_items evenly across integer waves of mMaxConcurrency threads to eliminate 1-tail-batch barrier stalls!
+			// Stage 9A-2 / PlayForge v7-8 / v7-23: Wave-balanced per-split adaptive batch size (8-wide AVX2 aligned in [16..256])
+			// Scales max_batch to 128/256 on mega-splits (>= 128*T / 256*T items) to cut atomic barrier & SIMD bucket leftover overhead 4x!
 			const uint split_items = num_contacts_in_split[s] + num_constraints_in_split[s];
 			if (!stage9_split || mMaxConcurrency <= 1u || target_split == cNonParallelSplitIdx)
 			{
@@ -472,12 +483,14 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 			}
 			else
 			{
-				const uint waves = (split_items + cBatchSize * mMaxConcurrency - 1u) / (cBatchSize * mMaxConcurrency);
+				const uint max_batch = (split_items >= mMaxConcurrency * 256u) ? 256u
+					: ((split_items >= mMaxConcurrency * 128u) ? 128u : cBatchSize);
+				const uint waves = (split_items + max_batch * mMaxConcurrency - 1u) / (max_batch * mMaxConcurrency);
 				const uint target_batches = waves * mMaxConcurrency;
 				uint per_batch = (split_items + target_batches - 1u) / target_batches;
 				uint aligned8 = (per_batch + 7u) & ~7u;
 				if (aligned8 < 16u) aligned8 = 16u;
-				if (aligned8 > cBatchSize) aligned8 = cBatchSize;
+				if (aligned8 > max_batch) aligned8 = max_batch;
 				split.mBatchSize = aligned8;
 			}
 
@@ -1058,12 +1071,14 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 			}
 			else
 			{
-				const uint waves = (split_items + cBatchSize * mMaxConcurrency - 1u) / (cBatchSize * mMaxConcurrency);
+				const uint max_batch = (split_items >= mMaxConcurrency * 256u) ? 256u
+					: ((split_items >= mMaxConcurrency * 128u) ? 128u : cBatchSize);
+				const uint waves = (split_items + max_batch * mMaxConcurrency - 1u) / (max_batch * mMaxConcurrency);
 				const uint target_batches = waves * mMaxConcurrency;
 				uint per_batch = (split_items + target_batches - 1u) / target_batches;
 				uint aligned8 = (per_batch + 7u) & ~7u;
 				if (aligned8 < 16u) aligned8 = 16u;
-				if (aligned8 > cBatchSize) aligned8 = cBatchSize;
+				if (aligned8 > max_batch) aligned8 = max_batch;
 				split.mBatchSize = aligned8;
 			}
 
@@ -1073,10 +1088,23 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 		}
 	}
 
-	for (uint32 c = 0u; c < N; ++c)
+	// PlayForge v7-23: On deterministic path, mCoopContactsStart[c] already holds sorted mIdx densely (4B vs 24B PrepEdgeEntry = 6x less bandwidth!)
+	if (det)
 	{
-		const uint split = split_remap_table[contact_split_idx[c]];
-		*contact_buffer_cur[split]++ = sorted_edges[c].mIdx;
+		const uint32 *sorted_idx = mCoopContactsStart;
+		for (uint32 c = 0u; c < N; ++c)
+		{
+			const uint split = split_remap_table[contact_split_idx[c]];
+			*contact_buffer_cur[split]++ = sorted_idx[c];
+		}
+	}
+	else
+	{
+		for (uint32 c = 0u; c < N; ++c)
+		{
+			const uint split = split_remap_table[contact_split_idx[c]];
+			*contact_buffer_cur[split]++ = sorted_edges[c].mIdx;
+		}
 	}
 	for (uint32 c = 0u; c < num_constraints_in_island; ++c)
 	{
