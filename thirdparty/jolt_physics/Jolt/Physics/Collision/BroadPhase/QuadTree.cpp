@@ -1675,7 +1675,7 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 	JPH_ASSERT(&root_node == &GetCurrentRoot());
 }
 
-void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector) const
+void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, bool inAllNoGroupFilter) const
 {
 	JPH_PROFILE_FUNCTION();
 
@@ -1716,7 +1716,35 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 		const Vec4 b1_maxy = bounds1.mMax.SplatY();
 		const Vec4 b1_maxz = bounds1.mMax.SplatZ();
 
-		// PlayForge v6 / v7-21: Internal-node-only stack + dual cache-line Node prefetch (+0,+64) + batched leaf Body prefetch
+		// PlayForge v6 / v7-21 / v7-25: Internal-node-only stack + dual cache-line Node prefetch (+0,+64)
+		// + cross-node 32-leaf Body prefetch buffer (hides full L3 latency before exact AABB check + skips CollisionGroup when inAllNoGroupFilter!)
+		BodyID pending_leaves[32];
+		int num_pending = 0;
+		auto flush_pending = [&]() {
+			if (inAllNoGroupFilter)
+			{
+				for (int l = 0; l < num_pending; ++l)
+				{
+					const BodyID b2_id = pending_leaves[l];
+					const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
+					if (bounds1.Overlaps(body2.GetWorldSpaceBounds()))
+						ioPairCollector.AddHit({ b1_id, b2_id });
+				}
+			}
+			else
+			{
+				for (int l = 0; l < num_pending; ++l)
+				{
+					const BodyID b2_id = pending_leaves[l];
+					const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
+					if (bounds1.Overlaps(body2.GetWorldSpaceBounds())
+						&& body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup()))
+						ioPairCollector.AddHit({ b1_id, b2_id });
+				}
+			}
+			num_pending = 0;
+		};
+
 		node_stack[0] = root_id;
 		int top = 0;
 		do
@@ -1752,8 +1780,9 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 					node_stack = node_stack_array.data();
 				}
 
-				BodyID leaf_ids[4];
-				int num_leaves = 0;
+				if (num_pending >= 28)
+					flush_pending();
+
 				do
 				{
 					const uint32 c = CountTrailingZeros(mask);
@@ -1766,7 +1795,7 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 						if (b1_id < b2_id)
 						{
 							PlayForgePrefetch(bodies_ptr[b2_id.GetIndex()]);
-							leaf_ids[num_leaves++] = b2_id;
+							pending_leaves[num_pending++] = b2_id;
 						}
 					}
 					else if (child_id.IsValid())
@@ -1775,18 +1804,12 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 					}
 				}
 				while (mask != 0u);
-
-				for (int l = 0; l < num_leaves; ++l)
-				{
-					const BodyID b2_id = leaf_ids[l];
-					const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
-					if (bounds1.Overlaps(body2.GetWorldSpaceBounds())
-						&& body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup()))
-						ioPairCollector.AddHit({ b1_id, b2_id });
-				}
 			}
 		}
 		while (top >= 0);
+
+		if (num_pending > 0)
+			flush_pending();
 	}
 }
 

@@ -1009,6 +1009,10 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 	uint32 num_iso_bodies = 0;
 	uint32 num_gen_bodies = 0;
 	bool any_pos_override = false;
+	bool any_step_override = false;
+	bool any_trans_dof_lock = false;
+	mAnyStepOverride = true;
+	mAnyTransDofLock = true;
 	if (inAllowSolverBodies && (stage8_flags & 1) != 0)
 	{
 		const uint32 num_active = inBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
@@ -1034,8 +1038,17 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 				const MotionProperties *mp = b->GetMotionPropertiesUnchecked();
 				sb_out[i].mLinearVelocity = mp->mLinearVelocity;
 				sb_out[i].mAngularVelocity = mp->mAngularVelocity;
-				if (mp->GetNumPositionStepsOverride() != 0)
+				const uint8 pos_ovr = mp->GetNumPositionStepsOverride();
+				if (pos_ovr != 0u)
+				{
 					any_pos_override = true;
+					any_step_override = true;
+				}
+				if (mp->GetNumVelocityStepsOverride() != 0u)
+					any_step_override = true;
+				const uint8 allowed_dofs = uint8(mp->GetAllowedDOFs());
+				if ((allowed_dofs & 0x07u) != 0x07u)
+					any_trans_dof_lock = true;
 				float iso_inv_i = 0.0f;
 				float max_inv_i = 0.0f;
 				if (b->IsDynamic())
@@ -1045,7 +1058,7 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 					const float iy = diag.GetY();
 					const float iz = diag.GetZ();
 					max_inv_i = max(ix, max(iy, iz));
-					if (want_iso && (uint8(mp->GetAllowedDOFs()) & 0x38u) == 0x38u)
+					if (want_iso && (allowed_dofs & 0x38u) == 0x38u)
 					{
 						const float tol = 1.0e-5f * ix;
 						if (ix > 0.0f && fabsf(ix - iy) <= tol && fabsf(ix - iz) <= tol)
@@ -1067,6 +1080,8 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 
 			mSolverBodyCount = num_active;
 			mUseSolverBodies = true;
+			mAnyStepOverride = any_step_override;
+			mAnyTransDofLock = any_trans_dof_lock;
 			mSkipPosPack = !any_pos_override && !HasMeshContact() && ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0);
 		}
 	}
@@ -1295,7 +1310,7 @@ void ContactConstraintManager::MaterializeCompactIsoToFull(uint32 inIdx) const
 	dst.mInvInertiaScale1 = 1.0f;
 	dst.mInvMass2 = cc.mInvMass2;
 	dst.mInvInertiaScale2 = 1.0f;
-	dst.mQuietStaticMask = cc.mQuietStaticMask;
+	dst.mQuietStaticMask = cc.mQuietStaticMask & 0x03u;
 
 	const EMotionType mt1 = cc.GetEffectiveMotionType1();
 	const EMotionType mt2 = cc.GetEffectiveMotionType2();
@@ -2384,6 +2399,10 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 							cc.mInvMass2 = eff_inv_m2;
 							cc.mNumPoints = 4u;
 							cc.mQuietStaticMask = uint8((quiet1 ? 1u : 0u) | (quiet2 ? 2u : 0u));
+							const uint32 act1_c = (emt1 == EMotionType::Dynamic) ? body1->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+							const uint32 act2_c = (emt2 == EMotionType::Dynamic) ? body2->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+							const uint8 pt_c = (emt1 == EMotionType::Dynamic) ? ((emt2 == EMotionType::Dynamic) ? 0u : 1u) : 2u;
+							cc.SetPackedActiveIndices(act1_c, act2_c, pt_c);
 
 							const CachedContactPoint *cpts = output_cm->mContactPoints;
 							cc.lambdaN[0]  = cpts[0].mNonPenetrationLambda; cc.lambdaN[1]  = cpts[1].mNonPenetrationLambda;
@@ -2491,9 +2510,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 							emit_compact4(t2x, t2y, t2z, cc.r1xT2_x, cc.r1xT2_y, cc.r1xT2_z, cc.r2xT2_x, cc.r2xT2_y, cc.r2xT2_z, cc.effMassF2);
 
 							mFullSlot[constraint_idx] = cCompactIsoSlot;
-							mUpdateContext->mIslandBuilder->LinkContact(constraint_idx,
-								quiet1 ? Body::cInactiveIndex : body1->GetIndexInActiveBodiesInternal(),
-								quiet2 ? Body::cInactiveIndex : body2->GetIndexInActiveBodiesInternal());
+							mUpdateContext->mIslandBuilder->LinkContact(constraint_idx, act1_c, act2_c);
 							wrote_compact = true;
 						}
 					}
@@ -3040,6 +3057,10 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 			cc.mNumPoints = 4u;
 			cc.mQuietStaticMask = uint8(((Type1 == EMotionType::Static && inBody1.IsDynamic()) ? 1u : 0u)
 				| ((Type2 == EMotionType::Static && inBody2.IsDynamic()) ? 2u : 0u));
+			const uint32 act1_add = (Type1 == EMotionType::Dynamic) ? inBody1.GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+			const uint32 act2_add = (Type2 == EMotionType::Dynamic) ? inBody2.GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+			const uint8 pt_add = (Type1 == EMotionType::Dynamic) ? ((Type2 == EMotionType::Dynamic) ? 0u : 1u) : 2u;
+			cc.SetPackedActiveIndices(act1_add, act2_add, pt_add);
 
 			const float max_dist_sq = mPhysicsSettings.mContactPointPreserveLambdaMaxDistSq;
 			for (int i = 0; i < 4; ++i)
@@ -4625,6 +4646,55 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				const CompactIsoContact &cc = mCompactIso[cidx];
 				k_np[k] = 4u;
 				batch_pos_pts += 4u;
+				k_has_f[k] = 1u;
+				// PlayForge v7-25: Zero-Body*-dereference Pass 1 on CompactIsoContact when DummyCallback + skip_pos + no DOF lock!
+				constexpr bool cIsDummyCb = std::is_same_v<MotionPropertiesCallback, DummyCalculateSolverSteps>;
+				if (cIsDummyCb && mSkipPosPack && !mAnyTransDofLock && allow_iso)
+				{
+					const uint8 pair_type = cc.GetPackedPairType();
+					uint32 b1_idx = cc.GetPackedActIdx1();
+					uint32 b2_idx = cc.GetPackedActIdx2();
+					if ((pair_type == 0u || pair_type == 1u) && b1_idx == Body::cInactiveIndex)
+					{
+						b1_idx = cc.mBody1->GetIndexInActiveBodiesInternal();
+						if (b1_idx == Body::cInactiveIndex)
+						{
+							any_inactive_simd = true;
+							rem_k[n_rem++] = uint16(k);
+							k_body1[k] = cc.mBody1;
+							k_body2[k] = cc.mBody2;
+							k_pair_type[k] = pair_type;
+							k_b1[k] = b1_idx;
+							k_b2[k] = b2_idx;
+							continue;
+						}
+					}
+					if ((pair_type == 0u || pair_type == 2u) && b2_idx == Body::cInactiveIndex)
+					{
+						b2_idx = cc.mBody2->GetIndexInActiveBodiesInternal();
+						if (b2_idx == Body::cInactiveIndex)
+						{
+							any_inactive_simd = true;
+							rem_k[n_rem++] = uint16(k);
+							k_body1[k] = cc.mBody1;
+							k_body2[k] = cc.mBody2;
+							k_pair_type[k] = pair_type;
+							k_b1[k] = b1_idx;
+							k_b2[k] = b2_idx;
+							continue;
+						}
+					}
+					k_body1[k] = cc.mBody1;
+					k_body2[k] = cc.mBody2;
+					k_pair_type[k] = pair_type;
+					k_b1[k] = b1_idx;
+					k_b2[k] = b2_idx;
+					if (pair_type == 0u) iso_dd4[n_iso_dd4++] = uint16(k);
+					else if (pair_type == 1u) iso_ds4[n_iso_ds4++] = uint16(k);
+					else iso_sd4[n_iso_sd4++] = uint16(k);
+					continue;
+				}
+
 				Body *b1 = cc.mBody1;
 				Body *b2 = cc.mBody2;
 				k_body1[k] = b1;
@@ -4637,7 +4707,6 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				k_mp2[k] = mp2;
 				const uint8 pair_type = (mt1 == EMotionType::Dynamic) ? ((mt2 == EMotionType::Dynamic) ? 0u : 1u) : 2u;
 				k_pair_type[k] = pair_type;
-				k_has_f[k] = 1u;
 				bool simd_ok = true;
 				if ((mp1 != nullptr && (uint8(mp1->GetAllowedDOFs()) & 0x07u) != 0x07u)
 					|| (mp2 != nullptr && (uint8(mp2->GetAllowedDOFs()) & 0x07u) != 0x07u))
@@ -4993,12 +5062,19 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				// Skip all count * 112B dead header writes (only write slot 0 for cFlagHasSimdBatch + n_rem remainder slots).
 				if (skip_simd_pos)
 				{
-					for (uint32 k = 0; k < count; ++k)
+					if constexpr (std::is_same_v<MotionPropertiesCallback, DummyCalculateSolverSteps>)
 					{
-						orig_idx[k] = inConstraintIdxBegin[k];
-						const uint8 pair_type = k_pair_type[k];
-						if (pair_type == 0 || pair_type == 1 || pair_type == 3) ioCallback(k_mp1[k]);
-						if (pair_type == 0 || pair_type == 2 || pair_type == 4) ioCallback(k_mp2[k]);
+						memcpy(orig_idx, inConstraintIdxBegin, count * sizeof(uint32));
+					}
+					else
+					{
+						for (uint32 k = 0; k < count; ++k)
+						{
+							orig_idx[k] = inConstraintIdxBegin[k];
+							const uint8 pair_type = k_pair_type[k];
+							if (pair_type == 0 || pair_type == 1 || pair_type == 3) ioCallback(k_mp1[k]);
+							if (pair_type == 0 || pair_type == 2 || pair_type == 4) ioCallback(k_mp2[k]);
+						}
 					}
 					hdr_out[0].mFlags = 0;
 					pos_hdr_out[0].mBody1 = k_body1[0];
@@ -5105,7 +5181,9 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 								{
 									const char *pf = reinterpret_cast<const char *>(&mCompactIso[nidx]);
 									PlayForgePrefetch(pf);
+									PlayForgePrefetch(pf + 64);
 									PlayForgePrefetch(pf + 128);
+									PlayForgePrefetch(pf + 192);
 									PlayForgePrefetch(pf + 256);
 								}
 								else

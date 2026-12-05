@@ -268,7 +268,7 @@ public:
 			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
 			outBody1 = cc.mBody1;
 			outBody2 = cc.mBody2;
-			outQuietMask = cc.mQuietStaticMask;
+			outQuietMask = cc.mQuietStaticMask & 0x03u;
 			return;
 		}
 #endif
@@ -298,7 +298,7 @@ public:
 			outSortKey = cc.mSortKey;
 			outBody1 = cc.mBody1;
 			outBody2 = cc.mBody2;
-			outQuietMask = cc.mQuietStaticMask;
+			outQuietMask = cc.mQuietStaticMask & 0x03u;
 			return;
 		}
 #endif
@@ -307,6 +307,30 @@ public:
 		outBody1 = constraint.mBody1;
 		outBody2 = constraint.mBody2;
 		outQuietMask = constraint.mQuietStaticMask;
+	}
+
+	/// PlayForge v7-25: Zero-Body*-dereference Cache-Line-0 read of sort key and active indices for RunCoopPrep Phase 1
+	inline bool					HasStepOverride() const { return mAnyStepOverride; }
+	inline bool					TryGetCompactSortKeyAndActiveIndices(uint32 inConstraintIdx, uint64 &outSortKey, uint32 &outAct1, uint32 &outAct2) const
+	{
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+		if (IsCompactConstraint(inConstraintIdx))
+		{
+			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
+			const uint8 pt = cc.GetPackedPairType();
+			uint32 a1 = cc.GetPackedActIdx1();
+			uint32 a2 = cc.GetPackedActIdx2();
+			if ((pt == 0u || pt == 1u) && a1 == Body::cInactiveIndex)
+				a1 = cc.mBody1->GetIndexInActiveBodiesInternal();
+			if ((pt == 0u || pt == 2u) && a2 == Body::cInactiveIndex)
+				a2 = cc.mBody2->GetIndexInActiveBodiesInternal();
+			outSortKey = cc.mSortKey;
+			outAct1 = a1;
+			outAct2 = a2;
+			return true;
+		}
+#endif
+		return false;
 	}
 
 	/// PlayForge v7-19/v7-22: Exact deterministic tie-breaker matching ContactConstraintManager::SortContacts
@@ -691,9 +715,9 @@ private:
 		float					mInvMass1;
 		float					mInvMass2;
 		uint8					mNumPoints;
-		uint8					mQuietStaticMask;
-		uint16					mPad16;
-		uint32					mPad32;
+		uint8					mQuietStaticMask; // bits 0..1: quiet1/2, bits 2..3: pair_type (0=DynDyn, 1=DynStat, 2=StatDyn)
+		uint16					mActIdx1Lo;       // PlayForge v7-25: 24-bit packed active body index 1 (lo16)
+		uint32					mActIdx2AndHi1;   // PlayForge v7-25: bits 0..23 = act2 (0xFFFFFF=inactive), bits 24..31 = act1[16..23]
 		// Cache lines 1..4 (256B): 4-point SoA FP32 state + FP16 lever arms
 		float					effMassN[4];
 		float					biasN[4];
@@ -708,6 +732,27 @@ private:
 		uint16					r2xT1_x[4], r2xT1_y[4], r2xT1_z[4];
 		uint16					r1xT2_x[4], r1xT2_y[4], r1xT2_z[4];
 		uint16					r2xT2_x[4], r2xT2_y[4], r2xT2_z[4];
+
+		static constexpr uint32	cCompactInactive24 = 0x00FFFFFFu;
+		JPH_INLINE void			SetPackedActiveIndices(uint32 inAct1, uint32 inAct2, uint8 inPairType)
+		{
+			const uint32 a1 = (inAct1 < cCompactInactive24) ? inAct1 : cCompactInactive24;
+			const uint32 a2 = (inAct2 < cCompactInactive24) ? inAct2 : cCompactInactive24;
+			mQuietStaticMask = uint8((mQuietStaticMask & 0x03u) | ((inPairType & 0x03u) << 2));
+			mActIdx1Lo = uint16(a1 & 0xFFFFu);
+			mActIdx2AndHi1 = a2 | ((a1 & 0x00FF0000u) << 8);
+		}
+		JPH_INLINE uint32		GetPackedActIdx1() const
+		{
+			const uint32 a1 = uint32(mActIdx1Lo) | ((mActIdx2AndHi1 >> 8) & 0x00FF0000u);
+			return (a1 == cCompactInactive24) ? Body::cInactiveIndex : a1;
+		}
+		JPH_INLINE uint32		GetPackedActIdx2() const
+		{
+			const uint32 a2 = mActIdx2AndHi1 & 0x00FFFFFFu;
+			return (a2 == cCompactInactive24) ? Body::cInactiveIndex : a2;
+		}
+		JPH_INLINE uint8		GetPackedPairType() const { return uint8((mQuietStaticMask >> 2) & 0x03u); }
 
 		inline EMotionType		GetEffectiveMotionType1() const { return (mQuietStaticMask & 1u) != 0 ? EMotionType::Static : mBody1->GetMotionType(); }
 		inline EMotionType		GetEffectiveMotionType2() const { return (mQuietStaticMask & 2u) != 0 ? EMotionType::Static : mBody2->GetMotionType(); }
@@ -960,6 +1005,8 @@ private:
 	bool						mUseSolverBodies = false;
 	bool						mSkipPosPack = false;
 	bool						mStepHasCCDBodies = false;
+	bool						mAnyStepOverride = true;
+	bool						mAnyTransDofLock = true;
 
 	void						ReleaseSolverBuffers();
 
