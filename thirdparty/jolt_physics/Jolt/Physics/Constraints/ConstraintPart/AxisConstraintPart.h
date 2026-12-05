@@ -135,6 +135,52 @@ class AxisConstraintPart
 		return inv_effective_mass;
 	}
 
+	/// Stage 8C-2: Isotropic scalar-invI constraint property calculation (zero Mat44 Multiply3x3, zero GetInverseInertiaForRotation)
+	template <EMotionType Type1, EMotionType Type2>
+	JPH_INLINE void				TemplatedCalculateConstraintPropertiesIso(float inInvMass1, float inIsoInvI1, Vec3Arg inR1PlusU, float inInvMass2, float inIsoInvI2, Vec3Arg inR2, Vec3Arg inWorldSpaceAxis, float inBias = 0.0f)
+	{
+		JPH_ASSERT(inWorldSpaceAxis.IsNormalized(1.0e-5f));
+
+		float inv_effective_mass;
+		if constexpr (Type1 != EMotionType::Static)
+		{
+			Vec3 r1_plus_u_x_axis = inR1PlusU.Cross(inWorldSpaceAxis);
+			r1_plus_u_x_axis.StoreFloat3(&mR1PlusUxAxis);
+			if constexpr (Type1 == EMotionType::Dynamic)
+			{
+				(r1_plus_u_x_axis * inIsoInvI1).StoreFloat3(&mInvI1_R1PlusUxAxis);
+				inv_effective_mass = inInvMass1 + inIsoInvI1 * r1_plus_u_x_axis.LengthSq();
+			}
+			else
+			{
+				inv_effective_mass = 0.0f;
+			}
+		}
+		else
+		{
+			inv_effective_mass = 0.0f;
+		}
+
+		if constexpr (Type2 != EMotionType::Static)
+		{
+			Vec3 r2_x_axis = inR2.Cross(inWorldSpaceAxis);
+			r2_x_axis.StoreFloat3(&mR2xAxis);
+			if constexpr (Type2 == EMotionType::Dynamic)
+			{
+				(r2_x_axis * inIsoInvI2).StoreFloat3(&mInvI2_R2xAxis);
+				inv_effective_mass += inInvMass2 + inIsoInvI2 * r2_x_axis.LengthSq();
+			}
+		}
+
+		if (inv_effective_mass == 0.0f)
+			Deactivate();
+		else
+		{
+			mEffectiveMass = 1.0f / inv_effective_mass;
+			mSpringPart.CalculateSpringPropertiesWithBias(inBias);
+		}
+	}
+
 	/// Internal helper function to calculate the inverse effective mass
 	JPH_INLINE float			CalculateInverseEffectiveMass(const Body &inBody1, Vec3Arg inR1PlusU, const Body &inBody2, Vec3Arg inR2, Vec3Arg inWorldSpaceAxis)
 	{

@@ -2,6 +2,7 @@
 
 #include <fw.h>
 
+#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -10,6 +11,7 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#endif
 
 #ifdef min
 #undef min
@@ -377,12 +379,14 @@ const char* pbBullet276World::getName(void) const
 
 int pbBullet276World::getMemory(void) const
 {
+#ifdef _WIN32
 	PROCESS_MEMORY_COUNTERS_EX pmc{};
 	if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc)))
 	{
 		const SIZE_T bytes = pmc.PrivateUsage;
 		return (bytes > static_cast<SIZE_T>(INT_MAX)) ? INT_MAX : static_cast<int>(bytes);
 	}
+#endif
 	return 0;
 }
 
@@ -543,6 +547,7 @@ void pbBullet276World::destroyBody(pbBody* pBody)
 		mKinematicBodies.erase(itKin);
 
 	mBodyMap.erase(rb);
+	mBodyProfiles.erase(rb);
 	if (mpDynamicsWorld && rb)
 	{
 		while (rb->getNumConstraintRefs() > 0)
@@ -716,4 +721,144 @@ void pbBullet276World::showContacts()
 const float* pbBullet276World::getWorldColor() const
 {
 	return FW_COLOR_PURPLE;
+}
+
+void pbBullet276World::setBodyCollisionProfile(pbBody* pBody, unsigned int profile)
+{
+	if (!pBody || !mpDynamicsWorld) return;
+	auto* bb = static_cast<pbBullet276Body*>(pBody);
+	btRigidBody* rb = bb->getBtBody();
+	if (!rb) return;
+
+	short group = 1;
+	short mask = -1;
+	if (profile == PB_PROFILE_NO_COLLISION)
+	{
+		group = static_cast<short>(1 << 8);
+		mask = 0;
+	}
+	else if (profile >= PB_PROFILE_RED && profile <= PB_PROFILE_BLUE)
+	{
+		group = static_cast<short>(1 << profile);
+		mask = static_cast<short>((1 << profile) | 1);
+	}
+
+	mBodyProfiles[rb] = profile;
+	mpDynamicsWorld->removeRigidBody(rb);
+	mpDynamicsWorld->addRigidBody(rb, group, mask);
+
+	// Wake up dynamic bodies so stacks resting on a rotated floor immediately drop through
+	btCollisionObjectArray& objs = mpDynamicsWorld->getCollisionObjectArray();
+	for (int i = 0; i < objs.size(); ++i)
+	{
+		btRigidBody* other = btRigidBody::upcast(objs[i]);
+		if (other && !other->isStaticOrKinematicObject())
+			other->activate(true);
+	}
+}
+
+void pbBullet276World::setBodyStaticNoCollision(pbBody* pBody)
+{
+	if (!pBody || !mpDynamicsWorld) return;
+	auto* bb = static_cast<pbBullet276Body*>(pBody);
+	btRigidBody* rb = bb->getBtBody();
+	if (!rb) return;
+
+	mpDynamicsWorld->removeRigidBody(rb);
+	rb->setLinearVelocity(btVector3(0, 0, 0));
+	rb->setAngularVelocity(btVector3(0, 0, 0));
+	rb->setMassProps(btScalar(0.0f), btVector3(0, 0, 0));
+	rb->updateInertiaTensor();
+	rb->setCollisionFlags(rb->getCollisionFlags() | btCollisionObject::CF_STATIC_OBJECT | btCollisionObject::CF_NO_CONTACT_RESPONSE);
+	mBodyProfiles[rb] = PB_PROFILE_NO_COLLISION;
+	mpDynamicsWorld->addRigidBody(rb, static_cast<short>(1 << 8), static_cast<short>(0));
+}
+
+void pbBullet276World::queryBoxOverlap(const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies) const
+{
+	outBodies.clear();
+	if (!mpDynamicsWorld) return;
+
+	struct OverlapCb : public btBroadphaseAabbCallback
+	{
+		const std::unordered_map<const btCollisionObject*, pbBullet276Body*>& bodyMap;
+		const std::unordered_map<const btCollisionObject*, unsigned int>& profiles;
+		unsigned int channel;
+		std::vector<pbBody*>& out;
+
+		OverlapCb(
+			const std::unordered_map<const btCollisionObject*, pbBullet276Body*>& bm,
+			const std::unordered_map<const btCollisionObject*, unsigned int>& pr,
+			unsigned int ch,
+			std::vector<pbBody*>& o)
+			: bodyMap(bm), profiles(pr), channel(ch), out(o) {}
+
+		bool process(const btBroadphaseProxy* proxy) override
+		{
+			const auto* co = static_cast<const btCollisionObject*>(proxy->m_clientObject);
+			if (!co) return true;
+			const btRigidBody* rb = btRigidBody::upcast(co);
+			if (!rb || rb->isStaticOrKinematicObject()) return true;
+			unsigned int prof = PB_PROFILE_DEFAULT;
+			auto pit = profiles.find(co);
+			if (pit != profiles.end()) prof = pit->second;
+			if (prof == PB_PROFILE_NO_COLLISION) return true;
+			if (channel != PB_PROFILE_DEFAULT && prof != channel) return true;
+			auto bit = bodyMap.find(co);
+			if (bit != bodyMap.end() && bit->second)
+				out.push_back(bit->second);
+			return true;
+		}
+	};
+
+	OverlapCb cb{ mBodyMap, mBodyProfiles, channelProfile, outBodies };
+	const btVector3 bmin(center.x - halfExtents.x, center.y - halfExtents.y, center.z - halfExtents.z);
+	const btVector3 bmax(center.x + halfExtents.x, center.y + halfExtents.y, center.z + halfExtents.z);
+	mpDynamicsWorld->getBroadphase()->aabbTest(bmin, bmax, cb);
+}
+
+uint32_t pbBullet276World::getSleepingBodyCount() const
+{
+	if (!mpDynamicsWorld) return 0;
+	uint32_t sleeping = 0;
+	const btCollisionObjectArray& objs = mpDynamicsWorld->getCollisionObjectArray();
+	for (int i = 0; i < objs.size(); ++i)
+	{
+		const btRigidBody* rb = btRigidBody::upcast(objs[i]);
+		if (rb && !rb->isStaticOrKinematicObject() && !rb->isActive())
+			++sleeping;
+	}
+	return sleeping;
+}
+
+uint32_t pbBullet276World::applyExplosion(float cx, float cy, float cz, float radius, float strength, float upward)
+{
+	if (!mpDynamicsWorld || radius <= 1e-4f) return 0;
+	const btVector3 center(cx, cy, cz);
+	const float radiusSq = radius * radius;
+	uint32_t affected = 0;
+	btCollisionObjectArray& objs = mpDynamicsWorld->getCollisionObjectArray();
+	for (int i = 0; i < objs.size(); ++i)
+	{
+		btRigidBody* rb = btRigidBody::upcast(objs[i]);
+		if (!rb || rb->isStaticOrKinematicObject())
+			continue;
+		const btVector3 pos = rb->getCenterOfMassPosition();
+		const btVector3 d = pos - center;
+		const float distSq = static_cast<float>(d.length2());
+		if (distSq >= radiusSq)
+			continue;
+		const float dist = std::sqrt(distSq);
+		const float t = 1.0f - (dist / radius);
+		const float falloff = t * (0.4f + 0.6f * t);
+		const btVector3 dir = (dist > 1e-4f) ? (d / dist) : btVector3(0.0f, 1.0f, 0.0f);
+		const btVector3 dv = dir * (strength * falloff) + btVector3(0.0f, upward * falloff, 0.0f);
+		const float wScale = strength * 0.25f * falloff;
+		const btVector3 dw(dir.getZ() * wScale, 0.0f, -dir.getX() * wScale);
+		rb->activate(true);
+		rb->setLinearVelocity(rb->getLinearVelocity() + dv);
+		rb->setAngularVelocity(rb->getAngularVelocity() + dw);
+		++affected;
+	}
+	return affected;
 }

@@ -194,19 +194,80 @@ JNIEXPORT void JNICALL Java_org_godotengine_godot_GodotLib_ondestroy(JNIEnv *env
 JNIEXPORT jboolean JNICALL Java_org_godotengine_godot_GodotLib_setup(JNIEnv *env, jclass clazz, jobjectArray p_cmdline, jobject p_godot_tts) {
 	setup_android_thread();
 
+	Vector<CharString> extra_args_storage;
+	if (godot_java) {
+		jobject activity = godot_java->get_activity();
+		if (activity) {
+			jclass act_cls = env->GetObjectClass(activity);
+			jmethodID get_intent_mid = act_cls ? env->GetMethodID(act_cls, "getIntent", "()Landroid/content/Intent;") : nullptr;
+			jobject intent = get_intent_mid ? env->CallObjectMethod(activity, get_intent_mid) : nullptr;
+			if (intent) {
+				jclass intent_cls = env->GetObjectClass(intent);
+				jmethodID get_str_extra_mid = intent_cls ? env->GetMethodID(intent_cls, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;") : nullptr;
+				jstring j_key = env->NewStringUTF("pf_args");
+				jstring j_val = (get_str_extra_mid && j_key) ? (jstring)env->CallObjectMethod(intent, get_str_extra_mid, j_key) : nullptr;
+				if (j_val) {
+					const char *raw_extra = env->GetStringUTFChars(j_val, nullptr);
+					if (raw_extra && raw_extra[0] != '\0') {
+						String extra_str = String::utf8(raw_extra);
+						String cur_tok;
+						bool in_quote = false;
+						for (int c = 0; c < extra_str.length(); ++c) {
+							char32_t ch = extra_str[c];
+							if (ch == '"') {
+								in_quote = !in_quote;
+							} else if (!in_quote && (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n')) {
+								if (!cur_tok.is_empty()) {
+									if (!(extra_args_storage.is_empty() && cur_tok == "args:")) {
+										extra_args_storage.push_back(cur_tok.utf8());
+									}
+									cur_tok = String();
+								}
+							} else {
+								cur_tok += ch;
+							}
+						}
+						if (!cur_tok.is_empty() && !(extra_args_storage.is_empty() && cur_tok == "args:")) {
+							extra_args_storage.push_back(cur_tok.utf8());
+						}
+					}
+					if (raw_extra) {
+						env->ReleaseStringUTFChars(j_val, raw_extra);
+					}
+					env->DeleteLocalRef(j_val);
+				}
+				if (j_key) {
+					env->DeleteLocalRef(j_key);
+				}
+				if (intent_cls) {
+					env->DeleteLocalRef(intent_cls);
+				}
+				env->DeleteLocalRef(intent);
+			}
+			if (act_cls) {
+				env->DeleteLocalRef(act_cls);
+			}
+			env->DeleteLocalRef(activity);
+		}
+		if (env->ExceptionCheck()) {
+			env->ExceptionClear();
+		}
+	}
+
 	const char **cmdline = nullptr;
 	jstring *j_cmdline = nullptr;
-	int cmdlen = 0;
-	if (p_cmdline) {
-		cmdlen = env->GetArrayLength(p_cmdline);
-		if (cmdlen) {
-			cmdline = (const char **)memalloc((cmdlen + 1) * sizeof(const char *));
-			ERR_FAIL_NULL_V_MSG(cmdline, false, "Out of memory.");
-			cmdline[cmdlen] = nullptr;
-			j_cmdline = (jstring *)memalloc(cmdlen * sizeof(jstring));
+	int base_cmdlen = p_cmdline ? env->GetArrayLength(p_cmdline) : 0;
+	int extra_cmdlen = extra_args_storage.size();
+	int cmdlen = base_cmdlen + extra_cmdlen;
+	if (cmdlen > 0) {
+		cmdline = (const char **)memalloc((cmdlen + 1) * sizeof(const char *));
+		ERR_FAIL_NULL_V_MSG(cmdline, false, "Out of memory.");
+		cmdline[cmdlen] = nullptr;
+		if (base_cmdlen > 0) {
+			j_cmdline = (jstring *)memalloc(base_cmdlen * sizeof(jstring));
 			ERR_FAIL_NULL_V_MSG(j_cmdline, false, "Out of memory.");
 
-			for (int i = 0; i < cmdlen; i++) {
+			for (int i = 0; i < base_cmdlen; i++) {
 				jstring string = (jstring)env->GetObjectArrayElement(p_cmdline, i);
 				const char *rawString = env->GetStringUTFChars(string, nullptr);
 
@@ -214,12 +275,15 @@ JNIEXPORT jboolean JNICALL Java_org_godotengine_godot_GodotLib_setup(JNIEnv *env
 				j_cmdline[i] = string;
 			}
 		}
+		for (int i = 0; i < extra_cmdlen; i++) {
+			cmdline[base_cmdlen + i] = extra_args_storage[i].get_data();
+		}
 	}
 
 	Error err = Main::setup(OS_Android::ANDROID_EXEC_PATH, cmdlen, (char **)cmdline, false);
 	if (cmdline) {
 		if (j_cmdline) {
-			for (int i = 0; i < cmdlen; ++i) {
+			for (int i = 0; i < base_cmdlen; ++i) {
 				env->ReleaseStringUTFChars(j_cmdline[i], cmdline[i]);
 			}
 			memfree(j_cmdline);

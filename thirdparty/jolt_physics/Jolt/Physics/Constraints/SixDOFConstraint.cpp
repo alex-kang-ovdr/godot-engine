@@ -728,8 +728,15 @@ bool SixDOFConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumga
 	{
 		// Translation locked: Solve point constraint
 		Vec3 local_space_position1 = mLocalSpacePosition1 + mConstraintToBody1 * GetTranslationLimitsMin();
-		mPointConstraintPart.CalculateConstraintProperties(*mBody1, Mat44::sRotation(mBody1->GetRotation()), local_space_position1, *mBody2, Mat44::sRotation(mBody2->GetRotation()), mLocalSpacePosition2);
-		impulse |= mPointConstraintPart.SolvePositionConstraint(*mBody1, *mBody2, inBaumgarte);
+		if ((g_playforge_stage7_flags.load(std::memory_order_relaxed) & 2) != 0)
+		{
+			impulse |= mPointConstraintPart.SolvePositionConstraintDirectQuat(*mBody1, mBody1->GetRotation(), local_space_position1, *mBody2, mBody2->GetRotation(), mLocalSpacePosition2, inBaumgarte);
+		}
+		else
+		{
+			mPointConstraintPart.CalculateConstraintProperties(*mBody1, Mat44::sRotation(mBody1->GetRotation()), local_space_position1, *mBody2, Mat44::sRotation(mBody2->GetRotation()), mLocalSpacePosition2);
+			impulse |= mPointConstraintPart.SolvePositionConstraint(*mBody1, *mBody2, inBaumgarte);
+		}
 	}
 	else if (IsTranslationConstrained())
 	{

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>PhysicsTests Live 3D — 원본 75데모 &amp; Jolt Stage 6 실시간 비교</title>
+<title>PhysicsTests Live 3D — 4엔진 &amp; Jolt Stage 11D 실시간 비교</title>
 <style>
   :root {
     --bg: #0b1120;
@@ -249,11 +249,37 @@
   }
   .error-toast.show { display: block; }
 
+  .charge-ring {
+    position: fixed; z-index: 40; pointer-events: none;
+    transform: translate(-50%, -50%);
+    display: none; flex-direction: column; align-items: center; gap: 4px;
+  }
+  .charge-ring.active { display: flex; }
+  .charge-ring svg { width: 68px; height: 68px; filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.55)); }
+  .charge-ring .charge-bg { fill: rgba(15, 23, 42, 0.45); stroke: rgba(148, 163, 184, 0.35); stroke-width: 5; }
+  .charge-ring .charge-fg {
+    fill: none; stroke: #f59e0b; stroke-width: 5.5; stroke-linecap: round;
+    transform: rotate(-90deg); transform-origin: 50% 50%;
+    stroke-dasharray: 150.8; stroke-dashoffset: 150.8;
+  }
+  .charge-ring.full svg { filter: drop-shadow(0 0 14px rgba(239, 68, 68, 0.9)); }
+  .charge-ring .charge-txt {
+    background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(245, 158, 11, 0.65);
+    color: #fde68a; border-radius: 99px; padding: 2px 8px;
+    font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .charge-ring.full .charge-txt {
+    border-color: #ef4444; color: #fecaca; background: rgba(127, 29, 29, 0.92);
+  }
+
   /* Bottom transport & chart bar */
   .transport-bar {
-    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    display: flex; flex-direction: column; align-items: stretch; gap: 6px;
     padding: 7px 12px; background: var(--bg-panel); border-top: 1px solid var(--border);
     flex-shrink: 0;
+  }
+  .transport-top {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   }
   .transport-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
   .progress-wrap {
@@ -266,14 +292,15 @@
   }
   .progress-fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.08s linear; }
   .spark-wrap {
-    flex: 1; min-width: 180px; height: 42px; background: var(--bg);
+    width: 100%; min-width: 180px; height: 210px; background: var(--bg);
     border: 1px solid var(--border); border-radius: 7px; position: relative; overflow: hidden;
   }
   .spark-wrap canvas { width: 100%; height: 100%; display: block; }
   .spark-label {
-    position: absolute; top: 2px; left: 6px; font-size: 9px; color: var(--muted);
+    position: absolute; top: 4px; left: 8px; font-size: 10px; color: var(--muted);
     pointer-events: none; font-variant-numeric: tabular-nums;
   }
+  .hud-sleep-active { color: var(--good); font-weight: 700; }
   .net-stat {
     font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap;
   }
@@ -321,11 +348,11 @@
 <div class="app">
   <!-- Header -->
   <header class="topbar">
-    <button class="btn sm mobile-only" id="btnDrawer">📋 데모 75</button>
+    <button class="btn sm mobile-only" id="btnDrawer">📋 데모</button>
     <div class="brand">
       <span class="brand-dot"></span>
       <span>PhysicsTests Live 3D</span>
-      <span class="brand-sub">원본 75데모 · 4엔진 &amp; Jolt Stage 6 실시간 비교</span>
+      <span class="brand-sub" id="brandSub">4엔진 &amp; Jolt Stage 11D 실시간 비교</span>
     </div>
     <div class="pill-group" id="modeGroup">
       <button class="pill-btn active" data-mode="compare">Side-by-Side 비교</button>
@@ -334,7 +361,7 @@
     <div class="spacer"></div>
     <span class="ws-badge" id="wsBadge"><span class="dot"></span><span id="wsText">연결 중...</span></span>
     <div class="nav-links">
-      <a class="btn sm" href="/dashboard" target="_blank" rel="noopener">📊 75데모 대시보드</a>
+      <a class="btn sm" href="/dashboard" target="_blank" rel="noopener">📊 벤치마크 대시보드</a>
       <a class="btn sm" href="/lecture" target="_blank" rel="noopener">📘 최적화 강의노트</a>
       <button class="btn sm" id="btnTheme" title="다크/라이트 테마">☀️</button>
     </div>
@@ -355,8 +382,23 @@
         <select class="eng-select" id="selRight" aria-label="Right Engine"></select>
       </div>
       <div class="pill-group" id="threadGroup">
-        <button class="pill-btn active" data-threads="4">4T (4 P-Core)</button>
         <button class="pill-btn" data-threads="1">1T</button>
+        <button class="pill-btn active" data-threads="4">4T (4 P-Core)</button>
+        <button class="pill-btn" data-threads="8">8T</button>
+        <button class="pill-btn" data-threads="16">16T</button>
+      </div>
+      <div class="picker-box" title="솔버 이터레이션 선택 (Jolt vel/pos · Havok iters)">
+        <span class="picker-tag">Iter</span>
+        <select class="eng-select" id="selSolver" aria-label="Solver Iterations">
+          <option value="2,1,1">Min (J 2/1 · H 1)</option>
+          <option value="4,1,2">Low (J 4/1 · H 2)</option>
+          <option value="6,1,3">Fast (J 6/1 · H 3)</option>
+          <option value="8,2,4">Med (J 8/2 · H 4)</option>
+          <option value="10,2,4" selected>Default (J 10/2 · H 4)</option>
+          <option value="12,3,6">High (J 12/3 · H 6)</option>
+          <option value="16,4,8">Ultra (J 16/4 · H 8)</option>
+          <option value="20,4,12">Max (J 20/4 · H 12)</option>
+        </select>
       </div>
       <label class="chk" title="Body Sleep 허용 여부 (벤치마크 기본값 OFF)">
         <input type="checkbox" id="chkSleep" /> Sleep
@@ -368,7 +410,7 @@
   <div class="main-area">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-head">
-        <input type="search" class="search-input" id="searchInput" placeholder="75개 데모 검색 (예: pyramid, convex, ray, 34)..." />
+        <input type="search" class="search-input" id="searchInput" placeholder="데모 검색 (예: pyramid, ragdoll, wall, 83)..." />
         <div class="cat-chips" id="catChips"></div>
       </div>
       <div class="demo-list" id="demoList"></div>
@@ -393,6 +435,7 @@
             </div>
             <div class="hud-sub">
               <span id="bodies0">Bodies: -</span>
+              <span id="sleep0">Sleep: -</span>
               <span id="prims0">Prims: -</span>
             </div>
           </div>
@@ -404,8 +447,8 @@
           <div class="pane-hud" id="hud1">
             <div class="hud-title-row">
               <span class="hud-dot" id="dot1" style="background:var(--accent)"></span>
-              <span class="hud-eng" id="engName1">Jolt Forge S6</span>
-              <span class="hud-badge" id="engBadge1">b78c4070</span>
+              <span class="hud-eng" id="engName1">Jolt Forge S11D</span>
+              <span class="hud-badge" id="engBadge1">AVX2 + S3–S11D</span>
             </div>
             <div class="hud-metrics">
               <div class="hud-metric"><span class="k">Step</span><span class="v" id="step1">-</span></div>
@@ -415,6 +458,7 @@
             </div>
             <div class="hud-sub">
               <span id="bodies1">Bodies: -</span>
+              <span id="sleep1">Sleep: -</span>
               <span id="prims1">Prims: -</span>
             </div>
           </div>
@@ -422,34 +466,44 @@
       </div>
 
       <div class="error-toast" id="errorToast"></div>
+      <div class="charge-ring" id="chargeRing">
+        <svg viewBox="0 0 64 64">
+          <circle class="charge-bg" cx="32" cy="32" r="24"></circle>
+          <circle class="charge-fg" id="chargeArc" cx="32" cy="32" r="24"></circle>
+        </svg>
+        <div class="charge-txt" id="chargeTxt">💥 0%</div>
+      </div>
 
       <!-- Bottom Transport + Sparkline -->
       <div class="transport-bar">
-        <div class="transport-controls">
-          <button class="btn primary sm" id="btnPlay">⏸ 일시정지</button>
-          <button class="btn sm" id="btnStep">⏭ +1 스텝</button>
-          <button class="btn sm" id="btnReset">↺ 리셋</button>
-          <button class="btn sm" id="btnCamReset">🎥 카메라</button>
-          <div class="pill-group" id="speedGroup">
-            <button class="pill-btn active" data-speed="1">1×</button>
-            <button class="pill-btn" data-speed="2">2×</button>
-            <button class="pill-btn" data-speed="4">Fast</button>
+        <div class="transport-top">
+          <div class="transport-controls">
+            <button class="btn primary sm" id="btnPlay">⏸ 일시정지</button>
+            <button class="btn sm" id="btnStep">⏭ +1 스텝</button>
+            <button class="btn sm" id="btnReset">↺ 리셋</button>
+            <button class="btn sm" id="btnCamReset">🎥 카메라</button>
+            <div class="pill-group" id="speedGroup">
+              <button class="pill-btn active" data-speed="1">1×</button>
+              <button class="pill-btn" data-speed="2">2×</button>
+              <button class="pill-btn" data-speed="4">Fast</button>
+            </div>
+            <label class="chk"><input type="checkbox" id="chkLoop" checked /> 자동반복</label>
+            <label class="chk"><input type="checkbox" id="chkGrid" checked /> 그리드</label>
           </div>
-          <label class="chk"><input type="checkbox" id="chkLoop" checked /> 자동반복</label>
-          <label class="chk"><input type="checkbox" id="chkGrid" checked /> 그리드</label>
-        </div>
 
-        <div class="progress-wrap">
-          <span id="frameLabel">F 0 / 0</span>
-          <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+          <div class="progress-wrap">
+            <span id="frameLabel">F 0 / 0</span>
+            <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+          </div>
+
+          <div class="spacer"></div>
+          <div class="net-stat" id="netStat">드래그: 회전 · 휠: 줌 · 우드래그: 패닝 · 우클릭 홀드→떼기: 💥 차지 폭파 · Space: 일시정지/재생</div>
         </div>
 
         <div class="spark-wrap">
           <canvas id="sparkCanvas"></canvas>
           <div class="spark-label" id="sparkLabel">실시간 Step Time (ms/frame)</div>
         </div>
-
-        <div class="net-stat" id="netStat">드래그: 회전 · 휠/핀치: 줌 · 우드래그: 패닝</div>
       </div>
     </div>
   </div>
@@ -515,6 +569,65 @@
     const Rx = mat4RotX(cam.elevation);
     const Ry = mat4RotY(-cam.azimuth);
     return mat4Mul(mat4Mul(T, Rx), Ry);
+  }
+
+  function mat4Invert(m) {
+    const out = new Float32Array(16);
+    const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+    const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+    const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+    const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+    const b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10, b02 = a00 * a13 - a03 * a10;
+    const b03 = a01 * a12 - a02 * a11, b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12;
+    const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30;
+    const b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+    let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+    if (Math.abs(det) < 1e-12) return null;
+    det = 1.0 / det;
+    out[0]  = ( a11 * b11 - a12 * b10 + a13 * b09) * det;
+    out[1]  = (-a01 * b11 + a02 * b10 - a03 * b09) * det;
+    out[2]  = ( a31 * b05 - a32 * b04 + a33 * b03) * det;
+    out[3]  = (-a21 * b05 + a22 * b04 - a23 * b03) * det;
+    out[4]  = (-a10 * b11 + a12 * b08 - a13 * b07) * det;
+    out[5]  = ( a00 * b11 - a02 * b08 + a03 * b07) * det;
+    out[6]  = (-a30 * b05 + a32 * b02 - a33 * b01) * det;
+    out[7]  = ( a20 * b05 - a22 * b02 + a23 * b01) * det;
+    out[8]  = ( a10 * b10 - a11 * b08 + a13 * b06) * det;
+    out[9]  = (-a00 * b10 + a01 * b08 - a03 * b06) * det;
+    out[10] = ( a30 * b04 - a31 * b02 + a33 * b00) * det;
+    out[11] = (-a20 * b04 + a21 * b02 - a23 * b00) * det;
+    out[12] = (-a10 * b09 + a11 * b07 - a12 * b06) * det;
+    out[13] = ( a00 * b09 - a01 * b07 + a02 * b06) * det;
+    out[14] = (-a30 * b03 + a31 * b01 - a32 * b00) * det;
+    out[15] = ( a20 * b03 - a21 * b01 + a22 * b00) * det;
+    return out;
+  }
+
+  function unprojectClickRay(canvas, clientX, clientY, cam) {
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    const ndcX = ((clientX - rect.left) / w) * 2.0 - 1.0;
+    const ndcY = 1.0 - ((clientY - rect.top) / h) * 2.0;
+    const aspect = w / h;
+    const fovDeg = aspect < 1.15 ? Math.min(64.0, 45.0 + (1.15 - aspect) * 32.0) : 45.0;
+    const proj = mat4Perspective(fovDeg, aspect, 0.2, 2500.0);
+    const view = buildViewMatrix(cam);
+    const invVP = mat4Invert(mat4Mul(proj, view));
+    if (!invVP) return null;
+    const unproj = (z) => {
+      const x = invVP[0] * ndcX + invVP[4] * ndcY + invVP[8] * z + invVP[12];
+      const y = invVP[1] * ndcX + invVP[5] * ndcY + invVP[9] * z + invVP[13];
+      const zz = invVP[2] * ndcX + invVP[6] * ndcY + invVP[10] * z + invVP[14];
+      const ww = invVP[3] * ndcX + invVP[7] * ndcY + invVP[11] * z + invVP[15];
+      const invW = Math.abs(ww) > 1e-8 ? 1.0 / ww : 1.0;
+      return [x * invW, y * invW, zz * invW];
+    };
+    const pNear = unproj(-1.0);
+    const pFar = unproj(1.0);
+    let dx = pFar[0] - pNear[0], dy = pFar[1] - pNear[1], dz = pFar[2] - pNear[2];
+    const len = Math.hypot(dx, dy, dz) || 1.0;
+    return { ox: pNear[0], oy: pNear[1], oz: pNear[2], dx: dx / len, dy: dy / len, dz: dz / len };
   }
 
   // =========================================================================
@@ -1175,6 +1288,55 @@
         gl.drawArrays(gl.POINTS, 0, fd.pointCount);
       }
 
+      // 6. Active right-click explosion shockwave rings (3D visual feedback)
+      if (state.blastEffects.length > 0) {
+        const nowMs = performance.now();
+        const segs = 32;
+        const vertList = [];
+        for (const fx of state.blastEffects) {
+          const age = (nowMs - fx.startMs) / fx.durMs;
+          if (age < 0 || age >= 1) continue;
+          const ease = 1.0 - Math.pow(1.0 - age, 3);
+          const r = Math.max(0.6, fx.radius * (0.12 + 0.88 * ease));
+          const alpha = Math.max(0, Math.min(255, Math.round((1.0 - age) * 255)));
+          const colRing = (alpha << 24) | (0x18 << 16) | (0x92 << 8) | 0xff; // warm orange-gold ABGR
+          const colCore = (alpha << 24) | (0x60 << 16) | (0xf0 << 8) | 0xff; // bright yellow ABGR
+          // 3 orthogonal expanding rings (XZ, XY, YZ)
+          for (let i = 0; i < segs; i++) {
+            const a0 = (i / segs) * Math.PI * 2, a1 = ((i + 1) / segs) * Math.PI * 2;
+            const c0 = Math.cos(a0) * r, s0 = Math.sin(a0) * r;
+            const c1 = Math.cos(a1) * r, s1 = Math.sin(a1) * r;
+            vertList.push(
+              [fx.x + c0, fx.y, fx.z + s0, colRing], [fx.x + c1, fx.y, fx.z + s1, colRing],
+              [fx.x + c0, fx.y + s0, fx.z, colCore], [fx.x + c1, fx.y + s1, fx.z, colCore],
+              [fx.x, fx.y + c0, fx.z + s0, colCore], [fx.x, fx.y + c1, fx.z + s1, colCore]
+            );
+          }
+        }
+        if (vertList.length > 0) {
+          const buf = new ArrayBuffer(vertList.length * 16);
+          const dv = new DataView(buf);
+          for (let i = 0; i < vertList.length; i++) {
+            const v = vertList[i], o = i * 16;
+            dv.setFloat32(o + 0, v[0], true);
+            dv.setFloat32(o + 4, v[1], true);
+            dv.setFloat32(o + 8, v[2], true);
+            dv.setUint32(o + 12, v[3] >>> 0, true);
+          }
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.useProgram(this.unlitProg);
+          gl.uniformMatrix4fv(this.uUnlitVP, false, vp);
+          gl.uniform1f(this.uUnlitPtSize, 1.0);
+          gl.uniform1i(this.uUnlitRound, 0);
+          gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVBO);
+          gl.bufferData(gl.ARRAY_BUFFER, new Uint8Array(buf), gl.STREAM_DRAW);
+          gl.bindVertexArray(this.lineVAO);
+          gl.drawArrays(gl.LINES, 0, vertList.length);
+          gl.disable(gl.BLEND);
+        }
+      }
+
       gl.bindVertexArray(null);
     }
   }
@@ -1206,14 +1368,31 @@
   function decodeFramePacket(u8) {
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     const magic = dv.getUint32(0, true);
-    if (magic !== 0x31464250) return null;
+    if (magic !== 0x32464250 && magic !== 0x31464250) return null;
+    const isV2 = (magic === 0x32464250);
 
-    const header = {
+    const header = isV2 ? {
       pane: dv.getUint32(4, true),
       demoIdx: dv.getUint32(8, true),
       frame: dv.getUint32(12, true),
       maxFrames: dv.getUint32(16, true),
       bodyCount: dv.getUint32(20, true),
+      sleepCount: dv.getUint32(24, true),
+      primCount: dv.getUint32(28, true),
+      meshInstCount: dv.getUint32(32, true),
+      lineCount: dv.getUint32(36, true),
+      pointCount: dv.getUint32(40, true),
+      stepMs: dv.getFloat32(44, true),
+      meanMs: dv.getFloat32(48, true),
+      p50Ms: dv.getFloat32(52, true),
+      p95Ms: dv.getFloat32(56, true),
+    } : {
+      pane: dv.getUint32(4, true),
+      demoIdx: dv.getUint32(8, true),
+      frame: dv.getUint32(12, true),
+      maxFrames: dv.getUint32(16, true),
+      bodyCount: dv.getUint32(20, true),
+      sleepCount: 0,
       primCount: dv.getUint32(24, true),
       meshInstCount: dv.getUint32(28, true),
       lineCount: dv.getUint32(32, true),
@@ -1224,7 +1403,7 @@
       p95Ms: dv.getFloat32(52, true),
     };
 
-    let off = 56;
+    let off = isV2 ? 60 : 56;
     const primGroups = [];
     if (header.primCount > 0) {
       // Bucket by primType (0..7)
@@ -1309,11 +1488,12 @@
     engineMap: new Map(),
     presets: [],
     demoIdx: Number.isFinite(Number(urlParams.get('demo'))) && urlParams.has('demo')
-      ? Math.max(0, Math.min(74, Number(urlParams.get('demo')))) : 34,
+      ? Math.max(0, Math.floor(Number(urlParams.get('demo')))) : 34,
     mode: urlParams.get('mode') === 'single' ? 'single' : 'compare',
     left: urlParams.get('left') || 'jolt-stock',
     right: urlParams.get('right') || 'jolt-forge-s6',
-    threads: Number(urlParams.get('threads')) === 1 ? 1 : 4,
+    threads: [1, 4, 8, 16].includes(Number(urlParams.get('threads'))) ? Number(urlParams.get('threads')) : 4,
+    solver: urlParams.get('solver') || '10,2,4',
     sleep: urlParams.get('sleep') === '1',
     playing: true,
     speed: 1,
@@ -1332,6 +1512,8 @@
     loopResetTimer: null,
     paneStats: [null, null],
     sparkHistory: [[], []],
+    blastEffects: [],
+    chargeBlast: null,
     bytesRecvWindow: 0,
     lastNetTick: performance.now(),
     kbps: 0,
@@ -1369,6 +1551,7 @@
     p.set('left', state.left);
     if (state.mode === 'compare') p.set('right', state.right);
     p.set('threads', String(state.threads));
+    if (state.solver && state.solver !== '10,2,4') p.set('solver', state.solver);
     if (state.sleep) p.set('sleep', '1');
     history.replaceState(null, '', '?' + p.toString());
   }
@@ -1389,6 +1572,13 @@
       btn.classList.toggle('active', Number(btn.dataset.threads) === state.threads);
     }
     $('chkSleep').checked = state.sleep;
+    const selSolverEl = $('selSolver');
+    if (selSolverEl) {
+      if (![...selSolverEl.options].some((o) => o.value === state.solver)) {
+        state.solver = '10,2,4';
+      }
+      selSolverEl.value = state.solver;
+    }
     updatePresetHighlight();
     updateEngineHudHeaders();
   }
@@ -1456,7 +1646,8 @@
   function buildCategories() {
     const cats = [
       { key: 'FEATURED', label: '★ 추천' },
-      { key: 'ALL', label: '전체 75' },
+      { key: 'ALL', label: `전체 ${state.demos.length}` },
+      { key: 'CollisionProfile', label: 'TeamProfile' },
       { key: 'Basic', label: 'Basic' },
       { key: 'Joints', label: 'Joints' },
       { key: 'Performance-Pyramid', label: 'Pyramid' },
@@ -1527,7 +1718,7 @@
   }
 
   // =========================================================================
-  // Sparkline Real-Time Step Time Chart
+  // Sparkline Real-Time Step Time Chart (5x Tall Vertical Axis + Grid)
   // =========================================================================
   function drawSparkline() {
     const canvas = $('sparkCanvas');
@@ -1548,15 +1739,42 @@
     for (const v of h1) if (v > maxVal) maxVal = v;
     maxVal *= 1.15;
 
+    const padTop = 20 * dpr;
+    const padBot = 12 * dpr;
+    const padLeft = 8 * dpr;
+    const padRight = 56 * dpr;
+    const plotW = Math.max(10, w - padLeft - padRight);
+    const plotH = Math.max(10, h - padTop - padBot);
+
+    // Horizontal Y-axis gridlines + ms ticks
+    ctx.save();
+    ctx.font = `${Math.round(10 * dpr)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    const gridSteps = [0, 0.25, 0.5, 0.75, 1.0];
+    for (const frac of gridSteps) {
+      const y = padTop + plotH * (1.0 - frac);
+      ctx.beginPath();
+      ctx.strokeStyle = state.lightTheme ? 'rgba(15,23,42,0.10)' : 'rgba(148,163,184,0.16)';
+      ctx.lineWidth = 1 * dpr;
+      ctx.moveTo(padLeft, y);
+      ctx.lineTo(w - padRight, y);
+      ctx.stroke();
+      ctx.fillStyle = state.lightTheme ? '#475569' : '#94a3b8';
+      const val = maxVal * frac;
+      ctx.fillText(val < 1 ? val.toFixed(2) + 'ms' : val.toFixed(1) + 'ms', w - 4 * dpr, y);
+    }
+    ctx.restore();
+
     const plot = (arr, color) => {
       if (arr.length < 2) return;
       ctx.beginPath();
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.6 * dpr;
+      ctx.lineWidth = 2.0 * dpr;
       const n = arr.length;
       for (let i = 0; i < n; i++) {
-        const x = (i / Math.max(1, maxLen - 1)) * (w - 4) + 2;
-        const y = h - 3 - (arr[i] / maxVal) * (h - 14 * dpr);
+        const x = padLeft + (i / Math.max(1, maxLen - 1)) * plotW;
+        const y = padTop + plotH - (arr[i] / maxVal) * plotH;
         if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
       ctx.stroke();
@@ -1567,7 +1785,13 @@
     plot(h0, colL);
     if (state.mode === 'compare') plot(h1, colR);
 
-    $('sparkLabel').textContent = `Step Time (max ${maxVal.toFixed(2)} ms)`;
+    const lName = state.engineMap.get(state.left)?.shortLabel || 'L';
+    const rName = state.engineMap.get(state.right)?.shortLabel || 'R';
+    const last0 = h0.length ? h0[h0.length - 1].toFixed(2) + 'ms' : '-';
+    const last1 = h1.length ? h1[h1.length - 1].toFixed(2) + 'ms' : '-';
+    $('sparkLabel').textContent = state.mode === 'compare'
+      ? `Step Time (max ${maxVal.toFixed(2)} ms) · ${lName}: ${last0} vs ${rName}: ${last1}`
+      : `Step Time (max ${maxVal.toFixed(2)} ms) · ${lName}: ${last0}`;
   }
 
   function updatePaneHud(paneIdx, hdr) {
@@ -1577,6 +1801,9 @@
     $(`p50_${paneIdx}`).textContent = fmtMs(hdr.p50Ms);
     $(`p95_${paneIdx}`).textContent = fmtMs(hdr.p95Ms);
     $(`bodies${paneIdx}`).textContent = `Bodies: ${hdr.bodyCount.toLocaleString()}`;
+    const sleepEl = $(`sleep${paneIdx}`);
+    sleepEl.textContent = `Sleep: ${(hdr.sleepCount || 0).toLocaleString()}`;
+    sleepEl.classList.toggle('hud-sleep-active', (hdr.sleepCount || 0) > 0);
     const geoCount = hdr.primCount + hdr.meshInstCount + hdr.pointCount + hdr.lineCount;
     $(`prims${paneIdx}`).textContent = `Draw: ${geoCount.toLocaleString()}`;
 
@@ -1639,6 +1866,7 @@
     state.awaitingPanes = state.mode === 'compare' ? 2 : 1;
     $('speedupBanner').classList.add('hidden');
     syncUrl();
+    const [joltVel, joltPos, havokIters] = (state.solver || '10,2,4').split(',').map((n) => Math.max(1, Number(n) || 1));
     wsSend({
       cmd: 'load',
       demoIdx: state.demoIdx,
@@ -1647,6 +1875,9 @@
       right: state.right,
       threads: state.threads,
       sleep: state.sleep ? 1 : 0,
+      joltVel,
+      joltPos,
+      havokIters,
     });
   }
 
@@ -1717,6 +1948,15 @@
           state.demos = msg.demos || [];
           state.engines = msg.engines || [];
           state.presets = msg.presets || [];
+          if (state.demos.length > 0 && state.demoIdx >= state.demos.length) {
+            state.demoIdx = state.demos.length - 1;
+          }
+          if (state.demos.length > 0) {
+            const sub = $('brandSub');
+            if (sub) sub.textContent = `${state.demos.length}데모 · 4엔진 & Jolt Stage 11D 실시간 비교`;
+            const inp = $('searchInput');
+            if (inp) inp.placeholder = `${state.demos.length}개 데모 검색 (예: pyramid, ragdoll, wall, 83)...`;
+          }
           buildSelectorsAndPresets();
           buildCategories();
           renderDemoList();
@@ -1732,6 +1972,15 @@
           }
           $('demoInfoPill').innerHTML = `<strong>#${msg.demoIdx} ${msg.name}</strong> · ${msg.category} · ${msg.threads}T · Sleep ${msg.sleep ? 'ON' : 'OFF'}`;
           updateEngineHudHeaders();
+        } else if (msg.type === 'exploded') {
+          state.blastEffects.push({
+            x: msg.x, y: msg.y, z: msg.z,
+            radius: Math.max(4, msg.radius || 18),
+            startMs: performance.now(),
+            durMs: 550,
+          });
+          if (state.blastEffects.length > 16) state.blastEffects.shift();
+          if (!state.playing) requestStep(1);
         } else if (msg.type === 'error') {
           state.awaitingPanes = 0;
           showError(msg.message || 'Worker error');
@@ -1783,16 +2032,85 @@
   // =========================================================================
   // Synchronized Orbit / Pan / Pinch-Zoom Camera Controls (Desktop + Mobile)
   // =========================================================================
+  const CHARGE_MIN = 0.10;
+  const CHARGE_MAX_MS = 2000.0;
+  const CHARGE_CIRCUM = 2.0 * Math.PI * 24.0;
+
+  function computeChargeRatio(holdMs) {
+    const raw = Math.min(1.0, Math.max(0.0, holdMs) / CHARGE_MAX_MS);
+    return CHARGE_MIN + (1.0 - CHARGE_MIN) * raw;
+  }
+
+  function updateChargeRingUI(nowMs) {
+    const ring = $('chargeRing');
+    const cb = state.chargeBlast;
+    if (!cb || !state.loaded) {
+      ring.classList.remove('active', 'full');
+      return;
+    }
+    const holdMs = Math.max(0, nowMs - cb.downMs);
+    const charge = computeChargeRatio(holdMs);
+    const pct = Math.round(charge * 100);
+    const isFull = charge >= 0.999;
+
+    ring.style.left = cb.clientX + 'px';
+    ring.style.top = cb.clientY + 'px';
+    ring.classList.add('active');
+    ring.classList.toggle('full', isFull);
+
+    const arc = $('chargeArc');
+    arc.style.strokeDashoffset = (CHARGE_CIRCUM * (1.0 - charge)).toFixed(2);
+    arc.style.stroke = isFull ? '#ef4444' : (charge > 0.55 ? '#f97316' : (charge > 0.25 ? '#f59e0b' : '#38bdf8'));
+    $('chargeTxt').textContent = isFull
+      ? `💥 MAX 100% (${(holdMs / 1000).toFixed(1)}s)`
+      : `💥 ${pct}% (${(holdMs / 1000).toFixed(1)}s)`;
+  }
+
+  // Suppress native OS context menu across the entire 3D viewport and during
+  // right-button gestures (in Chromium/Electron on Windows, an unblocked native
+  // contextmenu stalls/pauses the renderer loop until dismissed).
+  let suppressGlobalContextMenuUntil = 0;
+  $('viewportGrid').addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
+  $('viewportGrid').addEventListener('auxclick', (e) => { if (e.button === 2) { e.preventDefault(); e.stopPropagation(); } });
+  window.addEventListener('contextmenu', (e) => {
+    if (performance.now() <= suppressGlobalContextMenuUntil || e.target?.closest?.('.viewport-grid')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
   function bindCameraControls(canvas) {
     const pointers = new Map();
     let lastDist = 0;
     let lastCenter = null;
 
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); });
+    canvas.addEventListener('auxclick', (e) => { if (e.button === 2) { e.preventDefault(); e.stopPropagation(); } });
 
     canvas.addEventListener('pointerdown', (e) => {
-      canvas.setPointerCapture(e.pointerId);
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey });
+      if (e.button === 2) {
+        e.preventDefault();
+        suppressGlobalContextMenuUntil = performance.now() + 5000;
+      }
+      if (document.activeElement && document.activeElement !== document.body &&
+          document.activeElement.tagName !== 'INPUT') {
+        document.activeElement.blur();
+      }
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
+      const nowMs = performance.now();
+      pointers.set(e.pointerId, {
+        x: e.clientX, y: e.clientY,
+        startX: e.clientX, startY: e.clientY, moved: 0,
+        downMs: nowMs,
+        button: e.button, shift: e.shiftKey,
+      });
+      if (pointers.size === 1 && e.button === 2 && !e.shiftKey && state.loaded) {
+        state.chargeBlast = { pointerId: e.pointerId, canvas, clientX: e.clientX, clientY: e.clientY, downMs: nowMs };
+        updateChargeRingUI(nowMs);
+      } else if (pointers.size >= 2 && state.chargeBlast) {
+        state.chargeBlast = null;
+        updateChargeRingUI(nowMs);
+      }
       if (pointers.size === 2) {
         const pts = [...pointers.values()];
         lastDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
@@ -1805,14 +2123,26 @@
       if (!prev) return;
       const dx = e.clientX - prev.x;
       const dy = e.clientY - prev.y;
+      prev.moved += Math.hypot(dx, dy);
       prev.x = e.clientX;
       prev.y = e.clientY;
 
       if (pointers.size === 1) {
         if (prev.button === 2 || prev.button === 1 || e.shiftKey) {
-          const panScale = Math.max(0.02, state.cam.zoom * 0.0018);
-          state.cam.dx -= dx * panScale;
-          state.cam.dy += dy * panScale;
+          if (prev.button === 2 && prev.moved < 8) {
+            if (state.chargeBlast && state.chargeBlast.pointerId === e.pointerId) {
+              state.chargeBlast.clientX = e.clientX;
+              state.chargeBlast.clientY = e.clientY;
+            }
+          } else {
+            if (state.chargeBlast && state.chargeBlast.pointerId === e.pointerId) {
+              state.chargeBlast = null;
+              updateChargeRingUI(performance.now());
+            }
+            const panScale = Math.max(0.02, state.cam.zoom * 0.0018);
+            state.cam.dx -= dx * panScale;
+            state.cam.dy += dy * panScale;
+          }
         } else {
           state.cam.azimuth += dx * 0.42;
           state.cam.elevation = Math.max(-85, Math.min(89, state.cam.elevation + dy * 0.42));
@@ -1835,6 +2165,35 @@
     });
 
     const release = (e) => {
+      const prev = pointers.get(e.pointerId);
+      const isCharging = state.chargeBlast && state.chargeBlast.pointerId === e.pointerId;
+      if (isCharging) {
+        state.chargeBlast = null;
+        updateChargeRingUI(performance.now());
+      }
+      if (e.type === 'pointerup' && prev && prev.button === 2 && prev.moved < 8 && state.loaded) {
+        const ray = unprojectClickRay(canvas, e.clientX, e.clientY, state.cam);
+        if (ray) {
+          const holdMs = Math.max(0, performance.now() - (prev.downMs || performance.now()));
+          const charge = computeChargeRatio(holdMs);
+          // Starts at 10% immediately on press and reaches 100% MAX at >= 2.0s hold
+          const maxRadius = Math.max(10, Math.min(45, state.cam.zoom * 0.25));
+          const radius = maxRadius * (0.35 + 0.65 * charge);
+          const strength = 28.0 * charge;
+          const upward = 9.0 * charge;
+          wsSend({
+            cmd: 'explode',
+            ox: ray.ox, oy: ray.oy, oz: ray.oz,
+            dx: ray.dx, dy: ray.dy, dz: ray.dz,
+            radius,
+            strength,
+            upward,
+          });
+        }
+      }
+      if (prev && prev.button === 2) {
+        suppressGlobalContextMenuUntil = performance.now() + 600;
+      }
       pointers.delete(e.pointerId);
       if (pointers.size < 2) { lastDist = 0; lastCenter = null; }
     };
@@ -1892,15 +2251,24 @@
     sendLoad();
   });
 
+  $('selSolver').addEventListener('change', (e) => {
+    state.solver = e.target.value;
+    syncPaneLayout();
+    sendLoad();
+  });
+
   $('chkSleep').addEventListener('change', (e) => {
     state.sleep = e.target.checked;
     sendLoad();
   });
 
-  $('btnPlay').addEventListener('click', () => setPlaying(!state.playing));
-  $('btnStep').addEventListener('click', () => { setPlaying(false); requestStep(1); });
-  $('btnReset').addEventListener('click', () => sendReset());
-  $('btnCamReset').addEventListener('click', () => { state.cam = { ...state.defaultCam }; });
+  $('btnPlay').addEventListener('click', (e) => {
+    e.currentTarget.blur();
+    setPlaying(!state.playing);
+  });
+  $('btnStep').addEventListener('click', (e) => { e.currentTarget.blur(); setPlaying(false); requestStep(1); });
+  $('btnReset').addEventListener('click', (e) => { e.currentTarget.blur(); sendReset(); });
+  $('btnCamReset').addEventListener('click', (e) => { e.currentTarget.blur(); state.cam = { ...state.defaultCam }; });
 
   $('speedGroup').addEventListener('click', (e) => {
     const btn = e.target.closest('.pill-btn');
@@ -1925,16 +2293,38 @@
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
-    if (e.code === 'Space') { e.preventDefault(); setPlaying(!state.playing); }
-    else if (e.code === 'KeyR') { sendReset(); }
-    else if (e.code === 'ArrowRight') { setPlaying(false); requestStep(1); }
+    const tag = e.target ? e.target.tagName : '';
+    const isTextInput = (tag === 'TEXTAREA') ||
+      (tag === 'INPUT' && !['checkbox', 'radio', 'button', 'range'].includes((e.target.type || '').toLowerCase()));
+    if (isTextInput) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (document.activeElement && document.activeElement !== document.body) {
+        document.activeElement.blur();
+      }
+      setPlaying(!state.playing);
+    } else if (tag === 'SELECT') {
+      return;
+    } else if (e.code === 'KeyR') {
+      sendReset();
+    } else if (e.code === 'ArrowRight') {
+      setPlaying(false);
+      requestStep(1);
+    }
   });
 
   // =========================================================================
   // 60 FPS Render Loop (Independent of WS Latency — Zero Orbit Lag!)
   // =========================================================================
   function rafLoop(now) {
+    if (state.chargeBlast) {
+      updateChargeRingUI(performance.now());
+    }
+    if (state.blastEffects.length > 0) {
+      const nowMs = performance.now();
+      state.blastEffects = state.blastEffects.filter((fx) => (nowMs - fx.startMs) < fx.durMs);
+    }
     renderer0.render(state.cam, state.showGrid, state.lightTheme);
     if (state.mode === 'compare') {
       renderer1.render(state.cam, state.showGrid, state.lightTheme);

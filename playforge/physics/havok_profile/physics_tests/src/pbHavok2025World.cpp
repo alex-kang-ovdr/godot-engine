@@ -1,4 +1,5 @@
 #include "pbHavok2025World.h"
+#include "pbHavokBridge.h"
 
 #include <Common/Base/System/hkBaseSystem.h>
 #include <Common/Base/System/Hardware/hkHardwareInfo.h>
@@ -13,6 +14,7 @@
 #include <Physics/Physics/Collide/Query/hknpCollisionQuery.h>
 #include <Physics/Physics/Collide/Query/hknpCollisionResult.h>
 #include <Physics/Physics/Collide/Query/Collector/hknpClosestHitCollector.h>
+#include <Physics/Physics/Collide/Filter/Group/hknpGroupCollisionFilter.h>
 #include <Physics/Physics/Dynamics/Body/hknpBodyCinfo.h>
 #include <Physics/Physics/Dynamics/Body/hknpBodyQualityId.h>
 #include <Physics/Physics/Dynamics/World/hknpWorldCinfo.h>
@@ -26,6 +28,7 @@
 
 #include <fw.h>
 
+#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -34,15 +37,84 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#endif
+
+#ifdef __ANDROID__
+#include <climits>
+#include <sched.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 
 namespace
 {
+#ifdef __ANDROID__
+static cpu_set_t getAndroidBigPrimeMask()
+{
+	static bool sInited = false;
+	static cpu_set_t sMask;
+	if (!sInited)
+	{
+		CPU_ZERO(&sMask);
+		int ncpu = static_cast<int>(sysconf(_SC_NPROCESSORS_CONF));
+		if (ncpu < 1) ncpu = 1;
+		if (ncpu > CPU_SETSIZE) ncpu = CPU_SETSIZE;
+		std::vector<long> freqs(ncpu, 0);
+		long minF = LONG_MAX;
+		long maxF = 0;
+		for (int i = 0; i < ncpu; ++i)
+		{
+			char path[128];
+			std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+			long f = 0;
+			if (FILE* fp = std::fopen(path, "r"))
+			{
+				if (std::fscanf(fp, "%ld", &f) == 1 && f > 0)
+				{
+					freqs[i] = f;
+					if (f < minF) minF = f;
+					if (f > maxF) maxF = f;
+				}
+				std::fclose(fp);
+			}
+		}
+		int bigCnt = 0;
+		if (maxF > minF && minF > 0)
+		{
+			for (int i = 0; i < ncpu; ++i)
+			{
+				if (freqs[i] > minF)
+				{
+					CPU_SET(i, &sMask);
+					++bigCnt;
+				}
+			}
+		}
+		if (bigCnt == 0)
+		{
+			for (int i = 0; i < ncpu; ++i) CPU_SET(i, &sMask);
+		}
+		sInited = true;
+	}
+	return sMask;
+}
+
+static void pinCurrentThreadBigPrime()
+{
+	cpu_set_t mask = getAndroidBigPrimeMask();
+	sched_setaffinity(0, sizeof(cpu_set_t), &mask);
+}
+#endif
+
 static bool gHavokBaseInit = false;
 static int gHavokAllowSleep = 0;
+static int gHavokSolverIters = 4;
+static bool gHavokSolverExplicit = false;
 
 static void HK_CALL pbHavokErrorReport(const char* msg, void*)
 {
@@ -138,6 +210,10 @@ struct pbHavok2025World::WorkerThread
 	explicit WorkerThread(hkTaskQueue* taskQueue) : m_taskQueue(taskQueue)
 	{
 		m_thread = hkThread::make([this] {
+#ifdef __ANDROID__
+			m_tid.store(static_cast<int32_t>(syscall(SYS_gettid)), std::memory_order_release);
+			pinCurrentThreadBigPrime();
+#endif
 			while (true)
 			{
 				m_workAvailable.acquire();
@@ -153,6 +229,8 @@ struct pbHavok2025World::WorkerThread
 			}
 		});
 	}
+
+	int32_t getTid() const { return m_tid.load(std::memory_order_acquire); }
 
 	~WorkerThread()
 	{
@@ -177,6 +255,7 @@ struct pbHavok2025World::WorkerThread
 	hkTaskQueue::Handle m_handleToWaitFor;
 	hkSemaphore m_workAvailable;
 	hkSemaphore m_workFinished;
+	std::atomic<int32_t> m_tid{ 0 };
 };
 
 // ---------------------------------------------------------------------------
@@ -434,12 +513,21 @@ void pbHavok2025ParticleSystem::update(float dt, pbHavok2025World* pWorld)
 // ---------------------------------------------------------------------------
 // pbHavok2025World
 // ---------------------------------------------------------------------------
+#ifdef __ANDROID__
+static constexpr int kPbHavokMaxThreads = 4;
+#else
+static constexpr int kPbHavokMaxThreads = 32;
+#endif
+
 pbHavok2025World::pbHavok2025World(int threadCount)
-	: mThreadCount(std::max(1, threadCount))
+	: mThreadCount(std::max(1, std::min(kPbHavokMaxThreads, threadCount)))
 	, mBroadPhaseDirty(false)
 	, mShowContacts(false)
 {
 	ensureHavokInit();
+#ifdef __ANDROID__
+	pinCurrentThreadBigPrime();
+#endif
 
 	int hw = hkHardwareInfo::getNumHardwareThreads();
 	if (mThreadCount > hw) mThreadCount = hw;
@@ -462,7 +550,24 @@ pbHavok2025World::pbHavok2025World(int threadCount)
 
 	hknpWorldCinfo info;
 	info.m_simulationType = (mThreadCount > 1) ? hknpSimulationType::MULTI_THREADED : hknpSimulationType::SINGLE_THREADED;
-	info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_4ITERS_MEDIUM);
+	int solverIters = gHavokSolverIters;
+	if (!gHavokSolverExplicit)
+	{
+#ifdef _WIN32
+		char sbuf[32] = {};
+		if (GetEnvironmentVariableA("PLAYFORGE_HAVOK_SOLVER_ITERS", sbuf, sizeof(sbuf)) > 0) solverIters = std::atoi(sbuf);
+#else
+		if (const char* v = std::getenv("PLAYFORGE_HAVOK_SOLVER_ITERS")) solverIters = std::atoi(v);
+#endif
+	}
+	solverIters = std::max(1, std::min(16, solverIters));
+	if (solverIters <= 2)
+		info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_2ITERS_MEDIUM);
+	else if (solverIters >= 8)
+		info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_8ITERS_MEDIUM);
+	else
+		info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_4ITERS_MEDIUM);
+	info.m_solverIterations = solverIters;
 	info.m_gravity = hkVector4(0.0f, -10.0f, 0.0f);
 	info.m_enableDeactivation = (gHavokAllowSleep != 0);
 	info.m_bodyBufferCapacity = 32768;
@@ -473,6 +578,19 @@ pbHavok2025World::pbHavok2025World(int threadCount)
 	info.m_enableTracing = false;
 
 	mpWorld = hk::makeRef<hknpWorld>(info);
+	if (hknpMaterialLibrary* matLib = mpWorld->accessMaterialLibrary())
+	{
+		if (matLib->getCapacity() < 4096)
+			matLib->setCapacity(4096);
+	}
+
+	// Configure 5-layer Team Collision Profile filter (0=Default, 1=Red, 2=Green, 3=Blue, 4=NoCollision)
+	hkRefPtr<hknpGroupCollisionFilter> filter = hk::makeRef<hknpGroupCollisionFilter>();
+	filter->disableCollisionsBetween(PB_PROFILE_RED, PB_PROFILE_GREEN);
+	filter->disableCollisionsBetween(PB_PROFILE_RED, PB_PROFILE_BLUE);
+	filter->disableCollisionsBetween(PB_PROFILE_GREEN, PB_PROFILE_BLUE);
+	filter->disableCollisionsUsingBitfield(1u << PB_PROFILE_NO_COLLISION, 0xFFFFFFFFu);
+	mpWorld->setCollisionFilter(filter);
 }
 
 pbHavok2025World::~pbHavok2025World(void)
@@ -482,6 +600,7 @@ pbHavok2025World::~pbHavok2025World(void)
 	mParticleSystems.clear();
 
 	mKinematicBodies.clear();
+	mConvexShapeCache.clear();
 	mOwnedShapes.clear();
 	mpWorld = nullptr;
 	mBlockAllocator.reset();
@@ -501,12 +620,14 @@ const char* pbHavok2025World::getName(void) const
 
 int pbHavok2025World::getMemory(void) const
 {
+#ifdef _WIN32
 	PROCESS_MEMORY_COUNTERS_EX pmc{};
 	if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc)))
 	{
 		const SIZE_T bytes = pmc.PrivateUsage;
 		return (bytes > static_cast<SIZE_T>(INT_MAX)) ? INT_MAX : static_cast<int>(bytes);
 	}
+#endif
 	return 0;
 }
 
@@ -574,6 +695,19 @@ hkRefPtr<hknpShape> pbHavok2025World::buildShape(const pbShape* pPbShape)
 
 		if (verts.size() >= 4)
 		{
+			uint64_t vh = 14695981039346656037ull;
+			const uint8_t* vb = reinterpret_cast<const uint8_t*>(verts.data());
+			const size_t vlen = verts.size() * sizeof(pbVector);
+			for (size_t i = 0; i < vlen; ++i)
+			{
+				vh ^= static_cast<uint64_t>(vb[i]);
+				vh *= 1099511628211ull;
+			}
+			vh ^= static_cast<uint64_t>(verts.size()) * 2654435761ull;
+			auto cit = mConvexShapeCache.find(vh);
+			if (cit != mConvexShapeCache.end() && cit->second)
+				return cit->second;
+
 			hkStridedVertices sv;
 			sv.m_numVertices = static_cast<int>(verts.size());
 			sv.m_striding = sizeof(pbVector);
@@ -584,7 +718,10 @@ hkRefPtr<hknpShape> pbHavok2025World::buildShape(const pbShape* pPbShape)
 			cfg.m_simplificationTolerance = 0.005f;
 			hkRefPtr<hknpShape> sh = hknpShape::makeConvex(sv, HKNP_SHAPE_DEFAULT_CONVEX_RADIUS, cfg);
 			if (sh)
+			{
+				mConvexShapeCache[vh] = sh;
 				return sh;
+			}
 		}
 		return hknpShape::makeBoxFromHalfExtents(hkVector4(0.5f, 0.5f, 0.5f));
 	}
@@ -729,6 +866,7 @@ pbBody* pbHavok2025World::createBody(const pbBodyDesc& desc)
 
 	if (!isStatic && !desc.mKeyframed)
 	{
+		mDynamicBodyIds.push_back(id);
 		if (desc.mLinearDamping > 0.0f)
 			mpWorld->setBodyLinearDamping(id, desc.mLinearDamping);
 		if (desc.mAngularDamping > 0.0f)
@@ -754,6 +892,13 @@ void pbHavok2025World::destroyBody(pbBody* pBody)
 	auto itKin = std::find(mKinematicBodies.begin(), mKinematicBodies.end(), hb);
 	if (itKin != mKinematicBodies.end())
 		mKinematicBodies.erase(itKin);
+
+	auto itDyn = std::find(mDynamicBodyIds.begin(), mDynamicBodyIds.end(), id);
+	if (itDyn != mDynamicBodyIds.end())
+	{
+		*itDyn = mDynamicBodyIds.back();
+		mDynamicBodyIds.pop_back();
+	}
 
 	if (mpWorld && id.isValid())
 	{
@@ -899,14 +1044,22 @@ void pbHavok2025World::castRay(pbWorldRayCastResult& out, const pbVector& p, con
 	}
 }
 
-void pbHavok2025World::runTaskGraph(hknpTaskGraph& taskGraph)
+void pbHavok2025World::runTaskGraph(hknpTaskGraph& taskGraph, int activeWorkers)
 {
 	hkTaskQueue::Handle finalHandle = taskGraph.submitToTaskQueue(*mTaskQueue);
-	for (auto& w : mWorkers)
-		w->processTasks(finalHandle);
-	mTaskQueue->processUntilFinished(finalHandle);
-	for (auto& w : mWorkers)
-		w->waitUntilFinished();
+	const int nWake = std::min(activeWorkers, static_cast<int>(mWorkers.size()));
+	if (nWake > 0)
+	{
+		for (int i = 0; i < nWake; ++i)
+			mWorkers[i]->processTasks(finalHandle);
+		mTaskQueue->processUntilFinished(finalHandle);
+		for (int i = 0; i < nWake; ++i)
+			mWorkers[i]->waitUntilFinished();
+	}
+	else
+	{
+		mTaskQueue->processUntilFinished(finalHandle);
+	}
 	taskGraph.freeTaskQueueHandles(*mTaskQueue);
 }
 
@@ -973,15 +1126,30 @@ void pbHavok2025World::step(float dt)
 	}
 	else
 	{
+		// Dynamically cap active workers by body count so small/medium scenes avoid semaphore wakeup overhead
+		const uint32_t nb = mpWorld->getNumBodies();
+		const int maxW = static_cast<int>(mWorkers.size());
+		int activeWorkers = maxW;
+#ifdef __ANDROID__
+		if (nb < 256u) activeWorkers = 0;
+		else if (nb < 1500u) activeWorkers = std::min(maxW, 1);
+		else activeWorkers = std::min(maxW, 3);
+#else
+		if (nb < 128u) activeWorkers = 0;
+		else if (nb < 600u) activeWorkers = std::min(maxW, 3);
+		else if (nb < 2000u) activeWorkers = std::min(maxW, 7);
+#endif
+		stepInput.m_maxNumThreads = activeWorkers + 1;
+
 		{
 			hknpTaskGraph graph;
 			mpWorld->generateCollideTasks(stepInput, graph);
-			runTaskGraph(graph);
+			runTaskGraph(graph, activeWorkers);
 		}
 		{
 			hknpTaskGraph graph;
 			mpWorld->generateSolveTasks(graph);
-			runTaskGraph(graph);
+			runTaskGraph(graph, activeWorkers);
 		}
 	}
 }
@@ -1006,4 +1174,194 @@ void pbHavok2025World::showContacts()
 const float* pbHavok2025World::getWorldColor() const
 {
 	return FW_COLOR_GREEN;
+}
+
+void pbHavok2025World::setBodyCollisionProfile(pbBody* pBody, unsigned int profile)
+{
+	if (!pBody || !mpWorld) return;
+	auto* hb = static_cast<pbHavok2025Body*>(pBody);
+	const hknpBodyId id = hb->getBodyId();
+	if (!mpWorld->isBodyValid(id)) return;
+
+	const hkUint32 info = hknpGroupCollisionFilter::calcFilterInfo(static_cast<int>(profile));
+	mpWorld->setBodyCollisionFilterInfo(id, info, hknpWorld::ACTIVATE, hknpWorld::REBUILD_COLLISION_CACHES);
+
+	// Wake dynamic bodies so stacks resting on a rotated floor immediately drop through
+	hkAabb wakeBox;
+	wakeBox.m_min.set(-1000.0f, -1000.0f, -1000.0f, 0.0f);
+	wakeBox.m_max.set( 1000.0f,  1000.0f,  1000.0f, 0.0f);
+	mpWorld->activateBodiesInAabb(wakeBox);
+}
+
+void pbHavok2025World::setBodyStaticNoCollision(pbBody* pBody)
+{
+	if (!pBody || !mpWorld) return;
+	auto* hb = static_cast<pbHavok2025Body*>(pBody);
+	const hknpBodyId id = hb->getBodyId();
+	if (!mpWorld->isBodyValid(id)) return;
+
+	mpWorld->setBodyVelocity(id, hkVector4::getZero(), hkVector4::getZero(), hknpWorld::DONT_ACTIVATE);
+	mpWorld->setBodyMotionType(id, hknpMotionType::STATIC);
+	const hkUint32 info = hknpGroupCollisionFilter::calcFilterInfo(static_cast<int>(PB_PROFILE_NO_COLLISION));
+	mpWorld->setBodyCollisionFilterInfo(id, info, hknpWorld::DONT_ACTIVATE, hknpWorld::REBUILD_COLLISION_CACHES);
+
+	auto it = std::find(mDynamicBodyIds.begin(), mDynamicBodyIds.end(), id);
+	if (it != mDynamicBodyIds.end())
+		mDynamicBodyIds.erase(it);
+}
+
+void pbHavok2025World::queryBoxOverlap(const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies) const
+{
+	outBodies.clear();
+	if (!mpWorld) return;
+	ensureBroadPhaseUpdated();
+
+	hkAabb aabb;
+	aabb.m_min.set(center.x - halfExtents.x, center.y - halfExtents.y, center.z - halfExtents.z, 0.0f);
+	aabb.m_max.set(center.x + halfExtents.x, center.y + halfExtents.y, center.z + halfExtents.z, 0.0f);
+
+	hknpAabbQuery query(aabb);
+	hkArray<hknpBodyId> hits;
+	mpWorld->queryAabb(query, hits);
+
+	for (int i = 0; i < hits.getSize(); ++i)
+	{
+		const hknpBodyId hid = hits[i];
+		if (!mpWorld->isBodyValid(hid)) continue;
+		const hknpBody& b = mpWorld->getBody(hid);
+		if (b.isStatic()) continue;
+		const int layer = hknpGroupCollisionFilter::getLayerFromFilterInfo(b.m_collisionFilterInfo);
+		if (layer == static_cast<int>(PB_PROFILE_NO_COLLISION)) continue;
+		if (channelProfile != PB_PROFILE_DEFAULT && layer != static_cast<int>(channelProfile)) continue;
+		auto* pb = reinterpret_cast<pbBody*>(b.m_userData);
+		if (pb) outBodies.push_back(pb);
+	}
+}
+
+uint32_t pbHavok2025World::getSleepingBodyCount() const
+{
+	if (!mpWorld) return 0;
+	uint32_t sleeping = 0;
+	for (const hknpBodyId& id : mDynamicBodyIds)
+	{
+		if (!mpWorld->isBodyValid(id)) continue;
+		const hknpBody& b = mpWorld->getBody(id);
+		if (b.isDynamic() && !b.isActive())
+			++sleeping;
+	}
+	return sleeping;
+}
+
+uint32_t pbHavok2025World::applyExplosion(float cx, float cy, float cz, float radius, float strength, float upward)
+{
+	if (!mpWorld || radius <= 1e-4f) return 0;
+	const float radiusSq = radius * radius;
+	uint32_t affected = 0;
+	for (const hknpBodyId& id : mDynamicBodyIds)
+	{
+		if (!mpWorld->isBodyValid(id)) continue;
+		const hkVector4d& p = mpWorld->getBodyTransform(id).getTranslation();
+		const float dx = static_cast<float>(static_cast<double>(p.getComponent<0>())) - cx;
+		const float dy = static_cast<float>(static_cast<double>(p.getComponent<1>())) - cy;
+		const float dz = static_cast<float>(static_cast<double>(p.getComponent<2>())) - cz;
+		const float distSq = dx * dx + dy * dy + dz * dz;
+		if (distSq >= radiusSq)
+			continue;
+		const float dist = std::sqrt(distSq);
+		const float t = 1.0f - (dist / radius);
+		const float falloff = t * (0.4f + 0.6f * t);
+		float dirX = 0.0f, dirY = 1.0f, dirZ = 0.0f;
+		if (dist > 1e-4f)
+		{
+			const float inv = 1.0f / dist;
+			dirX = dx * inv;
+			dirY = dy * inv;
+			dirZ = dz * inv;
+		}
+		const float dvx = dirX * (strength * falloff);
+		const float dvy = dirY * (strength * falloff) + upward * falloff;
+		const float dvz = dirZ * (strength * falloff);
+		// cross((0,1,0), dir) = (dirZ, 0, -dirX)
+		const float wScale = strength * 0.25f * falloff;
+		const float dwx = dirZ * wScale;
+		const float dwz = -dirX * wScale;
+
+		hkVector4 lv, av;
+		mpWorld->getBodyVelocity(id, lv, av);
+		hkVector4 dv, dw;
+		dv.set(dvx, dvy, dvz, 0.0f);
+		dw.set(dwx, 0.0f, dwz, 0.0f);
+		lv.add(dv);
+		av.add(dw);
+		mpWorld->setBodyVelocity(id, lv, av, hknpWorld::ACTIVATE);
+		++affected;
+	}
+	return affected;
+}
+
+uint32_t pbHavok2025World::getWorkerThreadIds(int32_t* outTids, uint32_t maxTids) const
+{
+#ifdef __ANDROID__
+	if (!outTids || maxTids == 0) return 0;
+	uint32_t written = 0;
+	for (const auto& w : mWorkers)
+	{
+		if (written >= maxTids) break;
+		const int32_t tid = w ? w->getTid() : 0;
+		if (tid > 0)
+			outTids[written++] = tid;
+	}
+	return written;
+#else
+	(void)outTids;
+	(void)maxTids;
+	return 0;
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// C-ABI DLL Exports (isolates Havok 2025 SDK into prebuilt pb_havok2025.dll)
+// ---------------------------------------------------------------------------
+extern "C" PB_EXPORT pbWorld* PB_CDECL CreatePbHavokWorld(int threadCount)
+{
+	return new pbHavok2025World(threadCount);
+}
+
+extern "C" PB_EXPORT void PB_CDECL DestroyPbHavokWorld(pbWorld* pWorld)
+{
+	delete pWorld;
+}
+
+extern "C" PB_EXPORT void PB_CDECL SetPbHavokConfig(int allowSleep)
+{
+	pbHavok2025SetAllowSleep(allowSleep);
+}
+
+extern "C" PB_EXPORT void PB_CDECL SetPbHavokSolverIterations(int iters)
+{
+	gHavokSolverIters = std::max(1, std::min(16, iters));
+	gHavokSolverExplicit = true;
+}
+
+extern "C" PB_EXPORT void PB_CDECL ShutdownPbHavokGlobal(void)
+{
+	pbHavok2025GlobalShutdown();
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL GetPbHavokSleepingBodyCount(pbWorld* pWorld)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbHavok2025World*>(pWorld)->getSleepingBodyCount();
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL ApplyPbHavokExplosion(pbWorld* pWorld, float cx, float cy, float cz, float radius, float strength, float upward)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbHavok2025World*>(pWorld)->applyExplosion(cx, cy, cz, radius, strength, upward);
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL GetPbHavokWorkerTids(pbWorld* pWorld, int32_t* outTids, uint32_t maxTids)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbHavok2025World*>(pWorld)->getWorkerThreadIds(outTids, maxTids);
 }

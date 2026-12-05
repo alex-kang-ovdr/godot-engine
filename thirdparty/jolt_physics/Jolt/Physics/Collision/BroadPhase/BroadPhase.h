@@ -92,6 +92,10 @@ public:
 	/// @param ioPairCollector receives callbacks for every body pair found.
 	virtual void		FindCollidingPairs(BodyID *ioActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, const ObjectLayerPairFilter &inObjectLayerPairFilter, BodyPairCollector &ioPairCollector) const = 0;
 
+	/// Stage 9B-1: Optional 1D Max-Variance Sweep-and-Prune (SAP) fast-path for active moving-vs-moving broadphase
+	virtual bool		PrepareActiveSap([[maybe_unused]] const BodyID *inActiveBodies, [[maybe_unused]] uint32 inNumActiveBodies, [[maybe_unused]] const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, [[maybe_unused]] const ObjectLayerPairFilter &inObjectLayerPairFilter) { return false; }
+	virtual void		FindCollidingPairsSapRange([[maybe_unused]] uint32 inBeginIdx, [[maybe_unused]] uint32 inEndIdx, [[maybe_unused]] float inSpeculativeContactDistance, [[maybe_unused]] const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, [[maybe_unused]] const ObjectLayerPairFilter &inObjectLayerPairFilter, [[maybe_unused]] BodyPairCollector &ioPairCollector) const { }
+
 	/// Same as BroadPhaseQuery::CastAABox but can be implemented in a way to take no broad phase locks.
 	virtual void		CastAABoxNoLock(const AABoxCast &inBox, CastShapeBodyCollector &ioCollector, const BroadPhaseLayerFilter &inBroadPhaseLayerFilter, const ObjectLayerFilter &inObjectLayerFilter) const = 0;
 

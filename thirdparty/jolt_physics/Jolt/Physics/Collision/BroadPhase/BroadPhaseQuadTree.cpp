@@ -7,6 +7,8 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/AABoxCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Body/BodyPair.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Core/QuickSort.h>
 
 JPH_NAMESPACE_BEGIN
@@ -357,23 +359,48 @@ void BroadPhaseQuadTree::NotifyBodiesAABBChanged(BodyID *ioBodies, int inNumber,
 
 	// Sort bodies on layer
 	const Tracking *tracking = mTracking.data(); // C pointer or else sort is incredibly slow in debug mode
-	QuickSort(ioBodies, ioBodies + inNumber, [tracking](BodyID inLHS, BodyID inRHS) { return tracking[inLHS.GetIndex()].mBroadPhaseLayer < tracking[inRHS.GetIndex()].mBroadPhaseLayer; });
-
-	BodyID *b_start = ioBodies, *b_end = ioBodies + inNumber;
-	while (b_start < b_end)
+	bool handled_single_layer = false;
+	if ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0)
 	{
-		// Get broadphase layer
-		BroadPhaseLayer::Type broadphase_layer = tracking[b_start->GetIndex()].mBroadPhaseLayer;
-		JPH_ASSERT(broadphase_layer != (BroadPhaseLayer::Type)cBroadPhaseLayerInvalid);
+		// Stage 10E: O(N) single-layer fast-path avoids O(N log N) QuickSort + random mTracking derefs on moving islands
+		const BroadPhaseLayer::Type first_layer = tracking[ioBodies[0].GetIndex()].mBroadPhaseLayer;
+		bool all_same = true;
+		for (int i = 1; i < inNumber; ++i)
+		{
+			if (tracking[ioBodies[i].GetIndex()].mBroadPhaseLayer != first_layer)
+			{
+				all_same = false;
+				break;
+			}
+		}
+		if (all_same)
+		{
+			JPH_ASSERT(first_layer != (BroadPhaseLayer::Type)cBroadPhaseLayerInvalid);
+			mLayers[first_layer].NotifyBodiesAABBChanged(bodies, mTracking, ioBodies, inNumber);
+			handled_single_layer = true;
+		}
+	}
 
-		// Find first body with different layer
-		BodyID *b_mid = std::upper_bound(b_start, b_end, broadphase_layer, [tracking](BroadPhaseLayer::Type inLayer, BodyID inBodyID) { return inLayer < tracking[inBodyID.GetIndex()].mBroadPhaseLayer; });
+	if (!handled_single_layer)
+	{
+		QuickSort(ioBodies, ioBodies + inNumber, [tracking](BodyID inLHS, BodyID inRHS) { return tracking[inLHS.GetIndex()].mBroadPhaseLayer < tracking[inRHS.GetIndex()].mBroadPhaseLayer; });
 
-		// Notify all bodies of the same layer changed
-		mLayers[broadphase_layer].NotifyBodiesAABBChanged(bodies, mTracking, b_start, int(b_mid - b_start));
+		BodyID *b_start = ioBodies, *b_end = ioBodies + inNumber;
+		while (b_start < b_end)
+		{
+			// Get broadphase layer
+			BroadPhaseLayer::Type broadphase_layer = tracking[b_start->GetIndex()].mBroadPhaseLayer;
+			JPH_ASSERT(broadphase_layer != (BroadPhaseLayer::Type)cBroadPhaseLayerInvalid);
 
-		// Repeat
-		b_start = b_mid;
+			// Find first body with different layer
+			BodyID *b_mid = std::upper_bound(b_start, b_end, broadphase_layer, [tracking](BroadPhaseLayer::Type inLayer, BodyID inBodyID) { return inLayer < tracking[inBodyID.GetIndex()].mBroadPhaseLayer; });
+
+			// Notify all bodies of the same layer changed
+			mLayers[broadphase_layer].NotifyBodiesAABBChanged(bodies, mTracking, b_start, int(b_mid - b_start));
+
+			// Repeat
+			b_start = b_mid;
+		}
 	}
 
 	if (inTakeLock)
@@ -569,6 +596,30 @@ void BroadPhaseQuadTree::FindCollidingPairs(BodyID *ioActiveBodies, int inNumAct
 
 	// Note that we don't take any locks at this point. We know that the tree is not going to be swapped or deleted while finding collision pairs due to the way the jobs are scheduled in the PhysicsSystem::Update.
 
+	// PlayForge v6: When PrepareActiveSap proved all active bodies share mFastSingleObjLayer, skip per-batch QuickSort + upper_bound!
+	if (mFastActiveBpLayer != 0xFFFFFFFFu)
+	{
+		const ObjectLayer object_layer = mFastSingleObjLayer;
+		for (BroadPhaseLayer::Type l = 0; l < mNumLayers; ++l)
+		{
+			const QuadTree &tree = mLayers[l];
+			if (tree.HasBodies() && inObjectVsBroadPhaseLayerFilter.ShouldCollide(object_layer, BroadPhaseLayer(l)))
+			{
+				JPH_PROFILE(tree.GetName());
+				if (uint32(l) == mFastActiveBpLayer)
+				{
+					if (mFastSelfCollides)
+						tree.FindCollidingPairsAllActiveDynamic(bodies, ioActiveBodies, inNumActiveBodies, inSpeculativeContactDistance, ioPairCollector);
+				}
+				else
+				{
+					tree.FindCollidingPairs(bodies, ioActiveBodies, inNumActiveBodies, inSpeculativeContactDistance, ioPairCollector, inObjectLayerPairFilter);
+				}
+			}
+		}
+		return;
+	}
+
 	// Sort bodies on layer
 	const Tracking *tracking = mTracking.data(); // C pointer or else sort is incredibly slow in debug mode
 	QuickSort(ioActiveBodies, ioActiveBodies + inNumActiveBodies, [tracking](BodyID inLHS, BodyID inRHS) { return tracking[inLHS.GetIndex()].mObjectLayer < tracking[inRHS.GetIndex()].mObjectLayer; });
@@ -590,13 +641,65 @@ void BroadPhaseQuadTree::FindCollidingPairs(BodyID *ioActiveBodies, int inNumAct
 			if (tree.HasBodies() && inObjectVsBroadPhaseLayerFilter.ShouldCollide(object_layer, BroadPhaseLayer(l)))
 			{
 				JPH_PROFILE(tree.GetName());
-				tree.FindCollidingPairs(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector, inObjectLayerPairFilter);
+				if (uint32(l) == mFastActiveBpLayer && object_layer == mFastSingleObjLayer)
+				{
+					if (mFastSelfCollides)
+						tree.FindCollidingPairsAllActiveDynamic(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector);
+				}
+				else
+				{
+					tree.FindCollidingPairs(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector, inObjectLayerPairFilter);
+				}
 			}
 		}
 
 		// Repeat
 		b_start = b_mid;
 	}
+}
+
+bool BroadPhaseQuadTree::PrepareActiveSap(const BodyID *inActiveBodies, uint32 inNumActiveBodies, const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, const ObjectLayerPairFilter &inObjectLayerPairFilter)
+{
+	(void)inObjectVsBroadPhaseLayerFilter;
+	mFastActiveBpLayer = 0xFFFFFFFFu;
+	mFastSingleObjLayer = 0;
+	mFastSelfCollides = true;
+
+	if (inNumActiveBodies < 64u || mNumLayers > 8u)
+		return false;
+
+	const Body *const *bodies = mBodyManager->GetBodies().data();
+	const Tracking *tracking = mTracking.data();
+	const Tracking &tr0 = tracking[inActiveBodies[0].GetIndex()];
+	const BroadPhaseLayer::Type bpl0 = tr0.mBroadPhaseLayer;
+	const ObjectLayer ol0 = tr0.mObjectLayer;
+	if (bpl0 >= mNumLayers || ol0 == cObjectLayerInvalid)
+		return false;
+
+	// Fast O(1) tree count check first: all bodies in layer bpl0 must be active (zero sleeping/static bodies in this tree)
+	if (mLayers[bpl0].GetNumBodies() != inNumActiveBodies)
+		return false;
+
+	for (uint32 i = 0; i < inNumActiveBodies; ++i)
+	{
+		const uint32 bidx = inActiveBodies[i].GetIndex();
+		const Tracking &tr = tracking[bidx];
+		if (tr.mBroadPhaseLayer != bpl0 || tr.mObjectLayer != ol0)
+			return false;
+		const Body *body = bodies[bidx];
+		if (!body->IsDynamic() || body->IsSoftBody())
+			return false;
+	}
+
+	mFastActiveBpLayer = uint32(bpl0);
+	mFastSingleObjLayer = ol0;
+	mFastSelfCollides = inObjectLayerPairFilter.ShouldCollide(ol0, ol0);
+	// Return false so JobFindCollisions still uses normal QuadTree::FindCollidingPairs (which now dispatches to FindCollidingPairsAllActiveDynamic!)
+	return false;
+}
+
+void BroadPhaseQuadTree::FindCollidingPairsSapRange(uint32, uint32, float, const ObjectVsBroadPhaseLayerFilter &, const ObjectLayerPairFilter &, BodyPairCollector &) const
+{
 }
 
 AABox BroadPhaseQuadTree::GetBounds() const

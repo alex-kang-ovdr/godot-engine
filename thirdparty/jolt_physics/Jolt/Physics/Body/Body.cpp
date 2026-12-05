@@ -11,6 +11,11 @@
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/StateRecorder.h>
 #include <Jolt/Physics/Collision/Shape/EmptyShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Core/StringTools.h>
 #include <Jolt/Core/Profiler.h>
 #ifdef JPH_DEBUG_RENDERER
@@ -96,7 +101,39 @@ void Body::MoveKinematic(RVec3Arg inTargetPosition, QuatArg inTargetRotation, fl
 
 void Body::CalculateWorldSpaceBoundsInternal()
 {
-	mBounds = mShape->GetWorldSpaceBounds(GetCenterOfMassTransform(), Vec3::sOne());
+	// PlayForge v7-16: Direct non-virtual bounds fast-path for Sphere, Box, and ConvexHull (unwrapping pure pass-through decorators)
+	const Shape *shape = mShape.GetPtr();
+	if (shape->GetType() == EShapeType::Decorated)
+	{
+		const uint8_t passthrough_sub = g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed);
+		if (uint8_t(shape->GetSubType()) == passthrough_sub)
+			shape = static_cast<const DecoratedShape *>(shape)->GetInnerShape();
+	}
+	const EShapeSubType st = shape->GetSubType();
+	if (st == EShapeSubType::Box)
+	{
+		const Mat44 rot = Mat44::sRotation(mRotation);
+		const Vec3 he = static_cast<const BoxShape *>(shape)->GetHalfExtent();
+		const Vec3 ext = rot.GetAxisX().Abs() * he.Swizzle<SWIZZLE_X, SWIZZLE_X, SWIZZLE_X>()
+			+ rot.GetAxisY().Abs() * he.Swizzle<SWIZZLE_Y, SWIZZLE_Y, SWIZZLE_Y>()
+			+ rot.GetAxisZ().Abs() * he.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Z>();
+		const Vec3 pos(mPosition);
+		mBounds = AABox(pos - ext, pos + ext);
+		return;
+	}
+	if (st == EShapeSubType::Sphere)
+	{
+		const Vec3 r = Vec3::sReplicate(static_cast<const SphereShape *>(shape)->GetRadius());
+		const Vec3 pos(mPosition);
+		mBounds = AABox(pos - r, pos + r);
+		return;
+	}
+	if (st == EShapeSubType::ConvexHull)
+	{
+		mBounds = static_cast<const ConvexHullShape *>(shape)->GetLocalBounds().Transformed(GetCenterOfMassTransform());
+		return;
+	}
+	mBounds = shape->GetWorldSpaceBounds(GetCenterOfMassTransform(), Vec3::sOne());
 }
 
 void Body::SetPositionAndRotationInternal(RVec3Arg inPosition, QuatArg inRotation, bool inResetSleepTimer)
@@ -124,6 +161,24 @@ void Body::UpdateCenterOfMassInternal(Vec3Arg inPreviousCenterOfMass, bool inUpd
 		mMotionProperties->SetMassProperties(mMotionProperties->GetAllowedDOFs(), mShape->GetMassProperties());
 }
 
+void Body::CacheShapeMetadataInternal(const Shape *inShape)
+{
+	if (inShape == nullptr)
+	{
+		mCachedShapeSubType = EShapeSubType::Empty;
+		mCachedIsMeshShape = 0;
+		return;
+	}
+	const uint8_t passthrough_sub = g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed);
+	const Shape *s = inShape;
+	while (s->GetType() == EShapeType::Decorated && uint8_t(s->GetSubType()) == passthrough_sub)
+		s = static_cast<const DecoratedShape *>(s)->GetInnerShape();
+	mCachedShapeSubType = s->GetSubType();
+	while (s->GetType() == EShapeType::Decorated)
+		s = static_cast<const DecoratedShape *>(s)->GetInnerShape();
+	mCachedIsMeshShape = (s->GetSubType() == EShapeSubType::Mesh) ? 1u : 0u;
+}
+
 void Body::SetShapeInternal(const Shape *inShape, bool inUpdateMassProperties)
 {
 	JPH_ASSERT(IsRigidBody()); // Only valid for rigid bodies
@@ -134,6 +189,7 @@ void Body::SetShapeInternal(const Shape *inShape, bool inUpdateMassProperties)
 
 	// Update the shape
 	mShape = inShape;
+	CacheShapeMetadataInternal(inShape);
 
 	// Update center of mass
 	UpdateCenterOfMassInternal(old_com, inUpdateMassProperties);

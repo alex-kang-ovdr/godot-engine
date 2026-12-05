@@ -6,6 +6,7 @@
 
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
+#include <Jolt/Geometry/RayAABox.h>
 
 JPH_NAMESPACE_BEGIN
 
@@ -41,6 +42,13 @@ private:
 	ConvexShape::SupportBuffer		mSupportBuffer;						///< Buffer that holds the support function of the cast shape
 	const ConvexShape::Support *	mSupport = nullptr;					///< Support function of the cast shape
 	float							mScaleSign;							///< Sign of the scale, -1 if object is inside out, 1 if not
+	// Stage 10D: Precomputed swept-AABB & ray slab data for O(1) per-triangle early-out before EPAPenetrationDepth::CastShape
+	Vec3							mSweptMin;
+	Vec3							mSweptMax;
+	Vec3							mBoxCenter;
+	Vec3							mBoxExtent;
+	RayInvDirection					mInvDirection;
+	bool							mUseStage10d = false;
 };
 
 JPH_NAMESPACE_END

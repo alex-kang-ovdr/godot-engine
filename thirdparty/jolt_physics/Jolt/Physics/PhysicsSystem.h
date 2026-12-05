@@ -17,6 +17,7 @@
 JPH_NAMESPACE_BEGIN
 
 class JobSystem;
+class JobSystemSingleThreaded;
 class StateRecorder;
 class TempAllocator;
 class PhysicsStepListener;
@@ -74,11 +75,15 @@ public:
 	/// Set the function that combines the friction of two bodies and returns it
 	/// Default method is the geometric mean: sqrt(friction1 * friction2).
 	void						SetCombineFriction(ContactConstraintManager::CombineFunction inCombineFriction) { mContactManager.SetCombineFriction(inCombineFriction); }
+	void						SetCombineFrictionMin()							{ mContactManager.SetCombineFrictionMin(); }
+	void						SetCombineFrictionAbsMin()						{ mContactManager.SetCombineFrictionAbsMin(); }
 	ContactConstraintManager::CombineFunction GetCombineFriction() const					{ return mContactManager.GetCombineFriction(); }
 
 	/// Set the function that combines the restitution of two bodies and returns it
 	/// Default method is max(restitution1, restitution1)
 	void						SetCombineRestitution(ContactConstraintManager::CombineFunction inCombineRestitution) { mContactManager.SetCombineRestitution(inCombineRestitution); }
+	void						SetCombineRestitutionMin()						{ mContactManager.SetCombineRestitutionMin(); }
+	void						SetCombineRestitutionClampedSum()				{ mContactManager.SetCombineRestitutionClampedSum(); }
 	ContactConstraintManager::CombineFunction GetCombineRestitution() const					{ return mContactManager.GetCombineRestitution(); }
 
 	/// Set/get the shape filter that will be used during simulation. This can be used to exclude shapes within a body from colliding with each other.
@@ -194,6 +199,9 @@ public:
 	void						SetGravity(Vec3Arg inGravity)								{ mGravity = inGravity; }
 	Vec3						GetGravity() const											{ return mGravity; }
 
+	/// PlayForge v7-1: Optional Godot-compatible pre-force damping applied in parallel inside JobApplyGravity
+	void						SetPlayForgePreDamping(float inLinearDamp, float inAngularDamp) { mPlayForgePreLinearDamp = inLinearDamp; mPlayForgePreAngularDamp = inAngularDamp; }
+
 	/// Returns a locking interface that won't actually lock the body. Use with great care!
 	inline const BodyLockInterfaceNoLock &	GetBodyLockInterfaceNoLock() const				{ return mBodyLockInterfaceNoLock; }
 
@@ -271,7 +279,7 @@ private:
 	void						JobSetupVelocityConstraints(float inDeltaTime, PhysicsUpdateContext::Step *ioStep) const;
 	void						JobBuildIslandsFromConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
 	void						JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int inJobIndex);
-	void						JobFinalizeIslands(PhysicsUpdateContext *ioContext);
+	void						JobFinalizeIslands(PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *inStep);
 	void						JobBodySetIslandIndex();
 	void						JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
 	void						JobPreIntegrateVelocity(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
@@ -280,7 +288,7 @@ private:
 	void						JobFindCCDContacts(const PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
 	void						JobResolveCCDContacts(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
 	void						JobContactRemovedCallbacks(const PhysicsUpdateContext::Step *ioStep);
-	void						JobSolvePositionConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
+	void						JobSolvePositionConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep, int inJobIndex);
 	void						JobSoftBodyPrepare(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep);
 	void						JobSoftBodyCollide(PhysicsUpdateContext *ioContext) const;
 	void						JobSoftBodySimulate(PhysicsUpdateContext *ioContext, uint inThreadIndex) const;
@@ -296,8 +304,18 @@ private:
 
 	using ContactAllocator = ContactConstraintManager::ContactAllocator;
 
+	/// PlayForge v7-19: Pre-fetched cache lookup entry for software-pipelined ProcessBodyPairBatch
+	struct PreFindPair
+	{
+		uint64					mHash;
+		const void *			mKV;
+	};
+
 	/// Process narrow phase for a single body pair
-	void						ProcessBodyPair(ContactAllocator &ioContactAllocator, const BodyPair &inBodyPair);
+	void						ProcessBodyPair(ContactAllocator &ioContactAllocator, const BodyPair &inBodyPair, const PreFindPair *inPreFind = nullptr);
+
+	/// PlayForge v7-19: 3-stage software-pipelined batch narrow phase (hides Body + Bucket + BPKeyValue + MKeyValue DRAM misses)
+	void						ProcessBodyPairBatch(ContactAllocator &ioContactAllocator, const BodyPair *inPairs, uint32 inCount);
 
 	/// Out-of-line generic narrow phase fallback (keeps 67KB ReductionCollideShapeCollector off ProcessBodyPair's stack)
 #if defined(_MSC_VER)
@@ -315,6 +333,22 @@ private:
 
 	/// Called at the end of JobSolveVelocityConstraints to check if bodies need to go to sleep and to update their bounding box in the broadphase
 	void						CheckSleepAndUpdateBounds(uint32 inIslandIndex, const PhysicsUpdateContext *ioContext, const PhysicsUpdateContext::Step *ioStep, BodiesToSleep &ioBodiesToSleep, BodiesToUpdateBounds &ioBodiesToUpdateBounds);
+
+	/// Stage 7D-1: Out-of-line Stage 5B partial island deactivation (keeps thread_local Array TLS guards off CheckSleepAndUpdateBounds hot path)
+#if defined(_MSC_VER)
+	__declspec(noinline)
+#else
+	__attribute__((noinline))
+#endif
+	void						RunPartialIslandDeactivation(uint32 inIslandIndex, BodyID *inBodiesBegin, BodyID *inBodiesEnd, const PhysicsUpdateContext *ioContext, float inMaxMovement, float inTimeBeforeSleep, bool inProfIsl0, BodiesToSleep &ioBodiesToSleep, BodiesToUpdateBounds &ioBodiesToUpdateBounds, bool inUseStage10e);
+
+	/// PlayForge v7-10: Post-parallel-sleep 1-hop quiet-core partial deactivation (skips redundant bounds/sleep pass already completed in Stage 11C)
+#if defined(_MSC_VER)
+	__declspec(noinline)
+#else
+	__attribute__((noinline))
+#endif
+	void						RunPartialIslandDeactivationPostSleep(uint32 inIslandIndex, const BodyID *inBodiesBegin, const BodyID *inBodiesEnd, float inTimeBeforeSleep, BodiesToSleep &ioBodiesToSleep);
 
 	/// Number of constraints to process at once in JobDetermineActiveConstraints
 	static constexpr int		cDetermineActiveConstraintsBatchSize = 64;
@@ -397,6 +431,17 @@ private:
 
 	/// Previous frame's delta time of one sub step to allow scaling previous frame's constraint impulses
 	float						mPreviousStepDeltaTime = 0.0f;
+
+	/// PlayForge P0-1: Lazy single-threaded inline job system for small active scenes (avoids MT barrier wake overhead)
+	JobSystemSingleThreaded *	mMobileInlineJobSystem = nullptr;
+
+	/// PlayForge v7-1: Uniform pre-force damping (Godot-compatible order, applied inside parallel JobApplyGravity)
+	float						mPlayForgePreLinearDamp = 0.0f;
+	float						mPlayForgePreAngularDamp = 0.0f;
+
+	/// PlayForge v7-15: Previous step workload counters for workload-aware concurrency scaling (avoids starving dense Compound/ConvexHull/Pyramid scenes)
+	uint32						mPreviousStepNumBodyPairs = 0;
+	uint32						mPreviousStepNumManifolds = 0;
 };
 
 JPH_NAMESPACE_END

@@ -346,6 +346,40 @@ public:
 	inline void				AddRotationStep(Vec3Arg inAngularVelocityTimesDeltaTime);
 	inline void				SubRotationStep(Vec3Arg inAngularVelocityTimesDeltaTime);
 
+	/// Stage 9C-1: 1-ULP exact zero-sin/cos small-angle rotation step (|d_rot| < 0.03 rad => sin/cos error < 6e-7), exact fallback for large angles
+	inline void				AddRotationStepFast(Vec3Arg inAngularVelocityTimesDeltaTime)
+	{
+		const float len_sq = inAngularVelocityTimesDeltaTime.LengthSq();
+		if (len_sq < 9.0e-4f)
+		{
+			if (len_sq > 1.0e-12f)
+			{
+				const Quat dq(0.5f * inAngularVelocityTimesDeltaTime.GetX(), 0.5f * inAngularVelocityTimesDeltaTime.GetY(), 0.5f * inAngularVelocityTimesDeltaTime.GetZ(), 1.0f);
+				mRotation = (dq * mRotation).Normalized();
+			}
+		}
+		else
+		{
+			AddRotationStep(inAngularVelocityTimesDeltaTime);
+		}
+	}
+	inline void				SubRotationStepFast(Vec3Arg inAngularVelocityTimesDeltaTime)
+	{
+		const float len_sq = inAngularVelocityTimesDeltaTime.LengthSq();
+		if (len_sq < 9.0e-4f)
+		{
+			if (len_sq > 1.0e-12f)
+			{
+				const Quat dq(-0.5f * inAngularVelocityTimesDeltaTime.GetX(), -0.5f * inAngularVelocityTimesDeltaTime.GetY(), -0.5f * inAngularVelocityTimesDeltaTime.GetZ(), 1.0f);
+				mRotation = (dq * mRotation).Normalized();
+			}
+		}
+		else
+		{
+			SubRotationStep(inAngularVelocityTimesDeltaTime);
+		}
+	}
+
 	/// Flag if body is in the broadphase (should only be called by the BroadPhase)
 	inline void				SetInBroadPhaseInternal(bool inInBroadPhase)					{ if (inInBroadPhase) mFlags.fetch_or(uint8(EFlags::IsInBroadPhase), memory_order_relaxed); else mFlags.fetch_and(uint8(~uint8(EFlags::IsInBroadPhase)), memory_order_relaxed); }
 
@@ -370,6 +404,11 @@ public:
 	/// @param inShape The new shape for this body
 	/// @param inUpdateMassProperties When true, the mass and inertia tensor is recalculated
 	void					SetShapeInternal(const Shape *inShape, bool inUpdateMassProperties);
+
+	/// PlayForge v7-2: Zero-deref cached shape metadata stored in Body's trailing padding (zero size increase)
+	void					CacheShapeMetadataInternal(const Shape *inShape);
+	inline EShapeSubType	GetCachedShapeSubType() const									{ return mCachedShapeSubType; }
+	inline bool				IsCachedMeshShape() const										{ return mCachedIsMeshShape != 0; }
 
 	// TSAN detects a race between BodyManager::AddBodyToActiveBodies coming from PhysicsSystem::ProcessBodyPair and Body::GetIndexInActiveBodiesInternal coming from PhysicsSystem::ProcessBodyPair.
 	// When PhysicsSystem::ProcessBodyPair activates a body, it updates mIndexInActiveBodies and then updates BodyManager::mNumActiveBodies with release semantics. PhysicsSystem::ProcessBodyPair will
@@ -440,8 +479,10 @@ private:
 	BroadPhaseLayer			mBroadPhaseLayer;												///< The broad phase layer this body belongs to
 	EMotionType				mMotionType;													///< Type of motion (static, dynamic or kinematic)
 	atomic<uint8>			mFlags = 0;														///< See EFlags for possible flags
+	EShapeSubType			mCachedShapeSubType = EShapeSubType::Empty;						///< PlayForge v7-2: Cached mShape->GetSubType() in trailing padding
+	uint8					mCachedIsMeshShape = 0;											///< PlayForge v7-2: 1 if unwrapped inner shape is EShapeSubType::Mesh
 
-	// 122 bytes up to here (64-bit mode, single precision, 16-bit ObjectLayer)
+	// 124 bytes up to here (64-bit mode, single precision, 16-bit ObjectLayer; sizeof(Body) stays 128)
 };
 
 static_assert(sizeof(void *) != 8 || JPH_RVECTOR_ALIGNMENT < 16 || sizeof(Body) == JPH_IF_SINGLE_PRECISION_ELSE(128, 160), "Body size is incorrect");

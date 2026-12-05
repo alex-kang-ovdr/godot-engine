@@ -134,11 +134,18 @@ public:
 
 	const float* getWorldColor() const override;
 
+	void setBodyCollisionProfile(pbBody* pBody, unsigned int profile) override;
+	void setBodyStaticNoCollision(pbBody* pBody) override;
+	void queryBoxOverlap(const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies) const override;
+
 	JPH::PhysicsSystem& getSystem() { return *mPhysicsSystem; }
 	const JPH::PhysicsSystem& getSystem() const { return *mPhysicsSystem; }
 
 	void ensureBroadPhaseOptimized() const;
 	void recordContactPoint(const pbVector& p);
+	uint32_t getSleepingBodyCount() const;
+	uint32_t applyExplosion(float cx, float cy, float cz, float radius, float strength, float upward);
+	uint32_t getWorkerThreadIds(int32_t* outTids, uint32_t maxTids) const;
 
 private:
 	struct ConstrainedPairGroupFilter;
@@ -156,8 +163,9 @@ private:
 	mutable bool mBroadPhaseDirty;
 	bool mShowContacts;
 
-	std::unique_ptr<JPH::TempAllocatorImplWithMallocFallback> mTempAllocator;
+	std::unique_ptr<JPH::TempAllocator> mTempAllocator;
 	std::unique_ptr<JPH::JobSystem> mJobSystem;
+	std::unique_ptr<JPH::JobSystem> mMedJobSystem;
 	std::unique_ptr<BroadPhaseLayerInterfaceImpl> mBpLayerInterface;
 	std::unique_ptr<ObjectVsBroadPhaseLayerFilterImpl> mObjVsBpFilter;
 	std::unique_ptr<ObjectLayerPairFilterImpl> mObjPairFilter;
@@ -173,8 +181,10 @@ private:
 	};
 	std::vector<ConstraintEntry> mConstraints;
 	std::vector<pbJoltBody*> mKinematicBodies;
+	std::vector<JPH::BodyID> mDynamicBodyIds;
 	std::vector<pbJoltParticleSystem*> mParticleSystems;
 	std::unordered_map<uint32_t, pbJoltBody*> mBodyMap;
+	std::unordered_map<uint64_t, JPH::RefConst<JPH::Shape>> mConvexShapeCache;
 
 	std::mutex mContactMutex;
 	std::vector<pbVector> mContactPoints;

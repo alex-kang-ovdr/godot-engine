@@ -117,6 +117,16 @@ public:
 	FUNC3(space_set_param, RID, SpaceParameter, real_t);
 	FUNC2RC(real_t, space_get_param, RID, SpaceParameter);
 
+	FUNC2S(space_set_manual_step, RID, bool);
+	FUNC1RC(bool, space_is_manual_step, RID);
+	FUNC4R(Error, space_step, RID, real_t, bool, bool);
+	FUNC1S(space_flush_queries, RID);
+	FUNC1RC(int64_t, space_get_step_count, RID);
+	FUNC1RC(Dictionary, space_get_capabilities, RID);
+	FUNC2RC(Dictionary, space_capture_snapshot, RID, int64_t);
+	FUNC2R(Error, space_restore_snapshot, RID, const Dictionary &);
+	FUNC2RC(int64_t, space_compute_state_hash, RID, real_t);
+
 	// this function only works on physics process, errors and returns null otherwise
 	PhysicsDirectSpaceState3D *space_get_direct_state(RID p_space) override {
 		ERR_FAIL_COND_V(!Thread::is_main_thread(), nullptr);

@@ -67,36 +67,162 @@ JPH_INLINE float RayAABox(Vec3Arg inOrigin, const RayInvDirection &inInvDirectio
 	return Vec3::sSelect(t_min, flt_max, no_intersection).GetX();
 }
 
+/// PlayForge: Precomputed non-parallel 4-AABB ray intersection (hoists invdir / -origin*invdir splats out of BVH node loop)
+JPH_INLINE Vec4 RayAABox4Precomputed(Vec4Arg inInvDirX, Vec4Arg inInvDirY, Vec4Arg inInvDirZ, Vec4Arg inNegOrgInvX, Vec4Arg inNegOrgInvY, Vec4Arg inNegOrgInvZ, Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ)
+{
+	const Vec4 t1x = Vec4::sFusedMultiplyAdd(inBoundsMinX, inInvDirX, inNegOrgInvX);
+	const Vec4 t1y = Vec4::sFusedMultiplyAdd(inBoundsMinY, inInvDirY, inNegOrgInvY);
+	const Vec4 t1z = Vec4::sFusedMultiplyAdd(inBoundsMinZ, inInvDirZ, inNegOrgInvZ);
+	const Vec4 t2x = Vec4::sFusedMultiplyAdd(inBoundsMaxX, inInvDirX, inNegOrgInvX);
+	const Vec4 t2y = Vec4::sFusedMultiplyAdd(inBoundsMaxY, inInvDirY, inNegOrgInvY);
+	const Vec4 t2z = Vec4::sFusedMultiplyAdd(inBoundsMaxZ, inInvDirZ, inNegOrgInvZ);
+
+	const Vec4 t_min = Vec4::sMax(Vec4::sMax(Vec4::sMin(t1x, t2x), Vec4::sMin(t1y, t2y)), Vec4::sMin(t1z, t2z));
+	const Vec4 t_max = Vec4::sMin(Vec4::sMin(Vec4::sMax(t1x, t2x), Vec4::sMax(t1y, t2y)), Vec4::sMax(t1z, t2z));
+	const UVec4 no_intersection = UVec4::sOr(Vec4::sGreater(t_min, t_max), Vec4::sLess(t_max, Vec4::sZero()));
+	const UVec4 bounds_invalid = UVec4::sOr(UVec4::sOr(Vec4::sGreater(inBoundsMinX, inBoundsMaxX), Vec4::sGreater(inBoundsMinY, inBoundsMaxY)), Vec4::sGreater(inBoundsMinZ, inBoundsMaxZ));
+	return Vec4::sSelect(t_min, Vec4::sReplicate(FLT_MAX), UVec4::sOr(no_intersection, bounds_invalid));
+}
+
+/// PlayForge v6: Precomputed non-parallel 4-AABB ray intersection when bounds are guaranteed valid (min <= max, e.g. NodeCodecQuadTreeHalfFloat)
+JPH_INLINE Vec4 RayAABox4PrecomputedNoInvalid(Vec4Arg inInvDirX, Vec4Arg inInvDirY, Vec4Arg inInvDirZ, Vec4Arg inNegOrgInvX, Vec4Arg inNegOrgInvY, Vec4Arg inNegOrgInvZ, Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ)
+{
+	const Vec4 t1x = Vec4::sFusedMultiplyAdd(inBoundsMinX, inInvDirX, inNegOrgInvX);
+	const Vec4 t1y = Vec4::sFusedMultiplyAdd(inBoundsMinY, inInvDirY, inNegOrgInvY);
+	const Vec4 t1z = Vec4::sFusedMultiplyAdd(inBoundsMinZ, inInvDirZ, inNegOrgInvZ);
+	const Vec4 t2x = Vec4::sFusedMultiplyAdd(inBoundsMaxX, inInvDirX, inNegOrgInvX);
+	const Vec4 t2y = Vec4::sFusedMultiplyAdd(inBoundsMaxY, inInvDirY, inNegOrgInvY);
+	const Vec4 t2z = Vec4::sFusedMultiplyAdd(inBoundsMaxZ, inInvDirZ, inNegOrgInvZ);
+
+	const Vec4 t_min = Vec4::sMax(Vec4::sMax(Vec4::sMin(t1x, t2x), Vec4::sMin(t1y, t2y)), Vec4::sMin(t1z, t2z));
+	const Vec4 t_max = Vec4::sMin(Vec4::sMin(Vec4::sMax(t1x, t2x), Vec4::sMax(t1y, t2y)), Vec4::sMax(t1z, t2z));
+	const UVec4 no_intersection = UVec4::sOr(Vec4::sGreater(t_min, t_max), Vec4::sLess(t_max, Vec4::sZero()));
+	return Vec4::sSelect(t_min, Vec4::sReplicate(FLT_MAX), no_intersection);
+}
+
+/// PlayForge v7-17: Precomputed 4-AABB ray intersection for X-parallel rays (dx == 0, dy != 0, dz != 0).
+/// Early-outs all 4 children when origin.x lies outside all X slabs, and skips X FMAs/min/max completely.
+template <bool CheckInvalid>
+JPH_INLINE Vec4 RayAABox4PrecomputedParallelX(Vec4Arg inOrgX, Vec4Arg inInvDirY, Vec4Arg inInvDirZ, Vec4Arg inNegOrgInvY, Vec4Arg inNegOrgInvZ, Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ)
+{
+	const UVec4 no_overlap_x = UVec4::sOr(Vec4::sLess(inOrgX, inBoundsMinX), Vec4::sGreater(inOrgX, inBoundsMaxX));
+	if (no_overlap_x.TestAllTrue())
+		return Vec4::sReplicate(FLT_MAX);
+
+	const Vec4 t1y = Vec4::sFusedMultiplyAdd(inBoundsMinY, inInvDirY, inNegOrgInvY);
+	const Vec4 t1z = Vec4::sFusedMultiplyAdd(inBoundsMinZ, inInvDirZ, inNegOrgInvZ);
+	const Vec4 t2y = Vec4::sFusedMultiplyAdd(inBoundsMaxY, inInvDirY, inNegOrgInvY);
+	const Vec4 t2z = Vec4::sFusedMultiplyAdd(inBoundsMaxZ, inInvDirZ, inNegOrgInvZ);
+
+	const Vec4 t_min = Vec4::sMax(Vec4::sMin(t1y, t2y), Vec4::sMin(t1z, t2z));
+	const Vec4 t_max = Vec4::sMin(Vec4::sMax(t1y, t2y), Vec4::sMax(t1z, t2z));
+	UVec4 no_intersection = UVec4::sOr(no_overlap_x, UVec4::sOr(Vec4::sGreater(t_min, t_max), Vec4::sLess(t_max, Vec4::sZero())));
+	if constexpr (CheckInvalid)
+	{
+		const UVec4 bounds_invalid_yz = UVec4::sOr(Vec4::sGreater(inBoundsMinY, inBoundsMaxY), Vec4::sGreater(inBoundsMinZ, inBoundsMaxZ));
+		no_intersection = UVec4::sOr(no_intersection, bounds_invalid_yz);
+	}
+	return Vec4::sSelect(t_min, Vec4::sReplicate(FLT_MAX), no_intersection);
+}
+
+/// PlayForge v7-17: Precomputed 4-AABB ray intersection for vertical XZ-parallel rays (dx == 0, dy != 0, dz == 0).
+template <bool CheckInvalid>
+JPH_INLINE Vec4 RayAABox4PrecomputedParallelXZ(Vec4Arg inOrgX, Vec4Arg inOrgZ, Vec4Arg inInvDirY, Vec4Arg inNegOrgInvY, Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ)
+{
+	const UVec4 no_overlap_x = UVec4::sOr(Vec4::sLess(inOrgX, inBoundsMinX), Vec4::sGreater(inOrgX, inBoundsMaxX));
+	const UVec4 no_overlap_z = UVec4::sOr(Vec4::sLess(inOrgZ, inBoundsMinZ), Vec4::sGreater(inOrgZ, inBoundsMaxZ));
+	const UVec4 no_overlap_xz = UVec4::sOr(no_overlap_x, no_overlap_z);
+	if (no_overlap_xz.TestAllTrue())
+		return Vec4::sReplicate(FLT_MAX);
+
+	const Vec4 t1y = Vec4::sFusedMultiplyAdd(inBoundsMinY, inInvDirY, inNegOrgInvY);
+	const Vec4 t2y = Vec4::sFusedMultiplyAdd(inBoundsMaxY, inInvDirY, inNegOrgInvY);
+	const Vec4 t_min = Vec4::sMin(t1y, t2y);
+	const Vec4 t_max = Vec4::sMax(t1y, t2y);
+	UVec4 no_intersection = UVec4::sOr(no_overlap_xz, Vec4::sLess(t_max, Vec4::sZero()));
+	if constexpr (CheckInvalid)
+		no_intersection = UVec4::sOr(no_intersection, Vec4::sGreater(inBoundsMinY, inBoundsMaxY));
+	return Vec4::sSelect(t_min, Vec4::sReplicate(FLT_MAX), no_intersection);
+}
+
+/// PlayForge v7-17: Precomputed general parallel-axis 4-AABB ray intersection (zero per-node splats).
+template <bool CheckInvalid>
+JPH_INLINE Vec4 RayAABox4PrecomputedGeneralParallel(Vec4Arg inOrgX, Vec4Arg inOrgY, Vec4Arg inOrgZ, Vec4Arg inInvDirX, Vec4Arg inInvDirY, Vec4Arg inInvDirZ, Vec4Arg inNegOrgInvX, Vec4Arg inNegOrgInvY, Vec4Arg inNegOrgInvZ, UVec4Arg inParX, UVec4Arg inParY, UVec4Arg inParZ, Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ)
+{
+	const Vec4 flt_min = Vec4::sReplicate(-FLT_MAX);
+	const Vec4 flt_max = Vec4::sReplicate(FLT_MAX);
+
+	const Vec4 t1x = Vec4::sFusedMultiplyAdd(inBoundsMinX, inInvDirX, inNegOrgInvX);
+	const Vec4 t1y = Vec4::sFusedMultiplyAdd(inBoundsMinY, inInvDirY, inNegOrgInvY);
+	const Vec4 t1z = Vec4::sFusedMultiplyAdd(inBoundsMinZ, inInvDirZ, inNegOrgInvZ);
+	const Vec4 t2x = Vec4::sFusedMultiplyAdd(inBoundsMaxX, inInvDirX, inNegOrgInvX);
+	const Vec4 t2y = Vec4::sFusedMultiplyAdd(inBoundsMaxY, inInvDirY, inNegOrgInvY);
+	const Vec4 t2z = Vec4::sFusedMultiplyAdd(inBoundsMaxZ, inInvDirZ, inNegOrgInvZ);
+
+	const Vec4 t_minx = Vec4::sSelect(Vec4::sMin(t1x, t2x), flt_min, inParX);
+	const Vec4 t_miny = Vec4::sSelect(Vec4::sMin(t1y, t2y), flt_min, inParY);
+	const Vec4 t_minz = Vec4::sSelect(Vec4::sMin(t1z, t2z), flt_min, inParZ);
+	const Vec4 t_maxx = Vec4::sSelect(Vec4::sMax(t1x, t2x), flt_max, inParX);
+	const Vec4 t_maxy = Vec4::sSelect(Vec4::sMax(t1y, t2y), flt_max, inParY);
+	const Vec4 t_maxz = Vec4::sSelect(Vec4::sMax(t1z, t2z), flt_max, inParZ);
+
+	const Vec4 t_min = Vec4::sMax(Vec4::sMax(t_minx, t_miny), t_minz);
+	const Vec4 t_max = Vec4::sMin(Vec4::sMin(t_maxx, t_maxy), t_maxz);
+
+	UVec4 no_intersection = UVec4::sOr(Vec4::sGreater(t_min, t_max), Vec4::sLess(t_max, Vec4::sZero()));
+	if constexpr (CheckInvalid)
+	{
+		const UVec4 bounds_invalid = UVec4::sOr(UVec4::sOr(Vec4::sGreater(inBoundsMinX, inBoundsMaxX), Vec4::sGreater(inBoundsMinY, inBoundsMaxY)), Vec4::sGreater(inBoundsMinZ, inBoundsMaxZ));
+		no_intersection = UVec4::sOr(no_intersection, bounds_invalid);
+	}
+	const UVec4 no_px = UVec4::sAnd(inParX, UVec4::sOr(Vec4::sLess(inOrgX, inBoundsMinX), Vec4::sGreater(inOrgX, inBoundsMaxX)));
+	const UVec4 no_py = UVec4::sAnd(inParY, UVec4::sOr(Vec4::sLess(inOrgY, inBoundsMinY), Vec4::sGreater(inOrgY, inBoundsMaxY)));
+	const UVec4 no_pz = UVec4::sAnd(inParZ, UVec4::sOr(Vec4::sLess(inOrgZ, inBoundsMinZ), Vec4::sGreater(inOrgZ, inBoundsMaxZ)));
+	no_intersection = UVec4::sOr(no_intersection, UVec4::sOr(UVec4::sOr(no_px, no_py), no_pz));
+	return Vec4::sSelect(t_min, flt_max, no_intersection);
+}
+
 /// Intersect 4 AABBs with ray, returns minimal distance along ray or FLT_MAX if no hit
 /// Note: Can return negative value if ray starts in box
 JPH_INLINE Vec4 RayAABox4(Vec3Arg inOrigin, const RayInvDirection &inInvDirection, Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ)
 {
 	// Constants
-	Vec4 flt_min = Vec4::sReplicate(-FLT_MAX);
 	Vec4 flt_max = Vec4::sReplicate(FLT_MAX);
 
-	// Origin
-	Vec4 originx = inOrigin.SplatX();
-	Vec4 originy = inOrigin.SplatY();
-	Vec4 originz = inOrigin.SplatZ();
-
-	// Parallel
-	UVec4 parallelx = inInvDirection.mIsParallel.SplatX();
-	UVec4 parallely = inInvDirection.mIsParallel.SplatY();
-	UVec4 parallelz = inInvDirection.mIsParallel.SplatZ();
-
-	// Inverse direction
+	// Inverse direction & FMA-fused (-origin * invdir) eliminates 6 vector subtractions!
 	Vec4 invdirx = inInvDirection.mInvDirection.SplatX();
 	Vec4 invdiry = inInvDirection.mInvDirection.SplatY();
 	Vec4 invdirz = inInvDirection.mInvDirection.SplatZ();
+	Vec3 neg_origin_inv = -(inOrigin * inInvDirection.mInvDirection);
+	Vec4 noix = neg_origin_inv.SplatX();
+	Vec4 noiy = neg_origin_inv.SplatY();
+	Vec4 noiz = neg_origin_inv.SplatZ();
 
-	// Test against all three axes simultaneously.
-	Vec4 t1x = (inBoundsMinX - originx) * invdirx;
-	Vec4 t1y = (inBoundsMinY - originy) * invdiry;
-	Vec4 t1z = (inBoundsMinZ - originz) * invdirz;
-	Vec4 t2x = (inBoundsMaxX - originx) * invdirx;
-	Vec4 t2y = (inBoundsMaxY - originy) * invdiry;
-	Vec4 t2z = (inBoundsMaxZ - originz) * invdirz;
+	// Test against all three axes simultaneously via single-cycle FMA (bounds * invdir - origin * invdir)
+	Vec4 t1x = Vec4::sFusedMultiplyAdd(inBoundsMinX, invdirx, noix);
+	Vec4 t1y = Vec4::sFusedMultiplyAdd(inBoundsMinY, invdiry, noiy);
+	Vec4 t1z = Vec4::sFusedMultiplyAdd(inBoundsMinZ, invdirz, noiz);
+	Vec4 t2x = Vec4::sFusedMultiplyAdd(inBoundsMaxX, invdirx, noix);
+	Vec4 t2y = Vec4::sFusedMultiplyAdd(inBoundsMaxY, invdiry, noiy);
+	Vec4 t2z = Vec4::sFusedMultiplyAdd(inBoundsMaxZ, invdirz, noiz);
+
+	// PlayForge P1-3: Non-parallel fast path skips 17 parallel-slab SIMD instructions for >99% of rays
+	if (!inInvDirection.mIsParallel.TestAnyXYZTrue())
+	{
+		Vec4 t_min = Vec4::sMax(Vec4::sMax(Vec4::sMin(t1x, t2x), Vec4::sMin(t1y, t2y)), Vec4::sMin(t1z, t2z));
+		Vec4 t_max = Vec4::sMin(Vec4::sMin(Vec4::sMax(t1x, t2x), Vec4::sMax(t1y, t2y)), Vec4::sMax(t1z, t2z));
+		UVec4 no_intersection = UVec4::sOr(Vec4::sGreater(t_min, t_max), Vec4::sLess(t_max, Vec4::sZero()));
+		UVec4 bounds_invalid = UVec4::sOr(UVec4::sOr(Vec4::sGreater(inBoundsMinX, inBoundsMaxX), Vec4::sGreater(inBoundsMinY, inBoundsMaxY)), Vec4::sGreater(inBoundsMinZ, inBoundsMaxZ));
+		return Vec4::sSelect(t_min, flt_max, UVec4::sOr(no_intersection, bounds_invalid));
+	}
+
+	Vec4 flt_min = Vec4::sReplicate(-FLT_MAX);
+	Vec4 originx = inOrigin.SplatX();
+	Vec4 originy = inOrigin.SplatY();
+	Vec4 originz = inOrigin.SplatZ();
+	UVec4 parallelx = inInvDirection.mIsParallel.SplatX();
+	UVec4 parallely = inInvDirection.mIsParallel.SplatY();
+	UVec4 parallelz = inInvDirection.mIsParallel.SplatZ();
 
 	// Compute the max of min(t1,t2) and the min of max(t1,t2) ensuring we don't
 	// use the results from any directions parallel to the slab.

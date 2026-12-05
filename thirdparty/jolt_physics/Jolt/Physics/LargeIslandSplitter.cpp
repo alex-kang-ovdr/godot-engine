@@ -5,13 +5,17 @@
 
 #include <Jolt/Physics/LargeIslandSplitter.h>
 #include <Jolt/Physics/IslandBuilder.h>
+#include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/Constraints/CalculateSolverSteps.h>
 #include <Jolt/Physics/Constraints/Constraint.h>
+#include <Jolt/Physics/Constraints/ConstraintManager.h>
 #include <Jolt/Physics/Constraints/ContactConstraintManager.h>
 #include <Jolt/Physics/Body/BodyManager.h>
 #include <Jolt/Core/Profiler.h>
+#include <Jolt/Core/QuickSort.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
+#include <cstring>
 
 //#define JPH_LARGE_ISLAND_SPLITTER_DEBUG
 
@@ -28,7 +32,7 @@ inline uint PlayForgeCountTrailingZeros64(uint64 inValue)
 }
 }
 
-LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration)
+LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit)
 {
 	{
 		// First check if we can get a new batch (doing a read to avoid hammering an atomic with an atomic subtract)
@@ -45,26 +49,26 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 		if (sGetIteration(status) >= mNumIterations)
 			return EStatus::AllBatchesDone;
 
-		uint item = sGetItem(status);
+		uint batch_idx = sGetItem(status);
 		uint split_index = sGetSplit(status);
 		if (split_index == cNonParallelSplitIdx)
 		{
-			// Non parallel split needs to be taken as a single batch, only the thread that takes element 0 will do it
-			if (item != 0)
+			// Non parallel split needs to be taken as a single batch, only the thread that takes batch 0 will do it
+			if (batch_idx != 0)
 				return EStatus::WaitingForBatch;
 		}
 		else
 		{
-			// Parallel split is split into batches
+			// Parallel split is split into adaptive batches indexed by batch_idx
 			JPH_ASSERT(split_index < mNumSplits);
 			const Split &split = mSplits[split_index];
-			if (item >= split.GetNumItems())
+			if (uint64(batch_idx) * uint64(split.mBatchSize) >= split.GetNumItems())
 				return EStatus::WaitingForBatch;
 		}
 	}
 
-	// Then try to actually get the batch
-	uint64 status = mStatus.fetch_add(cBatchSize, memory_order_acquire);
+	// Then try to actually get the batch (Stage 9A-2: atomic +1 batch_idx is race-free across varying per-split mBatchSize)
+	uint64 status = mStatus.fetch_add(1u, memory_order_acquire);
 	int iteration = sGetIteration(status);
 	if (iteration >= mNumIterations)
 		return EStatus::AllBatchesDone;
@@ -72,10 +76,10 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 	uint split_index = sGetSplit(status);
 	JPH_ASSERT(split_index < mNumSplits || split_index == cNonParallelSplitIdx);
 	const Split &split = mSplits[split_index];
-	uint item_begin = sGetItem(status);
+	uint batch_idx = sGetItem(status);
 	if (split_index == cNonParallelSplitIdx)
 	{
-		if (item_begin == 0)
+		if (batch_idx == 0)
 		{
 			// Non-parallel split always goes as a single batch
 			outConstraintsBegin = split.mConstraintBufferBegin;
@@ -83,6 +87,8 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 			outContactsBegin = split.mContactBufferBegin;
 			outContactsEnd = split.mContactBufferEnd;
 			outFirstIteration = iteration == 0;
+			if (outIsParallelSplit != nullptr)
+				*outIsParallelSplit = false;
 			return EStatus::BatchRetrieved;
 		}
 		else
@@ -96,10 +102,12 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 	uint num_constraints = split.GetNumConstraints();
 	uint num_contacts = split.GetNumContacts();
 	uint num_items = num_constraints + num_contacts;
-	if (item_begin >= num_items)
+	uint64 item_begin64 = uint64(batch_idx) * uint64(split.mBatchSize);
+	if (item_begin64 >= num_items)
 		return EStatus::WaitingForBatch;
 
-	uint item_end = min(item_begin + cBatchSize, num_items);
+	uint item_begin = uint(item_begin64);
+	uint item_end = min(item_begin + split.mBatchSize, num_items);
 	if (item_end >= num_constraints)
 	{
 		if (item_begin < num_constraints)
@@ -129,6 +137,8 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 	}
 
 	outFirstIteration = iteration == 0;
+	if (outIsParallelSplit != nullptr)
+		*outIsParallelSplit = true;
 	return EStatus::BatchRetrieved;
 }
 
@@ -159,6 +169,7 @@ void LargeIslandSplitter::Splits::MarkBatchProcessed(uint inNumProcessed, bool &
 		mItemsProcessed.store(0, memory_order_release);
 
 		// Determine next split
+		const int prev_iteration = iteration;
 		do
 		{
 			if (split_index == cNonParallelSplitIdx)
@@ -180,6 +191,30 @@ void LargeIslandSplitter::Splits::MarkBatchProcessed(uint inNumProcessed, bool &
 		while (iteration < mNumIterations
 			&& mSplits[split_index].GetNumItems() == 0); // We don't support processing empty splits, skip to the next split in this case
 
+		// Stage 8A-3 / 9C-1: Early-out on converged velocity or position iterations
+		if (iteration != prev_iteration)
+		{
+			if (mIsVelocityPhase && prev_iteration == 0 && mIslandIndex == 0 && g_playforge_jolt_profile.load(std::memory_order_relaxed))
+				g_playforge_last_step_profile.t_warm0_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+
+			const bool had_impulse = mIterationAppliedImpulse.exchange(false, memory_order_relaxed);
+			if (mIsVelocityPhase && prev_iteration >= 1 && !had_impulse && iteration < mNumIterations - 1
+				&& (g_playforge_stage8_flags.load(std::memory_order_relaxed) & 4) != 0)
+			{
+				iteration = mNumIterations - 1;
+				split_index = mNumSplits > 0 ? 0 : cNonParallelSplitIdx;
+				while (split_index < mNumSplits && mSplits[split_index].GetNumItems() == 0)
+					++split_index;
+				if (split_index >= mNumSplits)
+					split_index = cNonParallelSplitIdx;
+			}
+			else if (!mIsVelocityPhase && !had_impulse && iteration < mNumIterations
+				&& (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 64) != 0)
+			{
+				iteration = mNumIterations;
+			}
+		}
+
 		mStatus.store((uint64(iteration) << StatusIterationShift) | (uint64(split_index) << StatusSplitShift), memory_order_release);
 	}
 
@@ -195,9 +230,12 @@ LargeIslandSplitter::~LargeIslandSplitter()
 	JPH_ASSERT(mSplitIslands == nullptr);
 }
 
-void LargeIslandSplitter::Prepare(const IslandBuilder &inIslandBuilder, uint32 inNumActiveBodies, TempAllocator *inTempAllocator)
+void LargeIslandSplitter::Prepare(const IslandBuilder &inIslandBuilder, uint32 inNumActiveBodies, TempAllocator *inTempAllocator, uint inMaxConcurrency)
 {
 	JPH_PROFILE_FUNCTION();
+
+	mMaxConcurrency = max(1u, inMaxConcurrency);
+	mCoopPrepArmed = false;
 
 	// Count the total number of constraints and contacts that we will be putting in splits
 	mContactAndConstraintsSize = 0;
@@ -246,15 +284,15 @@ void LargeIslandSplitter::Prepare(const IslandBuilder &inIslandBuilder, uint32 i
 
 uint LargeIslandSplitter::AssignSplit(const Body *inBody1, const Body *inBody2)
 {
-	uint32 idx1 = inBody1->GetIndexInActiveBodiesInternal();
-	uint32 idx2 = inBody2->GetIndexInActiveBodiesInternal();
+	uint32 idx1 = inBody1 != nullptr ? inBody1->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+	uint32 idx2 = inBody2 != nullptr ? inBody2->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
 	const uint max_parallel_splits = (g_playforge_stage4_flags.load(std::memory_order_relaxed) & 2) != 0 ? cNonParallelSplitIdx : 31U;
 
 	// Test if either index is negative
-	if (idx1 == Body::cInactiveIndex || !inBody1->IsDynamic())
+	if (inBody1 == nullptr || idx1 == Body::cInactiveIndex || !inBody1->IsDynamic())
 	{
 		// Body 1 is not active or a kinematic body, so we only need to set 1 body
-		JPH_ASSERT(idx2 < mNumActiveBodies);
+		JPH_ASSERT(inBody2 != nullptr && idx2 < mNumActiveBodies);
 		SplitMask &mask = mSplitMasks[idx2];
 		uint split = PlayForgeCountTrailingZeros64(~uint64(mask));
 		if (split >= max_parallel_splits)
@@ -262,7 +300,7 @@ uint LargeIslandSplitter::AssignSplit(const Body *inBody1, const Body *inBody2)
 		mask |= SplitMask(1ULL << split);
 		return split;
 	}
-	else if (idx2 == Body::cInactiveIndex || !inBody2->IsDynamic())
+	else if (inBody2 == nullptr || idx2 == Body::cInactiveIndex || !inBody2->IsDynamic())
 	{
 		// Body 2 is not active or a kinematic body, so we only need to set 1 body
 		JPH_ASSERT(idx1 < mNumActiveBodies);
@@ -302,7 +340,7 @@ uint LargeIslandSplitter::AssignToNonParallelSplit(const Body *inBody)
 	return cNonParallelSplitIdx;
 }
 
-bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder &inIslandBuilder, const BodyManager &inBodyManager, const ContactConstraintManager &inContactManager, Constraint **inActiveConstraints, CalculateSolverSteps &ioStepsCalculator)
+bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder &inIslandBuilder, const BodyManager &inBodyManager, const ContactConstraintManager &inContactManager, Constraint **inActiveConstraints, CalculateSolverSteps &ioStepsCalculator, uint *outSplitIslandIndex)
 {
 	JPH_PROFILE_FUNCTION();
 
@@ -344,15 +382,18 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 	for (const uint32 *c = contacts_start; c < contacts_end; ++c)
 	{
 		const Body *body1, *body2;
-		inContactManager.GetAffectedBodies(*c, body1, body2);
-		uint split = AssignSplit(body1, body2);
+		uint8 quiet_mask = 0;
+		inContactManager.GetAffectedBodiesWithQuietMask(*c, body1, body2, quiet_mask);
+		const Body *eff_b1 = (quiet_mask & 1u) != 0 ? nullptr : body1;
+		const Body *eff_b2 = (quiet_mask & 2u) != 0 ? nullptr : body2;
+		uint split = AssignSplit(eff_b1, eff_b2);
 		num_contacts_in_split[split]++;
 		*cur_contact_split_idx++ = split;
 
-		if (body1->IsDynamic())
-			ioStepsCalculator(body1->GetMotionPropertiesUnchecked());
-		if (body2->IsDynamic())
-			ioStepsCalculator(body2->GetMotionPropertiesUnchecked());
+		if (eff_b1 != nullptr && eff_b1->IsDynamic())
+			ioStepsCalculator(eff_b1->GetMotionPropertiesUnchecked());
+		if (eff_b2 != nullptr && eff_b2->IsDynamic())
+			ioStepsCalculator(eff_b2->GetMotionPropertiesUnchecked());
 	}
 
 	// Assign the constraints to a split
@@ -367,7 +408,9 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 		ioStepsCalculator(constraint);
 	}
 
-	ioStepsCalculator.Finalize();
+	const bool is_pure_contact = (num_constraints_in_island == 0);
+	const bool allow_baumgarte_skip_pos = !inContactManager.HasMeshContact();
+	ioStepsCalculator.Finalize(is_pure_contact, allow_baumgarte_skip_pos);
 
 	// Start with 0 splits
 	uint split_remap_table[cNumSplits];
@@ -378,15 +421,20 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 	splits.mNumSplits = 0;
 	splits.mNumIterations = ioStepsCalculator.GetNumVelocitySteps() + 1; // Iteration 0 is used for warm starting
 	splits.mNumVelocitySteps = ioStepsCalculator.GetNumVelocitySteps();
-	splits.mNumPositionSteps = ioStepsCalculator.GetNumPositionSteps();
+	const bool stage10_skip_pos = is_pure_contact && allow_baumgarte_skip_pos && ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0);
+	splits.mNumPositionSteps = stage10_skip_pos ? 0u : ioStepsCalculator.GetNumPositionSteps();
+	splits.mIsVelocityPhase = true;
 	splits.mItemsProcessed.store(0, memory_order_release);
+	splits.mIterationAppliedImpulse.store(false, memory_order_relaxed);
 
 	// Allocate space to store the sorted constraint and contact indices per split
+	const bool stage9_split = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 2) != 0;
+	const uint split_combine_treshold = stage9_split ? 16u : cSplitCombineTreshold;
 	uint32 *constraint_buffer_cur[cNumSplits], *contact_buffer_cur[cNumSplits];
 	for (uint s = 0; s < cNumSplits; ++s)
 	{
 		// If this split doesn't contain enough constraints and contacts, we will combine it with the non parallel split
-		if (num_constraints_in_split[s] + num_contacts_in_split[s] < cSplitCombineTreshold
+		if (num_constraints_in_split[s] + num_contacts_in_split[s] < split_combine_treshold
 			&& s < cNonParallelSplitIdx) // The non-parallel split cannot merge into itself
 		{
 			// Remap it
@@ -414,6 +462,24 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 			// Allocate space for constraints
 			split.mConstraintBufferBegin = split.mContactBufferEnd;
 			split.mConstraintBufferEnd = split.mConstraintBufferBegin + num_constraints_in_split[s];
+
+			// Stage 9A-2 / PlayForge v7-8: Wave-balanced per-split batch size (8-wide AVX2 aligned in [16..64])
+			// Divides split_items evenly across integer waves of mMaxConcurrency threads to eliminate 1-tail-batch barrier stalls!
+			const uint split_items = num_contacts_in_split[s] + num_constraints_in_split[s];
+			if (!stage9_split || mMaxConcurrency <= 1u || target_split == cNonParallelSplitIdx)
+			{
+				split.mBatchSize = cBatchSize;
+			}
+			else
+			{
+				const uint waves = (split_items + cBatchSize * mMaxConcurrency - 1u) / (cBatchSize * mMaxConcurrency);
+				const uint target_batches = waves * mMaxConcurrency;
+				uint per_batch = (split_items + target_batches - 1u) / target_batches;
+				uint aligned8 = (per_batch + 7u) & ~7u;
+				if (aligned8 < 16u) aligned8 = 16u;
+				if (aligned8 > cBatchSize) aligned8 = cBatchSize;
+				split.mBatchSize = aligned8;
+			}
 
 			// Store start for each split
 			contact_buffer_cur[target_split] = mContactAndConstraintIndices + split.mContactBufferBegin;
@@ -502,36 +568,54 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 #endif // JPH_ENABLE_ASSERTS
 
 	// Allow other threads to pick up this split island now
+	if (inIslandIndex == 0 && g_playforge_jolt_profile.load(std::memory_order_relaxed))
+	{
+		g_playforge_last_step_profile.split0_num_splits = splits.mNumSplits;
+		g_playforge_last_step_profile.split0_non_par = splits.mSplits[cNonParallelSplitIdx].GetNumItems();
+		g_playforge_last_step_profile.t_split0_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
 	splits.StartFirstBatch();
+	if (outSplitIslandIndex != nullptr)
+		*outSplitIslandIndex = new_split_idx;
 	return true;
 }
 
-LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration)
+LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit, uint inPreferredStartSplit)
 {
 	// We can't be done when all islands haven't been submitted yet
 	uint num_splits_created = mNextSplitIsland.load(memory_order_acquire);
 	bool all_done = num_splits_created == mNumSplitIslands;
 
-	// Loop over all split islands to find work
-	uint32 constraints_begin, constraints_end, contacts_begin, contacts_end;
-	for (Splits *s = mSplitIslands; s < mSplitIslands + num_splits_created; ++s)
-		switch (s->FetchNextBatch(constraints_begin, constraints_end, contacts_begin, contacts_end, outFirstIteration))
+	// Stage 8D-3: Start scanning from the thread's preferred split island (wrapping around) to preserve per-island cache locality and avoid contention on mSplitIslands[0]
+	if (num_splits_created > 0)
+	{
+		const uint start_idx = inPreferredStartSplit < num_splits_created ? inPreferredStartSplit : (inPreferredStartSplit % num_splits_created);
+		uint32 constraints_begin, constraints_end, contacts_begin, contacts_end;
+		for (uint offset = 0; offset < num_splits_created; ++offset)
 		{
-		case EStatus::AllBatchesDone:
-			break;
+			uint idx = start_idx + offset;
+			if (idx >= num_splits_created)
+				idx -= num_splits_created;
+			Splits *s = mSplitIslands + idx;
+			switch (s->FetchNextBatch(constraints_begin, constraints_end, contacts_begin, contacts_end, outFirstIteration, outIsParallelSplit))
+			{
+			case EStatus::AllBatchesDone:
+				break;
 
-		case EStatus::WaitingForBatch:
-			all_done = false;
-			break;
+			case EStatus::WaitingForBatch:
+				all_done = false;
+				break;
 
-		case EStatus::BatchRetrieved:
-			outSplitIslandIndex = uint(s - mSplitIslands);
-			outConstraintsBegin = mContactAndConstraintIndices + constraints_begin;
-			outConstraintsEnd = mContactAndConstraintIndices + constraints_end;
-			outContactsBegin = mContactAndConstraintIndices + contacts_begin;
-			outContactsEnd = mContactAndConstraintIndices + contacts_end;
-			return EStatus::BatchRetrieved;
+			case EStatus::BatchRetrieved:
+				outSplitIslandIndex = idx;
+				outConstraintsBegin = mContactAndConstraintIndices + constraints_begin;
+				outConstraintsEnd = mContactAndConstraintIndices + constraints_end;
+				outContactsBegin = mContactAndConstraintIndices + contacts_begin;
+				outContactsEnd = mContactAndConstraintIndices + contacts_end;
+				return EStatus::BatchRetrieved;
+			}
 		}
+	}
 
 	return all_done? EStatus::AllBatchesDone : EStatus::WaitingForBatch;
 }
@@ -550,7 +634,9 @@ void LargeIslandSplitter::PrepareForSolvePositions()
 	for (Splits *s = mSplitIslands, *s_end = mSplitIslands + mNumSplitIslands; s < s_end; ++s)
 	{
 		// Set the number of iterations to the number of position steps
+		s->mIsVelocityPhase = false;
 		s->mNumIterations = s->mNumPositionSteps;
+		s->mIterationAppliedImpulse.store(false, memory_order_relaxed);
 
 		// We can start again from the first batch
 		s->StartFirstBatch();
@@ -596,6 +682,414 @@ void LargeIslandSplitter::Reset(TempAllocator *inTempAllocator)
 
 		mNumActiveBodies = 0;
 	}
+
+	mCoopPrepArmed = false;
+}
+
+bool LargeIslandSplitter::ArmCoopPrep(uint32 inIslandIndex, const IslandBuilder &inIslandBuilder, const PhysicsSettings &inSettings, bool inHasMeshContact)
+{
+	mCoopPrepArmed = false;
+	if (mNumSplitIslands == 0 || inIslandIndex >= inIslandBuilder.GetNumIslands())
+		return false;
+
+	uint32 *contacts_start, *contacts_end;
+	inIslandBuilder.GetContactsInIsland(inIslandIndex, contacts_start, contacts_end);
+	const uint32 num_contacts = uint32(contacts_end - contacts_start);
+	if (num_contacts < cCoopPrepMinContacts)
+		return false;
+
+	uint32 *constraints_start, *constraints_end;
+	inIslandBuilder.GetConstraintsInIsland(inIslandIndex, constraints_start, constraints_end);
+	const uint32 num_constraints = uint32(constraints_end - constraints_start);
+	if (num_contacts + num_constraints < cLargeIslandTreshold)
+		return false;
+
+	if (mPrepEntries.size() < num_contacts)
+		mPrepEntries.resize(num_contacts);
+	if (inSettings.mDeterministicSimulation && mPrepDst.size() < num_contacts)
+		mPrepDst.resize(num_contacts);
+
+	mCoopIslandIndex = inIslandIndex;
+	mCoopNumContacts = num_contacts;
+	mCoopNumConstraints = num_constraints;
+	mCoopContactsStart = contacts_start;
+	mCoopConstraintsStart = constraints_start;
+	mCoopDeterministic = inSettings.mDeterministicSimulation;
+	mCoopHasMeshContact = inHasMeshContact;
+	mCoopNumSlices = (mMaxConcurrency <= 1u) ? 1u : Clamp(num_contacts / 512u, 1u, cPrepMaxSlices);
+
+	mCoopNextGather.store(0u, memory_order_relaxed);
+	mCoopDoneGather.store(0u, memory_order_relaxed);
+	mCoopNextScatter.store(0u, memory_order_relaxed);
+	mCoopDoneScatter.store(0u, memory_order_relaxed);
+	mCoopNextBucket.store(0u, memory_order_relaxed);
+	mCoopDoneBucket.store(0u, memory_order_relaxed);
+	mCoopPhase.store(1u, memory_order_release);
+	mCoopPrepArmed = true;
+	return true;
+}
+
+void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, const BodyManager &inBodyManager, const ContactConstraintManager &inContactManager, Constraint **inActiveConstraints, const PhysicsSettings &inSettings)
+{
+	if (!mCoopPrepArmed)
+		return;
+
+	const uint32 N = mCoopNumContacts;
+	const uint num_slices = mCoopNumSlices;
+	const uint32 *contacts_start = mCoopContactsStart;
+	PrepEdgeEntry *entries = mPrepEntries.data();
+	const bool det = mCoopDeterministic;
+	const bool pf_prof = g_playforge_jolt_profile.load(std::memory_order_relaxed);
+
+	// Phase 1: Parallel fused gather of mSortKey + active body indices + solver step overrides + 256-bucket histogram
+	for (;;)
+	{
+		const uint s = mCoopNextGather.fetch_add(1u, memory_order_relaxed);
+		if (s >= num_slices)
+			break;
+
+		const uint32 begin = uint32((uint64(s) * uint64(N)) / uint64(num_slices));
+		const uint32 end = uint32((uint64(s + 1u) * uint64(N)) / uint64(num_slices));
+		uint32 *hist = mPrepSliceHist[s];
+		if (det)
+			memset(hist, 0, 256u * sizeof(uint32));
+
+		uint32 loc_vel_ovr = 0u;
+		uint32 loc_pos_ovr = 0u;
+		uint8 loc_def_vel = 0u;
+		uint8 loc_def_pos = 0u;
+
+		for (uint32 i = begin; i < end; ++i)
+		{
+			if (i + 6u < end)
+				PlayForgePrefetch(inContactManager.GetConstraintHeaderPtr(contacts_start[i + 6u]));
+
+			const uint32 cidx = contacts_start[i];
+			uint64 sort_key;
+			const Body *body1, *body2;
+			uint8 quiet_mask;
+			inContactManager.GetSortKeyAndAffectedBodies(cidx, sort_key, body1, body2, quiet_mask);
+
+			const Body *eff_b1 = (quiet_mask & 1u) != 0 ? nullptr : body1;
+			const Body *eff_b2 = (quiet_mask & 2u) != 0 ? nullptr : body2;
+
+			uint32 act1 = Body::cInactiveIndex;
+			if (eff_b1 != nullptr && eff_b1->IsDynamic())
+			{
+				act1 = eff_b1->GetIndexInActiveBodiesInternal();
+				const MotionProperties *mp1 = eff_b1->GetMotionPropertiesUnchecked();
+				const uint v1 = mp1->GetNumVelocityStepsOverride();
+				if (v1 > loc_vel_ovr) loc_vel_ovr = v1;
+				loc_def_vel |= uint8(v1 == 0u);
+				const uint p1 = mp1->GetNumPositionStepsOverride();
+				if (p1 > loc_pos_ovr) loc_pos_ovr = p1;
+				loc_def_pos |= uint8(p1 == 0u);
+			}
+
+			uint32 act2 = Body::cInactiveIndex;
+			if (eff_b2 != nullptr && eff_b2->IsDynamic())
+			{
+				act2 = eff_b2->GetIndexInActiveBodiesInternal();
+				const MotionProperties *mp2 = eff_b2->GetMotionPropertiesUnchecked();
+				const uint v2 = mp2->GetNumVelocityStepsOverride();
+				if (v2 > loc_vel_ovr) loc_vel_ovr = v2;
+				loc_def_vel |= uint8(v2 == 0u);
+				const uint p2 = mp2->GetNumPositionStepsOverride();
+				if (p2 > loc_pos_ovr) loc_pos_ovr = p2;
+				loc_def_pos |= uint8(p2 == 0u);
+			}
+
+			entries[i] = { sort_key, cidx, act1, act2 };
+			if (det)
+				hist[uint32(sort_key >> 56)]++;
+		}
+
+		mPrepSliceVelOvr[s] = loc_vel_ovr;
+		mPrepSlicePosOvr[s] = loc_pos_ovr;
+		mPrepSliceApplyDefVel[s] = loc_def_vel;
+		mPrepSliceApplyDefPos[s] = loc_def_pos;
+
+		if (mCoopDoneGather.fetch_add(1u, memory_order_acq_rel) + 1u == num_slices)
+		{
+			if (det)
+			{
+				uint32 running = 0u;
+				for (uint32 b = 0u; b < 256u; ++b)
+				{
+					mPrepBucketOffsets[b] = running;
+					uint32 bsum = 0u;
+					for (uint sl = 0u; sl < num_slices; ++sl)
+					{
+						mPrepSliceOffsets[sl][b] = running + bsum;
+						bsum += mPrepSliceHist[sl][b];
+					}
+					mPrepBucketCounts[b] = bsum;
+					running += bsum;
+				}
+				mCoopPhase.store(2u, memory_order_release);
+			}
+			else
+			{
+				mCoopPhase.store(4u, memory_order_release);
+			}
+		}
+	}
+
+	// Wait for Phase 1 completion (or exit immediately if Phase 4+ already reached)
+	uint phase = mCoopPhase.load(memory_order_acquire);
+	while (phase < 2u)
+	{
+		PlayForgeCpuPause();
+		phase = mCoopPhase.load(memory_order_acquire);
+	}
+
+	bool run_phase4 = false;
+	if (det)
+	{
+		// Phase 2: Parallel stable Radix scatter into mPrepDst
+		PrepEdgeEntry *dst = mPrepDst.data();
+		for (;;)
+		{
+			const uint s = mCoopNextScatter.fetch_add(1u, memory_order_relaxed);
+			if (s >= num_slices)
+				break;
+
+			const uint32 begin = uint32((uint64(s) * uint64(N)) / uint64(num_slices));
+			const uint32 end = uint32((uint64(s + 1u) * uint64(N)) / uint64(num_slices));
+			uint32 *wpos = mPrepSliceOffsets[s];
+			for (uint32 i = begin; i < end; ++i)
+			{
+				const PrepEdgeEntry &e = entries[i];
+				dst[wpos[uint32(e.mSortKey >> 56)]++] = e;
+			}
+
+			if (mCoopDoneScatter.fetch_add(1u, memory_order_acq_rel) + 1u == num_slices)
+				mCoopPhase.store(3u, memory_order_release);
+		}
+
+		phase = mCoopPhase.load(memory_order_acquire);
+		while (phase < 3u)
+		{
+			PlayForgeCpuPause();
+			phase = mCoopPhase.load(memory_order_acquire);
+		}
+
+		// Phase 3: Parallel 256-bucket QuickSort + writeback to contacts_start
+		auto cmp_entry = [&inContactManager](const PrepEdgeEntry &inLHS, const PrepEdgeEntry &inRHS) {
+			if (inLHS.mSortKey != inRHS.mSortKey)
+				return inLHS.mSortKey < inRHS.mSortKey;
+			return inContactManager.CompareContactTieBreak(inLHS.mIdx, inRHS.mIdx);
+		};
+		uint32 *contacts_mut = mCoopContactsStart;
+		for (;;)
+		{
+			const uint32 b = mCoopNextBucket.fetch_add(1u, memory_order_relaxed);
+			if (b >= 256u)
+				break;
+
+			const uint32 cnt = mPrepBucketCounts[b];
+			if (cnt > 0u)
+			{
+				const uint32 off = mPrepBucketOffsets[b];
+				PrepEdgeEntry *b_begin = dst + off;
+				if (cnt > 1u)
+					QuickSort(b_begin, b_begin + cnt, cmp_entry);
+				for (uint32 i = 0u; i < cnt; ++i)
+					contacts_mut[off + i] = b_begin[i].mIdx;
+			}
+
+			if (mCoopDoneBucket.fetch_add(1u, memory_order_acq_rel) + 1u == 256u)
+			{
+				mCoopPhase.store(4u, memory_order_release);
+				run_phase4 = true;
+			}
+		}
+	}
+	else
+	{
+		// Non-deterministic path: exactly one thread runs Phase 4 (using mCoopNextBucket as winner claim)
+		if (mCoopNextBucket.fetch_add(1u, memory_order_acq_rel) == 0u)
+			run_phase4 = true;
+	}
+
+	// Helper threads return immediately once Phase 3 finishes so they can solve small islands 1..N while Phase 4 (~0.4ms L2 coloring) runs!
+	if (!run_phase4)
+		return;
+
+	// Phase 4: Single-threaded pure-L2 greedy 64-bit coloring + split bucket scatter (zero ContactConstraint/Body* chases!)
+	const auto t_split_start = pf_prof ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
+	if (pf_prof)
+	{
+		const int64_t t_now = std::chrono::duration_cast<std::chrono::nanoseconds>(t_split_start.time_since_epoch()).count();
+		if (t_now > g_playforge_last_step_profile.t_fin_end_ns && g_playforge_last_step_profile.t_fin_end_ns > 0)
+			g_playforge_last_step_profile.sort0_ns = t_now - g_playforge_last_step_profile.t_fin_end_ns;
+	}
+
+	const uint32 island_idx = mCoopIslandIndex;
+	const uint32 num_constraints_in_island = mCoopNumConstraints;
+	const uint32 island_size = N + num_constraints_in_island;
+
+	if (det && num_constraints_in_island > 0u)
+		ConstraintManager::sSortConstraints(inActiveConstraints, mCoopConstraintsStart, mCoopConstraintsStart + num_constraints_in_island);
+
+	BodyID *bodies_start, *bodies_end;
+	inIslandBuilder.GetBodiesInIsland(island_idx, bodies_start, bodies_end);
+	Body const * const *bodies = inBodyManager.GetBodies().data();
+	for (const BodyID *b = bodies_start; b < bodies_end; ++b)
+		mSplitMasks[bodies[b->GetIndex()]->GetIndexInActiveBodiesInternal()] = 0;
+
+	uint num_contacts_in_split[cNumSplits] = { };
+	uint num_constraints_in_split[cNumSplits] = { };
+
+	uint offset = mContactAndConstraintsNextFree.fetch_add(island_size, memory_order_relaxed);
+	uint32 *contact_split_idx = mContactAndConstraintsSplitIdx + offset;
+	uint32 *constraint_split_idx = contact_split_idx + N;
+
+	const PrepEdgeEntry *sorted_edges = det ? mPrepDst.data() : mPrepEntries.data();
+	const uint max_parallel_splits = (g_playforge_stage4_flags.load(std::memory_order_relaxed) & 2) != 0 ? cNonParallelSplitIdx : 31U;
+
+	for (uint32 c = 0u; c < N; ++c)
+	{
+		const uint32 idx1 = sorted_edges[c].mActIdx1;
+		const uint32 idx2 = sorted_edges[c].mActIdx2;
+		uint split;
+		if (idx1 == Body::cInactiveIndex)
+		{
+			if (idx2 == Body::cInactiveIndex)
+			{
+				split = cNonParallelSplitIdx;
+			}
+			else
+			{
+				SplitMask &mask = mSplitMasks[idx2];
+				split = PlayForgeCountTrailingZeros64(~uint64(mask));
+				if (split >= max_parallel_splits)
+					split = cNonParallelSplitIdx;
+				mask |= SplitMask(1ULL << split);
+			}
+		}
+		else if (idx2 == Body::cInactiveIndex)
+		{
+			SplitMask &mask = mSplitMasks[idx1];
+			split = PlayForgeCountTrailingZeros64(~uint64(mask));
+			if (split >= max_parallel_splits)
+				split = cNonParallelSplitIdx;
+			mask |= SplitMask(1ULL << split);
+		}
+		else
+		{
+			SplitMask &mask1 = mSplitMasks[idx1];
+			SplitMask &mask2 = mSplitMasks[idx2];
+			split = PlayForgeCountTrailingZeros64((~uint64(mask1)) & (~uint64(mask2)));
+			if (split >= max_parallel_splits)
+				split = cNonParallelSplitIdx;
+			const SplitMask bit = SplitMask(1ULL << split);
+			mask1 |= bit;
+			mask2 |= bit;
+		}
+		num_contacts_in_split[split]++;
+		contact_split_idx[c] = split;
+	}
+
+	CalculateSolverSteps steps_calculator(inSettings);
+	for (uint s = 0u; s < num_slices; ++s)
+		steps_calculator.MergeRaw(mPrepSliceVelOvr[s], mPrepSlicePosOvr[s], mPrepSliceApplyDefVel[s] != 0u, mPrepSliceApplyDefPos[s] != 0u);
+
+	uint32 *cur_constraint_split_idx = constraint_split_idx;
+	for (uint32 c = 0u; c < num_constraints_in_island; ++c)
+	{
+		const Constraint *constraint = inActiveConstraints[mCoopConstraintsStart[c]];
+		uint split = constraint->BuildIslandSplits(*this);
+		num_constraints_in_split[split]++;
+		*cur_constraint_split_idx++ = split;
+		steps_calculator(constraint);
+	}
+
+	const bool is_pure_contact = (num_constraints_in_island == 0u);
+	const bool allow_baumgarte_skip_pos = !mCoopHasMeshContact;
+	steps_calculator.Finalize(is_pure_contact, allow_baumgarte_skip_pos);
+
+	uint split_remap_table[cNumSplits];
+	uint new_split_idx = mNextSplitIsland.fetch_add(1u, memory_order_relaxed);
+	JPH_ASSERT(new_split_idx < mNumSplitIslands);
+	Splits &splits = mSplitIslands[new_split_idx];
+	splits.mIslandIndex = island_idx;
+	splits.mNumSplits = 0u;
+	splits.mNumIterations = steps_calculator.GetNumVelocitySteps() + 1;
+	splits.mNumVelocitySteps = steps_calculator.GetNumVelocitySteps();
+	const bool stage10_skip_pos = is_pure_contact && allow_baumgarte_skip_pos && ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0);
+	splits.mNumPositionSteps = stage10_skip_pos ? 0u : steps_calculator.GetNumPositionSteps();
+	splits.mIsVelocityPhase = true;
+	splits.mItemsProcessed.store(0u, memory_order_release);
+	splits.mIterationAppliedImpulse.store(false, memory_order_relaxed);
+
+	const bool stage9_split = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 2) != 0;
+	const uint split_combine_treshold = stage9_split ? 16u : cSplitCombineTreshold;
+	uint32 *constraint_buffer_cur[cNumSplits], *contact_buffer_cur[cNumSplits];
+	for (uint s = 0u; s < cNumSplits; ++s)
+	{
+		if (num_constraints_in_split[s] + num_contacts_in_split[s] < split_combine_treshold && s < cNonParallelSplitIdx)
+		{
+			split_remap_table[s] = cNonParallelSplitIdx;
+			num_contacts_in_split[cNonParallelSplitIdx] += num_contacts_in_split[s];
+			num_constraints_in_split[cNonParallelSplitIdx] += num_constraints_in_split[s];
+		}
+		else
+		{
+			uint target_split = (s < cNonParallelSplitIdx) ? (splits.mNumSplits++) : cNonParallelSplitIdx;
+			Split &split = splits.mSplits[target_split];
+			split_remap_table[s] = target_split;
+
+			split.mContactBufferBegin = offset;
+			split.mContactBufferEnd = split.mContactBufferBegin + num_contacts_in_split[s];
+
+			split.mConstraintBufferBegin = split.mContactBufferEnd;
+			split.mConstraintBufferEnd = split.mConstraintBufferBegin + num_constraints_in_split[s];
+
+			const uint split_items = num_contacts_in_split[s] + num_constraints_in_split[s];
+			if (!stage9_split || mMaxConcurrency <= 1u || target_split == cNonParallelSplitIdx)
+			{
+				split.mBatchSize = cBatchSize;
+			}
+			else
+			{
+				const uint waves = (split_items + cBatchSize * mMaxConcurrency - 1u) / (cBatchSize * mMaxConcurrency);
+				const uint target_batches = waves * mMaxConcurrency;
+				uint per_batch = (split_items + target_batches - 1u) / target_batches;
+				uint aligned8 = (per_batch + 7u) & ~7u;
+				if (aligned8 < 16u) aligned8 = 16u;
+				if (aligned8 > cBatchSize) aligned8 = cBatchSize;
+				split.mBatchSize = aligned8;
+			}
+
+			contact_buffer_cur[target_split] = mContactAndConstraintIndices + split.mContactBufferBegin;
+			constraint_buffer_cur[target_split] = mContactAndConstraintIndices + split.mConstraintBufferBegin;
+			offset = split.mConstraintBufferEnd;
+		}
+	}
+
+	for (uint32 c = 0u; c < N; ++c)
+	{
+		const uint split = split_remap_table[contact_split_idx[c]];
+		*contact_buffer_cur[split]++ = sorted_edges[c].mIdx;
+	}
+	for (uint32 c = 0u; c < num_constraints_in_island; ++c)
+	{
+		const uint split = split_remap_table[constraint_split_idx[c]];
+		*constraint_buffer_cur[split]++ = mCoopConstraintsStart[c];
+	}
+
+	if (pf_prof)
+	{
+		const auto t_split_end = std::chrono::steady_clock::now();
+		g_playforge_last_step_profile.split0_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t_split_end - t_split_start).count();
+		g_playforge_last_step_profile.split0_num_splits = splits.mNumSplits;
+		g_playforge_last_step_profile.split0_non_par = splits.mSplits[cNonParallelSplitIdx].GetNumItems();
+		g_playforge_last_step_profile.t_split0_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t_split_end.time_since_epoch()).count();
+	}
+
+	splits.StartFirstBatch();
+	mCoopPhase.store(5u, memory_order_release);
 }
 
 JPH_NAMESPACE_END

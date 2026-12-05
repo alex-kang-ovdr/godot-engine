@@ -67,6 +67,7 @@ constexpr TValue align_up(TValue p_value, TAlignment p_alignment) {
 } //namespace
 
 JoltTempAllocator::JoltTempAllocator() :
+		base_capacity((uint64_t)JoltProjectSettings::temp_memory_b),
 		capacity((uint64_t)JoltProjectSettings::temp_memory_b),
 		base(static_cast<uint8_t *>(JPH::Allocate((size_t)capacity))) {
 }
@@ -132,25 +133,51 @@ void JoltTempAllocator::maybe_grow_for_next_step() {
 	if ((JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed) & 1) == 0) {
 		return;
 	}
-	if (top != 0 || peak_top <= capacity || capacity >= MAX_AUTO_GROW_CAPACITY_B) {
+	if (top != 0) {
 		return;
 	}
 
-	uint64_t target = capacity > 0 ? capacity : (1024ULL * 1024ULL);
-	while (target < peak_top && target < MAX_AUTO_GROW_CAPACITY_B) {
-		target *= 2ULL;
-	}
-	if (target > MAX_AUTO_GROW_CAPACITY_B) {
-		target = MAX_AUTO_GROW_CAPACITY_B;
-	}
-	if (target <= capacity) {
+	const uint64_t step_peak = peak_top;
+	peak_top = 0;
+
+	if (step_peak > capacity && capacity < MAX_AUTO_GROW_CAPACITY_B) {
+		low_usage_frames = 0;
+		uint64_t target = capacity > 0 ? capacity : (1024ULL * 1024ULL);
+		while (target < step_peak && target < MAX_AUTO_GROW_CAPACITY_B) {
+			target *= 2ULL;
+		}
+		if (target > MAX_AUTO_GROW_CAPACITY_B) {
+			target = MAX_AUTO_GROW_CAPACITY_B;
+		}
+		if (target > capacity) {
+			uint8_t *new_base = static_cast<uint8_t *>(JPH::Allocate((size_t)target));
+			if (new_base != nullptr) {
+				JPH::Free(base);
+				base = new_base;
+				capacity = target;
+			}
+		}
 		return;
 	}
 
-	uint8_t *new_base = static_cast<uint8_t *>(JPH::Allocate((size_t)target));
-	if (new_base != nullptr) {
-		JPH::Free(base);
-		base = new_base;
-		capacity = target;
+	// PlayForge: Shrink back toward base_capacity when sustained usage stays <= 25% for 60 steps (~1s).
+	if (capacity > base_capacity && step_peak <= (capacity >> 2)) {
+		if (++low_usage_frames >= 60u) {
+			low_usage_frames = 0;
+			uint64_t target = capacity >> 1;
+			if (target < base_capacity) {
+				target = base_capacity;
+			}
+			if (target < capacity) {
+				uint8_t *new_base = static_cast<uint8_t *>(JPH::Allocate((size_t)target));
+				if (new_base != nullptr) {
+					JPH::Free(base);
+					base = new_base;
+					capacity = target;
+				}
+			}
+		}
+	} else {
+		low_usage_frames = 0;
 	}
 }

@@ -12,6 +12,7 @@
 #include <Jolt/Physics/Collision/ManifoldBetweenTwoFaces.h>
 #include <Jolt/Physics/Constraints/ConstraintPart/AxisConstraintPart.h>
 #include <Jolt/Physics/Constraints/ConstraintPart/DualAxisConstraintPart.h>
+#include <Jolt/Physics/Constraints/PlayForgeSimdContactSolver.h>
 #include <Jolt/Core/HashCombine.h>
 #include <Jolt/Core/NonCopyable.h>
 
@@ -23,6 +24,8 @@ JPH_NAMESPACE_BEGIN
 
 struct PhysicsSettings;
 class PhysicsUpdateContext;
+class BodyManager;
+class CalculateSolverSteps;
 
 /// A contact constraint manager manages all contacts between two bodies
 ///
@@ -52,12 +55,16 @@ public:
 
 	/// Set the function that combines the friction of two bodies and returns it
 	/// Default method is the geometric mean: sqrt(friction1 * friction2).
-	void						SetCombineFriction(CombineFunction inCombineFriction)				{ mCombineFriction = inCombineFriction; }
+	void						SetCombineFriction(CombineFunction inCombineFriction)				{ mCombineFriction = inCombineFriction; mCombineFrictionMode = ECombineMode::Custom; }
+	void						SetCombineFrictionMin()												{ mCombineFriction = [](const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &) { return min(inBody1.GetFriction(), inBody2.GetFriction()); }; mCombineFrictionMode = ECombineMode::Min; }
+	void						SetCombineFrictionAbsMin()											{ mCombineFriction = [](const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &) { return abs(min(inBody1.GetFriction(), inBody2.GetFriction())); }; mCombineFrictionMode = ECombineMode::AbsMin; }
 	CombineFunction				GetCombineFriction() const											{ return mCombineFriction; }
 
 	/// Set the function that combines the restitution of two bodies and returns it
 	/// Default method is max(restitution1, restitution1)
-	void						SetCombineRestitution(CombineFunction inCombineRestitution)			{ mCombineRestitution = inCombineRestitution; }
+	void						SetCombineRestitution(CombineFunction inCombineRestitution)			{ mCombineRestitution = inCombineRestitution; mCombineRestitutionMode = ECombineMode::Custom; }
+	void						SetCombineRestitutionMin()											{ mCombineRestitution = [](const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &) { return min(inBody1.GetRestitution(), inBody2.GetRestitution()); }; mCombineRestitutionMode = ECombineMode::Min; }
+	void						SetCombineRestitutionClampedSum()									{ mCombineRestitution = [](const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &) { return Clamp(inBody1.GetRestitution() + inBody2.GetRestitution(), 0.0f, 1.0f); }; mCombineRestitutionMode = ECombineMode::ClampedSum; }
 	CombineFunction				GetCombineRestitution() const										{ return mCombineRestitution; }
 
 	/// Get the max number of contact constraints that are allowed
@@ -73,7 +80,7 @@ public:
 	}
 
 	/// Sets up the constraint buffer. Should be called before starting collision detection.
-	void						PrepareConstraintBuffer(PhysicsUpdateContext *inContext);
+	void						PrepareConstraintBuffer(PhysicsUpdateContext *inContext, bool inHasCCDBodies = false);
 
 	/// Max 4 contact points are needed for a stable manifold
 	static const int			MaxContactPoints = 4;
@@ -87,24 +94,58 @@ public:
 		uint					mNumBodyPairs = 0;													///< Total number of body pairs added using this allocator
 		uint					mNumManifolds = 0;													///< Total number of manifolds added using this allocator
 		uint					mNumContactPoints = 0;												///< Total number of contact points added using this allocator (Stage 6E)
+		uint32					mConstraintSlotCur = 0;												///< Stage 8D-1: next thread-local pre-reserved constraint slot
+		uint32					mConstraintSlotEnd = 0;												///< Stage 8D-1: end of thread-local pre-reserved constraint chunk
+		BodyID					mQuietStaticBodyID;													///< Stage 5B-2: Sleeping dynamic body kept static on a quiet boundary contact
 		EPhysicsUpdateError		mErrors = EPhysicsUpdateError::None;								///< Errors reported on this allocator
 	};
+
+	/// Stage 8D-1: Allocate a constraint index from thread-local 32-slot chunk (eliminates mNumConstraints atomic contention & false sharing)
+	uint32						AllocateConstraintIndex(ContactAllocator &ioContactAllocator);
+
+	/// Stage 8D-1: Mark unused tail slots of a thread's constraint chunk as inactive sentinel before FinalizeIslands
+	void						FinalizeContactAllocator(ContactAllocator &ioContactAllocator);
 
 	/// Get a new allocator context for storing contacts. Note that you should call this once and then add multiple contacts using the context.
 	ContactAllocator			GetContactAllocator()												{ return mCache[mCacheWriteIdx].GetContactAllocator(); }
 
-	/// Check if the contact points from the previous frame are reusable and if so copy them.
-	/// When the cache was usable and the pair has been handled: outPairHandled = true.
-	/// When a contact constraint was produced: outConstraintCreated = true.
-	void						GetContactsFromCache(ContactAllocator &ioContactAllocator, Body &inBody1, Body &inBody2, bool &outPairHandled, bool &outConstraintCreated);
-
 	/// Handle used to keep track of the current body pair
 	using BodyPairHandle = void *;
 
+	/// PlayForge v7-9 / v7-20: Shares canonical relative transform, pair hash, live in-place cache slot,
+	/// and previous manifold handle across GetContactsFromCache -> direct narrow-phase -> AddBodyPair -> AddContactConstraint.
+	struct BodyPairCacheContext
+	{
+		BodyPairHandle			mLiveEntry = nullptr;
+		const void *			mPreFoundKV = nullptr;
+		uint64					mHash = 0;
+		Vec3					mDeltaPos = Vec3::sZero();
+		Quat					mDeltaRot = Quat::sIdentity();
+		uint32					mPrevFirstManifold = ~uint32(0);
+		bool					mHasHash = false;
+		bool					mHasDelta = false;
+		bool					mSwapped = false;
+		bool					mProbedLiveNotFound = false;
+		bool					mHasPreFind = false;
+	};
+
+	/// PlayForge v7-19: Pipelined 3-stage cache prefetch/lookup helpers for ProcessBodyPairBatch
+	inline bool					IsBodyPairCacheReadable() const										{ return mInPlaceCacheActive || (mCacheWriteIdx ^ 1) == 0 || mCache1Initialized; }
+	inline const void *			GetBodyPairBucketPtr(uint64 inBodyPairHash) const;
+	inline uint32				GetBodyPairBucketHeadOffset(uint64 inBodyPairHash) const;
+	inline const void *			GetBodyPairNodePtr(uint32 inOffset) const;
+	inline const void *			FindBodyPairFromOffset(const BodyPair &inCanonicalKey, uint32 inOffset, const void *&outManifoldPtr) const;
+
+	/// Check if the contact points from the previous frame are reusable and if so copy them.
+	/// When the cache was usable and the pair has been handled: outPairHandled = true.
+	/// When a contact constraint was produced: outConstraintCreated = true.
+	void						GetContactsFromCache(ContactAllocator &ioContactAllocator, Body &inBody1, Body &inBody2, bool &outPairHandled, bool &outConstraintCreated, BodyPairCacheContext *ioCacheCtx = nullptr);
+
 	/// Create a handle for a colliding body pair so that contact constraints can be added between them.
 	/// Needs to be called once per body pair per frame before calling AddContactConstraint.
-	BodyPairHandle				AddBodyPair(ContactAllocator &ioContactAllocator, const Body &inBody1, const Body &inBody2);
+	BodyPairHandle				AddBodyPair(ContactAllocator &ioContactAllocator, const Body &inBody1, const Body &inBody2, BodyPairCacheContext *ioCacheCtx = nullptr);
 	void						SetBodyPairGskAxis(BodyPairHandle inBodyPairHandle, const Body &inBody1, const Body &inBody2, Vec3Arg inAxisInBody1Space);
+	void						SetBodyPairSepMargin(BodyPairHandle inBodyPairHandle, float inSepMargin);
 
 	/// Add a contact constraint for this frame.
 	///
@@ -147,7 +188,7 @@ public:
 	/// r1, r2 = contact point relative to center of mass of body 1 and body 2 (r1 = p1 - x1, r2 = p2 - x2).
 	/// v1, v2 = (linear velocity, angular velocity): 6 vectors containing linear and angular velocity for body 1 and 2.
 	/// M = mass matrix, a diagonal matrix of the mass and inertia with diagonal [m1, I1, m2, I2].
-	bool						AddContactConstraint(ContactAllocator &ioContactAllocator, BodyPairHandle inBodyPair, Body &inBody1, Body &inBody2, const ContactManifold &inManifold);
+	bool						AddContactConstraint(ContactAllocator &ioContactAllocator, BodyPairHandle inBodyPair, Body &inBody1, Body &inBody2, const ContactManifold &inManifold, const BodyPairCacheContext *inCacheCtx = nullptr);
 
 	/// Finalizes the contact cache, the contact cache that was generated during the calls to AddContactConstraint in this update
 	/// will be used from now on to read from. After finalizing the contact cache, the contact removed callbacks will be called.
@@ -160,13 +201,36 @@ public:
 	bool						WereBodiesInContact(const BodyID &inBody1ID, const BodyID &inBody2ID) const;
 
 	/// Get the number of contact constraints that were found
-	uint32						GetNumConstraints() const											{ return min<uint32>(mNumConstraints, mMaxConstraints); }
+	uint32						GetNumConstraints() const											{ return min<uint32>(mNumConstraints, mStepMaxConstraints > 0 ? mStepMaxConstraints : mMaxConstraints); }
+
+	/// PlayForge v7-3: Dynamic per-step allocated constraint capacity (<= mMaxConstraints)
+	uint32						GetStepMaxConstraints() const										{ return mStepMaxConstraints > 0 ? mStepMaxConstraints : mMaxConstraints; }
 
 	/// Sort contact constraints deterministically
 	void						SortContacts(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd) const;
 
-	/// Prepare compact sequential solver buffers once contact count is finalized (Stage 6E/6F)
-	void						PrepareSolverBuffer();
+	/// Stage 8A-1 / v7-16: Cache-line isolated 64-byte L1-resident active body velocity + scalar isotropic invI + max invI spectral norm (zero false sharing across cores)
+	struct alignas(64) SolverBodyVel
+	{
+		Vec3					mLinearVelocity;
+		Vec3					mAngularVelocity;
+		float					mIsoInvI;
+		float					mMaxInvI;
+		uint8					mPad[24];
+	};
+	static_assert(sizeof(SolverBodyVel) == 64, "SolverBodyVel must be 64 bytes (1 cache line per body)");
+
+	/// Prepare compact sequential solver buffers once contact count is finalized (Stage 6E/6F/8A)
+	void						PrepareSolverBuffer(const BodyManager &inBodyManager, bool inAllowSolverBodies);
+
+	/// Stage 8A-1: Query compact solver body velocity table for parallel writeback in JobIntegrateVelocity
+	inline bool					HasSolverBodies() const												{ return mUseSolverBodies; }
+	inline void					WriteBackSolverBodyVel(uint32 inActiveBodyIdx, MotionProperties *ioMP) const
+	{
+		const SolverBodyVel &sb = mSolverBodies[inActiveBodyIdx];
+		ioMP->mLinearVelocity = sb.mLinearVelocity;
+		ioMP->mAngularVelocity = sb.mAngularVelocity;
+	}
 
 	/// Accumulate contact point count from a finished ContactAllocator (Stage 6E/6F)
 	void						AddContactPointsCount(uint inCount)									{ mTotalContactPoints.fetch_add(inCount, memory_order_relaxed); }
@@ -176,9 +240,9 @@ public:
 	{
 		if ((inConstraintIdx & cPackedConstraintFlag) != 0)
 		{
-			const SolverContactHeader &hdr = mSolverHeaders[inConstraintIdx & ~cPackedConstraintFlag];
-			outBody1 = hdr.mBody1;
-			outBody2 = hdr.mBody2;
+			const SolverPosHeader &pos_hdr = mSolverPosHeaders[inConstraintIdx & ~cPackedConstraintFlag];
+			outBody1 = pos_hdr.mBody1;
+			outBody2 = pos_hdr.mBody2;
 			return;
 		}
 		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
@@ -186,9 +250,49 @@ public:
 		outBody2 = constraint.mBody2;
 	}
 
+	/// Stage 5B-2: Get affected bodies and quiet-static mask (bit0=body1 treated as static, bit1=body2 treated as static)
+	inline void					GetAffectedBodiesWithQuietMask(uint32 inConstraintIdx, const Body *&outBody1, const Body *&outBody2, uint8 &outQuietMask) const
+	{
+		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
+		outBody1 = constraint.mBody1;
+		outBody2 = constraint.mBody2;
+		outQuietMask = constraint.mQuietStaticMask;
+	}
+
+	/// PlayForge v7-19: Single-cache-line header address for software prefetching during fused Sort+Split
+	inline const void *			GetConstraintHeaderPtr(uint32 inConstraintIdx) const
+	{
+		return &mConstraints[inConstraintIdx];
+	}
+
+	/// PlayForge v7-19: Single-cache-line read of sort key, affected bodies, and quiet-static mask for fused Sort+Split
+	inline void					GetSortKeyAndAffectedBodies(uint32 inConstraintIdx, uint64 &outSortKey, const Body *&outBody1, const Body *&outBody2, uint8 &outQuietMask) const
+	{
+		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
+		outSortKey = constraint.mSortKey;
+		outBody1 = constraint.mBody1;
+		outBody2 = constraint.mBody2;
+		outQuietMask = constraint.mQuietStaticMask;
+	}
+
+	/// PlayForge v7-19: Exact deterministic tie-breaker matching ContactConstraintManager::SortContacts
+	inline bool					CompareContactTieBreak(uint32 inLHSIdx, uint32 inRHSIdx) const
+	{
+		const ContactConstraint &lhs = mConstraints[inLHSIdx];
+		const ContactConstraint &rhs = mConstraints[inRHSIdx];
+		if (lhs.mBody1 != rhs.mBody1)
+			return lhs.mBody1->GetID() < rhs.mBody1->GetID();
+		if (lhs.mBody2 != rhs.mBody2)
+			return lhs.mBody2->GetID() < rhs.mBody2->GetID();
+		return false;
+	}
+
 	/// Apply last frame's impulses as an initial guess for this frame's impulses
 	template <class MotionPropertiesCallback>
-	void						WarmStartVelocityConstraints(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback);
+	void						WarmStartVelocityConstraints(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback, bool inIsBodyDisjoint = false);
+
+	/// Stage 9A-1: Fused WarmStart + SolveVelocity + StoreAppliedImpulses directly on SolverBodyVel for small contact-only islands (count 1..3)
+	bool						SolveSmallContactIslandVelocity(const uint32 *inConstraintIdxBegin, const uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, CalculateSolverSteps &ioStepsCalculator);
 
 	/// Solve velocity constraints, when almost nothing changes this should only apply very small impulses
 	/// since we're warm starting with the total impulse applied in the last frame above.
@@ -248,6 +352,9 @@ public:
 
 	/// Terminate the constraint buffer. Should be called after simulation ends.
 	void						FinishConstraintBuffer();
+
+	/// PlayForge v5: Returns true if the current or previous step contained thin MeshShape contacts (exempts from velocity-level Baumgarte rebound)
+	JPH_INLINE bool				HasMeshContact() const												{ return mHasMeshContact.load(memory_order_relaxed) || mPrevStepHasMeshContact; }
 
 	/// Called by continuous collision detection to notify the contact listener that a contact was added
 	/// @param ioContactAllocator The allocator that reserves memory for the contacts
@@ -324,8 +431,9 @@ private:
 		/// @see EFlags
 		mutable atomic<uint16>	mFlags { 0 };
 
-		/// Number of contact points in the array below
-		uint16					mNumContactPoints;
+		/// Number of contact points in the array below (Stage 10A: split uint16 into numPoints + allocated capacity, same 56B layout)
+		uint8					mNumContactPoints;
+		uint8					mCapacity;
 
 		/// Contact points that this manifold consists of
 		CachedContactPoint		mContactPoints[1];
@@ -360,9 +468,15 @@ private:
 
 		/// PlayForge compact 4-byte octahedral GSK warm-start axis (0 = empty)
 		uint32					mGskOct = 0;
+
+		/// Stage 10A-2: Exact conservative separating distance margin (> 0 for separated pairs: gap - max_sep)
+		float					mSepMargin = 0.0f;
+
+		/// Stage 10A-1: Step counter when this CachedBodyPair was last active (prevents stale reuse in in-place mode)
+		uint32					mStepTag = 0;
 	};
 
-	static_assert(sizeof(CachedBodyPair) == 32, "Unexpected size");
+	static_assert(sizeof(CachedBodyPair) == 40, "Unexpected size");
 	static_assert(alignof(CachedBodyPair) == 4, "Assuming 4 byte aligned");
 
 	/// Define a map that maps BodyPair -> CachedBodyPair
@@ -389,13 +503,26 @@ private:
 		/// Find / create cached entry for SubShapeIDPair -> CachedManifold
 		const MKeyValue *		Find(const SubShapeIDPair &inKey, uint64 inKeyHash) const;
 		MKeyValue *				Create(ContactAllocator &ioContactAllocator, const SubShapeIDPair &inKey, uint64 inKeyHash, int inNumContactPoints);
+		MKeyValue *				CreateWithCapacity(ContactAllocator &ioContactAllocator, const SubShapeIDPair &inKey, uint64 inKeyHash, int inNumContactPoints, int inCapacity);
 		MKVAndCreated			FindOrCreate(ContactAllocator &ioContactAllocator, const SubShapeIDPair &inKey, uint64 inKeyHash, int inNumContactPoints);
 		uint32					ToHandle(const MKeyValue *inKeyValue) const;
 		const MKeyValue *		FromHandle(uint32 inHandle) const;
+		MKeyValue *				FindLive(const SubShapeIDPair &inKey, uint64 inKeyHash)				{ return const_cast<MKeyValue *>(mCachedManifolds.Find(inKey, inKeyHash)); }
+		MKeyValue *				FromHandleLive(uint32 inHandle)										{ return const_cast<MKeyValue *>(mCachedManifolds.FromHandle(inHandle)); }
 
 		/// Find / create entry for BodyPair -> CachedBodyPair
 		const BPKeyValue *		Find(const BodyPair &inKey, uint64 inKeyHash) const;
 		BPKeyValue *			Create(ContactAllocator &ioContactAllocator, const BodyPair &inKey, uint64 inKeyHash);
+		BPKeyValue *			FindLive(const BodyPair &inKey, uint64 inKeyHash)					{ return const_cast<BPKeyValue *>(mCachedBodyPairs.Find(inKey, inKeyHash)); }
+		const void *			GetBodyPairBucketPtr(uint64 inKeyHash) const						{ return mCachedBodyPairs.GetBucketPtr(inKeyHash); }
+		uint32					GetBodyPairBucketHeadOffset(uint64 inKeyHash) const					{ return mCachedBodyPairs.GetBucketHeadOffset(inKeyHash); }
+		const void *			GetBodyPairNodePtr(uint32 inOffset) const							{ return mCachedBodyPairs.FromHandle(inOffset); }
+		const BPKeyValue *		FindBodyPairFromOffset(const BodyPair &inKey, uint32 inOffset) const{ return mCachedBodyPairs.FindFromOffset(inKey, inOffset); }
+		const MKeyValue *		FromHandleUnchecked(uint32 inHandle) const							{ return mCachedManifolds.FromHandle(inHandle); }
+		uint32					GetNumUsedBytes() const												{ return mAllocator.GetNumUsedBytes(); }
+		uint32					GetMaxBytes() const													{ return mAllocator.GetMaxBytes(); }
+		uint32					GetNumBodyPairBuckets() const										{ return mCachedBodyPairs.GetNumBuckets(); }
+		uint32					GetNumManifoldBuckets() const										{ return mCachedManifolds.GetNumBuckets(); }
 		void					GetAllBodyPairsSorted(Array<const BPKeyValue *> &outAll) const;
 		void					GetAllManifoldsSorted(const CachedBodyPair &inBodyPair, Array<const MKeyValue *> &outAll) const;
 		void					GetAllCCDManifoldsSorted(Array<const MKeyValue *> &outAll) const;
@@ -436,6 +563,12 @@ private:
 
 	ManifoldCache				mCache[2];									///< We have one cache to read from and one to write to
 	int							mCacheWriteIdx = 0;							///< Which cache we're currently writing to
+	bool						mInPlaceCacheActive = false;				///< Stage 10A-1: Single-buffer zero-copy persistent cache active when mContactListener == nullptr
+	uint32						mInPlaceStepCounter = 1;					///< Stage 10A-1: 14-bit rolling step tag to prevent duplicate subshape cycles
+	uint						mCacheMaxBodyPairs = 0;						///< PlayForge v7-3: Deferred mCache[1] init parameters
+	uint						mCacheManifoldsSize = 0;
+	bool						mCache1Initialized = false;
+	void						EnsureCache1Initialized();
 
 	/// World space contact point, used for solving penetrations
 	class WorldContactPoint
@@ -445,7 +578,10 @@ private:
 		void					CalculateNonPenetrationConstraintProperties(const Body &inBody1, float inInvMass1, float inInvInertiaScale1, const Body &inBody2, float inInvMass2, float inInvInertiaScale2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal);
 
 		template <EMotionType Type1, EMotionType Type2>
-		JPH_INLINE void			TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, Mat44Arg inInvI1, Mat44Arg inInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution);
+		JPH_INLINE void			TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, Mat44Arg inInvI1, Mat44Arg inInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop = 0.0f, float inBaumgarteRate = 0.0f);
+
+		template <EMotionType Type1, EMotionType Type2>
+		JPH_INLINE void			TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, float inIsoInvI1, float inIsoInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop = 0.0f, float inBaumgarteRate = 0.0f);
 
 		/// The constraint parts
 		AxisConstraintPart		mNonPenetrationConstraint;
@@ -481,6 +617,16 @@ private:
 			outTangent2 = ws_normal.Cross(outTangent1);
 		}
 
+		inline EMotionType		GetEffectiveMotionType1() const
+		{
+			return (mQuietStaticMask & 1u) != 0 ? EMotionType::Static : mBody1->GetMotionType();
+		}
+
+		inline EMotionType		GetEffectiveMotionType2() const
+		{
+			return (mQuietStaticMask & 2u) != 0 ? EMotionType::Static : mBody2->GetMotionType();
+		}
+
 		Body *					mBody1;
 		Body *					mBody2;
 		uint64					mSortKey;
@@ -490,6 +636,7 @@ private:
 		float					mInvInertiaScale1;
 		float					mInvMass2;
 		float					mInvInertiaScale2;
+		uint8					mQuietStaticMask = 0;												///< Stage 5B-2: bit0=mBody1 treated as static, bit1=mBody2 treated as static
 		WorldContactPoints		mContactPoints;
 	};
 
@@ -501,6 +648,9 @@ public:
 	static constexpr uint		cMaxBodyPairsLimit = ~uint(0) / sizeof(BodyPairMap::KeyValue);
 
 private:
+	/// PlayForge v6: Materialize deferred isotropic invI*rxAxis Jacobians ONLY on rare fallback paths
+	static void					sMaterializeDeferredIsoInvI(ContactConstraint &ioConstraint);
+
 	/// Internal helper function to calculate the friction and non-penetration constraint properties. Templated to the motion type to reduce the amount of branches and calculations.
 	template <EMotionType Type1, EMotionType Type2>
 	JPH_INLINE void				TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(ContactConstraint &ioConstraint, const ContactSettings &inSettings, float inDeltaTime, Vec3Arg inGravity, RMat44Arg inTransformBody1, RMat44Arg inTransformBody2, const Body &inBody1, const Body &inBody2);
@@ -510,7 +660,7 @@ private:
 
 	/// Internal helper function to add a contact constraint. Templated to the motion type to reduce the amount of branches and calculations.
 	template <EMotionType Type1, EMotionType Type2>
-	bool						TemplatedAddContactConstraint(ContactAllocator &ioContactAllocator, BodyPairHandle inBodyPairHandle, Body &inBody1, Body &inBody2, const ContactManifold &inManifold);
+	bool						TemplatedAddContactConstraint(ContactAllocator &ioContactAllocator, BodyPairHandle inBodyPairHandle, Body &inBody1, Body &inBody2, const ContactManifold &inManifold, const BodyPairCacheContext *inCacheCtx);
 
 	/// Internal helper function to warm start contact constraint. Templated to the motion type to reduce the amount of branches and calculations.
 	template <EMotionType Type1, EMotionType Type2>
@@ -520,28 +670,39 @@ private:
 	template <EMotionType Type1, EMotionType Type2>
 	JPH_INLINE static bool		sSolveVelocityConstraint(ContactConstraint &ioConstraint, MotionProperties *ioMotionProperties1, MotionProperties *ioMotionProperties2);
 
-	// Stage 6E/6F: Compact sequential solver buffers (allocated persistently, reused each step with zero TempAllocator LIFO impact)
+	// Stage 6E/6F/8A: Compact sequential solver buffers (allocated persistently, reused each step with zero TempAllocator LIFO impact)
 	static constexpr uint32		cPackedConstraintFlag = 0x80000000u;
 
-	struct alignas(16) SolverContactHeader
+	// Hot velocity header: exactly 1 cache line (64B)
+	struct alignas(64) SolverVelHeader
 	{
-		MotionProperties *		mMP1;
-		MotionProperties *		mMP2;
-		Body *					mBody1;
-		Body *					mBody2;
+		uint32					mBodyIdx1;
+		uint32					mBodyIdx2;
+		uint32					mFirstPoint;
+		uint8					mNumPoints;
+		uint8					mMotionPairType; // 0=DynDyn, 1=DynStat, 2=StatDyn, 3=DynKin, 4=KinDyn
+		uint8					mFlags;          // bit0=hasFriction, bit1=hasFrictionBias, bit2=hasDofLock, bit3=isIsoPoint, bit4=hasSimdBatch
+		uint8					mPad;
 		Float3					mNormal;
 		float					mCombinedFriction;
 		Float3					mTangent1;
 		float					mInvMass1;
 		Float3					mTangent2;
 		float					mInvMass2;
-		uint32					mFirstPoint;
+	};
+	static_assert(sizeof(SolverVelHeader) == 64, "SolverVelHeader must be 64 bytes");
+
+	// Cold header (PositionSolve, fallback when SolverBodyVel disabled, DOF mask lookup, Stage 8B SIMD batch desc)
+	struct SolverPosHeader
+	{
+		MotionProperties *		mMP1;
+		MotionProperties *		mMP2;
+		Body *					mBody1;
+		Body *					mBody2;
+		uint32					mFirstPosPoint;
+		uint32					mSimdDescIdx;
 		float					mInvInertiaScale1;
 		float					mInvInertiaScale2;
-		uint8					mNumPoints;
-		uint8					mMotionPairType; // 0=DynDyn, 1=DynStat, 2=StatDyn, 3=DynKin, 4=KinDyn
-		uint8					mFlags;          // bit0=hasFriction, bit1=hasFrictionBias, bit2=hasDofLock
-		uint8					mPad;
 	};
 
 	struct SolverVelPoint
@@ -572,6 +733,27 @@ private:
 		float					mLambdaF2;
 	};
 
+	// Stage 8A-2: 100B isotropic contact point (-44.4% vs 180B SolverVelPoint; eliminates redundant invI * rxN/T vectors)
+	struct SolverVelPointIso
+	{
+		// Normal non-penetration axis (36B)
+		Float3					mR1xN;
+		Float3					mR2xN;
+		float					mEffMassN;
+		float					mBiasN;
+		float					mLambdaN;
+		// Friction tangent 1 (32B)
+		Float3					mR1xT1;
+		Float3					mR2xT1;
+		float					mEffMassF1;
+		float					mLambdaF1;
+		// Friction tangent 2 (32B)
+		Float3					mR1xT2;
+		Float3					mR2xT2;
+		float					mEffMassF2;
+		float					mLambdaF2;
+	};
+
 	struct SolverPosPoint
 	{
 		Float3					mLocalPos1;
@@ -580,13 +762,19 @@ private:
 	};
 
 	template <EMotionType Type1, EMotionType Type2>
-	JPH_INLINE static void		sWarmStartPacked(const SolverContactHeader &inHdr, SolverVelPoint *ioPts, float inWarmStartImpulseRatio);
-
-	template <EMotionType Type1, EMotionType Type2, bool HasDofLock>
-	JPH_INLINE static bool		sSolveVelocityPackedImpl(const SolverContactHeader &inHdr, SolverVelPoint *ioPts);
+	JPH_INLINE void				sWarmStartPacked(const SolverVelHeader &inHdr, const SolverPosHeader &inPosHdr, SolverVelPoint *ioPts, float inWarmStartImpulseRatio);
 
 	template <EMotionType Type1, EMotionType Type2>
-	JPH_INLINE static bool		sSolveVelocityPacked(const SolverContactHeader &inHdr, SolverVelPoint *ioPts);
+	JPH_INLINE void				sWarmStartPackedIso(const SolverVelHeader &inHdr, const SolverPosHeader &inPosHdr, SolverVelPointIso *ioPts, float inWarmStartImpulseRatio);
+
+	template <EMotionType Type1, EMotionType Type2, bool HasDofLock, bool UseSolverBodies, bool UseFma, bool UseEpsRsqrt>
+	JPH_INLINE bool				sSolveVelocityPackedImpl(const SolverVelHeader &inHdr, const SolverPosHeader &inPosHdr, SolverVelPoint *ioPts);
+
+	template <EMotionType Type1, EMotionType Type2, bool HasDofLock, bool UseEpsRsqrt>
+	JPH_INLINE bool				sSolveVelocityPackedIsoImpl(const SolverVelHeader &inHdr, const SolverPosHeader &inPosHdr, SolverVelPointIso *ioPts);
+
+	template <EMotionType Type1, EMotionType Type2, bool UseSolverBodies, bool UseFma, bool UseEpsRsqrt>
+	JPH_INLINE bool				sSolveVelocityPacked(const SolverVelHeader &inHdr, const SolverPosHeader &inPosHdr, SolverVelPoint *ioPts);
 
 	/// The main physics settings instance
 	const PhysicsSettings &		mPhysicsSettings;
@@ -595,26 +783,130 @@ private:
 	ContactListener *			mContactListener = nullptr;
 
 	/// Functions that are used to combine friction and restitution of 2 bodies
+	enum class ECombineMode : uint8 { Default, Min, AbsMin, ClampedSum, Custom };
 	CombineFunction				mCombineFriction = [](const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &) { return sqrt(inBody1.GetFriction() * inBody2.GetFriction()); };
 	CombineFunction				mCombineRestitution = [](const Body &inBody1, const SubShapeID &, const Body &inBody2, const SubShapeID &) { return max(inBody1.GetRestitution(), inBody2.GetRestitution()); };
+	ECombineMode				mCombineFrictionMode = ECombineMode::Default;
+	ECombineMode				mCombineRestitutionMode = ECombineMode::Default;
+
+	JPH_INLINE float			CombineFrictionFast(const Body &inBody1, const SubShapeID &inSub1, const Body &inBody2, const SubShapeID &inSub2) const
+	{
+		if (mCombineFrictionMode == ECombineMode::AbsMin)
+			return abs(min(inBody1.GetFriction(), inBody2.GetFriction()));
+		if (mCombineFrictionMode == ECombineMode::Default)
+		{
+			const float f1 = inBody1.GetFriction();
+			const float f2 = inBody2.GetFriction();
+			return (f1 == f2 && f1 >= 0.0f) ? f1 : sqrt(f1 * f2);
+		}
+		if (mCombineFrictionMode == ECombineMode::Min)
+			return min(inBody1.GetFriction(), inBody2.GetFriction());
+		return mCombineFriction(inBody1, inSub1, inBody2, inSub2);
+	}
+
+	JPH_INLINE float			CombineRestitutionFast(const Body &inBody1, const SubShapeID &inSub1, const Body &inBody2, const SubShapeID &inSub2) const
+	{
+		if (mCombineRestitutionMode == ECombineMode::ClampedSum)
+			return Clamp(inBody1.GetRestitution() + inBody2.GetRestitution(), 0.0f, 1.0f);
+		if (mCombineRestitutionMode == ECombineMode::Default)
+			return max(inBody1.GetRestitution(), inBody2.GetRestitution());
+		if (mCombineRestitutionMode == ECombineMode::Min)
+			return min(inBody1.GetRestitution(), inBody2.GetRestitution());
+		return mCombineRestitution(inBody1, inSub1, inBody2, inSub2);
+	}
 
 	/// The constraints that were added this frame
 	ContactConstraint *			mConstraints = nullptr;
 	uint32						mMaxConstraints = 0;
+	uint32						mStepMaxConstraints = 0;
+	uint32						mPrevStepConstraints = 0;
 	atomic<uint32>				mNumConstraints { 0 };
 	atomic<uint32>				mTotalContactPoints { 0 };
 
-	/// Compact sequential solver buffers (Stage 6E/6F)
-	Array<SolverContactHeader>	mSolverHeaders;
+	/// Compact sequential solver buffers (Stage 6E/6F/8A)
+	Array<SolverVelHeader>		mSolverHeaders;
+	Array<SolverPosHeader>		mSolverPosHeaders;
 	Array<SolverVelPoint>		mSolverVelPoints;
+	Array<SolverVelPointIso>	mSolverVelPointsIso;
 	Array<SolverPosPoint>		mSolverPosPoints;
+	Array<SolverBodyVel>		mSolverBodies;
 	atomic<uint32>				mSolverHeaderCount { 0 };
 	atomic<uint32>				mSolverPointCount { 0 };
+	atomic<uint32>				mSolverIsoPointCount { 0 };
+	atomic<uint32>				mSolverPosPointCount { 0 };
 	uint32						mSolverHeaderCap = 0;
 	uint32						mSolverPointCap = 0;
+	uint32						mSolverIsoPointCap = 0;
+	uint32						mSolverPosPointCap = 0;
+	uint32						mSolverBodyCount = 0;
+	uint32						mIdleShrinkFrames = 0;
+	bool						mUseSolverBodies = false;
+	bool						mSkipPosPack = false;
+	bool						mStepHasCCDBodies = false;
+
+	void						ReleaseSolverBuffers();
+
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
+	/// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA body-disjoint contact batch buffers (persistent, zero TempAllocator LIFO impact)
+	Array<PlayForgeSimdBatchDesc>	mSimdBatchDescs;
+	Array<PlayForgeSimdBatchIso>	mSimdIsoBatches;
+	Array<PlayForgeSimdPointIso>	mSimdIsoPoints;
+	Array<PlayForgeSimdBatchGen>	mSimdGenBatches;
+	Array<PlayForgeSimdPointGen>	mSimdGenPoints;
+	Array<uint32>					mSimdRemIndices;
+	atomic<uint32>					mSimdDescCount { 0 };
+	atomic<uint32>					mSimdIsoBatchCount { 0 };
+	atomic<uint32>					mSimdIsoPointCount { 0 };
+	atomic<uint32>					mSimdGenBatchCount { 0 };
+	atomic<uint32>					mSimdGenPointCount { 0 };
+	atomic<uint32>					mSimdRemCount { 0 };
+	uint32							mSimdDescCap = 0;
+	uint32							mSimdIsoBatchCap = 0;
+	uint32							mSimdIsoPointCap = 0;
+	uint32							mSimdGenBatchCap = 0;
+	uint32							mSimdGenPointCap = 0;
+	uint32							mSimdRemCap = 0;
+#endif
 
 	/// Context used for this physics update
 	PhysicsUpdateContext *		mUpdateContext;
+
+	/// PlayForge v5: Tracks whether this/previous step has MeshShape contacts (exempt from Stage 10B Baumgarte rebound)
+	mutable atomic<bool>		mHasMeshContact { false };
+	bool						mPrevStepHasMeshContact = false;
 };
+
+inline const void *ContactConstraintManager::GetBodyPairBucketPtr(uint64 inBodyPairHash) const
+{
+	const ManifoldCache &read_cache = mInPlaceCacheActive ? mCache[mCacheWriteIdx] : mCache[mCacheWriteIdx ^ 1];
+	return read_cache.GetBodyPairBucketPtr(inBodyPairHash);
+}
+
+inline uint32 ContactConstraintManager::GetBodyPairBucketHeadOffset(uint64 inBodyPairHash) const
+{
+	const ManifoldCache &read_cache = mInPlaceCacheActive ? mCache[mCacheWriteIdx] : mCache[mCacheWriteIdx ^ 1];
+	return read_cache.GetBodyPairBucketHeadOffset(inBodyPairHash);
+}
+
+inline const void *ContactConstraintManager::GetBodyPairNodePtr(uint32 inOffset) const
+{
+	const ManifoldCache &read_cache = mInPlaceCacheActive ? mCache[mCacheWriteIdx] : mCache[mCacheWriteIdx ^ 1];
+	return read_cache.GetBodyPairNodePtr(inOffset);
+}
+
+inline const void *ContactConstraintManager::FindBodyPairFromOffset(const BodyPair &inCanonicalKey, uint32 inOffset, const void *&outManifoldPtr) const
+{
+	outManifoldPtr = nullptr;
+	const ManifoldCache &read_cache = mInPlaceCacheActive ? mCache[mCacheWriteIdx] : mCache[mCacheWriteIdx ^ 1];
+	const BPKeyValue *kv = read_cache.FindBodyPairFromOffset(inCanonicalKey, inOffset);
+	if (kv != nullptr)
+	{
+		const CachedBodyPair &cbp = kv->GetValue();
+		if ((!mInPlaceCacheActive || cbp.mStepTag == (mInPlaceStepCounter - 1u))
+			&& cbp.mFirstCachedManifold != ManifoldMap::cInvalidHandle)
+			outManifoldPtr = read_cache.FromHandleUnchecked(cbp.mFirstCachedManifold);
+	}
+	return kv;
+}
 
 JPH_NAMESPACE_END

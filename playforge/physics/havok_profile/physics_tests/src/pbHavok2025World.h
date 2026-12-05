@@ -135,15 +135,22 @@ public:
 
 	const float* getWorldColor() const override;
 
+	void setBodyCollisionProfile(pbBody* pBody, unsigned int profile) override;
+	void setBodyStaticNoCollision(pbBody* pBody) override;
+	void queryBoxOverlap(const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies) const override;
+
 	hknpWorld* getHkWorld() const { return mpWorld; }
 	void ensureBroadPhaseUpdated() const;
+	uint32_t getSleepingBodyCount() const;
+	uint32_t applyExplosion(float cx, float cy, float cz, float radius, float strength, float upward);
+	uint32_t getWorkerThreadIds(int32_t* outTids, uint32_t maxTids) const;
 
 private:
 	struct WorkerThread;
 
 	hkRefPtr<hknpShape> buildShape(const pbShape* pPbShape);
 	hknpMaterialId getOrCreateMaterial(float friction, float restitution);
-	void runTaskGraph(struct hknpTaskGraph& taskGraph);
+	void runTaskGraph(struct hknpTaskGraph& taskGraph, int activeWorkers);
 
 	int mThreadCount;
 	std::string mName;
@@ -156,8 +163,10 @@ private:
 	std::vector<std::unique_ptr<WorkerThread>> mWorkers;
 
 	std::unordered_map<uint32_t, hknpMaterialId> mMaterialCache;
+	std::unordered_map<uint64_t, hkRefPtr<hknpShape>> mConvexShapeCache;
 	std::vector<hkRefPtr<hknpShape>> mOwnedShapes;
 	std::vector<pbHavok2025Body*> mKinematicBodies;
+	std::vector<hknpBodyId> mDynamicBodyIds;
 	std::vector<pbHavok2025ParticleSystem*> mParticleSystems;
 	std::vector<pbVector> mContactPoints;
 };

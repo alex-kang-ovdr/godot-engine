@@ -171,6 +171,14 @@ JPH::ShapeRefC JoltShape3D::with_user_data(const JPH::Shape *p_shape, uint64_t p
 JPH::ShapeRefC JoltShape3D::with_double_sided(const JPH::Shape *p_shape, bool p_back_face_collision) {
 	ERR_FAIL_NULL_V(p_shape, nullptr);
 
+	// PlayForge v7-18: Single-sided shapes (p_back_face_collision == false) already default to IgnoreBackFaces
+	// in Jolt MeshShape/HeightFieldShape collision & CCD. Returning p_shape unwrapped exposes raw MeshShape to
+	// Body::IsCachedMeshShape(), eliminates 2x CollisionDispatch hops, and raycast semantics are preserved in
+	// playforge_cast_ray_closest() (and JoltShapedObject3D::_try_build_compound_shape() for compound children).
+	if (!p_back_face_collision) {
+		return p_shape;
+	}
+
 	const JoltCustomDoubleSidedShapeSettings shape_settings(p_shape, p_back_face_collision);
 	const JPH::ShapeSettings::ShapeResult shape_result = shape_settings.Create();
 	ERR_FAIL_COND_V_MSG(shape_result.HasError(), nullptr, vformat("Failed to make shape double-sided. It returned the following error: '%s'.", to_godot(shape_result.GetError())));

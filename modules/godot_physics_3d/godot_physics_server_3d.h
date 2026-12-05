@@ -116,6 +116,13 @@ public:
 	virtual Vector<Vector3> space_get_contacts(RID p_space) const override;
 	virtual int space_get_contact_count(RID p_space) const override;
 
+	virtual void space_set_manual_step(RID p_space, bool p_enabled) override;
+	virtual bool space_is_manual_step(RID p_space) const override;
+	virtual Error space_step(RID p_space, real_t p_step, bool p_flush_queries = true, bool p_suppress_events = false) override;
+	virtual void space_flush_queries(RID p_space) override;
+	virtual int64_t space_get_step_count(RID p_space) const override;
+	virtual Dictionary space_get_capabilities(RID p_space) const override;
+
 	/* AREA API */
 
 	virtual RID area_create() override;

@@ -178,9 +178,96 @@ JPH::ObjectLayer JoltLayers::_allocate_object_layer(uint64_t p_collision) {
 	collisions_by_layer.resize(new_object_layer + 1);
 	collisions_by_layer[new_object_layer] = p_collision;
 
+	active_count_by_layer.resize(new_object_layer + 1);
+	active_count_by_layer[new_object_layer] = 0;
+
 	layers_by_collision[p_collision] = new_object_layer;
 
 	return new_object_layer;
+}
+
+void JoltLayers::_recompute_asymmetric_collision() {
+	asymmetric_collision = false;
+	const uint32_t count = collisions_by_layer.size();
+	for (uint32_t i = 0; i < count; ++i) {
+		if (active_count_by_layer[i] == 0) {
+			continue;
+		}
+		const uint64_t col1 = collisions_by_layer[i];
+		if (col1 == 0) {
+			continue;
+		}
+		uint32_t layer1 = 0;
+		uint32_t mask1 = 0;
+		decode_collision(col1, layer1, mask1);
+		for (uint32_t j = i + 1; j < count; ++j) {
+			if (active_count_by_layer[j] == 0) {
+				continue;
+			}
+			const uint64_t col2 = collisions_by_layer[j];
+			if (col2 == 0) {
+				continue;
+			}
+			uint32_t layer2 = 0;
+			uint32_t mask2 = 0;
+			decode_collision(col2, layer2, mask2);
+			if (((mask1 & layer2) != 0) != ((mask2 & layer1) != 0)) {
+				asymmetric_collision = true;
+				return;
+			}
+		}
+	}
+}
+
+void JoltLayers::add_object_layer_ref(JPH::ObjectLayer p_encoded_layer) {
+	JPH::BroadPhaseLayer broad_phase_layer = JoltBroadPhaseLayer::BODY_STATIC;
+	JPH::ObjectLayer object_layer = 0;
+	decode_layers(p_encoded_layer, broad_phase_layer, object_layer);
+
+	if (unlikely(object_layer >= active_count_by_layer.size())) {
+		return;
+	}
+
+	const uint32_t prev_count = active_count_by_layer[object_layer]++;
+	if (prev_count == 0 && !asymmetric_collision) {
+		const uint64_t col1 = collisions_by_layer[object_layer];
+		if (col1 != 0) {
+			uint32_t layer1 = 0;
+			uint32_t mask1 = 0;
+			decode_collision(col1, layer1, mask1);
+			const uint32_t count = collisions_by_layer.size();
+			for (uint32_t i = 0; i < count; ++i) {
+				if (i == object_layer || active_count_by_layer[i] == 0) {
+					continue;
+				}
+				const uint64_t col2 = collisions_by_layer[i];
+				if (col2 == 0) {
+					continue;
+				}
+				uint32_t layer2 = 0;
+				uint32_t mask2 = 0;
+				decode_collision(col2, layer2, mask2);
+				if (((mask1 & layer2) != 0) != ((mask2 & layer1) != 0)) {
+					asymmetric_collision = true;
+					break;
+				}
+			}
+		}
+	}
+}
+
+void JoltLayers::remove_object_layer_ref(JPH::ObjectLayer p_encoded_layer) {
+	JPH::BroadPhaseLayer broad_phase_layer = JoltBroadPhaseLayer::BODY_STATIC;
+	JPH::ObjectLayer object_layer = 0;
+	decode_layers(p_encoded_layer, broad_phase_layer, object_layer);
+
+	if (unlikely(object_layer >= active_count_by_layer.size() || active_count_by_layer[object_layer] == 0)) {
+		return;
+	}
+
+	if (--active_count_by_layer[object_layer] == 0 && asymmetric_collision) {
+		_recompute_asymmetric_collision();
+	}
 }
 
 JoltLayers::JoltLayers() {

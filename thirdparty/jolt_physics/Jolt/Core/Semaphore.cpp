@@ -19,9 +19,83 @@
 	#include <windows.h>
 #endif
 	JPH_SUPPRESS_WARNING_POP
+	#include <cstdlib>
+#elif defined(JPH_USE_PTHREADS)
+	#include <cerrno>
+	#include <cstdlib>
 #endif
 
 JPH_NAMESPACE_BEGIN
+
+#ifdef JPH_PLATFORM_WINDOWS
+namespace
+{
+	JPH_INLINE uint64 ReadWindowsPerfCounter()
+	{
+		LARGE_INTEGER li;
+		QueryPerformanceCounter(&li);
+		return static_cast<uint64>(li.QuadPart);
+	}
+
+	static uint64 GetWindowsSemaphoreSpinTicks()
+	{
+		static const uint64 sSpinTicks = []() -> uint64 {
+			int spin_us = 50; // Default 50 us hybrid short-spin bridges intra-step Jolt barriers without Windows WaitForSingleObject scheduler stalls
+			char buf[32] = {};
+			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_SPIN_US", buf, static_cast<DWORD>(sizeof(buf))) > 0)
+			{
+				spin_us = std::atoi(buf);
+				if (spin_us < 0)
+					spin_us = 0;
+				else if (spin_us > 2000)
+					spin_us = 2000;
+			}
+			if (spin_us == 0)
+				return 0;
+			LARGE_INTEGER freq;
+			if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0)
+				return 0;
+			return (static_cast<uint64>(freq.QuadPart) * static_cast<uint64>(spin_us)) / 1000000ULL;
+		}();
+		return sSpinTicks;
+	}
+}
+#endif
+
+#if defined(JPH_PLATFORM_ANDROID) && defined(__aarch64__) && defined(JPH_USE_PTHREADS)
+namespace
+{
+	JPH_INLINE uint64 ReadArm64Counter()
+	{
+		uint64 val;
+		__asm__ __volatile__("mrs %0, cntvct_el0" : "=r"(val));
+		return val;
+	}
+
+	static uint64 GetAndroidSemaphoreSpinTicks()
+	{
+		static const uint64 sSpinTicks = []() -> uint64 {
+			int spin_us = 80; // Default 80 us hybrid short-spin bridges consecutive intra-step Jolt barriers without kernel sleep / big.LITTLE migration
+			if (const char *env = std::getenv("PLAYFORGE_JOLT_SPIN_US"))
+			{
+				spin_us = std::atoi(env);
+				if (spin_us < 0)
+					spin_us = 0;
+				else if (spin_us > 2000)
+					spin_us = 2000;
+			}
+			if (spin_us == 0)
+				return 0;
+			uint64 freq = 0;
+			__asm__ __volatile__("mrs %0, cntfrq_el0" : "=r"(freq));
+			if (freq == 0)
+				return 0;
+			return (freq * static_cast<uint64>(spin_us)) / 1000000ULL;
+		}();
+		return sSpinTicks;
+	}
+}
+#endif
 
 Semaphore::Semaphore()
 {
@@ -104,6 +178,70 @@ void Semaphore::Acquire(uint inNumber)
 {
 	JPH_ASSERT(inNumber > 0);
 
+#ifdef JPH_PLATFORM_WINDOWS
+	// PlayForge: Windows user-space hybrid short-spin before falling into WaitForSingleObject().
+	// Only consumes positive tokens (mCount >= inNumber) that never triggered ReleaseSemaphore(), preserving exact Benaphore invariant.
+	{
+		int cur = mCount.load(std::memory_order_relaxed);
+		if (cur >= (int)inNumber && mCount.compare_exchange_weak(cur, cur - (int)inNumber, std::memory_order_acquire, std::memory_order_relaxed))
+			return;
+
+		const uint64 spin_ticks = GetWindowsSemaphoreSpinTicks();
+		if (spin_ticks > 0)
+		{
+			const uint64 start = ReadWindowsPerfCounter();
+			do
+			{
+				for (int k = 0; k < 16; ++k)
+				{
+					cur = mCount.load(std::memory_order_relaxed);
+					if (cur >= (int)inNumber)
+					{
+						if (mCount.compare_exchange_weak(cur, cur - (int)inNumber, std::memory_order_acquire, std::memory_order_relaxed))
+							return;
+					}
+					else
+					{
+						YieldProcessor();
+					}
+				}
+			} while ((ReadWindowsPerfCounter() - start) < spin_ticks);
+		}
+	}
+#endif
+
+#if defined(JPH_PLATFORM_ANDROID) && defined(__aarch64__) && defined(JPH_USE_PTHREADS)
+	// PlayForge P0-1: ARM64 user-space hybrid short-spin before falling into kernel sem_wait().
+	// Only consumes positive tokens (mCount >= inNumber) that never triggered sem_post(), preserving exact Benaphore invariant.
+	{
+		int cur = mCount.load(std::memory_order_relaxed);
+		if (cur >= (int)inNumber && mCount.compare_exchange_weak(cur, cur - (int)inNumber, std::memory_order_acquire, std::memory_order_relaxed))
+			return;
+
+		const uint64 spin_ticks = GetAndroidSemaphoreSpinTicks();
+		if (spin_ticks > 0)
+		{
+			const uint64 start = ReadArm64Counter();
+			do
+			{
+				for (int k = 0; k < 16; ++k)
+				{
+					cur = mCount.load(std::memory_order_relaxed);
+					if (cur >= (int)inNumber)
+					{
+						if (mCount.compare_exchange_weak(cur, cur - (int)inNumber, std::memory_order_acquire, std::memory_order_relaxed))
+							return;
+					}
+					else
+					{
+						__asm__ __volatile__("yield" ::: "memory");
+					}
+				}
+			} while ((ReadArm64Counter() - start) < spin_ticks);
+		}
+	}
+#endif
+
 #if defined(JPH_PLATFORM_WINDOWS) || defined(JPH_USE_PTHREADS) || defined(JPH_USE_GRAND_CENTRAL_DISPATCH) || defined(JPH_PLATFORM_BLUE)
 	int old_value = mCount.fetch_sub(inNumber, std::memory_order_acquire);
 	int new_value = old_value - (int)inNumber;
@@ -115,7 +253,11 @@ void Semaphore::Acquire(uint inNumber)
 			WaitForSingleObject(mSemaphore, INFINITE);
 	#elif defined(JPH_USE_PTHREADS)
 		for (int i = 0; i < num_to_acquire; ++i)
-			sem_wait(&mSemaphore);
+		{
+			while (sem_wait(&mSemaphore) == -1 && errno == EINTR)
+			{
+			}
+		}
 	#elif defined(JPH_USE_GRAND_CENTRAL_DISPATCH)
 		for (int i = 0; i < num_to_acquire; ++i)
 			dispatch_semaphore_wait(mSemaphore, DISPATCH_TIME_FOREVER);

@@ -30,11 +30,23 @@
 
 #include "jolt_group_filter.h"
 
+#include "jolt_body_3d.h"
 #include "jolt_object_3d.h"
 
 bool JoltGroupFilter::CanCollide(const JPH::CollisionGroup &p_group1, const JPH::CollisionGroup &p_group2) const {
 	const JoltObject3D *object1 = decode_object(p_group1.GetGroupID(), p_group1.GetSubGroupID());
 	const JoltObject3D *object2 = decode_object(p_group2.GetGroupID(), p_group2.GetSubGroupID());
+	if (likely(object1->is_body() && object2->is_body())) {
+		const JoltBody3D *body1 = static_cast<const JoltBody3D *>(object1);
+		const JoltBody3D *body2 = static_cast<const JoltBody3D *>(object2);
+		if (unlikely(!body1->can_collide_with(*body2) && !body2->can_collide_with(*body1))) {
+			return false;
+		}
+		if (body1->get_collision_exception_count() <= body2->get_collision_exception_count()) {
+			return !body1->has_collision_exception(body2->get_rid()) && !body2->has_collision_exception(body1->get_rid());
+		}
+		return !body2->has_collision_exception(body1->get_rid()) && !body1->has_collision_exception(body2->get_rid());
+	}
 	return object1->can_interact_with(*object2);
 }
 

@@ -169,6 +169,16 @@ public:
 	virtual PackedVector3Array space_get_contacts(RID p_space) const override;
 	virtual int space_get_contact_count(RID p_space) const override;
 
+	virtual void space_set_manual_step(RID p_space, bool p_enabled) override;
+	virtual bool space_is_manual_step(RID p_space) const override;
+	virtual Error space_step(RID p_space, real_t p_step, bool p_flush_queries = true, bool p_suppress_events = false) override;
+	virtual void space_flush_queries(RID p_space) override;
+	virtual int64_t space_get_step_count(RID p_space) const override;
+	virtual Dictionary space_get_capabilities(RID p_space) const override;
+	virtual Dictionary space_capture_snapshot(RID p_space, int64_t p_tick = -1) const override;
+	virtual Error space_restore_snapshot(RID p_space, const Dictionary &p_snapshot) override;
+	virtual int64_t space_compute_state_hash(RID p_space, real_t p_quantize = 0.0) const override;
+
 	virtual RID area_create() override;
 
 	virtual void area_set_space(RID p_area, RID p_space) override;
@@ -436,6 +446,10 @@ public:
 	virtual int get_process_info(PhysicsServer3D::ProcessInfo p_process_info) override;
 
 	virtual int64_t batch_fill_multimesh_buffer(const int64_t *p_body_rids, const float *p_custom_r, int64_t p_count, float *r_dst) const override;
+	virtual int64_t batch_fill_multimesh_buffer_scaled(const int64_t *p_body_rids, const Vector3 *p_scales, const float *p_colors_rgba, int64_t p_count, float *r_dst) const override;
+	int64_t batch_fill_multimesh_buffer_dirty(const int64_t *p_body_rids, const float *p_custom_r, int64_t p_count, float *r_dst, uint8_t *io_was_active, bool p_full_init, bool *r_any_still_active) const;
+	int64_t create_bodies_batch(RID p_space, RID p_shape, const Vector3 *p_positions, int64_t p_count, float p_mass, float p_friction, float p_bounce, bool p_can_sleep, uint32_t p_layer, uint32_t p_mask, int64_t *r_out_rids);
+	int64_t apply_radial_velocity_batch(const int64_t *p_body_rids, int64_t p_count, const Vector3 &p_center, float p_radius, float p_speed, bool p_wake_all);
 
 	bool is_on_separate_thread() const { return on_separate_thread; }
 	bool is_active() const { return active; }

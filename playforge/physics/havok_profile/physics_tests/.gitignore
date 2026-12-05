@@ -8,5 +8,18 @@ bin/
 *.pdb
 *.ilk
 *.exp
+!prebuilt/
+!prebuilt/*.exe
+!prebuilt/*.dll
 results/*/console.log
 results/*/raw_frames.csv
+
+# Android native CMake/APK build outputs
+android/build_cmake/
+android/build_apk/
+android/dist/
+android/.gradle/
+android/app/build/
+android/local.properties
+*.apk
+*.keystore

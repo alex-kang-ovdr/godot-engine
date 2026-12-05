@@ -33,6 +33,8 @@
 #include "jolt_physics_direct_body_state_3d.h"
 #include "jolt_shaped_object_3d.h"
 
+#include "core/templates/hash_set.h"
+
 class JoltArea3D;
 class JoltJoint3D;
 class JoltSoftBody3D;
@@ -55,12 +57,28 @@ public:
 		int collider_shape_index = 0;
 	};
 
+	struct SnapshotExtraState {
+		uint32_t jolt_body_id = 0;
+		uint32_t flags = 0; // bit0=sleep_allowed, bit1=custom_integrator
+		float kinematic_basis[9] = {};
+		float kinematic_origin[3] = {};
+		float constant_force[3] = {};
+		float constant_torque[3] = {};
+		float total_gravity[3] = {};
+		float linear_surface_velocity[3] = {};
+		float angular_surface_velocity[3] = {};
+		float total_linear_damp = 0.0f;
+		float total_angular_damp = 0.0f;
+	};
+
 private:
 	friend class JoltBodyActivationListener3D;
 
 	SelfList<JoltBody3D> call_queries_element;
+	SelfList<JoltBody3D> special_pre_step_element;
 
 	LocalVector<RID> exceptions;
+	HashSet<RID> exception_set;
 	LocalVector<Contact> contacts;
 	LocalVector<JoltArea3D *> areas;
 	LocalVector<JoltJoint3D *> joints;
@@ -105,6 +123,11 @@ private:
 	bool custom_center_of_mass = false;
 	bool custom_integrator = false;
 	bool has_point_gravity = false;
+	bool tracked_contact_reporter = false;
+	bool tracked_surface_velocity = false;
+	bool tracked_custom_pre_step_env = false;
+
+	void _sync_space_fast_path_flags(bool p_leaving_space = false);
 
 	virtual JPH::BroadPhaseLayer _get_broad_phase_layer() const override;
 	virtual JPH::ObjectLayer _get_object_layer() const override;
@@ -166,12 +189,16 @@ public:
 	void set_param(PhysicsServer3D::BodyParameter p_param, const Variant &p_value);
 
 	bool has_state_sync_callback() const { return state_sync_callback.is_valid(); }
-	void set_state_sync_callback(const Callable &p_callback) { state_sync_callback = p_callback; }
+	void set_state_sync_callback(const Callable &p_callback) {
+		state_sync_callback = p_callback;
+		_sync_space_fast_path_flags();
+	}
 
 	bool has_custom_integration_callback() const { return custom_integration_callback.is_valid(); }
 	void set_custom_integration_callback(const Callable &p_callback, const Variant &p_userdata) {
 		custom_integration_callback = p_callback;
 		custom_integration_userdata = p_userdata;
+		_sync_space_fast_path_flags();
 	}
 
 	bool has_custom_integrator() const { return custom_integrator; }
@@ -237,7 +264,23 @@ public:
 
 	void add_collision_exception(const RID &p_excepted_body);
 	void remove_collision_exception(const RID &p_excepted_body);
-	bool has_collision_exception(const RID &p_excepted_body) const;
+	_FORCE_INLINE_ bool has_collision_exception(const RID &p_excepted_body) const {
+		const uint32_t count = exceptions.size();
+		if (likely(count == 0)) {
+			return false;
+		}
+		if (unlikely(!exception_set.is_empty())) {
+			return exception_set.has(p_excepted_body);
+		}
+		const RID *ptr = exceptions.ptr();
+		for (uint32_t i = 0; i < count; ++i) {
+			if (ptr[i] == p_excepted_body) {
+				return true;
+			}
+		}
+		return false;
+	}
+	_FORCE_INLINE_ uint32_t get_collision_exception_count() const { return exceptions.size(); }
 
 	const LocalVector<RID> &get_collision_exceptions() const { return exceptions; }
 
@@ -251,6 +294,7 @@ public:
 	void call_queries();
 
 	virtual void pre_step(float p_step) override;
+	void pre_step_fast(float p_step);
 
 	JoltPhysicsDirectBodyState3D *get_direct_state();
 
@@ -309,4 +353,7 @@ public:
 	virtual bool can_interact_with(const JoltBody3D &p_other) const override;
 	virtual bool can_interact_with(const JoltSoftBody3D &p_other) const override;
 	virtual bool can_interact_with(const JoltArea3D &p_other) const override;
+
+	void write_snapshot_extra(SnapshotExtraState &r_out) const;
+	void restore_snapshot_extra(const SnapshotExtraState &p_in);
 };

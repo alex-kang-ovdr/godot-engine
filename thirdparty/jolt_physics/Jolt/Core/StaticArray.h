@@ -110,6 +110,14 @@ public:
 		mSize = inNewSize;
 	}
 
+	/// PlayForge v7-2: Set size directly when caller immediately overwrites every element (trivially destructible types only)
+	inline void			resize_uninitialized(size_type inNewSize)
+	{
+		static_assert(std::is_trivially_destructible<T>::value, "resize_uninitialized requires trivially destructible T");
+		JPH_ASSERT(inNewSize <= N);
+		mSize = inNewSize;
+	}
+
 	using const_iterator = const T *;
 
 	/// Iterators

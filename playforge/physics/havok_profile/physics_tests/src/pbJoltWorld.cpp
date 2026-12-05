@@ -11,6 +11,8 @@
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuery.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -26,6 +28,7 @@
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #endif
 
+#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -34,6 +37,7 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -47,9 +51,17 @@ namespace
 {
 static std::once_flag gJoltInitOnce;
 static int gJoltAllowSleep = 0;
+static int gJoltVelSteps = 10;
+static int gJoltPosSteps = 2;
+static bool gJoltSolverExplicit = false;
 static int gJoltStage4Flags = 31;
 static int gJoltStage5Flags = 63;
 static int gJoltStage6Flags = 63;
+static int gJoltStage7Flags = 31;
+static int gJoltStage8Flags = 1023;
+static int gJoltStage9Flags = 511;
+static int gJoltStage10Flags = 63;
+static int gJoltStage11Flags = 15;
 static bool gJoltStageExplicit = false;
 #ifdef PB_JOLT_FORGE
 struct JoltProfAccum
@@ -57,6 +69,8 @@ struct JoltProfAccum
 	uint64_t ticks = 0;
 	double total_ms = 0.0, find_ms = 0.0, fin_ms = 0.0, vel_ms = 0.0, int_ms = 0.0, pos_ms = 0.0, rest_ms = 0.0;
 	uint64_t sum_active = 0, sum_contacts = 0, sum_islands = 0, max_isl_peak = 0, max_contacts_peak = 0;
+	double find_bp_ms = 0.0, find_cache_ms = 0.0, find_direct_ms = 0.0, find_generic_ms = 0.0, find_setup_ms = 0.0;
+	uint64_t sum_bp_pairs = 0, sum_cache_hits = 0, sum_cache_misses = 0, sum_direct_calls = 0, sum_direct_hits = 0, sum_generic_calls = 0, sum_contacts_added = 0;
 };
 static thread_local JoltProfAccum gProfAccum;
 #endif
@@ -160,6 +174,12 @@ struct pbJoltWorld::ConstrainedPairGroupFilter : public JPH::GroupFilter
 
 	bool CanCollide(const JPH::CollisionGroup& inGroup1, const JPH::CollisionGroup& inGroup2) const override
 	{
+		const uint32_t p1 = inGroup1.GetSubGroupID();
+		const uint32_t p2 = inGroup2.GetSubGroupID();
+		if (p1 == pbWorld::PB_PROFILE_NO_COLLISION || p2 == pbWorld::PB_PROFILE_NO_COLLISION)
+			return false;
+		if (p1 != pbWorld::PB_PROFILE_DEFAULT && p2 != pbWorld::PB_PROFILE_DEFAULT && p1 != p2)
+			return false;
 		if (mDisabledPairs.empty())
 			return true;
 		const uint32_t g1 = inGroup1.GetGroupID();
@@ -511,11 +531,91 @@ void pbJoltParticleSystem::update(float dt, pbJoltWorld* pWorld)
 	}
 }
 
+// PlayForge v7-3: Demand-grown reusable TempAllocator (starts at 2 MB so small/medium scenes beat Havok RAM,
+// grows once between steps when heavy scenes exceed capacity — zero per-frame VirtualAlloc/page-fault overhead!)
+class PlayForgeGrowableTempAllocator final : public JPH::TempAllocator
+{
+public:
+	explicit PlayForgeGrowableTempAllocator(JPH::uint inInitialSize)
+		: mCapacity(inInitialSize)
+		, mPeakNeeded(inInitialSize)
+	{
+		mBase = static_cast<JPH::uint8*>(JPH::AlignedAllocate(mCapacity, 64));
+	}
+
+	~PlayForgeGrowableTempAllocator() override
+	{
+		JPH::AlignedFree(mBase);
+	}
+
+	void* Allocate(JPH::uint inSize) override
+	{
+		if (inSize == 0)
+			return nullptr;
+		const JPH::uint aligned = (inSize + 15u) & ~15u;
+		const JPH::uint new_top = mTop + aligned;
+		if (new_top <= mCapacity)
+		{
+			void* ptr = mBase + mTop;
+			mTop = new_top;
+			if (mOverflowBytes > 0 && mTop + mOverflowBytes > mPeakNeeded)
+				mPeakNeeded = mTop + mOverflowBytes;
+			return ptr;
+		}
+		mOverflowBytes += aligned;
+		if (mTop + mOverflowBytes > mPeakNeeded)
+			mPeakNeeded = mTop + mOverflowBytes;
+		return mFallback.Allocate(inSize);
+	}
+
+	void Free(void* inAddress, JPH::uint inSize) override
+	{
+		if (inAddress == nullptr)
+			return;
+		const JPH::uint aligned = (inSize + 15u) & ~15u;
+		const auto* p = static_cast<const JPH::uint8*>(inAddress);
+		if (p >= mBase && p < mBase + mCapacity)
+		{
+			mTop -= aligned;
+		}
+		else
+		{
+			mFallback.Free(inAddress, inSize);
+			if (mOverflowBytes >= aligned)
+				mOverflowBytes -= aligned;
+			else
+				mOverflowBytes = 0;
+		}
+		if (mTop == 0 && mOverflowBytes == 0 && mPeakNeeded > mCapacity)
+		{
+			const JPH::uint target = mPeakNeeded + (mPeakNeeded >> 2);
+			const JPH::uint new_cap = (target + (1024u * 1024u - 1u)) & ~(1024u * 1024u - 1u);
+			JPH::AlignedFree(mBase);
+			mCapacity = new_cap;
+			mBase = static_cast<JPH::uint8*>(JPH::AlignedAllocate(mCapacity, 64));
+		}
+	}
+
+private:
+	JPH::uint8* mBase = nullptr;
+	JPH::uint mCapacity = 0;
+	JPH::uint mTop = 0;
+	JPH::uint mOverflowBytes = 0;
+	JPH::uint mPeakNeeded = 0;
+	JPH::TempAllocatorMalloc mFallback;
+};
+
 // ---------------------------------------------------------------------------
 // pbJoltWorld
 // ---------------------------------------------------------------------------
+#ifdef __ANDROID__
+static constexpr int kPbJoltMaxThreads = 4;
+#else
+static constexpr int kPbJoltMaxThreads = 32;
+#endif
+
 pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* colorRgba)
-	: mThreadCount(std::max(1, threadCount))
+	: mThreadCount(std::max(1, std::min(kPbJoltMaxThreads, threadCount)))
 	, mNextGroupId(1)
 	, mBroadPhaseDirty(false)
 	, mShowContacts(false)
@@ -527,9 +627,15 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 		int flags = gJoltStage4Flags;
 		int stage5 = gJoltStage5Flags;
 		int stage6 = gJoltStage6Flags;
+		int stage7 = gJoltStage7Flags;
+		int stage8 = gJoltStage8Flags;
+		int stage9 = gJoltStage9Flags;
+		int stage10 = gJoltStage10Flags;
+		int stage11 = gJoltStage11Flags;
 		char envBuf[32] = {};
 		if (!gJoltStageExplicit)
 		{
+#ifdef _WIN32
 			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE4", envBuf, sizeof(envBuf)) > 0)
 			{
 				flags = std::atoi(envBuf);
@@ -542,16 +648,61 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 			{
 				stage6 = std::atoi(envBuf);
 			}
+#else
+			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE4")) flags = std::atoi(v);
+			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE5")) stage5 = std::atoi(v);
+			if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE6")) stage6 = std::atoi(v);
+#endif
 		}
+#ifdef _WIN32
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE7", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage7 = std::atoi(envBuf);
+		}
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE8", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage8 = std::atoi(envBuf);
+		}
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE9", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage9 = std::atoi(envBuf);
+		}
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE10", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage10 = std::atoi(envBuf);
+		}
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_STAGE11", envBuf, sizeof(envBuf)) > 0)
+		{
+			stage11 = std::atoi(envBuf);
+		}
+#else
+		(void)envBuf;
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE7")) stage7 = std::atoi(v);
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE8")) stage8 = std::atoi(v);
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE9")) stage9 = std::atoi(v);
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE10")) stage10 = std::atoi(v);
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_STAGE11")) stage11 = std::atoi(v);
+#endif
 		JPH::g_playforge_stage4_flags.store(flags, std::memory_order_relaxed);
 		JPH::g_playforge_stage5_flags.store(stage5, std::memory_order_relaxed);
 		JPH::g_playforge_stage6_flags.store(stage6, std::memory_order_relaxed);
+		JPH::g_playforge_stage7_flags.store(stage7, std::memory_order_relaxed);
+		JPH::g_playforge_stage8_flags.store(stage8, std::memory_order_relaxed);
+		JPH::g_playforge_stage9_flags.store(stage9, std::memory_order_relaxed);
+		JPH::g_playforge_stage10_flags.store(stage10, std::memory_order_relaxed);
+		JPH::g_playforge_stage11_flags.store(stage11, std::memory_order_relaxed);
 		int prof = 0;
+#ifdef _WIN32
 		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_PROFILE", envBuf, sizeof(envBuf)) > 0)
 		{
 			prof = std::atoi(envBuf);
 		}
+#else
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_PROFILE")) prof = std::atoi(v);
+#endif
 		JPH::g_playforge_jolt_profile.store(prof != 0, std::memory_order_relaxed);
+		JPH::g_playforge_narrow_stats_enabled.store(prof != 0, std::memory_order_relaxed);
+		JPH::g_playforge_gsk_stats.Reset();
 		gProfAccum = {};
 		JPH::g_playforge_gsk_mode.store(2, std::memory_order_relaxed);
 		// pbJoltWorld uses stock sDefaultSimCollideBodyVsBody and ContactRecorder does not override OnContactValidate
@@ -586,7 +737,8 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 #endif
 	}
 
-	mTempAllocator = std::make_unique<JPH::TempAllocatorImplWithMallocFallback>(96 * 1024 * 1024);
+	// PlayForge v7-3: Demand-grown 2 MB initial TempAllocator (grows once between steps on heavy scenes, zero per-frame page-faults)
+	mTempAllocator = std::make_unique<PlayForgeGrowableTempAllocator>(2 * 1024 * 1024);
 	if (mThreadCount <= 1)
 	{
 		mJobSystem = std::make_unique<JPH::JobSystemSingleThreaded>(JPH::cMaxPhysicsJobs);
@@ -604,22 +756,43 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 	mPhysicsSystem = std::make_unique<JPH::PhysicsSystem>();
 	constexpr JPH::uint cMaxBodies = 16384;
 	constexpr JPH::uint cNumBodyMutexes = 0;
-	constexpr JPH::uint cMaxBodyPairs = 65536;
-	constexpr JPH::uint cMaxContactConstraints = 65536;
+	constexpr JPH::uint cMaxBodyPairs = 32768;
+	constexpr JPH::uint cMaxContactConstraints = 20480;
 	mPhysicsSystem->Init(cMaxBodies, cNumBodyMutexes, cMaxBodyPairs, cMaxContactConstraints,
 		*mBpLayerInterface, *mObjVsBpFilter, *mObjPairFilter);
 
 	JPH::PhysicsSettings settings = mPhysicsSystem->GetPhysicsSettings();
 	settings.mAllowSleeping = (gJoltAllowSleep != 0);
+	int velSteps = gJoltVelSteps;
+	int posSteps = gJoltPosSteps;
+	if (!gJoltSolverExplicit)
+	{
+#ifdef _WIN32
+		char sbuf[32] = {};
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_VEL_STEPS", sbuf, sizeof(sbuf)) > 0) velSteps = std::atoi(sbuf);
+		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_POS_STEPS", sbuf, sizeof(sbuf)) > 0) posSteps = std::atoi(sbuf);
+#else
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_VEL_STEPS")) velSteps = std::atoi(v);
+		if (const char* v = std::getenv("PLAYFORGE_JOLT_POS_STEPS")) posSteps = std::atoi(v);
+#endif
+	}
+	settings.mNumVelocitySteps = static_cast<JPH::uint>(std::max(1, std::min(32, velSteps)));
+	settings.mNumPositionSteps = static_cast<JPH::uint>(std::max(1, std::min(16, posSteps)));
 	mPhysicsSystem->SetPhysicsSettings(settings);
 
 	mPhysicsSystem->SetGravity(JPH::Vec3(0.0f, -10.0f, 0.0f));
+#ifdef PB_JOLT_FORGE
+	// Built-in inlined min() friction/restitution combiner (zero indirect function-pointer call per contact)
+	mPhysicsSystem->SetCombineFrictionMin();
+	mPhysicsSystem->SetCombineRestitutionMin();
+#else
 	mPhysicsSystem->SetCombineFriction([](const JPH::Body& b1, const JPH::SubShapeID&, const JPH::Body& b2, const JPH::SubShapeID&) {
 		return std::min(b1.GetFriction(), b2.GetFriction());
 	});
 	mPhysicsSystem->SetCombineRestitution([](const JPH::Body& b1, const JPH::SubShapeID&, const JPH::Body& b2, const JPH::SubShapeID&) {
 		return std::min(b1.GetRestitution(), b2.GetRestitution());
 	});
+#endif
 }
 
 pbJoltWorld::~pbJoltWorld(void)
@@ -644,6 +817,29 @@ pbJoltWorld::~pbJoltWorld(void)
 			static_cast<unsigned long long>(gProfAccum.max_contacts_peak),
 			gProfAccum.sum_islands * inv,
 			static_cast<unsigned long long>(gProfAccum.max_isl_peak));
+		const double bp_tot = gProfAccum.find_bp_ms * inv;
+		const double ca_tot = gProfAccum.find_cache_ms * inv;
+		const double di_tot = gProfAccum.find_direct_ms * inv;
+		const double ge_tot = gProfAccum.find_generic_ms * inv;
+		const double su_tot = gProfAccum.find_setup_ms * inv;
+		std::fprintf(stderr,
+			"[JOLT_FIND_AVG %s] thread_ms [bp=%.3f cache=%.3f direct_incl_setup=%.3f generic_incl_setup=%.3f setup=%.3f] pairs=%.0f cache_hit=%.0f(%.1f%%) dir=%.0f(hit=%.0f) gen=%.0f add=%.0f\n",
+			mName.c_str(),
+			bp_tot, ca_tot, di_tot, ge_tot, su_tot,
+			gProfAccum.sum_bp_pairs * inv,
+			gProfAccum.sum_cache_hits * inv,
+			100.0 * static_cast<double>(gProfAccum.sum_cache_hits) / std::max<double>(1.0, static_cast<double>(gProfAccum.sum_bp_pairs)),
+			gProfAccum.sum_direct_calls * inv,
+			gProfAccum.sum_direct_hits * inv,
+			gProfAccum.sum_generic_calls * inv,
+			gProfAccum.sum_contacts_added * inv);
+		std::fprintf(stderr,
+			"[JOLT_GSK_AVG %s] early_sep=%.0f gjk=%.0f epa=%.0f warm=%.0f\n",
+			mName.c_str(),
+			JPH::g_playforge_gsk_stats.gsk_early_sep.load(std::memory_order_relaxed) * inv,
+			JPH::g_playforge_gsk_stats.gjk_calls.load(std::memory_order_relaxed) * inv,
+			JPH::g_playforge_gsk_stats.epa_calls.load(std::memory_order_relaxed) * inv,
+			JPH::g_playforge_gsk_stats.gsk_warm_hits.load(std::memory_order_relaxed) * inv);
 		std::fflush(stderr);
 	}
 #endif
@@ -671,10 +867,12 @@ pbJoltWorld::~pbJoltWorld(void)
 	for (auto* ps : mParticleSystems)
 		delete ps;
 	mParticleSystems.clear();
+	mConvexShapeCache.clear();
 
 	mPhysicsSystem.reset();
 	mContactRecorder.reset();
 	mGroupFilter = nullptr;
+	mMedJobSystem.reset();
 	mJobSystem.reset();
 	mTempAllocator.reset();
 }
@@ -691,12 +889,14 @@ const char* pbJoltWorld::getName(void) const
 
 int pbJoltWorld::getMemory(void) const
 {
+#ifdef _WIN32
 	PROCESS_MEMORY_COUNTERS_EX pmc{};
 	if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc)))
 	{
 		const SIZE_T bytes = pmc.PrivateUsage;
 		return (bytes > static_cast<SIZE_T>(INT_MAX)) ? INT_MAX : static_cast<int>(bytes);
 	}
+#endif
 	return 0;
 }
 
@@ -762,16 +962,35 @@ JPH::RefConst<JPH::Shape> pbJoltWorld::buildShape(const pbShape* pPbShape)
 
 		if (pts.size() >= 4)
 		{
+			uint64_t vh = 14695981039346656037ull;
+			const uint8_t* vb = reinterpret_cast<const uint8_t*>(verts.data());
+			const size_t vlen = verts.size() * sizeof(pbVector);
+			for (size_t i = 0; i < vlen; ++i)
+			{
+				vh ^= static_cast<uint64_t>(vb[i]);
+				vh *= 1099511628211ull;
+			}
+			vh ^= static_cast<uint64_t>(verts.size()) * 2654435761ull;
+			auto cit = mConvexShapeCache.find(vh);
+			if (cit != mConvexShapeCache.end() && cit->second)
+				return cit->second;
+
 			JPH::ConvexHullShapeSettings settings(pts.data(), static_cast<int>(pts.size()), cr);
 			JPH::ShapeSettings::ShapeResult res = settings.Create();
 			if (res.IsValid())
+			{
+				mConvexShapeCache[vh] = res.Get();
 				return res.Get();
+			}
 
 			JPH::ConvexHullShapeSettings settings0(pts.data(), static_cast<int>(pts.size()), 0.0f);
 			settings0.mHullTolerance = 1e-4f;
 			res = settings0.Create();
 			if (res.IsValid())
+			{
+				mConvexShapeCache[vh] = res.Get();
 				return res.Get();
+			}
 		}
 
 		// Degenerate hull fallback (e.g., coplanar random 8-point set)
@@ -876,7 +1095,13 @@ pbBody* pbJoltWorld::createBody(const pbBodyDesc& desc)
 	bcs.mAllowSleeping = (gJoltAllowSleep != 0);
 
 	const uint32_t groupId = mNextGroupId++;
+#ifdef PB_JOLT_FORGE
+	// PlayForge v6: Lazy GroupFilter attachment — only attach ConstrainedPairGroupFilter when a body actually has a joint or custom collision profile
+	// (eliminates 10,000+ virtual CanCollide() calls/frame on default unjointed scenes while keeping 100% identical filtering!).
+	bcs.mCollisionGroup = JPH::CollisionGroup(nullptr, groupId, 0);
+#else
 	bcs.mCollisionGroup = JPH::CollisionGroup(mGroupFilter, groupId, 0);
+#endif
 
 	if (!isStatic)
 	{
@@ -920,6 +1145,10 @@ pbBody* pbJoltWorld::createBody(const pbBodyDesc& desc)
 		pJoltBody->mKinematicAngVel = desc.mAngularVelocity;
 		mKinematicBodies.push_back(pJoltBody);
 	}
+	else if (!isStatic)
+	{
+		mDynamicBodyIds.push_back(body->GetID());
+	}
 
 	bi.AddBody(body->GetID(), isStatic ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
 	mBodyMap[body->GetID().GetIndexAndSequenceNumber()] = pJoltBody;
@@ -936,6 +1165,13 @@ void pbJoltWorld::destroyBody(pbBody* pBody)
 	auto itKin = std::find(mKinematicBodies.begin(), mKinematicBodies.end(), jb);
 	if (itKin != mKinematicBodies.end())
 		mKinematicBodies.erase(itKin);
+
+	auto itDyn = std::find(mDynamicBodyIds.begin(), mDynamicBodyIds.end(), id);
+	if (itDyn != mDynamicBodyIds.end())
+	{
+		*itDyn = mDynamicBodyIds.back();
+		mDynamicBodyIds.pop_back();
+	}
 
 	for (auto it = mConstraints.begin(); it != mConstraints.end(); )
 	{
@@ -969,6 +1205,10 @@ void pbJoltWorld::addSphericalJoint(pbSphericalJointDesc& desc)
 	JPH::BodyLockWrite lock2(mPhysicsSystem->GetBodyLockInterfaceNoLock(), b2->getBodyId());
 	if (!lock1.Succeeded() || !lock2.Succeeded())
 		return;
+#ifdef PB_JOLT_FORGE
+	{ JPH::CollisionGroup g1 = lock1.GetBody().GetCollisionGroup(); g1.SetGroupFilter(mGroupFilter); lock1.GetBody().SetCollisionGroup(g1); }
+	{ JPH::CollisionGroup g2 = lock2.GetBody().GetCollisionGroup(); g2.SetGroupFilter(mGroupFilter); lock2.GetBody().SetCollisionGroup(g2); }
+#endif
 
 	JPH::PointConstraintSettings settings;
 	settings.mSpace = JPH::EConstraintSpace::WorldSpace;
@@ -989,6 +1229,10 @@ void pbJoltWorld::addPrismaticJoint(pbPrismaticJointDesc& desc)
 	JPH::BodyLockWrite lock2(mPhysicsSystem->GetBodyLockInterfaceNoLock(), b2->getBodyId());
 	if (!lock1.Succeeded() || !lock2.Succeeded())
 		return;
+#ifdef PB_JOLT_FORGE
+	{ JPH::CollisionGroup g1 = lock1.GetBody().GetCollisionGroup(); g1.SetGroupFilter(mGroupFilter); lock1.GetBody().SetCollisionGroup(g1); }
+	{ JPH::CollisionGroup g2 = lock2.GetBody().GetCollisionGroup(); g2.SetGroupFilter(mGroupFilter); lock2.GetBody().SetCollisionGroup(g2); }
+#endif
 
 	JPH::Vec3 axis = toJphVec(desc.mAxis).Normalized();
 	JPH::Vec3 normal = pickPerpAxis(axis);
@@ -1025,6 +1269,10 @@ void pbJoltWorld::addRevoluteJoint(pbRevoluteJointDesc& desc)
 	JPH::BodyLockWrite lock2(mPhysicsSystem->GetBodyLockInterfaceNoLock(), b2->getBodyId());
 	if (!lock1.Succeeded() || !lock2.Succeeded())
 		return;
+#ifdef PB_JOLT_FORGE
+	{ JPH::CollisionGroup g1 = lock1.GetBody().GetCollisionGroup(); g1.SetGroupFilter(mGroupFilter); lock1.GetBody().SetCollisionGroup(g1); }
+	{ JPH::CollisionGroup g2 = lock2.GetBody().GetCollisionGroup(); g2.SetGroupFilter(mGroupFilter); lock2.GetBody().SetCollisionGroup(g2); }
+#endif
 
 	JPH::Vec3 axis = toJphVec(desc.mAxis).Normalized();
 	JPH::Vec3 normal = pickPerpAxis(axis);
@@ -1082,12 +1330,10 @@ void pbJoltWorld::castRay(pbWorldRayCastResult& out, const pbVector& p, const pb
 		const JPH::RVec3 hitPosJ = ray.GetPointOnRay(hit.mFraction);
 		out.mHitPosition = pbVector(static_cast<float>(hitPosJ.GetX()), static_cast<float>(hitPosJ.GetY()), static_cast<float>(hitPosJ.GetZ()));
 
-		JPH::BodyLockRead lock(mPhysicsSystem->GetBodyLockInterfaceNoLock(), hit.mBodyID);
-		if (lock.Succeeded())
+		if (const JPH::Body* b = mPhysicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(hit.mBodyID))
 		{
-			const JPH::Body& b = lock.GetBody();
-			out.mpBody = reinterpret_cast<pbBody*>(b.GetUserData());
-			out.mHitNormal = fromJphVec(b.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
+			out.mpBody = reinterpret_cast<pbBody*>(b->GetUserData());
+			out.mHitNormal = fromJphVec(b->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
 		}
 	}
 }
@@ -1130,7 +1376,22 @@ void pbJoltWorld::step(float dt)
 		ps->update(dt, this);
 	}
 
-	mPhysicsSystem->Update(dt, 1, mTempAllocator.get(), mJobSystem.get());
+	JPH::JobSystem* activeJobSystem = mJobSystem.get();
+#ifdef PB_JOLT_FORGE
+	// PlayForge v6: Reuse a dedicated 4-thread (3-worker) pool on small-medium scenes (128..511 active bodies)
+	// while letting >= 512 active bodies (#28, #31, #32, #33, #34) scale across the full thread pool.
+	if (mThreadCount > 4)
+	{
+		const JPH::uint32 numActive = mPhysicsSystem->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+		if (numActive >= 128u && numActive < 512u)
+		{
+			if (!mMedJobSystem)
+				mMedJobSystem = std::make_unique<JPH::JobSystemThreadPool>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, 3);
+			activeJobSystem = mMedJobSystem.get();
+		}
+	}
+#endif
+	mPhysicsSystem->Update(dt, 1, mTempAllocator.get(), activeJobSystem);
 #ifdef PB_JOLT_FORGE
 	if (JPH::g_playforge_jolt_profile.load(std::memory_order_relaxed))
 	{
@@ -1149,6 +1410,19 @@ void pbJoltWorld::step(float dt)
 		gProfAccum.sum_islands += p.num_islands;
 		if (p.max_island_bodies > gProfAccum.max_isl_peak) gProfAccum.max_isl_peak = p.max_island_bodies;
 		if (p.num_contacts > gProfAccum.max_contacts_peak) gProfAccum.max_contacts_peak = p.num_contacts;
+		const auto& fb = JPH::g_playforge_find_breakdown;
+		gProfAccum.find_bp_ms += fb.bp_ns.load(std::memory_order_relaxed) * 1e-6;
+		gProfAccum.find_cache_ms += fb.cache_ns.load(std::memory_order_relaxed) * 1e-6;
+		gProfAccum.find_direct_ms += fb.direct_ns.load(std::memory_order_relaxed) * 1e-6;
+		gProfAccum.find_generic_ms += fb.generic_ns.load(std::memory_order_relaxed) * 1e-6;
+		gProfAccum.find_setup_ms += fb.setup_ns.load(std::memory_order_relaxed) * 1e-6;
+		gProfAccum.sum_bp_pairs += fb.bp_pairs.load(std::memory_order_relaxed);
+		gProfAccum.sum_cache_hits += fb.cache_hits.load(std::memory_order_relaxed);
+		gProfAccum.sum_cache_misses += fb.cache_misses.load(std::memory_order_relaxed);
+		gProfAccum.sum_direct_calls += fb.direct_calls.load(std::memory_order_relaxed);
+		gProfAccum.sum_direct_hits += fb.direct_hits.load(std::memory_order_relaxed);
+		gProfAccum.sum_generic_calls += fb.generic_calls.load(std::memory_order_relaxed);
+		gProfAccum.sum_contacts_added += fb.contacts_added.load(std::memory_order_relaxed);
 	}
 #endif
 }
@@ -1186,26 +1460,169 @@ const float* pbJoltWorld::getWorldColor() const
 	return mColor;
 }
 
+void pbJoltWorld::setBodyCollisionProfile(pbBody* pBody, unsigned int profile)
+{
+	if (!pBody || !mPhysicsSystem) return;
+	auto* jb = static_cast<pbJoltBody*>(pBody);
+	const JPH::BodyID id = jb->getBodyId();
+	{
+		JPH::BodyLockWrite lock(mPhysicsSystem->GetBodyLockInterfaceNoLock(), id);
+		if (lock.Succeeded())
+		{
+			JPH::Body& b = lock.GetBody();
+			JPH::CollisionGroup grp = b.GetCollisionGroup();
+#ifdef PB_JOLT_FORGE
+			grp.SetGroupFilter(mGroupFilter);
+#endif
+			grp.SetSubGroupID(static_cast<JPH::CollisionGroup::SubGroupID>(profile));
+			b.SetCollisionGroup(grp);
+		}
+	}
+	// Wake up dynamic bodies so stacks resting on a rotated floor immediately drop through
+	JPH::BodyInterface& bi = mPhysicsSystem->GetBodyInterfaceNoLock();
+	for (const JPH::BodyID& did : mDynamicBodyIds)
+	{
+		bi.ActivateBody(did);
+	}
+}
+
+void pbJoltWorld::setBodyStaticNoCollision(pbBody* pBody)
+{
+	if (!pBody || !mPhysicsSystem) return;
+	auto* jb = static_cast<pbJoltBody*>(pBody);
+	const JPH::BodyID id = jb->getBodyId();
+	JPH::BodyInterface& bi = mPhysicsSystem->GetBodyInterfaceNoLock();
+	bi.SetLinearAndAngularVelocity(id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+	bi.SetMotionType(id, JPH::EMotionType::Static, JPH::EActivation::DontActivate);
+	{
+		JPH::BodyLockWrite lock(mPhysicsSystem->GetBodyLockInterfaceNoLock(), id);
+		if (lock.Succeeded())
+		{
+			JPH::Body& b = lock.GetBody();
+			JPH::CollisionGroup grp = b.GetCollisionGroup();
+#ifdef PB_JOLT_FORGE
+			grp.SetGroupFilter(mGroupFilter);
+#endif
+			grp.SetSubGroupID(static_cast<JPH::CollisionGroup::SubGroupID>(PB_PROFILE_NO_COLLISION));
+			b.SetCollisionGroup(grp);
+		}
+	}
+	auto it = std::find(mDynamicBodyIds.begin(), mDynamicBodyIds.end(), id);
+	if (it != mDynamicBodyIds.end())
+		mDynamicBodyIds.erase(it);
+}
+
+void pbJoltWorld::queryBoxOverlap(const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies) const
+{
+	outBodies.clear();
+	if (!mPhysicsSystem) return;
+	ensureBroadPhaseOptimized();
+
+	const JPH::Vec3 c = toJphVec(center);
+	const JPH::Vec3 h = toJphVec(halfExtents);
+	const JPH::AABox box(c - h, c + h);
+
+	JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> collector;
+	mPhysicsSystem->GetBroadPhaseQuery().CollideAABox(box, collector);
+
+	const JPH::BodyLockInterfaceNoLock& lockIface = mPhysicsSystem->GetBodyLockInterfaceNoLock();
+	for (const JPH::BodyID& hitId : collector.mHits)
+	{
+		JPH::BodyLockRead lock(lockIface, hitId);
+		if (!lock.Succeeded()) continue;
+		const JPH::Body& b = lock.GetBody();
+		if (b.IsStatic()) continue;
+		const uint32_t prof = b.GetCollisionGroup().GetSubGroupID();
+		if (prof == PB_PROFILE_NO_COLLISION) continue;
+		if (channelProfile != PB_PROFILE_DEFAULT && prof != channelProfile) continue;
+		auto it = mBodyMap.find(hitId.GetIndexAndSequenceNumber());
+		if (it != mBodyMap.end() && it->second)
+			outBodies.push_back(it->second);
+	}
+}
+
+uint32_t pbJoltWorld::getSleepingBodyCount() const
+{
+	if (!mPhysicsSystem) return 0;
+	const JPH::BodyInterface& bi = mPhysicsSystem->GetBodyInterfaceNoLock();
+	uint32_t sleeping = 0;
+	for (const JPH::BodyID& id : mDynamicBodyIds)
+	{
+		if (!bi.IsActive(id))
+			++sleeping;
+	}
+	return sleeping;
+}
+
+uint32_t pbJoltWorld::applyExplosion(float cx, float cy, float cz, float radius, float strength, float upward)
+{
+	if (!mPhysicsSystem || radius <= 1e-4f) return 0;
+	JPH::BodyInterface& bi = mPhysicsSystem->GetBodyInterfaceNoLock();
+	const JPH::Vec3 center(cx, cy, cz);
+	const JPH::Vec3 up(0.0f, 1.0f, 0.0f);
+	const float radiusSq = radius * radius;
+	uint32_t affected = 0;
+	for (const JPH::BodyID& id : mDynamicBodyIds)
+	{
+		const JPH::Vec3 pos = bi.GetCenterOfMassPosition(id);
+		const JPH::Vec3 d = pos - center;
+		const float distSq = d.LengthSq();
+		if (distSq >= radiusSq)
+			continue;
+		const float dist = std::sqrt(distSq);
+		const float t = 1.0f - (dist / radius);
+		const float falloff = t * (0.4f + 0.6f * t);
+		const JPH::Vec3 dir = (dist > 1e-4f) ? (d / dist) : up;
+		const JPH::Vec3 dv = dir * (strength * falloff) + JPH::Vec3(0.0f, upward * falloff, 0.0f);
+		const JPH::Vec3 dw = up.Cross(dir) * (strength * 0.25f * falloff);
+		bi.ActivateBody(id);
+		bi.SetLinearAndAngularVelocity(id, bi.GetLinearVelocity(id) + dv, bi.GetAngularVelocity(id) + dw);
+		++affected;
+	}
+	return affected;
+}
+
+uint32_t pbJoltWorld::getWorkerThreadIds(int32_t* outTids, uint32_t maxTids) const
+{
+#if defined(PB_JOLT_FORGE) && defined(__ANDROID__)
+	if (mThreadCount > 1 && mJobSystem && outTids && maxTids > 0)
+	{
+		return static_cast<const JPH::JobSystemThreadPool*>(mJobSystem.get())->GetWorkerThreadIDs(outTids, maxTids);
+	}
+#else
+	(void)outTids;
+	(void)maxTids;
+#endif
+	return 0;
+}
+
 // ---------------------------------------------------------------------------
 // C-ABI DLL Exports
 // ---------------------------------------------------------------------------
-extern "C" __declspec(dllexport) pbWorld* __cdecl CreatePbJoltWorld(int threadCount, const char* customName, const float* colorRgba)
+extern "C" PB_EXPORT pbWorld* PB_CDECL CreatePbJoltWorld(int threadCount, const char* customName, const float* colorRgba)
 {
 	return new pbJoltWorld(threadCount, customName, colorRgba);
 }
 
-extern "C" __declspec(dllexport) void __cdecl DestroyPbJoltWorld(pbWorld* pWorld)
+extern "C" PB_EXPORT void PB_CDECL DestroyPbJoltWorld(pbWorld* pWorld)
 {
 	delete pWorld;
 }
 
-extern "C" __declspec(dllexport) void __cdecl SetPbJoltConfig(int allowSleep, int stage4Flags)
+extern "C" PB_EXPORT void PB_CDECL SetPbJoltConfig(int allowSleep, int stage4Flags)
 {
 	gJoltAllowSleep = allowSleep;
 	gJoltStage4Flags = stage4Flags;
 }
 
-extern "C" __declspec(dllexport) void __cdecl SetPbJoltStageFlags(int stage4Flags, int stage5Flags, int stage6Flags)
+extern "C" PB_EXPORT void PB_CDECL SetPbJoltSolverIterations(int velSteps, int posSteps)
+{
+	gJoltVelSteps = std::max(1, std::min(32, velSteps));
+	gJoltPosSteps = std::max(1, std::min(16, posSteps));
+	gJoltSolverExplicit = true;
+}
+
+extern "C" PB_EXPORT void PB_CDECL SetPbJoltStageFlags(int stage4Flags, int stage5Flags, int stage6Flags)
 {
 	gJoltStage4Flags = stage4Flags;
 	gJoltStage5Flags = stage5Flags;
@@ -1216,4 +1633,22 @@ extern "C" __declspec(dllexport) void __cdecl SetPbJoltStageFlags(int stage4Flag
 	JPH::g_playforge_stage5_flags.store(stage5Flags, std::memory_order_relaxed);
 	JPH::g_playforge_stage6_flags.store(stage6Flags, std::memory_order_relaxed);
 #endif
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL GetPbJoltSleepingBodyCount(pbWorld* pWorld)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbJoltWorld*>(pWorld)->getSleepingBodyCount();
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL ApplyPbJoltExplosion(pbWorld* pWorld, float cx, float cy, float cz, float radius, float strength, float upward)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbJoltWorld*>(pWorld)->applyExplosion(cx, cy, cz, radius, strength, upward);
+}
+
+extern "C" PB_EXPORT uint32_t PB_CDECL GetPbJoltWorkerTids(pbWorld* pWorld, int32_t* outTids, uint32_t maxTids)
+{
+	if (!pWorld) return 0;
+	return static_cast<pbJoltWorld*>(pWorld)->getWorkerThreadIds(outTids, maxTids);
 }

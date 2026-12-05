@@ -107,6 +107,8 @@ private:
 	real_t body_time_to_sleep = 0.0;
 
 	bool locked = false;
+	bool manual_step = false;
+	uint64_t step_count = 0;
 
 	real_t last_step = 0.001;
 
@@ -171,6 +173,11 @@ public:
 	bool is_locked() const;
 	void lock();
 	void unlock();
+
+	bool is_manual_step() const { return manual_step; }
+	void set_manual_step(bool p_enabled) { manual_step = p_enabled; }
+	uint64_t get_step_count() const { return step_count; }
+	void increment_step_count() { step_count++; }
 
 	real_t get_last_step() const { return last_step; }
 	void set_last_step(real_t p_step) { last_step = p_step; }

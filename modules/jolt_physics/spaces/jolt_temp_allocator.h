@@ -37,9 +37,11 @@
 #include <cstdint>
 
 class JoltTempAllocator final : public JPH::TempAllocator {
+	uint64_t base_capacity = 0;
 	uint64_t capacity = 0;
 	uint64_t top = 0;
 	uint64_t peak_top = 0;
+	uint32_t low_usage_frames = 0;
 	uint8_t *base = nullptr;
 
 public:

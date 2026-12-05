@@ -723,6 +723,16 @@ void PhysicsServer3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("space_get_param", "space", "param"), &PhysicsServer3D::space_get_param);
 	ClassDB::bind_method(D_METHOD("space_get_direct_state", "space"), &PhysicsServer3D::space_get_direct_state);
 
+	ClassDB::bind_method(D_METHOD("space_set_manual_step", "space", "enabled"), &PhysicsServer3D::space_set_manual_step);
+	ClassDB::bind_method(D_METHOD("space_is_manual_step", "space"), &PhysicsServer3D::space_is_manual_step);
+	ClassDB::bind_method(D_METHOD("space_step", "space", "step", "flush_queries", "suppress_events"), &PhysicsServer3D::space_step, DEFVAL(true), DEFVAL(false));
+	ClassDB::bind_method(D_METHOD("space_flush_queries", "space"), &PhysicsServer3D::space_flush_queries);
+	ClassDB::bind_method(D_METHOD("space_get_step_count", "space"), &PhysicsServer3D::space_get_step_count);
+	ClassDB::bind_method(D_METHOD("space_get_capabilities", "space"), &PhysicsServer3D::space_get_capabilities);
+	ClassDB::bind_method(D_METHOD("space_capture_snapshot", "space", "tick"), &PhysicsServer3D::space_capture_snapshot, DEFVAL(-1));
+	ClassDB::bind_method(D_METHOD("space_restore_snapshot", "space", "snapshot"), &PhysicsServer3D::space_restore_snapshot);
+	ClassDB::bind_method(D_METHOD("space_compute_state_hash", "space", "quantize"), &PhysicsServer3D::space_compute_state_hash, DEFVAL(0.0));
+
 	ClassDB::bind_method(D_METHOD("area_create"), &PhysicsServer3D::area_create);
 	ClassDB::bind_method(D_METHOD("area_set_space", "area", "space"), &PhysicsServer3D::area_set_space);
 	ClassDB::bind_method(D_METHOD("area_get_space", "area"), &PhysicsServer3D::area_get_space);
@@ -1191,6 +1201,99 @@ int64_t PhysicsServer3D::batch_fill_multimesh_buffer(const int64_t *p_body_rids,
 		++written;
 	}
 	return written;
+}
+
+int64_t PhysicsServer3D::batch_fill_multimesh_buffer_scaled(const int64_t *p_body_rids, const Vector3 *p_scales, const float *p_colors_rgba, int64_t p_count, float *r_dst) const {
+	if (!p_body_rids || !r_dst || p_count <= 0) {
+		return 0;
+	}
+	const int64_t stride = p_colors_rgba ? 16 : 12;
+	int64_t written = 0;
+	for (int64_t i = 0; i < p_count; ++i) {
+		const RID rid = RID::from_uint64(static_cast<uint64_t>(p_body_rids[i]));
+		const Variant state = body_get_state(rid, BODY_STATE_TRANSFORM);
+		if (state.get_type() != Variant::TRANSFORM3D) {
+			continue;
+		}
+		const Transform3D xf = state;
+		const float sx = p_scales ? (float)p_scales[i].x : 1.0f;
+		const float sy = p_scales ? (float)p_scales[i].y : 1.0f;
+		const float sz = p_scales ? (float)p_scales[i].z : 1.0f;
+		float *out = r_dst + i * stride;
+		out[0] = (float)xf.basis.rows[0].x * sx;
+		out[1] = (float)xf.basis.rows[0].y * sy;
+		out[2] = (float)xf.basis.rows[0].z * sz;
+		out[3] = (float)xf.origin.x;
+		out[4] = (float)xf.basis.rows[1].x * sx;
+		out[5] = (float)xf.basis.rows[1].y * sy;
+		out[6] = (float)xf.basis.rows[1].z * sz;
+		out[7] = (float)xf.origin.y;
+		out[8] = (float)xf.basis.rows[2].x * sx;
+		out[9] = (float)xf.basis.rows[2].y * sy;
+		out[10] = (float)xf.basis.rows[2].z * sz;
+		out[11] = (float)xf.origin.z;
+		if (p_colors_rgba) {
+			const float *c = p_colors_rgba + i * 4;
+			out[12] = c[0];
+			out[13] = c[1];
+			out[14] = c[2];
+			out[15] = c[3];
+		}
+		++written;
+	}
+	return written;
+}
+
+void PhysicsServer3D::space_set_manual_step(RID p_space, bool p_enabled) {
+	ERR_FAIL_MSG("Manual space stepping is not supported by the active PhysicsServer3D backend.");
+}
+
+bool PhysicsServer3D::space_is_manual_step(RID p_space) const {
+	return false;
+}
+
+Error PhysicsServer3D::space_step(RID p_space, real_t p_step, bool p_flush_queries, bool p_suppress_events) {
+	return ERR_UNAVAILABLE;
+}
+
+void PhysicsServer3D::space_flush_queries(RID p_space) {
+	ERR_FAIL_MSG("Per-space query flushing is not supported by the active PhysicsServer3D backend.");
+}
+
+int64_t PhysicsServer3D::space_get_step_count(RID p_space) const {
+	return 0;
+}
+
+Dictionary PhysicsServer3D::space_get_capabilities(RID p_space) const {
+	Dictionary caps;
+	caps["backend_id"] = get_class();
+	caps["backend_revision"] = "unknown";
+	caps["capability_tier"] = "C0";
+	caps["supports_manual_step"] = false;
+	caps["supports_native_snapshot"] = false;
+	caps["supports_replay_event_suppression"] = false;
+	caps["deterministic_same_host"] = false;
+	caps["cross_platform_deterministic"] = false;
+	caps["snapshot_version"] = 0;
+	caps["settings_hash"] = (int64_t)0;
+	caps["topology_hash"] = (int64_t)0;
+	return caps;
+}
+
+Dictionary PhysicsServer3D::space_capture_snapshot(RID p_space, int64_t p_tick) const {
+	Dictionary snap;
+	snap["ok"] = false;
+	snap["error"] = (int)ERR_UNAVAILABLE;
+	snap["backend_id"] = get_class();
+	return snap;
+}
+
+Error PhysicsServer3D::space_restore_snapshot(RID p_space, const Dictionary &p_snapshot) {
+	return ERR_UNAVAILABLE;
+}
+
+int64_t PhysicsServer3D::space_compute_state_hash(RID p_space, real_t p_quantize) const {
+	return 0;
 }
 
 PhysicsServer3DManager *PhysicsServer3DManager::singleton = nullptr;

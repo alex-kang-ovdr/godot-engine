@@ -229,6 +229,20 @@ inline const typename LockFreeHashMap<Key, Value>::KeyValue *LockFreeHashMap<Key
 }
 
 template <class Key, class Value>
+inline const typename LockFreeHashMap<Key, Value>::KeyValue *LockFreeHashMap<Key, Value>::FindFromOffset(const Key &inKey, uint32 inOffset) const
+{
+	uint32 offset = inOffset;
+	while (offset != cInvalidHandle)
+	{
+		const KeyValue *kv = mAllocator.template FromOffset<const KeyValue>(offset);
+		if (kv->mKey == inKey)
+			return kv;
+		offset = kv->mNextOffset;
+	}
+	return nullptr;
+}
+
+template <class Key, class Value>
 inline uint32 LockFreeHashMap<Key, Value>::ToHandle(const KeyValue *inKeyValue) const
 {
 	return mAllocator.ToOffset(inKeyValue);

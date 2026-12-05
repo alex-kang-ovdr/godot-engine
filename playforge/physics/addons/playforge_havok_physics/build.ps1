@@ -1,8 +1,55 @@
 param(
-    [string]$HavokRoot = "D:\HavokSDK\hk2025_1_1_r1",
-    [string]$VsVars = "C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat"
+    [string]$HavokRoot = "",
+    [string]$VsVars = ""
 )
 $ErrorActionPreference = "Stop"
+
+function Resolve-FirstExisting([string[]]$Candidates) {
+    foreach ($c in $Candidates) {
+        if (-not [string]::IsNullOrWhiteSpace($c) -and (Test-Path $c)) {
+            return (Resolve-Path $c).Path
+        }
+    }
+    return ""
+}
+
+if ([string]::IsNullOrWhiteSpace($HavokRoot)) {
+    $cands = @($env:HAVOK_ROOT)
+    if ($env:USERPROFILE) { $cands += (Join-Path $env:USERPROFILE "HavokSDK\hk2025_1_1_r1") }
+    foreach ($drv in @("C:", "D:", "E:", "F:")) { $cands += "$drv\HavokSDK\hk2025_1_1_r1" }
+    $HavokRoot = Resolve-FirstExisting $cands
+}
+if ([string]::IsNullOrWhiteSpace($VsVars)) {
+    if (-not [string]::IsNullOrWhiteSpace($env:VCVARS64) -and (Test-Path $env:VCVARS64)) {
+        $VsVars = (Resolve-Path $env:VCVARS64).Path
+    } else {
+        $vswhere = Resolve-FirstExisting @(
+            "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe",
+            "$env:ProgramFiles\Microsoft Visual Studio\Installer\vswhere.exe"
+        )
+        if ($vswhere) {
+            $inst = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null | Select-Object -First 1)
+            if ($inst) {
+                $cand = Join-Path $inst.Trim() "VC\Auxiliary\Build\vcvars64.bat"
+                if (Test-Path $cand) { $VsVars = $cand }
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($VsVars)) {
+            $fb = @()
+            foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+                if ([string]::IsNullOrWhiteSpace($pf)) { continue }
+                foreach ($ver in @("2022", "18", "2019")) {
+                    foreach ($ed in @("Community", "Professional", "Enterprise", "BuildTools", "Preview")) {
+                        $fb += "$pf\Microsoft Visual Studio\$ver\$ed\VC\Auxiliary\Build\vcvars64.bat"
+                    }
+                }
+            }
+            $VsVars = Resolve-FirstExisting $fb
+        }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($HavokRoot)) { throw "Havok SDK not found. Pass -HavokRoot <path> or set HAVOK_ROOT." }
+if ([string]::IsNullOrWhiteSpace($VsVars)) { throw "MSVC vcvars64.bat not found. Install Visual Studio C++ Build Tools or set VCVARS64." }
 
 $AddonRoot = $PSScriptRoot
 $SrcDir = Join-Path $AddonRoot "src"

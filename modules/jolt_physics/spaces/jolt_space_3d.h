@@ -58,6 +58,7 @@ class JoltSpace3D {
 	Mutex body_call_queries_mutex;
 
 	SelfList<JoltBody3D>::List body_call_queries_list;
+	SelfList<JoltBody3D>::List special_pre_step_list;
 	SelfList<JoltArea3D>::List area_call_queries_list;
 	SelfList<JoltShapedObject3D>::List shapes_changed_list;
 	SelfList<JoltShapedObject3D>::List needs_optimization_list;
@@ -81,10 +82,27 @@ class JoltSpace3D {
 	JPH::uint last_solver_vel_steps = 0;
 	JPH::uint last_solver_pos_steps = 0;
 
+	uint64_t step_count = 0;
+	uint32_t constraint_count = 0;
+
+	int32_t contact_reporter_count = 0;
+	int32_t active_sensor_count = 0;
+	int32_t surface_velocity_body_count = 0;
+	int32_t custom_pre_step_env_count = 0;
+	int32_t soft_body_count = 0;
+
 	uint16_t default_area_changed_count = 0;
+	uint16_t last_synced_default_area_changed_count = 0xFFFFu;
+
+	JPH::Vec3 cached_native_gravity = JPH::Vec3::sZero();
+	float cached_native_lin_damp = 0.0f;
+	float cached_native_ang_damp = 0.0f;
 
 	bool active = false;
 	bool stepping = false;
+	bool manual_step = false;
+	bool contact_listener_attached = true;
+	bool native_gravity_active = false;
 
 	void _pre_step(float p_step);
 	void _post_step(float p_step);
@@ -93,7 +111,7 @@ public:
 	explicit JoltSpace3D(JPH::JobSystem *p_job_system, JPH::TempAllocator *p_temp_allocator);
 	~JoltSpace3D();
 
-	void step(float p_step);
+	void step(float p_step, bool p_suppress_events = false);
 
 	void call_queries();
 
@@ -104,6 +122,17 @@ public:
 	void set_active(bool p_active) { active = p_active; }
 
 	bool is_stepping() const { return stepping; }
+
+	bool is_manual_step() const { return manual_step; }
+	void set_manual_step(bool p_enabled) { manual_step = p_enabled; }
+	uint64_t get_step_count() const { return step_count; }
+
+	uint64_t compute_settings_hash() const;
+	uint64_t compute_topology_hash();
+	uint64_t compute_state_hash(real_t p_quantize = 0.0);
+	Dictionary get_capabilities();
+	Dictionary capture_snapshot(int64_t p_tick = -1);
+	Error restore_snapshot(const Dictionary &p_snapshot);
 
 	double get_param(PhysicsServer3D::SpaceParameter p_param) const;
 	void set_param(PhysicsServer3D::SpaceParameter p_param, double p_value);
@@ -141,6 +170,7 @@ public:
 
 	JPH::Body *add_object(const JoltObject3D &p_object, const JPH::BodyCreationSettings &p_settings, bool p_sleeping = false);
 	JPH::Body *add_object(const JoltObject3D &p_object, const JPH::SoftBodyCreationSettings &p_settings, bool p_sleeping = false);
+	void set_object_layer(const JPH::BodyID &p_jolt_id, JPH::ObjectLayer p_object_layer);
 	void remove_object(const JPH::BodyID &p_jolt_id);
 	void flush_pending_objects();
 
@@ -150,6 +180,12 @@ public:
 	void enqueue_call_queries(SelfList<JoltArea3D> *p_area);
 	void dequeue_call_queries(SelfList<JoltBody3D> *p_body);
 	void dequeue_call_queries(SelfList<JoltArea3D> *p_area);
+
+	void enqueue_special_pre_step(SelfList<JoltBody3D> *p_body);
+	void dequeue_special_pre_step(SelfList<JoltBody3D> *p_body);
+	void adjust_contact_reporter_count(int32_t p_delta) { contact_reporter_count += p_delta; }
+	void adjust_surface_velocity_body_count(int32_t p_delta) { surface_velocity_body_count += p_delta; }
+	void adjust_custom_pre_step_env_count(int32_t p_delta) { custom_pre_step_env_count += p_delta; }
 
 	void enqueue_shapes_changed(SelfList<JoltShapedObject3D> *p_object);
 	void dequeue_shapes_changed(SelfList<JoltShapedObject3D> *p_object);

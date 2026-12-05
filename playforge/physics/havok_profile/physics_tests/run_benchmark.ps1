@@ -15,12 +15,16 @@ $ErrorActionPreference = "Stop"
 
 $Root = $PSScriptRoot
 $Exe = Join-Path $Root "bin\PhysicsBench_x64.exe"
+$PrebuiltExe = Join-Path $Root "prebuilt\PhysicsBench_x64.exe"
 $ResultsRoot = Join-Path $Root "results"
 
-if ($Rebuild -or -not (Test-Path $Exe)) {
+if ($Rebuild -or (-not (Test-Path $Exe) -and -not (Test-Path $PrebuiltExe))) {
     Write-Host "=== Building PhysicsBench_x64 ==="
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "build.ps1")
     if ($LASTEXITCODE -ne 0) { throw "build.ps1 failed with exit code $LASTEXITCODE" }
+}
+if (-not (Test-Path $Exe) -and (Test-Path $PrebuiltExe)) {
+    $Exe = $PrebuiltExe
 }
 
 New-Item -ItemType Directory -Force $ResultsRoot | Out-Null
@@ -51,7 +55,7 @@ $envMeta = [ordered]@{
         havok2025  = "Havok Physics 2025.1.1 r1 (hknp, SOLVER_TYPE_4ITERS_MEDIUM, VS2022 x64 Release)"
         jolt_forge = "Jolt Physics Forge-Refactoring ($forgeCommit, /arch:AVX2, Stage 3-6: stage4=31 stage5=63 stage6=63)"
         jolt_stock = "Jolt Physics Godot 4.7.2 Stock ($stockCommit, x64 SSE2 default, no AVX2)"
-        bullet276  = "Bullet 2.76 (D:\HavokSDK\PhysicsTests\Externals\Bullet\bullet-2.76, VS2022 x64 Release, 1T)"
+        bullet276  = "Bullet 2.76 (PhysicsTests/Externals/Bullet/bullet-2.76, VS2022 x64 Release, 1T)"
     }
 }
 $envMeta | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $ResultsRoot "environment.json") -Encoding UTF8

@@ -8,12 +8,14 @@
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaleHelpers.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/ShapeFilter.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideConvexVsTriangles.h>
 #include <Jolt/Physics/Collision/CollideSphereVsTriangles.h>
+#include <Jolt/Physics/Collision/CollideCapsuleVsTriangles.h>
 #include <Jolt/Physics/Collision/CastConvexVsTriangles.h>
 #include <Jolt/Physics/Collision/CastSphereVsTriangles.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
@@ -697,64 +699,102 @@ bool MeshShape::CastRay(const RayCast &inRay, const SubShapeIDCreator &inSubShap
 {
 	JPH_PROFILE_FUNCTION();
 
-	struct Visitor
+	const RayInvDirection inv_dir(inRay.mDirection);
+	const uint32 par_mask = uint32(inv_dir.mIsParallel.GetTrues()) & 7u;
+	const uint block_bits = NodeCodec::DecodingContext::sTriangleBlockIDBits(sGetNodeHeader(mTree));
+
+	auto run_cast = [&](auto mode_tag) -> bool
 	{
-		JPH_INLINE explicit	Visitor(RayCastResult &ioHit) :
-			mHit(ioHit)
+		constexpr uint8 cMode = decltype(mode_tag)::value;
+		struct Visitor
 		{
-		}
-
-		JPH_INLINE bool		ShouldAbort() const
-		{
-			return mHit.mFraction <= 0.0f;
-		}
-
-		JPH_INLINE bool		ShouldVisitNode(int inStackTop) const
-		{
-			return mDistanceStack[inStackTop] < mHit.mFraction;
-		}
-
-		JPH_INLINE int		VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, int inStackTop)
-		{
-			// Test bounds of 4 children
-			Vec4 distance = RayAABox4(mRayOrigin, mRayInvDirection, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
-
-			// Sort so that highest values are first (we want to first process closer hits and we process stack top to bottom)
-			return SortReverseAndStore(distance, mHit.mFraction, ioProperties, &mDistanceStack[inStackTop]);
-		}
-
-		JPH_INLINE void		VisitTriangles(const TriangleCodec::DecodingContext &ioContext, const void *inTriangles, int inNumTriangles, uint32 inTriangleBlockID)
-		{
-			// Test against triangles
-			uint32 triangle_idx;
-			float fraction = ioContext.TestRay(mRayOrigin, mRayDirection, inTriangles, inNumTriangles, mHit.mFraction, triangle_idx);
-			if (fraction < mHit.mFraction)
+			JPH_INLINE explicit	Visitor(RayCastResult &ioHit, const RayCast &inRay, const RayInvDirection &inInvDir, uint inBlockBits, const SubShapeIDCreator &inSubID) :
+				mHit(ioHit),
+				mRayOrigin(inRay.mOrigin),
+				mRayDirection(inRay.mDirection),
+				mOrgX(inRay.mOrigin.SplatX()),
+				mOrgY(inRay.mOrigin.SplatY()),
+				mOrgZ(inRay.mOrigin.SplatZ()),
+				mInvDirX(inInvDir.mInvDirection.SplatX()),
+				mInvDirY(inInvDir.mInvDirection.SplatY()),
+				mInvDirZ(inInvDir.mInvDirection.SplatZ()),
+				mTriangleBlockIDBits(inBlockBits),
+				mSubShapeIDCreator(inSubID)
 			{
-				mHit.mFraction = fraction;
-				mHit.mSubShapeID2 = mSubShapeIDCreator.PushID(inTriangleBlockID, mTriangleBlockIDBits).PushID(triangle_idx, NumTriangleBits).GetID();
-				mReturnValue = true;
+				const Vec3 neg_org_inv = -(inRay.mOrigin * inInvDir.mInvDirection);
+				mNegOrgInvX = neg_org_inv.SplatX();
+				mNegOrgInvY = neg_org_inv.SplatY();
+				mNegOrgInvZ = neg_org_inv.SplatZ();
+				if constexpr (cMode == 3)
+				{
+					mParX = inInvDir.mIsParallel.SplatX();
+					mParY = inInvDir.mIsParallel.SplatY();
+					mParZ = inInvDir.mIsParallel.SplatZ();
+				}
 			}
-		}
 
-		RayCastResult &		mHit;
-		Vec3				mRayOrigin;
-		Vec3				mRayDirection;
-		RayInvDirection		mRayInvDirection;
-		uint				mTriangleBlockIDBits;
-		SubShapeIDCreator	mSubShapeIDCreator;
-		bool				mReturnValue = false;
-		float				mDistanceStack[NodeCodec::StackSize];
+			JPH_INLINE bool		ShouldAbort() const
+			{
+				return mHit.mFraction <= 0.0f;
+			}
+
+			JPH_INLINE bool		ShouldVisitNode(int inStackTop) const
+			{
+				return mDistanceStack[inStackTop] < mHit.mFraction;
+			}
+
+			JPH_INLINE int		VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, int inStackTop)
+			{
+				Vec4 distance;
+				if constexpr (cMode == 0)
+					distance = RayAABox4PrecomputedNoInvalid(mInvDirX, mInvDirY, mInvDirZ, mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+				else if constexpr (cMode == 1)
+					distance = RayAABox4PrecomputedParallelX<false>(mOrgX, mInvDirY, mInvDirZ, mNegOrgInvY, mNegOrgInvZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+				else if constexpr (cMode == 2)
+					distance = RayAABox4PrecomputedParallelXZ<false>(mOrgX, mOrgZ, mInvDirY, mNegOrgInvY, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+				else
+					distance = RayAABox4PrecomputedGeneralParallel<false>(mOrgX, mOrgY, mOrgZ, mInvDirX, mInvDirY, mInvDirZ, mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ, mParX, mParY, mParZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+
+				return SortReverseAndStore(distance, mHit.mFraction, ioProperties, &mDistanceStack[inStackTop]);
+			}
+
+			JPH_INLINE void		VisitTriangles(const TriangleCodec::DecodingContext &ioContext, const void *inTriangles, int inNumTriangles, uint32 inTriangleBlockID)
+			{
+				uint32 triangle_idx;
+				float fraction = ioContext.TestRay(mRayOrigin, mRayDirection, inTriangles, inNumTriangles, mHit.mFraction, triangle_idx);
+				if (fraction < mHit.mFraction)
+				{
+					mHit.mFraction = fraction;
+					mHit.mSubShapeID2 = mSubShapeIDCreator.PushID(inTriangleBlockID, mTriangleBlockIDBits).PushID(triangle_idx, NumTriangleBits).GetID();
+					mReturnValue = true;
+				}
+			}
+
+			RayCastResult &		mHit;
+			Vec3				mRayOrigin;
+			Vec3				mRayDirection;
+			Vec4				mOrgX, mOrgY, mOrgZ;
+			Vec4				mInvDirX, mInvDirY, mInvDirZ;
+			Vec4				mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ;
+			UVec4				mParX, mParY, mParZ;
+			uint				mTriangleBlockIDBits;
+			SubShapeIDCreator	mSubShapeIDCreator;
+			bool				mReturnValue = false;
+			float				mDistanceStack[NodeCodec::StackSize];
+		};
+
+		Visitor visitor(ioHit, inRay, inv_dir, block_bits, inSubShapeIDCreator);
+		WalkTree(visitor);
+		return visitor.mReturnValue;
 	};
 
-	Visitor visitor(ioHit);
-	visitor.mRayOrigin = inRay.mOrigin;
-	visitor.mRayDirection = inRay.mDirection;
-	visitor.mRayInvDirection.Set(inRay.mDirection);
-	visitor.mTriangleBlockIDBits = NodeCodec::DecodingContext::sTriangleBlockIDBits(sGetNodeHeader(mTree));
-	visitor.mSubShapeIDCreator = inSubShapeIDCreator;
-	WalkTree(visitor);
-
-	return visitor.mReturnValue;
+	if (par_mask == 0u)
+		return run_cast(std::integral_constant<uint8, 0>{});
+	if (par_mask == 1u)
+		return run_cast(std::integral_constant<uint8, 1>{});
+	if (par_mask == 5u)
+		return run_cast(std::integral_constant<uint8, 2>{});
+	return run_cast(std::integral_constant<uint8, 3>{});
 }
 
 void MeshShape::CastRay(const RayCast &inRay, const RayCastSettings &inRayCastSettings, const SubShapeIDCreator &inSubShapeIDCreator, CastRayCollector &ioCollector, const ShapeFilter &inShapeFilter) const
@@ -765,64 +805,128 @@ void MeshShape::CastRay(const RayCast &inRay, const RayCastSettings &inRayCastSe
 	if (!inShapeFilter.ShouldCollide(this, inSubShapeIDCreator.GetID()))
 		return;
 
-	struct Visitor
+	// PlayForge v7-17: 4-wide SOA SIMD triangle test (UnpackSOA + RayTriangle4ClosestPrecomputedCull) + axis-aligned parallel BVH fast paths
+	const RayInvDirection inv_dir(inRay.mDirection);
+	const uint32 par_mask = uint32(inv_dir.mIsParallel.GetTrues()) & 7u;
+	const uint block_bits = NodeCodec::DecodingContext::sTriangleBlockIDBits(sGetNodeHeader(mTree));
+	const bool ignore_bf = (inRayCastSettings.mBackFaceModeTriangles == EBackFaceMode::IgnoreBackFaces);
+
+	auto run_cast_col = [&](auto mode_tag, auto bf_tag)
 	{
-		JPH_INLINE explicit	Visitor(CastRayCollector &ioCollector) :
-			mCollector(ioCollector)
+		using ModeTag = decltype(mode_tag);
+		using BfTag = decltype(bf_tag);
+		struct Visitor
 		{
-		}
-
-		JPH_INLINE bool		ShouldAbort() const
-		{
-			return mCollector.ShouldEarlyOut();
-		}
-
-		JPH_INLINE bool		ShouldVisitNode(int inStackTop) const
-		{
-			return mDistanceStack[inStackTop] < mCollector.GetEarlyOutFraction();
-		}
-
-		JPH_INLINE int		VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, int inStackTop)
-		{
-			// Test bounds of 4 children
-			Vec4 distance = RayAABox4(mRayOrigin, mRayInvDirection, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
-
-			// Sort so that highest values are first (we want to first process closer hits and we process stack top to bottom)
-			return SortReverseAndStore(distance, mCollector.GetEarlyOutFraction(), ioProperties, &mDistanceStack[inStackTop]);
-		}
-
-		JPH_INLINE void		VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, [[maybe_unused]] uint8 inActiveEdges, SubShapeID inSubShapeID2)
-		{
-			// Back facing check
-			if (mBackFaceMode == EBackFaceMode::IgnoreBackFaces && (inV2 - inV0).Cross(inV1 - inV0).Dot(mRayDirection) < 0)
-				return;
-
-			// Check the triangle
-			float fraction = RayTriangle(mRayOrigin, mRayDirection, inV0, inV1, inV2);
-			if (fraction < mCollector.GetEarlyOutFraction())
+			JPH_INLINE explicit	Visitor(CastRayCollector &ioCollector, const RayCast &inRay, const RayInvDirection &inInvDir, uint inBlockBits, const SubShapeIDCreator &inSubID) :
+				mCollector(ioCollector),
+				mOrgX(inRay.mOrigin.SplatX()),
+				mOrgY(inRay.mOrigin.SplatY()),
+				mOrgZ(inRay.mOrigin.SplatZ()),
+				mDirX(inRay.mDirection.SplatX()),
+				mDirY(inRay.mDirection.SplatY()),
+				mDirZ(inRay.mDirection.SplatZ()),
+				mInvDirX(inInvDir.mInvDirection.SplatX()),
+				mInvDirY(inInvDir.mInvDirection.SplatY()),
+				mInvDirZ(inInvDir.mInvDirection.SplatZ()),
+				mTriangleBlockIDBits(inBlockBits),
+				mSubShapeIDCreator(inSubID)
 			{
-				RayCastResult hit;
-				hit.mBodyID = TransformedShape::sGetBodyID(mCollector.GetContext());
-				hit.mFraction = fraction;
-				hit.mSubShapeID2 = inSubShapeID2;
-				mCollector.AddHit(hit);
+				const Vec3 neg_org_inv = -(inRay.mOrigin * inInvDir.mInvDirection);
+				mNegOrgInvX = neg_org_inv.SplatX();
+				mNegOrgInvY = neg_org_inv.SplatY();
+				mNegOrgInvZ = neg_org_inv.SplatZ();
+				if constexpr (ModeTag::value == 3)
+				{
+					mParX = inInvDir.mIsParallel.SplatX();
+					mParY = inInvDir.mIsParallel.SplatY();
+					mParZ = inInvDir.mIsParallel.SplatZ();
+				}
 			}
-		}
 
-		CastRayCollector &	mCollector;
-		Vec3				mRayOrigin;
-		Vec3				mRayDirection;
-		RayInvDirection		mRayInvDirection;
-		EBackFaceMode		mBackFaceMode;
-		float				mDistanceStack[NodeCodec::StackSize];
+			JPH_INLINE bool		ShouldAbort() const
+			{
+				return mCollector.ShouldEarlyOut();
+			}
+
+			JPH_INLINE bool		ShouldVisitNode(int inStackTop) const
+			{
+				return mDistanceStack[inStackTop] < mCollector.GetEarlyOutFraction();
+			}
+
+			JPH_INLINE int		VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, int inStackTop)
+			{
+				Vec4 distance;
+				if constexpr (ModeTag::value == 0)
+					distance = RayAABox4PrecomputedNoInvalid(mInvDirX, mInvDirY, mInvDirZ, mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+				else if constexpr (ModeTag::value == 1)
+					distance = RayAABox4PrecomputedParallelX<false>(mOrgX, mInvDirY, mInvDirZ, mNegOrgInvY, mNegOrgInvZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+				else if constexpr (ModeTag::value == 2)
+					distance = RayAABox4PrecomputedParallelXZ<false>(mOrgX, mOrgZ, mInvDirY, mNegOrgInvY, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+				else
+					distance = RayAABox4PrecomputedGeneralParallel<false>(mOrgX, mOrgY, mOrgZ, mInvDirX, mInvDirY, mInvDirZ, mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ, mParX, mParY, mParZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+
+				return SortReverseAndStore(distance, mCollector.GetEarlyOutFraction(), ioProperties, &mDistanceStack[inStackTop]);
+			}
+
+			JPH_INLINE void		VisitTriangles(const TriangleCodec::DecodingContext &ioContext, const void *inTriangles, int inNumTriangles, uint32 inTriangleBlockID)
+			{
+				const SubShapeIDCreator block_sub_id = mSubShapeIDCreator.PushID(inTriangleBlockID, mTriangleBlockIDBits);
+				const BodyID body_id = TransformedShape::sGetBodyID(mCollector.GetContext());
+				ioContext.UnpackSOA(inTriangles, uint32(inNumTriangles), [&](Vec4Arg inV1x, Vec4Arg inV1y, Vec4Arg inV1z, Vec4Arg inV2x, Vec4Arg inV2y, Vec4Arg inV2z, Vec4Arg inV3x, Vec4Arg inV3y, Vec4Arg inV3z, [[maybe_unused]] const uint8 inFlags[4], uint32 inStartIdx, int inBlockCount)
+				{
+					const Vec4 early_out = Vec4::sReplicate(mCollector.GetEarlyOutFraction());
+					const Vec4 distance = RayTriangle4ClosestPrecomputedCull<BfTag::value>(mOrgX, mOrgY, mOrgZ, mDirX, mDirY, mDirZ, inV1x, inV1y, inV1z, inV2x, inV2y, inV2z, inV3x, inV3y, inV3z, early_out);
+					uint32 hit_mask = uint32(Vec4::sLess(distance, early_out).GetTrues()) & ((1u << inBlockCount) - 1u);
+					while (hit_mask != 0u)
+					{
+						const uint32 lane = CountTrailingZeros(hit_mask);
+						hit_mask &= hit_mask - 1u;
+						const float fraction = distance[lane];
+						if (fraction < mCollector.GetEarlyOutFraction())
+						{
+							RayCastResult hit;
+							hit.mBodyID = body_id;
+							hit.mFraction = fraction;
+							hit.mSubShapeID2 = block_sub_id.PushID(inStartIdx + lane, NumTriangleBits).GetID();
+							mCollector.AddHit(hit);
+							if (mCollector.ShouldEarlyOut())
+								return;
+						}
+					}
+				});
+			}
+
+			CastRayCollector &	mCollector;
+			Vec4				mOrgX, mOrgY, mOrgZ;
+			Vec4				mDirX, mDirY, mDirZ;
+			Vec4				mInvDirX, mInvDirY, mInvDirZ;
+			Vec4				mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ;
+			UVec4				mParX, mParY, mParZ;
+			uint				mTriangleBlockIDBits;
+			SubShapeIDCreator	mSubShapeIDCreator;
+			float				mDistanceStack[NodeCodec::StackSize];
+		};
+
+		Visitor visitor(ioCollector, inRay, inv_dir, block_bits, inSubShapeIDCreator);
+		WalkTree(visitor);
 	};
 
-	Visitor visitor(ioCollector);
-	visitor.mBackFaceMode = inRayCastSettings.mBackFaceModeTriangles;
-	visitor.mRayOrigin = inRay.mOrigin;
-	visitor.mRayDirection = inRay.mDirection;
-	visitor.mRayInvDirection.Set(inRay.mDirection);
-	WalkTreePerTriangle(inSubShapeIDCreator, visitor);
+	auto dispatch_mode = [&](auto bf_tag)
+	{
+		if (par_mask == 0u)
+			run_cast_col(std::integral_constant<uint8, 0>{}, bf_tag);
+		else if (par_mask == 1u)
+			run_cast_col(std::integral_constant<uint8, 1>{}, bf_tag);
+		else if (par_mask == 5u)
+			run_cast_col(std::integral_constant<uint8, 2>{}, bf_tag);
+		else
+			run_cast_col(std::integral_constant<uint8, 3>{}, bf_tag);
+	};
+
+	if (ignore_bf)
+		dispatch_mode(std::true_type{});
+	else
+		dispatch_mode(std::false_type{});
 }
 
 void MeshShape::CollidePoint(Vec3Arg inPoint, const SubShapeIDCreator &inSubShapeIDCreator, CollidePointCollector &ioCollector, const ShapeFilter &inShapeFilter) const
@@ -908,15 +1012,29 @@ void MeshShape::sWalkCastConvexVsMeshFast(const MeshShape *inShape, const ShapeC
 {
 	struct LightCastVisitor
 	{
-		LightCastVisitor(const ShapeCast &inSC, const ShapeCastSettings &inSettings, Vec3Arg inS, Mat44Arg inT2, const SubShapeIDCreator &inSub1, CastShapeCollector &ioCol) :
+		LightCastVisitor(const ShapeCast &inSC, const ShapeCastSettings &inSettings, Vec3Arg inS, Mat44Arg inT2, const SubShapeIDCreator &inSub1, const SubShapeIDCreator &inSub2, uint inBlockBits, CastShapeCollector &ioCol) :
 			mShapeCast(inSC),
 			mSettings(inSettings),
 			mTransform2(inT2),
 			mScale(inS),
+			mScaleX(inS.SplatX()),
+			mScaleY(inS.SplatY()),
+			mScaleZ(inS.SplatZ()),
 			mSubShapeIDCreator1(inSub1),
+			mSubShapeIDCreator2(inSub2),
+			mTriangleBlockIDBits(inBlockBits),
 			mCollector(ioCol),
 			mBoxCenter(inSC.mShapeWorldBounds.GetCenter()),
-			mBoxExtent(inSC.mShapeWorldBounds.GetExtent())
+			mBoxExtent(inSC.mShapeWorldBounds.GetExtent()),
+			mSweptMin(Vec3::sMin(inSC.mShapeWorldBounds.mMin, inSC.mShapeWorldBounds.mMin + inSC.mDirection)),
+			mSweptMax(Vec3::sMax(inSC.mShapeWorldBounds.mMax, inSC.mShapeWorldBounds.mMax + inSC.mDirection)),
+			mBMinX(mSweptMin.SplatX()),
+			mBMinY(mSweptMin.SplatY()),
+			mBMinZ(mSweptMin.SplatZ()),
+			mBMaxX(mSweptMax.SplatX()),
+			mBMaxY(mSweptMax.SplatY()),
+			mBMaxZ(mSweptMax.SplatZ()),
+			mUseStage10d((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 16) != 0)
 		{
 			mInvDirection.Set(inSC.mDirection);
 		}
@@ -966,40 +1084,91 @@ void MeshShape::sWalkCastConvexVsMeshFast(const MeshShape *inShape, const ShapeC
 			return SortReverseAndStore(distance, mCollector.GetPositiveEarlyOutFraction(), ioProperties, &mDistanceStack[inStackTop]);
 		}
 
-		JPH_INLINE void VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, SubShapeID inSubShapeID2)
+		// PlayForge v7-4: Native 4-wide SIMD SOA triangle batch AABB culling (zero transpose for rejected triangles!)
+		JPH_INLINE void VisitTriangles(const TriangleCodec::DecodingContext &ioContext, const void *inTriangles, int inNumTriangles, uint32 inTriangleBlockID)
 		{
-			if (mCaster == nullptr)
+			const SubShapeIDCreator block_sub_id = mSubShapeIDCreator2.PushID(inTriangleBlockID, mTriangleBlockIDBits);
+			ioContext.UnpackSOA(inTriangles, uint32(inNumTriangles), [&](Vec4Arg inV1x, Vec4Arg inV1y, Vec4Arg inV1z, Vec4Arg inV2x, Vec4Arg inV2y, Vec4Arg inV2z, Vec4Arg inV3x, Vec4Arg inV3y, Vec4Arg inV3z, const uint8 inFlags[4], uint32 inStartIdx, int inBlockCount)
 			{
-				if (!s_pf_cast_convex_slot.mInUse)
+				uint32 mask = (1u << inBlockCount) - 1u;
+				if (mUseStage10d)
 				{
-					s_pf_cast_convex_slot.mInUse = true;
-					mCaster = new (s_pf_cast_convex_slot.mStorage) CastConvexVsTriangles(mShapeCast, mSettings, mScale, mTransform2, mSubShapeIDCreator1, mCollector);
+					Vec4 x1 = inV1x, y1 = inV1y, z1 = inV1z;
+					Vec4 x2 = inV2x, y2 = inV2y, z2 = inV2z;
+					Vec4 x3 = inV3x, y3 = inV3y, z3 = inV3z;
+					if constexpr (!Unscaled)
+					{
+						x1 *= mScaleX; y1 *= mScaleY; z1 *= mScaleZ;
+						x2 *= mScaleX; y2 *= mScaleY; z2 *= mScaleZ;
+						x3 *= mScaleX; y3 *= mScaleY; z3 *= mScaleZ;
+					}
+					const Vec4 tmin_x = Vec4::sMin(Vec4::sMin(x1, x2), x3);
+					const Vec4 tmax_x = Vec4::sMax(Vec4::sMax(x1, x2), x3);
+					const Vec4 tmin_y = Vec4::sMin(Vec4::sMin(y1, y2), y3);
+					const Vec4 tmax_y = Vec4::sMax(Vec4::sMax(y1, y2), y3);
+					const Vec4 tmin_z = Vec4::sMin(Vec4::sMin(z1, z2), z3);
+					const Vec4 tmax_z = Vec4::sMax(Vec4::sMax(z1, z2), z3);
+					const UVec4 ov_x = UVec4::sAnd(Vec4::sLessOrEqual(tmin_x, mBMaxX), Vec4::sGreaterOrEqual(tmax_x, mBMinX));
+					const UVec4 ov_y = UVec4::sAnd(Vec4::sLessOrEqual(tmin_y, mBMaxY), Vec4::sGreaterOrEqual(tmax_y, mBMinY));
+					const UVec4 ov_z = UVec4::sAnd(Vec4::sLessOrEqual(tmin_z, mBMaxZ), Vec4::sGreaterOrEqual(tmax_z, mBMinZ));
+					mask &= uint32(UVec4::sAnd(UVec4::sAnd(ov_x, ov_y), ov_z).GetTrues());
+					if (mask == 0u)
+						return;
 				}
-				else
+				if (mCaster == nullptr)
 				{
-					mCaster = new CastConvexVsTriangles(mShapeCast, mSettings, mScale, mTransform2, mSubShapeIDCreator1, mCollector);
-					mOwnsHeap = true;
+					if (!s_pf_cast_convex_slot.mInUse)
+					{
+						s_pf_cast_convex_slot.mInUse = true;
+						mCaster = new (s_pf_cast_convex_slot.mStorage) CastConvexVsTriangles(mShapeCast, mSettings, mScale, mTransform2, mSubShapeIDCreator1, mCollector);
+					}
+					else
+					{
+						mCaster = new CastConvexVsTriangles(mShapeCast, mSettings, mScale, mTransform2, mSubShapeIDCreator1, mCollector);
+						mOwnsHeap = true;
+					}
 				}
-			}
-			mCaster->Cast(inV0, inV1, inV2, inActiveEdges, inSubShapeID2);
+				while (mask != 0u)
+				{
+					const uint32 lane = CountTrailingZeros(mask);
+					mask &= mask - 1u;
+					const Vec3 v0(inV1x[lane], inV1y[lane], inV1z[lane]);
+					const Vec3 v1(inV2x[lane], inV2y[lane], inV2z[lane]);
+					const Vec3 v2(inV3x[lane], inV3y[lane], inV3z[lane]);
+					const uint8 active_edges = uint8(inFlags[lane] >> FLAGS_ACTIVE_EGDE_SHIFT);
+					const SubShapeID sub_id = block_sub_id.PushID(inStartIdx + lane, NumTriangleBits).GetID();
+					mCaster->Cast(v0, v1, v2, active_edges, sub_id);
+					if (mCollector.ShouldEarlyOut())
+						return;
+				}
+			});
 		}
 
 		const ShapeCast &		mShapeCast;
 		const ShapeCastSettings &mSettings;
 		const Mat44 &			mTransform2;
 		Vec3					mScale;
+		Vec4					mScaleX, mScaleY, mScaleZ;
 		SubShapeIDCreator		mSubShapeIDCreator1;
+		SubShapeIDCreator		mSubShapeIDCreator2;
+		uint					mTriangleBlockIDBits;
 		CastShapeCollector &	mCollector;
 		RayInvDirection			mInvDirection;
 		Vec3					mBoxCenter;
 		Vec3					mBoxExtent;
+		Vec3					mSweptMin;
+		Vec3					mSweptMax;
+		Vec4					mBMinX, mBMinY, mBMinZ;
+		Vec4					mBMaxX, mBMaxY, mBMaxZ;
 		CastConvexVsTriangles *	mCaster = nullptr;
 		bool					mOwnsHeap = false;
+		bool					mUseStage10d = false;
 		float					mDistanceStack[128];
 	};
 
-	LightCastVisitor visitor(inShapeCast, inShapeCastSettings, inScale, inCenterOfMassTransform2, inSubShapeIDCreator1, ioCollector);
-	inShape->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
+	const uint block_bits = NodeCodec::DecodingContext::sTriangleBlockIDBits(sGetNodeHeader(inShape->mTree));
+	LightCastVisitor visitor(inShapeCast, inShapeCastSettings, inScale, inCenterOfMassTransform2, inSubShapeIDCreator1, inSubShapeIDCreator2, block_bits, ioCollector);
+	inShape->WalkTree(visitor);
 }
 
 PLAYFORGE_NOINLINE void MeshShape::sCastConvexVsMeshStock(const MeshShape *shape, const ShapeCast &inShapeCast, const ShapeCastSettings &inShapeCastSettings, Vec3Arg inScale, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, CastShapeCollector &ioCollector)
@@ -1262,21 +1431,47 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 {
 	struct LightCollideVisitor
 	{
-		LightCollideVisitor(const ConvexShape *inS1, Vec3Arg inSc1, Vec3Arg inSc2, Mat44Arg inT1, Mat44Arg inT2, const SubShapeID &inSub1, const CollideShapeSettings &inSettings, CollideShapeCollector &ioCol) :
+		LightCollideVisitor(const ConvexShape *inS1, Vec3Arg inSc1, Vec3Arg inSc2, Mat44Arg inT1, Mat44Arg inT2, const SubShapeID &inSub1, const SubShapeIDCreator &inSub2, uint inBlockBits, const CollideShapeSettings &inSettings, CollideShapeCollector &ioCol) :
 			mShape1(inS1),
 			mScale1(inSc1),
 			mScale2(inSc2),
+			mScale2X(inSc2.SplatX()),
+			mScale2Y(inSc2.SplatY()),
+			mScale2Z(inSc2.SplatZ()),
 			mTransform1(inT1),
 			mTransform2(inT2),
 			mSubShapeID1(inSub1),
+			mSubShapeIDCreator2(inSub2),
+			mTriangleBlockIDBits(inBlockBits),
 			mSettings(inSettings),
-			mCollector(ioCol)
+			mCollector(ioCol),
+			mUseStage10d((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 16) != 0)
 		{
 			Mat44 inverse_transform2 = inT2.InversedRotationTranslation();
 			Mat44 transform1_to_2 = inverse_transform2 * inT1;
 			AABox bounds_of_1 = inS1->GetLocalBounds().Scaled(inSc1);
 			bounds_of_1.ExpandBy(Vec3::sReplicate(inSettings.mMaxSeparationDistance));
 			mBoundsOf1InSpaceOf2 = bounds_of_1.Transformed(transform1_to_2);
+			mBMinX = mBoundsOf1InSpaceOf2.mMin.SplatX();
+			mBMinY = mBoundsOf1InSpaceOf2.mMin.SplatY();
+			mBMinZ = mBoundsOf1InSpaceOf2.mMin.SplatZ();
+			mBMaxX = mBoundsOf1InSpaceOf2.mMax.SplatX();
+			mBMaxY = mBoundsOf1InSpaceOf2.mMax.SplatY();
+			mBMaxZ = mBoundsOf1InSpaceOf2.mMax.SplatZ();
+			const Vec3 orig1 = transform1_to_2.GetTranslation();
+			mOrig1X = orig1.SplatX();
+			mOrig1Y = orig1.SplatY();
+			mOrig1Z = orig1.SplatZ();
+			const Vec3 bc2 = mBoundsOf1InSpaceOf2.GetCenter();
+			const Vec3 be2 = mBoundsOf1InSpaceOf2.GetExtent();
+			mBC2X = bc2.SplatX();
+			mBC2Y = bc2.SplatY();
+			mBC2Z = bc2.SplatZ();
+			mBE2X = be2.SplatX();
+			mBE2Y = be2.SplatY();
+			mBE2Z = be2.SplatZ();
+			mScaleSign2 = ScaleHelpers::IsInsideOut(inSc2) ? -1.0f : 1.0f;
+			mIgnoreBackFaces = (inSettings.mBackFaceMode == EBackFaceMode::IgnoreBackFaces);
 		}
 
 		~LightCollideVisitor()
@@ -1319,39 +1514,118 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 			}
 		}
 
-		JPH_INLINE void VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, SubShapeID inSubShapeID2)
+		// PlayForge v7-4: Native 4-wide SIMD SOA triangle batch AABB culling (zero transpose for rejected triangles!)
+		JPH_INLINE void VisitTriangles(const TriangleCodec::DecodingContext &ioContext, const void *inTriangles, int inNumTriangles, uint32 inTriangleBlockID)
 		{
-			if (mCollider == nullptr)
+			const SubShapeIDCreator block_sub_id = mSubShapeIDCreator2.PushID(inTriangleBlockID, mTriangleBlockIDBits);
+			ioContext.UnpackSOA(inTriangles, uint32(inNumTriangles), [&](Vec4Arg inV1x, Vec4Arg inV1y, Vec4Arg inV1z, Vec4Arg inV2x, Vec4Arg inV2y, Vec4Arg inV2z, Vec4Arg inV3x, Vec4Arg inV3y, Vec4Arg inV3z, const uint8 inFlags[4], uint32 inStartIdx, int inBlockCount)
 			{
-				if (!s_pf_collide_convex_slot.mInUse)
+				uint32 mask = (1u << inBlockCount) - 1u;
+				if (mUseStage10d)
 				{
-					s_pf_collide_convex_slot.mInUse = true;
-					mCollider = new (s_pf_collide_convex_slot.mStorage) CollideConvexVsTriangles(mShape1, mScale1, mScale2, mTransform1, mTransform2, mSubShapeID1, mSettings, mCollector);
+					Vec4 x1 = inV1x, y1 = inV1y, z1 = inV1z;
+					Vec4 x2 = inV2x, y2 = inV2y, z2 = inV2z;
+					Vec4 x3 = inV3x, y3 = inV3y, z3 = inV3z;
+					if constexpr (!Unscaled)
+					{
+						x1 *= mScale2X; y1 *= mScale2Y; z1 *= mScale2Z;
+						x2 *= mScale2X; y2 *= mScale2Y; z2 *= mScale2Z;
+						x3 *= mScale2X; y3 *= mScale2Y; z3 *= mScale2Z;
+					}
+					const Vec4 tmin_x = Vec4::sMin(Vec4::sMin(x1, x2), x3);
+					const Vec4 tmax_x = Vec4::sMax(Vec4::sMax(x1, x2), x3);
+					const Vec4 tmin_y = Vec4::sMin(Vec4::sMin(y1, y2), y3);
+					const Vec4 tmax_y = Vec4::sMax(Vec4::sMax(y1, y2), y3);
+					const Vec4 tmin_z = Vec4::sMin(Vec4::sMin(z1, z2), z3);
+					const Vec4 tmax_z = Vec4::sMax(Vec4::sMax(z1, z2), z3);
+					const UVec4 ov_x = UVec4::sAnd(Vec4::sLessOrEqual(tmin_x, mBMaxX), Vec4::sGreaterOrEqual(tmax_x, mBMinX));
+					const UVec4 ov_y = UVec4::sAnd(Vec4::sLessOrEqual(tmin_y, mBMaxY), Vec4::sGreaterOrEqual(tmax_y, mBMinY));
+					const UVec4 ov_z = UVec4::sAnd(Vec4::sLessOrEqual(tmin_z, mBMaxZ), Vec4::sGreaterOrEqual(tmax_z, mBMinZ));
+					mask &= uint32(UVec4::sAnd(UVec4::sAnd(ov_x, ov_y), ov_z).GetTrues());
+					if (mask == 0u)
+						return;
+
+					// PlayForge v7-17: 4-wide SOA triangle backface & plane-vs-AABB separation pre-cull
+					// Eliminates scalar extraction & CollideConvexVsTriangles setup for backfacing / plane-separated triangles.
+					const Vec4 e1x = x2 - x1, e1y = y2 - y1, e1z = z2 - z1;
+					const Vec4 e2x = x3 - x1, e2y = y3 - y1, e2z = z3 - z1;
+					Vec4 nx = e1y * e2z - e1z * e2y;
+					Vec4 ny = e1z * e2x - e1x * e2z;
+					Vec4 nz = e1x * e2y - e1y * e2x;
+					if constexpr (!Unscaled)
+					{
+						const Vec4 sgn = Vec4::sReplicate(mScaleSign2);
+						nx *= sgn; ny *= sgn; nz *= sgn;
+					}
+					if (mIgnoreBackFaces)
+					{
+						const Vec4 bf_dot = nx * (x1 - mOrig1X) + ny * (y1 - mOrig1Y) + nz * (z1 - mOrig1Z);
+						mask &= ~uint32(Vec4::sGreater(bf_dot, Vec4::sReplicate(1.0e-5f)).GetTrues());
+						if (mask == 0u)
+							return;
+					}
+					const Vec4 dist_c = (nx * (mBC2X - x1) + ny * (mBC2Y - y1) + nz * (mBC2Z - z1)).Abs();
+					const Vec4 r_plane = nx.Abs() * mBE2X + ny.Abs() * mBE2Y + nz.Abs() * mBE2Z;
+					mask &= ~uint32(Vec4::sGreater(dist_c, r_plane * Vec4::sReplicate(1.001f) + Vec4::sReplicate(1.0e-4f)).GetTrues());
+					if (mask == 0u)
+						return;
 				}
-				else
+				if (mCollider == nullptr)
 				{
-					mCollider = new CollideConvexVsTriangles(mShape1, mScale1, mScale2, mTransform1, mTransform2, mSubShapeID1, mSettings, mCollector);
-					mOwnsHeap = true;
+					if (!s_pf_collide_convex_slot.mInUse)
+					{
+						s_pf_collide_convex_slot.mInUse = true;
+						mCollider = new (s_pf_collide_convex_slot.mStorage) CollideConvexVsTriangles(mShape1, mScale1, mScale2, mTransform1, mTransform2, mSubShapeID1, mSettings, mCollector);
+					}
+					else
+					{
+						mCollider = new CollideConvexVsTriangles(mShape1, mScale1, mScale2, mTransform1, mTransform2, mSubShapeID1, mSettings, mCollector);
+						mOwnsHeap = true;
+					}
 				}
-			}
-			mCollider->Collide(inV0, inV1, inV2, inActiveEdges, inSubShapeID2);
+				while (mask != 0u)
+				{
+					const uint32 lane = CountTrailingZeros(mask);
+					mask &= mask - 1u;
+					const Vec3 v0(inV1x[lane], inV1y[lane], inV1z[lane]);
+					const Vec3 v1(inV2x[lane], inV2y[lane], inV2z[lane]);
+					const Vec3 v2(inV3x[lane], inV3y[lane], inV3z[lane]);
+					const uint8 active_edges = uint8(inFlags[lane] >> FLAGS_ACTIVE_EGDE_SHIFT);
+					const SubShapeID sub_id = block_sub_id.PushID(inStartIdx + lane, NumTriangleBits).GetID();
+					mCollider->Collide(v0, v1, v2, active_edges, sub_id);
+					if (mCollector.ShouldEarlyOut())
+						return;
+				}
+			});
 		}
 
 		const ConvexShape *			mShape1;
 		Vec3						mScale1;
 		Vec3						mScale2;
+		Vec4						mScale2X, mScale2Y, mScale2Z;
 		Mat44						mTransform1;
 		Mat44						mTransform2;
 		SubShapeID					mSubShapeID1;
+		SubShapeIDCreator			mSubShapeIDCreator2;
+		uint						mTriangleBlockIDBits;
 		const CollideShapeSettings &mSettings;
 		CollideShapeCollector &		mCollector;
 		AABox						mBoundsOf1InSpaceOf2;
+		Vec4						mBMinX, mBMinY, mBMinZ;
+		Vec4						mBMaxX, mBMaxY, mBMaxZ;
+		Vec4						mOrig1X, mOrig1Y, mOrig1Z;
+		Vec4						mBC2X, mBC2Y, mBC2Z;
+		Vec4						mBE2X, mBE2Y, mBE2Z;
+		float						mScaleSign2 = 1.0f;
 		CollideConvexVsTriangles *	mCollider = nullptr;
 		bool						mOwnsHeap = false;
+		bool						mUseStage10d = false;
+		bool						mIgnoreBackFaces = false;
 	};
 
-	LightCollideVisitor visitor(inShape1, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1.GetID(), inCollideShapeSettings, ioCollector);
-	inShape2->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
+	const uint block_bits = NodeCodec::DecodingContext::sTriangleBlockIDBits(sGetNodeHeader(inShape2->mTree));
+	LightCollideVisitor visitor(inShape1, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1.GetID(), inSubShapeIDCreator2, block_bits, inCollideShapeSettings, ioCollector);
+	inShape2->WalkTree(visitor);
 }
 
 PLAYFORGE_NOINLINE void MeshShape::sCollideConvexVsMeshStock(const ConvexShape *shape1, const MeshShape *shape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector)
@@ -1458,6 +1732,64 @@ void MeshShape::sCollideSphereVsMesh(const Shape *inShape1, const Shape *inShape
 	shape2->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
 }
 
+void MeshShape::sCollideCapsuleVsMesh(const Shape *inShape1, const Shape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, [[maybe_unused]] const ShapeFilter &inShapeFilter)
+{
+	JPH_PROFILE_FUNCTION();
+
+	JPH_ASSERT(inShape1->GetSubType() == EShapeSubType::Capsule);
+	JPH_ASSERT(inShape2->GetType() == EShapeType::Mesh);
+	const CapsuleShape *shape1 = static_cast<const CapsuleShape *>(inShape1);
+	const MeshShape *shape2 = static_cast<const MeshShape *>(inShape2);
+
+	auto run_walk = [&](auto unscaled_tag)
+	{
+		constexpr bool cUnscaled = decltype(unscaled_tag)::value;
+		struct Visitor : public CollideCapsuleVsTriangles
+		{
+			using CollideCapsuleVsTriangles::CollideCapsuleVsTriangles;
+
+			JPH_INLINE bool ShouldAbort() const
+			{
+				return mCollector.ShouldEarlyOut();
+			}
+
+			JPH_INLINE bool ShouldVisitNode([[maybe_unused]] int inStackTop) const
+			{
+				return true;
+			}
+
+			JPH_INLINE int VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, [[maybe_unused]] int inStackTop) const
+			{
+				if constexpr (cUnscaled)
+				{
+					UVec4 collides = AABox4VsBox(mBoundsOf1InSpaceOf2, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
+					return CountAndSortTrues(collides, ioProperties);
+				}
+				else
+				{
+					Vec4 bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z;
+					AABox4Scale(mScale2, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+					UVec4 collides = AABox4VsBox(mBoundsOf1InSpaceOf2, bounds_min_x, bounds_min_y, bounds_min_z, bounds_max_x, bounds_max_y, bounds_max_z);
+					return CountAndSortTrues(collides, ioProperties);
+				}
+			}
+
+			JPH_INLINE void VisitTriangle(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2, uint8 inActiveEdges, SubShapeID inSubShapeID2)
+			{
+				Collide<cUnscaled>(inV0, inV1, inV2, inActiveEdges, inSubShapeID2);
+			}
+		};
+
+		Visitor visitor(shape1, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1.GetID(), inCollideShapeSettings, ioCollector);
+		shape2->WalkTreePerTriangle(inSubShapeIDCreator2, visitor);
+	};
+
+	if (ScaleHelpers::IsNotScaled(inScale2))
+		run_walk(std::true_type {});
+	else
+		run_walk(std::false_type {});
+}
+
 void MeshShape::SaveBinaryState(StreamOut &inStream) const
 {
 	Shape::SaveBinaryState(inStream);
@@ -1547,6 +1879,7 @@ void MeshShape::sRegister()
 
 	// Specialized collision functions
 	CollisionDispatch::sRegisterCollideShape(EShapeSubType::Sphere, EShapeSubType::Mesh, sCollideSphereVsMesh);
+	CollisionDispatch::sRegisterCollideShape(EShapeSubType::Capsule, EShapeSubType::Mesh, sCollideCapsuleVsMesh);
 	CollisionDispatch::sRegisterCastShape(EShapeSubType::Sphere, EShapeSubType::Mesh, sCastSphereVsMesh);
 }
 

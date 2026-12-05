@@ -251,6 +251,13 @@ public:
 	/// Find all colliding pairs between dynamic bodies, calls ioPairCollector for every pair found
 	void						FindCollidingPairs(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, const ObjectLayerPairFilter &inObjectLayerPairFilter) const;
 
+	/// Stage 9B-1: Fast 3D QuadTree pair query when all bodies in this layer are active dynamic bodies on one self-colliding layer
+	/// Checks b1_id < b2_id BEFORE dereferencing Body* (eliminates 50% of random L2/L3 Body* cache misses + all virtual ShouldCollide calls)
+	void						FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector) const;
+
+	/// Stage 9B-1: Exact number of bodies currently stored in this quad tree layer
+	inline uint32				GetNumBodies() const				{ return mNumBodies.load(memory_order_relaxed); }
+
 #ifdef JPH_TRACK_BROADPHASE_STATS
 	/// Sum up all the ticks spent in the various layers
 	uint64						GetTicks100Pct() const;

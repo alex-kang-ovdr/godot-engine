@@ -22,11 +22,172 @@
 #endif
 	JPH_SUPPRESS_WARNING_POP
 #endif
-#ifdef JPH_PLATFORM_LINUX
+#if defined(JPH_PLATFORM_LINUX) || defined(JPH_PLATFORM_ANDROID)
 	#include <sys/prctl.h>
+#endif
+#ifdef JPH_PLATFORM_ANDROID
+	#include <sched.h>
+	#include <unistd.h>
+	#include <sys/syscall.h>
+	#include <cstdio>
+	#include <cstdlib>
 #endif
 
 JPH_NAMESPACE_BEGIN
+
+#ifdef JPH_PLATFORM_ANDROID
+namespace
+{
+	struct AndroidBigCoreTopology
+	{
+		cpu_set_t	mBigMask;
+		cpu_set_t	mLittleMask;
+		int			mBigCount = 0;
+		int			mTotalOnline = 0;
+		bool		mHeterogeneous = false;
+	};
+
+	static const AndroidBigCoreTopology &GetAndroidBigCoreTopology()
+	{
+		static const AndroidBigCoreTopology sTopo = []() -> AndroidBigCoreTopology {
+			AndroidBigCoreTopology t;
+			CPU_ZERO(&t.mBigMask);
+			CPU_ZERO(&t.mLittleMask);
+
+			long ncpu_l = sysconf(_SC_NPROCESSORS_CONF);
+			if (ncpu_l <= 0)
+				return t;
+			int ncpu = (ncpu_l > CPU_SETSIZE) ? CPU_SETSIZE : static_cast<int>(ncpu_l);
+
+			long freqs[CPU_SETSIZE];
+			long min_freq = LONG_MAX;
+			long max_freq = 0;
+			int readable = 0;
+			for (int i = 0; i < ncpu; ++i)
+			{
+				freqs[i] = 0;
+				char path[128];
+				std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+				FILE *fp = std::fopen(path, "r");
+				if (!fp)
+				{
+					std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", i);
+					fp = std::fopen(path, "r");
+				}
+				if (fp)
+				{
+					long f = 0;
+					if (std::fscanf(fp, "%ld", &f) == 1 && f > 0)
+					{
+						freqs[i] = f;
+						if (f < min_freq) min_freq = f;
+						if (f > max_freq) max_freq = f;
+						readable++;
+					}
+					std::fclose(fp);
+				}
+			}
+
+			t.mTotalOnline = readable;
+			if (readable >= 4 && max_freq > min_freq)
+			{
+				// Select all Big + Prime cores strictly faster than the LITTLE cluster
+				for (int i = 0; i < ncpu; ++i)
+				{
+					if (freqs[i] > min_freq)
+					{
+						CPU_SET(i, &t.mBigMask);
+						t.mBigCount++;
+					}
+					else if (freqs[i] > 0)
+					{
+						CPU_SET(i, &t.mLittleMask);
+					}
+				}
+				t.mHeterogeneous = (t.mBigCount >= 2 && t.mBigCount < readable);
+			}
+			return t;
+		}();
+		return sTopo;
+	}
+
+	static bool ApplyAndroidBigCoreAffinity(int inTotalThreads, uint64 *outPrevLo = nullptr, uint64 *outPrevHi = nullptr)
+	{
+		if (const char *no_aff = std::getenv("PLAYFORGE_JOLT_NO_AFFINITY"))
+			if (std::atoi(no_aff) != 0)
+				return false;
+
+		const AndroidBigCoreTopology &topo = GetAndroidBigCoreTopology();
+		if (!topo.mHeterogeneous || inTotalThreads > topo.mBigCount)
+			return false;
+
+		cpu_set_t cur_mask;
+		CPU_ZERO(&cur_mask);
+		if (sched_getaffinity(0, sizeof(cur_mask), &cur_mask) != 0)
+			return false;
+
+		// If caller already restricted affinity to exclude LITTLE cores (e.g. explicit taskset f0 / 80), respect it.
+		bool has_little = false;
+		bool has_big = false;
+		for (int i = 0; i < CPU_SETSIZE; ++i)
+		{
+			if (!CPU_ISSET(i, &cur_mask))
+				continue;
+			if (CPU_ISSET(i, &topo.mLittleMask)) has_little = true;
+			if (CPU_ISSET(i, &topo.mBigMask)) has_big = true;
+		}
+		if (!has_little || !has_big)
+			return false;
+
+		if (outPrevLo && outPrevHi)
+		{
+			uint64 lo = 0, hi = 0;
+			for (int i = 0; i < 64 && i < CPU_SETSIZE; ++i)
+				if (CPU_ISSET(i, &cur_mask)) lo |= (1ULL << i);
+			for (int i = 64; i < 128 && i < CPU_SETSIZE; ++i)
+				if (CPU_ISSET(i, &cur_mask)) hi |= (1ULL << (i - 64));
+			*outPrevLo = lo;
+			*outPrevHi = hi;
+		}
+
+		// Request full Big+Prime cluster mask; kernel intersects with online/cpuset CPUs and expands as core_ctl brings Big cores online.
+		return sched_setaffinity(0, sizeof(topo.mBigMask), &topo.mBigMask) == 0;
+	}
+
+	static void RestoreAndroidAffinity(uint64 inPrevLo, uint64 inPrevHi)
+	{
+		if (inPrevLo == 0 && inPrevHi == 0)
+			return;
+		cpu_set_t mask;
+		CPU_ZERO(&mask);
+		for (int i = 0; i < 64 && i < CPU_SETSIZE; ++i)
+			if (inPrevLo & (1ULL << i)) CPU_SET(i, &mask);
+		for (int i = 64; i < 128 && i < CPU_SETSIZE; ++i)
+			if (inPrevHi & (1ULL << (i - 64))) CPU_SET(i, &mask);
+		sched_setaffinity(0, sizeof(mask), &mask);
+	}
+}
+
+uint JobSystemThreadPool::GetWorkerThreadIDs(int32_t *outTids, uint inMaxTids) const
+{
+	if (!mWorkerTids || !outTids || inMaxTids == 0)
+		return 0;
+	uint count = 0;
+	const uint n = min((uint)mThreads.size(), inMaxTids);
+	for (uint i = 0; i < n; ++i)
+	{
+		int32_t tid = mWorkerTids[i].load(std::memory_order_acquire);
+		if (tid > 0)
+			outTids[count++] = tid;
+	}
+	return count;
+}
+
+void JobSystemThreadPool::EnsureCurrentThreadBigCoreAffinity() const
+{
+	ApplyAndroidBigCoreAffinity(int(mThreads.size()) + 1);
+}
+#endif
 
 void JobSystemThreadPool::Init(uint inMaxJobs, uint inMaxBarriers, int inNumThreads)
 {
@@ -66,6 +227,17 @@ void JobSystemThreadPool::StartThreads([[maybe_unused]] int inNumThreads)
 	mHeads = reinterpret_cast<atomic<uint> *>(Allocate(sizeof(atomic<uint>) * inNumThreads));
 	for (int i = 0; i < inNumThreads; ++i)
 		mHeads[i] = 0;
+
+#ifdef JPH_PLATFORM_ANDROID
+	mWorkerTids = reinterpret_cast<atomic<int32_t> *>(Allocate(sizeof(atomic<int32_t>) * inNumThreads));
+	for (int i = 0; i < inNumThreads; ++i)
+		mWorkerTids[i] = 0;
+
+	// Pin main thread (and inherited worker threads) to Big+Prime cluster on heterogeneous big.LITTLE Android SoCs
+	mSavedMainAffinityLo = 0;
+	mSavedMainAffinityHi = 0;
+	mRestoredMainAffinity = ApplyAndroidBigCoreAffinity(inNumThreads + 1, &mSavedMainAffinityLo, &mSavedMainAffinityHi);
+#endif
 
 	// Start running threads
 	JPH_ASSERT(mThreads.empty());
@@ -115,6 +287,19 @@ void JobSystemThreadPool::StopThreads()
 	Free(mHeads);
 	mHeads = nullptr;
 	mTail = 0;
+
+#ifdef JPH_PLATFORM_ANDROID
+	if (mWorkerTids)
+	{
+		Free(mWorkerTids);
+		mWorkerTids = nullptr;
+	}
+	if (mRestoredMainAffinity)
+	{
+		RestoreAndroidAffinity(mSavedMainAffinityLo, mSavedMainAffinityHi);
+		mRestoredMainAffinity = false;
+	}
+#endif
 }
 
 JobHandle JobSystemThreadPool::CreateJob(const char *inJobName, ColorArg inColor, const JobFunction &inJobFunction, uint32 inNumDependencies)
@@ -298,13 +483,13 @@ void JobSystemThreadPool::QueueJobs(Job **inJobs, uint inNumJobs)
 			RaiseThreadNameException(inName);
 #endif // !JPH_COMPILER_MINGW
 	}
-#elif defined(JPH_PLATFORM_LINUX)
+#elif defined(JPH_PLATFORM_LINUX) || defined(JPH_PLATFORM_ANDROID)
 	static void SetThreadName(const char *inName)
 	{
 		JPH_ASSERT(strlen(inName) < 16); // String will be truncated if it is longer
 		prctl(PR_SET_NAME, inName, 0, 0, 0);
 	}
-#endif // JPH_PLATFORM_LINUX
+#endif // JPH_PLATFORM_LINUX || JPH_PLATFORM_ANDROID
 
 void JobSystemThreadPool::ThreadMain(int inThreadIndex)
 {
@@ -312,9 +497,15 @@ void JobSystemThreadPool::ThreadMain(int inThreadIndex)
 	char name[64];
 	snprintf(name, sizeof(name), "Worker %d", int(inThreadIndex + 1));
 
-#if defined(JPH_PLATFORM_WINDOWS) || defined(JPH_PLATFORM_LINUX)
+#if defined(JPH_PLATFORM_WINDOWS) || defined(JPH_PLATFORM_LINUX) || defined(JPH_PLATFORM_ANDROID)
 	SetThreadName(name);
 #endif // JPH_PLATFORM_WINDOWS && !JPH_COMPILER_MINGW
+
+#ifdef JPH_PLATFORM_ANDROID
+	ApplyAndroidBigCoreAffinity(int(mThreads.size()) + 1);
+	if (mWorkerTids)
+		mWorkerTids[inThreadIndex].store(static_cast<int32_t>(syscall(SYS_gettid)), std::memory_order_release);
+#endif
 
 	// Enable floating point exceptions
 	FPExceptionsEnable enable_exceptions;

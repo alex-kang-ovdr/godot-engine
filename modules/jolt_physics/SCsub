@@ -17,6 +17,12 @@ elif env["arch"] == "x86_64" and env["platform"] in ("windows", "linuxbsd", "mac
         env_jolt.Append(CCFLAGS=["/arch:AVX2"])
     else:
         env_jolt.Append(CCFLAGS=["-mavx2", "-mfma", "-msse4.2", "-mlzcnt", "-mbmi"])
+elif env["platform"] == "android" and env["arch"] == "arm64":
+    # PlayForge: Selective ThinLTO + -O3 + FMA contraction strictly inside Jolt Physics (avoids engine-wide +9.3MB bloat).
+    if env["target"] == "template_release":
+        env_jolt.Append(CCFLAGS=["-O3", "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=fast"])
+        if env["lto"] == "none":
+            env_jolt.Append(CCFLAGS=["-flto=thin"])
 
 # Thirdparty source files
 

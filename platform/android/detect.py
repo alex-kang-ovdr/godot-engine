@@ -87,6 +87,10 @@ def get_flags():
 # Check if Android NDK version is installed
 # If not, install it.
 def install_ndk_if_needed(env: "SConsEnvironment"):
+    override_ndk = os.environ.get("ANDROID_NDK_ROOT", "")
+    if override_ndk and os.path.exists(override_ndk):
+        env["ANDROID_NDK_ROOT"] = override_ndk
+        return
     sdk_root = env["ANDROID_HOME"]
     if not os.path.exists(get_android_ndk_root(env)):
         extension = ".bat" if os.name == "nt" else ""
@@ -150,6 +154,8 @@ def configure(env: "SConsEnvironment"):
         target_triple = "armv7a-linux-androideabi"
     elif env["arch"] == "arm64":
         target_triple = "aarch64-linux-android"
+        # PlayForge P0-2: Runtime ARMv8.1+ LSE single-instruction atomics with 100% ARMv8.0 fallback compatibility
+        env.Append(CCFLAGS=["-moutline-atomics"])
     elif env["arch"] == "x86_32":
         target_triple = "i686-linux-android"
     elif env["arch"] == "x86_64":
@@ -162,7 +168,9 @@ def configure(env: "SConsEnvironment"):
 
     # LTO
 
-    if env["lto"] == "auto":  # LTO benefits for Android (size, performance) haven't been clearly established yet.
+    if env["lto"] == "auto":
+        # PlayForge: Keep global LTO disabled to prevent +9.3MB .text bloat / L1i pressure across 3,000+ non-physics TUs;
+        # hot physics modules (modules/jolt_physics/SCsub) opt into selective ThinLTO mixed-object linking instead.
         env["lto"] = "none"
 
     if env["lto"] != "none":
@@ -172,6 +180,9 @@ def configure(env: "SConsEnvironment"):
         else:
             env.Append(CCFLAGS=["-flto"])
             env.Append(LINKFLAGS=["-flto"])
+    elif env["target"] == "template_release" and env["arch"] == "arm64":
+        # Allow LLD mixed ThinLTO linking for selective bitcode modules (e.g. modules/jolt_physics).
+        env.Append(LINKFLAGS=["-flto=thin"])
 
     # Compiler configuration
 
