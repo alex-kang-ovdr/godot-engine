@@ -682,6 +682,12 @@ bool BroadPhaseQuadTree::PrepareActiveSap(const BodyID *inActiveBodies, uint32 i
 
 	for (uint32 i = 0; i < inNumActiveBodies; ++i)
 	{
+		if (i + 8u < inNumActiveBodies)
+		{
+			const uint32 pf_idx = inActiveBodies[i + 8u].GetIndex();
+			PlayForgePrefetch(&tracking[pf_idx]);
+			PlayForgePrefetch(bodies[pf_idx]);
+		}
 		const uint32 bidx = inActiveBodies[i].GetIndex();
 		const Tracking &tr = tracking[bidx];
 		if (tr.mBroadPhaseLayer != bpl0 || tr.mObjectLayer != ol0)

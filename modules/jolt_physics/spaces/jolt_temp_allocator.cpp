@@ -57,7 +57,8 @@ ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WIT
 
 namespace {
 
-constexpr uint64_t MAX_AUTO_GROW_CAPACITY_B = 128ULL * 1024ULL * 1024ULL;
+// PlayForge v7-21: Raise auto-grow cap 128 MB -> 256 MB so 21k+ voxel mega-scenes (#90/#91) stay zero-page-fault in TempAllocator
+constexpr uint64_t MAX_AUTO_GROW_CAPACITY_B = 256ULL * 1024ULL * 1024ULL;
 
 template <typename TValue, typename TAlignment>
 constexpr TValue align_up(TValue p_value, TAlignment p_alignment) {

@@ -11,6 +11,7 @@
 #include <Jolt/Core/Atomics.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Core/QuickSort.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 
 JPH_NAMESPACE_BEGIN
 
@@ -293,13 +294,37 @@ void IslandBuilder::BuildConstraintIslands(const uint32 *inConstraintToBody, uin
 	uint32 *constraints = (uint32 *)inTempAllocator->Allocate(inNumConstraints * sizeof(uint32));
 	uint32 *constraint_ends = (uint32 *)inTempAllocator->Allocate((mNumIslands + 1) * sizeof(uint32));
 
+	// PlayForge v7-21: Fast single-island path — skips 2x random mBodyLinks[body_idx] dereferences over ~67k contacts!
+	if (mNumIslands == 1)
+	{
+		uint32 out_idx = 0;
+		for (uint32 constraint = 0; constraint < inNumConstraints; ++constraint)
+		{
+			if (inConstraintToBody[constraint] != Body::cInactiveIndex)
+				constraints[out_idx++] = constraint;
+		}
+		constraint_ends[0] = out_idx;
+		constraint_ends[1] = out_idx;
+		JPH_ASSERT(outConstraints == nullptr);
+		outConstraints = constraints;
+		JPH_ASSERT(outConstraintsEnd == nullptr);
+		outConstraintsEnd = constraint_ends;
+		return;
+	}
+
 	// Reset sizes
 	for (uint32 island = 0; island < mNumIslands; ++island)
 		constraint_ends[island] = 0;
 
-	// Loop over array and increment start relative position for the next island
+	// Loop over array and increment start relative position for the next island (PlayForge v7-21: +8 prefetch on mBodyLinks)
 	for (uint32 constraint = 0; constraint < inNumConstraints; ++constraint)
 	{
+		if (constraint + 8 < inNumConstraints)
+		{
+			const uint32 next_body = inConstraintToBody[constraint + 8];
+			if (next_body != Body::cInactiveIndex)
+				PlayForgePrefetch(&mBodyLinks[next_body]);
+		}
 		uint32 body_idx = inConstraintToBody[constraint];
 		if (body_idx == Body::cInactiveIndex)
 			continue; // Stage 8D-1: unused chunk tail slot
@@ -312,9 +337,15 @@ void IslandBuilder::BuildConstraintIslands(const uint32 *inConstraintToBody, uin
 	for (uint32 island = 1; island < mNumIslands; ++island)
 		constraint_ends[island] += constraint_ends[island - 1];
 
-	// Loop over array and collect constraints
+	// Loop over array and collect constraints (PlayForge v7-21: +8 prefetch on mBodyLinks)
 	for (uint32 constraint = 0; constraint < inNumConstraints; ++constraint)
 	{
+		if (constraint + 8 < inNumConstraints)
+		{
+			const uint32 next_body = inConstraintToBody[constraint + 8];
+			if (next_body != Body::cInactiveIndex)
+				PlayForgePrefetch(&mBodyLinks[next_body]);
+		}
 		uint32 body_idx = inConstraintToBody[constraint];
 		if (body_idx == Body::cInactiveIndex)
 			continue; // Stage 8D-1: unused chunk tail slot
