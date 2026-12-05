@@ -1714,8 +1714,10 @@ void PhysicsSystem::ProcessBodyPairBatch(ContactAllocator &ioContactAllocator, c
 		const Body *bb = &mBodyManager.GetBody(p.mBodyB);
 		PlayForgePrefetch(ba);
 		PlayForgePrefetch(reinterpret_cast<const char *>(ba) + 64);
+		PlayForgePrefetch(reinterpret_cast<const char *>(ba) + 128);
 		PlayForgePrefetch(bb);
 		PlayForgePrefetch(reinterpret_cast<const char *>(bb) + 64);
+		PlayForgePrefetch(reinterpret_cast<const char *>(bb) + 128);
 
 		const BodyPair key = (p.mBodyA < p.mBodyB) ? p : BodyPair(p.mBodyB, p.mBodyA);
 		const uint64 h = key.GetHash();

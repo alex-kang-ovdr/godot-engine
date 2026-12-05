@@ -57,7 +57,10 @@ ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WIT
 
 namespace {
 
-// PlayForge v7-21: Raise auto-grow cap 128 MB -> 256 MB so 21k+ voxel mega-scenes (#90/#91) stay zero-page-fault in TempAllocator
+// PlayForge v7-21 / v7-24: Demand-started smooth 1.25x auto-grow (4 MiB start, 4 MiB granularity, Free-before-Allocate)
+// Eliminates 64 MiB eager commit on small/medium scenes, 64->128 MiB 2x overshoot, and 64+128=192 MiB overlap peak on #90/#91!
+constexpr uint64_t INITIAL_AUTO_GROW_CAPACITY_B = 4ULL * 1024ULL * 1024ULL;
+constexpr uint64_t GROW_GRANULARITY_B = 4ULL * 1024ULL * 1024ULL;
 constexpr uint64_t MAX_AUTO_GROW_CAPACITY_B = 256ULL * 1024ULL * 1024ULL;
 
 template <typename TValue, typename TAlignment>
@@ -65,11 +68,19 @@ constexpr TValue align_up(TValue p_value, TAlignment p_alignment) {
 	return (p_value + p_alignment - 1) & ~(p_alignment - 1);
 }
 
+inline uint64_t compute_initial_capacity(uint64_t p_base_capacity) {
+	const bool auto_grow = (JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed) & 1) != 0;
+	if (auto_grow && p_base_capacity > INITIAL_AUTO_GROW_CAPACITY_B) {
+		return INITIAL_AUTO_GROW_CAPACITY_B;
+	}
+	return p_base_capacity;
+}
+
 } //namespace
 
 JoltTempAllocator::JoltTempAllocator() :
 		base_capacity((uint64_t)JoltProjectSettings::temp_memory_b),
-		capacity((uint64_t)JoltProjectSettings::temp_memory_b),
+		capacity(compute_initial_capacity(base_capacity)),
 		base(static_cast<uint8_t *>(JPH::Allocate((size_t)capacity))) {
 }
 
@@ -141,40 +152,48 @@ void JoltTempAllocator::maybe_grow_for_next_step() {
 	const uint64_t step_peak = peak_top;
 	peak_top = 0;
 
-	if (step_peak > capacity && capacity < MAX_AUTO_GROW_CAPACITY_B) {
+	const uint64_t max_cap = base_capacity > MAX_AUTO_GROW_CAPACITY_B ? base_capacity : MAX_AUTO_GROW_CAPACITY_B;
+	const uint64_t min_cap = base_capacity < INITIAL_AUTO_GROW_CAPACITY_B ? base_capacity : INITIAL_AUTO_GROW_CAPACITY_B;
+
+	if (step_peak > capacity && capacity < max_cap) {
 		low_usage_frames = 0;
-		uint64_t target = capacity > 0 ? capacity : (1024ULL * 1024ULL);
-		while (target < step_peak && target < MAX_AUTO_GROW_CAPACITY_B) {
-			target *= 2ULL;
+		uint64_t target = align_up(step_peak + (step_peak >> 2), GROW_GRANULARITY_B);
+		if (target < capacity + GROW_GRANULARITY_B) {
+			target = align_up(capacity + GROW_GRANULARITY_B, GROW_GRANULARITY_B);
 		}
-		if (target > MAX_AUTO_GROW_CAPACITY_B) {
-			target = MAX_AUTO_GROW_CAPACITY_B;
+		if (target > max_cap) {
+			target = max_cap;
 		}
 		if (target > capacity) {
-			uint8_t *new_base = static_cast<uint8_t *>(JPH::Allocate((size_t)target));
-			if (new_base != nullptr) {
-				JPH::Free(base);
-				base = new_base;
+			// PlayForge v7-24: Free-before-Allocate (safe because top == 0) to eliminate old+new 2x peak RAM spike
+			JPH::Free(base);
+			base = static_cast<uint8_t *>(JPH::Allocate((size_t)target));
+			if (base != nullptr) {
 				capacity = target;
+			} else {
+				capacity = min_cap;
+				base = static_cast<uint8_t *>(JPH::Allocate((size_t)capacity));
 			}
 		}
 		return;
 	}
 
-	// PlayForge: Shrink back toward base_capacity when sustained usage stays <= 25% for 60 steps (~1s).
-	if (capacity > base_capacity && step_peak <= (capacity >> 2)) {
+	// PlayForge: Shrink back toward min_cap when sustained usage stays <= 25% for 60 steps (~1s).
+	if (capacity > min_cap && step_peak <= (capacity >> 2)) {
 		if (++low_usage_frames >= 60u) {
 			low_usage_frames = 0;
-			uint64_t target = capacity >> 1;
-			if (target < base_capacity) {
-				target = base_capacity;
+			uint64_t target = align_up(capacity >> 1, GROW_GRANULARITY_B);
+			if (target < min_cap) {
+				target = min_cap;
 			}
 			if (target < capacity) {
-				uint8_t *new_base = static_cast<uint8_t *>(JPH::Allocate((size_t)target));
-				if (new_base != nullptr) {
-					JPH::Free(base);
-					base = new_base;
+				JPH::Free(base);
+				base = static_cast<uint8_t *>(JPH::Allocate((size_t)target));
+				if (base != nullptr) {
 					capacity = target;
+				} else {
+					capacity = min_cap;
+					base = static_cast<uint8_t *>(JPH::Allocate((size_t)capacity));
 				}
 			}
 		}

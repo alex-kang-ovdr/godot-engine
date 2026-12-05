@@ -845,9 +845,10 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	// (avoids 17-54MB TempAllocator bloat on small scenes while providing 4x/2x impact headroom against sudden contact spikes).
 	JPH_ASSERT(mConstraints == nullptr);
 	const uint32 active_rb = inContext->mPhysicsSystem->GetNumActiveBodies(EBodyType::RigidBody);
-	const uint32 floor_cap = max<uint32>(2048u, active_rb * 4u + 1024u);
+	// PlayForge v7-24: Use 1.25x + 2048 headroom (and zero redundant floor_cap) above 16k contacts to save ~6 MB on mega-scenes
+	const uint32 floor_cap = (mPrevStepConstraints > 16384u) ? 0u : max<uint32>(2048u, active_rb * 4u + 1024u);
 	const uint32 prev_cap = (mPrevStepConstraints > 0u)
-		? ((mPrevStepConstraints > 16384u) ? (mPrevStepConstraints + (mPrevStepConstraints >> 1) + 2048u) : (mPrevStepConstraints * 2u + 1024u))
+		? ((mPrevStepConstraints > 16384u) ? (mPrevStepConstraints + (mPrevStepConstraints >> 2) + 2048u) : (mPrevStepConstraints * 2u + 1024u))
 		: (active_rb * 4u + 1024u);
 	mStepMaxConstraints = min<uint32>(mMaxConstraints, max<uint32>(floor_cap, prev_cap));
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
@@ -1072,8 +1073,9 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 
 	sEnsureSolverBufCap(mSolverHeaders, need_hdrs, 256u);
 	sEnsureSolverBufCap(mSolverPosHeaders, need_hdrs, 256u);
+	// PlayForge v7-24: Tighten unused scalar remainder & skipped pos-point initial reserve from 1/4 -> 1/16 (~14.5 MB saved on #90; auto-grows on overflow)
 	const uint32 need_pos_pts_alloc = (mSkipPosPack && (stage8_flags & 8) != 0 && n >= 8u)
-		? min<uint32>(need_pos_pts, max<uint32>(need_pos_pts / 4u, 2048u))
+		? min<uint32>(need_pos_pts, max<uint32>(need_pos_pts / 16u, 1024u))
 		: need_pos_pts;
 	sEnsureSolverBufCap(mSolverPosPoints, need_pos_pts_alloc, 1024u);
 
@@ -1139,7 +1141,7 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 	}
 	else if (simd_active)
 	{
-		const uint32 base_rem_budget = max<uint32>(need_pos_pts / 4u, 512u);
+		const uint32 base_rem_budget = max<uint32>(need_pos_pts / 16u, 512u);
 		const uint32 demanded_gen = prev_vel_gen_pts + (prev_vel_gen_pts >> 2) + 256u;
 		need_vel_gen_pts = prev_vel_gen_overflow ? min<uint32>(need_pos_pts, max<uint32>(demanded_gen, need_pos_pts / 2u)) : min<uint32>(need_pos_pts, max<uint32>(demanded_gen, base_rem_budget));
 		if (num_iso_bodies > 0 || prev_vel_iso_pts > 0)
@@ -2309,34 +2311,35 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 
 			const bool has_f_bias = (settings.mCombinedFriction > 0.0f)
 				&& (settings.mRelativeLinearSurfaceVelocity != Vec3::sZero() || settings.mRelativeAngularSurfaceVelocity != Vec3::sZero());
+			const MotionProperties *mp1 = (!quiet1) ? body1->GetMotionPropertiesUnchecked() : nullptr;
+			const MotionProperties *mp2 = (!quiet2) ? body2->GetMotionPropertiesUnchecked() : nullptr;
+			const bool dyn1_pair = (mp1 != nullptr) && body1->IsDynamic();
+			const bool dyn2_pair = (mp2 != nullptr) && body2->IsDynamic();
 			// PlayForge v7-5/v7-13: Cap extreme dynamic-dynamic mass ratio (> 8:1) at all tickrates (30fps & 60fps)
 			// so ultra-heavy bodies (e.g. 500:1 in #49/#50) cannot crush light bodies through zero-thickness meshes
 			// during Gauss-Seidel iterations. Zero effect on normal mass ratios (<= 8:1).
-			if (!quiet1 && !quiet2 && body1->IsDynamic() && body2->IsDynamic())
+			float eff_inv_m1 = (mp1 != nullptr) ? (settings.mInvMassScale1 * mp1->GetInverseMassUnchecked()) : 0.0f;
+			float eff_inv_m2 = (mp2 != nullptr) ? (settings.mInvMassScale2 * mp2->GetInverseMassUnchecked()) : 0.0f;
+			if (dyn1_pair && dyn2_pair && eff_inv_m1 > 0.0f && eff_inv_m2 > 0.0f)
 			{
-				const float raw_im1 = settings.mInvMassScale1 * body1->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
-				const float raw_im2 = settings.mInvMassScale2 * body2->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
-				if (raw_im1 > 0.0f && raw_im2 > 0.0f)
+				constexpr float cMaxMassRatio = 8.0f;
+				if (eff_inv_m1 > cMaxMassRatio * eff_inv_m2)
 				{
-					constexpr float cMaxMassRatio = 8.0f;
-					if (raw_im1 > cMaxMassRatio * raw_im2)
-					{
-						const float scale = (cMaxMassRatio * raw_im2) / raw_im1;
-						settings.mInvMassScale1 *= scale;
-						settings.mInvInertiaScale1 *= scale;
-					}
-					else if (raw_im2 > cMaxMassRatio * raw_im1)
-					{
-						const float scale = (cMaxMassRatio * raw_im1) / raw_im2;
-						settings.mInvMassScale2 *= scale;
-						settings.mInvInertiaScale2 *= scale;
-					}
+					const float scale = (cMaxMassRatio * eff_inv_m2) / eff_inv_m1;
+					settings.mInvMassScale1 *= scale;
+					settings.mInvInertiaScale1 *= scale;
+					eff_inv_m1 *= scale;
+				}
+				else if (eff_inv_m2 > cMaxMassRatio * eff_inv_m1)
+				{
+					const float scale = (cMaxMassRatio * eff_inv_m1) / eff_inv_m2;
+					settings.mInvMassScale2 *= scale;
+					settings.mInvInertiaScale2 *= scale;
+					eff_inv_m2 *= scale;
 				}
 			}
 
-			const float eff_inv_m1 = (!quiet1 && body1->GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale1 * body1->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
 			const float eff_inv_i_scale1 = quiet1 ? 0.0f : settings.mInvInertiaScale1;
-			const float eff_inv_m2 = (!quiet2 && body2->GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale2 * body2->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
 			const float eff_inv_i_scale2 = quiet2 ? 0.0f : settings.mInvInertiaScale2;
 
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
@@ -2404,10 +2407,20 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 								Vec4(Vec3::sLoadFloat3Unsafe(cpts[3].mPosition2))).Transposed();
 							const Vec4 p2x = p2_t.GetColumn4(0), p2y = p2_t.GetColumn4(1), p2z = p2_t.GetColumn4(2);
 
-							const Vec4 r1c0 = transform_body1.GetColumn4(0), r1c1 = transform_body1.GetColumn4(1), r1c2 = transform_body1.GetColumn4(2);
-							const Vec4 v1x = r1c0.SplatX() * p1x + r1c1.SplatX() * p1y + r1c2.SplatX() * p1z;
-							const Vec4 v1y = r1c0.SplatY() * p1x + r1c1.SplatY() * p1y + r1c2.SplatY() * p1z;
-							const Vec4 v1z = r1c0.SplatZ() * p1x + r1c1.SplatZ() * p1y + r1c2.SplatZ() * p1z;
+							Vec4 v1x, v1y, v1z;
+							if (emt1 == EMotionType::Static && rot1 == Quat::sIdentity())
+							{
+								v1x = p1x;
+								v1y = p1y;
+								v1z = p1z;
+							}
+							else
+							{
+								const Vec4 r1c0 = transform_body1.GetColumn4(0), r1c1 = transform_body1.GetColumn4(1), r1c2 = transform_body1.GetColumn4(2);
+								v1x = r1c0.SplatX() * p1x + r1c1.SplatX() * p1y + r1c2.SplatX() * p1z;
+								v1y = r1c0.SplatY() * p1x + r1c1.SplatY() * p1y + r1c2.SplatY() * p1z;
+								v1z = r1c0.SplatZ() * p1x + r1c1.SplatZ() * p1y + r1c2.SplatZ() * p1z;
+							}
 
 							const Vec4 r2c0 = transform_body2.GetColumn4(0), r2c1 = transform_body2.GetColumn4(1), r2c2 = transform_body2.GetColumn4(2);
 							const Vec4 dc4(Vec3(com2 - com1));
@@ -7229,10 +7242,12 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 									PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
 							}
 							const char *pf_pt = reinterpret_cast<const char *>(iso_pts + next_b.firstPoint);
-							PlayForgePrefetch(pf_pt);
 							PlayForgePrefetch(pf_pt + 64);
 							PlayForgePrefetch(pf_pt + 128);
 							PlayForgePrefetch(pf_pt + 192);
+							PlayForgePrefetch(pf_pt + 320);
+							PlayForgePrefetch(pf_pt + 384);
+							PlayForgePrefetch(pf_pt + 448);
 						}
 					}
 					const PlayForgeSimdBatchIso &batch = iso_batches[b];
