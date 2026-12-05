@@ -106,7 +106,7 @@ public:
 	static bool				sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *inBox2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, float inMaxSeparationDistance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold);
 
 	// Stage 9B-2 / Stage 10A-2: Zero-Mat44 SIMD Box vs Box direct narrowphase with optional exact conservative separation margin export
-	static bool				sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape *inBox2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin = nullptr);
+	static bool				sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape *inBox2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin = nullptr, Vec3 *ioRelPos = nullptr, Quat *ioRelRot = nullptr, bool *ioHasRel = nullptr);
 
 private:
 	// Analytical 15-axis SAT Box vs Box narrowphase collider

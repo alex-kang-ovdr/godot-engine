@@ -57,7 +57,7 @@ void JoltObject3D::_update_object_layer() {
 		return;
 	}
 
-	space->get_body_iface().SetObjectLayer(jolt_body->GetID(), _get_object_layer());
+	space->set_object_layer(jolt_body->GetID(), _get_object_layer());
 }
 
 void JoltObject3D::_collision_layer_changed() {

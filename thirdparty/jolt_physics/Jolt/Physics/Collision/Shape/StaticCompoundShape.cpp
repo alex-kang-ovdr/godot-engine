@@ -643,6 +643,166 @@ void StaticCompoundShape::sCollideShapeVsCompound(const Shape *inShape1, const S
 	shape2->WalkTree(visitor);
 }
 
+void StaticCompoundShape::sCollideCompoundVsCompound(const Shape *inShape1, const Shape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, const ShapeFilter &inShapeFilter)
+{
+	JPH_PROFILE_FUNCTION();
+
+	JPH_ASSERT(inShape1->GetSubType() == EShapeSubType::StaticCompound);
+	JPH_ASSERT(inShape2->GetSubType() == EShapeSubType::StaticCompound);
+	const StaticCompoundShape *shape1 = static_cast<const StaticCompoundShape *>(inShape1);
+	const StaticCompoundShape *shape2 = static_cast<const StaticCompoundShape *>(inShape2);
+
+	if (shape1->mNodes.empty() || shape2->mNodes.empty())
+		return;
+
+	// PlayForge v7-17: Dedicated StaticCompound vs StaticCompound collider.
+	// Walks each quadtree ONCE, captures leaf subshape AABBs straight from HalfFloat nodes (zero virtual GetLocalBounds),
+	// transforms surviving shape2 AABBs into space1 in O(n2), and lazily caches subshape world transforms.
+	const Mat44 transform2_to_1 = inCenterOfMassTransform1.InversedRotationTranslation() * inCenterOfMassTransform2;
+	const Mat44 transform1_to_2 = transform2_to_1.InversedRotationTranslation();
+	const Vec3 sep_vec = Vec3::sReplicate(inCollideShapeSettings.mMaxSeparationDistance);
+
+	AABox bounds2_in_1 = shape2->GetLocalBounds().Scaled(inScale2).Transformed(transform2_to_1);
+	bounds2_in_1.ExpandBy(sep_vec);
+
+	auto collect_leaves = [](const StaticCompoundShape *inComp, Vec3Arg inScale, const AABox &inQuery, uint32 *outIdx, AABox *outBounds, int inCap, bool &outOverflow) -> int
+	{
+		const bool unscaled = ScaleHelpers::IsNotScaled(inScale);
+		uint32 stack[cStackSize];
+		stack[0] = 0;
+		int top = 0;
+		int count = 0;
+		const Node *nodes = inComp->mNodes.data();
+		do
+		{
+			const uint32 node_idx = stack[top--];
+			const Node &node = nodes[node_idx];
+
+			const UVec4 bounds_minxy = UVec4::sLoadInt4(reinterpret_cast<const uint32 *>(&node.mBoundsMinX[0]));
+			Vec4 bminx = HalfFloatConversion::ToFloat(bounds_minxy);
+			Vec4 bminy = HalfFloatConversion::ToFloat(bounds_minxy.Swizzle<SWIZZLE_Z, SWIZZLE_W, SWIZZLE_UNUSED, SWIZZLE_UNUSED>());
+
+			const UVec4 bounds_minzmaxx = UVec4::sLoadInt4(reinterpret_cast<const uint32 *>(&node.mBoundsMinZ[0]));
+			Vec4 bminz = HalfFloatConversion::ToFloat(bounds_minzmaxx);
+			Vec4 bmaxx = HalfFloatConversion::ToFloat(bounds_minzmaxx.Swizzle<SWIZZLE_Z, SWIZZLE_W, SWIZZLE_UNUSED, SWIZZLE_UNUSED>());
+
+			const UVec4 bounds_maxyz = UVec4::sLoadInt4(reinterpret_cast<const uint32 *>(&node.mBoundsMaxY[0]));
+			Vec4 bmaxy = HalfFloatConversion::ToFloat(bounds_maxyz);
+			Vec4 bmaxz = HalfFloatConversion::ToFloat(bounds_maxyz.Swizzle<SWIZZLE_Z, SWIZZLE_W, SWIZZLE_UNUSED, SWIZZLE_UNUSED>());
+
+			if (!unscaled)
+			{
+				Vec4 sminx, sminy, sminz, smaxx, smaxy, smaxz;
+				AABox4Scale(inScale, bminx, bminy, bminz, bmaxx, bmaxy, bmaxz, sminx, sminy, sminz, smaxx, smaxy, smaxz);
+				bminx = sminx; bminy = sminy; bminz = sminz;
+				bmaxx = smaxx; bmaxy = smaxy; bmaxz = smaxz;
+			}
+
+			uint32 mask = uint32(AABox4VsBox(inQuery, bminx, bminy, bminz, bmaxx, bmaxy, bmaxz).GetTrues());
+			while (mask != 0u)
+			{
+				const uint32 k = CountTrailingZeros(mask);
+				mask &= mask - 1u;
+				const uint32 prop = node.mNodeProperties[k];
+				if (prop == INVALID_NODE)
+					continue;
+				if ((prop & IS_SUBSHAPE) != 0u)
+				{
+					if (count >= inCap)
+					{
+						outOverflow = true;
+						return count;
+					}
+					outIdx[count] = prop ^ IS_SUBSHAPE;
+					outBounds[count] = AABox(Vec3(bminx[k], bminy[k], bminz[k]), Vec3(bmaxx[k], bmaxy[k], bmaxz[k]));
+					++count;
+				}
+				else
+				{
+					JPH_ASSERT(top + 1 < cStackSize);
+					stack[++top] = prop;
+				}
+			}
+		}
+		while (top >= 0);
+		return count;
+	};
+
+	constexpr int cMaxCand = 24;
+	uint32 idx1[cMaxCand], idx2[cMaxCand];
+	AABox b1[cMaxCand], b2[cMaxCand];
+	bool ov1 = false, ov2 = false;
+
+	const int n1 = collect_leaves(shape1, inScale1, bounds2_in_1, idx1, b1, cMaxCand, ov1);
+	if (ov1)
+	{
+		sCollideShapeVsCompound(inShape1, inShape2, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1, inSubShapeIDCreator2, inCollideShapeSettings, ioCollector, inShapeFilter);
+		return;
+	}
+	if (n1 == 0)
+		return;
+
+	AABox bounds1_in_2 = shape1->GetLocalBounds().Scaled(inScale1).Transformed(transform1_to_2);
+	bounds1_in_2.ExpandBy(sep_vec);
+
+	const int n2 = collect_leaves(shape2, inScale2, bounds1_in_2, idx2, b2, cMaxCand, ov2);
+	if (ov2)
+	{
+		sCollideShapeVsCompound(inShape1, inShape2, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1, inSubShapeIDCreator2, inCollideShapeSettings, ioCollector, inShapeFilter);
+		return;
+	}
+	if (n2 == 0)
+		return;
+
+	// Transform surviving shape2 leaf AABBs into space of shape1 once (O(n2))
+	AABox b2_in_1[cMaxCand];
+	for (int j = 0; j < n2; ++j)
+	{
+		b2_in_1[j] = b2[j].Transformed(transform2_to_1);
+		b2_in_1[j].ExpandBy(sep_vec);
+	}
+
+	const uint bits1 = shape1->GetSubShapeIDBits();
+	const uint bits2 = shape2->GetSubShapeIDBits();
+	const SubShape *subs1 = shape1->GetSubShapes().data();
+	const SubShape *subs2 = shape2->GetSubShapes().data();
+
+	Mat44 wt2[cMaxCand];
+	uint32 wt2_ready = 0;
+
+	for (int i = 0; i < n1; ++i)
+	{
+		const AABox &box1 = b1[i];
+		bool wt1_ready = false;
+		Mat44 wt1_i;
+		const SubShape &sub1 = subs1[idx1[i]];
+		const SubShapeIDCreator id1 = inSubShapeIDCreator1.PushID(idx1[i], bits1);
+		for (int j = 0; j < n2; ++j)
+		{
+			if (!box1.Overlaps(b2_in_1[j]))
+				continue;
+
+			const SubShape &sub2 = subs2[idx2[j]];
+
+			if (!wt1_ready)
+			{
+				wt1_i = inCenterOfMassTransform1 * sub1.GetLocalTransformNoScale(inScale1);
+				wt1_ready = true;
+			}
+			if ((wt2_ready & (uint32(1) << j)) == 0)
+			{
+				wt2[j] = inCenterOfMassTransform2 * sub2.GetLocalTransformNoScale(inScale2);
+				wt2_ready |= (uint32(1) << j);
+			}
+
+			const SubShapeIDCreator id2 = inSubShapeIDCreator2.PushID(idx2[j], bits2);
+			CollisionDispatch::sCollideShapeVsShape(sub1.mShape, sub2.mShape, sub1.TransformScale(inScale1), sub2.TransformScale(inScale2), wt1_i, wt2[j], id1, id2, inCollideShapeSettings, ioCollector, inShapeFilter);
+			if (ioCollector.ShouldEarlyOut())
+				return;
+		}
+	}
+}
+
 void StaticCompoundShape::SaveBinaryState(StreamOut &inStream) const
 {
 	CompoundShape::SaveBinaryState(inStream);
@@ -669,6 +829,7 @@ void StaticCompoundShape::sRegister()
 		CollisionDispatch::sRegisterCollideShape(s, EShapeSubType::StaticCompound, sCollideShapeVsCompound);
 		CollisionDispatch::sRegisterCastShape(s, EShapeSubType::StaticCompound, sCastShapeVsCompound);
 	}
+	CollisionDispatch::sRegisterCollideShape(EShapeSubType::StaticCompound, EShapeSubType::StaticCompound, sCollideCompoundVsCompound);
 }
 
 JPH_NAMESPACE_END

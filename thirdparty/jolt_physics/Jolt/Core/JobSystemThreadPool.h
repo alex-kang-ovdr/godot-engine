@@ -48,12 +48,15 @@ public:
 	virtual int				GetMaxConcurrency() const override				{ return int(mThreads.size()) + 1; }
 	virtual JobHandle		CreateJob(const char *inName, ColorArg inColor, const JobFunction &inJobFunction, uint32 inNumDependencies = 0) override;
 
-	/// Change the max concurrency after initialization
-	void					SetNumThreads(int inNumThreads)					{ StopThreads(); StartThreads(inNumThreads); }
+	/// Change the max concurrency after initialization (PlayForge v7-10: no-op when already at requested worker count)
+	void					SetNumThreads(int inNumThreads)					{ if (inNumThreads == int(mThreads.size())) return; StopThreads(); StartThreads(inNumThreads); }
 
 #ifdef JPH_PLATFORM_ANDROID
 	/// Retrieve Linux thread IDs (gettid) of active worker threads for Android ADPF PerformanceHintSession registration.
 	uint					GetWorkerThreadIDs(int32_t *outTids, uint inMaxTids) const;
+
+	/// PlayForge v7-10: Ensure the calling physics stepping thread is pinned to Big+Prime cores on heterogeneous Android SoCs.
+	void					EnsureCurrentThreadBigCoreAffinity() const;
 #endif
 
 protected:

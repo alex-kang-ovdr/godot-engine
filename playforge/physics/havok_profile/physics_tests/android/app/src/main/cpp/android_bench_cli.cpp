@@ -64,6 +64,7 @@ struct JoltSo
 	PbDestroyJoltWorldFn destroyFn = nullptr;
 	PbSetJoltConfigFn configFn = nullptr;
 	PbSetJoltStageFlagsFn stageFlagsFn = nullptr;
+	PbSetJoltSolverIterationsFn solverIterFn = nullptr;
 
 	bool load(const std::string& libDir, const char* soName)
 	{
@@ -80,6 +81,7 @@ struct JoltSo
 		destroyFn = reinterpret_cast<PbDestroyJoltWorldFn>(dlsym(handle, "DestroyPbJoltWorld"));
 		configFn = reinterpret_cast<PbSetJoltConfigFn>(dlsym(handle, "SetPbJoltConfig"));
 		stageFlagsFn = reinterpret_cast<PbSetJoltStageFlagsFn>(dlsym(handle, "SetPbJoltStageFlags"));
+		solverIterFn = reinterpret_cast<PbSetJoltSolverIterationsFn>(dlsym(handle, "SetPbJoltSolverIterations"));
 		return (createFn != nullptr && destroyFn != nullptr);
 	}
 };
@@ -90,6 +92,7 @@ struct HavokSo
 	PbCreateHavokWorldFn createFn = nullptr;
 	PbDestroyHavokWorldFn destroyFn = nullptr;
 	PbSetHavokConfigFn configFn = nullptr;
+	PbSetHavokSolverIterationsFn solverIterFn = nullptr;
 	PbShutdownHavokGlobalFn shutdownFn = nullptr;
 
 	bool load(const std::string& libDir, const char* soName = "libpb_havok2025.so")
@@ -106,6 +109,7 @@ struct HavokSo
 		createFn = reinterpret_cast<PbCreateHavokWorldFn>(dlsym(handle, "CreatePbHavokWorld"));
 		destroyFn = reinterpret_cast<PbDestroyHavokWorldFn>(dlsym(handle, "DestroyPbHavokWorld"));
 		configFn = reinterpret_cast<PbSetHavokConfigFn>(dlsym(handle, "SetPbHavokConfig"));
+		solverIterFn = reinterpret_cast<PbSetHavokSolverIterationsFn>(dlsym(handle, "SetPbHavokSolverIterations"));
 		shutdownFn = reinterpret_cast<PbShutdownHavokGlobalFn>(dlsym(handle, "ShutdownPbHavokGlobal"));
 		return (createFn != nullptr && destroyFn != nullptr);
 	}
@@ -116,6 +120,9 @@ static JoltSo gStockSo;
 static HavokSo gHavokSo;
 static std::string gLibDir = ".";
 static int gAllowSleep = 0;
+static int gJoltVelSteps = 10;
+static int gJoltPosSteps = 2;
+static int gHavokSolverIters = 4;
 
 static const char* engineName(PbBenchEngine e)
 {
@@ -145,16 +152,19 @@ static pbWorld* createWorld(PbBenchEngine e, int threads)
 	case PB_ENGINE_HAVOK2025:
 		if (!gHavokSo.load(gLibDir)) return nullptr;
 		if (gHavokSo.configFn) gHavokSo.configFn(gAllowSleep);
+		if (gHavokSo.solverIterFn) gHavokSo.solverIterFn(gHavokSolverIters);
 		return gHavokSo.createFn(threads);
 	case PB_ENGINE_JOLT_FORGE:
 		if (!gForgeSo.load(gLibDir, "libpb_jolt_forge.so")) return nullptr;
 		if (gForgeSo.configFn) gForgeSo.configFn(gAllowSleep, 31);
 		if (gForgeSo.stageFlagsFn) gForgeSo.stageFlagsFn(31, 63, 63);
+		if (gForgeSo.solverIterFn) gForgeSo.solverIterFn(gJoltVelSteps, gJoltPosSteps);
 		return gForgeSo.createFn(threads, "Jolt (Forge)", kColorJoltForge);
 	case PB_ENGINE_JOLT_STOCK:
 		if (!gStockSo.load(gLibDir, "libpb_jolt_stock.so")) return nullptr;
 		if (gStockSo.configFn) gStockSo.configFn(gAllowSleep, 0);
 		if (gStockSo.stageFlagsFn) gStockSo.stageFlagsFn(0, 0, 0);
+		if (gStockSo.solverIterFn) gStockSo.solverIterFn(gJoltVelSteps, gJoltPosSteps);
 		return gStockSo.createFn(threads, "Jolt (Stock)", kColorJoltStock);
 	case PB_ENGINE_BULLET276:
 		return new pbBullet276World(1);
@@ -202,37 +212,99 @@ int main(int argc, char** argv)
 	std::vector<PbBenchEngine> engines = { PB_ENGINE_HAVOK2025, PB_ENGINE_JOLT_FORGE, PB_ENGINE_JOLT_STOCK };
 	int threads = 4;
 	int repeats = 1;
+	int maxFrames = 0;
+	int exactFrames = 0;
+	float simFps = 60.0f;
 	bool verify = false;
 
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string a = argv[i];
-		if (a == "--lib-dir" && i + 1 < argc) { gLibDir = argv[++i]; }
+		if (a == "--help" || a == "-h")
+		{
+			std::printf(
+				"physicstests_cli usage:\n"
+				"  [--lib-dir DIR] [--demos all|0-85|0,1,...] [--engines havok2025,jolt-forge]\n"
+				"  [--threads N] [--fps F] [--frames N] [--max-frames N] [--repeats N]\n"
+				"  [--allow-sleep 0|1 | --sleep 0|1] [--verify]\n");
+			return 0;
+		}
+		else if (a == "--lib-dir" && i + 1 < argc) { gLibDir = argv[++i]; }
 		else if (a == "--threads" && i + 1 < argc) { threads = std::max(1, std::atoi(argv[++i])); }
 		else if (a == "--repeats" && i + 1 < argc) { repeats = std::max(1, std::atoi(argv[++i])); }
-		else if (a == "--sleep" && i + 1 < argc) { gAllowSleep = std::atoi(argv[++i]) != 0 ? 1 : 0; }
+		else if (a == "--max-frames" && i + 1 < argc) { maxFrames = std::max(0, std::atoi(argv[++i])); }
+		else if (a == "--frames" && i + 1 < argc) { exactFrames = std::max(0, std::atoi(argv[++i])); }
+		else if (a == "--fps" && i + 1 < argc) { simFps = std::max(1.0f, static_cast<float>(std::atof(argv[++i]))); }
+		else if ((a == "--sleep" || a == "--allow-sleep") && i + 1 < argc) { gAllowSleep = std::atoi(argv[++i]) != 0 ? 1 : 0; }
+		else if (a == "--vel-steps" && i + 1 < argc) { gJoltVelSteps = std::max(1, std::min(32, std::atoi(argv[++i]))); }
+		else if (a == "--pos-steps" && i + 1 < argc) { gJoltPosSteps = std::max(1, std::min(16, std::atoi(argv[++i]))); }
+		else if (a == "--havok-iters" && i + 1 < argc) { gHavokSolverIters = std::max(1, std::min(16, std::atoi(argv[++i]))); }
 		else if (a == "--verify") { verify = true; }
 		else if (a == "--demos" && i + 1 < argc)
 		{
 			demos.clear();
-			std::stringstream ss(argv[++i]);
-			std::string tok;
-			while (std::getline(ss, tok, ','))
+			std::string spec = argv[++i];
+			if (spec == "all")
 			{
-				int id = std::atoi(tok.c_str());
-				if (id >= 0 && id < kMaxEntries) demos.push_back(id);
+				for (int id = 0; id < kMaxEntries; ++id) demos.push_back(id);
+			}
+			else
+			{
+				std::stringstream ss(spec);
+				std::string tok;
+				while (std::getline(ss, tok, ','))
+				{
+					size_t dash = tok.find('-');
+					if (dash != std::string::npos)
+					{
+						int lo = std::atoi(tok.substr(0, dash).c_str());
+						int hi = std::atoi(tok.substr(dash + 1).c_str());
+						if (lo < 0 || hi >= kMaxEntries || lo > hi)
+						{
+							std::fprintf(stderr, "ERROR: Invalid --demos range '%s' (valid 0-%d)\n", tok.c_str(), kMaxEntries - 1);
+							return 2;
+						}
+						for (int id = lo; id <= hi; ++id) demos.push_back(id);
+					}
+					else if (!tok.empty())
+					{
+						int id = std::atoi(tok.c_str());
+						if (id < 0 || id >= kMaxEntries)
+						{
+							std::fprintf(stderr, "ERROR: Invalid demo id '%s' (valid 0-%d)\n", tok.c_str(), kMaxEntries - 1);
+							return 2;
+						}
+						demos.push_back(id);
+					}
+				}
+			}
+			if (demos.empty())
+			{
+				std::fprintf(stderr, "ERROR: --demos '%s' resolved to 0 demos.\n", spec.c_str());
+				return 2;
 			}
 		}
-		else if (a == "--engines" && i + 1 < argc)
+		else if ((a == "--engines" || a == "--engine") && i + 1 < argc)
 		{
 			engines.clear();
-			std::stringstream ss(argv[++i]);
+			std::string spec = argv[++i];
+			std::stringstream ss(spec);
 			std::string tok;
 			while (std::getline(ss, tok, ','))
 			{
 				PbBenchEngine e;
-				if (parseEngine(tok, e)) engines.push_back(e);
+				if (!parseEngine(tok, e))
+				{
+					std::fprintf(stderr, "ERROR: Unknown engine '%s'\n", tok.c_str());
+					return 2;
+				}
+				engines.push_back(e);
 			}
+		}
+		else
+		{
+			std::fprintf(stderr, "ERROR: Unknown or incomplete CLI argument '%s'. Use --help for valid options.\n", a.c_str());
+			return 2;
 		}
 	}
 
@@ -241,8 +313,9 @@ int main(int argc, char** argv)
 		demos = { 34, 41, 42, 44, 77, 78, 79, 80, 81, 82, 83, 84, 85 };
 	}
 
-	std::printf("PhysicsTests Android ARM64 CLI | demos=%zu engines=%zu threads=%d repeats=%d sleep=%d\n",
-		demos.size(), engines.size(), threads, repeats, gAllowSleep);
+	const float stepDt = 1.0f / simFps;
+	std::printf("PhysicsTests Android ARM64 CLI | demos=%zu engines=%zu threads=%d repeats=%d sleep=%d fps=%.1f frames=%d max_frames=%d\n",
+		demos.size(), engines.size(), threads, repeats, gAllowSleep, simFps, exactFrames, maxFrames);
 	std::fflush(stdout);
 
 	for (int demoIdx : demos)
@@ -268,7 +341,8 @@ int main(int argc, char** argv)
 				const pbTicks t1 = pbSystemClock::getTicks();
 				totalStartMs += pbSystemClock::ticksToMilliSeconds(t1 - t0);
 				dName = pBench->getName();
-				const int frames = pBench->getFrameCount();
+				int frames = (exactFrames > 0) ? exactFrames : pBench->getFrameCount();
+				if (exactFrames == 0 && maxFrames > 0 && frames > maxFrames) frames = maxFrames;
 
 				std::vector<pbVector> initPos;
 				if (verify)
@@ -282,7 +356,7 @@ int main(int argc, char** argv)
 				for (int f = 0; f < frames; ++f)
 				{
 					const pbTicks s0 = pbSystemClock::getTicks();
-					pBench->step(kTimestep);
+					pBench->step(stepDt);
 					const pbTicks s1 = pbSystemClock::getTicks();
 					allFrames.push_back(pbSystemClock::ticksToMilliSeconds(s1 - s0));
 				}

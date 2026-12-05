@@ -243,6 +243,9 @@ public:
 	/// Reset the sleep test timer without resetting the sleep test spheres
 	inline void				ResetSleepTestTimer()											{ mSleepTestTimer = 0.0f; }
 
+	/// PlayForge v7-10: Read accumulated sleep test time for parallel mega-island sleep reduction
+	inline float			GetSleepTestTimer() const										{ return mSleepTestTimer; }
+
 	/// Accumulate sleep time and return if a body can go to sleep
 	inline ECanSleep		AccumulateSleepTime(float inDeltaTime, float inTimeBeforeSleep);
 

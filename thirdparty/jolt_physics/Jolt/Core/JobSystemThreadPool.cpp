@@ -182,6 +182,11 @@ uint JobSystemThreadPool::GetWorkerThreadIDs(int32_t *outTids, uint inMaxTids) c
 	}
 	return count;
 }
+
+void JobSystemThreadPool::EnsureCurrentThreadBigCoreAffinity() const
+{
+	ApplyAndroidBigCoreAffinity(int(mThreads.size()) + 1);
+}
 #endif
 
 void JobSystemThreadPool::Init(uint inMaxJobs, uint inMaxBarriers, int inNumThreads)
@@ -497,6 +502,7 @@ void JobSystemThreadPool::ThreadMain(int inThreadIndex)
 #endif // JPH_PLATFORM_WINDOWS && !JPH_COMPILER_MINGW
 
 #ifdef JPH_PLATFORM_ANDROID
+	ApplyAndroidBigCoreAffinity(int(mThreads.size()) + 1);
 	if (mWorkerTids)
 		mWorkerTids[inThreadIndex].store(static_cast<int32_t>(syscall(SYS_gettid)), std::memory_order_release);
 #endif

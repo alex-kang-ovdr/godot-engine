@@ -163,30 +163,21 @@ public:
 			Deactivate();
 	}
 
-	/// Stage 7D-2: Fused position constraint solve that checks separation == 0 BEFORE computing inertia/3x3 inverse.
-	inline bool					SolvePositionConstraintDirect(Body &ioBody1, Mat44Arg inRotation1, Vec3Arg inR1, Body &ioBody2, Mat44Arg inRotation2, Vec3Arg inR2, float inBaumgarte)
+	/// PlayForge v7-14: Calculate properties reusing precomputed world inverse inertia matrices (avoids duplicate GetInverseInertiaForRotation in HingeConstraint).
+	inline void					CalculateConstraintPropertiesWithInvInertia(const Body &inBody1, Mat44Arg inRotation1, Mat44Arg inInvI1, Vec3Arg inR1, const Body &inBody2, Mat44Arg inRotation2, Mat44Arg inInvI2, Vec3Arg inR2)
 	{
 		mR1 = inRotation1.Multiply3x3(inR1);
 		mR2 = inRotation2.Multiply3x3(inR2);
 
-		const Vec3 separation = Vec3(ioBody2.GetCenterOfMassPosition() - ioBody1.GetCenterOfMassPosition()) + mR2 - mR1;
-		if (separation == Vec3::sZero())
-			return false;
-
-		float summed_inv_mass = 0.0f;
+		float summed_inv_mass;
 		Mat44 inv_effective_mass;
-		const bool dyn1 = ioBody1.IsDynamic();
-		const bool dyn2 = ioBody2.IsDynamic();
-
-		if (dyn1)
+		if (inBody1.IsDynamic())
 		{
-			const MotionProperties *mp1 = ioBody1.GetMotionPropertiesUnchecked();
-			const Mat44 inv_i1 = mp1->GetInverseInertiaForRotation(inRotation1);
-			summed_inv_mass = mp1->GetInverseMass();
+			summed_inv_mass = inBody1.GetMotionPropertiesUnchecked()->GetInverseMass();
 			mInvI1_R1X = Mat44(
-				Vec4(inv_i1.GetColumn3(0).Cross(mR1), 0.0f),
-				Vec4(inv_i1.GetColumn3(1).Cross(mR1), 0.0f),
-				Vec4(inv_i1.GetColumn3(2).Cross(mR1), 0.0f),
+				Vec4(inInvI1.GetColumn3(0).Cross(mR1), 0.0f),
+				Vec4(inInvI1.GetColumn3(1).Cross(mR1), 0.0f),
+				Vec4(inInvI1.GetColumn3(2).Cross(mR1), 0.0f),
 				Vec4(0.0f, 0.0f, 0.0f, 1.0f)).Transposed3x3();
 			inv_effective_mass = Mat44(
 				Vec4(mInvI1_R1X.GetColumn3(0).Cross(mR1), 0.0f),
@@ -197,18 +188,17 @@ public:
 		else
 		{
 			JPH_IF_DEBUG(mInvI1_R1X = Mat44::sNaN();)
+			summed_inv_mass = 0.0f;
 			inv_effective_mass = Mat44::sZero();
 		}
 
-		if (dyn2)
+		if (inBody2.IsDynamic())
 		{
-			const MotionProperties *mp2 = ioBody2.GetMotionPropertiesUnchecked();
-			const Mat44 inv_i2 = mp2->GetInverseInertiaForRotation(inRotation2);
-			summed_inv_mass += mp2->GetInverseMass();
+			summed_inv_mass += inBody2.GetMotionPropertiesUnchecked()->GetInverseMass();
 			mInvI2_R2X = Mat44(
-				Vec4(inv_i2.GetColumn3(0).Cross(mR2), 0.0f),
-				Vec4(inv_i2.GetColumn3(1).Cross(mR2), 0.0f),
-				Vec4(inv_i2.GetColumn3(2).Cross(mR2), 0.0f),
+				Vec4(inInvI2.GetColumn3(0).Cross(mR2), 0.0f),
+				Vec4(inInvI2.GetColumn3(1).Cross(mR2), 0.0f),
+				Vec4(inInvI2.GetColumn3(2).Cross(mR2), 0.0f),
 				Vec4(0.0f, 0.0f, 0.0f, 1.0f)).Transposed3x3();
 			inv_effective_mass += Mat44(
 				Vec4(mInvI2_R2X.GetColumn3(0).Cross(mR2), 0.0f),
@@ -223,21 +213,159 @@ public:
 
 		inv_effective_mass += Mat44::sScale(summed_inv_mass);
 		if (!mEffectiveMass.SetInversed3x3(inv_effective_mass))
+			Deactivate();
+	}
+
+	/// PlayForge v7-14: Zero-heap-write position constraint solve taking Quat directly.
+	/// Checks separation tolerance (1 um) BEFORE building Mat44::sRotation / inverse inertia / 3x3 inverse,
+	/// and uses stack locals to eliminate 224 bytes of dead member writes per call.
+	inline bool					SolvePositionConstraintDirectQuat(Body &ioBody1, QuatArg inRotation1, Vec3Arg inLocalR1, Body &ioBody2, QuatArg inRotation2, Vec3Arg inLocalR2, float inBaumgarte)
+	{
+		const Vec3 r1 = inRotation1 * inLocalR1;
+		const Vec3 r2 = inRotation2 * inLocalR2;
+
+		const Vec3 separation = Vec3(ioBody2.GetCenterOfMassPosition() - ioBody1.GetCenterOfMassPosition()) + r2 - r1;
+		if (separation.LengthSq() <= 1.0e-12f)
+			return false;
+
+		float summed_inv_mass = 0.0f;
+		Mat44 inv_effective_mass;
+		Mat44 inv_i1_r1x, inv_i2_r2x;
+		const bool dyn1 = ioBody1.IsDynamic();
+		const bool dyn2 = ioBody2.IsDynamic();
+
+		if (dyn1)
+		{
+			const MotionProperties *mp1 = ioBody1.GetMotionPropertiesUnchecked();
+			const Mat44 inv_i1 = mp1->GetInverseInertiaForRotation(Mat44::sRotation(inRotation1));
+			summed_inv_mass = mp1->GetInverseMass();
+			inv_i1_r1x = Mat44(
+				Vec4(inv_i1.GetColumn3(0).Cross(r1), 0.0f),
+				Vec4(inv_i1.GetColumn3(1).Cross(r1), 0.0f),
+				Vec4(inv_i1.GetColumn3(2).Cross(r1), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f)).Transposed3x3();
+			inv_effective_mass = Mat44(
+				Vec4(inv_i1_r1x.GetColumn3(0).Cross(r1), 0.0f),
+				Vec4(inv_i1_r1x.GetColumn3(1).Cross(r1), 0.0f),
+				Vec4(inv_i1_r1x.GetColumn3(2).Cross(r1), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f));
+		}
+		else
+		{
+			inv_effective_mass = Mat44::sZero();
+		}
+
+		if (dyn2)
+		{
+			const MotionProperties *mp2 = ioBody2.GetMotionPropertiesUnchecked();
+			const Mat44 inv_i2 = mp2->GetInverseInertiaForRotation(Mat44::sRotation(inRotation2));
+			summed_inv_mass += mp2->GetInverseMass();
+			inv_i2_r2x = Mat44(
+				Vec4(inv_i2.GetColumn3(0).Cross(r2), 0.0f),
+				Vec4(inv_i2.GetColumn3(1).Cross(r2), 0.0f),
+				Vec4(inv_i2.GetColumn3(2).Cross(r2), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f)).Transposed3x3();
+			inv_effective_mass += Mat44(
+				Vec4(inv_i2_r2x.GetColumn3(0).Cross(r2), 0.0f),
+				Vec4(inv_i2_r2x.GetColumn3(1).Cross(r2), 0.0f),
+				Vec4(inv_i2_r2x.GetColumn3(2).Cross(r2), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f));
+		}
+
+		inv_effective_mass += Mat44::sScale(summed_inv_mass);
+		Mat44 effective_mass;
+		if (!effective_mass.SetInversed3x3(inv_effective_mass))
 		{
 			Deactivate();
 			return false;
 		}
 
-		const Vec3 lambda = mEffectiveMass * (-inBaumgarte * separation);
+		const Vec3 lambda = effective_mass * (-inBaumgarte * separation);
 		if (dyn1)
 		{
 			ioBody1.SubPositionStep(ioBody1.GetMotionPropertiesUnchecked()->GetInverseMass() * lambda);
-			ioBody1.SubRotationStep(mInvI1_R1X * lambda);
+			ioBody1.SubRotationStep(inv_i1_r1x * lambda);
 		}
 		if (dyn2)
 		{
 			ioBody2.AddPositionStep(ioBody2.GetMotionPropertiesUnchecked()->GetInverseMass() * lambda);
-			ioBody2.AddRotationStep(mInvI2_R2X * lambda);
+			ioBody2.AddRotationStep(inv_i2_r2x * lambda);
+		}
+		return true;
+	}
+
+	/// Stage 7D-2: Fused position constraint solve that checks separation tolerance BEFORE computing inertia/3x3 inverse.
+	inline bool					SolvePositionConstraintDirect(Body &ioBody1, Mat44Arg inRotation1, Vec3Arg inR1, Body &ioBody2, Mat44Arg inRotation2, Vec3Arg inR2, float inBaumgarte)
+	{
+		const Vec3 r1 = inRotation1.Multiply3x3(inR1);
+		const Vec3 r2 = inRotation2.Multiply3x3(inR2);
+
+		const Vec3 separation = Vec3(ioBody2.GetCenterOfMassPosition() - ioBody1.GetCenterOfMassPosition()) + r2 - r1;
+		if (separation.LengthSq() <= 1.0e-12f)
+			return false;
+
+		float summed_inv_mass = 0.0f;
+		Mat44 inv_effective_mass;
+		Mat44 inv_i1_r1x, inv_i2_r2x;
+		const bool dyn1 = ioBody1.IsDynamic();
+		const bool dyn2 = ioBody2.IsDynamic();
+
+		if (dyn1)
+		{
+			const MotionProperties *mp1 = ioBody1.GetMotionPropertiesUnchecked();
+			const Mat44 inv_i1 = mp1->GetInverseInertiaForRotation(inRotation1);
+			summed_inv_mass = mp1->GetInverseMass();
+			inv_i1_r1x = Mat44(
+				Vec4(inv_i1.GetColumn3(0).Cross(r1), 0.0f),
+				Vec4(inv_i1.GetColumn3(1).Cross(r1), 0.0f),
+				Vec4(inv_i1.GetColumn3(2).Cross(r1), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f)).Transposed3x3();
+			inv_effective_mass = Mat44(
+				Vec4(inv_i1_r1x.GetColumn3(0).Cross(r1), 0.0f),
+				Vec4(inv_i1_r1x.GetColumn3(1).Cross(r1), 0.0f),
+				Vec4(inv_i1_r1x.GetColumn3(2).Cross(r1), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f));
+		}
+		else
+		{
+			inv_effective_mass = Mat44::sZero();
+		}
+
+		if (dyn2)
+		{
+			const MotionProperties *mp2 = ioBody2.GetMotionPropertiesUnchecked();
+			const Mat44 inv_i2 = mp2->GetInverseInertiaForRotation(inRotation2);
+			summed_inv_mass += mp2->GetInverseMass();
+			inv_i2_r2x = Mat44(
+				Vec4(inv_i2.GetColumn3(0).Cross(r2), 0.0f),
+				Vec4(inv_i2.GetColumn3(1).Cross(r2), 0.0f),
+				Vec4(inv_i2.GetColumn3(2).Cross(r2), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f)).Transposed3x3();
+			inv_effective_mass += Mat44(
+				Vec4(inv_i2_r2x.GetColumn3(0).Cross(r2), 0.0f),
+				Vec4(inv_i2_r2x.GetColumn3(1).Cross(r2), 0.0f),
+				Vec4(inv_i2_r2x.GetColumn3(2).Cross(r2), 0.0f),
+				Vec4(0.0f, 0.0f, 0.0f, 1.0f));
+		}
+
+		inv_effective_mass += Mat44::sScale(summed_inv_mass);
+		Mat44 effective_mass;
+		if (!effective_mass.SetInversed3x3(inv_effective_mass))
+		{
+			Deactivate();
+			return false;
+		}
+
+		const Vec3 lambda = effective_mass * (-inBaumgarte * separation);
+		if (dyn1)
+		{
+			ioBody1.SubPositionStep(ioBody1.GetMotionPropertiesUnchecked()->GetInverseMass() * lambda);
+			ioBody1.SubRotationStep(inv_i1_r1x * lambda);
+		}
+		if (dyn2)
+		{
+			ioBody2.AddPositionStep(ioBody2.GetMotionPropertiesUnchecked()->GetInverseMass() * lambda);
+			ioBody2.AddRotationStep(inv_i2_r2x * lambda);
 		}
 		return true;
 	}
@@ -273,7 +401,10 @@ public:
 		// Calculate lagrange multiplier:
 		//
 		// lambda = -K^-1 (J v + b)
-		Vec3 lambda = mEffectiveMass * (ioBody1.GetLinearVelocity() - mR1.Cross(ioBody1.GetAngularVelocity()) - ioBody2.GetLinearVelocity() + mR2.Cross(ioBody2.GetAngularVelocity()));
+		const Vec3 jv = ioBody1.GetLinearVelocity() - mR1.Cross(ioBody1.GetAngularVelocity()) - ioBody2.GetLinearVelocity() + mR2.Cross(ioBody2.GetAngularVelocity());
+		if (jv.LengthSq() <= 1.0e-12f)
+			return false;
+		Vec3 lambda = mEffectiveMass * jv;
 		mTotalLambda += lambda; // Store accumulated lambda
 		return ApplyVelocityStep(ioBody1, ioBody2, lambda);
 	}

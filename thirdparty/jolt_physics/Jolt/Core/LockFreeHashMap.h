@@ -123,6 +123,11 @@ public:
 	/// Find an element, returns null if not found
 	inline const KeyValue *	Find(const Key &inKey, uint64 inKeyHash) const;
 
+	/// PlayForge v7-19: Pipelined 3-stage hash lookup helpers (bucket prefetch -> node prefetch -> chain walk)
+	inline const void *		GetBucketPtr(uint64 inKeyHash) const			{ return &mBuckets[inKeyHash & (mNumBuckets - 1)]; }
+	inline uint32			GetBucketHeadOffset(uint64 inKeyHash) const		{ return mBuckets[inKeyHash & (mNumBuckets - 1)].load(memory_order_acquire); }
+	inline const KeyValue *	FindFromOffset(const Key &inKey, uint32 inOffset) const;
+
 	/// Value of an invalid handle
 	const static uint32		cInvalidHandle = uint32(-1);
 

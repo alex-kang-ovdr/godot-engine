@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "standard": "8.0s deterministic split (PC 60fps*480t / Mobile 30fps*240t)",
+  "demo_count": 86,
+  "allow_sleep": 0,
+  "windows": {
+    "threads": 16,
+    "fps": 60,
+    "frames": 480,
+    "priority": "high",
+    "affinity": "0xFFFF",
+    "pt_exe": "D:\\Github\\GoDotProjects-worktrees\\Godot-Refactoring-Physics\\playforge\\physics\\havok_profile\\physics_tests\\bin\\PhysicsBench_x64.exe",
+    "godot_exe": "D:\\Github\\GoDotProjects-worktrees\\Godot-Refactoring-Physics\\bin\\godot.windows.template_release.x86_64.console.exe",
+    "godot_project": "D:\\Github\\GoDotProjects\\Godot-PhysicsTest",
+    "godot_havok_chunks": ["0-29", "30-59", "60-85"]
+  },
+  "android": {
+    "adb": "D:\\SDK\\AndroidSDK\\platform-tools\\adb.exe",
+    "serial": "R3CRA0EJG1H",
+    "threads": 4,
+    "fps": 30,
+    "frames": 240,
+    "pt_remote_dir": "/data/local/tmp/pt_bench",
+    "pt_chunks": ["0-29", "30-59", "60-85"],
+    "chunk_cooldown_sec": 5,
+    "ga_cooldown_sec": 20
+  },
+  "sanity_thresholds": {
+    "max_nan": 0,
+    "raycast_demos": [65, 69, 70, 71, 72, 73, 74],
+    "raycast_min_ms": 0.015,
+    "destruction_demos": [83, 84, 85],
+    "destruction_min_moved": 50,
+    "max_same_os_diverge_ratio": 4.5,
+    "regression_ratio": 1.25,
+    "regression_min_delta_ms": 0.05
+  }
+}

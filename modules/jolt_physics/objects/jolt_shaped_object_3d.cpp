@@ -32,6 +32,7 @@
 
 #include "../misc/jolt_math_funcs.h"
 #include "../misc/jolt_type_conversions.h"
+#include "../shapes/jolt_custom_double_sided_shape.h"
 #include "../shapes/jolt_shape_3d.h"
 #include "../spaces/jolt_space_3d.h"
 
@@ -122,6 +123,12 @@ JPH::ShapeRefC JoltShapedObject3D::_try_build_compound_shape(bool p_optimize) {
 		}
 
 		JPH::ShapeRefC jolt_sub_shape = sub_shape.get_jolt_ref();
+
+		// PlayForge v7-18: Standalone single-sided ConcavePolygonShape3D skips the DOUBLE_SIDED(false) decorator;
+		// preserve exact raycast backface-culling semantics if embedded inside a compound shape.
+		if (jolt_sub_shape->GetType() == JPH::EShapeType::Mesh) {
+			jolt_sub_shape = new JoltCustomDoubleSidedShape(jolt_sub_shape, false);
+		}
 
 		Vector3 sub_shape_scale = sub_shape.get_scale();
 		const Transform3D sub_shape_transform = sub_shape.get_transform_unscaled();

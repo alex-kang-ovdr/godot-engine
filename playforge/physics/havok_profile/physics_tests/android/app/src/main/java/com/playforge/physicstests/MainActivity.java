@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private final Button[] btnEngines = new Button[4];
     private Button btnThreads;
     private Button btnSleep;
+    private Button btnSolver;
     private Button btnPlay;
     private Button btnGraph;
     private TextView txtSpeedupBanner;
@@ -63,19 +64,31 @@ public class MainActivity extends Activity {
     private int curDemoIdx = 34;
     private int curThreads = 4;
     private boolean curSleep = false;
+    private int curSolverPresetIdx = 4; // Default: Jolt 10/2 · Havok 4
+    private int curJoltVel = 10;
+    private int curJoltPos = 2;
+    private int curHavokIters = 4;
     private boolean curPlaying = true;
     private boolean showGraph = true;
     private float dp;
 
     private static final int[] THREAD_CHOICES = new int[] { 1, 2, 4 };
-
-    private final Runnable hudPollRunnable = new Runnable() {
-        @Override
-        public void run() {
-            pollHud();
-            uiHandler.postDelayed(this, 80);
-        }
+    private static final String[] SOLVER_LABELS = new String[] {
+        "Min   — Jolt 2/1  · Havok 1 it",
+        "Low   — Jolt 4/1  · Havok 2 it",
+        "Fast  — Jolt 6/1  · Havok 3 it",
+        "Med   — Jolt 8/2  · Havok 4 it",
+        "Default — Jolt 10/2 · Havok 4 it",
+        "High  — Jolt 12/3 · Havok 6 it",
+        "Ultra — Jolt 16/4 · Havok 8 it",
+        "Max   — Jolt 20/4 · Havok 12 it"
     };
+    private static final int[] SOLVER_JOLT_VEL = new int[] { 2, 4, 6, 8, 10, 12, 16, 20 };
+    private static final int[] SOLVER_JOLT_POS = new int[] { 1, 1, 1, 2, 2, 3, 4, 4 };
+    private static final int[] SOLVER_HAVOK_IT = new int[] { 1, 2, 3, 4, 4, 6, 8, 12 };
+    private final int[] lastBtnState = new int[] { -1, -1, -1, -1 };
+    private volatile long lastHudPostMs = 0L;
+    private volatile boolean hudUiPending = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -85,6 +98,27 @@ public class MainActivity extends Activity {
 
         NativeBridge.nativeInit(getApplicationInfo().nativeLibraryDir);
         loadDemoCatalog();
+        int intentDemo = getIntent().getIntExtra("demo", -1);
+        if (intentDemo >= 0 && intentDemo < demos.size()) {
+            curDemoIdx = intentDemo;
+            NativeBridge.nativeSetDemo(curDemoIdx);
+        }
+        int intentJVel = getIntent().getIntExtra("jolt_vel", -1);
+        int intentJPos = getIntent().getIntExtra("jolt_pos", -1);
+        int intentHIt = getIntent().getIntExtra("havok_iters", -1);
+        if (intentJVel > 0 || intentJPos > 0 || intentHIt > 0) {
+            if (intentJVel > 0) curJoltVel = Math.max(1, Math.min(32, intentJVel));
+            if (intentJPos > 0) curJoltPos = Math.max(1, Math.min(16, intentJPos));
+            if (intentHIt > 0) curHavokIters = Math.max(1, Math.min(16, intentHIt));
+            curSolverPresetIdx = -1;
+            for (int i = 0; i < SOLVER_JOLT_VEL.length; i++) {
+                if (SOLVER_JOLT_VEL[i] == curJoltVel && SOLVER_JOLT_POS[i] == curJoltPos && SOLVER_HAVOK_IT[i] == curHavokIters) {
+                    curSolverPresetIdx = i;
+                    break;
+                }
+            }
+            NativeBridge.nativeSetSolverIterations(curJoltVel, curJoltPos, curHavokIters);
+        }
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.rgb(11, 17, 32));
@@ -105,6 +139,21 @@ public class MainActivity extends Activity {
             @Override
             public void onDrawFrame(GL10 gl) {
                 NativeBridge.nativeRenderFrame();
+                // Phase-lock HUD/Graph UI updates strictly to post-physics/post-draw VSync idle window
+                // so Android MainThread + HWUI RenderThread never preempt 4T physics workers mid-step!
+                long nowMs = android.os.SystemClock.uptimeMillis();
+                if (!hudUiPending && (nowMs - lastHudPostMs) >= 250L) {
+                    lastHudPostMs = nowMs;
+                    hudUiPending = true;
+                    final String snap = NativeBridge.nativeGetHudStateJson();
+                    uiHandler.post(() -> {
+                        try {
+                            applyHudJson(snap);
+                        } finally {
+                            hudUiPending = false;
+                        }
+                    });
+                }
             }
         });
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
@@ -245,6 +294,11 @@ public class MainActivity extends Activity {
         });
         row.addView(btnSleep);
 
+        btnSolver = makeMiniBtn("Iter:10/2·H4 ▾", Color.rgb(30, 41, 59));
+        btnSolver.setOnClickListener(v -> showSolverDialog());
+        updateSolverButtonStyle();
+        row.addView(btnSolver);
+
         btnPlay = makeMiniBtn("⏸", Color.rgb(30, 41, 59));
         btnPlay.setOnClickListener(v -> {
             curPlaying = !curPlaying;
@@ -286,7 +340,7 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(8), dp(5), dp(8), dp(5));
         card.setBackground(makeRoundedBg(Color.argb(215, 10, 15, 28), PerfGraphView.ENGINE_COLORS[idx], dp(7)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(205), LinearLayout.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(238), LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(6);
         card.setLayoutParams(lp);
 
@@ -316,8 +370,9 @@ public class MainActivity extends Activity {
 
         TextView met = new TextView(this);
         met.setTextColor(Color.WHITE);
-        met.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        met.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
         met.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        met.setSingleLine(true);
         card.addView(met);
 
         TextView bod = new TextView(this);
@@ -414,9 +469,36 @@ public class MainActivity extends Activity {
             .show();
     }
 
-    private void pollHud() {
+    private void updateSolverButtonStyle() {
+        if (btnSolver == null) return;
+        boolean isDef = (curJoltVel == 10 && curJoltPos == 2 && curHavokIters == 4);
+        btnSolver.setText(String.format(Locale.US, "Iter:%d/%d·H%d ▾", curJoltVel, curJoltPos, curHavokIters));
+        if (isDef) {
+            btnSolver.setBackground(makeRoundedBg(Color.rgb(30, 41, 59), Color.argb(140, 100, 116, 139), dp(6)));
+        } else {
+            btnSolver.setBackground(makeRoundedBg(Color.rgb(71, 48, 15), Color.rgb(245, 184, 51), dp(6)));
+        }
+    }
+
+    private void showSolverDialog() {
+        new AlertDialog.Builder(this)
+            .setTitle("Solver Iterations (Jolt vel/pos · Havok iters)")
+            .setSingleChoiceItems(SOLVER_LABELS, curSolverPresetIdx, (dlg, which) -> {
+                curSolverPresetIdx = which;
+                curJoltVel = SOLVER_JOLT_VEL[which];
+                curJoltPos = SOLVER_JOLT_POS[which];
+                curHavokIters = SOLVER_HAVOK_IT[which];
+                NativeBridge.nativeSetSolverIterations(curJoltVel, curJoltPos, curHavokIters);
+                updateSolverButtonStyle();
+                dlg.dismiss();
+            })
+            .setNegativeButton("Close", null)
+            .show();
+    }
+
+    private void applyHudJson(String jsonStr) {
         try {
-            JSONObject root = new JSONObject(NativeBridge.nativeGetHudStateJson());
+            JSONObject root = new JSONObject(jsonStr);
             JSONArray engs = root.getJSONArray("engines");
 
             boolean[] enabled = new boolean[4];
@@ -442,20 +524,25 @@ public class MainActivity extends Activity {
                     if (mean > slowMean) { slowMean = mean; slowIdx = i; }
                 }
 
-                // Update engine toggle chip visual state
-                int col = PerfGraphView.ENGINE_COLORS[i];
-                if (!avail) {
-                    btnEngines[i].setEnabled(false);
-                    btnEngines[i].setAlpha(0.35f);
-                    btnEngines[i].setBackground(makeRoundedBg(Color.rgb(20, 26, 38), Color.rgb(60, 70, 85), dp(6)));
-                } else if (en) {
-                    btnEngines[i].setEnabled(true);
-                    btnEngines[i].setAlpha(1.0f);
-                    btnEngines[i].setBackground(makeRoundedBg(Color.argb(175, Color.red(col)/2, Color.green(col)/2, Color.blue(col)/2), col, dp(6)));
-                } else {
-                    btnEngines[i].setEnabled(true);
-                    btnEngines[i].setAlpha(0.65f);
-                    btnEngines[i].setBackground(makeRoundedBg(Color.rgb(24, 32, 48), Color.rgb(80, 95, 115), dp(6)));
+                // Update engine toggle chip visual state ONLY when avail/enabled changes
+                // (avoids per-poll GradientDrawable allocation + forced requestLayout() hitch)
+                int btnState = !avail ? 0 : (en ? 2 : 1);
+                if (lastBtnState[i] != btnState) {
+                    lastBtnState[i] = btnState;
+                    int col = PerfGraphView.ENGINE_COLORS[i];
+                    if (btnState == 0) {
+                        btnEngines[i].setEnabled(false);
+                        btnEngines[i].setAlpha(0.35f);
+                        btnEngines[i].setBackground(makeRoundedBg(Color.rgb(20, 26, 38), Color.rgb(60, 70, 85), dp(6)));
+                    } else if (btnState == 2) {
+                        btnEngines[i].setEnabled(true);
+                        btnEngines[i].setAlpha(1.0f);
+                        btnEngines[i].setBackground(makeRoundedBg(Color.argb(175, Color.red(col)/2, Color.green(col)/2, Color.blue(col)/2), col, dp(6)));
+                    } else {
+                        btnEngines[i].setEnabled(true);
+                        btnEngines[i].setAlpha(0.65f);
+                        btnEngines[i].setBackground(makeRoundedBg(Color.rgb(24, 32, 48), Color.rgb(80, 95, 115), dp(6)));
+                    }
                 }
 
                 JSONArray hArr = e.getJSONArray("hist");
@@ -538,13 +625,13 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         applyImmersiveMode();
+        lastHudPostMs = 0L;
+        hudUiPending = false;
         if (glView != null) glView.onResume();
-        uiHandler.post(hudPollRunnable);
     }
 
     @Override
     protected void onPause() {
-        uiHandler.removeCallbacks(hudPollRunnable);
         if (glView != null) glView.onPause();
         super.onPause();
     }

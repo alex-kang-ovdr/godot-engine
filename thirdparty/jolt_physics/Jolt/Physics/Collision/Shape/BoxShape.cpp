@@ -885,7 +885,7 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 	return true;
 }
 
-bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape *inBox2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin)
+bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape *inBox2, QuatArg inRot1, QuatArg inRot2, Vec3Arg inDeltaPos, float inMaxSeparationDistance, float inManifoldTolerance, RVec3Arg inBaseOffset, ContactManifold &outManifold, float *outSepMargin, Vec3 *ioRelPos, Quat *ioRelRot, bool *ioHasRel)
 {
 	const Vec3 he1 = inBox1->mHalfExtent;
 	const Vec3 he2 = inBox2->mHalfExtent;
@@ -911,54 +911,70 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 		}
 	}
 
-	// Single relative rotation + translation (replaces 2x Mat44::sRotation + InversedRotationTranslation + Mat44*Mat44)
-	const Quat q1_inv = inRot1.Conjugated();
-	const Vec3 t = q1_inv * inDeltaPos;
-	const Mat44 R = Mat44::sRotation(q1_inv * inRot2);
-	const Mat44 RT = R.Transposed3x3();
-
+	// PlayForge v7-9: Reuse relative transform from GetContactsFromCache or export it for AddBodyPair
+	Vec3 t;
+	Quat q_2_to_1;
+	if (ioHasRel != nullptr && *ioHasRel)
+	{
+		t = *ioRelPos;
+		q_2_to_1 = *ioRelRot;
+	}
+	else
+	{
+		const Quat q1_inv = inRot1.Conjugated();
+		t = q1_inv * inDeltaPos;
+		q_2_to_1 = q1_inv * inRot2;
+		if (ioHasRel != nullptr)
+		{
+			*ioRelPos = t;
+			*ioRelRot = q_2_to_1;
+			*ioHasRel = true;
+		}
+	}
+	const Mat44 R = Mat44::sRotation(q_2_to_1);
 	const Vec3 r0 = R.GetColumn3(0);
 	const Vec3 r1 = R.GetColumn3(1);
 	const Vec3 r2 = R.GetColumn3(2);
+	const Vec3 v_max_sep = Vec3::sReplicate(max_sep);
+
+	// 1. SIMD 3-axis Box 1 face reject (pure SIMD Swizzle splats, zero scalar lane extracts; runs BEFORE RT transpose!)
+	const Vec3 sep_a = t.Abs() - (he1 + he2.Swizzle<SWIZZLE_X, SWIZZLE_X, SWIZZLE_X>() * r0.Abs() + he2.Swizzle<SWIZZLE_Y, SWIZZLE_Y, SWIZZLE_Y>() * r1.Abs() + he2.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Z>() * r2.Abs());
+	if (!Vec3::sLessOrEqual(sep_a, v_max_sep).TestAllXYZTrue())
+	{
+		if (outSepMargin != nullptr)
+		{
+			const float m = sep_a.ReduceMax() - max_sep;
+			if (m > 0.0f)
+				*outSepMargin = m;
+		}
+		return false;
+	}
+
+	const Mat44 RT = R.Transposed3x3();
 	const Vec3 row0 = RT.GetColumn3(0);
 	const Vec3 row1 = RT.GetColumn3(1);
 	const Vec3 row2 = RT.GetColumn3(2);
 	const Vec3 arow0 = row0.Abs();
 	const Vec3 arow1 = row1.Abs();
 	const Vec3 arow2 = row2.Abs();
-
 	const float a0 = he1.GetX(), a1 = he1.GetY(), a2 = he1.GetZ();
 	const float b0 = he2.GetX(), b1 = he2.GetY(), b2 = he2.GetZ();
-	const Vec3 v_max_sep = Vec3::sReplicate(max_sep);
 
-	// 1. SIMD 3-axis Box 1 face reject (also rejects NaN rotations via !sLessOrEqual)
-	const Vec3 sep_a = t.Abs() - (he1 + Vec3::sReplicate(b0) * r0.Abs() + Vec3::sReplicate(b1) * r1.Abs() + Vec3::sReplicate(b2) * r2.Abs());
-	if (!Vec3::sLessOrEqual(sep_a, v_max_sep).TestAllXYZTrue())
-	{
-		if (outSepMargin != nullptr)
-		{
-			const float m = max(sep_a.GetX(), max(sep_a.GetY(), sep_a.GetZ())) - max_sep;
-			if (m > 0.0f)
-				*outSepMargin = m;
-		}
-		return false;
-	}
-
-	// 2. SIMD 3-axis Box 2 face reject (zero horizontal dot products, NaN-safe)
-	const float tx = t.GetX(), ty = t.GetY(), tz = t.GetZ();
-	const Vec3 tp_b = Vec3::sReplicate(tx) * row0 + Vec3::sReplicate(ty) * row1 + Vec3::sReplicate(tz) * row2;
-	const Vec3 ext_b = Vec3::sReplicate(a0) * arow0 + Vec3::sReplicate(a1) * arow1 + Vec3::sReplicate(a2) * arow2;
+	// 2. SIMD 3-axis Box 2 face reject (zero horizontal dot products, pure SIMD splats, NaN-safe)
+	const Vec3 tp_b = t.Swizzle<SWIZZLE_X, SWIZZLE_X, SWIZZLE_X>() * row0 + t.Swizzle<SWIZZLE_Y, SWIZZLE_Y, SWIZZLE_Y>() * row1 + t.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Z>() * row2;
+	const Vec3 ext_b = he1.Swizzle<SWIZZLE_X, SWIZZLE_X, SWIZZLE_X>() * arow0 + he1.Swizzle<SWIZZLE_Y, SWIZZLE_Y, SWIZZLE_Y>() * arow1 + he1.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Z>() * arow2;
 	const Vec3 sep_b = tp_b.Abs() - (ext_b + he2);
 	if (!Vec3::sLessOrEqual(sep_b, v_max_sep).TestAllXYZTrue())
 	{
 		if (outSepMargin != nullptr)
 		{
-			const float m = max(sep_b.GetX(), max(sep_b.GetY(), sep_b.GetZ())) - max_sep;
+			const float m = sep_b.ReduceMax() - max_sep;
 			if (m > 0.0f)
 				*outSepMargin = m;
 		}
 		return false;
 	}
+	const float tx = t.GetX(), ty = t.GetY(), tz = t.GetZ();
 
 	const float cr1 = inBox1->mConvexRadius;
 	const float cr2 = inBox2->mConvexRadius;
@@ -986,7 +1002,22 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 		}
 	}
 
-	// 3. Stage 10A-2: 4-wide SIMD 9-edge cross-axis rejection (3 SIMD groups, 3 branches total)
+	// 3. PlayForge v7-20: Fused single-pass 4-wide SIMD 9-edge cross-axis reject + best-axis refinement
+	// (eliminates 12 XMM register spills/reloads and 3 redundant num*num passes across Group 0/1/2!)
+	const float sep0 = sep_a.GetX(), sep1 = sep_a.GetY(), sep2 = sep_a.GetZ();
+	const float sep3 = sep_b.GetX(), sep4 = sep_b.GetY(), sep5 = sep_b.GetZ();
+	const float tp3 = tp_b.GetX(), tp4 = tp_b.GetY(), tp5 = tp_b.GetZ();
+
+	float best_sep = sep0;
+	int best_axis = 0;
+	if (sep1 > best_sep) { best_sep = sep1; best_axis = 1; }
+	if (sep2 > best_sep) { best_sep = sep2; best_axis = 2; }
+	if (sep3 > best_sep) { best_sep = sep3; best_axis = 3; }
+	if (sep4 > best_sep) { best_sep = sep4; best_axis = 4; }
+	if (sep5 > best_sep) { best_sep = sep5; best_axis = 5; }
+	float best_edge_sep = best_sep + 0.001f + 0.05f * std::fabs(best_sep);
+	Vec3 best_n;
+
 	const float ia0 = max(0.0f, a0 - cr1), ia1 = max(0.0f, a1 - cr1), ia2 = max(0.0f, a2 - cr1);
 	const float ib0 = max(0.0f, b0 - cr2), ib1 = max(0.0f, b1 - cr2), ib2 = max(0.0f, b2 - cr2);
 	const float m_thresh = max_sep + cr_sum;
@@ -999,121 +1030,90 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 	const Vec4 v_ib_a(ib1, ib0, ib0, 0.0f);
 	const Vec4 v_ib_b(ib2, ib2, ib1, 0.0f);
 
-	// Group 0 (ea = 0, axes 6..8)
-	const Vec4 len_sq0 = vrow2 * vrow2 + vrow1 * vrow1;
-	const Vec4 tp0 = Vec4::sReplicate(tz) * vrow1 - Vec4::sReplicate(ty) * vrow2;
-	const Vec4 ra0 = Vec4::sReplicate(ia1) * varow2 + Vec4::sReplicate(ia2) * varow1;
-	const Vec4 rb0 = v_ib_a * varow0.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow0.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>();
-	const Vec4 num0 = tp0.Abs() - (ra0 + rb0);
-	const UVec4 valid0 = Vec4::sGreater(len_sq0, v_eps);
-	const UVec4 rej0 = UVec4::sAnd(valid0, UVec4::sAnd(Vec4::sGreater(num0, v_zero), Vec4::sGreater(num0 * num0, v_m_thresh_sq * len_sq0)));
-	if (rej0.TestAnyTrue())
-	{
-		if (outSepMargin != nullptr)
+	auto process_edge_group = [&](int base_id, Vec4Arg inLenSq, Vec4Arg inTp, Vec4Arg inRa, Vec4Arg inRb, int ea) -> bool {
+		const Vec4 num = inTp.Abs() - (inRa + inRb);
+		const Vec4 num2 = num * num;
+		const UVec4 valid = Vec4::sGreater(inLenSq, v_eps);
+		const UVec4 pos_num = Vec4::sGreater(num, v_zero);
+		const UVec4 rej = UVec4::sAnd(valid, UVec4::sAnd(pos_num, Vec4::sGreater(num2, v_m_thresh_sq * inLenSq)));
+		if (rej.TestAnyTrue())
 		{
-			float best_m = 0.0f;
-			for (int j = 0; j < 3; ++j)
-				if (len_sq0[j] > 1.0e-4f && num0[j] > 0.0f)
-					best_m = max(best_m, num0[j] * PlayForgeFastRsqrt(len_sq0[j]) - m_thresh);
-			*outSepMargin = best_m;
-		}
-		return false;
-	}
-
-	// Group 1 (ea = 1, axes 9..11)
-	const Vec4 len_sq1 = vrow2 * vrow2 + vrow0 * vrow0;
-	const Vec4 tp1 = Vec4::sReplicate(tx) * vrow2 - Vec4::sReplicate(tz) * vrow0;
-	const Vec4 ra1 = Vec4::sReplicate(ia0) * varow2 + Vec4::sReplicate(ia2) * varow0;
-	const Vec4 rb1 = v_ib_a * varow1.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow1.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>();
-	const Vec4 num1 = tp1.Abs() - (ra1 + rb1);
-	const UVec4 valid1 = Vec4::sGreater(len_sq1, v_eps);
-	const UVec4 rej1 = UVec4::sAnd(valid1, UVec4::sAnd(Vec4::sGreater(num1, v_zero), Vec4::sGreater(num1 * num1, v_m_thresh_sq * len_sq1)));
-	if (rej1.TestAnyTrue())
-	{
-		if (outSepMargin != nullptr)
-		{
-			float best_m = 0.0f;
-			for (int j = 0; j < 3; ++j)
-				if (len_sq1[j] > 1.0e-4f && num1[j] > 0.0f)
-					best_m = max(best_m, num1[j] * PlayForgeFastRsqrt(len_sq1[j]) - m_thresh);
-			*outSepMargin = best_m;
-		}
-		return false;
-	}
-
-	// Group 2 (ea = 2, axes 12..14)
-	const Vec4 len_sq2 = vrow1 * vrow1 + vrow0 * vrow0;
-	const Vec4 tp2 = Vec4::sReplicate(ty) * vrow0 - Vec4::sReplicate(tx) * vrow1;
-	const Vec4 ra2 = Vec4::sReplicate(ia0) * varow1 + Vec4::sReplicate(ia1) * varow0;
-	const Vec4 rb2 = v_ib_a * varow2.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow2.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>();
-	const Vec4 num2 = tp2.Abs() - (ra2 + rb2);
-	const UVec4 valid2 = Vec4::sGreater(len_sq2, v_eps);
-	const UVec4 rej2 = UVec4::sAnd(valid2, UVec4::sAnd(Vec4::sGreater(num2, v_zero), Vec4::sGreater(num2 * num2, v_m_thresh_sq * len_sq2)));
-	if (rej2.TestAnyTrue())
-	{
-		if (outSepMargin != nullptr)
-		{
-			float best_m = 0.0f;
-			for (int j = 0; j < 3; ++j)
-				if (len_sq2[j] > 1.0e-4f && num2[j] > 0.0f)
-					best_m = max(best_m, num2[j] * PlayForgeFastRsqrt(len_sq2[j]) - m_thresh);
-			*outSepMargin = best_m;
-		}
-		return false;
-	}
-
-	// HIT! Find best separating axis among 6 faces + 9 edges (exact stock hit manifold preserved)
-	const float sep0 = sep_a.GetX(), sep1 = sep_a.GetY(), sep2 = sep_a.GetZ();
-	const float sep3 = sep_b.GetX(), sep4 = sep_b.GetY(), sep5 = sep_b.GetZ();
-	const float tp3 = tp_b.GetX(), tp4 = tp_b.GetY(), tp5 = tp_b.GetZ();
-
-	float best_sep = sep0;
-	int best_axis = 0;
-	Vec3 best_n(tx >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f);
-	if (sep1 > best_sep) { best_sep = sep1; best_axis = 1; best_n = Vec3(0.0f, ty >= 0.0f ? 1.0f : -1.0f, 0.0f); }
-	if (sep2 > best_sep) { best_sep = sep2; best_axis = 2; best_n = Vec3(0.0f, 0.0f, tz >= 0.0f ? 1.0f : -1.0f); }
-	if (sep3 > best_sep) { best_sep = sep3; best_axis = 3; best_n = tp3 >= 0.0f ? r0 : -r0; }
-	if (sep4 > best_sep) { best_sep = sep4; best_axis = 4; best_n = tp4 >= 0.0f ? r1 : -r1; }
-	if (sep5 > best_sep) { best_sep = sep5; best_axis = 5; best_n = tp5 >= 0.0f ? r2 : -r2; }
-
-	float best_edge_sep = best_sep + 0.001f + 0.05f * std::fabs(best_sep);
-	auto refine_edge_group = [&](int base_id, const Vec4 &inLenSq, const Vec4 &inNum, const Vec4 &inTp, int ea) {
-		for (int j = 0; j < 3; ++j)
-		{
-			const float lsq = inLenSq[j];
-			if (lsq <= 1.0e-4f)
-				continue;
-			const float nval = inNum[j];
-			const float e_thresh = best_edge_sep + cr_sum;
-			if (e_thresh >= 0.0f)
+			if (outSepMargin != nullptr)
 			{
-				if (nval <= 0.0f || nval * nval <= e_thresh * e_thresh * lsq)
+				float best_m = 0.0f;
+				for (int j = 0; j < 3; ++j)
+					if (inLenSq[j] > 1.0e-4f && num[j] > 0.0f)
+						best_m = max(best_m, num[j] * PlayForgeFastRsqrt(inLenSq[j]) - m_thresh);
+				*outSepMargin = best_m;
+			}
+			return false;
+		}
+		const float e_thresh = best_edge_sep + cr_sum;
+		const Vec4 v_eth2 = Vec4::sReplicate(e_thresh * e_thresh) * inLenSq;
+		const UVec4 cand = (e_thresh >= 0.0f)
+			? UVec4::sAnd(valid, UVec4::sAnd(pos_num, Vec4::sGreater(num2, v_eth2)))
+			: UVec4::sAnd(valid, UVec4::sOr(Vec4::sGreaterOrEqual(num, v_zero), Vec4::sLess(num2, v_eth2)));
+		if (cand.TestAnyTrue())
+		{
+			for (int j = 0; j < 3; ++j)
+			{
+				const float lsq = inLenSq[j];
+				if (lsq <= 1.0e-4f)
 					continue;
-			}
-			else if (nval < 0.0f && nval * nval >= e_thresh * e_thresh * lsq)
-			{
-				continue;
-			}
-			const float inv_len = PlayForgeFastRsqrt(lsq);
-			const float sep = nval * inv_len - cr_sum;
-			if (sep > best_edge_sep)
-			{
-				best_edge_sep = sep;
-				best_sep = sep;
-				best_axis = base_id + j;
-				const float s = inTp[j] >= 0.0f ? inv_len : -inv_len;
-				if (ea == 0)
-					best_n = Vec3(0.0f, -vrow2[j] * s, vrow1[j] * s);
-				else if (ea == 1)
-					best_n = Vec3(vrow2[j] * s, 0.0f, -vrow0[j] * s);
-				else
-					best_n = Vec3(-vrow1[j] * s, vrow0[j] * s, 0.0f);
+				const float nval = num[j];
+				const float cur_eth = best_edge_sep + cr_sum;
+				if (cur_eth >= 0.0f)
+				{
+					if (nval <= 0.0f || nval * nval <= cur_eth * cur_eth * lsq)
+						continue;
+				}
+				else if (nval < 0.0f && nval * nval >= cur_eth * cur_eth * lsq)
+				{
+					continue;
+				}
+				const float inv_len = PlayForgeFastRsqrt(lsq);
+				const float sep = nval * inv_len - cr_sum;
+				if (sep > best_edge_sep)
+				{
+					best_edge_sep = sep;
+					best_sep = sep;
+					best_axis = base_id + j;
+					const float s = inTp[j] >= 0.0f ? inv_len : -inv_len;
+					if (ea == 0)
+						best_n = Vec3(0.0f, -vrow2[j] * s, vrow1[j] * s);
+					else if (ea == 1)
+						best_n = Vec3(vrow2[j] * s, 0.0f, -vrow0[j] * s);
+					else
+						best_n = Vec3(-vrow1[j] * s, vrow0[j] * s, 0.0f);
+				}
 			}
 		}
+		return true;
 	};
-	refine_edge_group(6, len_sq0, num0, tp0, 0);
-	refine_edge_group(9, len_sq1, num1, tp1, 1);
-	refine_edge_group(12, len_sq2, num2, tp2, 2);
+
+	if (!process_edge_group(6,
+			vrow2 * vrow2 + vrow1 * vrow1,
+			Vec4::sReplicate(tz) * vrow1 - Vec4::sReplicate(ty) * vrow2,
+			Vec4::sReplicate(ia1) * varow2 + Vec4::sReplicate(ia2) * varow1,
+			v_ib_a * varow0.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow0.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>(),
+			0))
+		return false;
+
+	if (!process_edge_group(9,
+			vrow2 * vrow2 + vrow0 * vrow0,
+			Vec4::sReplicate(tx) * vrow2 - Vec4::sReplicate(tz) * vrow0,
+			Vec4::sReplicate(ia0) * varow2 + Vec4::sReplicate(ia2) * varow0,
+			v_ib_a * varow1.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow1.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>(),
+			1))
+		return false;
+
+	if (!process_edge_group(12,
+			vrow1 * vrow1 + vrow0 * vrow0,
+			Vec4::sReplicate(ty) * vrow0 - Vec4::sReplicate(tx) * vrow1,
+			Vec4::sReplicate(ia0) * varow1 + Vec4::sReplicate(ia1) * varow0,
+			v_ib_a * varow2.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Y, SWIZZLE_W>() + v_ib_b * varow2.Swizzle<SWIZZLE_Y, SWIZZLE_X, SWIZZLE_X, SWIZZLE_W>(),
+			2))
+		return false;
 
 	if (!(best_sep <= max_sep))
 	{
@@ -1126,24 +1126,39 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 		return false;
 	}
 
+	// Materialize face normal only on confirmed face hits (zero wasted normal writes on misses!)
+	if (best_axis < 6)
+	{
+		switch (best_axis)
+		{
+		case 0: best_n = Vec3(tx >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f); break;
+		case 1: best_n = Vec3(0.0f, ty >= 0.0f ? 1.0f : -1.0f, 0.0f); break;
+		case 2: best_n = Vec3(0.0f, 0.0f, tz >= 0.0f ? 1.0f : -1.0f); break;
+		case 3: best_n = tp3 >= 0.0f ? r0 : -r0; break;
+		case 4: best_n = tp4 >= 0.0f ? r1 : -r1; break;
+		default: best_n = tp5 >= 0.0f ? r2 : -r2; break;
+		}
+	}
+
 	// HIT! Only now build world transforms & generate manifold
 	const float penetration_depth = -best_sep;
 	const Vec3 n_in_2 = RT.Multiply3x3(best_n);
 
-	// Stage 11C: Direct 2D axis-aligned rectangle clipping for face-face/face-edge/face-vertex hits (best_axis < 6)
-	// Eliminates 2KB SupportingFace stack, 1x Mat44, 3D ManifoldBetweenTwoFaces, and 3D PruneContactPoints!
+	// Stage 11C / PlayForge v7-15: Register-resident 2D (u, v, w) axis-aligned rectangle clipping for face hits (best_axis < 6).
+	// Zero dynamic Vec3[runtime_idx] stack spills, zero 2KB SupportingFace stack, shared UV world-space point emission!
 	if (best_axis < 6 && (g_playforge_stage11_flags.load(std::memory_order_relaxed) & 4) != 0)
 	{
-		auto clip_1d = [](const Vec3 *inPts, int inN, Vec3 *outPts, int axis, float limit, bool keep_le) -> int {
+		struct BoxClipPt { float u, v, w; };
+		auto clip_u = [](const BoxClipPt *inPts, int inN, BoxClipPt *outPts, float limit, bool keep_le) -> int {
 			if (inN <= 0)
 				return 0;
 			int outN = 0;
-			Vec3 prev = inPts[inN - 1];
-			float d_prev = keep_le ? (limit - prev[axis]) : (prev[axis] - limit);
+			BoxClipPt prev = inPts[inN - 1];
+			float d_prev = keep_le ? (limit - prev.u) : (prev.u - limit);
 			for (int i = 0; i < inN; ++i)
 			{
-				const Vec3 curr = inPts[i];
-				const float d_curr = keep_le ? (limit - curr[axis]) : (curr[axis] - limit);
+				const BoxClipPt curr = inPts[i];
+				const float d_curr = keep_le ? (limit - curr.u) : (curr.u - limit);
 				if (d_prev >= 0.0f)
 				{
 					if (d_curr >= 0.0f)
@@ -1153,13 +1168,46 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 					else
 					{
 						const float f = d_prev / (d_prev - d_curr);
-						if (outN < 8) outPts[outN++] = prev + (curr - prev) * f;
+						if (outN < 8) outPts[outN++] = { limit, prev.v + (curr.v - prev.v) * f, prev.w + (curr.w - prev.w) * f };
 					}
 				}
 				else if (d_curr >= 0.0f)
 				{
 					const float f = d_prev / (d_prev - d_curr);
-					if (outN < 8) outPts[outN++] = prev + (curr - prev) * f;
+					if (outN < 8) outPts[outN++] = { limit, prev.v + (curr.v - prev.v) * f, prev.w + (curr.w - prev.w) * f };
+					if (outN < 8) outPts[outN++] = curr;
+				}
+				prev = curr;
+				d_prev = d_curr;
+			}
+			return outN;
+		};
+		auto clip_v = [](const BoxClipPt *inPts, int inN, BoxClipPt *outPts, float limit, bool keep_le) -> int {
+			if (inN <= 0)
+				return 0;
+			int outN = 0;
+			BoxClipPt prev = inPts[inN - 1];
+			float d_prev = keep_le ? (limit - prev.v) : (prev.v - limit);
+			for (int i = 0; i < inN; ++i)
+			{
+				const BoxClipPt curr = inPts[i];
+				const float d_curr = keep_le ? (limit - curr.v) : (curr.v - limit);
+				if (d_prev >= 0.0f)
+				{
+					if (d_curr >= 0.0f)
+					{
+						if (outN < 8) outPts[outN++] = curr;
+					}
+					else
+					{
+						const float f = d_prev / (d_prev - d_curr);
+						if (outN < 8) outPts[outN++] = { prev.u + (curr.u - prev.u) * f, limit, prev.w + (curr.w - prev.w) * f };
+					}
+				}
+				else if (d_curr >= 0.0f)
+				{
+					const float f = d_prev / (d_prev - d_curr);
+					if (outN < 8) outPts[outN++] = { prev.u + (curr.u - prev.u) * f, limit, prev.w + (curr.w - prev.w) * f };
 					if (outN < 8) outPts[outN++] = curr;
 				}
 				prev = curr;
@@ -1170,65 +1218,111 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 
 		const bool ref_is_1 = (best_axis < 3);
 		const int ax = ref_is_1 ? best_axis : (best_axis - 3);
-		const int u_ax = (ax + 1) % 3;
-		const int v_ax = (ax + 2) % 3;
 		const Vec3 ref_he = ref_is_1 ? he1 : he2;
-		const float ref_he_ax = ref_he[ax];
-		const float ru = ref_he[u_ax];
-		const float rv = ref_he[v_ax];
-		const float ref_sign = ref_is_1 ? (best_n[ax] >= 0.0f ? 1.0f : -1.0f) : (n_in_2[ax] >= 0.0f ? -1.0f : 1.0f);
+		const Vec3 ref_dir = ref_is_1 ? best_n : n_in_2;
+		float ref_he_ax, ru, rv, ref_dir_ax;
+		if (ax == 0)      { ref_he_ax = ref_he.GetX(); ru = ref_he.GetY(); rv = ref_he.GetZ(); ref_dir_ax = ref_dir.GetX(); }
+		else if (ax == 1) { ref_he_ax = ref_he.GetY(); ru = ref_he.GetZ(); rv = ref_he.GetX(); ref_dir_ax = ref_dir.GetY(); }
+		else              { ref_he_ax = ref_he.GetZ(); ru = ref_he.GetX(); rv = ref_he.GetY(); ref_dir_ax = ref_dir.GetZ(); }
+		const float ref_sign = ref_is_1 ? (ref_dir_ax >= 0.0f ? 1.0f : -1.0f) : (ref_dir_ax >= 0.0f ? -1.0f : 1.0f);
 
-		Vec3 polyA[8], polyB[8];
+		Vec3 c_inc, e1, e2;
 		if (ref_is_1)
 		{
-			// Incident face on Box 2 (most opposing best_n -> max |n_in_2[k]|)
-			const float ax0 = std::fabs(n_in_2.GetX()), ax1 = std::fabs(n_in_2.GetY()), ax2 = std::fabs(n_in_2.GetZ());
-			int inc_ax = (ax0 >= ax1 && ax0 >= ax2) ? 0 : ((ax1 >= ax2) ? 1 : 2);
-			const float inc_sign = (n_in_2[inc_ax] >= 0.0f) ? -1.0f : 1.0f;
-			const int i1 = (inc_ax + 1) % 3;
-			const int i2 = (inc_ax + 2) % 3;
-			const Vec3 c_inc = t + R.GetColumn3(inc_ax) * (inc_sign * he2[inc_ax]);
-			const Vec3 e1 = R.GetColumn3(i1) * he2[i1];
-			const Vec3 e2 = R.GetColumn3(i2) * he2[i2];
-			polyA[0] = c_inc - e1 - e2;
-			polyA[1] = c_inc + e1 - e2;
-			polyA[2] = c_inc + e1 + e2;
-			polyA[3] = c_inc - e1 + e2;
+			const float nx = n_in_2.GetX(), ny = n_in_2.GetY(), nz = n_in_2.GetZ();
+			const float ax0 = std::fabs(nx), ax1 = std::fabs(ny), ax2 = std::fabs(nz);
+			if (ax0 >= ax1 && ax0 >= ax2)
+			{
+				c_inc = t + r0 * (nx >= 0.0f ? -b0 : b0);
+				e1 = r1 * b1;
+				e2 = r2 * b2;
+			}
+			else if (ax1 >= ax2)
+			{
+				c_inc = t + r1 * (ny >= 0.0f ? -b1 : b1);
+				e1 = r2 * b2;
+				e2 = r0 * b0;
+			}
+			else
+			{
+				c_inc = t + r2 * (nz >= 0.0f ? -b2 : b2);
+				e1 = r0 * b0;
+				e2 = r1 * b1;
+			}
 		}
 		else
 		{
-			// Incident face on Box 1 in Box 2's frame (most along +best_n -> max |best_n[k]|)
-			const float ax0 = std::fabs(best_n.GetX()), ax1 = std::fabs(best_n.GetY()), ax2 = std::fabs(best_n.GetZ());
-			int inc_ax = (ax0 >= ax1 && ax0 >= ax2) ? 0 : ((ax1 >= ax2) ? 1 : 2);
-			const float inc_sign = (best_n[inc_ax] >= 0.0f) ? 1.0f : -1.0f;
-			const int i1 = (inc_ax + 1) % 3;
-			const int i2 = (inc_ax + 2) % 3;
-			const Vec3 t_1_in_2 = -RT.Multiply3x3(t);
-			const Vec3 c_inc = t_1_in_2 + RT.GetColumn3(inc_ax) * (inc_sign * he1[inc_ax]);
-			const Vec3 e1 = RT.GetColumn3(i1) * he1[i1];
-			const Vec3 e2 = RT.GetColumn3(i2) * he1[i2];
-			polyA[0] = c_inc - e1 - e2;
-			polyA[1] = c_inc + e1 - e2;
-			polyA[2] = c_inc + e1 + e2;
-			polyA[3] = c_inc - e1 + e2;
+			const float nx = best_n.GetX(), ny = best_n.GetY(), nz = best_n.GetZ();
+			const float ax0 = std::fabs(nx), ax1 = std::fabs(ny), ax2 = std::fabs(nz);
+			const Vec3 t_1_in_2 = -tp_b;
+			if (ax0 >= ax1 && ax0 >= ax2)
+			{
+				c_inc = t_1_in_2 + row0 * (nx >= 0.0f ? a0 : -a0);
+				e1 = row1 * a1;
+				e2 = row2 * a2;
+			}
+			else if (ax1 >= ax2)
+			{
+				c_inc = t_1_in_2 + row1 * (ny >= 0.0f ? a1 : -a1);
+				e1 = row2 * a2;
+				e2 = row0 * a0;
+			}
+			else
+			{
+				c_inc = t_1_in_2 + row2 * (nz >= 0.0f ? a2 : -a2);
+				e1 = row0 * a0;
+				e2 = row1 * a1;
+			}
 		}
 
-		int n = 4;
-		n = clip_1d(polyA, n, polyB, u_ax, ru, true);
-		n = clip_1d(polyB, n, polyA, u_ax, -ru, false);
-		n = clip_1d(polyA, n, polyB, v_ax, rv, true);
-		n = clip_1d(polyB, n, polyA, v_ax, -rv, false);
+		// Extract 2D (u, v) + normal-axis (w) components directly into FP registers (zero Vec3[] stack spill!)
+		float cu, cv, cw, e1u, e1v, e1w, e2u, e2v, e2w;
+		if (ax == 0)
+		{
+			cu = c_inc.GetY(); cv = c_inc.GetZ(); cw = c_inc.GetX();
+			e1u = e1.GetY();   e1v = e1.GetZ();   e1w = e1.GetX();
+			e2u = e2.GetY();   e2v = e2.GetZ();   e2w = e2.GetX();
+		}
+		else if (ax == 1)
+		{
+			cu = c_inc.GetZ(); cv = c_inc.GetX(); cw = c_inc.GetY();
+			e1u = e1.GetZ();   e1v = e1.GetX();   e1w = e1.GetY();
+			e2u = e2.GetZ();   e2v = e2.GetX();   e2w = e2.GetY();
+		}
+		else
+		{
+			cu = c_inc.GetX(); cv = c_inc.GetY(); cw = c_inc.GetZ();
+			e1u = e1.GetX();   e1v = e1.GetY();   e1w = e1.GetZ();
+			e2u = e2.GetX();   e2v = e2.GetY();   e2w = e2.GetZ();
+		}
 
-		Vec3 kept_pts[8];
+		BoxClipPt polyA[8], polyB[8];
+		polyA[0] = { cu - e1u - e2u, cv - e1v - e2v, cw - e1w - e2w };
+		polyA[1] = { cu + e1u - e2u, cv + e1v - e2v, cw + e1w - e2w };
+		polyA[2] = { cu + e1u + e2u, cv + e1v + e2v, cw + e1w + e2w };
+		polyA[3] = { cu - e1u + e2u, cv - e1v + e2v, cw - e1w + e2w };
+
+		// Trivial-accept min/max check per plane skips Sutherland-Hodgman loops & divisions on aligned stacked boxes
+		int n = 4;
+		BoxClipPt *src = polyA;
+		BoxClipPt *dst = polyB;
+		const float ext_u = std::fabs(e1u) + std::fabs(e2u);
+		const float ext_v = std::fabs(e1v) + std::fabs(e2v);
+		if (cu + ext_u > ru)  { n = clip_u(src, n, dst, ru, true);   std::swap(src, dst); }
+		if (cu - ext_u < -ru) { n = clip_u(src, n, dst, -ru, false); std::swap(src, dst); }
+		if (cv + ext_v > rv)  { n = clip_v(src, n, dst, rv, true);   std::swap(src, dst); }
+		if (cv - ext_v < -rv) { n = clip_v(src, n, dst, -rv, false); std::swap(src, dst); }
+
+		BoxClipPt kept_pts[8];
 		float kept_depth[8];
 		int kept = 0;
 		const float ref_plane_coord = ref_sign * ref_he_ax;
 		for (int i = 0; i < n; ++i)
 		{
-			const float depth = ref_he_ax - ref_sign * polyA[i][ax];
+			const float depth = ref_he_ax - ref_sign * src[i].w;
 			if (depth >= -inManifoldTolerance)
 			{
-				kept_pts[kept] = polyA[i];
+				kept_pts[kept] = src[i];
 				kept_depth[kept] = depth;
 				++kept;
 			}
@@ -1243,30 +1337,30 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 		}
 		else
 		{
-			// 2D 4-point quad area + depth reduction
+			// 2D 4-point quad area + depth reduction (pure FP registers)
 			int i0 = 0;
 			float best_d = kept_depth[0];
 			for (int i = 1; i < kept; ++i)
 				if (kept_depth[i] > best_d) { best_d = kept_depth[i]; i0 = i; }
 
-			const float u0 = kept_pts[i0][u_ax], v0 = kept_pts[i0][v_ax];
+			const float u0 = kept_pts[i0].u, v0 = kept_pts[i0].v;
 			int i1 = (i0 == 0) ? 1 : 0;
 			float best_dist2 = -1.0f;
 			for (int i = 0; i < kept; ++i)
 			{
 				if (i == i0) continue;
-				const float du = kept_pts[i][u_ax] - u0, dv = kept_pts[i][v_ax] - v0;
+				const float du = kept_pts[i].u - u0, dv = kept_pts[i].v - v0;
 				const float d2 = du * du + dv * dv;
 				if (d2 > best_dist2) { best_dist2 = d2; i1 = i; }
 			}
 
-			const float eu = kept_pts[i1][u_ax] - u0, ev = kept_pts[i1][v_ax] - v0;
+			const float eu = kept_pts[i1].u - u0, ev = kept_pts[i1].v - v0;
 			int i_pos = -1, i_neg = -1;
 			float max_pos = 0.0f, max_neg = 0.0f;
 			for (int i = 0; i < kept; ++i)
 			{
 				if (i == i0 || i == i1) continue;
-				const float area = eu * (kept_pts[i][v_ax] - v0) - ev * (kept_pts[i][u_ax] - u0);
+				const float area = eu * (kept_pts[i].v - v0) - ev * (kept_pts[i].u - u0);
 				if (area > max_pos) { max_pos = area; i_pos = i; }
 				if (-area > max_neg) { max_neg = -area; i_neg = i; }
 			}
@@ -1285,30 +1379,34 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 
 		if (out_cnt > 0)
 		{
+			const Mat44 xf_ref = Mat44::sRotation(ref_is_1 ? inRot1 : inRot2);
+			Vec3 col_n, col_u, col_v;
+			if (ax == 0)      { col_n = xf_ref.GetColumn3(0); col_u = xf_ref.GetColumn3(1); col_v = xf_ref.GetColumn3(2); }
+			else if (ax == 1) { col_n = xf_ref.GetColumn3(1); col_u = xf_ref.GetColumn3(2); col_v = xf_ref.GetColumn3(0); }
+			else              { col_n = xf_ref.GetColumn3(2); col_u = xf_ref.GetColumn3(0); col_v = xf_ref.GetColumn3(1); }
+
 			if (ref_is_1)
 			{
-				const Mat44 transform1 = Mat44::sRotation(inRot1);
-				outManifold.mWorldSpaceNormal = transform1.GetColumn3(ax) * ref_sign;
+				outManifold.mWorldSpaceNormal = col_n * ref_sign;
+				const Vec3 plane_off = col_n * ref_plane_coord;
 				for (int k = 0; k < out_cnt; ++k)
 				{
-					const Vec3 p2 = kept_pts[out_idx[k]];
-					Vec3 p1 = p2;
-					p1.SetComponent(ax, ref_plane_coord);
-					outManifold.mRelativeContactPointsOn1.push_back(transform1.Multiply3x3(p1));
-					outManifold.mRelativeContactPointsOn2.push_back(transform1.Multiply3x3(p2));
+					const BoxClipPt &pt = kept_pts[out_idx[k]];
+					const Vec3 uv_w = col_u * pt.u + col_v * pt.v;
+					outManifold.mRelativeContactPointsOn1.push_back(uv_w + plane_off);
+					outManifold.mRelativeContactPointsOn2.push_back(uv_w + col_n * pt.w);
 				}
 			}
 			else
 			{
-				const Mat44 transform2 = Mat44::sRotationTranslation(inRot2, inDeltaPos);
-				outManifold.mWorldSpaceNormal = transform2.GetColumn3(ax) * (-ref_sign);
+				outManifold.mWorldSpaceNormal = col_n * (-ref_sign);
+				const Vec3 plane_off = inDeltaPos + col_n * ref_plane_coord;
 				for (int k = 0; k < out_cnt; ++k)
 				{
-					const Vec3 p1_in_2 = kept_pts[out_idx[k]];
-					Vec3 p2_in_2 = p1_in_2;
-					p2_in_2.SetComponent(ax, ref_plane_coord);
-					outManifold.mRelativeContactPointsOn1.push_back(transform2 * p1_in_2);
-					outManifold.mRelativeContactPointsOn2.push_back(transform2 * p2_in_2);
+					const BoxClipPt &pt = kept_pts[out_idx[k]];
+					const Vec3 uv_w = col_u * pt.u + col_v * pt.v;
+					outManifold.mRelativeContactPointsOn1.push_back(inDeltaPos + uv_w + col_n * pt.w);
+					outManifold.mRelativeContactPointsOn2.push_back(uv_w + plane_off);
 				}
 			}
 			return true;

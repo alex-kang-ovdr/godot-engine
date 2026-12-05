@@ -229,10 +229,21 @@ void HingeConstraint::CalculateMotorConstraintProperties(float inDeltaTime)
 void HingeConstraint::SetupVelocityConstraint(float inDeltaTime)
 {
 	// Cache constraint values that are valid until the bodies move
-	Mat44 rotation1 = Mat44::sRotation(mBody1->GetRotation());
-	Mat44 rotation2 = Mat44::sRotation(mBody2->GetRotation());
-	mPointConstraintPart.CalculateConstraintProperties(*mBody1, rotation1, mLocalSpacePosition1, *mBody2, rotation2, mLocalSpacePosition2);
-	mRotationConstraintPart.CalculateConstraintProperties(*mBody1, rotation1, rotation1.Multiply3x3(mLocalSpaceHingeAxis1), *mBody2, rotation2, rotation2.Multiply3x3(mLocalSpaceHingeAxis2));
+	const Mat44 rotation1 = Mat44::sRotation(mBody1->GetRotation());
+	const Mat44 rotation2 = Mat44::sRotation(mBody2->GetRotation());
+	if ((g_playforge_stage7_flags.load(std::memory_order_relaxed) & 2) != 0)
+	{
+		// PlayForge v7-14: Compute world inverse inertia once per body and share across point + rotation constraint parts
+		const Mat44 inv_i1 = mBody1->IsDynamic() ? mBody1->GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(rotation1) : Mat44::sZero();
+		const Mat44 inv_i2 = mBody2->IsDynamic() ? mBody2->GetMotionPropertiesUnchecked()->GetInverseInertiaForRotation(rotation2) : Mat44::sZero();
+		mPointConstraintPart.CalculateConstraintPropertiesWithInvInertia(*mBody1, rotation1, inv_i1, mLocalSpacePosition1, *mBody2, rotation2, inv_i2, mLocalSpacePosition2);
+		mRotationConstraintPart.CalculateConstraintPropertiesWithInvInertia(inv_i1, rotation1.Multiply3x3(mLocalSpaceHingeAxis1), inv_i2, rotation2.Multiply3x3(mLocalSpaceHingeAxis2));
+	}
+	else
+	{
+		mPointConstraintPart.CalculateConstraintProperties(*mBody1, rotation1, mLocalSpacePosition1, *mBody2, rotation2, mLocalSpacePosition2);
+		mRotationConstraintPart.CalculateConstraintProperties(*mBody1, rotation1, rotation1.Multiply3x3(mLocalSpaceHingeAxis1), *mBody2, rotation2, rotation2.Multiply3x3(mLocalSpaceHingeAxis2));
+	}
 	CalculateA1AndTheta();
 	CalculateRotationLimitsConstraintProperties(inDeltaTime);
 	CalculateMotorConstraintProperties(inDeltaTime);
@@ -328,16 +339,8 @@ bool HingeConstraint::SolvePositionConstraint(float inDeltaTime, float inBaumgar
 	// Motor operates on velocities only, don't call SolvePositionConstraint
 	if ((g_playforge_stage7_flags.load(std::memory_order_relaxed) & 2) != 0)
 	{
-		Mat44 rotation1 = Mat44::sRotation(mBody1->GetRotation());
-		Mat44 rotation2 = Mat44::sRotation(mBody2->GetRotation());
-		const bool pos = mPointConstraintPart.SolvePositionConstraintDirect(*mBody1, rotation1, mLocalSpacePosition1, *mBody2, rotation2, mLocalSpacePosition2, inBaumgarte);
-
-		if (pos)
-		{
-			rotation1 = Mat44::sRotation(mBody1->GetRotation());
-			rotation2 = Mat44::sRotation(mBody2->GetRotation());
-		}
-		const bool rot = mRotationConstraintPart.SolvePositionConstraintDirect(*mBody1, rotation1, rotation1.Multiply3x3(mLocalSpaceHingeAxis1), *mBody2, rotation2, rotation2.Multiply3x3(mLocalSpaceHingeAxis2), inBaumgarte);
+		const bool pos = mPointConstraintPart.SolvePositionConstraintDirectQuat(*mBody1, mBody1->GetRotation(), mLocalSpacePosition1, *mBody2, mBody2->GetRotation(), mLocalSpacePosition2, inBaumgarte);
+		const bool rot = mRotationConstraintPart.SolvePositionConstraintDirectQuat(*mBody1, mBody1->GetRotation(), mLocalSpaceHingeAxis1, *mBody2, mBody2->GetRotation(), mLocalSpaceHingeAxis2, inBaumgarte);
 
 		bool limit = false;
 		if (mHasLimits && mLimitsSpringSettings.mFrequency <= 0.0f)

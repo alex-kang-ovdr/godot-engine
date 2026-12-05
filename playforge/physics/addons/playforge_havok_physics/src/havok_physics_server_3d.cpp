@@ -15,13 +15,18 @@
 #include <Physics/Physics/hknpProductFeatures.h>
 #include <Physics/Physics/Collide/Shape/hknpShape.h>
 #include <Physics/Physics/Collide/Shape/Convex/hknpConvexShapeBuildConfig.h>
+#include <Physics/Physics/Collide/Shape/Composite/Compound/hknpCompoundShapeCinfo.h>
+#include <Physics/Physics/Collide/Shape/Composite/Compound/hknpShapeInstance.h>
 #include <Physics/Physics/Collide/Shape/Composite/Mesh/Mesh/hknpMeshShapeCinfo.h>
 #include <Physics/Physics/Collide/Query/hknpCollisionQuery.h>
 #include <Physics/Physics/Collide/Query/hknpCollisionResult.h>
 #include <Physics/Physics/Collide/Query/Collector/hknpClosestHitCollector.h>
+#include <Physics/Physics/Dynamics/Body/hknpBodyCinfo.h>
+#include <Physics/Physics/Dynamics/Body/hknpBodyQualityId.h>
 #include <Physics/Physics/Dynamics/Constraint/hknpConstraint.h>
 #include <Physics/Physics/Dynamics/Constraint/hknpConstraintCinfo.h>
 #include <Physics/Physics/Dynamics/Constraint/Data/BallAndSocket/hknpBallAndSocketConstraintData.h>
+#include <Physics/Physics/Dynamics/Constraint/Data/Hinge/hknpHingeConstraintData.h>
 #include <Physics/Physics/Dynamics/Material/hknpMaterial.h>
 #include <Physics/Physics/Dynamics/Material/hknpMaterialLibrary.h>
 #include <Physics/Physics/Dynamics/World/hknpWorld.h>
@@ -499,6 +504,8 @@ class HavokAndroidAdpf {
     bool m_probed = false;
     bool m_dirty = true;
     int64_t m_target_ns = 16666667LL;
+    int64_t m_last_report_ns = 0;
+    int64_t m_window_max_ns = 0;
 
     void probe() {
         if (m_probed) return;
@@ -512,13 +519,15 @@ class HavokAndroidAdpf {
     }
 
 public:
+    bool is_dirty() const { return m_dirty; }
     void mark_dirty() { m_dirty = true; }
 
     void ensure_session(const std::vector<int32_t>& tids, int64_t target_ns) {
-        if (!m_dirty && m_session != nullptr && m_target_ns == target_ns) return;
+        if (!m_dirty && m_target_ns == target_ns) return;
+        m_dirty = false;
+        m_target_ns = target_ns;
         probe();
         if (!m_get_mgr || !m_create || !m_report || !m_close || tids.empty()) {
-            m_dirty = false;
             return;
         }
         if (m_session) {
@@ -528,14 +537,27 @@ public:
         APerformanceHintManager* mgr = m_get_mgr();
         if (mgr) {
             m_session = m_create(mgr, tids.data(), tids.size(), target_ns);
-            m_target_ns = target_ns;
+            if (m_session) {
+                m_report(m_session, target_ns);
+                m_last_report_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                m_window_max_ns = 0;
+            }
         }
-        m_dirty = false;
     }
 
-    void report(int64_t actual_ns) {
-        if (m_session && m_report && actual_ns > 0) {
-            m_report(m_session, actual_ns);
+    void report(int64_t actual_ns, int64_t now_ns) {
+        if (!m_session || !m_report || actual_ns <= 0) return;
+        if (actual_ns > m_window_max_ns) m_window_max_ns = actual_ns;
+        // Throttle synchronous Binder IPC (~250-350 us/call) to <= 4 Hz when heavy (>= 1.5 ms)
+        constexpr int64_t kReportIntervalNs = 250000000LL;
+        constexpr int64_t kHeavyThresholdNs = 1500000LL;
+        if ((now_ns - m_last_report_ns) >= kReportIntervalNs) {
+            m_last_report_ns = now_ns;
+            const int64_t to_report = m_window_max_ns;
+            m_window_max_ns = 0;
+            if (to_report >= kHeavyThresholdNs) {
+                m_report(m_session, to_report);
+            }
         }
     }
 
@@ -598,6 +620,7 @@ struct HavokWorkerThread {
 };
 
 struct HavokTelemetry {
+    std::atomic<int64_t> last_step_ns{0};
     std::atomic<int64_t> last_step_us{0};
     std::atomic<int64_t> last_collide_us{0};
     std::atomic<int64_t> last_solve_us{0};
@@ -605,6 +628,7 @@ struct HavokTelemetry {
     std::atomic<int64_t> active_bodies{0};
     std::atomic<int64_t> total_bodies{0};
     std::atomic<int64_t> step_count{0};
+    std::atomic<int64_t> solver_iterations{4};
 };
 
 static HavokTelemetry g_telemetry;
@@ -645,6 +669,8 @@ public:
     struct SpaceEntry {
         bool active = true;
         bool broadphase_dirty = true;
+        float default_gravity = 9.8f;
+        GdVector3 default_gravity_vec{0.0f, -1.0f, 0.0f};
         hkVector4 gravity{0.0f, -9.8f, 0.0f};
         std::unique_ptr<hkDynamicBlockStreamAllocator> block_allocator;
         hkRefPtr<hknpWorld> world;
@@ -663,7 +689,17 @@ public:
             info.m_motionBufferCapacity = 65536;
             info.m_constraintBufferCapacity = 16384;
             info.m_simulationType = hknpSimulationType::MULTI_THREADED;
+            const int target_iters = std::clamp(static_cast<int>(g_telemetry.solver_iterations.load(std::memory_order_relaxed)), 1, 16);
+            if (target_iters <= 2) {
+                info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_2ITERS_MEDIUM);
+            } else if (target_iters >= 8) {
+                info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_8ITERS_MEDIUM);
+            } else {
+                info.setSolverType(hknpWorldCinfo::SOLVER_TYPE_4ITERS_MEDIUM);
+            }
+            info.m_solverIterations = target_iters;
             info.m_enableDefaultModificationTracker = false;
+            info.m_enableTracing = false;
             info.m_enableDeactivation = true;
             char env_sleep[32] = {};
             if (get_env_str("PLAYFORGE_ALLOW_SLEEP", env_sleep, sizeof(env_sleep))) {
@@ -739,12 +775,20 @@ public:
         hknpBodyId id = hknpBodyId::invalid();
     };
 
+    struct BodyShapeInst {
+        uint64_t shape_rid = 0;
+        GdTransform3D local_xform = identity_xform();
+        bool disabled = false;
+    };
+
     struct BodyEntry {
         uint64_t self_rid = 0;
         uint64_t space_rid = 0;
         uint64_t shape_rid = 0;
         GdTransform3D shape_local_xform = identity_xform();
         bool shape_disabled = false;
+        std::vector<BodyShapeInst> shapes;
+        hkRefPtr<hknpShape> owned_compound_shape;
         GdBodyMode mode = BODY_MODE_RIGID;
         GdTransform3D transform = identity_xform();
         GdVector3 linear_velocity{0.0f, 0.0f, 0.0f};
@@ -759,6 +803,7 @@ public:
         uint32_t collision_mask = 1;
         bool can_sleep = true;
         bool sleeping = false;
+        bool ccd = false;
         bool in_world = false;
         uint32_t axis_lock = 0;
         hknpBodyId hk_body_id = hknpBodyId::invalid();
@@ -810,9 +855,29 @@ public:
                 }
             }
             set_thread_count(hw);
+            char env_iters[32] = {};
+            if (get_env_str("PLAYFORGE_HAVOK_SOLVER_ITERS", env_iters, sizeof(env_iters))) {
+                const int req_i = std::atoi(env_iters);
+                if (req_i >= 1 && req_i <= 16) {
+                    g_telemetry.solver_iterations.store(req_i, std::memory_order_relaxed);
+                }
+            }
         }
         g_active_havok_server = this;
         m_active = true;
+    }
+
+    void set_solver_iterations(int requested_iters) {
+        const int clamped = std::clamp(requested_iters, 1, 16);
+        g_telemetry.solver_iterations.store(clamped, std::memory_order_relaxed);
+        for (auto& kv : m_spaces) {
+            SpaceEntry* sp = kv.second.get();
+            if (!sp || !sp->world) continue;
+            hknpWorld* w = sp->world;
+            const hkReal dt = (w->m_solverInfo.m_deltaTime.getReal() > 1e-5f) ? w->m_solverInfo.m_deltaTime.getReal() : (1.0f / 60.0f);
+            const int micro = std::max(1, w->m_solverInfo.m_numMicroSteps);
+            w->m_solverInfo.setStepInfo(sp->gravity, dt, dt, clamped, micro);
+        }
     }
 
     void set_thread_count(int requested_threads) {
@@ -940,25 +1005,63 @@ public:
             }
             g_api.variant_destroy(&vf);
             if (faces.size() >= 3) {
+                // Weld identical vertex positions so hknpMeshShape can merge coplanar quads
+                // and flag interior edges (exact parity with indexed pbMeshShape in PhysicsTests),
+                // and swizzle (v0,v1,v2) -> (v2,v1,v0) to convert Godot CW front faces to Havok CCW
+                // (exact parity with JoltConcavePolygonShape3D::_build()).
+                struct VertKey {
+                    uint32_t x, y, z;
+                    bool operator==(const VertKey& o) const { return x == o.x && y == o.y && z == o.z; }
+                };
+                struct VertKeyHash {
+                    size_t operator()(const VertKey& k) const {
+                        uint64_t h = (static_cast<uint64_t>(k.x) * 73856093ull) ^
+                                     (static_cast<uint64_t>(k.y) * 19349663ull) ^
+                                     (static_cast<uint64_t>(k.z) * 83492791ull);
+                        return static_cast<size_t>(h ^ (h >> 33));
+                    }
+                };
+                auto float_bits = [](float f) -> uint32_t {
+                    if (f == 0.0f) f = 0.0f; // normalize -0.0f to +0.0f
+                    uint32_t u = 0;
+                    std::memcpy(&u, &f, sizeof(uint32_t));
+                    return u;
+                };
                 const size_t nVerts = faces.size();
-                std::vector<hkFloat3> verts(nVerts);
-                for (size_t i = 0; i < nVerts; ++i) {
-                    verts[i] = hkFloat3(faces[i].x, faces[i].y, faces[i].z);
-                }
+                std::vector<hkFloat3> verts;
+                verts.reserve(nVerts / 2);
+                std::unordered_map<VertKey, hkUint32, VertKeyHash> vert_map;
+                vert_map.reserve(nVerts / 2);
+                auto intern_vert = [&](const GdVector3& v) -> hkUint32 {
+                    VertKey key{float_bits(v.x), float_bits(v.y), float_bits(v.z)};
+                    auto vit = vert_map.find(key);
+                    if (vit != vert_map.end()) return vit->second;
+                    hkUint32 idx = static_cast<hkUint32>(verts.size());
+                    verts.emplace_back(v.x, v.y, v.z);
+                    vert_map.emplace(key, idx);
+                    return idx;
+                };
                 std::vector<hkUint3> tris;
                 tris.reserve(nVerts / 3);
                 for (size_t i = 0; i + 2 < nVerts; i += 3) {
-                    tris.emplace_back(static_cast<hkUint32>(i), static_cast<hkUint32>(i + 1), static_cast<hkUint32>(i + 2));
+                    hkUint32 i0 = intern_vert(faces[i + 0]);
+                    hkUint32 i1 = intern_vert(faces[i + 1]);
+                    hkUint32 i2 = intern_vert(faces[i + 2]);
+                    if (i0 != i1 && i1 != i2 && i2 != i0) {
+                        tris.emplace_back(i2, i1, i0);
+                    }
                 }
-                hknpMeshShapeCinfo mc;
-                mc.m_vertices = hkStridedArrayView<const hkFloat3>(verts.data(), static_cast<int>(verts.size()), sizeof(hkFloat3));
-                mc.m_triangles = hkStridedArrayView<const hkUint3>(tris.data(), static_cast<int>(tris.size()), sizeof(hkUint3));
-                mc.m_mergeCoplanarTriangles = true;
-                mc.m_flagInteriorTriangles = true;
-                mc.m_removeDegenerateTriangles = true;
-                hkRefPtr<hknpShape> mesh = hknpShape::makeMesh(mc);
-                if (mesh) {
-                    s.hk_shape = mesh;
+                if (!tris.empty()) {
+                    hknpMeshShapeCinfo mc;
+                    mc.m_vertices = hkStridedArrayView<const hkFloat3>(verts.data(), static_cast<int>(verts.size()), sizeof(hkFloat3));
+                    mc.m_triangles = hkStridedArrayView<const hkUint3>(tris.data(), static_cast<int>(tris.size()), sizeof(hkUint3));
+                    mc.m_mergeCoplanarTriangles = true;
+                    mc.m_flagInteriorTriangles = true;
+                    mc.m_removeDegenerateTriangles = true;
+                    hkRefPtr<hknpShape> mesh = hknpShape::makeMesh(mc);
+                    if (mesh) {
+                        s.hk_shape = mesh;
+                    }
                 }
             }
         } else if (s.type == SHAPE_WORLD_BOUNDARY) {
@@ -1029,13 +1132,34 @@ public:
 
     void area_set_param(uint64_t area_rid, int64_t param, const GdVariant* value) {
         auto it = m_areas.find(area_rid);
-        if (it == m_areas.end()) return;
-        if (param == AREA_PARAM_GRAVITY) {
-            it->second.gravity = static_cast<float>(variant_to_double(value));
-            sync_area_gravity(it->second);
-        } else if (param == AREA_PARAM_GRAVITY_VECTOR) {
-            it->second.gravity_vec = variant_to_vec3(value);
-            sync_area_gravity(it->second);
+        if (it != m_areas.end()) {
+            if (param == AREA_PARAM_GRAVITY) {
+                it->second.gravity = static_cast<float>(variant_to_double(value));
+                sync_area_gravity(it->second);
+            } else if (param == AREA_PARAM_GRAVITY_VECTOR) {
+                it->second.gravity_vec = variant_to_vec3(value);
+                sync_area_gravity(it->second);
+            }
+            return;
+        }
+        // Godot addresses a space's default area by passing space_rid directly to area_set_param.
+        auto sit = m_spaces.find(area_rid);
+        if (sit != m_spaces.end()) {
+            SpaceEntry& sp = *sit->second;
+            if (param == AREA_PARAM_GRAVITY) {
+                sp.default_gravity = static_cast<float>(variant_to_double(value));
+            } else if (param == AREA_PARAM_GRAVITY_VECTOR) {
+                sp.default_gravity_vec = variant_to_vec3(value);
+            } else {
+                return;
+            }
+            hkVector4 g(sp.default_gravity_vec.x * sp.default_gravity,
+                        sp.default_gravity_vec.y * sp.default_gravity,
+                        sp.default_gravity_vec.z * sp.default_gravity);
+            sp.gravity = g;
+            if (sp.world) {
+                sp.world->setGravity(g);
+            }
         }
     }
 
@@ -1056,8 +1180,8 @@ public:
 
         detach_body_from_world(b);
         b.space_rid = space_rid;
-        if (b.space_rid != 0 && b.shape_rid != 0 && !b.shape_disabled) {
-            attach_body_to_world(b);
+        if (b.space_rid != 0) {
+            refresh_body_shape(b);
         }
     }
 
@@ -1090,39 +1214,133 @@ public:
         return it != m_bodies.end() ? it->second.mode : BODY_MODE_RIGID;
     }
 
-    void body_add_shape(uint64_t body_rid, uint64_t shape_rid, const GdTransform3D& xform, bool disabled) {
-        auto it = m_bodies.find(body_rid);
-        if (it == m_bodies.end()) return;
-        BodyEntry& b = it->second;
-        b.shape_rid = shape_rid;
-        b.shape_local_xform = xform;
-        b.shape_disabled = disabled;
-        if (b.space_rid != 0 && !disabled) {
-            if (!b.in_world) {
-                attach_body_to_world(b);
-            } else {
-                auto sit = m_spaces.find(b.space_rid);
-                auto shit = m_shapes.find(shape_rid);
-                if (sit != m_spaces.end() && sit->second->world && shit != m_shapes.end() && shit->second.hk_shape) {
-                    sit->second->world->setBodyShape(b.hk_body_id, shit->second.hk_shape);
+    static bool is_identity_xform(const GdTransform3D& xf) {
+        return std::fabs(xf.origin.x) < 1e-5f && std::fabs(xf.origin.y) < 1e-5f && std::fabs(xf.origin.z) < 1e-5f &&
+               std::fabs(xf.basis.rows[0].x - 1.0f) < 1e-5f && std::fabs(xf.basis.rows[0].y) < 1e-5f && std::fabs(xf.basis.rows[0].z) < 1e-5f &&
+               std::fabs(xf.basis.rows[1].x) < 1e-5f && std::fabs(xf.basis.rows[1].y - 1.0f) < 1e-5f && std::fabs(xf.basis.rows[1].z) < 1e-5f &&
+               std::fabs(xf.basis.rows[2].x) < 1e-5f && std::fabs(xf.basis.rows[2].y) < 1e-5f && std::fabs(xf.basis.rows[2].z - 1.0f) < 1e-5f;
+    }
+
+    hknpShape* build_effective_shape(BodyEntry& b) {
+        std::vector<const BodyShapeInst*> active;
+        active.reserve(b.shapes.size());
+        for (const auto& inst : b.shapes) {
+            if (inst.disabled || inst.shape_rid == 0) continue;
+            auto shit = m_shapes.find(inst.shape_rid);
+            if (shit != m_shapes.end() && shit->second.hk_shape) {
+                active.push_back(&inst);
+            }
+        }
+        if (active.empty()) {
+            b.owned_compound_shape = nullptr;
+            if (b.shape_rid != 0 && !b.shape_disabled) {
+                auto shit = m_shapes.find(b.shape_rid);
+                if (shit != m_shapes.end() && shit->second.hk_shape) {
+                    return shit->second.hk_shape.val();
+                }
+            }
+            return nullptr;
+        }
+        if (active.size() == 1 && is_identity_xform(active[0]->local_xform)) {
+            b.owned_compound_shape = nullptr;
+            auto shit = m_shapes.find(active[0]->shape_rid);
+            return (shit != m_shapes.end()) ? shit->second.hk_shape.val() : nullptr;
+        }
+        const int count = static_cast<int>(active.size());
+        std::vector<hknpShapeInstance> instances(count);
+        for (int i = 0; i < count; ++i) {
+            auto shit = m_shapes.find(active[i]->shape_rid);
+            instances[i].setShape(shit->second.hk_shape.val());
+            hkRotation lrot;
+            hkVector4d lpos;
+            godot_to_havok_xform(active[i]->local_xform, lrot, lpos);
+            hkQuaternion lq;
+            lq.set(lrot);
+            hkQTransform qt(lq, hkVector4(static_cast<float>(lpos(0)), static_cast<float>(lpos(1)), static_cast<float>(lpos(2))));
+            instances[i].setTransform(qt);
+        }
+        hknpShape::MassConfig mc = hknpShape::MassConfig::fromMass(b.mass > 1e-4f ? b.mass : 1.0f, 1.0f);
+        hknpCompoundShapeCinfo cc(instances.data(), count, &mc);
+        b.owned_compound_shape = hknpShape::makeCompound(cc);
+        if (b.owned_compound_shape) {
+            return b.owned_compound_shape.val();
+        }
+        auto shit = m_shapes.find(active[0]->shape_rid);
+        return (shit != m_shapes.end()) ? shit->second.hk_shape.val() : nullptr;
+    }
+
+    void refresh_body_shape(BodyEntry& b) {
+        if (b.space_rid == 0) return;
+        hknpShape* eff = build_effective_shape(b);
+        if (!eff) {
+            if (b.in_world) detach_body_from_world(b);
+            return;
+        }
+        if (!b.in_world) {
+            attach_body_to_world(b);
+        } else {
+            auto sit = m_spaces.find(b.space_rid);
+            if (sit != m_spaces.end() && sit->second->world) {
+                sit->second->world->setBodyShape(b.hk_body_id, eff);
+                if (b.mode != BODY_MODE_STATIC) {
+                    sit->second->world->setBodyMass(b.hk_body_id, b.mass > 1e-4f ? b.mass : 1.0f);
                 }
             }
         }
     }
 
-    void body_set_shape(uint64_t body_rid, int64_t /*idx*/, uint64_t shape_rid) {
+    void body_add_shape(uint64_t body_rid, uint64_t shape_rid, const GdTransform3D& xform, bool disabled) {
         auto it = m_bodies.find(body_rid);
         if (it == m_bodies.end()) return;
         BodyEntry& b = it->second;
-        b.shape_rid = shape_rid;
-        if (b.in_world) {
-            auto sit = m_spaces.find(b.space_rid);
-            auto shit = m_shapes.find(shape_rid);
-            if (sit != m_spaces.end() && sit->second->world && shit != m_shapes.end() && shit->second.hk_shape) {
-                sit->second->world->setBodyShape(b.hk_body_id, shit->second.hk_shape);
-            }
-        } else if (b.space_rid != 0 && !b.shape_disabled) {
-            attach_body_to_world(b);
+        BodyShapeInst inst{};
+        inst.shape_rid = shape_rid;
+        inst.local_xform = xform;
+        inst.disabled = disabled;
+        b.shapes.push_back(inst);
+        if (b.shapes.size() == 1) {
+            b.shape_rid = shape_rid;
+            b.shape_local_xform = xform;
+            b.shape_disabled = disabled;
+        }
+        refresh_body_shape(b);
+    }
+
+    void body_set_shape(uint64_t body_rid, int64_t idx, uint64_t shape_rid) {
+        auto it = m_bodies.find(body_rid);
+        if (it == m_bodies.end()) return;
+        BodyEntry& b = it->second;
+        if (idx >= 0 && static_cast<size_t>(idx) < b.shapes.size()) {
+            b.shapes[static_cast<size_t>(idx)].shape_rid = shape_rid;
+            if (idx == 0) b.shape_rid = shape_rid;
+        } else if (b.shapes.empty()) {
+            BodyShapeInst inst{};
+            inst.shape_rid = shape_rid;
+            b.shapes.push_back(inst);
+            b.shape_rid = shape_rid;
+        }
+        refresh_body_shape(b);
+    }
+
+    void body_set_shape_transform(uint64_t body_rid, int64_t idx, const GdTransform3D& xform) {
+        auto it = m_bodies.find(body_rid);
+        if (it == m_bodies.end()) return;
+        BodyEntry& b = it->second;
+        if (idx >= 0 && static_cast<size_t>(idx) < b.shapes.size()) {
+            b.shapes[static_cast<size_t>(idx)].local_xform = xform;
+            if (idx == 0) b.shape_local_xform = xform;
+            refresh_body_shape(b);
+        }
+    }
+
+    void body_set_shape_disabled(uint64_t body_rid, int64_t idx, bool disabled) {
+        auto it = m_bodies.find(body_rid);
+        if (it == m_bodies.end()) return;
+        BodyEntry& b = it->second;
+        if (idx >= 0 && static_cast<size_t>(idx) < b.shapes.size()) {
+            b.shapes[static_cast<size_t>(idx)].disabled = disabled;
+            if (idx == 0) b.shape_disabled = disabled;
+            refresh_body_shape(b);
         }
     }
 
@@ -1130,13 +1348,37 @@ public:
         auto it = m_bodies.find(body_rid);
         if (it == m_bodies.end()) return;
         detach_body_from_world(it->second);
+        it->second.shapes.clear();
+        it->second.owned_compound_shape = nullptr;
         it->second.shape_rid = 0;
     }
 
     int64_t body_get_shape_count(uint64_t body_rid) {
         auto it = m_bodies.find(body_rid);
         if (it == m_bodies.end()) return 0;
+        if (!it->second.shapes.empty()) return static_cast<int64_t>(it->second.shapes.size());
         return it->second.shape_rid != 0 ? 1 : 0;
+    }
+
+    void body_set_enable_continuous_collision_detection(uint64_t body_rid, bool enabled) {
+        auto it = m_bodies.find(body_rid);
+        if (it == m_bodies.end()) return;
+        BodyEntry& b = it->second;
+        if (b.ccd == enabled) return;
+        b.ccd = enabled;
+        if (b.in_world && b.mode != BODY_MODE_STATIC) {
+            auto sit = m_spaces.find(b.space_rid);
+            if (sit != m_spaces.end() && sit->second->world) {
+                sit->second->world->setBodyQuality(
+                    b.hk_body_id,
+                    hknpBodyQualityId(b.ccd ? hknpBodyQualityId::PRESET_CRITICAL : hknpBodyQualityId::PRESET_DYNAMIC));
+            }
+        }
+    }
+
+    bool body_is_continuous_collision_detection_enabled(uint64_t body_rid) {
+        auto it = m_bodies.find(body_rid);
+        return it != m_bodies.end() ? it->second.ccd : false;
     }
 
     void body_set_param(uint64_t body_rid, int64_t param, const GdVariant* value) {
@@ -1498,6 +1740,103 @@ public:
         }
     }
 
+    void joint_make_hinge(uint64_t joint_rid, uint64_t body_a, const GdTransform3D& hinge_a, uint64_t body_b, const GdTransform3D& hinge_b) {
+        auto jit = m_joints.find(joint_rid);
+        if (jit == m_joints.end()) return;
+        joint_clear(joint_rid);
+
+        auto ba = m_bodies.find(body_a);
+        auto bb = m_bodies.find(body_b);
+        if (ba == m_bodies.end() || bb == m_bodies.end()) return;
+        if (!ba->second.in_world || !bb->second.in_world) return;
+        if (ba->second.space_rid == 0 || ba->second.space_rid != bb->second.space_rid) return;
+
+        auto sit = m_spaces.find(ba->second.space_rid);
+        if (sit == m_spaces.end() || !sit->second->world) return;
+        hknpWorld* world = sit->second->world;
+
+        // Godot hinge axis is local Basis column 2 (AXIS_Z)
+        hkVector4 axisA(hinge_a.basis.rows[0].z, hinge_a.basis.rows[1].z, hinge_a.basis.rows[2].z);
+        hkVector4 axisB(hinge_b.basis.rows[0].z, hinge_b.basis.rows[1].z, hinge_b.basis.rows[2].z);
+        if (axisA.lengthSquared<3>().getReal() < 1e-8f) axisA.set(0.0f, 0.0f, 1.0f);
+        else axisA.normalize<3>();
+        if (axisB.lengthSquared<3>().getReal() < 1e-8f) axisB.set(0.0f, 0.0f, 1.0f);
+        else axisB.normalize<3>();
+
+        hkRefPtr<hknpHingeConstraintData> data = hk::makeRef<hknpHingeConstraintData>();
+        data->setInBodySpace(
+            hkVector4(hinge_a.origin.x, hinge_a.origin.y, hinge_a.origin.z),
+            hkVector4(hinge_b.origin.x, hinge_b.origin.y, hinge_b.origin.z),
+            axisA,
+            axisB);
+
+        hknpConstraintCinfo cinfo;
+        cinfo.m_bodyA = ba->second.hk_body_id;
+        cinfo.m_bodyB = bb->second.hk_body_id;
+        cinfo.m_constraintData = data;
+        if (jit->second.disable_collisions) {
+            cinfo.m_flags = hknpConstraint::DISABLE_COLLISIONS;
+        }
+        hknpConstraintId cid = world->allocateConstraint(cinfo);
+        if (cid.isValid()) {
+            world->addConstraint(cid);
+            jit->second.space_rid = ba->second.space_rid;
+            jit->second.body_a = body_a;
+            jit->second.body_b = body_b;
+            jit->second.local_a = hinge_a.origin;
+            jit->second.local_b = hinge_b.origin;
+            jit->second.hk_cid = cid;
+        }
+    }
+
+    void joint_make_hinge_simple(uint64_t joint_rid, uint64_t body_a, const GdVector3& pivot_a, const GdVector3& axis_a, uint64_t body_b, const GdVector3& pivot_b, const GdVector3& axis_b) {
+        auto jit = m_joints.find(joint_rid);
+        if (jit == m_joints.end()) return;
+        joint_clear(joint_rid);
+
+        auto ba = m_bodies.find(body_a);
+        auto bb = m_bodies.find(body_b);
+        if (ba == m_bodies.end() || bb == m_bodies.end()) return;
+        if (!ba->second.in_world || !bb->second.in_world) return;
+        if (ba->second.space_rid == 0 || ba->second.space_rid != bb->second.space_rid) return;
+
+        auto sit = m_spaces.find(ba->second.space_rid);
+        if (sit == m_spaces.end() || !sit->second->world) return;
+        hknpWorld* world = sit->second->world;
+
+        hkVector4 axA(axis_a.x, axis_a.y, axis_a.z);
+        hkVector4 axB(axis_b.x, axis_b.y, axis_b.z);
+        if (axA.lengthSquared<3>().getReal() < 1e-8f) axA.set(0.0f, 0.0f, 1.0f);
+        else axA.normalize<3>();
+        if (axB.lengthSquared<3>().getReal() < 1e-8f) axB.set(0.0f, 0.0f, 1.0f);
+        else axB.normalize<3>();
+
+        hkRefPtr<hknpHingeConstraintData> data = hk::makeRef<hknpHingeConstraintData>();
+        data->setInBodySpace(
+            hkVector4(pivot_a.x, pivot_a.y, pivot_a.z),
+            hkVector4(pivot_b.x, pivot_b.y, pivot_b.z),
+            axA,
+            axB);
+
+        hknpConstraintCinfo cinfo;
+        cinfo.m_bodyA = ba->second.hk_body_id;
+        cinfo.m_bodyB = bb->second.hk_body_id;
+        cinfo.m_constraintData = data;
+        if (jit->second.disable_collisions) {
+            cinfo.m_flags = hknpConstraint::DISABLE_COLLISIONS;
+        }
+        hknpConstraintId cid = world->allocateConstraint(cinfo);
+        if (cid.isValid()) {
+            world->addConstraint(cid);
+            jit->second.space_rid = ba->second.space_rid;
+            jit->second.body_a = body_a;
+            jit->second.body_b = body_b;
+            jit->second.local_a = pivot_a;
+            jit->second.local_b = pivot_b;
+            jit->second.hk_cid = cid;
+        }
+    }
+
     void joint_disable_collisions_between_bodies(uint64_t joint_rid, bool disable) {
         auto jit = m_joints.find(joint_rid);
         if (jit != m_joints.end()) {
@@ -1622,7 +1961,6 @@ public:
     void step(double delta) {
         if (!m_active || delta <= 0.0) return;
 
-        auto t0 = std::chrono::steady_clock::now();
 #ifdef __ANDROID__
         {
             static bool s_main_pinned = false;
@@ -1630,21 +1968,25 @@ public:
                 pin_current_thread_big_prime();
                 s_main_pinned = true;
             }
-            std::vector<int32_t> tids;
-            tids.reserve(m_workers.size() + 1);
-            tids.push_back(static_cast<int32_t>(syscall(SYS_gettid)));
-            bool all_ready = true;
-            for (const auto& w : m_workers) {
-                int32_t wt = w->get_tid();
-                if (wt > 0) tids.push_back(wt);
-                else all_ready = false;
-            }
-            if (all_ready) {
-                const int64_t target_ns = static_cast<int64_t>(delta * 1e9);
-                g_havok_adpf.ensure_session(tids, target_ns > 0 ? target_ns : 16666667LL);
+            if (g_havok_adpf.is_dirty()) {
+                std::vector<int32_t> tids;
+                tids.reserve(m_workers.size() + 1);
+                tids.push_back(static_cast<int32_t>(syscall(SYS_gettid)));
+                bool all_ready = true;
+                for (const auto& w : m_workers) {
+                    int32_t wt = w->get_tid();
+                    if (wt > 0) tids.push_back(wt);
+                    else all_ready = false;
+                }
+                if (all_ready) {
+                    const int64_t frame_ns = static_cast<int64_t>(delta * 1e9);
+                    const int64_t target_ns = std::min<int64_t>((frame_ns > 0 ? frame_ns : 16666667LL) / 4LL, 4000000LL);
+                    g_havok_adpf.ensure_session(tids, target_ns);
+                }
             }
         }
 #endif
+        auto t0 = std::chrono::steady_clock::now();
         int64_t collide_us_total = 0;
         int64_t solve_us_total = 0;
         int64_t total_bodies = 0;
@@ -1693,6 +2035,13 @@ public:
 #endif
             stepInput.m_maxNumThreads = active_workers + 1;
 
+            // Live runtime solver iteration synchronization
+            const int target_iters = std::clamp(static_cast<int>(g_telemetry.solver_iterations.load(std::memory_order_relaxed)), 1, 16);
+            if (world->m_solverInfo.m_numSteps != target_iters) {
+                const int micro = std::max(1, world->m_solverInfo.m_numMicroSteps);
+                world->m_solverInfo.setStepInfo(sp->gravity, static_cast<hkReal>(delta), static_cast<hkReal>(delta), target_iters, micro);
+            }
+
             // Phase 1: Collide tasks
             auto tc0 = std::chrono::steady_clock::now();
             {
@@ -1718,11 +2067,13 @@ public:
         auto t1 = std::chrono::steady_clock::now();
         int64_t step_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
 #ifdef __ANDROID__
-        g_havok_adpf.report(step_ns);
+        int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t1.time_since_epoch()).count();
+        g_havok_adpf.report(step_ns, now_ns);
 #endif
         int64_t step_us = step_ns / 1000;
 
         m_last_active_objects = active_bodies;
+        g_telemetry.last_step_ns.store(step_ns, std::memory_order_relaxed);
         g_telemetry.last_step_us.store(step_us, std::memory_order_relaxed);
         g_telemetry.last_collide_us.store(collide_us_total, std::memory_order_relaxed);
         g_telemetry.last_solve_us.store(solve_us_total, std::memory_order_relaxed);
@@ -1846,16 +2197,17 @@ private:
     }
 
     void attach_body_to_world(BodyEntry& b) {
-        if (b.in_world || b.space_rid == 0 || b.shape_rid == 0) return;
+        if (b.in_world || b.space_rid == 0) return;
         auto sit = m_spaces.find(b.space_rid);
-        auto shit = m_shapes.find(b.shape_rid);
-        if (sit == m_spaces.end() || shit == m_shapes.end() || !shit->second.hk_shape) return;
+        if (sit == m_spaces.end()) return;
+        hknpShape* eff_shape = build_effective_shape(b);
+        if (!eff_shape) return;
 
         SpaceEntry* sp = sit->second.get();
         sp->ensure_world();
 
         hknpBodyCinfo cinfo;
-        cinfo.m_shape = shit->second.hk_shape;
+        cinfo.m_shape = eff_shape;
         cinfo.m_materialId = sp->get_or_create_material(b.friction, b.bounce);
         cinfo.m_motionType = to_hk_motion_type(b.mode);
         cinfo.m_userData = b.self_rid;
@@ -1868,6 +2220,7 @@ private:
 
         if (cinfo.m_motionType == hknpMotionType::DYNAMIC) {
             cinfo.m_mass = b.mass > 1e-4f ? b.mass : 1.0f;
+            cinfo.m_qualityId = hknpBodyQualityId(b.ccd ? hknpBodyQualityId::PRESET_CRITICAL : hknpBodyQualityId::PRESET_DYNAMIC);
         }
 
         hknpBodyId id = sp->world->allocateBody(cinfo);
@@ -2085,6 +2438,18 @@ static void v_body_add_shape(HavokPhysicsServer3D* s, const GDExtensionConstType
 static void v_body_set_shape(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
     s->body_set_shape(*static_cast<const uint64_t*>(a[0]), *static_cast<const int64_t*>(a[1]), *static_cast<const uint64_t*>(a[2]));
 }
+static void v_body_set_shape_transform(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->body_set_shape_transform(*static_cast<const uint64_t*>(a[0]), *static_cast<const int64_t*>(a[1]), *static_cast<const GdTransform3D*>(a[2]));
+}
+static void v_body_set_shape_disabled(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->body_set_shape_disabled(*static_cast<const uint64_t*>(a[0]), *static_cast<const int64_t*>(a[1]), *static_cast<const GDExtensionBool*>(a[2]) != 0);
+}
+static void v_body_set_ccd(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->body_set_enable_continuous_collision_detection(*static_cast<const uint64_t*>(a[0]), *static_cast<const GDExtensionBool*>(a[1]) != 0);
+}
+static void v_body_is_ccd(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr r) {
+    *static_cast<GDExtensionBool*>(r) = s->body_is_continuous_collision_detection_enabled(*static_cast<const uint64_t*>(a[0])) ? 1 : 0;
+}
 static void v_body_clear_shapes(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
     s->body_clear_shapes(*static_cast<const uint64_t*>(a[0]));
 }
@@ -2143,6 +2508,24 @@ static void v_joint_make_pin(HavokPhysicsServer3D* s, const GDExtensionConstType
         *static_cast<const GdVector3*>(a[2]),
         *static_cast<const uint64_t*>(a[3]),
         *static_cast<const GdVector3*>(a[4]));
+}
+static void v_joint_make_hinge(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->joint_make_hinge(
+        *static_cast<const uint64_t*>(a[0]),
+        *static_cast<const uint64_t*>(a[1]),
+        *static_cast<const GdTransform3D*>(a[2]),
+        *static_cast<const uint64_t*>(a[3]),
+        *static_cast<const GdTransform3D*>(a[4]));
+}
+static void v_joint_make_hinge_simple(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
+    s->joint_make_hinge_simple(
+        *static_cast<const uint64_t*>(a[0]),
+        *static_cast<const uint64_t*>(a[1]),
+        *static_cast<const GdVector3*>(a[2]),
+        *static_cast<const GdVector3*>(a[3]),
+        *static_cast<const uint64_t*>(a[4]),
+        *static_cast<const GdVector3*>(a[5]),
+        *static_cast<const GdVector3*>(a[6]));
 }
 static void v_joint_disable_collisions(HavokPhysicsServer3D* s, const GDExtensionConstTypePtr* a, GDExtensionTypePtr) {
     s->joint_disable_collisions_between_bodies(*static_cast<const uint64_t*>(a[0]), *static_cast<const GDExtensionBool*>(a[1]) != 0);
@@ -2240,10 +2623,11 @@ static void init_virtual_table() {
     add("_body_reset_mass_properties", v_noop);
     add("_body_set_state_sync_callback", v_noop);
     add("_body_set_force_integration_callback", v_noop);
-    add("_body_set_enable_continuous_collision_detection", v_noop);
+    add("_body_set_enable_continuous_collision_detection", v_body_set_ccd);
+    add("_body_is_continuous_collision_detection_enabled", v_body_is_ccd);
     add("_body_set_collision_priority", v_noop);
-    add("_body_set_shape_transform", v_noop);
-    add("_body_set_shape_disabled", v_noop);
+    add("_body_set_shape_transform", v_body_set_shape_transform);
+    add("_body_set_shape_disabled", v_body_set_shape_disabled);
     add("_body_attach_object_instance_id", v_noop);
     add("_body_get_object_instance_id", v_ret_zero_i64);
     add("_body_set_max_contacts_reported", v_noop);
@@ -2258,9 +2642,13 @@ static void init_virtual_table() {
     add("_joint_create", v_joint_create);
     add("_joint_clear", v_joint_clear);
     add("_joint_make_pin", v_joint_make_pin);
+    add("_joint_make_hinge", v_joint_make_hinge);
+    add("_joint_make_hinge_simple", v_joint_make_hinge_simple);
     add("_joint_disable_collisions_between_bodies", v_joint_disable_collisions);
     add("_joint_set_solver_priority", v_noop);
     add("_pin_joint_set_param", v_noop);
+    add("_hinge_joint_set_param", v_noop);
+    add("_hinge_joint_set_flag", v_noop);
 }
 
 static void clear_virtual_table() {
@@ -2407,10 +2795,13 @@ enum StatKind : intptr_t {
     STAT_TOTAL_BODIES = 6,
     STAT_HAVOK_MEM_BYTES = 7,
     STAT_STEP_COUNT = 8,
+    STAT_LAST_STEP_NS = 9,
+    STAT_SOLVER_ITERS = 10,
 };
 
 static int64_t read_stat(StatKind kind) {
     switch (kind) {
+        case STAT_LAST_STEP_NS: return g_telemetry.last_step_ns.load(std::memory_order_relaxed);
         case STAT_LAST_STEP_US: return g_telemetry.last_step_us.load(std::memory_order_relaxed);
         case STAT_LAST_COLLIDE_US: return g_telemetry.last_collide_us.load(std::memory_order_relaxed);
         case STAT_LAST_SOLVE_US: return g_telemetry.last_solve_us.load(std::memory_order_relaxed);
@@ -2418,6 +2809,7 @@ static int64_t read_stat(StatKind kind) {
         case STAT_ACTIVE_BODIES: return g_telemetry.active_bodies.load(std::memory_order_relaxed);
         case STAT_TOTAL_BODIES: return g_telemetry.total_bodies.load(std::memory_order_relaxed);
         case STAT_STEP_COUNT: return g_telemetry.step_count.load(std::memory_order_relaxed);
+        case STAT_SOLVER_ITERS: return g_telemetry.solver_iterations.load(std::memory_order_relaxed);
         case STAT_HAVOK_MEM_BYTES: {
 #ifdef _WIN32
             PROCESS_MEMORY_COUNTERS_EX pmc{};
@@ -2822,6 +3214,82 @@ static void register_set_thread_count_method() {
     free_sn(arg0_sn);
 }
 
+static void set_solver_iterations_call(
+    void*,
+    GDExtensionClassInstancePtr,
+    const GDExtensionConstVariantPtr* p_args,
+    GDExtensionInt p_arg_count,
+    GDExtensionVariantPtr r_return,
+    GDExtensionCallError* r_error) {
+    int64_t req = 4;
+    if (p_arg_count >= 1 && p_args[0]) {
+        g_api.int_from_var(&req, const_cast<void*>(p_args[0]));
+    }
+    const int clamped = std::clamp(static_cast<int>(req), 1, 16);
+    if (g_active_havok_server) {
+        g_active_havok_server->set_solver_iterations(clamped);
+    } else {
+        g_telemetry.solver_iterations.store(clamped, std::memory_order_relaxed);
+    }
+    int64_t cur = g_telemetry.solver_iterations.load(std::memory_order_relaxed);
+    if (r_return) g_api.var_from_int(r_return, &cur);
+    if (r_error) r_error->error = GDEXTENSION_CALL_OK;
+}
+
+static void set_solver_iterations_ptrcall(
+    void*,
+    GDExtensionClassInstancePtr,
+    const GDExtensionConstTypePtr* p_args,
+    GDExtensionTypePtr r_ret) {
+    int64_t req = *static_cast<const int64_t*>(p_args[0]);
+    const int clamped = std::clamp(static_cast<int>(req), 1, 16);
+    if (g_active_havok_server) {
+        g_active_havok_server->set_solver_iterations(clamped);
+    } else {
+        g_telemetry.solver_iterations.store(clamped, std::memory_order_relaxed);
+    }
+    if (r_ret) *static_cast<int64_t*>(r_ret) = g_telemetry.solver_iterations.load(std::memory_order_relaxed);
+}
+
+static void register_set_solver_iterations_method() {
+    GdStringName mn = make_sn("set_solver_iterations");
+    GdStringName empty_sn = make_sn("");
+    GdStringName arg0_sn = make_sn("iterations");
+
+    GDExtensionPropertyInfo ret_info{};
+    ret_info.type = GDEXTENSION_VARIANT_TYPE_INT;
+    ret_info.name = &empty_sn;
+    ret_info.class_name = &empty_sn;
+    ret_info.hint_string = &empty_sn;
+
+    GDExtensionPropertyInfo arg_info[1]{};
+    arg_info[0].type = GDEXTENSION_VARIANT_TYPE_INT;
+    arg_info[0].name = &arg0_sn;
+    arg_info[0].class_name = &empty_sn;
+    arg_info[0].hint_string = &empty_sn;
+
+    GDExtensionClassMethodArgumentMetadata arg_meta[1] = {
+        GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE,
+    };
+
+    GDExtensionClassMethodInfo mi{};
+    mi.name = &mn;
+    mi.call_func = set_solver_iterations_call;
+    mi.ptrcall_func = set_solver_iterations_ptrcall;
+    mi.method_flags = GDEXTENSION_METHOD_FLAG_STATIC;
+    mi.has_return_value = 1;
+    mi.return_value_info = &ret_info;
+    mi.return_value_metadata = GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE;
+    mi.argument_count = 1;
+    mi.arguments_info = arg_info;
+    mi.arguments_metadata = arg_meta;
+
+    g_api.classdb_register_method(g_api.library, &g_sn_havok_stats, &mi);
+    free_sn(mn);
+    free_sn(empty_sn);
+    free_sn(arg0_sn);
+}
+
 static int64_t cast_rays_batch_count_impl(uint64_t space_rid, const GdPackedArray* from_arr, const GdPackedArray* to_arr) {
     if (!g_active_havok_server || !from_arr || !to_arr) return 0;
     int64_t n_from = 0, n_to = 0;
@@ -3098,6 +3566,7 @@ static void initialize_level(void*, GDExtensionInitializationLevel p_level) {
     sinfo.free_instance_func = stats_free_instance;
     g_api.classdb_register_class4(g_api.library, &g_sn_havok_stats, &g_sn_object, &sinfo);
 
+    register_stat_method("get_last_step_ns", STAT_LAST_STEP_NS);
     register_stat_method("get_last_step_us", STAT_LAST_STEP_US);
     register_stat_method("get_last_collide_us", STAT_LAST_COLLIDE_US);
     register_stat_method("get_last_solve_us", STAT_LAST_SOLVE_US);
@@ -3106,7 +3575,9 @@ static void initialize_level(void*, GDExtensionInitializationLevel p_level) {
     register_stat_method("get_total_body_count", STAT_TOTAL_BODIES);
     register_stat_method("get_havok_memory_bytes", STAT_HAVOK_MEM_BYTES);
     register_stat_method("get_step_count", STAT_STEP_COUNT);
+    register_stat_method("get_solver_iterations", STAT_SOLVER_ITERS);
     register_set_thread_count_method();
+    register_set_solver_iterations_method();
     register_batch_sync_method();
     register_batch_sync_scaled_method();
     register_cast_rays_batch_count_method();

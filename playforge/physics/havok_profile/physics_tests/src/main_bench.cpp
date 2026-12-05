@@ -235,6 +235,7 @@ struct JoltDllHandle
 	PbCreateJoltWorldFn createFn = nullptr;
 	PbDestroyJoltWorldFn destroyFn = nullptr;
 	PbSetJoltConfigFn configFn = nullptr;
+	PbSetJoltSolverIterationsFn solverIterFn = nullptr;
 	PbGetJoltSleepingBodyCountFn sleepCountFn = nullptr;
 	PbApplyJoltExplosionFn explodeFn = nullptr;
 
@@ -262,6 +263,7 @@ struct JoltDllHandle
 		createFn = reinterpret_cast<PbCreateJoltWorldFn>(GetProcAddress(hMod, "CreatePbJoltWorld"));
 		destroyFn = reinterpret_cast<PbDestroyJoltWorldFn>(GetProcAddress(hMod, "DestroyPbJoltWorld"));
 		configFn = reinterpret_cast<PbSetJoltConfigFn>(GetProcAddress(hMod, "SetPbJoltConfig"));
+		solverIterFn = reinterpret_cast<PbSetJoltSolverIterationsFn>(GetProcAddress(hMod, "SetPbJoltSolverIterations"));
 		sleepCountFn = reinterpret_cast<PbGetJoltSleepingBodyCountFn>(GetProcAddress(hMod, "GetPbJoltSleepingBodyCount"));
 		explodeFn = reinterpret_cast<PbApplyJoltExplosionFn>(GetProcAddress(hMod, "ApplyPbJoltExplosion"));
 		if (!createFn || !destroyFn)
@@ -284,6 +286,7 @@ struct HavokDllHandle
 	PbCreateHavokWorldFn createFn = nullptr;
 	PbDestroyHavokWorldFn destroyFn = nullptr;
 	PbSetHavokConfigFn configFn = nullptr;
+	PbSetHavokSolverIterationsFn solverIterFn = nullptr;
 	PbShutdownHavokGlobalFn shutdownFn = nullptr;
 	PbGetHavokSleepingBodyCountFn sleepCountFn = nullptr;
 	PbApplyHavokExplosionFn explodeFn = nullptr;
@@ -309,6 +312,7 @@ struct HavokDllHandle
 		createFn = reinterpret_cast<PbCreateHavokWorldFn>(GetProcAddress(hMod, "CreatePbHavokWorld"));
 		destroyFn = reinterpret_cast<PbDestroyHavokWorldFn>(GetProcAddress(hMod, "DestroyPbHavokWorld"));
 		configFn = reinterpret_cast<PbSetHavokConfigFn>(GetProcAddress(hMod, "SetPbHavokConfig"));
+		solverIterFn = reinterpret_cast<PbSetHavokSolverIterationsFn>(GetProcAddress(hMod, "SetPbHavokSolverIterations"));
 		shutdownFn = reinterpret_cast<PbShutdownHavokGlobalFn>(GetProcAddress(hMod, "ShutdownPbHavokGlobal"));
 		sleepCountFn = reinterpret_cast<PbGetHavokSleepingBodyCountFn>(GetProcAddress(hMod, "GetPbHavokSleepingBodyCount"));
 		explodeFn = reinterpret_cast<PbApplyHavokExplosionFn>(GetProcAddress(hMod, "ApplyPbHavokExplosion"));
@@ -351,6 +355,9 @@ static bool parseEngineId(const std::string& s, PbBenchEngine& out)
 
 static int gAllowSleep = 0;
 static int gStage4Flags = 31;
+static int gJoltVelSteps = 10;
+static int gJoltPosSteps = 2;
+static int gHavokSolverIters = 4;
 static bool gVerifyPhysics = false;
 
 struct pbBenchmarkAccessor : public pbBenchmark
@@ -365,14 +372,17 @@ static pbWorld* createEngineWorld(PbBenchEngine engine, int threadCount)
 	case PB_ENGINE_HAVOK2025:
 		if (!gHavok2025Dll.load()) return nullptr;
 		if (gHavok2025Dll.configFn) gHavok2025Dll.configFn(gAllowSleep);
+		if (gHavok2025Dll.solverIterFn) gHavok2025Dll.solverIterFn(gHavokSolverIters);
 		return gHavok2025Dll.createFn(threadCount);
 	case PB_ENGINE_JOLT_FORGE:
 		if (!gJoltForgeDll.load("pb_jolt_forge.dll")) return nullptr;
 		if (gJoltForgeDll.configFn) gJoltForgeDll.configFn(gAllowSleep, gStage4Flags);
+		if (gJoltForgeDll.solverIterFn) gJoltForgeDll.solverIterFn(gJoltVelSteps, gJoltPosSteps);
 		return gJoltForgeDll.createFn(threadCount, (threadCount > 1) ? "Jolt-Forge MT" : "Jolt-Forge ST", kColorJoltForge);
 	case PB_ENGINE_JOLT_STOCK:
 		if (!gJoltStockDll.load("pb_jolt_stock.dll")) return nullptr;
 		if (gJoltStockDll.configFn) gJoltStockDll.configFn(gAllowSleep, 0);
+		if (gJoltStockDll.solverIterFn) gJoltStockDll.solverIterFn(gJoltVelSteps, gJoltPosSteps);
 		return gJoltStockDll.createFn(threadCount, (threadCount > 1) ? "Jolt-Stock MT" : "Jolt-Stock ST", kColorJoltStock);
 	case PB_ENGINE_BULLET276:
 		pbBullet276SetAllowSleep(gAllowSleep);
@@ -476,6 +486,9 @@ static double percentile(std::vector<double> v, double p)
 	return v[lo] * (1.0 - frac) + v[hi] * frac;
 }
 
+static int gExactFrames = 0;
+static float gSimFps = 60.0f;
+
 static void runOneBenchmarkInner(
 	int demoIdx,
 	PbBenchEngine engine,
@@ -499,9 +512,10 @@ static void runOneBenchmarkInner(
 	out->startupMs = pbSystemClock::ticksToMilliSeconds(t1 - t0);
 	out->demoName = pBench->getName();
 
-	int nFrames = pBench->getFrameCount();
-	if (maxFrames > 0 && nFrames > maxFrames) nFrames = maxFrames;
+	int nFrames = (gExactFrames > 0) ? gExactFrames : pBench->getFrameCount();
+	if (gExactFrames == 0 && maxFrames > 0 && nFrames > maxFrames) nFrames = maxFrames;
 	out->frames = nFrames;
+	const float stepDt = (gSimFps > 0.0f) ? (1.0f / gSimFps) : WORLD_TIMESTEP;
 
 	std::vector<double> samples;
 	samples.reserve(nFrames);
@@ -528,7 +542,7 @@ static void runOneBenchmarkInner(
 			}
 		}
 		pbTicks s0 = pbSystemClock::getTicks();
-		pBench->step(WORLD_TIMESTEP);
+		pBench->step(stepDt);
 		pbTicks s1 = pbSystemClock::getTicks();
 		double ms = pbSystemClock::ticksToMilliSeconds(s1 - s0);
 		samples.push_back(ms);
@@ -1410,17 +1424,18 @@ static void GuiOnRender(float, float)
 	}
 
 	fwDrawText(5, 60, FW_COLOR_WHITE,
-		"Demo %d/%d [%s]: %s | frame: %llu | %dT | Sleep: %s | Active Engines: %d",
+		"Demo %d/%d [%s]: %s | frame: %llu | %dT | Iter: J%d/%d H%d | Sleep: %s | Active Engines: %d",
 		gGuiDemoIdx, kMaxEntries - 1,
 		gBenchmarkEntries[gGuiDemoIdx].mCategory,
 		demoName,
 		static_cast<unsigned long long>(gGuiFrame),
 		gGuiThreads,
+		gJoltVelSteps, gJoltPosSteps, gHavokSolverIters,
 		gAllowSleep ? "ON" : "OFF",
 		GuiCountEnabled());
 
 	fwDrawText(5, 76, FW_COLOR_YELLOW,
-		"Toggle: [F1:%s Havok] [F2:%s Forge] [F3:%s Stock] [F4:%s Bullet] | LMB:Look | WASD+QE:Fly | L:Sleep | G:Graph | RMB:Blast(10-100%%)",
+		"Toggle: [F1:%s Havok] [F2:%s Forge] [F3:%s Stock] [F4:%s Bullet] | 1-9,0=16T | [/]:Iter | L:Sleep | G:Graph | RMB:Blast",
 		gGuiSlots[PB_ENGINE_HAVOK2025].enabled ? "ON " : "OFF",
 		gGuiSlots[PB_ENGINE_JOLT_FORGE].enabled ? "ON " : "OFF",
 		gGuiSlots[PB_ENGINE_JOLT_STOCK].enabled ? "ON " : "OFF",
@@ -1535,13 +1550,38 @@ static void GuiOnKeyboard(int key, bool bKeyDown, bool)
 
 	if ((key >= '1' && key <= '9') || key == '0')
 	{
-		int req = (key == '0') ? 12 : (key - '0');
+		int req = (key == '0') ? 16 : (key - '0');
 		if (req <= gGuiMaxThreads)
 		{
 			GuiShutdown();
 			gGuiThreads = req;
 			GuiStartup(false);
 		}
+		return;
+	}
+	if (key == '[' || key == ']' || key == 0xDB || key == 0xDD)
+	{
+		static const int kPresets[][3] = {
+			{2, 1, 1}, {4, 1, 2}, {6, 1, 3}, {8, 2, 4},
+			{10, 2, 4}, {12, 3, 6}, {16, 4, 8}, {20, 4, 12}
+		};
+		static constexpr int kNumPresets = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
+		int curIdx = 4;
+		for (int pi = 0; pi < kNumPresets; ++pi)
+		{
+			if (kPresets[pi][0] == gJoltVelSteps && kPresets[pi][1] == gJoltPosSteps && kPresets[pi][2] == gHavokSolverIters)
+			{
+				curIdx = pi;
+				break;
+			}
+		}
+		const bool dec = (key == '[' || key == 0xDB);
+		const int nextIdx = (curIdx + (dec ? (kNumPresets - 1) : 1)) % kNumPresets;
+		gJoltVelSteps = kPresets[nextIdx][0];
+		gJoltPosSteps = kPresets[nextIdx][1];
+		gHavokSolverIters = kPresets[nextIdx][2];
+		GuiShutdown();
+		GuiStartup(false);
 		return;
 	}
 	if (key == kF1) { GuiToggleEngine(PB_ENGINE_HAVOK2025); return; }
@@ -1628,7 +1668,17 @@ int main(int argc, char* argv[])
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string arg = argv[i];
-		if (arg == "--headless") headless = true;
+		if (arg == "--help" || arg == "-h")
+		{
+			std::printf(
+				"PhysicsBench_x64 usage:\n"
+				"  --headless [--demos all|0-85|0,1,...] [--engines jolt-forge,havok2025] [--threads N]\n"
+				"  [--fps F] [--frames N] [--max-frames N] [--repeats N] [--allow-sleep 0|1 | --sleep 0|1]\n"
+				"  [--vel-steps N] [--pos-steps N] [--havok-iters N]\n"
+				"  [--priority above-normal|high] [--affinity HEX] [--verify] [--csv PATH] [--append-csv]\n");
+			return 0;
+		}
+		else if (arg == "--headless") headless = true;
 		else if (arg == "--list") listOnly = true;
 		else if (arg == "--verify") gVerifyPhysics = true;
 		else if (arg == "--clear-cache") clearCache = true;
@@ -1639,9 +1689,14 @@ int main(int argc, char* argv[])
 		else if (arg == "--threads" && i + 1 < argc) threads = std::max(1, std::min(32, std::atoi(argv[++i])));
 		else if (arg == "--repeats" && i + 1 < argc) repeats = std::max(1, std::atoi(argv[++i]));
 		else if (arg == "--max-frames" && i + 1 < argc) maxFrames = std::max(0, std::atoi(argv[++i]));
+		else if (arg == "--frames" && i + 1 < argc) gExactFrames = std::max(0, std::atoi(argv[++i]));
+		else if (arg == "--fps" && i + 1 < argc) gSimFps = std::max(1.0f, static_cast<float>(std::atof(argv[++i])));
 		else if (arg == "--demos" && i + 1 < argc) demoSpec = argv[++i];
 		else if (arg == "--csv" && i + 1 < argc) csvPath = argv[++i];
-		else if (arg == "--allow-sleep" && i + 1 < argc) gAllowSleep = std::atoi(argv[++i]);
+		else if ((arg == "--allow-sleep" || arg == "--sleep") && i + 1 < argc) gAllowSleep = std::atoi(argv[++i]);
+		else if (arg == "--vel-steps" && i + 1 < argc) gJoltVelSteps = std::max(1, std::min(32, std::atoi(argv[++i])));
+		else if (arg == "--pos-steps" && i + 1 < argc) gJoltPosSteps = std::max(1, std::min(16, std::atoi(argv[++i])));
+		else if (arg == "--havok-iters" && i + 1 < argc) gHavokSolverIters = std::max(1, std::min(16, std::atoi(argv[++i])));
 		else if (arg == "--stage4" && i + 1 < argc) gStage4Flags = std::atoi(argv[++i]);
 		else if (arg == "--affinity" && i + 1 < argc)
 		{
@@ -1658,6 +1713,11 @@ int main(int argc, char* argv[])
 		else if (arg == "--screenshot-dir" && i + 1 < argc)
 		{
 			gGuiScreenshotDir = argv[++i];
+		}
+		else
+		{
+			std::fprintf(stderr, "ERROR: Unknown or incomplete CLI argument '%s'. Use --help for valid options (did you mean --headless?).\n", arg.c_str());
+			return 2;
 		}
 	}
 

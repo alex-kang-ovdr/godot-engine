@@ -23,8 +23,10 @@ JPH_NAMESPACE_BEGIN
 /// and CollideSettingsBase::mCollectFacesMode == ECollectFacesMode::CollectFaces.
 class InternalEdgeRemovingCollector : public CollideShapeCollector
 {
-	static constexpr uint cMaxLocalDelayedResults = 32;
-	static constexpr uint cMaxLocalVoidedFeatures = 128;
+	// PlayForge v7-18: Trim inline local buffers (37.5KB -> ~9KB) to cut L1D/stack pressure,
+	// while still overflowing cleanly to heap if a query ever exceeds 8 delayed edges or 32 voided vertices.
+	static constexpr uint cMaxLocalDelayedResults = 8;
+	static constexpr uint cMaxLocalVoidedFeatures = 32;
 
 	/// Check if a vertex is voided
 	inline bool				IsVoided(const SubShapeID &inSubShapeID, Vec3 inV) const
@@ -120,16 +122,17 @@ public:
 			return ChainAndVoid(inResult);
 
 		// Get the triangle normal of shape 2 face
+		// PlayForge v7-18: Zero-sqrt alignment test (cos(1 deg)^2 = 0.99969602f)
 		Vec3 triangle_normal = (inResult.mShape2Face[1] - inResult.mShape2Face[0]).Cross(inResult.mShape2Face[2] - inResult.mShape2Face[0]);
-		float triangle_normal_len = triangle_normal.Length();
-		if (triangle_normal_len < 1e-6f)
+		float triangle_normal_len_sq = triangle_normal.LengthSq();
+		if (triangle_normal_len_sq < 1e-12f)
 			return ChainAndVoid(inResult);
 
 		// If the triangle normal matches the contact normal within 1 degree, we can process the contact immediately
 		// We make the assumption here that if the contact normal and the triangle normal align that the we're dealing with a 'face contact'
 		Vec3 contact_normal = -inResult.mPenetrationAxis;
-		float contact_normal_len = inResult.mPenetrationAxis.Length();
-		if (triangle_normal.Dot(contact_normal) > 0.999848f * contact_normal_len * triangle_normal_len) // cos(1 degree)
+		float dot = triangle_normal.Dot(contact_normal);
+		if (dot > 0.0f && dot * dot > 0.99969602f * inResult.mPenetrationAxis.LengthSq() * triangle_normal_len_sq) // cos(1 degree)^2
 			return ChainAndVoid(inResult);
 
 		// Delayed processing
@@ -139,15 +142,24 @@ public:
 	/// After all hits have been added, call this function to process the delayed results
 	void					Flush()
 	{
-		// Sort on biggest penetration depth first
+		// PlayForge v7-18: Fast early-out when no delayed edge hits were recorded (~85-95% of mesh pairs)
+		const uint num_delayed = uint(mDelayedResults.size());
+		if (num_delayed == 0)
+		{
+			mVoidedFeatures.clear();
+			return;
+		}
+
+		// Sort on biggest penetration depth first (skip QuickSort for single delayed hit)
 		Array<uint, STLLocalAllocator<uint, cMaxLocalDelayedResults>> sorted_indices;
-		sorted_indices.resize(mDelayedResults.size());
-		for (uint i = 0; i < uint(mDelayedResults.size()); ++i)
+		sorted_indices.resize(num_delayed);
+		for (uint i = 0; i < num_delayed; ++i)
 			sorted_indices[i] = i;
-		QuickSort(sorted_indices.begin(), sorted_indices.end(), [this](uint inLHS, uint inRHS) { return mDelayedResults[inLHS].mPenetrationDepth > mDelayedResults[inRHS].mPenetrationDepth; });
+		if (num_delayed > 1)
+			QuickSort(sorted_indices.begin(), sorted_indices.end(), [this](uint inLHS, uint inRHS) { return mDelayedResults[inLHS].mPenetrationDepth > mDelayedResults[inRHS].mPenetrationDepth; });
 
 		// Loop over all results
-		for (uint i = 0; i < uint(mDelayedResults.size()); ++i)
+		for (uint i = 0; i < num_delayed; ++i)
 		{
 			const CollideShapeResult &r = mDelayedResults[sorted_indices[i]];
 
@@ -250,6 +262,28 @@ public:
 	{
 		JPH_ASSERT(inCollideShapeSettings.mActiveEdgeMode == EActiveEdgeMode::CollideWithAll); // Won't work without colliding with all edges
 		JPH_ASSERT(inCollideShapeSettings.mCollectFacesMode == ECollectFacesMode::CollectFaces); // Won't work without collecting faces
+
+		// PlayForge v7-18: Reuse a thread_local scratch slot to avoid per-pair stack frame probing (__chkstk) & L1D thrash.
+		struct ThreadLocalSlot
+		{
+			alignas(InternalEdgeRemovingCollector) uint8 mStorage[sizeof(InternalEdgeRemovingCollector)];
+			bool mInUse = false;
+		};
+		static thread_local ThreadLocalSlot s_slot;
+		if (!s_slot.mInUse)
+		{
+			s_slot.mInUse = true;
+			InternalEdgeRemovingCollector *wrapper = new (s_slot.mStorage) InternalEdgeRemovingCollector(ioCollector, inCollideShapeSettings.mInternalEdgeRemovalVertexToleranceSq
+			#ifdef JPH_INTERNAL_EDGE_REMOVING_COLLECTOR_DEBUG
+				, inBaseOffset
+			#endif // JPH_INTERNAL_EDGE_REMOVING_COLLECTOR_DEBUG
+			);
+			CollisionDispatch::sCollideShapeVsShape(inShape1, inShape2, inScale1, inScale2, inCenterOfMassTransform1, inCenterOfMassTransform2, inSubShapeIDCreator1, inSubShapeIDCreator2, inCollideShapeSettings, *wrapper, inShapeFilter);
+			wrapper->Flush();
+			wrapper->~InternalEdgeRemovingCollector();
+			s_slot.mInUse = false;
+			return;
+		}
 
 		InternalEdgeRemovingCollector wrapper(ioCollector, inCollideShapeSettings.mInternalEdgeRemovalVertexToleranceSq
 		#ifdef JPH_INTERNAL_EDGE_REMOVING_COLLECTOR_DEBUG

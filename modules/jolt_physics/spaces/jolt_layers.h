@@ -43,6 +43,7 @@ class JoltLayers final
 		  public JPH::ObjectLayerPairFilter,
 		  public JPH::ObjectVsBroadPhaseLayerFilter {
 	LocalVector<uint64_t> collisions_by_layer;
+	LocalVector<uint32_t> active_count_by_layer;
 	HashMap<uint64_t, JPH::ObjectLayer> layers_by_collision;
 	JPH::ObjectLayer next_object_layer = 0;
 	bool asymmetric_collision = false;
@@ -58,6 +59,7 @@ class JoltLayers final
 	virtual bool ShouldCollide(JPH::ObjectLayer p_encoded_layer1, JPH::BroadPhaseLayer p_broad_phase_layer2) const override;
 
 	JPH::ObjectLayer _allocate_object_layer(uint64_t p_collision);
+	void _recompute_asymmetric_collision();
 
 public:
 	JoltLayers();
@@ -65,5 +67,7 @@ public:
 
 	JPH::ObjectLayer to_object_layer(JPH::BroadPhaseLayer p_broad_phase_layer, uint32_t p_collision_layer, uint32_t p_collision_mask);
 	void from_object_layer(JPH::ObjectLayer p_encoded_layer, JPH::BroadPhaseLayer &r_broad_phase_layer, uint32_t &r_collision_layer, uint32_t &r_collision_mask) const;
+	void add_object_layer_ref(JPH::ObjectLayer p_encoded_layer);
+	void remove_object_layer_ref(JPH::ObjectLayer p_encoded_layer);
 	bool has_asymmetric_collision() const { return asymmetric_collision; }
 };
