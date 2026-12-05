@@ -1190,7 +1190,10 @@ void PhysicsSystem::sDefaultSimCollideBodyVsBody(const Body &inBody1, const Body
 	if (uint8_t(s2->GetSubType()) == passthrough_sub)
 		s2 = static_cast<const DecoratedShape *>(s2)->GetInnerShape();
 
-	if (inBody1.GetEnhancedInternalEdgeRemovalWithBody(inBody2))
+	// PlayForge v7-18: Single Convex-vs-Convex pairs never have internal edges (produce at most 1 contact);
+	// bypass InternalEdgeRemovingCollector wrapper for them while keeping 100% welding on Mesh/HeightField/Compound.
+	if (inBody1.GetEnhancedInternalEdgeRemovalWithBody(inBody2)
+		&& !(s1->GetType() == EShapeType::Convex && s2->GetType() == EShapeType::Convex))
 	{
 		// Collide with enhanced internal edge removal
 		ioCollideShapeSettings.mActiveEdgeMode = EActiveEdgeMode::CollideWithAll;

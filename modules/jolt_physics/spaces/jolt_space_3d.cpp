@@ -61,6 +61,7 @@
 #include <cstring>
 
 extern "C" bool playforge_jolt_has_explicit_solver_steps();
+extern "C" JPH::JobSystem *playforge_jolt_get_med_job_system();
 
 namespace {
 
@@ -334,7 +335,19 @@ void JoltSpace3D::step(float p_step, bool p_suppress_events) {
 		}
 	}
 
-	const JPH::EPhysicsUpdateError update_error = physics_system->Update(p_step, 1, temp_allocator, job_system);
+	// PlayForge v7-18: Match pbJoltWorld's dedicated 4-thread (3-worker) pool on medium scenes (128..511 active bodies)
+	// when running on >4T desktops, avoiding 15-worker wakeup/barrier latency while scaling >=512 bodies across all threads.
+	JPH::JobSystem *active_job_system = job_system;
+	if (job_system != nullptr && job_system->GetMaxConcurrency() > 4) {
+		const JPH::uint32 active_rb_pool = physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+		if (active_rb_pool >= 128U && active_rb_pool < 512U) {
+			if (JPH::JobSystem *med_js = playforge_jolt_get_med_job_system()) {
+				active_job_system = med_js;
+			}
+		}
+	}
+
+	const JPH::EPhysicsUpdateError update_error = physics_system->Update(p_step, 1, temp_allocator, active_job_system);
 
 	if (unlikely(JPH::g_playforge_jolt_profile.load(std::memory_order_relaxed))) {
 		static uint64_t prof_tick = 0;

@@ -840,13 +840,14 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 		&& mContactListener == nullptr && (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 1) != 0)
 		mInPlaceCacheActive = true;
 
-	// PlayForge v7-3: Dynamically size per-step ContactConstraint buffer to active workload (eliminates 17-54MB TempAllocator bloat on small/medium scenes!)
+	// PlayForge v7-3 / v7-18: Dynamically size per-step ContactConstraint buffer to active workload
+	// (avoids 17-54MB TempAllocator bloat on small scenes while providing 4x/2x impact headroom against sudden contact spikes).
 	JPH_ASSERT(mConstraints == nullptr);
 	const uint32 active_rb = inContext->mPhysicsSystem->GetNumActiveBodies(EBodyType::RigidBody);
-	const uint32 floor_cap = max<uint32>(2048u, active_rb * 2u + 512u);
+	const uint32 floor_cap = max<uint32>(2048u, active_rb * 4u + 1024u);
 	const uint32 prev_cap = (mPrevStepConstraints > 0u)
-		? (mPrevStepConstraints + (mPrevStepConstraints >> 1) + 512u)
-		: (active_rb * 3u + 512u);
+		? (mPrevStepConstraints * 2u + 1024u)
+		: (active_rb * 4u + 1024u);
 	mStepMaxConstraints = min<uint32>(mMaxConstraints, max<uint32>(floor_cap, prev_cap));
 	mConstraints = (ContactConstraint *)inContext->mTempAllocator->Allocate(mStepMaxConstraints * sizeof(ContactConstraint));
 	mTotalContactPoints.store(0, memory_order_relaxed);

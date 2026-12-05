@@ -71,6 +71,7 @@
 
 #ifndef WEB_ENABLED
 static JPH::JobSystemThreadPool *g_playforge_thread_pool = nullptr;
+static JPH::JobSystemThreadPool *g_playforge_med_thread_pool = nullptr;
 #endif
 static std::atomic<int64_t> g_playforge_last_step_ns{ 0 };
 
@@ -1917,6 +1918,10 @@ void JoltPhysicsServer3D::finish() {
 	if (job_system != nullptr) {
 #ifndef WEB_ENABLED
 		g_playforge_thread_pool = nullptr;
+		if (g_playforge_med_thread_pool != nullptr) {
+			delete g_playforge_med_thread_pool;
+			g_playforge_med_thread_pool = nullptr;
+		}
 #endif
 		delete job_system;
 		job_system = nullptr;
@@ -2657,4 +2662,18 @@ extern "C" int64_t playforge_jolt_get_last_step_ns() {
 
 extern "C" int64_t playforge_jolt_get_last_step_us() {
 	return g_playforge_last_step_ns.load(std::memory_order_relaxed) / 1000;
+}
+
+extern "C" JPH::JobSystem *playforge_jolt_get_med_job_system() {
+#ifndef WEB_ENABLED
+	if (g_playforge_thread_pool == nullptr || g_playforge_thread_pool->GetMaxConcurrency() <= 4) {
+		return nullptr;
+	}
+	if (g_playforge_med_thread_pool == nullptr) {
+		g_playforge_med_thread_pool = new JPH::JobSystemThreadPool(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, 3);
+	}
+	return g_playforge_med_thread_pool;
+#else
+	return nullptr;
+#endif
 }

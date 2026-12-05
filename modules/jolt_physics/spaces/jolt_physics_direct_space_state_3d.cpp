@@ -512,11 +512,13 @@ static bool playforge_cast_ray_closest(
 			if (!body_filter.ShouldCollide(in_result.mBodyID)) {
 				return;
 			}
-			JPH::BodyLockRead lock(lock_iface, in_result.mBodyID);
-			if (!lock.SucceededAndIsInBroadPhase()) {
+			// PlayForge v7-18: p_space.get_lock_iface() is GetBodyLockInterfaceNoLock() (queries run outside stepping);
+			// bypass BodyLockRead virtual LockRead/UnlockRead overhead per broadphase hit.
+			const JPH::Body *body_ptr = lock_iface.TryGetBody(in_result.mBodyID);
+			if (unlikely(body_ptr == nullptr || !body_ptr->IsInBroadPhase())) {
 				return;
 			}
-			const JPH::Body &body = lock.GetBody();
+			const JPH::Body &body = *body_ptr;
 			if (!body_filter.ShouldCollideLocked(body)) {
 				return;
 			}
@@ -526,19 +528,27 @@ static bool playforge_cast_ray_closest(
 			}
 
 			bool ignore_bf = !hit_back_faces;
+			bool saw_double_sided_true = false;
 			while (shape->GetType() == JPH::EShapeType::Decorated) {
 				const JPH::EShapeSubType st = shape->GetSubType();
 				if (st == JoltCustomShapeSubType::OVERRIDE_USER_DATA) {
 					shape = static_cast<const JPH::DecoratedShape *>(shape)->GetInnerShape();
 				} else if (st == JoltCustomShapeSubType::DOUBLE_SIDED) {
 					const JoltCustomDoubleSidedShape *ds = static_cast<const JoltCustomDoubleSidedShape *>(shape);
-					if (!ds->should_collide_with_back_faces()) {
+					if (ds->should_collide_with_back_faces()) {
+						saw_double_sided_true = true;
+					} else {
 						ignore_bf = true;
 					}
 					shape = ds->GetInnerShape();
 				} else {
 					break;
 				}
+			}
+			// PlayForge v7-18: Single-sided ConcavePolygonShape3D omits the DOUBLE_SIDED(false) decorator;
+			// enforce Godot's single-sided mesh raycast semantics when no DOUBLE_SIDED(true) wrapper is present.
+			if (shape->GetType() == JPH::EShapeType::Mesh && !saw_double_sided_true) {
+				ignore_bf = true;
 			}
 
 			const JPH::RayCast local_ray(ray.Transformed(body.GetInverseCenterOfMassTransform()));
