@@ -224,7 +224,7 @@ int main(int argc, char** argv)
 		{
 			std::printf(
 				"physicstests_cli usage:\n"
-				"  [--lib-dir DIR] [--demos all|0-85|0,1,...] [--engines havok2025,jolt-forge]\n"
+				"  [--lib-dir DIR] [--demos all|0-91|0,1,...] [--engines havok2025,jolt-forge]\n"
 				"  [--threads N] [--fps F] [--frames N] [--max-frames N] [--repeats N]\n"
 				"  [--allow-sleep 0|1 | --sleep 0|1] [--verify]\n");
 			return 0;

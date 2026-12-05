@@ -754,10 +754,10 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 	mGroupFilter = new ConstrainedPairGroupFilter();
 
 	mPhysicsSystem = std::make_unique<JPH::PhysicsSystem>();
-	constexpr JPH::uint cMaxBodies = 16384;
+	constexpr JPH::uint cMaxBodies = 32768;
 	constexpr JPH::uint cNumBodyMutexes = 0;
-	constexpr JPH::uint cMaxBodyPairs = 32768;
-	constexpr JPH::uint cMaxContactConstraints = 20480;
+	constexpr JPH::uint cMaxBodyPairs = 262144;
+	constexpr JPH::uint cMaxContactConstraints = 262144;
 	mPhysicsSystem->Init(cMaxBodies, cNumBodyMutexes, cMaxBodyPairs, cMaxContactConstraints,
 		*mBpLayerInterface, *mObjVsBpFilter, *mObjPairFilter);
 
