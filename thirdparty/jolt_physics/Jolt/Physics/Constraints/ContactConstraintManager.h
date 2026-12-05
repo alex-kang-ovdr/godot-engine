@@ -245,6 +245,15 @@ public:
 			outBody2 = pos_hdr.mBody2;
 			return;
 		}
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+		if (mIsCompact != nullptr && mIsCompact[inConstraintIdx] != 0u)
+		{
+			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
+			outBody1 = cc.mBody1;
+			outBody2 = cc.mBody2;
+			return;
+		}
+#endif
 		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
 		outBody1 = constraint.mBody1;
 		outBody2 = constraint.mBody2;
@@ -253,21 +262,46 @@ public:
 	/// Stage 5B-2: Get affected bodies and quiet-static mask (bit0=body1 treated as static, bit1=body2 treated as static)
 	inline void					GetAffectedBodiesWithQuietMask(uint32 inConstraintIdx, const Body *&outBody1, const Body *&outBody2, uint8 &outQuietMask) const
 	{
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+		if (mIsCompact != nullptr && mIsCompact[inConstraintIdx] != 0u)
+		{
+			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
+			outBody1 = cc.mBody1;
+			outBody2 = cc.mBody2;
+			outQuietMask = cc.mQuietStaticMask;
+			return;
+		}
+#endif
 		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
 		outBody1 = constraint.mBody1;
 		outBody2 = constraint.mBody2;
 		outQuietMask = constraint.mQuietStaticMask;
 	}
 
-	/// PlayForge v7-19: Single-cache-line header address for software prefetching during fused Sort+Split
+	/// PlayForge v7-19/v7-22: Single-cache-line header address for software prefetching during fused Sort+Split
 	inline const void *			GetConstraintHeaderPtr(uint32 inConstraintIdx) const
 	{
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+		if (mIsCompact != nullptr && mIsCompact[inConstraintIdx] != 0u)
+			return &mCompactIso[inConstraintIdx];
+#endif
 		return &mConstraints[inConstraintIdx];
 	}
 
-	/// PlayForge v7-19: Single-cache-line read of sort key, affected bodies, and quiet-static mask for fused Sort+Split
+	/// PlayForge v7-19/v7-22: Single-cache-line read of sort key, affected bodies, and quiet-static mask for fused Sort+Split
 	inline void					GetSortKeyAndAffectedBodies(uint32 inConstraintIdx, uint64 &outSortKey, const Body *&outBody1, const Body *&outBody2, uint8 &outQuietMask) const
 	{
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+		if (mIsCompact != nullptr && mIsCompact[inConstraintIdx] != 0u)
+		{
+			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
+			outSortKey = cc.mSortKey;
+			outBody1 = cc.mBody1;
+			outBody2 = cc.mBody2;
+			outQuietMask = cc.mQuietStaticMask;
+			return;
+		}
+#endif
 		const ContactConstraint &constraint = mConstraints[inConstraintIdx];
 		outSortKey = constraint.mSortKey;
 		outBody1 = constraint.mBody1;
@@ -275,15 +309,16 @@ public:
 		outQuietMask = constraint.mQuietStaticMask;
 	}
 
-	/// PlayForge v7-19: Exact deterministic tie-breaker matching ContactConstraintManager::SortContacts
+	/// PlayForge v7-19/v7-22: Exact deterministic tie-breaker matching ContactConstraintManager::SortContacts
 	inline bool					CompareContactTieBreak(uint32 inLHSIdx, uint32 inRHSIdx) const
 	{
-		const ContactConstraint &lhs = mConstraints[inLHSIdx];
-		const ContactConstraint &rhs = mConstraints[inRHSIdx];
-		if (lhs.mBody1 != rhs.mBody1)
-			return lhs.mBody1->GetID() < rhs.mBody1->GetID();
-		if (lhs.mBody2 != rhs.mBody2)
-			return lhs.mBody2->GetID() < rhs.mBody2->GetID();
+		const Body *lb1, *lb2, *rb1, *rb2;
+		GetAffectedBodies(inLHSIdx, lb1, lb2);
+		GetAffectedBodies(inRHSIdx, rb1, rb2);
+		if (lb1 != rb1)
+			return lb1->GetID() < rb1->GetID();
+		if (lb2 != rb2)
+			return lb2->GetID() < rb2->GetID();
 		return false;
 	}
 
@@ -640,6 +675,47 @@ private:
 		WorldContactPoints		mContactPoints;
 	};
 
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+	/// PlayForge v7-22: Ultra-compact 320B (5 cache lines vs 960B / 15 cache lines!) 4-point SoA FP16 intermediate contact
+	/// Keeps 60,000+ contacts (19.2 MB vs 57.6 MB) 100% L3-resident between FindCollisions and WarmStartVelocityConstraints
+	/// and eliminates 6x Mat44::Transposed() in narrow-phase + 18x FP32->FP16 conversions in WarmStart!
+	struct alignas(64) CompactIsoContact
+	{
+		// Cache line 0 (64B): Header (mWorldSpaceNormal + mCombinedFriction consecutive for PlayForgePackIsoNormalsMuTangents8!)
+		Body *					mBody1;
+		Body *					mBody2;
+		CachedContactPoint *	mCachedPtsBase;
+		uint64					mSortKey;
+		Float3					mWorldSpaceNormal;
+		float					mCombinedFriction;
+		float					mInvMass1;
+		float					mInvMass2;
+		uint8					mNumPoints;
+		uint8					mQuietStaticMask;
+		uint16					mPad16;
+		uint32					mPad32;
+		// Cache lines 1..4 (256B): 4-point SoA FP32 state + FP16 lever arms
+		float					effMassN[4];
+		float					biasN[4];
+		float					lambdaN[4];
+		float					effMassF1[4];
+		float					lambdaF1[4];
+		float					effMassF2[4];
+		float					lambdaF2[4];
+		uint16					r1xN_x[4],  r1xN_y[4],  r1xN_z[4];
+		uint16					r2xN_x[4],  r2xN_y[4],  r2xN_z[4];
+		uint16					r1xT1_x[4], r1xT1_y[4], r1xT1_z[4];
+		uint16					r2xT1_x[4], r2xT1_y[4], r2xT1_z[4];
+		uint16					r1xT2_x[4], r1xT2_y[4], r1xT2_z[4];
+		uint16					r2xT2_x[4], r2xT2_y[4], r2xT2_z[4];
+
+		inline EMotionType		GetEffectiveMotionType1() const { return (mQuietStaticMask & 1u) != 0 ? EMotionType::Static : mBody1->GetMotionType(); }
+		inline EMotionType		GetEffectiveMotionType2() const { return (mQuietStaticMask & 2u) != 0 ? EMotionType::Static : mBody2->GetMotionType(); }
+	};
+	static_assert(sizeof(CompactIsoContact) == 320, "CompactIsoContact must be exactly 320 bytes (5 cache lines)");
+	static_assert(offsetof(CompactIsoContact, mCombinedFriction) == offsetof(CompactIsoContact, mWorldSpaceNormal) + 12, "Normal+mu must be consecutive 16B");
+#endif
+
 public:
 	/// The maximum value that can be passed to Init for inMaxContactConstraints. Note you should really use a lower value, using this value will cost a lot of memory!
 	static constexpr uint		cMaxContactConstraintsLimit = ~uint(0) / sizeof(ContactConstraint);
@@ -817,6 +893,11 @@ private:
 
 	/// The constraints that were added this frame
 	ContactConstraint *			mConstraints = nullptr;
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+	CompactIsoContact *			mCompactIso = nullptr;
+	mutable uint8 *				mIsCompact = nullptr;
+	void						MaterializeCompactIsoToFull(uint32 inIdx) const;
+#endif
 	uint32						mMaxConstraints = 0;
 	uint32						mStepMaxConstraints = 0;
 	uint32						mPrevStepConstraints = 0;
