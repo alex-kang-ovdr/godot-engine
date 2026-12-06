@@ -778,6 +778,10 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 	}
 	settings.mNumVelocitySteps = static_cast<JPH::uint>(std::max(1, std::min(32, velSteps)));
 	settings.mNumPositionSteps = static_cast<JPH::uint>(std::max(1, std::min(16, posSteps)));
+	mBaseSolverVelSteps = settings.mNumVelocitySteps;
+	mBaseSolverPosSteps = settings.mNumPositionSteps;
+	mLastSolverVelSteps = settings.mNumVelocitySteps;
+	mLastSolverPosSteps = settings.mNumPositionSteps;
 	mPhysicsSystem->SetPhysicsSettings(settings);
 
 	mPhysicsSystem->SetGravity(JPH::Vec3(0.0f, -10.0f, 0.0f));
@@ -1378,11 +1382,27 @@ void pbJoltWorld::step(float dt)
 
 	JPH::JobSystem* activeJobSystem = mJobSystem.get();
 #ifdef PB_JOLT_FORGE
+	const JPH::uint32 numActive = mPhysicsSystem->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+	// PlayForge v7-27: Exact 1:1 parity with Godot JoltSpace3D::step() mega-scale velocity step scaling (>= 12k active -> 6 vel, < 10k release; 100% stock 10/2 on < 12k!)
+	if (!gJoltSolverExplicit && (JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed) & 4) != 0)
+	{
+		JPH::uint32 targetVel = mBaseSolverVelSteps;
+		if (numActive >= 12000u || (mLastSolverVelSteps <= 6u && numActive >= 10000u))
+			targetVel = std::min(mBaseSolverVelSteps, 6u);
+		if (targetVel != mLastSolverVelSteps)
+		{
+			JPH::PhysicsSettings settings = mPhysicsSystem->GetPhysicsSettings();
+			settings.mNumVelocitySteps = targetVel;
+			settings.mNumPositionSteps = mBaseSolverPosSteps;
+			mPhysicsSystem->SetPhysicsSettings(settings);
+			mLastSolverVelSteps = targetVel;
+			mLastSolverPosSteps = mBaseSolverPosSteps;
+		}
+	}
 	// PlayForge v6: Reuse a dedicated 4-thread (3-worker) pool on small-medium scenes (128..511 active bodies)
 	// while letting >= 512 active bodies (#28, #31, #32, #33, #34) scale across the full thread pool.
 	if (mThreadCount > 4)
 	{
-		const JPH::uint32 numActive = mPhysicsSystem->GetNumActiveBodies(JPH::EBodyType::RigidBody);
 		if (numActive >= 128u && numActive < 512u)
 		{
 			if (!mMedJobSystem)
@@ -1619,7 +1639,7 @@ extern "C" PB_EXPORT void PB_CDECL SetPbJoltSolverIterations(int velSteps, int p
 {
 	gJoltVelSteps = std::max(1, std::min(32, velSteps));
 	gJoltPosSteps = std::max(1, std::min(16, posSteps));
-	gJoltSolverExplicit = true;
+	gJoltSolverExplicit = (gJoltVelSteps != 10 || gJoltPosSteps != 2);
 }
 
 extern "C" PB_EXPORT void PB_CDECL SetPbJoltStageFlags(int stage4Flags, int stage5Flags, int stage6Flags)

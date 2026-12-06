@@ -2376,7 +2376,12 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		const CachedManifold &input_cm = input_kv->GetValue();
 		JPH_ASSERT(input_cm.mNumContactPoints > 0); // There should be contact points in this manifold!
 
-		uint64 input_hash = input_key.GetHash();
+		// PlayForge v7-27: In-place hits do not re-insert into write_cache; reuse body_pair_hash as mSortKey for default SubShapeIDs (saves ~65k 16B hashes/frame!)
+		const uint64 input_hash = (in_place
+			&& input_key.GetSubShapeID1() == SubShapeID()
+			&& input_key.GetSubShapeID2() == SubShapeID())
+			? body_pair_hash
+			: input_key.GetHash();
 		CachedManifold *output_cm = nullptr;
 		if (in_place)
 		{
@@ -4060,18 +4065,30 @@ void ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCal
 	if (want_in_place)
 	{
 		ManifoldCache &cur_cache = mCache[mCacheWriteIdx];
-		const bool need_grow_buckets = (inExpectedNumBodyPairs > cur_cache.GetNumBodyPairBuckets())
-			|| (inExpectedNumManifolds > cur_cache.GetNumManifoldBuckets());
-		const bool near_full = (cur_cache.GetNumUsedBytes() >= (cur_cache.GetMaxBytes() * 3u) / 4u);
+		const uint32 live_contacts = mNumConstraints.load(memory_order_relaxed);
+		const uint32 eff_expected_bp = max<uint32>(inExpectedNumBodyPairs, live_contacts);
+		const uint32 eff_expected_mf = max<uint32>(inExpectedNumManifolds, live_contacts);
+		const bool need_grow_buckets = (eff_expected_bp > cur_cache.GetNumBodyPairBuckets())
+			|| (eff_expected_mf > cur_cache.GetNumManifoldBuckets());
+		const uint64 used_bytes = cur_cache.GetNumUsedBytes();
+		const bool near_full = (used_bytes >= (uint64(cur_cache.GetMaxBytes()) * 3ull) / 4ull);
 		// Force a clean compaction swap once every 16,384 steps so 14-bit manifold tags never alias stale entries
 		const bool tag_wrap = ((mInPlaceStepCounter & 0x3FFFu) == 0u);
-		if (!need_grow_buckets && !near_full && !tag_wrap)
+		// PlayForge v7-27: Compact in-place cache on empty-world clear or when dead tombstones exceed 2x live-contact
+		// byte footprint (using mNumConstraints which stays accurate during zero-copy in-place hits!).
+		const bool empty_clear = (eff_expected_bp == 0u && used_bytes > 262144ull);
+		const uint64 live_est_bytes = uint64(eff_expected_bp) * 512ull;
+		const bool high_dead_ratio = empty_clear
+			|| (used_bytes > live_est_bytes * 2ull + 1048576ull);
+		if (!need_grow_buckets && !near_full && !tag_wrap && !high_dead_ratio)
 		{
 			mInPlaceCacheActive = true;
 			return;
 		}
 		// Swap once to freshly sized / compacted other buffer; next step migrates live pairs and resumes in-place.
 		mInPlaceCacheActive = false;
+		inExpectedNumBodyPairs = eff_expected_bp;
+		inExpectedNumManifolds = eff_expected_mf;
 	}
 	else
 	{

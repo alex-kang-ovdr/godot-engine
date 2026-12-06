@@ -297,8 +297,11 @@ void QuadTree::UpdatePrepare(const BodyVector &inBodies, TrackingVector &ioTrack
 	ValidateTree(inBodies, ioTracking, root_node.mIndex, mNumBodies);
 #endif
 
-	// Create space for all body ID's
-	NodeID *node_ids = mNumBodies > 0? new NodeID [mNumBodies] : nullptr;
+	// PlayForge v7-27: Reuse persistent mUpdateNodeIDs buffer instead of per-frame new[]/delete[]
+	const uint32 num_bodies_cap = mNumBodies;
+	if (mUpdateNodeIDs.size() < num_bodies_cap)
+		mUpdateNodeIDs.resize(num_bodies_cap);
+	NodeID *node_ids = num_bodies_cap > 0 ? mUpdateNodeIDs.data() : nullptr;
 	NodeID *cur_node_id = node_ids;
 
 	// Collect all bodies
@@ -368,7 +371,7 @@ void QuadTree::UpdatePrepare(const BodyVector &inBodies, TrackingVector &ioTrack
 
 		// Build new tree
 		AABox root_bounds;
-		root_node_id = BuildTree(inBodies, ioTracking, node_ids, num_node_ids, cMaxDepthMarkChanged, root_bounds);
+		root_node_id = BuildTree(inBodies, ioTracking, node_ids, num_node_ids, cMaxDepthMarkChanged, root_bounds, &mUpdateCenters);
 
 		if (root_node_id.IsBody())
 		{
@@ -387,9 +390,6 @@ void QuadTree::UpdatePrepare(const BodyVector &inBodies, TrackingVector &ioTrack
 		uint32 root_idx = AllocateNode(false);
 		root_node_id = NodeID::sFromNodeIndex(root_idx);
 	}
-
-	// Delete temporary data
-	delete [] node_ids;
 
 	outUpdateState.mRootNodeID = root_node_id;
 }
@@ -519,7 +519,7 @@ AABox QuadTree::GetNodeOrBodyBounds(const BodyVector &inBodies, NodeID inNodeID)
 	}
 }
 
-QuadTree::NodeID QuadTree::BuildTree(const BodyVector &inBodies, TrackingVector &ioTracking, NodeID *ioNodeIDs, int inNumber, uint inMaxDepthMarkChanged, AABox &outBounds)
+QuadTree::NodeID QuadTree::BuildTree(const BodyVector &inBodies, TrackingVector &ioTracking, NodeID *ioNodeIDs, int inNumber, uint inMaxDepthMarkChanged, AABox &outBounds, Array<Vec3> *ioScratchCenters)
 {
 	// Trivial case: No bodies in tree
 	if (inNumber == 0)
@@ -542,7 +542,17 @@ QuadTree::NodeID QuadTree::BuildTree(const BodyVector &inBodies, TrackingVector 
 	}
 
 	// Calculate centers of all bodies that are to be inserted
-	Vec3 *centers = new Vec3 [inNumber];
+	Vec3 *centers = nullptr;
+	if (ioScratchCenters != nullptr)
+	{
+		if (ioScratchCenters->size() < (size_t)inNumber)
+			ioScratchCenters->resize((size_t)inNumber);
+		centers = ioScratchCenters->data();
+	}
+	else
+	{
+		centers = new Vec3 [inNumber];
+	}
 	JPH_ASSERT(IsAligned(centers, JPH_VECTOR_ALIGNMENT));
 	Vec3 *c = centers;
 	for (const NodeID *n = ioNodeIDs, *n_end = ioNodeIDs + inNumber; n < n_end; ++n, ++c)
@@ -651,8 +661,9 @@ QuadTree::NodeID QuadTree::BuildTree(const BodyVector &inBodies, TrackingVector 
 		}
 	}
 
-	// Delete temporary data
-	delete [] centers;
+	// Delete temporary data (only when not backed by persistent scratch buffer)
+	if (ioScratchCenters == nullptr)
+		delete [] centers;
 
 	// Store bounding box of root
 	outBounds.mMin = stack[0].mNodeBoundsMin;
