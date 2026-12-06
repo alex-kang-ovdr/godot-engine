@@ -99,6 +99,7 @@ public:
 		atomic<uint32>		mMegaIslandBoundsReadIdx { 0 };							///< Stage 11C: Cooperative parallel chunk cursor for mega-island bounds update in JobSolvePositionConstraints
 		atomic<uint32>		mMegaIslandChunksDone { 0 };							///< PlayForge v7-10: Completed parallel mega-island bounds chunks (acq_rel barrier for sleep reduction)
 		atomic<uint32>		mMegaIslandCanSleepCount { 0 };							///< PlayForge v7-10: Parallel mega-island count of bodies returning ECanSleep::CanSleep
+		bool				mFusedPosBoundsInIntegrate = false;						///< PlayForge v7-28: Pure-contact non-CCD !allow_sleep step fused bounds+force reset into JobIntegrateVelocity
 
 		/// Contains the information needed to cast a body through the scene to do continuous collision detection
 		struct CCDBody
