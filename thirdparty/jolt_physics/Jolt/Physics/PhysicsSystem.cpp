@@ -1701,17 +1701,22 @@ void PhysicsSystem::ProcessBodyPairBatch(ContactAllocator &ioContactAllocator, c
 
 	// PlayForge v7-19: 3-stage software-pipelined batch narrow-phase (inCount <= 32).
 	// Overlaps BodyA/B + hash bucket + BPKeyValue + MKeyValue DRAM/L3 misses across all pairs in the batch!
+	const Body *bodies_a[32];
+	const Body *bodies_b[32];
 	BodyPair canon_keys[32];
 	uint64 hashes[32];
 	uint32 bucket_offs[32];
 	PreFindPair pre_finds[32];
 
-	// Stage 1: Canonicalize + hash + prefetch BodyA/B headers and hash bucket heads
+	// Stage 1: Canonicalize + hash + prefetch BodyA/B core lines (+0,+64) and hash bucket heads
+	// PlayForge v7-27: Defer MotionProperties (+128) prefetch to Stage 3 only when mf_ptr != nullptr (skips 76k wasted prefetches on separated pairs!)
 	for (uint32 k = 0u; k < inCount; ++k)
 	{
 		const BodyPair &p = inPairs[k];
 		const Body *ba = &mBodyManager.GetBody(p.mBodyA);
 		const Body *bb = &mBodyManager.GetBody(p.mBodyB);
+		bodies_a[k] = ba;
+		bodies_b[k] = bb;
 		PlayForgePrefetch(ba);
 		PlayForgePrefetch(reinterpret_cast<const char *>(ba) + 64);
 		PlayForgePrefetch(bb);
@@ -1733,7 +1738,7 @@ void PhysicsSystem::ProcessBodyPairBatch(ContactAllocator &ioContactAllocator, c
 			PlayForgePrefetch(mContactManager.GetBodyPairNodePtr(off));
 	}
 
-	// Stage 3: Resolve BPKeyValue pointers (now L1/L2 hot) and prefetch CachedManifold lines in parallel
+	// Stage 3: Resolve BPKeyValue pointers (now L1/L2 hot) and prefetch CachedManifold + MotionProperties lines in parallel
 	for (uint32 k = 0u; k < inCount; ++k)
 	{
 		const void *mf_ptr = nullptr;
@@ -1746,6 +1751,8 @@ void PhysicsSystem::ProcessBodyPairBatch(ContactAllocator &ioContactAllocator, c
 			PlayForgePrefetch(mf_ptr);
 			PlayForgePrefetch(reinterpret_cast<const char *>(mf_ptr) + 64);
 			PlayForgePrefetch(reinterpret_cast<const char *>(mf_ptr) + 128);
+			PlayForgePrefetch(reinterpret_cast<const char *>(bodies_a[k]) + 128);
+			PlayForgePrefetch(reinterpret_cast<const char *>(bodies_b[k]) + 128);
 		}
 	}
 
@@ -1822,6 +1829,7 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 	bool pair_handled = false, constraint_created = false;
 	bool skip_cache_probe = false;
 	bool skip_miss_sep_write = false;
+	bool has_box_dv_sq = false;
 	float box_dv_sq = 0.0f;
 	const int pf_s10 = g_playforge_stage10_flags.load(std::memory_order_relaxed);
 	const int pf_s11 = g_playforge_stage11_flags.load(std::memory_order_relaxed);
@@ -1830,7 +1838,10 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 		// PlayForge v7-2: Read cached shape subtype directly from Body padding (zero cold Shape dereferences on Box/Sphere/Capsule cache hits!)
 		const EShapeSubType raw_st1 = body1->GetCachedShapeSubType();
 		const EShapeSubType raw_st2 = body2->GetCachedShapeSubType();
-		if ((g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0
+		// PlayForge v7-27: When inPreFind != nullptr, the hash lookup is already resolved & L1-hot, so skip the 2x MotionProperties
+		// velocity reads (eliminates ~208k cold MotionProperties reads/frame on #90; cache miss still populates cache_ctx delta for reuse!).
+		if (inPreFind == nullptr
+			&& (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 16) != 0
 			&& raw_st1 == EShapeSubType::Box
 			&& raw_st2 == EShapeSubType::Box)
 		{
@@ -1842,6 +1853,7 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 			const Vec3 v2 = mp2 != nullptr ? mp2->GetLinearVelocity() : Vec3::sZero();
 			const Vec3 dv = v1 - v2;
 			box_dv_sq = dv.LengthSq();
+			has_box_dv_sq = true;
 			if ((pf_s10 & 2) != 0)
 			{
 				if (box_dv_sq > 4.0f)
@@ -2113,10 +2125,23 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 						rel_t_ptr,
 						rel_q_ptr,
 						rel_valid_ptr);
-					if (!box_hit && (pf_s10 & 2) != 0 && !skip_cache_probe && sep_margin > 0.005f
-						&& (cache_ctx.mLiveEntry != nullptr || box_dv_sq <= 0.25f))
+					if (!box_hit && (pf_s10 & 2) != 0 && !skip_cache_probe && sep_margin > 0.005f)
 					{
-						if (ensure_body_pair())
+						bool allow_sep_write = (cache_ctx.mLiveEntry != nullptr);
+						if (!allow_sep_write)
+						{
+							if (!has_box_dv_sq)
+							{
+								const MotionProperties *mp1 = body1->GetMotionPropertiesUnchecked();
+								const MotionProperties *mp2 = body2->GetMotionPropertiesUnchecked();
+								const Vec3 v1 = mp1 != nullptr ? mp1->GetLinearVelocity() : Vec3::sZero();
+								const Vec3 v2 = mp2 != nullptr ? mp2->GetLinearVelocity() : Vec3::sZero();
+								box_dv_sq = (v1 - v2).LengthSq();
+								has_box_dv_sq = true;
+							}
+							allow_sep_write = (box_dv_sq <= 0.25f);
+						}
+						if (allow_sep_write && ensure_body_pair())
 							mContactManager.SetBodyPairSepMargin(body_pair_handle, sep_margin);
 					}
 				}
@@ -2902,8 +2927,8 @@ void PhysicsSystem::JobFinalizeIslands(PhysicsUpdateContext *ioContext, const Ph
 			mLargeIslandSplitter.ArmCoopPrep(0, mIslandBuilder, mPhysicsSettings, mContactManager.HasMeshContact());
 	}
 
-	// Stage 6E/6F/8A: Prepare compact sequential solver buffers & L1-resident SolverBodyVel table
-	mContactManager.PrepareSolverBuffer(mBodyManager, inStep->mNumActiveConstraints.load(memory_order_relaxed) == 0);
+	// Stage 6E/6F/8A / v7-26: Prepare compact sequential solver buffers (defers 512+ body gather to 16T cooperative Phase 0)
+	mContactManager.PrepareSolverBuffer(mBodyManager, inStep->mNumActiveConstraints.load(memory_order_relaxed) == 0, uint(max(1, ioContext->GetMaxConcurrency())));
 
 	if (pf_prof) {
 		g_playforge_last_step_profile.t_fin_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -2962,6 +2987,8 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 	const bool use_batch_island_claim = (stage9_flags & 4) != 0;
 	const uint32 num_total_islands = mIslandBuilder.GetNumIslands();
 	const uint max_concurrency = uint(max(1, ioContext->GetMaxConcurrency()));
+	// PlayForge v7-26: Cooperative parallel SolverBodyVel table population before RunCoopPrep & WarmStart
+	mContactManager.RunCoopPrepareSolverBuffer(mBodyManager);
 	const bool coop_prepped_island0 = mLargeIslandSplitter.IsIsland0CoopPrepped();
 	if (coop_prepped_island0)
 		mLargeIslandSplitter.RunCoopPrep(mIslandBuilder, mBodyManager, mContactManager, active_constraints, mPhysicsSettings);

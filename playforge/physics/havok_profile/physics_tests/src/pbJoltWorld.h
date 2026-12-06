@@ -162,6 +162,10 @@ private:
 	uint32_t mNextGroupId;
 	mutable bool mBroadPhaseDirty;
 	bool mShowContacts;
+	uint32_t mBaseSolverVelSteps = 10u;
+	uint32_t mBaseSolverPosSteps = 2u;
+	uint32_t mLastSolverVelSteps = 10u;
+	uint32_t mLastSolverPosSteps = 2u;
 
 	std::unique_ptr<JPH::TempAllocator> mTempAllocator;
 	std::unique_ptr<JPH::JobSystem> mJobSystem;

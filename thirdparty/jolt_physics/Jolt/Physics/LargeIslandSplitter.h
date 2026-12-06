@@ -198,6 +198,12 @@ private:
 		uint32				mActIdx1;
 		uint32				mActIdx2;
 	};
+	// PlayForge v7-27: Dense 8B edge pair for Phase 4 single-threaded coloring (3x less L2/L3 bandwidth than 24B PrepEdgeEntry)
+	struct PrepEdgePair
+	{
+		uint32				mActIdx1;
+		uint32				mActIdx2;
+	};
 	static constexpr uint	cPrepMaxSlices = 64;
 	static constexpr uint	cCoopPrepMinContacts = 2048;
 
@@ -231,6 +237,8 @@ private:
 	int64_t					mCoopStartNs = 0;
 	Array<PrepEdgeEntry>	mPrepEntries;
 	Array<PrepEdgeEntry>	mPrepDst;
+	Array<PrepEdgePair>		mPrepEdges8;
+	Array<uint8>			mPrepSplitIdx8;
 	uint32					mPrepSliceHist[cPrepMaxSlices][256] = {};
 	uint32					mPrepSliceOffsets[cPrepMaxSlices][256] = {};
 	uint32					mPrepBucketOffsets[256] = {};

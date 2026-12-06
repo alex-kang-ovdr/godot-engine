@@ -22,6 +22,7 @@ struct PlayForgeSimdBatchDesc
 	uint32 genBatchEnd;
 	uint32 remBegin;
 	uint32 remEnd;
+	uint32 batchCount;
 };
 
 // 8-wide SoA contact point for isotropic body pairs (invI = scalar * I):
@@ -1562,6 +1563,7 @@ struct PlayForgeSimdBatchDesc
 	uint32 genBatchEnd;
 	uint32 remBegin;
 	uint32 remEnd;
+	uint32 batchCount;
 };
 
 // 4-wide SoA contact point for isotropic body pairs (invI = scalar * I):

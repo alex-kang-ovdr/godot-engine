@@ -609,7 +609,7 @@ void BroadPhaseQuadTree::FindCollidingPairs(BodyID *ioActiveBodies, int inNumAct
 				if (uint32(l) == mFastActiveBpLayer)
 				{
 					if (mFastSelfCollides)
-						tree.FindCollidingPairsAllActiveDynamic(bodies, ioActiveBodies, inNumActiveBodies, inSpeculativeContactDistance, ioPairCollector);
+						tree.FindCollidingPairsAllActiveDynamic(bodies, ioActiveBodies, inNumActiveBodies, inSpeculativeContactDistance, ioPairCollector, mFastAllNoGroupFilter);
 				}
 				else
 				{
@@ -644,7 +644,7 @@ void BroadPhaseQuadTree::FindCollidingPairs(BodyID *ioActiveBodies, int inNumAct
 				if (uint32(l) == mFastActiveBpLayer && object_layer == mFastSingleObjLayer)
 				{
 					if (mFastSelfCollides)
-						tree.FindCollidingPairsAllActiveDynamic(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector);
+						tree.FindCollidingPairsAllActiveDynamic(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector, mFastAllNoGroupFilter);
 				}
 				else
 				{
@@ -664,6 +664,7 @@ bool BroadPhaseQuadTree::PrepareActiveSap(const BodyID *inActiveBodies, uint32 i
 	mFastActiveBpLayer = 0xFFFFFFFFu;
 	mFastSingleObjLayer = 0;
 	mFastSelfCollides = true;
+	mFastAllNoGroupFilter = false;
 
 	if (inNumActiveBodies < 64u || mNumLayers > 8u)
 		return false;
@@ -680,6 +681,7 @@ bool BroadPhaseQuadTree::PrepareActiveSap(const BodyID *inActiveBodies, uint32 i
 	if (mLayers[bpl0].GetNumBodies() != inNumActiveBodies)
 		return false;
 
+	bool all_no_group_filter = true;
 	for (uint32 i = 0; i < inNumActiveBodies; ++i)
 	{
 		if (i + 8u < inNumActiveBodies)
@@ -695,11 +697,14 @@ bool BroadPhaseQuadTree::PrepareActiveSap(const BodyID *inActiveBodies, uint32 i
 		const Body *body = bodies[bidx];
 		if (!body->IsDynamic() || body->IsSoftBody())
 			return false;
+		if (body->GetCollisionGroup().GetGroupFilter() != nullptr)
+			all_no_group_filter = false;
 	}
 
 	mFastActiveBpLayer = uint32(bpl0);
 	mFastSingleObjLayer = ol0;
 	mFastSelfCollides = inObjectLayerPairFilter.ShouldCollide(ol0, ol0);
+	mFastAllNoGroupFilter = all_no_group_filter;
 	// Return false so JobFindCollisions still uses normal QuadTree::FindCollidingPairs (which now dispatches to FindCollidingPairsAllActiveDynamic!)
 	return false;
 }
