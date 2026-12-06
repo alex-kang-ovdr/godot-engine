@@ -89,6 +89,7 @@ class JoltSpace3D {
 	int32_t active_sensor_count = 0;
 	int32_t surface_velocity_body_count = 0;
 	int32_t custom_pre_step_env_count = 0;
+	int32_t sleepable_dynamic_body_count = 0;
 	int32_t soft_body_count = 0;
 
 	uint16_t default_area_changed_count = 0;
@@ -103,6 +104,7 @@ class JoltSpace3D {
 	bool manual_step = false;
 	bool contact_listener_attached = true;
 	bool native_gravity_active = false;
+	bool last_allow_sleeping = true;
 
 	void _pre_step(float p_step);
 	void _post_step(float p_step);
@@ -138,6 +140,8 @@ public:
 	void set_param(PhysicsServer3D::SpaceParameter p_param, double p_value);
 
 	JPH::PhysicsSystem &get_physics_system() const { return *physics_system; }
+
+	JPH::JobSystem *get_job_system() const { return job_system; }
 
 	JPH::TempAllocator &get_temp_allocator() const { return *temp_allocator; }
 
@@ -186,6 +190,7 @@ public:
 	void adjust_contact_reporter_count(int32_t p_delta) { contact_reporter_count += p_delta; }
 	void adjust_surface_velocity_body_count(int32_t p_delta) { surface_velocity_body_count += p_delta; }
 	void adjust_custom_pre_step_env_count(int32_t p_delta) { custom_pre_step_env_count += p_delta; }
+	void adjust_sleepable_dynamic_body_count(int32_t p_delta) { sleepable_dynamic_body_count += p_delta; }
 
 	void enqueue_shapes_changed(SelfList<JoltShapedObject3D> *p_object);
 	void dequeue_shapes_changed(SelfList<JoltShapedObject3D> *p_object);

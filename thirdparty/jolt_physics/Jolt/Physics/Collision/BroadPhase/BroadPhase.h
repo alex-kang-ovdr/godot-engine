@@ -96,6 +96,10 @@ public:
 	virtual bool		PrepareActiveSap([[maybe_unused]] const BodyID *inActiveBodies, [[maybe_unused]] uint32 inNumActiveBodies, [[maybe_unused]] const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, [[maybe_unused]] const ObjectLayerPairFilter &inObjectLayerPairFilter) { return false; }
 	virtual void		FindCollidingPairsSapRange([[maybe_unused]] uint32 inBeginIdx, [[maybe_unused]] uint32 inEndIdx, [[maybe_unused]] float inSpeculativeContactDistance, [[maybe_unused]] const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, [[maybe_unused]] const ObjectLayerPairFilter &inObjectLayerPairFilter, [[maybe_unused]] BodyPairCollector &ioPairCollector) const { }
 
+	/// PlayForge v7-30: Structure/non-dynamic mutation epoch & moving-only incremental query mode for pose-static pair replay
+	virtual uint64		GetStructureEpoch() const { return 0u; }
+	virtual void		SetIncrementalMovingMode([[maybe_unused]] bool inIncremental) { }
+
 	/// Same as BroadPhaseQuery::CastAABox but can be implemented in a way to take no broad phase locks.
 	virtual void		CastAABoxNoLock(const AABoxCast &inBox, CastShapeBodyCollector &ioCollector, const BroadPhaseLayerFilter &inBroadPhaseLayerFilter, const ObjectLayerFilter &inObjectLayerFilter) const = 0;
 

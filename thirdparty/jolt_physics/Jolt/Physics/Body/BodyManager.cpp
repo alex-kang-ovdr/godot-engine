@@ -448,6 +448,7 @@ void BodyManager::RemoveBodies(const BodyID *inBodyIDs, int inNumber, Body **out
 	// Update cached number of bodies
 	JPH_ASSERT(mNumBodies >= (uint)inNumber);
 	mNumBodies -= inNumber;
+	mDestroyedBodiesSinceSync += uint32(inNumber);
 
 	for (const BodyID *b = inBodyIDs, *b_end = inBodyIDs + inNumber; b < b_end; b++)
 	{
@@ -463,6 +464,28 @@ void BodyManager::RemoveBodies(const BodyID *inBodyIDs, int inNumber, Body **out
 			*outBodies = body;
 			++outBodies;
 		}
+	}
+
+	if (mNumBodies == 0u)
+	{
+		mReachedEmptySinceSync = true;
+		mAscendingSinceEmpty = true;
+		const size_t n = mBodies.size();
+		if (n > 0)
+		{
+			for (size_t i = 0; i + 1 < n; ++i)
+				mBodies[i] = reinterpret_cast<Body *>((uintptr_t(i + 1) << cFreedBodyIndexShift) | cIsFreedBody);
+			mBodies[n - 1] = reinterpret_cast<Body *>(cBodyIDFreeListEnd);
+			mBodyIDFreeListStart = (uintptr_t(0) << cFreedBodyIndexShift) | cIsFreedBody;
+		}
+		else
+		{
+			mBodyIDFreeListStart = cBodyIDFreeListEnd;
+		}
+	}
+	else
+	{
+		mAscendingSinceEmpty = false;
 	}
 
 #if defined(JPH_DEBUG) && defined(JPH_ENABLE_ASSERTS)
@@ -481,6 +504,7 @@ void BodyManager::DestroyBodies(const BodyID *inBodyIDs, int inNumber)
 	// Update cached number of bodies
 	JPH_ASSERT(mNumBodies >= (uint)inNumber);
 	mNumBodies -= inNumber;
+	mDestroyedBodiesSinceSync += uint32(inNumber);
 
 	for (const BodyID *b = inBodyIDs, *b_end = inBodyIDs + inNumber; b < b_end; b++)
 	{
@@ -489,6 +513,28 @@ void BodyManager::DestroyBodies(const BodyID *inBodyIDs, int inNumber)
 
 		// Free the body
 		sDeleteBody(body);
+	}
+
+	if (mNumBodies == 0u)
+	{
+		mReachedEmptySinceSync = true;
+		mAscendingSinceEmpty = true;
+		const size_t n = mBodies.size();
+		if (n > 0)
+		{
+			for (size_t i = 0; i + 1 < n; ++i)
+				mBodies[i] = reinterpret_cast<Body *>((uintptr_t(i + 1) << cFreedBodyIndexShift) | cIsFreedBody);
+			mBodies[n - 1] = reinterpret_cast<Body *>(cBodyIDFreeListEnd);
+			mBodyIDFreeListStart = (uintptr_t(0) << cFreedBodyIndexShift) | cIsFreedBody;
+		}
+		else
+		{
+			mBodyIDFreeListStart = cBodyIDFreeListEnd;
+		}
+	}
+	else
+	{
+		mAscendingSinceEmpty = false;
 	}
 
 #if defined(JPH_DEBUG) && defined(JPH_ENABLE_ASSERTS)

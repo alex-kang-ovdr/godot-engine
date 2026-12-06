@@ -424,6 +424,7 @@ void JoltBody3D::_sync_space_fast_path_flags(bool p_leaving_space) {
 		tracked_contact_reporter = false;
 		tracked_surface_velocity = false;
 		tracked_custom_pre_step_env = false;
+		tracked_sleepable_dynamic = false;
 		return;
 	}
 
@@ -436,6 +437,7 @@ void JoltBody3D::_sync_space_fast_path_flags(bool p_leaving_space) {
 			|| angular_damp != 0.0f
 			|| linear_damp_mode == PhysicsServer3D::BODY_DAMP_MODE_REPLACE
 			|| angular_damp_mode == PhysicsServer3D::BODY_DAMP_MODE_REPLACE);
+	const bool want_sleepable_dynamic = active_in_space && is_rigid() && is_sleep_actually_allowed();
 	const bool want_special_pre_step = active_in_space && !is_static() && (is_kinematic()
 			|| constant_force != Vector3()
 			|| constant_torque != Vector3()
@@ -453,6 +455,10 @@ void JoltBody3D::_sync_space_fast_path_flags(bool p_leaving_space) {
 	if (want_custom_pre_step_env != tracked_custom_pre_step_env) {
 		space->adjust_custom_pre_step_env_count(want_custom_pre_step_env ? 1 : -1);
 		tracked_custom_pre_step_env = want_custom_pre_step_env;
+	}
+	if (want_sleepable_dynamic != tracked_sleepable_dynamic) {
+		space->adjust_sleepable_dynamic_body_count(want_sleepable_dynamic ? 1 : -1);
+		tracked_sleepable_dynamic = want_sleepable_dynamic;
 	}
 	if (want_special_pre_step) {
 		space->enqueue_special_pre_step(&special_pre_step_element);
@@ -549,6 +555,7 @@ void JoltBody3D::_contact_reporting_changed() {
 
 void JoltBody3D::_sleep_allowed_changed() {
 	_update_sleep_allowed();
+	_sync_space_fast_path_flags();
 	wake_up();
 }
 

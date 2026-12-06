@@ -43,6 +43,8 @@ public:
 	virtual void			FindCollidingPairs(BodyID *ioActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, const ObjectLayerPairFilter &inObjectLayerPairFilter, BodyPairCollector &ioPairCollector) const override;
 	virtual bool			PrepareActiveSap(const BodyID *inActiveBodies, uint32 inNumActiveBodies, const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, const ObjectLayerPairFilter &inObjectLayerPairFilter) override;
 	virtual void			FindCollidingPairsSapRange(uint32 inBeginIdx, uint32 inEndIdx, float inSpeculativeContactDistance, const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, const ObjectLayerPairFilter &inObjectLayerPairFilter, BodyPairCollector &ioPairCollector) const override;
+	virtual uint64			GetStructureEpoch() const override					{ return mStructureEpoch.load(memory_order_relaxed); }
+	virtual void			SetIncrementalMovingMode(bool inIncremental) override { mIncrementalMovingOnly = inIncremental; }
 	virtual AABox			GetBounds() const override;
 #ifdef JPH_TRACK_BROADPHASE_STATS
 	virtual void			ReportStats() override;
@@ -106,11 +108,18 @@ private:
 	/// This is the next tree to update in UpdatePrepare()
 	uint32					mNextLayerToUpdate = 0;
 
-	/// Stage 9B-1 / PlayForge v7-25: Cached fast-path metadata when all active bodies fill one all-dynamic single-layer QuadTree
+	/// Stage 9B-1 / PlayForge v7-25 / v7-30: Cached fast-path metadata + incremental pose-static epoch
 	uint32					mFastActiveBpLayer = 0xFFFFFFFFu;
 	ObjectLayer				mFastSingleObjLayer = 0;
 	bool					mFastSelfCollides = true;
 	bool					mFastAllNoGroupFilter = false;
+	bool					mFastAllSingleLayer = false;
+	bool					mIncrementalMovingOnly = false;
+	atomic<uint64>			mStructureEpoch { 1 };
+	uint64					mCachedSapEpoch = 0;
+	uint32					mCachedSapNumActive = 0;
+	uint32					mCachedSapGroupEpoch = 0;
+	const ObjectLayerPairFilter *mCachedSapFilter = nullptr;
 };
 
 JPH_NAMESPACE_END

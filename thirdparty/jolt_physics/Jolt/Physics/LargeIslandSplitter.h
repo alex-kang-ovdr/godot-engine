@@ -96,7 +96,7 @@ public:
 		}
 
 		/// Fetch the next batch to process
-		EStatus				FetchNextBatch(uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit = nullptr);
+		EStatus				FetchNextBatch(uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit = nullptr, uint32 *outSolveStamp = nullptr);
 
 		/// Mark a batch as processed
 		void				MarkBatchProcessed(uint inNumProcessed, bool &outLastIteration, bool &outFinalBatch);
@@ -158,7 +158,7 @@ public:
 	bool					SplitIsland(uint32 inIslandIndex, const IslandBuilder &inIslandBuilder, const BodyManager &inBodyManager, const ContactConstraintManager &inContactManager, Constraint **inActiveConstraints, CalculateSolverSteps &ioStepsCalculator, uint *outSplitIslandIndex = nullptr);
 
 	/// Fetch the next batch to process, returns a handle in outSplitIslandIndex that must be provided to MarkBatchProcessed when complete
-	EStatus					FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit = nullptr, uint inPreferredStartSplit = 0);
+	EStatus					FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit = nullptr, uint inPreferredStartSplit = 0, uint32 *outSolveStamp = nullptr);
 
 	/// Mark a batch as processed
 	void					MarkBatchProcessed(uint inSplitIslandIndex, const uint32 *inConstraintsBegin, const uint32 *inConstraintsEnd, const uint32 *inContactsBegin, const uint32 *inContactsEnd, bool &outLastIteration, bool &outFinalBatch);
@@ -205,10 +205,12 @@ private:
 		uint32				mActIdx2;
 	};
 	static constexpr uint	cPrepMaxSlices = 64;
+	static constexpr uint	cPrepNumBuckets = 64;								///< PlayForge v7-30: 64-bucket L1-DTLB-resident radix scatter (fits 64-entry L1 DTLB!)
 	static constexpr uint	cCoopPrepMinContacts = 2048;
 
 	static constexpr uint	cSplitCombineTreshold = 32;							///< If the number of constraints + contacts in a split is lower than this, we will merge this split into the 'non-parallel split'
 	static constexpr uint	cBatchSize = 64;									///< Number of items to process in a constraint batch (reduced atomic contention on mega-islands)
+	static constexpr uint	cMultiIslandL1MaxSize = 1536;						///< PlayForge v7-29: Max island size kept unsplit for L1-hot AVX2 when >= max(4, T/2) sibling large islands exist
 
 	uint32					mNumActiveBodies = 0;								///< Cached number of active bodies
 
@@ -223,6 +225,7 @@ private:
 	Splits *				mSplitIslands = nullptr;							///< List of islands that required splitting
 	atomic<uint>			mNextSplitIsland = 0;								///< Next split island to pick from mSplitIslands
 	uint					mMaxConcurrency = 1;								///< Stage 9A-2: Active worker concurrency for adaptive per-split batch sizing
+	uint					mEffectiveSplitThreshold = cLargeIslandTreshold;	///< PlayForge v7-29: Dynamic split threshold raised to cMultiIslandL1MaxSize on multi-island workloads
 
 	// PlayForge v7-19: Cooperative mega-island Sort+Split state (allocated once, reused across steps)
 	bool					mCoopPrepArmed = false;
@@ -239,10 +242,11 @@ private:
 	Array<PrepEdgeEntry>	mPrepDst;
 	Array<PrepEdgePair>		mPrepEdges8;
 	Array<uint8>			mPrepSplitIdx8;
-	uint32					mPrepSliceHist[cPrepMaxSlices][256] = {};
-	uint32					mPrepSliceOffsets[cPrepMaxSlices][256] = {};
-	uint32					mPrepBucketOffsets[256] = {};
-	uint32					mPrepBucketCounts[256] = {};
+	Array<uint16>			mPrepSplitMasks16; // PlayForge v7-30: 42KB L1D-resident 16-bit split mask + sentinel slot for branchless Phase 4
+	uint32					mPrepSliceHist[cPrepMaxSlices][cPrepNumBuckets] = {};
+	uint32					mPrepSliceOffsets[cPrepMaxSlices][cPrepNumBuckets] = {};
+	uint32					mPrepBucketOffsets[cPrepNumBuckets] = {};
+	uint32					mPrepBucketCounts[cPrepNumBuckets] = {};
 	uint32					mPrepSliceVelOvr[cPrepMaxSlices] = {};
 	uint32					mPrepSlicePosOvr[cPrepMaxSlices] = {};
 	uint8					mPrepSliceApplyDefVel[cPrepMaxSlices] = {};

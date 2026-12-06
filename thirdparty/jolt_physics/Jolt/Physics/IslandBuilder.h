@@ -83,7 +83,7 @@ private:
 
 	// Helper functions to build various islands
 	void					BuildBodyIslands(const BodyID *inActiveBodies, uint32 inNumActiveBodies, TempAllocator *inTempAllocator);
-	void					BuildConstraintIslands(const uint32 *inConstraintToBody, uint32 inNumConstraints, uint32 *&outConstraints, uint32 *&outConstraintsEnd, TempAllocator *inTempAllocator) const;
+	void					BuildConstraintIslands(uint32 *ioConstraintToBody, uint32 inNumConstraints, uint32 *&outConstraints, uint32 *&outConstraintsEnd, TempAllocator *inTempAllocator) const;
 
 	/// Sorts the islands so that the islands with most constraints go first
 	void					SortIslands(TempAllocator *inTempAllocator);
@@ -127,6 +127,8 @@ private:
 	uint32					mMaxContacts = 0;								///< Maximum amount of contacts supported
 	uint32					mNumContacts = 0;								///< Size of the contacts list (see ContactConstraintManager::mNumConstraints)
 	uint32					mNumIslands = 0;								///< Final number of islands
+	uint32					mDominantIsland = 0;							///< PlayForge v7-30: Largest body island index for direct-register scatter fast path
+	uint32					mDominantIslandBodies = 0;						///< PlayForge v7-30: Body count in mDominantIsland
 
 #ifdef JPH_VALIDATE_ISLAND_BUILDER
 	/// Structure to keep track of all added links to validate that islands were generated correctly
