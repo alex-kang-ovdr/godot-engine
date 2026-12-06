@@ -433,7 +433,9 @@ public class MainActivity extends Activity {
                 d.frames = o.getInt("frames");
                 demos.add(d);
             }
-        } catch (Exception ignored) {
+            android.util.Log.i("PT_UI", "Loaded demo catalog: count=" + demos.size());
+        } catch (Exception e) {
+            android.util.Log.e("PT_UI", "loadDemoCatalog failed", e);
         }
     }
 
@@ -448,7 +450,7 @@ public class MainActivity extends Activity {
         if (curDemoIdx >= 0 && curDemoIdx < demos.size()) {
             DemoInfo d = demos.get(curDemoIdx);
             name = "#" + d.id + " " + d.name;
-            if (name.length() > 26) name = name.substring(0, 25) + "…";
+            if (name.length() > 23) name = name.substring(0, 22) + "…";
         }
         btnDemoPicker.setText(name + " ▾");
     }
@@ -460,7 +462,7 @@ public class MainActivity extends Activity {
             labels[i] = String.format(Locale.US, "#%02d [%s] %s", d.id, d.category, d.name);
         }
         new AlertDialog.Builder(this)
-            .setTitle("Select Demo (" + demos.size() + " tests)")
+            .setTitle("Select Demo (" + demos.size() + " tests · v2.92)")
             .setSingleChoiceItems(labels, curDemoIdx, (dlg, which) -> {
                 selectDemo(which);
                 dlg.dismiss();

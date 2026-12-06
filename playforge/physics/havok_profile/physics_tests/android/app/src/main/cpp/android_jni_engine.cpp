@@ -721,25 +721,130 @@ JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeRender
 JNIEXPORT jstring JNICALL Java_com_playforge_physicstests_NativeBridge_nativeGetDemoCatalogJson(JNIEnv* env, jclass)
 {
 	std::lock_guard<std::mutex> lock(gSimMutex);
+	// Instant zero-allocation 92-demo SSOT catalog (1:1 with pbBenchmarkRegistry.h; avoids 86x Bullet world creation on Android UI thread)
+	struct DemoCatalogMeta { const char* name; int frames; };
+	static const DemoCatalogMeta kCatalogMeta[] = {
+		{ "A falling box", 200 },
+		{ "Falling convex shapes on triangle mesh plane", 300 },
+		{ "Varying restitution", 400 },
+		{ "Varying friction on cubes", 400 },
+		{ "Varying friction on slabs", 400 },
+		{ "Varying friction on poles", 400 },
+		{ "Friction test", 250 },
+		{ "A tilted box moving along the tilted axis", 200 },
+		{ "Friction on varying slopes", 250 },
+		{ "Sliding box on inclined box", 600 },
+		{ "Sliding box on inclined plane", 600 },
+		{ "Box sliding on wedge on triangle mesh plane", 600 },
+		{ "Penetration recovery", 400 },
+		{ "Plunger Normal quality", 1000 },
+		{ "Plunger Critical quality-Continuous Physics", 1000 },
+		{ "A 30 links chain", 600 },
+		{ "A 30 links suspension bridge", 600 },
+		{ "A slider crank", 600 },
+		{ "A heavy box with mass 500 hanging on a lighter rope", 300 },
+		{ "A heavy box swinging by spherical constraints", 300 },
+		{ "1 pyramids of height 10", 400 },
+		{ "2 pyramids of height 10", 400 },
+		{ "3 pyramids of height 10", 400 },
+		{ "5 pyramids of height 10", 400 },
+		{ "10 pyramids of height 10", 400 },
+		{ "1 pyramids of height 20", 400 },
+		{ "2 pyramids of height 20", 400 },
+		{ "3 pyramids of height 20", 400 },
+		{ "5 pyramids of height 20", 400 },
+		{ "10 pyramids of height 20", 400 },
+		{ "1 pyramids of height 30", 400 },
+		{ "2 pyramids of height 30", 400 },
+		{ "3 pyramids of height 30", 400 },
+		{ "5 pyramids of height 30", 400 },
+		{ "10 pyramids of height 30", 400 },
+		{ "5 pyramids of height 5", 400 },
+		{ "10 pyramids of height 5", 400 },
+		{ "20 pyramids of height 5", 400 },
+		{ "30 pyramids of height 5", 400 },
+		{ "50 pyramids of height 5", 400 },
+		{ "3200 falling boxes", 600 },
+		{ "3200 falling boxes into a basket", 600 },
+		{ "1024 toothpicks into a basket Normal quality", 500 },
+		{ "1024 toothpicks into a basket Critical quality-Continuous physics", 500 },
+		{ "1024 falling convex shapes into a basket", 500 },
+		{ "1024 falling capsules in a basket", 500 },
+		{ "1024 falling convex meshes", 500 },
+		{ "1024 random falling convex meshes", 500 },
+		{ "Convex shapes falling Randomly on mesh", 500 },
+		{ "Convex shapes falling on mesh with heavy boxes falling on them Normal quality", 500 },
+		{ "Convex shapes falling on mesh with heavy boxes falling on them Critical quality-Continuous physics", 500 },
+		{ "Convex shapes falling on irregular mesh", 500 },
+		{ "Convex shapes falling regularly on mesh", 500 },
+		{ "100 revolute joint chains of length 5", 400 },
+		{ "400 revolute joint chains of length 5", 400 },
+		{ "400 revolute joint chains of length 10", 400 },
+		{ "100 spherical joint chains of length 5", 400 },
+		{ "400 spherical joint chains of length 5", 400 },
+		{ "400 spherical joint chains of length 10", 400 },
+		{ "Compound asteroids in space near a planet", 600 },
+		{ "Convex object falling of bumpy plane Welding quality", 500 },
+		{ "Convex object falling of bumpy plane Debris quality", 500 },
+		{ "Convex objects falling in the aabb of other objects without collision", 200 },
+		{ "Convex shapes dropped in triangle soup", 500 },
+		{ "Convex shapes dropped in triangle soup (continuous)", 500 },
+		{ "Particle Test", 1000 },
+		{ "Simple compound shape falling", 200 },
+		{ "1024 simple compound shapes falling into a basket", 400 },
+		{ "1024 complicated compound shapes falling into a basket", 400 },
+		{ "200 rays on some shapes", 800 },
+		{ "1000 rays moving over a mesh", 800 },
+		{ "1000 rays shooting across a mesh", 800 },
+		{ "1000 rays shooting across a mesh and some cylinders", 800 },
+		{ "1000 rays moving over a matrix of boxes", 800 },
+		{ "1000 rays shooting into a matrix of boxes", 800 },
+		{ "TeamProfileCollideTest", 1800 },
+		{ "TeamProfileOverlapTest", 1200 },
+		{ "Havok Ragdoll Crowd (200 Ragdolls, 2200 Bodies)", 600 },
+		{ "Havok Fast Car Hitting Ragdolls & Stairs (CCD/Mass-Ratio)", 600 },
+		{ "Havok Raycast Vehicle Fleet (64 Cars on 3200-Tri Mesh)", 600 },
+		{ "Havok Articulated 10-Wheel Trucks (16 Tractor-Trailers)", 600 },
+		{ "Havok Character Crowd (1024 Capsule RBs on 4802-Tri Terrain)", 600 },
+		{ "Havok Character Stairs, Slopes & Pushed Stress (48 RBs)", 600 },
+		{ "Havok Breakable Anchored Walls (3-Wall Connectivity BFS, 720 Bricks)", 600 },
+		{ "Havok Structural Building Collapse (8-Floor Connectivity Tower, 608 Parts)", 600 },
+		{ "Havok Breakable Arch Bridge & Voronoi Shatter Pillars (256 Convex Shards)", 600 },
+		{ "ISMProfile Size 24 Voxel Drop (629 Boxes)", 480 },
+		{ "ISMProfile Size 24 Voxel Blast (629 Boxes, t=1.5s)", 480 },
+		{ "ISMProfile Size 64 Voxel Drop (4,149 Boxes)", 480 },
+		{ "ISMProfile Size 64 Voxel Blast (4,149 Boxes, t=1.5s)", 480 },
+		{ "ISMProfile Size 144 Voxel Drop (21,319 Boxes)", 480 },
+		{ "ISMProfile Size 144 Voxel Blast (21,319 Boxes, t=1.5s)", 480 },
+	};
+	static constexpr int kCatalogMetaCount = static_cast<int>(sizeof(kCatalogMeta) / sizeof(kCatalogMeta[0]));
+	static_assert(kCatalogMetaCount == 92, "kCatalogMeta must stay in 1:1 SSOT sync with pbBenchmarkRegistry.h");
+
 	std::ostringstream oss;
 	oss << "[";
 	for (int i = 0; i < kMaxEntries; ++i)
 	{
 		if (i > 0) oss << ",";
-		srand(0);
-		pbWorld* tmpW = new pbBullet276World(1);
-		pbBenchmark* tmpB = gBenchmarkEntries[i].mCreateFn(tmpW, false);
-		std::string name = tmpB ? tmpB->getName() : ("Demo " + std::to_string(i));
-		int frames = tmpB ? tmpB->getFrameCount() : 300;
-		delete tmpB;
-		delete tmpW;
+		std::string name;
+		int frames = 300;
+		if (i < kCatalogMetaCount)
+		{
+			name = kCatalogMeta[i].name;
+			frames = kCatalogMeta[i].frames;
+		}
+		else
+		{
+			name = "Demo " + std::to_string(i);
+		}
 		oss << "{\"id\":" << i
 			<< ",\"category\":\"" << jsonEscape(gBenchmarkEntries[i].mCategory) << "\""
 			<< ",\"name\":\"" << jsonEscape(name.c_str()) << "\""
 			<< ",\"frames\":" << frames << "}";
 	}
 	oss << "]";
-	return env->NewStringUTF(oss.str().c_str());
+	const std::string json = oss.str();
+	LOGI("Demo catalog JSON ready: %d demos (%zu bytes)", kMaxEntries, json.size());
+	return env->NewStringUTF(json.c_str());
 }
 
 JNIEXPORT void JNICALL Java_com_playforge_physicstests_NativeBridge_nativeSetDemo(JNIEnv*, jclass, jint demoIdx)

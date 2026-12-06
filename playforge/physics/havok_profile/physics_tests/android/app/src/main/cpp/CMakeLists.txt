@@ -22,7 +22,7 @@ endif()
 set(HAVOK_SDK_ROOT "D:/SDK/hk2025_1_1_r1" CACHE PATH "Havok 2025.1.1 SDK root")
 
 # Common flags
-set(COMMON_CXX_FLAGS -O3 -ffast-math -DNDEBUG -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -Wno-deprecated-declarations -Wno-unused-parameter)
+set(COMMON_CXX_FLAGS -O3 -fno-math-errno -fno-trapping-math -ffp-contract=fast -DNDEBUG -fPIC -fvisibility=hidden -ffunction-sections -fdata-sections -Wno-deprecated-declarations -Wno-unused-parameter)
 set(ARM64_FORGE_CXX_FLAGS "")
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     # PlayForge P0-2: Runtime ARMv8.1+ LSE single-instruction atomics with 100% ARMv8.0 fallback compatibility
@@ -150,7 +150,7 @@ target_compile_options(bullet276 PRIVATE -O2 -DNDEBUG -fPIC -fvisibility=hidden 
 target_include_directories(bullet276 PUBLIC "${PT_BULLET_SRC}")
 
 # ---------------------------------------------------------------------------
-# 5. libphysicstests_android.so (Main JNI + 77 Demos + Bullet 2.76 + GLES3)
+# 5. libphysicstests_android.so (Main JNI + 92 Demos + Bullet 2.76 + GLES3)
 # ---------------------------------------------------------------------------
 add_library(physicstests_android SHARED
     "${CMAKE_CURRENT_LIST_DIR}/android_jni_engine.cpp"
