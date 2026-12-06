@@ -72,7 +72,7 @@ $alignedApk= Join-Path $stageDir "aligned.apk"
 $finalApk  = Join-Path $outDir "PhysicsTests_Android.apk"
 Remove-Item -Force $baseApk, $alignedApk, $finalApk -ErrorAction SilentlyContinue
 
-& "$btDir\aapt2.exe" link -o $baseApk --manifest $manifest -I $androidJar --min-sdk-version 26 --target-sdk-version 35 --version-code 1 --version-name "1.0"
+& "$btDir\aapt2.exe" link -o $baseApk --manifest $manifest -I $androidJar --min-sdk-version 26 --target-sdk-version 35 --version-code 20261207 --version-name "2.92-v7.30"
 if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
 
 # Stage classes.dex + lib/<abi>/*.so into zip staging dir and inject into APK

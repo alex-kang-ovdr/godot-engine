@@ -16,7 +16,9 @@ $ErrorActionPreference = "Stop"
 $ptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo   = (Resolve-Path (Join-Path $ptDir "..\..\..\..")).Path
 $addon  = Join-Path $repo "playforge\physics\addons\playforge_havok_physics"
-$gptDir = "D:\Github\GoDotProjects\Godot-PhysicsTest"
+$gptDir = Join-Path $repo "playforge\physics\godot_physicstest"
+$gptAddonBin = Join-Path $gptDir "addons\playforge_havok_physics\bin"
+New-Item -ItemType Directory -Force -Path $gptAddonBin | Out-Null
 $galDir = "C:\Users\taru0\.gemini\antigravity\brain\9796b4d4-4d32-4fe4-bad2-4c355e15c9e6\evidence_gallery"
 $adb    = "D:\SDK\AndroidSDK\platform-tools\adb.exe"
 

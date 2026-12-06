@@ -1,0 +1,16 @@
+# Godot-PhysicsTest (SSOT) generated build/runtime artifacts
+dist/
+build_apk_*/
+build_havok_pck/
+results/
+__pycache__/
+*.pyc
+*.apk
+*.pck
+*.keystore
+override.cfg
+autobench.cfg
+.godot/imported/
+.godot/shader_cache/
+.godot/uid_cache.bin
+addons/playforge_havok_physics/bin/

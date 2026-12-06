@@ -2,9 +2,12 @@
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
-REM --- Locate Godot-PhysicsTest\dist (sibling repo under GoDotProjects, or explicit GODOT_PHYSICSTEST_DIR) ---
+REM --- Locate godot_physicstest\dist (repo SSOT first, then legacy sibling Godot-PhysicsTest\dist) ---
 set "DIST_DIR="
 if defined GODOT_PHYSICSTEST_DIR if exist "%GODOT_PHYSICSTEST_DIR%\dist\GodotForge.exe" set "DIST_DIR=%GODOT_PHYSICSTEST_DIR%\dist"
+if not defined DIST_DIR if exist "%~dp0..\..\godot_physicstest\dist\GodotForge.exe" (
+    for %%D in ("%~dp0..\..\godot_physicstest\dist") do set "DIST_DIR=%%~fD"
+)
 if not defined DIST_DIR if exist "%~dp0..\..\..\..\..\GoDotProjects\Godot-PhysicsTest\dist\GodotForge.exe" (
     for %%D in ("%~dp0..\..\..\..\..\GoDotProjects\Godot-PhysicsTest\dist") do set "DIST_DIR=%%~fD"
 )

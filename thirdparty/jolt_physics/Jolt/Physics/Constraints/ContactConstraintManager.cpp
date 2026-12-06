@@ -3008,6 +3008,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 #endif
 
 	// Get body transforms directly from already-loaded rotations & COM positions
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
 	// PlayForge v7-26: Defer transform_body1 build when body1 is static with identity rotation (floor)
 	const bool body1_static_identity = !body1->IsDynamic() && (rot1 == Quat::sIdentity());
 	RMat44 transform_body1;
@@ -3017,6 +3018,9 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		transform_body1 = RMat44::sRotationTranslation(rot1, com1);
 		has_transform_body1 = true;
 	}
+#else
+	RMat44 transform_body1 = RMat44::sRotationTranslation(rot1, com1);
+#endif
 	RMat44 transform_body2 = RMat44::sRotationTranslation(rot2, com2);
 
 	// Get time step and gravity
