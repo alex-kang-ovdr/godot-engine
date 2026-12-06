@@ -93,6 +93,9 @@ void Body::AddRotationStep(Vec3Arg inAngularVelocityTimesDeltaTime)
 	if (len > 1.0e-6f)
 	{
 		mRotation = (Quat::sRotation(inAngularVelocityTimesDeltaTime / len, len) * mRotation).Normalized();
+		mPoseStaticStep = 0;
+		++mPoseVersion;
+		++mRotVersion;
 		JPH_ASSERT(!mRotation.IsNaN());
 	}
 }
@@ -107,6 +110,9 @@ void Body::SubRotationStep(Vec3Arg inAngularVelocityTimesDeltaTime)
 	if (len > 1.0e-6f)
 	{
 		mRotation = (Quat::sRotation(inAngularVelocityTimesDeltaTime / len, -len) * mRotation).Normalized();
+		mPoseStaticStep = 0;
+		++mPoseVersion;
+		++mRotVersion;
 		JPH_ASSERT(!mRotation.IsNaN());
 	}
 }

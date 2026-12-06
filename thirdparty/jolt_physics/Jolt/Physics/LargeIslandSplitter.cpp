@@ -26,6 +26,19 @@ JPH_NAMESPACE_BEGIN
 
 namespace
 {
+inline uint PlayForgeCountTrailingZeros32(uint32 inValue)
+{
+#if defined(_MSC_VER) && defined(_M_X64)
+	unsigned long idx;
+	_BitScanForward(&idx, inValue);
+	return uint(idx);
+#elif defined(__GNUC__) || defined(__clang__)
+	return uint(__builtin_ctz(inValue));
+#else
+	return CountTrailingZeros(inValue);
+#endif
+}
+
 inline uint PlayForgeCountTrailingZeros64(uint64 inValue)
 {
 #if defined(_MSC_VER) && defined(_M_X64)
@@ -43,7 +56,7 @@ inline uint PlayForgeCountTrailingZeros64(uint64 inValue)
 }
 }
 
-LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit)
+LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 &outConstraintsBegin, uint32 &outConstraintsEnd, uint32 &outContactsBegin, uint32 &outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit, uint32 *outSolveStamp)
 {
 	{
 		// First check if we can get a new batch (doing a read to avoid hammering an atomic with an atomic subtract)
@@ -100,6 +113,8 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 			outFirstIteration = iteration == 0;
 			if (outIsParallelSplit != nullptr)
 				*outIsParallelSplit = false;
+			if (outSolveStamp != nullptr)
+				*outSolveStamp = (iteration >= 1) ? ((uint32(iteration) << 6) | 63u) : 0u;
 			return EStatus::BatchRetrieved;
 		}
 		else
@@ -150,6 +165,8 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::Splits::FetchNextBatch(uint32 
 	outFirstIteration = iteration == 0;
 	if (outIsParallelSplit != nullptr)
 		*outIsParallelSplit = true;
+	if (outSolveStamp != nullptr)
+		*outSolveStamp = (iteration >= 1) ? ((uint32(iteration) << 6) | uint32(split_index)) : 0u;
 	return EStatus::BatchRetrieved;
 }
 
@@ -253,8 +270,9 @@ void LargeIslandSplitter::Prepare(const IslandBuilder &inIslandBuilder, uint32 i
 	// keep medium islands (size < cMultiIslandL1MaxSize) unsplit so each core solves whole islands
 	// 100% L1-hot with local greedy-colored 8-wide AVX2 and zero cross-core barriers.
 	const uint32 num_islands = inIslandBuilder.GetNumIslands();
+	constexpr uint min_sibling_islands = 4u;
 	uint num_ge_base = 0;
-	if (mMaxConcurrency > 1u)
+	if (mMaxConcurrency > 1u && num_islands >= min_sibling_islands)
 	{
 		for (uint32 island = 0; island < num_islands; ++island)
 		{
@@ -268,7 +286,6 @@ void LargeIslandSplitter::Prepare(const IslandBuilder &inIslandBuilder, uint32 i
 				break;
 		}
 	}
-	constexpr uint min_sibling_islands = 4u;
 	mEffectiveSplitThreshold = (mMaxConcurrency > 1u && num_ge_base >= min_sibling_islands)
 		? cMultiIslandL1MaxSize
 		: cLargeIslandTreshold;
@@ -465,7 +482,7 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 
 	// Allocate space to store the sorted constraint and contact indices per split
 	const bool stage9_split = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 2) != 0;
-	const uint split_combine_treshold = stage9_split ? 16u : cSplitCombineTreshold;
+	const uint split_combine_treshold = stage9_split ? ((num_contacts_in_island >= 8192u) ? 256u : 16u) : cSplitCombineTreshold;
 	uint32 *constraint_buffer_cur[cNumSplits], *contact_buffer_cur[cNumSplits];
 	for (uint s = 0; s < cNumSplits; ++s)
 	{
@@ -618,7 +635,7 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 	return true;
 }
 
-LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit, uint inPreferredStartSplit)
+LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitIslandIndex, uint32 *&outConstraintsBegin, uint32 *&outConstraintsEnd, uint32 *&outContactsBegin, uint32 *&outContactsEnd, bool &outFirstIteration, bool *outIsParallelSplit, uint inPreferredStartSplit, uint32 *outSolveStamp)
 {
 	// We can't be done when all islands haven't been submitted yet
 	uint num_splits_created = mNextSplitIsland.load(memory_order_acquire);
@@ -635,7 +652,7 @@ LargeIslandSplitter::EStatus LargeIslandSplitter::FetchNextBatch(uint &outSplitI
 			if (idx >= num_splits_created)
 				idx -= num_splits_created;
 			Splits *s = mSplitIslands + idx;
-			switch (s->FetchNextBatch(constraints_begin, constraints_end, contacts_begin, contacts_end, outFirstIteration, outIsParallelSplit))
+			switch (s->FetchNextBatch(constraints_begin, constraints_end, contacts_begin, contacts_end, outFirstIteration, outIsParallelSplit, outSolveStamp))
 			{
 			case EStatus::AllBatchesDone:
 				break;
@@ -742,14 +759,17 @@ bool LargeIslandSplitter::ArmCoopPrep(uint32 inIslandIndex, const IslandBuilder 
 	if (num_contacts + num_constraints < mEffectiveSplitThreshold)
 		return false;
 
+	const uint32 prep_cap = num_contacts + (num_contacts >> 2) + 1024u;
 	if (mPrepEntries.size() < num_contacts)
-		mPrepEntries.resize(num_contacts);
+		mPrepEntries.resize(prep_cap);
 	if (inSettings.mDeterministicSimulation && mPrepDst.size() < num_contacts)
-		mPrepDst.resize(num_contacts);
+		mPrepDst.resize(prep_cap);
 	if (mPrepEdges8.size() < num_contacts)
-		mPrepEdges8.resize(num_contacts);
+		mPrepEdges8.resize(prep_cap);
 	if (mPrepSplitIdx8.size() < num_contacts)
-		mPrepSplitIdx8.resize(num_contacts);
+		mPrepSplitIdx8.resize(prep_cap);
+	if (mPrepSplitMasks16.size() <= mNumActiveBodies)
+		mPrepSplitMasks16.resize(mNumActiveBodies + 256u);
 
 	mCoopIslandIndex = inIslandIndex;
 	mCoopNumContacts = num_contacts;
@@ -783,7 +803,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 	const bool det = mCoopDeterministic;
 	const bool pf_prof = g_playforge_jolt_profile.load(std::memory_order_relaxed);
 
-	// Phase 1: Parallel fused gather of mSortKey + active body indices + solver step overrides + 256-bucket histogram
+	// Phase 1: Parallel fused gather of mSortKey + active body indices + solver step overrides + 64-bucket L1-DTLB histogram
 	for (;;)
 	{
 		const uint s = mCoopNextGather.fetch_add(1u, memory_order_relaxed);
@@ -794,7 +814,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 		const uint32 end = uint32((uint64(s + 1u) * uint64(N)) / uint64(num_slices));
 		uint32 *hist = mPrepSliceHist[s];
 		if (det)
-			memset(hist, 0, 256u * sizeof(uint32));
+			memset(hist, 0, cPrepNumBuckets * sizeof(uint32));
 
 		uint32 loc_vel_ovr = 0u;
 		uint32 loc_pos_ovr = 0u;
@@ -821,7 +841,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 			{
 				entries[i] = { sort_key, cidx, act1, act2 };
 				if (det)
-					hist[uint32(sort_key >> 56)]++;
+					hist[uint32(sort_key >> 58)]++;
 				continue;
 			}
 
@@ -864,7 +884,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 
 			entries[i] = { sort_key, cidx, act1, act2 };
 			if (det)
-				hist[uint32(sort_key >> 56)]++;
+				hist[uint32(sort_key >> 58)]++;
 		}
 
 		mPrepSliceVelOvr[s] = loc_vel_ovr;
@@ -877,7 +897,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 			if (det)
 			{
 				uint32 running = 0u;
-				for (uint32 b = 0u; b < 256u; ++b)
+				for (uint32 b = 0u; b < cPrepNumBuckets; ++b)
 				{
 					mPrepBucketOffsets[b] = running;
 					uint32 bsum = 0u;
@@ -906,10 +926,11 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 		phase = mCoopPhase.load(memory_order_acquire);
 	}
 
+	const uint32 sentinel = mNumActiveBodies;
 	bool run_phase4 = false;
 	if (det)
 	{
-		// Phase 2: Parallel stable Radix scatter into mPrepDst
+		// Phase 2: Parallel stable 64-bucket Radix scatter into mPrepDst (fits 100% in 64-entry L1 DTLB!)
 		PrepEdgeEntry *dst = mPrepDst.data();
 		for (;;)
 		{
@@ -923,7 +944,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 			for (uint32 i = begin; i < end; ++i)
 			{
 				const PrepEdgeEntry &e = entries[i];
-				dst[wpos[uint32(e.mSortKey >> 56)]++] = e;
+				dst[wpos[uint32(e.mSortKey >> 58)]++] = e;
 			}
 
 			if (mCoopDoneScatter.fetch_add(1u, memory_order_acq_rel) + 1u == num_slices)
@@ -937,7 +958,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 			phase = mCoopPhase.load(memory_order_acquire);
 		}
 
-		// Phase 3: Parallel 256-bucket QuickSort + writeback to contacts_start
+		// Phase 3: Parallel 64-bucket QuickSort + writeback to contacts_start + sentinel-mapped edges8
 		auto cmp_entry = [&inContactManager](const PrepEdgeEntry &inLHS, const PrepEdgeEntry &inRHS) {
 			if (inLHS.mSortKey != inRHS.mSortKey)
 				return inLHS.mSortKey < inRHS.mSortKey;
@@ -948,7 +969,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 		for (;;)
 		{
 			const uint32 b = mCoopNextBucket.fetch_add(1u, memory_order_relaxed);
-			if (b >= 256u)
+			if (b >= cPrepNumBuckets)
 				break;
 
 			const uint32 cnt = mPrepBucketCounts[b];
@@ -961,11 +982,13 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 				for (uint32 i = 0u; i < cnt; ++i)
 				{
 					contacts_mut[off + i] = b_begin[i].mIdx;
-					edges8_mut[off + i] = { b_begin[i].mActIdx1, b_begin[i].mActIdx2 };
+					const uint32 a1 = b_begin[i].mActIdx1;
+					const uint32 a2 = b_begin[i].mActIdx2;
+					edges8_mut[off + i] = { (a1 < sentinel) ? a1 : sentinel, (a2 < sentinel) ? a2 : sentinel };
 				}
 			}
 
-			if (mCoopDoneBucket.fetch_add(1u, memory_order_acq_rel) + 1u == 256u)
+			if (mCoopDoneBucket.fetch_add(1u, memory_order_acq_rel) + 1u == cPrepNumBuckets)
 			{
 				mCoopPhase.store(4u, memory_order_release);
 				run_phase4 = true;
@@ -999,10 +1022,6 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 	if (det && num_constraints_in_island > 0u)
 		ConstraintManager::sSortConstraints(inActiveConstraints, mCoopConstraintsStart, mCoopConstraintsStart + num_constraints_in_island);
 
-	// PlayForge v7-21: Linear memset replaces 21k random Body* pointer chases on mega-island 0 (no other island has touched mSplitMasks yet)
-	if (mNumActiveBodies > 0u)
-		memset(mSplitMasks, 0, mNumActiveBodies * sizeof(SplitMask));
-
 	uint num_contacts_in_split[cNumSplits] = { };
 	uint num_constraints_in_split[cNumSplits] = { };
 
@@ -1014,80 +1033,136 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 	const PrepEdgePair *edges8 = mPrepEdges8.data();
 	const uint max_parallel_splits = (g_playforge_stage4_flags.load(std::memory_order_relaxed) & 2) != 0 ? cNonParallelSplitIdx : 31U;
 
-	// PlayForge v7-25/v7-27: Dense 8B edge array + 1B split-idx buffer (3x less read BW, 4x less write BW in Phase 4!)
-	auto assign_edge_split = [&](uint32 idx1, uint32 idx2) -> uint {
-		uint split;
-		if (idx1 != Body::cInactiveIndex && idx2 != Body::cInactiveIndex)
+	// PlayForge v7-30: 42KB L1D-resident branchless sentinel uint16 split-mask fast path for pure-contact mega-islands
+	// (4x smaller than 170KB uint64 mSplitMasks -> fits 100% in 48KB L1D! Zero branches & zero redundant L1D prefetches!)
+	const bool use_mask16 = (num_constraints_in_island == 0u) && (max_parallel_splits >= 15u) && (mPrepSplitMasks16.size() > sentinel);
+	if (use_mask16)
+	{
+		uint16 *masks16 = mPrepSplitMasks16.data();
+		memset(masks16, 0, (sentinel + 1u) * sizeof(uint16));
+		uint num_contacts_16[16] = {};
+		if (det)
 		{
-			SplitMask &mask1 = mSplitMasks[idx1];
-			SplitMask &mask2 = mSplitMasks[idx2];
-			split = PlayForgeCountTrailingZeros64((~uint64(mask1)) & (~uint64(mask2)));
-			if (split >= max_parallel_splits)
-				split = cNonParallelSplitIdx;
-			const SplitMask bit = SplitMask(1ULL << split);
-			mask1 |= bit;
-			mask2 |= bit;
-		}
-		else if (idx1 != Body::cInactiveIndex)
-		{
-			SplitMask &mask = mSplitMasks[idx1];
-			split = PlayForgeCountTrailingZeros64(~uint64(mask));
-			if (split >= max_parallel_splits)
-				split = cNonParallelSplitIdx;
-			mask |= SplitMask(1ULL << split);
-		}
-		else if (idx2 != Body::cInactiveIndex)
-		{
-			SplitMask &mask = mSplitMasks[idx2];
-			split = PlayForgeCountTrailingZeros64(~uint64(mask));
-			if (split >= max_parallel_splits)
-				split = cNonParallelSplitIdx;
-			mask |= SplitMask(1ULL << split);
+			for (uint32 c = 0u; c < N; ++c)
+			{
+				const uint32 idx1 = edges8[c].mActIdx1;
+				const uint32 idx2 = edges8[c].mActIdx2;
+				uint16 &m1 = masks16[idx1];
+				uint16 &m2 = masks16[idx2];
+				const uint32 both_inact = (idx1 == sentinel && idx2 == sentinel) ? 0x7FFFu : 0u;
+				const uint split16 = PlayForgeCountTrailingZeros32((~(uint32(m1) | uint32(m2) | both_inact)) | 0x8000u);
+				const uint16 bit = uint16(1u << split16);
+				m1 |= bit;
+				m2 |= bit;
+				masks16[sentinel] = 0u;
+				num_contacts_16[split16]++;
+				contact_split_idx8[c] = uint8(split16);
+			}
 		}
 		else
 		{
-			split = cNonParallelSplitIdx;
+			for (uint32 c = 0u; c < N; ++c)
+			{
+				const uint32 a1 = sorted_edges[c].mActIdx1;
+				const uint32 a2 = sorted_edges[c].mActIdx2;
+				const uint32 idx1 = (a1 < sentinel) ? a1 : sentinel;
+				const uint32 idx2 = (a2 < sentinel) ? a2 : sentinel;
+				uint16 &m1 = masks16[idx1];
+				uint16 &m2 = masks16[idx2];
+				const uint32 both_inact = (idx1 == sentinel && idx2 == sentinel) ? 0x7FFFu : 0u;
+				const uint split16 = PlayForgeCountTrailingZeros32((~(uint32(m1) | uint32(m2) | both_inact)) | 0x8000u);
+				const uint16 bit = uint16(1u << split16);
+				m1 |= bit;
+				m2 |= bit;
+				masks16[sentinel] = 0u;
+				num_contacts_16[split16]++;
+				contact_split_idx8[c] = uint8(split16);
+			}
 		}
-		return split;
-	};
-
-	const uint32 n_pf = (N > 8u) ? (N - 8u) : 0u;
-	if (det)
-	{
-		for (uint32 c = 0u; c < n_pf; ++c)
-		{
-			const uint32 pf1 = edges8[c + 8u].mActIdx1;
-			const uint32 pf2 = edges8[c + 8u].mActIdx2;
-			if (pf1 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf1]);
-			if (pf2 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf2]);
-			const uint split = assign_edge_split(edges8[c].mActIdx1, edges8[c].mActIdx2);
-			num_contacts_in_split[split]++;
-			contact_split_idx8[c] = uint8(split);
-		}
-		for (uint32 c = n_pf; c < N; ++c)
-		{
-			const uint split = assign_edge_split(edges8[c].mActIdx1, edges8[c].mActIdx2);
-			num_contacts_in_split[split]++;
-			contact_split_idx8[c] = uint8(split);
-		}
+		for (uint s = 0u; s < 15u; ++s)
+			num_contacts_in_split[s] = num_contacts_16[s];
+		num_contacts_in_split[cNonParallelSplitIdx] = num_contacts_16[15u];
 	}
 	else
 	{
-		for (uint32 c = 0u; c < n_pf; ++c)
+		// PlayForge v7-21: Linear memset replaces 21k random Body* pointer chases on mega-island 0 (no other island has touched mSplitMasks yet)
+		if (mNumActiveBodies > 0u)
+			memset(mSplitMasks, 0, mNumActiveBodies * sizeof(SplitMask));
+
+		auto assign_edge_split = [&](uint32 idx1, uint32 idx2) -> uint {
+			uint split;
+			if (idx1 < sentinel && idx2 < sentinel)
+			{
+				SplitMask &mask1 = mSplitMasks[idx1];
+				SplitMask &mask2 = mSplitMasks[idx2];
+				split = PlayForgeCountTrailingZeros64((~uint64(mask1)) & (~uint64(mask2)));
+				if (split >= max_parallel_splits)
+					split = cNonParallelSplitIdx;
+				const SplitMask bit = SplitMask(1ULL << split);
+				mask1 |= bit;
+				mask2 |= bit;
+			}
+			else if (idx1 < sentinel)
+			{
+				SplitMask &mask = mSplitMasks[idx1];
+				split = PlayForgeCountTrailingZeros64(~uint64(mask));
+				if (split >= max_parallel_splits)
+					split = cNonParallelSplitIdx;
+				mask |= SplitMask(1ULL << split);
+			}
+			else if (idx2 < sentinel)
+			{
+				SplitMask &mask = mSplitMasks[idx2];
+				split = PlayForgeCountTrailingZeros64(~uint64(mask));
+				if (split >= max_parallel_splits)
+					split = cNonParallelSplitIdx;
+				mask |= SplitMask(1ULL << split);
+			}
+			else
+			{
+				split = cNonParallelSplitIdx;
+			}
+			return split;
+		};
+
+		const uint32 n_pf = (N > 8u) ? (N - 8u) : 0u;
+		if (det)
 		{
-			const uint32 pf1 = sorted_edges[c + 8u].mActIdx1;
-			const uint32 pf2 = sorted_edges[c + 8u].mActIdx2;
-			if (pf1 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf1]);
-			if (pf2 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf2]);
-			const uint split = assign_edge_split(sorted_edges[c].mActIdx1, sorted_edges[c].mActIdx2);
-			num_contacts_in_split[split]++;
-			contact_split_idx8[c] = uint8(split);
+			for (uint32 c = 0u; c < n_pf; ++c)
+			{
+				const uint32 pf1 = edges8[c + 8u].mActIdx1;
+				const uint32 pf2 = edges8[c + 8u].mActIdx2;
+				if (pf1 < sentinel) PlayForgePrefetch(&mSplitMasks[pf1]);
+				if (pf2 < sentinel) PlayForgePrefetch(&mSplitMasks[pf2]);
+				const uint split = assign_edge_split(edges8[c].mActIdx1, edges8[c].mActIdx2);
+				num_contacts_in_split[split]++;
+				contact_split_idx8[c] = uint8(split);
+			}
+			for (uint32 c = n_pf; c < N; ++c)
+			{
+				const uint split = assign_edge_split(edges8[c].mActIdx1, edges8[c].mActIdx2);
+				num_contacts_in_split[split]++;
+				contact_split_idx8[c] = uint8(split);
+			}
 		}
-		for (uint32 c = n_pf; c < N; ++c)
+		else
 		{
-			const uint split = assign_edge_split(sorted_edges[c].mActIdx1, sorted_edges[c].mActIdx2);
-			num_contacts_in_split[split]++;
-			contact_split_idx8[c] = uint8(split);
+			for (uint32 c = 0u; c < n_pf; ++c)
+			{
+				const uint32 pf1 = sorted_edges[c + 8u].mActIdx1;
+				const uint32 pf2 = sorted_edges[c + 8u].mActIdx2;
+				if (pf1 < sentinel) PlayForgePrefetch(&mSplitMasks[pf1]);
+				if (pf2 < sentinel) PlayForgePrefetch(&mSplitMasks[pf2]);
+				const uint split = assign_edge_split(sorted_edges[c].mActIdx1, sorted_edges[c].mActIdx2);
+				num_contacts_in_split[split]++;
+				contact_split_idx8[c] = uint8(split);
+			}
+			for (uint32 c = n_pf; c < N; ++c)
+			{
+				const uint split = assign_edge_split(sorted_edges[c].mActIdx1, sorted_edges[c].mActIdx2);
+				num_contacts_in_split[split]++;
+				contact_split_idx8[c] = uint8(split);
+			}
 		}
 	}
 
@@ -1124,7 +1199,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 	splits.mIterationAppliedImpulse.store(false, memory_order_relaxed);
 
 	const bool stage9_split = (g_playforge_stage9_flags.load(std::memory_order_relaxed) & 2) != 0;
-	const uint split_combine_treshold = stage9_split ? 16u : cSplitCombineTreshold;
+	const uint split_combine_treshold = stage9_split ? ((N >= 8192u) ? 256u : 16u) : cSplitCombineTreshold;
 	uint32 *constraint_buffer_cur[cNumSplits], *contact_buffer_cur[cNumSplits];
 	for (uint s = 0u; s < cNumSplits; ++s)
 	{
@@ -1170,13 +1245,30 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 		}
 	}
 
-	// PlayForge v7-23/v7-27: Dense 4B mIdx + 1B contact_split_idx8 scatter (L1/L2-hot!)
+	// PlayForge v7-23/v7-27/v7-30: Dense 4B mIdx + 1B contact_split_idx8 + 4x unrolled scatter (L1-hot!)
+	uint8 split_remap8[cNumSplits];
+	for (uint s = 0u; s < cNumSplits; ++s)
+		split_remap8[s] = uint8(split_remap_table[s]);
+	if (use_mask16)
+		split_remap8[15u] = uint8(split_remap_table[cNonParallelSplitIdx]);
 	if (det)
 	{
 		const uint32 *sorted_idx = mCoopContactsStart;
-		for (uint32 c = 0u; c < N; ++c)
+		uint32 c = 0u;
+		for (; c + 4u <= N; c += 4u)
 		{
-			const uint split = split_remap_table[contact_split_idx8[c]];
+			const uint s0 = split_remap8[contact_split_idx8[c]];
+			const uint s1 = split_remap8[contact_split_idx8[c + 1u]];
+			const uint s2 = split_remap8[contact_split_idx8[c + 2u]];
+			const uint s3 = split_remap8[contact_split_idx8[c + 3u]];
+			*contact_buffer_cur[s0]++ = sorted_idx[c];
+			*contact_buffer_cur[s1]++ = sorted_idx[c + 1u];
+			*contact_buffer_cur[s2]++ = sorted_idx[c + 2u];
+			*contact_buffer_cur[s3]++ = sorted_idx[c + 3u];
+		}
+		for (; c < N; ++c)
+		{
+			const uint split = split_remap8[contact_split_idx8[c]];
 			*contact_buffer_cur[split]++ = sorted_idx[c];
 		}
 	}
@@ -1184,7 +1276,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 	{
 		for (uint32 c = 0u; c < N; ++c)
 		{
-			const uint split = split_remap_table[contact_split_idx8[c]];
+			const uint split = split_remap8[contact_split_idx8[c]];
 			*contact_buffer_cur[split]++ = sorted_edges[c].mIdx;
 		}
 	}

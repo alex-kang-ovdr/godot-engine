@@ -129,7 +129,8 @@ public:
 	/// Collision group and sub-group ID, determines which other objects it collides with
 	const CollisionGroup &	GetCollisionGroup() const										{ return mCollisionGroup; }
 	CollisionGroup &		GetCollisionGroup()												{ return mCollisionGroup; }
-	void					SetCollisionGroup(const CollisionGroup &inGroup)				{ mCollisionGroup = inGroup; }
+	void					SetCollisionGroup(const CollisionGroup &inGroup)				{ mCollisionGroup = inGroup; sCollisionGroupEpoch.fetch_add(1u, memory_order_relaxed); }
+	static inline uint32	GetCollisionGroupEpoch()										{ return sCollisionGroupEpoch.load(memory_order_relaxed); }
 
 	/// If this body can go to sleep. Note that disabling sleeping on a sleeping object will not wake it up.
 	bool					GetAllowSleeping() const										{ return mMotionProperties->mAllowSleeping; }
@@ -140,11 +141,11 @@ public:
 
 	/// Friction (dimensionless number, usually between 0 and 1, 0 = no friction, 1 = friction force equals force that presses the two bodies together). Note that bodies can have negative friction but the combined friction (see PhysicsSystem::SetCombineFriction) should never go below zero.
 	inline float			GetFriction() const												{ return mFriction; }
-	void					SetFriction(float inFriction)									{ mFriction = inFriction; }
+	void					SetFriction(float inFriction)									{ mFriction = inFriction; mPoseStaticStep = 0; ++mPoseVersion; ++mRotVersion; }
 
 	/// Restitution (dimensionless number, usually between 0 and 1, 0 = completely inelastic collision response, 1 = completely elastic collision response). Note that bodies can have negative restitution but the combined restitution (see PhysicsSystem::SetCombineRestitution) should never go below zero.
 	inline float			GetRestitution() const											{ return mRestitution; }
-	void					SetRestitution(float inRestitution)								{ mRestitution = inRestitution; }
+	void					SetRestitution(float inRestitution)								{ mRestitution = inRestitution; mPoseStaticStep = 0; ++mPoseVersion; ++mRotVersion; }
 
 	/// Get world space linear velocity of the center of mass (unit: m/s)
 	inline Vec3				GetLinearVelocity() const										{ return !IsStatic()? mMotionProperties->GetLinearVelocity() : Vec3::sZero(); }
@@ -339,8 +340,8 @@ public:
 	static inline bool		sFindCollidingPairsCanCollide(const Body &inBody1, const Body &inBody2);
 
 	/// Update position using an Euler step (used during position integrate & constraint solving)
-	inline void				AddPositionStep(Vec3Arg inLinearVelocityTimesDeltaTime)			{ JPH_ASSERT(IsRigidBody()); JPH_ASSERT(BodyAccess::sCheckRights(BodyAccess::sPositionAccess(), BodyAccess::EAccess::ReadWrite)); mPosition += mMotionProperties->LockTranslation(inLinearVelocityTimesDeltaTime); JPH_ASSERT(!mPosition.IsNaN()); }
-	inline void				SubPositionStep(Vec3Arg inLinearVelocityTimesDeltaTime)			{ JPH_ASSERT(IsRigidBody()); JPH_ASSERT(BodyAccess::sCheckRights(BodyAccess::sPositionAccess(), BodyAccess::EAccess::ReadWrite)); mPosition -= mMotionProperties->LockTranslation(inLinearVelocityTimesDeltaTime); JPH_ASSERT(!mPosition.IsNaN()); }
+	inline void				AddPositionStep(Vec3Arg inLinearVelocityTimesDeltaTime)			{ JPH_ASSERT(IsRigidBody()); JPH_ASSERT(BodyAccess::sCheckRights(BodyAccess::sPositionAccess(), BodyAccess::EAccess::ReadWrite)); mPosition += mMotionProperties->LockTranslation(inLinearVelocityTimesDeltaTime); mPoseStaticStep = 0; ++mPoseVersion; JPH_ASSERT(!mPosition.IsNaN()); }
+	inline void				SubPositionStep(Vec3Arg inLinearVelocityTimesDeltaTime)			{ JPH_ASSERT(IsRigidBody()); JPH_ASSERT(BodyAccess::sCheckRights(BodyAccess::sPositionAccess(), BodyAccess::EAccess::ReadWrite)); mPosition -= mMotionProperties->LockTranslation(inLinearVelocityTimesDeltaTime); mPoseStaticStep = 0; ++mPoseVersion; JPH_ASSERT(!mPosition.IsNaN()); }
 
 	/// Update rotation using an Euler step (used during position integrate & constraint solving)
 	inline void				AddRotationStep(Vec3Arg inAngularVelocityTimesDeltaTime);
@@ -356,6 +357,9 @@ public:
 			{
 				const Quat dq(0.5f * inAngularVelocityTimesDeltaTime.GetX(), 0.5f * inAngularVelocityTimesDeltaTime.GetY(), 0.5f * inAngularVelocityTimesDeltaTime.GetZ(), 1.0f);
 				mRotation = (dq * mRotation).Normalized();
+				mPoseStaticStep = 0;
+				++mPoseVersion;
+				++mRotVersion;
 			}
 		}
 		else
@@ -372,6 +376,9 @@ public:
 			{
 				const Quat dq(-0.5f * inAngularVelocityTimesDeltaTime.GetX(), -0.5f * inAngularVelocityTimesDeltaTime.GetY(), -0.5f * inAngularVelocityTimesDeltaTime.GetZ(), 1.0f);
 				mRotation = (dq * mRotation).Normalized();
+				mPoseStaticStep = 0;
+				++mPoseVersion;
+				++mRotVersion;
 			}
 		}
 		else
@@ -384,7 +391,7 @@ public:
 	inline void				SetInBroadPhaseInternal(bool inInBroadPhase)					{ if (inInBroadPhase) mFlags.fetch_or(uint8(EFlags::IsInBroadPhase), memory_order_relaxed); else mFlags.fetch_and(uint8(~uint8(EFlags::IsInBroadPhase)), memory_order_relaxed); }
 
 	/// Invalidate the contact cache (should only be called by the BodyManager), will be reset the next simulation step. Returns true if the contact cache was still valid.
-	inline bool				InvalidateContactCacheInternal()								{ return (mFlags.fetch_or(uint8(EFlags::InvalidateContactCache), memory_order_relaxed) & uint8(EFlags::InvalidateContactCache)) == 0; }
+	inline bool				InvalidateContactCacheInternal()								{ mPoseStaticStep = 0; ++mPoseVersion; ++mRotVersion; return (mFlags.fetch_or(uint8(EFlags::InvalidateContactCache), memory_order_relaxed) & uint8(EFlags::InvalidateContactCache)) == 0; }
 
 	/// Reset the collision cache invalid flag (should only be called by the BodyManager).
 	inline void				ValidateContactCacheInternal()									{ JPH_IF_ENABLE_ASSERTS(uint8 old_val = ) mFlags.fetch_and(uint8(~uint8(EFlags::InvalidateContactCache)), memory_order_relaxed); JPH_ASSERT((old_val & uint8(EFlags::InvalidateContactCache)) != 0); }
@@ -409,6 +416,12 @@ public:
 	void					CacheShapeMetadataInternal(const Shape *inShape);
 	inline EShapeSubType	GetCachedShapeSubType() const									{ return mCachedShapeSubType; }
 	inline bool				IsCachedMeshShape() const										{ return mCachedIsMeshShape != 0; }
+
+	/// PlayForge v7-30: Pose-static tracking in Body trailing padding (zero size increase, exact 128B)
+	inline bool				IsPoseStaticStep() const										{ return mPoseStaticStep != 0; }
+	inline void				SetPoseStaticStepInternal(bool inStatic)						{ mPoseStaticStep = inStatic ? 1u : 0u; }
+	inline uint8			GetPoseVersion() const											{ return mPoseVersion; }
+	inline uint8			GetRotVersion() const											{ return mRotVersion; }
 
 	// TSAN detects a race between BodyManager::AddBodyToActiveBodies coming from PhysicsSystem::ProcessBodyPair and Body::GetIndexInActiveBodiesInternal coming from PhysicsSystem::ProcessBodyPair.
 	// When PhysicsSystem::ProcessBodyPair activates a body, it updates mIndexInActiveBodies and then updates BodyManager::mNumActiveBodies with release semantics. PhysicsSystem::ProcessBodyPair will
@@ -481,8 +494,12 @@ private:
 	atomic<uint8>			mFlags = 0;														///< See EFlags for possible flags
 	EShapeSubType			mCachedShapeSubType = EShapeSubType::Empty;						///< PlayForge v7-2: Cached mShape->GetSubType() in trailing padding
 	uint8					mCachedIsMeshShape = 0;											///< PlayForge v7-2: 1 if unwrapped inner shape is EShapeSubType::Mesh
+	uint8					mPoseStaticStep = 0;											///< PlayForge v7-30: 1 if last integration step produced zero pose change (|dp|<=1e-6, |dw|<=1e-6)
+	uint8					mPoseVersion = 0;												///< PlayForge v7-30: Wrapping counter incremented on external pose/shape/material mutation
+	uint8					mRotVersion = 0;												///< PlayForge v7-30: Wrapping counter incremented on rotation/shape/material mutation (not pure translation)
 
-	// 124 bytes up to here (64-bit mode, single precision, 16-bit ObjectLayer; sizeof(Body) stays 128)
+	// 127 bytes up to here (64-bit mode, single precision, 16-bit ObjectLayer; sizeof(Body) stays 128)
+	inline static atomic<uint32> sCollisionGroupEpoch { 1 };
 };
 
 static_assert(sizeof(void *) != 8 || JPH_RVECTOR_ALIGNMENT < 16 || sizeof(Body) == JPH_IF_SINGLE_PRECISION_ELSE(128, 160), "Body size is incorrect");

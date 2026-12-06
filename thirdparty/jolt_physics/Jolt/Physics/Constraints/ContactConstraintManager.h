@@ -80,7 +80,7 @@ public:
 	}
 
 	/// Sets up the constraint buffer. Should be called before starting collision detection.
-	void						PrepareConstraintBuffer(PhysicsUpdateContext *inContext, bool inHasCCDBodies = false);
+	void						PrepareConstraintBuffer(PhysicsUpdateContext *inContext, bool inHasCCDBodies = false, uint32 inBodyIndexSpan = 0u);
 
 	/// Max 4 contact points are needed for a stable manifold
 	static const int			MaxContactPoints = 4;
@@ -135,6 +135,44 @@ public:
 	inline uint32				GetBodyPairBucketHeadOffset(uint64 inBodyPairHash) const;
 	inline const void *			GetBodyPairNodePtr(uint32 inOffset) const;
 	inline const void *			FindBodyPairFromOffset(const BodyPair &inCanonicalKey, uint32 inOffset, const void *&outManifoldPtr) const;
+
+	/// PlayForge v7-30: Compact 24B persistent active-contact entry for zero-BroadPhase / zero-hash pose-static replay
+	static constexpr uint32		cEntryZeroDeferFlag = 0x40000000u;	///< Hint in mGeomIdx: previous step was zero-lambda + non-neg-bias (prefetch CL 0 only!)
+	static constexpr uint32		cEntryGeomMask = 0x3FFFFFFFu;
+	struct PersistentContactEntry
+	{
+		BodyID					mBody1;				///< Canonical body1 (id1 < id2), invalid = skip
+		BodyID					mBody2;				///< Canonical body2
+		uint32					mManifoldHandle;	///< Exact MKeyValue handle in live in-place mCache
+		uint32					mGeomIdx;			///< Exact CachedIsoGeom index | cEntryZeroDeferFlag (or 0xFFFFFFFFu)
+		void *					mCbpPtr;			///< Exact live CachedBodyPair* in in-place mCache
+	};
+
+	/// PlayForge v7-30: Check/access previous step's persistent active-contact list for incremental pose-static replay
+	inline bool					HasValidPersistentContacts() const									{ return mPrevPersistentValid && mInPlaceCacheActive; }
+	inline const PersistentContactEntry *GetPrevPersistentContacts() const							{ return mPrevPersistentContacts.data(); }
+	inline uint32				GetPrevPersistentContactCount() const								{ return mPrevPersistentCount; }
+	inline bool					IsInPlaceCacheActive() const										{ return mInPlaceCacheActive; }
+	inline bool					HasCustomCombineCallback() const									{ return mCombineFrictionMode == ECombineMode::Custom || mCombineRestitutionMode == ECombineMode::Custom; }
+	inline bool					HasContactListener() const											{ return mContactListener != nullptr; }
+
+	/// PlayForge v7-30: Zero-hash direct pose-static contact replay (returns true if emitted via CachedIsoGeom; false -> caller falls back to ProcessBodyPair)
+	bool						ReplayPoseStaticContact(ContactAllocator &ioContactAllocator, Body &inBody1, Body &inBody2, const PersistentContactEntry &inEntry);
+
+	/// PlayForge v7-30: Resolve pointers for upcoming Phase B replay prefetch (CachedIsoGeom + live MKeyValue/CachedManifold)
+	inline void					GetReplayPrefetchPtrs(const PersistentContactEntry &inEntry, const void *&outGeom, const void *&outMf)
+	{
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+		const uint32 raw_g = inEntry.mGeomIdx;
+		const uint32 gidx = raw_g & cEntryGeomMask;
+		outGeom = (raw_g != cInvalidIsoGeomIdx && gidx < mCachedIsoGeomCap) ? static_cast<const void *>(&mCachedIsoGeoms[gidx]) : nullptr;
+#else
+		outGeom = nullptr;
+#endif
+		outMf = (mInPlaceCacheActive && inEntry.mManifoldHandle != ManifoldMap::cInvalidHandle)
+			? static_cast<const void *>(mCache[mCacheWriteIdx].FromHandleLive(inEntry.mManifoldHandle))
+			: nullptr;
+	}
 
 	/// Check if the contact points from the previous frame are reusable and if so copy them.
 	/// When the cache was usable and the pair has been handled: outPairHandled = true.
@@ -206,17 +244,22 @@ public:
 	/// PlayForge v7-3: Dynamic per-step allocated constraint capacity (<= mMaxConstraints)
 	uint32						GetStepMaxConstraints() const										{ return mStepMaxConstraints > 0 ? mStepMaxConstraints : mMaxConstraints; }
 
+	/// PlayForge v7-30: Clear/compact stale in-place contact cache & CachedIsoGeom pool on empty-world transition or bulk destruction
+	void						OnWorldEmptied();
+	inline void					NotifyBulkBodiesDestroyed()											{ mForceCompactCache = true; }
+
 	/// Sort contact constraints deterministically
 	void						SortContacts(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd) const;
 
-	/// Stage 8A-1 / v7-16: Cache-line isolated 64-byte L1-resident active body velocity + scalar isotropic invI + max invI spectral norm (zero false sharing across cores)
+	/// Stage 8A-1 / v7-16 / v7-30: Cache-line isolated 64-byte L1-resident active body velocity + scalar isotropic invI + max invI + active stamp (zero false sharing)
 	struct alignas(64) SolverBodyVel
 	{
 		Vec3					mLinearVelocity;
 		Vec3					mAngularVelocity;
 		float					mIsoInvI;
 		float					mMaxInvI;
-		uint8					mPad[24];
+		uint32					mLastActiveStamp; // PlayForge v7-30: monotonic (iter<<6)|split stamp of last significant impulse (> 1e-5)
+		uint8					mPad[20];
 	};
 	static_assert(sizeof(SolverBodyVel) == 64, "SolverBodyVel must be 64 bytes (1 cache line per body)");
 
@@ -225,6 +268,52 @@ public:
 
 	/// PlayForge v7-26: Cooperative parallel SolverBodyVel table population at the start of JobSolveVelocityConstraints
 	void						RunCoopPrepareSolverBuffer(const BodyManager &inBodyManager);
+
+	/// PlayForge v7-30: Pre-populate L1-hot SolverBodyVel directly inside JobApplyGravity (eliminates RunCoopPrepareSolverBuffer cold reads & barrier!)
+	void						BeginGravitySolverBodyPrep(uint32 inNumActiveAtStepStart);
+	JPH_INLINE bool				IsGravitySolverBodyPrepArmed() const									{ return mGravityPrepArmed; }
+	JPH_INLINE void				FillGravitySolverBody(uint32 inIdx, const Body &inBody, const MotionProperties *inMP, uint32 &ioIso, uint32 &ioGen, uint8 &ioFlags)
+	{
+		SolverBodyVel &sb = mSolverBodies[inIdx];
+		sb.mLinearVelocity = inMP->mLinearVelocity;
+		sb.mAngularVelocity = inMP->mAngularVelocity;
+		if (inMP->GetNumPositionStepsOverride() != 0u)
+			ioFlags |= 3u;
+		if (inMP->GetNumVelocityStepsOverride() != 0u)
+			ioFlags |= 2u;
+		const uint8 allowed_dofs = uint8(inMP->GetAllowedDOFs());
+		if ((allowed_dofs & 0x07u) != 0x07u)
+			ioFlags |= 4u;
+		float iso_inv_i = 0.0f;
+		float max_inv_i = 0.0f;
+		if (inBody.IsDynamic())
+		{
+			const Vec3 diag = inMP->GetInverseInertiaDiagonal();
+			const float ix = diag.GetX();
+			const float iy = diag.GetY();
+			const float iz = diag.GetZ();
+			max_inv_i = max(ix, max(iy, iz));
+			if (mGravityPrepWantIso && (allowed_dofs & 0x38u) == 0x38u)
+			{
+				const float tol = 1.0e-5f * ix;
+				if (ix > 0.0f && fabsf(ix - iy) <= tol && fabsf(ix - iz) <= tol)
+					iso_inv_i = ix;
+			}
+		}
+		sb.mIsoInvI = iso_inv_i;
+		sb.mMaxInvI = max_inv_i;
+		sb.mLastActiveStamp = 0u;
+		if (iso_inv_i > 0.0f)
+			++ioIso;
+		else
+			++ioGen;
+	}
+	JPH_INLINE void				AccumulateGravitySolverBodyStats(uint32 inIso, uint32 inGen, uint8 inFlags)
+	{
+		if (inIso > 0u) mGravityPrepIsoCount.fetch_add(inIso, memory_order_relaxed);
+		if (inGen > 0u) mGravityPrepGenCount.fetch_add(inGen, memory_order_relaxed);
+		if (inFlags != 0u) mGravityPrepFlags.fetch_or(inFlags, memory_order_relaxed);
+	}
 
 	/// Stage 8A-1: Query compact solver body velocity table for parallel writeback in JobIntegrateVelocity
 	inline bool					HasSolverBodies() const												{ return mUseSolverBodies; }
@@ -386,7 +475,7 @@ public:
 	/// e = the restitution coefficient, v_n^- is the normal velocity prior to the collision
 	///
 	/// Restitution is only applied when v_n^- is large enough and the points are moving towards collision
-	bool						SolveVelocityConstraints(const uint32 *inConstraintIdxBegin, const uint32 *inConstraintIdxEnd);
+	bool						SolveVelocityConstraints(const uint32 *inConstraintIdxBegin, const uint32 *inConstraintIdxEnd, uint32 inSolveStamp = 0u, bool inAllowSkip = false);
 
 	/// Save back the lambdas to the contact cache for the next warm start
 	void						StoreAppliedImpulses(const uint32 *inConstraintIdxBegin, const uint32 *inConstraintIdxEnd) const;
@@ -497,12 +586,26 @@ private:
 		uint8					mNumContactPoints;
 		uint8					mCapacity;
 
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+		/// PlayForge v7-30: Persistent CachedIsoGeom pool index (0xFFFFFFFF = none) for zero-recompute pose-static cache hits
+		uint32					mCachedIsoGeomIdx;
+#endif
+
 		/// Contact points that this manifold consists of
 		CachedContactPoint		mContactPoints[1];
 	};
 
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+	static_assert(sizeof(CachedManifold) == 60, "This structure is expect to not contain any waste due to alignment");
+#else
 	static_assert(sizeof(CachedManifold) == 56, "This structure is expect to not contain any waste due to alignment");
+#endif
 	static_assert(alignof(CachedManifold) == 4, "Assuming 4 byte aligned");
+
+	static JPH_INLINE CachedManifold *sManifoldFromCachedPoints(CachedContactPoint *inPts0)
+	{
+		return reinterpret_cast<CachedManifold *>(reinterpret_cast<char *>(inPts0) - (sizeof(CachedManifold) - sizeof(CachedContactPoint)));
+	}
 
 	/// Define a map that maps SubShapeIDPair -> manifold
 	using ManifoldMap = LockFreeHashMap<SubShapeIDPair, CachedManifold>;
@@ -706,6 +809,24 @@ private:
 	/// PlayForge v7-22: Ultra-compact 320B (5 cache lines vs 960B / 15 cache lines!) 4-point SoA FP16 intermediate contact
 	/// Keeps 60,000+ contacts (19.2 MB vs 57.6 MB) 100% L3-resident between FindCollisions and WarmStartVelocityConstraints
 	/// and eliminates 6x Mat44::Transposed() in narrow-phase + 18x FP32->FP16 conversions in WarmStart!
+	/// PlayForge v7-30: Shared 208B (16B-aligned) geometry payload stored either in persistent CachedIsoGeom (offset 48)
+	/// or per-step mInlineIsoGeoms[constraint_idx] (never touched on GeomRef Replay/CacheHit -> 0 TLB/cache footprint in Band 3!).
+	struct alignas(16) CompactIsoGeomPayload
+	{
+		float					effMassN[4];
+		float					biasN[4];
+		float					effMassF1[4];
+		float					effMassF2[4];
+		uint16					r1xN_x[4],  r1xN_y[4],  r1xN_z[4];
+		uint16					r2xN_x[4],  r2xN_y[4],  r2xN_z[4];
+		uint16					r1xT1_x[4], r1xT1_y[4], r1xT1_z[4];
+		uint16					r2xT1_x[4], r2xT1_y[4], r2xT1_z[4];
+		uint16					r1xT2_x[4], r1xT2_y[4], r1xT2_z[4];
+		uint16					r2xT2_x[4], r2xT2_y[4], r2xT2_z[4];
+	};
+	static_assert(sizeof(CompactIsoGeomPayload) == 208, "CompactIsoGeomPayload must be exactly 208 bytes");
+
+	/// PlayForge v7-30: Ultra-dense 128B (2 cache lines) contact header + warm-start lambdas (-60% stride vs 320B -> 8.4MB fits L2 STLB & L3!)
 	struct alignas(64) CompactIsoContact
 	{
 		// Cache line 0 (64B): Header (mWorldSpaceNormal + mCombinedFriction consecutive for PlayForgePackIsoNormalsMuTangents8!)
@@ -718,33 +839,30 @@ private:
 		float					mInvMass1;
 		float					mInvMass2;
 		uint8					mNumPoints;
-		uint8					mQuietStaticMask; // bits 0..1: quiet1/2, bits 2..3: pair_type (0=DynDyn, 1=DynStat, 2=StatDyn)
+		uint8					mQuietStaticMask; // bits 0..1: quiet1/2, bits 2..3: pair_type, bit 4: both pose-static, bit 5: all non-neg biasN, bit 6: all zero lambda
 		uint16					mActIdx1Lo;       // PlayForge v7-25: 24-bit packed active body index 1 (lo16)
 		uint32					mActIdx2AndHi1;   // PlayForge v7-25: bits 0..23 = act2 (0xFFFFFF=inactive), bits 24..31 = act1[16..23]
-		// Cache lines 1..4 (256B): 4-point SoA FP32 state + FP16 lever arms
-		float					effMassN[4];
-		float					biasN[4];
+		// Cache line 1 (64B): Warm-start lambdas (48B) + 16B pad (untouched on zero-lambda contacts!)
 		float					lambdaN[4];
-		float					effMassF1[4];
 		float					lambdaF1[4];
-		float					effMassF2[4];
 		float					lambdaF2[4];
-		uint16					r1xN_x[4],  r1xN_y[4],  r1xN_z[4];
-		uint16					r2xN_x[4],  r2xN_y[4],  r2xN_z[4];
-		uint16					r1xT1_x[4], r1xT1_y[4], r1xT1_z[4];
-		uint16					r2xT1_x[4], r2xT1_y[4], r2xT1_z[4];
-		uint16					r1xT2_x[4], r1xT2_y[4], r1xT2_z[4];
-		uint16					r2xT2_x[4], r2xT2_y[4], r2xT2_z[4];
+		uint32					mPadCL1[4];
 
 		static constexpr uint32	cCompactInactive24 = 0x00FFFFFFu;
 		JPH_INLINE void			SetPackedActiveIndices(uint32 inAct1, uint32 inAct2, uint8 inPairType)
 		{
 			const uint32 a1 = (inAct1 < cCompactInactive24) ? inAct1 : cCompactInactive24;
 			const uint32 a2 = (inAct2 < cCompactInactive24) ? inAct2 : cCompactInactive24;
-			mQuietStaticMask = uint8((mQuietStaticMask & 0x03u) | ((inPairType & 0x03u) << 2));
+			mQuietStaticMask = uint8((mQuietStaticMask & 0xF3u) | ((inPairType & 0x03u) << 2));
 			mActIdx1Lo = uint16(a1 & 0xFFFFu);
 			mActIdx2AndHi1 = a2 | ((a1 & 0x00FF0000u) << 8);
 		}
+		JPH_INLINE void			SetPoseStatic(bool inStatic) { if (inStatic) mQuietStaticMask |= 0x10u; else mQuietStaticMask &= ~uint8(0x10u); }
+		JPH_INLINE bool			IsPoseStatic() const { return (mQuietStaticMask & 0x10u) != 0u; }
+		JPH_INLINE void			SetNonNegBias(bool inNonNeg) { if (inNonNeg) mQuietStaticMask |= 0x20u; else mQuietStaticMask &= ~uint8(0x20u); }
+		JPH_INLINE bool			IsNonNegBias() const { return (mQuietStaticMask & 0x20u) != 0u; }
+		JPH_INLINE void			SetZeroLambda(bool inZero) { if (inZero) mQuietStaticMask |= 0x40u; else mQuietStaticMask &= ~uint8(0x40u); }
+		JPH_INLINE bool			IsZeroLambda() const { return (mQuietStaticMask & 0x40u) != 0u; }
 		JPH_INLINE uint32		GetPackedActIdx1() const
 		{
 			const uint32 a1 = uint32(mActIdx1Lo) | ((mActIdx2AndHi1 >> 8) & 0x00FF0000u);
@@ -760,8 +878,37 @@ private:
 		inline EMotionType		GetEffectiveMotionType1() const { return (mQuietStaticMask & 1u) != 0 ? EMotionType::Static : mBody1->GetMotionType(); }
 		inline EMotionType		GetEffectiveMotionType2() const { return (mQuietStaticMask & 2u) != 0 ? EMotionType::Static : mBody2->GetMotionType(); }
 	};
-	static_assert(sizeof(CompactIsoContact) == 320, "CompactIsoContact must be exactly 320 bytes (5 cache lines)");
+	static_assert(sizeof(CompactIsoContact) == 128, "CompactIsoContact must be exactly 128 bytes (2 cache lines)");
+	static_assert(offsetof(CompactIsoContact, lambdaN) == 64, "CompactIsoContact::lambdaN must start at cache line 1 (offset 64)");
 	static_assert(offsetof(CompactIsoContact, mCombinedFriction) == offsetof(CompactIsoContact, mWorldSpaceNormal) + 12, "Normal+mu must be consecutive 16B");
+
+	/// PlayForge v7-30: Read-only 256B (4 cache lines) persistent geometry cache for pose-static & rigid-translating 1..4pt contacts.
+	/// Referenced directly by WarmStart via cCompactIsoGeomRefBit | gidx (zero 208B memcpy in Replay/CacheHit!).
+	static constexpr uint32		cInvalidIsoGeomIdx = 0xFFFFFFFFu;
+	struct alignas(64) CachedIsoGeom
+	{
+		// Header (48B)
+		uint32					mGen;
+		uint8					mBody1Ver;
+		uint8					mBody2Ver;
+		uint8					mQuietMask;
+		uint8					mPairType;
+		Float3					mWorldSpaceNormal;
+		float					mCombinedFriction;
+		float					mInvMass1;
+		float					mInvMass2;
+		uint32					mManifoldHandle;
+		uint32					mBody1ID;
+		uint32					mBody2ID;
+		uint8					mNumPoints;
+		uint8					mBiasFlags; // bit 0: allZeroBias, bit 1: allNonNegBias (no biasN < 0), bit 2: built at exact dp_sq<=1e-12 (translation-invariant)
+		uint8					mBody1RotVer;
+		uint8					mBody2RotVer;
+		// Geometry payload (208B, 16B-aligned at offset 48)
+		CompactIsoGeomPayload	mGeom;
+	};
+	static_assert(sizeof(CachedIsoGeom) == 256, "CachedIsoGeom must be 256 bytes (4 cache lines)");
+	static_assert(offsetof(CachedIsoGeom, mGeom) == 48, "CachedIsoGeom::mGeom must be 16B-aligned at offset 48");
 #endif
 
 public:
@@ -942,14 +1089,16 @@ private:
 	/// The constraints that were added this frame
 	ContactConstraint *			mConstraints = nullptr;
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-	// PlayForge v7-23: Zero-double-allocation split pool — 4pt isotropic contacts live ONLY in 320B mCompactIso;
-	// non-compact contacts allocate compactly from demand-sized mConstraints (plus lock-free rare overflow chunks).
+	// PlayForge v7-23 / v7-30: Zero-double-allocation split pool — inline 1..4pt isotropic contacts use cCompactIsoSlot (materialized)
+	// or cCompactIsoGeomRefBit | gidx (lazy zero-lambda non-neg-bias GeomRef: skips 256B copy in Replay/CacheHit until materialized!)
 	static constexpr uint32		cCompactIsoSlot = 0xFFFFFFFFu;
+	static constexpr uint32		cCompactIsoGeomRefBit = 0x80000000u;
 	static constexpr uint32		cFullOverflowChunkShift = 12u;
 	static constexpr uint32		cFullOverflowChunkSize = 1u << cFullOverflowChunkShift; // 4096 slots (~3.9 MB)
 	static constexpr uint32		cMaxFullOverflowChunks = 64u;                           // up to 262,144 overflow slots
 
 	CompactIsoContact *			mCompactIso = nullptr;
+	CompactIsoGeomPayload *		mInlineIsoGeoms = nullptr;
 	mutable uint32 *			mFullSlot = nullptr;
 	uint32						mFullConstraintsCap = 0;
 	uint32						mPrevStepFullConstraints = 0;
@@ -959,7 +1108,34 @@ private:
 
 	JPH_INLINE bool				IsCompactConstraint(uint32 inIdx) const
 	{
-		return mFullSlot != nullptr && mFullSlot[inIdx] == cCompactIsoSlot;
+		return mFullSlot != nullptr && (mFullSlot[inIdx] & cCompactIsoGeomRefBit) != 0u;
+	}
+
+	JPH_INLINE const CompactIsoGeomPayload *GetCompactGeomPtr(uint32 inIdx) const
+	{
+		const uint32 slot = mFullSlot[inIdx];
+		return (slot != cCompactIsoSlot)
+			? &mCachedIsoGeoms[slot & ~cCompactIsoGeomRefBit].mGeom
+			: &mInlineIsoGeoms[inIdx];
+	}
+
+	JPH_INLINE void				EnsureCompactIsoGeom(uint32 inIdx) const
+	{
+		const uint32 slot = mFullSlot[inIdx];
+		if (slot != cCompactIsoSlot)
+		{
+			const uint32 gidx = slot & ~cCompactIsoGeomRefBit;
+			mInlineIsoGeoms[inIdx] = mCachedIsoGeoms[gidx].mGeom;
+			CompactIsoContact &cc = mCompactIso[inIdx];
+			if (cc.IsZeroLambda())
+			{
+				const __m128 z4 = _mm_setzero_ps();
+				_mm_storeu_ps(cc.lambdaN, z4);
+				_mm_storeu_ps(cc.lambdaF1, z4);
+				_mm_storeu_ps(cc.lambdaF2, z4);
+			}
+			mFullSlot[inIdx] = cCompactIsoSlot;
+		}
 	}
 
 	JPH_INLINE ContactConstraint &GetFullConstraintBySlot(uint32 inSlot) const
@@ -979,13 +1155,28 @@ private:
 	uint32						AllocateFullConstraintSlot() const;
 	void						FreeFullOverflowChunks();
 	void						MaterializeCompactIsoToFull(uint32 inIdx) const;
+	void						MaterializeDeferredSimdBatchIso(PlayForgeSimdBatchIso &ioBatch, PlayForgeSimdPointIso *ioPts) const;
 #else
 	JPH_INLINE ContactConstraint &GetFullConstraint(uint32 inIdx) const { return mConstraints[inIdx]; }
 #endif
 	uint32						mMaxConstraints = 0;
 	uint32						mStepMaxConstraints = 0;
 	uint32						mPrevStepConstraints = 0;
+	uint32						mSpatialBucketMul = 0; // PlayForge v7-30: fixed-point 24-bit reciprocal mapping priBodyIdx evenly across all 256 radix buckets
 	atomic<uint32>				mNumConstraints { 0 };
+
+	/// PlayForge v7-30: Deterministic, spatially-coherent, order-preserving 64-bit sort key (clusters adjacent bodies in Phase 4 coloring & 8-wide SIMD batches!)
+	JPH_INLINE uint64			MakeSpatialSortKey(const Body &inBody1, const Body &inBody2, const SubShapeID &inSub1, const SubShapeID &inSub2, uint64 inFallbackHash) const
+	{
+		const uint32 id1 = inBody1.GetID().GetIndex();
+		const uint32 id2 = inBody2.GetID().GetIndex();
+		const uint32 pri = inBody1.IsDynamic() ? id1 : id2;
+		const uint32 sec = inBody1.IsDynamic() ? id2 : id1;
+		const uint32 bkt = min<uint32>(255u, uint32((uint64(pri) * uint64(mSpatialBucketMul)) >> 24));
+		const bool def_sub = (inSub1 == SubShapeID() && inSub2 == SubShapeID());
+		const uint32 lo = def_sub ? (sec & 0x7FFFFFFFu) : (uint32(inFallbackHash) | 0x80000000u);
+		return (uint64(bkt) << 56) | (uint64(pri & 0x00FFFFFFu) << 32) | uint64(lo);
+	}
 	atomic<uint32>				mTotalContactPoints { 0 };
 
 	/// Compact sequential solver buffers (Stage 6E/6F/8A)
@@ -1035,6 +1226,14 @@ private:
 	uint32						mCoopSolverPrepSliceGen[cCoopSolverPrepMaxSlices] = {};
 	uint8						mCoopSolverPrepSliceFlags[cCoopSolverPrepMaxSlices] = {};
 
+	// PlayForge v7-30: Gravity-fused SolverBodyVel pre-population state (zero cold Body*/MP* reads or barrier at vel start!)
+	bool						mGravityPrepArmed = false;
+	bool						mGravityPrepWantIso = false;
+	uint32						mGravityPrepCount = 0;
+	alignas(64) atomic<uint32>	mGravityPrepIsoCount { 0 };
+	atomic<uint32>				mGravityPrepGenCount { 0 };
+	atomic<uint8>				mGravityPrepFlags { 0 };
+
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 	/// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA body-disjoint contact batch buffers (persistent, zero TempAllocator LIFO impact)
 	Array<PlayForgeSimdBatchDesc>	mSimdBatchDescs;
@@ -1063,6 +1262,37 @@ private:
 	/// PlayForge v5: Tracks whether this/previous step has MeshShape contacts (exempt from Stage 10B Baumgarte rebound)
 	mutable atomic<bool>		mHasMeshContact { false };
 	bool						mPrevStepHasMeshContact = false;
+
+#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+	/// PlayForge v7-30: Persistent pose-static CompactIsoContact geometry cache (freed on ReleaseSolverBuffers)
+	mutable Array<CachedIsoGeom> mCachedIsoGeoms;
+	atomic<uint32>				mCachedIsoGeomCount { 0 };
+	uint32						mCachedIsoGeomCap = 0;
+	uint32						mCachedIsoGeomGen = 0;
+	float						mCachedIsoGeomDeltaTime = 0.0f;
+	bool						mCachedIsoGeomMeshFlag = false;
+	inline void					InvalidateCachedIsoGeoms()
+	{
+		if (++mCachedIsoGeomGen == 0u)
+			mCachedIsoGeomGen = 1u;
+		mCachedIsoGeomCount.store(0u, memory_order_relaxed);
+	}
+#endif
+
+	/// PlayForge v7-30: Double-buffered persistent contact list for zero-BroadPhase / zero-hash pose-static replay
+	Array<PersistentContactEntry> mPrevPersistentContacts;
+	Array<PersistentContactEntry> mCurrPersistentContacts;
+	uint32						mPrevPersistentCount = 0;
+	bool						mPrevPersistentValid = false;
+	bool						mRecordPersistentContacts = false;
+	bool						mForceCompactCache = false;
+	atomic<bool>				mCurrStepHasMultiManifold { false };
+	inline void					InvalidatePersistentContacts()
+	{
+		mPrevPersistentValid = false;
+		mPrevPersistentCount = 0;
+		mRecordPersistentContacts = false;
+	}
 };
 
 inline const void *ContactConstraintManager::GetBodyPairBucketPtr(uint64 inBodyPairHash) const

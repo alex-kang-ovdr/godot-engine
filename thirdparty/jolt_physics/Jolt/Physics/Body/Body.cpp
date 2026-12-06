@@ -50,6 +50,9 @@ void Body::SetMotionType(EMotionType inMotionType)
 
 	// Store new motion type
 	mMotionType = inMotionType;
+	mPoseStaticStep = 0;
+	++mPoseVersion;
+	++mRotVersion;
 
 	if (mMotionProperties != nullptr)
 	{
@@ -112,11 +115,17 @@ void Body::CalculateWorldSpaceBoundsInternal()
 	const EShapeSubType st = shape->GetSubType();
 	if (st == EShapeSubType::Box)
 	{
-		const Mat44 rot = Mat44::sRotation(mRotation);
 		const Vec3 he = static_cast<const BoxShape *>(shape)->GetHalfExtent();
-		const Vec3 ext = rot.GetAxisX().Abs() * he.Swizzle<SWIZZLE_X, SWIZZLE_X, SWIZZLE_X>()
-			+ rot.GetAxisY().Abs() * he.Swizzle<SWIZZLE_Y, SWIZZLE_Y, SWIZZLE_Y>()
-			+ rot.GetAxisZ().Abs() * he.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Z>();
+		Vec3 ext;
+		if (mRotation == Quat::sIdentity())
+			ext = he;
+		else
+		{
+			const Mat44 rot = Mat44::sRotation(mRotation);
+			ext = rot.GetAxisX().Abs() * he.Swizzle<SWIZZLE_X, SWIZZLE_X, SWIZZLE_X>()
+				+ rot.GetAxisY().Abs() * he.Swizzle<SWIZZLE_Y, SWIZZLE_Y, SWIZZLE_Y>()
+				+ rot.GetAxisZ().Abs() * he.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Z>();
+		}
 		const Vec3 pos(mPosition);
 		mBounds = AABox(pos - ext, pos + ext);
 		return;
@@ -142,6 +151,9 @@ void Body::SetPositionAndRotationInternal(RVec3Arg inPosition, QuatArg inRotatio
 
 	mPosition = inPosition + inRotation * mShape->GetCenterOfMass();
 	mRotation = inRotation;
+	mPoseStaticStep = 0;
+	++mPoseVersion;
+	++mRotVersion;
 
 	// Initialize bounding box
 	CalculateWorldSpaceBoundsInternal();
@@ -155,6 +167,9 @@ void Body::UpdateCenterOfMassInternal(Vec3Arg inPreviousCenterOfMass, bool inUpd
 {
 	// Update center of mass position so the world position for this body stays the same
 	mPosition += mRotation * (mShape->GetCenterOfMass() - inPreviousCenterOfMass);
+	mPoseStaticStep = 0;
+	++mPoseVersion;
+	++mRotVersion;
 
 	// Recalculate mass and inertia if requested
 	if (inUpdateMassProperties && mMotionProperties != nullptr)
@@ -189,6 +204,9 @@ void Body::SetShapeInternal(const Shape *inShape, bool inUpdateMassProperties)
 
 	// Update the shape
 	mShape = inShape;
+	mPoseStaticStep = 0;
+	++mPoseVersion;
+	++mRotVersion;
 	CacheShapeMetadataInternal(inShape);
 
 	// Update center of mass
@@ -368,6 +386,9 @@ void Body::RestoreState(StateRecorder &inStream)
 {
 	inStream.Read(mPosition);
 	inStream.Read(mRotation);
+	mPoseStaticStep = 0;
+	++mPoseVersion;
+	++mRotVersion;
 
 	if (mMotionProperties != nullptr)
 	{

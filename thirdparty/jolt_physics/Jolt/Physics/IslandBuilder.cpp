@@ -110,9 +110,16 @@ void IslandBuilder::LinkBodies(uint32 inFirst, uint32 inSecond)
 		JPH_ASSERT(false, "Out of links");
 #endif
 
+	// PlayForge v7-30: Zero-write fast-exit when both bodies already point to the same union-find ancestor
+	// (invariant: parent(A) == parent(B) => root(A) == root(B); eliminates 3rd random read & redundant AtomicMin!)
+	const uint32 l1 = mBodyLinks[inFirst].mLinkedTo.load(memory_order_relaxed);
+	const uint32 l2 = mBodyLinks[inSecond].mLinkedTo.load(memory_order_relaxed);
+	if (l1 == l2)
+		return;
+
 	// Start the algorithm with the two bodies
-	uint32 first_link_to = inFirst;
-	uint32 second_link_to = inSecond;
+	uint32 first_link_to = l1;
+	uint32 second_link_to = l2;
 
 	for (;;)
 	{
@@ -255,22 +262,52 @@ void IslandBuilder::BuildBodyIslands(const BodyID *inActiveBodies, uint32 inNumA
 	ValidateIslands(inNumActiveBodies);
 #endif
 
-	// Make the start array absolute (so far we only counted)
+	// Make the start array absolute (so far we only counted) and track dominant island for direct-stream scatter
+	uint32 dom_isl = 0;
+	uint32 dom_bodies = (mNumIslands > 0) ? body_island_starts[1] : 0;
 	for (uint32 island = 1; island < mNumIslands; ++island)
-		body_island_starts[island] += body_island_starts[island - 1];
-
-	// Convert the to a linear list grouped by island
-	for (uint32 i = 0; i < inNumActiveBodies; ++i)
 	{
-		BodyLink &link = mBodyLinks[i];
+		const uint32 cnt = body_island_starts[island + 1];
+		if (cnt > dom_bodies)
+		{
+			dom_bodies = cnt;
+			dom_isl = island;
+		}
+		body_island_starts[island] += body_island_starts[island - 1];
+	}
+	mDominantIsland = dom_isl;
+	mDominantIslandBodies = dom_bodies;
 
-		// Copy the body to the correct location in the array and increment it
-		uint32 &start = body_island_starts[link.mIslandIndex];
-		mBodyIslands[start] = inActiveBodies[i];
-		start++;
+	// Convert to a linear list grouped by island (register-cached dominant stream avoids random RMW on 98%+ of bodies!)
+	if (mNumIslands > 1 && dom_bodies * 2 >= inNumActiveBodies)
+	{
+		uint32 dom_pos = body_island_starts[dom_isl];
+		for (uint32 i = 0; i < inNumActiveBodies; ++i)
+		{
+			BodyLink &link = mBodyLinks[i];
+			const uint32 isl = link.mIslandIndex;
+			if (isl == dom_isl)
+				mBodyIslands[dom_pos++] = inActiveBodies[i];
+			else
+				mBodyIslands[body_island_starts[isl]++] = inActiveBodies[i];
+			link.mLinkedTo.store(i, memory_order_relaxed);
+		}
+		body_island_starts[dom_isl] = dom_pos;
+	}
+	else
+	{
+		for (uint32 i = 0; i < inNumActiveBodies; ++i)
+		{
+			BodyLink &link = mBodyLinks[i];
 
-		// Reset linked to field for the next update
-		link.mLinkedTo.store(i, memory_order_relaxed);
+			// Copy the body to the correct location in the array and increment it
+			uint32 &start = body_island_starts[link.mIslandIndex];
+			mBodyIslands[start] = inActiveBodies[i];
+			start++;
+
+			// Reset linked to field for the next update
+			link.mLinkedTo.store(i, memory_order_relaxed);
+		}
 	}
 
 	// We should now have a full array
@@ -281,7 +318,7 @@ void IslandBuilder::BuildBodyIslands(const BodyID *inActiveBodies, uint32 inNumA
 	mBodyIslandEnds = body_island_starts;
 }
 
-void IslandBuilder::BuildConstraintIslands(const uint32 *inConstraintToBody, uint32 inNumConstraints, uint32 *&outConstraints, uint32 *&outConstraintsEnd, TempAllocator *inTempAllocator) const
+void IslandBuilder::BuildConstraintIslands(uint32 *ioConstraintToBody, uint32 inNumConstraints, uint32 *&outConstraints, uint32 *&outConstraintsEnd, TempAllocator *inTempAllocator) const
 {
 	JPH_PROFILE_FUNCTION();
 
@@ -300,7 +337,7 @@ void IslandBuilder::BuildConstraintIslands(const uint32 *inConstraintToBody, uin
 		uint32 out_idx = 0;
 		for (uint32 constraint = 0; constraint < inNumConstraints; ++constraint)
 		{
-			if (inConstraintToBody[constraint] != Body::cInactiveIndex)
+			if (ioConstraintToBody[constraint] != Body::cInactiveIndex)
 				constraints[out_idx++] = constraint;
 		}
 		constraint_ends[0] = out_idx;
@@ -316,41 +353,88 @@ void IslandBuilder::BuildConstraintIslands(const uint32 *inConstraintToBody, uin
 	for (uint32 island = 0; island < mNumIslands; ++island)
 		constraint_ends[island] = 0;
 
-	// Loop over array and increment start relative position for the next island (PlayForge v7-21: +8 prefetch on mBodyLinks)
-	for (uint32 constraint = 0; constraint < inNumConstraints; ++constraint)
+	// Loop over array and increment start relative position for the next island
+	// PlayForge v7-30: Overwrite ioConstraintToBody[c] with resolved island_idx in Pass 1 + dominant-island register stream in Pass 1 & 2!
+	const bool use_dom_fast = (mDominantIslandBodies * 2 >= mNumActiveBodies);
+	const uint32 dom_isl = mDominantIsland;
+	if (use_dom_fast)
 	{
-		if (constraint + 8 < inNumConstraints)
+		uint32 dom_cnt = 0;
+		const uint32 n_pf = (inNumConstraints > 8u) ? (inNumConstraints - 8u) : 0u;
+		for (uint32 constraint = 0; constraint < n_pf; ++constraint)
 		{
-			const uint32 next_body = inConstraintToBody[constraint + 8];
+			const uint32 next_body = ioConstraintToBody[constraint + 8];
 			if (next_body != Body::cInactiveIndex)
 				PlayForgePrefetch(&mBodyLinks[next_body]);
+			const uint32 body_idx = ioConstraintToBody[constraint];
+			if (body_idx == Body::cInactiveIndex)
+				continue;
+			const uint32 island_idx = mBodyLinks[body_idx].mIslandIndex;
+			ioConstraintToBody[constraint] = island_idx;
+			if (island_idx == dom_isl)
+				++dom_cnt;
+			else
+				constraint_ends[island_idx + 1]++;
 		}
-		uint32 body_idx = inConstraintToBody[constraint];
-		if (body_idx == Body::cInactiveIndex)
-			continue; // Stage 8D-1: unused chunk tail slot
-		uint32 next_island_idx = mBodyLinks[body_idx].mIslandIndex + 1;
-		JPH_ASSERT(next_island_idx <= mNumIslands);
-		constraint_ends[next_island_idx]++;
+		for (uint32 constraint = n_pf; constraint < inNumConstraints; ++constraint)
+		{
+			const uint32 body_idx = ioConstraintToBody[constraint];
+			if (body_idx == Body::cInactiveIndex)
+				continue;
+			const uint32 island_idx = mBodyLinks[body_idx].mIslandIndex;
+			ioConstraintToBody[constraint] = island_idx;
+			if (island_idx == dom_isl)
+				++dom_cnt;
+			else
+				constraint_ends[island_idx + 1]++;
+		}
+		constraint_ends[dom_isl + 1] += dom_cnt;
+
+		for (uint32 island = 1; island < mNumIslands; ++island)
+			constraint_ends[island] += constraint_ends[island - 1];
+
+		uint32 *dom_out = constraints + constraint_ends[dom_isl];
+		for (uint32 constraint = 0; constraint < inNumConstraints; ++constraint)
+		{
+			const uint32 island_idx = ioConstraintToBody[constraint];
+			if (island_idx == dom_isl)
+				*dom_out++ = constraint;
+			else if (island_idx != Body::cInactiveIndex)
+				constraints[constraint_ends[island_idx]++] = constraint;
+		}
+		constraint_ends[dom_isl] = uint32(dom_out - constraints);
 	}
-
-	// Make start positions absolute
-	for (uint32 island = 1; island < mNumIslands; ++island)
-		constraint_ends[island] += constraint_ends[island - 1];
-
-	// Loop over array and collect constraints (PlayForge v7-21: +8 prefetch on mBodyLinks)
-	for (uint32 constraint = 0; constraint < inNumConstraints; ++constraint)
+	else
 	{
-		if (constraint + 8 < inNumConstraints)
+		for (uint32 constraint = 0; constraint < inNumConstraints; ++constraint)
 		{
-			const uint32 next_body = inConstraintToBody[constraint + 8];
-			if (next_body != Body::cInactiveIndex)
-				PlayForgePrefetch(&mBodyLinks[next_body]);
+			if (constraint + 8 < inNumConstraints)
+			{
+				const uint32 next_body = ioConstraintToBody[constraint + 8];
+				if (next_body != Body::cInactiveIndex)
+					PlayForgePrefetch(&mBodyLinks[next_body]);
+			}
+			uint32 body_idx = ioConstraintToBody[constraint];
+			if (body_idx == Body::cInactiveIndex)
+				continue; // Stage 8D-1: unused chunk tail slot
+			uint32 island_idx = mBodyLinks[body_idx].mIslandIndex;
+			ioConstraintToBody[constraint] = island_idx;
+			JPH_ASSERT(island_idx + 1 <= mNumIslands);
+			constraint_ends[island_idx + 1]++;
 		}
-		uint32 body_idx = inConstraintToBody[constraint];
-		if (body_idx == Body::cInactiveIndex)
-			continue; // Stage 8D-1: unused chunk tail slot
-		uint32 island_idx = mBodyLinks[body_idx].mIslandIndex;
-		constraints[constraint_ends[island_idx]++] = constraint;
+
+		// Make start positions absolute
+		for (uint32 island = 1; island < mNumIslands; ++island)
+			constraint_ends[island] += constraint_ends[island - 1];
+
+		// Loop over array and collect constraints (pure sequential read of resolved island indices)
+		for (uint32 constraint = 0; constraint < inNumConstraints; ++constraint)
+		{
+			uint32 island_idx = ioConstraintToBody[constraint];
+			if (island_idx == Body::cInactiveIndex)
+				continue; // Stage 8D-1: unused chunk tail slot
+			constraints[constraint_ends[island_idx]++] = constraint;
+		}
 	}
 
 	JPH_ASSERT(outConstraints == nullptr);
@@ -522,6 +606,8 @@ void IslandBuilder::ResetIslands(TempAllocator *inTempAllocator)
 	mMaxContacts = 0;
 	mNumContacts = 0;
 	mNumIslands = 0;
+	mDominantIsland = 0;
+	mDominantIslandBodies = 0;
 }
 
 JPH_NAMESPACE_END

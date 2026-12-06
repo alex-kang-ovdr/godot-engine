@@ -249,14 +249,34 @@ public:
 	void						CastAABox(const AABoxCast &inBox, CastShapeBodyCollector &ioCollector, const ObjectLayerFilter &inObjectLayerFilter, const TrackingVector &inTracking) const;
 
 	/// Find all colliding pairs between dynamic bodies, calls ioPairCollector for every pair found
-	void						FindCollidingPairs(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, const ObjectLayerPairFilter &inObjectLayerPairFilter) const;
+	void						FindCollidingPairs(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, const ObjectLayerPairFilter &inObjectLayerPairFilter, bool inIncrementalMovingOnly = false) const;
 
 	/// Stage 9B-1 / PlayForge v7-25: Fast 3D QuadTree pair query when all bodies in this layer are active dynamic bodies on one self-colliding layer
 	/// When inAllNoGroupFilter is true, skips all random Body* leaf dereferences in broadphase (exact AABB check deferred to L1-hot ProcessBodyPair!)
-	void						FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, bool inAllNoGroupFilter = false) const;
+	void						FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, bool inAllNoGroupFilter = false, bool inIncrementalMovingOnly = false) const;
 
 	/// Stage 9B-1: Exact number of bodies currently stored in this quad tree layer
 	inline uint32				GetNumBodies() const				{ return mNumBodies.load(memory_order_relaxed); }
+
+	/// PlayForge v7-30: Adaptive throttle for single-threaded full rebuilds on huge (>= 4096 body) trees when no add/remove occurred.
+	/// Heavy motion (>= 25% of bodies widened bounds): rebuild every 8 ticks to keep queries tight.
+	/// Settling / resting (< 25% widened): rebuild every 32 ticks to eliminate 4-6ms bpp P-core steal!
+	inline bool					ShouldThrottleUpdate()
+	{
+		const uint32 dirty_cnt = mDirtyUpdateCount.exchange(0u, memory_order_relaxed);
+		const uint32 nb = mNumBodies.load(memory_order_relaxed);
+		if (nb >= 4096u && !mHasStructuralChange.load(memory_order_relaxed))
+		{
+			const uint32 skip_limit = (nb >= 8192u && dirty_cnt < (nb >> 2)) ? 31u : 7u;
+			if (mDirtyFramesSkipped < skip_limit)
+			{
+				++mDirtyFramesSkipped;
+				return true;
+			}
+		}
+		mDirtyFramesSkipped = 0u;
+		return false;
+	}
 
 #ifdef JPH_TRACK_BROADPHASE_STATS
 	/// Sum up all the ticks spent in the various layers
@@ -349,6 +369,9 @@ private:
 
 	/// Flag to keep track of changes to the broadphase, if false, we don't need to UpdatePrepare/Finalize()
 	atomic<bool>				mIsDirty = false;
+	atomic<bool>				mHasStructuralChange = false;		///< PlayForge v7-30: True if bodies were added/removed since last rebuild
+	atomic<uint32>				mDirtyUpdateCount { 0 };			///< PlayForge v7-30: Cumulative bounds-widened bodies since last rebuild
+	uint32						mDirtyFramesSkipped = 0;			///< PlayForge v7-30: Consecutive dirty frames throttled on huge (>= 4096) trees
 
 	/// PlayForge v7-27: Persistent scratch buffers for single-threaded UpdatePrepare/BuildTree (zero per-frame heap alloc/free)
 	Array<NodeID>				mUpdateNodeIDs;
