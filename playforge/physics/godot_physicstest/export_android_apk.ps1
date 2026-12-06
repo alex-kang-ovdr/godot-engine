@@ -1,8 +1,8 @@
 param(
     [string]$TemplateApk = "$env:APPDATA\Godot\export_templates\4.7.2.stable\android_release.apk",
-    [string]$ForgeLibSo = "D:\Github\GoDotProjects-worktrees\Godot-Refactoring-Physics\platform\android\java\lib\libs\release\arm64-v8a\libgodot_android.so",
-    [string]$ForgeLibCxx = "D:\Github\GoDotProjects-worktrees\Godot-Refactoring-Physics\platform\android\java\lib\libs\release\arm64-v8a\libc++_shared.so",
-    [string]$HavokAddonDir = "D:\Github\GoDotProjects-worktrees\Godot-Refactoring-Physics\playforge\physics\addons\playforge_havok_physics",
+    [string]$ForgeLibSo = "",
+    [string]$ForgeLibCxx = "",
+    [string]$HavokAddonDir = "",
     [string]$SdkRoot = "D:\SDK\AndroidSDK",
     [string]$BuildToolsVersion = "35.0.1",
     [string]$JavaHome = "D:\SDK\jdk-17.0.15.6-hotspot",
@@ -18,11 +18,27 @@ param(
     [switch]$Stability,
     [int]$FixedFps = -1,
     [int]$PhysicsFps = 60,
-    [string]$OutputName = ""
+    [string]$OutputName = "",
+    [string]$AppLabel = ""
 )
 
 $ErrorActionPreference = "Stop"
 $projDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$candidateRepo = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $projDir))
+$repoRoot = if (Test-Path (Join-Path $candidateRepo "playforge\physics\addons\playforge_havok_physics")) {
+    $candidateRepo
+} else {
+    "D:\Github\GoDotProjects-worktrees\Godot-Refactoring-Physics"
+}
+if ([string]::IsNullOrWhiteSpace($ForgeLibSo)) {
+    $ForgeLibSo = Join-Path $repoRoot "platform\android\java\lib\libs\release\arm64-v8a\libgodot_android.so"
+}
+if ([string]::IsNullOrWhiteSpace($ForgeLibCxx)) {
+    $ForgeLibCxx = Join-Path $repoRoot "platform\android\java\lib\libs\release\arm64-v8a\libc++_shared.so"
+}
+if ([string]::IsNullOrWhiteSpace($HavokAddonDir)) {
+    $HavokAddonDir = Join-Path $repoRoot "playforge\physics\addons\playforge_havok_physics"
+}
 $distDir = Join-Path $projDir "dist"
 $stageDir = Join-Path $projDir "build_apk_$Variant"
 $btDir = Join-Path $SdkRoot "build-tools\$BuildToolsVersion"
@@ -44,6 +60,17 @@ if ([string]::IsNullOrWhiteSpace($OutputName)) {
     } else {
         $vTitle = if ($Variant -eq "forge") { "Forge" } elseif ($Variant -eq "havok") { "Havok" } else { "Stock" }
         $OutputName = "GodotPhysicsTest_${vTitle}${suffix}.apk"
+    }
+}
+if ([string]::IsNullOrWhiteSpace($AppLabel)) {
+    if ($Variant -eq "unified") {
+        $AppLabel = "Godot Physics"
+    } elseif ($Variant -eq "havok") {
+        $AppLabel = "Godot Havok"
+    } elseif ($Variant -eq "forge") {
+        $AppLabel = "Godot Forge"
+    } else {
+        $AppLabel = "Godot Stock"
     }
 }
 
@@ -184,6 +211,12 @@ try {
     }
 } finally {
     $zip.Dispose()
+}
+
+$arscPatcher = Join-Path $projDir "patch_arsc_label.py"
+if (Test-Path $arscPatcher) {
+    python $arscPatcher $workApk $AppLabel
+    if ($LASTEXITCODE -ne 0) { throw "patch_arsc_label.py failed" }
 }
 
 & "$btDir\zipalign.exe" -f -p 4 $workApk $alignedApk

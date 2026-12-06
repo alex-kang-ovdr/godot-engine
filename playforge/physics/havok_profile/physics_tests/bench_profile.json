@@ -11,7 +11,7 @@
     "affinity": "0xFFFF",
     "pt_exe": "D:\\Github\\GoDotProjects-worktrees\\Godot-Refactoring-Physics\\playforge\\physics\\havok_profile\\physics_tests\\bin\\PhysicsBench_x64.exe",
     "godot_exe": "D:\\Github\\GoDotProjects-worktrees\\Godot-Refactoring-Physics\\bin\\godot.windows.template_release.x86_64.console.exe",
-    "godot_project": "D:\\Github\\GoDotProjects\\Godot-PhysicsTest",
+    "godot_project": "D:\\Github\\GoDotProjects-worktrees\\Godot-Refactoring-Physics\\playforge\\physics\\godot_physicstest",
     "godot_havok_chunks": ["0-29", "30-59", "60-91"]
   },
   "android": {

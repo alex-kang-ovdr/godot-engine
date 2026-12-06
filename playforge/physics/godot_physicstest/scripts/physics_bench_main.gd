@@ -120,7 +120,20 @@ var s_frame := PackedFloat64Array()
 var ui_layer: CanvasLayer
 var touch_overlay: Control
 var perf_graph: Control
-var demo_opt: OptionButton
+var btn_demo_picker: Button
+var demo_modal_backdrop: Control
+var demo_modal_panel: PanelContainer
+var demo_modal_title: Label
+var demo_modal_scroll: ScrollContainer
+var demo_modal_list: VBoxContainer
+var demo_modal_item_btns: Array[Button] = []
+var demo_modal_style_normal: StyleBoxFlat
+var demo_modal_style_hover: StyleBoxFlat
+var demo_modal_style_active: StyleBoxFlat
+var _demo_drag_active := false
+var _demo_drag_moved := false
+var _demo_drag_start_y := 0.0
+var _demo_drag_start_scroll := 0
 var btn_engine_chip: Button
 var btn_threads: Button
 var btn_sleep: Button
@@ -466,67 +479,33 @@ func _setup_ui() -> void:
 	btn_prev.pressed.connect(func(): _step_demo(-1))
 	hbox.add_child(btn_prev)
 
-	demo_opt = OptionButton.new()
-	demo_opt.focus_mode = Control.FOCUS_NONE
-	demo_opt.custom_minimum_size = Vector2(220.0 * ui_scale, 0)
-	demo_opt.add_theme_font_size_override("font_size", maxi(11, int(round(12.0 * ui_scale))))
+	btn_demo_picker = Button.new()
+	btn_demo_picker.focus_mode = Control.FOCUS_NONE
+	btn_demo_picker.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	btn_demo_picker.clip_text = true
+	btn_demo_picker.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	var demo_font_sz := maxi(11, int(round(12.0 * ui_scale)))
+	btn_demo_picker.add_theme_font_size_override("font_size", demo_font_sz)
+	btn_demo_picker.add_theme_color_override("font_color", Color.WHITE)
 	var demo_bg := Color(0.118, 0.227, 0.541)
 	var demo_bd := Color(0.38, 0.58, 0.95, 0.8)
-	demo_opt.add_theme_stylebox_override("normal", _make_rounded_style(demo_bg, demo_bd, 6, 8, 4))
-	demo_opt.add_theme_stylebox_override("hover", _make_rounded_style(demo_bg.lightened(0.12), demo_bd.lightened(0.12), 6, 8, 4))
-	demo_opt.add_theme_stylebox_override("pressed", _make_rounded_style(demo_bg.darkened(0.12), demo_bd, 6, 8, 4))
-	demo_opt.add_theme_stylebox_override("focus", _make_rounded_style(demo_bg, demo_bd, 6, 8, 4))
+	btn_demo_picker.add_theme_stylebox_override("normal", _make_rounded_style(demo_bg, demo_bd, 6, 8, 4))
+	btn_demo_picker.add_theme_stylebox_override("hover", _make_rounded_style(demo_bg.lightened(0.12), demo_bd.lightened(0.12), 6, 8, 4))
+	btn_demo_picker.add_theme_stylebox_override("pressed", _make_rounded_style(demo_bg.darkened(0.12), demo_bd, 6, 8, 4))
+	btn_demo_picker.add_theme_stylebox_override("focus", _make_rounded_style(demo_bg, demo_bd, 6, 8, 4))
+	btn_demo_picker.pressed.connect(_open_demo_modal)
+	hbox.add_child(btn_demo_picker)
+	# Measure longest TC name at button font size and shrink width by exact 10%
+	var demo_font := btn_demo_picker.get_theme_font("font")
+	var max_tc_text_w := 220.0 * ui_scale
 	for d in PhysicsDemoBuilder.DEMO_LIST:
-		demo_opt.add_item(d.name)
-	demo_opt.item_selected.connect(func(idx: int): _load_demo_by_index(idx))
-	var popup := demo_opt.get_popup()
-	popup.add_theme_font_size_override("font_size", maxi(12, int(round(12.0 * ui_scale))))
-	popup.about_to_popup.connect(func(): popup.scroll_to_item.call_deferred(cur_demo_index))
-	if OS.get_name() == "Android" or OS.get_name() == "iOS":
-		var vp_sz_pop := get_viewport().get_visible_rect().size
-		popup.max_size = Vector2i(int(round(vp_sz_pop.x * 0.94)), int(round(vp_sz_pop.y * 0.85)))
-		var p_theme := Theme.new()
-		# Explicit dark panel + high-contrast text so all 92 TCs remain clearly visible on Android
-		var sb_panel := _make_rounded_style(Color(0.06, 0.09, 0.16, 0.97), Color(0.35, 0.52, 0.82, 0.85), 8, 8, 6)
-		p_theme.set_stylebox("panel", "PopupMenu", sb_panel)
-		p_theme.set_color("font_color", "PopupMenu", Color(0.95, 0.97, 1.0))
-		p_theme.set_color("font_hover_color", "PopupMenu", Color(1.0, 1.0, 1.0))
-		p_theme.set_constant("v_separation", "PopupMenu", int(round(6.0 * ui_scale)))
-		# Default Godot VScrollBar width is 8px (content_margin left=4 + right=4) -> 4x = 32px (16 + 16)
-		var sb_track := StyleBoxFlat.new()
-		sb_track.bg_color = Color(0.08, 0.11, 0.18, 0.92)
-		sb_track.set_corner_radius_all(12)
-		sb_track.content_margin_left = 16.0
-		sb_track.content_margin_right = 16.0
-		sb_track.content_margin_top = 4.0
-		sb_track.content_margin_bottom = 4.0
-
-		var sb_grab := StyleBoxFlat.new()
-		sb_grab.bg_color = Color(0.35, 0.65, 0.98, 0.90)
-		sb_grab.set_corner_radius_all(12)
-		sb_grab.content_margin_left = 16.0
-		sb_grab.content_margin_right = 16.0
-		sb_grab.content_margin_top = 16.0
-		sb_grab.content_margin_bottom = 16.0
-
-		var sb_grab_hl: StyleBoxFlat = sb_grab.duplicate()
-		sb_grab_hl.bg_color = Color(0.50, 0.78, 1.0, 0.96)
-		var sb_grab_pr: StyleBoxFlat = sb_grab.duplicate()
-		sb_grab_pr.bg_color = Color(0.20, 0.52, 0.92, 1.0)
-
-		p_theme.set_stylebox("scroll", "VScrollBar", sb_track)
-		p_theme.set_stylebox("scroll_focus", "VScrollBar", sb_track)
-		p_theme.set_stylebox("grabber", "VScrollBar", sb_grab)
-		p_theme.set_stylebox("grabber_highlight", "VScrollBar", sb_grab_hl)
-		p_theme.set_stylebox("grabber_pressed", "VScrollBar", sb_grab_pr)
-		popup.theme = p_theme
-	hbox.add_child(demo_opt)
-	# Reduce TC-name selector UI width by exactly 10% from natural fit-to-longest width
-	var orig_demo_w := demo_opt.get_combined_minimum_size().x
-	demo_opt.fit_to_longest_item = false
-	demo_opt.clip_text = true
-	demo_opt.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	demo_opt.custom_minimum_size = Vector2(round(orig_demo_w * 0.90), 0)
+		var tw := demo_font.get_string_size("%s ▾" % d.name, HORIZONTAL_ALIGNMENT_LEFT, -1, demo_font_sz).x
+		if tw > max_tc_text_w:
+			max_tc_text_w = tw
+	var orig_demo_w := max_tc_text_w + 18.0 * ui_scale
+	# Additional 10% width reduction from previous 0.90x (0.90 * 0.90 = 0.81x)
+	btn_demo_picker.custom_minimum_size = Vector2(round(orig_demo_w * 0.81), 0)
+	_update_demo_picker_title()
 
 	var btn_next := _make_mini_btn("▶", Color(0.118, 0.161, 0.231))
 	btn_next.pressed.connect(func(): _step_demo(1))
@@ -677,7 +656,231 @@ func _setup_ui() -> void:
 	btn_close.pressed.connect(func(): summary_panel.visible = false)
 	sv.add_child(btn_close)
 
+	# 5. Touch-Scrollable 92-TC Modal Demo Picker (replaces non-touch-scrollable PopupMenu on Android)
+	_setup_demo_modal()
+
 	_update_toolbar_labels()
+
+
+func _setup_demo_modal() -> void:
+	demo_modal_backdrop = Control.new()
+	demo_modal_backdrop.visible = false
+	demo_modal_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	demo_modal_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	demo_modal_backdrop.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
+			_close_demo_modal()
+	)
+	ui_layer.add_child(demo_modal_backdrop)
+
+	var scrim := ColorRect.new()
+	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scrim.color = Color(0.02, 0.04, 0.08, 0.74)
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	demo_modal_backdrop.add_child(scrim)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	demo_modal_backdrop.add_child(center)
+
+	demo_modal_panel = PanelContainer.new()
+	demo_modal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	demo_modal_panel.add_theme_stylebox_override("panel", _make_rounded_style(Color(0.055, 0.082, 0.145, 0.98), Color(0.32, 0.56, 0.96, 0.92), 10, 12, 10))
+	center.add_child(demo_modal_panel)
+
+	var mv := VBoxContainer.new()
+	mv.add_theme_constant_override("separation", int(round(6.0 * ui_scale)))
+	demo_modal_panel.add_child(mv)
+
+	# Header Row: Title + Count + Close Button
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", int(round(8.0 * ui_scale)))
+	mv.add_child(hdr)
+
+	demo_modal_title = Label.new()
+	demo_modal_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	demo_modal_title.add_theme_font_size_override("font_size", maxi(13, int(round(14.0 * ui_scale))))
+	demo_modal_title.add_theme_color_override("font_color", Color(0.88, 0.94, 1.0))
+	demo_modal_title.text = "Select Demo (%d TCs · #00 ~ #%02d)" % [PhysicsDemoBuilder.DEMO_LIST.size(), PhysicsDemoBuilder.DEMO_LIST.size() - 1]
+	hdr.add_child(demo_modal_title)
+
+	var btn_x := _make_mini_btn("✕ Close", Color(0.35, 0.14, 0.18), Color(0.90, 0.35, 0.42, 0.85))
+	btn_x.pressed.connect(_close_demo_modal)
+	hdr.add_child(btn_x)
+
+	# Category Quick-Jump Row (all 9 sections visible at once, wraps cleanly on narrow portrait screens)
+	var cat_row := HFlowContainer.new()
+	cat_row.add_theme_constant_override("h_separation", int(round(4.0 * ui_scale)))
+	cat_row.add_theme_constant_override("v_separation", int(round(4.0 * ui_scale)))
+	mv.add_child(cat_row)
+
+	var cats := [
+		{"label": "00 Basic",  "idx": 0,  "bg": Color(0.118, 0.161, 0.231), "bd": Color(0.45, 0.55, 0.70, 0.8)},
+		{"label": "15 Joint",  "idx": 15, "bg": Color(0.118, 0.161, 0.231), "bd": Color(0.45, 0.55, 0.70, 0.8)},
+		{"label": "20 Pyr",    "idx": 20, "bg": Color(0.118, 0.161, 0.231), "bd": Color(0.45, 0.55, 0.70, 0.8)},
+		{"label": "40 Perf",   "idx": 40, "bg": Color(0.118, 0.161, 0.231), "bd": Color(0.45, 0.55, 0.70, 0.8)},
+		{"label": "65 Comp",   "idx": 65, "bg": Color(0.118, 0.161, 0.231), "bd": Color(0.45, 0.55, 0.70, 0.8)},
+		{"label": "69 Ray",    "idx": 69, "bg": Color(0.118, 0.161, 0.231), "bd": Color(0.45, 0.55, 0.70, 0.8)},
+		{"label": "75 Prof",   "idx": 75, "bg": Color(0.118, 0.161, 0.231), "bd": Color(0.45, 0.55, 0.70, 0.8)},
+		{"label": "77 Havok",  "idx": 77, "bg": Color(0.08, 0.28, 0.20),     "bd": Color(0.20, 0.85, 0.52, 0.9)},
+		{"label": "86 ISM",    "idx": 86, "bg": Color(0.06, 0.26, 0.38),     "bd": Color(0.05, 0.82, 0.98, 0.95)},
+	]
+	for c in cats:
+		var cidx: int = int(c.idx)
+		var cb := _make_mini_btn(str(c.label), c.bg, c.bd)
+		cb.add_theme_font_size_override("font_size", maxi(10, int(round(11.0 * ui_scale))))
+		cb.pressed.connect(func(): _scroll_demo_modal_to(cidx, true))
+		cat_row.add_child(cb)
+
+	# Touch-Scrollable 92-Item List
+	demo_modal_scroll = ScrollContainer.new()
+	demo_modal_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	demo_modal_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	demo_modal_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	demo_modal_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_ALWAYS
+	demo_modal_scroll.scroll_deadzone = int(round(10.0 * ui_scale))
+	demo_modal_scroll.gui_input.connect(_on_demo_list_gui_input)
+
+	var sb_track := StyleBoxFlat.new()
+	sb_track.bg_color = Color(0.08, 0.11, 0.18, 0.92)
+	sb_track.set_corner_radius_all(int(round(8.0 * ui_scale)))
+	sb_track.content_margin_left = 10.0 * ui_scale
+	sb_track.content_margin_right = 10.0 * ui_scale
+	var sb_grab := StyleBoxFlat.new()
+	sb_grab.bg_color = Color(0.35, 0.65, 0.98, 0.90)
+	sb_grab.set_corner_radius_all(int(round(8.0 * ui_scale)))
+	sb_grab.content_margin_left = 10.0 * ui_scale
+	sb_grab.content_margin_right = 10.0 * ui_scale
+	sb_grab.content_margin_top = 12.0 * ui_scale
+	sb_grab.content_margin_bottom = 12.0 * ui_scale
+	var vsb := demo_modal_scroll.get_v_scroll_bar()
+	if vsb != null:
+		vsb.add_theme_stylebox_override("scroll", sb_track)
+		vsb.add_theme_stylebox_override("grabber", sb_grab)
+		var sb_grab_hl: StyleBoxFlat = sb_grab.duplicate()
+		sb_grab_hl.bg_color = Color(0.52, 0.80, 1.0, 0.98)
+		vsb.add_theme_stylebox_override("grabber_highlight", sb_grab_hl)
+		vsb.add_theme_stylebox_override("grabber_pressed", sb_grab_hl)
+	mv.add_child(demo_modal_scroll)
+
+	demo_modal_list = VBoxContainer.new()
+	demo_modal_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	demo_modal_list.add_theme_constant_override("separation", int(round(3.0 * ui_scale)))
+	demo_modal_scroll.add_child(demo_modal_list)
+
+	demo_modal_style_normal = _make_rounded_style(Color(0.09, 0.13, 0.22, 0.92), Color(0.22, 0.29, 0.42, 0.55), 6, 10, 7)
+	demo_modal_style_hover  = _make_rounded_style(Color(0.14, 0.22, 0.36, 0.96), Color(0.42, 0.62, 0.92, 0.85), 6, 10, 7)
+	demo_modal_style_active = _make_rounded_style(Color(0.12, 0.30, 0.62, 0.98), Color(0.25, 0.82, 1.0, 0.95), 6, 10, 7)
+
+	demo_modal_item_btns.clear()
+	var item_font_sz := maxi(12, int(round(12.5 * ui_scale)))
+	for i in range(PhysicsDemoBuilder.DEMO_LIST.size()):
+		var d: Dictionary = PhysicsDemoBuilder.DEMO_LIST[i]
+		var ib := Button.new()
+		ib.text = str(d.name)
+		ib.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		ib.focus_mode = Control.FOCUS_NONE
+		ib.mouse_filter = Control.MOUSE_FILTER_PASS
+		ib.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ib.clip_text = true
+		ib.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ib.add_theme_font_size_override("font_size", item_font_sz)
+		ib.add_theme_color_override("font_color", Color(0.93, 0.96, 1.0))
+		ib.add_theme_stylebox_override("normal", demo_modal_style_normal)
+		ib.add_theme_stylebox_override("hover", demo_modal_style_hover)
+		ib.add_theme_stylebox_override("pressed", demo_modal_style_active)
+		var idx_capture := i
+		ib.gui_input.connect(_on_demo_list_gui_input)
+		ib.pressed.connect(func(): _on_demo_modal_item_pressed(idx_capture))
+		demo_modal_list.add_child(ib)
+		demo_modal_item_btns.append(ib)
+
+
+func _update_demo_picker_title() -> void:
+	if btn_demo_picker != null and cur_demo_index >= 0 and cur_demo_index < PhysicsDemoBuilder.DEMO_LIST.size():
+		btn_demo_picker.text = "%s ▾" % str(PhysicsDemoBuilder.DEMO_LIST[cur_demo_index].name)
+	if demo_modal_title != null:
+		demo_modal_title.text = "Select Demo (%d TCs · #00~#%02d · Active #%02d)" % [
+			PhysicsDemoBuilder.DEMO_LIST.size(),
+			PhysicsDemoBuilder.DEMO_LIST.size() - 1,
+			cur_demo_index,
+		]
+	for i in range(demo_modal_item_btns.size()):
+		var ib := demo_modal_item_btns[i]
+		var base_name := str(PhysicsDemoBuilder.DEMO_LIST[i].name)
+		if i == cur_demo_index:
+			ib.text = "● %s" % base_name
+			ib.add_theme_stylebox_override("normal", demo_modal_style_active)
+		else:
+			ib.text = base_name
+			ib.add_theme_stylebox_override("normal", demo_modal_style_normal)
+
+
+func _open_demo_modal() -> void:
+	if demo_modal_backdrop == null:
+		return
+	var vp := get_viewport().get_visible_rect().size
+	var mw := clampf(vp.x * 0.90, 320.0, minf(vp.x * 0.92, 620.0 * ui_scale))
+	var mh := clampf(vp.y * 0.84, 280.0, vp.y * 0.88)
+	demo_modal_panel.custom_minimum_size = Vector2(round(mw), round(mh))
+	_update_demo_picker_title()
+	_demo_drag_active = false
+	_demo_drag_moved = false
+	demo_modal_backdrop.visible = true
+	call_deferred("_scroll_demo_modal_to", cur_demo_index, false)
+
+
+func _close_demo_modal() -> void:
+	if demo_modal_backdrop != null:
+		demo_modal_backdrop.visible = false
+	_demo_drag_active = false
+	_demo_drag_moved = false
+
+
+func _scroll_demo_modal_to(idx: int, align_top := false) -> void:
+	if demo_modal_scroll == null or idx < 0 or idx >= demo_modal_item_btns.size():
+		return
+	await get_tree().process_frame
+	if demo_modal_scroll == null or not demo_modal_backdrop.visible:
+		return
+	var target_btn := demo_modal_item_btns[idx]
+	var y_top := target_btn.position.y
+	var view_h := demo_modal_scroll.size.y
+	var desired := y_top if align_top else maxf(0.0, y_top - view_h * 0.40)
+	var vsb := demo_modal_scroll.get_v_scroll_bar()
+	var max_v := int(round(maxf(0.0, vsb.max_value - vsb.page))) if vsb != null else 999999
+	demo_modal_scroll.scroll_vertical = clampi(int(round(desired)), 0, max_v)
+
+
+func _on_demo_list_gui_input(ev: InputEvent) -> void:
+	if demo_modal_scroll == null or not demo_modal_backdrop.visible:
+		return
+	if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
+		if ev.pressed:
+			_demo_drag_active = true
+			_demo_drag_moved = false
+			_demo_drag_start_y = ev.global_position.y
+			_demo_drag_start_scroll = demo_modal_scroll.scroll_vertical
+		else:
+			_demo_drag_active = false
+	elif ev is InputEventMouseMotion and _demo_drag_active and (ev.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+		var mm := ev as InputEventMouseMotion
+		var dy: float = mm.global_position.y - _demo_drag_start_y
+		if absf(dy) >= 10.0 * ui_scale:
+			_demo_drag_moved = true
+		if _demo_drag_moved:
+			var vsb := demo_modal_scroll.get_v_scroll_bar()
+			var max_v := int(round(maxf(0.0, vsb.max_value - vsb.page))) if vsb != null else 999999
+			demo_modal_scroll.scroll_vertical = clampi(_demo_drag_start_scroll - int(round(dy)), 0, max_v)
+
+
+func _on_demo_modal_item_pressed(idx: int) -> void:
+	if _demo_drag_moved:
+		_demo_drag_moved = false
+		return
+	_close_demo_modal()
+	_load_demo_by_index(idx)
 
 
 func _update_toolbar_labels() -> void:
@@ -806,8 +1009,7 @@ func _step_demo(delta_idx: int) -> void:
 
 func _load_demo_by_index(idx: int) -> void:
 	cur_demo_index = clampi(idx, 0, PhysicsDemoBuilder.DEMO_LIST.size() - 1)
-	if demo_opt != null:
-		demo_opt.select(cur_demo_index)
+	_update_demo_picker_title()
 	var meta: Dictionary = PhysicsDemoBuilder.DEMO_LIST[cur_demo_index]
 	_load_demo_id(int(meta.id))
 
@@ -923,8 +1125,7 @@ func _start_next_bench_demo() -> void:
 	for i in range(PhysicsDemoBuilder.DEMO_LIST.size()):
 		if int(PhysicsDemoBuilder.DEMO_LIST[i].id) == did:
 			cur_demo_index = i
-			if demo_opt != null:
-				demo_opt.select(i)
+			_update_demo_picker_title()
 			break
 	var meta: Dictionary = PhysicsDemoBuilder.get_demo_meta(did)
 	bench_target_ticks = opt_ticks_override if opt_ticks_override > 0 else int(meta.ticks)
@@ -1173,8 +1374,16 @@ func _capture_screenshot(demo_id: int) -> void:
 		print("[GODOT_BENCH_SHOT] %s" % path)
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and demo_modal_backdrop != null and demo_modal_backdrop.visible:
+		_close_demo_modal()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE and demo_modal_backdrop != null and demo_modal_backdrop.visible:
+			_close_demo_modal()
+			return
 		if event.keycode == KEY_SPACE:
 			_toggle_pause()
 		elif event.keycode == KEY_R:
