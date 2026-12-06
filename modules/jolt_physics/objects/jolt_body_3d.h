@@ -126,6 +126,7 @@ private:
 	bool tracked_contact_reporter = false;
 	bool tracked_surface_velocity = false;
 	bool tracked_custom_pre_step_env = false;
+	bool tracked_sleepable_dynamic = false;
 
 	void _sync_space_fast_path_flags(bool p_leaving_space = false);
 

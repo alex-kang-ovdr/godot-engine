@@ -962,7 +962,7 @@ void ContactConstraintManager::FinalizeSolverBufferArrays(
 	{
 		simd_active = true;
 		const uint32 full_batches = inN / cPlayForgeSimdWidth;
-		const uint32 partial_headroom = (cPlayForgeSimdWidth > 4u) ? min<uint32>((inN / 4u) - full_batches, 128u) : 0u;
+		const uint32 partial_headroom = (cPlayForgeSimdWidth > 4u) ? min<uint32>((inN / 4u) - full_batches, 512u) : 0u;
 		const uint32 max_simd_batches = full_batches + partial_headroom + 1u;
 		const uint32 need_descs = max_simd_batches + 1u;
 		const uint32 need_rem = inN;
@@ -4790,6 +4790,51 @@ JPH_INLINE bool ContactConstraintManager::sSolveVelocityPacked(const SolverVelHe
 	return sSolveVelocityPackedImpl<Type1, Type2, true, UseSolverBodies, UseFma, UseEpsRsqrt>(inHdr, inPosHdr, ioPts);
 }
 
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
+namespace
+{
+constexpr uint32 cPlayForgeMaxSimdCount = 1536u;
+constexpr uint32 cPlayForgeMinPartialLanes = (cPlayForgeSimdWidth >= 8u) ? 4u : cPlayForgeSimdWidth;
+constexpr uint32 cPlayForgeMaxSimdGroups = cPlayForgeMaxSimdCount / cPlayForgeMinPartialLanes;
+
+struct PlayForgeSimdWarmScratch
+{
+	uint16 iso_dd4[cPlayForgeMaxSimdCount];
+	uint16 iso_ds4[cPlayForgeMaxSimdCount];
+	uint16 iso_sd4[cPlayForgeMaxSimdCount];
+	uint16 iso_ds13[cPlayForgeMaxSimdCount];
+	uint16 iso_sd13[cPlayForgeMaxSimdCount];
+	uint16 iso3[cPlayForgeMaxSimdCount];
+	uint16 iso12[cPlayForgeMaxSimdCount];
+	uint16 gen_stat[cPlayForgeMaxSimdCount];
+	uint16 gen34[cPlayForgeMaxSimdCount];
+	uint16 gen12[cPlayForgeMaxSimdCount];
+	uint16 rem_k[cPlayForgeMaxSimdCount];
+	uint16 iso_leftover[cPlayForgeMaxSimdCount];
+	uint32 k_b1[cPlayForgeMaxSimdCount];
+	uint32 k_b2[cPlayForgeMaxSimdCount];
+	uint32 orig_idx[cPlayForgeMaxSimdCount];
+	Body *k_body1[cPlayForgeMaxSimdCount];
+	Body *k_body2[cPlayForgeMaxSimdCount];
+	MotionProperties *k_mp1[cPlayForgeMaxSimdCount];
+	MotionProperties *k_mp2[cPlayForgeMaxSimdCount];
+	uint8 k_np[cPlayForgeMaxSimdCount];
+	uint8 k_pair_type[cPlayForgeMaxSimdCount];
+	uint8 k_has_f[cPlayForgeMaxSimdCount];
+	uint16 iso_groups[cPlayForgeMaxSimdGroups][cPlayForgeSimdWidth];
+	uint8 iso_group_max_np[cPlayForgeMaxSimdGroups];
+	uint16 gen_groups[cPlayForgeMaxSimdGroups][cPlayForgeSimdWidth];
+	uint8 gen_group_max_np[cPlayForgeMaxSimdGroups];
+};
+
+#if defined(JPH_CPU_WASM) && !defined(__EMSCRIPTEN_PTHREADS__)
+static PlayForgeSimdWarmScratch s_pf_simd_warm_tls;
+#else
+static thread_local PlayForgeSimdWarmScratch s_pf_simd_warm_tls;
+#endif
+} // namespace
+#endif
+
 template <class MotionPropertiesCallback>
 void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraintIdxBegin, uint32 *inConstraintIdxEnd, float inWarmStartImpulseRatio, MotionPropertiesCallback &ioCallback, bool inIsBodyDisjoint)
 {
@@ -4806,24 +4851,25 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 	const SolverBodyVel *sb_all_ws = use_sb ? mSolverBodies.data() : nullptr;
 
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
-	// Stage 8B / Stage 9D / P3: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA packing & warm-start for
-	// both LargeIslandSplitter body-disjoint splits AND greedy-colored non-split small/medium islands (count 16..256).
+	// Stage 8B / Stage 9D / P3 / PlayForge v7-29: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA packing & warm-start for
+	// both LargeIslandSplitter body-disjoint splits AND greedy-colored non-split small/medium islands (count 16..1536).
+	// Uses shared thread_local PlayForgeSimdWarmScratch to eliminate 40KB+ __chkstk stack frames.
 	constexpr uint32 cSimdW = cPlayForgeSimdWidth;
-	constexpr uint32 cMinPartialLanes = (cSimdW >= 8u) ? 4u : cSimdW;
-	constexpr uint32 cMaxSimdCount = 512u;
-	constexpr uint32 cMaxSimdGroups = cMaxSimdCount / cMinPartialLanes;
+	constexpr uint32 cMinPartialLanes = cPlayForgeMinPartialLanes;
+	constexpr uint32 cMaxSimdCount = cPlayForgeMaxSimdCount;
 	constexpr uint16 cSimdPadLane = 0xFFFFu;
 	if (((inIsBodyDisjoint && count >= cSimdW) || (!inIsBodyDisjoint && count >= 16u))
 		&& count <= cMaxSimdCount && use_sb
 		&& (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 16) != 0
 		&& (stage8_flags & 8) != 0 && mSimdDescCap > 0 && mSolverHeaderCap > 0)
 	{
-		uint16 iso_dd4[cMaxSimdCount], iso_ds4[cMaxSimdCount], iso_sd4[cMaxSimdCount], iso_ds13[cMaxSimdCount], iso_sd13[cMaxSimdCount], iso3[cMaxSimdCount], iso12[cMaxSimdCount];
-		uint16 gen_stat[cMaxSimdCount], gen34[cMaxSimdCount], gen12[cMaxSimdCount], rem_k[cMaxSimdCount];
-		uint32 k_b1[cMaxSimdCount], k_b2[cMaxSimdCount];
-		Body *k_body1[cMaxSimdCount], *k_body2[cMaxSimdCount];
-		MotionProperties *k_mp1[cMaxSimdCount], *k_mp2[cMaxSimdCount];
-		uint8 k_np[cMaxSimdCount], k_pair_type[cMaxSimdCount], k_has_f[cMaxSimdCount];
+		PlayForgeSimdWarmScratch &tls = s_pf_simd_warm_tls;
+		uint16 *iso_dd4 = tls.iso_dd4, *iso_ds4 = tls.iso_ds4, *iso_sd4 = tls.iso_sd4, *iso_ds13 = tls.iso_ds13, *iso_sd13 = tls.iso_sd13, *iso3 = tls.iso3, *iso12 = tls.iso12;
+		uint16 *gen_stat = tls.gen_stat, *gen34 = tls.gen34, *gen12 = tls.gen12, *rem_k = tls.rem_k;
+		uint32 *k_b1 = tls.k_b1, *k_b2 = tls.k_b2;
+		Body **k_body1 = tls.k_body1, **k_body2 = tls.k_body2;
+		MotionProperties **k_mp1 = tls.k_mp1, **k_mp2 = tls.k_mp2;
+		uint8 *k_np = tls.k_np, *k_pair_type = tls.k_pair_type, *k_has_f = tls.k_has_f;
 		uint32 n_iso_dd4 = 0, n_iso_ds4 = 0, n_iso_sd4 = 0, n_iso_ds13 = 0, n_iso_sd13 = 0, n_iso3 = 0, n_iso12 = 0;
 		uint32 n_gen_stat = 0, n_gen34 = 0, n_gen12 = 0, n_rem = 0;
 		uint32 batch_pos_pts = 0;
@@ -4847,9 +4893,9 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				k_np[k] = 4u;
 				batch_pos_pts += 4u;
 				k_has_f[k] = 1u;
-				// PlayForge v7-25: Zero-Body*-dereference Pass 1 on CompactIsoContact when DummyCallback + skip_pos + no DOF lock!
+				// PlayForge v7-25 / v7-29: Zero-Body*-dereference Pass 1 on CompactIsoContact when (DummyCallback || !mAnyStepOverride) + skip_pos + no DOF lock!
 				constexpr bool cIsDummyCb = std::is_same_v<MotionPropertiesCallback, DummyCalculateSolverSteps>;
-				if (cIsDummyCb && mSkipPosPack && !mAnyTransDofLock && allow_iso)
+				if ((cIsDummyCb || !mAnyStepOverride) && mSkipPosPack && !mAnyTransDofLock && allow_iso)
 				{
 					const uint8 pair_type = cc.GetPackedPairType();
 					uint32 b1_idx = cc.GetPackedActIdx1();
@@ -5016,13 +5062,13 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 		}
 
 		// Form body-disjoint SIMD groups (either direct bucketing when already disjoint, or O(count) greedy coloring)
-		uint16 iso_groups[cMaxSimdGroups][cSimdW];
-		uint8 iso_group_max_np[cMaxSimdGroups];
+		auto &iso_groups = tls.iso_groups;
+		uint8 *iso_group_max_np = tls.iso_group_max_np;
 		uint32 n_iso_groups = 0;
 		uint32 iso_pts_needed = 0;
 
-		uint16 gen_groups[cMaxSimdGroups][cSimdW];
-		uint8 gen_group_max_np[cMaxSimdGroups];
+		auto &gen_groups = tls.gen_groups;
+		uint8 *gen_group_max_np = tls.gen_group_max_np;
 		uint32 n_gen_groups = 0;
 		uint32 gen_pts_needed = 0;
 		uint32 simd_covered = 0;
@@ -5199,7 +5245,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				}
 			};
 
-			uint16 iso_leftover[cMaxSimdCount];
+			uint16 *iso_leftover = tls.iso_leftover;
 			uint32 n_iso_leftover = 0;
 			if (n_iso_ds4 + n_iso_sd4 + n_iso_dd4 + n_iso_ds13 + n_iso_sd13 + n_iso3 + n_iso12 > 0)
 			{
@@ -5254,17 +5300,22 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				SolverVelHeader *hdr_out = mSolverHeaders.data() + hdr_base;
 				SolverPosHeader *pos_hdr_out = mSolverPosHeaders.data() + hdr_base;
 				SolverPosPoint *pos_out = need_pos_pts_batch > 0 ? (mSolverPosPoints.data() + pos_base) : nullptr;
-				uint32 orig_idx[cMaxSimdCount];
+				uint32 *orig_idx = tls.orig_idx;
 				uint32 pos_cur = pos_base;
 
 				// 1. Populate SolverVelHeader / SolverPosHeader
-				// PlayForge v7-21: When skip_simd_pos is true, SIMD-covered contacts NEVER read SolverVelHeader or SolverPosHeader!
+				// PlayForge v7-21 / v7-29: When skip_simd_pos is true, SIMD-covered contacts NEVER read SolverVelHeader or SolverPosHeader!
 				// Skip all count * 112B dead header writes (only write slot 0 for cFlagHasSimdBatch + n_rem remainder slots).
 				if (skip_simd_pos)
 				{
 					if constexpr (std::is_same_v<MotionPropertiesCallback, DummyCalculateSolverSteps>)
 					{
 						memcpy(orig_idx, inConstraintIdxBegin, count * sizeof(uint32));
+					}
+					else if (!mAnyStepOverride)
+					{
+						memcpy(orig_idx, inConstraintIdxBegin, count * sizeof(uint32));
+						ioCallback.MergeRaw(0u, 0u, true, true);
 					}
 					else
 					{

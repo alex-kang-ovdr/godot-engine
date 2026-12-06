@@ -2649,6 +2649,18 @@ void PhysicsSystem::ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator,
 		Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
 		Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
 
+		// PlayForge v7-29: Bypass mSimCollideBodyVsBody std::function + Godot lambda for standard non-sensor pairs
+		// (sDefaultSimCollideBodyVsBody unwraps OVERRIDE_USER_DATA and preserves InternalEdgeRemovingCollector on Mesh/Compound).
+		const bool fast_non_sensor_dispatch = !(body1->IsSensor() || body2->IsSensor())
+			&& mSimShapeFilter == nullptr
+			&& g_playforge_default_non_sensor_collide.load(std::memory_order_relaxed);
+		auto dispatch_body_pair = [&](CollideShapeCollector &ioCol) {
+			if (fast_non_sensor_dispatch)
+				sDefaultSimCollideBodyVsBody(*body1, *body2, transform1, transform2, settings, ioCol, shape_filter.GetFilter());
+			else
+				mSimCollideBodyVsBody(*body1, *body2, transform1, transform2, settings, ioCol, shape_filter.GetFilter());
+		};
+
 		if (mPhysicsSettings.mUseManifoldReduction				// Check global flag
 			&& body1->GetUseManifoldReductionWithBody(*body2))	// Check body flag
 		{
@@ -2784,7 +2796,7 @@ void PhysicsSystem::ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator,
 				});
 
 				ReductionCollideShapeCollector collector(this, body1, body2, s_pf_red_tls.mManifolds);
-				mSimCollideBodyVsBody(*body1, *body2, transform1, transform2, settings, collector, shape_filter.GetFilter());
+				dispatch_body_pair(collector);
 
 				for (ContactManifold &manifold : s_pf_red_tls.mManifolds)
 				{
@@ -2899,7 +2911,7 @@ void PhysicsSystem::ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator,
 			NonReductionCollideShapeCollector collector(this, ioContactAllocator, body1, body2, body_pair_handle);
 
 			// Perform collision detection between the two shapes
-			mSimCollideBodyVsBody(*body1, *body2, transform1, transform2, settings, collector, shape_filter.GetFilter());
+			dispatch_body_pair(collector);
 
 			constraint_created = collector.mConstraintCreated;
 		}
@@ -3271,11 +3283,13 @@ void PhysicsSystem::JobPreIntegrateVelocity(PhysicsUpdateContext *ioContext, Phy
 		ioStep->mActiveBodyToCCDBody = nullptr;
 	}
 
-	// PlayForge v7-28: When Stage 10B-1 Baumgarte skips all NGS position passes (no mesh, no joints, no CCD, no sleep, no step overrides),
+	// PlayForge v7-28.1: When Stage 10B-1 Baumgarte skips all NGS position passes (no mesh, no joints, no CCD, no sleep, no step overrides)
+	// AND active rigid bodies >= 768 (avoids multi-thread NotifyBodiesAABBChanged contention on small/medium scenes like #24),
 	// fuse CalculateWorldSpaceBoundsInternal + Stage 10E NotifyChanged + ResetForce/Torque directly into L1-hot JobIntegrateVelocity!
 	const bool use_stage10_baumgarte = ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0) && !mContactManager.HasMeshContact();
 	const bool fuse_pos_bounds = use_stage10_baumgarte
 		&& ioStep->mCCDBodiesCapacity == 0u
+		&& mBodyManager.GetNumActiveBodies(EBodyType::RigidBody) >= 768u
 		&& ioStep->mNumActiveConstraints.load(memory_order_relaxed) == 0u
 		&& !mPhysicsSettings.mAllowSleeping
 		&& !mContactManager.HasStepOverride();
@@ -3299,8 +3313,8 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 	uint32 num_active_bodies_after_find_collisions = ioStep->mActiveBodyReadIdx;
 
 	// We can move bodies that are not part of an island. In this case we need to notify the broadphase of the movement.
-	static constexpr int cBodiesBatch = 512;
-	BodyID *bodies_to_update_bounds = (BodyID *)JPH_STACK_ALLOC(cBodiesBatch * sizeof(BodyID));
+	static constexpr int cBodiesBatch = 64;
+	BodyID bodies_to_update_bounds[cBodiesBatch];
 	int num_bodies_to_update_bounds = 0;
 
 	const bool fuse_pos_bounds = ioStep->mFusedPosBoundsInIntegrate;
@@ -3320,9 +3334,10 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 
 		// Process the batch
 		const bool has_solver_bodies = mContactManager.HasSolverBodies();
+		const bool do_pf = (active_body_idx_end - active_body_idx) >= 32u;
 		while (active_body_idx < active_body_idx_end)
 		{
-			if (active_body_idx + 4u < active_body_idx_end)
+			if (do_pf && active_body_idx + 4u < active_body_idx_end)
 			{
 				const char *pf_b = reinterpret_cast<const char *>(&mBodyManager.GetBody(active_bodies[active_body_idx + 4u]));
 				PlayForgePrefetch(pf_b);
@@ -3938,25 +3953,37 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
 			JPH_PROFILE("Sort");
 
 			CCDBody *src_ccd_bodies = ioStep->mCCDBodies;
-			uint miss_write = num_ccd_bodies;
-			for (uint i = 0; i < num_ccd_bodies; ++i)
+			auto ccd_less = [](const CCDBody *inBody1, const CCDBody *inBody2)
 			{
-				CCDBody *cb = src_ccd_bodies + i;
-				if (!cb->mBodyID2.IsInvalid())
-					sorted_ccd_bodies[num_ccd_hits++] = cb;
-				else
-					sorted_ccd_bodies[--miss_write] = cb;
+				if (inBody1->mFractionPlusSlop != inBody2->mFractionPlusSlop)
+					return inBody1->mFractionPlusSlop < inBody2->mFractionPlusSlop;
+
+				return inBody1->mBodyID1 < inBody2->mBodyID1;
+			};
+
+			// PlayForge v7-28.1: Gate O(N) hit/miss partition on num_ccd_bodies >= 128 so small high-hit-rate CCD scenes
+			// (e.g. #14 Plunger) avoid extra 160B struct scans, while large sparse-hit scenes (#64 1600 convex) skip sorting misses.
+			if (num_ccd_bodies >= 128u)
+			{
+				uint miss_write = num_ccd_bodies;
+				for (uint i = 0; i < num_ccd_bodies; ++i)
+				{
+					CCDBody *cb = src_ccd_bodies + i;
+					if (!cb->mBodyID2.IsInvalid())
+						sorted_ccd_bodies[num_ccd_hits++] = cb;
+					else
+						sorted_ccd_bodies[--miss_write] = cb;
+				}
+				if (num_ccd_hits > 1u)
+					QuickSort(sorted_ccd_bodies, sorted_ccd_bodies + num_ccd_hits, ccd_less);
 			}
-
-			if (num_ccd_hits > 1u)
+			else
 			{
-				QuickSort(sorted_ccd_bodies, sorted_ccd_bodies + num_ccd_hits, [](const CCDBody *inBody1, const CCDBody *inBody2)
-					{
-						if (inBody1->mFractionPlusSlop != inBody2->mFractionPlusSlop)
-							return inBody1->mFractionPlusSlop < inBody2->mFractionPlusSlop;
-
-						return inBody1->mBodyID1 < inBody2->mBodyID1;
-					});
+				CCDBody **dst_ccd_bodies = sorted_ccd_bodies;
+				CCDBody **dst_ccd_bodies_end = dst_ccd_bodies + num_ccd_bodies;
+				while (dst_ccd_bodies < dst_ccd_bodies_end)
+					*(dst_ccd_bodies++) = src_ccd_bodies++;
+				QuickSort(sorted_ccd_bodies, sorted_ccd_bodies + num_ccd_bodies, ccd_less);
 			}
 		}
 
@@ -4542,9 +4569,10 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 		{
 			// Stage 7D-1: When sleeping is globally disabled, skip UpdateSleepStateInternal & TLS guards completely.
 			filtered_bounds = use_stage10e;
+			const bool do_isl_pf = (bodies_end - bodies_begin) >= 64;
 			for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
 			{
-				if (body_id + 4 < bodies_end)
+				if (do_isl_pf && body_id + 4 < bodies_end)
 					PlayForgePrefetch(&mBodyManager.GetBody(body_id[4]));
 				Body &body = mBodyManager.GetBody(*body_id);
 				if (use_stage10e)
@@ -4702,7 +4730,7 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		if (!mIslandBuilder.GetConstraintsInIsland(0, c0_b, c0_e))
 		{
 			mIslandBuilder.GetBodiesInIsland(0, mega_bodies_begin, mega_bodies_end);
-			if (uint32(mega_bodies_end - mega_bodies_begin) >= 128u)
+			if (uint32(mega_bodies_end - mega_bodies_begin) >= 512u)
 				parallel_island0_bounds = true;
 		}
 	}

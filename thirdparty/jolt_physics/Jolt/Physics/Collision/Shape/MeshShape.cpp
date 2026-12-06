@@ -5,7 +5,10 @@
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexShape.h>
+#include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaleHelpers.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -1452,13 +1455,51 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 			AABox bounds_of_1 = inS1->GetLocalBounds().Scaled(inSc1);
 			bounds_of_1.ExpandBy(Vec3::sReplicate(inSettings.mMaxSeparationDistance));
 			mBoundsOf1InSpaceOf2 = bounds_of_1.Transformed(transform1_to_2);
+			const Vec3 orig1 = transform1_to_2.GetTranslation();
+
+			// PlayForge v7-29: Exact COM-centered tight bounding sphere for ConvexHull/Box/Capsule/Cylinder.
+			// Tightens BVH query AABB (up to 3x smaller volume on rotated shapes) & enables 4-wide SOA sphere-plane + 3-edge Voronoi pre-cull!
+			float tight_r = -1.0f;
+			const EShapeSubType st1 = inS1->GetSubType();
+			if (st1 == EShapeSubType::ConvexHull)
+			{
+				const float br = static_cast<const ConvexHullShape *>(inS1)->GetBoundingRadius();
+				if (br > 0.0f)
+					tight_r = br * inSc1.Abs().ReduceMax();
+			}
+			else if (st1 == EShapeSubType::Box)
+			{
+				tight_r = (static_cast<const BoxShape *>(inS1)->GetHalfExtent() * inSc1.Abs()).Length();
+			}
+			else if (st1 == EShapeSubType::Capsule)
+			{
+				const CapsuleShape *cap = static_cast<const CapsuleShape *>(inS1);
+				tight_r = (cap->GetHalfHeightOfCylinder() + cap->GetRadius()) * inSc1.Abs().ReduceMax();
+			}
+			else if (st1 == EShapeSubType::Cylinder)
+			{
+				const CylinderShape *cyl = static_cast<const CylinderShape *>(inS1);
+				const float hh = cyl->GetHalfHeight();
+				const float rad = cyl->GetRadius();
+				tight_r = sqrt(hh * hh + rad * rad) * inSc1.Abs().ReduceMax();
+			}
+			if (tight_r > 0.0f)
+			{
+				const float r_sep = tight_r + inSettings.mMaxSeparationDistance + 1.0e-4f;
+				const Vec3 r_vec = Vec3::sReplicate(r_sep);
+				const AABox sphere_aabb(orig1 - r_vec, orig1 + r_vec);
+				mBoundsOf1InSpaceOf2.mMin = Vec3::sMax(mBoundsOf1InSpaceOf2.mMin, sphere_aabb.mMin);
+				mBoundsOf1InSpaceOf2.mMax = Vec3::sMin(mBoundsOf1InSpaceOf2.mMax, sphere_aabb.mMax);
+				mTightRadiusSepSq = Vec4::sReplicate(r_sep * r_sep * 1.002f);
+				mHasTightSphere = true;
+			}
+
 			mBMinX = mBoundsOf1InSpaceOf2.mMin.SplatX();
 			mBMinY = mBoundsOf1InSpaceOf2.mMin.SplatY();
 			mBMinZ = mBoundsOf1InSpaceOf2.mMin.SplatZ();
 			mBMaxX = mBoundsOf1InSpaceOf2.mMax.SplatX();
 			mBMaxY = mBoundsOf1InSpaceOf2.mMax.SplatY();
 			mBMaxZ = mBoundsOf1InSpaceOf2.mMax.SplatZ();
-			const Vec3 orig1 = transform1_to_2.GetTranslation();
 			mOrig1X = orig1.SplatX();
 			mOrig1Y = orig1.SplatY();
 			mOrig1Z = orig1.SplatZ();
@@ -1545,22 +1586,61 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 					if (mask == 0u)
 						return;
 
-					// PlayForge v7-17: 4-wide SOA triangle backface & plane-vs-AABB separation pre-cull
-					// Eliminates scalar extraction & CollideConvexVsTriangles setup for backfacing / plane-separated triangles.
+					// PlayForge v7-17 / v7-29: 4-wide SOA triangle backface, exact sphere-vs-plane, 3-edge Voronoi & AABB separation pre-cull
+					// Eliminates scalar extraction & CollideConvexVsTriangles setup for backfacing / separated neighbor triangles.
 					const Vec4 e1x = x2 - x1, e1y = y2 - y1, e1z = z2 - z1;
 					const Vec4 e2x = x3 - x1, e2y = y3 - y1, e2z = z3 - z1;
-					Vec4 nx = e1y * e2z - e1z * e2y;
-					Vec4 ny = e1z * e2x - e1x * e2z;
-					Vec4 nz = e1x * e2y - e1y * e2x;
+					const Vec4 raw_nx = e1y * e2z - e1z * e2y;
+					const Vec4 raw_ny = e1z * e2x - e1x * e2z;
+					const Vec4 raw_nz = e1x * e2y - e1y * e2x;
+					Vec4 nx = raw_nx, ny = raw_ny, nz = raw_nz;
 					if constexpr (!Unscaled)
 					{
 						const Vec4 sgn = Vec4::sReplicate(mScaleSign2);
 						nx *= sgn; ny *= sgn; nz *= sgn;
 					}
+					const Vec4 px0 = mOrig1X - x1, py0 = mOrig1Y - y1, pz0 = mOrig1Z - z1;
+					const Vec4 signed_n_dot = nx * px0 + ny * py0 + nz * pz0;
 					if (mIgnoreBackFaces)
 					{
-						const Vec4 bf_dot = nx * (x1 - mOrig1X) + ny * (y1 - mOrig1Y) + nz * (z1 - mOrig1Z);
-						mask &= ~uint32(Vec4::sGreater(bf_dot, Vec4::sReplicate(1.0e-5f)).GetTrues());
+						mask &= ~uint32(Vec4::sLess(signed_n_dot, Vec4::sReplicate(-1.0e-5f)).GetTrues());
+						if (mask == 0u)
+							return;
+					}
+					if (mHasTightSphere)
+					{
+						const Vec4 n_len_sq = raw_nx * raw_nx + raw_ny * raw_ny + raw_nz * raw_nz;
+						const Vec4 r_sq_n = mTightRadiusSepSq * n_len_sq;
+						const Vec4 eps_sq = Vec4::sReplicate(1.0e-10f);
+						mask &= ~uint32(Vec4::sGreater(signed_n_dot * signed_n_dot, r_sq_n + eps_sq).GetTrues());
+						if (mask == 0u)
+							return;
+
+						// Exact 4-wide Voronoi 3-edge outward half-space sphere rejection (zero false negatives: |en_k|^2 == |e_k|^2 * |raw_n|^2)
+						const Vec4 zero4 = Vec4::sZero();
+						const Vec4 en0x = e1y * raw_nz - e1z * raw_ny;
+						const Vec4 en0y = e1z * raw_nx - e1x * raw_nz;
+						const Vec4 en0z = e1x * raw_ny - e1y * raw_nx;
+						const Vec4 d0 = en0x * px0 + en0y * py0 + en0z * pz0;
+						const Vec4 e1_sq = e1x * e1x + e1y * e1y + e1z * e1z;
+						const UVec4 out0 = UVec4::sAnd(Vec4::sGreater(d0, zero4), Vec4::sGreater(d0 * d0, r_sq_n * e1_sq + eps_sq));
+
+						const Vec4 en2x = raw_ny * e2z - raw_nz * e2y;
+						const Vec4 en2y = raw_nz * e2x - raw_nx * e2z;
+						const Vec4 en2z = raw_nx * e2y - raw_ny * e2x;
+						const Vec4 d2 = en2x * px0 + en2y * py0 + en2z * pz0;
+						const Vec4 e2_sq = e2x * e2x + e2y * e2y + e2z * e2z;
+						const UVec4 out2 = UVec4::sAnd(Vec4::sGreater(d2, zero4), Vec4::sGreater(d2 * d2, r_sq_n * e2_sq + eps_sq));
+
+						const Vec4 e3x = x3 - x2, e3y = y3 - y2, e3z = z3 - z2;
+						const Vec4 en3x = e3y * raw_nz - e3z * raw_ny;
+						const Vec4 en3y = e3z * raw_nx - e3x * raw_nz;
+						const Vec4 en3z = e3x * raw_ny - e3y * raw_nx;
+						const Vec4 d3 = en3x * (mOrig1X - x2) + en3y * (mOrig1Y - y2) + en3z * (mOrig1Z - z2);
+						const Vec4 e3_sq = e3x * e3x + e3y * e3y + e3z * e3z;
+						const UVec4 out3 = UVec4::sAnd(Vec4::sGreater(d3, zero4), Vec4::sGreater(d3 * d3, r_sq_n * e3_sq + eps_sq));
+
+						mask &= ~uint32(UVec4::sOr(UVec4::sOr(out0, out2), out3).GetTrues());
 						if (mask == 0u)
 							return;
 					}
@@ -1616,11 +1696,13 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 		Vec4						mOrig1X, mOrig1Y, mOrig1Z;
 		Vec4						mBC2X, mBC2Y, mBC2Z;
 		Vec4						mBE2X, mBE2Y, mBE2Z;
+		Vec4						mTightRadiusSepSq = Vec4::sZero();
 		float						mScaleSign2 = 1.0f;
 		CollideConvexVsTriangles *	mCollider = nullptr;
 		bool						mOwnsHeap = false;
 		bool						mUseStage10d = false;
 		bool						mIgnoreBackFaces = false;
+		bool						mHasTightSphere = false;
 	};
 
 	const uint block_bits = NodeCodec::DecodingContext::sTriangleBlockIDBits(sGetNodeHeader(inShape2->mTree));

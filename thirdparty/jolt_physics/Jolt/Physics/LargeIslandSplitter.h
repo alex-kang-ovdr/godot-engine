@@ -209,6 +209,7 @@ private:
 
 	static constexpr uint	cSplitCombineTreshold = 32;							///< If the number of constraints + contacts in a split is lower than this, we will merge this split into the 'non-parallel split'
 	static constexpr uint	cBatchSize = 64;									///< Number of items to process in a constraint batch (reduced atomic contention on mega-islands)
+	static constexpr uint	cMultiIslandL1MaxSize = 1536;						///< PlayForge v7-29: Max island size kept unsplit for L1-hot AVX2 when >= max(4, T/2) sibling large islands exist
 
 	uint32					mNumActiveBodies = 0;								///< Cached number of active bodies
 
@@ -223,6 +224,7 @@ private:
 	Splits *				mSplitIslands = nullptr;							///< List of islands that required splitting
 	atomic<uint>			mNextSplitIsland = 0;								///< Next split island to pick from mSplitIslands
 	uint					mMaxConcurrency = 1;								///< Stage 9A-2: Active worker concurrency for adaptive per-split batch sizing
+	uint					mEffectiveSplitThreshold = cLargeIslandTreshold;	///< PlayForge v7-29: Dynamic split threshold raised to cMultiIslandL1MaxSize on multi-island workloads
 
 	// PlayForge v7-19: Cooperative mega-island Sort+Split state (allocated once, reused across steps)
 	bool					mCoopPrepArmed = false;

@@ -658,7 +658,7 @@ static JPH_INLINE Vec3 sFindConvexHullSupportSoA(const float *inX, const float *
 		return _mm256_broadcastss_ps(m1);
 	};
 
-	// PlayForge v7-15 / v7-28: Zero-stack-spill unrolled in-register argmax for <=8, <=16, <=24, <=32 vertex hulls (bit-exact smallest-index tiebreak)
+	// PlayForge v7-15: Zero-stack-spill unrolled in-register argmax for <=8 and <=16 vertex hulls (bit-exact smallest-index tiebreak)
 	if (inPaddedCount == 8u)
 	{
 		const __m256 d0 = eval_dot8(0u);
@@ -680,57 +680,6 @@ static JPH_INLINE Vec3 sFindConvexHullSupportSoA(const float *inX, const float *
 		}
 		const uint m1 = uint(_mm256_movemask_ps(_mm256_cmp_ps(d1, vmax, _CMP_EQ_OQ)));
 		const uint idx = m1 != 0u ? (8u + CountTrailingZeros(m1)) : 0u;
-		return Vec3(inX[idx], inY[idx], inZ[idx]);
-	}
-	if (inPaddedCount == 24u)
-	{
-		const __m256 d0 = eval_dot8(0u);
-		const __m256 d1 = eval_dot8(8u);
-		const __m256 d2 = eval_dot8(16u);
-		const __m256 vmax = hmax8_bcast(_mm256_max_ps(_mm256_max_ps(d0, d1), d2));
-		const uint m0 = uint(_mm256_movemask_ps(_mm256_cmp_ps(d0, vmax, _CMP_EQ_OQ)));
-		if (m0 != 0u)
-		{
-			const uint idx = CountTrailingZeros(m0);
-			return Vec3(inX[idx], inY[idx], inZ[idx]);
-		}
-		const uint m1 = uint(_mm256_movemask_ps(_mm256_cmp_ps(d1, vmax, _CMP_EQ_OQ)));
-		if (m1 != 0u)
-		{
-			const uint idx = 8u + CountTrailingZeros(m1);
-			return Vec3(inX[idx], inY[idx], inZ[idx]);
-		}
-		const uint m2 = uint(_mm256_movemask_ps(_mm256_cmp_ps(d2, vmax, _CMP_EQ_OQ)));
-		const uint idx = m2 != 0u ? (16u + CountTrailingZeros(m2)) : 0u;
-		return Vec3(inX[idx], inY[idx], inZ[idx]);
-	}
-	if (inPaddedCount == 32u)
-	{
-		const __m256 d0 = eval_dot8(0u);
-		const __m256 d1 = eval_dot8(8u);
-		const __m256 d2 = eval_dot8(16u);
-		const __m256 d3 = eval_dot8(24u);
-		const __m256 vmax = hmax8_bcast(_mm256_max_ps(_mm256_max_ps(d0, d1), _mm256_max_ps(d2, d3)));
-		const uint m0 = uint(_mm256_movemask_ps(_mm256_cmp_ps(d0, vmax, _CMP_EQ_OQ)));
-		if (m0 != 0u)
-		{
-			const uint idx = CountTrailingZeros(m0);
-			return Vec3(inX[idx], inY[idx], inZ[idx]);
-		}
-		const uint m1 = uint(_mm256_movemask_ps(_mm256_cmp_ps(d1, vmax, _CMP_EQ_OQ)));
-		if (m1 != 0u)
-		{
-			const uint idx = 8u + CountTrailingZeros(m1);
-			return Vec3(inX[idx], inY[idx], inZ[idx]);
-		}
-		const uint m2 = uint(_mm256_movemask_ps(_mm256_cmp_ps(d2, vmax, _CMP_EQ_OQ)));
-		if (m2 != 0u)
-		{
-			const uint idx = 16u + CountTrailingZeros(m2);
-			return Vec3(inX[idx], inY[idx], inZ[idx]);
-		}
-		const uint m3 = uint(_mm256_movemask_ps(_mm256_cmp_ps(d3, vmax, _CMP_EQ_OQ)));
-		const uint idx = m3 != 0u ? (24u + CountTrailingZeros(m3)) : 0u;
 		return Vec3(inX[idx], inY[idx], inZ[idx]);
 	}
 
@@ -2570,10 +2519,10 @@ int ConvexHullShape::sCollideConvexHullVsConvexHullDirectQuat(const ConvexHullSh
 		}
 	}
 
-	// Step 3: Hull face-normal SAT rejection (PlayForge v7-28: expand 8-wide SIMD plane prefilter gate to <=48 planes / <=64 pts for random hulls)
+	// Step 3: Small-hull face-normal SAT rejection (only when grazing/not firmly colliding)
 	const bool use_stage11a_sat = (g_playforge_stage11_flags.load(std::memory_order_relaxed) & 1) != 0;
-	const size_t sat_max_planes = use_stage11a_sat ? 48 : 16;
-	const size_t sat_max_points = use_stage11a_sat ? 64 : 24;
+	const size_t sat_max_planes = use_stage11a_sat ? 24 : 16;
+	const size_t sat_max_points = use_stage11a_sat ? 36 : 24;
 	if (gap_1axis >= 0.0f
 		&& inHull1->mPlanes.size() <= sat_max_planes && inHull2->mPlanes.size() <= sat_max_planes
 		&& inHull1->mPoints.size() <= sat_max_points && inHull2->mPoints.size() <= sat_max_points)

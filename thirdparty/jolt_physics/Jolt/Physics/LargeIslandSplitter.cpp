@@ -248,9 +248,34 @@ void LargeIslandSplitter::Prepare(const IslandBuilder &inIslandBuilder, uint32 i
 	mMaxConcurrency = max(1u, inMaxConcurrency);
 	mCoopPrepArmed = false;
 
+	// PlayForge v7-29: Multi-island L1-local AVX2 bypass.
+	// When >= 4 independent large islands exist (e.g. #33 5x H=30, #34 10x H=30, #29, #38, #39, #77),
+	// keep medium islands (size < cMultiIslandL1MaxSize) unsplit so each core solves whole islands
+	// 100% L1-hot with local greedy-colored 8-wide AVX2 and zero cross-core barriers.
+	const uint32 num_islands = inIslandBuilder.GetNumIslands();
+	uint num_ge_base = 0;
+	if (mMaxConcurrency > 1u)
+	{
+		for (uint32 island = 0; island < num_islands; ++island)
+		{
+			uint32 *contacts_start, *contacts_end;
+			inIslandBuilder.GetContactsInIsland(island, contacts_start, contacts_end);
+			uint32 *constraints_start, *constraints_end;
+			inIslandBuilder.GetConstraintsInIsland(island, constraints_start, constraints_end);
+			if (uint(contacts_end - contacts_start) + uint(constraints_end - constraints_start) >= cLargeIslandTreshold)
+				++num_ge_base;
+			else
+				break;
+		}
+	}
+	constexpr uint min_sibling_islands = 4u;
+	mEffectiveSplitThreshold = (mMaxConcurrency > 1u && num_ge_base >= min_sibling_islands)
+		? cMultiIslandL1MaxSize
+		: cLargeIslandTreshold;
+
 	// Count the total number of constraints and contacts that we will be putting in splits
 	mContactAndConstraintsSize = 0;
-	for (uint32 island = 0; island < inIslandBuilder.GetNumIslands(); ++island)
+	for (uint32 island = 0; island < num_islands; ++island)
 	{
 		// Get the contacts in this island
 		uint32 *contacts_start, *contacts_end;
@@ -263,7 +288,7 @@ void LargeIslandSplitter::Prepare(const IslandBuilder &inIslandBuilder, uint32 i
 		uint num_constraints_in_island = uint(constraints_end - constraints_start);
 
 		uint island_size = num_contacts_in_island + num_constraints_in_island;
-		if (island_size >= cLargeIslandTreshold)
+		if (island_size >= mEffectiveSplitThreshold)
 		{
 			mNumSplitIslands++;
 			mContactAndConstraintsSize += island_size;
@@ -367,7 +392,7 @@ bool LargeIslandSplitter::SplitIsland(uint32 inIslandIndex, const IslandBuilder 
 
 	// Check if it exceeds the threshold
 	uint island_size = num_contacts_in_island + num_constraints_in_island;
-	if (island_size < cLargeIslandTreshold)
+	if (island_size < mEffectiveSplitThreshold)
 		return false;
 
 	// Get bodies in this island
@@ -714,7 +739,7 @@ bool LargeIslandSplitter::ArmCoopPrep(uint32 inIslandIndex, const IslandBuilder 
 	uint32 *constraints_start, *constraints_end;
 	inIslandBuilder.GetConstraintsInIsland(inIslandIndex, constraints_start, constraints_end);
 	const uint32 num_constraints = uint32(constraints_end - constraints_start);
-	if (num_contacts + num_constraints < cLargeIslandTreshold)
+	if (num_contacts + num_constraints < mEffectiveSplitThreshold)
 		return false;
 
 	if (mPrepEntries.size() < num_contacts)
