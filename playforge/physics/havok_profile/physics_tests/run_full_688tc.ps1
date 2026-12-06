@@ -186,8 +186,14 @@ if ($Targets -contains "gw") {
         if ($p.ExitCode -ne 0) { throw "Godot exited with code $($p.ExitCode) (see $outFile)" }
     }
 
-    # Forge 86/86
-    Invoke-GodotPinned @("--headless", "--fixed-fps", "$($prof.windows.fps)", "--physics-engine", "forge", "--path", "`"$projDir`"", "--", "--bench", "--quit", "--demos=all", "--ticks=$($prof.windows.frames)", "--threads=$($prof.windows.threads)", "--sleep=$($prof.allow_sleep)", "--tag=Godot-Forge") $forgeOut
+    # Forge 92/92 (same chunking as Havok for 1:1 process & thermal symmetry)
+    Set-Content -Path $forgeOut -Value "" -Encoding utf8
+    foreach ($ch in $prof.windows.godot_havok_chunks) {
+        $csvList = Expand-RangeList $ch
+        $tmpOut = Join-Path $OutDir "godot_win_forge_chunk.tmp.log"
+        Invoke-GodotPinned @("--headless", "--fixed-fps", "$($prof.windows.fps)", "--physics-engine", "forge", "--path", "`"$projDir`"", "--", "--bench", "--quit", "--demos=$csvList", "--ticks=$($prof.windows.frames)", "--threads=$($prof.windows.threads)", "--sleep=$($prof.allow_sleep)", "--tag=Godot-Forge") $tmpOut
+        Get-Content $tmpOut | Add-Content -Path $forgeOut -Encoding utf8
+    }
     $fRows = (Select-String -Path $forgeOut -Pattern '^\[GODOT_BENCH\] demo=').Count
     Assert-Count "GW Forge" $fRows $expectedDemos
 

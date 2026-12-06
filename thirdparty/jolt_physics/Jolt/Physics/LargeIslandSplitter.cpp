@@ -721,6 +721,10 @@ bool LargeIslandSplitter::ArmCoopPrep(uint32 inIslandIndex, const IslandBuilder 
 		mPrepEntries.resize(num_contacts);
 	if (inSettings.mDeterministicSimulation && mPrepDst.size() < num_contacts)
 		mPrepDst.resize(num_contacts);
+	if (mPrepEdges8.size() < num_contacts)
+		mPrepEdges8.resize(num_contacts);
+	if (mPrepSplitIdx8.size() < num_contacts)
+		mPrepSplitIdx8.resize(num_contacts);
 
 	mCoopIslandIndex = inIslandIndex;
 	mCoopNumContacts = num_contacts;
@@ -772,6 +776,12 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 		uint8 loc_def_vel = 0u;
 		uint8 loc_def_pos = 0u;
 
+		const bool no_step_ovr = !inContactManager.HasStepOverride();
+		if (no_step_ovr)
+		{
+			loc_def_vel = 1u;
+			loc_def_pos = 1u;
+		}
 		for (uint32 i = begin; i < end; ++i)
 		{
 			if (i + 6u < end)
@@ -779,6 +789,17 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 
 			const uint32 cidx = contacts_start[i];
 			uint64 sort_key;
+			uint32 act1 = Body::cInactiveIndex;
+			uint32 act2 = Body::cInactiveIndex;
+			// PlayForge v7-25: Zero-Body*-dereference Cache-Line-0 fast path on CompactIsoContact when no body overrides solver steps
+			if (no_step_ovr && inContactManager.TryGetCompactSortKeyAndActiveIndices(cidx, sort_key, act1, act2))
+			{
+				entries[i] = { sort_key, cidx, act1, act2 };
+				if (det)
+					hist[uint32(sort_key >> 56)]++;
+				continue;
+			}
+
 			const Body *body1, *body2;
 			uint8 quiet_mask;
 			inContactManager.GetSortKeyAndAffectedBodies(cidx, sort_key, body1, body2, quiet_mask);
@@ -786,30 +807,34 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 			const Body *eff_b1 = (quiet_mask & 1u) != 0 ? nullptr : body1;
 			const Body *eff_b2 = (quiet_mask & 2u) != 0 ? nullptr : body2;
 
-			uint32 act1 = Body::cInactiveIndex;
 			if (eff_b1 != nullptr && eff_b1->IsDynamic())
 			{
 				act1 = eff_b1->GetIndexInActiveBodiesInternal();
-				const MotionProperties *mp1 = eff_b1->GetMotionPropertiesUnchecked();
-				const uint v1 = mp1->GetNumVelocityStepsOverride();
-				if (v1 > loc_vel_ovr) loc_vel_ovr = v1;
-				loc_def_vel |= uint8(v1 == 0u);
-				const uint p1 = mp1->GetNumPositionStepsOverride();
-				if (p1 > loc_pos_ovr) loc_pos_ovr = p1;
-				loc_def_pos |= uint8(p1 == 0u);
+				if (!no_step_ovr)
+				{
+					const MotionProperties *mp1 = eff_b1->GetMotionPropertiesUnchecked();
+					const uint v1 = mp1->GetNumVelocityStepsOverride();
+					if (v1 > loc_vel_ovr) loc_vel_ovr = v1;
+					loc_def_vel |= uint8(v1 == 0u);
+					const uint p1 = mp1->GetNumPositionStepsOverride();
+					if (p1 > loc_pos_ovr) loc_pos_ovr = p1;
+					loc_def_pos |= uint8(p1 == 0u);
+				}
 			}
 
-			uint32 act2 = Body::cInactiveIndex;
 			if (eff_b2 != nullptr && eff_b2->IsDynamic())
 			{
 				act2 = eff_b2->GetIndexInActiveBodiesInternal();
-				const MotionProperties *mp2 = eff_b2->GetMotionPropertiesUnchecked();
-				const uint v2 = mp2->GetNumVelocityStepsOverride();
-				if (v2 > loc_vel_ovr) loc_vel_ovr = v2;
-				loc_def_vel |= uint8(v2 == 0u);
-				const uint p2 = mp2->GetNumPositionStepsOverride();
-				if (p2 > loc_pos_ovr) loc_pos_ovr = p2;
-				loc_def_pos |= uint8(p2 == 0u);
+				if (!no_step_ovr)
+				{
+					const MotionProperties *mp2 = eff_b2->GetMotionPropertiesUnchecked();
+					const uint v2 = mp2->GetNumVelocityStepsOverride();
+					if (v2 > loc_vel_ovr) loc_vel_ovr = v2;
+					loc_def_vel |= uint8(v2 == 0u);
+					const uint p2 = mp2->GetNumPositionStepsOverride();
+					if (p2 > loc_pos_ovr) loc_pos_ovr = p2;
+					loc_def_pos |= uint8(p2 == 0u);
+				}
 			}
 
 			entries[i] = { sort_key, cidx, act1, act2 };
@@ -894,6 +919,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 			return inContactManager.CompareContactTieBreak(inLHS.mIdx, inRHS.mIdx);
 		};
 		uint32 *contacts_mut = mCoopContactsStart;
+		PrepEdgePair *edges8_mut = mPrepEdges8.data();
 		for (;;)
 		{
 			const uint32 b = mCoopNextBucket.fetch_add(1u, memory_order_relaxed);
@@ -908,7 +934,10 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 				if (cnt > 1u)
 					QuickSort(b_begin, b_begin + cnt, cmp_entry);
 				for (uint32 i = 0u; i < cnt; ++i)
+				{
 					contacts_mut[off + i] = b_begin[i].mIdx;
+					edges8_mut[off + i] = { b_begin[i].mActIdx1, b_begin[i].mActIdx2 };
+				}
 			}
 
 			if (mCoopDoneBucket.fetch_add(1u, memory_order_acq_rel) + 1u == 256u)
@@ -953,48 +982,17 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 	uint num_constraints_in_split[cNumSplits] = { };
 
 	uint offset = mContactAndConstraintsNextFree.fetch_add(island_size, memory_order_relaxed);
-	uint32 *contact_split_idx = mContactAndConstraintsSplitIdx + offset;
-	uint32 *constraint_split_idx = contact_split_idx + N;
+	uint32 *constraint_split_idx = mContactAndConstraintsSplitIdx + offset + N;
+	uint8 *contact_split_idx8 = mPrepSplitIdx8.data();
 
 	const PrepEdgeEntry *sorted_edges = det ? mPrepDst.data() : mPrepEntries.data();
+	const PrepEdgePair *edges8 = mPrepEdges8.data();
 	const uint max_parallel_splits = (g_playforge_stage4_flags.load(std::memory_order_relaxed) & 2) != 0 ? cNonParallelSplitIdx : 31U;
 
-	for (uint32 c = 0u; c < N; ++c)
-	{
-		if (c + 8u < N)
-		{
-			const uint32 pf1 = sorted_edges[c + 8u].mActIdx1;
-			const uint32 pf2 = sorted_edges[c + 8u].mActIdx2;
-			if (pf1 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf1]);
-			if (pf2 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf2]);
-		}
-		const uint32 idx1 = sorted_edges[c].mActIdx1;
-		const uint32 idx2 = sorted_edges[c].mActIdx2;
+	// PlayForge v7-25/v7-27: Dense 8B edge array + 1B split-idx buffer (3x less read BW, 4x less write BW in Phase 4!)
+	auto assign_edge_split = [&](uint32 idx1, uint32 idx2) -> uint {
 		uint split;
-		if (idx1 == Body::cInactiveIndex)
-		{
-			if (idx2 == Body::cInactiveIndex)
-			{
-				split = cNonParallelSplitIdx;
-			}
-			else
-			{
-				SplitMask &mask = mSplitMasks[idx2];
-				split = PlayForgeCountTrailingZeros64(~uint64(mask));
-				if (split >= max_parallel_splits)
-					split = cNonParallelSplitIdx;
-				mask |= SplitMask(1ULL << split);
-			}
-		}
-		else if (idx2 == Body::cInactiveIndex)
-		{
-			SplitMask &mask = mSplitMasks[idx1];
-			split = PlayForgeCountTrailingZeros64(~uint64(mask));
-			if (split >= max_parallel_splits)
-				split = cNonParallelSplitIdx;
-			mask |= SplitMask(1ULL << split);
-		}
-		else
+		if (idx1 != Body::cInactiveIndex && idx2 != Body::cInactiveIndex)
 		{
 			SplitMask &mask1 = mSplitMasks[idx1];
 			SplitMask &mask2 = mSplitMasks[idx2];
@@ -1005,8 +1003,67 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 			mask1 |= bit;
 			mask2 |= bit;
 		}
-		num_contacts_in_split[split]++;
-		contact_split_idx[c] = split;
+		else if (idx1 != Body::cInactiveIndex)
+		{
+			SplitMask &mask = mSplitMasks[idx1];
+			split = PlayForgeCountTrailingZeros64(~uint64(mask));
+			if (split >= max_parallel_splits)
+				split = cNonParallelSplitIdx;
+			mask |= SplitMask(1ULL << split);
+		}
+		else if (idx2 != Body::cInactiveIndex)
+		{
+			SplitMask &mask = mSplitMasks[idx2];
+			split = PlayForgeCountTrailingZeros64(~uint64(mask));
+			if (split >= max_parallel_splits)
+				split = cNonParallelSplitIdx;
+			mask |= SplitMask(1ULL << split);
+		}
+		else
+		{
+			split = cNonParallelSplitIdx;
+		}
+		return split;
+	};
+
+	const uint32 n_pf = (N > 8u) ? (N - 8u) : 0u;
+	if (det)
+	{
+		for (uint32 c = 0u; c < n_pf; ++c)
+		{
+			const uint32 pf1 = edges8[c + 8u].mActIdx1;
+			const uint32 pf2 = edges8[c + 8u].mActIdx2;
+			if (pf1 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf1]);
+			if (pf2 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf2]);
+			const uint split = assign_edge_split(edges8[c].mActIdx1, edges8[c].mActIdx2);
+			num_contacts_in_split[split]++;
+			contact_split_idx8[c] = uint8(split);
+		}
+		for (uint32 c = n_pf; c < N; ++c)
+		{
+			const uint split = assign_edge_split(edges8[c].mActIdx1, edges8[c].mActIdx2);
+			num_contacts_in_split[split]++;
+			contact_split_idx8[c] = uint8(split);
+		}
+	}
+	else
+	{
+		for (uint32 c = 0u; c < n_pf; ++c)
+		{
+			const uint32 pf1 = sorted_edges[c + 8u].mActIdx1;
+			const uint32 pf2 = sorted_edges[c + 8u].mActIdx2;
+			if (pf1 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf1]);
+			if (pf2 != Body::cInactiveIndex) PlayForgePrefetch(&mSplitMasks[pf2]);
+			const uint split = assign_edge_split(sorted_edges[c].mActIdx1, sorted_edges[c].mActIdx2);
+			num_contacts_in_split[split]++;
+			contact_split_idx8[c] = uint8(split);
+		}
+		for (uint32 c = n_pf; c < N; ++c)
+		{
+			const uint split = assign_edge_split(sorted_edges[c].mActIdx1, sorted_edges[c].mActIdx2);
+			num_contacts_in_split[split]++;
+			contact_split_idx8[c] = uint8(split);
+		}
 	}
 
 	CalculateSolverSteps steps_calculator(inSettings);
@@ -1088,13 +1145,13 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 		}
 	}
 
-	// PlayForge v7-23: On deterministic path, mCoopContactsStart[c] already holds sorted mIdx densely (4B vs 24B PrepEdgeEntry = 6x less bandwidth!)
+	// PlayForge v7-23/v7-27: Dense 4B mIdx + 1B contact_split_idx8 scatter (L1/L2-hot!)
 	if (det)
 	{
 		const uint32 *sorted_idx = mCoopContactsStart;
 		for (uint32 c = 0u; c < N; ++c)
 		{
-			const uint split = split_remap_table[contact_split_idx[c]];
+			const uint split = split_remap_table[contact_split_idx8[c]];
 			*contact_buffer_cur[split]++ = sorted_idx[c];
 		}
 	}
@@ -1102,7 +1159,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 	{
 		for (uint32 c = 0u; c < N; ++c)
 		{
-			const uint split = split_remap_table[contact_split_idx[c]];
+			const uint split = split_remap_table[contact_split_idx8[c]];
 			*contact_buffer_cur[split]++ = sorted_edges[c].mIdx;
 		}
 	}

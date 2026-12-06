@@ -845,9 +845,10 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	// (avoids 17-54MB TempAllocator bloat on small scenes while providing 4x/2x impact headroom against sudden contact spikes).
 	JPH_ASSERT(mConstraints == nullptr);
 	const uint32 active_rb = inContext->mPhysicsSystem->GetNumActiveBodies(EBodyType::RigidBody);
-	const uint32 floor_cap = max<uint32>(2048u, active_rb * 4u + 1024u);
+	// PlayForge v7-24: Use 1.25x + 2048 headroom (and zero redundant floor_cap) above 16k contacts to save ~6 MB on mega-scenes
+	const uint32 floor_cap = (mPrevStepConstraints > 16384u) ? 0u : max<uint32>(2048u, active_rb * 4u + 1024u);
 	const uint32 prev_cap = (mPrevStepConstraints > 0u)
-		? ((mPrevStepConstraints > 16384u) ? (mPrevStepConstraints + (mPrevStepConstraints >> 1) + 2048u) : (mPrevStepConstraints * 2u + 1024u))
+		? ((mPrevStepConstraints > 16384u) ? (mPrevStepConstraints + (mPrevStepConstraints >> 2) + 2048u) : (mPrevStepConstraints * 2u + 1024u))
 		: (active_rb * 4u + 1024u);
 	mStepMaxConstraints = min<uint32>(mMaxConstraints, max<uint32>(floor_cap, prev_cap));
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
@@ -927,8 +928,137 @@ static void sEnsureSolverBufCap(Array<T> &ioArr, uint32 inNeed, uint32 inMinCap)
 	}
 }
 
-void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyManager, bool inAllowSolverBodies)
+void ContactConstraintManager::FinalizeSolverBufferArrays(
+	uint32 inN, uint32 inTotalPts, int inStage8Flags,
+	uint32 inPrevGenPts, uint32 inPrevIsoPts, bool inPrevGenOvf, bool inPrevIsoOvf,
+	uint32 inPrevSimdGen, uint32 inPrevSimdIso,
+	uint32 inNumIsoBodies, uint32 inNumGenBodies,
+	bool inAnyPosOvr, bool inAnyStepOvr, bool inAnyDofLock)
 {
+	const uint32 max_batches = (inN / 4u) + 16u;
+	const uint32 need_hdrs = inN + max_batches;
+	const uint32 need_pos_pts = inTotalPts + max_batches * 2u;
+	const bool want_iso = (inStage8Flags & 2) != 0;
+
+	if (mUseSolverBodies)
+	{
+		mAnyStepOverride = inAnyStepOvr;
+		mAnyTransDofLock = inAnyDofLock;
+		mSkipPosPack = !inAnyPosOvr && !HasMeshContact() && ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0);
+	}
+
+	sEnsureSolverBufCap(mSolverHeaders, need_hdrs, 256u);
+	sEnsureSolverBufCap(mSolverPosHeaders, need_hdrs, 256u);
+	// PlayForge v7-24: Tighten unused scalar remainder & skipped pos-point initial reserve from 1/4 -> 1/16 (~14.5 MB saved on #90; auto-grows on overflow)
+	const uint32 need_pos_pts_alloc = (mSkipPosPack && (inStage8Flags & 8) != 0 && inN >= 8u)
+		? min<uint32>(need_pos_pts, max<uint32>(need_pos_pts / 16u, 1024u))
+		: need_pos_pts;
+	sEnsureSolverBufCap(mSolverPosPoints, need_pos_pts_alloc, 1024u);
+
+	bool simd_active = false;
+#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
+	// Stage 8B / Stage 9D / P3: Prepare persistent 8-wide AVX2 / 4-wide ARM64 NEON AoSoA batch buffers.
+	if (mUseSolverBodies && (inStage8Flags & 8) != 0 && inN >= cPlayForgeSimdWidth)
+	{
+		simd_active = true;
+		const uint32 full_batches = inN / cPlayForgeSimdWidth;
+		const uint32 partial_headroom = (cPlayForgeSimdWidth > 4u) ? min<uint32>((inN / 4u) - full_batches, 128u) : 0u;
+		const uint32 max_simd_batches = full_batches + partial_headroom + 1u;
+		const uint32 need_descs = max_simd_batches + 1u;
+		const uint32 need_rem = inN;
+
+		sEnsureSolverBufCap(mSimdBatchDescs, need_descs, 64u);
+		sEnsureSolverBufCap(mSimdRemIndices, need_rem, 256u);
+
+		const bool need_iso_simd = want_iso && (inNumIsoBodies > 0 || inPrevSimdIso > 0);
+		if (need_iso_simd)
+		{
+			const uint32 need_iso_pts = min<uint32>(inTotalPts + MaxContactPoints, max_simd_batches * MaxContactPoints);
+			sEnsureSolverBufCap(mSimdIsoBatches, max_simd_batches, 64u);
+			sEnsureSolverBufCap(mSimdIsoPoints, need_iso_pts, 256u);
+			mSimdIsoBatchCap = uint32(mSimdIsoBatches.size());
+			mSimdIsoPointCap = uint32(mSimdIsoPoints.size());
+		}
+
+		const bool need_gen_simd = (!want_iso) || (inNumGenBodies > 0) || (inPrevSimdGen > 0);
+		if (need_gen_simd)
+		{
+			const uint32 need_gen_pts = min<uint32>(inTotalPts + MaxContactPoints, max_simd_batches * MaxContactPoints);
+			sEnsureSolverBufCap(mSimdGenBatches, max_simd_batches, 64u);
+			sEnsureSolverBufCap(mSimdGenPoints, need_gen_pts, 256u);
+			mSimdGenBatchCap = uint32(mSimdGenBatches.size());
+			mSimdGenPointCap = uint32(mSimdGenPoints.size());
+		}
+
+		mSimdDescCap = uint32(mSimdBatchDescs.size());
+		mSimdRemCap = uint32(mSimdRemIndices.size());
+
+		mSimdDescCount.store(0, memory_order_relaxed);
+		mSimdIsoBatchCount.store(0, memory_order_relaxed);
+		mSimdIsoPointCount.store(0, memory_order_relaxed);
+		mSimdGenBatchCount.store(0, memory_order_relaxed);
+		mSimdGenPointCount.store(0, memory_order_relaxed);
+		mSimdRemCount.store(0, memory_order_relaxed);
+	}
+#else
+	(void)inPrevSimdGen;
+	(void)inPrevSimdIso;
+#endif
+
+	uint32 need_vel_gen_pts = 0;
+	uint32 need_vel_iso_pts = 0;
+	if (!mUseSolverBodies || !want_iso)
+	{
+		need_vel_gen_pts = need_pos_pts;
+		need_vel_iso_pts = 0;
+	}
+	else if (simd_active)
+	{
+		const uint32 base_rem_budget = max<uint32>(need_pos_pts / 16u, 512u);
+		const uint32 demanded_gen = inPrevGenPts + (inPrevGenPts >> 2) + 256u;
+		need_vel_gen_pts = inPrevGenOvf ? min<uint32>(need_pos_pts, max<uint32>(demanded_gen, need_pos_pts / 2u)) : min<uint32>(need_pos_pts, max<uint32>(demanded_gen, base_rem_budget));
+		if (inNumIsoBodies > 0 || inPrevIsoPts > 0)
+		{
+			const uint32 demanded_iso = inPrevIsoPts + (inPrevIsoPts >> 2) + 256u;
+			need_vel_iso_pts = inPrevIsoOvf ? min<uint32>(need_pos_pts, max<uint32>(demanded_iso, need_pos_pts)) : min<uint32>(need_pos_pts, max<uint32>(demanded_iso, base_rem_budget));
+		}
+	}
+	else
+	{
+		if (inNumIsoBodies > 0 && inNumGenBodies == 0)
+		{
+			need_vel_iso_pts = need_pos_pts;
+			need_vel_gen_pts = inPrevGenOvf ? need_pos_pts : min<uint32>(need_pos_pts, max<uint32>(inPrevGenPts + 256u, need_pos_pts / 8u));
+		}
+		else if (inNumGenBodies > 0 && inNumIsoBodies == 0)
+		{
+			need_vel_gen_pts = need_pos_pts;
+			need_vel_iso_pts = 0;
+		}
+		else
+		{
+			need_vel_gen_pts = need_pos_pts;
+			need_vel_iso_pts = need_pos_pts;
+		}
+	}
+
+	sEnsureSolverBufCap(mSolverVelPoints, need_vel_gen_pts, 512u);
+	sEnsureSolverBufCap(mSolverVelPointsIso, need_vel_iso_pts, 512u);
+
+	mSolverHeaderCap = uint32(mSolverHeaders.size());
+	mSolverPointCap = (need_vel_gen_pts > 0) ? uint32(mSolverVelPoints.size()) : 0u;
+	mSolverIsoPointCap = (need_vel_iso_pts > 0) ? uint32(mSolverVelPointsIso.size()) : 0u;
+	mSolverPosPointCap = uint32(mSolverPosPoints.size());
+	mSolverHeaderCount.store(0, memory_order_relaxed);
+	mSolverPointCount.store(0, memory_order_relaxed);
+	mSolverIsoPointCount.store(0, memory_order_relaxed);
+	mSolverPosPointCount.store(0, memory_order_relaxed);
+}
+
+void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyManager, bool inAllowSolverBodies, uint inMaxConcurrency)
+{
+	mCoopSolverPrepArmed = false;
+
 	// Capture previous frame's actual usage / overflow demand before resetting capacities & counters
 	const uint32 prev_vel_gen_pts = mSolverPointCount.load(memory_order_relaxed);
 	const uint32 prev_vel_iso_pts = mSolverIsoPointCount.load(memory_order_relaxed);
@@ -937,6 +1067,9 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 	const uint32 prev_simd_gen_batches = mSimdGenBatchCount.load(memory_order_relaxed);
 	const uint32 prev_simd_iso_batches = mSimdIsoBatchCount.load(memory_order_relaxed);
+#else
+	const uint32 prev_simd_gen_batches = 0;
+	const uint32 prev_simd_iso_batches = 0;
 #endif
 
 	mUseSolverBodies = false;
@@ -995,11 +1128,6 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 	if (total_pts < n)
 		total_pts = n * MaxContactPoints;
 
-	// Account for per-batch cache-line guard slots (+1 header, +2 points per packed batch of >=4 constraints)
-	const uint32 max_batches = (n / 4u) + 16u;
-	const uint32 need_hdrs = n + max_batches;
-	const uint32 need_pos_pts = total_pts + max_batches * 2u;
-
 	const int stage8_flags = g_playforge_stage8_flags.load(std::memory_order_relaxed);
 	const bool want_iso = (stage8_flags & 2) != 0;
 
@@ -1008,6 +1136,10 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 	uint32 num_iso_bodies = 0;
 	uint32 num_gen_bodies = 0;
 	bool any_pos_override = false;
+	bool any_step_override = false;
+	bool any_trans_dof_lock = false;
+	mAnyStepOverride = true;
+	mAnyTransDofLock = true;
 	if (inAllowSolverBodies && (stage8_flags & 1) != 0)
 	{
 		const uint32 num_active = inBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
@@ -1019,10 +1151,41 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 			const uint32 need_bodies = num_active + 1u;
 			sEnsureSolverBufCap(mSolverBodies, need_bodies, 256u);
 
+			SolverBodyVel *sb_out = mSolverBodies.data();
+			// Read-only zeroed static dummy slot (never written back by scatter)
+			sb_out[num_active].mLinearVelocity = Vec3::sZero();
+			sb_out[num_active].mAngularVelocity = Vec3::sZero();
+			sb_out[num_active].mIsoInvI = 0.0f;
+			sb_out[num_active].mMaxInvI = 0.0f;
+
+			mSolverBodyCount = num_active;
+			mUseSolverBodies = true;
+
+			// PlayForge v7-26: For large active body counts (>= 512) with multiple worker threads, defer the
+			// 2*num_active random Body*/MotionProperties* gather loop to cooperative parallel Phase 0 at the start
+			// of JobSolveVelocityConstraints (eliminates ~0.45ms single-threaded JobFinalizeIslands stall on #90!).
+			if (inMaxConcurrency > 1u && num_active >= 512u)
+			{
+				mCoopSolverPrepNumActive = num_active;
+				mCoopSolverPrepN = n;
+				mCoopSolverPrepTotalPts = total_pts;
+				mCoopSolverPrepPrevGenPts = prev_vel_gen_pts;
+				mCoopSolverPrepPrevIsoPts = prev_vel_iso_pts;
+				mCoopSolverPrepPrevGenOvf = prev_vel_gen_overflow;
+				mCoopSolverPrepPrevIsoOvf = prev_vel_iso_overflow;
+				mCoopSolverPrepPrevSimdGen = prev_simd_gen_batches;
+				mCoopSolverPrepPrevSimdIso = prev_simd_iso_batches;
+				mCoopSolverPrepStage8Flags = stage8_flags;
+				mCoopSolverPrepSlices = Clamp(num_active / 256u, 1u, cCoopSolverPrepMaxSlices);
+				mCoopSolverPrepNext.store(0u, memory_order_relaxed);
+				mCoopSolverPrepDone.store(0u, memory_order_relaxed);
+				mCoopSolverPrepReady.store(0u, memory_order_relaxed);
+				mCoopSolverPrepArmed = true;
+				return;
+			}
+
 			const BodyID *active_ids = inBodyManager.GetActiveBodiesUnsafe(EBodyType::RigidBody);
 			const Body *const *all_bodies = inBodyManager.GetBodies().data();
-			SolverBodyVel *sb_out = mSolverBodies.data();
-
 			for (uint32 i = 0; i < num_active; ++i)
 			{
 				if (i + 8u < num_active)
@@ -1033,8 +1196,17 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 				const MotionProperties *mp = b->GetMotionPropertiesUnchecked();
 				sb_out[i].mLinearVelocity = mp->mLinearVelocity;
 				sb_out[i].mAngularVelocity = mp->mAngularVelocity;
-				if (mp->GetNumPositionStepsOverride() != 0)
+				const uint8 pos_ovr = mp->GetNumPositionStepsOverride();
+				if (pos_ovr != 0u)
+				{
 					any_pos_override = true;
+					any_step_override = true;
+				}
+				if (mp->GetNumVelocityStepsOverride() != 0u)
+					any_step_override = true;
+				const uint8 allowed_dofs = uint8(mp->GetAllowedDOFs());
+				if ((allowed_dofs & 0x07u) != 0x07u)
+					any_trans_dof_lock = true;
 				float iso_inv_i = 0.0f;
 				float max_inv_i = 0.0f;
 				if (b->IsDynamic())
@@ -1044,7 +1216,7 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 					const float iy = diag.GetY();
 					const float iz = diag.GetZ();
 					max_inv_i = max(ix, max(iy, iz));
-					if (want_iso && (uint8(mp->GetAllowedDOFs()) & 0x38u) == 0x38u)
+					if (want_iso && (allowed_dofs & 0x38u) == 0x38u)
 					{
 						const float tol = 1.0e-5f * ix;
 						if (ix > 0.0f && fabsf(ix - iy) <= tol && fabsf(ix - iz) <= tol)
@@ -1058,140 +1230,127 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 				else
 					++num_gen_bodies;
 			}
-			// Read-only zeroed static dummy slot (never written back by scatter)
-			sb_out[num_active].mLinearVelocity = Vec3::sZero();
-			sb_out[num_active].mAngularVelocity = Vec3::sZero();
-			sb_out[num_active].mIsoInvI = 0.0f;
-			sb_out[num_active].mMaxInvI = 0.0f;
-
-			mSolverBodyCount = num_active;
-			mUseSolverBodies = true;
-			mSkipPosPack = !any_pos_override && !HasMeshContact() && ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0);
 		}
 	}
 
-	sEnsureSolverBufCap(mSolverHeaders, need_hdrs, 256u);
-	sEnsureSolverBufCap(mSolverPosHeaders, need_hdrs, 256u);
-	const uint32 need_pos_pts_alloc = (mSkipPosPack && (stage8_flags & 8) != 0 && n >= 8u)
-		? min<uint32>(need_pos_pts, max<uint32>(need_pos_pts / 4u, 2048u))
-		: need_pos_pts;
-	sEnsureSolverBufCap(mSolverPosPoints, need_pos_pts_alloc, 1024u);
-
-	bool simd_active = false;
-#if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
-	// Stage 8B / Stage 9D / P3: Prepare persistent 8-wide AVX2 / 4-wide ARM64 NEON AoSoA batch buffers.
-	// Every SIMD group consumes at least min(4, cPlayForgeSimdWidth) constraints (full cPlayForgeSimdWidth
-	// for LargeIslandSplitter splits, >=4 padded lanes for greedy-colored non-split small/medium islands).
-	if (mUseSolverBodies && (stage8_flags & 8) != 0 && n >= cPlayForgeSimdWidth)
-	{
-		simd_active = true;
-		const uint32 full_batches = n / cPlayForgeSimdWidth;
-		const uint32 partial_headroom = (cPlayForgeSimdWidth > 4u) ? min<uint32>((n / 4u) - full_batches, 128u) : 0u;
-		const uint32 max_simd_batches = full_batches + partial_headroom + 1u;
-		const uint32 need_descs = max_simd_batches + 1u;
-		const uint32 need_rem = n;
-
-		sEnsureSolverBufCap(mSimdBatchDescs, need_descs, 64u);
-		sEnsureSolverBufCap(mSimdRemIndices, need_rem, 256u);
-
-		const bool need_iso_simd = want_iso && (num_iso_bodies > 0 || prev_simd_iso_batches > 0);
-		if (need_iso_simd)
-		{
-			const uint32 need_iso_pts = min<uint32>(total_pts + MaxContactPoints, max_simd_batches * MaxContactPoints);
-			sEnsureSolverBufCap(mSimdIsoBatches, max_simd_batches, 64u);
-			sEnsureSolverBufCap(mSimdIsoPoints, need_iso_pts, 256u);
-			mSimdIsoBatchCap = uint32(mSimdIsoBatches.size());
-			mSimdIsoPointCap = uint32(mSimdIsoPoints.size());
-		}
-
-		const bool need_gen_simd = (!want_iso) || (num_gen_bodies > 0) || (prev_simd_gen_batches > 0);
-		if (need_gen_simd)
-		{
-			const uint32 need_gen_pts = min<uint32>(total_pts + MaxContactPoints, max_simd_batches * MaxContactPoints);
-			sEnsureSolverBufCap(mSimdGenBatches, max_simd_batches, 64u);
-			sEnsureSolverBufCap(mSimdGenPoints, need_gen_pts, 256u);
-			mSimdGenBatchCap = uint32(mSimdGenBatches.size());
-			mSimdGenPointCap = uint32(mSimdGenPoints.size());
-		}
-
-		mSimdDescCap = uint32(mSimdBatchDescs.size());
-		mSimdRemCap = uint32(mSimdRemIndices.size());
-
-		mSimdDescCount.store(0, memory_order_relaxed);
-		mSimdIsoBatchCount.store(0, memory_order_relaxed);
-		mSimdIsoPointCount.store(0, memory_order_relaxed);
-		mSimdGenBatchCount.store(0, memory_order_relaxed);
-		mSimdGenPointCount.store(0, memory_order_relaxed);
-		mSimdRemCount.store(0, memory_order_relaxed);
-	}
-#endif
-
-	// Demand-driven sizing for scalar packed velocity point buffers:
-	// - When SIMD is active, most contacts pack into AoSoA SIMD buffers; scalar arrays only hold 0..W-1 remainders + small islands.
-	// - If a frame overflows either scalar buffer, it gracefully falls back for that single frame and auto-grows on the next step.
-	uint32 need_vel_gen_pts = 0;
-	uint32 need_vel_iso_pts = 0;
-	if (!mUseSolverBodies || !want_iso)
-	{
-		// Scalar-only general path (e.g. joint islands where mUseSolverBodies == false)
-		need_vel_gen_pts = need_pos_pts;
-		need_vel_iso_pts = 0;
-	}
-	else if (simd_active)
-	{
-		const uint32 base_rem_budget = max<uint32>(need_pos_pts / 4u, 512u);
-		const uint32 demanded_gen = prev_vel_gen_pts + (prev_vel_gen_pts >> 2) + 256u;
-		need_vel_gen_pts = prev_vel_gen_overflow ? min<uint32>(need_pos_pts, max<uint32>(demanded_gen, need_pos_pts / 2u)) : min<uint32>(need_pos_pts, max<uint32>(demanded_gen, base_rem_budget));
-		if (num_iso_bodies > 0 || prev_vel_iso_pts > 0)
-		{
-			const uint32 demanded_iso = prev_vel_iso_pts + (prev_vel_iso_pts >> 2) + 256u;
-			need_vel_iso_pts = prev_vel_iso_overflow ? min<uint32>(need_pos_pts, max<uint32>(demanded_iso, need_pos_pts)) : min<uint32>(need_pos_pts, max<uint32>(demanded_iso, base_rem_budget));
-		}
-	}
-	else
-	{
-		// Non-SIMD with SolverBodies (e.g. small n < cPlayForgeSimdWidth or SIMD disabled)
-		if (num_iso_bodies > 0 && num_gen_bodies == 0)
-		{
-			need_vel_iso_pts = need_pos_pts;
-			need_vel_gen_pts = prev_vel_gen_overflow ? need_pos_pts : min<uint32>(need_pos_pts, max<uint32>(prev_vel_gen_pts + 256u, need_pos_pts / 8u));
-		}
-		else if (num_gen_bodies > 0 && num_iso_bodies == 0)
-		{
-			need_vel_gen_pts = need_pos_pts;
-			need_vel_iso_pts = 0;
-		}
-		else
-		{
-			need_vel_gen_pts = need_pos_pts;
-			need_vel_iso_pts = need_pos_pts;
-		}
-	}
-
-	sEnsureSolverBufCap(mSolverVelPoints, need_vel_gen_pts, 512u);
-	sEnsureSolverBufCap(mSolverVelPointsIso, need_vel_iso_pts, 512u);
-
-	mSolverHeaderCap = uint32(mSolverHeaders.size());
-	mSolverPointCap = (need_vel_gen_pts > 0) ? uint32(mSolverVelPoints.size()) : 0u;
-	mSolverIsoPointCap = (need_vel_iso_pts > 0) ? uint32(mSolverVelPointsIso.size()) : 0u;
-	mSolverPosPointCap = uint32(mSolverPosPoints.size());
-	mSolverHeaderCount.store(0, memory_order_relaxed);
-	mSolverPointCount.store(0, memory_order_relaxed);
-	mSolverIsoPointCount.store(0, memory_order_relaxed);
-	mSolverPosPointCount.store(0, memory_order_relaxed);
+	FinalizeSolverBufferArrays(n, total_pts, stage8_flags,
+		prev_vel_gen_pts, prev_vel_iso_pts, prev_vel_gen_overflow, prev_vel_iso_overflow,
+		prev_simd_gen_batches, prev_simd_iso_batches,
+		num_iso_bodies, num_gen_bodies, any_pos_override, any_step_override, any_trans_dof_lock);
 }
 
-static JPH_INLINE float sTryGetIsoInvI(const Body &inBody, float inInvInertiaScale)
+void ContactConstraintManager::RunCoopPrepareSolverBuffer(const BodyManager &inBodyManager)
 {
-	const MotionProperties *mp = inBody.GetMotionPropertiesUnchecked();
-	if ((uint8(mp->GetAllowedDOFs()) & 0x38u) != 0x38u)
+	if (!mCoopSolverPrepArmed)
+		return;
+	if (mCoopSolverPrepReady.load(memory_order_acquire) != 0u)
+		return;
+
+	const uint32 num_slices = mCoopSolverPrepSlices;
+	const uint32 num_active = mCoopSolverPrepNumActive;
+	const bool want_iso = (mCoopSolverPrepStage8Flags & 2) != 0;
+	const BodyID *active_ids = inBodyManager.GetActiveBodiesUnsafe(EBodyType::RigidBody);
+	const Body *const *all_bodies = inBodyManager.GetBodies().data();
+	SolverBodyVel *sb_out = mSolverBodies.data();
+
+	for (;;)
+	{
+		const uint32 s = mCoopSolverPrepNext.fetch_add(1u, memory_order_relaxed);
+		if (s >= num_slices)
+			break;
+
+		const uint32 begin = uint32((uint64(s) * uint64(num_active)) / uint64(num_slices));
+		const uint32 end = uint32((uint64(s + 1u) * uint64(num_active)) / uint64(num_slices));
+		uint32 loc_iso = 0u;
+		uint32 loc_gen = 0u;
+		uint8 loc_flags = 0u;
+
+		for (uint32 i = begin; i < end; ++i)
+		{
+			if (i + 8u < end)
+				PlayForgePrefetch(all_bodies[active_ids[i + 8u].GetIndex()]);
+			if (i + 4u < end)
+				PlayForgePrefetch(all_bodies[active_ids[i + 4u].GetIndex()]->GetMotionPropertiesUnchecked());
+			const Body *b = all_bodies[active_ids[i].GetIndex()];
+			const MotionProperties *mp = b->GetMotionPropertiesUnchecked();
+			sb_out[i].mLinearVelocity = mp->mLinearVelocity;
+			sb_out[i].mAngularVelocity = mp->mAngularVelocity;
+			if (mp->GetNumPositionStepsOverride() != 0u)
+				loc_flags |= 3u;
+			if (mp->GetNumVelocityStepsOverride() != 0u)
+				loc_flags |= 2u;
+			const uint8 allowed_dofs = uint8(mp->GetAllowedDOFs());
+			if ((allowed_dofs & 0x07u) != 0x07u)
+				loc_flags |= 4u;
+			float iso_inv_i = 0.0f;
+			float max_inv_i = 0.0f;
+			if (b->IsDynamic())
+			{
+				const Vec3 diag = mp->GetInverseInertiaDiagonal();
+				const float ix = diag.GetX();
+				const float iy = diag.GetY();
+				const float iz = diag.GetZ();
+				max_inv_i = max(ix, max(iy, iz));
+				if (want_iso && (allowed_dofs & 0x38u) == 0x38u)
+				{
+					const float tol = 1.0e-5f * ix;
+					if (ix > 0.0f && fabsf(ix - iy) <= tol && fabsf(ix - iz) <= tol)
+						iso_inv_i = ix;
+				}
+			}
+			sb_out[i].mIsoInvI = iso_inv_i;
+			sb_out[i].mMaxInvI = max_inv_i;
+			if (iso_inv_i > 0.0f)
+				++loc_iso;
+			else
+				++loc_gen;
+		}
+
+		mCoopSolverPrepSliceIso[s] = loc_iso;
+		mCoopSolverPrepSliceGen[s] = loc_gen;
+		mCoopSolverPrepSliceFlags[s] = loc_flags;
+
+		if (mCoopSolverPrepDone.fetch_add(1u, memory_order_acq_rel) + 1u == num_slices)
+		{
+			uint32 total_iso = 0u;
+			uint32 total_gen = 0u;
+			uint8 all_flags = 0u;
+			for (uint32 sl = 0u; sl < num_slices; ++sl)
+			{
+				total_iso += mCoopSolverPrepSliceIso[sl];
+				total_gen += mCoopSolverPrepSliceGen[sl];
+				all_flags |= mCoopSolverPrepSliceFlags[sl];
+			}
+			FinalizeSolverBufferArrays(
+				mCoopSolverPrepN, mCoopSolverPrepTotalPts, mCoopSolverPrepStage8Flags,
+				mCoopSolverPrepPrevGenPts, mCoopSolverPrepPrevIsoPts, mCoopSolverPrepPrevGenOvf, mCoopSolverPrepPrevIsoOvf,
+				mCoopSolverPrepPrevSimdGen, mCoopSolverPrepPrevSimdIso,
+				total_iso, total_gen,
+				(all_flags & 1u) != 0u, (all_flags & 2u) != 0u, (all_flags & 4u) != 0u);
+			mCoopSolverPrepReady.store(1u, memory_order_release);
+			return;
+		}
+	}
+
+	while (mCoopSolverPrepReady.load(memory_order_acquire) == 0u)
+		PlayForgeCpuPause();
+}
+
+static JPH_INLINE float sTryGetIsoInvIFromMP(const MotionProperties *inMP, float inInvInertiaScale)
+{
+	if ((uint8(inMP->GetAllowedDOFs()) & 0x38u) != 0x38u)
 		return 0.0f;
-	const Vec3 diag = mp->GetInverseInertiaDiagonal();
+	const Vec3 diag = inMP->GetInverseInertiaDiagonal();
 	const float ix = diag.GetX();
 	const float tol = 1.0e-5f * ix;
 	if (ix > 0.0f && fabsf(ix - diag.GetY()) <= tol && fabsf(ix - diag.GetZ()) <= tol)
 		return ix * inInvInertiaScale;
 	return 0.0f;
+}
+
+static JPH_INLINE float sTryGetIsoInvI(const Body &inBody, float inInvInertiaScale)
+{
+	return sTryGetIsoInvIFromMP(inBody.GetMotionPropertiesUnchecked(), inInvInertiaScale);
 }
 
 // Fast 16-byte unaligned SIMD store for contiguous Float3 fields in AxisConstraintPart.
@@ -1293,7 +1452,7 @@ void ContactConstraintManager::MaterializeCompactIsoToFull(uint32 inIdx) const
 	dst.mInvInertiaScale1 = 1.0f;
 	dst.mInvMass2 = cc.mInvMass2;
 	dst.mInvInertiaScale2 = 1.0f;
-	dst.mQuietStaticMask = cc.mQuietStaticMask;
+	dst.mQuietStaticMask = cc.mQuietStaticMask & 0x03u;
 
 	const EMotionType mt1 = cc.GetEffectiveMotionType1();
 	const EMotionType mt2 = cc.GetEffectiveMotionType2();
@@ -1840,51 +1999,56 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 		auto emit_axis4_gen = [&](auto has_bias_tag, Vec4Arg ax, Vec4Arg ay, Vec4Arg az, Vec4Arg bias, AxisConstraintPart WorldContactPoint::*part_ptr) {
 			constexpr bool cHasBias = decltype(has_bias_tag)::value;
 			Vec4 inv_eff = v_invm;
+			Vec4 c1x = v_zero, c1y = v_zero, c1z = v_zero;
+			Vec4 c2x = v_zero, c2y = v_zero, c2z = v_zero;
+			// PlayForge v7-26: Strictly ascending offset order for PlayForgeStoreFloat3Unsafe16:
+			// mR1PlusUxAxis (0..11) -> mR2xAxis (12..23) -> mInvI1_R1PlusUxAxis (24..35) -> mInvI2_R2xAxis (36..47) -> mEffectiveMass (48..51).
+			// Previously mR2xAxis was written AFTER mInvI1_R1PlusUxAxis, clobbering mInvI1_R1PlusUxAxis.x with 0.0f on every 4pt DynDyn Gen contact (#42/#43/#68)!
 			if constexpr (Type1 != EMotionType::Static)
 			{
-				const Vec4 c1x = r1y * az - r1z * ay;
-				const Vec4 c1y = r1z * ax - r1x * az;
-				const Vec4 c1z = r1x * ay - r1y * ax;
+				c1x = r1y * az - r1z * ay;
+				c1y = r1z * ax - r1x * az;
+				c1z = r1x * ay - r1y * ax;
 				const Mat44 m1 = Mat44(c1x, c1y, c1z, v_zero).Transposed();
 				PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(0), &(wcps[0].*part_ptr).mR1PlusUxAxis);
 				PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(1), &(wcps[1].*part_ptr).mR1PlusUxAxis);
 				PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(2), &(wcps[2].*part_ptr).mR1PlusUxAxis);
 				PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(3), &(wcps[3].*part_ptr).mR1PlusUxAxis);
-				if constexpr (Type1 == EMotionType::Dynamic)
-				{
-					const Vec4 ic1x = m1_00 * c1x + m1_01 * c1y + m1_02 * c1z;
-					const Vec4 ic1y = m1_10 * c1x + m1_11 * c1y + m1_12 * c1z;
-					const Vec4 ic1z = m1_20 * c1x + m1_21 * c1y + m1_22 * c1z;
-					inv_eff += c1x * ic1x + c1y * ic1y + c1z * ic1z;
-					const Mat44 mi1 = Mat44(ic1x, ic1y, ic1z, v_zero).Transposed();
-					PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(0), &(wcps[0].*part_ptr).mInvI1_R1PlusUxAxis);
-					PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(1), &(wcps[1].*part_ptr).mInvI1_R1PlusUxAxis);
-					PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(2), &(wcps[2].*part_ptr).mInvI1_R1PlusUxAxis);
-					PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(3), &(wcps[3].*part_ptr).mInvI1_R1PlusUxAxis);
-				}
 			}
 			if constexpr (Type2 != EMotionType::Static)
 			{
-				const Vec4 c2x = r2y * az - r2z * ay;
-				const Vec4 c2y = r2z * ax - r2x * az;
-				const Vec4 c2z = r2x * ay - r2y * ax;
+				c2x = r2y * az - r2z * ay;
+				c2y = r2z * ax - r2x * az;
+				c2z = r2x * ay - r2y * ax;
 				const Mat44 m2 = Mat44(c2x, c2y, c2z, v_zero).Transposed();
 				PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(0), &(wcps[0].*part_ptr).mR2xAxis);
 				PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(1), &(wcps[1].*part_ptr).mR2xAxis);
 				PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(2), &(wcps[2].*part_ptr).mR2xAxis);
 				PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(3), &(wcps[3].*part_ptr).mR2xAxis);
-				if constexpr (Type2 == EMotionType::Dynamic)
-				{
-					const Vec4 ic2x = m2_00 * c2x + m2_01 * c2y + m2_02 * c2z;
-					const Vec4 ic2y = m2_10 * c2x + m2_11 * c2y + m2_12 * c2z;
-					const Vec4 ic2z = m2_20 * c2x + m2_21 * c2y + m2_22 * c2z;
-					inv_eff += c2x * ic2x + c2y * ic2y + c2z * ic2z;
-					const Mat44 mi2 = Mat44(ic2x, ic2y, ic2z, v_zero).Transposed();
-					PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(0), &(wcps[0].*part_ptr).mInvI2_R2xAxis);
-					PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(1), &(wcps[1].*part_ptr).mInvI2_R2xAxis);
-					PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(2), &(wcps[2].*part_ptr).mInvI2_R2xAxis);
-					PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(3), &(wcps[3].*part_ptr).mInvI2_R2xAxis);
-				}
+			}
+			if constexpr (Type1 == EMotionType::Dynamic)
+			{
+				const Vec4 ic1x = m1_00 * c1x + m1_01 * c1y + m1_02 * c1z;
+				const Vec4 ic1y = m1_10 * c1x + m1_11 * c1y + m1_12 * c1z;
+				const Vec4 ic1z = m1_20 * c1x + m1_21 * c1y + m1_22 * c1z;
+				inv_eff += c1x * ic1x + c1y * ic1y + c1z * ic1z;
+				const Mat44 mi1 = Mat44(ic1x, ic1y, ic1z, v_zero).Transposed();
+				PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(0), &(wcps[0].*part_ptr).mInvI1_R1PlusUxAxis);
+				PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(1), &(wcps[1].*part_ptr).mInvI1_R1PlusUxAxis);
+				PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(2), &(wcps[2].*part_ptr).mInvI1_R1PlusUxAxis);
+				PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(3), &(wcps[3].*part_ptr).mInvI1_R1PlusUxAxis);
+			}
+			if constexpr (Type2 == EMotionType::Dynamic)
+			{
+				const Vec4 ic2x = m2_00 * c2x + m2_01 * c2y + m2_02 * c2z;
+				const Vec4 ic2y = m2_10 * c2x + m2_11 * c2y + m2_12 * c2z;
+				const Vec4 ic2z = m2_20 * c2x + m2_21 * c2y + m2_22 * c2z;
+				inv_eff += c2x * ic2x + c2y * ic2y + c2z * ic2z;
+				const Mat44 mi2 = Mat44(ic2x, ic2y, ic2z, v_zero).Transposed();
+				PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(0), &(wcps[0].*part_ptr).mInvI2_R2xAxis);
+				PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(1), &(wcps[1].*part_ptr).mInvI2_R2xAxis);
+				PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(2), &(wcps[2].*part_ptr).mInvI2_R2xAxis);
+				PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(3), &(wcps[3].*part_ptr).mInvI2_R2xAxis);
 			}
 			const Vec4 eff = PlayForgeFastRcp4(inv_eff);
 			alignas(16) float eff_arr[4];
@@ -2182,7 +2346,15 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		return;
 
 	// Get body transforms directly from already-loaded rotations & COM positions
-	RMat44 transform_body1 = RMat44::sRotationTranslation(rot1, com1);
+	// PlayForge v7-26: Defer transform_body1 build when body1 is static with identity rotation (floor)
+	const bool body1_static_identity = !body1->IsDynamic() && (rot1 == Quat::sIdentity());
+	RMat44 transform_body1;
+	bool has_transform_body1 = false;
+	if (!body1_static_identity || mContactListener != nullptr)
+	{
+		transform_body1 = RMat44::sRotationTranslation(rot1, com1);
+		has_transform_body1 = true;
+	}
 	RMat44 transform_body2 = RMat44::sRotationTranslation(rot2, com2);
 
 	// Get time step and gravity
@@ -2204,7 +2376,12 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 		const CachedManifold &input_cm = input_kv->GetValue();
 		JPH_ASSERT(input_cm.mNumContactPoints > 0); // There should be contact points in this manifold!
 
-		uint64 input_hash = input_key.GetHash();
+		// PlayForge v7-27: In-place hits do not re-insert into write_cache; reuse body_pair_hash as mSortKey for default SubShapeIDs (saves ~65k 16B hashes/frame!)
+		const uint64 input_hash = (in_place
+			&& input_key.GetSubShapeID1() == SubShapeID()
+			&& input_key.GetSubShapeID2() == SubShapeID())
+			? body_pair_hash
+			: input_key.GetHash();
 		CachedManifold *output_cm = nullptr;
 		if (in_place)
 		{
@@ -2309,34 +2486,35 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 
 			const bool has_f_bias = (settings.mCombinedFriction > 0.0f)
 				&& (settings.mRelativeLinearSurfaceVelocity != Vec3::sZero() || settings.mRelativeAngularSurfaceVelocity != Vec3::sZero());
+			const MotionProperties *mp1 = (!quiet1) ? body1->GetMotionPropertiesUnchecked() : nullptr;
+			const MotionProperties *mp2 = (!quiet2) ? body2->GetMotionPropertiesUnchecked() : nullptr;
+			const bool dyn1_pair = (mp1 != nullptr) && body1->IsDynamic();
+			const bool dyn2_pair = (mp2 != nullptr) && body2->IsDynamic();
 			// PlayForge v7-5/v7-13: Cap extreme dynamic-dynamic mass ratio (> 8:1) at all tickrates (30fps & 60fps)
 			// so ultra-heavy bodies (e.g. 500:1 in #49/#50) cannot crush light bodies through zero-thickness meshes
 			// during Gauss-Seidel iterations. Zero effect on normal mass ratios (<= 8:1).
-			if (!quiet1 && !quiet2 && body1->IsDynamic() && body2->IsDynamic())
+			float eff_inv_m1 = (mp1 != nullptr) ? (settings.mInvMassScale1 * mp1->GetInverseMassUnchecked()) : 0.0f;
+			float eff_inv_m2 = (mp2 != nullptr) ? (settings.mInvMassScale2 * mp2->GetInverseMassUnchecked()) : 0.0f;
+			if (dyn1_pair && dyn2_pair && eff_inv_m1 > 0.0f && eff_inv_m2 > 0.0f)
 			{
-				const float raw_im1 = settings.mInvMassScale1 * body1->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
-				const float raw_im2 = settings.mInvMassScale2 * body2->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
-				if (raw_im1 > 0.0f && raw_im2 > 0.0f)
+				constexpr float cMaxMassRatio = 8.0f;
+				if (eff_inv_m1 > cMaxMassRatio * eff_inv_m2)
 				{
-					constexpr float cMaxMassRatio = 8.0f;
-					if (raw_im1 > cMaxMassRatio * raw_im2)
-					{
-						const float scale = (cMaxMassRatio * raw_im2) / raw_im1;
-						settings.mInvMassScale1 *= scale;
-						settings.mInvInertiaScale1 *= scale;
-					}
-					else if (raw_im2 > cMaxMassRatio * raw_im1)
-					{
-						const float scale = (cMaxMassRatio * raw_im1) / raw_im2;
-						settings.mInvMassScale2 *= scale;
-						settings.mInvInertiaScale2 *= scale;
-					}
+					const float scale = (cMaxMassRatio * eff_inv_m2) / eff_inv_m1;
+					settings.mInvMassScale1 *= scale;
+					settings.mInvInertiaScale1 *= scale;
+					eff_inv_m1 *= scale;
+				}
+				else if (eff_inv_m2 > cMaxMassRatio * eff_inv_m1)
+				{
+					const float scale = (cMaxMassRatio * eff_inv_m1) / eff_inv_m2;
+					settings.mInvMassScale2 *= scale;
+					settings.mInvInertiaScale2 *= scale;
+					eff_inv_m2 *= scale;
 				}
 			}
 
-			const float eff_inv_m1 = (!quiet1 && body1->GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale1 * body1->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
 			const float eff_inv_i_scale1 = quiet1 ? 0.0f : settings.mInvInertiaScale1;
-			const float eff_inv_m2 = (!quiet2 && body2->GetMotionPropertiesUnchecked() != nullptr)? settings.mInvMassScale2 * body2->GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
 			const float eff_inv_i_scale2 = quiet2 ? 0.0f : settings.mInvInertiaScale2;
 
 #if defined(PLAYFORGE_AVX2_FP16_SOLVER)
@@ -2366,8 +2544,8 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 						+ ((emt2 == EMotionType::Dynamic) ? eff_inv_m2 : 0.0f);
 					if (!is_mesh_c && scale_ok && inv_m_sum_c > 0.0f)
 					{
-						const float iso1 = (emt1 == EMotionType::Dynamic) ? sTryGetIsoInvI(*body1, 1.0f) : 0.0f;
-						const float iso2 = (emt2 == EMotionType::Dynamic) ? sTryGetIsoInvI(*body2, 1.0f) : 0.0f;
+						const float iso1 = (emt1 == EMotionType::Dynamic) ? sTryGetIsoInvIFromMP(mp1, 1.0f) : 0.0f;
+						const float iso2 = (emt2 == EMotionType::Dynamic) ? sTryGetIsoInvIFromMP(mp2, 1.0f) : 0.0f;
 						if ((emt1 != EMotionType::Dynamic || iso1 > 0.0f) && (emt2 != EMotionType::Dynamic || iso2 > 0.0f))
 						{
 							CompactIsoContact &cc = mCompactIso[constraint_idx];
@@ -2381,14 +2559,32 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 							cc.mInvMass2 = eff_inv_m2;
 							cc.mNumPoints = 4u;
 							cc.mQuietStaticMask = uint8((quiet1 ? 1u : 0u) | (quiet2 ? 2u : 0u));
+							const uint32 act1_c = (emt1 == EMotionType::Dynamic) ? body1->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+							const uint32 act2_c = (emt2 == EMotionType::Dynamic) ? body2->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+							const uint8 pt_c = (emt1 == EMotionType::Dynamic) ? ((emt2 == EMotionType::Dynamic) ? 0u : 1u) : 2u;
+							cc.SetPackedActiveIndices(act1_c, act2_c, pt_c);
 
 							const CachedContactPoint *cpts = output_cm->mContactPoints;
+#if defined(JPH_USE_SSE)
+							// PlayForge v7-26: 4x4 SSE transpose for lambdaN/F1/F2 (safe zero-overread on cpts[3])
+							{
+								__m128 l0 = _mm_loadu_ps(&cpts[0].mNonPenetrationLambda);
+								__m128 l1 = _mm_loadu_ps(&cpts[1].mNonPenetrationLambda);
+								__m128 l2 = _mm_loadu_ps(&cpts[2].mNonPenetrationLambda);
+								__m128 l3 = _mm_setr_ps(cpts[3].mNonPenetrationLambda, cpts[3].mFrictionLambda[0], cpts[3].mFrictionLambda[1], 0.0f);
+								_MM_TRANSPOSE4_PS(l0, l1, l2, l3);
+								_mm_store_ps(cc.lambdaN, l0);
+								_mm_store_ps(cc.lambdaF1, l1);
+								_mm_store_ps(cc.lambdaF2, l2);
+							}
+#else
 							cc.lambdaN[0]  = cpts[0].mNonPenetrationLambda; cc.lambdaN[1]  = cpts[1].mNonPenetrationLambda;
 							cc.lambdaN[2]  = cpts[2].mNonPenetrationLambda; cc.lambdaN[3]  = cpts[3].mNonPenetrationLambda;
 							cc.lambdaF1[0] = cpts[0].mFrictionLambda[0];    cc.lambdaF1[1] = cpts[1].mFrictionLambda[0];
 							cc.lambdaF1[2] = cpts[2].mFrictionLambda[0];    cc.lambdaF1[3] = cpts[3].mFrictionLambda[0];
 							cc.lambdaF2[0] = cpts[0].mFrictionLambda[1];    cc.lambdaF2[1] = cpts[1].mFrictionLambda[1];
 							cc.lambdaF2[2] = cpts[2].mFrictionLambda[1];    cc.lambdaF2[3] = cpts[3].mFrictionLambda[1];
+#endif
 
 							const Mat44 p1_t = Mat44(
 								Vec4(Vec3::sLoadFloat3Unsafe(cpts[0].mPosition1)),
@@ -2404,10 +2600,25 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 								Vec4(Vec3::sLoadFloat3Unsafe(cpts[3].mPosition2))).Transposed();
 							const Vec4 p2x = p2_t.GetColumn4(0), p2y = p2_t.GetColumn4(1), p2z = p2_t.GetColumn4(2);
 
-							const Vec4 r1c0 = transform_body1.GetColumn4(0), r1c1 = transform_body1.GetColumn4(1), r1c2 = transform_body1.GetColumn4(2);
-							const Vec4 v1x = r1c0.SplatX() * p1x + r1c1.SplatX() * p1y + r1c2.SplatX() * p1z;
-							const Vec4 v1y = r1c0.SplatY() * p1x + r1c1.SplatY() * p1y + r1c2.SplatY() * p1z;
-							const Vec4 v1z = r1c0.SplatZ() * p1x + r1c1.SplatZ() * p1y + r1c2.SplatZ() * p1z;
+							Vec4 v1x, v1y, v1z;
+							if (body1_static_identity)
+							{
+								v1x = p1x;
+								v1y = p1y;
+								v1z = p1z;
+							}
+							else
+							{
+								if (!has_transform_body1)
+								{
+									transform_body1 = RMat44::sRotationTranslation(rot1, com1);
+									has_transform_body1 = true;
+								}
+								const Vec4 r1c0 = transform_body1.GetColumn4(0), r1c1 = transform_body1.GetColumn4(1), r1c2 = transform_body1.GetColumn4(2);
+								v1x = r1c0.SplatX() * p1x + r1c1.SplatX() * p1y + r1c2.SplatX() * p1z;
+								v1y = r1c0.SplatY() * p1x + r1c1.SplatY() * p1y + r1c2.SplatY() * p1z;
+								v1z = r1c0.SplatZ() * p1x + r1c1.SplatZ() * p1y + r1c2.SplatZ() * p1z;
+							}
 
 							const Vec4 r2c0 = transform_body2.GetColumn4(0), r2c1 = transform_body2.GetColumn4(1), r2c2 = transform_body2.GetColumn4(2);
 							const Vec4 dc4(Vec3(com2 - com1));
@@ -2478,9 +2689,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 							emit_compact4(t2x, t2y, t2z, cc.r1xT2_x, cc.r1xT2_y, cc.r1xT2_z, cc.r2xT2_x, cc.r2xT2_y, cc.r2xT2_z, cc.effMassF2);
 
 							mFullSlot[constraint_idx] = cCompactIsoSlot;
-							mUpdateContext->mIslandBuilder->LinkContact(constraint_idx,
-								quiet1 ? Body::cInactiveIndex : body1->GetIndexInActiveBodiesInternal(),
-								quiet2 ? Body::cInactiveIndex : body2->GetIndexInActiveBodiesInternal());
+							mUpdateContext->mIslandBuilder->LinkContact(constraint_idx, act1_c, act2_c);
 							wrote_compact = true;
 						}
 					}
@@ -2488,6 +2697,11 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			}
 			if (!wrote_compact)
 			{
+				if (!has_transform_body1)
+				{
+					transform_body1 = RMat44::sRotationTranslation(rot1, com1);
+					has_transform_body1 = true;
+				}
 				const uint32 fslot = AllocateFullConstraintSlot();
 				mFullSlot[constraint_idx] = fslot;
 				ContactConstraint &constraint = GetFullConstraintBySlot(fslot);
@@ -3027,6 +3241,10 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 			cc.mNumPoints = 4u;
 			cc.mQuietStaticMask = uint8(((Type1 == EMotionType::Static && inBody1.IsDynamic()) ? 1u : 0u)
 				| ((Type2 == EMotionType::Static && inBody2.IsDynamic()) ? 2u : 0u));
+			const uint32 act1_add = (Type1 == EMotionType::Dynamic) ? inBody1.GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+			const uint32 act2_add = (Type2 == EMotionType::Dynamic) ? inBody2.GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+			const uint8 pt_add = (Type1 == EMotionType::Dynamic) ? ((Type2 == EMotionType::Dynamic) ? 0u : 1u) : 2u;
+			cc.SetPackedActiveIndices(act1_add, act2_add, pt_add);
 
 			const float max_dist_sq = mPhysicsSettings.mContactPointPreserveLambdaMaxDistSq;
 			for (int i = 0; i < 4; ++i)
@@ -3325,51 +3543,55 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 				auto emit_axis4_gen_add = [&](auto has_bias_tag, Vec4Arg ax, Vec4Arg ay, Vec4Arg az, Vec4Arg bias, AxisConstraintPart WorldContactPoint::*part_ptr) {
 					constexpr bool cHasBias = decltype(has_bias_tag)::value;
 					Vec4 inv_eff = v_invm;
+					Vec4 c1x = v_zero, c1y = v_zero, c1z = v_zero;
+					Vec4 c2x = v_zero, c2y = v_zero, c2z = v_zero;
+					// PlayForge v7-26: Strictly ascending offset order for PlayForgeStoreFloat3Unsafe16
+					// (prevents mR2xAxis 16B store from zeroing mInvI1_R1PlusUxAxis.x!)
 					if constexpr (Type1 != EMotionType::Static)
 					{
-						const Vec4 c1x = r1y * az - r1z * ay;
-						const Vec4 c1y = r1z * ax - r1x * az;
-						const Vec4 c1z = r1x * ay - r1y * ax;
+						c1x = r1y * az - r1z * ay;
+						c1y = r1z * ax - r1x * az;
+						c1z = r1x * ay - r1y * ax;
 						const Mat44 m1 = Mat44(c1x, c1y, c1z, v_zero).Transposed();
 						PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(0), &(wcps[0].*part_ptr).mR1PlusUxAxis);
 						PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(1), &(wcps[1].*part_ptr).mR1PlusUxAxis);
 						PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(2), &(wcps[2].*part_ptr).mR1PlusUxAxis);
 						PlayForgeStoreFloat3Unsafe16(m1.GetColumn4(3), &(wcps[3].*part_ptr).mR1PlusUxAxis);
-						if constexpr (Type1 == EMotionType::Dynamic)
-						{
-							const Vec4 ic1x = m1_00 * c1x + m1_01 * c1y + m1_02 * c1z;
-							const Vec4 ic1y = m1_10 * c1x + m1_11 * c1y + m1_12 * c1z;
-							const Vec4 ic1z = m1_20 * c1x + m1_21 * c1y + m1_22 * c1z;
-							inv_eff += c1x * ic1x + c1y * ic1y + c1z * ic1z;
-							const Mat44 mi1 = Mat44(ic1x, ic1y, ic1z, v_zero).Transposed();
-							PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(0), &(wcps[0].*part_ptr).mInvI1_R1PlusUxAxis);
-							PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(1), &(wcps[1].*part_ptr).mInvI1_R1PlusUxAxis);
-							PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(2), &(wcps[2].*part_ptr).mInvI1_R1PlusUxAxis);
-							PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(3), &(wcps[3].*part_ptr).mInvI1_R1PlusUxAxis);
-						}
 					}
 					if constexpr (Type2 != EMotionType::Static)
 					{
-						const Vec4 c2x = r2y * az - r2z * ay;
-						const Vec4 c2y = r2z * ax - r2x * az;
-						const Vec4 c2z = r2x * ay - r2y * ax;
+						c2x = r2y * az - r2z * ay;
+						c2y = r2z * ax - r2x * az;
+						c2z = r2x * ay - r2y * ax;
 						const Mat44 m2 = Mat44(c2x, c2y, c2z, v_zero).Transposed();
 						PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(0), &(wcps[0].*part_ptr).mR2xAxis);
 						PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(1), &(wcps[1].*part_ptr).mR2xAxis);
 						PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(2), &(wcps[2].*part_ptr).mR2xAxis);
 						PlayForgeStoreFloat3Unsafe16(m2.GetColumn4(3), &(wcps[3].*part_ptr).mR2xAxis);
-						if constexpr (Type2 == EMotionType::Dynamic)
-						{
-							const Vec4 ic2x = m2_00 * c2x + m2_01 * c2y + m2_02 * c2z;
-							const Vec4 ic2y = m2_10 * c2x + m2_11 * c2y + m2_12 * c2z;
-							const Vec4 ic2z = m2_20 * c2x + m2_21 * c2y + m2_22 * c2z;
-							inv_eff += c2x * ic2x + c2y * ic2y + c2z * ic2z;
-							const Mat44 mi2 = Mat44(ic2x, ic2y, ic2z, v_zero).Transposed();
-							PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(0), &(wcps[0].*part_ptr).mInvI2_R2xAxis);
-							PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(1), &(wcps[1].*part_ptr).mInvI2_R2xAxis);
-							PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(2), &(wcps[2].*part_ptr).mInvI2_R2xAxis);
-							PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(3), &(wcps[3].*part_ptr).mInvI2_R2xAxis);
-						}
+					}
+					if constexpr (Type1 == EMotionType::Dynamic)
+					{
+						const Vec4 ic1x = m1_00 * c1x + m1_01 * c1y + m1_02 * c1z;
+						const Vec4 ic1y = m1_10 * c1x + m1_11 * c1y + m1_12 * c1z;
+						const Vec4 ic1z = m1_20 * c1x + m1_21 * c1y + m1_22 * c1z;
+						inv_eff += c1x * ic1x + c1y * ic1y + c1z * ic1z;
+						const Mat44 mi1 = Mat44(ic1x, ic1y, ic1z, v_zero).Transposed();
+						PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(0), &(wcps[0].*part_ptr).mInvI1_R1PlusUxAxis);
+						PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(1), &(wcps[1].*part_ptr).mInvI1_R1PlusUxAxis);
+						PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(2), &(wcps[2].*part_ptr).mInvI1_R1PlusUxAxis);
+						PlayForgeStoreFloat3Unsafe16(mi1.GetColumn4(3), &(wcps[3].*part_ptr).mInvI1_R1PlusUxAxis);
+					}
+					if constexpr (Type2 == EMotionType::Dynamic)
+					{
+						const Vec4 ic2x = m2_00 * c2x + m2_01 * c2y + m2_02 * c2z;
+						const Vec4 ic2y = m2_10 * c2x + m2_11 * c2y + m2_12 * c2z;
+						const Vec4 ic2z = m2_20 * c2x + m2_21 * c2y + m2_22 * c2z;
+						inv_eff += c2x * ic2x + c2y * ic2y + c2z * ic2z;
+						const Mat44 mi2 = Mat44(ic2x, ic2y, ic2z, v_zero).Transposed();
+						PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(0), &(wcps[0].*part_ptr).mInvI2_R2xAxis);
+						PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(1), &(wcps[1].*part_ptr).mInvI2_R2xAxis);
+						PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(2), &(wcps[2].*part_ptr).mInvI2_R2xAxis);
+						PlayForgeStoreFloat3Unsafe16(mi2.GetColumn4(3), &(wcps[3].*part_ptr).mInvI2_R2xAxis);
 					}
 					const Vec4 eff = PlayForgeFastRcp4(inv_eff);
 					alignas(16) float eff_arr[4];
@@ -3843,18 +4065,30 @@ void ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCal
 	if (want_in_place)
 	{
 		ManifoldCache &cur_cache = mCache[mCacheWriteIdx];
-		const bool need_grow_buckets = (inExpectedNumBodyPairs > cur_cache.GetNumBodyPairBuckets())
-			|| (inExpectedNumManifolds > cur_cache.GetNumManifoldBuckets());
-		const bool near_full = (cur_cache.GetNumUsedBytes() >= (cur_cache.GetMaxBytes() * 3u) / 4u);
+		const uint32 live_contacts = mNumConstraints.load(memory_order_relaxed);
+		const uint32 eff_expected_bp = max<uint32>(inExpectedNumBodyPairs, live_contacts);
+		const uint32 eff_expected_mf = max<uint32>(inExpectedNumManifolds, live_contacts);
+		const bool need_grow_buckets = (eff_expected_bp > cur_cache.GetNumBodyPairBuckets())
+			|| (eff_expected_mf > cur_cache.GetNumManifoldBuckets());
+		const uint64 used_bytes = cur_cache.GetNumUsedBytes();
+		const bool near_full = (used_bytes >= (uint64(cur_cache.GetMaxBytes()) * 3ull) / 4ull);
 		// Force a clean compaction swap once every 16,384 steps so 14-bit manifold tags never alias stale entries
 		const bool tag_wrap = ((mInPlaceStepCounter & 0x3FFFu) == 0u);
-		if (!need_grow_buckets && !near_full && !tag_wrap)
+		// PlayForge v7-27: Compact in-place cache on empty-world clear or when dead tombstones exceed 2x live-contact
+		// byte footprint (using mNumConstraints which stays accurate during zero-copy in-place hits!).
+		const bool empty_clear = (eff_expected_bp == 0u && used_bytes > 262144ull);
+		const uint64 live_est_bytes = uint64(eff_expected_bp) * 512ull;
+		const bool high_dead_ratio = empty_clear
+			|| (used_bytes > live_est_bytes * 2ull + 1048576ull);
+		if (!need_grow_buckets && !near_full && !tag_wrap && !high_dead_ratio)
 		{
 			mInPlaceCacheActive = true;
 			return;
 		}
 		// Swap once to freshly sized / compacted other buffer; next step migrates live pairs and resumes in-place.
 		mInPlaceCacheActive = false;
+		inExpectedNumBodyPairs = eff_expected_bp;
+		inExpectedNumManifolds = eff_expected_mf;
 	}
 	else
 	{
@@ -4612,6 +4846,55 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				const CompactIsoContact &cc = mCompactIso[cidx];
 				k_np[k] = 4u;
 				batch_pos_pts += 4u;
+				k_has_f[k] = 1u;
+				// PlayForge v7-25: Zero-Body*-dereference Pass 1 on CompactIsoContact when DummyCallback + skip_pos + no DOF lock!
+				constexpr bool cIsDummyCb = std::is_same_v<MotionPropertiesCallback, DummyCalculateSolverSteps>;
+				if (cIsDummyCb && mSkipPosPack && !mAnyTransDofLock && allow_iso)
+				{
+					const uint8 pair_type = cc.GetPackedPairType();
+					uint32 b1_idx = cc.GetPackedActIdx1();
+					uint32 b2_idx = cc.GetPackedActIdx2();
+					if ((pair_type == 0u || pair_type == 1u) && b1_idx == Body::cInactiveIndex)
+					{
+						b1_idx = cc.mBody1->GetIndexInActiveBodiesInternal();
+						if (b1_idx == Body::cInactiveIndex)
+						{
+							any_inactive_simd = true;
+							rem_k[n_rem++] = uint16(k);
+							k_body1[k] = cc.mBody1;
+							k_body2[k] = cc.mBody2;
+							k_pair_type[k] = pair_type;
+							k_b1[k] = b1_idx;
+							k_b2[k] = b2_idx;
+							continue;
+						}
+					}
+					if ((pair_type == 0u || pair_type == 2u) && b2_idx == Body::cInactiveIndex)
+					{
+						b2_idx = cc.mBody2->GetIndexInActiveBodiesInternal();
+						if (b2_idx == Body::cInactiveIndex)
+						{
+							any_inactive_simd = true;
+							rem_k[n_rem++] = uint16(k);
+							k_body1[k] = cc.mBody1;
+							k_body2[k] = cc.mBody2;
+							k_pair_type[k] = pair_type;
+							k_b1[k] = b1_idx;
+							k_b2[k] = b2_idx;
+							continue;
+						}
+					}
+					k_body1[k] = cc.mBody1;
+					k_body2[k] = cc.mBody2;
+					k_pair_type[k] = pair_type;
+					k_b1[k] = b1_idx;
+					k_b2[k] = b2_idx;
+					if (pair_type == 0u) iso_dd4[n_iso_dd4++] = uint16(k);
+					else if (pair_type == 1u) iso_ds4[n_iso_ds4++] = uint16(k);
+					else iso_sd4[n_iso_sd4++] = uint16(k);
+					continue;
+				}
+
 				Body *b1 = cc.mBody1;
 				Body *b2 = cc.mBody2;
 				k_body1[k] = b1;
@@ -4624,7 +4907,6 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				k_mp2[k] = mp2;
 				const uint8 pair_type = (mt1 == EMotionType::Dynamic) ? ((mt2 == EMotionType::Dynamic) ? 0u : 1u) : 2u;
 				k_pair_type[k] = pair_type;
-				k_has_f[k] = 1u;
 				bool simd_ok = true;
 				if ((mp1 != nullptr && (uint8(mp1->GetAllowedDOFs()) & 0x07u) != 0x07u)
 					|| (mp2 != nullptr && (uint8(mp2->GetAllowedDOFs()) & 0x07u) != 0x07u))
@@ -4980,12 +5262,19 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				// Skip all count * 112B dead header writes (only write slot 0 for cFlagHasSimdBatch + n_rem remainder slots).
 				if (skip_simd_pos)
 				{
-					for (uint32 k = 0; k < count; ++k)
+					if constexpr (std::is_same_v<MotionPropertiesCallback, DummyCalculateSolverSteps>)
 					{
-						orig_idx[k] = inConstraintIdxBegin[k];
-						const uint8 pair_type = k_pair_type[k];
-						if (pair_type == 0 || pair_type == 1 || pair_type == 3) ioCallback(k_mp1[k]);
-						if (pair_type == 0 || pair_type == 2 || pair_type == 4) ioCallback(k_mp2[k]);
+						memcpy(orig_idx, inConstraintIdxBegin, count * sizeof(uint32));
+					}
+					else
+					{
+						for (uint32 k = 0; k < count; ++k)
+						{
+							orig_idx[k] = inConstraintIdxBegin[k];
+							const uint8 pair_type = k_pair_type[k];
+							if (pair_type == 0 || pair_type == 1 || pair_type == 3) ioCallback(k_mp1[k]);
+							if (pair_type == 0 || pair_type == 2 || pair_type == 4) ioCallback(k_mp2[k]);
+						}
 					}
 					hdr_out[0].mFlags = 0;
 					pos_hdr_out[0].mBody1 = k_body1[0];
@@ -5092,7 +5381,9 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 								{
 									const char *pf = reinterpret_cast<const char *>(&mCompactIso[nidx]);
 									PlayForgePrefetch(pf);
+									PlayForgePrefetch(pf + 64);
 									PlayForgePrefetch(pf + 128);
+									PlayForgePrefetch(pf + 192);
 									PlayForgePrefetch(pf + 256);
 								}
 								else
@@ -6269,9 +6560,13 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				desc.genBatchEnd = gen_b_base + n_gen_groups;
 				desc.remBegin = rem_base;
 				desc.remEnd = rem_base + n_rem;
+				desc.batchCount = count;
 
+				// PlayForge v7-25.1: Store batch count in PlayForgeSimdBatchDesc::batchCount instead of
+				// hdr_out[0].mFirstPoint — when skip_simd_pos == false (e.g. MeshShape scenes #49/#50) and
+				// constraint k == 0 lands in rem_k, overwriting hdr_out[0].mFirstPoint clobbered its
+				// mSolverVelPoints offset with `count`, causing alien SolverVelPoint reads and blowups/NaNs!
 				hdr_out[0].mFlags |= 16; // cFlagHasSimdBatch
-				hdr_out[0].mFirstPoint = count;
 				pos_hdr_out[0].mSimdDescIdx = desc_idx;
 				return;
 			}
@@ -7208,7 +7503,7 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 		{
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 			// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA batch velocity solve (zero horizontal sums)
-			if ((hdr_all[base].mFlags & 16) != 0 && hdr_all[base].mFirstPoint == count)
+			if ((hdr_all[base].mFlags & 16) != 0 && mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx].batchCount == count)
 			{
 				const PlayForgeSimdBatchDesc &desc = mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx];
 				SolverBodyVel *sb_mut = mSolverBodies.data();
@@ -7229,10 +7524,12 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 									PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
 							}
 							const char *pf_pt = reinterpret_cast<const char *>(iso_pts + next_b.firstPoint);
-							PlayForgePrefetch(pf_pt);
 							PlayForgePrefetch(pf_pt + 64);
 							PlayForgePrefetch(pf_pt + 128);
 							PlayForgePrefetch(pf_pt + 192);
+							PlayForgePrefetch(pf_pt + 320);
+							PlayForgePrefetch(pf_pt + 384);
+							PlayForgePrefetch(pf_pt + 448);
 						}
 					}
 					const PlayForgeSimdBatchIso &batch = iso_batches[b];
@@ -7544,7 +7841,7 @@ void ContactConstraintManager::StoreAppliedImpulses(const uint32 *inConstraintId
 		const SolverPosPoint *pp_all = mSolverPosPoints.data();
 
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
-		if ((hdr_all[base].mFlags & 16) != 0 && hdr_all[base].mFirstPoint == count)
+		if ((hdr_all[base].mFlags & 16) != 0 && mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx].batchCount == count)
 		{
 			const PlayForgeSimdBatchDesc &desc = mSimdBatchDescs[pos_hdr_all[base].mSimdDescIdx];
 			const PlayForgeSimdBatchIso *iso_batches = mSimdIsoBatches.data();

@@ -106,10 +106,11 @@ private:
 	/// This is the next tree to update in UpdatePrepare()
 	uint32					mNextLayerToUpdate = 0;
 
-	/// Stage 9B-1: Cached fast-path metadata when all active bodies fill one all-dynamic single-layer QuadTree
+	/// Stage 9B-1 / PlayForge v7-25: Cached fast-path metadata when all active bodies fill one all-dynamic single-layer QuadTree
 	uint32					mFastActiveBpLayer = 0xFFFFFFFFu;
 	ObjectLayer				mFastSingleObjLayer = 0;
 	bool					mFastSelfCollides = true;
+	bool					mFastAllNoGroupFilter = false;
 };
 
 JPH_NAMESPACE_END

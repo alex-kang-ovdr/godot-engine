@@ -251,9 +251,9 @@ public:
 	/// Find all colliding pairs between dynamic bodies, calls ioPairCollector for every pair found
 	void						FindCollidingPairs(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, const ObjectLayerPairFilter &inObjectLayerPairFilter) const;
 
-	/// Stage 9B-1: Fast 3D QuadTree pair query when all bodies in this layer are active dynamic bodies on one self-colliding layer
-	/// Checks b1_id < b2_id BEFORE dereferencing Body* (eliminates 50% of random L2/L3 Body* cache misses + all virtual ShouldCollide calls)
-	void						FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector) const;
+	/// Stage 9B-1 / PlayForge v7-25: Fast 3D QuadTree pair query when all bodies in this layer are active dynamic bodies on one self-colliding layer
+	/// When inAllNoGroupFilter is true, skips all random Body* leaf dereferences in broadphase (exact AABB check deferred to L1-hot ProcessBodyPair!)
+	void						FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, bool inAllNoGroupFilter = false) const;
 
 	/// Stage 9B-1: Exact number of bodies currently stored in this quad tree layer
 	inline uint32				GetNumBodies() const				{ return mNumBodies.load(memory_order_relaxed); }
@@ -309,7 +309,7 @@ private:
 	inline bool					TryCreateNewRoot(TrackingVector &ioTracking, atomic<uint32> &ioRootNodeIndex, NodeID inLeafID, const AABox &inLeafBounds, int inLeafNumBodies);
 
 	/// Build a tree for ioBodyIDs, returns the NodeID of the root (which will be the ID of a single body if inNumber = 1). All tree levels up to inMaxDepthMarkChanged will be marked as 'changed'.
-	NodeID						BuildTree(const BodyVector &inBodies, TrackingVector &ioTracking, NodeID *ioNodeIDs, int inNumber, uint inMaxDepthMarkChanged, AABox &outBounds);
+	NodeID						BuildTree(const BodyVector &inBodies, TrackingVector &ioTracking, NodeID *ioNodeIDs, int inNumber, uint inMaxDepthMarkChanged, AABox &outBounds, Array<Vec3> *ioScratchCenters = nullptr);
 
 	/// Sorts ioNodeIDs spatially into 2 groups. Second groups starts at ioNodeIDs + outMidPoint.
 	/// After the function returns ioNodeIDs and ioNodeCenters will be shuffled
@@ -349,6 +349,10 @@ private:
 
 	/// Flag to keep track of changes to the broadphase, if false, we don't need to UpdatePrepare/Finalize()
 	atomic<bool>				mIsDirty = false;
+
+	/// PlayForge v7-27: Persistent scratch buffers for single-threaded UpdatePrepare/BuildTree (zero per-frame heap alloc/free)
+	Array<NodeID>				mUpdateNodeIDs;
+	Array<Vec3>					mUpdateCenters;
 
 #ifdef JPH_TRACK_BROADPHASE_STATS
 	/// Mutex protecting the various LayerToStats members
