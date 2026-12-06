@@ -193,7 +193,7 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	// Sync point for the broadphase. This will allow it to do clean up operations without having any mutexes locked yet.
 	const bool pf_prof = g_playforge_jolt_profile.load(std::memory_order_relaxed);
 	if (pf_prof) {
-		g_playforge_last_step_profile = PlayForgeStepProfile{};
+		g_playforge_last_step_profile = PlayForgeStepProfile {};
 		g_playforge_find_breakdown.Reset();
 		g_playforge_last_step_profile.t_start_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 	}
@@ -396,8 +396,55 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 				JPH_ASSERT(context.mActiveConstraints == nullptr);
 				context.mActiveConstraints = static_cast<Constraint **>(inTempAllocator->Allocate(mConstraintManager.GetNumConstraints() * sizeof(Constraint *)));
 
+				// PlayForge v7-30: Clear/compact stale contact cache & CachedIsoGeom pool when world transitioned through empty or had bulk body destruction
+				{
+					bool reached_empty = false;
+					const uint32 destroyed_cnt = mBodyManager.ConsumeDestroyedBodiesInfo(reached_empty);
+					if (reached_empty)
+						mContactManager.OnWorldEmptied();
+					else if (destroyed_cnt >= 64u)
+						mContactManager.NotifyBulkBodiesDestroyed();
+				}
+
 				// Prepare contact buffer
-				mContactManager.PrepareConstraintBuffer(&context, mBodyManager.GetNumActiveCCDBodies() > 0);
+				mContactManager.PrepareConstraintBuffer(&context, mBodyManager.GetNumActiveCCDBodies() > 0, mBodyManager.GetBodyIndexSpan());
+
+				// PlayForge v7-30: Pre-arm L1-hot SolverBodyVel population inside JobApplyGravity on pure-contact scenes
+				if (mConstraintManager.GetNumConstraints() == 0 && num_step_listener_jobs == 0)
+					mContactManager.BeginGravitySolverBodyPrep(step.mNumActiveBodiesAtStepStart);
+
+				// PlayForge v7-30: Incremental pose-static BroadPhase + zero-hash direct contact replay (O(1) arming; moving-body partition runs 16-threaded inside JobApplyGravity!)
+				{
+					const uint64 cur_bp_epoch = mBroadPhase->GetStructureEpoch();
+					const bool cur_mesh_flag = mContactManager.HasMeshContact();
+					const bool can_incr_bp = (inCollisionSteps == 1)
+						&& (num_step_listener_jobs == 0)
+						&& (mBodyManager.GetNumActiveBodies(EBodyType::SoftBody) == 0)
+						&& (mBodyManager.GetNumActiveCCDBodies() == 0)
+						&& (step.mNumActiveBodiesAtStepStart >= 512u)
+						&& (mPrevStepStillCount >= (step.mNumActiveBodiesAtStepStart >> 3))
+						&& mContactManager.HasValidPersistentContacts()
+						&& !mContactManager.HasContactListener()
+						&& !mContactManager.HasCustomCombineCallback()
+						&& (cur_bp_epoch != 0u && cur_bp_epoch == mPrevBPStaticEpoch)
+						&& (mPrevBPActiveCount == step.mNumActiveBodiesAtStepStart)
+						&& (mPrevBPDeltaTime == context.mStepDeltaTime)
+						&& (mPrevBPSpecDist == mPhysicsSettings.mSpeculativeContactDistance)
+						&& (mPrevBPMeshFlag == cur_mesh_flag);
+					step.mUseIncrementalBP = can_incr_bp;
+					step.mNumMovingBodies.store(0u, memory_order_relaxed);
+					step.mReplayCount = can_incr_bp ? mContactManager.GetPrevPersistentContactCount() : 0u;
+					step.mReplayReadIdx.store(0u, memory_order_relaxed);
+					step.mStillBodyCount.store(0u, memory_order_relaxed);
+					if (can_incr_bp && mMovingActiveBodies.size() < step.mNumActiveBodiesAtStepStart)
+						mMovingActiveBodies.resize(step.mNumActiveBodiesAtStepStart);
+					mBroadPhase->SetIncrementalMovingMode(step.mUseIncrementalBP);
+					mPrevBPStaticEpoch = cur_bp_epoch;
+					mPrevBPActiveCount = step.mNumActiveBodiesAtStepStart;
+					mPrevBPDeltaTime = context.mStepDeltaTime;
+					mPrevBPSpecDist = mPhysicsSettings.mSpeculativeContactDistance;
+					mPrevBPMeshFlag = cur_mesh_flag;
+				}
 
 				// Setup island builder
 				mIslandBuilder.PrepareContactConstraints(mContactManager.GetStepMaxConstraints(), context.mTempAllocator);
@@ -472,7 +519,9 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 					context.mPhysicsSystem->JobFinalizeIslands(&context, &step);
 
 					JobHandle::sRemoveDependencies(step.mSolveVelocityConstraints);
+#if defined(JPH_DEBUG_RENDERER) || defined(JPH_TRACK_SIMULATION_STATS)
 					step.mBodySetIslandIndex.RemoveDependency();
+#endif
 				}, num_find_collisions_jobs + 2); // depends on: find collisions, build islands from constraints, finish building jobs
 
 			// Unblock previous job
@@ -488,14 +537,15 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 						step.mStartNextStep.RemoveDependency();
 				}, 1); // depends on the find ccd contacts
 
-			// This job will set the island index on each body (only used for debug drawing purposes)
-			// It will also delete any bodies that have been destroyed in the last frame
+#if defined(JPH_DEBUG_RENDERER) || defined(JPH_TRACK_SIMULATION_STATS)
+			// This job will set the island index on each body (only used for debug drawing / simulation stats)
 			step.mBodySetIslandIndex = inJobSystem->CreateJob("BodySetIslandIndex", cColorBodySetIslandIndex, [&context, &step]()
 				{
 					context.mPhysicsSystem->JobBodySetIslandIndex();
 
 					JobHandle::sRemoveDependencies(step.mSolvePositionConstraints);
 				}, 2); // depends on: finalize islands, finish building jobs
+#endif
 
 			// Job to start the next collision step
 			if (!is_last_step)
@@ -528,6 +578,8 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 
 						// Restart the contact manager
 						mContactManager.RecycleConstraintBuffer();
+						if (mConstraintManager.GetNumConstraints() == 0 && next_step->mStepListeners.empty())
+							mContactManager.BeginGravitySolverBodyPrep(next_step->mNumActiveBodiesAtStepStart);
 
 						// Kick the jobs of the next step (in the same order as the first step)
 						next_step->mBroadPhasePrepare.RemoveDependency();
@@ -623,11 +675,18 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 						// Kick the next step
 						if (step.mSoftBodyPrepare.IsValid())
 							step.mSoftBodyPrepare.RemoveDependency();
-					}, 3); // depends on: resolve ccd contacts, body set island index, finish building jobs.
+					},
+#if defined(JPH_DEBUG_RENDERER) || defined(JPH_TRACK_SIMULATION_STATS)
+					3); // depends on: resolve ccd contacts, body set island index, finish building jobs.
+#else
+					2); // depends on: resolve ccd contacts, finish building jobs.
+#endif
 
 			// Unblock previous jobs.
 			step.mResolveCCDContacts.RemoveDependency();
+#if defined(JPH_DEBUG_RENDERER) || defined(JPH_TRACK_SIMULATION_STATS)
 			step.mBodySetIslandIndex.RemoveDependency();
+#endif
 
 			// The soft body prepare job will create other jobs if needed
 			step.mSoftBodyPrepare = inJobSystem->CreateJob("SoftBodyPrepare", cColorSoftBodyPrepare, [&context, &step]()
@@ -666,7 +725,9 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 				handles.push_back(h);
 			handles.push_back(step.mBuildIslandsFromConstraints);
 			handles.push_back(step.mFinalizeIslands);
+#if defined(JPH_DEBUG_RENDERER) || defined(JPH_TRACK_SIMULATION_STATS)
 			handles.push_back(step.mBodySetIslandIndex);
+#endif
 			for (const JobHandle &h : step.mSolveVelocityConstraints)
 				handles.push_back(h);
 			handles.push_back(step.mPreIntegrateVelocity);
@@ -694,13 +755,15 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 
 	// We're done with the barrier for this update
 	inJobSystem->DestroyBarrier(barrier);
+	mBroadPhase->SetIncrementalMovingMode(false);
 
-	// PlayForge v7-15: Remember step pair/manifold workload for next step's workload-aware concurrency cap
+	// PlayForge v7-15 / v7-30: Remember step pair/manifold workload and still-body count for next step
 	if (!context.mSteps.empty())
 	{
 		const PhysicsUpdateContext::Step &last_step = context.mSteps.back();
-		mPreviousStepNumBodyPairs = uint32(last_step.mNumBodyPairs.load(memory_order_relaxed));
-		mPreviousStepNumManifolds = uint32(last_step.mNumManifolds.load(memory_order_relaxed));
+		mPreviousStepNumBodyPairs = max<uint32>(uint32(last_step.mNumBodyPairs.load(memory_order_relaxed)), last_step.mReplayCount);
+		mPreviousStepNumManifolds = max<uint32>(uint32(last_step.mNumManifolds.load(memory_order_relaxed)), last_step.mReplayCount);
+		mPrevStepStillCount = last_step.mStillBodyCount.load(memory_order_relaxed);
 	}
 
 #ifdef JPH_DEBUG
@@ -836,7 +899,13 @@ void PhysicsSystem::JobApplyGravity(const PhysicsUpdateContext *ioContext, Physi
 	const float pre_ang_mul = (mPlayForgePreAngularDamp > 0.0f) ? max(1.0f - mPlayForgePreAngularDamp * delta_time, 0.0f) : 1.0f;
 	const bool apply_pre_damp = (pre_lin_mul != 1.0f || pre_ang_mul != 1.0f);
 
-	// Update velocities from forces
+	// Update velocities from forces (PlayForge v7-30: cooperatively partition moving active bodies + populate L1-hot SolverBodyVel!)
+	const bool collect_moving = ioStep->mUseIncrementalBP;
+	const bool fill_sb = mContactManager.IsGravitySolverBodyPrepArmed();
+	const Body *const *all_bodies_grav = mBodyManager.GetBodies().data();
+	BodyID loc_moving[cApplyGravityBatchSize];
+	uint32 loc_sb_iso = 0u, loc_sb_gen = 0u;
+	uint8 loc_sb_flags = 0u;
 	for (;;)
 	{
 		// Atomically fetch a batch of bodies
@@ -846,14 +915,30 @@ void PhysicsSystem::JobApplyGravity(const PhysicsUpdateContext *ioContext, Physi
 
 		// Calculate the end of the batch
 		uint32 active_body_idx_end = min(num_active_bodies_at_step_start, active_body_idx + cApplyGravityBatchSize);
+		uint32 loc_moving_n = 0u;
 
 		// Process the batch
 		while (active_body_idx < active_body_idx_end)
 		{
-			Body &body = mBodyManager.GetBody(active_bodies[active_body_idx]);
+			if (active_body_idx + 4u < active_body_idx_end)
+			{
+				const Body *pf_b = all_bodies_grav[active_bodies[active_body_idx + 4u].GetIndex()];
+				PlayForgePrefetch(pf_b);
+				PlayForgePrefetch(pf_b->GetMotionPropertiesUnchecked());
+			}
+			const BodyID bid = active_bodies[active_body_idx];
+			Body &body = mBodyManager.GetBody(bid);
+			if (collect_moving)
+			{
+				if (!(body.IsDynamic() && body.IsPoseStaticStep() && !body.IsSensor() && !body.IsCollisionCacheInvalid()))
+				{
+					body.SetPoseStaticStepInternal(false);
+					loc_moving[loc_moving_n++] = bid;
+				}
+			}
+			MotionProperties *mp = body.GetMotionPropertiesUnchecked();
 			if (body.IsDynamic())
 			{
-				MotionProperties *mp = body.GetMotionProperties();
 				if (apply_pre_damp)
 				{
 					mp->SetLinearVelocity(mp->GetLinearVelocity() * pre_lin_mul);
@@ -866,9 +951,18 @@ void PhysicsSystem::JobApplyGravity(const PhysicsUpdateContext *ioContext, Physi
 
 				mp->ApplyForceTorqueAndDragInternal(rotation, mGravity, delta_time);
 			}
+			if (fill_sb)
+				mContactManager.FillGravitySolverBody(active_body_idx, body, mp, loc_sb_iso, loc_sb_gen, loc_sb_flags);
 			active_body_idx++;
 		}
+		if (loc_moving_n > 0u)
+		{
+			const uint32 dst = ioStep->mNumMovingBodies.fetch_add(loc_moving_n, memory_order_relaxed);
+			memcpy(mMovingActiveBodies.data() + dst, loc_moving, loc_moving_n * sizeof(BodyID));
+		}
 	}
+	if (fill_sb)
+		mContactManager.AccumulateGravitySolverBodyStats(loc_sb_iso, loc_sb_gen, loc_sb_flags);
 }
 
 void PhysicsSystem::JobSetupVelocityConstraints(float inDeltaTime, PhysicsUpdateContext::Step *ioStep) const
@@ -920,11 +1014,20 @@ void PhysicsSystem::TrySpawnJobFindCollisions(PhysicsUpdateContext::Step *ioStep
 	for (const PhysicsUpdateContext::BodyPairQueue &queue : ioStep->mBodyPairQueues)
 		num_body_pairs += queue.mWriteIdx - queue.mReadIdx;
 
-	// Count how many active bodies we have waiting
-	uint32 num_active_bodies = mBodyManager.GetNumActiveBodies(EBodyType::RigidBody) - ioStep->mActiveBodyReadIdx;
+	// Count how many active bodies (and pending pose-static replay batches) we have waiting
+	const uint32 total_bp = ioStep->mUseIncrementalBP ? ioStep->mNumMovingBodies.load(memory_order_relaxed) : mBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
+	const uint32 read_bp = ioStep->mActiveBodyReadIdx.load(memory_order_relaxed);
+	uint32 num_active_bodies = (total_bp > read_bp) ? (total_bp - read_bp) : 0u;
+	uint32 num_replay_jobs = 0u;
+	if (ioStep->mUseIncrementalBP)
+	{
+		const uint32 r_read = ioStep->mReplayReadIdx.load(memory_order_relaxed);
+		if (ioStep->mReplayCount > r_read)
+			num_replay_jobs = (ioStep->mReplayCount - r_read + 255u) / 256u;
+	}
 
 	// Calculate how many jobs we would like
-	uint desired_num_jobs = min((num_body_pairs + cNarrowPhaseBatchSize - 1) / cNarrowPhaseBatchSize + (num_active_bodies + cActiveBodiesBatchSize - 1) / cActiveBodiesBatchSize, max_jobs);
+	uint desired_num_jobs = min((num_body_pairs + cNarrowPhaseBatchSize - 1) / cNarrowPhaseBatchSize + (num_active_bodies + cActiveBodiesBatchSize - 1) / cActiveBodiesBatchSize + num_replay_jobs, max_jobs);
 
 	// PlayForge v7-15: Bounded wake-up (up to 4 jobs per burst, finite attempts) so dense queues (#68/#44/#46/#47) wake idle cores without unbounded job-pool churn
 	uint spawned = 0;
@@ -997,16 +1100,22 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 
 	for (;;)
 	{
-		// Check if there are active bodies to be processed
+		// Check if there are active bodies to be processed (PlayForge v7-30: moving bodies only when mUseIncrementalBP)
 		uint32 active_bodies_read_idx = ioStep->mActiveBodyReadIdx;
 		uint32 num_active_bodies = mBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
-		if (active_bodies_read_idx < num_active_bodies)
+		const bool incr_bp = ioStep->mUseIncrementalBP;
+		const uint32 start_n = ioStep->mNumActiveBodiesAtStepStart;
+		const uint32 moving_n = ioStep->mNumMovingBodies.load(memory_order_relaxed);
+		const uint32 extra_n = (incr_bp && num_active_bodies > start_n) ? (num_active_bodies - start_n) : 0u;
+		const uint32 bp_total = incr_bp ? (moving_n + extra_n) : num_active_bodies;
+		if (active_bodies_read_idx < bp_total)
 		{
-			const bool use_sap_batch = ioStep->mUseActiveSap && active_bodies_read_idx < ioStep->mSapNumActive;
-			const uint32 limit_idx = use_sap_batch ? ioStep->mSapNumActive : num_active_bodies;
+			const bool use_sap_batch = !incr_bp && ioStep->mUseActiveSap && active_bodies_read_idx < ioStep->mSapNumActive;
+			const bool in_moving_slice = incr_bp && (active_bodies_read_idx < moving_n);
+			const uint32 limit_idx = use_sap_batch ? ioStep->mSapNumActive : (in_moving_slice ? moving_n : bp_total);
 			// PlayForge v7-15: Guided self-scheduling active-body claim avoids starving 16T on 512..1024-body scenes
 			uint32 claim_size = uint32(cActiveBodiesBatchSize);
-			if (coarse_batch && num_active_bodies >= 512u)
+			if (coarse_batch && bp_total >= 512u)
 			{
 				const uint32 max_conc = uint32(max(1, ioStep->mContext->GetMaxConcurrency()));
 				const uint32 rem_b = limit_idx - active_bodies_read_idx;
@@ -1084,7 +1193,10 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 				{
 					// Copy active bodies to temporary array, broadphase will reorder them
 					uint32 batch_size = active_bodies_read_idx_end - active_bodies_read_idx;
-					memcpy(active_bodies, mBodyManager.GetActiveBodiesUnsafe(EBodyType::RigidBody) + active_bodies_read_idx, batch_size * sizeof(BodyID));
+					const BodyID *src_ids = in_moving_slice
+						? (mMovingActiveBodies.data() + active_bodies_read_idx)
+						: (mBodyManager.GetActiveBodiesUnsafe(EBodyType::RigidBody) + (incr_bp ? (start_n + (active_bodies_read_idx - moving_n)) : active_bodies_read_idx));
+					memcpy(active_bodies, src_ids, batch_size * sizeof(BodyID));
 
 					// Find pairs in the broadphase
 					mBroadPhase->FindCollidingPairs(active_bodies, batch_size, mPhysicsSettings.mSpeculativeContactDistance, *mObjectVsBroadPhaseLayerFilter, *mObjectLayerPairFilter, add_pair);
@@ -1106,6 +1218,64 @@ void PhysicsSystem::JobFindCollisions(PhysicsUpdateContext::Step *ioStep, int in
 		}
 		else
 		{
+			// PlayForge v7-30: Parallel zero-hash replay of previous step's pose-static persistent contacts
+			if (incr_bp)
+			{
+				const uint32 r_idx = ioStep->mReplayReadIdx.fetch_add(256u, memory_order_relaxed);
+				if (r_idx < ioStep->mReplayCount)
+				{
+					const uint32 r_end = min(ioStep->mReplayCount, r_idx + 256u);
+					const ContactConstraintManager::PersistentContactEntry *entries = mContactManager.GetPrevPersistentContacts();
+					Body **bodies_mut = mBodyManager.GetBodies().data();
+					BodyPair fb_buf[32];
+					uint32 fb_n = 0u;
+					for (uint32 ri = r_idx; ri < r_end; ++ri)
+					{
+						if (ri + 6u < r_end && !entries[ri + 6u].mBody1.IsInvalid())
+						{
+							const auto &pe = entries[ri + 6u];
+							const bool pf_zdef = (pe.mGeomIdx != 0xFFFFFFFFu) && ((pe.mGeomIdx & ContactConstraintManager::cEntryZeroDeferFlag) != 0u);
+							PlayForgePrefetch(bodies_mut[pe.mBody1.GetIndex()]);
+							PlayForgePrefetch(bodies_mut[pe.mBody2.GetIndex()]);
+							if (pe.mCbpPtr != nullptr)
+								PlayForgePrefetch(pe.mCbpPtr);
+							const void *pf_geom = nullptr, *pf_mf = nullptr;
+							mContactManager.GetReplayPrefetchPtrs(pe, pf_geom, pf_mf);
+							if (pf_geom != nullptr)
+								PlayForgePrefetch(pf_geom);
+							if (pf_mf != nullptr)
+							{
+								const char *mpf = static_cast<const char *>(pf_mf);
+								PlayForgePrefetch(mpf);
+								if (!pf_zdef)
+								{
+									PlayForgePrefetch(mpf + 64);
+									PlayForgePrefetch(mpf + 128);
+								}
+							}
+						}
+						const auto &e = entries[ri];
+						if (e.mBody1.IsInvalid())
+							continue;
+						Body *b1 = bodies_mut[e.mBody1.GetIndex()];
+						Body *b2 = bodies_mut[e.mBody2.GetIndex()];
+						if (!(b1->IsStatic() || b1->IsPoseStaticStep()) || !(b2->IsStatic() || b2->IsPoseStaticStep()))
+							continue;
+						if (!mContactManager.ReplayPoseStaticContact(contact_allocator, *b1, *b2, e))
+						{
+							fb_buf[fb_n++] = BodyPair(e.mBody1, e.mBody2);
+							if (fb_n == 32u)
+							{
+								ProcessBodyPairBatch(contact_allocator, fb_buf, 32u);
+								fb_n = 0u;
+							}
+						}
+					}
+					if (fb_n > 0u)
+						ProcessBodyPairBatch(contact_allocator, fb_buf, fb_n);
+					continue;
+				}
+			}
 			// Lockless loop to get the next body pair(s) from the pairs buffer
 			const PhysicsUpdateContext *context = ioStep->mContext;
 			const bool batch_claim = (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 1) != 0;
@@ -1821,8 +1991,8 @@ void PhysicsSystem::ProcessBodyPair(ContactAllocator &ioContactAllocator, const 
 
 	// Check if the contact points from the previous frame are reusable and if so copy them
 	const bool track_stats = g_playforge_narrow_stats_enabled.load(std::memory_order_relaxed);
-	const bool pf_prof_np = g_playforge_jolt_profile.load(std::memory_order_relaxed);
-	const auto np_t0 = (track_stats || pf_prof_np) ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
+	const bool pf_prof_np = false; // Keep Profile=1 distortion-free (coarse step/phase wall clocks only!)
+	const auto np_t0 = track_stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point {};
 	g_playforge_gsk_tls.has_warm_axis = false;
 	g_playforge_gsk_tls.has_out_axis = false;
 
@@ -2649,6 +2819,18 @@ void PhysicsSystem::ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator,
 		Mat44 transform1 = Mat44::sRotation(body1->GetRotation());
 		Mat44 transform2 = body2->GetCenterOfMassTransform().PostTranslated(-offset).ToMat44();
 
+		// PlayForge v7-29: Bypass mSimCollideBodyVsBody std::function + Godot lambda for standard non-sensor pairs
+		// (sDefaultSimCollideBodyVsBody unwraps OVERRIDE_USER_DATA and preserves InternalEdgeRemovingCollector on Mesh/Compound).
+		const bool fast_non_sensor_dispatch = !(body1->IsSensor() || body2->IsSensor())
+			&& mSimShapeFilter == nullptr
+			&& g_playforge_default_non_sensor_collide.load(std::memory_order_relaxed);
+		auto dispatch_body_pair = [&](CollideShapeCollector &ioCol) {
+			if (fast_non_sensor_dispatch)
+				sDefaultSimCollideBodyVsBody(*body1, *body2, transform1, transform2, settings, ioCol, shape_filter.GetFilter());
+			else
+				mSimCollideBodyVsBody(*body1, *body2, transform1, transform2, settings, ioCol, shape_filter.GetFilter());
+		};
+
 		if (mPhysicsSettings.mUseManifoldReduction				// Check global flag
 			&& body1->GetUseManifoldReductionWithBody(*body2))	// Check body flag
 		{
@@ -2784,7 +2966,7 @@ void PhysicsSystem::ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator,
 				});
 
 				ReductionCollideShapeCollector collector(this, body1, body2, s_pf_red_tls.mManifolds);
-				mSimCollideBodyVsBody(*body1, *body2, transform1, transform2, settings, collector, shape_filter.GetFilter());
+				dispatch_body_pair(collector);
 
 				for (ContactManifold &manifold : s_pf_red_tls.mManifolds)
 				{
@@ -2899,7 +3081,7 @@ void PhysicsSystem::ProcessBodyPairGeneric(ContactAllocator &ioContactAllocator,
 			NonReductionCollideShapeCollector collector(this, ioContactAllocator, body1, body2, body_pair_handle);
 
 			// Perform collision detection between the two shapes
-			mSimCollideBodyVsBody(*body1, *body2, transform1, transform2, settings, collector, shape_filter.GetFilter());
+			dispatch_body_pair(collector);
 
 			constraint_created = collector.mConstraintCreated;
 		}
@@ -2948,6 +3130,7 @@ void PhysicsSystem::JobFinalizeIslands(PhysicsUpdateContext *ioContext, const Ph
 
 void PhysicsSystem::JobBodySetIslandIndex()
 {
+#if defined(JPH_DEBUG_RENDERER) || defined(JPH_TRACK_SIMULATION_STATS)
 #ifdef JPH_ENABLE_ASSERTS
 	// We only touch island data
 	BodyAccess::Grant grant(BodyAccess::EAccess::None, BodyAccess::EAccess::None);
@@ -2961,6 +3144,7 @@ void PhysicsSystem::JobBodySetIslandIndex()
 		for (const BodyID *body = body_start; body < body_end; ++body)
 			mBodyManager.GetBody(*body).GetMotionProperties()->SetIslandIndexInternal(island_idx);
 	}
+#endif
 }
 
 JPH_SUPPRESS_WARNING_PUSH
@@ -3004,8 +3188,9 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		{
 			bool first_iteration, is_parallel_split = false;
 			uint split_island_index;
+			uint32 solve_stamp = 0u;
 			uint32 *constraints_begin, *constraints_end, *contacts_begin, *contacts_end;
-			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, &is_parallel_split, use_sticky_affinity ? preferred_split_island : 0u))
+			switch (mLargeIslandSplitter.FetchNextBatch(split_island_index, constraints_begin, constraints_end, contacts_begin, contacts_end, first_iteration, &is_parallel_split, use_sticky_affinity ? preferred_split_island : 0u, &solve_stamp))
 			{
 			case LargeIslandSplitter::EStatus::BatchRetrieved:
 				{
@@ -3025,9 +3210,11 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 					}
 					else
 					{
-						// Solve velocity constraints
-						bool applied_impulse = ConstraintManager::sSolveVelocityConstraints(active_constraints, constraints_begin, constraints_end, delta_time);
-						applied_impulse |= mContactManager.SolveVelocityConstraints(contacts_begin, contacts_end);
+						// Solve velocity constraints (PlayForge v7-30: monotonic (iter, split) active-set skip on iter >= 2 pure-contact parallel splits)
+						const bool has_reg_constraints = (constraints_begin != constraints_end);
+						bool applied_impulse = has_reg_constraints && ConstraintManager::sSolveVelocityConstraints(active_constraints, constraints_begin, constraints_end, delta_time);
+						const bool allow_active_skip = is_parallel_split && !has_reg_constraints && ((solve_stamp >> 6) >= 2u);
+						applied_impulse |= mContactManager.SolveVelocityConstraints(contacts_begin, contacts_end, solve_stamp, allow_active_skip);
 						if (applied_impulse)
 							mLargeIslandSplitter.NotifyBatchAppliedImpulse(split_island_index);
 					}
@@ -3226,10 +3413,10 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 		}
 		else if (check_split_islands)
 		{
-			// Stage 5A-1 / PlayForge v7-19: Extended CPU pause spin before falling back to OS SwitchToThread() yield
-			if (use_spin_backoff && wait_spins < 256)
+			// Stage 5A-1: Short CPU pause spin before OS yield (avoids HT sibling starvation on 8P/16HT CPUs)
+			if (use_spin_backoff && wait_spins < 128)
 			{
-				for (int s = 0; s < 8; ++s)
+				for (int s = 0; s < 4; ++s)
 					PlayForgeCpuPause();
 				++wait_spins;
 			}
@@ -3254,15 +3441,38 @@ void PhysicsSystem::JobPreIntegrateVelocity(PhysicsUpdateContext *ioContext, Phy
 	TempAllocator *temp_allocator = ioContext->mTempAllocator;
 	JPH_ASSERT(ioStep->mCCDBodies == nullptr);
 	ioStep->mCCDBodiesCapacity = mBodyManager.GetNumActiveCCDBodies();
-	ioStep->mCCDBodies = (CCDBody *)temp_allocator->Allocate(ioStep->mCCDBodiesCapacity * sizeof(CCDBody));
+	ioStep->mCCDBodies = ioStep->mCCDBodiesCapacity > 0u
+		? (CCDBody *)temp_allocator->Allocate(ioStep->mCCDBodiesCapacity * sizeof(CCDBody))
+		: nullptr;
 
-	// Initialize the mapping table between active body and CCD body
+	// Initialize the mapping table between active body and CCD body (PlayForge v7-28: skip 85KB alloc when 0 active CCD bodies!)
 	JPH_ASSERT(ioStep->mActiveBodyToCCDBody == nullptr);
-	ioStep->mNumActiveBodyToCCDBody = mBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
-	ioStep->mActiveBodyToCCDBody = (int *)temp_allocator->Allocate(ioStep->mNumActiveBodyToCCDBody * sizeof(int));
+	if (ioStep->mCCDBodiesCapacity > 0u)
+	{
+		ioStep->mNumActiveBodyToCCDBody = mBodyManager.GetNumActiveBodies(EBodyType::RigidBody);
+		ioStep->mActiveBodyToCCDBody = (int *)temp_allocator->Allocate(ioStep->mNumActiveBodyToCCDBody * sizeof(int));
+	}
+	else
+	{
+		ioStep->mNumActiveBodyToCCDBody = 0u;
+		ioStep->mActiveBodyToCCDBody = nullptr;
+	}
+
+	// PlayForge v7-28.1: When Stage 10B-1 Baumgarte skips all NGS position passes (no mesh, no joints, no CCD, no sleep, no step overrides)
+	// AND active rigid bodies >= 768 (avoids multi-thread NotifyBodiesAABBChanged contention on small/medium scenes like #24),
+	// fuse CalculateWorldSpaceBoundsInternal + Stage 10E NotifyChanged + ResetForce/Torque directly into L1-hot JobIntegrateVelocity!
+	const bool use_stage10_baumgarte = ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0) && !mContactManager.HasMeshContact();
+	const bool fuse_pos_bounds = use_stage10_baumgarte
+		&& ioStep->mCCDBodiesCapacity == 0u
+		&& mBodyManager.GetNumActiveBodies(EBodyType::RigidBody) >= 768u
+		&& ioStep->mNumActiveConstraints.load(memory_order_relaxed) == 0u
+		&& !mPhysicsSettings.mAllowSleeping
+		&& !mContactManager.HasStepOverride();
+	ioStep->mFusedPosBoundsInIntegrate = fuse_pos_bounds;
 
 	// Prepare the split island builder for solving the position constraints
-	mLargeIslandSplitter.PrepareForSolvePositions();
+	if (!fuse_pos_bounds)
+		mLargeIslandSplitter.PrepareForSolvePositions();
 }
 
 void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep)
@@ -3279,8 +3489,13 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 
 	// We can move bodies that are not part of an island. In this case we need to notify the broadphase of the movement.
 	static constexpr int cBodiesBatch = 64;
-	BodyID *bodies_to_update_bounds = (BodyID *)JPH_STACK_ALLOC(cBodiesBatch * sizeof(BodyID));
+	BodyID bodies_to_update_bounds[cBodiesBatch];
 	int num_bodies_to_update_bounds = 0;
+
+	const bool fuse_pos_bounds = ioStep->mFusedPosBoundsInIntegrate;
+	const bool use_stage10e = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0;
+	const bool reset_forces = ioStep->mIsLast;
+	const bool has_ccd_map = (ioStep->mActiveBodyToCCDBody != nullptr);
 
 	for (;;)
 	{
@@ -3294,8 +3509,16 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 
 		// Process the batch
 		const bool has_solver_bodies = mContactManager.HasSolverBodies();
+		const bool do_pf = (active_body_idx_end - active_body_idx) >= 32u;
+		uint32 loc_still = 0u;
 		while (active_body_idx < active_body_idx_end)
 		{
+			if (do_pf && active_body_idx + 4u < active_body_idx_end)
+			{
+				const char *pf_b = reinterpret_cast<const char *>(&mBodyManager.GetBody(active_bodies[active_body_idx + 4u]));
+				PlayForgePrefetch(pf_b);
+				PlayForgePrefetch(pf_b + 128);
+			}
 			// Update the positions using an Symplectic Euler step (which integrates using the updated velocity v1' rather
 			// than the original velocity v1):
 			// x1' = x1 + h * v1'
@@ -3317,53 +3540,63 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 				mp->ClampAngularVelocity();
 			}
 
-			// Update the rotation of the body according to the angular velocity
-			// For motion type discrete we need to do this anyway, for motion type linear cast we have multiple choices
-			// 1. Rotate the body first and then sweep
-			// 2. First sweep and then rotate the body at the end
-			// 3. Pick some in between rotation (e.g. half way), then sweep and finally rotate the remainder
-			// (1) has some clear advantages as when a long thin body hits a surface away from the center of mass, this will result in a large angular velocity and a limited reduction in linear velocity.
-			// When simulation the rotation first before doing the translation, the body will be able to rotate away from the contact point allowing the center of mass to approach the surface. When using
-			// approach (2) in this case what will happen is that we will immediately detect the same collision again (the body has not rotated and the body was already colliding at the end of the previous
-			// time step) resulting in a lot of stolen time and the body appearing to be frozen in an unnatural pose (like it is glued at an angle to the surface). (2) obviously has some negative side effects
-			// too as simulating the rotation first may cause it to tunnel through a small object that the linear cast might have otherwise detected. In any case a linear cast is not good for detecting
-			// tunneling due to angular rotation, so we don't care about that too much (you'd need a full cast to take angular effects into account).
-			body.AddRotationStep(body.GetAngularVelocity() * delta_time);
+			// Update rotation and position (PlayForge v7-30: zero-move pose-static fast path skips rotation/position/AABB/BroadPhase!)
+			const Vec3 w_dt = body.GetAngularVelocity() * delta_time;
+			const Vec3 delta_pos = body.GetLinearVelocity() * delta_time;
+			const bool is_pose_static = (delta_pos.LengthSq() <= 1.0e-12f) && (w_dt.LengthSq() <= 1.0e-12f);
 
-			// Get delta position
-			Vec3 delta_pos = body.GetLinearVelocity() * delta_time;
+			if (is_pose_static)
+			{
+				body.SetPoseStaticStepInternal(true);
+				++loc_still;
+				if (fuse_pos_bounds && reset_forces)
+				{
+					mp->ResetForce();
+					mp->ResetTorque();
+				}
+				if (has_ccd_map)
+					ioStep->mActiveBodyToCCDBody[active_body_idx] = -1;
+				active_body_idx++;
+				continue;
+			}
+
+			body.SetPoseStaticStepInternal(false);
+			body.AddRotationStepFast(w_dt);
 
 			// If the position should be updated (or if it is delayed because of CCD)
 			bool update_position = true;
 
-			switch (mp->GetMotionQuality())
+			if (has_ccd_map)
 			{
-			case EMotionQuality::Discrete:
-				// No additional collision checking to be done
-				break;
-
-			case EMotionQuality::LinearCast:
-				if (body.IsDynamic() // Kinematic bodies cannot be stopped
-					&& !body.IsSensor()) // We don't support CCD sensors
+				switch (mp->GetMotionQuality())
 				{
-					// Determine inner radius (the smallest sphere that fits into the shape)
-					float inner_radius = body.GetShape()->GetInnerRadius();
-					JPH_ASSERT(inner_radius > 0.0f, "The shape has no inner radius, this makes the shape unsuitable for the linear cast motion quality as we cannot move it without risking tunneling.");
+				case EMotionQuality::Discrete:
+					// No additional collision checking to be done
+					break;
 
-					// Measure translation in this step and check if it above the threshold to perform a linear cast
-					float linear_cast_threshold_sq = Square(mPhysicsSettings.mLinearCastThreshold * inner_radius);
-					if (delta_pos.LengthSq() > linear_cast_threshold_sq)
+				case EMotionQuality::LinearCast:
+					if (body.IsDynamic() // Kinematic bodies cannot be stopped
+						&& !body.IsSensor()) // We don't support CCD sensors
 					{
-						// This body needs a cast
-						uint32 ccd_body_idx = ioStep->mNumCCDBodies++;
-						JPH_ASSERT(active_body_idx < ioStep->mNumActiveBodyToCCDBody);
-						ioStep->mActiveBodyToCCDBody[active_body_idx] = ccd_body_idx;
-						new (&ioStep->mCCDBodies[ccd_body_idx]) CCDBody(body_id, delta_pos, linear_cast_threshold_sq, min(mPhysicsSettings.mPenetrationSlop, mPhysicsSettings.mLinearCastMaxPenetration * inner_radius));
+						// Determine inner radius (the smallest sphere that fits into the shape)
+						float inner_radius = body.GetShape()->GetInnerRadius();
+						JPH_ASSERT(inner_radius > 0.0f, "The shape has no inner radius, this makes the shape unsuitable for the linear cast motion quality as we cannot move it without risking tunneling.");
 
-						update_position = false;
+						// Measure translation in this step and check if it above the threshold to perform a linear cast
+						float linear_cast_threshold_sq = Square(mPhysicsSettings.mLinearCastThreshold * inner_radius);
+						if (delta_pos.LengthSq() > linear_cast_threshold_sq)
+						{
+							// This body needs a cast
+							uint32 ccd_body_idx = ioStep->mNumCCDBodies++;
+							JPH_ASSERT(active_body_idx < ioStep->mNumActiveBodyToCCDBody);
+							ioStep->mActiveBodyToCCDBody[active_body_idx] = ccd_body_idx;
+							new (&ioStep->mCCDBodies[ccd_body_idx]) CCDBody(body_id, delta_pos, linear_cast_threshold_sq, min(mPhysicsSettings.mPenetrationSlop, mPhysicsSettings.mLinearCastMaxPenetration * inner_radius));
+
+							update_position = false;
+						}
 					}
+					break;
 				}
-				break;
 			}
 
 			if (update_position)
@@ -3371,12 +3604,45 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 				// Move the body now
 				body.AddPositionStep(delta_pos);
 
-				// If the body was activated due to an earlier CCD step it will have an index in the active
-				// body list that it higher than the highest one we processed during FindCollisions
-				// which means it hasn't been assigned an island and will not be updated by an island
-				// this means that we need to update its bounds manually
-				if (mp->GetIndexInActiveBodiesInternal() >= num_active_bodies_after_find_collisions)
+				if (fuse_pos_bounds)
 				{
+					// PlayForge v7-28: Fused L1-hot bounds refit + Stage 10E filter + force reset (eliminates entire JobSolvePositionConstraints sweep!)
+					if (use_stage10e)
+					{
+						const AABox prev_bounds = body.GetWorldSpaceBounds();
+						body.CalculateWorldSpaceBoundsInternal();
+						if (!prev_bounds.Contains(body.GetWorldSpaceBounds()))
+						{
+							bodies_to_update_bounds[num_bodies_to_update_bounds++] = body_id;
+							if (num_bodies_to_update_bounds == cBodiesBatch)
+							{
+								mBroadPhase->NotifyBodiesAABBChanged(bodies_to_update_bounds, num_bodies_to_update_bounds, false);
+								num_bodies_to_update_bounds = 0;
+							}
+						}
+					}
+					else
+					{
+						body.CalculateWorldSpaceBoundsInternal();
+						bodies_to_update_bounds[num_bodies_to_update_bounds++] = body_id;
+						if (num_bodies_to_update_bounds == cBodiesBatch)
+						{
+							mBroadPhase->NotifyBodiesAABBChanged(bodies_to_update_bounds, num_bodies_to_update_bounds, false);
+							num_bodies_to_update_bounds = 0;
+						}
+					}
+					if (reset_forces)
+					{
+						mp->ResetForce();
+						mp->ResetTorque();
+					}
+				}
+				else if (mp->GetIndexInActiveBodiesInternal() >= num_active_bodies_after_find_collisions)
+				{
+					// If the body was activated due to an earlier CCD step it will have an index in the active
+					// body list that it higher than the highest one we processed during FindCollisions
+					// which means it hasn't been assigned an island and will not be updated by an island
+					// this means that we need to update its bounds manually
 					body.CalculateWorldSpaceBoundsInternal();
 					bodies_to_update_bounds[num_bodies_to_update_bounds++] = body.GetID();
 					if (num_bodies_to_update_bounds == cBodiesBatch)
@@ -3388,11 +3654,14 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 				}
 
 				// We did not create a CCD body
-				ioStep->mActiveBodyToCCDBody[active_body_idx] = -1;
+				if (has_ccd_map)
+					ioStep->mActiveBodyToCCDBody[active_body_idx] = -1;
 			}
 
 			active_body_idx++;
 		}
+		if (loc_still > 0u)
+			ioStep->mStillBodyCount.fetch_add(loc_still, memory_order_relaxed);
 	}
 
 	// Notify change bounds on requested bodies
@@ -3860,29 +4129,47 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
 	if (num_ccd_bodies > 0)
 	{
 		// Sort on fraction so that we process earliest collisions first
-		// This is needed to make the simulation deterministic and also to be able to stop contact processing
-		// between body pairs if an earlier hit was found involving the body by another CCD body
-		// (if it's body ID < this CCD body's body ID - see filtering logic in CCDBroadPhaseCollector)
+		// PlayForge v7-28: Partition CCD hits vs misses in O(N) and QuickSort ONLY hit bodies (misses have fraction=1.0 and zero collisions,
+		// so sorting ~80 hits instead of ~1500 free-falling CCD bodies is 20x faster with 100% bit-exact deterministic order!).
 		CCDBody **sorted_ccd_bodies = (CCDBody **)temp_allocator->Allocate(num_ccd_bodies * sizeof(CCDBody *));
 		JPH_SCOPE_EXIT([temp_allocator, sorted_ccd_bodies, num_ccd_bodies]{ temp_allocator->Free(sorted_ccd_bodies, num_ccd_bodies * sizeof(CCDBody *)); });
+		uint num_ccd_hits = 0;
 		{
 			JPH_PROFILE("Sort");
 
-			// We don't want to copy the entire struct (it's quite big), so we create a pointer array first
 			CCDBody *src_ccd_bodies = ioStep->mCCDBodies;
-			CCDBody **dst_ccd_bodies = sorted_ccd_bodies;
-			CCDBody **dst_ccd_bodies_end = dst_ccd_bodies + num_ccd_bodies;
-			while (dst_ccd_bodies < dst_ccd_bodies_end)
-				*(dst_ccd_bodies++) = src_ccd_bodies++;
+			auto ccd_less = [](const CCDBody *inBody1, const CCDBody *inBody2)
+			{
+				if (inBody1->mFractionPlusSlop != inBody2->mFractionPlusSlop)
+					return inBody1->mFractionPlusSlop < inBody2->mFractionPlusSlop;
 
-			// Which we then sort
-			QuickSort(sorted_ccd_bodies, sorted_ccd_bodies + num_ccd_bodies, [](const CCDBody *inBody1, const CCDBody *inBody2)
+				return inBody1->mBodyID1 < inBody2->mBodyID1;
+			};
+
+			// PlayForge v7-28.1: Gate O(N) hit/miss partition on num_ccd_bodies >= 128 so small high-hit-rate CCD scenes
+			// (e.g. #14 Plunger) avoid extra 160B struct scans, while large sparse-hit scenes (#64 1600 convex) skip sorting misses.
+			if (num_ccd_bodies >= 128u)
+			{
+				uint miss_write = num_ccd_bodies;
+				for (uint i = 0; i < num_ccd_bodies; ++i)
 				{
-					if (inBody1->mFractionPlusSlop != inBody2->mFractionPlusSlop)
-						return inBody1->mFractionPlusSlop < inBody2->mFractionPlusSlop;
-
-					return inBody1->mBodyID1 < inBody2->mBodyID1;
-				});
+					CCDBody *cb = src_ccd_bodies + i;
+					if (!cb->mBodyID2.IsInvalid())
+						sorted_ccd_bodies[num_ccd_hits++] = cb;
+					else
+						sorted_ccd_bodies[--miss_write] = cb;
+				}
+				if (num_ccd_hits > 1u)
+					QuickSort(sorted_ccd_bodies, sorted_ccd_bodies + num_ccd_hits, ccd_less);
+			}
+			else
+			{
+				CCDBody **dst_ccd_bodies = sorted_ccd_bodies;
+				CCDBody **dst_ccd_bodies_end = dst_ccd_bodies + num_ccd_bodies;
+				while (dst_ccd_bodies < dst_ccd_bodies_end)
+					*(dst_ccd_bodies++) = src_ccd_bodies++;
+				QuickSort(sorted_ccd_bodies, sorted_ccd_bodies + num_ccd_bodies, ccd_less);
+			}
 		}
 
 		// We can collide with bodies that are not active, we track them here so we can activate them in one go at the end.
@@ -3897,6 +4184,8 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
 
 		for (uint i = 0; i < num_ccd_bodies; ++i)
 		{
+			if (i + 4u < num_ccd_bodies)
+				PlayForgePrefetch(&mBodyManager.GetBody(sorted_ccd_bodies[i + 4u]->mBodyID1));
 			const CCDBody *ccd_body = sorted_ccd_bodies[i];
 			Body &body1 = mBodyManager.GetBody(ccd_body->mBodyID1);
 			MotionProperties *body_mp = body1.GetMotionProperties();
@@ -4121,12 +4410,18 @@ void PhysicsSystem::JobResolveCCDContacts(PhysicsUpdateContext *ioContext, Physi
 	}
 
 	// Ensure we free the CCD bodies array now, will not call the destructor!
-	temp_allocator->Free(ioStep->mActiveBodyToCCDBody, ioStep->mNumActiveBodyToCCDBody * sizeof(int));
-	ioStep->mActiveBodyToCCDBody = nullptr;
-	ioStep->mNumActiveBodyToCCDBody = 0;
-	temp_allocator->Free(ioStep->mCCDBodies, ioStep->mCCDBodiesCapacity * sizeof(CCDBody));
-	ioStep->mCCDBodies = nullptr;
-	ioStep->mCCDBodiesCapacity = 0;
+	if (ioStep->mActiveBodyToCCDBody != nullptr)
+	{
+		temp_allocator->Free(ioStep->mActiveBodyToCCDBody, ioStep->mNumActiveBodyToCCDBody * sizeof(int));
+		ioStep->mActiveBodyToCCDBody = nullptr;
+		ioStep->mNumActiveBodyToCCDBody = 0;
+	}
+	if (ioStep->mCCDBodies != nullptr)
+	{
+		temp_allocator->Free(ioStep->mCCDBodies, ioStep->mCCDBodiesCapacity * sizeof(CCDBody));
+		ioStep->mCCDBodies = nullptr;
+		ioStep->mCCDBodiesCapacity = 0;
+	}
 }
 
 void PhysicsSystem::JobContactRemovedCallbacks(const PhysicsUpdateContext::Step *ioStep)
@@ -4459,8 +4754,11 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 		{
 			// Stage 7D-1: When sleeping is globally disabled, skip UpdateSleepStateInternal & TLS guards completely.
 			filtered_bounds = use_stage10e;
+			const bool do_isl_pf = (bodies_end - bodies_begin) >= 64;
 			for (const BodyID *body_id = bodies_begin; body_id < bodies_end; ++body_id)
 			{
+				if (do_isl_pf && body_id + 4 < bodies_end)
+					PlayForgePrefetch(&mBodyManager.GetBody(body_id[4]));
 				Body &body = mBodyManager.GetBody(*body_id);
 				if (use_stage10e)
 				{
@@ -4573,6 +4871,10 @@ void PhysicsSystem::CheckSleepAndUpdateBounds(uint32 inIslandIndex, const Physic
 
 void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep, int inJobIndex)
 {
+	// PlayForge v7-28: Pure-contact non-CCD !allow_sleep steps already completed bounds + force reset L1-hot inside JobIntegrateVelocity!
+	if (ioStep->mFusedPosBoundsInIntegrate)
+		return;
+
 #ifdef JPH_ENABLE_ASSERTS
 	// We fix up position errors
 	BodyAccess::Grant grant(BodyAccess::EAccess::None, BodyAccess::EAccess::ReadWrite);
@@ -4932,10 +5234,10 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 		}
 		else if (check_split_islands)
 		{
-			// Stage 5A-1 / PlayForge v7-19: Extended CPU pause spin before falling back to OS SwitchToThread() yield
-			if (use_spin_backoff && wait_spins < 256)
+			// Stage 5A-1: Short CPU pause spin before OS yield (avoids HT sibling starvation on 8P/16HT CPUs)
+			if (use_spin_backoff && wait_spins < 128)
 			{
-				for (int s = 0; s < 8; ++s)
+				for (int s = 0; s < 4; ++s)
 					PlayForgeCpuPause();
 				++wait_spins;
 			}

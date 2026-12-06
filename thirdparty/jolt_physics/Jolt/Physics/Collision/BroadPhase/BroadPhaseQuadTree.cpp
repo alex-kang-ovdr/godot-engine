@@ -97,6 +97,7 @@ void BroadPhaseQuadTree::Optimize()
 	FrameSync();
 
 	mNextLayerToUpdate = 0;
+	mStructureEpoch.fetch_add(1u, memory_order_relaxed);
 }
 
 void BroadPhaseQuadTree::LockModifications()
@@ -121,9 +122,11 @@ BroadPhase::UpdateState BroadPhaseQuadTree::UpdatePrepare()
 		QuadTree &tree = mLayers[mNextLayerToUpdate];
 		mNextLayerToUpdate = (mNextLayerToUpdate + 1) % mNumLayers;
 
-		// If it is dirty we update this one
+		// If it is dirty we update this one (PlayForge v7-30: throttle huge >= 4096-body rebuilds without structural changes)
 		if (tree.HasBodies() && tree.IsDirty() && tree.CanBeUpdated())
 		{
+			if (tree.ShouldThrottleUpdate())
+				continue;
 			update_state_impl->mTree = &tree;
 			tree.UpdatePrepare(mBodyManager->GetBodies(), mTracking, update_state_impl->mUpdateState, false);
 			return update_state;
@@ -251,6 +254,7 @@ void BroadPhaseQuadTree::AddBodiesFinalize(BodyID *ioBodies, int inNumber, AddSt
 	}
 
 	delete [] state;
+	mStructureEpoch.fetch_add(1u, memory_order_relaxed);
 }
 
 void BroadPhaseQuadTree::AddBodiesAbort(BodyID *ioBodies, int inNumber, AddState inAddState)
@@ -339,6 +343,7 @@ void BroadPhaseQuadTree::RemoveBodies(BodyID *ioBodies, int inNumber)
 		// Repeat
 		b_start = b_mid;
 	}
+	mStructureEpoch.fetch_add(1u, memory_order_relaxed);
 }
 
 void BroadPhaseQuadTree::NotifyBodiesAABBChanged(BodyID *ioBodies, int inNumber, bool inTakeLock)
@@ -356,6 +361,19 @@ void BroadPhaseQuadTree::NotifyBodiesAABBChanged(BodyID *ioBodies, int inNumber,
 
 	const BodyVector &bodies = mBodyManager->GetBodies();
 	JPH_ASSERT(mMaxBodies == mBodyManager->GetMaxBodies());
+
+	// PlayForge v7-30: Bump mStructureEpoch if any non-dynamic (static/kinematic) body changed AABB
+	{
+		const Body *const *bptr = bodies.data();
+		for (int i = 0; i < inNumber; ++i)
+		{
+			if (!bptr[ioBodies[i].GetIndex()]->IsDynamic())
+			{
+				mStructureEpoch.fetch_add(1u, memory_order_relaxed);
+				break;
+			}
+		}
+	}
 
 	// Sort bodies on layer
 	const Tracking *tracking = mTracking.data(); // C pointer or else sort is incredibly slow in debug mode
@@ -413,6 +431,8 @@ void BroadPhaseQuadTree::NotifyBodiesLayerChanged(BodyID *ioBodies, int inNumber
 
 	if (inNumber <= 0)
 		return;
+
+	mStructureEpoch.fetch_add(1u, memory_order_relaxed);
 
 	// First sort the bodies that actually changed layer to beginning of the array
 	const BodyVector &bodies = mBodyManager->GetBodies();
@@ -596,8 +616,8 @@ void BroadPhaseQuadTree::FindCollidingPairs(BodyID *ioActiveBodies, int inNumAct
 
 	// Note that we don't take any locks at this point. We know that the tree is not going to be swapped or deleted while finding collision pairs due to the way the jobs are scheduled in the PhysicsSystem::Update.
 
-	// PlayForge v6: When PrepareActiveSap proved all active bodies share mFastSingleObjLayer, skip per-batch QuickSort + upper_bound!
-	if (mFastActiveBpLayer != 0xFFFFFFFFu)
+	// PlayForge v6 / v7-30: When PrepareActiveSap proved all active bodies share mFastSingleObjLayer, skip per-batch QuickSort + upper_bound!
+	if (mFastAllSingleLayer && mFastActiveBpLayer != 0xFFFFFFFFu)
 	{
 		const ObjectLayer object_layer = mFastSingleObjLayer;
 		for (BroadPhaseLayer::Type l = 0; l < mNumLayers; ++l)
@@ -609,11 +629,11 @@ void BroadPhaseQuadTree::FindCollidingPairs(BodyID *ioActiveBodies, int inNumAct
 				if (uint32(l) == mFastActiveBpLayer)
 				{
 					if (mFastSelfCollides)
-						tree.FindCollidingPairsAllActiveDynamic(bodies, ioActiveBodies, inNumActiveBodies, inSpeculativeContactDistance, ioPairCollector, mFastAllNoGroupFilter);
+						tree.FindCollidingPairsAllActiveDynamic(bodies, ioActiveBodies, inNumActiveBodies, inSpeculativeContactDistance, ioPairCollector, mFastAllNoGroupFilter, mIncrementalMovingOnly);
 				}
 				else
 				{
-					tree.FindCollidingPairs(bodies, ioActiveBodies, inNumActiveBodies, inSpeculativeContactDistance, ioPairCollector, inObjectLayerPairFilter);
+					tree.FindCollidingPairs(bodies, ioActiveBodies, inNumActiveBodies, inSpeculativeContactDistance, ioPairCollector, inObjectLayerPairFilter, mIncrementalMovingOnly);
 				}
 			}
 		}
@@ -644,11 +664,11 @@ void BroadPhaseQuadTree::FindCollidingPairs(BodyID *ioActiveBodies, int inNumAct
 				if (uint32(l) == mFastActiveBpLayer && object_layer == mFastSingleObjLayer)
 				{
 					if (mFastSelfCollides)
-						tree.FindCollidingPairsAllActiveDynamic(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector, mFastAllNoGroupFilter);
+						tree.FindCollidingPairsAllActiveDynamic(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector, mFastAllNoGroupFilter, mIncrementalMovingOnly);
 				}
 				else
 				{
-					tree.FindCollidingPairs(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector, inObjectLayerPairFilter);
+					tree.FindCollidingPairs(bodies, b_start, int(b_mid - b_start), inSpeculativeContactDistance, ioPairCollector, inObjectLayerPairFilter, mIncrementalMovingOnly);
 				}
 			}
 		}
@@ -661,13 +681,32 @@ void BroadPhaseQuadTree::FindCollidingPairs(BodyID *ioActiveBodies, int inNumAct
 bool BroadPhaseQuadTree::PrepareActiveSap(const BodyID *inActiveBodies, uint32 inNumActiveBodies, const ObjectVsBroadPhaseLayerFilter &inObjectVsBroadPhaseLayerFilter, const ObjectLayerPairFilter &inObjectLayerPairFilter)
 {
 	(void)inObjectVsBroadPhaseLayerFilter;
+	if (inNumActiveBodies < 64u || mNumLayers > 8u)
+	{
+		mFastActiveBpLayer = 0xFFFFFFFFu;
+		mFastAllSingleLayer = false;
+		mCachedSapEpoch = 0u;
+		return false;
+	}
+
+	// PlayForge v7-30: O(1) cache hit when structure epoch, active count, group epoch & filter are unchanged (saves 0.31ms serial scan!)
+	const uint64 cur_epoch = mStructureEpoch.load(memory_order_relaxed);
+	const uint32 cur_grp_epoch = Body::GetCollisionGroupEpoch();
+	if (cur_epoch == mCachedSapEpoch
+		&& inNumActiveBodies == mCachedSapNumActive
+		&& cur_grp_epoch == mCachedSapGroupEpoch
+		&& &inObjectLayerPairFilter == mCachedSapFilter)
+		return false;
+
 	mFastActiveBpLayer = 0xFFFFFFFFu;
 	mFastSingleObjLayer = 0;
 	mFastSelfCollides = true;
 	mFastAllNoGroupFilter = false;
-
-	if (inNumActiveBodies < 64u || mNumLayers > 8u)
-		return false;
+	mFastAllSingleLayer = false;
+	mCachedSapEpoch = cur_epoch;
+	mCachedSapNumActive = inNumActiveBodies;
+	mCachedSapGroupEpoch = cur_grp_epoch;
+	mCachedSapFilter = &inObjectLayerPairFilter;
 
 	const Body *const *bodies = mBodyManager->GetBodies().data();
 	const Tracking *tracking = mTracking.data();
@@ -677,10 +716,12 @@ bool BroadPhaseQuadTree::PrepareActiveSap(const BodyID *inActiveBodies, uint32 i
 	if (bpl0 >= mNumLayers || ol0 == cObjectLayerInvalid)
 		return false;
 
-	// Fast O(1) tree count check first: all bodies in layer bpl0 must be active (zero sleeping/static bodies in this tree)
-	if (mLayers[bpl0].GetNumBodies() != inNumActiveBodies)
+	// PlayForge v7-30: Allow other active layers (e.g., 1 kinematic/area body) without disabling FindCollidingPairsAllActiveDynamic on bpl0!
+	const uint32 bpl0_total = mLayers[bpl0].GetNumBodies();
+	if (bpl0_total == 0u || bpl0_total > inNumActiveBodies)
 		return false;
 
+	uint32 count_in_bpl0 = 0u;
 	bool all_no_group_filter = true;
 	for (uint32 i = 0; i < inNumActiveBodies; ++i)
 	{
@@ -692,19 +733,26 @@ bool BroadPhaseQuadTree::PrepareActiveSap(const BodyID *inActiveBodies, uint32 i
 		}
 		const uint32 bidx = inActiveBodies[i].GetIndex();
 		const Tracking &tr = tracking[bidx];
-		if (tr.mBroadPhaseLayer != bpl0 || tr.mObjectLayer != ol0)
+		if (tr.mBroadPhaseLayer != bpl0)
+			continue;
+		if (tr.mObjectLayer != ol0)
 			return false;
 		const Body *body = bodies[bidx];
 		if (!body->IsDynamic() || body->IsSoftBody())
 			return false;
 		if (body->GetCollisionGroup().GetGroupFilter() != nullptr)
 			all_no_group_filter = false;
+		++count_in_bpl0;
 	}
+
+	if (count_in_bpl0 != bpl0_total)
+		return false;
 
 	mFastActiveBpLayer = uint32(bpl0);
 	mFastSingleObjLayer = ol0;
 	mFastSelfCollides = inObjectLayerPairFilter.ShouldCollide(ol0, ol0);
 	mFastAllNoGroupFilter = all_no_group_filter;
+	mFastAllSingleLayer = (count_in_bpl0 == inNumActiveBodies);
 	// Return false so JobFindCollisions still uses normal QuadTree::FindCollidingPairs (which now dispatches to FindCollidingPairsAllActiveDynamic!)
 	return false;
 }

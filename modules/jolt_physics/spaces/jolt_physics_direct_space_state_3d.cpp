@@ -46,6 +46,8 @@
 #include "jolt_query_filter_3d.h"
 #include "jolt_space_3d.h"
 
+#include <Jolt/Core/JobSystem.h>
+#include <chrono>
 #include <Jolt/Geometry/GJKClosestPoint.h>
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
@@ -644,17 +646,140 @@ int64_t JoltPhysicsDirectSpaceState3D::intersect_rays_batch_count(const Vector3 
 	const JoltQueryFilter3D query_filter(*this, p_collision_mask, p_collide_with_bodies, p_collide_with_areas, empty_exclude, false);
 	const JPH::BodyFilter default_body_filter;
 
-	int64_t hits = 0;
-	for (int64_t i = 0; i < p_count; ++i) {
-		const JPH::RVec3 from = to_jolt_r(p_from[i]);
-		const JPH::RVec3 to = to_jolt_r(p_to[i]);
-		const JPH::RRayCast ray(from, JPH::Vec3(to - from));
-		JPH::RayCastResult hit;
-		if (playforge_cast_ray_closest(*space, ray, false, p_hit_back_faces, query_filter, query_filter, default_body_filter, hit)) {
-			++hits;
+	// PlayForge v7-29: Single-body fast-path (hoists BroadPhase lookup + inverse COM transform + DecoratedShape unwrap once for the whole batch)
+	const JPH::Shape *single_shape = nullptr;
+	JPH::RMat44 single_inv_com = JPH::RMat44::sIdentity();
+	bool single_ignore_bf = !p_hit_back_faces;
+	bool single_fast_2arg = false;
+	const JPH::PhysicsSystem &psys = space->get_physics_system();
+	if (psys.GetNumBodies() == 1u) {
+		JPH::BodyIDVector ids;
+		psys.GetBodies(ids);
+		if (ids.size() == 1u) {
+			const JPH::Body *b = space->get_lock_iface().TryGetBody(ids[0]);
+			if (b != nullptr && b->IsInBroadPhase()
+					&& query_filter.ShouldCollide(b->GetBroadPhaseLayer())
+					&& query_filter.ShouldCollide(b->GetObjectLayer())) {
+				const JPH::Shape *sh = b->GetShape();
+				bool saw_ds_true = false;
+				while (sh != nullptr && sh->GetType() == JPH::EShapeType::Decorated) {
+					const JPH::EShapeSubType st = sh->GetSubType();
+					if (st == JoltCustomShapeSubType::OVERRIDE_USER_DATA) {
+						sh = static_cast<const JPH::DecoratedShape *>(sh)->GetInnerShape();
+					} else if (st == JoltCustomShapeSubType::DOUBLE_SIDED) {
+						const JoltCustomDoubleSidedShape *ds = static_cast<const JoltCustomDoubleSidedShape *>(sh);
+						if (ds->should_collide_with_back_faces()) {
+							saw_ds_true = true;
+						} else {
+							single_ignore_bf = true;
+						}
+						sh = ds->GetInnerShape();
+					} else {
+						break;
+					}
+				}
+				if (sh != nullptr) {
+					if (sh->GetType() == JPH::EShapeType::Mesh && !saw_ds_true) {
+						single_ignore_bf = true;
+					}
+					single_shape = sh;
+					single_inv_com = b->GetInverseCenterOfMassTransform();
+					single_fast_2arg = (sh->GetType() == JPH::EShapeType::Mesh && single_ignore_bf);
+				}
+			} else if (b != nullptr) {
+				// Single body in space does not pass query filter -> 0 hits guaranteed
+				return 0;
+			}
 		}
 	}
-	return hits;
+
+	auto run_range = [&](int64_t p_begin, int64_t p_end) -> int64_t {
+		int64_t local_hits = 0;
+		if (single_shape != nullptr) {
+			if (single_fast_2arg) {
+				for (int64_t i = p_begin; i < p_end; ++i) {
+					const JPH::RVec3 from = to_jolt_r(p_from[i]);
+					const JPH::RVec3 to = to_jolt_r(p_to[i]);
+					const JPH::RRayCast ray(from, JPH::Vec3(to - from));
+					const JPH::RayCast local_ray(ray.Transformed(single_inv_com));
+					JPH::RayCastResult hit;
+					if (single_shape->CastRay(local_ray, JPH::SubShapeIDCreator(), hit)) {
+						++local_hits;
+					}
+				}
+			} else {
+				JPH::RayCastSettings settings;
+				settings.mTreatConvexAsSolid = false;
+				settings.mBackFaceModeTriangles = single_ignore_bf ? JPH::EBackFaceMode::IgnoreBackFaces : JPH::EBackFaceMode::CollideWithBackFaces;
+				for (int64_t i = p_begin; i < p_end; ++i) {
+					const JPH::RVec3 from = to_jolt_r(p_from[i]);
+					const JPH::RVec3 to = to_jolt_r(p_to[i]);
+					const JPH::RRayCast ray(from, JPH::Vec3(to - from));
+					const JPH::RayCast local_ray(ray.Transformed(single_inv_com));
+					ClosestSingleRayCollector sub_collector(1.0f + FLT_EPSILON);
+					single_shape->CastRay(local_ray, settings, JPH::SubShapeIDCreator(), sub_collector, JPH::ShapeFilter());
+					if (sub_collector.had_hit) {
+						++local_hits;
+					}
+				}
+			}
+			return local_hits;
+		}
+
+		for (int64_t i = p_begin; i < p_end; ++i) {
+			const JPH::RVec3 from = to_jolt_r(p_from[i]);
+			const JPH::RVec3 to = to_jolt_r(p_to[i]);
+			const JPH::RRayCast ray(from, JPH::Vec3(to - from));
+			JPH::RayCastResult hit;
+			if (playforge_cast_ray_closest(*space, ray, false, p_hit_back_faces, query_filter, query_filter, default_body_filter, hit)) {
+				++local_hits;
+			}
+		}
+		return local_hits;
+	};
+
+	// PlayForge v7-29: Adaptive 32-ray probe -> parallelize heavy batches (projected >= 220us, e.g. Mesh/dense scenes #70/#71/#72/#81)
+	// across the warm Jolt JobSystemThreadPool while keeping fast primitive batches (#73/#74) zero-barrier inline.
+	JPH::JobSystem *js = space->get_job_system();
+	const int max_conc = (js != nullptr) ? js->GetMaxConcurrency() : 1;
+	if (p_count >= 128 && max_conc > 1) {
+		constexpr int64_t cProbeRays = 32;
+		const auto t0 = std::chrono::steady_clock::now();
+		const int64_t probe_hits = run_range(0, cProbeRays);
+		const int64_t probe_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+		const int64_t rem = p_count - cProbeRays;
+		if (probe_ns * rem < 220000LL * cProbeRays) {
+			return probe_hits + run_range(cProbeRays, p_count);
+		}
+		constexpr int cMaxChunks = 32;
+		const int num_chunks = MIN(MIN(max_conc, cMaxChunks), (int)((rem + 63) / 64));
+		if (num_chunks > 1) {
+			int64_t chunk_hits[cMaxChunks] = {};
+			JPH::JobHandle handles[cMaxChunks];
+			JPH::JobSystem::Barrier *barrier = js->CreateBarrier();
+			for (int c = 1; c < num_chunks; ++c) {
+				const int64_t c_begin = cProbeRays + (rem * c) / num_chunks;
+				const int64_t c_end = cProbeRays + (rem * (c + 1)) / num_chunks;
+				handles[c - 1] = js->CreateJob("BatchRayCount", JPH::Color::sGreen, [&run_range, &chunk_hits, c, c_begin, c_end]() {
+					chunk_hits[c] = run_range(c_begin, c_end);
+				}, 1);
+			}
+			barrier->AddJobs(handles, (JPH::uint)(num_chunks - 1));
+			JPH::JobHandle::sRemoveDependencies(handles, (JPH::uint)(num_chunks - 1));
+			chunk_hits[0] = run_range(cProbeRays, cProbeRays + rem / num_chunks);
+			js->WaitForJobs(barrier);
+			js->DestroyBarrier(barrier);
+
+			int64_t total_hits = probe_hits;
+			for (int c = 0; c < num_chunks; ++c) {
+				total_hits += chunk_hits[c];
+			}
+			return total_hits;
+		}
+		return probe_hits + run_range(cProbeRays, p_count);
+	}
+
+	return run_range(0, p_count);
 }
 
 bool JoltPhysicsDirectSpaceState3D::intersect_rays_batch(const Vector3 *p_from, const Vector3 *p_to, int64_t p_count, uint32_t p_collision_mask, bool p_collide_with_bodies, bool p_collide_with_areas, bool p_hit_back_faces, float *p_out_7f) {
@@ -670,39 +795,79 @@ bool JoltPhysicsDirectSpaceState3D::intersect_rays_batch(const Vector3 *p_from, 
 	const JPH::BodyFilter default_body_filter;
 	const JPH::BodyLockInterface &lock_iface = space->get_lock_iface();
 
-	for (int64_t i = 0; i < p_count; ++i) {
-		const JPH::RVec3 from = to_jolt_r(p_from[i]);
-		const JPH::RVec3 to = to_jolt_r(p_to[i]);
-		const JPH::Vec3 vector(to - from);
-		const JPH::RRayCast ray(from, vector);
-		JPH::RayCastResult hit;
-		float *o = p_out_7f + i * 7;
-		if (playforge_cast_ray_closest(*space, ray, false, p_hit_back_faces, query_filter, query_filter, default_body_filter, hit)) {
-			const JPH::RVec3 pos = ray.GetPointOnRay(hit.mFraction);
-			JPH::Vec3 nrm = JPH::Vec3::sZero();
-			if (const JPH::Body *body = lock_iface.TryGetBody(hit.mBodyID)) {
-				nrm = body->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, pos);
-				if (nrm.Dot(vector) > 0.0f) {
-					nrm = -nrm;
+	auto run_range = [&](int64_t p_begin, int64_t p_end) {
+		for (int64_t i = p_begin; i < p_end; ++i) {
+			const JPH::RVec3 from = to_jolt_r(p_from[i]);
+			const JPH::RVec3 to = to_jolt_r(p_to[i]);
+			const JPH::Vec3 vector(to - from);
+			const JPH::RRayCast ray(from, vector);
+			JPH::RayCastResult hit;
+			float *o = p_out_7f + i * 7;
+			if (playforge_cast_ray_closest(*space, ray, false, p_hit_back_faces, query_filter, query_filter, default_body_filter, hit)) {
+				const JPH::RVec3 pos = ray.GetPointOnRay(hit.mFraction);
+				JPH::Vec3 nrm = JPH::Vec3::sZero();
+				if (const JPH::Body *body = lock_iface.TryGetBody(hit.mBodyID)) {
+					nrm = body->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, pos);
+					if (nrm.Dot(vector) > 0.0f) {
+						nrm = -nrm;
+					}
 				}
+				o[0] = 1.0f;
+				o[1] = (float)pos.GetX();
+				o[2] = (float)pos.GetY();
+				o[3] = (float)pos.GetZ();
+				o[4] = (float)nrm.GetX();
+				o[5] = (float)nrm.GetY();
+				o[6] = (float)nrm.GetZ();
+			} else {
+				o[0] = 0.0f;
+				o[1] = 0.0f;
+				o[2] = 0.0f;
+				o[3] = 0.0f;
+				o[4] = 0.0f;
+				o[5] = 0.0f;
+				o[6] = 0.0f;
 			}
-			o[0] = 1.0f;
-			o[1] = (float)pos.GetX();
-			o[2] = (float)pos.GetY();
-			o[3] = (float)pos.GetZ();
-			o[4] = (float)nrm.GetX();
-			o[5] = (float)nrm.GetY();
-			o[6] = (float)nrm.GetZ();
-		} else {
-			o[0] = 0.0f;
-			o[1] = 0.0f;
-			o[2] = 0.0f;
-			o[3] = 0.0f;
-			o[4] = 0.0f;
-			o[5] = 0.0f;
-			o[6] = 0.0f;
 		}
+	};
+
+	// PlayForge v7-29: Adaptive 32-ray probe -> parallelize heavy batches (projected >= 220us) across JobSystemThreadPool
+	JPH::JobSystem *js = space->get_job_system();
+	const int max_conc = (js != nullptr) ? js->GetMaxConcurrency() : 1;
+	if (p_count >= 128 && max_conc > 1) {
+		constexpr int64_t cProbeRays = 32;
+		const auto t0 = std::chrono::steady_clock::now();
+		run_range(0, cProbeRays);
+		const int64_t probe_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+		const int64_t rem = p_count - cProbeRays;
+		if (probe_ns * rem < 220000LL * cProbeRays) {
+			run_range(cProbeRays, p_count);
+			return true;
+		}
+		constexpr int cMaxChunks = 32;
+		const int num_chunks = MIN(MIN(max_conc, cMaxChunks), (int)((rem + 63) / 64));
+		if (num_chunks > 1) {
+			JPH::JobHandle handles[cMaxChunks];
+			JPH::JobSystem::Barrier *barrier = js->CreateBarrier();
+			for (int c = 1; c < num_chunks; ++c) {
+				const int64_t c_begin = cProbeRays + (rem * c) / num_chunks;
+				const int64_t c_end = cProbeRays + (rem * (c + 1)) / num_chunks;
+				handles[c - 1] = js->CreateJob("BatchRayCast", JPH::Color::sGreen, [&run_range, c_begin, c_end]() {
+					run_range(c_begin, c_end);
+				}, 1);
+			}
+			barrier->AddJobs(handles, (JPH::uint)(num_chunks - 1));
+			JPH::JobHandle::sRemoveDependencies(handles, (JPH::uint)(num_chunks - 1));
+			run_range(cProbeRays, cProbeRays + rem / num_chunks);
+			js->WaitForJobs(barrier);
+			js->DestroyBarrier(barrier);
+			return true;
+		}
+		run_range(cProbeRays, p_count);
+		return true;
 	}
+
+	run_range(0, p_count);
 	return true;
 }
 

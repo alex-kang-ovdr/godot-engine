@@ -66,6 +66,11 @@ public:
 		uint32				mNumActiveBodiesAtStepStart;							///< Number of bodies that were active at the start of the physics update step. Only these bodies will receive gravity (they are the first N in the active body list).
 		bool				mUseActiveSap = false;									///< Stage 9B-1: True when active moving-vs-moving pairs use 1D Max-Variance SAP
 		uint32				mSapNumActive = 0;										///< Stage 9B-1: Number of active bodies indexed in SAP array
+		bool				mUseIncrementalBP = false;								///< PlayForge v7-30: True when only moving bodies query BroadPhase and pose-static contacts replay directly
+		atomic<uint32>		mNumMovingBodies { 0 };									///< PlayForge v7-30: Parallel count of moving bodies populated in JobApplyGravity
+		uint32				mReplayCount = 0;										///< PlayForge v7-30: Count of persistent contacts to replay in parallel
+		atomic<uint32>		mReplayReadIdx { 0 };									///< PlayForge v7-30: Parallel cursor into previous step's persistent contacts
+		atomic<uint32>		mStillBodyCount { 0 };									///< PlayForge v7-30: Parallel count of pose-static bodies from JobIntegrateVelocity
 
 		atomic<uint32>		mDetermineActiveConstraintReadIdx { 0 };				///< Next constraint for determine active constraints
 		uint8				mPadding1[JPH_CACHE_LINE_SIZE - sizeof(atomic<uint32>)];///< Padding to avoid sharing cache line with the next atomic
@@ -124,6 +129,7 @@ public:
 		atomic<uint32>		mNextCCDBody { 0 };										///< Next unprocessed body index in mCCDBodies
 		int *				mActiveBodyToCCDBody = nullptr;							///< A mapping between an index in BodyManager::mActiveBodies and the index in mCCDBodies
 		uint32				mNumActiveBodyToCCDBody = 0;							///< Number of indices in mActiveBodyToCCDBody
+		bool				mFusedPosBoundsInIntegrate = false;						///< PlayForge v7-28.1: Pure-contact non-CCD !allow_sleep >=768 bodies fused bounds+force reset into JobIntegrateVelocity
 
 		// Jobs in order of execution (some run in parallel)
 		JobHandle			mBroadPhasePrepare;										///< Prepares the new tree in the background

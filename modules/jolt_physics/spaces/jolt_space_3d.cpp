@@ -231,6 +231,7 @@ JoltSpace3D::JoltSpace3D(JPH::JobSystem *p_job_system, JPH::TempAllocator *p_tem
 
 	last_solver_vel_steps = settings.mNumVelocitySteps;
 	last_solver_pos_steps = settings.mNumPositionSteps;
+	last_allow_sleeping = settings.mAllowSleeping;
 
 	physics_system->SetPhysicsSettings(settings);
 	physics_system->SetGravity(JPH::Vec3::sZero());
@@ -326,17 +327,22 @@ void JoltSpace3D::step(float p_step, bool p_suppress_events) {
 			}
 		}
 		const JPH::uint target_pos = base_pos;
-		if (target_vel != last_solver_vel_steps || target_pos != last_solver_pos_steps) {
+		// PlayForge v7-29: Automatically disable global mAllowSleeping when zero dynamic/soft bodies in the space allow sleep
+		// (unlocks v7-28 L1-hot fused JobIntegrateVelocity+Bounds+ForceReset and eliminates the empty JobSolvePositionConstraints pass!).
+		const bool target_allow_sleeping = JoltProjectSettings::sleep_allowed && (sleepable_dynamic_body_count > 0 || soft_body_count > 0);
+		if (target_vel != last_solver_vel_steps || target_pos != last_solver_pos_steps || target_allow_sleeping != last_allow_sleeping) {
 			JPH::PhysicsSettings settings = physics_system->GetPhysicsSettings();
 			settings.mNumVelocitySteps = target_vel;
 			settings.mNumPositionSteps = target_pos;
+			settings.mAllowSleeping = target_allow_sleeping;
 			physics_system->SetPhysicsSettings(settings);
 			last_solver_vel_steps = target_vel;
 			last_solver_pos_steps = target_pos;
+			last_allow_sleeping = target_allow_sleeping;
 		}
 	}
 
-	// PlayForge v7-18: Match pbJoltWorld's dedicated 4-thread (3-worker) pool on medium scenes (128..511 active bodies)
+	// PlayForge v7-18: Use dedicated 4-thread (3-worker) pool on medium scenes (128..511 active bodies)
 	// when running on >4T desktops, avoiding 15-worker wakeup/barrier latency while scaling >=512 bodies across all threads.
 	JPH::JobSystem *active_job_system = job_system;
 	if (job_system != nullptr && job_system->GetMaxConcurrency() > 4) {

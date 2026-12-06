@@ -5,8 +5,11 @@
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/CompoundShapeVisitors.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Core/Profiler.h>
 #include <Jolt/Core/StreamIn.h>
 #include <Jolt/Core/StreamOut.h>
@@ -767,6 +770,7 @@ void StaticCompoundShape::sCollideCompoundVsCompound(const Shape *inShape1, cons
 	const SubShape *subs1 = shape1->GetSubShapes().data();
 	const SubShape *subs2 = shape2->GetSubShapes().data();
 
+	const uint8_t passthrough_sub = g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed);
 	Mat44 wt2[cMaxCand];
 	uint32 wt2_ready = 0;
 
@@ -776,6 +780,11 @@ void StaticCompoundShape::sCollideCompoundVsCompound(const Shape *inShape1, cons
 		bool wt1_ready = false;
 		Mat44 wt1_i;
 		const SubShape &sub1 = subs1[idx1[i]];
+		const Shape *s1 = sub1.mShape;
+		if ((uint8_t)s1->GetSubType() == passthrough_sub)
+			s1 = static_cast<const DecoratedShape *>(s1)->GetInnerShape();
+		const bool s1_is_box = (s1->GetSubType() == EShapeSubType::Box);
+		const Vec3 sc1 = sub1.TransformScale(inScale1);
 		const SubShapeIDCreator id1 = inSubShapeIDCreator1.PushID(idx1[i], bits1);
 		for (int j = 0; j < n2; ++j)
 		{
@@ -795,8 +804,15 @@ void StaticCompoundShape::sCollideCompoundVsCompound(const Shape *inShape1, cons
 				wt2_ready |= (uint32(1) << j);
 			}
 
+			const Shape *s2 = sub2.mShape;
+			if ((uint8_t)s2->GetSubType() == passthrough_sub)
+				s2 = static_cast<const DecoratedShape *>(s2)->GetInnerShape();
+
 			const SubShapeIDCreator id2 = inSubShapeIDCreator2.PushID(idx2[j], bits2);
-			CollisionDispatch::sCollideShapeVsShape(sub1.mShape, sub2.mShape, sub1.TransformScale(inScale1), sub2.TransformScale(inScale2), wt1_i, wt2[j], id1, id2, inCollideShapeSettings, ioCollector, inShapeFilter);
+			if (s1_is_box && s2->GetSubType() == EShapeSubType::Box)
+				BoxShape::sCollideBoxVsBox(s1, s2, sc1, sub2.TransformScale(inScale2), wt1_i, wt2[j], id1, id2, inCollideShapeSettings, ioCollector, inShapeFilter);
+			else
+				CollisionDispatch::sCollideShapeVsShape(s1, s2, sc1, sub2.TransformScale(inScale2), wt1_i, wt2[j], id1, id2, inCollideShapeSettings, ioCollector, inShapeFilter);
 			if (ioCollector.ShouldEarlyOut())
 				return;
 		}

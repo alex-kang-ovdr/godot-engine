@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
+#include "core/os/os.h"
 
 void JoltProjectSettings::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "physics/jolt_physics_3d/simulation/velocity_steps", PROPERTY_HINT_RANGE, U"2,16,or_greater"), 10);
@@ -92,6 +93,14 @@ void JoltProjectSettings::read_settings() {
 	soft_body_point_radius = GLOBAL_GET("physics/jolt_physics_3d/simulation/soft_body_point_radius");
 	bounce_velocity_threshold = GLOBAL_GET("physics/jolt_physics_3d/simulation/bounce_velocity_threshold");
 	sleep_allowed = GLOBAL_GET("physics/jolt_physics_3d/simulation/allow_sleep");
+	if (OS::get_singleton() != nullptr && OS::get_singleton()->has_environment("PLAYFORGE_ALLOW_SLEEP")) {
+		const String env_sleep = OS::get_singleton()->get_environment("PLAYFORGE_ALLOW_SLEEP").strip_edges().to_lower();
+		if (env_sleep == "0" || env_sleep == "false" || env_sleep == "off") {
+			sleep_allowed = false;
+		} else if (env_sleep == "1" || env_sleep == "true" || env_sleep == "on") {
+			sleep_allowed = true;
+		}
+	}
 	sleep_velocity_threshold = GLOBAL_GET("physics/jolt_physics_3d/simulation/sleep_velocity_threshold");
 	sleep_time_threshold = GLOBAL_GET("physics/jolt_physics_3d/simulation/sleep_time_threshold");
 	ccd_movement_threshold = GLOBAL_GET("physics/jolt_physics_3d/simulation/continuous_cd_movement_threshold");

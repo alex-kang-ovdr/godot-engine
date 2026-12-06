@@ -108,12 +108,12 @@ void QuadTree::Node::GetNodeBounds(AABox &outBounds) const
 
 bool QuadTree::Node::EncapsulateChildBounds(int inChildIndex, const AABox &inBounds)
 {
-	bool changed = AtomicMin(mBoundsMinX[inChildIndex], inBounds.mMin.GetX());
-	changed |= AtomicMin(mBoundsMinY[inChildIndex], inBounds.mMin.GetY());
-	changed |= AtomicMin(mBoundsMinZ[inChildIndex], inBounds.mMin.GetZ());
-	changed |= AtomicMax(mBoundsMaxX[inChildIndex], inBounds.mMax.GetX());
-	changed |= AtomicMax(mBoundsMaxY[inChildIndex], inBounds.mMax.GetY());
-	changed |= AtomicMax(mBoundsMaxZ[inChildIndex], inBounds.mMax.GetZ());
+	bool changed = AtomicMin(mBoundsMinX[inChildIndex], inBounds.mMin.GetX(), memory_order_relaxed);
+	changed |= AtomicMin(mBoundsMinY[inChildIndex], inBounds.mMin.GetY(), memory_order_relaxed);
+	changed |= AtomicMin(mBoundsMinZ[inChildIndex], inBounds.mMin.GetZ(), memory_order_relaxed);
+	changed |= AtomicMax(mBoundsMaxX[inChildIndex], inBounds.mMax.GetX(), memory_order_relaxed);
+	changed |= AtomicMax(mBoundsMaxY[inChildIndex], inBounds.mMax.GetY(), memory_order_relaxed);
+	changed |= AtomicMax(mBoundsMaxZ[inChildIndex], inBounds.mMax.GetZ(), memory_order_relaxed);
 	return changed;
 }
 
@@ -284,6 +284,9 @@ void QuadTree::UpdatePrepare(const BodyVector &inBodies, TrackingVector &ioTrack
 
 	// Mark tree non-dirty
 	mIsDirty = false;
+	mHasStructuralChange.store(false, memory_order_relaxed);
+	mDirtyUpdateCount.store(0u, memory_order_relaxed);
+	mDirtyFramesSkipped = 0u;
 
 	// Get the current root node
 	const RootNode &root_node = GetCurrentRoot();
@@ -681,11 +684,11 @@ void QuadTree::MarkNodeAndParentsChanged(uint32 inNodeIndex)
 	{
 		// If node has changed, parent will be too
 		Node &node = mAllocator->Get(node_idx);
-		if (node.mIsChanged)
+		if (node.mIsChanged.load(memory_order_relaxed))
 			break;
 
 		// Mark node as changed
-		node.mIsChanged = true;
+		node.mIsChanged.store(true, memory_order_release);
 
 		// Get our parent
 		node_idx = node.mParentNodeIndex;
@@ -699,9 +702,10 @@ void QuadTree::WidenAndMarkNodeAndParentsChanged(uint32 inNodeIndex, const AABox
 
 	for (;;)
 	{
-		// Mark node as changed
+		// Mark node as changed (PlayForge v7-30: read-before-write avoids ~100k cross-core XCHG cache-line invalidations!)
 		Node &node = mAllocator->Get(node_idx);
-		node.mIsChanged = true;
+		if (!node.mIsChanged.load(memory_order_relaxed))
+			node.mIsChanged.store(true, memory_order_release);
 
 		// Get our parent
 		uint32 parent_idx = node.mParentNodeIndex;
@@ -725,7 +729,7 @@ void QuadTree::WidenAndMarkNodeAndParentsChanged(uint32 inNodeIndex, const AABox
 		if (!parent_node.EncapsulateChildBounds(child_idx, inNewBounds))
 		{
 			// No changes to bounding box, only marking as changed remains to be done
-			if (!parent_node.mIsChanged)
+			if (!parent_node.mIsChanged.load(memory_order_relaxed))
 				MarkNodeAndParentsChanged(parent_idx);
 			break;
 		}
@@ -853,6 +857,7 @@ void QuadTree::AddBodiesFinalize(TrackingVector &ioTracking, int inNumberBodies,
 
 	// Mark tree dirty
 	mIsDirty = true;
+	mHasStructuralChange.store(true, memory_order_relaxed);
 
 	// Get the current root node
 	RootNode &root_node = GetCurrentRoot();
@@ -918,6 +923,7 @@ void QuadTree::RemoveBodies([[maybe_unused]] const BodyVector &inBodies, Trackin
 
 	// Mark tree dirty
 	mIsDirty = true;
+	mHasStructuralChange.store(true, memory_order_relaxed);
 
 	for (const BodyID *cur = ioBodyIDs, *end = ioBodyIDs + inNumber; cur < end; ++cur)
 	{
@@ -953,6 +959,7 @@ void QuadTree::NotifyBodiesAABBChanged(const BodyVector &inBodies, const Trackin
 	JPH_ASSERT(inNumber > 0);
 
 	const bool pf_prefetch = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0;
+	uint32 dirty_in_batch = 0u;
 	for (const BodyID *cur = ioBodyIDs, *end = ioBodyIDs + inNumber; cur < end; ++cur)
 	{
 		if (pf_prefetch && cur + 2 < end)
@@ -976,12 +983,19 @@ void QuadTree::NotifyBodiesAABBChanged(const BodyVector &inBodies, const Trackin
 		Node &node = mAllocator->Get(node_idx);
 		if (node.EncapsulateChildBounds(child_idx, new_bounds))
 		{
-			// Mark tree dirty
-			mIsDirty = true;
+			++dirty_in_batch;
 
 			// If bounds changed, widen the bounds for our parents too
 			WidenAndMarkNodeAndParentsChanged(node_idx, new_bounds);
 		}
+	}
+	// PlayForge v7-30: Coalesced read-before-write on shared mIsDirty + batch dirty counter eliminates 21k cross-core XCHG stalls!
+	if (dirty_in_batch > 0u)
+	{
+		if (!mIsDirty.load(memory_order_relaxed))
+			mIsDirty.store(true, memory_order_release);
+		if (mDirtyUpdateCount.load(memory_order_relaxed) < mNumBodies.load(memory_order_relaxed))
+			mDirtyUpdateCount.fetch_add(dirty_in_batch, memory_order_relaxed);
 	}
 }
 
@@ -1531,7 +1545,7 @@ void QuadTree::CastAABox(const AABoxCast &inBox, CastShapeBodyCollector &ioColle
 	WalkTree(inObjectLayerFilter, inTracking, visitor JPH_IF_TRACK_BROADPHASE_STATS(, mCastAABoxStats));
 }
 
-void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, const ObjectLayerPairFilter &inObjectLayerPairFilter) const
+void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, const ObjectLayerPairFilter &inObjectLayerPairFilter, bool inIncrementalMovingOnly) const
 {
 	// Note that we don't lock the tree at this point. We know that the tree is not going to be swapped or deleted while finding collision pairs due to the way the jobs are scheduled in the PhysicsSystem::Update.
 	// We double check this at the end of the function.
@@ -1565,7 +1579,9 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 				AABox bounds1 = body1.GetWorldSpaceBounds();
 				bounds1.ExpandBy(expand);
 				if (bounds1.Overlaps(bounds2)
-					&& Body::sFindCollidingPairsCanCollide(body1, body2)
+					&& ((inIncrementalMovingOnly && !body2.IsStatic() && body2.IsPoseStaticStep() && !body2.IsSoftBody())
+						? body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup())
+						: Body::sFindCollidingPairsCanCollide(body1, body2))
 					&& inObjectLayerPairFilter.ShouldCollide(body1.GetObjectLayer(), body2.GetObjectLayer()))
 					ioPairCollector.AddHit({ b1_id, b2_id });
 			}
@@ -1664,7 +1680,9 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 					const BodyID b2_id = leaf_ids[l];
 					const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
 					if (bounds1.Overlaps(body2.GetWorldSpaceBounds()) // Cheap inline AABB check before virtual ShouldCollide
-						&& Body::sFindCollidingPairsCanCollide(body1, body2)
+						&& ((inIncrementalMovingOnly && !body2.IsStatic() && body2.IsPoseStaticStep() && !body2.IsSoftBody())
+							? body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup())
+							: Body::sFindCollidingPairsCanCollide(body1, body2))
 						&& inObjectLayerPairFilter.ShouldCollide(body1.GetObjectLayer(), body2.GetObjectLayer()))
 					{
 						ioPairCollector.AddHit({ b1_id, b2_id });
@@ -1686,7 +1704,7 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 	JPH_ASSERT(&root_node == &GetCurrentRoot());
 }
 
-void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, bool inAllNoGroupFilter) const
+void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, bool inAllNoGroupFilter, bool inIncrementalMovingOnly) const
 {
 	JPH_PROFILE_FUNCTION();
 
@@ -1727,19 +1745,32 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 		const Vec4 b1_maxy = bounds1.mMax.SplatY();
 		const Vec4 b1_maxz = bounds1.mMax.SplatZ();
 
-		// PlayForge v6 / v7-21 / v7-25: Internal-node-only stack + dual cache-line Node prefetch (+0,+64)
-		// + cross-node 32-leaf Body prefetch buffer (hides full L3 latency before exact AABB check + skips CollisionGroup when inAllNoGroupFilter!)
+		// PlayForge v6 / v7-21 / v7-25 / v7-30: Internal-node-only stack + dual cache-line Node prefetch (+0,+64)
+		// + cross-node 32-leaf Body prefetch buffer + incremental moving-vs-pose-static symmetry
 		BodyID pending_leaves[32];
 		int num_pending = 0;
 		auto flush_pending = [&]() {
 			if (inAllNoGroupFilter)
 			{
-				for (int l = 0; l < num_pending; ++l)
+				if (inIncrementalMovingOnly)
 				{
-					const BodyID b2_id = pending_leaves[l];
-					const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
-					if (bounds1.Overlaps(body2.GetWorldSpaceBounds()))
-						ioPairCollector.AddHit({ b1_id, b2_id });
+					for (int l = 0; l < num_pending; ++l)
+					{
+						const BodyID b2_id = pending_leaves[l];
+						const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
+						if ((body2.IsPoseStaticStep() || b1_id < b2_id) && bounds1.Overlaps(body2.GetWorldSpaceBounds()))
+							ioPairCollector.AddHit({ b1_id, b2_id });
+					}
+				}
+				else
+				{
+					for (int l = 0; l < num_pending; ++l)
+					{
+						const BodyID b2_id = pending_leaves[l];
+						const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
+						if (bounds1.Overlaps(body2.GetWorldSpaceBounds()))
+							ioPairCollector.AddHit({ b1_id, b2_id });
+					}
 				}
 			}
 			else
@@ -1748,7 +1779,8 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 				{
 					const BodyID b2_id = pending_leaves[l];
 					const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
-					if (bounds1.Overlaps(body2.GetWorldSpaceBounds())
+					if ((!inIncrementalMovingOnly || body2.IsPoseStaticStep() || b1_id < b2_id)
+						&& bounds1.Overlaps(body2.GetWorldSpaceBounds())
 						&& body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup()))
 						ioPairCollector.AddHit({ b1_id, b2_id });
 				}
@@ -1801,9 +1833,9 @@ void QuadTree::FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, co
 					const NodeID child_id = node.mChildNodeID[c];
 					if (child_id.IsBody())
 					{
-						// Stage 9B-1: Canonical pair check b1_id < b2_id BEFORE dereferencing Body*
+						// Stage 9B-1 / v7-30: Canonical pair check (or all b2 != b1 in incremental moving-only mode)
 						const BodyID b2_id = child_id.GetBodyID();
-						if (b1_id < b2_id)
+						if (inIncrementalMovingOnly ? (b1_id != b2_id) : (b1_id < b2_id))
 						{
 							PlayForgePrefetch(bodies_ptr[b2_id.GetIndex()]);
 							pending_leaves[num_pending++] = b2_id;

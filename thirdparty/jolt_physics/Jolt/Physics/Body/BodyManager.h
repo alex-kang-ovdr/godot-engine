@@ -57,6 +57,19 @@ public:
 	/// Gets the current amount of bodies that are in the body manager
 	uint							GetNumBodies() const;
 
+	/// PlayForge v7-30: Tight upper bound on live body indices (ascending after empty-world reset, else mBodies.size())
+	inline uint32					GetBodyIndexSpan() const					{ return mAscendingSinceEmpty ? uint32(mNumBodies) : uint32(mBodies.size()); }
+
+	/// PlayForge v7-30: Consume bulk-destroy / empty-world flags since last PhysicsSystem::Update (called under LockAllBodies)
+	inline uint32					ConsumeDestroyedBodiesInfo(bool &outReachedEmpty)
+	{
+		outReachedEmpty = mReachedEmptySinceSync;
+		mReachedEmptySinceSync = false;
+		const uint32 n = mDestroyedBodiesSinceSync;
+		mDestroyedBodiesSinceSync = 0u;
+		return n;
+	}
+
 	/// Gets the max bodies that we can support
 	uint							GetMaxBodies() const						{ return uint(mBodies.capacity()); }
 
@@ -341,6 +354,11 @@ private:
 
 	/// Current number of allocated bodies
 	uint							mNumBodies = 0;
+
+	/// PlayForge v7-30: Tracks empty-world transitions & bulk removals for freelist defragmentation and contact cache compaction
+	uint32							mDestroyedBodiesSinceSync = 0;
+	bool							mReachedEmptySinceSync = false;
+	bool							mAscendingSinceEmpty = true;
 
 	/// Indicates that there are no more freed body IDs
 	static constexpr uintptr_t		cBodyIDFreeListEnd = ~uintptr_t(0);

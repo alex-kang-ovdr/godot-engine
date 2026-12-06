@@ -5,7 +5,10 @@
 #pragma once
 
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Physics/Collision/Shape/SubShapeID.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
@@ -295,13 +298,18 @@ struct CompoundShape::CollideCompoundVsShapeVisitor
 		mSubShapeIDCreator1(inSubShapeIDCreator1),
 		mSubShapeIDCreator2(inSubShapeIDCreator2),
 		mSubShapeBits(inShape1->GetSubShapeIDBits()),
-		mShapeFilter(inShapeFilter)
+		mShapeFilter(inShapeFilter),
+		mPassthroughSub(g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed))
 	{
+		if ((uint8_t)mShape2->GetSubType() == mPassthroughSub)
+			mShape2 = static_cast<const DecoratedShape *>(mShape2)->GetInnerShape();
+		mShape2IsBox = (mShape2->GetSubType() == EShapeSubType::Box);
+
 		// Get transform from shape 2 to shape 1
 		Mat44 transform2_to_1 = inCenterOfMassTransform1.InversedRotationTranslation() * inCenterOfMassTransform2;
 
 		// Convert bounding box of 2 into space of 1
-		mBoundsOf2InSpaceOf1 = inShape2->GetLocalBounds().Scaled(inScale2).Transformed(transform2_to_1);
+		mBoundsOf2InSpaceOf1 = mShape2->GetLocalBounds().Scaled(inScale2).Transformed(transform2_to_1);
 		mBoundsOf2InSpaceOf1.ExpandBy(Vec3::sReplicate(inCollideShapeSettings.mMaxSeparationDistance));
 	}
 
@@ -331,7 +339,14 @@ struct CompoundShape::CollideCompoundVsShapeVisitor
 		// Create ID for sub shape
 		SubShapeIDCreator shape1_sub_shape_id = mSubShapeIDCreator1.PushID(inSubShapeIndex, mSubShapeBits);
 
-		CollisionDispatch::sCollideShapeVsShape(inSubShape.mShape, mShape2, inSubShape.TransformScale(mScale1), mScale2, transform1, mTransform2, shape1_sub_shape_id, mSubShapeIDCreator2, mCollideShapeSettings, mCollector, mShapeFilter);
+		const Shape *s1 = inSubShape.mShape;
+		if ((uint8_t)s1->GetSubType() == mPassthroughSub)
+			s1 = static_cast<const DecoratedShape *>(s1)->GetInnerShape();
+
+		if (mShape2IsBox && s1->GetSubType() == EShapeSubType::Box)
+			BoxShape::sCollideBoxVsBox(s1, mShape2, inSubShape.TransformScale(mScale1), mScale2, transform1, mTransform2, shape1_sub_shape_id, mSubShapeIDCreator2, mCollideShapeSettings, mCollector, mShapeFilter);
+		else
+			CollisionDispatch::sCollideShapeVsShape(s1, mShape2, inSubShape.TransformScale(mScale1), mScale2, transform1, mTransform2, shape1_sub_shape_id, mSubShapeIDCreator2, mCollideShapeSettings, mCollector, mShapeFilter);
 	}
 
 	const CollideShapeSettings &	mCollideShapeSettings;
@@ -346,6 +361,8 @@ struct CompoundShape::CollideCompoundVsShapeVisitor
 	SubShapeIDCreator				mSubShapeIDCreator2;
 	uint							mSubShapeBits;
 	const ShapeFilter &				mShapeFilter;
+	uint8_t							mPassthroughSub;
+	bool							mShape2IsBox = false;
 };
 
 struct CompoundShape::CollideShapeVsCompoundVisitor
@@ -361,13 +378,18 @@ struct CompoundShape::CollideShapeVsCompoundVisitor
 		mSubShapeIDCreator1(inSubShapeIDCreator1),
 		mSubShapeIDCreator2(inSubShapeIDCreator2),
 		mSubShapeBits(inShape2->GetSubShapeIDBits()),
-		mShapeFilter(inShapeFilter)
+		mShapeFilter(inShapeFilter),
+		mPassthroughSub(g_playforge_passthrough_decorated_subtype.load(std::memory_order_relaxed))
 	{
+		if ((uint8_t)mShape1->GetSubType() == mPassthroughSub)
+			mShape1 = static_cast<const DecoratedShape *>(mShape1)->GetInnerShape();
+		mShape1IsBox = (mShape1->GetSubType() == EShapeSubType::Box);
+
 		// Get transform from shape 1 to shape 2
 		Mat44 transform1_to_2 = inCenterOfMassTransform2.InversedRotationTranslation() * inCenterOfMassTransform1;
 
 		// Convert bounding box of 1 into space of 2
-		mBoundsOf1InSpaceOf2 = inShape1->GetLocalBounds().Scaled(inScale1).Transformed(transform1_to_2);
+		mBoundsOf1InSpaceOf2 = mShape1->GetLocalBounds().Scaled(inScale1).Transformed(transform1_to_2);
 		mBoundsOf1InSpaceOf2.ExpandBy(Vec3::sReplicate(inCollideShapeSettings.mMaxSeparationDistance));
 	}
 
@@ -397,7 +419,14 @@ struct CompoundShape::CollideShapeVsCompoundVisitor
 		// Get world transform of 2
 		Mat44 transform2 = mTransform2 * inSubShape.GetLocalTransformNoScale(mScale2);
 
-		CollisionDispatch::sCollideShapeVsShape(mShape1, inSubShape.mShape, mScale1, inSubShape.TransformScale(mScale2), mTransform1, transform2, mSubShapeIDCreator1, shape2_sub_shape_id, mCollideShapeSettings, mCollector, mShapeFilter);
+		const Shape *s2 = inSubShape.mShape;
+		if ((uint8_t)s2->GetSubType() == mPassthroughSub)
+			s2 = static_cast<const DecoratedShape *>(s2)->GetInnerShape();
+
+		if (mShape1IsBox && s2->GetSubType() == EShapeSubType::Box)
+			BoxShape::sCollideBoxVsBox(mShape1, s2, mScale1, inSubShape.TransformScale(mScale2), mTransform1, transform2, mSubShapeIDCreator1, shape2_sub_shape_id, mCollideShapeSettings, mCollector, mShapeFilter);
+		else
+			CollisionDispatch::sCollideShapeVsShape(mShape1, s2, mScale1, inSubShape.TransformScale(mScale2), mTransform1, transform2, mSubShapeIDCreator1, shape2_sub_shape_id, mCollideShapeSettings, mCollector, mShapeFilter);
 	}
 
 	const CollideShapeSettings &	mCollideShapeSettings;
@@ -412,6 +441,8 @@ struct CompoundShape::CollideShapeVsCompoundVisitor
 	SubShapeIDCreator				mSubShapeIDCreator2;
 	uint							mSubShapeBits;
 	const ShapeFilter &				mShapeFilter;
+	uint8_t							mPassthroughSub;
+	bool							mShape1IsBox = false;
 };
 
 template <class BoxType>
