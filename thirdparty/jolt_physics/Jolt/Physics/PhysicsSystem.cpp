@@ -2904,8 +2904,8 @@ void PhysicsSystem::JobFinalizeIslands(PhysicsUpdateContext *ioContext, const Ph
 			mLargeIslandSplitter.ArmCoopPrep(0, mIslandBuilder, mPhysicsSettings, mContactManager.HasMeshContact());
 	}
 
-	// Stage 6E/6F/8A: Prepare compact sequential solver buffers & L1-resident SolverBodyVel table
-	mContactManager.PrepareSolverBuffer(mBodyManager, inStep->mNumActiveConstraints.load(memory_order_relaxed) == 0);
+	// Stage 6E/6F/8A / v7-26: Prepare compact sequential solver buffers (defers 512+ body gather to 16T cooperative Phase 0)
+	mContactManager.PrepareSolverBuffer(mBodyManager, inStep->mNumActiveConstraints.load(memory_order_relaxed) == 0, uint(max(1, ioContext->GetMaxConcurrency())));
 
 	if (pf_prof) {
 		g_playforge_last_step_profile.t_fin_end_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -2964,6 +2964,8 @@ void PhysicsSystem::JobSolveVelocityConstraints(PhysicsUpdateContext *ioContext,
 	const bool use_batch_island_claim = (stage9_flags & 4) != 0;
 	const uint32 num_total_islands = mIslandBuilder.GetNumIslands();
 	const uint max_concurrency = uint(max(1, ioContext->GetMaxConcurrency()));
+	// PlayForge v7-26: Cooperative parallel SolverBodyVel table population before RunCoopPrep & WarmStart
+	mContactManager.RunCoopPrepareSolverBuffer(mBodyManager);
 	const bool coop_prepped_island0 = mLargeIslandSplitter.IsIsland0CoopPrepped();
 	if (coop_prepped_island0)
 		mLargeIslandSplitter.RunCoopPrep(mIslandBuilder, mBodyManager, mContactManager, active_constraints, mPhysicsSettings);

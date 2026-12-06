@@ -221,7 +221,10 @@ public:
 	static_assert(sizeof(SolverBodyVel) == 64, "SolverBodyVel must be 64 bytes (1 cache line per body)");
 
 	/// Prepare compact sequential solver buffers once contact count is finalized (Stage 6E/6F/8A)
-	void						PrepareSolverBuffer(const BodyManager &inBodyManager, bool inAllowSolverBodies);
+	void						PrepareSolverBuffer(const BodyManager &inBodyManager, bool inAllowSolverBodies, uint inMaxConcurrency = 1u);
+
+	/// PlayForge v7-26: Cooperative parallel SolverBodyVel table population at the start of JobSolveVelocityConstraints
+	void						RunCoopPrepareSolverBuffer(const BodyManager &inBodyManager);
 
 	/// Stage 8A-1: Query compact solver body velocity table for parallel writeback in JobIntegrateVelocity
 	inline bool					HasSolverBodies() const												{ return mUseSolverBodies; }
@@ -1009,6 +1012,28 @@ private:
 	bool						mAnyTransDofLock = true;
 
 	void						ReleaseSolverBuffers();
+	void						FinalizeSolverBufferArrays(uint32 inN, uint32 inTotalPts, int inStage8Flags, uint32 inPrevGenPts, uint32 inPrevIsoPts, bool inPrevGenOvf, bool inPrevIsoOvf, uint32 inPrevSimdGen, uint32 inPrevSimdIso, uint32 inNumIsoBodies, uint32 inNumGenBodies, bool inAnyPosOvr, bool inAnyStepOvr, bool inAnyDofLock);
+
+	// PlayForge v7-26: Cooperative parallel SolverBodyVel population state (eliminates single-threaded JobFinalizeIslands bottleneck on 4K-21K body scenes)
+	static constexpr uint32		cCoopSolverPrepMaxSlices = 32u;
+	bool						mCoopSolverPrepArmed = false;
+	uint32						mCoopSolverPrepSlices = 0;
+	uint32						mCoopSolverPrepNumActive = 0;
+	uint32						mCoopSolverPrepN = 0;
+	uint32						mCoopSolverPrepTotalPts = 0;
+	uint32						mCoopSolverPrepPrevGenPts = 0;
+	uint32						mCoopSolverPrepPrevIsoPts = 0;
+	bool						mCoopSolverPrepPrevGenOvf = false;
+	bool						mCoopSolverPrepPrevIsoOvf = false;
+	uint32						mCoopSolverPrepPrevSimdGen = 0;
+	uint32						mCoopSolverPrepPrevSimdIso = 0;
+	int							mCoopSolverPrepStage8Flags = 0;
+	alignas(64) atomic<uint32>	mCoopSolverPrepNext { 0 };
+	alignas(64) atomic<uint32>	mCoopSolverPrepDone { 0 };
+	alignas(64) atomic<uint32>	mCoopSolverPrepReady { 0 };
+	uint32						mCoopSolverPrepSliceIso[cCoopSolverPrepMaxSlices] = {};
+	uint32						mCoopSolverPrepSliceGen[cCoopSolverPrepMaxSlices] = {};
+	uint8						mCoopSolverPrepSliceFlags[cCoopSolverPrepMaxSlices] = {};
 
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 	/// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA body-disjoint contact batch buffers (persistent, zero TempAllocator LIFO impact)
