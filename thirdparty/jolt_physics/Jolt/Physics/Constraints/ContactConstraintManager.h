@@ -688,6 +688,7 @@ private:
 		uint32					GetMaxBytes() const													{ return mAllocator.GetMaxBytes(); }
 		uint32					GetMaxCapacityBytes() const											{ return mAllocator.GetMaxCapacityBytes(); }
 		void					EnsureCapacity(uint32 inTargetBytes)								{ mAllocator.EnsureCapacity(inTargetBytes); }
+		void					ReleaseInactiveStorage();
 		uint32					GetNumBodyPairBuckets() const										{ return mCachedBodyPairs.GetNumBuckets(); }
 		uint32					GetNumManifoldBuckets() const										{ return mCachedManifolds.GetNumBuckets(); }
 		void					GetAllBodyPairsSorted(Array<const BPKeyValue *> &outAll) const;

@@ -10,9 +10,46 @@ JPH_NAMESPACE_BEGIN
 // LFHMAllocator
 ///////////////////////////////////////////////////////////////////////////////////
 
+namespace
+{
+inline uint8 *sLFHMAllocStore(uint32 inSize)
+{
+	if (inSize == 0)
+		return nullptr;
+#ifdef __ANDROID__
+	// PlayForge v7-33: Bypass Android scudo Secondary Cache (1s delayed MADV_DONTNEED) for >= 2 MiB stores
+	constexpr uint32 cMmapThreshold = 2u * 1024u * 1024u;
+	if (inSize >= cMmapThreshold && (inSize & 4095u) == 0u)
+	{
+		void *p = mmap(nullptr, inSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (p != MAP_FAILED)
+			return reinterpret_cast<uint8 *>(p);
+	}
+#endif
+	return reinterpret_cast<uint8 *>(JPH::AlignedAllocate(inSize, 16));
+}
+
+inline void sLFHMFreeStore(uint8 *inPtr, uint32 inSize)
+{
+	if (inPtr == nullptr)
+		return;
+#ifdef __ANDROID__
+	constexpr uint32 cMmapThreshold = 2u * 1024u * 1024u;
+	if (inSize >= cMmapThreshold && (inSize & 4095u) == 0u)
+	{
+		munmap(inPtr, inSize);
+		return;
+	}
+#else
+	(void)inSize;
+#endif
+	JPH::AlignedFree(inPtr);
+}
+}
+
 inline LFHMAllocator::~LFHMAllocator()
 {
-	AlignedFree(mObjectStore);
+	sLFHMFreeStore(mObjectStore, mObjectStoreSizeBytes);
 }
 
 inline void LFHMAllocator::Init(uint inObjectStoreSizeBytes)
@@ -27,13 +64,15 @@ inline void LFHMAllocator::InitDemand(uint inInitialSizeBytes, uint inMaxSizeByt
 	const uint init_bytes = min(inInitialSizeBytes, inMaxSizeBytes);
 	mObjectStoreSizeBytes = init_bytes;
 	mMaxObjectStoreSizeBytes = inMaxSizeBytes;
-	mObjectStore = reinterpret_cast<uint8 *>(JPH::AlignedAllocate(init_bytes, 16));
+	mObjectStore = sLFHMAllocStore(init_bytes);
 }
 
 inline void LFHMAllocator::EnsureCapacity(uint32 inTargetBytes)
 {
 	JPH_ASSERT(mWriteOffset.load(memory_order_relaxed) == 0);
-	if (inTargetBytes <= mObjectStoreSizeBytes || mObjectStoreSizeBytes >= mMaxObjectStoreSizeBytes)
+	if (inTargetBytes == 0)
+		return;
+	if (mObjectStore != nullptr && (inTargetBytes <= mObjectStoreSizeBytes || mObjectStoreSizeBytes >= mMaxObjectStoreSizeBytes))
 		return;
 	// Round up to 2 MB granularity (clamped to mMaxObjectStoreSizeBytes) to avoid frequent reallocs
 	constexpr uint32 cGran = 2u * 1024u * 1024u;
@@ -41,11 +80,22 @@ inline void LFHMAllocator::EnsureCapacity(uint32 inTargetBytes)
 	if (rounded > uint64(mMaxObjectStoreSizeBytes))
 		rounded = uint64(mMaxObjectStoreSizeBytes);
 	const uint32 new_size = uint32(rounded);
-	if (new_size > mObjectStoreSizeBytes)
+	if (mObjectStore == nullptr || new_size > mObjectStoreSizeBytes)
 	{
-		AlignedFree(mObjectStore);
-		mObjectStore = reinterpret_cast<uint8 *>(JPH::AlignedAllocate(new_size, 16));
+		sLFHMFreeStore(mObjectStore, mObjectStoreSizeBytes);
+		mObjectStore = sLFHMAllocStore(new_size);
 		mObjectStoreSizeBytes = new_size;
+	}
+}
+
+inline void LFHMAllocator::ReleaseStorage()
+{
+	JPH_ASSERT(mWriteOffset.load(memory_order_relaxed) == 0);
+	if (mObjectStore != nullptr)
+	{
+		sLFHMFreeStore(mObjectStore, mObjectStoreSizeBytes);
+		mObjectStore = nullptr;
+		mObjectStoreSizeBytes = 0;
 	}
 }
 
@@ -214,6 +264,23 @@ void LockFreeHashMap<Key, Value>::SetNumBuckets(uint32 inNumBuckets)
 			invalid_handle.StoreInt4Aligned(start);
 			start += 4;
 		}
+	}
+}
+
+template <class Key, class Value>
+void LockFreeHashMap<Key, Value>::ShrinkBucketsTo(uint32 inTargetBuckets)
+{
+	JPH_ASSERT(mNumKeyValues == 0);
+	uint32 target = min(inTargetBuckets, mMaxBuckets);
+	if (target < 4u || !IsPowerOf2(target))
+		return;
+	if (mBuckets != nullptr && mBucketsCapacity > target)
+	{
+		AlignedFree(mBuckets);
+		mBuckets = reinterpret_cast<atomic<uint32> *>(AlignedAllocate(target * sizeof(atomic<uint32>), 16));
+		mBucketsCapacity = target;
+		mNumBuckets = target;
+		Clear();
 	}
 }
 

@@ -20,8 +20,23 @@
 #ifdef JPH_DEBUG_RENDERER
 	#include <Jolt/Renderer/DebugRenderer.h>
 #endif // JPH_DEBUG_RENDERER
+#ifdef __ANDROID__
+	#include <dlfcn.h>
+#endif
 
 JPH_NAMESPACE_BEGIN
+
+#ifdef __ANDROID__
+static inline void sPlayForgePurgeAndroidAllocator()
+{
+	using MalloptFn = int (*)(int, int);
+	static MalloptFn s_mallopt = reinterpret_cast<MalloptFn>(dlsym(RTLD_DEFAULT, "mallopt"));
+	if (s_mallopt != nullptr)
+		s_mallopt(-101 /* M_PURGE */, 0);
+}
+#else
+static inline void sPlayForgePurgeAndroidAllocator() {}
+#endif
 
 using namespace literals;
 
@@ -393,6 +408,14 @@ void ContactConstraintManager::ManifoldCache::Clear()
 	// Mark as incomplete
 	mIsFinalized = false;
 #endif
+}
+
+void ContactConstraintManager::ManifoldCache::ReleaseInactiveStorage()
+{
+	Clear();
+	mAllocator.ReleaseStorage();
+	mCachedManifolds.ShrinkBucketsTo(4096u);
+	mCachedBodyPairs.ShrinkBucketsTo(4096u);
 }
 
 void ContactConstraintManager::ManifoldCache::Prepare(uint inExpectedNumBodyPairs, uint inExpectedNumManifolds)
@@ -962,9 +985,12 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 		{
 			if (mCachedIsoGeoms.size() < need_geom)
 			{
-				const uint32 raw_cap = max<uint32>(mPrevStepConstraints + (mPrevStepConstraints >> 2) + 2048u, 4096u);
+				const uint64 old_bytes = uint64(mCachedIsoGeoms.capacity()) * sizeof(CachedIsoGeom);
+				const uint32 raw_cap = max<uint32>(mPrevStepConstraints + (mPrevStepConstraints >> 3) + 2048u, 4096u);
 				const uint32 next_cap = min<uint32>(mMaxConstraints, (raw_cap + 4095u) & ~4095u);
-				mCachedIsoGeoms.clear();
+				Array<CachedIsoGeom>().swap(mCachedIsoGeoms);
+				if (old_bytes >= 2ull * 1024ull * 1024ull)
+					sPlayForgePurgeAndroidAllocator();
 				mCachedIsoGeoms.resize(next_cap);
 				mCachedIsoGeomCap = uint32(mCachedIsoGeoms.size());
 			}
@@ -977,18 +1003,18 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	{
 		InvalidateCachedIsoGeoms();
 	}
-	// PlayForge v7-23 / v7-32: Zero-double-allocation split pools for BOTH full 960B ContactConstraint and inline 208B CompactIsoGeomPayload
+	// PlayForge v7-23 / v7-32 / v7-33: Zero-double-allocation split pools for BOTH full 960B ContactConstraint and inline 208B CompactIsoGeomPayload
 	uint32 full_cap = 0u;
 	if (mPrevStepFullConstraints > 0u)
 		full_cap = max<uint32>(1024u, mPrevStepFullConstraints * 2u + 512u);
-	else if (mPrevStepConstraints > 0u)
-		full_cap = 1024u; // Previous step was 100% CompactIsoContact (only ~0.96 MB reserve for rare fallback)
 	else
-		full_cap = max<uint32>(2048u, min<uint32>(active_rb, 8192u));
+		full_cap = 1024u; // ~0.96 MB upfront (saves 6.9 MB Step-1 TempAllocator peak on 21K-body scenes; lock-free overflow chunks handle any Step-1 full contacts)
 	mFullConstraintsCap = min<uint32>(mStepMaxConstraints, full_cap);
 	mNumFullConstraints.store(0u, memory_order_relaxed);
 
-	// PlayForge v7-32: Hysteresis peak-hold prevents shrink/overflow scudo Secondary Cache thrashing on Android
+	// PlayForge v7-32 / v7-33: Fast-decay inline peak-hold once CachedIsoGeom actively absorbs cached contacts
+	const bool cached_iso_active = (mCachedIsoGeomCap > 0u && mCachedIsoGeomCount.load(memory_order_relaxed) > 0u);
+	const uint32 inline_decay_frames = cached_iso_active ? 4u : 60u;
 	if (mPrevStepInlineIsoGeoms >= mInlineIsoGeomsPeakHold)
 	{
 		mInlineIsoGeomsPeakHold = mPrevStepInlineIsoGeoms;
@@ -996,9 +1022,11 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	}
 	else if (mPrevStepInlineIsoGeoms <= (mInlineIsoGeomsPeakHold >> 2))
 	{
-		if (++mInlineIsoGeomsLowFrames >= 60u)
+		if (++mInlineIsoGeomsLowFrames >= inline_decay_frames)
 		{
-			mInlineIsoGeomsPeakHold = max<uint32>(mPrevStepInlineIsoGeoms, mInlineIsoGeomsPeakHold >> 1);
+			mInlineIsoGeomsPeakHold = cached_iso_active
+				? max<uint32>(mPrevStepInlineIsoGeoms * 2u, 2048u)
+				: max<uint32>(mPrevStepInlineIsoGeoms, mInlineIsoGeomsPeakHold >> 1);
 			mInlineIsoGeomsLowFrames = 0u;
 		}
 	}
@@ -1010,12 +1038,12 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	uint32 inline_cap = 0u;
 	if (eff_inline > 0u)
 		inline_cap = (eff_inline > 16384u)
-			? (eff_inline + (eff_inline >> 2) + 2048u)
+			? (eff_inline + (eff_inline >> 3) + 2048u)
 			: max<uint32>(2048u, eff_inline * 2u + 1024u);
 	else if (mPrevStepConstraints > 0u)
 		inline_cap = 2048u; // Previous step was 100% CachedIsoGeom -> only ~0.4 MB reserve
 	else
-		inline_cap = max<uint32>(2048u, min<uint32>(mStepMaxConstraints, active_rb)); // Step 1 avoids overflow thrash on initial impact
+		inline_cap = max<uint32>(2048u, min<uint32>(mStepMaxConstraints, active_rb >> 1)); // Step 1 modest reserve; lock-free overflow handles initial impact without inflating TempAllocator
 	mInlineIsoGeomsCap = min<uint32>(mStepMaxConstraints, inline_cap);
 	mNumInlineIsoGeoms.store(0u, memory_order_relaxed);
 
@@ -1087,9 +1115,13 @@ static void sEnsureSolverBufCap(Array<T> &ioArr, uint32 inNeed, uint32 inMinCap)
 		return;
 	if (ioArr.size() < inNeed)
 	{
-		// Gentle 1.25x headroom avoids both per-frame reallocations and 2x geometric memory overshoot
-		const uint32 next_cap = max<uint32>(inNeed + (inNeed >> 2) + 64u, inMinCap);
-		ioArr.clear();
+		const uint64 old_bytes = uint64(ioArr.capacity()) * sizeof(T);
+		// PlayForge v7-33: Gentle 1.125x headroom on large buffers (>8192) and immediate scudo purge on Android
+		const uint32 pad = (inNeed > 8192u) ? ((inNeed >> 3) + 256u) : ((inNeed >> 2) + 64u);
+		const uint32 next_cap = max<uint32>(inNeed + pad, inMinCap);
+		Array<T>().swap(ioArr);
+		if (old_bytes >= 2ull * 1024ull * 1024ull)
+			sPlayForgePurgeAndroidAllocator();
 		ioArr.resize(next_cap);
 	}
 }
@@ -1139,7 +1171,9 @@ void ContactConstraintManager::FinalizeSolverBufferArrays(
 		const bool need_iso_simd = want_iso && (inNumIsoBodies > 0 || inPrevSimdIso > 0);
 		if (need_iso_simd)
 		{
-			const uint32 need_iso_pts = min<uint32>(inTotalPts + MaxContactPoints, max_simd_batches * MaxContactPoints);
+			const uint32 est_iso_pts = (inTotalPts / cPlayForgeSimdWidth) + partial_headroom * 2u + 256u;
+			const uint32 prev_iso_pts = (inPrevSimdIso > 0u) ? (inPrevSimdIso + (inPrevSimdIso >> 3) + 256u) : est_iso_pts;
+			const uint32 need_iso_pts = min<uint32>(max<uint32>(est_iso_pts, prev_iso_pts), max_simd_batches * MaxContactPoints);
 			sEnsureSolverBufCap(mSimdIsoBatches, max_simd_batches, 64u);
 			sEnsureSolverBufCap(mSimdIsoPoints, need_iso_pts, 256u);
 			mSimdIsoBatchCap = uint32(mSimdIsoBatches.size());
@@ -5284,10 +5318,13 @@ void ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCal
 		const bool force_compact = mForceCompactCache;
 		mForceCompactCache = false;
 		const bool empty_clear = (eff_expected_bp == 0u && used_bytes > 262144ull);
-		// PlayForge v7-32: When 0 live contacts remain, clear active cache in-place without initializing mCache[1]!
+		// PlayForge v7-32 / v7-33: When 0 live contacts remain, clear active cache in-place without initializing mCache[1]!
 		if (eff_expected_bp == 0u && live_contacts == 0u && (empty_clear || force_compact || tag_wrap || near_full))
 		{
 			cur_cache.Clear();
+			const int inactive_idx = mCacheWriteIdx ^ 1;
+			if ((inactive_idx == 0 || mCache1Initialized) && mCache[inactive_idx].GetMaxBytes() > 0u)
+				mCache[inactive_idx].ReleaseInactiveStorage();
 #if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 			InvalidateCachedIsoGeoms();
 #endif
@@ -5295,11 +5332,15 @@ void ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCal
 			mInPlaceCacheActive = true;
 			return;
 		}
-		const uint64 live_est_bytes = uint64(eff_expected_bp) * 96ull + uint64(eff_expected_mf) * 448ull;
+		const uint64 live_est_bytes = uint64(eff_expected_bp) * 64ull + uint64(eff_expected_mf) * 208ull;
 		const bool high_dead_ratio = force_compact || empty_clear
 			|| (used_bytes > live_est_bytes * 2ull + 1048576ull);
 		if (!need_grow_buckets && !near_full && !tag_wrap && !high_dead_ratio)
 		{
+			// PlayForge v7-33: Once in-place single-buffer mode is active/resumed, release the unused inactive cache immediately!
+			const int inactive_idx = mCacheWriteIdx ^ 1;
+			if ((inactive_idx == 0 || mCache1Initialized) && mCache[inactive_idx].GetMaxBytes() > 0u)
+				mCache[inactive_idx].ReleaseInactiveStorage();
 			mInPlaceCacheActive = true;
 			return;
 		}
@@ -5347,12 +5388,20 @@ void ContactConstraintManager::FinalizeContactCacheAndCallContactPointRemovedCal
 	// Give 2x bucket headroom when preparing for in-place persistent reuse so chain length stays < 0.5
 	const uint prep_bp = want_in_place ? max(inExpectedNumBodyPairs * 2u, 4096u) : inExpectedNumBodyPairs;
 	const uint prep_mf = want_in_place ? max(inExpectedNumManifolds * 2u, 4096u) : inExpectedNumManifolds;
-	// PlayForge v7-32: Demand-grow cleared write cache if previous cache neared capacity or expected contacts need more bytes
+	// PlayForge v7-32 / v7-33: Demand-grow cleared write cache using UN-DOUBLED expected counts
+	// (prep_bp/prep_mf are 2x bucket counts, NOT object counts — multiplying those caused 36-42 MB bloat!)
 	{
-		const uint64 est_bytes = uint64(prep_bp) * 96ull + uint64(prep_mf) * 448ull;
-		const uint64 grow_bytes = prev_near_full ? max<uint64>(est_bytes, prev_used_bytes * 2ull) : est_bytes;
-		if (grow_bytes > uint64(old_read_cache.GetMaxBytes()))
-			old_read_cache.EnsureCapacity(uint32(min<uint64>(grow_bytes, uint64(old_read_cache.GetMaxCapacityBytes()))));
+		const uint64 live_bytes = uint64(inExpectedNumBodyPairs) * 64ull + uint64(inExpectedNumManifolds) * 208ull;
+		const uint64 est_bytes = want_in_place
+			? (live_bytes + (live_bytes >> 1) + 2ull * 1024ull * 1024ull)
+			: (live_bytes + (live_bytes >> 2) + 1024ull * 1024ull);
+		const uint64 prev_cap = uint64(mCache[mCacheWriteIdx ^ 1].GetMaxBytes());
+		const uint64 grow_bytes = (prev_near_full && live_bytes * 2ull > prev_cap)
+			? max<uint64>(est_bytes, prev_used_bytes + (prev_used_bytes >> 2))
+			: est_bytes;
+		const uint32 clamped_bytes = uint32(min<uint64>(max<uint64>(grow_bytes, 4ull * 1024ull * 1024ull), uint64(old_read_cache.GetMaxCapacityBytes())));
+		if (clamped_bytes > old_read_cache.GetMaxBytes())
+			old_read_cache.EnsureCapacity(clamped_bytes);
 	}
 	old_read_cache.Prepare(prep_bp, prep_mf);
 }

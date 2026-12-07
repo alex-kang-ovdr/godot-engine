@@ -54,14 +54,58 @@ ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WIT
 
 #include <Jolt/Core/Memory.h>
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#include <sys/mman.h>
+#endif
 
 namespace {
 
-// PlayForge v7-21 / v7-24: Demand-started smooth 1.25x auto-grow (4 MiB start, 4 MiB granularity, Free-before-Allocate)
-// Eliminates 64 MiB eager commit on small/medium scenes, 64->128 MiB 2x overshoot, and 64+128=192 MiB overlap peak on #90/#91!
+// PlayForge v7-21 / v7-24 / v7-33: Demand-started smooth 1.25x auto-grow (4 MiB start, 4 MiB granularity, Free-before-Allocate)
+// On Android, back >= 2 MiB slabs directly with mmap/munmap + purge scudo after overflow growth so freed slabs return 0ms to kernel!
 constexpr uint64_t INITIAL_AUTO_GROW_CAPACITY_B = 4ULL * 1024ULL * 1024ULL;
 constexpr uint64_t GROW_GRANULARITY_B = 4ULL * 1024ULL * 1024ULL;
 constexpr uint64_t MAX_AUTO_GROW_CAPACITY_B = 256ULL * 1024ULL * 1024ULL;
+
+inline uint8_t *alloc_temp_slab(uint64_t p_size) {
+	if (p_size == 0) {
+		return nullptr;
+	}
+#ifdef __ANDROID__
+	if (p_size >= 2ULL * 1024ULL * 1024ULL && (p_size & 4095ULL) == 0ULL) {
+		void *p = mmap(nullptr, (size_t)p_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (p != MAP_FAILED) {
+			return static_cast<uint8_t *>(p);
+		}
+	}
+#endif
+	return static_cast<uint8_t *>(JPH::Allocate((size_t)p_size));
+}
+
+inline void free_temp_slab(uint8_t *p_ptr, uint64_t p_size) {
+	if (p_ptr == nullptr) {
+		return;
+	}
+#ifdef __ANDROID__
+	if (p_size >= 2ULL * 1024ULL * 1024ULL && (p_size & 4095ULL) == 0ULL) {
+		munmap(p_ptr, (size_t)p_size);
+		return;
+	}
+#else
+	(void)p_size;
+#endif
+	JPH::Free(p_ptr);
+}
+
+inline void purge_android_allocator() {
+#ifdef __ANDROID__
+	using MalloptFn = int (*)(int, int);
+	static MalloptFn s_mallopt = reinterpret_cast<MalloptFn>(dlsym(RTLD_DEFAULT, "mallopt"));
+	if (s_mallopt != nullptr) {
+		s_mallopt(-101 /* M_PURGE */, 0);
+	}
+#endif
+}
 
 template <typename TValue, typename TAlignment>
 constexpr TValue align_up(TValue p_value, TAlignment p_alignment) {
@@ -81,11 +125,11 @@ inline uint64_t compute_initial_capacity(uint64_t p_base_capacity) {
 JoltTempAllocator::JoltTempAllocator() :
 		base_capacity((uint64_t)JoltProjectSettings::temp_memory_b),
 		capacity(compute_initial_capacity(base_capacity)),
-		base(static_cast<uint8_t *>(JPH::Allocate((size_t)capacity))) {
+		base(alloc_temp_slab(capacity)) {
 }
 
 JoltTempAllocator::~JoltTempAllocator() {
-	JPH::Free(base);
+	free_temp_slab(base, capacity);
 }
 
 void *JoltTempAllocator::Allocate(uint32_t p_size) {
@@ -165,14 +209,15 @@ void JoltTempAllocator::maybe_grow_for_next_step() {
 			target = max_cap;
 		}
 		if (target > capacity) {
-			// PlayForge v7-24: Free-before-Allocate (safe because top == 0) to eliminate old+new 2x peak RAM spike
-			JPH::Free(base);
-			base = static_cast<uint8_t *>(JPH::Allocate((size_t)target));
+			// PlayForge v7-24 / v7-33: Free-before-Allocate via mmap/munmap on Android + purge overflow scudo slabs
+			free_temp_slab(base, capacity);
+			purge_android_allocator();
+			base = alloc_temp_slab(target);
 			if (base != nullptr) {
 				capacity = target;
 			} else {
 				capacity = min_cap;
-				base = static_cast<uint8_t *>(JPH::Allocate((size_t)capacity));
+				base = alloc_temp_slab(capacity);
 			}
 		}
 		return;
@@ -187,13 +232,13 @@ void JoltTempAllocator::maybe_grow_for_next_step() {
 				target = min_cap;
 			}
 			if (target < capacity) {
-				JPH::Free(base);
-				base = static_cast<uint8_t *>(JPH::Allocate((size_t)target));
+				free_temp_slab(base, capacity);
+				base = alloc_temp_slab(target);
 				if (base != nullptr) {
 					capacity = target;
 				} else {
 					capacity = min_cap;
-					base = static_cast<uint8_t *>(JPH::Allocate((size_t)capacity));
+					base = alloc_temp_slab(capacity);
 				}
 			}
 		}

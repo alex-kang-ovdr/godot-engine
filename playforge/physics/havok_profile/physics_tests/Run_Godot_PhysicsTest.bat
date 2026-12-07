@@ -2,31 +2,44 @@
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
-REM --- Locate godot_physicstest\dist (repo SSOT first, then legacy sibling Godot-PhysicsTest\dist) ---
-set "DIST_DIR="
-if defined GODOT_PHYSICSTEST_DIR if exist "%GODOT_PHYSICSTEST_DIR%\dist\GodotForge.exe" set "DIST_DIR=%GODOT_PHYSICSTEST_DIR%\dist"
-if not defined DIST_DIR if exist "%~dp0..\..\godot_physicstest\dist\GodotForge.exe" (
-    for %%D in ("%~dp0..\..\godot_physicstest\dist") do set "DIST_DIR=%%~fD"
+REM --- Locate SSOT godot_physicstest project & freshly built worktree Windows executable ---
+set "PROJ_DIR="
+if exist "%~dp0..\..\godot_physicstest\project.godot" (
+    for %%D in ("%~dp0..\..\godot_physicstest") do set "PROJ_DIR=%%~fD"
 )
-if not defined DIST_DIR if exist "%~dp0..\..\..\..\..\GoDotProjects\Godot-PhysicsTest\dist\GodotForge.exe" (
-    for %%D in ("%~dp0..\..\..\..\..\GoDotProjects\Godot-PhysicsTest\dist") do set "DIST_DIR=%%~fD"
-)
-if not defined DIST_DIR if exist "D:\Github\GoDotProjects\Godot-PhysicsTest\dist\GodotForge.exe" (
-    set "DIST_DIR=D:\Github\GoDotProjects\Godot-PhysicsTest\dist"
-)
-if not defined DIST_DIR (
-    echo [ERROR] Could not locate Godot-PhysicsTest\dist\GodotForge.exe.
-    echo         Set GODOT_PHYSICSTEST_DIR=^<path-to-Godot-PhysicsTest^> and try again.
-    pause
-    exit /b 1
-)
-
-REM --- Auto-sync latest freshly built Godot-Forge binary from this worktree's bin\ if newer ---
 set "REPO_FORGE_EXE="
 if exist "%~dp0..\..\..\..\bin\godot.windows.template_release.x86_64.exe" (
     for %%F in ("%~dp0..\..\..\..\bin\godot.windows.template_release.x86_64.exe") do set "REPO_FORGE_EXE=%%~fF"
 )
-if defined REPO_FORGE_EXE (
+
+REM --- Locate dist directory (repo SSOT first, then legacy sibling Godot-PhysicsTest\dist for stock fallback) ---
+set "DIST_DIR="
+if defined GODOT_PHYSICSTEST_DIR if exist "%GODOT_PHYSICSTEST_DIR%\dist" set "DIST_DIR=%GODOT_PHYSICSTEST_DIR%\dist"
+if not defined DIST_DIR if exist "%~dp0..\..\godot_physicstest\dist" (
+    for %%D in ("%~dp0..\..\godot_physicstest\dist") do set "DIST_DIR=%%~fD"
+)
+set "LEGACY_DIST="
+if exist "D:\Github\GoDotProjects\Godot-PhysicsTest\dist\GodotStock.exe" (
+    set "LEGACY_DIST=D:\Github\GoDotProjects\Godot-PhysicsTest\dist"
+)
+
+REM --- Ensure Havok GDExtension config & latest Windows DLL are synced into SSOT project ---
+if defined PROJ_DIR (
+    if exist "%~dp0..\..\addons\playforge_havok_physics\playforge_havok_physics.gdextension" (
+        if not exist "%PROJ_DIR%\addons\playforge_havok_physics" mkdir "%PROJ_DIR%\addons\playforge_havok_physics" >nul 2>&1
+        copy /y "%~dp0..\..\addons\playforge_havok_physics\playforge_havok_physics.gdextension" "%PROJ_DIR%\addons\playforge_havok_physics\playforge_havok_physics.gdextension" >nul
+    )
+    if exist "%~dp0..\..\addons\playforge_havok_physics\bin\libplayforge_havok_physics.windows.template_release.x86_64.dll" (
+        if not exist "%PROJ_DIR%\addons\playforge_havok_physics\bin" mkdir "%PROJ_DIR%\addons\playforge_havok_physics\bin" >nul 2>&1
+        powershell -NoProfile -Command "$s='%~dp0..\..\addons\playforge_havok_physics\bin\libplayforge_havok_physics.windows.template_release.x86_64.dll'; $d='%PROJ_DIR%\addons\playforge_havok_physics\bin\libplayforge_havok_physics.windows.template_release.x86_64.dll'; if ((-not (Test-Path $d)) -or ((Get-Item $s).LastWriteTimeUtc -gt (Get-Item $d).LastWriteTimeUtc)) { Copy-Item -Force $s $d }"
+    )
+    if not exist "%PROJ_DIR%\.godot\extension_list.cfg" (
+        echo res://addons/playforge_havok_physics/playforge_havok_physics.gdextension>"%PROJ_DIR%\.godot\extension_list.cfg"
+    )
+)
+
+REM --- Auto-sync latest freshly built Godot-Forge binary into dist\GodotForge.exe if newer ---
+if defined REPO_FORGE_EXE if defined DIST_DIR (
     powershell -NoProfile -Command "$s='%REPO_FORGE_EXE%'; $d='%DIST_DIR%\GodotForge.exe'; if ((Test-Path $s) -and ((-not (Test-Path $d)) -or ((Get-Item $s).LastWriteTimeUtc -gt (Get-Item $d).LastWriteTimeUtc))) { Copy-Item -Force $s $d; Write-Host '[Sync] Updated dist\GodotForge.exe from worktree bin\' }"
 )
 
@@ -40,12 +53,13 @@ goto :args_done
 
 :menu
 echo ====================================================================
-echo   Godot-PhysicsTest 3-Engine Manual Launcher (Windows x64)
+echo   Godot-PhysicsTest 3-Engine Manual Launcher (Windows x64 · 92 TC)
 echo ====================================================================
-echo   Dist: %DIST_DIR%
+if defined PROJ_DIR echo   SSOT: %PROJ_DIR%
+if defined REPO_FORGE_EXE echo   Bin : %REPO_FORGE_EXE%
 echo.
-echo   [1] Godot-Forge (P0+P1+MemOpt, 16T, Solver 10/2 Default) [Default]
-echo   [2] Godot-Forge (P0+P1+MemOpt, 16T, Solver  6/1 Fast)
+echo   [1] Godot-Forge (v7-33, 16T, Solver 10/2 Default) [Default]
+echo   [2] Godot-Forge (v7-33, 16T, Solver  6/1 Fast)
 echo   [3] Godot-Havok 2025 (GDExtension, 16T)
 echo   [4] Godot-Stock 4.7.2 (16T)
 echo.
@@ -67,24 +81,48 @@ if /i "%CHOICE%"=="3" set "CHOICE=havok"
 if /i "%CHOICE%"=="4" set "CHOICE=stock"
 
 if /i "%CHOICE%"=="forge" (
-    set "EXE=%DIST_DIR%\GodotForge.exe"
     set "ENGINE_NAME=Godot-Forge (16T, Solver 10/2)"
     set "PLAYFORGE_PHYSICS_THREADS=16"
-    set "LAUNCH_ARGS=-- --threads=16 --sleep=0 --vel-steps=10 --pos-steps=2"
+    if defined REPO_FORGE_EXE if defined PROJ_DIR (
+        set "EXE=%REPO_FORGE_EXE%"
+        set "LAUNCH_ARGS=--path "%PROJ_DIR%" --physics-engine "Jolt Physics" -- --threads=16 --sleep=0 --vel-steps=10 --pos-steps=2"
+    ) else (
+        set "EXE=%DIST_DIR%\GodotForge.exe"
+        set "LAUNCH_ARGS=-- --threads=16 --sleep=0 --vel-steps=10 --pos-steps=2"
+    )
 ) else if /i "%CHOICE%"=="forge-fast" (
-    set "EXE=%DIST_DIR%\GodotForge.exe"
     set "ENGINE_NAME=Godot-Forge (16T, Solver 6/1 Fast)"
     set "PLAYFORGE_PHYSICS_THREADS=16"
-    set "LAUNCH_ARGS=-- --threads=16 --sleep=0 --vel-steps=6 --pos-steps=1"
+    if defined REPO_FORGE_EXE if defined PROJ_DIR (
+        set "EXE=%REPO_FORGE_EXE%"
+        set "LAUNCH_ARGS=--path "%PROJ_DIR%" --physics-engine "Jolt Physics" -- --threads=16 --sleep=0 --vel-steps=6 --pos-steps=1"
+    ) else (
+        set "EXE=%DIST_DIR%\GodotForge.exe"
+        set "LAUNCH_ARGS=-- --threads=16 --sleep=0 --vel-steps=6 --pos-steps=1"
+    )
 ) else if /i "%CHOICE%"=="havok" (
-    set "EXE=%DIST_DIR%\GodotHavok.exe"
     set "ENGINE_NAME=Godot-Havok 2025 (16T)"
-    set "LAUNCH_ARGS=-- --threads=16 --sleep=0"
+    if defined REPO_FORGE_EXE if defined PROJ_DIR (
+        set "EXE=%REPO_FORGE_EXE%"
+        set "LAUNCH_ARGS=--path "%PROJ_DIR%" --physics-engine "HavokPhysics" -- --threads=16 --sleep=0"
+    ) else (
+        set "EXE=%DIST_DIR%\GodotHavok.exe"
+        set "LAUNCH_ARGS=-- --threads=16 --sleep=0"
+    )
 ) else if /i "%CHOICE%"=="stock" (
-    set "EXE=%DIST_DIR%\GodotStock.exe"
     set "ENGINE_NAME=Godot-Stock 4.7.2 (16T)"
-    if exist "%DIST_DIR%\GodotStock_16T.pck" copy /y "%DIST_DIR%\GodotStock_16T.pck" "%DIST_DIR%\GodotStock.pck" >nul
-    set "LAUNCH_ARGS=-- --threads=16 --sleep=0"
+    if defined LEGACY_DIST (
+        set "EXE=%LEGACY_DIST%\GodotStock.exe"
+        if defined PROJ_DIR (
+            set "LAUNCH_ARGS=--path "%PROJ_DIR%" --physics-engine "Jolt Physics" -- --threads=16 --sleep=0"
+        ) else (
+            if exist "%LEGACY_DIST%\GodotStock_16T.pck" copy /y "%LEGACY_DIST%\GodotStock_16T.pck" "%LEGACY_DIST%\GodotStock.pck" >nul
+            set "LAUNCH_ARGS=-- --threads=16 --sleep=0"
+        )
+    ) else (
+        set "EXE=%DIST_DIR%\GodotStock.exe"
+        set "LAUNCH_ARGS=-- --threads=16 --sleep=0"
+    )
 ) else (
     echo [ERROR] Unknown option: %CHOICE%
     echo         Use: 1^|forge, 2^|forge-fast, 3^|havok, 4^|stock
