@@ -37,6 +37,9 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#elif defined(__ANDROID__)
+#include <malloc.h>
+#include <sys/mman.h>
 #endif
 
 #include <algorithm>
@@ -531,8 +534,8 @@ void pbJoltParticleSystem::update(float dt, pbJoltWorld* pWorld)
 	}
 }
 
-// PlayForge v7-3: Demand-grown reusable TempAllocator (starts at 2 MB so small/medium scenes beat Havok RAM,
-// grows once between steps when heavy scenes exceed capacity — zero per-frame VirtualAlloc/page-fault overhead!)
+// PlayForge v7-3 / v7-33: Demand-grown reusable TempAllocator (starts at 2 MB so small/medium scenes beat Havok RAM,
+// grows once between steps when heavy scenes exceed capacity; on Android uses mmap/munmap + scudo purge to eliminate 1s VmHWM zombie spike!)
 class PlayForgeGrowableTempAllocator final : public JPH::TempAllocator
 {
 public:
@@ -540,12 +543,12 @@ public:
 		: mCapacity(inInitialSize)
 		, mPeakNeeded(inInitialSize)
 	{
-		mBase = static_cast<JPH::uint8*>(JPH::AlignedAllocate(mCapacity, 64));
+		mBase = AllocSlab(mCapacity);
 	}
 
 	~PlayForgeGrowableTempAllocator() override
 	{
-		JPH::AlignedFree(mBase);
+		FreeSlab(mBase, mCapacity);
 	}
 
 	void* Allocate(JPH::uint inSize) override
@@ -588,15 +591,49 @@ public:
 		}
 		if (mTop == 0 && mOverflowBytes == 0 && mPeakNeeded > mCapacity)
 		{
-			const JPH::uint target = mPeakNeeded + (mPeakNeeded >> 2);
+			const JPH::uint target = mPeakNeeded + (mPeakNeeded >> 3);
 			const JPH::uint new_cap = (target + (1024u * 1024u - 1u)) & ~(1024u * 1024u - 1u);
-			JPH::AlignedFree(mBase);
+			FreeSlab(mBase, mCapacity);
+#if defined(__ANDROID__) && defined(M_PURGE)
+			mallopt(M_PURGE, 0);
+#endif
 			mCapacity = new_cap;
-			mBase = static_cast<JPH::uint8*>(JPH::AlignedAllocate(mCapacity, 64));
+			mBase = AllocSlab(mCapacity);
 		}
 	}
 
 private:
+	static JPH::uint8* AllocSlab(JPH::uint inSize)
+	{
+		if (inSize == 0)
+			return nullptr;
+#ifdef __ANDROID__
+		if (inSize >= 2u * 1024u * 1024u && (inSize & 4095u) == 0u)
+		{
+			void* p = mmap(nullptr, inSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+			if (p != MAP_FAILED)
+				return static_cast<JPH::uint8*>(p);
+		}
+#endif
+		return static_cast<JPH::uint8*>(JPH::AlignedAllocate(inSize, 64));
+	}
+
+	static void FreeSlab(JPH::uint8* inPtr, JPH::uint inSize)
+	{
+		if (inPtr == nullptr)
+			return;
+#ifdef __ANDROID__
+		if (inSize >= 2u * 1024u * 1024u && (inSize & 4095u) == 0u)
+		{
+			munmap(inPtr, inSize);
+			return;
+		}
+#else
+		(void)inSize;
+#endif
+		JPH::AlignedFree(inPtr);
+	}
+
 	JPH::uint8* mBase = nullptr;
 	JPH::uint mCapacity = 0;
 	JPH::uint mTop = 0;

@@ -6,6 +6,9 @@
 
 #include <Jolt/Core/NonCopyable.h>
 #include <Jolt/Core/Atomics.h>
+#ifdef __ANDROID__
+#include <sys/mman.h>
+#endif
 
 JPH_NAMESPACE_BEGIN
 
@@ -25,6 +28,9 @@ public:
 
 	/// PlayForge v7-32: Grow empty/cleared object store (mWriteOffset == 0) up to mMaxObjectStoreSizeBytes
 	inline void				EnsureCapacity(uint32 inTargetBytes);
+
+	/// PlayForge v7-33: Release backing store when this cache is inactive (re-allocated lazily on EnsureCapacity)
+	inline void				ReleaseStorage();
 
 	/// Clear all allocations
 	inline void				Clear();
@@ -107,6 +113,9 @@ public:
 	/// Update the number of buckets. This must be done after clearing the map and cannot be done concurrently with any other operations on the map.
 	/// Note that the number of buckets can never become bigger than the specified max buckets during initialization and that it must be a power of 2.
 	void					SetNumBuckets(uint32 inNumBuckets);
+
+	/// PlayForge v7-33: Shrink bucket array back down when map is cleared & inactive
+	void					ShrinkBucketsTo(uint32 inTargetBuckets);
 
 	/// A key / value pair that is inserted in the map
 	class KeyValue
