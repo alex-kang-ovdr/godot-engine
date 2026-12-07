@@ -1099,6 +1099,68 @@ func _on_charge_blast(screen_pos: Vector2, charge: float) -> void:
 		lbl_blast.visible = true
 
 
+var bench_baseline_mem_mb: float = 0.0
+
+
+static func _read_process_rss_mb() -> float:
+	# 1. Android / Linux: read virtual procfs line-by-line (get_as_text() returns "" because procfs st_size == 0!)
+	var f := FileAccess.open("/proc/self/status", FileAccess.READ)
+	if f != null:
+		while not f.eof_reached():
+			var line := f.get_line()
+			if line.begins_with("VmRSS:"):
+				f.close()
+				var digits := ""
+				for ch in line:
+					if ch >= "0" and ch <= "9":
+						digits += ch
+				if digits != "":
+					return float(digits.to_int()) / 1024.0
+		f.close()
+	# 2. Android / Linux fallback: /proc/self/statm line-by-line (2nd field = resident pages * 4 KiB)
+	var f2 := FileAccess.open("/proc/self/statm", FileAccess.READ)
+	if f2 != null:
+		var line2 := f2.get_line().strip_edges()
+		f2.close()
+		var parts := line2.split(" ")
+		if parts.size() >= 2 and parts[1].is_valid_int():
+			return float(parts[1].to_int()) * 4096.0 / 1048576.0
+	# 3. Android / Linux shell fallback using parent Godot PID (NOT /proc/self, which would be the child grep process!)
+	if OS.get_name() == "Android" or OS.get_name() == "Linux":
+		var out_p := []
+		var pid_p := OS.get_process_id()
+		var sh_bin := "/system/bin/sh" if FileAccess.file_exists("/system/bin/sh") else "sh"
+		var rc_p := OS.execute(sh_bin, ["-c", "grep '^VmRSS:' /proc/%d/status" % pid_p], out_p, false)
+		if rc_p == 0 and out_p.size() > 0:
+			var digits_p := ""
+			for ch in str(out_p[0]):
+				if ch >= "0" and ch <= "9":
+					digits_p += ch
+			if digits_p != "":
+				return float(digits_p.to_int()) / 1024.0
+	# 4. Windows: exact OS Process Working Set via tasklist (invoked once per demo AFTER physics timing ends)
+	if OS.get_name() == "Windows":
+		var out := []
+		var pid := OS.get_process_id()
+		var rc := OS.execute("tasklist", ["/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"], out, false)
+		if rc == 0 and out.size() > 0:
+			var raw := str(out[0]).strip_edges()
+			for ln in raw.split("\n"):
+				var s := ln.strip_edges()
+				if s.find("\"%d\"" % pid) != -1:
+					var cols := s.split("\",\"")
+					if cols.size() >= 5:
+						var mem_str := cols[cols.size() - 1]
+						var digits := ""
+						for ch in mem_str:
+							if ch >= "0" and ch <= "9":
+								digits += ch
+						if digits != "":
+							return float(digits.to_int()) / 1024.0
+	# 4. Fallback (debug templates / other OS)
+	return float(OS.get_static_memory_usage()) / (1024.0 * 1024.0)
+
+
 func _start_auto_bench() -> void:
 	bench_active = true
 	paused = false
@@ -1108,6 +1170,7 @@ func _start_auto_bench() -> void:
 	bench_results.clear()
 	bench_queue = opt_demos.duplicate()
 	bench_q_idx = 0
+	bench_baseline_mem_mb = _read_process_rss_mb()
 	if opt_out != "":
 		DirAccess.make_dir_recursive_absolute(opt_out)
 	print("[GODOT_BENCH_START] engine=%s platform=%s cpu=%d threads=%d sleep=%d demos=%s" % [
@@ -1143,7 +1206,8 @@ func _finish_current_bench_demo() -> void:
 	var eng_peak := _max_val(s_engine)
 	var sync_mean := _mean(s_sync)
 	var frm_mean := _mean(s_frame)
-	var mem_mb := float(OS.get_static_memory_usage()) / (1024.0 * 1024.0)
+	var mem_mb := _read_process_rss_mb()
+	var mem_delta_mb := mem_mb - bench_baseline_mem_mb
 
 	var row := {
 		"id": builder.active_demo_id,
@@ -1162,6 +1226,7 @@ func _finish_current_bench_demo() -> void:
 		"sync_mean": sync_mean,
 		"frame_mean": frm_mean,
 		"mem_mb": mem_mb,
+		"mem_delta_mb": mem_delta_mb,
 	}
 	bench_results.append(row)
 
@@ -1203,12 +1268,12 @@ func _finish_current_bench_demo() -> void:
 			below_floor, mean_spd, max_spd, bad_nan, sleep_n
 		]
 
-	print("[GODOT_BENCH] demo=%d engine=%s platform=%s threads=%d sleep=%d ticks=%d bodies=%d dyn=%d | phys_mean=%.3f p50=%.3f p95=%.3f peak=%.3f ms | step_mean=%.3f p50=%.3f peak=%.3f ms | sync=%.3f ms | frame=%.3f ms | build=%.2f ms%s" % [
+	print("[GODOT_BENCH] demo=%d engine=%s platform=%s threads=%d sleep=%d ticks=%d bodies=%d dyn=%d | phys_mean=%.3f p50=%.3f p95=%.3f peak=%.3f ms | step_mean=%.3f p50=%.3f peak=%.3f ms | sync=%.3f ms | frame=%.3f ms | build=%.2f ms | mem=%.2f MB mem_delta=%.2f MB%s" % [
 		row.id, engine_label, OS.get_name(), cur_threads, 1 if allow_sleep else 0,
 		row.ticks, row.bodies, row.dyn,
 		row.phys_mean, row.phys_p50, row.phys_p95, row.phys_peak,
 		row.eng_mean, row.eng_p50, row.eng_peak,
-		row.sync_mean, row.frame_mean, row.build_ms, stab_str
+		row.sync_mean, row.frame_mean, row.build_ms, row.mem_mb, row.mem_delta_mb, stab_str
 	])
 
 	bench_q_idx += 1
@@ -1217,16 +1282,16 @@ func _finish_current_bench_demo() -> void:
 
 func _finish_auto_bench() -> void:
 	bench_active = false
-	var csv := "demo_id,name,engine,platform,cpu_count,threads,sleep,ticks,bodies,dynamic,build_ms,phys_mean_ms,phys_p50_ms,phys_p95_ms,phys_peak_ms,step_mean_ms,step_p50_ms,step_peak_ms,sync_mean_ms,frame_mean_ms,mem_mb\n"
+	var csv := "demo_id,name,engine,platform,cpu_count,threads,sleep,ticks,bodies,dynamic,build_ms,phys_mean_ms,phys_p50_ms,phys_p95_ms,phys_peak_ms,step_mean_ms,step_p50_ms,step_peak_ms,sync_mean_ms,frame_mean_ms,mem_mb,mem_delta_mb\n"
 	var txt := "=== Godot-PhysicsTest Auto-Bench Summary ===\nEngine: %s (%dT, Sleep:%s) | Platform: %s\n\n" % [
 		engine_label, cur_threads, "ON" if allow_sleep else "OFF", OS.get_name()
 	]
 	for r in bench_results:
-		csv += "%d,\"%s\",\"%s\",\"%s\",%d,%d,%d,%d,%d,%d,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f\n" % [
+		csv += "%d,\"%s\",\"%s\",\"%s\",%d,%d,%d,%d,%d,%d,%.3f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.2f,%.2f\n" % [
 			r.id, r.name, engine_label, OS.get_name(), OS.get_processor_count(), cur_threads, 1 if allow_sleep else 0,
 			r.ticks, r.bodies, r.dyn, r.build_ms,
 			r.phys_mean, r.phys_p50, r.phys_p95, r.phys_peak,
-			r.eng_mean, r.eng_p50, r.eng_peak, r.sync_mean, r.frame_mean, r.mem_mb
+			r.eng_mean, r.eng_p50, r.eng_peak, r.sync_mean, r.frame_mean, r.mem_mb, r.mem_delta_mb
 		]
 		txt += "[#%02d] step=%.2fms (phys=%.2fms sync=%.2fms peak=%.2fms) | frame=%.2fms\n" % [
 			r.id, r.eng_mean, r.phys_mean, r.sync_mean, r.phys_peak, r.frame_mean

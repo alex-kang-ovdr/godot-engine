@@ -17,10 +17,36 @@ inline LFHMAllocator::~LFHMAllocator()
 
 inline void LFHMAllocator::Init(uint inObjectStoreSizeBytes)
 {
+	InitDemand(inObjectStoreSizeBytes, inObjectStoreSizeBytes);
+}
+
+inline void LFHMAllocator::InitDemand(uint inInitialSizeBytes, uint inMaxSizeBytes)
+{
 	JPH_ASSERT(mObjectStore == nullptr);
 
-	mObjectStoreSizeBytes = inObjectStoreSizeBytes;
-	mObjectStore = reinterpret_cast<uint8 *>(JPH::AlignedAllocate(inObjectStoreSizeBytes, 16));
+	const uint init_bytes = min(inInitialSizeBytes, inMaxSizeBytes);
+	mObjectStoreSizeBytes = init_bytes;
+	mMaxObjectStoreSizeBytes = inMaxSizeBytes;
+	mObjectStore = reinterpret_cast<uint8 *>(JPH::AlignedAllocate(init_bytes, 16));
+}
+
+inline void LFHMAllocator::EnsureCapacity(uint32 inTargetBytes)
+{
+	JPH_ASSERT(mWriteOffset.load(memory_order_relaxed) == 0);
+	if (inTargetBytes <= mObjectStoreSizeBytes || mObjectStoreSizeBytes >= mMaxObjectStoreSizeBytes)
+		return;
+	// Round up to 2 MB granularity (clamped to mMaxObjectStoreSizeBytes) to avoid frequent reallocs
+	constexpr uint32 cGran = 2u * 1024u * 1024u;
+	uint64 rounded = (uint64(inTargetBytes) + (cGran - 1u)) & ~uint64(cGran - 1u);
+	if (rounded > uint64(mMaxObjectStoreSizeBytes))
+		rounded = uint64(mMaxObjectStoreSizeBytes);
+	const uint32 new_size = uint32(rounded);
+	if (new_size > mObjectStoreSizeBytes)
+	{
+		AlignedFree(mObjectStore);
+		mObjectStore = reinterpret_cast<uint8 *>(JPH::AlignedAllocate(new_size, 16));
+		mObjectStoreSizeBytes = new_size;
+	}
 }
 
 inline void LFHMAllocator::Clear()
@@ -116,15 +142,17 @@ inline bool LFHMAllocatorContext::Allocate(uint32 inSize, uint32 inAlignment, ui
 ///////////////////////////////////////////////////////////////////////////////////
 
 template <class Key, class Value>
-void LockFreeHashMap<Key, Value>::Init(uint32 inMaxBuckets)
+void LockFreeHashMap<Key, Value>::Init(uint32 inMaxBuckets, uint32 inInitialBuckets)
 {
 	JPH_ASSERT(inMaxBuckets >= 4 && IsPowerOf2(inMaxBuckets));
 	JPH_ASSERT(mBuckets == nullptr);
 
-	mNumBuckets = inMaxBuckets;
+	uint32 init_buckets = (inInitialBuckets >= 4 && IsPowerOf2(inInitialBuckets)) ? min(inInitialBuckets, inMaxBuckets) : inMaxBuckets;
+	mNumBuckets = init_buckets;
+	mBucketsCapacity = init_buckets;
 	mMaxBuckets = inMaxBuckets;
 
-	mBuckets = reinterpret_cast<atomic<uint32> *>(AlignedAllocate(inMaxBuckets * sizeof(atomic<uint32>), 16));
+	mBuckets = reinterpret_cast<atomic<uint32> *>(AlignedAllocate(init_buckets * sizeof(atomic<uint32>), 16));
 
 	Clear();
 }
@@ -163,7 +191,30 @@ void LockFreeHashMap<Key, Value>::SetNumBuckets(uint32 inNumBuckets)
 	JPH_ASSERT(inNumBuckets <= mMaxBuckets);
 	JPH_ASSERT(inNumBuckets >= 4 && IsPowerOf2(inNumBuckets));
 
+	const uint32 old_num = mNumBuckets;
+	if (inNumBuckets > mBucketsCapacity)
+	{
+		AlignedFree(mBuckets);
+		mBuckets = reinterpret_cast<atomic<uint32> *>(AlignedAllocate(inNumBuckets * sizeof(atomic<uint32>), 16));
+		mBucketsCapacity = inNumBuckets;
+		mNumBuckets = inNumBuckets;
+		Clear();
+		return;
+	}
 	mNumBuckets = inNumBuckets;
+	if (inNumBuckets > old_num)
+	{
+		// Initialize newly exposed bucket range [old_num, inNumBuckets) to cInvalidHandle
+		static_assert(sizeof(atomic<uint32>) == sizeof(uint32));
+		UVec4 invalid_handle = UVec4::sReplicate(cInvalidHandle);
+		uint32 *start = reinterpret_cast<uint32 *>(mBuckets) + old_num;
+		const uint32 *end = reinterpret_cast<uint32 *>(mBuckets) + inNumBuckets;
+		while (start < end)
+		{
+			invalid_handle.StoreInt4Aligned(start);
+			start += 4;
+		}
+	}
 }
 
 template <class Key, class Value>

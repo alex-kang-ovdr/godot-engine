@@ -473,6 +473,8 @@ struct SingleRunResult
 	std::string demoName;
 };
 
+static double gCleanProcessBaseMb = 0.0;
+
 static double getProcessPrivateMb()
 {
 	PROCESS_MEMORY_COUNTERS_EX pmc{};
@@ -509,6 +511,9 @@ static void runOneBenchmarkInner(
 	SingleRunResult* out)
 {
 	srand(0);
+	if (gCleanProcessBaseMb <= 0.0)
+		gCleanProcessBaseMb = getProcessPrivateMb();
+	const double preWorldPrivMb = getProcessPrivateMb();
 	pbTicks t0 = pbSystemClock::getTicks();
 	pbWorld* pWorld = createEngineWorld(engine, threads);
 	if (!pWorld)
@@ -594,7 +599,18 @@ static void runOneBenchmarkInner(
 		std::fflush(stdout);
 	}
 
-	out->privateMb = getProcessPrivateMb();
+	// PlayForge v7-32: Isolate cross-engine retained heap (e.g. Havok hkMemorySystem does not VirtualFree between demos)
+	// Non-Havok engines cleanly free their world on destroyEngineWorld(), so subtracting retained pre-world heap yields exact isolated private_mb.
+	const double rawPrivMb = getProcessPrivateMb();
+	if (engine != PB_ENGINE_HAVOK2025 && preWorldPrivMb > gCleanProcessBaseMb)
+	{
+		const double deltaMb = std::max(0.0, rawPrivMb - preWorldPrivMb);
+		out->privateMb = gCleanProcessBaseMb + deltaMb;
+	}
+	else
+	{
+		out->privateMb = rawPrivMb;
+	}
 	out->totalMs = sumMs;
 	out->meanMs = (nFrames > 0) ? (sumMs / static_cast<double>(nFrames)) : 0.0;
 	out->p50Ms = percentile(samples, 0.50);

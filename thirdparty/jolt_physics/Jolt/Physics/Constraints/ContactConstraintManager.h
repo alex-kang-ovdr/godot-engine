@@ -162,7 +162,7 @@ public:
 	/// PlayForge v7-30: Resolve pointers for upcoming Phase B replay prefetch (CachedIsoGeom + live MKeyValue/CachedManifold)
 	inline void					GetReplayPrefetchPtrs(const PersistentContactEntry &inEntry, const void *&outGeom, const void *&outMf)
 	{
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 		const uint32 raw_g = inEntry.mGeomIdx;
 		const uint32 gidx = raw_g & cEntryGeomMask;
 		outGeom = (raw_g != cInvalidIsoGeomIdx && gidx < mCachedIsoGeomCap) ? static_cast<const void *>(&mCachedIsoGeoms[gidx]) : nullptr;
@@ -337,7 +337,7 @@ public:
 			outBody2 = pos_hdr.mBody2;
 			return;
 		}
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 		if (IsCompactConstraint(inConstraintIdx))
 		{
 			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
@@ -354,7 +354,7 @@ public:
 	/// Stage 5B-2: Get affected bodies and quiet-static mask (bit0=body1 treated as static, bit1=body2 treated as static)
 	inline void					GetAffectedBodiesWithQuietMask(uint32 inConstraintIdx, const Body *&outBody1, const Body *&outBody2, uint8 &outQuietMask) const
 	{
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 		if (IsCompactConstraint(inConstraintIdx))
 		{
 			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
@@ -373,7 +373,7 @@ public:
 	/// PlayForge v7-19/v7-22/v7-23: Single-cache-line header address for software prefetching during fused Sort+Split
 	inline const void *			GetConstraintHeaderPtr(uint32 inConstraintIdx) const
 	{
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 		if (IsCompactConstraint(inConstraintIdx))
 			return &mCompactIso[inConstraintIdx];
 #endif
@@ -383,7 +383,7 @@ public:
 	/// PlayForge v7-19/v7-22/v7-23: Single-cache-line read of sort key, affected bodies, and quiet-static mask for fused Sort+Split
 	inline void					GetSortKeyAndAffectedBodies(uint32 inConstraintIdx, uint64 &outSortKey, const Body *&outBody1, const Body *&outBody2, uint8 &outQuietMask) const
 	{
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 		if (IsCompactConstraint(inConstraintIdx))
 		{
 			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
@@ -405,7 +405,7 @@ public:
 	inline bool					HasStepOverride() const { return mAnyStepOverride; }
 	inline bool					TryGetCompactSortKeyAndActiveIndices(uint32 inConstraintIdx, uint64 &outSortKey, uint32 &outAct1, uint32 &outAct2) const
 	{
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 		if (IsCompactConstraint(inConstraintIdx))
 		{
 			const CompactIsoContact &cc = mCompactIso[inConstraintIdx];
@@ -586,7 +586,7 @@ private:
 		uint8					mNumContactPoints;
 		uint8					mCapacity;
 
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 		/// PlayForge v7-30: Persistent CachedIsoGeom pool index (0xFFFFFFFF = none) for zero-recompute pose-static cache hits
 		uint32					mCachedIsoGeomIdx;
 #endif
@@ -595,7 +595,7 @@ private:
 		CachedContactPoint		mContactPoints[1];
 	};
 
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 	static_assert(sizeof(CachedManifold) == 60, "This structure is expect to not contain any waste due to alignment");
 #else
 	static_assert(sizeof(CachedManifold) == 56, "This structure is expect to not contain any waste due to alignment");
@@ -686,6 +686,8 @@ private:
 		const MKeyValue *		FromHandleUnchecked(uint32 inHandle) const							{ return mCachedManifolds.FromHandle(inHandle); }
 		uint32					GetNumUsedBytes() const												{ return mAllocator.GetNumUsedBytes(); }
 		uint32					GetMaxBytes() const													{ return mAllocator.GetMaxBytes(); }
+		uint32					GetMaxCapacityBytes() const											{ return mAllocator.GetMaxCapacityBytes(); }
+		void					EnsureCapacity(uint32 inTargetBytes)								{ mAllocator.EnsureCapacity(inTargetBytes); }
 		uint32					GetNumBodyPairBuckets() const										{ return mCachedBodyPairs.GetNumBuckets(); }
 		uint32					GetNumManifoldBuckets() const										{ return mCachedManifolds.GetNumBuckets(); }
 		void					GetAllBodyPairsSorted(Array<const BPKeyValue *> &outAll) const;
@@ -805,7 +807,7 @@ private:
 		WorldContactPoints		mContactPoints;
 	};
 
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 	/// PlayForge v7-22: Ultra-compact 320B (5 cache lines vs 960B / 15 cache lines!) 4-point SoA FP16 intermediate contact
 	/// Keeps 60,000+ contacts (19.2 MB vs 57.6 MB) 100% L3-resident between FindCollisions and WarmStartVelocityConstraints
 	/// and eliminates 6x Mat44::Transposed() in narrow-phase + 18x FP32->FP16 conversions in WarmStart!
@@ -1088,54 +1090,61 @@ private:
 
 	/// The constraints that were added this frame
 	ContactConstraint *			mConstraints = nullptr;
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
-	// PlayForge v7-23 / v7-30: Zero-double-allocation split pool — inline 1..4pt isotropic contacts use cCompactIsoSlot (materialized)
-	// or cCompactIsoGeomRefBit | gidx (lazy zero-lambda non-neg-bias GeomRef: skips 256B copy in Replay/CacheHit until materialized!)
-	static constexpr uint32		cCompactIsoSlot = 0xFFFFFFFFu;
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
+	// PlayForge v7-23 / v7-30 / v7-32: Zero-double-allocation split pool for BOTH full 960B ContactConstraint and inline 208B CompactIsoGeomPayload:
+	// - Bit 31 == 0: full ContactConstraint slot index (0 .. 0x7FFFFFFF)
+	// - Bit 31 == 1, Bit 30 == 0: cached geom reference mCachedIsoGeoms[slot & cCompactIsoSlotMask].mGeom
+	// - Bit 31 == 1, Bit 30 == 1: compact inline geom slot GetInlineIsoGeomBySlot(slot & cCompactIsoSlotMask)
 	static constexpr uint32		cCompactIsoGeomRefBit = 0x80000000u;
+	static constexpr uint32		cCompactIsoInlineBit = 0x40000000u;
+	static constexpr uint32		cCompactIsoSlotMask = 0x3FFFFFFFu;
 	static constexpr uint32		cFullOverflowChunkShift = 12u;
 	static constexpr uint32		cFullOverflowChunkSize = 1u << cFullOverflowChunkShift; // 4096 slots (~3.9 MB)
 	static constexpr uint32		cMaxFullOverflowChunks = 64u;                           // up to 262,144 overflow slots
+	static constexpr uint32		cInlineOverflowChunkShift = 12u;
+	static constexpr uint32		cInlineOverflowChunkSize = 1u << cInlineOverflowChunkShift; // 4096 slots (~0.81 MB)
+	static constexpr uint32		cMaxInlineOverflowChunks = 64u;                             // up to 262,144 overflow slots
 
 	CompactIsoContact *			mCompactIso = nullptr;
 	CompactIsoGeomPayload *		mInlineIsoGeoms = nullptr;
 	mutable uint32 *			mFullSlot = nullptr;
 	uint32						mFullConstraintsCap = 0;
 	uint32						mPrevStepFullConstraints = 0;
+	uint32						mInlineIsoGeomsCap = 0;
+	uint32						mPrevStepInlineIsoGeoms = 0;
+	uint32						mInlineIsoGeomsPeakHold = 0;
+	uint32						mInlineIsoGeomsLowFrames = 0;
 	mutable atomic<uint32>		mNumFullConstraints { 0 };
+	mutable atomic<uint32>		mNumInlineIsoGeoms { 0 };
 	mutable atomic<ContactConstraint *> mFullOverflowChunks[cMaxFullOverflowChunks] = {};
 	mutable atomic<uint32>		mFullOverflowLock { 0 };
+	mutable atomic<CompactIsoGeomPayload *> mInlineOverflowChunks[cMaxInlineOverflowChunks] = {};
+	mutable atomic<uint32>		mInlineOverflowLock { 0 };
 
 	JPH_INLINE bool				IsCompactConstraint(uint32 inIdx) const
 	{
 		return mFullSlot != nullptr && (mFullSlot[inIdx] & cCompactIsoGeomRefBit) != 0u;
 	}
 
-	JPH_INLINE const CompactIsoGeomPayload *GetCompactGeomPtr(uint32 inIdx) const
+	JPH_INLINE CompactIsoGeomPayload &GetInlineIsoGeomBySlot(uint32 inSlot) const
 	{
-		const uint32 slot = mFullSlot[inIdx];
-		return (slot != cCompactIsoSlot)
-			? &mCachedIsoGeoms[slot & ~cCompactIsoGeomRefBit].mGeom
-			: &mInlineIsoGeoms[inIdx];
+		if (inSlot < mInlineIsoGeomsCap)
+			return mInlineIsoGeoms[inSlot];
+		const uint32 ov = inSlot - mInlineIsoGeomsCap;
+		CompactIsoGeomPayload *chunk = mInlineOverflowChunks[ov >> cInlineOverflowChunkShift].load(memory_order_acquire);
+		return chunk[ov & (cInlineOverflowChunkSize - 1u)];
 	}
 
-	JPH_INLINE void				EnsureCompactIsoGeom(uint32 inIdx) const
+	JPH_INLINE const CompactIsoGeomPayload *GetCompactGeomPtrBySlot(uint32 inSlot) const
 	{
-		const uint32 slot = mFullSlot[inIdx];
-		if (slot != cCompactIsoSlot)
-		{
-			const uint32 gidx = slot & ~cCompactIsoGeomRefBit;
-			mInlineIsoGeoms[inIdx] = mCachedIsoGeoms[gidx].mGeom;
-			CompactIsoContact &cc = mCompactIso[inIdx];
-			if (cc.IsZeroLambda())
-			{
-				const __m128 z4 = _mm_setzero_ps();
-				_mm_storeu_ps(cc.lambdaN, z4);
-				_mm_storeu_ps(cc.lambdaF1, z4);
-				_mm_storeu_ps(cc.lambdaF2, z4);
-			}
-			mFullSlot[inIdx] = cCompactIsoSlot;
-		}
+		if ((inSlot & cCompactIsoInlineBit) != 0u)
+			return &GetInlineIsoGeomBySlot(inSlot & cCompactIsoSlotMask);
+		return &mCachedIsoGeoms[inSlot & cCompactIsoSlotMask].mGeom;
+	}
+
+	JPH_INLINE const CompactIsoGeomPayload *GetCompactGeomPtr(uint32 inIdx) const
+	{
+		return GetCompactGeomPtrBySlot(mFullSlot[inIdx]);
 	}
 
 	JPH_INLINE ContactConstraint &GetFullConstraintBySlot(uint32 inSlot) const
@@ -1154,6 +1163,8 @@ private:
 
 	uint32						AllocateFullConstraintSlot() const;
 	void						FreeFullOverflowChunks();
+	uint32						AllocateInlineIsoGeomSlot() const;
+	void						FreeInlineOverflowChunks();
 	void						MaterializeCompactIsoToFull(uint32 inIdx) const;
 	void						MaterializeDeferredSimdBatchIso(PlayForgeSimdBatchIso &ioBatch, PlayForgeSimdPointIso *ioPts) const;
 #else
@@ -1263,7 +1274,7 @@ private:
 	mutable atomic<bool>		mHasMeshContact { false };
 	bool						mPrevStepHasMeshContact = false;
 
-#if defined(PLAYFORGE_AVX2_FP16_SOLVER)
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 	/// PlayForge v7-30: Persistent pose-static CompactIsoContact geometry cache (freed on ReleaseSolverBuffers)
 	mutable Array<CachedIsoGeom> mCachedIsoGeoms;
 	atomic<uint32>				mCachedIsoGeomCount { 0 };
