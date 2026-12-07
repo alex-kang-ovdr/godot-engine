@@ -20,6 +20,12 @@ public:
 	/// @param inObjectStoreSizeBytes Number of bytes to reserve for all key value pairs
 	inline void				Init(uint inObjectStoreSizeBytes);
 
+	/// PlayForge v7-32: Demand-grown initializer (starts small, grows between steps on empty/cleared cache up to inMaxSizeBytes)
+	inline void				InitDemand(uint inInitialSizeBytes, uint inMaxSizeBytes);
+
+	/// PlayForge v7-32: Grow empty/cleared object store (mWriteOffset == 0) up to mMaxObjectStoreSizeBytes
+	inline void				EnsureCapacity(uint32 inTargetBytes);
+
 	/// Clear all allocations
 	inline void				Clear();
 
@@ -40,10 +46,12 @@ public:
 	/// Stage 10A: Query allocator usage for in-place persistent cache pressure detection
 	inline uint32			GetNumUsedBytes() const			{ return mWriteOffset.load(memory_order_relaxed); }
 	inline uint32			GetMaxBytes() const				{ return mObjectStoreSizeBytes; }
+	inline uint32			GetMaxCapacityBytes() const		{ return mMaxObjectStoreSizeBytes; }
 
 private:
 	uint8 *					mObjectStore = nullptr;			///< This contains a contiguous list of objects (possibly of varying size)
-	uint32					mObjectStoreSizeBytes = 0;		///< The size of mObjectStore in bytes
+	uint32					mObjectStoreSizeBytes = 0;		///< Current allocated size of mObjectStore in bytes
+	uint32					mMaxObjectStoreSizeBytes = 0;	///< Maximum allowed size of mObjectStore in bytes
 	atomic<uint32>			mWriteOffset { 0 };				///< Next offset to write to in mObjectStore
 };
 
@@ -83,7 +91,8 @@ public:
 
 	/// Initialization
 	/// @param inMaxBuckets Max amount of buckets to use in the hashmap. Must be power of 2.
-	void					Init(uint32 inMaxBuckets);
+	/// @param inInitialBuckets Optional initial bucket array allocation (PlayForge v7-32: lazy growth up to inMaxBuckets)
+	void					Init(uint32 inMaxBuckets, uint32 inInitialBuckets = 0);
 
 	/// Remove all elements.
 	/// Note that this cannot happen simultaneously with adding new elements.
@@ -183,6 +192,7 @@ private:
 
 	atomic<uint32> *		mBuckets = nullptr;				///< This contains the offset in mObjectStore of the first object with a particular hash
 	uint32					mNumBuckets = 0;				///< Current number of buckets
+	uint32					mBucketsCapacity = 0;			///< Allocated capacity of mBuckets (PlayForge v7-32)
 	uint32					mMaxBuckets = 0;				///< Maximum number of buckets
 };
 

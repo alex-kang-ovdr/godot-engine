@@ -19,7 +19,8 @@ param(
     [int]$FixedFps = -1,
     [int]$PhysicsFps = 60,
     [string]$OutputName = "",
-    [string]$AppLabel = ""
+    [string]$AppLabel = "",
+    [int]$VersionCode = 202612071
 )
 
 $ErrorActionPreference = "Stop"
@@ -215,7 +216,7 @@ try {
 
 $arscPatcher = Join-Path $projDir "patch_arsc_label.py"
 if (Test-Path $arscPatcher) {
-    python $arscPatcher $workApk $AppLabel
+    python $arscPatcher $workApk $AppLabel $VersionCode
     if ($LASTEXITCODE -ne 0) { throw "patch_arsc_label.py failed" }
 }
 
@@ -223,6 +224,10 @@ if (Test-Path $arscPatcher) {
 if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 
 $keystore = Join-Path $distDir "debug.keystore"
+$legacyKeystore = "D:\Github\GoDotProjects\Godot-PhysicsTest\dist\debug.keystore"
+if (-not (Test-Path $keystore) -and (Test-Path $legacyKeystore)) {
+    Copy-Item -Force $legacyKeystore $keystore
+}
 if (-not (Test-Path $keystore)) {
     & $keytool -genkeypair -v -keystore $keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=PlayForge Debug,O=PlayForge,C=KR"
     if ($LASTEXITCODE -ne 0) { throw "keytool failed" }
