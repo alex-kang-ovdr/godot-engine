@@ -780,7 +780,8 @@ void StaticCompoundShape::sCollideCompoundVsCompound(const Shape *inShape1, cons
 		bool wt1_ready = false;
 		Mat44 wt1_i;
 		const SubShape &sub1 = subs1[idx1[i]];
-		const Shape *s1 = sub1.mShape;
+		const Shape *orig_s1 = sub1.mShape;
+		const Shape *s1 = orig_s1;
 		if ((uint8_t)s1->GetSubType() == passthrough_sub)
 			s1 = static_cast<const DecoratedShape *>(s1)->GetInnerShape();
 		const bool s1_is_box = (s1->GetSubType() == EShapeSubType::Box);
@@ -792,6 +793,12 @@ void StaticCompoundShape::sCollideCompoundVsCompound(const Shape *inShape1, cons
 				continue;
 
 			const SubShape &sub2 = subs2[idx2[j]];
+			const SubShapeIDCreator id2 = inSubShapeIDCreator2.PushID(idx2[j], bits2);
+
+			// PlayForge v7-34 (P0-5): Enforce ShapeFilter on original subshapes BEFORE passthrough unwrap & Box fast-path
+			const Shape *orig_s2 = sub2.mShape;
+			if (!inShapeFilter.ShouldCollide(orig_s1, id1.GetID(), orig_s2, id2.GetID()))
+				continue;
 
 			if (!wt1_ready)
 			{
@@ -804,11 +811,10 @@ void StaticCompoundShape::sCollideCompoundVsCompound(const Shape *inShape1, cons
 				wt2_ready |= (uint32(1) << j);
 			}
 
-			const Shape *s2 = sub2.mShape;
+			const Shape *s2 = orig_s2;
 			if ((uint8_t)s2->GetSubType() == passthrough_sub)
 				s2 = static_cast<const DecoratedShape *>(s2)->GetInnerShape();
 
-			const SubShapeIDCreator id2 = inSubShapeIDCreator2.PushID(idx2[j], bits2);
 			if (s1_is_box && s2->GetSubType() == EShapeSubType::Box)
 				BoxShape::sCollideBoxVsBox(s1, s2, sc1, sub2.TransformScale(inScale2), wt1_i, wt2[j], id1, id2, inCollideShapeSettings, ioCollector, inShapeFilter);
 			else

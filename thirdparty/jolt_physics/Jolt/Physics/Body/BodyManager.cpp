@@ -396,6 +396,8 @@ bool BodyManager::AddBodyWithCustomID(Body *ioBody, const BodyID &inBodyID)
 
 		// Update cached number of bodies
 		mNumBodies++;
+		// PlayForge v7-34 (P0-6): Custom IDs can create sparse holes; mBodies.size() may exceed mNumBodies
+		mAscendingSinceEmpty = false;
 	}
 
 	// Assign the ID
@@ -555,6 +557,7 @@ void BodyManager::AddBodyToActiveBodies(Body &ioBody)
 	JPH_ASSERT(num_active_bodies_val < GetMaxBodies());
 	active_bodies[num_active_bodies_val] = ioBody.GetID();
 	num_active_bodies.fetch_add(1, memory_order_release); // Increment atomic after setting the body ID so that PhysicsSystem::JobFindCollisions (which doesn't lock the mActiveBodiesMutex) will only read valid IDs
+	mActiveBodiesEpoch.fetch_add(1u, memory_order_relaxed);
 
 	// Count CCD bodies
 	if (mp->GetMotionQuality() == EMotionQuality::LinearCast)
@@ -587,6 +590,7 @@ void BodyManager::RemoveBodyFromActiveBodies(Body &ioBody)
 
 	// Remove unused element from active bodies list
 	num_active_bodies.fetch_sub(1, memory_order_release);
+	mActiveBodiesEpoch.fetch_add(1u, memory_order_relaxed);
 
 	// Count CCD bodies
 	if (mp->GetMotionQuality() == EMotionQuality::LinearCast)

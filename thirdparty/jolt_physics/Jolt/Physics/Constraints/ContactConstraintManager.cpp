@@ -17,6 +17,7 @@
 #include <Jolt/Physics/Collision/Shape/DecoratedShape.h>
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Core/QuickSort.h>
+#include <thread>
 #ifdef JPH_DEBUG_RENDERER
 	#include <Jolt/Renderer/DebugRenderer.h>
 #endif // JPH_DEBUG_RENDERER
@@ -929,6 +930,12 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 		? ((mPrevStepConstraints > 16384u) ? (mPrevStepConstraints + (mPrevStepConstraints >> 2) + 2048u) : (mPrevStepConstraints * 2u + 1024u))
 		: init_est;
 	mStepMaxConstraints = min<uint32>(mMaxConstraints, max<uint32>(floor_cap, prev_cap));
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
+	// PlayForge v7-34 (P0-6): Guarantee mStepMaxConstraints can never exceed primary + overflow chunk array capacity
+	constexpr uint32 cMaxOverflowSlots = min<uint32>(cMaxFullOverflowChunks * cFullOverflowChunkSize, cMaxInlineOverflowChunks * cInlineOverflowChunkSize);
+	if (mStepMaxConstraints > cMaxOverflowSlots)
+		mStepMaxConstraints = cMaxOverflowSlots;
+#endif
 
 	// PlayForge v7-32: Pre-size empty active ManifoldCache once on step 1 for large scenes (prevents mid-step full & mCache[1] swap)
 	{
@@ -1583,8 +1590,13 @@ void ContactConstraintManager::RunCoopPrepareSolverBuffer(const BodyManager &inB
 		}
 	}
 
-	while (mCoopSolverPrepReady.load(memory_order_acquire) == 0u)
-		PlayForgeCpuPause();
+	for (uint32 spin = 0; mCoopSolverPrepReady.load(memory_order_acquire) == 0u; ++spin)
+	{
+		if (spin < 256u)
+			PlayForgeCpuPause();
+		else
+			std::this_thread::yield();
+	}
 }
 
 static JPH_INLINE float sTryGetIsoInvIFromMP(const MotionProperties *inMP, float inInvInertiaScale)
@@ -3184,7 +3196,8 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 	// Skip relaxation for LinearCast (CCD) bodies so critical-quality contacts always keep exact stock manifold precision.
 	float max_dp_sq = mPhysicsSettings.mBodyPairCacheMaxDeltaPositionSq;
 	float min_cos_half = mPhysicsSettings.mBodyPairCacheCosMaxDeltaRotationDiv2;
-	if (mUpdateContext != nullptr && mUpdateContext->mStepDeltaTime > 0.020f)
+	if ((g_playforge_approx_flags.load(std::memory_order_relaxed) & 2) != 0
+		&& mUpdateContext != nullptr && mUpdateContext->mStepDeltaTime > 0.020f)
 	{
 		const bool is_ccd_pair = (body1->IsDynamic() && body1->GetMotionPropertiesUnchecked()->GetMotionQuality() == EMotionQuality::LinearCast)
 			|| (body2->IsDynamic() && body2->GetMotionPropertiesUnchecked()->GetMotionQuality() == EMotionQuality::LinearCast);
@@ -3529,7 +3542,8 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			// during Gauss-Seidel iterations. Zero effect on normal mass ratios (<= 8:1).
 			float eff_inv_m1 = (mp1 != nullptr) ? (settings.mInvMassScale1 * mp1->GetInverseMassUnchecked()) : 0.0f;
 			float eff_inv_m2 = (mp2 != nullptr) ? (settings.mInvMassScale2 * mp2->GetInverseMassUnchecked()) : 0.0f;
-			if (dyn1_pair && dyn2_pair && eff_inv_m1 > 0.0f && eff_inv_m2 > 0.0f)
+			if ((g_playforge_approx_flags.load(std::memory_order_relaxed) & 1) != 0
+				&& dyn1_pair && dyn2_pair && eff_inv_m1 > 0.0f && eff_inv_m2 > 0.0f)
 			{
 				constexpr float cMaxMassRatio = 8.0f;
 				if (eff_inv_m1 > cMaxMassRatio * eff_inv_m2)
@@ -4256,9 +4270,10 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 		float delta_time = mUpdateContext->mStepDeltaTime;
 		Vec3 gravity = mUpdateContext->mPhysicsSystem->GetGravity();
 
-		// PlayForge v7-5/v7-13: Cap extreme dynamic-dynamic mass ratio (> 8:1) at all tickrates (30fps & 60fps)
+		// PlayForge v7-5/v7-13 (v7-34 MegaScale opt-in): Cap extreme dynamic-dynamic mass ratio (> 8:1)
 		if constexpr (Type1 == EMotionType::Dynamic && Type2 == EMotionType::Dynamic)
 		{
+			if ((g_playforge_approx_flags.load(std::memory_order_relaxed) & 1) != 0)
 			{
 				const float raw_im1 = settings.mInvMassScale1 * inBody1.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
 				const float raw_im2 = settings.mInvMassScale2 * inBody2.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
@@ -10597,9 +10612,9 @@ bool ContactConstraintManager::SolvePositionConstraints(const uint32 *inConstrai
 	const float pen_slop = mPhysicsSettings.mPenetrationSlop;
 	const float max_pen = mPhysicsSettings.mMaxPenetrationDistance;
 	const float baumgarte = mPhysicsSettings.mBaumgarte;
-	// PlayForge v7-5/v7-13: Pass negated baumgarte for Dynamic-vs-Static at all tickrates (30fps & 60fps)
-	// so shallow contacts keep exact stock baumgarte (0.2) while deep sink (separation < -0.04m) recovers at 0.55.
-	const float baumgarte_static = -baumgarte;
+	// PlayForge v7-5/v7-13 (v7-34 MegaScale opt-in): Pass negated baumgarte for Dynamic-vs-Static when approx bit 2 is enabled
+	// so shallow contacts keep stock baumgarte while deep sink (< -0.04m) recovers at 0.55; Standard profile uses exact user baumgarte.
+	const float baumgarte_static = ((g_playforge_approx_flags.load(std::memory_order_relaxed) & 4) != 0) ? -baumgarte : baumgarte;
 
 	// Packed path (when Stage 6E packed constraints during WarmStart)
 	if ((inConstraintIdxBegin[0] & cPackedConstraintFlag) != 0)

@@ -82,14 +82,15 @@ public:
 		const Vec3 e1 = v2 - v0;
 		const Vec3 tri_normal = mScaleSign2 * e0.Cross(e1);
 		const float n_len_sq = tri_normal.LengthSq();
-		if (n_len_sq < 1.0e-12f)
+		if (n_len_sq < 1.0e-20f)
 			return;
 
 		const float da = tri_normal.Dot(mSegA - v0);
 		const float db = tri_normal.Dot(mSegB - v0);
 
+		// PlayForge v7-34 (P0-2): Match stock CollideConvexVsTriangles COM backface test ((da + db) < 0)
 		const bool ignore_back = (mCollideShapeSettings.mBackFaceMode == EBackFaceMode::IgnoreBackFaces);
-		const bool back_facing = (da < 0.0f && db < 0.0f);
+		const bool back_facing = (da + db) < 0.0f;
 		if (ignore_back && back_facing)
 			return;
 
@@ -221,20 +222,25 @@ public:
 				if (-penetration_depth >= mCollector.GetEarlyOutFraction())
 					return;
 				point1 = deep_p + mRadius * penetration_axis;
-				point2 = deep_p - min_signed * n_unit;
+				const Vec3 proj2 = deep_p - min_signed * n_unit;
+				uint32 tmp_feat = 0;
+				point2 = proj2 + ClosestPoint::GetClosestPointOnTriangle(v0 - proj2, v1 - proj2, v2 - proj2, tmp_feat);
 			}
 			else
 			{
-				// Double-sided fallback: choose shallower exit normal
+				// PlayForge v7-34 (P0-2): Double-sided fallback pushes capsule out toward its bulk side
+				// (signed_d <= 0 means shallow tip crossed to -n_unit side while bulk is on +n_unit -> push +n_unit => penetration_axis = -n_unit)
 				const bool a_shallower = (abs_da <= abs_db);
 				const float signed_d = (a_shallower ? da : db) * inv_n_len;
 				const Vec3 p_ref = a_shallower ? mSegA : mSegB;
-				penetration_axis = (signed_d >= 0.0f) ? -n_unit : n_unit;
+				penetration_axis = (signed_d <= 0.0f) ? -n_unit : n_unit;
 				penetration_depth = mRadius + abs(signed_d);
 				if (-penetration_depth >= mCollector.GetEarlyOutFraction())
 					return;
 				point1 = p_ref + mRadius * penetration_axis;
-				point2 = p_ref - signed_d * n_unit;
+				const Vec3 proj2 = p_ref - signed_d * n_unit;
+				uint32 tmp_feat = 0;
+				point2 = proj2 + ClosestPoint::GetClosestPointOnTriangle(v0 - proj2, v1 - proj2, v2 - proj2, tmp_feat);
 			}
 			best_feature = 0b111u;
 		}
@@ -276,7 +282,7 @@ public:
 			{
 				const Vec3 pen_unit = penetration_axis * PlayForgeFastRsqrt(pen_len_sq);
 				const float axis_dot_n = mAxis.Dot(pen_unit);
-				if (axis_dot_n * axis_dot_n < 0.0225f * mAxisLenSq) // |cos(angle)| < 0.15 (~8.6 deg from parallel)
+				if (abs(axis_dot_n) < 0.02f) // Match stock CapsuleShape::GetSupportingFace cCapsuleProjectionSlop (0.02m)
 				{
 					result.mShape1Face.resize(2);
 					result.mShape1Face[0] = mTransform2 * (mSegA + mRadius * pen_unit);

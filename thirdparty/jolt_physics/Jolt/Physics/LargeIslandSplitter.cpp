@@ -16,6 +16,7 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <cstring>
+#include <thread>
 #if defined(_MSC_VER) && defined(_M_X64)
 #include <intrin.h>
 #endif
@@ -920,9 +921,12 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 
 	// Wait for Phase 1 completion (or exit immediately if Phase 4+ already reached)
 	uint phase = mCoopPhase.load(memory_order_acquire);
-	while (phase < 2u)
+	for (uint32 spin = 0; phase < 2u; ++spin)
 	{
-		PlayForgeCpuPause();
+		if (spin < 256u)
+			PlayForgeCpuPause();
+		else
+			std::this_thread::yield();
 		phase = mCoopPhase.load(memory_order_acquire);
 	}
 
@@ -952,9 +956,12 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 		}
 
 		phase = mCoopPhase.load(memory_order_acquire);
-		while (phase < 3u)
+		for (uint32 spin = 0; phase < 3u; ++spin)
 		{
-			PlayForgeCpuPause();
+			if (spin < 256u)
+				PlayForgeCpuPause();
+			else
+				std::this_thread::yield();
 			phase = mCoopPhase.load(memory_order_acquire);
 		}
 

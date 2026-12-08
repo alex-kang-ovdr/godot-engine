@@ -9,6 +9,7 @@
 #include <Jolt/Core/NonCopyable.h>
 #include <Jolt/Physics/Body/BodyManager.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhase.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 
 //#define JPH_DUMP_BROADPHASE_TREE
 
@@ -264,6 +265,11 @@ public:
 	inline bool					ShouldThrottleUpdate()
 	{
 		const uint32 dirty_cnt = mDirtyUpdateCount.exchange(0u, memory_order_relaxed);
+		if ((g_playforge_approx_flags.load(std::memory_order_relaxed) & 16) == 0)
+		{
+			mDirtyFramesSkipped = 0u;
+			return false;
+		}
 		const uint32 nb = mNumBodies.load(memory_order_relaxed);
 		if (nb >= 4096u && !mHasStructuralChange.load(memory_order_relaxed))
 		{

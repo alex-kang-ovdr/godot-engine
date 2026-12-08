@@ -290,6 +290,7 @@ struct CompoundShape::CollideCompoundVsShapeVisitor
 	JPH_INLINE			CollideCompoundVsShapeVisitor(const CompoundShape *inShape1, const Shape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, const ShapeFilter &inShapeFilter) :
 		mCollideShapeSettings(inCollideShapeSettings),
 		mCollector(ioCollector),
+		mOrigShape2(inShape2),
 		mShape2(inShape2),
 		mScale1(inScale1),
 		mScale2(inScale2),
@@ -333,13 +334,18 @@ struct CompoundShape::CollideCompoundVsShapeVisitor
 	/// Test the shape against a single subshape
 	JPH_INLINE void		VisitShape(const SubShape &inSubShape, uint32 inSubShapeIndex)
 	{
-		// Get world transform of 1
-		Mat44 transform1 = mTransform1 * inSubShape.GetLocalTransformNoScale(mScale1);
-
 		// Create ID for sub shape
 		SubShapeIDCreator shape1_sub_shape_id = mSubShapeIDCreator1.PushID(inSubShapeIndex, mSubShapeBits);
 
-		const Shape *s1 = inSubShape.mShape;
+		// PlayForge v7-34 (P0-5): Enforce ShapeFilter on original (un-stripped) subshapes BEFORE passthrough unwrap & Box fast-path
+		const Shape *orig_s1 = inSubShape.mShape;
+		if (!mShapeFilter.ShouldCollide(orig_s1, shape1_sub_shape_id.GetID(), mOrigShape2, mSubShapeIDCreator2.GetID()))
+			return;
+
+		// Get world transform of 1
+		Mat44 transform1 = mTransform1 * inSubShape.GetLocalTransformNoScale(mScale1);
+
+		const Shape *s1 = orig_s1;
 		if ((uint8_t)s1->GetSubType() == mPassthroughSub)
 			s1 = static_cast<const DecoratedShape *>(s1)->GetInnerShape();
 
@@ -351,6 +357,7 @@ struct CompoundShape::CollideCompoundVsShapeVisitor
 
 	const CollideShapeSettings &	mCollideShapeSettings;
 	CollideShapeCollector &			mCollector;
+	const Shape *					mOrigShape2;
 	const Shape *					mShape2;
 	Vec3							mScale1;
 	Vec3							mScale2;
@@ -370,6 +377,7 @@ struct CompoundShape::CollideShapeVsCompoundVisitor
 	JPH_INLINE			CollideShapeVsCompoundVisitor(const Shape *inShape1, const CompoundShape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, const ShapeFilter &inShapeFilter) :
 		mCollideShapeSettings(inCollideShapeSettings),
 		mCollector(ioCollector),
+		mOrigShape1(inShape1),
 		mShape1(inShape1),
 		mScale1(inScale1),
 		mScale2(inScale2),
@@ -416,10 +424,15 @@ struct CompoundShape::CollideShapeVsCompoundVisitor
 		// Create ID for sub shape
 		SubShapeIDCreator shape2_sub_shape_id = mSubShapeIDCreator2.PushID(inSubShapeIndex, mSubShapeBits);
 
+		// PlayForge v7-34 (P0-5): Enforce ShapeFilter on original (un-stripped) subshapes BEFORE passthrough unwrap & Box fast-path
+		const Shape *orig_s2 = inSubShape.mShape;
+		if (!mShapeFilter.ShouldCollide(mOrigShape1, mSubShapeIDCreator1.GetID(), orig_s2, shape2_sub_shape_id.GetID()))
+			return;
+
 		// Get world transform of 2
 		Mat44 transform2 = mTransform2 * inSubShape.GetLocalTransformNoScale(mScale2);
 
-		const Shape *s2 = inSubShape.mShape;
+		const Shape *s2 = orig_s2;
 		if ((uint8_t)s2->GetSubType() == mPassthroughSub)
 			s2 = static_cast<const DecoratedShape *>(s2)->GetInnerShape();
 
@@ -431,6 +444,7 @@ struct CompoundShape::CollideShapeVsCompoundVisitor
 
 	const CollideShapeSettings &	mCollideShapeSettings;
 	CollideShapeCollector &			mCollector;
+	const Shape *					mOrigShape1;
 	const Shape *					mShape1;
 	Vec3							mScale1;
 	Vec3							mScale2;

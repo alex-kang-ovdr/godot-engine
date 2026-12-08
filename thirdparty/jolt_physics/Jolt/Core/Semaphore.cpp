@@ -5,6 +5,7 @@
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Core/Semaphore.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 
 #ifdef JPH_PLATFORM_WINDOWS
 	JPH_SUPPRESS_WARNING_PUSH
@@ -39,25 +40,28 @@ namespace
 
 	static uint64 GetWindowsSemaphoreSpinTicks()
 	{
-		static const uint64 sSpinTicks = []() -> uint64 {
-			int spin_us = 50; // Default 50 us hybrid short-spin bridges intra-step Jolt barriers without Windows WaitForSingleObject scheduler stalls
+		static const uint64 sPerfFreq = []() -> uint64 {
+			LARGE_INTEGER freq;
+			return (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0) ? static_cast<uint64>(freq.QuadPart) : 0ULL;
+		}();
+		static const int sEnvSpinUs = []() -> int {
 			char buf[32] = {};
 			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_SPIN_US", buf, static_cast<DWORD>(sizeof(buf))) > 0)
 			{
-				spin_us = std::atoi(buf);
-				if (spin_us < 0)
-					spin_us = 0;
-				else if (spin_us > 2000)
-					spin_us = 2000;
+				int v = std::atoi(buf);
+				if (v < 0) v = 0;
+				else if (v > 2000) v = 2000;
+				return v;
 			}
-			if (spin_us == 0)
-				return 0;
-			LARGE_INTEGER freq;
-			if (!QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0)
-				return 0;
-			return (static_cast<uint64>(freq.QuadPart) * static_cast<uint64>(spin_us)) / 1000000ULL;
+			return -1;
 		}();
-		return sSpinTicks;
+		if (sPerfFreq == 0ULL)
+			return 0;
+		// PlayForge v7-34: Standard profile defaults to 0 us (power-friendly); MegaScale profile enables 50 us short-spin unless overridden by env.
+		const int spin_us = (sEnvSpinUs >= 0) ? sEnvSpinUs : (((g_playforge_approx_flags.load(std::memory_order_relaxed) & 32) != 0) ? 50 : 0);
+		if (spin_us == 0)
+			return 0;
+		return (sPerfFreq * static_cast<uint64>(spin_us)) / 1000000ULL;
 	}
 }
 #endif
@@ -74,25 +78,28 @@ namespace
 
 	static uint64 GetAndroidSemaphoreSpinTicks()
 	{
-		static const uint64 sSpinTicks = []() -> uint64 {
-			int spin_us = 80; // Default 80 us hybrid short-spin bridges consecutive intra-step Jolt barriers without kernel sleep / big.LITTLE migration
-			if (const char *env = std::getenv("PLAYFORGE_JOLT_SPIN_US"))
-			{
-				spin_us = std::atoi(env);
-				if (spin_us < 0)
-					spin_us = 0;
-				else if (spin_us > 2000)
-					spin_us = 2000;
-			}
-			if (spin_us == 0)
-				return 0;
+		static const uint64 sArmFreq = []() -> uint64 {
 			uint64 freq = 0;
 			__asm__ __volatile__("mrs %0, cntfrq_el0" : "=r"(freq));
-			if (freq == 0)
-				return 0;
-			return (freq * static_cast<uint64>(spin_us)) / 1000000ULL;
+			return freq;
 		}();
-		return sSpinTicks;
+		static const int sEnvSpinUs = []() -> int {
+			if (const char *env = std::getenv("PLAYFORGE_JOLT_SPIN_US"))
+			{
+				int v = std::atoi(env);
+				if (v < 0) v = 0;
+				else if (v > 2000) v = 2000;
+				return v;
+			}
+			return -1;
+		}();
+		if (sArmFreq == 0ULL)
+			return 0;
+		// PlayForge v7-34: Standard profile defaults to 0 us (battery/thermal-friendly); MegaScale profile enables 80 us short-spin unless overridden by env.
+		const int spin_us = (sEnvSpinUs >= 0) ? sEnvSpinUs : (((g_playforge_approx_flags.load(std::memory_order_relaxed) & 32) != 0) ? 80 : 0);
+		if (spin_us == 0)
+			return 0;
+		return (sArmFreq * static_cast<uint64>(spin_us)) / 1000000ULL;
 	}
 }
 #endif

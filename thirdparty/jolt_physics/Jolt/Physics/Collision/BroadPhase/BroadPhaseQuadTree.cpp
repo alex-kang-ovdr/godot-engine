@@ -689,10 +689,12 @@ bool BroadPhaseQuadTree::PrepareActiveSap(const BodyID *inActiveBodies, uint32 i
 		return false;
 	}
 
-	// PlayForge v7-30: O(1) cache hit when structure epoch, active count, group epoch & filter are unchanged (saves 0.31ms serial scan!)
+	// PlayForge v7-30 / v7-34 (P0-4): O(1) cache hit only when structure epoch, active-set epoch (sleep/wake), active count, group/motion epoch & filter are ALL unchanged
 	const uint64 cur_epoch = mStructureEpoch.load(memory_order_relaxed);
+	const uint64 cur_act_epoch = mBodyManager->GetActiveBodiesEpoch();
 	const uint32 cur_grp_epoch = Body::GetCollisionGroupEpoch();
 	if (cur_epoch == mCachedSapEpoch
+		&& cur_act_epoch == mCachedSapActiveEpoch
 		&& inNumActiveBodies == mCachedSapNumActive
 		&& cur_grp_epoch == mCachedSapGroupEpoch
 		&& &inObjectLayerPairFilter == mCachedSapFilter)
@@ -704,6 +706,7 @@ bool BroadPhaseQuadTree::PrepareActiveSap(const BodyID *inActiveBodies, uint32 i
 	mFastAllNoGroupFilter = false;
 	mFastAllSingleLayer = false;
 	mCachedSapEpoch = cur_epoch;
+	mCachedSapActiveEpoch = cur_act_epoch;
 	mCachedSapNumActive = inNumActiveBodies;
 	mCachedSapGroupEpoch = cur_grp_epoch;
 	mCachedSapFilter = &inObjectLayerPairFilter;

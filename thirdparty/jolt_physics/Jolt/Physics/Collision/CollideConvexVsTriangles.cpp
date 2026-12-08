@@ -146,9 +146,9 @@ CollideConvexVsTriangles::CollideConvexVsTriangles(const ConvexShape *inShape1, 
 	{
 		const BoxShape *box = static_cast<const BoxShape *>(inShape1);
 		const Vec3 abs_scale = inScale1.Abs();
-		const float min_scale = min(min(abs_scale.GetX(), abs_scale.GetY()), abs_scale.GetZ());
 		mBoxHalfExtentIncl = abs_scale * box->GetHalfExtent();
-		mBoxConvexRadius = min(min_scale * box->GetConvexRadius(), min(min(mBoxHalfExtentIncl.GetX(), mBoxHalfExtentIncl.GetY()), mBoxHalfExtentIncl.GetZ()));
+		// PlayForge v7-34: Match stock BoxShape::GetSupportFunction (ScaleHelpers::ScaleConvexRadius clamps to cDefaultConvexRadius)
+		mBoxConvexRadius = min(ScaleHelpers::ScaleConvexRadius(box->GetConvexRadius(), inScale1), min(min(mBoxHalfExtentIncl.GetX(), mBoxHalfExtentIncl.GetY()), mBoxHalfExtentIncl.GetZ()));
 		mBoxHalfExtent = mBoxHalfExtentIncl - Vec3::sReplicate(mBoxConvexRadius);
 		mDirectBox1 = true;
 	}

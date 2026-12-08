@@ -128,7 +128,7 @@ public:
 
 	/// Collision group and sub-group ID, determines which other objects it collides with
 	const CollisionGroup &	GetCollisionGroup() const										{ return mCollisionGroup; }
-	CollisionGroup &		GetCollisionGroup()												{ return mCollisionGroup; }
+	CollisionGroup &		GetCollisionGroup()												{ sCollisionGroupEpoch.fetch_add(1u, memory_order_relaxed); return mCollisionGroup; }
 	void					SetCollisionGroup(const CollisionGroup &inGroup)				{ mCollisionGroup = inGroup; sCollisionGroupEpoch.fetch_add(1u, memory_order_relaxed); }
 	static inline uint32	GetCollisionGroupEpoch()										{ return sCollisionGroupEpoch.load(memory_order_relaxed); }
 

@@ -3437,17 +3437,23 @@ int ConvexHullShape::sCollideConvexHullVsSphereDirect(const ConvexHullShape *inH
 	}
 
 	// Analytical hit shortcut 2: sphere center projects strictly onto flat interior of best_plane (outside rounded edge margin)
+	// PlayForge v7-34: Exact shrunk-hull halfspace test for all dihedral angles (including acute wedges):
+	// q = p_proj - cr_hull * n_best satisfies planes[i].SignedDistance(q) <= -cr_hull
+	// <=> planes[i].SignedDistance(p_proj) <= -cr_hull * (1 - n_i.Dot(n_best)).
 	{
 		const Vec3 n_best = planes[best_plane_idx].GetNormal();
 		const Vec3 p_proj = c_local - n_best * max_sd;
-		const float edge_tol = -cr_hull - 1.0e-5f;
 		bool inside_flat_face = true;
 		for (uint i = 0; i < num_planes; ++i)
 		{
-			if (i != best_plane_idx && planes[i].SignedDistance(p_proj) > edge_tol)
+			if (i != best_plane_idx)
 			{
-				inside_flat_face = false;
-				break;
+				const float edge_tol = -cr_hull * (1.0f - n_best.Dot(planes[i].GetNormal())) - 1.0e-5f;
+				if (planes[i].SignedDistance(p_proj) > edge_tol)
+				{
+					inside_flat_face = false;
+					break;
+				}
 			}
 		}
 		if (inside_flat_face)

@@ -3540,10 +3540,13 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 				mp->ClampAngularVelocity();
 			}
 
-			// Update rotation and position (PlayForge v7-30: zero-move pose-static fast path skips rotation/position/AABB/BroadPhase!)
+			// Update rotation and position (PlayForge v7-30; v7-34: 1e-6m/rad freeze gated by approx bit 3; Standard only skips exact 0)
 			const Vec3 w_dt = body.GetAngularVelocity() * delta_time;
 			const Vec3 delta_pos = body.GetLinearVelocity() * delta_time;
-			const bool is_pose_static = (delta_pos.LengthSq() <= 1.0e-12f) && (w_dt.LengthSq() <= 1.0e-12f);
+			const bool allow_micro_freeze = (g_playforge_approx_flags.load(std::memory_order_relaxed) & 8) != 0;
+			const bool is_pose_static = allow_micro_freeze
+				? ((delta_pos.LengthSq() <= 1.0e-12f) && (w_dt.LengthSq() <= 1.0e-12f))
+				: ((delta_pos == Vec3::sZero()) && (w_dt == Vec3::sZero()));
 
 			if (is_pose_static)
 			{
@@ -5183,9 +5186,11 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 			const bool skip_pure_contact_pos = use_stage10_baumgarte && !has_constraints;
 
 			// If this island is a large island, it will be picked up as a batch and we don't need to do anything here
+			// PlayForge v7-34 (P0-1): Must match LargeIslandSplitter::GetEffectiveSplitThreshold() (not hardcoded 128)
+			// so multi-island ragdoll/joint/mesh workloads (128..1535 items) are never silently skipped by both paths!
 			uint num_items = uint(constraints_end - constraints_begin) + uint(contacts_end - contacts_begin);
 			if (mPhysicsSettings.mUseLargeIslandSplitter
-				&& num_items >= LargeIslandSplitter::cLargeIslandTreshold
+				&& num_items >= mLargeIslandSplitter.GetEffectiveSplitThreshold()
 				&& !skip_pure_contact_pos)
 				continue;
 

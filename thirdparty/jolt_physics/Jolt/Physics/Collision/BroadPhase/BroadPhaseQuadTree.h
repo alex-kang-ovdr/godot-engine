@@ -117,6 +117,7 @@ private:
 	bool					mIncrementalMovingOnly = false;
 	atomic<uint64>			mStructureEpoch { 1 };
 	uint64					mCachedSapEpoch = 0;
+	uint64					mCachedSapActiveEpoch = 0;
 	uint32					mCachedSapNumActive = 0;
 	uint32					mCachedSapGroupEpoch = 0;
 	const ObjectLayerPairFilter *mCachedSapFilter = nullptr;

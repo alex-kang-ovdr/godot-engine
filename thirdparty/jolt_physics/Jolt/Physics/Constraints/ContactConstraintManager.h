@@ -1101,10 +1101,10 @@ private:
 	static constexpr uint32		cCompactIsoSlotMask = 0x3FFFFFFFu;
 	static constexpr uint32		cFullOverflowChunkShift = 12u;
 	static constexpr uint32		cFullOverflowChunkSize = 1u << cFullOverflowChunkShift; // 4096 slots (~3.9 MB)
-	static constexpr uint32		cMaxFullOverflowChunks = 64u;                           // up to 262,144 overflow slots
+	static constexpr uint32		cMaxFullOverflowChunks = 256u;                          // up to 1,048,576 overflow slots
 	static constexpr uint32		cInlineOverflowChunkShift = 12u;
 	static constexpr uint32		cInlineOverflowChunkSize = 1u << cInlineOverflowChunkShift; // 4096 slots (~0.81 MB)
-	static constexpr uint32		cMaxInlineOverflowChunks = 64u;                             // up to 262,144 overflow slots
+	static constexpr uint32		cMaxInlineOverflowChunks = 256u;                            // up to 1,048,576 overflow slots
 
 	CompactIsoContact *			mCompactIso = nullptr;
 	CompactIsoGeomPayload *		mInlineIsoGeoms = nullptr;

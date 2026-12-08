@@ -7,6 +7,7 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/Profiler.h>
 #include <Jolt/Core/FPException.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 
 #ifdef JPH_PLATFORM_WINDOWS
 	JPH_SUPPRESS_WARNING_PUSH
@@ -116,6 +117,17 @@ namespace
 		if (const char *no_aff = std::getenv("PLAYFORGE_JOLT_NO_AFFINITY"))
 			if (std::atoi(no_aff) != 0)
 				return false;
+
+		// PlayForge v7-34: Standard profile does not hard-pin the caller/main thread to Big cores (avoids starving render/audio threads).
+		// Opt-in via MegaScale profile (approx bit 6) or explicit PLAYFORGE_JOLT_BIG_AFFINITY=1.
+		bool allow_pin = (g_playforge_approx_flags.load(std::memory_order_relaxed) & 64) != 0;
+		if (!allow_pin)
+		{
+			if (const char *force_aff = std::getenv("PLAYFORGE_JOLT_BIG_AFFINITY"))
+				allow_pin = (std::atoi(force_aff) != 0);
+		}
+		if (!allow_pin)
+			return false;
 
 		const AndroidBigCoreTopology &topo = GetAndroidBigCoreTopology();
 		if (!topo.mHeterogeneous || inTotalThreads > topo.mBigCount)
