@@ -127,15 +127,25 @@ void Body::CalculateWorldSpaceBoundsInternal()
 				+ rot.GetAxisY().Abs() * he.Swizzle<SWIZZLE_Y, SWIZZLE_Y, SWIZZLE_Y>()
 				+ rot.GetAxisZ().Abs() * he.Swizzle<SWIZZLE_Z, SWIZZLE_Z, SWIZZLE_Z>();
 		}
+#ifdef JPH_DOUBLE_PRECISION
+		mBounds = AABox(-ext, ext);
+		mBounds.Translate(mPosition);
+#else
 		const Vec3 pos(mPosition);
 		mBounds = AABox(pos - ext, pos + ext);
+#endif
 		return;
 	}
 	if (st == EShapeSubType::Sphere)
 	{
 		const Vec3 r = Vec3::sReplicate(static_cast<const SphereShape *>(shape)->GetRadius());
+#ifdef JPH_DOUBLE_PRECISION
+		mBounds = AABox(-r, r);
+		mBounds.Translate(mPosition);
+#else
 		const Vec3 pos(mPosition);
 		mBounds = AABox(pos - r, pos + r);
+#endif
 		return;
 	}
 	if (st == EShapeSubType::ConvexHull)

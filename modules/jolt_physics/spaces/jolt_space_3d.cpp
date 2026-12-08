@@ -937,11 +937,21 @@ uint64_t JoltSpace3D::compute_settings_hash() const {
 	const int32_t s5 = JPH::g_playforge_stage5_flags.load(std::memory_order_relaxed);
 	const int32_t s6 = JPH::g_playforge_stage6_flags.load(std::memory_order_relaxed);
 	const int32_t s7 = JPH::g_playforge_stage7_flags.load(std::memory_order_relaxed);
+	const int32_t s8 = JPH::g_playforge_stage8_flags.load(std::memory_order_relaxed);
+	const int32_t s9 = JPH::g_playforge_stage9_flags.load(std::memory_order_relaxed);
+	const int32_t s10 = JPH::g_playforge_stage10_flags.load(std::memory_order_relaxed);
+	const int32_t s11 = JPH::g_playforge_stage11_flags.load(std::memory_order_relaxed);
+	const int32_t approx = JPH::g_playforge_approx_flags.load(std::memory_order_relaxed);
 	h = pf_fnv1a_pod(h, gsk_mode);
 	h = pf_fnv1a_pod(h, s4);
 	h = pf_fnv1a_pod(h, s5);
 	h = pf_fnv1a_pod(h, s6);
 	h = pf_fnv1a_pod(h, s7);
+	h = pf_fnv1a_pod(h, s8);
+	h = pf_fnv1a_pod(h, s9);
+	h = pf_fnv1a_pod(h, s10);
+	h = pf_fnv1a_pod(h, s11);
+	h = pf_fnv1a_pod(h, approx);
 	return h;
 }
 

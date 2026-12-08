@@ -1580,7 +1580,10 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 				bounds1.ExpandBy(expand);
 				if (bounds1.Overlaps(bounds2)
 					&& ((inIncrementalMovingOnly && !body2.IsStatic() && body2.IsPoseStaticStep() && !body2.IsSoftBody())
-						? body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup())
+						? ((body1.GetCollideKinematicVsNonDynamic() || body2.GetCollideKinematicVsNonDynamic()
+							|| body1.IsDynamic() || body2.IsDynamic()
+							|| (body1.IsKinematic() && body2.IsSensor()) || (body2.IsKinematic() && body1.IsSensor()))
+							&& body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup()))
 						: Body::sFindCollidingPairsCanCollide(body1, body2))
 					&& inObjectLayerPairFilter.ShouldCollide(body1.GetObjectLayer(), body2.GetObjectLayer()))
 					ioPairCollector.AddHit({ b1_id, b2_id });
@@ -1681,7 +1684,10 @@ void QuadTree::FindCollidingPairs(const BodyVector &inBodies, const BodyID *inAc
 					const Body &body2 = *bodies_ptr[b2_id.GetIndex()];
 					if (bounds1.Overlaps(body2.GetWorldSpaceBounds()) // Cheap inline AABB check before virtual ShouldCollide
 						&& ((inIncrementalMovingOnly && !body2.IsStatic() && body2.IsPoseStaticStep() && !body2.IsSoftBody())
-							? body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup())
+							? ((body1.GetCollideKinematicVsNonDynamic() || body2.GetCollideKinematicVsNonDynamic()
+								|| body1.IsDynamic() || body2.IsDynamic()
+								|| (body1.IsKinematic() && body2.IsSensor()) || (body2.IsKinematic() && body1.IsSensor()))
+								&& body1.GetCollisionGroup().CanCollide(body2.GetCollisionGroup()))
 							: Body::sFindCollidingPairsCanCollide(body1, body2))
 						&& inObjectLayerPairFilter.ShouldCollide(body1.GetObjectLayer(), body2.GetObjectLayer()))
 					{

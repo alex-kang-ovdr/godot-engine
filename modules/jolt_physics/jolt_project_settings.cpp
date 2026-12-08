@@ -34,9 +34,12 @@
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
 
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
+
 void JoltProjectSettings::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "physics/jolt_physics_3d/simulation/velocity_steps", PROPERTY_HINT_RANGE, U"2,16,or_greater"), 10);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "physics/jolt_physics_3d/simulation/position_steps", PROPERTY_HINT_RANGE, U"1,16,or_greater"), 2);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "physics/jolt_physics_3d/simulation/performance_profile", PROPERTY_HINT_ENUM, U"Standard,MegaScale"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "physics/jolt_physics_3d/simulation/use_enhanced_internal_edge_removal"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "physics/jolt_physics_3d/simulation/generate_all_kinematic_contacts"), false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "physics/jolt_physics_3d/simulation/penetration_slop", PROPERTY_HINT_RANGE, U"0,1,0.00001,or_greater,suffix:m"), 0.02f);
@@ -85,6 +88,15 @@ void JoltProjectSettings::register_settings() {
 void JoltProjectSettings::read_settings() {
 	simulation_velocity_steps = GLOBAL_GET("physics/jolt_physics_3d/simulation/velocity_steps");
 	simulation_position_steps = GLOBAL_GET("physics/jolt_physics_3d/simulation/position_steps");
+	performance_profile = GLOBAL_GET("physics/jolt_physics_3d/simulation/performance_profile");
+	if (OS::get_singleton() != nullptr && OS::get_singleton()->has_environment("PLAYFORGE_JOLT_PERF_PROFILE")) {
+		const String env_prof = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_PERF_PROFILE").strip_edges();
+		const int parsed = JPH::PlayForgeParsePhysicsProfileEnv(env_prof.utf8().get_data());
+		if (parsed >= 0) {
+			performance_profile = parsed;
+		}
+	}
+	JPH::PlayForgeApplyPhysicsProfile(performance_profile);
 	use_enhanced_internal_edge_removal_for_bodies = GLOBAL_GET("physics/jolt_physics_3d/simulation/use_enhanced_internal_edge_removal");
 	generate_all_kinematic_contacts = GLOBAL_GET("physics/jolt_physics_3d/simulation/generate_all_kinematic_contacts");
 	penetration_slop = GLOBAL_GET("physics/jolt_physics_3d/simulation/penetration_slop");

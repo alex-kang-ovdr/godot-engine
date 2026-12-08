@@ -227,41 +227,86 @@ inline std::atomic<bool> g_playforge_narrow_stats_enabled { false };
 inline PlayForgeGskStats g_playforge_gsk_stats;
 inline thread_local PlayForgeGskThreadCtx g_playforge_gsk_tls;
 
-// PlayForge Stage 4/4B mega-explosion optimization bitmask (default 31 = all ON; env PLAYFORGE_JOLT_STAGE4):
+// PlayForge v7-34: Production vs MegaScale physics performance profile.
+// - Standard (0, default): 100% Jolt physics contract & accuracy compliant, low-power/mobile-friendly.
+//   Keeps all contract-preserving SIMD/cache/algebraic Clean Wins ON; disables demo-specific approximations.
+// - MegaScale (1, opt-in): enables aggressive benchmark/arcade approximations (8:1 mass clamp, velocity Baumgarte + zero-NGS,
+//   12k solver step drop, quiet-boundary partial sleep, 31-frame QuadTree throttle, 1e-5 impulse early-out, FP16 SIMD batching,
+//   sharp Box-Box SAT, 30Hz cache relaxation, 0.55 deep-sink Baumgarte, 1e-6 integration freeze, semaphore busy-spin, Android Big-core pin).
+enum class EPlayForgePhysicsProfile : int
+{
+	Standard = 0,
+	MegaScale = 1,
+};
+
+// Standard (Production default) stage bitmasks: Clean Wins ON, contract-altering approximations OFF
+inline constexpr int cPlayForgeStandardStage4 = 19;    // bits 0,1,4 (OFF: bit 2=12k step drop, bit 3=sharp Box-Box SAT)
+inline constexpr int cPlayForgeStandardStage5 = 31;    // bits 0..4 (OFF: bit 5=5B-2 static-conversion partial sleep)
+inline constexpr int cPlayForgeStandardStage6 = 63;    // bits 0..5 (all Clean Wins; Box-Box direct gated by stage4 & 8)
+inline constexpr int cPlayForgeStandardStage7 = 23;    // bits 0,1,2,4 (OFF: bit 3=Box-Box direct cached axis)
+inline constexpr int cPlayForgeStandardStage8 = 1011;  // bits 0,1,4..9 (OFF: bit 2=1e-5 early-out/fast rsqrt, bit 3=FP16 SIMD batch solver)
+inline constexpr int cPlayForgeStandardStage9 = 495;   // bits 0..3,5..8 (OFF: bit 4=Box-Box velocity-gated bypass)
+inline constexpr int cPlayForgeStandardStage10 = 26;   // bits 1,3,4 (OFF: bit 0=10A-1 in-place tombstones, bit 2=10B zero-NGS, bit 5=10E lazy refit)
+inline constexpr int cPlayForgeStandardStage11 = 7;    // bits 0,1,2 (OFF: bit 3=11D FP16 CompactIso/pose-static replay)
+inline constexpr int cPlayForgeStandardApprox = 0;     // all un-gated approximations OFF
+
+// MegaScale (Opt-in benchmark/arcade) stage bitmasks: full aggressive suite ON
+inline constexpr int cPlayForgeMegaScaleStage4 = 31;
+inline constexpr int cPlayForgeMegaScaleStage5 = 63;
+inline constexpr int cPlayForgeMegaScaleStage6 = 63;
+inline constexpr int cPlayForgeMegaScaleStage7 = 31;
+inline constexpr int cPlayForgeMegaScaleStage8 = 1023;
+inline constexpr int cPlayForgeMegaScaleStage9 = 511;
+inline constexpr int cPlayForgeMegaScaleStage10 = 63;
+inline constexpr int cPlayForgeMegaScaleStage11 = 15;
+inline constexpr int cPlayForgeMegaScaleApprox = 127;  // bits 0..6 ON
+
+// Active profile & fine-grained approximation bitmask (default 0 = Standard / all approximations OFF):
+// bit 0 (1):  8:1 dynamic-dynamic mass ratio clamp
+// bit 1 (2):  Low-tickrate (<50Hz) 2-4x body-pair cache tolerance relaxation
+// bit 2 (4):  Deep-sink (< -4cm) 0.55 Baumgarte override
+// bit 3 (8):  Sub-micrometer (1e-6 m/rad) velocity integration freeze
+// bit 4 (16): QuadTree 7/31-frame BVH rebuild throttle
+// bit 5 (32): Semaphore user-space busy-spin (Windows 50us / Android 80us)
+// bit 6 (64): Android Big-core main-thread sched_setaffinity pinning
+inline std::atomic<int> g_playforge_physics_profile { 0 };
+inline std::atomic<int> g_playforge_approx_flags { cPlayForgeStandardApprox };
+
+// PlayForge Stage 4/4B mega-explosion optimization bitmask (default Standard=19; MegaScale=31; env PLAYFORGE_JOLT_STAGE4):
 // bit 0 (1):  JoltTempAllocator auto-grow (32 MiB -> up to 128 MiB between steps)
 // bit 1 (2):  LargeIslandSplitter 64-bit SplitMask (63 parallel colors vs stock 31)
 // bit 2 (4):  Adaptive velocity solver steps for mega-scale spikes (>= 12k active rigid bodies: 6 vel / stock 2 pos)
 // bit 3 (8):  Analytical 15-axis SAT BoxShape vs BoxShape narrowphase collider (zero GJK/EPA)
 // bit 4 (16): L2-cache Schwartzian ContactConstraintManager::SortContacts (100% bit-exact)
-inline std::atomic<int> g_playforge_stage4_flags { 31 };
+inline std::atomic<int> g_playforge_stage4_flags { cPlayForgeStandardStage4 };
 
-// PlayForge Stage 5 optimization bitmask (default 63 = all ON; env PLAYFORGE_JOLT_STAGE5):
+// PlayForge Stage 5 optimization bitmask (default Standard=31; MegaScale=63; env PLAYFORGE_JOLT_STAGE5):
 // bit 0 (1):  5A-1 Hybrid spin-backoff in LargeIslandSplitter wait loops (avoids OS SwitchToThread penalty)
 // bit 1 (2):  5A-2 L2/L3 software prefetch in ContactConstraintManager solver loops
 // bit 2 (4):  5A-3 Batched NotifyBodiesAABBChanged for small islands in JobSolvePositionConstraints
 // bit 3 (8):  5A-4 256-bucket MSD Radix + L1 QuickSort in ContactConstraintManager::SortContacts (count >= 512)
 // bit 4 (16): 5C-1 Direct Box-vs-Box fast-path in ProcessBodyPair + out-of-line ProcessBodyPairGeneric (eliminates 67KB stack)
 // bit 5 (32): 5B   2-Hop Quiet-Core Partial Island Deactivation (deactivates settled core >= 2 hops from awake bodies in mega-islands)
-inline std::atomic<int> g_playforge_stage5_flags { 63 };
+inline std::atomic<int> g_playforge_stage5_flags { cPlayForgeStandardStage5 };
 
-// PlayForge Stage 6 optimization bitmask (default 63 = all ON; env PLAYFORGE_JOLT_STAGE6):
+// PlayForge Stage 6 optimization bitmask (default Standard=63; MegaScale=63; env PLAYFORGE_JOLT_STAGE6):
 // bit 0 (1):  6A   thread_local ReductionCollideShapeCollector (zero 67KB __chkstk) + batched BodyPairQueue claim
 // bit 1 (2):  6B   Precomputed shrunk vertices + 8-wide AVX2 / 4-wide SIMD SoA GetSupport in ConvexHullShape
 // bit 2 (4):  6C   Direct analytical Sphere/Capsule/Box narrowphase colliders in ProcessBodyPair
 // bit 3 (8):  6D   Lazy CollideConvexVsTriangles (zero 8.3KB __chkstk on miss) + unscaled Mesh BVH traversal
 // bit 4 (16): 6E   Compact sequential register-cached velocity solver (precomputed tangents, direct MotionProperties*, zero softness)
 // bit 5 (32): 6F   Sequential hoisted-invI position solver (inline local contact positions, zero ManifoldCache chase)
-inline std::atomic<int> g_playforge_stage6_flags { 63 };
+inline std::atomic<int> g_playforge_stage6_flags { cPlayForgeStandardStage6 };
 
-// PlayForge Stage 7 optimization bitmask (default 31 = all ON; env PLAYFORGE_JOLT_STAGE7):
+// PlayForge Stage 7 optimization bitmask (default Standard=23; MegaScale=31; env PLAYFORGE_JOLT_STAGE7):
 // bit 0 (1):  7D-1 Out-of-line partial-sleep TLS (zero TLS guard on small/joint islands) + !mAllowSleeping fast-path
 // bit 1 (2):  7D-2 PointConstraintPart skew-symmetric cross-product identity + HingeConstraint shared-rotation position solver
 // bit 2 (4):  7B-1 O(1) 1-axis separating axis early-out (mGskOct / COM axis) for ConvexHull vs ConvexHull & ConvexHull vs Box
 // bit 3 (8):  7B-2 BoxShape::sCollideBoxVsBoxDirect cached separating axis early-out + save separating axis to mGskOct
 // bit 4 (16): 7B-3 Direct stackless ConvexHull vs ConvexHull collider (AVX2 face-normal SAT rejection + zero-SupportBuffer GJK/EPA)
-inline std::atomic<int> g_playforge_stage7_flags { 31 };
+inline std::atomic<int> g_playforge_stage7_flags { cPlayForgeStandardStage7 };
 
-// PlayForge Stage 8 optimization bitmask (default 1023 = P0-A + P0-B + P1 + P2 ON; env PLAYFORGE_JOLT_STAGE8):
+// PlayForge Stage 8 optimization bitmask (default Standard=1011; MegaScale=1023; env PLAYFORGE_JOLT_STAGE8):
 // bit 0 (1):   8A-1 Cache-line isolated 64B SolverBodyVel + 64B Split SolverVelHeader/SolverPosHeader + parallel JobIntegrateVelocity writeback
 // bit 1 (2):   8A-2 Fused-FMA PlayForgeFusedDot (replaces _mm_dp_ps) + 100B Isotropic SolverVelPointIso (-44% vel bandwidth)
 // bit 2 (4):   8A-3 Fast rsqrt friction cone clamping + epsilon convergence early-out (1e-5) + LargeIslandSplitter early-out
@@ -272,9 +317,9 @@ inline std::atomic<int> g_playforge_stage7_flags { 31 };
 // bit 7 (128): 8D-1 Thread-local 32-slot chunked mNumConstraints allocation + sentinel-skip in IslandBuilder (eliminates atomic & false sharing)
 // bit 8 (256): 8D-2 Larger JobFindCollisions claim batches (64 active bodies / 32 body pairs) for 4T+ narrowphase scaling
 // bit 9 (512): 8D-3 Thread-sticky preferred_split_island affinity in LargeIslandSplitter (zero cross-core cache thrashing + tail load-balancing)
-inline std::atomic<int> g_playforge_stage8_flags { 1023 };
+inline std::atomic<int> g_playforge_stage8_flags { cPlayForgeStandardStage8 };
 
-// PlayForge Stage 9 1T/4T gap-closing optimization bitmask (env PLAYFORGE_JOLT_STAGE9):
+// PlayForge Stage 9 1T/4T gap-closing optimization bitmask (default Standard=495; MegaScale=511; env PLAYFORGE_JOLT_STAGE9):
 // bit 0 (1):   9A-1 Small-island (count 1..3) direct inline SolverBodyVel velocity solver (zero MotionProperties copy, FMA, register loop)
 // bit 1 (2):   9A-2 LargeIslandSplitter cache-line isolated atomics + lower cSplitCombineTreshold(16) + adaptive per-split batch_idx sizing
 // bit 2 (4):   9A-3 Batch small-island claiming (16 islands per atomic) in JobSolveVelocityConstraints & JobSolvePositionConstraints
@@ -284,24 +329,51 @@ inline std::atomic<int> g_playforge_stage8_flags { 1023 };
 // bit 6 (64):  9C-1 1-ULP exact zero-sin/cos small-angle rotation step in position solver + large-island 2nd NGS pass early-out
 // bit 7 (128): 9C-2 Next-batch SolverBodyVel L1 prefetch + dynMask==0 skip in 8-Wide AVX2 contact batch velocity solver
 // bit 8 (256): 9C-3 JobFindCCDContacts 8-body batch atomic claim + layer-filter hoisting + Body* prefetch
-inline std::atomic<int> g_playforge_stage9_flags { 511 };
+inline std::atomic<int> g_playforge_stage9_flags { cPlayForgeStandardStage9 };
 
-// PlayForge Stage 10 Havok-gap-closing optimization bitmask (env PLAYFORGE_JOLT_STAGE10):
+// PlayForge Stage 10 Havok-gap-closing optimization bitmask (default Standard=26; MegaScale=63; env PLAYFORGE_JOLT_STAGE10):
 // bit 0 (1):  10A-1 Zero-copy in-place persistent ManifoldCache (eliminates double-buffered hash copy on cache hits & steady-state contacts)
 // bit 1 (2):  10A-2 Exact conservative separating-distance margin (mSepMargin) + SIMD 9-edge Box-Box SAT + persistent 3-4pt manifold tracking
-// bit 2 (4):  10B   Velocity-level Baumgarte penetration stabilization + pure-contact zero-NGS-position pass (auto-exempts thin MeshShape contacts so dynamic mesh landings #48-#50 keep Split-Impulse NGS & high BodyPairContactCache hit rates while solid stacks #34/#41 keep Baumgarte + Stage 11C)
+// bit 2 (4):  10B   Velocity-level Baumgarte penetration stabilization + pure-contact zero-NGS-position pass
 // bit 3 (8):  10C   ConvexHull precomputed bounding radius + zero-sMaxDotSoA self-plane SAT + miss margin export
 // bit 4 (16): 10D   CastConvexVsTriangles swept-AABB / triangle-plane early-out + lazy SupportBuffer
 // bit 5 (32): 10E   Lazy QuadTree AABB refit skip
 // bit 6 (64): 10B-exp Opt-in 4-iter pure-contact cap (default OFF)
-inline std::atomic<int> g_playforge_stage10_flags { 63 };
+inline std::atomic<int> g_playforge_stage10_flags { cPlayForgeStandardStage10 };
 
-// PlayForge Stage 11 targeted bottleneck optimization bitmask (env PLAYFORGE_JOLT_STAGE11):
+// PlayForge Stage 11 targeted bottleneck optimization bitmask (default Standard=7; MegaScale=15; env PLAYFORGE_JOLT_STAGE11):
 // bit 0 (1):  11A  Direct stackless ConvexHull-vs-Sphere & ConvexHull-vs-Capsule colliders + raised Step 3 face-SAT cap (#44)
 // bit 1 (2):  11B  ConvexHull precomputed bounding-capsule O(1) reject + rotating high-aspect cache-probe/write skip (#42)
 // bit 2 (4):  11C  Parallel mega-island CheckSleepAndUpdateBounds + fast Box-Box face-face clip (#41)
 // bit 3 (8):  11D  Fast rotation-only contact setup + PlayForgeFastRcp4 + zero-memset SIMD iso batch packing (#34, #41)
-inline std::atomic<int> g_playforge_stage11_flags { 15 };
+inline std::atomic<int> g_playforge_stage11_flags { cPlayForgeStandardStage11 };
+
+inline void PlayForgeApplyPhysicsProfile(int inProfile)
+{
+	const bool mega = (inProfile == int(EPlayForgePhysicsProfile::MegaScale));
+	g_playforge_physics_profile.store(mega ? int(EPlayForgePhysicsProfile::MegaScale) : int(EPlayForgePhysicsProfile::Standard), std::memory_order_relaxed);
+	g_playforge_stage4_flags.store(mega ? cPlayForgeMegaScaleStage4 : cPlayForgeStandardStage4, std::memory_order_relaxed);
+	g_playforge_stage5_flags.store(mega ? cPlayForgeMegaScaleStage5 : cPlayForgeStandardStage5, std::memory_order_relaxed);
+	g_playforge_stage6_flags.store(mega ? cPlayForgeMegaScaleStage6 : cPlayForgeStandardStage6, std::memory_order_relaxed);
+	g_playforge_stage7_flags.store(mega ? cPlayForgeMegaScaleStage7 : cPlayForgeStandardStage7, std::memory_order_relaxed);
+	g_playforge_stage8_flags.store(mega ? cPlayForgeMegaScaleStage8 : cPlayForgeStandardStage8, std::memory_order_relaxed);
+	g_playforge_stage9_flags.store(mega ? cPlayForgeMegaScaleStage9 : cPlayForgeStandardStage9, std::memory_order_relaxed);
+	g_playforge_stage10_flags.store(mega ? cPlayForgeMegaScaleStage10 : cPlayForgeStandardStage10, std::memory_order_relaxed);
+	g_playforge_stage11_flags.store(mega ? cPlayForgeMegaScaleStage11 : cPlayForgeStandardStage11, std::memory_order_relaxed);
+	g_playforge_approx_flags.store(mega ? cPlayForgeMegaScaleApprox : cPlayForgeStandardApprox, std::memory_order_relaxed);
+}
+
+inline int PlayForgeParsePhysicsProfileEnv(const char *inStr)
+{
+	if (inStr == nullptr || inStr[0] == '\0')
+		return -1;
+	const char c0 = inStr[0];
+	if (c0 == '1' || c0 == 'm' || c0 == 'M' || c0 == 'b' || c0 == 'B')
+		return int(EPlayForgePhysicsProfile::MegaScale);
+	if (c0 == '0' || c0 == 's' || c0 == 'S' || c0 == 'p' || c0 == 'P')
+		return int(EPlayForgePhysicsProfile::Standard);
+	return -1;
+}
 
 // Engine-registered fast-path hints (decoupled from Godot headers; set by JoltSpace3D)
 inline std::atomic<uint8_t> g_playforge_passthrough_decorated_subtype { 0xFFu };

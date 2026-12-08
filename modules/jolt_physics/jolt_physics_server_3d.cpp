@@ -1859,6 +1859,14 @@ void JoltPhysicsServer3D::set_active(bool p_active) {
 }
 
 void JoltPhysicsServer3D::init() {
+	JPH::PlayForgeApplyPhysicsProfile(JoltProjectSettings::performance_profile);
+	const String env_perf_prof = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_PERF_PROFILE").strip_edges();
+	if (!env_perf_prof.is_empty()) {
+		const int parsed = JPH::PlayForgeParsePhysicsProfileEnv(env_perf_prof.utf8().get_data());
+		if (parsed >= 0) {
+			JPH::PlayForgeApplyPhysicsProfile(parsed);
+		}
+	}
 	const String env_stage4 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE4");
 	if (!env_stage4.is_empty() && env_stage4.is_valid_int()) {
 		JPH::g_playforge_stage4_flags.store(env_stage4.to_int(), std::memory_order_relaxed);
@@ -1874,6 +1882,26 @@ void JoltPhysicsServer3D::init() {
 	const String env_stage7 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE7");
 	if (!env_stage7.is_empty() && env_stage7.is_valid_int()) {
 		JPH::g_playforge_stage7_flags.store(env_stage7.to_int(), std::memory_order_relaxed);
+	}
+	const String env_stage8 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE8");
+	if (!env_stage8.is_empty() && env_stage8.is_valid_int()) {
+		JPH::g_playforge_stage8_flags.store(env_stage8.to_int(), std::memory_order_relaxed);
+	}
+	const String env_stage9 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE9");
+	if (!env_stage9.is_empty() && env_stage9.is_valid_int()) {
+		JPH::g_playforge_stage9_flags.store(env_stage9.to_int(), std::memory_order_relaxed);
+	}
+	const String env_stage10 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE10");
+	if (!env_stage10.is_empty() && env_stage10.is_valid_int()) {
+		JPH::g_playforge_stage10_flags.store(env_stage10.to_int(), std::memory_order_relaxed);
+	}
+	const String env_stage11 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE11");
+	if (!env_stage11.is_empty() && env_stage11.is_valid_int()) {
+		JPH::g_playforge_stage11_flags.store(env_stage11.to_int(), std::memory_order_relaxed);
+	}
+	const String env_approx = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_APPROX");
+	if (!env_approx.is_empty() && env_approx.is_valid_int()) {
+		JPH::g_playforge_approx_flags.store(env_approx.to_int(), std::memory_order_relaxed);
 	}
 	const String env_prof = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_PROFILE");
 	if (env_prof == "1" || env_prof == "true") {
