@@ -50,6 +50,7 @@ void Body::SetMotionType(EMotionType inMotionType)
 
 	// Store new motion type
 	mMotionType = inMotionType;
+	sCollisionGroupEpoch.fetch_add(1u, memory_order_relaxed);
 	mPoseStaticStep = 0;
 	++mPoseVersion;
 	++mRotVersion;

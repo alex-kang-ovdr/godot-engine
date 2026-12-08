@@ -359,6 +359,12 @@ private:
 	uint32							mDestroyedBodiesSinceSync = 0;
 	bool							mReachedEmptySinceSync = false;
 	bool							mAscendingSinceEmpty = true;
+	atomic<uint64>					mActiveBodiesEpoch { 1 };
+
+public:
+	inline uint64					GetActiveBodiesEpoch() const								{ return mActiveBodiesEpoch.load(memory_order_relaxed); }
+
+private:
 
 	/// Indicates that there are no more freed body IDs
 	static constexpr uintptr_t		cBodyIDFreeListEnd = ~uintptr_t(0);
