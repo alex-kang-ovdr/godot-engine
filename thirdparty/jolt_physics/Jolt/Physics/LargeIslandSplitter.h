@@ -188,6 +188,7 @@ public:
 	/// PlayForge v7-19: Cooperative multi-threaded fused SortContacts + L2-hot SplitIsland for mega-island 0 (100% bit-exact deterministic)
 	bool					ArmCoopPrep(uint32 inIslandIndex, const IslandBuilder &inIslandBuilder, const PhysicsSettings &inSettings, bool inHasMeshContact);
 	inline bool				IsIsland0CoopPrepped() const { return mCoopPrepArmed; }
+	inline uint				GetEffectiveSplitThreshold() const { return mEffectiveSplitThreshold; }
 	void					RunCoopPrep(const IslandBuilder &inIslandBuilder, const BodyManager &inBodyManager, const ContactConstraintManager &inContactManager, Constraint **inActiveConstraints, const PhysicsSettings &inSettings);
 
 private:

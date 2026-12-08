@@ -5183,9 +5183,11 @@ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext,
 			const bool skip_pure_contact_pos = use_stage10_baumgarte && !has_constraints;
 
 			// If this island is a large island, it will be picked up as a batch and we don't need to do anything here
+			// PlayForge v7-34 (P0-1): Must match LargeIslandSplitter::GetEffectiveSplitThreshold() (not hardcoded 128)
+			// so multi-island ragdoll/joint/mesh workloads (128..1535 items) are never silently skipped by both paths!
 			uint num_items = uint(constraints_end - constraints_begin) + uint(contacts_end - contacts_begin);
 			if (mPhysicsSettings.mUseLargeIslandSplitter
-				&& num_items >= LargeIslandSplitter::cLargeIslandTreshold
+				&& num_items >= mLargeIslandSplitter.GetEffectiveSplitThreshold()
 				&& !skip_pure_contact_pos)
 				continue;
 
