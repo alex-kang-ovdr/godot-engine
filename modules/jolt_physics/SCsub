@@ -7,21 +7,26 @@ Import("env_modules")
 env_jolt = env_modules.Clone()
 
 # Platform specific flags.
+use_runtime_avx2_dispatch = False
 if env["platform"] == "web" and env["wasm_simd"]:
     # Enable SSE 4.2 so that WebAssembly SIMD can benefit from it.
     # SSE 4.2 is the highest version supported by WebAssembly SIMD.
     env_jolt.Append(CCFLAGS=["-msse4.2"])
 elif env["arch"] == "x86_64" and env["platform"] in ("windows", "linuxbsd", "macos"):
-    # PlayForge v7-34 (P0-3): Keep x86_64 portable (no unconditional AVX2 -> prevents SIGILL on low-end CPUs & macOS Rosetta 2).
-    # Pass jolt_avx2=yes to SCons for dedicated AVX2/FMA desktop builds.
+    # PlayForge v7-35: Default x86_64 build is 100% portable (zero AVX2 outside PlayForgeAvx2Kernels.cpp, preventing
+    # SIGILL on older/low-end CPUs & Rosetta 2) while automatically dispatching to 8-wide AVX2+FMA at runtime via CPUID.
+    # Pass jolt_avx2=yes to SCons for dedicated whole-TU AVX2/FMA builds.
     jolt_avx2 = ARGUMENTS.get("jolt_avx2", "no").lower() in ("1", "true", "yes")
     if jolt_avx2:
         if env.msvc:
             env_jolt.Append(CCFLAGS=["/arch:AVX2"])
         else:
             env_jolt.Append(CCFLAGS=["-mavx2", "-mfma", "-msse4.2", "-mlzcnt", "-mbmi"])
-    elif not env.msvc:
-        env_jolt.Append(CCFLAGS=["-msse4.2"])
+    else:
+        use_runtime_avx2_dispatch = True
+        env_jolt.Append(CPPDEFINES=["PLAYFORGE_RUNTIME_AVX2_DISPATCH"])
+        if not env.msvc:
+            env_jolt.Append(CCFLAGS=["-msse4.2"])
 elif env["platform"] == "android" and env["arch"] == "arm64":
     # PlayForge: Selective ThinLTO + -O3 + FMA contraction strictly inside Jolt Physics (avoids engine-wide +9.3MB bloat).
     if env["target"] == "template_release":
@@ -197,6 +202,15 @@ if env["platform"] in ("android", "ios", "web") and not env.msvc:
     env_thirdparty.add_source_files(thirdparty_obj, cold_sources)
 else:
     env_thirdparty.add_source_files(thirdparty_obj, thirdparty_sources)
+    if use_runtime_avx2_dispatch:
+        env_thirdparty_avx2 = env_thirdparty.Clone()
+        if env.msvc:
+            env_thirdparty_avx2.Append(CCFLAGS=["/arch:AVX2"])
+        else:
+            env_thirdparty_avx2.Append(CCFLAGS=["-mavx2", "-mfma"])
+        env_thirdparty_avx2.add_source_files(
+            thirdparty_obj, [thirdparty_dir + "Jolt/Physics/Constraints/PlayForgeAvx2Kernels.cpp"]
+        )
 env.modules_sources += thirdparty_obj
 
 # Godot source files

@@ -252,7 +252,11 @@ inline constexpr int cPlayForgeStandardStage4 = 19;    // bits 0,1,4 (OFF: bit 2
 inline constexpr int cPlayForgeStandardStage5 = 31;    // bits 0..4 (OFF: bit 5=5B-2 static-conversion partial sleep)
 inline constexpr int cPlayForgeStandardStage6 = 63;    // bits 0..5 (all Clean Wins; Box-Box direct gated by stage4 & 8)
 inline constexpr int cPlayForgeStandardStage7 = 23;    // bits 0,1,2,4 (OFF: bit 3=Box-Box direct cached axis)
+#if !defined(__AVX2__) && !defined(__aarch64__) && defined(JPH_USE_SSE)
+inline constexpr int cPlayForgeStandardStage8 = 1019;  // bits 0,1,3,4..9 (bit 3=100% FP32-exact 4-wide SSE2/SSE4.2 SIMD solver; OFF: bit 2=1e-5 early-out)
+#else
 inline constexpr int cPlayForgeStandardStage8 = 1011;  // bits 0,1,4..9 (OFF: bit 2=1e-5 early-out/fast rsqrt, bit 3=FP16 SIMD batch solver)
+#endif
 inline constexpr int cPlayForgeStandardStage9 = 495;   // bits 0..3,5..8 (OFF: bit 4=Box-Box velocity-gated bypass)
 inline constexpr int cPlayForgeStandardStage10 = 26;   // bits 1,3,4 (OFF: bit 0=10A-1 in-place tombstones, bit 2=10B zero-NGS, bit 5=10E lazy refit)
 inline constexpr int cPlayForgeStandardStage11 = 7;    // bits 0,1,2 (OFF: bit 3=11D FP16 CompactIso/pose-static replay)

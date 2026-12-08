@@ -81,4 +81,5 @@ public:
 
 	static void register_settings();
 	static void read_settings();
+	static void apply_playforge_env_overrides();
 };

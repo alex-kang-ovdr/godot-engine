@@ -97,6 +97,7 @@ void JoltProjectSettings::read_settings() {
 		}
 	}
 	JPH::PlayForgeApplyPhysicsProfile(performance_profile);
+	apply_playforge_env_overrides();
 	use_enhanced_internal_edge_removal_for_bodies = GLOBAL_GET("physics/jolt_physics_3d/simulation/use_enhanced_internal_edge_removal");
 	generate_all_kinematic_contacts = GLOBAL_GET("physics/jolt_physics_3d/simulation/generate_all_kinematic_contacts");
 	penetration_slop = GLOBAL_GET("physics/jolt_physics_3d/simulation/penetration_slop");
@@ -144,4 +145,29 @@ void JoltProjectSettings::read_settings() {
 	max_bodies = GLOBAL_GET("physics/jolt_physics_3d/limits/max_bodies");
 	max_body_pairs = GLOBAL_GET("physics/jolt_physics_3d/limits/max_body_pairs");
 	max_contact_constraints = GLOBAL_GET("physics/jolt_physics_3d/limits/max_contact_constraints");
+}
+
+void JoltProjectSettings::apply_playforge_env_overrides() {
+	OS *os = OS::get_singleton();
+	if (os == nullptr) {
+		return;
+	}
+	auto apply_int_env = [os](const char *p_name, std::atomic<int> &r_target) {
+		if (!os->has_environment(p_name)) {
+			return;
+		}
+		const String val = os->get_environment(p_name).strip_edges();
+		if (!val.is_empty() && val.is_valid_int()) {
+			r_target.store(val.to_int(), std::memory_order_relaxed);
+		}
+	};
+	apply_int_env("PLAYFORGE_JOLT_STAGE4", JPH::g_playforge_stage4_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE5", JPH::g_playforge_stage5_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE6", JPH::g_playforge_stage6_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE7", JPH::g_playforge_stage7_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE8", JPH::g_playforge_stage8_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE9", JPH::g_playforge_stage9_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE10", JPH::g_playforge_stage10_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE11", JPH::g_playforge_stage11_flags);
+	apply_int_env("PLAYFORGE_JOLT_APPROX", JPH::g_playforge_approx_flags);
 }
