@@ -34,6 +34,14 @@ JPH_INLINE void PlayForgeCpuPause() {
 #endif
 }
 
+// Hybrid cooperative barrier spin threshold before periodic std::this_thread::yield() fallback:
+// x86 _mm_pause (~25ns) * 4096 ~= 100us; ARM64 yield (~1-5 cycles) * 16384 avoids premature sched_yield storms.
+#if defined(__aarch64__) || defined(__arm__)
+inline constexpr uint32_t cPlayForgeCoopSpinThreshold = 16384u;
+#else
+inline constexpr uint32_t cPlayForgeCoopSpinThreshold = 4096u;
+#endif
+
 // Portable L1/L2 software prefetch hint for solver indirect constraint lookups (Stage 5A-2)
 JPH_INLINE void PlayForgePrefetch(const void *inPtr) {
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
