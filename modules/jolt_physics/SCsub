@@ -12,11 +12,16 @@ if env["platform"] == "web" and env["wasm_simd"]:
     # SSE 4.2 is the highest version supported by WebAssembly SIMD.
     env_jolt.Append(CCFLAGS=["-msse4.2"])
 elif env["arch"] == "x86_64" and env["platform"] in ("windows", "linuxbsd", "macos"):
-    # Enable AVX2/FMA/SSE4.2/LZCNT/BMI SIMD for Jolt Physics on x86_64 desktop targets.
-    if env.msvc:
-        env_jolt.Append(CCFLAGS=["/arch:AVX2"])
-    else:
-        env_jolt.Append(CCFLAGS=["-mavx2", "-mfma", "-msse4.2", "-mlzcnt", "-mbmi"])
+    # PlayForge v7-34 (P0-3): Keep x86_64 portable (no unconditional AVX2 -> prevents SIGILL on low-end CPUs & macOS Rosetta 2).
+    # Pass jolt_avx2=yes to SCons for dedicated AVX2/FMA desktop builds.
+    jolt_avx2 = ARGUMENTS.get("jolt_avx2", "no").lower() in ("1", "true", "yes")
+    if jolt_avx2:
+        if env.msvc:
+            env_jolt.Append(CCFLAGS=["/arch:AVX2"])
+        else:
+            env_jolt.Append(CCFLAGS=["-mavx2", "-mfma", "-msse4.2", "-mlzcnt", "-mbmi"])
+    elif not env.msvc:
+        env_jolt.Append(CCFLAGS=["-msse4.2"])
 elif env["platform"] == "android" and env["arch"] == "arm64":
     # PlayForge: Selective ThinLTO + -O3 + FMA contraction strictly inside Jolt Physics (avoids engine-wide +9.3MB bloat).
     if env["target"] == "template_release":
