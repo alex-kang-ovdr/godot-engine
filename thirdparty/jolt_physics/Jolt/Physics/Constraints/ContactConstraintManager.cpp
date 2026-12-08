@@ -929,6 +929,12 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 		? ((mPrevStepConstraints > 16384u) ? (mPrevStepConstraints + (mPrevStepConstraints >> 2) + 2048u) : (mPrevStepConstraints * 2u + 1024u))
 		: init_est;
 	mStepMaxConstraints = min<uint32>(mMaxConstraints, max<uint32>(floor_cap, prev_cap));
+#if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
+	// PlayForge v7-34 (P0-6): Guarantee mStepMaxConstraints can never exceed primary + overflow chunk array capacity
+	constexpr uint32 cMaxOverflowSlots = min<uint32>(cMaxFullOverflowChunks * cFullOverflowChunkSize, cMaxInlineOverflowChunks * cInlineOverflowChunkSize);
+	if (mStepMaxConstraints > cMaxOverflowSlots)
+		mStepMaxConstraints = cMaxOverflowSlots;
+#endif
 
 	// PlayForge v7-32: Pre-size empty active ManifoldCache once on step 1 for large scenes (prevents mid-step full & mCache[1] swap)
 	{

@@ -396,6 +396,8 @@ bool BodyManager::AddBodyWithCustomID(Body *ioBody, const BodyID &inBodyID)
 
 		// Update cached number of bodies
 		mNumBodies++;
+		// PlayForge v7-34 (P0-6): Custom IDs can create sparse holes; mBodies.size() may exceed mNumBodies
+		mAscendingSinceEmpty = false;
 	}
 
 	// Assign the ID
