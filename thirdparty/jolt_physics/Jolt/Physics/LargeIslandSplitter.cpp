@@ -923,7 +923,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 	uint phase = mCoopPhase.load(memory_order_acquire);
 	for (uint32 spin = 0; phase < 2u; ++spin)
 	{
-		if (spin < 256u)
+		if (spin < cPlayForgeCoopSpinThreshold || (spin & 63u) != 0u)
 			PlayForgeCpuPause();
 		else
 			std::this_thread::yield();
@@ -958,7 +958,7 @@ void LargeIslandSplitter::RunCoopPrep(const IslandBuilder &inIslandBuilder, cons
 		phase = mCoopPhase.load(memory_order_acquire);
 		for (uint32 spin = 0; phase < 3u; ++spin)
 		{
-			if (spin < 256u)
+			if (spin < cPlayForgeCoopSpinThreshold || (spin & 63u) != 0u)
 				PlayForgeCpuPause();
 			else
 				std::this_thread::yield();

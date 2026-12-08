@@ -1592,7 +1592,7 @@ void ContactConstraintManager::RunCoopPrepareSolverBuffer(const BodyManager &inB
 
 	for (uint32 spin = 0; mCoopSolverPrepReady.load(memory_order_acquire) == 0u; ++spin)
 	{
-		if (spin < 256u)
+		if (spin < cPlayForgeCoopSpinThreshold || (spin & 63u) != 0u)
 			PlayForgeCpuPause();
 		else
 			std::this_thread::yield();

@@ -6,6 +6,7 @@
 
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Collision/PhysicsMaterial.h>
+#include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Core/ByteBuffer.h>
 #include <Jolt/Geometry/Triangle.h>
 #include <Jolt/Geometry/IndexedTriangle.h>
@@ -53,7 +54,8 @@ public:
 
 	/// Maximum number of triangles in each leaf of the axis aligned box tree. This is a balance between memory and performance. Can be in the range [1, MeshShape::MaxTrianglesPerLeaf].
 	/// Sensible values are between 4 (for better performance) and 8 (for less memory usage).
-	uint							mMaxTrianglesPerLeaf = 8;
+	/// PlayForge v7-34: Standard profile keeps stock 8 (memory-friendly); MegaScale profile uses 4 (single 4-wide SOA leaf).
+	uint							mMaxTrianglesPerLeaf = (g_playforge_physics_profile.load(std::memory_order_relaxed) == int(EPlayForgePhysicsProfile::MegaScale)) ? 4u : 8u;
 
 	/// Cosine of the threshold angle (if the angle between the two triangles is bigger than this, the edge is active, note that a concave edge is always inactive).
 	/// Setting this value too small can cause ghost collisions with edges, setting it too big can cause depenetration artifacts (objects not depenetrating quickly).
