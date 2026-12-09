@@ -1247,12 +1247,17 @@ private:
 	atomic<uint8>				mGravityPrepFlags { 0 };
 
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
-	/// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA body-disjoint contact batch buffers (persistent, zero TempAllocator LIFO impact)
+	/// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON / SSE4.2 AoSoA body-disjoint contact batch buffers (persistent, zero TempAllocator LIFO impact)
 	Array<PlayForgeSimdBatchDesc>	mSimdBatchDescs;
 	Array<PlayForgeSimdBatchIso>	mSimdIsoBatches;
 	Array<PlayForgeSimdPointIso>	mSimdIsoPoints;
 	Array<PlayForgeSimdBatchGen>	mSimdGenBatches;
 	Array<PlayForgeSimdPointGen>	mSimdGenPoints;
+#if defined(PLAYFORGE_SIMD_DUAL_FP32)
+	Array<PlayForgeSimdPointIsoFp32> mSimdIsoPointsFp32;
+	Array<PlayForgeSimdPointGenFp32> mSimdGenPointsFp32;
+	bool							mSimdUseFp32 = false;
+#endif
 	Array<uint32>					mSimdRemIndices;
 	atomic<uint32>					mSimdDescCount { 0 };
 	atomic<uint32>					mSimdIsoBatchCount { 0 };
