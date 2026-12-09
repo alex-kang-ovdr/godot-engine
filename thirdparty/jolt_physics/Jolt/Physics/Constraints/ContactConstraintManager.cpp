@@ -1176,7 +1176,11 @@ void ContactConstraintManager::FinalizeSolverBufferArrays(
 	{
 		simd_active = true;
 #if defined(PLAYFORGE_SIMD_DUAL_FP32)
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH)
+		mSimdUseFp32 = ((g_playforge_stage11_flags.load(memory_order_relaxed) & 8) == 0) || !PlayForgeCpuHasAvx2();
+#else
 		mSimdUseFp32 = ((g_playforge_stage11_flags.load(memory_order_relaxed) & 8) == 0);
+#endif
 #endif
 		const uint32 full_batches = inN / cPlayForgeSimdWidth;
 		const uint32 partial_headroom = min<uint32>(inN / 2u, 2048u) + 16u;
@@ -1771,7 +1775,7 @@ void ContactConstraintManager::MaterializeCompactIsoToFull(uint32 inIdx) const
 	CompactIsoContact &cc = mCompactIso[inIdx];
 	if (cc.IsZeroLambda())
 	{
-#if defined(__AVX2__)
+#if defined(__AVX2__) || defined(JPH_USE_SSE)
 		const __m128 z4 = _mm_setzero_ps();
 		_mm_storeu_ps(cc.lambdaN, z4);
 		_mm_storeu_ps(cc.lambdaF1, z4);
@@ -2159,6 +2163,152 @@ void ContactConstraintManager::MaterializeDeferredSimdBatchIso(PlayForgeSimdBatc
 			}
 		}
 		ioBatch.allZeroBias = (vmaxvq_u32(vandq_u32(bo, bm)) == 0u) ? 1u : 0u;
+	}
+#elif defined(JPH_USE_SSE)
+	uint32 cidxs[4];
+	static_assert(sizeof(ioBatch.nx) >= sizeof(cidxs), "ioBatch.nx must hold 4x uint32 deferred indices");
+	memcpy(cidxs, ioBatch.nx, sizeof(cidxs));
+
+	const bool c_is_dd = (ioBatch.dynMask2 != 0u);
+	const bool c_is_sd = (ioBatch.allPoseStatic & 4u) != 0u;
+	const uint32 max_np = ioBatch.numPoints;
+
+	const CompactIsoContact *csrcs[4];
+	const CompactIsoGeomPayload *gsrcs[4];
+	for (uint32 lane = 0; lane < 4u; ++lane)
+	{
+		const CompactIsoContact &cc = mCompactIso[cidxs[lane]];
+		csrcs[lane] = &cc;
+		gsrcs[lane] = GetCompactGeomPtr(cidxs[lane]);
+		ioBatch.cachedPtBase[lane] = static_cast<void *>(cc.mCachedPtsBase);
+	}
+
+	if (c_is_sd)
+	{
+		PlayForgePackIsoNormalsMuTangents4<true>(
+			&csrcs[0]->mWorldSpaceNormal.x, &csrcs[1]->mWorldSpaceNormal.x, &csrcs[2]->mWorldSpaceNormal.x, &csrcs[3]->mWorldSpaceNormal.x,
+			ioBatch.nx, ioBatch.ny, ioBatch.nz, ioBatch.mu,
+			ioBatch.t1x, ioBatch.t1y, ioBatch.t1z,
+			ioBatch.t2x, ioBatch.t2y, ioBatch.t2z);
+	}
+	else
+	{
+		PlayForgePackIsoNormalsMuTangents4<false>(
+			&csrcs[0]->mWorldSpaceNormal.x, &csrcs[1]->mWorldSpaceNormal.x, &csrcs[2]->mWorldSpaceNormal.x, &csrcs[3]->mWorldSpaceNormal.x,
+			ioBatch.nx, ioBatch.ny, ioBatch.nz, ioBatch.mu,
+			ioBatch.t1x, ioBatch.t1y, ioBatch.t1z,
+			ioBatch.t2x, ioBatch.t2y, ioBatch.t2z);
+	}
+
+	const __m128 vz = _mm_setzero_ps();
+	const __m128i bm = _mm_set1_epi32(0x7FFFFFFF);
+	const __m128i iz0 = _mm_setzero_si128();
+	if (max_np == 4u)
+	{
+		PlayForgeTranspose4x4F32(gsrcs[0]->effMassN,  gsrcs[1]->effMassN,  gsrcs[2]->effMassN,  gsrcs[3]->effMassN,  ioPts[0].effMassN,  ioPts[1].effMassN,  ioPts[2].effMassN,  ioPts[3].effMassN);
+		__m128 b0, b1, b2, b3;
+		PlayForgeTranspose4x4F32Out(gsrcs[0]->biasN,  gsrcs[1]->biasN,     gsrcs[2]->biasN,     gsrcs[3]->biasN,     ioPts[0].biasN,     ioPts[1].biasN,     ioPts[2].biasN,     ioPts[3].biasN, b0, b1, b2, b3);
+		PlayForgeTranspose4x4F32(gsrcs[0]->effMassF1, gsrcs[1]->effMassF1, gsrcs[2]->effMassF1, gsrcs[3]->effMassF1, ioPts[0].effMassF1, ioPts[1].effMassF1, ioPts[2].effMassF1, ioPts[3].effMassF1);
+		PlayForgeTranspose4x4F32(gsrcs[0]->effMassF2, gsrcs[1]->effMassF2, gsrcs[2]->effMassF2, gsrcs[3]->effMassF2, ioPts[0].effMassF2, ioPts[1].effMassF2, ioPts[2].effMassF2, ioPts[3].effMassF2);
+		for (uint32 i = 0; i < 4u; ++i)
+		{
+			_mm_storeu_ps(ioPts[i].lambdaN, vz);
+			_mm_storeu_ps(ioPts[i].lambdaF1, vz);
+			_mm_storeu_ps(ioPts[i].lambdaF2, vz);
+		}
+		const __m128i bo = _mm_or_si128(
+			_mm_or_si128(_mm_castps_si128(b0), _mm_castps_si128(b1)),
+			_mm_or_si128(_mm_castps_si128(b2), _mm_castps_si128(b3)));
+		ioBatch.allZeroBias = (_mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(bo, bm), iz0)) == 0xFFFF) ? 1u : 0u;
+
+		auto tr_arm = [&](uint32 off, uint16 *o0, uint16 *o1, uint16 *o2, uint16 *o3)
+		{
+			PlayForgeTranspose4x4U16(gsrcs[0]->r1xN_x + off, gsrcs[1]->r1xN_x + off, gsrcs[2]->r1xN_x + off, gsrcs[3]->r1xN_x + off, o0, o1, o2, o3);
+		};
+		auto tr_arm_neg = [&](uint32 off, uint16 *o0, uint16 *o1, uint16 *o2, uint16 *o3)
+		{
+			PlayForgeTranspose4x4U16Neg(gsrcs[0]->r1xN_x + off, gsrcs[1]->r1xN_x + off, gsrcs[2]->r1xN_x + off, gsrcs[3]->r1xN_x + off, o0, o1, o2, o3);
+		};
+		if (c_is_sd)
+		{
+			tr_arm_neg(12u, ioPts[0].r1xN_x,  ioPts[1].r1xN_x,  ioPts[2].r1xN_x,  ioPts[3].r1xN_x);
+			tr_arm_neg(16u, ioPts[0].r1xN_y,  ioPts[1].r1xN_y,  ioPts[2].r1xN_y,  ioPts[3].r1xN_y);
+			tr_arm_neg(20u, ioPts[0].r1xN_z,  ioPts[1].r1xN_z,  ioPts[2].r1xN_z,  ioPts[3].r1xN_z);
+			tr_arm_neg(36u, ioPts[0].r1xT1_x, ioPts[1].r1xT1_x, ioPts[2].r1xT1_x, ioPts[3].r1xT1_x);
+			tr_arm_neg(40u, ioPts[0].r1xT1_y, ioPts[1].r1xT1_y, ioPts[2].r1xT1_y, ioPts[3].r1xT1_y);
+			tr_arm_neg(44u, ioPts[0].r1xT1_z, ioPts[1].r1xT1_z, ioPts[2].r1xT1_z, ioPts[3].r1xT1_z);
+			tr_arm_neg(60u, ioPts[0].r1xT2_x, ioPts[1].r1xT2_x, ioPts[2].r1xT2_x, ioPts[3].r1xT2_x);
+			tr_arm_neg(64u, ioPts[0].r1xT2_y, ioPts[1].r1xT2_y, ioPts[2].r1xT2_y, ioPts[3].r1xT2_y);
+			tr_arm_neg(68u, ioPts[0].r1xT2_z, ioPts[1].r1xT2_z, ioPts[2].r1xT2_z, ioPts[3].r1xT2_z);
+		}
+		else
+		{
+			tr_arm(0u,  ioPts[0].r1xN_x,  ioPts[1].r1xN_x,  ioPts[2].r1xN_x,  ioPts[3].r1xN_x);
+			tr_arm(4u,  ioPts[0].r1xN_y,  ioPts[1].r1xN_y,  ioPts[2].r1xN_y,  ioPts[3].r1xN_y);
+			tr_arm(8u,  ioPts[0].r1xN_z,  ioPts[1].r1xN_z,  ioPts[2].r1xN_z,  ioPts[3].r1xN_z);
+			tr_arm(24u, ioPts[0].r1xT1_x, ioPts[1].r1xT1_x, ioPts[2].r1xT1_x, ioPts[3].r1xT1_x);
+			tr_arm(28u, ioPts[0].r1xT1_y, ioPts[1].r1xT1_y, ioPts[2].r1xT1_y, ioPts[3].r1xT1_y);
+			tr_arm(32u, ioPts[0].r1xT1_z, ioPts[1].r1xT1_z, ioPts[2].r1xT1_z, ioPts[3].r1xT1_z);
+			tr_arm(48u, ioPts[0].r1xT2_x, ioPts[1].r1xT2_x, ioPts[2].r1xT2_x, ioPts[3].r1xT2_x);
+			tr_arm(52u, ioPts[0].r1xT2_y, ioPts[1].r1xT2_y, ioPts[2].r1xT2_y, ioPts[3].r1xT2_y);
+			tr_arm(56u, ioPts[0].r1xT2_z, ioPts[1].r1xT2_z, ioPts[2].r1xT2_z, ioPts[3].r1xT2_z);
+		}
+		if (c_is_dd)
+		{
+			tr_arm(12u, ioPts[0].r2xN_x,  ioPts[1].r2xN_x,  ioPts[2].r2xN_x,  ioPts[3].r2xN_x);
+			tr_arm(16u, ioPts[0].r2xN_y,  ioPts[1].r2xN_y,  ioPts[2].r2xN_y,  ioPts[3].r2xN_y);
+			tr_arm(20u, ioPts[0].r2xN_z,  ioPts[1].r2xN_z,  ioPts[2].r2xN_z,  ioPts[3].r2xN_z);
+			tr_arm(36u, ioPts[0].r2xT1_x, ioPts[1].r2xT1_x, ioPts[2].r2xT1_x, ioPts[3].r2xT1_x);
+			tr_arm(40u, ioPts[0].r2xT1_y, ioPts[1].r2xT1_y, ioPts[2].r2xT1_y, ioPts[3].r2xT1_y);
+			tr_arm(44u, ioPts[0].r2xT1_z, ioPts[1].r2xT1_z, ioPts[2].r2xT1_z, ioPts[3].r2xT1_z);
+			tr_arm(60u, ioPts[0].r2xT2_x, ioPts[1].r2xT2_x, ioPts[2].r2xT2_x, ioPts[3].r2xT2_x);
+			tr_arm(64u, ioPts[0].r2xT2_y, ioPts[1].r2xT2_y, ioPts[2].r2xT2_y, ioPts[3].r2xT2_y);
+			tr_arm(68u, ioPts[0].r2xT2_z, ioPts[1].r2xT2_z, ioPts[2].r2xT2_z, ioPts[3].r2xT2_z);
+		}
+	}
+	else
+	{
+		__m128i bo = iz0;
+		for (uint32 i = 0; i < max_np; ++i)
+		{
+			PlayForgeSimdPointIso &pt = ioPts[i];
+			PlayForgeStore4Floats(pt.effMassN,  gsrcs[0]->effMassN[i],  gsrcs[1]->effMassN[i],  gsrcs[2]->effMassN[i],  gsrcs[3]->effMassN[i]);
+			const __m128 vb = _mm_set_ps(gsrcs[3]->biasN[i], gsrcs[2]->biasN[i], gsrcs[1]->biasN[i], gsrcs[0]->biasN[i]);
+			_mm_storeu_ps(pt.biasN, vb);
+			bo = _mm_or_si128(bo, _mm_castps_si128(vb));
+			PlayForgeStore4Floats(pt.effMassF1, gsrcs[0]->effMassF1[i], gsrcs[1]->effMassF1[i], gsrcs[2]->effMassF1[i], gsrcs[3]->effMassF1[i]);
+			PlayForgeStore4Floats(pt.effMassF2, gsrcs[0]->effMassF2[i], gsrcs[1]->effMassF2[i], gsrcs[2]->effMassF2[i], gsrcs[3]->effMassF2[i]);
+			_mm_storeu_ps(pt.lambdaN, vz);
+			_mm_storeu_ps(pt.lambdaF1, vz);
+			_mm_storeu_ps(pt.lambdaF2, vz);
+			auto st_arm = [&](uint32 off, uint16 *dst)
+			{
+				PlayForgeStore4U16(dst, gsrcs[0]->r1xN_x[off + i], gsrcs[1]->r1xN_x[off + i], gsrcs[2]->r1xN_x[off + i], gsrcs[3]->r1xN_x[off + i]);
+			};
+			auto st_arm_neg = [&](uint32 off, uint16 *dst)
+			{
+				PlayForgeStore4U16Neg(dst, gsrcs[0]->r1xN_x[off + i], gsrcs[1]->r1xN_x[off + i], gsrcs[2]->r1xN_x[off + i], gsrcs[3]->r1xN_x[off + i]);
+			};
+			if (c_is_sd)
+			{
+				st_arm_neg(12u, pt.r1xN_x);  st_arm_neg(16u, pt.r1xN_y);  st_arm_neg(20u, pt.r1xN_z);
+				st_arm_neg(36u, pt.r1xT1_x); st_arm_neg(40u, pt.r1xT1_y); st_arm_neg(44u, pt.r1xT1_z);
+				st_arm_neg(60u, pt.r1xT2_x); st_arm_neg(64u, pt.r1xT2_y); st_arm_neg(68u, pt.r1xT2_z);
+			}
+			else
+			{
+				st_arm(0u,  pt.r1xN_x);  st_arm(4u,  pt.r1xN_y);  st_arm(8u,  pt.r1xN_z);
+				st_arm(24u, pt.r1xT1_x); st_arm(28u, pt.r1xT1_y); st_arm(32u, pt.r1xT1_z);
+				st_arm(48u, pt.r1xT2_x); st_arm(52u, pt.r1xT2_y); st_arm(56u, pt.r1xT2_z);
+			}
+			if (c_is_dd)
+			{
+				st_arm(12u, pt.r2xN_x);  st_arm(16u, pt.r2xN_y);  st_arm(20u, pt.r2xN_z);
+				st_arm(36u, pt.r2xT1_x); st_arm(40u, pt.r2xT1_y); st_arm(44u, pt.r2xT1_z);
+				st_arm(60u, pt.r2xT2_x); st_arm(64u, pt.r2xT2_y); st_arm(68u, pt.r2xT2_z);
+			}
+		}
+		ioBatch.allZeroBias = (_mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(bo, bm), iz0)) == 0xFFFF) ? 1u : 0u;
 	}
 #endif
 	ioBatch.allPoseStatic &= ~uint8(2u);
@@ -2906,7 +3056,7 @@ bool ContactConstraintManager::ReplayPoseStaticContact(ContactAllocator &ioConta
 			_mm_storeu_ps(cc.lambdaF1, l1);
 			_mm_storeu_ps(cc.lambdaF2, l2);
 			const __m128i lo = _mm_or_si128(_mm_castps_si128(l0), _mm_or_si128(_mm_castps_si128(l1), _mm_castps_si128(l2)));
-			cc.SetZeroLambda(_mm_testz_si128(lo, _mm_set1_epi32(0x7FFFFFFF)) != 0);
+			cc.SetZeroLambda(_mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(lo, _mm_set1_epi32(0x7FFFFFFF)), _mm_setzero_si128())) == 0xFFFF);
 #elif defined(__aarch64__)
 			const float32x4_t l0 = vld1q_f32(&cpts[0].mNonPenetrationLambda);
 			const float32x4_t l1 = vld1q_f32(&cpts[1].mNonPenetrationLambda);
@@ -3113,7 +3263,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 							_mm_storeu_ps(cc.lambdaF1, l1);
 							_mm_storeu_ps(cc.lambdaF2, l2);
 							const __m128i lo = _mm_or_si128(_mm_castps_si128(l0), _mm_or_si128(_mm_castps_si128(l1), _mm_castps_si128(l2)));
-							cc.SetZeroLambda(_mm_testz_si128(lo, _mm_set1_epi32(0x7FFFFFFF)) != 0);
+							cc.SetZeroLambda(_mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(lo, _mm_set1_epi32(0x7FFFFFFF)), _mm_setzero_si128())) == 0xFFFF);
 #elif defined(__aarch64__)
 							const float32x4_t l0 = vld1q_f32(&cpts[0].mNonPenetrationLambda);
 							const float32x4_t l1 = vld1q_f32(&cpts[1].mNonPenetrationLambda);
@@ -3367,7 +3517,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 						_mm_storeu_ps(cc.lambdaF1, l1);
 						_mm_storeu_ps(cc.lambdaF2, l2);
 						const __m128i lo = _mm_or_si128(_mm_castps_si128(l0), _mm_or_si128(_mm_castps_si128(l1), _mm_castps_si128(l2)));
-						cc.SetZeroLambda(_mm_testz_si128(lo, _mm_set1_epi32(0x7FFFFFFF)) != 0);
+						cc.SetZeroLambda(_mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(lo, _mm_set1_epi32(0x7FFFFFFF)), _mm_setzero_si128())) == 0xFFFF);
 #elif defined(__aarch64__)
 						const float32x4_t l0 = vld1q_f32(&cpts[0].mNonPenetrationLambda);
 						const float32x4_t l1 = vld1q_f32(&cpts[1].mNonPenetrationLambda);
@@ -3603,6 +3753,9 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			bool wrote_compact = false;
 			const uint32 np_c = output_cm->mNumContactPoints;
 			if (use_stage11d && mCompactIso != nullptr && np_c >= 1u && np_c <= 4u
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH)
+				&& PlayForgeCpuHasAvx2()
+#endif
 				&& !mStepHasCCDBodies
 				&& settings.mCombinedFriction > 0.0f
 				&& settings.mCombinedRestitution == 0.0f
@@ -3662,7 +3815,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 								_mm_store_ps(cc.lambdaF1, l1);
 								_mm_store_ps(cc.lambdaF2, l2);
 								const __m128i lo = _mm_or_si128(_mm_castps_si128(l0), _mm_or_si128(_mm_castps_si128(l1), _mm_castps_si128(l2)));
-								all_zero_l = (_mm_testz_si128(lo, _mm_set1_epi32(0x7FFFFFFF)) != 0);
+								all_zero_l = (_mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(lo, _mm_set1_epi32(0x7FFFFFFF)), _mm_setzero_si128())) == 0xFFFF);
 #elif defined(__aarch64__)
 								const float32x4_t l0 = vld1q_f32(&cpts[0].mNonPenetrationLambda);
 								const float32x4_t l1 = vld1q_f32(&cpts[1].mNonPenetrationLambda);
@@ -4416,6 +4569,9 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 		// Eliminates 960B ContactConstraint allocation, mFullOverflowChunks heap spikes, and WarmStart MaterializeCompactIsoToFull cascades on tumbling blast cubes (#91)!
 		const bool write_compact_add = fast_common_base_add && num_contact_points >= 1 && num_contact_points <= 4
 			&& use_iso_setup && mCompactIso != nullptr
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH)
+			&& PlayForgeCpuHasAvx2()
+#endif
 			&& Type1 != EMotionType::Kinematic && Type2 != EMotionType::Kinematic
 			&& (Type1 != EMotionType::Dynamic || settings.mInvInertiaScale1 == 1.0f)
 			&& (Type2 != EMotionType::Dynamic || settings.mInvInertiaScale2 == 1.0f);
@@ -7270,9 +7426,15 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 							}
 							else
 							{
+#if defined(__aarch64__)
 								const float32x4_t vz = vdupq_n_f32(0.0f);
 								vst1q_f32(batch.invM2, vz);
 								vst1q_f32(batch.invI2, vz);
+#else
+								const __m128 vz = _mm_setzero_ps();
+								_mm_storeu_ps(batch.invM2, vz);
+								_mm_storeu_ps(batch.invI2, vz);
+#endif
 							}
 
 							for (uint32 i = 0; i < max_np; ++i)
@@ -8056,6 +8218,327 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 							batch.lastConvStamp = 0u;
 							batch.dirtyLaneMask = 0u;
 						}
+#elif defined(JPH_USE_SSE)
+						uint32 cidxs[4];
+						const CompactIsoContact *csrcs[4];
+						uint32 bi1[4], bi2[4];
+						bool all_zero_l = true;
+						for (uint32 lane = 0; lane < 4u; ++lane)
+						{
+							const uint16 k = iso_groups[g][lane];
+							const uint32 cidx = orig_idx[k];
+							const CompactIsoContact &cc = mCompactIso[cidx];
+							cidxs[lane] = cidx;
+							csrcs[lane] = &cc;
+							bi1[lane] = c_is_sd ? k_b2[k] : k_b1[k];
+							bi2[lane] = c_is_dd ? k_b2[k] : dummy_static_idx;
+							batch.bodyIdx1[lane] = bi1[lane];
+							batch.bodyIdx2[lane] = bi2[lane];
+							batch.laneNumPoints[lane] = cc.mNumPoints;
+							if (!all_zero_defer && !cc.IsZeroLambda())
+								all_zero_l = false;
+						}
+						batch.dynMask1 = 0x0Fu;
+						batch.dynMask2 = c_is_dd ? 0x0Fu : 0u;
+						batch.hasFriction = 1u;
+
+						const __m128 invM1 = c_is_sd
+							? _mm_setr_ps(csrcs[0]->mInvMass2, csrcs[1]->mInvMass2, csrcs[2]->mInvMass2, csrcs[3]->mInvMass2)
+							: _mm_setr_ps(csrcs[0]->mInvMass1, csrcs[1]->mInvMass1, csrcs[2]->mInvMass1, csrcs[3]->mInvMass1);
+						const __m128 invI1 = _mm_setr_ps(sb_mut[bi1[0]].mIsoInvI, sb_mut[bi1[1]].mIsoInvI, sb_mut[bi1[2]].mIsoInvI, sb_mut[bi1[3]].mIsoInvI);
+						_mm_storeu_ps(batch.invM1, invM1);
+						_mm_storeu_ps(batch.invI1, invI1);
+
+						__m128 invM2 = _mm_setzero_ps();
+						__m128 invI2 = _mm_setzero_ps();
+						if (c_is_dd)
+						{
+							invM2 = _mm_setr_ps(csrcs[0]->mInvMass2, csrcs[1]->mInvMass2, csrcs[2]->mInvMass2, csrcs[3]->mInvMass2);
+							invI2 = _mm_setr_ps(sb_mut[bi2[0]].mIsoInvI, sb_mut[bi2[1]].mIsoInvI, sb_mut[bi2[2]].mIsoInvI, sb_mut[bi2[3]].mIsoInvI);
+						}
+						_mm_storeu_ps(batch.invM2, invM2);
+						_mm_storeu_ps(batch.invI2, invI2);
+
+						if (all_zero_defer)
+						{
+							bool do_defer = all_lanes_still;
+							if (!do_defer)
+							{
+								__m128 v1x, v1y, v1z, w1x, w1y, w1z;
+								PlayForgeGather4Bodies(sb_mut, bi1, v1x, v1y, v1z, w1x, w1y, w1z);
+								if (c_is_dd)
+								{
+									__m128 v2x, v2y, v2z, w2x, w2y, w2z;
+									PlayForgeGather4Bodies(sb_mut, bi2, v2x, v2y, v2z, w2x, w2y, w2z);
+									const __m128 invM_sum = _mm_add_ps(invM1, invM2);
+									const __m128 dvx = _mm_sub_ps(v1x, v2x), dvy = _mm_sub_ps(v1y, v2y), dvz = _mm_sub_ps(v1z, v2z);
+									const __m128 dv_sq = PlayForgeSseFma(dvx, dvx, PlayForgeSseFma(dvy, dvy, _mm_mul_ps(dvz, dvz)));
+									const __m128 w1_sq = PlayForgeSseFma(w1x, w1x, PlayForgeSseFma(w1y, w1y, _mm_mul_ps(w1z, w1z)));
+									const __m128 w2_sq = PlayForgeSseFma(w2x, w2x, PlayForgeSseFma(w2y, w2y, _mm_mul_ps(w2z, w2z)));
+									const __m128 v_lim_s = _mm_mul_ps(invM_sum, _mm_set1_ps(3.0e-6f));
+									const __m128 fail = _mm_or_ps(
+										_mm_cmpgt_ps(dv_sq, _mm_mul_ps(v_lim_s, v_lim_s)),
+										_mm_or_ps(
+											_mm_cmpgt_ps(w1_sq, _mm_mul_ps(_mm_mul_ps(invM_sum, invI1), _mm_set1_ps(3.6e-11f))),
+											_mm_cmpgt_ps(w2_sq, _mm_mul_ps(_mm_mul_ps(invM_sum, invI2), _mm_set1_ps(3.6e-11f)))));
+									do_defer = (_mm_movemask_ps(fail) == 0);
+								}
+								else
+								{
+									const __m128 v_sq = PlayForgeSseFma(v1x, v1x, PlayForgeSseFma(v1y, v1y, _mm_mul_ps(v1z, v1z)));
+									const __m128 w_sq = PlayForgeSseFma(w1x, w1x, PlayForgeSseFma(w1y, w1y, _mm_mul_ps(w1z, w1z)));
+									const __m128 v_lim_s = _mm_mul_ps(invM1, _mm_set1_ps(3.0e-6f));
+									const __m128 fail = _mm_or_ps(
+										_mm_cmpgt_ps(v_sq, _mm_mul_ps(v_lim_s, v_lim_s)),
+										_mm_cmpgt_ps(w_sq, _mm_mul_ps(_mm_mul_ps(invM1, invI1), _mm_set1_ps(3.6e-11f))));
+									do_defer = (_mm_movemask_ps(fail) == 0);
+								}
+							}
+							if (do_defer)
+							{
+								static_assert(sizeof(batch.nx) >= sizeof(cidxs), "batch.nx must hold 4x uint32 deferred indices");
+								memcpy(batch.nx, cidxs, sizeof(cidxs));
+								batch.lastConvStamp = 0u;
+								batch.dirtyLaneMask = 0u;
+								batch.allZeroBias = 0u;
+								batch.allNoActiveBias = 1u;
+								batch.allPoseStatic = uint8((all_lanes_still ? 1u : 0u) | 2u | (c_is_sd ? 4u : 0u));
+								iso_p_cur += max_np;
+								continue;
+							}
+						}
+
+						alignas(16) static constexpr float cZero4[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+						const CompactIsoGeomPayload *gsrcs[4];
+						const float *ln_p[4], *lf1_p[4], *lf2_p[4];
+						for (uint32 lane = 0; lane < 4u; ++lane)
+						{
+							gsrcs[lane] = GetCompactGeomPtr(cidxs[lane]);
+							batch.cachedPtBase[lane] = static_cast<void *>(csrcs[lane]->mCachedPtsBase);
+							if (!all_zero_l)
+							{
+								const bool lane_zl = csrcs[lane]->IsZeroLambda();
+								ln_p[lane]  = lane_zl ? cZero4 : csrcs[lane]->lambdaN;
+								lf1_p[lane] = lane_zl ? cZero4 : csrcs[lane]->lambdaF1;
+								lf2_p[lane] = lane_zl ? cZero4 : csrcs[lane]->lambdaF2;
+							}
+						}
+						batch.allPoseStatic = all_lanes_still ? 1u : 0u;
+
+						if (c_is_sd)
+						{
+							PlayForgePackIsoNormalsMuTangents4<true>(
+								&csrcs[0]->mWorldSpaceNormal.x, &csrcs[1]->mWorldSpaceNormal.x, &csrcs[2]->mWorldSpaceNormal.x, &csrcs[3]->mWorldSpaceNormal.x,
+								batch.nx, batch.ny, batch.nz, batch.mu,
+								batch.t1x, batch.t1y, batch.t1z,
+								batch.t2x, batch.t2y, batch.t2z);
+						}
+						else
+						{
+							PlayForgePackIsoNormalsMuTangents4<false>(
+								&csrcs[0]->mWorldSpaceNormal.x, &csrcs[1]->mWorldSpaceNormal.x, &csrcs[2]->mWorldSpaceNormal.x, &csrcs[3]->mWorldSpaceNormal.x,
+								batch.nx, batch.ny, batch.nz, batch.mu,
+								batch.t1x, batch.t1y, batch.t1z,
+								batch.t2x, batch.t2y, batch.t2z);
+						}
+
+						const __m128 vz0 = _mm_setzero_ps();
+						const __m128i bm = _mm_set1_epi32(0x7FFFFFFF);
+						const __m128i iz0 = _mm_setzero_si128();
+						auto is_all_zero_bits = [&](__m128i v) -> bool {
+							return _mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(v, bm), iz0)) == 0xFFFF;
+						};
+						bool known_any_n = false;
+						bool known_any_f = false;
+						if (max_np == 4u)
+						{
+							PlayForgeTranspose4x4F32(gsrcs[0]->effMassN,  gsrcs[1]->effMassN,  gsrcs[2]->effMassN,  gsrcs[3]->effMassN,  bpts[0].effMassN,  bpts[1].effMassN,  bpts[2].effMassN,  bpts[3].effMassN);
+							__m128 b0, b1, b2, b3;
+							PlayForgeTranspose4x4F32Out(gsrcs[0]->biasN,  gsrcs[1]->biasN,     gsrcs[2]->biasN,     gsrcs[3]->biasN,     bpts[0].biasN,     bpts[1].biasN,     bpts[2].biasN,     bpts[3].biasN, b0, b1, b2, b3);
+							PlayForgeTranspose4x4F32(gsrcs[0]->effMassF1, gsrcs[1]->effMassF1, gsrcs[2]->effMassF1, gsrcs[3]->effMassF1, bpts[0].effMassF1, bpts[1].effMassF1, bpts[2].effMassF1, bpts[3].effMassF1);
+							PlayForgeTranspose4x4F32(gsrcs[0]->effMassF2, gsrcs[1]->effMassF2, gsrcs[2]->effMassF2, gsrcs[3]->effMassF2, bpts[0].effMassF2, bpts[1].effMassF2, bpts[2].effMassF2, bpts[3].effMassF2);
+
+							const __m128i bo = _mm_or_si128(
+								_mm_or_si128(_mm_castps_si128(b0), _mm_castps_si128(b1)),
+								_mm_or_si128(_mm_castps_si128(b2), _mm_castps_si128(b3)));
+							batch.allZeroBias = is_all_zero_bits(bo) ? 1u : 0u;
+
+							if (all_zero_l)
+							{
+								for (uint32 i = 0; i < 4u; ++i)
+								{
+									_mm_storeu_ps(bpts[i].lambdaN, vz0);
+									_mm_storeu_ps(bpts[i].lambdaF1, vz0);
+									_mm_storeu_ps(bpts[i].lambdaF2, vz0);
+								}
+								if (all_zero_defer || batch.allZeroBias != 0u)
+								{
+									batch.allNoActiveBias = 1u;
+								}
+								else
+								{
+									const __m128 neg_b = _mm_or_ps(
+										_mm_or_ps(_mm_cmplt_ps(b0, vz0), _mm_cmplt_ps(b1, vz0)),
+										_mm_or_ps(_mm_cmplt_ps(b2, vz0), _mm_cmplt_ps(b3, vz0)));
+									batch.allNoActiveBias = (_mm_movemask_ps(neg_b) == 0) ? 1u : 0u;
+								}
+							}
+							else
+							{
+								__m128 l0, l1, l2, l3, f1_0, f1_1, f1_2, f1_3, f2_0, f2_1, f2_2, f2_3;
+								PlayForgeTranspose4x4F32Out(ln_p[0], ln_p[1], ln_p[2], ln_p[3], bpts[0].lambdaN, bpts[1].lambdaN, bpts[2].lambdaN, bpts[3].lambdaN, l0, l1, l2, l3);
+								PlayForgeTranspose4x4F32Out(lf1_p[0], lf1_p[1], lf1_p[2], lf1_p[3], bpts[0].lambdaF1, bpts[1].lambdaF1, bpts[2].lambdaF1, bpts[3].lambdaF1, f1_0, f1_1, f1_2, f1_3);
+								PlayForgeTranspose4x4F32Out(lf2_p[0], lf2_p[1], lf2_p[2], lf2_p[3], bpts[0].lambdaF2, bpts[1].lambdaF2, bpts[2].lambdaF2, bpts[3].lambdaF2, f2_0, f2_1, f2_2, f2_3);
+								const __m128i ln_or = _mm_or_si128(
+									_mm_or_si128(_mm_castps_si128(l0), _mm_castps_si128(l1)),
+									_mm_or_si128(_mm_castps_si128(l2), _mm_castps_si128(l3)));
+								const __m128i lf_or = _mm_or_si128(
+									_mm_or_si128(
+										_mm_or_si128(_mm_castps_si128(f1_0), _mm_castps_si128(f1_1)),
+										_mm_or_si128(_mm_castps_si128(f1_2), _mm_castps_si128(f1_3))),
+									_mm_or_si128(
+										_mm_or_si128(_mm_castps_si128(f2_0), _mm_castps_si128(f2_1)),
+										_mm_or_si128(_mm_castps_si128(f2_2), _mm_castps_si128(f2_3))));
+								known_any_n = !is_all_zero_bits(ln_or);
+								known_any_f = !is_all_zero_bits(lf_or);
+								if (batch.allZeroBias != 0u)
+								{
+									batch.allNoActiveBias = 1u;
+								}
+								else
+								{
+									auto act_lane = [&](__m128 vb, __m128 vl) {
+										return _mm_or_ps(_mm_cmplt_ps(vb, vz0), _mm_and_ps(_mm_cmpgt_ps(vb, vz0), _mm_cmpgt_ps(vl, vz0)));
+									};
+									const __m128 act_b = _mm_or_ps(
+										_mm_or_ps(act_lane(b0, l0), act_lane(b1, l1)),
+										_mm_or_ps(act_lane(b2, l2), act_lane(b3, l3)));
+									batch.allNoActiveBias = (_mm_movemask_ps(act_b) == 0) ? 1u : 0u;
+								}
+							}
+
+							auto tr_arm = [&](uint32 off, uint16 *o0, uint16 *o1, uint16 *o2, uint16 *o3)
+							{
+								PlayForgeTranspose4x4U16(gsrcs[0]->r1xN_x + off, gsrcs[1]->r1xN_x + off, gsrcs[2]->r1xN_x + off, gsrcs[3]->r1xN_x + off, o0, o1, o2, o3);
+							};
+							auto tr_arm_neg = [&](uint32 off, uint16 *o0, uint16 *o1, uint16 *o2, uint16 *o3)
+							{
+								PlayForgeTranspose4x4U16Neg(gsrcs[0]->r1xN_x + off, gsrcs[1]->r1xN_x + off, gsrcs[2]->r1xN_x + off, gsrcs[3]->r1xN_x + off, o0, o1, o2, o3);
+							};
+							if (c_is_sd)
+							{
+								tr_arm_neg(12u, bpts[0].r1xN_x,  bpts[1].r1xN_x,  bpts[2].r1xN_x,  bpts[3].r1xN_x);
+								tr_arm_neg(16u, bpts[0].r1xN_y,  bpts[1].r1xN_y,  bpts[2].r1xN_y,  bpts[3].r1xN_y);
+								tr_arm_neg(20u, bpts[0].r1xN_z,  bpts[1].r1xN_z,  bpts[2].r1xN_z,  bpts[3].r1xN_z);
+								tr_arm_neg(36u, bpts[0].r1xT1_x, bpts[1].r1xT1_x, bpts[2].r1xT1_x, bpts[3].r1xT1_x);
+								tr_arm_neg(40u, bpts[0].r1xT1_y, bpts[1].r1xT1_y, bpts[2].r1xT1_y, bpts[3].r1xT1_y);
+								tr_arm_neg(44u, bpts[0].r1xT1_z, bpts[1].r1xT1_z, bpts[2].r1xT1_z, bpts[3].r1xT1_z);
+								tr_arm_neg(60u, bpts[0].r1xT2_x, bpts[1].r1xT2_x, bpts[2].r1xT2_x, bpts[3].r1xT2_x);
+								tr_arm_neg(64u, bpts[0].r1xT2_y, bpts[1].r1xT2_y, bpts[2].r1xT2_y, bpts[3].r1xT2_y);
+								tr_arm_neg(68u, bpts[0].r1xT2_z, bpts[1].r1xT2_z, bpts[2].r1xT2_z, bpts[3].r1xT2_z);
+							}
+							else
+							{
+								tr_arm(0u,  bpts[0].r1xN_x,  bpts[1].r1xN_x,  bpts[2].r1xN_x,  bpts[3].r1xN_x);
+								tr_arm(4u,  bpts[0].r1xN_y,  bpts[1].r1xN_y,  bpts[2].r1xN_y,  bpts[3].r1xN_y);
+								tr_arm(8u,  bpts[0].r1xN_z,  bpts[1].r1xN_z,  bpts[2].r1xN_z,  bpts[3].r1xN_z);
+								tr_arm(24u, bpts[0].r1xT1_x, bpts[1].r1xT1_x, bpts[2].r1xT1_x, bpts[3].r1xT1_x);
+								tr_arm(28u, bpts[0].r1xT1_y, bpts[1].r1xT1_y, bpts[2].r1xT1_y, bpts[3].r1xT1_y);
+								tr_arm(32u, bpts[0].r1xT1_z, bpts[1].r1xT1_z, bpts[2].r1xT1_z, bpts[3].r1xT1_z);
+								tr_arm(48u, bpts[0].r1xT2_x, bpts[1].r1xT2_x, bpts[2].r1xT2_x, bpts[3].r1xT2_x);
+								tr_arm(52u, bpts[0].r1xT2_y, bpts[1].r1xT2_y, bpts[2].r1xT2_y, bpts[3].r1xT2_y);
+								tr_arm(56u, bpts[0].r1xT2_z, bpts[1].r1xT2_z, bpts[2].r1xT2_z, bpts[3].r1xT2_z);
+							}
+							if (c_is_dd)
+							{
+								tr_arm(12u, bpts[0].r2xN_x,  bpts[1].r2xN_x,  bpts[2].r2xN_x,  bpts[3].r2xN_x);
+								tr_arm(16u, bpts[0].r2xN_y,  bpts[1].r2xN_y,  bpts[2].r2xN_y,  bpts[3].r2xN_y);
+								tr_arm(20u, bpts[0].r2xN_z,  bpts[1].r2xN_z,  bpts[2].r2xN_z,  bpts[3].r2xN_z);
+								tr_arm(36u, bpts[0].r2xT1_x, bpts[1].r2xT1_x, bpts[2].r2xT1_x, bpts[3].r2xT1_x);
+								tr_arm(40u, bpts[0].r2xT1_y, bpts[1].r2xT1_y, bpts[2].r2xT1_y, bpts[3].r2xT1_y);
+								tr_arm(44u, bpts[0].r2xT1_z, bpts[1].r2xT1_z, bpts[2].r2xT1_z, bpts[3].r2xT1_z);
+								tr_arm(60u, bpts[0].r2xT2_x, bpts[1].r2xT2_x, bpts[2].r2xT2_x, bpts[3].r2xT2_x);
+								tr_arm(64u, bpts[0].r2xT2_y, bpts[1].r2xT2_y, bpts[2].r2xT2_y, bpts[3].r2xT2_y);
+								tr_arm(68u, bpts[0].r2xT2_z, bpts[1].r2xT2_z, bpts[2].r2xT2_z, bpts[3].r2xT2_z);
+							}
+						}
+						else
+						{
+							__m128i bo = iz0, ln_or = iz0, lf_or = iz0;
+							__m128 act_b = vz0;
+							for (uint32 i = 0; i < max_np; ++i)
+							{
+								PlayForgeSimdPointIso &pt = bpts[i];
+								PlayForgeStore4Floats(pt.effMassN,  gsrcs[0]->effMassN[i],  gsrcs[1]->effMassN[i],  gsrcs[2]->effMassN[i],  gsrcs[3]->effMassN[i]);
+								const __m128 vb = _mm_setr_ps(gsrcs[0]->biasN[i], gsrcs[1]->biasN[i], gsrcs[2]->biasN[i], gsrcs[3]->biasN[i]);
+								_mm_storeu_ps(pt.biasN, vb);
+								bo = _mm_or_si128(bo, _mm_castps_si128(vb));
+								PlayForgeStore4Floats(pt.effMassF1, gsrcs[0]->effMassF1[i], gsrcs[1]->effMassF1[i], gsrcs[2]->effMassF1[i], gsrcs[3]->effMassF1[i]);
+								PlayForgeStore4Floats(pt.effMassF2, gsrcs[0]->effMassF2[i], gsrcs[1]->effMassF2[i], gsrcs[2]->effMassF2[i], gsrcs[3]->effMassF2[i]);
+								if (all_zero_l)
+								{
+									_mm_storeu_ps(pt.lambdaN, vz0);
+									_mm_storeu_ps(pt.lambdaF1, vz0);
+									_mm_storeu_ps(pt.lambdaF2, vz0);
+									if (!all_zero_defer)
+										act_b = _mm_or_ps(act_b, _mm_cmplt_ps(vb, vz0));
+								}
+								else
+								{
+									const __m128 vl = _mm_setr_ps(ln_p[0][i], ln_p[1][i], ln_p[2][i], ln_p[3][i]);
+									const __m128 vf1 = _mm_setr_ps(lf1_p[0][i], lf1_p[1][i], lf1_p[2][i], lf1_p[3][i]);
+									const __m128 vf2 = _mm_setr_ps(lf2_p[0][i], lf2_p[1][i], lf2_p[2][i], lf2_p[3][i]);
+									_mm_storeu_ps(pt.lambdaN, vl);
+									_mm_storeu_ps(pt.lambdaF1, vf1);
+									_mm_storeu_ps(pt.lambdaF2, vf2);
+									ln_or = _mm_or_si128(ln_or, _mm_castps_si128(vl));
+									lf_or = _mm_or_si128(lf_or, _mm_or_si128(_mm_castps_si128(vf1), _mm_castps_si128(vf2)));
+									act_b = _mm_or_ps(act_b, _mm_or_ps(_mm_cmplt_ps(vb, vz0), _mm_and_ps(_mm_cmpgt_ps(vb, vz0), _mm_cmpgt_ps(vl, vz0))));
+								}
+								auto st_arm = [&](uint32 off, uint16 *dst)
+								{
+									PlayForgeStore4U16(dst, gsrcs[0]->r1xN_x[off + i], gsrcs[1]->r1xN_x[off + i], gsrcs[2]->r1xN_x[off + i], gsrcs[3]->r1xN_x[off + i]);
+								};
+								auto st_arm_neg = [&](uint32 off, uint16 *dst)
+								{
+									PlayForgeStore4U16Neg(dst, gsrcs[0]->r1xN_x[off + i], gsrcs[1]->r1xN_x[off + i], gsrcs[2]->r1xN_x[off + i], gsrcs[3]->r1xN_x[off + i]);
+								};
+								if (c_is_sd)
+								{
+									st_arm_neg(12u, pt.r1xN_x);  st_arm_neg(16u, pt.r1xN_y);  st_arm_neg(20u, pt.r1xN_z);
+									st_arm_neg(36u, pt.r1xT1_x); st_arm_neg(40u, pt.r1xT1_y); st_arm_neg(44u, pt.r1xT1_z);
+									st_arm_neg(60u, pt.r1xT2_x); st_arm_neg(64u, pt.r1xT2_y); st_arm_neg(68u, pt.r1xT2_z);
+								}
+								else
+								{
+									st_arm(0u,  pt.r1xN_x);  st_arm(4u,  pt.r1xN_y);  st_arm(8u,  pt.r1xN_z);
+									st_arm(24u, pt.r1xT1_x); st_arm(28u, pt.r1xT1_y); st_arm(32u, pt.r1xT1_z);
+									st_arm(48u, pt.r1xT2_x); st_arm(52u, pt.r1xT2_y); st_arm(56u, pt.r1xT2_z);
+								}
+								if (c_is_dd)
+								{
+									st_arm(12u, pt.r2xN_x);  st_arm(16u, pt.r2xN_y);  st_arm(20u, pt.r2xN_z);
+									st_arm(36u, pt.r2xT1_x); st_arm(40u, pt.r2xT1_y); st_arm(44u, pt.r2xT1_z);
+									st_arm(60u, pt.r2xT2_x); st_arm(64u, pt.r2xT2_y); st_arm(68u, pt.r2xT2_z);
+								}
+							}
+							batch.allZeroBias = is_all_zero_bits(bo) ? 1u : 0u;
+							batch.allNoActiveBias = (all_zero_defer || _mm_movemask_ps(act_b) == 0) ? 1u : 0u;
+							if (!all_zero_l)
+							{
+								known_any_n = !is_all_zero_bits(ln_or);
+								known_any_f = !is_all_zero_bits(lf_or);
+							}
+						}
+						if (known_any_n || known_any_f)
+						{
+							PlayForgeWarmStartSimdBatch4IsoCore(batch, bpts, sb_mut, inWarmStartImpulseRatio, known_any_n, known_any_f);
+						}
+						else
+						{
+							batch.lastConvStamp = 0u;
+							batch.dirtyLaneMask = 0u;
+						}
 #endif
 						iso_p_cur += max_np;
 						continue;
@@ -8663,6 +9146,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 								batch.t1x, batch.t1y, batch.t1z,
 								batch.t2x, batch.t2y, batch.t2z);
 							PlayForgeStore4Floats(batch.invM1, srcs[0]->mInvMass1, srcs[1]->mInvMass1, srcs[2]->mInvMass1, srcs[3]->mInvMass1);
+#if defined(__aarch64__)
 							vst1q_f32(batch.invI1Scale, vld1q_f32(s1));
 							const float32x4_t v_is1 = vld1q_f32(is1);
 							float32x4_t v_is2 = vdupq_n_f32(0.0f);
@@ -8678,6 +9162,23 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 								vst1q_f32(batch.invM2, vz);
 								vst1q_f32(batch.invI2Scale, vz);
 							}
+#else
+							_mm_storeu_ps(batch.invI1Scale, _mm_loadu_ps(s1));
+							const __m128 v_is1 = _mm_loadu_ps(is1);
+							__m128 v_is2 = _mm_setzero_ps();
+							if (all_full_dyndyn)
+							{
+								PlayForgeStore4Floats(batch.invM2, srcs[0]->mInvMass2, srcs[1]->mInvMass2, srcs[2]->mInvMass2, srcs[3]->mInvMass2);
+								_mm_storeu_ps(batch.invI2Scale, _mm_loadu_ps(s2));
+								v_is2 = _mm_loadu_ps(is2);
+							}
+							else
+							{
+								const __m128 vz = _mm_setzero_ps();
+								_mm_storeu_ps(batch.invM2, vz);
+								_mm_storeu_ps(batch.invI2Scale, vz);
+							}
+#endif
 
 							for (uint32 i = 0; i < max_np; ++i)
 							{
@@ -10450,59 +10951,92 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 				if (mSimdUseFp32)
 				{
 					PlayForgeSimdPointIsoFp32 *iso_pts32 = mSimdIsoPointsFp32.data();
-					for (uint32 b = desc.isoBatchBegin; b < desc.isoBatchEnd; ++b)
-					{
-						if (prefetch_simd && b + 1u < desc.isoBatchEnd)
-						{
-							const PlayForgeSimdBatchIso &next_b = iso_batches[b + 1u];
-							for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
-							{
-								PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
-								if ((next_b.dynMask2 & (1u << lane)) != 0u)
-									PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
-							}
-						}
-						PlayForgeSimdBatchIso &batch = iso_batches[b];
-						any_impulse_applied |= PlayForgeSolveSimdBatchIso(batch, iso_pts32 + batch.firstPoint, sb_mut, use_eps_rsqrt, inSolveStamp, inAllowSkip);
-					}
 					const PlayForgeSimdBatchGen *gen_batches32 = mSimdGenBatches.data();
 					PlayForgeSimdPointGenFp32 *gen_pts32 = mSimdGenPointsFp32.data();
-					for (uint32 b = desc.genBatchBegin; b < desc.genBatchEnd; ++b)
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && defined(PLAYFORGE_SIMD_SOLVER_FP32)
+					static_assert(sizeof(SolverBodyVel) == sizeof(PlayForgeAvx2SolverBody), "SolverBodyVel size mismatch");
+					static_assert(offsetof(SolverBodyVel, mAngularVelocity) == offsetof(PlayForgeAvx2SolverBody, angVel), "SolverBodyVel angVel offset mismatch");
+					static_assert(offsetof(SolverBodyVel, mLastActiveStamp) == offsetof(PlayForgeAvx2SolverBody, lastActiveStamp), "SolverBodyVel stamp offset mismatch");
+					static_assert(sizeof(PlayForgeSimdBatchIso) == sizeof(PlayForgeAvx2Batch4Iso), "SimdBatch4Iso size mismatch");
+					static_assert(sizeof(PlayForgeSimdPointIsoFp32) == sizeof(PlayForgeAvx2Point4Iso), "SimdPoint4IsoFp32 size mismatch");
+					static_assert(sizeof(PlayForgeSimdBatchGen) == sizeof(PlayForgeAvx2Batch4Gen), "SimdBatch4Gen size mismatch");
+					static_assert(sizeof(PlayForgeSimdPointGenFp32) == sizeof(PlayForgeAvx2Point4Gen), "SimdPoint4Gen size mismatch");
+					if (PlayForgeCpuHasAvx2())
 					{
-						if (prefetch_simd && b + 1u < desc.genBatchEnd)
+						if (desc.isoBatchBegin < desc.isoBatchEnd)
 						{
-							const PlayForgeSimdBatchGen &next_b = gen_batches32[b + 1u];
-							for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
-							{
-								PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
-								if ((next_b.dynMask2 & (1u << lane)) != 0u)
-									PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
-							}
+							any_impulse_applied |= PlayForgeAvx2SolveIsoRange(
+								reinterpret_cast<PlayForgeAvx2Batch4Iso *>(iso_batches),
+								reinterpret_cast<PlayForgeAvx2Point4Iso *>(iso_pts32),
+								desc.isoBatchBegin, desc.isoBatchEnd, desc.isBodyDisjoint != 0u,
+								reinterpret_cast<PlayForgeAvx2SolverBody *>(sb_mut),
+								use_eps_rsqrt, inSolveStamp, inAllowSkip, prefetch_simd);
 						}
-						const PlayForgeSimdBatchGen &batch = gen_batches32[b];
-						any_impulse_applied |= PlayForgeSolveSimdBatchGen(batch, gen_pts32 + batch.firstPoint, sb_mut, use_eps_rsqrt, inSolveStamp);
+						if (desc.genBatchBegin < desc.genBatchEnd)
+						{
+							any_impulse_applied |= PlayForgeAvx2SolveGenRange(
+								reinterpret_cast<const PlayForgeAvx2Batch4Gen *>(gen_batches32),
+								reinterpret_cast<PlayForgeAvx2Point4Gen *>(gen_pts32),
+								desc.genBatchBegin, desc.genBatchEnd, desc.isBodyDisjoint != 0u,
+								reinterpret_cast<PlayForgeAvx2SolverBody *>(sb_mut),
+								use_eps_rsqrt, inSolveStamp, prefetch_simd);
+						}
+					}
+					else
+#endif
+					{
+						for (uint32 b = desc.isoBatchBegin; b < desc.isoBatchEnd; ++b)
+						{
+							if (prefetch_simd && b + 1u < desc.isoBatchEnd)
+							{
+								const PlayForgeSimdBatchIso &next_b = iso_batches[b + 1u];
+								for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
+								{
+									PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
+									if ((next_b.dynMask2 & (1u << lane)) != 0u)
+										PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
+								}
+							}
+							PlayForgeSimdBatchIso &batch = iso_batches[b];
+							any_impulse_applied |= PlayForgeSolveSimdBatchIso(batch, iso_pts32 + batch.firstPoint, sb_mut, use_eps_rsqrt, inSolveStamp, inAllowSkip);
+						}
+						for (uint32 b = desc.genBatchBegin; b < desc.genBatchEnd; ++b)
+						{
+							if (prefetch_simd && b + 1u < desc.genBatchEnd)
+							{
+								const PlayForgeSimdBatchGen &next_b = gen_batches32[b + 1u];
+								for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
+								{
+									PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
+									if ((next_b.dynMask2 & (1u << lane)) != 0u)
+										PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
+								}
+							}
+							const PlayForgeSimdBatchGen &batch = gen_batches32[b];
+							any_impulse_applied |= PlayForgeSolveSimdBatchGen(batch, gen_pts32 + batch.firstPoint, sb_mut, use_eps_rsqrt, inSolveStamp);
+						}
 					}
 				}
 				else
 #endif
 #if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && defined(PLAYFORGE_SIMD_SOLVER_FP32)
-				static_assert(sizeof(SolverBodyVel) == sizeof(PlayForgeAvx2SolverBody), "SolverBodyVel size mismatch");
-				static_assert(offsetof(SolverBodyVel, mAngularVelocity) == offsetof(PlayForgeAvx2SolverBody, angVel), "SolverBodyVel angVel offset mismatch");
-				static_assert(offsetof(SolverBodyVel, mLastActiveStamp) == offsetof(PlayForgeAvx2SolverBody, lastActiveStamp), "SolverBodyVel stamp offset mismatch");
-				static_assert(sizeof(PlayForgeSimdBatchIso) == sizeof(PlayForgeAvx2Batch4Iso), "SimdBatch4Iso size mismatch");
-				static_assert(sizeof(PlayForgeSimdPointIso) == sizeof(PlayForgeAvx2Point4Iso), "SimdPoint4Iso size mismatch");
-				static_assert(sizeof(PlayForgeSimdBatchGen) == sizeof(PlayForgeAvx2Batch4Gen), "SimdBatch4Gen size mismatch");
-				static_assert(sizeof(PlayForgeSimdPointGen) == sizeof(PlayForgeAvx2Point4Gen), "SimdPoint4Gen size mismatch");
 				if (PlayForgeCpuHasAvx2())
 				{
+					static_assert(sizeof(PlayForgeSimdPointIso) == sizeof(PlayForgeAvx2Point4IsoFp16), "SimdPoint4IsoFp16 size mismatch");
+					auto mat_thunk = [](const void *inCtx, PlayForgeAvx2Batch4Iso &ioB, PlayForgeAvx2Point4IsoFp16 *ioP) {
+						static_cast<const ContactConstraintManager *>(inCtx)->MaterializeDeferredSimdBatchIso(
+							reinterpret_cast<PlayForgeSimdBatchIso &>(ioB),
+							reinterpret_cast<PlayForgeSimdPointIso *>(ioP));
+					};
 					if (desc.isoBatchBegin < desc.isoBatchEnd)
 					{
-						any_impulse_applied |= PlayForgeAvx2SolveIsoRange(
+						any_impulse_applied |= PlayForgeAvx2SolveIsoRangeFp16(
 							reinterpret_cast<PlayForgeAvx2Batch4Iso *>(iso_batches),
-							reinterpret_cast<PlayForgeAvx2Point4Iso *>(iso_pts),
+							reinterpret_cast<PlayForgeAvx2Point4IsoFp16 *>(iso_pts),
 							desc.isoBatchBegin, desc.isoBatchEnd, desc.isBodyDisjoint != 0u,
 							reinterpret_cast<PlayForgeAvx2SolverBody *>(sb_mut),
-							use_eps_rsqrt, inSolveStamp, inAllowSkip, prefetch_simd);
+							use_eps_rsqrt, inSolveStamp, inAllowSkip, prefetch_simd,
+							mat_thunk, this);
 					}
 					if (desc.genBatchBegin < desc.genBatchEnd)
 					{

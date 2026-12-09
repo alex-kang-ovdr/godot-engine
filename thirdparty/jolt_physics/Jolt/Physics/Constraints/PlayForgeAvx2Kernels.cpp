@@ -35,6 +35,28 @@ inline __m256 Load8(const float *inLo4, const float *inHi4)
 	return _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(inLo4)), _mm_loadu_ps(inHi4), 1);
 }
 
+inline __m128 LoadArm4(const float *inPtr)
+{
+	return _mm_loadu_ps(inPtr);
+}
+
+inline __m128 LoadArm4(const uint16_t *inPtr)
+{
+	return _mm_cvtph_ps(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(inPtr)));
+}
+
+inline __m256 LoadArm8(const float *inLo4, const float *inHi4)
+{
+	return Load8(inLo4, inHi4);
+}
+
+inline __m256 LoadArm8(const uint16_t *inLo4, const uint16_t *inHi4)
+{
+	const __m128i lo = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(inLo4));
+	const __m128i hi = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(inHi4));
+	return _mm256_cvtph_ps(_mm_unpacklo_epi64(lo, hi));
+}
+
 inline void Store8(float *outLo4, float *outHi4, __m256 inV)
 {
 	_mm_storeu_ps(outLo4, _mm256_castps256_ps128(inV));
@@ -218,9 +240,64 @@ inline void ClampFriction8(__m256 &ioL1, __m256 &ioL2, __m256 inMu, __m256 inLam
 	}
 }
 
+inline bool TrySkipDeferredIso4(
+	PlayForgeAvx2Batch4Iso &ioBatch,
+	const PlayForgeAvx2SolverBody *inBodies,
+	bool inUseEps,
+	uint32_t inSolveStamp,
+	bool inAllowSkip)
+{
+	if (inAllowSkip && ioBatch.lastConvStamp != 0u)
+	{
+		if (CanSkipIso(ioBatch, inBodies, true))
+			return true;
+	}
+	if (!inUseEps)
+		return false;
+
+	__m128 v1x, v1y, v1z, w1x, w1y, w1z;
+	Gather4(inBodies, ioBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
+	const __m128 invM1 = _mm_loadu_ps(ioBatch.invM1);
+	const __m128 invI1 = _mm_loadu_ps(ioBatch.invI1);
+	bool can_skip = false;
+	if (ioBatch.dynMask2 != 0u)
+	{
+		__m128 v2x, v2y, v2z, w2x, w2y, w2z;
+		Gather4(inBodies, ioBatch.bodyIdx2, v2x, v2y, v2z, w2x, w2y, w2z);
+		const __m128 invM2 = _mm_loadu_ps(ioBatch.invM2);
+		const __m128 invI2 = _mm_loadu_ps(ioBatch.invI2);
+		const __m128 invM_sum = _mm_add_ps(invM1, invM2);
+		const __m128 dvx = _mm_sub_ps(v1x, v2x), dvy = _mm_sub_ps(v1y, v2y), dvz = _mm_sub_ps(v1z, v2z);
+		const __m128 dv_sq = _mm_fmadd_ps(dvx, dvx, _mm_fmadd_ps(dvy, dvy, _mm_mul_ps(dvz, dvz)));
+		const __m128 w1_sq = _mm_fmadd_ps(w1x, w1x, _mm_fmadd_ps(w1y, w1y, _mm_mul_ps(w1z, w1z)));
+		const __m128 w2_sq = _mm_fmadd_ps(w2x, w2x, _mm_fmadd_ps(w2y, w2y, _mm_mul_ps(w2z, w2z)));
+		const __m128 v_lim_s = _mm_mul_ps(invM_sum, _mm_set1_ps(3.0e-6f));
+		const __m128 fail = _mm_or_ps(
+			_mm_cmpgt_ps(dv_sq, _mm_mul_ps(v_lim_s, v_lim_s)),
+			_mm_or_ps(
+				_mm_cmpgt_ps(w1_sq, _mm_mul_ps(_mm_mul_ps(invM_sum, invI1), _mm_set1_ps(3.6e-11f))),
+				_mm_cmpgt_ps(w2_sq, _mm_mul_ps(_mm_mul_ps(invM_sum, invI2), _mm_set1_ps(3.6e-11f)))));
+		can_skip = (_mm_movemask_ps(fail) == 0);
+	}
+	else
+	{
+		const __m128 v_sq = _mm_fmadd_ps(v1x, v1x, _mm_fmadd_ps(v1y, v1y, _mm_mul_ps(v1z, v1z)));
+		const __m128 w_sq = _mm_fmadd_ps(w1x, w1x, _mm_fmadd_ps(w1y, w1y, _mm_mul_ps(w1z, w1z)));
+		const __m128 v_lim_s = _mm_mul_ps(invM1, _mm_set1_ps(3.0e-6f));
+		const __m128 fail = _mm_or_ps(
+			_mm_cmpgt_ps(v_sq, _mm_mul_ps(v_lim_s, v_lim_s)),
+			_mm_cmpgt_ps(w_sq, _mm_mul_ps(_mm_mul_ps(invM1, invI1), _mm_set1_ps(3.6e-11f))));
+		can_skip = (_mm_movemask_ps(fail) == 0);
+	}
+	if (can_skip && inSolveStamp != 0u)
+		ioBatch.lastConvStamp = inSolveStamp;
+	return can_skip;
+}
+
+template <typename PointIsoT>
 bool SolveIso4Fma(
 	PlayForgeAvx2Batch4Iso &ioBatch,
-	PlayForgeAvx2Point4Iso *ioPts,
+	PointIsoT *ioPts,
 	PlayForgeAvx2SolverBody *ioBodies,
 	bool inUseEps,
 	uint32_t inSolveStamp)
@@ -245,12 +322,12 @@ bool SolveIso4Fma(
 			const __m128 mu = _mm_loadu_ps(ioBatch.mu);
 			for (uint32_t i = 0; i < np; ++i)
 			{
-				PlayForgeAvx2Point4Iso &pt = ioPts[i];
-				const __m128 r1xT1x = _mm_loadu_ps(pt.r1xT1_x), r1xT1y = _mm_loadu_ps(pt.r1xT1_y), r1xT1z = _mm_loadu_ps(pt.r1xT1_z);
+				PointIsoT &pt = ioPts[i];
+				const __m128 r1xT1x = LoadArm4(pt.r1xT1_x), r1xT1y = LoadArm4(pt.r1xT1_y), r1xT1z = LoadArm4(pt.r1xT1_z);
 				__m128 jv1 = _mm_fmadd_ps(r1xT1z, w1z, _mm_fmadd_ps(r1xT1y, w1y, _mm_fmadd_ps(r1xT1x, w1x,
 					_mm_fmadd_ps(t1z, v1z, _mm_fmadd_ps(t1y, v1y, _mm_mul_ps(t1x, v1x))))));
 
-				const __m128 r1xT2x = _mm_loadu_ps(pt.r1xT2_x), r1xT2y = _mm_loadu_ps(pt.r1xT2_y), r1xT2z = _mm_loadu_ps(pt.r1xT2_z);
+				const __m128 r1xT2x = LoadArm4(pt.r1xT2_x), r1xT2y = LoadArm4(pt.r1xT2_y), r1xT2z = LoadArm4(pt.r1xT2_z);
 				__m128 jv2 = _mm_fmadd_ps(r1xT2z, w1z, _mm_fmadd_ps(r1xT2y, w1y, _mm_fmadd_ps(r1xT2x, w1x,
 					_mm_fmadd_ps(t2z, v1z, _mm_fmadd_ps(t2y, v1y, _mm_mul_ps(t2x, v1x))))));
 
@@ -278,8 +355,8 @@ bool SolveIso4Fma(
 		const bool zero_bias = (ioBatch.allZeroBias != 0u);
 		for (uint32_t i = 0; i < np; ++i)
 		{
-			PlayForgeAvx2Point4Iso &pt = ioPts[i];
-			const __m128 r1x = _mm_loadu_ps(pt.r1xN_x), r1y = _mm_loadu_ps(pt.r1xN_y), r1z = _mm_loadu_ps(pt.r1xN_z);
+			PointIsoT &pt = ioPts[i];
+			const __m128 r1x = LoadArm4(pt.r1xN_x), r1y = LoadArm4(pt.r1xN_y), r1z = LoadArm4(pt.r1xN_z);
 			const __m128 jv = _mm_fmadd_ps(r1z, w1z, _mm_fmadd_ps(r1y, w1y, _mm_fmadd_ps(r1x, w1x,
 				_mm_fmadd_ps(nz, v1z, _mm_fmadd_ps(ny, v1y, _mm_mul_ps(nx, v1x))))));
 			const __m128 old_l = _mm_loadu_ps(pt.lambdaN);
@@ -331,16 +408,16 @@ bool SolveIso4Fma(
 		const __m128 mu = _mm_loadu_ps(ioBatch.mu);
 		for (uint32_t i = 0; i < np; ++i)
 		{
-			PlayForgeAvx2Point4Iso &pt = ioPts[i];
+			PointIsoT &pt = ioPts[i];
 			const __m128 dvx = _mm_sub_ps(v1x, v2x), dvy = _mm_sub_ps(v1y, v2y), dvz = _mm_sub_ps(v1z, v2z);
-			const __m128 r1xT1x = _mm_loadu_ps(pt.r1xT1_x), r1xT1y = _mm_loadu_ps(pt.r1xT1_y), r1xT1z = _mm_loadu_ps(pt.r1xT1_z);
-			const __m128 r2xT1x = _mm_loadu_ps(pt.r2xT1_x), r2xT1y = _mm_loadu_ps(pt.r2xT1_y), r2xT1z = _mm_loadu_ps(pt.r2xT1_z);
+			const __m128 r1xT1x = LoadArm4(pt.r1xT1_x), r1xT1y = LoadArm4(pt.r1xT1_y), r1xT1z = LoadArm4(pt.r1xT1_z);
+			const __m128 r2xT1x = LoadArm4(pt.r2xT1_x), r2xT1y = LoadArm4(pt.r2xT1_y), r2xT1z = LoadArm4(pt.r2xT1_z);
 			__m128 jv1 = _mm_fnmadd_ps(r2xT1z, w2z, _mm_fnmadd_ps(r2xT1y, w2y, _mm_fnmadd_ps(r2xT1x, w2x,
 				_mm_fmadd_ps(r1xT1z, w1z, _mm_fmadd_ps(r1xT1y, w1y, _mm_fmadd_ps(r1xT1x, w1x,
 					_mm_fmadd_ps(t1z, dvz, _mm_fmadd_ps(t1y, dvy, _mm_mul_ps(t1x, dvx)))))))));
 
-			const __m128 r1xT2x = _mm_loadu_ps(pt.r1xT2_x), r1xT2y = _mm_loadu_ps(pt.r1xT2_y), r1xT2z = _mm_loadu_ps(pt.r1xT2_z);
-			const __m128 r2xT2x = _mm_loadu_ps(pt.r2xT2_x), r2xT2y = _mm_loadu_ps(pt.r2xT2_y), r2xT2z = _mm_loadu_ps(pt.r2xT2_z);
+			const __m128 r1xT2x = LoadArm4(pt.r1xT2_x), r1xT2y = LoadArm4(pt.r1xT2_y), r1xT2z = LoadArm4(pt.r1xT2_z);
+			const __m128 r2xT2x = LoadArm4(pt.r2xT2_x), r2xT2y = LoadArm4(pt.r2xT2_y), r2xT2z = LoadArm4(pt.r2xT2_z);
 			__m128 jv2 = _mm_fnmadd_ps(r2xT2z, w2z, _mm_fnmadd_ps(r2xT2y, w2y, _mm_fnmadd_ps(r2xT2x, w2x,
 				_mm_fmadd_ps(r1xT2z, w1z, _mm_fmadd_ps(r1xT2y, w1y, _mm_fmadd_ps(r1xT2x, w1x,
 					_mm_fmadd_ps(t2z, dvz, _mm_fmadd_ps(t2y, dvy, _mm_mul_ps(t2x, dvx)))))))));
@@ -377,9 +454,9 @@ bool SolveIso4Fma(
 	const bool zero_bias = (ioBatch.allZeroBias != 0u);
 	for (uint32_t i = 0; i < np; ++i)
 	{
-		PlayForgeAvx2Point4Iso &pt = ioPts[i];
-		const __m128 r1x = _mm_loadu_ps(pt.r1xN_x), r1y = _mm_loadu_ps(pt.r1xN_y), r1z = _mm_loadu_ps(pt.r1xN_z);
-		const __m128 r2x = _mm_loadu_ps(pt.r2xN_x), r2y = _mm_loadu_ps(pt.r2xN_y), r2z = _mm_loadu_ps(pt.r2xN_z);
+		PointIsoT &pt = ioPts[i];
+		const __m128 r1x = LoadArm4(pt.r1xN_x), r1y = LoadArm4(pt.r1xN_y), r1z = LoadArm4(pt.r1xN_z);
+		const __m128 r2x = LoadArm4(pt.r2xN_x), r2y = LoadArm4(pt.r2xN_y), r2z = LoadArm4(pt.r2xN_z);
 		const __m128 jv = _mm_fnmadd_ps(r2z, w2z, _mm_fnmadd_ps(r2y, w2y, _mm_fnmadd_ps(r2x, w2x,
 			_mm_fmadd_ps(r1z, w1z, _mm_fmadd_ps(r1y, w1y, _mm_fmadd_ps(r1x, w1x,
 				_mm_fmadd_ps(nz, _mm_sub_ps(v1z, v2z), _mm_fmadd_ps(ny, _mm_sub_ps(v1y, v2y), _mm_mul_ps(nx, _mm_sub_ps(v1x, v2x))))))))));
@@ -418,10 +495,11 @@ bool SolveIso4Fma(
 	return sig_mask != 0u;
 }
 
-// Fused 8-wide __m256 AVX2+FMA solve for two body-disjoint compatible 4-wide isotropic batches (100% FP32-exact)
+// Fused 8-wide __m256 AVX2+FMA(+F16C) solve for two body-disjoint compatible 4-wide isotropic batches
+template <typename PointIsoT>
 bool SolveIso8Fused(
-	PlayForgeAvx2Batch4Iso &ioA, PlayForgeAvx2Point4Iso *ioPtsA,
-	PlayForgeAvx2Batch4Iso &ioB, PlayForgeAvx2Point4Iso *ioPtsB,
+	PlayForgeAvx2Batch4Iso &ioA, PointIsoT *ioPtsA,
+	PlayForgeAvx2Batch4Iso &ioB, PointIsoT *ioPtsB,
 	PlayForgeAvx2SolverBody *ioBodies,
 	bool inUseEps,
 	uint32_t inSolveStamp)
@@ -445,12 +523,12 @@ bool SolveIso8Fused(
 			const __m256 mu = Load8(ioA.mu, ioB.mu);
 			for (uint32_t i = 0; i < np; ++i)
 			{
-				PlayForgeAvx2Point4Iso &ptA = ioPtsA[i], &ptB = ioPtsB[i];
-				const __m256 r1xT1x = Load8(ptA.r1xT1_x, ptB.r1xT1_x), r1xT1y = Load8(ptA.r1xT1_y, ptB.r1xT1_y), r1xT1z = Load8(ptA.r1xT1_z, ptB.r1xT1_z);
+				PointIsoT &ptA = ioPtsA[i], &ptB = ioPtsB[i];
+				const __m256 r1xT1x = LoadArm8(ptA.r1xT1_x, ptB.r1xT1_x), r1xT1y = LoadArm8(ptA.r1xT1_y, ptB.r1xT1_y), r1xT1z = LoadArm8(ptA.r1xT1_z, ptB.r1xT1_z);
 				const __m256 jv1 = _mm256_fmadd_ps(r1xT1z, w1z, _mm256_fmadd_ps(r1xT1y, w1y, _mm256_fmadd_ps(r1xT1x, w1x,
 					_mm256_fmadd_ps(t1z, v1z, _mm256_fmadd_ps(t1y, v1y, _mm256_mul_ps(t1x, v1x))))));
 
-				const __m256 r1xT2x = Load8(ptA.r1xT2_x, ptB.r1xT2_x), r1xT2y = Load8(ptA.r1xT2_y, ptB.r1xT2_y), r1xT2z = Load8(ptA.r1xT2_z, ptB.r1xT2_z);
+				const __m256 r1xT2x = LoadArm8(ptA.r1xT2_x, ptB.r1xT2_x), r1xT2y = LoadArm8(ptA.r1xT2_y, ptB.r1xT2_y), r1xT2z = LoadArm8(ptA.r1xT2_z, ptB.r1xT2_z);
 				const __m256 jv2 = _mm256_fmadd_ps(r1xT2z, w1z, _mm256_fmadd_ps(r1xT2y, w1y, _mm256_fmadd_ps(r1xT2x, w1x,
 					_mm256_fmadd_ps(t2z, v1z, _mm256_fmadd_ps(t2y, v1y, _mm256_mul_ps(t2x, v1x))))));
 
@@ -478,8 +556,8 @@ bool SolveIso8Fused(
 		const __m256 nm1x = _mm256_mul_ps(nx, invM1), nm1y = _mm256_mul_ps(ny, invM1), nm1z = _mm256_mul_ps(nz, invM1);
 		for (uint32_t i = 0; i < np; ++i)
 		{
-			PlayForgeAvx2Point4Iso &ptA = ioPtsA[i], &ptB = ioPtsB[i];
-			const __m256 r1x = Load8(ptA.r1xN_x, ptB.r1xN_x), r1y = Load8(ptA.r1xN_y, ptB.r1xN_y), r1z = Load8(ptA.r1xN_z, ptB.r1xN_z);
+			PointIsoT &ptA = ioPtsA[i], &ptB = ioPtsB[i];
+			const __m256 r1x = LoadArm8(ptA.r1xN_x, ptB.r1xN_x), r1y = LoadArm8(ptA.r1xN_y, ptB.r1xN_y), r1z = LoadArm8(ptA.r1xN_z, ptB.r1xN_z);
 			const __m256 jv = _mm256_fmadd_ps(r1z, w1z, _mm256_fmadd_ps(r1y, w1y, _mm256_fmadd_ps(r1x, w1x,
 				_mm256_fmadd_ps(nz, v1z, _mm256_fmadd_ps(ny, v1y, _mm256_mul_ps(nx, v1x))))));
 			const __m256 old_l = Load8(ptA.lambdaN, ptB.lambdaN);
@@ -536,16 +614,16 @@ bool SolveIso8Fused(
 		const __m256 mu = Load8(ioA.mu, ioB.mu);
 		for (uint32_t i = 0; i < np; ++i)
 		{
-			PlayForgeAvx2Point4Iso &ptA = ioPtsA[i], &ptB = ioPtsB[i];
+			PointIsoT &ptA = ioPtsA[i], &ptB = ioPtsB[i];
 			const __m256 dvx = _mm256_sub_ps(v1x, v2x), dvy = _mm256_sub_ps(v1y, v2y), dvz = _mm256_sub_ps(v1z, v2z);
-			const __m256 r1xT1x = Load8(ptA.r1xT1_x, ptB.r1xT1_x), r1xT1y = Load8(ptA.r1xT1_y, ptB.r1xT1_y), r1xT1z = Load8(ptA.r1xT1_z, ptB.r1xT1_z);
-			const __m256 r2xT1x = Load8(ptA.r2xT1_x, ptB.r2xT1_x), r2xT1y = Load8(ptA.r2xT1_y, ptB.r2xT1_y), r2xT1z = Load8(ptA.r2xT1_z, ptB.r2xT1_z);
+			const __m256 r1xT1x = LoadArm8(ptA.r1xT1_x, ptB.r1xT1_x), r1xT1y = LoadArm8(ptA.r1xT1_y, ptB.r1xT1_y), r1xT1z = LoadArm8(ptA.r1xT1_z, ptB.r1xT1_z);
+			const __m256 r2xT1x = LoadArm8(ptA.r2xT1_x, ptB.r2xT1_x), r2xT1y = LoadArm8(ptA.r2xT1_y, ptB.r2xT1_y), r2xT1z = LoadArm8(ptA.r2xT1_z, ptB.r2xT1_z);
 			const __m256 jv1 = _mm256_fnmadd_ps(r2xT1z, w2z, _mm256_fnmadd_ps(r2xT1y, w2y, _mm256_fnmadd_ps(r2xT1x, w2x,
 				_mm256_fmadd_ps(r1xT1z, w1z, _mm256_fmadd_ps(r1xT1y, w1y, _mm256_fmadd_ps(r1xT1x, w1x,
 					_mm256_fmadd_ps(t1z, dvz, _mm256_fmadd_ps(t1y, dvy, _mm256_mul_ps(t1x, dvx)))))))));
 
-			const __m256 r1xT2x = Load8(ptA.r1xT2_x, ptB.r1xT2_x), r1xT2y = Load8(ptA.r1xT2_y, ptB.r1xT2_y), r1xT2z = Load8(ptA.r1xT2_z, ptB.r1xT2_z);
-			const __m256 r2xT2x = Load8(ptA.r2xT2_x, ptB.r2xT2_x), r2xT2y = Load8(ptA.r2xT2_y, ptB.r2xT2_y), r2xT2z = Load8(ptA.r2xT2_z, ptB.r2xT2_z);
+			const __m256 r1xT2x = LoadArm8(ptA.r1xT2_x, ptB.r1xT2_x), r1xT2y = LoadArm8(ptA.r1xT2_y, ptB.r1xT2_y), r1xT2z = LoadArm8(ptA.r1xT2_z, ptB.r1xT2_z);
+			const __m256 r2xT2x = LoadArm8(ptA.r2xT2_x, ptB.r2xT2_x), r2xT2y = LoadArm8(ptA.r2xT2_y, ptB.r2xT2_y), r2xT2z = LoadArm8(ptA.r2xT2_z, ptB.r2xT2_z);
 			const __m256 jv2 = _mm256_fnmadd_ps(r2xT2z, w2z, _mm256_fnmadd_ps(r2xT2y, w2y, _mm256_fnmadd_ps(r2xT2x, w2x,
 				_mm256_fmadd_ps(r1xT2z, w1z, _mm256_fmadd_ps(r1xT2y, w1y, _mm256_fmadd_ps(r1xT2x, w1x,
 					_mm256_fmadd_ps(t2z, dvz, _mm256_fmadd_ps(t2y, dvy, _mm256_mul_ps(t2x, dvx)))))))));
@@ -582,9 +660,9 @@ bool SolveIso8Fused(
 	const __m256 nm2x = _mm256_mul_ps(nx, invM2), nm2y = _mm256_mul_ps(ny, invM2), nm2z = _mm256_mul_ps(nz, invM2);
 	for (uint32_t i = 0; i < np; ++i)
 	{
-		PlayForgeAvx2Point4Iso &ptA = ioPtsA[i], &ptB = ioPtsB[i];
-		const __m256 r1x = Load8(ptA.r1xN_x, ptB.r1xN_x), r1y = Load8(ptA.r1xN_y, ptB.r1xN_y), r1z = Load8(ptA.r1xN_z, ptB.r1xN_z);
-		const __m256 r2x = Load8(ptA.r2xN_x, ptB.r2xN_x), r2y = Load8(ptA.r2xN_y, ptB.r2xN_y), r2z = Load8(ptA.r2xN_z, ptB.r2xN_z);
+		PointIsoT &ptA = ioPtsA[i], &ptB = ioPtsB[i];
+		const __m256 r1x = LoadArm8(ptA.r1xN_x, ptB.r1xN_x), r1y = LoadArm8(ptA.r1xN_y, ptB.r1xN_y), r1z = LoadArm8(ptA.r1xN_z, ptB.r1xN_z);
+		const __m256 r2x = LoadArm8(ptA.r2xN_x, ptB.r2xN_x), r2y = LoadArm8(ptA.r2xN_y, ptB.r2xN_y), r2z = LoadArm8(ptA.r2xN_z, ptB.r2xN_z);
 		const __m256 jv = _mm256_fnmadd_ps(r2z, w2z, _mm256_fnmadd_ps(r2y, w2y, _mm256_fnmadd_ps(r2x, w2x,
 			_mm256_fmadd_ps(r1z, w1z, _mm256_fmadd_ps(r1y, w1y, _mm256_fmadd_ps(r1x, w1x,
 				_mm256_fmadd_ps(nz, _mm256_sub_ps(v1z, v2z), _mm256_fmadd_ps(ny, _mm256_sub_ps(v1y, v2y), _mm256_mul_ps(nx, _mm256_sub_ps(v1x, v2x))))))))));
@@ -1022,6 +1100,202 @@ bool SolveGen8Fused(
 }
 
 } // anonymous namespace
+
+void PlayForgeAvx2Store4F16(const float in4[4], uint16_t out4[4])
+{
+	const __m128 v = _mm_loadu_ps(in4);
+	_mm_storel_epi64(reinterpret_cast<__m128i *>(out4), _mm_cvtps_ph(v, _MM_FROUND_TO_NEAREST_INT));
+}
+
+void PlayForgeAvx2Load4F16(const uint16_t in4[4], float out4[4])
+{
+	const __m128i h = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in4));
+	_mm_storeu_ps(out4, _mm_cvtph_ps(h));
+}
+
+void PlayForgeAvx2WarmStartIso4Fp16(
+	PlayForgeAvx2Batch4Iso &ioBatch,
+	PlayForgeAvx2Point4IsoFp16 *ioPts,
+	PlayForgeAvx2SolverBody *ioBodies,
+	float inWarmStartImpulseRatio,
+	bool inAnyNormal,
+	bool inAnyFriction)
+{
+	ioBatch.lastConvStamp = 0u;
+	ioBatch.dirtyLaneMask = (inWarmStartImpulseRatio != 1.0f) ? 0x0Fu : 0u;
+	if (!inAnyNormal && !inAnyFriction)
+		return;
+
+	const __m128 ratio = _mm_set1_ps(inWarmStartImpulseRatio);
+	const __m128 invM1 = _mm_loadu_ps(ioBatch.invM1);
+	const __m128 invI1 = _mm_loadu_ps(ioBatch.invI1);
+	const __m128 nx = _mm_loadu_ps(ioBatch.nx), ny = _mm_loadu_ps(ioBatch.ny), nz = _mm_loadu_ps(ioBatch.nz);
+	const __m128 t1x = _mm_loadu_ps(ioBatch.t1x), t1y = _mm_loadu_ps(ioBatch.t1y), t1z = _mm_loadu_ps(ioBatch.t1z);
+	const __m128 t2x = _mm_loadu_ps(ioBatch.t2x), t2y = _mm_loadu_ps(ioBatch.t2y), t2z = _mm_loadu_ps(ioBatch.t2z);
+	const uint32_t np = ioBatch.numPoints;
+	const bool do_f = inAnyFriction && (ioBatch.hasFriction != 0u);
+
+	__m128 dv1x = _mm_setzero_ps(), dv1y = _mm_setzero_ps(), dv1z = _mm_setzero_ps();
+	__m128 dw1x = _mm_setzero_ps(), dw1y = _mm_setzero_ps(), dw1z = _mm_setzero_ps();
+	__m128 dw2x = _mm_setzero_ps(), dw2y = _mm_setzero_ps(), dw2z = _mm_setzero_ps();
+	const bool has2 = (ioBatch.dynMask2 != 0u);
+
+	for (uint32_t i = 0; i < np; ++i)
+	{
+		PlayForgeAvx2Point4IsoFp16 &pt = ioPts[i];
+		if (inAnyNormal)
+		{
+			const __m128 ln = _mm_mul_ps(_mm_loadu_ps(pt.lambdaN), ratio);
+			_mm_storeu_ps(pt.lambdaN, ln);
+			dv1x = _mm_fmadd_ps(nx, ln, dv1x);
+			dv1y = _mm_fmadd_ps(ny, ln, dv1y);
+			dv1z = _mm_fmadd_ps(nz, ln, dv1z);
+			dw1x = _mm_fmadd_ps(LoadArm4(pt.r1xN_x), ln, dw1x);
+			dw1y = _mm_fmadd_ps(LoadArm4(pt.r1xN_y), ln, dw1y);
+			dw1z = _mm_fmadd_ps(LoadArm4(pt.r1xN_z), ln, dw1z);
+			if (has2)
+			{
+				dw2x = _mm_fmadd_ps(LoadArm4(pt.r2xN_x), ln, dw2x);
+				dw2y = _mm_fmadd_ps(LoadArm4(pt.r2xN_y), ln, dw2y);
+				dw2z = _mm_fmadd_ps(LoadArm4(pt.r2xN_z), ln, dw2z);
+			}
+		}
+		if (do_f)
+		{
+			const __m128 lf1 = _mm_mul_ps(_mm_loadu_ps(pt.lambdaF1), ratio);
+			const __m128 lf2 = _mm_mul_ps(_mm_loadu_ps(pt.lambdaF2), ratio);
+			_mm_storeu_ps(pt.lambdaF1, lf1);
+			_mm_storeu_ps(pt.lambdaF2, lf2);
+			dv1x = _mm_fmadd_ps(t1x, lf1, _mm_fmadd_ps(t2x, lf2, dv1x));
+			dv1y = _mm_fmadd_ps(t1y, lf1, _mm_fmadd_ps(t2y, lf2, dv1y));
+			dv1z = _mm_fmadd_ps(t1z, lf1, _mm_fmadd_ps(t2z, lf2, dv1z));
+			dw1x = _mm_fmadd_ps(LoadArm4(pt.r1xT1_x), lf1, _mm_fmadd_ps(LoadArm4(pt.r1xT2_x), lf2, dw1x));
+			dw1y = _mm_fmadd_ps(LoadArm4(pt.r1xT1_y), lf1, _mm_fmadd_ps(LoadArm4(pt.r1xT2_y), lf2, dw1y));
+			dw1z = _mm_fmadd_ps(LoadArm4(pt.r1xT1_z), lf1, _mm_fmadd_ps(LoadArm4(pt.r1xT2_z), lf2, dw1z));
+			if (has2)
+			{
+				dw2x = _mm_fmadd_ps(LoadArm4(pt.r2xT1_x), lf1, _mm_fmadd_ps(LoadArm4(pt.r2xT2_x), lf2, dw2x));
+				dw2y = _mm_fmadd_ps(LoadArm4(pt.r2xT1_y), lf1, _mm_fmadd_ps(LoadArm4(pt.r2xT2_y), lf2, dw2y));
+				dw2z = _mm_fmadd_ps(LoadArm4(pt.r2xT1_z), lf1, _mm_fmadd_ps(LoadArm4(pt.r2xT2_z), lf2, dw2z));
+			}
+		}
+	}
+
+	if (ioBatch.dynMask1 != 0u)
+	{
+		__m128 v1x, v1y, v1z, w1x, w1y, w1z;
+		Gather4(ioBodies, ioBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
+		v1x = _mm_fnmadd_ps(invM1, dv1x, v1x);
+		v1y = _mm_fnmadd_ps(invM1, dv1y, v1y);
+		v1z = _mm_fnmadd_ps(invM1, dv1z, v1z);
+		w1x = _mm_fnmadd_ps(invI1, dw1x, w1x);
+		w1y = _mm_fnmadd_ps(invI1, dw1y, w1y);
+		w1z = _mm_fnmadd_ps(invI1, dw1z, w1z);
+		Scatter4(ioBodies, ioBatch.bodyIdx1, ioBatch.dynMask1, v1x, v1y, v1z, w1x, w1y, w1z);
+	}
+	if (has2)
+	{
+		const __m128 invM2 = _mm_loadu_ps(ioBatch.invM2);
+		const __m128 invI2 = _mm_loadu_ps(ioBatch.invI2);
+		__m128 v2x, v2y, v2z, w2x, w2y, w2z;
+		Gather4(ioBodies, ioBatch.bodyIdx2, v2x, v2y, v2z, w2x, w2y, w2z);
+		v2x = _mm_fmadd_ps(invM2, dv1x, v2x);
+		v2y = _mm_fmadd_ps(invM2, dv1y, v2y);
+		v2z = _mm_fmadd_ps(invM2, dv1z, v2z);
+		w2x = _mm_fmadd_ps(invI2, dw2x, w2x);
+		w2y = _mm_fmadd_ps(invI2, dw2y, w2y);
+		w2z = _mm_fmadd_ps(invI2, dw2z, w2z);
+		Scatter4(ioBodies, ioBatch.bodyIdx2, ioBatch.dynMask2, v2x, v2y, v2z, w2x, w2y, w2z);
+	}
+}
+
+bool PlayForgeAvx2SolveIsoRangeFp16(
+	PlayForgeAvx2Batch4Iso *ioBatches,
+	PlayForgeAvx2Point4IsoFp16 *ioPts,
+	uint32_t inBegin,
+	uint32_t inEnd,
+	bool inIsBodyDisjoint,
+	PlayForgeAvx2SolverBody *ioBodies,
+	bool inUseEps,
+	uint32_t inSolveStamp,
+	bool inAllowSkip,
+	bool inPrefetch,
+	PlayForgeAvx2MaterializeFn inMaterializeFn,
+	const void *inMaterializeCtx)
+{
+	bool any = false;
+	for (uint32_t b = inBegin; b < inEnd; )
+	{
+		PlayForgeAvx2Batch4Iso &bA = ioBatches[b];
+		if ((bA.allPoseStatic & 2u) != 0u)
+		{
+			if (TrySkipDeferredIso4(bA, ioBodies, inUseEps, inSolveStamp, inAllowSkip))
+			{
+				++b;
+				continue;
+			}
+			inMaterializeFn(inMaterializeCtx, bA, ioPts + bA.firstPoint);
+		}
+		else if (CanSkipIso(bA, ioBodies, inAllowSkip))
+		{
+			++b;
+			continue;
+		}
+		if (inIsBodyDisjoint && (b + 1u) < inEnd)
+		{
+			PlayForgeAvx2Batch4Iso &bB = ioBatches[b + 1u];
+			bool skipB = false;
+			if ((bB.allPoseStatic & 2u) != 0u)
+			{
+				if (TrySkipDeferredIso4(bB, ioBodies, inUseEps, inSolveStamp, inAllowSkip))
+					skipB = true;
+				else
+					inMaterializeFn(inMaterializeCtx, bB, ioPts + bB.firstPoint);
+			}
+			else if (CanSkipIso(bB, ioBodies, inAllowSkip))
+			{
+				skipB = true;
+			}
+			if (skipB)
+			{
+				any |= SolveIso4Fma(bA, ioPts + bA.firstPoint, ioBodies, inUseEps, inSolveStamp);
+				b += 2u;
+				continue;
+			}
+			if (bA.numPoints == bB.numPoints &&
+				(bA.dynMask2 == 0u) == (bB.dynMask2 == 0u) &&
+				bA.hasFriction == bB.hasFriction)
+			{
+				if (inPrefetch && (b + 2u) < inEnd)
+				{
+					const PlayForgeAvx2Batch4Iso &nb = ioBatches[b + 2u];
+					for (uint32_t lane = 0; lane < 4u; ++lane)
+					{
+						PrefetchT0(&ioBodies[nb.bodyIdx1[lane]]);
+						if ((nb.dynMask2 & (1u << lane)) != 0u)
+							PrefetchT0(&ioBodies[nb.bodyIdx2[lane]]);
+					}
+				}
+				any |= SolveIso8Fused(bA, ioPts + bA.firstPoint, bB, ioPts + bB.firstPoint, ioBodies, inUseEps, inSolveStamp);
+				b += 2u;
+				continue;
+			}
+		}
+		if (inPrefetch && (b + 1u) < inEnd)
+		{
+			const PlayForgeAvx2Batch4Iso &nb = ioBatches[b + 1u];
+			for (uint32_t lane = 0; lane < 4u; ++lane)
+			{
+				PrefetchT0(&ioBodies[nb.bodyIdx1[lane]]);
+				if ((nb.dynMask2 & (1u << lane)) != 0u)
+					PrefetchT0(&ioBodies[nb.bodyIdx2[lane]]);
+			}
+		}
+		any |= SolveIso4Fma(bA, ioPts + bA.firstPoint, ioBodies, inUseEps, inSolveStamp);
+		++b;
+	}
+	return any;
+}
 
 bool PlayForgeAvx2SolveIsoRange(
 	PlayForgeAvx2Batch4Iso *ioBatches,

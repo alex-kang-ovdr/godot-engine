@@ -161,6 +161,10 @@ private:
 	float mColor[4];
 	uint32_t mNextGroupId;
 	mutable bool mBroadPhaseDirty;
+	mutable const JPH::Body* mSingleStaticBody = nullptr;
+	mutable const JPH::Shape* mSingleStaticShape = nullptr;
+	mutable pbBody* mSingleStaticUserData = nullptr;
+	mutable JPH::RMat44 mSingleStaticInvCom = JPH::RMat44::sIdentity();
 	bool mShowContacts;
 	uint32_t mBaseSolverVelSteps = 10u;
 	uint32_t mBaseSolverPosSteps = 2u;

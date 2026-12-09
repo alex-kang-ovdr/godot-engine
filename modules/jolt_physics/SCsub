@@ -207,7 +207,7 @@ else:
         if env.msvc:
             env_thirdparty_avx2.Append(CCFLAGS=["/arch:AVX2"])
         else:
-            env_thirdparty_avx2.Append(CCFLAGS=["-mavx2", "-mfma"])
+            env_thirdparty_avx2.Append(CCFLAGS=["-mavx2", "-mfma", "-mf16c"])
         env_thirdparty_avx2.add_source_files(
             thirdparty_obj, [thirdparty_dir + "Jolt/Physics/Constraints/PlayForgeAvx2Kernels.cpp"]
         )

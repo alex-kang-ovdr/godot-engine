@@ -36,8 +36,8 @@ inline bool PlayForgeDetectCpuAvx2Fma()
 		return false;
 	__cpuid(regs, 1);
 	leaf1_ecx = uint32_t(regs[2]);
-	// Require OSXSAVE (bit 27), AVX (bit 28), FMA (bit 12)
-	constexpr uint32_t kNeedLeaf1 = (1u << 27) | (1u << 28) | (1u << 12);
+	// Require OSXSAVE (bit 27), AVX (bit 28), FMA (bit 12), F16C (bit 29)
+	constexpr uint32_t kNeedLeaf1 = (1u << 27) | (1u << 28) | (1u << 12) | (1u << 29);
 	if ((leaf1_ecx & kNeedLeaf1) != kNeedLeaf1)
 		return false;
 	xcr0 = _xgetbv(0);
@@ -57,7 +57,7 @@ inline bool PlayForgeDetectCpuAvx2Fma()
 	if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx))
 		return false;
 	leaf1_ecx = ecx;
-	constexpr uint32_t kNeedLeaf1 = (1u << 27) | (1u << 28) | (1u << 12);
+	constexpr uint32_t kNeedLeaf1 = (1u << 27) | (1u << 28) | (1u << 12) | (1u << 29);
 	if ((leaf1_ecx & kNeedLeaf1) != kNeedLeaf1)
 		return false;
 	unsigned int xcr_lo = 0, xcr_hi = 0;
@@ -115,6 +115,25 @@ struct alignas(16) PlayForgeAvx2Point4Iso
 	float r2xT2_x[4], r2xT2_y[4], r2xT2_z[4];
 };
 static_assert(sizeof(PlayForgeAvx2Point4Iso) == 400, "PlayForgeAvx2Point4Iso must be 400 bytes");
+
+// PlayForge v7-37: Compact 256B FP16 4-wide isotropic SoA contact point for MegaScale AVX2+F16C runtime auto-dispatch (-36% L1/L2/L3 traffic)
+struct alignas(64) PlayForgeAvx2Point4IsoFp16
+{
+	float effMassN[4];
+	float biasN[4];
+	float lambdaN[4];
+	float effMassF1[4];
+	float lambdaF1[4];
+	float effMassF2[4];
+	float lambdaF2[4];
+	uint16_t r1xN_x[4], r1xN_y[4], r1xN_z[4];
+	uint16_t r2xN_x[4], r2xN_y[4], r2xN_z[4];
+	uint16_t r1xT1_x[4], r1xT1_y[4], r1xT1_z[4];
+	uint16_t r2xT1_x[4], r2xT1_y[4], r2xT1_z[4];
+	uint16_t r1xT2_x[4], r1xT2_y[4], r1xT2_z[4];
+	uint16_t r2xT2_x[4], r2xT2_y[4], r2xT2_z[4];
+};
+static_assert(sizeof(PlayForgeAvx2Point4IsoFp16) == 256, "PlayForgeAvx2Point4IsoFp16 must be 256 bytes (4 cache lines)");
 
 struct alignas(16) PlayForgeAvx2Batch4Iso
 {
@@ -184,7 +203,34 @@ struct alignas(16) PlayForgeAvx2Batch4Gen
 };
 
 #if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH)
-// Contact batch velocity solver AVX2+FMA kernels (compiled with /arch:AVX2 or -mavx2 -mfma in PlayForgeAvx2Kernels.cpp)
+using PlayForgeAvx2MaterializeFn = void (*)(const void *inCtx, PlayForgeAvx2Batch4Iso &ioBatch, PlayForgeAvx2Point4IsoFp16 *ioPts);
+
+// F16C conversion helpers (invoked only when PlayForgeCpuHasAvx2() is true)
+void PlayForgeAvx2Store4F16(const float in4[4], uint16_t out4[4]);
+void PlayForgeAvx2Load4F16(const uint16_t in4[4], float out4[4]);
+void PlayForgeAvx2WarmStartIso4Fp16(
+	PlayForgeAvx2Batch4Iso &ioBatch,
+	PlayForgeAvx2Point4IsoFp16 *ioPts,
+	PlayForgeAvx2SolverBody *ioBodies,
+	float inWarmStartImpulseRatio,
+	bool inAnyNormal,
+	bool inAnyFriction);
+
+bool PlayForgeAvx2SolveIsoRangeFp16(
+	PlayForgeAvx2Batch4Iso *ioBatches,
+	PlayForgeAvx2Point4IsoFp16 *ioPts,
+	uint32_t inBegin,
+	uint32_t inEnd,
+	bool inIsBodyDisjoint,
+	PlayForgeAvx2SolverBody *ioBodies,
+	bool inUseEps,
+	uint32_t inSolveStamp,
+	bool inAllowSkip,
+	bool inPrefetch,
+	PlayForgeAvx2MaterializeFn inMaterializeFn,
+	const void *inMaterializeCtx);
+
+// Contact batch velocity solver AVX2+FMA kernels (compiled with /arch:AVX2 or -mavx2 -mfma -mf16c in PlayForgeAvx2Kernels.cpp)
 bool PlayForgeAvx2SolveIsoRange(
 	PlayForgeAvx2Batch4Iso *ioBatches,
 	PlayForgeAvx2Point4Iso *ioPts,

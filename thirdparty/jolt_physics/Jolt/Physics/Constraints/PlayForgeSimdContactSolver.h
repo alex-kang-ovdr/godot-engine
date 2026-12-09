@@ -3648,10 +3648,15 @@ JPH_INLINE bool PlayForgeSolveSimdBatchGen(const PlayForgeSimdBatchGen &inBatch,
 JPH_NAMESPACE_END
 
 #elif defined(JPH_USE_SSE)
-// PlayForge v7-35: 100% portable SSE2/SSE4.2 4-wide FP32-exact AoSoA Contact Batch Solver.
-// Zero AVX2/FMA/F16C instructions (safe on all x86_64 CPUs) and zero FP16 quantization (safe in Standard profile too).
+// PlayForge v7-35 / v7-37: 100% portable SSE2/SSE4.2 4-wide FP32-exact AoSoA Contact Batch Solver
+// + optional runtime AVX2+FMA+F16C auto-dispatch with dual FP32 (Standard) / CompactIso FP16 (MegaScale).
 #define PLAYFORGE_SIMD_CONTACT_SOLVER 1
 #define PLAYFORGE_SIMD_SOLVER_FP32 1
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH)
+#define PLAYFORGE_COMPACT_ISO_SOLVER 1
+#define PLAYFORGE_SIMD_DUAL_FP32 1
+#include <Jolt/Physics/Constraints/PlayForgeAvx2Kernels.h>
+#endif
 #include <emmintrin.h>
 #if defined(JPH_USE_SSE4_1)
 #include <smmintrin.h>
@@ -3674,7 +3679,7 @@ struct PlayForgeSimdBatchDesc
 };
 
 // 4-wide SoA contact point for isotropic body pairs (100% FP32-exact lever arms, 400B)
-struct alignas(16) PlayForgeSimdPoint4Iso
+struct alignas(16) PlayForgeSimdPoint4IsoFp32
 {
 	float effMassN[4];
 	float biasN[4];
@@ -3690,7 +3695,30 @@ struct alignas(16) PlayForgeSimdPoint4Iso
 	float r1xT2_x[4], r1xT2_y[4], r1xT2_z[4];
 	float r2xT2_x[4], r2xT2_y[4], r2xT2_z[4];
 };
-static_assert(sizeof(PlayForgeSimdPoint4Iso) == 400, "PlayForgeSimdPoint4Iso (FP32) must be 400 bytes");
+static_assert(sizeof(PlayForgeSimdPoint4IsoFp32) == 400, "PlayForgeSimdPoint4IsoFp32 (FP32) must be 400 bytes");
+
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH)
+// 4-wide compact FP16 SoA contact point for MegaScale AVX2+F16C runtime auto-dispatch (256B = 4 cache lines)
+struct alignas(64) PlayForgeSimdPoint4Iso
+{
+	float effMassN[4];
+	float biasN[4];
+	float lambdaN[4];
+	float effMassF1[4];
+	float lambdaF1[4];
+	float effMassF2[4];
+	float lambdaF2[4];
+	uint16 r1xN_x[4], r1xN_y[4], r1xN_z[4];
+	uint16 r2xN_x[4], r2xN_y[4], r2xN_z[4];
+	uint16 r1xT1_x[4], r1xT1_y[4], r1xT1_z[4];
+	uint16 r2xT1_x[4], r2xT1_y[4], r2xT1_z[4];
+	uint16 r1xT2_x[4], r1xT2_y[4], r1xT2_z[4];
+	uint16 r2xT2_x[4], r2xT2_y[4], r2xT2_z[4];
+};
+static_assert(sizeof(PlayForgeSimdPoint4Iso) == 256, "PlayForgeSimdPoint4Iso (FP16) must be 256 bytes (4 cache lines)");
+#else
+using PlayForgeSimdPoint4Iso = PlayForgeSimdPoint4IsoFp32;
+#endif
 
 struct alignas(16) PlayForgeSimdBatch4Iso
 {
@@ -3796,10 +3824,24 @@ JPH_INLINE float PlayForgeSseHMax(__m128 inV)
 	return _mm_cvtss_f32(m2);
 }
 
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH)
+JPH_INLINE uint16 PlayForgePackIsoArmScalarF16(float inVal);
+struct PlayForgeArmScalarPack
+{
+	float val;
+	JPH_INLINE operator float() const { return val; }
+	JPH_INLINE operator uint16() const { return PlayForgePackIsoArmScalarF16(val); }
+};
+JPH_INLINE PlayForgeArmScalarPack PlayForgePackIsoArmScalar(float inVal)
+{
+	return { inVal };
+}
+#else
 JPH_INLINE float PlayForgePackIsoArmScalar(float inVal)
 {
 	return inVal;
 }
+#endif
 
 JPH_INLINE void PlayForgeStore4Floats(float *outDst, float v0, float v1, float v2, float v3)
 {
@@ -3834,6 +3876,146 @@ JPH_INLINE void PlayForgePackIsoArms4Neg(
 	_mm_storeu_ps(outY, _mm_xor_ps(v1, sign));
 	_mm_storeu_ps(outZ, _mm_xor_ps(v2, sign));
 }
+
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH)
+JPH_INLINE void PlayForgeStore4F16(Vec4Arg inVal, uint16 *out4)
+{
+	alignas(16) float tmp[4];
+	inVal.StoreFloat4(reinterpret_cast<Float4 *>(tmp));
+	PlayForgeAvx2Store4F16(tmp, out4);
+}
+
+JPH_INLINE Vec4 PlayForgeLoad4F16(const uint16 *in4)
+{
+	alignas(16) float tmp[4];
+	PlayForgeAvx2Load4F16(in4, tmp);
+	return Vec4::sLoadFloat4(reinterpret_cast<const Float4 *>(tmp));
+}
+
+JPH_INLINE uint16 PlayForgePackIsoArmScalarF16(float inVal)
+{
+	alignas(16) float tmp[4] = { inVal, 0.0f, 0.0f, 0.0f };
+	uint16 h[4];
+	PlayForgeAvx2Store4F16(tmp, h);
+	return h[0];
+}
+
+JPH_INLINE void PlayForgePackIsoArms4(
+	const float *inP0, const float *inP1, const float *inP2, const float *inP3,
+	uint16 *outX, uint16 *outY, uint16 *outZ)
+{
+	__m128 v0 = _mm_loadu_ps(inP0);
+	__m128 v1 = _mm_loadu_ps(inP1);
+	__m128 v2 = _mm_loadu_ps(inP2);
+	__m128 v3 = _mm_loadu_ps(inP3);
+	_MM_TRANSPOSE4_PS(v0, v1, v2, v3);
+	alignas(16) float tx[4], ty[4], tz[4];
+	_mm_store_ps(tx, v0);
+	_mm_store_ps(ty, v1);
+	_mm_store_ps(tz, v2);
+	PlayForgeAvx2Store4F16(tx, outX);
+	PlayForgeAvx2Store4F16(ty, outY);
+	PlayForgeAvx2Store4F16(tz, outZ);
+}
+
+JPH_INLINE void PlayForgePackIsoArms4Neg(
+	const float *inP0, const float *inP1, const float *inP2, const float *inP3,
+	uint16 *outX, uint16 *outY, uint16 *outZ)
+{
+	__m128 v0 = _mm_loadu_ps(inP0);
+	__m128 v1 = _mm_loadu_ps(inP1);
+	__m128 v2 = _mm_loadu_ps(inP2);
+	__m128 v3 = _mm_loadu_ps(inP3);
+	_MM_TRANSPOSE4_PS(v0, v1, v2, v3);
+	const __m128 sign = _mm_set1_ps(-0.0f);
+	alignas(16) float tx[4], ty[4], tz[4];
+	_mm_store_ps(tx, _mm_xor_ps(v0, sign));
+	_mm_store_ps(ty, _mm_xor_ps(v1, sign));
+	_mm_store_ps(tz, _mm_xor_ps(v2, sign));
+	PlayForgeAvx2Store4F16(tx, outX);
+	PlayForgeAvx2Store4F16(ty, outY);
+	PlayForgeAvx2Store4F16(tz, outZ);
+}
+
+JPH_INLINE void PlayForgeTranspose4x4F32(
+	const float *in0, const float *in1, const float *in2, const float *in3,
+	float *out0, float *out1, float *out2, float *out3)
+{
+	__m128 r0 = _mm_loadu_ps(in0);
+	__m128 r1 = _mm_loadu_ps(in1);
+	__m128 r2 = _mm_loadu_ps(in2);
+	__m128 r3 = _mm_loadu_ps(in3);
+	_MM_TRANSPOSE4_PS(r0, r1, r2, r3);
+	_mm_storeu_ps(out0, r0);
+	_mm_storeu_ps(out1, r1);
+	_mm_storeu_ps(out2, r2);
+	_mm_storeu_ps(out3, r3);
+}
+
+JPH_INLINE void PlayForgeTranspose4x4F32Out(
+	const float *in0, const float *in1, const float *in2, const float *in3,
+	float *out0, float *out1, float *out2, float *out3,
+	__m128 &oV0, __m128 &oV1, __m128 &oV2, __m128 &oV3)
+{
+	__m128 r0 = _mm_loadu_ps(in0);
+	__m128 r1 = _mm_loadu_ps(in1);
+	__m128 r2 = _mm_loadu_ps(in2);
+	__m128 r3 = _mm_loadu_ps(in3);
+	_MM_TRANSPOSE4_PS(r0, r1, r2, r3);
+	_mm_storeu_ps(out0, r0);
+	_mm_storeu_ps(out1, r1);
+	_mm_storeu_ps(out2, r2);
+	_mm_storeu_ps(out3, r3);
+	oV0 = r0; oV1 = r1; oV2 = r2; oV3 = r3;
+}
+
+JPH_INLINE void PlayForgeTranspose4x4U16(
+	const uint16 *in0, const uint16 *in1, const uint16 *in2, const uint16 *in3,
+	uint16 *out0, uint16 *out1, uint16 *out2, uint16 *out3)
+{
+	const __m128i r0 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in0));
+	const __m128i r1 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in1));
+	const __m128i r2 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in2));
+	const __m128i r3 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in3));
+	const __m128i t0 = _mm_unpacklo_epi16(r0, r1); // [a0 b0 a1 b1 a2 b2 a3 b3]
+	const __m128i t1 = _mm_unpacklo_epi16(r2, r3); // [c0 d0 c1 d1 c2 d2 c3 d3]
+	const __m128i c01 = _mm_unpacklo_epi32(t0, t1); // [a0 b0 c0 d0 | a1 b1 c1 d1]
+	const __m128i c23 = _mm_unpackhi_epi32(t0, t1); // [a2 b2 c2 d2 | a3 b3 c3 d3]
+	_mm_storel_epi64(reinterpret_cast<__m128i *>(out0), c01);
+	_mm_storel_epi64(reinterpret_cast<__m128i *>(out1), _mm_srli_si128(c01, 8));
+	_mm_storel_epi64(reinterpret_cast<__m128i *>(out2), c23);
+	_mm_storel_epi64(reinterpret_cast<__m128i *>(out3), _mm_srli_si128(c23, 8));
+}
+
+JPH_INLINE void PlayForgeTranspose4x4U16Neg(
+	const uint16 *in0, const uint16 *in1, const uint16 *in2, const uint16 *in3,
+	uint16 *out0, uint16 *out1, uint16 *out2, uint16 *out3)
+{
+	const __m128i sign = _mm_set1_epi16(static_cast<short>(0x8000));
+	const __m128i r0 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in0));
+	const __m128i r1 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in1));
+	const __m128i r2 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in2));
+	const __m128i r3 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(in3));
+	const __m128i t0 = _mm_unpacklo_epi16(r0, r1);
+	const __m128i t1 = _mm_unpacklo_epi16(r2, r3);
+	const __m128i c01 = _mm_xor_si128(_mm_unpacklo_epi32(t0, t1), sign);
+	const __m128i c23 = _mm_xor_si128(_mm_unpackhi_epi32(t0, t1), sign);
+	_mm_storel_epi64(reinterpret_cast<__m128i *>(out0), c01);
+	_mm_storel_epi64(reinterpret_cast<__m128i *>(out1), _mm_srli_si128(c01, 8));
+	_mm_storel_epi64(reinterpret_cast<__m128i *>(out2), c23);
+	_mm_storel_epi64(reinterpret_cast<__m128i *>(out3), _mm_srli_si128(c23, 8));
+}
+
+JPH_INLINE void PlayForgeStore4U16(uint16 *outDst, uint16 v0, uint16 v1, uint16 v2, uint16 v3)
+{
+	outDst[0] = v0; outDst[1] = v1; outDst[2] = v2; outDst[3] = v3;
+}
+
+JPH_INLINE void PlayForgeStore4U16Neg(uint16 *outDst, uint16 v0, uint16 v1, uint16 v2, uint16 v3)
+{
+	outDst[0] = v0 ^ 0x8000u; outDst[1] = v1 ^ 0x8000u; outDst[2] = v2 ^ 0x8000u; outDst[3] = v3 ^ 0x8000u;
+}
+#endif
 
 JPH_INLINE void PlayForgePackScaledArms4(
 	const float *inP0, const float *inP1, const float *inP2, const float *inP3,
@@ -3972,7 +4154,7 @@ JPH_INLINE void PlayForgeScatter4Bodies(
 template <class SolverBodyT>
 JPH_INLINE void PlayForgeWarmStartSimdBatch4IsoCore(
 	PlayForgeSimdBatch4Iso &ioBatch,
-	PlayForgeSimdPoint4Iso *ioPts,
+	PlayForgeSimdPoint4IsoFp32 *ioPts,
 	SolverBodyT *ioBodies,
 	float inWarmStartRatio,
 	bool inAnyN,
@@ -4005,7 +4187,7 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch4IsoCore(
 			__m128 sum_f1 = zero, sum_f2 = zero;
 			for (uint32 i = 0; i < np; ++i)
 			{
-				PlayForgeSimdPoint4Iso &pt = ioPts[i];
+				PlayForgeSimdPoint4IsoFp32 &pt = ioPts[i];
 				__m128 lf1 = _mm_loadu_ps(pt.lambdaF1);
 				__m128 lf2 = _mm_loadu_ps(pt.lambdaF2);
 				if (!unit_ratio)
@@ -4033,7 +4215,7 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch4IsoCore(
 			__m128 sum_ln = zero;
 			for (uint32 i = 0; i < np; ++i)
 			{
-				PlayForgeSimdPoint4Iso &pt = ioPts[i];
+				PlayForgeSimdPoint4IsoFp32 &pt = ioPts[i];
 				__m128 ln = _mm_loadu_ps(pt.lambdaN);
 				if (!unit_ratio)
 				{
@@ -4075,7 +4257,7 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch4IsoCore(
 		__m128 sum_f1 = zero, sum_f2 = zero;
 		for (uint32 i = 0; i < np; ++i)
 		{
-			PlayForgeSimdPoint4Iso &pt = ioPts[i];
+			PlayForgeSimdPoint4IsoFp32 &pt = ioPts[i];
 			__m128 lf1 = _mm_loadu_ps(pt.lambdaF1);
 			__m128 lf2 = _mm_loadu_ps(pt.lambdaF2);
 			if (!unit_ratio)
@@ -4109,7 +4291,7 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch4IsoCore(
 		__m128 sum_ln = zero;
 		for (uint32 i = 0; i < np; ++i)
 		{
-			PlayForgeSimdPoint4Iso &pt = ioPts[i];
+			PlayForgeSimdPoint4IsoFp32 &pt = ioPts[i];
 			__m128 ln = _mm_loadu_ps(pt.lambdaN);
 			if (!unit_ratio)
 			{
@@ -4150,7 +4332,7 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch4IsoCore(
 template <class SolverBodyT>
 JPH_INLINE void PlayForgeWarmStartSimdBatch4Iso(
 	PlayForgeSimdBatch4Iso &ioBatch,
-	PlayForgeSimdPoint4Iso *ioPts,
+	PlayForgeSimdPoint4IsoFp32 *ioPts,
 	SolverBodyT *ioBodies,
 	float inWarmStartRatio)
 {
@@ -4165,7 +4347,7 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch4Iso(
 	__m128i any_f_i = _mm_setzero_si128();
 	for (uint32 i = 0; i < np; ++i)
 	{
-		const PlayForgeSimdPoint4Iso &pt = ioPts[i];
+		const PlayForgeSimdPoint4IsoFp32 &pt = ioPts[i];
 		any_n_i = _mm_or_si128(any_n_i, _mm_and_si128(_mm_castps_si128(_mm_loadu_ps(pt.lambdaN)), abs_mask));
 		if (ioBatch.hasFriction)
 		{
@@ -4317,7 +4499,7 @@ JPH_INLINE void PlayForgeWarmStartSimdBatch4Gen(
 template <class SolverBodyT>
 JPH_INLINE bool PlayForgeSolveSimdBatch4Iso(
 	PlayForgeSimdBatch4Iso &ioBatch,
-	PlayForgeSimdPoint4Iso *ioPts,
+	PlayForgeSimdPoint4IsoFp32 *ioPts,
 	SolverBodyT *ioBodies,
 	bool inUseEps,
 	uint32 inSolveStamp = 0u,
@@ -4367,7 +4549,7 @@ JPH_INLINE bool PlayForgeSolveSimdBatch4Iso(
 
 			for (uint32 i = 0; i < np; ++i)
 			{
-				PlayForgeSimdPoint4Iso &pt = ioPts[i];
+				PlayForgeSimdPoint4IsoFp32 &pt = ioPts[i];
 				const __m128 r1xT1x = _mm_loadu_ps(pt.r1xT1_x);
 				const __m128 r1xT1y = _mm_loadu_ps(pt.r1xT1_y);
 				const __m128 r1xT1z = _mm_loadu_ps(pt.r1xT1_z);
@@ -4449,7 +4631,7 @@ JPH_INLINE bool PlayForgeSolveSimdBatch4Iso(
 		const bool zero_bias = (ioBatch.allZeroBias != 0u);
 		for (uint32 i = 0; i < np; ++i)
 		{
-			PlayForgeSimdPoint4Iso &pt = ioPts[i];
+			PlayForgeSimdPoint4IsoFp32 &pt = ioPts[i];
 			const __m128 r1xNx = _mm_loadu_ps(pt.r1xN_x);
 			const __m128 r1xNy = _mm_loadu_ps(pt.r1xN_y);
 			const __m128 r1xNz = _mm_loadu_ps(pt.r1xN_z);
@@ -4528,7 +4710,7 @@ JPH_INLINE bool PlayForgeSolveSimdBatch4Iso(
 
 		for (uint32 i = 0; i < np; ++i)
 		{
-			PlayForgeSimdPoint4Iso &pt = ioPts[i];
+			PlayForgeSimdPoint4IsoFp32 &pt = ioPts[i];
 			const __m128 dvx = _mm_sub_ps(v1x, v2x);
 			const __m128 dvy = _mm_sub_ps(v1y, v2y);
 			const __m128 dvz = _mm_sub_ps(v1z, v2z);
@@ -4639,7 +4821,7 @@ JPH_INLINE bool PlayForgeSolveSimdBatch4Iso(
 	const bool zero_bias2 = (ioBatch.allZeroBias != 0u);
 	for (uint32 i = 0; i < np; ++i)
 	{
-		PlayForgeSimdPoint4Iso &pt = ioPts[i];
+		PlayForgeSimdPoint4IsoFp32 &pt = ioPts[i];
 		const __m128 r1xNx = _mm_loadu_ps(pt.r1xN_x);
 		const __m128 r1xNy = _mm_loadu_ps(pt.r1xN_y);
 		const __m128 r1xNz = _mm_loadu_ps(pt.r1xN_z);
@@ -5040,27 +5222,162 @@ using PlayForgeSimdPointIso = PlayForgeSimdPoint4Iso;
 using PlayForgeSimdBatchIso = PlayForgeSimdBatch4Iso;
 using PlayForgeSimdPointGen = PlayForgeSimdPoint4Gen;
 using PlayForgeSimdBatchGen = PlayForgeSimdBatch4Gen;
+#if defined(PLAYFORGE_SIMD_DUAL_FP32)
+using PlayForgeSimdPointIsoFp32 = PlayForgeSimdPoint4IsoFp32;
+using PlayForgeSimdPointGenFp32 = PlayForgeSimdPoint4Gen;
+#endif
+
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH)
+template <class SolverBodyT>
+JPH_INLINE void PlayForgeWarmStartSimdBatch4IsoCore(
+	PlayForgeSimdBatch4Iso &ioBatch,
+	PlayForgeSimdPoint4Iso *ioPts,
+	SolverBodyT *ioBodies,
+	float inWarmStartRatio,
+	bool inAnyN,
+	bool inAnyF)
+{
+	PlayForgeAvx2WarmStartIso4Fp16(
+		reinterpret_cast<PlayForgeAvx2Batch4Iso &>(ioBatch),
+		reinterpret_cast<PlayForgeAvx2Point4IsoFp16 *>(ioPts),
+		reinterpret_cast<PlayForgeAvx2SolverBody *>(ioBodies),
+		inWarmStartRatio, inAnyN, inAnyF);
+}
 
 template <class SolverBodyT>
-JPH_INLINE void PlayForgeWarmStartSimdBatchIso(PlayForgeSimdBatchIso &ioBatch, PlayForgeSimdPointIso *ioPts, SolverBodyT *ioBodies, float inWarmStartRatio)
+JPH_INLINE void PlayForgeWarmStartSimdBatch4Iso(
+	PlayForgeSimdBatch4Iso &ioBatch,
+	PlayForgeSimdPoint4Iso *ioPts,
+	SolverBodyT *ioBodies,
+	float inWarmStartRatio)
+{
+	const uint32 np = ioBatch.numPoints;
+	ioBatch.lastConvStamp = 0u;
+	ioBatch.dirtyLaneMask = 0u;
+	if (ioBatch.dynMask2 == 0 && ioBatch.dynMask1 == 0)
+		return;
+	const __m128i abs_mask = _mm_set1_epi32(0x7FFFFFFF);
+	__m128i any_n_i = _mm_setzero_si128();
+	__m128i any_f_i = _mm_setzero_si128();
+	for (uint32 i = 0; i < np; ++i)
+	{
+		const PlayForgeSimdPoint4Iso &pt = ioPts[i];
+		any_n_i = _mm_or_si128(any_n_i, _mm_and_si128(_mm_castps_si128(_mm_loadu_ps(pt.lambdaN)), abs_mask));
+		if (ioBatch.hasFriction)
+		{
+			any_f_i = _mm_or_si128(any_f_i, _mm_and_si128(_mm_castps_si128(_mm_loadu_ps(pt.lambdaF1)), abs_mask));
+			any_f_i = _mm_or_si128(any_f_i, _mm_and_si128(_mm_castps_si128(_mm_loadu_ps(pt.lambdaF2)), abs_mask));
+		}
+	}
+	const bool any_n = (_mm_movemask_epi8(_mm_cmpeq_epi32(any_n_i, _mm_setzero_si128())) != 0xFFFF);
+	const bool any_f = ioBatch.hasFriction && (_mm_movemask_epi8(_mm_cmpeq_epi32(any_f_i, _mm_setzero_si128())) != 0xFFFF);
+	PlayForgeWarmStartSimdBatch4IsoCore(ioBatch, ioPts, ioBodies, inWarmStartRatio, any_n, any_f);
+}
+
+template <class SolverBodyT>
+JPH_INLINE bool PlayForgeSolveSimdBatch4Iso(
+	PlayForgeSimdBatch4Iso &ioBatch,
+	PlayForgeSimdPoint4Iso *ioPts,
+	SolverBodyT *ioBodies,
+	bool inUseEps,
+	uint32 inSolveStamp = 0u,
+	bool inAllowSkip = false)
+{
+	return PlayForgeAvx2SolveIsoRangeFp16(
+		reinterpret_cast<PlayForgeAvx2Batch4Iso *>(&ioBatch),
+		reinterpret_cast<PlayForgeAvx2Point4IsoFp16 *>(ioPts - ioBatch.firstPoint),
+		0u, 1u, false,
+		reinterpret_cast<PlayForgeAvx2SolverBody *>(ioBodies),
+		inUseEps, inSolveStamp, inAllowSkip, false, nullptr, nullptr);
+}
+
+template <class SolverBodyT>
+JPH_INLINE bool PlayForgeTrySkipDeferredSimdBatchIso(
+	PlayForgeSimdBatch4Iso &ioBatch,
+	const SolverBodyT *inBodies,
+	bool inUseEps,
+	uint32 inSolveStamp,
+	bool inAllowSkip)
+{
+	if (inAllowSkip && ioBatch.lastConvStamp != 0u)
+	{
+		const uint32 conv = ioBatch.lastConvStamp;
+		uint32 max_st = max(
+			max(inBodies[ioBatch.bodyIdx1[0]].mLastActiveStamp, inBodies[ioBatch.bodyIdx1[1]].mLastActiveStamp),
+			max(inBodies[ioBatch.bodyIdx1[2]].mLastActiveStamp, inBodies[ioBatch.bodyIdx1[3]].mLastActiveStamp));
+		if (ioBatch.dynMask2 != 0u)
+		{
+			const uint32 max_st2 = max(
+				max(inBodies[ioBatch.bodyIdx2[0]].mLastActiveStamp, inBodies[ioBatch.bodyIdx2[1]].mLastActiveStamp),
+				max(inBodies[ioBatch.bodyIdx2[2]].mLastActiveStamp, inBodies[ioBatch.bodyIdx2[3]].mLastActiveStamp));
+			max_st = max(max_st, max_st2);
+		}
+		if (max_st <= conv)
+			return true;
+	}
+	if (!inUseEps)
+		return false;
+
+	__m128 v1x, v1y, v1z, w1x, w1y, w1z;
+	PlayForgeGather4Bodies(inBodies, ioBatch.bodyIdx1, v1x, v1y, v1z, w1x, w1y, w1z);
+	const __m128 invM1 = _mm_loadu_ps(ioBatch.invM1);
+	const __m128 invI1 = _mm_loadu_ps(ioBatch.invI1);
+	bool can_skip = false;
+	if (ioBatch.dynMask2 != 0u)
+	{
+		__m128 v2x, v2y, v2z, w2x, w2y, w2z;
+		PlayForgeGather4Bodies(inBodies, ioBatch.bodyIdx2, v2x, v2y, v2z, w2x, w2y, w2z);
+		const __m128 invM2 = _mm_loadu_ps(ioBatch.invM2);
+		const __m128 invI2 = _mm_loadu_ps(ioBatch.invI2);
+		const __m128 invM_sum = _mm_add_ps(invM1, invM2);
+		const __m128 dvx = _mm_sub_ps(v1x, v2x), dvy = _mm_sub_ps(v1y, v2y), dvz = _mm_sub_ps(v1z, v2z);
+		const __m128 dv_sq = PlayForgeSseFma(dvx, dvx, PlayForgeSseFma(dvy, dvy, _mm_mul_ps(dvz, dvz)));
+		const __m128 w1_sq = PlayForgeSseFma(w1x, w1x, PlayForgeSseFma(w1y, w1y, _mm_mul_ps(w1z, w1z)));
+		const __m128 w2_sq = PlayForgeSseFma(w2x, w2x, PlayForgeSseFma(w2y, w2y, _mm_mul_ps(w2z, w2z)));
+		const __m128 v_lim_s = _mm_mul_ps(invM_sum, _mm_set1_ps(3.0e-6f));
+		const __m128 fail = _mm_or_ps(
+			_mm_cmpgt_ps(dv_sq, _mm_mul_ps(v_lim_s, v_lim_s)),
+			_mm_or_ps(
+				_mm_cmpgt_ps(w1_sq, _mm_mul_ps(_mm_mul_ps(invM_sum, invI1), _mm_set1_ps(3.6e-11f))),
+				_mm_cmpgt_ps(w2_sq, _mm_mul_ps(_mm_mul_ps(invM_sum, invI2), _mm_set1_ps(3.6e-11f)))));
+		can_skip = (_mm_movemask_ps(fail) == 0);
+	}
+	else
+	{
+		const __m128 v_sq = PlayForgeSseFma(v1x, v1x, PlayForgeSseFma(v1y, v1y, _mm_mul_ps(v1z, v1z)));
+		const __m128 w_sq = PlayForgeSseFma(w1x, w1x, PlayForgeSseFma(w1y, w1y, _mm_mul_ps(w1z, w1z)));
+		const __m128 v_lim_s = _mm_mul_ps(invM1, _mm_set1_ps(3.0e-6f));
+		const __m128 fail = _mm_or_ps(
+			_mm_cmpgt_ps(v_sq, _mm_mul_ps(v_lim_s, v_lim_s)),
+			_mm_cmpgt_ps(w_sq, _mm_mul_ps(_mm_mul_ps(invM1, invI1), _mm_set1_ps(3.6e-11f))));
+		can_skip = (_mm_movemask_ps(fail) == 0);
+	}
+	if (can_skip && inSolveStamp != 0u)
+		ioBatch.lastConvStamp = inSolveStamp;
+	return can_skip;
+}
+#endif
+
+template <class SolverBodyT, class PointIsoT>
+JPH_INLINE void PlayForgeWarmStartSimdBatchIso(PlayForgeSimdBatchIso &ioBatch, PointIsoT *ioPts, SolverBodyT *ioBodies, float inWarmStartRatio)
 {
 	PlayForgeWarmStartSimdBatch4Iso(ioBatch, ioPts, ioBodies, inWarmStartRatio);
 }
 
-template <class SolverBodyT>
-JPH_INLINE void PlayForgeWarmStartSimdBatchGen(const PlayForgeSimdBatchGen &inBatch, PlayForgeSimdPointGen *ioPts, SolverBodyT *ioBodies, float inWarmStartRatio)
+template <class SolverBodyT, class PointGenT>
+JPH_INLINE void PlayForgeWarmStartSimdBatchGen(const PlayForgeSimdBatchGen &inBatch, PointGenT *ioPts, SolverBodyT *ioBodies, float inWarmStartRatio)
 {
 	PlayForgeWarmStartSimdBatch4Gen(inBatch, ioPts, ioBodies, inWarmStartRatio);
 }
 
-template <class SolverBodyT>
-JPH_INLINE bool PlayForgeSolveSimdBatchIso(PlayForgeSimdBatchIso &ioBatch, PlayForgeSimdPointIso *ioPts, SolverBodyT *ioBodies, bool inUseEps, uint32 inSolveStamp = 0u, bool inAllowSkip = false)
+template <class SolverBodyT, class PointIsoT>
+JPH_INLINE bool PlayForgeSolveSimdBatchIso(PlayForgeSimdBatchIso &ioBatch, PointIsoT *ioPts, SolverBodyT *ioBodies, bool inUseEps, uint32 inSolveStamp = 0u, bool inAllowSkip = false)
 {
 	return PlayForgeSolveSimdBatch4Iso(ioBatch, ioPts, ioBodies, inUseEps, inSolveStamp, inAllowSkip);
 }
 
-template <class SolverBodyT>
-JPH_INLINE bool PlayForgeSolveSimdBatchGen(const PlayForgeSimdBatchGen &inBatch, PlayForgeSimdPointGen *ioPts, SolverBodyT *ioBodies, bool inUseEps, uint32 inSolveStamp = 0u)
+template <class SolverBodyT, class PointGenT>
+JPH_INLINE bool PlayForgeSolveSimdBatchGen(const PlayForgeSimdBatchGen &inBatch, PointGenT *ioPts, SolverBodyT *ioBodies, bool inUseEps, uint32 inSolveStamp = 0u)
 {
 	return PlayForgeSolveSimdBatch4Gen(inBatch, ioPts, ioBodies, inUseEps, inSolveStamp);
 }

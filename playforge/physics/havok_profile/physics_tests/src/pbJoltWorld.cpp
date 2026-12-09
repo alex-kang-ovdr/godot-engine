@@ -1246,6 +1246,8 @@ void pbJoltWorld::destroyBody(pbBody* pBody)
 	}
 
 	mBodyMap.erase(id.GetIndexAndSequenceNumber());
+	mBroadPhaseDirty = true;
+	mSingleStaticBody = nullptr;
 
 	JPH::BodyInterface& bi = mPhysicsSystem->GetBodyInterfaceNoLock();
 	if (bi.IsAdded(id))
@@ -1369,6 +1371,23 @@ void pbJoltWorld::ensureBroadPhaseOptimized() const
 	{
 		mPhysicsSystem->OptimizeBroadPhase();
 		mBroadPhaseDirty = false;
+		mSingleStaticBody = nullptr;
+		mSingleStaticShape = nullptr;
+		mSingleStaticUserData = nullptr;
+		if (mBodyMap.size() == 1 && mDynamicBodyIds.empty() && mKinematicBodies.empty())
+		{
+			const pbJoltBody* onlyPb = mBodyMap.begin()->second;
+			if (const JPH::Body* b = mPhysicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(onlyPb->getBodyId()))
+			{
+				if (b->IsStatic() && b->GetShape() != nullptr)
+				{
+					mSingleStaticBody = b;
+					mSingleStaticShape = b->GetShape();
+					mSingleStaticUserData = reinterpret_cast<pbBody*>(b->GetUserData());
+					mSingleStaticInvCom = b->GetInverseCenterOfMassTransform();
+				}
+			}
+		}
 	}
 }
 
@@ -1381,8 +1400,21 @@ void pbJoltWorld::castRay(pbWorldRayCastResult& out, const pbVector& p, const pb
 	out.mHitPosition = q;
 	out.mHitNormal = pbVector(0.0f, 1.0f, 0.0f);
 
-	JPH::RRayCast ray(toJphVec(p), toJphVec(q - p));
+	const JPH::RRayCast ray(toJphVec(p), toJphVec(q - p));
 	JPH::RayCastResult hit;
+	if (mSingleStaticBody != nullptr)
+	{
+		const JPH::RayCast localRay(ray.Transformed(mSingleStaticInvCom));
+		if (mSingleStaticShape->CastRay(localRay, JPH::SubShapeIDCreator(), hit))
+		{
+			out.mHitTime = hit.mFraction;
+			const JPH::RVec3 hitPosJ = ray.GetPointOnRay(hit.mFraction);
+			out.mHitPosition = pbVector(static_cast<float>(hitPosJ.GetX()), static_cast<float>(hitPosJ.GetY()), static_cast<float>(hitPosJ.GetZ()));
+			out.mpBody = mSingleStaticUserData;
+			out.mHitNormal = fromJphVec(mSingleStaticBody->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
+		}
+		return;
+	}
 	if (mPhysicsSystem->GetNarrowPhaseQueryNoLock().CastRay(ray, hit))
 	{
 		out.mHitTime = hit.mFraction;

@@ -16,7 +16,10 @@
 #include "pbBenchmarkRegistry.h"
 
 #include <dlfcn.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -65,6 +68,7 @@ struct JoltSo
 	PbSetJoltConfigFn configFn = nullptr;
 	PbSetJoltStageFlagsFn stageFlagsFn = nullptr;
 	PbSetJoltSolverIterationsFn solverIterFn = nullptr;
+	PbGetJoltWorkerTidsFn workerTidsFn = nullptr;
 
 	bool load(const std::string& libDir, const char* soName)
 	{
@@ -82,6 +86,7 @@ struct JoltSo
 		configFn = reinterpret_cast<PbSetJoltConfigFn>(dlsym(handle, "SetPbJoltConfig"));
 		stageFlagsFn = reinterpret_cast<PbSetJoltStageFlagsFn>(dlsym(handle, "SetPbJoltStageFlags"));
 		solverIterFn = reinterpret_cast<PbSetJoltSolverIterationsFn>(dlsym(handle, "SetPbJoltSolverIterations"));
+		workerTidsFn = reinterpret_cast<PbGetJoltWorkerTidsFn>(dlsym(handle, "GetPbJoltWorkerTids"));
 		return (createFn != nullptr && destroyFn != nullptr);
 	}
 };
@@ -94,6 +99,7 @@ struct HavokSo
 	PbSetHavokConfigFn configFn = nullptr;
 	PbSetHavokSolverIterationsFn solverIterFn = nullptr;
 	PbShutdownHavokGlobalFn shutdownFn = nullptr;
+	PbGetHavokWorkerTidsFn workerTidsFn = nullptr;
 
 	bool load(const std::string& libDir, const char* soName = "libpb_havok2025.so")
 	{
@@ -111,9 +117,111 @@ struct HavokSo
 		configFn = reinterpret_cast<PbSetHavokConfigFn>(dlsym(handle, "SetPbHavokConfig"));
 		solverIterFn = reinterpret_cast<PbSetHavokSolverIterationsFn>(dlsym(handle, "SetPbHavokSolverIterations"));
 		shutdownFn = reinterpret_cast<PbShutdownHavokGlobalFn>(dlsym(handle, "ShutdownPbHavokGlobal"));
+		workerTidsFn = reinterpret_cast<PbGetHavokWorkerTidsFn>(dlsym(handle, "GetPbHavokWorkerTids"));
 		return (createFn != nullptr && destroyFn != nullptr);
 	}
 };
+
+// Symmetric Android ADPF (APerformanceHintManager, API 31+ runtime dynamic loading) matching Godot Forge & Havok GUI
+struct CliAdpfController
+{
+	using GetManagerFn = void* (*)();
+	using CreateSessionFn = void* (*)(void*, const int32_t*, size_t, int64_t);
+	using ReportDurationFn = int (*)(void*, int64_t);
+	using CloseSessionFn = void (*)(void*);
+
+	bool probed = false;
+	bool available = false;
+	void* manager = nullptr;
+	void* session = nullptr;
+	int64_t lastReportNs = 0;
+	int64_t windowMaxNs = 0;
+
+	GetManagerFn getManager = nullptr;
+	CreateSessionFn createSession = nullptr;
+	ReportDurationFn reportDuration = nullptr;
+	CloseSessionFn closeSession = nullptr;
+
+	void init()
+	{
+		if (probed) return;
+		probed = true;
+		void* lib = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+		if (!lib) return;
+		getManager     = reinterpret_cast<GetManagerFn>(dlsym(lib, "APerformanceHint_getManager"));
+		createSession  = reinterpret_cast<CreateSessionFn>(dlsym(lib, "APerformanceHint_createSession"));
+		reportDuration = reinterpret_cast<ReportDurationFn>(dlsym(lib, "APerformanceHint_reportActualWorkDuration"));
+		closeSession   = reinterpret_cast<CloseSessionFn>(dlsym(lib, "APerformanceHint_closeSession"));
+		if (getManager && createSession && reportDuration && closeSession)
+		{
+			manager = getManager();
+			available = (manager != nullptr);
+		}
+	}
+
+	void close()
+	{
+		if (session && closeSession)
+			closeSession(session);
+		session = nullptr;
+		lastReportNs = 0;
+		windowMaxNs = 0;
+	}
+
+	void startForWorld(PbBenchEngine eng, pbWorld* w, JoltSo& forgeSo, JoltSo& stockSo, HavokSo& havokSo)
+	{
+		close();
+		init();
+		if (!available || !w) return;
+
+		std::vector<int32_t> tids;
+		const int32_t selfTid = static_cast<int32_t>(syscall(SYS_gettid));
+		if (selfTid > 0) tids.push_back(selfTid);
+
+		int32_t wtids[16] = {};
+		uint32_t nw = 0;
+		if (eng == PB_ENGINE_HAVOK2025 && havokSo.workerTidsFn) nw = havokSo.workerTidsFn(w, wtids, 16);
+		else if (eng == PB_ENGINE_JOLT_FORGE && forgeSo.workerTidsFn) nw = forgeSo.workerTidsFn(w, wtids, 16);
+		else if (eng == PB_ENGINE_JOLT_STOCK && stockSo.workerTidsFn) nw = stockSo.workerTidsFn(w, wtids, 16);
+		for (uint32_t i = 0; i < nw; ++i)
+		{
+			if (wtids[i] > 0 && std::find(tids.begin(), tids.end(), wtids[i]) == tids.end())
+				tids.push_back(wtids[i]);
+		}
+		if (!tids.empty())
+		{
+			constexpr int64_t kTargetNs = 4000000LL; // 4.0ms physics budget matching Godot ADPF
+			session = createSession(manager, tids.data(), tids.size(), kTargetNs);
+			if (session)
+			{
+				reportDuration(session, kTargetNs);
+				lastReportNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+					std::chrono::steady_clock::now().time_since_epoch()).count();
+				windowMaxNs = 0;
+			}
+		}
+	}
+
+	void reportWorkNs(int64_t durationNs)
+	{
+		if (!session || !reportDuration || durationNs <= 0) return;
+		if (durationNs > windowMaxNs) windowMaxNs = durationNs;
+		const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count();
+		constexpr int64_t kIntervalNs = 250000000LL; // <= 4 Hz
+		constexpr int64_t kHeavyThresholdNs = 1500000LL; // 1.5 ms (never report light frames as "under budget" -> avoids PowerHAL downclocking)
+		if ((nowNs - lastReportNs) >= kIntervalNs)
+		{
+			lastReportNs = nowNs;
+			const int64_t toReport = windowMaxNs;
+			windowMaxNs = 0;
+			if (toReport >= kHeavyThresholdNs)
+				reportDuration(session, toReport);
+		}
+	}
+};
+
+static CliAdpfController gCliAdpf;
 
 static JoltSo gForgeSo;
 static JoltSo gStockSo;
@@ -353,13 +461,17 @@ int main(int argc, char** argv)
 						bodies[b]->getPosition(initPos[b]);
 				}
 
+				gCliAdpf.startForWorld(eng, pWorld, gForgeSo, gStockSo, gHavokSo);
 				for (int f = 0; f < frames; ++f)
 				{
 					const pbTicks s0 = pbSystemClock::getTicks();
 					pBench->step(stepDt);
 					const pbTicks s1 = pbSystemClock::getTicks();
-					allFrames.push_back(pbSystemClock::ticksToMilliSeconds(s1 - s0));
+					const double stepMs = pbSystemClock::ticksToMilliSeconds(s1 - s0);
+					allFrames.push_back(stepMs);
+					gCliAdpf.reportWorkNs(static_cast<int64_t>(stepMs * 1e6));
 				}
+				gCliAdpf.close();
 
 				if (verify)
 				{
