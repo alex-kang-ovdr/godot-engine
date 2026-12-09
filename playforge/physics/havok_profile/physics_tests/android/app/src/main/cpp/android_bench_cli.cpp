@@ -190,7 +190,7 @@ struct CliAdpfController
 		}
 		if (!tids.empty())
 		{
-			constexpr int64_t kTargetNs = 4000000LL; // 4.0ms physics budget matching Godot ADPF
+			constexpr int64_t kTargetNs = 1500000LL; // 1.5ms physics budget matching Godot ADPF (avoids under-budget downclocking on 1.5-3.9ms scenes)
 			session = createSession(manager, tids.data(), tids.size(), kTargetNs);
 			if (session)
 			{
@@ -209,13 +209,13 @@ struct CliAdpfController
 		const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::steady_clock::now().time_since_epoch()).count();
 		constexpr int64_t kIntervalNs = 250000000LL; // <= 4 Hz
-		constexpr int64_t kHeavyThresholdNs = 1500000LL; // 1.5 ms (never report light frames as "under budget" -> avoids PowerHAL downclocking)
+		constexpr int64_t kTargetNs   = 1500000LL;   // Only report when actual >= target (never request PowerHAL downclock)
 		if ((nowNs - lastReportNs) >= kIntervalNs)
 		{
 			lastReportNs = nowNs;
 			const int64_t toReport = windowMaxNs;
 			windowMaxNs = 0;
-			if (toReport >= kHeavyThresholdNs)
+			if (toReport >= kTargetNs)
 				reportDuration(session, toReport);
 		}
 	}

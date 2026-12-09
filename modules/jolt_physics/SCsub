@@ -181,16 +181,31 @@ if env["precision"] == "double":
 env_thirdparty = env_jolt.Clone()
 env_thirdparty.disable_warnings()
 
-# On mobile/web size-optimized builds (-Os/-Oz), promote ONLY the 6 hottest Jolt physics
+# On mobile/web size-optimized builds (-Os/-Oz), promote hot Jolt physics
 # kernel TUs to -O3 (Clang/Emscripten ignore #pragma GCC optimize("O3"), so per-TU flags
-# keep binary growth minimal while accelerating broad-phase, SAT Box-vs-Box, GJK/EPA, and solver loops).
+# keep binary growth minimal while accelerating broad-phase, narrow-phase, joints, islands, and solver loops).
 thirdparty_obj = []
 if env["platform"] in ("android", "ios", "web") and not env.msvc:
     jolt_hot_files = {
         thirdparty_dir + "Jolt/Physics/PhysicsSystem.cpp",
+        thirdparty_dir + "Jolt/Physics/IslandBuilder.cpp",
+        thirdparty_dir + "Jolt/Physics/LargeIslandSplitter.cpp",
+        thirdparty_dir + "Jolt/Physics/Body/BodyManager.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/CollisionDispatch.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/CollideConvexVsTriangles.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/ManifoldBetweenTwoFaces.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/NarrowPhaseQuery.cpp",
         thirdparty_dir + "Jolt/Physics/Collision/Shape/BoxShape.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/Shape/ConvexHullShape.cpp",
         thirdparty_dir + "Jolt/Physics/Collision/Shape/ConvexShape.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/Shape/MeshShape.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/Shape/StaticCompoundShape.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/ConeConstraint.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/ConstraintManager.cpp",
         thirdparty_dir + "Jolt/Physics/Constraints/ContactConstraintManager.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/HingeConstraint.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/PointConstraint.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/SwingTwistConstraint.cpp",
         thirdparty_dir + "Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.cpp",
         thirdparty_dir + "Jolt/Physics/Collision/BroadPhase/QuadTree.cpp",
     }

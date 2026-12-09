@@ -334,22 +334,22 @@ struct AdpfController
 		}
 		if (!tids.empty())
 		{
-			constexpr int64_t kTarget60HzNs = 16666667LL;
-			session = createSession(manager, tids.data(), tids.size(), kTarget60HzNs);
+			constexpr int64_t kTargetNs = 1500000LL; // 1.5ms physics budget (never report actual < target -> prevents PowerHAL downclocking)
+			session = createSession(manager, tids.data(), tids.size(), kTargetNs);
 			registeredThreads = session ? tids.size() : 0;
 			if (session)
 			{
-				reportDuration(session, kTarget60HzNs);
+				reportDuration(session, kTargetNs);
 				lastReportNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
 					std::chrono::steady_clock::now().time_since_epoch()).count();
 				windowMaxNs = 0;
-				LOGI("ADPF symmetric session active: %zu threads (GL=%d + all active engine workers, target=16.67ms)",
+				LOGI("ADPF symmetric session active: %zu threads (GL=%d + all active engine workers, target=1.50ms)",
 					registeredThreads, selfTid);
 			}
 		}
 	}
 
-	// Throttled ADPF reporting (<= 4 Hz / 250ms, heavy >= 1.5ms) matching Godot Forge & Havok — eliminates per-frame Binder IPC!
+	// Throttled ADPF reporting (<= 4 Hz / 250ms, only when actual >= target 1.5ms) — prevents Binder overhead & under-budget PowerHAL downclocking!
 	void reportWorkNs(int64_t durationNs)
 	{
 		if (!session || !reportDuration || durationNs <= 0)
@@ -359,13 +359,13 @@ struct AdpfController
 		const int64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
 			std::chrono::steady_clock::now().time_since_epoch()).count();
 		constexpr int64_t kReportIntervalNs = 250000000LL; // 250 ms
-		constexpr int64_t kHeavyThresholdNs = 1500000LL;   // 1.5 ms
+		constexpr int64_t kTargetNs         = 1500000LL;   // 1.5 ms
 		if ((nowNs - lastReportNs) >= kReportIntervalNs)
 		{
 			lastReportNs = nowNs;
 			const int64_t toReport = windowMaxNs;
 			windowMaxNs = 0;
-			if (toReport >= kHeavyThresholdNs)
+			if (toReport >= kTargetNs)
 			{
 				reportDuration(session, toReport);
 			}
