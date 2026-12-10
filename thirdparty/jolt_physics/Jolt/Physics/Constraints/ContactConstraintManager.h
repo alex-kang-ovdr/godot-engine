@@ -326,6 +326,24 @@ public:
 		ioMP->mAngularVelocity = sb.mAngularVelocity;
 	}
 
+	/// PlayForge v7-41: Havok-style Sparse Split-Impulse position stabilization (zero real-velocity energy injection)
+	bool						SolveSplitImpulseConstraints(uint32 inNumActiveBodies);
+	JPH_INLINE bool				HasSplitPseudoVel() const											{ return mHasSplitPseudoVel; }
+	JPH_INLINE bool				TryGetSplitPseudoVel(uint32 inActiveBodyIdx, Vec3 &outLinVel, Vec3 &outAngVel) const
+	{
+		if (inActiveBodyIdx < uint32(mSplitPseudoVel.size()))
+		{
+			const SplitPseudoVel &sp = mSplitPseudoVel[inActiveBodyIdx];
+			if (sp.mStamp == mSplitStepStamp)
+			{
+				outLinVel = sp.mLinearVelocity;
+				outAngVel = sp.mAngularVelocity;
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/// Accumulate contact point count from a finished ContactAllocator (Stage 6E/6F)
 	void						AddContactPointsCount(uint inCount)									{ mTotalContactPoints.fetch_add(inCount, memory_order_relaxed); }
 
@@ -748,10 +766,10 @@ private:
 		void					CalculateNonPenetrationConstraintProperties(const Body &inBody1, float inInvMass1, float inInvInertiaScale1, const Body &inBody2, float inInvMass2, float inInvInertiaScale2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal);
 
 		template <EMotionType Type1, EMotionType Type2>
-		JPH_INLINE void			TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, Mat44Arg inInvI1, Mat44Arg inInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop = 0.0f, float inBaumgarteRate = 0.0f);
+		JPH_INLINE void			TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, Mat44Arg inInvI1, Mat44Arg inInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop = 0.0f, float inBaumgarteRate = 0.0f, float *outPenBias = nullptr);
 
 		template <EMotionType Type1, EMotionType Type2>
-		JPH_INLINE void			TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, float inIsoInvI1, float inIsoInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop = 0.0f, float inBaumgarteRate = 0.0f);
+		JPH_INLINE void			TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, float inIsoInvI1, float inIsoInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop = 0.0f, float inBaumgarteRate = 0.0f, float *outPenBias = nullptr);
 
 		/// The constraint parts
 		AxisConstraintPart		mNonPenetrationConstraint;
@@ -1322,6 +1340,66 @@ private:
 	/// PlayForge v5: Tracks whether this/previous step has MeshShape contacts (exempt from Stage 10B Baumgarte rebound)
 	mutable atomic<bool>		mHasMeshContact { false };
 	bool						mPrevStepHasMeshContact = false;
+
+	/// PlayForge v7-41: Havok-style Sparse Split-Impulse buffers (populated ONLY when pen > mPenetrationSlop)
+	struct SplitImpulsePoint
+	{
+		const Body *			mBody1;
+		const Body *			mBody2;
+		uint32					mIdx1;
+		uint32					mIdx2;
+		Float3					mNormal;
+		float					mInvMass1;
+		Float3					mR1xN;
+		float					mInvMass2;
+		Float3					mR2xN;
+		float					mEffMassN;
+		Float3					mInvI1_R1xN;
+		float					mPenBias;
+		Float3					mInvI2_R2xN;
+		float					mLambda;
+		uint8					mDynMask; // bit0=body1 dyn, bit1=body2 dyn
+		uint8					mPad[3];
+	};
+	struct alignas(16) SplitPseudoVel
+	{
+		Vec3					mLinearVelocity;
+		Vec3					mAngularVelocity;
+		uint32					mStamp = 0;
+	};
+	mutable Array<SplitImpulsePoint> mSplitPoints;
+	uint32						mSplitPointsCap = 0;
+	mutable atomic<uint32>		mNumSplitPoints { 0 };
+	Array<SplitPseudoVel>		mSplitPseudoVel;
+	uint32						mSplitStepStamp = 0;
+	bool						mHasSplitPseudoVel = false;
+
+	JPH_INLINE void				PushSplitImpulsePoint(const Body *inBody1, const Body *inBody2, uint8 inDynMask, Vec3Arg inNormal,
+									float inInvM1, float inInvM2, Vec3Arg inR1xN, Vec3Arg inR2xN, Vec3Arg inInvI1_R1xN, Vec3Arg inInvI2_R2xN,
+									float inEffMassN, float inPenBias) const
+	{
+		if (inPenBias <= 0.0f || inEffMassN <= 0.0f || inDynMask == 0u || mSplitPointsCap == 0u)
+			return;
+		const uint32 idx = mNumSplitPoints.fetch_add(1u, memory_order_relaxed);
+		if (idx >= mSplitPointsCap)
+			return;
+		SplitImpulsePoint &sp = mSplitPoints[idx];
+		sp.mBody1 = inBody1;
+		sp.mBody2 = inBody2;
+		sp.mIdx1 = Body::cInactiveIndex;
+		sp.mIdx2 = Body::cInactiveIndex;
+		inNormal.StoreFloat3(&sp.mNormal);
+		sp.mInvMass1 = inInvM1;
+		inR1xN.StoreFloat3(&sp.mR1xN);
+		sp.mInvMass2 = inInvM2;
+		inR2xN.StoreFloat3(&sp.mR2xN);
+		sp.mEffMassN = inEffMassN;
+		inInvI1_R1xN.StoreFloat3(&sp.mInvI1_R1xN);
+		sp.mPenBias = inPenBias;
+		inInvI2_R2xN.StoreFloat3(&sp.mInvI2_R2xN);
+		sp.mLambda = 0.0f;
+		sp.mDynMask = inDynMask;
+	}
 
 #if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 	/// PlayForge v7-30: Persistent pose-static CompactIsoContact geometry cache (freed on ReleaseSolverBuffers)

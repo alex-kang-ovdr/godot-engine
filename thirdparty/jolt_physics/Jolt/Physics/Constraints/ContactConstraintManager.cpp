@@ -69,7 +69,7 @@ void ContactConstraintManager::WorldContactPoint::CalculateNonPenetrationConstra
 }
 
 template <EMotionType Type1, EMotionType Type2>
-JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, Mat44Arg inInvI1, Mat44Arg inInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop, float inBaumgarteRate)
+JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, Mat44Arg inInvI1, Mat44Arg inInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop, float inBaumgarteRate, float *outPenBias)
 {
 	JPH_DET_LOG("TemplatedCalculateFrictionAndNonPenetrationConstraintProperties: p1: " << inWorldSpacePosition1 << " p2: " << inWorldSpacePosition2
 		<< " normal: " << inWorldSpaceNormal << " tangent1: " << inWorldSpaceTangent1 << " tangent2: " << inWorldSpaceTangent2
@@ -164,12 +164,18 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 		normal_velocity_bias = speculative_contact_velocity_bias;
 	}
 
-	// Stage 10B-1: Velocity-level Baumgarte penetration stabilization (clamped to prevent popping)
+	// PlayForge v7-41: Hybrid Havok Split-Impulse — shallow penetration (<= 0.35 m/s) solved in SIMD velocity solver,
+	// deep overlap excess (> 0.35 m/s) routed to zero-energy Split-Impulse pseudo-velocity (matches Havok C04 ~0.27 m/s!)
+	float split_pb = 0.0f;
 	if (inBaumgarteRate > 0.0f && penetration > inBaumgartePenSlop)
 	{
-		const float baumgarte_vel = min((penetration - inBaumgartePenSlop) * inBaumgarteRate, 2.0f);
-		normal_velocity_bias = min(normal_velocity_bias, -baumgarte_vel);
+		const float total_bvel = min((penetration - inBaumgartePenSlop) * inBaumgarteRate, 4.0f);
+		const float vel_bvel = min(total_bvel, 0.35f);
+		normal_velocity_bias = min(normal_velocity_bias, -vel_bvel);
+		split_pb = total_bvel - vel_bvel;
 	}
+	if (outPenBias != nullptr)
+		*outPenBias = split_pb;
 
 	mNonPenetrationConstraint.TemplatedCalculateConstraintProperties<Type1, Type2>(inInvM1, inInvI1, r1, inInvM2, inInvI2, r2, inWorldSpaceNormal, normal_velocity_bias);
 
@@ -199,7 +205,7 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 }
 
 template <EMotionType Type1, EMotionType Type2>
-JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, float inIsoInvI1, float inIsoInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop, float inBaumgarteRate)
+JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, float inIsoInvI1, float inIsoInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop, float inBaumgarteRate, float *outPenBias)
 {
 	RVec3 p = 0.5_r * (inWorldSpacePosition1 + inWorldSpacePosition2);
 	Vec3 r1 = Vec3(p - inBody1.GetCenterOfMassPosition());
@@ -251,12 +257,18 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 		normal_velocity_bias = speculative_contact_velocity_bias;
 	}
 
-	// Stage 10B-1: Velocity-level Baumgarte penetration stabilization (clamped to prevent popping)
+	// PlayForge v7-41: Hybrid Havok Split-Impulse — shallow penetration (<= 0.35 m/s) solved in SIMD velocity solver,
+	// deep overlap excess (> 0.35 m/s) routed to zero-energy Split-Impulse pseudo-velocity
+	float split_pb = 0.0f;
 	if (inBaumgarteRate > 0.0f && penetration > inBaumgartePenSlop)
 	{
-		const float baumgarte_vel = min((penetration - inBaumgartePenSlop) * inBaumgarteRate, 2.0f);
-		normal_velocity_bias = min(normal_velocity_bias, -baumgarte_vel);
+		const float total_bvel = min((penetration - inBaumgartePenSlop) * inBaumgarteRate, 4.0f);
+		const float vel_bvel = min(total_bvel, 0.35f);
+		normal_velocity_bias = min(normal_velocity_bias, -vel_bvel);
+		split_pb = total_bvel - vel_bvel;
 	}
+	if (outPenBias != nullptr)
+		*outPenBias = split_pb;
 
 	mNonPenetrationConstraint.TemplatedCalculateConstraintPropertiesIso<Type1, Type2>(inInvM1, inIsoInvI1, r1, inInvM2, inIsoInvI2, r2, inWorldSpaceNormal, normal_velocity_bias);
 
@@ -905,6 +917,135 @@ void ContactConstraintManager::OnWorldEmptied()
 	}
 }
 
+bool ContactConstraintManager::SolveSplitImpulseConstraints(uint32 inNumActiveBodies)
+{
+	const uint32 raw_count = mNumSplitPoints.load(memory_order_relaxed);
+	if (raw_count == 0u || inNumActiveBodies == 0u)
+	{
+		mHasSplitPseudoVel = false;
+		return false;
+	}
+	const uint32 count = min<uint32>(raw_count, mSplitPointsCap);
+	if (mSplitPseudoVel.size() < inNumActiveBodies)
+		mSplitPseudoVel.resize(inNumActiveBodies);
+
+	++mSplitStepStamp;
+	if (mSplitStepStamp == 0u)
+	{
+		for (SplitPseudoVel &spv : mSplitPseudoVel)
+			spv.mStamp = 0u;
+		mSplitStepStamp = 1u;
+	}
+	const uint32 stamp = mSplitStepStamp;
+	SplitPseudoVel *pv_arr = mSplitPseudoVel.data();
+	SplitImpulsePoint *pts = mSplitPoints.data();
+
+	// Resolve active body indices once and stamp-zero only touched bodies (O(count), zero O(num_active) memset!)
+	uint32 active_pts = 0u;
+	for (uint32 i = 0u; i < count; ++i)
+	{
+		SplitImpulsePoint &sp = pts[i];
+		uint8 dm = sp.mDynMask;
+		uint32 idx1 = Body::cInactiveIndex;
+		uint32 idx2 = Body::cInactiveIndex;
+		if ((dm & 1u) != 0u)
+		{
+			idx1 = sp.mBody1->GetIndexInActiveBodiesInternal();
+			if (idx1 >= inNumActiveBodies)
+				dm &= ~1u;
+			else if (pv_arr[idx1].mStamp != stamp)
+			{
+				pv_arr[idx1].mLinearVelocity = Vec3::sZero();
+				pv_arr[idx1].mAngularVelocity = Vec3::sZero();
+				pv_arr[idx1].mStamp = stamp;
+			}
+		}
+		if ((dm & 2u) != 0u)
+		{
+			idx2 = sp.mBody2->GetIndexInActiveBodiesInternal();
+			if (idx2 >= inNumActiveBodies)
+				dm &= ~2u;
+			else if (pv_arr[idx2].mStamp != stamp)
+			{
+				pv_arr[idx2].mLinearVelocity = Vec3::sZero();
+				pv_arr[idx2].mAngularVelocity = Vec3::sZero();
+				pv_arr[idx2].mStamp = stamp;
+			}
+		}
+		sp.mDynMask = dm;
+		sp.mIdx1 = idx1;
+		sp.mIdx2 = idx2;
+		if (dm != 0u)
+			++active_pts;
+	}
+	if (active_pts == 0u)
+	{
+		mHasSplitPseudoVel = false;
+		return false;
+	}
+
+	const uint32 num_iters = (count <= 4096u) ? 4u : 2u;
+	bool any_applied = false;
+	for (uint32 iter = 0u; iter < num_iters; ++iter)
+	{
+		bool iter_changed = false;
+		for (uint32 i = 0u; i < count; ++i)
+		{
+			SplitImpulsePoint &sp = pts[i];
+			const uint8 dm = sp.mDynMask;
+			if (dm == 0u)
+				continue;
+
+			const Vec3 n = Vec3::sLoadFloat3Unsafe(sp.mNormal);
+			float jv = 0.0f;
+			if (dm == 3u)
+			{
+				const SplitPseudoVel &b1 = pv_arr[sp.mIdx1];
+				const SplitPseudoVel &b2 = pv_arr[sp.mIdx2];
+				jv = n.Dot(b1.mLinearVelocity - b2.mLinearVelocity)
+					+ Vec3::sLoadFloat3Unsafe(sp.mR1xN).Dot(b1.mAngularVelocity)
+					- Vec3::sLoadFloat3Unsafe(sp.mR2xN).Dot(b2.mAngularVelocity);
+			}
+			else if (dm == 1u)
+			{
+				const SplitPseudoVel &b1 = pv_arr[sp.mIdx1];
+				jv = n.Dot(b1.mLinearVelocity) + Vec3::sLoadFloat3Unsafe(sp.mR1xN).Dot(b1.mAngularVelocity);
+			}
+			else
+			{
+				const SplitPseudoVel &b2 = pv_arr[sp.mIdx2];
+				jv = -n.Dot(b2.mLinearVelocity) - Vec3::sLoadFloat3Unsafe(sp.mR2xN).Dot(b2.mAngularVelocity);
+			}
+
+			const float new_l = max(0.0f, sp.mLambda + sp.mEffMassN * (jv + sp.mPenBias));
+			const float dl = new_l - sp.mLambda;
+			if (dl != 0.0f)
+			{
+				sp.mLambda = new_l;
+				iter_changed = true;
+				any_applied = true;
+				if ((dm & 1u) != 0u)
+				{
+					SplitPseudoVel &b1 = pv_arr[sp.mIdx1];
+					b1.mLinearVelocity -= (dl * sp.mInvMass1) * n;
+					b1.mAngularVelocity -= dl * Vec3::sLoadFloat3Unsafe(sp.mInvI1_R1xN);
+				}
+				if ((dm & 2u) != 0u)
+				{
+					SplitPseudoVel &b2 = pv_arr[sp.mIdx2];
+					b2.mLinearVelocity += (dl * sp.mInvMass2) * n;
+					b2.mAngularVelocity += dl * Vec3::sLoadFloat3Unsafe(sp.mInvI2_R2xN);
+				}
+			}
+		}
+		if (!iter_changed)
+			break;
+	}
+
+	mHasSplitPseudoVel = any_applied;
+	return any_applied;
+}
+
 void ContactConstraintManager::RecordSupportAndStabilizePinch(const Body &inBody1, bool inDyn1, const Body &inBody2, bool inDyn2, Vec3Arg inWorldNormal, ContactSettings &ioSettings) const
 {
 	const uint32 id1 = inBody1.GetID().GetIndex();
@@ -1028,6 +1169,21 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 	if (mStepMaxConstraints > cMaxOverflowSlots)
 		mStepMaxConstraints = cMaxOverflowSlots;
 #endif
+
+	// PlayForge v7-41: Reset and size Sparse Split-Impulse buffer when Stage 10B is enabled
+	mNumSplitPoints.store(0u, memory_order_relaxed);
+	mHasSplitPseudoVel = false;
+	if ((g_playforge_stage10_flags.load(memory_order_relaxed) & 4) != 0)
+	{
+		const uint32 want_split = min<uint32>(max<uint32>(mStepMaxConstraints, 4096u), 262144u);
+		if (mSplitPoints.size() < want_split)
+			mSplitPoints.resize(want_split);
+		mSplitPointsCap = uint32(mSplitPoints.size());
+	}
+	else
+	{
+		mSplitPointsCap = 0u;
+	}
 
 	// PlayForge v7-32: Pre-size empty active ManifoldCache once on step 1 for large scenes (prevents mid-step full & mCache[1] swap)
 	{
@@ -2504,11 +2660,20 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 					const Vec4 nx = n4.SplatX(), ny = n4.SplatY(), nz = n4.SplatZ();
 					const Vec4 pen = (v1x - v2x) * nx + (v1y - v2y) * ny + (v1z - v2z) * nz;
 					Vec4 nbias = Vec4::sMax(Vec4::sZero(), -pen * Vec4::sReplicate(inv_dt));
+					Vec4 split_bvel = Vec4::sZero();
+					bool any_split = false;
 					if (pf_baumgarte_rate > 0.0f)
 					{
 						const Vec4 excess = pen - Vec4::sReplicate(pf_pen_slop);
-						const Vec4 bvel = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(2.0f));
-						nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -bvel), Vec4::sGreater(excess, Vec4::sZero()));
+						const UVec4 has_ex = Vec4::sGreater(excess, Vec4::sZero());
+						if (has_ex.TestAnyTrue())
+						{
+							const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
+							const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.35f));
+							nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
+							split_bvel = total_bv - vel_bv;
+							any_split = Vec4::sGreater(split_bvel, Vec4::sZero()).TestAnyTrue();
+						}
 					}
 
 					const Vec4 t1_4(t1), t2_4(t2);
@@ -2601,6 +2766,22 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 					};
 
 					emit_axis4(std::true_type {}, nx, ny, nz, nbias, &WorldContactPoint::mNonPenetrationConstraint);
+					if (any_split)
+					{
+						alignas(16) float sb[4];
+						split_bvel.StoreFloat4(reinterpret_cast<Float4 *>(sb));
+						const uint8 dm = uint8((Type1 == EMotionType::Dynamic ? 1u : 0u) | (Type2 == EMotionType::Dynamic ? 2u : 0u));
+						for (int k = 0; k < 4; ++k)
+						{
+							if (sb[k] > 0.0f)
+							{
+								const AxisConstraintPart &np = wcps[k].mNonPenetrationConstraint;
+								const Vec3 r1n = Vec3::sLoadFloat3Unsafe(np.mR1PlusUxAxis);
+								const Vec3 r2n = Vec3::sLoadFloat3Unsafe(np.mR2xAxis);
+								PushSplitImpulsePoint(&inBody1, &inBody2, dm, ws_normal, inv_m1, inv_m2, r1n, r2n, r1n * iso1, r2n * iso2, np.mEffectiveMass, sb[k]);
+							}
+						}
+					}
 					emit_axis4(std::false_type {}, t1x, t1y, t1z, v_zero, &WorldContactPoint::mFrictionConstraint1);
 					emit_axis4(std::false_type {}, t2x, t2y, t2z, v_zero, &WorldContactPoint::mFrictionConstraint2);
 					return;
@@ -2670,10 +2851,13 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 							normal_bias = inSettings.mCombinedRestitution * (nv - fdv);
 						}
 					}
+					float split_pen_bias = 0.0f;
 					if (pf_baumgarte_rate > 0.0f && penetration > pf_pen_slop)
 					{
-						const float baumgarte_vel = min((penetration - pf_pen_slop) * pf_baumgarte_rate, 2.0f);
-						normal_bias = min(normal_bias, -baumgarte_vel);
+						const float total_bv = min((penetration - pf_pen_slop) * pf_baumgarte_rate, 4.0f);
+						const float vel_bv = min(total_bv, 0.35f);
+						normal_bias = min(normal_bias, -vel_bv);
+						split_pen_bias = total_bv - vel_bv;
 					}
 
 					// Normal Jacobian
@@ -2782,6 +2966,14 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 						wcp.mFrictionConstraint1.Deactivate();
 						wcp.mFrictionConstraint2.Deactivate();
 					}
+					if (split_pen_bias > 0.0f)
+					{
+						const uint8 dm = uint8((Type1 == EMotionType::Dynamic ? 1u : 0u) | (Type2 == EMotionType::Dynamic ? 2u : 0u));
+						const AxisConstraintPart &np = wcp.mNonPenetrationConstraint;
+						const Vec3 r1n = Vec3::sLoadFloat3Unsafe(np.mR1PlusUxAxis);
+						const Vec3 r2n = Vec3::sLoadFloat3Unsafe(np.mR2xAxis);
+						PushSplitImpulsePoint(&inBody1, &inBody2, dm, ws_normal, inv_m1, inv_m2, r1n, r2n, r1n * iso1, r2n * iso2, np.mEffectiveMass, split_pen_bias);
+					}
 				}
 				return;
 			}
@@ -2790,7 +2982,17 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 			{
 				RVec3 p1 = inTransformBody1 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition1);
 				RVec3 p2 = inTransformBody2 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition2);
-				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso<Type1, Type2>(inDeltaTime, inGravity, inBody1, inBody2, ioConstraint.mInvMass1, ioConstraint.mInvMass2, iso1, iso2, p1, p2, ws_normal, t1, t2, inSettings, min_velocity_for_restitution, pf_pen_slop, pf_baumgarte_rate);
+				float split_pb = 0.0f;
+				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso<Type1, Type2>(inDeltaTime, inGravity, inBody1, inBody2, ioConstraint.mInvMass1, ioConstraint.mInvMass2, iso1, iso2, p1, p2, ws_normal, t1, t2, inSettings, min_velocity_for_restitution, pf_pen_slop, pf_baumgarte_rate, &split_pb);
+				if (split_pb > 0.0f)
+				{
+					const uint8 dm = uint8((Type1 == EMotionType::Dynamic ? 1u : 0u) | (Type2 == EMotionType::Dynamic ? 2u : 0u));
+					const AxisConstraintPart &np = wcp.mNonPenetrationConstraint;
+					PushSplitImpulsePoint(&inBody1, &inBody2, dm, ws_normal, ioConstraint.mInvMass1, ioConstraint.mInvMass2,
+						Vec3::sLoadFloat3Unsafe(np.mR1PlusUxAxis), Vec3::sLoadFloat3Unsafe(np.mR2xAxis),
+						Vec3::sLoadFloat3Unsafe(np.mInvI1_R1PlusUxAxis), Vec3::sLoadFloat3Unsafe(np.mInvI2_R2xAxis),
+						np.mEffectiveMass, split_pb);
+				}
 			}
 			return;
 		}
@@ -2868,11 +3070,20 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 		const Vec4 nx = n4.SplatX(), ny = n4.SplatY(), nz = n4.SplatZ();
 		const Vec4 pen = (v1x - v2x) * nx + (v1y - v2y) * ny + (v1z - v2z) * nz;
 		Vec4 nbias = Vec4::sMax(Vec4::sZero(), -pen * Vec4::sReplicate(inv_dt));
+		Vec4 split_bvel_gen = Vec4::sZero();
+		bool any_split_gen = false;
 		if (pf_baumgarte_rate > 0.0f)
 		{
 			const Vec4 excess = pen - Vec4::sReplicate(pf_pen_slop);
-			const Vec4 bvel = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(2.0f));
-			nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -bvel), Vec4::sGreater(excess, Vec4::sZero()));
+			const UVec4 has_ex = Vec4::sGreater(excess, Vec4::sZero());
+			if (has_ex.TestAnyTrue())
+			{
+				const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
+				const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.35f));
+				nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
+				split_bvel_gen = total_bv - vel_bv;
+				any_split_gen = Vec4::sGreater(split_bvel_gen, Vec4::sZero()).TestAnyTrue();
+			}
 		}
 
 		const Vec4 t1_4(t1), t2_4(t2);
@@ -2971,6 +3182,23 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 		};
 
 		emit_axis4_gen(std::true_type {}, nx, ny, nz, nbias, &WorldContactPoint::mNonPenetrationConstraint);
+		if (any_split_gen)
+		{
+			alignas(16) float sb[4];
+			split_bvel_gen.StoreFloat4(reinterpret_cast<Float4 *>(sb));
+			const uint8 dm = uint8((Type1 == EMotionType::Dynamic ? 1u : 0u) | (Type2 == EMotionType::Dynamic ? 2u : 0u));
+			for (int k = 0; k < 4; ++k)
+			{
+				if (sb[k] > 0.0f)
+				{
+					const AxisConstraintPart &np = wcps[k].mNonPenetrationConstraint;
+					PushSplitImpulsePoint(&inBody1, &inBody2, dm, ws_normal, ioConstraint.mInvMass1, ioConstraint.mInvMass2,
+						Vec3::sLoadFloat3Unsafe(np.mR1PlusUxAxis), Vec3::sLoadFloat3Unsafe(np.mR2xAxis),
+						Vec3::sLoadFloat3Unsafe(np.mInvI1_R1PlusUxAxis), Vec3::sLoadFloat3Unsafe(np.mInvI2_R2xAxis),
+						np.mEffectiveMass, sb[k]);
+				}
+			}
+		}
 		emit_axis4_gen(std::false_type {}, t1x, t1y, t1z, v_zero, &WorldContactPoint::mFrictionConstraint1);
 		emit_axis4_gen(std::false_type {}, t2x, t2y, t2z, v_zero, &WorldContactPoint::mFrictionConstraint2);
 		return;
@@ -2981,7 +3209,17 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 	{
 		RVec3 p1 = inTransformBody1 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition1);
 		RVec3 p2 = inTransformBody2 * Vec3::sLoadFloat3Unsafe(wcp.mContactPoint->mPosition2);
-		wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<Type1, Type2>(inDeltaTime, inGravity, inBody1, inBody2, ioConstraint.mInvMass1, ioConstraint.mInvMass2, inv_i1, inv_i2, p1, p2, ws_normal, t1, t2, inSettings, min_velocity_for_restitution, pf_pen_slop, pf_baumgarte_rate);
+		float split_pb = 0.0f;
+		wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<Type1, Type2>(inDeltaTime, inGravity, inBody1, inBody2, ioConstraint.mInvMass1, ioConstraint.mInvMass2, inv_i1, inv_i2, p1, p2, ws_normal, t1, t2, inSettings, min_velocity_for_restitution, pf_pen_slop, pf_baumgarte_rate, &split_pb);
+		if (split_pb > 0.0f)
+		{
+			const uint8 dm = uint8((Type1 == EMotionType::Dynamic ? 1u : 0u) | (Type2 == EMotionType::Dynamic ? 2u : 0u));
+			const AxisConstraintPart &np = wcp.mNonPenetrationConstraint;
+			PushSplitImpulsePoint(&inBody1, &inBody2, dm, ws_normal, ioConstraint.mInvMass1, ioConstraint.mInvMass2,
+				Vec3::sLoadFloat3Unsafe(np.mR1PlusUxAxis), Vec3::sLoadFloat3Unsafe(np.mR2xAxis),
+				Vec3::sLoadFloat3Unsafe(np.mInvI1_R1PlusUxAxis), Vec3::sLoadFloat3Unsafe(np.mInvI2_R2xAxis),
+				np.mEffectiveMass, split_pb);
+		}
 	}
 }
 
@@ -3986,16 +4224,26 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 							const Vec4 pen = (v1x - v2x) * nx + (v1y - v2y) * ny + (v1z - v2z) * nz;
 							Vec4 nbias = Vec4::sMax(Vec4::sZero(), -pen * Vec4::sReplicate(1.0f / delta_time));
 							const bool stage10_bg = ((g_playforge_stage10_flags.load(std::memory_order_relaxed) & 4) != 0) && !mPrevStepHasMeshContact;
+							Vec4 split_bvel_c = Vec4::sZero();
+							bool any_split_c = false;
 							if (stage10_bg)
 							{
 								const Vec4 excess = pen - Vec4::sReplicate(mPhysicsSettings.mPenetrationSlop);
-								const Vec4 bvel = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(mPhysicsSettings.mBaumgarte / delta_time)), Vec4::sReplicate(2.0f));
-								nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -bvel), Vec4::sGreater(excess, Vec4::sZero()));
+								const UVec4 has_ex = Vec4::sGreater(excess, Vec4::sZero());
+								if (has_ex.TestAnyTrue())
+								{
+									const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(mPhysicsSettings.mBaumgarte / delta_time)), Vec4::sReplicate(4.0f));
+									const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.35f));
+									nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
+									split_bvel_c = total_bv - vel_bv;
+									any_split_c = Vec4::sGreater(split_bvel_c, Vec4::sZero()).TestAnyTrue();
+								}
 							}
 							// PlayForge v7-32: If this contact qualifies for CachedIsoGeom, write directly into mCachedIsoGeoms[gidx].mGeom
 							// (0 inline slot consumed + eliminates 208B memcpy!)
 							uint32 cache_gidx = cInvalidIsoGeomIdx;
 							if (in_place && mContactListener == nullptr && mCachedIsoGeomGen != 0u && mCachedIsoGeomCap > 0u
+								&& !any_split_c
 								&& (both_pose_static || exact_rel_pose)
 								&& delta_time == mCachedIsoGeomDeltaTime && mPrevStepHasMeshContact == mCachedIsoGeomMeshFlag
 								&& mCombineFrictionMode != ECombineMode::Custom && mCombineRestitutionMode != ECombineMode::Custom)
@@ -4070,6 +4318,34 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 							};
 
 							emit_compact4(nx, ny, nz, cg.r1xN_x, cg.r1xN_y, cg.r1xN_z, cg.r2xN_x, cg.r2xN_y, cg.r2xN_z, cg.effMassN);
+							if (any_split_c)
+							{
+								alignas(16) float sb[4];
+								split_bvel_c.StoreFloat4(reinterpret_cast<Float4 *>(sb));
+								const uint8 dm = uint8((dyn1_c ? 1u : 0u) | (dyn2_c ? 2u : 0u));
+								alignas(16) float a1x[4], a1y[4], a1z[4], a2x[4], a2y[4], a2z[4];
+								if (dyn1_c)
+								{
+									PlayForgeLoad4F16(cg.r1xN_x).StoreFloat4(reinterpret_cast<Float4 *>(a1x));
+									PlayForgeLoad4F16(cg.r1xN_y).StoreFloat4(reinterpret_cast<Float4 *>(a1y));
+									PlayForgeLoad4F16(cg.r1xN_z).StoreFloat4(reinterpret_cast<Float4 *>(a1z));
+								}
+								if (dyn2_c)
+								{
+									PlayForgeLoad4F16(cg.r2xN_x).StoreFloat4(reinterpret_cast<Float4 *>(a2x));
+									PlayForgeLoad4F16(cg.r2xN_y).StoreFloat4(reinterpret_cast<Float4 *>(a2y));
+									PlayForgeLoad4F16(cg.r2xN_z).StoreFloat4(reinterpret_cast<Float4 *>(a2z));
+								}
+								for (uint32 k = 0; k < np_c; ++k)
+								{
+									if (sb[k] > 0.0f)
+									{
+										const Vec3 r1n = dyn1_c ? Vec3(a1x[k], a1y[k], a1z[k]) : Vec3::sZero();
+										const Vec3 r2n = dyn2_c ? Vec3(a2x[k], a2y[k], a2z[k]) : Vec3::sZero();
+										PushSplitImpulsePoint(body1, body2, dm, world_space_normal, eff_inv_m1, eff_inv_m2, r1n, r2n, r1n * iso1, r2n * iso2, cg.effMassN[k], sb[k]);
+									}
+								}
+							}
 							emit_compact4(t1x, t1y, t1z, cg.r1xT1_x, cg.r1xT1_y, cg.r1xT1_z, cg.r2xT1_x, cg.r2xT1_y, cg.r2xT1_z, cg.effMassF1);
 							emit_compact4(t2x, t2y, t2z, cg.r1xT2_x, cg.r1xT2_y, cg.r1xT2_z, cg.r2xT2_x, cg.r2xT2_y, cg.r2xT2_z, cg.effMassF2);
 
@@ -4726,11 +5002,20 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 			const Vec4 nx = n4.SplatX(), ny = n4.SplatY(), nz = n4.SplatZ();
 			const Vec4 pen = (v1x - v2x) * nx + (v1y - v2y) * ny + (v1z - v2z) * nz;
 			Vec4 nbias = Vec4::sMax(Vec4::sZero(), -pen * Vec4::sReplicate(1.0f / delta_time));
+			Vec4 split_bvel_ca = Vec4::sZero();
+			bool any_split_ca = false;
 			if (pf_baumgarte_rate > 0.0f)
 			{
 				const Vec4 excess = pen - Vec4::sReplicate(pf_pen_slop);
-				const Vec4 bvel = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(2.0f));
-				nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -bvel), Vec4::sGreater(excess, Vec4::sZero()));
+				const UVec4 has_ex = Vec4::sGreater(excess, Vec4::sZero());
+				if (has_ex.TestAnyTrue())
+				{
+					const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
+					const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.35f));
+					nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
+					split_bvel_ca = total_bv - vel_bv;
+					any_split_ca = Vec4::sGreater(split_bvel_ca, Vec4::sZero()).TestAnyTrue();
+				}
 			}
 			const uint32 islot_add = AllocateInlineIsoGeomSlot();
 			CompactIsoGeomPayload &cg = GetInlineIsoGeomBySlot(islot_add);
@@ -4779,6 +5064,34 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 				PlayForgeFastRcp4(inv_eff).StoreFloat4(reinterpret_cast<Float4 *>(out_eff));
 			};
 			emit_compact4_add(nx, ny, nz, cg.r1xN_x, cg.r1xN_y, cg.r1xN_z, cg.r2xN_x, cg.r2xN_y, cg.r2xN_z, cg.effMassN);
+			if (any_split_ca)
+			{
+				alignas(16) float sb[4];
+				split_bvel_ca.StoreFloat4(reinterpret_cast<Float4 *>(sb));
+				const uint8 dm = uint8((Type1 == EMotionType::Dynamic ? 1u : 0u) | (Type2 == EMotionType::Dynamic ? 2u : 0u));
+				alignas(16) float a1x[4], a1y[4], a1z[4], a2x[4], a2y[4], a2z[4];
+				if constexpr (Type1 == EMotionType::Dynamic)
+				{
+					PlayForgeLoad4F16(cg.r1xN_x).StoreFloat4(reinterpret_cast<Float4 *>(a1x));
+					PlayForgeLoad4F16(cg.r1xN_y).StoreFloat4(reinterpret_cast<Float4 *>(a1y));
+					PlayForgeLoad4F16(cg.r1xN_z).StoreFloat4(reinterpret_cast<Float4 *>(a1z));
+				}
+				if constexpr (Type2 == EMotionType::Dynamic)
+				{
+					PlayForgeLoad4F16(cg.r2xN_x).StoreFloat4(reinterpret_cast<Float4 *>(a2x));
+					PlayForgeLoad4F16(cg.r2xN_y).StoreFloat4(reinterpret_cast<Float4 *>(a2y));
+					PlayForgeLoad4F16(cg.r2xN_z).StoreFloat4(reinterpret_cast<Float4 *>(a2z));
+				}
+				for (uint32 k = 0; k < np_add; ++k)
+				{
+					if (sb[k] > 0.0f)
+					{
+						const Vec3 r1n = (Type1 == EMotionType::Dynamic) ? Vec3(a1x[k], a1y[k], a1z[k]) : Vec3::sZero();
+						const Vec3 r2n = (Type2 == EMotionType::Dynamic) ? Vec3(a2x[k], a2y[k], a2z[k]) : Vec3::sZero();
+						PushSplitImpulsePoint(&inBody1, &inBody2, dm, inManifold.mWorldSpaceNormal, eff_inv_m1, eff_inv_m2, r1n, r2n, r1n * iso_inv_i1, r2n * iso_inv_i2, cg.effMassN[k], sb[k]);
+					}
+				}
+			}
 			emit_compact4_add(t1x, t1y, t1z, cg.r1xT1_x, cg.r1xT1_y, cg.r1xT1_z, cg.r2xT1_x, cg.r2xT1_y, cg.r2xT1_z, cg.effMassF1);
 			emit_compact4_add(t2x, t2y, t2z, cg.r1xT2_x, cg.r1xT2_y, cg.r1xT2_z, cg.r2xT2_x, cg.r2xT2_y, cg.r2xT2_z, cg.effMassF2);
 			if (np_add < 4u)
@@ -4897,11 +5210,20 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 			const Vec4 nx = n4.SplatX(), ny = n4.SplatY(), nz = n4.SplatZ();
 			const Vec4 pen = (v1x - v2x) * nx + (v1y - v2y) * ny + (v1z - v2z) * nz;
 			Vec4 nbias = Vec4::sMax(Vec4::sZero(), -pen * Vec4::sReplicate(1.0f / delta_time));
+			Vec4 split_bvel_add = Vec4::sZero();
+			bool any_split_add = false;
 			if (pf_baumgarte_rate > 0.0f)
 			{
 				const Vec4 excess = pen - Vec4::sReplicate(pf_pen_slop);
-				const Vec4 bvel = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(2.0f));
-				nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -bvel), Vec4::sGreater(excess, Vec4::sZero()));
+				const UVec4 has_ex = Vec4::sGreater(excess, Vec4::sZero());
+				if (has_ex.TestAnyTrue())
+				{
+					const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
+					const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.35f));
+					nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
+					split_bvel_add = total_bv - vel_bv;
+					any_split_add = Vec4::sGreater(split_bvel_add, Vec4::sZero()).TestAnyTrue();
+				}
 			}
 
 			const Vec4 t1_4(t1), t2_4(t2);
@@ -4995,6 +5317,22 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 					};
 
 					emit_axis4_add(std::true_type {}, nx, ny, nz, nbias, &WorldContactPoint::mNonPenetrationConstraint);
+					if (any_split_add)
+					{
+						alignas(16) float sb[4];
+						split_bvel_add.StoreFloat4(reinterpret_cast<Float4 *>(sb));
+						const uint8 dm = uint8((Type1 == EMotionType::Dynamic ? 1u : 0u) | (Type2 == EMotionType::Dynamic ? 2u : 0u));
+						for (int k = 0; k < 4; ++k)
+						{
+							if (sb[k] > 0.0f)
+							{
+								const AxisConstraintPart &np = wcps[k].mNonPenetrationConstraint;
+								const Vec3 r1n = Vec3::sLoadFloat3Unsafe(np.mR1PlusUxAxis);
+								const Vec3 r2n = Vec3::sLoadFloat3Unsafe(np.mR2xAxis);
+								PushSplitImpulsePoint(&inBody1, &inBody2, dm, inManifold.mWorldSpaceNormal, eff_inv_m1, eff_inv_m2, r1n, r2n, r1n * iso_inv_i1, r2n * iso_inv_i2, np.mEffectiveMass, sb[k]);
+							}
+						}
+					}
 					emit_axis4_add(std::false_type {}, t1x, t1y, t1z, v_zero, &WorldContactPoint::mFrictionConstraint1);
 					emit_axis4_add(std::false_type {}, t2x, t2y, t2z, v_zero, &WorldContactPoint::mFrictionConstraint2);
 				}
@@ -5091,6 +5429,23 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 				};
 
 				emit_axis4_gen_add(std::true_type {}, nx, ny, nz, nbias, &WorldContactPoint::mNonPenetrationConstraint);
+				if (any_split_add)
+				{
+					alignas(16) float sb[4];
+					split_bvel_add.StoreFloat4(reinterpret_cast<Float4 *>(sb));
+					const uint8 dm = uint8((Type1 == EMotionType::Dynamic ? 1u : 0u) | (Type2 == EMotionType::Dynamic ? 2u : 0u));
+					for (int k = 0; k < 4; ++k)
+					{
+						if (sb[k] > 0.0f)
+						{
+							const AxisConstraintPart &np = wcps[k].mNonPenetrationConstraint;
+							PushSplitImpulsePoint(&inBody1, &inBody2, dm, inManifold.mWorldSpaceNormal, eff_inv_m1, eff_inv_m2,
+								Vec3::sLoadFloat3Unsafe(np.mR1PlusUxAxis), Vec3::sLoadFloat3Unsafe(np.mR2xAxis),
+								Vec3::sLoadFloat3Unsafe(np.mInvI1_R1PlusUxAxis), Vec3::sLoadFloat3Unsafe(np.mInvI2_R2xAxis),
+								np.mEffectiveMass, sb[k]);
+						}
+					}
+				}
 				emit_axis4_gen_add(std::false_type {}, t1x, t1y, t1z, v_zero, &WorldContactPoint::mFrictionConstraint1);
 				emit_axis4_gen_add(std::false_type {}, t2x, t2y, t2z, v_zero, &WorldContactPoint::mFrictionConstraint2);
 			}
@@ -5138,11 +5493,21 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 			cp.mFrictionLambda[1] = wcp.mFrictionConstraint2.GetTotalLambda();
 			wcp.mContactPoint = &cp;
 
-			// Setup velocity constraint (with Stage 10B Baumgarte consistency!)
+			// Setup velocity constraint (with PlayForge v7-41 Havok-style Sparse Split-Impulse!)
+			float split_pb_add = 0.0f;
 			if (use_iso_setup)
-				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso<Type1, Type2>(delta_time, gravity, inBody1, inBody2, inv_m1, inv_m2, iso_inv_i1, iso_inv_i2, p1_ws, p2_ws, inManifold.mWorldSpaceNormal, t1, t2, settings, mPhysicsSettings.mMinVelocityForRestitution, pf_pen_slop, pf_baumgarte_rate);
+				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso<Type1, Type2>(delta_time, gravity, inBody1, inBody2, inv_m1, inv_m2, iso_inv_i1, iso_inv_i2, p1_ws, p2_ws, inManifold.mWorldSpaceNormal, t1, t2, settings, mPhysicsSettings.mMinVelocityForRestitution, pf_pen_slop, pf_baumgarte_rate, &split_pb_add);
 			else
-				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<Type1, Type2>(delta_time, gravity, inBody1, inBody2, inv_m1, inv_m2, inv_i1, inv_i2, p1_ws, p2_ws, inManifold.mWorldSpaceNormal, t1, t2, settings, mPhysicsSettings.mMinVelocityForRestitution, pf_pen_slop, pf_baumgarte_rate);
+				wcp.TemplatedCalculateFrictionAndNonPenetrationConstraintProperties<Type1, Type2>(delta_time, gravity, inBody1, inBody2, inv_m1, inv_m2, inv_i1, inv_i2, p1_ws, p2_ws, inManifold.mWorldSpaceNormal, t1, t2, settings, mPhysicsSettings.mMinVelocityForRestitution, pf_pen_slop, pf_baumgarte_rate, &split_pb_add);
+			if (split_pb_add > 0.0f)
+			{
+				const uint8 dm = uint8((Type1 == EMotionType::Dynamic ? 1u : 0u) | (Type2 == EMotionType::Dynamic ? 2u : 0u));
+				const AxisConstraintPart &np = wcp.mNonPenetrationConstraint;
+				PushSplitImpulsePoint(&inBody1, &inBody2, dm, inManifold.mWorldSpaceNormal, inv_m1, inv_m2,
+					Vec3::sLoadFloat3Unsafe(np.mR1PlusUxAxis), Vec3::sLoadFloat3Unsafe(np.mR2xAxis),
+					Vec3::sLoadFloat3Unsafe(np.mInvI1_R1PlusUxAxis), Vec3::sLoadFloat3Unsafe(np.mInvI2_R2xAxis),
+					np.mEffectiveMass, split_pb_add);
+			}
 		}
 		}
 

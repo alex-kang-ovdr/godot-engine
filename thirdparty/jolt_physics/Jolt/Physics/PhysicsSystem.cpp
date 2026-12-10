@@ -3470,6 +3470,9 @@ void PhysicsSystem::JobPreIntegrateVelocity(PhysicsUpdateContext *ioContext, Phy
 		&& !mContactManager.HasStepOverride();
 	ioStep->mFusedPosBoundsInIntegrate = fuse_pos_bounds;
 
+	// PlayForge v7-41: Solve Havok-style Sparse Split-Impulse pseudo-velocities (zero real-velocity energy injection)
+	mContactManager.SolveSplitImpulseConstraints(mBodyManager.GetNumActiveBodies(EBodyType::RigidBody));
+
 	// Prepare the split island builder for solving the position constraints
 	if (!fuse_pos_bounds)
 		mLargeIslandSplitter.PrepareForSolvePositions();
@@ -3494,6 +3497,7 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 
 	const bool fuse_pos_bounds = ioStep->mFusedPosBoundsInIntegrate;
 	const bool use_stage10e = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0;
+	const bool has_split_pv = mContactManager.HasSplitPseudoVel();
 	const bool reset_forces = ioStep->mIsLast;
 	const bool has_ccd_map = (ioStep->mActiveBodyToCCDBody != nullptr);
 
@@ -3541,8 +3545,23 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 			}
 
 			// Update rotation and position (PlayForge v7-30; v7-34: 1e-6m/rad freeze gated by approx bit 3; Standard only skips exact 0)
-			const Vec3 w_dt = body.GetAngularVelocity() * delta_time;
-			const Vec3 delta_pos = body.GetLinearVelocity() * delta_time;
+			// PlayForge v7-41: Add Havok-style Split-Impulse pseudo-velocity to displacement ONLY (never modifies real linear/angular velocity!)
+			Vec3 w_dt = body.GetAngularVelocity() * delta_time;
+			Vec3 delta_pos = body.GetLinearVelocity() * delta_time;
+			if (has_split_pv && body.IsDynamic())
+			{
+				Vec3 split_pv, split_pw;
+				if (mContactManager.TryGetSplitPseudoVel(active_body_idx, split_pv, split_pw))
+				{
+					if (mp->GetAllowedDOFs() != EAllowedDOFs::All)
+					{
+						split_pv = Vec3::sAnd(split_pv, Vec3(mp->GetLinearDOFsMask().ReinterpretAsFloat()));
+						split_pw = Vec3::sAnd(split_pw, Vec3(mp->GetAngularDOFsMask().ReinterpretAsFloat()));
+					}
+					delta_pos += split_pv * delta_time;
+					w_dt += split_pw * delta_time;
+				}
+			}
 			const bool allow_micro_freeze = (g_playforge_approx_flags.load(std::memory_order_relaxed) & 8) != 0;
 			const bool is_pose_static = allow_micro_freeze
 				? ((delta_pos.LengthSq() <= 1.0e-12f) && (w_dt.LengthSq() <= 1.0e-12f))
