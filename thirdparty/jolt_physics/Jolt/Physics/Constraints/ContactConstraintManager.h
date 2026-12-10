@@ -258,8 +258,9 @@ public:
 		Vec3					mAngularVelocity;
 		float					mIsoInvI;
 		float					mMaxInvI;
-		uint32					mLastActiveStamp; // PlayForge v7-30: monotonic (iter<<6)|split stamp of last significant impulse (> 1e-5)
-		uint8					mPad[20];
+		uint32					mLastActiveStamp; // PlayForge v7-30: monotonic (iter<<6)|split stamp of last significant impulse (> 1e-5 m/s)
+		uint8					mNeedFp32;        // PlayForge v7-40: 1 if AABB half-extent > 16m (routes contacts to FP32 instead of FP16 lever-arms)
+		uint8					mPad[19];
 	};
 	static_assert(sizeof(SolverBodyVel) == 64, "SolverBodyVel must be 64 bytes (1 cache line per body)");
 
@@ -303,6 +304,7 @@ public:
 		sb.mIsoInvI = iso_inv_i;
 		sb.mMaxInvI = max_inv_i;
 		sb.mLastActiveStamp = 0u;
+		sb.mNeedFp32 = (inBody.GetWorldSpaceBounds().GetExtent().ReduceMax() > 16.0f) ? 1u : 0u;
 		if (iso_inv_i > 0.0f)
 			++ioIso;
 		else

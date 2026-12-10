@@ -1605,6 +1605,7 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 					sb_out[i].mIsoInvI = iso_inv_i;
 					sb_out[i].mMaxInvI = max_inv_i;
 					sb_out[i].mLastActiveStamp = 0u;
+					sb_out[i].mNeedFp32 = (b->GetWorldSpaceBounds().GetExtent().ReduceMax() > 16.0f) ? 1u : 0u;
 					if (iso_inv_i > 0.0f)
 						++num_iso_bodies;
 					else
@@ -1682,6 +1683,7 @@ void ContactConstraintManager::RunCoopPrepareSolverBuffer(const BodyManager &inB
 			sb_out[i].mIsoInvI = iso_inv_i;
 			sb_out[i].mMaxInvI = max_inv_i;
 			sb_out[i].mLastActiveStamp = 0u;
+			sb_out[i].mNeedFp32 = (b->GetWorldSpaceBounds().GetExtent().ReduceMax() > 16.0f) ? 1u : 0u;
 			if (iso_inv_i > 0.0f)
 				++loc_iso;
 			else
@@ -3844,7 +3846,9 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 						&& (emt2 != EMotionType::Dynamic || eff_inv_i_scale2 == 1.0f);
 					const float inv_m_sum_c = ((emt1 == EMotionType::Dynamic) ? eff_inv_m1 : 0.0f)
 						+ ((emt2 == EMotionType::Dynamic) ? eff_inv_m2 : 0.0f);
-					if (!is_mesh_c && scale_ok && inv_m_sum_c > 0.0f)
+					const bool extent_ok = (emt1 != EMotionType::Dynamic || body1->GetWorldSpaceBounds().GetExtent().ReduceMax() <= 16.0f)
+						&& (emt2 != EMotionType::Dynamic || body2->GetWorldSpaceBounds().GetExtent().ReduceMax() <= 16.0f);
+					if (!is_mesh_c && scale_ok && extent_ok && inv_m_sum_c > 0.0f)
 					{
 						const float iso1 = (emt1 == EMotionType::Dynamic) ? sTryGetIsoInvIFromMP(mp1, 1.0f) : 0.0f;
 						const float iso2 = (emt2 == EMotionType::Dynamic) ? sTryGetIsoInvIFromMP(mp2, 1.0f) : 0.0f;
@@ -6147,7 +6151,11 @@ JPH_INLINE bool ContactConstraintManager::sSolveVelocityPackedImpl(const SolverV
 	}
 
 	if constexpr (UseEpsRsqrt)
-		return max_delta_abs > 1.0e-5f;
+	{
+		const float inv_m_sum = ((Type1 == EMotionType::Dynamic) ? inHdr.mInvMass1 : 0.0f)
+			+ ((Type2 == EMotionType::Dynamic) ? inHdr.mInvMass2 : 0.0f);
+		return max_delta_abs * max(1.0f, inv_m_sum) > 1.0e-5f;
+	}
 	else
 		return any_changed;
 }
@@ -6308,7 +6316,11 @@ JPH_INLINE bool ContactConstraintManager::sSolveVelocityPackedIsoImpl(const Solv
 	}
 
 	if constexpr (UseEpsRsqrt)
-		return max_delta_abs > 1.0e-5f;
+	{
+		const float inv_m_sum = ((Type1 == EMotionType::Dynamic) ? inHdr.mInvMass1 : 0.0f)
+			+ ((Type2 == EMotionType::Dynamic) ? inHdr.mInvMass2 : 0.0f);
+		return max_delta_abs * max(1.0f, inv_m_sum) > 1.0e-5f;
+	}
 	else
 		return any_changed;
 }
@@ -6665,6 +6677,20 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 			{
 				simd_ok = false;
 				any_inactive_simd = true;
+			}
+			// PlayForge v7-40: Adaptive FP16/FP32 guard — route large bodies (> 16m half-extent) to FP32 remainder when FP16 SIMD is active
+#if defined(PLAYFORGE_SIMD_DUAL_FP32)
+			const bool fp16_simd_active = !mSimdUseFp32;
+#elif defined(PLAYFORGE_AVX2_FP16_SOLVER)
+			constexpr bool fp16_simd_active = true;
+#else
+			constexpr bool fp16_simd_active = false;
+#endif
+			if (simd_ok && fp16_simd_active
+				&& ((b1_idx != Body::cInactiveIndex && sb_all_ws[b1_idx].mNeedFp32 != 0u)
+					|| (b2_idx != Body::cInactiveIndex && sb_all_ws[b2_idx].mNeedFp32 != 0u)))
+			{
+				simd_ok = false;
 			}
 
 			if (!simd_ok)
@@ -10714,7 +10740,8 @@ bool ContactConstraintManager::SolveSmallContactIslandVelocity(const uint32 *inC
 						w2 += dl * Vec3::sLoadFloat3Unsafe(pt.mInvI2_R2xN);
 					}
 				}
-				if (use_eps_rsqrt ? (max_delta_abs <= 1.0e-5f) : !any_changed)
+				const float inv_m_sum_si = (D1 ? inv_m1 : 0.0f) + (D2 ? inv_m2 : 0.0f);
+				if (use_eps_rsqrt ? (max_delta_abs * max(1.0f, inv_m_sum_si) <= 1.0e-5f) : !any_changed)
 					break;
 			}
 		};

@@ -271,22 +271,27 @@ inline bool TrySkipDeferredIso4(
 		const __m128 dv_sq = _mm_fmadd_ps(dvx, dvx, _mm_fmadd_ps(dvy, dvy, _mm_mul_ps(dvz, dvz)));
 		const __m128 w1_sq = _mm_fmadd_ps(w1x, w1x, _mm_fmadd_ps(w1y, w1y, _mm_mul_ps(w1z, w1z)));
 		const __m128 w2_sq = _mm_fmadd_ps(w2x, w2x, _mm_fmadd_ps(w2y, w2y, _mm_mul_ps(w2z, w2z)));
-		const __m128 v_lim_s = _mm_mul_ps(invM_sum, _mm_set1_ps(3.0e-6f));
+		const __m128 one_v = _mm_set1_ps(1.0f);
+		const __m128 eff_ims = _mm_min_ps(one_v, invM_sum);
+		const __m128 v_lim_s = _mm_mul_ps(eff_ims, _mm_set1_ps(3.0e-6f));
 		const __m128 fail = _mm_or_ps(
 			_mm_cmpgt_ps(dv_sq, _mm_mul_ps(v_lim_s, v_lim_s)),
 			_mm_or_ps(
-				_mm_cmpgt_ps(w1_sq, _mm_mul_ps(_mm_mul_ps(invM_sum, invI1), _mm_set1_ps(3.6e-11f))),
-				_mm_cmpgt_ps(w2_sq, _mm_mul_ps(_mm_mul_ps(invM_sum, invI2), _mm_set1_ps(3.6e-11f)))));
+				_mm_cmpgt_ps(w1_sq, _mm_mul_ps(_mm_mul_ps(eff_ims, _mm_min_ps(one_v, invI1)), _mm_set1_ps(3.6e-11f))),
+				_mm_cmpgt_ps(w2_sq, _mm_mul_ps(_mm_mul_ps(eff_ims, _mm_min_ps(one_v, invI2)), _mm_set1_ps(3.6e-11f)))));
 		can_skip = (_mm_movemask_ps(fail) == 0);
 	}
 	else
 	{
 		const __m128 v_sq = _mm_fmadd_ps(v1x, v1x, _mm_fmadd_ps(v1y, v1y, _mm_mul_ps(v1z, v1z)));
 		const __m128 w_sq = _mm_fmadd_ps(w1x, w1x, _mm_fmadd_ps(w1y, w1y, _mm_mul_ps(w1z, w1z)));
-		const __m128 v_lim_s = _mm_mul_ps(invM1, _mm_set1_ps(3.0e-6f));
+		const __m128 one_v = _mm_set1_ps(1.0f);
+		const __m128 eff_im1 = _mm_min_ps(one_v, invM1);
+		const __m128 eff_ii1 = _mm_min_ps(one_v, invI1);
+		const __m128 v_lim_s = _mm_mul_ps(eff_im1, _mm_set1_ps(3.0e-6f));
 		const __m128 fail = _mm_or_ps(
 			_mm_cmpgt_ps(v_sq, _mm_mul_ps(v_lim_s, v_lim_s)),
-			_mm_cmpgt_ps(w_sq, _mm_mul_ps(_mm_mul_ps(invM1, invI1), _mm_set1_ps(3.6e-11f))));
+			_mm_cmpgt_ps(w_sq, _mm_mul_ps(_mm_mul_ps(eff_im1, eff_ii1), _mm_set1_ps(3.6e-11f))));
 		can_skip = (_mm_movemask_ps(fail) == 0);
 	}
 	if (can_skip && inSolveStamp != 0u)
@@ -376,7 +381,8 @@ bool SolveIso4Fma(
 			ioBatch.dirtyLaneMask |= uint8_t(chg_mask);
 			Scatter4(ioBodies, ioBatch.bodyIdx1, ioBatch.dynMask1, v1x, v1y, v1z, w1x, w1y, w1z);
 		}
-		const uint32_t sig_mask = inUseEps ? uint32_t(_mm_movemask_ps(_mm_cmpgt_ps(max_delta, _mm_set1_ps(1.0e-5f)))) : chg_mask;
+		const __m128 dv_scale1 = _mm_max_ps(_mm_set1_ps(1.0f), invM1);
+		const uint32_t sig_mask = inUseEps ? uint32_t(_mm_movemask_ps(_mm_cmpgt_ps(_mm_mul_ps(max_delta, dv_scale1), _mm_set1_ps(1.0e-5f)))) : chg_mask;
 		if (inSolveStamp != 0u)
 		{
 			if (sig_mask != 0u)
@@ -480,7 +486,8 @@ bool SolveIso4Fma(
 		Scatter4(ioBodies, ioBatch.bodyIdx1, ioBatch.dynMask1, v1x, v1y, v1z, w1x, w1y, w1z);
 		Scatter4(ioBodies, ioBatch.bodyIdx2, ioBatch.dynMask2, v2x, v2y, v2z, w2x, w2y, w2z);
 	}
-	const uint32_t sig_mask = inUseEps ? uint32_t(_mm_movemask_ps(_mm_cmpgt_ps(max_delta, _mm_set1_ps(1.0e-5f)))) : chg_mask;
+	const __m128 dv_scale12 = _mm_max_ps(_mm_set1_ps(1.0f), _mm_add_ps(invM1, invM2));
+	const uint32_t sig_mask = inUseEps ? uint32_t(_mm_movemask_ps(_mm_cmpgt_ps(_mm_mul_ps(max_delta, dv_scale12), _mm_set1_ps(1.0e-5f)))) : chg_mask;
 	if (inSolveStamp != 0u)
 	{
 		if (sig_mask != 0u)
@@ -587,7 +594,8 @@ bool SolveIso8Fused(
 				_mm256_extractf128_ps(v1x, 1), _mm256_extractf128_ps(v1y, 1), _mm256_extractf128_ps(v1z, 1),
 				_mm256_extractf128_ps(w1x, 1), _mm256_extractf128_ps(w1y, 1), _mm256_extractf128_ps(w1z, 1));
 		}
-		const uint32_t sig = inUseEps ? uint32_t(_mm256_movemask_ps(_mm256_cmp_ps(max_delta, _mm256_set1_ps(1.0e-5f), _CMP_GT_OQ))) : chg;
+		const __m256 dv_scale81 = _mm256_max_ps(_mm256_set1_ps(1.0f), invM1);
+		const uint32_t sig = inUseEps ? uint32_t(_mm256_movemask_ps(_mm256_cmp_ps(_mm256_mul_ps(max_delta, dv_scale81), _mm256_set1_ps(1.0e-5f), _CMP_GT_OQ))) : chg;
 		const uint32_t sigA = sig & 0x0Fu, sigB = (sig >> 4) & 0x0Fu;
 		if (inSolveStamp != 0u)
 		{
@@ -702,7 +710,8 @@ bool SolveIso8Fused(
 			_mm256_extractf128_ps(w2x, 1), _mm256_extractf128_ps(w2y, 1), _mm256_extractf128_ps(w2z, 1));
 	}
 
-	const uint32_t sig = inUseEps ? uint32_t(_mm256_movemask_ps(_mm256_cmp_ps(max_delta, _mm256_set1_ps(1.0e-5f), _CMP_GT_OQ))) : chg;
+	const __m256 dv_scale812 = _mm256_max_ps(_mm256_set1_ps(1.0f), _mm256_add_ps(invM1, invM2));
+	const uint32_t sig = inUseEps ? uint32_t(_mm256_movemask_ps(_mm256_cmp_ps(_mm256_mul_ps(max_delta, dv_scale812), _mm256_set1_ps(1.0e-5f), _CMP_GT_OQ))) : chg;
 	const uint32_t sigA = sig & 0x0Fu, sigB = (sig >> 4) & 0x0Fu;
 	if (inSolveStamp != 0u)
 	{
@@ -799,7 +808,8 @@ bool SolveGen4Fma(
 		const bool any_changed = (max_d > 0.0f);
 		if (any_changed)
 			Scatter4(ioBodies, inBatch.bodyIdx1, inBatch.dynMask1, v1x, v1y, v1z, w1x, w1y, w1z);
-		const bool sig = inUseEps ? (max_d > 1.0e-5f) : any_changed;
+		const float max_dv_g1 = HMax4(_mm_mul_ps(max_delta, _mm_max_ps(_mm_set1_ps(1.0f), invM1)));
+		const bool sig = inUseEps ? (max_dv_g1 > 1.0e-5f) : any_changed;
 		if (inSolveStamp != 0u && sig)
 			MarkActiveStamps4(ioBodies, inBatch.bodyIdx1, inBatch.dynMask1, inSolveStamp);
 		return sig;
@@ -890,7 +900,8 @@ bool SolveGen4Fma(
 		Scatter4(ioBodies, inBatch.bodyIdx1, inBatch.dynMask1, v1x, v1y, v1z, w1x, w1y, w1z);
 		Scatter4(ioBodies, inBatch.bodyIdx2, inBatch.dynMask2, v2x, v2y, v2z, w2x, w2y, w2z);
 	}
-	const bool sig = inUseEps ? (max_d > 1.0e-5f) : any_changed;
+	const float max_dv_g12 = HMax4(_mm_mul_ps(max_delta, _mm_max_ps(_mm_set1_ps(1.0f), _mm_add_ps(invM1, invM2))));
+	const bool sig = inUseEps ? (max_dv_g12 > 1.0e-5f) : any_changed;
 	if (inSolveStamp != 0u && sig)
 	{
 		MarkActiveStamps4(ioBodies, inBatch.bodyIdx1, inBatch.dynMask1, inSolveStamp);
@@ -978,7 +989,8 @@ bool SolveGen8Fused(
 			Scatter4(ioBodies, inB.bodyIdx1, inB.dynMask1,
 				_mm256_extractf128_ps(v1x, 1), _mm256_extractf128_ps(v1y, 1), _mm256_extractf128_ps(v1z, 1),
 				_mm256_extractf128_ps(w1x, 1), _mm256_extractf128_ps(w1y, 1), _mm256_extractf128_ps(w1z, 1));
-		const uint32_t sig = inUseEps ? uint32_t(_mm256_movemask_ps(_mm256_cmp_ps(max_delta, _mm256_set1_ps(1.0e-5f), _CMP_GT_OQ))) : chg;
+		const __m256 dv_scale_g81 = _mm256_max_ps(_mm256_set1_ps(1.0f), invM1);
+		const uint32_t sig = inUseEps ? uint32_t(_mm256_movemask_ps(_mm256_cmp_ps(_mm256_mul_ps(max_delta, dv_scale_g81), _mm256_set1_ps(1.0e-5f), _CMP_GT_OQ))) : chg;
 		if (inSolveStamp != 0u)
 		{
 			if ((sig & 0x0Fu) != 0u) MarkActiveStamps4(ioBodies, inA.bodyIdx1, inA.dynMask1, inSolveStamp);
@@ -1082,7 +1094,8 @@ bool SolveGen8Fused(
 			_mm256_extractf128_ps(v2x, 1), _mm256_extractf128_ps(v2y, 1), _mm256_extractf128_ps(v2z, 1),
 			_mm256_extractf128_ps(w2x, 1), _mm256_extractf128_ps(w2y, 1), _mm256_extractf128_ps(w2z, 1));
 	}
-	const uint32_t sig = inUseEps ? uint32_t(_mm256_movemask_ps(_mm256_cmp_ps(max_delta, _mm256_set1_ps(1.0e-5f), _CMP_GT_OQ))) : chg;
+	const __m256 dv_scale_g812 = _mm256_max_ps(_mm256_set1_ps(1.0f), _mm256_add_ps(invM1, invM2));
+	const uint32_t sig = inUseEps ? uint32_t(_mm256_movemask_ps(_mm256_cmp_ps(_mm256_mul_ps(max_delta, dv_scale_g812), _mm256_set1_ps(1.0e-5f), _CMP_GT_OQ))) : chg;
 	if (inSolveStamp != 0u)
 	{
 		if ((sig & 0x0Fu) != 0u)
