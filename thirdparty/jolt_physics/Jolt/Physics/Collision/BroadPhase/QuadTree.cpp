@@ -287,6 +287,7 @@ void QuadTree::UpdatePrepare(const BodyVector &inBodies, TrackingVector &ioTrack
 	mHasStructuralChange.store(false, memory_order_relaxed);
 	mDirtyUpdateCount.store(0u, memory_order_relaxed);
 	mDirtyFramesSkipped = 0u;
+	mCumulativeDirty = 0u;
 
 	// Get the current root node
 	const RootNode &root_node = GetCurrentRoot();

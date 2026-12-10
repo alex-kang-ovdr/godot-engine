@@ -314,6 +314,29 @@ void BoxShape::RestoreBinaryState(StreamIn &inStream)
 	inStream.Read(mConvexRadius);
 }
 
+// PlayForge v7-42: Ericson §5.1.9 simultaneous closest points on unit-direction segments
+// P1(s) = c1 + s*u1 (s in [-h1, h1]), P2(w) = c2 + w*u2 (w in [-h2, h2]), d = c1 - c2.
+static JPH_INLINE void sClosestPointsSegmentSegment(float inDot12, float inB1, float inB2, float inH1, float inH2, float &outS, float &outW)
+{
+	const float denom = 1.0f - inDot12 * inDot12;
+	float s = 0.0f;
+	if (denom > 1.0e-6f)
+		s = Clamp((inDot12 * inB2 - inB1) / denom, -inH1, inH1);
+	float w = inDot12 * s + inB2;
+	if (w < -inH2)
+	{
+		w = -inH2;
+		s = Clamp(inDot12 * w - inB1, -inH1, inH1);
+	}
+	else if (w > inH2)
+	{
+		w = inH2;
+		s = Clamp(inDot12 * w - inB1, -inH1, inH1);
+	}
+	outS = s;
+	outW = w;
+}
+
 void BoxShape::sCollideBoxVsBox(const Shape *inShape1, const Shape *inShape2, Vec3Arg inScale1, Vec3Arg inScale2, Mat44Arg inCenterOfMassTransform1, Mat44Arg inCenterOfMassTransform2, const SubShapeIDCreator &inSubShapeIDCreator1, const SubShapeIDCreator &inSubShapeIDCreator2, const CollideShapeSettings &inCollideShapeSettings, CollideShapeCollector &ioCollector, const ShapeFilter &inShapeFilter)
 {
 	JPH_PROFILE_FUNCTION();
@@ -509,42 +532,33 @@ void BoxShape::sCollideBoxVsBox(const Shape *inShape1, const Shape *inShape2, Ve
 	}
 	else
 	{
-		// Edge-edge contact: closest points on the two supporting edges
+		// Edge-edge contact: Ericson §5.1.9 simultaneous closest points on rounded inner supporting edges + convex-radius bevel
 		const int ea = (best_axis - 6) / 3;
 		const int eb = (best_axis - 6) % 3;
 
 		Vec3 c1(
-			best_n.GetX() >= 0.0f ? a0 : -a0,
-			best_n.GetY() >= 0.0f ? a1 : -a1,
-			best_n.GetZ() >= 0.0f ? a2 : -a2);
+			best_n.GetX() >= 0.0f ? ia0 : -ia0,
+			best_n.GetY() >= 0.0f ? ia1 : -ia1,
+			best_n.GetZ() >= 0.0f ? ia2 : -ia2);
 		c1.SetComponent(ea, 0.0f);
 		Vec3 u1 = Vec3::sZero();
 		u1.SetComponent(ea, 1.0f);
-		const float h1 = he1[ea];
+		const float h1 = max(0.0f, he1[ea] - cr1);
 
 		Vec3 c2_local(
-			n_in_2.GetX() >= 0.0f ? -b0 : b0,
-			n_in_2.GetY() >= 0.0f ? -b1 : b1,
-			n_in_2.GetZ() >= 0.0f ? -b2 : b2);
+			n_in_2.GetX() >= 0.0f ? -ib0 : ib0,
+			n_in_2.GetY() >= 0.0f ? -ib1 : ib1,
+			n_in_2.GetZ() >= 0.0f ? -ib2 : ib2);
 		c2_local.SetComponent(eb, 0.0f);
 		const Vec3 c2 = xf2_to_1 * c2_local;
 		const Vec3 u2 = xf2_to_1.GetColumn3(eb);
-		const float h2 = he2[eb];
+		const float h2 = max(0.0f, he2[eb] - cr2);
 
 		const Vec3 d = c1 - c2;
-		const float dot12 = u1.Dot(u2);
-		const float denom = 1.0f - dot12 * dot12;
-		const float b1_dot = u1.Dot(d);
-		const float b2_dot = u2.Dot(d);
 		float s = 0.0f, w = 0.0f;
-		if (denom > 1.0e-6f)
-		{
-			const float inv_denom = 1.0f / denom;
-			s = Clamp((dot12 * b2_dot - b1_dot) * inv_denom, -h1, h1);
-			w = Clamp((b2_dot - dot12 * b1_dot) * inv_denom, -h2, h2);
-		}
-		point1 = c1 + u1 * s;
-		point2 = c2 + u2 * w;
+		sClosestPointsSegmentSegment(u1.Dot(u2), u1.Dot(d), u2.Dot(d), h1, h2, s, w);
+		point1 = (c1 + u1 * s) + best_n * cr1;
+		point2 = (c2 + u2 * w) - best_n * cr2;
 	}
 
 	// Transform to world space
@@ -823,37 +837,28 @@ bool BoxShape::sCollideBoxVsBoxDirect(const BoxShape *inBox1, const BoxShape *in
 		const int eb = (best_axis - 6) % 3;
 
 		Vec3 c1(
-			best_n.GetX() >= 0.0f ? a0 : -a0,
-			best_n.GetY() >= 0.0f ? a1 : -a1,
-			best_n.GetZ() >= 0.0f ? a2 : -a2);
+			best_n.GetX() >= 0.0f ? ia0 : -ia0,
+			best_n.GetY() >= 0.0f ? ia1 : -ia1,
+			best_n.GetZ() >= 0.0f ? ia2 : -ia2);
 		c1.SetComponent(ea, 0.0f);
 		Vec3 u1 = Vec3::sZero();
 		u1.SetComponent(ea, 1.0f);
-		const float h1 = he1[ea];
+		const float h1 = max(0.0f, he1[ea] - cr1);
 
 		Vec3 c2_local(
-			n_in_2.GetX() >= 0.0f ? -b0 : b0,
-			n_in_2.GetY() >= 0.0f ? -b1 : b1,
-			n_in_2.GetZ() >= 0.0f ? -b2 : b2);
+			n_in_2.GetX() >= 0.0f ? -ib0 : ib0,
+			n_in_2.GetY() >= 0.0f ? -ib1 : ib1,
+			n_in_2.GetZ() >= 0.0f ? -ib2 : ib2);
 		c2_local.SetComponent(eb, 0.0f);
 		const Vec3 c2 = xf2_to_1 * c2_local;
 		const Vec3 u2 = xf2_to_1.GetColumn3(eb);
-		const float h2 = he2[eb];
+		const float h2 = max(0.0f, he2[eb] - cr2);
 
 		const Vec3 d = c1 - c2;
-		const float dot12 = u1.Dot(u2);
-		const float denom = 1.0f - dot12 * dot12;
-		const float b1_dot = u1.Dot(d);
-		const float b2_dot = u2.Dot(d);
 		float s = 0.0f, w = 0.0f;
-		if (denom > 1.0e-6f)
-		{
-			const float inv_denom = 1.0f / denom;
-			s = Clamp((dot12 * b2_dot - b1_dot) * inv_denom, -h1, h1);
-			w = Clamp((b2_dot - dot12 * b1_dot) * inv_denom, -h2, h2);
-		}
-		point1 = c1 + u1 * s;
-		point2 = c2 + u2 * w;
+		sClosestPointsSegmentSegment(u1.Dot(u2), u1.Dot(d), u2.Dot(d), h1, h2, s, w);
+		point1 = (c1 + u1 * s) + best_n * cr1;
+		point2 = (c2 + u2 * w) - best_n * cr2;
 	}
 
 	const Vec3 point1_world = inCenterOfMassTransform1 * point1;
@@ -1436,41 +1441,36 @@ bool BoxShape::sCollideBoxVsBoxDirectQuat(const BoxShape *inBox1, const BoxShape
 	}
 	else
 	{
+		// PlayForge v7-42: Ericson §5.1.9 simultaneous edge-edge clamping + rounded-box bevel
 		const int ea = (best_axis - 6) / 3;
 		const int eb = (best_axis - 6) % 3;
 
+		const float ia0 = max(0.0f, a0 - cr1), ia1 = max(0.0f, a1 - cr1), ia2 = max(0.0f, a2 - cr1);
+		const float ib0 = max(0.0f, b0 - cr2), ib1 = max(0.0f, b1 - cr2), ib2 = max(0.0f, b2 - cr2);
+
 		Vec3 c1(
-			best_n.GetX() >= 0.0f ? a0 : -a0,
-			best_n.GetY() >= 0.0f ? a1 : -a1,
-			best_n.GetZ() >= 0.0f ? a2 : -a2);
+			best_n.GetX() >= 0.0f ? ia0 : -ia0,
+			best_n.GetY() >= 0.0f ? ia1 : -ia1,
+			best_n.GetZ() >= 0.0f ? ia2 : -ia2);
 		c1.SetComponent(ea, 0.0f);
 		Vec3 u1 = Vec3::sZero();
 		u1.SetComponent(ea, 1.0f);
-		const float h1 = he1[ea];
+		const float h1 = max(0.0f, he1[ea] - cr1);
 
 		Vec3 c2_local(
-			n_in_2.GetX() >= 0.0f ? -b0 : b0,
-			n_in_2.GetY() >= 0.0f ? -b1 : b1,
-			n_in_2.GetZ() >= 0.0f ? -b2 : b2);
+			n_in_2.GetX() >= 0.0f ? -ib0 : ib0,
+			n_in_2.GetY() >= 0.0f ? -ib1 : ib1,
+			n_in_2.GetZ() >= 0.0f ? -ib2 : ib2);
 		c2_local.SetComponent(eb, 0.0f);
 		const Vec3 c2 = xf2_to_1 * c2_local;
 		const Vec3 u2 = xf2_to_1.GetColumn3(eb);
-		const float h2 = he2[eb];
+		const float h2 = max(0.0f, he2[eb] - cr2);
 
 		const Vec3 d = c1 - c2;
-		const float dot12 = u1.Dot(u2);
-		const float denom = 1.0f - dot12 * dot12;
-		const float b1_dot = u1.Dot(d);
-		const float b2_dot = u2.Dot(d);
 		float s = 0.0f, w = 0.0f;
-		if (denom > 1.0e-6f)
-		{
-			const float inv_denom = 1.0f / denom;
-			s = Clamp((dot12 * b2_dot - b1_dot) * inv_denom, -h1, h1);
-			w = Clamp((b2_dot - dot12 * b1_dot) * inv_denom, -h2, h2);
-		}
-		point1 = c1 + u1 * s;
-		point2 = c2 + u2 * w;
+		sClosestPointsSegmentSegment(u1.Dot(u2), u1.Dot(d), u2.Dot(d), h1, h2, s, w);
+		point1 = (c1 + u1 * s) + best_n * cr1;
+		point2 = (c2 + u2 * w) - best_n * cr2;
 	}
 
 	const Mat44 transform1 = Mat44::sRotation(inRot1);
