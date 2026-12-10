@@ -228,6 +228,7 @@ JoltSpace3D::JoltSpace3D(JPH::JobSystem *p_job_system, JPH::TempAllocator *p_tem
 	settings.mPointVelocitySleepThreshold = JoltProjectSettings::sleep_velocity_threshold;
 	settings.mUseBodyPairContactCache = JoltProjectSettings::body_pair_contact_cache_enabled;
 	settings.mAllowSleeping = JoltProjectSettings::sleep_allowed;
+	settings.mMaxGroundedMassRatio = JoltProjectSettings::max_grounded_mass_ratio;
 
 	last_solver_vel_steps = settings.mNumVelocitySteps;
 	last_solver_pos_steps = settings.mNumPositionSteps;

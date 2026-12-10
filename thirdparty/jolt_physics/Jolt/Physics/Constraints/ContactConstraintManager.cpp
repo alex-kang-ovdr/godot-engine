@@ -905,6 +905,85 @@ void ContactConstraintManager::OnWorldEmptied()
 	}
 }
 
+void ContactConstraintManager::RecordSupportAndStabilizePinch(const Body &inBody1, bool inDyn1, const Body &inBody2, bool inDyn2, Vec3Arg inWorldNormal, ContactSettings &ioSettings) const
+{
+	const uint32 id1 = inBody1.GetID().GetIndex();
+	const uint32 id2 = inBody2.GetID().GetIndex();
+	if (inDyn1 && !inDyn2)
+	{
+		RecordSupportNormalPacked(id1, PackSupportNormal(-inWorldNormal));
+		return;
+	}
+	if (!inDyn1 && inDyn2)
+	{
+		RecordSupportNormalPacked(id2, PackSupportNormal(inWorldNormal));
+		return;
+	}
+	if (!inDyn1 || !inDyn2)
+		return;
+
+	// 1-hop stack propagation: if Body 1 rests on a static support and pushes Body 2 in the same direction, propagate support to Body 2 (and vice versa).
+	if (id1 < mSupportNormalSpan && id2 < mSupportNormalSpan)
+	{
+		const uint32 sp1 = mSupportNormalPrev[id1];
+		if ((sp1 & 0x80000000u) != 0u && inWorldNormal.Dot(UnpackSupportNormal(sp1)) > 0.5f)
+			RecordSupportNormalPacked(id2, sp1);
+		const uint32 sp2 = mSupportNormalPrev[id2];
+		if ((sp2 & 0x80000000u) != 0u && (-inWorldNormal).Dot(UnpackSupportNormal(sp2)) > 0.5f)
+			RecordSupportNormalPacked(id1, sp2);
+	}
+
+	const MotionProperties *mp1 = inBody1.GetMotionPropertiesUnchecked();
+	const MotionProperties *mp2 = inBody2.GetMotionPropertiesUnchecked();
+	if (mp1 == nullptr || mp2 == nullptr)
+		return;
+	const float raw_im1 = ioSettings.mInvMassScale1 * mp1->GetInverseMassUnchecked();
+	const float raw_im2 = ioSettings.mInvMassScale2 * mp2->GetInverseMassUnchecked();
+	if (raw_im1 <= 0.0f || raw_im2 <= 0.0f)
+		return;
+
+	const bool global_mega_clamp = (g_playforge_approx_flags.load(std::memory_order_relaxed) & 1) != 0;
+	const float grounded_max = mPhysicsSettings.mMaxGroundedMassRatio;
+	const bool can_pinch_clamp = !global_mega_clamp && grounded_max > 0.0f
+		&& ioSettings.mInvMassScale1 == 1.0f && ioSettings.mInvMassScale2 == 1.0f;
+	if (!global_mega_clamp && !can_pinch_clamp)
+		return;
+
+	const float max_ratio = global_mega_clamp ? 8.0f : grounded_max;
+	if (raw_im1 > max_ratio * raw_im2)
+	{
+		bool do_clamp = global_mega_clamp;
+		if (!do_clamp)
+		{
+			// Heavy Body 2 pushes light Body 1 along -inWorldNormal; pinch iff dot(-inWorldNormal, support1) < -0.5 => dot(inWorldNormal, support1) > 0.5
+			const uint32 sp1 = LoadSupportNormalPacked(id1);
+			do_clamp = ((sp1 & 0x80000000u) != 0u) && (inWorldNormal.Dot(UnpackSupportNormal(sp1)) > 0.5f);
+		}
+		if (do_clamp)
+		{
+			const float scale = (max_ratio * raw_im2) / raw_im1;
+			ioSettings.mInvMassScale1 *= scale;
+			ioSettings.mInvInertiaScale1 *= scale;
+		}
+	}
+	else if (raw_im2 > max_ratio * raw_im1)
+	{
+		bool do_clamp = global_mega_clamp;
+		if (!do_clamp)
+		{
+			// Heavy Body 1 pushes light Body 2 along +inWorldNormal; pinch iff dot(+inWorldNormal, support2) < -0.5 => dot(-inWorldNormal, support2) > 0.5
+			const uint32 sp2 = LoadSupportNormalPacked(id2);
+			do_clamp = ((sp2 & 0x80000000u) != 0u) && ((-inWorldNormal).Dot(UnpackSupportNormal(sp2)) > 0.5f);
+		}
+		if (do_clamp)
+		{
+			const float scale = (max_ratio * raw_im1) / raw_im2;
+			ioSettings.mInvMassScale2 *= scale;
+			ioSettings.mInvInertiaScale2 *= scale;
+		}
+	}
+}
+
 void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inContext, bool inHasCCDBodies, uint32 inBodyIndexSpan)
 {
 	// Store context
@@ -916,6 +995,15 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 		const uint32 span_raw = (inBodyIndexSpan > 0u) ? inBodyIndexSpan : inContext->mPhysicsSystem->GetNumActiveBodies(EBodyType::RigidBody);
 		const uint32 max_body_span = max<uint32>(256u, span_raw);
 		mSpatialBucketMul = uint32((256ull << 24) / uint64(max_body_span));
+
+		// PlayForge v7-39: Maintain per-body packed static support normal buffers for directional pinch stabilization
+		const uint32 support_span = max<uint32>(span_raw, 1u);
+		if (mSupportNormalCurr.size() < support_span)
+			mSupportNormalCurr.resize(support_span, 0u);
+		if (mSupportNormalPrev.size() < support_span)
+			mSupportNormalPrev.resize(support_span, 0u);
+		memset(mSupportNormalCurr.data(), 0, support_span * sizeof(uint32));
+		mSupportNormalSpan = support_span;
 	}
 
 	// PlayForge v7-3: Start in-place immediately on step 1 when no contact listener is attached (avoids allocating mCache[1] on small/medium scenes)
@@ -3719,30 +3807,10 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 			const MotionProperties *mp2 = (!quiet2) ? body2->GetMotionPropertiesUnchecked() : nullptr;
 			const bool dyn1_pair = (mp1 != nullptr) && body1->IsDynamic();
 			const bool dyn2_pair = (mp2 != nullptr) && body2->IsDynamic();
-			// PlayForge v7-5/v7-13: Cap extreme dynamic-dynamic mass ratio (> 8:1) at all tickrates (30fps & 60fps)
-			// so ultra-heavy bodies (e.g. 500:1 in #49/#50) cannot crush light bodies through zero-thickness meshes
-			// during Gauss-Seidel iterations. Zero effect on normal mass ratios (<= 8:1).
-			float eff_inv_m1 = (mp1 != nullptr) ? (settings.mInvMassScale1 * mp1->GetInverseMassUnchecked()) : 0.0f;
-			float eff_inv_m2 = (mp2 != nullptr) ? (settings.mInvMassScale2 * mp2->GetInverseMassUnchecked()) : 0.0f;
-			if ((g_playforge_approx_flags.load(std::memory_order_relaxed) & 1) != 0
-				&& dyn1_pair && dyn2_pair && eff_inv_m1 > 0.0f && eff_inv_m2 > 0.0f)
-			{
-				constexpr float cMaxMassRatio = 8.0f;
-				if (eff_inv_m1 > cMaxMassRatio * eff_inv_m2)
-				{
-					const float scale = (cMaxMassRatio * eff_inv_m2) / eff_inv_m1;
-					settings.mInvMassScale1 *= scale;
-					settings.mInvInertiaScale1 *= scale;
-					eff_inv_m1 *= scale;
-				}
-				else if (eff_inv_m2 > cMaxMassRatio * eff_inv_m1)
-				{
-					const float scale = (cMaxMassRatio * eff_inv_m1) / eff_inv_m2;
-					settings.mInvMassScale2 *= scale;
-					settings.mInvInertiaScale2 *= scale;
-					eff_inv_m2 *= scale;
-				}
-			}
+			// PlayForge v7-39: Record static/kinematic support normals & apply Havok-style directional pinch mass-ratio stabilization
+			RecordSupportAndStabilizePinch(*body1, dyn1_pair, *body2, dyn2_pair, world_space_normal, settings);
+			const float eff_inv_m1 = (mp1 != nullptr) ? (settings.mInvMassScale1 * mp1->GetInverseMassUnchecked()) : 0.0f;
+			const float eff_inv_m2 = (mp2 != nullptr) ? (settings.mInvMassScale2 * mp2->GetInverseMassUnchecked()) : 0.0f;
 
 			const float eff_inv_i_scale1 = quiet1 ? 0.0f : settings.mInvInertiaScale1;
 			const float eff_inv_i_scale2 = quiet2 ? 0.0f : settings.mInvInertiaScale2;
@@ -4455,31 +4523,8 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 		float delta_time = mUpdateContext->mStepDeltaTime;
 		Vec3 gravity = mUpdateContext->mPhysicsSystem->GetGravity();
 
-		// PlayForge v7-5/v7-13 (v7-34 MegaScale opt-in): Cap extreme dynamic-dynamic mass ratio (> 8:1)
-		if constexpr (Type1 == EMotionType::Dynamic && Type2 == EMotionType::Dynamic)
-		{
-			if ((g_playforge_approx_flags.load(std::memory_order_relaxed) & 1) != 0)
-			{
-				const float raw_im1 = settings.mInvMassScale1 * inBody1.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
-				const float raw_im2 = settings.mInvMassScale2 * inBody2.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked();
-				if (raw_im1 > 0.0f && raw_im2 > 0.0f)
-				{
-					constexpr float cMaxMassRatio = 8.0f;
-					if (raw_im1 > cMaxMassRatio * raw_im2)
-					{
-						const float scale = (cMaxMassRatio * raw_im2) / raw_im1;
-						settings.mInvMassScale1 *= scale;
-						settings.mInvInertiaScale1 *= scale;
-					}
-					else if (raw_im2 > cMaxMassRatio * raw_im1)
-					{
-						const float scale = (cMaxMassRatio * raw_im1) / raw_im2;
-						settings.mInvMassScale2 *= scale;
-						settings.mInvInertiaScale2 *= scale;
-					}
-				}
-			}
-		}
+		// PlayForge v7-39: Record static/kinematic support normals & apply Havok-style directional pinch mass-ratio stabilization
+		RecordSupportAndStabilizePinch(inBody1, Type1 == EMotionType::Dynamic, inBody2, Type2 == EMotionType::Dynamic, inManifold.mWorldSpaceNormal, settings);
 
 		const float eff_inv_m1 = (Type1 != EMotionType::Static && inBody1.GetMotionPropertiesUnchecked() != nullptr) ? settings.mInvMassScale1 * inBody1.GetMotionPropertiesUnchecked()->GetInverseMassUnchecked() : 0.0f;
 		const float eff_inv_i_scale1 = (Type1 != EMotionType::Static) ? settings.mInvInertiaScale1 : 0.0f;
@@ -12086,6 +12131,7 @@ void ContactConstraintManager::FinishConstraintBuffer()
 {
 	mPrevStepHasMeshContact = mHasMeshContact.exchange(false, memory_order_relaxed);
 	mPrevStepConstraints = min<uint32>(mNumConstraints.load(memory_order_relaxed), mStepMaxConstraints);
+	mSupportNormalPrev.swap(mSupportNormalCurr);
 	// Free constraints buffer (strict LIFO order matching PrepareConstraintBuffer)
 #if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 	mPrevStepFullConstraints = mNumFullConstraints.load(memory_order_relaxed);

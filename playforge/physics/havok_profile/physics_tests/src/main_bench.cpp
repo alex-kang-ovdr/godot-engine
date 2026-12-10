@@ -88,6 +88,7 @@
 #include "pbHavokArticulatedTrucks.h"
 #include "pbHavokCharacterCrowd.h"
 #include "pbHavokCharacterStairsAndPushed.h"
+#include "pbContractTests.h"
 #include "pbHavokBreakableWalls.h"
 #include "pbHavokStructuralBuildingCollapse.h"
 #include "pbHavokShatterTowerAndBridge.h"
@@ -1674,6 +1675,7 @@ int main(int argc, char* argv[])
 {
 	bool headless = false;
 	bool listOnly = false;
+	bool verifyContracts = false;
 	bool clearCache = false;
 	bool appendCsv = false;
 	bool useMedianRepeats = false;
@@ -1706,6 +1708,7 @@ int main(int argc, char* argv[])
 		else if (arg == "--headless") headless = true;
 		else if (arg == "--list") listOnly = true;
 		else if (arg == "--verify") gVerifyPhysics = true;
+		else if (arg == "--verify-contracts") verifyContracts = true;
 		else if (arg == "--clear-cache") clearCache = true;
 		else if (arg == "--append-csv") appendCsv = true;
 		else if (arg == "--median-repeats") useMedianRepeats = true;
@@ -1777,6 +1780,41 @@ int main(int argc, char* argv[])
 			destroyEngineWorld(PB_ENGINE_JOLT_FORGE, w);
 		}
 		return 0;
+	}
+
+	if (verifyContracts)
+	{
+		std::vector<PbBenchEngine> engs;
+		if (engineSpec == "all")
+		{
+			engs.push_back(PB_ENGINE_JOLT_FORGE);
+			engs.push_back(PB_ENGINE_HAVOK2025);
+		}
+		else
+		{
+			size_t pos = 0;
+			while (pos < engineSpec.size())
+			{
+				size_t comma = engineSpec.find(',', pos);
+				std::string tok = (comma == std::string::npos) ? engineSpec.substr(pos) : engineSpec.substr(pos, comma - pos);
+				PbBenchEngine parsed;
+				if (parseEngineId(tok, parsed))
+					engs.push_back(parsed);
+				if (comma == std::string::npos) break;
+				pos = comma + 1;
+			}
+		}
+		if (engs.empty()) engs.push_back(PB_ENGINE_JOLT_FORGE);
+		int rc = 0;
+		for (PbBenchEngine e : engs)
+		{
+			rc |= runPhysicsContractSuite(
+				engineIdStr(e),
+				[e](int t) { return createEngineWorld(e, t); },
+				[e](pbWorld* w) { destroyEngineWorld(e, w); },
+				threads);
+		}
+		return rc;
 	}
 
 	if (!headless)

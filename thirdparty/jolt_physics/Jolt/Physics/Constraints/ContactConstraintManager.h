@@ -1177,6 +1177,47 @@ private:
 	uint32						mSpatialBucketMul = 0; // PlayForge v7-30: fixed-point 24-bit reciprocal mapping priBodyIdx evenly across all 256 radix buckets
 	atomic<uint32>				mNumConstraints { 0 };
 
+	// PlayForge v7-39: Per-body packed static/kinematic support normal for directional pinch mass-ratio stabilization
+	// (4 bytes/body, 10-bit signed fixed point per axis + bit 31 valid flag, lock-free tear-free atomic uint32).
+	Array<uint32>				mSupportNormalPrev;
+	mutable Array<uint32>		mSupportNormalCurr;
+	uint32						mSupportNormalSpan = 0;
+
+	static JPH_INLINE uint32	PackSupportNormal(Vec3Arg inNormal)
+	{
+		const int ix = Clamp(int(round(inNormal.GetX() * 511.0f)), -511, 511);
+		const int iy = Clamp(int(round(inNormal.GetY() * 511.0f)), -511, 511);
+		const int iz = Clamp(int(round(inNormal.GetZ() * 511.0f)), -511, 511);
+		return 0x80000000u | (uint32(ix & 0x3FF) << 20) | (uint32(iy & 0x3FF) << 10) | uint32(iz & 0x3FF);
+	}
+
+	static JPH_INLINE Vec3		UnpackSupportNormal(uint32 inPacked)
+	{
+		const int ix = int(inPacked << 2) >> 22;
+		const int iy = int(inPacked << 12) >> 22;
+		const int iz = int(inPacked << 22) >> 22;
+		constexpr float cInv = 1.0f / 511.0f;
+		return Vec3(float(ix) * cInv, float(iy) * cInv, float(iz) * cInv);
+	}
+
+	JPH_INLINE void				RecordSupportNormalPacked(uint32 inBodyIdx, uint32 inPacked) const
+	{
+		if (inBodyIdx < mSupportNormalSpan)
+			reinterpret_cast<atomic<uint32> &>(mSupportNormalCurr[inBodyIdx]).store(inPacked, memory_order_relaxed);
+	}
+
+	JPH_INLINE uint32			LoadSupportNormalPacked(uint32 inBodyIdx) const
+	{
+		if (inBodyIdx >= mSupportNormalSpan)
+			return 0u;
+		uint32 p = mSupportNormalPrev[inBodyIdx];
+		if ((p & 0x80000000u) != 0u)
+			return p;
+		return reinterpret_cast<const atomic<uint32> &>(mSupportNormalCurr[inBodyIdx]).load(memory_order_relaxed);
+	}
+
+	void						RecordSupportAndStabilizePinch(const Body &inBody1, bool inDyn1, const Body &inBody2, bool inDyn2, Vec3Arg inWorldNormal, ContactSettings &ioSettings) const;
+
 	/// PlayForge v7-30: Deterministic, spatially-coherent, order-preserving 64-bit sort key (clusters adjacent bodies in Phase 4 coloring & 8-wide SIMD batches!)
 	JPH_INLINE uint64			MakeSpatialSortKey(const Body &inBody1, const Body &inBody2, const SubShapeID &inSub1, const SubShapeID &inSub2, uint64 inFallbackHash) const
 	{
