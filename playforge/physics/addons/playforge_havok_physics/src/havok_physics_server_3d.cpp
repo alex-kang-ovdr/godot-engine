@@ -584,7 +584,13 @@ struct HavokWorkerThread {
 #endif
             while (true) {
                 m_workAvailable.acquire();
-                if (m_taskQueue) {
+                if (m_customFn) {
+                    auto fn = m_customFn;
+                    void* arg = m_customArg;
+                    m_customFn = nullptr;
+                    m_customArg = nullptr;
+                    fn(arg);
+                } else if (m_taskQueue) {
                     m_taskQueue->processUntilFinished(m_handleToWaitFor);
                 } else {
                     break;
@@ -595,13 +601,21 @@ struct HavokWorkerThread {
     }
 
     ~HavokWorkerThread() {
+        m_customFn = nullptr;
         m_taskQueue = nullptr;
         m_workAvailable.release();
         m_thread->join();
     }
 
     void processTasks(const hkTaskQueue::Handle& finalHandle) {
+        m_customFn = nullptr;
         m_handleToWaitFor = finalHandle;
+        m_workAvailable.release();
+    }
+
+    void runCustom(void (*fn)(void*), void* arg) {
+        m_customFn = fn;
+        m_customArg = arg;
         m_workAvailable.release();
     }
 
@@ -614,6 +628,8 @@ struct HavokWorkerThread {
     hkScopedPtr<hkThread> m_thread;
     hkTaskQueue* m_taskQueue = nullptr;
     hkTaskQueue::Handle m_handleToWaitFor;
+    void (*m_customFn)(void*) = nullptr;
+    void* m_customArg = nullptr;
     hkSemaphore m_workAvailable;
     hkSemaphore m_workFinished;
     std::atomic<int32_t> m_tid{0};
@@ -1893,18 +1909,56 @@ public:
 
         sp->ensure_broadphase();
         hknpWorld* world = sp->world;
-        int64_t hits = 0;
-        for (int64_t i = 0; i < count; ++i) {
-            const GdVector3& f = from_ptr[i];
-            const GdVector3& t = to_ptr[i];
-            hknpRayCastQuery query(hkVector4d(f.x, f.y, f.z), hkVector4d(t.x, t.y, t.z));
-            hknpClosestHitCollector collector;
-            world->castRay(query, &collector);
-            if (collector.hasHit()) {
-                ++hits;
+
+        struct RayBatchCtx {
+            const hknpWorld* world;
+            const GdVector3* from_ptr;
+            const GdVector3* to_ptr;
+            int64_t count;
+            std::atomic<int64_t> next_idx{0};
+            std::atomic<int64_t> total_hits{0};
+
+            static void run(void* p) {
+                RayBatchCtx* c = static_cast<RayBatchCtx*>(p);
+                constexpr int64_t kChunk = 32;
+                int64_t local_hits = 0;
+                while (true) {
+                    const int64_t start = c->next_idx.fetch_add(kChunk, std::memory_order_relaxed);
+                    if (start >= c->count) break;
+                    const int64_t end = std::min(start + kChunk, c->count);
+                    for (int64_t i = start; i < end; ++i) {
+                        const GdVector3& f = c->from_ptr[i];
+                        const GdVector3& t = c->to_ptr[i];
+                        hknpRayCastQuery query(hkVector4d(f.x, f.y, f.z), hkVector4d(t.x, t.y, t.z));
+                        hknpClosestHitCollector collector;
+                        c->world->castRay(query, &collector);
+                        if (collector.hasHit()) {
+                            ++local_hits;
+                        }
+                    }
+                }
+                if (local_hits > 0) {
+                    c->total_hits.fetch_add(local_hits, std::memory_order_relaxed);
+                }
             }
+        };
+
+        RayBatchCtx ctx{world, from_ptr, to_ptr, count};
+        const int n_wake = (m_num_threads > 1 && count >= 64)
+            ? std::min(m_num_threads - 1, static_cast<int>(m_workers.size()))
+            : 0;
+        if (n_wake > 0) {
+            for (int i = 0; i < n_wake; ++i) {
+                m_workers[i]->runCustom(&RayBatchCtx::run, &ctx);
+            }
+            RayBatchCtx::run(&ctx);
+            for (int i = 0; i < n_wake; ++i) {
+                m_workers[i]->waitUntilFinished();
+            }
+        } else {
+            RayBatchCtx::run(&ctx);
         }
-        return hits;
+        return ctx.total_hits.load(std::memory_order_relaxed);
     }
 
     void free_rid(uint64_t rid) {
