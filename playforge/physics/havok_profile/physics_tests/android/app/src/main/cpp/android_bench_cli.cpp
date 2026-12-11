@@ -16,10 +16,12 @@
 #include "pbBenchmarkRegistry.h"
 
 #include <dlfcn.h>
+#include <sched.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -122,6 +124,54 @@ struct HavokSo
 	}
 };
 
+// Symmetric Android Big+Prime CPU mask helper (mirrors pbHavok2025World / android_jni_engine).
+// Used ONLY as a symmetric ADPF-unavailable / adb-shell fallback so ALL engines (Havok, Jolt-Forge Std/Mega,
+// Jolt-Stock) receive identical Big+Prime scheduling matching foreground Android App ADPF (GA).
+static const cpu_set_t& getCliAndroidBigPrimeMask()
+{
+	static bool sInited = false;
+	static cpu_set_t sMask;
+	if (!sInited)
+	{
+		CPU_ZERO(&sMask);
+		int ncpu = static_cast<int>(sysconf(_SC_NPROCESSORS_CONF));
+		if (ncpu < 1) ncpu = 1;
+		if (ncpu > CPU_SETSIZE) ncpu = CPU_SETSIZE;
+		std::vector<long> freqs(ncpu, 0);
+		long minF = LONG_MAX, maxF = 0;
+		for (int i = 0; i < ncpu; ++i)
+		{
+			char path[128];
+			std::snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", i);
+			long f = 0;
+			if (FILE* fp = std::fopen(path, "r"))
+			{
+				if (std::fscanf(fp, "%ld", &f) == 1 && f > 0)
+				{
+					freqs[i] = f;
+					if (f < minF) minF = f;
+					if (f > maxF) maxF = f;
+				}
+				std::fclose(fp);
+			}
+		}
+		int bigCnt = 0;
+		if (maxF > minF && minF > 0)
+		{
+			for (int i = 0; i < ncpu; ++i)
+			{
+				if (freqs[i] > minF) { CPU_SET(i, &sMask); ++bigCnt; }
+			}
+		}
+		if (bigCnt == 0)
+		{
+			for (int i = 0; i < ncpu; ++i) CPU_SET(i, &sMask);
+		}
+		sInited = true;
+	}
+	return sMask;
+}
+
 // Symmetric Android ADPF (APerformanceHintManager, API 31+ runtime dynamic loading) matching Godot Forge & Havok GUI
 struct CliAdpfController
 {
@@ -172,7 +222,7 @@ struct CliAdpfController
 	{
 		close();
 		init();
-		if (!available || !w) return;
+		if (!w) return;
 
 		std::vector<int32_t> tids;
 		const int32_t selfTid = static_cast<int32_t>(syscall(SYS_gettid));
@@ -188,7 +238,7 @@ struct CliAdpfController
 			if (wtids[i] > 0 && std::find(tids.begin(), tids.end(), wtids[i]) == tids.end())
 				tids.push_back(wtids[i]);
 		}
-		if (!tids.empty())
+		if (available && !tids.empty())
 		{
 			constexpr int64_t kTargetNs = 1500000LL; // 1.5ms physics budget matching Godot ADPF (avoids under-budget downclocking on 1.5-3.9ms scenes)
 			session = createSession(manager, tids.data(), tids.size(), kTargetNs);
@@ -198,6 +248,18 @@ struct CliAdpfController
 				lastReportNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
 					std::chrono::steady_clock::now().time_since_epoch()).count();
 				windowMaxNs = 0;
+			}
+		}
+		// PlayForge v7-45: In adb shell (uid=2000) or Android < API 31 where PowerHAL ADPF is absent/ignored,
+		// apply Big+Prime cluster affinity symmetrically to ALL active engine threads (Havok / Jolt-Forge / Jolt-Stock)
+		// so Standard profile CLI benchmarks match foreground App ADPF (GA) without hard-pinning inside Jolt Standard itself.
+		if (!session || getuid() == 2000)
+		{
+			const cpu_set_t& bigMask = getCliAndroidBigPrimeMask();
+			for (int32_t tid : tids)
+			{
+				if (tid > 0)
+					sched_setaffinity(static_cast<pid_t>(tid), sizeof(cpu_set_t), &bigMask);
 			}
 		}
 	}

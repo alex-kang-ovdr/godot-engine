@@ -1,5 +1,6 @@
 #include "pbJoltWorld.h"
 #include "pbJoltBridge.h"
+#include <atomic>
 
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
@@ -1427,6 +1428,89 @@ void pbJoltWorld::castRay(pbWorldRayCastResult& out, const pbVector& p, const pb
 			out.mHitNormal = fromJphVec(b->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
 		}
 	}
+}
+
+void pbJoltWorld::castRaysBatch(int count, const pbVector* starts, const pbVector* ends, pbWorldRayCastResult* results) const
+{
+	if (count <= 0 || !starts || !ends || !results)
+		return;
+	ensureBroadPhaseOptimized();
+
+	auto runRange = [&](int beginIdx, int endIdx) {
+		const bool singleStatic = (mSingleStaticBody != nullptr);
+		const JPH::NarrowPhaseQuery& npq = mPhysicsSystem->GetNarrowPhaseQueryNoLock();
+		const JPH::BodyLockInterfaceNoLock& bli = mPhysicsSystem->GetBodyLockInterfaceNoLock();
+		for (int i = beginIdx; i < endIdx; ++i)
+		{
+			pbWorldRayCastResult& out = results[i];
+			const pbVector& p = starts[i];
+			const pbVector& q = ends[i];
+			out.mpBody = nullptr;
+			out.mHitTime = 1.0f;
+			out.mHitPosition = q;
+			out.mHitNormal = pbVector(0.0f, 1.0f, 0.0f);
+
+			const JPH::RRayCast ray(toJphVec(p), toJphVec(q - p));
+			JPH::RayCastResult hit;
+			if (singleStatic)
+			{
+				const JPH::RayCast localRay(ray.Transformed(mSingleStaticInvCom));
+				if (mSingleStaticShape->CastRay(localRay, JPH::SubShapeIDCreator(), hit))
+				{
+					out.mHitTime = hit.mFraction;
+					const JPH::RVec3 hitPosJ = ray.GetPointOnRay(hit.mFraction);
+					out.mHitPosition = pbVector(static_cast<float>(hitPosJ.GetX()), static_cast<float>(hitPosJ.GetY()), static_cast<float>(hitPosJ.GetZ()));
+					out.mpBody = mSingleStaticUserData;
+					out.mHitNormal = fromJphVec(mSingleStaticBody->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
+				}
+			}
+			else if (npq.CastRay(ray, hit))
+			{
+				out.mHitTime = hit.mFraction;
+				const JPH::RVec3 hitPosJ = ray.GetPointOnRay(hit.mFraction);
+				out.mHitPosition = pbVector(static_cast<float>(hitPosJ.GetX()), static_cast<float>(hitPosJ.GetY()), static_cast<float>(hitPosJ.GetZ()));
+				if (const JPH::Body* b = bli.TryGetBody(hit.mBodyID))
+				{
+					out.mpBody = reinterpret_cast<pbBody*>(b->GetUserData());
+					out.mHitNormal = fromJphVec(b->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
+				}
+			}
+		}
+	};
+
+	if (mThreadCount <= 1 || !mJobSystem || count < 64)
+	{
+		runRange(0, count);
+		return;
+	}
+
+	const int numJobs = std::min(mThreadCount, (count + 31) / 32);
+	if (numJobs <= 1)
+	{
+		runRange(0, count);
+		return;
+	}
+
+	std::atomic<int> nextIdx{ 0 };
+	constexpr int kChunk = 32;
+	auto workerFn = [&]() {
+		while (true)
+		{
+			const int start = nextIdx.fetch_add(kChunk, std::memory_order_relaxed);
+			if (start >= count)
+				break;
+			runRange(start, std::min(start + kChunk, count));
+		}
+	};
+
+	JPH::JobSystem::Barrier* barrier = mJobSystem->CreateBarrier();
+	std::vector<JPH::JobHandle> handles;
+	handles.reserve(static_cast<size_t>(numJobs));
+	for (int j = 0; j < numJobs; ++j)
+		handles.push_back(mJobSystem->CreateJob("BatchRayCast", JPH::Color::sCyan, workerFn));
+	barrier->AddJobs(handles.data(), static_cast<JPH::uint>(handles.size()));
+	mJobSystem->WaitForJobs(barrier);
+	mJobSystem->DestroyBarrier(barrier);
 }
 
 void pbJoltWorld::step(float dt)

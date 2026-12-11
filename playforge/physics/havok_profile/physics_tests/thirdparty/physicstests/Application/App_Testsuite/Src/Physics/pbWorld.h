@@ -646,6 +646,13 @@ public:
 	virtual void setBodyStaticNoCollision( pbBody* pBody ) { (void)pBody; }
 	virtual void queryBoxOverlap( const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies ) const { (void)center; (void)halfExtents; (void)channelProfile; outBodies.clear(); }
 
+	// PlayForge v7-45: Symmetric batch raycast interface (default serial fallback; overridden with native MT worker pools in Jolt & Havok2025)
+	virtual void castRaysBatch( int count, const pbVector* starts, const pbVector* ends, pbWorldRayCastResult* results ) const
+	{
+		for ( int i = 0; i < count; ++i )
+			castRay( results[ i ], starts[ i ], ends[ i ] );
+	}
+
 	
 };
 

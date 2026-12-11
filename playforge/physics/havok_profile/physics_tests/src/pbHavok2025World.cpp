@@ -217,7 +217,13 @@ struct pbHavok2025World::WorkerThread
 			while (true)
 			{
 				m_workAvailable.acquire();
-				if (m_taskQueue)
+				if (m_customFn)
+				{
+					m_customFn(m_customCtx);
+					m_customFn = nullptr;
+					m_customCtx = nullptr;
+				}
+				else if (m_taskQueue)
 				{
 					m_taskQueue->processUntilFinished(m_handleToWaitFor);
 				}
@@ -234,6 +240,8 @@ struct pbHavok2025World::WorkerThread
 
 	~WorkerThread()
 	{
+		m_customFn = nullptr;
+		m_customCtx = nullptr;
 		m_taskQueue = nullptr;
 		m_workAvailable.release();
 		m_thread->join();
@@ -241,7 +249,15 @@ struct pbHavok2025World::WorkerThread
 
 	void processTasks(const hkTaskQueue::Handle& finalHandle)
 	{
+		m_customFn = nullptr;
 		m_handleToWaitFor = finalHandle;
+		m_workAvailable.release();
+	}
+
+	void runCustom(void (*fn)(void*), void* ctx)
+	{
+		m_customFn = fn;
+		m_customCtx = ctx;
 		m_workAvailable.release();
 	}
 
@@ -253,6 +269,8 @@ struct pbHavok2025World::WorkerThread
 	hkScopedPtr<hkThread> m_thread;
 	hkTaskQueue* m_taskQueue = nullptr;
 	hkTaskQueue::Handle m_handleToWaitFor;
+	void (*m_customFn)(void*) = nullptr;
+	void* m_customCtx = nullptr;
 	hkSemaphore m_workAvailable;
 	hkSemaphore m_workFinished;
 	std::atomic<int32_t> m_tid{ 0 };
@@ -1041,6 +1059,74 @@ void pbHavok2025World::castRay(pbWorldRayCastResult& out, const pbVector& p, con
 		out.mHitTime = static_cast<float>(hit.m_fraction);
 		out.mHitPosition = p + out.mHitTime * (q - p);
 		out.mHitNormal = fromHkVec4(hit.m_normal);
+	}
+}
+
+void pbHavok2025World::castRaysBatch(int count, const pbVector* starts, const pbVector* ends, pbWorldRayCastResult* results) const
+{
+	if (count <= 0 || !starts || !ends || !results)
+		return;
+	ensureBroadPhaseUpdated();
+
+	struct BatchCtx
+	{
+		const hknpWorld* world;
+		const pbVector* starts;
+		const pbVector* ends;
+		pbWorldRayCastResult* results;
+		int count;
+		std::atomic<int> nextIdx{ 0 };
+
+		static void run(void* p)
+		{
+			BatchCtx* c = static_cast<BatchCtx*>(p);
+			constexpr int kChunk = 32;
+			while (true)
+			{
+				const int start = c->nextIdx.fetch_add(kChunk, std::memory_order_relaxed);
+				if (start >= c->count)
+					break;
+				const int end = std::min(start + kChunk, c->count);
+				for (int i = start; i < end; ++i)
+				{
+					pbWorldRayCastResult& out = c->results[i];
+					const pbVector& s = c->starts[i];
+					const pbVector& e = c->ends[i];
+					out.mpBody = nullptr;
+					out.mHitTime = 1.0f;
+					out.mHitPosition = e;
+					out.mHitNormal = pbVector(0.0f, 1.0f, 0.0f);
+
+					hknpRayCastQuery query(toHkVec4d(s), toHkVec4d(e));
+					hknpClosestHitCollector collector;
+					c->world->castRay(query, &collector);
+					if (collector.hasHit())
+					{
+						const hknpCollisionResult& hit = collector.getHit();
+						const hknpBody& body = c->world->getBody(hit.m_hitBodyInfo.m_bodyId);
+						out.mpBody = reinterpret_cast<pbBody*>(body.m_userData);
+						out.mHitTime = static_cast<float>(hit.m_fraction);
+						out.mHitPosition = s + out.mHitTime * (e - s);
+						out.mHitNormal = fromHkVec4(hit.m_normal);
+					}
+				}
+			}
+		}
+	};
+
+	BatchCtx ctx{ mpWorld, starts, ends, results, count };
+	const int nWake = (mThreadCount > 1 && count >= 64) ? std::min(mThreadCount - 1, static_cast<int>(mWorkers.size())) : 0;
+	if (nWake > 0)
+	{
+		for (int i = 0; i < nWake; ++i)
+			mWorkers[i]->runCustom(&BatchCtx::run, &ctx);
+		BatchCtx::run(&ctx);
+		for (int i = 0; i < nWake; ++i)
+			mWorkers[i]->waitUntilFinished();
+	}
+	else
+	{
+		BatchCtx::run(&ctx);
 	}
 }
 

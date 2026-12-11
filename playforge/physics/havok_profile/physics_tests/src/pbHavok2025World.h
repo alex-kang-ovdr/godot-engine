@@ -138,6 +138,7 @@ public:
 	void setBodyCollisionProfile(pbBody* pBody, unsigned int profile) override;
 	void setBodyStaticNoCollision(pbBody* pBody) override;
 	void queryBoxOverlap(const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies) const override;
+	void castRaysBatch(int count, const pbVector* starts, const pbVector* ends, pbWorldRayCastResult* results) const override;
 
 	hknpWorld* getHkWorld() const { return mpWorld; }
 	void ensureBroadPhaseUpdated() const;
