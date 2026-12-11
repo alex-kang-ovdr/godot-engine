@@ -1683,6 +1683,7 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 			sb_out[num_active].mIsoInvI = 0.0f;
 			sb_out[num_active].mMaxInvI = 0.0f;
 			sb_out[num_active].mLastActiveStamp = 0u;
+			sb_out[num_active].mHasContact = 0u;
 
 			mSolverBodyCount = num_active;
 			mUseSolverBodies = true;
@@ -1776,6 +1777,7 @@ void ContactConstraintManager::PrepareSolverBuffer(const BodyManager &inBodyMana
 					sb_out[i].mMaxInvI = max_inv_i;
 					sb_out[i].mLastActiveStamp = 0u;
 					sb_out[i].mNeedFp32 = (b->GetWorldSpaceBounds().GetExtent().ReduceMax() > 16.0f) ? 1u : 0u;
+					sb_out[i].mHasContact = 0u;
 					if (iso_inv_i > 0.0f)
 						++num_iso_bodies;
 					else
@@ -1854,6 +1856,7 @@ void ContactConstraintManager::RunCoopPrepareSolverBuffer(const BodyManager &inB
 			sb_out[i].mMaxInvI = max_inv_i;
 			sb_out[i].mLastActiveStamp = 0u;
 			sb_out[i].mNeedFp32 = (b->GetWorldSpaceBounds().GetExtent().ReduceMax() > 16.0f) ? 1u : 0u;
+			sb_out[i].mHasContact = 0u;
 			if (iso_inv_i > 0.0f)
 				++loc_iso;
 			else
@@ -6799,7 +6802,7 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 	const bool use_sb = mUseSolverBodies;
 	const int stage8_flags = g_playforge_stage8_flags.load(std::memory_order_relaxed);
 	const bool allow_iso = use_sb && mSolverIsoPointCap > 0 && (stage8_flags & 2) != 0;
-	const SolverBodyVel *sb_all_ws = use_sb ? mSolverBodies.data() : nullptr;
+	SolverBodyVel *sb_all_ws = use_sb ? mSolverBodies.data() : nullptr;
 
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
 	// Stage 8B / Stage 9D / P3 / PlayForge v7-29: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA packing & warm-start for
@@ -7740,6 +7743,17 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 						}
 					}
 					PlayForgeSimdBatchIso &batch = mSimdIsoBatches[iso_b_base + g];
+					// PlayForge v7-46: Mark dynamic bodies participating in this SIMD iso contact batch (L1-hot from prefetch above)
+					for (uint32 lane = 0; lane < cSimdW; ++lane)
+					{
+						const uint16 kk = iso_groups[g][lane];
+						if (kk != cSimdPadLane)
+						{
+							const uint8 pt = k_pair_type[kk];
+							if (pt == 0u || pt == 1u || pt == 3u) sb_mut[k_b1[kk]].mHasContact = 1u;
+							if (pt == 0u || pt == 2u || pt == 4u) sb_mut[k_b2[kk]].mHasContact = 1u;
+						}
+					}
 					const uint32 max_np = iso_group_max_np[g];
 					batch.numPoints = uint8(max_np);
 					batch.firstPoint = iso_p_cur;
@@ -9522,6 +9536,17 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 						}
 					}
 					PlayForgeSimdBatchGen &batch = mSimdGenBatches[gen_b_base + g];
+					// PlayForge v7-46: Mark dynamic bodies participating in this SIMD general contact batch
+					for (uint32 lane = 0; lane < cSimdW; ++lane)
+					{
+						const uint16 kk = gen_groups[g][lane];
+						if (kk != cSimdPadLane)
+						{
+							const uint8 pt = k_pair_type[kk];
+							if (pt == 0u || pt == 1u || pt == 3u) sb_mut[k_b1[kk]].mHasContact = 1u;
+							if (pt == 0u || pt == 2u || pt == 4u) sb_mut[k_b2[kk]].mHasContact = 1u;
+						}
+					}
 					const uint32 max_np = gen_group_max_np[g];
 					batch.numPoints = uint8(max_np);
 					batch.firstPoint = gen_p_cur;
@@ -10415,11 +10440,21 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 					rem_vel_cur += np;
 
 					if (hdr.mMotionPairType == 0)
+					{
+						if (hdr.mBodyIdx1 != Body::cInactiveIndex) sb_mut[hdr.mBodyIdx1].mHasContact = 1u;
+						if (hdr.mBodyIdx2 != Body::cInactiveIndex) sb_mut[hdr.mBodyIdx2].mHasContact = 1u;
 						sWarmStartPacked<EMotionType::Dynamic, EMotionType::Dynamic>(hdr, pos_hdr, vp_base, inWarmStartImpulseRatio);
+					}
 					else if (hdr.mMotionPairType == 1 || hdr.mMotionPairType == 3)
+					{
+						if (hdr.mBodyIdx1 != Body::cInactiveIndex) sb_mut[hdr.mBodyIdx1].mHasContact = 1u;
 						sWarmStartPacked<EMotionType::Dynamic, EMotionType::Static>(hdr, pos_hdr, vp_base, inWarmStartImpulseRatio);
+					}
 					else
+					{
+						if (hdr.mBodyIdx2 != Body::cInactiveIndex) sb_mut[hdr.mBodyIdx2].mHasContact = 1u;
 						sWarmStartPacked<EMotionType::Static, EMotionType::Dynamic>(hdr, pos_hdr, vp_base, inWarmStartImpulseRatio);
+					}
 				}
 
 				PlayForgeSimdBatchDesc &desc = mSimdBatchDescs[desc_idx];
@@ -10554,6 +10589,11 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 				MotionProperties *mp2 = (mt2 != EMotionType::Static) ? body2->GetMotionPropertiesUnchecked() : nullptr;
 				const uint32 bidx1 = (mt1 != EMotionType::Static) ? body1->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
 				const uint32 bidx2 = (mt2 != EMotionType::Static) ? body2->GetIndexInActiveBodiesInternal() : Body::cInactiveIndex;
+				if (use_sb)
+				{
+					if (mt1 == EMotionType::Dynamic && bidx1 != Body::cInactiveIndex) sb_all_ws[bidx1].mHasContact = 1u;
+					if (mt2 == EMotionType::Dynamic && bidx2 != Body::cInactiveIndex) sb_all_ws[bidx2].mHasContact = 1u;
+				}
 
 				Vec3 t1, t2;
 				src.GetTangents(t1, t2);
@@ -10863,11 +10903,13 @@ void ContactConstraintManager::WarmStartVelocityConstraints(uint32 *inConstraint
 			{
 				mSolverBodies[idx1].mLinearVelocity = motion_properties1->mLinearVelocity;
 				mSolverBodies[idx1].mAngularVelocity = motion_properties1->mAngularVelocity;
+				mSolverBodies[idx1].mHasContact = 1u;
 			}
 			if (motion_type2 == EMotionType::Dynamic && idx2 != Body::cInactiveIndex)
 			{
 				mSolverBodies[idx2].mLinearVelocity = motion_properties2->mLinearVelocity;
 				mSolverBodies[idx2].mAngularVelocity = motion_properties2->mAngularVelocity;
+				mSolverBodies[idx2].mHasContact = 1u;
 			}
 		}
 	}

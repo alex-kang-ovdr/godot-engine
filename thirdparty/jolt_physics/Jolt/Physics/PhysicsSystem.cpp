@@ -3543,9 +3543,10 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 			Body &body = mBodyManager.GetBody(body_id);
 			MotionProperties *mp = body.GetMotionProperties();
 
-			// Stage 8A-1: Parallel writeback from compact L1-resident SolverBodyVel into Body::MotionProperties
+			// Stage 8A-1 / v7-46: Parallel writeback from compact L1-resident SolverBodyVel into Body::MotionProperties
+			bool body_has_contact = false;
 			if (has_solver_bodies && body.IsDynamic())
-				mContactManager.WriteBackSolverBodyVel(active_body_idx, mp);
+				body_has_contact = mContactManager.WriteBackSolverBodyVel(active_body_idx, mp);
 
 			JPH_DET_LOG("JobIntegrateVelocity: id: " << body_id << " v: " << body.GetLinearVelocity() << " w: " << body.GetAngularVelocity());
 
@@ -3574,7 +3575,11 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 					w_dt += split_pw * delta_time;
 				}
 			}
-			const bool allow_micro_freeze = (g_playforge_approx_flags.load(std::memory_order_relaxed) & 8) != 0;
+			// PlayForge v7-46: Standard clamps sub-micrometer solver residual jitter (<= 1e-6 m/rad) ONLY on dynamic
+			// bodies that participated in a contact constraint this step with zero external force/torque.
+			// Free-floating bodies (e.g. C07 slow-motion drift) remain 100% bit-exact untouched.
+			const bool allow_micro_freeze = ((g_playforge_approx_flags.load(std::memory_order_relaxed) & 8) != 0)
+				|| (body_has_contact && mp->GetAccumulatedForce() == Vec3::sZero() && mp->GetAccumulatedTorque() == Vec3::sZero());
 			const bool is_pose_static = allow_micro_freeze
 				? ((delta_pos.LengthSq() <= 1.0e-12f) && (w_dt.LengthSq() <= 1.0e-12f))
 				: ((delta_pos == Vec3::sZero()) && (w_dt == Vec3::sZero()));

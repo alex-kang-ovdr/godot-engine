@@ -19,16 +19,30 @@ $prof = Get-Content $profPath -Raw -Encoding utf8 | ConvertFrom-Json
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $expectedDemos = [int]$prof.demo_count
 $gaCooldownSec = if ($AndroidCooldownSec -ge 0) { $AndroidCooldownSec } elseif ($prof.android.PSObject.Properties.Name -contains "ga_cooldown_sec") { [int]$prof.android.ga_cooldown_sec } else { 20 }
+$thCfg = if ($prof.android.PSObject.Properties.Name -contains "thermal_gate") { $prof.android.thermal_gate } else { $null }
+$thMinCpu4 = if ($thCfg) { [int]$thCfg.min_cpu4_mhz } else { 2400 }
+$thMinCpu7 = if ($thCfg) { [int]$thCfg.min_cpu7_mhz } else { 2800 }
+$thMaxStatus = if ($thCfg) { [int]$thCfg.max_status } else { 0 }
+$thMaxSkinC = if ($thCfg) { [double]$thCfg.max_skin_c } else { 36.5 }
+$thMaxWaitSec = if ($thCfg) { [int]$thCfg.max_wait_sec } else { 420 }
+$thPollSec = if ($thCfg) { [int]$thCfg.poll_interval_sec } else { 15 }
+$thMinBright = if ($thCfg) { [int]$thCfg.min_brightness } else { 90 }
+$perEngineSplit = if ($prof.android.PSObject.Properties.Name -contains "per_engine_split_chunks") { @($prof.android.per_engine_split_chunks) } else { @("90", "91") }
 
 function Get-AndroidThermal([string]$adbExe, [string]$serial) {
     $prevPref = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    $status = 0; $skin = $null; $bat = $null
+    $status = -1; $skin = $null; $bat = $null; $cpu4 = 0; $cpu7 = 0
     try {
-        $out = (& $adbExe -s $serial shell "dumpsys thermalservice" 2>&1) -join "`n"
+        $out = (& $adbExe -s $serial shell "cat /sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq /sys/devices/system/cpu/cpu7/cpufreq/scaling_max_freq 2>/dev/null; dumpsys thermalservice" 2>&1) -join "`n"
+        $lines = $out -split "`r?`n"
+        if ($lines.Count -ge 2 -and $lines[0].Trim() -match '^\d+$' -and $lines[1].Trim() -match '^\d+$') {
+            $cpu4 = [int]([int64]$lines[0].Trim() / 1000)
+            $cpu7 = [int]([int64]$lines[1].Trim() / 1000)
+        }
         if ($out -match 'Thermal Status:\s*(\d+)') { $status = [int]$Matches[1] }
-        if ($out -match 'mValue=([\d.]+),\s*mType=3,\s*mName=SKIN') { $skin = [double]$Matches[1] }
-        if ($out -match 'mValue=([\d.]+),\s*mType=2,\s*mName=BAT') { $bat = [double]$Matches[1] }
+        if ($out -match 'mValue=([\d.]+).*mName=SKIN') { $skin = [double]$Matches[1] }
+        if ($out -match 'mValue=([\d.]+).*mName=BAT') { $bat = [double]$Matches[1] }
         if ($null -eq $bat) {
             $bout = (& $adbExe -s $serial shell "dumpsys battery" 2>&1) -join "`n"
             if ($bout -match '(?m)^\s*temperature:\s*(\d+)') { $bat = ([double]$Matches[1] / 10.0) }
@@ -37,23 +51,25 @@ function Get-AndroidThermal([string]$adbExe, [string]$serial) {
     finally {
         $ErrorActionPreference = $prevPref
     }
-    return @{ Status = $status; SkinC = $skin; BatC = $bat }
+    return @{ Status = $status; SkinC = $skin; BatC = $bat; Cpu4MHz = $cpu4; Cpu7MHz = $cpu7 }
 }
 
 function Set-AndroidAwakeDim([string]$adbExe, [string]$serial) {
     $prevPref = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     # Keep brightness >= 35% (90/255) per user rule (never dim below 30%)
-    & $adbExe -s $serial shell "settings put system screen_brightness 90; svc power stayon usb; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard" 2>&1 | Out-Null
+    & $adbExe -s $serial shell "settings put system screen_brightness $thMinBright; svc power stayon usb; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard" 2>&1 | Out-Null
     $ErrorActionPreference = $prevPref
 }
 
-function Invoke-AndroidThermalCooldown([string]$adbExe, [string]$serial, [int]$seconds, [string]$label, [double]$targetSkinC = 34.8, [int]$maxWaitSec = 90) {
+function Invoke-AndroidThermalCooldown([string]$adbExe, [string]$serial, [int]$seconds, [string]$label, [double]$targetSkinC = -1, [int]$maxWaitSec = -1) {
+    if ($targetSkinC -lt 0) { $targetSkinC = $thMaxSkinC }
+    if ($maxWaitSec -lt 0) { $maxWaitSec = $thMaxWaitSec }
     # Never send KEYCODE_SLEEP (locks keyguard) and never dim brightness below 30% (keep >= 90/255 = 35%).
     $prevPref = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-    & $adbExe -s $serial shell "settings put system screen_brightness 90; svc power stayon usb" 2>&1 | Out-Null
+    & $adbExe -s $serial shell "settings put system screen_brightness $thMinBright; svc power stayon usb" 2>&1 | Out-Null
     $ErrorActionPreference = $prevPref
     $t0 = Get-AndroidThermal $adbExe $serial
-    $s0 = if ($null -ne $t0.SkinC) { "skin={0:F1}C bat={1:F1}C st={2}" -f $t0.SkinC, $t0.BatC, $t0.Status } else { "n/a" }
+    $s0 = if ($null -ne $t0.SkinC) { "cpu4=$($t0.Cpu4MHz)MHz cpu7=$($t0.Cpu7MHz)MHz skin={0:F1}C bat={1:F1}C st={2}" -f $t0.SkinC, $t0.BatC, $t0.Status } else { "n/a" }
     $slept = 0
     if ($seconds -gt 0) {
         Write-Host "  [Thermal Cooldown] $label : sleeping ${seconds}s ($s0)..." -ForegroundColor DarkCyan
@@ -61,14 +77,25 @@ function Invoke-AndroidThermalCooldown([string]$adbExe, [string]$serial, [int]$s
         $slept += $seconds
     }
     $t1 = Get-AndroidThermal $adbExe $serial
-    while (($slept -lt $maxWaitSec) -and (($t1.Status -gt 0) -or (($null -ne $t1.SkinC) -and ($t1.SkinC -gt $targetSkinC)))) {
-        Write-Host ("  [Thermal Cooldown] $label : waiting for ThermalStatus=0 & skin<=${targetSkinC}C (cur skin={0:F1}C bat={1:F1}C st={2}, +10s)..." -f $t1.SkinC, $t1.BatC, $t1.Status) -ForegroundColor DarkCyan
-        Start-Sleep -Seconds 10
-        $slept += 10
+    while ($true) {
+        $clkOk = ($t1.Cpu4MHz -eq 0 -or $t1.Cpu4MHz -ge $thMinCpu4) -and ($t1.Cpu7MHz -eq 0 -or $t1.Cpu7MHz -ge $thMinCpu7)
+        $stOk = ($t1.Status -ge 0 -and $t1.Status -le $thMaxStatus)
+        $skinOk = ($null -eq $t1.SkinC) -or ($t1.SkinC -le $targetSkinC)
+        if ($clkOk -and $stOk -and $skinOk) { break }
+        if ($slept -ge $maxWaitSec) {
+            if ($clkOk -and $t1.Status -le 1) {
+                Write-Host ("  [Thermal WARN-FULLCLK] $label : cpu4=$($t1.Cpu4MHz)MHz cpu7=$($t1.Cpu7MHz)MHz skin={0:F1}C st={1}" -f $t1.SkinC, $t1.Status) -ForegroundColor Yellow
+                break
+            }
+            throw "[THERMAL FAIL] $label still throttled after ${maxWaitSec}s: cpu4=$($t1.Cpu4MHz)MHz cpu7=$($t1.Cpu7MHz)MHz skin=$($t1.SkinC)C st=$($t1.Status)"
+        }
+        Write-Host ("  [Thermal Cooldown] $label : waiting >=${thMinCpu4}/${thMinCpu7}MHz st<=$thMaxStatus skin<=${targetSkinC}C (cur cpu4=$($t1.Cpu4MHz) cpu7=$($t1.Cpu7MHz) skin={0:F1}C st={1}, +${thPollSec}s)..." -f $t1.SkinC, $t1.Status) -ForegroundColor DarkCyan
+        Start-Sleep -Seconds $thPollSec
+        $slept += $thPollSec
         $t1 = Get-AndroidThermal $adbExe $serial
     }
-    $s1 = if ($null -ne $t1.SkinC) { "skin={0:F1}C bat={1:F1}C st={2}" -f $t1.SkinC, $t1.BatC, $t1.Status } else { "n/a" }
-    Write-Host "  [Thermal Cooldown] $label done (${slept}s: $s0 -> $s1)" -ForegroundColor DarkCyan
+    $s1 = if ($null -ne $t1.SkinC) { "cpu4=$($t1.Cpu4MHz)MHz cpu7=$($t1.Cpu7MHz)MHz skin={0:F1}C bat={1:F1}C st={2}" -f $t1.SkinC, $t1.BatC, $t1.Status } else { "n/a" }
+    Write-Host "  [Thermal OK] $label (${slept}s: $s0 -> $s1)" -ForegroundColor DarkCyan
 }
 
 function Expand-RangeList([string]$spec) {
@@ -134,18 +161,19 @@ if ($Targets -contains "pa") {
 
     for ($ci = 0; $ci -lt $prof.android.pt_chunks.Count; $ci++) {
         $chunkSpec = $prof.android.pt_chunks[$ci]
-        Set-AndroidAwakeDim $adb $ser
-        Write-Host "  chunk $($ci+1)/$($prof.android.pt_chunks.Count): --demos $chunkSpec"
-        $cmd = "cd $rem && LD_LIBRARY_PATH=. ./physicstests_cli --demos $chunkSpec --engines havok2025,jolt-forge --threads $($prof.android.threads) --fps $($prof.android.fps) --frames $($prof.android.frames) --repeats 1 --allow-sleep $($prof.allow_sleep) --verify"
-        $prevPref = $ErrorActionPreference
-        $ErrorActionPreference = "Continue"
-        $res = & $adb -s $ser shell $cmd 2>&1
-        $code = $LASTEXITCODE
-        $ErrorActionPreference = $prevPref
-        $res | Add-Content -Path $outLog -Encoding utf8
-        if ($code -ne 0) { throw "physicstests_cli chunk $chunkSpec exited with code $code" }
-        if ($ci -lt ($prof.android.pt_chunks.Count - 1)) {
-            Invoke-AndroidThermalCooldown $adb $ser ([int]$prof.android.chunk_cooldown_sec) "PA chunk $($ci+1)->$($ci+2)"
+        $enginePasses = if ($perEngineSplit -contains $chunkSpec) { @("havok2025", "jolt-forge") } else { @("havok2025,jolt-forge") }
+        foreach ($engSpec in $enginePasses) {
+            Invoke-AndroidThermalCooldown $adb $ser 0 "PA chunk $chunkSpec ($engSpec)"
+            Set-AndroidAwakeDim $adb $ser
+            Write-Host "  chunk $($ci+1)/$($prof.android.pt_chunks.Count): --demos $chunkSpec --engines $engSpec"
+            $cmd = "cd $rem && LD_LIBRARY_PATH=. ./physicstests_cli --demos $chunkSpec --engines $engSpec --threads $($prof.android.threads) --fps $($prof.android.fps) --frames $($prof.android.frames) --repeats 1 --allow-sleep $($prof.allow_sleep) --verify"
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            $res = & $adb -s $ser shell $cmd 2>&1
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = $prevPref
+            $res | Add-Content -Path $outLog -Encoding utf8
+            if ($code -ne 0) { throw "physicstests_cli chunk $chunkSpec ($engSpec) exited with code $code" }
         }
     }
     $prevPref = $ErrorActionPreference; $ErrorActionPreference = "Continue"
@@ -234,14 +262,12 @@ if ($Targets -contains "ga") {
         $ErrorActionPreference = "Continue"
         try {
             Set-Content -Path $outLog -Value "" -Encoding utf8
-            $chunks = @("0-29", "30-59", "60-85")
+            $chunks = if ($prof.android.PSObject.Properties.Name -contains "ga_chunks") { @($prof.android.ga_chunks) } else { @("0-19", "20-34", "35-49", "50-67", "68-85", "86-89", "90", "91") }
             $batchSteps = [Math]::Max(4, [int]$prof.android.fps)
             for ($ci = 0; $ci -lt $chunks.Count; $ci++) {
                 $ch = $chunks[$ci]
                 $csvList = Expand-RangeList $ch
-                if ($ci -gt 0) {
-                    Invoke-AndroidThermalCooldown $adb $ser 5 "GA $engineArg chunk $ci->$($ci+1)" 34.8 60
-                }
+                Invoke-AndroidThermalCooldown $adb $ser 0 "GA $engineArg chunk $($ci+1)/$($chunks.Count) ($ch)"
                 $cth = Get-AndroidThermal $adb $ser
                 $cstr = if ($null -ne $cth.SkinC) { "skin={0:F1}C bat={1:F1}C st={2}" -f $cth.SkinC, $cth.BatC, $cth.Status } else { "n/a" }
                 Write-Host "    GA $engineArg chunk $($ci+1)/$($chunks.Count) ($ch, $cstr)" -ForegroundColor DarkGray
@@ -275,21 +301,21 @@ if ($Targets -contains "ga") {
     }
 
     if ($Targets -contains "pa") {
-        Invoke-AndroidThermalCooldown $adb $ser $gaCooldownSec "PA -> GA Forge" 34.8 60
+        Invoke-AndroidThermalCooldown $adb $ser $gaCooldownSec "PA -> GA Forge"
     } else {
-        Invoke-AndroidThermalCooldown $adb $ser 0 "Pre-GA Forge thermal gate" 34.8 60
+        Invoke-AndroidThermalCooldown $adb $ser 0 "Pre-GA Forge thermal gate"
     }
     $gaFTh = Get-AndroidThermal $adb $ser
-    $gaFTStr = if ($null -ne $gaFTh.SkinC) { "skin={0:F1}C bat={1:F1}C st={2}" -f $gaFTh.SkinC, $gaFTh.BatC, $gaFTh.Status } else { "n/a" }
+    $gaFTStr = if ($null -ne $gaFTh.SkinC) { "cpu4=$($gaFTh.Cpu4MHz)MHz cpu7=$($gaFTh.Cpu7MHz)MHz skin={0:F1}C bat={1:F1}C st={2}" -f $gaFTh.SkinC, $gaFTh.BatC, $gaFTh.Status } else { "n/a" }
     Write-Host "  [GA Forge] starting ($gaFTStr)" -ForegroundColor Cyan
     $gaForgeLog = Join-Path $OutDir "godot_android_Forge_86tc.log"
     Run-GodotAndroidBench "forge" "Godot-Forge-Android-4T" $gaForgeLog
     $fRows = (Select-String -Path $gaForgeLog -Pattern '\[GODOT_BENCH\] demo=').Count
     Assert-Count "GA Forge" $fRows $expectedDemos
 
-    Invoke-AndroidThermalCooldown $adb $ser $gaCooldownSec "GA Forge -> GA Havok" 34.8 60
+    Invoke-AndroidThermalCooldown $adb $ser $gaCooldownSec "GA Forge -> GA Havok"
     $gaHTh = Get-AndroidThermal $adb $ser
-    $gaHTStr = if ($null -ne $gaHTh.SkinC) { "skin={0:F1}C bat={1:F1}C st={2}" -f $gaHTh.SkinC, $gaHTh.BatC, $gaHTh.Status } else { "n/a" }
+    $gaHTStr = if ($null -ne $gaHTh.SkinC) { "cpu4=$($gaHTh.Cpu4MHz)MHz cpu7=$($gaHTh.Cpu7MHz)MHz skin={0:F1}C bat={1:F1}C st={2}" -f $gaHTh.SkinC, $gaHTh.BatC, $gaHTh.Status } else { "n/a" }
     Write-Host "  [GA Havok] starting ($gaHTStr)" -ForegroundColor Cyan
     $gaHavokLog = Join-Path $OutDir "godot_android_Havok_86tc_merged.log"
     Run-GodotAndroidBench "havok" "Godot-Havok-Android-4T" $gaHavokLog

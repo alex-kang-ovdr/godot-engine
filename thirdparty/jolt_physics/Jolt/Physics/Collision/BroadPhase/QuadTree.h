@@ -297,12 +297,14 @@ public:
 			mCumulativeDirty = 0u;
 			return false;
 		}
-		// Standard v7-42: displacement-driven dirty-budget rebuild
+		// Standard v7-42 / v7-46: displacement-driven dirty-budget rebuild + amortized 3-frame min cooldown for >= 4096-body layers
+		// (NotifyBodiesAABBChanged widens ancestor bounds every frame -> 100% lossless collision/raycast)
 		if (nb >= 2048u)
 		{
 			mCumulativeDirty += dirty_cnt;
 			const uint32 dirty_budget = max<uint32>(256u, nb >> 3); // 12.5% cumulative bounds widened
-			if (mCumulativeDirty < dirty_budget && mDirtyFramesSkipped < 15u)
+			const bool min_cooldown = (nb >= 4096u) && (mDirtyFramesSkipped < 3u);
+			if (min_cooldown || (mCumulativeDirty < dirty_budget && mDirtyFramesSkipped < 15u))
 			{
 				++mDirtyFramesSkipped;
 				return true;

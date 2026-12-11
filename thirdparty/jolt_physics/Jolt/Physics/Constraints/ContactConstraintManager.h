@@ -260,7 +260,8 @@ public:
 		float					mMaxInvI;
 		uint32					mLastActiveStamp; // PlayForge v7-30: monotonic (iter<<6)|split stamp of last significant impulse (> 1e-5 m/s)
 		uint8					mNeedFp32;        // PlayForge v7-40: 1 if AABB half-extent > 16m (routes contacts to FP32 instead of FP16 lever-arms)
-		uint8					mPad[19];
+		uint8					mHasContact;      // PlayForge v7-46: 1 if dynamic body participated in any contact constraint this step
+		uint8					mPad[18];
 	};
 	static_assert(sizeof(SolverBodyVel) == 64, "SolverBodyVel must be 64 bytes (1 cache line per body)");
 
@@ -305,6 +306,7 @@ public:
 		sb.mMaxInvI = max_inv_i;
 		sb.mLastActiveStamp = 0u;
 		sb.mNeedFp32 = (inBody.GetWorldSpaceBounds().GetExtent().ReduceMax() > 16.0f) ? 1u : 0u;
+		sb.mHasContact = 0u;
 		if (iso_inv_i > 0.0f)
 			++ioIso;
 		else
@@ -345,11 +347,12 @@ public:
 
 	/// Stage 8A-1: Query compact solver body velocity table for parallel writeback in JobIntegrateVelocity
 	inline bool					HasSolverBodies() const												{ return mUseSolverBodies; }
-	inline void					WriteBackSolverBodyVel(uint32 inActiveBodyIdx, MotionProperties *ioMP) const
+	inline bool					WriteBackSolverBodyVel(uint32 inActiveBodyIdx, MotionProperties *ioMP) const
 	{
 		const SolverBodyVel &sb = mSolverBodies[inActiveBodyIdx];
 		ioMP->mLinearVelocity = sb.mLinearVelocity;
 		ioMP->mAngularVelocity = sb.mAngularVelocity;
+		return sb.mHasContact != 0u;
 	}
 
 	/// PlayForge v7-41: Havok-style Sparse Split-Impulse position stabilization (zero real-velocity energy injection)
