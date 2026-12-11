@@ -47,6 +47,7 @@
 #include "jolt_space_3d.h"
 
 #include <Jolt/Core/JobSystem.h>
+#include <atomic>
 #include <chrono>
 #include <Jolt/Geometry/GJKClosestPoint.h>
 #include <Jolt/Physics/Body/Body.h>
@@ -738,45 +739,59 @@ int64_t JoltPhysicsDirectSpaceState3D::intersect_rays_batch_count(const Vector3 
 		return local_hits;
 	};
 
-	// PlayForge v7-29: Adaptive 32-ray probe -> parallelize heavy batches (projected >= 220us, e.g. Mesh/dense scenes #70/#71/#72/#81)
-	// across the warm Jolt JobSystemThreadPool while keeping fast primitive batches (#73/#74) zero-barrier inline.
+	// PlayForge v7-29 / v7-47: Parallelize heavy ray batches across the warm Jolt JobSystemThreadPool
+	// using lock-free 32-ray atomic work-stealing (eliminates center-vs-edge load imbalance and false sharing).
+	// Single-mesh batches (>= 256 rays, e.g. #70/#71) bypass the edge-biased 32-ray probe; general batches use a 160us threshold.
 	JPH::JobSystem *js = space->get_job_system();
 	const int max_conc = (js != nullptr) ? js->GetMaxConcurrency() : 1;
 	if (p_count >= 128 && max_conc > 1) {
-		constexpr int64_t cProbeRays = 32;
-		const auto t0 = std::chrono::steady_clock::now();
-		const int64_t probe_hits = run_range(0, cProbeRays);
-		const int64_t probe_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
-		const int64_t rem = p_count - cProbeRays;
-		if (probe_ns * rem < 220000LL * cProbeRays) {
-			return probe_hits + run_range(cProbeRays, p_count);
-		}
-		constexpr int cMaxChunks = 32;
-		const int num_chunks = MIN(MIN(max_conc, cMaxChunks), (int)((rem + 63) / 64));
-		if (num_chunks > 1) {
-			int64_t chunk_hits[cMaxChunks] = {};
-			JPH::JobHandle handles[cMaxChunks];
-			JPH::JobSystem::Barrier *barrier = js->CreateBarrier();
-			for (int c = 1; c < num_chunks; ++c) {
-				const int64_t c_begin = cProbeRays + (rem * c) / num_chunks;
-				const int64_t c_end = cProbeRays + (rem * (c + 1)) / num_chunks;
-				handles[c - 1] = js->CreateJob("BatchRayCount", JPH::Color::sGreen, [&run_range, &chunk_hits, c, c_begin, c_end]() {
-					chunk_hits[c] = run_range(c_begin, c_end);
-				}, 1);
+		const bool force_mesh_parallel = (single_shape != nullptr && single_shape->GetType() == JPH::EShapeType::Mesh && p_count >= 256);
+		int64_t probe_hits = 0;
+		int64_t start_idx = 0;
+		if (!force_mesh_parallel) {
+			constexpr int64_t cProbeRays = 32;
+			const auto t0 = std::chrono::steady_clock::now();
+			probe_hits = run_range(0, cProbeRays);
+			const int64_t probe_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+			const int64_t rem_probe = p_count - cProbeRays;
+			if (probe_ns * rem_probe < 160000LL * cProbeRays) {
+				return probe_hits + run_range(cProbeRays, p_count);
 			}
-			barrier->AddJobs(handles, (JPH::uint)(num_chunks - 1));
-			JPH::JobHandle::sRemoveDependencies(handles, (JPH::uint)(num_chunks - 1));
-			chunk_hits[0] = run_range(cProbeRays, cProbeRays + rem / num_chunks);
+			start_idx = cProbeRays;
+		}
+		const int64_t rem = p_count - start_idx;
+		constexpr int64_t cChunk = 32;
+		constexpr int cMaxWorkers = 31;
+		const int total_threads = MIN(MIN(max_conc, cMaxWorkers + 1), (int)((rem + cChunk - 1) / cChunk));
+		if (total_threads > 1) {
+			std::atomic<int64_t> next_idx{ start_idx };
+			std::atomic<int64_t> total_hits{ probe_hits };
+			auto worker_fn = [&]() {
+				int64_t local_sum = 0;
+				while (true) {
+					const int64_t b = next_idx.fetch_add(cChunk, std::memory_order_relaxed);
+					if (b >= p_count) {
+						break;
+					}
+					local_sum += run_range(b, MIN(b + cChunk, p_count));
+				}
+				if (local_sum > 0) {
+					total_hits.fetch_add(local_sum, std::memory_order_relaxed);
+				}
+			};
+			const int num_workers = total_threads - 1;
+			JPH::JobHandle handles[cMaxWorkers];
+			JPH::JobSystem::Barrier *barrier = js->CreateBarrier();
+			for (int w = 0; w < num_workers; ++w) {
+				handles[w] = js->CreateJob("BatchRayCount", JPH::Color::sGreen, worker_fn);
+			}
+			barrier->AddJobs(handles, (JPH::uint)num_workers);
+			worker_fn();
 			js->WaitForJobs(barrier);
 			js->DestroyBarrier(barrier);
-
-			int64_t total_hits = probe_hits;
-			for (int c = 0; c < num_chunks; ++c) {
-				total_hits += chunk_hits[c];
-			}
-			return total_hits;
+			return total_hits.load(std::memory_order_relaxed);
 		}
-		return probe_hits + run_range(cProbeRays, p_count);
+		return probe_hits + run_range(start_idx, p_count);
 	}
 
 	return run_range(0, p_count);
@@ -840,25 +855,32 @@ bool JoltPhysicsDirectSpaceState3D::intersect_rays_batch(const Vector3 *p_from, 
 		run_range(0, cProbeRays);
 		const int64_t probe_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
 		const int64_t rem = p_count - cProbeRays;
-		if (probe_ns * rem < 220000LL * cProbeRays) {
+		if (probe_ns * rem < 160000LL * cProbeRays) {
 			run_range(cProbeRays, p_count);
 			return true;
 		}
-		constexpr int cMaxChunks = 32;
-		const int num_chunks = MIN(MIN(max_conc, cMaxChunks), (int)((rem + 63) / 64));
-		if (num_chunks > 1) {
-			JPH::JobHandle handles[cMaxChunks];
+		constexpr int64_t cChunk = 32;
+		constexpr int cMaxWorkers = 31;
+		const int total_threads = MIN(MIN(max_conc, cMaxWorkers + 1), (int)((rem + cChunk - 1) / cChunk));
+		if (total_threads > 1) {
+			std::atomic<int64_t> next_idx{ cProbeRays };
+			auto worker_fn = [&]() {
+				while (true) {
+					const int64_t b = next_idx.fetch_add(cChunk, std::memory_order_relaxed);
+					if (b >= p_count) {
+						break;
+					}
+					run_range(b, MIN(b + cChunk, p_count));
+				}
+			};
+			const int num_workers = total_threads - 1;
+			JPH::JobHandle handles[cMaxWorkers];
 			JPH::JobSystem::Barrier *barrier = js->CreateBarrier();
-			for (int c = 1; c < num_chunks; ++c) {
-				const int64_t c_begin = cProbeRays + (rem * c) / num_chunks;
-				const int64_t c_end = cProbeRays + (rem * (c + 1)) / num_chunks;
-				handles[c - 1] = js->CreateJob("BatchRayCast", JPH::Color::sGreen, [&run_range, c_begin, c_end]() {
-					run_range(c_begin, c_end);
-				}, 1);
+			for (int w = 0; w < num_workers; ++w) {
+				handles[w] = js->CreateJob("BatchRayCast", JPH::Color::sGreen, worker_fn);
 			}
-			barrier->AddJobs(handles, (JPH::uint)(num_chunks - 1));
-			JPH::JobHandle::sRemoveDependencies(handles, (JPH::uint)(num_chunks - 1));
-			run_range(cProbeRays, cProbeRays + rem / num_chunks);
+			barrier->AddJobs(handles, (JPH::uint)num_workers);
+			worker_fn();
 			js->WaitForJobs(barrier);
 			js->DestroyBarrier(barrier);
 			return true;

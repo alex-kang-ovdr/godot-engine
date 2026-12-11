@@ -972,31 +972,58 @@ void pbJoltWorld::getGravity(pbVector& out) const
 
 JPH::RefConst<JPH::Shape> pbJoltWorld::buildShape(const pbShape* pPbShape)
 {
+	auto hashPrim = [](uint32_t tag, float a, float b, float c, float d) -> uint64_t {
+		uint32_t words[5] = { tag, 0u, 0u, 0u, 0u };
+		std::memcpy(&words[1], &a, sizeof(float));
+		std::memcpy(&words[2], &b, sizeof(float));
+		std::memcpy(&words[3], &c, sizeof(float));
+		std::memcpy(&words[4], &d, sizeof(float));
+		uint64_t h = 14695981039346656037ull;
+		const uint8_t* p = reinterpret_cast<const uint8_t*>(words);
+		for (size_t i = 0; i < sizeof(words); ++i) { h ^= p[i]; h *= 1099511628211ull; }
+		return h ^ 0x5052494D00000000ull;
+	};
+
 	switch (pPbShape->getType())
 	{
 	case PB_SPHERE_SHAPE:
 	{
 		const auto* s = static_cast<const pbSphereShape*>(pPbShape);
-		float r = std::max(s->getRadius(), 1e-4f);
-		return new JPH::SphereShape(r);
+		const float r = std::max(s->getRadius(), 1e-4f);
+		const uint64_t k = hashPrim(0xA1u, r, 0.0f, 0.0f, 0.0f);
+		auto cit = mConvexShapeCache.find(k);
+		if (cit != mConvexShapeCache.end() && cit->second != nullptr) return cit->second;
+		JPH::RefConst<JPH::Shape> sh = new JPH::SphereShape(r);
+		mConvexShapeCache[k] = sh;
+		return sh;
 	}
 	case PB_CAPSULE_SHAPE:
 	{
 		const auto* c = static_cast<const pbCapsuleShape*>(pPbShape);
-		float r = std::max(c->getRadius(), 1e-4f);
-		float hh = std::max(c->getHeight() * 0.5f, 1e-4f);
-		return new JPH::CapsuleShape(hh, r);
+		const float r = std::max(c->getRadius(), 1e-4f);
+		const float hh = std::max(c->getHeight() * 0.5f, 1e-4f);
+		const uint64_t k = hashPrim(0xA2u, r, hh, 0.0f, 0.0f);
+		auto cit = mConvexShapeCache.find(k);
+		if (cit != mConvexShapeCache.end() && cit->second != nullptr) return cit->second;
+		JPH::RefConst<JPH::Shape> sh = new JPH::CapsuleShape(hh, r);
+		mConvexShapeCache[k] = sh;
+		return sh;
 	}
 	case PB_BOX_SHAPE:
 	{
 		const auto* b = static_cast<const pbBoxShape*>(pPbShape);
 		const pbVector& e = b->getExtent();
-		float ex = std::max(e.x, 1e-4f);
-		float ey = std::max(e.y, 1e-4f);
-		float ez = std::max(e.z, 1e-4f);
-		float minExt = std::min(ex, std::min(ey, ez));
-		float cr = std::min(JPH::cDefaultConvexRadius, 0.45f * minExt);
-		return new JPH::BoxShape(JPH::Vec3(ex, ey, ez), cr);
+		const float ex = std::max(e.x, 1e-4f);
+		const float ey = std::max(e.y, 1e-4f);
+		const float ez = std::max(e.z, 1e-4f);
+		const float minExt = std::min(ex, std::min(ey, ez));
+		const float cr = std::min(JPH::cDefaultConvexRadius, 0.45f * minExt);
+		const uint64_t k = hashPrim(0xA3u, ex, ey, ez, cr);
+		auto cit = mConvexShapeCache.find(k);
+		if (cit != mConvexShapeCache.end() && cit->second != nullptr) return cit->second;
+		JPH::RefConst<JPH::Shape> sh = new JPH::BoxShape(JPH::Vec3(ex, ey, ez), cr);
+		mConvexShapeCache[k] = sh;
+		return sh;
 	}
 	case PB_POLYTOPE_SHAPE:
 	{
