@@ -54,6 +54,8 @@ protected:
 	float							mScaleSign2;							///< Sign of the scale of object 2, -1 if object is inside out, 1 if not
 	bool							mIsUnscaled2 = false;					///< True when mScale2 == (1,1,1)
 	bool							mUseStage10d = false;					///< Cached Stage 10D flag
+	bool							mHasFastVel = false;					///< PlayForge v7-43: True when |mActiveEdgeMovementDirection| > 0.5 m/s (gates thin-mesh front-face recovery)
+	Vec3							mVelLocal = Vec3::sZero();				///< PlayForge v7-43: Relative linear velocity in shape 1 local space
 	const ConvexHullShape *			mDirectHull1 = nullptr;					///< Non-null when unscaled ConvexHullShape direct SoA path is eligible
 	bool							mDirectBox1 = false;					///< PlayForge v7-4: True when BoxShape direct SAT + zero-vtable GJK/EPA path is eligible
 	Vec3							mBoxHalfExtent = Vec3::sZero();			///< PlayForge v7-4: Scaled BoxShape half-extent (excluding convex radius for GJK)

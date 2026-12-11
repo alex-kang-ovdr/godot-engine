@@ -317,6 +317,32 @@ public:
 		if (inFlags != 0u) mGravityPrepFlags.fetch_or(inFlags, memory_order_relaxed);
 	}
 
+	/// PlayForge v7-43: Lock-free positive-float min/max inverse mass range recorded during JobApplyGravity.
+	/// Allows RecordSupportAndStabilizePinch to skip dynamic-dynamic cache-miss probes on homogeneous-mass worlds (exact).
+	JPH_INLINE void				RecordStepDynamicInvMassRange(float inMinInvM, float inMaxInvM)
+	{
+		if (inMaxInvM <= 0.0f)
+			return;
+		uint32 min_bits = 0u, max_bits = 0u;
+		memcpy(&min_bits, &inMinInvM, sizeof(uint32));
+		memcpy(&max_bits, &inMaxInvM, sizeof(uint32));
+		uint32 cur_min = mStepMinInvMassBits.load(memory_order_relaxed);
+		while (min_bits < cur_min && !mStepMinInvMassBits.compare_exchange_weak(cur_min, min_bits, memory_order_relaxed)) { }
+		uint32 cur_max = mStepMaxInvMassBits.load(memory_order_relaxed);
+		while (max_bits > cur_max && !mStepMaxInvMassBits.compare_exchange_weak(cur_max, max_bits, memory_order_relaxed)) { }
+	}
+	JPH_INLINE bool				StepMayHaveHighMassRatio(float inMaxRatio) const
+	{
+		const uint32 min_bits = mStepMinInvMassBits.load(memory_order_relaxed);
+		const uint32 max_bits = mStepMaxInvMassBits.load(memory_order_relaxed);
+		if (min_bits == 0x7F7FFFFFu || max_bits == 0u)
+			return true;
+		float min_im = 0.0f, max_im = 0.0f;
+		memcpy(&min_im, &min_bits, sizeof(float));
+		memcpy(&max_im, &max_bits, sizeof(float));
+		return max_im > inMaxRatio * min_im;
+	}
+
 	/// Stage 8A-1: Query compact solver body velocity table for parallel writeback in JobIntegrateVelocity
 	inline bool					HasSolverBodies() const												{ return mUseSolverBodies; }
 	inline void					WriteBackSolverBodyVel(uint32 inActiveBodyIdx, MotionProperties *ioMP) const
@@ -1202,6 +1228,8 @@ private:
 	Array<uint32>				mSupportNormalPrev;
 	mutable Array<uint32>		mSupportNormalCurr;
 	uint32						mSupportNormalSpan = 0;
+	atomic<uint32>				mStepMinInvMassBits { 0x7F7FFFFFu };
+	atomic<uint32>				mStepMaxInvMassBits { 0u };
 
 	static JPH_INLINE uint32	PackSupportNormal(Vec3Arg inNormal)
 	{

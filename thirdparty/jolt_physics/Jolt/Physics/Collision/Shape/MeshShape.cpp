@@ -1513,6 +1513,14 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 			mBE2Z = be2.SplatZ();
 			mScaleSign2 = ScaleHelpers::IsInsideOut(inSc2) ? -1.0f : 1.0f;
 			mIgnoreBackFaces = (inSettings.mBackFaceMode == EBackFaceMode::IgnoreBackFaces);
+			if (mIgnoreBackFaces && inSettings.mActiveEdgeMovementDirection.LengthSq() > 0.01f)
+			{
+				const Vec3 vel2 = inT2.Multiply3x3Transposed(inSettings.mActiveEdgeMovementDirection);
+				mVel2X = vel2.SplatX();
+				mVel2Y = vel2.SplatY();
+				mVel2Z = vel2.SplatZ();
+				mHasFastVel = true;
+			}
 		}
 
 		~LightCollideVisitor()
@@ -1603,7 +1611,14 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 					const Vec4 signed_n_dot = nx * px0 + ny * py0 + nz * pz0;
 					if (mIgnoreBackFaces)
 					{
-						mask &= ~uint32(Vec4::sLess(signed_n_dot, Vec4::sReplicate(-1.0e-5f)).GetTrues());
+						UVec4 bf = Vec4::sLess(signed_n_dot, Vec4::sReplicate(-1.0e-5f));
+						if (mHasFastVel)
+						{
+							// PlayForge v7-43: Allow front-approaching (vel · n < 0) fast bodies to reach CollideConvexVsTriangles front-face recovery
+							const Vec4 vel_dot = nx * mVel2X + ny * mVel2Y + nz * mVel2Z;
+							bf = UVec4::sAnd(bf, Vec4::sGreaterOrEqual(vel_dot, Vec4::sZero()));
+						}
+						mask &= ~uint32(bf.GetTrues());
 						if (mask == 0u)
 							return;
 					}
@@ -1697,12 +1712,14 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 		Vec4						mBC2X, mBC2Y, mBC2Z;
 		Vec4						mBE2X, mBE2Y, mBE2Z;
 		Vec4						mTightRadiusSepSq = Vec4::sZero();
+		Vec4						mVel2X = Vec4::sZero(), mVel2Y = Vec4::sZero(), mVel2Z = Vec4::sZero();
 		float						mScaleSign2 = 1.0f;
 		CollideConvexVsTriangles *	mCollider = nullptr;
 		bool						mOwnsHeap = false;
 		bool						mUseStage10d = false;
 		bool						mIgnoreBackFaces = false;
 		bool						mHasTightSphere = false;
+		bool						mHasFastVel = false;
 	};
 
 	const uint block_bits = NodeCodec::DecodingContext::sTriangleBlockIDBits(sGetNodeHeader(inShape2->mTree));

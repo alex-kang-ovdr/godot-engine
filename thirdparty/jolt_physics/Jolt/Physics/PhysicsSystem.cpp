@@ -906,6 +906,7 @@ void PhysicsSystem::JobApplyGravity(const PhysicsUpdateContext *ioContext, Physi
 	BodyID loc_moving[cApplyGravityBatchSize];
 	uint32 loc_sb_iso = 0u, loc_sb_gen = 0u;
 	uint8 loc_sb_flags = 0u;
+	float loc_min_im = FLT_MAX, loc_max_im = 0.0f;
 	for (;;)
 	{
 		// Atomically fetch a batch of bodies
@@ -939,6 +940,12 @@ void PhysicsSystem::JobApplyGravity(const PhysicsUpdateContext *ioContext, Physi
 			MotionProperties *mp = body.GetMotionPropertiesUnchecked();
 			if (body.IsDynamic())
 			{
+				const float im = mp->GetInverseMassUnchecked();
+				if (im > 0.0f)
+				{
+					if (im < loc_min_im) loc_min_im = im;
+					if (im > loc_max_im) loc_max_im = im;
+				}
 				if (apply_pre_damp)
 				{
 					mp->SetLinearVelocity(mp->GetLinearVelocity() * pre_lin_mul);
@@ -961,6 +968,8 @@ void PhysicsSystem::JobApplyGravity(const PhysicsUpdateContext *ioContext, Physi
 			memcpy(mMovingActiveBodies.data() + dst, loc_moving, loc_moving_n * sizeof(BodyID));
 		}
 	}
+	if (loc_max_im > 0.0f)
+		mContactManager.RecordStepDynamicInvMassRange(loc_min_im, loc_max_im);
 	if (fill_sb)
 		mContactManager.AccumulateGravitySolverBodyStats(loc_sb_iso, loc_sb_gen, loc_sb_flags);
 }

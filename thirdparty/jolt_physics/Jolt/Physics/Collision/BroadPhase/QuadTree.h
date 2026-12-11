@@ -256,6 +256,13 @@ public:
 	/// When inAllNoGroupFilter is true, skips all random Body* leaf dereferences in broadphase (exact AABB check deferred to L1-hot ProcessBodyPair!)
 	void						FindCollidingPairsAllActiveDynamic(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, bool inAllNoGroupFilter = false, bool inIncrementalMovingOnly = false) const;
 
+	void						FindCollidingPairsScalar(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, const ObjectLayerPairFilter &inObjectLayerPairFilter, bool inIncrementalMovingOnly) const;
+	void						FindCollidingPairsAllActiveDynamicScalar(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, bool inAllNoGroupFilter, bool inIncrementalMovingOnly) const;
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && (defined(_M_X64) || defined(__x86_64__))
+	void						FindCollidingPairsAvx2(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, const ObjectLayerPairFilter &inObjectLayerPairFilter, bool inIncrementalMovingOnly) const;
+	void						FindCollidingPairsAllActiveDynamicAvx2(const BodyVector &inBodies, const BodyID *inActiveBodies, int inNumActiveBodies, float inSpeculativeContactDistance, BodyPairCollector &ioPairCollector, bool inAllNoGroupFilter, bool inIncrementalMovingOnly) const;
+#endif
+
 	/// Stage 9B-1: Exact number of bodies currently stored in this quad tree layer
 	inline uint32				GetNumBodies() const				{ return mNumBodies.load(memory_order_relaxed); }
 

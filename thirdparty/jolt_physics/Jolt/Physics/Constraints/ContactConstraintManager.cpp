@@ -170,7 +170,7 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 	if (inBaumgarteRate > 0.0f && penetration > inBaumgartePenSlop)
 	{
 		const float total_bvel = min((penetration - inBaumgartePenSlop) * inBaumgarteRate, 4.0f);
-		const float vel_bvel = min(total_bvel, 0.35f);
+		const float vel_bvel = min(total_bvel, 0.45f);
 		normal_velocity_bias = min(normal_velocity_bias, -vel_bvel);
 		split_pb = total_bvel - vel_bvel;
 	}
@@ -263,7 +263,7 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 	if (inBaumgarteRate > 0.0f && penetration > inBaumgartePenSlop)
 	{
 		const float total_bvel = min((penetration - inBaumgartePenSlop) * inBaumgarteRate, 4.0f);
-		const float vel_bvel = min(total_bvel, 0.35f);
+		const float vel_bvel = min(total_bvel, 0.45f);
 		normal_velocity_bias = min(normal_velocity_bias, -vel_bvel);
 		split_pb = total_bvel - vel_bvel;
 	}
@@ -984,7 +984,7 @@ bool ContactConstraintManager::SolveSplitImpulseConstraints(uint32 inNumActiveBo
 		return false;
 	}
 
-	const uint32 num_iters = (count <= 4096u) ? 4u : 2u;
+	const uint32 num_iters = (count <= 128u) ? 4u : 2u;
 	bool any_applied = false;
 	for (uint32 iter = 0u; iter < num_iters; ++iter)
 	{
@@ -1022,8 +1022,9 @@ bool ContactConstraintManager::SolveSplitImpulseConstraints(uint32 inNumActiveBo
 			if (dl != 0.0f)
 			{
 				sp.mLambda = new_l;
-				iter_changed = true;
 				any_applied = true;
+				if (abs(dl) * max(1.0f, sp.mInvMass1 + sp.mInvMass2) > 1.0e-4f)
+					iter_changed = true;
 				if ((dm & 1u) != 0u)
 				{
 					SplitPseudoVel &b1 = pv_arr[sp.mIdx1];
@@ -1063,6 +1064,13 @@ void ContactConstraintManager::RecordSupportAndStabilizePinch(const Body &inBody
 	if (!inDyn1 || !inDyn2)
 		return;
 
+	// PlayForge v7-43: Exact O(1) short-circuit on homogeneous-mass worlds (zero random mSupportNormalPrev cache misses on #33/#34/#40/#41/#88-#91!)
+	const bool global_mega_clamp = (g_playforge_approx_flags.load(std::memory_order_relaxed) & 1) != 0;
+	const float grounded_max = mPhysicsSettings.mMaxGroundedMassRatio;
+	const float max_ratio = global_mega_clamp ? 8.0f : grounded_max;
+	if (max_ratio <= 0.0f || !StepMayHaveHighMassRatio(max_ratio))
+		return;
+
 	// 1-hop stack propagation: if Body 1 rests on a static support and pushes Body 2 in the same direction, propagate support to Body 2 (and vice versa).
 	if (id1 < mSupportNormalSpan && id2 < mSupportNormalSpan)
 	{
@@ -1083,14 +1091,10 @@ void ContactConstraintManager::RecordSupportAndStabilizePinch(const Body &inBody
 	if (raw_im1 <= 0.0f || raw_im2 <= 0.0f)
 		return;
 
-	const bool global_mega_clamp = (g_playforge_approx_flags.load(std::memory_order_relaxed) & 1) != 0;
-	const float grounded_max = mPhysicsSettings.mMaxGroundedMassRatio;
 	const bool can_pinch_clamp = !global_mega_clamp && grounded_max > 0.0f
 		&& ioSettings.mInvMassScale1 == 1.0f && ioSettings.mInvMassScale2 == 1.0f;
 	if (!global_mega_clamp && !can_pinch_clamp)
 		return;
-
-	const float max_ratio = global_mega_clamp ? 8.0f : grounded_max;
 	if (raw_im1 > max_ratio * raw_im2)
 	{
 		bool do_clamp = global_mega_clamp;
@@ -1145,6 +1149,8 @@ void ContactConstraintManager::PrepareConstraintBuffer(PhysicsUpdateContext *inC
 			mSupportNormalPrev.resize(support_span, 0u);
 		memset(mSupportNormalCurr.data(), 0, support_span * sizeof(uint32));
 		mSupportNormalSpan = support_span;
+		mStepMinInvMassBits.store(0x7F7FFFFFu, memory_order_relaxed);
+		mStepMaxInvMassBits.store(0u, memory_order_relaxed);
 	}
 
 	// PlayForge v7-3: Start in-place immediately on step 1 when no contact listener is attached (avoids allocating mCache[1] on small/medium scenes)
@@ -2669,7 +2675,7 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 						if (has_ex.TestAnyTrue())
 						{
 							const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
-							const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.35f));
+							const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.45f));
 							nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
 							split_bvel = total_bv - vel_bv;
 							any_split = Vec4::sGreater(split_bvel, Vec4::sZero()).TestAnyTrue();
@@ -2855,7 +2861,7 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 					if (pf_baumgarte_rate > 0.0f && penetration > pf_pen_slop)
 					{
 						const float total_bv = min((penetration - pf_pen_slop) * pf_baumgarte_rate, 4.0f);
-						const float vel_bv = min(total_bv, 0.35f);
+						const float vel_bv = min(total_bv, 0.45f);
 						normal_bias = min(normal_bias, -vel_bv);
 						split_pen_bias = total_bv - vel_bv;
 					}
@@ -3079,7 +3085,7 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 			if (has_ex.TestAnyTrue())
 			{
 				const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
-				const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.35f));
+				const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.45f));
 				nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
 				split_bvel_gen = total_bv - vel_bv;
 				any_split_gen = Vec4::sGreater(split_bvel_gen, Vec4::sZero()).TestAnyTrue();
@@ -4233,7 +4239,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 								if (has_ex.TestAnyTrue())
 								{
 									const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(mPhysicsSettings.mBaumgarte / delta_time)), Vec4::sReplicate(4.0f));
-									const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.35f));
+									const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.45f));
 									nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
 									split_bvel_c = total_bv - vel_bv;
 									any_split_c = Vec4::sGreater(split_bvel_c, Vec4::sZero()).TestAnyTrue();
@@ -5011,7 +5017,7 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 				if (has_ex.TestAnyTrue())
 				{
 					const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
-					const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.35f));
+					const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.45f));
 					nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
 					split_bvel_ca = total_bv - vel_bv;
 					any_split_ca = Vec4::sGreater(split_bvel_ca, Vec4::sZero()).TestAnyTrue();
@@ -5219,7 +5225,7 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 				if (has_ex.TestAnyTrue())
 				{
 					const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
-					const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.35f));
+					const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.45f));
 					nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
 					split_bvel_add = total_bv - vel_bv;
 					any_split_add = Vec4::sGreater(split_bvel_add, Vec4::sZero()).TestAnyTrue();

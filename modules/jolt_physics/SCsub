@@ -27,6 +27,12 @@ elif env["arch"] == "x86_64" and env["platform"] in ("windows", "linuxbsd", "mac
         env_jolt.Append(CPPDEFINES=["PLAYFORGE_RUNTIME_AVX2_DISPATCH"])
         if not env.msvc:
             env_jolt.Append(CCFLAGS=["-msse4.2"])
+    # PlayForge v7-43: Match Jolt's official MSVC release flags (/fp:precise /Oi /Ot) strictly inside Jolt Physics.
+    # Godot's global /fp:strict on Windows disables FMA contraction, SIMD algebraic hoisting, and auto-vectorization
+    # across QuadTree/BoxShape/ContactConstraintManager, creating a 15-40% GW vs PW gap on Windows.
+    if env.msvc and env["target"] == "template_release":
+        env_jolt["CCFLAGS"] = [f for f in env_jolt["CCFLAGS"] if f != "/fp:strict"]
+        env_jolt.Append(CCFLAGS=["/fp:precise", "/Oi", "/Ot"])
 elif env["platform"] == "android" and env["arch"] == "arm64":
     # PlayForge: Selective ThinLTO + -O3 + FMA contraction strictly inside Jolt Physics (avoids engine-wide +9.3MB bloat).
     if env["target"] == "template_release":
@@ -222,9 +228,13 @@ else:
         if env.msvc:
             env_thirdparty_avx2.Append(CCFLAGS=["/arch:AVX2"])
         else:
-            env_thirdparty_avx2.Append(CCFLAGS=["-mavx2", "-mfma", "-mf16c"])
+            env_thirdparty_avx2.Append(CCFLAGS=["-mavx2", "-mfma", "-mf16c", "-msse4.2", "-mlzcnt", "-mbmi"])
         env_thirdparty_avx2.add_source_files(
-            thirdparty_obj, [thirdparty_dir + "Jolt/Physics/Constraints/PlayForgeAvx2Kernels.cpp"]
+            thirdparty_obj,
+            [
+                thirdparty_dir + "Jolt/Physics/Constraints/PlayForgeAvx2Kernels.cpp",
+                thirdparty_dir + "Jolt/Physics/Collision/PlayForgeAvx2FindKernels.cpp",
+            ],
         )
 env.modules_sources += thirdparty_obj
 
