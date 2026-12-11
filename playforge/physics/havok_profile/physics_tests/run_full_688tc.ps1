@@ -112,6 +112,28 @@ function Expand-RangeList([string]$spec) {
     return ($ids -join ",")
 }
 
+function Save-AndroidThermalTelemetry([string]$outDir, [string]$targetKey, [string]$chunkSpec, $startTh, $endTh) {
+    $thFile = Join-Path $outDir "android_thermal.json"
+    $root = @{}
+    if (Test-Path $thFile) {
+        $parsed = Get-Content $thFile -Raw -Encoding utf8 | ConvertFrom-Json
+        foreach ($prop in $parsed.PSObject.Properties) {
+            $root[$prop.Name] = @($prop.Value)
+        }
+    }
+    if (-not $root.ContainsKey($targetKey) -or $null -eq $root[$targetKey] -or $root[$targetKey].Count -lt $expectedDemos) {
+        $root[$targetKey] = New-Object object[] $expectedDemos
+    }
+    $s0 = if ($null -ne $startTh.SkinC) { [Math]::Round([double]$startTh.SkinC, 1) } else { 0.0 }
+    $s1 = if ($null -ne $endTh.SkinC) { [Math]::Round([double]$endTh.SkinC, 1) } else { $s0 }
+    $rec = @($s0, $s1, [int]$endTh.Status, [int]$endTh.Cpu4MHz, [int]$endTh.Cpu7MHz, $chunkSpec)
+    foreach ($tok in (Expand-RangeList $chunkSpec).Split(",")) {
+        $di = [int]$tok
+        if ($di -ge 0 -and $di -lt $expectedDemos) { $root[$targetKey][$di] = $rec }
+    }
+    ($root | ConvertTo-Json -Depth 5 -Compress) | Set-Content -Path $thFile -Encoding utf8
+}
+
 function Assert-Count([string]$label, [int]$actual, [int]$expected) {
     if ($actual -ne $expected) {
         throw "[FAIL-FAST] $label row count mismatch: actual=$actual, expected=$expected"
@@ -164,6 +186,7 @@ if ($Targets -contains "pa") {
         $enginePasses = if ($perEngineSplit -contains $chunkSpec) { @("havok2025", "jolt-forge") } else { @("havok2025,jolt-forge") }
         foreach ($engSpec in $enginePasses) {
             Invoke-AndroidThermalCooldown $adb $ser 0 "PA chunk $chunkSpec ($engSpec)"
+            $thStart = Get-AndroidThermal $adb $ser
             Set-AndroidAwakeDim $adb $ser
             Write-Host "  chunk $($ci+1)/$($prof.android.pt_chunks.Count): --demos $chunkSpec --engines $engSpec"
             $cmd = "cd $rem && LD_LIBRARY_PATH=. ./physicstests_cli --demos $chunkSpec --engines $engSpec --threads $($prof.android.threads) --fps $($prof.android.fps) --frames $($prof.android.frames) --repeats 1 --allow-sleep $($prof.allow_sleep) --verify"
@@ -174,6 +197,10 @@ if ($Targets -contains "pa") {
             $ErrorActionPreference = $prevPref
             $res | Add-Content -Path $outLog -Encoding utf8
             if ($code -ne 0) { throw "physicstests_cli chunk $chunkSpec ($engSpec) exited with code $code" }
+            $thEnd = Get-AndroidThermal $adb $ser
+            if ($engSpec -match 'jolt-forge') {
+                Save-AndroidThermalTelemetry $OutDir "pa" $chunkSpec $thStart $thEnd
+            }
         }
     }
     $prevPref = $ErrorActionPreference; $ErrorActionPreference = "Continue"
@@ -293,6 +320,10 @@ if ($Targets -contains "ga") {
                 }
                 if (-not $done) {
                     throw "Timeout waiting for [GODOT_BENCH_DONE] from $pkg ($engineArg, $ch)"
+                }
+                $thEnd = Get-AndroidThermal $adb $ser
+                if ($engineArg -eq "forge") {
+                    Save-AndroidThermalTelemetry $OutDir "ga" $ch $cth $thEnd
                 }
             }
         } finally {
