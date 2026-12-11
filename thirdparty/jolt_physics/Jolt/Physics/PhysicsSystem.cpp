@@ -238,13 +238,16 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	const uint32 pf_total_work = num_active_rigid_bodies + mConstraintManager.GetNumConstraints();
 	const uint32 pf_work_score = max(pf_total_work, mPreviousStepNumBodyPairs);
 #ifdef JPH_PLATFORM_ANDROID
-	constexpr uint32 cPlayForgeInlineBodyLimit = 64u;
+	const bool pf_android_spin_on = (g_playforge_approx_flags.load(std::memory_order_relaxed) & 32) != 0;
+	const uint32 cPlayForgeInlineBodyLimit = pf_android_spin_on ? 96u : 180u;
+	const uint32 cPlayForgeInlinePairLimit = pf_android_spin_on ? 320u : 640u;
 #else
 	constexpr uint32 cPlayForgeInlineBodyLimit = 128u;
+	constexpr uint32 cPlayForgeInlinePairLimit = 256u;
 #endif
 	if (inJobSystem->GetMaxConcurrency() > 1
 		&& num_active_rigid_bodies < cPlayForgeInlineBodyLimit
-		&& mPreviousStepNumBodyPairs < 256u
+		&& mPreviousStepNumBodyPairs < cPlayForgeInlinePairLimit
 		&& num_active_soft_bodies == 0u
 		&& mConstraintManager.GetNumConstraints() < 64u
 		&& mStepListeners.empty())

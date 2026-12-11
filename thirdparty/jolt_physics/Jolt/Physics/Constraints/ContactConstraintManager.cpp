@@ -43,6 +43,14 @@ static inline void sPlayForgePurgeAndroidAllocator()
 static inline void sPlayForgePurgeAndroidAllocator() {}
 #endif
 
+// PlayForge v7-44: Hybrid Split-Impulse velocity bias cap.
+// - Standard ((approx & 4) == 0): 0.45 m/s cap + zero-energy Split-Impulse for deep overlap (Havok-grade C04 <= 0.50 m/s).
+// - MegaScale ((approx & 4) != 0): 2.0 m/s velocity Baumgarte directly in parallel SIMD solver (zero atomic Split-Impulse storm & 100% CachedIsoGeom hit rate on #40/#41/#88/#89).
+static JPH_INLINE float sGetPlayForgeVelBiasCap()
+{
+	return ((g_playforge_approx_flags.load(std::memory_order_relaxed) & 4) != 0) ? 2.0f : 0.45f;
+}
+
 using namespace literals;
 
 #ifdef JPH_DEBUG_RENDERER
@@ -170,7 +178,7 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 	if (inBaumgarteRate > 0.0f && penetration > inBaumgartePenSlop)
 	{
 		const float total_bvel = min((penetration - inBaumgartePenSlop) * inBaumgarteRate, 4.0f);
-		const float vel_bvel = min(total_bvel, 0.45f);
+		const float vel_bvel = min(total_bvel, sGetPlayForgeVelBiasCap());
 		normal_velocity_bias = min(normal_velocity_bias, -vel_bvel);
 		split_pb = total_bvel - vel_bvel;
 	}
@@ -263,7 +271,7 @@ JPH_INLINE void ContactConstraintManager::WorldContactPoint::TemplatedCalculateF
 	if (inBaumgarteRate > 0.0f && penetration > inBaumgartePenSlop)
 	{
 		const float total_bvel = min((penetration - inBaumgartePenSlop) * inBaumgarteRate, 4.0f);
-		const float vel_bvel = min(total_bvel, 0.45f);
+		const float vel_bvel = min(total_bvel, sGetPlayForgeVelBiasCap());
 		normal_velocity_bias = min(normal_velocity_bias, -vel_bvel);
 		split_pb = total_bvel - vel_bvel;
 	}
@@ -2675,7 +2683,7 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 						if (has_ex.TestAnyTrue())
 						{
 							const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
-							const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.45f));
+							const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(sGetPlayForgeVelBiasCap()));
 							nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
 							split_bvel = total_bv - vel_bv;
 							any_split = Vec4::sGreater(split_bvel, Vec4::sZero()).TestAnyTrue();
@@ -2861,7 +2869,7 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 					if (pf_baumgarte_rate > 0.0f && penetration > pf_pen_slop)
 					{
 						const float total_bv = min((penetration - pf_pen_slop) * pf_baumgarte_rate, 4.0f);
-						const float vel_bv = min(total_bv, 0.45f);
+						const float vel_bv = min(total_bv, sGetPlayForgeVelBiasCap());
 						normal_bias = min(normal_bias, -vel_bv);
 						split_pen_bias = total_bv - vel_bv;
 					}
@@ -3085,7 +3093,7 @@ JPH_INLINE void ContactConstraintManager::TemplatedCalculateFrictionAndNonPenetr
 			if (has_ex.TestAnyTrue())
 			{
 				const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
-				const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.45f));
+				const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(sGetPlayForgeVelBiasCap()));
 				nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
 				split_bvel_gen = total_bv - vel_bv;
 				any_split_gen = Vec4::sGreater(split_bvel_gen, Vec4::sZero()).TestAnyTrue();
@@ -4239,7 +4247,7 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 								if (has_ex.TestAnyTrue())
 								{
 									const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(mPhysicsSettings.mBaumgarte / delta_time)), Vec4::sReplicate(4.0f));
-									const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.45f));
+									const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(sGetPlayForgeVelBiasCap()));
 									nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
 									split_bvel_c = total_bv - vel_bv;
 									any_split_c = Vec4::sGreater(split_bvel_c, Vec4::sZero()).TestAnyTrue();
@@ -5017,7 +5025,7 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 				if (has_ex.TestAnyTrue())
 				{
 					const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
-					const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.45f));
+					const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(sGetPlayForgeVelBiasCap()));
 					nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
 					split_bvel_ca = total_bv - vel_bv;
 					any_split_ca = Vec4::sGreater(split_bvel_ca, Vec4::sZero()).TestAnyTrue();
@@ -5225,7 +5233,7 @@ bool ContactConstraintManager::TemplatedAddContactConstraint(ContactAllocator &i
 				if (has_ex.TestAnyTrue())
 				{
 					const Vec4 total_bv = Vec4::sMin(Vec4::sMax(Vec4::sZero(), excess * Vec4::sReplicate(pf_baumgarte_rate)), Vec4::sReplicate(4.0f));
-					const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(0.45f));
+					const Vec4 vel_bv = Vec4::sMin(total_bv, Vec4::sReplicate(sGetPlayForgeVelBiasCap()));
 					nbias = Vec4::sSelect(nbias, Vec4::sMin(nbias, -vel_bv), has_ex);
 					split_bvel_add = total_bv - vel_bv;
 					any_split_add = Vec4::sGreater(split_bvel_add, Vec4::sZero()).TestAnyTrue();

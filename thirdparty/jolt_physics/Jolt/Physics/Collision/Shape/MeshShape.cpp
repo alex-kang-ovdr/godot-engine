@@ -1513,12 +1513,15 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 			mBE2Z = be2.SplatZ();
 			mScaleSign2 = ScaleHelpers::IsInsideOut(inSc2) ? -1.0f : 1.0f;
 			mIgnoreBackFaces = (inSettings.mBackFaceMode == EBackFaceMode::IgnoreBackFaces);
-			if (mIgnoreBackFaces && inSettings.mActiveEdgeMovementDirection.LengthSq() > 0.01f)
+			const float vel_len_sq = inSettings.mActiveEdgeMovementDirection.LengthSq();
+			if (mIgnoreBackFaces && vel_len_sq > 0.0625f)
 			{
 				const Vec3 vel2 = inT2.Multiply3x3Transposed(inSettings.mActiveEdgeMovementDirection);
 				mVel2X = vel2.SplatX();
 				mVel2Y = vel2.SplatY();
 				mVel2Z = vel2.SplatZ();
+				// Cosine-cone threshold: (-vel · n_unit) > 0.25 * |vel|  <=>  vel_dot^2 > (0.0625 * |vel|^2) * |n|^2
+				mVelConeSq = Vec4::sReplicate(0.0625f * vel_len_sq);
 				mHasFastVel = true;
 			}
 		}
@@ -1609,14 +1612,19 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 					}
 					const Vec4 px0 = mOrig1X - x1, py0 = mOrig1Y - y1, pz0 = mOrig1Z - z1;
 					const Vec4 signed_n_dot = nx * px0 + ny * py0 + nz * pz0;
+					const Vec4 n_len_sq = raw_nx * raw_nx + raw_ny * raw_ny + raw_nz * raw_nz;
 					if (mIgnoreBackFaces)
 					{
 						UVec4 bf = Vec4::sLess(signed_n_dot, Vec4::sReplicate(-1.0e-5f));
 						if (mHasFastVel)
 						{
-							// PlayForge v7-43: Allow front-approaching (vel · n < 0) fast bodies to reach CollideConvexVsTriangles front-face recovery
+							// PlayForge v7-44: Cosine-cone directional front-approach filter (-vel · n_unit > 0.25 * |vel|, |vel| > 0.25 m/s).
+							// Keeps falling/recovering coins (#48/#49) on the recovery path while SIMD-culling tangential slides (#60/#61).
 							const Vec4 vel_dot = nx * mVel2X + ny * mVel2Y + nz * mVel2Z;
-							bf = UVec4::sAnd(bf, Vec4::sGreaterOrEqual(vel_dot, Vec4::sZero()));
+							const UVec4 fast_front_approach = UVec4::sAnd(
+								Vec4::sLess(vel_dot, Vec4::sZero()),
+								Vec4::sGreater(vel_dot * vel_dot, mVelConeSq * n_len_sq));
+							bf = UVec4::sAnd(bf, UVec4::sNot(fast_front_approach));
 						}
 						mask &= ~uint32(bf.GetTrues());
 						if (mask == 0u)
@@ -1624,7 +1632,6 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 					}
 					if (mHasTightSphere)
 					{
-						const Vec4 n_len_sq = raw_nx * raw_nx + raw_ny * raw_ny + raw_nz * raw_nz;
 						const Vec4 r_sq_n = mTightRadiusSepSq * n_len_sq;
 						const Vec4 eps_sq = Vec4::sReplicate(1.0e-10f);
 						mask &= ~uint32(Vec4::sGreater(signed_n_dot * signed_n_dot, r_sq_n + eps_sq).GetTrues());
@@ -1713,6 +1720,7 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 		Vec4						mBE2X, mBE2Y, mBE2Z;
 		Vec4						mTightRadiusSepSq = Vec4::sZero();
 		Vec4						mVel2X = Vec4::sZero(), mVel2Y = Vec4::sZero(), mVel2Z = Vec4::sZero();
+		Vec4						mVelConeSq = Vec4::sZero();
 		float						mScaleSign2 = 1.0f;
 		CollideConvexVsTriangles *	mCollider = nullptr;
 		bool						mOwnsHeap = false;
