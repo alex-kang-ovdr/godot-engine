@@ -1,11 +1,5 @@
 /**
- * Forge Motion Studio — Dual-Mode Web Server
- *
- * 1. Antigravity Sidebar UI Plugin Mode: when ANTIGRAVITY_SIDECAR_WEB_PORT is set,
- *    mounts cleanly onto Antigravity's native `sidecar_sdk` (`SidecarApp`).
- * 2. Standalone Web Server Mode: when executed directly (`node server.mjs --port 8745`),
- *    serves the exact same Web Studio UI & live PIE TCP bridge over HTTP so it works in
- *    any browser (desktop/mobile/Antigravity built-in browser).
+ * Forge Motion Studio — Dual-Mode Web Server (WebSocket Binary v2 + Three.js GLB + Sidecar + Standalone HTTP)
  */
 
 import fs from 'node:fs';
@@ -13,18 +7,27 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PieBridge } from './pie_bridge.mjs';
+import { attachWebSocketServer } from './ws_server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MOTION_STUDIO_ROOT = process.env.FORGE_MOTION_STUDIO_ROOT
   ? path.resolve(process.env.FORGE_MOTION_STUDIO_ROOT)
   : path.resolve(__dirname, '..');
 const EVIDENCE_DIR = path.join(MOTION_STUDIO_ROOT, 'test-results', 'RallyOn-Web', 'evidence');
+const WEB_EVIDENCE_DIR = path.join(MOTION_STUDIO_ROOT, 'test-results', 'MotionStudio-WebJS', 'evidence');
 
-const bridge = new PieBridge(MOTION_STUDIO_ROOT);
-
-const STATIC_FILES = {
-  '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
-  '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
+const MIME_MAP = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.glb': 'model/gltf-binary',
+  '.txt': 'text/plain; charset=utf-8',
+  '': 'text/plain; charset=utf-8',
 };
 
 const STANDALONE_PRELOAD_JS = `
@@ -43,16 +46,84 @@ const STANDALONE_PRELOAD_JS = `
 })();
 `;
 
-function handleApi(pathname, method, data) {
+function resolveStaticSafe(reqPathname) {
+  const clean = decodeURIComponent(reqPathname).replace(/\\/g, '/');
+  if (clean.includes('..')) return null;
+  if (clean === '/' || clean === '/index.html') return path.join(__dirname, 'index.html');
+  const allowedPrefixes = ['/styles.css', '/app.js', '/modules/', '/vendor/'];
+  if (!allowedPrefixes.some((p) => clean === p || clean.startsWith(p))) return null;
+  const rel = clean.replace(/^\/+/, '');
+  const full = path.resolve(__dirname, rel);
+  if (!full.startsWith(path.resolve(__dirname))) return null;
+  if (!fs.existsSync(full) || !fs.statSync(full).isFile()) return null;
+  return full;
+}
+
+function handleApi(bridge, pathname, method, data) {
   if (pathname === '/api/state' && method === 'GET') {
     return { status: 200, json: bridge.getState() };
+  }
+  if (pathname === '/api/characters' && method === 'GET') {
+    return { status: 200, json: { ok: true, characters: bridge.getCharacters() } };
+  }
+  if (pathname === '/api/doc' && method === 'GET') {
+    const out = bridge.loadDocument(String(data.file || 'Hero.json'));
+    return { status: out.ok ? 200 : 404, json: out };
+  }
+  if (pathname === '/api/doc/save' && method === 'POST') {
+    const out = bridge.saveDocument(String(data.file || ''), {
+      graph: data.graph,
+      bindings: data.bindings,
+      ownerId: data.ownerId,
+      fencingToken: data.fencingToken,
+      expectedSha256: data.expectedSha256,
+    });
+    const status = out.ok ? 200 : (out.error_code === 'LOCKED_BY_OTHER' || out.error_code === 'LEASE_MISMATCH' || out.error_code === 'SHA256_CONFLICT' ? 409 : 400);
+    return { status, json: out };
+  }
+  if (pathname === '/api/asset' && (method === 'GET' || method === 'HEAD')) {
+    const charName = path.basename(String(data.character || '').trim());
+    const fileName = path.basename(String(data.file || 'rig.glb').trim());
+    const ext = path.extname(fileName).toLowerCase();
+    if (!charName || !fileName || !['.glb', '.json', '.png'].includes(ext)) {
+      return { status: 400, text: 'invalid asset request' };
+    }
+    const full = path.join(bridge.motionStudioRoot, '.local-assets', charName, fileName);
+    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      return { status: 404, text: 'asset not found' };
+    }
+    return {
+      status: 200,
+      filePath: full,
+      contentType: MIME_MAP[ext] || 'application/octet-stream',
+      size: fs.statSync(full).size,
+    };
   }
   if (pathname === '/api/evidence' && method === 'GET') {
     const fname = path.basename(String(data.file || ''));
     if (!fname || !fname.endsWith('.png')) return { status: 404, text: 'not found' };
-    const full = path.join(EVIDENCE_DIR, fname);
+    const full = fs.existsSync(path.join(WEB_EVIDENCE_DIR, fname))
+      ? path.join(WEB_EVIDENCE_DIR, fname)
+      : path.join(EVIDENCE_DIR, fname);
     if (!fs.existsSync(full)) return { status: 404, text: 'not found' };
     return { status: 200, buf: fs.readFileSync(full), contentType: 'image/png' };
+  }
+  if (pathname.startsWith('/evidence-web/') && (method === 'GET' || method === 'HEAD')) {
+    const fname = path.basename(pathname.slice('/evidence-web/'.length) || 'index.html') || 'index.html';
+    const ext = path.extname(fname).toLowerCase();
+    if (!['.html', '.png', '.json', '.css', '.js'].includes(ext)) {
+      return { status: 404, text: 'not found' };
+    }
+    const full = path.join(WEB_EVIDENCE_DIR, fname);
+    if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
+      return { status: 404, text: 'not found' };
+    }
+    return {
+      status: 200,
+      filePath: full,
+      contentType: MIME_MAP[ext] || 'application/octet-stream',
+      size: fs.statSync(full).size,
+    };
   }
   if (pathname === '/api/slot/attach' && method === 'POST') {
     const slot = bridge.getSlot(data.slotId);
@@ -76,7 +147,7 @@ function handleApi(pathname, method, data) {
     return { status: 200, json: { ok: true, autoAttach: slot.autoAttach } };
   }
   if (pathname === '/api/slot/create' && method === 'POST') {
-    const slot = bridge.createSlot(String(data.label || ''), String(data.preferredTarget || ''));
+    const slot = bridge.createSlot(String(data.label || ''), String(data.preferredTarget || ''), String(data.characterFile || 'Hero.json'));
     bridge.tickAutoAttach();
     return { status: 200, json: { ok: true, slot: slot.toJSON(bridge.fallbackGraph) } };
   }
@@ -176,19 +247,76 @@ function handleApi(pathname, method, data) {
   return null;
 }
 
-export async function startServer() {
+function handleWsCommand(bridge, client, rawMsg) {
+  let msg;
+  try {
+    msg = JSON.parse(rawMsg);
+  } catch {
+    return;
+  }
+  const cmd = String(msg.cmd || '');
+  if (cmd === 'ping') {
+    client.sendText({ type: 'pong', ts: Date.now() });
+  } else if (cmd === 'subscribe') {
+    client.subscribedSlotId = String(msg.slotId || '');
+    if (msg.poseFormat) client.poseFormat = String(msg.poseFormat);
+    if (msg.hz !== undefined) client.streamHz = Number(msg.hz) || 30;
+    client.sendText({ type: 'state', data: bridge.getState(true) });
+  } else if (cmd === 'stream_config') {
+    if (msg.poseFormat) client.poseFormat = String(msg.poseFormat);
+    if (msg.hz !== undefined) client.streamHz = Number(msg.hz) || 30;
+    const targetSlots = msg.slotId ? [bridge.getSlot(msg.slotId)].filter(Boolean) : Array.from(bridge.slots.values());
+    for (const s of targetSlots) s.setStreamConfig({ poseFormat: client.poseFormat, hz: client.streamHz });
+  } else if (cmd === 'raise_event') {
+    const s = bridge.getSlot(msg.slotId);
+    const ok = s ? s.raiseEvent(String(msg.event || '')) : false;
+    client.sendText({ type: 'cmd_ack', cmd, ok });
+  } else if (cmd === 'set_variable') {
+    const s = bridge.getSlot(msg.slotId);
+    const ok = s ? s.setVariable(String(msg.id || ''), msg.value) : false;
+    client.sendText({ type: 'cmd_ack', cmd, ok });
+  } else if (cmd === 'snapshot') {
+    const s = bridge.getSlot(msg.slotId);
+    const ok = s ? s.requestSnapshot() : false;
+    client.sendText({ type: 'cmd_ack', cmd, ok });
+  } else if (cmd === 'restore') {
+    const s = bridge.getSlot(msg.slotId);
+    const ok = s ? s.restoreSnapshot() : false;
+    client.sendText({ type: 'cmd_ack', cmd, ok });
+  }
+}
+
+export async function startServer({ port: optPort, host: optHost, motionStudioRoot } = {}) {
+  const rootDir = motionStudioRoot ? path.resolve(motionStudioRoot) : MOTION_STUDIO_ROOT;
+  const bridge = new PieBridge(rootDir);
+
   const isSidecar = Boolean(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT && process.env.ANTIGRAVITY_LS_ADDRESS);
   if (isSidecar) {
     const { SidecarApp, Response } = await import('sidecar_sdk');
     const app = new SidecarApp();
     app.page('/', () => fs.readFileSync(path.join(__dirname, 'index.html'), 'utf-8'));
 
-    for (const [route, [file, type]] of Object.entries(STATIC_FILES)) {
-      app.api(route, () => new Response(fs.readFileSync(path.join(__dirname, file), 'utf-8'), { contentType: type }), 'GET');
+    const staticList = [
+      '/styles.css', '/app.js',
+      '/modules/motion_fsm.js', '/modules/transport_ws.js', '/modules/viewport_3d.js',
+      '/modules/graph_canvas.js', '/modules/timeline_canvas.js',
+      '/vendor/three/three.module.js', '/vendor/three/three.core.js',
+      '/vendor/three/loaders/GLTFLoader.js', '/vendor/three/utils/BufferGeometryUtils.js',
+      '/vendor/three/utils/SkeletonUtils.js',
+    ];
+    for (const route of staticList) {
+      const full = resolveStaticSafe(route);
+      if (!full) continue;
+      const ext = path.extname(full).toLowerCase();
+      app.api(route, () => new Response(fs.readFileSync(full, 'utf-8'), { contentType: MIME_MAP[ext] || 'text/plain' }), 'GET');
     }
 
     const routes = [
       ['/api/state', 'GET'],
+      ['/api/characters', 'GET'],
+      ['/api/doc', 'GET'],
+      ['/api/doc/save', 'POST'],
+      ['/api/asset', 'GET'],
       ['/api/evidence', 'GET'],
       ['/api/slot/attach', 'POST'],
       ['/api/slot/detach', 'POST'],
@@ -214,8 +342,11 @@ export async function startServer() {
 
     for (const [route, method] of routes) {
       app.api(route, (data) => {
-        const res = handleApi(route, method, data || {});
+        const res = handleApi(bridge, route, method, data || {});
         if (!res) return new Response('not found', { status: 404 });
+        if (res.filePath) {
+          return new Response(fs.readFileSync(res.filePath), { status: 200, contentType: res.contentType });
+        }
         if (res.buf) {
           return new Response(res.buf, {
             status: res.status || 200,
@@ -233,33 +364,45 @@ export async function startServer() {
     return app.run();
   }
 
-  // Standalone HTTP server mode
-  let port = Number(process.env.PORT || 8745);
-  let host = process.env.HOST || '0.0.0.0';
+  let port = optPort !== undefined ? Number(optPort) : Number(process.env.PORT || 8745);
+  let host = optHost || process.env.HOST || '0.0.0.0';
   for (let i = 2; i < process.argv.length; i++) {
     if (process.argv[i] === '--port' && process.argv[i + 1]) port = Number(process.argv[++i]);
     if (process.argv[i] === '--host' && process.argv[i + 1]) host = process.argv[++i];
   }
 
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, `http://127.0.0.1:${port}`);
+    const url = new URL(req.url || '/', `http://127.0.0.1:${port || 8745}`);
     const isRead = req.method === 'GET' || req.method === 'HEAD';
-    if (isRead && (url.pathname === '/' || url.pathname === '/index.html')) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
-      res.end(req.method === 'HEAD' ? undefined : fs.readFileSync(path.join(__dirname, 'index.html'), 'utf-8'));
+
+    if (isRead && url.pathname === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
       return;
     }
+
     if (isRead && url.pathname === '/preload.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
       res.end(req.method === 'HEAD' ? undefined : STANDALONE_PRELOAD_JS);
       return;
     }
-    if (isRead && STATIC_FILES[url.pathname]) {
-      const [file, type] = STATIC_FILES[url.pathname];
-      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
-      res.end(req.method === 'HEAD' ? undefined : fs.readFileSync(path.join(__dirname, file), 'utf-8'));
-      return;
+
+    if (isRead) {
+      const staticFile = resolveStaticSafe(url.pathname);
+      if (staticFile) {
+        const ext = path.extname(staticFile).toLowerCase();
+        const stat = fs.statSync(staticFile);
+        res.writeHead(200, {
+          'Content-Type': MIME_MAP[ext] || 'application/octet-stream',
+          'Content-Length': stat.size,
+          'Cache-Control': 'no-cache',
+        });
+        if (req.method === 'HEAD') { res.end(); return; }
+        fs.createReadStream(staticFile).pipe(res);
+        return;
+      }
     }
+
     if (req.method === 'GET' && url.pathname === '/api/events') {
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -282,31 +425,44 @@ export async function startServer() {
       return;
     }
 
-    let body = '';
-    req.on('data', (chunk) => { body += chunk; });
+    const chunks = [];
+    req.on('data', (chunk) => { chunks.push(chunk); });
     req.on('end', () => {
       try {
         const data = {};
         for (const [k, v] of url.searchParams.entries()) data[k] = v;
-        if (body) Object.assign(data, JSON.parse(body));
-        const out = handleApi(url.pathname, req.method, data);
+        if (chunks.length) {
+          const body = Buffer.concat(chunks).toString('utf-8');
+          if (body) Object.assign(data, JSON.parse(body));
+        }
+        const out = handleApi(bridge, url.pathname, req.method, data);
         if (!out) {
           res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
           res.end('Not found');
           return;
         }
+        if (out.filePath) {
+          res.writeHead(out.status || 200, {
+            'Content-Type': out.contentType,
+            'Content-Length': out.size,
+            'Cache-Control': 'no-cache',
+          });
+          if (req.method === 'HEAD') { res.end(); return; }
+          fs.createReadStream(out.filePath).pipe(res);
+          return;
+        }
         if (out.buf) {
           res.writeHead(out.status || 200, { 'Content-Type': out.contentType, 'Cache-Control': 'no-cache' });
-          res.end(out.buf);
+          res.end(req.method === 'HEAD' ? undefined : out.buf);
           return;
         }
         if (out.text !== undefined) {
           res.writeHead(out.status || 200, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end(out.text);
+          res.end(req.method === 'HEAD' ? undefined : out.text);
           return;
         }
         res.writeHead(out.status || 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' });
-        res.end(JSON.stringify(out.json));
+        res.end(req.method === 'HEAD' ? undefined : JSON.stringify(out.json));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: false, error: err.message }));
@@ -314,10 +470,33 @@ export async function startServer() {
     });
   });
 
+  const wsHub = attachWebSocketServer(server, {
+    path: '/ws',
+    onConnection(client) {
+      const remove = bridge.addWsClient(client);
+      client.sendText({ type: 'welcome', wsId: client.id, binaryVersion: 2 });
+      client.sendText({ type: 'state', data: bridge.getState(true) });
+      client.onMessage = (ev) => {
+        if (ev.type === 'text') handleWsCommand(bridge, client, ev.text);
+      };
+      const prevClose = client.onClose;
+      client.onClose = () => {
+        remove();
+        if (prevClose) prevClose();
+      };
+    },
+  });
+
+  server.on('close', () => {
+    wsHub.closeAll();
+    bridge.destroy();
+  });
+
   return new Promise((resolve) => {
     server.listen(port, host, () => {
-      console.log(`[forge-motion-studio] Standalone Web Studio listening on http://${host}:${port}/ (root=${MOTION_STUDIO_ROOT})`);
-      resolve(server);
+      const actualPort = server.address()?.port || port;
+      console.log(`[forge-motion-studio] Web Studio listening on http://${host}:${actualPort}/ (root=${rootDir})`);
+      resolve({ server, bridge, wsHub, port: actualPort });
     });
   });
 }

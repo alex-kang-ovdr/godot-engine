@@ -1,10 +1,10 @@
 /**
- * Forge Motion Studio — Real-Time Multi-Instance PIE Live Link TCP Bridge (Node.js)
+ * Forge Motion Studio — Real-Time Multi-Instance PIE Live Link TCP Bridge + WebSocket Binary v2 Relay (Node.js)
  *
- * Discovers running Godot PIE sessions from `%APPDATA%/Godot/app_userdata/.../motion_studio_live/*.json`
- * and manages N independent concurrent TCP NDJSON connections (one per Web Studio slot) so multiple
- * MotionStudio views inside the Antigravity Sidebar can monitor, raise events on, edit typed variables on,
- * snapshot/restore, and record live timelines from multiple PIE characters simultaneously.
+ * - Discovers running Godot PIE sessions from `%APPDATA%/Godot/app_userdata/.../motion_studio_live/*.json`
+ * - Manages N independent concurrent TCP NDJSON connections (one per Studio slot)
+ * - Encodes Binary v2 (0x4D53, i16 quantized + smallest-3 quaternions) pose frames for low-bandwidth WS relay
+ * - Enforces Per-File Collab Lock with monotonic fencing_token & SHA-256 CAS atomic History JSON save
  */
 
 import net from 'node:net';
@@ -12,11 +12,151 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
+import {
+  atomicWriteUtf8,
+  computeSha256,
+  listCharacters,
+  loadHistoryFile,
+  serializeGraphToHistoryDocument,
+} from './history_codec.mjs';
 
 const MAX_LIVE_FRAMES = 240;
 const STALE_SESSION_SEC = 12.0;
 const BIN2_MAGIC = 0x4D53;
 const BIN2_VERSION = 2;
+const QUAT_NORM_SCALE = 0.7071067811865475; // 1 / sqrt(2)
+
+export function hashInstanceId(iid = '') {
+  let h = 2166136261 >>> 0;
+  const bytes = Buffer.from(String(iid), 'utf-8');
+  for (let i = 0; i < bytes.length; i++) {
+    h = Math.imul(h ^ bytes[i], 16777619) >>> 0;
+  }
+  return h;
+}
+
+function packSmallest3(q) {
+  const len = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
+  const n = [q[0] / len, q[1] / len, q[2] / len, q[3] / len];
+  let maxIdx = 0;
+  let maxAbs = Math.abs(n[0]);
+  for (let i = 1; i < 4; i++) {
+    if (Math.abs(n[i]) > maxAbs) {
+      maxAbs = Math.abs(n[i]);
+      maxIdx = i;
+    }
+  }
+  const s = (n[maxIdx] < 0 ? -1 : 1) / QUAT_NORM_SCALE;
+  const vals = [];
+  for (let i = 0; i < 4; i++) {
+    if (i !== maxIdx) vals.push(Math.max(-32767, Math.min(32767, Math.round(n[i] * s * 32767))));
+  }
+  return [maxIdx, vals[0], vals[1], vals[2]];
+}
+
+export function encodePoseV2(frame, { quantized = true, poseFormat = '' } = {}) {
+  const fmt = poseFormat || String(frame.pose_format || '');
+  const rawLocal = Array.isArray(frame.pose) ? frame.pose : [];
+  const rawGlobal = Array.isArray(frame.global_pose) ? frame.global_pose : [];
+  let wantLocal = rawLocal.length > 0 && (fmt === '' || fmt === 'both' || fmt === 'local');
+  let wantGlobal = rawGlobal.length > 0 && (fmt === '' || fmt === 'both' || fmt === 'global');
+
+  let boneCount = wantLocal ? Math.floor(rawLocal.length / 7) : (wantGlobal ? Math.floor(rawGlobal.length / 3) : 0);
+  if (fmt === 'none') {
+    wantLocal = false;
+    wantGlobal = false;
+    boneCount = 0;
+  }
+
+  const flags = (quantized ? 1 : 0) | (wantGlobal ? 2 : 0) | (wantLocal ? 4 : 0);
+  const stateBytes = Buffer.from(String(frame.state || ''), 'utf-8');
+  const iidHash = frame.instance_hash !== undefined ? (frame.instance_hash >>> 0) : hashInstanceId(frame.instance_id || frame.slot_id || '');
+  let posScale = 8.0;
+  if (wantGlobal) {
+    for (let i = 0; i < boneCount * 3; i++) {
+      const av = Math.abs(Number(rawGlobal[i]) || 0) * 1.1;
+      if (av > posScale) posScale = av;
+    }
+  }
+  if (wantLocal) {
+    for (let i = 0; i < boneCount; i++) {
+      const j = i * 7;
+      posScale = Math.max(
+        posScale,
+        Math.abs(Number(rawLocal[j]) || 0) * 1.1,
+        Math.abs(Number(rawLocal[j + 1]) || 0) * 1.1,
+        Math.abs(Number(rawLocal[j + 2]) || 0) * 1.1,
+      );
+    }
+  }
+
+  const localBytes = wantLocal ? boneCount * (quantized ? 13 : 28) : 0;
+  const globalBytes = wantGlobal ? boneCount * (quantized ? 6 : 12) : 0;
+  const totalBytes = 20 + stateBytes.length + 16 + localBytes + globalBytes;
+  const buf = Buffer.allocUnsafe(totalBytes);
+  buf.writeUInt16LE(BIN2_MAGIC, 0);
+  buf.writeUInt8(BIN2_VERSION, 2);
+  buf.writeUInt8(flags, 3);
+  buf.writeUInt32LE(iidHash, 4);
+  buf.writeUInt32LE((Number(frame.tick || 0)) >>> 0, 8);
+  buf.writeUInt16LE(boneCount, 12);
+  buf.writeUInt16LE(stateBytes.length, 14);
+  buf.writeFloatLE(posScale, 16);
+  let off = 20;
+  if (stateBytes.length) stateBytes.copy(buf, off);
+  off += stateBytes.length;
+
+  const pos = Array.isArray(frame.position) ? frame.position : [0, 0, 0];
+  buf.writeFloatLE(Number(pos[0]) || 0, off);
+  buf.writeFloatLE(Number(pos[1]) || 0, off + 4);
+  buf.writeFloatLE(Number(pos[2]) || 0, off + 8);
+  buf.writeFloatLE(Number(frame.yaw) || 0, off + 12);
+  off += 16;
+
+  if (wantLocal) {
+    for (let i = 0; i < boneCount; i++) {
+      const j = i * 7;
+      if (quantized) {
+        buf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(((Number(rawLocal[j]) || 0) / posScale) * 32767))), off);
+        buf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(((Number(rawLocal[j + 1]) || 0) / posScale) * 32767))), off + 2);
+        buf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(((Number(rawLocal[j + 2]) || 0) / posScale) * 32767))), off + 4);
+        const [midx, q0, q1, q2] = packSmallest3([
+          Number(rawLocal[j + 3]) || 0,
+          Number(rawLocal[j + 4]) || 0,
+          Number(rawLocal[j + 5]) || 0,
+          Number(rawLocal[j + 6] ?? 1),
+        ]);
+        buf.writeUInt8(midx, off + 6);
+        buf.writeInt16LE(q0, off + 7);
+        buf.writeInt16LE(q1, off + 9);
+        buf.writeInt16LE(q2, off + 11);
+        off += 13;
+      } else {
+        for (let k = 0; k < 7; k++) buf.writeFloatLE(Number(rawLocal[j + k]) || 0, off + k * 4);
+        off += 28;
+      }
+    }
+  }
+
+  if (wantGlobal) {
+    for (let i = 0; i < boneCount; i++) {
+      const g = i * 3;
+      if (quantized) {
+        buf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(((Number(rawGlobal[g]) || 0) / posScale) * 32767))), off);
+        buf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(((Number(rawGlobal[g + 1]) || 0) / posScale) * 32767))), off + 2);
+        buf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(((Number(rawGlobal[g + 2]) || 0) / posScale) * 32767))), off + 4);
+        off += 6;
+      } else {
+        buf.writeFloatLE(Number(rawGlobal[g]) || 0, off);
+        buf.writeFloatLE(Number(rawGlobal[g + 1]) || 0, off + 4);
+        buf.writeFloatLE(Number(rawGlobal[g + 2]) || 0, off + 8);
+        off += 12;
+      }
+    }
+  }
+
+  return buf;
+}
 
 export function decodePoseV2(buffer) {
   const u8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
@@ -55,11 +195,10 @@ export function decodePoseV2(buffer) {
         pose[j + 1] = (dv.getInt16(off + 2, true) / 32767) * posScale;
         pose[j + 2] = (dv.getInt16(off + 4, true) / 32767) * posScale;
         const maxIdx = dv.getUint8(off + 6);
-        const s = 0.7071067811865475;
         const v = [
-          (dv.getInt16(off + 7, true) / 32767) * s,
-          (dv.getInt16(off + 9, true) / 32767) * s,
-          (dv.getInt16(off + 11, true) / 32767) * s,
+          (dv.getInt16(off + 7, true) / 32767) * QUAT_NORM_SCALE,
+          (dv.getInt16(off + 9, true) / 32767) * QUAT_NORM_SCALE,
+          (dv.getInt16(off + 11, true) / 32767) * QUAT_NORM_SCALE,
         ];
         const sumSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
         const dropped = Math.sqrt(Math.max(0, 1 - sumSq));
@@ -159,64 +298,12 @@ export function discoverPieSessions() {
   return sessions;
 }
 
-function loadFallbackRallyGraph(motionStudioRoot) {
-  const histPath = path.join(motionStudioRoot, 'Maps', 'History', 'RallyPlayer.json');
-  const graph = {
-    start: 'Ready',
-    start_mode: 'default',
-    revision: 0,
-    nodes: {},
-    edges: {},
-    variables: {
-      rally_speed: { name: 'Rally Anim Speed', type: 'float', value: 1.0 },
-      serve_power: { name: 'Serve Power', type: 'float', value: 1.0 },
-      auto_ai: { name: 'Auto AI', type: 'bool', value: false },
-    },
-  };
-  if (!fs.existsSync(histPath)) return graph;
-  try {
-    const raw = JSON.parse(fs.readFileSync(histPath, 'utf-8'));
-    const steps = Array.isArray(raw.steps) ? raw.steps : [];
-    for (const s of steps) {
-      if (s.tool !== 'map_graph' || !s.arguments) continue;
-      const a = s.arguments;
-      if (a.op === 'add' && a.id) {
-        graph.nodes[a.id] = {
-          id: a.id,
-          name: a.name || a.id,
-          pos: Array.isArray(a.pos) ? a.pos : [0, 0],
-        };
-      } else if (a.op === 'link' && a.id) {
-        graph.edges[a.id] = {
-          id: a.id,
-          from: a.from || '*',
-          to: a.to || '',
-          when: a.when || 'event',
-          priority: Number(a.priority || 0),
-          blend: Number(a.blend || 0.15),
-        };
-      } else if (a.op === 'start' && a.id) {
-        graph.start = a.id;
-      } else if (a.op === 'variable' && a.id) {
-        graph.variables[a.id] = {
-          name: a.name || a.id,
-          type: a.type || (typeof a.value === 'boolean' ? 'bool' : 'float'),
-          value: a.value,
-        };
-      }
-      graph.revision++;
-    }
-  } catch {
-    // Fallback empty graph
-  }
-  return graph;
-}
-
 class StudioSlot {
-  constructor(id, label, preferredTarget = '') {
+  constructor(id, label, preferredTarget = '', defaultFile = 'Hero.json') {
     this.id = id;
     this.label = label;
     this.preferredTarget = preferredTarget;
+    this.characterFile = defaultFile;
     this.autoAttach = true;
     this.host = '127.0.0.1';
     this.port = 0;
@@ -244,6 +331,7 @@ class StudioSlot {
     this.streamHz = 30;
     this.encoding = 'json';
     this.onMessage = null;
+    this.onFrame = null;
   }
 
   log(msg) {
@@ -413,6 +501,7 @@ class StudioSlot {
       for (const em of compact.emitted_events) {
         if (em) this._pushUserEvent(String(em), fIdx);
       }
+      if (typeof this.onFrame === 'function') this.onFrame(msg);
     } else if (t === 'event_ack') {
       this.log(`Event ${msg.event} -> ${msg.ok ? 'OK' : 'FAIL'}`);
     } else if (t === 'var_ack') {
@@ -483,7 +572,7 @@ class StudioSlot {
     return { recording: false, movieLoaded: this.movieLoaded, frames: this.recordedFrames.length };
   }
 
-  toJSON(fallbackGraph) {
+  toJSON(fallbackGraph, compactForSummary = false) {
     const graph = this.detail?.graph && this.detail.graph.nodes ? this.detail.graph : fallbackGraph;
     const rawVars = this.lastFrame?.variables || this.detail?.variables || {};
     const varDefs = graph?.variables || {};
@@ -495,6 +584,8 @@ class StudioSlot {
         name: def.name || k,
         type: def.type || (typeof val === 'boolean' ? 'bool' : Number.isInteger(val) ? 'int' : 'float'),
         value: val,
+        ...(def.min !== undefined ? { min: def.min } : {}),
+        ...(def.max !== undefined ? { max: def.max } : {}),
       };
     }
     for (const [k, val] of Object.entries(rawVars)) {
@@ -520,16 +611,22 @@ class StudioSlot {
       }
     } else if (graph?.edges) {
       for (const [eid, e] of Object.entries(graph.edges)) {
-        if (e.when === 'event' && !seenEv.has(eid)) {
-          seenEv.add(eid);
-          events.push({ id: eid, from: e.from || '*', to: e.to || '' });
+        if ((e.when === 'event' || e.event_name) && !seenEv.has(e.event_name || eid)) {
+          const evId = e.event_name || eid;
+          seenEv.add(evId);
+          events.push({ id: evId, from: e.from || '*', to: e.to || '' });
         }
       }
     }
 
+    const lastFrameOut = compactForSummary && this.lastFrame
+      ? { ...this.lastFrame, pose: undefined, global_pose: undefined }
+      : this.lastFrame;
+
     return {
       id: this.id,
       label: this.label,
+      characterFile: this.characterFile,
       autoAttach: this.autoAttach,
       preferredTarget: this.preferredTarget,
       connected: this.connected,
@@ -538,6 +635,7 @@ class StudioSlot {
       port: this.port,
       subscribedId: this.subscribedId,
       subscribedName: this.subscribedName,
+      instanceHash: this.subscribedId ? hashInstanceId(this.subscribedId) : 0,
       frameCount: this.frameCount,
       fps: this.fps,
       recording: this.recording,
@@ -549,7 +647,7 @@ class StudioSlot {
       graph,
       variables: mergedVars,
       events,
-      lastFrame: this.lastFrame,
+      lastFrame: lastFrameOut,
       timelineFrames: this.movieLoaded ? this.recordedFrames : this.liveFrames.slice(-96),
       userEvents: this.userEvents.slice(-24),
       logs: this.logs.slice(-14),
@@ -560,36 +658,152 @@ class StudioSlot {
 export class PieBridge {
   constructor(motionStudioRoot) {
     this.motionStudioRoot = motionStudioRoot;
-    this.fallbackGraph = loadFallbackRallyGraph(motionStudioRoot);
+    this.docCache = new Map();
     this.slots = new Map();
     this.nextSlotNum = 1;
     this.sessions = [];
     this.sseClients = new Set();
+    this.wsClients = new Set();
     this.locks = new Map();
     this.lockSeq = new Map();
     this.unlockRequests = new Map();
     this.lockPolicy = { idleAutoRelease: true, idleTimeoutSec: 300 };
     this.testRun = { running: false, exitCode: null, startedAt: null, finishedAt: null, output: '', summary: null };
 
-    // Default 2 slots ready for dual-character live link (Slot #1 & Slot #2)
-    this.createSlot('Studio #1', '');
-    this.createSlot('Studio #2', '');
+    const heroDoc = this.loadDocument('Hero.json');
+    const rallyDoc = this.loadDocument('RallyPlayer.json');
+    this.fallbackGraph = heroDoc.ok ? heroDoc.graph : (rallyDoc.ok ? rallyDoc.graph : { start: 'Idle', nodes: {}, edges: {}, variables: {} });
+
+    // Default 2 slots ready for Dual Split (Slot #1 Hero 85 bones, Slot #2 Soldier 114 bones)
+    this.createSlot('Studio #1', '', 'Hero.json');
+    this.createSlot('Studio #2', '', 'Soldier.json');
 
     this._timer = setInterval(() => {
       this.tickAutoAttach();
       this.sweepIdleLocks();
     }, 600);
     this._timer.unref?.();
+
     this._sseTimer = setInterval(() => {
       if (this.sseClients.size > 0) this.broadcastEvent('state', this.getState());
+      if (this.wsClients.size > 0) this.broadcastWsText({ type: 'state', data: this.getState(true) });
     }, 250);
     this._sseTimer.unref?.();
     this.tickAutoAttach();
   }
 
+  loadDocument(fileName) {
+    const clean = this._sanitizeFile(fileName);
+    if (!clean) return { ok: false, error_code: 'INVALID_FILENAME' };
+    const loaded = loadHistoryFile(this.motionStudioRoot, clean);
+    if (!loaded.ok) return { ok: false, error_code: loaded.error || 'NOT_FOUND', file: clean };
+    this.docCache.set(clean, loaded);
+    const chars = this.getCharacters();
+    const charMeta = chars.find((c) => c.historyFile === clean || c.id === loaded.meta?.characterAsset) || null;
+    return {
+      ok: true,
+      file: clean,
+      sha256: loaded.sha256,
+      graph: loaded.graph,
+      bindings: loaded.bindings,
+      meta: loaded.meta,
+      character: charMeta,
+      lock: this.getLockSummary(clean),
+    };
+  }
+
+  saveDocument(fileName, { graph, bindings, ownerId, fencingToken, expectedSha256 } = {}) {
+    const clean = this._sanitizeFile(fileName);
+    if (!clean) return { ok: false, error_code: 'INVALID_FILENAME' };
+    if (!graph || typeof graph !== 'object' || !graph.nodes) {
+      return { ok: false, error_code: 'INVALID_GRAPH' };
+    }
+
+    const summary = this.getLockSummary(clean);
+    if (summary.locked && summary.lock) {
+      if (ownerId && summary.lock.owner_id !== ownerId) {
+        return { ok: false, error_code: 'LOCKED_BY_OTHER', ...summary };
+      }
+      if (fencingToken !== undefined && Number(fencingToken) !== Number(summary.lock.fencing_token)) {
+        return { ok: false, error_code: 'LEASE_MISMATCH', expected_token: summary.lock.fencing_token, ...summary };
+      }
+    }
+
+    const histPath = path.join(this.motionStudioRoot, 'Maps', 'History', clean);
+    let existingRaw = null;
+    if (fs.existsSync(histPath)) {
+      const curText = fs.readFileSync(histPath, 'utf-8');
+      const curSha = computeSha256(curText);
+      if (expectedSha256 && curSha !== expectedSha256) {
+        return { ok: false, error_code: 'SHA256_CONFLICT', currentSha256: curSha, ...summary };
+      }
+      try { existingRaw = JSON.parse(curText); } catch { existingRaw = null; }
+    }
+
+    const nextDoc = serializeGraphToHistoryDocument(existingRaw, graph, bindings || {}, {
+      characterAsset: path.basename(clean, '.json'),
+    });
+    const encoded = JSON.stringify(nextDoc, null, 2);
+    if (Buffer.byteLength(encoded, 'utf-8') > 1048576) {
+      return { ok: false, error_code: 'SIZE_LIMIT' };
+    }
+
+    atomicWriteUtf8(histPath, encoded);
+    const newSha = computeSha256(encoded);
+    if (summary.locked && ownerId && summary.lock?.owner_id === ownerId) {
+      this.touchLock(clean, ownerId);
+    }
+
+    const ev = { type: 'doc_saved', file: clean, sha256: newSha, steps: nextDoc.steps.length, owner_id: ownerId || '' };
+    this.broadcastEvent('doc_saved', ev);
+    this.broadcastWsText(ev);
+
+    return {
+      ok: true,
+      file: clean,
+      sha256: newSha,
+      bytes: Buffer.byteLength(encoded, 'utf-8'),
+      steps: nextDoc.steps.length,
+    };
+  }
+
+  getCharacters() {
+    return listCharacters(this.motionStudioRoot);
+  }
+
   addSseClient(sendFn) {
     this.sseClients.add(sendFn);
     return () => this.sseClients.delete(sendFn);
+  }
+
+  addWsClient(client) {
+    this.wsClients.add(client);
+    return () => this.wsClients.delete(client);
+  }
+
+  broadcastWsText(payload) {
+    if (!this.wsClients.size) return;
+    const text = typeof payload === 'string' ? payload : JSON.stringify(payload);
+    for (const c of this.wsClients) {
+      c.sendText(text);
+    }
+  }
+
+  broadcastWsBinaryPose(slot, frame) {
+    if (!this.wsClients.size) return;
+    const buf = encodePoseV2(
+      {
+        ...frame,
+        instance_id: slot.subscribedId || slot.id,
+        instance_hash: hashInstanceId(slot.subscribedId || slot.id),
+      },
+      { quantized: true, poseFormat: slot.poseFormat === 'none' ? 'none' : 'both' }
+    );
+    for (const c of this.wsClients) {
+      if (c.poseFormat === 'none') continue;
+      if (c.subscribedSlotId && c.subscribedSlotId !== slot.id) continue;
+      c.sendBinaryPose(buf);
+    }
   }
 
   broadcastEvent(event, payload) {
@@ -604,7 +818,7 @@ export class PieBridge {
 
   listAvailableBehaviorFiles() {
     const histDir = path.join(this.motionStudioRoot, 'Maps', 'History');
-    const out = new Set(['RallyPlayer.json']);
+    const out = new Set(['Hero.json', 'RallyPlayer.json']);
     if (fs.existsSync(histDir)) {
       try {
         for (const f of fs.readdirSync(histDir)) {
@@ -639,6 +853,7 @@ export class PieBridge {
         expiredEvents.push(ev);
         this.broadcastEvent('lock_auto_released', ev);
         this.broadcastEvent('lock_status', { file: f, locked: false, reason: 'idle_timeout' });
+        this.broadcastWsText(ev);
       }
     }
     return expiredEvents;
@@ -698,9 +913,12 @@ export class PieBridge {
     const slot = this.slots.get(ownerId) || this.slots.values().next().value;
     slot?._send?.({ cmd: forceSteal ? 'lock_force_steal' : 'lock_acquire', ...lease });
     if (stolenFrom) {
-      this.broadcastEvent('lock_stolen', { file: clean, stolen_from: stolenFrom, new_owner_id: lease.owner_id, new_owner_name: lease.owner_name, fencing_token: nextTok });
+      const sev = { type: 'lock_stolen', file: clean, stolen_from: stolenFrom, new_owner_id: lease.owner_id, new_owner_name: lease.owner_name, fencing_token: nextTok };
+      this.broadcastEvent('lock_stolen', sev);
+      this.broadcastWsText(sev);
     }
     this.broadcastEvent('lock_status', { file: clean, locked: true, lock: lease });
+    this.broadcastWsText({ type: 'lock_status', file: clean, locked: true, lock: lease });
     return { ok: true, stolen: Boolean(stolenFrom), stolen_from: stolenFrom, ...this.getLockSummary(clean, nowMs) };
   }
 
@@ -712,6 +930,7 @@ export class PieBridge {
     this.locks.delete(clean);
     this.unlockRequests.delete(clean);
     this.broadcastEvent('lock_status', { file: clean, locked: false, reason });
+    this.broadcastWsText({ type: 'lock_status', file: clean, locked: false, reason });
     return { ok: true, released: true, reason, ...this.getLockSummary(clean) };
   }
 
@@ -757,6 +976,7 @@ export class PieBridge {
     };
     this.unlockRequests.set(clean, req);
     this.broadcastEvent('lock_request_release', req);
+    this.broadcastWsText({ type: 'lock_request_release', ...req });
     return { ok: true, request: req };
   }
 
@@ -788,13 +1008,17 @@ export class PieBridge {
     return { ok: true, response: resp, summary: this.getLockSummary(clean) };
   }
 
-  createSlot(label = '', preferredTarget = '') {
+  createSlot(label = '', preferredTarget = '', defaultFile = 'Hero.json') {
     const id = `slot-${this.nextSlotNum}`;
-    const slot = new StudioSlot(id, label || `Studio #${this.nextSlotNum}`, preferredTarget);
+    const slot = new StudioSlot(id, label || `Studio #${this.nextSlotNum}`, preferredTarget, defaultFile);
     slot.onMessage = (msg) => {
-      if (msg.type === 'frame' || msg.type?.startsWith('lock_') || msg.type === 'doc_saved') {
+      if (msg.type?.startsWith('lock_') || msg.type === 'doc_saved') {
         this.broadcastEvent(msg.type, msg);
+        this.broadcastWsText(msg);
       }
+    };
+    slot.onFrame = (frame) => {
+      this.broadcastWsBinaryPose(slot, frame);
     };
     this.nextSlotNum++;
     this.slots.set(id, slot);
@@ -832,7 +1056,6 @@ export class PieBridge {
     }
     if (!candidates.length) return;
 
-    // Track local web-slot claims so 2 slots auto-distribute across 2 characters cleanly
     const localClaims = new Map();
     for (const slot of this.slots.values()) {
       if ((slot.connected || slot.connecting) && slot.subscribedId) {
@@ -907,7 +1130,7 @@ export class PieBridge {
       exitCode: null,
       startedAt: new Date().toISOString(),
       finishedAt: null,
-      output: 'Running 6 MotionStudio regression suites...\n',
+      output: 'Running MotionStudio regression suites...\n',
       summary: null,
     };
     const suites = [
@@ -918,6 +1141,7 @@ export class PieBridge {
       'motion_studio_hat_parity',
       'motion_studio_has_pie_live_link',
       'motion_studio_document_ssot',
+      'motion_studio_havok_demos_parity',
     ].join(',');
     const proc = spawn('python', [runPy, '--only', suites], {
       cwd: this.motionStudioRoot,
@@ -950,31 +1174,26 @@ export class PieBridge {
   }
 
   listEvidenceFiles() {
-    const dir = path.join(this.motionStudioRoot, 'test-results', 'RallyOn-Web', 'evidence');
-    if (!fs.existsSync(dir)) return [];
-    const order = [
-      ['pie-multi-studio-live.png', 'Dual MotionStudio ↔ 2 PIE Live Link'],
-      ['pie-connect-has-dialogs.png', 'PIE Connect (Shift+N) + Auto ✓ + Scratchpad'],
-      ['pie-has-triggers-variables.png', 'HAS Notify · Clip Triggers · Snapshot/Restore'],
-      ['hat-default-layout.png', 'HAT 2015.1 Default Layout + 3D Overlays'],
-      ['hat-flow-view-editing.png', 'HAT Flow View (F) + Reviews + Events'],
-      ['hat-movie-timeline-record.png', 'HAT Clip Flow Timeline + Record→Movie'],
-      ['hat-shortcuts-debug.png', 'HAT F1 Keyboard Shortcuts + Debug'],
-      ['interop-web-studio-writer-lock.png', 'Dual Split · WRITER Lock + Idle Auto-Release + SSE'],
-      ['interop-web-studio-ro-steal.png', 'Per-File RO Lock · 해제 요청 & 강제 탈취 UI'],
-      ['interop-playforge-motion-studio-ws.png', 'PlayForge motion-studio.html WS Live + Binary v2'],
-      ['interop-playforge-motion-drawer.png', 'PlayForge Web Editor + Full-Height #motion-drawer'],
+    const dirs = [
+      { dir: path.join(this.motionStudioRoot, 'test-results', 'MotionStudio-WebJS', 'evidence'), prefix: '/evidence-web/' },
+      { dir: path.join(this.motionStudioRoot, 'test-results', 'RallyOn-Web', 'evidence'), prefix: '/api/evidence?file=' },
     ];
     const items = [];
-    for (const [file, title] of order) {
-      if (fs.existsSync(path.join(dir, file))) {
-        items.push({ file, title, url: `/api/evidence?file=${encodeURIComponent(file)}` });
+    for (const d of dirs) {
+      if (!fs.existsSync(d.dir)) continue;
+      for (const f of fs.readdirSync(d.dir).sort()) {
+        if (!f.endsWith('.png')) continue;
+        items.push({
+          file: f,
+          title: f.replace(/\.png$/, '').replace(/[-_]/g, ' '),
+          url: d.prefix.endsWith('=') ? `${d.prefix}${encodeURIComponent(f)}` : `${d.prefix}${encodeURIComponent(f)}`,
+        });
       }
     }
     return items;
   }
 
-  getState() {
+  getState(compactForWs = false) {
     this.sessions = discoverPieSessions();
     const flatInstances = [];
     for (const s of this.sessions) {
@@ -994,18 +1213,27 @@ export class PieBridge {
     }
     const slots = [];
     for (const slot of this.slots.values()) {
-      slots.push(slot.toJSON(this.fallbackGraph));
+      slots.push(slot.toJSON(this.fallbackGraph, compactForWs));
     }
     const files = this.listAvailableBehaviorFiles();
     const lockSummaries = files.map((f) => this.getLockSummary(f));
+    let wsSentPose = 0;
+    let wsDroppedPose = 0;
+    for (const c of this.wsClients) {
+      wsSentPose += c.stats.sentPose;
+      wsDroppedPose += c.stats.droppedPose;
+    }
+
     return {
       ts: Date.now(),
       sessions: this.sessions,
       instances: flatInstances,
       slots,
       files,
+      characters: this.getCharacters(),
       locks: lockSummaries,
       lockPolicy: { ...this.lockPolicy },
+      wsStats: { clients: this.wsClients.size, sentPose: wsSentPose, droppedPose: wsDroppedPose },
       testRun: {
         ...this.testRun,
         summary: this.testRun.summary || this.readLatestTestResults(),
@@ -1021,5 +1249,7 @@ export class PieBridge {
     if (this._timer) clearInterval(this._timer);
     if (this._sseTimer) clearInterval(this._sseTimer);
     for (const slot of this.slots.values()) slot.disconnect(true);
+    for (const c of this.wsClients) c.close(1001, 'bridge destroyed');
+    this.wsClients.clear();
   }
 }
