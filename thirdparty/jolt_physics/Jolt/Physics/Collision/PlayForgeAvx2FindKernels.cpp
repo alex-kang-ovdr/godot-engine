@@ -8,10 +8,17 @@
 #include <Jolt/Physics/Collision/BroadPhase/QuadTree.h>
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/SortReverseAndStore.h>
 #include <Jolt/Physics/Collision/ManifoldBetweenTwoFaces.h>
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
 #include <Jolt/Physics/Body/BodyPair.h>
 #include <Jolt/Geometry/AABox4.h>
+#include <Jolt/Geometry/RayAABox.h>
+#include <Jolt/AABBTree/TriangleCodec/TriangleCodecIndexed8BitPackSOA4Flags.h>
+#include <Jolt/AABBTree/NodeCodec/NodeCodecQuadTreeHalfFloat.h>
 #include <Jolt/Core/STLLocalAllocator.h>
 #include <Jolt/Core/Profiler.h>
 
@@ -58,6 +65,10 @@ static JPH_INLINE void sClosestPointsSegmentSegment(float inDot12, float inB1, f
 #define PF_BOX_DIRECT_QUAT_FN BoxShape::sCollideBoxVsBoxDirectQuatAvx2
 #include <Jolt/Physics/Collision/Shape/BoxVsBoxDirectQuatImpl.inl>
 #undef PF_BOX_DIRECT_QUAT_FN
+
+#define PF_MESH_CAST_RAY_FN MeshShape::CastRayAvx2
+#include <Jolt/Physics/Collision/Shape/MeshCastRayImpl.inl>
+#undef PF_MESH_CAST_RAY_FN
 
 JPH_NAMESPACE_END
 

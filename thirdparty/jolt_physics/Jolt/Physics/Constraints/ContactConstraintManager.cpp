@@ -4475,15 +4475,15 @@ void ContactConstraintManager::GetContactsFromCache(ContactAllocator &ioContactA
 					quiet2 ? Body::cInactiveIndex : body2->GetIndexInActiveBodiesInternal());
 				if (mRecordPersistentContacts)
 					mCurrPersistentContacts[constraint_idx] = { body1->GetID(), body2->GetID(), input_handle, 0xFFFFFFFFu, const_cast<CachedBodyPair *>(&input_cbp) };
+
+			#ifdef JPH_DEBUG_RENDERER
+				// Draw the manifold
+				if (sDrawContactManifolds)
+					constraint.Draw(DebugRenderer::sInstance, Color::sYellow);
+			#endif // JPH_DEBUG_RENDERER
 #if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 			}
 #endif
-
-		#ifdef JPH_DEBUG_RENDERER
-			// Draw the manifold
-			if (sDrawContactManifolds)
-				constraint.Draw(DebugRenderer::sInstance, Color::sYellow);
-		#endif // JPH_DEBUG_RENDERER
 
 		#ifdef JPH_TRACK_SIMULATION_STATS
 			// Track new contact constraints
@@ -11551,9 +11551,23 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 						const PlayForgeSimdBatchIso &next_b = iso_batches[b + 1u];
 						for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
 						{
-							PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
+							PlayForgePrefetchWrite(&sb_mut[next_b.bodyIdx1[lane]]);
 							if ((next_b.dynMask2 & (1u << lane)) != 0u)
-								PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
+								PlayForgePrefetchWrite(&sb_mut[next_b.bodyIdx2[lane]]);
+						}
+						if ((next_b.allPoseStatic & 2u) == 0u)
+						{
+							const char *pf_pt = reinterpret_cast<const char *>(iso_pts + next_b.firstPoint);
+							PlayForgePrefetch(pf_pt);
+							PlayForgePrefetch(pf_pt + 64);
+							PlayForgePrefetch(pf_pt + 128);
+							PlayForgePrefetch(pf_pt + 192);
+						}
+						if (b + 2u < desc.isoBatchEnd)
+						{
+							const char *pf_b2 = reinterpret_cast<const char *>(&iso_batches[b + 2u]);
+							PlayForgePrefetch(pf_b2);
+							PlayForgePrefetch(pf_b2 + 64);
 						}
 					}
 					PlayForgeSimdBatchIso &batch = iso_batches[b];

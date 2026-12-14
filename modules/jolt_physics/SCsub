@@ -34,9 +34,9 @@ elif env["arch"] == "x86_64" and env["platform"] in ("windows", "linuxbsd", "mac
         env_jolt["CCFLAGS"] = [f for f in env_jolt["CCFLAGS"] if f != "/fp:strict"]
         env_jolt.Append(CCFLAGS=["/fp:precise", "/Oi", "/Ot"])
 elif env["platform"] == "android" and env["arch"] == "arm64":
-    # PlayForge: Selective ThinLTO + -O3 + FMA contraction strictly inside Jolt Physics (avoids engine-wide +9.3MB bloat).
+    # PlayForge: Selective ThinLTO + -O3 + FMA contraction + runtime LSE atomics (-moutline-atomics, 100% ARMv8.0 fallback) strictly inside Jolt Physics.
     if env["target"] == "template_release":
-        env_jolt.Append(CCFLAGS=["-O3", "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=fast"])
+        env_jolt.Append(CCFLAGS=["-O3", "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=fast", "-moutline-atomics"])
         if env["lto"] == "none":
             env_jolt.Append(CCFLAGS=["-flto=thin"])
 

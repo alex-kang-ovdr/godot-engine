@@ -19,7 +19,14 @@ namespace JPH {
 inline bool PlayForgeDetectCpuAvx2Fma()
 {
 #if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable: 4996)
+#endif
 	const char *force_sse = std::getenv("PLAYFORGE_JOLT_FORCE_SSE");
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 	if (force_sse != nullptr && (force_sse[0] == '1' || force_sse[0] == 't' || force_sse[0] == 'T'))
 		return false;
 

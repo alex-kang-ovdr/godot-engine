@@ -42,12 +42,22 @@ inline constexpr uint32_t cPlayForgeCoopSpinThreshold = 16384u;
 inline constexpr uint32_t cPlayForgeCoopSpinThreshold = 4096u;
 #endif
 
-// Portable L1/L2 software prefetch hint for solver indirect constraint lookups (Stage 5A-2)
+// Portable L1/L2 software prefetch hints for solver indirect constraint lookups (Stage 5A-2 / v7-48)
 JPH_INLINE void PlayForgePrefetch(const void *inPtr) {
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
 	_mm_prefetch(static_cast<const char *>(inPtr), _MM_HINT_T0);
 #elif (defined(__GNUC__) || defined(__clang__)) && !defined(JPH_CPU_WASM)
 	__builtin_prefetch(inPtr, 0, 3);
+#else
+	(void)inPtr;
+#endif
+}
+
+JPH_INLINE void PlayForgePrefetchWrite(const void *inPtr) {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+	_mm_prefetch(static_cast<const char *>(inPtr), _MM_HINT_T0);
+#elif (defined(__GNUC__) || defined(__clang__)) && !defined(JPH_CPU_WASM)
+	__builtin_prefetch(inPtr, 1, 3);
 #else
 	(void)inPtr;
 #endif
