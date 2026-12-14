@@ -315,6 +315,7 @@ func _ratio_col(t: float) -> Color:
 	return _rgb(int(235 - 180 * ((t - 0.5) * 2.0)), 230, int(55 + 75 * ((t - 0.5) * 2.0)))
 
 func _capture_vis_snapshot(id: String, frame_idx: int, label: String, tick_num: int) -> Dictionary:
+	PhysicsServer3D.space_set_active(_space, false)
 	_sync_visuals()
 	await process_frame
 	await process_frame
@@ -332,6 +333,7 @@ func _capture_vis_snapshot(id: String, frame_idx: int, label: String, tick_num: 
 			"pos": [snappedf(xf.origin.x, 0.0001), snappedf(xf.origin.y, 0.0001), snappedf(xf.origin.z, 0.0001)],
 			"vel": [snappedf(vel.x, 0.001), snappedf(vel.y, 0.001), snappedf(vel.z, 0.001)],
 		}
+	PhysicsServer3D.space_set_active(_space, true)
 	return {
 		"idx": frame_idx,
 		"label": label,
@@ -396,6 +398,7 @@ func _run_basic_demo_comparison(id: String, demo_id: int, title: String, ticks_l
 		await physics_frame
 		var cur_tick := t + 1
 		while next_cap < ticks_list.size() and cur_tick == int(ticks_list[next_cap]):
+			PhysicsServer3D.space_set_active(_space, false)
 			builder.sync_transforms()
 			await process_frame
 			await process_frame
@@ -425,6 +428,7 @@ func _run_basic_demo_comparison(id: String, demo_id: int, title: String, ticks_l
 				"png": fname,
 				"bodies": bodies_snap,
 			})
+			PhysicsServer3D.space_set_active(_space, true)
 			next_cap += 1
 
 	var primary: Dictionary = frames[1] if frames.size() >= 2 else frames[0]

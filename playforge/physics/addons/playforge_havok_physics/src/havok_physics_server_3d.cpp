@@ -717,6 +717,8 @@ public:
             info.m_enableDefaultModificationTracker = false;
             info.m_enableTracing = false;
             info.m_enableDeactivation = true;
+            info.m_enableWeldingForDefaultObjects = true;
+            info.m_enableWeldingForCriticalObjects = true;
             char env_sleep[32] = {};
             if (get_env_str("PLAYFORGE_ALLOW_SLEEP", env_sleep, sizeof(env_sleep))) {
                 if (std::strcmp(env_sleep, "0") == 0 || std::strcmp(env_sleep, "false") == 0) {
@@ -732,9 +734,12 @@ public:
             }
 
             hknpMaterial mat;
-            mat.m_staticFriction = 0.6f;
+            mat.m_staticFriction = 0.0f;
             mat.m_dynamicFriction = 0.6f;
             mat.m_restitution = 0.0f;
+            mat.m_frictionCombinePolicy = hknpMaterial::COMBINE_MIN;
+            mat.m_restitutionCombinePolicy = hknpMaterial::COMBINE_MAX;
+            mat.synchronizeFlags();
             default_material_id = world->accessMaterialLibrary()->addEntry(mat);
             material_cache[pack_mat_key(0.6f, 0.0f)] = default_material_id;
             broadphase_dirty = true;
@@ -760,9 +765,12 @@ public:
             auto it = material_cache.find(key);
             if (it != material_cache.end()) return it->second;
             hknpMaterial mat;
-            mat.m_staticFriction = friction;
+            mat.m_staticFriction = 0.0f;
             mat.m_dynamicFriction = friction;
             mat.m_restitution = bounce;
+            mat.m_frictionCombinePolicy = hknpMaterial::COMBINE_MIN;
+            mat.m_restitutionCombinePolicy = hknpMaterial::COMBINE_MAX;
+            mat.synchronizeFlags();
             hknpMaterialLibrary* matLib = world->accessMaterialLibrary();
             hknpMaterialId id = matLib->addEntry(mat);
             if (!id.isValid()) {

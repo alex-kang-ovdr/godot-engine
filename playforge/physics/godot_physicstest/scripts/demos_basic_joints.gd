@@ -79,10 +79,10 @@ static func _build_01_falling_convex_on_mesh(b, root: Node3D) -> void:
 
 
 static func _build_02_varying_restitution(b) -> void:
-	b._add_ground(12.0, 0.0, 0.5, 1.0)
+	b._add_ground(12.0, 0.0, 0.5, 0.0)
 	var sp = b._make_sphere_shape(0.5)
 	for i in range(5):
-		var r := pow(0.2 * float(i + 1), 2.0)
+		var r := 0.2 * float(i + 1)
 		var col := Color.from_hsv(0.55 - 0.12 * float(i), 0.78, 0.95)
 		b._add_body(sp, Transform3D(Basis.IDENTITY, Vector3(-5.0 + 2.5 * float(i), 8.0, 0)), true, 1.0, b.SHAPE_SPHERE, Vector3.ONE, col, 0.5, r)
 
