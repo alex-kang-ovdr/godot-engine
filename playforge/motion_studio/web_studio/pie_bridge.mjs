@@ -15,6 +15,85 @@ import { spawn } from 'node:child_process';
 
 const MAX_LIVE_FRAMES = 240;
 const STALE_SESSION_SEC = 12.0;
+const BIN2_MAGIC = 0x4D53;
+const BIN2_VERSION = 2;
+
+export function decodePoseV2(buffer) {
+  const u8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  if (u8.byteLength < 36) return null;
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const magic = dv.getUint16(0, true);
+  const ver = dv.getUint8(2);
+  if (magic !== BIN2_MAGIC || ver !== BIN2_VERSION) return null;
+  const flags = dv.getUint8(3);
+  const quantized = (flags & 1) !== 0;
+  const hasGlobal = (flags & 2) !== 0;
+  const hasLocal = (flags & 4) !== 0;
+  const instanceHash = dv.getUint32(4, true);
+  const tick = dv.getUint32(8, true);
+  const boneCount = dv.getUint16(12, true);
+  const stateLen = dv.getUint16(14, true);
+  const posScale = dv.getFloat32(16, true) || 8.0;
+  let off = 20;
+  const state = stateLen > 0 ? new TextDecoder().decode(u8.subarray(off, off + stateLen)) : '';
+  off += stateLen;
+  const position = [
+    dv.getFloat32(off, true),
+    dv.getFloat32(off + 4, true),
+    dv.getFloat32(off + 8, true),
+  ];
+  const yaw = dv.getFloat32(off + 12, true);
+  off += 16;
+
+  let pose = null;
+  if (hasLocal) {
+    pose = new Array(boneCount * 7);
+    for (let i = 0; i < boneCount; i++) {
+      const j = i * 7;
+      if (quantized) {
+        pose[j] = (dv.getInt16(off, true) / 32767) * posScale;
+        pose[j + 1] = (dv.getInt16(off + 2, true) / 32767) * posScale;
+        pose[j + 2] = (dv.getInt16(off + 4, true) / 32767) * posScale;
+        const maxIdx = dv.getUint8(off + 6);
+        const s = 0.7071067811865475;
+        const v = [
+          (dv.getInt16(off + 7, true) / 32767) * s,
+          (dv.getInt16(off + 9, true) / 32767) * s,
+          (dv.getInt16(off + 11, true) / 32767) * s,
+        ];
+        const sumSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+        const dropped = Math.sqrt(Math.max(0, 1 - sumSq));
+        let c = 0;
+        for (let k = 0; k < 4; k++) pose[j + 3 + k] = k === maxIdx ? dropped : v[c++];
+        off += 13;
+      } else {
+        for (let k = 0; k < 7; k++) pose[j + k] = dv.getFloat32(off + k * 4, true);
+        off += 28;
+      }
+    }
+  }
+
+  let global_pose = null;
+  if (hasGlobal) {
+    global_pose = new Array(boneCount * 3);
+    for (let i = 0; i < boneCount; i++) {
+      const g = i * 3;
+      if (quantized) {
+        global_pose[g] = (dv.getInt16(off, true) / 32767) * posScale;
+        global_pose[g + 1] = (dv.getInt16(off + 2, true) / 32767) * posScale;
+        global_pose[g + 2] = (dv.getInt16(off + 4, true) / 32767) * posScale;
+        off += 6;
+      } else {
+        global_pose[g] = dv.getFloat32(off, true);
+        global_pose[g + 1] = dv.getFloat32(off + 4, true);
+        global_pose[g + 2] = dv.getFloat32(off + 8, true);
+        off += 12;
+      }
+    }
+  }
+
+  return { type: 'frame', codec: quantized ? 'bin2_i16' : 'bin2_f32', instanceHash, tick, boneCount, state, position, yaw, pose, global_pose };
+}
 
 function getGodotUserDataRoots() {
   const roots = [];
@@ -161,12 +240,31 @@ class StudioSlot {
     this.snapshot = null;
     this.logs = [];
     this.lastConnectAttemptMs = 0;
+    this.poseFormat = 'both';
+    this.streamHz = 30;
+    this.encoding = 'json';
+    this.onMessage = null;
   }
 
   log(msg) {
     const ts = new Date().toTimeString().slice(0, 8);
     this.logs.push(`[${ts}] ${msg}`);
     if (this.logs.length > 60) this.logs.shift();
+  }
+
+  setStreamConfig({ poseFormat, hz, encoding } = {}) {
+    if (poseFormat) this.poseFormat = String(poseFormat);
+    if (hz !== undefined) this.streamHz = Math.max(1, Math.min(60, Number(hz) || 30));
+    if (encoding) this.encoding = String(encoding);
+    if (!this.connected || !this.subscribedId) return false;
+    return this._send({
+      cmd: 'subscribe',
+      instance_id: this.subscribedId,
+      include_pose: this.poseFormat !== 'none',
+      pose_format: this.poseFormat,
+      hz: this.streamHz,
+      encoding: this.encoding,
+    });
   }
 
   _send(msg) {
@@ -263,7 +361,14 @@ class StudioSlot {
     const t = String(msg.type || '');
     if (t === 'welcome') {
       if (this.subscribedId) {
-        this._send({ cmd: 'subscribe', instance_id: this.subscribedId, include_pose: true });
+        this._send({
+          cmd: 'subscribe',
+          instance_id: this.subscribedId,
+          include_pose: this.poseFormat !== 'none',
+          pose_format: this.poseFormat,
+          hz: this.streamHz,
+          encoding: this.encoding,
+        });
       }
     } else if (t === 'instance_detail') {
       this.detail = msg;
@@ -325,7 +430,10 @@ class StudioSlot {
       this.log(`Snapshot captured (state=${this.snapshot?.state || '?'})`);
     } else if (t === 'restore_ack') {
       this.log(`Snapshot restore -> ${msg.ok ? 'OK' : 'FAIL'}`);
+    } else if (t.startsWith('lock_') || t === 'doc_saved' || t === 'reloaded_graph') {
+      this.log(`${t}: ${msg.file || msg.instance_id || ''}`);
     }
+    if (typeof this.onMessage === 'function') this.onMessage(msg);
   }
 
   _pushUserEvent(name, frameIdx) {
@@ -456,20 +564,238 @@ export class PieBridge {
     this.slots = new Map();
     this.nextSlotNum = 1;
     this.sessions = [];
+    this.sseClients = new Set();
+    this.locks = new Map();
+    this.lockSeq = new Map();
+    this.unlockRequests = new Map();
+    this.lockPolicy = { idleAutoRelease: true, idleTimeoutSec: 300 };
     this.testRun = { running: false, exitCode: null, startedAt: null, finishedAt: null, output: '', summary: null };
 
     // Default 2 slots ready for dual-character live link (Slot #1 & Slot #2)
     this.createSlot('Studio #1', '');
     this.createSlot('Studio #2', '');
 
-    this._timer = setInterval(() => this.tickAutoAttach(), 600);
+    this._timer = setInterval(() => {
+      this.tickAutoAttach();
+      this.sweepIdleLocks();
+    }, 600);
     this._timer.unref?.();
+    this._sseTimer = setInterval(() => {
+      if (this.sseClients.size > 0) this.broadcastEvent('state', this.getState());
+    }, 250);
+    this._sseTimer.unref?.();
     this.tickAutoAttach();
+  }
+
+  addSseClient(sendFn) {
+    this.sseClients.add(sendFn);
+    return () => this.sseClients.delete(sendFn);
+  }
+
+  broadcastEvent(event, payload) {
+    for (const sendFn of this.sseClients) {
+      try {
+        sendFn(event, payload);
+      } catch {
+        // Ignore dropped client
+      }
+    }
+  }
+
+  listAvailableBehaviorFiles() {
+    const histDir = path.join(this.motionStudioRoot, 'Maps', 'History');
+    const out = new Set(['RallyPlayer.json']);
+    if (fs.existsSync(histDir)) {
+      try {
+        for (const f of fs.readdirSync(histDir)) {
+          if (f.endsWith('.json') && !f.includes('.conflict.')) out.add(f);
+        }
+      } catch {
+        // Ignore read error
+      }
+    }
+    return Array.from(out).sort();
+  }
+
+  _sanitizeFile(file) {
+    const base = path.basename(String(file || '').trim());
+    return base && !base.includes('..') && base.endsWith('.json') ? base : '';
+  }
+
+  _effectiveIdleMs(lock) {
+    if (!lock?.idle_auto_release) return 0;
+    if (typeof lock.idle_timeout_ms === 'number' && lock.idle_timeout_ms >= 0) return lock.idle_timeout_ms;
+    return Math.max(0, Math.round(Number(lock.idle_timeout_sec || 0) * 1000));
+  }
+
+  sweepIdleLocks(nowMs = Date.now()) {
+    const expiredEvents = [];
+    for (const [f, lock] of this.locks.entries()) {
+      const tMs = this._effectiveIdleMs(lock);
+      if (tMs > 0 && (nowMs - Number(lock.last_activity_ms || nowMs)) >= tMs) {
+        this.locks.delete(f);
+        this.unlockRequests.delete(f);
+        const ev = { type: 'lock_auto_released', file: f, previous_owner_id: lock.owner_id, previous_owner_name: lock.owner_name, reason: 'idle_timeout' };
+        expiredEvents.push(ev);
+        this.broadcastEvent('lock_auto_released', ev);
+        this.broadcastEvent('lock_status', { file: f, locked: false, reason: 'idle_timeout' });
+      }
+    }
+    return expiredEvents;
+  }
+
+  getLockSummary(file, nowMs = Date.now()) {
+    this.sweepIdleLocks(nowMs);
+    const clean = this._sanitizeFile(file);
+    if (!clean) return { file: '', locked: false, lock: null, fencing_token: 0, pendingRequest: null };
+    const cur = this.locks.get(clean) || null;
+    let remainingMs = -1;
+    if (cur) {
+      const tMs = this._effectiveIdleMs(cur);
+      if (tMs > 0) remainingMs = Math.max(0, tMs - (nowMs - Number(cur.last_activity_ms || nowMs)));
+    }
+    return {
+      file: clean,
+      locked: Boolean(cur),
+      fencing_token: cur ? cur.fencing_token : (this.lockSeq.get(clean) || 0),
+      idle_remaining_ms: remainingMs,
+      lock: cur ? { ...cur, idle_remaining_ms: remainingMs } : null,
+      pendingRequest: this.unlockRequests.get(clean) || null,
+    };
+  }
+
+  acquireLock(file, ownerId, ownerName, opts = {}) {
+    const nowMs = Number(opts.nowMs ?? Date.now());
+    this.sweepIdleLocks(nowMs);
+    const clean = this._sanitizeFile(file);
+    if (!clean || !ownerId) return { ok: false, error_code: 'INVALID_ARGS' };
+    const cur = this.locks.get(clean);
+    const forceSteal = Boolean(opts.forceSteal);
+    if (cur && cur.owner_id !== ownerId && !forceSteal) {
+      return { ok: false, error_code: 'LOCKED_BY_OTHER', ...this.getLockSummary(clean, nowMs) };
+    }
+    const stolenFrom = (cur && cur.owner_id !== ownerId && forceSteal) ? cur.owner_id : '';
+    const nextTok = (this.lockSeq.get(clean) || 0) + 1;
+    this.lockSeq.set(clean, nextTok);
+    const autoRel = opts.idleAutoRelease ?? (cur?.idle_auto_release ?? this.lockPolicy.idleAutoRelease);
+    const timeoutSec = opts.idleTimeoutSec ?? (cur?.idle_timeout_sec ?? this.lockPolicy.idleTimeoutSec);
+    const timeoutMs = opts.idleTimeoutMs ?? (autoRel ? Math.max(0, Math.round(Number(timeoutSec) * 1000)) : 0);
+    const lease = {
+      file: clean,
+      owner_id: String(ownerId),
+      owner_name: String(ownerName || ownerId),
+      fencing_token: nextTok,
+      acquired_at_ms: nowMs,
+      last_activity_ms: nowMs,
+      heartbeat_ms: nowMs,
+      idle_auto_release: Boolean(autoRel),
+      idle_timeout_sec: Number(timeoutSec),
+      idle_timeout_ms: timeoutMs,
+      stolen_from: stolenFrom,
+    };
+    this.locks.set(clean, lease);
+    this.unlockRequests.delete(clean);
+    const slot = this.slots.get(ownerId) || this.slots.values().next().value;
+    slot?._send?.({ cmd: forceSteal ? 'lock_force_steal' : 'lock_acquire', ...lease });
+    if (stolenFrom) {
+      this.broadcastEvent('lock_stolen', { file: clean, stolen_from: stolenFrom, new_owner_id: lease.owner_id, new_owner_name: lease.owner_name, fencing_token: nextTok });
+    }
+    this.broadcastEvent('lock_status', { file: clean, locked: true, lock: lease });
+    return { ok: true, stolen: Boolean(stolenFrom), stolen_from: stolenFrom, ...this.getLockSummary(clean, nowMs) };
+  }
+
+  releaseLock(file, ownerId, reason = 'manual') {
+    const clean = this._sanitizeFile(file);
+    const cur = this.locks.get(clean);
+    if (!cur) return { ok: true, alreadyReleased: true };
+    if (ownerId && cur.owner_id !== ownerId) return { ok: false, error_code: 'NOT_OWNER', lock: cur };
+    this.locks.delete(clean);
+    this.unlockRequests.delete(clean);
+    this.broadcastEvent('lock_status', { file: clean, locked: false, reason });
+    return { ok: true, released: true, reason, ...this.getLockSummary(clean) };
+  }
+
+  touchLock(file, ownerId, nowMs = Date.now()) {
+    this.sweepIdleLocks(nowMs);
+    const clean = this._sanitizeFile(file);
+    const cur = this.locks.get(clean);
+    if (!cur) return { ok: false, error_code: 'NOT_LOCKED' };
+    if (cur.owner_id !== ownerId) return { ok: false, error_code: 'LEASE_STOLEN', lock: cur };
+    cur.last_activity_ms = nowMs;
+    cur.heartbeat_ms = nowMs;
+    this.broadcastEvent('lock_status', { file: clean, locked: true, lock: cur });
+    return { ok: true, ...this.getLockSummary(clean, nowMs) };
+  }
+
+  setLockConfig(file, ownerId, { idleAutoRelease, idleTimeoutSec, idleTimeoutMs }, nowMs = Date.now()) {
+    if (idleAutoRelease !== undefined) this.lockPolicy.idleAutoRelease = Boolean(idleAutoRelease);
+    if (idleTimeoutSec !== undefined) this.lockPolicy.idleTimeoutSec = Math.max(0, Number(idleTimeoutSec));
+    const clean = this._sanitizeFile(file);
+    const cur = clean ? this.locks.get(clean) : null;
+    if (cur && (!ownerId || cur.owner_id === ownerId)) {
+      if (idleAutoRelease !== undefined) cur.idle_auto_release = Boolean(idleAutoRelease);
+      if (idleTimeoutSec !== undefined) cur.idle_timeout_sec = Math.max(0, Number(idleTimeoutSec));
+      cur.idle_timeout_ms = idleTimeoutMs !== undefined ? Number(idleTimeoutMs) : (cur.idle_auto_release ? Math.round(cur.idle_timeout_sec * 1000) : 0);
+      cur.last_activity_ms = nowMs;
+      this.broadcastEvent('lock_status', { file: clean, locked: true, lock: cur });
+    }
+    return { ok: true, policy: { ...this.lockPolicy }, summary: clean ? this.getLockSummary(clean, nowMs) : null };
+  }
+
+  requestUnlock(file, requesterId, requesterName, reason = '') {
+    const clean = this._sanitizeFile(file);
+    const cur = this.locks.get(clean);
+    if (!cur) return { ok: false, error_code: 'NOT_LOCKED' };
+    const req = {
+      request_id: `req_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+      file: clean,
+      requester_id: String(requesterId),
+      requester_name: String(requesterName || requesterId),
+      target_owner_id: cur.owner_id,
+      reason: String(reason || ''),
+      created_at_ms: Date.now(),
+    };
+    this.unlockRequests.set(clean, req);
+    this.broadcastEvent('lock_request_release', req);
+    return { ok: true, request: req };
+  }
+
+  respondUnlockRequest(file, requestId, ownerId, accepted, nextOwnerName = '') {
+    const clean = this._sanitizeFile(file);
+    const req = this.unlockRequests.get(clean);
+    const cur = this.locks.get(clean);
+    if (!cur || (ownerId && cur.owner_id !== ownerId)) {
+      return { ok: false, error_code: 'NOT_OWNER' };
+    }
+    this.unlockRequests.delete(clean);
+    const resp = {
+      request_id: requestId || req?.request_id || '',
+      file: clean,
+      owner_id: cur.owner_id,
+      requester_id: req?.requester_id || '',
+      accepted: Boolean(accepted),
+      responded_at_ms: Date.now(),
+    };
+    if (accepted) {
+      this.locks.delete(clean);
+      if (req?.requester_id) {
+        this.acquireLock(clean, req.requester_id, nextOwnerName || req.requester_name, { nowMs: Date.now() });
+      } else {
+        this.broadcastEvent('lock_status', { file: clean, locked: false, reason: 'yielded_to_request' });
+      }
+    }
+    this.broadcastEvent('lock_release_response', resp);
+    return { ok: true, response: resp, summary: this.getLockSummary(clean) };
   }
 
   createSlot(label = '', preferredTarget = '') {
     const id = `slot-${this.nextSlotNum}`;
     const slot = new StudioSlot(id, label || `Studio #${this.nextSlotNum}`, preferredTarget);
+    slot.onMessage = (msg) => {
+      if (msg.type === 'frame' || msg.type?.startsWith('lock_') || msg.type === 'doc_saved') {
+        this.broadcastEvent(msg.type, msg);
+      }
+    };
     this.nextSlotNum++;
     this.slots.set(id, slot);
     return slot;
@@ -591,6 +917,7 @@ export class PieBridge {
       'motion_studio_replay',
       'motion_studio_hat_parity',
       'motion_studio_has_pie_live_link',
+      'motion_studio_document_ssot',
     ].join(',');
     const proc = spawn('python', [runPy, '--only', suites], {
       cwd: this.motionStudioRoot,
@@ -633,6 +960,10 @@ export class PieBridge {
       ['hat-flow-view-editing.png', 'HAT Flow View (F) + Reviews + Events'],
       ['hat-movie-timeline-record.png', 'HAT Clip Flow Timeline + Record→Movie'],
       ['hat-shortcuts-debug.png', 'HAT F1 Keyboard Shortcuts + Debug'],
+      ['interop-web-studio-writer-lock.png', 'Dual Split · WRITER Lock + Idle Auto-Release + SSE'],
+      ['interop-web-studio-ro-steal.png', 'Per-File RO Lock · 해제 요청 & 강제 탈취 UI'],
+      ['interop-playforge-motion-studio-ws.png', 'PlayForge motion-studio.html WS Live + Binary v2'],
+      ['interop-playforge-motion-drawer.png', 'PlayForge Web Editor + Full-Height #motion-drawer'],
     ];
     const items = [];
     for (const [file, title] of order) {
@@ -665,11 +996,16 @@ export class PieBridge {
     for (const slot of this.slots.values()) {
       slots.push(slot.toJSON(this.fallbackGraph));
     }
+    const files = this.listAvailableBehaviorFiles();
+    const lockSummaries = files.map((f) => this.getLockSummary(f));
     return {
       ts: Date.now(),
       sessions: this.sessions,
       instances: flatInstances,
       slots,
+      files,
+      locks: lockSummaries,
+      lockPolicy: { ...this.lockPolicy },
       testRun: {
         ...this.testRun,
         summary: this.testRun.summary || this.readLatestTestResults(),
@@ -683,6 +1019,7 @@ export class PieBridge {
 
   destroy() {
     if (this._timer) clearInterval(this._timer);
+    if (this._sseTimer) clearInterval(this._sseTimer);
     for (const slot of this.slots.values()) slot.disconnect(true);
   }
 }

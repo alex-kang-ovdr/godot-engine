@@ -7,11 +7,79 @@
     data: null,
     viewMode: 'single', // 'single' | 'split'
     activeSlotId: 'slot-1',
+    selectedFile: 'RallyPlayer.json',
+    studioClientId: `web_${Math.random().toString(36).slice(2, 8)}`,
+    studioClientName: `Web Studio (${Math.random().toString(36).slice(2, 6)})`,
+    throttled: false,
+    transportMode: 'SSE',
     slotTab: new Map(), // slotId -> 'graph' | 'events' | 'variables' | 'timeline' | 'internal'
     cameras: new Map(), // slotId -> { yaw, pitch, dist, skel, joints, bbox, tripod }
     dragging: null,
     lastDomSig: '',
+    pendingBannerReq: null,
   };
+
+  // --- Shared Binary v2 (0x4D53) DataView Decoder (matches live_link_transport.gd) ---
+  function decodePoseV2(buffer) {
+    const dv = buffer instanceof DataView ? buffer : new DataView(buffer);
+    if (dv.byteLength < 36 || dv.getUint16(0, true) !== 0x4D53 || dv.getUint8(2) !== 2) return null;
+    const flags = dv.getUint8(3);
+    const quantized = (flags & 1) !== 0;
+    const hasGlobal = (flags & 2) !== 0;
+    const hasLocal = (flags & 4) !== 0;
+    const tick = dv.getUint32(8, true);
+    const boneCount = dv.getUint16(12, true);
+    const stateLen = dv.getUint16(14, true);
+    const posScale = dv.getFloat32(16, true) || 8.0;
+    let off = 20;
+    const stateName = stateLen > 0 ? new TextDecoder().decode(new Uint8Array(dv.buffer, dv.byteOffset + off, stateLen)) : '';
+    off += stateLen;
+    const position = [dv.getFloat32(off, true), dv.getFloat32(off + 4, true), dv.getFloat32(off + 8, true)];
+    const yaw = dv.getFloat32(off + 12, true);
+    off += 16;
+    let pose = null;
+    if (hasLocal) {
+      pose = new Array(boneCount * 7);
+      for (let i = 0; i < boneCount; i++) {
+        const j = i * 7;
+        if (quantized) {
+          pose[j] = (dv.getInt16(off, true) / 32767) * posScale;
+          pose[j + 1] = (dv.getInt16(off + 2, true) / 32767) * posScale;
+          pose[j + 2] = (dv.getInt16(off + 4, true) / 32767) * posScale;
+          const maxIdx = dv.getUint8(off + 6);
+          const s = 0.7071067811865475;
+          const v = [(dv.getInt16(off + 7, true) / 32767) * s, (dv.getInt16(off + 9, true) / 32767) * s, (dv.getInt16(off + 11, true) / 32767) * s];
+          const dropped = Math.sqrt(Math.max(0, 1 - (v[0] * v[0] + v[1] * v[1] + v[2] * v[2])));
+          let c = 0;
+          for (let k = 0; k < 4; k++) pose[j + 3 + k] = k === maxIdx ? dropped : v[c++];
+          off += 13;
+        } else {
+          for (let k = 0; k < 7; k++) pose[j + k] = dv.getFloat32(off + k * 4, true);
+          off += 28;
+        }
+      }
+    }
+    let global_pose = null;
+    if (hasGlobal) {
+      global_pose = new Array(boneCount * 3);
+      for (let i = 0; i < boneCount; i++) {
+        const g = i * 3;
+        if (quantized) {
+          global_pose[g] = (dv.getInt16(off, true) / 32767) * posScale;
+          global_pose[g + 1] = (dv.getInt16(off + 2, true) / 32767) * posScale;
+          global_pose[g + 2] = (dv.getInt16(off + 4, true) / 32767) * posScale;
+          off += 6;
+        } else {
+          global_pose[g] = dv.getFloat32(off, true);
+          global_pose[g + 1] = dv.getFloat32(off + 4, true);
+          global_pose[g + 2] = dv.getFloat32(off + 8, true);
+          off += 12;
+        }
+      }
+    }
+    return { type: 'frame', tick, state: stateName, position, yaw, pose, global_pose };
+  }
+  window.__decodeMotionPoseV2 = decodePoseV2;
 
   function getCam(slotId) {
     if (!state.cameras.has(slotId)) {
@@ -629,14 +697,14 @@
     if (data.testRun?.running) {
       qaBadge.className = 'badge warn';
       qaBadge.textContent = 'Running...';
-      qaStatus.textContent = '6개 스위트 실행 중...';
+      qaStatus.textContent = '7개 스위트 실행 중...';
       qaConsole.hidden = false;
       qaConsole.textContent = data.testRun.output;
     } else if (data.testRun?.exitCode !== null && data.testRun?.exitCode !== undefined) {
       const ok = data.testRun.exitCode === 0;
       qaBadge.className = `badge ${ok ? 'ok' : 'warn'}`;
       qaBadge.textContent = ok ? 'ALL GREEN' : `EXIT ${data.testRun.exitCode}`;
-      qaStatus.textContent = ok ? '6개 스위트 통과' : '일부 실패';
+      qaStatus.textContent = ok ? '7개 스위트 통과' : '일부 실패';
       qaConsole.hidden = false;
       qaConsole.textContent = data.testRun.output;
     } else if (data.testRun?.summary?.suites) {
@@ -880,7 +948,7 @@
   });
   document.getElementById('btn-run-tests-2')?.addEventListener('click', async () => {
     await postJson('/api/launch', { action: 'run_tests' });
-    setStatus('6개 MotionStudio 회귀 스위트 실행 시작...');
+    setStatus('7개 MotionStudio 회귀 스위트 실행 시작...');
     await pollNow(true);
   });
   document.getElementById('lightbox-close')?.addEventListener('click', () => {
@@ -888,6 +956,173 @@
   });
   document.getElementById('lightbox')?.addEventListener('click', (e) => {
     if (e.target.id === 'lightbox') e.target.hidden = true;
+  });
+
+  // --- Per-File Collab Lock UI Renderer & Actions ---
+  function renderLockBar(data) {
+    if (!data) return;
+    const files = data.files || ['RallyPlayer.json'];
+    if (!files.includes(state.selectedFile) && files.length) state.selectedFile = files[0];
+    const fileSel = document.getElementById('lock-file-select');
+    if (fileSel && fileSel.options.length !== files.length) {
+      fileSel.innerHTML = files.map((f) => `<option value="${f}" ${f === state.selectedFile ? 'selected' : ''}>${f}</option>`).join('');
+    }
+    const summary = (data.locks || []).find((l) => l.file === state.selectedFile) || { locked: false, lock: null, pendingRequest: null };
+    const lock = summary.lock;
+    const isLocked = Boolean(summary.locked && lock);
+    const isMine = isLocked && lock.owner_id === state.studioClientId;
+
+    const pill = document.getElementById('lock-status-pill');
+    if (pill) {
+      if (isMine) {
+        let remTxt = '';
+        if (summary.idle_remaining_ms >= 0) {
+          const s = Math.ceil(summary.idle_remaining_ms / 1000);
+          remTxt = ` · ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+        }
+        pill.className = 'badge ok';
+        pill.textContent = `🔒 WRITER (token=${lock.fencing_token})${remTxt}`;
+      } else if (isLocked) {
+        pill.className = 'badge warn';
+        pill.textContent = `🔒 RO · ${lock.owner_name || lock.owner_id}`;
+      } else {
+        pill.className = 'badge';
+        pill.textContent = '🔓 UNLOCKED';
+      }
+    }
+
+    const idleSel = document.getElementById('idle-timeout-select');
+    if (idleSel && document.activeElement !== idleSel) {
+      const targetVal = lock ? (lock.idle_auto_release ? String(Math.round(lock.idle_timeout_sec || 300)) : '0') : (data.lockPolicy?.idleAutoRelease ? String(Math.round(data.lockPolicy.idleTimeoutSec || 300)) : '0');
+      if ([...idleSel.options].some((o) => o.value === targetVal)) idleSel.value = targetVal;
+    }
+
+    const btnAcq = document.getElementById('btn-lock-acquire');
+    const btnExt = document.getElementById('btn-lock-extend');
+    const btnRel = document.getElementById('btn-lock-release');
+    const btnReq = document.getElementById('btn-lock-request');
+    const btnSteal = document.getElementById('btn-lock-steal');
+    if (btnAcq) btnAcq.hidden = isLocked;
+    if (btnExt) btnExt.hidden = !isMine;
+    if (btnRel) btnRel.hidden = !isMine;
+    if (btnReq) btnReq.hidden = !isLocked || isMine;
+    if (btnSteal) btnSteal.hidden = !isLocked || isMine;
+
+    const banner = document.getElementById('collab-lock-banner');
+    const bannerMsg = document.getElementById('collab-banner-msg');
+    if (banner && bannerMsg) {
+      if (isMine && summary.pendingRequest) {
+        state.pendingBannerReq = summary.pendingRequest;
+        bannerMsg.textContent = `${summary.pendingRequest.requester_name}님이 '${state.selectedFile}' 잠금 해제를 요청했습니다.`;
+        banner.hidden = false;
+      } else if (state.pendingBannerReq && (!isMine || !summary.pendingRequest)) {
+        state.pendingBannerReq = null;
+        banner.hidden = true;
+      }
+    }
+
+    const trBadge = document.getElementById('transport-badge');
+    if (trBadge) {
+      trBadge.className = `badge ${state.throttled ? 'warn' : 'ok'}`;
+      trBadge.textContent = `${state.transportMode} · ${state.throttled ? '5Hz (백그라운드)' : '30Hz'}`;
+    }
+  }
+
+  document.getElementById('lock-file-select')?.addEventListener('change', (e) => {
+    state.selectedFile = e.target.value;
+    renderLockBar(state.data);
+  });
+  document.getElementById('btn-lock-acquire')?.addEventListener('click', async () => {
+    const idleVal = Number(document.getElementById('idle-timeout-select')?.value || 300);
+    const out = await postJson('/api/locks/acquire', {
+      file: state.selectedFile,
+      ownerId: state.studioClientId,
+      ownerName: state.studioClientName,
+      idleAutoRelease: idleVal > 0,
+      idleTimeoutSec: idleVal,
+    });
+    setStatus(out.ok ? `잠금 획득: ${state.selectedFile} (token=${out.fencing_token})` : `잠금 획득 실패: ${out.error_code}`);
+    await pollNow(true);
+  });
+  document.getElementById('btn-lock-extend')?.addEventListener('click', async () => {
+    const out = await postJson('/api/locks/touch', { file: state.selectedFile, ownerId: state.studioClientId });
+    setStatus(out.ok ? `잠금 유휴 타이머 연장됨: ${state.selectedFile}` : `연장 실패: ${out.error_code}`);
+    await pollNow(true);
+  });
+  document.getElementById('btn-lock-release')?.addEventListener('click', async () => {
+    await postJson('/api/locks/release', { file: state.selectedFile, ownerId: state.studioClientId, reason: 'manual' });
+    setStatus(`잠금 해제됨: ${state.selectedFile}`);
+    await pollNow(true);
+  });
+  document.getElementById('btn-lock-request')?.addEventListener('click', async () => {
+    const out = await postJson('/api/locks/request-release', {
+      file: state.selectedFile,
+      requesterId: state.studioClientId,
+      requesterName: state.studioClientName,
+      reason: '웹 스튜디오 편집 권한 요청',
+    });
+    setStatus(out.ok ? `해제 요청 전송됨: ${state.selectedFile}` : `요청 실패: ${out.error_code}`);
+    await pollNow(true);
+  });
+  document.getElementById('btn-lock-steal')?.addEventListener('click', async () => {
+    const idleVal = Number(document.getElementById('idle-timeout-select')?.value || 300);
+    const out = await postJson('/api/locks/force-steal', {
+      file: state.selectedFile,
+      ownerId: state.studioClientId,
+      ownerName: state.studioClientName,
+      idleAutoRelease: idleVal > 0,
+      idleTimeoutSec: idleVal,
+    });
+    setStatus(out.ok ? `강제 탈취 완료: ${state.selectedFile} (token=${out.fencing_token})` : `탈취 실패: ${out.error_code}`);
+    await pollNow(true);
+  });
+  document.getElementById('idle-timeout-select')?.addEventListener('change', async (e) => {
+    const sec = Number(e.target.value || 0);
+    await postJson('/api/locks/config', {
+      file: state.selectedFile,
+      ownerId: state.studioClientId,
+      idleAutoRelease: sec > 0,
+      idleTimeoutSec: sec,
+    });
+    setStatus(`유휴 자동 잠금 해제 설정: ${sec > 0 ? `${Math.round(sec / 60)}분` : '사용 안 함'}`);
+    await pollNow(true);
+  });
+  document.getElementById('btn-banner-accept')?.addEventListener('click', async () => {
+    const req = state.pendingBannerReq;
+    await postJson('/api/locks/respond-release', {
+      file: state.selectedFile,
+      requestId: req?.request_id || '',
+      ownerId: state.studioClientId,
+      accepted: true,
+      nextOwnerName: req?.requester_name,
+    });
+    document.getElementById('collab-lock-banner').hidden = true;
+    state.pendingBannerReq = null;
+    setStatus('저장 후 잠금을 양보했습니다.');
+    await pollNow(true);
+  });
+  document.getElementById('btn-banner-decline')?.addEventListener('click', async () => {
+    const req = state.pendingBannerReq;
+    await postJson('/api/locks/respond-release', {
+      file: state.selectedFile,
+      requestId: req?.request_id || '',
+      ownerId: state.studioClientId,
+      accepted: false,
+    });
+    document.getElementById('collab-lock-banner').hidden = true;
+    state.pendingBannerReq = null;
+    setStatus('잠금 해제 요청을 거절했습니다.');
+    await pollNow(true);
+  });
+
+  // Visibility-driven auto-throttle (background tab -> 5Hz, pose=none; visible -> 30Hz)
+  document.addEventListener('visibilitychange', () => {
+    state.throttled = Boolean(document.hidden);
+    postJson('/api/slot/stream-config', {
+      poseFormat: state.throttled ? 'none' : 'both',
+      hz: state.throttled ? 5 : 30,
+    }).catch(() => {});
+    renderLockBar(state.data);
   });
 
   let polling = false;
@@ -899,6 +1134,7 @@
       if (res.ok) {
         state.data = await res.json();
         renderUI(forceRender);
+        renderLockBar(state.data);
       }
     } catch {
       // Transient retry on next interval
@@ -907,6 +1143,52 @@
     }
   }
 
+  // TransportAdapter: SSE EventSource primary + BroadcastChannel cross-window + Poll fallback
+  function startTransportAdapter() {
+    if (typeof EventSource !== 'undefined' && !window.sidecar?.conversationId) {
+      try {
+        const es = new EventSource('/api/events');
+        state.transportMode = 'SSE';
+        es.addEventListener('state', (ev) => {
+          try {
+            state.data = JSON.parse(ev.data);
+            renderUI(false);
+            renderLockBar(state.data);
+          } catch { /* ignore */ }
+        });
+        es.addEventListener('lock_auto_released', (ev) => {
+          try {
+            const d = JSON.parse(ev.data);
+            setStatus(`유휴 자동 잠금 해제 (${d.file}): ${d.previous_owner_name || d.previous_owner_id}`);
+            pollNow(true);
+          } catch { /* ignore */ }
+        });
+        es.addEventListener('lock_stolen', (ev) => {
+          try {
+            const d = JSON.parse(ev.data);
+            setStatus(`잠금 강제 탈취 알림 (${d.file}): ${d.new_owner_name} (token=${d.fencing_token})`);
+            pollNow(true);
+          } catch { /* ignore */ }
+        });
+        es.onerror = () => {
+          state.transportMode = 'POLL';
+          renderLockBar(state.data);
+        };
+      } catch {
+        state.transportMode = 'POLL';
+      }
+    }
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bc = new BroadcastChannel('playforge-motion-live');
+      bc.onmessage = (ev) => {
+        if (ev.data?.type === 'lock_sync') pollNow(true);
+      };
+    }
+  }
+
   pollNow(true);
-  setInterval(() => pollNow(false), 120);
+  startTransportAdapter();
+  setInterval(() => {
+    if (state.transportMode !== 'SSE' || state.throttled) pollNow(false);
+  }, 600);
 })();

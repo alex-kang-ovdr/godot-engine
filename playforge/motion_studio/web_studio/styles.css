@@ -798,3 +798,43 @@ html, body {
   max-height: 82vh;
   object-fit: contain;
 }
+
+/* Per-File Collab Lock Bar & Banner */
+.collab-lock-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  background: #101928;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.collab-lock-bar .lock-title {
+  color: var(--emerald);
+  font-weight: 700;
+}
+
+.collab-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  background: rgba(245, 166, 35, 0.14);
+  border: 1px solid rgba(245, 166, 35, 0.55);
+  border-radius: 6px;
+  color: #ffe3a8;
+  font-size: 11px;
+}
+
+.collab-banner[hidden] { display: none; }
+
+.btn.warn {
+  background: #4e2228;
+  border-color: #d9534f;
+  color: #ffd5d5;
+}
+.btn.warn:hover { background: #6b2b34; }

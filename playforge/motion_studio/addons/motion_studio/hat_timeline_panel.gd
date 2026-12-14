@@ -332,6 +332,8 @@ class TimelineCanvas extends Control:
 			draw_colored_polygon(tri, cursor_col)
 
 
+const MAX_MOVIE_BYTES := 64 * 1024 * 1024
+
 var studio
 var playback_state: int = PlaybackState.SIMULATION_READY
 var always_record: bool = false
@@ -339,6 +341,8 @@ var loop_movie: bool = true
 var speed_multiplier: float = 1.0
 var current_frame: int = 0
 var movie_accumulator: float = 0.0
+var max_movie_bytes: int = MAX_MOVIE_BYTES
+var _recorded_movie_bytes: int = 0
 
 # Recorded / Live Take & Timeline data
 var take = TakeClass.new()
@@ -695,6 +699,7 @@ func start_recording() -> bool:
 		take = TakeClass.new()
 		take.frames.clear()
 		take.recording = true
+		_recorded_movie_bytes = 0
 		var bones: Array = studio.live_client.instance_detail.get("bones", [])
 		take.header = {
 			"version": 1, "engine": Engine.get_version_info().string, "rate": 30,
@@ -726,6 +731,7 @@ func start_recording() -> bool:
 func _begin_take_capture():
 	user_events.clear()
 	live_frames.clear()
+	_recorded_movie_bytes = 0
 	take = TakeClass.new()
 	take.begin(studio.builder)
 	take.attach_inputs(studio)
@@ -911,6 +917,25 @@ func _apply_movie_frame(frame_idx: int):
 			actor.rotation.y = float(f.yaw)
 	movie_frame_changed.emit(frame_idx, f)
 
+static func _estimate_frame_bytes(entry: Dictionary) -> int:
+	var bytes := 256
+	if entry.has("pose"):
+		var pose = entry.pose
+		if pose is PackedFloat32Array or pose is Array:
+			bytes += pose.size() * 4
+	if entry.has("global_pose") and (entry.global_pose is PackedFloat32Array or entry.global_pose is Array):
+		bytes += entry.global_pose.size() * 4
+	return bytes
+
+func _check_movie_budget_after_append(entry: Dictionary) -> bool:
+	_recorded_movie_bytes += _estimate_frame_bytes(entry)
+	if max_movie_bytes > 0 and _recorded_movie_bytes >= max_movie_bytes:
+		_finish_recording_into_movie()
+		if is_instance_valid(studio):
+			studio.status.text = "Movie 용량 상한(%d KB)에 도달해 자동 종료되었습니다 (%d 프레임)." % [maxi(1, max_movie_bytes / 1024), take.frames.size()]
+		return true
+	return false
+
 func ingest_live_frame(frame: Dictionary):
 	# Ingest real-time telemetry + optional pose streamed from a PIE instance over Live Link
 	if is_movie_loaded():
@@ -946,6 +971,8 @@ func ingest_live_frame(frame: Dictionary):
 				record_user_event(str(ev), f_idx)
 		current_frame = f_idx
 		_rows_dirty = true
+		if _check_movie_budget_after_append(entry):
+			return
 		if take.frames.size() >= 1800:
 			_finish_recording_into_movie()
 		else:
@@ -986,6 +1013,8 @@ func sample_physics_tick():
 				record_user_event(ev, take.frames.size() - 1)
 			current_frame = take.frames.size() - 1
 			_rows_dirty = true
+			if _check_movie_budget_after_append(latest):
+				return
 			if not take.recording:
 				_finish_recording_into_movie()
 			else:

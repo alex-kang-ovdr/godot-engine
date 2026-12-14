@@ -33,7 +33,35 @@
           <button class="btn sm launch" data-launch="play_rally" type="button" title="Rally On PIE 게임 실행 (RallyPlayer_YOU + CPU 자동 광고)">▶ Rally PIE</button>
           <button class="btn sm launch" data-launch="demo_pie_multi" type="button" title="Rally On PIE + 데스크톱 듀얼 MotionStudio 실행">▶ Demo 2×MS</button>
           <button class="btn sm launch" data-launch="godot_editor" type="button" title="Godot 4.8 에디터 + MotionStudio 탭 실행">⚙ Godot</button>
-          <button class="btn sm" id="btn-run-tests" data-launch="run_tests" type="button" title="6개 MotionStudio 자동 회귀 스위트 실행">✓ QA (6)</button>
+          <button class="btn sm" id="btn-run-tests" data-launch="run_tests" type="button" title="7개 MotionStudio 자동 회귀 스위트 실행">✓ QA (7)</button>
+        </div>
+      </div>
+
+      <div class="collab-lock-bar" id="collab-lock-bar">
+        <span class="lock-title">파일 Lock:</span>
+        <select id="lock-file-select" class="slot-select" aria-label="잠금 대상 문서"></select>
+        <span id="lock-status-pill" class="badge">🔓 UNLOCKED</span>
+        <select id="idle-timeout-select" class="slot-select" title="지정 시간 동안 업데이트 없으면 자동 lock 해제">
+          <option value="0">자동해제 Off</option>
+          <option value="60">자동해제 1분</option>
+          <option value="180">자동해제 3분</option>
+          <option value="300" selected>자동해제 5분</option>
+          <option value="600">자동해제 10분</option>
+          <option value="1800">자동해제 30분</option>
+        </select>
+        <button id="btn-lock-acquire" class="btn sm accent" type="button">잠금 획득</button>
+        <button id="btn-lock-extend" class="btn sm" type="button" hidden>연장</button>
+        <button id="btn-lock-release" class="btn sm" type="button" hidden>해제</button>
+        <button id="btn-lock-request" class="btn sm" type="button" hidden>해제 요청</button>
+        <button id="btn-lock-steal" class="btn sm warn" type="button" hidden>강제 탈취</button>
+        <span id="transport-badge" class="badge ok" title="실시간 전송 계층">SSE · 30Hz</span>
+      </div>
+
+      <div id="collab-lock-banner" class="collab-banner" hidden>
+        <span id="collab-banner-msg"></span>
+        <div class="btn-group">
+          <button id="btn-banner-accept" class="btn sm accent" type="button">저장 후 양보</button>
+          <button id="btn-banner-decline" class="btn sm" type="button">거절</button>
         </div>
       </div>
 
@@ -45,11 +73,11 @@
     <section id="qa-drawer" class="qa-drawer collapsed">
       <button id="qa-drawer-toggle" class="qa-drawer-head" type="button">
         <span>🧪 PlayForge QA &amp; RTX GPU 증거 갤러리</span>
-        <span id="qa-summary-badge" class="badge ok">6 Suites</span>
+        <span id="qa-summary-badge" class="badge ok">7 Suites</span>
       </button>
       <div id="qa-drawer-body" class="qa-drawer-body">
         <div class="qa-actions">
-          <button class="btn sm accent" id="btn-run-tests-2" type="button">▶ 6개 회귀 스위트 실행</button>
+          <button class="btn sm accent" id="btn-run-tests-2" type="button">▶ 7개 회귀 스위트 실행</button>
           <span id="qa-status-text" class="muted"></span>
         </div>
         <pre id="qa-console" class="qa-console" hidden></pre>

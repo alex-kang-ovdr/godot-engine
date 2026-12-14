@@ -30,6 +30,12 @@ signal frame_received(frame: Dictionary)
 signal event_acked(instance_id: String, event_name: String, ok: bool)
 signal variable_acked(instance_id: String, var_id: String, value: Variant, ok: bool)
 signal snapshot_received(instance_id: String, snapshot: Dictionary)
+signal graph_reloaded_acked(instance_id: String, revision: int, ok: bool)
+signal lock_event_received(msg: Dictionary)
+signal doc_saved_received(msg: Dictionary)
+
+var last_subscribe_opts: Dictionary = {"pose_format": "both", "hz": 30, "encoding": "json"}
+var lock_states: Dictionary = {}
 
 func _init():
 	studio_id = "MotionStudio_%d" % (Time.get_ticks_usec() % 100000)
@@ -92,11 +98,39 @@ func _send(msg: Dictionary) -> bool:
 func request_instances() -> bool:
 	return _send({"cmd": "list_instances"})
 
-func subscribe(instance_id: String, include_pose := true) -> bool:
+func subscribe(instance_id: String, include_pose_or_opts = true) -> bool:
 	subscribed_id = instance_id
 	last_frame.clear()
 	frame_count = 0
-	return _send({"cmd": "subscribe", "instance_id": instance_id, "include_pose": include_pose})
+	var opts := {"cmd": "subscribe", "instance_id": instance_id}
+	if include_pose_or_opts is Dictionary:
+		var pfmt := str(include_pose_or_opts.get("pose_format", "both"))
+		var hz := float(include_pose_or_opts.get("hz", 30.0))
+		var enc := str(include_pose_or_opts.get("encoding", "json"))
+		last_subscribe_opts = {"pose_format": pfmt, "hz": hz, "encoding": enc}
+		opts["pose_format"] = pfmt
+		opts["include_pose"] = (pfmt != "none")
+		opts["hz"] = hz
+		opts["encoding"] = enc
+	else:
+		var inc := bool(include_pose_or_opts)
+		opts["include_pose"] = inc
+		opts["pose_format"] = "both" if inc else "none"
+		opts["hz"] = 30.0
+		opts["encoding"] = "json"
+		last_subscribe_opts = {"pose_format": opts["pose_format"], "hz": 30.0, "encoding": "json"}
+	return _send(opts)
+
+func send_reload_graph(graph: Dictionary, bindings: Dictionary = {}, instance_id := "") -> bool:
+	var target := instance_id if instance_id != "" else subscribed_id
+	if target == "":
+		return false
+	return _send({"cmd": "reload_graph", "instance_id": target, "graph": graph, "bindings": bindings})
+
+func send_lock_command(cmd: String, payload: Dictionary = {}) -> bool:
+	var msg := payload.duplicate(true)
+	msg["cmd"] = cmd
+	return _send(msg)
 
 func unsubscribe() -> bool:
 	subscribed_id = ""
@@ -199,3 +233,14 @@ func _handle_message(msg: Dictionary):
 		"state_snapshot":
 			last_snapshot = msg.get("snapshot", {})
 			snapshot_received.emit(str(msg.get("instance_id", "")), last_snapshot)
+		"reloaded_graph":
+			graph_reloaded_acked.emit(str(msg.get("instance_id", "")), int(msg.get("revision", 0)), bool(msg.get("ok", false)))
+		"lock_status":
+			var f := str(msg.get("file", ""))
+			if f != "":
+				lock_states[f] = msg.get("lock", {}) if bool(msg.get("locked", false)) else {}
+			lock_event_received.emit(msg)
+		"lock_acquire_result", "lock_request_release", "lock_release_response", "lock_stolen", "lock_auto_released":
+			lock_event_received.emit(msg)
+		"doc_saved":
+			doc_saved_received.emit(msg)

@@ -113,6 +113,63 @@ function handleApi(pathname, method, data) {
     const res = slot ? slot.toggleRecord() : { ok: false };
     return { status: 200, json: { ok: true, ...res } };
   }
+  if (pathname === '/api/slot/stream-config' && method === 'POST') {
+    const targetSlots = data.slotId ? [bridge.getSlot(data.slotId)].filter(Boolean) : Array.from(bridge.slots.values());
+    for (const s of targetSlots) {
+      s.setStreamConfig({
+        poseFormat: data.poseFormat ?? data.pose_format,
+        hz: data.hz,
+        encoding: data.encoding,
+      });
+    }
+    return { status: 200, json: { ok: true, count: targetSlots.length } };
+  }
+  if (pathname === '/api/locks' && method === 'GET') {
+    const files = bridge.listAvailableBehaviorFiles();
+    return { status: 200, json: { ok: true, files, locks: files.map((f) => bridge.getLockSummary(f)), policy: bridge.lockPolicy } };
+  }
+  if (pathname === '/api/locks/acquire' && method === 'POST') {
+    const out = bridge.acquireLock(data.file, data.ownerId, data.ownerName, {
+      forceSteal: Boolean(data.forceSteal),
+      idleAutoRelease: data.idleAutoRelease,
+      idleTimeoutSec: data.idleTimeoutSec,
+      idleTimeoutMs: data.idleTimeoutMs,
+    });
+    return { status: out.ok ? 200 : 409, json: out };
+  }
+  if (pathname === '/api/locks/force-steal' && method === 'POST') {
+    const out = bridge.acquireLock(data.file, data.ownerId, data.ownerName, {
+      forceSteal: true,
+      idleAutoRelease: data.idleAutoRelease,
+      idleTimeoutSec: data.idleTimeoutSec,
+      idleTimeoutMs: data.idleTimeoutMs,
+    });
+    return { status: out.ok ? 200 : 409, json: out };
+  }
+  if (pathname === '/api/locks/release' && method === 'POST') {
+    const out = bridge.releaseLock(data.file, data.ownerId, String(data.reason || 'manual'));
+    return { status: out.ok ? 200 : 409, json: out };
+  }
+  if (pathname === '/api/locks/touch' && method === 'POST') {
+    const out = bridge.touchLock(data.file, data.ownerId);
+    return { status: out.ok ? 200 : 409, json: out };
+  }
+  if (pathname === '/api/locks/config' && method === 'POST') {
+    const out = bridge.setLockConfig(data.file, data.ownerId, {
+      idleAutoRelease: data.idleAutoRelease,
+      idleTimeoutSec: data.idleTimeoutSec,
+      idleTimeoutMs: data.idleTimeoutMs,
+    });
+    return { status: 200, json: out };
+  }
+  if (pathname === '/api/locks/request-release' && method === 'POST') {
+    const out = bridge.requestUnlock(data.file, data.requesterId, data.requesterName, data.reason);
+    return { status: out.ok ? 200 : 409, json: out };
+  }
+  if (pathname === '/api/locks/respond-release' && method === 'POST') {
+    const out = bridge.respondUnlockRequest(data.file, data.requestId, data.ownerId, Boolean(data.accepted), data.nextOwnerName);
+    return { status: out.ok ? 200 : 409, json: out };
+  }
   if (pathname === '/api/launch' && method === 'POST') {
     return { status: 200, json: bridge.launchTool(String(data.action || '')) };
   }
@@ -143,6 +200,15 @@ export async function startServer() {
       ['/api/snapshot', 'POST'],
       ['/api/restore', 'POST'],
       ['/api/record', 'POST'],
+      ['/api/slot/stream-config', 'POST'],
+      ['/api/locks', 'GET'],
+      ['/api/locks/acquire', 'POST'],
+      ['/api/locks/force-steal', 'POST'],
+      ['/api/locks/release', 'POST'],
+      ['/api/locks/touch', 'POST'],
+      ['/api/locks/config', 'POST'],
+      ['/api/locks/request-release', 'POST'],
+      ['/api/locks/respond-release', 'POST'],
       ['/api/launch', 'POST'],
     ];
 
@@ -192,6 +258,27 @@ export async function startServer() {
       const [file, type] = STATIC_FILES[url.pathname];
       res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-cache' });
       res.end(req.method === 'HEAD' ? undefined : fs.readFileSync(path.join(__dirname, file), 'utf-8'));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/events') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+      const sendSse = (evName, payload) => {
+        res.write(`event: ${evName}\ndata: ${JSON.stringify(payload)}\n\n`);
+      };
+      sendSse('state', bridge.getState());
+      const unsub = bridge.addSseClient(sendSse);
+      const ka = setInterval(() => {
+        try { res.write(': keepalive\n\n'); } catch { /* ignore */ }
+      }, 15000);
+      ka.unref?.();
+      req.on('close', () => {
+        clearInterval(ka);
+        unsub();
+      });
       return;
     }
 
