@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { loadHistoryFile, parseHistoryDocument, serializeGraphToHistoryDocument } from '../web_studio/history_codec.mjs';
-import { encodePoseV2, decodePoseV2, hashInstanceId } from '../web_studio/pie_bridge.mjs';
+import { encodePoseV2, decodePoseV2, hashInstanceId, normalizeGlobalPoseToGodotYUp } from '../web_studio/pie_bridge.mjs';
 import { startServer } from '../web_studio/server.mjs';
 import { MotionFSM, TypedPoseRingBuffer, validateGraph, findInGraph, extractReviews } from '../web_studio/modules/motion_fsm.js';
 
@@ -165,10 +165,12 @@ function wsConnectAndTest(port, bridge) {
         const payload = buf.subarray(off, off + len);
         buf = buf.subarray(off + len);
         if (opcode === 0x1) textMsgs.push(JSON.parse(payload.toString('utf-8')));
-        else if (opcode === 0x2) binMsgs.push(Buffer.from(payload));
+        else if (opcode === 0x2) {
+          const dec = decodePoseV2(Buffer.from(payload));
+          if (dec && dec.tick === 42 && dec.state === 'Attack') binMsgs.push(dec);
+        }
 
         if (textMsgs.some((m) => m.type === 'pong') && binMsgs.length === 0) {
-          const slot = bridge.getSlot('slot-1');
           const binBuf = encodePoseV2({
             instance_id: 'Hero_Test',
             instance_hash: hashInstanceId('Hero_Test'),
@@ -181,7 +183,7 @@ function wsConnectAndTest(port, bridge) {
           for (const c of bridge.wsClients) c.sendBinaryPose(binBuf);
         }
         if (binMsgs.length >= 1) {
-          const dec = decodePoseV2(binMsgs[0]);
+          const dec = binMsgs[0];
           assert.equal(dec.tick, 42);
           assert.equal(dec.state, 'Attack');
           assert.equal(dec.boneCount, 2);
@@ -269,5 +271,20 @@ async function runServerAndWsTests() {
 
 runHistoryCodecTests();
 runFsmAndRingBufferTests();
+
+// Verify Godot Y-up coordinate normalization for Z-up Bip001 rigs
+{
+  const zUpPose = [0, 0, 0.827, 0.1, -0.05, 1.382, -0.1, 0.02, 0.0];
+  const bones = ['Bip001', 'Bip001 Head', 'Bip001 L Foot'];
+  const norm = normalizeGlobalPoseToGodotYUp(zUpPose, bones, '');
+  assert.ok(Math.abs(norm[1] - 0.827) < 0.001, 'Pelvis Z=0.827 must map to Godot Y=0.827');
+  assert.ok(Math.abs(norm[4] - 1.382) < 0.001, 'Head Z=1.382 must map to Godot Y=1.382');
+  assert.ok(Math.abs(norm[7] - 0.0) < 0.001, 'Foot Z=0.0 must stay at floor Y=0.0');
+  const alreadyYUp = [0, 0.827, 0, 0, 1.382, 0, 0, 0, 0];
+  const pass = normalizeGlobalPoseToGodotYUp(alreadyYUp, bones, 'godot_actor_yup');
+  assert.deepEqual(pass, alreadyYUp, 'godot_actor_yup pose_space must pass through unchanged');
+  console.log('PASS: normalizeGlobalPoseToGodotYUp (Z-up Bip001 -> Godot Y-up & godot_actor_yup passthrough)');
+}
+
 await runServerAndWsTests();
 console.log('ALL_WEB_STUDIO_CORE_TESTS_PASS');

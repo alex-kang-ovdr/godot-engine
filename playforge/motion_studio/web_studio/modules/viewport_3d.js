@@ -198,6 +198,8 @@ class SlotViewportScene {
     this.liveBoneParents = [];
     this.liveBoneNames = [];
     this.useLivePose = false;
+    this._framedLiveMode = false;
+    this.lastBounds = { dx: 0.8, dy: 1.8, dz: 0.8, minY: 0, maxY: 1.8 };
     this.poseScratch = new Float32Array(MAX_DEBUG_BONES * 3);
     this.lastBoneWorldCount = 0;
     this.hasAutoFramed = false;
@@ -422,6 +424,13 @@ class SlotViewportScene {
     } else {
       this.aabbBox.expandByScalar(0.08);
     }
+    this.lastBounds = {
+      dx: Number((this.aabbBox.max.x - this.aabbBox.min.x).toFixed(3)),
+      dy: Number((this.aabbBox.max.y - this.aabbBox.min.y).toFixed(3)),
+      dz: Number((this.aabbBox.max.z - this.aabbBox.min.z).toFixed(3)),
+      minY: Number(this.aabbBox.min.y.toFixed(3)),
+      maxY: Number(this.aabbBox.max.y.toFixed(3)),
+    };
   }
 
   updateCameraTransform() {
@@ -445,25 +454,34 @@ class SlotViewportScene {
     this.camera.updateProjectionMatrix();
   }
 
-  syncOverlaysAndPose({ dt = 0, paused = false, stateName = '', movieFrame = null, livePose = null, liveBones = null, liveParents = null } = {}) {
+  syncOverlaysAndPose({ dt = 0, paused = false, forceLiveMode = false, stateName = '', movieFrame = null, livePose = null, liveBones = null, liveParents = null } = {}) {
     const prevLive = this.useLivePose;
     if (livePose && livePose.global_pose && livePose.global_pose.length >= 3) {
       this.useLivePose = true;
       this.liveBoneGlobalPose = livePose.global_pose;
-      this.liveBoneNames = liveBones || this.liveBoneNames;
-      this.liveBoneParents = liveParents || this.liveBoneParents;
+      if (liveBones) this.liveBoneNames = liveBones;
+      if (liveParents) this.liveBoneParents = liveParents;
     } else if (movieFrame && movieFrame.global_pose && movieFrame.global_pose.length >= 3) {
       this.useLivePose = true;
       this.liveBoneGlobalPose = movieFrame.global_pose;
+    } else if (forceLiveMode) {
+      this.useLivePose = true;
+      if (liveBones) this.liveBoneNames = liveBones;
+      if (liveParents) this.liveBoneParents = liveParents;
     } else {
       this.useLivePose = false;
       this.liveBoneGlobalPose = null;
+      this._framedLiveMode = false;
       if (!paused && dt > 0) {
         if (this.mixer) this.mixer.update(dt);
         if (this.isProcedural) this.stepProcedural(dt, stateName);
       }
     }
-    if (prevLive !== this.useLivePose && (this.bones.length > 0 || (this.liveBoneGlobalPose && this.liveBoneGlobalPose.length >= 3))) {
+
+    if (this.useLivePose && this.liveBoneGlobalPose && this.liveBoneGlobalPose.length >= 3 && !this._framedLiveMode) {
+      this._framedLiveMode = true;
+      this.zoomToAabb();
+    } else if (!this.useLivePose && prevLive && this.bones.length > 0) {
       this.zoomToAabb();
     }
 

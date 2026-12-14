@@ -270,6 +270,7 @@ func _build_instance_detail(iid: String) -> Dictionary:
 		"type": "instance_detail",
 		"instance_id": iid,
 		"name": rec.name,
+		"pose_space": "godot_actor_yup",
 		"state": str(actor.state) if "state" in actor else "",
 		"graph": graph_doc,
 		"bindings": rec.bindings,
@@ -351,6 +352,9 @@ func _build_frame_packet(iid: String, include_pose: bool, pose_format: String = 
 		var want_global := fmt in ["both", "global"]
 		var skel: Skeleton3D = rec.skeleton if is_instance_valid(rec.skeleton) else null
 		if is_instance_valid(skel) and (want_local or want_global):
+			var skel_to_actor := Transform3D.IDENTITY
+			if actor is Node3D:
+				skel_to_actor = (actor as Node3D).global_transform.affine_inverse() * skel.global_transform
 			var count := skel.get_bone_count()
 			var pose_arr: Array = []
 			var global_pts: Array = []
@@ -371,7 +375,7 @@ func _build_frame_packet(iid: String, include_pose: bool, pose_format: String = 
 					pose_arr[j + 5] = snappedf(bq.z, 0.0005)
 					pose_arr[j + 6] = snappedf(bq.w, 0.0005)
 				if want_global:
-					var gp := skel.get_bone_global_pose(i).origin
+					var gp: Vector3 = skel_to_actor * skel.get_bone_global_pose(i).origin
 					var g := i * 3
 					global_pts[g] = snappedf(gp.x, 0.001)
 					global_pts[g + 1] = snappedf(gp.y, 0.001)
@@ -380,6 +384,7 @@ func _build_frame_packet(iid: String, include_pose: bool, pose_format: String = 
 				pkt.pose = pose_arr
 			if want_global:
 				pkt.global_pose = global_pts
+	pkt.pose_space = "godot_actor_yup"
 	pkt.pose_format = fmt
 	return pkt
 

@@ -26,6 +26,50 @@ const BIN2_MAGIC = 0x4D53;
 const BIN2_VERSION = 2;
 const QUAT_NORM_SCALE = 0.7071067811865475; // 1 / sqrt(2)
 
+export function isZUpBoneList(bones = []) {
+  return Array.isArray(bones) && bones.some((b) => String(b || '').startsWith('Bip001') || String(b || '').startsWith('Bip01'));
+}
+
+export function detectZUpGlobalPose(globalPose = [], bones = [], poseSpace = '') {
+  if (poseSpace === 'godot_actor_yup') return false;
+  if (isZUpBoneList(bones)) return true;
+  if (!Array.isArray(globalPose) || globalPose.length < 9) return false;
+  let minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i + 2 < globalPose.length; i += 3) {
+    const y = Number(globalPose[i + 1]) || 0;
+    const z = Number(globalPose[i + 2]) || 0;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  const dy = maxY - minY;
+  const dz = maxZ - minZ;
+  return dz > dy * 1.35 && minZ >= -0.35 && maxZ > 0.7;
+}
+
+/**
+ * Unifies incoming Skeleton3D global_pose into Godot Y-up Actor space:
+ * Applies exact Godot map_builder.gd Basis(LEFT, BACK, UP).inverse() -> (-x, z, y)
+ * when the source rig is Z-up (e.g. legacy 3ds Max Bip001 PIE stream without pose_space).
+ */
+export function normalizeGlobalPoseToGodotYUp(globalPose, bones = [], poseSpace = '', forceZUp = null) {
+  if (!Array.isArray(globalPose) || globalPose.length < 3) return globalPose;
+  if (poseSpace === 'godot_actor_yup') return globalPose;
+  const zUp = forceZUp !== null ? Boolean(forceZUp) : detectZUpGlobalPose(globalPose, bones, poseSpace);
+  if (!zUp) return globalPose;
+  const out = new Array(globalPose.length);
+  for (let i = 0; i + 2 < globalPose.length; i += 3) {
+    const x = Number(globalPose[i]) || 0;
+    const y = Number(globalPose[i + 1]) || 0;
+    const z = Number(globalPose[i + 2]) || 0;
+    out[i] = -x;
+    out[i + 1] = z;
+    out[i + 2] = y;
+  }
+  return out;
+}
+
 export function hashInstanceId(iid = '') {
   let h = 2166136261 >>> 0;
   const bytes = Buffer.from(String(iid), 'utf-8');
@@ -330,6 +374,7 @@ class StudioSlot {
     this.poseFormat = 'both';
     this.streamHz = 30;
     this.encoding = 'json';
+    this._detectedZUp = null;
     this.onMessage = null;
     this.onFrame = null;
   }
@@ -464,9 +509,21 @@ class StudioSlot {
       this.subscribedName = String(msg.name || this.subscribedId);
       this.liveFrames = [];
       this.userEvents = [];
+      this._detectedZUp = msg.pose_space === 'godot_actor_yup' ? false : (isZUpBoneList(msg.bones) ? true : null);
       this.log(`Subscribed ${this.subscribedId} (${(msg.bones || []).length} bones)`);
     } else if (t === 'frame') {
       if (this.subscribedId && msg.instance_id && msg.instance_id !== this.subscribedId) return;
+      if (Array.isArray(msg.global_pose) && msg.global_pose.length >= 3) {
+        if (msg.pose_space === 'godot_actor_yup') {
+          this._detectedZUp = false;
+        } else if (this._detectedZUp === null) {
+          this._detectedZUp = detectZUpGlobalPose(msg.global_pose, this.detail?.bones || [], msg.pose_space || '');
+        }
+        if (this._detectedZUp) {
+          msg.global_pose = normalizeGlobalPoseToGodotYUp(msg.global_pose, this.detail?.bones || [], msg.pose_space || '', true);
+        }
+        msg.pose_space = 'godot_actor_yup';
+      }
       this.lastFrame = msg;
       this.frameCount++;
       this._fpsWindowCount++;
