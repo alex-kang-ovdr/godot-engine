@@ -271,6 +271,7 @@ class TimelineCanvas extends Control:
 		draw_string(font, Vector2(6.0, ev_top + 16.0), "User Raised Events", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("dce7f2"))
 
 		if is_instance_valid(panel):
+			var last_ev_label_x := -1000.0
 			for ev in panel.user_events:
 				var ex := frame_to_x(float(ev.frame))
 				if ex < -80.0 or ex > w + 80.0:
@@ -282,7 +283,9 @@ class TimelineCanvas extends Control:
 				])
 				draw_colored_polygon(pts, Color("ff9f43"))
 				draw_polyline(pts, Color("101824"), 1.2, true)
-				draw_string(font, Vector2(ex + 9.0, cy + 4.0), str(ev.name), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("ffe2b8"))
+				if ex - last_ev_label_x >= 72.0:
+					draw_string(font, Vector2(ex + 9.0, cy + 4.0), str(ev.name), HORIZONTAL_ALIGNMENT_LEFT, 68.0, 11, Color("ffe2b8"))
+					last_ev_label_x = ex
 
 			# Node-flow horizontal bars (exact HAT hex palette)
 			var rows := _visible_rows()
@@ -1024,13 +1027,24 @@ func sample_physics_tick():
 		if live_frames and live_frames[live_frames.size() - 1].tick == actor.tick:
 			return
 		var node_def: Dictionary = actor.graph.nodes.get(actor.state, {})
+		var frame_sub_group: String = ""
+		var frame_selector: String = ""
+		if actor.graph.nodes.has(actor.state):
+			var nd_def: Dictionary = actor.graph.nodes[actor.state]
+			frame_sub_group = str(nd_def.get("group", ""))
+			if nd_def.has("selector"):
+				frame_selector = str(nd_def.selector.get("var_id", ""))
+		var rag_active: bool = actor.get("physical") != null and not actor.physical.bodies.is_empty()
 		var entry := {
 			"tick": actor.tick,
 			"state": actor.state,
+			"sub_sm": frame_sub_group,
 			"clip": str(studio.builder.bindings.get(actor.state, actor.state)),
 			"state_time": actor.state_time,
 			"blend_mode": str(node_def.get("blend", {}).get("mode", "")),
+			"selector_var": frame_selector,
 			"layer_clip": str(node_def.get("layer", {}).get("clip", "")),
+			"ragdoll": rag_active,
 			"winner": "",
 			"event": "",
 		}
@@ -1110,28 +1124,45 @@ func get_filtered_rows() -> Array:
 
 	var actor = studio.builder.actor if is_instance_valid(studio) else null
 	var has_modifier := is_instance_valid(actor) and actor.modifier != null
+	var mod_label := "PoseModifier"
+	if has_modifier:
+		var mparts := []
+		if not actor.modifier.feet.is_empty(): mparts.append("FootIK")
+		if actor.modifier.torso >= 0: mparts.append("Torso")
+		if actor.modifier.look_bone >= 0: mparts.append("LookAtIK")
+		if not mparts.is_empty():
+			mod_label = "Modifier (" + "/".join(mparts) + ")"
 
 	for i in frames.size():
 		var f: Dictionary = frames[i]
 		var st: String = str(f.get("state", ""))
+		var sub_sm: String = str(f.get("sub_sm", actor.graph.nodes.get(st, {}).get("group", "") if is_instance_valid(actor) else ""))
 		var clip_name: String = str(f.get("clip", st))
-		var blend_mode: String = str(f.get("blend_mode", ""))
-		var layer_clip: String = str(f.get("layer_clip", ""))
+		var blend_mode: String = str(f.get("blend_mode", actor.graph.nodes.get(st, {}).get("blend", {}).get("mode", "") if is_instance_valid(actor) else ""))
+		var selector_var: String = str(f.get("selector_var", actor.graph.nodes.get(st, {}).get("selector", {}).get("var_id", "") if is_instance_valid(actor) else ""))
+		var layer_clip: String = str(f.get("layer_clip", actor.graph.nodes.get(st, {}).get("layer", {}).get("clip", "") if is_instance_valid(actor) else ""))
 		var winner: String = str(f.get("winner", ""))
+		var rag_on: bool = bool(f.get("ragdoll", false))
 
 		add_span.call("sm:root", "state_machine", "State Machine", "Root StateMachine", st, i)
+		if sub_sm != "":
+			add_span.call("subsm:" + sub_sm, "state_machine", "Sub-StateMachine", "Sub-SM: " + sub_sm, st, i)
 		if st != "":
 			add_span.call("state:" + st, "state_machine", "State", "State: " + st, st, i)
 		if clip_name != "":
 			add_span.call("clip:" + clip_name, "clip", "Clip Generator", "Clip: " + clip_name, st, i)
+		if selector_var != "":
+			add_span.call("sel:" + st, "generator", "ManualSelector", "Selector (" + selector_var + "): " + st, st, i)
 		if blend_mode != "":
 			add_span.call("blend:" + st, "blend", "Blend Generator", "Blend (" + blend_mode + "): " + st, st, i)
 		if layer_clip != "":
 			add_span.call("layer:" + st, "blend", "Layer Generator", "Layer: " + layer_clip, st, i)
 		if winner != "":
 			add_span.call("trans:" + winner, "transition", "Transition Effect", "Transition: " + winner, st, i)
-		if has_modifier:
-			add_span.call("mod:rig", "modifier", "Modifier", "PoseModifier (FootIK/Torso)", st, i)
+		if rag_on:
+			add_span.call("mod:ragdoll", "modifier", "Ragdoll Physics", "PhysicsRagdoll (RigidBody)", st, i)
+		elif has_modifier:
+			add_span.call("mod:rig", "modifier", "Modifier", mod_label, st, i)
 
 	for rk in row_order:
 		_cached_rows.append(rows_by_key[rk])

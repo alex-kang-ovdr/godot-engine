@@ -1,0 +1,1513 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "Soldier"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "LinearSpeed",
+        "name": "LinearSpeed (m/s)",
+        "type": "float",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 6.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "AngularSpeed",
+        "name": "AngularSpeed",
+        "type": "float",
+        "value": 0.0,
+        "min": -180.0,
+        "max": 180.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "WeaponMode",
+        "name": "WeaponMode (0:Ready 1:Engaged)",
+        "type": "int",
+        "value": 0,
+        "min": 0,
+        "max": 1
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "AimX",
+        "name": "AimX (-1..1)",
+        "type": "float",
+        "value": 0.0,
+        "min": -1.0,
+        "max": 1.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "AimY",
+        "name": "AimY (-1..1)",
+        "type": "float",
+        "value": 0.0,
+        "min": -1.0,
+        "max": 1.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "AimWeight",
+        "name": "AimWeight (UpperLayer)",
+        "type": "float",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 1.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "BreatheSpeed",
+        "name": "BreatheSpeed",
+        "type": "float",
+        "value": 1.0,
+        "min": 0.5,
+        "max": 2.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "IsKneeling",
+        "name": "IsKneeling",
+        "type": "bool",
+        "value": false
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "IsPlanted",
+        "name": "IsPlanted",
+        "type": "bool",
+        "value": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "sm_config",
+        "start_mode": "default",
+        "return_prev_event": "ReturnPrev"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "rig",
+        "left": "Ankle_L",
+        "right": "Ankle_R",
+        "torso": "Chest_M",
+        "height": 0.04,
+        "weight": 0.85,
+        "look_bone": "Head_M",
+        "aim_x_var": "AimX",
+        "aim_y_var": "AimY",
+        "aim_weight": 1.0,
+        "aim_max_yaw": 50.0,
+        "aim_max_pitch": 30.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Breathe",
+        "name": "Breathe (AimLayer)",
+        "x": 80.0,
+        "y": 160.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Breathe",
+        "clip": "Breathe"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Breathe",
+        "group": "IdleSM"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "LookAround",
+        "name": "Look Around",
+        "x": 290.0,
+        "y": 60.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "LookAround",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "LookAround",
+        "clip": "LookAround"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "LookAround",
+        "group": "IdleSM"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "InspectWeapon",
+        "name": "Inspect Weapon",
+        "x": 290.0,
+        "y": 220.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "InspectWeapon",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "InspectWeapon",
+        "clip": "InspectWeapon"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "InspectWeapon",
+        "group": "IdleSM"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Patrol",
+        "name": "Patrol",
+        "x": 290.0,
+        "y": 340.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Patrol",
+        "clip": "Patrol"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Patrol",
+        "group": "IdleSM"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "IdleToMove",
+        "name": "IdleToMove (Sel)",
+        "x": 520.0,
+        "y": 60.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "IdleToMove",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "IdleToMove",
+        "clip": "IdleToWalk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "IdleToMove",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Move",
+        "name": "Move (Walk/Jog/Run)",
+        "x": 520.0,
+        "y": 190.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Move",
+        "clip": "Walk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Move",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Jog",
+        "name": "Jog Clip",
+        "x": 740.0,
+        "y": 110.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Jog",
+        "clip": "Jog"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Jog",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Run",
+        "name": "Run Clip",
+        "x": 740.0,
+        "y": 230.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Run",
+        "clip": "Run"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Run",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "IdleToRun",
+        "name": "IdleToRun Clip",
+        "x": 740.0,
+        "y": 350.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "IdleToRun",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "IdleToRun",
+        "clip": "IdleToRun"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "IdleToRun",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Turn180Run",
+        "name": "Turn 180 Run",
+        "x": 520.0,
+        "y": 350.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Turn180Run",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Turn180Run",
+        "clip": "Turn180Run"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Turn180Run",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Vault",
+        "name": "Low Wall Vault",
+        "x": 520.0,
+        "y": 470.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Vault",
+        "mode": "once",
+        "speed": 2.4,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Vault",
+        "clip": "Vault"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Vault",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "KneelAndAim",
+        "name": "Kneel & Aim (2D)",
+        "x": 980.0,
+        "y": 160.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "KneelAndAim",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "KneelAndAim",
+        "clip": "KneelIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "KneelAndAim",
+        "group": "KneelSM"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "AimUp",
+        "name": "Aim Up Clip",
+        "x": 1200.0,
+        "y": 60.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "AimUp",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "AimUp",
+        "clip": "AimUp"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "AimUp",
+        "group": "KneelSM"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "AimRight",
+        "name": "Aim Right Clip",
+        "x": 1200.0,
+        "y": 170.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "AimRight",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "AimRight",
+        "clip": "AimRight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "AimRight",
+        "group": "KneelSM"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "AimDown",
+        "name": "Aim Down Clip",
+        "x": 1200.0,
+        "y": 280.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "AimDown",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "AimDown",
+        "clip": "AimDown"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "AimDown",
+        "group": "KneelSM"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "AimLeft",
+        "name": "Aim Left Clip",
+        "x": 1200.0,
+        "y": 390.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "AimLeft",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "AimLeft",
+        "clip": "AimLeft"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "AimLeft",
+        "group": "KneelSM"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "AimForward",
+        "name": "Aim Forward Overlay",
+        "x": 980.0,
+        "y": 390.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "AimForward",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "AimForward",
+        "clip": "AimForward"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "AimForward",
+        "group": "KneelSM"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Death",
+        "name": "Death (Shot Chest)",
+        "x": 980.0,
+        "y": 520.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Death",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Death",
+        "clip": "Death"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Death",
+        "group": "DeadState"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Ragdoll",
+        "name": "Full Ragdoll (15-Body)",
+        "x": 1200.0,
+        "y": 520.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Ragdoll",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Ragdoll",
+        "clip": "RagdollPose"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Ragdoll",
+        "group": "DeadState"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Vault",
+        "mode": "once",
+        "speed": 2.4,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Death",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Ragdoll",
+        "mode": "ragdoll",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8,
+        "friction": 0.7,
+        "drive": 0.4,
+        "damping": 2.0,
+        "ccd": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Breathe",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0,
+        "clip_speed": 1.0,
+        "speed_var": "BreatheSpeed"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "selector",
+        "id": "IdleToMove",
+        "var_id": "WeaponMode",
+        "clips": [
+          "IdleToMove",
+          "IdleToRun"
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "blend",
+        "id": "Move",
+        "mode": "var_1d",
+        "param_x": "LinearSpeed",
+        "min_x": 0.0,
+        "max_x": 6.0,
+        "clips": [
+          "Breathe",
+          "Move",
+          "Jog",
+          "Run"
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "blend",
+        "id": "KneelAndAim",
+        "mode": "var_2d",
+        "param_x": "AimX",
+        "param_y": "AimY",
+        "min_x": -1.0,
+        "max_x": 1.0,
+        "min_y": -1.0,
+        "max_y": 1.0,
+        "clips": [
+          "AimUp",
+          "AimRight",
+          "AimDown",
+          "AimLeft"
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "layer",
+        "id": "Breathe",
+        "clip": "AimForward",
+        "bone": "Chest_M",
+        "weight": 0.0,
+        "additive": false,
+        "weight_var": "AimWeight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "layer",
+        "id": "Move",
+        "clip": "AimForward",
+        "bone": "Chest_M",
+        "weight": 0.0,
+        "additive": false,
+        "weight_var": "AimWeight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_actions",
+        "id": "KneelAndAim",
+        "on_enter_set": {
+          "IsKneeling": true,
+          "AimWeight": 1.0
+        },
+        "on_exit_set": {
+          "IsKneeling": false
+        }
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_notify",
+        "id": "Death",
+        "enter_event": "Die",
+        "exit_event": "EnterRagdoll"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "BreatheToMove",
+        "from": "Breathe",
+        "to": "Move",
+        "when": "walking",
+        "priority": 12,
+        "blend": 0.16,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "BreatheToRun",
+        "from": "Breathe",
+        "to": "Move",
+        "when": "running",
+        "priority": 14,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "SpeedToMove",
+        "from": "Breathe",
+        "to": "Move",
+        "when": "var_gt:LinearSpeed",
+        "priority": 16,
+        "blend": 0.16,
+        "value": 0.35
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "MoveToBreathe",
+        "from": "Move",
+        "to": "Breathe",
+        "when": "var_lte:LinearSpeed",
+        "priority": 10,
+        "blend": 0.18,
+        "value": 0.1
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GoEv",
+        "from": "Breathe",
+        "to": "IdleToMove",
+        "when": "event",
+        "priority": 30,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "Go"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "IdleToMoveDone",
+        "from": "IdleToMove",
+        "to": "Move",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "IdleLookEv",
+        "from": "Breathe",
+        "to": "LookAround",
+        "when": "event",
+        "priority": 35,
+        "blend": 0.18,
+        "value": 0.0,
+        "event_name": "IdleLookAround"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "InspectEv",
+        "from": "Breathe",
+        "to": "InspectWeapon",
+        "when": "event",
+        "priority": 38,
+        "blend": 0.15,
+        "value": 0.0,
+        "event_name": "IdleInspectWeapon"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "InspectDone",
+        "from": "InspectWeapon",
+        "to": "Breathe",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.18,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PatrolEv",
+        "from": "Breathe",
+        "to": "Patrol",
+        "when": "event",
+        "priority": 34,
+        "blend": 0.18,
+        "value": 0.0,
+        "event_name": "IdlePatrol"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "StopEv",
+        "from": "*",
+        "to": "Breathe",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.18,
+        "value": 0.0,
+        "event_name": "Stop"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Turn180Ev",
+        "from": "*",
+        "to": "Turn180Run",
+        "when": "event",
+        "priority": 52,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "Turn180Run"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Turn180Done",
+        "from": "Turn180Run",
+        "to": "Move",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "VaultEv",
+        "from": "*",
+        "to": "Vault",
+        "when": "event",
+        "priority": 60,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "Vault",
+        "uninterruptible": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "VaultDone",
+        "from": "Vault",
+        "to": "Move",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ToggleKneelTo",
+        "from": "Breathe",
+        "to": "KneelAndAim",
+        "when": "event",
+        "priority": 65,
+        "blend": 0.18,
+        "value": 0.0,
+        "event_name": "ToggleKneel"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ToggleKneelMove",
+        "from": "Move",
+        "to": "KneelAndAim",
+        "when": "event",
+        "priority": 65,
+        "blend": 0.18,
+        "value": 0.0,
+        "event_name": "ToggleKneel"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "KneelToBreathe",
+        "from": "KneelAndAim",
+        "to": "Breathe",
+        "when": "event",
+        "priority": 65,
+        "blend": 0.18,
+        "value": 0.0,
+        "event_name": "ToggleKneel"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "DieEv",
+        "from": "*",
+        "to": "Death",
+        "when": "event",
+        "priority": 95,
+        "blend": 0.08,
+        "value": 0.0,
+        "event_name": "Die"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "CollapseSensor",
+        "from": "*",
+        "to": "Ragdoll",
+        "when": "sensor:collapse",
+        "priority": 92,
+        "blend": 0.05,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "DeathToRagdoll",
+        "from": "Death",
+        "to": "Ragdoll",
+        "when": "finished",
+        "priority": 90,
+        "blend": 0.08,
+        "value": 0.0,
+        "abut_end": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ReviveEv",
+        "from": "Ragdoll",
+        "to": "Breathe",
+        "when": "event",
+        "priority": 96,
+        "blend": 0.15,
+        "value": 0.0,
+        "event_name": "Revive"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "Breathe"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_speed",
+      "arguments": {
+        "value": 5.2
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 122,
+  "theme": {
+    "label": "Soldier · FireTeamLeader",
+    "color": "5fabe5",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

@@ -31,6 +31,9 @@ var playback: AnimationNodeStateMachinePlayback
 var tree: AnimationTree
 var pairs := {}
 var mixers := {}
+var selector_mixers := {}
+var layer_mixers := {}
+var time_scales := {}
 var weights := {}
 var custom_conditions: Callable
 var modifier: SkeletonModifier3D
@@ -85,9 +88,33 @@ func build_motion(id: String) -> AnimationRootNode:
 	var data: Dictionary = graph.nodes[id]
 	var base: AnimationRootNode = clip_node(id)
 	var prefix := "parameters/" + id + "/"
-	if data.has("blend"):
-		var sources: Array = data.blend.clips
-		if data.blend.mode == "speed":
+	var has_layer := data.has("layer")
+	var base_sub := "Base/" if has_layer else ""
+	var pb: Dictionary = data.get("playback", {})
+	var need_scale: bool = pb.has("clip_speed") or str(pb.get("speed_var", "")) != ""
+	var scale_sub := "Inner/" if need_scale else ""
+
+	if data.has("selector") and data.selector is Dictionary and not data.selector.get("clips", []).is_empty():
+		var sel: Dictionary = data.selector
+		var sclips: Array = sel.clips
+		var sb := AnimationNodeBlendSpace1D.new()
+		sb.blend_mode = AnimationNodeBlendSpace1D.BLEND_MODE_DISCRETE
+		sb.min_space = 0.0
+		sb.max_space = float(maxi(1, sclips.size() - 1))
+		sb.sync_mode = AnimationNodeBlendSpace1D.SYNC_MODE_NONE
+		for i in sclips.size():
+			sb.add_blend_point(clip_node(str(sclips[i])), float(i), -1, str(sclips[i]))
+		base = sb
+		selector_mixers[id] = {
+			"path": prefix + base_sub + scale_sub + "blend_position",
+			"var_id": str(sel.get("var_id", "")),
+			"clips": sclips.duplicate(),
+		}
+	elif data.has("blend"):
+		var bdata: Dictionary = data.blend
+		var sources: Array = bdata.clips
+		var bmode: String = str(bdata.get("mode", "speed"))
+		if bmode == "speed":
 			var spd := AnimationNodeBlendSpace1D.new()
 			spd.min_space = 0
 			spd.max_space = 1
@@ -95,6 +122,32 @@ func build_motion(id: String) -> AnimationRootNode:
 			spd.add_blend_point(clip_node(sources[1]), 1, -1, "High")
 			spd.sync_mode = AnimationNodeBlendSpace1D.SYNC_MODE_CYCLIC_MUTABLE
 			base = spd
+		elif bmode == "var_1d":
+			var b1d := AnimationNodeBlendSpace1D.new()
+			var min_x: float = float(bdata.get("min_x", 0.0))
+			var max_x: float = float(bdata.get("max_x", 1.0))
+			b1d.min_space = min_x
+			b1d.max_space = max_x
+			b1d.sync_mode = AnimationNodeBlendSpace1D.SYNC_MODE_CYCLIC_MUTABLE
+			var cnt: int = sources.size()
+			for i in cnt:
+				var pos_x: float = lerpf(min_x, max_x, float(i) / maxf(1.0, float(cnt - 1)))
+				b1d.add_blend_point(clip_node(str(sources[i])), pos_x, -1, str(sources[i]))
+			base = b1d
+		elif bmode == "var_2d":
+			var b2d := AnimationNodeBlendSpace2D.new()
+			var min_x: float = float(bdata.get("min_x", -1.0))
+			var max_x: float = float(bdata.get("max_x", 1.0))
+			var min_y: float = float(bdata.get("min_y", -1.0))
+			var max_y: float = float(bdata.get("max_y", 1.0))
+			b2d.min_space = Vector2(min_x, min_y)
+			b2d.max_space = Vector2(max_x, max_y)
+			b2d.add_blend_point(clip_node(id), Vector2((min_x + max_x) * 0.5, (min_y + max_y) * 0.5), -1, "Center")
+			var pts := [Vector2(0.0, max_y), Vector2(max_x, 0.0), Vector2(0.0, min_y), Vector2(min_x, 0.0)]
+			for i in 4:
+				b2d.add_blend_point(clip_node(str(sources[i])), pts[i], -1, str(sources[i]))
+			b2d.sync_mode = AnimationNodeBlendSpace2D.SYNC_MODE_CYCLIC_MUTABLE
+			base = b2d
 		else:
 			var direction := AnimationNodeBlendSpace2D.new()
 			direction.add_blend_point(clip_node(id), Vector2.ZERO, -1, "Center")
@@ -103,8 +156,23 @@ func build_motion(id: String) -> AnimationRootNode:
 				direction.add_blend_point(clip_node(sources[i]), points[i], -1, "Axis" + str(i))
 			direction.sync_mode = AnimationNodeBlendSpace2D.SYNC_MODE_CYCLIC_MUTABLE
 			base = direction
-		mixers[id] = prefix + ("Base/" if data.has("layer") else "") + "blend_position"
-	if not data.has("layer"):
+		mixers[id] = prefix + base_sub + scale_sub + "blend_position"
+
+	if need_scale:
+		var stree := AnimationNodeBlendTree.new()
+		var tscale := AnimationNodeTimeScale.new()
+		stree.add_node("Inner", base)
+		stree.add_node("TimeScale", tscale)
+		stree.connect_node("TimeScale", 0, "Inner")
+		stree.connect_node("output", 0, "TimeScale")
+		base = stree
+		time_scales[id] = {
+			"path": prefix + base_sub + "TimeScale/scale",
+			"base_speed": float(pb.get("clip_speed", 1.0)),
+			"speed_var": str(pb.get("speed_var", "")),
+		}
+
+	if not has_layer:
 		return base
 	var layer: Dictionary = data.layer
 	var rigs := $Model.find_children("*", "Skeleton3D", true, false)
@@ -129,6 +197,14 @@ func build_motion(id: String) -> AnimationRootNode:
 	layers.connect_node("Mix", 0, "Base")
 	layers.connect_node("Mix", 1, "Overlay")
 	layers.connect_node("output", 0, "Mix")
+	var mix_param: String = prefix + "Mix/" + ("add_amount" if layer.additive else "blend_amount")
+	layer_mixers[id] = {
+		"path": mix_param,
+		"weight": float(layer.get("weight", 0.0)),
+		"weight_var": str(layer.get("weight_var", "")),
+		"clip": str(layer.get("clip", "")),
+		"current": float(layer.get("weight", 0.0)),
+	}
 	return layers
 
 func frames_in_order() -> Array:
@@ -171,6 +247,7 @@ func _choose_start_state() -> String:
 func rebuild():
 	if not tree:
 		tree = AnimationTree.new()
+		tree.process_physics_priority = -1
 		add_child(tree)
 		tree.anim_player = tree.get_path_to($AnimationPlayer)
 		tree.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_PHYSICS
@@ -180,6 +257,9 @@ func rebuild():
 			$AnimationPlayer.get_animation_library("").remove_animation(key)
 	var machine := AnimationNodeStateMachine.new()
 	mixers.clear()
+	selector_mixers.clear()
+	layer_mixers.clear()
+	time_scales.clear()
 	for id in graph.nodes:
 		machine.add_node(id, build_motion(id), Vector2(graph.nodes[id].x, graph.nodes[id].y))
 	pairs.clear()
@@ -197,10 +277,17 @@ func rebuild():
 			machine.add_transition(src, e.to, link)
 			pairs[pair] = link
 	tree.tree_root = machine
-	for id in graph.nodes:
-		if graph.nodes[id].has("layer"):
-			var layer = graph.nodes[id].layer
-			tree.set("parameters/" + id + "/Mix/" + ("add_amount" if layer.additive else "blend_amount"), layer.weight)
+	for id in layer_mixers:
+		var lm: Dictionary = layer_mixers[id]
+		var w0: float = lm.weight
+		if lm.weight_var != "" and variables.has(lm.weight_var):
+			var raw = variables[lm.weight_var]
+			w0 = (1.0 if raw else 0.0) if raw is bool else clampf(float(raw), 0.0, 1.0)
+		lm.current = w0
+		tree.set(lm.path, w0)
+	for id in time_scales:
+		var ts: Dictionary = time_scales[id]
+		tree.set(ts.path, ts.base_speed)
 	tree.active = true
 	playback = tree.get("parameters/playback")
 	if not graph.nodes.has(state):
@@ -508,12 +595,18 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 	var exit_ev: String = str(graph.nodes.get(from_state, {}).get("exit_event", ""))
 	if exit_ev != "":
 		emitted_events.append(exit_ev)
+	var exit_sets: Dictionary = graph.nodes.get(from_state, {}).get("on_exit_set", {})
+	for vk in exit_sets:
+		set_variable(str(vk), exit_sets[vk])
 	if from_state != to_state:
 		previous_state = from_state
 	state = to_state
 	var enter_ev: String = str(graph.nodes.get(to_state, {}).get("enter_event", ""))
 	if enter_ev != "":
 		emitted_events.append(enter_ev)
+	var enter_sets: Dictionary = graph.nodes.get(to_state, {}).get("on_enter_set", {})
+	for vk in enter_sets:
+		set_variable(str(vk), enter_sets[vk])
 	# Sync variable update for START_STATE_MODE_SYNC
 	var svar: String = str(graph.get("sync_var", ""))
 	if svar != "" and variables.has(svar):
@@ -540,6 +633,126 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 			pairs[pair_key].xfade_time = float(choice.get("blend", 0.15))
 		playback.travel(state)
 
+func _step_has_state_machine(clip_len: float, delta: float, facts: Dictionary) -> Dictionary:
+	# Shared HAS 2015.1 StateMachine step used by both character_controller.gd and locomotion.gd
+	if _transition_remaining > 0.0:
+		_transition_remaining = maxf(0.0, _transition_remaining - delta)
+		if _transition_remaining <= 0.0:
+			if not _delayed_choice.is_empty():
+				var pending := _delayed_choice
+				_delayed_choice = {}
+				_commit_state_transition(state, pending, true)
+			else:
+				_active_transition.clear()
+
+	var choice := {}
+	var ret_ev: String = str(graph.get("return_prev_event", ""))
+	if trigger != "" and (trigger == "__RETURN_PREV__" or (ret_ev != "" and trigger == ret_ev)) and previous_state != "" and graph.nodes.has(previous_state):
+		var back_target := previous_state
+		previous_state = ""
+		choice = {"id": "__return_prev__", "to": back_target, "priority": 999, "blend": 0.15}
+	else:
+		choice = Graph.evaluate(graph, state, facts)
+
+	if not choice.is_empty() and _transition_remaining > 0.0 and _active_transition.get("uninterruptible", false):
+		if int(choice.get("priority", 0)) <= int(_active_transition.get("priority", 0)):
+			choice = {}
+
+	if not choice.is_empty() and choice.get("abut_end", false):
+		var remain := clip_len - state_time
+		if remain > float(choice.get("blend", 0.15)) + delta:
+			choice = {}
+
+	var before := state
+	if not choice.is_empty() and (choice.to != state or choice.get("allow_self", false)):
+		if choice.get("delay_state_change", false) and float(choice.get("blend", 0.0)) > 0.0:
+			if _delayed_choice.is_empty() or _delayed_choice.get("id", "") != choice.get("id", ""):
+				_delayed_choice = choice
+				_active_transition = choice.duplicate()
+				_transition_remaining = float(choice.blend)
+				var pair_key: String = before + ":" + str(choice.to)
+				if pairs.has(pair_key):
+					pairs[pair_key].xfade_time = float(choice.blend)
+				playback.travel(choice.to)
+		else:
+			_delayed_choice.clear()
+			_commit_state_transition(before, choice, false)
+	return choice
+
+func _update_graph_parameters(delta: float, move_input: Vector2):
+	var cur_weights := {}
+	for id in mixers:
+		var bdata: Dictionary = graph.nodes[id].get("blend", {})
+		var mode: String = str(bdata.get("mode", "speed"))
+		var spd := Vector2(velocity.x, velocity.z).length()
+		if mode == "speed":
+			var w := clampf((spd - walk_speed) / maxf(0.01, run_speed - walk_speed), 0, 1)
+			tree.set(mixers[id], w)
+			if id == state:
+				cur_weights[str(bdata.clips[0])] = 1.0 - w
+				cur_weights[str(bdata.clips[1])] = w
+		elif mode == "var_1d":
+			var px: String = str(bdata.get("param_x", ""))
+			var min_x: float = float(bdata.get("min_x", 0.0))
+			var max_x: float = float(bdata.get("max_x", 1.0))
+			var val: float = clampf(float(variables.get(px, min_x)), min_x, max_x)
+			tree.set(mixers[id], val)
+			if id == state:
+				var u := (val - min_x) / maxf(0.0001, max_x - min_x)
+				var bclips: Array = bdata.clips
+				var pos := u * float(bclips.size() - 1)
+				var i0 := mini(bclips.size() - 1, floori(pos))
+				var i1 := mini(bclips.size() - 1, i0 + 1)
+				var frac := pos - float(i0)
+				if i0 == i1:
+					cur_weights[str(bclips[i0])] = 1.0
+				else:
+					cur_weights[str(bclips[i0])] = 1.0 - frac
+					cur_weights[str(bclips[i1])] = frac
+		elif mode == "var_2d":
+			var px: String = str(bdata.get("param_x", ""))
+			var py: String = str(bdata.get("param_y", ""))
+			var vx: float = clampf(float(variables.get(px, 0.0)), float(bdata.get("min_x", -1.0)), float(bdata.get("max_x", 1.0)))
+			var vy: float = clampf(float(variables.get(py, 0.0)), float(bdata.get("min_y", -1.0)), float(bdata.get("max_y", 1.0)))
+			tree.set(mixers[id], Vector2(vx, vy))
+			if id == state:
+				var bclips: Array = bdata.clips
+				cur_weights["center"] = clampf(1.0 - maxf(absf(vx), absf(vy)), 0.0, 1.0)
+				cur_weights[str(bclips[0])] = maxf(0.0, vy)
+				cur_weights[str(bclips[1])] = maxf(0.0, vx)
+				cur_weights[str(bclips[2])] = maxf(0.0, -vy)
+				cur_weights[str(bclips[3])] = maxf(0.0, -vx)
+		else:
+			var axis := move_input / maxf(1, absf(move_input.x) + absf(move_input.y))
+			tree.set(mixers[id], axis)
+			if id == state:
+				cur_weights = {"center": 1 - absf(axis.x) - absf(axis.y), "forward": maxf(0, -axis.y), "right": maxf(0, axis.x), "back": maxf(0, axis.y), "left": maxf(0, -axis.x)}
+	for id in selector_mixers:
+		var smx: Dictionary = selector_mixers[id]
+		var sclips: Array = smx.clips
+		var raw_idx: int = int(variables.get(smx.var_id, 0))
+		var idx: int = clampi(raw_idx, 0, maxi(0, sclips.size() - 1))
+		tree.set(smx.path, float(idx))
+		if id == state and not sclips.is_empty():
+			cur_weights[str(sclips[idx])] = 1.0
+	for id in layer_mixers:
+		var lm: Dictionary = layer_mixers[id]
+		var target_w: float = float(lm.weight)
+		if lm.weight_var != "" and variables.has(lm.weight_var):
+			var raw = variables[lm.weight_var]
+			target_w = (1.0 if raw else 0.0) if raw is bool else clampf(float(raw), 0.0, 1.0)
+		lm.current = move_toward(float(lm.current), target_w, delta * 6.0)
+		tree.set(lm.path, lm.current)
+		if id == state and lm.clip != "":
+			cur_weights["layer:" + lm.clip] = lm.current
+	for id in time_scales:
+		var ts: Dictionary = time_scales[id]
+		var s: float = float(ts.base_speed)
+		if ts.speed_var != "" and variables.has(ts.speed_var):
+			s *= clampf(float(variables[ts.speed_var]), 0.05, 5.0)
+		tree.set(ts.path, s)
+	weights = cur_weights
+
 func _physics_process(delta):
 	if not running or paused:
 		return
@@ -550,17 +763,6 @@ func _physics_process(delta):
 	emitted_events.clear()
 	var clip_len: float = $AnimationPlayer.get_animation(state).length
 	_evaluate_clip_triggers(clip_len, delta)
-
-	# Complete delayed state change (FLAG_DELAY_STATE_CHANGE) or active blend timer
-	if _transition_remaining > 0.0:
-		_transition_remaining = maxf(0.0, _transition_remaining - delta)
-		if _transition_remaining <= 0.0:
-			if not _delayed_choice.is_empty():
-				var pending := _delayed_choice
-				_delayed_choice = {}
-				_commit_state_transition(state, pending, true)
-			else:
-				_active_transition.clear()
 
 	var input := read_actions()
 	var slow := actions.has("walk")
@@ -590,42 +792,8 @@ func _physics_process(delta):
 					facts[k] = extra[k]
 	input_conditions(facts)
 
-	# HAS Return to Previous State (m_returnToPreviousStateEventId, Manual p.46)
-	var choice := {}
-	var ret_ev: String = str(graph.get("return_prev_event", ""))
-	if trigger != "" and (trigger == "__RETURN_PREV__" or (ret_ev != "" and trigger == ret_ev)) and previous_state != "" and graph.nodes.has(previous_state):
-		var back_target := previous_state
-		previous_state = ""
-		choice = {"id": "__return_prev__", "to": back_target, "priority": 999, "blend": 0.15}
-	else:
-		choice = Graph.evaluate(graph, state, facts)
-
-	# HAS Uninterruptible-while-playing check (Manual p.40)
-	if not choice.is_empty() and _transition_remaining > 0.0 and _active_transition.get("uninterruptible", false):
-		if int(choice.get("priority", 0)) <= int(_active_transition.get("priority", 0)):
-			choice = {}
-
-	# HAS Abut-at-end-of-From-generator check (Manual p.40)
-	if not choice.is_empty() and choice.get("abut_end", false):
-		var remain := clip_len - state_time
-		if remain > float(choice.get("blend", 0.15)) + delta:
-			choice = {}
-
 	var before := state
-	if not choice.is_empty() and (choice.to != state or choice.get("allow_self", false)):
-		if choice.get("delay_state_change", false) and float(choice.get("blend", 0.0)) > 0.0:
-			# Delay logical state switch until blend completes (FLAG_DELAY_STATE_CHANGE)
-			if _delayed_choice.is_empty() or _delayed_choice.get("id", "") != choice.get("id", ""):
-				_delayed_choice = choice
-				_active_transition = choice.duplicate()
-				_transition_remaining = float(choice.blend)
-				var pair_key: String = before + ":" + str(choice.to)
-				if pairs.has(pair_key):
-					pairs[pair_key].xfade_time = float(choice.blend)
-				playback.travel(choice.to)
-		else:
-			_delayed_choice.clear()
-			_commit_state_transition(before, choice, false)
+	var choice := _step_has_state_machine(clip_len, delta, facts)
 
 	var motion: Dictionary = graph.nodes[state].get("playback", {})
 	var speed_override: float = motion.get("speed", -1)
@@ -642,21 +810,7 @@ func _physics_process(delta):
 		jump_time = 0
 		launch_speed = motion.launch if motion.get("launch", 0) > 0 else jump_velocity
 		jump_duration = $AnimationPlayer.get_animation(state).length if before != state else 0.0
-	for id in mixers:
-		var mode: String = graph.nodes[id].blend.mode
-		var spd := Vector2(velocity.x, velocity.z).length()
-		if mode == "speed":
-			var w := clampf((spd - walk_speed) / maxf(0.01, run_speed - walk_speed), 0, 1)
-			tree.set(mixers[id], w)
-			if id == state:
-				weights = {"low": 1.0 - w, "high": w}
-		else:
-			var axis := input / maxf(1, absf(input.x) + absf(input.y))
-			tree.set(mixers[id], axis)
-			if id == state:
-				weights = {"center": 1 - absf(axis.x) - absf(axis.y), "forward": maxf(0, -axis.y), "right": maxf(0, axis.x), "back": maxf(0, axis.y), "left": maxf(0, -axis.x)}
-	if not mixers.has(state):
-		weights = {}
+	_update_graph_parameters(delta, input)
 	trigger = ""
 	if jumping:
 		var previous := jump_time

@@ -77,9 +77,10 @@ func start():
 			clip.loop_mode = Animation.LOOP_NONE
 	super.start()
 	options = parameters()
-	rotation.y = PI
-	$Model.rotation.y = PI
-	orbit = PI
+	rotation.y = PI if pelvis_compensation != 0.0 else 0.0
+	if pelvis_compensation != 0.0:
+		$Model.rotation.y = PI
+	orbit = PI if pelvis_compensation != 0.0 else 0.0
 	distance = options.distance
 	elevation = 0.17
 	update_camera(1)
@@ -152,6 +153,7 @@ func _physics_process(dt):
 		if not physical.bodies.is_empty(): tree.active = false
 	tick += 1
 	state_time += dt
+	emitted_events.clear()
 	var axis := read_actions()
 	since_crouch += dt
 	if physics_asset:
@@ -176,6 +178,7 @@ func _physics_process(dt):
 	var grounded := is_on_floor()
 	var rag := not physical.bodies.is_empty()
 	var length_sec: float = $AnimationPlayer.get_animation(state).length
+	_evaluate_clip_triggers(length_sec, dt)
 	var finished := state_time>=length_sec
 	var locked: bool = mode in ["roll","climb","recover","once"] and not finished and not (mode=="once" and (moving or jump_requested or pushed.has("crouch")))
 	var toggle := pushed.has("ragdoll")
@@ -196,7 +199,7 @@ func _physics_process(dt):
 		"walking":basic and moving and slow,"running":basic and moving and not slow,
 		"jumping":jump,"grounded":grounded,"airborne":can_move and not grounded and tick>1 and (mode!="launch" or velocity.y<=0),
 		"landed":free and not last_floor and tick>2 and not moving,
-		"finished":finished,"event":trigger,"speed_above":velocity.length(),
+		"finished":finished,"event":trigger,"speed_above":velocity.length(),"__state_time":state_time,
 		"sensor:takeoff":jump,"sensor:descending":velocity.y<=0,
 		"sensor:collapse":toggle and not rag,"sensor:roll":roll,
 		"sensor:sprint":free and sprint,"sensor:sneak":free and moving and crouched,
@@ -216,17 +219,13 @@ func _physics_process(dt):
 			facts["sensor:rise_front"] = not recover_hit.is_empty() and not face_up
 			facts["sensor:release_air"] = recover_hit.is_empty()
 	for id in flags: facts["flag:"+id] = flags[id]
+	for id in variables: facts["var:"+id] = variables[id]
 	input_conditions(facts)
-	var choice := Graph.evaluate(graph,state,facts)
 	var before := state
+	var choice := _step_has_state_machine(length_sec, dt, facts)
 	jump_requested = false
 	last_floor = grounded
 	trigger = ""
-	if choice and choice.to!=state:
-		state = choice.to
-		state_time = 0
-		pairs[before+":"+state].xfade_time = choice.blend
-		playback.travel(state)
 	var props: Dictionary = graph.nodes[state].get("physics",{})
 	var next_mode: String = props.get("mode","motion")
 	var entering := before!=state or mode!=next_mode
@@ -248,6 +247,7 @@ func _physics_process(dt):
 		if mode=="ragdoll" and not rag:
 			tree.active = false
 			physical.start(velocity,props)
+	_update_graph_parameters(dt, axis)
 	if mode=="ragdoll":
 		velocity = physical.anchor.linear_velocity
 	elif mode=="climb":
@@ -274,7 +274,7 @@ func _physics_process(dt):
 		move_and_slide()
 		if not is_on_floor() and not is_on_ceiling(): velocity.y = final_y
 	if trace_enabled:
-		last_result = [tick,graph,before,facts,state,choice.get("id",""),inputs.keys(),origin,position,state_time,{},NO_CONTACTS,get_position_delta().length(),fallback]
+		last_result = [tick,graph,before,facts,state,choice.get("id",""),inputs.keys(),origin,position,state_time,weights,NO_CONTACTS,get_position_delta().length(),fallback]
 		if trace.size()<600: trace.append(last_result)
 		else:
 			trace[trace_head] = last_result
