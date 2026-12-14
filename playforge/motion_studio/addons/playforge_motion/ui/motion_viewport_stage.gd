@@ -17,6 +17,9 @@ var _grid_mi: MeshInstance3D = null
 var _skin_skeleton: Skeleton3D = null
 var _skin_bone_indices: Dictionary = {}
 var _skin_loaded_id: String = ""
+var _prev_selected_skin_joint: String = ""
+var _skeleton_im: ImmediateMesh = null
+var _ik_im: ImmediateMesh = null
 
 var _joints: Dictionary = {}
 var _limbs: Dictionary = {}
@@ -78,11 +81,18 @@ func _ensure_built() -> void:
 	_ghost_material.cull_mode = BaseMaterial3D.CULL_BACK
 	_ghost_material.no_depth_test = true
 
+	var is_web: bool = OS.has_feature("web")
 	_unit_sphere = SphereMesh.new()
 	_unit_sphere.radius = 1.0
 	_unit_sphere.height = 2.0
-	_unit_sphere.radial_segments = 24
-	_unit_sphere.rings = 12
+	_unit_sphere.radial_segments = 10 if is_web else 24
+	_unit_sphere.rings = 6 if is_web else 12
+	if is_web:
+		var parent_node := get_parent()
+		if parent_node != null:
+			var key_light := parent_node.get_node_or_null("KeyLight")
+			if key_light is DirectionalLight3D:
+				(key_light as DirectionalLight3D).shadow_enabled = false
 
 	for ch in get_children():
 		remove_child(ch)
@@ -194,11 +204,12 @@ func _create_joint(id: String, parent: Node3D, is_ghost: bool) -> MeshInstance3D
 
 
 func _create_limb(id: String, parent: Node3D, is_ghost: bool) -> MeshInstance3D:
+	var is_web: bool = OS.has_feature("web")
 	var mesh := CapsuleMesh.new()
 	mesh.radius = _limb_radius(id)
 	mesh.height = 1.0
-	mesh.radial_segments = 20
-	mesh.rings = 6
+	mesh.radial_segments = 10 if is_web else 20
+	mesh.rings = 3 if is_web else 6
 	var mi := MeshInstance3D.new()
 	mi.name = "Limb_" + id.validate_node_name()
 	mi.mesh = mesh
@@ -266,16 +277,25 @@ func _rebuild(skeleton: Dictionary) -> void:
 				_body.remove_child(skel_node)
 				skel_node.free()
 
+	var has_skin: bool = is_instance_valid(_skin_skeleton) and not _skin_bone_indices.is_empty()
+	var is_web: bool = OS.has_feature("web")
+	_prev_selected_skin_joint = ""
 	for bone in _bone_data:
 		var id: String = str(bone.id)
-		_joints[id] = _create_joint(id, _body, false)
-		_ghost_joints[id] = _create_joint(id, _ghost, true)
-		if bone.get("parentId") != null:
-			_limbs[id] = _create_limb(id, _body, false)
-			_ghost_limbs[id] = _create_limb(id, _ghost, true)
-		if not _volume_spec(id).is_empty():
-			_volumes[id] = _create_volume(id, _body, false)
-			_ghost_volumes[id] = _create_volume(id, _ghost, true)
+		var jmi := _create_joint(id, _body, false)
+		if has_skin:
+			jmi.visible = false
+		_joints[id] = jmi
+		if not (has_skin and is_web):
+			_ghost_joints[id] = _create_joint(id, _ghost, true)
+			if bone.get("parentId") != null:
+				if not has_skin:
+					_limbs[id] = _create_limb(id, _body, false)
+				_ghost_limbs[id] = _create_limb(id, _ghost, true)
+			if not _volume_spec(id).is_empty():
+				if not has_skin:
+					_volumes[id] = _create_volume(id, _body, false)
+				_ghost_volumes[id] = _create_volume(id, _ghost, true)
 
 
 func show_pose(skeleton: Dictionary, world: Dictionary, selected_bone: String = "", ghost_world: Dictionary = {}) -> void:
@@ -283,10 +303,10 @@ func show_pose(skeleton: Dictionary, world: Dictionary, selected_bone: String = 
 		_pending = [skeleton, world, selected_bone, ghost_world]
 		return
 	_ensure_built()
-	var ids := PackedStringArray()
-	for bone in skeleton.get("bones", []):
-		ids.append(str(bone.id) + ":" + str(bone.get("parentId", "")))
-	var sig: String = str(skeleton.get("id", "")) + "/" + ",".join(ids)
+	var bones_arr: Array = skeleton.get("bones", [])
+	var first_id: String = str(bones_arr[0].id) if not bones_arr.is_empty() else ""
+	var last_id: String = str(bones_arr[bones_arr.size() - 1].id) if not bones_arr.is_empty() else ""
+	var sig: String = "%s:%d:%s:%s" % [str(skeleton.get("id", "")), bones_arr.size(), first_id, last_id]
 	if sig != _skeleton_signature:
 		_skeleton_signature = sig
 		_rebuild(skeleton)
@@ -318,6 +338,18 @@ func _apply_pose(world: Dictionary, joints: Dictionary, limbs: Dictionary, volum
 			_skin_skeleton.set_bone_pose_position(idx, local_xf.origin)
 			_skin_skeleton.set_bone_pose_rotation(idx, local_xf.basis.orthonormalized().get_rotation_quaternion().normalized())
 			_skin_skeleton.set_bone_pose_scale(idx, local_xf.basis.get_scale())
+		# Fast-path: hide previous selected joint and update only the currently selected joint sphere.
+		if not _prev_selected_skin_joint.is_empty() and _prev_selected_skin_joint != _selected and joints.has(_prev_selected_skin_joint):
+			(joints[_prev_selected_skin_joint] as MeshInstance3D).visible = false
+		if joints.has(_selected) and world.has(_selected):
+			var sel_j: MeshInstance3D = joints[_selected]
+			sel_j.visible = true
+			sel_j.transform = (world[_selected] as Transform3D) * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * (_joint_radius(_selected) * 1.15)), Vector3.ZERO)
+			sel_j.material_override = _selected_material
+			_prev_selected_skin_joint = _selected
+		else:
+			_prev_selected_skin_joint = ""
+		return
 
 	for bone in _bone_data:
 		var id: String = str(bone.id)
@@ -388,16 +420,22 @@ func _rebuild_skeleton_overlay_3d() -> void:
 			if _reference_world.has(id) and _reference_world.has(pid):
 				segs.append([(_reference_world[pid] as Transform3D).origin, (_reference_world[id] as Transform3D).origin, Color(AMBER, 0.72)])
 	if segs.is_empty():
-		_skeleton_lines_mi.mesh = null
+		if _skeleton_im != null:
+			_skeleton_im.clear_surfaces()
+		_skeleton_lines_mi.visible = false
 		return
-	var im := ImmediateMesh.new()
-	im.surface_begin(Mesh.PRIMITIVE_LINES)
+	if _skeleton_im == null:
+		_skeleton_im = ImmediateMesh.new()
+		_skeleton_lines_mi.mesh = _skeleton_im
+	else:
+		_skeleton_im.clear_surfaces()
+	_skeleton_im.surface_begin(Mesh.PRIMITIVE_LINES)
 	for s in segs:
-		im.surface_set_color(s[2] as Color)
-		im.surface_add_vertex(s[0] as Vector3)
-		im.surface_add_vertex(s[1] as Vector3)
-	im.surface_end()
-	_skeleton_lines_mi.mesh = im
+		_skeleton_im.surface_set_color(s[2] as Color)
+		_skeleton_im.surface_add_vertex(s[0] as Vector3)
+		_skeleton_im.surface_add_vertex(s[1] as Vector3)
+	_skeleton_im.surface_end()
+	_skeleton_lines_mi.visible = true
 
 
 func _rebuild_ik_gizmos_3d() -> void:
@@ -428,16 +466,22 @@ func _rebuild_ik_gizmos_3d() -> void:
 		if _pose_world.has(root_id):
 			lines.append([(_pose_world[root_id] as Transform3D).origin, pole, Color(AMBER, 0.55)])
 	if lines.is_empty():
-		_ik_gizmo_mi.mesh = null
+		if _ik_im != null:
+			_ik_im.clear_surfaces()
+		_ik_gizmo_mi.visible = false
 		return
-	var im := ImmediateMesh.new()
-	im.surface_begin(Mesh.PRIMITIVE_LINES)
+	if _ik_im == null:
+		_ik_im = ImmediateMesh.new()
+		_ik_gizmo_mi.mesh = _ik_im
+	else:
+		_ik_im.clear_surfaces()
+	_ik_im.surface_begin(Mesh.PRIMITIVE_LINES)
 	for l in lines:
-		im.surface_set_color(l[2] as Color)
-		im.surface_add_vertex(l[0] as Vector3)
-		im.surface_add_vertex(l[1] as Vector3)
-	im.surface_end()
-	_ik_gizmo_mi.mesh = im
+		_ik_im.surface_set_color(l[2] as Color)
+		_ik_im.surface_add_vertex(l[0] as Vector3)
+		_ik_im.surface_add_vertex(l[1] as Vector3)
+	_ik_im.surface_end()
+	_ik_gizmo_mi.visible = true
 
 
 func set_show_skeleton(value: bool) -> void:

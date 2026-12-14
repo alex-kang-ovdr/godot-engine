@@ -219,9 +219,9 @@ static func _compress_scalar_keys(values: Array, tol: float) -> Array:
 	return out
 
 
-static func build_hero_authoring_session(force_rebuild: bool = false) -> Dictionary:
+static func build_hero_authoring_session(force_rebuild: bool = false, readonly_ref: bool = false) -> Dictionary:
 	if not force_rebuild and not _cached_session_result.is_empty():
-		return _cached_session_result.duplicate(true)
+		return _cached_session_result if readonly_ref else _cached_session_result.duplicate(true)
 	var raw := HeroMotionData.load_motion_dict()
 	if raw.is_empty():
 		return {"ok": false, "error": {"code": "HERO_MISSING", "message": "res://samples/hero/hero_motion.res를 찾을 수 없습니다."}}
@@ -379,18 +379,35 @@ static func build_hero_authoring_session(force_rebuild: bool = false) -> Diction
 		for tr in c.tracks.values():
 			total_keys += tr.keys.size()
 
+	var session_dict := {
+		"schema": Journal.SCHEMA,
+		"scope": "native-godot-editor",
+		"sourceIdentity": "local source tag; not authenticated identity",
+		"sessionId": j.session_id,
+		"createdAt": j.created_at,
+		"revision": j.revision,
+		"branchId": j.branch_id,
+		"cursorId": j.cursor_id,
+		"headId": j.cursor_id,
+		"reviewId": null,
+		"branches": j.branches,
+		"commits": j.entries,
+		"navigation": j.navigation,
+		"nativeRequestReceipts": j.request_receipts,
+		"artifactEvents": j.artifact_events,
+	}
 	var out_res := {
 		"ok": true,
-		"session": j.export_session(),
-		"document": j.document.duplicate(true),
+		"session": session_dict,
+		"document": j.document,
 		"commit_count": j.entries.size(),
 		"clip_count": j.document.animationLibrary.clips.size(),
 		"bone_count": skel.bones.size(),
 		"total_keys": total_keys,
 		"steps_meta": AUTHORING_STEP_META,
 	}
-	_cached_session_result = out_res.duplicate(true)
-	return out_res
+	_cached_session_result = out_res
+	return out_res if readonly_ref else out_res.duplicate(true)
 
 
 static func load_hero_skin_on_skeleton(skeleton: Skeleton3D, owner_node: Node = null, glb_path: String = HERO_SKIN_GLB) -> Dictionary:

@@ -39,16 +39,28 @@ static func _issue(code: String, message: String, path: String = "") -> Dictiona
 static func _fail(code: String, message: String, path: String = "") -> Dictionary:
 	return {"ok": false, "error": _issue(code, message, path)}
 
+static var _id_regex: RegEx = null
+
 static func _num(v, low: float, high: float, whole: bool = false) -> bool:
-	return typeof(v) in [TYPE_INT, TYPE_FLOAT] and is_finite(float(v)) and v >= low and v <= high and (not whole or floor(v) == v)
+	var t := typeof(v)
+	if t != TYPE_INT and t != TYPE_FLOAT:
+		return false
+	var fv := float(v)
+	if not is_finite(fv) or fv < low or fv > high:
+		return false
+	return not whole or floor(fv) == fv
 
 static func _id(v) -> bool:
-	if not v is String or v.is_empty() or v.length() > 96:
+	if not (v is String):
 		return false
-	for c in v:
-		if not ((c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or c in ["_", ".", ":", "-"]):
-			return false
-	return true
+	var s: String = v
+	var n := s.length()
+	if n == 0 or n > 96:
+		return false
+	if _id_regex == null:
+		_id_regex = RegEx.new()
+		_id_regex.compile("^[A-Za-z0-9_.:-]+$")
+	return _id_regex.search(s) != null
 
 static func _name(v) -> bool:
 	return v is String and not v.strip_edges().is_empty() and v.length() <= 120
@@ -66,19 +78,31 @@ static func _json_safe(value, depth: int = 0, budget: Array = [0]) -> bool:
 	if depth > 32 or budget[0] > 1800000:
 		return false
 	match typeof(value):
-		TYPE_NIL, TYPE_BOOL: return true
-		TYPE_INT, TYPE_FLOAT: return is_finite(float(value))
-		TYPE_STRING, TYPE_STRING_NAME: return value.length() <= 100000
+		TYPE_NIL, TYPE_BOOL:
+			if budget.size() > 1: budget[1] += 5
+			return true
+		TYPE_INT, TYPE_FLOAT:
+			if budget.size() > 1: budget[1] += 12
+			return is_finite(float(value))
+		TYPE_STRING, TYPE_STRING_NAME:
+			var slen := (value as String).length() if value is String else String(value).length()
+			if budget.size() > 1: budget[1] += slen + 2
+			return slen <= 100000
 		TYPE_ARRAY:
 			if value.size() > 100000:
 				return false
+			if budget.size() > 1: budget[1] += 2
 			for item in value:
 				if not _json_safe(item, depth + 1, budget): return false
 			return true
 		TYPE_DICTIONARY:
 			if value.size() > 100000: return false
+			if budget.size() > 1: budget[1] += 2
 			for k in value:
-				if not (k is String or k is StringName) or k in ["__proto__", "constructor", "prototype"]: return false
+				if not (k is String or k is StringName): return false
+				var ks: String = k if k is String else String(k)
+				if ks == "__proto__" or ks == "constructor" or ks == "prototype": return false
+				if budget.size() > 1: budget[1] += ks.length() + 4
 				if not _json_safe(value[k], depth + 1, budget): return false
 			return true
 	return false
@@ -93,19 +117,24 @@ static func channel(clip: Dictionary, bone_id: String, property: String, axis: S
 		if t.boneId == bone_id and t.property == property and t.axis == axis: return t
 	return {}
 
-static func validate_document(doc) -> Array:
-	if not doc is Dictionary or not _json_safe(doc, 0, [0]):
+static func validate_document(doc, skip_library: bool = false) -> Array:
+	if not doc is Dictionary:
 		return [_issue("INVALID_JSON", "유효한 JSON 문서가 필요합니다.")]
-	if JSON.stringify(doc).length() > 20 * 1024 * 1024:
-		return [_issue("SIZE_LIMIT", "문서는 20 MiB 이하여야 합니다.")]
+	if not skip_library:
+		var budget := [0, 0]
+		if not _json_safe(doc, 0, budget):
+			return [_issue("INVALID_JSON", "유효한 JSON 문서가 필요합니다.")]
+		if budget[1] > 14 * 1024 * 1024 and JSON.stringify(doc).length() > 20 * 1024 * 1024:
+			return [_issue("SIZE_LIMIT", "문서는 20 MiB 이하여야 합니다.")]
 	if doc.get("schema", "") not in ["playforge.motion-design/v2", "playforge.motion-document/v1"]:
 		return [_issue("INVALID_SCHEMA", "지원하지 않는 모션 문서입니다.")]
 	for field in ["animationLibrary", "defaultParameters", "physics"]:
 		if not doc.get(field) is Dictionary: return [_issue("MISSING_FIELD", field + " 객체가 필요합니다.")]
 	for field in ["nodes", "edges", "events", "transitions"]:
 		if not doc.get(field) is Array: return [_issue("MISSING_FIELD", field + " 배열이 필요합니다.")]
-	var issues = validate_library(doc.animationLibrary)
-	if not issues.is_empty(): return issues
+	if not skip_library:
+		var issues = validate_library(doc.animationLibrary)
+		if not issues.is_empty(): return issues
 	var p = doc.defaultParameters
 	if not _num(p.get("speed"), 0, 6) or not _num(p.get("turn"), -1, 1) or not _num(p.get("blend"), 0, 1):
 		return [_issue("INVALID_PARAMETERS", "Speed / Turn / Blend 범위가 올바르지 않습니다.")]
@@ -268,6 +297,7 @@ static func _scalar(value, property: String) -> bool:
 	return _num(value, 0.000001 if property == "scale" else (-360000 if property == "rotation" else -100000), 100 if property == "scale" else (360000 if property == "rotation" else 100000))
 
 static func same_skeleton(a: Dictionary, b: Dictionary, tolerance: float = 0.00001) -> bool:
+	if is_same(a, b): return true
 	if a.get("unit") != b.get("unit") or a.get("upAxis") != b.get("upAxis") or a.get("rotationOrder", "XYZ") != b.get("rotationOrder", "XYZ"): return false
 	if not a.get("bones") is Array or not b.get("bones") is Array or a.bones.size() != b.bones.size(): return false
 	var by_id = {}
@@ -290,17 +320,36 @@ static func same_skeleton(a: Dictionary, b: Dictionary, tolerance: float = 0.000
 	return true
 
 static func sample_track(track: Dictionary, frame: float, fallback: float = 0.0) -> float:
-	var keys = track.get("keys", [])
-	if keys.is_empty(): return fallback
-	if frame <= keys[0].frame: return keys[0].value
-	if frame >= keys[-1].frame: return keys[-1].value
-	var hi = 1
-	while keys[hi].frame < frame: hi += 1
-	if frame == keys[hi].frame: return keys[hi].value
-	var a = keys[hi - 1]; var b = keys[hi]; var span = float(b.frame - a.frame); var t = (frame - a.frame) / span
-	if a.interpolation == "step": return a.value
-	if a.interpolation == "cubic":
-		return (2 * t * t * t - 3 * t * t + 1) * a.value + (t * t * t - 2 * t * t + t) * span * a.outTangent + (-2 * t * t * t + 3 * t * t) * b.value + (t * t * t - t * t) * span * b.inTangent
+	var keys: Array = track.get("keys", [])
+	var n := keys.size()
+	if n == 0: return fallback
+	var k0: Dictionary = keys[0]
+	var f0 := float(k0.frame)
+	if frame <= f0: return float(k0.value)
+	var kn: Dictionary = keys[n - 1]
+	if frame >= float(kn.frame): return float(kn.value)
+	var lo := 0
+	var hi := n - 1
+	while lo + 1 < hi:
+		var mid := (lo + hi) >> 1
+		if float(keys[mid].frame) < frame:
+			lo = mid
+		else:
+			hi = mid
+	var b: Dictionary = keys[hi]
+	if frame == float(b.frame): return float(b.value)
+	var a: Dictionary = keys[lo]
+	var af := float(a.frame)
+	var span := float(b.frame) - af
+	var t := (frame - af) / span
+	var interp: String = str(a.interpolation)
+	if interp == "step": return float(a.value)
+	if interp == "cubic":
+		var av := float(a.value)
+		var bv := float(b.value)
+		var t2 := t * t
+		var t3 := t2 * t
+		return (2.0 * t3 - 3.0 * t2 + 1.0) * av + (t3 - 2.0 * t2 + t) * span * float(a.outTangent) + (-2.0 * t3 + 3.0 * t2) * bv + (t3 - t2) * span * float(b.inTangent)
 	return lerpf(float(a.value), float(b.value), t)
 
 static func _boundary(track: Dictionary, frame: float, fallback: float) -> Dictionary:
@@ -316,46 +365,93 @@ static func _boundary(track: Dictionary, frame: float, fallback: float) -> Dicti
 	return result
 
 static func _locals(skeleton: Dictionary, clip: Dictionary, frame: float) -> Dictionary:
-	var result = {}
+	var result: Dictionary = {}
 	for bone in skeleton.bones:
 		result[bone.id] = {"translation": bone.translation.duplicate(), "rotation": bone.rotation.duplicate(), "scale": bone.scale.duplicate()}
 	for track in clip.tracks.values():
-		var values = result[track.boneId][track.property]; var axis = AXES.find(track.axis)
-		values[axis] = sample_track(track, frame, values[axis])
+		var values: Array = result[track.boneId][track.property]
+		var ax: String = track.axis
+		var axis := 0 if ax == "x" else (1 if ax == "y" else 2)
+		values[axis] = sample_track(track, frame, float(values[axis]))
 	return result
 
 static func local_transform(local: Dictionary) -> Transform3D:
-	var r = local.rotation
-	var basis = Basis(Vector3.BACK, deg_to_rad(r[2])) * Basis(Vector3.UP, deg_to_rad(r[1])) * Basis(Vector3.RIGHT, deg_to_rad(r[0]))
-	basis = basis.scaled_local(Vector3(local.scale[0], local.scale[1], local.scale[2]))
-	return Transform3D(basis, Vector3(local.translation[0], local.translation[1], local.translation[2]))
+	var r: Array = local.rotation
+	var s: Array = local.scale
+	var t: Array = local.translation
+	var basis := Basis.from_euler(Vector3(deg_to_rad(float(r[0])), deg_to_rad(float(r[1])), deg_to_rad(float(r[2]))), EULER_ORDER_ZYX)
+	var sx := float(s[0]); var sy := float(s[1]); var sz := float(s[2])
+	if sx != 1.0 or sy != 1.0 or sz != 1.0:
+		basis = basis.scaled_local(Vector3(sx, sy, sz))
+	return Transform3D(basis, Vector3(float(t[0]), float(t[1]), float(t[2])))
 
-static func sample_pose(doc: Dictionary, clip_id: String, frame: float, raw: bool = false) -> Dictionary:
+static func world_from_locals(skeleton: Dictionary, locals: Dictionary) -> Dictionary:
+	var world: Dictionary = {}
+	var bones: Array = skeleton.bones
+	var deferred: Array = []
+	for bone in bones:
+		var bid = bone.id
+		var pid = bone.parentId
+		if pid == null:
+			world[bid] = local_transform(locals[bid])
+		elif world.has(pid):
+			world[bid] = world[pid] * local_transform(locals[bid])
+		else:
+			deferred.append(bone)
+	if not deferred.is_empty():
+		for _pass_index in range(deferred.size()):
+			var remaining: Array = []
+			for bone in deferred:
+				var bid = bone.id
+				var pid = bone.parentId
+				if world.has(pid):
+					world[bid] = world[pid] * local_transform(locals[bid])
+				else:
+					remaining.append(bone)
+			deferred = remaining
+			if deferred.is_empty():
+				break
+	return world
+
+static func _sample_root_base_translation(root_bone: Dictionary, clip: Dictionary) -> Array:
+	var base_t: Array = root_bone.translation.duplicate()
+	var rid: String = str(root_bone.id)
+	var start_frame := float(clip.rangeStart)
+	for track in clip.tracks.values():
+		if track.boneId == rid and track.property == "translation":
+			var ai := 0 if track.axis == "x" else (1 if track.axis == "y" else 2)
+			base_t[ai] = sample_track(track, start_frame, float(base_t[ai]))
+	return base_t
+
+static func sample_pose(doc: Dictionary, clip_id: String, frame: float, raw: bool = false, compute_world: bool = true) -> Dictionary:
 	var lib = doc.get("animationLibrary", {})
-	if not lib.get("clips", {}).has(clip_id): return _fail("CLIP_NOT_FOUND", "클립을 찾을 수 없습니다.")
+	var clips = lib.get("clips", {})
+	if not clips.has(clip_id): return _fail("CLIP_NOT_FOUND", "클립을 찾을 수 없습니다.")
 	if not is_finite(frame): return _fail("INVALID_FRAME", "프레임은 유한한 수여야 합니다.")
-	var clip = lib.clips[clip_id]; var skeleton = lib.skeletons[clip.skeletonId]
+	var clip: Dictionary = clips[clip_id]
+	var skeleton: Dictionary = lib.skeletons[clip.skeletonId]
 	frame = clampf(frame, 0.0, float(clip.durationFrames))
-	var locals = _locals(skeleton, clip, frame); var base = _locals(skeleton, clip, clip.rangeStart)
-	var preview_locals = locals.duplicate(true); var root_id = ""
+	var locals := _locals(skeleton, clip, frame)
+	var root_bone: Dictionary = {}
+	var root_id := ""
 	for bone in skeleton.bones:
-		if bone.parentId == null: root_id = bone.id
-	var delta = Vector3.ZERO
+		if bone.parentId == null:
+			root_bone = bone
+			root_id = str(bone.id)
+			break
+	var delta := Vector3.ZERO
+	var preview_locals := locals
 	if not root_id.is_empty():
-		for axis in range(3): delta[axis] = locals[root_id].translation[axis] - base[root_id].translation[axis]
+		var base_t := _sample_root_base_translation(root_bone, clip)
+		var cur_t: Array = locals[root_id].translation
+		delta = Vector3(float(cur_t[0]) - float(base_t[0]), float(cur_t[1]) - float(base_t[1]), float(cur_t[2]) - float(base_t[2]))
 		if clip.rootMotion in ["in_place", "extract"]:
-			preview_locals[root_id].translation[0] = base[root_id].translation[0]
-			preview_locals[root_id].translation[2] = base[root_id].translation[2]
-	var selected_locals = locals if raw else preview_locals
-	var world = {}; var pending = skeleton.bones.duplicate()
-	for pass_index in range(skeleton.bones.size()):
-		var remaining = []
-		for bone in pending:
-			if bone.parentId == null: world[bone.id] = local_transform(selected_locals[bone.id])
-			elif world.has(bone.parentId): world[bone.id] = world[bone.parentId] * local_transform(selected_locals[bone.id])
-			else: remaining.append(bone)
-		pending = remaining
-		if pending.is_empty(): break
+			preview_locals = locals.duplicate(false)
+			var root_copy: Dictionary = locals[root_id].duplicate(false)
+			root_copy.translation = [base_t[0], cur_t[1], base_t[2]]
+			preview_locals[root_id] = root_copy
+	var selected_locals := locals if raw else preview_locals
+	var world: Dictionary = world_from_locals(skeleton, selected_locals) if compute_world else {}
 	return {"ok": true, "clip_id": clip_id, "frame": frame, "fps": clip.fps, "seconds": frame / clip.fps, "locals": locals, "preview_locals": preview_locals, "world": world, "root_delta": delta, "root_id": root_id, "skeleton": skeleton}
 
 static func _require(command: Dictionary, fields: Array) -> String:
@@ -524,22 +620,62 @@ static func _apply(doc: Dictionary, c: Dictionary) -> String:
 		if lib.clips.has(node.get("clipAssetId", "")): node.clip = lib.clips[node.clipAssetId].name
 	return ""
 
-static func preview_commands(document: Dictionary, commands) -> Dictionary:
-	var issues = validate_document(document)
+static func _clone_document_for_commands(document: Dictionary, commands: Array) -> Dictionary:
+	var mutates_library := false
+	var touched_clips := {}
+	var full_lib_copy := false
+	for cmd in commands:
+		if not (cmd is Dictionary): continue
+		var op: String = str(cmd.get("op", ""))
+		if op.begins_with("asset_") and op != "asset_bind_network":
+			mutates_library = true
+			if op == "asset_import_clip":
+				pass
+			elif cmd.has("clip_id"):
+				touched_clips[str(cmd.clip_id)] = true
+			else:
+				full_lib_copy = true
+	var draft: Dictionary = {}
+	for k in document:
+		if k == "animationLibrary":
+			if not mutates_library:
+				draft[k] = document[k]
+			elif full_lib_copy:
+				draft[k] = document[k].duplicate(true)
+			else:
+				var src_lib: Dictionary = document[k]
+				var new_clips: Dictionary = src_lib.clips.duplicate(false)
+				for cid in touched_clips:
+					if new_clips.has(cid):
+						new_clips[cid] = new_clips[cid].duplicate(true)
+				draft[k] = {
+					"schema": src_lib.schema,
+					"skeletons": src_lib.skeletons.duplicate(false),
+					"clips": new_clips,
+				}
+		else:
+			var v = document[k]
+			draft[k] = v.duplicate(true) if (v is Dictionary or v is Array) else v
+	return draft
+
+static func preview_commands(document: Dictionary, commands, skip_initial_library_check: bool = false) -> Dictionary:
+	var issues = validate_document(document, skip_initial_library_check)
 	if not issues.is_empty(): return {"ok": false, "error": issues[0]}
 	if not commands is Array or commands.is_empty() or commands.size() > 32 or not _json_safe(commands, 0, [0]): return _fail("INVALID_BATCH", "1–32개 JSON 명령을 지정하세요.")
-	var draft = document.duplicate(true)
+	var draft = _clone_document_for_commands(document, commands)
 	for index in range(commands.size()):
 		if not commands[index] is Dictionary: return _fail("INVALID_COMMAND", "명령 객체가 필요합니다.", str(index))
+		var op_str: String = str(commands[index].get("op", ""))
+		var touches_lib: bool = op_str.begins_with("asset_") and op_str != "asset_bind_network"
 		var error = _apply(draft, commands[index])
 		if not error.is_empty(): return _fail("INVALID_COMMAND", error, str(index))
 		# A malformed early command must not reach the next command's property reads.
-		issues = validate_document(draft)
+		issues = validate_document(draft, not touches_lib)
 		if not issues.is_empty(): return {"ok": false, "error": issues[0]}
 	return {"ok": true, "document": draft, "changes": diff(document, draft), "validation": []}
 
 static func diff(before, after, path: String = "", target: String = "document") -> Array:
-	if before == after: return []
+	if is_same(before, after) or before == after: return []
 	var changes = []
 	if before is Dictionary and after is Dictionary:
 		var union = before.keys()

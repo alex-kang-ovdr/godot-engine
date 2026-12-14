@@ -1,6 +1,7 @@
 @tool
 extends Control
 ## Native key/curve editor. Preview changes are local until one release signal.
+const MotionFont = preload("res://addons/playforge_motion/ui/motion_font.gd")
 
 signal frame_selected(frame: float)
 signal key_selected(track_id: String, key_id: String)
@@ -50,7 +51,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
 	custom_minimum_size = Vector2(360, 128)
-	_font = ThemeDB.fallback_font
+	_font = MotionFont.get_ui_font()
 	tooltip_text = "클릭: 키 선택 · Ctrl+클릭: 추가/해제 · Shift+클릭: 구간 선택\n선택 키 드래그: 함께 이동 · Esc: 취소 · Delete: 선택 삭제\nCtrl+A: 채널 선택 · Ctrl+C/V: 키 복사/붙여넣기 · Ctrl+D: 선택 복제\n휠: 확대/축소 · Shift+휠 / 중간 버튼: 좌우 이동 · F: 전체 보기\n← →: 프레임 이동 · Alt+←/→: 선택 키 1f 이동\nDope Sheet: 시간만 이동 · Curves: 같은 채널의 값 이동"
 	queue_redraw()
 

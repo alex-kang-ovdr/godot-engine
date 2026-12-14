@@ -45,8 +45,53 @@ func configure(initial: Dictionary) -> Dictionary:
 func entry(commit_id: String) -> Dictionary:
 	return Model.entity(entries, commit_id)
 
+func selected_id() -> String:
+	return cursor_id if review_id.is_empty() else review_id
+
+func active_document_ref() -> Dictionary:
+	if review_id.is_empty():
+		return document
+	return entry(review_id).get("snapshot", document)
+
+func parent_snapshot_ref(commit_id: String = "") -> Dictionary:
+	var cid := selected_id() if commit_id.is_empty() else commit_id
+	var pid = entry(cid).get("parentId")
+	if pid == null:
+		return {}
+	return entry(str(pid)).get("snapshot", {})
+
 func snapshot(commit_id: String) -> Dictionary:
 	return entry(commit_id).get("snapshot", {}).duplicate(true)
+
+func get_ui_view() -> Dictionary:
+	var selected := selected_id()
+	var head = _branch(branch_id).get("headId", cursor_id)
+	var path = _path_to(head)
+	var index = path.find(cursor_id)
+	var branch_map := {}
+	for branch in branches: branch_map[branch.id] = branch
+	var sel_entry := entry(selected)
+	var sel_doc: Dictionary = sel_entry.get("snapshot", document)
+	return {
+		"document": sel_doc,
+		"selected_snapshot": sel_doc,
+		"live_document": document,
+		"entries": entries,
+		"branches": branch_map,
+		"branch_list": branches,
+		"revision": revision,
+		"cursor_id": cursor_id,
+		"branch_id": branch_id,
+		"review_id": review_id,
+		"selected_id": selected,
+		"selected_entry": sel_entry,
+		"reviewing": not review_id.is_empty(),
+		"can_undo": review_id.is_empty() and index > 0,
+		"can_redo": review_id.is_empty() and index >= 0 and index < path.size() - 1,
+		"editable": review_id.is_empty() and gesture_owner.is_empty(),
+		"active_gesture": gesture_owner,
+		"artifacts": artifact_events,
+	}
 
 func _branch(id_value: String) -> Dictionary:
 	return Model.entity(branches, id_value)
@@ -89,7 +134,7 @@ func apply_commands(commands: Array, label: String, source: String = "user", bas
 	if base_revision >= 0 and base_revision != revision: return _failure("STALE_REVISION", "현재 리비전을 다시 읽고 요청하세요.")
 	if not request_id.is_empty() and request_receipts.size() >= 1024: return _failure("REQUEST_LIMIT", "1024개 요청 기록 제한입니다. 새 세션에서 계속하세요.")
 	if entries.size() >= MAX_ENTRIES: return _failure("HISTORY_LIMIT", "256개 작업 기록 제한입니다. 문서를 새 세션으로 저장하세요.")
-	var preview = Model.preview_commands(document, commands)
+	var preview = Model.preview_commands(document, commands, true)
 	if not preview.ok: return preview
 	if preview.changes.is_empty():
 		if not request_id.is_empty(): request_receipts[request_id] = {"fingerprint": fingerprint, "commit_id": cursor_id}
@@ -101,8 +146,8 @@ func apply_commands(commands: Array, label: String, source: String = "user", bas
 	var id_value = _new_id("c", entries)
 	var parent = cursor_id
 	revision += 1
-	var commit = {"id": id_value, "parentId": parent, "branchId": branch_id, "source": source, "label": label, "tool": "motion_apply_commands", "arguments": {"commands": commands.duplicate(true)}, "transactionId": request_id, "requestId": request_id, "revision": revision, "createdAt": _now(), "changes": preview.changes.duplicate(true), "snapshot": preview.document.duplicate(true)}
-	entries.append(commit); cursor_id = id_value; _branch(branch_id).headId = id_value; document = preview.document.duplicate(true)
+	var commit = {"id": id_value, "parentId": parent, "branchId": branch_id, "source": source, "label": label, "tool": "motion_apply_commands", "arguments": {"commands": commands.duplicate(true)}, "transactionId": request_id, "requestId": request_id, "revision": revision, "createdAt": _now(), "changes": preview.changes, "snapshot": preview.document}
+	entries.append(commit); cursor_id = id_value; _branch(branch_id).headId = id_value; document = preview.document
 	if not request_id.is_empty(): request_receipts[request_id] = {"fingerprint": fingerprint, "commit_id": id_value}
 	changed.emit()
 	return {"ok": true, "commit_id": id_value, "commitId": id_value, "revision": revision, "branch_id": branch_id, "changes": preview.changes, "parent_id": parent}
@@ -115,7 +160,7 @@ func navigate_to(commit_id: String, branch: String = "") -> Dictionary:
 	var selected_branch = _branch(target_branch)
 	if selected_branch.is_empty() or commit_id not in _path_to(selected_branch.headId): return _failure("BRANCH_MISMATCH", "해당 분기에 속한 기록을 선택하세요.")
 	var previous = cursor_id
-	cursor_id = commit_id; branch_id = target_branch; review_id = ""; document = target.snapshot.duplicate(true); revision += 1
+	cursor_id = commit_id; branch_id = target_branch; review_id = ""; document = target.snapshot; revision += 1
 	navigation.append({"kind": "navigate", "from": previous, "to": cursor_id, "branchId": branch_id, "revision": revision, "createdAt": _now()})
 	if navigation.size() > 2048: navigation.pop_front()
 	changed.emit()
@@ -193,9 +238,36 @@ static func _artifact_source_error(receipt: Dictionary, snapshot_doc: Dictionary
 func export_session() -> Dictionary:
 	return {"schema": SCHEMA, "scope": "native-godot-editor", "sourceIdentity": "local source tag; not authenticated identity", "sessionId": session_id, "createdAt": created_at, "revision": revision, "branchId": branch_id, "cursorId": cursor_id, "headId": _branch(branch_id).get("headId", cursor_id), "reviewId": null if review_id.is_empty() else review_id, "branches": branches.duplicate(true), "commits": entries.duplicate(true), "navigation": navigation.duplicate(true), "nativeRequestReceipts": request_receipts.duplicate(true), "artifactEvents": artifact_events.duplicate(true)}
 
+func load_trusted_session(data: Dictionary) -> Dictionary:
+	if not gesture_owner.is_empty(): return _failure("EDITOR_BUSY", "편집 동작이 진행 중입니다.")
+	if data.get("schema") != SCHEMA or not data.get("commits") is Array or not data.get("branches") is Array or data.commits.is_empty() or data.branches.is_empty():
+		return _failure("INVALID_SCHEMA", "지원하는 작업 기록 세션이 아닙니다.")
+	var ids := {}
+	for c in data.commits:
+		ids[c.id] = c
+	var cid := str(data.get("cursorId", ""))
+	if not ids.has(cid):
+		return _failure("INVALID_CURSOR", "현재 작업 커서가 올바르지 않습니다.")
+	var new_review = data.get("reviewId", null)
+	entries = data.commits.duplicate(false)
+	branches = data.branches.duplicate(true)
+	revision = int(data.get("revision", 0))
+	branch_id = str(data.get("branchId", "b000"))
+	cursor_id = cid
+	review_id = "" if new_review == null else str(new_review)
+	document = ids[cursor_id].snapshot
+	artifact_events = data.get("artifactEvents", []).duplicate(true)
+	request_receipts = data.get("nativeRequestReceipts", {}).duplicate(true)
+	navigation = data.get("navigation", []).duplicate(true)
+	session_id = str(data.get("sessionId", "native-import"))
+	created_at = str(data.get("createdAt", _now()))
+	changed.emit()
+	return {"ok": true, "revision": revision, "commit_id": cursor_id, "commitId": cursor_id, "branch_id": branch_id}
+
 func load_session(data) -> Dictionary:
 	if not gesture_owner.is_empty(): return _failure("EDITOR_BUSY", "편집 동작이 진행 중입니다.")
-	if not data is Dictionary or not Model._json_safe(data, 0, [0]) or JSON.stringify(data).length() > MAX_SESSION_BYTES: return _failure("INVALID_SESSION", "유효한 50 MiB 이하 JSON 세션이 필요합니다.")
+	var budget := [0, 0]
+	if not data is Dictionary or not Model._json_safe(data, 0, budget) or (budget[1] > 36 * 1024 * 1024 and JSON.stringify(data).length() > MAX_SESSION_BYTES): return _failure("INVALID_SESSION", "유효한 50 MiB 이하 JSON 세션이 필요합니다.")
 	if data.get("schema") != SCHEMA or not data.get("commits") is Array or not data.get("branches") is Array: return _failure("INVALID_SCHEMA", "지원하는 작업 기록 세션이 아닙니다.")
 	if data.commits.is_empty() or data.commits.size() > MAX_ENTRIES or data.branches.is_empty() or data.branches.size() > 64: return _failure("HISTORY_LIMIT", "작업 또는 분기 개수 제한을 확인하세요.")
 	if not Model._num(data.get("revision"), 0, 9007199254740991.0, true): return _failure("INVALID_REVISION", "세션 리비전을 확인하세요.")

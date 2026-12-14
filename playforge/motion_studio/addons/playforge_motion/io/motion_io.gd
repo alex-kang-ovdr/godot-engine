@@ -333,22 +333,77 @@ static func to_animation(clip: Dictionary, skeleton: Dictionary) -> Animation:
 		return null
 	var animation = Animation.new()
 	animation.resource_name = str(clip.name)
-	animation.length = float(frames) / float(clip.fps)
+	var fps_f := float(clip.fps)
+	var inv_fps := 1.0 / fps_f
+	animation.length = float(frames) * inv_fps
 	animation.loop_mode = Animation.LOOP_LINEAR if clip.loop else Animation.LOOP_NONE
 	var names = _bone_names(skeleton)
+	# Pre-index tracks once in O(T) instead of O(bones * frames * 9 * tracks) linear scans.
+	var track_map: Dictionary = {} # boneId -> Array[9] (tx,ty,tz, rx,ry,rz, sx,sy,sz)
+	for track in clip.get("tracks", {}).values():
+		var bid := str(track.boneId)
+		var slot: Array
+		if track_map.has(bid):
+			slot = track_map[bid]
+		else:
+			slot = [null, null, null, null, null, null, null, null, null]
+			track_map[bid] = slot
+		var p_off := 0 if track.property == "translation" else (3 if track.property == "rotation" else 6)
+		var a_off := 0 if track.axis == "x" else (1 if track.axis == "y" else 2)
+		slot[p_off + a_off] = track
+	var root_policy := str(clip.rootMotion)
+	var range_start := float(clip.rangeStart)
+	var lock_root_xz := (root_policy != "preserve")
 	for bone in skeleton.bones:
+		var bid := str(bone.id)
 		var position = animation.add_track(Animation.TYPE_POSITION_3D)
 		var rotation = animation.add_track(Animation.TYPE_ROTATION_3D)
 		var scale = animation.add_track(Animation.TYPE_SCALE_3D)
-		for ti in [position, rotation, scale]:
-			animation.track_set_path(ti, NodePath("Skeleton3D:" + names[bone.id]))
-			animation.track_set_interpolation_type(ti, Animation.INTERPOLATION_LINEAR)
+		var track_path := NodePath("Skeleton3D:" + names[bid])
+		animation.track_set_path(position, track_path)
+		animation.track_set_path(rotation, track_path)
+		animation.track_set_path(scale, track_path)
+		animation.track_set_interpolation_type(position, Animation.INTERPOLATION_LINEAR)
+		animation.track_set_interpolation_type(rotation, Animation.INTERPOLATION_LINEAR)
+		animation.track_set_interpolation_type(scale, Animation.INTERPOLATION_LINEAR)
+		var rest_t: Array = bone.translation
+		var rest_r: Array = bone.rotation
+		var rest_s: Array = bone.scale
+		var tx0 := float(rest_t[0]); var ty0 := float(rest_t[1]); var tz0 := float(rest_t[2])
+		var rx0 := float(rest_r[0]); var ry0 := float(rest_r[1]); var rz0 := float(rest_r[2])
+		var sx0 := float(rest_s[0]); var sy0 := float(rest_s[1]); var sz0 := float(rest_s[2])
+		if not track_map.has(bid):
+			var rest_pos := Vector3(tx0, ty0, tz0)
+			var rest_quat := Basis.from_euler(Vector3(deg_to_rad(rx0), deg_to_rad(ry0), deg_to_rad(rz0)), EULER_ORDER_ZYX).get_rotation_quaternion()
+			var rest_scl := Vector3(sx0, sy0, sz0)
+			animation.position_track_insert_key(position, 0.0, rest_pos)
+			animation.rotation_track_insert_key(rotation, 0.0, rest_quat)
+			animation.scale_track_insert_key(scale, 0.0, rest_scl)
+			if frames > 0:
+				animation.position_track_insert_key(position, animation.length, rest_pos)
+				animation.rotation_track_insert_key(rotation, animation.length, rest_quat)
+				animation.scale_track_insert_key(scale, animation.length, rest_scl)
+			continue
+		var slot: Array = track_map[bid]
+		var is_root: bool = (bone.parentId == null)
+		var lock_xz: bool = lock_root_xz and is_root
+		var base_tx := tx0 if slot[0] == null else sample_track(slot[0], range_start, tx0)
+		var base_tz := tz0 if slot[2] == null else sample_track(slot[2], range_start, tz0)
 		for frame in range(frames + 1):
-			var local = _local(clip, bone, frame, str(clip.rootMotion), int(clip.rangeStart))
-			var time = float(frame) / float(clip.fps)
-			animation.position_track_insert_key(position, time, local.origin)
-			animation.rotation_track_insert_key(rotation, time, local.basis.orthonormalized().get_rotation_quaternion())
-			animation.scale_track_insert_key(scale, time, local.basis.get_scale())
+			var f_f := float(frame)
+			var time := f_f * inv_fps
+			var px := base_tx if lock_xz else (tx0 if slot[0] == null else sample_track(slot[0], f_f, tx0))
+			var py := ty0 if slot[1] == null else sample_track(slot[1], f_f, ty0)
+			var pz := base_tz if lock_xz else (tz0 if slot[2] == null else sample_track(slot[2], f_f, tz0))
+			var rx := rx0 if slot[3] == null else sample_track(slot[3], f_f, rx0)
+			var ry := ry0 if slot[4] == null else sample_track(slot[4], f_f, ry0)
+			var rz := rz0 if slot[5] == null else sample_track(slot[5], f_f, rz0)
+			var sx := sx0 if slot[6] == null else sample_track(slot[6], f_f, sx0)
+			var sy := sy0 if slot[7] == null else sample_track(slot[7], f_f, sy0)
+			var sz := sz0 if slot[8] == null else sample_track(slot[8], f_f, sz0)
+			animation.position_track_insert_key(position, time, Vector3(px, py, pz))
+			animation.rotation_track_insert_key(rotation, time, Basis.from_euler(Vector3(deg_to_rad(rx), deg_to_rad(ry), deg_to_rad(rz)), EULER_ORDER_ZYX).get_rotation_quaternion())
+			animation.scale_track_insert_key(scale, time, Vector3(sx, sy, sz))
 	animation.set_meta("playforge_clip_id", clip.id)
 	animation.set_meta("playforge_skeleton_id", skeleton.id)
 	animation.set_meta("playforge_source_fps", clip.fps)

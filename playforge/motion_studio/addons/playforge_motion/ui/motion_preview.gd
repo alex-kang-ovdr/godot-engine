@@ -1,6 +1,7 @@
 @tool
 extends SubViewportContainer
 ## Native studio preview. All body and reference geometry uses sampled FK transforms.
+const MotionFont = preload("res://addons/playforge_motion/ui/motion_font.gd")
 
 signal bone_selected(bone_id: String)
 
@@ -461,7 +462,7 @@ func _project(point: Vector3) -> Vector2:
 
 func _draw_overlay(canvas: Control) -> void:
 	if not is_instance_valid(_camera): return
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = MotionFont.get_ui_font()
 	if _show_skeleton: _draw_skeleton(canvas, _pose_world, Color(SAGE, 0.52))
 	if not _reference_world.is_empty(): _draw_skeleton(canvas, _reference_world, Color(AMBER, 0.65))
 	_draw_ik_markers(canvas)
@@ -513,7 +514,7 @@ func _draw_skeleton(canvas: Control, world: Dictionary, color: Color) -> void:
 
 
 func _draw_ik_markers(canvas: Control) -> void:
-	var font: Font = ThemeDB.fallback_font
+	var font: Font = MotionFont.get_ui_font()
 	var target_color := Color("8ccfd0")
 	for marker in _ik_markers.values():
 		var target_data = marker.get("target", [])

@@ -2383,7 +2383,7 @@
       "PROXY_CLIP": 3,
       "REF_POSE": 1
     },
-    "elapsed_ms": 8520.4,
+    "elapsed_ms": 7259.0,
     "event_match_pct": 100.0,
     "exact_clip_pose_rms_mean_mm": 155.51,
     "godot_deterministic_ok": 47,

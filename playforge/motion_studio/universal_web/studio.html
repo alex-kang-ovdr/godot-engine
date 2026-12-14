@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>PlayForge Motion Studio — Engine-Agnostic Universal Web Tool</title>
+<style>
+:root{
+  --bg:#0d181e; --surface:#14252d; --surface2:#1a2f39; --surface3:#203945;
+  --line:#2f454e; --line2:#456069; --text:#e7efe8; --muted:#9bb0b4;
+  --sage:#b3ceaf; --sage-dim:#243d32; --sage-b:#597e64;
+  --amber:#e0c07c; --amber-dim:#372d1c; --amber-b:#836a3c;
+  --teal:#6fe3d0; --danger:#e38c84;
+  --mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+  --sans:"Pretendard","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:13px/1.5 var(--sans);overflow:hidden}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:inherit;text-decoration:none}
+
+/* Top Bar */
+.topbar{height:48px;display:flex;align-items:center;gap:8px;padding:0 12px;background:#112028;border-bottom:1px solid var(--line);overflow-x:auto}
+.brand{display:flex;align-items:center;gap:9px;white-space:nowrap;flex-shrink:0;padding-right:8px;border-right:1px solid var(--line)}
+.brand-mark{width:24px;height:26px;position:relative;border:1.5px solid var(--sage);border-radius:2px 8px 2px 2px}
+.brand-mark:before{content:"";position:absolute;left:6px;top:5px;width:9px;height:5px;border:1.5px solid var(--sage);border-radius:0 4px 4px 0}
+.brand-mark:after{content:"";position:absolute;left:6px;top:11px;height:8px;border-left:1.5px solid var(--sage)}
+.brand b{display:block;font-size:12px;letter-spacing:.08em;color:var(--text)}
+.brand small{display:block;font:9px/1.2 var(--mono);letter-spacing:.1em;color:var(--sage)}
+
+.engine-select{background:var(--surface2);border:1px solid var(--sage-b);border-radius:6px;padding:3px 8px;height:28px;font-size:12px;color:#dff0dc;width:210px;flex-shrink:0}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font:600 11px/1.2 var(--mono);white-space:nowrap;flex-shrink:0}
+.pill-sage{background:var(--sage-dim);border:1px solid var(--sage-b);color:var(--sage)}
+.pill-amber{background:var(--amber-dim);border:1px solid var(--amber-b);color:var(--amber)}
+.pill-dot{width:6px;height:6px;border-radius:50%;background:var(--sage)}
+.pill-amber .pill-dot{background:var(--amber)}
+
+.btn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border:1px solid var(--line2);border-radius:6px;background:var(--surface2);color:var(--text);font-size:12px;white-space:nowrap;flex-shrink:0}
+.btn:hover:not(:disabled){background:var(--surface3);border-color:var(--sage)}
+.btn:disabled{opacity:.42;cursor:not-allowed}
+.btn-sage{background:var(--sage-dim);border-color:var(--sage-b);color:#e2f2df;font-weight:600}
+.btn-sage:hover:not(:disabled){background:#2f5041}
+.btn-amber{background:var(--amber-dim);border-color:var(--amber-b);color:#f4da9d;font-weight:600}
+.btn-amber:hover:not(:disabled){background:#493b23}
+.btn-sm{padding:3px 8px;font-size:11px}
+.spacer{flex:1 1 auto;min-width:8px}
+
+/* Main Workspace Layout */
+.app{display:grid;grid-template-columns:255px 1fr 330px;height:calc(100% - 48px - 26px)}
+.left-col{display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--surface);overflow:hidden}
+.center-col{display:flex;flex-direction:column;background:var(--bg);overflow:hidden;min-width:0}
+.right-col{display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--surface);overflow:hidden}
+
+/* Tabs */
+.ws-tabs{display:flex;background:#101f26;border-bottom:1px solid var(--line);overflow-x:auto;flex-shrink:0}
+.ws-tab{padding:8px 14px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--muted);font-size:12px;font-weight:550;white-space:nowrap}
+.ws-tab small{font:10px var(--mono);color:#7b969c;margin-right:6px}
+.ws-tab.active{background:var(--sage-dim);color:#edf6eb;box-shadow:inset 0 -2px var(--sage)}
+.ws-tab.active small{color:var(--sage)}
+.ws-tab:hover:not(.active){background:#182b33;color:var(--text)}
+
+/* Viewport + Bottom Dock */
+.viewport-wrap{position:relative;flex:1 1 54%;min-height:210px;border-bottom:1px solid var(--line);background:#0c171d}
+.viewport-wrap canvas{display:block;width:100%;height:100%}
+.vp-toolbar{position:absolute;top:8px;left:50%;transform:translateX(-50%);display:flex;gap:5px;padding:4px 6px;border-radius:8px;background:rgba(15,28,34,.88);border:1px solid var(--line);backdrop-filter:blur(8px)}
+
+.bottom-dock{flex:1 1 46%;min-height:220px;display:flex;flex-direction:column;background:var(--surface);overflow:hidden}
+.dock-head{display:flex;align-items:center;gap:6px;padding:6px 10px;border-bottom:1px solid var(--line);background:#122229;flex-wrap:wrap;flex-shrink:0}
+.dock-body{flex:1;overflow:auto;position:relative;min-height:0}
+.dock-body canvas{display:block;width:100%;height:100%}
+
+/* Left & Right Panel Sections */
+.sec-head{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;background:#122229;border-bottom:1px solid var(--line);font:600 10px/1.2 var(--mono);letter-spacing:.12em;color:var(--sage);text-transform:uppercase;flex-shrink:0}
+.sec-body{padding:8px 10px;overflow:auto}
+.list-box{flex:0 0 185px;overflow:auto;padding:6px 8px;border-bottom:1px solid var(--line)}
+.tree-box{flex:1 1 auto;overflow:auto;padding:6px 8px}
+
+.clip-item,.bone-item,.commit-item{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border-radius:6px;border:1px solid transparent;cursor:pointer;font-size:12px}
+.clip-item:hover,.bone-item:hover,.commit-item:hover{background:#1c333d}
+.clip-item.active,.bone-item.active,.commit-item.active{background:var(--sage-dim);border-color:var(--sage-b);color:#eef7ec}
+.clip-item small,.commit-item small{font:10px var(--mono);color:var(--muted)}
+.bone-item{padding:4px 8px;font-size:12px}
+
+/* Forms & Cards */
+.field-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.field{display:flex;flex-direction:column;gap:3px;margin-bottom:7px}
+.field label{font:600 10px var(--mono);color:var(--muted);letter-spacing:.06em;text-transform:uppercase}
+.field input,.field select,.field textarea{background:#0e1c23;border:1px solid var(--line);border-radius:5px;padding:5px 7px;font-size:12px;width:100%}
+.field input:focus,.field select:focus,.field textarea:focus{outline:none;border-color:var(--sage)}
+.field input[type="range"]{padding:0;accent-color:var(--sage)}
+.card{background:#112028;border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:8px}
+.card h4{margin:0 0 6px;font-size:12px;color:var(--sage);font-weight:650}
+.code-box{background:#0b151a;border:1px solid var(--line);border-radius:6px;padding:8px 10px;font:11px/1.55 var(--mono);color:#cfe2d0;overflow:auto;white-space:pre;max-height:210px}
+
+/* Network Graph Nodes */
+.graph-canvas{display:grid;grid-template-columns:repeat(5,minmax(130px,1fr));gap:10px;padding:12px;align-items:center}
+.g-node{background:#12242c;border:1px solid var(--line2);border-radius:8px;padding:8px 10px;cursor:pointer}
+.g-node.active{border-color:var(--amber);background:#223232}
+.g-node .g-type{font:600 9px var(--mono);letter-spacing:.1em;color:var(--sage);text-transform:uppercase}
+.g-node .g-title{font-weight:650;font-size:12px;margin:2px 0 4px}
+.g-node .g-meta{font:10px var(--mono);color:var(--muted)}
+.w-bar{height:5px;border-radius:3px;background:#0d1a21;overflow:hidden;margin-top:4px}
+.w-fill{height:100%;background:linear-gradient(90deg,var(--sage),var(--amber))}
+
+/* Tables */
+table.diff-tbl{width:100%;border-collapse:collapse;font-size:11px}
+table.diff-tbl th{text-align:left;padding:5px 7px;background:#101f27;color:var(--muted);font:600 10px var(--mono);border-bottom:1px solid var(--line)}
+table.diff-tbl td{padding:5px 7px;border-bottom:1px solid #20333c;font-family:var(--mono);word-break:break-all}
+.v-old{color:var(--amber)}
+.v-new{color:var(--sage)}
+
+/* Status Bar */
+.statusbar{height:26px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;background:#0e1b22;border-top:1px solid var(--line);font:11px var(--mono);color:var(--muted)}
+.statusbar b{color:var(--sage);font-weight:600}
+
+[hidden]{display:none !important}
+@media(max-width:1100px){
+  .app{grid-template-columns:210px 1fr 270px}
+}
+@media(max-width:860px){
+  html,body{overflow:auto}
+  .app{grid-template-columns:1fr;height:auto}
+  .viewport-wrap{height:340px}
+  .bottom-dock{height:320px}
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <span><b>PLAYFORGE</b><small>UNIVERSAL MOTION STUDIO · ENGINE-AGNOSTIC WEB</small></span>
+  </div>
+
+  <select id="engine-profile" class="engine-select" title="연동 대상 게임 엔진 좌표계·익스포트 프로파일 선택">
+    <option value="canonical">Universal Canonical (RH · Y-Up · m)</option>
+    <option value="unreal">Unreal Engine 5 (LH · Z-Up · cm)</option>
+    <option value="unity">Unity (LH · Y-Up · m)</option>
+    <option value="godot">Godot 4.x (RH · Y-Up · m)</option>
+    <option value="threejs">Three.js / WebGPU (RH · Y-Up · m)</option>
+    <option value="custom">Custom C++ / Rust Engine</option>
+  </select>
+
+  <span id="mode-pill" class="pill pill-sage"><span class="pill-dot"></span>AUTHOR / LIVE</span>
+  <span id="bridge-pill" class="pill pill-sage" title="외부 엔진과 HTTP/SSE로 실시간 포즈·세션을 동기화합니다">BRIDGE READY</span>
+
+  <button id="btn-undo" class="btn btn-sm" title="Undo (Ctrl+Z)">↶ Undo</button>
+  <button id="btn-redo" class="btn btn-sm" title="Redo (Ctrl+Y)">↷ Redo</button>
+  <button id="btn-load-review" class="btn btn-sm btn-amber" title="아카이브의 멀티 커밋 검토 세션 로드">리뷰 세션 예제</button>
+  <button id="btn-save-session" class="btn btn-sm">세션 저장</button>
+  <label class="btn btn-sm" style="cursor:pointer">세션 열기<input id="input-load-session" type="file" accept=".json" hidden></label>
+
+  <span class="spacer"></span>
+  <a class="btn btn-sm btn-sage" href="/docs/index.html" target="_blank" rel="noopener">범용 아키텍처 가이드 ↗</a>
+  <a class="btn btn-sm" href="/compare" target="_blank" rel="noopener">Havok 47종 비교 ↗</a>
+  <a class="btn btn-sm" href="/gallery" target="_blank" rel="noopener">증거 갤러리 ↗</a>
+</header>
+
+<div class="app">
+  <!-- LEFT COLUMN: Animation Library & Skeleton Tree -->
+  <aside class="left-col">
+    <div class="sec-head">
+      <span>Animation Library</span>
+      <span id="clip-count">0/0</span>
+    </div>
+    <div style="padding:6px 8px;border-bottom:1px solid var(--line);display:flex;gap:4px">
+      <input id="clip-search" placeholder="클립 검색…" style="flex:1;background:#0e1c23;border:1px solid var(--line);border-radius:5px;padding:4px 7px;font-size:12px">
+      <button id="btn-dup-clip" class="btn btn-sm" title="현재 클립 복제">복제</button>
+    </div>
+    <div id="clip-list" class="list-box"></div>
+
+    <div class="sec-head">
+      <span>Skeleton Hierarchy</span>
+      <span id="bone-count">0 bones</span>
+    </div>
+    <div id="bone-tree" class="tree-box"></div>
+  </aside>
+
+  <!-- CENTER COLUMN: 5-Tab Workspace + Universal 3D Viewport + Bottom Interactive Dock -->
+  <main class="center-col">
+    <nav class="ws-tabs" role="tablist">
+      <button class="ws-tab active" data-tab="assets"><small>01</small>Animation Assets</button>
+      <button class="ws-tab" data-tab="network"><small>02</small>Motion Network &amp; IK</button>
+      <button class="ws-tab" data-tab="events"><small>03</small>Events &amp; Physics</button>
+      <button class="ws-tab" data-tab="review"><small>04</small>Agent Review</button>
+      <button class="ws-tab" data-tab="bridge"><small>05</small>Engine Bridge &amp; MCP</button>
+    </nav>
+
+    <div class="viewport-wrap">
+      <canvas id="viewport-canvas"></canvas>
+      <div class="vp-toolbar">
+        <button id="vp-play" class="btn btn-sm btn-sage">▶ Play</button>
+        <button id="vp-step-prev" class="btn btn-sm">-1f</button>
+        <button id="vp-step-next" class="btn btn-sm">+1f</button>
+        <button id="vp-ghost" class="btn btn-sm">이전 포즈 Ghost</button>
+        <button id="vp-skel" class="btn btn-sm btn-sage">Bones</button>
+        <button id="vp-reset-cam" class="btn btn-sm">카메라 정렬</button>
+        <button id="vp-push-bridge" class="btn btn-sm btn-amber" title="현재 포즈를 외부 엔진 브리지(/api/universal/bridge/state)로 즉시 전송">엔진 브리지 송출 ↗</button>
+      </div>
+    </div>
+
+    <section class="bottom-dock">
+      <!-- TAB 01: Curve & Multi-Key Timeline -->
+      <div id="dock-assets" class="dock-pane" style="display:flex;flex-direction:column;height:100%">
+        <div class="dock-head">
+          <span style="font:600 11px var(--mono);color:var(--sage)">CURVE / MULTI-KEY</span>
+          <input id="scrub-slider" type="range" min="0" max="60" step="0.5" value="15" style="width:150px">
+          <span id="transport-readout" style="font:11px var(--mono);color:var(--amber)">015f / 60f</span>
+          <span class="spacer"></span>
+          <span id="sel-keys-label" style="font:11px var(--mono);color:var(--muted)">선택 키: 0</span>
+          <button id="btn-sel-all" class="btn btn-sm">전체 선택</button>
+          <button id="btn-copy-keys" class="btn btn-sm">복사</button>
+          <button id="btn-paste-keys" class="btn btn-sm">붙여넣기</button>
+          <button id="btn-move-left" class="btn btn-sm">-5f 이동</button>
+          <button id="btn-move-right" class="btn btn-sm">+5f 이동</button>
+          <select id="batch-interp" class="btn btn-sm" style="background:#14252d">
+            <option value="">보간 일괄 변경…</option>
+            <option value="cubic">cubic</option>
+            <option value="linear">linear</option>
+            <option value="step">step</option>
+          </select>
+        </div>
+        <div class="dock-body">
+          <canvas id="timeline-canvas"></canvas>
+        </div>
+      </div>
+
+      <!-- TAB 02: Motion Network & Live IK -->
+      <div id="dock-network" class="dock-pane" hidden style="display:flex;flex-direction:column;height:100%">
+        <div class="dock-head">
+          <span style="font:600 11px var(--mono);color:var(--sage)">MOTION NETWORK GRAPH</span>
+          <label style="font:11px var(--mono)">Speed <input id="net-speed" type="range" min="0" max="6" step="0.05" value="2.2" style="width:95px"> <b id="net-speed-val">2.20</b></label>
+          <label style="font:11px var(--mono)">Blend <input id="net-blend" type="range" min="0" max="1" step="0.02" value="0.65" style="width:80px"> <b id="net-blend-val">0.65</b></label>
+          <span class="spacer"></span>
+          <button id="btn-commit-params" class="btn btn-sm">제어 값 기록</button>
+          <button id="btn-bake-graph" class="btn btn-sm btn-sage">Graph Bake → 새 클립</button>
+        </div>
+        <div class="dock-body">
+          <div id="graph-nodes" class="graph-canvas"></div>
+        </div>
+      </div>
+
+      <!-- TAB 03: Events & Physics Timeline -->
+      <div id="dock-events" class="dock-pane" hidden style="display:flex;flex-direction:column;height:100%">
+        <div class="dock-head">
+          <span style="font:600 11px var(--mono);color:var(--sage)">BEHAVIOUR / FORCE / ACTION TIMELINE (0–180f)</span>
+          <span style="font:11px var(--muted)">구간 바를 드래그해 이동 · 양 끝을 드래그해 시작/끝 조절</span>
+        </div>
+        <div class="dock-body">
+          <canvas id="events-canvas"></canvas>
+        </div>
+      </div>
+
+      <!-- TAB 04: Agent Review & Diff Table -->
+      <div id="dock-review" class="dock-pane" hidden style="display:flex;flex-direction:column;height:100%">
+        <div class="dock-head">
+          <span style="font:600 11px var(--mono);color:var(--amber)">COMMIT JOURNAL &amp; DIFF REVIEW</span>
+          <select id="branch-select" class="btn btn-sm" style="background:#14252d"></select>
+          <button id="btn-replay" class="btn btn-sm btn-amber">▶ Replay</button>
+          <button id="btn-live" class="btn btn-sm btn-sage">Live 복귀</button>
+          <button id="btn-fork" class="btn btn-sm">여기서 Fork</button>
+          <span class="spacer"></span>
+          <span id="review-summary" style="font:11px var(--mono);color:var(--muted)"></span>
+        </div>
+        <div class="dock-body" style="padding:8px 10px">
+          <table class="diff-tbl">
+            <thead><tr><th>TARGET</th><th>PATH</th><th>BEFORE</th><th>AFTER</th></tr></thead>
+            <tbody id="diff-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- TAB 05: Universal Engine Bridge, Exporters & Agent MCP -->
+      <div id="dock-bridge" class="dock-pane" hidden style="display:flex;flex-direction:column;height:100%">
+        <div class="dock-head">
+          <span style="font:600 11px var(--mono);color:var(--teal)">ENGINE-AGNOSTIC EXPORTERS &amp; LIVE BRIDGE</span>
+          <select id="export-root-policy" class="btn btn-sm" style="background:#14252d">
+            <option value="in_place">Root: in_place</option>
+            <option value="preserve">Root: preserve</option>
+            <option value="extract">Root: extract</option>
+          </select>
+          <button id="btn-export-fbx" class="btn btn-sm btn-sage">ASCII FBX 7.4 다운로드</button>
+          <button id="btn-export-gltf" class="btn btn-sm btn-sage">glTF 2.0 다운로드</button>
+          <button id="btn-export-json" class="btn btn-sm">Canonical .motion.json</button>
+          <span class="spacer"></span>
+          <button id="btn-copy-snippet" class="btn btn-sm btn-amber">연동 코드 복사</button>
+        </div>
+        <div class="dock-body" style="padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="card" style="margin:0">
+            <h4 id="adapter-snippet-title">엔진 연동 어댑터 코드 (HTTP/SSE + 좌표 변환)</h4>
+            <pre id="adapter-snippet" class="code-box"></pre>
+          </div>
+          <div class="card" style="margin:0">
+            <h4>Agent / MCP Semantic Command 콘솔 (Preview → Apply)</h4>
+            <textarea id="agent-cmd-input" rows="5" style="width:100%;background:#0b151a;border:1px solid var(--line);border-radius:6px;padding:7px;font:11px/1.5 var(--mono);color:#dce9dd">[
+  {"op": "set_parameters", "values": {"speed": 3.4, "blend": 0.72}},
+  {"op": "set_event_strength", "event_id": "recover", "value": 0.85}
+]</textarea>
+            <div style="display:flex;gap:6px;margin-top:6px">
+              <button id="btn-agent-preview" class="btn btn-sm">1. 변경안 미리보기</button>
+              <button id="btn-agent-apply" class="btn btn-sm btn-sage" disabled>2. 원자적 적용 (Apply)</button>
+              <span id="agent-rev-badge" style="margin-left:auto;font:11px var(--mono);color:var(--amber)"></span>
+            </div>
+            <pre id="agent-preview-out" class="code-box" style="margin-top:6px;max-height:92px">Preview를 눌러 변경 전후와 revision을 검증하세요.</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- RIGHT COLUMN: Context-Sensitive Inspector (Key / Clip / IK / Physics / Commits) -->
+  <aside class="right-col">
+    <div class="sec-head">
+      <span id="right-panel-title">Inspector · Key &amp; Clip</span>
+      <span id="rev-badge">c000 · r0</span>
+    </div>
+    <div id="right-panel-body" class="sec-body"></div>
+  </aside>
+</div>
+
+<footer class="statusbar">
+  <span id="status-msg">준비됨 · 특정 엔진 종속성 없는 범용 웹 Motion Studio (Canonical RH · Y-Up · Meter)</span>
+  <span id="hash-status">SCHEMA: <b>playforge.motion-document/v1</b></span>
+</footer>
+
+<script type="module" src="/universal/studio.js"></script>
+</body>
+</html>

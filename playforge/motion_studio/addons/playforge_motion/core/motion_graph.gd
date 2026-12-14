@@ -15,21 +15,31 @@ class PreparedGraph extends RefCounted:
 	var _source_hash: String
 	var _source_hash_scheme: String
 	var _evaluator: Callable
+	var _nodes_map: Dictionary
+	var _inputs_map: Dictionary
+	var _unbound_diags: Array
+	var _hasher: Callable
 
-	func _init(snapshot: Dictionary, output_id: String, source_hash: String, source_hash_scheme: String, evaluator: Callable) -> void:
+	func _init(snapshot: Dictionary, output_id: String, source_hash: String, source_hash_scheme: String, evaluator: Callable, nodes_map: Dictionary = {}, inputs_map: Dictionary = {}, unbound_diags: Array = [], hasher: Callable = Callable()) -> void:
 		_snapshot = snapshot
 		_output_id = output_id
 		_source_hash = source_hash
 		_source_hash_scheme = source_hash_scheme
 		_evaluator = evaluator
+		_nodes_map = nodes_map
+		_inputs_map = inputs_map
+		_unbound_diags = unbound_diags
+		_hasher = hasher
 
-	func evaluate(seconds, parameters = {}) -> Dictionary:
-		return _evaluator.call(_snapshot, seconds, parameters, _output_id)
+	func evaluate(seconds, parameters = {}, readonly_output: bool = false) -> Dictionary:
+		return _evaluator.call(_snapshot, seconds, parameters, _output_id, _nodes_map, _inputs_map, _unbound_diags, readonly_output)
 
 	func get_parameters() -> Dictionary:
 		return _snapshot.defaultParameters.duplicate(true)
 
 	func get_source_hash() -> String:
+		if _source_hash.is_empty() and _hasher.is_valid():
+			_source_hash = str(_hasher.call(_snapshot))
 		return _source_hash
 
 	func get_source_hash_scheme() -> String:
@@ -62,26 +72,39 @@ static func _canonical_hash_value(value):
 		return int(value)
 	return value
 
-static func prepare(document, output_id: String = "") -> Dictionary:
-	var diagnostics = _document_diagnostics(document)
-	if not diagnostics.is_empty(): return _failed(diagnostics, output_id)
-	var source = document.duplicate(true)
-	var outputs = []
-	for node in source.nodes:
-		if node.type == "output": outputs.append(node.id)
-	if output_id.is_empty():
-		if outputs.has("output"): output_id = "output"
-		elif not outputs.is_empty(): output_id = str(outputs[0])
-	var selected = Model.entity(source.nodes, output_id)
-	if selected.is_empty() or selected.type == "param":
-		return _failed([{"level":"error", "code":"MISSING_OUTPUT", "node_id":output_id, "message":"평가할 Pose 노드 또는 Output을 선택하세요."}], output_id)
+static func _compute_source_hash(source: Dictionary) -> String:
 	var hash = HashingContext.new()
 	hash.start(HashingContext.HASH_SHA256)
 	var canonical_json = JSON.stringify(_canonical_hash_value(source), "", true, true)
 	hash.update((SOURCE_HASH_SCHEME + "\n" + canonical_json).to_utf8_buffer())
-	var source_hash = hash.finish().hex_encode()
-	_freeze_json(source)
-	return {"ok":true, "program":PreparedGraph.new(source, output_id, source_hash, SOURCE_HASH_SCHEME, _evaluate_validated), "diagnostics":[], "output_id":output_id, "source_document_sha256":source_hash, "source_document_hash_scheme":SOURCE_HASH_SCHEME}
+	return hash.finish().hex_encode()
+
+static func prepare(document, output_id: String = "", compute_hash: bool = true, skip_validation: bool = false) -> Dictionary:
+	if not skip_validation:
+		var diagnostics = _document_diagnostics(document)
+		if not diagnostics.is_empty(): return _failed(diagnostics, output_id)
+	var source = document if skip_validation else document.duplicate(true)
+	var outputs = []
+	var nodes_map: Dictionary = {}
+	var unbound_diags: Array = []
+	for node in source.nodes:
+		nodes_map[node.id] = node
+		if node.type == "output": outputs.append(node.id)
+		if node.type in ["clip", "layer"] and not node.has("clipAssetId"):
+			unbound_diags.append({"level": "warning", "code": "UNBOUND_CLIP", "node_id": node.id, "message": "클립 에셋이 연결되지 않았습니다."})
+	var inputs_map: Dictionary = {}
+	for edge in source.edges:
+		inputs_map[str(edge["to"]) + ":" + str(edge.port)] = edge["from"]
+	if output_id.is_empty():
+		if outputs.has("output"): output_id = "output"
+		elif not outputs.is_empty(): output_id = str(outputs[0])
+	var selected = nodes_map.get(output_id, {})
+	if selected.is_empty() or selected.type == "param":
+		return _failed([{"level":"error", "code":"MISSING_OUTPUT", "node_id":output_id, "message":"평가할 Pose 노드 또는 Output을 선택하세요."}], output_id)
+	var source_hash := _compute_source_hash(source) if compute_hash else ""
+	if not skip_validation:
+		_freeze_json(source)
+	return {"ok":true, "program":PreparedGraph.new(source, output_id, source_hash, SOURCE_HASH_SCHEME, _evaluate_validated, nodes_map, inputs_map, unbound_diags, _compute_source_hash), "diagnostics":[], "output_id":output_id, "source_document_sha256":source_hash, "source_document_hash_scheme":SOURCE_HASH_SCHEME}
 
 static func _document_diagnostics(document) -> Array:
 	var diagnostics = []
@@ -98,29 +121,43 @@ static func evaluate(document, seconds, parameters = {}, output_id: String = "")
 	if not diagnostics.is_empty(): return _failed(diagnostics, output_id)
 	return _evaluate_validated(document, seconds, parameters, output_id)
 
-static func _evaluate_validated(document: Dictionary, seconds, parameters, output_id: String) -> Dictionary:
-	var diagnostics = []
+static func _evaluate_validated(document: Dictionary, seconds, parameters, output_id: String, pre_nodes: Dictionary = {}, pre_inputs: Dictionary = {}, pre_unbound: Array = [], readonly_output: bool = false) -> Dictionary:
+	var diagnostics: Array = []
 	if not Model._num(seconds, 0, 1000000000) or not parameters is Dictionary:
 		diagnostics.append({"level": "error", "code": "INVALID_INPUT", "node_id": "", "message": "시간은 0 이상의 유한한 초 단위 값, parameters는 객체여야 합니다."})
 		return _failed(diagnostics, output_id)
-	var settings = document.defaultParameters.duplicate(true)
+	var settings = document.defaultParameters.duplicate(false)
 	for key in parameters:
-		var bounds = {"speed": [0, 6], "turn": [-1, 1], "blend": [0, 1]}
-		if not bounds.has(key) or not Model._num(parameters[key], bounds[key][0], bounds[key][1]):
+		var low := 0.0; var high := 1.0
+		if key == "speed": low = 0.0; high = 6.0
+		elif key == "turn": low = -1.0; high = 1.0
+		elif key == "blend": low = 0.0; high = 1.0
+		else:
+			diagnostics.append({"level": "error", "code": "INVALID_PARAMETER", "node_id": "", "message": "speed 0–6 / turn -1–1 / blend 0–1 범위를 확인하세요."})
+			return _failed(diagnostics, output_id)
+		if not Model._num(parameters[key], low, high):
 			diagnostics.append({"level": "error", "code": "INVALID_PARAMETER", "node_id": "", "message": "speed 0–6 / turn -1–1 / blend 0–1 범위를 확인하세요."})
 			return _failed(diagnostics, output_id)
 		settings[key] = parameters[key]
-	var state = {"document": document, "seconds": float(seconds), "parameters": settings, "nodes": {}, "inputs": {}, "cache": {}, "visiting": {}, "diagnostics": diagnostics, "weights": {}, "samples": {}, "ik": {}}
-	var outputs = []
-	for node in document.nodes:
-		state.nodes[node.id] = node
-		if node.type == "output": outputs.append(node.id)
-		if node.type in ["clip", "layer"] and not node.has("clipAssetId"):
-			_diag(state, "UNBOUND_CLIP", "클립 에셋이 연결되지 않았습니다.", node.id, "warning")
-	for edge in document.edges: state.inputs[str(edge["to"]) + ":" + str(edge.port)] = edge["from"]
-	if output_id.is_empty():
-		if outputs.has("output"): output_id = "output"
-		elif not outputs.is_empty(): output_id = str(outputs[0])
+	var nodes_map: Dictionary = pre_nodes
+	var inputs_map: Dictionary = pre_inputs
+	if nodes_map.is_empty():
+		nodes_map = {}
+		inputs_map = {}
+		var outputs = []
+		for node in document.nodes:
+			nodes_map[node.id] = node
+			if node.type == "output": outputs.append(node.id)
+			if node.type in ["clip", "layer"] and not node.has("clipAssetId"):
+				diagnostics.append({"level": "warning", "code": "UNBOUND_CLIP", "node_id": node.id, "message": "클립 에셋이 연결되지 않았습니다."})
+		for edge in document.edges: inputs_map[str(edge["to"]) + ":" + str(edge.port)] = edge["from"]
+		if output_id.is_empty():
+			if outputs.has("output"): output_id = "output"
+			elif not outputs.is_empty(): output_id = str(outputs[0])
+	else:
+		if not pre_unbound.is_empty():
+			diagnostics.append_array(pre_unbound)
+	var state = {"document": document, "seconds": float(seconds), "parameters": settings, "nodes": nodes_map, "inputs": inputs_map, "cache": {}, "visiting": {}, "diagnostics": diagnostics, "weights": {}, "samples": {}, "ik": {}}
 	if not state.nodes.has(output_id) or state.nodes[output_id].type == "param":
 		_diag(state, "MISSING_OUTPUT", "평가할 Pose 노드 또는 Output을 선택하세요.", output_id)
 		return _failed(diagnostics, output_id)
@@ -131,7 +168,8 @@ static func _evaluate_validated(document: Dictionary, seconds, parameters, outpu
 		if not transform.origin.is_finite() or not transform.basis.is_finite():
 			_diag(state, "NON_FINITE_POSE", "계산한 포즈가 유한하지 않습니다.", output_id)
 			return _failed(diagnostics, output_id)
-	return {"ok": true, "world": world, "locals": pose.locals, "skeleton": pose.skeleton.duplicate(true), "root_delta": pose.root_delta, "diagnostics": diagnostics, "weights": state.weights, "samples": state.samples, "ik":state.ik, "output_id": output_id, "seconds": float(seconds), "parameters": settings}
+	var out_skeleton: Dictionary = pose.skeleton if readonly_output else pose.skeleton.duplicate(true)
+	return {"ok": true, "world": world, "locals": pose.locals, "skeleton": out_skeleton, "root_delta": pose.root_delta, "diagnostics": diagnostics, "weights": state.weights, "samples": state.samples, "ik":state.ik, "output_id": output_id, "seconds": float(seconds), "parameters": settings}
 
 static func _failed(diagnostics: Array, output_id: String) -> Dictionary:
 	var error = {"code": "GRAPH_FAILED", "message": "그래프 포즈를 계산할 수 없습니다."}
@@ -244,7 +282,7 @@ static func _sample(state: Dictionary, node: Dictionary, rest: bool = false) -> 
 	var elapsed = state.seconds * float(clip.fps) * float(node.get("playbackSpeed", 1.0)) + float(node.get("phaseOffset", 0.0)) * span
 	var offset = fposmod(elapsed, span) if node.get("loop", clip.loop) else clampf(elapsed, 0.0, span)
 	var frame = float(clip.rangeStart) + offset
-	var sampled = Model.sample_pose(state.document, clip_id, frame)
+	var sampled = Model.sample_pose(state.document, clip_id, frame, false, false)
 	if not sampled.ok:
 		_diag(state, "CLIP_SAMPLE_FAILED", "클립 포즈 샘플링에 실패했습니다.", node.id)
 		return {}
@@ -271,34 +309,36 @@ static func _blend(state: Dictionary, a: Dictionary, b: Dictionary, weight: floa
 	if not Model.same_skeleton(a.skeleton, b.skeleton):
 		_diag(state, "INCOMPATIBLE_SKELETON", "서로 다른 본 계층·기준 포즈의 클립은 혼합할 수 없습니다.", id)
 		return {}
-	var result = _copy_pose(a)
+	var result_locals: Dictionary = a.locals.duplicate(false)
+	var result_root_delta: Vector3 = a.root_delta
 	var selected = mask_descendants(a.skeleton, mask)
 	for selected_id in selected:
-		if not result.locals.has(selected_id):
+		if not result_locals.has(selected_id):
 			_diag(state, "INVALID_MASK", "Base 스켈레톤에 mask 본이 없습니다: " + str(selected_id), id)
 			return {}
 	for bone in a.skeleton.bones:
-		if not selected.has(bone.id): continue
-		var first = a.locals[bone.id]; var second = b.locals[bone.id]
-		var rotation_a = Model.local_transform(first).basis.orthonormalized().get_rotation_quaternion().normalized()
-		var rotation_b = Model.local_transform(second).basis.orthonormalized().get_rotation_quaternion().normalized()
-		var rotation = Basis(rotation_a.slerp(rotation_b, weight).normalized()).get_euler(EULER_ORDER_ZYX)
-		var blended = result.locals[bone.id]
-		for axis in range(3):
-			blended.translation[axis] = lerpf(float(first.translation[axis]), float(second.translation[axis]), weight)
-			blended.scale[axis] = lerpf(float(first.scale[axis]), float(second.scale[axis]), weight)
-			blended.rotation[axis] = rad_to_deg(rotation[axis])
-		if bone.parentId == null: result.root_delta = a.root_delta.lerp(b.root_delta, weight)
-	return result
+		var bid = bone.id
+		if not selected.has(bid): continue
+		var first: Dictionary = a.locals[bid]
+		var second: Dictionary = b.locals[bid]
+		var ft: Array = first.translation; var st: Array = second.translation
+		var fr: Array = first.rotation; var sr: Array = second.rotation
+		var fs: Array = first.scale; var ss: Array = second.scale
+		var same_t: bool = (ft[0] == st[0] and ft[1] == st[1] and ft[2] == st[2])
+		var same_r: bool = (fr[0] == sr[0] and fr[1] == sr[1] and fr[2] == sr[2])
+		var same_s: bool = (fs[0] == ss[0] and fs[1] == ss[1] and fs[2] == ss[2])
+		if not (same_t and same_r and same_s):
+			var new_t: Array = ft if same_t else [lerpf(float(ft[0]), float(st[0]), weight), lerpf(float(ft[1]), float(st[1]), weight), lerpf(float(ft[2]), float(st[2]), weight)]
+			var new_s: Array = fs if same_s else [lerpf(float(fs[0]), float(ss[0]), weight), lerpf(float(fs[1]), float(ss[1]), weight), lerpf(float(fs[2]), float(ss[2]), weight)]
+			var new_r: Array = fr
+			if not same_r:
+				var qa := Basis.from_euler(Vector3(deg_to_rad(float(fr[0])), deg_to_rad(float(fr[1])), deg_to_rad(float(fr[2]))), EULER_ORDER_ZYX).get_rotation_quaternion().normalized()
+				var qb := Basis.from_euler(Vector3(deg_to_rad(float(sr[0])), deg_to_rad(float(sr[1])), deg_to_rad(float(sr[2]))), EULER_ORDER_ZYX).get_rotation_quaternion().normalized()
+				var e := Basis(qa.slerp(qb, weight).normalized()).get_euler(EULER_ORDER_ZYX)
+				new_r = [rad_to_deg(e.x), rad_to_deg(e.y), rad_to_deg(e.z)]
+			result_locals[bid] = {"translation": new_t, "rotation": new_r, "scale": new_s}
+		if bone.parentId == null: result_root_delta = a.root_delta.lerp(b.root_delta, weight)
+	return {"kind": "pose", "locals": result_locals, "skeleton": a.skeleton, "root_delta": result_root_delta}
 
 static func world_from_locals(skeleton: Dictionary, locals: Dictionary) -> Dictionary:
-	var world = {}; var pending = skeleton.bones.duplicate()
-	for pass_index in range(skeleton.bones.size()):
-		var remaining = []
-		for bone in pending:
-			if bone.parentId == null: world[bone.id] = Model.local_transform(locals[bone.id])
-			elif world.has(bone.parentId): world[bone.id] = world[bone.parentId] * Model.local_transform(locals[bone.id])
-			else: remaining.append(bone)
-		pending = remaining
-		if pending.is_empty(): break
-	return world
+	return Model.world_from_locals(skeleton, locals)

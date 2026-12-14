@@ -15,6 +15,7 @@ extends EditorPlugin
 const Studio = preload("res://addons/playforge_motion/ui/motion_studio.gd")
 const Controller = preload("res://addons/playforge_motion/controller.gd")
 const ViewportStage = preload("res://addons/playforge_motion/ui/motion_viewport_stage.gd")
+const MotionFont = preload("res://addons/playforge_motion/ui/motion_font.gd")
 
 const WORKSPACE_3D_SCENE := "res://motion_workspace_3d.tscn"
 const WORKSPACE_SCRIPT := "res://motion_workspace_3d.gd"
@@ -62,6 +63,8 @@ func _get_plugin_icon() -> Texture2D:
 
 
 func _enter_tree() -> void:
+	MotionFont.install_editor_korean_fallbacks(EditorInterface.get_editor_theme())
+
 	controller = Controller.new()
 	controller.name = "PlayForgeController"
 	add_child(controller)

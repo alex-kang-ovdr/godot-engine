@@ -16,17 +16,22 @@ static func _vector(value: Array) -> Vector3:
 static func _array(value: Vector3) -> Array:
 	return [value.x, value.y, value.z]
 
-static func _world(skeleton: Dictionary, locals: Dictionary) -> Dictionary:
-	var world = {}
-	var pending = skeleton.bones.duplicate()
-	for pass_index in range(skeleton.bones.size()):
-		var remaining = []
-		for bone in pending:
-			if bone.parentId == null: world[bone.id] = Model.local_transform(locals[bone.id])
-			elif world.has(bone.parentId): world[bone.id] = world[bone.parentId] * Model.local_transform(locals[bone.id])
-			else: remaining.append(bone)
-		pending = remaining
-		if pending.is_empty(): break
+static func _chain_world(bones_by_id: Dictionary, locals: Dictionary, tip_id: String) -> Dictionary:
+	var chain: Array = []
+	var cur_id = tip_id
+	while cur_id != null and bones_by_id.has(cur_id):
+		var b: Dictionary = bones_by_id[cur_id]
+		chain.append(b)
+		cur_id = b.parentId
+	var world: Dictionary = {}
+	for i in range(chain.size() - 1, -1, -1):
+		var b: Dictionary = chain[i]
+		var bid = b.id
+		var pid = b.parentId
+		if pid == null:
+			world[bid] = Model.local_transform(locals[bid])
+		else:
+			world[bid] = world[pid] * Model.local_transform(locals[bid])
 	return world
 
 static func _set_world_rotation(locals: Dictionary, bone: Dictionary, world: Dictionary, rotation: Basis) -> void:
@@ -42,19 +47,27 @@ static func solve(skeleton: Dictionary, original: Dictionary, node: Dictionary) 
 		if not node.has(field): return _fail("IK_INCOMPLETE", "IK Root/Mid/Tip과 Target/Pole을 함께 지정하세요.")
 	if not Model._vec(node.ikTarget) or not Model._vec(node.ikPole) or not Model._num(node.get("weight", 1.0), 0, 1):
 		return _fail("IK_INVALID_INPUT", "유한한 Target/Pole과 0–1 Weight가 필요합니다.")
-	var root_bone = Model.entity(skeleton.bones, str(node.ikRootBone))
-	var mid_bone = Model.entity(skeleton.bones, str(node.ikMidBone))
-	var tip_bone = Model.entity(skeleton.bones, str(node.ikTipBone))
-	if root_bone.is_empty() or mid_bone.is_empty() or tip_bone.is_empty() or mid_bone.parentId != root_bone.id or tip_bone.parentId != mid_bone.id:
+	var bones_by_id: Dictionary = {}
+	for b in skeleton.bones:
+		bones_by_id[str(b.id)] = b
+	var root_id := str(node.ikRootBone)
+	var mid_id := str(node.ikMidBone)
+	var tip_id := str(node.ikTipBone)
+	if not bones_by_id.has(root_id) or not bones_by_id.has(mid_id) or not bones_by_id.has(tip_id):
+		return _fail("IK_INVALID_CHAIN", "평가 포즈에서 직접 연결된 Root → Mid → Tip 체인을 찾을 수 없습니다.")
+	var root_bone: Dictionary = bones_by_id[root_id]
+	var mid_bone: Dictionary = bones_by_id[mid_id]
+	var tip_bone: Dictionary = bones_by_id[tip_id]
+	if mid_bone.parentId != root_bone.id or tip_bone.parentId != mid_bone.id:
 		return _fail("IK_INVALID_CHAIN", "평가 포즈에서 직접 연결된 Root → Mid → Tip 체인을 찾을 수 없습니다.")
 	# Non-unit scaling changes the geometry after local rotation. Reject it instead
 	# of silently changing lengths or claiming a correct solution for scaled rigs.
-	var ancestor = tip_bone
+	var ancestor: Dictionary = tip_bone
 	while not ancestor.is_empty():
 		if not original.has(ancestor.id) or _vector(original[ancestor.id].scale).distance_to(Vector3.ONE) > SCALE_TOLERANCE:
 			return _fail("IK_UNSUPPORTED_SCALE", "IK 체인과 모든 상위 본의 샘플 Scale은 (1,1,1)이어야 합니다: " + str(ancestor.id))
-		ancestor = {} if ancestor.parentId == null else Model.entity(skeleton.bones, str(ancestor.parentId))
-	var world = _world(skeleton, original)
+		ancestor = {} if ancestor.parentId == null else bones_by_id.get(str(ancestor.parentId), {})
+	var world := _chain_world(bones_by_id, original, tip_id)
 	var root_position: Vector3 = world[root_bone.id].origin
 	var mid_position: Vector3 = world[mid_bone.id].origin
 	var tip_position: Vector3 = world[tip_bone.id].origin
@@ -92,10 +105,16 @@ static func solve(skeleton: Dictionary, original: Dictionary, node: Dictionary) 
 	var height = sqrt(maxf(0.0, first_length * first_length - along * along))
 	var solved_mid = root_position + direction * along + bend * height
 	var solved_tip = root_position + direction * distance
-	var solved = original.duplicate(true)
+	# Copy-on-write: only root_bone and mid_bone local entries are mutated by two-bone IK.
+	var solved: Dictionary = original.duplicate(false)
+	solved[root_bone.id] = original[root_bone.id].duplicate(true)
+	solved[mid_bone.id] = original[mid_bone.id].duplicate(true)
 	var root_delta = Quaternion((mid_position - root_position).normalized(), (solved_mid - root_position).normalized()).normalized()
 	_set_world_rotation(solved, root_bone, world, Basis(root_delta) * world[root_bone.id].basis.orthonormalized())
-	world = _world(skeleton, solved)
+	var root_parent_xf: Transform3D = Transform3D.IDENTITY if root_bone.parentId == null else world[root_bone.parentId]
+	world[root_bone.id] = root_parent_xf * Model.local_transform(solved[root_bone.id])
+	world[mid_bone.id] = world[root_bone.id] * Model.local_transform(solved[mid_bone.id])
+	world[tip_bone.id] = world[mid_bone.id] * Model.local_transform(solved[tip_bone.id])
 	var current_mid: Vector3 = world[mid_bone.id].origin
 	var current_tip: Vector3 = world[tip_bone.id].origin
 	var mid_delta = Quaternion((current_tip - current_mid).normalized(), (solved_tip - current_mid).normalized()).normalized()
@@ -107,7 +126,9 @@ static func solve(skeleton: Dictionary, original: Dictionary, node: Dictionary) 
 			var after = Model.local_transform(solved[bone.id]).basis.get_rotation_quaternion().normalized()
 			var angles = Basis(before.slerp(after, influence).normalized()).get_euler(EULER_ORDER_ZYX)
 			solved[bone.id].rotation = [rad_to_deg(angles.x), rad_to_deg(angles.y), rad_to_deg(angles.z)]
-	world = _world(skeleton, solved)
+	world[root_bone.id] = root_parent_xf * Model.local_transform(solved[root_bone.id])
+	world[mid_bone.id] = world[root_bone.id] * Model.local_transform(solved[mid_bone.id])
+	world[tip_bone.id] = world[mid_bone.id] * Model.local_transform(solved[tip_bone.id])
 	var actual_tip: Vector3 = world[tip_bone.id].origin
 	if not actual_tip.is_finite(): return _fail("IK_NON_FINITE", "IK 결과가 유한한 포즈가 아닙니다.")
 	return {"ok":true, "locals":solved, "diagnostics":diagnostics, "info":{

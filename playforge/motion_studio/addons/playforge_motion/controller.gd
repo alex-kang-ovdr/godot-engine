@@ -46,14 +46,15 @@ func configure(manager = null) -> void:
 func _on_native_history() -> void:
 	changed.emit()
 
-func _activate(j) -> void:
+func _activate(j, emit_changed: bool = true) -> void:
 	if journal and journal.changed.is_connected(_journal_changed):
 		journal.changed.disconnect(_journal_changed)
 	journal = j
 	if not journals.has(j):
 		journals.append(j)
 	journal.changed.connect(_journal_changed)
-	changed.emit()
+	if emit_changed:
+		changed.emit()
 
 func _journal_changed() -> void:
 	changed.emit()
@@ -207,19 +208,29 @@ func load_session(path: String) -> Dictionary:
 	notice.emit("작업 기록 복원 · " + path.get_file())
 	return r
 
-func load_session_data(data: Dictionary, label: String = "작업 세션 불러오기") -> Dictionary:
+func load_session_data(data: Dictionary, label: String = "작업 세션 불러오기", trusted: bool = false, emit_changed: bool = true) -> Dictionary:
 	if busy or (journal and not journal.gesture_owner.is_empty()):
 		return failure("GESTURE_BUSY", "드래그를 먼저 완료하세요.")
 	var j = Journal.new()
-	var r = j.load_session(data)
+	var r = j.load_trusted_session(data) if trusted else j.load_session(data)
 	if not r.get("ok", false):
 		return r
 	var previous = journal
-	_activate(j)
-	_record(label, _activate.bind(j), _activate.bind(previous))
+	_activate(j, false)
+	if editor_undo:
+		editor_undo.create_action("[Motion] " + label, UndoRedo.MERGE_DISABLE, journal)
+		editor_undo.add_do_method(self, "_invoke", _activate.bind(j))
+		editor_undo.add_undo_method(self, "_invoke", _activate.bind(previous))
+		editor_undo.commit_action(false)
+	else:
+		local_undo.create_action("[Motion] " + label)
+		local_undo.add_do_method(_invoke.bind(_activate.bind(j)))
+		local_undo.add_undo_method(_invoke.bind(_activate.bind(previous)))
+		local_undo.commit_action(false)
 	saved_path = ""
 	saved_stamps[journal.get_instance_id()] = _session_stamp()
-	changed.emit()
+	if emit_changed:
+		changed.emit()
 	notice.emit(label + " · %d단계 기록 로드됨" % j.entries.size())
 	return r
 

@@ -11,6 +11,7 @@ const KeyBatch = preload("res://addons/playforge_motion/core/key_batch.gd")
 const AgentPanel = preload("res://addons/playforge_motion/ui/motion_agent_panel.gd")
 const Timeline = preload("res://addons/playforge_motion/ui/motion_timeline.gd")
 const MotionRuntime = preload("res://addons/playforge_motion/runtime/motion_runtime.gd")
+const MotionFont = preload("res://addons/playforge_motion/ui/motion_font.gd")
 
 signal preview_source_changed(source: String)
 signal viewport_mode_requested(mode: String)
@@ -43,6 +44,10 @@ var batch_buttons: Dictionary = {}
 var graph_program
 var graph_program_key := ""
 var graph_prepare_error: Dictionary = {}
+var _graph_program_cache: Dictionary = {}
+var _bone_tree_signature := ""
+var _bone_tree_items: Dictionary = {}
+var _suppress_refresh := false
 var node_draft_program
 var node_draft_active := false
 var network_bake_button: Button
@@ -233,9 +238,7 @@ func _style(background: String, border: String = "2d414b", margin: int = 8, radi
 
 func _create_theme() -> void:
 	var t = Theme.new()
-	var font = SystemFont.new()
-	font.font_names = PackedStringArray(["Noto Sans CJK KR", "Malgun Gothic", "Apple SD Gothic Neo", "Arial"])
-	t.default_font = font
+	t.default_font = MotionFont.get_ui_font()
 	t.default_font_size = 13
 	for n in ["Button", "OptionButton", "MenuButton"]:
 		t.set_stylebox("normal", n, _style("293e47", "3c555e", 7))
@@ -1205,7 +1208,7 @@ func _build_dialogs() -> void:
 	add_child(import_dialog)
 
 func _doc() -> Dictionary:
-	return active_document if not active_document.is_empty() else controller.journal.get_view().document
+	return active_document if not active_document.is_empty() else controller.journal.active_document_ref()
 
 func _clip() -> Dictionary:
 	return _doc().get("animationLibrary", {}).get("clips", {}).get(clip_id, {})
@@ -1222,9 +1225,9 @@ func _key() -> Dictionary:
 	return {}
 
 func _refresh() -> void:
-	if not built or refreshing: return
+	if not built or refreshing or _suppress_refresh: return
 	refreshing = true
-	var view = controller.journal.get_view()
+	var view = controller.journal.get_ui_view()
 	active_document = view.document
 	node_draft_active = false
 	node_draft_program = null
@@ -1235,6 +1238,8 @@ func _refresh() -> void:
 	if displayed_session_id != controller.journal.session_id:
 		displayed_session_id = controller.journal.session_id
 		history_branch_id = controller.journal.branch_id
+		_graph_program_cache.clear()
+		_bone_tree_signature = ""
 	var library = view.document.get("animationLibrary", {})
 	if library.get("clips", {}).is_empty():
 		refreshing = false
@@ -1263,21 +1268,27 @@ func _refresh() -> void:
 	_refresh_asset_list()
 	asset_metadata.text = "%s · %d FPS" % [c.name, c.fps]
 	asset_metadata.tooltip_text = "%d channels · %.2f seconds" % [c.tracks.size(), float(c.durationFrames) / c.fps]
-	bone_tree.clear()
-	var root = bone_tree.create_item()
-	var items = {}
 	var skeleton = library.skeletons[c.skeletonId]
-	var ids = skeleton.bones.map(func(b): return b.id)
-	if not ids.has(bone_id): bone_id = skeleton.bones[0].id
-	for bone in skeleton.bones:
-		var item = bone_tree.create_item(items.get(bone.parentId, root))
-		item.set_text(0, bone.name)
-		item.set_metadata(0, bone.id)
-		items[bone.id] = item
-		if bone.id == bone_id: item.select(0)
+	var skel_bones: Array = skeleton.bones
+	var skel_sig := "%s:%d:%s:%s" % [str(skeleton.get("id", "")), skel_bones.size(), str(skel_bones[0].id) if not skel_bones.is_empty() else "", str(skel_bones[skel_bones.size() - 1].id) if not skel_bones.is_empty() else ""]
+	if skel_sig != _bone_tree_signature:
+		_bone_tree_signature = skel_sig
+		bone_tree.clear()
+		_bone_tree_items.clear()
+		var root = bone_tree.create_item()
+		for bone in skel_bones:
+			var item = bone_tree.create_item(_bone_tree_items.get(bone.parentId, root))
+			item.set_text(0, bone.name)
+			item.set_metadata(0, bone.id)
+			_bone_tree_items[bone.id] = item
+	if not _bone_tree_items.has(bone_id) and not skel_bones.is_empty():
+		bone_id = str(skel_bones[0].id)
+	if _bone_tree_items.has(bone_id):
+		(_bone_tree_items[bone_id] as TreeItem).select(0)
 	network_speed.set_value_no_signal(float(_doc().defaultParameters.get("speed", 0)))
-	_refresh_inspector()
-	_refresh_pose()
+	var shared_pose := Model.sample_pose(_doc(), clip_id, frame)
+	_refresh_inspector(shared_pose)
+	_refresh_pose(shared_pose)
 	_refresh_timeline()
 	_refresh_graph()
 	_refresh_events()
@@ -1290,7 +1301,7 @@ func _clear(parent: Node) -> void:
 		parent.remove_child(child)
 		child.queue_free()
 
-func _refresh_inspector() -> void:
+func _refresh_inspector(precomputed_sample: Dictionary = {}) -> void:
 	if not inspector or _clip().is_empty(): return
 	if is_instance_valid(export_range): export_range_value = export_range.get_item_text(export_range.selected)
 	if is_instance_valid(export_root): export_root_value = export_root.get_item_text(export_root.selected)
@@ -1313,9 +1324,9 @@ func _refresh_inspector() -> void:
 	var axis_option = _option(channel_row, "", ["x", "y", "z"], axis)
 	axis_option.item_selected.connect(func(i): axis = axis_option.get_item_text(i); key_id = ""; _refresh_inspector(); _refresh_timeline())
 	fields.frame = _spin(key_box, "Frame", k.get("frame", frame), 0, c.durationFrames)
-	var sample = Model.sample_pose(_doc(), clip_id, frame)
+	var sample = precomputed_sample if not precomputed_sample.is_empty() else Model.sample_pose(_doc(), clip_id, frame, false, false)
 	var value = 0.0
-	if sample.get("ok", false): value = sample.locals[bone_id][property_name]["xyz".find(axis)]
+	if sample.get("ok", false) and sample.locals.has(bone_id): value = sample.locals[bone_id][property_name]["xyz".find(axis)]
 	fields.value = _spin(key_box, "Local %s.%s %s" % [property_name, axis, "(°)" if property_name == "rotation" else "(m)" if property_name == "translation" else ""], k.get("value", value), 0.000001 if property_name == "scale" else -100000, 100000, 0.1)
 	fields.interpolation = _option(key_box, "Interpolation", ["linear", "step", "cubic"], k.get("interpolation", "cubic"))
 	var tangents = _row(key_box)
@@ -1370,9 +1381,9 @@ func _refresh_inspector() -> void:
 	pages.current_tab = mini(inspector_page, 2)
 	pages.tab_changed.connect(func(index): inspector_page = index)
 
-func _refresh_pose() -> void:
+func _refresh_pose(precomputed_pose: Dictionary = {}) -> void:
 	if not built or _clip().is_empty(): return
-	var pose = Model.sample_pose(_doc(), clip_id, frame)
+	var pose = precomputed_pose if (not precomputed_pose.is_empty() and not precomputed_pose.get("world", {}).is_empty()) else Model.sample_pose(_doc(), clip_id, frame)
 	if not pose.get("ok", false): return
 	var ghost = {}
 	if compare_pose:
@@ -1616,7 +1627,7 @@ func _refresh_events() -> void:
 
 func _refresh_review(view: Dictionary = {}) -> void:
 	if not history_list: return
-	if view.is_empty(): view = controller.journal.get_view()
+	if view.is_empty(): view = controller.journal.get_ui_view()
 	branch_picker.clear()
 	var branches = view.get("branches", {})
 	if not view.reviewing or not branches.has(history_branch_id): history_branch_id = controller.journal.branch_id
@@ -1685,7 +1696,7 @@ func _fill_history(branch: String) -> void:
 		if e.id == selected_id: history_list.select(history_list.item_count - 1)
 
 func _fork_current() -> void:
-	var result = controller.fork(controller.journal.get_view().selected_id, "수정안")
+	var result = controller.fork(controller.journal.selected_id(), "수정안")
 	if result.get("ok", false): _notice("원본 경로를 보존하고 새 분기에서 편집합니다.")
 
 func _review_edit(apply_edit: bool) -> void:
@@ -1696,7 +1707,7 @@ func _review_edit(apply_edit: bool) -> void:
 	if not commands is Array:
 		_notice("명령 JSON 배열이 필요합니다.")
 		return
-	var entry = controller.journal.get_view().get("selected_entry", {})
+	var entry = controller.journal.entry(controller.journal.selected_id())
 	var parent_id = str(entry.get("parentId", ""))
 	var parent = controller.journal.entries.filter(func(e): return e.id == parent_id)
 	if parent.is_empty():
@@ -1882,7 +1893,7 @@ func _process(delta: float) -> void:
 		replay_clock += delta
 		if replay_clock > replay_speed:
 			replay_clock = 0
-			var index = replay_ids.find(controller.journal.get_view().selected_id)
+			var index = replay_ids.find(controller.journal.selected_id())
 			if index + 1 < replay_ids.size(): controller.review(str(replay_ids[index + 1]))
 			else: replaying = false
 
@@ -1918,8 +1929,7 @@ func _bind_selected_asset() -> void:
 	_apply([{ "op":"set_node", "node_id":target, "values":{"clip_asset_id":clip_id}}], "클립 Network 연결")
 
 func _parent_document() -> Dictionary:
-	var selected = controller.journal.entry(controller.journal.review_id if controller.journal.review_id != "" else controller.journal.cursor_id)
-	return controller.journal.snapshot(str(selected.get("parentId", "")))
+	return controller.journal.parent_snapshot_ref()
 
 func _compact_value(value) -> String:
 	if value == null: return "—"
@@ -1935,24 +1945,49 @@ func _compact_value(value) -> String:
 
 func _review_step(direction: int) -> void:
 	replaying = false
-	var index = replay_ids.find(controller.journal.get_view().selected_id)
+	var index = replay_ids.find(controller.journal.selected_id())
 	var next = clampi(index + direction, 0, maxi(0, replay_ids.size() - 1))
 	if not replay_ids.is_empty(): controller.review(str(replay_ids[next]))
+
+func _get_cached_prepared_graph(doc: Dictionary, cache_key: String):
+	if _graph_program_cache.has(cache_key):
+		return _graph_program_cache[cache_key]
+	if _graph_program_cache.size() >= 32:
+		_graph_program_cache.clear()
+	var prepared = Graph.prepare(doc, "", false, true)
+	_graph_program_cache[cache_key] = prepared
+	return prepared
 
 func _refresh_review_pose() -> void:
 	if not built or _clip().is_empty(): return
 	if not docked_mode and not is_instance_valid(review_preview): return
-	var entry = controller.journal.entry(controller.journal.review_id if controller.journal.review_id != "" else controller.journal.cursor_id)
+	var sel_id: String = str(controller.journal.selected_id())
+	var entry = controller.journal.entry(sel_id)
 	var graph_change = false
 	for command in entry.get("arguments", {}).get("commands", []):
 		if command.get("op", "") in ["set_parameters", "set_node", "connect_nodes", "disconnect_nodes", "asset_bind_network"]: graph_change = true
-	var current = Graph.evaluate(_doc(), frame / float(_clip().fps)) if graph_change else Model.sample_pose(_doc(), clip_id, frame)
+	var t_sec := frame / float(_clip().fps)
+	var current: Dictionary
+	if graph_change:
+		if graph_program != null:
+			current = graph_program.evaluate(t_sec, {}, true)
+		else:
+			var p_cur = _get_cached_prepared_graph(_doc(), "%d/%s" % [controller.journal.get_instance_id(), sel_id])
+			current = p_cur.program.evaluate(t_sec, {}, true) if p_cur.get("ok", false) and p_cur.get("program") != null else {}
+	else:
+		current = Model.sample_pose(_doc(), clip_id, frame)
 	if not current.get("ok", false): current = Model.sample_pose(_doc(), clip_id, frame)
 	if not current.get("ok", false): return
 	var before = _parent_document()
 	var ghost = {}
 	if before.get("animationLibrary", {}).get("clips", {}).has(clip_id):
-		var old = Graph.evaluate(before, frame / float(_clip().fps)) if graph_change else Model.sample_pose(before, clip_id, frame)
+		var old: Dictionary
+		if graph_change:
+			var parent_id := str(entry.get("parentId", ""))
+			var p_old = _get_cached_prepared_graph(before, "%d/%s" % [controller.journal.get_instance_id(), parent_id])
+			old = p_old.program.evaluate(t_sec, {}, true) if p_old.get("ok", false) and p_old.get("program") != null else {}
+		else:
+			old = Model.sample_pose(before, clip_id, frame)
 		if old.get("ok", false) and Model.same_skeleton(old.skeleton, current.skeleton): ghost = old.world
 	var hud_meta := {"clip_name":"Graph Output" if graph_change else _clip().name,"frame":frame,"fps":_clip().fps,"mode":"COMPARE","comparison_label":"Parent snapshot" if not ghost.is_empty() else "Baseline"}
 	if is_instance_valid(review_preview):
@@ -2097,7 +2132,7 @@ func _refresh_network_pose() -> void:
 	if not built: return
 	if not docked_mode and not is_instance_valid(network_preview): return
 	var program = node_draft_program if node_draft_active else graph_program
-	graph_last_result = program.evaluate(network_seconds, {"speed":network_speed.value}) if program != null else graph_prepare_error.duplicate(true)
+	graph_last_result = program.evaluate(network_seconds, {"speed":network_speed.value}, true) if program != null else graph_prepare_error.duplicate(true)
 	var ok = graph_last_result.get("ok", false)
 	if is_instance_valid(network_preview):
 		network_preview.visible = ok
@@ -2180,7 +2215,7 @@ func _save_review_commands(path: String) -> Dictionary:
 	var error = file.get_error()
 	file.close()
 	if error != OK: return {"ok":false,"error":{"code":"FILE_WRITE","message":"명령 JSON 저장 중 오류가 발생했습니다."}}
-	return {"ok":true,"path":path,"commands":full_review_commands.size(),"sourceCommitId":controller.journal.get_view().selected_id}
+	return {"ok":true,"path":path,"commands":full_review_commands.size(),"sourceCommitId":controller.journal.selected_id()}
 
 func _selection_changed(selection: Array) -> void:
 	batch_selection = selection.duplicate(true)
@@ -2250,7 +2285,8 @@ func _prepare_current_graph(view: Dictionary) -> void:
 	var identity = "%d/%s/%d" % [controller.journal.get_instance_id(), view.selected_id, controller.journal.revision]
 	if identity == graph_program_key: return
 	graph_program_key = identity
-	var prepared = Graph.prepare(view.document)
+	var commit_key := "%d/%s" % [controller.journal.get_instance_id(), view.selected_id]
+	var prepared = _get_cached_prepared_graph(view.document, commit_key)
 	graph_program = prepared.get("program")
 	graph_prepare_error = {"ok":false, "diagnostics":prepared.get("diagnostics", []), "error":prepared.get("error", {})}
 
@@ -2353,7 +2389,7 @@ func _ensure_motion_runtime(force_recompile: bool = false) -> bool:
 		motion_runtime = MotionRuntime.new()
 		force_recompile = true
 	if force_recompile or not motion_runtime.is_compiled():
-		var compiled = motion_runtime.compile_document(_doc())
+		var compiled = motion_runtime.compile_document(_doc(), {"skip_validation": true})
 		if not compiled.get("ok", false):
 			if runtime_status_label:
 				runtime_status_label.text = "Runtime 컴파일 실패 · " + str(compiled.get("error", {}).get("message", ""))
@@ -2514,17 +2550,20 @@ func load_hero_demo_replay(auto_play: bool = true) -> Dictionary:
 	if builder == null:
 		_notice("Hero 데모 빌더를 찾을 수 없습니다.")
 		return {"ok": false, "error": {"code": "HERO_BUILDER_MISSING", "message": "hero_demo_builder.gd를 찾을 수 없습니다."}}
-	var built_res: Dictionary = builder.build_hero_authoring_session()
+	var built_res: Dictionary = builder.build_hero_authoring_session(false, true)
 	if not built_res.get("ok", false):
 		_show_result("Hero 데모 로드 실패", built_res)
 		return built_res
-	var loaded: Dictionary = controller.load_session_data(built_res.session, "Hero 85본 데모 · 제작과정")
+	_suppress_refresh = true
+	var loaded: Dictionary = controller.load_session_data(built_res.session, "Hero 85본 데모 · 제작과정", true, false)
 	if not loaded.get("ok", false):
+		_suppress_refresh = false
 		_show_result("Hero 세션 로드 실패", loaded)
 		return loaded
 	playing = false
 	network_playing = false
-	clip_id = "clip:hero_walk" if _doc().get("animationLibrary", {}).get("clips", {}).has("clip:hero_walk") else "clip:hero_idle"
+	var loaded_doc: Dictionary = controller.journal.active_document_ref()
+	clip_id = "clip:hero_walk" if loaded_doc.get("animationLibrary", {}).get("clips", {}).has("clip:hero_walk") else "clip:hero_idle"
 	bone_id = "LeftLegFoot"
 	frame = 0.0
 	if is_instance_valid(tabs):
@@ -2538,6 +2577,7 @@ func load_hero_demo_replay(auto_play: bool = true) -> Dictionary:
 	controller.review("c000")
 	replaying = auto_play
 	replay_clock = 0.0
+	_suppress_refresh = false
 	_refresh()
 	_notice("Hero 85본 데모 · 9단계 제작과정 다시 보기 시작 (c000→c008 · Live로 최종본 편집/Runtime 구동)")
 	return {

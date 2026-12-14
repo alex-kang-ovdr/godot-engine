@@ -5,3 +5,6 @@
 __pycache__/
 output/
 addons/playforge_motion/bin/
+web_editor/.cache/
+samples/hero/hero_skin_*.png
+samples/havok_compare/soldier_skin_*.png

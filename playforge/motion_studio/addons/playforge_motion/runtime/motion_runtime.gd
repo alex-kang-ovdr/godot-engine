@@ -158,12 +158,13 @@ func attach_active_ragdoll(ragdoll_node: Node3D) -> void:
 
 
 func compile_document(document: Dictionary, options: Dictionary = {}) -> Dictionary:
-	var issues := Model.validate_document(document)
-	if not issues.is_empty():
-		return {"ok": false, "error": issues[0], "diagnostics": issues}
+	if not bool(options.get("skip_validation", false)):
+		var issues := Model.validate_document(document)
+		if not issues.is_empty():
+			return {"ok": false, "error": issues[0], "diagnostics": issues}
 
 	dispose()
-	_document = document.duplicate(true)
+	_document = document if bool(options.get("skip_validation", false)) else document.duplicate(true)
 	var lib: Dictionary = _document.get("animationLibrary", {})
 	var skeletons: Dictionary = lib.get("skeletons", {})
 	var clips: Dictionary = lib.get("clips", {})
@@ -437,25 +438,36 @@ func step(delta: float, params: Dictionary = {}, auto_speed_transition: bool = t
 	if pose == null:
 		return _fail("EVAL_FAILED", "PoseGraph 평가 결과가 비어 있습니다.")
 
-	# Apply active Analytic Two-Bone IK nodes post-pose.
-	var locals := pose.to_motion_locals(_skeleton_dict, _bone_id_to_index)
+	# Apply active Analytic Two-Bone IK nodes post-pose (skip dictionary conversion when no IK is enabled).
+	var has_active_ik := false
+	for ik_node in _ik_nodes:
+		if bool(ik_node.get("enabled", false)) and ik_node.has("ikRootBone") and ik_node.has("ikMidBone") and ik_node.has("ikTipBone"):
+			has_active_ik = true
+			break
+	var locals: Dictionary = {}
+	var world: Dictionary = {}
 	var ik_info: Dictionary = {}
 	var ik_diagnostics: Array = []
-	for ik_node in _ik_nodes:
-		if not bool(ik_node.get("enabled", false)):
-			continue
-		if not ik_node.has("ikRootBone") or not ik_node.has("ikMidBone") or not ik_node.has("ikTipBone"):
-			continue
-		var solved := AnalyticIK.solve(_skeleton_dict, locals, ik_node)
-		if solved.get("ok", false):
-			locals = solved.locals
-			ik_info[str(ik_node.id)] = solved.info
-			ik_diagnostics.append_array(solved.get("diagnostics", []))
-		else:
-			ik_diagnostics.append(solved.get("error", {}))
-	if not ik_info.is_empty():
-		pose.load_from_motion_locals(locals, _bone_id_to_index)
-		pose.apply_to_skeleton(_skeleton)
+	if has_active_ik:
+		locals = pose.to_motion_locals(_skeleton_dict, _bone_id_to_index)
+		for ik_node in _ik_nodes:
+			if not bool(ik_node.get("enabled", false)):
+				continue
+			if not ik_node.has("ikRootBone") or not ik_node.has("ikMidBone") or not ik_node.has("ikTipBone"):
+				continue
+			var solved := AnalyticIK.solve(_skeleton_dict, locals, ik_node)
+			if solved.get("ok", false):
+				locals = solved.locals
+				ik_info[str(ik_node.id)] = solved.info
+				ik_diagnostics.append_array(solved.get("diagnostics", []))
+			else:
+				ik_diagnostics.append(solved.get("error", {}))
+		if not ik_info.is_empty():
+			pose.load_from_motion_locals(locals, _bone_id_to_index)
+			pose.apply_to_skeleton(_skeleton)
+		world = Graph.world_from_locals(_skeleton_dict, locals)
+	else:
+		world = _world_from_pose_buffer(pose)
 
 	_runtime_time += dt
 	var event_frame := int(floor(_runtime_time * _event_fps)) % _event_loop_frames
@@ -478,7 +490,6 @@ func step(delta: float, params: Dictionary = {}, auto_speed_transition: bool = t
 	if rewind != null:
 		rewind.record_snapshot(pose, meta)
 
-	var world := Graph.world_from_locals(_skeleton_dict, locals)
 	_last_step = {
 		"ok": true,
 		"runtime_time": _runtime_time,
@@ -507,6 +518,43 @@ func step(delta: float, params: Dictionary = {}, auto_speed_transition: bool = t
 		"parameters": _parameters.duplicate(true),
 	}
 	return _last_step
+
+
+func _world_from_pose_buffer(pose: PoseBuffer) -> Dictionary:
+	var world: Dictionary = {}
+	var bones: Array = _skeleton_dict.get("bones", [])
+	var deferred: Array = []
+	for bone in bones:
+		var bid := str(bone.id)
+		var idx: int = int(_bone_id_to_index.get(bid, -1))
+		if idx < 0 or idx >= pose.bone_count:
+			continue
+		var basis := Basis(pose.rotations[idx])
+		var s: Vector3 = pose.scales[idx]
+		if not s.is_equal_approx(Vector3.ONE):
+			basis = basis.scaled_local(s)
+		var lxf := Transform3D(basis, pose.positions[idx])
+		var pid = bone.parentId
+		if pid == null:
+			world[bid] = lxf
+		elif world.has(str(pid)):
+			world[bid] = world[str(pid)] * lxf
+		else:
+			deferred.append([bone, lxf])
+	if not deferred.is_empty():
+		for _p in range(deferred.size()):
+			var rem: Array = []
+			for pair in deferred:
+				var b: Dictionary = pair[0]
+				var pid_s := str(b.parentId)
+				if world.has(pid_s):
+					world[str(b.id)] = world[pid_s] * (pair[1] as Transform3D)
+				else:
+					rem.append(pair)
+			deferred = rem
+			if deferred.is_empty():
+				break
+	return world
 
 
 func rewind_to_frame(logical_index: int) -> Dictionary:

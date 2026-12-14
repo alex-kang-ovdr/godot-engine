@@ -1,6 +1,7 @@
 @tool
 extends Control
 ## Semantic behaviour ranges. This edits schedules, not a physics solver.
+const MotionFont = preload("res://addons/playforge_motion/ui/motion_font.gd")
 signal range_changed(event_id: String, start: int, end: int)
 signal gesture_started
 signal gesture_ended(cancelled: bool)
@@ -39,7 +40,7 @@ func _frame(x: float) -> int:
 
 func _draw() -> void:
 	draw_style_box(_box(Color("14232c"), Color("324953")), Rect2(Vector2.ZERO, size))
-	var font = ThemeDB.fallback_font
+	var font = MotionFont.get_ui_font()
 	for f in range(0, 181, 30):
 		var x = _x(f)
 		draw_line(Vector2(x, TOP - 10), Vector2(x, size.y - 10), Color("31454f"))
