@@ -64,9 +64,14 @@ static func _parse_json_string_token(s: String, start_idx: int) -> Dictionary:
 		i += 1
 	return {"err": "unterminated string at %d" % start_idx}
 
-static func validate_raw_json(text: String) -> Dictionary:
+static func validate_raw_json(text: String, strict_lf: bool = false) -> Dictionary:
 	if text.begins_with("\ufeff"):
 		return {"ok": false, "error": "UTF-8 BOM is forbidden"}
+	if strict_lf:
+		if "\r" in text:
+			return {"ok": false, "error": "CRLF is forbidden in strict interchange mode"}
+		if not text.ends_with("\n"):
+			return {"ok": false, "error": "trailing LF required in strict interchange mode"}
 	var n := text.length()
 	var i := 0
 	var stack: Array = [] # [{"kind": "{"|"[" , "keys": {}, "expect_key": bool, "expect_colon": bool}]
@@ -127,10 +132,10 @@ static func validate_raw_json(text: String) -> Dictionary:
 		return {"ok": false, "error": "JSON syntax error"}
 	return {"ok": true, "data": parsed, "depth": max_depth}
 
-static func validate_raw_bytes(bytes: PackedByteArray) -> Dictionary:
+static func validate_raw_bytes(bytes: PackedByteArray, strict_lf: bool = false) -> Dictionary:
 	if bytes.size() >= 3 and bytes[0] == 0xEF and bytes[1] == 0xBB and bytes[2] == 0xBF:
 		return {"ok": false, "error": "UTF-8 BOM is forbidden"}
-	return validate_raw_json(bytes.get_string_from_utf8())
+	return validate_raw_json(bytes.get_string_from_utf8(), strict_lf)
 
 # --- 2. Canonical Deterministic Serializer ---
 

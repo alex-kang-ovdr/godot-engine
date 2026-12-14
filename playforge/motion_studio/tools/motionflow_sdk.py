@@ -18,6 +18,8 @@ import math
 import os
 import re
 import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -66,13 +68,22 @@ def _no_dup_pairs_hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return out
 
 
-def validate_raw_json(text: str) -> dict[str, Any]:
+def _reject_non_finite(token: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant '{token}' is forbidden")
+
+
+def validate_raw_json(text: str, *, strict_lf: bool = False) -> dict[str, Any]:
     if not isinstance(text, str) or text.strip() == "":
         return {"ok": False, "error": "empty JSON"}
     if text.startswith("\ufeff"):
         return {"ok": False, "error": "UTF-8 BOM is forbidden"}
+    if strict_lf:
+        if "\r" in text:
+            return {"ok": False, "error": "CRLF is forbidden in strict interchange mode"}
+        if not text.endswith("\n"):
+            return {"ok": False, "error": "trailing LF required in strict interchange mode"}
     try:
-        parsed = json.loads(text, object_pairs_hook=_no_dup_pairs_hook)
+        parsed = json.loads(text, object_pairs_hook=_no_dup_pairs_hook, parse_constant=_reject_non_finite)
     except (ValueError, RecursionError) as exc:
         return {"ok": False, "error": str(exc)}
     depth = _max_tree_depth(parsed)
@@ -81,14 +92,14 @@ def validate_raw_json(text: str) -> dict[str, Any]:
     return {"ok": True, "data": parsed, "depth": depth}
 
 
-def validate_raw_bytes(data: bytes) -> dict[str, Any]:
+def validate_raw_bytes(data: bytes, *, strict_lf: bool = False) -> dict[str, Any]:
     if data.startswith(b"\xef\xbb\xbf"):
         return {"ok": False, "error": "UTF-8 BOM is forbidden"}
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         return {"ok": False, "error": f"UTF-8 decode error: {exc}"}
-    return validate_raw_json(text)
+    return validate_raw_json(text, strict_lf=strict_lf)
 
 
 def _norm_number(val: Any) -> Any:
@@ -105,6 +116,23 @@ def _norm_number(val: Any) -> Any:
     return fv
 
 
+def _norm_interchange_number(val: Any) -> Any:
+    """Shortest round-trip canonical number (recommended standard for motionflow.interchange/1)."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return val
+    if isinstance(val, int):
+        return val
+    fv = float(val)
+    if not math.isfinite(fv):
+        raise ValueError("Non-finite float forbidden")
+    if fv == 0.0:  # covers -0.0 -> 0
+        return 0
+    ri = int(round(fv))
+    if abs(fv - ri) == 0.0 and abs(fv) < 1e9:
+        return ri
+    return fv
+
+
 def _normalize_for_canonical(val: Any) -> Any:
     if isinstance(val, dict):
         return {str(k): _normalize_for_canonical(val[k]) for k in sorted(val.keys(), key=lambda s: str(s))}
@@ -115,8 +143,24 @@ def _normalize_for_canonical(val: Any) -> Any:
     return val
 
 
+def _normalize_for_interchange(val: Any) -> Any:
+    if isinstance(val, dict):
+        return {str(k): _normalize_for_interchange(val[k]) for k in sorted(val.keys(), key=lambda s: str(s))}
+    if isinstance(val, list):
+        return [_normalize_for_interchange(x) for x in val]
+    if isinstance(val, float):
+        return _norm_interchange_number(val)
+    return val
+
+
 def stringify_canonical(val: Any) -> str:
     norm = _normalize_for_canonical(val)
+    return json.dumps(norm, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
+
+
+def stringify_interchange(val: Any) -> str:
+    """ECMAScript/Python shortest round-trip canonical JSON with -0.0->0, Korean UTF-8, LF."""
+    norm = _normalize_for_interchange(val)
     return json.dumps(norm, indent=2, ensure_ascii=False, sort_keys=True, allow_nan=False) + "\n"
 
 
@@ -128,6 +172,123 @@ def compute_semantic_hash(doc: dict[str, Any]) -> str:
     clean = copy.deepcopy(doc)
     clean.pop("editorLayout", None)
     return compute_sha256_bytes(stringify_canonical(clean).encode("utf-8"))
+
+
+def compute_interchange_hash(doc: dict[str, Any]) -> dict[str, Any]:
+    clean = copy.deepcopy(doc)
+    clean.pop("editorLayout", None)
+    clean.pop("layout", None)
+    digest = compute_sha256_bytes(stringify_interchange(clean).encode("utf-8"))
+    return {"algorithm": "sha256", "schema_version": 1, "hash": digest}
+
+
+# ---------------------------------------------------------------------------
+# 1.5 Profile Capabilities & Common Response Envelope (M1/M2 Interop)
+# ---------------------------------------------------------------------------
+
+PROFILES: dict[str, dict[str, Any]] = {
+    "godot.motionflow/1": {
+        "profile": "godot.motionflow/1",
+        "engine": "Godot 4.8",
+        "format": "MotionGraph",
+        "version": 1,
+        "kinds": ["ST", "Character", "Ragdoll", "Layout", "Clips"],
+        "axes": {"up": "+Y", "forward": "-Z", "handedness": "right-handed"},
+        "units": {"distance": "meter", "angle": "radian"},
+        "default_rate_hz": 60,
+        "supports_wildcard_transitions": True,
+        "supports_bt": False,
+        "supports_gdscript_hooks": True,
+        "supports_lua_hooks": False,
+        "supports_force_steal_cli": True,
+        "supports_force_steal_mcp": False,
+        "supports_v3_sync": True,
+        "number_canonicalization": "4-decimal-rounded",
+        "loss_policy": "reject_unless_confirmed",
+    },
+    "unreal.motionflow/1": {
+        "profile": "unreal.motionflow/1",
+        "engine": "Unreal",
+        "format": "MotionStudio",
+        "version": 6,
+        "kinds": ["ST", "BT", "Character", "Layout", "Ragdoll"],
+        "axes": {"up": "+Z", "forward": "+X", "handedness": "left-handed"},
+        "units": {"distance": "centimeter", "angle": "degree"},
+        "default_rate_hz": 30,
+        "supports_wildcard_transitions": False,
+        "supports_bt": True,
+        "supports_gdscript_hooks": False,
+        "supports_lua_hooks": True,
+        "supports_force_steal_cli": False,
+        "supports_force_steal_mcp": False,
+        "supports_v3_sync": False,
+        "number_canonicalization": "17-sigfig-existing-files",
+        "loss_policy": "reject_unless_confirmed",
+    },
+    "motionflow.interchange/1": {
+        "profile": "motionflow.interchange/1",
+        "engine": "Interchange",
+        "format": "MotionFlow",
+        "version": 1,
+        "kinds": ["ST", "Character", "Ragdoll", "Layout"],
+        "axes": {"declared_in_profile": True},
+        "units": {"time": "seconds", "angle": "declared_in_profile"},
+        "default_rate_hz": None,
+        "supports_wildcard_transitions": False,
+        "supports_bt": False,
+        "supports_gdscript_hooks": False,
+        "supports_lua_hooks": False,
+        "supports_force_steal_cli": False,
+        "supports_force_steal_mcp": False,
+        "supports_v3_sync": False,
+        "number_canonicalization": "shortest-round-trip",
+        "loss_policy": "reject_unless_confirmed",
+    },
+}
+
+
+def get_profile_capabilities(profile_name: str = "godot.motionflow/1") -> dict[str, Any]:
+    if profile_name in PROFILES:
+        return {"ok": True, **copy.deepcopy(PROFILES[profile_name])}
+    return {
+        "ok": False,
+        "code": "UNSUPPORTED_FEATURE",
+        "message": f"Unknown profile '{profile_name}'",
+        "available_profiles": sorted(PROFILES.keys()),
+    }
+
+
+def make_envelope(
+    *,
+    ok: bool,
+    code: str,
+    message: str,
+    project: str = "",
+    document_id: str = "",
+    profile: str = "godot.motionflow/1",
+    base_revision: str = "",
+    result_revision: str = "",
+    diff: list[Any] | None = None,
+    diagnostics: list[Any] | None = None,
+    losses: list[Any] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "ok": ok,
+        "code": code,
+        "message": message,
+        "project": project,
+        "document_id": document_id,
+        "profile": profile,
+        "base_revision": base_revision,
+        "result_revision": result_revision,
+        "diff": diff if diff is not None else [],
+        "diagnostics": diagnostics if diagnostics is not None else [],
+        "losses": losses if losses is not None else [],
+    }
+    if extra:
+        out.update(extra)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -960,20 +1121,22 @@ class CharacterHandle:
 
 
 class MotionProject:
-    def __init__(self, root: Path | None = None, *, dry_run: bool = True, force_steal: bool = False, sync_v3: bool = True, owner_id: str = ""):
+    def __init__(self, root: Path | None = None, *, dry_run: bool = True, force_steal: bool = False, sync_v3: bool = True, owner_id: str = "", profile: str = "godot.motionflow/1", _force_dry_run: bool = False):
         self.root = (root or default_motion_root()).resolve()
-        self.dry_run = dry_run
+        self.dry_run = True if _force_dry_run else dry_run
+        self._force_dry_run = _force_dry_run
         self.force_steal = force_steal
         self.sync_v3 = sync_v3
+        self.profile = profile
         self.owner_id = owner_id or f"cli_{os.getpid()}_{time.monotonic_ns() % 100000}"
         self.locks = LockManager(self.root)
         self._handles: dict[str, CharacterHandle] = {}
         self._ragdoll_ids: set[str] | None = None
 
     @classmethod
-    def open(cls, root: Path | str | None = None, *, dry_run: bool = True, force_steal: bool = False, sync_v3: bool = True) -> "MotionProject":
+    def open(cls, root: Path | str | None = None, *, dry_run: bool = True, force_steal: bool = False, sync_v3: bool = True, profile: str = "godot.motionflow/1") -> "MotionProject":
         p = Path(root).resolve() if root else default_motion_root()
-        return cls(p, dry_run=dry_run, force_steal=force_steal, sync_v3=sync_v3)
+        return cls(p, dry_run=dry_run, force_steal=force_steal, sync_v3=sync_v3, profile=profile)
 
     def __enter__(self) -> "MotionProject":
         return self
@@ -1108,17 +1271,38 @@ class MotionProject:
             })
         return out
 
-    def commit(self, *, dry_run: bool | None = None, notify_live: bool = True) -> dict[str, Any]:
-        is_dry = self.dry_run if dry_run is None else dry_run
+    def commit(self, *, dry_run: bool | None = None, notify_live: bool = True, expected_revision: str = "") -> dict[str, Any]:
+        # Outer apply=False guard: inner calls to proj.commit(dry_run=False) cannot bypass dry-run
+        is_dry = True if self._force_dry_run else (self.dry_run if dry_run is None else dry_run)
         planned = self._planned_writes()
         if not planned:
-            return {"ok": True, "dry_run": is_dry, "saved_files": [], "diff": [], "live_reload": {"skipped": True}}
+            return make_envelope(
+                ok=True, code="OK", message="no changes", profile=self.profile,
+                extra={"dry_run": is_dry, "saved_files": [], "live_reload": {"skipped": True}},
+            )
+
+        diff = self.diff_summary()
+        stems = [h.stem for h, _ in planned]
+        doc_id = ",".join(stems)
+        base_rev = planned[0][0].orig_st_sha[:12]
+
+        if expected_revision and expected_revision not in (planned[0][0].orig_st_sha, base_rev):
+            return make_envelope(
+                ok=False, code="REVISION_CONFLICT",
+                message=f"expected_revision mismatch ({expected_revision} != {base_rev})",
+                document_id=doc_id, profile=self.profile, base_revision=base_rev,
+                diff=diff, extra={"error_code": "REVISION_CONFLICT"},
+            )
 
         # Pre-commit validation (D6=B contract enforced on modified characters)
-        stems = [h.stem for h, _ in planned]
         val = self.validate_all(stems=stems, contract=True)
         if not val["ok"]:
-            return {"ok": False, "error_code": "VALIDATION_FAILED", "validation": val, "diff": self.diff_summary()}
+            return make_envelope(
+                ok=False, code="VALIDATION_FAILED", message="schema or contract validation failed",
+                document_id=doc_id, profile=self.profile, base_revision=base_rev,
+                diff=diff, diagnostics=val.get("errors", []),
+                extra={"error_code": "VALIDATION_FAILED", "validation": val},
+            )
 
         # Check .locks/ for BOTH v6 (*.character.json) and v3 (*.json) names (M4=A + M6=B)
         acquired_locks: list[str] = []
@@ -1134,11 +1318,20 @@ class MotionProject:
                         "owner_id": st["lock"].get("owner_id", ""),
                     })
         if lock_errors:
-            return {"ok": False, "error_code": "LOCKED_BY_STUDIO", "locks": lock_errors, "diff": self.diff_summary()}
+            return make_envelope(
+                ok=False, code="LOCKED_BY_STUDIO", message="active Studio lock held by another owner",
+                document_id=doc_id, profile=self.profile, base_revision=base_rev,
+                diff=diff, diagnostics=lock_errors,
+                extra={"error_code": "LOCKED_BY_STUDIO", "locks": lock_errors},
+            )
 
-        diff = self.diff_summary()
         if is_dry:
-            return {"ok": True, "dry_run": True, "saved_files": [], "diff": diff}
+            return make_envelope(
+                ok=True, code="OK", message="dry-run preview ready",
+                document_id=doc_id, profile=self.profile, base_revision=base_rev,
+                result_revision=planned[0][0].semantic_hash[:12], diff=diff,
+                extra={"dry_run": True, "saved_files": []},
+            )
 
         backups: dict[Path, bytes | None] = {}
         saved_paths: list[str] = []
@@ -1168,7 +1361,11 @@ class MotionProject:
                 else:
                     fp.parent.mkdir(parents=True, exist_ok=True)
                     fp.write_bytes(orig)
-            return {"ok": False, "error_code": "COMMIT_ROLLED_BACK", "error": str(exc), "diff": diff}
+            return make_envelope(
+                ok=False, code="COMMIT_ROLLED_BACK", message=str(exc),
+                document_id=doc_id, profile=self.profile, base_revision=base_rev,
+                diff=diff, extra={"error_code": "COMMIT_ROLLED_BACK", "error": str(exc)},
+            )
         finally:
             for lname in acquired_locks:
                 self.locks.release_lease(lname, self.owner_id)
@@ -1176,14 +1373,19 @@ class MotionProject:
         live_res: dict[str, Any] = {"skipped": True}
         if notify_live:
             live_res = notify_studio_tcp(self.root, "v6_reload", {})
-        # Refresh clean dirty flags
+        res_rev = planned[0][0].semantic_hash[:12]
         for h, writes in planned:
             if h.st_path in writes:
                 h.st_raw = writes[h.st_path]
             h.dirty_st = False
             h.dirty_char = False
             h.dirty_layout = False
-        return {"ok": True, "dry_run": False, "saved_files": saved_paths, "diff": diff, "live_reload": live_res}
+        return make_envelope(
+            ok=True, code="OK", message=f"committed {len(saved_paths)} files",
+            document_id=doc_id, profile=self.profile, base_revision=base_rev,
+            result_revision=res_rev, diff=diff,
+            extra={"dry_run": False, "saved_files": saved_paths, "live_reload": live_res},
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1234,16 +1436,19 @@ def _safe_import(name: str, globals=None, locals=None, fromlist=(), level=0):
     return __import__(name, globals, locals, fromlist, level)
 
 
-def eval_code_mode(code: str, root: Path | None = None, *, apply: bool = False, force_steal: bool = False) -> dict[str, Any]:
+def eval_code_mode(code: str, root: Path | None = None, *, apply: bool = False, force_steal: bool = False, profile: str = "godot.motionflow/1") -> dict[str, Any]:
     if not isinstance(code, str) or not code.strip():
-        return {"ok": False, "error": "code must be non-empty string"}
+        return make_envelope(ok=False, code="VALIDATION_FAILED", message="code must be non-empty string", profile=profile)
+    prof_info = get_profile_capabilities(profile)
+    if not prof_info.get("ok"):
+        return make_envelope(ok=False, code="UNSUPPORTED_FEATURE", message=str(prof_info.get("message", "Unknown profile")), profile=profile)
     try:
         _check_safe_ast(code)
     except (SyntaxError, PermissionError) as exc:
-        return {"ok": False, "error_code": "SANDBOX_REJECTED", "error": str(exc)}
+        return make_envelope(ok=False, code="SANDBOX_REJECTED", message=str(exc), profile=profile, extra={"error_code": "SANDBOX_REJECTED", "error": str(exc)})
 
     mroot = (root or default_motion_root()).resolve()
-    proj = MotionProject.open(mroot, dry_run=(not apply), force_steal=force_steal)
+    proj = MotionProject(mroot, dry_run=(not apply), force_steal=force_steal, profile=profile, _force_dry_run=(not apply))
     safe_builtins = dict(_SAFE_BUILTINS)
     safe_builtins["__import__"] = _safe_import
     env: dict[str, Any] = {
@@ -1256,13 +1461,104 @@ def eval_code_mode(code: str, root: Path | None = None, *, apply: bool = False, 
         with contextlib.redirect_stdout(buf):
             exec(compile(code, "<motion_eval>", "exec"), env, env)
     except Exception as exc:
-        return {"ok": False, "error_code": "EXEC_ERROR", "error": f"{type(exc).__name__}: {exc}", "stdout": buf.getvalue()}
+        return make_envelope(
+            ok=False, code="SANDBOX_REJECTED", message=f"{type(exc).__name__}: {exc}",
+            profile=profile, extra={"error_code": "EXEC_ERROR", "error": f"{type(exc).__name__}: {exc}", "stdout": buf.getvalue()},
+        )
 
     commit_res = proj.commit(dry_run=(not apply))
-    return {
-        "ok": bool(commit_res.get("ok", True)),
-        "apply": bool(apply),
-        "stdout": buf.getvalue(),
-        "result": env.get("result"),
-        "commit": commit_res,
-    }
+    return make_envelope(
+        ok=bool(commit_res.get("ok", True)),
+        code=str(commit_res.get("code", "OK")),
+        message=str(commit_res.get("message", "")),
+        document_id=str(commit_res.get("document_id", "")),
+        profile=profile,
+        base_revision=str(commit_res.get("base_revision", "")),
+        result_revision=str(commit_res.get("result_revision", "")),
+        diff=commit_res.get("diff", []),
+        diagnostics=commit_res.get("diagnostics", []),
+        losses=commit_res.get("losses", []),
+        extra={
+            "apply": bool(apply),
+            "stdout": buf.getvalue(),
+            "result": env.get("result"),
+            "commit": commit_res,
+        },
+    )
+
+
+def eval_code_mode_isolated(
+    code: str,
+    root: Path | None = None,
+    *,
+    apply: bool = False,
+    force_steal: bool = False,
+    profile: str = "godot.motionflow/1",
+    timeout_sec: float = 5.0,
+    max_output_bytes: int = 65536,
+) -> dict[str, Any]:
+    """Process + timeout + stdout-capped sandbox wrapper for MCP `motion_eval`."""
+    if force_steal:
+        return make_envelope(
+            ok=False, code="UNSUPPORTED_FEATURE",
+            message="force_steal=true is disabled in MCP v1",
+            profile=profile, extra={"error_code": "UNSUPPORTED_FEATURE", "error": "force_steal=true is disabled in MCP v1"},
+        )
+    if not isinstance(code, str) or not code.strip():
+        return make_envelope(ok=False, code="VALIDATION_FAILED", message="code must be non-empty string", profile=profile)
+    prof_info = get_profile_capabilities(profile)
+    if not prof_info.get("ok"):
+        return make_envelope(ok=False, code="UNSUPPORTED_FEATURE", message=str(prof_info.get("message", "Unknown profile")), profile=profile)
+    try:
+        _check_safe_ast(code)
+    except (SyntaxError, PermissionError) as exc:
+        return make_envelope(ok=False, code="SANDBOX_REJECTED", message=str(exc), profile=profile, extra={"error_code": "SANDBOX_REJECTED", "error": str(exc)})
+
+    mroot = (root or default_motion_root()).resolve()
+    req = json.dumps({"code": code, "root": str(mroot), "apply": bool(apply), "force_steal": False, "profile": profile}, ensure_ascii=False)
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), "--eval-worker"],
+            input=req,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_sec,
+        )
+    except subprocess.TimeoutExpired:
+        return make_envelope(
+            ok=False, code="SANDBOX_REJECTED",
+            message=f"motion_eval exceeded {timeout_sec}s timeout and was terminated",
+            profile=profile, extra={"error_code": "SANDBOX_REJECTED", "error": f"timeout after {timeout_sec}s"},
+        )
+    if len(proc.stdout.encode("utf-8", errors="replace")) > max_output_bytes:
+        return make_envelope(
+            ok=False, code="SANDBOX_REJECTED",
+            message=f"motion_eval output exceeded {max_output_bytes} bytes limit",
+            profile=profile, extra={"error_code": "SANDBOX_REJECTED", "error": "output size limit exceeded"},
+        )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return make_envelope(
+            ok=False, code="SANDBOX_REJECTED",
+            message=proc.stderr.strip() or f"worker exited with {proc.returncode}",
+            profile=profile, extra={"error_code": "SANDBOX_REJECTED"},
+        )
+    try:
+        return json.loads(proc.stdout)
+    except ValueError as exc:
+        return make_envelope(ok=False, code="SANDBOX_REJECTED", message=str(exc), profile=profile)
+
+
+if __name__ == "__main__":
+    if "--eval-worker" in sys.argv:
+        req_raw = json.loads(sys.stdin.read())
+        out_res = eval_code_mode(
+            req_raw["code"],
+            Path(req_raw["root"]),
+            apply=bool(req_raw.get("apply", False)),
+            force_steal=bool(req_raw.get("force_steal", False)),
+            profile=str(req_raw.get("profile", "godot.motionflow/1")),
+        )
+        sys.stdout.write(json.dumps(out_res, ensure_ascii=False))
+        sys.stdout.flush()

@@ -102,28 +102,37 @@ def _handle_commit_result(res: dict[str, Any], args: argparse.Namespace, stem: s
     return 0 if res.get("ok") else 1
 
 
+def _commit_with_flags(proj: sdk.MotionProject, args: argparse.Namespace) -> dict[str, Any]:
+    dry = not bool(getattr(args, "apply", False)) if "--apply" in sys.argv else bool(args.dry_run)
+    exp_rev = str(getattr(args, "expected_revision", "") or "")
+    return proj.commit(dry_run=dry, expected_revision=exp_rev)
+
+
 def cmd_patch(args: argparse.Namespace) -> int:
     ops = _load_ops_arg(args.ops)
-    with sdk.MotionProject.open(dry_run=args.dry_run, force_steal=args.force_steal, sync_v3=not args.no_sync_v3) as proj:
+    dry = not bool(getattr(args, "apply", False)) if "--apply" in sys.argv else bool(args.dry_run)
+    with sdk.MotionProject.open(dry_run=dry, force_steal=args.force_steal, sync_v3=not args.no_sync_v3) as proj:
         h = proj.get(args.id)
         h.patch_st(ops, expected_semantic_hash=args.expected_hash or "")
-        res = proj.commit()
+        res = _commit_with_flags(proj, args)
         return _handle_commit_result(res, args, h.stem)
 
 
 def cmd_state(args: argparse.Namespace) -> int:
-    with sdk.MotionProject.open(dry_run=args.dry_run, force_steal=args.force_steal, sync_v3=not args.no_sync_v3) as proj:
+    dry = not bool(getattr(args, "apply", False)) if "--apply" in sys.argv else bool(args.dry_run)
+    with sdk.MotionProject.open(dry_run=dry, force_steal=args.force_steal, sync_v3=not args.no_sync_v3) as proj:
         h = proj.get(args.id)
         if args.action == "add":
             h.add_state(args.state_id, clip=args.clip or "", name=args.name or "", mode=args.mode or "")
         elif args.action == "rm":
             h.remove_state(args.state_id)
-        res = proj.commit()
+        res = _commit_with_flags(proj, args)
         return _handle_commit_result(res, args, h.stem)
 
 
 def cmd_link(args: argparse.Namespace) -> int:
-    with sdk.MotionProject.open(dry_run=args.dry_run, force_steal=args.force_steal, sync_v3=not args.no_sync_v3) as proj:
+    dry = not bool(getattr(args, "apply", False)) if "--apply" in sys.argv else bool(args.dry_run)
+    with sdk.MotionProject.open(dry_run=dry, force_steal=args.force_steal, sync_v3=not args.no_sync_v3) as proj:
         h = proj.get(args.id)
         if args.action == "add":
             h.add_transition(
@@ -137,8 +146,14 @@ def cmd_link(args: argparse.Namespace) -> int:
             )
         elif args.action == "rm":
             h.remove_transition(args.edge_id or args.from_state)
-        res = proj.commit()
+        res = _commit_with_flags(proj, args)
         return _handle_commit_result(res, args, h.stem)
+
+
+def cmd_profile(args: argparse.Namespace) -> int:
+    res = sdk.get_profile_capabilities(args.name)
+    _emit(res, args.json)
+    return 0 if res.get("ok") else 1
 
 
 def cmd_lock(args: argparse.Namespace) -> int:
@@ -278,10 +293,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     def _add_write_flags(sp: argparse.ArgumentParser) -> None:
         sp.add_argument("--dry-run", action="store_true")
+        sp.add_argument("--apply", action="store_true")
+        sp.add_argument("--expected-revision", default="")
         sp.add_argument("--force-steal", action="store_true")
         sp.add_argument("--request-unlock", action="store_true")
         sp.add_argument("--no-sync-v3", action="store_true")
         sp.add_argument("--json", action="store_true")
+
+    p_pr = sub.add_parser("profile", help="Inspect engine/interchange profile capabilities")
+    p_pr.add_argument("--name", default="godot.motionflow/1")
+    p_pr.add_argument("--json", action="store_true")
+    p_pr.set_defaults(func=cmd_profile)
 
     p_pa = sub.add_parser("patch", help="Apply RFC 6902 patch with test precondition")
     p_pa.add_argument("id")

@@ -206,6 +206,52 @@ class TestMotionCliAndSdk(unittest.TestCase):
         self.assertEqual(s_res["state"], "Slash")
         print(f"[BENCH] ms sim Orcs_Captain --cooked: wall={dt_ms} ms godot={s_res['elapsed_ms']} ms state={s_res['state']} foot_y={s_res['foot_y']}")
 
+    def test_07_m1_m2_profiles_envelope_and_isolated_eval(self) -> None:
+        # 1. `ms profile --json`
+        rc_p, out_p, err_p = run_cli("profile", "--json")
+        self.assertEqual(rc_p, 0, f"ms profile failed: {out_p} {err_p}")
+        prof = json.loads(out_p)
+        self.assertEqual(prof["profile"], "godot.motionflow/1")
+        self.assertFalse(prof["supports_bt"])
+        self.assertEqual(prof["default_rate_hz"], 60)
+
+        # 2. `motion_eval` rejects `force_steal=True` in MCP v1
+        steal_res = mcp.respond({
+            "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+            "params": {"name": "motion_eval", "arguments": {"code": "result = 1", "force_steal": True}},
+        }, legacy=False)
+        self.assertTrue(steal_res["result"]["isError"])
+        steal_pay = json.loads(steal_res["result"]["content"][0]["text"])
+        self.assertEqual(steal_pay["code"], "UNSUPPORTED_FEATURE")
+
+        # 3. `motion_eval` enforces outer `apply=False` even if snippet calls `proj.commit(dry_run=False)`
+        override_res = mcp.respond({
+            "jsonrpc": "2.0", "id": 12, "method": "tools/call",
+            "params": {
+                "name": "motion_eval",
+                "arguments": {
+                    "apply": False,
+                    "code": "proj.get('Hero_01_Locomotion').add_state('OuterForceDryRun')\nresult = proj.commit(dry_run=False)",
+                },
+            },
+        }, legacy=False)
+        self.assertFalse(override_res["result"]["isError"])
+        ov_pay = json.loads(override_res["result"]["content"][0]["text"])
+        self.assertTrue(ov_pay["ok"])
+        self.assertEqual(ov_pay["code"], "OK")
+        self.assertTrue(ov_pay["result"]["dry_run"])
+        for key in ("ok", "code", "message", "profile", "diff", "diagnostics", "losses"):
+            self.assertIn(key, ov_pay)
+            self.assertIn(key, ov_pay["commit"])
+        st_disk = json.loads((MOTION_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json").read_text(encoding="utf-8"))
+        self.assertNotIn("OuterForceDryRun", st_disk["states"])
+
+        # 4. Isolated subprocess timeout kills `while True: pass` cleanly
+        loop_res = sdk.eval_code_mode_isolated("while True:\n    pass\n", timeout_sec=1.0)
+        self.assertFalse(loop_res["ok"])
+        self.assertEqual(loop_res["code"], "SANDBOX_REJECTED")
+        self.assertIn("timeout", loop_res["message"].lower())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

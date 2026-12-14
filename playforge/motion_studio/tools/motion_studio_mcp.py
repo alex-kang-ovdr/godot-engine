@@ -156,6 +156,7 @@ CODE_MODE_TOOLS = [
                 "code": {"type": "string", "minLength": 1, "maxLength": 65536},
                 "apply": {"type": "boolean"},
                 "force_steal": {"type": "boolean"},
+                "profile": {"type": "string", "maxLength": 64},
             },
             "required": ["code"],
             "additionalProperties": False,
@@ -166,13 +167,16 @@ CODE_MODE_TOOLS = [
 
 def _search_code_api(query: str) -> dict:
     q = (query or "").strip().lower()
+    profiles = sorted(sdk.PROFILES.keys())
     if not q:
-        return CODE_MODE_API_DOCS
+        return {**CODE_MODE_API_DOCS, "profiles": profiles, "active_profile": "godot.motionflow/1"}
     matched_sdk = {k: v for k, v in CODE_MODE_API_DOCS["sdk"].items() if q in k.lower() or q in v.lower()}
     return {
         "sdk": matched_sdk or CODE_MODE_API_DOCS["sdk"],
         "cli": CODE_MODE_API_DOCS["cli"],
         "sandbox": CODE_MODE_API_DOCS["sandbox"],
+        "profiles": profiles,
+        "active_profile": "godot.motionflow/1",
     }
 
 
@@ -208,7 +212,12 @@ def respond(req, legacy=None):
                 if not isinstance(code, str):
                     out["error"] = {"code": -32602, "message": "`code` string required"}
                 else:
-                    result = sdk.eval_code_mode(code, apply=bool(args.get("apply", False)), force_steal=bool(args.get("force_steal", False)))
+                    result = sdk.eval_code_mode_isolated(
+                        code,
+                        apply=bool(args.get("apply", False)),
+                        force_steal=bool(args.get("force_steal", False)),
+                        profile=str(args.get("profile", "godot.motionflow/1")),
+                    )
                     out["result"] = {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "isError": not bool(result.get("ok", False))}
         elif not isinstance(name, str) or name not in TOOLS or not isinstance(args, dict) or args.keys() - PROPS.get(name, {}).keys():
             out["error"] = {"code": -32602, "message": "Unknown tool or invalid arguments"}

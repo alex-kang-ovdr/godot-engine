@@ -1,0 +1,33 @@
+{
+  "ok": true,
+  "profile": "unreal.motionflow/1",
+  "engine": "Unreal",
+  "format": "MotionStudio",
+  "version": 6,
+  "kinds": [
+    "ST",
+    "BT",
+    "Character",
+    "Layout",
+    "Ragdoll"
+  ],
+  "axes": {
+    "up": "+Z",
+    "forward": "+X",
+    "handedness": "left-handed"
+  },
+  "units": {
+    "distance": "centimeter",
+    "angle": "degree"
+  },
+  "default_rate_hz": 30,
+  "supports_wildcard_transitions": false,
+  "supports_bt": true,
+  "supports_gdscript_hooks": false,
+  "supports_lua_hooks": true,
+  "supports_force_steal_cli": false,
+  "supports_force_steal_mcp": false,
+  "supports_v3_sync": false,
+  "number_canonicalization": "17-sigfig-existing-files",
+  "loss_policy": "reject_unless_confirmed"
+}

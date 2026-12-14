@@ -1,0 +1,10 @@
+{
+  "zebra": true,
+  "displayName": "달리기 상태",
+  "negZero": -0.0,
+  "blend": 0.15,
+  "quat": 0.70710678,
+  "emptyObj": {},
+  "emptyArr": [],
+  "alpha": 1
+}
