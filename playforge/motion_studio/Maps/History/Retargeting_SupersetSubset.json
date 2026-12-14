@@ -1,0 +1,210 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "Retarget_Male_Cape"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "left": "Bip01 L Foot",
+        "right": "Bip01 R Foot",
+        "torso": "Bip01 Spine1",
+        "height": 0.05,
+        "weight": 0.85,
+        "jiggler_bones": [
+          "Cape L 0",
+          "Cape L 1",
+          "Cape L 2"
+        ],
+        "op": "rig"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/retargeting_behavior.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "RetargetActive",
+        "type": "bool",
+        "value": true,
+        "op": "variable",
+        "name": "RetargetActive"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "CapeWalk",
+        "name": "CapeWalk",
+        "x": -140.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "CapeWalk",
+        "loop": true,
+        "speed": 1.7,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "CapeWalk",
+        "clip": "CapeWalk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "NinjaWalk",
+        "name": "NinjaWalk",
+        "x": 140.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "NinjaWalk",
+        "loop": true,
+        "speed": 1.9,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "NinjaWalk",
+        "clip": "NinjaWalk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "CapeWalk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "SwitchClip",
+        "from": "CapeWalk",
+        "to": "NinjaWalk",
+        "when": "event",
+        "priority": 20,
+        "blend": 0.25,
+        "value": 0.0,
+        "key": "N"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "SwitchBack",
+        "from": "NinjaWalk",
+        "to": "CapeWalk",
+        "when": "event",
+        "priority": 20,
+        "blend": 0.25,
+        "value": 0.0,
+        "key": "N"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 17,
+  "theme": {
+    "label": "Retarget · Superset/Subset Bones",
+    "color": "8b5cf6",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

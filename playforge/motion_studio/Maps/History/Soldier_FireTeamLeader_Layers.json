@@ -1,0 +1,599 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "Soldier"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "left": "Ankle_L",
+        "right": "Ankle_R",
+        "torso": "Chest_M",
+        "height": 0.05,
+        "weight": 0.85,
+        "hand_left": "Wrist_L",
+        "hand_right": "Wrist_R",
+        "hand_weight": 0.85,
+        "jiggler_bones": [
+          "Head_M"
+        ],
+        "op": "rig"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/soldier_behavior.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "WeaponMode",
+        "type": "int",
+        "value": 1,
+        "min": 0,
+        "max": 1,
+        "op": "variable",
+        "name": "WeaponMode"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "UpperBodyLayerWeight",
+        "type": "float",
+        "value": 1.0,
+        "min": 0.0,
+        "max": 1.0,
+        "op": "variable",
+        "name": "UpperBodyLayerWeight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "LinearSpeed",
+        "type": "float",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 6.0,
+        "op": "variable",
+        "name": "LinearSpeed"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "AimWeight",
+        "type": "float",
+        "value": 0.8,
+        "min": 0.0,
+        "max": 1.0,
+        "op": "variable",
+        "name": "AimWeight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "AimX",
+        "type": "float",
+        "value": 0.0,
+        "min": -1.0,
+        "max": 1.0,
+        "op": "variable",
+        "name": "AimX"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "AimY",
+        "type": "float",
+        "value": 0.0,
+        "min": -1.0,
+        "max": 1.0,
+        "op": "variable",
+        "name": "AimY"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Breathe",
+        "name": "Breathe",
+        "x": -240.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Breathe",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Breathe",
+        "clip": "Breathe"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "EngagedWalk",
+        "name": "EngagedWalk",
+        "x": 20.0,
+        "y": -100.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "EngagedWalk",
+        "mode": "motion",
+        "speed": 1.8,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "EngagedWalk",
+        "clip": "EngagedWalk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "EngagedUpperBody",
+        "name": "EngagedUpperBody",
+        "x": 20.0,
+        "y": -240.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "EngagedUpperBody",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "EngagedUpperBody",
+        "clip": "EngagedUpperBody"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "HandSignalFreeze",
+        "name": "HandSignalFreeze",
+        "x": 20.0,
+        "y": 100.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "HandSignalFreeze",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "HandSignalFreeze",
+        "clip": "HandSignalFreeze"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "HandSignalMoveUp",
+        "name": "HandSignalMoveUp",
+        "x": 260.0,
+        "y": 100.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "HandSignalMoveUp",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "HandSignalMoveUp",
+        "clip": "HandSignalMoveUp"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "HandSignalStop",
+        "name": "HandSignalStop",
+        "x": 260.0,
+        "y": -100.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "HandSignalStop",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "HandSignalStop",
+        "clip": "HandSignalStop"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "Breathe"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Move",
+        "from": "Breathe",
+        "to": "EngagedWalk",
+        "when": "running",
+        "priority": 12,
+        "blend": 0.233,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "MoveWalk",
+        "from": "Breathe",
+        "to": "EngagedWalk",
+        "when": "walking",
+        "priority": 10,
+        "blend": 0.233,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Stop",
+        "from": "EngagedWalk",
+        "to": "Breathe",
+        "when": "idle",
+        "priority": 12,
+        "blend": 0.4,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "EngagedPose",
+        "from": "Breathe",
+        "to": "EngagedUpperBody",
+        "when": "event",
+        "priority": 12,
+        "blend": 0.23,
+        "value": 0.0,
+        "key": "E"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "EngagedPoseBack",
+        "from": "EngagedUpperBody",
+        "to": "Breathe",
+        "when": "event",
+        "priority": 12,
+        "blend": 0.23,
+        "value": 0.0,
+        "key": "E"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "SignalFreeze",
+        "from": "Breathe",
+        "to": "HandSignalFreeze",
+        "when": "event",
+        "priority": 25,
+        "blend": 0.23,
+        "value": 0.0,
+        "key": "7"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "SignalMoveUp",
+        "from": "Breathe",
+        "to": "HandSignalMoveUp",
+        "when": "event",
+        "priority": 25,
+        "blend": 0.23,
+        "value": 0.0,
+        "key": "8"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "SignalStop",
+        "from": "Breathe",
+        "to": "HandSignalStop",
+        "when": "event",
+        "priority": 25,
+        "blend": 0.23,
+        "value": 0.0,
+        "key": "9"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FreezeDone",
+        "from": "HandSignalFreeze",
+        "to": "Breathe",
+        "when": "finished",
+        "priority": 15,
+        "blend": 0.3,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "MoveUpDone",
+        "from": "HandSignalMoveUp",
+        "to": "Breathe",
+        "when": "finished",
+        "priority": 15,
+        "blend": 0.3,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "StopDone",
+        "from": "HandSignalStop",
+        "to": "Breathe",
+        "when": "finished",
+        "priority": 15,
+        "blend": 0.3,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "EngagedWalk",
+        "items": [
+          {
+            "clip": "EngagedUpperBody",
+            "bone": "Chest_M",
+            "weight": 1.0,
+            "weight_var": "UpperBodyLayerWeight",
+            "additive": false,
+            "partition": "upper_body"
+          }
+        ],
+        "op": "layers"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "on_pre_update": "on_layers_update",
+        "op": "state_script",
+        "id": "Breathe"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "on_pre_update": "on_layers_update",
+        "on_generate": "on_locomotion_generate",
+        "op": "state_script",
+        "id": "EngagedWalk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 46,
+  "theme": {
+    "label": "Soldier · FireTeamLeader Layers",
+    "color": "3b82f6",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

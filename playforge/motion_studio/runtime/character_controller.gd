@@ -51,6 +51,15 @@ var _transition_remaining := 0.0
 var _delayed_choice := {}
 var _live_instance_id := ""
 var _live_event_override: Callable
+var clip_pool := {}
+var attachment_nodes := {}
+var active_camera_shake: float = 0.0
+var active_particle_burst := {"name": "", "ttl": 0.0}
+var last_payload_event := {}
+var _modifier_timers := {}
+var _delayed_mods := {}
+var _extra_layer_mixers: Array = []
+var last_transition_clip: String = ""
 
 # Native GDScript Behavior Script (hkbScriptGenerator parity)
 var behavior_script: RefCounted = null
@@ -265,40 +274,109 @@ func build_motion(id: String) -> AnimationRootNode:
 			"speed_var": str(pb.get("speed_var", "")),
 		}
 
-	if not has_layer:
+	if not has_layer and not (data.has("layers") and data.layers is Array and not data.layers.is_empty()) and not (data.has("generator") and data.generator is Dictionary):
 		return base
-	var layer: Dictionary = data.layer
 	var rigs := $Model.find_children("*", "Skeleton3D", true, false)
-	if rigs.is_empty():
-		return base
-	var skeleton: Skeleton3D = rigs[0]
-	var bone := skeleton.find_bone(layer.bone)
-	if bone < 0:
-		return base
-	var blend: AnimationNode = AnimationNodeAdd2.new() if layer.additive else AnimationNodeBlend2.new()
-	blend.filter_enabled = true
-	var bones := [bone]
-	while bones.size():
-		var i: int = bones.pop_back()
-		blend.set_filter_path(NodePath(str(get_path_to(skeleton)) + ":" + skeleton.get_bone_name(i)), true)
-		for child in skeleton.get_bone_children(i):
-			bones.append(child)
-	var layers := AnimationNodeBlendTree.new()
-	layers.add_node("Base", base)
-	layers.add_node("Overlay", clip_node(layer.clip))
-	layers.add_node("Mix", blend)
-	layers.connect_node("Mix", 0, "Base")
-	layers.connect_node("Mix", 1, "Overlay")
-	layers.connect_node("output", 0, "Mix")
-	var mix_param: String = prefix + "Mix/" + ("add_amount" if layer.additive else "blend_amount")
-	layer_mixers[id] = {
-		"path": mix_param,
-		"weight": float(layer.get("weight", 0.0)),
-		"weight_var": str(layer.get("weight_var", "")),
-		"clip": str(layer.get("clip", "")),
-		"current": float(layer.get("weight", 0.0)),
-	}
-	return layers
+	if data.has("generator") and data.generator is Dictionary and not data.has("blend") and not data.has("selector"):
+		var gen: Dictionary = data.generator
+		var gclips: Array = gen.get("clips", [])
+		if gclips.size() >= 2:
+			var gb := AnimationNodeBlendSpace1D.new()
+			gb.min_space = 0.0
+			gb.max_space = float(gclips.size() - 1)
+			gb.sync_mode = AnimationNodeBlendSpace1D.SYNC_MODE_NONE if str(gen.get("kind", "")) == "sequence" else AnimationNodeBlendSpace1D.SYNC_MODE_CYCLIC_MUTABLE
+			for gi in gclips.size():
+				var gcn := str(gclips[gi])
+				if $AnimationPlayer.has_animation(gcn):
+					gb.add_blend_point(clip_node(gcn), float(gi), -1, gcn)
+			if gb.get_blend_point_count() > 0:
+				base = gb
+				mixers[id] = prefix + base_sub + scale_sub + "blend_position"
+
+	if has_layer and not rigs.is_empty():
+		var skeleton: Skeleton3D = rigs[0]
+		var layer: Dictionary = data.layer
+		var bone := skeleton.find_bone(layer.bone)
+		if bone >= 0:
+			var blend: AnimationNode = AnimationNodeAdd2.new() if layer.additive else AnimationNodeBlend2.new()
+			blend.filter_enabled = true
+			var bones := [bone]
+			while bones.size():
+				var i: int = bones.pop_back()
+				blend.set_filter_path(NodePath(str(get_path_to(skeleton)) + ":" + skeleton.get_bone_name(i)), true)
+				for child in skeleton.get_bone_children(i):
+					bones.append(child)
+			var layers := AnimationNodeBlendTree.new()
+			layers.add_node("Base", base)
+			layers.add_node("Overlay", clip_node(layer.clip))
+			layers.add_node("Mix", blend)
+			layers.connect_node("Mix", 0, "Base")
+			layers.connect_node("Mix", 1, "Overlay")
+			layers.connect_node("output", 0, "Mix")
+			var mix_param: String = prefix + "Mix/" + ("add_amount" if layer.additive else "blend_amount")
+			layer_mixers[id] = {
+				"path": mix_param,
+				"weight": float(layer.get("weight", 0.0)),
+				"weight_var": str(layer.get("weight_var", "")),
+				"clip": str(layer.get("clip", "")),
+				"current": float(layer.get("weight", 0.0)),
+				"state_id": id,
+			}
+			base = layers
+
+	if data.has("layers") and data.layers is Array and not data.layers.is_empty() and not rigs.is_empty():
+		var skel2: Skeleton3D = rigs[0]
+		var cur_root: AnimationRootNode = base
+		for li in data.layers.size():
+			var ly: Dictionary = data.layers[li]
+			var lclip := str(ly.get("clip", ""))
+			if lclip == "" or not $AnimationPlayer.has_animation(lclip):
+				continue
+			var bone_idx := skel2.find_bone(str(ly.get("bone", ""))) if str(ly.get("bone", "")) != "" else 0
+			if bone_idx < 0:
+				bone_idx = 0
+			var is_add := bool(ly.get("additive", false))
+			var bl: AnimationNode = AnimationNodeAdd2.new() if is_add else AnimationNodeBlend2.new()
+			bl.filter_enabled = true
+			var stk := [bone_idx]
+			while stk.size():
+				var bi: int = stk.pop_back()
+				bl.set_filter_path(NodePath(str(get_path_to(skel2)) + ":" + skel2.get_bone_name(bi)), true)
+				for ch in skel2.get_bone_children(bi):
+					stk.append(ch)
+			var ltree := AnimationNodeBlendTree.new()
+			ltree.add_node("Base", cur_root)
+			ltree.add_node("Overlay", clip_node(lclip))
+			ltree.add_node("Mix", bl)
+			ltree.connect_node("Mix", 0, "Base")
+			ltree.connect_node("Mix", 1, "Overlay")
+			ltree.connect_node("output", 0, "Mix")
+			# Shift existing nested parameter paths when wrapping inside ltree/Base
+			var prefix_shifted := prefix + "Base/"
+			var m_key := id
+			if mixers.has(id):
+				mixers[id] = str(mixers[id]).replace(prefix, prefix_shifted)
+			if selector_mixers.has(id):
+				selector_mixers[id]["path"] = str(selector_mixers[id]["path"]).replace(prefix, prefix_shifted)
+			if time_scales.has(id):
+				time_scales[id]["path"] = str(time_scales[id]["path"]).replace(prefix, prefix_shifted)
+			if layer_mixers.has(id):
+				layer_mixers[id]["path"] = str(layer_mixers[id]["path"]).replace(prefix, prefix_shifted)
+			for em in _extra_layer_mixers:
+				if str(em.get("state_id", "")) == id:
+					em["path"] = str(em["path"]).replace(prefix, prefix_shifted)
+			var param_p: String = prefix + "Mix/" + ("add_amount" if is_add else "blend_amount")
+			_extra_layer_mixers.append({
+				"state_id": m_key,
+				"path": param_p,
+				"weight": float(ly.get("weight", 1.0)),
+				"weight_var": str(ly.get("weight_var", "")),
+				"clip": lclip,
+				"current": float(ly.get("weight", 1.0)),
+			})
+			cur_root = ltree
+		base = cur_root
+	return base
 
 func frames_in_order() -> Array:
 	return trace.slice(trace_head) + trace.slice(0, trace_head)
@@ -352,6 +430,7 @@ func rebuild():
 	mixers.clear()
 	selector_mixers.clear()
 	layer_mixers.clear()
+	_extra_layer_mixers.clear()
 	time_scales.clear()
 	for id in graph.nodes:
 		machine.add_node(id, build_motion(id), Vector2(graph.nodes[id].x, graph.nodes[id].y))
@@ -359,7 +438,7 @@ func rebuild():
 	for e in graph.edges.values():
 		var sources: Array = graph.nodes.keys() if e.from == "*" else [e.from]
 		for src in sources:
-			if src == e.to and not e.get("allow_self", false):
+			if src == e.to:
 				continue
 			var pair: String = src + ":" + e.to
 			if pairs.has(pair):
@@ -378,6 +457,13 @@ func rebuild():
 			w0 = (1.0 if raw else 0.0) if raw is bool else clampf(float(raw), 0.0, 1.0)
 		lm.current = w0
 		tree.set(lm.path, w0)
+	for lm2 in _extra_layer_mixers:
+		var w2: float = float(lm2.weight)
+		if lm2.weight_var != "" and variables.has(lm2.weight_var):
+			var raw2 = variables[lm2.weight_var]
+			w2 = (1.0 if raw2 else 0.0) if raw2 is bool else clampf(float(raw2), 0.0, 1.0)
+		lm2.current = w2
+		tree.set(lm2.path, w2)
 	for id in time_scales:
 		var ts: Dictionary = time_scales[id]
 		tree.set(ts.path, ts.base_speed)
@@ -457,6 +543,9 @@ func stop():
 	_active_transition.clear()
 	_delayed_choice.clear()
 	_transition_remaining = 0.0
+	_clear_attachments()
+	active_camera_shake = 0.0
+	active_particle_burst = {"name": "", "ttl": 0.0}
 	if tree:
 		tree.active = false
 	$AnimationPlayer.play(graph.start)
@@ -627,7 +716,7 @@ func start():
 			if bool(nd.get("playback", {}).get("mirror", false)):
 				needs_mirror = true
 				break
-	if graph.has("rig") or needs_mirror:
+	if graph.has("rig") or needs_mirror or not graph.get("modifiers", []).is_empty():
 		var rigs_found := $Model.find_children("*", "Skeleton3D", true, false)
 		if not rigs_found.is_empty():
 			var rig: Skeleton3D = rigs_found[0]
@@ -636,6 +725,15 @@ func start():
 				rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_PHYSICS
 				rig.add_child(modifier)
 			modifier.configure(self, graph.get("rig", {}))
+	_rebuild_attachments()
+	if str(graph.get("active_anim_set", "")) != "":
+		apply_animation_set(str(graph.active_anim_set))
+	if str(graph.get("active_anim_bundle", "")) != "":
+		apply_animation_bundle(str(graph.active_anim_bundle))
+	_modifier_timers.clear()
+	_delayed_mods.clear()
+	active_camera_shake = 0.0
+	active_particle_burst = {"name": "", "ttl": 0.0}
 	rebuild()
 	_reset_script_stats()
 	_reload_behavior_script()
@@ -724,6 +822,22 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 	state_time = 0.0
 	_prev_clip_time = 0.0
 	_fired_acyclic_triggers.clear()
+	_modifier_timers.clear()
+	_delayed_mods.clear()
+	last_transition_clip = str(choice.get("transition_clip", ""))
+	# PoseMatching Generator parity: choose Front vs Back clip based on pelvis facing/recover sensor
+	var to_gen: Dictionary = graph.nodes.get(to_state, {}).get("generator", {})
+	if str(to_gen.get("kind", "")) == "pose_matching":
+		var pm_clips: Array = to_gen.get("clips", [])
+		if pm_clips.size() >= 2:
+			var face_up := false
+			var phys_o = get("physical")
+			if phys_o != null and is_instance_valid(phys_o.get("anchor")):
+				face_up = (phys_o.anchor.global_basis * phys_o.face_axis).y > 0.0
+			elif bool(variables.get("PoseMatchBack", false)):
+				face_up = true
+			var chosen_clip := str(pm_clips[1] if face_up else pm_clips[0])
+			_apply_clip_overridden_safe({to_state: chosen_clip}) if clip_pool.has(chosen_clip) else null
 	if already_blended:
 		_active_transition.clear()
 		_transition_remaining = 0.0
@@ -766,6 +880,8 @@ func _step_has_state_machine(clip_len: float, delta: float, facts: Dictionary) -
 				_active_transition.clear()
 
 	var choice := {}
+	if trigger != "":
+		_apply_event_payload(trigger)
 	var ret_ev: String = str(graph.get("return_prev_event", ""))
 	if trigger != "" and (trigger == "__RETURN_PREV__" or (ret_ev != "" and trigger == ret_ev)) and previous_state != "" and graph.nodes.has(previous_state):
 		var back_target := previous_state
@@ -803,51 +919,63 @@ func _step_has_state_machine(clip_len: float, delta: float, facts: Dictionary) -
 func _update_graph_parameters(delta: float, move_input: Vector2):
 	var cur_weights := {}
 	for id in mixers:
-		var bdata: Dictionary = graph.nodes[id].get("blend", {})
-		var mode: String = str(bdata.get("mode", "speed"))
-		var spd := Vector2(velocity.x, velocity.z).length()
-		if mode == "speed":
-			var w := clampf((spd - walk_speed) / maxf(0.01, run_speed - walk_speed), 0, 1)
-			tree.set(mixers[id], w)
-			if id == state:
-				cur_weights[str(bdata.clips[0])] = 1.0 - w
-				cur_weights[str(bdata.clips[1])] = w
-		elif mode == "var_1d":
-			var px: String = str(bdata.get("param_x", ""))
-			var min_x: float = float(bdata.get("min_x", 0.0))
-			var max_x: float = float(bdata.get("max_x", 1.0))
-			var val: float = clampf(float(variables.get(px, min_x)), min_x, max_x)
-			tree.set(mixers[id], val)
-			if id == state:
-				var u := (val - min_x) / maxf(0.0001, max_x - min_x)
-				var bclips: Array = bdata.clips
-				var pos := u * float(bclips.size() - 1)
-				var i0 := mini(bclips.size() - 1, floori(pos))
-				var i1 := mini(bclips.size() - 1, i0 + 1)
-				var frac := pos - float(i0)
-				if i0 == i1:
-					cur_weights[str(bclips[i0])] = 1.0
-				else:
-					cur_weights[str(bclips[i0])] = 1.0 - frac
-					cur_weights[str(bclips[i1])] = frac
-		elif mode == "var_2d":
-			var px: String = str(bdata.get("param_x", ""))
-			var py: String = str(bdata.get("param_y", ""))
-			var vx: float = clampf(float(variables.get(px, 0.0)), float(bdata.get("min_x", -1.0)), float(bdata.get("max_x", 1.0)))
-			var vy: float = clampf(float(variables.get(py, 0.0)), float(bdata.get("min_y", -1.0)), float(bdata.get("max_y", 1.0)))
-			tree.set(mixers[id], Vector2(vx, vy))
-			if id == state:
-				var bclips: Array = bdata.clips
-				cur_weights["center"] = clampf(1.0 - maxf(absf(vx), absf(vy)), 0.0, 1.0)
-				cur_weights[str(bclips[0])] = maxf(0.0, vy)
-				cur_weights[str(bclips[1])] = maxf(0.0, vx)
-				cur_weights[str(bclips[2])] = maxf(0.0, -vy)
-				cur_weights[str(bclips[3])] = maxf(0.0, -vx)
-		else:
-			var axis := move_input / maxf(1, absf(move_input.x) + absf(move_input.y))
-			tree.set(mixers[id], axis)
-			if id == state:
-				cur_weights = {"center": 1 - absf(axis.x) - absf(axis.y), "forward": maxf(0, -axis.y), "right": maxf(0, axis.x), "back": maxf(0, axis.y), "left": maxf(0, -axis.x)}
+		var nd_gen: Dictionary = graph.nodes[id].get("generator", {})
+		if graph.nodes[id].has("blend"):
+			var bdata: Dictionary = graph.nodes[id].get("blend", {})
+			var mode: String = str(bdata.get("mode", "speed"))
+			var spd := Vector2(velocity.x, velocity.z).length()
+			if mode == "speed":
+				var w := clampf((spd - walk_speed) / maxf(0.01, run_speed - walk_speed), 0, 1)
+				tree.set(mixers[id], w)
+				if id == state:
+					cur_weights[str(bdata.clips[0])] = 1.0 - w
+					cur_weights[str(bdata.clips[1])] = w
+			elif mode == "var_1d":
+				var px: String = str(bdata.get("param_x", ""))
+				var min_x: float = float(bdata.get("min_x", 0.0))
+				var max_x: float = float(bdata.get("max_x", 1.0))
+				var val: float = clampf(float(variables.get(px, min_x)), min_x, max_x)
+				tree.set(mixers[id], val)
+				if id == state:
+					var u := (val - min_x) / maxf(0.0001, max_x - min_x)
+					var bclips: Array = bdata.clips
+					var pos := u * float(bclips.size() - 1)
+					var i0 := mini(bclips.size() - 1, floori(pos))
+					var i1 := mini(bclips.size() - 1, i0 + 1)
+					var frac := pos - float(i0)
+					if i0 == i1:
+						cur_weights[str(bclips[i0])] = 1.0
+					else:
+						cur_weights[str(bclips[i0])] = 1.0 - frac
+						cur_weights[str(bclips[i1])] = frac
+			elif mode == "var_2d":
+				var px: String = str(bdata.get("param_x", ""))
+				var py: String = str(bdata.get("param_y", ""))
+				var vx: float = clampf(float(variables.get(px, 0.0)), float(bdata.get("min_x", -1.0)), float(bdata.get("max_x", 1.0)))
+				var vy: float = clampf(float(variables.get(py, 0.0)), float(bdata.get("min_y", -1.0)), float(bdata.get("max_y", 1.0)))
+				tree.set(mixers[id], Vector2(vx, vy))
+				if id == state:
+					var bclips: Array = bdata.clips
+					cur_weights["center"] = clampf(1.0 - maxf(absf(vx), absf(vy)), 0.0, 1.0)
+					cur_weights[str(bclips[0])] = maxf(0.0, vy)
+					cur_weights[str(bclips[1])] = maxf(0.0, vx)
+					cur_weights[str(bclips[2])] = maxf(0.0, -vy)
+					cur_weights[str(bclips[3])] = maxf(0.0, -vx)
+			else:
+				var axis := move_input / maxf(1, absf(move_input.x) + absf(move_input.y))
+				tree.set(mixers[id], axis)
+				if id == state:
+					cur_weights = {"center": 1 - absf(axis.x) - absf(axis.y), "forward": maxf(0, -axis.y), "right": maxf(0, axis.x), "back": maxf(0, axis.y), "left": maxf(0, -axis.x)}
+		elif not nd_gen.is_empty():
+			var gclips: Array = nd_gen.get("clips", [])
+			if not gclips.is_empty():
+				var pv: String = str(nd_gen.get("params", {}).get("param_var", ""))
+				var pos_v := float(variables.get(pv, fmod(state_time * 0.8, float(gclips.size())))) if pv != "" else fmod(state_time * 0.8, float(gclips.size()))
+				pos_v = clampf(pos_v, 0.0, float(maxi(0, gclips.size() - 1)))
+				tree.set(mixers[id], pos_v)
+				if id == state:
+					var ci := mini(gclips.size() - 1, floori(pos_v))
+					cur_weights[str(gclips[ci])] = 1.0
 	for id in selector_mixers:
 		var smx: Dictionary = selector_mixers[id]
 		var sclips: Array = smx.clips
@@ -866,6 +994,15 @@ func _update_graph_parameters(delta: float, move_input: Vector2):
 		tree.set(lm.path, lm.current)
 		if id == state and lm.clip != "":
 			cur_weights["layer:" + lm.clip] = lm.current
+	for lm2 in _extra_layer_mixers:
+		var tw2: float = float(lm2.weight)
+		if lm2.weight_var != "" and variables.has(lm2.weight_var):
+			var raw2 = variables[lm2.weight_var]
+			tw2 = (1.0 if raw2 else 0.0) if raw2 is bool else clampf(float(raw2), 0.0, 1.0)
+		lm2.current = move_toward(float(lm2.current), tw2, delta * 6.0)
+		tree.set(lm2.path, lm2.current)
+		if str(lm2.state_id) == state and str(lm2.clip) != "":
+			cur_weights["layer:" + str(lm2.clip)] = lm2.current
 	for id in time_scales:
 		var ts: Dictionary = time_scales[id]
 		var s: float = float(ts.base_speed)
@@ -890,11 +1027,13 @@ func _physics_process(delta):
 	orbit += (float(actions.has("turn_left")) - float(actions.has("turn_right"))) * 1.75 * delta
 	var direction := Vector3(input.x, 0, input.y).normalized().rotated(Vector3.UP, orbit)
 	var moving := direction.length_squared() > 0.01
-	var requested_jump: bool = jump_requested and is_on_floor() and not jumping and graph.nodes[state].get("playback", {}).get("speed", -1) != 0
+	var can_jump_from_state: bool = graph.nodes[state].get("playback", {}).get("speed", -1) != 0 or graph.edges.values().any(func(e): return (e.from == state or e.from == "*") and str(e.when) == "jumping")
+	var requested_jump: bool = jump_requested and is_on_floor() and not jumping and can_jump_from_state
 	if requested_jump:
 		jumping = true
 		jump_time = 0.0
-	jump_requested = false
+	if is_on_floor() or tick > 2:
+		jump_requested = false
 	var facts := {"always": true, "idle": not moving and not jumping, "walking": moving and slow and not jumping,
 		"running": moving and not slow and not jumping, "jumping": jumping, "grounded": is_on_floor(),
 		"airborne": not is_on_floor(), "landed": is_on_floor() and not last_grounded and tick > 2,
@@ -914,6 +1053,9 @@ func _physics_process(delta):
 	input_conditions(facts)
 
 	var before := state
+	_evaluate_curves()
+	_evaluate_modifiers(delta)
+	_update_attachments(delta)
 	var choice := _step_has_state_machine(clip_len, delta, facts)
 
 	var motion: Dictionary = graph.nodes[state].get("playback", {})
@@ -988,5 +1130,322 @@ func update_camera(delta: float):
 	if hit:
 		desired = hit.position + hit.normal * 0.12
 	camera.global_position = camera.global_position.lerp(desired, 1.0 - exp(-delta * 14))
+	if active_camera_shake > 0.001:
+		active_camera_shake = maxf(0.0, active_camera_shake - delta * 2.5)
+		camera.global_position += Vector3(sin(float(tick) * 1.9), cos(float(tick) * 2.3), 0.0) * active_camera_shake * 0.14
+	if active_particle_burst.ttl > 0.0:
+		active_particle_burst.ttl = maxf(0.0, float(active_particle_burst.ttl) - delta)
 	if camera.global_position.distance_to(aim) > 0.001:
 		camera.look_at(aim, Vector3.UP)
+
+# --- Extended HAS 2015.1 Attachments, AnimationSets/Bundles, Curves, Modifiers & EventPayloads ---
+
+func _clear_attachments():
+	for k in attachment_nodes:
+		var rec: Dictionary = attachment_nodes[k]
+		if is_instance_valid(rec.get("attach")):
+			rec.attach.queue_free()
+		if is_instance_valid(rec.get("detached")):
+			rec.detached.queue_free()
+	attachment_nodes.clear()
+
+func _make_prop_visual(shape_name: String, asset_ref: String) -> Dictionary:
+	var out := {"root": null, "anim_player": null}
+	if asset_ref != "":
+		var glb_path := "res://.local-assets/%s/rig.glb" % asset_ref
+		if FileAccess.file_exists(glb_path):
+			var f := FileAccess.open(glb_path, FileAccess.READ)
+			if f:
+				var doc := GLTFDocument.new()
+				var st := GLTFState.new()
+				if doc.append_from_buffer(f.get_buffer(f.get_length()), "", st) == OK:
+					var scene := doc.generate_scene(st)
+					if scene:
+						var aps := scene.find_children("*", "AnimationPlayer", true, false)
+						if not aps.is_empty():
+							out.anim_player = aps[0]
+						scene.scale = Vector3.ONE * 0.35
+						out.root = scene
+						return out
+	var holder := Node3D.new()
+	var mi := MeshInstance3D.new()
+	var mat := StandardMaterial3D.new()
+	if shape_name == "gun" or shape_name == "discharger":
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.11, 0.14, 0.44)
+		mi.mesh = bm
+		mat.albedo_color = Color("5fe0b5")
+		mat.metallic = 0.65
+		mi.position = Vector3(0, 0, -0.18)
+	elif shape_name == "shield":
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.28
+		cm.bottom_radius = 0.28
+		cm.height = 0.05
+		mi.mesh = cm
+		mat.albedo_color = Color("7b94b8")
+		mi.rotation_degrees = Vector3(90, 0, 0)
+	elif shape_name == "staff":
+		var sm := CylinderMesh.new()
+		sm.top_radius = 0.025
+		sm.bottom_radius = 0.025
+		sm.height = 1.45
+		mi.mesh = sm
+		mat.albedo_color = Color("b68250")
+		mi.rotation_degrees = Vector3(90, 0, 0)
+	else:
+		var blade := BoxMesh.new()
+		blade.size = Vector3(0.035, 0.06, 0.78)
+		mi.mesh = blade
+		mat.albedo_color = Color("cfe4f8")
+		mat.metallic = 0.85
+		mi.position = Vector3(0, 0, -0.34)
+	mi.material_override = mat
+	holder.add_child(mi)
+	out.root = holder
+	return out
+
+func _rebuild_attachments():
+	_clear_attachments()
+	var defs: Dictionary = graph.get("attachments", {})
+	if defs.is_empty():
+		return
+	var rigs := $Model.find_children("*", "Skeleton3D", true, false)
+	if rigs.is_empty():
+		return
+	var skel: Skeleton3D = rigs[0]
+	for aid in defs:
+		var spec: Dictionary = defs[aid]
+		var ba := BoneAttachment3D.new()
+		ba.name = "Attach_" + str(aid)
+		var bname := str(spec.get("bone", ""))
+		if skel.find_bone(bname) >= 0:
+			ba.bone_name = bname
+		elif skel.get_bone_count() > 0:
+			ba.bone_name = skel.get_bone_name(0)
+		skel.add_child(ba)
+		var off: Array = spec.get("offset", [0.0, 0.0, 0.0])
+		var rot_d: Array = spec.get("rotation", [0.0, 0.0, 0.0])
+		var sc: float = float(spec.get("scale", 1.0))
+		ba.position = Vector3(float(off[0]), float(off[1]), float(off[2]))
+		ba.rotation_degrees = Vector3(float(rot_d[0]), float(rot_d[1]), float(rot_d[2]))
+		ba.scale = Vector3.ONE * sc
+		var pv := _make_prop_visual(str(spec.get("shape", "sword")), str(spec.get("asset", "")))
+		if is_instance_valid(pv.root):
+			ba.add_child(pv.root)
+		attachment_nodes[aid] = {
+			"attach": ba,
+			"detached": null,
+			"anim_player": pv.anim_player,
+			"spec": spec.duplicate(true),
+			"is_detached": false,
+		}
+
+func _update_attachments(_delta: float):
+	if attachment_nodes.is_empty():
+		return
+	var ev_low := trigger.to_lower()
+	for aid in attachment_nodes:
+		var rec: Dictionary = attachment_nodes[aid]
+		var spec: Dictionary = rec.spec
+		var ba: BoneAttachment3D = rec.attach
+		if not is_instance_valid(ba):
+			continue
+		var en_var := str(spec.get("enabled_var", ""))
+		var vis := true
+		if en_var != "" and variables.has(en_var):
+			vis = bool(variables[en_var])
+		if not bool(rec.is_detached):
+			ba.visible = vis
+		if ev_low != "":
+			if "attach" in ev_low and is_instance_valid(rec.get("detached")):
+				rec.detached.queue_free()
+				rec.detached = null
+				rec.is_detached = false
+				ba.visible = true
+			elif ("fire" in ev_low or "shoot" in ev_low or "attack" in ev_low) and is_instance_valid(rec.get("anim_player")):
+				var ap: AnimationPlayer = rec.anim_player
+				var clip_to_play := str(spec.get("anim_clip", ""))
+				if clip_to_play != "" and ap.has_animation(clip_to_play):
+					ap.play(clip_to_play)
+				elif not ap.get_animation_list().is_empty():
+					ap.play(ap.get_animation_list()[0])
+		if bool(spec.get("ragdoll_detach", false)) and not bool(rec.is_detached):
+			if "detach" in ev_low or str(get("mode")) == "ragdoll" or state in ["Knockdown", "RigidRagdoll"]:
+				rec.is_detached = true
+				var gx := ba.global_transform
+				ba.visible = false
+				var rb := RigidBody3D.new()
+				rb.name = "Detached_" + str(aid)
+				rb.global_transform = gx
+				var cs := CollisionShape3D.new()
+				var box := BoxShape3D.new()
+				box.size = Vector3(0.15, 0.15, 0.55)
+				cs.shape = box
+				rb.add_child(cs)
+				var pv := _make_prop_visual(str(spec.get("shape", "sword")), str(spec.get("asset", "")))
+				if is_instance_valid(pv.root):
+					rb.add_child(pv.root)
+				if get_parent():
+					get_parent().add_child(rb)
+				rb.apply_central_impulse(Vector3(0.4, 1.5, -0.4))
+				rec.detached = rb
+
+func apply_animation_set(set_name: String) -> bool:
+	var sets: Dictionary = graph.get("animation_sets", {})
+	if not sets.has(set_name) or not (sets[set_name] is Dictionary):
+		return false
+	graph.active_anim_set = set_name
+	return _apply_clip_override_map(sets[set_name])
+
+func apply_animation_bundle(bundle_name: String) -> bool:
+	var bundles: Dictionary = graph.get("animation_bundles", graph.get("anim_bundles", {}))
+	if not bundles.has(bundle_name):
+		return false
+	var entry = bundles[bundle_name]
+	graph.active_anim_bundle = bundle_name
+	if entry is Dictionary:
+		return _apply_clip_overridden_safe(entry)
+	elif entry is Array:
+		var mapping := {}
+		for ck in entry:
+			var s := str(ck)
+			if graph.nodes.has(s) and clip_pool.has(s):
+				mapping[s] = s
+		return _apply_clip_overridden_safe(mapping) if not mapping.is_empty() else true
+	return false
+
+func _apply_clip_overridden_safe(mapping: Dictionary) -> bool:
+	if mapping.is_empty():
+		return false
+	return _apply_clip_override_map(mapping)
+
+func _apply_clip_override_map(mapping: Dictionary) -> bool:
+	var ap: AnimationPlayer = get_node_or_null("AnimationPlayer") as AnimationPlayer
+	if not is_instance_valid(ap) or clip_pool.is_empty():
+		return false
+	var lib := ap.get_animation_library("")
+	if not lib:
+		return false
+	var changed := false
+	for slot in mapping:
+		if not graph.nodes.has(slot):
+			continue
+		var cname := str(mapping[slot])
+		if clip_pool.has(cname):
+			var cloned: Animation = clip_pool[cname].duplicate(true)
+			var loop_b: bool = bool(graph.nodes[slot].get("playback", {}).get("loop", true))
+			cloned.loop_mode = Animation.LOOP_LINEAR if loop_b else Animation.LOOP_NONE
+			if lib.has_animation(slot):
+				lib.remove_animation(slot)
+			lib.add_animation(slot, cloned)
+			changed = true
+	if changed and running and tree:
+		rebuild()
+	return changed
+
+func _evaluate_curves():
+	var curves: Dictionary = graph.get("curves", {})
+	for cid in curves:
+		var c: Dictionary = curves[cid]
+		var in_v := str(c.get("input_var", ""))
+		var out_v := str(c.get("output_var", ""))
+		var pts: Array = c.get("points", [])
+		if in_v == "" or out_v == "" or pts.is_empty() or not variables.has(in_v):
+			continue
+		var x := float(variables[in_v])
+		var y := float(pts[0][1])
+		for i in pts.size() - 1:
+			var x0 := float(pts[i][0])
+			var y0 := float(pts[i][1])
+			var x1 := float(pts[i + 1][0])
+			var y1 := float(pts[i + 1][1])
+			if x <= x0:
+				y = y0
+				break
+			elif x <= x1:
+				var u := (x - x0) / maxf(0.0001, x1 - x0)
+				y = lerpf(y0, y1, u)
+				break
+			y = y1
+		set_variable(out_v, y)
+
+func _evaluate_modifiers(delta: float):
+	var lists := [graph.get("modifiers", []), graph.nodes.get(state, {}).get("modifiers", [])]
+	for mod_list in lists:
+		for mi in mod_list.size():
+			var m: Dictionary = mod_list[mi]
+			var kind := str(m.get("kind", ""))
+			var params: Dictionary = m.get("params", {})
+			match kind:
+				"timer":
+					var tkey := state + ":" + str(mi)
+					var dur_s := float(params.get("alarm_time", params.get("seconds", 2.0)))
+					var elapsed_m := float(_modifier_timers.get(tkey, 0.0)) + delta
+					_modifier_timers[tkey] = elapsed_m
+					if elapsed_m >= dur_s:
+						_modifier_timers[tkey] = 0.0
+						var ev_out := str(params.get("event", ""))
+						if ev_out != "":
+							emitted_events.append(ev_out)
+							if trigger == "":
+								trigger = ev_out
+				"delayed":
+					var dkey := state + ":d:" + str(mi)
+					var delay_s := float(params.get("delay", 0.35))
+					var cur_d := float(_delayed_mods.get(dkey, 0.0)) + delta
+					_delayed_mods[dkey] = cur_d
+					var out_v := str(params.get("var_id", ""))
+					if cur_d >= delay_s and out_v != "":
+						set_variable(out_v, params.get("value", true))
+				"rotate_character":
+					var spd_deg := float(params.get("speed_deg", params.get("angle_deg", variables.get("RotateSpeed", 0.0))))
+					if absf(spd_deg) > 0.001:
+						rotation.y += deg_to_rad(spd_deg) * delta
+				"expression":
+					var expr_str := str(params.get("expr", "")).strip_edges()
+					if "->" in expr_str:
+						var halves := expr_str.split("->", false, 2)
+						if halves.size() == 2:
+							var lhs := halves[0].strip_edges()
+							var out_name := halves[1].strip_edges()
+							for op_sym in ["<=", ">=", "==", "<", ">"]:
+								if op_sym in lhs:
+									var toks := lhs.split(op_sym, false, 2)
+									if toks.size() == 2:
+										var sv := toks[0].strip_edges()
+										var rhs := float(toks[1].strip_edges())
+										if variables.has(sv) and variables.has(out_name):
+											var lv := float(variables[sv])
+											var res := false
+											match op_sym:
+												"<=": res = lv <= rhs
+												">=": res = lv >= rhs
+												"==": res = absf(lv - rhs) < 0.001
+												"<": res = lv < rhs
+												">": res = lv > rhs
+											set_variable(out_name, res)
+									break
+					else:
+						var expr_var := str(params.get("var_id", ""))
+						var scale_f := float(params.get("scale", 1.0))
+						var src_v := str(params.get("source_var", ""))
+						if expr_var != "" and src_v != "" and variables.has(src_v):
+							set_variable(expr_var, float(variables[src_v]) * scale_f)
+
+func _apply_event_payload(ev_name: String):
+	var payloads: Dictionary = graph.get("event_payloads", {})
+	if not payloads.has(ev_name):
+		return
+	var p: Dictionary = payloads[ev_name]
+	var kind := str(p.get("kind", "int"))
+	last_payload_event = {"event": ev_name, "kind": kind, "value": p.get("value", 1.0), "tick": tick}
+	match kind:
+		"camera_shake":
+			active_camera_shake = clampf(float(p.get("intensity", 0.5)), 0.0, 2.0)
+		"particle":
+			active_particle_burst = {"name": ev_name, "ttl": float(p.get("duration", 0.5))}
+		"int", "real":
+			var target_var := str(p.get("var_id", ""))
+			if target_var != "" and variables.has(target_var):
+				set_variable(target_var, p.get("value", 1.0))

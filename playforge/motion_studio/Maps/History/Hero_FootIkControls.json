@@ -1,0 +1,233 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "Hero"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "left": "LeftLegFoot",
+        "right": "RightLegFoot",
+        "torso": "Ribcage",
+        "height": 0.05,
+        "weight": 1.0,
+        "slope_align": true,
+        "op": "rig"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/hero_behavior.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "FootIkOn",
+        "type": "bool",
+        "value": true,
+        "op": "variable",
+        "name": "FootIkOn"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "SlopePitch",
+        "type": "float",
+        "value": 0.0,
+        "min": -30.0,
+        "max": 30.0,
+        "op": "variable",
+        "name": "SlopePitch"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Idle",
+        "name": "Idle",
+        "x": -140.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Idle",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Idle",
+        "clip": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Walk",
+        "name": "Walk",
+        "x": 140.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Walk",
+        "loop": true,
+        "speed": 1.8,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Walk",
+        "clip": "Walk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Go",
+        "from": "Idle",
+        "to": "Walk",
+        "when": "running",
+        "priority": 12,
+        "blend": 0.16,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "GoSlow",
+        "from": "Idle",
+        "to": "Walk",
+        "when": "walking",
+        "priority": 10,
+        "blend": 0.16,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Stop",
+        "from": "Walk",
+        "to": "Idle",
+        "when": "idle",
+        "priority": 12,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 19,
+  "theme": {
+    "label": "Hero · Foot IK Controls",
+    "color": "4ade80",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

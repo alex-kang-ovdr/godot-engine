@@ -53,4 +53,34 @@ func on_activate_knockdown(actor, _state_id: String) -> void:
 
 func on_activate_getup(actor, state_id: String) -> void:
 	set_var(actor, "isTouchingGround", true)
+	set_var(actor, "RagdollActive", false)
 	log_script(actor, "Ninja: Getup recovery from floor (%s)" % state_id)
+
+func on_activate_attachment(actor, state_id: String) -> void:
+	set_var(actor, "StaffAttached", true)
+	log_script(actor, "Ninja: Staff/Sword attached (%s)" % state_id)
+
+func on_update_hand_ik(actor, _state_id: String, dt: float) -> void:
+	var t := float(actor.state_time if is_instance_valid(actor) else 0.0) + dt
+	set_var(actor, "HandIkOn", true)
+	set_var(actor, "LeftHandTargetX", 0.28 * cos(t * 2.0))
+	set_var(actor, "LeftHandTargetY", 1.15 + 0.14 * sin(t * 2.5))
+	set_var(actor, "RightHandTargetX", -0.28 * cos(t * 2.0))
+	set_var(actor, "RightHandTargetY", 1.18 + 0.14 * cos(t * 2.5))
+
+func on_update_look_at(actor, _state_id: String, dt: float) -> void:
+	var t := float(actor.state_time if is_instance_valid(actor) else 0.0) + dt
+	set_var(actor, "LookAtOn", true)
+	set_var(actor, "LookAtTargetX", sin(t * 1.4) * 1.6)
+	set_var(actor, "LookAtTargetY", 1.55 + 0.2 * cos(t * 1.1))
+	set_var(actor, "LookAtTargetZ", -2.5)
+
+func on_activate_powered_ragdoll(actor, state_id: String) -> void:
+	set_var(actor, "PoweredRagdoll", true)
+	set_var(actor, "RagdollGain", 0.85)
+	log_script(actor, "Ninja: Powered Ragdoll (%s)" % state_id)
+
+func on_activate_random_select(actor, state_id: String) -> void:
+	var next_idx := (int(get_var(actor, "RandomIndex", 0)) + 1) % 3
+	set_var(actor, "RandomIndex", next_idx)
+	log_script(actor, "Ninja: Random selector (%s) idx=%d" % [state_id, next_idx])

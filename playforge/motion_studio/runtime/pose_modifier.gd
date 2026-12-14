@@ -28,6 +28,22 @@ var mirror_pairs := {}      # bone_idx -> companion_idx (L<->R)
 var mirror_center := {}     # bone_idx -> true
 var mirror_order: Array[int] = []
 var mirror_active := false
+var hand_left := -1
+var hand_right := -1
+var hand_weight := 0.0
+var hand_ik_active := false
+var hand_targets := {}
+var front_left := -1
+var front_right := -1
+var quadruped_active := false
+var world_gain := 1.0
+var slope_align := false
+var jiggler_bones: Array[int] = []
+var jiggler_vels: Array[Vector3] = []
+var jiggler_active := false
+var _last_actor_vel := Vector3.ZERO
+var twist_bone := -1
+var twist_active := false
 
 func configure(body: CharacterBody3D,settings: Dictionary):
 	actor = body
@@ -74,7 +90,34 @@ func configure(body: CharacterBody3D,settings: Dictionary):
 	look_pitch = 0.0
 	mirror_active = false
 	_build_mirror_map(rig)
-	active = not feet.is_empty() or torso>=0 or look_bone>=0 or not mirror_pairs.is_empty()
+	for extra_foot_key in ["front_left", "front_right", "back_left", "back_right"]:
+		var fbn := str(settings.get(extra_foot_key, ""))
+		if fbn != "":
+			var fidx := rig.find_bone(fbn)
+			if fidx >= 0 and not feet.has(fidx):
+				feet.append(fidx)
+	front_left = rig.find_bone(str(settings.get("front_left", ""))) if str(settings.get("front_left", "")) != "" else -1
+	front_right = rig.find_bone(str(settings.get("front_right", ""))) if str(settings.get("front_right", "")) != "" else -1
+	quadruped_active = (front_left >= 0 and front_right >= 0) or feet.size() >= 4
+	world_gain = float(settings.get("world_gain", 1.0))
+	slope_align = bool(settings.get("slope_align", quadruped_active))
+	hand_left = rig.find_bone(str(settings.get("hand_left", ""))) if str(settings.get("hand_left", "")) != "" else -1
+	hand_right = rig.find_bone(str(settings.get("hand_right", ""))) if str(settings.get("hand_right", "")) != "" else -1
+	hand_weight = float(settings.get("hand_weight", 0.0 if (hand_left < 0 and hand_right < 0) else 1.0))
+	hand_ik_active = false
+	hand_targets.clear()
+	jiggler_bones.clear()
+	jiggler_vels.clear()
+	for jb in settings.get("jiggler_bones", []):
+		var jidx := rig.find_bone(str(jb))
+		if jidx >= 0:
+			jiggler_bones.append(jidx)
+			jiggler_vels.append(Vector3.ZERO)
+	jiggler_active = false
+	twist_bone = rig.find_bone(str(settings.get("twist_bone", ""))) if str(settings.get("twist_bone", "")) != "" else -1
+	twist_active = twist_bone >= 0
+	_last_actor_vel = Vector3.ZERO
+	active = not feet.is_empty() or torso>=0 or look_bone>=0 or hand_left>=0 or hand_right>=0 or not jiggler_bones.is_empty() or twist_bone>=0 or not mirror_pairs.is_empty()
 
 static func _mirror_companion_name(bname: String) -> String:
 	if "Left" in bname: return bname.replace("Left", "Right")
@@ -158,6 +201,7 @@ func _process_modification_with_delta(delta: float):
 	contacts = {}
 	var targets := {}
 	var lower_by := 0.0
+	var lift_by := 0.0
 	for index in (feet if foot_ik_enabled else []):
 		var point := rig.to_global(rig.get_bone_global_pose(index).origin)
 		var hit := rig.get_world_3d().direct_space_state.intersect_ray(
@@ -167,6 +211,8 @@ func _process_modification_with_delta(delta: float):
 			continue
 		var ground: Vector3 = hit.position+Vector3.UP*clearance
 		var depth: float = ground.y-point.y
+		if depth > 0.015:
+			lift_by = maxf(lift_by, clampf(depth, 0.0, 0.45))
 		var planted: bool = actor.is_on_floor() and depth>-(0.065 if anchors.has(index) else 0.035)
 		if not planted: anchors.erase(index)
 		elif not anchors.has(index): anchors[index] = ground
@@ -202,13 +248,16 @@ func _process_modification_with_delta(delta: float):
 			else: anchors.erase(index)
 		contacts[rig.get_bone_name(index)] = {"touch":planted,"before":point,"after":point,
 			"penetration":maxf(0,depth),"raw_depth":maxf(0,depth),"clearance":-depth}
-	# 원본 포즈의 발목 위치를 양쪽 모두 측정한 뒤 골반을 한 번만 이동한다.
+	# 원본 포즈의 발목 위치를 양쪽 모두 측정한 뒤 골반을 한 번만 이동한다 (지표면 관통 시 lift_by 우선 적용).
 	if foot_ik_enabled and pelvis>=0 and strength>0:
-		drop = move_toward(drop,lower_by,delta*(1.5 if lower_by>drop else 0.65))
+		var net_target := lower_by - lift_by
+		drop = move_toward(drop, net_target, delta*(2.2 if absf(net_target - drop) > 0.02 else 0.85))
 		for sample in contacts.values():
-			if not sample.touch: drop = minf(drop,maxf(0,sample.clearance))
+			if not sample.touch and drop > 0.0:
+				drop = minf(drop, maxf(0.0, sample.clearance))
+		var eff_drop := drop * clampf(world_gain, 0.1, 1.5)
 		var root := rig.get_bone_global_pose(pelvis)
-		root.origin+=rig.global_basis.inverse()*(Vector3.DOWN*drop)
+		root.origin += rig.global_basis.inverse() * (Vector3.DOWN * eff_drop)
 		rig.set_bone_global_pose(pelvis,root)
 	for index in feet:
 		var key := rig.get_bone_name(index)
@@ -257,6 +306,69 @@ func _process_modification_with_delta(delta: float):
 		else:
 			var lq := Quaternion(Vector3.UP, look_yaw) * Quaternion(Vector3.RIGHT, look_pitch)
 			rig.set_bone_pose_rotation(look_bone, rig.get_bone_pose_rotation(look_bone) * lq)
+
+	# Hand IK Controls Modifier (2-bone arm solver driven by HandIkOn & target variables)
+	hand_targets.clear()
+	hand_ik_active = false
+	var hik_on: bool = (bool(actor.variables.get("HandIkOn", true)) if ("variables" in actor and actor.variables.has("HandIkOn")) else true) and (hand_left >= 0 or hand_right >= 0)
+	var hik_w: float = float(actor.variables.get("HandIkWeight", hand_weight)) if ("variables" in actor and actor.variables.has("HandIkWeight")) else hand_weight
+	if hik_on and hik_w > 0.01:
+		hand_ik_active = true
+		var vars_d: Dictionary = actor.variables if "variables" in actor else {}
+		for hpair in [[hand_left, "LeftHand", Vector3(-0.32, 1.15, -0.45)], [hand_right, "RightHand", Vector3(0.32, 1.15, -0.45)]]:
+			var hidx: int = int(hpair[0])
+			if hidx < 0: continue
+			var pfx: String = str(hpair[1])
+			var dpos: Vector3 = hpair[2]
+			var has_custom: bool = vars_d.has(pfx + "TargetX") or vars_d.has(pfx + "TargetY") or vars_d.has(pfx + "TargetZ")
+			var tx: float = float(vars_d.get(pfx + "TargetX", dpos.x))
+			var ty: float = float(vars_d.get(pfx + "TargetY", dpos.y))
+			var tz: float = float(vars_d.get(pfx + "TargetZ", dpos.z))
+			if not has_custom and actor.is_inside_tree():
+				var cur_local: Vector3 = rig.get_bone_global_pose(hidx).origin
+				tx = cur_local.x
+				ty = cur_local.y + 0.08 * sin(float(actor.tick) * 0.08)
+				tz = cur_local.z - 0.12
+			var local_goal := Vector3(tx, ty, tz)
+			var cur_pos: Vector3 = rig.get_bone_global_pose(hidx).origin
+			solve(rig, hidx, cur_pos.lerp(local_goal, clampf(hik_w, 0.0, 1.0)))
+			hand_targets[pfx] = rig.to_global(rig.get_bone_global_pose(hidx).origin)
+
+	# Twist Modifier (distributed axial twist on forearm / spine)
+	if twist_bone >= 0 and "variables" in actor:
+		var tw_ang: float = float(actor.variables.get("TwistAngle", 0.0))
+		if absf(tw_ang) > 0.001:
+			var t_q := Quaternion(Vector3.UP, deg_to_rad(clampf(tw_ang, -90.0, 90.0)))
+			rig.set_bone_pose_rotation(twist_bone, rig.get_bone_pose_rotation(twist_bone) * t_q)
+
+	# Jiggler Modifier (damped secondary spring motion on ponytail / cape / tail)
+	var accel_vec := (actor.velocity - _last_actor_vel) / maxf(0.001, delta)
+	_last_actor_vel = actor.velocity
+	jiggler_active = false
+	if not jiggler_bones.is_empty():
+		var jig_en: bool = bool(actor.variables.get("JigglerEnabled", true)) if ("variables" in actor and actor.variables.has("JigglerEnabled")) else true
+		if jig_en:
+			jiggler_active = true
+			var drive := rig.global_basis.inverse() * (-accel_vec.limit_length(18.0) * 0.015)
+			for ji in jiggler_bones.size():
+				var jb_idx := jiggler_bones[ji]
+				var jv := jiggler_vels[ji] + drive * delta * 8.0
+				jv *= exp(-delta * 5.0)
+				jiggler_vels[ji] = jv
+				var jq := Quaternion(Vector3.RIGHT, clampf(jv.z, -0.35, 0.35)) * Quaternion(Vector3.FORWARD, clampf(jv.x, -0.35, 0.35))
+				rig.set_bone_pose_rotation(jb_idx, rig.get_bone_pose_rotation(jb_idx) * jq)
+
+	# Quadruped Slope Align (tilt Pelvis/Root to match ground normal)
+	if quadruped_active and slope_align and pelvis >= 0 and actor.is_on_floor():
+		var qhit := rig.get_world_3d().direct_space_state.intersect_ray(
+			PhysicsRayQueryParameters3D.create(actor.global_position + Vector3.UP * 0.6, actor.global_position - Vector3.UP * 0.8, 1, [actor.get_rid()]))
+		if qhit and qhit.normal.y > 0.45:
+			var local_n: Vector3 = (rig.global_basis.inverse() * qhit.normal).normalized()
+			var pitch_a: float = clampf(atan2(local_n.z, local_n.y), -0.35, 0.35) * world_gain
+			var roll_a: float = clampf(atan2(-local_n.x, local_n.y), -0.35, 0.35) * world_gain
+			var sq_align := Quaternion(Vector3.RIGHT, pitch_a) * Quaternion(Vector3.FORWARD, roll_a)
+			rig.set_bone_pose_rotation(pelvis, rig.get_bone_pose_rotation(pelvis) * sq_align)
+
 	if capture:
 		pose = PackedFloat32Array()
 		for i in rig.get_bone_count():

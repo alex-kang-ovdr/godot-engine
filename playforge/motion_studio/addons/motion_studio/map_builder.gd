@@ -458,8 +458,56 @@ func load_glb(world: Node3D,path: String) -> bool:
 	player.add_animation_library("",AnimationLibrary.new())
 	actor = character
 	imported_clips = clips
+	if "clip_pool" in actor:
+		actor.clip_pool = clips
 	manifest = {"clips":{}}
 	for key in clips: manifest.clips[key] = {}
+	return true
+
+func swap_character_rig(world: Node3D, asset_name: String) -> bool:
+	if not is_instance_valid(world) or not is_instance_valid(actor):
+		return add_actor(world, asset_name)
+	var saved_graph: Dictionary = actor.graph.duplicate(true)
+	var saved_bindings: Dictionary = bindings.duplicate(true)
+	var saved_xf: Transform3D = actor.transform
+	var was_running: bool = actor.running
+	if was_running:
+		actor.stop()
+	var old_actor: Node = actor
+	world.remove_child(old_actor)
+	old_actor.free()
+	actor = null
+	bindings.clear()
+	if not add_actor(world, asset_name):
+		return false
+	actor.graph = saved_graph
+	actor.transform = saved_xf
+	var available: Array = imported_clips.keys() if not imported_clips.is_empty() else manifest.get("clips", {}).keys()
+	var active_set_name: String = str(saved_graph.get("active_anim_set", ""))
+	var set_map: Dictionary = saved_graph.get("animation_sets", {}).get(active_set_name, {})
+	if set_map.is_empty() and saved_graph.get("animation_sets", {}).has(asset_name):
+		set_map = saved_graph.animation_sets[asset_name]
+		saved_graph.active_anim_set = asset_name
+	for slot in saved_graph.get("nodes", {}):
+		var chosen := ""
+		if set_map.has(slot) and str(set_map[slot]) in available:
+			chosen = str(set_map[slot])
+		elif saved_bindings.has(slot) and str(saved_bindings[slot]) in available:
+			chosen = str(saved_bindings[slot])
+		elif str(slot) in available:
+			chosen = str(slot)
+		else:
+			var sl_low := str(slot).to_lower()
+			for av in available:
+				if sl_low in str(av).to_lower() or str(av).to_lower() in sl_low:
+					chosen = str(av)
+					break
+		if chosen == "" and not available.is_empty():
+			chosen = str(available[0])
+		if chosen != "":
+			bind_motion(str(slot), chosen)
+	if was_running:
+		actor.start()
 	return true
 
 func add_camera(world: Node3D):

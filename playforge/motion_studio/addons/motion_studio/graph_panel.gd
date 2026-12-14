@@ -361,6 +361,31 @@ var edge_self_mode := OptionButton.new()
 var edge_trigger_enter := SpinBox.new()
 var edge_trigger_exit := SpinBox.new()
 var edge_event_name := LineEdit.new()
+var edge_transition_clip := LineEdit.new()
+var scratchpad_tabs: TabContainer
+var _gen_kind: OptionButton
+var _gen_clips: LineEdit
+var _anim_set_summary: Label
+var _layers_list_lbl: Label
+var _layer_clip_edit: LineEdit
+var _layer_bone_edit: LineEdit
+var _layer_weight_spin: SpinBox
+var _mods_summary_lbl: Label
+var _mod_kind: OptionButton
+var _mod_param_edit: LineEdit
+var _rig_quad_chk: CheckBox
+var _rig_hand_chk: CheckBox
+var _rig_slope_chk: CheckBox
+var _rig_world_gain: SpinBox
+var _payload_event_edit: LineEdit
+var _payload_kind: OptionButton
+var _payload_val_spin: SpinBox
+var _attach_summary_lbl: Label
+var _attach_id_edit: LineEdit
+var _attach_bone_edit: LineEdit
+var _attach_shape_edit: LineEdit
+var _attach_ragdoll_chk: CheckBox
+var _hook_edits := {}
 var report := Label.new()
 var trace := RichTextLabel.new()
 var freeze := CheckButton.new()
@@ -679,13 +704,24 @@ func _ready():
 	name_row.add_child(state_name)
 	button(name_row, "적용", func(): write_node(false))
 
-	control(side, Label.new()).text = "Scratchpad  ·  전이 속성 (우선순위 높은 순)"
+	scratchpad_tabs = TabContainer.new()
+	scratchpad_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scratchpad_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scratchpad_tabs.clip_tabs = true
+	side.add_child(scratchpad_tabs)
+
+	var tab_trans := VBoxContainer.new()
+	tab_trans.name = "Transitions"
+	tab_trans.add_theme_constant_override("separation", 4)
+	scratchpad_tabs.add_child(tab_trans)
+
+	control(tab_trans, Label.new()).text = "전이 속성 (우선순위 높은 순)"
 	edges.fit_to_longest_item = false
-	side.add_child(edges)
+	tab_trans.add_child(edges)
 	edges.item_selected.connect(read_edge)
 	for pair in [["출발", source], ["도착", target], ["조건", condition], ["우선순위", priority], ["혼합 시간 (초)", fade], ["속도 기준 (m/s)", limit]]:
 		var row := HBoxContainer.new()
-		side.add_child(row)
+		tab_trans.add_child(row)
 		control(row, Label.new()).text = pair[0]
 		pair[1].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(pair[1])
@@ -694,7 +730,7 @@ func _ready():
 	option(event_key, "단축키 없음", "")
 	for key in Graph.KEYS:
 		option(event_key, key, key)
-	side.add_child(event_key)
+	tab_trans.add_child(event_key)
 	event_key.visible = false
 	event_key.tooltip_text = "이벤트 전이에 연결할 키입니다. 출발 상태가 다르면 같은 키를 사용할 수 있습니다."
 	condition.item_selected.connect(func(_i): event_key.visible = selected(condition) == "event")
@@ -710,7 +746,7 @@ func _ready():
 	# HAS 2015.1 Extended Transition Flags, Trigger Interval & Event+Condition
 	var has_flags_row := HFlowContainer.new()
 	has_flags_row.add_theme_constant_override("h_separation", 6)
-	side.add_child(has_flags_row)
+	tab_trans.add_child(has_flags_row)
 	edge_disabled.text = "Disabled"
 	edge_delay_state.text = "Delay State"
 	edge_uninterruptible.text = "Uninterrupt"
@@ -720,14 +756,14 @@ func _ready():
 		cb.add_theme_font_size_override("font_size", 11)
 		has_flags_row.add_child(cb)
 	var self_row := HBoxContainer.new()
-	side.add_child(self_row)
+	tab_trans.add_child(self_row)
 	control(self_row, Label.new()).text = "Self Mode"
 	for sm in Graph.SELF_MODES:
 		option(edge_self_mode, sm, sm)
 	edge_self_mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	self_row.add_child(edge_self_mode)
 	var iv_row := HBoxContainer.new()
-	side.add_child(iv_row)
+	tab_trans.add_child(iv_row)
 	control(iv_row, Label.new()).text = "Interval(s)"
 	for sb in [edge_trigger_enter, edge_trigger_exit]:
 		sb.min_value = 0.0
@@ -736,9 +772,11 @@ func _ready():
 		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		iv_row.add_child(sb)
 	edge_event_name.placeholder_text = "Event+Cond 이름 (선택)"
-	side.add_child(edge_event_name)
+	tab_trans.add_child(edge_event_name)
+	edge_transition_clip.placeholder_text = "GeneratorTransition Clip (선택)"
+	tab_trans.add_child(edge_transition_clip)
 	var edge_btns := HBoxContainer.new()
-	side.add_child(edge_btns)
+	tab_trans.add_child(edge_btns)
 	apply_edge = button(edge_btns, "전이 적용", write_edge)
 	button(edge_btns, "삭제", func(): edit({"op": "unlink", "id": selected(edges)}))
 	button(edge_btns, "이벤트 발화", func():
@@ -746,7 +784,7 @@ func _ready():
 		if eid != "" and is_instance_valid(studio):
 			studio.raise_event_live(eid))
 
-	control(side, Label.new()).text = "선택 상태 연결 전이 (클릭 시 편집)"
+	control(tab_trans, Label.new()).text = "선택 상태 연결 전이 (클릭 시 편집)"
 	state_edges_list = ItemList.new()
 	state_edges_list.custom_minimum_size.y = 72
 	state_edges_list.item_selected.connect(func(idx: int):
@@ -754,11 +792,11 @@ func _ready():
 		if eid != "":
 			choose(edges, eid)
 			read_edge(edges.selected))
-	side.add_child(state_edges_list)
+	tab_trans.add_child(state_edges_list)
 
 	# Review #hashtag note field for selected state (hkReviewList parity)
 	var note_row := HBoxContainer.new()
-	side.add_child(note_row)
+	tab_trans.add_child(note_row)
 	state_note.placeholder_text = "리뷰 노트 (N) 예: #todo 블렌드 확인"
 	state_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	state_note.text_submitted.connect(func(_t): save_state_note())
@@ -766,11 +804,170 @@ func _ready():
 	button(note_row, "노트", save_state_note, "선택 상태에 #해시태그 리뷰 노트 저장")
 
 	stop_on.text = "선택한 조건 실패 시 정지"
-	side.add_child(stop_on)
+	tab_trans.add_child(stop_on)
 	stop_on.toggled.connect(func(on):
 		if is_instance_valid(current_actor):
 			current_actor.break_on_edge = selected(edges) if on else "")
-	pause = button(side, "계속 실행", resume)
+	pause = button(tab_trans, "계속 실행", resume)
+
+	# Tab 2: State & Gen (Generator Kind + AnimSets/Bundles)
+	var tab_gen := VBoxContainer.new()
+	tab_gen.name = "State & Gen"
+	tab_gen.add_theme_constant_override("separation", 5)
+	scratchpad_tabs.add_child(tab_gen)
+	control(tab_gen, Label.new()).text = "Generator Kind (HAS)"
+	_gen_kind = OptionButton.new()
+	for gk in ["clip", "blend", "selector", "sequence", "pose_matching", "docking", "parametric", "reference_pose", "pin_bones"]:
+		option(_gen_kind, gk, gk)
+	tab_gen.add_child(_gen_kind)
+	_gen_clips = LineEdit.new()
+	_gen_clips.placeholder_text = "Clips (쉼표 구분: Idle,Walk)"
+	tab_gen.add_child(_gen_clips)
+	button(tab_gen, "Generator 적용", func():
+		if state_id == "":
+			return
+		var cl := []
+		for part in _gen_clips.text.split(","):
+			var p := part.strip_edges()
+			if p != "":
+				cl.append(p)
+		edit({"op": "generator", "id": state_id, "kind": selected(_gen_kind), "clips": cl, "params": {}}))
+	_anim_set_summary = Label.new()
+	_anim_set_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_anim_set_summary.text = "AnimSet / Bundle: -"
+	tab_gen.add_child(_anim_set_summary)
+
+	# Tab 3: Layers & Mods (Multi-Layers, State Modifiers, Rig IK, Event Payloads)
+	var tab_mods := VBoxContainer.new()
+	tab_mods.name = "Layers & Mods"
+	tab_mods.add_theme_constant_override("separation", 4)
+	scratchpad_tabs.add_child(tab_mods)
+	_layers_list_lbl = Label.new()
+	_layers_list_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_layers_list_lbl.text = "Layers: (없음)"
+	tab_mods.add_child(_layers_list_lbl)
+	var lrow := HBoxContainer.new()
+	tab_mods.add_child(lrow)
+	_layer_clip_edit = LineEdit.new()
+	_layer_clip_edit.placeholder_text = "Layer Clip/State"
+	_layer_clip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lrow.add_child(_layer_clip_edit)
+	_layer_bone_edit = LineEdit.new()
+	_layer_bone_edit.placeholder_text = "Root Bone"
+	_layer_bone_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lrow.add_child(_layer_bone_edit)
+	_layer_weight_spin = SpinBox.new()
+	_layer_weight_spin.min_value = 0.0
+	_layer_weight_spin.max_value = 1.0
+	_layer_weight_spin.step = 0.05
+	_layer_weight_spin.value = 1.0
+	lrow.add_child(_layer_weight_spin)
+	button(tab_mods, "Multi-Layer 추가/갱신", func():
+		if state_id == "" or _layer_clip_edit.text.strip_edges() == "":
+			return
+		var cur_items: Array = graph_cache.get("nodes", {}).get(state_id, {}).get("layers", []).duplicate(true)
+		cur_items.append({"clip": _layer_clip_edit.text.strip_edges(), "bone": _layer_bone_edit.text.strip_edges(), "weight": _layer_weight_spin.value, "additive": false, "partition": "upper"})
+		edit({"op": "layers", "id": state_id, "items": cur_items}))
+	_mods_summary_lbl = Label.new()
+	_mods_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mods_summary_lbl.text = "Modifiers: -"
+	tab_mods.add_child(_mods_summary_lbl)
+	var mrow := HBoxContainer.new()
+	tab_mods.add_child(mrow)
+	_mod_kind = OptionButton.new()
+	for mk in ["timer", "delayed", "event_driven", "expression", "rotate_character"]:
+		option(_mod_kind, mk, mk)
+	mrow.add_child(_mod_kind)
+	_mod_param_edit = LineEdit.new()
+	_mod_param_edit.placeholder_text = "param (예: 0.8)"
+	_mod_param_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mrow.add_child(_mod_param_edit)
+	button(tab_mods, "Modifier 추가", func():
+		if state_id == "":
+			return
+		var cur_m: Array = graph_cache.get("nodes", {}).get(state_id, {}).get("modifiers", []).duplicate(true)
+		cur_m.append({"kind": selected(_mod_kind), "params": {"value": _mod_param_edit.text.strip_edges()}})
+		edit({"op": "state_modifiers", "id": state_id, "items": cur_m}))
+	var rig_row := HFlowContainer.new()
+	tab_mods.add_child(rig_row)
+	_rig_quad_chk = CheckBox.new(); _rig_quad_chk.text = "Quadruped"
+	_rig_hand_chk = CheckBox.new(); _rig_hand_chk.text = "HandIK"
+	_rig_slope_chk = CheckBox.new(); _rig_slope_chk.text = "SlopeAlign"
+	rig_row.add_child(_rig_quad_chk)
+	rig_row.add_child(_rig_hand_chk)
+	rig_row.add_child(_rig_slope_chk)
+	_rig_world_gain = SpinBox.new()
+	_rig_world_gain.min_value = 0.0; _rig_world_gain.max_value = 3.0; _rig_world_gain.step = 0.05; _rig_world_gain.value = 1.0
+	rig_row.add_child(_rig_world_gain)
+	button(rig_row, "Rig 적용", func():
+		var r: Dictionary = graph_cache.get("rig", {}).duplicate(true)
+		if r.is_empty():
+			return
+		r["op"] = "rig"
+		r["slope_align"] = _rig_slope_chk.button_pressed
+		r["world_gain"] = _rig_world_gain.value
+		r["hand_weight"] = 1.0 if _rig_hand_chk.button_pressed else 0.0
+		edit(r))
+	var prow := HBoxContainer.new()
+	tab_mods.add_child(prow)
+	_payload_event_edit = LineEdit.new(); _payload_event_edit.placeholder_text = "Event"
+	_payload_event_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prow.add_child(_payload_event_edit)
+	_payload_kind = OptionButton.new()
+	for pk in ["int", "real", "camera_shake", "particle"]:
+		option(_payload_kind, pk, pk)
+	prow.add_child(_payload_kind)
+	_payload_val_spin = SpinBox.new(); _payload_val_spin.min_value = 0.0; _payload_val_spin.max_value = 100.0; _payload_val_spin.step = 0.1; _payload_val_spin.value = 0.5
+	prow.add_child(_payload_val_spin)
+	button(tab_mods, "Payload 등록", func():
+		var ev := _payload_event_edit.text.strip_edges()
+		if ev != "":
+			edit({"op": "event_payload", "event": ev, "kind": selected(_payload_kind), "value": _payload_val_spin.value, "intensity": _payload_val_spin.value, "duration": 0.5}))
+
+	# Tab 4: Attach & Script
+	var tab_att := VBoxContainer.new()
+	tab_att.name = "Attach & Script"
+	tab_att.add_theme_constant_override("separation", 4)
+	scratchpad_tabs.add_child(tab_att)
+	_attach_summary_lbl = Label.new()
+	_attach_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_attach_summary_lbl.text = "Attachments: (없음)"
+	tab_att.add_child(_attach_summary_lbl)
+	_attach_id_edit = LineEdit.new(); _attach_id_edit.placeholder_text = "Attachment ID (예: Sword)"
+	_attach_bone_edit = LineEdit.new(); _attach_bone_edit.placeholder_text = "Bone (예: RightHand)"
+	_attach_shape_edit = LineEdit.new(); _attach_shape_edit.placeholder_text = "Shape (sword/staff/box/glb)"
+	_attach_ragdoll_chk = CheckBox.new(); _attach_ragdoll_chk.text = "Ragdoll Detach"
+	tab_att.add_child(_attach_id_edit)
+	tab_att.add_child(_attach_bone_edit)
+	tab_att.add_child(_attach_shape_edit)
+	tab_att.add_child(_attach_ragdoll_chk)
+	var ab_row := HBoxContainer.new()
+	tab_att.add_child(ab_row)
+	button(ab_row, "부착 적용", func():
+		var aid := _attach_id_edit.text.strip_edges()
+		if aid != "":
+			edit({"op": "attachment", "id": aid, "bone": _attach_bone_edit.text.strip_edges(), "shape": _attach_shape_edit.text.strip_edges() if _attach_shape_edit.text.strip_edges() != "" else "sword", "ragdoll_detach": _attach_ragdoll_chk.button_pressed}))
+	button(ab_row, "부착 제거", func():
+		var aid := _attach_id_edit.text.strip_edges()
+		if aid != "":
+			edit({"op": "attachment", "id": aid, "remove": true}))
+	control(tab_att, Label.new()).text = "State GDScript Hooks"
+	for hk in Graph.SCRIPT_HOOKS:
+		var hrow := HBoxContainer.new()
+		tab_att.add_child(hrow)
+		control(hrow, Label.new()).text = hk
+		var le := LineEdit.new()
+		le.placeholder_text = "함수명"
+		le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hrow.add_child(le)
+		_hook_edits[hk] = le
+	button(tab_att, "GDScript Hooks 적용", func():
+		if state_id == "":
+			return
+		var ha := {"op": "state_script", "id": state_id}
+		for hk in Graph.SCRIPT_HOOKS:
+			ha[hk] = _hook_edits[hk].text.strip_edges()
+		edit(ha))
 
 	var debug := VBoxContainer.new()
 	debug.custom_minimum_size.y = 110
@@ -1909,6 +2106,7 @@ func focus_state(id: String, select_graph: bool):
 	if is_instance_valid(flow_canvas):
 		flow_canvas.queue_redraw()
 	_refresh_state_edges_list()
+	_sync_scratchpad_tabs()
 
 func edit_has_state_and_sm():
 	if not is_instance_valid(current_actor) or not graph_cache.nodes.has(state_id):
@@ -2024,6 +2222,7 @@ func write_edge():
 	if edge_trigger_enter.value > 0.0: args.trigger_enter = edge_trigger_enter.value
 	if edge_trigger_exit.value > 0.0: args.trigger_exit = edge_trigger_exit.value
 	if edge_event_name.text.strip_edges() != "": args.event_name = edge_event_name.text.strip_edges()
+	if edge_transition_clip.text.strip_edges() != "": args.transition_clip = edge_transition_clip.text.strip_edges()
 	edit(args)
 	choose(edges, id)
 	if not studio.failure:
@@ -2044,6 +2243,7 @@ func read_edge(i: int):
 		edge_trigger_enter.value = 0.0
 		edge_trigger_exit.value = 0.0
 		edge_event_name.text = ""
+		edge_transition_clip.text = ""
 		return
 	var e = graph_cache.edges[selected(edges)]
 	event_key.visible = e.when == "event"
@@ -2063,6 +2263,50 @@ func read_edge(i: int):
 	edge_trigger_enter.value = float(e.get("trigger_enter", 0.0))
 	edge_trigger_exit.value = float(e.get("trigger_exit", 0.0))
 	edge_event_name.text = str(e.get("event_name", ""))
+	edge_transition_clip.text = str(e.get("transition_clip", ""))
+
+func _sync_scratchpad_tabs():
+	if not is_instance_valid(scratchpad_tabs) or graph_cache.is_empty():
+		return
+	var nd: Dictionary = graph_cache.get("nodes", {}).get(state_id, {})
+	if is_instance_valid(_gen_kind):
+		var gk := str(nd.get("generator", {}).get("kind", "clip"))
+		choose(_gen_kind, gk)
+	if is_instance_valid(_gen_clips):
+		var gclips: Array = nd.get("generator", {}).get("clips", [])
+		_gen_clips.text = ", ".join(gclips)
+	if is_instance_valid(_anim_set_summary):
+		_anim_set_summary.text = "AnimSet: %s (%d) | Bundle: %s (%d)" % [
+			str(graph_cache.get("active_anim_set", "-")), graph_cache.get("animation_sets", {}).size(),
+			str(graph_cache.get("active_anim_bundle", "-")), graph_cache.get("animation_bundles", graph_cache.get("anim_bundles", {})).size(),
+		]
+	if is_instance_valid(_layers_list_lbl):
+		var lys: Array = nd.get("layers", [])
+		var lparts := []
+		for ly in lys:
+			lparts.append("%s @ %s (w=%.2f)" % [str(ly.get("clip", "")), str(ly.get("bone", "")), float(ly.get("weight", 1.0))])
+		_layers_list_lbl.text = "Layers: " + (", ".join(lparts) if not lparts.is_empty() else "(없음)")
+	if is_instance_valid(_mods_summary_lbl):
+		var ms: Array = nd.get("modifiers", [])
+		var mparts := []
+		for m in ms:
+			mparts.append(str(m.get("kind", "")))
+		_mods_summary_lbl.text = "Modifiers: " + (", ".join(mparts) if not mparts.is_empty() else "(없음)")
+	var rig_d: Dictionary = graph_cache.get("rig", {})
+	if is_instance_valid(_rig_quad_chk): _rig_quad_chk.set_pressed_no_signal(str(rig_d.get("front_left", "")) != "")
+	if is_instance_valid(_rig_hand_chk): _rig_hand_chk.set_pressed_no_signal(str(rig_d.get("hand_left", "")) != "" or str(rig_d.get("hand_right", "")) != "")
+	if is_instance_valid(_rig_slope_chk): _rig_slope_chk.set_pressed_no_signal(bool(rig_d.get("slope_align", false)))
+	if is_instance_valid(_rig_world_gain): _rig_world_gain.set_value_no_signal(float(rig_d.get("world_gain", 1.0)))
+	if is_instance_valid(_attach_summary_lbl):
+		var atts: Dictionary = graph_cache.get("attachments", {})
+		var aparts := []
+		for aid in atts:
+			aparts.append("%s->%s" % [str(aid), str(atts[aid].get("bone", ""))])
+		_attach_summary_lbl.text = "Attachments: " + (", ".join(aparts) if not aparts.is_empty() else "(없음)")
+	var sc_d: Dictionary = nd.get("script", {})
+	for hk in _hook_edits:
+		if is_instance_valid(_hook_edits[hk]):
+			_hook_edits[hk].text = str(sc_d.get(hk, ""))
 
 func option(box: OptionButton, label: String, id: String):
 	box.add_item(label)
@@ -2170,6 +2414,7 @@ func sync_graph():
 	report.text += "도달 불가 " + ", ".join(missing) if missing else "Ctrl+RMB: 상태 추가 · Shift+LMB: 이벤트 발화 · G/F: 뷰 전환 · Shift+Z: 전체 맞춤"
 	if is_instance_valid(flow_canvas):
 		flow_canvas.rebuild_layout()
+	_sync_scratchpad_tabs()
 
 func resume():
 	if is_instance_valid(current_actor) and current_actor.paused:

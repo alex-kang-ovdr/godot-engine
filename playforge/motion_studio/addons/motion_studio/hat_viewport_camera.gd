@@ -367,6 +367,11 @@ func update_frame(studio, delta: float) -> bool:
 					return changed
 			var offset := Vector3(0.0, sin(pitch), cos(pitch)).rotated(Vector3.UP, yaw) * distance
 			var desired_pos := pivot + offset
+			if is_instance_valid(actor) and "active_camera_shake" in actor and float(actor.active_camera_shake) > 0.01:
+				var amp := float(actor.active_camera_shake) * 0.14
+				var ph := float(Time.get_ticks_msec()) * 0.045
+				desired_pos += Vector3(sin(ph) * amp, cos(ph * 1.3) * amp * 0.7, sin(ph * 0.8) * amp * 0.5)
+				changed = true
 			if desired_pos.distance_squared_to(_last_cam_pos) > 0.00001 or pivot.distance_squared_to(_last_cam_pivot) > 0.00001:
 				cam.global_position = desired_pos
 				if desired_pos.distance_to(pivot) > 0.005:
@@ -408,7 +413,10 @@ func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D) -> b
 	var has_trail := bool(overlays.extracted_motion) and root_trail.size() >= 2
 	var has_tripod := bool(overlays.world_from_model)
 	var has_bbox := bool(overlays.bounding_box)
-	var any_3d := (has_skel or has_frames or has_trail or has_tripod or has_bbox) and is_instance_valid(actor)
+	var has_hand_ik: bool = is_instance_valid(actor) and ("modifier" in actor) and actor.modifier != null and bool(actor.modifier.get("hand_ik_active")) and not actor.modifier.hand_targets.is_empty()
+	var has_attach_gizmos: bool = is_instance_valid(actor) and ("attachment_nodes" in actor) and not actor.attachment_nodes.is_empty() and bool(overlays.local_frames or overlays.render_skeleton)
+	var has_burst: bool = is_instance_valid(actor) and ("active_particle_burst" in actor) and float(actor.active_particle_burst.get("ttl", 0.0)) > 0.0
+	var any_3d: bool = (has_skel or has_frames or has_trail or has_tripod or has_bbox or has_hand_ik or has_attach_gizmos or has_burst) and is_instance_valid(actor)
 	var geom_changed := false
 	if any_3d:
 		_immediate.clear_surfaces()
@@ -440,6 +448,26 @@ func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D) -> b
 			for i in range(root_trail.size() - 1):
 				var t := float(i) / float(maxi(1, root_trail.size() - 1))
 				_add_line(root_trail[i], root_trail[i + 1], Color("ff9f43").lerp(Color("fde578"), t))
+		if has_hand_ik:
+			for hname in actor.modifier.hand_targets:
+				var hp: Vector3 = actor.modifier.hand_targets[hname]
+				var s := 0.06
+				_add_line(hp - Vector3(s, 0, 0), hp + Vector3(s, 0, 0), Color("22d3ee"))
+				_add_line(hp - Vector3(0, s, 0), hp + Vector3(0, s, 0), Color("22d3ee"))
+				_add_line(hp - Vector3(0, 0, s), hp + Vector3(0, 0, s), Color("22d3ee"))
+		if has_attach_gizmos:
+			for aid in actor.attachment_nodes:
+				var entry = actor.attachment_nodes[aid]
+				var anode = entry.get("attach") if entry is Dictionary else entry
+				if is_instance_valid(anode) and anode is Node3D:
+					_add_tripod(anode.global_position, anode.global_basis, 0.14)
+		if has_burst:
+			var rad := clampf(1.2 - float(actor.active_particle_burst.get("ttl", 0.0)), 0.2, 1.5) * 1.1
+			var cpos := actor.global_position + Vector3(0, 0.06, 0)
+			for seg in 16:
+				var a0 := float(seg) * TAU / 16.0
+				var a1 := float(seg + 1) * TAU / 16.0
+				_add_line(cpos + Vector3(cos(a0) * rad, 0, sin(a0) * rad), cpos + Vector3(cos(a1) * rad, 0, sin(a1) * rad), Color("fb923c"))
 		_immediate.surface_end()
 		_last_had_3d_overlay = true
 		geom_changed = true

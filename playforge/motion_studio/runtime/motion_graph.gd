@@ -135,16 +135,33 @@ static func valid_edit(a: Dictionary) -> bool:
 	if op == "rig":
 		if not ["left", "right", "torso"].all(func(k): return a.get(k) is String and a[k].length() <= 120): return false
 		if not number(a.get("height"), 0, 0.5) or not number(a.get("weight"), 0, 1): return false
-		if a.has("look_bone") and (not a.look_bone is String or a.look_bone.length() > 120): return false
+		for sk in ["look_bone", "front_left", "front_right", "back_left", "back_right", "hand_left", "hand_right", "twist_bone", "twist_axis"]:
+			if a.has(sk) and (not a[sk] is String or a[sk].length() > 120): return false
 		if a.has("aim_x_var") and a.aim_x_var != "" and not valid_id(a.aim_x_var): return false
 		if a.has("aim_y_var") and a.aim_y_var != "" and not valid_id(a.aim_y_var): return false
 		if a.has("aim_weight") and not number(a.aim_weight, 0, 1): return false
+		if a.has("hand_weight") and not number(a.hand_weight, 0, 1): return false
+		if a.has("world_gain") and not number(a.world_gain, 0, 5): return false
+		if a.has("slope_align") and not a.slope_align is bool: return false
+		if a.has("jiggler_bones") and not (a.jiggler_bones is Array and a.jiggler_bones.size() <= 32): return false
 		if a.has("aim_max_yaw") and not number(a.aim_max_yaw, 1, 180): return false
 		if a.has("aim_max_pitch") and not number(a.aim_max_pitch, 1, 90): return false
 		for k in a.keys():
-			if k not in ["op", "left", "right", "torso", "height", "weight", "look_bone", "aim_x_var", "aim_y_var", "aim_weight", "aim_max_yaw", "aim_max_pitch"]:
+			if k not in ["op", "left", "right", "torso", "height", "weight", "look_bone", "aim_x_var", "aim_y_var", "aim_weight", "aim_max_yaw", "aim_max_pitch", "front_left", "front_right", "back_left", "back_right", "world_gain", "slope_align", "hand_left", "hand_right", "hand_weight", "jiggler_bones", "twist_bone", "twist_axis"]:
 				return false
 		return a.has("left") and a.has("right") and a.has("torso") and a.has("height") and a.has("weight")
+	if op == "attachment":
+		return valid_id(a.get("id")) and a.get("bone", "") is String
+	if op == "anim_set":
+		return a.get("sets", {}) is Dictionary
+	if op == "anim_bundle":
+		return a.get("bundles", {}) is Dictionary
+	if op == "viewers":
+		return a.get("enabled", []) is Array
+	if op == "event_payload":
+		return a.get("event", "") is String and a.event.strip_edges() != "" and a.get("kind", "int") in ["int", "real", "camera_shake", "particle"]
+	if op == "curve":
+		return valid_id(a.get("id")) and a.get("points", []) is Array
 	if op == "impulse": return a.size() == 2 and number(a.get("value"), -10, 10)
 	if op == "sm_config":
 		if not a.get("start_mode", "default") in START_MODES: return false
@@ -157,6 +174,8 @@ static func valid_edit(a: Dictionary) -> bool:
 		if not valid_script_path(a.get("path", "")): return false
 		if a.has("enabled") and not a.enabled is bool: return false
 		return a.keys().all(func(k): return k in ["op", "path", "enabled"])
+	if op == "state_modifiers":
+		return (a.get("id", "__global__") == "__global__" or valid_id(a.get("id"))) and a.get("items", []) is Array
 	if not valid_id(a.get("id")): return false
 	match op:
 		"playback":
@@ -203,6 +222,10 @@ static func valid_edit(a: Dictionary) -> bool:
 			if a.has("weight_var") and a.weight_var != "" and not valid_id(a.weight_var): return false
 			if not a.keys().all(func(k): return k in ["op", "id", "clip", "bone", "weight", "additive", "weight_var"]): return false
 			return valid_id(a.get("clip")) and a.get("bone") is String and a.bone.length() <= 120 and number(a.get("weight"), 0, 1) and a.get("additive") is bool
+		"layers":
+			return a.get("items") is Array and a.items.size() <= 16
+		"generator":
+			return a.get("kind", "clip") in ["clip", "blend", "selector", "sequence", "pose_matching", "docking", "parametric", "reference_pose", "pin_bones"] and a.get("clips", []) is Array
 		"state_group":
 			if a.has("behavior_ref") and not (a.behavior_ref is String and str(a.behavior_ref).length() <= 64 and not "\n" in str(a.behavior_ref)):
 				return false
@@ -248,6 +271,7 @@ static func valid_edit(a: Dictionary) -> bool:
 			if a.has("trigger_enter") and not number(a.trigger_enter, 0.0, 600.0): return false
 			if a.has("trigger_exit") and not number(a.trigger_exit, 0.0, 600.0): return false
 			if a.has("event_name") and not a.event_name is String: return false
+			if a.has("transition_clip") and not a.transition_clip is String: return false
 			return true
 	return false
 
@@ -339,6 +363,85 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 				var lrec := {"clip": a.clip, "bone": a.bone, "weight": float(a.weight), "additive": a.additive}
 				if wvar != "": lrec.weight_var = wvar
 				nodes[id].layer = lrec
+		"layers":
+			if not nodes.has(id): return "레이어 상태를 확인하세요."
+			var items: Array = a.get("items", [])
+			if items.is_empty():
+				nodes[id].erase("layers")
+			else:
+				var cleaned := []
+				for it in items:
+					if it is Dictionary and nodes.has(str(it.get("clip", ""))):
+						cleaned.append({
+							"clip": str(it.clip),
+							"bone": str(it.get("bone", "")),
+							"weight": float(it.get("weight", 1.0)),
+							"weight_var": str(it.get("weight_var", "")),
+							"additive": bool(it.get("additive", false)),
+							"partition": str(it.get("partition", "")),
+						})
+				if cleaned.is_empty(): nodes[id].erase("layers")
+				else: nodes[id].layers = cleaned
+		"generator":
+			if not nodes.has(id): return "지정한 상태가 없습니다."
+			if str(a.get("kind", "clip")) == "clip":
+				nodes[id].erase("generator")
+			else:
+				nodes[id].generator = {
+					"kind": str(a.kind),
+					"clips": a.get("clips", []).duplicate(),
+					"params": a.get("params", {}).duplicate(true) if a.get("params") is Dictionary else {},
+				}
+		"state_modifiers":
+			var target_id: String = str(a.get("id", "__global__"))
+			var mod_items: Array = a.get("items", [])
+			if target_id == "__global__":
+				if mod_items.is_empty(): doc.erase("modifiers")
+				else: doc.modifiers = mod_items.duplicate(true)
+			else:
+				if not nodes.has(target_id): return "지정한 상태가 없습니다."
+				if mod_items.is_empty(): nodes[target_id].erase("modifiers")
+				else: nodes[target_id].modifiers = mod_items.duplicate(true)
+		"attachment":
+			if not doc.has("attachments"): doc.attachments = {}
+			if bool(a.get("remove", false)):
+				doc.attachments.erase(id)
+				if doc.attachments.is_empty(): doc.erase("attachments")
+			else:
+				doc.attachments[id] = {
+					"bone": str(a.get("bone", "")),
+					"asset": str(a.get("asset", "")),
+					"shape": str(a.get("shape", "sword")),
+					"offset": a.get("offset", [0.0, 0.0, 0.0]),
+					"rotation": a.get("rotation", [0.0, 0.0, 0.0]),
+					"scale": float(a.get("scale", 1.0)),
+					"ragdoll_detach": bool(a.get("ragdoll_detach", false)),
+					"enabled_var": str(a.get("enabled_var", "")),
+					"anim_clip": str(a.get("anim_clip", "")),
+				}
+		"anim_set":
+			doc.animation_sets = a.get("sets", {}).duplicate(true)
+			if a.has("active_set"): doc.active_anim_set = str(a.active_set)
+		"anim_bundle":
+			doc.animation_bundles = a.get("bundles", {}).duplicate(true)
+			if a.has("active_bundle"): doc.active_anim_bundle = str(a.active_bundle)
+		"viewers":
+			doc.viewers = {"enabled": a.get("enabled", []).duplicate()}
+		"event_payload":
+			if not doc.has("event_payloads"): doc.event_payloads = {}
+			doc.event_payloads[str(a.event)] = {
+				"kind": str(a.get("kind", "int")),
+				"value": float(a.get("value", 1.0)),
+				"intensity": float(a.get("intensity", 0.35)),
+				"duration": float(a.get("duration", 0.35)),
+			}
+		"curve":
+			if not doc.has("curves"): doc.curves = {}
+			doc.curves[id] = {
+				"input_var": str(a.get("input_var", "")),
+				"output_var": str(a.get("output_var", "")),
+				"points": a.get("points", []).duplicate(true),
+			}
 		"state_group":
 			if not nodes.has(id): return "지정한 상태가 없습니다."
 			var grp: String = str(a.get("group", "")).strip_edges()
@@ -382,7 +485,7 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			edges.clear()
 			doc.erase("rig")
 			doc.erase("script")
-			for field in ["controls", "settings", "bones", "start_mode", "sync_var", "return_prev_event", "random_trans_event"]:
+			for field in ["controls", "settings", "bones", "start_mode", "sync_var", "return_prev_event", "random_trans_event", "attachments", "animation_sets", "active_anim_set", "animation_bundles", "active_anim_bundle", "modifiers", "event_payloads", "curves", "viewers"]:
 				doc.erase(field)
 			doc.variables = {}
 			doc.start = ""
@@ -405,6 +508,7 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if a.get("trigger_enter", 0.0) > 0.0: rec.trigger_enter = float(a.trigger_enter)
 			if a.get("trigger_exit", 0.0) > 0.0: rec.trigger_exit = float(a.trigger_exit)
 			if str(a.get("event_name", "")).strip_edges() != "": rec.event_name = str(a.event_name).strip_edges()
+			if str(a.get("transition_clip", "")).strip_edges() != "": rec.transition_clip = str(a.transition_clip).strip_edges()
 			edges[id] = rec
 		"unlink":
 			if not edges.erase(id): return "삭제할 전이가 없습니다."
@@ -444,6 +548,12 @@ static func unreachable(doc: Dictionary) -> Array:
 				mark_ref.call(str(c))
 			if n.has("layer"):
 				mark_ref.call(str(n.layer.get("clip", "")))
+			for ly in n.get("layers", []):
+				if ly is Dictionary:
+					mark_ref.call(str(ly.get("clip", "")))
+			if n.has("generator"):
+				for gc in n.generator.get("clips", []):
+					mark_ref.call(str(gc))
 		for e in doc.edges.values():
 			if e.get("disabled", false): continue
 			if e.from == id and not seen.has(e.to):
@@ -527,6 +637,7 @@ static func evaluate(doc: Dictionary, current: String, facts: Dictionary, trace:
 				"abut_end": bool(e.get("abut_end", false)),
 				"self_mode": str(e.get("self_mode", "continue")),
 				"allow_self": bool(e.get("allow_self", false)),
+				"transition_clip": str(e.get("transition_clip", "")),
 			}
 			if is_random_ev:
 				random_candidates.append(candidate)

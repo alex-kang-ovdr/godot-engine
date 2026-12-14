@@ -1,0 +1,410 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "Layering_Singer"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "left": "Bip01 L Foot",
+        "right": "Bip01 R Foot",
+        "torso": "Bip01 Spine1",
+        "height": 0.05,
+        "weight": 0.8,
+        "op": "rig"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/layering_behavior.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "SingEnabled",
+        "type": "bool",
+        "value": true,
+        "op": "variable",
+        "name": "SingEnabled"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "ArmsEnabled",
+        "type": "bool",
+        "value": true,
+        "op": "variable",
+        "name": "ArmsEnabled"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "SingWeight",
+        "type": "float",
+        "value": 1.0,
+        "min": 0.0,
+        "max": 1.0,
+        "op": "variable",
+        "name": "SingWeight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "ArmsWeight",
+        "type": "float",
+        "value": 1.0,
+        "min": 0.0,
+        "max": 1.0,
+        "op": "variable",
+        "name": "ArmsWeight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Walk",
+        "name": "Walk",
+        "x": -180.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Walk",
+        "loop": true,
+        "speed": 1.3,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Walk",
+        "clip": "Walk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "SingWalk",
+        "name": "SingWalk",
+        "x": 120.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "SingWalk",
+        "loop": true,
+        "speed": 1.3,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "SingWalk",
+        "clip": "Walk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Sing",
+        "name": "Sing",
+        "x": 120.0,
+        "y": -140.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Sing",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Sing",
+        "clip": "Sing"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "SingArms",
+        "name": "SingArms",
+        "x": 120.0,
+        "y": 140.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "SingArms",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "SingArms",
+        "clip": "SingArms"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "SingWalk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ToggleSing",
+        "from": "SingWalk",
+        "to": "Walk",
+        "when": "event",
+        "priority": 20,
+        "blend": 0.5,
+        "value": 0.0,
+        "key": "K"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ResumeSing",
+        "from": "Walk",
+        "to": "SingWalk",
+        "when": "event",
+        "priority": 20,
+        "blend": 0.5,
+        "value": 0.0,
+        "key": "K"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PreviewSing",
+        "from": "SingWalk",
+        "to": "Sing",
+        "when": "event",
+        "priority": 10,
+        "blend": 0.35,
+        "value": 0.0,
+        "key": "7"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "BackFromSing",
+        "from": "Sing",
+        "to": "SingWalk",
+        "when": "event",
+        "priority": 10,
+        "blend": 0.35,
+        "value": 0.0,
+        "key": "7"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PreviewArms",
+        "from": "SingWalk",
+        "to": "SingArms",
+        "when": "event",
+        "priority": 10,
+        "blend": 0.35,
+        "value": 0.0,
+        "key": "8"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "BackFromArms",
+        "from": "SingArms",
+        "to": "SingWalk",
+        "when": "event",
+        "priority": 10,
+        "blend": 0.35,
+        "value": 0.0,
+        "key": "8"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "SingWalk",
+        "items": [
+          {
+            "clip": "Sing",
+            "bone": "Bip01 Spine1",
+            "weight": 1.0,
+            "weight_var": "SingWeight",
+            "additive": false,
+            "partition": "upper_body"
+          },
+          {
+            "clip": "SingArms",
+            "bone": "Bip01 L Clavicle",
+            "weight": 1.0,
+            "weight_var": "ArmsWeight",
+            "additive": false,
+            "partition": "left_arm"
+          },
+          {
+            "clip": "SingArms",
+            "bone": "Bip01 R Clavicle",
+            "weight": 1.0,
+            "weight_var": "ArmsWeight",
+            "additive": false,
+            "partition": "right_arm"
+          }
+        ],
+        "op": "layers"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 31,
+  "theme": {
+    "label": "Layering · Singer Upper/Lower",
+    "color": "f43f5e",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

@@ -121,7 +121,64 @@ func on_handle_soldier_event(actor, state_id: String, event_name: String) -> boo
 		set_var(actor, "WeaponMode", next_mode)
 		log_script(actor, "Soldier: ToggleWeapon -> WeaponMode=%d" % next_mode)
 		return true
-	if event_name in ["ToggleKneel", "Die", "Revive", "IdleInspectWeapon"]:
+	if event_name in ["ToggleKneel", "Die", "Revive", "IdleInspectWeapon", "FireWeapon"]:
+		if event_name == "FireWeapon":
+			set_var(actor, "Firing", true)
 		log_script(actor, "Soldier: Handled event '%s' in %s" % [event_name, state_id])
 		return true
 	return false
+
+# --- Soldier ActionShooter + AI + Stagger + Layers Parity Callbacks ---
+
+func on_locomotion_update_as(actor, state_id: String, dt: float) -> void:
+	on_locomotion_update(actor, state_id, dt)
+	var damp := clampf(float(get_var(actor, "LinearSpeedDamping", 0.15)), 0.01, 1.0)
+	var cur := float(get_var(actor, "LinearSpeed", 0.0))
+	var target := float(get_var(actor, "LinearSpeedInput", cur))
+	set_var(actor, "LinearSpeed", lerpf(cur, target, damp))
+
+func on_locomotion_generate_as(actor, state_id: String, dt: float) -> void:
+	on_locomotion_generate(actor, state_id, dt)
+	set_var(actor, "AimX", clampf(float(get_var(actor, "AimX", 0.0)), -1.0, 1.0))
+	set_var(actor, "AimY", clampf(float(get_var(actor, "AimY", 0.0)), -1.0, 1.0))
+
+func on_move_update_as(actor, _state_id: String, _dt: float) -> void:
+	on_locomotion_update(actor, _state_id, _dt)
+
+func on_strafe_update_as(actor, _state_id: String, _dt: float) -> void:
+	if is_instance_valid(actor):
+		set_var(actor, "IsPlanted", false)
+
+func on_regular_movement_generate(actor, _state_id: String, _dt: float) -> void:
+	_update_m4_weapon_anchors(actor)
+
+func on_strafe_generate(actor, _state_id: String, _dt: float) -> void:
+	_update_m4_weapon_anchors(actor)
+
+func on_ai_locomotion_update(actor, _state_id: String, dt: float) -> void:
+	var desired := float(get_var(actor, "DesiredSpeed", 0.0))
+	var actual := float(get_var(actor, "ActualSpeed", 0.0))
+	actual = move_toward(actual, desired, maxf(dt, 0.016) * 2.0)
+	set_var(actor, "ActualSpeed", actual)
+	var dir := float(get_var(actor, "MovementDirection", 0.0))
+	var cur_dir := float(get_var(actor, "ActualMovementDirection", 0.0))
+	cur_dir = move_toward(cur_dir, dir, maxf(dt, 0.016) * 3.14159)
+	set_var(actor, "ActualMovementDirection", wrapf(cur_dir, -180.0, 180.0))
+
+func on_stagger_update(actor, _state_id: String, _dt: float) -> void:
+	if not is_instance_valid(actor):
+		return
+	var v: Vector3 = actor.velocity if "velocity" in actor else Vector3.ZERO
+	var dir_idx := 0
+	if absf(v.x) > 0.25 or absf(v.z) > 0.25:
+		if absf(v.x) > absf(v.z):
+			dir_idx = 2 if v.x > 0.0 else 4
+		else:
+			dir_idx = 0 if v.z <= 0.0 else 6
+	set_var(actor, "StaggerDirection", dir_idx)
+
+func on_layers_update(actor, _state_id: String, dt: float) -> void:
+	var mode := int(get_var(actor, "WeaponMode", 0))
+	var target_w := 1.0 if mode > 0 else 0.0
+	var cur_w := float(get_var(actor, "UpperBodyLayerWeight", target_w))
+	set_var(actor, "UpperBodyLayerWeight", move_toward(cur_w, target_w, maxf(dt, 0.016) * 5.0))

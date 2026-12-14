@@ -67,12 +67,14 @@ func start():
 	mode = ""
 	last_floor = false
 	var root_id: String = physical.source.get("origin","root")
+	var anchor_id: String = physical.source.get("anchor","")
 	for id in graph.nodes:
 		var clip: Animation = $AnimationPlayer.get_animation(id)
 		# 캡슐이 이동량을 담당한다. 루트 이동을 더하면 벽을 통과한다.
-		for i in clip.get_track_count():
-			if str(clip.track_get_path(i)).get_slice(":",1)==root_id and clip.track_get_type(i)==Animation.TYPE_POSITION_3D:
-				clip.track_set_enabled(i,false)
+		if root_id != "" and root_id != anchor_id:
+			for i in clip.get_track_count():
+				if str(clip.track_get_path(i)).get_slice(":",1)==root_id and clip.track_get_type(i)==Animation.TYPE_POSITION_3D:
+					clip.track_set_enabled(i,false)
 		if graph.nodes[id].get("physics",{}).get("mode","motion") in ["roll","climb","recover","once"]:
 			clip.loop_mode = Animation.LOOP_NONE
 	super.start()
@@ -223,9 +225,13 @@ func _physics_process(dt):
 	for id in flags: facts["flag:"+id] = flags[id]
 	for id in variables: facts["var:"+id] = variables[id]
 	input_conditions(facts)
+	_evaluate_curves()
+	_evaluate_modifiers(dt)
+	_update_attachments(dt)
 	var before := state
 	var choice := _step_has_state_machine(length_sec, dt, facts)
-	jump_requested = false
+	if grounded or tick > 2:
+		jump_requested = false
 	last_floor = grounded
 	trigger = ""
 	var props: Dictionary = graph.nodes[state].get("physics",{})
@@ -276,7 +282,7 @@ func _physics_process(dt):
 		move_and_slide()
 		if not is_on_floor() and not is_on_ceiling(): velocity.y = final_y
 	if trace_enabled:
-		last_result = [tick,graph,before,facts,state,choice.get("id",""),inputs.keys(),origin,position,state_time,weights,NO_CONTACTS,get_position_delta().length(),fallback]
+		last_result = [tick,graph,before,facts,state,choice.get("id",""),inputs.keys(),origin,position,state_time,weights,modifier.contacts if modifier else NO_CONTACTS,get_position_delta().length(),fallback]
 		if trace.size()<600: trace.append(last_result)
 		else:
 			trace[trace_head] = last_result

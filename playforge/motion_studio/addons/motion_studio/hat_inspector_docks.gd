@@ -1066,6 +1066,10 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}, force := false):
 				if actor.modifier != null and actor.modifier.active:
 					var mparts := []
 					if not actor.modifier.feet.is_empty(): mparts.append("FootIK")
+					if actor.modifier.get("quadruped_active"): mparts.append("Quadruped(g=%.2f)" % float(actor.modifier.get("world_gain")))
+					if actor.modifier.get("hand_ik_active"): mparts.append("HandIK")
+					if actor.modifier.get("jiggler_active"): mparts.append("Jiggler")
+					if actor.modifier.get("twist_active"): mparts.append("Twist")
 					if actor.modifier.torso >= 0: mparts.append("Torso")
 					if actor.modifier.look_bone >= 0: mparts.append("LookAtIK")
 					if actor.modifier.get("mirror_active"): mparts.append("Mirror")
@@ -1075,6 +1079,20 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}, force := false):
 					md.set_text(2, "1.00")
 					md.set_custom_color(0, HatShortcuts.NODE_COLORS.modifier)
 					md.set_metadata(0, state_id)
+				if "attachment_nodes" in actor and not actor.attachment_nodes.is_empty():
+					var at_item := _active_tree.create_item(st_item)
+					at_item.set_text(0, "Attachments (%d)" % actor.attachment_nodes.size())
+					at_item.set_text(1, "Attach")
+					at_item.set_text(2, "1.00")
+					at_item.set_custom_color(0, HatShortcuts.NODE_COLORS.clip)
+					at_item.set_metadata(0, state_id)
+				if "_extra_layer_mixers" in actor and not actor._extra_layer_mixers.is_empty():
+					var xl := _active_tree.create_item(st_item)
+					xl.set_text(0, "MultiLayers (%d)" % actor._extra_layer_mixers.size())
+					xl.set_text(1, "Layer")
+					xl.set_text(2, "1.00")
+					xl.set_custom_color(0, HatShortcuts.NODE_COLORS.blend)
+					xl.set_metadata(0, state_id)
 				var live_rag_cnt: int = actor.physical.bodies.size() if (actor.get("physical") != null and not actor.physical.bodies.is_empty()) else 0
 				var movie_rag: bool = bool(frame.get("ragdoll", false))
 				if live_rag_cnt > 0 or movie_rag:
@@ -1132,6 +1150,18 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}, force := false):
 	var vel_arr = frame.get("velocity", [actor.velocity.x, actor.velocity.y, actor.velocity.z] if is_instance_valid(actor) else [0.0, 0.0, 0.0])
 	add_kv.call(iroot, "Velocity", "(%.2f, %.2f, %.2f) m/s" % [vel_arr[0], vel_arr[1], vel_arr[2]])
 	add_kv.call(iroot, "Heading Yaw", "%.1f°" % rad_to_deg(float(frame.get("yaw", actor.rotation.y if is_instance_valid(actor) else 0.0))))
+	if doc.get("active_anim_set", "") != "" or doc.get("active_anim_bundle", "") != "":
+		add_kv.call(iroot, "AnimSet / Bundle", "set=%s | bundle=%s" % [str(doc.get("active_anim_set", "-")), str(doc.get("active_anim_bundle", "-"))], Color("e879f9"))
+	if is_instance_valid(actor) and actor.modifier != null:
+		var m = actor.modifier
+		if m.get("hand_ik_active") or m.get("quadruped_active") or m.get("jiggler_active") or m.get("twist_active"):
+			add_kv.call(iroot, "Extended Rig Mods", "HandIK=%s Quad=%s(gain=%.2f) Jig=%s Twist=%s" % [
+				str(m.get("hand_ik_active")), str(m.get("quadruped_active")), float(m.get("world_gain")), str(m.get("jiggler_active")), str(m.get("twist_active"))
+			], Color("38bdf8"))
+	if is_instance_valid(actor) and "last_payload_event" in actor and not actor.last_payload_event.is_empty():
+		add_kv.call(iroot, "EventPayload", "%s (shake=%.2f burst=%.2f)" % [
+			str(actor.last_payload_event.get("event", "")), float(actor.active_camera_shake), float(actor.active_particle_burst.get("ttl", 0.0))
+		], Color("fb923c"))
 
 	if not weights.is_empty():
 		var w_branch := add_kv.call(iroot, "Blend Weights", "%d channels" % weights.size(), HatShortcuts.NODE_COLORS.blend)

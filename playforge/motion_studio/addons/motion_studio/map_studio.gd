@@ -125,7 +125,11 @@ var display_menu_btn: MenuButton
 var _display_menu_popup: PopupMenu
 var _prefs_dialog: AcceptDialog
 var preset_picker: OptionButton
+var preset_search: LineEdit
 var preset_tree: Tree
+var rig_swap_picker: OptionButton
+var anim_set_picker: OptionButton
+var _last_viewers_sig: String = ""
 var control_palette_bar: HFlowContainer
 var btn_palette_toggle: Button
 var _last_palette_sig: String = ""
@@ -257,8 +261,14 @@ func _ready():
 		if preset_picker.selected >= 0:
 			open_preset(str(preset_picker.get_item_metadata(preset_picker.selected))))
 	preset_row.add_child(btn_open_preset)
+	preset_search = LineEdit.new()
+	preset_search.placeholder_text = "검색: Hero / Ninja / Orcs / Retarget..."
+	preset_search.clear_button_enabled = true
+	preset_search.tooltip_text = "54개 Havok ToolAssets 프리셋 실시간 검색"
+	preset_search.text_changed.connect(func(_t): _refresh_presets_list())
+	left.add_child(preset_search)
 	preset_tree = Tree.new()
-	preset_tree.custom_minimum_size.y = 158
+	preset_tree.custom_minimum_size.y = 165
 	preset_tree.hide_root = true
 	preset_tree.tooltip_text = "HAT HeroProject.hkp 스타일 Behaviors 프리셋 트리 (더블클릭으로 열기)"
 	preset_tree.item_activated.connect(func():
@@ -275,6 +285,45 @@ func _ready():
 					break)
 	left.add_child(preset_tree)
 	_refresh_presets_list()
+	var swap_row := HBoxContainer.new()
+	swap_row.add_theme_constant_override("separation", 4)
+	left.add_child(swap_row)
+	rig_swap_picker = OptionButton.new()
+	rig_swap_picker.size_flags_horizontal = SIZE_EXPAND_FILL
+	rig_swap_picker.fit_to_longest_item = false
+	for cname in Builder.catalog():
+		rig_swap_picker.add_item(str(cname))
+	swap_row.add_child(rig_swap_picker)
+	var btn_swap_rig := Button.new()
+	btn_swap_rig.text = "Swap Rig"
+	btn_swap_rig.tooltip_text = "현재 Behavior Graph를 유지한 채 캐릭터 리그 교체 (Retargeting / Shared Graph)"
+	btn_swap_rig.pressed.connect(func():
+		if is_instance_valid(rig_swap_picker) and rig_swap_picker.selected >= 0 and not running:
+			var target_rig := rig_swap_picker.get_item_text(rig_swap_picker.selected)
+			if builder.swap_character_rig(world, target_rig):
+				if is_instance_valid(graph_panel):
+					graph_panel.sync_graph()
+				refresh()
+				status.text = "Rig 교체 완료 · " + target_rig
+			else:
+				status.text = builder.error)
+	swap_row.add_child(btn_swap_rig)
+	anim_set_picker = OptionButton.new()
+	anim_set_picker.size_flags_horizontal = SIZE_EXPAND_FILL
+	anim_set_picker.fit_to_longest_item = false
+	anim_set_picker.tooltip_text = "Animation Set / Bundle 전환"
+	anim_set_picker.item_selected.connect(func(idx: int):
+		if not is_instance_valid(builder.actor) or idx < 0:
+			return
+		var meta = anim_set_picker.get_item_metadata(idx)
+		if meta is Dictionary:
+			if str(meta.get("kind", "")) == "set" and builder.actor.has_method("apply_animation_set"):
+				builder.actor.apply_animation_set(str(meta.name))
+				refresh()
+			elif str(meta.get("kind", "")) == "bundle" and builder.actor.has_method("apply_animation_bundle"):
+				builder.actor.apply_animation_bundle(str(meta.name))
+				refresh())
+	left.add_child(anim_set_picker)
 	var ss_lbl := label(left, "Scene & States (0-9 · F3)", 12, "9eb7d1")
 	ss_lbl.clip_text = true
 	tree.custom_minimum_size.y = 140
@@ -1974,6 +2023,45 @@ func refresh():
 				clips.add_item(clip)
 		speed.text = String.num(builder.actor.run_speed, 3)
 		info.text = "달리기 속도 (m/s)   ·   본 %d개" % builder.actor.get_node(builder.skeleton_path).get_bone_count()
+		# Auto-apply Viewers overlays declared by the behavior document
+		var vspec: Array = builder.actor.graph.get("viewers", {}).get("enabled", [])
+		var vsig := str(history.file_name) + "|" + str(vspec)
+		if not vspec.is_empty() and vsig != _last_viewers_sig:
+			_last_viewers_sig = vsig
+			for ovk in hat_camera.overlays.keys():
+				var want_on := str(ovk) in vspec or str(ovk) == "display_mesh"
+				hat_camera.set_overlay(str(ovk), want_on)
+				if overlay_buttons.has(ovk) and is_instance_valid(overlay_buttons[ovk]):
+					overlay_buttons[ovk].set_pressed_no_signal(want_on)
+		elif history.file_name != "" and not _last_viewers_sig.begins_with(history.file_name + "|"):
+			_last_viewers_sig = vsig
+		# Sync Rig Swap picker to active character asset
+		if is_instance_valid(rig_swap_picker):
+			var active_asset: String = builder.folder.get_file()
+			for r_idx in rig_swap_picker.item_count:
+				if rig_swap_picker.get_item_text(r_idx) == active_asset:
+					rig_swap_picker.select(r_idx)
+					break
+		# Sync AnimSet / AnimBundle quick picker
+		if is_instance_valid(anim_set_picker):
+			anim_set_picker.clear()
+			var sets_map: Dictionary = builder.actor.graph.get("animation_sets", {})
+			var bundles_map: Dictionary = builder.actor.graph.get("animation_bundles", builder.actor.graph.get("anim_bundles", {}))
+			var cur_set := str(builder.actor.graph.get("active_anim_set", ""))
+			var cur_bundle := str(builder.actor.graph.get("active_anim_bundle", ""))
+			for sname in sets_map:
+				anim_set_picker.add_item("Set: " + str(sname))
+				anim_set_picker.set_item_metadata(anim_set_picker.item_count - 1, {"kind": "set", "name": str(sname)})
+				if str(sname) == cur_set:
+					anim_set_picker.select(anim_set_picker.item_count - 1)
+			for bname in bundles_map:
+				anim_set_picker.add_item("Bundle: " + str(bname))
+				anim_set_picker.set_item_metadata(anim_set_picker.item_count - 1, {"kind": "bundle", "name": str(bname)})
+				if str(bname) == cur_bundle:
+					anim_set_picker.select(anim_set_picker.item_count - 1)
+			if anim_set_picker.item_count == 0:
+				anim_set_picker.add_item("(Anim Set / Bundle 없음)")
+			anim_set_picker.disabled = (sets_map.is_empty() and bundles_map.is_empty())
 	else:
 		info.text = "캐릭터를 먼저 배치하세요."
 	status.tooltip_text = status.text
@@ -2354,6 +2442,27 @@ func _scan_history_presets() -> Array:
 	out.sort()
 	return out
 
+const LEGACY_HERO_TUTORIALS := [
+	"Hero_01_Locomotion.json", "Hero_02_Interactive3rdPerson.json", "Hero_04_Mirroring.json",
+	"Hero_05_TakingCover.json", "Hero_06_Vaulting.json", "Hero_07_Climbing.json",
+	"Hero_08_1stPerson.json", "Hero_09_LookAt_FootIK.json", "Hero_10_PartialAnimation.json",
+	"Hero_11_TransitionTest.json", "Hero_12_NestedBehaviors.json",
+]
+
+func _classify_preset_project(file_name: String) -> String:
+	var bn := file_name.get_basename()
+	if bn.begins_with("AA_"): return "AnimatedAttachments"
+	if bn.begins_with("AB_"): return "AnimationBundles"
+	if bn.begins_with("AS_"): return "AnimationSets"
+	if bn == "Hero" or bn.begins_with("Hero_"): return "Hero"
+	if bn.begins_with("Layering_"): return "Layering"
+	if bn == "Ninja" or bn.begins_with("Ninja_"): return "Ninja"
+	if bn.begins_with("Orcs_"): return "Orcs"
+	if bn.begins_with("Retargeting_"): return "Retargeting"
+	if bn.begins_with("SiegeFiend_"): return "SiegeFiend"
+	if bn == "Soldier" or bn.begins_with("Soldier_"): return "Soldier"
+	return "RallyOn"
+
 func _refresh_presets_list():
 	if not is_instance_valid(preset_picker):
 		return
@@ -2368,23 +2477,64 @@ func _refresh_presets_list():
 	if is_instance_valid(preset_tree):
 		preset_tree.clear()
 		var troot := preset_tree.create_item()
-		var tut_node := preset_tree.create_item(troot)
-		tut_node.set_text(0, "Hero Tutorials (01~12)")
-		tut_node.set_custom_color(0, Color("fde578"))
-		var demo_node := preset_tree.create_item(troot)
-		demo_node.set_text(0, "Full Demos & Maps")
-		demo_node.set_custom_color(0, Color("74f3d0"))
 		var active_fn: String = str(history.file_name if history.file_name != "" else cur)
+		var filter_q: String = preset_search.text.strip_edges().to_lower() if is_instance_valid(preset_search) else ""
+
+		var add_group := func(title_txt: String, col: Color, plist: Array, strip_pfxs: Array, auto_expand: bool):
+			if plist.is_empty():
+				return
+			var folder := preset_tree.create_item(troot)
+			folder.set_text(0, title_txt)
+			folder.set_custom_color(0, col)
+			var has_active := active_fn in plist
+			folder.collapsed = (filter_q == "" and not has_active and not auto_expand)
+			for fn in plist:
+				var bn: String = fn.get_basename()
+				var disp: String = bn
+				for pfx in strip_pfxs:
+					if bn.begins_with(pfx):
+						disp = bn.trim_prefix(pfx)
+						break
+				var row: TreeItem = preset_tree.create_item(folder)
+				row.set_text(0, disp)
+				row.set_metadata(0, fn)
+				if fn == active_fn:
+					row.set_custom_color(0, Color("66e2c4"))
+					row.select(0)
+
+		var tut_list := []
+		var full_list := []
+		var order := [
+			["AnimatedAttachments", Color("fb923c")],
+			["AnimationBundles", Color("38bdf8")],
+			["AnimationSets", Color("ec4899")],
+			["Hero", Color("fde578")],
+			["Layering", Color("f43f5e")],
+			["Ninja", Color("34d399")],
+			["Orcs", Color("f97316")],
+			["Retargeting", Color("a855f7")],
+			["SiegeFiend", Color("d97706")],
+			["Soldier", Color("60a5fa")],
+			["RallyOn", Color("74f3d0")],
+		]
+		var grouped := {}
+		for pair in order:
+			grouped[pair[0]] = []
 		for fn_raw in files:
 			var fn: String = str(fn_raw)
-			var bn: String = fn.get_basename()
-			var parent_item: TreeItem = tut_node if bn.begins_with("Hero_") else demo_node
-			var row: TreeItem = preset_tree.create_item(parent_item)
-			row.set_text(0, bn.trim_prefix("Hero_") if bn.begins_with("Hero_") else bn)
-			row.set_metadata(0, fn)
-			if fn == active_fn:
-				row.set_custom_color(0, Color("66e2c4"))
-				row.select(0)
+			var proj := _classify_preset_project(fn)
+			if filter_q == "" or filter_q in fn.to_lower() or filter_q in proj.to_lower():
+				grouped[proj].append(fn)
+				if fn in LEGACY_HERO_TUTORIALS:
+					tut_list.append(fn)
+				elif fn in ["Hero.json", "Ninja.json", "Soldier.json", "RallyPlayer.json"]:
+					full_list.append(fn)
+		add_group.call("Hero Tutorials (01~12)", Color("fde578"), tut_list, ["Hero_"], false)
+		add_group.call("Full Demos & Maps", Color("74f3d0"), full_list, [], true)
+		for pair in order:
+			var proj: String = pair[0]
+			var plist: Array = grouped[proj]
+			add_group.call("Project: %s (%d)" % [proj, plist.size()], pair[1], plist, ["Hero_", "Ninja_", "Orcs_", "Retargeting_", "SiegeFiend_", "Soldier_", "AA_", "AB_", "AS_", "Layering_"], false)
 
 func open_preset(file_name: String) -> bool:
 	if file_name == "" or replaying:
