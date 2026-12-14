@@ -12,6 +12,7 @@ extends SceneTree
 
 const DT := 1.0 / 60.0
 const G_DEFAULT := 9.8
+const DemoBuilderScript = preload("res://scripts/demo_builder.gd")
 
 var _started := false
 var _engine_name := ""
@@ -32,6 +33,8 @@ const SCENARIO_LIST := [
 	"CMP01", "CMP02", "CMP03", "CMP04", "CMP05",
 	"CMP06", "CMP07", "CMP08", "CMP09", "CMP10",
 	"CMP11", "CMP12", "CMP13", "CMP14", "CMP15",
+	"CMP16", "CMP17", "CMP18", "CMP19", "CMP20",
+	"CMP21", "CMP22", "CMP23", "CMP24", "CMP25",
 ]
 
 func _initialize() -> void:
@@ -311,18 +314,16 @@ func _ratio_col(t: float) -> Color:
 		return _rgb(235, int(60 + 170 * (t * 2.0)), 55)
 	return _rgb(int(235 - 180 * ((t - 0.5) * 2.0)), 230, int(55 + 75 * ((t - 0.5) * 2.0)))
 
-func _simulate_and_capture(id: String, title: String, ticks: int, gravity: float, cam_pos: Vector3, cam_target: Vector3, hook_fn: Callable = Callable()) -> void:
-	for t in range(ticks):
-		if hook_fn.is_valid():
-			hook_fn.call(t)
-		_step_lvs(gravity)
-		await physics_frame
+func _capture_vis_snapshot(id: String, frame_idx: int, label: String, tick_num: int) -> Dictionary:
 	_sync_visuals()
 	await process_frame
 	await process_frame
 	var img := root.get_texture().get_image()
-	var png_path := _out_dir.path_join("%s.png" % [id])
+	var fname := "%s_f%d.png" % [id, frame_idx]
+	var png_path := _out_dir.path_join(fname)
 	img.save_png(png_path)
+	if frame_idx == 2:
+		img.save_png(_out_dir.path_join("%s.png" % [id]))
 	var bodies_snap := {}
 	for v in _vis_sync:
 		var xf: Transform3D = PhysicsServer3D.body_get_state(v.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
@@ -331,18 +332,115 @@ func _simulate_and_capture(id: String, title: String, ticks: int, gravity: float
 			"pos": [snappedf(xf.origin.x, 0.0001), snappedf(xf.origin.y, 0.0001), snappedf(xf.origin.z, 0.0001)],
 			"vel": [snappedf(vel.x, 0.001), snappedf(vel.y, 0.001), snappedf(vel.z, 0.001)],
 		}
-	_telemetry[id] = {
-		"title": title,
-		"ticks": ticks,
-		"freeze_sec": snappedf(float(ticks) * DT, 0.01),
-		"cam_pos": [cam_pos.x, cam_pos.y, cam_pos.z],
-		"cam_target": [cam_target.x, cam_target.y, cam_target.z],
+	return {
+		"idx": frame_idx,
+		"label": label,
+		"ticks": tick_num,
+		"freeze_sec": snappedf(float(tick_num) * DT, 0.01),
+		"png": fname,
 		"bodies": bodies_snap,
 	}
-	print("[CMP][%s] Captured %s (%s) @ %dt -> %s (%d tracked)" % [_tag, id, title, ticks, png_path, bodies_snap.size()])
+
+func _simulate_and_capture(id: String, title: String, ticks_spec, gravity: float, cam_pos: Vector3, cam_target: Vector3, hook_fn: Callable = Callable()) -> void:
+	var targets: Array = ticks_spec if typeof(ticks_spec) == TYPE_ARRAY else [int(ticks_spec)]
+	var labels := ["초기 진전", "중반 경과", "안정화 후"]
+	var max_tick: int = int(targets[targets.size() - 1])
+	var next_cap := 0
+	var frames: Array = []
+	for t in range(max_tick):
+		if hook_fn.is_valid():
+			hook_fn.call(t)
+		_step_lvs(gravity)
+		await physics_frame
+		var cur_tick := t + 1
+		while next_cap < targets.size() and cur_tick == int(targets[next_cap]):
+			var lbl: String = labels[next_cap] if next_cap < labels.size() else ("F%d" % [next_cap + 1])
+			var fdict: Dictionary = await _capture_vis_snapshot(id, next_cap + 1, lbl, cur_tick)
+			frames.append(fdict)
+			next_cap += 1
+	var primary: Dictionary = frames[1] if frames.size() >= 2 else frames[0]
+	_telemetry[id] = {
+		"title": title,
+		"ticks": primary.ticks,
+		"freeze_sec": primary.freeze_sec,
+		"cam_pos": [cam_pos.x, cam_pos.y, cam_pos.z],
+		"cam_target": [cam_target.x, cam_target.y, cam_target.z],
+		"bodies": primary.bodies,
+		"frames": frames,
+	}
+	print("[CMP][%s] Captured %s (%s) @ %s -> %d frames (%d tracked)" % [_tag, id, title, str(targets), frames.size(), primary.bodies.size()])
 
 func _want(id: String) -> bool:
 	return _filter_set.is_empty() or _filter_set.has(id)
+
+func _run_basic_demo_comparison(id: String, demo_id: int, title: String, ticks_list: Array, cam_pos: Vector3, cam_target: Vector3) -> void:
+	_clear_scene()
+	_scene_node = Node3D.new()
+	_root_node.add_child(_scene_node)
+	_space = PhysicsServer3D.space_create()
+	PhysicsServer3D.space_set_active(_space, true)
+	PhysicsServer3D.area_set_param(_space, PhysicsServer3D.AREA_PARAM_GRAVITY, 10.0)
+	PhysicsServer3D.area_set_param(_space, PhysicsServer3D.AREA_PARAM_GRAVITY_VECTOR, Vector3(0, -1, 0))
+	PhysicsServer3D.area_set_param(_space, PhysicsServer3D.AREA_PARAM_LINEAR_DAMP, 0.0)
+	PhysicsServer3D.area_set_param(_space, PhysicsServer3D.AREA_PARAM_ANGULAR_DAMP, 0.0)
+	_rids.append(_space)
+	_cam.look_at_from_position(cam_pos, cam_target, Vector3.UP)
+
+	var builder = DemoBuilderScript.new()
+	builder.build_demo(demo_id, _scene_node, _space)
+	var labels := ["초기 진전", "중반 경과", "안정화 후"]
+	var max_tick: int = int(ticks_list[ticks_list.size() - 1])
+	var next_cap := 0
+	var frames: Array = []
+	for t in range(max_tick):
+		await physics_frame
+		var cur_tick := t + 1
+		while next_cap < ticks_list.size() and cur_tick == int(ticks_list[next_cap]):
+			builder.sync_transforms()
+			await process_frame
+			await process_frame
+			var f_idx := next_cap + 1
+			var img := root.get_texture().get_image()
+			var fname := "%s_f%d.png" % [id, f_idx]
+			img.save_png(_out_dir.path_join(fname))
+			if f_idx == 2:
+				img.save_png(_out_dir.path_join("%s.png" % [id]))
+			var bodies_snap := {}
+			var dyn_idx := 0
+			for bi in range(builder.body_rids.size()):
+				if builder.body_dynamic[bi] != 0:
+					var b_rid: RID = builder.body_rids[bi]
+					var xf: Transform3D = PhysicsServer3D.body_get_state(b_rid, PhysicsServer3D.BODY_STATE_TRANSFORM)
+					var vel: Vector3 = PhysicsServer3D.body_get_state(b_rid, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
+					bodies_snap["Body_%02d" % [dyn_idx]] = {
+						"pos": [snappedf(xf.origin.x, 0.0001), snappedf(xf.origin.y, 0.0001), snappedf(xf.origin.z, 0.0001)],
+						"vel": [snappedf(vel.x, 0.001), snappedf(vel.y, 0.001), snappedf(vel.z, 0.001)],
+					}
+					dyn_idx += 1
+			frames.append({
+				"idx": f_idx,
+				"label": labels[next_cap] if next_cap < labels.size() else ("F%d" % [f_idx]),
+				"ticks": cur_tick,
+				"freeze_sec": snappedf(float(cur_tick) * DT, 0.01),
+				"png": fname,
+				"bodies": bodies_snap,
+			})
+			next_cap += 1
+
+	var primary: Dictionary = frames[1] if frames.size() >= 2 else frames[0]
+	_telemetry[id] = {
+		"title": title,
+		"source_tc": demo_id,
+		"track": "basic",
+		"ticks": primary.ticks,
+		"freeze_sec": primary.freeze_sec,
+		"cam_pos": [cam_pos.x, cam_pos.y, cam_pos.z],
+		"cam_target": [cam_target.x, cam_target.y, cam_target.z],
+		"bodies": primary.bodies,
+		"frames": frames,
+	}
+	print("[CMP][%s] Captured %s (#%02d %s) @ %s -> %d frames (%d dynamic bodies)" % [_tag, id, demo_id, title, str(ticks_list), frames.size(), primary.bodies.size()])
+	builder.cleanup(_scene_node)
 
 func _run_all() -> void:
 	# CMP01: TC01_MaxForce_LiftSweep (1.05s = 63t)
@@ -366,7 +464,7 @@ func _run_all() -> void:
 			var x := -7.0 + i * 2.0
 			var b := _spawn_box("Lift_%d" % [i + 1], Vector3(x, 6.0, 2.5), Vector3(1.0, 1.0, 1.0), 1.0, specs[i][3], 0.3, 0.0, 2, 0, true, specs[i][0])
 			_add_lv({"body": b.body, "mass": 1.0, "target": Vector3(0, 2.0, 0), "mf": specs[i][1], "lim": specs[i][2]})
-		await _simulate_and_capture("CMP01", "TC01 MaxForce LiftSweep (8 Lanes)", 63, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP01", "TC01 MaxForce LiftSweep (8 Lanes)", [30, 63, 96], G_DEFAULT, cp, ct)
 
 	# CMP02: TC02_MaxForce_Default890 (1.00s = 60t)
 	if _want("CMP02"):
@@ -378,7 +476,7 @@ func _run_all() -> void:
 		for i in range(d2.size()):
 			var b := _spawn_box("Def_%d" % [i + 1], Vector3(d2[i][0], 6.0, 2.0), Vector3(1.0, 1.0, 1.0), 1.0, d2[i][3], 0.3, 0.0, 2, 0, true, d2[i][1])
 			_add_lv({"body": b.body, "mass": 1.0, "target": Vector3(0, 2.0, 0), "mf": d2[i][2], "lim": true})
-		await _simulate_and_capture("CMP02", "TC02 Default 890 Threshold", 60, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP02", "TC02 Default 890 Threshold", [30, 60, 90], G_DEFAULT, cp, ct)
 
 	# CMP03: TC03_ForceLimits_MassSweep (1.00s = 60t)
 	if _want("CMP03"):
@@ -394,7 +492,7 @@ func _run_all() -> void:
 			_add_lv({"body": bl.body, "mass": m, "target": Vector3(0, 2.0, 0), "mf": 20.0, "lim": true})
 			var bu := _spawn_box("LimOFF_%d" % [i + 1], Vector3(x, 6.0, 3.6), Vector3(1.0, 1.0, 1.0), m, _rgb(60, 180 + int(50 * (1.0 - float(i) / 4.0)), 255), 0.3, 0.0, 2, 0, true, "Unl %.1fkg" % [m])
 			_add_lv({"body": bu.body, "mass": m, "target": Vector3(0, 2.0, 0), "mf": 0.1, "lim": false})
-		await _simulate_and_capture("CMP03", "TC03 Mass Sweep (LimON vs LimOFF)", 60, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP03", "TC03 Mass Sweep (LimON vs LimOFF)", [30, 60, 90], G_DEFAULT, cp, ct)
 
 	# CMP04: TC04_ForceLimits_ZeroHover (1.00s = 60t)
 	if _want("CMP04"):
@@ -405,7 +503,7 @@ func _run_all() -> void:
 		for i in range(d4.size()):
 			var b := _spawn_box("Hover_%d" % [i + 1], Vector3(d4[i][0], 6.0, 2.0), Vector3(1.0, 1.0, 1.0), 1.0, d4[i][4], 0.3, 0.0, 2, 0, true, d4[i][1])
 			_add_lv({"body": b.body, "mass": 1.0, "target": Vector3.ZERO, "mf": d4[i][3], "lim": d4[i][2]})
-		await _simulate_and_capture("CMP04", "TC04 Zero-Velocity Hover", 60, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP04", "TC04 Zero-Velocity Hover", [30, 60, 90], G_DEFAULT, cp, ct)
 
 	# CMP05: TC05_Vector_CombinedForce (0.65s = 39t) — L2 Sag signature!
 	if _want("CMP05"):
@@ -423,7 +521,7 @@ func _run_all() -> void:
 		for i in range(d5.size()):
 			var b := _spawn_box("Comb_%d" % [i + 1], Vector3(-7.0, 8.5, -1.0 + i * 1.8), Vector3(1.0, 1.0, 1.0), 1.0, d5[i][3], 0.3, 0.0, 2, 0, true, d5[i][0])
 			_add_lv({"body": b.body, "mass": 1.0, "target": Vector3(40.0, 0.0, 0.0), "mf": d5[i][1], "lim": d5[i][2]})
-		await _simulate_and_capture("CMP05", "TC05 L2 Combined Force Sag", 39, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP05", "TC05 L2 Combined Force Sag", [20, 39, 58], G_DEFAULT, cp, ct)
 
 	# CMP06: TC06_Vector_NoOvershoot (1.00s = 60t)
 	if _want("CMP06"):
@@ -440,7 +538,7 @@ func _run_all() -> void:
 		for i in range(d6.size()):
 			var b := _spawn_box("NoOS_%d" % [i + 1], Vector3(d6[i][0], 6.0, 2.0), Vector3(1.0, 1.0, 1.0), 1.0, d6[i][4], 0.3, 0.0, 2, 0, true, d6[i][1])
 			_add_lv({"body": b.body, "mass": 1.0, "target": d6[i][3], "mf": d6[i][2], "lim": true})
-		await _simulate_and_capture("CMP06", "TC06 Vector Zero-Overshoot", 60, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP06", "TC06 Vector Zero-Overshoot", [30, 60, 90], G_DEFAULT, cp, ct)
 
 	# CMP07: TC07_Mode_Line + TC08_Mode_Plane Combined Showcase (0.95s = 57t)
 	if _want("CMP07"):
@@ -458,7 +556,7 @@ func _run_all() -> void:
 		_add_lv({"body": b_p1.body, "mass": 1.0, "target": Vector3(2.0, 0, 1.5), "mf": 19.6, "lim": true, "mode": "Plane", "pu": Vector3.RIGHT, "pv": Vector3.BACK})
 		var b_p2 := _spawn_box("Plane_Unl", Vector3(6.0, 6.0, 3.6), Vector3(1, 1, 1), 1.0, _rgb(70, 200, 255), 0.3, 0.0, 2, 0, true, "Plane(-2,1.5)Unl")
 		_add_lv({"body": b_p2.body, "mass": 1.0, "target": Vector3(-2.0, 0, 1.5), "mf": 0.1, "lim": false, "mode": "Plane", "pu": Vector3.RIGHT, "pv": Vector3.BACK})
-		await _simulate_and_capture("CMP07", "TC07+TC08 Line & Plane Modes", 57, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP07", "TC07+TC08 Line & Plane Modes", [28, 57, 86], G_DEFAULT, cp, ct)
 
 	# CMP08: TC09_RelativeTo_Frames (0.95s = 57t)
 	if _want("CMP08"):
@@ -479,7 +577,7 @@ func _run_all() -> void:
 		_add_lv({"body": p5.body, "mass": 1.0, "target": Vector3(1.5, 0, 1.5), "mf": 20.0, "lim": true, "mode": "Plane", "pu": Vector3.RIGHT, "pv": Vector3.BACK})
 		var p6 := _spawn_box("ZeroHover", Vector3(7.5, 6.0, 2.0), Vector3(1, 1, 1), 1.0, _rgb(65, 240, 220), 0.3, 0.0, 2, 0, true, "ZeroHover")
 		_add_lv({"body": p6.body, "mass": 1.0, "target": Vector3.ZERO, "mf": 0.1, "lim": false})
-		await _simulate_and_capture("CMP08", "TC09 RelativeTo Frames & Modes", 57, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP08", "TC09 RelativeTo Frames & Modes", [28, 57, 86], G_DEFAULT, cp, ct)
 
 	# CMP09: TC10_Gravity_Regimes (Float + Floor Friction Slide, 1.00s = 60t)
 	if _want("CMP09"):
@@ -497,7 +595,7 @@ func _run_all() -> void:
 			var fr: float = frics[i]
 			var b := _spawn_box("Slide_%d" % [i + 1], Vector3(x, 0.51, 0.0), Vector3(1, 1, 1), 1.0, _rgb(255 - int(150 * fr), 150, 90 + int(130 * fr)), fr, 0.0, 1, 1, true, "Fric=%.1f" % [fr])
 			_add_lv({"body": b.body, "mass": 1.0, "target": Vector3(0, 0, 3.5), "mf": 6.0, "lim": true, "mode": "Plane", "pu": Vector3.RIGHT, "pv": Vector3.BACK})
-		await _simulate_and_capture("CMP09", "TC10 Gravity Float & Friction Slide", 60, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP09", "TC10 Gravity Float & Friction Slide", [30, 60, 105], G_DEFAULT, cp, ct)
 
 	# CMP10: TC11_Friction_PushLanes (10 Lanes Pusher vs 2kg Obstacle, 1.35s = 81t)
 	if _want("CMP10"):
@@ -512,7 +610,7 @@ func _run_all() -> void:
 			_spawn_box("Obs_%d" % [i + 1], Vector3(x, 0.51, 3.2), Vector3(1, 1, 1), 2.0, _rgb(140, 145, 160), 0.3, 0.0, 1, 1, true)
 			var b := _spawn_box("Push_%d" % [i + 1], Vector3(x, 0.51, 0.0), Vector3(1, 1, 1), 1.0, _ratio_col(float(i) / 9.0), 0.3, 0.0, 1, 1, true, "F=%.0f" % [forces[i]])
 			_add_lv({"body": b.body, "mass": 1.0, "target": Vector3(0, 0, 5.0), "mf": forces[i], "lim": true, "mode": "Plane", "pu": Vector3.RIGHT, "pv": Vector3.BACK})
-		await _simulate_and_capture("CMP10", "TC11 10-Lane Friction Obstacle Push", 81, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP10", "TC11 10-Lane Friction Obstacle Push", [40, 81, 135], G_DEFAULT, cp, ct)
 
 	# CMP11: TC12_PartSize_And_Reversal (1.00s = 60t)
 	if _want("CMP11"):
@@ -528,7 +626,7 @@ func _run_all() -> void:
 		_add_lv({"body": pm.body, "mass": 1.0, "target": Vector3(0, 2, 0), "mf": 15.0, "lim": true})
 		_add_lv({"body": pl.body, "mass": 8.0, "target": Vector3(0, 2, 0), "mf": 15.0, "lim": true})
 		_add_lv({"body": pr.body, "mass": 1.0, "target": Vector3(0, 2, 0), "mf": 19.6, "lim": true})
-		await _simulate_and_capture("CMP11", "TC12 Part Size & Velocity Reversal", 60, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP11", "TC12 Part Size & Velocity Reversal", [28, 60, 96], G_DEFAULT, cp, ct)
 
 	# CMP12: TeamProfile_FilteredShapeCast (3-Floor Red/Green/Blue + Ray/Sphere/RotBox/Capsule Sweep Visualization)
 	if _want("CMP12"):
@@ -588,7 +686,11 @@ func _run_all() -> void:
 		await process_frame
 		var img12 := root.get_texture().get_image()
 		img12.save_png(_out_dir.path_join("CMP12.png"))
-		_telemetry["CMP12"] = {"title": "TeamProfile Filtered ShapeCast (4x3)", "ticks": 2, "freeze_sec": 0.03, "cam_pos": [cp.x, cp.y, cp.z], "cam_target": [ct.x, ct.y, ct.z], "bodies": cast_snap}
+		_telemetry["CMP12"] = {
+			"title": "TeamProfile Filtered ShapeCast (4x3)", "ticks": 2, "freeze_sec": 0.03,
+			"cam_pos": [cp.x, cp.y, cp.z], "cam_target": [ct.x, ct.y, ct.z], "bodies": cast_snap,
+			"frames": [{"idx": 1, "label": "정적 쿼리", "ticks": 2, "freeze_sec": 0.03, "png": "CMP12.png", "bodies": cast_snap}],
+		}
 		print("[CMP][%s] Captured CMP12 (TeamProfile Filtered ShapeCast) -> %d queries" % [_tag, cast_snap.size()])
 
 	# CMP13: TC16_CharOnMovingPlatform (Loaded 82kg Capsule vs Empty Lift, 1.05s = 63t)
@@ -609,7 +711,7 @@ func _run_all() -> void:
 		PhysicsServer3D.body_set_axis_lock(pempty.body, PhysicsServer3D.BODY_AXIS_ANGULAR_Z, true)
 		_add_lv({"body": pload.body, "mass": 1.0, "target": Vector3(0, 1.8, 0), "mf": 1200.0, "lim": true})
 		_add_lv({"body": pempty.body, "mass": 1.0, "target": Vector3(0, 1.8, 0), "mf": 1200.0, "lim": true})
-		await _simulate_and_capture("CMP13", "TC16 Loaded vs Empty Lift Platform", 63, G_DEFAULT, cp, ct)
+		await _simulate_and_capture("CMP13", "TC16 Loaded vs Empty Lift Platform", [30, 63, 105], G_DEFAULT, cp, ct)
 
 	# CMP14: TC18_Ragdoll_Part_Collision (LV Ram -> Articulated Ragdoll -> 2 Chain Crates, 1.55s = 93t)
 	if _want("CMP14"):
@@ -624,7 +726,7 @@ func _run_all() -> void:
 		var hook14 := func(t: int) -> void:
 			if t == 20:
 				lv_ram.enabled = true
-		await _simulate_and_capture("CMP14", "TC18 LV Ram -> Ragdoll -> Crates", 93, G_DEFAULT, cp, ct, hook14)
+		await _simulate_and_capture("CMP14", "TC18 LV Ram -> Ragdoll -> Crates", [45, 93, 150], G_DEFAULT, cp, ct, hook14)
 
 	# CMP15: TC19_TripleComposite_Chain (Exact HV12 fixed camera (0,4.1,-8.8) -> (0,1.33,1.2), 1.35s = 81t)
 	if _want("CMP15"):
@@ -648,7 +750,24 @@ func _run_all() -> void:
 			if t == 30:
 				lv_r19.mf = 500.0
 				lv_r19.target = Vector3(5.0, 0, 0)
-		await _simulate_and_capture("CMP15", "TC19 Triple Composite Chain (HV12)", 81, G_DEFAULT, cp, ct, hook15)
+		await _simulate_and_capture("CMP15", "TC19 Triple Composite Chain (HV12)", [45, 81, 140], G_DEFAULT, cp, ct, hook15)
+
+	# CMP16..CMP25: Moved from Performance Basic #02..#11 (Restitution, Friction, Slopes, Sliding)
+	var basic_specs := [
+		{"id": "CMP16", "demo": 2,  "title": "#02 Varying Restitution (5 Spheres)",       "ticks": [65, 115, 195], "cp": Vector3(0, 7.5, 16),  "ct": Vector3(0, 3.0, 0)},
+		{"id": "CMP17", "demo": 3,  "title": "#03 Varying Friction on Cubes (40° Ramp)",  "ticks": [70, 115, 210], "cp": Vector3(0, 10, 18),   "ct": Vector3(0, 3.0, 2)},
+		{"id": "CMP18", "demo": 4,  "title": "#04 Varying Friction on Slabs (40° Ramp)",  "ticks": [70, 115, 210], "cp": Vector3(0, 10, 18),   "ct": Vector3(0, 3.0, 2)},
+		{"id": "CMP19", "demo": 5,  "title": "#05 Varying Friction on Poles (40° Ramp)",  "ticks": [70, 120, 210], "cp": Vector3(0, 12, 20),   "ct": Vector3(0, 4.0, 2)},
+		{"id": "CMP20", "demo": 6,  "title": "#06 Friction Test (24 Radial Boxes)",       "ticks": [45, 105, 180], "cp": Vector3(0, 18, 24),   "ct": Vector3(0, 1.0, 0)},
+		{"id": "CMP21", "demo": 7,  "title": "#07 Tilted Box Along Tilted Axis",          "ticks": [55, 110, 195], "cp": Vector3(0, 10, 18),   "ct": Vector3(0, 3.0, 0)},
+		{"id": "CMP22", "demo": 8,  "title": "#08 Friction on Varying Slopes (7 Pairs)",  "ticks": [50, 110, 190], "cp": Vector3(0, 12, 26),   "ct": Vector3(0, 4.0, 0)},
+		{"id": "CMP23", "demo": 9,  "title": "#09 Sliding Box on Inclined Box (10°)",     "ticks": [80, 150, 210], "cp": Vector3(15, 12, -5),  "ct": Vector3(0, 5.5, -10)},
+		{"id": "CMP24", "demo": 10, "title": "#10 Sliding Box on Inclined Plane Mesh",    "ticks": [80, 150, 210], "cp": Vector3(15, 12, -5),  "ct": Vector3(0, 5.5, -10)},
+		{"id": "CMP25", "demo": 11, "title": "#11 Box Sliding on Wedge on Mesh Plane",    "ticks": [80, 150, 210], "cp": Vector3(15, 12, -5),  "ct": Vector3(0, 5.5, -10)},
+	]
+	for spec in basic_specs:
+		if _want(spec.id):
+			await _run_basic_demo_comparison(spec.id, spec.demo, spec.title, spec.ticks, spec.cp, spec.ct)
 
 	var f := FileAccess.open(_out_dir.path_join("telemetry.json"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(_telemetry, "  "))
