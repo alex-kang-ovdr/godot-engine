@@ -30,6 +30,15 @@ inline void PrefetchT0(const void *inPtr)
 	_mm_prefetch(static_cast<const char *>(inPtr), _MM_HINT_T0);
 }
 
+inline void PrefetchWriteT0(const void *inPtr)
+{
+#if defined(_MSC_VER)
+	_m_prefetchw(const_cast<void *>(inPtr));
+#else
+	__builtin_prefetch(inPtr, 1, 3);
+#endif
+}
+
 inline __m256 Load8(const float *inLo4, const float *inHi4)
 {
 	return _mm256_insertf128_ps(_mm256_castps128_ps256(_mm_loadu_ps(inLo4)), _mm_loadu_ps(inHi4), 1);
@@ -1284,9 +1293,27 @@ bool PlayForgeAvx2SolveIsoRangeFp16(
 					const PlayForgeAvx2Batch4Iso &nb = ioBatches[b + 2u];
 					for (uint32_t lane = 0; lane < 4u; ++lane)
 					{
-						PrefetchT0(&ioBodies[nb.bodyIdx1[lane]]);
+						PrefetchWriteT0(&ioBodies[nb.bodyIdx1[lane]]);
 						if ((nb.dynMask2 & (1u << lane)) != 0u)
-							PrefetchT0(&ioBodies[nb.bodyIdx2[lane]]);
+							PrefetchWriteT0(&ioBodies[nb.bodyIdx2[lane]]);
+					}
+					if ((nb.allPoseStatic & 2u) == 0u)
+					{
+						const char *pf_pt = reinterpret_cast<const char *>(ioPts + nb.firstPoint);
+						PrefetchT0(pf_pt);
+						PrefetchT0(pf_pt + 64);
+						PrefetchT0(pf_pt + 128);
+						PrefetchT0(pf_pt + 192);
+					}
+					if ((b + 3u) < inEnd)
+					{
+						const PlayForgeAvx2Batch4Iso &nb3 = ioBatches[b + 3u];
+						for (uint32_t lane = 0; lane < 4u; ++lane)
+						{
+							PrefetchWriteT0(&ioBodies[nb3.bodyIdx1[lane]]);
+							if ((nb3.dynMask2 & (1u << lane)) != 0u)
+								PrefetchWriteT0(&ioBodies[nb3.bodyIdx2[lane]]);
+						}
 					}
 				}
 				any |= SolveIso8Fused(bA, ioPts + bA.firstPoint, bB, ioPts + bB.firstPoint, ioBodies, inUseEps, inSolveStamp);
@@ -1299,9 +1326,17 @@ bool PlayForgeAvx2SolveIsoRangeFp16(
 			const PlayForgeAvx2Batch4Iso &nb = ioBatches[b + 1u];
 			for (uint32_t lane = 0; lane < 4u; ++lane)
 			{
-				PrefetchT0(&ioBodies[nb.bodyIdx1[lane]]);
+				PrefetchWriteT0(&ioBodies[nb.bodyIdx1[lane]]);
 				if ((nb.dynMask2 & (1u << lane)) != 0u)
-					PrefetchT0(&ioBodies[nb.bodyIdx2[lane]]);
+					PrefetchWriteT0(&ioBodies[nb.bodyIdx2[lane]]);
+			}
+			if ((nb.allPoseStatic & 2u) == 0u)
+			{
+				const char *pf_pt = reinterpret_cast<const char *>(ioPts + nb.firstPoint);
+				PrefetchT0(pf_pt);
+				PrefetchT0(pf_pt + 64);
+				PrefetchT0(pf_pt + 128);
+				PrefetchT0(pf_pt + 192);
 			}
 		}
 		any |= SolveIso4Fma(bA, ioPts + bA.firstPoint, ioBodies, inUseEps, inSolveStamp);
@@ -1349,9 +1384,27 @@ bool PlayForgeAvx2SolveIsoRange(
 					const PlayForgeAvx2Batch4Iso &nb = ioBatches[b + 2u];
 					for (uint32_t lane = 0; lane < 4u; ++lane)
 					{
-						PrefetchT0(&ioBodies[nb.bodyIdx1[lane]]);
+						PrefetchWriteT0(&ioBodies[nb.bodyIdx1[lane]]);
 						if ((nb.dynMask2 & (1u << lane)) != 0u)
-							PrefetchT0(&ioBodies[nb.bodyIdx2[lane]]);
+							PrefetchWriteT0(&ioBodies[nb.bodyIdx2[lane]]);
+					}
+					if ((nb.allPoseStatic & 2u) == 0u)
+					{
+						const char *pf_pt = reinterpret_cast<const char *>(ioPts + nb.firstPoint);
+						PrefetchT0(pf_pt);
+						PrefetchT0(pf_pt + 64);
+						PrefetchT0(pf_pt + 128);
+						PrefetchT0(pf_pt + 192);
+					}
+					if ((b + 3u) < inEnd)
+					{
+						const PlayForgeAvx2Batch4Iso &nb3 = ioBatches[b + 3u];
+						for (uint32_t lane = 0; lane < 4u; ++lane)
+						{
+							PrefetchWriteT0(&ioBodies[nb3.bodyIdx1[lane]]);
+							if ((nb3.dynMask2 & (1u << lane)) != 0u)
+								PrefetchWriteT0(&ioBodies[nb3.bodyIdx2[lane]]);
+						}
 					}
 				}
 				any |= SolveIso8Fused(bA, ioPts + bA.firstPoint, bB, ioPts + bB.firstPoint, ioBodies, inUseEps, inSolveStamp);
@@ -1364,9 +1417,17 @@ bool PlayForgeAvx2SolveIsoRange(
 			const PlayForgeAvx2Batch4Iso &nb = ioBatches[b + 1u];
 			for (uint32_t lane = 0; lane < 4u; ++lane)
 			{
-				PrefetchT0(&ioBodies[nb.bodyIdx1[lane]]);
+				PrefetchWriteT0(&ioBodies[nb.bodyIdx1[lane]]);
 				if ((nb.dynMask2 & (1u << lane)) != 0u)
-					PrefetchT0(&ioBodies[nb.bodyIdx2[lane]]);
+					PrefetchWriteT0(&ioBodies[nb.bodyIdx2[lane]]);
+			}
+			if ((nb.allPoseStatic & 2u) == 0u)
+			{
+				const char *pf_pt = reinterpret_cast<const char *>(ioPts + nb.firstPoint);
+				PrefetchT0(pf_pt);
+				PrefetchT0(pf_pt + 64);
+				PrefetchT0(pf_pt + 128);
+				PrefetchT0(pf_pt + 192);
 			}
 		}
 		any |= SolveIso4Fma(bA, ioPts + bA.firstPoint, ioBodies, inUseEps, inSolveStamp);
@@ -1402,9 +1463,24 @@ bool PlayForgeAvx2SolveGenRange(
 					const PlayForgeAvx2Batch4Gen &nb = inBatches[b + 2u];
 					for (uint32_t lane = 0; lane < 4u; ++lane)
 					{
-						PrefetchT0(&ioBodies[nb.bodyIdx1[lane]]);
+						PrefetchWriteT0(&ioBodies[nb.bodyIdx1[lane]]);
 						if ((nb.dynMask2 & (1u << lane)) != 0u)
-							PrefetchT0(&ioBodies[nb.bodyIdx2[lane]]);
+							PrefetchWriteT0(&ioBodies[nb.bodyIdx2[lane]]);
+					}
+					const char *pf_pt = reinterpret_cast<const char *>(ioPts + nb.firstPoint);
+					PrefetchT0(pf_pt);
+					PrefetchT0(pf_pt + 64);
+					PrefetchT0(pf_pt + 128);
+					PrefetchT0(pf_pt + 192);
+					if ((b + 3u) < inEnd)
+					{
+						const PlayForgeAvx2Batch4Gen &nb3 = inBatches[b + 3u];
+						for (uint32_t lane = 0; lane < 4u; ++lane)
+						{
+							PrefetchWriteT0(&ioBodies[nb3.bodyIdx1[lane]]);
+							if ((nb3.dynMask2 & (1u << lane)) != 0u)
+								PrefetchWriteT0(&ioBodies[nb3.bodyIdx2[lane]]);
+						}
 					}
 				}
 				any |= SolveGen8Fused(bA, ioPts + bA.firstPoint, bB, ioPts + bB.firstPoint, ioBodies, inUseEps, inSolveStamp);
@@ -1417,10 +1493,15 @@ bool PlayForgeAvx2SolveGenRange(
 			const PlayForgeAvx2Batch4Gen &nb = inBatches[b + 1u];
 			for (uint32_t lane = 0; lane < 4u; ++lane)
 			{
-				PrefetchT0(&ioBodies[nb.bodyIdx1[lane]]);
+				PrefetchWriteT0(&ioBodies[nb.bodyIdx1[lane]]);
 				if ((nb.dynMask2 & (1u << lane)) != 0u)
-					PrefetchT0(&ioBodies[nb.bodyIdx2[lane]]);
+					PrefetchWriteT0(&ioBodies[nb.bodyIdx2[lane]]);
 			}
+			const char *pf_pt = reinterpret_cast<const char *>(ioPts + nb.firstPoint);
+			PrefetchT0(pf_pt);
+			PrefetchT0(pf_pt + 64);
+			PrefetchT0(pf_pt + 128);
+			PrefetchT0(pf_pt + 192);
 		}
 		any |= SolveGen4Fma(bA, ioPts + bA.firstPoint, ioBodies, inUseEps, inSolveStamp);
 		++b;

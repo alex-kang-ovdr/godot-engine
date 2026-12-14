@@ -11591,15 +11591,21 @@ bool ContactConstraintManager::SolveVelocityConstraints(const uint32 *inConstrai
 						const PlayForgeSimdBatchGen &next_b = gen_batches[b + 1u];
 						for (uint32 lane = 0; lane < cPlayForgeSimdWidth; ++lane)
 						{
-							PlayForgePrefetch(&sb_mut[next_b.bodyIdx1[lane]]);
+							PlayForgePrefetchWrite(&sb_mut[next_b.bodyIdx1[lane]]);
 							if ((next_b.dynMask2 & (1u << lane)) != 0u)
-								PlayForgePrefetch(&sb_mut[next_b.bodyIdx2[lane]]);
+								PlayForgePrefetchWrite(&sb_mut[next_b.bodyIdx2[lane]]);
 						}
 						const char *pf_pt = reinterpret_cast<const char *>(gen_pts + next_b.firstPoint);
 						PlayForgePrefetch(pf_pt);
 						PlayForgePrefetch(pf_pt + 64);
 						PlayForgePrefetch(pf_pt + 128);
 						PlayForgePrefetch(pf_pt + 192);
+						if (b + 2u < desc.genBatchEnd)
+						{
+							const char *pf_b2 = reinterpret_cast<const char *>(&gen_batches[b + 2u]);
+							PlayForgePrefetch(pf_b2);
+							PlayForgePrefetch(pf_b2 + 64);
+						}
 					}
 					const PlayForgeSimdBatchGen &batch = gen_batches[b];
 					any_impulse_applied |= PlayForgeSolveSimdBatchGen(batch, gen_pts + batch.firstPoint, sb_mut, use_eps_rsqrt, inSolveStamp);

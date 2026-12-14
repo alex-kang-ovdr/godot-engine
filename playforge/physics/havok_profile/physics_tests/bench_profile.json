@@ -22,7 +22,7 @@
     "frames": 240,
     "pt_remote_dir": "/data/local/tmp/pt_bench",
     "pt_chunks": ["0-19", "20-39", "40-59", "60-79", "80-89", "90", "91"],
-    "ga_chunks": ["0-19", "20-34", "35-49", "50-67", "68-85", "86-89", "90", "91"],
+    "ga_chunks": ["0-19", "20-28", "29-34", "35-41", "42-49", "50-67", "68-76", "77-85", "86-89", "90", "91"],
     "per_engine_split_chunks": ["90", "91"],
     "chunk_cooldown_sec": 5,
     "ga_cooldown_sec": 20,
@@ -30,7 +30,7 @@
       "min_cpu4_mhz": 2400,
       "min_cpu7_mhz": 2800,
       "max_status": 0,
-      "max_skin_c": 36.5,
+      "max_skin_c": 34.0,
       "max_wait_sec": 420,
       "poll_interval_sec": 15,
       "min_brightness": 90
