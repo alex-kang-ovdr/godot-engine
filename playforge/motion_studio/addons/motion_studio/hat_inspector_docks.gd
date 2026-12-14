@@ -628,6 +628,21 @@ func run_rebuild_validation() -> Array:
 		var bone_err: String = studio.builder.bone_error(doc.get("bones", {}))
 		if bone_err != "":
 			issues.append({"severity": "ERROR", "target": "PhysicsRig", "message": bone_err})
+	const Codec = preload("res://runtime/motion_v6_codec.gd")
+	var st_id := str(doc.get("st_id", studio._v6_active_docs.get("st_doc", {}).get("id", "st_active")))
+	var st_name := str(doc.get("name", studio._v6_active_docs.get("st_doc", {}).get("name", "ActiveST")))
+	var conv: Dictionary = Codec.graph_to_v6_st_and_layout(doc, st_id, st_name)
+	var v_st: Dictionary = Codec.validate_st(conv.st)
+	for serr in v_st.get("syntax_errors", []):
+		issues.append({"severity": "ERROR", "target": "MotionFlowV6", "message": str(serr)})
+	for sem_err in v_st.get("semantic_errors", []):
+		issues.append({"severity": "ERROR", "target": "MotionFlowV6", "message": str(sem_err)})
+	var script_meta: Dictionary = doc.get("script", {}) if doc.get("script") is Dictionary else {}
+	var script_path := str(script_meta.get("path", studio._v6_active_docs.get("char_doc", {}).get("script", "")))
+	var script_on := bool(script_meta.get("enabled", true)) if not script_meta.is_empty() else (script_path != "")
+	if script_on and script_path != "":
+		for cerr in Codec.validate_script_contract(conv.st, script_path):
+			issues.append({"severity": "ERROR", "target": "ScriptContract", "message": str(cerr)})
 
 	var has_errors := false
 	for issue in issues:

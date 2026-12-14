@@ -27,6 +27,11 @@ TOOLS.update({
     "history_replay": "Replay applied steps with a virtual pointer, then restore the original.",
     "history_stop": "Stop replay and restore the editor.",
     "history_theme": "Update pointer label, RGB color, step seconds or tips by action ID.",
+    "v6_list": "List MotionFlow v6 Character and StateMachine documents under res://Content/.",
+    "v6_open": "Open a MotionFlow v6 character (*.character.json) in MotionStudio and return canonical docs + semantic_hash.",
+    "v6_validate": "Validate the active (or specified) MotionFlow v6 documents against JSON schema and D6=B script callback contract.",
+    "v6_patch_st": "Apply RFC 6902 JSON Patch ops to the active *.st.json with mandatory test precondition and semantic hash guard.",
+    "v6_cook": "Validate and cook MotionFlow v6 Content into Godot binary resources (.st.res/.character.res/model.scn/*.anim.res).",
 })
 PROPS = {
     "map_rig": {"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}},
@@ -62,14 +67,27 @@ PROPS = {
             key: {"type": "string", "maxLength": 200} for key in ACTIONS
         }, "additionalProperties": False},
     },
+    "v6_open": {"character": {"type": "string", "maxLength": 160}},
+    "v6_validate": {"character": {"type": "string", "maxLength": 160}},
+    "v6_patch_st": {
+        "ops": {"type": "array", "items": {"type": "object"}},
+        "expected_semantic_hash": {"type": "string", "maxLength": 128},
+        "dry_run": {"type": "boolean"},
+    },
+}
+
+REQUIRED_FIELDS = {
+    "map_graph": ["op"],
+    "history_load": ["name"],
+    "v6_open": ["character"],
+    "v6_validate": [],
+    "v6_patch_st": ["ops", "expected_semantic_hash"],
 }
 
 def schema(name):
     result = {"type": "object", "properties": PROPS.get(name, {}), "additionalProperties": False}
-    if name == "map_graph":
-        result["required"] = ["op"]
-    elif name == "history_load":
-        result["required"] = ["name"]
+    if name in REQUIRED_FIELDS:
+        result["required"] = REQUIRED_FIELDS[name]
     elif name in PROPS and name != "history_theme":
         result["required"] = list(PROPS[name])
     return {"name": name, "description": TOOLS[name], "inputSchema": result}
@@ -79,12 +97,12 @@ def execute(name, args):
     try:
         payload["token"] = KEY.read_text(encoding="utf-8")
         wire = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode() + b"\n"
-        if len(wire) > 32768:
-            raise ValueError("Tool request exceeds 32 KiB")
+        if len(wire) > 262144:
+            raise ValueError("Tool request exceeds 256 KiB")
         with socket.create_connection(("127.0.0.1", 17643), timeout=12) as client:
             client.sendall(wire)
             with client.makefile("rb") as reply:
-                message = json.loads(reply.readline(1024 * 1024))
+                message = json.loads(reply.readline(4 * 1024 * 1024))
                 return json.loads(message["result"]["content"][0]["text"])
     except OSError:
         return {"error": "MotionStudio 맵 제작 창의 MCP 연결을 확인하세요."}

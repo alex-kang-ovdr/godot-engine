@@ -58,9 +58,12 @@ func build():
 		"res://tools/web_addon_harness.gd",
 		"res://tools/web_addon_harness.tscn",
 		"res://Maps/History/RallyPlayer.json",
+		"res://Content/Layouts/Orcs_Captain.layout.json",
+		"res://.cooked/deploy_manifest.res",
 	]
 	_collect_files("res://addons", [".gd", ".tscn", ".cfg"], files)
 	_collect_files("res://runtime", [".gd"], files)
+	_collect_files("res://scripts", [".gd"], files)
 	_collect_files("res://.local-assets/RallyPlayer", [".json", ".tracks", ".png", ".glb", ".wav"], files)
 
 	var added := {}
@@ -108,7 +111,15 @@ func build():
       canvasResizePolicy: 2,
       focusCanvas: true,
       fileSizes: { 'godot.wasm': Number(wasmBytes || 0), 'godot.pck': __PCK_SIZE__ },
-      onPrint: (text) => { console.log('[Godot]', text); if (String(text).includes('WEB_GODOT_ADDON_LOCK_PASS')) window.__webGodotPass = true; },
+      onPrint: (text) => {
+        console.log('[Godot]', text);
+        const s = String(text);
+        if (s.includes('WEB_GODOT_ADDON_LOCK_PASS')) window.__webGodotPass = true;
+        if (s.includes('WEB_SPLIT_PCK_STREAM_PASS')) {
+          window.__webSplitPckPass = true;
+          window.__webSplitPckLine = s;
+        }
+      },
       onPrintError: (text) => { console.error('[GodotErr]', text); (window.__webGodotErrors ||= []).push(String(text)); },
     });
     await engine.startGame();

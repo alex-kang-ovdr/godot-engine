@@ -261,5 +261,93 @@ func run() -> void:
 		return
 	print("PASS: Web WASM split .pck bundles verified (boot_core=%.1f KB, char_Hero + anim_Hero_combat)" % boot_kb)
 
+	# 12. Studio Explorer v6 Default Promotion (D3=B Phase 2) + Save v6 Atomic
+	var ui_studio = load("res://addons/motion_studio/map_studio.tscn").instantiate()
+	root.add_child(ui_studio)
+	await process_frame
+	ui_studio.set_auto_attach(false, false)
+	if ui_studio.is_pie_attached():
+		ui_studio.detach_pie_instance()
+	var scanned: Array = ui_studio._scan_history_presets()
+	var v6_items := scanned.filter(func(x): return str(x).ends_with(".character.json"))
+	if not check(ui_studio.prefer_v6_content and v6_items.size() >= 57,
+		"Studio Explorer must default to MotionFlow v6 (got %d *.character.json)" % v6_items.size()):
+		ui_studio.queue_free(); return
+	var h1_st_before := FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/StateMachines/Hero_01_Locomotion.st.json"))
+	if not check(ui_studio.open_preset("Hero_01_Locomotion.character.json") and not ui_studio._v6_active_docs.is_empty(),
+		"Studio open_preset(Hero_01_Locomotion.character.json) failed: " + ui_studio.failure):
+		ui_studio.queue_free(); return
+	ui_studio.builder.actor.graph.nodes["Idle"].x += 50.0
+	ui_studio.action("save_history")
+	var h1_st_after := FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/StateMachines/Hero_01_Locomotion.st.json"))
+	if not check(ui_studio.failure == "" and h1_st_before == h1_st_after,
+		"Studio v6 save_history after layout move must keep *.st.json bytes identical"):
+		ui_studio.queue_free(); return
+	ui_studio.builder.actor.graph.nodes["Idle"].x -= 50.0
+	ui_studio.action("save_history")
+	print("PASS: Studio Explorer v6 default promotion & 0-diff Layout save via save_history verified")
+
+	# 13. Timeline Take v4 UI Record / Save / Load & Hash Mismatch Guard
+	if not check(ui_studio.hat_timeline.start_recording(), "Timeline start_recording failed on v6 character"):
+		ui_studio.queue_free(); return
+	await step_physics(4)
+	ui_studio.hat_timeline.toggle_movie_state()
+	var ui_take_path := "user://Takes/test_suite_v4.take.res"
+	var saved_tp: String = ui_studio.hat_timeline.save_current_movie_v4(ui_take_path)
+	if not check(saved_tp != "" and FileAccess.file_exists(ProjectSettings.globalize_path(saved_tp)),
+		"save_current_movie_v4 failed"):
+		ui_studio.queue_free(); return
+	var orig_sem: String = str(ui_studio.builder.actor.graph.get("semantic_hash", ""))
+	ui_studio.builder.actor.graph["semantic_hash"] = "stale_hash_for_ui_test"
+	var lerr: String = ui_studio.hat_timeline.load_movie_file(saved_tp)
+	if not check(lerr == "" and ui_studio.hat_timeline.is_movie_loaded() and ui_studio.hat_timeline.take_v4_mismatch,
+		"Timeline Take v4 load must succeed and flag hash mismatch on modified graph (err=%s)" % lerr):
+		ui_studio.queue_free(); return
+	ui_studio.hat_timeline.unload_movie()
+	ui_studio.builder.actor.graph["semantic_hash"] = orig_sem
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(saved_tp))
+	print("PASS: Timeline UI Take v4 (.take.res) record/save/load & hash mismatch guard verified")
+
+	# 14. Rebuild Errors + D6=B Contract Gate on cook_active_v6_character()
+	ui_studio.builder.actor.graph.nodes["Idle"]["scriptHooks"] = {"on_activate": "missing_cook_blocker_cb"}
+	ui_studio.builder.actor.graph["script"] = {"path": "res://scripts/hero_behavior.gd", "enabled": true}
+	var blk: Dictionary = ui_studio.cook_active_v6_character()
+	ui_studio.builder.actor.graph.nodes["Idle"].erase("scriptHooks")
+	ui_studio.builder.actor.graph.erase("script")
+	if not check(not bool(blk.get("ok", true)) and bool(blk.get("blocked", false)),
+		"cook_active_v6_character() must block when D6=B script contract fails"):
+		ui_studio.queue_free(); return
+	print("PASS: Rebuild Errors UI & D6=B script contract Cook blocker verified")
+
+	# 15. AI MCP v6 Dispatch Parity (v6_list / v6_open / v6_validate / v6_patch_st)
+	var mcp_list: Dictionary = ui_studio.dispatch("v6_list", {})
+	var mcp_open: Dictionary = ui_studio.dispatch("v6_open", {"character": "Hero_01_Locomotion.character.json"})
+	var mcp_val: Dictionary = ui_studio.dispatch("v6_validate", {})
+	var sem_h: String = str(mcp_open.get("semantic_hash", ""))
+	var bad_mcp: Dictionary = ui_studio.dispatch("v6_patch_st", {
+		"ops": [{"op": "replace", "path": "/name", "value": "BrokenNoTest"}],
+		"expected_semantic_hash": sem_h,
+		"dry_run": true,
+	})
+	var cur_st_name: String = str(mcp_open.get("st_doc", {}).get("name", ""))
+	var ok_mcp: Dictionary = ui_studio.dispatch("v6_patch_st", {
+		"ops": [
+			{"op": "test", "path": "/name", "value": cur_st_name},
+			{"op": "replace", "path": "/name", "value": "Hero01Patched"},
+		],
+		"expected_semantic_hash": sem_h,
+		"dry_run": true,
+	})
+	if not check(bool(mcp_list.get("ok", false)) and mcp_list.get("characters", []).size() == 57
+		and bool(mcp_open.get("ok", false)) and bool(mcp_val.get("ok", false))
+		and bad_mcp.has("error") and bool(ok_mcp.get("ok", false)) and not bool(ok_mcp.get("saved", true)),
+		"MCP v6 dispatch parity failed: list=%s val=%s bad=%s ok=%s" % [str(mcp_list.get("ok")), str(mcp_val), str(bad_mcp), str(ok_mcp)]):
+		if ui_studio.lease_role == "WRITER": ui_studio.release_file_lock("v6_test_cleanup")
+		ui_studio.queue_free(); return
+	if ui_studio.lease_role == "WRITER": ui_studio.release_file_lock("v6_test_cleanup")
+	ui_studio.queue_free()
+	await process_frame
+	print("PASS: AI MCP v6 dispatch parity (v6_list, v6_open, v6_validate, v6_patch_st dry_run) verified")
+
 	print("ALL_MOTIONFLOW_V6_AND_COOK_PASS")
 	quit(0)

@@ -21,6 +21,8 @@ extends VBoxContainer
 
 const HatShortcuts = preload("hat_shortcuts.gd")
 const TakeClass = preload("take.gd")
+const TakeV4Class = preload("res://runtime/motion_take_data.gd")
+const CodecClass = preload("res://runtime/motion_v6_codec.gd")
 
 enum PlaybackState {
 	DISABLED,
@@ -356,6 +358,8 @@ var _recorded_movie_bytes: int = 0
 
 # Recorded / Live Take & Timeline data
 var take = TakeClass.new()
+var take_v4: TakeV4Class = null
+var take_v4_mismatch: bool = false
 var live_frames: Array = []       # Rolling live capture during simulation (when not recording)
 var user_events: Array = []       # Array of {frame: int, name: String}
 var filter_flags: Dictionary = {} # type_key -> bool
@@ -480,7 +484,8 @@ func _ready():
 	pto.add_item("Fit Track Vertical", 5)
 	pto.add_separator()
 	pto.add_item("Save Movie (.mst)", 6)
-	pto.add_item("Load Movie (.mst)...", 7)
+	pto.add_item("Load Movie (.take.res / .mst)...", 7)
+	pto.add_item("Save Take v4 (.take.res)", 8)
 	pto.about_to_popup.connect(func():
 		pto.set_item_checked(pto.get_item_index(1), always_record)
 		pto.set_item_checked(pto.get_item_index(2), loop_movie)
@@ -499,6 +504,7 @@ func _ready():
 			5: canvas.track_vertical_extents(get_filtered_rows().size())
 			6: save_current_movie()
 			7: open_load_movie_dialog()
+			8: save_current_movie_v4()
 	)
 	transport.add_child(m_tl_opts)
 
@@ -840,10 +846,21 @@ func _begin_take_capture():
 	user_events.clear()
 	live_frames.clear()
 	_recorded_movie_bytes = 0
+	take_v4_mismatch = false
 	take = TakeClass.new()
 	take.begin(studio.builder)
 	take.attach_inputs(studio)
 	take.header.guide = {"color": studio.history.style.color, "seconds": studio.history.style.seconds}
+	take_v4 = TakeV4Class.new()
+	var actor = studio.builder.actor if is_instance_valid(studio) else null
+	if is_instance_valid(actor):
+		var rig := actor.get_node_or_null(studio.builder.skeleton_path) as Skeleton3D
+		var v6_docs: Dictionary = studio._v6_active_docs
+		var st_id := str(v6_docs.get("st_doc", {}).get("id", actor.graph.get("st_id", actor.graph.get("name", "st_active"))))
+		var sem_hash := str(actor.graph.get("semantic_hash", ""))
+		if sem_hash == "" and not v6_docs.get("st_doc", {}).is_empty():
+			sem_hash = CodecClass.compute_semantic_hash(v6_docs.st_doc)
+		take_v4.begin_capture(st_id, sem_hash, rig, actor.graph.nodes.keys(), Array(actor.graph.get("transitionOrder", [])))
 	current_frame = 0
 	_rows_dirty = true
 	canvas.queue_redraw()
@@ -869,6 +886,8 @@ func _finish_recording_into_movie():
 func unload_movie():
 	if not is_movie_loaded():
 		return
+	take_v4 = null
+	take_v4_mismatch = false
 	_restore_pre_movie_pose()
 	_set_state(PlaybackState.SIMULATION_READY if studio.allowed("play") else PlaybackState.DISABLED)
 	studio.status.text = "Movie 언로드 완료 · Live 편집/시뮬레이션 모드로 복귀했습니다."
@@ -940,15 +959,32 @@ func save_current_movie() -> String:
 		studio.status.text = "Movie 저장: " + res
 	return res
 
+func save_current_movie_v4(path_override: String = "") -> String:
+	if take_v4 == null or take_v4.frame_count() <= 0:
+		if is_instance_valid(studio):
+			studio.status.text = "저장할 Take v4 프레임이 없습니다. 먼저 Shift+Space로 녹화하세요."
+		return ""
+	var takes_dir := "user://Takes"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(takes_dir))
+	var save_path := path_override if path_override != "" else takes_dir.path_join("take_%d.take.res" % int(Time.get_unix_time_from_system()))
+	var err := ResourceSaver.save(take_v4, save_path, ResourceSaver.FLAG_COMPRESS)
+	if err != OK:
+		if is_instance_valid(studio):
+			studio.status.text = "Take v4 저장 실패 (err=%d)" % err
+		return ""
+	if is_instance_valid(studio):
+		studio.status.text = "Take v4 저장 완료 (%d프레임): %s" % [take_v4.frame_count(), save_path]
+	return save_path
+
 func open_load_movie_dialog():
 	if not is_instance_valid(studio):
 		return
 	var dialog := FileDialog.new()
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	dialog.filters = PackedStringArray(["*.mst ; MotionStudio Movie / Take"])
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(TakeClass.DIR))
-	dialog.current_dir = ProjectSettings.globalize_path(TakeClass.DIR)
+	dialog.filters = PackedStringArray(["*.take.res ; MotionFlow v6 Take v4", "*.mst ; Legacy MotionStudio Movie"])
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://Takes"))
+	dialog.current_dir = ProjectSettings.globalize_path("user://Takes")
 	studio.add_child(dialog)
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.file_selected.connect(func(path):
@@ -961,6 +997,45 @@ func load_movie_file(path: String) -> String:
 		_finish_recording_into_movie()
 	if is_instance_valid(studio) and studio.running:
 		studio.action("stop")
+	if path.ends_with(".take.res"):
+		var loaded := ResourceLoader.load(path) as TakeV4Class
+		if loaded == null or loaded.frame_count() <= 0:
+			var err_msg := "Take v4 로드 실패: " + path.get_file()
+			if is_instance_valid(studio):
+				studio.status.text = err_msg
+			return err_msg
+		take_v4 = loaded
+		var actor = studio.builder.actor if is_instance_valid(studio) else null
+		var cur_st_id := ""
+		var cur_hash := ""
+		if is_instance_valid(actor):
+			var v6_docs: Dictionary = studio._v6_active_docs
+			cur_st_id = str(v6_docs.get("st_doc", {}).get("id", actor.graph.get("st_id", actor.graph.get("name", ""))))
+			cur_hash = str(actor.graph.get("semantic_hash", ""))
+			if cur_hash == "" and not v6_docs.get("st_doc", {}).is_empty():
+				cur_hash = CodecClass.compute_semantic_hash(v6_docs.st_doc)
+		take_v4_mismatch = not loaded.matches_graph(cur_st_id, cur_hash)
+		take = TakeClass.new()
+		user_events.clear()
+		for i in loaded.frame_count():
+			var s_idx := int(loaded.frame_state_idx[i])
+			var s_id := str(loaded.index_to_state_id[s_idx]) if (not take_v4_mismatch and s_idx >= 0 and s_idx < loaded.index_to_state_id.size()) else ""
+			var evs: Array = loaded.frame_events[i] if i < loaded.frame_events.size() else []
+			var ev_str := str(evs[0]) if not evs.is_empty() else ""
+			take.frames.append({"tick": i, "time": float(loaded.frame_times[i]), "state": s_id, "event": ev_str})
+			if ev_str != "":
+				user_events.append({"frame": i, "name": ev_str})
+		_save_pre_movie_pose()
+		_rows_dirty = true
+		current_frame = 0
+		_set_state(PlaybackState.MOVIE_PAUSED)
+		canvas.zoom_extents(loaded.frame_count())
+		_apply_movie_frame(0)
+		if is_instance_valid(studio):
+			studio.status.text = "Take v4 로드됨 (그래프 해시 불일치 — 순수 포즈 재생 전용)" if take_v4_mismatch else ("Take v4 로드 완료: %s (%d프레임)" % [path.get_file(), loaded.frame_count()])
+		return ""
+	take_v4 = null
+	take_v4_mismatch = false
 	var loader := TakeClass.new()
 	var err: String = loader.open_take(path)
 	if err != "":
@@ -1012,6 +1087,16 @@ func _apply_movie_frame(frame_idx: int):
 	if is_instance_valid(studio) and is_instance_valid(studio.builder.actor):
 		var actor = studio.builder.actor
 		var rig := actor.get_node_or_null(studio.builder.skeleton_path) as Skeleton3D
+		if take_v4 != null and frame_idx < take_v4.frame_count():
+			take_v4.apply_frame(frame_idx, actor, rig, true)
+			var evs: Array = take_v4.frame_events[frame_idx] if frame_idx < take_v4.frame_events.size() else []
+			var state_out := ""
+			if not take_v4_mismatch:
+				var s_idx := int(take_v4.frame_state_idx[frame_idx])
+				if s_idx >= 0 and s_idx < take_v4.index_to_state_id.size():
+					state_out = str(take_v4.index_to_state_id[s_idx])
+			movie_frame_changed.emit(frame_idx, {"frame": frame_idx, "time": float(take_v4.frame_times[frame_idx]), "state": state_out, "event": str(evs[0]) if not evs.is_empty() else "", "mismatch": take_v4_mismatch})
+			return
 		if is_instance_valid(rig) and f.has("pose"):
 			var pose: PackedFloat32Array = f.pose
 			var count := mini(rig.get_bone_count(), pose.size() / 7)
@@ -1122,6 +1207,9 @@ func sample_physics_tick():
 		var before_n: int = take.frames.size()
 		take.sample()
 		if take.frames.size() > before_n:
+			if take_v4 != null:
+				var rig := actor.get_node_or_null(studio.builder.skeleton_path) as Skeleton3D
+				take_v4.record_frame(float(take_v4.frame_count()) / 60.0, actor, rig, str(actor.state), actor.emitted_events)
 			var latest: Dictionary = take.frames[take.frames.size() - 1]
 			var ev: String = str(latest.get("event", ""))
 			if ev != "":

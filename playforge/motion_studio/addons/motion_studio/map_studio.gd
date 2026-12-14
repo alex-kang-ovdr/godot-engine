@@ -645,6 +645,10 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	pf.add_item("Save Map (.scn)", 6)
 	pf.add_item("Diagnostics...", 7)
 	pf.add_separator()
+	pf.add_item("Validate & Cook v6 (.res/.scn)", 10)
+	pf.add_item("Save Movie Take v4 (.take.res)", 11)
+	pf.add_item("Load Movie Take v4 (.take.res)...", 12)
+	pf.add_separator()
 	var preset_menu := PopupMenu.new()
 	preset_menu.name = "BehaviorPresetsMenu"
 	var pnames := _scan_history_presets()
@@ -878,6 +882,13 @@ func _on_file_menu_id(id: int):
 		6: action("save")
 		7: action("diagnostics")
 		9: spawn_additional_studio()
+		10: cook_active_v6_character()
+		11:
+			if is_instance_valid(hat_timeline):
+				hat_timeline.save_current_movie_v4()
+		12:
+			if is_instance_valid(hat_timeline):
+				hat_timeline.open_load_movie_dialog()
 
 func _on_edit_menu_id(id: int):
 	match id:
@@ -2429,16 +2440,37 @@ func move_to(index: int, other = null):
 	status.text = "작업 이력   %d / %d" % [index, history.steps.size()]
 	refresh()
 
+var prefer_v6_content: bool = true
+
+func _preset_stem(fn: String) -> String:
+	var base := fn.get_file()
+	if base.ends_with(".character.json"):
+		return base.trim_suffix(".character.json")
+	if base.ends_with(".st.json"):
+		return base.trim_suffix(".st.json")
+	return base.get_basename()
+
 func _scan_history_presets() -> Array:
-	var seen := {}
+	var seen_stems := {}
 	var out := []
+	if prefer_v6_content:
+		var v6_dir := ProjectSettings.globalize_path("res://Content/Characters")
+		if DirAccess.dir_exists_absolute(v6_dir):
+			for f in DirAccess.get_files_at(v6_dir):
+				if f.ends_with(".character.json"):
+					var stem := _preset_stem(f)
+					if not seen_stems.has(stem):
+						seen_stems[stem] = true
+						out.append(f)
 	for d in [History.DIR, History.WEB_DIR]:
 		if not DirAccess.dir_exists_absolute(d):
 			continue
 		for f in DirAccess.get_files_at(d):
-			if f.ends_with(".json") and not seen.has(f):
-				seen[f] = true
-				out.append(f)
+			if f.ends_with(".json"):
+				var stem := _preset_stem(f)
+				if not seen_stems.has(stem):
+					seen_stems[stem] = true
+					out.append(f)
 	out.sort()
 	return out
 
@@ -2454,10 +2486,37 @@ func open_v6_character(char_json_path: String) -> bool:
 		failure = str(res.get("error", builder.error))
 		status.text = failure
 		return false
+	const Codec = preload("res://runtime/motion_v6_codec.gd")
+	res["semantic_hash"] = Codec.compute_semantic_hash(res.st_doc)
+	if is_instance_valid(builder.actor):
+		builder.actor.graph["st_id"] = str(res.st_doc.get("id", "st_doc"))
+		builder.actor.graph["semantic_hash"] = str(res["semantic_hash"])
 	_v6_active_docs = res
 	read_only = false
 	refresh()
 	return true
+
+func cook_active_v6_character() -> Dictionary:
+	var issues := trigger_rebuild_all()
+	var err_list := []
+	for iss in issues:
+		if str(iss.get("severity", "")) == "ERROR":
+			err_list.append(str(iss.get("message", "")))
+	if not err_list.is_empty():
+		status.text = "Cook 차단 (%d건 오류) · Rebuild Errors 탭을 확인하세요." % err_list.size()
+		return {"ok": false, "blocked": true, "errors": err_list, "issues": issues}
+	const Cooker = preload("res://addons/motion_studio/cook/motion_cooker.gd")
+	var cres: Dictionary = Cooker.cook_all()
+	if not bool(cres.get("ok", false)):
+		status.text = "Cook 실패: " + str(cres.get("errors", []))
+		if hat_docks != null:
+			hat_docks.log_output("Cook v6 실패: " + str(cres.get("errors", [])))
+		return cres
+	var st_mb := float(cres.get("stats", {}).get("cooked_models_bytes", 0) + cres.get("stats", {}).get("cooked_anims_bytes", 0) + cres.get("stats", {}).get("cooked_meta_bytes", 0)) / 1048576.0
+	status.text = "Cook v6 완료 · 캐릭터 %d종 (%.2f MB)" % [int(cres.get("character_count", 0)), st_mb]
+	if hat_docks != null:
+		hat_docks.log_output(status.text)
+	return cres
 
 func save_v6_documents() -> Dictionary:
 	if _v6_active_docs.is_empty() or not is_instance_valid(builder.actor):
@@ -2496,7 +2555,7 @@ const LEGACY_HERO_TUTORIALS := [
 ]
 
 func _classify_preset_project(file_name: String) -> String:
-	var bn := file_name.get_basename()
+	var bn := _preset_stem(file_name)
 	if bn.begins_with("AA_"): return "AnimatedAttachments"
 	if bn.begins_with("AB_"): return "AnimationBundles"
 	if bn.begins_with("AS_"): return "AnimationSets"
@@ -2515,15 +2574,18 @@ func _refresh_presets_list():
 	var cur := str(preset_picker.get_item_metadata(preset_picker.selected)) if preset_picker.selected >= 0 else ""
 	preset_picker.clear()
 	var files := _scan_history_presets()
+	var active_target := str(history.file_name if history.file_name != "" else cur)
+	var active_stem := _preset_stem(active_target)
 	for fn in files:
-		preset_picker.add_item(fn.get_basename())
-		preset_picker.set_item_metadata(preset_picker.item_count - 1, fn)
-		if fn == cur or fn == history.file_name:
+		var fn_s := str(fn)
+		preset_picker.add_item(_preset_stem(fn_s))
+		preset_picker.set_item_metadata(preset_picker.item_count - 1, fn_s)
+		if fn_s == cur or fn_s == history.file_name or (active_stem != "" and _preset_stem(fn_s) == active_stem):
 			preset_picker.select(preset_picker.item_count - 1)
 	if is_instance_valid(preset_tree):
 		preset_tree.clear()
 		var troot := preset_tree.create_item()
-		var active_fn: String = str(history.file_name if history.file_name != "" else cur)
+		var active_fn: String = active_target
 		var filter_q: String = preset_search.text.strip_edges().to_lower() if is_instance_valid(preset_search) else ""
 
 		var add_group := func(title_txt: String, col: Color, plist: Array, strip_pfxs: Array, auto_expand: bool):
@@ -2532,10 +2594,10 @@ func _refresh_presets_list():
 			var folder := preset_tree.create_item(troot)
 			folder.set_text(0, title_txt)
 			folder.set_custom_color(0, col)
-			var has_active := active_fn in plist
+			var has_active := (active_fn in plist) or (active_stem != "" and plist.any(func(p): return _preset_stem(str(p)) == active_stem))
 			folder.collapsed = (filter_q == "" and not has_active and not auto_expand)
 			for fn in plist:
-				var bn: String = fn.get_basename()
+				var bn: String = _preset_stem(str(fn))
 				var disp: String = bn
 				for pfx in strip_pfxs:
 					if bn.begins_with(pfx):
@@ -2544,7 +2606,7 @@ func _refresh_presets_list():
 				var row: TreeItem = preset_tree.create_item(folder)
 				row.set_text(0, disp)
 				row.set_metadata(0, fn)
-				if fn == active_fn:
+				if str(fn) == active_fn or (active_stem != "" and bn == active_stem):
 					row.set_custom_color(0, Color("66e2c4"))
 					row.select(0)
 
@@ -2568,12 +2630,13 @@ func _refresh_presets_list():
 			grouped[pair[0]] = []
 		for fn_raw in files:
 			var fn: String = str(fn_raw)
+			var stem: String = _preset_stem(fn)
 			var proj := _classify_preset_project(fn)
-			if filter_q == "" or filter_q in fn.to_lower() or filter_q in proj.to_lower():
+			if filter_q == "" or filter_q in fn.to_lower() or filter_q in stem.to_lower() or filter_q in proj.to_lower():
 				grouped[proj].append(fn)
-				if fn in LEGACY_HERO_TUTORIALS:
+				if (stem + ".json") in LEGACY_HERO_TUTORIALS:
 					tut_list.append(fn)
-				elif fn in ["Hero.json", "Ninja.json", "Soldier.json", "RallyPlayer.json"]:
+				elif stem in ["Hero", "Ninja", "Soldier", "RallyPlayer"]:
 					full_list.append(fn)
 		add_group.call("Hero Tutorials (01~12)", Color("fde578"), tut_list, ["Hero_"], false)
 		add_group.call("Full Demos & Maps", Color("74f3d0"), full_list, [], true)
@@ -2597,7 +2660,32 @@ func open_preset(file_name: String) -> bool:
 	if is_instance_valid(graph_panel):
 		graph_panel.current_sub_sm = ""
 		graph_panel.flow_root_state = ""
-	load_history(file_name)
+	if file_name.ends_with(".character.json"):
+		var clean_fn := file_name.get_file()
+		var full_path := file_name if file_name.begins_with("res://") else ("res://Content/Characters/" + clean_fn)
+		if lease_role == "WRITER" and history.file_name != "" and history.file_name != clean_fn:
+			release_file_lock("switched_file")
+		var target_ro := false
+		var acq := doc_sync.acquire_lease(clean_fn, studio_id, studio_label, false)
+		if bool(acq.get("ok", false)):
+			lease_fencing_token = int(acq.get("fencing_token", 1))
+			lease_role = "WRITER"
+		else:
+			lease_fencing_token = 0
+			lease_role = "LOCKED_RO"
+			target_ro = true
+		failure = ""
+		if open_v6_character(full_path):
+			read_only = target_ro
+			history.file_name = clean_fn
+			history.dirty = false
+			_refresh_lock_ui()
+		else:
+			if lease_role == "WRITER":
+				release_file_lock("open_v6_failed")
+	else:
+		_v6_active_docs = {}
+		load_history(file_name)
 	_refresh_presets_list()
 	if failure == "" and is_instance_valid(graph_panel):
 		graph_panel.zoom_extents_all()
@@ -2646,6 +2734,7 @@ func _refresh_control_palette():
 		control_palette_bar.add_child(b)
 
 func load_history(file: String, locked := false):
+	_v6_active_docs = {}
 	if lease_role == "WRITER" and history.file_name != "" and history.file_name != file:
 		release_file_lock("switched_file")
 	var next := History.new()
@@ -2732,7 +2821,18 @@ func action(id: String):
 			confirm.canceled.connect(confirm.queue_free)
 			confirm.popup_centered()
 		"save_history":
-			if history.file_name != "":
+			if not _v6_active_docs.is_empty():
+				var v6_sr: Dictionary = save_v6_documents()
+				if not bool(v6_sr.get("ok", false)):
+					failure = str(v6_sr.get("error", v6_sr.get("error_code", "v6 저장 실패")))
+					status.text = failure
+				else:
+					failure = ""
+					var st_saved: bool = v6_sr.get("sha256_map", {}).has(str(_v6_active_docs.get("st_path", "")))
+					status.text = "v6 저장 완료 (%s)" % ("*.st.json + layout 갱신" if st_saved else "*.st.json 무변경 보존 + layout 갱신")
+					document_changed.emit()
+					_sync_saved_to_live_link()
+			elif history.file_name != "":
 				var save_res := history.save_atomic(doc_sync, history.file_name, studio_id, lease_fencing_token)
 				if not bool(save_res.get("ok", false)):
 					var ec := str(save_res.get("error_code", ""))
@@ -2893,8 +2993,96 @@ func edit_theme():
 
 func dispatch(name: String, args: Dictionary) -> Dictionary:
 	failure = ""
-	if replaying and name not in ["history_get", "history_stop"]:
+	if replaying and name not in ["history_get", "history_stop", "v6_list"]:
 		return {"error": "리플레이를 먼저 중지하세요."}
+	if name == "v6_list":
+		var chars := []
+		var sts := []
+		var cdir := ProjectSettings.globalize_path("res://Content/Characters")
+		if DirAccess.dir_exists_absolute(cdir):
+			for f in DirAccess.get_files_at(cdir):
+				if str(f).ends_with(".character.json"):
+					chars.append(str(f))
+		var sdir := ProjectSettings.globalize_path("res://Content/StateMachines")
+		if DirAccess.dir_exists_absolute(sdir):
+			for f in DirAccess.get_files_at(sdir):
+				if str(f).ends_with(".st.json"):
+					sts.append(str(f))
+		chars.sort()
+		sts.sort()
+		return {"ok": true, "characters": chars, "state_machines": sts, "active_character": str(_v6_active_docs.get("char_path", ""))}
+	if name == "v6_open":
+		var req_ch := str(args.get("character", ""))
+		if req_ch == "":
+			return {"error": "character 인수가 필요합니다."}
+		var target_ch := req_ch if req_ch.ends_with(".character.json") else (req_ch + ".character.json")
+		if not open_preset(target_ch.get_file()):
+			return {"error": failure if failure != "" else "v6 character open failed"}
+		return {
+			"ok": true,
+			"char_path": str(_v6_active_docs.get("char_path", "")),
+			"st_path": str(_v6_active_docs.get("st_path", "")),
+			"layout_path": str(_v6_active_docs.get("layout_path", "")),
+			"st_sha256": str(_v6_active_docs.get("st_sha256", "")),
+			"semantic_hash": str(_v6_active_docs.get("semantic_hash", "")),
+			"st_doc": _v6_active_docs.get("st_doc", {}),
+			"char_doc": _v6_active_docs.get("char_doc", {}),
+		}
+	if name == "v6_validate":
+		var req_ch := str(args.get("character", ""))
+		if req_ch != "" and str(_v6_active_docs.get("char_path", "")).get_file() != (req_ch if req_ch.ends_with(".character.json") else req_ch + ".character.json"):
+			var target_ch := req_ch if req_ch.ends_with(".character.json") else (req_ch + ".character.json")
+			if not open_preset(target_ch.get_file()):
+				return {"error": failure}
+		if _v6_active_docs.is_empty():
+			return {"error": "활성화된 v6 캐릭터가 없습니다."}
+		const CodecV6 = preload("res://runtime/motion_v6_codec.gd")
+		var sd: Dictionary = _v6_active_docs.st_doc
+		var cd: Dictionary = _v6_active_docs.char_doc
+		var vst: Dictionary = CodecV6.validate_st(sd)
+		var spath := str(cd.get("script", sd.get("script", {}).get("path", "")))
+		var sc_errs: Array = CodecV6.validate_script_contract(sd, spath, cd) if spath != "" else []
+		return {"ok": vst.ok and sc_errs.is_empty(), "syntax_errors": vst.syntax_errors, "semantic_errors": vst.semantic_errors, "contract_errors": sc_errs, "semantic_hash": CodecV6.compute_semantic_hash(sd)}
+	if name == "v6_patch_st":
+		if _v6_active_docs.is_empty():
+			return {"error": "v6_open으로 v6 캐릭터를 먼저 여세요."}
+		if read_only and not bool(args.get("dry_run", false)):
+			return {"error": "읽기 전용 잠금 상태이므로 패치를 적용할 수 없습니다."}
+		var ops = args.get("ops", [])
+		var exp_hash := str(args.get("expected_semantic_hash", ""))
+		if not ops is Array or exp_hash == "":
+			return {"error": "ops(배열)와 expected_semantic_hash가 필요합니다."}
+		const CodecV6 = preload("res://runtime/motion_v6_codec.gd")
+		var pr: Dictionary = CodecV6.apply_json_patch(_v6_active_docs.st_doc, ops, exp_hash)
+		if not bool(pr.get("ok", false)):
+			return {"error": str(pr.get("error", "JSON Patch failed"))}
+		var patched_st: Dictionary = pr.doc
+		var vst: Dictionary = CodecV6.validate_st(patched_st)
+		if not vst.ok:
+			return {"error": "패치 후 스키마/의미 검증 실패: " + str(vst.syntax_errors + vst.semantic_errors)}
+		var cd: Dictionary = _v6_active_docs.char_doc
+		var spath := str(cd.get("script", patched_st.get("script", {}).get("path", "")))
+		var sc_errs: Array = CodecV6.validate_script_contract(patched_st, spath, cd) if spath != "" else []
+		if not sc_errs.is_empty():
+			return {"error": "스크립트 계약 검증 실패: " + "; ".join(sc_errs)}
+		var next_hash := CodecV6.compute_semantic_hash(patched_st)
+		var is_dry := bool(args.get("dry_run", false))
+		if not is_dry:
+			var st_path := str(_v6_active_docs.st_path)
+			var sr: Dictionary = doc_sync.save_atomic_bundle({st_path: CodecV6.stringify_canonical(patched_st)}, studio_id, lease_fencing_token)
+			if not bool(sr.get("ok", false)):
+				return {"error": "원자적 저장 실패: " + str(sr)}
+			_v6_active_docs.st_doc = patched_st
+			_v6_active_docs.semantic_hash = next_hash
+			_v6_active_docs.st_sha256 = str(sr.get("sha256_map", {}).get(st_path, ""))
+			if is_instance_valid(builder.actor):
+				builder.actor.graph = CodecV6.v6_st_and_layout_to_graph(patched_st, _v6_active_docs.get("layout_doc", {}), cd)
+				builder.actor.graph["st_id"] = str(patched_st.get("id", "st_doc"))
+				builder.actor.graph["semantic_hash"] = next_hash
+				refresh()
+		return {"ok": true, "dry_run": is_dry, "saved": not is_dry, "semantic_hash": next_hash, "st_path": str(_v6_active_docs.get("st_path", ""))}
+	if name == "v6_cook":
+		return cook_active_v6_character()
 	if name.begins_with("history_") and not args.is_empty() and name not in ["history_theme", "history_load"]:
 		return {"error": "이 도구는 인수가 없습니다."}
 	match name:

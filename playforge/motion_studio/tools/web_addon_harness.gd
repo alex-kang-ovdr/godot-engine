@@ -6,10 +6,12 @@ extends Control
 # -> Force Steal (LEASE_STOLEN) -> Idle Auto-Release -> Web Safe Atomic Save (user://).
 
 const MapStudioScript = preload("res://addons/motion_studio/map_studio.gd")
+const HatCamera = preload("res://addons/motion_studio/hat_viewport_camera.gd")
 
 var split_box: HBoxContainer
 var status_lbl: Label
 var btn_dual: Button
+var btn_stream_pck: Button
 var studio_a: Control
 var studio_b: Control
 var _auto_started := false
@@ -38,6 +40,11 @@ func _ready():
 	btn_dual.text = "Dual Addon Lock 검증 실행"
 	btn_dual.pressed.connect(run_dual_lock_check)
 	top.add_child(btn_dual)
+
+	btn_stream_pck = Button.new()
+	btn_stream_pck.text = "Split PCK 스트리밍 검증"
+	btn_stream_pck.pressed.connect(run_split_pck_stream_check)
+	top.add_child(btn_stream_pck)
 
 	status_lbl = Label.new()
 	status_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -144,3 +151,114 @@ func run_dual_lock_check():
 	status_lbl.text = "WEB_GODOT_ADDON_LOCK_PASS · Token=%d · StaleBlocked · UserSaveOK" % studio_a.lease_fencing_token
 	status_lbl.add_theme_color_override("font_color", Color("66e2c4"))
 	print("WEB_GODOT_ADDON_LOCK_PASS")
+	await get_tree().create_timer(0.25).timeout
+	await run_split_pck_stream_check()
+
+func run_split_pck_stream_check() -> void:
+	var t0 := Time.get_ticks_msec()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://pck_cache"))
+	var local_pck := "user://pck_cache/char_Orc_Captain.pck"
+	var pck_abs := ProjectSettings.globalize_path(local_pck)
+	var pck_bytes_len: int = 0
+	if OS.has_feature("web"):
+		status_lbl.text = "HTTP 스트리밍 중: cooked_pck/char_Orc_Captain.pck..."
+		var url: String = str(JavaScriptBridge.eval("new URL('cooked_pck/char_Orc_Captain.pck', window.location.href).href"))
+		var req := HTTPRequest.new()
+		req.download_file = local_pck
+		add_child(req)
+		var rerr := req.request(url)
+		if rerr != OK:
+			req.queue_free()
+			status_lbl.text = "WEB_SPLIT_FAIL: HTTPRequest error=%d" % rerr
+			printerr(status_lbl.text)
+			return
+		var resp = await req.request_completed
+		req.queue_free()
+		if int(resp[0]) != HTTPRequest.RESULT_SUCCESS or int(resp[1]) != 200:
+			status_lbl.text = "WEB_SPLIT_FAIL: download result=%s code=%s" % [str(resp[0]), str(resp[1])]
+			printerr(status_lbl.text)
+			return
+		pck_bytes_len = FileAccess.get_file_as_bytes(pck_abs).size()
+	else:
+		var src_pck := ProjectSettings.globalize_path("res://test-results/MotionStudio-Web/cooked_pck/char_Orc_Captain.pck")
+		if not FileAccess.file_exists(src_pck):
+			status_lbl.text = "WEB_SPLIT_FAIL: missing local " + src_pck
+			printerr(status_lbl.text)
+			return
+		var buf := FileAccess.get_file_as_bytes(src_pck)
+		pck_bytes_len = buf.size()
+		var wf := FileAccess.open(pck_abs, FileAccess.WRITE)
+		wf.store_buffer(buf)
+		wf.close()
+
+	if not ProjectSettings.load_resource_pack(local_pck, false):
+		status_lbl.text = "WEB_SPLIT_FAIL: load_resource_pack failed"
+		printerr(status_lbl.text)
+		return
+
+	if is_instance_valid(studio_b):
+		studio_b.queue_free()
+		studio_b = null
+		await get_tree().process_frame
+
+	studio_a.reset_map()
+	studio_a.builder.add_floor(studio_a.world)
+	studio_a.builder.add_light(studio_a.world)
+	studio_a.builder.add_camera(studio_a.world)
+	if not studio_a.builder.load_cooked_character(studio_a.world, "res://.cooked/Characters/char_orcs_captain.character.res"):
+		status_lbl.text = "WEB_SPLIT_FAIL: " + studio_a.builder.error
+		printerr(status_lbl.text)
+		return
+	var lay_txt := FileAccess.get_file_as_string("res://Content/Layouts/Orcs_Captain.layout.json")
+	var lay_doc = JSON.parse_string(lay_txt)
+	if lay_doc is Dictionary and lay_doc.has("nodes"):
+		for nid in lay_doc.nodes:
+			if studio_a.builder.actor.graph.nodes.has(str(nid)):
+				var c: Dictionary = lay_doc.nodes[nid]
+				studio_a.builder.actor.graph.nodes[str(nid)]["x"] = float(c.get("x", 0.0))
+				studio_a.builder.actor.graph.nodes[str(nid)]["y"] = float(c.get("y", 0.0))
+	studio_a.refresh()
+	studio_a.graph_panel.set_view_mode(studio_a.graph_panel.ViewMode.GRAPH)
+	studio_a.graph_panel.zoom_extents_all()
+	studio_a.action("play")
+	for _i in 4:
+		await get_tree().physics_frame
+	studio_a.raise_event_live("SlashGo")
+	for _i in 10:
+		await get_tree().physics_frame
+	if is_instance_valid(studio_a.builder.actor):
+		studio_a.builder.actor.paused = true
+	studio_a.hat_camera.set_mode(HatCamera.CameraMode.ORBIT)
+	studio_a.hat_camera.user_overriding_play_camera = true
+	studio_a.zoom_extents_character()
+	studio_a.hat_camera.yaw = 3.64
+	studio_a.hat_camera.pitch = 0.24
+	studio_a.hat_camera.distance = 3.8
+	studio_a.hat_camera.pivot.y = 0.95
+	studio_a.hat_camera.visual_dirty = true
+	for ov in ["render_skeleton", "local_frames", "bone_names", "world_from_model", "bounding_box"]:
+		studio_a.hat_camera.set_overlay(ov, false)
+	studio_a.hat_docks.update_live_telemetry({}, true)
+	studio_a.hat_docks.refresh_static(true)
+	await get_tree().process_frame
+
+	var dt_ms := Time.get_ticks_msec() - t0
+	var st_now: String = str(studio_a.builder.actor.state) if is_instance_valid(studio_a.builder.actor) else ""
+	if st_now != "Slash":
+		status_lbl.text = "WEB_SPLIT_FAIL: expected state=Slash got=" + st_now
+		printerr(status_lbl.text)
+		return
+	var line := "WEB_SPLIT_PCK_STREAM_PASS pck=char_Orc_Captain.pck bytes=%d ms=%d state=%s" % [pck_bytes_len, dt_ms, st_now]
+	status_lbl.text = "Dual Lock OK + Split PCK 스트리밍 PASS · char_Orc_Captain.pck (%.1f KB, %d ms, Zero GLTF)" % [float(pck_bytes_len) / 1024.0, dt_ms]
+	status_lbl.add_theme_color_override("font_color", Color("66e2c4"))
+	print(line)
+	var proof_path := OS.get_environment("MS_CAPTURE_WEB_PROOF")
+	if proof_path != "":
+		for _f in 6:
+			await get_tree().process_frame
+		var abs_proof := ProjectSettings.globalize_path(proof_path)
+		DirAccess.make_dir_recursive_absolute(abs_proof.get_base_dir())
+		var img := get_viewport().get_texture().get_image()
+		var serr := img.save_png(abs_proof)
+		print("WEB_PROOF_SAVED ", abs_proof, " ", img.get_width(), "x", img.get_height(), " err=", serr)
+		get_tree().quit(0 if serr == OK else 1)

@@ -47,7 +47,7 @@ func poll(dispatch: Callable):
 		return
 	var count := peer.get_available_bytes()
 	if count==0: return
-	if count+buffer.size()>32768:
+	if count+buffer.size()>262144:
 		peer = null
 		return
 	var chunk := peer.get_data(count)

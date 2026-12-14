@@ -479,7 +479,7 @@ static func graph_to_v6_st_and_layout(graph: Dictionary, doc_id: String, doc_nam
 		if o_enter is Dictionary and not o_enter.is_empty(): st.onEnterSet = o_enter.duplicate(true)
 		var o_exit = nd.get("on_exit_set", {})
 		if o_exit is Dictionary and not o_exit.is_empty(): st.onExitSet = o_exit.duplicate(true)
-		var o_hooks = nd.get("script_hooks", {})
+		var o_hooks = nd.get("script_hooks", nd.get("scriptHooks", nd.get("script", {})))
 		if o_hooks is Dictionary and not o_hooks.is_empty(): st.scriptHooks = o_hooks.duplicate(true)
 		if str(nd.get("group", "")) != "": st.group = str(nd.get("group", ""))
 		if str(nd.get("behavior_ref", "")) != "": st.behaviorRef = str(nd.get("behavior_ref", ""))
