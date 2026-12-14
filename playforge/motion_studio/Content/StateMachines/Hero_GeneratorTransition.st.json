@@ -1,0 +1,102 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_generatortransition",
+  "initial": "Idle",
+  "inputs": {
+    "Mirror": "bool"
+  },
+  "kind": "ST",
+  "name": "Hero_GeneratorTransition",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Run": {
+      "name": "Run",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 4.4
+      }
+    },
+    "Walk": {
+      "name": "Walk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.8
+      }
+    }
+  },
+  "transitionOrder": [
+    "GenTrans",
+    "GenTransRun",
+    "GenRun",
+    "RunWalk",
+    "BackIdleW",
+    "BackIdle"
+  ],
+  "transitions": {
+    "BackIdle": {
+      "blendMs": 200,
+      "from": "Run",
+      "priority": 15,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "BackIdleW": {
+      "blendMs": 200,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "GenRun": {
+      "blendMs": 220,
+      "from": "Walk",
+      "priority": 20,
+      "to": "Run",
+      "transitionClip": "IdleToRun",
+      "when": "running"
+    },
+    "GenTrans": {
+      "blendMs": 250,
+      "from": "Idle",
+      "priority": 15,
+      "to": "Walk",
+      "transitionClip": "IdleToWalk",
+      "when": "walking"
+    },
+    "GenTransRun": {
+      "blendMs": 250,
+      "from": "Idle",
+      "priority": 16,
+      "to": "Run",
+      "transitionClip": "IdleToRun",
+      "when": "running"
+    },
+    "RunWalk": {
+      "blendMs": 200,
+      "from": "Run",
+      "priority": 15,
+      "to": "Walk",
+      "when": "walking"
+    }
+  },
+  "variables": {
+    "Mirror": {
+      "name": "Mirror",
+      "value": false
+    }
+  },
+  "version": 1
+}

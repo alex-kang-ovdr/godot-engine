@@ -1,0 +1,32 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_orcs_captain",
+  "kind": "Layout",
+  "nodes": {
+    "Getup": {
+      "x": 240,
+      "y": 100
+    },
+    "Idle": {
+      "x": -240,
+      "y": 0
+    },
+    "Jog": {
+      "x": 0,
+      "y": -100
+    },
+    "Ragdoll": {
+      "x": 240,
+      "y": 220
+    },
+    "Slash": {
+      "x": 0,
+      "y": 100
+    },
+    "Taunt": {
+      "x": 240,
+      "y": -100
+    }
+  },
+  "version": 1
+}

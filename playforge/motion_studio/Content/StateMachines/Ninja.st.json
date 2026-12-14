@@ -1,0 +1,482 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja",
+  "initial": "Idle",
+  "inputs": {
+    "LookPitch": "float",
+    "LookYaw": "float",
+    "MoveSpeed": "float",
+    "combatStance": "bool",
+    "currentStateId": "int",
+    "isTouchingGround": "bool",
+    "waitTimeWhileIdle": "float"
+  },
+  "kind": "ST",
+  "name": "Ninja",
+  "returnPrevEvent": "ReturnPrev",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "FightIdle": {
+      "group": "Combat",
+      "mode": "motion",
+      "name": "fightIdle",
+      "onEnterSet": {
+        "combatStance": true
+      },
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "GetupBack": {
+      "group": "RagdollGetup",
+      "mode": "recover",
+      "name": "getup back",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "recover",
+        "speed": 0
+      }
+    },
+    "GetupFront": {
+      "group": "RagdollGetup",
+      "mode": "recover",
+      "name": "getup front",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "recover",
+        "speed": 0
+      }
+    },
+    "Idle": {
+      "group": "Alive",
+      "mode": "motion",
+      "name": "idle",
+      "onEnterSet": {
+        "combatStance": false,
+        "isTouchingGround": true
+      },
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "InAir": {
+      "group": "Alive",
+      "mode": "fall",
+      "name": "inAir",
+      "physics": {
+        "gravity": 18,
+        "launch": 0,
+        "mode": "fall",
+        "speed": 4.2
+      }
+    },
+    "Jump": {
+      "group": "Alive",
+      "mode": "launch",
+      "name": "jump",
+      "onEnterSet": {
+        "isTouchingGround": false
+      },
+      "physics": {
+        "gravity": 18,
+        "launch": 5.2,
+        "mode": "launch",
+        "speed": 4.2
+      }
+    },
+    "KickLeft": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "kick left",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "triggers": [
+        {
+          "acyclic": true,
+          "event": "StrikeImpact",
+          "relative_to_end": false,
+          "time": 0.35
+        }
+      ]
+    },
+    "KickRight": {
+      "group": "Combat",
+      "mode": "once",
+      "name": "kick right",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "triggers": [
+        {
+          "acyclic": true,
+          "event": "StrikeImpact",
+          "relative_to_end": false,
+          "time": 0.35
+        }
+      ]
+    },
+    "Knockdown": {
+      "group": "RagdollGetup",
+      "mode": "ragdoll",
+      "name": "down (Ragdoll)",
+      "physics": {
+        "ccd": true,
+        "damping": 2,
+        "drive": 1,
+        "friction": 0.7,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      }
+    },
+    "Run": {
+      "group": "Alive",
+      "name": "run"
+    },
+    "RunBlend": {
+      "blend": {
+        "clips": [
+          "Idle",
+          "Walk",
+          "Run"
+        ],
+        "max_x": 6,
+        "min_x": 0,
+        "mode": "var_1d",
+        "param_x": "MoveSpeed"
+      },
+      "group": "Alive",
+      "mode": "motion",
+      "name": "run (1D Blend)",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Walk": {
+      "group": "Alive",
+      "name": "walk"
+    }
+  },
+  "syncVar": "currentStateId",
+  "transitionOrder": [
+    "to_walk",
+    "to_run_move",
+    "to_run",
+    "speed_to_run",
+    "speed_to_idle",
+    "walk_to_run",
+    "to_idle",
+    "walk_to_idle",
+    "run_to_idle",
+    "to_jump_input",
+    "run_to_jump",
+    "to_jump",
+    "jump_to_inAir",
+    "to_inAir",
+    "inAir_to_idle",
+    "to_fight",
+    "to_kick_left",
+    "to_kick_right",
+    "kick_l_done",
+    "kick_r_done",
+    "alive_to_down_sensor",
+    "to_knockdown",
+    "down_rise_front",
+    "down_rise_back",
+    "to_getup",
+    "getup_f_done",
+    "getup_b_done",
+    "to_alive",
+    "getup_to_down"
+  ],
+  "transitions": {
+    "alive_to_down_sensor": {
+      "blendMs": 50,
+      "from": "*",
+      "priority": 90,
+      "to": "Knockdown",
+      "when": "sensor:collapse"
+    },
+    "down_rise_back": {
+      "blendMs": 180,
+      "from": "Knockdown",
+      "priority": 75,
+      "to": "GetupBack",
+      "when": "sensor:rise_back"
+    },
+    "down_rise_front": {
+      "blendMs": 180,
+      "from": "Knockdown",
+      "priority": 75,
+      "to": "GetupFront",
+      "when": "sensor:rise_front"
+    },
+    "getup_b_done": {
+      "blendMs": 200,
+      "from": "GetupBack",
+      "priority": 30,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "getup_f_done": {
+      "blendMs": 200,
+      "from": "GetupFront",
+      "priority": 30,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "getup_to_down": {
+      "blendMs": 50,
+      "eventName": "getup_to_down",
+      "from": "GetupFront",
+      "priority": 95,
+      "to": "Knockdown",
+      "when": "event"
+    },
+    "inAir_to_idle": {
+      "blendMs": 140,
+      "from": "InAir",
+      "priority": 40,
+      "to": "Idle",
+      "when": "grounded"
+    },
+    "jump_to_inAir": {
+      "blendMs": 100,
+      "from": "Jump",
+      "priority": 30,
+      "to": "InAir",
+      "when": "sensor:descending"
+    },
+    "kick_l_done": {
+      "abutEnd": true,
+      "blendMs": 140,
+      "from": "KickLeft",
+      "priority": 25,
+      "to": "FightIdle",
+      "when": "finished"
+    },
+    "kick_r_done": {
+      "abutEnd": true,
+      "blendMs": 140,
+      "from": "KickRight",
+      "priority": 25,
+      "to": "FightIdle",
+      "when": "finished"
+    },
+    "run_to_idle": {
+      "blendMs": 200,
+      "from": "Run",
+      "priority": 10,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "run_to_jump": {
+      "blendMs": 80,
+      "from": "Run",
+      "priority": 50,
+      "to": "Jump",
+      "when": "jumping"
+    },
+    "speed_to_idle": {
+      "blendMs": 180,
+      "from": "RunBlend",
+      "priority": 15,
+      "to": "Idle",
+      "value": 0.15,
+      "when": "var_lte:MoveSpeed"
+    },
+    "speed_to_run": {
+      "blendMs": 140,
+      "from": "Idle",
+      "priority": 16,
+      "to": "RunBlend",
+      "value": 0.25,
+      "when": "var_gt:MoveSpeed"
+    },
+    "to_alive": {
+      "blendMs": 180,
+      "eventName": "to_alive",
+      "from": "GetupFront",
+      "priority": 45,
+      "to": "Idle",
+      "when": "event"
+    },
+    "to_fight": {
+      "blendMs": 150,
+      "eventName": "to_fight",
+      "from": "*",
+      "priority": 52,
+      "to": "FightIdle",
+      "when": "event"
+    },
+    "to_getup": {
+      "blendMs": 180,
+      "eventName": "to_getup",
+      "from": "Knockdown",
+      "priority": 80,
+      "to": "GetupFront",
+      "when": "event"
+    },
+    "to_idle": {
+      "blendMs": 180,
+      "eventName": "to_idle",
+      "from": "*",
+      "priority": 40,
+      "to": "Idle",
+      "when": "event"
+    },
+    "to_inAir": {
+      "blendMs": 100,
+      "eventName": "to_inAir",
+      "from": "*",
+      "priority": 48,
+      "to": "InAir",
+      "when": "event"
+    },
+    "to_jump": {
+      "blendMs": 80,
+      "eventName": "to_jump",
+      "from": "*",
+      "priority": 55,
+      "to": "Jump",
+      "when": "event"
+    },
+    "to_jump_input": {
+      "blendMs": 80,
+      "from": "Idle",
+      "priority": 50,
+      "to": "Jump",
+      "when": "jumping"
+    },
+    "to_kick_left": {
+      "blendMs": 100,
+      "eventName": "to_kick_left",
+      "from": "*",
+      "priority": 65,
+      "to": "KickLeft",
+      "uninterruptible": true,
+      "when": "event"
+    },
+    "to_kick_right": {
+      "blendMs": 100,
+      "eventName": "to_kick_right",
+      "from": "*",
+      "priority": 65,
+      "to": "KickRight",
+      "uninterruptible": true,
+      "when": "event"
+    },
+    "to_knockdown": {
+      "blendMs": 50,
+      "eventName": "to_knockdown",
+      "from": "*",
+      "priority": 95,
+      "to": "Knockdown",
+      "when": "event"
+    },
+    "to_run": {
+      "blendMs": 140,
+      "eventName": "to_run",
+      "from": "Idle",
+      "priority": 30,
+      "to": "RunBlend",
+      "when": "event"
+    },
+    "to_run_move": {
+      "blendMs": 140,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Run",
+      "when": "running"
+    },
+    "to_walk": {
+      "blendMs": 140,
+      "from": "Idle",
+      "priority": 10,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "walk_to_idle": {
+      "blendMs": 180,
+      "from": "Walk",
+      "priority": 10,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "walk_to_run": {
+      "blendMs": 140,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Run",
+      "when": "running"
+    }
+  },
+  "variables": {
+    "LookPitch": {
+      "max": 35,
+      "min": -35,
+      "name": "LookPitch (deg)",
+      "type": "float",
+      "value": 0
+    },
+    "LookYaw": {
+      "max": 65,
+      "min": -65,
+      "name": "LookYaw (deg)",
+      "type": "float",
+      "value": 0
+    },
+    "MoveSpeed": {
+      "max": 6,
+      "min": 0,
+      "name": "MoveSpeed (m/s)",
+      "type": "float",
+      "value": 0
+    },
+    "combatStance": {
+      "name": "combatStance",
+      "value": false
+    },
+    "currentStateId": {
+      "max": 10,
+      "min": 0,
+      "name": "currentStateId",
+      "type": "int",
+      "value": 0
+    },
+    "isTouchingGround": {
+      "name": "isTouchingGround",
+      "value": true
+    },
+    "waitTimeWhileIdle": {
+      "max": 5,
+      "min": 0,
+      "name": "waitTimeWhileIdle",
+      "type": "float",
+      "value": 0
+    }
+  },
+  "version": 1
+}

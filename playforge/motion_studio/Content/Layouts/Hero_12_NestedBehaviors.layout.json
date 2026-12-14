@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_12_nestedbehaviors",
+  "kind": "Layout",
+  "nodes": {
+    "ReferenceBehavior": {
+      "x": 340,
+      "y": 80
+    },
+    "SubBehavior": {
+      "x": 80,
+      "y": 160
+    },
+    "SubBehaviorReferenceBehavior": {
+      "x": 340,
+      "y": 240
+    }
+  },
+  "version": 1
+}

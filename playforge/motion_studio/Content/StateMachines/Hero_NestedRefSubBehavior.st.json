@@ -1,0 +1,63 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_nestedrefsubbehavior",
+  "initial": "SubIdle",
+  "inputs": {
+    "SubAttributeGain": "float"
+  },
+  "kind": "ST",
+  "name": "Hero_NestedRefSubBehavior",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "SubAttack": {
+      "name": "SubAttack",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "SubIdle": {
+      "name": "SubIdle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "SubStrike",
+    "SubReturn"
+  ],
+  "transitions": {
+    "SubReturn": {
+      "blendMs": 160,
+      "from": "SubAttack",
+      "priority": 15,
+      "to": "SubIdle",
+      "when": "finished"
+    },
+    "SubStrike": {
+      "blendMs": 100,
+      "from": "SubIdle",
+      "key": "F",
+      "priority": 25,
+      "to": "SubAttack",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "SubAttributeGain": {
+      "max": 1,
+      "min": 0,
+      "name": "SubAttributeGain",
+      "type": "float",
+      "value": 1
+    }
+  },
+  "version": 1
+}

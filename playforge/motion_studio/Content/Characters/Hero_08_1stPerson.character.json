@@ -1,0 +1,25 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "Strafe": "StrafeForward",
+    "StrafeBack": "StrafeBack",
+    "StrafeFwd": "StrafeForward",
+    "StrafeLeft": "StrafeLeft",
+    "StrafeRight": "StrafeRight"
+  },
+  "bt": null,
+  "clips": {
+    "StrafeBack": "StrafeBack",
+    "StrafeForward": "StrafeForward",
+    "StrafeLeft": "StrafeLeft",
+    "StrafeRight": "StrafeRight"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_08_1stperson",
+  "kind": "Character",
+  "name": "Hero_08_1stPerson",
+  "ragdoll": null,
+  "skeleton": "sk_hero",
+  "st": "st_hero_08_1stperson",
+  "version": 1
+}

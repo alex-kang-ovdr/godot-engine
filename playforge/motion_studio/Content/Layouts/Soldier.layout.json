@@ -1,0 +1,84 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_soldier",
+  "kind": "Layout",
+  "nodes": {
+    "AimDown": {
+      "x": 1200,
+      "y": 280
+    },
+    "AimForward": {
+      "x": 980,
+      "y": 390
+    },
+    "AimLeft": {
+      "x": 1200,
+      "y": 390
+    },
+    "AimRight": {
+      "x": 1200,
+      "y": 170
+    },
+    "AimUp": {
+      "x": 1200,
+      "y": 60
+    },
+    "Breathe": {
+      "x": 80,
+      "y": 160
+    },
+    "Death": {
+      "x": 980,
+      "y": 520
+    },
+    "IdleToMove": {
+      "x": 520,
+      "y": 60
+    },
+    "IdleToRun": {
+      "x": 740,
+      "y": 350
+    },
+    "InspectWeapon": {
+      "x": 290,
+      "y": 220
+    },
+    "Jog": {
+      "x": 740,
+      "y": 110
+    },
+    "KneelAndAim": {
+      "x": 980,
+      "y": 160
+    },
+    "LookAround": {
+      "x": 290,
+      "y": 60
+    },
+    "Move": {
+      "x": 520,
+      "y": 190
+    },
+    "Patrol": {
+      "x": 290,
+      "y": 340
+    },
+    "Ragdoll": {
+      "x": 1200,
+      "y": 520
+    },
+    "Run": {
+      "x": 740,
+      "y": 230
+    },
+    "Turn180Run": {
+      "x": 520,
+      "y": 350
+    },
+    "Vault": {
+      "x": 520,
+      "y": 470
+    }
+  },
+  "version": 1
+}

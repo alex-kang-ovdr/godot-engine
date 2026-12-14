@@ -1,0 +1,32 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "Idle": "Idle",
+    "Run": "Run",
+    "RunMirrored": "Run",
+    "Turn180Mirrored": "Turn180"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "Run": "Run",
+    "Turn180": "Turn180"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_04_mirroring",
+  "kind": "Character",
+  "name": "Hero_04_Mirroring",
+  "ragdoll": null,
+  "rig": {
+    "height": 0.05,
+    "left": "LeftLegFoot",
+    "op": "rig",
+    "right": "RightLegFoot",
+    "torso": "Ribcage",
+    "weight": 0.85
+  },
+  "script": "res://scripts/hero_tutorial_locomotion.gd",
+  "skeleton": "sk_hero",
+  "st": "st_hero_04_mirroring",
+  "version": 1
+}

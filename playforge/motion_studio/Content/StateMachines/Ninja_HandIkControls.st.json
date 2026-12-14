@@ -1,0 +1,111 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_handikcontrols",
+  "initial": "HandIkIdle",
+  "inputs": {
+    "HandIkOn": "bool",
+    "HandIkWeight": "float",
+    "LeftHandTargetX": "float",
+    "LeftHandTargetY": "float",
+    "RightHandTargetX": "float",
+    "RightHandTargetY": "float"
+  },
+  "kind": "ST",
+  "name": "Ninja_HandIkControls",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "HandIkIdle": {
+      "mode": "motion",
+      "name": "HandIkIdle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Walk": {
+      "mode": "motion",
+      "name": "Walk",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 1.6
+      }
+    }
+  },
+  "transitionOrder": [
+    "Walk",
+    "WalkSlow",
+    "Stop"
+  ],
+  "transitions": {
+    "Stop": {
+      "blendMs": 250,
+      "from": "Walk",
+      "priority": 12,
+      "to": "HandIkIdle",
+      "when": "idle"
+    },
+    "Walk": {
+      "blendMs": 200,
+      "from": "HandIkIdle",
+      "priority": 12,
+      "to": "Walk",
+      "when": "running"
+    },
+    "WalkSlow": {
+      "blendMs": 200,
+      "from": "HandIkIdle",
+      "priority": 10,
+      "to": "Walk",
+      "when": "walking"
+    }
+  },
+  "variables": {
+    "HandIkOn": {
+      "name": "HandIkOn",
+      "value": true
+    },
+    "HandIkWeight": {
+      "max": 1,
+      "min": 0,
+      "name": "HandIkWeight",
+      "type": "float",
+      "value": 1
+    },
+    "LeftHandTargetX": {
+      "max": 1.5,
+      "min": -1.5,
+      "name": "LeftHandTargetX",
+      "type": "float",
+      "value": 0.25
+    },
+    "LeftHandTargetY": {
+      "max": 2.5,
+      "min": 0,
+      "name": "LeftHandTargetY",
+      "type": "float",
+      "value": 1.25
+    },
+    "RightHandTargetX": {
+      "max": 1.5,
+      "min": -1.5,
+      "name": "RightHandTargetX",
+      "type": "float",
+      "value": -0.25
+    },
+    "RightHandTargetY": {
+      "max": 2.5,
+      "min": 0,
+      "name": "RightHandTargetY",
+      "type": "float",
+      "value": 1.25
+    }
+  },
+  "version": 1
+}

@@ -1,0 +1,36 @@
+{
+  "asset": "Orc_Troll",
+  "bindings": {
+    "Idle": "Idle",
+    "Ragdoll": "KnockedDown",
+    "Roar": "Roar",
+    "SlamTwo": "SlamTwo",
+    "Walk": "Walk"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "KnockedDown": "KnockedDown",
+    "Roar": "Roar",
+    "SlamTwo": "SlamTwo",
+    "Walk": "Walk"
+  },
+  "format": "MotionGraph",
+  "id": "char_orcs_troll",
+  "kind": "Character",
+  "name": "Orcs_Troll",
+  "ragdoll": "ragdoll_orc_troll",
+  "rig": {
+    "height": 0.05,
+    "left": "Bip01 L Foot",
+    "look_bone": "Bip01 Head",
+    "op": "rig",
+    "right": "Bip01 R Foot",
+    "torso": "Bip01 Spine1",
+    "weight": 0.85
+  },
+  "script": "res://scripts/orcs_behavior.gd",
+  "skeleton": "sk_orc_troll",
+  "st": "st_orcs_troll",
+  "version": 1
+}

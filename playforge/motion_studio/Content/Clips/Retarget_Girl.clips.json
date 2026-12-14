@@ -1,0 +1,67 @@
+{
+  "bundles": {
+    "default": {
+      "clipCount": 7,
+      "compressedBytes": 54641,
+      "resource": "res://.cooked/Anims/Retarget_Girl/default.anim.res"
+    }
+  },
+  "characterId": "Retarget_Girl",
+  "clips": {
+    "CapeWalk": {
+      "bundle": "default",
+      "compressedBytes": 7806,
+      "durationMs": 1000,
+      "loop": false,
+      "tracks": 49
+    },
+    "Dive": {
+      "bundle": "default",
+      "compressedBytes": 7806,
+      "durationMs": 1333,
+      "loop": false,
+      "tracks": 52
+    },
+    "NinjaWalk": {
+      "bundle": "default",
+      "compressedBytes": 7806,
+      "durationMs": 967,
+      "loop": false,
+      "tracks": 46
+    },
+    "RunJump": {
+      "bundle": "default",
+      "compressedBytes": 7806,
+      "durationMs": 1367,
+      "loop": false,
+      "tracks": 50
+    },
+    "Walk": {
+      "bundle": "default",
+      "compressedBytes": 7806,
+      "durationMs": 1000,
+      "loop": false,
+      "tracks": 49
+    },
+    "WalkBack": {
+      "bundle": "default",
+      "compressedBytes": 7806,
+      "durationMs": 1200,
+      "loop": false,
+      "tracks": 49
+    },
+    "WalkSlow": {
+      "bundle": "default",
+      "compressedBytes": 7806,
+      "durationMs": 1333,
+      "loop": false,
+      "tracks": 49
+    }
+  },
+  "cookedModelBytes": 719819,
+  "format": "MotionGraph",
+  "kind": "Clips",
+  "modelScene": "res://.cooked/Models/Retarget_Girl/model.scn",
+  "rawGlbBytes": 1277192,
+  "version": 1
+}

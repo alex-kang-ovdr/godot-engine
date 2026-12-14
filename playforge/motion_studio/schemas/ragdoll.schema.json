@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://playforge.dev/schemas/motionflow/v6/ragdoll.schema.json",
+  "title": "MotionFlow v6 Ragdoll Preset",
+  "type": "object",
+  "required": ["format", "kind", "version", "id", "skeleton", "origin", "anchor", "bodies", "bodyOrder"],
+  "properties": {
+    "format": { "const": "MotionGraph" },
+    "kind": { "const": "Ragdoll" },
+    "version": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "name": { "type": "string" },
+    "skeleton": { "type": "string", "minLength": 1 },
+    "origin": { "type": "string", "minLength": 1 },
+    "anchor": { "type": "string", "minLength": 1 },
+    "offset": { "type": "number", "minimum": 0 },
+    "faceAxis": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+    "driveSpeed": { "type": "number" },
+    "driveStiffness": { "type": "number" },
+    "gravityCutoff": { "type": "number" },
+    "damping": { "type": "number" },
+    "stabilization": { "type": "number" },
+    "inertiaScale": { "type": "number" },
+    "softStiffness": { "type": "number" },
+    "presets": { "type": "object" },
+    "bodies": { "type": "object", "minProperties": 1 },
+    "bodyOrder": { "type": "array", "items": { "type": "string" } },
+    "joints": { "type": "array" },
+    "exclusions": { "type": "array" }
+  }
+}

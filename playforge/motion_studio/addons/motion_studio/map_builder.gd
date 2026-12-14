@@ -527,3 +527,133 @@ func pack(world: Node3D) -> PackedScene:
 		error = "맵을 장면으로 변환할 수 없습니다."
 		return null
 	return scene
+
+# Loads Cooked Godot binary resources (.character.res / .st.res / .ragdoll.res / model.scn / *.anim.res)
+# Zero GLTFDocument parsing and zero JSON parsing at runtime.
+func load_cooked_character(world: Node3D, char_res_path: String) -> bool:
+	var ch_res = ResourceLoader.load(char_res_path)
+	if ch_res == null or not ("character_id" in ch_res):
+		error = "Cooked character resource load failed: " + char_res_path
+		return false
+	var st_res = ResourceLoader.load(str(ch_res.st_data_path))
+	if st_res == null or not ("graph_payload" in st_res):
+		error = "Cooked ST resource load failed: " + str(ch_res.st_data_path)
+		return false
+	var model_ps := ResourceLoader.load(str(ch_res.model_scene_path)) as PackedScene
+	if model_ps == null:
+		error = "Cooked model scene load failed: " + str(ch_res.model_scene_path)
+		return false
+	var model := model_ps.instantiate()
+	var skels := model.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		model.free()
+		error = "Cooked model scene missing Skeleton3D"
+		return false
+
+	var character := Controller.new()
+	if str(ch_res.ragdoll_data_path) != "":
+		var rag_res = ResourceLoader.load(str(ch_res.ragdoll_data_path))
+		if rag_res == null or not ("profile_v1" in rag_res):
+			character.free()
+			model.free()
+			error = "Cooked ragdoll resource load failed"
+			return false
+		error = character.physical.load_profile_dict(rag_res.profile_v1)
+		if error != "":
+			character.free()
+			model.free()
+			return false
+		character.physics_asset = str(ch_res.ragdoll_data_path)
+	character.name = "Character"
+	character.controlled = true
+	character.pelvis_compensation = 0.0
+	world.add_child(character)
+	model.name = "Model"
+	character.add_child(model)
+	skeleton_path = character.get_path_to(skels[0])
+
+	var capsule := CollisionShape3D.new()
+	capsule.shape = CapsuleShape3D.new()
+	capsule.shape.height = 1.92
+	capsule.shape.radius = 0.32
+	capsule.position.y = 0.96
+	character.add_child(capsule)
+	var player := AnimationPlayer.new()
+	player.name = "AnimationPlayer"
+	character.add_child(player)
+	player.add_animation_library("", AnimationLibrary.new())
+
+	actor = character
+	folder = ROOT.path_join(str(ch_res.asset_name))
+	bindings.clear()
+	imported_clips.clear()
+	manifest = {"clips": {}}
+	for bname in ch_res.clip_bundle_paths:
+		var lib_res := ResourceLoader.load(str(ch_res.clip_bundle_paths[bname])) as AnimationLibrary
+		if lib_res == null:
+			continue
+		for cname in lib_res.get_animation_list():
+			var cstr := str(cname)
+			imported_clips[cstr] = lib_res.get_animation(cname)
+			manifest.clips[cstr] = {}
+	if "clip_pool" in actor:
+		actor.clip_pool = imported_clips
+	actor.graph = st_res.graph_payload.duplicate(true)
+	for slot in ch_res.clip_bindings:
+		var clip_name := str(ch_res.clip_bindings[slot])
+		if actor.graph.nodes.has(str(slot)) and imported_clips.has(clip_name):
+			bind_motion(str(slot), clip_name)
+	if float(ch_res.run_speed_override) > 0.0:
+		actor.run_speed = float(ch_res.run_speed_override)
+	return true
+
+# Loads Authoring MotionFlow v6 text SSOT (*.character.json + *.st.json + *.layout.json + *.ragdoll.json).
+func load_v6_character(world: Node3D, char_json_path: String) -> Dictionary:
+	const Codec = preload("res://runtime/motion_v6_codec.gd")
+	var cb := FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(char_json_path))
+	var cr := Codec.validate_raw_bytes(cb)
+	if not cr.ok:
+		error = str(cr.error)
+		return {"ok": false, "error": error}
+	var char_doc: Dictionary = cr.data
+	var base_content := char_json_path.get_base_dir().get_base_dir()
+	var st_file := base_content.path_join("StateMachines/%s.st.json" % char_json_path.get_file().trim_suffix(".character.json"))
+	var lay_file := base_content.path_join("Layouts/%s.layout.json" % char_json_path.get_file().trim_suffix(".character.json"))
+	var sr := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(st_file)))
+	if not sr.ok:
+		error = str(sr.error)
+		return {"ok": false, "error": error}
+	var st_doc: Dictionary = sr.data
+	var lay_doc := {}
+	if FileAccess.file_exists(ProjectSettings.globalize_path(lay_file)):
+		var lr := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(lay_file)))
+		if lr.ok:
+			lay_doc = lr.data
+	var asset_name := str(char_doc.get("asset", ""))
+	if not add_actor(world, asset_name):
+		return {"ok": false, "error": error}
+	if char_doc.get("ragdoll", null) != null and str(char_doc.ragdoll) != "":
+		var rfile := base_content.path_join("Ragdolls/%s.ragdoll.json" % asset_name)
+		if FileAccess.file_exists(ProjectSettings.globalize_path(rfile)):
+			var rr := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(rfile)))
+			if rr.ok:
+				var perr: String = actor.physical.load_profile_dict(rr.data)
+				if perr == "":
+					actor.physics_asset = rfile
+	actor.graph = Codec.v6_st_and_layout_to_graph(st_doc, lay_doc, char_doc)
+	var cbinds: Dictionary = char_doc.get("bindings", {})
+	for slot in cbinds:
+		if actor.graph.nodes.has(str(slot)):
+			bind_motion(str(slot), str(cbinds[slot]))
+	if float(char_doc.get("runSpeed", -1.0)) > 0.0:
+		actor.run_speed = float(char_doc.runSpeed)
+	return {
+		"ok": true,
+		"char_path": char_json_path,
+		"st_path": st_file,
+		"layout_path": lay_file,
+		"char_doc": char_doc,
+		"st_doc": st_doc,
+		"layout_doc": lay_doc,
+		"st_sha256": Codec.compute_sha256_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(st_file))),
+	}

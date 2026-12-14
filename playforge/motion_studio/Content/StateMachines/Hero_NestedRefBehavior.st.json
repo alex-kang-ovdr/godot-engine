@@ -1,0 +1,66 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_nestedrefbehavior",
+  "initial": "SubRoot",
+  "inputs": {
+    "NestedMode": "int"
+  },
+  "kind": "ST",
+  "name": "Hero_NestedRefBehavior",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "CombatSub": {
+      "group": "NestedRef",
+      "name": "CombatSub",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "SubRoot": {
+      "group": "NestedRef",
+      "name": "SubRoot",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "EnterSub",
+    "ExitSub"
+  ],
+  "transitions": {
+    "EnterSub": {
+      "blendMs": 170,
+      "from": "SubRoot",
+      "key": "N",
+      "priority": 20,
+      "to": "CombatSub",
+      "when": "event"
+    },
+    "ExitSub": {
+      "blendMs": 170,
+      "from": "CombatSub",
+      "key": "N",
+      "priority": 20,
+      "to": "SubRoot",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "NestedMode": {
+      "max": 1,
+      "min": 0,
+      "name": "NestedMode",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

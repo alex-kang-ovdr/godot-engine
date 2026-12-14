@@ -1,0 +1,75 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_footikcontrols",
+  "initial": "Idle",
+  "inputs": {
+    "FootIkOn": "bool",
+    "SlopePitch": "float"
+  },
+  "kind": "ST",
+  "name": "Hero_FootIkControls",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Walk": {
+      "name": "Walk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.8
+      }
+    }
+  },
+  "transitionOrder": [
+    "Go",
+    "GoSlow",
+    "Stop"
+  ],
+  "transitions": {
+    "Go": {
+      "blendMs": 160,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Walk",
+      "when": "running"
+    },
+    "GoSlow": {
+      "blendMs": 160,
+      "from": "Idle",
+      "priority": 10,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "Stop": {
+      "blendMs": 200,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    }
+  },
+  "variables": {
+    "FootIkOn": {
+      "name": "FootIkOn",
+      "value": true
+    },
+    "SlopePitch": {
+      "max": 30,
+      "min": -30,
+      "name": "SlopePitch",
+      "type": "float",
+      "value": 0
+    }
+  },
+  "version": 1
+}

@@ -50,3 +50,15 @@ static func store_rig(encoded: String) -> Dictionary:
 		file.close()
 	if FileAccess.get_sha256(path)!=digest: return {"error":"저장된 리그가 원본과 다릅니다."}
 	return {"sha256":digest}
+
+static func load_glb_prop_scene(glb_path: String) -> Node:
+	if not FileAccess.file_exists(glb_path):
+		return null
+	var f := FileAccess.open(glb_path, FileAccess.READ)
+	if not f:
+		return null
+	var doc := GLTFDocument.new()
+	var st := GLTFState.new()
+	if doc.append_from_buffer(f.get_buffer(f.get_length()), "", st) != OK:
+		return null
+	return doc.generate_scene(st)

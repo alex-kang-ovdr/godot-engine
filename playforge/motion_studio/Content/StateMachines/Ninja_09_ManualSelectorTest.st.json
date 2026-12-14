@@ -1,0 +1,134 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_09_manualselectortest",
+  "initial": "SelectorIdle",
+  "inputs": {
+    "SelectorIndex": "int"
+  },
+  "kind": "ST",
+  "name": "Ninja_09_ManualSelectorTest",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "IdleImpatient": {
+      "mode": "motion",
+      "name": "IdleImpatient",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "KickLeft": {
+      "mode": "once",
+      "name": "KickLeft",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "Scan": {
+      "mode": "motion",
+      "name": "Scan",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "SelectorIdle": {
+      "generator": {
+        "clips": [
+          "SelectorIdle",
+          "IdleImpatient",
+          "Scan"
+        ],
+        "kind": "selector",
+        "params": {
+          "var": "SelectorIndex"
+        }
+      },
+      "mode": "motion",
+      "name": "SelectorIdle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "Trigger",
+    "Done",
+    "Alt1",
+    "Alt1B",
+    "Alt2",
+    "Alt2B"
+  ],
+  "transitions": {
+    "Alt1": {
+      "blendMs": 200,
+      "from": "SelectorIdle",
+      "key": "7",
+      "priority": 10,
+      "to": "IdleImpatient",
+      "when": "event"
+    },
+    "Alt1B": {
+      "blendMs": 200,
+      "from": "IdleImpatient",
+      "key": "7",
+      "priority": 10,
+      "to": "SelectorIdle",
+      "when": "event"
+    },
+    "Alt2": {
+      "blendMs": 200,
+      "from": "SelectorIdle",
+      "key": "8",
+      "priority": 10,
+      "to": "Scan",
+      "when": "event"
+    },
+    "Alt2B": {
+      "blendMs": 200,
+      "from": "Scan",
+      "key": "8",
+      "priority": 10,
+      "to": "SelectorIdle",
+      "when": "event"
+    },
+    "Done": {
+      "blendMs": 200,
+      "from": "KickLeft",
+      "priority": 15,
+      "to": "SelectorIdle",
+      "when": "finished"
+    },
+    "Trigger": {
+      "blendMs": 200,
+      "from": "SelectorIdle",
+      "key": "F",
+      "priority": 20,
+      "to": "KickLeft",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "SelectorIndex": {
+      "max": 2,
+      "min": 0,
+      "name": "SelectorIndex",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

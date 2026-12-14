@@ -1,0 +1,92 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_04_attachments",
+  "initial": "FightIdle",
+  "inputs": {
+    "StaffAttached": "bool"
+  },
+  "kind": "ST",
+  "name": "Ninja_04_Attachments",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "FightIdle": {
+      "mode": "motion",
+      "name": "FightIdle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Idle": {
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "KickRight": {
+      "mode": "once",
+      "name": "KickRight",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "ToggleAttach",
+    "ReAttach",
+    "Strike",
+    "Recover"
+  ],
+  "transitions": {
+    "ReAttach": {
+      "blendMs": 250,
+      "from": "Idle",
+      "key": "Q",
+      "priority": 20,
+      "to": "FightIdle",
+      "when": "event"
+    },
+    "Recover": {
+      "blendMs": 200,
+      "from": "KickRight",
+      "priority": 15,
+      "to": "FightIdle",
+      "when": "finished"
+    },
+    "Strike": {
+      "blendMs": 150,
+      "from": "FightIdle",
+      "key": "F",
+      "priority": 25,
+      "to": "KickRight",
+      "when": "event"
+    },
+    "ToggleAttach": {
+      "blendMs": 250,
+      "from": "FightIdle",
+      "key": "Q",
+      "priority": 20,
+      "to": "Idle",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "StaffAttached": {
+      "name": "StaffAttached",
+      "value": true
+    }
+  },
+  "version": 1
+}

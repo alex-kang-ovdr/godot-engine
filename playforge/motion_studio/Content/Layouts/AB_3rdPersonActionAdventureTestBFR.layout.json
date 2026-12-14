@@ -1,0 +1,24 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_ab_3rdpersonactionadventuretestbfr",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -200,
+      "y": 0
+    },
+    "Run": {
+      "x": 40,
+      "y": 100
+    },
+    "Sprint": {
+      "x": 280,
+      "y": 0
+    },
+    "Walk": {
+      "x": 40,
+      "y": -100
+    }
+  },
+  "version": 1
+}

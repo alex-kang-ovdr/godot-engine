@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_allviewers",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -160,
+      "y": 0
+    },
+    "LookAround": {
+      "x": 120,
+      "y": 0
+    },
+    "Walk": {
+      "x": 120,
+      "y": 150
+    }
+  },
+  "version": 1
+}

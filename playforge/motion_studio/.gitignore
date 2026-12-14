@@ -1,8 +1,10 @@
 .godot/
 engine/
 .local-assets/
+.cooked/
 test-results/
 __pycache__/
 *.pyc
 *.log
 *.exit
+*.take.res

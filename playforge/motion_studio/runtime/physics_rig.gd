@@ -23,6 +23,12 @@ var old_mask: int
 
 func load_profile(path: String) -> String:
 	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not data is Dictionary:
+		return "MotionStudio 물리 리그 JSON 파싱 실패"
+	return load_profile_dict(data)
+
+func load_profile_dict(raw_data: Dictionary) -> String:
+	var data: Dictionary = preload("res://runtime/motion_v6_codec.gd").v6_ragdoll_to_physics_v1(raw_data) if raw_data.get("kind", "") == "Ragdoll" else raw_data
 	var error := Profile.validate(data)
 	if error: return error
 	source = data

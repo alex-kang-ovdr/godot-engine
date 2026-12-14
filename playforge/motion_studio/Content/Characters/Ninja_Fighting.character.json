@@ -1,0 +1,33 @@
+{
+  "asset": "Ninja",
+  "bindings": {
+    "FightIdle": "FightIdle",
+    "KickLeft": "KickLeft",
+    "KickRight": "KickRight",
+    "KickSoccer": "KickSoccer"
+  },
+  "bt": null,
+  "clips": {
+    "FightIdle": "FightIdle",
+    "KickLeft": "KickLeft",
+    "KickRight": "KickRight",
+    "KickSoccer": "KickSoccer"
+  },
+  "format": "MotionGraph",
+  "id": "char_ninja_fighting",
+  "kind": "Character",
+  "name": "Ninja_Fighting",
+  "ragdoll": "ragdoll_ninja",
+  "rig": {
+    "height": 0.05,
+    "left": "Bip01 L Foot",
+    "op": "rig",
+    "right": "Bip01 R Foot",
+    "torso": "Bip01 Spine1",
+    "weight": 0.85
+  },
+  "script": "res://scripts/ninja_behavior.gd",
+  "skeleton": "sk_ninja",
+  "st": "st_ninja_fighting",
+  "version": 1
+}

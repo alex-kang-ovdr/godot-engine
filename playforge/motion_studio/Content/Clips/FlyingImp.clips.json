@@ -1,0 +1,116 @@
+{
+  "bundles": {
+    "default": {
+      "clipCount": 14,
+      "compressedBytes": 174895,
+      "resource": "res://.cooked/Anims/FlyingImp/default.anim.res"
+    }
+  },
+  "characterId": "FlyingImp",
+  "clips": {
+    "AttachSword": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 1067,
+      "loop": false,
+      "tracks": 71
+    },
+    "AttackSword": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 1067,
+      "loop": false,
+      "tracks": 68
+    },
+    "BackwardsGun": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 700,
+      "loop": false,
+      "tracks": 70
+    },
+    "BackwardsSword": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 700,
+      "loop": false,
+      "tracks": 70
+    },
+    "FastForwardGun": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 633,
+      "loop": false,
+      "tracks": 122
+    },
+    "FastForwardSword": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 633,
+      "loop": false,
+      "tracks": 122
+    },
+    "FlyBackwards": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 1667,
+      "loop": false,
+      "tracks": 74
+    },
+    "FlyForward": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 1667,
+      "loop": false,
+      "tracks": 72
+    },
+    "FlyLeft": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 1667,
+      "loop": false,
+      "tracks": 91
+    },
+    "ForwardSword": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 900,
+      "loop": false,
+      "tracks": 71
+    },
+    "Idle": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 1667,
+      "loop": false,
+      "tracks": 71
+    },
+    "NeutralGun": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 1067,
+      "loop": false,
+      "tracks": 70
+    },
+    "ShootLong": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 1067,
+      "loop": false,
+      "tracks": 76
+    },
+    "ShootShort": {
+      "bundle": "default",
+      "compressedBytes": 12493,
+      "durationMs": 1067,
+      "loop": false,
+      "tracks": 76
+    }
+  },
+  "cookedModelBytes": 712966,
+  "format": "MotionGraph",
+  "kind": "Clips",
+  "modelScene": "res://.cooked/Models/FlyingImp/model.scn",
+  "rawGlbBytes": 2053244,
+  "version": 1
+}

@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_01_locomotion",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": 80,
+      "y": 140
+    },
+    "IdleToRun": {
+      "x": 320,
+      "y": 60
+    },
+    "Run": {
+      "x": 560,
+      "y": 140
+    }
+  },
+  "version": 1
+}

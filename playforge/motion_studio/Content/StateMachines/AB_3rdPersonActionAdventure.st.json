@@ -1,0 +1,189 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ab_3rdpersonactionadventure",
+  "initial": "Idle",
+  "inputs": {
+    "RadialSlice": "int",
+    "WalkSpeed": "float",
+    "WeaponDrawn": "bool",
+    "WeaponType": "int"
+  },
+  "kind": "ST",
+  "name": "AB_3rdPersonActionAdventure",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "group": "Locomotion",
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "IdleSword": {
+      "group": "Combat",
+      "name": "IdleSword",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Run": {
+      "group": "Locomotion",
+      "name": "Run",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 4.5
+      }
+    },
+    "SwordAttack0": {
+      "group": "Combat",
+      "name": "SwordAttack0",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "SwordDraw": {
+      "group": "Combat",
+      "name": "SwordDraw",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "VaultWall": {
+      "group": "Parkour",
+      "name": "VaultWall",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 2.5
+      }
+    }
+  },
+  "transitionOrder": [
+    "RunStart",
+    "WalkStart",
+    "RunStop",
+    "WeaponToggle",
+    "DrawDone",
+    "Sheath",
+    "Attack",
+    "AttackDone",
+    "Vault",
+    "VaultDone"
+  ],
+  "transitions": {
+    "Attack": {
+      "blendMs": 80,
+      "from": "IdleSword",
+      "key": "F",
+      "priority": 30,
+      "to": "SwordAttack0",
+      "when": "event"
+    },
+    "AttackDone": {
+      "blendMs": 170,
+      "from": "SwordAttack0",
+      "priority": 20,
+      "to": "IdleSword",
+      "when": "finished"
+    },
+    "DrawDone": {
+      "blendMs": 130,
+      "from": "SwordDraw",
+      "priority": 20,
+      "to": "IdleSword",
+      "when": "finished"
+    },
+    "RunStart": {
+      "blendMs": 170,
+      "from": "Idle",
+      "priority": 10,
+      "to": "Run",
+      "when": "running"
+    },
+    "RunStop": {
+      "blendMs": 200,
+      "from": "Run",
+      "priority": 10,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "Sheath": {
+      "blendMs": 170,
+      "from": "IdleSword",
+      "key": "Q",
+      "priority": 25,
+      "to": "Idle",
+      "when": "event"
+    },
+    "Vault": {
+      "blendMs": 100,
+      "from": "Run",
+      "key": "V",
+      "priority": 25,
+      "to": "VaultWall",
+      "when": "event"
+    },
+    "VaultDone": {
+      "blendMs": 170,
+      "from": "VaultWall",
+      "priority": 20,
+      "to": "Run",
+      "when": "finished"
+    },
+    "WalkStart": {
+      "blendMs": 170,
+      "from": "Idle",
+      "priority": 9,
+      "to": "Run",
+      "when": "walking"
+    },
+    "WeaponToggle": {
+      "blendMs": 130,
+      "from": "Idle",
+      "key": "Q",
+      "priority": 25,
+      "to": "SwordDraw",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "RadialSlice": {
+      "max": 7,
+      "min": 0,
+      "name": "RadialSlice",
+      "type": "int",
+      "value": 0
+    },
+    "WalkSpeed": {
+      "max": 6,
+      "min": 0,
+      "name": "WalkSpeed",
+      "type": "float",
+      "value": 0
+    },
+    "WeaponDrawn": {
+      "name": "WeaponDrawn",
+      "value": false
+    },
+    "WeaponType": {
+      "max": 2,
+      "min": 0,
+      "name": "WeaponType",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

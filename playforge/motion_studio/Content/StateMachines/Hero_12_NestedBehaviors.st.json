@@ -1,0 +1,86 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_12_nestedbehaviors",
+  "initial": "SubBehavior",
+  "inputs": {
+    "PlaybackSpeed": "float"
+  },
+  "kind": "ST",
+  "name": "Hero_12_NestedBehaviors",
+  "states": {
+    "ReferenceBehavior": {
+      "behaviorRef": "NestedBehaviorsReferenceBehavior",
+      "group": "BehaviorRefs",
+      "name": "Ref: SlowWalk",
+      "playback": {
+        "clip_speed": 1,
+        "launch": 0,
+        "loop": true,
+        "speed": 0,
+        "speed_var": "PlaybackSpeed"
+      }
+    },
+    "SubBehavior": {
+      "group": "SubSM",
+      "name": "SubBehavior",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "SubBehaviorReferenceBehavior": {
+      "behaviorRef": "NestedBehaviorsReferenceSubBehavior",
+      "group": "BehaviorRefs",
+      "name": "Ref: SubRun",
+      "playback": {
+        "clip_speed": 1,
+        "launch": 0,
+        "loop": true,
+        "speed": 0,
+        "speed_var": "PlaybackSpeed"
+      }
+    }
+  },
+  "transitionOrder": [
+    "ToRef",
+    "ToSubRef",
+    "ToSub"
+  ],
+  "transitions": {
+    "ToRef": {
+      "blendMs": 160,
+      "eventName": "ToReferenceBehavior",
+      "from": "*",
+      "priority": 40,
+      "to": "ReferenceBehavior",
+      "when": "event"
+    },
+    "ToSub": {
+      "blendMs": 160,
+      "eventName": "ToSubBehavior",
+      "from": "*",
+      "priority": 45,
+      "to": "SubBehavior",
+      "when": "event"
+    },
+    "ToSubRef": {
+      "blendMs": 160,
+      "eventName": "ToSubBehaviorReferenceBehavior",
+      "from": "*",
+      "priority": 40,
+      "to": "SubBehaviorReferenceBehavior",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "PlaybackSpeed": {
+      "max": 3,
+      "min": 0.2,
+      "name": "PlaybackSpeed",
+      "type": "float",
+      "value": 1
+    }
+  },
+  "version": 1
+}

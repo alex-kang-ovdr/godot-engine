@@ -1,0 +1,523 @@
+{
+  "format": "MotionGraph",
+  "id": "st_soldier",
+  "initial": "Breathe",
+  "inputs": {
+    "AimWeight": "float",
+    "AimX": "float",
+    "AimY": "float",
+    "AngularSpeed": "float",
+    "BreatheSpeed": "float",
+    "IsKneeling": "bool",
+    "IsPlanted": "bool",
+    "LinearSpeed": "float",
+    "WeaponMode": "int"
+  },
+  "kind": "ST",
+  "name": "Soldier",
+  "returnPrevEvent": "ReturnPrev",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/soldier_behavior.gd"
+  },
+  "states": {
+    "AimDown": {
+      "group": "KneelSM",
+      "mode": "motion",
+      "name": "Aim Down Clip",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "AimForward": {
+      "group": "KneelSM",
+      "mode": "motion",
+      "name": "Aim Forward Overlay",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "AimLeft": {
+      "group": "KneelSM",
+      "mode": "motion",
+      "name": "Aim Left Clip",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "AimRight": {
+      "group": "KneelSM",
+      "mode": "motion",
+      "name": "Aim Right Clip",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "AimUp": {
+      "group": "KneelSM",
+      "mode": "motion",
+      "name": "Aim Up Clip",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Breathe": {
+      "group": "IdleSM",
+      "layer": {
+        "additive": false,
+        "bone": "Chest_M",
+        "clip": "AimForward",
+        "weight": 0,
+        "weight_var": "AimWeight"
+      },
+      "name": "Breathe (AimLayer)",
+      "playback": {
+        "clip_speed": 1,
+        "launch": 0,
+        "loop": true,
+        "speed": -1,
+        "speed_var": "BreatheSpeed"
+      }
+    },
+    "Death": {
+      "enterEvent": "Die",
+      "exitEvent": "EnterRagdoll",
+      "group": "DeadState",
+      "mode": "once",
+      "name": "Death (Shot Chest)",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "IdleToMove": {
+      "group": "Locomotion",
+      "mode": "once",
+      "name": "IdleToMove (Sel)",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      },
+      "selector": {
+        "clips": [
+          "IdleToMove",
+          "IdleToRun"
+        ],
+        "var_id": "WeaponMode"
+      }
+    },
+    "IdleToRun": {
+      "group": "Locomotion",
+      "mode": "once",
+      "name": "IdleToRun Clip",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "InspectWeapon": {
+      "group": "IdleSM",
+      "mode": "once",
+      "name": "Inspect Weapon",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "Jog": {
+      "group": "Locomotion",
+      "name": "Jog Clip"
+    },
+    "KneelAndAim": {
+      "blend": {
+        "clips": [
+          "AimUp",
+          "AimRight",
+          "AimDown",
+          "AimLeft"
+        ],
+        "max_x": 1,
+        "max_y": 1,
+        "min_x": -1,
+        "min_y": -1,
+        "mode": "var_2d",
+        "param_x": "AimX",
+        "param_y": "AimY"
+      },
+      "group": "KneelSM",
+      "mode": "motion",
+      "name": "Kneel & Aim (2D)",
+      "onEnterSet": {
+        "AimWeight": 1,
+        "IsKneeling": true
+      },
+      "onExitSet": {
+        "IsKneeling": false
+      },
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "LookAround": {
+      "group": "IdleSM",
+      "mode": "motion",
+      "name": "Look Around",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Move": {
+      "blend": {
+        "clips": [
+          "Breathe",
+          "Move",
+          "Jog",
+          "Run"
+        ],
+        "max_x": 6,
+        "min_x": 0,
+        "mode": "var_1d",
+        "param_x": "LinearSpeed"
+      },
+      "group": "Locomotion",
+      "layer": {
+        "additive": false,
+        "bone": "Chest_M",
+        "clip": "AimForward",
+        "weight": 0,
+        "weight_var": "AimWeight"
+      },
+      "name": "Move (Walk/Jog/Run)"
+    },
+    "Patrol": {
+      "group": "IdleSM",
+      "name": "Patrol"
+    },
+    "Ragdoll": {
+      "group": "DeadState",
+      "mode": "ragdoll",
+      "name": "Full Ragdoll (15-Body)",
+      "physics": {
+        "ccd": true,
+        "damping": 2,
+        "drive": 0.4,
+        "friction": 0.7,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      }
+    },
+    "Run": {
+      "group": "Locomotion",
+      "name": "Run Clip"
+    },
+    "Turn180Run": {
+      "group": "Locomotion",
+      "mode": "once",
+      "name": "Turn 180 Run",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "Vault": {
+      "group": "Locomotion",
+      "mode": "once",
+      "name": "Low Wall Vault",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 2.4
+      }
+    }
+  },
+  "transitionOrder": [
+    "BreatheToMove",
+    "BreatheToRun",
+    "SpeedToMove",
+    "MoveToBreathe",
+    "GoEv",
+    "IdleToMoveDone",
+    "IdleLookEv",
+    "InspectEv",
+    "InspectDone",
+    "PatrolEv",
+    "StopEv",
+    "Turn180Ev",
+    "Turn180Done",
+    "VaultEv",
+    "VaultDone",
+    "ToggleKneelTo",
+    "ToggleKneelMove",
+    "KneelToBreathe",
+    "DieEv",
+    "CollapseSensor",
+    "DeathToRagdoll",
+    "ReviveEv"
+  ],
+  "transitions": {
+    "BreatheToMove": {
+      "blendMs": 160,
+      "from": "Breathe",
+      "priority": 12,
+      "to": "Move",
+      "when": "walking"
+    },
+    "BreatheToRun": {
+      "blendMs": 140,
+      "from": "Breathe",
+      "priority": 14,
+      "to": "Move",
+      "when": "running"
+    },
+    "CollapseSensor": {
+      "blendMs": 50,
+      "from": "*",
+      "priority": 92,
+      "to": "Ragdoll",
+      "when": "sensor:collapse"
+    },
+    "DeathToRagdoll": {
+      "abutEnd": true,
+      "blendMs": 80,
+      "from": "Death",
+      "priority": 90,
+      "to": "Ragdoll",
+      "when": "finished"
+    },
+    "DieEv": {
+      "blendMs": 80,
+      "eventName": "Die",
+      "from": "*",
+      "priority": 95,
+      "to": "Death",
+      "when": "event"
+    },
+    "GoEv": {
+      "blendMs": 140,
+      "eventName": "Go",
+      "from": "Breathe",
+      "priority": 30,
+      "to": "IdleToMove",
+      "when": "event"
+    },
+    "IdleLookEv": {
+      "blendMs": 180,
+      "eventName": "IdleLookAround",
+      "from": "Breathe",
+      "priority": 35,
+      "to": "LookAround",
+      "when": "event"
+    },
+    "IdleToMoveDone": {
+      "blendMs": 140,
+      "from": "IdleToMove",
+      "priority": 25,
+      "to": "Move",
+      "when": "finished"
+    },
+    "InspectDone": {
+      "blendMs": 180,
+      "from": "InspectWeapon",
+      "priority": 25,
+      "to": "Breathe",
+      "when": "finished"
+    },
+    "InspectEv": {
+      "blendMs": 150,
+      "eventName": "IdleInspectWeapon",
+      "from": "Breathe",
+      "priority": 38,
+      "to": "InspectWeapon",
+      "when": "event"
+    },
+    "KneelToBreathe": {
+      "blendMs": 180,
+      "eventName": "ToggleKneel",
+      "from": "KneelAndAim",
+      "priority": 65,
+      "to": "Breathe",
+      "when": "event"
+    },
+    "MoveToBreathe": {
+      "blendMs": 180,
+      "from": "Move",
+      "priority": 10,
+      "to": "Breathe",
+      "value": 0.1,
+      "when": "var_lte:LinearSpeed"
+    },
+    "PatrolEv": {
+      "blendMs": 180,
+      "eventName": "IdlePatrol",
+      "from": "Breathe",
+      "priority": 34,
+      "to": "Patrol",
+      "when": "event"
+    },
+    "ReviveEv": {
+      "blendMs": 150,
+      "eventName": "Revive",
+      "from": "Ragdoll",
+      "priority": 96,
+      "to": "Breathe",
+      "when": "event"
+    },
+    "SpeedToMove": {
+      "blendMs": 160,
+      "from": "Breathe",
+      "priority": 16,
+      "to": "Move",
+      "value": 0.35,
+      "when": "var_gt:LinearSpeed"
+    },
+    "StopEv": {
+      "blendMs": 180,
+      "eventName": "Stop",
+      "from": "*",
+      "priority": 50,
+      "to": "Breathe",
+      "when": "event"
+    },
+    "ToggleKneelMove": {
+      "blendMs": 180,
+      "eventName": "ToggleKneel",
+      "from": "Move",
+      "priority": 65,
+      "to": "KneelAndAim",
+      "when": "event"
+    },
+    "ToggleKneelTo": {
+      "blendMs": 180,
+      "eventName": "ToggleKneel",
+      "from": "Breathe",
+      "priority": 65,
+      "to": "KneelAndAim",
+      "when": "event"
+    },
+    "Turn180Done": {
+      "blendMs": 140,
+      "from": "Turn180Run",
+      "priority": 25,
+      "to": "Move",
+      "when": "finished"
+    },
+    "Turn180Ev": {
+      "blendMs": 120,
+      "eventName": "Turn180Run",
+      "from": "*",
+      "priority": 52,
+      "to": "Turn180Run",
+      "when": "event"
+    },
+    "VaultDone": {
+      "blendMs": 140,
+      "from": "Vault",
+      "priority": 25,
+      "to": "Move",
+      "when": "finished"
+    },
+    "VaultEv": {
+      "blendMs": 120,
+      "eventName": "Vault",
+      "from": "*",
+      "priority": 60,
+      "to": "Vault",
+      "uninterruptible": true,
+      "when": "event"
+    }
+  },
+  "variables": {
+    "AimWeight": {
+      "max": 1,
+      "min": 0,
+      "name": "AimWeight (UpperLayer)",
+      "type": "float",
+      "value": 0
+    },
+    "AimX": {
+      "max": 1,
+      "min": -1,
+      "name": "AimX (-1..1)",
+      "type": "float",
+      "value": 0
+    },
+    "AimY": {
+      "max": 1,
+      "min": -1,
+      "name": "AimY (-1..1)",
+      "type": "float",
+      "value": 0
+    },
+    "AngularSpeed": {
+      "max": 180,
+      "min": -180,
+      "name": "AngularSpeed",
+      "type": "float",
+      "value": 0
+    },
+    "BreatheSpeed": {
+      "max": 2,
+      "min": 0.5,
+      "name": "BreatheSpeed",
+      "type": "float",
+      "value": 1
+    },
+    "IsKneeling": {
+      "name": "IsKneeling",
+      "value": false
+    },
+    "IsPlanted": {
+      "name": "IsPlanted",
+      "value": true
+    },
+    "LinearSpeed": {
+      "max": 6,
+      "min": 0,
+      "name": "LinearSpeed (m/s)",
+      "type": "float",
+      "value": 0
+    },
+    "WeaponMode": {
+      "max": 1,
+      "min": 0,
+      "name": "WeaponMode (0:Ready 1:Engaged)",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

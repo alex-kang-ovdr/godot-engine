@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_ninja_08_controlpalettes",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -160,
+      "y": 0
+    },
+    "Knockdown": {
+      "x": 100,
+      "y": 100
+    },
+    "Wave": {
+      "x": 100,
+      "y": -80
+    }
+  },
+  "version": 1
+}

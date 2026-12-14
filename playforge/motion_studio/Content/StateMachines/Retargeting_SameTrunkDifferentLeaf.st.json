@@ -1,0 +1,92 @@
+{
+  "format": "MotionGraph",
+  "id": "st_retargeting_sametrunkdifferentleaf",
+  "initial": "Walk",
+  "inputs": {
+    "RetargetActive": "bool"
+  },
+  "kind": "ST",
+  "name": "Retargeting_SameTrunkDifferentLeaf",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/retargeting_behavior.gd"
+  },
+  "states": {
+    "Dive": {
+      "name": "Dive",
+      "playback": {
+        "launch": 3.5,
+        "loop": false,
+        "speed": 2.5
+      }
+    },
+    "Walk": {
+      "name": "Walk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.6
+      }
+    },
+    "WalkBack": {
+      "name": "WalkBack",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.2
+      }
+    }
+  },
+  "transitionOrder": [
+    "Reverse",
+    "Forward",
+    "DiveJump",
+    "DiveGo",
+    "DiveDone"
+  ],
+  "transitions": {
+    "DiveDone": {
+      "blendMs": 200,
+      "from": "Dive",
+      "priority": 15,
+      "to": "Walk",
+      "when": "finished"
+    },
+    "DiveGo": {
+      "blendMs": 120,
+      "from": "Walk",
+      "key": "F",
+      "priority": 25,
+      "to": "Dive",
+      "when": "event"
+    },
+    "DiveJump": {
+      "blendMs": 120,
+      "from": "Walk",
+      "priority": 26,
+      "to": "Dive",
+      "when": "jumping"
+    },
+    "Forward": {
+      "blendMs": 200,
+      "from": "WalkBack",
+      "priority": 15,
+      "to": "Walk",
+      "when": "released:back"
+    },
+    "Reverse": {
+      "blendMs": 200,
+      "from": "Walk",
+      "priority": 15,
+      "to": "WalkBack",
+      "when": "held:back"
+    }
+  },
+  "variables": {
+    "RetargetActive": {
+      "name": "RetargetActive",
+      "value": true
+    }
+  },
+  "version": 1
+}

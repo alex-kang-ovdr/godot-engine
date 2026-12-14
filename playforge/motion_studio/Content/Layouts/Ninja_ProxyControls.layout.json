@@ -1,0 +1,16 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_ninja_proxycontrols",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -160,
+      "y": 0
+    },
+    "Run": {
+      "x": 140,
+      "y": 0
+    }
+  },
+  "version": 1
+}

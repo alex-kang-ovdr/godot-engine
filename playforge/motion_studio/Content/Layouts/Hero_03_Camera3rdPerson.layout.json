@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_03_camera3rdperson",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -200,
+      "y": 0
+    },
+    "IdleToRun": {
+      "x": 20,
+      "y": -100
+    },
+    "Run": {
+      "x": 240,
+      "y": 0
+    }
+  },
+  "version": 1
+}

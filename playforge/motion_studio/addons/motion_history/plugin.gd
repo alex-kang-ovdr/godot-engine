@@ -3,13 +3,17 @@ extends EditorPlugin
 
 const MotionTab = preload("motion_tab.gd")
 const History = preload("res://addons/motion_studio/map_history.gd")
+const MotionExportPluginClass = preload("res://addons/motion_studio/cook/motion_export_plugin.gd")
 const MENU_OPEN_WINDOW := "MotionStudio · 새 창 열기 (New Window)"
 const MENU_OPEN_FILE := "MotionStudio · 비헤이비어 파일로 새 창 열기..."
 
 var tabs: Array[EditorDock] = []
 var untitled := 0
+var _export_plugin: EditorExportPlugin
 
 func _enter_tree():
+	_export_plugin = MotionExportPluginClass.new()
+	add_export_plugin(_export_plugin)
 	add_tool_menu_item(MENU_OPEN_WINDOW, open_new_window)
 	add_tool_menu_item(MENU_OPEN_FILE, choose_file)
 	open_startup.call_deferred()
@@ -288,6 +292,9 @@ func open_document(file: String, locked := false, allow_duplicate := false):
 	return tab
 
 func _exit_tree():
+	if _export_plugin:
+		remove_export_plugin(_export_plugin)
+		_export_plugin = null
 	remove_tool_menu_item(MENU_OPEN_WINDOW)
 	remove_tool_menu_item(MENU_OPEN_FILE)
 	for tab in tabs:

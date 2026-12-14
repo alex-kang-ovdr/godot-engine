@@ -1,0 +1,96 @@
+{
+  "format": "MotionGraph",
+  "id": "st_aa_animatedgun",
+  "initial": "Idle",
+  "inputs": {
+    "ShotsFired": "int"
+  },
+  "kind": "ST",
+  "name": "AA_AnimatedGun",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/animated_attachments_behavior.gd"
+  },
+  "states": {
+    "FireGun": {
+      "name": "FireGun",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Idle": {
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "RefPose": {
+      "generator": {
+        "clips": [
+          "Idle"
+        ],
+        "kind": "reference_pose",
+        "params": {}
+      },
+      "name": "RefPose",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "ToRefPose",
+    "RefDone",
+    "FireGun",
+    "FireDone"
+  ],
+  "transitions": {
+    "FireDone": {
+      "blendMs": 500,
+      "from": "FireGun",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "FireGun": {
+      "blendMs": 150,
+      "from": "Idle",
+      "key": "F",
+      "priority": 20,
+      "to": "FireGun",
+      "when": "event"
+    },
+    "RefDone": {
+      "blendMs": 500,
+      "from": "RefPose",
+      "key": "F",
+      "priority": 10,
+      "to": "Idle",
+      "when": "event"
+    },
+    "ToRefPose": {
+      "blendMs": 500,
+      "from": "Idle",
+      "key": "R",
+      "priority": 10,
+      "to": "RefPose",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "ShotsFired": {
+      "max": 999,
+      "min": 0,
+      "name": "ShotsFired",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

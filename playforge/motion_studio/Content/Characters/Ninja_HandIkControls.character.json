@@ -1,0 +1,32 @@
+{
+  "asset": "Ninja",
+  "bindings": {
+    "HandIkIdle": "FightIdle",
+    "Walk": "Walk"
+  },
+  "bt": null,
+  "clips": {
+    "FightIdle": "FightIdle",
+    "Walk": "Walk"
+  },
+  "format": "MotionGraph",
+  "id": "char_ninja_handikcontrols",
+  "kind": "Character",
+  "name": "Ninja_HandIkControls",
+  "ragdoll": "ragdoll_ninja",
+  "rig": {
+    "hand_left": "Bip01 L Hand",
+    "hand_right": "Bip01 R Hand",
+    "hand_weight": 1,
+    "height": 0.05,
+    "left": "Bip01 L Foot",
+    "op": "rig",
+    "right": "Bip01 R Foot",
+    "torso": "Bip01 Spine1",
+    "weight": 0.85
+  },
+  "script": "res://scripts/ninja_behavior.gd",
+  "skeleton": "sk_ninja",
+  "st": "st_ninja_handikcontrols",
+  "version": 1
+}

@@ -532,3 +532,44 @@ func atomic_save(file_path: String, content: String, expected_sha256: String = "
 		"saved_at_ms": ts,
 		"file_path": file_path,
 	}
+
+# Atomic multi-file save bundle with backup + full rollback on partial failure
+func save_atomic_bundle(file_text_map: Dictionary, owner_id: String = "", fencing_token: int = -1, expected_shas: Dictionary = {}) -> Dictionary:
+	var backups := {}
+	var shas_out := {}
+	for fp_v in file_text_map:
+		var fp := str(fp_v)
+		var abs := ProjectSettings.globalize_path(fp)
+		if expected_shas.has(fp) and FileAccess.file_exists(abs):
+			var exp_sha := str(expected_shas[fp])
+			var act_sha := compute_file_sha256(abs)
+			if exp_sha != "" and act_sha != exp_sha:
+				return {"ok": false, "error_code": "SHA_CONFLICT", "file_path": fp, "expected_sha256": exp_sha, "actual_sha256": act_sha}
+		if FileAccess.file_exists(abs):
+			backups[abs] = {"existed": true, "bytes": FileAccess.get_file_as_bytes(abs)}
+		else:
+			backups[abs] = {"existed": false}
+	for fp_v in file_text_map:
+		var fp := str(fp_v)
+		var text := str(file_text_map[fp_v])
+		var abs := ProjectSettings.globalize_path(fp)
+		var werr := _atomic_write_text(abs, text)
+		if werr != OK:
+			# Rollback all previously written files
+			for b_abs in backups:
+				var rec: Dictionary = backups[b_abs]
+				if bool(rec.get("existed", false)):
+					var rf := FileAccess.open(b_abs, FileAccess.WRITE)
+					if rf:
+						rf.store_buffer(rec.bytes)
+						rf.close()
+				elif FileAccess.file_exists(b_abs):
+					DirAccess.remove_absolute(b_abs)
+			return {"ok": false, "error_code": "IO_ERROR", "file_path": fp, "io_error": werr, "rolled_back": true}
+		shas_out[fp] = compute_sha256_bytes(text.to_utf8_buffer())
+	if owner_id != "":
+		for fp_v in file_text_map:
+			var clean := sanitize_file_name(str(fp_v))
+			if clean != "":
+				touch_activity(clean, owner_id, now_unix_ms())
+	return {"ok": true, "sha256_map": shas_out, "saved_count": file_text_map.size()}

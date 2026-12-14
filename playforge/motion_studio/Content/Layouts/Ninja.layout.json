@@ -1,0 +1,56 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_ninja",
+  "kind": "Layout",
+  "nodes": {
+    "FightIdle": {
+      "x": 80,
+      "y": 420
+    },
+    "GetupBack": {
+      "x": 980,
+      "y": 320
+    },
+    "GetupFront": {
+      "x": 760,
+      "y": 320
+    },
+    "Idle": {
+      "x": 80,
+      "y": 140
+    },
+    "InAir": {
+      "x": 520,
+      "y": 260
+    },
+    "Jump": {
+      "x": 300,
+      "y": 260
+    },
+    "KickLeft": {
+      "x": 300,
+      "y": 380
+    },
+    "KickRight": {
+      "x": 300,
+      "y": 480
+    },
+    "Knockdown": {
+      "x": 760,
+      "y": 140
+    },
+    "Run": {
+      "x": 520,
+      "y": 140
+    },
+    "RunBlend": {
+      "x": 520,
+      "y": 10
+    },
+    "Walk": {
+      "x": 300,
+      "y": 60
+    }
+  },
+  "version": 1
+}

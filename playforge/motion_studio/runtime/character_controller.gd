@@ -1152,21 +1152,25 @@ func _clear_attachments():
 func _make_prop_visual(shape_name: String, asset_ref: String) -> Dictionary:
 	var out := {"root": null, "anim_player": null}
 	if asset_ref != "":
-		var glb_path := "res://.local-assets/%s/rig.glb" % asset_ref
-		if FileAccess.file_exists(glb_path):
-			var f := FileAccess.open(glb_path, FileAccess.READ)
-			if f:
-				var doc := GLTFDocument.new()
-				var st := GLTFState.new()
-				if doc.append_from_buffer(f.get_buffer(f.get_length()), "", st) == OK:
-					var scene := doc.generate_scene(st)
-					if scene:
-						var aps := scene.find_children("*", "AnimationPlayer", true, false)
-						if not aps.is_empty():
-							out.anim_player = aps[0]
-						scene.scale = Vector3.ONE * 0.35
-						out.root = scene
-						return out
+		var scene: Node = null
+		var cooked_model := "res://.cooked/Assets/%s/model.scn" % asset_ref
+		if ResourceLoader.exists(cooked_model):
+			var ps := ResourceLoader.load(cooked_model) as PackedScene
+			if ps:
+				scene = ps.instantiate()
+		if scene == null:
+			var glb_path := "res://.local-assets/%s/rig.glb" % asset_ref
+			if FileAccess.file_exists(glb_path) and ResourceLoader.exists("res://addons/motion_studio/rig_import.gd"):
+				var rig_imp = load("res://addons/motion_studio/rig_import.gd")
+				if rig_imp and rig_imp.has_method("load_glb_prop_scene"):
+					scene = rig_imp.load_glb_prop_scene(glb_path)
+		if scene:
+			var aps := scene.find_children("*", "AnimationPlayer", true, false)
+			if not aps.is_empty():
+				out.anim_player = aps[0]
+			scene.scale = Vector3.ONE * 0.35
+			out.root = scene
+			return out
 	var holder := Node3D.new()
 	var mi := MeshInstance3D.new()
 	var mat := StandardMaterial3D.new()

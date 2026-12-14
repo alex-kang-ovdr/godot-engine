@@ -1,0 +1,100 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_07_multiplecontrollers",
+  "initial": "Keyframe",
+  "inputs": {
+    "PoweredRagdoll": "bool",
+    "RagdollGain": "float"
+  },
+  "kind": "ST",
+  "name": "Ninja_07_MultipleControllers",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "Keyframe": {
+      "mode": "motion",
+      "name": "Keyframe",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 1.8
+      }
+    },
+    "PoweredRagdoll": {
+      "mode": "ragdoll",
+      "name": "PoweredRagdoll",
+      "physics": {
+        "ccd": true,
+        "damping": 2,
+        "drive": 0.85,
+        "friction": 0.7,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      }
+    },
+    "RigidRagdoll": {
+      "mode": "ragdoll",
+      "name": "RigidRagdoll",
+      "physics": {
+        "ccd": true,
+        "damping": 0.6,
+        "drive": 0,
+        "friction": 0.5,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "ToPowered",
+    "ToRigid",
+    "ToKeyframe"
+  ],
+  "transitions": {
+    "ToKeyframe": {
+      "blendMs": 300,
+      "from": "RigidRagdoll",
+      "key": "9",
+      "priority": 20,
+      "to": "Keyframe",
+      "when": "event"
+    },
+    "ToPowered": {
+      "blendMs": 200,
+      "from": "Keyframe",
+      "key": "7",
+      "priority": 20,
+      "to": "PoweredRagdoll",
+      "when": "event"
+    },
+    "ToRigid": {
+      "blendMs": 200,
+      "from": "PoweredRagdoll",
+      "key": "8",
+      "priority": 20,
+      "to": "RigidRagdoll",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "PoweredRagdoll": {
+      "name": "PoweredRagdoll",
+      "value": true
+    },
+    "RagdollGain": {
+      "max": 1,
+      "min": 0,
+      "name": "RagdollGain",
+      "type": "float",
+      "value": 0.85
+    }
+  },
+  "version": 1
+}

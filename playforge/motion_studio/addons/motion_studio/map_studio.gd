@@ -2442,6 +2442,52 @@ func _scan_history_presets() -> Array:
 	out.sort()
 	return out
 
+var _v6_active_docs: Dictionary = {}
+
+func open_v6_character(char_json_path: String) -> bool:
+	reset_map()
+	builder.add_floor(world)
+	builder.add_light(world)
+	builder.add_camera(world)
+	var res: Dictionary = builder.load_v6_character(world, char_json_path)
+	if not bool(res.get("ok", false)):
+		failure = str(res.get("error", builder.error))
+		status.text = failure
+		return false
+	_v6_active_docs = res
+	read_only = false
+	refresh()
+	return true
+
+func save_v6_documents() -> Dictionary:
+	if _v6_active_docs.is_empty() or not is_instance_valid(builder.actor):
+		return {"ok": false, "error": "no active v6 character loaded"}
+	const Codec = preload("res://runtime/motion_v6_codec.gd")
+	var st_path := str(_v6_active_docs.st_path)
+	var lay_path := str(_v6_active_docs.layout_path)
+	var old_st: Dictionary = _v6_active_docs.st_doc
+	var conv := Codec.graph_to_v6_st_and_layout(builder.actor.graph, str(old_st.get("id", "st_doc")), str(old_st.get("name", "ST")))
+	var new_st: Dictionary = conv.st
+	var new_lay: Dictionary = conv.layout
+	var v_st := Codec.validate_st(new_st)
+	if not v_st.syntax_errors.is_empty():
+		return {"ok": false, "error": "syntax validation failed: " + str(v_st.syntax_errors)}
+	var old_st_sha := Codec.compute_semantic_hash(old_st)
+	var new_st_sha := Codec.compute_semantic_hash(new_st)
+	var bundle := {
+		lay_path: Codec.stringify_canonical(new_lay),
+	}
+	# Preserve exact bytes of *.st.json when only editor layout coordinates changed
+	if new_st_sha != old_st_sha:
+		bundle[st_path] = Codec.stringify_canonical(new_st)
+	var sr: Dictionary = doc_sync.save_atomic_bundle(bundle, studio_id, lease_fencing_token)
+	if sr.get("ok", false):
+		_v6_active_docs.st_doc = new_st
+		_v6_active_docs.layout_doc = new_lay
+		_v6_active_docs.st_sha256 = new_st_sha
+		history.dirty = false
+	return sr
+
 const LEGACY_HERO_TUTORIALS := [
 	"Hero_01_Locomotion.json", "Hero_02_Interactive3rdPerson.json", "Hero_04_Mirroring.json",
 	"Hero_05_TakingCover.json", "Hero_06_Vaulting.json", "Hero_07_Climbing.json",

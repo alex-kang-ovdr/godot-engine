@@ -82,6 +82,7 @@ SUITES = [
     ("motion_studio_havok_demos_parity", "res://tests/havok_demos_parity.gd", ["--fixed-fps", "60"], [], 90, "HAS/HAT 2015.1 Hero, Ninja, Soldier Reconstructed Demos & UI/UX Parity", MOTION_PROJECT),
     ("motion_studio_hero_tutorials", "res://tests/hero_tutorials_and_layout.gd", ["--fixed-fps", "60"], [], 120, "HAT Hero 01..12 Tutorial Behaviors, PoseMirror/LookAt/Nested Refs & Zero-Margin 2x Layout", MOTION_PROJECT),
     ("motion_studio_havok_toolassets_full", "res://tests/havok_toolassets_full_parity.gd", ["--fixed-fps", "60"], [], 180, "All 10 Havok ToolAssets Projects x 54 Behaviors Full Parity & Authoring UI", MOTION_PROJECT),
+    ("motion_studio_v6_and_cook", "res://tests/motionflow_v6_and_cook.gd", ["--fixed-fps", "60"], [], 180, "MotionFlow v6 Authoring SSOT, Godot Native .res Cook, Take v4 & Split PCK Parity", MOTION_PROJECT),
 ]
 
 # 실행으로 관찰할 수 없는 패치(빌드 플래그 등)는 소스에 표식이 남아 있는지만 확인한다.

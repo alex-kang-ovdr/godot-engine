@@ -1,0 +1,28 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_05_takingcover",
+  "kind": "Layout",
+  "nodes": {
+    "DockedLeft": {
+      "x": 530,
+      "y": 90
+    },
+    "DockedRight": {
+      "x": 530,
+      "y": 230
+    },
+    "Docking": {
+      "x": 300,
+      "y": 160
+    },
+    "Undocked": {
+      "x": 80,
+      "y": 160
+    },
+    "Undocking": {
+      "x": 760,
+      "y": 160
+    }
+  },
+  "version": 1
+}

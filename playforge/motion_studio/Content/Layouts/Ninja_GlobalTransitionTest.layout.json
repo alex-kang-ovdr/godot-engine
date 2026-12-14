@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_ninja_globaltransitiontest",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -200,
+      "y": 0
+    },
+    "Walk": {
+      "x": 40,
+      "y": -90
+    },
+    "Wave": {
+      "x": 40,
+      "y": 90
+    }
+  },
+  "version": 1
+}

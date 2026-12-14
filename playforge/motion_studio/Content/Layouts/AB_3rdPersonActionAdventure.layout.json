@@ -1,0 +1,32 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_ab_3rdpersonactionadventure",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -220,
+      "y": 0
+    },
+    "IdleSword": {
+      "x": 160,
+      "y": 170
+    },
+    "Run": {
+      "x": 60,
+      "y": 0
+    },
+    "SwordAttack0": {
+      "x": 400,
+      "y": 170
+    },
+    "SwordDraw": {
+      "x": -80,
+      "y": 170
+    },
+    "VaultWall": {
+      "x": 60,
+      "y": -170
+    }
+  },
+  "version": 1
+}

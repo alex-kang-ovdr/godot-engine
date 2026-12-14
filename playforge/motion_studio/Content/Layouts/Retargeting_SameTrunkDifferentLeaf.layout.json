@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_retargeting_sametrunkdifferentleaf",
+  "kind": "Layout",
+  "nodes": {
+    "Dive": {
+      "x": 0,
+      "y": 140
+    },
+    "Walk": {
+      "x": -140,
+      "y": 0
+    },
+    "WalkBack": {
+      "x": 140,
+      "y": 0
+    }
+  },
+  "version": 1
+}

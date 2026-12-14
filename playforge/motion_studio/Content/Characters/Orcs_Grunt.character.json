@@ -1,0 +1,33 @@
+{
+  "asset": "Orc_Grunt",
+  "bindings": {
+    "GetupMatch": "GetupFront",
+    "HitBack": "HitBack",
+    "Idle": "Idle",
+    "Jog": "Jog"
+  },
+  "bt": null,
+  "clips": {
+    "GetupFront": "GetupFront",
+    "HitBack": "HitBack",
+    "Idle": "Idle",
+    "Jog": "Jog"
+  },
+  "format": "MotionGraph",
+  "id": "char_orcs_grunt",
+  "kind": "Character",
+  "name": "Orcs_Grunt",
+  "ragdoll": null,
+  "rig": {
+    "height": 0.05,
+    "left": "Orc_Bip01 L Foot",
+    "op": "rig",
+    "right": "Orc_Bip01 R Foot",
+    "torso": "Orc_Bip01 Spine1",
+    "weight": 0.85
+  },
+  "script": "res://scripts/orcs_behavior.gd",
+  "skeleton": "sk_orc_grunt",
+  "st": "st_orcs_grunt",
+  "version": 1
+}

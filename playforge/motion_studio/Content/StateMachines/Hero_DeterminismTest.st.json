@@ -1,0 +1,110 @@
+{
+  "eventPayloads": {
+    "Step1": {
+      "duration": 0,
+      "intensity": 0,
+      "kind": "int",
+      "value": 1
+    },
+    "Step2": {
+      "duration": 0,
+      "intensity": 0,
+      "kind": "real",
+      "value": 2.5
+    }
+  },
+  "format": "MotionGraph",
+  "id": "st_hero_determinismtest",
+  "initial": "RefPose",
+  "inputs": {
+    "DeterminismTick": "float",
+    "SelectorIndex": "int"
+  },
+  "kind": "ST",
+  "name": "Hero_DeterminismTest",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "RefPose": {
+      "generator": {
+        "clips": [
+          "Idle"
+        ],
+        "kind": "reference_pose",
+        "params": {}
+      },
+      "name": "RefPose",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Run": {
+      "name": "Run",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 4.4
+      }
+    },
+    "Walk": {
+      "name": "Walk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.8
+      }
+    }
+  },
+  "transitionOrder": [
+    "Step1",
+    "Step2",
+    "Reset"
+  ],
+  "transitions": {
+    "Reset": {
+      "blendMs": 130,
+      "from": "Run",
+      "key": "9",
+      "priority": 15,
+      "to": "RefPose",
+      "when": "event"
+    },
+    "Step1": {
+      "blendMs": 130,
+      "from": "RefPose",
+      "key": "7",
+      "priority": 15,
+      "to": "Walk",
+      "when": "event"
+    },
+    "Step2": {
+      "blendMs": 130,
+      "from": "Walk",
+      "key": "8",
+      "priority": 15,
+      "to": "Run",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "DeterminismTick": {
+      "max": 999,
+      "min": 0,
+      "name": "DeterminismTick",
+      "type": "float",
+      "value": 0
+    },
+    "SelectorIndex": {
+      "max": 3,
+      "min": 0,
+      "name": "SelectorIndex",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

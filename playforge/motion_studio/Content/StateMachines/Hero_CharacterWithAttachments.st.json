@@ -1,0 +1,86 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_characterwithattachments",
+  "initial": "IdleSword",
+  "inputs": {
+    "WeaponDrawn": "bool"
+  },
+  "kind": "ST",
+  "name": "Hero_CharacterWithAttachments",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "IdleSword": {
+      "name": "IdleSword",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "SwordAttack0": {
+      "name": "SwordAttack0",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "Sheath",
+    "Draw",
+    "Slash",
+    "SlashDone"
+  ],
+  "transitions": {
+    "Draw": {
+      "blendMs": 170,
+      "from": "Idle",
+      "key": "Q",
+      "priority": 20,
+      "to": "IdleSword",
+      "when": "event"
+    },
+    "Sheath": {
+      "blendMs": 170,
+      "from": "IdleSword",
+      "key": "Q",
+      "priority": 20,
+      "to": "Idle",
+      "when": "event"
+    },
+    "Slash": {
+      "blendMs": 80,
+      "from": "IdleSword",
+      "key": "F",
+      "priority": 25,
+      "to": "SwordAttack0",
+      "when": "event"
+    },
+    "SlashDone": {
+      "blendMs": 160,
+      "from": "SwordAttack0",
+      "priority": 15,
+      "to": "IdleSword",
+      "when": "finished"
+    }
+  },
+  "variables": {
+    "WeaponDrawn": {
+      "name": "WeaponDrawn",
+      "value": true
+    }
+  },
+  "version": 1
+}

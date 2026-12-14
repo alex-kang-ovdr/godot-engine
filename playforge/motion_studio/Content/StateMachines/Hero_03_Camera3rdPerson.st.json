@@ -1,0 +1,102 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_03_camera3rdperson",
+  "initial": "Idle",
+  "inputs": {
+    "CameraOrbitYaw": "float",
+    "TurnDelta": "float",
+    "WalkSpeed": "float"
+  },
+  "kind": "ST",
+  "name": "Hero_03_Camera3rdPerson",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_tutorial_camera.gd"
+  },
+  "states": {
+    "Idle": {
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "IdleToRun": {
+      "name": "IdleToRun",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 2.2
+      }
+    },
+    "Run": {
+      "name": "Run",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 4.5
+      }
+    }
+  },
+  "transitionOrder": [
+    "StartMove",
+    "StartWalk",
+    "ToRun",
+    "StopRun"
+  ],
+  "transitions": {
+    "StartMove": {
+      "blendMs": 130,
+      "from": "Idle",
+      "priority": 15,
+      "to": "IdleToRun",
+      "when": "running"
+    },
+    "StartWalk": {
+      "blendMs": 130,
+      "from": "Idle",
+      "priority": 12,
+      "to": "IdleToRun",
+      "when": "walking"
+    },
+    "StopRun": {
+      "blendMs": 200,
+      "from": "Run",
+      "priority": 15,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "ToRun": {
+      "blendMs": 130,
+      "from": "IdleToRun",
+      "priority": 15,
+      "to": "Run",
+      "when": "finished"
+    }
+  },
+  "variables": {
+    "CameraOrbitYaw": {
+      "max": 180,
+      "min": -180,
+      "name": "CameraOrbitYaw",
+      "type": "float",
+      "value": 0
+    },
+    "TurnDelta": {
+      "max": 1,
+      "min": -1,
+      "name": "TurnDelta",
+      "type": "float",
+      "value": 0
+    },
+    "WalkSpeed": {
+      "max": 6,
+      "min": 0,
+      "name": "WalkSpeed",
+      "type": "float",
+      "value": 0
+    }
+  },
+  "version": 1
+}

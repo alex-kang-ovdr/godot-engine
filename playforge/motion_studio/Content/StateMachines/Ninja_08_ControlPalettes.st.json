@@ -1,0 +1,112 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_08_controlpalettes",
+  "initial": "Idle",
+  "inputs": {
+    "PaletteIndex": "int",
+    "combatStance": "bool"
+  },
+  "kind": "ST",
+  "name": "Ninja_08_ControlPalettes",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Knockdown": {
+      "mode": "ragdoll",
+      "name": "Knockdown",
+      "physics": {
+        "ccd": true,
+        "damping": 1,
+        "drive": 0.25,
+        "friction": 0.7,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      }
+    },
+    "Wave": {
+      "mode": "once",
+      "name": "Wave",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "DoWave",
+    "WaveDone",
+    "Ragdoll",
+    "CollapseX",
+    "Reset"
+  ],
+  "transitions": {
+    "CollapseX": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 24,
+      "to": "Knockdown",
+      "when": "sensor:collapse"
+    },
+    "DoWave": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "H",
+      "priority": 20,
+      "to": "Wave",
+      "when": "event"
+    },
+    "Ragdoll": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "Z",
+      "priority": 25,
+      "to": "Knockdown",
+      "when": "event"
+    },
+    "Reset": {
+      "blendMs": 300,
+      "from": "Knockdown",
+      "key": "G",
+      "priority": 20,
+      "to": "Idle",
+      "when": "event"
+    },
+    "WaveDone": {
+      "blendMs": 200,
+      "from": "Wave",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    }
+  },
+  "variables": {
+    "PaletteIndex": {
+      "max": 2,
+      "min": 0,
+      "name": "PaletteIndex",
+      "type": "int",
+      "value": 0
+    },
+    "combatStance": {
+      "name": "combatStance",
+      "value": false
+    }
+  },
+  "version": 1
+}

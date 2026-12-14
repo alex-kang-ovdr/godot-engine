@@ -1,0 +1,102 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_proxycontrols",
+  "initial": "Idle",
+  "inputs": {
+    "WalkSpeed": "float"
+  },
+  "kind": "ST",
+  "name": "Hero_ProxyControls",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Run": {
+      "name": "Run",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 4.4
+      }
+    },
+    "Walk": {
+      "name": "Walk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.8
+      }
+    }
+  },
+  "transitionOrder": [
+    "MoveWalk",
+    "MoveRun",
+    "HaltW",
+    "HaltR",
+    "Sprint",
+    "Slow"
+  ],
+  "transitions": {
+    "HaltR": {
+      "blendMs": 200,
+      "from": "Run",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "HaltW": {
+      "blendMs": 200,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "MoveRun": {
+      "blendMs": 160,
+      "from": "Idle",
+      "priority": 14,
+      "to": "Run",
+      "when": "running"
+    },
+    "MoveWalk": {
+      "blendMs": 160,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "Slow": {
+      "blendMs": 170,
+      "from": "Run",
+      "priority": 20,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "Sprint": {
+      "blendMs": 140,
+      "from": "Walk",
+      "priority": 20,
+      "to": "Run",
+      "when": "running"
+    }
+  },
+  "variables": {
+    "WalkSpeed": {
+      "max": 6,
+      "min": 0,
+      "name": "WalkSpeed",
+      "type": "float",
+      "value": 0
+    }
+  },
+  "version": 1
+}

@@ -1,0 +1,32 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_soldier_fireteamleader_layers",
+  "kind": "Layout",
+  "nodes": {
+    "Breathe": {
+      "x": -240,
+      "y": 0
+    },
+    "EngagedUpperBody": {
+      "x": 20,
+      "y": -240
+    },
+    "EngagedWalk": {
+      "x": 20,
+      "y": -100
+    },
+    "HandSignalFreeze": {
+      "x": 20,
+      "y": 100
+    },
+    "HandSignalMoveUp": {
+      "x": 260,
+      "y": 100
+    },
+    "HandSignalStop": {
+      "x": 260,
+      "y": -100
+    }
+  },
+  "version": 1
+}

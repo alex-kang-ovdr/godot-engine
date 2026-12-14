@@ -1,0 +1,343 @@
+{
+  "format": "MotionGraph",
+  "id": "st_rallyplayer",
+  "initial": "Ready",
+  "inputs": {},
+  "kind": "ST",
+  "name": "RallyPlayer",
+  "states": {
+    "Back": {
+      "name": "Back",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "BackSlice": {
+      "name": "BackSlice",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Backhand": {
+      "name": "Backhand",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Forehand": {
+      "name": "Forehand",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Forward": {
+      "name": "Forward",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Left": {
+      "name": "Left",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Ready": {
+      "name": "Ready",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "ReturnLeft": {
+      "name": "ReturnLeft",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "ReturnRight": {
+      "name": "ReturnRight",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Right": {
+      "name": "Right",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Serve": {
+      "name": "Serve",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Slice": {
+      "name": "Slice",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Smash": {
+      "name": "Smash",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Split": {
+      "name": "Split",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Wait": {
+      "name": "Wait",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "PlayReady",
+    "PlayLeft",
+    "PlayRight",
+    "PlayForehand",
+    "FinishForehand",
+    "PlayBackhand",
+    "FinishBackhand",
+    "PlayServe",
+    "FinishServe",
+    "PlayWait",
+    "PlaySplit",
+    "FinishSplit",
+    "PlaySlice",
+    "FinishSlice",
+    "PlayBackSlice",
+    "FinishBackSlice",
+    "PlayForward",
+    "PlayBack",
+    "PlaySmash",
+    "FinishSmash",
+    "PlayReturnLeft",
+    "FinishReturnLeft",
+    "PlayReturnRight",
+    "FinishReturnRight"
+  ],
+  "transitions": {
+    "FinishBackSlice": {
+      "blendMs": 120,
+      "from": "BackSlice",
+      "priority": 0,
+      "to": "Ready",
+      "when": "finished"
+    },
+    "FinishBackhand": {
+      "blendMs": 120,
+      "from": "Backhand",
+      "priority": 0,
+      "to": "Ready",
+      "when": "finished"
+    },
+    "FinishForehand": {
+      "blendMs": 120,
+      "from": "Forehand",
+      "priority": 0,
+      "to": "Ready",
+      "when": "finished"
+    },
+    "FinishReturnLeft": {
+      "blendMs": 120,
+      "from": "ReturnLeft",
+      "priority": 0,
+      "to": "Ready",
+      "when": "finished"
+    },
+    "FinishReturnRight": {
+      "blendMs": 120,
+      "from": "ReturnRight",
+      "priority": 0,
+      "to": "Ready",
+      "when": "finished"
+    },
+    "FinishServe": {
+      "blendMs": 120,
+      "from": "Serve",
+      "priority": 0,
+      "to": "Ready",
+      "when": "finished"
+    },
+    "FinishSlice": {
+      "blendMs": 120,
+      "from": "Slice",
+      "priority": 0,
+      "to": "Ready",
+      "when": "finished"
+    },
+    "FinishSmash": {
+      "blendMs": 120,
+      "from": "Smash",
+      "priority": 0,
+      "to": "Ready",
+      "when": "finished"
+    },
+    "FinishSplit": {
+      "blendMs": 120,
+      "from": "Split",
+      "priority": 0,
+      "to": "Ready",
+      "when": "finished"
+    },
+    "PlayBack": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "H",
+      "priority": 50,
+      "to": "Back",
+      "when": "event"
+    },
+    "PlayBackSlice": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "P",
+      "priority": 50,
+      "to": "BackSlice",
+      "when": "event"
+    },
+    "PlayBackhand": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "T",
+      "priority": 50,
+      "to": "Backhand",
+      "when": "event"
+    },
+    "PlayForehand": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "F",
+      "priority": 50,
+      "to": "Forehand",
+      "when": "event"
+    },
+    "PlayForward": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "G",
+      "priority": 50,
+      "to": "Forward",
+      "when": "event"
+    },
+    "PlayLeft": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "E",
+      "priority": 50,
+      "to": "Left",
+      "when": "event"
+    },
+    "PlayReady": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "Q",
+      "priority": 50,
+      "to": "Ready",
+      "when": "event"
+    },
+    "PlayReturnLeft": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "K",
+      "priority": 50,
+      "to": "ReturnLeft",
+      "when": "event"
+    },
+    "PlayReturnRight": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "L",
+      "priority": 50,
+      "to": "ReturnRight",
+      "when": "event"
+    },
+    "PlayRight": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "R",
+      "priority": 50,
+      "to": "Right",
+      "when": "event"
+    },
+    "PlayServe": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "Y",
+      "priority": 50,
+      "to": "Serve",
+      "when": "event"
+    },
+    "PlaySlice": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "O",
+      "priority": 50,
+      "to": "Slice",
+      "when": "event"
+    },
+    "PlaySmash": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "J",
+      "priority": 50,
+      "to": "Smash",
+      "when": "event"
+    },
+    "PlaySplit": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "I",
+      "priority": 50,
+      "to": "Split",
+      "when": "event"
+    },
+    "PlayWait": {
+      "blendMs": 85,
+      "from": "*",
+      "key": "U",
+      "priority": 50,
+      "to": "Wait",
+      "when": "event"
+    }
+  },
+  "variables": {},
+  "version": 1
+}

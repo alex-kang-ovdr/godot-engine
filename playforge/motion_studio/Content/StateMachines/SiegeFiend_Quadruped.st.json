@@ -1,0 +1,139 @@
+{
+  "format": "MotionGraph",
+  "id": "st_siegefiend_quadruped",
+  "initial": "Neutral",
+  "inputs": {
+    "FootIkEnabled": "bool",
+    "SlopePitchDeg": "float",
+    "WalkSpeed": "float"
+  },
+  "kind": "ST",
+  "name": "SiegeFiend_Quadruped",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/siege_fiend_behavior.gd"
+  },
+  "states": {
+    "MoveForward": {
+      "name": "MoveForward",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 2.6
+      }
+    },
+    "Neutral": {
+      "name": "Neutral",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "TurnLeft": {
+      "modifiers": [
+        {
+          "kind": "rotate_character",
+          "params": {
+            "speed_deg": 65
+          }
+        }
+      ],
+      "name": "TurnLeft",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "TurnRight": {
+      "modifiers": [
+        {
+          "kind": "rotate_character",
+          "params": {
+            "speed_deg": -65
+          }
+        }
+      ],
+      "name": "TurnRight",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "Forward",
+    "Halt",
+    "TurnL",
+    "TurnLDone",
+    "TurnR",
+    "TurnRDone"
+  ],
+  "transitions": {
+    "Forward": {
+      "blendMs": 250,
+      "from": "Neutral",
+      "priority": 12,
+      "to": "MoveForward",
+      "when": "held:forward"
+    },
+    "Halt": {
+      "blendMs": 250,
+      "from": "MoveForward",
+      "priority": 12,
+      "to": "Neutral",
+      "when": "released:forward"
+    },
+    "TurnL": {
+      "blendMs": 200,
+      "from": "Neutral",
+      "priority": 14,
+      "to": "TurnLeft",
+      "when": "held:left"
+    },
+    "TurnLDone": {
+      "blendMs": 200,
+      "from": "TurnLeft",
+      "priority": 14,
+      "to": "Neutral",
+      "when": "released:left"
+    },
+    "TurnR": {
+      "blendMs": 200,
+      "from": "Neutral",
+      "priority": 14,
+      "to": "TurnRight",
+      "when": "held:right"
+    },
+    "TurnRDone": {
+      "blendMs": 200,
+      "from": "TurnRight",
+      "priority": 14,
+      "to": "Neutral",
+      "when": "released:right"
+    }
+  },
+  "variables": {
+    "FootIkEnabled": {
+      "name": "FootIkEnabled",
+      "value": true
+    },
+    "SlopePitchDeg": {
+      "max": 30,
+      "min": -30,
+      "name": "SlopePitchDeg",
+      "type": "float",
+      "value": 0
+    },
+    "WalkSpeed": {
+      "max": 5,
+      "min": 0,
+      "name": "WalkSpeed",
+      "type": "float",
+      "value": 0
+    }
+  },
+  "version": 1
+}

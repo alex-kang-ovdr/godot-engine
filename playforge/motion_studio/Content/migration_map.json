@@ -1,0 +1,1034 @@
+{
+  "entries": {
+    "AA_AnimatedGun.json": {
+      "charId": "char_aa_animatedgun",
+      "character": "res://Content/Characters/AA_AnimatedGun.character.json",
+      "layout": "res://Content/Layouts/AA_AnimatedGun.layout.json",
+      "ragdollId": null,
+      "semanticHash": "dfe23a086529097cacfd4a1d94423a0b42d48d8b936ca32ce98db338eada5b9d",
+      "st": "res://Content/StateMachines/AA_AnimatedGun.st.json",
+      "stId": "st_aa_animatedgun",
+      "transitionIndexMap": {
+        "0": "ToRefPose",
+        "1": "RefDone",
+        "2": "FireGun",
+        "3": "FireDone"
+      }
+    },
+    "AA_SimpleGunAttachment.json": {
+      "charId": "char_aa_simplegunattachment",
+      "character": "res://Content/Characters/AA_SimpleGunAttachment.character.json",
+      "layout": "res://Content/Layouts/AA_SimpleGunAttachment.layout.json",
+      "ragdollId": "ragdoll_flyingimp",
+      "semanticHash": "961d951f57aae2ea2f18f6eb4bf4dca755a7828cca9e628d8b58d6e70f7cb2ce",
+      "st": "res://Content/StateMachines/AA_SimpleGunAttachment.st.json",
+      "stId": "st_aa_simplegunattachment",
+      "transitionIndexMap": {
+        "0": "AttachGun",
+        "1": "DetachGun",
+        "2": "FireGun",
+        "3": "ShootDone",
+        "4": "FlyMove",
+        "5": "FlyMoveWalk",
+        "6": "FlyStop"
+      }
+    },
+    "AB_3rdPersonActionAdventure.json": {
+      "charId": "char_ab_3rdpersonactionadventure",
+      "character": "res://Content/Characters/AB_3rdPersonActionAdventure.character.json",
+      "layout": "res://Content/Layouts/AB_3rdPersonActionAdventure.layout.json",
+      "ragdollId": null,
+      "semanticHash": "5383771b6c78057f545f2fae6e16344cb8362bd77761db1e844421f3dee3adf5",
+      "st": "res://Content/StateMachines/AB_3rdPersonActionAdventure.st.json",
+      "stId": "st_ab_3rdpersonactionadventure",
+      "transitionIndexMap": {
+        "0": "RunStart",
+        "1": "WalkStart",
+        "2": "RunStop",
+        "3": "WeaponToggle",
+        "4": "DrawDone",
+        "5": "Sheath",
+        "6": "Attack",
+        "7": "AttackDone",
+        "8": "Vault",
+        "9": "VaultDone"
+      }
+    },
+    "AB_3rdPersonActionAdventureTestBFR.json": {
+      "charId": "char_ab_3rdpersonactionadventuretestbfr",
+      "character": "res://Content/Characters/AB_3rdPersonActionAdventureTestBFR.character.json",
+      "layout": "res://Content/Layouts/AB_3rdPersonActionAdventureTestBFR.layout.json",
+      "ragdollId": null,
+      "semanticHash": "26d91038bafa8f40481326541b1df30edc9db5f996aad0c94a02b43e83752b90",
+      "st": "res://Content/StateMachines/AB_3rdPersonActionAdventureTestBFR.st.json",
+      "stId": "st_ab_3rdpersonactionadventuretestbfr",
+      "transitionIndexMap": {
+        "0": "ToWalk",
+        "1": "ToRunDirect",
+        "2": "WalkToRun",
+        "3": "RunToWalk",
+        "4": "WalkStop",
+        "5": "RunToIdle",
+        "6": "ToSprint",
+        "7": "SprintEnd"
+      }
+    },
+    "AS_Attack.json": {
+      "charId": "char_as_attack",
+      "character": "res://Content/Characters/AS_Attack.character.json",
+      "layout": "res://Content/Layouts/AS_Attack.layout.json",
+      "ragdollId": "ragdoll_flyingimp",
+      "semanticHash": "79c4347c7be6ff6aded07d87adae46522e3fbf8c92f7cefe1643689bbccc5bca",
+      "st": "res://Content/StateMachines/AS_Attack.st.json",
+      "stId": "st_as_attack",
+      "transitionIndexMap": {
+        "0": "Fly",
+        "1": "FlyWalk",
+        "2": "Stop",
+        "3": "Strike",
+        "4": "AttackDone",
+        "5": "Dash",
+        "6": "DashStop",
+        "7": "DashIdle"
+      }
+    },
+    "AS_SharedBehaviorGraph.json": {
+      "charId": "char_as_sharedbehaviorgraph",
+      "character": "res://Content/Characters/AS_SharedBehaviorGraph.character.json",
+      "layout": "res://Content/Layouts/AS_SharedBehaviorGraph.layout.json",
+      "ragdollId": null,
+      "semanticHash": "8a2d23509d741c168ef0f025b2c2edc90a3838745777cfec87cab2fb10c9f2d8",
+      "st": "res://Content/StateMachines/AS_SharedBehaviorGraph.st.json",
+      "stId": "st_as_sharedbehaviorgraph",
+      "transitionIndexMap": {
+        "0": "GoWalk",
+        "1": "GoRun",
+        "2": "WalkToRun",
+        "3": "RunToWalk",
+        "4": "StopWalk",
+        "5": "StopRun",
+        "6": "JumpFromIdle",
+        "7": "JumpFromRun",
+        "8": "JumpLand"
+      }
+    },
+    "Hero.json": {
+      "charId": "char_hero",
+      "character": "res://Content/Characters/Hero.character.json",
+      "layout": "res://Content/Layouts/Hero.layout.json",
+      "ragdollId": null,
+      "semanticHash": "c26f682aeaaee9e5f707339ab03ce72ac413bf8a4731453d362f6ec6d4056279",
+      "st": "res://Content/StateMachines/Hero.st.json",
+      "stId": "st_hero",
+      "transitionIndexMap": {
+        "0": "IdleToWalk",
+        "1": "IdleStepWalkEv",
+        "10": "RunToIdle",
+        "11": "StopEv",
+        "12": "SpeedRun",
+        "13": "SpeedStop",
+        "14": "Turn180Ev",
+        "15": "TurnDone",
+        "16": "SpotJump",
+        "17": "SpotJumpEv",
+        "18": "MoveJump",
+        "19": "WalkJump",
+        "2": "IdleToWalkDone",
+        "20": "SpotToFall",
+        "21": "RunToFall",
+        "22": "FallLandStop",
+        "23": "FallLandRun",
+        "24": "FallLandEv",
+        "25": "LandToIdle",
+        "26": "LandRunToRun",
+        "27": "VaultEv",
+        "28": "VaultDone",
+        "29": "ClimbEv",
+        "3": "IdleToRun",
+        "30": "ClimbGrab",
+        "31": "ClimbUpEv",
+        "32": "ClimbUpDone",
+        "33": "DropEv",
+        "34": "DropDone",
+        "35": "LeapEv",
+        "36": "LeapDone",
+        "37": "IntoCoverEv",
+        "38": "IntoCoverDone",
+        "39": "OutCoverEv",
+        "4": "IdleStepRunEv",
+        "40": "OutCoverDone",
+        "41": "DrawSwordEv",
+        "42": "DrawDone",
+        "43": "SheathEv",
+        "44": "SheathDone",
+        "45": "AttackEv",
+        "46": "AttackDone",
+        "47": "PlayStrafeEv",
+        "5": "IdleToRunDone",
+        "6": "StartRunningEv",
+        "7": "WalkToRun",
+        "8": "RunToWalk",
+        "9": "WalkToIdle"
+      }
+    },
+    "Hero_01_Locomotion.json": {
+      "charId": "char_hero_01_locomotion",
+      "character": "res://Content/Characters/Hero_01_Locomotion.character.json",
+      "layout": "res://Content/Layouts/Hero_01_Locomotion.layout.json",
+      "ragdollId": null,
+      "semanticHash": "90e33ea388d2e74b2aae6ac30116ae43db13d6d5f32ad3c72d71468ace5284c1",
+      "st": "res://Content/StateMachines/Hero_01_Locomotion.st.json",
+      "stId": "st_hero_01_locomotion",
+      "transitionIndexMap": {
+        "0": "Go",
+        "1": "WalkOrRun",
+        "2": "Continue",
+        "3": "StopEv",
+        "4": "RunToIdle"
+      }
+    },
+    "Hero_02_Interactive3rdPerson.json": {
+      "charId": "char_hero_02_interactive3rdperson",
+      "character": "res://Content/Characters/Hero_02_Interactive3rdPerson.character.json",
+      "layout": "res://Content/Layouts/Hero_02_Interactive3rdPerson.layout.json",
+      "ragdollId": null,
+      "semanticHash": "e4ca7ef0d30d9c50b7631500e4a402bc349adbf86a1bacbf97200ca8e2f8fafc",
+      "st": "res://Content/StateMachines/Hero_02_Interactive3rdPerson.st.json",
+      "stId": "st_hero_02_interactive3rdperson",
+      "transitionIndexMap": {
+        "0": "Go",
+        "1": "MoveRun",
+        "2": "Continue",
+        "3": "StopEv",
+        "4": "RunIdle",
+        "5": "Turn180",
+        "6": "TurnDone"
+      }
+    },
+    "Hero_03_Camera3rdPerson.json": {
+      "charId": "char_hero_03_camera3rdperson",
+      "character": "res://Content/Characters/Hero_03_Camera3rdPerson.character.json",
+      "layout": "res://Content/Layouts/Hero_03_Camera3rdPerson.layout.json",
+      "ragdollId": null,
+      "semanticHash": "e2b6218c4b8337ffc8510e62aca297e1f273886b66e0639a07be8f3d0f7d1fed",
+      "st": "res://Content/StateMachines/Hero_03_Camera3rdPerson.st.json",
+      "stId": "st_hero_03_camera3rdperson",
+      "transitionIndexMap": {
+        "0": "StartMove",
+        "1": "StartWalk",
+        "2": "ToRun",
+        "3": "StopRun"
+      }
+    },
+    "Hero_04_Mirroring.json": {
+      "charId": "char_hero_04_mirroring",
+      "character": "res://Content/Characters/Hero_04_Mirroring.character.json",
+      "layout": "res://Content/Layouts/Hero_04_Mirroring.layout.json",
+      "ragdollId": null,
+      "semanticHash": "2915ab2da07fa2e7b4fb7b48c4481d1bd1b3ac3072aa75e3db7dd94bd7a771e8",
+      "st": "res://Content/StateMachines/Hero_04_Mirroring.st.json",
+      "stId": "st_hero_04_mirroring",
+      "transitionIndexMap": {
+        "0": "Go",
+        "1": "EnableMirrorEv",
+        "2": "MirrorFlagOn",
+        "3": "MirrorTurnEv",
+        "4": "TurnMirDone",
+        "5": "StopEv"
+      }
+    },
+    "Hero_05_TakingCover.json": {
+      "charId": "char_hero_05_takingcover",
+      "character": "res://Content/Characters/Hero_05_TakingCover.character.json",
+      "layout": "res://Content/Layouts/Hero_05_TakingCover.layout.json",
+      "ragdollId": null,
+      "semanticHash": "165b3616b8e0842be72a3bb168df92197a63a7c10d77e82598ce9dcd5fa51a3d",
+      "st": "res://Content/StateMachines/Hero_05_TakingCover.st.json",
+      "stId": "st_hero_05_takingcover",
+      "transitionIndexMap": {
+        "0": "DockEv",
+        "1": "CommitDock",
+        "2": "MoveRight",
+        "3": "MoveLeft",
+        "4": "UndockL",
+        "5": "UndockR",
+        "6": "UndockDone"
+      }
+    },
+    "Hero_06_Vaulting.json": {
+      "charId": "char_hero_06_vaulting",
+      "character": "res://Content/Characters/Hero_06_Vaulting.character.json",
+      "layout": "res://Content/Layouts/Hero_06_Vaulting.layout.json",
+      "ragdollId": null,
+      "semanticHash": "cc803625bcefc9c1d65fb5fe63153afdcf393e721e3d2502b448b5f9740429f8",
+      "st": "res://Content/StateMachines/Hero_06_Vaulting.st.json",
+      "stId": "st_hero_06_vaulting",
+      "transitionIndexMap": {
+        "0": "DockVaultEv",
+        "1": "ToSlowVault",
+        "2": "VaultFastEv",
+        "3": "SlowOut",
+        "4": "FastOut",
+        "5": "VaultDone"
+      }
+    },
+    "Hero_07_Climbing.json": {
+      "charId": "char_hero_07_climbing",
+      "character": "res://Content/Characters/Hero_07_Climbing.character.json",
+      "layout": "res://Content/Layouts/Hero_07_Climbing.layout.json",
+      "ragdollId": null,
+      "semanticHash": "252dd3662a789a3b8d5f8ed330b41562afe12a44a997da9601ade09ebdf41aa8",
+      "st": "res://Content/StateMachines/Hero_07_Climbing.st.json",
+      "stId": "st_hero_07_climbing",
+      "transitionIndexMap": {
+        "0": "StartDock",
+        "1": "FinishDock",
+        "2": "ShuffleR",
+        "3": "ShuffleL",
+        "4": "ClimbUpEv",
+        "5": "DropEv",
+        "6": "ClimbDone",
+        "7": "DropDone"
+      }
+    },
+    "Hero_08_1stPerson.json": {
+      "charId": "char_hero_08_1stperson",
+      "character": "res://Content/Characters/Hero_08_1stPerson.character.json",
+      "layout": "res://Content/Layouts/Hero_08_1stPerson.layout.json",
+      "ragdollId": null,
+      "semanticHash": "5f5cad1168e2cbb70663c1c402663f70021d9065e290be2bd8c2c134a6d5083d",
+      "st": "res://Content/StateMachines/Hero_08_1stPerson.st.json",
+      "stId": "st_hero_08_1stperson",
+      "transitionIndexMap": {}
+    },
+    "Hero_09_LookAt_FootIK.json": {
+      "charId": "char_hero_09_lookat_footik",
+      "character": "res://Content/Characters/Hero_09_LookAt_FootIK.character.json",
+      "layout": "res://Content/Layouts/Hero_09_LookAt_FootIK.layout.json",
+      "ragdollId": null,
+      "semanticHash": "f62f5e2ef0cabaeb4e414acf89e551e4fd3e3f65aaee00cf63ebd25f557bfa13",
+      "st": "res://Content/StateMachines/Hero_09_LookAt_FootIK.st.json",
+      "stId": "st_hero_09_lookat_footik",
+      "transitionIndexMap": {
+        "0": "ToRun",
+        "1": "ToIdle"
+      }
+    },
+    "Hero_10_PartialAnimation.json": {
+      "charId": "char_hero_10_partialanimation",
+      "character": "res://Content/Characters/Hero_10_PartialAnimation.character.json",
+      "layout": "res://Content/Layouts/Hero_10_PartialAnimation.layout.json",
+      "ragdollId": null,
+      "semanticHash": "37521c3b4cb47950efd72417e8430b1c9b5b2b55f73a73467a2a0cf0fa6ab4f8",
+      "st": "res://Content/StateMachines/Hero_10_PartialAnimation.st.json",
+      "stId": "st_hero_10_partialanimation",
+      "transitionIndexMap": {
+        "0": "ToBlend",
+        "1": "ToUpper",
+        "2": "ToLower",
+        "3": "ToIdle"
+      }
+    },
+    "Hero_11_TransitionTest.json": {
+      "charId": "char_hero_11_transitiontest",
+      "character": "res://Content/Characters/Hero_11_TransitionTest.character.json",
+      "layout": "res://Content/Layouts/Hero_11_TransitionTest.layout.json",
+      "ragdollId": null,
+      "semanticHash": "47fdf1291da39e75274a01db46cf23a33c77bbefa09c54eb53df02afb3faccd7",
+      "st": "res://Content/StateMachines/Hero_11_TransitionTest.st.json",
+      "stId": "st_hero_11_transitiontest",
+      "transitionIndexMap": {
+        "0": "StartA",
+        "1": "AtoB_Sync",
+        "2": "BtoA_Abut",
+        "3": "ResetSelfA"
+      }
+    },
+    "Hero_12_NestedBehaviors.json": {
+      "charId": "char_hero_12_nestedbehaviors",
+      "character": "res://Content/Characters/Hero_12_NestedBehaviors.character.json",
+      "layout": "res://Content/Layouts/Hero_12_NestedBehaviors.layout.json",
+      "ragdollId": null,
+      "semanticHash": "f9f33558037aedff445cdb1ea12e3c3ab0d45d75c3d4f28c7e853976d67551bc",
+      "st": "res://Content/StateMachines/Hero_12_NestedBehaviors.st.json",
+      "stId": "st_hero_12_nestedbehaviors",
+      "transitionIndexMap": {
+        "0": "ToRef",
+        "1": "ToSubRef",
+        "2": "ToSub"
+      }
+    },
+    "Hero_AllViewers.json": {
+      "charId": "char_hero_allviewers",
+      "character": "res://Content/Characters/Hero_AllViewers.character.json",
+      "layout": "res://Content/Layouts/Hero_AllViewers.layout.json",
+      "ragdollId": null,
+      "semanticHash": "ef693834cda2d61726af5b313b5d0a9e40c02ed33d51c42569766de6704317c2",
+      "st": "res://Content/StateMachines/Hero_AllViewers.st.json",
+      "stId": "st_hero_allviewers",
+      "transitionIndexMap": {
+        "0": "Scan",
+        "1": "Back",
+        "2": "WalkGo",
+        "3": "WalkSlow",
+        "4": "WalkStop"
+      }
+    },
+    "Hero_CharacterWithAttachments.json": {
+      "charId": "char_hero_characterwithattachments",
+      "character": "res://Content/Characters/Hero_CharacterWithAttachments.character.json",
+      "layout": "res://Content/Layouts/Hero_CharacterWithAttachments.layout.json",
+      "ragdollId": null,
+      "semanticHash": "493d7e31789ac83c9813acd6e3ae368c6d96d503f4a1e5e3ca50b71b12b396df",
+      "st": "res://Content/StateMachines/Hero_CharacterWithAttachments.st.json",
+      "stId": "st_hero_characterwithattachments",
+      "transitionIndexMap": {
+        "0": "Sheath",
+        "1": "Draw",
+        "2": "Slash",
+        "3": "SlashDone"
+      }
+    },
+    "Hero_DeterminismTest.json": {
+      "charId": "char_hero_determinismtest",
+      "character": "res://Content/Characters/Hero_DeterminismTest.character.json",
+      "layout": "res://Content/Layouts/Hero_DeterminismTest.layout.json",
+      "ragdollId": null,
+      "semanticHash": "06db82dd64a647d5fc33e41054d46fac389b973882fe1fdfae7fdc6dc85f208e",
+      "st": "res://Content/StateMachines/Hero_DeterminismTest.st.json",
+      "stId": "st_hero_determinismtest",
+      "transitionIndexMap": {
+        "0": "Step1",
+        "1": "Step2",
+        "2": "Reset"
+      }
+    },
+    "Hero_FootIkControls.json": {
+      "charId": "char_hero_footikcontrols",
+      "character": "res://Content/Characters/Hero_FootIkControls.character.json",
+      "layout": "res://Content/Layouts/Hero_FootIkControls.layout.json",
+      "ragdollId": null,
+      "semanticHash": "6671d3ba0b807dd1a5c3e6db68f85baa775e089f0bd4fac2335e859bbefe9897",
+      "st": "res://Content/StateMachines/Hero_FootIkControls.st.json",
+      "stId": "st_hero_footikcontrols",
+      "transitionIndexMap": {
+        "0": "Go",
+        "1": "GoSlow",
+        "2": "Stop"
+      }
+    },
+    "Hero_GeneratorTransition.json": {
+      "charId": "char_hero_generatortransition",
+      "character": "res://Content/Characters/Hero_GeneratorTransition.character.json",
+      "layout": "res://Content/Layouts/Hero_GeneratorTransition.layout.json",
+      "ragdollId": null,
+      "semanticHash": "eeecf5911ce7b06e9c462f0223941825e141f5ae8b06252df34570a4ff37c07f",
+      "st": "res://Content/StateMachines/Hero_GeneratorTransition.st.json",
+      "stId": "st_hero_generatortransition",
+      "transitionIndexMap": {
+        "0": "GenTrans",
+        "1": "GenTransRun",
+        "2": "GenRun",
+        "3": "RunWalk",
+        "4": "BackIdleW",
+        "5": "BackIdle"
+      }
+    },
+    "Hero_LookAt.json": {
+      "charId": "char_hero_lookat",
+      "character": "res://Content/Characters/Hero_LookAt.character.json",
+      "layout": "res://Content/Layouts/Hero_LookAt.layout.json",
+      "ragdollId": null,
+      "semanticHash": "3a5ad8c56a4d4f1c3f66e38fd484801bc2630327ae050f7aab6b535140352b3c",
+      "st": "res://Content/StateMachines/Hero_LookAt.st.json",
+      "stId": "st_hero_lookat",
+      "transitionIndexMap": {
+        "0": "Track",
+        "1": "Untrack"
+      }
+    },
+    "Hero_NestedRefBehavior.json": {
+      "charId": "char_hero_nestedrefbehavior",
+      "character": "res://Content/Characters/Hero_NestedRefBehavior.character.json",
+      "layout": "res://Content/Layouts/Hero_NestedRefBehavior.layout.json",
+      "ragdollId": null,
+      "semanticHash": "6d3f1a6a2013830e0cbe1041a0898719306a45a0a14d435316c47df63d29063f",
+      "st": "res://Content/StateMachines/Hero_NestedRefBehavior.st.json",
+      "stId": "st_hero_nestedrefbehavior",
+      "transitionIndexMap": {
+        "0": "EnterSub",
+        "1": "ExitSub"
+      }
+    },
+    "Hero_NestedRefSubBehavior.json": {
+      "charId": "char_hero_nestedrefsubbehavior",
+      "character": "res://Content/Characters/Hero_NestedRefSubBehavior.character.json",
+      "layout": "res://Content/Layouts/Hero_NestedRefSubBehavior.layout.json",
+      "ragdollId": null,
+      "semanticHash": "cd08f14c71206d858717e26f9f44c0d6dc8dc880c01ed46eabf1da5a1763262e",
+      "st": "res://Content/StateMachines/Hero_NestedRefSubBehavior.st.json",
+      "stId": "st_hero_nestedrefsubbehavior",
+      "transitionIndexMap": {
+        "0": "SubStrike",
+        "1": "SubReturn"
+      }
+    },
+    "Hero_ProxyControls.json": {
+      "charId": "char_hero_proxycontrols",
+      "character": "res://Content/Characters/Hero_ProxyControls.character.json",
+      "layout": "res://Content/Layouts/Hero_ProxyControls.layout.json",
+      "ragdollId": null,
+      "semanticHash": "7e226453412f0e390182cde48bd4a710b740f306be9183e89de9fbb419b1cb48",
+      "st": "res://Content/StateMachines/Hero_ProxyControls.st.json",
+      "stId": "st_hero_proxycontrols",
+      "transitionIndexMap": {
+        "0": "MoveWalk",
+        "1": "MoveRun",
+        "2": "HaltW",
+        "3": "HaltR",
+        "4": "Sprint",
+        "5": "Slow"
+      }
+    },
+    "Hero_ProxyControlsWithJump.json": {
+      "charId": "char_hero_proxycontrolswithjump",
+      "character": "res://Content/Characters/Hero_ProxyControlsWithJump.character.json",
+      "layout": "res://Content/Layouts/Hero_ProxyControlsWithJump.layout.json",
+      "ragdollId": null,
+      "semanticHash": "a1e589dae2b3fdae274256c5861c0ef867b332336fd82eb9274e21514c0a4d51",
+      "st": "res://Content/StateMachines/Hero_ProxyControlsWithJump.st.json",
+      "stId": "st_hero_proxycontrolswithjump",
+      "transitionIndexMap": {
+        "0": "RunGo",
+        "1": "WalkGo",
+        "2": "RunStop",
+        "3": "Jump",
+        "4": "RunJump",
+        "5": "JumpEv",
+        "6": "Fall",
+        "7": "Land",
+        "8": "LandGnd",
+        "9": "Recover"
+      }
+    },
+    "Layering_Behavior.json": {
+      "charId": "char_layering_behavior",
+      "character": "res://Content/Characters/Layering_Behavior.character.json",
+      "layout": "res://Content/Layouts/Layering_Behavior.layout.json",
+      "ragdollId": null,
+      "semanticHash": "14f343c7fe988f2225c5afe88b6807708d2f104654dfbf06b261666cbf1d6012",
+      "st": "res://Content/StateMachines/Layering_Behavior.st.json",
+      "stId": "st_layering_behavior",
+      "transitionIndexMap": {
+        "0": "ToggleSing",
+        "1": "ResumeSing",
+        "2": "PreviewSing",
+        "3": "BackFromSing",
+        "4": "PreviewArms",
+        "5": "BackFromArms"
+      }
+    },
+    "Ninja.json": {
+      "charId": "char_ninja",
+      "character": "res://Content/Characters/Ninja.character.json",
+      "layout": "res://Content/Layouts/Ninja.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "a1f2192e3ca3d9992bc6a380132bf3f43a2bd0c7c4b20e6dba4e98021fbbe179",
+      "st": "res://Content/StateMachines/Ninja.st.json",
+      "stId": "st_ninja",
+      "transitionIndexMap": {
+        "0": "to_walk",
+        "1": "to_run_move",
+        "10": "run_to_jump",
+        "11": "to_jump",
+        "12": "jump_to_inAir",
+        "13": "to_inAir",
+        "14": "inAir_to_idle",
+        "15": "to_fight",
+        "16": "to_kick_left",
+        "17": "to_kick_right",
+        "18": "kick_l_done",
+        "19": "kick_r_done",
+        "2": "to_run",
+        "20": "alive_to_down_sensor",
+        "21": "to_knockdown",
+        "22": "down_rise_front",
+        "23": "down_rise_back",
+        "24": "to_getup",
+        "25": "getup_f_done",
+        "26": "getup_b_done",
+        "27": "to_alive",
+        "28": "getup_to_down",
+        "3": "speed_to_run",
+        "4": "speed_to_idle",
+        "5": "walk_to_run",
+        "6": "to_idle",
+        "7": "walk_to_idle",
+        "8": "run_to_idle",
+        "9": "to_jump_input"
+      }
+    },
+    "Ninja_00_CharacterProxy.json": {
+      "charId": "char_ninja_00_characterproxy",
+      "character": "res://Content/Characters/Ninja_00_CharacterProxy.character.json",
+      "layout": "res://Content/Layouts/Ninja_00_CharacterProxy.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "e81cd1a3824296427f8b6f435c7aaee60c5430d903de88e42429deefca7f4b5d",
+      "st": "res://Content/StateMachines/Ninja_00_CharacterProxy.st.json",
+      "stId": "st_ninja_00_characterproxy",
+      "transitionIndexMap": {
+        "0": "WalkGo",
+        "1": "RunGo",
+        "2": "WalkStop",
+        "3": "Sprint",
+        "4": "WalkFromRun",
+        "5": "DropRun"
+      }
+    },
+    "Ninja_03_LookAtIk.json": {
+      "charId": "char_ninja_03_lookatik",
+      "character": "res://Content/Characters/Ninja_03_LookAtIk.character.json",
+      "layout": "res://Content/Layouts/Ninja_03_LookAtIk.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "a11479898152ca08ba64832cf5e69a654fbb78816ce3b94d80da8e432cdd8638",
+      "st": "res://Content/StateMachines/Ninja_03_LookAtIk.st.json",
+      "stId": "st_ninja_03_lookatik",
+      "transitionIndexMap": {
+        "0": "ToIdle",
+        "1": "ToScan"
+      }
+    },
+    "Ninja_04_Attachments.json": {
+      "charId": "char_ninja_04_attachments",
+      "character": "res://Content/Characters/Ninja_04_Attachments.character.json",
+      "layout": "res://Content/Layouts/Ninja_04_Attachments.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "975dc1bedd4ff83eeba8419fa883c340fb0a187c6f79c7e7101c43b2707ba829",
+      "st": "res://Content/StateMachines/Ninja_04_Attachments.st.json",
+      "stId": "st_ninja_04_attachments",
+      "transitionIndexMap": {
+        "0": "ToggleAttach",
+        "1": "ReAttach",
+        "2": "Strike",
+        "3": "Recover"
+      }
+    },
+    "Ninja_05_RagdollAttachments.json": {
+      "charId": "char_ninja_05_ragdollattachments",
+      "character": "res://Content/Characters/Ninja_05_RagdollAttachments.character.json",
+      "layout": "res://Content/Layouts/Ninja_05_RagdollAttachments.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "d911058ddb9d4d49a271bdd41e255d316bc415a43200d6f6b8e137ac52908388",
+      "st": "res://Content/StateMachines/Ninja_05_RagdollAttachments.st.json",
+      "stId": "st_ninja_05_ragdollattachments",
+      "transitionIndexMap": {
+        "0": "DropRagdoll",
+        "1": "CollapseX",
+        "2": "StandUp",
+        "3": "StandUpFront",
+        "4": "DoneGetup"
+      }
+    },
+    "Ninja_07_MultipleControllers.json": {
+      "charId": "char_ninja_07_multiplecontrollers",
+      "character": "res://Content/Characters/Ninja_07_MultipleControllers.character.json",
+      "layout": "res://Content/Layouts/Ninja_07_MultipleControllers.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "b89d3db71f01f7da80c03a9394316f1cea4124cc5eaa2c1269a054970591aa26",
+      "st": "res://Content/StateMachines/Ninja_07_MultipleControllers.st.json",
+      "stId": "st_ninja_07_multiplecontrollers",
+      "transitionIndexMap": {
+        "0": "ToPowered",
+        "1": "ToRigid",
+        "2": "ToKeyframe"
+      }
+    },
+    "Ninja_08_ControlPalettes.json": {
+      "charId": "char_ninja_08_controlpalettes",
+      "character": "res://Content/Characters/Ninja_08_ControlPalettes.character.json",
+      "layout": "res://Content/Layouts/Ninja_08_ControlPalettes.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "29f5062ecc631715f68e4d2668f4a6143039c5a2950f3fefab1eb6330fe3d3bc",
+      "st": "res://Content/StateMachines/Ninja_08_ControlPalettes.st.json",
+      "stId": "st_ninja_08_controlpalettes",
+      "transitionIndexMap": {
+        "0": "DoWave",
+        "1": "WaveDone",
+        "2": "Ragdoll",
+        "3": "CollapseX",
+        "4": "Reset"
+      }
+    },
+    "Ninja_09_ManualSelectorTest.json": {
+      "charId": "char_ninja_09_manualselectortest",
+      "character": "res://Content/Characters/Ninja_09_ManualSelectorTest.character.json",
+      "layout": "res://Content/Layouts/Ninja_09_ManualSelectorTest.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "53b1c07fee13c91fc4a2f6103f5b5fd3859955df1753df818d90314d7eb77f3b",
+      "st": "res://Content/StateMachines/Ninja_09_ManualSelectorTest.st.json",
+      "stId": "st_ninja_09_manualselectortest",
+      "transitionIndexMap": {
+        "0": "Trigger",
+        "1": "Done",
+        "2": "Alt1",
+        "3": "Alt1B",
+        "4": "Alt2",
+        "5": "Alt2B"
+      }
+    },
+    "Ninja_Fighting.json": {
+      "charId": "char_ninja_fighting",
+      "character": "res://Content/Characters/Ninja_Fighting.character.json",
+      "layout": "res://Content/Layouts/Ninja_Fighting.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "64a3b152e12f736fad8b1bd0099ea803c5606f3812064e3eaa2e6812b8fb1097",
+      "st": "res://Content/StateMachines/Ninja_Fighting.st.json",
+      "stId": "st_ninja_fighting",
+      "transitionIndexMap": {
+        "0": "K1",
+        "1": "K2",
+        "2": "K3",
+        "3": "R1",
+        "4": "R2",
+        "5": "R3"
+      }
+    },
+    "Ninja_FootIkControls.json": {
+      "charId": "char_ninja_footikcontrols",
+      "character": "res://Content/Characters/Ninja_FootIkControls.character.json",
+      "layout": "res://Content/Layouts/Ninja_FootIkControls.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "0e7688c232a0a68eb45ee6590f41d688dc9ca0d423908906f271cd87dfa63db6",
+      "st": "res://Content/StateMachines/Ninja_FootIkControls.st.json",
+      "stId": "st_ninja_footikcontrols",
+      "transitionIndexMap": {
+        "0": "Go",
+        "1": "GoSlow",
+        "2": "Stop"
+      }
+    },
+    "Ninja_Getup.json": {
+      "charId": "char_ninja_getup",
+      "character": "res://Content/Characters/Ninja_Getup.character.json",
+      "layout": "res://Content/Layouts/Ninja_Getup.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "931786b7dedba66bddc0e20d03b7b0b039015ad94569cdc2639b6183e9526682",
+      "st": "res://Content/StateMachines/Ninja_Getup.st.json",
+      "stId": "st_ninja_getup",
+      "transitionIndexMap": {
+        "0": "Fall",
+        "1": "CollapseX",
+        "2": "Getup",
+        "3": "Recovered"
+      }
+    },
+    "Ninja_GlobalTransitionTest.json": {
+      "charId": "char_ninja_globaltransitiontest",
+      "character": "res://Content/Characters/Ninja_GlobalTransitionTest.character.json",
+      "layout": "res://Content/Layouts/Ninja_GlobalTransitionTest.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "ac24ca29e9c83acadfffb73e65c1d34f09f7fa483ac2e9b991dbd394b7517eb1",
+      "st": "res://Content/StateMachines/Ninja_GlobalTransitionTest.st.json",
+      "stId": "st_ninja_globaltransitiontest",
+      "transitionIndexMap": {
+        "0": "Go",
+        "1": "GoSlow",
+        "2": "Stop",
+        "3": "GlobalWave",
+        "4": "WaveEnd"
+      }
+    },
+    "Ninja_HandIkControls.json": {
+      "charId": "char_ninja_handikcontrols",
+      "character": "res://Content/Characters/Ninja_HandIkControls.character.json",
+      "layout": "res://Content/Layouts/Ninja_HandIkControls.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "83744442e6dc4ca1fe12c7ee34d6862286b1930a108c5246b64a10f8a32d4ea8",
+      "st": "res://Content/StateMachines/Ninja_HandIkControls.st.json",
+      "stId": "st_ninja_handikcontrols",
+      "transitionIndexMap": {
+        "0": "Walk",
+        "1": "WalkSlow",
+        "2": "Stop"
+      }
+    },
+    "Ninja_Move.json": {
+      "charId": "char_ninja_move",
+      "character": "res://Content/Characters/Ninja_Move.character.json",
+      "layout": "res://Content/Layouts/Ninja_Move.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "406e1af428c9249f87a46d2726a1ce19674f536e73ee73dc3b40c006a648bd62",
+      "st": "res://Content/StateMachines/Ninja_Move.st.json",
+      "stId": "st_ninja_move",
+      "transitionIndexMap": {
+        "0": "Fwd",
+        "1": "FwdStop",
+        "2": "Back",
+        "3": "BackStop",
+        "4": "Left",
+        "5": "LeftStop",
+        "6": "Right",
+        "7": "RightStop"
+      }
+    },
+    "Ninja_ProxyControls.json": {
+      "charId": "char_ninja_proxycontrols",
+      "character": "res://Content/Characters/Ninja_ProxyControls.character.json",
+      "layout": "res://Content/Layouts/Ninja_ProxyControls.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "a626c446f6aa65766f6cacbc28a6ddfff7aca5f479b9007d8387c05ed13e3c56",
+      "st": "res://Content/StateMachines/Ninja_ProxyControls.st.json",
+      "stId": "st_ninja_proxycontrols",
+      "transitionIndexMap": {
+        "0": "Go",
+        "1": "GoSlow",
+        "2": "Stop"
+      }
+    },
+    "Ninja_Random.json": {
+      "charId": "char_ninja_random",
+      "character": "res://Content/Characters/Ninja_Random.character.json",
+      "layout": "res://Content/Layouts/Ninja_Random.layout.json",
+      "ragdollId": "ragdoll_ninja",
+      "semanticHash": "518b4d925f8ef567b8ffc052a8e7d42d85abf5baf3e4f7ce82baf6e377dfa8f5",
+      "st": "res://Content/StateMachines/Ninja_Random.st.json",
+      "stId": "st_ninja_random",
+      "transitionIndexMap": {
+        "0": "PickRandom",
+        "1": "Return",
+        "2": "Imp1",
+        "3": "Imp1B",
+        "4": "Int2",
+        "5": "Int2B"
+      }
+    },
+    "Orcs_Captain.json": {
+      "charId": "char_orcs_captain",
+      "character": "res://Content/Characters/Orcs_Captain.character.json",
+      "layout": "res://Content/Layouts/Orcs_Captain.layout.json",
+      "ragdollId": "ragdoll_orc_captain",
+      "semanticHash": "2118557648628ad2963c2868ae2822ea6c64cf878eafcadcebd9169fa4e3c6ee",
+      "st": "res://Content/StateMachines/Orcs_Captain.st.json",
+      "stId": "st_orcs_captain",
+      "transitionIndexMap": {
+        "0": "Move",
+        "1": "MoveSlow",
+        "10": "FallRecover",
+        "11": "Recovered",
+        "2": "Stop",
+        "3": "SlashGo",
+        "4": "SlashEnd",
+        "5": "Roar",
+        "6": "RoarEnd",
+        "7": "FallRag",
+        "8": "FallEv",
+        "9": "RecoverFromRag"
+      }
+    },
+    "Orcs_Grunt.json": {
+      "charId": "char_orcs_grunt",
+      "character": "res://Content/Characters/Orcs_Grunt.character.json",
+      "layout": "res://Content/Layouts/Orcs_Grunt.layout.json",
+      "ragdollId": null,
+      "semanticHash": "98a78ac5dd3ad265c6803ae4349063c411eefda0801b79e4c3badf32911075b3",
+      "st": "res://Content/StateMachines/Orcs_Grunt.st.json",
+      "stId": "st_orcs_grunt",
+      "transitionIndexMap": {
+        "0": "Move",
+        "1": "MoveSlow",
+        "2": "Stop",
+        "3": "Stagger",
+        "4": "ToGetup",
+        "5": "HitDone",
+        "6": "Recover"
+      }
+    },
+    "Orcs_Troll.json": {
+      "charId": "char_orcs_troll",
+      "character": "res://Content/Characters/Orcs_Troll.character.json",
+      "layout": "res://Content/Layouts/Orcs_Troll.layout.json",
+      "ragdollId": "ragdoll_orc_troll",
+      "semanticHash": "ab6882e0737d098d9ec50fa9304ff3c6557712a01ae1008ef7659637e3435c34",
+      "st": "res://Content/StateMachines/Orcs_Troll.st.json",
+      "stId": "st_orcs_troll",
+      "transitionIndexMap": {
+        "0": "Stomp",
+        "1": "StompWalk",
+        "2": "Halt",
+        "3": "HammerSlam",
+        "4": "SlamDone",
+        "5": "RoarGo",
+        "6": "RoarDone",
+        "7": "Collapse",
+        "8": "StandUp"
+      }
+    },
+    "RallyPlayer.json": {
+      "charId": "char_rallyplayer",
+      "character": "res://Content/Characters/RallyPlayer.character.json",
+      "layout": "res://Content/Layouts/RallyPlayer.layout.json",
+      "ragdollId": null,
+      "semanticHash": "07dad69036ba7b5420669208080dc52475b6fc684d75eef489e694950a27d71a",
+      "st": "res://Content/StateMachines/RallyPlayer.st.json",
+      "stId": "st_rallyplayer",
+      "transitionIndexMap": {
+        "0": "PlayReady",
+        "1": "PlayLeft",
+        "10": "PlaySplit",
+        "11": "FinishSplit",
+        "12": "PlaySlice",
+        "13": "FinishSlice",
+        "14": "PlayBackSlice",
+        "15": "FinishBackSlice",
+        "16": "PlayForward",
+        "17": "PlayBack",
+        "18": "PlaySmash",
+        "19": "FinishSmash",
+        "2": "PlayRight",
+        "20": "PlayReturnLeft",
+        "21": "FinishReturnLeft",
+        "22": "PlayReturnRight",
+        "23": "FinishReturnRight",
+        "3": "PlayForehand",
+        "4": "FinishForehand",
+        "5": "PlayBackhand",
+        "6": "FinishBackhand",
+        "7": "PlayServe",
+        "8": "FinishServe",
+        "9": "PlayWait"
+      }
+    },
+    "Retargeting_DifferentSize.json": {
+      "charId": "char_retargeting_differentsize",
+      "character": "res://Content/Characters/Retargeting_DifferentSize.character.json",
+      "layout": "res://Content/Layouts/Retargeting_DifferentSize.layout.json",
+      "ragdollId": null,
+      "semanticHash": "65cde14167a49e4f35eb13ad59edaf24a26fa4c473091f8d62a725650aa1efca",
+      "st": "res://Content/StateMachines/Retargeting_DifferentSize.st.json",
+      "stId": "st_retargeting_differentsize",
+      "transitionIndexMap": {
+        "0": "SlowDown",
+        "1": "SpeedUp",
+        "2": "JumpSpace",
+        "3": "Jump",
+        "4": "Land"
+      }
+    },
+    "Retargeting_SameTrunkDifferentLeaf.json": {
+      "charId": "char_retargeting_sametrunkdifferentleaf",
+      "character": "res://Content/Characters/Retargeting_SameTrunkDifferentLeaf.character.json",
+      "layout": "res://Content/Layouts/Retargeting_SameTrunkDifferentLeaf.layout.json",
+      "ragdollId": null,
+      "semanticHash": "722c45ac904e4c7d1d30f220f4fdd890251e98f8f20ba7cd3424b82e6cf5347f",
+      "st": "res://Content/StateMachines/Retargeting_SameTrunkDifferentLeaf.st.json",
+      "stId": "st_retargeting_sametrunkdifferentleaf",
+      "transitionIndexMap": {
+        "0": "Reverse",
+        "1": "Forward",
+        "2": "DiveJump",
+        "3": "DiveGo",
+        "4": "DiveDone"
+      }
+    },
+    "Retargeting_SupersetSubset.json": {
+      "charId": "char_retargeting_supersetsubset",
+      "character": "res://Content/Characters/Retargeting_SupersetSubset.character.json",
+      "layout": "res://Content/Layouts/Retargeting_SupersetSubset.layout.json",
+      "ragdollId": null,
+      "semanticHash": "e9004fa24ccb864878807462b37165cfbfcf7836e7c9ffd7e0a731ba842b8d5e",
+      "st": "res://Content/StateMachines/Retargeting_SupersetSubset.st.json",
+      "stId": "st_retargeting_supersetsubset",
+      "transitionIndexMap": {
+        "0": "SwitchClip",
+        "1": "SwitchBack"
+      }
+    },
+    "SiegeFiend_Quadruped.json": {
+      "charId": "char_siegefiend_quadruped",
+      "character": "res://Content/Characters/SiegeFiend_Quadruped.character.json",
+      "layout": "res://Content/Layouts/SiegeFiend_Quadruped.layout.json",
+      "ragdollId": null,
+      "semanticHash": "7dd812192f1999ca6920be39ab9ffe6cf7e7260cec3cf1ed8ead410925b54844",
+      "st": "res://Content/StateMachines/SiegeFiend_Quadruped.st.json",
+      "stId": "st_siegefiend_quadruped",
+      "transitionIndexMap": {
+        "0": "Forward",
+        "1": "Halt",
+        "2": "TurnL",
+        "3": "TurnLDone",
+        "4": "TurnR",
+        "5": "TurnRDone"
+      }
+    },
+    "SiegeFiend_QuadrupedLessWorldGain.json": {
+      "charId": "char_siegefiend_quadrupedlessworldgain",
+      "character": "res://Content/Characters/SiegeFiend_QuadrupedLessWorldGain.character.json",
+      "layout": "res://Content/Layouts/SiegeFiend_QuadrupedLessWorldGain.layout.json",
+      "ragdollId": null,
+      "semanticHash": "260acdac0281233b0762e8b6adc477d84f9949e8cad1d1df6b5426efa78ab84c",
+      "st": "res://Content/StateMachines/SiegeFiend_QuadrupedLessWorldGain.st.json",
+      "stId": "st_siegefiend_quadrupedlessworldgain",
+      "transitionIndexMap": {
+        "0": "Forward",
+        "1": "ForwardWalk",
+        "2": "Halt"
+      }
+    },
+    "Soldier.json": {
+      "charId": "char_soldier",
+      "character": "res://Content/Characters/Soldier.character.json",
+      "layout": "res://Content/Layouts/Soldier.layout.json",
+      "ragdollId": "ragdoll_soldier",
+      "semanticHash": "7c16405b6fbaa0a6a7562911e9f6a131ad3109a3987459742f0f634842f53c0f",
+      "st": "res://Content/StateMachines/Soldier.st.json",
+      "stId": "st_soldier",
+      "transitionIndexMap": {
+        "0": "BreatheToMove",
+        "1": "BreatheToRun",
+        "10": "StopEv",
+        "11": "Turn180Ev",
+        "12": "Turn180Done",
+        "13": "VaultEv",
+        "14": "VaultDone",
+        "15": "ToggleKneelTo",
+        "16": "ToggleKneelMove",
+        "17": "KneelToBreathe",
+        "18": "DieEv",
+        "19": "CollapseSensor",
+        "2": "SpeedToMove",
+        "20": "DeathToRagdoll",
+        "21": "ReviveEv",
+        "3": "MoveToBreathe",
+        "4": "GoEv",
+        "5": "IdleToMoveDone",
+        "6": "IdleLookEv",
+        "7": "InspectEv",
+        "8": "InspectDone",
+        "9": "PatrolEv"
+      }
+    },
+    "Soldier_FireTeamLeader_Layers.json": {
+      "charId": "char_soldier_fireteamleader_layers",
+      "character": "res://Content/Characters/Soldier_FireTeamLeader_Layers.character.json",
+      "layout": "res://Content/Layouts/Soldier_FireTeamLeader_Layers.layout.json",
+      "ragdollId": "ragdoll_soldier",
+      "semanticHash": "5686f5265cb0ffce361ff1a68bd50743a20fc215037454c5f320950da0d63752",
+      "st": "res://Content/StateMachines/Soldier_FireTeamLeader_Layers.st.json",
+      "stId": "st_soldier_fireteamleader_layers",
+      "transitionIndexMap": {
+        "0": "Move",
+        "1": "MoveWalk",
+        "10": "StopDone",
+        "2": "Stop",
+        "3": "EngagedPose",
+        "4": "EngagedPoseBack",
+        "5": "SignalFreeze",
+        "6": "SignalMoveUp",
+        "7": "SignalStop",
+        "8": "FreezeDone",
+        "9": "MoveUpDone"
+      }
+    }
+  },
+  "version": 1
+}

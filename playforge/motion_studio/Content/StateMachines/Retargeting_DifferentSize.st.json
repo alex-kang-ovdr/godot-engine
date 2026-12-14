@@ -1,0 +1,94 @@
+{
+  "format": "MotionGraph",
+  "id": "st_retargeting_differentsize",
+  "initial": "Walk",
+  "inputs": {
+    "RetargetActive": "bool"
+  },
+  "kind": "ST",
+  "name": "Retargeting_DifferentSize",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/retargeting_behavior.gd"
+  },
+  "states": {
+    "RunJump": {
+      "name": "RunJump",
+      "playback": {
+        "launch": 4.8,
+        "loop": false,
+        "speed": 2.2
+      }
+    },
+    "Walk": {
+      "name": "Walk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.6
+      }
+    },
+    "WalkSlow": {
+      "name": "WalkSlow",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0.9
+      }
+    }
+  },
+  "transitionOrder": [
+    "SlowDown",
+    "SpeedUp",
+    "JumpSpace",
+    "Jump",
+    "Land"
+  ],
+  "transitions": {
+    "Jump": {
+      "blendMs": 120,
+      "from": "Walk",
+      "key": "F",
+      "priority": 20,
+      "to": "RunJump",
+      "when": "event"
+    },
+    "JumpSpace": {
+      "blendMs": 120,
+      "from": "Walk",
+      "priority": 24,
+      "to": "RunJump",
+      "when": "jumping"
+    },
+    "Land": {
+      "blendMs": 200,
+      "from": "RunJump",
+      "priority": 15,
+      "to": "Walk",
+      "when": "finished"
+    },
+    "SlowDown": {
+      "blendMs": 200,
+      "from": "Walk",
+      "key": "Q",
+      "priority": 15,
+      "to": "WalkSlow",
+      "when": "event"
+    },
+    "SpeedUp": {
+      "blendMs": 200,
+      "from": "WalkSlow",
+      "key": "Q",
+      "priority": 15,
+      "to": "Walk",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "RetargetActive": {
+      "name": "RetargetActive",
+      "value": true
+    }
+  },
+  "version": 1
+}

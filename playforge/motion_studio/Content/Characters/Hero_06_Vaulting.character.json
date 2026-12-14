@@ -1,0 +1,26 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "IntoVault": "IdleToRun",
+    "OutOfVault": "LandRun",
+    "Undocked": "Idle",
+    "VaultFast": "VaultWall",
+    "VaultSlow": "VaultWall"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "IdleToRun": "IdleToRun",
+    "LandRun": "LandRun",
+    "VaultWall": "VaultWall"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_06_vaulting",
+  "kind": "Character",
+  "name": "Hero_06_Vaulting",
+  "ragdoll": null,
+  "script": "res://scripts/hero_tutorial_parkour.gd",
+  "skeleton": "sk_hero",
+  "st": "st_hero_06_vaulting",
+  "version": 1
+}

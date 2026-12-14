@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_ninja_00_characterproxy",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -160,
+      "y": 0
+    },
+    "Run": {
+      "x": 260,
+      "y": 0
+    },
+    "Walk": {
+      "x": 60,
+      "y": -80
+    }
+  },
+  "version": 1
+}

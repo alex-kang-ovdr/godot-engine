@@ -1,0 +1,139 @@
+{
+  "format": "MotionGraph",
+  "id": "st_aa_simplegunattachment",
+  "initial": "GunAttached",
+  "inputs": {
+    "GunAttached": "bool",
+    "HandleValid": "bool",
+    "ShotsFired": "int"
+  },
+  "kind": "ST",
+  "name": "AA_SimpleGunAttachment",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/animated_attachments_behavior.gd"
+  },
+  "states": {
+    "Detached": {
+      "mode": "motion",
+      "name": "Detached",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "FlyGun": {
+      "mode": "motion",
+      "name": "FlyGun",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 2.2
+      }
+    },
+    "GunAttached": {
+      "mode": "motion",
+      "name": "GunAttached",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Shoot": {
+      "mode": "once",
+      "name": "Shoot",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "AttachGun",
+    "DetachGun",
+    "FireGun",
+    "ShootDone",
+    "FlyMove",
+    "FlyMoveWalk",
+    "FlyStop"
+  ],
+  "transitions": {
+    "AttachGun": {
+      "blendMs": 500,
+      "from": "Detached",
+      "key": "E",
+      "priority": 20,
+      "to": "GunAttached",
+      "when": "event"
+    },
+    "DetachGun": {
+      "blendMs": 500,
+      "from": "GunAttached",
+      "key": "Q",
+      "priority": 20,
+      "to": "Detached",
+      "when": "event"
+    },
+    "FireGun": {
+      "blendMs": 120,
+      "from": "GunAttached",
+      "key": "F",
+      "priority": 30,
+      "to": "Shoot",
+      "when": "event"
+    },
+    "FlyMove": {
+      "blendMs": 300,
+      "from": "GunAttached",
+      "priority": 10,
+      "to": "FlyGun",
+      "when": "running"
+    },
+    "FlyMoveWalk": {
+      "blendMs": 300,
+      "from": "GunAttached",
+      "priority": 9,
+      "to": "FlyGun",
+      "when": "walking"
+    },
+    "FlyStop": {
+      "blendMs": 300,
+      "from": "FlyGun",
+      "priority": 10,
+      "to": "GunAttached",
+      "when": "idle"
+    },
+    "ShootDone": {
+      "blendMs": 250,
+      "from": "Shoot",
+      "priority": 15,
+      "to": "GunAttached",
+      "when": "finished"
+    }
+  },
+  "variables": {
+    "GunAttached": {
+      "name": "GunAttached",
+      "value": true
+    },
+    "HandleValid": {
+      "name": "HandleValid",
+      "value": true
+    },
+    "ShotsFired": {
+      "max": 999,
+      "min": 0,
+      "name": "ShotsFired",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

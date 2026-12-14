@@ -1,0 +1,33 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "Idle": "Idle",
+    "LookAround": "LookAround"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "LookAround": "LookAround"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_lookat",
+  "kind": "Character",
+  "name": "Hero_LookAt",
+  "ragdoll": null,
+  "rig": {
+    "aim_weight": 0.9,
+    "aim_x_var": "LookAtTargetX",
+    "aim_y_var": "LookAtTargetY",
+    "height": 0.05,
+    "left": "LeftLegFoot",
+    "look_bone": "Head",
+    "op": "rig",
+    "right": "RightLegFoot",
+    "torso": "Ribcage",
+    "weight": 0.85
+  },
+  "script": "res://scripts/hero_behavior.gd",
+  "skeleton": "sk_hero",
+  "st": "st_hero_lookat",
+  "version": 1
+}

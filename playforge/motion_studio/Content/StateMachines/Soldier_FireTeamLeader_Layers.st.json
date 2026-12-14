@@ -1,0 +1,233 @@
+{
+  "format": "MotionGraph",
+  "id": "st_soldier_fireteamleader_layers",
+  "initial": "Breathe",
+  "inputs": {
+    "AimWeight": "float",
+    "AimX": "float",
+    "AimY": "float",
+    "LinearSpeed": "float",
+    "UpperBodyLayerWeight": "float",
+    "WeaponMode": "int"
+  },
+  "kind": "ST",
+  "name": "Soldier_FireTeamLeader_Layers",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/soldier_behavior.gd"
+  },
+  "states": {
+    "Breathe": {
+      "mode": "motion",
+      "name": "Breathe",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "EngagedUpperBody": {
+      "mode": "motion",
+      "name": "EngagedUpperBody",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "EngagedWalk": {
+      "layers": [
+        {
+          "additive": false,
+          "bone": "Chest_M",
+          "clip": "EngagedUpperBody",
+          "partition": "upper_body",
+          "weight": 1,
+          "weight_var": "UpperBodyLayerWeight"
+        }
+      ],
+      "mode": "motion",
+      "name": "EngagedWalk",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 1.8
+      }
+    },
+    "HandSignalFreeze": {
+      "mode": "once",
+      "name": "HandSignalFreeze",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "HandSignalMoveUp": {
+      "mode": "once",
+      "name": "HandSignalMoveUp",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "HandSignalStop": {
+      "mode": "once",
+      "name": "HandSignalStop",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "Move",
+    "MoveWalk",
+    "Stop",
+    "EngagedPose",
+    "EngagedPoseBack",
+    "SignalFreeze",
+    "SignalMoveUp",
+    "SignalStop",
+    "FreezeDone",
+    "MoveUpDone",
+    "StopDone"
+  ],
+  "transitions": {
+    "EngagedPose": {
+      "blendMs": 230,
+      "from": "Breathe",
+      "key": "E",
+      "priority": 12,
+      "to": "EngagedUpperBody",
+      "when": "event"
+    },
+    "EngagedPoseBack": {
+      "blendMs": 230,
+      "from": "EngagedUpperBody",
+      "key": "E",
+      "priority": 12,
+      "to": "Breathe",
+      "when": "event"
+    },
+    "FreezeDone": {
+      "blendMs": 300,
+      "from": "HandSignalFreeze",
+      "priority": 15,
+      "to": "Breathe",
+      "when": "finished"
+    },
+    "Move": {
+      "blendMs": 233,
+      "from": "Breathe",
+      "priority": 12,
+      "to": "EngagedWalk",
+      "when": "running"
+    },
+    "MoveUpDone": {
+      "blendMs": 300,
+      "from": "HandSignalMoveUp",
+      "priority": 15,
+      "to": "Breathe",
+      "when": "finished"
+    },
+    "MoveWalk": {
+      "blendMs": 233,
+      "from": "Breathe",
+      "priority": 10,
+      "to": "EngagedWalk",
+      "when": "walking"
+    },
+    "SignalFreeze": {
+      "blendMs": 230,
+      "from": "Breathe",
+      "key": "7",
+      "priority": 25,
+      "to": "HandSignalFreeze",
+      "when": "event"
+    },
+    "SignalMoveUp": {
+      "blendMs": 230,
+      "from": "Breathe",
+      "key": "8",
+      "priority": 25,
+      "to": "HandSignalMoveUp",
+      "when": "event"
+    },
+    "SignalStop": {
+      "blendMs": 230,
+      "from": "Breathe",
+      "key": "9",
+      "priority": 25,
+      "to": "HandSignalStop",
+      "when": "event"
+    },
+    "Stop": {
+      "blendMs": 400,
+      "from": "EngagedWalk",
+      "priority": 12,
+      "to": "Breathe",
+      "when": "idle"
+    },
+    "StopDone": {
+      "blendMs": 300,
+      "from": "HandSignalStop",
+      "priority": 15,
+      "to": "Breathe",
+      "when": "finished"
+    }
+  },
+  "variables": {
+    "AimWeight": {
+      "max": 1,
+      "min": 0,
+      "name": "AimWeight",
+      "type": "float",
+      "value": 0.8
+    },
+    "AimX": {
+      "max": 1,
+      "min": -1,
+      "name": "AimX",
+      "type": "float",
+      "value": 0
+    },
+    "AimY": {
+      "max": 1,
+      "min": -1,
+      "name": "AimY",
+      "type": "float",
+      "value": 0
+    },
+    "LinearSpeed": {
+      "max": 6,
+      "min": 0,
+      "name": "LinearSpeed",
+      "type": "float",
+      "value": 0
+    },
+    "UpperBodyLayerWeight": {
+      "max": 1,
+      "min": 0,
+      "name": "UpperBodyLayerWeight",
+      "type": "float",
+      "value": 1
+    },
+    "WeaponMode": {
+      "max": 1,
+      "min": 0,
+      "name": "WeaponMode",
+      "type": "int",
+      "value": 1
+    }
+  },
+  "version": 1
+}

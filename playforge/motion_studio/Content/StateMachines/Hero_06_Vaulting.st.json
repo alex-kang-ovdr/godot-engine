@@ -1,0 +1,136 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_06_vaulting",
+  "initial": "Undocked",
+  "inputs": {
+    "LeftRightSelector": "int",
+    "SlowFastSelector": "int"
+  },
+  "kind": "ST",
+  "name": "Hero_06_Vaulting",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_tutorial_parkour.gd"
+  },
+  "states": {
+    "IntoVault": {
+      "group": "Vault",
+      "name": "Into Vault",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 3
+      }
+    },
+    "OutOfVault": {
+      "group": "Vault",
+      "name": "Out of Vault",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 2.5
+      }
+    },
+    "Undocked": {
+      "group": "Main",
+      "name": "Undocked",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "VaultFast": {
+      "group": "Vault",
+      "name": "Vault Fast (Mirrored)",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "mirror": true,
+        "speed": 3.6
+      }
+    },
+    "VaultSlow": {
+      "group": "Vault",
+      "name": "Vault Slow (Left)",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 2.2
+      }
+    }
+  },
+  "transitionOrder": [
+    "DockVaultEv",
+    "ToSlowVault",
+    "VaultFastEv",
+    "SlowOut",
+    "FastOut",
+    "VaultDone"
+  ],
+  "transitions": {
+    "DockVaultEv": {
+      "blendMs": 120,
+      "eventName": "Dock",
+      "from": "Undocked",
+      "priority": 40,
+      "to": "IntoVault",
+      "when": "event"
+    },
+    "FastOut": {
+      "blendMs": 120,
+      "from": "VaultFast",
+      "priority": 25,
+      "to": "OutOfVault",
+      "uninterruptible": true,
+      "when": "finished"
+    },
+    "SlowOut": {
+      "blendMs": 120,
+      "from": "VaultSlow",
+      "priority": 25,
+      "to": "OutOfVault",
+      "uninterruptible": true,
+      "when": "finished"
+    },
+    "ToSlowVault": {
+      "blendMs": 100,
+      "from": "IntoVault",
+      "priority": 25,
+      "to": "VaultSlow",
+      "when": "finished"
+    },
+    "VaultDone": {
+      "blendMs": 150,
+      "from": "OutOfVault",
+      "priority": 25,
+      "to": "Undocked",
+      "when": "finished"
+    },
+    "VaultFastEv": {
+      "blendMs": 120,
+      "eventName": "VaultFast",
+      "from": "Undocked",
+      "priority": 45,
+      "to": "VaultFast",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "LeftRightSelector": {
+      "max": 1,
+      "min": 0,
+      "name": "Mirror Side (0:L 1:R)",
+      "type": "int",
+      "value": 0
+    },
+    "SlowFastSelector": {
+      "max": 1,
+      "min": 0,
+      "name": "SlowFast (0:Slow 1:Fast)",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

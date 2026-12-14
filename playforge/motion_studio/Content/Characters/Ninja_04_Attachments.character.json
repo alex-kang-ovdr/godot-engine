@@ -1,0 +1,53 @@
+{
+  "asset": "Ninja",
+  "attachments": {
+    "NinjaStaff": {
+      "anim_clip": "",
+      "asset": "",
+      "bone": "Bip01 R Hand",
+      "enabled_var": "StaffAttached",
+      "offset": [
+        0,
+        0,
+        0
+      ],
+      "ragdoll_detach": false,
+      "rotation": [
+        0,
+        0,
+        90
+      ],
+      "scale": 1.15,
+      "shape": "staff"
+    }
+  },
+  "bindings": {
+    "FightIdle": "FightIdle",
+    "Idle": "Idle",
+    "KickRight": "KickRight"
+  },
+  "bt": null,
+  "clips": {
+    "FightIdle": "FightIdle",
+    "Idle": "Idle",
+    "KickRight": "KickRight"
+  },
+  "format": "MotionGraph",
+  "id": "char_ninja_04_attachments",
+  "kind": "Character",
+  "name": "Ninja_04_Attachments",
+  "ragdoll": "ragdoll_ninja",
+  "rig": {
+    "hand_right": "Bip01 R Hand",
+    "height": 0.05,
+    "left": "Bip01 L Foot",
+    "op": "rig",
+    "right": "Bip01 R Foot",
+    "torso": "Bip01 Spine1",
+    "weight": 0.85
+  },
+  "script": "res://scripts/ninja_behavior.gd",
+  "skeleton": "sk_ninja",
+  "st": "st_ninja_04_attachments",
+  "version": 1
+}

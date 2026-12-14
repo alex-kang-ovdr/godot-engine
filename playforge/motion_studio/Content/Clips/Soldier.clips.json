@@ -1,0 +1,245 @@
+{
+  "bundles": {
+    "base": {
+      "clipCount": 15,
+      "compressedBytes": 1511201,
+      "resource": "res://.cooked/Anims/Soldier/base.anim.res"
+    },
+    "engaged": {
+      "clipCount": 11,
+      "compressedBytes": 892190,
+      "resource": "res://.cooked/Anims/Soldier/engaged.anim.res"
+    },
+    "signals": {
+      "clipCount": 5,
+      "compressedBytes": 260880,
+      "resource": "res://.cooked/Anims/Soldier/signals.anim.res"
+    }
+  },
+  "characterId": "Soldier",
+  "clips": {
+    "AimDown": {
+      "bundle": "engaged",
+      "compressedBytes": 81108,
+      "durationMs": 17,
+      "loop": false,
+      "tracks": 88
+    },
+    "AimForward": {
+      "bundle": "engaged",
+      "compressedBytes": 81108,
+      "durationMs": 17,
+      "loop": false,
+      "tracks": 87
+    },
+    "AimLeft": {
+      "bundle": "engaged",
+      "compressedBytes": 81108,
+      "durationMs": 17,
+      "loop": false,
+      "tracks": 89
+    },
+    "AimRight": {
+      "bundle": "engaged",
+      "compressedBytes": 81108,
+      "durationMs": 17,
+      "loop": false,
+      "tracks": 88
+    },
+    "AimUp": {
+      "bundle": "engaged",
+      "compressedBytes": 81108,
+      "durationMs": 17,
+      "loop": false,
+      "tracks": 89
+    },
+    "Breathe": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 16617,
+      "loop": false,
+      "tracks": 92
+    },
+    "Death": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 667,
+      "loop": false,
+      "tracks": 93
+    },
+    "EngagedIdle": {
+      "bundle": "engaged",
+      "compressedBytes": 81108,
+      "durationMs": 5550,
+      "loop": false,
+      "tracks": 92
+    },
+    "EngagedJog": {
+      "bundle": "engaged",
+      "compressedBytes": 81108,
+      "durationMs": 2050,
+      "loop": false,
+      "tracks": 179
+    },
+    "EngagedRun": {
+      "bundle": "engaged",
+      "compressedBytes": 81108,
+      "durationMs": 1117,
+      "loop": false,
+      "tracks": 182
+    },
+    "EngagedUpperBody": {
+      "bundle": "engaged",
+      "compressedBytes": 81108,
+      "durationMs": 5550,
+      "loop": false,
+      "tracks": 75
+    },
+    "EngagedWalk": {
+      "bundle": "engaged",
+      "compressedBytes": 81108,
+      "durationMs": 6442,
+      "loop": false,
+      "tracks": 165
+    },
+    "HandSignalFreeze": {
+      "bundle": "signals",
+      "compressedBytes": 52176,
+      "durationMs": 3800,
+      "loop": false,
+      "tracks": 63
+    },
+    "HandSignalMoveUp": {
+      "bundle": "signals",
+      "compressedBytes": 52176,
+      "durationMs": 3767,
+      "loop": false,
+      "tracks": 63
+    },
+    "HandSignalStop": {
+      "bundle": "signals",
+      "compressedBytes": 52176,
+      "durationMs": 3150,
+      "loop": false,
+      "tracks": 63
+    },
+    "IdleToRun": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 6000,
+      "loop": false,
+      "tracks": 92
+    },
+    "IdleToWalk": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 4167,
+      "loop": false,
+      "tracks": 91
+    },
+    "InspectWeapon": {
+      "bundle": "signals",
+      "compressedBytes": 52176,
+      "durationMs": 7750,
+      "loop": false,
+      "tracks": 92
+    },
+    "Jog": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 3308,
+      "loop": false,
+      "tracks": 184
+    },
+    "KneelIdle": {
+      "bundle": "engaged",
+      "compressedBytes": 81108,
+      "durationMs": 18717,
+      "loop": false,
+      "tracks": 92
+    },
+    "LookAround": {
+      "bundle": "signals",
+      "compressedBytes": 52176,
+      "durationMs": 5550,
+      "loop": false,
+      "tracks": 92
+    },
+    "Patrol": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 42233,
+      "loop": false,
+      "tracks": 92
+    },
+    "RagdollPose": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 667,
+      "loop": false,
+      "tracks": 93
+    },
+    "Run": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 1300,
+      "loop": false,
+      "tracks": 185
+    },
+    "StrafeBack": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 2850,
+      "loop": false,
+      "tracks": 90
+    },
+    "StrafeLeft": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 3150,
+      "loop": false,
+      "tracks": 92
+    },
+    "StrafeRight": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 2967,
+      "loop": false,
+      "tracks": 91
+    },
+    "Turn180Run": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 5067,
+      "loop": false,
+      "tracks": 92
+    },
+    "Vault": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 3450,
+      "loop": false,
+      "tracks": 92
+    },
+    "Walk": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 1550,
+      "loop": false,
+      "tracks": 91
+    },
+    "WalkJump": {
+      "bundle": "base",
+      "compressedBytes": 100747,
+      "durationMs": 3083,
+      "loop": false,
+      "tracks": 92
+    }
+  },
+  "cookedModelBytes": 4519696,
+  "format": "MotionGraph",
+  "kind": "Clips",
+  "modelScene": "res://.cooked/Models/Soldier/model.scn",
+  "rawGlbBytes": 19324340,
+  "version": 1
+}

@@ -1,0 +1,16 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_siegefiend_quadrupedlessworldgain",
+  "kind": "Layout",
+  "nodes": {
+    "MoveForward": {
+      "x": 140,
+      "y": 0
+    },
+    "Neutral": {
+      "x": -160,
+      "y": 0
+    }
+  },
+  "version": 1
+}

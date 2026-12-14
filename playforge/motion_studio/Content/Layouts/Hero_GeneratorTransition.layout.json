@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_generatortransition",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -200,
+      "y": 0
+    },
+    "Run": {
+      "x": 300,
+      "y": 0
+    },
+    "Walk": {
+      "x": 60,
+      "y": 0
+    }
+  },
+  "version": 1
+}

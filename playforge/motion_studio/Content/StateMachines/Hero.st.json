@@ -1,0 +1,915 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero",
+  "initial": "Idle",
+  "inputs": {
+    "AttackDirection": "int",
+    "CoverCrouched": "bool",
+    "IsRightFootForward": "bool",
+    "LookPitch": "float",
+    "LookYaw": "float",
+    "SpeedMode": "int",
+    "WalkDirection": "float",
+    "WalkSpeed": "float",
+    "WeaponDrawn": "bool",
+    "WeaponType": "int"
+  },
+  "kind": "ST",
+  "name": "Hero",
+  "returnPrevEvent": "ReturnPrev",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "ClimbHang": {
+      "group": "Parkour",
+      "name": "Hanging Ledge",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "ClimbJumpUp": {
+      "group": "Parkour",
+      "name": "Climb Jump Up",
+      "playback": {
+        "launch": 3,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "ClimbUp": {
+      "group": "Parkour",
+      "name": "Climb Up",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "DropDown": {
+      "group": "Parkour",
+      "name": "Drop Down",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Falling": {
+      "group": "Jump",
+      "name": "Falling",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "Idle": {
+      "group": "Locomotion",
+      "layer": {
+        "additive": false,
+        "bone": "Spine2",
+        "clip": "IdleSword",
+        "weight": 0,
+        "weight_var": "WeaponDrawn"
+      },
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "IdleSword": {
+      "group": "WeaponLayer",
+      "name": "Idle Sword Pose",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "IdleToRun": {
+      "group": "Locomotion",
+      "name": "Idle to Run",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 3.8
+      }
+    },
+    "IdleToWalk": {
+      "group": "Locomotion",
+      "name": "Idle to Walk",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 1.5
+      }
+    },
+    "InCover": {
+      "blend": {
+        "clips": [
+          "InCover",
+          "InCoverWalk"
+        ],
+        "max_x": 2.5,
+        "min_x": 0,
+        "mode": "var_1d",
+        "param_x": "WalkSpeed"
+      },
+      "group": "Cover",
+      "name": "In Cover (Blend)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "InCoverWalk": {
+      "group": "Cover",
+      "name": "Cover Walk Clip",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.4
+      }
+    },
+    "IntoCover": {
+      "enterEvent": "IntoCover",
+      "group": "Cover",
+      "name": "Into Cover",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "JumpSpot": {
+      "group": "Jump",
+      "name": "Jump On Spot",
+      "playback": {
+        "launch": 4.8,
+        "loop": false,
+        "speed": 1.8
+      }
+    },
+    "LandRun": {
+      "group": "Jump",
+      "name": "Land Run",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 4.5
+      }
+    },
+    "LandStop": {
+      "group": "Jump",
+      "name": "Land Stop",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Leap": {
+      "group": "Parkour",
+      "name": "Leap Roll",
+      "playback": {
+        "launch": 3.2,
+        "loop": false,
+        "speed": 5.2
+      }
+    },
+    "OutOfCover": {
+      "exitEvent": "OutOfCover",
+      "group": "Cover",
+      "name": "Out Of Cover",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Run": {
+      "group": "Locomotion",
+      "layer": {
+        "additive": false,
+        "bone": "Spine2",
+        "clip": "IdleSword",
+        "weight": 0,
+        "weight_var": "WeaponDrawn"
+      },
+      "name": "Running",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "triggers": [
+        {
+          "acyclic": false,
+          "event": "FootDown",
+          "relative_to_end": false,
+          "time": 0.16
+        },
+        {
+          "acyclic": false,
+          "event": "FootDown",
+          "relative_to_end": false,
+          "time": 0.48
+        }
+      ]
+    },
+    "RunJump": {
+      "group": "Jump",
+      "name": "Run Jump",
+      "playback": {
+        "launch": 5.4,
+        "loop": false,
+        "speed": 4.8
+      }
+    },
+    "SpeedBlend": {
+      "blend": {
+        "clips": [
+          "Idle",
+          "Walk",
+          "Run"
+        ],
+        "max_x": 6,
+        "min_x": 0,
+        "mode": "var_1d",
+        "param_x": "WalkSpeed"
+      },
+      "group": "Locomotion",
+      "layer": {
+        "additive": false,
+        "bone": "Spine2",
+        "clip": "IdleSword",
+        "weight": 0,
+        "weight_var": "WeaponDrawn"
+      },
+      "name": "Locomotion Blend (1D)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Strafe": {
+      "blend": {
+        "clips": [
+          "StrafeForward",
+          "StrafeRight",
+          "StrafeBack",
+          "StrafeLeft"
+        ],
+        "mode": "direction"
+      },
+      "group": "Locomotion",
+      "name": "Strafe (2D Blend)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "StrafeBack": {
+      "group": "Locomotion",
+      "name": "Strafe Back Clip",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "StrafeForward": {
+      "group": "Locomotion",
+      "name": "Strafe Fwd Clip",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "StrafeLeft": {
+      "group": "Locomotion",
+      "name": "Strafe Left Clip",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "StrafeRight": {
+      "group": "Locomotion",
+      "name": "Strafe Right Clip",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "SwordAttack": {
+      "group": "WeaponLayer",
+      "name": "Sword Attack (Sel)",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0.5
+      },
+      "selector": {
+        "clips": [
+          "SwordAttack",
+          "SwordAttack90",
+          "SwordAttack270"
+        ],
+        "var_id": "AttackDirection"
+      }
+    },
+    "SwordAttack270": {
+      "group": "WeaponLayer",
+      "name": "Attack Left Clip",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0.5
+      }
+    },
+    "SwordAttack90": {
+      "group": "WeaponLayer",
+      "name": "Attack Right Clip",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0.5
+      }
+    },
+    "SwordDraw": {
+      "enterEvent": "WeaponToggle",
+      "exitEvent": "SwordDrawn",
+      "group": "WeaponLayer",
+      "name": "Draw Sword",
+      "onEnterSet": {
+        "WeaponDrawn": true,
+        "WeaponType": 1
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "SwordSheath": {
+      "enterEvent": "WeaponToggle",
+      "exitEvent": "SwordSheathed",
+      "group": "WeaponLayer",
+      "name": "Sheath Sword",
+      "onEnterSet": {
+        "WeaponDrawn": false,
+        "WeaponType": 0
+      },
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Turn180": {
+      "group": "Locomotion",
+      "name": "Turn 180",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 1
+      }
+    },
+    "VaultWall": {
+      "group": "Parkour",
+      "name": "Vault Wall",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "mirror": true,
+        "speed": 2.5
+      }
+    },
+    "Walk": {
+      "blend": {
+        "clips": [
+          "Walk",
+          "Run"
+        ],
+        "mode": "speed"
+      },
+      "group": "Locomotion",
+      "layer": {
+        "additive": false,
+        "bone": "Spine2",
+        "clip": "IdleSword",
+        "weight": 0,
+        "weight_var": "WeaponDrawn"
+      },
+      "name": "Walking (1D Blend)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "triggers": [
+        {
+          "acyclic": false,
+          "event": "FootDown",
+          "relative_to_end": false,
+          "time": 0.25
+        },
+        {
+          "acyclic": false,
+          "event": "FootUp",
+          "relative_to_end": false,
+          "time": 0.78
+        }
+      ]
+    }
+  },
+  "transitionOrder": [
+    "IdleToWalk",
+    "IdleStepWalkEv",
+    "IdleToWalkDone",
+    "IdleToRun",
+    "IdleStepRunEv",
+    "IdleToRunDone",
+    "StartRunningEv",
+    "WalkToRun",
+    "RunToWalk",
+    "WalkToIdle",
+    "RunToIdle",
+    "StopEv",
+    "SpeedRun",
+    "SpeedStop",
+    "Turn180Ev",
+    "TurnDone",
+    "SpotJump",
+    "SpotJumpEv",
+    "MoveJump",
+    "WalkJump",
+    "SpotToFall",
+    "RunToFall",
+    "FallLandStop",
+    "FallLandRun",
+    "FallLandEv",
+    "LandToIdle",
+    "LandRunToRun",
+    "VaultEv",
+    "VaultDone",
+    "ClimbEv",
+    "ClimbGrab",
+    "ClimbUpEv",
+    "ClimbUpDone",
+    "DropEv",
+    "DropDone",
+    "LeapEv",
+    "LeapDone",
+    "IntoCoverEv",
+    "IntoCoverDone",
+    "OutCoverEv",
+    "OutCoverDone",
+    "DrawSwordEv",
+    "DrawDone",
+    "SheathEv",
+    "SheathDone",
+    "AttackEv",
+    "AttackDone",
+    "PlayStrafeEv"
+  ],
+  "transitions": {
+    "AttackDone": {
+      "abutEnd": true,
+      "blendMs": 150,
+      "from": "SwordAttack",
+      "priority": 25,
+      "to": "IdleSword",
+      "when": "finished"
+    },
+    "AttackEv": {
+      "blendMs": 100,
+      "eventName": "Attack",
+      "from": "*",
+      "priority": 70,
+      "to": "SwordAttack",
+      "uninterruptible": true,
+      "when": "event"
+    },
+    "ClimbEv": {
+      "blendMs": 120,
+      "eventName": "Climb",
+      "from": "*",
+      "priority": 60,
+      "to": "ClimbJumpUp",
+      "when": "event"
+    },
+    "ClimbGrab": {
+      "blendMs": 120,
+      "from": "ClimbJumpUp",
+      "priority": 25,
+      "to": "ClimbHang",
+      "when": "finished"
+    },
+    "ClimbUpDone": {
+      "blendMs": 150,
+      "from": "ClimbUp",
+      "priority": 20,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "ClimbUpEv": {
+      "blendMs": 150,
+      "eventName": "Continue",
+      "from": "ClimbHang",
+      "priority": 30,
+      "to": "ClimbUp",
+      "when": "event"
+    },
+    "DrawDone": {
+      "blendMs": 150,
+      "from": "SwordDraw",
+      "priority": 25,
+      "to": "IdleSword",
+      "when": "finished"
+    },
+    "DrawSwordEv": {
+      "blendMs": 120,
+      "eventName": "WeaponToggle",
+      "from": "Idle",
+      "priority": 65,
+      "to": "SwordDraw",
+      "when": "event"
+    },
+    "DropDone": {
+      "blendMs": 150,
+      "from": "DropDown",
+      "priority": 20,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "DropEv": {
+      "blendMs": 120,
+      "eventName": "DropDown",
+      "from": "ClimbHang",
+      "priority": 35,
+      "to": "DropDown",
+      "when": "event"
+    },
+    "FallLandEv": {
+      "blendMs": 100,
+      "eventName": "Land",
+      "from": "Falling",
+      "priority": 45,
+      "to": "LandStop",
+      "when": "event"
+    },
+    "FallLandRun": {
+      "blendMs": 100,
+      "from": "Falling",
+      "priority": 38,
+      "to": "LandRun",
+      "when": "grounded"
+    },
+    "FallLandStop": {
+      "blendMs": 100,
+      "from": "Falling",
+      "priority": 42,
+      "to": "LandStop",
+      "when": "landed"
+    },
+    "IdleStepRunEv": {
+      "blendMs": 140,
+      "eventName": "ToRunning",
+      "from": "Idle",
+      "priority": 29,
+      "to": "IdleToRun",
+      "when": "event"
+    },
+    "IdleStepWalkEv": {
+      "blendMs": 140,
+      "eventName": "StartWalking",
+      "from": "Idle",
+      "priority": 28,
+      "to": "IdleToWalk",
+      "when": "event"
+    },
+    "IdleToRun": {
+      "blendMs": 140,
+      "from": "Idle",
+      "priority": 14,
+      "to": "Run",
+      "when": "running"
+    },
+    "IdleToRunDone": {
+      "blendMs": 140,
+      "from": "IdleToRun",
+      "priority": 25,
+      "to": "Run",
+      "when": "finished"
+    },
+    "IdleToWalk": {
+      "blendMs": 160,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "IdleToWalkDone": {
+      "blendMs": 140,
+      "from": "IdleToWalk",
+      "priority": 25,
+      "to": "Walk",
+      "when": "finished"
+    },
+    "IntoCoverDone": {
+      "blendMs": 150,
+      "from": "IntoCover",
+      "priority": 25,
+      "to": "InCover",
+      "when": "finished"
+    },
+    "IntoCoverEv": {
+      "blendMs": 150,
+      "eventName": "IntoCover",
+      "from": "*",
+      "priority": 56,
+      "to": "IntoCover",
+      "when": "event"
+    },
+    "LandRunToRun": {
+      "blendMs": 150,
+      "from": "LandRun",
+      "priority": 20,
+      "to": "Run",
+      "when": "finished"
+    },
+    "LandToIdle": {
+      "blendMs": 150,
+      "from": "LandStop",
+      "priority": 20,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "LeapDone": {
+      "blendMs": 150,
+      "from": "Leap",
+      "priority": 20,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "LeapEv": {
+      "blendMs": 120,
+      "eventName": "Leap",
+      "from": "*",
+      "priority": 58,
+      "to": "Leap",
+      "when": "event"
+    },
+    "MoveJump": {
+      "blendMs": 80,
+      "from": "Run",
+      "priority": 50,
+      "to": "RunJump",
+      "when": "jumping"
+    },
+    "OutCoverDone": {
+      "blendMs": 150,
+      "from": "OutOfCover",
+      "priority": 25,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "OutCoverEv": {
+      "blendMs": 150,
+      "eventName": "OutOfCover",
+      "from": "InCover",
+      "priority": 56,
+      "to": "OutOfCover",
+      "when": "event"
+    },
+    "PlayStrafeEv": {
+      "blendMs": 150,
+      "eventName": "Strafe",
+      "from": "*",
+      "priority": 48,
+      "to": "Strafe",
+      "when": "event"
+    },
+    "RunToFall": {
+      "blendMs": 120,
+      "from": "RunJump",
+      "priority": 30,
+      "to": "Falling",
+      "when": "finished"
+    },
+    "RunToIdle": {
+      "blendMs": 220,
+      "from": "Run",
+      "priority": 10,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "RunToWalk": {
+      "blendMs": 180,
+      "from": "Run",
+      "priority": 12,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "SheathDone": {
+      "blendMs": 150,
+      "from": "SwordSheath",
+      "priority": 25,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "SheathEv": {
+      "blendMs": 120,
+      "eventName": "WeaponToggle",
+      "from": "IdleSword",
+      "priority": 65,
+      "to": "SwordSheath",
+      "when": "event"
+    },
+    "SpeedRun": {
+      "blendMs": 180,
+      "from": "Idle",
+      "priority": 16,
+      "to": "SpeedBlend",
+      "value": 0.25,
+      "when": "var_gt:WalkSpeed"
+    },
+    "SpeedStop": {
+      "blendMs": 200,
+      "from": "SpeedBlend",
+      "priority": 15,
+      "to": "Idle",
+      "value": 0.15,
+      "when": "var_lte:WalkSpeed"
+    },
+    "SpotJump": {
+      "blendMs": 80,
+      "from": "Idle",
+      "priority": 50,
+      "to": "JumpSpot",
+      "when": "jumping"
+    },
+    "SpotJumpEv": {
+      "blendMs": 80,
+      "eventName": "Jump",
+      "from": "Idle",
+      "priority": 55,
+      "to": "JumpSpot",
+      "when": "event"
+    },
+    "SpotToFall": {
+      "blendMs": 120,
+      "from": "JumpSpot",
+      "priority": 30,
+      "to": "Falling",
+      "when": "airborne"
+    },
+    "StartRunningEv": {
+      "blendMs": 150,
+      "eventName": "StartRunning",
+      "from": "Idle",
+      "priority": 30,
+      "to": "SpeedBlend",
+      "when": "event"
+    },
+    "StopEv": {
+      "blendMs": 180,
+      "eventName": "Stop",
+      "from": "*",
+      "priority": 45,
+      "to": "Idle",
+      "when": "event"
+    },
+    "Turn180Ev": {
+      "blendMs": 120,
+      "eventName": "Turn180",
+      "from": "*",
+      "priority": 42,
+      "to": "Turn180",
+      "when": "event"
+    },
+    "TurnDone": {
+      "abutEnd": true,
+      "blendMs": 150,
+      "from": "Turn180",
+      "priority": 20,
+      "to": "Run",
+      "when": "finished"
+    },
+    "VaultDone": {
+      "blendMs": 150,
+      "from": "VaultWall",
+      "priority": 20,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "VaultEv": {
+      "blendMs": 120,
+      "eventName": "Vault",
+      "from": "*",
+      "priority": 60,
+      "to": "VaultWall",
+      "uninterruptible": true,
+      "when": "event"
+    },
+    "WalkJump": {
+      "blendMs": 80,
+      "from": "Walk",
+      "priority": 50,
+      "to": "RunJump",
+      "when": "jumping"
+    },
+    "WalkToIdle": {
+      "blendMs": 200,
+      "from": "Walk",
+      "priority": 10,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "WalkToRun": {
+      "blendMs": 160,
+      "from": "Walk",
+      "priority": 14,
+      "to": "Run",
+      "when": "running"
+    }
+  },
+  "variables": {
+    "AttackDirection": {
+      "max": 2,
+      "min": 0,
+      "name": "AttackDir (0:Fwd 1:R 2:L)",
+      "type": "int",
+      "value": 0
+    },
+    "CoverCrouched": {
+      "name": "CoverCrouched",
+      "value": true
+    },
+    "IsRightFootForward": {
+      "name": "IsRightFootForward",
+      "value": false
+    },
+    "LookPitch": {
+      "max": 35,
+      "min": -35,
+      "name": "LookPitch (deg)",
+      "type": "float",
+      "value": 0
+    },
+    "LookYaw": {
+      "max": 60,
+      "min": -60,
+      "name": "LookYaw (deg)",
+      "type": "float",
+      "value": 0
+    },
+    "SpeedMode": {
+      "max": 2,
+      "min": 0,
+      "name": "SpeedMode",
+      "type": "int",
+      "value": 1
+    },
+    "WalkDirection": {
+      "max": 180,
+      "min": -180,
+      "name": "WalkDirection (deg)",
+      "type": "float",
+      "value": 0
+    },
+    "WalkSpeed": {
+      "max": 6,
+      "min": 0,
+      "name": "WalkSpeed (m/s)",
+      "type": "float",
+      "value": 0
+    },
+    "WeaponDrawn": {
+      "name": "WeaponDrawn (UpperLayer)",
+      "value": false
+    },
+    "WeaponType": {
+      "max": 2,
+      "min": 0,
+      "name": "WeaponType (0:None 1:Sword)",
+      "type": "int",
+      "value": 1
+    }
+  },
+  "version": 1
+}

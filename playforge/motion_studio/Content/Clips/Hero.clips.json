@@ -1,0 +1,357 @@
+{
+  "bundles": {
+    "base": {
+      "clipCount": 28,
+      "compressedBytes": 349826,
+      "resource": "res://.cooked/Anims/Hero/base.anim.res"
+    },
+    "combat": {
+      "clipCount": 8,
+      "compressedBytes": 91627,
+      "resource": "res://.cooked/Anims/Hero/combat.anim.res"
+    },
+    "parkour": {
+      "clipCount": 11,
+      "compressedBytes": 150664,
+      "resource": "res://.cooked/Anims/Hero/parkour.anim.res"
+    }
+  },
+  "characterId": "Hero",
+  "clips": {
+    "ClimbHang": {
+      "bundle": "parkour",
+      "compressedBytes": 13697,
+      "durationMs": 1333,
+      "loop": false,
+      "tracks": 80
+    },
+    "ClimbJumpUp": {
+      "bundle": "parkour",
+      "compressedBytes": 13697,
+      "durationMs": 533,
+      "loop": false,
+      "tracks": 81
+    },
+    "ClimbUp": {
+      "bundle": "parkour",
+      "compressedBytes": 13697,
+      "durationMs": 1267,
+      "loop": false,
+      "tracks": 80
+    },
+    "DropDown": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 867,
+      "loop": false,
+      "tracks": 80
+    },
+    "Falling": {
+      "bundle": "parkour",
+      "compressedBytes": 13697,
+      "durationMs": 1067,
+      "loop": false,
+      "tracks": 84
+    },
+    "Idle": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 2833,
+      "loop": false,
+      "tracks": 79
+    },
+    "IdleSword": {
+      "bundle": "combat",
+      "compressedBytes": 11453,
+      "durationMs": 2000,
+      "loop": false,
+      "tracks": 79
+    },
+    "IdleToRun": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 367,
+      "loop": false,
+      "tracks": 83
+    },
+    "IdleToWalk": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 560,
+      "loop": false,
+      "tracks": 78
+    },
+    "InCoverIdle": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 1500,
+      "loop": false,
+      "tracks": 80
+    },
+    "InCoverWalk": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 1000,
+      "loop": false,
+      "tracks": 82
+    },
+    "IntoCover": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 500,
+      "loop": false,
+      "tracks": 81
+    },
+    "JumpSpot": {
+      "bundle": "parkour",
+      "compressedBytes": 13697,
+      "durationMs": 840,
+      "loop": false,
+      "tracks": 80
+    },
+    "LandRun": {
+      "bundle": "parkour",
+      "compressedBytes": 13697,
+      "durationMs": 1267,
+      "loop": false,
+      "tracks": 85
+    },
+    "LandStop": {
+      "bundle": "parkour",
+      "compressedBytes": 13697,
+      "durationMs": 833,
+      "loop": false,
+      "tracks": 82
+    },
+    "Leap": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 950,
+      "loop": false,
+      "tracks": 84
+    },
+    "LookAround": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 9167,
+      "loop": false,
+      "tracks": 80
+    },
+    "MeleeKick0": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 1200,
+      "loop": false,
+      "tracks": 81
+    },
+    "MeleeKick180": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 1320,
+      "loop": false,
+      "tracks": 81
+    },
+    "MeleeKick270": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 1200,
+      "loop": false,
+      "tracks": 81
+    },
+    "MeleeKick90": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 1160,
+      "loop": false,
+      "tracks": 81
+    },
+    "OutOfCover": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 500,
+      "loop": false,
+      "tracks": 81
+    },
+    "PlatformIdle": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 1667,
+      "loop": false,
+      "tracks": 78
+    },
+    "PlatformShuffle": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 883,
+      "loop": false,
+      "tracks": 80
+    },
+    "Run": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 633,
+      "loop": false,
+      "tracks": 84
+    },
+    "RunJump": {
+      "bundle": "parkour",
+      "compressedBytes": 13697,
+      "durationMs": 1267,
+      "loop": false,
+      "tracks": 85
+    },
+    "RunSprint": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 633,
+      "loop": false,
+      "tracks": 84
+    },
+    "RunUpWall": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 1883,
+      "loop": false,
+      "tracks": 84
+    },
+    "StrafeBack": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 840,
+      "loop": false,
+      "tracks": 82
+    },
+    "StrafeForward": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 633,
+      "loop": false,
+      "tracks": 84
+    },
+    "StrafeLeft": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 840,
+      "loop": false,
+      "tracks": 83
+    },
+    "StrafeRight": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 840,
+      "loop": false,
+      "tracks": 80
+    },
+    "SwordAttack0": {
+      "bundle": "combat",
+      "compressedBytes": 11453,
+      "durationMs": 1120,
+      "loop": false,
+      "tracks": 77
+    },
+    "SwordAttack270": {
+      "bundle": "combat",
+      "compressedBytes": 11453,
+      "durationMs": 1200,
+      "loop": false,
+      "tracks": 77
+    },
+    "SwordAttack90": {
+      "bundle": "combat",
+      "compressedBytes": 11453,
+      "durationMs": 1040,
+      "loop": false,
+      "tracks": 78
+    },
+    "SwordDraw": {
+      "bundle": "combat",
+      "compressedBytes": 11453,
+      "durationMs": 1200,
+      "loop": false,
+      "tracks": 79
+    },
+    "SwordRun": {
+      "bundle": "combat",
+      "compressedBytes": 11453,
+      "durationMs": 840,
+      "loop": false,
+      "tracks": 83
+    },
+    "SwordSheath": {
+      "bundle": "combat",
+      "compressedBytes": 11453,
+      "durationMs": 2000,
+      "loop": false,
+      "tracks": 75
+    },
+    "SwordStepLeft": {
+      "bundle": "combat",
+      "compressedBytes": 11453,
+      "durationMs": 1200,
+      "loop": false,
+      "tracks": 77
+    },
+    "Turn180": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 700,
+      "loop": false,
+      "tracks": 84
+    },
+    "VaultWall": {
+      "bundle": "parkour",
+      "compressedBytes": 13697,
+      "durationMs": 1583,
+      "loop": false,
+      "tracks": 84
+    },
+    "Walk": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 900,
+      "loop": false,
+      "tracks": 81
+    },
+    "WalkTurn270": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 480,
+      "loop": false,
+      "tracks": 80
+    },
+    "WalkTurn90": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 440,
+      "loop": false,
+      "tracks": 78
+    },
+    "WallClimbLeft": {
+      "bundle": "parkour",
+      "compressedBytes": 13697,
+      "durationMs": 633,
+      "loop": false,
+      "tracks": 80
+    },
+    "WallClimbUp": {
+      "bundle": "parkour",
+      "compressedBytes": 13697,
+      "durationMs": 1500,
+      "loop": false,
+      "tracks": 81
+    },
+    "WallPush": {
+      "bundle": "base",
+      "compressedBytes": 12494,
+      "durationMs": 1000,
+      "loop": false,
+      "tracks": 82
+    }
+  },
+  "cookedModelBytes": 5053319,
+  "format": "MotionGraph",
+  "kind": "Clips",
+  "modelScene": "res://.cooked/Models/Hero/model.scn",
+  "rawGlbBytes": 13670584,
+  "version": 1
+}

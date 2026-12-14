@@ -1,0 +1,45 @@
+{
+  "activeAnimBundle": "LocoBFR",
+  "animationBundles": {
+    "LocoBFR": [
+      "Idle",
+      "Walk",
+      "Run",
+      "RunSprint"
+    ],
+    "SprintOnly": [
+      "RunSprint"
+    ]
+  },
+  "asset": "Hero",
+  "bindings": {
+    "Idle": "Idle",
+    "Run": "Run",
+    "Sprint": "RunSprint",
+    "Walk": "Walk"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "Run": "Run",
+    "RunSprint": "RunSprint",
+    "Walk": "Walk"
+  },
+  "format": "MotionGraph",
+  "id": "char_ab_3rdpersonactionadventuretestbfr",
+  "kind": "Character",
+  "name": "AB_3rdPersonActionAdventureTestBFR",
+  "ragdoll": null,
+  "rig": {
+    "height": 0.05,
+    "left": "LeftLegFoot",
+    "op": "rig",
+    "right": "RightLegFoot",
+    "torso": "Ribcage",
+    "weight": 0.85
+  },
+  "script": "res://scripts/hero_behavior.gd",
+  "skeleton": "sk_hero",
+  "st": "st_ab_3rdpersonactionadventuretestbfr",
+  "version": 1
+}

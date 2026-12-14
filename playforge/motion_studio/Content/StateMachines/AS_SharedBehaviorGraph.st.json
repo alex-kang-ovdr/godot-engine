@@ -1,0 +1,139 @@
+{
+  "format": "MotionGraph",
+  "id": "st_as_sharedbehaviorgraph",
+  "initial": "Idle",
+  "inputs": {
+    "RetargetActive": "bool"
+  },
+  "kind": "ST",
+  "name": "AS_SharedBehaviorGraph",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/retargeting_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Jump": {
+      "name": "Jump",
+      "playback": {
+        "launch": 4.8,
+        "loop": false,
+        "speed": 2
+      }
+    },
+    "Run": {
+      "name": "Run",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 4.4
+      }
+    },
+    "Walk": {
+      "modifiers": [
+        {
+          "kind": "rotate_character",
+          "params": {
+            "angle_deg": 0
+          }
+        }
+      ],
+      "name": "Walk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.8
+      }
+    }
+  },
+  "transitionOrder": [
+    "GoWalk",
+    "GoRun",
+    "WalkToRun",
+    "RunToWalk",
+    "StopWalk",
+    "StopRun",
+    "JumpFromIdle",
+    "JumpFromRun",
+    "JumpLand"
+  ],
+  "transitions": {
+    "GoRun": {
+      "blendMs": 250,
+      "from": "Idle",
+      "priority": 14,
+      "to": "Run",
+      "when": "running"
+    },
+    "GoWalk": {
+      "blendMs": 250,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "JumpFromIdle": {
+      "blendMs": 120,
+      "from": "Idle",
+      "priority": 25,
+      "to": "Jump",
+      "when": "jumping"
+    },
+    "JumpFromRun": {
+      "blendMs": 120,
+      "from": "Run",
+      "priority": 25,
+      "to": "Jump",
+      "when": "jumping"
+    },
+    "JumpLand": {
+      "blendMs": 250,
+      "from": "Jump",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "RunToWalk": {
+      "blendMs": 250,
+      "from": "Run",
+      "priority": 12,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "StopRun": {
+      "blendMs": 300,
+      "from": "Run",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "StopWalk": {
+      "blendMs": 300,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "WalkToRun": {
+      "blendMs": 250,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Run",
+      "when": "running"
+    }
+  },
+  "variables": {
+    "RetargetActive": {
+      "name": "RetargetActive",
+      "value": true
+    }
+  },
+  "version": 1
+}

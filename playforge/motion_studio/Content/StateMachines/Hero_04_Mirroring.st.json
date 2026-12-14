@@ -1,0 +1,136 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_04_mirroring",
+  "initial": "Idle",
+  "inputs": {
+    "IsRightFootForward": "bool",
+    "MirrorEnabled": "bool"
+  },
+  "kind": "ST",
+  "name": "Hero_04_Mirroring",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_tutorial_locomotion.gd"
+  },
+  "states": {
+    "Idle": {
+      "group": "Locomotion",
+      "name": "Idle 0",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Run": {
+      "group": "Locomotion",
+      "name": "Run Forward",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "triggers": [
+        {
+          "acyclic": false,
+          "event": "LeftFoot",
+          "relative_to_end": false,
+          "time": 0.16
+        },
+        {
+          "acyclic": false,
+          "event": "RightFoot",
+          "relative_to_end": false,
+          "time": 0.48
+        }
+      ]
+    },
+    "RunMirrored": {
+      "group": "Mirror",
+      "name": "Run (Mirrored)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "mirror": true,
+        "speed": -1
+      }
+    },
+    "Turn180Mirrored": {
+      "group": "Mirror",
+      "name": "Turn180 (Mirrored)",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "mirror": true,
+        "speed": 1
+      }
+    }
+  },
+  "transitionOrder": [
+    "Go",
+    "EnableMirrorEv",
+    "MirrorFlagOn",
+    "MirrorTurnEv",
+    "TurnMirDone",
+    "StopEv"
+  ],
+  "transitions": {
+    "EnableMirrorEv": {
+      "blendMs": 140,
+      "eventName": "Mirror",
+      "from": "Idle",
+      "priority": 40,
+      "to": "RunMirrored",
+      "when": "event"
+    },
+    "Go": {
+      "blendMs": 140,
+      "eventName": "Go",
+      "from": "Idle",
+      "priority": 30,
+      "to": "Run",
+      "when": "event"
+    },
+    "MirrorFlagOn": {
+      "blendMs": 140,
+      "from": "Run",
+      "priority": 35,
+      "to": "RunMirrored",
+      "when": "flag:MirrorEnabled"
+    },
+    "MirrorTurnEv": {
+      "blendMs": 120,
+      "eventName": "Turn180",
+      "from": "RunMirrored",
+      "priority": 45,
+      "to": "Turn180Mirrored",
+      "when": "event"
+    },
+    "StopEv": {
+      "blendMs": 180,
+      "eventName": "Stop",
+      "from": "*",
+      "priority": 50,
+      "to": "Idle",
+      "when": "event"
+    },
+    "TurnMirDone": {
+      "blendMs": 140,
+      "from": "Turn180Mirrored",
+      "priority": 25,
+      "to": "RunMirrored",
+      "when": "finished"
+    }
+  },
+  "variables": {
+    "IsRightFootForward": {
+      "name": "IsRightFootForward",
+      "value": false
+    },
+    "MirrorEnabled": {
+      "name": "MirrorEnabled",
+      "value": false
+    }
+  },
+  "version": 1
+}

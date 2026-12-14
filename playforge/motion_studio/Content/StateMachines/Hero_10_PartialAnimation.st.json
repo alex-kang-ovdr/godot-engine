@@ -1,0 +1,121 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_10_partialanimation",
+  "initial": "Idle",
+  "inputs": {
+    "UpperBodyWeight": "float"
+  },
+  "kind": "ST",
+  "name": "Hero_10_PartialAnimation",
+  "states": {
+    "Idle": {
+      "group": "Partial",
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "IdleSword": {
+      "group": "Partial",
+      "name": "Sword Pose Ref",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "LowerOnly": {
+      "group": "Partial",
+      "name": "LowerOnly (Legs)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "UpperAndLowerBlend": {
+      "group": "Partial",
+      "layer": {
+        "additive": false,
+        "bone": "Spine2",
+        "clip": "IdleSword",
+        "weight": 1,
+        "weight_var": "UpperBodyWeight"
+      },
+      "name": "UpperAndLowerBlend",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "UpperOnly": {
+      "group": "Partial",
+      "layer": {
+        "additive": false,
+        "bone": "Spine2",
+        "clip": "IdleSword",
+        "weight": 1,
+        "weight_var": "UpperBodyWeight"
+      },
+      "name": "UpperOnly (Spine2)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "ToBlend",
+    "ToUpper",
+    "ToLower",
+    "ToIdle"
+  ],
+  "transitions": {
+    "ToBlend": {
+      "blendMs": 160,
+      "eventName": "ToUpperLowerBlend",
+      "from": "*",
+      "priority": 40,
+      "to": "UpperAndLowerBlend",
+      "when": "event"
+    },
+    "ToIdle": {
+      "blendMs": 160,
+      "eventName": "ToIdle",
+      "from": "*",
+      "priority": 45,
+      "to": "Idle",
+      "when": "event"
+    },
+    "ToLower": {
+      "blendMs": 160,
+      "eventName": "ToLowerBody",
+      "from": "*",
+      "priority": 40,
+      "to": "LowerOnly",
+      "when": "event"
+    },
+    "ToUpper": {
+      "blendMs": 160,
+      "eventName": "ToUpperBody",
+      "from": "*",
+      "priority": 40,
+      "to": "UpperOnly",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "UpperBodyWeight": {
+      "max": 1,
+      "min": 0,
+      "name": "UpperBodyWeight (Spine2)",
+      "type": "float",
+      "value": 1
+    }
+  },
+  "version": 1
+}

@@ -176,6 +176,8 @@ static func valid_edit(a: Dictionary) -> bool:
 		return a.keys().all(func(k): return k in ["op", "path", "enabled"])
 	if op == "state_modifiers":
 		return (a.get("id", "__global__") == "__global__" or valid_id(a.get("id"))) and a.get("items", []) is Array
+	if op == "reorder_transitions":
+		return a.get("order") is Array
 	if not valid_id(a.get("id")): return false
 	match op:
 		"playback":
@@ -510,8 +512,24 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if str(a.get("event_name", "")).strip_edges() != "": rec.event_name = str(a.event_name).strip_edges()
 			if str(a.get("transition_clip", "")).strip_edges() != "": rec.transition_clip = str(a.transition_clip).strip_edges()
 			edges[id] = rec
+			if doc.has("transitionOrder") and doc.transitionOrder is Array:
+				if id not in doc.transitionOrder:
+					doc.transitionOrder.append(id)
 		"unlink":
 			if not edges.erase(id): return "삭제할 전이가 없습니다."
+			if doc.has("transitionOrder") and doc.transitionOrder is Array:
+				doc.transitionOrder.erase(id)
+		"reorder_transitions":
+			var new_order: Array = a.get("order", [])
+			if new_order.size() != edges.size():
+				return "transitionOrder must list every transition id"
+			var seen_ro := {}
+			for eid_v in new_order:
+				var eid := str(eid_v)
+				if seen_ro.has(eid) or not edges.has(eid):
+					return "invalid transition id in transitionOrder: " + eid
+				seen_ro[eid] = true
+			doc.transitionOrder = new_order.duplicate()
 		_:
 			if not nodes.has(id): return "지정한 상태가 없습니다."
 			match a.op:
@@ -582,7 +600,23 @@ static func evaluate(doc: Dictionary, current: String, facts: Dictionary, trace:
 	var is_random_ev: bool = active_event != "" and (active_event == "__RANDOM_TRANS__" or active_event == str(doc.get("random_trans_event", "")))
 	var random_candidates: Array = []
 
-	for id in doc.edges:
+	var iter_ids: Array = []
+	var t_order = doc.get("transitionOrder", [])
+	if t_order is Array or t_order is PackedStringArray:
+		var seen_order := {}
+		for tid_v in t_order:
+			var tid := str(tid_v)
+			if doc.edges.has(tid) and not seen_order.has(tid):
+				seen_order[tid] = true
+				iter_ids.append(tid)
+		for k in doc.edges:
+			var ks := str(k)
+			if not seen_order.has(ks):
+				iter_ids.append(ks)
+	else:
+		iter_ids = doc.edges.keys()
+
+	for id in iter_ids:
 		var e: Dictionary = doc.edges[id]
 		if e.get("disabled", false):
 			continue

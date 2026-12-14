@@ -1,0 +1,16 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_retargeting_supersetsubset",
+  "kind": "Layout",
+  "nodes": {
+    "CapeWalk": {
+      "x": -140,
+      "y": 0
+    },
+    "NinjaWalk": {
+      "x": 140,
+      "y": 0
+    }
+  },
+  "version": 1
+}

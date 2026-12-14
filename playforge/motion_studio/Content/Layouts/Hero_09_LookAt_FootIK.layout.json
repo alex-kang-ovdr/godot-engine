@@ -1,0 +1,16 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_09_lookat_footik",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": 100,
+      "y": 140
+    },
+    "Run": {
+      "x": 380,
+      "y": 140
+    }
+  },
+  "version": 1
+}

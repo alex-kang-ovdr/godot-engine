@@ -1,0 +1,85 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_01_locomotion",
+  "initial": "Idle",
+  "inputs": {},
+  "kind": "ST",
+  "name": "Hero_01_Locomotion",
+  "states": {
+    "Idle": {
+      "group": "Locomotion",
+      "name": "Idle 0",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "IdleToRun": {
+      "group": "Locomotion",
+      "name": "Idle to Run",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 3.6
+      }
+    },
+    "Run": {
+      "group": "Locomotion",
+      "name": "Run 0",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    }
+  },
+  "transitionOrder": [
+    "Go",
+    "WalkOrRun",
+    "Continue",
+    "StopEv",
+    "RunToIdle"
+  ],
+  "transitions": {
+    "Continue": {
+      "blendMs": 150,
+      "from": "IdleToRun",
+      "priority": 25,
+      "to": "Run",
+      "when": "finished"
+    },
+    "Go": {
+      "blendMs": 140,
+      "eventName": "Go",
+      "from": "Idle",
+      "priority": 30,
+      "to": "IdleToRun",
+      "when": "event"
+    },
+    "RunToIdle": {
+      "blendMs": 200,
+      "from": "Run",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "StopEv": {
+      "blendMs": 180,
+      "eventName": "Stop",
+      "from": "Run",
+      "priority": 35,
+      "to": "Idle",
+      "when": "event"
+    },
+    "WalkOrRun": {
+      "blendMs": 140,
+      "from": "Idle",
+      "priority": 14,
+      "to": "Run",
+      "when": "running"
+    }
+  },
+  "variables": {},
+  "version": 1
+}

@@ -1,0 +1,24 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_layering_behavior",
+  "kind": "Layout",
+  "nodes": {
+    "Sing": {
+      "x": 120,
+      "y": -140
+    },
+    "SingArms": {
+      "x": 120,
+      "y": 140
+    },
+    "SingWalk": {
+      "x": 120,
+      "y": 0
+    },
+    "Walk": {
+      "x": -180,
+      "y": 0
+    }
+  },
+  "version": 1
+}

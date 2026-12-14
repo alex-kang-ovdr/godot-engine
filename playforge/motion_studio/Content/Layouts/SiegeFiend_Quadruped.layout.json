@@ -1,0 +1,24 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_siegefiend_quadruped",
+  "kind": "Layout",
+  "nodes": {
+    "MoveForward": {
+      "x": 60,
+      "y": 0
+    },
+    "Neutral": {
+      "x": -200,
+      "y": 0
+    },
+    "TurnLeft": {
+      "x": 60,
+      "y": -130
+    },
+    "TurnRight": {
+      "x": 60,
+      "y": 130
+    }
+  },
+  "version": 1
+}

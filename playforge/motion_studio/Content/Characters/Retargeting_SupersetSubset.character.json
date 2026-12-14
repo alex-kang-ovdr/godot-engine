@@ -1,0 +1,34 @@
+{
+  "asset": "Retarget_Male_Cape",
+  "bindings": {
+    "CapeWalk": "CapeWalk",
+    "NinjaWalk": "NinjaWalk"
+  },
+  "bt": null,
+  "clips": {
+    "CapeWalk": "CapeWalk",
+    "NinjaWalk": "NinjaWalk"
+  },
+  "format": "MotionGraph",
+  "id": "char_retargeting_supersetsubset",
+  "kind": "Character",
+  "name": "Retargeting_SupersetSubset",
+  "ragdoll": null,
+  "rig": {
+    "height": 0.05,
+    "jiggler_bones": [
+      "Cape L 0",
+      "Cape L 1",
+      "Cape L 2"
+    ],
+    "left": "Bip01 L Foot",
+    "op": "rig",
+    "right": "Bip01 R Foot",
+    "torso": "Bip01 Spine1",
+    "weight": 0.85
+  },
+  "script": "res://scripts/retargeting_behavior.gd",
+  "skeleton": "sk_retarget_male_cape",
+  "st": "st_retargeting_supersetsubset",
+  "version": 1
+}

@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_proxycontrols",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -200,
+      "y": 0
+    },
+    "Run": {
+      "x": 240,
+      "y": 0
+    },
+    "Walk": {
+      "x": 20,
+      "y": -80
+    }
+  },
+  "version": 1
+}

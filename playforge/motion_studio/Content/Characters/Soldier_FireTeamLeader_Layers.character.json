@@ -1,0 +1,43 @@
+{
+  "asset": "Soldier",
+  "bindings": {
+    "Breathe": "Breathe",
+    "EngagedUpperBody": "EngagedUpperBody",
+    "EngagedWalk": "EngagedWalk",
+    "HandSignalFreeze": "HandSignalFreeze",
+    "HandSignalMoveUp": "HandSignalMoveUp",
+    "HandSignalStop": "HandSignalStop"
+  },
+  "bt": null,
+  "clips": {
+    "Breathe": "Breathe",
+    "EngagedUpperBody": "EngagedUpperBody",
+    "EngagedWalk": "EngagedWalk",
+    "HandSignalFreeze": "HandSignalFreeze",
+    "HandSignalMoveUp": "HandSignalMoveUp",
+    "HandSignalStop": "HandSignalStop"
+  },
+  "format": "MotionGraph",
+  "id": "char_soldier_fireteamleader_layers",
+  "kind": "Character",
+  "name": "Soldier_FireTeamLeader_Layers",
+  "ragdoll": "ragdoll_soldier",
+  "rig": {
+    "hand_left": "Wrist_L",
+    "hand_right": "Wrist_R",
+    "hand_weight": 0.85,
+    "height": 0.05,
+    "jiggler_bones": [
+      "Head_M"
+    ],
+    "left": "Ankle_L",
+    "op": "rig",
+    "right": "Ankle_R",
+    "torso": "Chest_M",
+    "weight": 0.85
+  },
+  "script": "res://scripts/soldier_behavior.gd",
+  "skeleton": "sk_soldier",
+  "st": "st_soldier_fireteamleader_layers",
+  "version": 1
+}

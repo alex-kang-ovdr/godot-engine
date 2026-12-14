@@ -1,0 +1,183 @@
+{
+  "eventPayloads": {
+    "HammerSlam": {
+      "duration": 0.55,
+      "intensity": 0.45,
+      "kind": "camera_shake",
+      "value": 1
+    },
+    "RoarGo": {
+      "duration": 0.7,
+      "intensity": 0.8,
+      "kind": "particle",
+      "value": 1
+    }
+  },
+  "format": "MotionGraph",
+  "id": "st_orcs_troll",
+  "initial": "Idle",
+  "inputs": {
+    "IsRagdoll": "bool",
+    "LookAtOn": "bool",
+    "SlamCount": "int"
+  },
+  "kind": "ST",
+  "name": "Orcs_Troll",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/orcs_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Ragdoll": {
+      "mode": "ragdoll",
+      "name": "Ragdoll",
+      "physics": {
+        "ccd": true,
+        "damping": 0.8,
+        "drive": 0,
+        "friction": 0.7,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      }
+    },
+    "Roar": {
+      "mode": "once",
+      "name": "Roar",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "SlamTwo": {
+      "mode": "once",
+      "name": "SlamTwo",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "Walk": {
+      "mode": "motion",
+      "name": "Walk",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 1.5
+      }
+    }
+  },
+  "transitionOrder": [
+    "Stomp",
+    "StompWalk",
+    "Halt",
+    "HammerSlam",
+    "SlamDone",
+    "RoarGo",
+    "RoarDone",
+    "Collapse",
+    "StandUp"
+  ],
+  "transitions": {
+    "Collapse": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 24,
+      "to": "Ragdoll",
+      "when": "sensor:collapse"
+    },
+    "Halt": {
+      "blendMs": 300,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "HammerSlam": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "F",
+      "priority": 30,
+      "to": "SlamTwo",
+      "when": "event"
+    },
+    "RoarDone": {
+      "blendMs": 300,
+      "from": "Roar",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "RoarGo": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "R",
+      "priority": 25,
+      "to": "Roar",
+      "when": "event"
+    },
+    "SlamDone": {
+      "blendMs": 300,
+      "from": "SlamTwo",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "StandUp": {
+      "blendMs": 400,
+      "from": "Ragdoll",
+      "key": "G",
+      "priority": 20,
+      "to": "Idle",
+      "when": "event"
+    },
+    "Stomp": {
+      "blendMs": 300,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Walk",
+      "when": "running"
+    },
+    "StompWalk": {
+      "blendMs": 300,
+      "from": "Idle",
+      "priority": 10,
+      "to": "Walk",
+      "when": "walking"
+    }
+  },
+  "variables": {
+    "IsRagdoll": {
+      "name": "IsRagdoll",
+      "value": false
+    },
+    "LookAtOn": {
+      "name": "LookAtOn",
+      "value": true
+    },
+    "SlamCount": {
+      "max": 999,
+      "min": 0,
+      "name": "SlamCount",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}
