@@ -22,7 +22,7 @@ func _ready():
 
 	var vbox := VBoxContainer.new()
 	vbox.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	vbox.add_theme_constant_override("separation", 4)
+	vbox.add_theme_constant_override("separation", 2)
 	add_child(vbox)
 
 	var top := HBoxContainer.new()
@@ -48,7 +48,7 @@ func _ready():
 	split_box = HBoxContainer.new()
 	split_box.size_flags_horizontal = SIZE_EXPAND_FILL
 	split_box.size_flags_vertical = SIZE_EXPAND_FILL
-	split_box.add_theme_constant_override("separation", 6)
+	split_box.add_theme_constant_override("separation", 2)
 	vbox.add_child(split_box)
 
 	studio_a = MapStudioScript.new()

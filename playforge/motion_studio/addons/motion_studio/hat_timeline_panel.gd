@@ -382,6 +382,9 @@ var speed_picker: OptionButton
 var frame_label: Label
 var quick_scrubber: HSlider
 var filter_checks := {}
+var btn_filters_toggle: Button
+var _filters_manual: bool = false
+var filter_scroll: ScrollContainer
 var canvas: TimelineCanvas
 
 signal playback_state_changed(new_state: int)
@@ -396,73 +399,126 @@ func _ready():
 	for def in FILTER_DEFS:
 		filter_flags[def[0]] = true
 
-	# --- Top Playback Control Strip (hkPlaybackControl parity) ---
+	# --- Compact Single-Row Playback Control Strip (hkPlaybackControl parity) ---
 	var transport := HFlowContainer.new()
-	transport.add_theme_constant_override("h_separation", 5)
-	transport.add_theme_constant_override("v_separation", 4)
+	transport.add_theme_constant_override("h_separation", 4)
+	transport.add_theme_constant_override("v_separation", 3)
 	add_child(transport)
 
 	state_badge = Label.new()
-	state_badge.custom_minimum_size.x = 112
+	state_badge.custom_minimum_size.x = 92
 	state_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var badge_box := StyleBoxFlat.new()
 	badge_box.bg_color = Color("1b2b40")
 	badge_box.set_corner_radius_all(4)
 	badge_box.set_content_margin_all(4)
 	state_badge.add_theme_stylebox_override("normal", badge_box)
-	state_badge.add_theme_font_size_override("font_size", 12)
+	state_badge.add_theme_font_size_override("font_size", 11)
 	transport.add_child(state_badge)
 
-	btn_sim = _mk_btn(transport, "▶ Simulate (Space)", "Space: 시뮬레이션 시작/일시정지 (무비 시 재생/일시정지)", toggle_simulate_pause)
-	btn_root_sim = _mk_btn(transport, "⟳ Root (Ctrl+Space)", "Ctrl+Space: 루트 상태머신부터 시뮬레이션 시작/중지", toggle_simulate_from_root)
-	btn_stop = _mk_btn(transport, "■ Stop", "시뮬레이션 중지 및 편집 위치 복귀", stop_all)
-	btn_record = _mk_btn(transport, "● Record (Shift+Space)", "Shift+Space: 녹화 시작 -> 녹화 종료·Movie 로드 -> Movie 해제", toggle_movie_state)
-
-	chk_always_rec = CheckBox.new()
-	chk_always_rec.text = "Always Record"
-	chk_always_rec.tooltip_text = "시뮬레이션 시작 시 자동으로 타임라인 녹화를 시작합니다."
-	chk_always_rec.toggled.connect(func(on): always_record = on)
-	transport.add_child(chk_always_rec)
-
-	btn_save_movie = _mk_btn(transport, "Save .mst", "현재 녹화된 무비를 .mst 파일로 저장", save_current_movie)
-	btn_load_movie = _mk_btn(transport, "Load .mst", "저장된 .mst 무비 파일 로드", open_load_movie_dialog)
+	btn_sim = _mk_btn(transport, "▶", "Space: 시뮬레이션 시작/일시정지 (무비 시 재생/일시정지)", toggle_simulate_pause)
+	btn_stop = _mk_btn(transport, "■", "시뮬레이션 중지 및 편집 위치 복귀", stop_all)
+	btn_record = _mk_btn(transport, "●", "Shift+Space: 녹화 시작 -> 녹화 종료·Movie 로드 -> Movie 해제", toggle_movie_state)
 
 	btn_first = _mk_btn(transport, "|<", "Ctrl+[: 첫 프레임", go_to_start)
 	btn_prev = _mk_btn(transport, "<", "[: 이전 프레임", step_backward)
-	btn_movie_play = _mk_btn(transport, "▶", "Movie 재생/일시정지", toggle_movie_play_pause)
+	btn_movie_play = _mk_btn(transport, "▶|", "Movie 재생/일시정지", toggle_movie_play_pause)
 	btn_next = _mk_btn(transport, ">", "]: 다음 프레임", step_forward)
 	btn_last = _mk_btn(transport, ">|", "Ctrl+]: 마지막 프레임", go_to_end)
-
-	chk_loop = CheckBox.new()
-	chk_loop.text = "Loop"
-	chk_loop.button_pressed = true
-	chk_loop.toggled.connect(func(on): loop_movie = on)
-	transport.add_child(chk_loop)
-
-	speed_picker = OptionButton.new()
-	speed_picker.tooltip_text = "재생 속도 배율 (Playback Speed)"
-	for s in SPEED_PRESETS:
-		speed_picker.add_item(String.num(s, 2) + "x")
-	speed_picker.select(3) # 1.0x
-	speed_picker.item_selected.connect(func(i): speed_multiplier = SPEED_PRESETS[i])
-	transport.add_child(speed_picker)
 
 	frame_label = Label.new()
 	frame_label.text = "Frame 0 / 0  (0.00s)"
 	frame_label.add_theme_color_override("font_color", Color("dce9f8"))
-	frame_label.add_theme_font_size_override("font_size", 12)
+	frame_label.add_theme_font_size_override("font_size", 11)
 	transport.add_child(frame_label)
 
 	quick_scrubber = HSlider.new()
 	quick_scrubber.min_value = 0
 	quick_scrubber.max_value = 0
 	quick_scrubber.step = 1
-	quick_scrubber.custom_minimum_size.x = 140
+	quick_scrubber.custom_minimum_size.x = 90
 	quick_scrubber.size_flags_horizontal = SIZE_EXPAND_FILL
 	quick_scrubber.value_changed.connect(func(val):
 		if int(val) != current_frame:
 			scrub_to_frame(int(val)))
 	transport.add_child(quick_scrubber)
+
+	btn_filters_toggle = Button.new()
+	btn_filters_toggle.text = "Filters"
+	btn_filters_toggle.toggle_mode = true
+	btn_filters_toggle.button_pressed = false
+	btn_filters_toggle.custom_minimum_size.y = 26
+	btn_filters_toggle.add_theme_font_size_override("font_size", 11)
+	btn_filters_toggle.tooltip_text = "9종 HAT 노드 타입 필터 사이드바 표시/숨김"
+	btn_filters_toggle.toggled.connect(func(on: bool): set_filters_visible(on))
+	transport.add_child(btn_filters_toggle)
+
+	var m_tl_opts := MenuButton.new()
+	m_tl_opts.text = "Options ▾"
+	m_tl_opts.custom_minimum_size.y = 26
+	m_tl_opts.add_theme_font_size_override("font_size", 11)
+	m_tl_opts.tooltip_text = "Root 시뮬레이션 · 자동 녹화 · 반복 · 속도 · .mst 저장/열기"
+	var pto := m_tl_opts.get_popup()
+	pto.add_item("Simulate from Root (Ctrl+Space)", 0)
+	pto.add_check_item("Always Record", 1)
+	pto.add_check_item("Loop Movie", 2)
+	var spd_sub := PopupMenu.new()
+	spd_sub.name = "SpeedMenu"
+	for si in SPEED_PRESETS.size():
+		spd_sub.add_radio_check_item(String.num(SPEED_PRESETS[si], 2) + "x", si)
+	spd_sub.id_pressed.connect(func(si: int):
+		speed_multiplier = SPEED_PRESETS[si]
+		if is_instance_valid(speed_picker):
+			speed_picker.select(si))
+	pto.add_child(spd_sub)
+	pto.add_submenu_item("Playback Speed", "SpeedMenu", 3)
+	pto.add_separator()
+	pto.add_item("Zoom Extents", 4)
+	pto.add_item("Fit Track Vertical", 5)
+	pto.add_separator()
+	pto.add_item("Save Movie (.mst)", 6)
+	pto.add_item("Load Movie (.mst)...", 7)
+	pto.about_to_popup.connect(func():
+		pto.set_item_checked(pto.get_item_index(1), always_record)
+		pto.set_item_checked(pto.get_item_index(2), loop_movie)
+		for si in SPEED_PRESETS.size():
+			spd_sub.set_item_checked(si, absf(speed_multiplier - SPEED_PRESETS[si]) < 0.01))
+	pto.id_pressed.connect(func(oid: int):
+		match oid:
+			0: toggle_simulate_from_root()
+			1:
+				always_record = not always_record
+				if is_instance_valid(chk_always_rec): chk_always_rec.set_pressed_no_signal(always_record)
+			2:
+				loop_movie = not loop_movie
+				if is_instance_valid(chk_loop): chk_loop.set_pressed_no_signal(loop_movie)
+			4: canvas.zoom_extents(get_total_frames())
+			5: canvas.track_vertical_extents(get_filtered_rows().size())
+			6: save_current_movie()
+			7: open_load_movie_dialog()
+	)
+	transport.add_child(m_tl_opts)
+
+	# Hidden compatibility controls kept intact for existing _update_ui() sync
+	var compat_tl := HBoxContainer.new()
+	compat_tl.visible = false
+	add_child(compat_tl)
+	btn_root_sim = _mk_btn(compat_tl, "Root", "", toggle_simulate_from_root)
+	chk_always_rec = CheckBox.new()
+	chk_always_rec.toggled.connect(func(on): always_record = on)
+	compat_tl.add_child(chk_always_rec)
+	btn_save_movie = _mk_btn(compat_tl, "Save", "", save_current_movie)
+	btn_load_movie = _mk_btn(compat_tl, "Load", "", open_load_movie_dialog)
+	chk_loop = CheckBox.new()
+	chk_loop.button_pressed = true
+	chk_loop.toggled.connect(func(on): loop_movie = on)
+	compat_tl.add_child(chk_loop)
+	speed_picker = OptionButton.new()
+	for s in SPEED_PRESETS:
+		speed_picker.add_item(String.num(s, 2) + "x")
+	speed_picker.select(3)
+	speed_picker.item_selected.connect(func(i): speed_multiplier = SPEED_PRESETS[i])
+	compat_tl.add_child(speed_picker)
 
 	# --- Bottom Split: Filter Sidebar + Custom Timeline Canvas (hkTimeline.xaml parity) ---
 	var body := HSplitContainer.new()
@@ -470,10 +526,15 @@ func _ready():
 	body.size_flags_horizontal = SIZE_EXPAND_FILL
 	add_child(body)
 
-	var filter_scroll := ScrollContainer.new()
-	filter_scroll.custom_minimum_size.x = 166
+	filter_scroll = ScrollContainer.new()
+	filter_scroll.custom_minimum_size.x = 128
+	filter_scroll.visible = false
 	filter_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	body.add_child(filter_scroll)
+	resized.connect(func():
+		if is_instance_valid(filter_scroll):
+			filter_scroll.visible = _filters_manual and size.x >= 420.0
+			filter_scroll.custom_minimum_size.x = 108 if size.x < 680.0 else 138)
 
 	var filter_box := VBoxContainer.new()
 	filter_box.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -523,6 +584,15 @@ func _ready():
 	body.add_child(canvas)
 
 	_update_ui()
+
+func set_filters_visible(on: bool):
+	_filters_manual = on
+	if is_instance_valid(filter_scroll):
+		filter_scroll.visible = on
+	if is_instance_valid(btn_filters_toggle):
+		btn_filters_toggle.set_pressed_no_signal(on)
+	if is_instance_valid(studio) and studio.has_method("_sync_chrome_menu_checks"):
+		studio._sync_chrome_menu_checks()
 
 func _mk_btn(parent: Control, caption: String, tip: String, cb: Callable) -> Button:
 	var b := Button.new()
@@ -1168,6 +1238,7 @@ func get_filtered_rows() -> Array:
 		if not actor.modifier.feet.is_empty(): mparts.append("FootIK")
 		if actor.modifier.torso >= 0: mparts.append("Torso")
 		if actor.modifier.look_bone >= 0: mparts.append("LookAtIK")
+		if actor.modifier.get("mirror_active"): mparts.append("Mirror")
 		if not mparts.is_empty():
 			mod_label = "Modifier (" + "/".join(mparts) + ")"
 
@@ -1202,6 +1273,9 @@ func get_filtered_rows() -> Array:
 			add_span.call("layer:" + st, "blend", "Layer Generator", "Layer: " + layer_clip, st, i)
 		if script_hook != "":
 			add_span.call("script:" + st, "script", "GDScript Behavior Hook", "GDScript: " + script_hook, st, i)
+		var bref_name: String = str(actor.graph.nodes.get(st, {}).get("behavior_ref", "")) if is_instance_valid(actor) else ""
+		if bref_name != "":
+			add_span.call("bref:" + st, "behavior_ref", "Behavior Reference", "BehaviorRef: " + bref_name, st, i)
 		if winner != "":
 			add_span.call("trans:" + winner, "transition", "Transition Effect", "Transition: " + winner, st, i)
 		if rag_on:
@@ -1221,33 +1295,29 @@ func _update_ui():
 	var total := get_total_frames()
 	var rate := float(take.header.get("rate", Engine.physics_ticks_per_second))
 	var sec := float(current_frame) / maxf(1.0, rate)
-	frame_label.text = "Frame %d / %d  (%.2fs)" % [current_frame, maxi(0, total - 1), sec]
+	frame_label.text = "%d/%d (%.2fs)" % [current_frame, maxi(0, total - 1), sec]
 
 	quick_scrubber.set_block_signals(true)
 	quick_scrubber.max_value = maxi(0, total - 1)
 	quick_scrubber.value = clampi(current_frame, 0, maxi(0, total - 1))
 	quick_scrubber.set_block_signals(false)
 
-	if playback_state == PlaybackState.SIMULATION_PLAYING:
-		btn_sim.text = "❚❚ Pause (Space)"
-	elif playback_state == PlaybackState.MOVIE_PLAYING:
-		btn_sim.text = "❚❚ Movie (Space)"
-	elif playback_state == PlaybackState.MOVIE_PAUSED:
-		btn_sim.text = "▶ Movie (Space)"
+	if playback_state == PlaybackState.SIMULATION_PLAYING or playback_state == PlaybackState.MOVIE_PLAYING:
+		btn_sim.text = "❚❚"
 	else:
-		btn_sim.text = "▶ Simulate (Space)"
+		btn_sim.text = "▶"
 
 	if is_recording():
-		btn_record.text = "■ Stop Rec (Shift+Space)"
+		btn_record.text = "■ Rec"
 		btn_record.modulate = Color("ff7684")
 	elif is_movie_loaded():
-		btn_record.text = "⏏ Unload Movie (Shift+Space)"
+		btn_record.text = "⏏"
 		btn_record.modulate = Color("fde578")
 	else:
-		btn_record.text = "● Record (Shift+Space)"
+		btn_record.text = "●"
 		btn_record.modulate = Color.WHITE
 
-	btn_movie_play.text = "❚❚" if playback_state == PlaybackState.MOVIE_PLAYING else "▶"
+	btn_movie_play.text = "❚❚" if playback_state == PlaybackState.MOVIE_PLAYING else "▶|"
 	var can_step := total > 0
 	for b in [btn_first, btn_prev, btn_next, btn_last]:
 		b.disabled = not can_step

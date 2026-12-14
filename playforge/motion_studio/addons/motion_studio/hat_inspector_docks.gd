@@ -82,6 +82,8 @@ func build_all(owner_studio):
 func _header(parent: Control, text: String, color := "78dec7") -> Label:
 	var l := Label.new()
 	l.text = text
+	l.clip_text = true
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	l.add_theme_color_override("font_color", Color(color))
 	l.add_theme_font_size_override("font_size", 13)
 	parent.add_child(l)
@@ -122,7 +124,8 @@ func _build_internal_state():
 	var hrow := HBoxContainer.new()
 	hrow.add_theme_constant_override("separation", 8)
 	internal_state_panel.add_child(hrow)
-	_header(hrow, "Node Internal State  ·  HAS 내부 상태 / PIE 실시간 모니터")
+	var ih := _header(hrow, "Node Internal State · HAS/PIE")
+	ih.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_snapshot = Button.new()
 	_btn_snapshot.text = "Snapshot"
 	_btn_snapshot.tooltip_text = "HAS getInternalStateOfGraph: 현재 행동 그래프 내부 상태 저장"
@@ -153,9 +156,21 @@ func _build_events():
 	events_panel = VBoxContainer.new()
 	events_panel.name = "Events"
 	events_panel.add_theme_constant_override("separation", 4)
-	_header(events_panel, "Events (Shift+E) · 실시간 이벤트").clip_text = true
+	var eh_row := HBoxContainer.new()
+	events_panel.add_child(eh_row)
+	var eh := _header(eh_row, "Events (Shift+E)")
+	eh.clip_text = true
+	eh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var custom_row := HBoxContainer.new()
 	custom_row.add_theme_constant_override("separation", 4)
+	custom_row.visible = false
+	var btn_toggle_custom := Button.new()
+	btn_toggle_custom.text = "+ Custom"
+	btn_toggle_custom.toggle_mode = true
+	btn_toggle_custom.add_theme_font_size_override("font_size", 11)
+	btn_toggle_custom.tooltip_text = "사용자 지정 이벤트 발송 입력창 열기/닫기"
+	btn_toggle_custom.toggled.connect(func(on: bool): custom_row.visible = on)
+	eh_row.add_child(btn_toggle_custom)
 	events_panel.add_child(custom_row)
 	_custom_event_edit = LineEdit.new()
 	_custom_event_edit.placeholder_text = "이벤트명 (예: PlaySmash)"
@@ -188,10 +203,21 @@ func _build_variables():
 	variables_panel = VBoxContainer.new()
 	variables_panel.name = "Variables"
 	variables_panel.add_theme_constant_override("separation", 4)
-	var vh := _header(variables_panel, "Variables (Shift+V) · HAS 변수")
+	var vh_row := HBoxContainer.new()
+	variables_panel.add_child(vh_row)
+	var vh := _header(vh_row, "Variables (Shift+V)")
 	vh.clip_text = true
+	vh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var add_row := HBoxContainer.new()
 	add_row.add_theme_constant_override("separation", 4)
+	add_row.visible = false
+	var btn_toggle_add := Button.new()
+	btn_toggle_add.text = "+ New"
+	btn_toggle_add.toggle_mode = true
+	btn_toggle_add.add_theme_font_size_override("font_size", 11)
+	btn_toggle_add.tooltip_text = "새 HAS 변수 추가 입력창 열기/닫기"
+	btn_toggle_add.toggled.connect(func(on: bool): add_row.visible = on)
+	vh_row.add_child(btn_toggle_add)
 	variables_panel.add_child(add_row)
 	_var_name_edit = LineEdit.new()
 	_var_name_edit.placeholder_text = "변수명"
@@ -378,6 +404,7 @@ func _build_script_panel():
 
 	_script_stats_lbl = Label.new()
 	_script_stats_lbl.text = "calls: 0"
+	_script_stats_lbl.clip_text = true
 	_script_stats_lbl.add_theme_color_override("font_color", Color("74f3d0"))
 	_script_stats_lbl.add_theme_font_size_override("font_size", 12)
 	top.add_child(_script_stats_lbl)
@@ -993,6 +1020,7 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
 				if not actor.modifier.feet.is_empty(): mparts.append("FootIK")
 				if actor.modifier.torso >= 0: mparts.append("Torso")
 				if actor.modifier.look_bone >= 0: mparts.append("LookAtIK")
+				if actor.modifier.get("mirror_active"): mparts.append("Mirror")
 				var md := _active_tree.create_item(st_item)
 				md.set_text(0, "PoseModifier (%s)" % "/".join(mparts))
 				md.set_text(1, "Modifier")

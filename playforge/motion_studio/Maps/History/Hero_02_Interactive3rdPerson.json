@@ -1,0 +1,468 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "Hero"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "LeftStickX",
+        "name": "LeftStickX (-1..1)",
+        "type": "float",
+        "value": 0.0,
+        "min": -1.0,
+        "max": 1.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "LeftStickY",
+        "name": "LeftStickY (-1..1)",
+        "type": "float",
+        "value": 0.0,
+        "min": -1.0,
+        "max": 1.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "DirectionAnimation",
+        "name": "DirectionAnimation (0..7)",
+        "type": "int",
+        "value": 0,
+        "min": 0,
+        "max": 7
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "IsRightFootForward",
+        "name": "IsRightFootForward",
+        "type": "bool",
+        "value": false
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/hero_tutorial_locomotion.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "rig",
+        "left": "LeftLegFoot",
+        "right": "RightLegFoot",
+        "torso": "Ribcage",
+        "height": 0.05,
+        "weight": 0.85,
+        "look_bone": "Head",
+        "aim_x_var": "LeftStickX",
+        "aim_y_var": "LeftStickY",
+        "aim_weight": 0.7,
+        "aim_max_yaw": 45.0,
+        "aim_max_pitch": 25.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Idle",
+        "name": "Idle 0",
+        "x": 80.0,
+        "y": 160.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Idle",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Idle",
+        "clip": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Idle",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "IdleToRun",
+        "name": "Idle to Run",
+        "x": 310.0,
+        "y": 80.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "IdleToRun",
+        "loop": false,
+        "speed": 3.6,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "IdleToRun",
+        "clip": "IdleToRun"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "IdleToRun",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Run",
+        "name": "Run Forward",
+        "x": 550.0,
+        "y": 160.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Run",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Run",
+        "clip": "Run"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Run",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Turn180",
+        "name": "Run Turn 180",
+        "x": 310.0,
+        "y": 260.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Turn180",
+        "loop": false,
+        "speed": 1.2,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Turn180",
+        "clip": "Turn180"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Turn180",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Idle",
+        "on_activate": "on_activate_idle",
+        "on_pre_update": "on_idle_update"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "IdleToRun",
+        "on_pre_update": "on_idle_to_run_update"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Run",
+        "on_pre_update": "on_run_update",
+        "on_generate": "on_run_generate"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Go",
+        "from": "Idle",
+        "to": "IdleToRun",
+        "when": "event",
+        "priority": 30,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "Go"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "MoveRun",
+        "from": "Idle",
+        "to": "Run",
+        "when": "running",
+        "priority": 14,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Continue",
+        "from": "IdleToRun",
+        "to": "Run",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "StopEv",
+        "from": "*",
+        "to": "Idle",
+        "when": "event",
+        "priority": 45,
+        "blend": 0.18,
+        "value": 0.0,
+        "event_name": "Stop"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "RunIdle",
+        "from": "Run",
+        "to": "Idle",
+        "when": "idle",
+        "priority": 12,
+        "blend": 0.18,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Turn180",
+        "from": "Run",
+        "to": "Turn180",
+        "when": "event",
+        "priority": 42,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "Turn180"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "TurnDone",
+        "from": "Turn180",
+        "to": "Run",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.14,
+        "value": 0.0,
+        "abut_end": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 38,
+  "theme": {
+    "label": "Hero 02 · Interactive 3rd Person",
+    "color": "65ffcf",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

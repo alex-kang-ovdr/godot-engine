@@ -621,13 +621,21 @@ func start():
 	paused = false
 	last_grounded = false
 	$AnimationPlayer.stop()
-	if graph.has("rig"):
-		var rig: Skeleton3D = $Model.find_children("*", "Skeleton3D", true, false)[0]
-		if not modifier:
-			modifier = preload("pose_modifier.gd").new()
-			rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_PHYSICS
-			rig.add_child(modifier)
-		modifier.configure(self, graph.rig)
+	var needs_mirror: bool = graph.get("variables", {}).has("MirrorEnabled")
+	if not needs_mirror:
+		for nd in graph.nodes.values():
+			if bool(nd.get("playback", {}).get("mirror", false)):
+				needs_mirror = true
+				break
+	if graph.has("rig") or needs_mirror:
+		var rigs_found := $Model.find_children("*", "Skeleton3D", true, false)
+		if not rigs_found.is_empty():
+			var rig: Skeleton3D = rigs_found[0]
+			if not modifier:
+				modifier = preload("pose_modifier.gd").new()
+				rig.modifier_callback_mode_process = Skeleton3D.MODIFIER_CALLBACK_MODE_PROCESS_PHYSICS
+				rig.add_child(modifier)
+			modifier.configure(self, graph.get("rig", {}))
 	rebuild()
 	_reset_script_stats()
 	_reload_behavior_script()
@@ -741,6 +749,8 @@ func _step_has_state_machine(clip_len: float, delta: float, facts: Dictionary) -
 			_script_event_name = ev_str
 			_invoke_state_script("on_handle_event", state, ev_str)
 		_invoke_state_script("on_pre_update", state, delta)
+		if trigger != "":
+			facts["event"] = trigger
 		for vid in flags:
 			facts["flag:" + vid] = flags[vid]
 		for vid in variables:
@@ -961,6 +971,13 @@ func frame_camera():
 	camera.look_at(aim, Vector3.UP)
 
 func update_camera(delta: float):
+	if bool(graph.get("first_person", false)) or bool(variables.get("FirstPerson", false)):
+		var camera: Camera3D = get_parent().get_node("FollowCamera")
+		var eye := global_position + Vector3.UP * 1.62 + (-global_basis.z) * 0.16
+		var look_dir := (-global_basis.z).rotated(global_basis.x, clampf(-elevation * 0.5, -0.6, 0.6))
+		camera.global_position = camera.global_position.lerp(eye, 1.0 - exp(-delta * 18))
+		camera.look_at(camera.global_position + look_dir * 4.0, Vector3.UP)
+		return
 	if options.get("fixed", 0):
 		return
 	var camera: Camera3D = get_parent().get_node("FollowCamera")

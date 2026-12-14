@@ -11,19 +11,32 @@ if not exist "%GODOT%" (
     exit /b 1
 )
 
+for /f "usebackq tokens=1-8" %%a in (`powershell -NoLogo -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms; $wa=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea; $hw=[int][Math]::Floor($wa.Width/2); $rw=$wa.Width-$hw; $gx=$wa.Left+[int][Math]::Floor(($wa.Width-960)/2); $gy=$wa.Top+16; Write-Output ($wa.Left,$wa.Top,$hw,$wa.Height,($wa.Left+$hw),$rw,$gx,$gy)"`) do (
+    set "L_X=%%a"
+    set "L_Y=%%b"
+    set "L_W=%%c"
+    set "L_H=%%d"
+    set "R_X=%%e"
+    set "R_W=%%f"
+    set "G_X=%%g"
+    set "G_Y=%%h"
+)
+if not defined L_W (
+    set "L_X=0" & set "L_Y=0" & set "L_W=960" & set "L_H=1040"
+    set "R_X=960" & set "R_W=960" & set "G_X=480" & set "G_Y=40"
+)
+
 echo ============================================================================
-echo  Launching PIE Multi-Instance x Dual MotionStudio Live Link Demo
-echo   1. Rally On PIE Game (advertises RallyPlayer_YOU + RallyPlayer_CPU via TCP)
-echo   2. MotionStudio #1 : auto-attaches to RallyPlayer_YOU
-echo   3. MotionStudio #2 : auto-attaches to RallyPlayer_CPU
+echo  Launching PIE Multi-Instance x Dual 2x MotionStudio (Zero-Margin Tile)
+echo   Left  MotionStudio #1 : %L_X%,%L_Y% %L_W%x%L_H% (PIE: RallyPlayer_YOU)
+echo   Right MotionStudio #2 : %R_X%,%L_Y% %R_W%x%L_H% (PIE: RallyPlayer_CPU)
 echo ============================================================================
 echo.
 
-start "Rally On - PIE Game" "%GODOT%" --path "%~dp0." --position 420,40 --resolution 1040x620
+start "MotionStudio #1 (PIE: RallyPlayer_YOU)" "%GODOT%" --path "%~dp0." --position %L_X%,%L_Y% --resolution %L_W%x%L_H% --script res://tools/open_history.gd -- RallyPlayer.json --pie-target=RallyPlayer_YOU --title="MotionStudio #1 - PIE: RallyPlayer_YOU"
+start "MotionStudio #2 (PIE: RallyPlayer_CPU)" "%GODOT%" --path "%~dp0." --position %R_X%,%L_Y% --resolution %R_W%x%L_H% --script res://tools/open_history.gd -- RallyPlayer.json --pie-target=RallyPlayer_CPU --title="MotionStudio #2 - PIE: RallyPlayer_CPU"
 timeout /t 2 /nobreak >nul
-start "MotionStudio #1 (PIE: RallyPlayer_YOU)" "%GODOT%" --path "%~dp0." --position 10,80 --resolution 940x920 --script res://tools/open_history.gd -- RallyPlayer.json --pie-target=RallyPlayer_YOU --title="MotionStudio #1 - PIE: RallyPlayer_YOU"
-start "MotionStudio #2 (PIE: RallyPlayer_CPU)" "%GODOT%" --path "%~dp0." --position 965,80 --resolution 940x920 --script res://tools/open_history.gd -- RallyPlayer.json --pie-target=RallyPlayer_CPU --title="MotionStudio #2 - PIE: RallyPlayer_CPU"
+start "Rally On - PIE Game" "%GODOT%" --path "%~dp0." --position %G_X%,%G_Y% --resolution 960x560
 
-echo Launched PIE Game + 2 simultaneous MotionStudio windows.
-echo Tip: Press Shift+N in either MotionStudio to inspect/switch PIE instances or click "+ Studio" for more windows.
+echo Launched Dual 2x MotionStudio edge-to-edge + PIE Game.
 exit /b 0

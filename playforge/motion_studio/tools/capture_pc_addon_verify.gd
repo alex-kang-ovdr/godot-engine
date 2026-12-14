@@ -44,7 +44,7 @@ func spawn_pie_actor(parent_world: Node3D, debug_name: String) -> Dictionary:
 
 func run():
 	var win := root.get_window()
-	win.size = Vector2i(1600, 960)
+	win.size = Vector2i(1920, 1080)
 	var ev_dir := ProjectSettings.globalize_path("res://test-results/MotionStudio-Web/evidence")
 	DirAccess.make_dir_recursive_absolute(ev_dir)
 
@@ -63,17 +63,20 @@ func run():
 
 	var split := HBoxContainer.new()
 	split.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	split.add_theme_constant_override("separation", 6)
+	split.add_theme_constant_override("separation", 2)
 	root.add_child(split)
 
 	var studio_a = load("res://addons/motion_studio/map_studio.tscn").instantiate()
 	var studio_b = load("res://addons/motion_studio/map_studio.tscn").instantiate()
 	studio_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	studio_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	studio_a.set_auto_attach(false, false)
-	studio_b.set_auto_attach(false, false)
 	split.add_child(studio_a)
 	split.add_child(studio_b)
+	await wait_frames(2)
+	studio_a.set_auto_attach(false, false)
+	studio_b.set_auto_attach(false, false)
+	if studio_a.is_pie_attached(): studio_a.detach_pie_instance()
+	if studio_b.is_pie_attached(): studio_b.detach_pie_instance()
 	await wait_frames(4)
 
 	studio_a.load_history("RallyPlayer.json")

@@ -111,7 +111,21 @@ var cam_mode_picker: OptionButton
 var overlay_buttons := {}
 var connect_pill: Button
 var _view_menu_popup: PopupMenu
+var lock_menu_btn: MenuButton
+var _lock_menu_popup: PopupMenu
+var _idle_sub_popup: PopupMenu
+var _network_menu_popup: PopupMenu
+var pie_menu_btn: MenuButton
+var _pie_menu_popup: PopupMenu
+var quick_action_bar: HFlowContainer
+var history_row: HBoxContainer
+var scene_setup_toggle: Button
+var scene_setup_box: VBoxContainer
+var display_menu_btn: MenuButton
+var _display_menu_popup: PopupMenu
+var _prefs_dialog: AcceptDialog
 var preset_picker: OptionButton
+var preset_tree: Tree
 var control_palette_bar: HFlowContainer
 var btn_palette_toggle: Button
 var _last_palette_sig: String = ""
@@ -146,6 +160,7 @@ func button(parent: Control, id: String, caption: String):
 
 func _ready():
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	clip_contents = true
 	theme = Theme.new()
 	theme.default_font_size = 13
 	for style in ["normal", "hover", "pressed", "disabled"]:
@@ -167,31 +182,32 @@ func _ready():
 	add_child(pad)
 	pad.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	for side in ["left", "right", "top", "bottom"]:
-		pad.add_theme_constant_override("margin_" + side, 8)
+		pad.add_theme_constant_override("margin_" + side, 4)
 
 	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 6)
+	stack.add_theme_constant_override("separation", 4)
 	pad.add_child(stack)
 
 	# --- 1. HAT 2015.1 Top Menu Bar & Layout Switcher ---
 	_build_hat_menu_bar(stack)
 
-	# --- 2. Compact Action Bar (preserving all existing buttons[id] contracts) ---
-	var bar := HFlowContainer.new()
-	bar.add_theme_constant_override("h_separation", 3)
-	bar.add_theme_constant_override("v_separation", 4)
-	stack.add_child(bar)
-	title = label(bar, "MotionStudio · HAT 2015.1", 15, "66e2c4")
+	# --- 2. Optional Quick Action Bar (toggled via View > Show Quick Action Bar; hidden by default to reduce clutter) ---
+	quick_action_bar = HFlowContainer.new()
+	quick_action_bar.add_theme_constant_override("h_separation", 3)
+	quick_action_bar.add_theme_constant_override("v_separation", 4)
+	quick_action_bar.visible = false
+	stack.add_child(quick_action_bar)
+	title = label(quick_action_bar, "MotionStudio · HAT 2015.1", 15, "66e2c4")
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
-	button(bar, "new", "빈 맵")
-	button(bar, "import", "GLB")
-	button(bar, "export", "내보내기")
-	button(bar, "undo", "취소")
-	button(bar, "redo", "다시")
-	button(bar, "save_history", "저장")
-	button(bar, "load_history", "열기")
-	button(bar, "replay", "리플레이")
-	button(bar, "mcp", "MCP 꺼짐")
+	button(quick_action_bar, "new", "빈 맵")
+	button(quick_action_bar, "import", "GLB")
+	button(quick_action_bar, "export", "내보내기")
+	button(quick_action_bar, "undo", "취소")
+	button(quick_action_bar, "redo", "다시")
+	button(quick_action_bar, "save_history", "저장")
+	button(quick_action_bar, "load_history", "열기")
+	button(quick_action_bar, "replay", "리플레이")
+	button(quick_action_bar, "mcp", "MCP 꺼짐")
 	for bid in ["new", "import", "export", "undo", "redo", "save_history", "load_history", "replay", "mcp"]:
 		buttons[bid].add_theme_font_size_override("font_size", 12)
 	buttons.undo.tooltip_text = "Ctrl+Z"
@@ -207,7 +223,9 @@ func _ready():
 
 	# Left Dock: Characters & Scene / Motion & Clips
 	left_tabs = TabContainer.new()
-	left_tabs.custom_minimum_size.x = 216
+	left_tabs.custom_minimum_size.x = 180
+	left_tabs.clip_contents = true
+	left_tabs.clip_tabs = true
 	outer_hsplit.add_child(left_tabs)
 
 	var left_scene_scroll := ScrollContainer.new()
@@ -219,13 +237,12 @@ func _ready():
 	left.size_flags_vertical = SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 5)
 	left_scene_scroll.add_child(left)
-	label(left, "HAS/HAT 데모 프리셋", 14, "fde578")
+	var bh_lbl := label(left, "Behaviors (HAT Project)", 13, "fde578")
+	bh_lbl.clip_text = true
 	var preset_row := HBoxContainer.new()
-	preset_row.add_theme_constant_override("separation", 4)
+	preset_row.visible = false
 	left.add_child(preset_row)
 	preset_picker = OptionButton.new()
-	preset_picker.size_flags_horizontal = SIZE_EXPAND_FILL
-	preset_picker.tooltip_text = "Hero · Ninja · Soldier · RallyPlayer 행동 프리셋 선택"
 	preset_row.add_child(preset_picker)
 	var btn_open_preset := Button.new()
 	btn_open_preset.text = "불러오기"
@@ -233,26 +250,26 @@ func _ready():
 		if preset_picker.selected >= 0:
 			open_preset(str(preset_picker.get_item_metadata(preset_picker.selected))))
 	preset_row.add_child(btn_open_preset)
+	preset_tree = Tree.new()
+	preset_tree.custom_minimum_size.y = 158
+	preset_tree.hide_root = true
+	preset_tree.tooltip_text = "HAT HeroProject.hkp 스타일 Behaviors 프리셋 트리 (더블클릭으로 열기)"
+	preset_tree.item_activated.connect(func():
+		var item := preset_tree.get_selected()
+		if item and item.get_metadata(0) is String and str(item.get_metadata(0)) != "":
+			open_preset(str(item.get_metadata(0))))
+	preset_tree.item_selected.connect(func():
+		var item := preset_tree.get_selected()
+		if item and item.get_metadata(0) is String and str(item.get_metadata(0)) != "":
+			var fn := str(item.get_metadata(0))
+			for idx in preset_picker.item_count:
+				if str(preset_picker.get_item_metadata(idx)) == fn:
+					preset_picker.select(idx)
+					break)
+	left.add_child(preset_tree)
 	_refresh_presets_list()
-	label(left, "장면 구성", 14, "78dec7")
-	for id in ["floor", "lighting", "camera"]:
-		button(left, id, History.TITLES[id])
-	for id in Builder.sections():
-		sections.add_item(id)
-	if sections.item_count:
-		left.add_child(sections)
-		button(left, "section", History.TITLES.section)
-	else:
-		sections.free()
-	label(left, "캐릭터 에셋", 13, "9eb7d1")
-	assets.custom_minimum_size.y = 76
-	for asset in Builder.catalog():
-		assets.add_item(asset)
-	assets.item_selected.connect(func(_i): refresh_buttons())
-	left.add_child(assets)
-	button(left, "character", History.TITLES.character)
-	button(left, "rig", History.TITLES.rig)
-	label(left, "장면 트리 (0-9 깊이 · F3 정렬)", 12, "9eb7d1")
+	var ss_lbl := label(left, "Scene & States (0-9 · F3)", 12, "9eb7d1")
+	ss_lbl.clip_text = true
 	tree.custom_minimum_size.y = 140
 	tree.size_flags_vertical = SIZE_EXPAND_FILL
 	tree.hide_root = true
@@ -261,13 +278,51 @@ func _ready():
 		if row and row.get_metadata(0) is String:
 			select_state(row.get_metadata(0), true))
 	left.add_child(tree)
-	button(left, "save", "맵 저장 · .scn")
 
+	# Collapsible Accordion for one-time Scene / Asset creation tools (hidden by default)
+	scene_setup_toggle = Button.new()
+	scene_setup_toggle.text = "▸ 장면 · 에셋 구성"
+	scene_setup_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	scene_setup_toggle.tooltip_text = "바닥·조명·카메라·캐릭터 배치 및 .scn 저장 도구 펼치기/접기"
+	scene_setup_toggle.pressed.connect(func():
+		if is_instance_valid(scene_setup_box):
+			scene_setup_box.visible = not scene_setup_box.visible
+			scene_setup_toggle.text = ("▾ " if scene_setup_box.visible else "▸ ") + "장면 · 에셋 구성")
+	left.add_child(scene_setup_toggle)
+	scene_setup_box = VBoxContainer.new()
+	scene_setup_box.add_theme_constant_override("separation", 4)
+	scene_setup_box.visible = false
+	left.add_child(scene_setup_box)
+	for id in ["floor", "lighting", "camera"]:
+		button(scene_setup_box, id, History.TITLES[id])
+	for id in Builder.sections():
+		sections.add_item(id)
+	if sections.item_count:
+		scene_setup_box.add_child(sections)
+		button(scene_setup_box, "section", History.TITLES.section)
+	else:
+		sections.free()
+	label(scene_setup_box, "캐릭터 에셋", 12, "9eb7d1")
+	assets.custom_minimum_size.y = 70
+	for asset in Builder.catalog():
+		assets.add_item(asset)
+	assets.item_selected.connect(func(_i): refresh_buttons())
+	scene_setup_box.add_child(assets)
+	button(scene_setup_box, "character", History.TITLES.character)
+	button(scene_setup_box, "rig", History.TITLES.rig)
+	button(scene_setup_box, "save", "맵 저장 · .scn")
+
+	var left_motion_scroll := ScrollContainer.new()
+	left_motion_scroll.name = "Motion & Clips"
+	left_motion_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_tabs.add_child(left_motion_scroll)
 	var left_motion := VBoxContainer.new()
-	left_motion.name = "Motion & Clips"
+	left_motion.size_flags_horizontal = SIZE_EXPAND_FILL
+	left_motion.size_flags_vertical = SIZE_EXPAND_FILL
 	left_motion.add_theme_constant_override("separation", 5)
-	left_tabs.add_child(left_motion)
-	label(left_motion, "동작 상태 & 클립 바인딩", 14, "78dec7")
+	left_motion_scroll.add_child(left_motion)
+	var lm_lbl := label(left_motion, "동작 상태 & 클립 바인딩", 13, "78dec7")
+	lm_lbl.clip_text = true
 	slots.custom_minimum_size.y = 130
 	left_motion.add_child(slots)
 	slots.item_selected.connect(func(i):
@@ -280,9 +335,11 @@ func _ready():
 	clips.item_selected.connect(func(_i): refresh_buttons())
 	button(left_motion, "bind", History.TITLES.bind)
 	info = label(left_motion, "", 12)
+	info.clip_text = true
 	var spd_row := HBoxContainer.new()
 	left_motion.add_child(spd_row)
 	speed.size_flags_horizontal = SIZE_EXPAND_FILL
+	speed.custom_minimum_size.x = 50
 	speed.placeholder_text = "m/s"
 	spd_row.add_child(speed)
 	button(spd_row, "speed", History.TITLES.speed)
@@ -291,6 +348,7 @@ func _ready():
 	for id in ["play", "stop"]:
 		button(playback_row, id, History.TITLES[id])
 	controls = label(left_motion, "", 12, "98acc6")
+	controls.clip_text = true
 
 	# Main Area: Top (Viewport + Behavior Editor + Right Inspector) / Bottom (Timeline & Debug Docks)
 	main_vsplit = VSplitContainer.new()
@@ -307,9 +365,10 @@ func _ready():
 
 	# 3D Viewport Pane
 	viewport_pane = VBoxContainer.new()
+	viewport_pane.clip_contents = true
 	viewport_pane.size_flags_horizontal = SIZE_EXPAND_FILL
 	viewport_pane.size_flags_vertical = SIZE_EXPAND_FILL
-	viewport_pane.custom_minimum_size = Vector2(340, 220)
+	viewport_pane.custom_minimum_size = Vector2(220, 200)
 	viewport_pane.add_theme_constant_override("separation", 4)
 	top_hsplit.add_child(viewport_pane)
 
@@ -329,11 +388,12 @@ func _ready():
 	control_palette_bar = HFlowContainer.new()
 	control_palette_bar.add_theme_constant_override("h_separation", 4)
 	control_palette_bar.add_theme_constant_override("v_separation", 3)
-	control_palette_bar.visible = true
+	control_palette_bar.visible = false
 	viewport_pane.add_child(control_palette_bar)
 
-	var history_row := HBoxContainer.new()
+	history_row = HBoxContainer.new()
 	history_row.add_theme_constant_override("separation", 4)
+	history_row.visible = false
 	viewport_pane.add_child(history_row)
 	label(history_row, "이력", 12, "78dec7")
 	selection.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -354,9 +414,10 @@ func _ready():
 	top_hsplit.add_child(editor_right_hsplit)
 
 	behavior_dock_host = PanelContainer.new()
+	behavior_dock_host.clip_contents = true
 	behavior_dock_host.size_flags_horizontal = SIZE_EXPAND_FILL
 	behavior_dock_host.size_flags_vertical = SIZE_EXPAND_FILL
-	behavior_dock_host.custom_minimum_size = Vector2(320, 220)
+	behavior_dock_host.custom_minimum_size = Vector2(220, 200)
 	var host_style := StyleBoxFlat.new()
 	host_style.bg_color = Color("111b29")
 	host_style.border_color = Color("283e58")
@@ -381,7 +442,9 @@ func _ready():
 		_update_connect_pill())
 
 	right_tabs = TabContainer.new()
-	right_tabs.custom_minimum_size.x = 256
+	right_tabs.custom_minimum_size.x = 180
+	right_tabs.clip_contents = true
+	right_tabs.clip_tabs = true
 	right_tabs.add_child(hat_docks.active_nodes_panel)
 	right_tabs.add_child(hat_docks.events_panel)
 	right_tabs.add_child(hat_docks.variables_panel)
@@ -389,7 +452,9 @@ func _ready():
 
 	# Bottom Dock: Timeline / Internal State / Reviews / Output / Rebuild Errors / Find Results
 	bottom_tabs = TabContainer.new()
-	bottom_tabs.custom_minimum_size.y = 205
+	bottom_tabs.custom_minimum_size.y = 180
+	bottom_tabs.clip_contents = true
+	bottom_tabs.clip_tabs = true
 	bottom_tabs.size_flags_horizontal = SIZE_EXPAND_FILL
 	main_vsplit.add_child(bottom_tabs)
 
@@ -485,7 +550,9 @@ func _ready():
 	else:
 		set_auto_attach(false, false)
 		_update_connect_pill()
+	resized.connect(_apply_responsive_layout)
 	apply_hat_layout("Default")
+	call_deferred("_apply_responsive_layout")
 
 func _build_hat_menu_bar(parent: VBoxContainer):
 	var mrow := HFlowContainer.new()
@@ -559,6 +626,15 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 		pv.add_check_item("Overlay: " + def[1], 400 + i)
 		pv.set_item_checked(pv.get_item_index(400 + i), bool(hat_camera.overlays[def[0]]))
 	pv.id_pressed.connect(_on_view_menu_id)
+	pv.add_separator()
+	pv.add_check_item("Show Quick Action Bar", 500)
+	pv.add_check_item("Show 3D Event Palette", 501)
+	pv.add_check_item("Show History & Theme Bar", 502)
+	pv.add_check_item("Show Behavior Inspector", 503)
+	pv.add_check_item("Show Timeline Node Filters", 504)
+	pv.add_separator()
+	pv.add_item("Theme...", 505)
+	pv.add_item("Workspace Preferences...", 506)
 	mrow.add_child(m_view)
 
 	# Playback Menu
@@ -577,15 +653,38 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	pp.add_separator()
 	pp.add_item("Save Movie (.mst)", 8)
 	pp.add_item("Load Movie (.mst)...", 9)
+	pp.add_separator()
+	pp.add_item("Replay Step History", 10)
 	pp.id_pressed.connect(_on_playback_menu_id)
 	mrow.add_child(m_play)
 
-	# Network Menu (Shift+N)
+	# Network Menu (Shift+N) + Collab Lock Actions
 	var m_net := MenuButton.new()
 	m_net.text = "Network"
 	var pn := m_net.get_popup()
+	_network_menu_popup = pn
 	pn.add_item("Connect... (Shift+N)", 0)
+	pn.add_item("Refresh PIE Instances", 2)
+	pn.add_check_item("Auto-Attach PIE", 3)
+	pn.set_item_checked(pn.get_item_index(3), auto_attach_enabled)
+	pn.add_item("+ New Studio Window", 4)
 	pn.add_item("Toggle Local MCP Server", 1)
+	pn.add_separator()
+	pn.add_item("Acquire / Extend File Lock", 10)
+	pn.add_item("Request Unlock", 11)
+	pn.add_item("Force Steal Lock", 12)
+	_idle_sub_popup = PopupMenu.new()
+	_idle_sub_popup.name = "IdleAutoReleaseMenu"
+	var idle_labels := ["Off (수동 유지)", "1분", "3분", "5분 (기본)", "10분", "30분"]
+	for ii in idle_labels.size():
+		_idle_sub_popup.add_radio_check_item(idle_labels[ii], ii)
+	_idle_sub_popup.set_item_checked(3, true)
+	_idle_sub_popup.id_pressed.connect(func(idx: int):
+		if is_instance_valid(idle_timeout_picker):
+			idle_timeout_picker.select(idx)
+		_on_idle_timeout_selected(idx))
+	pn.add_child(_idle_sub_popup)
+	pn.add_submenu_item("Idle Lock Auto-Release", "IdleAutoReleaseMenu", 13)
 	pn.id_pressed.connect(_on_network_menu_id)
 	mrow.add_child(m_net)
 
@@ -601,94 +700,90 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	spacer.size_flags_horizontal = SIZE_EXPAND_FILL
 	mrow.add_child(spacer)
 
-	label(mrow, "Layout:", 12, "9eb7d1")
 	layout_picker = OptionButton.new()
+	layout_picker.custom_minimum_size.x = 74
+	layout_picker.fit_to_longest_item = false
+	layout_picker.clip_text = true
 	layout_picker.tooltip_text = "HAT 2015.1 6대 워크스페이스 레이아웃 프리셋"
 	for preset in HatShortcuts.LAYOUT_PRESETS:
 		layout_picker.add_item(preset)
 	layout_picker.item_selected.connect(func(i): apply_hat_layout(HatShortcuts.LAYOUT_PRESETS[i]))
 	mrow.add_child(layout_picker)
 
-	var btn_find := Button.new()
-	btn_find.text = "Find (Ctrl+F)"
-	btn_find.pressed.connect(open_find_panel)
-	mrow.add_child(btn_find)
-
-	label(mrow, "PIE:", 12, "74f3d0")
 	pie_picker = OptionButton.new()
-	pie_picker.custom_minimum_size.x = 165
+	pie_picker.custom_minimum_size.x = 94
+	pie_picker.fit_to_longest_item = false
+	pie_picker.clip_text = true
 	pie_picker.tooltip_text = "실행 중인 PIE 캐릭터 인스턴스를 선택해 실시간 모니터링·이벤트 발송·변수 변경으로 즉시 연동합니다."
 	pie_picker.item_selected.connect(_on_pie_picker_selected)
 	mrow.add_child(pie_picker)
 
-	var btn_pie_refresh := Button.new()
-	btn_pie_refresh.text = "⟳"
-	btn_pie_refresh.tooltip_text = "실행 중인 PIE 세션 및 캐릭터 인스턴스 목록 새로고침"
-	btn_pie_refresh.pressed.connect(refresh_pie_instances)
-	mrow.add_child(btn_pie_refresh)
-
 	auto_attach_btn = Button.new()
 	auto_attach_btn.toggle_mode = true
 	auto_attach_btn.text = "Auto ✓"
-	auto_attach_btn.tooltip_text = "자동 PIE Attach (기본 활성): 실행 중인 PIE 캐릭터 인스턴스를 자동 탐색·연결합니다. 여러 MotionStudio 실행 시 미연결 캐릭터에 자동 분산 연결됩니다."
+	auto_attach_btn.tooltip_text = "자동 PIE Attach (기본 활성): 실행 중인 PIE 캐릭터를 자동 탐색·연결합니다."
 	auto_attach_btn.toggled.connect(func(on: bool): set_auto_attach(on))
 	mrow.add_child(auto_attach_btn)
 
-	var btn_new_studio := Button.new()
-	btn_new_studio.text = "+ Studio"
-	btn_new_studio.tooltip_text = "여러 PIE 인스턴스를 동시 작업할 새 MotionStudio 창/탭 열기"
-	btn_new_studio.pressed.connect(spawn_additional_studio)
-	mrow.add_child(btn_new_studio)
+	pie_menu_btn = MenuButton.new()
+	pie_menu_btn.text = "Link ▾"
+	pie_menu_btn.tooltip_text = "PIE Live Link · 새 스튜디오 · MCP 연결 설정 (Shift+N)"
+	_pie_menu_popup = pie_menu_btn.get_popup()
+	_pie_menu_popup.add_item("Refresh PIE Instances", 2)
+	_pie_menu_popup.add_item("Connect... (Shift+N)", 0)
+	_pie_menu_popup.add_item("+ New Studio Window", 4)
+	_pie_menu_popup.add_separator()
+	_pie_menu_popup.add_item("Toggle Local MCP Server", 1)
+	_pie_menu_popup.id_pressed.connect(_on_network_menu_id)
+	mrow.add_child(pie_menu_btn)
 
+	lock_menu_btn = MenuButton.new()
+	lock_menu_btn.text = "🔓 Lock ▾"
+	lock_menu_btn.tooltip_text = "파일당 Collab 편집 잠금 · 해제 요청 · 강제 탈취 · 자동 해제 설정"
+	_lock_menu_popup = lock_menu_btn.get_popup()
+	_lock_menu_popup.add_item("잠금 획득 / 타이머 연장", 10)
+	_lock_menu_popup.add_item("잠금 해제 요청 (양보 요청)", 11)
+	_lock_menu_popup.add_item("잠금 강제 탈취 (RO 전환)", 12)
+	_lock_menu_popup.add_separator()
+	_lock_menu_popup.add_item("Workspace Preferences...", 20)
+	_lock_menu_popup.id_pressed.connect(func(lid: int):
+		if lid == 20:
+			open_preferences_dialog()
+		else:
+			_on_network_menu_id(lid))
+	mrow.add_child(lock_menu_btn)
+
+	# Hidden compatibility nodes preserved for automated test contracts & legacy callers
+	var compat_hidden := HBoxContainer.new()
+	compat_hidden.visible = false
+	parent.add_child(compat_hidden)
 	connect_pill = Button.new()
 	connect_pill.text = "Link: Local (Shift+N)"
-	connect_pill.tooltip_text = "Shift+N: Network > Connect... (PIE Live Instances / Local / MCP / Movie)"
 	connect_pill.pressed.connect(func(): hat_docks.show_connect_dialog())
-	mrow.add_child(connect_pill)
-
+	compat_hidden.add_child(connect_pill)
 	lock_badge = Button.new()
 	lock_badge.text = "🔓 UNLOCKED"
-	lock_badge.tooltip_text = "파일당 Collab 편집 잠금 상태 (클릭하여 잠금 획득/상태 확인)"
 	lock_badge.pressed.connect(func():
 		if lease_role == "UNLOCKED" and history.file_name != "":
 			acquire_file_lock(false)
 		elif lease_role == "WRITER":
 			extend_file_lock())
-	mrow.add_child(lock_badge)
-
+	compat_hidden.add_child(lock_badge)
 	idle_timeout_picker = OptionButton.new()
-	idle_timeout_picker.tooltip_text = "지정 시간 동안 문서 업데이트가 없으면 자동으로 잠금을 해제합니다."
 	for opt_lbl in ["자동해제 Off", "자동해제 1분", "자동해제 3분", "자동해제 5분", "자동해제 10분", "자동해제 30분"]:
 		idle_timeout_picker.add_item(opt_lbl)
 	idle_timeout_picker.select(3)
 	idle_timeout_picker.item_selected.connect(_on_idle_timeout_selected)
-	mrow.add_child(idle_timeout_picker)
-
+	compat_hidden.add_child(idle_timeout_picker)
 	btn_extend_lock = Button.new()
-	btn_extend_lock.text = "연장"
-	btn_extend_lock.tooltip_text = "유휴 자동 해제 타이머를 지금 시점으로 리셋합니다."
-	btn_extend_lock.visible = false
 	btn_extend_lock.pressed.connect(extend_file_lock)
-	mrow.add_child(btn_extend_lock)
-
+	compat_hidden.add_child(btn_extend_lock)
 	btn_request_unlock = Button.new()
-	btn_request_unlock.text = "해제 요청"
-	btn_request_unlock.tooltip_text = "현재 잠금 소유자에게 저장 후 잠금 양보를 요청합니다."
-	btn_request_unlock.visible = false
 	btn_request_unlock.pressed.connect(func(): request_file_unlock("편집 권한 요청"))
-	mrow.add_child(btn_request_unlock)
-
+	compat_hidden.add_child(btn_request_unlock)
 	btn_force_steal = Button.new()
-	btn_force_steal.text = "강제 탈취"
-	btn_force_steal.tooltip_text = "fencing_token을 승격해 잠금을 강제 탈취합니다 (이전 소유자는 RO로 전환됨)."
-	btn_force_steal.visible = false
 	btn_force_steal.pressed.connect(force_steal_file_lock)
-	mrow.add_child(btn_force_steal)
-
-	var btn_help := Button.new()
-	btn_help.text = "Shortcuts (F1)"
-	btn_help.pressed.connect(func(): HatShortcuts.show_dialog(self))
-	mrow.add_child(btn_help)
+	compat_hidden.add_child(btn_force_steal)
 
 func _on_file_menu_id(id: int):
 	match id:
@@ -741,8 +836,28 @@ func _on_view_menu_id(id: int):
 	elif id >= 400 and id < 400 + HatViewportCamera.OVERLAY_KEYS.size():
 		var key: String = HatViewportCamera.OVERLAY_KEYS[id - 400][0]
 		hat_camera.toggle_overlay(key)
+	elif id == 500 and is_instance_valid(quick_action_bar):
+		quick_action_bar.visible = not quick_action_bar.visible
+	elif id == 501 and is_instance_valid(control_palette_bar):
+		control_palette_bar.visible = not control_palette_bar.visible
+		if is_instance_valid(btn_palette_toggle):
+			btn_palette_toggle.set_pressed_no_signal(control_palette_bar.visible)
+	elif id == 502 and is_instance_valid(history_row):
+		history_row.visible = not history_row.visible
+	elif id == 503 and is_instance_valid(graph_panel) and is_instance_valid(graph_panel.timeline_split):
+		graph_panel.set_inspector_visible(not graph_panel.timeline_split.visible)
+	elif id == 504 and is_instance_valid(hat_timeline):
+		hat_timeline.set_filters_visible(not hat_timeline.filter_scroll.visible)
+	elif id == 505:
+		action("theme")
+	elif id == 506:
+		open_preferences_dialog()
+	_sync_chrome_menu_checks()
 
 func _on_playback_menu_id(id: int):
+	if id == 10:
+		action("replay")
+		return
 	if not is_instance_valid(hat_timeline):
 		return
 	match id:
@@ -758,21 +873,33 @@ func _on_playback_menu_id(id: int):
 		9: hat_timeline.open_load_movie_dialog()
 
 func _on_network_menu_id(id: int):
-	if id == 0:
-		hat_docks.show_connect_dialog()
-	elif id == 1:
-		action("mcp")
+	match id:
+		0: hat_docks.show_connect_dialog()
+		1: action("mcp")
+		2: refresh_pie_instances()
+		3: set_auto_attach(not auto_attach_enabled)
+		4: spawn_additional_studio()
+		10:
+			if lease_role == "UNLOCKED" and history.file_name != "":
+				acquire_file_lock(false)
+			elif lease_role == "WRITER":
+				extend_file_lock()
+		11: request_file_unlock("편집 권한 요청")
+		12: force_steal_file_lock()
 
 func _build_viewport_toolbar(parent: VBoxContainer):
-	var row := HFlowContainer.new()
-	row.add_theme_constant_override("h_separation", 4)
-	row.add_theme_constant_override("v_separation", 2)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
 	parent.add_child(row)
 
-	phase = label(row, "", 13, "dae7fa")
+	phase = label(row, "", 12, "dae7fa")
 	phase.size_flags_horizontal = SIZE_EXPAND_FILL
+	phase.clip_text = true
 
 	cam_mode_picker = OptionButton.new()
+	cam_mode_picker.custom_minimum_size.x = 76
+	cam_mode_picker.fit_to_longest_item = false
+	cam_mode_picker.clip_text = true
 	cam_mode_picker.tooltip_text = "HAT 3D Viewport Camera Mode (T: Toggle Tracking, Y: Zoom Extents)"
 	for m_name in HatViewportCamera.MODE_NAMES:
 		cam_mode_picker.add_item("Cam: " + m_name)
@@ -780,18 +907,33 @@ func _build_viewport_toolbar(parent: VBoxContainer):
 	cam_mode_picker.item_selected.connect(func(i): hat_camera.set_mode(i))
 	row.add_child(cam_mode_picker)
 
-	var btn_track := Button.new()
-	btn_track.text = "Track (T)"
-	btn_track.tooltip_text = "T: Orbit <-> Tracking 카메라 토글"
-	btn_track.pressed.connect(func(): hat_camera.toggle_tracking())
-	row.add_child(btn_track)
-
 	var btn_fit := Button.new()
-	btn_fit.text = "Fit (Y)"
+	btn_fit.text = "Fit"
 	btn_fit.tooltip_text = "Y: 현재 캐릭터 AABB 전체 맞춤"
 	btn_fit.pressed.connect(zoom_extents_character)
 	row.add_child(btn_fit)
 
+	display_menu_btn = MenuButton.new()
+	display_menu_btn.text = "Disp ▾"
+	display_menu_btn.tooltip_text = "3D 오버레이 (Skeleton/Axes/Trail/BBox), Camera Tracking (T), Quick Palette & History 바 토글"
+	_display_menu_popup = display_menu_btn.get_popup()
+	_display_menu_popup.add_check_item("Camera Tracking (T)", 300)
+	_display_menu_popup.add_separator()
+	for i in HatViewportCamera.OVERLAY_KEYS.size():
+		var def: Array = HatViewportCamera.OVERLAY_KEYS[i]
+		_display_menu_popup.add_check_item(def[1], 400 + i)
+		_display_menu_popup.set_item_checked(_display_menu_popup.get_item_index(400 + i), bool(hat_camera.overlays[def[0]]))
+	_display_menu_popup.add_separator()
+	_display_menu_popup.add_check_item("Quick Event Palette", 501)
+	_display_menu_popup.add_check_item("History & Theme Bar", 502)
+	_display_menu_popup.add_item("Zoom Extents (Y)", 301)
+	_display_menu_popup.id_pressed.connect(_on_view_menu_id)
+	row.add_child(display_menu_btn)
+
+	# Keep hidden compatibility overlay buttons so existing overlay bindings remain valid
+	var hidden_ov := Control.new()
+	hidden_ov.visible = false
+	parent.add_child(hidden_ov)
 	for pair in [["render_skeleton", "Skel"], ["bone_names", "Names"], ["local_frames", "Axes"], ["extracted_motion", "Trail"], ["world_from_model", "Tripod"], ["bounding_box", "BBox"]]:
 		var b := Button.new()
 		b.text = pair[1]
@@ -799,28 +941,119 @@ func _build_viewport_toolbar(parent: VBoxContainer):
 		b.button_pressed = bool(hat_camera.overlays[pair[0]])
 		var okey: String = pair[0]
 		b.toggled.connect(func(on): hat_camera.set_overlay(okey, on))
-		row.add_child(b)
+		hidden_ov.add_child(b)
 		overlay_buttons[okey] = b
 	btn_palette_toggle = Button.new()
 	btn_palette_toggle.text = "Palette"
 	btn_palette_toggle.toggle_mode = true
-	btn_palette_toggle.button_pressed = true
-	btn_palette_toggle.tooltip_text = "HAT Control Palette 빠른 이벤트 바 표시/숨기기"
+	btn_palette_toggle.button_pressed = false
 	btn_palette_toggle.toggled.connect(func(on: bool):
 		if is_instance_valid(control_palette_bar):
-			control_palette_bar.visible = on)
-	row.add_child(btn_palette_toggle)
+			control_palette_bar.visible = on
+		_sync_chrome_menu_checks())
+	hidden_ov.add_child(btn_palette_toggle)
 
 func _sync_overlay_ui(key: String, enabled: bool):
 	if overlay_buttons.has(key):
 		overlay_buttons[key].set_pressed_no_signal(enabled)
-	if is_instance_valid(_view_menu_popup):
-		for i in HatViewportCamera.OVERLAY_KEYS.size():
-			if HatViewportCamera.OVERLAY_KEYS[i][0] == key:
-				_view_menu_popup.set_item_checked(_view_menu_popup.get_item_index(400 + i), enabled)
-				break
+	for pop in [_view_menu_popup, _display_menu_popup]:
+		if is_instance_valid(pop):
+			for i in HatViewportCamera.OVERLAY_KEYS.size():
+				if HatViewportCamera.OVERLAY_KEYS[i][0] == key:
+					var idx: int = pop.get_item_index(400 + i)
+					if idx >= 0:
+						pop.set_item_checked(idx, enabled)
+					break
+
+func _sync_chrome_menu_checks():
+	var view_popups := [_view_menu_popup, _display_menu_popup]
+	for pop in view_popups:
+		if not is_instance_valid(pop):
+			continue
+		for pair in [
+			[500, is_instance_valid(quick_action_bar) and quick_action_bar.visible],
+			[501, is_instance_valid(control_palette_bar) and control_palette_bar.visible],
+			[502, is_instance_valid(history_row) and history_row.visible],
+			[503, is_instance_valid(graph_panel) and is_instance_valid(graph_panel.timeline_split) and graph_panel.timeline_split.visible],
+			[504, is_instance_valid(hat_timeline) and is_instance_valid(hat_timeline.filter_scroll) and hat_timeline.filter_scroll.visible],
+			[300, hat_camera != null and hat_camera.mode == HatViewportCamera.CameraMode.TRACKING],
+		]:
+			var idx: int = pop.get_item_index(int(pair[0]))
+			if idx >= 0:
+				pop.set_item_checked(idx, bool(pair[1]))
+	if is_instance_valid(_network_menu_popup):
+		var aidx: int = _network_menu_popup.get_item_index(3)
+		if aidx >= 0:
+			_network_menu_popup.set_item_checked(aidx, auto_attach_enabled)
+
+func open_preferences_dialog():
+	if not is_instance_valid(_prefs_dialog):
+		_prefs_dialog = AcceptDialog.new()
+		_prefs_dialog.title = "MotionStudio Workspace Preferences"
+		_prefs_dialog.min_size = Vector2i(400, 310)
+		add_child(_prefs_dialog)
+	for c in _prefs_dialog.get_children():
+		if c is VBoxContainer:
+			c.queue_free()
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	_prefs_dialog.add_child(box)
+	var add_chk := func(lbl: String, cur: bool, cb: Callable):
+		var c := CheckBox.new()
+		c.text = lbl
+		c.button_pressed = cur
+		c.toggled.connect(func(on: bool):
+			cb.call(on)
+			_sync_chrome_menu_checks())
+		box.add_child(c)
+	add_chk.call("상단 빠른 작업 바 표시 (Quick Action Bar)", is_instance_valid(quick_action_bar) and quick_action_bar.visible, func(on: bool):
+		if is_instance_valid(quick_action_bar): quick_action_bar.visible = on)
+	add_chk.call("3D 뷰포트 빠른 이벤트 팔레트 (Control Palette)", is_instance_valid(control_palette_bar) and control_palette_bar.visible, func(on: bool):
+		if is_instance_valid(control_palette_bar): control_palette_bar.visible = on)
+	add_chk.call("이력 · 테마 · 진단 바 표시 (History Bar)", is_instance_valid(history_row) and history_row.visible, func(on: bool):
+		if is_instance_valid(history_row): history_row.visible = on)
+	add_chk.call("Behavior Scratchpad 속성 도크 표시", is_instance_valid(graph_panel) and is_instance_valid(graph_panel.timeline_split) and graph_panel.timeline_split.visible, func(on: bool):
+		if is_instance_valid(graph_panel): graph_panel.set_inspector_visible(on))
+	add_chk.call("Timeline 노드 타입 필터 사이드바 표시", is_instance_valid(hat_timeline) and is_instance_valid(hat_timeline.filter_scroll) and hat_timeline.filter_scroll.visible, func(on: bool):
+		if is_instance_valid(hat_timeline): hat_timeline.set_filters_visible(on))
+	add_chk.call("PIE 캐릭터 자동 연결 (Auto-Attach PIE)", auto_attach_enabled, func(on: bool): set_auto_attach(on))
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var l := Label.new()
+	l.text = "Collab 잠금 유휴 자동 해제:"
+	l.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(l)
+	var opt := OptionButton.new()
+	for opt_lbl in ["사용 안 함", "1분", "3분", "5분", "10분", "30분"]:
+		opt.add_item(opt_lbl)
+	if is_instance_valid(idle_timeout_picker):
+		opt.select(idle_timeout_picker.selected)
+	opt.item_selected.connect(func(idx: int):
+		if is_instance_valid(idle_timeout_picker):
+			idle_timeout_picker.select(idx)
+		_on_idle_timeout_selected(idx))
+	row.add_child(opt)
+	_prefs_dialog.popup_centered()
 
 func _update_connect_pill():
+	var narrow_bar: bool = size.x > 20.0 and size.x < 1050.0
+	var short_txt := "Link ▾"
+	var pill_col := Color.WHITE
+	if is_pie_attached():
+		short_txt = "LIVE ▾" if narrow_bar else ("LIVE: %s ▾" % live_client.subscribed_id)
+		pill_col = Color("5df2c8")
+	elif is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded():
+		short_txt = "Movie ▾"
+		pill_col = Color("fde578")
+	elif mcp.server.is_listening():
+		short_txt = "MCP ▾"
+		pill_col = Color("4bd7af")
+	elif OS.has_feature("web"):
+		short_txt = "WebWS ▾"
+		pill_col = Color("74f3d0")
+	if is_instance_valid(pie_menu_btn):
+		pie_menu_btn.text = short_txt
+		pie_menu_btn.modulate = pill_col
 	if not is_instance_valid(connect_pill):
 		return
 	if is_pie_attached():
@@ -863,6 +1096,10 @@ func set_auto_attach(enabled: bool, immediate := true):
 		auto_attach_btn.add_theme_stylebox_override("normal", sb)
 		auto_attach_btn.add_theme_stylebox_override("pressed", sb)
 		auto_attach_btn.add_theme_stylebox_override("hover", sb)
+	if is_instance_valid(_network_menu_popup):
+		var aidx: int = _network_menu_popup.get_item_index(3)
+		if aidx >= 0:
+			_network_menu_popup.set_item_checked(aidx, enabled)
 	if enabled and immediate and not is_pie_attached() and not running and not replaying:
 		try_auto_attach_pie()
 
@@ -1154,8 +1391,46 @@ func apply_hat_layout(preset_name: String):
 			main_vsplit.split_offset = 160
 			top_hsplit.split_offset = 0
 
+	_apply_responsive_layout()
+	_sync_chrome_menu_checks()
 	hat_docks.log_output("Layout switched: " + preset_name)
 	hat_layout_changed.emit(preset_name)
+
+func _apply_responsive_layout():
+	if not is_instance_valid(outer_hsplit) or not is_instance_valid(bottom_tabs):
+		return
+	var w: float = size.x
+	var h: float = size.y
+	if w <= 20.0 or h <= 20.0:
+		return
+	if w >= 1220.0:
+		left_tabs.custom_minimum_size.x = 208
+		viewport_pane.custom_minimum_size.x = 320
+		behavior_dock_host.custom_minimum_size.x = 340
+		right_tabs.custom_minimum_size.x = 236
+		bottom_tabs.custom_minimum_size.y = clampf(h * 0.23, 180.0, 230.0)
+	elif w >= 860.0:
+		left_tabs.custom_minimum_size.x = 156
+		viewport_pane.custom_minimum_size.x = 220
+		behavior_dock_host.custom_minimum_size.x = 240
+		right_tabs.custom_minimum_size.x = 186
+		bottom_tabs.custom_minimum_size.y = clampf(h * 0.22, 155.0, 200.0)
+		main_vsplit.split_offset = 0
+		top_hsplit.split_offset = 0
+	else:
+		left_tabs.custom_minimum_size.x = 124
+		viewport_pane.custom_minimum_size.x = 180
+		behavior_dock_host.custom_minimum_size.x = 185
+		right_tabs.custom_minimum_size.x = 148
+		bottom_tabs.custom_minimum_size.y = clampf(h * 0.22, 148.0, 185.0)
+		main_vsplit.split_offset = 0
+		top_hsplit.split_offset = 0
+	_update_connect_pill()
+	_refresh_lock_ui()
+
+func focus_gdscript_dock():
+	if is_instance_valid(bottom_tabs) and hat_docks != null and is_instance_valid(hat_docks.script_panel):
+		bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.script_panel))
 
 func redock_graph_panel():
 	if is_instance_valid(graph_panel) and is_instance_valid(behavior_dock_host):
@@ -2018,11 +2293,32 @@ func _refresh_presets_list():
 		return
 	var cur := str(preset_picker.get_item_metadata(preset_picker.selected)) if preset_picker.selected >= 0 else ""
 	preset_picker.clear()
-	for fn in _scan_history_presets():
+	var files := _scan_history_presets()
+	for fn in files:
 		preset_picker.add_item(fn.get_basename())
 		preset_picker.set_item_metadata(preset_picker.item_count - 1, fn)
 		if fn == cur or fn == history.file_name:
 			preset_picker.select(preset_picker.item_count - 1)
+	if is_instance_valid(preset_tree):
+		preset_tree.clear()
+		var troot := preset_tree.create_item()
+		var tut_node := preset_tree.create_item(troot)
+		tut_node.set_text(0, "Hero Tutorials (01~12)")
+		tut_node.set_custom_color(0, Color("fde578"))
+		var demo_node := preset_tree.create_item(troot)
+		demo_node.set_text(0, "Full Demos & Maps")
+		demo_node.set_custom_color(0, Color("74f3d0"))
+		var active_fn: String = str(history.file_name if history.file_name != "" else cur)
+		for fn_raw in files:
+			var fn: String = str(fn_raw)
+			var bn: String = fn.get_basename()
+			var parent_item: TreeItem = tut_node if bn.begins_with("Hero_") else demo_node
+			var row: TreeItem = preset_tree.create_item(parent_item)
+			row.set_text(0, bn.trim_prefix("Hero_") if bn.begins_with("Hero_") else bn)
+			row.set_metadata(0, fn)
+			if fn == active_fn:
+				row.set_custom_color(0, Color("66e2c4"))
+				row.select(0)
 
 func open_preset(file_name: String) -> bool:
 	if file_name == "" or replaying:
@@ -2797,7 +3093,7 @@ func reload_from_disk_preserving_view():
 		status.text = "리로드 실패: " + err
 		return
 	var saved_cam_mode := hat_camera.mode
-	var saved_frame := hat_timeline.current_frame if is_instance_valid(hat_timeline) else 0
+	var saved_frame: int = hat_timeline.current_frame if is_instance_valid(hat_timeline) else 0
 	move_to(next.position, next)
 	history.dirty = false
 	hat_camera.mode = saved_cam_mode
@@ -2982,4 +3278,29 @@ func _refresh_lock_ui():
 		btn_request_unlock.visible = (lease_role == "LOCKED_RO") and has_file and bool(st.get("locked", false))
 	if is_instance_valid(btn_force_steal):
 		btn_force_steal.visible = (lease_role == "LOCKED_RO") and has_file and bool(st.get("locked", false))
+	if is_instance_valid(lock_menu_btn) and is_instance_valid(lock_badge):
+		var narrow_lock: bool = size.x > 20.0 and size.x < 1050.0
+		if narrow_lock:
+			if lease_role == "WRITER" and bool(st.get("locked", false)):
+				lock_menu_btn.text = "🔒 WRITER ▾"
+			elif has_file and bool(st.get("locked", false)):
+				lock_menu_btn.text = "🔒 RO ▾"
+			else:
+				lock_menu_btn.text = "🔓 ▾"
+		else:
+			lock_menu_btn.text = lock_badge.text + " ▾"
+		lock_menu_btn.modulate = lock_badge.modulate
+	if is_instance_valid(_lock_menu_popup):
+		var locked_flag := has_file and bool(st.get("locked", false))
+		_lock_menu_popup.set_item_disabled(_lock_menu_popup.get_item_index(10), not has_file or lease_role == "LOCKED_RO")
+		_lock_menu_popup.set_item_disabled(_lock_menu_popup.get_item_index(11), not (lease_role == "LOCKED_RO" and locked_flag))
+		_lock_menu_popup.set_item_disabled(_lock_menu_popup.get_item_index(12), not (lease_role == "LOCKED_RO" and locked_flag))
+	if is_instance_valid(_idle_sub_popup) and is_instance_valid(idle_timeout_picker):
+		for ii in _idle_sub_popup.item_count:
+			_idle_sub_popup.set_item_checked(ii, ii == idle_timeout_picker.selected)
+	if is_instance_valid(_network_menu_popup):
+		var locked_flag2 := has_file and bool(st.get("locked", false))
+		_network_menu_popup.set_item_disabled(_network_menu_popup.get_item_index(10), not has_file or lease_role == "LOCKED_RO")
+		_network_menu_popup.set_item_disabled(_network_menu_popup.get_item_index(11), not (lease_role == "LOCKED_RO" and locked_flag2))
+		_network_menu_popup.set_item_disabled(_network_menu_popup.get_item_index(12), not (lease_role == "LOCKED_RO" and locked_flag2))
 

@@ -102,6 +102,10 @@ class FlowViewCanvas extends Control:
 					var hook_txt := ", ".join(n.script.values()).left(26)
 					add_node.call("script:" + sid, skey, "GDScript (%d)" % n.script.size(), hook_txt, "script", sid, depth + 1, next_y[0], false)
 					next_y[0] += box_h + row_gap
+				var bref: String = str(n.get("behavior_ref", ""))
+				if bref != "":
+					add_node.call("bref:" + sid, skey, "Ref: " + bref, "hkbBehaviorReferenceGenerator", "behavior_ref", sid, depth + 1, next_y[0], false)
+					next_y[0] += box_h + row_gap
 				if has_mod:
 					add_node.call("mod:" + sid, skey, "PoseModifier", "FootIK / LookAt", "modifier", sid, depth + 1, next_y[0], false)
 					next_y[0] += box_h + row_gap
@@ -331,6 +335,9 @@ var canvas := GraphEdit.new()
 var flow_canvas: FlowViewCanvas
 var btn_graph_view: Button
 var btn_flow_view: Button
+var btn_pad_toggle: Button
+var _pad_manual_state: int = -1 # -1=auto, 0=hide, 1=show
+var _pad_last_auto: bool = true
 var btn_float: CheckButton
 var state_id := ""
 var state_name := LineEdit.new()
@@ -428,15 +435,15 @@ func _ready():
 	add_child(content_root)
 	content_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	# --- HAT BehaviorEditor Toolbar (hkBehaviorEditorToolbar parity) ---
+	# --- Compact Single-Row HAT BehaviorEditor Toolbar ---
 	var hat_bar := HFlowContainer.new()
 	hat_bar.add_theme_constant_override("h_separation", 4)
 	hat_bar.add_theme_constant_override("v_separation", 3)
 	content_root.add_child(hat_bar)
 
-	btn_graph_view = button(hat_bar, "Graph (G)", func(): set_view_mode(ViewMode.GRAPH), "G: 상태머신 Graph View")
-	btn_flow_view = button(hat_bar, "Flow (F)", func(): set_view_mode(ViewMode.FLOW, ""), "F: 포즈 흐름 Flow View (Shift+F: 선택 상태 루트)")
-	button(hat_bar, "Parent", func():
+	btn_graph_view = button(hat_bar, "Graph", func(): set_view_mode(ViewMode.GRAPH), "G: 상태머신 Graph View")
+	btn_flow_view = button(hat_bar, "Flow", func(): set_view_mode(ViewMode.FLOW, ""), "F: 포즈 흐름 Flow View (Shift+F: 선택 상태 루트)")
+	button(hat_bar, "↑", func():
 		flow_root_state = ""
 		if current_sub_sm != "":
 			set_sub_sm("")
@@ -445,16 +452,112 @@ func _ready():
 			flow_canvas.zoom_extents(false)
 		else:
 			zoom_extents_all(), "상위 루트 StateMachine으로 이동 (XBtn1 / C)")
-	button(hat_bar, "Zoom All (Shift+Z)", zoom_extents_all, "Shift+Z 또는 Alt+RMB: 전체 맞춤")
-	button(hat_bar, "Zoom Sel", zoom_extents_selected, "Ctrl+Shift+Z: 선택 노드 맞춤")
-	button(hat_bar, "Organize", organize_layout, "HAT Organize: 상태 노드 자동 레이아웃 정렬")
-	button(hat_bar, "Auto-Rename (R)", auto_rename_selected, "R: 연결된 클립 이름으로 상태 자동 명명")
+	add_state = button(hat_bar, "+ State", func(): write_node(true), "새 상태 추가 (캔버스 Ctrl+RMB로도 즉시 생성)")
+
+	var m_gedit := MenuButton.new()
+	m_gedit.text = "Edit ▾"
+	m_gedit.tooltip_text = "상태 이름/복제/삭제/시작 상태/실행 취소"
+	var pge := m_gedit.get_popup()
+	pge.add_item("Rename Selected (F2)", 0)
+	pge.add_item("Auto-Rename (R)", 1)
+	pge.add_item("Duplicate State", 2)
+	pge.add_item("Set as Start State", 3)
+	pge.add_item("Delete State (Del)", 4)
+	pge.add_separator()
+	pge.add_item("Undo (Ctrl+Z)", 5)
+	pge.add_item("Redo (Ctrl+Y)", 6)
+	pge.add_item("Clear Graph...", 7)
+	pge.id_pressed.connect(func(eid: int):
+		match eid:
+			0: begin_rename_selected()
+			1: auto_rename_selected()
+			2: duplicate_state()
+			3: edit({"op": "start", "id": state_id})
+			4: edit({"op": "remove", "id": state_id})
+			5: studio.action("undo")
+			6: studio.action("redo")
+			7:
+				var confirm := ConfirmationDialog.new()
+				content_root.add_child(confirm)
+				confirm.dialog_text = "모든 상태와 전이를 지울까요? 작업 이력에서 되돌릴 수 있습니다."
+				confirm.confirmed.connect(func(): edit({"op": "clear"}))
+				confirm.visibility_changed.connect(func():
+					if not confirm.visible:
+						confirm.queue_free())
+				confirm.popup_centered()
+	)
+	hat_bar.add_child(m_gedit)
+
+	var m_cfg := MenuButton.new()
+	m_cfg.text = "Config ▾"
+	m_cfg.tooltip_text = "혼합·클립 재생·리그/IK·물리·변수·트리거·GDScript 훅 설정"
+	var pgc := m_cfg.get_popup()
+	pgc.add_item("Blend / Layer Mix...", 0)
+	pgc.add_item("Clip Playback & Mirror...", 1)
+	pgc.add_item("Rig / IK / LookAt...", 2)
+	pgc.add_item("Physics Dynamics...", 3)
+	pgc.add_item("Variables & Flags...", 4)
+	pgc.add_item("Triggers, Notify & SM Config...", 5)
+	pgc.add_item("Input Mapping & Test...", 6)
+	pgc.add_separator()
+	pgc.add_item("Open GDScript Dock", 7)
+	pgc.about_to_popup.connect(func():
+		var has_phys: bool = is_instance_valid(studio) and is_instance_valid(studio.builder.actor) and studio.builder.actor.has_method("motion_sensors")
+		pgc.set_item_disabled(pgc.get_item_index(3), not has_phys))
+	pgc.id_pressed.connect(func(cid: int):
+		match cid:
+			0: edit_mix()
+			1: edit_playback()
+			2: edit_rig()
+			3: edit_physics()
+			4: edit_flag()
+			5: edit_has_state_and_sm()
+			6: open_mapping()
+			7:
+				if is_instance_valid(studio) and studio.has_method("focus_gdscript_dock"):
+					studio.focus_gdscript_dock()
+	)
+	hat_bar.add_child(m_cfg)
+
+	var m_gview := MenuButton.new()
+	m_gview.text = "View ▾"
+	m_gview.tooltip_text = "그래프 맞춤 · 자동 정렬 · 별도 창 분리"
+	var pgv := m_gview.get_popup()
+	pgv.add_item("Zoom All (Shift+Z)", 0)
+	pgv.add_item("Zoom Selected (Ctrl+Shift+Z)", 1)
+	pgv.add_item("Organize Layout", 2)
+	pgv.add_separator()
+	pgv.add_check_item("Float in Separate Window", 3)
+	pgv.about_to_popup.connect(func():
+		pgv.set_item_checked(pgv.get_item_index(3), is_instance_valid(btn_float) and btn_float.button_pressed))
+	pgv.id_pressed.connect(func(vid: int):
+		match vid:
+			0: zoom_extents_all()
+			1: zoom_extents_selected()
+			2: organize_layout()
+			3:
+				if is_instance_valid(btn_float):
+					btn_float.button_pressed = not btn_float.button_pressed
+	)
+	hat_bar.add_child(m_gview)
+
+	var bar_spacer := Control.new()
+	bar_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hat_bar.add_child(bar_spacer)
+
+	btn_pad_toggle = Button.new()
+	btn_pad_toggle.text = "Props"
+	btn_pad_toggle.toggle_mode = true
+	btn_pad_toggle.button_pressed = false
+	btn_pad_toggle.tooltip_text = "선택 상태·전이 Scratchpad 인스펙터 열기/닫기"
+	btn_pad_toggle.toggled.connect(func(on: bool): set_inspector_visible(on))
+	hat_bar.add_child(btn_pad_toggle)
 
 	btn_float = CheckButton.new()
 	btn_float.text = "별도 창"
-	btn_float.tooltip_text = "Behavior Editor를 별도 창으로 분리하거나 워크스페이스에 도킹합니다."
 	btn_float.name = "Floating"
-	hat_bar.add_child(btn_float)
+	btn_float.visible = false
+	content_root.add_child(btn_float)
 	btn_float.toggled.connect(func(enabled):
 		if enabled:
 			if docked:
@@ -467,41 +570,6 @@ func _ready():
 			force_native = false
 			if is_instance_valid(studio) and studio.has_method("redock_graph_panel"):
 				studio.redock_graph_panel())
-
-	# --- State Editing Row ---
-	var bar := HFlowContainer.new()
-	bar.add_theme_constant_override("h_separation", 4)
-	bar.add_theme_constant_override("v_separation", 3)
-	content_root.add_child(bar)
-	state_name.placeholder_text = "상태 이름 (F2)"
-	state_name.custom_minimum_size.x = 120
-	state_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	state_name.text_submitted.connect(func(_t): write_node(false))
-	bar.add_child(state_name)
-	add_state = button(bar, "추가", func(): write_node(true), "새 상태 추가 (캔버스 Ctrl+RMB로도 즉시 생성)")
-	button(bar, "복제", duplicate_state)
-	button(bar, "혼합", edit_mix)
-	button(bar, "클립 재생", edit_playback)
-	button(bar, "리그", edit_rig)
-	var dynamics: Button = button(bar, "물리", edit_physics)
-	dynamics.visible = is_instance_valid(studio) and is_instance_valid(studio.builder.actor) and studio.builder.actor.has_method("motion_sensors")
-	button(bar, "변수", edit_flag)
-	button(bar, "트리거·알림", edit_has_state_and_sm, "HAS 2015.1 State Enter/Exit Notify, Clip Triggers & Start State Mode")
-	button(bar, "매핑 · 테스트", open_mapping)
-	button(bar, "이름 적용", func(): write_node(false))
-	button(bar, "시작 상태", func(): edit({"op": "start", "id": state_id}))
-	button(bar, "상태 삭제", func(): edit({"op": "remove", "id": state_id}), "Delete / Shift+Delete")
-	button(bar, "빈 그래프", func():
-		var confirm := ConfirmationDialog.new()
-		content_root.add_child(confirm)
-		confirm.dialog_text = "모든 상태와 전이를 지울까요? 작업 이력에서 되돌릴 수 있습니다."
-		confirm.confirmed.connect(func(): edit({"op": "clear"}))
-		confirm.visibility_changed.connect(func():
-			if not confirm.visible:
-				confirm.queue_free())
-		confirm.popup_centered())
-	button(bar, "취소", func(): studio.action("undo"), "Ctrl+Z")
-	button(bar, "다시 실행", func(): studio.action("redo"), "Ctrl+Y")
 
 	# --- HAT Sub-StateMachine Breadcrumb Bar (Root > Sub-SM) ---
 	breadcrumb_bar = HFlowContainer.new()
@@ -517,7 +585,7 @@ func _ready():
 	var view_stack := Control.new()
 	view_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	view_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	view_stack.custom_minimum_size = Vector2(300, 220)
+	view_stack.custom_minimum_size = Vector2(170, 140)
 	split.add_child(view_stack)
 
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -577,8 +645,23 @@ func _ready():
 
 	# --- Right Side Scratchpad (Transitions + Notes + Trace) ---
 	var side := VBoxContainer.new()
-	timeline_split.custom_minimum_size.x = 252
+	timeline_split.custom_minimum_size.x = 178
+	timeline_split.visible = false
+	_pad_last_auto = false
 	split.add_child(timeline_split)
+	split.resized.connect(func():
+		if not is_instance_valid(timeline_split) or not is_instance_valid(split):
+			return
+		var want_auto := split.size.x >= 680.0
+		if want_auto != _pad_last_auto:
+			_pad_last_auto = want_auto
+			_pad_manual_state = -1
+		var show_pad := want_auto if _pad_manual_state < 0 else (_pad_manual_state == 1)
+		timeline_split.visible = show_pad
+		if is_instance_valid(btn_pad_toggle):
+			btn_pad_toggle.set_pressed_no_signal(show_pad)
+		if is_instance_valid(studio) and studio.has_method("_sync_chrome_menu_checks"):
+			studio._sync_chrome_menu_checks())
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size.y = 195
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -586,6 +669,15 @@ func _ready():
 	timeline_split.add_child(scroll)
 	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(side)
+
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 4)
+	side.add_child(name_row)
+	state_name.placeholder_text = "상태 이름 (F2)"
+	state_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	state_name.text_submitted.connect(func(_t): write_node(false))
+	name_row.add_child(state_name)
+	button(name_row, "적용", func(): write_node(false))
 
 	control(side, Label.new()).text = "Scratchpad  ·  전이 속성 (우선순위 높은 순)"
 	edges.fit_to_longest_item = false
@@ -986,6 +1078,9 @@ func _rebuild_breadcrumbs(doc: Dictionary):
 		var g: String = str(doc.nodes[sid].get("group", ""))
 		if g != "" and g not in groups:
 			groups.append(g)
+	breadcrumb_bar.visible = not groups.is_empty()
+	if groups.is_empty():
+		return
 	var root_btn := Button.new()
 	root_btn.text = "Root (%d)" % doc.get("nodes", {}).size()
 	root_btn.modulate = Color("74f3d0") if current_sub_sm == "" else Color.WHITE
@@ -1013,7 +1108,15 @@ func _refresh_state_edges_list():
 		var e: Dictionary = graph_cache.edges[eid]
 		if e.from == state_id or e.from == "*" or e.to == state_id:
 			var dir_tag := "OUT" if e.from == state_id else ("WILD" if e.from == "*" else "IN")
-			var idx := state_edges_list.add_item("[%s] %s: %s→%s (%s)" % [dir_tag, eid, e.from, e.to, e.get("event_name", e.when)])
+			var fl := []
+			if e.get("disabled", false): fl.append("Dis")
+			if e.get("delay_state_change", false): fl.append("Delay")
+			if e.get("uninterruptible", false): fl.append("Unint")
+			if e.get("abut_end", false): fl.append("Abut")
+			if e.get("allow_self", false): fl.append("Self")
+			if float(e.get("trigger_enter", 0.0)) > 0.0 or float(e.get("trigger_exit", 0.0)) > 0.0: fl.append("Iv")
+			var fsuf := (" [" + ",".join(fl) + "]") if not fl.is_empty() else ""
+			var idx := state_edges_list.add_item("[%s] %s: %s→%s (%s)%s" % [dir_tag, eid, e.from, e.to, e.get("event_name", e.when), fsuf])
 			state_edges_list.set_item_metadata(idx, eid)
 
 func drilldown_state(sid: String):
@@ -1028,11 +1131,22 @@ func drilldown_state(sid: String):
 	else:
 		focus_scratchpad()
 
+func set_inspector_visible(on: bool):
+	_pad_manual_state = 1 if on else 0
+	if is_instance_valid(timeline_split):
+		timeline_split.visible = on
+	if is_instance_valid(btn_pad_toggle):
+		btn_pad_toggle.set_pressed_no_signal(on)
+	if is_instance_valid(studio) and studio.has_method("_sync_chrome_menu_checks"):
+		studio._sync_chrome_menu_checks()
+
 func focus_scratchpad():
+	set_inspector_visible(true)
 	state_name.grab_focus()
 	state_name.select_all()
 
 func focus_review_note():
+	set_inspector_visible(true)
 	state_note.grab_focus()
 	state_note.select_all()
 

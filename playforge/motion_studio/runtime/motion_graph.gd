@@ -151,6 +151,7 @@ static func valid_edit(a: Dictionary) -> bool:
 		if a.has("sync_var") and a.sync_var != "" and not valid_id(a.sync_var): return false
 		if a.has("return_prev_event") and not a.return_prev_event is String: return false
 		if a.has("random_trans_event") and not a.random_trans_event is String: return false
+		if a.has("first_person") and not a.first_person is bool: return false
 		return true
 	if op == "script_config":
 		if not valid_script_path(a.get("path", "")): return false
@@ -203,6 +204,8 @@ static func valid_edit(a: Dictionary) -> bool:
 			if not a.keys().all(func(k): return k in ["op", "id", "clip", "bone", "weight", "additive", "weight_var"]): return false
 			return valid_id(a.get("clip")) and a.get("bone") is String and a.bone.length() <= 120 and number(a.get("weight"), 0, 1) and a.get("additive") is bool
 		"state_group":
+			if a.has("behavior_ref") and not (a.behavior_ref is String and str(a.behavior_ref).length() <= 64 and not "\n" in str(a.behavior_ref)):
+				return false
 			return a.get("group", "") is String and str(a.get("group", "")).length() <= 60 and not "\n" in str(a.get("group", ""))
 		"state_actions":
 			for field in ["on_enter_set", "on_exit_set"]:
@@ -263,6 +266,7 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if a.has("sync_var"): doc.sync_var = a.sync_var
 			if a.has("return_prev_event"): doc.return_prev_event = a.return_prev_event
 			if a.has("random_trans_event"): doc.random_trans_event = a.random_trans_event
+			if a.has("first_person"): doc.first_person = bool(a.first_person)
 		"script_config":
 			var spath: String = str(a.get("path", "")).strip_edges()
 			if spath == "":
@@ -340,6 +344,10 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			var grp: String = str(a.get("group", "")).strip_edges()
 			if grp == "": nodes[id].erase("group")
 			else: nodes[id].group = grp
+			if a.has("behavior_ref"):
+				var bref: String = str(a.get("behavior_ref", "")).strip_edges()
+				if bref == "": nodes[id].erase("behavior_ref")
+				else: nodes[id].behavior_ref = bref
 		"state_actions":
 			if not nodes.has(id): return "지정한 상태가 없습니다."
 			var ent: Dictionary = a.get("on_enter_set", {})

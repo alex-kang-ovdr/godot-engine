@@ -24,6 +24,10 @@ var aim_max_yaw := 55.0
 var aim_max_pitch := 35.0
 var look_yaw := 0.0
 var look_pitch := 0.0
+var mirror_pairs := {}      # bone_idx -> companion_idx (L<->R)
+var mirror_center := {}     # bone_idx -> true
+var mirror_order: Array[int] = []
+var mirror_active := false
 
 func configure(body: CharacterBody3D,settings: Dictionary):
 	actor = body
@@ -68,7 +72,68 @@ func configure(body: CharacterBody3D,settings: Dictionary):
 	aim_max_pitch = float(settings.get("aim_max_pitch", 35.0))
 	look_yaw = 0.0
 	look_pitch = 0.0
-	active = not feet.is_empty() or torso>=0 or look_bone>=0
+	mirror_active = false
+	_build_mirror_map(rig)
+	active = not feet.is_empty() or torso>=0 or look_bone>=0 or not mirror_pairs.is_empty()
+
+static func _mirror_companion_name(bname: String) -> String:
+	if "Left" in bname: return bname.replace("Left", "Right")
+	if "Right" in bname: return bname.replace("Right", "Left")
+	if bname.ends_with("_L"): return bname.left(bname.length() - 2) + "_R"
+	if bname.ends_with("_R"): return bname.left(bname.length() - 2) + "_L"
+	if "_L_" in bname: return bname.replace("_L_", "_R_")
+	if "_R_" in bname: return bname.replace("_R_", "_L_")
+	if " L " in bname: return bname.replace(" L ", " R ")
+	if " R " in bname: return bname.replace(" R ", " L ")
+	if bname.begins_with("L_"): return "R_" + bname.substr(2)
+	if bname.begins_with("R_"): return "L_" + bname.substr(2)
+	return ""
+
+func _build_mirror_map(rig: Skeleton3D):
+	mirror_pairs.clear()
+	mirror_center.clear()
+	mirror_order.clear()
+	if not is_instance_valid(rig):
+		return
+	var depths := {}
+	for i in rig.get_bone_count():
+		var d := 0
+		var p := rig.get_bone_parent(i)
+		while p >= 0:
+			d += 1
+			p = rig.get_bone_parent(p)
+		depths[i] = d
+		mirror_order.append(i)
+		var comp := _mirror_companion_name(rig.get_bone_name(i))
+		if comp != "":
+			var ci := rig.find_bone(comp)
+			if ci >= 0 and ci != i:
+				mirror_pairs[i] = ci
+				continue
+		mirror_center[i] = true
+	mirror_order.sort_custom(func(a: int, b: int) -> bool:
+		if depths[a] != depths[b]: return depths[a] < depths[b]
+		return a < b)
+
+func _apply_pose_mirror(rig: Skeleton3D):
+	var sagittal := Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, 1))
+	var global_targets := {}
+	for i in rig.get_bone_count():
+		var src_idx: int = int(mirror_pairs.get(i, i))
+		var src_g: Basis = rig.get_bone_global_pose(src_idx).basis.orthonormalized()
+		var src_r: Basis = rig.get_bone_global_rest(src_idx).basis.orthonormalized()
+		var dst_r: Basis = rig.get_bone_global_rest(i).basis.orthonormalized()
+		var delta_global: Basis = src_g * src_r.inverse()
+		var mirrored_delta: Basis = sagittal * delta_global * sagittal
+		global_targets[i] = (mirrored_delta * dst_r).orthonormalized()
+	var mirrored_global := {}
+	for i in mirror_order:
+		var p_idx := rig.get_bone_parent(i)
+		var p_basis: Basis = mirrored_global.get(p_idx, Basis.IDENTITY) if p_idx >= 0 else Basis.IDENTITY
+		var target_g: Basis = global_targets[i]
+		mirrored_global[i] = target_g
+		var local_q: Quaternion = (p_basis.inverse() * target_g).orthonormalized().get_rotation_quaternion()
+		rig.set_bone_pose_rotation(i, local_q)
 
 func impulse(speed: float):
 	if torso>=0 and is_finite(speed): angular_speed = clampf(angular_speed+speed,-10,10)
@@ -81,10 +146,19 @@ func _process_modification_with_delta(delta: float):
 		return
 	var rig := get_skeleton()
 	if not rig: return
+	mirror_active = false
+	if "graph" in actor and actor.graph is Dictionary:
+		var st_def: Dictionary = actor.graph.get("nodes", {}).get(str(actor.get("state")), {})
+		var clip_mirror: bool = bool(st_def.get("playback", {}).get("mirror", false))
+		var var_mirror: bool = bool(actor.variables.get("MirrorEnabled", false)) if "variables" in actor else false
+		mirror_active = clip_mirror or var_mirror
+		if mirror_active:
+			_apply_pose_mirror(rig)
+	var foot_ik_enabled: bool = bool(actor.variables.get("FootIkOn", true)) if ("variables" in actor and actor.variables.has("FootIkOn")) else true
 	contacts = {}
 	var targets := {}
 	var lower_by := 0.0
-	for index in feet:
+	for index in (feet if foot_ik_enabled else []):
 		var point := rig.to_global(rig.get_bone_global_pose(index).origin)
 		var hit := rig.get_world_3d().direct_space_state.intersect_ray(
 			PhysicsRayQueryParameters3D.create(point+Vector3.UP*0.5,point-Vector3.UP*0.65,1,[actor.get_rid()]))
@@ -129,7 +203,7 @@ func _process_modification_with_delta(delta: float):
 		contacts[rig.get_bone_name(index)] = {"touch":planted,"before":point,"after":point,
 			"penetration":maxf(0,depth),"raw_depth":maxf(0,depth),"clearance":-depth}
 	# 원본 포즈의 발목 위치를 양쪽 모두 측정한 뒤 골반을 한 번만 이동한다.
-	if pelvis>=0 and strength>0:
+	if foot_ik_enabled and pelvis>=0 and strength>0:
 		drop = move_toward(drop,lower_by,delta*(1.5 if lower_by>drop else 0.65))
 		for sample in contacts.values():
 			if not sample.touch: drop = minf(drop,maxf(0,sample.clearance))
@@ -163,11 +237,18 @@ func _process_modification_with_delta(delta: float):
 		var vspec_y: Dictionary = actor.graph.get("variables", {}).get(aim_y_var, {})
 		var max_spec_x: float = float(vspec_x.get("max", 1.0))
 		var max_spec_y: float = float(vspec_y.get("max", 1.0))
-		var target_yaw: float = clampf(deg_to_rad(vx) if max_spec_x > 2.0 else clampf(vx, -1.0, 1.0) * deg_to_rad(aim_max_yaw), -deg_to_rad(aim_max_yaw), deg_to_rad(aim_max_yaw))
-		var target_pitch: float = clampf(deg_to_rad(vy) if max_spec_y > 2.0 else clampf(vy, -1.0, 1.0) * deg_to_rad(aim_max_pitch), -deg_to_rad(aim_max_pitch), deg_to_rad(aim_max_pitch))
+		var raw_yaw_deg: float = vx if max_spec_x > 2.0 else vx * aim_max_yaw
+		var raw_pitch_deg: float = vy if max_spec_y > 2.0 else vy * aim_max_pitch
+		var in_limit_cone: bool = absf(raw_yaw_deg) <= aim_max_yaw + 0.01 and absf(raw_pitch_deg) <= aim_max_pitch + 0.01
+		if actor.variables.has("LookAtIsInLimitCone") and actor.has_method("set_variable"):
+			actor.set_variable("LookAtIsInLimitCone", in_limit_cone)
+		var look_enabled: bool = bool(actor.variables.get("LookAtOn", true)) if actor.variables.has("LookAtOn") else true
+		var eff_weight: float = aim_weight if look_enabled else 0.0
+		var target_yaw: float = clampf(deg_to_rad(raw_yaw_deg), -deg_to_rad(aim_max_yaw), deg_to_rad(aim_max_yaw))
+		var target_pitch: float = clampf(deg_to_rad(raw_pitch_deg), -deg_to_rad(aim_max_pitch), deg_to_rad(aim_max_pitch))
 		var t_alpha: float = 1.0 - exp(-10.0 * delta)
-		look_yaw = lerpf(look_yaw, target_yaw * aim_weight, t_alpha)
-		look_pitch = lerpf(look_pitch, target_pitch * aim_weight, t_alpha)
+		look_yaw = lerpf(look_yaw, target_yaw * eff_weight, t_alpha)
+		look_pitch = lerpf(look_pitch, target_pitch * eff_weight, t_alpha)
 		if spine_bone >= 0:
 			var sq := Quaternion(Vector3.UP, look_yaw * 0.4) * Quaternion(Vector3.RIGHT, look_pitch * 0.4)
 			rig.set_bone_pose_rotation(spine_bone, rig.get_bone_pose_rotation(spine_bone) * sq)

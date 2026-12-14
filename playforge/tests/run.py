@@ -80,6 +80,7 @@ SUITES = [
     ("motion_studio_has_pie_live_link", "res://tests/has_pie_live_link.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio HAS Runtime Parity + Multi-Instance/Multi-Studio PIE Live Link", MOTION_PROJECT),
     ("motion_studio_document_ssot", "res://tests/document_ssot_sync.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio Save-Point SSOT, Per-File Collab Lock, Unlock Request, Force Steal & Idle Auto-Release", MOTION_PROJECT),
     ("motion_studio_havok_demos_parity", "res://tests/havok_demos_parity.gd", ["--fixed-fps", "60"], [], 90, "HAS/HAT 2015.1 Hero, Ninja, Soldier Reconstructed Demos & UI/UX Parity", MOTION_PROJECT),
+    ("motion_studio_hero_tutorials", "res://tests/hero_tutorials_and_layout.gd", ["--fixed-fps", "60"], [], 120, "HAT Hero 01..12 Tutorial Behaviors, PoseMirror/LookAt/Nested Refs & Zero-Margin 2x Layout", MOTION_PROJECT),
 ]
 
 # 실행으로 관찰할 수 없는 패치(빌드 플래그 등)는 소스에 표식이 남아 있는지만 확인한다.
