@@ -5,6 +5,7 @@ extends SceneTree
 # and Soldier (114 bones + M4 aim IK + 15-body ragdoll) behaviors + HAT UI/UX parity.
 
 const Builder := preload("res://addons/motion_studio/map_builder.gd")
+const Graph := preload("res://runtime/motion_graph.gd")
 
 func _initialize():
 	run.call_deferred()
@@ -22,6 +23,24 @@ func check(cond: bool, msg: String) -> bool:
 func step_physics(n: int):
 	for _i in n:
 		await physics_frame
+
+func _max_sim_bone_length_error(skel: Skeleton3D, physical) -> float:
+	var max_err := 0.0
+	var checked := {}
+	for idx in physical.sim_order:
+		checked[int(idx)] = true
+	for idx in physical.intermediate_bones:
+		checked[int(idx)] = true
+	for i in checked.keys():
+		if i == physical.anchor_idx:
+			continue
+		var p := skel.get_bone_parent(i)
+		if p < 0:
+			continue
+		var rest_d := skel.get_bone_global_rest(i).origin.distance_to(skel.get_bone_global_rest(p).origin)
+		var cur_d := skel.get_bone_global_pose(i).origin.distance_to(skel.get_bone_global_pose(p).origin)
+		max_err = maxf(max_err, absf(cur_d - rest_d))
+	return max_err
 
 func run():
 	# A. Catalog & Assets Verification
@@ -47,13 +66,15 @@ func run():
 		cleanup_lock.call(); return
 
 	# =========================================================================
-	# B. HERO DEMO (85 bones, Sub-SM, 1D Blend, WeaponLayer, LookAt, Transitions)
+	# B. HERO DEMO (85 bones, Sub-SM, 1D Blend, WeaponLayer, LookAt, Transitions, GDScript)
 	# =========================================================================
 	if not check(studio.open_preset("Hero.json"), "Failed to open Hero.json preset: " + studio.failure):
 		cleanup_lock.call(); return
 	await process_frame
 	var actor = studio.builder.actor
 	if not check(is_instance_valid(actor), "Hero actor missing"):
+		cleanup_lock.call(); return
+	if not check(Graph.unreachable(actor.graph).is_empty(), "Hero should have 0 unreachable states, got " + str(Graph.unreachable(actor.graph))):
 		cleanup_lock.call(); return
 	var hskel: Skeleton3D = actor.get_node(studio.builder.skeleton_path)
 	if not check(hskel.get_bone_count() == 85, "Hero bone count should be 85, got " + str(hskel.get_bone_count())):
@@ -132,7 +153,21 @@ func run():
 	await step_physics(4)
 	if not check(actor.state in ["IntoCover", "InCover"], "Hero IntoCover event should enter Cover SM, got " + actor.state):
 		cleanup_lock.call(); return
-	print("PASS: Hero Demo (85 bones, Sub-SM, var_1d blend, dynamic WeaponLayer, LookAt IK, Parkour/Cover)")
+	# Verify GDScript behavior hook execution on Hero (hero_behavior.gd)
+	if not check(actor.behavior_script != null and int(actor.script_stats.activate) > 0 and int(actor.script_stats.pre_update) > 0,
+		"Hero GDScript behavior hooks should be loaded and executing: " + str(actor.script_stats)):
+		cleanup_lock.call(); return
+	studio.raise_event_live("Stop")
+	studio.set_variable_live("WeaponDrawn", false)
+	await step_physics(4)
+	studio.raise_event_live("WeaponToggle")
+	await step_physics(4)
+	if not check(actor.state == "SwordDraw" and bool(actor.get_variable("WeaponDrawn", false)),
+		"Hero WeaponToggle -> SwordDraw should execute GDScript draw hook & set WeaponDrawn=true, state=" + actor.state):
+		cleanup_lock.call(); return
+	studio.raise_event_live("Stop")
+	await step_physics(4)
+	print("PASS: Hero Demo (85 bones, 0 unreachable, Sub-SM, var_1d blend, dynamic WeaponLayer, LookAt IK, GDScript)")
 
 	# =========================================================================
 	# C. NINJA DEMO (69 bones, Combat + 18-body Havok Getup Ragdoll/Recover)
@@ -142,6 +177,8 @@ func run():
 		cleanup_lock.call(); return
 	await process_frame
 	actor = studio.builder.actor
+	if not check(Graph.unreachable(actor.graph).is_empty(), "Ninja should have 0 unreachable states, got " + str(Graph.unreachable(actor.graph))):
+		cleanup_lock.call(); return
 	var nskel: Skeleton3D = actor.get_node(studio.builder.skeleton_path)
 	if not check(nskel.get_bone_count() == 69, "Ninja bone count should be 69, got " + str(nskel.get_bone_count())):
 		cleanup_lock.call(); return
@@ -155,8 +192,11 @@ func run():
 	studio.hat_docks._refresh_variables_panel()
 
 	studio.action("play")
-	await step_physics(4)
+	await step_physics(25)
 	if not check(actor.state == "Idle", "Ninja should start in Idle"):
+		cleanup_lock.call(); return
+	if not check(actor.behavior_script != null and float(actor.get_variable("waitTimeWhileIdle", 0.0)) > 0.2,
+		"Ninja GDScript on_update_idle should accumulate waitTimeWhileIdle > 0.2, got " + str(actor.get_variable("waitTimeWhileIdle", 0.0))):
 		cleanup_lock.call(); return
 
 	# Combat stance + uninterruptible KickLeft
@@ -170,15 +210,18 @@ func run():
 	if not check(actor.state == "KickLeft", "Ninja KickLeft should fire, got " + actor.state):
 		cleanup_lock.call(); return
 
-	# Havok Getup.hkb 18-body ragdoll knockdown + getup recovery
+	# Havok Getup.hkb 18-body ragdoll knockdown + full floor settle bone-length integrity + getup recovery
 	studio.raise_event_live("to_knockdown")
-	await step_physics(8)
+	await step_physics(55)
 	if not check(actor.state == "Knockdown" and actor.physical.bodies.size() == 18,
 		"Ninja Knockdown should spawn 18-body ragdoll, state=" + actor.state + " bodies=" + str(actor.physical.bodies.size())):
 		cleanup_lock.call(); return
 	var anchor_pos: Vector3 = actor.physical.anchor.global_position
-	if not check(is_finite(anchor_pos.x) and is_finite(anchor_pos.y) and is_finite(anchor_pos.z) and absf(anchor_pos.y) < 10.0,
-		"Ninja ragdoll anchor must stay stable/finite, got " + str(anchor_pos)):
+	if not check(is_finite(anchor_pos.x) and is_finite(anchor_pos.y) and is_finite(anchor_pos.z) and anchor_pos.y < 0.70 and anchor_pos.y > -0.30,
+		"Ninja ragdoll anchor should settle near floor cleanly, got " + str(anchor_pos)):
+		cleanup_lock.call(); return
+	var ninja_bone_err := _max_sim_bone_length_error(nskel, actor.physical)
+	if not check(ninja_bone_err < 0.015, "Ninja ragdoll bone lengths must not stretch (err=" + str(ninja_bone_err) + ")"):
 		cleanup_lock.call(); return
 
 	studio.raise_event_live("to_getup")
@@ -200,6 +243,8 @@ func run():
 		cleanup_lock.call(); return
 	await process_frame
 	actor = studio.builder.actor
+	if not check(Graph.unreachable(actor.graph).is_empty(), "Soldier should have 0 unreachable states, got " + str(Graph.unreachable(actor.graph))):
+		cleanup_lock.call(); return
 	var sskel: Skeleton3D = actor.get_node(studio.builder.skeleton_path)
 	if not check(sskel.get_bone_count() == 114, "Soldier bone count should be 114, got " + str(sskel.get_bone_count())):
 		cleanup_lock.call(); return
@@ -214,11 +259,14 @@ func run():
 	if not check(actor.state == "Breathe", "Soldier should start in Breathe, got " + actor.state):
 		cleanup_lock.call(); return
 
-	# ToggleKneel -> KneelAndAim (sets IsKneeling=true & AimWeight=1.0), test 2D Aim + LookAt
+	# ToggleKneel -> KneelAndAim (sets IsKneeling=true & GDScript ramps AimWeight), test 2D Aim + LookAt + GDScript
 	studio.raise_event_live("ToggleKneel")
-	await step_physics(6)
-	if not check(actor.state == "KneelAndAim" and bool(actor.get_variable("IsKneeling", false)),
-		"Soldier should enter KneelAndAim with IsKneeling=true, got " + actor.state):
+	await step_physics(16)
+	if not check(actor.state == "KneelAndAim" and bool(actor.get_variable("IsKneeling", false)) and float(actor.get_variable("AimWeight", 0.0)) > 0.5,
+		"Soldier should enter KneelAndAim with IsKneeling=true & AimWeight>0.5, got " + actor.state):
+		cleanup_lock.call(); return
+	if not check(actor.behavior_script != null and int(actor.script_stats.generate) > 0 and actor.behavior_script.gun_muzzle_pos != Vector3.ZERO,
+		"Soldier GDScript on_generate should track M4 buttstock/muzzle, stats=" + str(actor.script_stats)):
 		cleanup_lock.call(); return
 	actor.modifier.capture = true
 	await step_physics(2)
@@ -236,7 +284,7 @@ func run():
 	if not check(actor.weights.size() >= 2, "Soldier KneelAndAim var_2d should compute directional aim weights"):
 		cleanup_lock.call(); return
 
-	# Return to Breathe -> Die -> finished/abut -> 15-body Ragdoll -> Revive
+	# Return to Breathe -> Die -> finished/abut -> 15-body Ragdoll (Root_M anchor, zero bone tearing)
 	studio.raise_event_live("ToggleKneel")
 	await step_physics(4)
 	studio.raise_event_live("Die")
@@ -248,21 +296,47 @@ func run():
 	while actor.state == "Death" and max_wait > 0:
 		await physics_frame
 		max_wait -= 1
-	if not check(actor.state == "Ragdoll" and actor.physical.bodies.size() == 15,
-		"Soldier Death completion should enter 15-body Ragdoll, state=" + actor.state + " bodies=" + str(actor.physical.bodies.size())):
+	await step_physics(60)
+	if not check(actor.state == "Ragdoll" and actor.physical.bodies.size() == 15 and actor.physical.anchor.name == "Root_M",
+		"Soldier Death completion should enter 15-body Root_M Ragdoll, state=" + actor.state + " bodies=" + str(actor.physical.bodies.size())):
+		cleanup_lock.call(); return
+	var s_anchor_pos: Vector3 = actor.physical.anchor.global_position
+	if not check(is_finite(s_anchor_pos.x) and is_finite(s_anchor_pos.y) and s_anchor_pos.y < 0.75 and s_anchor_pos.y > -0.35,
+		"Soldier ragdoll anchor should settle near floor cleanly, got " + str(s_anchor_pos)):
+		cleanup_lock.call(); return
+	var soldier_bone_err := _max_sim_bone_length_error(sskel, actor.physical)
+	if not check(soldier_bone_err < 0.015, "Soldier ragdoll bone lengths must not stretch (err=" + str(soldier_bone_err) + ")"):
 		cleanup_lock.call(); return
 
-	# Finish Timeline recording & verify multi-track flow rows (Sub-SM, State, Clip, Blend, Modifier/Ragdoll)
+	# Finish Timeline recording & verify multi-track flow rows (including #F0F078 GDScript & Ragdoll bars) + Movie Active Nodes sync
 	studio.hat_timeline.toggle_movie_state()
 	await process_frame
+	studio.hat_timeline.scrub_to_frame(maxi(0, studio.hat_timeline.get_total_frames() - 1))
+	await process_frame
+	studio.hat_docks.update_live_telemetry()
+	var active_root: TreeItem = studio.hat_docks._active_tree.get_root()
+	var active_blob := ""
+	var walk: TreeItem = active_root.get_first_child() if active_root else null
+	while walk:
+		active_blob += walk.get_text(0) + "|"
+		var sub: TreeItem = walk.get_first_child()
+		if sub:
+			walk = sub
+		else:
+			while walk and not walk.get_next():
+				walk = walk.get_parent()
+			if walk:
+				walk = walk.get_next()
+	if not check("Ragdoll" in active_blob, "Scrubbing Movie Ragdoll frame must keep Active Nodes showing Ragdoll, got " + active_blob):
+		cleanup_lock.call(); return
+	if not check(studio.hat_docks.script_panel.get_parent() == studio.bottom_tabs and studio.hat_docks._script_hooks_tree.get_root().get_first_child() != null,
+		"HAT GDScript dock should be mounted and display Soldier script hooks"):
+		cleanup_lock.call(); return
 	var rows: Array = studio.hat_timeline.get_filtered_rows()
-	var row_keys := []
-	for r in rows:
-		row_keys.append(str(r.key))
 	if not check(studio.hat_timeline.is_movie_loaded() and rows.size() >= 5,
 		"Soldier recorded Movie should have multi-track rows, got " + str(rows.size())):
 		cleanup_lock.call(); return
-	print("PASS: Soldier Demo (114 bones, Kneel/Aim 2D + LookAt, Death -> 15-body Ragdoll, Multi-Track Timeline)")
+	print("PASS: Soldier Demo (114 bones, 0 unreachable, Kneel/Aim 2D + LookAt + GDScript, 15-body Root_M Ragdoll err=%.4f, Multi-Track Timeline)" % soldier_bone_err)
 
 	studio.hat_timeline.unload_movie()
 	cleanup_lock.call()

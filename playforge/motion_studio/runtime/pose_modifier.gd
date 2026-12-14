@@ -75,6 +75,10 @@ func impulse(speed: float):
 
 func _process_modification_with_delta(delta: float):
 	if not actor or not actor.running or actor.paused or delta<=0: return
+	if actor.get("mode") == "ragdoll" or ("physical" in actor and actor.physical != null and not actor.physical.bodies.is_empty()):
+		contacts = {}
+		anchors.clear()
+		return
 	var rig := get_skeleton()
 	if not rig: return
 	contacts = {}

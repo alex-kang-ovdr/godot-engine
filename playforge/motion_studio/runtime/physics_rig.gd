@@ -2,6 +2,9 @@ extends RefCounted
 
 const Profile = preload("physics_profile.gd")
 var anchor: RigidBody3D
+var anchor_idx := -1
+var sim_order: Array[int] = []
+var intermediate_bones: Array[int] = []
 var face_axis: Vector3
 var origin_height: float
 var gravity_resume := {}
@@ -34,14 +37,48 @@ func prepare(actor: CharacterBody3D, rig: Skeleton3D):
 	bone_names = actor.graph.get("bones",{})
 	body_names.clear()
 	offsets.clear()
-	var root := owner.global_transform*Transform3D(Basis(Vector3.UP,PI),Vector3.ZERO)
+	sim_order.clear()
+	intermediate_bones.clear()
+	var yaw_flip := PI if ("pelvis_compensation" in owner and not is_zero_approx(float(owner.pelvis_compensation))) else 0.0
+	var root := owner.global_transform*Transform3D(Basis(Vector3.UP,yaw_flip),Vector3.ZERO)
 	for key in slots:
 		var idx := rig.find_bone(bone_names.get(key,key))
+		if idx < 0: continue
 		body_names[idx] = key
 		var measured := Profile.pose(source.bodies[key].rest)
 		measured.origin.y -= origin_height
 		var start := root.affine_inverse()*rig.global_transform*rig.get_bone_global_pose(idx)
 		offsets[key] = measured.affine_inverse()*start
+	anchor_idx = rig.find_bone(bone_names.get(source.anchor,source.anchor))
+	var depths := {}
+	for idx in body_names.keys():
+		var d := 0
+		var p := rig.get_bone_parent(idx)
+		while p >= 0:
+			d += 1
+			p = rig.get_bone_parent(p)
+		depths[idx] = d
+		sim_order.append(int(idx))
+	sim_order.sort_custom(func(a: int, b: int) -> bool:
+		if depths[a] != depths[b]: return depths[a] < depths[b]
+		return a < b)
+	var inter_set := {}
+	for b_idx in sim_order:
+		if b_idx == anchor_idx: continue
+		var chain := []
+		var p := rig.get_bone_parent(b_idx)
+		var found_sim := false
+		while p >= 0:
+			if body_names.has(p):
+				found_sim = true
+				break
+			chain.append(p)
+			p = rig.get_bone_parent(p)
+		if found_sim:
+			for c in chain:
+				inter_set[c] = true
+	intermediate_bones.assign(inter_set.keys())
+	intermediate_bones.sort()
 
 func bone(key: String) -> Transform3D:
 	return skeleton.global_transform*skeleton.get_bone_global_pose(skeleton.find_bone(bone_names.get(key,key)))
@@ -80,7 +117,8 @@ func start(speed: Vector3, settings: Dictionary):
 		body.physics_material_override.friction = settings.get("friction",spec.friction)
 		body.physics_material_override.bounce = spec.restitution
 		body.continuous_cd = settings.get("ccd",spec.ccd)
-		body.transform = bone(key)*offsets[key].affine_inverse()
+		var spawn_xf: Transform3D = bone(key)*offsets[key].affine_inverse()
+		body.transform = Transform3D(spawn_xf.basis.orthonormalized(), spawn_xf.origin)
 		var principal := Profile.pose(spec.principal)
 		var axes := body.basis*principal.basis
 		var moment := Profile.vector(spec.inertia)
@@ -139,11 +177,27 @@ func sync():
 	for key in gravity_resume: bodies[key].gravity_scale = gravity_resume[key]
 	gravity_resume.clear()
 	var inv := skeleton.global_transform.affine_inverse()
-	# 부모 본을 먼저 반영해 자식의 로컬 포즈를 계산한다.
-	for i in skeleton.get_bone_count():
-		if body_names.has(i):
-			var key: String = body_names[i]
-			skeleton.set_bone_global_pose(i,inv*bodies[key].global_transform*offsets[key])
+	# 시뮬레이션 본 사이의 중간 보조/트위스트 본을 레스트 포즈로 초기화해 누적 왜곡과 본 분리를 막는다.
+	for inter_idx in intermediate_bones:
+		var rxf: Transform3D = skeleton.get_bone_rest(inter_idx)
+		skeleton.set_bone_pose_position(inter_idx, rxf.origin)
+		skeleton.set_bone_pose_rotation(inter_idx, rxf.basis.orthonormalized().get_rotation_quaternion())
+		skeleton.set_bone_pose_scale(inter_idx, Vector3.ONE)
+	# 토폴로지 순서로 부모(anchor) 위치+회전을 먼저 반영하고, 자식 시뮬레이션 본은 회전만 적용해 길이를 보존한다.
+	for i in sim_order:
+		var key: String = body_names[i]
+		if not bodies.has(key): continue
+		var target: Transform3D = inv*bodies[key].global_transform*offsets[key]
+		if i == anchor_idx or skeleton.get_bone_parent(i) < 0:
+			skeleton.set_bone_global_pose(i, Transform3D(target.basis.orthonormalized(), target.origin))
+			skeleton.set_bone_pose_scale(i, Vector3.ONE)
+		else:
+			var p_idx := skeleton.get_bone_parent(i)
+			var p_basis: Basis = skeleton.get_bone_global_pose(p_idx).basis.orthonormalized() if p_idx >= 0 else Basis.IDENTITY
+			var local_q: Quaternion = (p_basis.inverse()*target.basis.orthonormalized()).orthonormalized().get_rotation_quaternion()
+			skeleton.set_bone_pose_position(i, skeleton.get_bone_rest(i).origin)
+			skeleton.set_bone_pose_rotation(i, local_q)
+			skeleton.set_bone_pose_scale(i, Vector3.ONE)
 
 func release():
 	if bodies.is_empty(): return

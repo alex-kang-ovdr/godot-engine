@@ -43,6 +43,21 @@ const SETTINGS = {
 	"distance":["카메라 거리 (m)",4.5,1.7,9.0],"accel":["가속도 (m/s²)",30.0,0.1,100.0],
 }
 const PHYSICS_MODES = ["motion","launch","fall","ragdoll","recover","climb","roll","once"]
+const SCRIPT_HOOKS = ["on_activate", "on_pre_update", "on_generate", "on_handle_event", "on_deactivate"]
+
+static func valid_script_path(path) -> bool:
+	if not path is String:
+		return false
+	if path == "":
+		return true
+	return path.begins_with("res://scripts/") and path.ends_with(".gd") and not ".." in path and path.length() <= 160
+
+static func valid_method_name(nm) -> bool:
+	if not nm is String:
+		return false
+	if nm == "":
+		return true
+	return nm.length() <= 64 and nm.is_valid_ascii_identifier()
 
 static func initial() -> Dictionary:
 	var doc := {"version": 1, "revision": 0, "start": "Idle", "nodes": {}, "edges": {}, "variables": {}}
@@ -137,6 +152,10 @@ static func valid_edit(a: Dictionary) -> bool:
 		if a.has("return_prev_event") and not a.return_prev_event is String: return false
 		if a.has("random_trans_event") and not a.random_trans_event is String: return false
 		return true
+	if op == "script_config":
+		if not valid_script_path(a.get("path", "")): return false
+		if a.has("enabled") and not a.enabled is bool: return false
+		return a.keys().all(func(k): return k in ["op", "path", "enabled"])
 	if not valid_id(a.get("id")): return false
 	match op:
 		"playback":
@@ -207,6 +226,11 @@ static func valid_edit(a: Dictionary) -> bool:
 				if not t.get("event") is String or t.event.strip_edges().is_empty(): return false
 				if not t.get("relative_to_end", false) is bool or not t.get("acyclic", false) is bool: return false
 			return true
+		"state_script":
+			if not a.keys().all(func(k): return k == "op" or k == "id" or k in SCRIPT_HOOKS): return false
+			for hk in SCRIPT_HOOKS:
+				if a.has(hk) and not valid_method_name(a[hk]): return false
+			return true
 		"remove", "unlink", "start": return a.size() == 2
 		"link":
 			var condition = a.get("when")
@@ -239,6 +263,12 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if a.has("sync_var"): doc.sync_var = a.sync_var
 			if a.has("return_prev_event"): doc.return_prev_event = a.return_prev_event
 			if a.has("random_trans_event"): doc.random_trans_event = a.random_trans_event
+		"script_config":
+			var spath: String = str(a.get("path", "")).strip_edges()
+			if spath == "":
+				doc.erase("script")
+			else:
+				doc.script = {"path": spath, "enabled": bool(a.get("enabled", true))}
 		"playback":
 			if not nodes.has(id): return "재생 설정을 적용할 상태를 선택하세요."
 			var pb := {"loop": a.loop, "speed": a.speed, "launch": a.launch}
@@ -330,10 +360,20 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if not nodes.has(id): return "지정한 상태가 없습니다."
 			if a.items.is_empty(): nodes[id].erase("triggers")
 			else: nodes[id].triggers = a.items.duplicate(true)
+		"state_script":
+			if not nodes.has(id): return "지정한 상태가 없습니다."
+			var srec := {}
+			for hk in SCRIPT_HOOKS:
+				var mname: String = str(a.get(hk, "")).strip_edges()
+				if mname != "":
+					srec[hk] = mname
+			if srec.is_empty(): nodes[id].erase("script")
+			else: nodes[id].script = srec
 		"clear":
 			nodes.clear()
 			edges.clear()
 			doc.erase("rig")
+			doc.erase("script")
 			for field in ["controls", "settings", "bones", "start_mode", "sync_var", "return_prev_event", "random_trans_event"]:
 				doc.erase(field)
 			doc.variables = {}

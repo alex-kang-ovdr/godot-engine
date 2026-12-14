@@ -98,6 +98,10 @@ class FlowViewCanvas extends Control:
 					var wtxt := str(n.layer.weight_var) if str(n.layer.get("weight_var", "")) != "" else ("w=%.2f" % float(n.layer.weight))
 					add_node.call("layer:" + sid, skey, "Layer: " + str(n.layer.clip), wtxt, "blend", sid, depth + 1, next_y[0], false)
 					next_y[0] += box_h + row_gap
+				if n.has("script") and not n.script.is_empty():
+					var hook_txt := ", ".join(n.script.values()).left(26)
+					add_node.call("script:" + sid, skey, "GDScript (%d)" % n.script.size(), hook_txt, "script", sid, depth + 1, next_y[0], false)
+					next_y[0] += box_h + row_gap
 				if has_mod:
 					add_node.call("mod:" + sid, skey, "PoseModifier", "FootIK / LookAt", "modifier", sid, depth + 1, next_y[0], false)
 					next_y[0] += box_h + row_gap
@@ -2021,6 +2025,7 @@ func sync_graph():
 		if data.has("blend"): badges.append("Blend:" + str(data.blend.mode))
 		if data.has("selector"): badges.append("Sel:" + str(data.selector.var_id))
 		if data.has("layer"): badges.append("Layer:" + str(data.layer.clip))
+		if data.has("script") and not data.script.is_empty(): badges.append("GDScript")
 		if data.get("playback", {}).get("mirror", false): badges.append("Mirror")
 		node.position_offset = Vector2(data.x, data.y)
 		node.custom_minimum_size.x = 184

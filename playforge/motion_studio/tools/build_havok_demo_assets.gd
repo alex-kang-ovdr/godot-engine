@@ -176,7 +176,7 @@ func _arr7(xf: Transform3D) -> Array:
 	var q := xf.basis.orthonormalized().get_rotation_quaternion().normalized()
 	return [xf.origin.x, xf.origin.y, xf.origin.z, q.x, q.y, q.z, q.w]
 
-func _build_physics_profile(asset_name: String, src_glb_res: String, uniform_scale: float, origin_bone: String, anchor_bone: String, face_axis: Array, body_specs: Array, joints_spec: Array) -> void:
+func _build_physics_profile(asset_name: String, src_glb_res: String, uniform_scale: float, origin_bone: String, anchor_bone: String, face_axis: Array, body_specs: Array, joints_spec: Array, extra_exclusions: Array = []) -> void:
 	var doc := GLTFDocument.new()
 	var st := GLTFState.new()
 	doc.append_from_file(ProjectSettings.globalize_path(src_glb_res), st)
@@ -194,6 +194,14 @@ func _build_physics_profile(asset_name: String, src_glb_res: String, uniform_sca
 			return
 		var gpose := char_to_skel * skel.get_bone_global_rest(idx)
 		world_poses[bn] = Transform3D(gpose.basis.orthonormalized(), gpose.origin)
+
+	var child_map := {}
+	for js in joints_spec:
+		var p_bn: String = js[0]
+		var c_bn: String = js[1]
+		if not child_map.has(p_bn):
+			child_map[p_bn] = []
+		child_map[p_bn].append(c_bn)
 
 	var bodies := {}
 	var anchor_y: float = world_poses[anchor_bone].origin.y
@@ -217,6 +225,17 @@ func _build_physics_profile(asset_name: String, src_glb_res: String, uniform_sca
 		var gpose: Transform3D = world_poses[bn]
 		var r_cap: float = float(spec.radius)
 		var h_cap: float = maxf(r_cap * 2.05, float(spec.height))
+		var shape_xf := Transform3D.IDENTITY
+		var ch_list: Array = child_map.get(bn, [])
+		if bn != anchor_bone and ch_list.size() == 1:
+			var c_xf: Transform3D = world_poses[ch_list[0]]
+			var local_vec: Vector3 = gpose.affine_inverse() * c_xf.origin
+			var seg_len: float = local_vec.length()
+			if seg_len > 0.08:
+				var dir := local_vec / seg_len
+				var rot_q := Quaternion(Vector3.UP, dir)
+				shape_xf = Transform3D(Basis(rot_q).orthonormalized(), local_vec * 0.5)
+				h_cap = clampf(seg_len * 0.82, r_cap * 2.02, maxf(r_cap * 2.05, h_cap))
 		bodies[bn] = {
 			"simulated": true,
 			"ccd": true,
@@ -233,17 +252,29 @@ func _build_physics_profile(asset_name: String, src_glb_res: String, uniform_sca
 				"type": "cap",
 				"radius": r_cap,
 				"height": h_cap,
-				"transform": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0],
+				"transform": _arr7(shape_xf),
 			}],
 		}
 
 	var exclusions := []
+	var seen_excl := {}
+	for pair in extra_exclusions:
+		if pair is Array and pair.size() == 2:
+			var a := str(pair[0])
+			var b := str(pair[1])
+			var k := (a + "|" + b) if a < b else (b + "|" + a)
+			if not seen_excl.has(k):
+				seen_excl[k] = true
+				exclusions.append([a, b])
 	var joints := []
 	for js in joints_spec:
 		var p_bn: String = js[0]
 		var c_bn: String = js[1]
 		var deg_limit: float = float(js[2])
-		exclusions.append([p_bn, c_bn])
+		var ek := (p_bn + "|" + c_bn) if p_bn < c_bn else (c_bn + "|" + p_bn)
+		if not seen_excl.has(ek):
+			seen_excl[ek] = true
+			exclusions.append([p_bn, c_bn])
 		var p_xf: Transform3D = world_poses[p_bn]
 		var c_xf: Transform3D = world_poses[c_bn]
 		var joint_world := Transform3D(p_xf.basis, c_xf.origin)
@@ -414,7 +445,17 @@ func _init():
 		["Bip01 R Thigh", "Bip01 R Calf", 55.0],
 		["Bip01 R Calf", "Bip01 R Foot", 35.0],
 	]
-	_build_physics_profile("Ninja", "res://characters/assets/ninja_blue.glb", 0.68, "Bip01", "Bip01 Pelvis", [0.0, 0.0, 1.0], ninja_bodies, ninja_joints)
+	var ninja_exclusions := [
+		["Bip01 L Thigh", "Bip01 R Thigh"],
+		["Bip01 Spine", "Bip01 L Thigh"],
+		["Bip01 Spine", "Bip01 R Thigh"],
+		["Bip01 Neck", "Bip01 L Clavicle"],
+		["Bip01 Neck", "Bip01 R Clavicle"],
+		["Bip01 Spine2", "Bip01 L UpperArm"],
+		["Bip01 Spine2", "Bip01 R UpperArm"],
+		["Bip01 L Clavicle", "Bip01 R Clavicle"],
+	]
+	_build_physics_profile("Ninja", "res://characters/assets/ninja_blue.glb", 0.68, "Bip01", "Bip01 Pelvis", [0.0, 0.0, 1.0], ninja_bodies, ninja_joints, ninja_exclusions)
 
 	# 3. Soldier (114 bones, FireTeamLeader M4 Tactical + Aim IK + 15-body Ragdoll)
 	var soldier_pool := _load_motion_clips([
@@ -450,9 +491,10 @@ func _init():
 	_export_character_glb("Soldier", "res://soldier/assets/soldier_skin.glb", soldier_pool, soldier_map, soldier_loops, 1.0)
 
 	# Havok havok_soldier_ragdoll_spec.json 15-body hierarchy mapped to soldier_skin.glb 114-bone skeleton
+	# Root_M (idx 1) is the true parent of BOTH BackA_M (idx 2) and HipBase_M (idx 91).
 	var soldier_bodies := [
-		{"bone": "HipBase_M", "mass": 14.0, "radius": 0.11, "height": 0.24, "inertia": 0.14},
-		{"bone": "BackA_M", "mass": 32.0, "radius": 0.14, "height": 0.34, "inertia": 0.28},
+		{"bone": "Root_M", "mass": 14.0, "radius": 0.11, "height": 0.24, "inertia": 0.14},
+		{"bone": "BackA_M", "mass": 32.0, "radius": 0.13, "height": 0.34, "inertia": 0.28},
 		{"bone": "Neck1_M", "mass": 6.0, "radius": 0.08, "height": 0.20, "inertia": 0.06},
 		{"bone": "Shoulder_L", "mass": 6.0, "radius": 0.065, "height": 0.24, "inertia": 0.06},
 		{"bone": "Elbow_L", "mass": 4.5, "radius": 0.055, "height": 0.24, "inertia": 0.04},
@@ -460,15 +502,15 @@ func _init():
 		{"bone": "Shoulder_R", "mass": 6.0, "radius": 0.065, "height": 0.24, "inertia": 0.06},
 		{"bone": "Elbow_R", "mass": 4.5, "radius": 0.055, "height": 0.24, "inertia": 0.04},
 		{"bone": "Wrist_R", "mass": 2.5, "radius": 0.045, "height": 0.12, "inertia": 0.02},
-		{"bone": "Hip_L", "mass": 12.0, "radius": 0.085, "height": 0.36, "inertia": 0.11},
-		{"bone": "Knee_L", "mass": 8.0, "radius": 0.07, "height": 0.36, "inertia": 0.07},
+		{"bone": "Hip_L", "mass": 12.0, "radius": 0.08, "height": 0.36, "inertia": 0.11},
+		{"bone": "Knee_L", "mass": 8.0, "radius": 0.065, "height": 0.36, "inertia": 0.07},
 		{"bone": "Ankle_L", "mass": 3.5, "radius": 0.055, "height": 0.16, "inertia": 0.03},
-		{"bone": "Hip_R", "mass": 12.0, "radius": 0.085, "height": 0.36, "inertia": 0.11},
-		{"bone": "Knee_R", "mass": 8.0, "radius": 0.07, "height": 0.36, "inertia": 0.07},
+		{"bone": "Hip_R", "mass": 12.0, "radius": 0.08, "height": 0.36, "inertia": 0.11},
+		{"bone": "Knee_R", "mass": 8.0, "radius": 0.065, "height": 0.36, "inertia": 0.07},
 		{"bone": "Ankle_R", "mass": 3.5, "radius": 0.055, "height": 0.16, "inertia": 0.03},
 	]
 	var soldier_joints := [
-		["HipBase_M", "BackA_M", 28.0],
+		["Root_M", "BackA_M", 28.0],
 		["BackA_M", "Neck1_M", 32.0],
 		["BackA_M", "Shoulder_L", 60.0],
 		["Shoulder_L", "Elbow_L", 55.0],
@@ -476,13 +518,23 @@ func _init():
 		["BackA_M", "Shoulder_R", 60.0],
 		["Shoulder_R", "Elbow_R", 55.0],
 		["Elbow_R", "Wrist_R", 35.0],
-		["HipBase_M", "Hip_L", 45.0],
+		["Root_M", "Hip_L", 45.0],
 		["Hip_L", "Knee_L", 55.0],
 		["Knee_L", "Ankle_L", 30.0],
-		["HipBase_M", "Hip_R", 45.0],
+		["Root_M", "Hip_R", 45.0],
 		["Hip_R", "Knee_R", 55.0],
 		["Knee_R", "Ankle_R", 30.0],
 	]
-	_build_physics_profile("Soldier", "res://soldier/assets/soldier_skin.glb", 1.0, "DeformationSystem", "HipBase_M", [0.0, 0.0, 1.0], soldier_bodies, soldier_joints)
+	var soldier_exclusions := [
+		["Hip_L", "Hip_R"],
+		["BackA_M", "Hip_L"],
+		["BackA_M", "Hip_R"],
+		["Neck1_M", "Shoulder_L"],
+		["Neck1_M", "Shoulder_R"],
+		["Shoulder_L", "Shoulder_R"],
+		["Root_M", "Shoulder_L"],
+		["Root_M", "Shoulder_R"],
+	]
+	_build_physics_profile("Soldier", "res://soldier/assets/soldier_skin.glb", 1.0, "DeformationSystem", "Root_M", [0.0, 0.0, 1.0], soldier_bodies, soldier_joints, soldier_exclusions)
 
 	quit()
