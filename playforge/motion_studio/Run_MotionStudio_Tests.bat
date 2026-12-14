@@ -2,20 +2,20 @@
 setlocal
 cd /d "%~dp0"
 if not exist "test-results" mkdir "test-results"
-title MotionStudio - Automated Regression Tests (6 Suites)
+title MotionStudio - Automated Regression Tests (7 Suites)
 
 echo ============================================================================
-echo  MotionStudio Automated Regression Tests (6 Suites)
-echo   - ball_simulator / rally_tools / tennis / replay / hat_parity / has_pie_live_link
+echo  MotionStudio Automated Regression Tests (7 Suites)
+echo   - ball_simulator / rally_tools / tennis / replay / hat_parity / has_pie_live_link / document_ssot
 echo ============================================================================
 echo.
 
-powershell.exe -NoLogo -NoProfile -Command "python '..\tests\run.py' --only motion_studio_ball_simulator,motion_studio_rally_tools,motion_studio_tennis,motion_studio_replay,motion_studio_hat_parity,motion_studio_has_pie_live_link 2>&1 | Tee-Object -FilePath 'test-results\MotionStudio_Tests.log'; $code=$LASTEXITCODE; Set-Content 'test-results\MotionStudio_Tests.exit' $code; exit $code"
+powershell.exe -NoLogo -NoProfile -Command "python '..\tests\run.py' --only motion_studio_ball_simulator,motion_studio_rally_tools,motion_studio_tennis,motion_studio_replay,motion_studio_hat_parity,motion_studio_has_pie_live_link,motion_studio_document_ssot 2>&1 | Tee-Object -FilePath 'test-results\MotionStudio_Tests.log'; $code=$LASTEXITCODE; Set-Content 'test-results\MotionStudio_Tests.exit' $code; exit $code"
 set "EXIT_CODE=%errorlevel%"
 
 echo.
 if "%EXIT_CODE%"=="0" (
-    echo [RESULT] ALL 6 SUITES PASSED ^(exit=0^). Log: test-results\MotionStudio_Tests.log
+    echo [RESULT] ALL 7 SUITES PASSED ^(exit=0^). Log: test-results\MotionStudio_Tests.log
 ) else (
     echo [RESULT] TESTS FAILED ^(exit=%EXIT_CODE%^). Log: test-results\MotionStudio_Tests.log
 )

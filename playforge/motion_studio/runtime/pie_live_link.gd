@@ -21,7 +21,11 @@ var listen_port: int = 0
 var session_id: String = ""
 var session_file_path: String = ""
 var instances := {}          # instance_id -> {id, name, actor, skeleton, bindings, extra_event_cb, last_tick, last_state, pending_events}
-var clients: Array = []      # Array of {peer: StreamPeerTCP, buf: PackedByteArray, subscribed_id: String, include_pose: bool, studio_id: String}
+var clients: Array = []      # Array of {peer, buf, subscribed_id, include_pose, pose_format, hz, encoding, _last_sent_ms, studio_id}
+var _rebuilding_actors: Dictionary = {}
+var _file_locks: Dictionary = {}
+var _file_lock_seq: Dictionary = {}
+var _lock_sweep_accum: float = 0.0
 var _discovery_accum: float = 0.0
 var _stream_accum: float = 0.0
 var stream_interval_sec: float = 0.033 # ~30 Hz live telemetry/pose stream
@@ -217,6 +221,7 @@ func _write_discovery_file():
 		"port": listen_port,
 		"scene": scene_name,
 		"title": ProjectSettings.get_setting("application/config/name", "MotionStudio PIE"),
+		"test_only": DisplayServer.get_name() == "headless" and OS.get_environment("MOTION_STUDIO_LIVE_LINK") != "1",
 		"updated_ms": Time.get_unix_time_from_system(),
 		"instances": _build_instance_roster(),
 	}
@@ -242,9 +247,11 @@ func _build_instance_detail(iid: String) -> Dictionary:
 		return {"type": "error", "error": "Instance freed: " + iid}
 	var skel: Skeleton3D = rec.skeleton if is_instance_valid(rec.skeleton) else null
 	var bones: Array = []
+	var bone_parents: Array = []
 	if is_instance_valid(skel):
 		for i in skel.get_bone_count():
 			bones.append(skel.get_bone_name(i))
+			bone_parents.append(skel.get_bone_parent(i))
 	var graph_doc: Dictionary = actor.graph if "graph" in actor else {}
 	var ev_names: Array = []
 	for eid in graph_doc.get("edges", {}):
@@ -259,18 +266,22 @@ func _build_instance_detail(iid: String) -> Dictionary:
 		"graph": graph_doc,
 		"bindings": rec.bindings,
 		"bones": bones,
+		"bone_parents": bone_parents,
 		"variables": actor.variables.duplicate(true) if "variables" in actor else {},
 		"flags": actor.flags.duplicate(true) if "flags" in actor else {},
 		"events": ev_names,
 	}
 
-func _build_frame_packet(iid: String, include_pose: bool) -> Dictionary:
+func _build_frame_packet(iid: String, include_pose: bool, pose_format: String = "both") -> Dictionary:
 	if not instances.has(iid):
 		return {}
 	var rec: Dictionary = instances[iid]
 	var actor = rec.actor
 	if not is_instance_valid(actor):
 		return {}
+	var fmt := pose_format if include_pose else "none"
+	if fmt == "":
+		fmt = "both"
 	rec.tick_seq += 1
 	var cur_state: String = str(actor.state) if "state" in actor else ""
 	var cur_tick: int = int(actor.tick) if ("tick" in actor and int(actor.tick) > 0) else int(rec.tick_seq)
@@ -327,24 +338,41 @@ func _build_frame_packet(iid: String, include_pose: bool) -> Dictionary:
 		"conditions": conds,
 		"revision": int(actor.graph.revision) if "graph" in actor else 0,
 	}
-	if include_pose:
+	if include_pose and fmt != "none":
+		var want_local := fmt in ["both", "local"]
+		var want_global := fmt in ["both", "global"]
 		var skel: Skeleton3D = rec.skeleton if is_instance_valid(rec.skeleton) else null
-		if is_instance_valid(skel):
-			var pose_arr: Array = []
+		if is_instance_valid(skel) and (want_local or want_global):
 			var count := skel.get_bone_count()
-			pose_arr.resize(count * 7)
+			var pose_arr: Array = []
+			var global_pts: Array = []
+			if want_local:
+				pose_arr.resize(count * 7)
+			if want_global:
+				global_pts.resize(count * 3)
 			for i in count:
-				var bp := skel.get_bone_pose_position(i)
-				var bq := skel.get_bone_pose_rotation(i).normalized()
-				var j := i * 7
-				pose_arr[j] = snappedf(bp.x, 0.0005)
-				pose_arr[j + 1] = snappedf(bp.y, 0.0005)
-				pose_arr[j + 2] = snappedf(bp.z, 0.0005)
-				pose_arr[j + 3] = snappedf(bq.x, 0.0005)
-				pose_arr[j + 4] = snappedf(bq.y, 0.0005)
-				pose_arr[j + 5] = snappedf(bq.z, 0.0005)
-				pose_arr[j + 6] = snappedf(bq.w, 0.0005)
-			pkt.pose = pose_arr
+				if want_local:
+					var bp := skel.get_bone_pose_position(i)
+					var bq := skel.get_bone_pose_rotation(i).normalized()
+					var j := i * 7
+					pose_arr[j] = snappedf(bp.x, 0.0005)
+					pose_arr[j + 1] = snappedf(bp.y, 0.0005)
+					pose_arr[j + 2] = snappedf(bp.z, 0.0005)
+					pose_arr[j + 3] = snappedf(bq.x, 0.0005)
+					pose_arr[j + 4] = snappedf(bq.y, 0.0005)
+					pose_arr[j + 5] = snappedf(bq.z, 0.0005)
+					pose_arr[j + 6] = snappedf(bq.w, 0.0005)
+				if want_global:
+					var gp := skel.get_bone_global_pose(i).origin
+					var g := i * 3
+					global_pts[g] = snappedf(gp.x, 0.001)
+					global_pts[g + 1] = snappedf(gp.y, 0.001)
+					global_pts[g + 2] = snappedf(gp.z, 0.001)
+			if want_local:
+				pkt.pose = pose_arr
+			if want_global:
+				pkt.global_pose = global_pts
+	pkt.pose_format = fmt
 	return pkt
 
 func _handle_command(client: Dictionary, msg: Dictionary):
@@ -364,11 +392,21 @@ func _handle_command(client: Dictionary, msg: Dictionary):
 		"subscribe":
 			var iid: String = str(msg.get("instance_id", ""))
 			client.subscribed_id = iid
-			client.include_pose = bool(msg.get("include_pose", true))
+			var pfmt: String = str(msg.get("pose_format", ""))
+			var inc_pose: bool = bool(msg.get("include_pose", true))
+			if pfmt == "":
+				pfmt = "both" if inc_pose else "none"
+			elif not pfmt in ["both", "local", "global", "none"]:
+				pfmt = "both"
+			client.pose_format = pfmt
+			client.include_pose = (pfmt != "none")
+			client.hz = clampf(float(msg.get("hz", 30.0)), 1.0, 60.0)
+			client.encoding = str(msg.get("encoding", "json"))
+			client._rate_accum = 0.0
 			_write_discovery_file()
 			_send_json(client, _build_instance_detail(iid))
 			if instances.has(iid):
-				_send_json(client, _build_frame_packet(iid, client.include_pose))
+				_send_json(client, _build_frame_packet(iid, client.include_pose, client.pose_format))
 		"unsubscribe":
 			client.subscribed_id = ""
 			_write_discovery_file()
@@ -434,23 +472,160 @@ func _handle_command(client: Dictionary, msg: Dictionary):
 			_send_json(client, {"type": "restore_ack", "instance_id": iid, "ok": ok})
 			if ok:
 				_broadcast_instance_now(iid)
+		"reload_graph":
+			var iid: String = str(msg.get("instance_id", client.subscribed_id))
+			var next_graph = msg.get("graph", {})
+			var next_bindings = msg.get("bindings", {})
+			if iid == "" or not (next_graph is Dictionary):
+				_send_json(client, {"type": "reloaded_graph", "instance_id": iid, "ok": false, "error": "invalid_args"})
+			else:
+				_apply_safe_graph_reload.call_deferred(iid, next_graph, next_bindings if next_bindings is Dictionary else {}, client)
+		"lock_acquire", "lock_force_steal":
+			_handle_lock_acquire(client, msg, cmd == "lock_force_steal")
+		"lock_release":
+			_handle_lock_release(client, msg)
+		"lock_touch":
+			_handle_lock_touch(msg)
+		"lock_config":
+			_handle_lock_config(msg)
+		"lock_request_release", "lock_release_response", "doc_saved":
+			_handle_lock_or_doc_relay(client, cmd, msg)
 
-func _broadcast_instance_now(iid: String):
-	var pkt_pose := {}
-	var pkt_nopose := {}
+func _apply_safe_graph_reload(iid: String, next_graph: Dictionary, next_bindings: Dictionary, requester: Dictionary):
+	if _rebuilding_actors.get(iid, false):
+		_send_json(requester, {"type": "reloaded_graph", "instance_id": iid, "ok": false, "error": "rebuilding_in_progress"})
+		return
+	if not instances.has(iid):
+		_send_json(requester, {"type": "reloaded_graph", "instance_id": iid, "ok": false, "error": "unknown_instance"})
+		return
+	var rec: Dictionary = instances[iid]
+	var actor = rec.actor
+	if not is_instance_valid(actor):
+		_send_json(requester, {"type": "reloaded_graph", "instance_id": iid, "ok": false, "error": "freed"})
+		return
+	_rebuilding_actors[iid] = true
+	if "graph" in actor:
+		actor.graph = next_graph.duplicate(true)
+	if not next_bindings.is_empty():
+		rec.bindings = next_bindings.duplicate(true)
+	_rebuilding_actors.erase(iid)
+	var rev := int(actor.graph.get("revision", 0)) if "graph" in actor else 0
+	_broadcast_all({"type": "reloaded_graph", "instance_id": iid, "revision": rev, "ok": true})
+	_broadcast_instance_now(iid)
+
+func _broadcast_all(pkt: Dictionary):
+	for c in clients:
+		_send_json(c, pkt)
+
+func _handle_lock_acquire(client: Dictionary, msg: Dictionary, force_steal: bool):
+	var f := str(msg.get("file", "")).get_file()
+	var oid := str(msg.get("owner_id", client.studio_id))
+	var oname := str(msg.get("owner_name", oid))
+	if f == "" or oid == "":
+		_send_json(client, {"type": "lock_acquire_result", "ok": false, "error_code": "INVALID_ARGS", "file": f})
+		return
+	var now_ms := int(Time.get_unix_time_from_system() * 1000.0)
+	_sweep_idle_locks(now_ms)
+	var prev_tok := int(_file_lock_seq.get(f, 0))
+	var cur: Dictionary = _file_locks.get(f, {})
+	if not cur.is_empty() and str(cur.get("owner_id", "")) != oid and not force_steal:
+		_send_json(client, {"type": "lock_acquire_result", "ok": false, "error_code": "LOCKED_BY_OTHER", "file": f, "lock": cur})
+		return
+	var stolen_from := str(cur.get("owner_id", "")) if (force_steal and not cur.is_empty() and str(cur.get("owner_id", "")) != oid) else ""
+	var next_tok := maxi(prev_tok, int(msg.get("fencing_token", prev_tok))) + (0 if int(msg.get("fencing_token", 0)) > prev_tok else 1)
+	_file_lock_seq[f] = next_tok
+	var lease := {
+		"file": f,
+		"owner_id": oid,
+		"owner_name": oname,
+		"fencing_token": next_tok,
+		"acquired_at_ms": now_ms,
+		"last_activity_ms": now_ms,
+		"heartbeat_ms": now_ms,
+		"idle_auto_release": bool(msg.get("idle_auto_release", true)),
+		"idle_timeout_sec": float(msg.get("idle_timeout_sec", 300.0)),
+		"idle_timeout_ms": int(msg.get("idle_timeout_ms", int(round(float(msg.get("idle_timeout_sec", 300.0)) * 1000.0)))),
+		"stolen_from": stolen_from,
+	}
+	_file_locks[f] = lease
+	_send_json(client, {"type": "lock_acquire_result", "ok": true, "file": f, "lock": lease, "stolen": stolen_from != ""})
+	if stolen_from != "":
+		_broadcast_all({"type": "lock_stolen", "file": f, "stolen_from": stolen_from, "new_owner_id": oid, "new_owner_name": oname, "fencing_token": next_tok})
+	_broadcast_all({"type": "lock_status", "file": f, "locked": true, "lock": lease})
+
+func _handle_lock_release(client: Dictionary, msg: Dictionary):
+	var f := str(msg.get("file", "")).get_file()
+	var oid := str(msg.get("owner_id", client.studio_id))
+	if f == "" or not _file_locks.has(f):
+		return
+	if str(_file_locks[f].get("owner_id", "")) == oid:
+		_file_locks.erase(f)
+		_broadcast_all({"type": "lock_status", "file": f, "locked": false, "reason": str(msg.get("reason", "manual"))})
+
+func _handle_lock_touch(msg: Dictionary):
+	var f := str(msg.get("file", "")).get_file()
+	var oid := str(msg.get("owner_id", ""))
+	if _file_locks.has(f) and str(_file_locks[f].get("owner_id", "")) == oid:
+		var now_ms := int(Time.get_unix_time_from_system() * 1000.0)
+		_file_locks[f]["last_activity_ms"] = now_ms
+		_file_locks[f]["heartbeat_ms"] = now_ms
+
+func _handle_lock_config(msg: Dictionary):
+	var f := str(msg.get("file", "")).get_file()
+	var oid := str(msg.get("owner_id", ""))
+	if _file_locks.has(f) and str(_file_locks[f].get("owner_id", "")) == oid:
+		var en := bool(msg.get("idle_auto_release", true))
+		var sec := float(msg.get("idle_timeout_sec", 300.0))
+		_file_locks[f]["idle_auto_release"] = en
+		_file_locks[f]["idle_timeout_sec"] = sec
+		_file_locks[f]["idle_timeout_ms"] = int(msg.get("idle_timeout_ms", int(round(sec * 1000.0)))) if en else 0
+		_broadcast_all({"type": "lock_status", "file": f, "locked": true, "lock": _file_locks[f]})
+
+func _handle_lock_or_doc_relay(client: Dictionary, cmd: String, msg: Dictionary):
+	var pkt := msg.duplicate(true)
+	pkt.erase("cmd")
+	pkt["type"] = cmd
+	if cmd == "lock_release_response" and bool(pkt.get("accepted", false)):
+		var f := str(pkt.get("file", "")).get_file()
+		_file_locks.erase(f)
+		_broadcast_all({"type": "lock_status", "file": f, "locked": false, "reason": "yielded_to_request"})
+	for c in clients:
+		if c != client:
+			_send_json(c, pkt)
+
+func _sweep_idle_locks(now_ms: int = -1):
+	var ts := now_ms if now_ms >= 0 else int(Time.get_unix_time_from_system() * 1000.0)
+	for f in _file_locks.keys():
+		var lock: Dictionary = _file_locks[f]
+		if not bool(lock.get("idle_auto_release", false)):
+			continue
+		var t_ms := int(lock.get("idle_timeout_ms", 0))
+		if t_ms <= 0:
+			continue
+		if ts - int(lock.get("last_activity_ms", ts)) >= t_ms:
+			var prev_oid := str(lock.get("owner_id", ""))
+			_file_locks.erase(f)
+			_broadcast_all({"type": "lock_auto_released", "file": f, "previous_owner_id": prev_oid, "reason": "idle_timeout"})
+			_broadcast_all({"type": "lock_status", "file": f, "locked": false, "reason": "idle_timeout"})
+
+func _broadcast_instance_now(iid: String, delta_sec: float = -1.0):
+	var cache := {}
 	for c in clients:
 		if c.subscribed_id != iid:
 			continue
-		if c.include_pose:
-			if pkt_pose.is_empty():
-				pkt_pose = _build_frame_packet(iid, true)
-			if not pkt_pose.is_empty():
-				_send_json(c, pkt_pose)
-		else:
-			if pkt_nopose.is_empty():
-				pkt_nopose = _build_frame_packet(iid, false)
-			if not pkt_nopose.is_empty():
-				_send_json(c, pkt_nopose)
+		if delta_sec >= 0.0:
+			var interval_sec := 1.0 / maxf(1.0, float(c.get("hz", 30.0)))
+			var accum := float(c.get("_rate_accum", 0.0)) + delta_sec
+			if accum + 0.001 < interval_sec:
+				c._rate_accum = accum
+				continue
+			c._rate_accum = 0.0
+		var fmt := str(c.get("pose_format", "both" if c.include_pose else "none"))
+		if not cache.has(fmt):
+			cache[fmt] = _build_frame_packet(iid, fmt != "none", fmt)
+		var pkt: Dictionary = cache[fmt]
+		if not pkt.is_empty():
+			_send_json(c, pkt)
 
 func poll_once():
 	if not server.is_listening():
@@ -459,7 +634,12 @@ func poll_once():
 		var peer := server.take_connection()
 		if peer:
 			peer.set_no_delay(true)
-			clients.append({"peer": peer, "buf": PackedByteArray(), "subscribed_id": "", "include_pose": true, "studio_id": ""})
+			clients.append({
+				"peer": peer, "buf": PackedByteArray(),
+				"subscribed_id": "", "include_pose": true,
+				"pose_format": "both", "hz": 30.0, "encoding": "json",
+				"_rate_accum": 0.0, "studio_id": "",
+			})
 
 	var alive: Array = []
 	for c in clients:
@@ -467,6 +647,12 @@ func poll_once():
 		peer.poll()
 		var st := peer.get_status()
 		if st == StreamPeerTCP.STATUS_ERROR or st == StreamPeerTCP.STATUS_NONE:
+			var dc_sid := str(c.get("studio_id", ""))
+			if dc_sid != "":
+				for f in _file_locks.keys():
+					if str(_file_locks[f].get("owner_id", "")) == dc_sid:
+						_file_locks.erase(f)
+						_broadcast_all({"type": "lock_status", "file": f, "locked": false, "reason": "disconnect"})
 			continue
 		alive.append(c)
 		if st != StreamPeerTCP.STATUS_CONNECTED:
@@ -498,12 +684,17 @@ func _process(delta: float):
 	if _discovery_accum >= 0.8:
 		_discovery_accum = 0.0
 		_write_discovery_file()
+	_lock_sweep_accum += delta
+	if _lock_sweep_accum >= 1.0:
+		_lock_sweep_accum = 0.0
+		_sweep_idle_locks()
 	_stream_accum += delta
-	if _stream_accum >= stream_interval_sec:
+	if _stream_accum >= 0.016:
+		var dt_chunk := _stream_accum
 		_stream_accum = 0.0
 		var active_ids := {}
 		for c in clients:
 			if c.subscribed_id != "":
 				active_ids[c.subscribed_id] = true
 		for iid in active_ids:
-			_broadcast_instance_now(iid)
+			_broadcast_instance_now(iid, dt_chunk)

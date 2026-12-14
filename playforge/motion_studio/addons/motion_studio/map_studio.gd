@@ -9,6 +9,7 @@ const HatViewportCamera = preload("hat_viewport_camera.gd")
 const HatTimelinePanel = preload("hat_timeline_panel.gd")
 const HatInspectorDocks = preload("hat_inspector_docks.gd")
 const HatLiveLinkClient = preload("hat_live_link_client.gd")
+const DocSyncClass = preload("document_sync.gd")
 
 var history := History.new()
 var mcp := preload("map_mcp.gd").new()
@@ -61,6 +62,26 @@ var hat_camera := HatViewportCamera.new()
 var hat_timeline: HatTimelinePanel
 var hat_docks := HatInspectorDocks.new()
 var live_client := HatLiveLinkClient.new()
+var doc_sync := DocSyncClass.new()
+var studio_id: String = ""
+var studio_label: String = "Studio Desktop"
+var lease_fencing_token: int = 0
+var lease_role: String = "UNLOCKED"
+var allow_remote_save: bool = true
+var remote_save_token: String = ""
+var _lock_poll_accum: float = 0.0
+var _pending_unlock_request: Dictionary = {}
+var _pending_unlock_request_id: String = ""
+var _banner_mode: String = ""
+var lock_badge: Button
+var idle_timeout_picker: OptionButton
+var btn_extend_lock: Button
+var btn_request_unlock: Button
+var btn_force_steal: Button
+var collab_banner: HBoxContainer
+var collab_banner_label: Label
+var btn_banner_primary: Button
+var btn_banner_secondary: Button
 var _local_snapshot := {}
 var _pie_discovery_accum: float = 0.0
 var _auto_attach_accum: float = 0.0
@@ -363,7 +384,20 @@ func _ready():
 	add_child(graph_panel)
 	graph_panel.mount_in_dock(behavior_dock_host)
 
-	# Status Bar
+	# Status Bar & Collab Lock Banner
+	collab_banner = HBoxContainer.new()
+	collab_banner.visible = false
+	collab_banner.add_theme_constant_override("separation", 6)
+	stack.add_child(collab_banner)
+	collab_banner_label = label(collab_banner, "", 12, "ffd479")
+	collab_banner_label.size_flags_horizontal = SIZE_EXPAND_FILL
+	btn_banner_primary = Button.new()
+	btn_banner_primary.pressed.connect(_on_collab_banner_primary)
+	collab_banner.add_child(btn_banner_primary)
+	btn_banner_secondary = Button.new()
+	btn_banner_secondary.pressed.connect(_on_collab_banner_secondary)
+	collab_banner.add_child(btn_banner_secondary)
+
 	status = label(stack, "", 13, "b8c8de")
 	status.clip_text = true
 
@@ -393,6 +427,13 @@ func _ready():
 	live_client.connected_changed.connect(_on_pie_connected_changed)
 	live_client.detail_received.connect(_on_pie_detail_received)
 	live_client.frame_received.connect(_on_pie_frame_received)
+	if live_client.has_signal("lock_event_received"):
+		live_client.lock_event_received.connect(_on_pie_lock_event)
+	if live_client.has_signal("doc_saved_received"):
+		live_client.doc_saved_received.connect(_on_pie_doc_saved)
+	studio_id = "studio_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec() % 100000]
+	studio_label = "Studio #%d" % (OS.get_process_id() % 10000)
+	live_client.studio_id = studio_id
 	live_client.event_acked.connect(func(iid, ev_name, ok):
 		hat_docks.log_output("PIE Event [%s] %s -> %s" % [iid, ev_name, "OK" if ok else "FAIL"]))
 	live_client.variable_acked.connect(func(iid, vid, val, ok):
@@ -554,6 +595,45 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	connect_pill.tooltip_text = "Shift+N: Network > Connect... (PIE Live Instances / Local / MCP / Movie)"
 	connect_pill.pressed.connect(func(): hat_docks.show_connect_dialog())
 	mrow.add_child(connect_pill)
+
+	lock_badge = Button.new()
+	lock_badge.text = "🔓 UNLOCKED"
+	lock_badge.tooltip_text = "파일당 Collab 편집 잠금 상태 (클릭하여 잠금 획득/상태 확인)"
+	lock_badge.pressed.connect(func():
+		if lease_role == "UNLOCKED" and history.file_name != "":
+			acquire_file_lock(false)
+		elif lease_role == "WRITER":
+			extend_file_lock())
+	mrow.add_child(lock_badge)
+
+	idle_timeout_picker = OptionButton.new()
+	idle_timeout_picker.tooltip_text = "지정 시간 동안 문서 업데이트가 없으면 자동으로 잠금을 해제합니다."
+	for opt_lbl in ["자동해제 Off", "자동해제 1분", "자동해제 3분", "자동해제 5분", "자동해제 10분", "자동해제 30분"]:
+		idle_timeout_picker.add_item(opt_lbl)
+	idle_timeout_picker.select(3)
+	idle_timeout_picker.item_selected.connect(_on_idle_timeout_selected)
+	mrow.add_child(idle_timeout_picker)
+
+	btn_extend_lock = Button.new()
+	btn_extend_lock.text = "연장"
+	btn_extend_lock.tooltip_text = "유휴 자동 해제 타이머를 지금 시점으로 리셋합니다."
+	btn_extend_lock.visible = false
+	btn_extend_lock.pressed.connect(extend_file_lock)
+	mrow.add_child(btn_extend_lock)
+
+	btn_request_unlock = Button.new()
+	btn_request_unlock.text = "해제 요청"
+	btn_request_unlock.tooltip_text = "현재 잠금 소유자에게 저장 후 잠금 양보를 요청합니다."
+	btn_request_unlock.visible = false
+	btn_request_unlock.pressed.connect(func(): request_file_unlock("편집 권한 요청"))
+	mrow.add_child(btn_request_unlock)
+
+	btn_force_steal = Button.new()
+	btn_force_steal.text = "강제 탈취"
+	btn_force_steal.tooltip_text = "fencing_token을 승격해 잠금을 강제 탈취합니다 (이전 소유자는 RO로 전환됨)."
+	btn_force_steal.visible = false
+	btn_force_steal.pressed.connect(force_steal_file_lock)
+	mrow.add_child(btn_force_steal)
 
 	var btn_help := Button.new()
 	btn_help.text = "Shortcuts (F1)"
@@ -1100,6 +1180,8 @@ func select_parent_node():
 	status.text = "Selected Parent StateMachine (C)"
 
 func _exit_tree():
+	if lease_role == "WRITER" and history.file_name != "":
+		release_file_lock("studio_closed")
 	live_client.disconnect_link()
 	mcp.stop()
 	replay_client.stop()
@@ -1723,8 +1805,9 @@ func apply_step(id: String, args: Dictionary, export_file := false) -> bool:
 	return failure.is_empty()
 
 func perform(id: String, args: Dictionary, source: String):
-	if read_only:
-		failure = "읽기 전용 이력입니다. 편집하려면 일반 모드로 다시 여세요."
+	var is_doc_op := History.is_doc_edit_op(id, args)
+	if read_only and (is_doc_op or id != "graph"):
+		failure = "잠긴 읽기 전용(RO) 문서입니다. [해제 요청] 또는 [강제 탈취]로 편집 권한을 얻으세요." if lease_role == "LOCKED_RO" else "읽기 전용 이력입니다. 편집하려면 일반 모드로 다시 여세요."
 	elif history.position >= History.LIMIT:
 		failure = "이력 512단계에 도달했습니다."
 	elif apply_step(id, args, true):
@@ -1733,6 +1816,8 @@ func perform(id: String, args: Dictionary, source: String):
 		history.append(id, args, source, elapsed)
 		if id in ["input", "orbit", "zoom", "stop", "event"]:
 			history.steps.back().tick = builder.actor.tick
+		if is_doc_op and lease_role == "WRITER" and history.file_name != "":
+			doc_sync.touch_activity(history.file_name, studio_id)
 		elapsed = 0
 		action_applied.emit(id)
 	if failure:
@@ -1853,15 +1938,35 @@ func move_to(index: int, other = null):
 	refresh()
 
 func load_history(file: String, locked := false):
+	if lease_role == "WRITER" and history.file_name != "" and history.file_name != file:
+		release_file_lock("switched_file")
 	var next := History.new()
 	failure = next.read_file(file)
 	if not failure:
 		var prior := read_only
-		read_only = locked
+		var target_ro := locked
+		if not locked:
+			var acq := doc_sync.acquire_lease(file, studio_id, studio_label, false)
+			if bool(acq.get("ok", false)):
+				lease_fencing_token = int(acq.get("fencing_token", 1))
+				lease_role = "WRITER"
+				target_ro = false
+			else:
+				lease_fencing_token = 0
+				lease_role = "LOCKED_RO"
+				target_ro = true
+		else:
+			lease_fencing_token = 0
+			lease_role = "LOCKED_RO"
+		read_only = target_ro
 		move_to(next.position, next)
 		if failure:
 			read_only = prior
 			refresh()
+		else:
+			history.dirty = false
+			history.saved_cursor = history.position
+			_refresh_lock_ui()
 	if failure:
 		status.text = failure
 
@@ -1919,9 +2024,33 @@ func action(id: String):
 			confirm.canceled.connect(confirm.queue_free)
 			confirm.popup_centered()
 		"save_history":
-			failure = history.save()
-			if not failure:
-				document_changed.emit()
+			if history.file_name != "":
+				var save_res := history.save_atomic(doc_sync, history.file_name, studio_id, lease_fencing_token)
+				if not bool(save_res.get("ok", false)):
+					var ec := str(save_res.get("error_code", ""))
+					if ec == "LEASE_STOLEN":
+						lease_role = "LOCKED_RO"
+						read_only = true
+						var conflict := doc_sync.write_conflict_copy(History.DIR + history.file_name, JSON.stringify(history.document(), "  ", false, true))
+						failure = "잠금이 다른 스튜디오에 의해 탈취되어 저장이 차단되었습니다. 충돌 사본: " + conflict.get_file()
+					elif ec == "SHA_CONFLICT":
+						var conflict := doc_sync.write_conflict_copy(History.DIR + history.file_name, JSON.stringify(history.document(), "  ", false, true))
+						failure = "디스크 파일이 외부에서 먼저 수정되었습니다. 충돌 사본: " + conflict.get_file()
+					else:
+						failure = str(save_res.get("message", "저장에 실패했습니다: " + ec))
+				else:
+					failure = ""
+					document_changed.emit()
+					_sync_saved_to_live_link()
+			else:
+				failure = history.save()
+				if not failure:
+					history.base_sha256 = doc_sync.compute_file_sha256(History.DIR + history.file_name)
+					history.saved_cursor = history.position
+					history.saved_doc_revision = history.doc_revision
+					acquire_file_lock(false)
+					document_changed.emit()
+					_sync_saved_to_live_link()
 			status.text = failure if failure else "이력 저장 완료   " + history.file_name
 			refresh()
 		"theme": edit_theme()
@@ -2270,6 +2399,10 @@ func _process(delta):
 			_telemetry_accum = 0.0
 			if not (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()) and not is_pie_attached():
 				hat_docks.update_live_telemetry()
+		_lock_poll_accum += delta
+		if _lock_poll_accum >= 0.5:
+			_lock_poll_accum = 0.0
+			_poll_collab_locks()
 	var mode := "REPLAY" if replaying else ("PIE·LIVE" if is_pie_attached() else ("MOVIE" if (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()) else ("REC" if (is_instance_valid(hat_timeline) and hat_timeline.is_recording()) else ("PLAY" if running else "EDIT"))))
 	var state_tag: String = str(live_client.last_frame.get("state", live_client.subscribed_id)) if is_pie_attached() else (str(builder.actor.state) if (running and is_instance_valid(builder.actor)) else ("노드 %d" % world.get_child_count()))
 	phase.text = "%s  ·  %s" % [mode, state_tag]
@@ -2373,3 +2506,327 @@ func draw_pointer():
 	var points := PackedVector2Array([pointer, pointer + Vector2(3, 28), pointer + Vector2(10, 21), pointer + Vector2(16, 32), pointer + Vector2(22, 29), pointer + Vector2(16, 18), pointer + Vector2(26, 17), pointer])
 	cursor.draw_colored_polygon(points, accent)
 	cursor.draw_polyline(points, Color("092235"), 2.5, true)
+
+# --- Per-File Collab Lock, Unlock Request, Force-Steal, Idle Auto-Release & Remote Safe Save ---
+
+const IDLE_TIMEOUT_PRESETS := [0.0, 60.0, 180.0, 300.0, 600.0, 1800.0]
+
+func set_idle_unlock_policy(enabled: bool, timeout_sec: float, timeout_ms_override: int = -1):
+	doc_sync.update_lock_idle_policy(history.file_name, studio_id, enabled, timeout_sec, timeout_ms_override)
+	if live_client and live_client.connected and history.file_name != "":
+		live_client.send_lock_command("lock_config", {
+			"file": history.file_name,
+			"owner_id": studio_id,
+			"idle_auto_release": enabled,
+			"idle_timeout_sec": timeout_sec,
+		})
+	_refresh_lock_ui()
+
+func _on_idle_timeout_selected(idx: int):
+	if idx < 0 or idx >= IDLE_TIMEOUT_PRESETS.size():
+		return
+	var sec := float(IDLE_TIMEOUT_PRESETS[idx])
+	set_idle_unlock_policy(sec > 0.0, sec)
+	status.text = "유휴 자동 잠금 해제: " + ("사용 안 함 (수동 유지)" if sec <= 0.0 else ("%d분" % int(sec / 60.0)))
+
+func acquire_file_lock(force_steal: bool = false) -> bool:
+	if history.file_name == "":
+		lease_role = "UNLOCKED"
+		lease_fencing_token = 0
+		_refresh_lock_ui()
+		return false
+	var res := doc_sync.acquire_lease(history.file_name, studio_id, studio_label, force_steal)
+	if bool(res.get("ok", false)):
+		lease_fencing_token = int(res.get("fencing_token", 1))
+		lease_role = "WRITER"
+		read_only = false
+		_banner_mode = ""
+		if is_instance_valid(collab_banner):
+			collab_banner.visible = false
+		if live_client and live_client.connected:
+			live_client.send_lock_command("lock_force_steal" if force_steal else "lock_acquire", {
+				"file": history.file_name,
+				"owner_id": studio_id,
+				"owner_name": studio_label,
+				"fencing_token": lease_fencing_token,
+				"stolen_from": str(res.get("stolen_from", "")),
+				"idle_auto_release": doc_sync.idle_auto_release,
+				"idle_timeout_sec": doc_sync.idle_timeout_sec,
+			})
+		status.text = ("잠금 강제 탈취 완료 (%s · token=%d)" if force_steal else "편집 잠금 획득 (%s · token=%d)") % [history.file_name, lease_fencing_token]
+		_refresh_lock_ui()
+		refresh()
+		return true
+	lease_role = "LOCKED_RO"
+	lease_fencing_token = 0
+	read_only = true
+	var holder: String = str(res.get("lock", {}).get("owner_name", "다른 스튜디오"))
+	status.text = "잠금 보유 중 (%s): %s · 읽기 전용(RO)" % [holder, history.file_name]
+	_refresh_lock_ui()
+	refresh()
+	return false
+
+func release_file_lock(reason: String = "manual"):
+	if history.file_name == "":
+		return
+	doc_sync.release_lease(history.file_name, studio_id, reason)
+	lease_role = "UNLOCKED"
+	lease_fencing_token = 0
+	if live_client and live_client.connected:
+		live_client.send_lock_command("lock_release", {
+			"file": history.file_name,
+			"owner_id": studio_id,
+			"reason": reason,
+		})
+	_refresh_lock_ui()
+
+func extend_file_lock():
+	if history.file_name == "" or lease_role != "WRITER":
+		return
+	var res := doc_sync.touch_activity(history.file_name, studio_id)
+	if bool(res.get("ok", false)):
+		if live_client and live_client.connected:
+			live_client.send_lock_command("lock_touch", {"file": history.file_name, "owner_id": studio_id})
+		status.text = "편집 잠금 유휴 타이머 연장됨 (%s)" % history.file_name
+	_refresh_lock_ui()
+
+func request_file_unlock(reason: String = "") -> Dictionary:
+	if history.file_name == "":
+		return {"ok": false, "error_code": "NO_FILE"}
+	var res := doc_sync.request_unlock(history.file_name, studio_id, studio_label, reason)
+	if bool(res.get("ok", false)):
+		var req: Dictionary = res.get("request", {})
+		_pending_unlock_request_id = str(req.get("request_id", ""))
+		if live_client and live_client.connected:
+			live_client.send_lock_command("lock_request_release", req)
+		status.text = "잠금 해제 요청을 보냈습니다 (%s). 소유자 응답 대기 중..." % history.file_name
+	return res
+
+func respond_to_unlock_request(accepted: bool) -> Dictionary:
+	if history.file_name == "" or _pending_unlock_request.is_empty():
+		return {"ok": false, "error_code": "NO_PENDING_REQUEST"}
+	var req_id := str(_pending_unlock_request.get("request_id", ""))
+	if accepted:
+		if history.dirty:
+			var save_res := history.save_atomic(doc_sync, history.file_name, studio_id, lease_fencing_token)
+			if bool(save_res.get("ok", false)):
+				_sync_saved_to_live_link()
+	var res := doc_sync.respond_unlock_request(history.file_name, req_id, studio_id, accepted)
+	var resp: Dictionary = res.get("response", {})
+	if accepted:
+		lease_role = "LOCKED_RO"
+		lease_fencing_token = 0
+		read_only = true
+	if live_client and live_client.connected and not resp.is_empty():
+		live_client.send_lock_command("lock_release_response", resp)
+	_pending_unlock_request.clear()
+	_banner_mode = ""
+	if is_instance_valid(collab_banner):
+		collab_banner.visible = false
+	status.text = "저장 후 잠금을 양보했습니다 (RO 전환)" if accepted else "잠금 해제 요청을 거절했습니다."
+	_refresh_lock_ui()
+	refresh()
+	return res
+
+func force_steal_file_lock() -> Dictionary:
+	if history.file_name == "":
+		return {"ok": false, "error_code": "NO_FILE"}
+	var ok := acquire_file_lock(true)
+	return {"ok": ok, "fencing_token": lease_fencing_token, "role": lease_role}
+
+func reload_from_disk_preserving_view():
+	if history.file_name == "":
+		return
+	var cur_file := history.file_name
+	var next := History.new()
+	var err := next.read_file(cur_file)
+	if err != "":
+		status.text = "리로드 실패: " + err
+		return
+	var saved_cam_mode := hat_camera.mode
+	var saved_frame := hat_timeline.current_frame if is_instance_valid(hat_timeline) else 0
+	move_to(next.position, next)
+	history.dirty = false
+	hat_camera.mode = saved_cam_mode
+	if is_instance_valid(hat_timeline) and hat_timeline.get_total_frames() > 0:
+		hat_timeline.scrub_to_frame(mini(saved_frame, hat_timeline.get_total_frames() - 1))
+	status.text = "외부 저장본을 뷰/타임라인 상태 보존 채 리로드했습니다: " + cur_file
+
+func _sync_saved_to_live_link():
+	if live_client and live_client.connected:
+		if is_instance_valid(builder.actor):
+			live_client.send_reload_graph(builder.actor.graph, builder.bindings)
+		live_client.send_lock_command("doc_saved", {
+			"file": history.file_name,
+			"sha256": history.base_sha256,
+			"owner_id": studio_id,
+			"owner_name": studio_label,
+			"fencing_token": lease_fencing_token,
+		})
+
+func handle_remote_save(payload: Dictionary) -> Dictionary:
+	# 4-Gate Remote Safe Save Guard
+	# Gate 1: Explicit allowance + Origin/Token check
+	if not allow_remote_save:
+		return {"ok": false, "status": 403, "error_code": "REMOTE_SAVE_DISABLED"}
+	var token := str(payload.get("session_token", ""))
+	if remote_save_token != "" and token != remote_save_token:
+		return {"ok": false, "status": 403, "error_code": "INVALID_SESSION_TOKEN"}
+	# Gate 2: Path whitelist under res://Maps/History/*.json
+	var safe_path := DocSyncClass.validate_remote_history_path(str(payload.get("file", "")))
+	if safe_path == "":
+		return {"ok": false, "status": 400, "error_code": "INVALID_PATH"}
+	var clean_file := safe_path.get_file()
+	# Gate 3: Lock ownership / fencing_token check
+	var req_owner := str(payload.get("owner_id", ""))
+	var req_tok := int(payload.get("fencing_token", -1))
+	var st := doc_sync.get_lock_status(clean_file)
+	if bool(st.get("locked", false)):
+		var cur_owner := str(st.lock.get("owner_id", ""))
+		var cur_tok := int(st.lock.get("fencing_token", 0))
+		if req_owner == "" or req_owner != cur_owner or (req_tok >= 0 and req_tok < cur_tok):
+			return {"ok": false, "status": 409, "error_code": "LEASE_STOLEN", "current_lock": st.lock}
+	# Gate 4: SHA-256 CAS + client_save_id idempotency + atomic rename
+	var content_str := str(payload.get("content", ""))
+	if content_str == "" and payload.get("document") is Dictionary:
+		content_str = JSON.stringify(payload.document, "  ", false, true)
+	if content_str == "":
+		return {"ok": false, "status": 400, "error_code": "EMPTY_CONTENT"}
+	var expected_sha := str(payload.get("expected_sha256", ""))
+	var save_id := str(payload.get("client_save_id", ""))
+	var save_res := doc_sync.atomic_save(safe_path, content_str, expected_sha, save_id, req_tok, req_owner)
+	if not bool(save_res.get("ok", false)):
+		var code := 409 if str(save_res.get("error_code", "")) in ["SHA_CONFLICT", "LEASE_STOLEN"] else 500
+		return {"ok": false, "status": code, "error_code": str(save_res.get("error_code", "SAVE_FAILED")), "detail": save_res}
+	if history.file_name == clean_file and not history.dirty:
+		reload_from_disk_preserving_view()
+	if live_client and live_client.connected and is_instance_valid(builder.actor):
+		live_client.send_reload_graph(builder.actor.graph, builder.bindings)
+	return {"ok": true, "status": 200, "sha256": str(save_res.get("sha256", "")), "deduplicated": bool(save_res.get("deduplicated", false))}
+
+func _poll_collab_locks():
+	if history.file_name == "":
+		_refresh_lock_ui()
+		return
+	var now_ms := DocSyncClass.now_unix_ms()
+	if lease_role == "WRITER":
+		var hb := doc_sync.heartbeat(history.file_name, studio_id, now_ms)
+		if not bool(hb.get("ok", false)):
+			var err_c := str(hb.get("error_code", ""))
+			lease_role = "LOCKED_RO"
+			lease_fencing_token = 0
+			read_only = true
+			if err_c == "IDLE_EXPIRED":
+				_show_collab_banner("idle_released", "지정 시간 동안 업데이트가 없어 편집 잠금이 자동 해제되었습니다 (RO 전환).", "다시 잠금", "닫기")
+				status.text = "유휴 시간 만료로 잠금이 자동 해제되었습니다 (읽기 전용)."
+			else:
+				_show_collab_banner("idle_released", "다른 스튜디오가 편집 잠금을 강제 탈취해 읽기 전용(RO)으로 전환되었습니다.", "충돌 사본 저장", "해제 요청")
+				status.text = "잠금이 다른 스튜디오로 이동되었습니다 (RO)."
+			_refresh_lock_ui()
+			refresh()
+			return
+		var req := doc_sync.poll_unlock_request(history.file_name, studio_id, now_ms)
+		if not req.is_empty():
+			_pending_unlock_request = req
+			var rname := str(req.get("requester_name", req.get("requester_id", "동료")))
+			_show_collab_banner("unlock_req", "%s님이 '%s' 잠금 해제를 요청했습니다." % [rname, history.file_name], "저장 후 양보", "거절")
+	elif lease_role == "LOCKED_RO":
+		if _pending_unlock_request_id != "":
+			var resp := doc_sync.poll_unlock_response(history.file_name, studio_id)
+			if not resp.is_empty():
+				_pending_unlock_request_id = ""
+				if bool(resp.get("accepted", false)):
+					status.text = "상대방이 잠금을 양보했습니다. 자동으로 편집 잠금을 획득합니다."
+					acquire_file_lock(false)
+					return
+				else:
+					status.text = "상대방이 잠금 해제 요청을 거절했습니다. 필요 시 [강제 탈취]를 사용할 수 있습니다."
+		var ext := doc_sync.check_external_change(History.DIR + history.file_name, history.base_sha256)
+		if bool(ext.get("changed", false)):
+			if not history.dirty:
+				reload_from_disk_preserving_view()
+			else:
+				_show_collab_banner("external_dirty", "디스크의 '%s' 파일이 외부에서 갱신되었습니다." % history.file_name, "디스크 리로드", "현재 편집 유지")
+	_refresh_lock_ui()
+
+func _show_collab_banner(mode: String, msg: String, primary_text: String, secondary_text: String):
+	_banner_mode = mode
+	if is_instance_valid(collab_banner):
+		collab_banner_label.text = msg
+		btn_banner_primary.text = primary_text
+		btn_banner_secondary.text = secondary_text
+		collab_banner.visible = true
+
+func _on_collab_banner_primary():
+	match _banner_mode:
+		"unlock_req": respond_to_unlock_request(true)
+		"external_dirty":
+			reload_from_disk_preserving_view()
+			collab_banner.visible = false
+		"idle_released":
+			acquire_file_lock(false)
+			collab_banner.visible = false
+
+func _on_collab_banner_secondary():
+	match _banner_mode:
+		"unlock_req": respond_to_unlock_request(false)
+		"external_dirty": collab_banner.visible = false
+		"idle_released": collab_banner.visible = false
+
+func _on_pie_lock_event(msg: Dictionary):
+	var t := str(msg.get("type", ""))
+	var f := str(msg.get("file", ""))
+	if f != "" and history.file_name != "" and f != history.file_name:
+		return
+	if t == "lock_request_release" and lease_role == "WRITER":
+		_pending_unlock_request = msg
+		var rname := str(msg.get("requester_name", msg.get("requester_id", "원격 스튜디오")))
+		_show_collab_banner("unlock_req", "%s님이 '%s' 잠금 해제를 요청했습니다." % [rname, history.file_name], "저장 후 양보", "거절")
+	elif t == "lock_release_response" and str(msg.get("requester_id", "")) == studio_id:
+		if bool(msg.get("accepted", false)):
+			acquire_file_lock(false)
+		else:
+			status.text = "원격 소유자가 잠금 해제 요청을 거절했습니다."
+	elif t == "lock_stolen" and str(msg.get("stolen_from", "")) == studio_id:
+		lease_role = "LOCKED_RO"
+		lease_fencing_token = 0
+		read_only = true
+		_refresh_lock_ui()
+		refresh()
+		status.text = "다른 스튜디오가 잠금을 강제 탈취했습니다 (읽기 전용 전환)."
+
+func _on_pie_doc_saved(msg: Dictionary):
+	var f := str(msg.get("file", ""))
+	if f != "" and f == history.file_name and lease_role != "WRITER":
+		if not history.dirty:
+			reload_from_disk_preserving_view()
+		else:
+			_show_collab_banner("external_dirty", "원격 스튜디오가 '%s'를 저장했습니다." % f, "디스크 리로드", "현재 편집 유지")
+
+func _refresh_lock_ui():
+	if not is_instance_valid(lock_badge):
+		return
+	var has_file := history.file_name != ""
+	var st := doc_sync.get_lock_status(history.file_name) if has_file else {}
+	if lease_role == "WRITER" and bool(st.get("locked", false)):
+		var rem_ms := int(st.get("lock", {}).get("idle_remaining_ms", -1))
+		var rem_txt := ""
+		if rem_ms >= 0:
+			var s := ceili(float(rem_ms) / 1000.0)
+			rem_txt = " · %02d:%02d" % [s / 60, s % 60]
+		lock_badge.text = "🔒 WRITER%s" % rem_txt
+		lock_badge.modulate = Color("66e2c4")
+	elif has_file and bool(st.get("locked", false)):
+		var owner_n := str(st.get("lock", {}).get("owner_name", "다른 스튜디오"))
+		lock_badge.text = "🔒 RO · %s" % owner_n
+		lock_badge.modulate = Color("ff9f43")
+	else:
+		lock_badge.text = "🔓 UNLOCKED"
+		lock_badge.modulate = Color("b8c8de")
+	if is_instance_valid(btn_extend_lock):
+		btn_extend_lock.visible = (lease_role == "WRITER") and has_file
+	if is_instance_valid(btn_request_unlock):
+		btn_request_unlock.visible = (lease_role == "LOCKED_RO") and has_file and bool(st.get("locked", false))
+	if is_instance_valid(btn_force_steal):
+		btn_force_steal.visible = (lease_role == "LOCKED_RO") and has_file and bool(st.get("locked", false))
+

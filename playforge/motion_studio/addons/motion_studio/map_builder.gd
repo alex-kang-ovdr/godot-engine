@@ -355,13 +355,14 @@ func bind_motion(slot: String,title: String) -> bool:
 	return true
 
 func set_animation(slot: String,title: String,animation: Animation):
+	var cloned: Animation = animation.duplicate(true)
 	var loop: bool = actor.graph.nodes[slot].get("playback",{}).get("loop",slot!="Jump")
-	animation.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
+	cloned.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
 	var player: AnimationPlayer = actor.get_node("AnimationPlayer")
 	var library := player.get_animation_library("")
 	player.stop()
 	if library.has_animation(slot): library.remove_animation(slot)
-	library.add_animation(slot,animation)
+	library.add_animation(slot,cloned)
 	bindings[slot] = title
 	player.play(slot)
 	player.seek(0,true)
