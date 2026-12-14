@@ -1,10 +1,20 @@
-"""MotionStudio tools over MCP stdio. The editor owns the live scene and history."""
+"""MotionStudio MCP stdio server.
+Default (Code Mode, M1=A): 2 slim tools (`motion_search_api`, `motion_eval`) with dry-run=True + AST guard (M2=A).
+Legacy Mode (`--legacy-mcp`): exposes all GUI TCP tools (127.0.0.1:17643).
+"""
 import json
 import socket
 import sys
 from pathlib import Path
 
+TOOLS_DIR = Path(__file__).resolve().parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import motionflow_sdk as sdk  # noqa: E402
+
 KEY = Path(__file__).resolve().parents[1] / ".local-assets" / "map-mcp.key"
+LEGACY_MODE = "--legacy-mcp" in sys.argv
 ACTIONS = {
     "rig": "Attach a previously imported MotionStudio rig by SHA-256. Local paths are selected in the add-on.",
     "section": "Place a project scene from history_get.sections.",
@@ -32,6 +42,7 @@ TOOLS.update({
     "v6_validate": "Validate the active (or specified) MotionFlow v6 documents against JSON schema and D6=B script callback contract.",
     "v6_patch_st": "Apply RFC 6902 JSON Patch ops to the active *.st.json with mandatory test precondition and semantic hash guard.",
     "v6_cook": "Validate and cook MotionFlow v6 Content into Godot binary resources (.st.res/.character.res/model.scn/*.anim.res).",
+    "v6_reload": "Hot-reload the active v6 character from disk inside a running MotionStudio GUI window.",
 })
 PROPS = {
     "map_rig": {"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}},
@@ -107,11 +118,70 @@ def execute(name, args):
     except OSError:
         return {"error": "MotionStudio 맵 제작 창의 MCP 연결을 확인하세요."}
 
-def respond(req):
+CODE_MODE_API_DOCS = {
+    "sdk": {
+        "MotionProject.open(dry_run=True, force_steal=False, sync_v3=True)": "Open headless v6 project (respects Maps/History/.locks/ and M6=B dual v3+v6 sync).",
+        "proj.list_stems(project=None)": "List sorted character stems (optionally filter by project: Hero, Ninja, Soldier, Orcs, ...).",
+        "proj.list_characters(project=None)": "List compact character summaries (states/transitions/lock state).",
+        "proj.find(project=None, has_state=None, has_script=None)": "Filter CharacterHandle instances across all 57 characters.",
+        "proj.get(stem_or_id)": "Load CharacterHandle (.character.json + .st.json + .layout.json).",
+        "handle.add_state(state_id, clip='', name='', mode='', x=None, y=None)": "Add state + optional clip binding & layout coord.",
+        "handle.remove_state(state_id)": "Remove non-initial state and connected transitions.",
+        "handle.add_transition(from_s, to_s, edge_id='', when='always', event_name='', priority=10, blend_ms=150, value=0.0)": "Append deterministic transition.",
+        "handle.patch_st(ops, expected_semantic_hash='')": "Apply RFC 6902 patch with mandatory test + transitionOrder protection.",
+        "handle.to_mermaid()": "Render stateDiagram-v2 string.",
+        "proj.validate_all(stems=None, contract=True)": "Pre-parse BOM/duplicate-key/depth + schema + D6=B GDScript contract check.",
+        "proj.commit(dry_run=None)": "Acquire short .locks/ lease, validate, write v6 + v3 atomically, and notify Studio v6_reload.",
+    },
+    "cli": "PlayForge/motion_studio/ms.cmd {ls|inspect|graph|validate|patch|state|link|lock|cook|pack|sim|live} [--json]",
+    "sandbox": "Code Mode AST allows imports {json, math, re}; open/exec/eval/dunder attributes forbidden; apply defaults to False.",
+}
+
+CODE_MODE_TOOLS = [
+    {
+        "name": "motion_search_api",
+        "description": "Search MotionStudio Code Mode Python SDK, Headless CLI (ms.cmd), and v6 file schema reference without loading 29 schemas.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"query": {"type": "string", "maxLength": 120}},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "motion_eval",
+        "description": "Run AST-sandboxed Python against injected `proj` (MotionProject) headless in <100ms. `apply` defaults to False (dry-run preview).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "code": {"type": "string", "minLength": 1, "maxLength": 65536},
+                "apply": {"type": "boolean"},
+                "force_steal": {"type": "boolean"},
+            },
+            "required": ["code"],
+            "additionalProperties": False,
+        },
+    },
+]
+
+
+def _search_code_api(query: str) -> dict:
+    q = (query or "").strip().lower()
+    if not q:
+        return CODE_MODE_API_DOCS
+    matched_sdk = {k: v for k, v in CODE_MODE_API_DOCS["sdk"].items() if q in k.lower() or q in v.lower()}
+    return {
+        "sdk": matched_sdk or CODE_MODE_API_DOCS["sdk"],
+        "cli": CODE_MODE_API_DOCS["cli"],
+        "sandbox": CODE_MODE_API_DOCS["sandbox"],
+    }
+
+
+def respond(req, legacy=None):
     if not isinstance(req, dict) or req.get("jsonrpc") != "2.0" or not isinstance(req.get("method"), str):
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
     if "id" not in req:
         return None
+    use_legacy = LEGACY_MODE if legacy is None else bool(legacy)
     method = req["method"]
     params = req.get("params", {})
     out = {"jsonrpc": "2.0", "id": req["id"]}
@@ -122,14 +192,25 @@ def respond(req):
         if version not in ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"):
             version = "2025-06-18"
         out["result"] = {"protocolVersion": version, "capabilities": {"tools": {}},
-                         "serverInfo": {"name": "motion-studio", "version": "1.0.0"}}
+                         "serverInfo": {"name": "motion-studio", "version": "2.0.0-codemode"}}
     elif method == "ping":
         out["result"] = {}
     elif method == "tools/list":
-        out["result"] = {"tools": [schema(name) for name in TOOLS]}
+        out["result"] = {"tools": [schema(name) for name in TOOLS] if use_legacy else CODE_MODE_TOOLS}
     elif method == "tools/call":
         name, args = params.get("name"), params.get("arguments", {})
-        if not isinstance(name, str) or name not in TOOLS or not isinstance(args, dict) or args.keys() - PROPS.get(name, {}).keys():
+        if not use_legacy and name in ("motion_search_api", "motion_eval") and isinstance(args, dict):
+            if name == "motion_search_api":
+                result = _search_code_api(str(args.get("query", "")))
+                out["result"] = {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "isError": False}
+            else:
+                code = args.get("code")
+                if not isinstance(code, str):
+                    out["error"] = {"code": -32602, "message": "`code` string required"}
+                else:
+                    result = sdk.eval_code_mode(code, apply=bool(args.get("apply", False)), force_steal=bool(args.get("force_steal", False)))
+                    out["result"] = {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "isError": not bool(result.get("ok", False))}
+        elif not isinstance(name, str) or name not in TOOLS or not isinstance(args, dict) or args.keys() - PROPS.get(name, {}).keys():
             out["error"] = {"code": -32602, "message": "Unknown tool or invalid arguments"}
         else:
             result = execute(name, args)

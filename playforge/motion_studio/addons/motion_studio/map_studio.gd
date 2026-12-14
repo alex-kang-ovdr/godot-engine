@@ -3083,6 +3083,27 @@ func dispatch(name: String, args: Dictionary) -> Dictionary:
 		return {"ok": true, "dry_run": is_dry, "saved": not is_dry, "semantic_hash": next_hash, "st_path": str(_v6_active_docs.get("st_path", ""))}
 	if name == "v6_cook":
 		return cook_active_v6_character()
+	if name == "v6_reload":
+		if _v6_active_docs.is_empty():
+			return {"ok": true, "reloaded": false, "reason": "no active v6 document"}
+		var prev_ro := read_only
+		var prev_role := lease_role
+		var prev_tok := lease_fencing_token
+		var prev_fname := history.file_name
+		var ch_path := str(_v6_active_docs.get("char_path", ""))
+		if ch_path == "" or not open_v6_character(ch_path):
+			return {"error": failure if failure != "" else "v6 reload failed"}
+		read_only = prev_ro
+		lease_role = prev_role
+		lease_fencing_token = prev_tok
+		history.file_name = prev_fname
+		history.dirty = false
+		_refresh_lock_ui()
+		_refresh_presets_list()
+		if is_instance_valid(graph_panel):
+			graph_panel.zoom_extents_all()
+		status.text = "v6 핫리로드 완료: " + prev_fname
+		return {"ok": true, "reloaded": true, "char_path": ch_path, "semantic_hash": str(_v6_active_docs.get("semantic_hash", ""))}
 	if name.begins_with("history_") and not args.is_empty() and name not in ["history_theme", "history_load"]:
 		return {"error": "이 도구는 인수가 없습니다."}
 	match name:

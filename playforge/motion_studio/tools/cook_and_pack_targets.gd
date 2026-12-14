@@ -32,12 +32,38 @@ func _pack_files(out_pck: String, res_paths: Array) -> int:
 	return FileAccess.get_file_as_bytes(out_pck).size()
 
 func run() -> void:
-	var res := Cooker.cook_all()
+	var uargs := Array(OS.get_cmdline_user_args())
+	var use_changed := ("--changed" in uargs)
+	var is_force := ("--force" in uargs) or (not use_changed)
+	var no_pack := ("--no-pack" in uargs)
+	var filter_ids := []
+	for a_v in uargs:
+		var a := str(a_v)
+		if a.begins_with("--id="):
+			filter_ids.append(a.trim_prefix("--id="))
+			use_changed = true
+			is_force = false
+
+	var res := Cooker.cook_changed(is_force, filter_ids)
 	if not bool(res.get("ok", false)):
 		for e in res.get("errors", []):
 			printerr("COOK_ERR: ", e)
 		quit(1)
 		return
+
+	print("COOK_CACHE_JSON ", JSON.stringify({
+		"ok": true,
+		"incremental": not is_force,
+		"asset_count": int(res.get("asset_count", 0)),
+		"ragdoll_count": int(res.get("ragdoll_count", 0)),
+		"character_count": int(res.get("character_count", 0)),
+		"reused_assets": int(res.get("reused_assets", 0)),
+		"cooked_assets": int(res.get("cooked_assets", 0)),
+		"reused_ragdolls": int(res.get("reused_ragdolls", 0)),
+		"reused_characters": int(res.get("reused_characters", 0)),
+		"cooked_characters": int(res.get("cooked_characters", 0)),
+		"elapsed_ms": int(res.get("elapsed_ms", 0)),
+	}))
 
 	var stats: Dictionary = res.stats
 	var raw_mb := float(stats.raw_glb_bytes) / 1048576.0
@@ -50,6 +76,9 @@ func run() -> void:
 		raw_mb, cooked_m_mb, cooked_a_mb, cooked_meta_mb, cooked_tot_mb,
 		(cooked_tot_mb / maxf(0.01, raw_mb)) * 100.0,
 	])
+	if no_pack:
+		quit(0)
+		return
 
 	var pck_dir := ProjectSettings.globalize_path("res://test-results/MotionStudio-Web/cooked_pck")
 	DirAccess.make_dir_recursive_absolute(pck_dir)
@@ -114,6 +143,7 @@ func run() -> void:
 	if rep_f:
 		rep_f.store_string(JSON.stringify(pack_report, "  "))
 		rep_f.close()
+	print("SPLIT_PCK_JSON ", JSON.stringify(pack_report))
 	print("SPLIT_PCK_DONE boot_core=%.1fKB char_packs=%d bundle_packs=%d total_char_pck=%.2fMB" % [
 		float(boot_bytes) / 1024.0, anames.size(), bundle_pck_count, float(char_pck_total) / 1048576.0,
 	])
