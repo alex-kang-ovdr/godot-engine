@@ -1,0 +1,1301 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "Ninja"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "isTouchingGround",
+        "name": "isTouchingGround",
+        "type": "bool",
+        "value": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "currentStateId",
+        "name": "currentStateId",
+        "type": "int",
+        "value": 0,
+        "min": 0,
+        "max": 10
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "waitTimeWhileIdle",
+        "name": "waitTimeWhileIdle",
+        "type": "float",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 5.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "combatStance",
+        "name": "combatStance",
+        "type": "bool",
+        "value": false
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "MoveSpeed",
+        "name": "MoveSpeed (m/s)",
+        "type": "float",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 6.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "LookYaw",
+        "name": "LookYaw (deg)",
+        "type": "float",
+        "value": 0.0,
+        "min": -65.0,
+        "max": 65.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "LookPitch",
+        "name": "LookPitch (deg)",
+        "type": "float",
+        "value": 0.0,
+        "min": -35.0,
+        "max": 35.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "sm_config",
+        "start_mode": "default",
+        "sync_var": "currentStateId",
+        "return_prev_event": "ReturnPrev"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "rig",
+        "left": "Bip01 L Foot",
+        "right": "Bip01 R Foot",
+        "torso": "Bip01 Spine2",
+        "height": 0.04,
+        "weight": 0.85,
+        "look_bone": "Bip01 Head",
+        "aim_x_var": "LookYaw",
+        "aim_y_var": "LookPitch",
+        "aim_weight": 0.9,
+        "aim_max_yaw": 65.0,
+        "aim_max_pitch": 35.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Idle",
+        "name": "idle",
+        "x": 80.0,
+        "y": 140.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Idle",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Idle",
+        "clip": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Idle",
+        "group": "Alive"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Walk",
+        "name": "walk",
+        "x": 300.0,
+        "y": 60.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Walk",
+        "clip": "Walk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Walk",
+        "group": "Alive"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Run",
+        "name": "run",
+        "x": 520.0,
+        "y": 140.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Run",
+        "clip": "Run"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Run",
+        "group": "Alive"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "RunBlend",
+        "name": "run (1D Blend)",
+        "x": 520.0,
+        "y": 10.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "RunBlend",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "RunBlend",
+        "clip": "Run"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "RunBlend",
+        "group": "Alive"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Jump",
+        "name": "jump",
+        "x": 300.0,
+        "y": 260.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Jump",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 5.2,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Jump",
+        "clip": "Jump"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Jump",
+        "group": "Alive"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "InAir",
+        "name": "inAir",
+        "x": 520.0,
+        "y": 260.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "InAir",
+        "clip": "InAir"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "InAir",
+        "group": "Alive"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "FightIdle",
+        "name": "fightIdle",
+        "x": 80.0,
+        "y": 420.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "FightIdle",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "FightIdle",
+        "clip": "FightIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "FightIdle",
+        "group": "Combat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "KickLeft",
+        "name": "kick left",
+        "x": 300.0,
+        "y": 380.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "KickLeft",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "KickLeft",
+        "clip": "KickLeft"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "KickLeft",
+        "group": "Combat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "KickRight",
+        "name": "kick right",
+        "x": 300.0,
+        "y": 480.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "KickRight",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "KickRight",
+        "clip": "KickRight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "KickRight",
+        "group": "Combat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Knockdown",
+        "name": "down (Ragdoll)",
+        "x": 760.0,
+        "y": 140.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Knockdown",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Knockdown",
+        "clip": "Knockdown"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Knockdown",
+        "group": "RagdollGetup"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "GetupFront",
+        "name": "getup front",
+        "x": 760.0,
+        "y": 320.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "GetupFront",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "GetupFront",
+        "clip": "GetupFront"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "GetupFront",
+        "group": "RagdollGetup"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "GetupBack",
+        "name": "getup back",
+        "x": 980.0,
+        "y": 320.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "GetupBack",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "GetupBack",
+        "clip": "GetupBack"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "GetupBack",
+        "group": "RagdollGetup"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Jump",
+        "mode": "launch",
+        "speed": 4.2,
+        "launch": 5.2,
+        "gravity": 18.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "InAir",
+        "mode": "fall",
+        "speed": 4.2,
+        "launch": 0.0,
+        "gravity": 18.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Knockdown",
+        "mode": "ragdoll",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8,
+        "friction": 0.7,
+        "drive": 1.0,
+        "damping": 2.0,
+        "ccd": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "GetupFront",
+        "mode": "recover",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "GetupBack",
+        "mode": "recover",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "blend",
+        "id": "RunBlend",
+        "mode": "var_1d",
+        "param_x": "MoveSpeed",
+        "min_x": 0.0,
+        "max_x": 6.0,
+        "clips": [
+          "Idle",
+          "Walk",
+          "Run"
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_actions",
+        "id": "Jump",
+        "on_enter_set": {
+          "isTouchingGround": false
+        }
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_actions",
+        "id": "Idle",
+        "on_enter_set": {
+          "isTouchingGround": true,
+          "combatStance": false
+        }
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_actions",
+        "id": "FightIdle",
+        "on_enter_set": {
+          "combatStance": true
+        }
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "triggers",
+        "id": "KickLeft",
+        "items": [
+          {
+            "time": 0.35,
+            "event": "StrikeImpact",
+            "relative_to_end": false,
+            "acyclic": true
+          }
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "triggers",
+        "id": "KickRight",
+        "items": [
+          {
+            "time": 0.35,
+            "event": "StrikeImpact",
+            "relative_to_end": false,
+            "acyclic": true
+          }
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_walk",
+        "from": "Idle",
+        "to": "Walk",
+        "when": "walking",
+        "priority": 10,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_run_move",
+        "from": "Idle",
+        "to": "Run",
+        "when": "running",
+        "priority": 12,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_run",
+        "from": "Idle",
+        "to": "RunBlend",
+        "when": "event",
+        "priority": 30,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "to_run"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "speed_to_run",
+        "from": "Idle",
+        "to": "RunBlend",
+        "when": "var_gt:MoveSpeed",
+        "priority": 16,
+        "blend": 0.14,
+        "value": 0.25
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "speed_to_idle",
+        "from": "RunBlend",
+        "to": "Idle",
+        "when": "var_lte:MoveSpeed",
+        "priority": 15,
+        "blend": 0.18,
+        "value": 0.15
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "walk_to_run",
+        "from": "Walk",
+        "to": "Run",
+        "when": "running",
+        "priority": 12,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_idle",
+        "from": "*",
+        "to": "Idle",
+        "when": "event",
+        "priority": 40,
+        "blend": 0.18,
+        "value": 0.0,
+        "event_name": "to_idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "walk_to_idle",
+        "from": "Walk",
+        "to": "Idle",
+        "when": "idle",
+        "priority": 10,
+        "blend": 0.18,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "run_to_idle",
+        "from": "Run",
+        "to": "Idle",
+        "when": "idle",
+        "priority": 10,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_jump_input",
+        "from": "Idle",
+        "to": "Jump",
+        "when": "jumping",
+        "priority": 50,
+        "blend": 0.08,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "run_to_jump",
+        "from": "Run",
+        "to": "Jump",
+        "when": "jumping",
+        "priority": 50,
+        "blend": 0.08,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_jump",
+        "from": "*",
+        "to": "Jump",
+        "when": "event",
+        "priority": 55,
+        "blend": 0.08,
+        "value": 0.0,
+        "event_name": "to_jump"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "jump_to_inAir",
+        "from": "Jump",
+        "to": "InAir",
+        "when": "sensor:descending",
+        "priority": 30,
+        "blend": 0.1,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_inAir",
+        "from": "*",
+        "to": "InAir",
+        "when": "event",
+        "priority": 48,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "to_inAir"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "inAir_to_idle",
+        "from": "InAir",
+        "to": "Idle",
+        "when": "grounded",
+        "priority": 40,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_fight",
+        "from": "*",
+        "to": "FightIdle",
+        "when": "event",
+        "priority": 52,
+        "blend": 0.15,
+        "value": 0.0,
+        "event_name": "to_fight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_kick_left",
+        "from": "*",
+        "to": "KickLeft",
+        "when": "event",
+        "priority": 65,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "to_kick_left",
+        "uninterruptible": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_kick_right",
+        "from": "*",
+        "to": "KickRight",
+        "when": "event",
+        "priority": 65,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "to_kick_right",
+        "uninterruptible": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "kick_l_done",
+        "from": "KickLeft",
+        "to": "FightIdle",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.14,
+        "value": 0.0,
+        "abut_end": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "kick_r_done",
+        "from": "KickRight",
+        "to": "FightIdle",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.14,
+        "value": 0.0,
+        "abut_end": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "alive_to_down_sensor",
+        "from": "*",
+        "to": "Knockdown",
+        "when": "sensor:collapse",
+        "priority": 90,
+        "blend": 0.05,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_knockdown",
+        "from": "*",
+        "to": "Knockdown",
+        "when": "event",
+        "priority": 95,
+        "blend": 0.05,
+        "value": 0.0,
+        "event_name": "to_knockdown"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "down_rise_front",
+        "from": "Knockdown",
+        "to": "GetupFront",
+        "when": "sensor:rise_front",
+        "priority": 75,
+        "blend": 0.18,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "down_rise_back",
+        "from": "Knockdown",
+        "to": "GetupBack",
+        "when": "sensor:rise_back",
+        "priority": 75,
+        "blend": 0.18,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_getup",
+        "from": "Knockdown",
+        "to": "GetupFront",
+        "when": "event",
+        "priority": 80,
+        "blend": 0.18,
+        "value": 0.0,
+        "event_name": "to_getup"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "getup_f_done",
+        "from": "GetupFront",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 30,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "getup_b_done",
+        "from": "GetupBack",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 30,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "to_alive",
+        "from": "GetupFront",
+        "to": "Idle",
+        "when": "event",
+        "priority": 45,
+        "blend": 0.18,
+        "value": 0.0,
+        "event_name": "to_alive"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "getup_to_down",
+        "from": "GetupFront",
+        "to": "Knockdown",
+        "when": "event",
+        "priority": 95,
+        "blend": 0.05,
+        "value": 0.0,
+        "event_name": "getup_to_down"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_speed",
+      "arguments": {
+        "value": 5.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 101,
+  "theme": {
+    "label": "Ninja · Getup & Combat",
+    "color": "ff9f43",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

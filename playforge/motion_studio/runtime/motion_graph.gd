@@ -17,6 +17,7 @@ const CONDITIONS = [
 	"always", "idle", "walking", "running", "jumping", "landed", "grounded",
 	"airborne", "finished", "speed_above", "event",
 ]
+const BLEND_MODES = ["off", "speed", "direction", "var_1d", "var_2d"]
 const VAR_OPS = ["var_eq", "var_neq", "var_gt", "var_gte", "var_lt", "var_lte"]
 const START_MODES = ["default", "sync", "random"]
 const SELF_MODES = ["continue", "reset", "blend"]
@@ -117,7 +118,18 @@ static func valid_edit(a: Dictionary) -> bool:
 		return a.size() == 2 and a.get("mapping") is Dictionary and a.mapping.size() <= 256 and a.mapping.keys().all(func(k): return k is String and a.mapping[k] is String and a.mapping[k].length() <= 120)
 	if op == "clear": return a.size() == 1
 	if op == "rig":
-		return a.size() == 6 and ["left", "right", "torso"].all(func(k): return a.get(k) is String and a[k].length() <= 120) and number(a.get("height"), 0, 0.5) and number(a.get("weight"), 0, 1)
+		if not ["left", "right", "torso"].all(func(k): return a.get(k) is String and a[k].length() <= 120): return false
+		if not number(a.get("height"), 0, 0.5) or not number(a.get("weight"), 0, 1): return false
+		if a.has("look_bone") and (not a.look_bone is String or a.look_bone.length() > 120): return false
+		if a.has("aim_x_var") and a.aim_x_var != "" and not valid_id(a.aim_x_var): return false
+		if a.has("aim_y_var") and a.aim_y_var != "" and not valid_id(a.aim_y_var): return false
+		if a.has("aim_weight") and not number(a.aim_weight, 0, 1): return false
+		if a.has("aim_max_yaw") and not number(a.aim_max_yaw, 1, 180): return false
+		if a.has("aim_max_pitch") and not number(a.aim_max_pitch, 1, 90): return false
+		for k in a.keys():
+			if k not in ["op", "left", "right", "torso", "height", "weight", "look_bone", "aim_x_var", "aim_y_var", "aim_weight", "aim_max_yaw", "aim_max_pitch"]:
+				return false
+		return a.has("left") and a.has("right") and a.has("torso") and a.has("height") and a.has("weight")
 	if op == "impulse": return a.size() == 2 and number(a.get("value"), -10, 10)
 	if op == "sm_config":
 		if not a.get("start_mode", "default") in START_MODES: return false
@@ -128,7 +140,12 @@ static func valid_edit(a: Dictionary) -> bool:
 	if not valid_id(a.get("id")): return false
 	match op:
 		"playback":
-			return a.size() == 5 and a.get("loop") is bool and number(a.get("speed"), -1, 100) and (a.speed == -1 or a.speed >= 0) and number(a.get("launch"), 0, 50)
+			if not (a.get("loop") is bool and number(a.get("speed"), -1, 100) and (a.speed == -1 or a.speed >= 0) and number(a.get("launch"), 0, 50)):
+				return false
+			if a.has("clip_speed") and not number(a.clip_speed, 0.05, 5.0): return false
+			if a.has("speed_var") and a.speed_var != "" and not valid_id(a.speed_var): return false
+			if a.has("mirror") and not a.mirror is bool: return false
+			return a.keys().all(func(k): return k in ["op", "id", "loop", "speed", "launch", "clip_speed", "speed_var", "mirror"])
 		"physics":
 			return a.size() == 6 + int(a.has("ccd")) + int(a.has("friction")) + int(a.has("drive")) + int(a.has("damping")) and a.get("ccd", false) is bool and a.get("mode") in PHYSICS_MODES and number(a.get("gravity"), 0.1, 100) and number(a.get("speed"), 0, 100) and number(a.get("launch"), 0, 50) and number(a.get("friction", 1.0), 0, 1) and number(a.get("drive", 0.0), 0, 3) and number(a.get("damping", 0.1), 0, 60)
 		"variable":
@@ -144,11 +161,39 @@ static func valid_edit(a: Dictionary) -> bool:
 		"duplicate":
 			return a.size() == 3 and valid_id(a.get("from")) and a.id != a.from
 		"blend":
-			if a.size() != 4 or a.get("mode") not in ["off", "speed", "direction"] or not a.get("clips") is Array: return false
-			if a.clips.size() != {"off": 0, "speed": 2, "direction": 4}[a.mode]: return false
+			var bmode = a.get("mode")
+			if bmode not in BLEND_MODES or not a.get("clips") is Array: return false
+			if bmode in ["off", "speed", "direction"]:
+				if a.size() != 4 or a.clips.size() != {"off": 0, "speed": 2, "direction": 4}[bmode]: return false
+			elif bmode == "var_1d":
+				if not valid_id(a.get("param_x")) or not number(a.get("min_x", 0.0), -100000, 100000) or not number(a.get("max_x", 1.0), -100000, 100000): return false
+				if float(a.get("max_x", 1.0)) <= float(a.get("min_x", 0.0)) or a.clips.size() < 2 or a.clips.size() > 8: return false
+			elif bmode == "var_2d":
+				if not valid_id(a.get("param_x")) or not valid_id(a.get("param_y")): return false
+				if not number(a.get("min_x", -1.0), -100000, 100000) or not number(a.get("max_x", 1.0), -100000, 100000): return false
+				if not number(a.get("min_y", -1.0), -100000, 100000) or not number(a.get("max_y", 1.0), -100000, 100000): return false
+				if float(a.get("max_x", 1.0)) <= float(a.get("min_x", -1.0)) or float(a.get("max_y", 1.0)) <= float(a.get("min_y", -1.0)) or a.clips.size() != 4: return false
+			return a.clips.all(func(v): return valid_id(v))
+		"selector":
+			if not a.get("clips") is Array: return false
+			if a.clips.is_empty(): return true
+			if not valid_id(a.get("var_id")) or a.clips.size() > 16: return false
 			return a.clips.all(func(v): return valid_id(v))
 		"layer":
-			return a.size() == 6 and valid_id(a.get("clip")) and a.get("bone") is String and a.bone.length() <= 120 and number(a.get("weight"), 0, 1) and a.get("additive") is bool
+			if a.has("weight_var") and a.weight_var != "" and not valid_id(a.weight_var): return false
+			if not a.keys().all(func(k): return k in ["op", "id", "clip", "bone", "weight", "additive", "weight_var"]): return false
+			return valid_id(a.get("clip")) and a.get("bone") is String and a.bone.length() <= 120 and number(a.get("weight"), 0, 1) and a.get("additive") is bool
+		"state_group":
+			return a.get("group", "") is String and str(a.get("group", "")).length() <= 60 and not "\n" in str(a.get("group", ""))
+		"state_actions":
+			for field in ["on_enter_set", "on_exit_set"]:
+				if a.has(field):
+					if not a[field] is Dictionary or a[field].size() > 32: return false
+					for vk in a[field]:
+						if not valid_id(vk): return false
+						var vv = a[field][vk]
+						if not (vv is bool or vv is int or (vv is float and is_finite(vv))): return false
+			return true
 		"state", "move":
 			if not number(a.get("x"), -20000, 20000) or not number(a.get("y"), -20000, 20000): return false
 			if op == "move": return a.size() == 4
@@ -196,7 +241,11 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 			if a.has("random_trans_event"): doc.random_trans_event = a.random_trans_event
 		"playback":
 			if not nodes.has(id): return "재생 설정을 적용할 상태를 선택하세요."
-			nodes[id].playback = {"loop": a.loop, "speed": a.speed, "launch": a.launch}
+			var pb := {"loop": a.loop, "speed": a.speed, "launch": a.launch}
+			if a.has("clip_speed"): pb.clip_speed = float(a.clip_speed)
+			if a.has("speed_var") and str(a.speed_var) != "": pb.speed_var = str(a.speed_var)
+			if a.get("mirror", false): pb.mirror = true
+			nodes[id].playback = pb
 		"physics":
 			if not nodes.has(id): return "물리 설정을 적용할 상태를 선택하세요."
 			nodes[id].physics = {"mode": a.mode, "speed": float(a.speed), "launch": float(a.launch), "gravity": float(a.gravity)}
@@ -230,11 +279,45 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 		"blend":
 			if not nodes.has(id) or not a.clips.all(func(k): return nodes.has(k)): return "블렌드 상태를 확인하세요."
 			if a.mode == "off": nodes[id].erase("blend")
-			else: nodes[id].blend = {"mode": a.mode, "clips": a.clips.duplicate()}
+			else:
+				var brec := {"mode": a.mode, "clips": a.clips.duplicate()}
+				if a.mode == "var_1d":
+					brec.param_x = a.param_x
+					brec.min_x = float(a.get("min_x", 0.0))
+					brec.max_x = float(a.get("max_x", 1.0))
+				elif a.mode == "var_2d":
+					brec.param_x = a.param_x
+					brec.param_y = a.param_y
+					brec.min_x = float(a.get("min_x", -1.0))
+					brec.max_x = float(a.get("max_x", 1.0))
+					brec.min_y = float(a.get("min_y", -1.0))
+					brec.max_y = float(a.get("max_y", 1.0))
+				nodes[id].blend = brec
+		"selector":
+			if not nodes.has(id) or not a.clips.all(func(k): return nodes.has(k)): return "셀렉터 상태를 확인하세요."
+			if a.clips.is_empty(): nodes[id].erase("selector")
+			else: nodes[id].selector = {"var_id": str(a.var_id), "clips": a.clips.duplicate()}
 		"layer":
 			if not nodes.has(id) or not nodes.has(a.clip): return "레이어 상태를 확인하세요."
-			if a.weight == 0: nodes[id].erase("layer")
-			else: nodes[id].layer = {"clip": a.clip, "bone": a.bone, "weight": a.weight, "additive": a.additive}
+			var wvar: String = str(a.get("weight_var", "")).strip_edges()
+			if a.weight == 0 and wvar == "": nodes[id].erase("layer")
+			else:
+				var lrec := {"clip": a.clip, "bone": a.bone, "weight": float(a.weight), "additive": a.additive}
+				if wvar != "": lrec.weight_var = wvar
+				nodes[id].layer = lrec
+		"state_group":
+			if not nodes.has(id): return "지정한 상태가 없습니다."
+			var grp: String = str(a.get("group", "")).strip_edges()
+			if grp == "": nodes[id].erase("group")
+			else: nodes[id].group = grp
+		"state_actions":
+			if not nodes.has(id): return "지정한 상태가 없습니다."
+			var ent: Dictionary = a.get("on_enter_set", {})
+			var ext: Dictionary = a.get("on_exit_set", {})
+			if ent.is_empty(): nodes[id].erase("on_enter_set")
+			else: nodes[id].on_enter_set = ent.duplicate(true)
+			if ext.is_empty(): nodes[id].erase("on_exit_set")
+			else: nodes[id].on_exit_set = ext.duplicate(true)
 		"state_notify":
 			if not nodes.has(id): return "지정한 상태가 없습니다."
 			var en: String = str(a.get("enter_event", "")).strip_edges()
@@ -287,8 +370,8 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 				"remove":
 					for key in nodes:
 						if key == id: continue
-						if id in nodes[key].get("blend", {}).get("clips", []) or nodes[key].get("layer", {}).get("clip") == id:
-							return "참조 중인 블렌드 또는 레이어를 먼저 해제하세요."
+						if id in nodes[key].get("blend", {}).get("clips", []) or id in nodes[key].get("selector", {}).get("clips", []) or nodes[key].get("layer", {}).get("clip") == id:
+							return "참조 중인 블렌드, 셀렉터 또는 레이어를 먼저 해제하세요."
 					nodes.erase(id)
 					for key in edges.keys():
 						if edges[key].from == id or edges[key].to == id: edges.erase(key)
@@ -299,8 +382,20 @@ static func edit(doc: Dictionary, a: Dictionary) -> String:
 static func unreachable(doc: Dictionary) -> Array:
 	var seen := {doc.start: true}
 	var queue := [doc.start, "*"]
+	var mark_ref := func(sid: String):
+		if sid != "" and doc.nodes.has(sid) and not seen.has(sid):
+			seen[sid] = true
+			queue.append(sid)
 	while queue.size():
 		var id = queue.pop_back()
+		if doc.nodes.has(id):
+			var n: Dictionary = doc.nodes[id]
+			for c in n.get("blend", {}).get("clips", []):
+				mark_ref.call(str(c))
+			for c in n.get("selector", {}).get("clips", []):
+				mark_ref.call(str(c))
+			if n.has("layer"):
+				mark_ref.call(str(n.layer.get("clip", "")))
 		for e in doc.edges.values():
 			if e.get("disabled", false): continue
 			if e.from == id and not seen.has(e.to):

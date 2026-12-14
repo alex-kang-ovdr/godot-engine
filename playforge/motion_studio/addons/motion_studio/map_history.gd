@@ -11,7 +11,8 @@ const TITLES := {
 	"floor":"바닥 추가","lighting":"조명 추가","character":"캐릭터 배치","bind":"모션 연결",
 	"camera":"카메라 추가","speed":"속도 적용","save":"맵 저장","play":"플레이",
 	"input":"키 입력","orbit":"시점 회전","zoom":"거리 조절","stop":"편집 복귀"}
-const LIMIT := 512
+const LIMIT := 1024
+const MAX_HISTORY_BYTES := 1048576
 const RUNTIME_ONLY_OPS := ["play", "input", "orbit", "zoom", "stop", "event"]
 const RUNTIME_GRAPH_OPS := ["set_flag", "set_var", "impulse"]
 
@@ -126,8 +127,8 @@ func save() -> String:
 		path = target_dir+name+"_%d.json"%n
 		n+=1
 	var encoded := JSON.stringify(document(),"  ",false,true)
-	if encoded.to_utf8_buffer().size()>524288:
-		return "이력이 512 KiB를 넘습니다. 설명 길이를 줄이세요."
+	if encoded.to_utf8_buffer().size()>MAX_HISTORY_BYTES:
+		return "이력이 1 MiB를 넘습니다. 설명 길이를 줄이세요."
 	var out := FileAccess.open(path+".tmp",FileAccess.WRITE)
 	if out==null: return "작업 이력을 쓸 수 없습니다."
 	out.store_string(encoded)
@@ -153,8 +154,8 @@ func save_atomic(doc_sync, target_file: String = "", owner_id: String = "", fenc
 			n += 1
 	var path := target_dir + name
 	var encoded := JSON.stringify(document(), "  ", false, true)
-	if encoded.to_utf8_buffer().size() > 524288:
-		return {"ok": false, "error_code": "SIZE_LIMIT", "message": "이력이 512 KiB를 넘습니다. 설명 길이를 줄이세요."}
+	if encoded.to_utf8_buffer().size() > MAX_HISTORY_BYTES:
+		return {"ok": false, "error_code": "SIZE_LIMIT", "message": "이력이 1 MiB를 넘습니다. 설명 길이를 줄이세요."}
 	var res: Dictionary = doc_sync.atomic_save(path, encoded, base_sha256, client_save_id, fencing_token, owner_id)
 	if not bool(res.get("ok", false)):
 		return res
@@ -170,7 +171,7 @@ func read_file(name: String) -> String:
 	if not name.is_valid_filename() or name.get_file()!=name or not name.ends_with(".json"): return "이력 파일명을 확인하세요."
 	var rpath := resolve_read_path(name)
 	var file := FileAccess.open(rpath,FileAccess.READ)
-	if file==null or file.get_length()>524288: return "이력 파일을 읽을 수 없습니다."
+	if file==null or file.get_length()>MAX_HISTORY_BYTES: return "이력 파일을 읽을 수 없습니다."
 	var parser := JSON.new()
 	if parser.parse(file.get_as_text())!=OK: return "손상된 이력입니다. 이전 저장본을 선택하세요."
 	var data = parser.data

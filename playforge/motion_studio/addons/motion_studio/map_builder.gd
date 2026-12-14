@@ -128,6 +128,9 @@ func edit_graph(args: Dictionary) -> bool:
 				error = "서로 다른 본을 지정하세요. 발목 위에는 무릎과 허벅지 본이 필요합니다."
 				return false
 			used.append(idx)
+		if args.get("look_bone", "") != "" and rig.find_bone(args.look_bone) < 0:
+			error = "LookAt 대상 본을 찾을 수 없습니다."
+			return false
 	var next: Dictionary = actor.graph.duplicate(true)
 	error = Graph.edit(next,args)
 	if error: return false
@@ -137,15 +140,19 @@ func edit_graph(args: Dictionary) -> bool:
 			if edge.has("key") and layout.values().any(func(pair): return edge.key in pair):
 				error = "입력에 이미 연결된 키입니다 · "+edge.key
 				return false
-	if args.op=="playback" and (actor.running or actor.uses_physics()):
-		error = "기본 컨트롤러의 편집 모드에서 재생 설정을 변경하세요."
+	if args.op=="playback" and actor.running:
+		error = "편집 모드에서 재생 설정을 변경하세요."
 		return false
+	if args.op=="playback" and actor.uses_physics() and not (args.has("clip_speed") or args.has("speed_var") or args.has("mirror")):
+		if args.speed != -1 or args.launch != 0:
+			error = "기본 컨트롤러의 편집 모드에서 재생 설정을 변경하세요."
+			return false
 	if args.op in ["remove","physics"] and actor.uses_physics()!=actor.uses_physics(next):
 		if actor.running:
 			error = "테스트를 중지한 뒤 상태 물리를 변경하세요."
 			return false
 		if not change_layout(next,actor.uses_physics(next),false): return false
-	if args.op=="layer" and args.weight>0 and actor.get_node(skeleton_path).find_bone(args.bone)<0:
+	if args.op=="layer" and (args.weight>0 or str(args.get("weight_var",""))!="") and actor.get_node(skeleton_path).find_bone(args.bone)<0:
 		error = "마스크를 시작할 본을 선택하세요."
 		return false
 	if actor.running and (next.nodes.is_empty() or next.nodes.keys().any(func(id): return not bindings.has(id))):
@@ -460,9 +467,8 @@ func add_camera(world: Node3D):
 	camera.name = "FollowCamera"
 	camera.fov = 45
 	camera.near = 0.05
-	camera.position = Vector3(0,1.9,4.25)
 	world.add_child(camera)
-	camera.look_at(Vector3(0,1.16,0))
+	camera.look_at_from_position(Vector3(0,1.9,4.25), Vector3(0,1.16,0))
 	camera.current = true
 
 func pack(world: Node3D) -> PackedScene:

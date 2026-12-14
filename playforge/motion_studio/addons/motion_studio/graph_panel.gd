@@ -73,6 +73,7 @@ class FlowViewCanvas extends Control:
 		var layout_state := func(sid: String, parent_key: String, depth: int) -> float:
 			var n: Dictionary = doc.nodes[sid]
 			var skey := "state:" + sid
+			var has_sel := n.has("selector")
 			var has_blend := n.has("blend")
 			var has_layer := n.has("layer")
 			var clip_name := str(bindings.get(sid, "Unbound"))
@@ -81,7 +82,12 @@ class FlowViewCanvas extends Control:
 			if not collapsed.get(skey, false):
 				var child_depth := depth + 1
 				var parent_for_clip := skey
-				if has_blend:
+				if has_sel:
+					var slkey := "sel:" + sid
+					add_node.call(slkey, skey, "Selector (%s)" % str(n.selector.get("var_id", "")), "%d clips" % n.selector.get("clips", []).size(), "generator", sid, child_depth, next_y[0], true)
+					parent_for_clip = slkey
+					child_depth += 1
+				elif has_blend:
 					var bkey := "blend:" + sid
 					add_node.call(bkey, skey, "Blend (%s)" % n.blend.mode, "%d clips" % n.blend.clips.size(), "blend", sid, child_depth, next_y[0], true)
 					parent_for_clip = bkey
@@ -89,10 +95,11 @@ class FlowViewCanvas extends Control:
 				add_node.call("clip:" + sid, parent_for_clip, clip_name, "hkbClipGenerator", "clip", sid, child_depth, next_y[0], false)
 				next_y[0] += box_h + row_gap
 				if has_layer:
-					add_node.call("layer:" + sid, skey, "Layer: " + str(n.layer.clip), "w=%.2f" % float(n.layer.weight), "blend", sid, depth + 1, next_y[0], false)
+					var wtxt := str(n.layer.weight_var) if str(n.layer.get("weight_var", "")) != "" else ("w=%.2f" % float(n.layer.weight))
+					add_node.call("layer:" + sid, skey, "Layer: " + str(n.layer.clip), wtxt, "blend", sid, depth + 1, next_y[0], false)
 					next_y[0] += box_h + row_gap
 				if has_mod:
-					add_node.call("mod:" + sid, skey, "PoseModifier", "FootIK / Torso", "modifier", sid, depth + 1, next_y[0], false)
+					add_node.call("mod:" + sid, skey, "PoseModifier", "FootIK / LookAt", "modifier", sid, depth + 1, next_y[0], false)
 					next_y[0] += box_h + row_gap
 			else:
 				next_y[0] += box_h + row_gap
@@ -108,8 +115,36 @@ class FlowViewCanvas extends Control:
 			var state_ids: Array = doc.nodes.keys()
 			var y_start: float = next_y[0]
 			if not collapsed.get(sm_key, false):
+				var grouped := {}
+				var group_order := []
 				for sid in state_ids:
-					layout_state.call(sid, sm_key, 1)
+					var gname: String = str(doc.nodes[sid].get("group", ""))
+					if not grouped.has(gname):
+						grouped[gname] = []
+						group_order.append(gname)
+				if group_order.size() == 1 and group_order[0] == "":
+					for sid in state_ids:
+						layout_state.call(sid, sm_key, 1)
+				else:
+					for sid in state_ids:
+						var gname: String = str(doc.nodes[sid].get("group", ""))
+						grouped[gname].append(sid)
+					for gname_v in group_order:
+						var gname: String = str(gname_v)
+						var gmembers: Array = grouped[gname]
+						if gname == "":
+							for sid in gmembers:
+								layout_state.call(sid, sm_key, 1)
+						else:
+							var gkey := "subsm:" + gname
+							var gy0: float = next_y[0]
+							if not collapsed.get(gkey, false):
+								for sid in gmembers:
+									layout_state.call(sid, gkey, 2)
+							else:
+								next_y[0] += box_h + row_gap
+							var gy_mid := (gy0 + maxf(gy0, next_y[0] - box_h - row_gap)) * 0.5
+							add_node.call(gkey, sm_key, "Sub-SM: " + gname, "%d states" % gmembers.size(), "state_machine", str(gmembers[0]), 1, gy_mid, true)
 			else:
 				next_y[0] += box_h + row_gap
 			var y_mid := (y_start + maxf(y_start, next_y[0] - box_h - row_gap)) * 0.5
@@ -285,6 +320,9 @@ var content_root := VBoxContainer.new()
 var docked: bool = false
 var view_mode: int = ViewMode.GRAPH
 var flow_root_state: String = ""
+var current_sub_sm: String = ""
+var breadcrumb_bar: HFlowContainer
+var state_edges_list: ItemList
 var canvas := GraphEdit.new()
 var flow_canvas: FlowViewCanvas
 var btn_graph_view: Button
@@ -396,7 +434,9 @@ func _ready():
 	btn_flow_view = button(hat_bar, "Flow (F)", func(): set_view_mode(ViewMode.FLOW, ""), "F: 포즈 흐름 Flow View (Shift+F: 선택 상태 루트)")
 	button(hat_bar, "Parent", func():
 		flow_root_state = ""
-		if view_mode == ViewMode.FLOW:
+		if current_sub_sm != "":
+			set_sub_sm("")
+		elif view_mode == ViewMode.FLOW:
 			flow_canvas.rebuild_layout()
 			flow_canvas.zoom_extents(false)
 		else:
@@ -458,6 +498,12 @@ func _ready():
 		confirm.popup_centered())
 	button(bar, "취소", func(): studio.action("undo"), "Ctrl+Z")
 	button(bar, "다시 실행", func(): studio.action("redo"), "Ctrl+Y")
+
+	# --- HAT Sub-StateMachine Breadcrumb Bar (Root > Sub-SM) ---
+	breadcrumb_bar = HFlowContainer.new()
+	breadcrumb_bar.add_theme_constant_override("h_separation", 4)
+	breadcrumb_bar.add_theme_constant_override("v_separation", 2)
+	content_root.add_child(breadcrumb_bar)
 
 	# --- Main Split: GraphEdit / FlowView + Scratchpad/Inspector ---
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -603,6 +649,16 @@ func _ready():
 		var eid := selected(edges)
 		if eid != "" and is_instance_valid(studio):
 			studio.raise_event_live(eid))
+
+	control(side, Label.new()).text = "선택 상태 연결 전이 (클릭 시 편집)"
+	state_edges_list = ItemList.new()
+	state_edges_list.custom_minimum_size.y = 72
+	state_edges_list.item_selected.connect(func(idx: int):
+		var eid: String = str(state_edges_list.get_item_metadata(idx))
+		if eid != "":
+			choose(edges, eid)
+			read_edge(edges.selected))
+	side.add_child(state_edges_list)
 
 	# Review #hashtag note field for selected state (hkReviewList parity)
 	var note_row := HBoxContainer.new()
@@ -910,11 +966,60 @@ func delete_selected():
 	elif state_id != "" and graph_cache.get("nodes", {}).has(state_id):
 		edit({"op": "remove", "id": state_id})
 
+func set_sub_sm(group_name: String):
+	current_sub_sm = group_name
+	graph_cache = {}
+	sync_graph()
+	call_deferred("zoom_extents_all")
+
+func _rebuild_breadcrumbs(doc: Dictionary):
+	if not is_instance_valid(breadcrumb_bar):
+		return
+	for ch in breadcrumb_bar.get_children():
+		ch.queue_free()
+	var groups := []
+	for sid in doc.get("nodes", {}):
+		var g: String = str(doc.nodes[sid].get("group", ""))
+		if g != "" and g not in groups:
+			groups.append(g)
+	var root_btn := Button.new()
+	root_btn.text = "Root (%d)" % doc.get("nodes", {}).size()
+	root_btn.modulate = Color("74f3d0") if current_sub_sm == "" else Color.WHITE
+	root_btn.pressed.connect(func(): set_sub_sm(""))
+	breadcrumb_bar.add_child(root_btn)
+	for g in groups:
+		var sep := Label.new()
+		sep.text = ">"
+		sep.add_theme_color_override("font_color", Color("6b87a8"))
+		breadcrumb_bar.add_child(sep)
+		var gname: String = g
+		var gb := Button.new()
+		gb.text = gname
+		gb.modulate = Color("74f3d0") if current_sub_sm == gname else Color("c0edc2")
+		gb.pressed.connect(func(): set_sub_sm(gname))
+		breadcrumb_bar.add_child(gb)
+
+func _refresh_state_edges_list():
+	if not is_instance_valid(state_edges_list) or graph_cache.is_empty():
+		return
+	state_edges_list.clear()
+	if state_id == "":
+		return
+	for eid in graph_cache.get("edges", {}):
+		var e: Dictionary = graph_cache.edges[eid]
+		if e.from == state_id or e.from == "*" or e.to == state_id:
+			var dir_tag := "OUT" if e.from == state_id else ("WILD" if e.from == "*" else "IN")
+			var idx := state_edges_list.add_item("[%s] %s: %s→%s (%s)" % [dir_tag, eid, e.from, e.to, e.get("event_name", e.when)])
+			state_edges_list.set_item_metadata(idx, eid)
+
 func drilldown_state(sid: String):
 	if not graph_cache.get("nodes", {}).has(sid):
 		return
 	var n: Dictionary = graph_cache.nodes[sid]
-	if Input.is_key_pressed(KEY_SHIFT) and (n.has("blend") or n.has("layer")):
+	var grp: String = str(n.get("group", ""))
+	if current_sub_sm == "" and grp != "":
+		set_sub_sm(grp)
+	elif Input.is_key_pressed(KEY_SHIFT) and (n.has("blend") or n.has("layer") or n.has("selector")):
 		edit_mix()
 	else:
 		focus_scratchpad()
@@ -1232,9 +1337,9 @@ func edit_flag():
 		return
 	var dialog := ConfirmationDialog.new()
 	(studio if docked else self).add_child(dialog)
-	dialog.title = "현재 값 변경" if playing else "전이 조건 · 논리 변수"
+	dialog.title = "현재 값 변경" if playing else "전이 조건 · 타입 변수 (bool/int/float)"
 	var box := VBoxContainer.new()
-	box.custom_minimum_size.x = 300
+	box.custom_minimum_size.x = 320
 	dialog.add_child(box)
 	var picker := OptionButton.new()
 	box.add_child(picker)
@@ -1247,29 +1352,53 @@ func edit_flag():
 	lbl.max_length = 60
 	lbl.editable = not playing
 	box.add_child(lbl)
+	var type_picker := OptionButton.new()
+	for vt in Graph.VAR_TYPES:
+		option(type_picker, vt, vt)
+	type_picker.disabled = playing
+	box.add_child(type_picker)
 	var value := CheckBox.new()
-	value.text = "현재 값" if playing else "시작 값"
+	value.text = "현재 값 (bool)" if playing else "시작 값 (bool)"
 	box.add_child(value)
+	var num_val := SpinBox.new()
+	num_val.min_value = -10000.0
+	num_val.max_value = 10000.0
+	num_val.step = 0.05
+	box.add_child(num_val)
+	var update_vt := func():
+		var vt := selected(type_picker)
+		value.visible = vt == "bool"
+		num_val.visible = vt != "bool"
+		num_val.step = 1.0 if vt == "int" else 0.05
+	type_picker.item_selected.connect(func(_i): update_vt.call())
 	var remove = button(box, "삭제", func():
 		edit({"op": "erase_flag", "id": selected(picker)})
 		dialog.hide())
-	var refresh_cb := func(i):
+	var refresh_cb := func(_i):
 		var id := selected(picker)
-		lbl.text = flags.get(id, {}).get("name", "")
-		value.button_pressed = current_actor.flags.get(id, false) if playing else flags.get(id, {}).get("value", false)
-		remove.visible = not playing and i > 0
+		var spec: Dictionary = flags.get(id, {})
+		lbl.text = spec.get("name", "")
+		var vtype := str(spec.get("type", Graph.infer_var_type(spec.get("value", false))))
+		choose(type_picker, vtype)
+		var cur = current_actor.variables.get(id, spec.get("value", false)) if playing else spec.get("value", false)
+		value.button_pressed = bool(cur)
+		num_val.value = 0.0 if cur is bool else float(cur)
+		update_vt.call()
+		remove.visible = not playing and picker.selected > 0
 	picker.item_selected.connect(refresh_cb)
 	refresh_cb.call(picker.selected)
 	dialog.confirmed.connect(func():
 		var id := selected(picker)
+		var vt := selected(type_picker)
+		var out_val = value.button_pressed if vt == "bool" else (int(round(num_val.value)) if vt == "int" else float(num_val.value))
 		if playing:
-			edit({"op": "set_flag", "id": id, "value": value.button_pressed})
+			edit({"op": "set_var", "id": id, "value": out_val})
 		else:
 			if not id:
 				id = "V" + str(graph_cache.revision + 1)
 				while flags.has(id):
 					id += "_"
-			edit({"op": "variable", "id": id, "name": lbl.text, "value": value.button_pressed}))
+			edit({"op": "variable", "id": id, "name": lbl.text, "type": vt, "value": out_val}))
 	dialog.visibility_changed.connect(func():
 		if not dialog.visible:
 			dialog.queue_free())
@@ -1468,10 +1597,24 @@ func edit_mix():
 	box.custom_minimum_size.x = 360
 	dialog.add_child(box)
 	var mode := OptionButton.new()
-	for s in ["기본 클립", "속도 · 저속, 고속", "방향 · 앞, 오른쪽, 뒤, 왼쪽"]:
+	for s in ["기본 클립", "속도 · 저속, 고속", "방향 · 앞, 오른쪽, 뒤, 왼쪽", "변수 1D 블렌드 (var_1d)", "변수 2D 블렌드 (var_2d)", "매뉴얼 셀렉터 (selector)"]:
 		mode.add_item(s)
-	mode.select(["off", "speed", "direction"].find(node.get("blend", {}).get("mode", "off")))
+	var init_idx := 5 if node.has("selector") else ["off", "speed", "direction", "var_1d", "var_2d"].find(node.get("blend", {}).get("mode", "off"))
+	mode.select(maxi(0, init_idx))
 	box.add_child(mode)
+	var var_row := HBoxContainer.new()
+	box.add_child(var_row)
+	var var_x := OptionButton.new()
+	var var_y := OptionButton.new()
+	for vk in graph_cache.get("variables", {}):
+		option(var_x, vk, vk)
+		option(var_y, vk, vk)
+	choose(var_x, str(node.get("selector", {}).get("var_id", node.get("blend", {}).get("param_x", ""))))
+	choose(var_y, str(node.get("blend", {}).get("param_y", "")))
+	var_x.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var_y.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var_row.add_child(var_x)
+	var_row.add_child(var_y)
 	var choices := []
 	for i in 5:
 		if i == 4:
@@ -1480,12 +1623,18 @@ func edit_mix():
 		box.add_child(picker)
 		for key in graph_cache.nodes:
 			option(picker, graph_cache.nodes[key].name + " · " + key, key)
-		var values: Array = node.get("blend", {}).get("clips", [])
+		var values: Array = node.get("selector", {}).get("clips", node.get("blend", {}).get("clips", []))
 		choose(picker, node.get("layer", {}).get("clip", id) if i == 4 else values[i] if i < values.size() else id)
 		choices.append(picker)
 	var update := func(index):
+		var show_cnt := 0
+		if index == 1: show_cnt = 2
+		elif index in [2, 4]: show_cnt = 4
+		elif index in [3, 5]: show_cnt = 3
 		for j in 4:
-			choices[j].visible = j < index * 2
+			choices[j].visible = j < show_cnt
+		var_row.visible = index in [3, 4, 5]
+		var_y.visible = index == 4
 	mode.item_selected.connect(update)
 	update.call(mode.selected)
 	var bone := OptionButton.new()
@@ -1499,18 +1648,48 @@ func edit_mix():
 	weight.step = 0.05
 	weight.value = node.get("layer", {}).get("weight", 0)
 	box.add_child(weight)
+	var weight_var := OptionButton.new()
+	option(weight_var, "동적 가중치 변수 없음", "")
+	for vk in graph_cache.get("variables", {}):
+		option(weight_var, "Weight Var: " + vk, vk)
+	choose(weight_var, str(node.get("layer", {}).get("weight_var", "")))
+	box.add_child(weight_var)
 	var additive := CheckBox.new()
 	additive.text = "가산 혼합"
 	additive.button_pressed = node.get("layer", {}).get("additive", false)
 	box.add_child(additive)
 	dialog.confirmed.connect(func():
-		var clips := []
-		for i in mode.selected * 2:
-			clips.append(selected(choices[i]))
-		if mode.selected or node.has("blend"):
-			edit({"op": "blend", "id": id, "mode": ["off", "speed", "direction"][mode.selected], "clips": clips})
-		if weight.value or node.has("layer"):
-			edit({"op": "layer", "id": id, "clip": selected(choices[4]), "bone": selected(bone), "weight": weight.value, "additive": additive.button_pressed})
+		var idx := mode.selected
+		if idx == 5:
+			var sclips := []
+			for i in 3:
+				if choices[i].visible: sclips.append(selected(choices[i]))
+			if selected(var_x) != "":
+				edit({"op": "selector", "id": id, "var_id": selected(var_x), "clips": sclips})
+		else:
+			if node.has("selector"):
+				edit({"op": "selector", "id": id, "var_id": "", "clips": []})
+			var mnames := ["off", "speed", "direction", "var_1d", "var_2d"]
+			var mname: String = mnames[idx]
+			var clips := []
+			for j in 4:
+				if choices[j].visible: clips.append(selected(choices[j]))
+			if idx > 0 or node.has("blend"):
+				var bargs := {"op": "blend", "id": id, "mode": mname, "clips": clips}
+				if mname == "var_1d":
+					bargs.param_x = selected(var_x)
+					bargs.min_x = float(graph_cache.variables.get(bargs.param_x, {}).get("min", 0.0))
+					bargs.max_x = float(graph_cache.variables.get(bargs.param_x, {}).get("max", 6.0))
+				elif mname == "var_2d":
+					bargs.param_x = selected(var_x)
+					bargs.param_y = selected(var_y)
+					bargs.min_x = -1.0; bargs.max_x = 1.0; bargs.min_y = -1.0; bargs.max_y = 1.0
+				edit(bargs)
+		var wv := selected(weight_var)
+		if weight.value > 0 or wv != "" or node.has("layer"):
+			var largs := {"op": "layer", "id": id, "clip": selected(choices[4]), "bone": selected(bone), "weight": weight.value, "additive": additive.button_pressed}
+			if wv != "": largs.weight_var = wv
+			edit(largs)
 		dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered()
@@ -1611,6 +1790,7 @@ func focus_state(id: String, select_graph: bool):
 				child.selected = str(child.name) == id
 	if is_instance_valid(flow_canvas):
 		flow_canvas.queue_redraw()
+	_refresh_state_edges_list()
 
 func edit_has_state_and_sm():
 	if not is_instance_valid(current_actor) or not graph_cache.nodes.has(state_id):
@@ -1618,11 +1798,17 @@ func edit_has_state_and_sm():
 	var id := state_id
 	var node: Dictionary = graph_cache.nodes[id]
 	var dialog := ConfirmationDialog.new()
-	dialog.title = "%s · HAS 2015.1 State Notify, Clip Triggers & StateMachine" % node.name
+	dialog.title = "%s · HAS 2015.1 State Notify, Triggers & Sub-SM" % node.name
 	(studio if docked else self).add_child(dialog)
 	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(440, 380)
+	box.custom_minimum_size = Vector2(440, 420)
 	dialog.add_child(box)
+
+	control(box, Label.new()).text = "Sub-StateMachine Group (예: Locomotion, Jump, Cover)"
+	var grp_edit := LineEdit.new()
+	grp_edit.placeholder_text = "Sub-SM Group 이름 (빈 값이면 Root)"
+	grp_edit.text = str(node.get("group", ""))
+	box.add_child(grp_edit)
 
 	control(box, Label.new()).text = "State Enter / Exit Notify Events (HAS Manual p.47)"
 	var enter_edit := LineEdit.new()
@@ -1691,6 +1877,7 @@ func edit_has_state_and_sm():
 	box.add_child(rnd_edit)
 
 	dialog.confirmed.connect(func():
+		edit({"op": "state_group", "id": id, "group": grp_edit.text.strip_edges()})
 		edit({"op": "state_notify", "id": id, "enter_event": enter_edit.text.strip_edges(), "exit_event": exit_edit.text.strip_edges()})
 		edit({"op": "triggers", "id": id, "items": triggers_copy})
 		edit({"op": "sm_config", "start_mode": selected(sm_mode), "return_prev_event": ret_edit.text.strip_edges(), "random_trans_event": rnd_edit.text.strip_edges()}))
@@ -1818,27 +2005,39 @@ func sync_graph():
 	option(source, "모든 상태 (*)", "*")
 	for id in doc.nodes:
 		var data = doc.nodes[id]
+		for box in [source, target]:
+			option(box, data.name + " · " + id, id)
+		var grp_str: String = str(data.get("group", ""))
+		if current_sub_sm != "" and grp_str != current_sub_sm:
+			continue
 		var node := GraphNode.new()
 		node.name = id
 		node.title = ("★ " if id == doc.start else "") + data.name
+		if grp_str != "" and current_sub_sm == "":
+			node.title = "[%s] %s" % [grp_str, node.title]
 		if data.has("physics") and data.physics.mode != "motion":
 			node.title += " · " + data.physics.mode
-		if data.has("blend"):
-			node.title += " [Blend]"
+		var badges := []
+		if data.has("blend"): badges.append("Blend:" + str(data.blend.mode))
+		if data.has("selector"): badges.append("Sel:" + str(data.selector.var_id))
+		if data.has("layer"): badges.append("Layer:" + str(data.layer.clip))
+		if data.get("playback", {}).get("mirror", false): badges.append("Mirror")
 		node.position_offset = Vector2(data.x, data.y)
-		node.custom_minimum_size.x = 172
+		node.custom_minimum_size.x = 184
 		var clip_lbl: Label = control(node, Label.new())
 		clip_lbl.text = id + "  ·  " + str(studio.builder.bindings.get(id, "미연결"))
+		if not badges.is_empty():
+			clip_lbl.text += "\n[" + " | ".join(badges) + "]"
 		clip_lbl.add_theme_color_override("font_color", HatShortcuts.NODE_COLORS.clip)
 		node.set_slot(0, true, 0, HatShortcuts.NODE_COLORS.blend, true, 0, HatShortcuts.NODE_COLORS.state_machine)
 		canvas.add_child(node)
-		for box in [source, target]:
-			option(box, data.name + " · " + id, id)
 	for id in doc.edges:
 		var e = doc.edges[id]
 		option(edges, "%s  %s → %s  ·  %s  %s" % [id, e.from, e.to, e.when, e.get("key", "")], id)
-		if e.from != "*" and not canvas.is_node_connected(e.from, 0, e.to, 0):
+		if e.from != "*" and canvas.has_node(NodePath(e.from)) and canvas.has_node(NodePath(e.to)) and not canvas.is_node_connected(e.from, 0, e.to, 0):
 			canvas.connect_node(e.from, 0, e.to, 0)
+	_rebuild_breadcrumbs(doc)
+	_refresh_state_edges_list()
 	choose(edges, old)
 	read_edge(edges.selected)
 	if not doc.nodes.has(state_id):

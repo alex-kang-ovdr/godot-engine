@@ -15,6 +15,15 @@ var pose := PackedFloat32Array()
 var capture := false
 var pelvis := -1
 var drop := 0.0
+var look_bone := -1
+var spine_bone := -1
+var aim_x_var := ""
+var aim_y_var := ""
+var aim_weight := 0.0
+var aim_max_yaw := 55.0
+var aim_max_pitch := 35.0
+var look_yaw := 0.0
+var look_pitch := 0.0
 
 func configure(body: CharacterBody3D,settings: Dictionary):
 	actor = body
@@ -46,7 +55,20 @@ func configure(body: CharacterBody3D,settings: Dictionary):
 	torso = rig.find_bone(settings.get("torso",""))
 	bend = 0
 	angular_speed = 0
-	active = not feet.is_empty() or torso>=0
+	look_bone = rig.find_bone(str(settings.get("look_bone", ""))) if settings.get("look_bone", "") != "" else -1
+	spine_bone = -1
+	if look_bone >= 0:
+		var lpar := rig.get_bone_parent(look_bone)
+		if lpar >= 0 and lpar != torso:
+			spine_bone = lpar
+	aim_x_var = str(settings.get("aim_x_var", ""))
+	aim_y_var = str(settings.get("aim_y_var", ""))
+	aim_weight = float(settings.get("aim_weight", 1.0 if look_bone >= 0 else 0.0))
+	aim_max_yaw = float(settings.get("aim_max_yaw", 55.0))
+	aim_max_pitch = float(settings.get("aim_max_pitch", 35.0))
+	look_yaw = 0.0
+	look_pitch = 0.0
+	active = not feet.is_empty() or torso>=0 or look_bone>=0
 
 func impulse(speed: float):
 	if torso>=0 and is_finite(speed): angular_speed = clampf(angular_speed+speed,-10,10)
@@ -130,6 +152,26 @@ func _process_modification_with_delta(delta: float):
 		bend = clampf((bend+v*delta)*decay,-0.55,0.55)
 		angular_speed = (angular_speed-12.0*v*delta)*decay
 		rig.set_bone_pose_rotation(torso,rig.get_bone_pose_rotation(torso)*Quaternion(Vector3.RIGHT,bend))
+	if look_bone >= 0 and aim_weight > 0.0 and "variables" in actor:
+		var vx: float = float(actor.variables.get(aim_x_var, 0.0)) if aim_x_var != "" else 0.0
+		var vy: float = float(actor.variables.get(aim_y_var, 0.0)) if aim_y_var != "" else 0.0
+		var vspec_x: Dictionary = actor.graph.get("variables", {}).get(aim_x_var, {})
+		var vspec_y: Dictionary = actor.graph.get("variables", {}).get(aim_y_var, {})
+		var max_spec_x: float = float(vspec_x.get("max", 1.0))
+		var max_spec_y: float = float(vspec_y.get("max", 1.0))
+		var target_yaw: float = clampf(deg_to_rad(vx) if max_spec_x > 2.0 else clampf(vx, -1.0, 1.0) * deg_to_rad(aim_max_yaw), -deg_to_rad(aim_max_yaw), deg_to_rad(aim_max_yaw))
+		var target_pitch: float = clampf(deg_to_rad(vy) if max_spec_y > 2.0 else clampf(vy, -1.0, 1.0) * deg_to_rad(aim_max_pitch), -deg_to_rad(aim_max_pitch), deg_to_rad(aim_max_pitch))
+		var t_alpha: float = 1.0 - exp(-10.0 * delta)
+		look_yaw = lerpf(look_yaw, target_yaw * aim_weight, t_alpha)
+		look_pitch = lerpf(look_pitch, target_pitch * aim_weight, t_alpha)
+		if spine_bone >= 0:
+			var sq := Quaternion(Vector3.UP, look_yaw * 0.4) * Quaternion(Vector3.RIGHT, look_pitch * 0.4)
+			rig.set_bone_pose_rotation(spine_bone, rig.get_bone_pose_rotation(spine_bone) * sq)
+			var lq := Quaternion(Vector3.UP, look_yaw * 0.6) * Quaternion(Vector3.RIGHT, look_pitch * 0.6)
+			rig.set_bone_pose_rotation(look_bone, rig.get_bone_pose_rotation(look_bone) * lq)
+		else:
+			var lq := Quaternion(Vector3.UP, look_yaw) * Quaternion(Vector3.RIGHT, look_pitch)
+			rig.set_bone_pose_rotation(look_bone, rig.get_bone_pose_rotation(look_bone) * lq)
 	if capture:
 		pose = PackedFloat32Array()
 		for i in rig.get_bone_count():

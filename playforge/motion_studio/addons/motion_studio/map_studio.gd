@@ -111,6 +111,10 @@ var cam_mode_picker: OptionButton
 var overlay_buttons := {}
 var connect_pill: Button
 var _view_menu_popup: PopupMenu
+var preset_picker: OptionButton
+var control_palette_bar: HFlowContainer
+var btn_palette_toggle: Button
+var _last_palette_sig: String = ""
 
 signal document_requested(file: String, locked: bool)
 signal duplicate_studio_requested(file: String)
@@ -210,6 +214,21 @@ func _ready():
 	left.size_flags_vertical = SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 5)
 	left_scene_scroll.add_child(left)
+	label(left, "HAS/HAT 데모 프리셋", 14, "fde578")
+	var preset_row := HBoxContainer.new()
+	preset_row.add_theme_constant_override("separation", 4)
+	left.add_child(preset_row)
+	preset_picker = OptionButton.new()
+	preset_picker.size_flags_horizontal = SIZE_EXPAND_FILL
+	preset_picker.tooltip_text = "Hero · Ninja · Soldier · RallyPlayer 행동 프리셋 선택"
+	preset_row.add_child(preset_picker)
+	var btn_open_preset := Button.new()
+	btn_open_preset.text = "불러오기"
+	btn_open_preset.pressed.connect(func():
+		if preset_picker.selected >= 0:
+			open_preset(str(preset_picker.get_item_metadata(preset_picker.selected))))
+	preset_row.add_child(btn_open_preset)
+	_refresh_presets_list()
 	label(left, "장면 구성", 14, "78dec7")
 	for id in ["floor", "lighting", "camera"]:
 		button(left, id, History.TITLES[id])
@@ -301,6 +320,12 @@ func _ready():
 	screen.add_child(viewport)
 	viewport_pane.add_child(screen)
 	hat_camera.attach_viewport(viewport, screen)
+
+	control_palette_bar = HFlowContainer.new()
+	control_palette_bar.add_theme_constant_override("h_separation", 4)
+	control_palette_bar.add_theme_constant_override("v_separation", 3)
+	control_palette_bar.visible = true
+	viewport_pane.add_child(control_palette_bar)
 
 	var history_row := HBoxContainer.new()
 	history_row.add_theme_constant_override("separation", 4)
@@ -475,6 +500,18 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	pf.add_item("Export Standalone...", 5)
 	pf.add_item("Save Map (.scn)", 6)
 	pf.add_item("Diagnostics...", 7)
+	pf.add_separator()
+	var preset_menu := PopupMenu.new()
+	preset_menu.name = "BehaviorPresetsMenu"
+	var pnames := _scan_history_presets()
+	for idx in pnames.size():
+		preset_menu.add_item(pnames[idx].get_basename(), idx)
+	preset_menu.id_pressed.connect(func(pid: int):
+		var cur := _scan_history_presets()
+		if pid >= 0 and pid < cur.size():
+			open_preset(cur[pid]))
+	pf.add_child(preset_menu)
+	pf.add_submenu_item("Open Behavior Preset", "BehaviorPresetsMenu", 8)
 	pf.id_pressed.connect(_on_file_menu_id)
 	mrow.add_child(m_file)
 
@@ -758,6 +795,15 @@ func _build_viewport_toolbar(parent: VBoxContainer):
 		b.toggled.connect(func(on): hat_camera.set_overlay(okey, on))
 		row.add_child(b)
 		overlay_buttons[okey] = b
+	btn_palette_toggle = Button.new()
+	btn_palette_toggle.text = "Palette"
+	btn_palette_toggle.toggle_mode = true
+	btn_palette_toggle.button_pressed = true
+	btn_palette_toggle.tooltip_text = "HAT Control Palette 빠른 이벤트 바 표시/숨기기"
+	btn_palette_toggle.toggled.connect(func(on: bool):
+		if is_instance_valid(control_palette_bar):
+			control_palette_bar.visible = on)
+	row.add_child(btn_palette_toggle)
 
 func _sync_overlay_ui(key: String, enabled: bool):
 	if overlay_buttons.has(key):
@@ -1591,6 +1637,7 @@ func refresh():
 		hat_timeline.sync_from_studio()
 	hat_docks.refresh_static()
 	hat_docks.update_live_telemetry()
+	_refresh_control_palette()
 
 func describe(id: String, args: Dictionary) -> String:
 	match id:
@@ -1821,7 +1868,7 @@ func perform(id: String, args: Dictionary, source: String):
 	elif history.position >= History.LIMIT:
 		failure = "이력 512단계에 도달했습니다."
 	elif apply_step(id, args, true):
-		if id in ["event", "input"] or (id == "graph" and args.op == "set_flag"):
+		if id in ["event", "input"] or (id == "graph" and args.op in ["set_flag", "set_var"]):
 			builder.actor.origin = source
 		history.append(id, args, source, elapsed)
 		if id in ["input", "orbit", "zoom", "stop", "event"]:
@@ -1946,6 +1993,86 @@ func move_to(index: int, other = null):
 	original = {}
 	status.text = "작업 이력   %d / %d" % [index, history.steps.size()]
 	refresh()
+
+func _scan_history_presets() -> Array:
+	var seen := {}
+	var out := []
+	for d in [History.DIR, History.WEB_DIR]:
+		if not DirAccess.dir_exists_absolute(d):
+			continue
+		for f in DirAccess.get_files_at(d):
+			if f.ends_with(".json") and not seen.has(f):
+				seen[f] = true
+				out.append(f)
+	out.sort()
+	return out
+
+func _refresh_presets_list():
+	if not is_instance_valid(preset_picker):
+		return
+	var cur := str(preset_picker.get_item_metadata(preset_picker.selected)) if preset_picker.selected >= 0 else ""
+	preset_picker.clear()
+	for fn in _scan_history_presets():
+		preset_picker.add_item(fn.get_basename())
+		preset_picker.set_item_metadata(preset_picker.item_count - 1, fn)
+		if fn == cur or fn == history.file_name:
+			preset_picker.select(preset_picker.item_count - 1)
+
+func open_preset(file_name: String) -> bool:
+	if file_name == "" or replaying:
+		return false
+	if running:
+		action("stop")
+	if is_instance_valid(graph_panel):
+		graph_panel.current_sub_sm = ""
+		graph_panel.flow_root_state = ""
+	load_history(file_name)
+	_refresh_presets_list()
+	if failure == "" and is_instance_valid(graph_panel):
+		graph_panel.zoom_extents_all()
+	return failure == ""
+
+func _refresh_control_palette():
+	if not is_instance_valid(control_palette_bar):
+		return
+	var pie_on := is_pie_attached()
+	var actor = builder.actor
+	var ev_names := []
+	if pie_on:
+		for ev in live_client.instance_detail.get("events", []):
+			var nm := str(ev.get("event_name", ev.get("id", "")))
+			if nm != "" and nm not in ev_names:
+				ev_names.append(nm)
+	elif is_instance_valid(actor):
+		for eid in actor.graph.get("edges", {}):
+			var e: Dictionary = actor.graph.edges[eid]
+			if e.when == "event" or str(e.get("event_name", "")) != "":
+				var nm := str(e.get("event_name", eid))
+				if nm != "" and nm not in ev_names:
+					ev_names.append(nm)
+	var sig := str(ev_names) + ":" + str(running) + ":" + str(pie_on)
+	if sig == _last_palette_sig:
+		return
+	_last_palette_sig = sig
+	for ch in control_palette_bar.get_children():
+		ch.queue_free()
+	if ev_names.is_empty():
+		var hint := label(control_palette_bar, "Control Palette · 이벤트 전이가 있는 행동(Hero/Ninja/Soldier 등)을 열면 빠른 발화 버튼이 표시됩니다.", 11, "7f99b8")
+		return
+	label(control_palette_bar, "Palette:", 11, "fde578")
+	var shown := mini(10, ev_names.size())
+	for i in shown:
+		var ev_str: String = ev_names[i]
+		var b := Button.new()
+		b.text = ev_str
+		b.custom_minimum_size.y = 24
+		b.add_theme_font_size_override("font_size", 11)
+		b.tooltip_text = "Control Palette: '%s' 이벤트 즉시 발화" % ev_str
+		b.pressed.connect(func():
+			if not running and not is_pie_attached() and allowed("play"):
+				action("play")
+			raise_event_live(ev_str))
+		control_palette_bar.add_child(b)
 
 func load_history(file: String, locked := false):
 	if lease_role == "WRITER" and history.file_name != "" and history.file_name != file:
