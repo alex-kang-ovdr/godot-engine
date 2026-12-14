@@ -1,0 +1,52 @@
+@tool
+extends RefCounted
+
+const EXTENSION := "res://addons/motion_studio/native/motion_rig.gdextension"
+const PROFILE = preload("res://runtime/physics_profile.gd")
+const DIRECTORY := "res://characters/ImportedRigs/"
+const INPUTS := ["PhysicsProfile.json","ProfileRig.csv","ProfileDynamics.csv","ProfilePose.csv"]
+
+static func read(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path): return {"error":"파일을 찾을 수 없습니다 · "+path.get_file()}
+	var file := FileAccess.open(path,FileAccess.READ)
+	if not file or file.get_length()>16777216: return {"error":"16 MiB 이하 파일이 필요합니다 · "+path.get_file()}
+	return {"text":file.get_as_text()}
+
+static func convert(path: String) -> Dictionary:
+	var input := read(path)
+	if input.has("error"): return input
+	var parser := JSON.new()
+	if parser.parse(input.text)!=OK or not parser.data is Dictionary:
+		return {"error":"JSON 형식을 확인하세요."}
+	var data: Dictionary = parser.data
+	var encoded: String = input.text
+	if data.has("constraints") and data.has("bodies"):
+		if not ClassDB.class_exists("MotionRigImporter"):
+			if OS.get_name()!="Windows" or GDExtensionManager.load_extension(EXTENSION)!=GDExtensionManager.LOAD_STATUS_OK:
+				return {"error":"UE 변환에는 MotionStudio Windows x64 확장이 필요합니다."}
+		var parts := [input.text]
+		for name_ in INPUTS.slice(1):
+			var part := read(path.get_base_dir().path_join(name_))
+			if part.has("error"): return part
+			parts.append(part.text)
+		var result: String = ClassDB.class_call_static("MotionRigImporter","convert_ue",parts[0],parts[1],parts[2],parts[3])
+		if parser.parse(result)!=OK or not parser.data is Dictionary: return {"error":"리그 변환 실패"}
+		data = parser.data
+		encoded = result
+		if data.has("error"): return data
+	var error := PROFILE.validate(data)
+	if error: return {"error":error}
+	return {"profile":data,"json":encoded}
+
+static func store_rig(encoded: String) -> Dictionary:
+	var digest := encoded.sha256_text()
+	var path := DIRECTORY+digest+".json"
+	if not FileAccess.file_exists(path):
+		if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIRECTORY))!=OK:
+			return {"error":"리그 저장 폴더를 만들 수 없습니다."}
+		var file := FileAccess.open(path,FileAccess.WRITE)
+		if not file: return {"error":"리그를 저장할 수 없습니다."}
+		file.store_string(encoded)
+		file.close()
+	if FileAccess.get_sha256(path)!=digest: return {"error":"저장된 리그가 원본과 다릅니다."}
+	return {"sha256":digest}
