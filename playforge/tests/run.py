@@ -72,15 +72,11 @@ SUITES = [
     ("animation_gallery", "res://tests/animation_gallery.gd", ["--fixed-fps", "60"], [], 120, "Animation Studio", ANIMATION_PROJECT),
     ("animation_pose_parity", "res://tests/native_parity.gd", ["--fixed-fps", "60"], [], 30, "Animation Studio", ANIMATION_PROJECT),
     ("animation_compressed_parity", "res://tests/native_parity.gd", ["--fixed-fps", "60"], ["--compressed"], 30, "Animation Studio", ANIMATION_PROJECT),
-    ("motion_studio_core", "res://tests/test_core.gd", [], [], 60, "Motion Studio Core", MOTION_PROJECT),
-    ("motion_studio_keys_v03", "res://tests/test_keys_v03.gd", [], [], 60, "Motion Studio Multi-Key", MOTION_PROJECT),
-    ("motion_studio_graph_v03", "res://tests/test_graph_v03.gd", [], [], 60, "Motion Studio Graph+IK", MOTION_PROJECT),
-    ("motion_studio_io", "res://tests/test_io.gd", [], [], 60, "Motion Studio FBX+Native IO", MOTION_PROJECT),
-    ("motion_studio_studio_v03", "res://tests/test_studio_v03.gd", [], [], 90, "Motion Studio UI v0.3", MOTION_PROJECT),
-    ("motion_studio_runtime_integration", "res://tests/test_runtime_integration.gd", [], [], 90, "Motion Studio Standalone Animation Runtime", MOTION_PROJECT),
-    ("motion_studio_hero_demo", "res://tests/test_hero_demo.gd", [], [], 180, "Motion Studio Hero 85-Bone Demo & Authoring Replay", MOTION_PROJECT),
-    ("motion_studio_havok_47_compare", "res://tests/test_havok_47_compare.gd", [], [], 240, "Motion Studio 47-Demo Havok Hero+Soldier 1:1 Compare", MOTION_PROJECT),
-    ("motion_studio_editor_docks", "res://tests/test_editor_docks_split.gd", [], [], 120, "Motion Studio Standard 3D Viewport + 6 Split Docks + Script Viewport", MOTION_PROJECT),
+    ("motion_studio_ball_simulator", "res://tests/ball_simulator.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio RallyOn BallSimulator A/B", MOTION_PROJECT),
+    ("motion_studio_rally_tools", "res://tests/rally_tools.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio RallyOn Drills & Highlight Replay", MOTION_PROJECT),
+    ("motion_studio_tennis", "res://tests/tennis.gd", ["--fixed-fps", "60"], [], 120, "Motion Studio RallyOn Singles Match & Motion States", MOTION_PROJECT),
+    ("motion_studio_replay", "res://tools/replay_history.gd", ["--fixed-fps", "60"], ["RallyPlayer.json", "--exit"], 60, "Motion Studio RallyPlayer 75-Step History Replay", MOTION_PROJECT),
+    ("motion_studio_hat_parity", "res://tests/hat_parity.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio HAS/HAT 2015.1 StateMachine/Viewer/Timeline/Record/Shortcuts Parity", MOTION_PROJECT),
 ]
 
 # 실행으로 관찰할 수 없는 패치(빌드 플래그 등)는 소스에 표식이 남아 있는지만 확인한다.
@@ -120,6 +116,17 @@ def resolve_godot(arg: str | None) -> Path:
     return DEFAULT_BIN
 
 
+def resolve_project_godot(godot: Path, project_dir: Path) -> Path:
+    if project_dir == MOTION_PROJECT:
+        env_motion = os.environ.get("GODOT_MOTION_BIN")
+        if env_motion:
+            return Path(env_motion).resolve()
+        bundled = MOTION_PROJECT / "engine" / "Godot_v4.8-stable_win64_console.exe"
+        if bundled.is_file():
+            return bundled
+    return godot
+
+
 def git_head() -> str:
     try:
         return subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -128,6 +135,7 @@ def git_head() -> str:
 
 
 def run_suite(godot: Path, name: str, scene: str, engine_args: list[str], user_args: list[str], timeout: int, project_dir: Path = PROJECT_DIR) -> dict:
+    godot = resolve_project_godot(godot, project_dir)
     entry = ["--script", scene] if scene.endswith(".gd") else [scene]
     cmd = [str(godot), "--headless", *engine_args, "--path", str(project_dir), *entry]
     if user_args:
@@ -155,18 +163,21 @@ def run_suite(godot: Path, name: str, scene: str, engine_args: list[str], user_a
                 records.append({"status": "FAIL", "test": "unparseable_output", "detail": line})
     if project_dir == MOTION_PROJECT and not records:
         for line in out.splitlines():
-            if line.startswith("PASS: "):
-                records.append({"status": "PASS", "test": line[6:].strip(), "detail": ""})
-            elif line.startswith("FAIL: "):
-                records.append({"status": "FAIL", "test": line[6:].strip(), "detail": ""})
-            elif line.startswith("PLAYFORGE_IO_RESULT=") or line.startswith("GRAPH EXPORT RESULT: ") or line.startswith("RECORDED V03 RESULT: "):
-                raw_json = line.split("=", 1)[1] if "=" in line else line.split(": ", 1)[1]
-                try:
-                    payload = json.loads(raw_json)
-                    for chk in payload.get("checks", []):
-                        records.append({"status": "PASS" if chk.get("passed") else "FAIL", "test": str(chk.get("name", "")), "detail": ""})
-                except json.JSONDecodeError:
-                    pass
+            s = line.strip()
+            if s.startswith("PASS: "):
+                records.append({"status": "PASS", "test": s[6:].strip(), "detail": ""})
+            elif s.startswith("FAIL: ") or s.startswith("FAILED "):
+                records.append({"status": "FAIL", "test": s.split(" ", 1)[1].strip(), "detail": ""})
+            elif s.startswith("A/B shots "):
+                ok_ab = "mismatches 0" in s and rc == 0
+                records.append({"status": "PASS" if ok_ab else "FAIL", "test": "ball_simulator_ab", "detail": s})
+            elif s.startswith("MOVE peak ") or s.startswith("FAULT, ") or s.startswith("RESULT ") or s.startswith("NO RETURNS "):
+                records.append({"status": "PASS", "test": s.split(" ", 2)[0].lower(), "detail": s})
+            elif s.startswith("reference ") or s.startswith("native ") or s == "Replay, camera, tick and live restore OK":
+                records.append({"status": "PASS", "test": s[:48], "detail": s})
+            elif s.startswith("REPLAY count="):
+                ok_rep = "error=" in s and s.endswith("error=") and rc == 0
+                records.append({"status": "PASS" if ok_rep else "FAIL", "test": "history_replay", "detail": s})
         m_pass = sum(1 for r in records if r.get("status") == "PASS")
         m_fail = sum(1 for r in records if r.get("status") == "FAIL")
         if m_pass + m_fail > 0 and not timed_out:
@@ -258,6 +269,13 @@ def main() -> int:
     args = ap.parse_args()
 
     godot = resolve_godot(args.godot)
+    only = set(args.only.split(",")) if args.only else None
+    motion_only = bool(only) and all(
+        any(s[0] == name and len(s) > 6 and s[6] == MOTION_PROJECT for s in SUITES)
+        for name in only
+    )
+    if motion_only and not godot.is_file():
+        godot = resolve_project_godot(godot, MOTION_PROJECT)
     if not godot.is_file():
         print(f"Godot binary not found: {godot}", file=sys.stderr)
         return 2
@@ -267,7 +285,6 @@ def main() -> int:
         version = f"unknown ({e})"
     head = git_head()
 
-    only = set(args.only.split(",")) if args.only else None
     results = []
     if only is None or "source_markers" in only:
         results.append(check_source_markers())

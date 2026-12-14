@@ -1,0 +1,928 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "RallyPlayer"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Ready",
+        "name": "Ready",
+        "x": 25,
+        "y": 28
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Ready",
+        "loop": true,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Ready",
+        "clip": "Ready"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayReady",
+        "from": "*",
+        "to": "Ready",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "Q"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Left",
+        "name": "Left",
+        "x": 262,
+        "y": 28
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Left",
+        "loop": true,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Left",
+        "clip": "Left"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayLeft",
+        "from": "*",
+        "to": "Left",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "E"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Right",
+        "name": "Right",
+        "x": 499,
+        "y": 28
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Right",
+        "loop": true,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Right",
+        "clip": "Right"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayRight",
+        "from": "*",
+        "to": "Right",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "R"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Forehand",
+        "name": "Forehand",
+        "x": 736,
+        "y": 28
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Forehand",
+        "loop": false,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Forehand",
+        "clip": "Forehand"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayForehand",
+        "from": "*",
+        "to": "Forehand",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "F"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FinishForehand",
+        "from": "Forehand",
+        "to": "Ready",
+        "when": "finished",
+        "priority": 0,
+        "blend": 0.12,
+        "value": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Backhand",
+        "name": "Backhand",
+        "x": 25,
+        "y": 182
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Backhand",
+        "loop": false,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Backhand",
+        "clip": "Backhand"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayBackhand",
+        "from": "*",
+        "to": "Backhand",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "T"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FinishBackhand",
+        "from": "Backhand",
+        "to": "Ready",
+        "when": "finished",
+        "priority": 0,
+        "blend": 0.12,
+        "value": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Serve",
+        "name": "Serve",
+        "x": 262,
+        "y": 182
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Serve",
+        "loop": false,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Serve",
+        "clip": "Serve"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayServe",
+        "from": "*",
+        "to": "Serve",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "Y"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FinishServe",
+        "from": "Serve",
+        "to": "Ready",
+        "when": "finished",
+        "priority": 0,
+        "blend": 0.12,
+        "value": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Wait",
+        "name": "Wait",
+        "x": 499,
+        "y": 182
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Wait",
+        "loop": true,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Wait",
+        "clip": "Wait"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayWait",
+        "from": "*",
+        "to": "Wait",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "U"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Split",
+        "name": "Split",
+        "x": 736,
+        "y": 182
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Split",
+        "loop": false,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Split",
+        "clip": "Split"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlaySplit",
+        "from": "*",
+        "to": "Split",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "I"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FinishSplit",
+        "from": "Split",
+        "to": "Ready",
+        "when": "finished",
+        "priority": 0,
+        "blend": 0.12,
+        "value": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Slice",
+        "name": "Slice",
+        "x": 25,
+        "y": 336
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Slice",
+        "loop": false,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Slice",
+        "clip": "Slice"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlaySlice",
+        "from": "*",
+        "to": "Slice",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "O"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FinishSlice",
+        "from": "Slice",
+        "to": "Ready",
+        "when": "finished",
+        "priority": 0,
+        "blend": 0.12,
+        "value": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "BackSlice",
+        "name": "BackSlice",
+        "x": 262,
+        "y": 336
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "BackSlice",
+        "loop": false,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "BackSlice",
+        "clip": "BackSlice"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayBackSlice",
+        "from": "*",
+        "to": "BackSlice",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "P"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FinishBackSlice",
+        "from": "BackSlice",
+        "to": "Ready",
+        "when": "finished",
+        "priority": 0,
+        "blend": 0.12,
+        "value": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Forward",
+        "name": "Forward",
+        "x": 499,
+        "y": 336
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Forward",
+        "loop": true,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Forward",
+        "clip": "Forward"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayForward",
+        "from": "*",
+        "to": "Forward",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "G"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Back",
+        "name": "Back",
+        "x": 736,
+        "y": 336
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Back",
+        "loop": true,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Back",
+        "clip": "Back"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayBack",
+        "from": "*",
+        "to": "Back",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "H"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Smash",
+        "name": "Smash",
+        "x": 25,
+        "y": 490
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Smash",
+        "loop": false,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Smash",
+        "clip": "Smash"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlaySmash",
+        "from": "*",
+        "to": "Smash",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "J"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FinishSmash",
+        "from": "Smash",
+        "to": "Ready",
+        "when": "finished",
+        "priority": 0,
+        "blend": 0.12,
+        "value": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "ReturnLeft",
+        "name": "ReturnLeft",
+        "x": 262,
+        "y": 490
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "ReturnLeft",
+        "loop": false,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "ReturnLeft",
+        "clip": "ReturnLeft"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayReturnLeft",
+        "from": "*",
+        "to": "ReturnLeft",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "K"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FinishReturnLeft",
+        "from": "ReturnLeft",
+        "to": "Ready",
+        "when": "finished",
+        "priority": 0,
+        "blend": 0.12,
+        "value": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "ReturnRight",
+        "name": "ReturnRight",
+        "x": 499,
+        "y": 490
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "ReturnRight",
+        "loop": false,
+        "speed": 0,
+        "launch": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "ReturnRight",
+        "clip": "ReturnRight"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "PlayReturnRight",
+        "from": "*",
+        "to": "ReturnRight",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.085,
+        "value": 0,
+        "key": "L"
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FinishReturnRight",
+        "from": "ReturnRight",
+        "to": "Ready",
+        "when": "finished",
+        "priority": 0,
+        "blend": 0.12,
+        "value": 0
+      },
+      "source": "MCP",
+      "delay": 0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Ready",
+        "clip": "Ready"
+      },
+      "source": "MCP",
+      "delay": 0
+    }
+  ],
+  "cursor": 75,
+  "theme": {
+    "label": "랠리온 | Rally On",
+    "seconds": 0.5,
+    "color": "d5fc43",
+    "comments": {
+      "4": "원본 리그와 스킨을 불러옵니다.",
+      "5": "테니스 선수를 위한 상태 머신을 구성합니다."
+    }
+  }
+}

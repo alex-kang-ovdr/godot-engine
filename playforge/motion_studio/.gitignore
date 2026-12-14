@@ -1,7 +1,8 @@
 .godot/
-*.tmp
-*.uid
-*.import
+engine/
+.local-assets/
+test-results/
 __pycache__/
-output/
-addons/playforge_motion/bin/
+*.pyc
+*.log
+*.exit
