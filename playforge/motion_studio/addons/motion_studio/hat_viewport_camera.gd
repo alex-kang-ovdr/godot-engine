@@ -78,6 +78,14 @@ var _bone_labels: Array = [] # Array of {pos: Vector2, text: String}
 var _dragging_button: int = 0
 var _last_mouse_pos: Vector2 = Vector2.ZERO
 var _held_cam_keys := {}
+var visual_dirty: bool = true
+var _cached_mesh_actor: Node = null
+var _cached_meshes: Array = []
+var _last_display_mesh: bool = true
+var _last_cam_pos: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _last_cam_pivot: Vector3 = Vector3(1e9, 1e9, 1e9)
+var _last_had_3d_overlay: bool = false
+var _last_had_hud_labels: bool = false
 
 signal mode_changed(new_mode: int)
 signal overlay_changed(key: String, enabled: bool)
@@ -287,19 +295,29 @@ func active_camera(studio) -> Camera3D:
 		return studio.camera
 	return null
 
-func update_frame(studio, delta: float):
+func update_frame(studio, delta: float) -> bool:
 	_ensure_overlay_nodes()
+	var changed: bool = visual_dirty
+	visual_dirty = false
 	var actor: Node3D = studio.builder.actor if is_instance_valid(studio.builder.actor) else null
 	var rig: Skeleton3D = null
 	if is_instance_valid(actor):
-		rig = actor.get_node_or_null(studio.builder.skeleton_path) as Skeleton3D
+		if "skeleton_path" in studio.builder:
+			rig = actor.get_node_or_null(studio.builder.skeleton_path) as Skeleton3D
 
-	# Sync DisplayMesh visibility
+	# Sync DisplayMesh visibility ONLY when actor changed or display_mesh overlay toggled
 	if is_instance_valid(actor):
-		var model := actor.get_node_or_null("Model")
-		if is_instance_valid(model):
-			for mesh_node in model.find_children("*", "MeshInstance3D", true, false):
-				mesh_node.visible = bool(overlays.display_mesh)
+		var want_mesh: bool = bool(overlays.display_mesh)
+		if actor != _cached_mesh_actor or want_mesh != _last_display_mesh:
+			if actor != _cached_mesh_actor:
+				_cached_mesh_actor = actor
+				var model := actor.get_node_or_null("Model")
+				_cached_meshes = model.find_children("*", "MeshInstance3D", true, false) if is_instance_valid(model) else []
+			_last_display_mesh = want_mesh
+			for mesh_node in _cached_meshes:
+				if is_instance_valid(mesh_node):
+					mesh_node.visible = want_mesh
+			changed = true
 
 	# Track root motion trail
 	if is_instance_valid(actor) and overlays.extracted_motion:
@@ -308,11 +326,13 @@ func update_frame(studio, delta: float):
 			root_trail.append(pos + Vector3(0.0, 0.03, 0.0))
 			if root_trail.size() > max_trail_points:
 				root_trail = root_trail.slice(root_trail.size() - max_trail_points)
+			changed = true
 
 	# Step keyboard camera when active
 	var kb_active: bool = (mode != CameraMode.INPUT_CONTROL) or (not studio.running)
-	if kb_active:
+	if kb_active and not _held_cam_keys.is_empty() and mode != CameraMode.FREEZE:
 		step_keyboard_camera(delta)
+		changed = true
 
 	# Apply camera transform unless Input Control is driving FollowCamera during live play
 	var cam := active_camera(studio)
@@ -335,17 +355,29 @@ func update_frame(studio, delta: float):
 					var xf := rig.global_transform * rig.get_bone_global_pose(bi)
 					pivot = xf.origin
 					var eye := xf.origin + xf.basis * bone_lock_offset
-					cam.global_position = eye
-					if eye.distance_to(pivot) > 0.01:
-						cam.look_at(pivot, Vector3.UP)
-					_rebuild_debug_geometry(cam, actor, rig)
-					return
+					if not eye.is_equal_approx(_last_cam_pos) or not pivot.is_equal_approx(_last_cam_pivot):
+						cam.global_position = eye
+						if eye.distance_to(pivot) > 0.01:
+							cam.look_at(pivot, Vector3.UP)
+						_last_cam_pos = eye
+						_last_cam_pivot = pivot
+						changed = true
+					if _rebuild_debug_geometry(cam, actor, rig):
+						changed = true
+					return changed
 			var offset := Vector3(0.0, sin(pitch), cos(pitch)).rotated(Vector3.UP, yaw) * distance
-			cam.global_position = pivot + offset
-			if cam.global_position.distance_to(pivot) > 0.005:
-				cam.look_at(pivot, Vector3.UP)
+			var desired_pos := pivot + offset
+			if desired_pos.distance_squared_to(_last_cam_pos) > 0.00001 or pivot.distance_squared_to(_last_cam_pivot) > 0.00001:
+				cam.global_position = desired_pos
+				if desired_pos.distance_to(pivot) > 0.005:
+					cam.look_at(pivot, Vector3.UP)
+				_last_cam_pos = desired_pos
+				_last_cam_pivot = pivot
+				changed = true
 
-	_rebuild_debug_geometry(cam, actor, rig)
+	if _rebuild_debug_geometry(cam, actor, rig):
+		changed = true
+	return changed
 
 func _add_line(a: Vector3, b: Vector3, col: Color):
 	_immediate.surface_set_color(col)
@@ -368,19 +400,18 @@ func _add_aabb(box: AABB, col: Color):
 	for pair in [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]]:
 		_add_line(c[pair[0]], c[pair[1]], col)
 
-func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D):
+func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D) -> bool:
 	if not is_instance_valid(_immediate):
-		return
-	_immediate.clear_surfaces()
-	_bone_labels.clear()
-
+		return false
 	var has_skel := bool(overlays.render_skeleton) and is_instance_valid(rig) and rig.get_bone_count() > 0
 	var has_frames := bool(overlays.local_frames) and is_instance_valid(rig) and rig.get_bone_count() > 0
 	var has_trail := bool(overlays.extracted_motion) and root_trail.size() >= 2
 	var has_tripod := bool(overlays.world_from_model)
 	var has_bbox := bool(overlays.bounding_box)
-	var any_3d := has_skel or has_frames or has_trail or has_tripod or has_bbox
-	if any_3d and is_instance_valid(actor):
+	var any_3d := (has_skel or has_frames or has_trail or has_tripod or has_bbox) and is_instance_valid(actor)
+	var geom_changed := false
+	if any_3d:
+		_immediate.clear_surfaces()
 		_immediate.surface_begin(Mesh.PRIMITIVE_LINES)
 		if has_skel:
 			var count := rig.get_bone_count()
@@ -410,9 +441,16 @@ func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D):
 				var t := float(i) / float(maxi(1, root_trail.size() - 1))
 				_add_line(root_trail[i], root_trail[i + 1], Color("ff9f43").lerp(Color("fde578"), t))
 		_immediate.surface_end()
+		_last_had_3d_overlay = true
+		geom_changed = true
+	elif _last_had_3d_overlay:
+		_immediate.clear_surfaces()
+		_last_had_3d_overlay = false
+		geom_changed = true
 
-	# Project 2D bone names when enabled
+	# Project 2D bone names when enabled (skip HUD redraw when bone_names is off and already cleared)
 	if overlays.bone_names and is_instance_valid(cam) and is_instance_valid(rig) and is_instance_valid(_hud_overlay):
+		_bone_labels.clear()
 		var count := rig.get_bone_count()
 		var stride := maxi(1, count / 18)
 		for i in range(0, count, stride):
@@ -422,9 +460,14 @@ func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D):
 			var pt2 := cam.unproject_position(world_pt)
 			if Rect2(Vector2.ZERO, _hud_overlay.size).has_point(pt2):
 				_bone_labels.append({"pos": pt2, "text": rig.get_bone_name(i)})
-
-	if is_instance_valid(_hud_overlay):
+		_last_had_hud_labels = true
 		_hud_overlay.queue_redraw()
+	elif _last_had_hud_labels:
+		_bone_labels.clear()
+		_last_had_hud_labels = false
+		if is_instance_valid(_hud_overlay):
+			_hud_overlay.queue_redraw()
+	return geom_changed
 
 func _draw_bone_names_hud():
 	if _bone_labels.is_empty():

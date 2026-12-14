@@ -222,7 +222,10 @@ func run():
 	var test_clients: Array = hub.clients.filter(func(c): return c.studio_id == studio_a.live_client.studio_id or c.studio_id == studio_b.live_client.studio_id)
 	if not check(test_clients.size() == 2 and hub.clients.size() >= 2, "PIE Live Link server should hold both test MotionStudio clients concurrently"): return
 	if not check(studio_a.live_client.frame_count >= 1 and studio_b.live_client.frame_count >= 1, "Both MotionStudios should receive live telemetry frames"): return
-	print("PASS: Dual Simultaneous MotionStudio Instances Attached Concurrently to 2 Different PIE Instances")
+	if not check(str(studio_a.live_client.last_subscribe_opts.get("encoding", "")) == "bin2" and str(studio_a.live_client.last_subscribe_opts.get("pose_format", "")) == "local", "MotionStudio live client should default to Binary v2 local-pose subscribe options"): return
+	if not check(str(studio_a.live_client.last_frame.get("codec", "")) in ["bin2_i16", "bin2_f32"] and studio_a.live_client.last_frame.has("pose"), "Studio A should decode 0x02 Binary v2 live frames cleanly"): return
+	if not check(studio_a.live_client.last_frame.has("variables") and not bool(studio_a.live_client.last_frame.get("_pose_coalesced", false)), "frame_meta should merge variables into decoded bin2 frames without marking latest frame coalesced"): return
+	print("PASS: Dual Simultaneous MotionStudio Instances Attached Concurrently to 2 Different PIE Instances (Binary v2 + frame_meta)")
 
 	# === PART 4: Independent Real-Time Event Dispatch (Studio A -> Hero_Alpha, Studio B -> Hero_Beta) ===
 	studio_a.raise_event_live("PlayForehand")
@@ -252,6 +255,11 @@ func run():
 	if not check(is_equal_approx(float(actor_b.get_variable("power_level", 0.0)), 1.0), "Hero_Beta power_level must stay isolated at 1.0"): return
 	if not check(int(actor_b.get_variable("combo_count", 0)) == 7 and bool(actor_b.get_variable("enraged", false)) == true, "Hero_Beta int/bool variables should update from Studio B"): return
 	if not check(int(actor_a.get_variable("combo_count", 0)) == 0 and bool(actor_a.get_variable("enraged", false)) == false, "Hero_Alpha int/bool variables must remain isolated"): return
+	studio_b.hat_docks.refresh_static(true)
+	studio_b.hat_docks.sync_variable_values({"combo_count": 7, "enraged": true})
+	var combo_ctrl: Dictionary = studio_b.hat_docks._var_row_controls.get("combo_count", {})
+	var enraged_ctrl: Dictionary = studio_b.hat_docks._var_row_controls.get("enraged", {})
+	if not check(is_instance_valid(combo_ctrl.get("spin")) and int(round(combo_ctrl.spin.value)) == 7 and is_instance_valid(enraged_ctrl.get("check")) and bool(enraged_ctrl.check.button_pressed), "sync_variable_values should update variable dock controls in-place without full rebuild"): return
 	print("PASS: Independent Real-Time PIE Typed Variable Editing (bool/int/float) & Transition Triggering")
 
 	# === PART 6: PIE Internal State Snapshot & Restore + Live PIE Recording -> Movie Mode ===

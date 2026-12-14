@@ -360,7 +360,10 @@ var live_frames: Array = []       # Rolling live capture during simulation (when
 var user_events: Array = []       # Array of {frame: int, name: String}
 var filter_flags: Dictionary = {} # type_key -> bool
 var _cached_rows: Array = []
+var _rows_by_key: Dictionary = {}
+var _row_order: Array = []
 var _rows_dirty: bool = true
+var _canvas_needs_redraw: bool = false
 var _pre_movie_pose := {}         # Saved actor transform before Movie pose scrubbing
 
 # UI controls
@@ -1059,14 +1062,15 @@ func ingest_live_frame(frame: Dictionary):
 		"weights": frame.get("weights", {}),
 		"failed": [],
 	}
-	if frame.has("pose") and frame.pose is Array:
+	var recording := is_recording()
+	if recording and frame.has("pose") and frame.pose is Array:
 		var pf := PackedFloat32Array()
 		pf.resize(frame.pose.size())
 		for i in frame.pose.size():
 			pf[i] = float(frame.pose[i])
 		entry.pose = pf
 	var emitted: Array = frame.get("emitted_events", [])
-	if is_recording():
+	if recording:
 		take.frames.append(entry)
 		var f_idx: int = take.frames.size() - 1
 		if entry.event != "":
@@ -1075,18 +1079,21 @@ func ingest_live_frame(frame: Dictionary):
 			if str(ev) != "":
 				record_user_event(str(ev), f_idx)
 		current_frame = f_idx
-		_rows_dirty = true
+		if not _rows_dirty:
+			_append_frame_to_rows(entry, f_idx)
 		if _check_movie_budget_after_append(entry):
 			return
 		if take.frames.size() >= 1800:
 			_finish_recording_into_movie()
 		else:
 			_update_ui()
-			canvas.queue_redraw()
+			_queue_canvas_redraw()
 	else:
+		var popped := false
 		live_frames.append(entry)
 		if live_frames.size() > 600:
 			live_frames.pop_front()
+			popped = true
 			for ev_item in user_events:
 				ev_item.frame -= 1
 			user_events = user_events.filter(func(e): return e.frame >= 0)
@@ -1097,9 +1104,12 @@ func ingest_live_frame(frame: Dictionary):
 			if str(ev) != "":
 				record_user_event(str(ev), f_idx)
 		current_frame = f_idx
-		_rows_dirty = true
+		if popped or _rows_dirty:
+			_rows_dirty = true
+		else:
+			_append_frame_to_rows(entry, f_idx)
 		_update_ui()
-		canvas.queue_redraw()
+		_queue_canvas_redraw()
 
 # Called every physics frame from map_studio to capture live/recorded ticks cleanly
 func sample_physics_tick():
@@ -1198,39 +1208,43 @@ func _process(delta: float):
 	canvas.queue_redraw()
 
 # Build grouped horizontal node-flow rows (StateMachine, States, Clips, Blends/Layers, Transitions, Modifiers)
-func get_filtered_rows() -> Array:
-	if not _rows_dirty:
-		return _cached_rows
-	_rows_dirty = false
-	_cached_rows = []
-	var frames := active_frame_list()
-	if frames.is_empty():
-		return _cached_rows
+func _queue_canvas_redraw():
+	if not is_instance_valid(canvas):
+		return
+	if canvas.is_visible_in_tree():
+		_canvas_needs_redraw = false
+		canvas.queue_redraw()
+	else:
+		_canvas_needs_redraw = true
 
-	var rows_by_key := {}
-	var row_order: Array = []
+func redraw_if_needed():
+	if _canvas_needs_redraw and is_instance_valid(canvas) and canvas.is_visible_in_tree():
+		_canvas_needs_redraw = false
+		canvas.queue_redraw()
 
-	var add_span := func(row_key: String, type_key: String, type_label: String, display_name: String, state_id: String, f_idx: int):
-		if not filter_flags.get(type_key, true):
-			return
-		if not rows_by_key.has(row_key):
-			rows_by_key[row_key] = {"key": row_key, "type": type_key, "segments": []}
-			row_order.append(row_key)
-		var segs: Array = rows_by_key[row_key].segments
-		if not segs.is_empty() and segs[segs.size() - 1].end == f_idx - 1 and segs[segs.size() - 1].name == display_name:
-			segs[segs.size() - 1].end = f_idx
-		else:
-			segs.append({
-				"key": row_key + ":" + str(f_idx),
-				"type": type_key,
-				"type_label": type_label,
-				"name": display_name,
-				"state_id": state_id,
-				"start": f_idx,
-				"end": f_idx,
-			})
+func _add_row_span(rows_by_key: Dictionary, row_order: Array, row_list: Array, row_key: String, type_key: String, type_label: String, display_name: String, state_id: String, f_idx: int):
+	if not filter_flags.get(type_key, true):
+		return
+	if not rows_by_key.has(row_key):
+		var row_dict := {"key": row_key, "type": type_key, "segments": []}
+		rows_by_key[row_key] = row_dict
+		row_order.append(row_key)
+		row_list.append(row_dict)
+	var segs: Array = rows_by_key[row_key].segments
+	if not segs.is_empty() and segs[segs.size() - 1].end == f_idx - 1 and segs[segs.size() - 1].name == display_name:
+		segs[segs.size() - 1].end = f_idx
+	else:
+		segs.append({
+			"key": row_key + ":" + str(f_idx),
+			"type": type_key,
+			"type_label": type_label,
+			"name": display_name,
+			"state_id": state_id,
+			"start": f_idx,
+			"end": f_idx,
+		})
 
-	var actor = studio.builder.actor if is_instance_valid(studio) else null
+func _get_modifier_info(actor) -> Array:
 	var has_modifier := is_instance_valid(actor) and actor.modifier != null
 	var mod_label := "PoseModifier"
 	if has_modifier:
@@ -1241,50 +1255,71 @@ func get_filtered_rows() -> Array:
 		if actor.modifier.get("mirror_active"): mparts.append("Mirror")
 		if not mparts.is_empty():
 			mod_label = "Modifier (" + "/".join(mparts) + ")"
+	return [has_modifier, mod_label]
 
+func _append_frame_to_rows(f: Dictionary, f_idx: int, actor = null, has_modifier: bool = false, mod_label: String = "PoseModifier"):
+	if actor == null and is_instance_valid(studio):
+		actor = studio.builder.actor
+		var mi := _get_modifier_info(actor)
+		has_modifier = bool(mi[0])
+		mod_label = str(mi[1])
+	var st: String = str(f.get("state", ""))
+	var node_def: Dictionary = actor.graph.nodes.get(st, {}) if is_instance_valid(actor) else {}
+	var sub_sm: String = str(f.get("sub_sm", node_def.get("group", "")))
+	var clip_name: String = str(f.get("clip", st))
+	var blend_mode: String = str(f.get("blend_mode", node_def.get("blend", {}).get("mode", "")))
+	var selector_var: String = str(f.get("selector_var", node_def.get("selector", {}).get("var_id", "")))
+	var layer_clip: String = str(f.get("layer_clip", node_def.get("layer", {}).get("clip", "")))
+	var script_hook: String = str(f.get("script_hook", ""))
+	if script_hook == "" and not node_def.is_empty():
+		var sh: Dictionary = node_def.get("script", {})
+		if not sh.is_empty():
+			script_hook = ", ".join(sh.values())
+	var winner: String = str(f.get("winner", ""))
+	var rag_on: bool = bool(f.get("ragdoll", false))
+
+	_add_row_span(_rows_by_key, _row_order, _cached_rows, "sm:root", "state_machine", "State Machine", "Root StateMachine", st, f_idx)
+	if sub_sm != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "subsm:" + sub_sm, "state_machine", "Sub-StateMachine", "Sub-SM: " + sub_sm, st, f_idx)
+	if st != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "state:" + st, "state_machine", "State", "State: " + st, st, f_idx)
+	if clip_name != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "clip:" + clip_name, "clip", "Clip Generator", "Clip: " + clip_name, st, f_idx)
+	if selector_var != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "sel:" + st, "generator", "ManualSelector", "Selector (" + selector_var + "): " + st, st, f_idx)
+	if blend_mode != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "blend:" + st, "blend", "Blend Generator", "Blend (" + blend_mode + "): " + st, st, f_idx)
+	if layer_clip != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "layer:" + st, "blend", "Layer Generator", "Layer: " + layer_clip, st, f_idx)
+	if script_hook != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "script:" + st, "script", "GDScript Behavior Hook", "GDScript: " + script_hook, st, f_idx)
+	var bref_name: String = str(node_def.get("behavior_ref", ""))
+	if bref_name != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "bref:" + st, "behavior_ref", "Behavior Reference", "BehaviorRef: " + bref_name, st, f_idx)
+	if winner != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "trans:" + winner, "transition", "Transition Effect", "Transition: " + winner, st, f_idx)
+	if rag_on:
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "mod:ragdoll", "modifier", "Ragdoll Physics", "PhysicsRagdoll (RigidBody)", st, f_idx)
+	elif has_modifier:
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "mod:rig", "modifier", "Modifier", mod_label, st, f_idx)
+
+func get_filtered_rows() -> Array:
+	if not _rows_dirty:
+		return _cached_rows
+	_rows_dirty = false
+	_cached_rows = []
+	_rows_by_key.clear()
+	_row_order.clear()
+	var frames := active_frame_list()
+	if frames.is_empty():
+		return _cached_rows
+
+	var actor = studio.builder.actor if is_instance_valid(studio) else null
+	var mi := _get_modifier_info(actor)
+	var has_modifier := bool(mi[0])
+	var mod_label := str(mi[1])
 	for i in frames.size():
-		var f: Dictionary = frames[i]
-		var st: String = str(f.get("state", ""))
-		var sub_sm: String = str(f.get("sub_sm", actor.graph.nodes.get(st, {}).get("group", "") if is_instance_valid(actor) else ""))
-		var clip_name: String = str(f.get("clip", st))
-		var blend_mode: String = str(f.get("blend_mode", actor.graph.nodes.get(st, {}).get("blend", {}).get("mode", "") if is_instance_valid(actor) else ""))
-		var selector_var: String = str(f.get("selector_var", actor.graph.nodes.get(st, {}).get("selector", {}).get("var_id", "") if is_instance_valid(actor) else ""))
-		var layer_clip: String = str(f.get("layer_clip", actor.graph.nodes.get(st, {}).get("layer", {}).get("clip", "") if is_instance_valid(actor) else ""))
-		var script_hook: String = str(f.get("script_hook", ""))
-		if script_hook == "" and is_instance_valid(actor) and actor.graph.nodes.has(st):
-			var sh: Dictionary = actor.graph.nodes[st].get("script", {})
-			if not sh.is_empty():
-				script_hook = ", ".join(sh.values())
-		var winner: String = str(f.get("winner", ""))
-		var rag_on: bool = bool(f.get("ragdoll", false))
-
-		add_span.call("sm:root", "state_machine", "State Machine", "Root StateMachine", st, i)
-		if sub_sm != "":
-			add_span.call("subsm:" + sub_sm, "state_machine", "Sub-StateMachine", "Sub-SM: " + sub_sm, st, i)
-		if st != "":
-			add_span.call("state:" + st, "state_machine", "State", "State: " + st, st, i)
-		if clip_name != "":
-			add_span.call("clip:" + clip_name, "clip", "Clip Generator", "Clip: " + clip_name, st, i)
-		if selector_var != "":
-			add_span.call("sel:" + st, "generator", "ManualSelector", "Selector (" + selector_var + "): " + st, st, i)
-		if blend_mode != "":
-			add_span.call("blend:" + st, "blend", "Blend Generator", "Blend (" + blend_mode + "): " + st, st, i)
-		if layer_clip != "":
-			add_span.call("layer:" + st, "blend", "Layer Generator", "Layer: " + layer_clip, st, i)
-		if script_hook != "":
-			add_span.call("script:" + st, "script", "GDScript Behavior Hook", "GDScript: " + script_hook, st, i)
-		var bref_name: String = str(actor.graph.nodes.get(st, {}).get("behavior_ref", "")) if is_instance_valid(actor) else ""
-		if bref_name != "":
-			add_span.call("bref:" + st, "behavior_ref", "Behavior Reference", "BehaviorRef: " + bref_name, st, i)
-		if winner != "":
-			add_span.call("trans:" + winner, "transition", "Transition Effect", "Transition: " + winner, st, i)
-		if rag_on:
-			add_span.call("mod:ragdoll", "modifier", "Ragdoll Physics", "PhysicsRagdoll (RigidBody)", st, i)
-		elif has_modifier:
-			add_span.call("mod:rig", "modifier", "Modifier", mod_label, st, i)
-
-	for rk in row_order:
-		_cached_rows.append(rows_by_key[rk])
+		_append_frame_to_rows(frames[i], i, actor, has_modifier, mod_label)
 	return _cached_rows
 
 func _update_ui():

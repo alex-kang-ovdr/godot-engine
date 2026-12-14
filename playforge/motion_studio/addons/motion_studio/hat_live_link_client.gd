@@ -8,6 +8,10 @@ extends RefCounted
 
 const DISCOVERY_DIR := "user://motion_studio_live"
 static var discovery_dir_override: String = ""
+const LiveLinkTransport = preload("res://runtime/live_link_transport.gd")
+const BIN2_WIRE_MAGIC := 0x02
+static var _disc_cache: Array = []
+static var _disc_cache_ms: int = 0
 
 var studio_id: String = ""
 var host: String = "127.0.0.1"
@@ -35,7 +39,8 @@ signal graph_reloaded_acked(instance_id: String, revision: int, ok: bool)
 signal lock_event_received(msg: Dictionary)
 signal doc_saved_received(msg: Dictionary)
 
-var last_subscribe_opts: Dictionary = {"pose_format": "both", "hz": 30, "encoding": "json"}
+var last_subscribe_opts: Dictionary = {"pose_format": "local", "hz": 30, "encoding": "bin2"}
+var _last_meta: Dictionary = {}
 var lock_states: Dictionary = {}
 
 func _init():
@@ -45,9 +50,15 @@ static func _active_discovery_dir() -> String:
 	return discovery_dir_override if discovery_dir_override != "" else DISCOVERY_DIR
 
 static func discover_pie_sessions() -> Array:
+	var now_ms := Time.get_ticks_msec()
+	if discovery_dir_override == "" and _disc_cache_ms > 0 and (now_ms - _disc_cache_ms) < 1000:
+		return _disc_cache
 	var sessions: Array = []
 	var abs_dir := ProjectSettings.globalize_path(_active_discovery_dir())
 	if not DirAccess.dir_exists_absolute(abs_dir):
+		if discovery_dir_override == "":
+			_disc_cache = sessions
+			_disc_cache_ms = now_ms
 		return sessions
 	var now_sec := Time.get_unix_time_from_system()
 	for fname in DirAccess.get_files_at(abs_dir):
@@ -65,6 +76,9 @@ static func discover_pie_sessions() -> Array:
 			continue
 		sessions.append(parsed)
 	sessions.sort_custom(func(a, b): return int(a.get("port", 0)) < int(b.get("port", 0)))
+	if discovery_dir_override == "":
+		_disc_cache = sessions
+		_disc_cache_ms = now_ms
 	return sessions
 
 func connect_to(target_host: String, target_port: int, auto_subscribe_id: String = "") -> bool:
@@ -90,6 +104,7 @@ func disconnect_link():
 	subscribed_name = ""
 	instance_detail.clear()
 	last_frame.clear()
+	_last_meta.clear()
 	remote_instances.clear()
 	recv_buf.clear()
 	frame_count = 0
@@ -107,12 +122,13 @@ func request_instances() -> bool:
 func subscribe(instance_id: String, include_pose_or_opts = true) -> bool:
 	subscribed_id = instance_id
 	last_frame.clear()
+	_last_meta.clear()
 	frame_count = 0
 	var opts := {"cmd": "subscribe", "instance_id": instance_id}
 	if include_pose_or_opts is Dictionary:
-		var pfmt := str(include_pose_or_opts.get("pose_format", "both"))
+		var pfmt := str(include_pose_or_opts.get("pose_format", "local"))
 		var hz := float(include_pose_or_opts.get("hz", 30.0))
-		var enc := str(include_pose_or_opts.get("encoding", "json"))
+		var enc := str(include_pose_or_opts.get("encoding", "bin2"))
 		last_subscribe_opts = {"pose_format": pfmt, "hz": hz, "encoding": enc}
 		opts["pose_format"] = pfmt
 		opts["include_pose"] = (pfmt != "none")
@@ -121,10 +137,10 @@ func subscribe(instance_id: String, include_pose_or_opts = true) -> bool:
 	else:
 		var inc := bool(include_pose_or_opts)
 		opts["include_pose"] = inc
-		opts["pose_format"] = "both" if inc else "none"
+		opts["pose_format"] = "local" if inc else "none"
 		opts["hz"] = 30.0
-		opts["encoding"] = "json"
-		last_subscribe_opts = {"pose_format": opts["pose_format"], "hz": 30.0, "encoding": "json"}
+		opts["encoding"] = "bin2"
+		last_subscribe_opts = {"pose_format": opts["pose_format"], "hz": 30.0, "encoding": "bin2"}
 	return _send(opts)
 
 func send_reload_graph(graph: Dictionary, bindings: Dictionary = {}, instance_id := "") -> bool:
@@ -191,15 +207,47 @@ func poll():
 			return
 		recv_buf.append_array(chunk[1])
 		avail = peer.get_available_bytes()
-	while true:
-		var nl := recv_buf.find(10)
-		if nl < 0:
-			break
-		var line := recv_buf.slice(0, nl).get_string_from_utf8()
-		recv_buf = recv_buf.slice(nl + 1)
-		var parsed = JSON.parse_string(line)
-		if parsed is Dictionary:
-			_handle_message(parsed)
+	var parsed_msgs: Array = []
+	var cursor := 0
+	var buf_len := recv_buf.size()
+	while cursor < buf_len:
+		var b0 := recv_buf[cursor]
+		if b0 == BIN2_WIRE_MAGIC:
+			if cursor + 5 > buf_len:
+				break
+			var plen: int = int(recv_buf[cursor + 1]) | (int(recv_buf[cursor + 2]) << 8) | (int(recv_buf[cursor + 3]) << 16) | (int(recv_buf[cursor + 4]) << 24)
+			if plen <= 0 or plen > 1048576:
+				cursor += 1
+				continue
+			if cursor + 5 + plen > buf_len:
+				break
+			var dec: Dictionary = LiveLinkTransport.decode_pose_v2(recv_buf.slice(cursor + 5, cursor + 5 + plen))
+			cursor += 5 + plen
+			if not dec.is_empty():
+				parsed_msgs.append(dec)
+		elif b0 == 10 or b0 == 13:
+			cursor += 1
+		else:
+			var nl := recv_buf.find(10, cursor)
+			if nl < 0:
+				break
+			var line := recv_buf.slice(cursor, nl).get_string_from_utf8()
+			cursor = nl + 1
+			var parsed = JSON.parse_string(line)
+			if parsed is Dictionary:
+				parsed_msgs.append(parsed)
+	if cursor > 0:
+		recv_buf = recv_buf.slice(cursor)
+	# Coalesce multiple frame messages in one burst so 3D pose writes only run for the latest frame
+	var last_frame_msg_idx := -1
+	for idx in parsed_msgs.size():
+		if str(parsed_msgs[idx].get("type", "")) == "frame":
+			last_frame_msg_idx = idx
+	for idx in parsed_msgs.size():
+		var m: Dictionary = parsed_msgs[idx]
+		if idx < last_frame_msg_idx and str(m.get("type", "")) == "frame":
+			m["_pose_coalesced"] = true
+		_handle_message(m)
 
 func _handle_message(msg: Dictionary):
 	var mtype: String = str(msg.get("type", ""))
@@ -208,7 +256,7 @@ func _handle_message(msg: Dictionary):
 			remote_instances = msg.get("instances", [])
 			instances_updated.emit(remote_instances)
 			if subscribed_id != "":
-				_send({"cmd": "subscribe", "instance_id": subscribed_id, "include_pose": true})
+				subscribe(subscribed_id, last_subscribe_opts)
 		"instances":
 			remote_instances = msg.get("items", [])
 			instances_updated.emit(remote_instances)
@@ -216,9 +264,27 @@ func _handle_message(msg: Dictionary):
 			instance_detail = msg
 			subscribed_id = str(msg.get("instance_id", subscribed_id))
 			subscribed_name = str(msg.get("name", subscribed_id))
+			_last_meta = {
+				"clip": "",
+				"state": str(msg.get("state", "")),
+				"variables": msg.get("variables", {}),
+				"weights": {},
+				"winner": "",
+				"event": "",
+				"revision": int(msg.get("graph", {}).get("revision", 0)),
+			}
 			detail_received.emit(msg)
-		"frame":
+		"frame_meta":
 			if str(msg.get("instance_id", "")) == subscribed_id or subscribed_id == "":
+				_last_meta = msg
+		"frame":
+			if str(msg.get("instance_id", "")) == subscribed_id or subscribed_id == "" or not msg.has("instance_id"):
+				if not msg.has("instance_id") or str(msg.get("instance_id", "")) == "":
+					msg["instance_id"] = subscribed_id
+				if not _last_meta.is_empty():
+					for mk in ["clip", "clip_len", "state_time", "previous_state", "blend_mode", "layer_clip", "variables", "flags", "weights", "winner", "event", "emitted_events", "conditions", "revision"]:
+						if _last_meta.has(mk) and not msg.has(mk):
+							msg[mk] = _last_meta[mk]
 				last_frame = msg
 				frame_count += 1
 				frame_received.emit(msg)

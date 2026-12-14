@@ -129,6 +129,11 @@ var preset_tree: Tree
 var control_palette_bar: HFlowContainer
 var btn_palette_toggle: Button
 var _last_palette_sig: String = ""
+var _cached_rig_actor: Node = null
+var _cached_rig: Skeleton3D = null
+var _last_phase_text: String = ""
+var _viewport_always: bool = false
+var suppress_exit_cleanup: bool = false
 
 signal document_requested(file: String, locked: bool)
 signal duplicate_studio_requested(file: String)
@@ -137,6 +142,8 @@ signal replay_finished
 signal action_applied(id: String)
 signal hat_layout_changed(preset_name: String)
 signal pie_link_changed(attached: bool, instance_id: String)
+signal editor_dock_toggle_requested
+signal editor_play_main_requested
 
 func label(parent: Control, text: String, pixels := 14, color := "cad8e8") -> Label:
 	var item := Label.new()
@@ -448,6 +455,10 @@ func _ready():
 	right_tabs.add_child(hat_docks.active_nodes_panel)
 	right_tabs.add_child(hat_docks.events_panel)
 	right_tabs.add_child(hat_docks.variables_panel)
+	right_tabs.tab_changed.connect(func(_idx: int):
+		if is_instance_valid(hat_docks):
+			hat_docks.refresh_static()
+			hat_docks.update_live_telemetry({}, true))
 	editor_right_hsplit.add_child(right_tabs)
 
 	# Bottom Dock: Timeline / Internal State / Reviews / Output / Rebuild Errors / Find Results
@@ -456,6 +467,11 @@ func _ready():
 	bottom_tabs.clip_contents = true
 	bottom_tabs.clip_tabs = true
 	bottom_tabs.size_flags_horizontal = SIZE_EXPAND_FILL
+	bottom_tabs.tab_changed.connect(func(_idx: int):
+		if is_instance_valid(hat_timeline):
+			hat_timeline.redraw_if_needed()
+		if is_instance_valid(hat_docks):
+			hat_docks.update_live_telemetry({}, true))
 	main_vsplit.add_child(bottom_tabs)
 
 	hat_timeline = HatTimelinePanel.new()
@@ -518,8 +534,11 @@ func _ready():
 
 	hat_camera.mode_changed.connect(func(m):
 		if is_instance_valid(cam_mode_picker):
-			cam_mode_picker.select(m))
-	hat_camera.overlay_changed.connect(_sync_overlay_ui)
+			cam_mode_picker.select(m)
+		mark_viewport_dirty())
+	hat_camera.overlay_changed.connect(func(_k, _v):
+		_sync_overlay_ui(_k, _v)
+		mark_viewport_dirty())
 
 	live_client.connected_changed.connect(_on_pie_connected_changed)
 	live_client.detail_received.connect(_on_pie_detail_received)
@@ -550,9 +569,12 @@ func _ready():
 	else:
 		set_auto_attach(false, false)
 		_update_connect_pill()
-	resized.connect(_apply_responsive_layout)
+	resized.connect(func():
+		_apply_responsive_layout()
+		mark_viewport_dirty())
 	apply_hat_layout("Default")
 	call_deferred("_apply_responsive_layout")
+	mark_viewport_dirty()
 
 func _build_hat_menu_bar(parent: VBoxContainer):
 	var mrow := HFlowContainer.new()
@@ -585,6 +607,8 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 			open_preset(cur[pid]))
 	pf.add_child(preset_menu)
 	pf.add_submenu_item("Open Behavior Preset", "BehaviorPresetsMenu", 8)
+	pf.add_separator()
+	pf.add_item("New MotionStudio Window", 9)
 	pf.id_pressed.connect(_on_file_menu_id)
 	mrow.add_child(m_file)
 
@@ -635,6 +659,9 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	pv.add_separator()
 	pv.add_item("Theme...", 505)
 	pv.add_item("Workspace Preferences...", 506)
+	if Engine.is_editor_hint():
+		pv.add_separator()
+		pv.add_item("에디터 메인 뷰포트 도킹 / 별도 창 분리", 510)
 	mrow.add_child(m_view)
 
 	# Playback Menu
@@ -655,6 +682,9 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	pp.add_item("Load Movie (.mst)...", 9)
 	pp.add_separator()
 	pp.add_item("Replay Step History", 10)
+	if Engine.is_editor_hint():
+		pp.add_separator()
+		pp.add_item("Run Main Scene (PIE · F5)", 11)
 	pp.id_pressed.connect(_on_playback_menu_id)
 	mrow.add_child(m_play)
 
@@ -798,6 +828,7 @@ func _on_file_menu_id(id: int):
 		5: action("export")
 		6: action("save")
 		7: action("diagnostics")
+		9: spawn_additional_studio()
 
 func _on_edit_menu_id(id: int):
 	match id:
@@ -852,11 +883,16 @@ func _on_view_menu_id(id: int):
 		action("theme")
 	elif id == 506:
 		open_preferences_dialog()
+	elif id == 510:
+		editor_dock_toggle_requested.emit()
 	_sync_chrome_menu_checks()
 
 func _on_playback_menu_id(id: int):
 	if id == 10:
 		action("replay")
+		return
+	if id == 11:
+		editor_play_main_requested.emit()
 		return
 	if not is_instance_valid(hat_timeline):
 		return
@@ -1220,28 +1256,47 @@ func _on_pie_detail_received(detail: Dictionary):
 	hat_docks.log_output("PIE Subscribed: %s (bones=%d, vars=%d)" % [iid, detail.get("bones", []).size(), detail.get("variables", {}).size()])
 	pie_link_changed.emit(true, iid)
 
+func mark_viewport_dirty():
+	if not is_instance_valid(viewport):
+		return
+	if viewport.render_target_update_mode != SubViewport.UPDATE_ALWAYS:
+		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+func _sync_viewport_update_mode():
+	if not is_instance_valid(viewport):
+		return
+	var movie_playing: bool = is_instance_valid(hat_timeline) and hat_timeline.playback_state == hat_timeline.PlaybackState.MOVIE_PLAYING
+	var want_always: bool = running or replaying or movie_playing
+	if want_always != _viewport_always:
+		_viewport_always = want_always
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if want_always else SubViewport.UPDATE_ONCE
+
 func _on_pie_frame_received(frame: Dictionary):
-	# 1. Mirror live 3D skeleton pose in MotionStudio 3D Viewport if matching rig loaded
-	if is_instance_valid(builder.actor) and frame.has("pose") and frame.pose is Array:
-		var rig := builder.actor.get_node_or_null(builder.skeleton_path) as Skeleton3D
-		if is_instance_valid(rig):
+	# 1. Mirror live 3D skeleton pose in MotionStudio 3D Viewport if matching rig loaded (skip coalesced frames)
+	if not bool(frame.get("_pose_coalesced", false)) and is_instance_valid(builder.actor):
+		if _cached_rig_actor != builder.actor or not is_instance_valid(_cached_rig):
+			_cached_rig_actor = builder.actor
+			_cached_rig = builder.actor.get_node_or_null(builder.skeleton_path) as Skeleton3D
+		if is_instance_valid(_cached_rig) and frame.has("pose") and frame.pose is Array:
 			var pose_arr: Array = frame.pose
-			if pose_arr.size() / 7 == rig.get_bone_count():
-				for i in rig.get_bone_count():
+			if pose_arr.size() / 7 == _cached_rig.get_bone_count():
+				for i in _cached_rig.get_bone_count():
 					var j := i * 7
-					rig.set_bone_pose_position(i, Vector3(float(pose_arr[j]), float(pose_arr[j + 1]), float(pose_arr[j + 2])))
-					rig.set_bone_pose_rotation(i, Quaternion(float(pose_arr[j + 3]), float(pose_arr[j + 4]), float(pose_arr[j + 5]), float(pose_arr[j + 6])).normalized())
+					_cached_rig.set_bone_pose_position(i, Vector3(float(pose_arr[j]), float(pose_arr[j + 1]), float(pose_arr[j + 2])))
+					_cached_rig.set_bone_pose_rotation(i, Quaternion(float(pose_arr[j + 3]), float(pose_arr[j + 4]), float(pose_arr[j + 5]), float(pose_arr[j + 6])).normalized())
 		if frame.has("yaw"):
 			builder.actor.rotation.y = float(frame.yaw)
+		mark_viewport_dirty()
 	# 2. Highlight active state in Graph View & Flow View
 	if is_instance_valid(graph_panel) and frame.has("state"):
 		graph_panel.set_active_state_display(str(frame.state), str(frame.get("winner", "")))
 	# 3. Stream live frame into HAT Clip Flow Timeline (supports live view & Shift+Space PIE recording)
 	if is_instance_valid(hat_timeline):
 		hat_timeline.ingest_live_frame(frame)
-	# 4. Update Active Nodes, Node Internal State & Variables docks
+	# 4. Update Active Nodes, Node Internal State & Variables docks (zero-alloc variable value sync)
 	hat_docks.update_live_telemetry(frame)
-	hat_docks.refresh_static()
+	if frame.has("variables") and frame.variables is Dictionary:
+		hat_docks.sync_variable_values(frame.variables)
 
 func raise_event_live(event_id: String) -> bool:
 	if event_id == "":
@@ -1440,6 +1495,7 @@ func zoom_extents_character():
 	var actor = builder.actor if is_instance_valid(builder.actor) else null
 	var rig: Skeleton3D = actor.get_node_or_null(builder.skeleton_path) as Skeleton3D if is_instance_valid(actor) else null
 	hat_camera.zoom_extents_character(actor, rig)
+	mark_viewport_dirty()
 	status.text = "HAT Y · 현재 캐릭터 AABB 맞춤 완료"
 
 func trigger_rebuild_all() -> Array:
@@ -1457,6 +1513,7 @@ func _on_movie_frame_changed(_frame_idx: int, frame_data: Dictionary):
 		graph_panel.set_active_state_display(str(frame_data.state), str(frame_data.get("winner", "")))
 	hat_docks.update_live_telemetry(frame_data)
 	_update_connect_pill()
+	mark_viewport_dirty()
 
 func _on_viewport_gui_input(event: InputEvent):
 	if replaying:
@@ -1465,6 +1522,7 @@ func _on_viewport_gui_input(event: InputEvent):
 	if consumed:
 		if event is InputEventMouseButton and event.pressed:
 			screen.grab_focus()
+		mark_viewport_dirty()
 		screen.accept_event()
 
 # --- HAT Asset/Scene Tree Depth Expand (0-9 / `) & Re-Sort (F3) ---
@@ -1517,6 +1575,8 @@ func select_parent_node():
 	status.text = "Selected Parent StateMachine (C)"
 
 func _exit_tree():
+	if suppress_exit_cleanup:
+		return
 	if lease_role == "WRITER" and history.file_name != "":
 		release_file_lock("studio_closed")
 	live_client.disconnect_link()
@@ -1791,6 +1851,8 @@ func reset_map():
 	speed.clear()
 	running = false
 	builder = Builder.new()
+	_cached_rig_actor = null
+	_cached_rig = null
 	last_file = ""
 	failure = ""
 	state_notes.clear()
@@ -1798,6 +1860,7 @@ func reset_map():
 	selection_cursor = -1
 	status.text = "빈 맵  ·  장면에 추가할 항목을 선택하세요. (F1: HAT 단축키 목록)"
 	refresh()
+	mark_viewport_dirty()
 
 func allowed(id: String) -> bool:
 	if running:
@@ -1919,6 +1982,7 @@ func refresh():
 	hat_docks.refresh_static()
 	hat_docks.update_live_telemetry()
 	_refresh_control_palette()
+	mark_viewport_dirty()
 
 func describe(id: String, args: Dictionary) -> String:
 	match id:
@@ -2140,6 +2204,8 @@ func apply_step(id: String, args: Dictionary, export_file := false) -> bool:
 					cam_mode_picker.select(hat_camera.mode)
 	if running and not failure and id in ["input", "orbit", "zoom", "event", "graph"]:
 		input_log.append({"tick": actor.tick + 1, "op": id, "args": args.duplicate(true)})
+	if not failure:
+		mark_viewport_dirty()
 	return failure.is_empty()
 
 func perform(id: String, args: Dictionary, source: String):
@@ -2827,11 +2893,13 @@ func _process(delta):
 	if not is_web:
 		mcp.poll(dispatch)
 		live_client.poll()
+	_sync_viewport_update_mode()
 	if not replaying:
 		elapsed += delta
 		if running and elapsed >= 0.08:
 			flush_drag()
-		hat_camera.update_frame(self, delta)
+		if hat_camera.update_frame(self, delta):
+			mark_viewport_dirty()
 		if not is_web:
 			_pie_discovery_accum += delta
 			if _pie_discovery_accum >= 2.0:
@@ -2846,7 +2914,7 @@ func _process(delta):
 		_telemetry_accum += delta
 		if _telemetry_accum >= 0.06:
 			_telemetry_accum = 0.0
-			if not (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()) and not is_pie_attached():
+			if running and not (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()) and not is_pie_attached():
 				hat_docks.update_live_telemetry()
 		_lock_poll_accum += delta
 		if _lock_poll_accum >= 0.5:
@@ -2854,11 +2922,14 @@ func _process(delta):
 			_poll_collab_locks()
 	var mode := "REPLAY" if replaying else ("PIE·LIVE" if is_pie_attached() else ("MOVIE" if (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()) else ("REC" if (is_instance_valid(hat_timeline) and hat_timeline.is_recording()) else ("PLAY" if running else "EDIT"))))
 	var state_tag: String = str(live_client.last_frame.get("state", live_client.subscribed_id)) if is_pie_attached() else (str(builder.actor.state) if (running and is_instance_valid(builder.actor)) else ("노드 %d" % world.get_child_count()))
-	phase.text = "%s  ·  %s" % [mode, state_tag]
+	var next_phase := "%s  ·  %s" % [mode, state_tag]
 	if read_only:
-		phase.text += " · RO"
+		next_phase += " · RO"
 	if history.dirty and not replaying:
-		phase.text += " · *"
+		next_phase += " · *"
+	if next_phase != _last_phase_text:
+		_last_phase_text = next_phase
+		phase.text = next_phase
 	if not replaying:
 		return
 	replay_client.poll(replay_call)

@@ -14,6 +14,8 @@ static var discovery_dir_override: String = ""
 const PORT_MIN := 17650
 const PORT_MAX := 17669
 const HUB_NODE_NAME := "MotionStudioLiveLink"
+const LiveLinkTransport = preload("res://runtime/live_link_transport.gd")
+const BIN2_WIRE_MAGIC := 0x02
 
 static var _active_hub = null
 
@@ -160,11 +162,13 @@ func add_instance(actor: Node, display_name: String, bindings: Dictionary = {}, 
 	if "variables" in actor and actor.variables.is_empty() and "graph" in actor:
 		if actor.has_method("_init_variables"):
 			actor._init_variables()
+	var anim_pl := actor.get_node_or_null("AnimationPlayer") as AnimationPlayer
 	instances[iid] = {
 		"id": iid,
 		"name": base,
 		"actor": actor,
 		"skeleton": skel,
+		"anim_player": anim_pl,
 		"bindings": bindings.duplicate(),
 		"event_cb": event_cb,
 		"pending_events": [],
@@ -246,6 +250,21 @@ func _send_json(client: Dictionary, msg: Dictionary):
 		return
 	peer.put_data((JSON.stringify(msg) + "\n").to_utf8_buffer())
 
+func _send_bin2(client: Dictionary, payload: PackedByteArray):
+	var peer: StreamPeerTCP = client.peer
+	if not peer or peer.get_status() != StreamPeerTCP.STATUS_CONNECTED or payload.is_empty():
+		return
+	var sz := payload.size()
+	var pkt := PackedByteArray([
+		BIN2_WIRE_MAGIC,
+		sz & 0xFF,
+		(sz >> 8) & 0xFF,
+		(sz >> 16) & 0xFF,
+		(sz >> 24) & 0xFF,
+	])
+	pkt.append_array(payload)
+	peer.put_data(pkt)
+
 func _build_instance_detail(iid: String) -> Dictionary:
 	if not instances.has(iid):
 		return {"type": "error", "error": "Unknown instance: " + iid}
@@ -270,6 +289,7 @@ func _build_instance_detail(iid: String) -> Dictionary:
 		"type": "instance_detail",
 		"instance_id": iid,
 		"name": rec.name,
+		"pose_space": "godot_actor_yup",
 		"state": str(actor.state) if "state" in actor else "",
 		"graph": graph_doc,
 		"bindings": rec.bindings,
@@ -280,7 +300,7 @@ func _build_instance_detail(iid: String) -> Dictionary:
 		"events": ev_names,
 	}
 
-func _build_frame_packet(iid: String, include_pose: bool, pose_format: String = "both") -> Dictionary:
+func _build_frame_packet(iid: String, include_pose: bool, pose_format: String = "both", compact_bin2: bool = false) -> Dictionary:
 	if not instances.has(iid):
 		return {}
 	var rec: Dictionary = instances[iid]
@@ -294,63 +314,70 @@ func _build_frame_packet(iid: String, include_pose: bool, pose_format: String = 
 	var cur_state: String = str(actor.state) if "state" in actor else ""
 	var cur_tick: int = int(actor.tick) if ("tick" in actor and int(actor.tick) > 0) else int(rec.tick_seq)
 	var st_time: float = float(actor.state_time) if "state_time" in actor else 0.0
-	var clip_len := 0.0
-	var player := actor.get_node_or_null("AnimationPlayer") as AnimationPlayer
-	if is_instance_valid(player) and cur_state != "" and player.has_animation(cur_state):
-		clip_len = player.get_animation(cur_state).length
-	if "playback" in actor and actor.playback != null and actor.playback.get_current_node() == cur_state:
-		if st_time <= 0.0001:
-			st_time = actor.playback.get_current_play_position()
 	var pos: Vector3 = actor.position if actor is Node3D else Vector3.ZERO
 	var yaw: float = actor.rotation.y if actor is Node3D else 0.0
-	var vel: Vector3 = actor.velocity if "velocity" in actor else Vector3.ZERO
-	var winner := ""
-	var last_ev := ""
-	var conds: Array = []
-	if "last_result" in actor and actor.last_result is Array and not actor.last_result.is_empty():
-		var tr: Dictionary = actor.inspect_frame(actor.last_result)
-		winner = str(tr.get("winner", ""))
-		last_ev = str(tr.get("event", ""))
-		for c in tr.get("conditions", []):
-			conds.append({"id": c.id, "condition": c.condition, "passed": c.passed, "priority": c.priority})
-	var emitted: Array = []
-	if "emitted_events" in actor and actor.emitted_events is Array:
-		emitted.append_array(actor.emitted_events)
-	if not rec.pending_events.is_empty():
-		emitted.append_array(rec.pending_events)
-		if last_ev == "":
-			last_ev = str(rec.pending_events[0])
-		rec.pending_events.clear()
-	var node_def: Dictionary = actor.graph.nodes.get(cur_state, {}) if "graph" in actor else {}
 	var pkt := {
 		"type": "frame",
 		"instance_id": iid,
 		"name": rec.name,
 		"tick": cur_tick,
 		"state": cur_state,
-		"previous_state": str(actor.previous_state) if "previous_state" in actor else "",
-		"state_time": snappedf(st_time, 0.001),
-		"clip": str(rec.bindings.get(cur_state, cur_state)),
-		"clip_len": snappedf(clip_len, 0.001),
-		"blend_mode": str(node_def.get("blend", {}).get("mode", "")),
-		"layer_clip": str(node_def.get("layer", {}).get("clip", "")),
 		"position": [snappedf(pos.x, 0.001), snappedf(pos.y, 0.001), snappedf(pos.z, 0.001)],
 		"yaw": snappedf(yaw, 0.001),
-		"velocity": [snappedf(vel.x, 0.01), snappedf(vel.y, 0.01), snappedf(vel.z, 0.01)],
-		"variables": actor.variables.duplicate(true) if "variables" in actor else {},
-		"flags": actor.flags.duplicate(true) if "flags" in actor else {},
-		"weights": actor.weights.duplicate(true) if "weights" in actor else {},
-		"winner": winner,
-		"event": last_ev,
-		"emitted_events": emitted,
-		"conditions": conds,
 		"revision": int(actor.graph.revision) if "graph" in actor else 0,
 	}
+	if not compact_bin2:
+		var clip_len := 0.0
+		var player := rec.get("anim_player") as AnimationPlayer
+		if not is_instance_valid(player):
+			player = actor.get_node_or_null("AnimationPlayer") as AnimationPlayer
+			rec["anim_player"] = player
+		if is_instance_valid(player) and cur_state != "" and player.has_animation(cur_state):
+			clip_len = player.get_animation(cur_state).length
+		if "playback" in actor and actor.playback != null and actor.playback.get_current_node() == cur_state:
+			if st_time <= 0.0001:
+				st_time = actor.playback.get_current_play_position()
+		var vel: Vector3 = actor.velocity if "velocity" in actor else Vector3.ZERO
+		var winner := ""
+		var last_ev := ""
+		var conds: Array = []
+		if "last_result" in actor and actor.last_result is Array and not actor.last_result.is_empty():
+			var tr: Dictionary = actor.inspect_frame(actor.last_result)
+			winner = str(tr.get("winner", ""))
+			last_ev = str(tr.get("event", ""))
+			for c in tr.get("conditions", []):
+				conds.append({"id": c.id, "condition": c.condition, "passed": c.passed, "priority": c.priority})
+		var emitted: Array = []
+		if "emitted_events" in actor and actor.emitted_events is Array:
+			emitted.append_array(actor.emitted_events)
+		if not rec.pending_events.is_empty():
+			emitted.append_array(rec.pending_events)
+			if last_ev == "":
+				last_ev = str(rec.pending_events[0])
+			rec.pending_events.clear()
+		var node_def: Dictionary = actor.graph.nodes.get(cur_state, {}) if "graph" in actor else {}
+		pkt["previous_state"] = str(actor.previous_state) if "previous_state" in actor else ""
+		pkt["state_time"] = snappedf(st_time, 0.001)
+		pkt["clip"] = str(rec.bindings.get(cur_state, cur_state))
+		pkt["clip_len"] = snappedf(clip_len, 0.001)
+		pkt["blend_mode"] = str(node_def.get("blend", {}).get("mode", ""))
+		pkt["layer_clip"] = str(node_def.get("layer", {}).get("clip", ""))
+		pkt["velocity"] = [snappedf(vel.x, 0.01), snappedf(vel.y, 0.01), snappedf(vel.z, 0.01)]
+		pkt["variables"] = actor.variables.duplicate(true) if "variables" in actor else {}
+		pkt["flags"] = actor.flags.duplicate(true) if "flags" in actor else {}
+		pkt["weights"] = actor.weights.duplicate(true) if "weights" in actor else {}
+		pkt["winner"] = winner
+		pkt["event"] = last_ev
+		pkt["emitted_events"] = emitted
+		pkt["conditions"] = conds
 	if include_pose and fmt != "none":
 		var want_local := fmt in ["both", "local"]
 		var want_global := fmt in ["both", "global"]
 		var skel: Skeleton3D = rec.skeleton if is_instance_valid(rec.skeleton) else null
 		if is_instance_valid(skel) and (want_local or want_global):
+			var skel_to_actor := Transform3D.IDENTITY
+			if want_global and actor is Node3D:
+				skel_to_actor = (actor as Node3D).global_transform.affine_inverse() * skel.global_transform
 			var count := skel.get_bone_count()
 			var pose_arr: Array = []
 			var global_pts: Array = []
@@ -371,7 +398,7 @@ func _build_frame_packet(iid: String, include_pose: bool, pose_format: String = 
 					pose_arr[j + 5] = snappedf(bq.z, 0.0005)
 					pose_arr[j + 6] = snappedf(bq.w, 0.0005)
 				if want_global:
-					var gp := skel.get_bone_global_pose(i).origin
+					var gp: Vector3 = skel_to_actor * skel.get_bone_global_pose(i).origin
 					var g := i * 3
 					global_pts[g] = snappedf(gp.x, 0.001)
 					global_pts[g + 1] = snappedf(gp.y, 0.001)
@@ -380,6 +407,7 @@ func _build_frame_packet(iid: String, include_pose: bool, pose_format: String = 
 				pkt.pose = pose_arr
 			if want_global:
 				pkt.global_pose = global_pts
+	pkt.pose_space = "godot_actor_yup"
 	pkt.pose_format = fmt
 	return pkt
 
@@ -617,7 +645,13 @@ func _sweep_idle_locks(now_ms: int = -1):
 			_broadcast_all({"type": "lock_status", "file": f, "locked": false, "reason": "idle_timeout"})
 
 func _broadcast_instance_now(iid: String, delta_sec: float = -1.0):
-	var cache := {}
+	var pkt_cache := {}
+	var json_cache := {}
+	var bin2_cache := {}
+	var meta_pkt := {}
+	var meta_bytes := PackedByteArray()
+	var meta_sig := ""
+	var now_ms := Time.get_ticks_msec()
 	for c in clients:
 		if c.subscribed_id != iid:
 			continue
@@ -628,12 +662,49 @@ func _broadcast_instance_now(iid: String, delta_sec: float = -1.0):
 				c._rate_accum = accum
 				continue
 			c._rate_accum = 0.0
+		var peer: StreamPeerTCP = c.peer
+		if not peer or peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+			continue
 		var fmt := str(c.get("pose_format", "both" if c.include_pose else "none"))
-		if not cache.has(fmt):
-			cache[fmt] = _build_frame_packet(iid, fmt != "none", fmt)
-		var pkt: Dictionary = cache[fmt]
-		if not pkt.is_empty():
-			_send_json(c, pkt)
+		var enc := str(c.get("encoding", "json"))
+		if enc == "bin2":
+			if meta_pkt.is_empty():
+				meta_pkt = _build_frame_packet(iid, false, "none", false)
+				if meta_pkt.is_empty():
+					continue
+				meta_pkt["type"] = "frame_meta"
+				meta_sig = "%s|%s|%s|%d|%d|%d|%d" % [
+					str(meta_pkt.get("state", "")),
+					str(meta_pkt.get("winner", "")),
+					str(meta_pkt.get("event", "")),
+					int(meta_pkt.get("revision", 0)),
+					meta_pkt.get("variables", {}).hash(),
+					meta_pkt.get("weights", {}).hash(),
+					meta_pkt.get("emitted_events", []).size(),
+				]
+				meta_bytes = (JSON.stringify(meta_pkt) + "\n").to_utf8_buffer()
+			var prev_sig := str(c.get("_last_meta_sig", ""))
+			var prev_ms := int(c.get("_last_meta_ms", 0))
+			if meta_sig != prev_sig or (now_ms - prev_ms) >= 500:
+				c["_last_meta_sig"] = meta_sig
+				c["_last_meta_ms"] = now_ms
+				peer.put_data(meta_bytes)
+			if fmt != "none":
+				if not bin2_cache.has(fmt):
+					var fp := _build_frame_packet(iid, true, fmt, true)
+					if not fp.is_empty():
+						bin2_cache[fmt] = LiveLinkTransport.encode_pose_v2(fp, true, fmt)
+				var raw_b2: PackedByteArray = bin2_cache.get(fmt, PackedByteArray())
+				if not raw_b2.is_empty():
+					_send_bin2(c, raw_b2)
+		else:
+			if not pkt_cache.has(fmt):
+				pkt_cache[fmt] = _build_frame_packet(iid, fmt != "none", fmt, false)
+			var pkt: Dictionary = pkt_cache[fmt]
+			if not pkt.is_empty():
+				if not json_cache.has(fmt):
+					json_cache[fmt] = (JSON.stringify(pkt) + "\n").to_utf8_buffer()
+				peer.put_data(json_cache[fmt])
 
 func poll_once():
 	if not server.is_listening():
@@ -670,15 +741,19 @@ func poll_once():
 			var res := peer.get_data(mini(avail, 65536))
 			if res[0] == OK:
 				c.buf.append_array(res[1])
-				while true:
-					var nl: int = c.buf.find(10)
+				var cursor := 0
+				var buf_len: int = c.buf.size()
+				while cursor < buf_len:
+					var nl: int = c.buf.find(10, cursor)
 					if nl < 0:
 						break
-					var line: String = c.buf.slice(0, nl).get_string_from_utf8()
-					c.buf = c.buf.slice(nl + 1)
+					var line: String = c.buf.slice(cursor, nl).get_string_from_utf8()
+					cursor = nl + 1
 					var parsed = JSON.parse_string(line)
 					if parsed is Dictionary:
 						_handle_command(c, parsed)
+				if cursor > 0:
+					c.buf = c.buf.slice(cursor)
 	var prev_count := clients.size()
 	clients = alive
 	if clients.size() != prev_count:
@@ -689,7 +764,7 @@ func _process(delta: float):
 		return
 	poll_once()
 	_discovery_accum += delta
-	if _discovery_accum >= 0.8:
+	if _discovery_accum >= 2.5:
 		_discovery_accum = 0.0
 		_write_discovery_file()
 	_lock_sweep_accum += delta

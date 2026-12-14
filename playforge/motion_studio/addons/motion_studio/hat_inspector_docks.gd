@@ -57,6 +57,10 @@ var _last_script_hooks_sig: String = ""
 var _last_events_sig: String = ""
 var _last_vars_sig: String = ""
 var _last_reviews_sig: String = ""
+var _last_active_sig: String = ""
+var _last_internal_ms: int = 0
+var _last_internal_state_id: String = ""
+var _last_script_ms: int = 0
 var remote_host: String = "127.0.0.1"
 var remote_port: int = 17650
 var remote_connected: bool = false
@@ -655,6 +659,10 @@ func refresh_static(force := false):
 		_last_vars_sig = ""
 		_last_reviews_sig = ""
 		_last_script_hooks_sig = ""
+		_last_active_sig = ""
+		_last_internal_ms = 0
+		_last_internal_state_id = ""
+		_last_script_ms = 0
 	_refresh_events_panel()
 	_refresh_variables_panel()
 	_refresh_reviews_panel()
@@ -850,6 +858,29 @@ func _refresh_variables_panel():
 			slider_row.add_child(spin)
 			_var_row_controls[vid] = {"type": vtype, "slider": slider, "spin": spin}
 
+func sync_variable_values(live_vals: Dictionary):
+	if live_vals.is_empty():
+		return
+	if _var_row_controls.is_empty():
+		if is_instance_valid(variables_panel) and variables_panel.is_visible_in_tree():
+			_refresh_variables_panel()
+		return
+	for vid in _var_row_controls:
+		if not live_vals.has(vid):
+			continue
+		var ctrl: Dictionary = _var_row_controls[vid]
+		var cur_val = live_vals[vid]
+		if ctrl.type == "bool" and is_instance_valid(ctrl.get("check")):
+			var b := bool(cur_val)
+			if ctrl.check.button_pressed != b:
+				ctrl.check.set_pressed_no_signal(b)
+		else:
+			var f := float(cur_val)
+			if is_instance_valid(ctrl.get("slider")) and not is_equal_approx(ctrl.slider.value, f):
+				ctrl.slider.set_value_no_signal(f)
+			if is_instance_valid(ctrl.get("spin")) and not is_equal_approx(ctrl.spin.value, f):
+				ctrl.spin.set_value_no_signal(f)
+
 func collect_review_notes() -> Array:
 	var items: Array = []
 	var re := RegEx.new()
@@ -915,14 +946,14 @@ func _refresh_reviews_panel():
 		row.set_text(2, it.note)
 		row.set_metadata(0, it.state_id)
 
-func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
+func update_live_telemetry(movie_or_pie_frame: Dictionary = {}, force := false):
 	if not is_instance_valid(studio):
 		return
 	var pie_on: bool = studio.has_method("is_pie_attached") and studio.is_pie_attached()
 	var frame := movie_or_pie_frame
 	if frame.is_empty() and pie_on:
 		frame = studio.live_client.last_frame
-	elif frame.is_empty() and is_instance_valid(studio.hat_timeline) and studio.hat_timeline.is_movie_mode():
+	elif frame.is_empty() and is_instance_valid(studio.hat_timeline) and studio.hat_timeline.is_movie_loaded():
 		frame = studio.hat_timeline.current_movie_frame()
 
 	var actor = studio.builder.actor
@@ -932,6 +963,7 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
 	elif is_instance_valid(actor):
 		doc = actor.graph
 	if doc.is_empty() and frame.is_empty():
+		_last_active_sig = "empty"
 		_active_tree.clear()
 		_internal_tree.clear()
 		return
@@ -942,103 +974,131 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
 	var weights: Dictionary = frame.get("weights", actor.weights if (is_instance_valid(actor) and studio.running) else {})
 
 	# --- Active Nodes Tree (hkActiveNodeList) ---
-	_active_tree.clear()
-	var aroot := _active_tree.create_item()
-	var sm_item := _active_tree.create_item(aroot)
-	var sm_title := "PIE: %s" % studio.live_client.subscribed_id if pie_on else "Root StateMachine"
-	sm_item.set_text(0, sm_title)
-	sm_item.set_text(1, "StateMach")
-	sm_item.set_text(2, "1.00")
-	sm_item.set_custom_color(0, Color("4bd7af") if pie_on else HatShortcuts.NODE_COLORS.state_machine)
-	sm_item.set_metadata(0, state_id)
+	var mod_on: bool = is_instance_valid(actor) and not pie_on and actor.modifier != null and actor.modifier.active
+	var rag_on: bool = bool(frame.get("ragdoll", false)) or (is_instance_valid(actor) and actor.get("physical") != null and not actor.physical.bodies.is_empty())
+	var active_sig := "%s|%s|%s|%s|%s|%s|%s|%d|%s|%s" % [
+		state_id,
+		clip_name,
+		str(weights),
+		str(pie_on),
+		studio.live_client.subscribed_id if pie_on else "",
+		str(frame.get("blend_mode", "")),
+		str(frame.get("layer_clip", "")),
+		int(doc.get("revision", 0)),
+		str(mod_on),
+		str(rag_on),
+	]
+	if force or active_sig != _last_active_sig:
+		_last_active_sig = active_sig
+		_active_tree.clear()
+		var aroot := _active_tree.create_item()
+		var sm_item := _active_tree.create_item(aroot)
+		var sm_title := "PIE: %s" % studio.live_client.subscribed_id if pie_on else "Root StateMachine"
+		sm_item.set_text(0, sm_title)
+		sm_item.set_text(1, "StateMach")
+		sm_item.set_text(2, "1.00")
+		sm_item.set_custom_color(0, Color("4bd7af") if pie_on else HatShortcuts.NODE_COLORS.state_machine)
+		sm_item.set_metadata(0, state_id)
 
-	if state_id != "":
-		var st_parent := sm_item
-		var grp: String = str(node_def.get("group", ""))
-		if grp != "":
-			var grp_item := _active_tree.create_item(sm_item)
-			grp_item.set_text(0, "Sub-SM: " + grp)
-			grp_item.set_text(1, "StateMach")
-			grp_item.set_text(2, "1.00")
-			grp_item.set_custom_color(0, HatShortcuts.NODE_COLORS.state_machine)
-			grp_item.set_metadata(0, state_id)
-			st_parent = grp_item
-		var st_item := _active_tree.create_item(st_parent)
-		st_item.set_text(0, "%s (%s)" % [node_def.get("name", state_id), state_id])
-		st_item.set_text(1, "State")
-		st_item.set_text(2, "1.00")
-		st_item.set_custom_color(0, HatShortcuts.NODE_COLORS.state_machine)
-		st_item.set_metadata(0, state_id)
+		if state_id != "":
+			var st_parent := sm_item
+			var grp: String = str(node_def.get("group", ""))
+			if grp != "":
+				var grp_item := _active_tree.create_item(sm_item)
+				grp_item.set_text(0, "Sub-SM: " + grp)
+				grp_item.set_text(1, "StateMach")
+				grp_item.set_text(2, "1.00")
+				grp_item.set_custom_color(0, HatShortcuts.NODE_COLORS.state_machine)
+				grp_item.set_metadata(0, state_id)
+				st_parent = grp_item
+			var st_item := _active_tree.create_item(st_parent)
+			st_item.set_text(0, "%s (%s)" % [node_def.get("name", state_id), state_id])
+			st_item.set_text(1, "State")
+			st_item.set_text(2, "1.00")
+			st_item.set_custom_color(0, HatShortcuts.NODE_COLORS.state_machine)
+			st_item.set_metadata(0, state_id)
 
-		var parent_for_clip := st_item
-		if node_def.has("selector"):
-			var sel_def: Dictionary = node_def.selector
-			var sl := _active_tree.create_item(st_item)
-			sl.set_text(0, "Selector (%s)" % str(sel_def.get("var_id", "")))
-			sl.set_text(1, "Selector")
-			sl.set_text(2, "1.00")
-			sl.set_custom_color(0, HatShortcuts.NODE_COLORS.generator)
-			sl.set_metadata(0, state_id)
-			parent_for_clip = sl
-		elif node_def.has("blend") or str(frame.get("blend_mode", "")) != "":
-			var bl := _active_tree.create_item(st_item)
-			bl.set_text(0, "Blend (%s)" % node_def.get("blend", {}).get("mode", frame.get("blend_mode", "")))
-			bl.set_text(1, "Blend")
-			bl.set_text(2, "1.00")
-			bl.set_custom_color(0, HatShortcuts.NODE_COLORS.blend)
-			bl.set_metadata(0, state_id)
-			for wk in weights:
-				if str(wk).begins_with("layer:"): continue
-				var ch_i := _active_tree.create_item(bl)
-				ch_i.set_text(0, str(wk))
-				ch_i.set_text(1, "Clip")
-				ch_i.set_text(2, "%.2f" % float(weights[wk]))
-				ch_i.set_custom_color(0, HatShortcuts.NODE_COLORS.clip)
-				ch_i.set_metadata(0, str(wk) if doc.get("nodes", {}).has(str(wk)) else state_id)
-			parent_for_clip = bl
-		if node_def.has("layer") or str(frame.get("layer_clip", "")) != "":
-			var ly := _active_tree.create_item(st_item)
-			var lclip: String = str(node_def.get("layer", {}).get("clip", frame.get("layer_clip", "")))
-			var lw: float = float(weights.get("layer:" + lclip, node_def.get("layer", {}).get("weight", 1.0)))
-			ly.set_text(0, "Layer (%s)" % lclip)
-			ly.set_text(1, "Layer")
-			ly.set_text(2, "%.2f" % lw)
-			ly.set_custom_color(0, HatShortcuts.NODE_COLORS.blend)
-			ly.set_metadata(0, state_id)
+			var parent_for_clip := st_item
+			if node_def.has("selector"):
+				var sel_def: Dictionary = node_def.selector
+				var sl := _active_tree.create_item(st_item)
+				sl.set_text(0, "Selector (%s)" % str(sel_def.get("var_id", "")))
+				sl.set_text(1, "Selector")
+				sl.set_text(2, "1.00")
+				sl.set_custom_color(0, HatShortcuts.NODE_COLORS.generator)
+				sl.set_metadata(0, state_id)
+				parent_for_clip = sl
+			elif node_def.has("blend") or str(frame.get("blend_mode", "")) != "":
+				var bl := _active_tree.create_item(st_item)
+				bl.set_text(0, "Blend (%s)" % node_def.get("blend", {}).get("mode", frame.get("blend_mode", "")))
+				bl.set_text(1, "Blend")
+				bl.set_text(2, "1.00")
+				bl.set_custom_color(0, HatShortcuts.NODE_COLORS.blend)
+				bl.set_metadata(0, state_id)
+				for wk in weights:
+					if str(wk).begins_with("layer:"): continue
+					var ch_i := _active_tree.create_item(bl)
+					ch_i.set_text(0, str(wk))
+					ch_i.set_text(1, "Clip")
+					ch_i.set_text(2, "%.2f" % float(weights[wk]))
+					ch_i.set_custom_color(0, HatShortcuts.NODE_COLORS.clip)
+					ch_i.set_metadata(0, str(wk) if doc.get("nodes", {}).has(str(wk)) else state_id)
+				parent_for_clip = bl
+			if node_def.has("layer") or str(frame.get("layer_clip", "")) != "":
+				var ly := _active_tree.create_item(st_item)
+				var lclip: String = str(node_def.get("layer", {}).get("clip", frame.get("layer_clip", "")))
+				var lw: float = float(weights.get("layer:" + lclip, node_def.get("layer", {}).get("weight", 1.0)))
+				ly.set_text(0, "Layer (%s)" % lclip)
+				ly.set_text(1, "Layer")
+				ly.set_text(2, "%.2f" % lw)
+				ly.set_custom_color(0, HatShortcuts.NODE_COLORS.blend)
+				ly.set_metadata(0, state_id)
 
-		if not node_def.has("blend") or weights.is_empty():
-			var cl := _active_tree.create_item(parent_for_clip)
-			cl.set_text(0, clip_name)
-			cl.set_text(1, "Clip")
-			cl.set_text(2, "1.00")
-			cl.set_custom_color(0, HatShortcuts.NODE_COLORS.clip)
-			cl.set_metadata(0, state_id)
+			if not node_def.has("blend") or weights.is_empty():
+				var cl := _active_tree.create_item(parent_for_clip)
+				cl.set_text(0, clip_name)
+				cl.set_text(1, "Clip")
+				cl.set_text(2, "1.00")
+				cl.set_custom_color(0, HatShortcuts.NODE_COLORS.clip)
+				cl.set_metadata(0, state_id)
 
-		if is_instance_valid(actor) and not pie_on:
-			if actor.modifier != null and actor.modifier.active:
-				var mparts := []
-				if not actor.modifier.feet.is_empty(): mparts.append("FootIK")
-				if actor.modifier.torso >= 0: mparts.append("Torso")
-				if actor.modifier.look_bone >= 0: mparts.append("LookAtIK")
-				if actor.modifier.get("mirror_active"): mparts.append("Mirror")
-				var md := _active_tree.create_item(st_item)
-				md.set_text(0, "PoseModifier (%s)" % "/".join(mparts))
-				md.set_text(1, "Modifier")
-				md.set_text(2, "1.00")
-				md.set_custom_color(0, HatShortcuts.NODE_COLORS.modifier)
-				md.set_metadata(0, state_id)
-			var live_rag_cnt: int = actor.physical.bodies.size() if (actor.get("physical") != null and not actor.physical.bodies.is_empty()) else 0
-			var movie_rag: bool = bool(frame.get("ragdoll", false))
-			if live_rag_cnt > 0 or movie_rag:
-				var body_cnt: int = live_rag_cnt if live_rag_cnt > 0 else (actor.physical.slots.size() if actor.get("physical") != null else 0)
-				var rd := _active_tree.create_item(st_item)
-				rd.set_text(0, "PhysicsRagdoll (%d bodies)" % body_cnt)
-				rd.set_text(1, "Ragdoll")
-				rd.set_text(2, "1.00")
-				rd.set_custom_color(0, HatShortcuts.NODE_COLORS.modifier)
-				rd.set_metadata(0, state_id)
+			if is_instance_valid(actor) and not pie_on:
+				if actor.modifier != null and actor.modifier.active:
+					var mparts := []
+					if not actor.modifier.feet.is_empty(): mparts.append("FootIK")
+					if actor.modifier.torso >= 0: mparts.append("Torso")
+					if actor.modifier.look_bone >= 0: mparts.append("LookAtIK")
+					if actor.modifier.get("mirror_active"): mparts.append("Mirror")
+					var md := _active_tree.create_item(st_item)
+					md.set_text(0, "PoseModifier (%s)" % "/".join(mparts))
+					md.set_text(1, "Modifier")
+					md.set_text(2, "1.00")
+					md.set_custom_color(0, HatShortcuts.NODE_COLORS.modifier)
+					md.set_metadata(0, state_id)
+				var live_rag_cnt: int = actor.physical.bodies.size() if (actor.get("physical") != null and not actor.physical.bodies.is_empty()) else 0
+				var movie_rag: bool = bool(frame.get("ragdoll", false))
+				if live_rag_cnt > 0 or movie_rag:
+					var body_cnt: int = live_rag_cnt if live_rag_cnt > 0 else (actor.physical.slots.size() if actor.get("physical") != null else 0)
+					var rd := _active_tree.create_item(st_item)
+					rd.set_text(0, "PhysicsRagdoll (%d bodies)" % body_cnt)
+					rd.set_text(1, "Ragdoll")
+					rd.set_text(2, "1.00")
+					rd.set_custom_color(0, HatShortcuts.NODE_COLORS.modifier)
+					rd.set_metadata(0, state_id)
+
+	var now_ms := Time.get_ticks_msec()
+	var script_visible := is_instance_valid(script_panel) and script_panel.is_visible_in_tree()
+	if force or (script_visible and now_ms - _last_script_ms >= 100):
+		_last_script_ms = now_ms
+		_refresh_script_panel()
 
 	# --- Node Internal State Tree (hkInternalStatePanel) ---
+	if not force and is_instance_valid(internal_state_panel) and not internal_state_panel.is_visible_in_tree():
+		return
+	if not force and state_id == _last_internal_state_id and str(frame.get("winner", "")) == "" and (now_ms - _last_internal_ms) < 100:
+		return
+	_last_internal_ms = now_ms
+	_last_internal_state_id = state_id
 	_internal_tree.clear()
 	var iroot := _internal_tree.create_item()
 	var add_kv := func(parent_item: TreeItem, k: String, v: String, col := Color("dce8f5")):
@@ -1112,7 +1172,6 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
 	if is_instance_valid(actor) and actor.get("behavior_script_path") != "":
 		var st_stats: Dictionary = actor.script_stats
 		add_kv.call(iroot, "GDScript", "%s (act:%d pre:%d)" % [actor.behavior_script_path.get_file(), int(st_stats.get("activate", 0)), int(st_stats.get("pre_update", 0))], Color("f0f078"))
-	_refresh_script_panel()
 
 func show_connect_dialog() -> AcceptDialog:
 	# Exact HAT Network > Connect... (Shift+N) ConnectDialog.cs + Multi-PIE Instance Discovery
