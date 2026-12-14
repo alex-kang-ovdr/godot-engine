@@ -885,6 +885,7 @@ func show_connect_dialog() -> AcceptDialog:
 		var sel := inst_tree.get_selected()
 		if sel and sel.get_metadata(0) is Dictionary:
 			var m: Dictionary = sel.get_metadata(0)
+			studio.preferred_pie_target = str(m.id)
 			studio.attach_pie_instance(m.host, int(m.port), m.id)
 			populate_pie.call()
 		else:
@@ -904,6 +905,7 @@ func show_connect_dialog() -> AcceptDialog:
 	var btn_detach := Button.new()
 	btn_detach.text = "Detach"
 	btn_detach.pressed.connect(func():
+		studio.set_auto_attach(false)
 		studio.detach_pie_instance()
 		populate_pie.call())
 	pie_bar.add_child(btn_detach)
@@ -927,6 +929,7 @@ func show_connect_dialog() -> AcceptDialog:
 	var btn_local := Button.new()
 	btn_local.text = "Switch to Local Simulation"
 	btn_local.pressed.connect(func():
+		studio.set_auto_attach(false)
 		studio.detach_pie_instance()
 		if studio.mcp.server.is_listening():
 			studio.action("mcp")

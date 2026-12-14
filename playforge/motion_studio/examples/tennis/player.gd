@@ -60,6 +60,14 @@ func create(world: Node3D, sign_z: int) -> String:
 	body.rotation.y = PI if side < 0 else 0.0
 	configure_appearance()
 	# Register each Rally On player instance with PIE Live Link (no-op in headless unit tests)
+	if not body.graph.has("variables"):
+		body.graph.variables = {}
+	if not body.graph.variables.has("rally_speed"):
+		body.graph.variables["rally_speed"] = {"name": "Rally Anim Speed", "type": "float", "value": 1.0}
+	if not body.graph.variables.has("serve_power"):
+		body.graph.variables["serve_power"] = {"name": "Serve Power", "type": "float", "value": 1.0}
+	if not body.graph.variables.has("auto_ai"):
+		body.graph.variables["auto_ai"] = {"name": "Auto AI", "type": "bool", "value": side < 0}
 	body._init_variables()
 	if world.get_tree():
 		var link_script := load("res://runtime/pie_live_link.gd")
@@ -69,13 +77,22 @@ func create(world: Node3D, sign_z: int) -> String:
 			body._live_instance_id = link_script.register_actor(world.get_tree(), body, label_id, builder.bindings, _on_live_event)
 	return ""
 
+func _notify_live_event(ev_id: String):
+	if not is_instance_valid(body) or body._live_instance_id == "" or not body.get_tree():
+		return
+	var hub = body.get_tree().root.get_node_or_null("MotionStudioLiveLink")
+	if is_instance_valid(hub):
+		hub.notify_instance_event(body._live_instance_id, ev_id)
+
 func _on_live_event(ev_id: String):
 	# Allow MotionStudio PIE Live Link to raise Play<State> events directly on this live player instance!
 	if not is_instance_valid(body):
 		return
 	var edge := Graph.evaluate(body.graph, body.state, {"event": ev_id})
 	if not edge.is_empty():
+		body.previous_state = body.state
 		body.state = edge.to
+		body.state_time = 0.0
 		body.playback.travel(edge.to)
 		body.tree.advance(0.0)
 		clock = 1.0
@@ -102,9 +119,12 @@ func play(id: String):
 	if id == body.state: return
 	var edge := Graph.evaluate(body.graph,body.state,{"event":"Play"+id})
 	if edge.is_empty(): return
+	body.previous_state = body.state
 	body.state = edge.to
+	body.state_time = 0.0
 	body.playback.travel(edge.to)
 	body.tree.advance(0.0)
+	_notify_live_event("Play" + id)
 	clock = 1.0
 	ticks_left = 0
 
@@ -117,17 +137,23 @@ func racket_center() -> Vector3:
 	return (rig.global_transform*rig.get_bone_global_pose(racket_bone))*head.position
 
 func advance():
+	var speed_scale: float = clampf(float(body.get_variable("rally_speed", 1.0)), 0.1, 3.0)
 	if ticks_left>0:
 		# 전이 첫 틱이 블렌딩에 소비되어도 타점에서 원본 자세에 도달하도록 보정한다.
 		var elapsed: float = body.playback.get_current_play_position() if body.playback.get_current_node()==body.state else 0.0
 		body.tree.advance(maxf(0,impact_time-elapsed)/ticks_left)
 		ticks_left -= 1
-	else: body.tree.advance(clock/HZ)
+	else: body.tree.advance((clock * speed_scale)/HZ)
+	body.tick += 1
+	body.velocity = velocity
+	body.state_time = body.playback.get_current_play_position() if body.playback.get_current_node() == body.state else body.state_time + (1.0 / HZ)
 	var end: bool = body.playback.get_current_play_position() >= body.playback.get_current_length()-0.001
 	if end:
 		var edge := Graph.evaluate(body.graph,body.state,{"finished":true})
 		if not edge.is_empty():
+			body.previous_state = body.state
 			body.state = edge.to
+			body.state_time = 0.0
 			body.playback.travel(edge.to)
 			clock = 1.0
 

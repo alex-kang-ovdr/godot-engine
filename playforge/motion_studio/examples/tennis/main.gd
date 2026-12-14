@@ -72,7 +72,10 @@ func _notification(what):
 		for audio in sounds.values(): audio.stop()
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and phase not in ["","MATCH","ERROR"] and not silent:
 		held = false
-		frozen = true
+		var live_hub = get_tree().root.get_node_or_null("MotionStudioLiveLink") if get_tree() else null
+		var keep_live: bool = is_instance_valid(live_hub) and not live_hub.clients.is_empty()
+		if not keep_live:
+			frozen = true
 
 func next_serve():
 	hitter = rules.server
@@ -289,7 +292,13 @@ func award_point(winner: int):
 		message = "YOU WIN" if winner==0 else "CPU WINS"
 
 func _physics_process(_dt):
-	if not frozen and phase not in ["MATCH","ERROR"]: advance_tick()
+	if not frozen and phase not in ["MATCH","ERROR"]:
+		advance_tick()
+	elif frozen and phase not in ["MATCH","ERROR"]:
+		var live_hub = get_tree().root.get_node_or_null("MotionStudioLiveLink") if get_tree() else null
+		if is_instance_valid(live_hub) and not live_hub.clients.is_empty():
+			for p in athletes:
+				p.advance()
 
 func advance_tick():
 	timer += 1

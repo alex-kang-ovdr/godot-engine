@@ -14,6 +14,8 @@ const PORT_MIN := 17650
 const PORT_MAX := 17669
 const HUB_NODE_NAME := "MotionStudioLiveLink"
 
+static var _active_hub = null
+
 var server := TCPServer.new()
 var listen_port: int = 0
 var session_id: String = ""
@@ -35,7 +37,14 @@ static func ensure_hub(tree: SceneTree, force_start := false, preferred_port := 
 	if tree == null or tree.root == null:
 		return null
 	var existing = tree.root.get_node_or_null(HUB_NODE_NAME)
+	if not is_instance_valid(existing) and is_instance_valid(_active_hub):
+		existing = _active_hub
 	if is_instance_valid(existing):
+		if not existing.is_inside_tree():
+			if tree.root.is_node_ready():
+				tree.root.add_child(existing)
+			else:
+				tree.root.add_child.call_deferred(existing)
 		if force_start and not existing.server.is_listening():
 			existing.start_server(preferred_port)
 		return existing
@@ -43,8 +52,12 @@ static func ensure_hub(tree: SceneTree, force_start := false, preferred_port := 
 		return null
 	var hub = load("res://runtime/pie_live_link.gd").new()
 	hub.name = HUB_NODE_NAME
-	tree.root.add_child(hub)
+	_active_hub = hub
 	hub.start_server(preferred_port)
+	if tree.root.is_node_ready():
+		tree.root.add_child(hub)
+	else:
+		tree.root.add_child.call_deferred(hub)
 	return hub
 
 static func register_actor(tree: SceneTree, actor: Node, display_name: String, bindings: Dictionary = {}, event_cb: Callable = Callable(), force_start := false) -> String:
@@ -68,10 +81,26 @@ func start_server(preferred_port := 0) -> int:
 			listen_port = server.get_local_port()
 	if listen_port > 0:
 		session_id = "pid_%d_%d" % [OS.get_process_id(), listen_port]
+		_prune_stale_discovery_files()
 		_write_discovery_file()
 	return listen_port
 
+func _prune_stale_discovery_files():
+	var abs_dir := ProjectSettings.globalize_path(DISCOVERY_DIR)
+	if not DirAccess.dir_exists_absolute(abs_dir):
+		return
+	var now_sec := Time.get_unix_time_from_system()
+	for fname in DirAccess.get_files_at(abs_dir):
+		if not fname.ends_with(".json"):
+			continue
+		var full := abs_dir.path_join(fname)
+		var parsed = JSON.parse_string(FileAccess.get_file_as_string(full))
+		if not parsed is Dictionary or (now_sec - float(parsed.get("updated_ms", 0.0))) > 12.0:
+			DirAccess.remove_absolute(full)
+
 func stop_server():
+	if _active_hub == self:
+		_active_hub = null
 	for c in clients:
 		if c.peer:
 			c.peer.disconnect_from_host()
@@ -95,7 +124,17 @@ func add_instance(actor: Node, display_name: String, bindings: Dictionary = {}, 
 		return ""
 	var base := display_name.strip_edges()
 	if base == "":
-		base = actor.name
+		base = str(actor.name)
+	# Deduplicate: if this exact actor is already registered (e.g. deferred _ready after player.gd), reuse its slot
+	for existing_id in instances.keys():
+		if instances[existing_id].actor == actor:
+			var rec: Dictionary = instances[existing_id]
+			if not bindings.is_empty():
+				rec.bindings = bindings.duplicate()
+			if event_cb.is_valid():
+				rec.event_cb = event_cb
+			_write_discovery_file()
+			return existing_id
 	var iid := base
 	var n := 2
 	while instances.has(iid):
@@ -146,6 +185,10 @@ func _build_instance_roster() -> Array:
 		var rec: Dictionary = instances[iid]
 		var actor = rec.actor
 		var skel: Skeleton3D = rec.skeleton if is_instance_valid(rec.skeleton) else null
+		var sub_count := 0
+		for c in clients:
+			if c.subscribed_id == iid:
+				sub_count += 1
 		list.append({
 			"id": iid,
 			"name": rec.name,
@@ -153,6 +196,7 @@ func _build_instance_roster() -> Array:
 			"tick": int(actor.tick) if "tick" in actor else int(rec.tick_seq),
 			"bone_count": skel.get_bone_count() if is_instance_valid(skel) else 0,
 			"var_count": actor.variables.size() if "variables" in actor else 0,
+			"subscribers": sub_count,
 		})
 	return list
 
@@ -163,7 +207,7 @@ func _write_discovery_file():
 	DirAccess.make_dir_recursive_absolute(abs_dir)
 	session_file_path = "%s/%s.json" % [DISCOVERY_DIR, session_id]
 	var scene_name := ""
-	if get_tree() and get_tree().current_scene:
+	if is_inside_tree() and get_tree() and get_tree().current_scene:
 		scene_name = get_tree().current_scene.scene_file_path.get_file()
 	if scene_name == "":
 		scene_name = "PIE"
@@ -321,11 +365,13 @@ func _handle_command(client: Dictionary, msg: Dictionary):
 			var iid: String = str(msg.get("instance_id", ""))
 			client.subscribed_id = iid
 			client.include_pose = bool(msg.get("include_pose", true))
+			_write_discovery_file()
 			_send_json(client, _build_instance_detail(iid))
 			if instances.has(iid):
 				_send_json(client, _build_frame_packet(iid, client.include_pose))
 		"unsubscribe":
 			client.subscribed_id = ""
+			_write_discovery_file()
 			_send_json(client, {"type": "unsubscribed"})
 		"raise_event":
 			var iid: String = str(msg.get("instance_id", client.subscribed_id))
@@ -355,6 +401,12 @@ func _handle_command(client: Dictionary, msg: Dictionary):
 			if instances.has(iid) and vid != "":
 				var actor = instances[iid].actor
 				if is_instance_valid(actor):
+					if "graph" in actor and actor.graph is Dictionary:
+						if not actor.graph.has("variables"):
+							actor.graph.variables = {}
+						if not actor.graph.variables.has(vid):
+							var vt: String = "bool" if val is bool else ("int" if val is int else "float")
+							actor.graph.variables[vid] = {"name": vid, "type": vt, "value": val}
 					if actor.has_method("set_variable") and actor.set_variable(vid, val):
 						ok = true
 						applied_val = actor.get_variable(vid, val)
@@ -433,7 +485,10 @@ func poll_once():
 					var parsed = JSON.parse_string(line)
 					if parsed is Dictionary:
 						_handle_command(c, parsed)
+	var prev_count := clients.size()
 	clients = alive
+	if clients.size() != prev_count:
+		_write_discovery_file()
 
 func _process(delta: float):
 	if not server.is_listening():

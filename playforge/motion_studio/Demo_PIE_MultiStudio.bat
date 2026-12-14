@@ -14,8 +14,8 @@ if not exist "%GODOT%" (
 echo ============================================================================
 echo  Launching PIE Multi-Instance x Dual MotionStudio Live Link Demo
 echo   1. Rally On PIE Game (advertises RallyPlayer_YOU + RallyPlayer_CPU via TCP)
-echo   2. MotionStudio #1 -> auto-attaches to RallyPlayer_YOU
-echo   3. MotionStudio #2 -> auto-attaches to RallyPlayer_CPU
+echo   2. MotionStudio #1 : auto-attaches to RallyPlayer_YOU
+echo   3. MotionStudio #2 : auto-attaches to RallyPlayer_CPU
 echo ============================================================================
 echo.
 

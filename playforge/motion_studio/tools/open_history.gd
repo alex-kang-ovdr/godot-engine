@@ -37,24 +37,6 @@ func open():
 	if custom_title != "":
 		DisplayServer.window_set_title(custom_title)
 	if pie_target != "":
-		_auto_attach_pie(studio, pie_target, custom_title)
+		studio.preferred_pie_target = pie_target
+		studio.set_auto_attach(true)
 	print("MotionStudio ",args[0]," · ",studio.history.position," steps · ",studio.builder.folder)
-
-func _auto_attach_pie(studio, target_id: String, custom_title: String):
-	# Poll PIE Live Link discovery files for up to 12 seconds until the PIE process starts advertising
-	for attempt in 34:
-		var sessions := HatLiveLinkClient.discover_pie_sessions()
-		for s in sessions:
-			var sport: int = int(s.get("port", 0))
-			if sport <= 0:
-				continue
-			for inst in s.get("instances", []):
-				var iid: String = str(inst.get("id", ""))
-				if iid != "" and (target_id == "auto" or iid == target_id):
-					studio.attach_pie_instance("127.0.0.1", sport, iid)
-					if custom_title == "":
-						DisplayServer.window_set_title("MotionStudio · PIE LIVE: %s (@:%d)" % [iid, sport])
-					print("MotionStudio Auto-Attached PIE: ", iid, " @ 127.0.0.1:", sport)
-					return
-		await create_timer(0.35).timeout
-	print("MotionStudio Auto-Attach timed out waiting for PIE target: ", target_id)

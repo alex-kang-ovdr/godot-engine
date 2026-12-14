@@ -63,8 +63,12 @@ var hat_docks := HatInspectorDocks.new()
 var live_client := HatLiveLinkClient.new()
 var _local_snapshot := {}
 var _pie_discovery_accum: float = 0.0
+var _auto_attach_accum: float = 0.0
 var _pie_items: Array = []
 var pie_picker: OptionButton
+var auto_attach_btn: Button
+var auto_attach_enabled: bool = true
+var preferred_pie_target: String = ""
 var state_notes := {}
 var current_layout_preset: String = "Default"
 var selection_history: Array = []
@@ -400,6 +404,8 @@ func _ready():
 		status.text = "PIE 내부 상태 스냅샷 저장 완료 (%s)" % iid)
 
 	reset_map()
+	# Auto-Attach is ON by default in GUI/Editor/Demo sessions (kept opt-in under headless unit tests)
+	set_auto_attach(DisplayServer.get_name() != "headless", false)
 	refresh_pie_instances()
 	apply_hat_layout("Default")
 
@@ -529,6 +535,13 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	btn_pie_refresh.tooltip_text = "실행 중인 PIE 세션 및 캐릭터 인스턴스 목록 새로고침"
 	btn_pie_refresh.pressed.connect(refresh_pie_instances)
 	mrow.add_child(btn_pie_refresh)
+
+	auto_attach_btn = Button.new()
+	auto_attach_btn.toggle_mode = true
+	auto_attach_btn.text = "Auto ✓"
+	auto_attach_btn.tooltip_text = "자동 PIE Attach (기본 활성): 실행 중인 PIE 캐릭터 인스턴스를 자동 탐색·연결합니다. 여러 MotionStudio 실행 시 미연결 캐릭터에 자동 분산 연결됩니다."
+	auto_attach_btn.toggled.connect(func(on: bool): set_auto_attach(on))
+	mrow.add_child(auto_attach_btn)
 
 	var btn_new_studio := Button.new()
 	btn_new_studio.text = "+ Studio"
@@ -689,6 +702,50 @@ func _update_connect_pill():
 func is_pie_attached() -> bool:
 	return live_client != null and live_client.connected and live_client.subscribed_id != ""
 
+func set_auto_attach(enabled: bool, immediate := true):
+	auto_attach_enabled = enabled
+	if is_instance_valid(auto_attach_btn):
+		auto_attach_btn.set_block_signals(true)
+		auto_attach_btn.button_pressed = enabled
+		auto_attach_btn.text = "Auto ✓" if enabled else "Auto"
+		auto_attach_btn.set_block_signals(false)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color("165a49") if enabled else Color("1d293a")
+		sb.border_color = Color("4bd7af") if enabled else Color("344a66")
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(4)
+		sb.content_margin_left = 7
+		sb.content_margin_right = 7
+		sb.content_margin_top = 3
+		sb.content_margin_bottom = 3
+		auto_attach_btn.add_theme_stylebox_override("normal", sb)
+		auto_attach_btn.add_theme_stylebox_override("pressed", sb)
+		auto_attach_btn.add_theme_stylebox_override("hover", sb)
+	if enabled and immediate and not is_pie_attached() and not running and not replaying:
+		try_auto_attach_pie()
+
+func try_auto_attach_pie() -> bool:
+	if not auto_attach_enabled or is_pie_attached() or running or replaying:
+		return false
+	if live_client.peer != null:
+		return false
+	if is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded():
+		return false
+	var items := refresh_pie_instances()
+	if items.is_empty():
+		return false
+	# 1. Exact preferred target match (--pie-target=<id> or last manually selected character)
+	if preferred_pie_target != "" and preferred_pie_target != "auto":
+		for it in items:
+			if str(it.id) == preferred_pie_target:
+				return attach_pie_instance(str(it.host), int(it.port), str(it.id))
+		return false
+	# 2. Smart multi-studio distribution: prefer unclaimed PIE instances (subscribers == 0) first!
+	var sorted := items.duplicate()
+	sorted.sort_custom(func(a, b): return int(a.get("subscribers", 0)) < int(b.get("subscribers", 0)))
+	var chosen: Dictionary = sorted[0]
+	return attach_pie_instance(str(chosen.host), int(chosen.port), str(chosen.id))
+
 func refresh_pie_instances() -> Array:
 	_pie_items.clear()
 	if not is_instance_valid(pie_picker):
@@ -703,7 +760,8 @@ func refresh_pie_instances() -> Array:
 		var scene_lbl: String = str(s.get("scene", "PIE"))
 		for inst in s.get("instances", []):
 			var iid: String = str(inst.get("id", ""))
-			var entry := {"host": "127.0.0.1", "port": sport, "id": iid, "scene": scene_lbl}
+			var subs: int = int(inst.get("subscribers", 0))
+			var entry := {"host": "127.0.0.1", "port": sport, "id": iid, "scene": scene_lbl, "subscribers": subs}
 			_pie_items.append(entry)
 			pie_picker.add_item("%s @:%d" % [iid, sport])
 			if is_pie_attached() and live_client.port == sport and live_client.subscribed_id == iid:
@@ -714,11 +772,13 @@ func refresh_pie_instances() -> Array:
 
 func _on_pie_picker_selected(idx: int):
 	if idx <= 0:
+		set_auto_attach(false)
 		detach_pie_instance()
 		return
 	var item_idx := idx - 1
 	if item_idx >= 0 and item_idx < _pie_items.size():
 		var item: Dictionary = _pie_items[item_idx]
+		preferred_pie_target = str(item.id)
 		attach_pie_instance(item.host, int(item.port), item.id)
 
 func attach_pie_instance(target_host: String, target_port: int, instance_id: String) -> bool:
@@ -2200,6 +2260,11 @@ func _process(delta):
 			_pie_discovery_accum = 0.0
 			if not is_pie_attached():
 				refresh_pie_instances()
+		if auto_attach_enabled and not is_pie_attached() and not running:
+			_auto_attach_accum += delta
+			if _auto_attach_accum >= 0.45:
+				_auto_attach_accum = 0.0
+				try_auto_attach_pie()
 		_telemetry_accum += delta
 		if _telemetry_accum >= 0.06:
 			_telemetry_accum = 0.0

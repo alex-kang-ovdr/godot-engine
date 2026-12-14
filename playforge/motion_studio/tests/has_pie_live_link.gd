@@ -278,7 +278,37 @@ func run():
 	if not check(studio_a.live_client.last_frame.get("state") == "Slice" and studio_b.live_client.last_frame.get("state") == "Slice", "Both Studio A and Studio B should concurrently observe Hero_Alpha=Slice"): return
 	print("PASS: PIE Internal State Snapshot/Restore, PIE Timeline Movie Recording & Shared Multi-Studio Monitoring")
 
+	# === PART 7: Singleton Hub Deduplication + Auto-Attach Toggle & Unclaimed Multi-Character Distribution ===
+	# Verify registering same actor twice reuses its slot instead of creating a duplicate or second hub
+	var hub2 = PieLiveLink.ensure_hub(self, true, 0)
+	if not check(hub2 == hub and hub2.listen_port == hub.listen_port, "PieLiveLink.ensure_hub must reuse singleton hub on the same port"): return
+	var dup_id: String = hub.add_instance(actor_a, "Hero_Alpha_Dup", inst_a.bindings)
+	if not check(dup_id == "Hero_Alpha" and hub.instances.size() == 2, "Duplicate actor registration must deduplicate cleanly"): return
+
+	# Detach both studios, clear preferred targets, then toggle Auto-Attach ON sequentially:
+	# Studio A should auto-claim Hero_Alpha (subscribers=0 -> 1), and Studio B should auto-claim Hero_Beta (subscribers=0 -> 1)!
+	studio_a.detach_pie_instance()
+	studio_b.detach_pie_instance()
+	studio_a.preferred_pie_target = ""
+	studio_b.preferred_pie_target = ""
+	await pump_tcp(hub, [studio_a, studio_b], 4)
+
+	studio_a.set_auto_attach(true)
+	await pump_tcp(hub, [studio_a, studio_b], 10)
+	if not check(studio_a.auto_attach_enabled and studio_a.auto_attach_btn.button_pressed, "Auto-Attach toggle button should reflect enabled state"): return
+	if not check(studio_a.is_pie_attached(), "Studio A should auto-attach when Auto-Attach is toggled ON"): return
+	var first_claimed: String = studio_a.live_client.subscribed_id
+
+	studio_b.set_auto_attach(true)
+	await pump_tcp(hub, [studio_a, studio_b], 10)
+	if not check(studio_b.is_pie_attached(), "Studio B should auto-attach when Auto-Attach is toggled ON"): return
+	var second_claimed: String = studio_b.live_client.subscribed_id
+	if not check(first_claimed != second_claimed and (first_claimed in ["Hero_Alpha", "Hero_Beta"]) and (second_claimed in ["Hero_Alpha", "Hero_Beta"]), "Two Auto-Attach studios must automatically attach to 2 DIFFERENT characters, got: " + first_claimed + " & " + second_claimed): return
+	print("PASS: Singleton Hub Deduplication + Auto-Attach Toggle & Dual-Character Distribution (%s / %s)" % [first_claimed, second_claimed])
+
 	# Clean teardown
+	studio_a.set_auto_attach(false)
+	studio_b.set_auto_attach(false)
 	studio_a.detach_pie_instance()
 	studio_b.detach_pie_instance()
 	hub.stop_server()
