@@ -10,6 +10,7 @@ extends Node
 # - Real-time HAS Internal State Snapshot & Restore (get_internal_state / restore_internal_state)
 
 const DISCOVERY_DIR := "user://motion_studio_live"
+static var discovery_dir_override: String = ""
 const PORT_MIN := 17650
 const PORT_MAX := 17669
 const HUB_NODE_NAME := "MotionStudioLiveLink"
@@ -89,8 +90,11 @@ func start_server(preferred_port := 0) -> int:
 		_write_discovery_file()
 	return listen_port
 
+static func _active_discovery_dir() -> String:
+	return discovery_dir_override if discovery_dir_override != "" else DISCOVERY_DIR
+
 func _prune_stale_discovery_files():
-	var abs_dir := ProjectSettings.globalize_path(DISCOVERY_DIR)
+	var abs_dir := ProjectSettings.globalize_path(_active_discovery_dir())
 	if not DirAccess.dir_exists_absolute(abs_dir):
 		return
 	var now_sec := Time.get_unix_time_from_system()
@@ -98,7 +102,10 @@ func _prune_stale_discovery_files():
 		if not fname.ends_with(".json"):
 			continue
 		var full := abs_dir.path_join(fname)
-		var parsed = JSON.parse_string(FileAccess.get_file_as_string(full))
+		var txt := FileAccess.get_file_as_string(full)
+		if txt.strip_edges() == "":
+			continue
+		var parsed = JSON.parse_string(txt)
 		if not parsed is Dictionary or (now_sec - float(parsed.get("updated_ms", 0.0))) > 12.0:
 			DirAccess.remove_absolute(full)
 
@@ -207,9 +214,10 @@ func _build_instance_roster() -> Array:
 func _write_discovery_file():
 	if listen_port <= 0:
 		return
-	var abs_dir := ProjectSettings.globalize_path(DISCOVERY_DIR)
+	var disc_dir := _active_discovery_dir()
+	var abs_dir := ProjectSettings.globalize_path(disc_dir)
 	DirAccess.make_dir_recursive_absolute(abs_dir)
-	session_file_path = "%s/%s.json" % [DISCOVERY_DIR, session_id]
+	session_file_path = "%s/%s.json" % [disc_dir, session_id]
 	var scene_name := ""
 	if is_inside_tree() and get_tree() and get_tree().current_scene:
 		scene_name = get_tree().current_scene.scene_file_path.get_file()

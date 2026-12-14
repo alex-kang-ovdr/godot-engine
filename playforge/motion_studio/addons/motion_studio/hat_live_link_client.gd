@@ -7,6 +7,7 @@ extends RefCounted
 # on different (or shared) running PIE character instances with zero port conflicts.
 
 const DISCOVERY_DIR := "user://motion_studio_live"
+static var discovery_dir_override: String = ""
 
 var studio_id: String = ""
 var host: String = "127.0.0.1"
@@ -40,9 +41,12 @@ var lock_states: Dictionary = {}
 func _init():
 	studio_id = "MotionStudio_%d" % (Time.get_ticks_usec() % 100000)
 
+static func _active_discovery_dir() -> String:
+	return discovery_dir_override if discovery_dir_override != "" else DISCOVERY_DIR
+
 static func discover_pie_sessions() -> Array:
 	var sessions: Array = []
-	var abs_dir := ProjectSettings.globalize_path(DISCOVERY_DIR)
+	var abs_dir := ProjectSettings.globalize_path(_active_discovery_dir())
 	if not DirAccess.dir_exists_absolute(abs_dir):
 		return sessions
 	var now_sec := Time.get_unix_time_from_system()
@@ -51,6 +55,8 @@ static func discover_pie_sessions() -> Array:
 			continue
 		var full := abs_dir.path_join(fname)
 		var txt := FileAccess.get_file_as_string(full)
+		if txt.strip_edges() == "":
+			continue
 		var parsed = JSON.parse_string(txt)
 		if not parsed is Dictionary or not parsed.has("port"):
 			continue

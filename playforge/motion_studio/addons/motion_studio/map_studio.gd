@@ -391,6 +391,7 @@ func _ready():
 	stack.add_child(collab_banner)
 	collab_banner_label = label(collab_banner, "", 12, "ffd479")
 	collab_banner_label.size_flags_horizontal = SIZE_EXPAND_FILL
+	collab_banner_label.clip_text = true
 	btn_banner_primary = Button.new()
 	btn_banner_primary.pressed.connect(_on_collab_banner_primary)
 	collab_banner.add_child(btn_banner_primary)
@@ -445,14 +446,20 @@ func _ready():
 		status.text = "PIE 내부 상태 스냅샷 저장 완료 (%s)" % iid)
 
 	reset_map()
-	# Auto-Attach is ON by default in GUI/Editor/Demo sessions (kept opt-in under headless unit tests)
-	set_auto_attach(DisplayServer.get_name() != "headless", false)
-	refresh_pie_instances()
+	var is_web_runtime := OS.has_feature("web")
+	if not is_web_runtime:
+		# Auto-Attach is ON by default in Desktop GUI/Editor/Demo sessions (kept opt-in under headless unit tests)
+		set_auto_attach(DisplayServer.get_name() != "headless", false)
+		refresh_pie_instances()
+	else:
+		set_auto_attach(false, false)
+		_update_connect_pill()
 	apply_hat_layout("Default")
 
 func _build_hat_menu_bar(parent: VBoxContainer):
-	var mrow := HBoxContainer.new()
-	mrow.add_theme_constant_override("separation", 4)
+	var mrow := HFlowContainer.new()
+	mrow.add_theme_constant_override("h_separation", 4)
+	mrow.add_theme_constant_override("v_separation", 4)
 	parent.add_child(mrow)
 
 	# File Menu
@@ -773,6 +780,9 @@ func _update_connect_pill():
 	elif mcp.server.is_listening():
 		connect_pill.text = "Link: Remote MCP (Shift+N)"
 		connect_pill.modulate = Color("4bd7af")
+	elif OS.has_feature("web"):
+		connect_pill.text = "Link: Web Bridge / WS"
+		connect_pill.modulate = Color("74f3d0")
 	else:
 		connect_pill.text = "Link: Local (Shift+N)"
 		connect_pill.modulate = Color.WHITE
@@ -2377,23 +2387,26 @@ func highlight_item(list: ItemList, value: String) -> Vector2:
 	return list.get_global_rect().get_center()
 
 func _process(delta):
-	mcp.poll(dispatch)
-	live_client.poll()
+	var is_web := OS.has_feature("web")
+	if not is_web:
+		mcp.poll(dispatch)
+		live_client.poll()
 	if not replaying:
 		elapsed += delta
 		if running and elapsed >= 0.08:
 			flush_drag()
 		hat_camera.update_frame(self, delta)
-		_pie_discovery_accum += delta
-		if _pie_discovery_accum >= 2.0:
-			_pie_discovery_accum = 0.0
-			if not is_pie_attached():
-				refresh_pie_instances()
-		if auto_attach_enabled and not is_pie_attached() and not running:
-			_auto_attach_accum += delta
-			if _auto_attach_accum >= 0.45:
-				_auto_attach_accum = 0.0
-				try_auto_attach_pie()
+		if not is_web:
+			_pie_discovery_accum += delta
+			if _pie_discovery_accum >= 2.0:
+				_pie_discovery_accum = 0.0
+				if not is_pie_attached():
+					refresh_pie_instances()
+			if auto_attach_enabled and not is_pie_attached() and not running:
+				_auto_attach_accum += delta
+				if _auto_attach_accum >= 0.45:
+					_auto_attach_accum = 0.0
+					try_auto_attach_pie()
 		_telemetry_accum += delta
 		if _telemetry_accum >= 0.06:
 			_telemetry_accum = 0.0
