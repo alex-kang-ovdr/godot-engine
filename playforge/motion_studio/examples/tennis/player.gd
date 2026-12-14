@@ -60,6 +60,7 @@ func create(world: Node3D, sign_z: int) -> String:
 	body.rotation.y = PI if side < 0 else 0.0
 	configure_appearance()
 	# Register each Rally On player instance with PIE Live Link (no-op in headless unit tests)
+	body._init_variables()
 	if world.get_tree():
 		var link_script := load("res://runtime/pie_live_link.gd")
 		if link_script:
