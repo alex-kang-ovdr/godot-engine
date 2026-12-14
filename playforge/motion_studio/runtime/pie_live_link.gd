@@ -217,6 +217,7 @@ func _write_discovery_file():
 		"port": listen_port,
 		"scene": scene_name,
 		"title": ProjectSettings.get_setting("application/config/name", "MotionStudio PIE"),
+		"test_only": DisplayServer.get_name() == "headless" and OS.get_environment("MOTION_STUDIO_LIVE_LINK") != "1",
 		"updated_ms": Time.get_unix_time_from_system(),
 		"instances": _build_instance_roster(),
 	}
@@ -242,9 +243,11 @@ func _build_instance_detail(iid: String) -> Dictionary:
 		return {"type": "error", "error": "Instance freed: " + iid}
 	var skel: Skeleton3D = rec.skeleton if is_instance_valid(rec.skeleton) else null
 	var bones: Array = []
+	var bone_parents: Array = []
 	if is_instance_valid(skel):
 		for i in skel.get_bone_count():
 			bones.append(skel.get_bone_name(i))
+			bone_parents.append(skel.get_bone_parent(i))
 	var graph_doc: Dictionary = actor.graph if "graph" in actor else {}
 	var ev_names: Array = []
 	for eid in graph_doc.get("edges", {}):
@@ -259,6 +262,7 @@ func _build_instance_detail(iid: String) -> Dictionary:
 		"graph": graph_doc,
 		"bindings": rec.bindings,
 		"bones": bones,
+		"bone_parents": bone_parents,
 		"variables": actor.variables.duplicate(true) if "variables" in actor else {},
 		"flags": actor.flags.duplicate(true) if "flags" in actor else {},
 		"events": ev_names,
@@ -331,11 +335,14 @@ func _build_frame_packet(iid: String, include_pose: bool) -> Dictionary:
 		var skel: Skeleton3D = rec.skeleton if is_instance_valid(rec.skeleton) else null
 		if is_instance_valid(skel):
 			var pose_arr: Array = []
+			var global_pts: Array = []
 			var count := skel.get_bone_count()
 			pose_arr.resize(count * 7)
+			global_pts.resize(count * 3)
 			for i in count:
 				var bp := skel.get_bone_pose_position(i)
 				var bq := skel.get_bone_pose_rotation(i).normalized()
+				var gp := skel.get_bone_global_pose(i).origin
 				var j := i * 7
 				pose_arr[j] = snappedf(bp.x, 0.0005)
 				pose_arr[j + 1] = snappedf(bp.y, 0.0005)
@@ -344,7 +351,12 @@ func _build_frame_packet(iid: String, include_pose: bool) -> Dictionary:
 				pose_arr[j + 4] = snappedf(bq.y, 0.0005)
 				pose_arr[j + 5] = snappedf(bq.z, 0.0005)
 				pose_arr[j + 6] = snappedf(bq.w, 0.0005)
+				var g := i * 3
+				global_pts[g] = snappedf(gp.x, 0.001)
+				global_pts[g + 1] = snappedf(gp.y, 0.001)
+				global_pts[g + 2] = snappedf(gp.z, 0.001)
 			pkt.pose = pose_arr
+			pkt.global_pose = global_pts
 	return pkt
 
 func _handle_command(client: Dictionary, msg: Dictionary):

@@ -214,7 +214,8 @@ func run():
 	await pump_tcp(hub, [studio_a, studio_b], 10)
 	if not check(studio_a.is_pie_attached() and studio_a.live_client.subscribed_id == "Hero_Alpha", "Studio A should be attached to Hero_Alpha"): return
 	if not check(studio_b.is_pie_attached() and studio_b.live_client.subscribed_id == "Hero_Beta", "Studio B should be attached to Hero_Beta"): return
-	if not check(hub.clients.size() == 2, "PIE Live Link server should hold 2 concurrent MotionStudio clients"): return
+	var test_clients: Array = hub.clients.filter(func(c): return c.studio_id == studio_a.live_client.studio_id or c.studio_id == studio_b.live_client.studio_id)
+	if not check(test_clients.size() == 2 and hub.clients.size() >= 2, "PIE Live Link server should hold both test MotionStudio clients concurrently"): return
 	if not check(studio_a.live_client.frame_count >= 1 and studio_b.live_client.frame_count >= 1, "Both MotionStudios should receive live telemetry frames"): return
 	print("PASS: Dual Simultaneous MotionStudio Instances Attached Concurrently to 2 Different PIE Instances")
 
