@@ -2,6 +2,7 @@
 extends RefCounted
 
 const DIR := "res://Maps/History/"
+const WEB_DIR := "user://Maps/History/"
 const KEYS = preload("res://runtime/motion_graph.gd").KEYS
 const TITLES := {
 	"rig":"물리 리그 가져오기",
@@ -107,13 +108,22 @@ func configure(values: Dictionary) -> String:
 func document() -> Dictionary:
 	return {"version":3,"steps":steps,"cursor":position,"theme":style}
 
+static func writable_dir() -> String:
+	return WEB_DIR if (OS.has_feature("web") and not Engine.is_editor_hint()) else DIR
+
+static func resolve_read_path(name: String) -> String:
+	if FileAccess.file_exists(WEB_DIR + name):
+		return WEB_DIR + name
+	return DIR + name
+
 func save() -> String:
-	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))!=OK: return "이력 폴더를 만들 수 없습니다."
+	var target_dir := writable_dir()
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(target_dir))!=OK: return "이력 폴더를 만들 수 없습니다."
 	var name := "Map_%s" % Time.get_datetime_string_from_system().replace(":","-")
-	var path := DIR+name+".json"
+	var path := target_dir+name+".json"
 	var n := 1
 	while FileAccess.file_exists(path):
-		path = DIR+name+"_%d.json"%n
+		path = target_dir+name+"_%d.json"%n
 		n+=1
 	var encoded := JSON.stringify(document(),"  ",false,true)
 	if encoded.to_utf8_buffer().size()>524288:
@@ -131,16 +141,17 @@ func save() -> String:
 	return ""
 
 func save_atomic(doc_sync, target_file: String = "", owner_id: String = "", fencing_token: int = -1, client_save_id: String = "") -> Dictionary:
-	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR)) != OK:
+	var target_dir := writable_dir()
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(target_dir)) != OK:
 		return {"ok": false, "error_code": "IO_ERROR", "message": "이력 폴더를 만들 수 없습니다."}
 	var name := target_file.get_file() if target_file != "" else file_name
 	if name == "":
 		name = "Map_%s.json" % Time.get_datetime_string_from_system().replace(":", "-")
 		var n := 1
-		while FileAccess.file_exists(DIR + name):
+		while FileAccess.file_exists(target_dir + name):
 			name = "Map_%s_%d.json" % [Time.get_datetime_string_from_system().replace(":", "-"), n]
 			n += 1
-	var path := DIR + name
+	var path := target_dir + name
 	var encoded := JSON.stringify(document(), "  ", false, true)
 	if encoded.to_utf8_buffer().size() > 524288:
 		return {"ok": false, "error_code": "SIZE_LIMIT", "message": "이력이 512 KiB를 넘습니다. 설명 길이를 줄이세요."}
@@ -157,7 +168,8 @@ func save_atomic(doc_sync, target_file: String = "", owner_id: String = "", fenc
 
 func read_file(name: String) -> String:
 	if not name.is_valid_filename() or name.get_file()!=name or not name.ends_with(".json"): return "이력 파일명을 확인하세요."
-	var file := FileAccess.open(DIR+name,FileAccess.READ)
+	var rpath := resolve_read_path(name)
+	var file := FileAccess.open(rpath,FileAccess.READ)
 	if file==null or file.get_length()>524288: return "이력 파일을 읽을 수 없습니다."
 	var parser := JSON.new()
 	if parser.parse(file.get_as_text())!=OK: return "손상된 이력입니다. 이전 저장본을 선택하세요."
@@ -177,7 +189,7 @@ func read_file(name: String) -> String:
 	position = int(pos)
 	file_name = name
 	saved_cursor = position
-	base_sha256 = preload("document_sync.gd").compute_file_sha256(DIR + name)
+	base_sha256 = preload("document_sync.gd").compute_file_sha256(resolve_read_path(name))
 	saved_doc_revision = doc_revision
 	dirty = false
 	return ""

@@ -179,6 +179,11 @@ func run():
 	await physics_frame
 	await physics_frame
 
+	# Isolate discovery dir for deterministic test runs even when live Demo PIE processes exist
+	var test_disc := "user://motion_studio_live_test_%d" % OS.get_process_id()
+	PieLiveLink.discovery_dir_override = test_disc
+	HatLiveLinkClient.discovery_dir_override = test_disc
+
 	# Start PIE Live Link Hub on dynamic loopback port & register BOTH instances
 	var hub = PieLiveLink.ensure_hub(self, true, 0)
 	if not check(is_instance_valid(hub) and hub.listen_port > 0, "PieLiveLink TCP hub should start listening"): return
@@ -313,6 +318,13 @@ func run():
 	studio_a.detach_pie_instance()
 	studio_b.detach_pie_instance()
 	hub.stop_server()
+	PieLiveLink.discovery_dir_override = ""
+	HatLiveLinkClient.discovery_dir_override = ""
+	var td_abs := ProjectSettings.globalize_path("user://motion_studio_live_test_%d" % OS.get_process_id())
+	if DirAccess.dir_exists_absolute(td_abs):
+		for tf in DirAccess.get_files_at(td_abs):
+			DirAccess.remove_absolute(td_abs.path_join(tf))
+		DirAccess.remove_absolute(td_abs)
 	studio_a.queue_free()
 	studio_b.queue_free()
 	pie_world_a.queue_free()

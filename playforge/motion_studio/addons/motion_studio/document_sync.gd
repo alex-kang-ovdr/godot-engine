@@ -11,6 +11,7 @@ extends RefCounted
 # - Configurable idle auto-release (strict separation between heartbeat_ms and last_activity_ms)
 
 const DEFAULT_LOCKS_DIR := "res://Maps/History/.locks"
+const WEB_LOCKS_DIR := "user://motion_studio_locks"
 const SAFE_HISTORY_DIR := "res://Maps/History/"
 const HEARTBEAT_TTL_MS := 60000
 const MAX_SAVE_CACHE := 64
@@ -23,6 +24,10 @@ var idle_timeout_ms_override: int = -1
 
 var _save_cache: Dictionary = {}
 var _save_cache_order: Array = []
+
+func _init() -> void:
+	if OS.has_feature("web") and not Engine.is_editor_hint():
+		locks_dir = WEB_LOCKS_DIR
 
 static func now_unix_ms() -> int:
 	return int(Time.get_unix_time_from_system() * 1000.0)
@@ -86,7 +91,12 @@ func _abs_locks_dir() -> String:
 	return ProjectSettings.globalize_path(locks_dir)
 
 func _ensure_locks_dir() -> bool:
-	return DirAccess.make_dir_recursive_absolute(_abs_locks_dir()) == OK
+	if DirAccess.make_dir_recursive_absolute(_abs_locks_dir()) == OK:
+		return true
+	if locks_dir != WEB_LOCKS_DIR:
+		locks_dir = WEB_LOCKS_DIR
+		return DirAccess.make_dir_recursive_absolute(_abs_locks_dir()) == OK
+	return false
 
 func _lock_path(clean_file: String) -> String:
 	return _abs_locks_dir().path_join(clean_file + ".lock")
@@ -126,7 +136,7 @@ func _atomic_write_text(abs_path: String, text: String) -> int:
 			DirAccess.remove_absolute(tmp)
 		return write_err
 	var rename_err := DirAccess.rename_absolute(tmp, abs_path)
-	if rename_err != OK:
+	if rename_err != OK and not OS.has_feature("web"):
 		for delay_ms in RENAME_BACKOFF_MS:
 			OS.delay_msec(int(delay_ms))
 			rename_err = DirAccess.rename_absolute(tmp, abs_path)

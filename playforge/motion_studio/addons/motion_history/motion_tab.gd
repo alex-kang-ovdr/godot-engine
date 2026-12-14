@@ -10,9 +10,13 @@ var replay_button: Button
 func setup(file: String, slot_index := 1):
 	title = "Motion - " + file
 	layout_key = "MotionStudio_%d_%s" % [slot_index, file.sha256_text().left(12)]
-	available_layouts = DOCK_LAYOUT_MAIN_SCREEN | DOCK_LAYOUT_FLOATING
+	if ClassDB.class_has_integer_constant("EditorDock", "DOCK_LAYOUT_MAIN_SCREEN") and ClassDB.class_has_integer_constant("EditorDock", "DOCK_SLOT_MAIN_SCREEN"):
+		available_layouts = ClassDB.class_get_integer_constant("EditorDock", "DOCK_LAYOUT_MAIN_SCREEN") | DOCK_LAYOUT_FLOATING
+		default_slot = ClassDB.class_get_integer_constant("EditorDock", "DOCK_SLOT_MAIN_SCREEN")
+	else:
+		available_layouts = DOCK_LAYOUT_VERTICAL | DOCK_LAYOUT_HORIZONTAL | DOCK_LAYOUT_FLOATING
+		default_slot = EditorDock.DOCK_SLOT_BOTTOM
 	icon_name = "AnimationPlayer"
-	default_slot = EditorDock.DOCK_SLOT_MAIN_SCREEN
 	var column := VBoxContainer.new()
 	column.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_child(column)
