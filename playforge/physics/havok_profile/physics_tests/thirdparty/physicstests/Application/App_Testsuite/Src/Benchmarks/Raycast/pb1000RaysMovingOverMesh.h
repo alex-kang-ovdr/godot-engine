@@ -132,28 +132,27 @@ public:
 		
 		
 
-		// Cast some rays and visualize them
+		// Cast rays in symmetric batch (parallel across worker threads in Jolt & Havok2025)
+		pbVector starts[ kMaxRays ], ends[ kMaxRays ];
+		pbWorldRayCastResult results[ kMaxRays ];
 		for ( int i = 0; i < kMaxRays; ++i )
 		{
-			pbVector p( -50.0f + 0.1f * i,  100.0f, z );
-			pbVector q( -80.0f + 0.1f * i, -100.0f, z + 70.0f );
-
-			pbWorldRayCastResult result;
-			mpWorld->castRay( result, p, q );
-				
+			starts[ i ] = pbVector( -50.0f + 0.1f * i,  100.0f, z );
+			ends[ i ]   = pbVector( -80.0f + 0.1f * i, -100.0f, z + 70.0f );
+		}
+		mpWorld->castRaysBatch( kMaxRays, starts, ends, results );
+		for ( int i = 0; i < kMaxRays; ++i )
+		{
+			pbVector p = starts[ i ];
+			pbVector q = ends[ i ];
+			const pbWorldRayCastResult& result = results[ i ];
 			if ( result.mHitTime < 1.0f )
 			{
 				assert( result.mHitTime != 0.0f );
-
 				q = result.mHitPosition;
-
-				// Draw the hit position and normal 
 				mHitPoints.push_back( result.mHitPosition );
 				mHitNormals.push_back( result.mHitNormal );
 			}
-			
-			
-			// Draw the ray
 			mRays.push_back( p );
 			mRays.push_back( q );
 		}

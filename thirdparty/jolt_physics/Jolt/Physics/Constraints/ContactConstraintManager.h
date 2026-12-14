@@ -258,8 +258,10 @@ public:
 		Vec3					mAngularVelocity;
 		float					mIsoInvI;
 		float					mMaxInvI;
-		uint32					mLastActiveStamp; // PlayForge v7-30: monotonic (iter<<6)|split stamp of last significant impulse (> 1e-5)
-		uint8					mPad[20];
+		uint32					mLastActiveStamp; // PlayForge v7-30: monotonic (iter<<6)|split stamp of last significant impulse (> 1e-5 m/s)
+		uint8					mNeedFp32;        // PlayForge v7-40: 1 if AABB half-extent > 16m (routes contacts to FP32 instead of FP16 lever-arms)
+		uint8					mHasContact;      // PlayForge v7-46: 1 if dynamic body participated in any contact constraint this step
+		uint8					mPad[18];
 	};
 	static_assert(sizeof(SolverBodyVel) == 64, "SolverBodyVel must be 64 bytes (1 cache line per body)");
 
@@ -303,6 +305,8 @@ public:
 		sb.mIsoInvI = iso_inv_i;
 		sb.mMaxInvI = max_inv_i;
 		sb.mLastActiveStamp = 0u;
+		sb.mNeedFp32 = (inBody.GetWorldSpaceBounds().GetExtent().ReduceMax() > 16.0f) ? 1u : 0u;
+		sb.mHasContact = 0u;
 		if (iso_inv_i > 0.0f)
 			++ioIso;
 		else
@@ -315,13 +319,58 @@ public:
 		if (inFlags != 0u) mGravityPrepFlags.fetch_or(inFlags, memory_order_relaxed);
 	}
 
+	/// PlayForge v7-43: Lock-free positive-float min/max inverse mass range recorded during JobApplyGravity.
+	/// Allows RecordSupportAndStabilizePinch to skip dynamic-dynamic cache-miss probes on homogeneous-mass worlds (exact).
+	JPH_INLINE void				RecordStepDynamicInvMassRange(float inMinInvM, float inMaxInvM)
+	{
+		if (inMaxInvM <= 0.0f)
+			return;
+		uint32 min_bits = 0u, max_bits = 0u;
+		memcpy(&min_bits, &inMinInvM, sizeof(uint32));
+		memcpy(&max_bits, &inMaxInvM, sizeof(uint32));
+		uint32 cur_min = mStepMinInvMassBits.load(memory_order_relaxed);
+		while (min_bits < cur_min && !mStepMinInvMassBits.compare_exchange_weak(cur_min, min_bits, memory_order_relaxed)) { }
+		uint32 cur_max = mStepMaxInvMassBits.load(memory_order_relaxed);
+		while (max_bits > cur_max && !mStepMaxInvMassBits.compare_exchange_weak(cur_max, max_bits, memory_order_relaxed)) { }
+	}
+	JPH_INLINE bool				StepMayHaveHighMassRatio(float inMaxRatio) const
+	{
+		const uint32 min_bits = mStepMinInvMassBits.load(memory_order_relaxed);
+		const uint32 max_bits = mStepMaxInvMassBits.load(memory_order_relaxed);
+		if (min_bits == 0x7F7FFFFFu || max_bits == 0u)
+			return true;
+		float min_im = 0.0f, max_im = 0.0f;
+		memcpy(&min_im, &min_bits, sizeof(float));
+		memcpy(&max_im, &max_bits, sizeof(float));
+		return max_im > inMaxRatio * min_im;
+	}
+
 	/// Stage 8A-1: Query compact solver body velocity table for parallel writeback in JobIntegrateVelocity
 	inline bool					HasSolverBodies() const												{ return mUseSolverBodies; }
-	inline void					WriteBackSolverBodyVel(uint32 inActiveBodyIdx, MotionProperties *ioMP) const
+	inline bool					WriteBackSolverBodyVel(uint32 inActiveBodyIdx, MotionProperties *ioMP) const
 	{
 		const SolverBodyVel &sb = mSolverBodies[inActiveBodyIdx];
 		ioMP->mLinearVelocity = sb.mLinearVelocity;
 		ioMP->mAngularVelocity = sb.mAngularVelocity;
+		return sb.mHasContact != 0u;
+	}
+
+	/// PlayForge v7-41: Havok-style Sparse Split-Impulse position stabilization (zero real-velocity energy injection)
+	bool						SolveSplitImpulseConstraints(uint32 inNumActiveBodies);
+	JPH_INLINE bool				HasSplitPseudoVel() const											{ return mHasSplitPseudoVel; }
+	JPH_INLINE bool				TryGetSplitPseudoVel(uint32 inActiveBodyIdx, Vec3 &outLinVel, Vec3 &outAngVel) const
+	{
+		if (inActiveBodyIdx < uint32(mSplitPseudoVel.size()))
+		{
+			const SplitPseudoVel &sp = mSplitPseudoVel[inActiveBodyIdx];
+			if (sp.mStamp == mSplitStepStamp)
+			{
+				outLinVel = sp.mLinearVelocity;
+				outAngVel = sp.mAngularVelocity;
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/// Accumulate contact point count from a finished ContactAllocator (Stage 6E/6F)
@@ -746,10 +795,10 @@ private:
 		void					CalculateNonPenetrationConstraintProperties(const Body &inBody1, float inInvMass1, float inInvInertiaScale1, const Body &inBody2, float inInvMass2, float inInvInertiaScale2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal);
 
 		template <EMotionType Type1, EMotionType Type2>
-		JPH_INLINE void			TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, Mat44Arg inInvI1, Mat44Arg inInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop = 0.0f, float inBaumgarteRate = 0.0f);
+		JPH_INLINE void			TemplatedCalculateFrictionAndNonPenetrationConstraintProperties(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, Mat44Arg inInvI1, Mat44Arg inInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop = 0.0f, float inBaumgarteRate = 0.0f, float *outPenBias = nullptr);
 
 		template <EMotionType Type1, EMotionType Type2>
-		JPH_INLINE void			TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, float inIsoInvI1, float inIsoInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop = 0.0f, float inBaumgarteRate = 0.0f);
+		JPH_INLINE void			TemplatedCalculateFrictionAndNonPenetrationConstraintPropertiesIso(float inDeltaTime, Vec3Arg inGravity, const Body &inBody1, const Body &inBody2, float inInvM1, float inInvM2, float inIsoInvI1, float inIsoInvI2, RVec3Arg inWorldSpacePosition1, RVec3Arg inWorldSpacePosition2, Vec3Arg inWorldSpaceNormal, Vec3Arg inWorldSpaceTangent1, Vec3Arg inWorldSpaceTangent2, const ContactSettings &inSettings, float inMinVelocityForRestitution, float inBaumgartePenSlop = 0.0f, float inBaumgarteRate = 0.0f, float *outPenBias = nullptr);
 
 		/// The constraint parts
 		AxisConstraintPart		mNonPenetrationConstraint;
@@ -1177,6 +1226,49 @@ private:
 	uint32						mSpatialBucketMul = 0; // PlayForge v7-30: fixed-point 24-bit reciprocal mapping priBodyIdx evenly across all 256 radix buckets
 	atomic<uint32>				mNumConstraints { 0 };
 
+	// PlayForge v7-39: Per-body packed static/kinematic support normal for directional pinch mass-ratio stabilization
+	// (4 bytes/body, 10-bit signed fixed point per axis + bit 31 valid flag, lock-free tear-free atomic uint32).
+	Array<uint32>				mSupportNormalPrev;
+	mutable Array<uint32>		mSupportNormalCurr;
+	uint32						mSupportNormalSpan = 0;
+	atomic<uint32>				mStepMinInvMassBits { 0x7F7FFFFFu };
+	atomic<uint32>				mStepMaxInvMassBits { 0u };
+
+	static JPH_INLINE uint32	PackSupportNormal(Vec3Arg inNormal)
+	{
+		const int ix = Clamp(int(round(inNormal.GetX() * 511.0f)), -511, 511);
+		const int iy = Clamp(int(round(inNormal.GetY() * 511.0f)), -511, 511);
+		const int iz = Clamp(int(round(inNormal.GetZ() * 511.0f)), -511, 511);
+		return 0x80000000u | (uint32(ix & 0x3FF) << 20) | (uint32(iy & 0x3FF) << 10) | uint32(iz & 0x3FF);
+	}
+
+	static JPH_INLINE Vec3		UnpackSupportNormal(uint32 inPacked)
+	{
+		const int ix = int(inPacked << 2) >> 22;
+		const int iy = int(inPacked << 12) >> 22;
+		const int iz = int(inPacked << 22) >> 22;
+		constexpr float cInv = 1.0f / 511.0f;
+		return Vec3(float(ix) * cInv, float(iy) * cInv, float(iz) * cInv);
+	}
+
+	JPH_INLINE void				RecordSupportNormalPacked(uint32 inBodyIdx, uint32 inPacked) const
+	{
+		if (inBodyIdx < mSupportNormalSpan)
+			reinterpret_cast<atomic<uint32> &>(mSupportNormalCurr[inBodyIdx]).store(inPacked, memory_order_relaxed);
+	}
+
+	JPH_INLINE uint32			LoadSupportNormalPacked(uint32 inBodyIdx) const
+	{
+		if (inBodyIdx >= mSupportNormalSpan)
+			return 0u;
+		uint32 p = mSupportNormalPrev[inBodyIdx];
+		if ((p & 0x80000000u) != 0u)
+			return p;
+		return reinterpret_cast<const atomic<uint32> &>(mSupportNormalCurr[inBodyIdx]).load(memory_order_relaxed);
+	}
+
+	void						RecordSupportAndStabilizePinch(const Body &inBody1, bool inDyn1, const Body &inBody2, bool inDyn2, Vec3Arg inWorldNormal, ContactSettings &ioSettings) const;
+
 	/// PlayForge v7-30: Deterministic, spatially-coherent, order-preserving 64-bit sort key (clusters adjacent bodies in Phase 4 coloring & 8-wide SIMD batches!)
 	JPH_INLINE uint64			MakeSpatialSortKey(const Body &inBody1, const Body &inBody2, const SubShapeID &inSub1, const SubShapeID &inSub2, uint64 inFallbackHash) const
 	{
@@ -1247,12 +1339,17 @@ private:
 	atomic<uint8>				mGravityPrepFlags { 0 };
 
 #if defined(PLAYFORGE_SIMD_CONTACT_SOLVER)
-	/// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON AoSoA body-disjoint contact batch buffers (persistent, zero TempAllocator LIFO impact)
+	/// Stage 8B / Stage 9D: 8-Wide AVX2 or 4-Wide ARM64 NEON / SSE4.2 AoSoA body-disjoint contact batch buffers (persistent, zero TempAllocator LIFO impact)
 	Array<PlayForgeSimdBatchDesc>	mSimdBatchDescs;
 	Array<PlayForgeSimdBatchIso>	mSimdIsoBatches;
 	Array<PlayForgeSimdPointIso>	mSimdIsoPoints;
 	Array<PlayForgeSimdBatchGen>	mSimdGenBatches;
 	Array<PlayForgeSimdPointGen>	mSimdGenPoints;
+#if defined(PLAYFORGE_SIMD_DUAL_FP32)
+	Array<PlayForgeSimdPointIsoFp32> mSimdIsoPointsFp32;
+	Array<PlayForgeSimdPointGenFp32> mSimdGenPointsFp32;
+	bool							mSimdUseFp32 = false;
+#endif
 	Array<uint32>					mSimdRemIndices;
 	atomic<uint32>					mSimdDescCount { 0 };
 	atomic<uint32>					mSimdIsoBatchCount { 0 };
@@ -1274,6 +1371,66 @@ private:
 	/// PlayForge v5: Tracks whether this/previous step has MeshShape contacts (exempt from Stage 10B Baumgarte rebound)
 	mutable atomic<bool>		mHasMeshContact { false };
 	bool						mPrevStepHasMeshContact = false;
+
+	/// PlayForge v7-41: Havok-style Sparse Split-Impulse buffers (populated ONLY when pen > mPenetrationSlop)
+	struct SplitImpulsePoint
+	{
+		const Body *			mBody1;
+		const Body *			mBody2;
+		uint32					mIdx1;
+		uint32					mIdx2;
+		Float3					mNormal;
+		float					mInvMass1;
+		Float3					mR1xN;
+		float					mInvMass2;
+		Float3					mR2xN;
+		float					mEffMassN;
+		Float3					mInvI1_R1xN;
+		float					mPenBias;
+		Float3					mInvI2_R2xN;
+		float					mLambda;
+		uint8					mDynMask; // bit0=body1 dyn, bit1=body2 dyn
+		uint8					mPad[3];
+	};
+	struct alignas(16) SplitPseudoVel
+	{
+		Vec3					mLinearVelocity;
+		Vec3					mAngularVelocity;
+		uint32					mStamp = 0;
+	};
+	mutable Array<SplitImpulsePoint> mSplitPoints;
+	uint32						mSplitPointsCap = 0;
+	mutable atomic<uint32>		mNumSplitPoints { 0 };
+	Array<SplitPseudoVel>		mSplitPseudoVel;
+	uint32						mSplitStepStamp = 0;
+	bool						mHasSplitPseudoVel = false;
+
+	JPH_INLINE void				PushSplitImpulsePoint(const Body *inBody1, const Body *inBody2, uint8 inDynMask, Vec3Arg inNormal,
+									float inInvM1, float inInvM2, Vec3Arg inR1xN, Vec3Arg inR2xN, Vec3Arg inInvI1_R1xN, Vec3Arg inInvI2_R2xN,
+									float inEffMassN, float inPenBias) const
+	{
+		if (inPenBias <= 0.0f || inEffMassN <= 0.0f || inDynMask == 0u || mSplitPointsCap == 0u)
+			return;
+		const uint32 idx = mNumSplitPoints.fetch_add(1u, memory_order_relaxed);
+		if (idx >= mSplitPointsCap)
+			return;
+		SplitImpulsePoint &sp = mSplitPoints[idx];
+		sp.mBody1 = inBody1;
+		sp.mBody2 = inBody2;
+		sp.mIdx1 = Body::cInactiveIndex;
+		sp.mIdx2 = Body::cInactiveIndex;
+		inNormal.StoreFloat3(&sp.mNormal);
+		sp.mInvMass1 = inInvM1;
+		inR1xN.StoreFloat3(&sp.mR1xN);
+		sp.mInvMass2 = inInvM2;
+		inR2xN.StoreFloat3(&sp.mR2xN);
+		sp.mEffMassN = inEffMassN;
+		inInvI1_R1xN.StoreFloat3(&sp.mInvI1_R1xN);
+		sp.mPenBias = inPenBias;
+		inInvI2_R2xN.StoreFloat3(&sp.mInvI2_R2xN);
+		sp.mLambda = 0.0f;
+		sp.mDynMask = inDynMask;
+	}
 
 #if defined(PLAYFORGE_COMPACT_ISO_SOLVER)
 	/// PlayForge v7-30: Persistent pose-static CompactIsoContact geometry cache (freed on ReleaseSolverBuffers)

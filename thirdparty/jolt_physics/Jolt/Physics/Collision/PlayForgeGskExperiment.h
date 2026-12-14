@@ -42,12 +42,22 @@ inline constexpr uint32_t cPlayForgeCoopSpinThreshold = 16384u;
 inline constexpr uint32_t cPlayForgeCoopSpinThreshold = 4096u;
 #endif
 
-// Portable L1/L2 software prefetch hint for solver indirect constraint lookups (Stage 5A-2)
+// Portable L1/L2 software prefetch hints for solver indirect constraint lookups (Stage 5A-2 / v7-48)
 JPH_INLINE void PlayForgePrefetch(const void *inPtr) {
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
 	_mm_prefetch(static_cast<const char *>(inPtr), _MM_HINT_T0);
 #elif (defined(__GNUC__) || defined(__clang__)) && !defined(JPH_CPU_WASM)
 	__builtin_prefetch(inPtr, 0, 3);
+#else
+	(void)inPtr;
+#endif
+}
+
+JPH_INLINE void PlayForgePrefetchWrite(const void *inPtr) {
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+	_mm_prefetch(static_cast<const char *>(inPtr), _MM_HINT_T0);
+#elif (defined(__GNUC__) || defined(__clang__)) && !defined(JPH_CPU_WASM)
+	__builtin_prefetch(inPtr, 1, 3);
 #else
 	(void)inPtr;
 #endif
@@ -247,16 +257,16 @@ enum class EPlayForgePhysicsProfile : int
 	MegaScale = 1,
 };
 
-// Standard (Production default) stage bitmasks: Clean Wins ON, contract-altering approximations OFF
-inline constexpr int cPlayForgeStandardStage4 = 19;    // bits 0,1,4 (OFF: bit 2=12k step drop, bit 3=sharp Box-Box SAT)
+// Standard (Production default) stage bitmasks: Clean Wins + Havok-grade Contract-Safe Upgrades ON
+inline constexpr int cPlayForgeStandardStage4 = 27;    // PlayForge v7-42: bits 0,1,3,4 (bit 3=Ericson 5.1.9 + rounded-bevel Box-Box SAT; OFF: bit 2=12k step drop)
 inline constexpr int cPlayForgeStandardStage5 = 31;    // bits 0..4 (OFF: bit 5=5B-2 static-conversion partial sleep)
-inline constexpr int cPlayForgeStandardStage6 = 63;    // bits 0..5 (all Clean Wins; Box-Box direct gated by stage4 & 8)
-inline constexpr int cPlayForgeStandardStage7 = 23;    // bits 0,1,2,4 (OFF: bit 3=Box-Box direct cached axis)
-inline constexpr int cPlayForgeStandardStage8 = 1011;  // bits 0,1,4..9 (OFF: bit 2=1e-5 early-out/fast rsqrt, bit 3=FP16 SIMD batch solver)
-inline constexpr int cPlayForgeStandardStage9 = 495;   // bits 0..3,5..8 (OFF: bit 4=Box-Box velocity-gated bypass)
-inline constexpr int cPlayForgeStandardStage10 = 26;   // bits 1,3,4 (OFF: bit 0=10A-1 in-place tombstones, bit 2=10B zero-NGS, bit 5=10E lazy refit)
-inline constexpr int cPlayForgeStandardStage11 = 7;    // bits 0,1,2 (OFF: bit 3=11D FP16 CompactIso/pose-static replay)
-inline constexpr int cPlayForgeStandardApprox = 0;     // all un-gated approximations OFF
+inline constexpr int cPlayForgeStandardStage6 = 63;    // bits 0..5 (all Clean Wins)
+inline constexpr int cPlayForgeStandardStage7 = 31;    // PlayForge v7-42: ALL bits ON (bit 3=Box-Box direct cached separating axis)
+inline constexpr int cPlayForgeStandardStage8 = 1023;  // PlayForge v7-40: ALL bits ON (bit 2=mass-normalized velocity-delta early-out, bit 3=adaptive FP16/FP32 SIMD)
+inline constexpr int cPlayForgeStandardStage9 = 511;   // PlayForge v7-42: ALL bits ON (bit 4=direct SIMD Box-Box SAT + velocity-gated cache bypass)
+inline constexpr int cPlayForgeStandardStage10 = 63;   // PlayForge v7-41: ALL 6 bits ON (10A-1 auto-compact in-place cache, 10B Havok Split-Impulse, 10E exact-containment refit)
+inline constexpr int cPlayForgeStandardStage11 = 15;   // PlayForge v7-40: ALL bits ON (bit 3=11D vectorized setup/packing + <=16m adaptive FP16 CompactIso)
+inline constexpr int cPlayForgeStandardApprox = 0;     // all unsafe legacy approximations OFF (pinch stabilization & displacement QuadTree are contract-safe defaults)
 
 // MegaScale (Opt-in benchmark/arcade) stage bitmasks: full aggressive suite ON
 inline constexpr int cPlayForgeMegaScaleStage4 = 31;

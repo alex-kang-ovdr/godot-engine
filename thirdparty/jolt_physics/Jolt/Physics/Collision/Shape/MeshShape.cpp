@@ -37,6 +37,9 @@
 #include <Jolt/Geometry/Plane.h>
 #include <Jolt/Geometry/OrientedBox.h>
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && (defined(_M_X64) || defined(__x86_64__))
+#include <Jolt/Physics/Constraints/PlayForgeAvx2Kernels.h>
+#endif
 #include <Jolt/TriangleSplitter/TriangleSplitterBinning.h>
 #include <Jolt/TriangleSplitter/TriangleSplitterMean.h>
 #include <Jolt/AABBTree/AABBTreeBuilder.h>
@@ -698,107 +701,22 @@ void MeshShape::Draw(DebugRenderer *inRenderer, RMat44Arg inCenterOfMassTransfor
 }
 #endif // JPH_DEBUG_RENDERER
 
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && (defined(_M_X64) || defined(__x86_64__))
+#define PF_MESH_CAST_RAY_FN MeshShape::CastRayPortable
+#include <Jolt/Physics/Collision/Shape/MeshCastRayImpl.inl>
+#undef PF_MESH_CAST_RAY_FN
+
 bool MeshShape::CastRay(const RayCast &inRay, const SubShapeIDCreator &inSubShapeIDCreator, RayCastResult &ioHit) const
 {
-	JPH_PROFILE_FUNCTION();
-
-	const RayInvDirection inv_dir(inRay.mDirection);
-	const uint32 par_mask = uint32(inv_dir.mIsParallel.GetTrues()) & 7u;
-	const uint block_bits = NodeCodec::DecodingContext::sTriangleBlockIDBits(sGetNodeHeader(mTree));
-
-	auto run_cast = [&](auto mode_tag) -> bool
-	{
-		constexpr uint8 cMode = decltype(mode_tag)::value;
-		struct Visitor
-		{
-			JPH_INLINE explicit	Visitor(RayCastResult &ioHit, const RayCast &inRay, const RayInvDirection &inInvDir, uint inBlockBits, const SubShapeIDCreator &inSubID) :
-				mHit(ioHit),
-				mRayOrigin(inRay.mOrigin),
-				mRayDirection(inRay.mDirection),
-				mOrgX(inRay.mOrigin.SplatX()),
-				mOrgY(inRay.mOrigin.SplatY()),
-				mOrgZ(inRay.mOrigin.SplatZ()),
-				mInvDirX(inInvDir.mInvDirection.SplatX()),
-				mInvDirY(inInvDir.mInvDirection.SplatY()),
-				mInvDirZ(inInvDir.mInvDirection.SplatZ()),
-				mTriangleBlockIDBits(inBlockBits),
-				mSubShapeIDCreator(inSubID)
-			{
-				const Vec3 neg_org_inv = -(inRay.mOrigin * inInvDir.mInvDirection);
-				mNegOrgInvX = neg_org_inv.SplatX();
-				mNegOrgInvY = neg_org_inv.SplatY();
-				mNegOrgInvZ = neg_org_inv.SplatZ();
-				if constexpr (cMode == 3)
-				{
-					mParX = inInvDir.mIsParallel.SplatX();
-					mParY = inInvDir.mIsParallel.SplatY();
-					mParZ = inInvDir.mIsParallel.SplatZ();
-				}
-			}
-
-			JPH_INLINE bool		ShouldAbort() const
-			{
-				return mHit.mFraction <= 0.0f;
-			}
-
-			JPH_INLINE bool		ShouldVisitNode(int inStackTop) const
-			{
-				return mDistanceStack[inStackTop] < mHit.mFraction;
-			}
-
-			JPH_INLINE int		VisitNodes(Vec4Arg inBoundsMinX, Vec4Arg inBoundsMinY, Vec4Arg inBoundsMinZ, Vec4Arg inBoundsMaxX, Vec4Arg inBoundsMaxY, Vec4Arg inBoundsMaxZ, UVec4 &ioProperties, int inStackTop)
-			{
-				Vec4 distance;
-				if constexpr (cMode == 0)
-					distance = RayAABox4PrecomputedNoInvalid(mInvDirX, mInvDirY, mInvDirZ, mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
-				else if constexpr (cMode == 1)
-					distance = RayAABox4PrecomputedParallelX<false>(mOrgX, mInvDirY, mInvDirZ, mNegOrgInvY, mNegOrgInvZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
-				else if constexpr (cMode == 2)
-					distance = RayAABox4PrecomputedParallelXZ<false>(mOrgX, mOrgZ, mInvDirY, mNegOrgInvY, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
-				else
-					distance = RayAABox4PrecomputedGeneralParallel<false>(mOrgX, mOrgY, mOrgZ, mInvDirX, mInvDirY, mInvDirZ, mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ, mParX, mParY, mParZ, inBoundsMinX, inBoundsMinY, inBoundsMinZ, inBoundsMaxX, inBoundsMaxY, inBoundsMaxZ);
-
-				return SortReverseAndStore(distance, mHit.mFraction, ioProperties, &mDistanceStack[inStackTop]);
-			}
-
-			JPH_INLINE void		VisitTriangles(const TriangleCodec::DecodingContext &ioContext, const void *inTriangles, int inNumTriangles, uint32 inTriangleBlockID)
-			{
-				uint32 triangle_idx;
-				float fraction = ioContext.TestRay(mRayOrigin, mRayDirection, inTriangles, inNumTriangles, mHit.mFraction, triangle_idx);
-				if (fraction < mHit.mFraction)
-				{
-					mHit.mFraction = fraction;
-					mHit.mSubShapeID2 = mSubShapeIDCreator.PushID(inTriangleBlockID, mTriangleBlockIDBits).PushID(triangle_idx, NumTriangleBits).GetID();
-					mReturnValue = true;
-				}
-			}
-
-			RayCastResult &		mHit;
-			Vec3				mRayOrigin;
-			Vec3				mRayDirection;
-			Vec4				mOrgX, mOrgY, mOrgZ;
-			Vec4				mInvDirX, mInvDirY, mInvDirZ;
-			Vec4				mNegOrgInvX, mNegOrgInvY, mNegOrgInvZ;
-			UVec4				mParX, mParY, mParZ;
-			uint				mTriangleBlockIDBits;
-			SubShapeIDCreator	mSubShapeIDCreator;
-			bool				mReturnValue = false;
-			float				mDistanceStack[NodeCodec::StackSize];
-		};
-
-		Visitor visitor(ioHit, inRay, inv_dir, block_bits, inSubShapeIDCreator);
-		WalkTree(visitor);
-		return visitor.mReturnValue;
-	};
-
-	if (par_mask == 0u)
-		return run_cast(std::integral_constant<uint8, 0>{});
-	if (par_mask == 1u)
-		return run_cast(std::integral_constant<uint8, 1>{});
-	if (par_mask == 5u)
-		return run_cast(std::integral_constant<uint8, 2>{});
-	return run_cast(std::integral_constant<uint8, 3>{});
+	if (PlayForgeCpuHasAvx2())
+		return CastRayAvx2(inRay, inSubShapeIDCreator, ioHit);
+	return CastRayPortable(inRay, inSubShapeIDCreator, ioHit);
 }
+#else
+#define PF_MESH_CAST_RAY_FN MeshShape::CastRay
+#include <Jolt/Physics/Collision/Shape/MeshCastRayImpl.inl>
+#undef PF_MESH_CAST_RAY_FN
+#endif
 
 void MeshShape::CastRay(const RayCast &inRay, const RayCastSettings &inRayCastSettings, const SubShapeIDCreator &inSubShapeIDCreator, CastRayCollector &ioCollector, const ShapeFilter &inShapeFilter) const
 {
@@ -1513,6 +1431,17 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 			mBE2Z = be2.SplatZ();
 			mScaleSign2 = ScaleHelpers::IsInsideOut(inSc2) ? -1.0f : 1.0f;
 			mIgnoreBackFaces = (inSettings.mBackFaceMode == EBackFaceMode::IgnoreBackFaces);
+			const float vel_len_sq = inSettings.mActiveEdgeMovementDirection.LengthSq();
+			if (mIgnoreBackFaces && vel_len_sq > 0.0625f)
+			{
+				const Vec3 vel2 = inT2.Multiply3x3Transposed(inSettings.mActiveEdgeMovementDirection);
+				mVel2X = vel2.SplatX();
+				mVel2Y = vel2.SplatY();
+				mVel2Z = vel2.SplatZ();
+				// Cosine-cone threshold: (-vel · n_unit) > 0.25 * |vel|  <=>  vel_dot^2 > (0.0625 * |vel|^2) * |n|^2
+				mVelConeSq = Vec4::sReplicate(0.0625f * vel_len_sq);
+				mHasFastVel = true;
+			}
 		}
 
 		~LightCollideVisitor()
@@ -1601,15 +1530,26 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 					}
 					const Vec4 px0 = mOrig1X - x1, py0 = mOrig1Y - y1, pz0 = mOrig1Z - z1;
 					const Vec4 signed_n_dot = nx * px0 + ny * py0 + nz * pz0;
+					const Vec4 n_len_sq = raw_nx * raw_nx + raw_ny * raw_ny + raw_nz * raw_nz;
 					if (mIgnoreBackFaces)
 					{
-						mask &= ~uint32(Vec4::sLess(signed_n_dot, Vec4::sReplicate(-1.0e-5f)).GetTrues());
+						UVec4 bf = Vec4::sLess(signed_n_dot, Vec4::sReplicate(-1.0e-5f));
+						if (mHasFastVel)
+						{
+							// PlayForge v7-44: Cosine-cone directional front-approach filter (-vel · n_unit > 0.25 * |vel|, |vel| > 0.25 m/s).
+							// Keeps falling/recovering coins (#48/#49) on the recovery path while SIMD-culling tangential slides (#60/#61).
+							const Vec4 vel_dot = nx * mVel2X + ny * mVel2Y + nz * mVel2Z;
+							const UVec4 fast_front_approach = UVec4::sAnd(
+								Vec4::sLess(vel_dot, Vec4::sZero()),
+								Vec4::sGreater(vel_dot * vel_dot, mVelConeSq * n_len_sq));
+							bf = UVec4::sAnd(bf, UVec4::sNot(fast_front_approach));
+						}
+						mask &= ~uint32(bf.GetTrues());
 						if (mask == 0u)
 							return;
 					}
 					if (mHasTightSphere)
 					{
-						const Vec4 n_len_sq = raw_nx * raw_nx + raw_ny * raw_ny + raw_nz * raw_nz;
 						const Vec4 r_sq_n = mTightRadiusSepSq * n_len_sq;
 						const Vec4 eps_sq = Vec4::sReplicate(1.0e-10f);
 						mask &= ~uint32(Vec4::sGreater(signed_n_dot * signed_n_dot, r_sq_n + eps_sq).GetTrues());
@@ -1697,12 +1637,15 @@ void MeshShape::sWalkCollideConvexVsMeshFast(const ConvexShape *inShape1, const 
 		Vec4						mBC2X, mBC2Y, mBC2Z;
 		Vec4						mBE2X, mBE2Y, mBE2Z;
 		Vec4						mTightRadiusSepSq = Vec4::sZero();
+		Vec4						mVel2X = Vec4::sZero(), mVel2Y = Vec4::sZero(), mVel2Z = Vec4::sZero();
+		Vec4						mVelConeSq = Vec4::sZero();
 		float						mScaleSign2 = 1.0f;
 		CollideConvexVsTriangles *	mCollider = nullptr;
 		bool						mOwnsHeap = false;
 		bool						mUseStage10d = false;
 		bool						mIgnoreBackFaces = false;
 		bool						mHasTightSphere = false;
+		bool						mHasFastVel = false;
 	};
 
 	const uint block_bits = NodeCodec::DecodingContext::sTriangleBlockIDBits(sGetNodeHeader(inShape2->mTree));

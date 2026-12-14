@@ -27,6 +27,9 @@
 #include <Jolt/Core/StreamOut.h>
 #include <Jolt/Core/UnorderedMap.h>
 #include <Jolt/Physics/Collision/PlayForgeGskExperiment.h>
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && !defined(JPH_USE_AVX2)
+	#include <Jolt/Physics/Constraints/PlayForgeAvx2Kernels.h>
+#endif
 
 JPH_NAMESPACE_BEGIN
 
@@ -633,6 +636,15 @@ static JPH_INLINE Vec3 sFindConvexHullSupportSoA(const float *inX, const float *
 {
 	if (inPaddedCount == 0)
 		return Vec3::sZero();
+
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && !defined(JPH_USE_AVX2)
+	if (inPaddedCount >= 16u && PlayForgeCpuHasAvx2())
+	{
+		float xyz[3];
+		PlayForgeAvx2ConvexHullSupportSoA(inX, inY, inZ, inPaddedCount, inDirection.GetX(), inDirection.GetY(), inDirection.GetZ(), xyz);
+		return Vec3(xyz[0], xyz[1], xyz[2]);
+	}
+#endif
 
 #if defined(JPH_USE_AVX2)
 	const __m256 dx = _mm256_set1_ps(inDirection.GetX());
@@ -1735,6 +1747,10 @@ void ConvexHullShape::sRegister()
 // Stage 7B: Fast max-dot-only SoA scan (no index tracking, in-register AVX2 reduction)
 static JPH_INLINE float sMaxDotSoA(const float *inX, const float *inY, const float *inZ, uint inPaddedCount, Vec3Arg inDirection)
 {
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && !defined(JPH_USE_AVX2)
+	if (inPaddedCount >= 16u && PlayForgeCpuHasAvx2())
+		return PlayForgeAvx2ConvexHullMaxDotSoA(inX, inY, inZ, inPaddedCount, inDirection.GetX(), inDirection.GetY(), inDirection.GetZ());
+#endif
 #if defined(JPH_USE_AVX2)
 	const __m256 dx = _mm256_set1_ps(inDirection.GetX());
 	const __m256 dy = _mm256_set1_ps(inDirection.GetY());
@@ -1793,6 +1809,15 @@ static JPH_INLINE bool sTriangleOutsideHullPlanesSoA(
 	Vec3Arg inV2,
 	float inMaxSep)
 {
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && !defined(JPH_USE_AVX2)
+	if (inPaddedCount >= 16u && PlayForgeCpuHasAvx2())
+	{
+		const float v0[3] = { inV0.GetX(), inV0.GetY(), inV0.GetZ() };
+		const float v1[3] = { inV1.GetX(), inV1.GetY(), inV1.GetZ() };
+		const float v2[3] = { inV2.GetX(), inV2.GetY(), inV2.GetZ() };
+		return PlayForgeAvx2TriangleOutsideHullPlanesSoA(inNX, inNY, inNZ, inC, inPaddedCount, v0, v1, v2, inMaxSep);
+	}
+#endif
 #if defined(JPH_USE_AVX2)
 	const __m256 v0x = _mm256_set1_ps(inV0.GetX()), v0y = _mm256_set1_ps(inV0.GetY()), v0z = _mm256_set1_ps(inV0.GetZ());
 	const __m256 v1x = _mm256_set1_ps(inV1.GetX()), v1y = _mm256_set1_ps(inV1.GetY()), v1z = _mm256_set1_ps(inV1.GetZ());
@@ -1864,6 +1889,10 @@ static JPH_INLINE uint sFindMinPlaneDotSoA(
 	Vec3Arg inDir)
 {
 	const float dx = inDir.GetX(), dy = inDir.GetY(), dz = inDir.GetZ();
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && !defined(JPH_USE_AVX2)
+	if (inPaddedCount >= 16u && PlayForgeCpuHasAvx2())
+		return PlayForgeAvx2FindMinPlaneDotSoA(inNX, inNY, inNZ, inNumPlanes, inPaddedCount, dx, dy, dz);
+#endif
 	float best_dot = FLT_MAX;
 	uint best_idx = 0;
 #if defined(JPH_USE_AVX2)

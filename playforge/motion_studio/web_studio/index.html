@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Forge Motion Studio · HAS/HAT 2015.1 Live Link</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="app" class="studio-shell">
+    <header class="topbar">
+      <div class="topbar-row">
+        <div class="brand">
+          <span class="brand-mark">◆</span>
+          <span class="brand-name">FORGE MOTION STUDIO</span>
+          <span class="brand-tag">HAT 2015.1</span>
+        </div>
+        <div id="global-pie-pill" class="pie-pill offline" title="실행 중인 PIE Live Link 세션 상태">
+          <span class="dot"></span>
+          <span id="global-pie-label">PIE 대기 중</span>
+        </div>
+      </div>
+
+      <div class="toolbar-row">
+        <div class="btn-group" role="group" aria-label="스튜디오 레이아웃">
+          <button id="btn-mode-tabs" class="btn sm active" type="button" title="탭 전환 보기">Single</button>
+          <button id="btn-mode-split" class="btn sm" type="button" title="2개 캐릭터 동시 모니터링 (Dual Split)">Dual Split</button>
+          <button id="btn-add-slot" class="btn sm accent" type="button" title="동시 모니터링할 새 MotionStudio 슬롯 추가">+ Slot</button>
+        </div>
+
+        <div class="btn-group" role="group" aria-label="로컬 실행 도구">
+          <button class="btn sm launch" data-launch="play_rally" type="button" title="Rally On PIE 게임 실행 (RallyPlayer_YOU + CPU 자동 광고)">▶ Rally PIE</button>
+          <button class="btn sm launch" data-launch="demo_pie_multi" type="button" title="Rally On PIE + 데스크톱 듀얼 MotionStudio 실행">▶ Demo 2×MS</button>
+          <button class="btn sm launch" data-launch="godot_editor" type="button" title="Godot 4.8 에디터 + MotionStudio 탭 실행">⚙ Godot</button>
+          <button class="btn sm" id="btn-run-tests" data-launch="run_tests" type="button" title="6개 MotionStudio 자동 회귀 스위트 실행">✓ QA (6)</button>
+        </div>
+      </div>
+
+      <div id="slot-tabs-bar" class="slot-tabs" role="tablist" aria-label="MotionStudio 슬롯"></div>
+    </header>
+
+    <main id="slots-container" class="slots-container mode-single"></main>
+
+    <section id="qa-drawer" class="qa-drawer collapsed">
+      <button id="qa-drawer-toggle" class="qa-drawer-head" type="button">
+        <span>🧪 PlayForge QA &amp; RTX GPU 증거 갤러리</span>
+        <span id="qa-summary-badge" class="badge ok">6 Suites</span>
+      </button>
+      <div id="qa-drawer-body" class="qa-drawer-body">
+        <div class="qa-actions">
+          <button class="btn sm accent" id="btn-run-tests-2" type="button">▶ 6개 회귀 스위트 실행</button>
+          <span id="qa-status-text" class="muted"></span>
+        </div>
+        <pre id="qa-console" class="qa-console" hidden></pre>
+        <div id="evidence-strip" class="evidence-strip"></div>
+      </div>
+    </section>
+
+    <footer class="statusbar">
+      <span id="status-msg">Forge Motion Studio 준비 완료 · Auto-Attach 활성</span>
+      <span id="status-meta" class="muted">HAS/HAT 2015.1 · TCP NDJSON Live Link</span>
+    </footer>
+  </div>
+
+  <div id="lightbox" class="lightbox" hidden>
+    <div class="lightbox-inner">
+      <div class="lightbox-head">
+        <span id="lightbox-title"></span>
+        <button id="lightbox-close" class="btn sm" type="button">닫기 ✕</button>
+      </div>
+      <img id="lightbox-img" alt="GPU Evidence" />
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

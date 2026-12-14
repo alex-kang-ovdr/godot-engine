@@ -103,6 +103,7 @@ class PlayForgeAndroidAdpf {
 	APerformanceHintSession *sess = nullptr;
 	bool initialized = false;
 	bool dirty = true;
+	int64_t active_target_ns = 1500000LL;
 	int64_t last_report_ns = 0;
 	int64_t window_max_ns = 0;
 
@@ -153,7 +154,8 @@ public:
 			count += nw;
 		}
 		if (count > 0) {
-			const int64_t eff_target = p_target_ns > 0 ? p_target_ns : 16666667LL;
+			const int64_t eff_target = p_target_ns > 0 ? p_target_ns : 1500000LL;
+			active_target_ns = eff_target;
 			sess = fn_create(mgr, tids, count, eff_target);
 			if (sess) {
 				// Prime PowerHAL thread placement once at session creation (avoids per-tick Binder IPC).
@@ -172,16 +174,15 @@ public:
 		if (p_actual_ns > window_max_ns) {
 			window_max_ns = p_actual_ns;
 		}
-		// PlayForge v7-6: APerformanceHint_reportActualWorkDuration() performs a synchronous Binder IPC
-		// (~250-350 us on Android PowerHAL). Throttle to <= 4 Hz (every 250 ms) and only when step work
-		// actually exceeds 1.5 ms, eliminating 99.5% of Binder overhead on light/medium scenes (#0: 0.28ms -> ~0.01ms).
+		// PlayForge v7-38: Throttle Binder IPC to <= 4 Hz (250 ms) and ONLY report when
+		// window_max_ns >= active_target_ns (1.5 ms). Reporting actual < target tells Android PowerHAL
+		// the workload is under budget and triggers DVFS downclocking on 1.5-3.9 ms scenes!
 		constexpr int64_t kReportIntervalNs = 250000000LL; // 250 ms
-		constexpr int64_t kHeavyThresholdNs = 1500000LL;   // 1.5 ms
 		if ((p_now_ns - last_report_ns) >= kReportIntervalNs) {
 			last_report_ns = p_now_ns;
 			const int64_t to_report = window_max_ns;
 			window_max_ns = 0;
-			if (to_report >= kHeavyThresholdNs) {
+			if (to_report >= active_target_ns) {
 				fn_report(sess, to_report);
 			}
 		}
@@ -1867,42 +1868,7 @@ void JoltPhysicsServer3D::init() {
 			JPH::PlayForgeApplyPhysicsProfile(parsed);
 		}
 	}
-	const String env_stage4 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE4");
-	if (!env_stage4.is_empty() && env_stage4.is_valid_int()) {
-		JPH::g_playforge_stage4_flags.store(env_stage4.to_int(), std::memory_order_relaxed);
-	}
-	const String env_stage5 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE5");
-	if (!env_stage5.is_empty() && env_stage5.is_valid_int()) {
-		JPH::g_playforge_stage5_flags.store(env_stage5.to_int(), std::memory_order_relaxed);
-	}
-	const String env_stage6 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE6");
-	if (!env_stage6.is_empty() && env_stage6.is_valid_int()) {
-		JPH::g_playforge_stage6_flags.store(env_stage6.to_int(), std::memory_order_relaxed);
-	}
-	const String env_stage7 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE7");
-	if (!env_stage7.is_empty() && env_stage7.is_valid_int()) {
-		JPH::g_playforge_stage7_flags.store(env_stage7.to_int(), std::memory_order_relaxed);
-	}
-	const String env_stage8 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE8");
-	if (!env_stage8.is_empty() && env_stage8.is_valid_int()) {
-		JPH::g_playforge_stage8_flags.store(env_stage8.to_int(), std::memory_order_relaxed);
-	}
-	const String env_stage9 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE9");
-	if (!env_stage9.is_empty() && env_stage9.is_valid_int()) {
-		JPH::g_playforge_stage9_flags.store(env_stage9.to_int(), std::memory_order_relaxed);
-	}
-	const String env_stage10 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE10");
-	if (!env_stage10.is_empty() && env_stage10.is_valid_int()) {
-		JPH::g_playforge_stage10_flags.store(env_stage10.to_int(), std::memory_order_relaxed);
-	}
-	const String env_stage11 = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_STAGE11");
-	if (!env_stage11.is_empty() && env_stage11.is_valid_int()) {
-		JPH::g_playforge_stage11_flags.store(env_stage11.to_int(), std::memory_order_relaxed);
-	}
-	const String env_approx = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_APPROX");
-	if (!env_approx.is_empty() && env_approx.is_valid_int()) {
-		JPH::g_playforge_approx_flags.store(env_approx.to_int(), std::memory_order_relaxed);
-	}
+	JoltProjectSettings::apply_playforge_env_overrides();
 	const String env_prof = OS::get_singleton()->get_environment("PLAYFORGE_JOLT_PROFILE");
 	if (env_prof == "1" || env_prof == "true") {
 		JPH::g_playforge_jolt_profile.store(true, std::memory_order_relaxed);
@@ -1977,9 +1943,9 @@ void JoltPhysicsServer3D::step(real_t p_step) {
 		g_playforge_thread_pool->EnsureCurrentThreadBigCoreAffinity();
 	}
 	const int64_t frame_ns = (p_step > 0.0) ? static_cast<int64_t>(p_step * 1e9) : 16666667LL;
-	// PlayForge v7-11: Physics step budget is a fraction of frame time (<= 4.0 ms) so 30fps (33.3ms) runs
-	// do not report 5-6ms steps as "under budget" and trigger PowerHAL DVFS downclocking.
-	const int64_t target_ns = MIN(frame_ns / 4LL, 4000000LL);
+	// PlayForge v7-38: Align ADPF physics step budget with heavy threshold (<= 1.5 ms) so
+	// 1.5-3.9 ms scenes never report "under budget" (actual < target) and trigger PowerHAL DVFS downclocking.
+	const int64_t target_ns = MIN(frame_ns / 8LL, 1500000LL);
 	g_playforge_adpf.ensure_session(g_playforge_thread_pool, target_ns);
 #endif
 

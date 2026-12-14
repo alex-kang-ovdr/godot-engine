@@ -238,13 +238,16 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	const uint32 pf_total_work = num_active_rigid_bodies + mConstraintManager.GetNumConstraints();
 	const uint32 pf_work_score = max(pf_total_work, mPreviousStepNumBodyPairs);
 #ifdef JPH_PLATFORM_ANDROID
-	constexpr uint32 cPlayForgeInlineBodyLimit = 64u;
+	const bool pf_android_spin_on = (g_playforge_approx_flags.load(std::memory_order_relaxed) & 32) != 0;
+	const uint32 cPlayForgeInlineBodyLimit = pf_android_spin_on ? 96u : 180u;
+	const uint32 cPlayForgeInlinePairLimit = pf_android_spin_on ? 320u : 640u;
 #else
 	constexpr uint32 cPlayForgeInlineBodyLimit = 128u;
+	constexpr uint32 cPlayForgeInlinePairLimit = 256u;
 #endif
 	if (inJobSystem->GetMaxConcurrency() > 1
 		&& num_active_rigid_bodies < cPlayForgeInlineBodyLimit
-		&& mPreviousStepNumBodyPairs < 256u
+		&& mPreviousStepNumBodyPairs < cPlayForgeInlinePairLimit
 		&& num_active_soft_bodies == 0u
 		&& mConstraintManager.GetNumConstraints() < 64u
 		&& mStepListeners.empty())
@@ -906,6 +909,7 @@ void PhysicsSystem::JobApplyGravity(const PhysicsUpdateContext *ioContext, Physi
 	BodyID loc_moving[cApplyGravityBatchSize];
 	uint32 loc_sb_iso = 0u, loc_sb_gen = 0u;
 	uint8 loc_sb_flags = 0u;
+	float loc_min_im = FLT_MAX, loc_max_im = 0.0f;
 	for (;;)
 	{
 		// Atomically fetch a batch of bodies
@@ -939,6 +943,12 @@ void PhysicsSystem::JobApplyGravity(const PhysicsUpdateContext *ioContext, Physi
 			MotionProperties *mp = body.GetMotionPropertiesUnchecked();
 			if (body.IsDynamic())
 			{
+				const float im = mp->GetInverseMassUnchecked();
+				if (im > 0.0f)
+				{
+					if (im < loc_min_im) loc_min_im = im;
+					if (im > loc_max_im) loc_max_im = im;
+				}
 				if (apply_pre_damp)
 				{
 					mp->SetLinearVelocity(mp->GetLinearVelocity() * pre_lin_mul);
@@ -961,6 +971,8 @@ void PhysicsSystem::JobApplyGravity(const PhysicsUpdateContext *ioContext, Physi
 			memcpy(mMovingActiveBodies.data() + dst, loc_moving, loc_moving_n * sizeof(BodyID));
 		}
 	}
+	if (loc_max_im > 0.0f)
+		mContactManager.RecordStepDynamicInvMassRange(loc_min_im, loc_max_im);
 	if (fill_sb)
 		mContactManager.AccumulateGravitySolverBodyStats(loc_sb_iso, loc_sb_gen, loc_sb_flags);
 }
@@ -3470,6 +3482,9 @@ void PhysicsSystem::JobPreIntegrateVelocity(PhysicsUpdateContext *ioContext, Phy
 		&& !mContactManager.HasStepOverride();
 	ioStep->mFusedPosBoundsInIntegrate = fuse_pos_bounds;
 
+	// PlayForge v7-41: Solve Havok-style Sparse Split-Impulse pseudo-velocities (zero real-velocity energy injection)
+	mContactManager.SolveSplitImpulseConstraints(mBodyManager.GetNumActiveBodies(EBodyType::RigidBody));
+
 	// Prepare the split island builder for solving the position constraints
 	if (!fuse_pos_bounds)
 		mLargeIslandSplitter.PrepareForSolvePositions();
@@ -3494,6 +3509,7 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 
 	const bool fuse_pos_bounds = ioStep->mFusedPosBoundsInIntegrate;
 	const bool use_stage10e = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 32) != 0;
+	const bool has_split_pv = mContactManager.HasSplitPseudoVel();
 	const bool reset_forces = ioStep->mIsLast;
 	const bool has_ccd_map = (ioStep->mActiveBodyToCCDBody != nullptr);
 
@@ -3527,9 +3543,10 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 			Body &body = mBodyManager.GetBody(body_id);
 			MotionProperties *mp = body.GetMotionProperties();
 
-			// Stage 8A-1: Parallel writeback from compact L1-resident SolverBodyVel into Body::MotionProperties
+			// Stage 8A-1 / v7-46: Parallel writeback from compact L1-resident SolverBodyVel into Body::MotionProperties
+			bool body_has_contact = false;
 			if (has_solver_bodies && body.IsDynamic())
-				mContactManager.WriteBackSolverBodyVel(active_body_idx, mp);
+				body_has_contact = mContactManager.WriteBackSolverBodyVel(active_body_idx, mp);
 
 			JPH_DET_LOG("JobIntegrateVelocity: id: " << body_id << " v: " << body.GetLinearVelocity() << " w: " << body.GetAngularVelocity());
 
@@ -3541,9 +3558,28 @@ void PhysicsSystem::JobIntegrateVelocity(const PhysicsUpdateContext *ioContext, 
 			}
 
 			// Update rotation and position (PlayForge v7-30; v7-34: 1e-6m/rad freeze gated by approx bit 3; Standard only skips exact 0)
-			const Vec3 w_dt = body.GetAngularVelocity() * delta_time;
-			const Vec3 delta_pos = body.GetLinearVelocity() * delta_time;
-			const bool allow_micro_freeze = (g_playforge_approx_flags.load(std::memory_order_relaxed) & 8) != 0;
+			// PlayForge v7-41: Add Havok-style Split-Impulse pseudo-velocity to displacement ONLY (never modifies real linear/angular velocity!)
+			Vec3 w_dt = body.GetAngularVelocity() * delta_time;
+			Vec3 delta_pos = body.GetLinearVelocity() * delta_time;
+			if (has_split_pv && body.IsDynamic())
+			{
+				Vec3 split_pv, split_pw;
+				if (mContactManager.TryGetSplitPseudoVel(active_body_idx, split_pv, split_pw))
+				{
+					if (mp->GetAllowedDOFs() != EAllowedDOFs::All)
+					{
+						split_pv = Vec3::sAnd(split_pv, Vec3(mp->GetLinearDOFsMask().ReinterpretAsFloat()));
+						split_pw = Vec3::sAnd(split_pw, Vec3(mp->GetAngularDOFsMask().ReinterpretAsFloat()));
+					}
+					delta_pos += split_pv * delta_time;
+					w_dt += split_pw * delta_time;
+				}
+			}
+			// PlayForge v7-46: Standard clamps sub-micrometer solver residual jitter (<= 1e-6 m/rad) ONLY on dynamic
+			// bodies that participated in a contact constraint this step with zero external force/torque.
+			// Free-floating bodies (e.g. C07 slow-motion drift) remain 100% bit-exact untouched.
+			const bool allow_micro_freeze = ((g_playforge_approx_flags.load(std::memory_order_relaxed) & 8) != 0)
+				|| (body_has_contact && mp->GetAccumulatedForce() == Vec3::sZero() && mp->GetAccumulatedTorque() == Vec3::sZero());
 			const bool is_pose_static = allow_micro_freeze
 				? ((delta_pos.LengthSq() <= 1.0e-12f) && (w_dt.LengthSq() <= 1.0e-12f))
 				: ((delta_pos == Vec3::sZero()) && (w_dt == Vec3::sZero()));

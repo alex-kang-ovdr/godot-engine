@@ -54,8 +54,13 @@ public:
 
 	/// Maximum number of triangles in each leaf of the axis aligned box tree. This is a balance between memory and performance. Can be in the range [1, MeshShape::MaxTrianglesPerLeaf].
 	/// Sensible values are between 4 (for better performance) and 8 (for less memory usage).
-	/// PlayForge v7-34: Standard profile keeps stock 8 (memory-friendly); MegaScale profile uses 4 (single 4-wide SOA leaf).
+	/// PlayForge v7-36: Keep stock 8 on Standard AND on ARM64 mobile (smaller BVH fits L2 cache on #70-#72 raycasts);
+	/// desktop x86_64 MegaScale uses 4 (single 4-wide SOA leaf).
+#if defined(__aarch64__)
+	uint							mMaxTrianglesPerLeaf = 8u;
+#else
 	uint							mMaxTrianglesPerLeaf = (g_playforge_physics_profile.load(std::memory_order_relaxed) == int(EPlayForgePhysicsProfile::MegaScale)) ? 4u : 8u;
+#endif
 
 	/// Cosine of the threshold angle (if the angle between the two triangles is bigger than this, the edge is active, note that a concave edge is always inactive).
 	/// Setting this value too small can cause ghost collisions with edges, setting it too big can cause depenetration artifacts (objects not depenetrating quickly).
@@ -131,6 +136,10 @@ public:
 	// See Shape::CastRay
 	virtual bool					CastRay(const RayCast &inRay, const SubShapeIDCreator &inSubShapeIDCreator, RayCastResult &ioHit) const override;
 	virtual void					CastRay(const RayCast &inRay, const RayCastSettings &inRayCastSettings, const SubShapeIDCreator &inSubShapeIDCreator, CastRayCollector &ioCollector, const ShapeFilter &inShapeFilter = { }) const override;
+#if defined(PLAYFORGE_RUNTIME_AVX2_DISPATCH) && (defined(_M_X64) || defined(__x86_64__))
+	bool							CastRayPortable(const RayCast &inRay, const SubShapeIDCreator &inSubShapeIDCreator, RayCastResult &ioHit) const;
+	bool							CastRayAvx2(const RayCast &inRay, const SubShapeIDCreator &inSubShapeIDCreator, RayCastResult &ioHit) const;
+#endif
 
 	/// See: Shape::CollidePoint
 	/// Note that for CollidePoint to work for a mesh shape, the mesh needs to be closed (a manifold) or multiple non-intersecting manifolds. Triangles may be facing the interior of the manifold.

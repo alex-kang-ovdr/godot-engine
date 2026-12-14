@@ -7,25 +7,36 @@ Import("env_modules")
 env_jolt = env_modules.Clone()
 
 # Platform specific flags.
+use_runtime_avx2_dispatch = False
 if env["platform"] == "web" and env["wasm_simd"]:
     # Enable SSE 4.2 so that WebAssembly SIMD can benefit from it.
     # SSE 4.2 is the highest version supported by WebAssembly SIMD.
     env_jolt.Append(CCFLAGS=["-msse4.2"])
 elif env["arch"] == "x86_64" and env["platform"] in ("windows", "linuxbsd", "macos"):
-    # PlayForge v7-34 (P0-3): Keep x86_64 portable (no unconditional AVX2 -> prevents SIGILL on low-end CPUs & macOS Rosetta 2).
-    # Pass jolt_avx2=yes to SCons for dedicated AVX2/FMA desktop builds.
+    # PlayForge v7-35: Default x86_64 build is 100% portable (zero AVX2 outside PlayForgeAvx2Kernels.cpp, preventing
+    # SIGILL on older/low-end CPUs & Rosetta 2) while automatically dispatching to 8-wide AVX2+FMA at runtime via CPUID.
+    # Pass jolt_avx2=yes to SCons for dedicated whole-TU AVX2/FMA builds.
     jolt_avx2 = ARGUMENTS.get("jolt_avx2", "no").lower() in ("1", "true", "yes")
     if jolt_avx2:
         if env.msvc:
             env_jolt.Append(CCFLAGS=["/arch:AVX2"])
         else:
             env_jolt.Append(CCFLAGS=["-mavx2", "-mfma", "-msse4.2", "-mlzcnt", "-mbmi"])
-    elif not env.msvc:
-        env_jolt.Append(CCFLAGS=["-msse4.2"])
+    else:
+        use_runtime_avx2_dispatch = True
+        env_jolt.Append(CPPDEFINES=["PLAYFORGE_RUNTIME_AVX2_DISPATCH"])
+        if not env.msvc:
+            env_jolt.Append(CCFLAGS=["-msse4.2"])
+    # PlayForge v7-43: Match Jolt's official MSVC release flags (/fp:precise /Oi /Ot) strictly inside Jolt Physics.
+    # Godot's global /fp:strict on Windows disables FMA contraction, SIMD algebraic hoisting, and auto-vectorization
+    # across QuadTree/BoxShape/ContactConstraintManager, creating a 15-40% GW vs PW gap on Windows.
+    if env.msvc and env["target"] == "template_release":
+        env_jolt["CCFLAGS"] = [f for f in env_jolt["CCFLAGS"] if f != "/fp:strict"]
+        env_jolt.Append(CCFLAGS=["/fp:precise", "/Oi", "/Ot"])
 elif env["platform"] == "android" and env["arch"] == "arm64":
-    # PlayForge: Selective ThinLTO + -O3 + FMA contraction strictly inside Jolt Physics (avoids engine-wide +9.3MB bloat).
+    # PlayForge: Selective ThinLTO + -O3 + FMA contraction + runtime LSE atomics (-moutline-atomics, 100% ARMv8.0 fallback) strictly inside Jolt Physics.
     if env["target"] == "template_release":
-        env_jolt.Append(CCFLAGS=["-O3", "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=fast"])
+        env_jolt.Append(CCFLAGS=["-O3", "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=fast", "-moutline-atomics"])
         if env["lto"] == "none":
             env_jolt.Append(CCFLAGS=["-flto=thin"])
 
@@ -176,16 +187,31 @@ if env["precision"] == "double":
 env_thirdparty = env_jolt.Clone()
 env_thirdparty.disable_warnings()
 
-# On mobile/web size-optimized builds (-Os/-Oz), promote ONLY the 6 hottest Jolt physics
+# On mobile/web size-optimized builds (-Os/-Oz), promote hot Jolt physics
 # kernel TUs to -O3 (Clang/Emscripten ignore #pragma GCC optimize("O3"), so per-TU flags
-# keep binary growth minimal while accelerating broad-phase, SAT Box-vs-Box, GJK/EPA, and solver loops).
+# keep binary growth minimal while accelerating broad-phase, narrow-phase, joints, islands, and solver loops).
 thirdparty_obj = []
 if env["platform"] in ("android", "ios", "web") and not env.msvc:
     jolt_hot_files = {
         thirdparty_dir + "Jolt/Physics/PhysicsSystem.cpp",
+        thirdparty_dir + "Jolt/Physics/IslandBuilder.cpp",
+        thirdparty_dir + "Jolt/Physics/LargeIslandSplitter.cpp",
+        thirdparty_dir + "Jolt/Physics/Body/BodyManager.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/CollisionDispatch.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/CollideConvexVsTriangles.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/ManifoldBetweenTwoFaces.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/NarrowPhaseQuery.cpp",
         thirdparty_dir + "Jolt/Physics/Collision/Shape/BoxShape.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/Shape/ConvexHullShape.cpp",
         thirdparty_dir + "Jolt/Physics/Collision/Shape/ConvexShape.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/Shape/MeshShape.cpp",
+        thirdparty_dir + "Jolt/Physics/Collision/Shape/StaticCompoundShape.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/ConeConstraint.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/ConstraintManager.cpp",
         thirdparty_dir + "Jolt/Physics/Constraints/ContactConstraintManager.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/HingeConstraint.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/PointConstraint.cpp",
+        thirdparty_dir + "Jolt/Physics/Constraints/SwingTwistConstraint.cpp",
         thirdparty_dir + "Jolt/Physics/Collision/BroadPhase/BroadPhaseQuadTree.cpp",
         thirdparty_dir + "Jolt/Physics/Collision/BroadPhase/QuadTree.cpp",
     }
@@ -197,6 +223,19 @@ if env["platform"] in ("android", "ios", "web") and not env.msvc:
     env_thirdparty.add_source_files(thirdparty_obj, cold_sources)
 else:
     env_thirdparty.add_source_files(thirdparty_obj, thirdparty_sources)
+    if use_runtime_avx2_dispatch:
+        env_thirdparty_avx2 = env_thirdparty.Clone()
+        if env.msvc:
+            env_thirdparty_avx2.Append(CCFLAGS=["/arch:AVX2"])
+        else:
+            env_thirdparty_avx2.Append(CCFLAGS=["-mavx2", "-mfma", "-mf16c", "-msse4.2", "-mlzcnt", "-mbmi"])
+        env_thirdparty_avx2.add_source_files(
+            thirdparty_obj,
+            [
+                thirdparty_dir + "Jolt/Physics/Constraints/PlayForgeAvx2Kernels.cpp",
+                thirdparty_dir + "Jolt/Physics/Collision/PlayForgeAvx2FindKernels.cpp",
+            ],
+        )
 env.modules_sources += thirdparty_obj
 
 # Godot source files

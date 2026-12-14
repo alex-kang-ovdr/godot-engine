@@ -40,6 +40,7 @@ void JoltProjectSettings::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "physics/jolt_physics_3d/simulation/velocity_steps", PROPERTY_HINT_RANGE, U"2,16,or_greater"), 10);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "physics/jolt_physics_3d/simulation/position_steps", PROPERTY_HINT_RANGE, U"1,16,or_greater"), 2);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "physics/jolt_physics_3d/simulation/performance_profile", PROPERTY_HINT_ENUM, U"Standard,MegaScale"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "physics/jolt_physics_3d/simulation/max_grounded_mass_ratio", PROPERTY_HINT_RANGE, U"0,100,0.5,or_greater"), 8.0f);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "physics/jolt_physics_3d/simulation/use_enhanced_internal_edge_removal"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::BOOL, "physics/jolt_physics_3d/simulation/generate_all_kinematic_contacts"), false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "physics/jolt_physics_3d/simulation/penetration_slop", PROPERTY_HINT_RANGE, U"0,1,0.00001,or_greater,suffix:m"), 0.02f);
@@ -97,6 +98,8 @@ void JoltProjectSettings::read_settings() {
 		}
 	}
 	JPH::PlayForgeApplyPhysicsProfile(performance_profile);
+	apply_playforge_env_overrides();
+	max_grounded_mass_ratio = GLOBAL_GET("physics/jolt_physics_3d/simulation/max_grounded_mass_ratio");
 	use_enhanced_internal_edge_removal_for_bodies = GLOBAL_GET("physics/jolt_physics_3d/simulation/use_enhanced_internal_edge_removal");
 	generate_all_kinematic_contacts = GLOBAL_GET("physics/jolt_physics_3d/simulation/generate_all_kinematic_contacts");
 	penetration_slop = GLOBAL_GET("physics/jolt_physics_3d/simulation/penetration_slop");
@@ -144,4 +147,29 @@ void JoltProjectSettings::read_settings() {
 	max_bodies = GLOBAL_GET("physics/jolt_physics_3d/limits/max_bodies");
 	max_body_pairs = GLOBAL_GET("physics/jolt_physics_3d/limits/max_body_pairs");
 	max_contact_constraints = GLOBAL_GET("physics/jolt_physics_3d/limits/max_contact_constraints");
+}
+
+void JoltProjectSettings::apply_playforge_env_overrides() {
+	OS *os = OS::get_singleton();
+	if (os == nullptr) {
+		return;
+	}
+	auto apply_int_env = [os](const char *p_name, std::atomic<int> &r_target) {
+		if (!os->has_environment(p_name)) {
+			return;
+		}
+		const String val = os->get_environment(p_name).strip_edges();
+		if (!val.is_empty() && val.is_valid_int()) {
+			r_target.store(val.to_int(), std::memory_order_relaxed);
+		}
+	};
+	apply_int_env("PLAYFORGE_JOLT_STAGE4", JPH::g_playforge_stage4_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE5", JPH::g_playforge_stage5_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE6", JPH::g_playforge_stage6_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE7", JPH::g_playforge_stage7_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE8", JPH::g_playforge_stage8_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE9", JPH::g_playforge_stage9_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE10", JPH::g_playforge_stage10_flags);
+	apply_int_env("PLAYFORGE_JOLT_STAGE11", JPH::g_playforge_stage11_flags);
+	apply_int_env("PLAYFORGE_JOLT_APPROX", JPH::g_playforge_approx_flags);
 }

@@ -104,6 +104,12 @@ struct PhysicsSettings
 	/// By default the simulation is deterministic, it is possible to turn this off by setting this setting to false. This will make the simulation run faster but it will no longer be deterministic.
 	bool		mDeterministicSimulation = true;
 
+	/// PlayForge v7-39: Havok-style directional pinch mass-ratio stabilization.
+	/// Caps effective dynamic-dynamic mass ratio ONLY when the lighter body is actively crushed
+	/// against a static/kinematic support (dot(push_dir, support_normal) < -0.5), preserving exact
+	/// momentum transfer for free-air and tangential (e.g. truck-vs-cone) collisions. Set <= 0 to disable.
+	float		mMaxGroundedMassRatio = 8.0f;
+
 	///@name These variables are mainly for debugging purposes, they allow turning on/off certain subsystems. You probably want to leave them alone.
 	///@{
 

@@ -137,6 +137,7 @@ public:
 	void setBodyCollisionProfile(pbBody* pBody, unsigned int profile) override;
 	void setBodyStaticNoCollision(pbBody* pBody) override;
 	void queryBoxOverlap(const pbVector& center, const pbVector& halfExtents, unsigned int channelProfile, std::vector<pbBody*>& outBodies) const override;
+	void castRaysBatch(int count, const pbVector* starts, const pbVector* ends, pbWorldRayCastResult* results) const override;
 
 	JPH::PhysicsSystem& getSystem() { return *mPhysicsSystem; }
 	const JPH::PhysicsSystem& getSystem() const { return *mPhysicsSystem; }
@@ -161,6 +162,10 @@ private:
 	float mColor[4];
 	uint32_t mNextGroupId;
 	mutable bool mBroadPhaseDirty;
+	mutable const JPH::Body* mSingleStaticBody = nullptr;
+	mutable const JPH::Shape* mSingleStaticShape = nullptr;
+	mutable pbBody* mSingleStaticUserData = nullptr;
+	mutable JPH::RMat44 mSingleStaticInvCom = JPH::RMat44::sIdentity();
 	bool mShowContacts;
 	uint32_t mBaseSolverVelSteps = 10u;
 	uint32_t mBaseSolverPosSteps = 2u;

@@ -157,6 +157,14 @@ void JoltGeneric6DOFJoint3D::_update_motor_limit(int p_axis) {
 		limit = (float)spring_limit[p_axis];
 	}
 
+	// Sanitize NaN/negative limits so Jolt SetForceLimit/SetTorqueLimit never
+	// inverts [mMinForceLimit, mMaxForceLimit] or bypasses IEEE-754 clamping.
+	if (Math::is_nan(limit) || limit < 0.0f) {
+		limit = 0.0f;
+	} else if (Math::is_inf(limit)) {
+		limit = FLT_MAX;
+	}
+
 	if (p_axis >= AXIS_LINEAR_X && p_axis <= AXIS_LINEAR_Z) {
 		motor_settings.SetForceLimit(limit);
 	} else {

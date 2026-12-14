@@ -1,0 +1,398 @@
+@tool
+extends RefCounted
+
+# MotionStudio Behavior Graph Schema & Evaluator with Havok Animation Studio (HAS) 2015.1 Parity
+# Preserves 100% backward compatibility with RallyPlayer.json and existing v1 graphs while adding:
+# - Typed Variables: bool, int, float (hkbVariableValueSet) + numeric comparisons (var_gt/gte/lt/lte/eq/neq)
+# - Start State Modes: default, sync, random (hkbStateMachine::m_startStateMode)
+# - Transition Flags: disabled, delay_state_change, uninterruptible, abut_end, allow_self
+# - Self-Transition Modes: continue, reset, blend (hkbTransitionEffect::m_selfTransitionMode)
+# - Trigger Intervals: [trigger_enter, trigger_exit] local time window (m_triggerInterval)
+# - Event + Condition Conjunction (event_name + when)
+# - Wildcard (*) lower tie-break priority than explicit state-to-state transitions
+# - Return to Previous State & Random Transition events
+# - State Enter / Exit Notify Events & Clip Triggers (cyclic / acyclic / relative_to_end)
+
+const CONDITIONS = [
+	"always", "idle", "walking", "running", "jumping", "landed", "grounded",
+	"airborne", "finished", "speed_above", "event",
+]
+const VAR_OPS = ["var_eq", "var_neq", "var_gt", "var_gte", "var_lt", "var_lte"]
+const START_MODES = ["default", "sync", "random"]
+const SELF_MODES = ["continue", "reset", "blend"]
+const VAR_TYPES = ["bool", "int", "float"]
+const DEFAULTS = ["Idle", "Walk", "Run", "Jump"]
+const VIEW = {
+	"fixed": ["카메라 고정", 0.0, 0, 1],
+	"yaw": ["시작 방위각 (°)", 0.0, -180, 180], "pitch": ["시작 고도각 (°)", 10.3132, -85, 85],
+	"range": ["카메라 거리 (m)", 4.25, 1.7, 100], "height": ["주시 높이 (m)", 1.16, -10, 10],
+	"angle": ["시야각 (°)", 45.0, 10, 120], "near": ["근거리 (m)", 0.05, 0.01, 5], "far": ["원거리 (m)", 4000.0, 10, 10000],
+}
+const KEYS = ["A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z","0","1","2","3","4","5","6","7","8","9","Space","Shift","Ctrl","Alt","Left","Right","Up","Down","RMB"]
+const ACTIONS = {"forward":"앞으로","back":"뒤로","left":"왼쪽","right":"오른쪽","jump":"점프 / 오르기","walk":"걷기","turn_left":"시점 왼쪽","turn_right":"시점 오른쪽","sprint":"질주","crouch":"앉기 / 구르기","ragdoll":"래그돌 / 기상","camera":"카메라 전환","aim":"조준","face_view":"시점 기준 회전","face_move":"이동 기준 회전"}
+const BASIC = {"forward":["W"],"back":["S"],"left":["A"],"right":["D"],"walk":["Shift"],"jump":["Space"],"turn_left":["Left"],"turn_right":["Right"]}
+const ADVANCED = {"forward":["W","Up"],"back":["S","Down"],"left":["A","Left"],"right":["D","Right"],"jump":["Space"],"sprint":["Shift"],"walk":["Ctrl"],"crouch":["Alt"],"ragdoll":["X"],"camera":["C"],"aim":["RMB"],"face_view":["1"],"face_move":["2"]}
+const SETTINGS = {
+	"double_tap":["두 번 누르기 (초)",0.3,0.05,1.0],"hold":["시점 길게 누르기 (초)",0.35,0.05,2.0],
+	"reach":["장애물 탐지 거리 (m)",0.87,0.1,3.0],"low":["최소 높이 (m)",0.35,0.01,3.0],
+	"split":["낮은 / 높은 턱 경계 (m)",1.35,0.1,4.0],"high":["최대 높이 (m)",2.35,0.2,5.0],
+	"slope":["바닥 법선 Y 최솟값",0.8,0.1,1.0],"recovery":["기상 탐지 거리 (m)",0.96,0.1,3.0],
+	"fov":["3인칭 시야각 (°)",56.0,25.0,120.0],"first_fov":["1인칭 시야각 (°)",68.0,25.0,120.0],
+	"shoulder":["어깨 오프셋 (m)",0.42,0.0,1.5],"zoom":["조준 거리 (m)",1.7,0.3,8.0],
+	"distance":["카메라 거리 (m)",4.5,1.7,9.0],"accel":["가속도 (m/s²)",30.0,0.1,100.0],
+}
+const PHYSICS_MODES = ["motion","launch","fall","ragdoll","recover","climb","roll","once"]
+
+static func initial() -> Dictionary:
+	var doc := {"version": 1, "revision": 0, "start": "Idle", "nodes": {}, "edges": {}, "variables": {}}
+	for i in DEFAULTS.size():
+		var key: String = DEFAULTS[i]
+		doc.nodes[key] = {"name": key, "x": 40 + i % 2 * 250, "y": 50 + floori(i / 2.0) * 195}
+		doc.edges["to" + key] = {"from": "*", "to": key, "when": ["idle", "walking", "running", "jumping"][i],
+			"priority": 10 if i == 3 else 0, "blend": 0.08 if i == 3 else 0.15, "value": 0.0}
+	return doc
+
+static func valid_id(id) -> bool:
+	return id is String and id.length() <= 60 and id.is_valid_ascii_identifier() and id not in ["Start", "End", "RESET"]
+
+static func number(v, low, high) -> bool:
+	return (v is int or v is float) and is_finite(v) and v >= low and v <= high
+
+static func infer_var_type(v) -> String:
+	if v is bool:
+		return "bool"
+	if v is int:
+		return "int"
+	return "float"
+
+static func valid_var_value(v, vtype: String) -> bool:
+	match vtype:
+		"bool": return v is bool
+		"int": return (v is int or (v is float and is_finite(v) and floor(v) == v)) and absf(float(v)) <= 1000000.0
+		"float": return (v is int or v is float) and is_finite(v) and absf(float(v)) <= 1000000.0
+	return false
+
+static func coerce_var_value(v, vtype: String):
+	match vtype:
+		"bool": return bool(v)
+		"int": return int(round(float(v)))
+		"float": return float(v)
+	return v
+
+static func is_valid_condition(condition) -> bool:
+	if not condition is String:
+		return false
+	if condition in CONDITIONS:
+		return true
+	if condition.begins_with("flag:") and valid_id(condition.trim_prefix("flag:")):
+		return true
+	if condition.begins_with("sensor:") and valid_id(condition.trim_prefix("sensor:")):
+		return true
+	var prefix: String = str(condition).get_slice(":", 0)
+	if prefix in VAR_OPS and str(condition).count(":") == 1 and valid_id(str(condition).get_slice(":", 1)):
+		return true
+	if prefix in ["held", "pressed", "released"] and str(condition).count(":") == 1 and ACTIONS.has(str(condition).get_slice(":", 1)):
+		return true
+	return false
+
+static func valid_edit(a: Dictionary) -> bool:
+	var op = a.get("op")
+	if op == "controls":
+		if a.size() != 3 or not a.get("keys") is Dictionary or not a.get("settings") is Dictionary: return false
+		var used := {}
+		for action in a["keys"]:
+			var pair = a["keys"][action]
+			if not ACTIONS.has(action) or not pair is Array or pair.size() > 2: return false
+			for key in pair:
+				if key not in KEYS or used.has(key): return false
+				used[key] = true
+		if a.settings.is_empty(): return true
+		var schema: Dictionary = VIEW if a.settings.has("yaw") else SETTINGS
+		if a.settings.size() != schema.size(): return false
+		for field in schema:
+			if not number(a.settings.get(field), schema[field][2], schema[field][3]): return false
+		if schema == VIEW: return a.settings.fixed == 0 or a.settings.fixed == 1
+		return a.settings.low < a.settings.split and a.settings.split < a.settings.high
+	if op == "bones":
+		return a.size() == 2 and a.get("mapping") is Dictionary and a.mapping.size() <= 256 and a.mapping.keys().all(func(k): return k is String and a.mapping[k] is String and a.mapping[k].length() <= 120)
+	if op == "clear": return a.size() == 1
+	if op == "rig":
+		return a.size() == 6 and ["left", "right", "torso"].all(func(k): return a.get(k) is String and a[k].length() <= 120) and number(a.get("height"), 0, 0.5) and number(a.get("weight"), 0, 1)
+	if op == "impulse": return a.size() == 2 and number(a.get("value"), -10, 10)
+	if op == "sm_config":
+		if not a.get("start_mode", "default") in START_MODES: return false
+		if a.has("sync_var") and a.sync_var != "" and not valid_id(a.sync_var): return false
+		if a.has("return_prev_event") and not a.return_prev_event is String: return false
+		if a.has("random_trans_event") and not a.random_trans_event is String: return false
+		return true
+	if not valid_id(a.get("id")): return false
+	match op:
+		"playback":
+			return a.size() == 5 and a.get("loop") is bool and number(a.get("speed"), -1, 100) and (a.speed == -1 or a.speed >= 0) and number(a.get("launch"), 0, 50)
+		"physics":
+			return a.size() == 6 + int(a.has("ccd")) + int(a.has("friction")) + int(a.has("drive")) + int(a.has("damping")) and a.get("ccd", false) is bool and a.get("mode") in PHYSICS_MODES and number(a.get("gravity"), 0.1, 100) and number(a.get("speed"), 0, 100) and number(a.get("launch"), 0, 50) and number(a.get("friction", 1.0), 0, 1) and number(a.get("drive", 0.0), 0, 3) and number(a.get("damping", 0.1), 0, 60)
+		"variable":
+			if not a.get("name") is String or a.name.strip_edges().is_empty() or a.name.length() > 60: return false
+			var vtype: String = str(a.get("type", infer_var_type(a.get("value", false))))
+			if vtype not in VAR_TYPES or not valid_var_value(a.get("value"), vtype): return false
+			return a.size() >= 4 and a.size() <= 7
+		"set_flag":
+			return a.size() == 3 and (a.get("value") is bool or a.get("value") is int or (a.get("value") is float and is_finite(a.value)))
+		"set_var":
+			return a.size() == 3 and (a.get("value") is bool or a.get("value") is int or (a.get("value") is float and is_finite(a.value)))
+		"erase_flag": return a.size() == 2
+		"duplicate":
+			return a.size() == 3 and valid_id(a.get("from")) and a.id != a.from
+		"blend":
+			if a.size() != 4 or a.get("mode") not in ["off", "speed", "direction"] or not a.get("clips") is Array: return false
+			if a.clips.size() != {"off": 0, "speed": 2, "direction": 4}[a.mode]: return false
+			return a.clips.all(func(v): return valid_id(v))
+		"layer":
+			return a.size() == 6 and valid_id(a.get("clip")) and a.get("bone") is String and a.bone.length() <= 120 and number(a.get("weight"), 0, 1) and a.get("additive") is bool
+		"state", "move":
+			if not number(a.get("x"), -20000, 20000) or not number(a.get("y"), -20000, 20000): return false
+			if op == "move": return a.size() == 4
+			return a.size() == 5 and a.get("name") is String and not a.name.strip_edges().is_empty() and a.name.length() <= 60 and not "\n" in a.name
+		"state_notify":
+			return a.get("enter_event", "") is String and a.get("exit_event", "") is String
+		"triggers":
+			if not a.get("items") is Array or a.items.size() > 64: return false
+			for t in a.items:
+				if not t is Dictionary or not number(t.get("time"), 0.0, 600.0): return false
+				if not t.get("event") is String or t.event.strip_edges().is_empty(): return false
+				if not t.get("relative_to_end", false) is bool or not t.get("acyclic", false) is bool: return false
+			return true
+		"remove", "unlink", "start": return a.size() == 2
+		"link":
+			var condition = a.get("when")
+			if a.has("key") and (condition != "event" or a.key not in KEYS): return false
+			if not is_valid_condition(condition): return false
+			if not (a.get("from") == "*" or valid_id(a.get("from"))) or not valid_id(a.get("to")): return false
+			var allow_self: bool = bool(a.get("allow_self", false))
+			if a.from == a.to and not allow_self: return false
+			if not number(a.get("priority"), -999, 999) or a.priority != floor(a.priority): return false
+			if not number(a.get("blend"), 0, 5) or not number(a.get("value"), -100000, 100000): return false
+			if a.has("self_mode") and a.self_mode not in SELF_MODES: return false
+			if a.has("trigger_enter") and not number(a.trigger_enter, 0.0, 600.0): return false
+			if a.has("trigger_exit") and not number(a.trigger_exit, 0.0, 600.0): return false
+			if a.has("event_name") and not a.event_name is String: return false
+			return true
+	return false
+
+static func edit(doc: Dictionary, a: Dictionary) -> String:
+	if not valid_edit(a): return "그래프 명령을 확인하세요."
+	var id: String = a.get("id", "")
+	var nodes: Dictionary = doc.nodes
+	var edges: Dictionary = doc.edges
+	match a.op:
+		"controls":
+			doc.controls = a["keys"].duplicate(true)
+			doc.settings = a.settings.duplicate()
+		"bones": doc.bones = a.mapping.duplicate()
+		"sm_config":
+			doc.start_mode = a.get("start_mode", "default")
+			if a.has("sync_var"): doc.sync_var = a.sync_var
+			if a.has("return_prev_event"): doc.return_prev_event = a.return_prev_event
+			if a.has("random_trans_event"): doc.random_trans_event = a.random_trans_event
+		"playback":
+			if not nodes.has(id): return "재생 설정을 적용할 상태를 선택하세요."
+			nodes[id].playback = {"loop": a.loop, "speed": a.speed, "launch": a.launch}
+		"physics":
+			if not nodes.has(id): return "물리 설정을 적용할 상태를 선택하세요."
+			nodes[id].physics = {"mode": a.mode, "speed": float(a.speed), "launch": float(a.launch), "gravity": float(a.gravity)}
+			if a.mode == "ragdoll":
+				for field in ["friction", "drive", "damping", "ccd"]:
+					if a.has(field): nodes[id].physics[field] = a[field]
+		"variable":
+			if not doc.has("variables"): doc.variables = {}
+			if not doc.variables.has(id) and doc.variables.size() >= 128: return "변수는 128개까지 사용할 수 있습니다."
+			var vtype: String = str(a.get("type", infer_var_type(a.value)))
+			var vrec := {"name": a.name.strip_edges(), "value": coerce_var_value(a.value, vtype)}
+			if vtype != "bool":
+				vrec.type = vtype
+			if a.has("min"): vrec.min = float(a.min)
+			if a.has("max"): vrec.max = float(a.max)
+			doc.variables[id] = vrec
+		"erase_flag":
+			if edges.values().any(func(e): return e.when.ends_with(":" + id) and (e.when.begins_with("flag:") or e.when.get_slice(":", 0) in VAR_OPS)):
+				return "전이에서 참조 중인 변수입니다."
+			if not doc.get("variables", {}).erase(id): return "변수가 없습니다."
+		"set_flag", "set_var": return "플레이 중에만 값을 변경할 수 있습니다."
+		"duplicate":
+			if not nodes.has(a.from) or nodes.has(id) or nodes.size() >= 256: return "복제 대상이나 ID를 확인하세요."
+			var copied: Dictionary = nodes[a.from].duplicate(true)
+			copied.name = copied.name.left(55) + " 복제"
+			copied.x = clampf(copied.x + 45, -20000, 20000)
+			copied.y = clampf(copied.y + 100, -20000, 20000)
+			nodes[id] = copied
+		"rig": doc.rig = a.duplicate()
+		"impulse": return "충격은 플레이 중에만 전달합니다."
+		"blend":
+			if not nodes.has(id) or not a.clips.all(func(k): return nodes.has(k)): return "블렌드 상태를 확인하세요."
+			if a.mode == "off": nodes[id].erase("blend")
+			else: nodes[id].blend = {"mode": a.mode, "clips": a.clips.duplicate()}
+		"layer":
+			if not nodes.has(id) or not nodes.has(a.clip): return "레이어 상태를 확인하세요."
+			if a.weight == 0: nodes[id].erase("layer")
+			else: nodes[id].layer = {"clip": a.clip, "bone": a.bone, "weight": a.weight, "additive": a.additive}
+		"state_notify":
+			if not nodes.has(id): return "지정한 상태가 없습니다."
+			var en: String = str(a.get("enter_event", "")).strip_edges()
+			var ex: String = str(a.get("exit_event", "")).strip_edges()
+			if en == "": nodes[id].erase("enter_event")
+			else: nodes[id].enter_event = en
+			if ex == "": nodes[id].erase("exit_event")
+			else: nodes[id].exit_event = ex
+		"triggers":
+			if not nodes.has(id): return "지정한 상태가 없습니다."
+			if a.items.is_empty(): nodes[id].erase("triggers")
+			else: nodes[id].triggers = a.items.duplicate(true)
+		"clear":
+			nodes.clear()
+			edges.clear()
+			doc.erase("rig")
+			for field in ["controls", "settings", "bones", "start_mode", "sync_var", "return_prev_event", "random_trans_event"]:
+				doc.erase(field)
+			doc.variables = {}
+			doc.start = ""
+		"state":
+			if not nodes.has(id) and nodes.size() >= 256: return "상태는 최대 256개입니다."
+			if not nodes.has(id): nodes[id] = {}
+			nodes[id].merge({"name": a.name.strip_edges(), "x": float(a.x), "y": float(a.y)}, true)
+			if not doc.start: doc.start = id
+		"link":
+			var pref: String = a.when.get_slice(":", 0)
+			if (pref == "flag" or pref in VAR_OPS) and not doc.get("variables", {}).has(a.when.get_slice(":", 1)):
+				return "연결할 변수가 없습니다."
+			if not nodes.has(a.to) or (a.from != "*" and not nodes.has(a.from)): return "연결 대상이 없습니다."
+			if not edges.has(id) and edges.size() >= 1024: return "전이는 최대 1,024개입니다."
+			var rec := {"from": a.from, "to": a.to, "when": a.when, "priority": int(a.priority), "blend": float(a.blend), "value": float(a.value)}
+			if a.has("key"): rec.key = a.key
+			for opt in ["disabled", "delay_state_change", "uninterruptible", "abut_end", "allow_self"]:
+				if a.get(opt, false): rec[opt] = true
+			if a.has("self_mode") and a.self_mode != "continue": rec.self_mode = a.self_mode
+			if a.get("trigger_enter", 0.0) > 0.0: rec.trigger_enter = float(a.trigger_enter)
+			if a.get("trigger_exit", 0.0) > 0.0: rec.trigger_exit = float(a.trigger_exit)
+			if str(a.get("event_name", "")).strip_edges() != "": rec.event_name = str(a.event_name).strip_edges()
+			edges[id] = rec
+		"unlink":
+			if not edges.erase(id): return "삭제할 전이가 없습니다."
+		_:
+			if not nodes.has(id): return "지정한 상태가 없습니다."
+			match a.op:
+				"move":
+					nodes[id].x = float(a.x)
+					nodes[id].y = float(a.y)
+				"start": doc.start = id
+				"remove":
+					for key in nodes:
+						if key == id: continue
+						if id in nodes[key].get("blend", {}).get("clips", []) or nodes[key].get("layer", {}).get("clip") == id:
+							return "참조 중인 블렌드 또는 레이어를 먼저 해제하세요."
+					nodes.erase(id)
+					for key in edges.keys():
+						if edges[key].from == id or edges[key].to == id: edges.erase(key)
+					if doc.start == id: doc.start = "" if nodes.is_empty() else nodes.keys()[0]
+	doc.revision += 1
+	return ""
+
+static func unreachable(doc: Dictionary) -> Array:
+	var seen := {doc.start: true}
+	var queue := [doc.start, "*"]
+	while queue.size():
+		var id = queue.pop_back()
+		for e in doc.edges.values():
+			if e.get("disabled", false): continue
+			if e.from == id and not seen.has(e.to):
+				seen[e.to] = true
+				queue.append(e.to)
+	return doc.nodes.keys().filter(func(id): return not seen.has(id))
+
+static func _eval_var_op(op: String, actual, expected: float) -> bool:
+	if actual == null:
+		return false
+	var v: float = float(actual) if not actual is bool else (1.0 if actual else 0.0)
+	match op:
+		"var_eq": return absf(v - expected) < 0.0001
+		"var_neq": return absf(v - expected) >= 0.0001
+		"var_gt": return v > expected
+		"var_gte": return v >= expected
+		"var_lt": return v < expected
+		"var_lte": return v <= expected
+	return false
+
+static func evaluate(doc: Dictionary, current: String, facts: Dictionary, trace: Variant = null) -> Dictionary:
+	var best := {}
+	var best_is_wildcard := true
+	var state_time: float = float(facts.get("__state_time", 0.0))
+	var active_event: String = str(facts.get("event", ""))
+	var is_random_ev: bool = active_event != "" and (active_event == "__RANDOM_TRANS__" or active_event == str(doc.get("random_trans_event", "")))
+	var random_candidates: Array = []
+
+	for id in doc.edges:
+		var e: Dictionary = doc.edges[id]
+		if e.get("disabled", false):
+			continue
+		if e.from != "*" and e.from != current:
+			continue
+		# Wildcard self-transition disabled by default unless allow_self is true (HAS p.46)
+		if e.to == current and not e.get("allow_self", false):
+			continue
+
+		# HAS Trigger Interval check (m_triggerInterval, Manual p.39)
+		var t_enter: float = float(e.get("trigger_enter", 0.0))
+		var t_exit: float = float(e.get("trigger_exit", 0.0))
+		var in_interval := true
+		if t_enter > 0.0 and state_time < t_enter:
+			in_interval = false
+		if t_exit > 0.0 and state_time > t_exit:
+			in_interval = false
+
+		var pref: String = e.when.get_slice(":", 0)
+		var actual = facts.get(e.when)
+		var passed := false
+		if e.when == "speed_above":
+			passed = actual != null and float(actual) > float(e.value)
+		elif e.when == "event":
+			var ev_match: bool = active_event == id or (e.has("event_name") and active_event == str(e.event_name)) or (e.has("key") and facts.has("key:" + e.key))
+			passed = ev_match or is_random_ev
+			if passed: actual = active_event if active_event != "" else id
+		elif pref in VAR_OPS:
+			var vid: String = e.when.get_slice(":", 1)
+			actual = facts.get("var:" + vid, facts.get("flag:" + vid))
+			passed = _eval_var_op(pref, actual, float(e.value))
+		else:
+			passed = actual is bool and actual
+
+		# HAS Event + Condition Conjunction (Manual p.44)
+		if e.when != "event" and e.has("event_name") and str(e.event_name) != "" and not is_random_ev:
+			if active_event != str(e.event_name) and active_event != id:
+				passed = false
+
+		if not in_interval:
+			passed = false
+
+		if trace != null:
+			var exp_val: Variant = e.value if (e.when == "speed_above" or pref in VAR_OPS) else (id if e.when == "event" else true)
+			trace.append({"id": id, "condition": e.when, "actual": actual, "expected": exp_val, "passed": passed, "priority": e.priority, "target": e.to})
+
+		if passed:
+			var candidate := {
+				"id": id, "to": e.to, "priority": int(e.priority), "blend": float(e.blend),
+				"delay_state_change": bool(e.get("delay_state_change", false)),
+				"uninterruptible": bool(e.get("uninterruptible", false)),
+				"abut_end": bool(e.get("abut_end", false)),
+				"self_mode": str(e.get("self_mode", "continue")),
+				"allow_self": bool(e.get("allow_self", false)),
+			}
+			if is_random_ev:
+				random_candidates.append(candidate)
+			var is_wild: bool = (e.from == "*")
+			# HAS Priority rule (p.38-39): higher priority wins; on tie, explicit state-to-state beats wildcard (*)
+			if best.is_empty() or candidate.priority > best.priority or (candidate.priority == best.priority and best_is_wildcard and not is_wild):
+				best = candidate
+				best_is_wildcard = is_wild
+
+	if is_random_ev and not random_candidates.is_empty():
+		return random_candidates[randi() % random_candidates.size()]
+	return best

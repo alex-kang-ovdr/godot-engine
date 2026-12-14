@@ -1,0 +1,7 @@
+[configuration]
+entry_symbol = "ball_simulator_init"
+compatibility_minimum = "4.8"
+reloadable = false
+
+[libraries]
+windows.x86_64 = "./ball_simulator.windows.x86_64.dll"

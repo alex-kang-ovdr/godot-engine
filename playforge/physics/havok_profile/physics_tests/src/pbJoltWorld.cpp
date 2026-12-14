@@ -1,5 +1,6 @@
 #include "pbJoltWorld.h"
 #include "pbJoltBridge.h"
+#include <atomic>
 
 #include <Jolt/RegisterTypes.h>
 #include <Jolt/Core/Factory.h>
@@ -971,31 +972,58 @@ void pbJoltWorld::getGravity(pbVector& out) const
 
 JPH::RefConst<JPH::Shape> pbJoltWorld::buildShape(const pbShape* pPbShape)
 {
+	auto hashPrim = [](uint32_t tag, float a, float b, float c, float d) -> uint64_t {
+		uint32_t words[5] = { tag, 0u, 0u, 0u, 0u };
+		std::memcpy(&words[1], &a, sizeof(float));
+		std::memcpy(&words[2], &b, sizeof(float));
+		std::memcpy(&words[3], &c, sizeof(float));
+		std::memcpy(&words[4], &d, sizeof(float));
+		uint64_t h = 14695981039346656037ull;
+		const uint8_t* p = reinterpret_cast<const uint8_t*>(words);
+		for (size_t i = 0; i < sizeof(words); ++i) { h ^= p[i]; h *= 1099511628211ull; }
+		return h ^ 0x5052494D00000000ull;
+	};
+
 	switch (pPbShape->getType())
 	{
 	case PB_SPHERE_SHAPE:
 	{
 		const auto* s = static_cast<const pbSphereShape*>(pPbShape);
-		float r = std::max(s->getRadius(), 1e-4f);
-		return new JPH::SphereShape(r);
+		const float r = std::max(s->getRadius(), 1e-4f);
+		const uint64_t k = hashPrim(0xA1u, r, 0.0f, 0.0f, 0.0f);
+		auto cit = mConvexShapeCache.find(k);
+		if (cit != mConvexShapeCache.end() && cit->second != nullptr) return cit->second;
+		JPH::RefConst<JPH::Shape> sh = new JPH::SphereShape(r);
+		mConvexShapeCache[k] = sh;
+		return sh;
 	}
 	case PB_CAPSULE_SHAPE:
 	{
 		const auto* c = static_cast<const pbCapsuleShape*>(pPbShape);
-		float r = std::max(c->getRadius(), 1e-4f);
-		float hh = std::max(c->getHeight() * 0.5f, 1e-4f);
-		return new JPH::CapsuleShape(hh, r);
+		const float r = std::max(c->getRadius(), 1e-4f);
+		const float hh = std::max(c->getHeight() * 0.5f, 1e-4f);
+		const uint64_t k = hashPrim(0xA2u, r, hh, 0.0f, 0.0f);
+		auto cit = mConvexShapeCache.find(k);
+		if (cit != mConvexShapeCache.end() && cit->second != nullptr) return cit->second;
+		JPH::RefConst<JPH::Shape> sh = new JPH::CapsuleShape(hh, r);
+		mConvexShapeCache[k] = sh;
+		return sh;
 	}
 	case PB_BOX_SHAPE:
 	{
 		const auto* b = static_cast<const pbBoxShape*>(pPbShape);
 		const pbVector& e = b->getExtent();
-		float ex = std::max(e.x, 1e-4f);
-		float ey = std::max(e.y, 1e-4f);
-		float ez = std::max(e.z, 1e-4f);
-		float minExt = std::min(ex, std::min(ey, ez));
-		float cr = std::min(JPH::cDefaultConvexRadius, 0.45f * minExt);
-		return new JPH::BoxShape(JPH::Vec3(ex, ey, ez), cr);
+		const float ex = std::max(e.x, 1e-4f);
+		const float ey = std::max(e.y, 1e-4f);
+		const float ez = std::max(e.z, 1e-4f);
+		const float minExt = std::min(ex, std::min(ey, ez));
+		const float cr = std::min(JPH::cDefaultConvexRadius, 0.45f * minExt);
+		const uint64_t k = hashPrim(0xA3u, ex, ey, ez, cr);
+		auto cit = mConvexShapeCache.find(k);
+		if (cit != mConvexShapeCache.end() && cit->second != nullptr) return cit->second;
+		JPH::RefConst<JPH::Shape> sh = new JPH::BoxShape(JPH::Vec3(ex, ey, ez), cr);
+		mConvexShapeCache[k] = sh;
+		return sh;
 	}
 	case PB_POLYTOPE_SHAPE:
 	{
@@ -1246,6 +1274,8 @@ void pbJoltWorld::destroyBody(pbBody* pBody)
 	}
 
 	mBodyMap.erase(id.GetIndexAndSequenceNumber());
+	mBroadPhaseDirty = true;
+	mSingleStaticBody = nullptr;
 
 	JPH::BodyInterface& bi = mPhysicsSystem->GetBodyInterfaceNoLock();
 	if (bi.IsAdded(id))
@@ -1369,6 +1399,23 @@ void pbJoltWorld::ensureBroadPhaseOptimized() const
 	{
 		mPhysicsSystem->OptimizeBroadPhase();
 		mBroadPhaseDirty = false;
+		mSingleStaticBody = nullptr;
+		mSingleStaticShape = nullptr;
+		mSingleStaticUserData = nullptr;
+		if (mBodyMap.size() == 1 && mDynamicBodyIds.empty() && mKinematicBodies.empty())
+		{
+			const pbJoltBody* onlyPb = mBodyMap.begin()->second;
+			if (const JPH::Body* b = mPhysicsSystem->GetBodyLockInterfaceNoLock().TryGetBody(onlyPb->getBodyId()))
+			{
+				if (b->IsStatic() && b->GetShape() != nullptr)
+				{
+					mSingleStaticBody = b;
+					mSingleStaticShape = b->GetShape();
+					mSingleStaticUserData = reinterpret_cast<pbBody*>(b->GetUserData());
+					mSingleStaticInvCom = b->GetInverseCenterOfMassTransform();
+				}
+			}
+		}
 	}
 }
 
@@ -1381,8 +1428,21 @@ void pbJoltWorld::castRay(pbWorldRayCastResult& out, const pbVector& p, const pb
 	out.mHitPosition = q;
 	out.mHitNormal = pbVector(0.0f, 1.0f, 0.0f);
 
-	JPH::RRayCast ray(toJphVec(p), toJphVec(q - p));
+	const JPH::RRayCast ray(toJphVec(p), toJphVec(q - p));
 	JPH::RayCastResult hit;
+	if (mSingleStaticBody != nullptr)
+	{
+		const JPH::RayCast localRay(ray.Transformed(mSingleStaticInvCom));
+		if (mSingleStaticShape->CastRay(localRay, JPH::SubShapeIDCreator(), hit))
+		{
+			out.mHitTime = hit.mFraction;
+			const JPH::RVec3 hitPosJ = ray.GetPointOnRay(hit.mFraction);
+			out.mHitPosition = pbVector(static_cast<float>(hitPosJ.GetX()), static_cast<float>(hitPosJ.GetY()), static_cast<float>(hitPosJ.GetZ()));
+			out.mpBody = mSingleStaticUserData;
+			out.mHitNormal = fromJphVec(mSingleStaticBody->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
+		}
+		return;
+	}
 	if (mPhysicsSystem->GetNarrowPhaseQueryNoLock().CastRay(ray, hit))
 	{
 		out.mHitTime = hit.mFraction;
@@ -1395,6 +1455,89 @@ void pbJoltWorld::castRay(pbWorldRayCastResult& out, const pbVector& p, const pb
 			out.mHitNormal = fromJphVec(b->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
 		}
 	}
+}
+
+void pbJoltWorld::castRaysBatch(int count, const pbVector* starts, const pbVector* ends, pbWorldRayCastResult* results) const
+{
+	if (count <= 0 || !starts || !ends || !results)
+		return;
+	ensureBroadPhaseOptimized();
+
+	auto runRange = [&](int beginIdx, int endIdx) {
+		const bool singleStatic = (mSingleStaticBody != nullptr);
+		const JPH::NarrowPhaseQuery& npq = mPhysicsSystem->GetNarrowPhaseQueryNoLock();
+		const JPH::BodyLockInterfaceNoLock& bli = mPhysicsSystem->GetBodyLockInterfaceNoLock();
+		for (int i = beginIdx; i < endIdx; ++i)
+		{
+			pbWorldRayCastResult& out = results[i];
+			const pbVector& p = starts[i];
+			const pbVector& q = ends[i];
+			out.mpBody = nullptr;
+			out.mHitTime = 1.0f;
+			out.mHitPosition = q;
+			out.mHitNormal = pbVector(0.0f, 1.0f, 0.0f);
+
+			const JPH::RRayCast ray(toJphVec(p), toJphVec(q - p));
+			JPH::RayCastResult hit;
+			if (singleStatic)
+			{
+				const JPH::RayCast localRay(ray.Transformed(mSingleStaticInvCom));
+				if (mSingleStaticShape->CastRay(localRay, JPH::SubShapeIDCreator(), hit))
+				{
+					out.mHitTime = hit.mFraction;
+					const JPH::RVec3 hitPosJ = ray.GetPointOnRay(hit.mFraction);
+					out.mHitPosition = pbVector(static_cast<float>(hitPosJ.GetX()), static_cast<float>(hitPosJ.GetY()), static_cast<float>(hitPosJ.GetZ()));
+					out.mpBody = mSingleStaticUserData;
+					out.mHitNormal = fromJphVec(mSingleStaticBody->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
+				}
+			}
+			else if (npq.CastRay(ray, hit))
+			{
+				out.mHitTime = hit.mFraction;
+				const JPH::RVec3 hitPosJ = ray.GetPointOnRay(hit.mFraction);
+				out.mHitPosition = pbVector(static_cast<float>(hitPosJ.GetX()), static_cast<float>(hitPosJ.GetY()), static_cast<float>(hitPosJ.GetZ()));
+				if (const JPH::Body* b = bli.TryGetBody(hit.mBodyID))
+				{
+					out.mpBody = reinterpret_cast<pbBody*>(b->GetUserData());
+					out.mHitNormal = fromJphVec(b->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPosJ));
+				}
+			}
+		}
+	};
+
+	if (mThreadCount <= 1 || !mJobSystem || count < 64)
+	{
+		runRange(0, count);
+		return;
+	}
+
+	const int numJobs = std::min(mThreadCount, (count + 31) / 32);
+	if (numJobs <= 1)
+	{
+		runRange(0, count);
+		return;
+	}
+
+	std::atomic<int> nextIdx{ 0 };
+	constexpr int kChunk = 32;
+	auto workerFn = [&]() {
+		while (true)
+		{
+			const int start = nextIdx.fetch_add(kChunk, std::memory_order_relaxed);
+			if (start >= count)
+				break;
+			runRange(start, std::min(start + kChunk, count));
+		}
+	};
+
+	JPH::JobSystem::Barrier* barrier = mJobSystem->CreateBarrier();
+	std::vector<JPH::JobHandle> handles;
+	handles.reserve(static_cast<size_t>(numJobs));
+	for (int j = 0; j < numJobs; ++j)
+		handles.push_back(mJobSystem->CreateJob("BatchRayCast", JPH::Color::sCyan, workerFn));
+	barrier->AddJobs(handles.data(), static_cast<JPH::uint>(handles.size()));
+	mJobSystem->WaitForJobs(barrier);
+	mJobSystem->DestroyBarrier(barrier);
 }
 
 void pbJoltWorld::step(float dt)

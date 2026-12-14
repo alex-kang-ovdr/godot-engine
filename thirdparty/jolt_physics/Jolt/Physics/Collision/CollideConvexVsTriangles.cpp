@@ -135,6 +135,13 @@ CollideConvexVsTriangles::CollideConvexVsTriangles(const ConvexShape *inShape1, 
 	mScaleSign2 = ScaleHelpers::IsInsideOut(inScale2)? -1.0f : 1.0f;
 	mIsUnscaled2 = ScaleHelpers::IsNotScaled(inScale2);
 	mUseStage10d = (g_playforge_stage10_flags.load(std::memory_order_relaxed) & 16) != 0;
+	const float vel_len_sq = inCollideShapeSettings.mActiveEdgeMovementDirection.LengthSq();
+	if (vel_len_sq > 0.0625f)
+	{
+		mVelLocal = mTransform1.Multiply3x3Transposed(inCollideShapeSettings.mActiveEdgeMovementDirection);
+		mVelConeSq = 0.0625f * vel_len_sq;
+		mHasFastVel = true;
+	}
 	if (inShape1->GetSubType() == EShapeSubType::ConvexHull
 		&& ScaleHelpers::IsNotScaled(inScale1)
 		&& (g_playforge_stage6_flags.load(std::memory_order_relaxed) & 2) != 0)
@@ -243,7 +250,44 @@ void CollideConvexVsTriangles::Collide(Vec3Arg inV0, Vec3Arg inV1, Vec3Arg inV2,
 	// Backface check
 	bool back_facing = triangle_normal.Dot(v0) > 0.0f;
 	if (mCollideShapeSettings.mBackFaceMode == EBackFaceMode::IgnoreBackFaces && back_facing)
+	{
+		// PlayForge v7-43/v7-44: Directional front-face thickness recovery for zero-thickness single-sided meshes.
+		// Only triggers when a fast body approaches FROM the front face with inward normal speed > 2.0 m/s
+		// (-vel · n_unit > 2.0 m/s), avoiding GJK overhead on tangentially sliding bodies (#60/#61) while
+		// preserving one-way platforms (vel · n > 0) and static/slow bodies behind the mesh.
+		if (!mHasFastVel)
+			return;
+		const float vel_dot = mVelLocal.Dot(triangle_normal);
+		if (vel_dot >= 0.0f)
+			return;
+		const float n_len_sq = triangle_normal.LengthSq();
+		if (n_len_sq <= 1.0e-12f || vel_dot * vel_dot <= mVelConeSq * n_len_sq)
+			return;
+		AABox tri_bb = AABox::sFromTwoPoints(v0, v1);
+		tri_bb.Encapsulate(v2);
+		if (!tri_bb.Overlaps(mBoundsOf1))
+			return;
+		const Vec3 n_unit = triangle_normal * (1.0f / sqrt(n_len_sq));
+		const float d_behind = n_unit.Dot(v0);
+		if (d_behind > mBoundsExtent1.Dot(n_unit.Abs()) + 1.0e-4f)
+			return;
+		if (mShape1ExCvxRadius == nullptr)
+			mShape1ExCvxRadius = mShape1->GetSupportFunction(ConvexShape::ESupportMode::ExcludeConvexRadius, mBufferExCvxRadius, mScale1);
+		TriangleConvexSupport tri_sup(v0, v1, v2);
+		Vec3 pa = -n_unit, p1_tmp, p2_tmp;
+		EPAPenetrationDepth pen_depth_rec;
+		if (pen_depth_rec.GetPenetrationDepthStepGJK(*mShape1ExCvxRadius, mShape1ExCvxRadius->GetConvexRadius(), tri_sup, 0.0f, mCollideShapeSettings.mCollisionTolerance, pa, p1_tmp, p2_tmp) == EPAPenetrationDepth::EStatus::NotColliding)
+			return;
+		if (mShape1IncCvxRadius == nullptr)
+			mShape1IncCvxRadius = mShape1->GetSupportFunction(ConvexShape::ESupportMode::IncludeConvexRadius, mBufferIncCvxRadius, mScale1);
+		const Vec3 front_p1 = mShape1IncCvxRadius->GetSupport(-n_unit);
+		const float front_depth = (v0 - front_p1).Dot(n_unit);
+		if (front_depth <= 0.0f || -front_depth >= mCollector.GetEarlyOutFraction())
+			return;
+		const Vec3 front_p2 = front_p1 + n_unit * front_depth;
+		EmitHit(v0, v1, v2, triangle_normal, false, inActiveEdges, inSubShapeID2, front_p1, front_p2, -n_unit, front_depth, 0.0f);
 		return;
+	}
 
 	// Get bounding box for triangle
 	AABox triangle_bbox = AABox::sFromTwoPoints(v0, v1);
