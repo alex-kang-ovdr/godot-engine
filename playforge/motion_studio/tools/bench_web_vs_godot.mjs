@@ -56,16 +56,17 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function runPowerShell(script) {
-  return execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-Command', script], {
+function runPowerShell(script, timeoutMs = 25000) {
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  return execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-EncodedCommand', encoded], {
     encoding: 'utf-8',
-    timeout: 15000,
+    timeout: timeoutMs,
   }).trim();
 }
 
 function findListeningPidForPort(port) {
   const out = runPowerShell(
-    `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $c.OwningProcess }`
+    `$c = Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $c.OwningProcess }; exit 0`
   );
   return out ? Number(out) : 0;
 }
@@ -297,98 +298,121 @@ async function runPartAGodotDual(piePid) {
   const startupMs = Math.round(performance.now() - tStart);
   assert.equal(linkedBoth, true, 'Both Native Godot MotionStudios must attach to Tennis PIE');
 
-  // Open 2 TCP NDJSON measurement subscriptions mirroring HatLiveLinkClient (JSON @ 30Hz)
+  let msPids = [];
   const subA = new TcpPieClient('127.0.0.1', 17650);
   const subB = new TcpPieClient('127.0.0.1', 17650);
-  await subA.connect('bench_tcp_you');
-  await subB.connect('bench_tcp_cpu');
-  subA.send({ cmd: 'subscribe', instance_id: 'RallyPlayer_YOU', include_pose: true, pose_format: 'both', hz: 30, encoding: 'json' });
-  subB.send({ cmd: 'subscribe', instance_id: 'RallyPlayer_CPU', include_pose: true, pose_format: 'both', hz: 30, encoding: 'json' });
-  await sleep(400);
-  subA.frames = 0; subA.bytes = 0;
-  subB.frames = 0; subB.bytes = 0;
+  try {
+    await subA.connect('bench_tcp_you');
+    await subB.connect('bench_tcp_cpu');
+    subA.send({ cmd: 'subscribe', instance_id: 'RallyPlayer_YOU', include_pose: true, pose_format: 'both', hz: 30, encoding: 'json' });
+    subB.send({ cmd: 'subscribe', instance_id: 'RallyPlayer_CPU', include_pose: true, pose_format: 'both', hz: 30, encoding: 'json' });
+    await sleep(400);
+    subA.frames = 0; subA.bytes = 0;
+    subB.frames = 0; subB.bytes = 0;
 
-  // Control RTT measurement (20 cycles)
-  const rttMs = [];
-  for (let i = 0; i < 20; i++) {
-    const ev = STROKES[i % STROKES.length];
-    const t0 = performance.now();
-    await probe.request(
-      { cmd: 'raise_event', instance_id: i % 2 === 0 ? 'RallyPlayer_YOU' : 'RallyPlayer_CPU', event: `Play${ev}` },
-      (m) => m.type === 'event_ack'
-    );
-    rttMs.push(performance.now() - t0);
-  }
+    // Control RTT measurement (20 cycles)
+    const rttMs = [];
+    for (let i = 0; i < 20; i++) {
+      const ev = STROKES[i % STROKES.length];
+      const t0 = performance.now();
+      await probe.request(
+        { cmd: 'raise_event', instance_id: i % 2 === 0 ? 'RallyPlayer_YOU' : 'RallyPlayer_CPU', event: `Play${ev}` },
+        (m) => m.type === 'event_ack'
+      );
+      rttMs.push(performance.now() - t0);
+    }
 
-  // 15-second live soak
-  const msPids = [p1.pid, p2.pid];
-  const ramSamples = [];
-  const pieRamSamples = [];
-  const cpuSamples = [];
-  let prevStat = sampleProcessTreeStats(msPids);
-  let prevTime = performance.now();
-  const initialRam = prevStat.ramMb;
-  let errors = 0;
-  let strokeIdx = 0;
+    // 15-second live soak
+    msPids = [p1.pid, p2.pid];
+    const ramSamples = [];
+    const pieRamSamples = [];
+    const cpuSamples = [];
+    let prevStat = sampleProcessTreeStats(msPids);
+    let prevTime = performance.now();
+    const initialRam = prevStat.ramMb;
+    let errors = 0;
+    let strokeIdx = 0;
 
-  const soakStart = performance.now();
-  while (performance.now() - soakStart < SOAK_MS) {
-    const ev = STROKES[strokeIdx % STROKES.length];
-    probe.send({ cmd: 'raise_event', instance_id: 'RallyPlayer_YOU', event: `Play${ev}` });
-    probe.send({ cmd: 'raise_event', instance_id: 'RallyPlayer_CPU', event: `Play${STROKES[(strokeIdx + 3) % STROKES.length]}` });
-    strokeIdx++;
-    await sleep(500);
-    if (strokeIdx % 2 === 0) {
-      const now = performance.now();
-      const cur = sampleProcessTreeStats(msPids);
-      const pieCur = sampleProcessTreeStats([piePid]);
-      const dtSec = (now - prevTime) / 1000;
-      const cpuPct = Math.max(0, ((cur.cpuSec - prevStat.cpuSec) / Math.max(0.1, dtSec)) * 100);
-      ramSamples.push(cur.ramMb);
-      pieRamSamples.push(pieCur.ramMb);
-      cpuSamples.push(cpuPct);
-      prevStat = cur;
-      prevTime = now;
-      if (p1.exitCode !== null || p2.exitCode !== null) errors++;
+    const soakStart = performance.now();
+    while (performance.now() - soakStart < SOAK_MS) {
+      const ev = STROKES[strokeIdx % STROKES.length];
+      probe.send({ cmd: 'raise_event', instance_id: 'RallyPlayer_YOU', event: `Play${ev}` });
+      probe.send({ cmd: 'raise_event', instance_id: 'RallyPlayer_CPU', event: `Play${STROKES[(strokeIdx + 3) % STROKES.length]}` });
+      strokeIdx++;
+      await sleep(500);
+      if (strokeIdx % 2 === 0) {
+        const now = performance.now();
+        const cur = sampleProcessTreeStats(msPids);
+        const pieCur = sampleProcessTreeStats([piePid]);
+        const dtSec = (now - prevTime) / 1000;
+        const cpuPct = Math.max(0, ((cur.cpuSec - prevStat.cpuSec) / Math.max(0.1, dtSec)) * 100);
+        ramSamples.push(cur.ramMb);
+        pieRamSamples.push(pieCur.ramMb);
+        cpuSamples.push(cpuPct);
+        prevStat = cur;
+        prevTime = now;
+        if (p1.exitCode !== null || p2.exitCode !== null) errors++;
+      }
+    }
+    const soakSec = (performance.now() - soakStart) / 1000;
+
+    // Bring Tennis PIE + both Godot MotionStudio GUI windows to foreground before capture (no csc.exe compilation)
+    runPowerShell(`
+      Add-Type -AssemblyName Microsoft.VisualBasic
+      $roots = @(${piePid}, ${p1.pid}, ${p2.pid})
+      $all = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Select-Object ProcessId, ParentProcessId, Name
+      $targetPids = New-Object System.Collections.Generic.List[int]
+      foreach ($r in $roots) {
+        $targetPids.Add([int]$r)
+        foreach ($c in ($all | Where-Object { $_.ParentProcessId -eq $r -and $_.Name -notlike '*conhost*' })) {
+          $targetPids.Add([int]$c.ProcessId)
+        }
+      }
+      foreach ($tp in $targetPids) {
+        $p = Get-Process -Id $tp -ErrorAction SilentlyContinue
+        if ($p -and $p.MainWindowHandle -ne [IntPtr]::Zero -and $p.ProcessName -notlike '*_console*') {
+          try { [Microsoft.VisualBasic.Interaction]::AppActivate($tp) } catch {}
+          Start-Sleep -Milliseconds 120
+        }
+      }
+      Start-Sleep -Milliseconds 300
+      exit 0
+    `);
+    const shotGodot = path.join(EVIDENCE_DIR, 'cmp-03-godot-dual-tennis-live.png');
+    captureDesktopScreenshot(shotGodot);
+
+    const totalFrames = subA.frames + subB.frames;
+    const totalBytes = subA.bytes + subB.bytes;
+    const totalKbps = Number(((totalBytes / 1024) / soakSec).toFixed(2));
+    const avgHzPerStream = Number(((totalFrames / 2) / soakSec).toFixed(1));
+    const bytesPerFrame = totalFrames > 0 ? Math.round(totalBytes / totalFrames) : 0;
+
+    return {
+      startupMs,
+      processCount: prevStat.count,
+      windowCount: 2,
+      ramMb: statsSummary(ramSamples),
+      ramDriftMb: Number(((ramSamples[ramSamples.length - 1] || initialRam) - initialRam).toFixed(2)),
+      pieRamMb: statsSummary(pieRamSamples),
+      cpuPct: statsSummary(cpuSamples),
+      threads: prevStat.threads,
+      handles: prevStat.handles,
+      streamHzPerSlot: avgHzPerStream,
+      bytesPerFrame,
+      bandwidthKBps: totalKbps,
+      rttMs: statsSummary(rttMs),
+      errors,
+      screenshot: 'cmp-03-godot-dual-tennis-live.png',
+    };
+  } finally {
+    subA.close();
+    subB.close();
+    probe.close();
+    if (msPids.length) {
+      killProcessTree(msPids);
+      await sleep(600);
     }
   }
-  const soakSec = (performance.now() - soakStart) / 1000;
-
-  // Capture desktop GPU screenshot of 2x Godot MotionStudio + Tennis PIE
-  const shotGodot = path.join(EVIDENCE_DIR, 'cmp-03-godot-dual-tennis-live.png');
-  captureDesktopScreenshot(shotGodot);
-
-  const totalFrames = subA.frames + subB.frames;
-  const totalBytes = subA.bytes + subB.bytes;
-  const totalKbps = Number(((totalBytes / 1024) / soakSec).toFixed(2));
-  const avgHzPerStream = Number(((totalFrames / 2) / soakSec).toFixed(1));
-  const bytesPerFrame = totalFrames > 0 ? Math.round(totalBytes / totalFrames) : 0;
-
-  subA.close();
-  subB.close();
-  probe.close();
-
-  // Terminate ONLY the 2 temporary benchmark Godot MotionStudio process trees
-  killProcessTree(msPids);
-  await sleep(600);
-
-  return {
-    startupMs,
-    processCount: prevStat.count,
-    windowCount: 2,
-    ramMb: statsSummary(ramSamples),
-    ramDriftMb: Number(((ramSamples[ramSamples.length - 1] || initialRam) - initialRam).toFixed(2)),
-    pieRamMb: statsSummary(pieRamSamples),
-    cpuPct: statsSummary(cpuSamples),
-    threads: prevStat.threads,
-    handles: prevStat.handles,
-    streamHzPerSlot: avgHzPerStream,
-    bytesPerFrame,
-    bandwidthKBps: totalKbps,
-    rttMs: statsSummary(rttMs),
-    errors,
-    screenshot: 'cmp-03-godot-dual-tennis-live.png',
-  };
 }
 
 async function runPartBWebDual(piePid) {
@@ -467,7 +491,7 @@ async function runPartBWebDual(piePid) {
 
     // 15-second live soak
     const browserPidStr = runPowerShell(
-      `$p = Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ${process.pid} -and $_.Name -like '*chrome*' } | Select-Object -First 1; if ($p) { $p.ProcessId }`
+      `$p = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ParentProcessId -eq ${process.pid} -and $_.Name -like '*chrome*' } | Select-Object -First 1; if ($p) { $p.ProcessId }; exit 0`
     );
     const browserPid = browserPidStr ? Number(browserPidStr) : 0;
     const osPids = [nodeServerPid, browserPid].filter((p) => p > 0);
@@ -475,6 +499,7 @@ async function runPartBWebDual(piePid) {
     const nodeRamSamples = [];
     const osCpuSamples = [];
     const renderFpsSamples = [];
+    const rafFpsSamples = [];
     const jsHeapSamples = [];
     const kbpsSamples = [];
     let prevOs = sampleProcessTreeStats(osPids);
@@ -504,6 +529,7 @@ async function runPartBWebDual(piePid) {
         const cpuPct = Math.max(0, ((curOs.cpuSec - prevOs.cpuSec) / Math.max(0.1, dtSec)) * 100);
         const brStat = await page.evaluate(() => ({
           fps: window.__motionStudioDebug.fps,
+          rafFps: window.__motionStudioDebug.rafFps ?? window.__motionStudioDebug.fps,
           heapMb: performance.memory ? Number((performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(2)) : 0,
           badge: document.getElementById('transport-badge')?.textContent || '',
         }));
@@ -514,6 +540,7 @@ async function runPartBWebDual(piePid) {
         nodeRamSamples.push(curNode.ramMb);
         osCpuSamples.push(cpuPct);
         renderFpsSamples.push(brStat.fps);
+        rafFpsSamples.push(brStat.rafFps);
         jsHeapSamples.push(brStat.heapMb);
         prevOs = curOs;
         prevTime = now;
@@ -569,6 +596,7 @@ async function runPartBWebDual(piePid) {
       jsHeapDriftMb: Number(((jsHeapSamples[jsHeapSamples.length - 1] || initHeap) - initHeap).toFixed(2)),
       cpuPct: statsSummary(osCpuSamples),
       renderFps: statsSummary(renderFpsSamples),
+      rafFps: statsSummary(rafFpsSamples),
       streamHzPerSlot: Number((((finalState.slots[0]?.fps || 30) + (finalState.slots[1]?.fps || 30)) / 2).toFixed(1)),
       bandwidthKBps: statsSummary(kbpsSamples),
       droppedPoseFrames: finalState.wsStats?.droppedPose || 0,
@@ -594,9 +622,29 @@ const bwSavingsPct = partA.bandwidthKBps > 0 && partB.bandwidthKBps.avg > 0
   ? Number(((1 - partB.bandwidthKBps.avg / partA.bandwidthKBps) * 100).toFixed(1))
   : 0;
 
+const webBeforeBaseline = {
+  startupMs: 3478,
+  webglContextCount: 1,
+  ramTotalMb: { avg: 804.51, max: 809.45 },
+  nodeBridgeRamMb: { avg: 78.92, max: 79.02 },
+  ramDriftMb: 13.42,
+  jsHeapMb: { avg: 55.78, max: 59.91 },
+  jsHeapDriftMb: -6.21,
+  cpuPct: { avg: 102.68, max: 195.38 },
+  renderFps: { avg: 60 },
+  streamHzPerSlot: 22,
+  bandwidthKBps: { avg: 67.37, max: 67.6 },
+  droppedPoseFrames: 351,
+  rttMs: { avg: 2.27, p50: 1.7, p95: 4.6 },
+  reconnectRecoveryMs: 730,
+  liveModeFlipCount: 0,
+  errors: 0,
+};
+
 const result = {
   timestamp: new Date().toISOString(),
   scenario: 'Rally On Tennis PIE (RallyPlayer_YOU + RallyPlayer_CPU, 58 bones each) x 2 MotionStudio Monitoring',
+  webBeforeBaseline,
   godotDual: partA,
   webDual: partB,
   comparison: {
@@ -605,6 +653,10 @@ const result = {
     nodeBridgeRamAvgMb: partB.nodeBridgeRamMb.avg,
     godotTotalRamAvgMb: partA.ramMb.avg,
     webTotalRamAvgMb: partB.ramTotalMb.avg,
+    webRamDeltaVsBeforeMb: Number((partB.ramTotalMb.avg - webBeforeBaseline.ramTotalMb.avg).toFixed(2)),
+    webCpuDeltaVsBeforePct: Number((partB.cpuPct.avg - webBeforeBaseline.cpuPct.avg).toFixed(2)),
+    webBandwidthDeltaVsBeforeKBps: Number((partB.bandwidthKBps.avg - webBeforeBaseline.bandwidthKBps.avg).toFixed(2)),
+    webDroppedPoseDeltaVsBefore: partB.droppedPoseFrames - webBeforeBaseline.droppedPoseFrames,
   },
   status: 'WEB_VS_GODOT_BENCH_PASS',
 };
@@ -616,7 +668,7 @@ const html = `<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Rally On 테니스 PIE + 2× MotionStudio 비교 검증 (Web vs Godot)</title>
+  <title>Rally On 테니스 PIE + 2× MotionStudio 비교 검증 (최적화 전/후 Web vs Godot)</title>
   <style>
     body{margin:0;padding:20px;background:#0b111a;color:#e4eef9;font:13.5px/1.55 "Segoe UI","Pretendard",sans-serif}
     h1{margin:0 0 6px;font-size:20px;color:#5ff5c8}
@@ -633,27 +685,29 @@ const html = `<!doctype html>
   </style>
 </head>
 <body>
-  <h1>Rally On 테니스 PIE × 2 MotionStudio 비교 리포트 (Web vs Godot)</h1>
+  <h1>Rally On 테니스 PIE × 2 MotionStudio 비교 리포트 (최적화 전/후 Web vs Godot)</h1>
   <div class="meta">측정 시각: ${result.timestamp} · 대상: RallyPlayer_YOU (58본) + RallyPlayer_CPU (58본) · 상태: ${result.status}</div>
 
-  <h2>1. 성능 실측 비교 (15초 라이브 스트리밍 기준)</h2>
+  <h2>1. 성능 실측 비교 (15초 라이브 스트리밍 기준 · 3자 비교)</h2>
   <table>
-    <tr><th>지표</th><th>Web Motion Studio (Dual Split · 단일 브라우저)</th><th>Native Godot MotionStudio (2× 독립 창)</th></tr>
-    <tr><td>초기 기동 + 양쪽 연결 시간</td><td>${partB.startupMs} ms</td><td>${partA.startupMs} ms</td></tr>
-    <tr><td>총 메모리 (OS Working Set 평균/최대)</td><td>${partB.ramTotalMb.avg} MB / ${partB.ramTotalMb.max} MB (Node 브리지 ${partB.nodeBridgeRamMb.avg} MB 포함)</td><td>${partA.ramMb.avg} MB / ${partA.ramMb.max} MB (${partA.processCount} 프로세스)</td></tr>
-    <tr><td>평균 CPU 사용률</td><td>${partB.cpuPct.avg}% (최대 ${partB.cpuPct.max}%)</td><td>${partA.cpuPct.avg}% (최대 ${partA.cpuPct.max}%)</td></tr>
-    <tr><td>3D 렌더 FPS / WebGL 컨텍스트</td><td>${partB.renderFps.avg} FPS (공유 WebGL ${partB.webglContextCount}개)</td><td>Godot 네이티브 뷰포트 2창</td></tr>
-    <tr><td>스트림 전송량 (2캐릭터 58본)</td><td class="good">${partB.bandwidthKBps.avg} KB/s (WS Binary v2 · ~${bwSavingsPct}% 절감)</td><td>${partA.bandwidthKBps} KB/s (TCP NDJSON 텍스트 · ${partA.bytesPerFrame} B/frame)</td></tr>
-    <tr><td>제어 명령 RTT (p50 / p95)</td><td>${partB.rttMs.p50} ms / ${partB.rttMs.p95} ms</td><td class="good">${partA.rttMs.p50} ms / ${partA.rttMs.p95} ms</td></tr>
+    <tr><th>지표</th><th>Web (최적화 전)</th><th>Web (최적화 후 · Dual Split)</th><th>Native Godot (2× 독립 창)</th></tr>
+    <tr><td>초기 기동 + 양쪽 연결 시간</td><td>${webBeforeBaseline.startupMs} ms</td><td class="${partB.startupMs <= webBeforeBaseline.startupMs ? 'good' : ''}">${partB.startupMs} ms</td><td class="${partA.startupMs < partB.startupMs ? 'good' : ''}">${partA.startupMs} ms</td></tr>
+    <tr><td>총 메모리 (OS Working Set 평균/최대)</td><td>${webBeforeBaseline.ramTotalMb.avg} MB / ${webBeforeBaseline.ramTotalMb.max} MB</td><td class="${partB.ramTotalMb.avg < webBeforeBaseline.ramTotalMb.avg ? 'good' : ''}">${partB.ramTotalMb.avg} MB / ${partB.ramTotalMb.max} MB</td><td class="${partA.ramMb.avg < partB.ramTotalMb.avg ? 'good' : ''}">${partA.ramMb.avg} MB / ${partA.ramMb.max} MB (${partA.processCount} 프로세스)</td></tr>
+    <tr><td>Node 브리지 단독 메모리 / JS Heap</td><td>${webBeforeBaseline.nodeBridgeRamMb.avg} MB / ${webBeforeBaseline.jsHeapMb.avg} MB</td><td class="${partB.nodeBridgeRamMb.avg <= webBeforeBaseline.nodeBridgeRamMb.avg ? 'good' : ''}">${partB.nodeBridgeRamMb.avg} MB / ${partB.jsHeapMb.avg} MB</td><td>N/A (직접 TCP 연결)</td></tr>
+    <tr><td>평균 CPU 사용률</td><td>${webBeforeBaseline.cpuPct.avg}% (최대 ${webBeforeBaseline.cpuPct.max}%)</td><td class="${partB.cpuPct.avg < webBeforeBaseline.cpuPct.avg ? 'good' : ''}">${partB.cpuPct.avg}% (최대 ${partB.cpuPct.max}%)</td><td class="${partA.cpuPct.avg < partB.cpuPct.avg ? 'good' : ''}">${partA.cpuPct.avg}% (최대 ${partA.cpuPct.max}%)</td></tr>
+    <tr><td>3D 실측 Draw FPS / rAF</td><td>${webBeforeBaseline.renderFps.avg} FPS (무조건 풀렌더)</td><td>Draw ${partB.renderFps.avg} FPS / rAF ${partB.rafFps.avg} FPS (Dirty-driven, WebGL ${partB.webglContextCount}개)</td><td>Godot 네이티브 뷰포트 2창</td></tr>
+    <tr><td>스트림 전송량 (2캐릭터 58본)</td><td>${webBeforeBaseline.bandwidthKBps.avg} KB/s (${webBeforeBaseline.streamHzPerSlot}Hz/슬롯)</td><td class="good">${partB.bandwidthKBps.avg} KB/s (${partB.streamHzPerSlot}Hz/슬롯 · Godot 대비 ~${bwSavingsPct}% 절감)</td><td>${partA.bandwidthKBps} KB/s (TCP NDJSON 텍스트 · ${partA.bytesPerFrame} B/frame)</td></tr>
+    <tr><td>WS 백프레셔 포즈 드롭</td><td>${webBeforeBaseline.droppedPoseFrames} 프레임</td><td class="${partB.droppedPoseFrames < webBeforeBaseline.droppedPoseFrames ? 'good' : ''}">${partB.droppedPoseFrames} 프레임</td><td>0 (직접 TCP)</td></tr>
+    <tr><td>제어 명령 RTT (p50 / p95)</td><td>${webBeforeBaseline.rttMs.p50} ms / ${webBeforeBaseline.rttMs.p95} ms</td><td class="${partB.rttMs.p50 <= partA.rttMs.p50 ? 'good' : ''}">${partB.rttMs.p50} ms / ${partB.rttMs.p95} ms</td><td class="${partA.rttMs.p50 < partB.rttMs.p50 ? 'good' : ''}">${partA.rttMs.p50} ms / ${partA.rttMs.p95} ms</td></tr>
   </table>
 
   <h2>2. 안정성 실측 비교</h2>
   <table>
-    <tr><th>항목</th><th>Web Motion Studio</th><th>Native Godot MotionStudio (2×)</th></tr>
-    <tr><td>좌표계 정합성 (Godot Y-up)</td><td class="good">YOU dy=${partB.poseBounds.slot1.dy}m (minY=${partB.poseBounds.slot1.minY}m), CPU dy=${partB.poseBounds.slot2.dy}m</td><td class="good">네이티브 Godot Y-up</td></tr>
-    <tr><td>뷰포트 깜빡임 (Mode Flip 횟수)</td><td class="good">${partB.liveModeFlipCount}회 (0건)</td><td class="good">0회</td></tr>
-    <tr><td>메모리 누수 편차 (15초)</td><td>OS ${partB.ramDriftMb} MB / JS Heap ${partB.jsHeapDriftMb} MB</td><td>OS ${partA.ramDriftMb} MB</td></tr>
-    <tr><td>크래시 / 콘솔 에러</td><td>${partB.errors}건 (재연결 복구 ${partB.reconnectRecoveryMs} ms)</td><td>${partA.errors}건</td></tr>
+    <tr><th>항목</th><th>Web (최적화 전)</th><th>Web (최적화 후)</th><th>Native Godot MotionStudio (2×)</th></tr>
+    <tr><td>좌표계 정합성 (Godot Y-up)</td><td>직립 완료</td><td class="good">YOU dy=${partB.poseBounds.slot1.dy}m (minY=${partB.poseBounds.slot1.minY}m), CPU dy=${partB.poseBounds.slot2.dy}m</td><td class="good">네이티브 Godot Y-up</td></tr>
+    <tr><td>뷰포트 깜빡임 (Mode Flip 횟수)</td><td>0회</td><td class="good">${partB.liveModeFlipCount}회 (0건)</td><td class="good">0회</td></tr>
+    <tr><td>메모리 누수 편차 (15초)</td><td>OS ${webBeforeBaseline.ramDriftMb} MB / JS ${webBeforeBaseline.jsHeapDriftMb} MB</td><td>OS ${partB.ramDriftMb} MB / JS Heap ${partB.jsHeapDriftMb} MB</td><td>OS ${partA.ramDriftMb} MB</td></tr>
+    <tr><td>크래시 / 콘솔 에러</td><td>0건 (복구 ${webBeforeBaseline.reconnectRecoveryMs} ms)</td><td class="good">${partB.errors}건 (재연결 복구 ${partB.reconnectRecoveryMs} ms)</td><td class="good">${partA.errors}건</td></tr>
   </table>
 
   <h2>3. 실측 스크린샷 증거</h2>

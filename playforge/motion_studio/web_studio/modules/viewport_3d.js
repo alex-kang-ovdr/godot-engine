@@ -199,10 +199,17 @@ class SlotViewportScene {
     this.liveBoneNames = [];
     this.useLivePose = false;
     this._framedLiveMode = false;
+    this._camDirty = true;
+    this._lastSyncedPoseSeq = -1;
+    this._hud2dHasLabels = false;
     this.lastBounds = { dx: 0.8, dy: 1.8, dz: 0.8, minY: 0, maxY: 1.8 };
     this.poseScratch = new Float32Array(MAX_DEBUG_BONES * 3);
     this.lastBoneWorldCount = 0;
     this.hasAutoFramed = false;
+  }
+
+  markDirty() {
+    this._camDirty = true;
   }
 
   clearModel() {
@@ -401,6 +408,7 @@ class SlotViewportScene {
     this.cam.dist = span * 2.15;
     this.grid.scale.setScalar(Math.max(0.25, span * 0.55));
     this.worldTripod.scale.setScalar(Math.max(0.2, span * 0.35));
+    this._camDirty = true;
     this.updateCameraTransform();
   }
 
@@ -454,8 +462,11 @@ class SlotViewportScene {
     this.camera.updateProjectionMatrix();
   }
 
-  syncOverlaysAndPose({ dt = 0, paused = false, forceLiveMode = false, stateName = '', movieFrame = null, livePose = null, liveBones = null, liveParents = null } = {}) {
+  syncOverlaysAndPose({ dt = 0, paused = false, forceLiveMode = false, poseSeq = -1, stateName = '', movieFrame = null, livePose = null, liveBones = null, liveParents = null } = {}) {
     const prevLive = this.useLivePose;
+    if (forceLiveMode && prevLive && !this._camDirty && poseSeq >= 0 && poseSeq === this._lastSyncedPoseSeq) {
+      return false;
+    }
     if (livePose && livePose.global_pose && livePose.global_pose.length >= 3) {
       this.useLivePose = true;
       this.liveBoneGlobalPose = livePose.global_pose;
@@ -468,15 +479,19 @@ class SlotViewportScene {
       this.useLivePose = true;
       if (liveBones) this.liveBoneNames = liveBones;
       if (liveParents) this.liveBoneParents = liveParents;
+      if (prevLive && !this._camDirty) return false;
     } else {
       this.useLivePose = false;
       this.liveBoneGlobalPose = null;
       this._framedLiveMode = false;
+      if (paused && !prevLive && !this._camDirty && dt === 0) return false;
       if (!paused && dt > 0) {
         if (this.mixer) this.mixer.update(dt);
         if (this.isProcedural) this.stepProcedural(dt, stateName);
       }
     }
+    this._lastSyncedPoseSeq = poseSeq;
+    this._camDirty = false;
 
     if (this.useLivePose && this.liveBoneGlobalPose && this.liveBoneGlobalPose.length >= 3 && !this._framedLiveMode) {
       this._framedLiveMode = true;
@@ -614,11 +629,13 @@ class SlotViewportScene {
     this._draw2dBoneNames(boneCount, boneNames);
 
     this.updateCameraTransform();
+    return true;
   }
 
   _draw2dBoneNames(boneCount, liveNames) {
     const cvs = this.hud2dCanvas;
     if (!cvs || !this.stageEl) return;
+    if (!this.overlays.names && !this._hud2dHasLabels) return;
     const rect = this.stageEl.getBoundingClientRect();
     const w = Math.max(10, Math.floor(rect.width));
     const h = Math.max(10, Math.floor(rect.height));
@@ -630,7 +647,11 @@ class SlotViewportScene {
     const ctx = cvs.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    if (!this.overlays.names || boneCount <= 0) return;
+    if (!this.overlays.names || boneCount <= 0) {
+      this._hud2dHasLabels = false;
+      return;
+    }
+    this._hud2dHasLabels = true;
 
     ctx.font = '600 9.5px Consolas, monospace';
     const step = boneCount > 24 ? Math.ceil(boneCount / 18) : 1;
@@ -675,6 +696,12 @@ export class SharedViewport3DManager {
     this.glbBufferCache = new Map(); // url -> Promise<ArrayBuffer>
     this.scenes = new Map(); // slotId -> SlotViewportScene
     this.webglContextCount = 1;
+    this._layoutDirty = true;
+  }
+
+  markAllDirty() {
+    this._layoutDirty = true;
+    for (const sc of this.scenes.values()) sc.markDirty();
   }
 
   getOrCreateScene(slotId) {
@@ -738,11 +765,16 @@ export class SharedViewport3DManager {
     if (this.canvas.width !== Math.floor(w * dpr) || this.canvas.height !== Math.floor(h * dpr)) {
       this.renderer.setPixelRatio(dpr);
       this.renderer.setSize(w, h, false);
+      this._layoutDirty = true;
+      return true;
     }
+    return false;
   }
 
-  renderVisibleSlots(visibleSlotIds) {
-    this.resizeIfNeeded();
+  renderVisibleSlots(visibleSlotIds, anyDirty = true) {
+    const resized = this.resizeIfNeeded();
+    if (!anyDirty && !this._layoutDirty && !resized) return false;
+    this._layoutDirty = false;
     const w = window.innerWidth;
     const h = window.innerHeight;
     const containerRect = this.scrollContainer
@@ -780,5 +812,6 @@ export class SharedViewport3DManager {
     }
 
     this.renderer.setScissorTest(false);
+    return true;
   }
 }

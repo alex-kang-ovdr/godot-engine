@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const DEFAULT_DROP_THRESHOLD_BYTES = 32768;
+const DEFAULT_DROP_THRESHOLD_BYTES = 65536;
 
 function encodeFrame(opcode, payloadBuf) {
   const buf = Buffer.isBuffer(payloadBuf) ? payloadBuf : Buffer.from(payloadBuf);

@@ -371,7 +371,7 @@ class StudioSlot {
     this.snapshot = null;
     this.logs = [];
     this.lastConnectAttemptMs = 0;
-    this.poseFormat = 'both';
+    this.poseFormat = 'global';
     this.streamHz = 30;
     this.encoding = 'json';
     this._detectedZUp = null;
@@ -629,7 +629,7 @@ class StudioSlot {
     return { recording: false, movieLoaded: this.movieLoaded, frames: this.recordedFrames.length };
   }
 
-  toJSON(fallbackGraph, compactForSummary = false) {
+  toJSON(fallbackGraph, compactForSummary = false, includeFullMeta = true) {
     const graph = this.detail?.graph && this.detail.graph.nodes ? this.detail.graph : fallbackGraph;
     const rawVars = this.lastFrame?.variables || this.detail?.variables || {};
     const varDefs = graph?.variables || {};
@@ -656,22 +656,25 @@ class StudioSlot {
       }
     }
 
-    const events = [];
-    const seenEv = new Set();
-    if (Array.isArray(this.detail?.events)) {
-      for (const e of this.detail.events) {
-        const name = String(e.event_name || e.id || '');
-        if (name && !seenEv.has(name)) {
-          seenEv.add(name);
-          events.push({ id: name, from: e.from || '*', to: e.to || '' });
+    let events = undefined;
+    if (includeFullMeta || !compactForSummary) {
+      events = [];
+      const seenEv = new Set();
+      if (Array.isArray(this.detail?.events)) {
+        for (const e of this.detail.events) {
+          const name = String(e.event_name || e.id || '');
+          if (name && !seenEv.has(name)) {
+            seenEv.add(name);
+            events.push({ id: name, from: e.from || '*', to: e.to || '' });
+          }
         }
-      }
-    } else if (graph?.edges) {
-      for (const [eid, e] of Object.entries(graph.edges)) {
-        if ((e.when === 'event' || e.event_name) && !seenEv.has(e.event_name || eid)) {
-          const evId = e.event_name || eid;
-          seenEv.add(evId);
-          events.push({ id: evId, from: e.from || '*', to: e.to || '' });
+      } else if (graph?.edges) {
+        for (const [eid, e] of Object.entries(graph.edges)) {
+          if ((e.when === 'event' || e.event_name) && !seenEv.has(e.event_name || eid)) {
+            const evId = e.event_name || eid;
+            seenEv.add(evId);
+            events.push({ id: evId, from: e.from || '*', to: e.to || '' });
+          }
         }
       }
     }
@@ -699,11 +702,16 @@ class StudioSlot {
       movieLoaded: this.movieLoaded,
       hasSnapshot: Boolean(this.snapshot),
       snapshotState: this.snapshot?.state || '',
-      bones: this.detail?.bones || [],
-      boneParents: this.detail?.bone_parents || [],
-      graph,
+      ...((includeFullMeta || !compactForSummary) ? {
+        bones: this.detail?.bones || [],
+        boneParents: this.detail?.bone_parents || [],
+        graph,
+        events,
+      } : {
+        boneCount: (this.detail?.bones || []).length,
+        graphRevision: Number(graph?.revision || 0),
+      }),
       variables: mergedVars,
-      events,
       lastFrame: lastFrameOut,
       timelineFrames: this.movieLoaded ? this.recordedFrames : this.liveFrames.slice(-96),
       userEvents: this.userEvents.slice(-24),
@@ -726,6 +734,13 @@ export class PieBridge {
     this.unlockRequests = new Map();
     this.lockPolicy = { idleAutoRelease: true, idleTimeoutSec: 300 };
     this.testRun = { running: false, exitCode: null, startedAt: null, finishedAt: null, output: '', summary: null };
+    this._cache = {
+      sessionsAt: 0,
+      charsAt: 0, charsVal: null,
+      filesAt: 0, filesVal: null,
+      evidenceAt: 0, evidenceVal: null,
+      testResAt: 0, testResVal: null,
+    };
 
     const heroDoc = this.loadDocument('Hero.json');
     const rallyDoc = this.loadDocument('RallyPlayer.json');
@@ -742,9 +757,11 @@ export class PieBridge {
     this._timer.unref?.();
 
     this._sseTimer = setInterval(() => {
-      if (this.sseClients.size > 0) this.broadcastEvent('state', this.getState());
-      if (this.wsClients.size > 0) this.broadcastWsText({ type: 'state', data: this.getState(true) });
-    }, 250);
+      if (this.sseClients.size > 0) this.broadcastEvent('state', this.getState(false, true));
+      if (this.wsClients.size > 0) {
+        this.broadcastWsText({ type: 'state', data: this.getState(true, false) });
+      }
+    }, 500);
     this._sseTimer.unref?.();
     this.tickAutoAttach();
   }
@@ -812,6 +829,8 @@ export class PieBridge {
     }
 
     const ev = { type: 'doc_saved', file: clean, sha256: newSha, steps: nextDoc.steps.length, owner_id: ownerId || '' };
+    this._cache.charsAt = 0;
+    this._cache.filesAt = 0;
     this.broadcastEvent('doc_saved', ev);
     this.broadcastWsText(ev);
 
@@ -825,7 +844,11 @@ export class PieBridge {
   }
 
   getCharacters() {
-    return listCharacters(this.motionStudioRoot);
+    const now = Date.now();
+    if (this._cache.charsVal && now - this._cache.charsAt < 10000) return this._cache.charsVal;
+    this._cache.charsVal = listCharacters(this.motionStudioRoot);
+    this._cache.charsAt = now;
+    return this._cache.charsVal;
   }
 
   addSseClient(sendFn) {
@@ -854,7 +877,7 @@ export class PieBridge {
         instance_id: slot.subscribedId || slot.id,
         instance_hash: hashInstanceId(slot.subscribedId || slot.id),
       },
-      { quantized: true, poseFormat: slot.poseFormat === 'none' ? 'none' : 'both' }
+      { quantized: true, poseFormat: slot.poseFormat === 'none' ? 'none' : 'global' }
     );
     for (const c of this.wsClients) {
       if (c.poseFormat === 'none') continue;
@@ -874,6 +897,8 @@ export class PieBridge {
   }
 
   listAvailableBehaviorFiles() {
+    const now = Date.now();
+    if (this._cache.filesVal && now - this._cache.filesAt < 10000) return this._cache.filesVal;
     const histDir = path.join(this.motionStudioRoot, 'Maps', 'History');
     const out = new Set(['Hero.json', 'RallyPlayer.json']);
     if (fs.existsSync(histDir)) {
@@ -885,7 +910,9 @@ export class PieBridge {
         // Ignore read error
       }
     }
-    return Array.from(out).sort();
+    this._cache.filesVal = Array.from(out).sort();
+    this._cache.filesAt = now;
+    return this._cache.filesVal;
   }
 
   _sanitizeFile(file) {
@@ -1221,16 +1248,22 @@ export class PieBridge {
   }
 
   readLatestTestResults() {
+    const now = Date.now();
+    if (now - this._cache.testResAt < 5000) return this._cache.testResVal;
+    this._cache.testResAt = now;
     const p = path.resolve(this.motionStudioRoot, '..', 'tests', 'results', 'latest.json');
-    if (!fs.existsSync(p)) return null;
+    if (!fs.existsSync(p)) { this._cache.testResVal = null; return null; }
     try {
-      return JSON.parse(fs.readFileSync(p, 'utf-8'));
+      this._cache.testResVal = JSON.parse(fs.readFileSync(p, 'utf-8'));
     } catch {
-      return null;
+      this._cache.testResVal = null;
     }
+    return this._cache.testResVal;
   }
 
   listEvidenceFiles() {
+    const now = Date.now();
+    if (this._cache.evidenceVal && now - this._cache.evidenceAt < 5000) return this._cache.evidenceVal;
     const dirs = [
       { dir: path.join(this.motionStudioRoot, 'test-results', 'MotionStudio-WebJS', 'evidence'), prefix: '/evidence-web/' },
       { dir: path.join(this.motionStudioRoot, 'test-results', 'RallyOn-Web', 'evidence'), prefix: '/api/evidence?file=' },
@@ -1247,11 +1280,17 @@ export class PieBridge {
         });
       }
     }
+    this._cache.evidenceVal = items;
+    this._cache.evidenceAt = now;
     return items;
   }
 
-  getState(compactForWs = false) {
-    this.sessions = discoverPieSessions();
+  getState(compactForWs = false, includeStatic = true) {
+    const now = Date.now();
+    if (now - this._cache.sessionsAt >= 1000) {
+      this.sessions = discoverPieSessions();
+      this._cache.sessionsAt = now;
+    }
     const flatInstances = [];
     for (const s of this.sessions) {
       for (const inst of s.instances) {
@@ -1270,7 +1309,7 @@ export class PieBridge {
     }
     const slots = [];
     for (const slot of this.slots.values()) {
-      slots.push(slot.toJSON(this.fallbackGraph, compactForWs));
+      slots.push(slot.toJSON(this.fallbackGraph, compactForWs, includeStatic));
     }
     const files = this.listAvailableBehaviorFiles();
     const lockSummaries = files.map((f) => this.getLockSummary(f));
@@ -1281,25 +1320,28 @@ export class PieBridge {
       wsDroppedPose += c.stats.droppedPose;
     }
 
-    return {
-      ts: Date.now(),
+    const out = {
+      ts: now,
       sessions: this.sessions,
       instances: flatInstances,
       slots,
       files,
-      characters: this.getCharacters(),
       locks: lockSummaries,
       lockPolicy: { ...this.lockPolicy },
       wsStats: { clients: this.wsClients.size, sentPose: wsSentPose, droppedPose: wsDroppedPose },
       testRun: {
         ...this.testRun,
-        summary: this.testRun.summary || this.readLatestTestResults(),
+        summary: includeStatic ? (this.testRun.summary || this.readLatestTestResults()) : null,
       },
-      evidence: this.listEvidenceFiles(),
       paths: {
         motionStudioRoot: this.motionStudioRoot,
       },
     };
+    if (includeStatic) {
+      out.characters = this.getCharacters();
+      out.evidence = this.listEvidenceFiles();
+    }
+    return out;
   }
 
   destroy() {

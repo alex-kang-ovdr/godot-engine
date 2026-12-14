@@ -261,7 +261,7 @@ function handleWsCommand(bridge, client, rawMsg) {
     client.subscribedSlotId = String(msg.slotId || '');
     if (msg.poseFormat) client.poseFormat = String(msg.poseFormat);
     if (msg.hz !== undefined) client.streamHz = Number(msg.hz) || 30;
-    client.sendText({ type: 'state', data: bridge.getState(true) });
+    client.sendText({ type: 'state', data: bridge.getState(true, true) });
   } else if (cmd === 'stream_config') {
     if (msg.poseFormat) client.poseFormat = String(msg.poseFormat);
     if (msg.hz !== undefined) client.streamHz = Number(msg.hz) || 30;
@@ -475,7 +475,7 @@ export async function startServer({ port: optPort, host: optHost, motionStudioRo
     onConnection(client) {
       const remove = bridge.addWsClient(client);
       client.sendText({ type: 'welcome', wsId: client.id, binaryVersion: 2 });
-      client.sendText({ type: 'state', data: bridge.getState(true) });
+      client.sendText({ type: 'state', data: bridge.getState(true, true) });
       client.onMessage = (ev) => {
         if (ev.type === 'text') handleWsCommand(bridge, client, ev.text);
       };

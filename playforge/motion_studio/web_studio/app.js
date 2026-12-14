@@ -13,18 +13,23 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
   const state = {
     serverData: null,
     characters: [],
+    files: [],
     viewMode: 'single', // 'single' | 'split'
     layoutPreset: 'Default',
     activeSlotId: 'slot-1',
     selectedFile: 'Hero.json',
     pendingBannerReq: null,
     diagnostics: { errors: [], warnings: [] },
+    lastViewMode: '',
+    lastSlotCount: 0,
   };
 
   const slotsMap = new Map(); // slotId -> SlotRuntime
   const sharedCanvas = document.getElementById('shared-webgl-canvas');
   const slotsContainer = document.getElementById('slots-container');
   const viewport3d = new SharedViewport3DManager(sharedCanvas, slotsContainer);
+  slotsContainer?.addEventListener('scroll', () => viewport3d.markAllDirty(), { passive: true });
+  window.addEventListener('resize', () => viewport3d.markAllDirty());
 
   const transport = new MotionTransportClient({
     onState: handleServerState,
@@ -80,11 +85,15 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
       pieBoneParents: [],
       piePoseBuffer: new Float32Array(256 * 3),
       piePoseCount: 0,
+      piePoseSeq: 0,
       hasPiePose: false,
       lastUseLivePose: false,
       liveModeFlipCount: 0,
       lastPieFrame: null,
       lastFrameSummary: null,
+      docLoadNonce: 0,
+      lastHeadSig: '',
+      lastGraphRev: -1,
       dom: null,
       graphEditor: null,
       timelinePanel: null,
@@ -93,10 +102,13 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
     return rt;
   }
 
-  async function loadCharacterDocForSlot(rt, fileName, resetFsm = true) {
+  async function loadCharacterDocForSlot(rt, fileName, resetFsm = true, forceManual = false) {
+    if (rt.pieConnected && !forceManual) return;
+    const nonce = ++rt.docLoadNonce;
     rt.characterFile = fileName;
     try {
       const doc = await transport.getJson(`/api/doc?file=${encodeURIComponent(fileName)}`);
+      if (nonce !== rt.docLoadNonce || (rt.pieConnected && !forceManual)) return;
       if (!doc.ok) {
         setStatus(`문서 로드 실패: ${fileName}`);
         return;
@@ -110,12 +122,14 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
       if (resetFsm) rt.fsm.reset();
 
       const sc = await viewport3d.ensureCharacterAsset(rt.id, rt.characterAsset, doc.character?.assetUrl || null);
+      if (nonce !== rt.docLoadNonce || (rt.pieConnected && !forceManual)) return;
       if (sc?.clipDurations?.size) {
         rt.fsm.setClipDurations(sc.clipDurations);
       }
       if (!rt.pieConnected && sc) {
         const clipName = rt.bindings[rt.fsm.state] || rt.fsm.state;
         sc.playClip(clipName, 0.0, true, rt.playbackSpeed);
+        sc.markDirty();
       }
       rt.graphEditor?.setData({
         graph: rt.graph,
@@ -129,6 +143,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
         state.selectedFile = fileName;
         renderLockBar(state.serverData);
       }
+      renderSlotHead(rt);
       renderSlotDynamic(rt);
       setStatus(`${rt.label}: ${fileName} (${Object.keys(rt.graph.nodes || {}).length} states · ${sc?.bones?.length || 0} bones)`);
     } catch (err) {
@@ -309,7 +324,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
 
     // Character select
     els.charSelect.addEventListener('change', (e) => {
-      loadCharacterDocForSlot(rt, e.target.value, true);
+      loadCharacterDocForSlot(rt, e.target.value, true, true);
     });
 
     // PIE instance select
@@ -366,12 +381,14 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
       } else if (vpDrag.mode === 'dolly') {
         sc.cam.dist = Math.max(0.4, Math.min(25, sc.cam.dist * Math.exp(dy * 0.006)));
       }
+      sc.markDirty();
     });
     els.vpWrap.addEventListener('pointerup', () => { vpDrag = null; });
     els.vpWrap.addEventListener('wheel', (e) => {
       e.preventDefault();
       const sc = viewport3d.getOrCreateScene(rt.id);
       sc.cam.dist = Math.max(0.4, Math.min(25, sc.cam.dist * (e.deltaY > 0 ? 1.12 : 0.89)));
+      sc.markDirty();
     }, { passive: false });
 
     els.vpWrap.querySelectorAll('[data-ov]').forEach((btn) => {
@@ -380,15 +397,19 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
         const sc = viewport3d.getOrCreateScene(rt.id);
         sc.overlays[key] = !sc.overlays[key];
         btn.classList.toggle('on', sc.overlays[key]);
+        sc.markDirty();
       });
     });
     els.vpWrap.querySelector('[data-cam-act="track"]')?.addEventListener('click', (e) => {
       const sc = viewport3d.getOrCreateScene(rt.id);
       sc.cam.tracking = !sc.cam.tracking;
       e.currentTarget.classList.toggle('on', sc.cam.tracking);
+      sc.markDirty();
     });
     els.vpWrap.querySelector('[data-cam-act="fit"]')?.addEventListener('click', () => {
-      viewport3d.getOrCreateScene(rt.id).zoomToAabb();
+      const sc = viewport3d.getOrCreateScene(rt.id);
+      sc.zoomToAabb();
+      sc.markDirty();
     });
 
     // Panel Tabs
@@ -610,7 +631,6 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
   function renderSlotHead(rt) {
     const els = rt.dom;
     if (!els) return;
-    els.title.textContent = `${rt.label}${rt.dirty ? ' *' : ''}`;
 
     // Populate character options once
     if (state.characters.length && els.charSelect.options.length !== state.characters.length) {
@@ -622,12 +642,18 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
     }
 
     const activeState = rt.pieConnected ? (rt.lastPieFrame?.state || rt.pieInstanceId) : (rt.fsm.state || 'Idle');
+    const sc = viewport3d.getOrCreateScene(rt.id);
+    const boneCount = rt.pieConnected ? rt.pieBones.length : sc.bones.length;
+    const stateCount = Object.keys(rt.graph.nodes || {}).length;
+    const headSig = `${rt.label}|${rt.dirty ? 1 : 0}|${rt.pieConnected ? 1 : 0}|${rt.pieInstanceId}|${activeState}|${boneCount}|${rt.pieFps}|${stateCount}|${rt.characterAsset}`;
+    if (rt.lastHeadSig === headSig) return;
+    rt.lastHeadSig = headSig;
+
+    els.title.textContent = `${rt.label}${rt.dirty ? ' *' : ''}`;
     els.stateBadge.textContent = activeState;
     els.stateBadge.className = `slot-state-badge ${rt.pieConnected ? 'live' : ''}`;
     els.card.className = `slot-card ${rt.pieConnected ? 'live' : ''}`;
 
-    const sc = viewport3d.getOrCreateScene(rt.id);
-    const boneCount = rt.pieConnected ? rt.pieBones.length : sc.bones.length;
     els.hudLeft.className = `hud-chip ${rt.pieConnected ? '' : 'offline'}`;
     els.hudLeft.textContent = rt.pieConnected
       ? `PIE·LIVE · ${rt.pieInstanceId} · ${activeState}`
@@ -635,7 +661,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
     els.hudRight.className = `hud-chip ${rt.pieConnected ? '' : 'offline'}`;
     els.hudRight.textContent = rt.pieConnected
       ? `${boneCount} bones · ${rt.pieFps}Hz`
-      : `${boneCount} bones · ${Object.keys(rt.graph.nodes || {}).length} states`;
+      : `${boneCount} bones · ${stateCount} states`;
   }
 
   function renderSlotDynamic(rt) {
@@ -934,6 +960,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
         rt.piePoseBuffer.set(poseFrame.global_pose.subarray(0, len));
         rt.piePoseCount = Math.floor(len / 3);
         rt.hasPiePose = true;
+        rt.piePoseSeq++;
       }
       rt.lastPieFrame = {
         ...(rt.lastPieFrame || {}),
@@ -942,7 +969,6 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
         position: [...poseFrame.position],
         yaw: poseFrame.yaw,
       };
-      renderSlotHead(rt);
     }
   }
 
@@ -962,6 +988,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
     if (!data) return;
     state.serverData = data;
     if (Array.isArray(data.characters)) state.characters = data.characters;
+    if (Array.isArray(data.files) && data.files.length) state.files = data.files;
 
     const serverSlots = data.slots || [];
     for (const sm of serverSlots) {
@@ -969,7 +996,14 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
       if (!rt) {
         rt = createSlotRuntime(sm);
         ensureSlotDom(rt);
-        loadCharacterDocForSlot(rt, rt.characterFile, true);
+        if (!sm.connected) {
+          loadCharacterDocForSlot(rt, rt.characterFile, true);
+        } else if (sm.graph?.nodes && Object.keys(sm.graph.nodes).length > 0) {
+          rt.graph = sm.graph;
+          rt.bindings = sm.bindings || rt.bindings;
+          rt.graphEditor?.setData({ graph: rt.graph, bindings: rt.bindings, activeState: sm.lastFrame?.state || rt.graph.start, lastWinner: sm.lastFrame?.winner || '' });
+          rt.graphEditor?.zoomExtents(false);
+        }
       }
       const wasConnected = rt.pieConnected;
       const prevInstance = rt.pieInstanceId;
@@ -979,8 +1013,8 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
       rt.pieHost = sm.host || '127.0.0.1';
       rt.piePort = sm.port || 0;
       rt.pieFps = sm.fps || 0;
-      rt.pieBones = sm.bones || [];
-      rt.pieBoneParents = sm.boneParents || [];
+      if (Array.isArray(sm.bones)) rt.pieBones = sm.bones;
+      if (Array.isArray(sm.boneParents)) rt.pieBoneParents = sm.boneParents;
       rt.recording = rt.pieConnected ? Boolean(sm.recording) : rt.recording;
       rt.movieLoaded = rt.pieConnected ? Boolean(sm.movieLoaded) : rt.movieLoaded;
       if (rt.pieConnected && Array.isArray(sm.timelineFrames)) rt.pieTimelineFrames = sm.timelineFrames;
@@ -988,10 +1022,13 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
 
       // Sync PIE graph when newly connected or switched instance so Graph View reflects live actor
       if (rt.pieConnected && (!wasConnected || prevInstance !== rt.pieInstanceId)) {
+        rt.docLoadNonce++;
         rt.hasPiePose = false;
         rt.piePoseCount = 0;
+        rt.piePoseSeq++;
         const sc = viewport3d.getOrCreateScene(rt.id);
         sc._framedLiveMode = false;
+        sc.markDirty();
         if (sm.graph?.nodes && Object.keys(sm.graph.nodes).length > 0) {
           rt.graph = sm.graph;
           rt.bindings = sm.bindings || rt.bindings;
@@ -1001,6 +1038,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
       } else if (!rt.pieConnected && wasConnected) {
         rt.hasPiePose = false;
         rt.piePoseCount = 0;
+        rt.piePoseSeq++;
         rt.lastPieFrame = null;
         loadCharacterDocForSlot(rt, rt.characterFile, true);
       }
@@ -1012,6 +1050,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
           for (let i = 0; i < len; i++) rt.piePoseBuffer[i] = Number(sm.lastFrame.global_pose[i]) || 0;
           rt.piePoseCount = Math.floor(len / 3);
           rt.hasPiePose = true;
+          rt.piePoseSeq++;
         }
         const { global_pose: _gp, pose: _lp, ...metaOnly } = sm.lastFrame;
         rt.lastPieFrame = { ...(rt.lastPieFrame || {}), ...metaOnly };
@@ -1053,10 +1092,20 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
     }
 
     // Visibility per mode
-    slotsContainer.className = `slots-container ${state.viewMode === 'split' ? 'mode-split' : 'mode-single'}`;
+    const nextClass = `slots-container ${state.viewMode === 'split' ? 'mode-split' : 'mode-single'}`;
+    if (slotsContainer.className !== nextClass) slotsContainer.className = nextClass;
     for (const rt of slotsMap.values()) {
       ensureSlotDom(rt);
-      rt.dom.card.hidden = state.viewMode === 'single' && rt.id !== state.activeSlotId;
+      const shouldHide = state.viewMode === 'single' && rt.id !== state.activeSlotId;
+      if (rt.dom.card.hidden !== shouldHide) {
+        rt.dom.card.hidden = shouldHide;
+        viewport3d.markAllDirty();
+      }
+    }
+    if (state.lastViewMode !== state.viewMode || state.lastSlotCount !== slotsMap.size) {
+      state.lastViewMode = state.viewMode;
+      state.lastSlotCount = slotsMap.size;
+      viewport3d.markAllDirty();
     }
 
     // Topbar PIE pill
@@ -1074,13 +1123,21 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
 
     // Slot Tabs Bar
     const tabsBar = document.getElementById('slot-tabs-bar');
-    tabsBar.innerHTML = serverSlots.map((s) => {
-      const act = state.viewMode === 'single' && s.id === state.activeSlotId ? 'active' : '';
+    const tabsSig = `${state.viewMode}|${state.activeSlotId}|${serverSlots.map((s) => {
       const rt = slotsMap.get(s.id);
       const subLbl = s.connected ? ` · ${s.subscribedId}` : ` · ${rt?.characterAsset || 'Hero'}`;
-      const closeBtn = serverSlots.length > 1 ? `<span class="tab-close" data-remove-slot="${s.id}" title="슬롯 닫기">✕</span>` : '';
-      return `<button type="button" class="slot-tab ${act} ${s.connected ? 'live' : ''}" data-select-slot="${s.id}"><span class="tab-dot"></span><span>${s.label}${subLbl}</span>${closeBtn}</button>`;
-    }).join('');
+      return `${s.id}:${s.label}:${s.connected ? 1 : 0}:${subLbl}`;
+    }).join(',')}`;
+    if (tabsBar && tabsBar.dataset.sig !== tabsSig) {
+      tabsBar.dataset.sig = tabsSig;
+      tabsBar.innerHTML = serverSlots.map((s) => {
+        const act = state.viewMode === 'single' && s.id === state.activeSlotId ? 'active' : '';
+        const rt = slotsMap.get(s.id);
+        const subLbl = s.connected ? ` · ${s.subscribedId}` : ` · ${rt?.characterAsset || 'Hero'}`;
+        const closeBtn = serverSlots.length > 1 ? `<span class="tab-close" data-remove-slot="${s.id}" title="슬롯 닫기">✕</span>` : '';
+        return `<button type="button" class="slot-tab ${act} ${s.connected ? 'live' : ''}" data-select-slot="${s.id}"><span class="tab-dot"></span><span>${s.label}${subLbl}</span>${closeBtn}</button>`;
+      }).join('');
+    }
 
     renderLockBar(data);
     renderQaDrawer(data);
@@ -1107,21 +1164,23 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
       qaStatus.textContent = `최근 검증: ${s.timestamp || '완료'}`;
     }
     const strip = document.getElementById('evidence-strip');
-    const evList = data.evidence || [];
-    if (strip && strip.dataset.count !== String(evList.length)) {
-      strip.dataset.count = String(evList.length);
-      strip.innerHTML = evList.map((ev) => `
-        <div class="evidence-card" data-ev-url="${ev.url}" data-ev-title="${ev.title}">
-          <img src="${ev.url}" alt="${ev.title}" loading="lazy" />
-          <div class="cap">${ev.title}</div>
-        </div>
-      `).join('');
+    if (strip && Array.isArray(data.evidence)) {
+      const evList = data.evidence;
+      if (strip.dataset.count !== String(evList.length)) {
+        strip.dataset.count = String(evList.length);
+        strip.innerHTML = evList.map((ev) => `
+          <div class="evidence-card" data-ev-url="${ev.url}" data-ev-title="${ev.title}">
+            <img src="${ev.url}" alt="${ev.title}" loading="lazy" />
+            <div class="cap">${ev.title}</div>
+          </div>
+        `).join('');
+      }
     }
   }
 
   function renderLockBar(data) {
     if (!data) return;
-    const files = data.files || ['Hero.json', 'RallyPlayer.json'];
+    const files = (Array.isArray(data.files) && data.files.length ? data.files : state.files) || ['Hero.json', 'RallyPlayer.json'];
     if (!files.includes(state.selectedFile) && files.length) state.selectedFile = files[0];
     const fileSel = document.getElementById('lock-file-select');
     if (fileSel && fileSel.options.length !== files.length) {
@@ -1210,6 +1269,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
       else if (state.layoutPreset === 'Debug') switchSlotTab(active, 'internal');
     }
     requestAnimationFrame(() => {
+      viewport3d.markAllDirty();
       for (const rt of slotsMap.values()) {
         rt.graphEditor?.render();
         rt.timelinePanel?.render();
@@ -1434,35 +1494,41 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
 
     // 3D Viewport WASDQZ / T / Y
     const sc = viewport3d.getOrCreateScene(rt.id);
-    if (k === 't') { sc.cam.tracking = !sc.cam.tracking; return; }
-    if (k === 'y') { sc.zoomToAabb(); return; }
+    if (k === 't') { sc.cam.tracking = !sc.cam.tracking; sc.markDirty(); return; }
+    if (k === 'y') { sc.zoomToAabb(); sc.markDirty(); return; }
     const step = 0.16;
-    if (k === 'w') sc.cam.dist = Math.max(0.4, sc.cam.dist - step);
-    else if (k === 's') sc.cam.dist = Math.min(25, sc.cam.dist + step);
-    else if (k === 'a') sc.cam.target.x -= step * Math.cos(sc.cam.yaw);
-    else if (k === 'd') sc.cam.target.x += step * Math.cos(sc.cam.yaw);
-    else if (k === 'q') sc.cam.target.y += step;
-    else if (k === 'z') sc.cam.target.y -= step;
+    if (k === 'w') { sc.cam.dist = Math.max(0.4, sc.cam.dist - step); sc.markDirty(); }
+    else if (k === 's') { sc.cam.dist = Math.min(25, sc.cam.dist + step); sc.markDirty(); }
+    else if (k === 'a') { sc.cam.target.x -= step * Math.cos(sc.cam.yaw); sc.markDirty(); }
+    else if (k === 'd') { sc.cam.target.x += step * Math.cos(sc.cam.yaw); sc.markDirty(); }
+    else if (k === 'q') { sc.cam.target.y += step; sc.markDirty(); }
+    else if (k === 'z') { sc.cam.target.y -= step; sc.markDirty(); }
   });
 
   // Main 60Hz Shared WebGL2 + Standalone FSM Animation Loop
   let lastTs = performance.now();
   let uiAccum = 0;
-  let fpsCount = 0;
+  let rafCount = 0;
+  let drawCount = 0;
   let fpsStart = performance.now();
   let currentRenderFps = 60;
+  let currentRafFps = 60;
 
   function frameLoop(now) {
     const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
-    fpsCount++;
+    rafCount++;
     if (now - fpsStart >= 1000) {
-      currentRenderFps = Math.round((fpsCount * 1000) / (now - fpsStart));
-      fpsCount = 0;
+      const elapsed = now - fpsStart;
+      currentRenderFps = Math.round((drawCount * 1000) / elapsed);
+      currentRafFps = Math.round((rafCount * 1000) / elapsed);
+      drawCount = 0;
+      rafCount = 0;
       fpsStart = now;
     }
 
     const visibleIds = [];
+    let anyDirty = false;
     for (const rt of slotsMap.values()) {
       if (state.viewMode === 'single' && rt.id !== state.activeSlotId) continue;
       visibleIds.push(rt.id);
@@ -1475,12 +1541,12 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
           if (mf) {
             rt.lastFrameSummary = mf;
             if (sc.bones.length > 0 && mf.clip) sc.seekClipTime(mf.clip, mf.state_time || 0, true);
-            sc.syncOverlaysAndPose({ paused: true, stateName: mf.state, movieFrame: sc.bones.length === 0 && mf.global_pose ? mf : null });
+            if (sc.syncOverlaysAndPose({ paused: true, stateName: mf.state, movieFrame: sc.bones.length === 0 && mf.global_pose ? mf : null })) anyDirty = true;
           }
         } else if (rt.movieLoaded) {
           const mf = rt.ring.getFrame(rt.movieCursor);
           if (sc.bones.length > 0 && mf?.clip) sc.seekClipTime(mf.clip, mf.state_time || 0, true);
-          sc.syncOverlaysAndPose({ paused: true, stateName: mf?.state || rt.fsm.state, movieFrame: sc.bones.length === 0 && mf?.global_pose ? mf : null });
+          if (sc.syncOverlaysAndPose({ paused: true, stateName: mf?.state || rt.fsm.state, movieFrame: sc.bones.length === 0 && mf?.global_pose ? mf : null })) anyDirty = true;
         } else {
           const dt = rt.playing ? rawDt * rt.playbackSpeed : 0;
           if (dt > 0) {
@@ -1495,7 +1561,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
               }
             }
           }
-          sc.syncOverlaysAndPose({ paused: !rt.playing, dt, stateName: rt.fsm.state });
+          if (sc.syncOverlaysAndPose({ paused: !rt.playing, dt, stateName: rt.fsm.state })) anyDirty = true;
           if (rt.playing && rt.lastFrameSummary) {
             const flatPose = sc.getFlatPoseSlice();
             rt.ring.pushFrame({
@@ -1515,14 +1581,15 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
         const livePose = rt.hasPiePose && rt.piePoseCount > 0
           ? { global_pose: rt.piePoseBuffer.subarray(0, rt.piePoseCount * 3) }
           : null;
-        sc.syncOverlaysAndPose({
+        if (sc.syncOverlaysAndPose({
           paused: false,
           forceLiveMode: true,
+          poseSeq: rt.piePoseSeq,
           stateName: rt.lastPieFrame?.state || '',
           livePose,
           liveBones: rt.pieBones,
           liveParents: rt.pieBoneParents,
-        });
+        })) anyDirty = true;
       }
       if (rt.pieConnected && rt.hasPiePose && sc.useLivePose !== rt.lastUseLivePose) {
         if (rt.lastUseLivePose) rt.liveModeFlipCount++;
@@ -1532,7 +1599,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
       }
     }
 
-    viewport3d.renderVisibleSlots(visibleIds);
+    if (viewport3d.renderVisibleSlots(visibleIds, anyDirty)) drawCount++;
 
     uiAccum += rawDt;
     if (uiAccum >= 0.12) {
@@ -1570,6 +1637,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
     get wsConnected() { return transport.wsConnected; },
     get transportMode() { return transport.mode; },
     get fps() { return currentRenderFps; },
+    get rafFps() { return currentRafFps; },
     get viewMode() { return state.viewMode; },
     get layoutPreset() { return state.layoutPreset; },
     get activeSlotId() { return state.activeSlotId; },
@@ -1601,7 +1669,7 @@ import { TimelineCanvasPanel, HAT_COLORS } from '/modules/timeline_canvas.js';
     },
     selectCharacter: (slotId, fileName) => {
       const rt = slotsMap.get(slotId || state.activeSlotId);
-      return rt ? loadCharacterDocForSlot(rt, fileName, true) : null;
+      return rt ? loadCharacterDocForSlot(rt, fileName, true, true) : null;
     },
     switchTab: (slotId, tab) => {
       const rt = slotsMap.get(slotId || state.activeSlotId);
