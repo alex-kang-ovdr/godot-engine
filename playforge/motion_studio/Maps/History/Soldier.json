@@ -170,6 +170,16 @@
     {
       "tool": "map_graph",
       "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/soldier_behavior.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
         "op": "rig",
         "left": "Ankle_L",
         "right": "Ankle_R",
@@ -1127,6 +1137,140 @@
     {
       "tool": "map_graph",
       "arguments": {
+        "op": "state_script",
+        "id": "Breathe",
+        "on_activate": "on_idle_activate",
+        "on_pre_update": "on_idle_update",
+        "on_generate": "on_locomotion_generate",
+        "on_handle_event": "on_handle_soldier_event"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "LookAround",
+        "on_pre_update": "on_locomotion_update"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Patrol",
+        "on_pre_update": "on_locomotion_update"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "InspectWeapon",
+        "on_activate": "on_inspect_weapon_activate",
+        "on_deactivate": "on_inspect_weapon_deactivate"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "IdleToMove",
+        "on_activate": "on_idle_to_move_activate"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Move",
+        "on_pre_update": "on_locomotion_update",
+        "on_generate": "on_locomotion_generate"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Jog",
+        "on_pre_update": "on_locomotion_update",
+        "on_generate": "on_locomotion_generate"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Run",
+        "on_pre_update": "on_locomotion_update",
+        "on_generate": "on_locomotion_generate"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Turn180Run",
+        "on_pre_update": "on_locomotion_update",
+        "on_generate": "on_locomotion_generate"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "KneelAndAim",
+        "on_activate": "on_kneel_aim_activate",
+        "on_pre_update": "on_kneel_aim_update",
+        "on_generate": "on_kneel_aim_generate",
+        "on_deactivate": "on_kneel_aim_deactivate",
+        "on_handle_event": "on_handle_soldier_event"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Death",
+        "on_activate": "on_activate_death",
+        "on_handle_event": "on_handle_soldier_event"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Ragdoll",
+        "on_activate": "on_activate_ragdoll",
+        "on_handle_event": "on_handle_soldier_event"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
         "op": "link",
         "id": "BreatheToMove",
         "from": "Breathe",
@@ -1486,7 +1630,7 @@
       "delay": 0.0
     }
   ],
-  "cursor": 122,
+  "cursor": 135,
   "theme": {
     "label": "Soldier · FireTeamLeader",
     "color": "5fabe5",

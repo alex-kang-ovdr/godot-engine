@@ -143,6 +143,16 @@
     {
       "tool": "map_graph",
       "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/ninja_behavior.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
         "op": "rig",
         "left": "Bip01 L Foot",
         "right": "Bip01 R Foot",
@@ -809,6 +819,137 @@
     {
       "tool": "map_graph",
       "arguments": {
+        "op": "state_script",
+        "id": "Idle",
+        "on_activate": "on_activate_idle",
+        "on_pre_update": "on_update_idle",
+        "on_deactivate": "on_deactivate_idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Walk",
+        "on_pre_update": "on_update_alive",
+        "on_generate": "on_generate_locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Run",
+        "on_pre_update": "on_update_alive",
+        "on_generate": "on_generate_locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "RunBlend",
+        "on_pre_update": "on_update_alive",
+        "on_generate": "on_generate_locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Jump",
+        "on_pre_update": "on_update_alive"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "InAir",
+        "on_pre_update": "on_update_alive"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "FightIdle",
+        "on_activate": "on_activate_combat",
+        "on_handle_event": "on_handle_combat_event",
+        "on_deactivate": "on_deactivate_combat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "KickLeft",
+        "on_activate": "on_activate_combat",
+        "on_handle_event": "on_handle_combat_event",
+        "on_deactivate": "on_deactivate_combat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "KickRight",
+        "on_activate": "on_activate_combat",
+        "on_handle_event": "on_handle_combat_event",
+        "on_deactivate": "on_deactivate_combat"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Knockdown",
+        "on_activate": "on_activate_knockdown"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "GetupFront",
+        "on_activate": "on_activate_getup"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "GetupBack",
+        "on_activate": "on_activate_getup"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
         "op": "link",
         "id": "to_walk",
         "from": "Idle",
@@ -1274,7 +1415,7 @@
       "delay": 0.0
     }
   ],
-  "cursor": 101,
+  "cursor": 114,
   "theme": {
     "label": "Ninja · Getup & Combat",
     "color": "ff9f43",

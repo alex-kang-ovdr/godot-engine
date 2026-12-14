@@ -100,9 +100,11 @@ func start():
 	add_child(hud)
 	var caption := Label.new()
 	caption.name = "State"
-	caption.position = Vector2(16,16)
-	caption.add_theme_color_override("font_outline_color",Color("102136"))
-	caption.add_theme_constant_override("outline_size",6)
+	caption.position = Vector2(10, 8)
+	caption.add_theme_font_size_override("font_size", 12)
+	caption.add_theme_color_override("font_color", Color("d8ecff"))
+	caption.add_theme_color_override("font_outline_color", Color("0c1724"))
+	caption.add_theme_constant_override("outline_size", 4)
 	hud.add_child(caption)
 	var hints := PackedStringArray()
 	var captions := {"crouch":" ×2  구르기","camera":"  시점","ragdoll":"  래그돌"}

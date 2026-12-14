@@ -52,6 +52,95 @@ var _delayed_choice := {}
 var _live_instance_id := ""
 var _live_event_override: Callable
 
+# Native GDScript Behavior Script (hkbScriptGenerator parity)
+var behavior_script: RefCounted = null
+var behavior_script_path := ""
+var behavior_script_enabled := true
+var script_stats := {"activate": 0, "pre_update": 0, "generate": 0, "handle_event": 0, "deactivate": 0, "last_hook": "", "last_state": "", "last_error": ""}
+var script_logs: Array = []
+var _script_event_tick := -1
+var _script_event_name := ""
+
+func _reset_script_stats():
+	script_stats = {"activate": 0, "pre_update": 0, "generate": 0, "handle_event": 0, "deactivate": 0, "last_hook": "", "last_state": "", "last_error": ""}
+	script_logs.clear()
+	_script_event_tick = -1
+	_script_event_name = ""
+
+func _reload_behavior_script():
+	var spec: Dictionary = graph.get("script", {}) if graph.get("script") is Dictionary else {}
+	var path: String = str(spec.get("path", "")).strip_edges()
+	behavior_script_enabled = bool(spec.get("enabled", true))
+	if path == "":
+		behavior_script = null
+		behavior_script_path = ""
+		_reset_script_stats()
+		return
+	if not Graph.valid_script_path(path):
+		behavior_script = null
+		behavior_script_path = path
+		script_stats.last_error = "Invalid script path: " + path
+		return
+	if not ResourceLoader.exists(path):
+		behavior_script = null
+		behavior_script_path = path
+		script_stats.last_error = "Missing GDScript: " + path
+		return
+	var res = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_REUSE)
+	if res == null or not res is Script or not res.can_instantiate():
+		behavior_script = null
+		behavior_script_path = path
+		script_stats.last_error = "Failed to load GDScript: " + path
+		return
+	var inst = res.new()
+	if not inst is RefCounted:
+		behavior_script = null
+		behavior_script_path = path
+		script_stats.last_error = "Script must extend RefCounted / MotionBehaviorScript"
+		return
+	behavior_script = inst
+	behavior_script_path = path
+	script_stats.last_error = ""
+
+func reload_behavior_script_live():
+	_reset_script_stats()
+	_reload_behavior_script()
+	if running and state != "":
+		_invoke_state_script("on_activate", state)
+
+func _invoke_state_script(hook: String, target_state: String, arg = null):
+	if not behavior_script_enabled or behavior_script == null or target_state == "":
+		return
+	var node_hooks: Dictionary = graph.nodes.get(target_state, {}).get("script", {})
+	var method_name: String = str(node_hooks.get(hook, "")).strip_edges()
+	if method_name == "":
+		if behavior_script.has_method(hook):
+			method_name = hook
+		else:
+			return
+	if not behavior_script.has_method(method_name):
+		script_stats.last_error = "Method missing: %s.%s" % [behavior_script_path.get_file(), method_name]
+		return
+	match hook:
+		"on_activate":
+			behavior_script.call(method_name, self, target_state)
+			script_stats.activate = int(script_stats.activate) + 1
+		"on_pre_update":
+			behavior_script.call(method_name, self, target_state, float(arg) if arg != null else 0.0)
+			script_stats.pre_update = int(script_stats.pre_update) + 1
+		"on_generate":
+			behavior_script.call(method_name, self, target_state, float(arg) if arg != null else 0.0)
+			script_stats.generate = int(script_stats.generate) + 1
+		"on_handle_event":
+			behavior_script.call(method_name, self, target_state, str(arg) if arg != null else "")
+			script_stats.handle_event = int(script_stats.handle_event) + 1
+		"on_deactivate":
+			behavior_script.call(method_name, self, target_state)
+			script_stats.deactivate = int(script_stats.deactivate) + 1
+	script_stats.last_hook = method_name
+	script_stats.last_state = target_state
+	script_stats.last_error = ""
+
 func set_flag(id: String, enabled) -> bool:
 	return set_variable(id, enabled)
 
@@ -76,6 +165,10 @@ func get_variable(id: String, default_val = null):
 func raise_live_event(event_id: String):
 	trigger = event_id
 	origin = "LIVE"
+	if running and state != "":
+		_script_event_tick = tick
+		_script_event_name = event_id
+		_invoke_state_script("on_handle_event", state, event_id)
 	if _live_event_override.is_valid():
 		_live_event_override.call(event_id)
 
@@ -298,6 +391,7 @@ func rebuild():
 	state_time = 0.0
 	_prev_clip_time = 0.0
 	_fired_acyclic_triggers.clear()
+	_reload_behavior_script()
 
 # HAS 2015.1 Internal State Save / Restore (hkbBehaviorGraph::getInternalStateOfGraph / activateWithInternalState)
 func get_internal_state() -> Dictionary:
@@ -535,6 +629,9 @@ func start():
 			rig.add_child(modifier)
 		modifier.configure(self, graph.rig)
 	rebuild()
+	_reset_script_stats()
+	_reload_behavior_script()
+	_invoke_state_script("on_activate", state)
 	update_camera(1.0)
 
 func _unhandled_input(event):
@@ -598,6 +695,7 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 	var exit_sets: Dictionary = graph.nodes.get(from_state, {}).get("on_exit_set", {})
 	for vk in exit_sets:
 		set_variable(str(vk), exit_sets[vk])
+	_invoke_state_script("on_deactivate", from_state)
 	if from_state != to_state:
 		previous_state = from_state
 	state = to_state
@@ -607,6 +705,7 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 	var enter_sets: Dictionary = graph.nodes.get(to_state, {}).get("on_enter_set", {})
 	for vk in enter_sets:
 		set_variable(str(vk), enter_sets[vk])
+	_invoke_state_script("on_activate", to_state)
 	# Sync variable update for START_STATE_MODE_SYNC
 	var svar: String = str(graph.get("sync_var", ""))
 	if svar != "" and variables.has(svar):
@@ -635,6 +734,17 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 
 func _step_has_state_machine(clip_len: float, delta: float, facts: Dictionary) -> Dictionary:
 	# Shared HAS 2015.1 StateMachine step used by both character_controller.gd and locomotion.gd
+	if behavior_script_enabled and behavior_script != null and state != "":
+		var ev_str: String = str(facts.get("event", ""))
+		if ev_str != "" and not (_script_event_tick == tick and _script_event_name == ev_str):
+			_script_event_tick = tick
+			_script_event_name = ev_str
+			_invoke_state_script("on_handle_event", state, ev_str)
+		_invoke_state_script("on_pre_update", state, delta)
+		for vid in flags:
+			facts["flag:" + vid] = flags[vid]
+		for vid in variables:
+			facts["var:" + vid] = variables[vid]
 	if _transition_remaining > 0.0:
 		_transition_remaining = maxf(0.0, _transition_remaining - delta)
 		if _transition_remaining <= 0.0:
@@ -677,6 +787,7 @@ func _step_has_state_machine(clip_len: float, delta: float, facts: Dictionary) -
 		else:
 			_delayed_choice.clear()
 			_commit_state_transition(before, choice, false)
+	_invoke_state_script("on_generate", state, delta)
 	return choice
 
 func _update_graph_parameters(delta: float, move_input: Vector2):

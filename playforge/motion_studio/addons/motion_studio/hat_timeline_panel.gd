@@ -59,6 +59,7 @@ const FILTER_DEFS := [
 const SPEED_PRESETS := [0.1, 0.25, 0.5, 1.0, 1.5, 2.0]
 
 class TimelineCanvas extends Control:
+	const LEFT_GUTTER := 92.0
 	var panel
 	var pixels_per_frame: float = 12.0
 	var row_height: float = 22.0
@@ -89,14 +90,14 @@ class TimelineCanvas extends Control:
 		custom_minimum_size = Vector2(320, 130)
 
 	func frame_to_x(frame_val: float) -> float:
-		return (frame_val - scroll_frame) * pixels_per_frame + 12.0
+		return (frame_val - scroll_frame) * pixels_per_frame + LEFT_GUTTER
 
 	func x_to_frame(x: float) -> float:
-		return scroll_frame + (x - 12.0) / maxf(0.5, pixels_per_frame)
+		return scroll_frame + (x - LEFT_GUTTER) / maxf(0.5, pixels_per_frame)
 
 	func zoom_extents(total_frames: int):
 		var span := maxf(10.0, float(total_frames + 2))
-		var avail := maxf(80.0, size.x - 24.0)
+		var avail := maxf(80.0, size.x - LEFT_GUTTER - 12.0)
 		pixels_per_frame = clampf(avail / span, 1.5, 64.0)
 		scroll_frame = 0.0
 		scroll_y = 0.0
@@ -158,14 +159,14 @@ class TimelineCanvas extends Control:
 			if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
 				var anchor := x_to_frame(event.position.x)
 				pixels_per_frame = clampf(pixels_per_frame * 1.18, 1.5, 80.0)
-				scroll_frame = maxf(0.0, anchor - (event.position.x - 12.0) / pixels_per_frame)
+				scroll_frame = maxf(0.0, anchor - (event.position.x - LEFT_GUTTER) / pixels_per_frame)
 				queue_redraw()
 				accept_event()
 				return
 			if event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
 				var anchor := x_to_frame(event.position.x)
 				pixels_per_frame = clampf(pixels_per_frame / 1.18, 1.5, 80.0)
-				scroll_frame = maxf(0.0, anchor - (event.position.x - 12.0) / pixels_per_frame)
+				scroll_frame = maxf(0.0, anchor - (event.position.x - LEFT_GUTTER) / pixels_per_frame)
 				queue_redraw()
 				accept_event()
 				return
@@ -223,7 +224,7 @@ class TimelineCanvas extends Control:
 				var delta: Vector2 = event.position - drag_anchor
 				pixels_per_frame = clampf(drag_start_ppf * exp(delta.x * 0.008), 1.5, 80.0)
 				row_height = clampf(drag_start_rh * exp(-delta.y * 0.005), 14.0, 42.0)
-				scroll_frame = maxf(0.0, zoom_anchor_frame - (drag_anchor.x - 12.0) / pixels_per_frame)
+				scroll_frame = maxf(0.0, zoom_anchor_frame - (drag_anchor.x - LEFT_GUTTER) / pixels_per_frame)
 				queue_redraw()
 				accept_event()
 				return
@@ -247,34 +248,37 @@ class TimelineCanvas extends Control:
 			if float(candidate) * pixels_per_frame >= 44.0:
 				step = candidate
 				break
-		var first_frame := maxi(0, int(floor(x_to_frame(0.0))))
+		var first_frame := maxi(0, int(floor(x_to_frame(LEFT_GUTTER))))
 		var last_frame := int(ceil(x_to_frame(w))) + 1
 		var aligned_start := (first_frame / step) * step
 
 		# Ruler background
 		draw_rect(Rect2(0, 0, w, ruler_height), Color("182538"))
 		draw_line(Vector2(0, ruler_height), Vector2(w, ruler_height), Color("2f4662"), 1.0)
+		draw_string(font, Vector2(8.0, 15.0), "Frame", HORIZONTAL_ALIGNMENT_LEFT, LEFT_GUTTER - 10.0, 11, Color("8da5be"))
 
 		# Vertical frame gridlines + ruler ticks
 		for f in range(aligned_start, last_frame + step, step):
 			var gx := frame_to_x(float(f))
-			if gx < -20.0 or gx > w + 20.0:
+			if gx < LEFT_GUTTER - 4.0 or gx > w + 20.0:
 				continue
 			draw_line(Vector2(gx, ruler_height), Vector2(gx, h), Color(0.24, 0.34, 0.46, 0.38), 1.0)
 			draw_line(Vector2(gx, ruler_height - 7.0), Vector2(gx, ruler_height), Color("7b96b4"), 1.0)
 			draw_string(font, Vector2(gx + 3.0, 15.0), str(f), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("b8cde2"))
 
-		# Top pinned 'User Raised Events' track (#B0BAC4 HAT accent band)
+		# Top pinned 'User Raised Events' track (#B0BAC4 HAT accent band) + fixed left label gutter
 		var ev_top := ruler_height
 		draw_rect(Rect2(0, ev_top, w, event_track_height), Color(0.690, 0.729, 0.769, 0.24))
 		draw_line(Vector2(0, ev_top + event_track_height), Vector2(w, ev_top + event_track_height), Color("536982"), 1.0)
-		draw_string(font, Vector2(6.0, ev_top + 16.0), "User Raised Events", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("dce7f2"))
+		draw_rect(Rect2(0, ev_top, LEFT_GUTTER - 4.0, event_track_height), Color("1d2b3c"))
+		draw_line(Vector2(LEFT_GUTTER - 4.0, ev_top), Vector2(LEFT_GUTTER - 4.0, h), Color("334a66"), 1.0)
+		draw_string(font, Vector2(6.0, ev_top + 16.0), "Raised Events", HORIZONTAL_ALIGNMENT_LEFT, LEFT_GUTTER - 12.0, 10, Color("dce7f2"))
 
 		if is_instance_valid(panel):
 			var last_ev_label_x := -1000.0
 			for ev in panel.user_events:
 				var ex := frame_to_x(float(ev.frame))
-				if ex < -80.0 or ex > w + 80.0:
+				if ex < LEFT_GUTTER - 4.0 or ex > w + 80.0:
 					continue
 				var cy := ev_top + event_track_height * 0.5
 				var pts := PackedVector2Array([
@@ -284,7 +288,7 @@ class TimelineCanvas extends Control:
 				draw_colored_polygon(pts, Color("ff9f43"))
 				draw_polyline(pts, Color("101824"), 1.2, true)
 				if ex - last_ev_label_x >= 72.0:
-					draw_string(font, Vector2(ex + 9.0, cy + 4.0), str(ev.name), HORIZONTAL_ALIGNMENT_LEFT, 68.0, 11, Color("ffe2b8"))
+					draw_string(font, Vector2(ex + 9.0, cy + 4.0), str(ev.name), HORIZONTAL_ALIGNMENT_LEFT, 82.0, 11, Color("ffe2b8"))
 					last_ev_label_x = ex
 
 			# Node-flow horizontal bars (exact HAT hex palette)
@@ -296,11 +300,14 @@ class TimelineCanvas extends Control:
 					continue
 				var row_entry: Dictionary = rows[r_idx]
 				var row_bg := Color(0.11, 0.16, 0.24, 0.65) if r_idx % 2 == 0 else Color(0.09, 0.14, 0.21, 0.45)
-				draw_rect(Rect2(0, ry, w, row_height), row_bg)
+				draw_rect(Rect2(LEFT_GUTTER - 4.0, ry, w - (LEFT_GUTTER - 4.0), row_height), row_bg)
+				var row_tag_col: Color = HatShortcuts.NODE_COLORS.get(row_entry.type, Color("#AECAE9"))
+				draw_rect(Rect2(4.0, ry + 3.0, 4.0, row_height - 6.0), row_tag_col)
+				draw_string(font, Vector2(12.0, ry + row_height * 0.5 + 4.0), str(row_entry.type).capitalize(), HORIZONTAL_ALIGNMENT_LEFT, LEFT_GUTTER - 20.0, 10, Color("9cb4cc"))
 				for seg in row_entry.segments:
-					var x0 := frame_to_x(float(seg.start))
+					var x0 := maxf(LEFT_GUTTER, frame_to_x(float(seg.start)))
 					var x1 := maxf(x0 + 6.0, frame_to_x(float(seg.end + 1)))
-					if x1 < 0.0 or x0 > w:
+					if x1 < LEFT_GUTTER or x0 > w:
 						continue
 					var bar_col: Color = HatShortcuts.NODE_COLORS.get(seg.type, Color("#AECAE9"))
 					var rect := Rect2(x0, ry + 1.0, x1 - x0, row_height - 2.0)
@@ -321,9 +328,9 @@ class TimelineCanvas extends Control:
 
 			# Empty hint
 			if rows.is_empty():
-				draw_string(font, Vector2(18.0, ev_top + event_track_height + 34.0),
+				draw_string(font, Vector2(LEFT_GUTTER + 8.0, ev_top + event_track_height + 34.0),
 					"Space: 시뮬레이션 시작   |   Shift+Space: 녹화 시작 -> 종료 시 즉시 Movie 타임라인 스크럽   |   LMB: 프레임 스크럽, MMB: 팬, RMB/휠: 줌",
-					HORIZONTAL_ALIGNMENT_LEFT, w - 32.0, 12, Color("8da5be"))
+					HORIZONTAL_ALIGNMENT_LEFT, maxf(100.0, w - LEFT_GUTTER - 16.0), 12, Color("8da5be"))
 
 			# Yellow Current Frame Cursor (#FDE578 / dragging #FDE500)
 			var cx := frame_to_x(float(panel.current_frame))
@@ -529,6 +536,31 @@ func _mk_btn(parent: Control, caption: String, tip: String, cb: Callable) -> But
 
 func is_movie_loaded() -> bool:
 	return playback_state in [PlaybackState.MOVIE_PLAYING, PlaybackState.MOVIE_PAUSED]
+
+func is_movie_mode() -> bool:
+	return is_movie_loaded()
+
+func current_movie_frame() -> Dictionary:
+	var frames := active_frame_list()
+	if current_frame >= 0 and current_frame < frames.size():
+		return frames[current_frame]
+	return {}
+
+func clear_live_history():
+	live_frames.clear()
+	user_events.clear()
+	_cached_rows.clear()
+	take = TakeClass.new()
+	_pre_movie_pose = {}
+	current_frame = 0
+	movie_accumulator = 0.0
+	_rows_dirty = true
+	if is_instance_valid(canvas):
+		canvas.scroll_frame = 0.0
+		canvas.scroll_y = 0.0
+		canvas.selected_bar_key = ""
+		canvas.queue_redraw()
+	_set_state(PlaybackState.SIMULATION_READY if is_instance_valid(studio) and studio.allowed("play") else PlaybackState.DISABLED)
 
 func is_recording() -> bool:
 	return playback_state == PlaybackState.RECORDING
@@ -1035,6 +1067,11 @@ func sample_physics_tick():
 			if nd_def.has("selector"):
 				frame_selector = str(nd_def.selector.get("var_id", ""))
 		var rag_active: bool = actor.get("physical") != null and not actor.physical.bodies.is_empty()
+		var script_hook: String = ""
+		if actor.graph.nodes.has(actor.state):
+			var sh_dict: Dictionary = actor.graph.nodes[actor.state].get("script", {})
+			if not sh_dict.is_empty():
+				script_hook = ", ".join(sh_dict.values())
 		var entry := {
 			"tick": actor.tick,
 			"state": actor.state,
@@ -1044,6 +1081,7 @@ func sample_physics_tick():
 			"blend_mode": str(node_def.get("blend", {}).get("mode", "")),
 			"selector_var": frame_selector,
 			"layer_clip": str(node_def.get("layer", {}).get("clip", "")),
+			"script_hook": script_hook,
 			"ragdoll": rag_active,
 			"winner": "",
 			"event": "",
@@ -1053,7 +1091,7 @@ func sample_physics_tick():
 			entry.winner = trace.winner
 			entry.event = trace.event
 			if trace.event != "":
-				user_events.append({"frame": live_frames.size(), "name": trace.event})
+				record_user_event(trace.event, live_frames.size())
 		live_frames.append(entry)
 		if live_frames.size() > 600:
 			live_frames.pop_front()
@@ -1141,6 +1179,11 @@ func get_filtered_rows() -> Array:
 		var blend_mode: String = str(f.get("blend_mode", actor.graph.nodes.get(st, {}).get("blend", {}).get("mode", "") if is_instance_valid(actor) else ""))
 		var selector_var: String = str(f.get("selector_var", actor.graph.nodes.get(st, {}).get("selector", {}).get("var_id", "") if is_instance_valid(actor) else ""))
 		var layer_clip: String = str(f.get("layer_clip", actor.graph.nodes.get(st, {}).get("layer", {}).get("clip", "") if is_instance_valid(actor) else ""))
+		var script_hook: String = str(f.get("script_hook", ""))
+		if script_hook == "" and is_instance_valid(actor) and actor.graph.nodes.has(st):
+			var sh: Dictionary = actor.graph.nodes[st].get("script", {})
+			if not sh.is_empty():
+				script_hook = ", ".join(sh.values())
 		var winner: String = str(f.get("winner", ""))
 		var rag_on: bool = bool(f.get("ragdoll", false))
 
@@ -1157,6 +1200,8 @@ func get_filtered_rows() -> Array:
 			add_span.call("blend:" + st, "blend", "Blend Generator", "Blend (" + blend_mode + "): " + st, st, i)
 		if layer_clip != "":
 			add_span.call("layer:" + st, "blend", "Layer Generator", "Layer: " + layer_clip, st, i)
+		if script_hook != "":
+			add_span.call("script:" + st, "script", "GDScript Behavior Hook", "GDScript: " + script_hook, st, i)
 		if winner != "":
 			add_span.call("trans:" + winner, "transition", "Transition Effect", "Transition: " + winner, st, i)
 		if rag_on:

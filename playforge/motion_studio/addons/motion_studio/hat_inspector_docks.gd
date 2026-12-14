@@ -24,6 +24,7 @@ var reviews_panel: VBoxContainer
 var output_panel: VBoxContainer
 var rebuild_panel: VBoxContainer
 var find_panel: VBoxContainer
+var script_panel: VBoxContainer
 
 var _active_tree: Tree
 var _internal_tree: Tree
@@ -44,6 +45,14 @@ var _find_input: LineEdit
 var _find_tree: Tree
 var _btn_snapshot: Button
 var _btn_restore: Button
+var _script_path_lbl: Label
+var _script_enabled_chk: CheckBox
+var _script_stats_lbl: Label
+var _script_hooks_tree: Tree
+var _script_code_view: TextEdit
+var _script_log_view: RichTextLabel
+var _last_script_path_loaded: String = ""
+var _last_script_hooks_sig: String = ""
 
 var _last_events_sig: String = ""
 var _last_vars_sig: String = ""
@@ -61,6 +70,7 @@ func build_all(owner_studio):
 	studio = owner_studio
 	_build_active_nodes()
 	_build_internal_state()
+	_build_script_panel()
 	_build_events()
 	_build_variables()
 	_build_reviews()
@@ -143,7 +153,7 @@ func _build_events():
 	events_panel = VBoxContainer.new()
 	events_panel.name = "Events"
 	events_panel.add_theme_constant_override("separation", 4)
-	_header(events_panel, "Events (Shift+E)  ·  로컬 / PIE 실시간 이벤트 발송")
+	_header(events_panel, "Events (Shift+E) · 실시간 이벤트").clip_text = true
 	var custom_row := HBoxContainer.new()
 	custom_row.add_theme_constant_override("separation", 4)
 	events_panel.add_child(custom_row)
@@ -178,20 +188,24 @@ func _build_variables():
 	variables_panel = VBoxContainer.new()
 	variables_panel.name = "Variables"
 	variables_panel.add_theme_constant_override("separation", 4)
-	_header(variables_panel, "Variables (Shift+V)  ·  HAS 타입 변수 (bool/int/float)")
+	var vh := _header(variables_panel, "Variables (Shift+V) · HAS 변수")
+	vh.clip_text = true
 	var add_row := HBoxContainer.new()
 	add_row.add_theme_constant_override("separation", 4)
 	variables_panel.add_child(add_row)
 	_var_name_edit = LineEdit.new()
 	_var_name_edit.placeholder_text = "변수명"
+	_var_name_edit.custom_minimum_size.x = 40
 	_var_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_row.add_child(_var_name_edit)
 	_var_type_picker = OptionButton.new()
+	_var_type_picker.custom_minimum_size.x = 58
 	for vt in Graph.VAR_TYPES:
 		_var_type_picker.add_item(vt)
 	add_row.add_child(_var_type_picker)
 	var btn_add := Button.new()
-	btn_add.text = "+Add"
+	btn_add.text = "+"
+	btn_add.tooltip_text = "변수 추가"
 	btn_add.pressed.connect(func():
 		var actor = studio.builder.actor
 		var pie_on: bool = studio.has_method("is_pie_attached") and studio.is_pie_attached()
@@ -227,6 +241,7 @@ func _build_variables():
 
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	variables_panel.add_child(scroll)
 	_vars_list = VBoxContainer.new()
 	_vars_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -344,6 +359,158 @@ func _build_find_results():
 			node_selected.emit(item.get_metadata(0), true))
 	find_panel.add_child(_find_tree)
 
+func _build_script_panel():
+	script_panel = VBoxContainer.new()
+	script_panel.name = "GDScript"
+	script_panel.add_theme_constant_override("separation", 4)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	script_panel.add_child(top)
+	_header(top, "GDScript Hooks", "f0f078")
+	_script_path_lbl = Label.new()
+	_script_path_lbl.text = "(연결된 스크립트 없음)"
+	_script_path_lbl.add_theme_color_override("font_color", Color("b8d0e8"))
+	_script_path_lbl.add_theme_font_size_override("font_size", 12)
+	_script_path_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_script_path_lbl.clip_text = true
+	top.add_child(_script_path_lbl)
+
+	_script_stats_lbl = Label.new()
+	_script_stats_lbl.text = "calls: 0"
+	_script_stats_lbl.add_theme_color_override("font_color", Color("74f3d0"))
+	_script_stats_lbl.add_theme_font_size_override("font_size", 12)
+	top.add_child(_script_stats_lbl)
+
+	_script_enabled_chk = CheckBox.new()
+	_script_enabled_chk.text = "Enabled"
+	_script_enabled_chk.button_pressed = true
+	_script_enabled_chk.toggled.connect(func(on: bool):
+		var actor = studio.builder.actor if is_instance_valid(studio) else null
+		if is_instance_valid(actor):
+			actor.behavior_script_enabled = on
+			if actor.graph.get("script") is Dictionary:
+				actor.graph.script.enabled = on
+			_refresh_script_panel())
+	top.add_child(_script_enabled_chk)
+
+	var btn_reload := Button.new()
+	btn_reload.text = "Reload"
+	btn_reload.pressed.connect(func():
+		var actor = studio.builder.actor if is_instance_valid(studio) else null
+		if is_instance_valid(actor) and actor.has_method("reload_behavior_script_live"):
+			actor.reload_behavior_script_live()
+			_last_script_path_loaded = ""
+			_last_script_hooks_sig = ""
+			_refresh_script_panel()
+			log_output("GDScript 리로드 완료: " + str(actor.behavior_script_path)))
+	top.add_child(btn_reload)
+
+	var split := HSplitContainer.new()
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	script_panel.add_child(split)
+
+	_script_hooks_tree = Tree.new()
+	_script_hooks_tree.custom_minimum_size.x = 340
+	_script_hooks_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_script_hooks_tree.columns = 3
+	_script_hooks_tree.column_titles_visible = true
+	_script_hooks_tree.hide_root = true
+	_script_hooks_tree.set_column_title(0, "State")
+	_script_hooks_tree.set_column_title(1, "Hook Lifecycle")
+	_script_hooks_tree.set_column_title(2, "GDScript Method")
+	_script_hooks_tree.set_column_expand(0, false)
+	_script_hooks_tree.set_column_custom_minimum_width(0, 110)
+	_script_hooks_tree.set_column_expand(1, false)
+	_script_hooks_tree.set_column_custom_minimum_width(1, 110)
+	_script_hooks_tree.set_column_expand(2, true)
+	_script_hooks_tree.item_selected.connect(func():
+		var item := _script_hooks_tree.get_selected()
+		if item and item.get_metadata(0) is String and item.get_metadata(0) != "":
+			node_selected.emit(item.get_metadata(0), false))
+	split.add_child(_script_hooks_tree)
+
+	var right_vsplit := VSplitContainer.new()
+	right_vsplit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_vsplit.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.add_child(right_vsplit)
+
+	_script_code_view = TextEdit.new()
+	_script_code_view.editable = false
+	_script_code_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_script_code_view.add_theme_font_size_override("font_size", 11)
+	_script_code_view.placeholder_text = "연결된 Behavior GDScript 소스 코드가 여기에 표시됩니다."
+	right_vsplit.add_child(_script_code_view)
+
+	_script_log_view = RichTextLabel.new()
+	_script_log_view.custom_minimum_size.y = 58
+	_script_log_view.scroll_following = true
+	_script_log_view.add_theme_font_size_override("normal_font_size", 11)
+	right_vsplit.add_child(_script_log_view)
+
+func _refresh_script_panel():
+	if not is_instance_valid(_script_hooks_tree):
+		return
+	var actor = studio.builder.actor if is_instance_valid(studio) else null
+	if not is_instance_valid(actor):
+		_script_path_lbl.text = "(캐릭터 없음)"
+		_script_stats_lbl.text = ""
+		_script_hooks_tree.clear()
+		_script_code_view.text = ""
+		_script_log_view.clear()
+		_last_script_path_loaded = ""
+		_last_script_hooks_sig = ""
+		return
+	var doc: Dictionary = actor.graph
+	var spath: String = str(doc.get("script", {}).get("path", actor.get("behavior_script_path")))
+	var enabled: bool = bool(actor.get("behavior_script_enabled"))
+	_script_enabled_chk.set_pressed_no_signal(enabled)
+	_script_path_lbl.text = spath if spath != "" else "(연결된 GDScript 없음)"
+	var stats: Dictionary = actor.get("script_stats") if "script_stats" in actor else {}
+	_script_stats_lbl.text = "act:%d  pre:%d  gen:%d  ev:%d" % [
+		int(stats.get("activate", 0)),
+		int(stats.get("pre_update", 0)),
+		int(stats.get("generate", 0)),
+		int(stats.get("handle_event", 0)),
+	]
+	if spath != _last_script_path_loaded:
+		_last_script_path_loaded = spath
+		if spath != "" and FileAccess.file_exists(spath):
+			_script_code_view.text = FileAccess.get_file_as_string(spath)
+		else:
+			_script_code_view.text = ""
+
+	var active_state: String = str(actor.state) if studio.running else str(doc.get("start", ""))
+	var hook_sig := "%s:%d:%s:%s" % [spath, int(doc.get("revision", 0)), active_state, str(enabled)]
+	if hook_sig != _last_script_hooks_sig:
+		_last_script_hooks_sig = hook_sig
+		_script_hooks_tree.clear()
+		var hroot := _script_hooks_tree.create_item()
+		for sid in doc.get("nodes", {}):
+			var sdict: Dictionary = doc.nodes[sid].get("script", {})
+			if sdict.is_empty():
+				continue
+			for hk in sdict:
+				var row := _script_hooks_tree.create_item(hroot)
+				row.set_text(0, ("▶ " if sid == active_state else "") + sid)
+				row.set_text(1, str(hk))
+				row.set_text(2, str(sdict[hk]) + "()")
+				row.set_metadata(0, sid)
+				if sid == active_state:
+					row.set_custom_color(0, Color("f0f078"))
+					row.set_custom_color(1, Color("74f3d0"))
+					row.set_custom_color(2, Color("f0f078"))
+				else:
+					row.set_custom_color(1, Color("9eb7d1"))
+
+	if "script_logs" in actor:
+		_script_log_view.clear()
+		var logs: Array = actor.script_logs
+		var start_i := maxi(0, logs.size() - 12)
+		for idx in range(start_i, logs.size()):
+			_script_log_view.append_text(str(logs[idx]) + "\n")
+
 func log_output(msg: String):
 	if not is_instance_valid(_output_log):
 		return
@@ -460,9 +627,11 @@ func refresh_static(force := false):
 		_last_events_sig = ""
 		_last_vars_sig = ""
 		_last_reviews_sig = ""
+		_last_script_hooks_sig = ""
 	_refresh_events_panel()
 	_refresh_variables_panel()
 	_refresh_reviews_panel()
+	_refresh_script_panel()
 
 func _refresh_events_panel():
 	var pie_on: bool = is_instance_valid(studio) and studio.has_method("is_pie_attached") and studio.is_pie_attached()
@@ -590,8 +759,11 @@ func _refresh_variables_panel():
 			row.add_theme_constant_override("separation", 6)
 			_vars_list.add_child(row)
 			var cb := CheckBox.new()
-			cb.text = "%s (%s)" % [var_name, vid]
+			cb.text = var_name if (var_name == vid or vid in var_name) else "%s (%s)" % [var_name, vid]
+			cb.tooltip_text = "%s (%s · bool)" % [var_name, vid]
 			cb.clip_text = true
+			cb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			cb.custom_minimum_size.x = 40
 			cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			cb.set_pressed_no_signal(bool(cur_val))
 			cb.toggled.connect(func(on):
@@ -610,9 +782,10 @@ func _refresh_variables_panel():
 			box.add_child(top_row)
 			var lbl := Label.new()
 			lbl.text = "%s [%s]" % [var_name, vtype]
-			lbl.tooltip_text = "%s (%s)" % [var_name, vid]
+			lbl.tooltip_text = "%s (%s · %s)" % [var_name, vid, vtype]
 			lbl.clip_text = true
 			lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			lbl.custom_minimum_size.x = 40
 			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			lbl.add_theme_font_size_override("font_size", 12)
 			top_row.add_child(lbl)
@@ -623,7 +796,7 @@ func _refresh_variables_panel():
 			slider.min_value = vmin
 			slider.max_value = vmax
 			slider.step = 1.0 if vtype == "int" else maxf(0.01, (vmax - vmin) / 100.0)
-			slider.custom_minimum_size.x = 84
+			slider.custom_minimum_size.x = 56
 			slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			slider.set_value_no_signal(clampf(float(cur_val), vmin, vmax))
@@ -631,7 +804,7 @@ func _refresh_variables_panel():
 			spin.min_value = float(spec.get("min", -10000.0))
 			spin.max_value = float(spec.get("max", 10000.0))
 			spin.step = 1.0 if vtype == "int" else 0.05
-			spin.custom_minimum_size.x = 76
+			spin.custom_minimum_size.x = 64
 			spin.set_value_no_signal(float(cur_val))
 			var apply_num := func(nv: float):
 				var typed_v = int(round(nv)) if vtype == "int" else float(nv)
@@ -722,6 +895,8 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
 	var frame := movie_or_pie_frame
 	if frame.is_empty() and pie_on:
 		frame = studio.live_client.last_frame
+	elif frame.is_empty() and is_instance_valid(studio.hat_timeline) and studio.hat_timeline.is_movie_mode():
+		frame = studio.hat_timeline.current_movie_frame()
 
 	var actor = studio.builder.actor
 	var doc: Dictionary = {}
@@ -824,9 +999,12 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
 				md.set_text(2, "1.00")
 				md.set_custom_color(0, HatShortcuts.NODE_COLORS.modifier)
 				md.set_metadata(0, state_id)
-			if actor.get("physical") != null and not actor.physical.bodies.is_empty():
+			var live_rag_cnt: int = actor.physical.bodies.size() if (actor.get("physical") != null and not actor.physical.bodies.is_empty()) else 0
+			var movie_rag: bool = bool(frame.get("ragdoll", false))
+			if live_rag_cnt > 0 or movie_rag:
+				var body_cnt: int = live_rag_cnt if live_rag_cnt > 0 else (actor.physical.slots.size() if actor.get("physical") != null else 0)
 				var rd := _active_tree.create_item(st_item)
-				rd.set_text(0, "PhysicsRagdoll (%d bodies)" % actor.physical.bodies.size())
+				rd.set_text(0, "PhysicsRagdoll (%d bodies)" % body_cnt)
 				rd.set_text(1, "Ragdoll")
 				rd.set_text(2, "1.00")
 				rd.set_custom_color(0, HatShortcuts.NODE_COLORS.modifier)
@@ -903,6 +1081,10 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
 		var v_branch := add_kv.call(iroot, "Typed Variables", "%d vars" % vars_dict.size(), Color("8cc8f0"))
 		for vid in vars_dict:
 			add_kv.call(v_branch, str(vid), str(vars_dict[vid]))
+	if is_instance_valid(actor) and actor.get("behavior_script_path") != "":
+		var st_stats: Dictionary = actor.script_stats
+		add_kv.call(iroot, "GDScript", "%s (act:%d pre:%d)" % [actor.behavior_script_path.get_file(), int(st_stats.get("activate", 0)), int(st_stats.get("pre_update", 0))], Color("f0f078"))
+	_refresh_script_panel()
 
 func show_connect_dialog() -> AcceptDialog:
 	# Exact HAT Network > Connect... (Shift+N) ConnectDialog.cs + Multi-PIE Instance Discovery

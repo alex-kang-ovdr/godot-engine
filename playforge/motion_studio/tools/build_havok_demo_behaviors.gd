@@ -112,6 +112,7 @@ func _build_hero() -> bool:
 		if not _g(b, h, w, va): w.free(); return false
 
 	_g(b, h, w, {"op": "sm_config", "start_mode": "default", "return_prev_event": "ReturnPrev"})
+	_g(b, h, w, {"op": "script_config", "path": "res://scripts/hero_behavior.gd", "enabled": true})
 	_g(b, h, w, {"op": "rig", "left": "LeftLegFoot", "right": "RightLegFoot", "torso": "Ribcage", "height": 0.05, "weight": 0.85, "look_bone": "Head", "aim_x_var": "LookYaw", "aim_y_var": "LookPitch", "aim_weight": 0.9, "aim_max_yaw": 60.0, "aim_max_pitch": 35.0})
 
 	# States across 5 HAS Sub-SM groups: Locomotion, Jump, Parkour, Cover, WeaponLayer
@@ -178,6 +179,28 @@ func _build_hero() -> bool:
 	_g(b, h, w, {"op": "triggers", "id": "Walk", "items": [{"time": 0.25, "event": "FootDown", "relative_to_end": false, "acyclic": false}, {"time": 0.78, "event": "FootUp", "relative_to_end": false, "acyclic": false}]})
 	_g(b, h, w, {"op": "triggers", "id": "Run", "items": [{"time": 0.16, "event": "FootDown", "relative_to_end": false, "acyclic": false}, {"time": 0.48, "event": "FootDown", "relative_to_end": false, "acyclic": false}]})
 	_g(b, h, w, {"op": "playback", "id": "VaultWall", "loop": false, "speed": 2.5, "launch": 0.0, "mirror": true})
+	# Native GDScript hook bindings (mirroring Hero/Scripts/hero*.lua)
+	var hero_hooks := {
+		"Idle": {"on_activate": "on_activate_idle", "on_pre_update": "on_update_idle"},
+		"Walk": {"on_pre_update": "on_update_locomotion", "on_generate": "on_generate_locomotion"},
+		"SpeedBlend": {"on_pre_update": "on_update_locomotion", "on_generate": "on_generate_locomotion"},
+		"Run": {"on_pre_update": "on_update_running", "on_generate": "on_generate_locomotion"},
+		"Strafe": {"on_pre_update": "on_update_strafing"},
+		"IntoCover": {"on_activate": "on_activate_cover"},
+		"InCover": {"on_pre_update": "on_update_in_cover", "on_deactivate": "on_deactivate_cover"},
+		"OutOfCover": {"on_activate": "on_deactivate_cover"},
+		"VaultWall": {"on_activate": "on_activate_vault"},
+		"ClimbJumpUp": {"on_activate": "on_activate_climb"},
+		"Falling": {"on_activate": "on_activate_falling"},
+		"SwordDraw": {"on_activate": "on_activate_weapon_draw", "on_handle_event": "on_handle_weapon_event"},
+		"SwordSheath": {"on_activate": "on_activate_weapon_sheath"},
+		"SwordAttack": {"on_activate": "on_activate_attack"},
+	}
+	for sid in hero_hooks:
+		var sa := {"op": "state_script", "id": sid}
+		for hk in hero_hooks[sid]:
+			sa[hk] = hero_hooks[sid][hk]
+		_g(b, h, w, sa)
 
 	# Transitions
 	var links := [
@@ -204,7 +227,8 @@ func _build_hero() -> bool:
 		["WalkJump", "Walk", "RunJump", "jumping", 50, 0.08, 0.0, {}],
 		["SpotToFall", "JumpSpot", "Falling", "airborne", 30, 0.12, 0.0, {}],
 		["RunToFall", "RunJump", "Falling", "finished", 30, 0.12, 0.0, {}],
-		["FallLandStop", "Falling", "LandStop", "landed", 40, 0.10, 0.0, {}],
+		["FallLandStop", "Falling", "LandStop", "landed", 42, 0.10, 0.0, {}],
+		["FallLandRun", "Falling", "LandRun", "grounded", 38, 0.10, 0.0, {}],
 		["FallLandEv", "Falling", "LandStop", "event", 45, 0.10, 0.0, {"event_name": "Land"}],
 		["LandToIdle", "LandStop", "Idle", "finished", 20, 0.15, 0.0, {}],
 		["LandRunToRun", "LandRun", "Run", "finished", 20, 0.15, 0.0, {}],
@@ -268,6 +292,7 @@ func _build_ninja() -> bool:
 		if not _g(b, h, w, va): w.free(); return false
 
 	_g(b, h, w, {"op": "sm_config", "start_mode": "default", "sync_var": "currentStateId", "return_prev_event": "ReturnPrev"})
+	_g(b, h, w, {"op": "script_config", "path": "res://scripts/ninja_behavior.gd", "enabled": true})
 	_g(b, h, w, {"op": "rig", "left": "Bip01 L Foot", "right": "Bip01 R Foot", "torso": "Bip01 Spine2", "height": 0.04, "weight": 0.85, "look_bone": "Bip01 Head", "aim_x_var": "LookYaw", "aim_y_var": "LookPitch", "aim_weight": 0.9, "aim_max_yaw": 65.0, "aim_max_pitch": 35.0})
 
 	var states := [
@@ -301,6 +326,25 @@ func _build_ninja() -> bool:
 	_g(b, h, w, {"op": "state_actions", "id": "FightIdle", "on_enter_set": {"combatStance": true}})
 	_g(b, h, w, {"op": "triggers", "id": "KickLeft", "items": [{"time": 0.35, "event": "StrikeImpact", "relative_to_end": false, "acyclic": true}]})
 	_g(b, h, w, {"op": "triggers", "id": "KickRight", "items": [{"time": 0.35, "event": "StrikeImpact", "relative_to_end": false, "acyclic": true}]})
+	var ninja_hooks := {
+		"Idle": {"on_activate": "on_activate_idle", "on_pre_update": "on_update_idle", "on_deactivate": "on_deactivate_idle"},
+		"Walk": {"on_pre_update": "on_update_alive", "on_generate": "on_generate_locomotion"},
+		"Run": {"on_pre_update": "on_update_alive", "on_generate": "on_generate_locomotion"},
+		"RunBlend": {"on_pre_update": "on_update_alive", "on_generate": "on_generate_locomotion"},
+		"Jump": {"on_pre_update": "on_update_alive"},
+		"InAir": {"on_pre_update": "on_update_alive"},
+		"FightIdle": {"on_activate": "on_activate_combat", "on_handle_event": "on_handle_combat_event", "on_deactivate": "on_deactivate_combat"},
+		"KickLeft": {"on_activate": "on_activate_combat", "on_handle_event": "on_handle_combat_event", "on_deactivate": "on_deactivate_combat"},
+		"KickRight": {"on_activate": "on_activate_combat", "on_handle_event": "on_handle_combat_event", "on_deactivate": "on_deactivate_combat"},
+		"Knockdown": {"on_activate": "on_activate_knockdown"},
+		"GetupFront": {"on_activate": "on_activate_getup"},
+		"GetupBack": {"on_activate": "on_activate_getup"},
+	}
+	for sid in ninja_hooks:
+		var sa := {"op": "state_script", "id": sid}
+		for hk in ninja_hooks[sid]:
+			sa[hk] = ninja_hooks[sid][hk]
+		_g(b, h, w, sa)
 
 	var links := [
 		["to_walk", "Idle", "Walk", "walking", 10, 0.14, 0.0, {}],
@@ -373,6 +417,7 @@ func _build_soldier() -> bool:
 		if not _g(b, h, w, va): w.free(); return false
 
 	_g(b, h, w, {"op": "sm_config", "start_mode": "default", "return_prev_event": "ReturnPrev"})
+	_g(b, h, w, {"op": "script_config", "path": "res://scripts/soldier_behavior.gd", "enabled": true})
 	_g(b, h, w, {"op": "rig", "left": "Ankle_L", "right": "Ankle_R", "torso": "Chest_M", "height": 0.04, "weight": 0.85, "look_bone": "Head_M", "aim_x_var": "AimX", "aim_y_var": "AimY", "aim_weight": 1.0, "aim_max_yaw": 50.0, "aim_max_pitch": 30.0})
 
 	var states := [
@@ -418,6 +463,25 @@ func _build_soldier() -> bool:
 
 	_g(b, h, w, {"op": "state_actions", "id": "KneelAndAim", "on_enter_set": {"IsKneeling": true, "AimWeight": 1.0}, "on_exit_set": {"IsKneeling": false}})
 	_g(b, h, w, {"op": "state_notify", "id": "Death", "enter_event": "Die", "exit_event": "EnterRagdoll"})
+	var soldier_hooks := {
+		"Breathe": {"on_activate": "on_idle_activate", "on_pre_update": "on_idle_update", "on_generate": "on_locomotion_generate", "on_handle_event": "on_handle_soldier_event"},
+		"LookAround": {"on_pre_update": "on_locomotion_update"},
+		"Patrol": {"on_pre_update": "on_locomotion_update"},
+		"InspectWeapon": {"on_activate": "on_inspect_weapon_activate", "on_deactivate": "on_inspect_weapon_deactivate"},
+		"IdleToMove": {"on_activate": "on_idle_to_move_activate"},
+		"Move": {"on_pre_update": "on_locomotion_update", "on_generate": "on_locomotion_generate"},
+		"Jog": {"on_pre_update": "on_locomotion_update", "on_generate": "on_locomotion_generate"},
+		"Run": {"on_pre_update": "on_locomotion_update", "on_generate": "on_locomotion_generate"},
+		"Turn180Run": {"on_pre_update": "on_locomotion_update", "on_generate": "on_locomotion_generate"},
+		"KneelAndAim": {"on_activate": "on_kneel_aim_activate", "on_pre_update": "on_kneel_aim_update", "on_generate": "on_kneel_aim_generate", "on_deactivate": "on_kneel_aim_deactivate", "on_handle_event": "on_handle_soldier_event"},
+		"Death": {"on_activate": "on_activate_death", "on_handle_event": "on_handle_soldier_event"},
+		"Ragdoll": {"on_activate": "on_activate_ragdoll", "on_handle_event": "on_handle_soldier_event"},
+	}
+	for sid in soldier_hooks:
+		var sa := {"op": "state_script", "id": sid}
+		for hk in soldier_hooks[sid]:
+			sa[hk] = soldier_hooks[sid][hk]
+		_g(b, h, w, sa)
 
 	var links := [
 		["BreatheToMove", "Breathe", "Move", "walking", 12, 0.16, 0.0, {}],

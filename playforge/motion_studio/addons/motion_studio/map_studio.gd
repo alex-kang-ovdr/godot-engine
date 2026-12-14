@@ -151,7 +151,10 @@ func _ready():
 	for style in ["normal", "hover", "pressed", "disabled"]:
 		var box := StyleBoxFlat.new()
 		box.set_corner_radius_all(4)
-		box.set_content_margin_all(6)
+		box.content_margin_left = 5
+		box.content_margin_right = 5
+		box.content_margin_top = 4
+		box.content_margin_bottom = 4
 		box.bg_color = Color({"normal": "24364e", "hover": "33506e", "pressed": "1f6b63", "disabled": "151e2b"}[style])
 		theme.set_stylebox(style, "Button", box)
 
@@ -175,20 +178,22 @@ func _ready():
 
 	# --- 2. Compact Action Bar (preserving all existing buttons[id] contracts) ---
 	var bar := HFlowContainer.new()
-	bar.add_theme_constant_override("h_separation", 5)
+	bar.add_theme_constant_override("h_separation", 3)
 	bar.add_theme_constant_override("v_separation", 4)
 	stack.add_child(bar)
-	title = label(bar, "MotionStudio · HAT 2015.1", 16, "66e2c4")
+	title = label(bar, "MotionStudio · HAT 2015.1", 15, "66e2c4")
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
 	button(bar, "new", "빈 맵")
-	button(bar, "import", "GLB 가져오기")
-	button(bar, "export", "독립 실행")
-	button(bar, "undo", "실행 취소")
-	button(bar, "redo", "다시 실행")
-	button(bar, "save_history", "이력 저장")
+	button(bar, "import", "GLB")
+	button(bar, "export", "내보내기")
+	button(bar, "undo", "취소")
+	button(bar, "redo", "다시")
+	button(bar, "save_history", "저장")
 	button(bar, "load_history", "열기")
 	button(bar, "replay", "리플레이")
 	button(bar, "mcp", "MCP 꺼짐")
+	for bid in ["new", "import", "export", "undo", "redo", "save_history", "load_history", "replay", "mcp"]:
+		buttons[bid].add_theme_font_size_override("font_size", 12)
 	buttons.undo.tooltip_text = "Ctrl+Z"
 	buttons.redo.tooltip_text = "Ctrl+Y"
 	buttons.mcp.tooltip_text = "이 컴퓨터의 MCP/VDB 서버 연결을 허용합니다 (Shift+N)."
@@ -398,6 +403,7 @@ func _ready():
 			graph_panel.focus_scratchpad())
 	bottom_tabs.add_child(hat_timeline)
 	bottom_tabs.add_child(hat_docks.internal_state_panel)
+	bottom_tabs.add_child(hat_docks.script_panel)
 	bottom_tabs.add_child(hat_docks.reviews_panel)
 	bottom_tabs.add_child(hat_docks.output_panel)
 	bottom_tabs.add_child(hat_docks.rebuild_panel)
@@ -983,11 +989,11 @@ func _on_pie_frame_received(frame: Dictionary):
 		var rig := builder.actor.get_node_or_null(builder.skeleton_path) as Skeleton3D
 		if is_instance_valid(rig):
 			var pose_arr: Array = frame.pose
-			var count := mini(rig.get_bone_count(), pose_arr.size() / 7)
-			for i in count:
-				var j := i * 7
-				rig.set_bone_pose_position(i, Vector3(float(pose_arr[j]), float(pose_arr[j + 1]), float(pose_arr[j + 2])))
-				rig.set_bone_pose_rotation(i, Quaternion(float(pose_arr[j + 3]), float(pose_arr[j + 4]), float(pose_arr[j + 5]), float(pose_arr[j + 6])).normalized())
+			if pose_arr.size() / 7 == rig.get_bone_count():
+				for i in rig.get_bone_count():
+					var j := i * 7
+					rig.set_bone_pose_position(i, Vector3(float(pose_arr[j]), float(pose_arr[j + 1]), float(pose_arr[j + 2])))
+					rig.set_bone_pose_rotation(i, Quaternion(float(pose_arr[j + 3]), float(pose_arr[j + 4]), float(pose_arr[j + 5]), float(pose_arr[j + 6])).normalized())
 		if frame.has("yaw"):
 			builder.actor.rotation.y = float(frame.yaw)
 	# 2. Highlight active state in Graph View & Flow View
@@ -1096,7 +1102,7 @@ func apply_hat_layout(preset_name: String):
 		"Default":
 			left_tabs.current_tab = 0
 			right_tabs.current_tab = 0 # Active Nodes
-			bottom_tabs.current_tab = 0 # Timeline
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_timeline))
 			bottom_tabs.custom_minimum_size.y = 215
 			viewport_pane.custom_minimum_size.x = 340
 			behavior_dock_host.custom_minimum_size.x = 360
@@ -1105,7 +1111,7 @@ func apply_hat_layout(preset_name: String):
 		"Graph Editing":
 			left_tabs.current_tab = 1 # Motion & Clips
 			right_tabs.current_tab = 1 # Events
-			bottom_tabs.current_tab = 2 # Reviews
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.reviews_panel))
 			bottom_tabs.custom_minimum_size.y = 140
 			viewport_pane.custom_minimum_size.x = 240
 			behavior_dock_host.custom_minimum_size.x = 520
@@ -1114,7 +1120,7 @@ func apply_hat_layout(preset_name: String):
 		"Debug":
 			left_tabs.current_tab = 0
 			right_tabs.current_tab = 0 # Active Nodes
-			bottom_tabs.current_tab = 1 # Internal State
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.internal_state_panel))
 			bottom_tabs.custom_minimum_size.y = 245
 			viewport_pane.custom_minimum_size.x = 380
 			behavior_dock_host.custom_minimum_size.x = 320
@@ -1123,7 +1129,7 @@ func apply_hat_layout(preset_name: String):
 		"Movie":
 			left_tabs.visible = false
 			right_tabs.current_tab = 0 # Active Nodes
-			bottom_tabs.current_tab = 0 # Timeline expanded
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_timeline))
 			bottom_tabs.custom_minimum_size.y = 320
 			viewport_pane.custom_minimum_size.x = 460
 			behavior_dock_host.custom_minimum_size.x = 260
@@ -1132,7 +1138,7 @@ func apply_hat_layout(preset_name: String):
 		"Scripting":
 			left_tabs.current_tab = 0
 			right_tabs.current_tab = 2 # Variables
-			bottom_tabs.current_tab = 3 # Output
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.script_panel))
 			bottom_tabs.custom_minimum_size.y = 230
 			viewport_pane.custom_minimum_size.x = 260
 			behavior_dock_host.custom_minimum_size.x = 440
@@ -1141,7 +1147,7 @@ func apply_hat_layout(preset_name: String):
 		"Legacy":
 			left_tabs.current_tab = 0
 			right_tabs.current_tab = 1 # Events
-			bottom_tabs.current_tab = 0 # Timeline
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_timeline))
 			bottom_tabs.custom_minimum_size.y = 190
 			viewport_pane.custom_minimum_size.x = 360
 			behavior_dock_host.custom_minimum_size.x = 360
@@ -1163,12 +1169,12 @@ func zoom_extents_character():
 
 func trigger_rebuild_all() -> Array:
 	var issues := hat_docks.run_rebuild_validation()
-	bottom_tabs.current_tab = 4 # Rebuild Errors
+	bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.rebuild_panel))
 	status.text = "Rebuild All (Ctrl+E) · 오류/경고 %d건" % issues.size()
 	return issues
 
 func open_find_panel(query := ""):
-	bottom_tabs.current_tab = 5 # Find Results
+	bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.find_panel))
 	hat_docks.focus_find(query)
 
 func _on_movie_frame_changed(_frame_idx: int, frame_data: Dictionary):
@@ -2021,6 +2027,13 @@ func _refresh_presets_list():
 func open_preset(file_name: String) -> bool:
 	if file_name == "" or replaying:
 		return false
+	if is_pie_attached():
+		set_auto_attach(false, false)
+		detach_pie_instance()
+	if is_instance_valid(hat_timeline):
+		if hat_timeline.is_movie_loaded():
+			hat_timeline.unload_movie()
+		hat_timeline.clear_live_history()
 	if running:
 		action("stop")
 	if is_instance_valid(graph_panel):
