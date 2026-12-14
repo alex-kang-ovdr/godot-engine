@@ -567,8 +567,12 @@ func sync_from_studio():
 		_update_ui()
 		return
 	if is_recording():
-		if not studio.running:
+		var pie_on: bool = studio.has_method("is_pie_attached") and studio.is_pie_attached()
+		if not studio.running and not pie_on:
 			_finish_recording_into_movie()
+		return
+	if studio.has_method("is_pie_attached") and studio.is_pie_attached():
+		_set_state(PlaybackState.REMOTE_CONNECTION)
 		return
 	if studio.running:
 		var actor = studio.builder.actor
@@ -684,6 +688,25 @@ func start_recording() -> bool:
 		return false
 	if is_movie_loaded():
 		unload_movie()
+	# PIE Live Link recording: record live frames directly from attached PIE instance!
+	if studio.has_method("is_pie_attached") and studio.is_pie_attached():
+		user_events.clear()
+		live_frames.clear()
+		take = TakeClass.new()
+		take.frames.clear()
+		take.recording = true
+		var bones: Array = studio.live_client.instance_detail.get("bones", [])
+		take.header = {
+			"version": 1, "engine": Engine.get_version_info().string, "rate": 30,
+			"asset": studio.live_client.subscribed_name, "bindings": studio.live_client.instance_detail.get("bindings", {}),
+			"graph": studio.live_client.instance_detail.get("graph", {}), "origin": [0.0, 0.0, 0.0],
+			"bones": bones, "skeleton": NodePath("Model/Skeleton3D"),
+		}
+		current_frame = 0
+		_rows_dirty = true
+		_set_state(PlaybackState.RECORDING)
+		studio.status.text = "● PIE Live 인스턴스 녹화 중 (%s) · Shift+Space로 종료 후 Movie 스크럽" % studio.live_client.subscribed_id
+		return true
 	if not studio.running:
 		if not studio.allowed("play"):
 			studio.status.text = "녹화하려면 바닥·카메라·캐릭터·클립 바인딩이 완료된 맵이 필요합니다."
@@ -887,6 +910,64 @@ func _apply_movie_frame(frame_idx: int):
 		if f.has("yaw"):
 			actor.rotation.y = float(f.yaw)
 	movie_frame_changed.emit(frame_idx, f)
+
+func ingest_live_frame(frame: Dictionary):
+	# Ingest real-time telemetry + optional pose streamed from a PIE instance over Live Link
+	if is_movie_loaded():
+		return
+	var entry := {
+		"tick": int(frame.get("tick", live_frames.size() + 1)),
+		"state": str(frame.get("state", "")),
+		"clip": str(frame.get("clip", frame.get("state", ""))),
+		"state_time": float(frame.get("state_time", 0.0)),
+		"blend_mode": str(frame.get("blend_mode", "")),
+		"layer_clip": str(frame.get("layer_clip", "")),
+		"winner": str(frame.get("winner", "")),
+		"event": str(frame.get("event", "")),
+		"position": frame.get("position", [0.0, 0.0, 0.0]),
+		"yaw": float(frame.get("yaw", 0.0)),
+		"weights": frame.get("weights", {}),
+		"failed": [],
+	}
+	if frame.has("pose") and frame.pose is Array:
+		var pf := PackedFloat32Array()
+		pf.resize(frame.pose.size())
+		for i in frame.pose.size():
+			pf[i] = float(frame.pose[i])
+		entry.pose = pf
+	var emitted: Array = frame.get("emitted_events", [])
+	if is_recording():
+		take.frames.append(entry)
+		var f_idx: int = take.frames.size() - 1
+		if entry.event != "":
+			record_user_event(entry.event, f_idx)
+		for ev in emitted:
+			if str(ev) != "":
+				record_user_event(str(ev), f_idx)
+		current_frame = f_idx
+		_rows_dirty = true
+		if take.frames.size() >= 1800:
+			_finish_recording_into_movie()
+		else:
+			_update_ui()
+			canvas.queue_redraw()
+	else:
+		live_frames.append(entry)
+		if live_frames.size() > 600:
+			live_frames.pop_front()
+			for ev_item in user_events:
+				ev_item.frame -= 1
+			user_events = user_events.filter(func(e): return e.frame >= 0)
+		var f_idx: int = live_frames.size() - 1
+		if entry.event != "":
+			record_user_event(entry.event, f_idx)
+		for ev in emitted:
+			if str(ev) != "":
+				record_user_event(str(ev), f_idx)
+		current_frame = f_idx
+		_rows_dirty = true
+		_update_ui()
+		canvas.queue_redraw()
 
 # Called every physics frame from map_studio to capture live/recorded ticks cleanly
 func sample_physics_tick():

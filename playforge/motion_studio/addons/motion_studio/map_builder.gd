@@ -102,8 +102,8 @@ func edit_graph(args: Dictionary) -> bool:
 	if args.op=="link" and args.when.begins_with("sensor:") and (not actor.has_method("motion_sensors") or args.when.trim_prefix("sensor:") not in actor.motion_sensors()):
 		error = "이 컨트롤러에 없는 전이 조건입니다."
 		return false
-	if args.op=="set_flag":
-		if actor.set_flag(args.id,args.value): return true
+	if args.op in ["set_flag", "set_var"]:
+		if actor.set_variable(args.id, args.value): return true
 		error = "플레이 중인 그래프의 변수를 선택하세요."
 		return false
 	if actor.running and args.op in ["variable","erase_flag"]:

@@ -7,7 +7,8 @@ var tabs: Array[EditorDock] = []
 var untitled := 0
 
 func _enter_tree():
-	add_tool_menu_item("MotionStudio · 비헤이비어 열기",choose_file)
+	add_tool_menu_item("MotionStudio · 비헤이비어 열기", choose_file)
+	add_tool_menu_item("MotionStudio · 새 멀티 인스턴스 탭 추가", open_multi_instance_tab)
 	open_startup.call_deferred()
 
 func choose_file():
@@ -40,22 +41,31 @@ func open_startup():
 		tab.play_after = "--play-after-replay" in OS.get_cmdline_user_args()
 		tab.replay()
 
-func open_document(file: String,locked := false):
-	if not file.is_empty():
+func open_multi_instance_tab():
+	var default_file: String = ProjectSettings.get_setting("motion_studio/history", "")
+	open_document(default_file, false, true)
+
+func open_document(file: String, locked := false, allow_duplicate := false):
+	if not file.is_empty() and not allow_duplicate:
 		for tab in tabs:
-			if tab.studio.history.file_name.nocasecmp_to(file)==0:
+			if tab.studio.history.file_name.nocasecmp_to(file) == 0:
 				tab.open()
 				tab.make_visible()
-				print("MotionStudio focus ",tab.title)
+				print("MotionStudio focus ", tab.title)
 				return tab
-	else: untitled += 1
+	untitled += 1
 	var tab := MotionTab.new()
-	tab.setup(file if file else "새 비헤이비어 %d"%untitled)
+	var slot_num := tabs.size() + 1
+	var base_label := file if file else "새 비헤이비어 %d" % untitled
+	var unique_label := "%s #%d" % [base_label, slot_num] if (allow_duplicate or slot_num > 1) else base_label
+	tab.setup(unique_label, slot_num)
 	tab.studio.document_requested.connect(open_document)
+	if tab.studio.has_signal("duplicate_studio_requested"):
+		tab.studio.duplicate_studio_requested.connect(func(cur_file): open_document(cur_file, false, true))
 	tabs.append(tab)
 	add_dock(tab)
 	if file:
-		tab.studio.load_history(file,locked)
+		tab.studio.load_history(file, locked)
 		if tab.studio.failure:
 			push_error(tab.studio.failure)
 			tabs.erase(tab)
@@ -63,11 +73,12 @@ func open_document(file: String,locked := false):
 			tab.queue_free()
 			return null
 	tab.make_visible()
-	print("MotionStudio opened ",tab.title)
+	print("MotionStudio opened ", tab.title)
 	return tab
 
 func _exit_tree():
 	remove_tool_menu_item("MotionStudio · 비헤이비어 열기")
+	remove_tool_menu_item("MotionStudio · 새 멀티 인스턴스 탭 추가")
 	for tab in tabs:
 		remove_dock(tab)
 		tab.queue_free()

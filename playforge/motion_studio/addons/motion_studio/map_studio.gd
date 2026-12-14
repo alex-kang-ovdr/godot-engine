@@ -8,6 +8,7 @@ const HatShortcuts = preload("hat_shortcuts.gd")
 const HatViewportCamera = preload("hat_viewport_camera.gd")
 const HatTimelinePanel = preload("hat_timeline_panel.gd")
 const HatInspectorDocks = preload("hat_inspector_docks.gd")
+const HatLiveLinkClient = preload("hat_live_link_client.gd")
 
 var history := History.new()
 var mcp := preload("map_mcp.gd").new()
@@ -59,6 +60,11 @@ var read_only := false
 var hat_camera := HatViewportCamera.new()
 var hat_timeline: HatTimelinePanel
 var hat_docks := HatInspectorDocks.new()
+var live_client := HatLiveLinkClient.new()
+var _local_snapshot := {}
+var _pie_discovery_accum: float = 0.0
+var _pie_items: Array = []
+var pie_picker: OptionButton
 var state_notes := {}
 var current_layout_preset: String = "Default"
 var selection_history: Array = []
@@ -82,10 +88,12 @@ var connect_pill: Button
 var _view_menu_popup: PopupMenu
 
 signal document_requested(file: String, locked: bool)
+signal duplicate_studio_requested(file: String)
 signal document_changed
 signal replay_finished
 signal action_applied(id: String)
 signal hat_layout_changed(preset_name: String)
+signal pie_link_changed(attached: bool, instance_id: String)
 
 func label(parent: Control, text: String, pixels := 14, color := "cad8e8") -> Label:
 	var item := Label.new()
@@ -378,7 +386,21 @@ func _ready():
 			cam_mode_picker.select(m))
 	hat_camera.overlay_changed.connect(_sync_overlay_ui)
 
+	live_client.connected_changed.connect(_on_pie_connected_changed)
+	live_client.detail_received.connect(_on_pie_detail_received)
+	live_client.frame_received.connect(_on_pie_frame_received)
+	live_client.event_acked.connect(func(iid, ev_name, ok):
+		hat_docks.log_output("PIE Event [%s] %s -> %s" % [iid, ev_name, "OK" if ok else "FAIL"]))
+	live_client.variable_acked.connect(func(iid, vid, val, ok):
+		hat_docks.log_output("PIE Var [%s] %s = %s (%s)" % [iid, vid, str(val), "OK" if ok else "FAIL"])
+		hat_docks.refresh_static(true))
+	live_client.snapshot_received.connect(func(iid, snap):
+		_local_snapshot = snap
+		hat_docks.log_output("PIE Snapshot captured [%s] (state=%s, tick=%d)" % [iid, str(snap.get("state", "")), int(snap.get("tick", 0))])
+		status.text = "PIE 내부 상태 스냅샷 저장 완료 (%s)" % iid)
+
 	reset_map()
+	refresh_pie_instances()
 	apply_hat_layout("Default")
 
 func _build_hat_menu_bar(parent: VBoxContainer):
@@ -495,9 +517,28 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	btn_find.pressed.connect(open_find_panel)
 	mrow.add_child(btn_find)
 
+	label(mrow, "PIE:", 12, "74f3d0")
+	pie_picker = OptionButton.new()
+	pie_picker.custom_minimum_size.x = 165
+	pie_picker.tooltip_text = "실행 중인 PIE 캐릭터 인스턴스를 선택해 실시간 모니터링·이벤트 발송·변수 변경으로 즉시 연동합니다."
+	pie_picker.item_selected.connect(_on_pie_picker_selected)
+	mrow.add_child(pie_picker)
+
+	var btn_pie_refresh := Button.new()
+	btn_pie_refresh.text = "⟳"
+	btn_pie_refresh.tooltip_text = "실행 중인 PIE 세션 및 캐릭터 인스턴스 목록 새로고침"
+	btn_pie_refresh.pressed.connect(refresh_pie_instances)
+	mrow.add_child(btn_pie_refresh)
+
+	var btn_new_studio := Button.new()
+	btn_new_studio.text = "+ Studio"
+	btn_new_studio.tooltip_text = "여러 PIE 인스턴스를 동시 작업할 새 MotionStudio 창/탭 열기"
+	btn_new_studio.pressed.connect(spawn_additional_studio)
+	mrow.add_child(btn_new_studio)
+
 	connect_pill = Button.new()
 	connect_pill.text = "Link: Local (Shift+N)"
-	connect_pill.tooltip_text = "Shift+N: Network > Connect... (Local / Remote MCP / Movie)"
+	connect_pill.tooltip_text = "Shift+N: Network > Connect... (PIE Live Instances / Local / MCP / Movie)"
 	connect_pill.pressed.connect(func(): hat_docks.show_connect_dialog())
 	mrow.add_child(connect_pill)
 
@@ -630,7 +671,10 @@ func _sync_overlay_ui(key: String, enabled: bool):
 func _update_connect_pill():
 	if not is_instance_valid(connect_pill):
 		return
-	if is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded():
+	if is_pie_attached():
+		connect_pill.text = "PIE LIVE: %s (Shift+N)" % live_client.subscribed_id
+		connect_pill.modulate = Color("5df2c8")
+	elif is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded():
 		connect_pill.text = "Link: Movie .mst (Shift+N)"
 		connect_pill.modulate = Color("fde578")
 	elif mcp.server.is_listening():
@@ -639,6 +683,202 @@ func _update_connect_pill():
 	else:
 		connect_pill.text = "Link: Local (Shift+N)"
 		connect_pill.modulate = Color.WHITE
+
+# --- PIE Multi-Instance Live Link & Multi-MotionStudio Concurrent API ---
+
+func is_pie_attached() -> bool:
+	return live_client != null and live_client.connected and live_client.subscribed_id != ""
+
+func refresh_pie_instances() -> Array:
+	_pie_items.clear()
+	if not is_instance_valid(pie_picker):
+		return _pie_items
+	pie_picker.set_block_signals(true)
+	pie_picker.clear()
+	pie_picker.add_item("Local (Disconnected)")
+	var sessions := HatLiveLinkClient.discover_pie_sessions()
+	var selected_idx := 0
+	for s in sessions:
+		var sport: int = int(s.get("port", 0))
+		var scene_lbl: String = str(s.get("scene", "PIE"))
+		for inst in s.get("instances", []):
+			var iid: String = str(inst.get("id", ""))
+			var entry := {"host": "127.0.0.1", "port": sport, "id": iid, "scene": scene_lbl}
+			_pie_items.append(entry)
+			pie_picker.add_item("%s @:%d" % [iid, sport])
+			if is_pie_attached() and live_client.port == sport and live_client.subscribed_id == iid:
+				selected_idx = _pie_items.size()
+	pie_picker.select(selected_idx)
+	pie_picker.set_block_signals(false)
+	return _pie_items
+
+func _on_pie_picker_selected(idx: int):
+	if idx <= 0:
+		detach_pie_instance()
+		return
+	var item_idx := idx - 1
+	if item_idx >= 0 and item_idx < _pie_items.size():
+		var item: Dictionary = _pie_items[item_idx]
+		attach_pie_instance(item.host, int(item.port), item.id)
+
+func attach_pie_instance(target_host: String, target_port: int, instance_id: String) -> bool:
+	if running:
+		action("stop")
+	if is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded():
+		hat_timeline.unload_movie()
+	if live_client.connected and live_client.host == target_host and live_client.port == target_port:
+		live_client.subscribe(instance_id, true)
+	else:
+		if not live_client.connect_to(target_host, target_port, instance_id):
+			status.text = "PIE 연결 실패 (%s:%d)" % [target_host, target_port]
+			return false
+	status.text = "PIE Live Link 연결 중: %s (%s:%d)" % [instance_id, target_host, target_port]
+	hat_docks.log_output("PIE Attach requested: %s @ %s:%d" % [instance_id, target_host, target_port])
+	_update_connect_pill()
+	return true
+
+func detach_pie_instance():
+	var prev_id := live_client.subscribed_id
+	live_client.disconnect_link()
+	if is_instance_valid(pie_picker):
+		pie_picker.set_block_signals(true)
+		pie_picker.select(0)
+		pie_picker.set_block_signals(false)
+	if is_instance_valid(hat_timeline):
+		hat_timeline.sync_from_studio()
+	if is_instance_valid(graph_panel):
+		graph_panel.sync_graph()
+	hat_docks.refresh_static(true)
+	hat_docks.update_live_telemetry()
+	_update_connect_pill()
+	if prev_id != "":
+		status.text = "PIE Live Link 해제: " + prev_id
+		hat_docks.log_output("PIE Detached: " + prev_id)
+		pie_link_changed.emit(false, prev_id)
+
+func _on_pie_connected_changed(is_conn: bool):
+	if not is_conn:
+		if is_instance_valid(hat_timeline):
+			hat_timeline.sync_from_studio()
+		hat_docks.refresh_static(true)
+		_update_connect_pill()
+		pie_link_changed.emit(false, "")
+	else:
+		_update_connect_pill()
+
+func _on_pie_detail_received(detail: Dictionary):
+	var iid: String = str(detail.get("instance_id", ""))
+	if is_instance_valid(hat_timeline):
+		hat_timeline.live_frames.clear()
+		hat_timeline.user_events.clear()
+		hat_timeline.set_remote_connected(true)
+	if is_instance_valid(graph_panel):
+		graph_panel.sync_graph()
+	hat_docks.refresh_static(true)
+	_update_connect_pill()
+	refresh_pie_instances()
+	status.text = "PIE LIVE 연결됨 · %s (%s:%d) — 실시간 모니터링·이벤트 발송·변수 변경 활성" % [iid, live_client.host, live_client.port]
+	hat_docks.log_output("PIE Subscribed: %s (bones=%d, vars=%d)" % [iid, detail.get("bones", []).size(), detail.get("variables", {}).size()])
+	pie_link_changed.emit(true, iid)
+
+func _on_pie_frame_received(frame: Dictionary):
+	# 1. Mirror live 3D skeleton pose in MotionStudio 3D Viewport if matching rig loaded
+	if is_instance_valid(builder.actor) and frame.has("pose") and frame.pose is Array:
+		var rig := builder.actor.get_node_or_null(builder.skeleton_path) as Skeleton3D
+		if is_instance_valid(rig):
+			var pose_arr: Array = frame.pose
+			var count := mini(rig.get_bone_count(), pose_arr.size() / 7)
+			for i in count:
+				var j := i * 7
+				rig.set_bone_pose_position(i, Vector3(float(pose_arr[j]), float(pose_arr[j + 1]), float(pose_arr[j + 2])))
+				rig.set_bone_pose_rotation(i, Quaternion(float(pose_arr[j + 3]), float(pose_arr[j + 4]), float(pose_arr[j + 5]), float(pose_arr[j + 6])).normalized())
+		if frame.has("yaw"):
+			builder.actor.rotation.y = float(frame.yaw)
+	# 2. Highlight active state in Graph View & Flow View
+	if is_instance_valid(graph_panel) and frame.has("state"):
+		graph_panel.set_active_state_display(str(frame.state), str(frame.get("winner", "")))
+	# 3. Stream live frame into HAT Clip Flow Timeline (supports live view & Shift+Space PIE recording)
+	if is_instance_valid(hat_timeline):
+		hat_timeline.ingest_live_frame(frame)
+	# 4. Update Active Nodes, Node Internal State & Variables docks
+	hat_docks.update_live_telemetry(frame)
+	hat_docks.refresh_static()
+
+func raise_event_live(event_id: String) -> bool:
+	if event_id == "":
+		return false
+	if is_pie_attached():
+		var ok: bool = live_client.raise_event(event_id)
+		if ok and is_instance_valid(hat_timeline):
+			hat_timeline.record_user_event(event_id)
+		status.text = "PIE 이벤트 발송 [%s]: %s" % [live_client.subscribed_id, event_id]
+		return ok
+	if running and is_instance_valid(builder.actor):
+		if builder.actor.graph.edges.has(event_id) and builder.actor.graph.edges[event_id].when == "event":
+			perform("event", {"id": event_id}, "UI")
+		else:
+			builder.actor.raise_live_event(event_id)
+		if is_instance_valid(hat_timeline):
+			hat_timeline.record_user_event(event_id)
+		hat_docks.log_output("Local Event Raised: " + event_id)
+		return true
+	return false
+
+func set_variable_live(var_id: String, value) -> bool:
+	if var_id == "":
+		return false
+	if is_pie_attached():
+		var ok: bool = live_client.set_variable(var_id, value)
+		status.text = "PIE 변수 변경 [%s]: %s = %s" % [live_client.subscribed_id, var_id, str(value)]
+		return ok
+	if running and is_instance_valid(builder.actor):
+		perform("graph", {"op": "set_var", "id": var_id, "value": value}, "UI")
+		hat_docks.log_output("Local Var Set: %s = %s" % [var_id, str(value)])
+		return failure.is_empty()
+	return false
+
+func snapshot_state_live() -> Dictionary:
+	if is_pie_attached():
+		live_client.request_snapshot()
+		return _local_snapshot
+	if is_instance_valid(builder.actor):
+		_local_snapshot = builder.actor.get_internal_state()
+		hat_docks.log_output("Local Snapshot captured (state=%s, tick=%d)" % [str(_local_snapshot.get("state", "")), int(_local_snapshot.get("tick", 0))])
+		status.text = "HAS 내부 상태 스냅샷 저장 완료 (state=%s)" % str(_local_snapshot.get("state", ""))
+		return _local_snapshot
+	return {}
+
+func restore_state_live() -> bool:
+	if _local_snapshot.is_empty():
+		status.text = "복원할 내부 상태 스냅샷이 없습니다. 먼저 Snapshot을 누르세요."
+		return false
+	if is_pie_attached():
+		var ok: bool = live_client.restore_snapshot(_local_snapshot)
+		hat_docks.log_output("PIE Snapshot restore requested [%s]" % live_client.subscribed_id)
+		return ok
+	if is_instance_valid(builder.actor):
+		var ok: bool = builder.actor.restore_internal_state(_local_snapshot)
+		hat_docks.log_output("Local Snapshot restored: " + ("OK" if ok else "FAIL"))
+		hat_docks.update_live_telemetry()
+		return ok
+	return false
+
+func spawn_additional_studio():
+	if duplicate_studio_requested.has_connections():
+		duplicate_studio_requested.emit(history.file_name)
+		return
+	# Standalone mode: spawn an independent concurrent MotionStudio Window!
+	var win := Window.new()
+	win.title = "MotionStudio · Multi-Instance Window (%s)" % live_client.studio_id
+	win.size = Vector2i(1360, 860)
+	add_child(win)
+	var sibling = load("res://addons/motion_studio/map_studio.tscn").instantiate()
+	win.add_child(sibling)
+	if history.file_name != "":
+		sibling.load_history(history.file_name, read_only)
+	win.close_requested.connect(win.queue_free)
+	win.popup_centered_clamped(Vector2i(1360, 860), 0.92)
+	hat_docks.log_output("Spawned additional concurrent MotionStudio window.")
 
 func apply_hat_layout(preset_name: String):
 	if preset_name not in HatShortcuts.LAYOUT_PRESETS:
@@ -800,6 +1040,7 @@ func select_parent_node():
 	status.text = "Selected Parent StateMachine (C)"
 
 func _exit_tree():
+	live_client.disconnect_link()
 	mcp.stop()
 	replay_client.stop()
 	if not original.is_empty():
@@ -1948,18 +2189,25 @@ func highlight_item(list: ItemList, value: String) -> Vector2:
 
 func _process(delta):
 	mcp.poll(dispatch)
+	live_client.poll()
 	if not replaying:
 		elapsed += delta
 		if running and elapsed >= 0.08:
 			flush_drag()
 		hat_camera.update_frame(self, delta)
+		_pie_discovery_accum += delta
+		if _pie_discovery_accum >= 2.0:
+			_pie_discovery_accum = 0.0
+			if not is_pie_attached():
+				refresh_pie_instances()
 		_telemetry_accum += delta
 		if _telemetry_accum >= 0.06:
 			_telemetry_accum = 0.0
-			if not (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()):
+			if not (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()) and not is_pie_attached():
 				hat_docks.update_live_telemetry()
-	var mode := "REPLAY" if replaying else ("MOVIE" if (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()) else ("REC" if (is_instance_valid(hat_timeline) and hat_timeline.is_recording()) else ("PLAY" if running else "EDIT")))
-	phase.text = "%s  ·  %s" % [mode, builder.actor.state if (running and is_instance_valid(builder.actor)) else ("노드 %d" % world.get_child_count())]
+	var mode := "REPLAY" if replaying else ("PIE·LIVE" if is_pie_attached() else ("MOVIE" if (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()) else ("REC" if (is_instance_valid(hat_timeline) and hat_timeline.is_recording()) else ("PLAY" if running else "EDIT"))))
+	var state_tag: String = str(live_client.last_frame.get("state", live_client.subscribed_id)) if is_pie_attached() else (str(builder.actor.state) if (running and is_instance_valid(builder.actor)) else ("노드 %d" % world.get_child_count()))
+	phase.text = "%s  ·  %s" % [mode, state_tag]
 	if read_only:
 		phase.text += " · RO"
 	if history.dirty and not replaying:

@@ -7,9 +7,9 @@ var applied := 0
 var run_button: Button
 var replay_button: Button
 
-func setup(file: String):
-	title = "Motion - "+file
-	layout_key = "MotionStudio_"+file.sha256_text().left(16)
+func setup(file: String, slot_index := 1):
+	title = "Motion - " + file
+	layout_key = "MotionStudio_%d_%s" % [slot_index, file.sha256_text().left(12)]
 	available_layouts = DOCK_LAYOUT_MAIN_SCREEN | DOCK_LAYOUT_FLOATING
 	icon_name = "AnimationPlayer"
 	default_slot = EditorDock.DOCK_SLOT_MAIN_SCREEN
@@ -23,9 +23,16 @@ func setup(file: String):
 	replay_button.pressed.connect(replay)
 	bar.add_child(replay_button)
 	run_button = Button.new()
-	run_button.text = "메인 씬 실행 · F5"
+	run_button.text = "메인 씬 실행 (PIE) · F5"
 	run_button.pressed.connect(play)
 	bar.add_child(run_button)
+	var dup_button := Button.new()
+	dup_button.text = "+ 새 스튜디오 탭 (멀티 인스턴스)"
+	dup_button.tooltip_text = "다른 PIE 캐릭터 인스턴스를 동시에 모니터링·제어할 새 MotionStudio 탭을 엽니다."
+	dup_button.pressed.connect(func():
+		if is_instance_valid(studio) and studio.has_signal("duplicate_studio_requested"):
+			studio.duplicate_studio_requested.emit(studio.history.file_name))
+	bar.add_child(dup_button)
 	var host := SubViewportContainer.new()
 	host.stretch = true
 	host.size_flags_vertical = Control.SIZE_EXPAND_FILL

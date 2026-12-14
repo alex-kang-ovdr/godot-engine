@@ -59,7 +59,26 @@ func create(world: Node3D, sign_z: int) -> String:
 	if racket_bone<0 or hand_bone<0: return "Missing hand or racquet bone"
 	body.rotation.y = PI if side < 0 else 0.0
 	configure_appearance()
+	# Register each Rally On player instance with PIE Live Link (no-op in headless unit tests)
+	if world.get_tree():
+		var link_script := load("res://runtime/pie_live_link.gd")
+		if link_script:
+			var label_id := "RallyPlayer_YOU" if side > 0 else "RallyPlayer_CPU"
+			body.character_debug_name = label_id
+			body._live_instance_id = link_script.register_actor(world.get_tree(), body, label_id, builder.bindings, _on_live_event)
 	return ""
+
+func _on_live_event(ev_id: String):
+	# Allow MotionStudio PIE Live Link to raise Play<State> events directly on this live player instance!
+	if not is_instance_valid(body):
+		return
+	var edge := Graph.evaluate(body.graph, body.state, {"event": ev_id})
+	if not edge.is_empty():
+		body.state = edge.to
+		body.playback.travel(edge.to)
+		body.tree.advance(0.0)
+		clock = 1.0
+		ticks_left = 0
 
 func configure_appearance():
 	for part in rig.get_node("../OriginalCharacterAssets").get_children():

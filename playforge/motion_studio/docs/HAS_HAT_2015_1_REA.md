@@ -164,7 +164,71 @@
 | **`[확장 추가]`** | `playforge/motion_studio/addons/motion_studio/hat_inspector_docks.gd` (`HatInspectorDocks`) | `Active Nodes`, `Node Internal State`, `Events`, `Variables`, `Reviews` (`#hashtag`), `Output/Rebuild Errors/Find Results`, `ConnectDialog (Shift+N)` |
 | **`[확장 추가]`** | `playforge/motion_studio/tests/hat_parity.gd` | HAT 패리티 전 기능·단축키·레이아웃·타임라인·뷰어·연동 자동 회귀 테스트 |
 | **`[확장 추가]`** | `playforge/motion_studio/tools/capture_hat_screenshots.gd` | RTX GPU (`opengl3`) 증거 스크린샷 4종 자동 캡처 스크립트 |
-| **`[확장 수정]`** | `playforge/motion_studio/addons/motion_studio/graph_panel.gd` | 도킹/플로팅 이중 모드, `Graph View (G)` + `Flow View (F)` + `Organize`, HAT 툴바·단축키·마우스 제스처(`Ctrl+RMB`, `Shift+LMB`, `Ctrl+A`/`Shift+A`/`Ctrl+Shift+A`, `Shift+Z`/`Ctrl+Shift+Z`, `F2`/`R`/`Delete`, `Alt+RMB`) |
-| **`[확장 수정]`** | `playforge/motion_studio/addons/motion_studio/map_studio.gd` | HAT 상단 메뉴바, 6대 레이아웃 프리셋 도킹 워크스페이스, 통합 단축키 라우터, `X/C/V` 선택 히스토리, `0-9/F3` 트리 제어, `HatViewportCamera`·`HatTimelinePanel`·`HatInspectorDocks`·도킹 `GraphPanel` 통합 (기존 75-step `RallyPlayer.json` 리플레이 및 MCP 프로토콜 100% 하위 호환) |
+| **`[확장 추가]`** | `playforge/motion_studio/runtime/pie_live_link.gd` (`PieLiveLink`) | PIE 멀티 인스턴스 TCP NDJSON Live Link 서버 (동적 포트 `17650..17669`, `user://motion_studio_live/session_<pid>.json` 자동 탐색, N개 모션 스튜디오 동시 구독·30Hz 포즈/텔레메트리 브로드캐스트·실시간 이벤트/변수/스냅샷 원격 제어) |
+| **`[확장 추가]`** | `playforge/motion_studio/addons/motion_studio/hat_live_link_client.gd` (`HatLiveLinkClient`) | MotionStudio 인스턴스별 독립 TCP Live Link 클라이언트 및 PIE 세션 자동 탐색(`discover_pie_sessions`) |
+| **`[확장 추가]`** | `playforge/motion_studio/tests/has_pie_live_link.gd` | HAS 2015.1 런타임 패리티 + 듀얼 PIE 인스턴스 × 듀얼 MotionStudio 동시 TCP 실시간 연동 자동 회귀 테스트 |
+| **`[확장 추가]`** | `playforge/motion_studio/tools/capture_pie_live_screenshots.gd` | RTX GPU (`opengl3`) 듀얼 MotionStudio 동시 PIE 연동 및 HAS 확장 UI 증거 스크린샷 3종 자동 캡처 스크립트 |
+| **`[확장 수정]`** | `playforge/motion_studio/runtime/motion_graph.gd` | HAS 2015.1 타입 변수(`bool`/`int`/`float`), 수치 비교 조건(`var_eq`/`var_neq`/`var_gt`/`var_gte`/`var_lt`/`var_lte`), 와일드카드(`*`) 우선순위 타이브레이크, `disabled`/`delay_state_change`/`uninterruptible`/`abut_end`/`allow_self`/`self_mode`/`trigger_enter`/`trigger_exit`/`event_name`+`when` 결합, `sm_config`/`set_var`/`state_notify`/`triggers` 연산 추가 |
+| **`[확장 수정]`** | `playforge/motion_studio/runtime/character_controller.gd` | HAS 런타임 실행기 확장(`start_mode` `default`/`sync`/`random`, 상태 진입/종료 알림 `enter_event`/`exit_event`, 사이클릭/비사이클릭 클립 트리거, `FLAG_DELAY_STATE_CHANGE`·`uninterruptible`·`abut_end`·`allow_self`/`self_mode`, 이전 상태 복귀 `return_prev_event`, 랜덤 전이 `random_trans_event`, 내부 상태 `get_internal_state`/`restore_internal_state`, `PieLiveLink` 자동 등록) |
+| **`[확장 수정]`** | `playforge/motion_studio/addons/motion_studio/map_builder.gd` | `edit_graph` 내 `"set_var"` 연산 지원 |
+| **`[확장 수정]`** | `playforge/motion_studio/examples/tennis/player.gd` | Rally On 플레이어(`RallyPlayer_YOU`/`RallyPlayer_CPU`)의 `PieLiveLink` 자동 등록 및 실시간 이벤트 수신 연결 |
+| **`[확장 수정]`** | `playforge/motion_studio/addons/motion_studio/graph_panel.gd` | 도킹/플로팅 이중 모드, `Graph View (G)` + `Flow View (F)` + `Organize`, HAT 툴바·단축키·마우스 제스처, HAS 전이 플래그·트리거 인터벌·수치 변수 조건 스크래치패드, `트리거·알림` 다이얼로그, `Shift+LMB` PIE 실시간 이벤트 라우팅 |
+| **`[확장 수정]`** | `playforge/motion_studio/addons/motion_studio/hat_timeline_panel.gd` | `ingest_live_frame` 실시간 PIE 스트림 수신, PIE 라이브 `Shift+Space` 녹화 → 자동 Movie 스크럽 전환, `REMOTE_CONNECTION` 상태 동기화 |
+| **`[확장 수정]`** | `playforge/motion_studio/addons/motion_studio/hat_inspector_docks.gd` | `Variables` 도크 `bool`/`int`/`float` 추가 및 로컬·PIE 실시간 편집, `Events` 도크 커스텀 이벤트 발송 및 PIE 라우팅, `Node Internal State` Snapshot/Restore, `ConnectDialog (Shift+N)` PIE Live Instances 자동 탐색·연결 테이블 |
+| **`[확장 수정]`** | `playforge/motion_studio/addons/motion_studio/map_studio.gd` | HAT 상단 메뉴바·6대 레이아웃·통합 단축키, `HatLiveLinkClient` 연동, 상단 PIE 인스턴스 선택 드롭다운·`+ Studio` 멀티 창 생성·`PIE LIVE` 배지, 실시간 3D 포즈 미러링·그래프/타임라인/인스펙터 실시간 동기화 |
+| **`[확장 수정]`** | `playforge/motion_studio/addons/motion_history/plugin.gd` | Godot 에디터 `"MotionStudio · 새 멀티 인스턴스 탭 추가"` 메뉴 및 멀티 인스턴스 탭 동시 오픈 지원 |
+| **`[확장 수정]`** | `playforge/motion_studio/addons/motion_history/motion_tab.gd` | 독립 `layout_key` 기반 다중 MotionStudio 탭 생성 및 `"+ 새 스튜디오 탭 (멀티 인스턴스)"` 버튼 추가 |
 | **`[확장 수정]`** | `playforge/motion_studio/addons/motion_studio/take.gd` | 프레임별 `event`, `weights`, `travel`, `active_nodes` 메타데이터 선택 기록(기존 `.mst` v1 포맷 검증과 100% 하위 호환) |
-| **`[확장 수정]`** | `playforge/tests/run.py` | `motion_studio_hat_parity` 스위트 등록 |
+| **`[확장 수정]`** | `playforge/tests/run.py` | `motion_studio_hat_parity`, `motion_studio_has_pie_live_link` 스위트 등록 |
+
+---
+
+## 6. HAS 2015.1 런타임 패리티 및 PIE 멀티 인스턴스 · 멀티 모션 스튜디오 실시간 연동
+
+### 6.1 HAS 2015.1 런타임 기능 패리티 매트릭스
+
+| HAS 2015.1 개념 (Manual 참조) | MotionStudio 구현 (`motion_graph.gd` / `character_controller.gd`) | UI 편집 경로 |
+|---|---|---|
+| **Typed Behavior Variables** (`hkbVariableValueSet`: `bool`/`int32`/`real`) | `variables[id]` + `type` (`bool`/`int`/`float`) + `var_eq`/`var_neq`/`var_gt`/`var_gte`/`var_lt`/`var_lte` + `set_variable()` 실시간 편집 | `Variables` 도크 (`+ bool/int/float`, 체크박스/스핀박스 실시간 송신) |
+| **Start State Modes** (`START_STATE_MODE_DEFAULT`/`SYNC`/`RANDOM`) | `graph.start_mode` + `graph.sync_var` + `_choose_start_state()` | 그래프 툴바 `트리거·알림` 다이얼로그 |
+| **Wildcard (`*`) Tie-Break Priority** (Manual p.38) | 동일 우선순위 시 명시적 상태-대-상태 전이가 `*` 와일드카드 전이보다 항상 우선 (`from != "*"` 타이브레이크) | `Graph View` / `Scratchpad` |
+| **Transition Flags** (`FLAG_DISABLED`, `FLAG_DELAY_STATE_CHANGE`, `FLAG_UNINTERRUPTIBLE_WHILE_PLAYING`, `FLAG_ABUT_AT_END_OF_FROM_GENERATOR`) | `disabled`, `delay_state_change`, `uninterruptible`, `abut_end` 런타임 틱 평가 및 지연 상태 커밋 | `Scratchpad` HAS 체크박스 4종 |
+| **Self-Transitions** (`FLAG_ALLOW_SELF_TRANSITION_BY_DEFAULT`, `SELF_TRANSITION_MODE_*`) | `allow_self` + `self_mode` (`continue` / `reset` / `blend`) | `Scratchpad` `Allow Self` + `Self Mode` |
+| **Trigger Intervals & Event+Condition Conjunction** (Manual p.39, p.44) | `trigger_enter` / `trigger_exit` (초) + `event_name`과 `when` 조건의 AND 결합 | `Scratchpad` `Interval(s)` + `Event+Cond` |
+| **State Enter/Exit Notify Events** (Manual p.47) | `node.enter_event` / `node.exit_event` → 전이 커밋 시 `emitted_events` 발행 | `트리거·알림` 다이얼로그 |
+| **Clip Triggers** (`hkbClipGenerator::m_triggers`, Manual p.38) | `node.triggers[]` (`time`, `event`, `relative_to_end`, `acyclic` / cyclic 루프 랩어라운드 감지) | `트리거·알림` 다이얼로그 |
+| **Return to Previous State & Random Transition** (Manual p.46) | `graph.return_prev_event` (`previous_state` 복귀), `graph.random_trans_event` | `트리거·알림` 다이얼로그 |
+| **Internal State Save/Restore** (Manual p.74) | `get_internal_state()` / `restore_internal_state()` (상태·시간·변수·이전상태·트랜지션·재생 위치 스냅샷/복원) | `Node Internal State` 도크 `Snapshot` / `Restore` |
+
+### 6.2 PIE 멀티 인스턴스 × 멀티 모션 스튜디오 동시 작업 아키텍처
+
+```text
+┌────────────────────────────── PIE / Game Process(es) ──────────────────────────────┐
+│  PieLiveLink TCP NDJSON Server (동적 포트 17650..17669, 프로세스당 자동 바인딩)      │
+│  Session Discovery 광고: user://motion_studio_live/session_<pid>.json (2s 하트비트) │
+│                                                                                    │
+│  등록 PIE 인스턴스들:                                                               │
+│   • Hero_Alpha / RallyPlayer_YOU  (CharacterController / RallyPlayer)              │
+│   • Hero_Beta  / RallyPlayer_CPU  (CharacterController / RallyPlayer)              │
+│   • ... (다수 PIE 인스턴스 및 다수 실행 프로세스 동시 지원)                           │
+└──────────────────────────┬───────────────────────────────┬─────────────────────────┘
+                           │ TCP NDJSON (~30Hz pose+state) │ TCP NDJSON (~30Hz pose+state)
+                           │ + raise_event / set_variable  │ + raise_event / set_variable
+                           │ + snapshot / restore          │ + snapshot / restore
+              ┌────────────▼────────────┐     ┌────────────▼────────────┐
+              │ MotionStudio #1 (Tab/창) │     │ MotionStudio #2 (Tab/창) │
+              │ HatLiveLinkClient #1    │     │ HatLiveLinkClient #2    │
+              │ 구독: Hero_Alpha        │     │ 구독: Hero_Beta (또는 공용)│
+              │ • 실시간 3D 포즈 미러링  │     │ • 실시간 3D 포즈 미러링  │
+              │ • 실시간 그래프 하이라이트│     │ • 실시간 그래프 하이라이트│
+              │ • Events / Shift+LMB    │     │ • Events / Shift+LMB    │
+              │ • Variables 실시간 변경  │     │ • Variables 실시간 변경  │
+              │ • PIE 타임라인 녹화→무비 │     │ • PIE 타임라인 녹화→무비 │
+              └─────────────────────────┘     └─────────────────────────┘
+```
+
+- **동시 실행 방식**:
+  1. **Godot 에디터 내**: `프로젝트 > 도구 > MotionStudio · 새 멀티 인스턴스 탭 추가` 또는 탭 상단 `+ 새 스튜디오 탭 (멀티 인스턴스)` 버튼으로 독립 `layout_key`와 독립 `HatLiveLinkClient`를 가진 스튜디오 탭을 무제한 추가.
+  2. **스탠드얼론 실행**: 상단 툴바의 `+ Studio` 버튼으로 보조 `Window`에 추가 `MotionStudio` 인스턴스를 즉시 생성.
+  3. **인스턴스 선택·전환**: 상단 툴바 PIE 드롭다운(`PIE: <인스턴스> @:<포트>`) 또는 `Network > Connect... (Shift+N)` 다이얼로그의 **PIE Live Instances** 탭에서 원하는 PIE 인스턴스를 선택해 실시간 연결·핫스위칭·분리.
+  4. **격리 보장**: 각 `MotionStudio`에서 보낸 이벤트(`Events` 도크 / `Shift+LMB`)와 변수 수정(`Variables` 도크 `bool`/`int`/`float`)은 구독 대상 PIE 인스턴스 ID로만 라우팅되어 타 인스턴스에 영향을 주지 않으며, 두 스튜디오가 동일 PIE 인스턴스를 동시에 구독하면 양쪽 모두 실시간 상태 변경을 동시에 관측한다.

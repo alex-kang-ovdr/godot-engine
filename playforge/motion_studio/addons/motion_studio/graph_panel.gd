@@ -303,6 +303,15 @@ var event_key := OptionButton.new()
 var priority := SpinBox.new()
 var fade := SpinBox.new()
 var limit := SpinBox.new()
+var edge_disabled := CheckBox.new()
+var edge_delay_state := CheckBox.new()
+var edge_uninterruptible := CheckBox.new()
+var edge_abut_end := CheckBox.new()
+var edge_allow_self := CheckBox.new()
+var edge_self_mode := OptionButton.new()
+var edge_trigger_enter := SpinBox.new()
+var edge_trigger_exit := SpinBox.new()
+var edge_event_name := LineEdit.new()
 var report := Label.new()
 var trace := RichTextLabel.new()
 var freeze := CheckButton.new()
@@ -433,6 +442,7 @@ func _ready():
 	var dynamics: Button = button(bar, "물리", edit_physics)
 	dynamics.visible = is_instance_valid(studio) and is_instance_valid(studio.builder.actor) and studio.builder.actor.has_method("motion_sensors")
 	button(bar, "변수", edit_flag)
+	button(bar, "트리거·알림", edit_has_state_and_sm, "HAS 2015.1 State Enter/Exit Notify, Clip Triggers & Start State Mode")
 	button(bar, "매핑 · 테스트", open_mapping)
 	button(bar, "이름 적용", func(): write_node(false))
 	button(bar, "시작 상태", func(): edit({"op": "start", "id": state_id}))
@@ -552,17 +562,47 @@ func _ready():
 	fade.max_value = 5
 	fade.step = 0.01
 	fade.value = 0.15
+	limit.min_value = -10000
+	limit.max_value = 10000
 	limit.step = 0.1
+	# HAS 2015.1 Extended Transition Flags, Trigger Interval & Event+Condition
+	var has_flags_row := HFlowContainer.new()
+	has_flags_row.add_theme_constant_override("h_separation", 6)
+	side.add_child(has_flags_row)
+	edge_disabled.text = "Disabled"
+	edge_delay_state.text = "Delay State"
+	edge_uninterruptible.text = "Uninterrupt"
+	edge_abut_end.text = "Abut End"
+	edge_allow_self.text = "Allow Self"
+	for cb in [edge_disabled, edge_delay_state, edge_uninterruptible, edge_abut_end, edge_allow_self]:
+		cb.add_theme_font_size_override("font_size", 11)
+		has_flags_row.add_child(cb)
+	var self_row := HBoxContainer.new()
+	side.add_child(self_row)
+	control(self_row, Label.new()).text = "Self Mode"
+	for sm in Graph.SELF_MODES:
+		option(edge_self_mode, sm, sm)
+	edge_self_mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	self_row.add_child(edge_self_mode)
+	var iv_row := HBoxContainer.new()
+	side.add_child(iv_row)
+	control(iv_row, Label.new()).text = "Interval(s)"
+	for sb in [edge_trigger_enter, edge_trigger_exit]:
+		sb.min_value = 0.0
+		sb.max_value = 60.0
+		sb.step = 0.05
+		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		iv_row.add_child(sb)
+	edge_event_name.placeholder_text = "Event+Cond 이름 (선택)"
+	side.add_child(edge_event_name)
 	var edge_btns := HBoxContainer.new()
 	side.add_child(edge_btns)
 	apply_edge = button(edge_btns, "전이 적용", write_edge)
 	button(edge_btns, "삭제", func(): edit({"op": "unlink", "id": selected(edges)}))
 	button(edge_btns, "이벤트 발화", func():
 		var eid := selected(edges)
-		if eid != "":
-			studio.perform("event", {"id": eid}, "UI")
-			if "hat_timeline" in studio and is_instance_valid(studio.hat_timeline):
-				studio.hat_timeline.record_user_event(eid))
+		if eid != "" and is_instance_valid(studio):
+			studio.raise_event_live(eid))
 
 	# Review #hashtag note field for selected state (hkReviewList parity)
 	var note_row := HBoxContainer.new()
@@ -831,15 +871,12 @@ func raise_event_for_state(target_state_id: String) -> String:
 	if chosen_edge == "":
 		report.text = "HAT Shift+LMB · '%s' 상태로 진입하는 이벤트 전이가 없습니다." % target_state_id
 		return ""
-	if studio.running:
-		studio.perform("event", {"id": chosen_edge}, "UI")
-		if "hat_timeline" in studio and is_instance_valid(studio.hat_timeline):
-			studio.hat_timeline.record_user_event(chosen_edge)
-		if "hat_docks" in studio and studio.hat_docks != null:
-			studio.hat_docks.log_output("Shift+LMB Live Event Raised: %s -> %s" % [chosen_edge, target_state_id])
-		report.text = "HAT Shift+LMB · 실시간 이벤트 발화: %s -> %s" % [chosen_edge, target_state_id]
+	var pie_on: bool = is_instance_valid(studio) and studio.has_method("is_pie_attached") and studio.is_pie_attached()
+	if pie_on or studio.running:
+		studio.raise_event_live(chosen_edge)
+		report.text = "HAT Shift+LMB · %s 실시간 이벤트 발화: %s -> %s" % ["[PIE]" if pie_on else "[Local]", chosen_edge, target_state_id]
 	else:
-		report.text = "HAT Shift+LMB · 이벤트 '%s' 확인 (Space로 시뮬레이션 중 클릭하면 실시간 발화)" % chosen_edge
+		report.text = "HAT Shift+LMB · 이벤트 '%s' 확인 (Space 시뮬레이션 또는 PIE 연동 중 클릭하면 실시간 발화)" % chosen_edge
 	return chosen_edge
 
 func begin_rename_selected():
@@ -1575,6 +1612,93 @@ func focus_state(id: String, select_graph: bool):
 	if is_instance_valid(flow_canvas):
 		flow_canvas.queue_redraw()
 
+func edit_has_state_and_sm():
+	if not is_instance_valid(current_actor) or not graph_cache.nodes.has(state_id):
+		return
+	var id := state_id
+	var node: Dictionary = graph_cache.nodes[id]
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "%s · HAS 2015.1 State Notify, Clip Triggers & StateMachine" % node.name
+	(studio if docked else self).add_child(dialog)
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(440, 380)
+	dialog.add_child(box)
+
+	control(box, Label.new()).text = "State Enter / Exit Notify Events (HAS Manual p.47)"
+	var enter_edit := LineEdit.new()
+	enter_edit.placeholder_text = "Enter Notify Event (예: OnEnterServe)"
+	enter_edit.text = str(node.get("enter_event", ""))
+	box.add_child(enter_edit)
+	var exit_edit := LineEdit.new()
+	exit_edit.placeholder_text = "Exit Notify Event (예: OnExitServe)"
+	exit_edit.text = str(node.get("exit_event", ""))
+	box.add_child(exit_edit)
+
+	control(box, Label.new()).text = "Clip Triggers (time, event, relative_to_end, acyclic — HAS p.38)"
+	var triggers_copy: Array = node.get("triggers", []).duplicate(true)
+	var trig_list := ItemList.new()
+	trig_list.custom_minimum_size.y = 92
+	box.add_child(trig_list)
+	var refresh_trigs := func():
+		trig_list.clear()
+		for t in triggers_copy:
+			trig_list.add_item("%.2fs  ·  %s  %s%s" % [float(t.time), str(t.event), "[RelEnd]" if t.get("relative_to_end", false) else "", "[Acyclic]" if t.get("acyclic", false) else "[Cyclic]"])
+	refresh_trigs.call()
+
+	var trow := HBoxContainer.new()
+	box.add_child(trow)
+	var t_time := SpinBox.new()
+	t_time.min_value = 0.0
+	t_time.max_value = 60.0
+	t_time.step = 0.05
+	t_time.value = 0.25
+	trow.add_child(t_time)
+	var t_ev := LineEdit.new()
+	t_ev.placeholder_text = "Trigger Event"
+	t_ev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trow.add_child(t_ev)
+	var t_rel := CheckBox.new()
+	t_rel.text = "RelEnd"
+	trow.add_child(t_rel)
+	var t_acyc := CheckBox.new()
+	t_acyc.text = "Acyclic"
+	trow.add_child(t_acyc)
+	button(trow, "+Add", func():
+		var evn := t_ev.text.strip_edges()
+		if evn == "": return
+		triggers_copy.append({"time": t_time.value, "event": evn, "relative_to_end": t_rel.button_pressed, "acyclic": t_acyc.button_pressed})
+		t_ev.clear()
+		refresh_trigs.call())
+	button(trow, "Del", func():
+		var sel := trig_list.get_selected_items()
+		if sel.size() > 0:
+			triggers_copy.remove_at(sel[0])
+			refresh_trigs.call())
+
+	control(box, Label.new()).text = "StateMachine Start Mode & Return/Random Events (HAS p.36, 46-47)"
+	var sm_mode := OptionButton.new()
+	for m in Graph.START_MODES:
+		option(sm_mode, "Start Mode: " + m, m)
+	choose(sm_mode, str(graph_cache.get("start_mode", "default")))
+	box.add_child(sm_mode)
+	var ret_edit := LineEdit.new()
+	ret_edit.placeholder_text = "Return-to-Previous-State Event (예: ReturnPrev)"
+	ret_edit.text = str(graph_cache.get("return_prev_event", ""))
+	box.add_child(ret_edit)
+	var rnd_edit := LineEdit.new()
+	rnd_edit.placeholder_text = "Random Transition Event (예: RandomNext)"
+	rnd_edit.text = str(graph_cache.get("random_trans_event", ""))
+	box.add_child(rnd_edit)
+
+	dialog.confirmed.connect(func():
+		edit({"op": "state_notify", "id": id, "enter_event": enter_edit.text.strip_edges(), "exit_event": exit_edit.text.strip_edges()})
+		edit({"op": "triggers", "id": id, "items": triggers_copy})
+		edit({"op": "sm_config", "start_mode": selected(sm_mode), "return_prev_event": ret_edit.text.strip_edges(), "random_trans_event": rnd_edit.text.strip_edges()}))
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible:
+			dialog.queue_free())
+	dialog.popup_centered()
+
 func write_edge():
 	var id := selected(edges)
 	if not id:
@@ -1585,6 +1709,16 @@ func write_edge():
 		"when": selected(condition), "priority": priority.value, "blend": fade.value, "value": limit.value}
 	if args.when == "event" and selected(event_key):
 		args.key = selected(event_key)
+	if edge_disabled.button_pressed: args.disabled = true
+	if edge_delay_state.button_pressed: args.delay_state_change = true
+	if edge_uninterruptible.button_pressed: args.uninterruptible = true
+	if edge_abut_end.button_pressed: args.abut_end = true
+	if edge_allow_self.button_pressed: args.allow_self = true
+	var sm_val := selected(edge_self_mode)
+	if sm_val != "" and sm_val != "continue": args.self_mode = sm_val
+	if edge_trigger_enter.value > 0.0: args.trigger_enter = edge_trigger_enter.value
+	if edge_trigger_exit.value > 0.0: args.trigger_exit = edge_trigger_exit.value
+	if edge_event_name.text.strip_edges() != "": args.event_name = edge_event_name.text.strip_edges()
 	edit(args)
 	choose(edges, id)
 	if not studio.failure:
@@ -1596,6 +1730,15 @@ func read_edge(i: int):
 	event_key.select(0)
 	event_key.visible = selected(condition) == "event"
 	if i <= 0:
+		edge_disabled.button_pressed = false
+		edge_delay_state.button_pressed = false
+		edge_uninterruptible.button_pressed = false
+		edge_abut_end.button_pressed = false
+		edge_allow_self.button_pressed = false
+		choose(edge_self_mode, "continue")
+		edge_trigger_enter.value = 0.0
+		edge_trigger_exit.value = 0.0
+		edge_event_name.text = ""
 		return
 	var e = graph_cache.edges[selected(edges)]
 	event_key.visible = e.when == "event"
@@ -1606,6 +1749,15 @@ func read_edge(i: int):
 	priority.value = e.priority
 	fade.value = e.blend
 	limit.value = e.value
+	edge_disabled.button_pressed = bool(e.get("disabled", false))
+	edge_delay_state.button_pressed = bool(e.get("delay_state_change", false))
+	edge_uninterruptible.button_pressed = bool(e.get("uninterruptible", false))
+	edge_abut_end.button_pressed = bool(e.get("abut_end", false))
+	edge_allow_self.button_pressed = bool(e.get("allow_self", false))
+	choose(edge_self_mode, str(e.get("self_mode", "continue")))
+	edge_trigger_enter.value = float(e.get("trigger_enter", 0.0))
+	edge_trigger_exit.value = float(e.get("trigger_exit", 0.0))
+	edge_event_name.text = str(e.get("event_name", ""))
 
 func option(box: OptionButton, label: String, id: String):
 	box.add_item(label)
@@ -1632,6 +1784,10 @@ func sync_graph():
 		graph_cache = {}
 	actor.trace_enabled = true
 	var doc: Dictionary = actor.graph
+	if is_instance_valid(studio) and studio.has_method("is_pie_attached") and studio.is_pie_attached():
+		var pg = studio.live_client.instance_detail.get("graph", {})
+		if pg is Dictionary and pg.has("nodes") and not pg.nodes.is_empty():
+			doc = pg
 	if graph_cache == doc and binding_cache == studio.builder.bindings:
 		return
 	binding_cache = studio.builder.bindings.duplicate()
@@ -1654,7 +1810,10 @@ func sync_graph():
 		for key in actor.motion_sensors():
 			option(condition, key, "sensor:" + key)
 	for key in doc.get("variables", {}):
-		option(condition, doc.variables[key].name + " · " + key, "flag:" + key)
+		var vspec: Dictionary = doc.variables[key]
+		option(condition, vspec.name + " · " + key, "flag:" + key)
+		for op_key in Graph.VAR_OPS:
+			option(condition, "%s (%s) · %s" % [vspec.name, op_key.trim_prefix("var_"), key], op_key + ":" + key)
 	option(edges, "새 전이", "")
 	option(source, "모든 상태 (*)", "*")
 	for id in doc.nodes:
