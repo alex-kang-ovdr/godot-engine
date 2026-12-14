@@ -1212,6 +1212,10 @@ public:
         BodyEntry& b = it->second;
         if (b.mode == mode) return;
         b.mode = mode;
+        if (mode == BODY_MODE_STATIC) {
+            b.linear_velocity = {0.0f, 0.0f, 0.0f};
+            b.angular_velocity = {0.0f, 0.0f, 0.0f};
+        }
         if (b.in_world) {
             auto sit = m_spaces.find(b.space_rid);
             if (sit != m_spaces.end() && sit->second->world) {
@@ -1860,7 +1864,37 @@ public:
         }
     }
 
-    bool cast_ray(uint64_t space_rid, const GdVector3& from, const GdVector3& to, GdRayResult* out) {
+    class MaskedClosestHitCollector : public hknpClosestHitCollector {
+    public:
+        const hknpWorld* world = nullptr;
+        const std::unordered_map<uint64_t, BodyEntry>* bodies = nullptr;
+        uint32_t mask = 0xFFFFFFFFu;
+        MaskedClosestHitCollector(const hknpWorld* w, const std::unordered_map<uint64_t, BodyEntry>* b, uint32_t m)
+            : world(w), bodies(b), mask(m) {}
+        bool passes_mask(const hknpBody& targetBody) const {
+            if (mask == 0xFFFFFFFFu || !bodies) return true;
+            const uint64_t brid = static_cast<uint64_t>(targetBody.m_userData);
+            auto it = bodies->find(brid);
+            if (it == bodies->end()) return true;
+            return (it->second.collision_layer & mask) != 0u;
+        }
+        AllocateHitResult allocateHit(double fraction, const hknpBody& targetBody, hknpCollisionResult** optCollisionResultOut) override {
+            if (!passes_mask(targetBody)) {
+                if (optCollisionResultOut) *optCollisionResultOut = nullptr;
+                return AllocateHitResult::DONE;
+            }
+            return hknpClosestHitCollector::allocateHit(fraction, targetBody, optCollisionResultOut);
+        }
+        void addHit(const hknpCollisionResult& hit) override {
+            if (world && mask != 0xFFFFFFFFu && bodies) {
+                const hknpBody& b = world->getBody(hit.m_hitBodyInfo.m_bodyId);
+                if (!passes_mask(b)) return;
+            }
+            hknpClosestHitCollector::addHit(hit);
+        }
+    };
+
+    bool cast_ray(uint64_t space_rid, const GdVector3& from, const GdVector3& to, uint32_t collision_mask, GdRayResult* out) {
         if (!out) return false;
         SpaceEntry* sp = nullptr;
         if (space_rid != 0) {
@@ -1874,7 +1908,7 @@ public:
 
         sp->ensure_broadphase();
         hknpRayCastQuery query(hkVector4d(from.x, from.y, from.z), hkVector4d(to.x, to.y, to.z));
-        hknpClosestHitCollector collector;
+        MaskedClosestHitCollector collector(sp->world, &m_bodies, collision_mask);
         sp->world->castRay(query, &collector);
         if (!collector.hasHit()) return false;
 
@@ -1892,6 +1926,39 @@ public:
         out->collider = nullptr;
         out->shape = 0;
         out->face_index = -1;
+        return true;
+    }
+
+    bool cast_motion(uint64_t space_rid, uint64_t shape_rid, const GdTransform3D& xf, const GdVector3& motion, uint32_t collision_mask, float* out_safe, float* out_unsafe) {
+        if (out_safe) *out_safe = 1.0f;
+        if (out_unsafe) *out_unsafe = 1.0f;
+        SpaceEntry* sp = nullptr;
+        if (space_rid != 0) {
+            auto sit = m_spaces.find(space_rid);
+            if (sit != m_spaces.end()) sp = sit->second.get();
+        }
+        if (!sp && !m_spaces.empty()) {
+            sp = m_spaces.begin()->second.get();
+        }
+        if (!sp || !sp->world) return false;
+
+        auto shit = m_shapes.find(shape_rid);
+        if (shit == m_shapes.end() || !shit->second.hk_shape) return false;
+
+        sp->ensure_broadphase();
+        hkRotation rot;
+        hkVector4d start;
+        godot_to_havok_xform(xf, rot, start);
+        hkVector4d end(start(0) + motion.x, start(1) + motion.y, start(2) + motion.z);
+
+        hknpShapeCastQuery query(*shit->second.hk_shape, start, end);
+        MaskedClosestHitCollector collector(sp->world, &m_bodies, collision_mask);
+        sp->world->castShape(query, rot, &collector);
+        if (collector.hasHit()) {
+            const float f = std::clamp(static_cast<float>(collector.getHit().m_fraction), 0.0f, 1.0f);
+            if (out_safe) *out_safe = f;
+            if (out_unsafe) *out_unsafe = std::min(1.0f, f + 1e-4f);
+        }
         return true;
     }
 
@@ -2728,6 +2795,7 @@ struct HavokSpaceStateInstance {
 };
 
 static GdStringName g_sn_intersect_ray;
+static GdStringName g_sn_cast_motion;
 static std::unordered_map<uint64_t, GDExtensionObjectPtr> g_space_states;
 static uint64_t g_pending_space_rid = 0;
 
@@ -2749,6 +2817,9 @@ static void* space_state_get_virtual_call_data(void*, GDExtensionConstStringName
     if (g_sn_intersect_ray.opaque && key == g_sn_intersect_ray.opaque) {
         return reinterpret_cast<void*>(static_cast<uintptr_t>(1));
     }
+    if (g_sn_cast_motion.opaque && key == g_sn_cast_motion.opaque) {
+        return reinterpret_cast<void*>(static_cast<uintptr_t>(2));
+    }
     return nullptr;
 }
 
@@ -2758,14 +2829,27 @@ static void space_state_call_virtual_with_data(
     void* p_userdata,
     const GDExtensionConstTypePtr* p_args,
     GDExtensionTypePtr r_ret) {
-    if (reinterpret_cast<uintptr_t>(p_userdata) == 1 && p_instance && r_ret) {
+    const uintptr_t tag = reinterpret_cast<uintptr_t>(p_userdata);
+    if (tag == 1 && p_instance && r_ret) {
         auto* ss = static_cast<HavokSpaceStateInstance*>(p_instance);
         const GdVector3& from = *static_cast<const GdVector3*>(p_args[0]);
         const GdVector3& to = *static_cast<const GdVector3*>(p_args[1]);
+        const uint32_t collision_mask = *static_cast<const uint32_t*>(p_args[2]);
         GdRayResult* res_ptr = *static_cast<GdRayResult* const*>(p_args[8]);
         HavokPhysicsServer3D* srv = ss->server ? ss->server : g_active_havok_server;
-        bool hit = (srv && res_ptr) ? srv->cast_ray(ss->space_rid, from, to, res_ptr) : false;
+        bool hit = (srv && res_ptr) ? srv->cast_ray(ss->space_rid, from, to, collision_mask, res_ptr) : false;
         *static_cast<GDExtensionBool*>(r_ret) = hit ? 1 : 0;
+    } else if (tag == 2 && p_instance && r_ret) {
+        auto* ss = static_cast<HavokSpaceStateInstance*>(p_instance);
+        const uint64_t shape_rid = *static_cast<const uint64_t*>(p_args[0]);
+        const GdTransform3D& xf = *static_cast<const GdTransform3D*>(p_args[1]);
+        const GdVector3& motion = *static_cast<const GdVector3*>(p_args[2]);
+        const uint32_t collision_mask = *static_cast<const uint32_t*>(p_args[4]);
+        float* out_safe = *static_cast<float* const*>(p_args[7]);
+        float* out_unsafe = *static_cast<float* const*>(p_args[8]);
+        HavokPhysicsServer3D* srv = ss->server ? ss->server : g_active_havok_server;
+        bool ok = srv ? srv->cast_motion(ss->space_rid, shape_rid, xf, motion, collision_mask, out_safe, out_unsafe) : false;
+        *static_cast<GDExtensionBool*>(r_ret) = ok ? 1 : 0;
     }
 }
 
@@ -3582,6 +3666,7 @@ static void initialize_level(void*, GDExtensionInitializationLevel p_level) {
     g_sn_havok_space_state = make_sn("HavokDirectSpaceState3D");
     g_sn_parent_space_state = make_sn("PhysicsDirectSpaceState3DExtension");
     g_sn_intersect_ray = make_sn("_intersect_ray");
+    g_sn_cast_motion = make_sn("_cast_motion");
     g_sn_havok_stats = make_sn("HavokPhysicsStats");
     g_sn_object = make_sn("Object");
 
@@ -3674,6 +3759,7 @@ static void deinitialize_level(void*, GDExtensionInitializationLevel p_level) {
     free_sn(g_sn_havok_space_state);
     free_sn(g_sn_parent_space_state);
     free_sn(g_sn_intersect_ray);
+    free_sn(g_sn_cast_motion);
     free_sn(g_sn_havok_stats);
     free_sn(g_sn_object);
     clear_virtual_table();

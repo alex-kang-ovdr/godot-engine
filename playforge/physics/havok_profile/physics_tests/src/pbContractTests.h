@@ -328,6 +328,103 @@ static inline int runPhysicsContractSuite(
 		delete sFloor; delete sBox;
 	}
 
+	// C11: MaxForce L2 Combined Force Limit (FarSide 2W Sag + Diag 1.5W Isotropic Cap)
+	{
+		pbWorld* w = createWorldFn(1);
+		const float kG = 9.8f;
+		w->setGravity(pbVector(0.0f, -kG, 0.0f));
+		auto* sBox = new pbBoxShape; sBox->setExtent(0.5f, 0.5f, 0.5f);
+		pbBodyDesc d1; d1.mMass = 1.0f; d1.mPosition = pbVector(0.0f, 500.0f, 0.0f); d1.mpShape = sBox; d1.mLinearDamping = 0.0f;
+		pbBodyDesc d2; d2.mMass = 1.0f; d2.mPosition = pbVector(8.0f, 500.0f, 0.0f); d2.mpShape = sBox; d2.mLinearDamping = 0.0f;
+		pbBody* bFar = w->createBody(d1);
+		pbBody* bDiag = w->createBody(d2);
+		auto applyL2 = [&](pbBody* b, const pbVector& tgt, float maxF) {
+			pbVector v; b->getLinearVelocity(v);
+			float fx = (tgt.x - v.x) / kDt;
+			float fy = (tgt.y - (v.y - kG * kDt)) / kDt;
+			float fz = (tgt.z - v.z) / kDt;
+			float mag = std::sqrt(fx*fx + fy*fy + fz*fz);
+			if (mag > maxF && mag > 1e-6f) { float s = maxF / mag; fx *= s; fy *= s; fz *= s; }
+			b->setLinearVelocity(pbVector(v.x + fx * kDt, v.y + fy * kDt, v.z + fz * kDt));
+		};
+		for (int f = 0; f < 36; ++f) {
+			applyL2(bFar, pbVector(40.0f, 0.0f, 0.0f), 2.0f * kG);
+			applyL2(bDiag, pbVector(15.0f, 15.0f, 0.0f), 1.5f * kG);
+			w->step(kDt);
+		}
+		pbVector vFar, vDiag; bFar->getLinearVelocity(vFar); bDiag->getLinearVelocity(vDiag);
+		const float dtTot = 36.0f * kDt;
+		const float impA = std::sqrt((vDiag.x / dtTot) * (vDiag.x / dtTot) + (vDiag.y / dtTot + kG) * (vDiag.y / dtTot + kG));
+		const bool ok = pbIsFiniteVec(vFar) && pbIsFiniteVec(vDiag) && (vFar.y < -4.0f) && (impA <= 1.58f * kG) && (impA >= 1.40f * kG);
+		addRes("C11", "MaxForce L2 Cap (FarSag & Diag1.5W)", ok,
+			"far=(%.2f,%.2f) diagF/W=%.3f (exact=1.500)", vFar.x, vFar.y, impA / kG);
+		destroyWorldFn(w);
+		delete sBox;
+	}
+
+	// C12: NetPhys TC7 3-Wave UAF / Rapid Destroy Stress (60 dynamic bodies, mid-flight destroy & survive)
+	{
+		pbWorld* w = createWorldFn(threads);
+		w->setGravity(pbVector(0.0f, -9.81f, 0.0f));
+		auto* sFloor = new pbBoxShape; sFloor->setExtent(40.0f, 0.5f, 40.0f);
+		auto* sBox = new pbBoxShape; sBox->setExtent(0.25f, 0.25f, 0.25f);
+		pbBodyDesc dF; dF.mMass = 0.0f; dF.mPosition = pbVector(0.0f, -0.5f, 0.0f); dF.mpShape = sFloor;
+		w->createBody(dF);
+		std::vector<pbBody*> survivors;
+		for (int wave = 0; wave < 3; ++wave) {
+			std::vector<pbBody*> wl;
+			for (int i = 0; i < 20; ++i) {
+				pbBodyDesc d; d.mMass = 1.0f; d.mpShape = sBox;
+				d.mPosition = pbVector(-5.0f + float(i) * 0.55f, 3.0f + float(wave) * 0.4f, 0.0f);
+				pbBody* b = w->createBody(d);
+				b->setLinearVelocity(pbVector(float(i - 10) * 0.5f, 1.5f, float(wave - 1) * 1.5f));
+				wl.push_back(b);
+			}
+			for (int f = 0; f < 10; ++f) w->step(kDt);
+			for (int i = 0; i < 10; ++i) w->destroyBody(wl[i]);
+			for (int f = 0; f < 10; ++f) w->step(kDt);
+			if (wave == 2) {
+				for (int i = 16; i < 20; ++i) survivors.push_back(wl[i]);
+				for (int i = 10; i < 16; ++i) w->destroyBody(wl[i]);
+			} else {
+				for (int i = 10; i < 20; ++i) w->destroyBody(wl[i]);
+			}
+		}
+		for (int f = 0; f < 30; ++f) w->step(kDt);
+		int nans = 0;
+		for (pbBody* b : survivors) {
+			pbVector p; b->getPosition(p);
+			if (!pbIsFiniteVec(p)) ++nans;
+		}
+		const bool ok = (nans == 0) && (survivors.size() == 4);
+		addRes("C12", "NetPhys TC7 3-Wave Destroy/UAF", ok,
+			"survivors=%zu nans=%d (no crash/UAF)", survivors.size(), nans);
+		destroyWorldFn(w);
+		delete sFloor; delete sBox;
+	}
+
+	// C13: NetPhys TC8A Dynamic Teleport & Contact Recovery
+	{
+		pbWorld* w = createWorldFn(1);
+		w->setGravity(pbVector(0.0f, -9.81f, 0.0f));
+		auto* sFloor = new pbBoxShape; sFloor->setExtent(40.0f, 0.5f, 40.0f);
+		auto* sBox = new pbBoxShape; sBox->setExtent(0.3f, 0.3f, 0.3f);
+		pbBodyDesc dF; dF.mMass = 0.0f; dF.mPosition = pbVector(0.0f, -0.5f, 0.0f); dF.mpShape = sFloor;
+		pbBodyDesc dB; dB.mMass = 1.0f; dB.mPosition = pbVector(-5.0f, 1.5f, 0.0f); dB.mpShape = sBox;
+		w->createBody(dF);
+		pbBody* bB = w->createBody(dB);
+		for (int f = 0; f < 45; ++f) w->step(kDt);
+		bB->setPosition(pbVector(12.0f, 2.5f, 3.0f));
+		bB->setLinearVelocity(pbVector(0.0f, 0.0f, 0.0f));
+		for (int f = 0; f < 90; ++f) w->step(kDt);
+		pbVector p; bB->getPosition(p);
+		const bool ok = pbIsFiniteVec(p) && (std::fabs(p.x - 12.0f) < 0.08f) && (std::fabs(p.y - 0.3f) < 0.08f);
+		addRes("C13", "NetPhys TC8A Dynamic Teleport", ok,
+			"pos=(%.2f,%.2f,%.2f) exp=(12.00,0.30,3.00)", p.x, p.y, p.z);
+		destroyWorldFn(w);
+		delete sFloor; delete sBox;
+	}
+
 	int passed = 0;
 	for (const auto& r : results) if (r.passed) ++passed;
 	std::printf("=== Contract Suite [%s]: %d / %zu PASSED ===\n", engineLabel, passed, results.size());
