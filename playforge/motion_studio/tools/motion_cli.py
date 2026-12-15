@@ -175,6 +175,21 @@ def cmd_recover(args: argparse.Namespace) -> int:
     return 0 if res.get("ok") else 1
 
 
+def cmd_settings(args: argparse.Namespace) -> int:
+    if args.action == "project":
+        res = sdk.load_project_settings()
+    elif args.action == "plan":
+        res = sdk.resolve_conversion_plan(
+            direction=args.direction,
+            profile=args.profile or "",
+            source_profile=args.source_profile or "",
+        )
+    else:
+        res = {"ok": False, "error": f"Unknown settings action {args.action}"}
+    _emit(res, args.json)
+    return 0 if res.get("ok") else 1
+
+
 def cmd_lock(args: argparse.Namespace) -> int:
     lm = sdk.LockManager(sdk.default_motion_root())
     target = args.file if args.file.endswith(".json") else f"{args.file}.character.json"
@@ -336,6 +351,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_rc.add_argument("--apply", action="store_true")
     p_rc.add_argument("--json", action="store_true")
     p_rc.set_defaults(func=cmd_recover)
+
+    p_cfg = sub.add_parser("settings", help="Inspect Project settings or runtime conversion plan")
+    p_cfg.add_argument("action", choices=["project", "plan"])
+    p_cfg.add_argument("--direction", choices=["export", "import"], default="export")
+    p_cfg.add_argument("--profile", default="")
+    p_cfg.add_argument("--source-profile", dest="source_profile", default="")
+    p_cfg.add_argument("--json", action="store_true")
+    p_cfg.set_defaults(func=cmd_settings)
 
     p_pa = sub.add_parser("patch", help="Apply RFC 6902 patch with test precondition")
     p_pa.add_argument("id")

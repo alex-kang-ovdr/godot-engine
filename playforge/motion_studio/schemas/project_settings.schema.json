@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://playforge.dev/schemas/motionflow/v6/project_settings.schema.json",
+  "title": "MotionFlow v6 Project Settings",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "kind", "version", "profile", "units", "coordinates", "evaluation"],
+  "properties": {
+    "format": { "const": "MotionGraph" },
+    "kind": { "const": "ProjectSettings" },
+    "version": { "type": "integer", "const": 1 },
+    "profile": { "type": "string", "minLength": 1 },
+    "units": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["length", "angle", "time"],
+      "properties": {
+        "length": { "enum": ["m", "cm", "mm"] },
+        "angle": { "enum": ["degree", "radian"] },
+        "time": { "enum": ["second", "ms"] }
+      }
+    },
+    "coordinates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["handedness", "forward", "up"],
+      "properties": {
+        "handedness": { "enum": ["left", "right"] },
+        "forward": { "enum": ["+X", "-X", "+Y", "-Y", "+Z", "-Z"] },
+        "up": { "enum": ["+X", "-X", "+Y", "-Y", "+Z", "-Z"] }
+      }
+    },
+    "evaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fps"],
+      "properties": {
+        "fps": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
+  }
+}

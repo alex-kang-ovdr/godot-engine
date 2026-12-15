@@ -132,8 +132,10 @@ CODE_MODE_API_DOCS = {
         "handle.to_mermaid()": "Render stateDiagram-v2 string.",
         "proj.validate_all(stems=None, contract=True)": "Pre-parse BOM/duplicate-key/depth + schema + D6=B GDScript contract check.",
         "proj.commit(dry_run=None)": "Acquire short .locks/ lease, validate, write v6 + v3 atomically, and notify Studio v6_reload.",
+        "proj.project_settings()": "Load Content/project.settings.json (units, coordinates, evaluation).",
+        "proj.conversion_plan(direction='export', profile='', target_space=None)": "Resolve unit/axis/fps conversion plan from ProjectSettings + runtime target options.",
     },
-    "cli": "PlayForge/motion_studio/ms.cmd {ls|inspect|graph|validate|patch|state|link|lock|recover|check-exchange|profile|cook|pack|sim|live} [--json]",
+    "cli": "PlayForge/motion_studio/ms.cmd {ls|inspect|graph|validate|patch|state|link|lock|recover|check-exchange|profile|settings|cook|pack|sim|live} [--json]",
     "sandbox": "Persistent isolated worker (timeout=2s, mem=96MiB, output<=64KiB); code<=32KiB, AST<=2048 nodes, list<=64 items; apply=False preview required before apply=True.",
 }
 

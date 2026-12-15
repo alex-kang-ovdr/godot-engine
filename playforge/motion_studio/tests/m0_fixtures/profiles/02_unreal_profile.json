@@ -11,14 +11,18 @@
     "Layout",
     "Ragdoll"
   ],
-  "axes": {
-    "up": "+Z",
-    "forward": "+X",
-    "handedness": "left-handed"
-  },
   "units": {
-    "distance": "centimeter",
-    "angle": "degree"
+    "length": "cm",
+    "angle": "degree",
+    "time": "second"
+  },
+  "coordinates": {
+    "handedness": "left",
+    "forward": "+X",
+    "up": "+Z"
+  },
+  "evaluation": {
+    "fps": 30
   },
   "default_rate_hz": 30,
   "supports_wildcard_transitions": false,
@@ -28,6 +32,6 @@
   "supports_force_steal_cli": false,
   "supports_force_steal_mcp": false,
   "supports_v3_sync": false,
-  "number_canonicalization": "17-sigfig-existing-files",
+  "number_canonicalization": "shortest-round-trip-interchange",
   "loss_policy": "reject_unless_confirmed"
 }

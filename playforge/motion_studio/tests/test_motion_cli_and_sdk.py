@@ -406,6 +406,80 @@ class TestMotionCliAndSdk(unittest.TestCase):
             rb_file.unlink(missing_ok=True)
             st_p.write_bytes(orig_orc)
 
+    def test_09_project_settings_only_and_runtime_plan(self) -> None:
+        # 1. Only `Content/project.settings.json` exists; no `interop.settings.json` persisted
+        self.assertTrue((MOTION_ROOT / "Content" / "project.settings.json").is_file())
+        self.assertFalse((MOTION_ROOT / "Content" / "interop.settings.json").exists())
+
+        rc_p, out_p, err_p = run_cli("settings", "project", "--json")
+        self.assertEqual(rc_p, 0, f"settings project failed: {out_p} {err_p}")
+        ps_rep = json.loads(out_p)
+        self.assertTrue(ps_rep["ok"])
+        ps = ps_rep["settings"]
+        self.assertEqual(ps["kind"], "ProjectSettings")
+        self.assertEqual(ps["units"], {"length": "m", "angle": "radian", "time": "second"})
+        self.assertEqual(ps["coordinates"], {"handedness": "right", "forward": "-Z", "up": "+Y"})
+        self.assertEqual(ps["evaluation"], {"fps": 60})
+
+        # 2. `ms settings plan` for export -> unreal and import <- unreal (runtime options only)
+        rc_ex, out_ex, _ = run_cli("settings", "plan", "--direction", "export", "--profile", "unreal.motionflow/1", "--json")
+        self.assertEqual(rc_ex, 0)
+        ex_plan = json.loads(out_ex)
+        self.assertTrue(ex_plan["ok"])
+        self.assertEqual(ex_plan["transforms"]["length_scale"], 100.0)
+        self.assertTrue(ex_plan["transforms"]["handedness_flip"])
+        self.assertEqual(ex_plan["transforms"]["source_fps"], 60)
+        self.assertEqual(ex_plan["transforms"]["target_fps"], 30)
+        self.assertEqual(
+            ex_plan["target_space"],
+            {
+                "units": {"length": "cm", "angle": "degree", "time": "second"},
+                "coordinates": {"handedness": "left", "forward": "+X", "up": "+Z"},
+                "evaluation": {"fps": 30},
+            },
+        )
+
+        rc_im, out_im, _ = run_cli("settings", "plan", "--direction", "import", "--profile", "unreal.motionflow/1", "--json")
+        self.assertEqual(rc_im, 0)
+        im_plan = json.loads(out_im)
+        self.assertTrue(im_plan["ok"])
+        self.assertEqual(im_plan["transforms"]["length_scale"], 0.01)
+        self.assertEqual(im_plan["transforms"]["source_fps"], 30)
+        self.assertEqual(im_plan["transforms"]["target_fps"], 60)
+        self.assertEqual(im_plan["target_space"], {"units": ps["units"], "coordinates": ps["coordinates"], "evaluation": ps["evaluation"]})
+
+        # 3. Runtime target_space override leaves `project.settings.json` untouched and creates no interop file
+        ps_before = (MOTION_ROOT / "Content" / "project.settings.json").read_bytes()
+        plan24 = sdk.resolve_conversion_plan(
+            MOTION_ROOT,
+            direction="export",
+            profile="unreal.motionflow/1",
+            target_space={
+                "units": {"length": "cm", "angle": "degree", "time": "second"},
+                "coordinates": {"handedness": "left", "forward": "+X", "up": "+Z"},
+                "evaluation": {"fps": 24},
+            },
+        )
+        self.assertTrue(plan24["ok"])
+        self.assertEqual(plan24["transforms"]["target_fps"], 24)
+        self.assertEqual((MOTION_ROOT / "Content" / "project.settings.json").read_bytes(), ps_before)
+        self.assertFalse((MOTION_ROOT / "Content" / "interop.settings.json").exists())
+
+        # 4. Validation rejects parallel axes (+X / -X) and non-positive fps
+        bad_space = {
+            "format": "MotionGraph",
+            "kind": "ProjectSettings",
+            "version": 1,
+            "profile": "godot.motionflow/1",
+            "units": {"length": "m", "angle": "radian", "time": "second"},
+            "coordinates": {"handedness": "right", "forward": "+X", "up": "-X"},
+            "evaluation": {"fps": 0},
+        }
+        bad_val = sdk.validate_project_settings(bad_space)
+        self.assertFalse(bad_val["ok"])
+        self.assertTrue(any("orthogonal" in e for e in bad_val["errors"]))
+        self.assertTrue(any("fps" in e for e in bad_val["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

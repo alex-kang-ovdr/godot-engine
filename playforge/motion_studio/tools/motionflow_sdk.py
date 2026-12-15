@@ -203,8 +203,9 @@ PROFILES: dict[str, dict[str, Any]] = {
         "format": "MotionGraph",
         "version": 1,
         "kinds": ["ST", "Character", "Ragdoll", "Layout", "Clips"],
-        "axes": {"up": "+Y", "forward": "-Z", "handedness": "right-handed"},
-        "units": {"distance": "meter", "angle": "radian"},
+        "units": {"length": "m", "angle": "radian", "time": "second"},
+        "coordinates": {"handedness": "right", "forward": "-Z", "up": "+Y"},
+        "evaluation": {"fps": 60},
         "default_rate_hz": 60,
         "supports_wildcard_transitions": True,
         "supports_bt": False,
@@ -222,8 +223,9 @@ PROFILES: dict[str, dict[str, Any]] = {
         "format": "MotionStudio",
         "version": 6,
         "kinds": ["ST", "BT", "Character", "Layout", "Ragdoll"],
-        "axes": {"up": "+Z", "forward": "+X", "handedness": "left-handed"},
-        "units": {"distance": "centimeter", "angle": "degree"},
+        "units": {"length": "cm", "angle": "degree", "time": "second"},
+        "coordinates": {"handedness": "left", "forward": "+X", "up": "+Z"},
+        "evaluation": {"fps": 30},
         "default_rate_hz": 30,
         "supports_wildcard_transitions": False,
         "supports_bt": True,
@@ -232,7 +234,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "supports_force_steal_cli": False,
         "supports_force_steal_mcp": False,
         "supports_v3_sync": False,
-        "number_canonicalization": "17-sigfig-existing-files",
+        "number_canonicalization": "shortest-round-trip-interchange",
         "loss_policy": "reject_unless_confirmed",
     },
     "motionflow.interchange/1": {
@@ -241,8 +243,9 @@ PROFILES: dict[str, dict[str, Any]] = {
         "format": "MotionFlow",
         "version": 1,
         "kinds": ["ST", "Character", "Ragdoll", "Layout"],
-        "axes": {"declared_in_profile": True},
-        "units": {"time": "seconds", "angle": "declared_in_profile"},
+        "units": {"length": "m", "angle": "degree", "time": "second"},
+        "coordinates": {"handedness": "right", "forward": "-Z", "up": "+Y"},
+        "evaluation": {"fps": None},
         "default_rate_hz": None,
         "supports_wildcard_transitions": False,
         "supports_bt": False,
@@ -255,6 +258,222 @@ PROFILES: dict[str, dict[str, Any]] = {
         "loss_policy": "reject_unless_confirmed",
     },
 }
+
+
+VALID_LENGTH_UNITS = {"m": 1.0, "cm": 0.01, "mm": 0.001}
+VALID_ANGLE_UNITS = {"radian": 1.0, "degree": math.pi / 180.0}
+VALID_TIME_UNITS = {"second": 1.0, "ms": 0.001}
+VALID_HANDEDNESS = {"left", "right"}
+VALID_AXES = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"}
+
+DEFAULT_PROJECT_SETTINGS: dict[str, Any] = {
+    "format": FORMAT_ID,
+    "kind": "ProjectSettings",
+    "version": SCHEMA_VERSION,
+    "profile": "godot.motionflow/1",
+    "units": {"length": "m", "angle": "radian", "time": "second"},
+    "coordinates": {"handedness": "right", "forward": "-Z", "up": "+Y"},
+    "evaluation": {"fps": 60},
+}
+
+
+def _axis_vec(axis: str) -> tuple[int, int, int]:
+    sign = 1 if axis[0] == "+" else -1
+    idx = {"X": 0, "Y": 1, "Z": 2}[axis[1]]
+    v = [0, 0, 0]
+    v[idx] = sign
+    return (v[0], v[1], v[2])
+
+
+def _cross(a: tuple[int, int, int], b: tuple[int, int, int]) -> tuple[int, int, int]:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def validate_space_block(block: Any, *, prefix: str = "") -> list[str]:
+    errs: list[str] = []
+    if not isinstance(block, dict):
+        return [f"{prefix}must be an object"]
+    units = block.get("units")
+    if not isinstance(units, dict):
+        errs.append(f"{prefix}units must be an object")
+    else:
+        if units.get("length") not in VALID_LENGTH_UNITS:
+            errs.append(f"{prefix}units.length invalid: {units.get('length')!r}")
+        if units.get("angle") not in VALID_ANGLE_UNITS:
+            errs.append(f"{prefix}units.angle invalid: {units.get('angle')!r}")
+        if units.get("time") not in VALID_TIME_UNITS:
+            errs.append(f"{prefix}units.time invalid: {units.get('time')!r}")
+    coords = block.get("coordinates")
+    if not isinstance(coords, dict):
+        errs.append(f"{prefix}coordinates must be an object")
+    else:
+        if coords.get("handedness") not in VALID_HANDEDNESS:
+            errs.append(f"{prefix}coordinates.handedness invalid: {coords.get('handedness')!r}")
+        fwd = coords.get("forward")
+        up = coords.get("up")
+        if fwd not in VALID_AXES:
+            errs.append(f"{prefix}coordinates.forward invalid: {fwd!r}")
+        if up not in VALID_AXES:
+            errs.append(f"{prefix}coordinates.up invalid: {up!r}")
+        if fwd in VALID_AXES and up in VALID_AXES and fwd[1] == up[1]:
+            errs.append(f"{prefix}coordinates.forward ({fwd}) and up ({up}) must be orthogonal")
+    ev = block.get("evaluation")
+    if not isinstance(ev, dict):
+        errs.append(f"{prefix}evaluation must be an object")
+    else:
+        fps = ev.get("fps")
+        if isinstance(fps, bool) or not isinstance(fps, (int, float)) or float(fps) <= 0:
+            errs.append(f"{prefix}evaluation.fps must be number > 0, got {fps!r}")
+    return errs
+
+
+def validate_project_settings(doc: Any) -> dict[str, Any]:
+    errs: list[str] = []
+    if not isinstance(doc, dict):
+        return {"ok": False, "errors": ["ProjectSettings must be JSON object"]}
+    if doc.get("format") != FORMAT_ID:
+        errs.append(f"format must be {FORMAT_ID!r}")
+    if doc.get("kind") != "ProjectSettings":
+        errs.append("kind must be 'ProjectSettings'")
+    if doc.get("version") != SCHEMA_VERSION:
+        errs.append(f"version must be {SCHEMA_VERSION}")
+    if not isinstance(doc.get("profile"), str) or not doc["profile"].strip():
+        errs.append("profile must be non-empty string")
+    errs.extend(validate_space_block(doc))
+    return {"ok": len(errs) == 0, "errors": errs}
+
+
+def load_project_settings(root: Path | str | None = None) -> dict[str, Any]:
+    mroot = (Path(root) if root else default_motion_root()).resolve()
+    fp = mroot / "Content" / "project.settings.json"
+    if not fp.exists():
+        return {"ok": True, "source": "default", "path": str(fp), "settings": copy.deepcopy(DEFAULT_PROJECT_SETTINGS), "errors": []}
+    vr = validate_raw_bytes(fp.read_bytes())
+    if not vr["ok"]:
+        return {"ok": False, "source": "file", "path": str(fp), "settings": None, "errors": [vr["error"]]}
+    val = validate_project_settings(vr["data"])
+    return {"ok": val["ok"], "source": "file", "path": str(fp), "settings": vr["data"], "errors": val["errors"]}
+
+
+def save_project_settings(doc: dict[str, Any], root: Path | str | None = None, *, dry_run: bool = True) -> dict[str, Any]:
+    mroot = (Path(root) if root else default_motion_root()).resolve()
+    val = validate_project_settings(doc)
+    if not val["ok"]:
+        return make_envelope(ok=False, code="VALIDATION_FAILED", message="; ".join(val["errors"]), diagnostics=val["errors"])
+    fp = mroot / "Content" / "project.settings.json"
+    out_bytes = stringify_canonical(doc).encode("utf-8")
+    if dry_run:
+        return make_envelope(ok=True, code="OK", message="project settings dry-run valid", extra={"dry_run": True, "path": str(fp), "bytes": len(out_bytes)})
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    tmp = fp.with_name(f".{fp.name}.tmp.{os.getpid()}.{time.monotonic_ns()}")
+    tmp.write_bytes(out_bytes)
+    _atomic_replace(tmp, fp)
+    return make_envelope(ok=True, code="OK", message="project settings saved", extra={"dry_run": False, "path": str(fp)})
+
+
+def _profile_default_space(profile_name: str, fallback_fps: float) -> dict[str, Any]:
+    prof = PROFILES[profile_name]
+    ev_fps = prof["evaluation"]["fps"]
+    return {
+        "units": copy.deepcopy(prof["units"]),
+        "coordinates": copy.deepcopy(prof["coordinates"]),
+        "evaluation": {"fps": fallback_fps if ev_fps is None else ev_fps},
+    }
+
+
+def resolve_conversion_plan(
+    root: Path | str | None = None,
+    *,
+    direction: str = "export",
+    profile: str = "",
+    source_profile: str = "",
+    target_space: dict[str, Any] | None = None,
+    source_space: dict[str, Any] | None = None,
+    loss_policy: str = "reject_unless_confirmed",
+) -> dict[str, Any]:
+    """Compute exact unit/axis/fps conversion plan from ProjectSettings + runtime target/source options."""
+    if direction not in {"export", "import"}:
+        return make_envelope(ok=False, code="VALIDATION_FAILED", message=f"direction must be 'export' or 'import', got {direction!r}")
+    ps_res = load_project_settings(root)
+    if not ps_res["ok"]:
+        return make_envelope(ok=False, code="VALIDATION_FAILED", message="; ".join(ps_res["errors"]), diagnostics=ps_res["errors"])
+
+    ps = ps_res["settings"]
+    proj_space = {"units": ps["units"], "coordinates": ps["coordinates"], "evaluation": ps["evaluation"]}
+    proj_fps = float(ps["evaluation"]["fps"])
+
+    if direction == "export":
+        src_prof = str(ps["profile"])
+        src_space = source_space if source_space is not None else proj_space
+        tgt_prof = profile or "motionflow.interchange/1"
+        if target_space is not None:
+            tgt_space = target_space
+        elif tgt_prof in PROFILES:
+            tgt_space = _profile_default_space(tgt_prof, proj_fps)
+        else:
+            return make_envelope(ok=False, code="UNSUPPORTED_FEATURE", message=f"Unknown export profile '{tgt_prof}'")
+    else:
+        tgt_prof = str(ps["profile"])
+        tgt_space = target_space if target_space is not None else proj_space
+        src_prof = source_profile or profile or "motionflow.interchange/1"
+        if source_space is not None:
+            src_space = source_space
+        elif src_prof in PROFILES:
+            src_space = _profile_default_space(src_prof, proj_fps)
+        else:
+            return make_envelope(ok=False, code="UNSUPPORTED_FEATURE", message=f"Unknown import profile '{src_prof}'")
+
+    space_errs = validate_space_block(src_space, prefix="source.") + validate_space_block(tgt_space, prefix="target.")
+    if space_errs:
+        return make_envelope(ok=False, code="VALIDATION_FAILED", message="; ".join(space_errs), diagnostics=space_errs)
+
+    len_scale = VALID_LENGTH_UNITS[src_space["units"]["length"]] / VALID_LENGTH_UNITS[tgt_space["units"]["length"]]
+    ang_scale = VALID_ANGLE_UNITS[src_space["units"]["angle"]] / VALID_ANGLE_UNITS[tgt_space["units"]["angle"]]
+    time_scale = VALID_TIME_UNITS[src_space["units"]["time"]] / VALID_TIME_UNITS[tgt_space["units"]["time"]]
+    handedness_flip = src_space["coordinates"]["handedness"] != tgt_space["coordinates"]["handedness"]
+
+    sf = _axis_vec(src_space["coordinates"]["forward"])
+    su = _axis_vec(src_space["coordinates"]["up"])
+    sr = _cross(su, sf) if src_space["coordinates"]["handedness"] == "right" else _cross(sf, su)
+    tf = _axis_vec(tgt_space["coordinates"]["forward"])
+    tu = _axis_vec(tgt_space["coordinates"]["up"])
+    tr = _cross(tu, tf) if tgt_space["coordinates"]["handedness"] == "right" else _cross(tf, tu)
+
+    src_fps = src_space["evaluation"]["fps"]
+    tgt_fps = tgt_space["evaluation"]["fps"]
+    diags: list[str] = []
+    if src_fps != tgt_fps:
+        diags.append(f"evaluation fps differs ({src_fps} -> {tgt_fps}); keyframes resampled via preserve_seconds")
+    if handedness_flip:
+        diags.append(f"coordinate handedness conversion ({src_space['coordinates']['handedness']} -> {tgt_space['coordinates']['handedness']})")
+
+    return make_envelope(
+        ok=True,
+        code="OK",
+        message=f"conversion plan ready ({direction}: {src_prof} -> {tgt_prof})",
+        profile=tgt_prof if direction == "export" else src_prof,
+        diagnostics=diags,
+        extra={
+            "direction": direction,
+            "source_profile": src_prof,
+            "target_profile": tgt_prof,
+            "source_space": src_space,
+            "target_space": tgt_space,
+            "transforms": {
+                "length_scale": round(len_scale, 9),
+                "angle_scale": round(ang_scale, 9),
+                "time_scale": round(time_scale, 9),
+                "handedness_flip": handedness_flip,
+                "basis_vectors": {
+                    "source": {"right": list(sr), "up": list(su), "forward": list(sf)},
+                    "target": {"right": list(tr), "up": list(tu), "forward": list(tf)},
+                },
+                "source_fps": src_fps,
+                "target_fps": tgt_fps,
+                "loss_policy": loss_policy,
+            },
+        },
+    )
 
 
 def get_profile_capabilities(profile_name: str = "godot.motionflow/1") -> dict[str, Any]:
@@ -1431,12 +1650,37 @@ class MotionProject:
     def list_characters(self, project: str | None = None) -> list[dict[str, Any]]:
         return [self.get(s).summary() for s in self.list_stems(project=project)]
 
+    def project_settings(self) -> dict[str, Any]:
+        return load_project_settings(self.root)
+
+    def conversion_plan(
+        self,
+        *,
+        direction: str = "export",
+        profile: str = "",
+        source_profile: str = "",
+        target_space: dict[str, Any] | None = None,
+        source_space: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return resolve_conversion_plan(
+            self.root,
+            direction=direction,
+            profile=profile,
+            source_profile=source_profile,
+            target_space=target_space,
+            source_space=source_space,
+        )
+
     def validate_all(self, *, stems: list[str] | None = None, contract: bool = True) -> dict[str, Any]:
         t0 = time.perf_counter()
         target_stems = stems if stems is not None else self.list_stems()
         rag_ids = self._get_ragdoll_ids()
         errors: list[dict[str, Any]] = []
         warnings: list[dict[str, Any]] = []
+        if stems is None:
+            ps_res = load_project_settings(self.root)
+            if ps_res["source"] == "file" and not ps_res["ok"]:
+                errors.append({"id": "Content/project.settings.json", "ok": False, "syntax_errors": ps_res["errors"], "semantic_errors": [], "contract_errors": []})
         for s in target_stems:
             try:
                 h = self.get(s)

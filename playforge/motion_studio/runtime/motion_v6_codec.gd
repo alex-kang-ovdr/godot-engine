@@ -720,3 +720,73 @@ static func v6_ragdoll_to_physics_v1(rag_doc: Dictionary) -> Dictionary:
 		"joints": rag_doc.get("joints", []).duplicate(true),
 		"exclusions": rag_doc.get("exclusions", []).duplicate(true),
 	}
+
+
+# --- 6. Separated Project Settings & Import/Export Settings Helpers ---
+
+static func default_project_settings() -> Dictionary:
+	return {
+		"format": FORMAT_ID,
+		"kind": "ProjectSettings",
+		"version": SCHEMA_VERSION,
+		"profile": "godot.motionflow/1",
+		"units": {"length": "m", "angle": "radian", "time": "second"},
+		"coordinates": {"handedness": "right", "forward": "-Z", "up": "+Y"},
+		"evaluation": {"fps": 60},
+	}
+
+
+static func validate_space_block(block: Dictionary) -> Array:
+	var errs: Array = []
+	var units_v: Variant = block.get("units", null)
+	if not (units_v is Dictionary):
+		errs.append("units must be an object")
+	else:
+		var u: Dictionary = units_v
+		if not (str(u.get("length", "")) in ["m", "cm", "mm"]):
+			errs.append("units.length must be m, cm, or mm")
+		if not (str(u.get("angle", "")) in ["degree", "radian"]):
+			errs.append("units.angle must be degree or radian")
+		if not (str(u.get("time", "")) in ["second", "ms"]):
+			errs.append("units.time must be second or ms")
+	var coords_v: Variant = block.get("coordinates", null)
+	if not (coords_v is Dictionary):
+		errs.append("coordinates must be an object")
+	else:
+		var c: Dictionary = coords_v
+		if not (str(c.get("handedness", "")) in ["left", "right"]):
+			errs.append("coordinates.handedness must be left or right")
+		var fwd: String = str(c.get("forward", ""))
+		var up: String = str(c.get("up", ""))
+		var valid_axes: Array = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
+		if not (fwd in valid_axes):
+			errs.append("coordinates.forward invalid: %s" % fwd)
+		if not (up in valid_axes):
+			errs.append("coordinates.up invalid: %s" % up)
+		if fwd.length() == 2 and up.length() == 2 and fwd[1] == up[1]:
+			errs.append("coordinates.forward (%s) and up (%s) must be orthogonal" % [fwd, up])
+	var eval_v: Variant = block.get("evaluation", null)
+	if not (eval_v is Dictionary):
+		errs.append("evaluation must be an object")
+	else:
+		var ev: Dictionary = eval_v
+		var fps_v: Variant = ev.get("fps", 0)
+		if not (fps_v is int or fps_v is float) or float(fps_v) <= 0.0:
+			errs.append("evaluation.fps must be > 0")
+	return errs
+
+
+static func load_project_settings(root_dir: String = "res://") -> Dictionary:
+	var p: String = root_dir.path_join("Content/project.settings.json")
+	if not FileAccess.file_exists(p):
+		return default_project_settings()
+	var parsed: Dictionary = validate_raw_bytes(FileAccess.get_file_as_bytes(p))
+	if not bool(parsed.get("ok", false)) or not (parsed.get("data", null) is Dictionary):
+		return {"ok": false, "error": str(parsed.get("error", "parse error"))}
+	var doc: Dictionary = parsed.data
+	var errs: Array = validate_space_block(doc)
+	if str(doc.get("format", "")) != FORMAT_ID or str(doc.get("kind", "")) != "ProjectSettings":
+		errs.append("invalid format/kind for ProjectSettings")
+	if not errs.is_empty():
+		return {"ok": false, "error": "; ".join(errs), "errors": errs}
+	return doc

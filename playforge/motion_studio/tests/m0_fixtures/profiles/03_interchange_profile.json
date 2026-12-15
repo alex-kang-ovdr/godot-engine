@@ -10,12 +10,18 @@
     "Ragdoll",
     "Layout"
   ],
-  "axes": {
-    "declared_in_profile": true
-  },
   "units": {
-    "time": "seconds",
-    "angle": "declared_in_profile"
+    "length": "m",
+    "angle": "degree",
+    "time": "second"
+  },
+  "coordinates": {
+    "handedness": "right",
+    "forward": "-Z",
+    "up": "+Y"
+  },
+  "evaluation": {
+    "fps": null
   },
   "default_rate_hz": null,
   "supports_wildcard_transitions": false,

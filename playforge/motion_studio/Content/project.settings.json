@@ -1,0 +1,19 @@
+{
+  "coordinates": {
+    "forward": "-Z",
+    "handedness": "right",
+    "up": "+Y"
+  },
+  "evaluation": {
+    "fps": 60
+  },
+  "format": "MotionGraph",
+  "kind": "ProjectSettings",
+  "profile": "godot.motionflow/1",
+  "units": {
+    "angle": "radian",
+    "length": "m",
+    "time": "second"
+  },
+  "version": 1
+}

@@ -11,14 +11,18 @@
     "Layout",
     "Clips"
   ],
-  "axes": {
-    "up": "+Y",
-    "forward": "-Z",
-    "handedness": "right-handed"
-  },
   "units": {
-    "distance": "meter",
-    "angle": "radian"
+    "length": "m",
+    "angle": "radian",
+    "time": "second"
+  },
+  "coordinates": {
+    "handedness": "right",
+    "forward": "-Z",
+    "up": "+Y"
+  },
+  "evaluation": {
+    "fps": 60
   },
   "default_rate_hz": 60,
   "supports_wildcard_transitions": true,
