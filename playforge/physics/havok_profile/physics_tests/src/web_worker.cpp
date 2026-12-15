@@ -56,6 +56,7 @@ struct JoltDllHandle
 	PbDestroyJoltWorldFn destroyFn = nullptr;
 	PbSetJoltConfigFn configFn = nullptr;
 	PbSetJoltStageFlagsFn stageFlagsFn = nullptr;
+	PbSetJoltPerfProfileFn perfProfileFn = nullptr;
 	PbSetJoltSolverIterationsFn solverIterFn = nullptr;
 	PbGetJoltSleepingBodyCountFn sleepCountFn = nullptr;
 	PbApplyJoltExplosionFn explodeFn = nullptr;
@@ -82,6 +83,7 @@ struct JoltDllHandle
 		destroyFn = reinterpret_cast<PbDestroyJoltWorldFn>(GetProcAddress(hMod, "DestroyPbJoltWorld"));
 		configFn = reinterpret_cast<PbSetJoltConfigFn>(GetProcAddress(hMod, "SetPbJoltConfig"));
 		stageFlagsFn = reinterpret_cast<PbSetJoltStageFlagsFn>(GetProcAddress(hMod, "SetPbJoltStageFlags"));
+		perfProfileFn = reinterpret_cast<PbSetJoltPerfProfileFn>(GetProcAddress(hMod, "SetPbJoltPerfProfile"));
 		solverIterFn = reinterpret_cast<PbSetJoltSolverIterationsFn>(GetProcAddress(hMod, "SetPbJoltSolverIterations"));
 		sleepCountFn = reinterpret_cast<PbGetJoltSleepingBodyCountFn>(GetProcAddress(hMod, "GetPbJoltSleepingBodyCount"));
 		explodeFn = reinterpret_cast<PbApplyJoltExplosionFn>(GetProcAddress(hMod, "ApplyPbJoltExplosion"));
@@ -264,6 +266,7 @@ struct PaneSpec
 {
 	PbBenchEngine engine = PB_ENGINE_JOLT_FORGE;
 	std::string engineId = "jolt-forge";
+	std::string profile = "default";
 	int s4 = 31;
 	int s5 = 63;
 	int s6 = 63;
@@ -315,7 +318,13 @@ struct SimPane
 
 	void applyJoltStageFlags() const
 	{
-		if (spec.engine == PB_ENGINE_JOLT_FORGE && gJoltForgeDll.stageFlagsFn)
+		if (spec.engine != PB_ENGINE_JOLT_FORGE) return;
+		if (!spec.profile.empty() && spec.profile != "ablation" && spec.profile != "default")
+		{
+			if (gJoltForgeDll.perfProfileFn)
+				gJoltForgeDll.perfProfileFn(spec.profile.c_str());
+		}
+		else if (gJoltForgeDll.stageFlagsFn)
 		{
 			gJoltForgeDll.stageFlagsFn(spec.s4, spec.s5, spec.s6);
 		}
@@ -374,7 +383,7 @@ struct SimPane
 		case PB_ENGINE_JOLT_FORGE:
 			if (!gJoltForgeDll.load("pb_jolt_forge.dll")) return false;
 			if (gJoltForgeDll.configFn) gJoltForgeDll.configFn(spec.allowSleep, spec.s4);
-			if (gJoltForgeDll.stageFlagsFn) gJoltForgeDll.stageFlagsFn(spec.s4, spec.s5, spec.s6);
+			applyJoltStageFlags();
 			if (gJoltForgeDll.solverIterFn) gJoltForgeDll.solverIterFn(spec.joltVelSteps, spec.joltPosSteps);
 			world = gJoltForgeDll.createFn(
 				spec.threads,
@@ -678,8 +687,10 @@ int main(int argc, char** argv)
 				<< ",\"threads\":" << cfg.left.threads
 				<< ",\"sleep\":" << cfg.left.allowSleep
 				<< ",\"leftEngine\":\"" << jsonEscape(cfg.left.engineId) << "\""
+				<< ",\"leftProfile\":\"" << jsonEscape(cfg.left.profile) << "\""
 				<< ",\"leftWorld\":\"" << jsonEscape(paneL.world->getName()) << "\""
 				<< ",\"rightEngine\":\"" << (cfg.compare ? jsonEscape(cfg.right.engineId) : "") << "\""
+				<< ",\"rightProfile\":\"" << (cfg.compare ? jsonEscape(cfg.right.profile) : "") << "\""
 				<< ",\"rightWorld\":\"" << (cfg.compare && paneR.world ? jsonEscape(paneR.world->getName()) : "") << "\""
 				<< ",\"cam\":{\"zoom\":" << cam.zoom
 				<< ",\"azimuth\":" << cam.azimuth
@@ -745,9 +756,16 @@ int main(int argc, char** argv)
 			if (iss >> joltVel) { /* optional */ }
 			if (iss >> joltPos) { /* optional */ }
 			if (iss >> havokIters) { /* optional */ }
+			std::string lProf, rProf;
+			if (iss >> lProf) cfg.left.profile = lProf;
+			if (iss >> rProf) cfg.right.profile = rProf;
 			cfg.compare = (modeStr == "compare");
 			cfg.left.engineId = leftStr;
 			cfg.right.engineId = rightStr;
+			if (cfg.left.profile.empty() || cfg.left.profile == "default")
+				cfg.left.profile = (cfg.left.s4 == 31 && cfg.left.s5 == 63 && cfg.left.s6 == 63) ? "megascale" : "ablation";
+			if (cfg.right.profile.empty() || cfg.right.profile == "default")
+				cfg.right.profile = (cfg.right.s4 == 31 && cfg.right.s5 == 63 && cfg.right.s6 == 63) ? "megascale" : "ablation";
 			cfg.left.threads = std::max(1, std::min(16, threads));
 			cfg.right.threads = cfg.left.threads;
 			cfg.left.allowSleep = allowSleep ? 1 : 0;

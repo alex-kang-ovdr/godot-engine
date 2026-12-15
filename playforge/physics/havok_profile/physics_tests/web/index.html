@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-<title>PhysicsTests Live 3D — 4엔진 &amp; Jolt Stage 11D 실시간 비교</title>
+<title>PhysicsTests Live 3D — 4엔진 &amp; Jolt Forge v7-49 (92 TC · Dual-Mode) 실시간 비교</title>
 <style>
   :root {
     --bg: #0b1120;
@@ -352,7 +352,7 @@
     <div class="brand">
       <span class="brand-dot"></span>
       <span>PhysicsTests Live 3D</span>
-      <span class="brand-sub" id="brandSub">4엔진 &amp; Jolt Stage 11D 실시간 비교</span>
+      <span class="brand-sub" id="brandSub">92 TC · 4엔진 &amp; Jolt Forge v7-49 (MegaScale / Standard · 664ed5dc)</span>
     </div>
     <div class="pill-group" id="modeGroup">
       <button class="pill-btn active" data-mode="compare">Side-by-Side 비교</button>
@@ -361,7 +361,9 @@
     <div class="spacer"></div>
     <span class="ws-badge" id="wsBadge"><span class="dot"></span><span id="wsText">연결 중...</span></span>
     <div class="nav-links">
-      <a class="btn sm" href="/dashboard" target="_blank" rel="noopener">📊 벤치마크 대시보드</a>
+      <a class="btn sm" href="/dashboard" target="_blank" rel="noopener">📊 92-TC 통합 대시보드</a>
+      <a class="btn sm" href="/dashboard?tab=comparison" target="_blank" rel="noopener">🔍 Comparison 25종</a>
+      <a class="btn sm" href="/dashboard?tab=live3d" target="_blank" rel="noopener">🎮 Live 3D 검측표</a>
       <a class="btn sm" href="/lecture" target="_blank" rel="noopener">📘 최적화 강의노트</a>
       <button class="btn sm" id="btnTheme" title="다크/라이트 테마">☀️</button>
     </div>
@@ -383,9 +385,9 @@
       </div>
       <div class="pill-group" id="threadGroup">
         <button class="pill-btn" data-threads="1">1T</button>
-        <button class="pill-btn active" data-threads="4">4T (4 P-Core)</button>
+        <button class="pill-btn" data-threads="4">4T (4 P-Core)</button>
         <button class="pill-btn" data-threads="8">8T</button>
-        <button class="pill-btn" data-threads="16">16T</button>
+        <button class="pill-btn active" data-threads="16">16T (Win Bench)</button>
       </div>
       <div class="picker-box" title="솔버 이터레이션 선택 (Jolt vel/pos · Havok iters)">
         <span class="picker-tag">Iter</span>
@@ -410,7 +412,7 @@
   <div class="main-area">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-head">
-        <input type="search" class="search-input" id="searchInput" placeholder="데모 검색 (예: pyramid, ragdoll, wall, 83)..." />
+        <input type="search" class="search-input" id="searchInput" placeholder="92개 데모 검색 (예: voxel, pyramid, ragdoll, wall, CMP, 90)..." />
         <div class="cat-chips" id="catChips"></div>
       </div>
       <div class="demo-list" id="demoList"></div>
@@ -447,8 +449,8 @@
           <div class="pane-hud" id="hud1">
             <div class="hud-title-row">
               <span class="hud-dot" id="dot1" style="background:var(--accent)"></span>
-              <span class="hud-eng" id="engName1">Jolt Forge S11D</span>
-              <span class="hud-badge" id="engBadge1">AVX2 + S3–S11D</span>
+              <span class="hud-eng" id="engName1">Forge v7-49 Mega</span>
+              <span class="hud-badge" id="engBadge1">AVX2 · MegaScale FP16 · 664ed5dc</span>
             </div>
             <div class="hud-metrics">
               <div class="hud-metric"><span class="k">Step</span><span class="v" id="step1">-</span></div>
@@ -1490,9 +1492,9 @@
     demoIdx: Number.isFinite(Number(urlParams.get('demo'))) && urlParams.has('demo')
       ? Math.max(0, Math.floor(Number(urlParams.get('demo')))) : 34,
     mode: urlParams.get('mode') === 'single' ? 'single' : 'compare',
-    left: urlParams.get('left') || 'jolt-stock',
-    right: urlParams.get('right') || 'jolt-forge-s6',
-    threads: [1, 4, 8, 16].includes(Number(urlParams.get('threads'))) ? Number(urlParams.get('threads')) : 4,
+    left: (urlParams.get('left') === 'jolt-forge-s6' ? 'jolt-forge-mega' : urlParams.get('left')) || 'havok2025',
+    right: (urlParams.get('right') === 'jolt-forge-s6' ? 'jolt-forge-mega' : urlParams.get('right')) || 'jolt-forge-mega',
+    threads: [1, 4, 8, 16].includes(Number(urlParams.get('threads'))) ? Number(urlParams.get('threads')) : 16,
     solver: urlParams.get('solver') || '10,2,4',
     sleep: urlParams.get('sleep') === '1',
     playing: true,
@@ -1615,8 +1617,8 @@
       selL.add(new Option(e.label, e.id));
       selR.add(new Option(e.label, e.id));
     }
-    if (!state.engineMap.has(state.left)) state.left = 'jolt-stock';
-    if (!state.engineMap.has(state.right)) state.right = 'jolt-forge-s6';
+    if (!state.engineMap.has(state.left)) state.left = 'havok2025';
+    if (!state.engineMap.has(state.right)) state.right = 'jolt-forge-mega';
     selL.value = state.left;
     selR.value = state.right;
 
@@ -1647,6 +1649,12 @@
     const cats = [
       { key: 'FEATURED', label: '★ 추천' },
       { key: 'ALL', label: `전체 ${state.demos.length}` },
+      { key: 'CMP', label: '🔍 CMP 10' },
+      { key: 'ISMProfile-Voxel', label: 'ISM-Voxel' },
+      { key: 'Havok-Destruction', label: 'Havok-Destruct' },
+      { key: 'Havok-Ragdoll', label: 'Havok-Ragdoll' },
+      { key: 'Havok-Vehicle', label: 'Havok-Vehicle' },
+      { key: 'Havok-Character', label: 'Havok-Char' },
       { key: 'CollisionProfile', label: 'TeamProfile' },
       { key: 'Basic', label: 'Basic' },
       { key: 'Joints', label: 'Joints' },
@@ -1682,18 +1690,31 @@
     list.innerHTML = '';
     for (const d of state.demos) {
       if (q) {
-        const hay = `${d.id} ${d.name} ${d.category} ${d.featuredTag || ''}`.toLowerCase();
+        const hay = `${d.id} ${d.name} ${d.category} ${d.featuredTag || ''} ${d.cmpId || ''}`.toLowerCase();
         if (!hay.includes(q)) continue;
       } else if (state.catFilter === 'FEATURED') {
         if (!d.featuredTag) continue;
+      } else if (state.catFilter === 'CMP') {
+        if (!d.cmpId) continue;
       } else if (state.catFilter !== 'ALL') {
         if (d.category !== state.catFilter) continue;
       }
 
       const item = document.createElement('button');
       item.className = 'demo-item' + (d.id === state.demoIdx ? ' active' : '');
-      const sp = d.ref4t?.speedupVsStock;
-      const spHtml = (sp && sp >= 1.05) ? `<span class="badge-speed">S6 ${sp.toFixed(2)}×</span>` : '';
+      const rv = d.refV749;
+      let spHtml = '';
+      if (rv && rv.pwMegaF > 0 && rv.pwMegaH > 0) {
+        const r = rv.ratioMega || (rv.pwMegaH / rv.pwMegaF);
+        const fast = r >= 1.0;
+        const bg = fast ? 'var(--good-soft)' : 'var(--warn-soft)';
+        const fg = fast ? 'var(--good)' : 'var(--warn)';
+        spHtml = `<span class="badge-speed" style="background:${bg};color:${fg}" title="v7-49 PW 16T Mega: Forge ${rv.pwMegaF.toFixed(3)}ms vs Havok ${rv.pwMegaH.toFixed(3)}ms">v7-49 ${r.toFixed(2)}×</span>`;
+      } else {
+        const sp = d.ref4t?.speedupVsStock;
+        if (sp && sp >= 1.05) spHtml = `<span class="badge-speed">4T ${sp.toFixed(2)}×</span>`;
+      }
+      const cmpHtml = d.cmpId ? `<span class="badge-feat" style="background:rgba(13,148,136,0.25);color:#5eead4">${d.cmpId}</span>` : '';
       const featHtml = d.featuredTag ? `<span class="badge-feat">${d.featuredTag}</span>` : '';
       const bodyStr = d.bodies != null ? `${d.bodies} bodies` : `${d.maxFrames}f`;
       item.innerHTML = `
@@ -1703,6 +1724,7 @@
           ${spHtml}
         </div>
         <div class="demo-meta">
+          ${cmpHtml}
           ${featHtml}
           <span>${d.category}</span>
           <span>· ${bodyStr} · ${d.maxFrames}f</span>
@@ -1953,9 +1975,9 @@
           }
           if (state.demos.length > 0) {
             const sub = $('brandSub');
-            if (sub) sub.textContent = `${state.demos.length}데모 · 4엔진 & Jolt Stage 11D 실시간 비교`;
+            if (sub) sub.textContent = `${state.demos.length} TC · 4엔진 & Jolt Forge v7-49 (MegaScale / Standard · 664ed5dc)`;
             const inp = $('searchInput');
-            if (inp) inp.placeholder = `${state.demos.length}개 데모 검색 (예: pyramid, ragdoll, wall, 83)...`;
+            if (inp) inp.placeholder = `${state.demos.length}개 데모 검색 (예: voxel, pyramid, ragdoll, wall, CMP, 90)...`;
           }
           buildSelectorsAndPresets();
           buildCategories();
@@ -1970,7 +1992,13 @@
             state.cam = { ...msg.cam };
             state.defaultCam = { ...msg.cam };
           }
-          $('demoInfoPill').innerHTML = `<strong>#${msg.demoIdx} ${msg.name}</strong> · ${msg.category} · ${msg.threads}T · Sleep ${msg.sleep ? 'ON' : 'OFF'}`;
+          const dMeta = state.demos[msg.demoIdx];
+          const rv = dMeta?.refV749;
+          const refStr = (rv && rv.pwMegaF != null && rv.pwMegaH != null)
+            ? ` · v7-49 PW 16T: F ${rv.pwMegaF.toFixed(2)}ms vs H ${rv.pwMegaH.toFixed(2)}ms`
+            : '';
+          const cmpStr = dMeta?.cmpId ? ` · 🔍 ${dMeta.cmpId}` : '';
+          $('demoInfoPill').innerHTML = `<strong>#${msg.demoIdx} ${msg.name}</strong> · ${msg.category} · ${msg.threads}T · Sleep ${msg.sleep ? 'ON' : 'OFF'}${cmpStr}${refStr}`;
           updateEngineHudHeaders();
         } else if (msg.type === 'exploded') {
           state.blastEffects.push({
