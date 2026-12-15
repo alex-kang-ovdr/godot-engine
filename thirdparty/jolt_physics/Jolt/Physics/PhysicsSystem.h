@@ -439,9 +439,10 @@ private:
 	float						mPlayForgePreLinearDamp = 0.0f;
 	float						mPlayForgePreAngularDamp = 0.0f;
 
-	/// PlayForge v7-15: Previous step workload counters for workload-aware concurrency scaling (avoids starving dense Compound/ConvexHull/Pyramid scenes)
+	/// PlayForge v7-15 / v7-50: Previous step workload counters for workload-aware & island-aware concurrency scaling
 	uint32						mPreviousStepNumBodyPairs = 0;
 	uint32						mPreviousStepNumManifolds = 0;
+	uint32						mPreviousStepNumIslands = 0;
 
 	/// PlayForge v7-30: Incremental pose-static BroadPhase & direct contact replay state
 	Array<BodyID>				mMovingActiveBodies;
