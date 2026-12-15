@@ -1,7 +1,10 @@
-# MotionFlow 프로젝트 설정 (`project.settings.json`) 분리 제안서
+# MotionFlow 프로젝트 설정 (`graph.behavior.json` 통합 완료 — 구 `project.settings.json` 제안서)
 
 - **작성일**: 2026-12-15
-- **범위**: Godot MotionStudio ↔ Unreal Motion Studio 공통 프로젝트 설정 정본 (`project.settings.json`만 사용)
+- **최신 합의 상태 (2026-12-15 통합 완료)**: Unreal Motion Studio와 Godot MotionStudio 양측 모두 **v6 비헤이비어 루트 `graph.behavior.json` (`version: 6`, `kind: "Behavior"`, 닫힌 6개 키 + `interchange` 블록)** 으로 통합했습니다.
+  - Godot 프로젝트 루트 정본: `Content/graph.behavior.json` (구 `Content/project.settings.json` 대체)
+  - 캐릭터별 선택 오버라이드: `Content/Behaviors/<Stem>.behavior.json` (미존재 시 `Content/graph.behavior.json` 상속, `*.st.json`의 `semantic_hash` 불변)
+  - JSON Schema: `schemas/behavior.schema.json` (구 `schemas/project_settings.schema.json` 대체)
 - **엔진 코어 변경**: `[엔진 수정] 없음 (0건)` · `[엔진 추가] 없음 (0건)`
 
 ---

@@ -72,6 +72,8 @@ static func validate_raw_json(text: String, strict_lf: bool = false) -> Dictiona
 			return {"ok": false, "error": "CRLF is forbidden in strict interchange mode"}
 		if not text.ends_with("\n"):
 			return {"ok": false, "error": "trailing LF required in strict interchange mode"}
+		if text.ends_with("\n\n"):
+			return {"ok": false, "error": "multiple trailing LF forbidden in strict interchange mode"}
 	var n := text.length()
 	var i := 0
 	var stack: Array = [] # [{"kind": "{"|"[" , "keys": {}, "expect_key": bool, "expect_colon": bool}]
@@ -722,13 +724,32 @@ static func v6_ragdoll_to_physics_v1(rag_doc: Dictionary) -> Dictionary:
 	}
 
 
-# --- 6. Separated Project Settings & Import/Export Settings Helpers ---
+# --- 6. Unified Behavior Root (graph.behavior.json) & Interchange Space Helpers ---
+
+const BEHAVIOR_ROOT_VERSION := 6
+const DEFAULT_BEHAVIOR_ROOT_ID := "4d6f74696f6e53747564696f476f646f"
+
+
+static func default_behavior_root() -> Dictionary:
+	return {
+		"version": BEHAVIOR_ROOT_VERSION,
+		"kind": "Behavior",
+		"id": DEFAULT_BEHAVIOR_ROOT_ID,
+		"st": "StateMachines",
+		"bt": null,
+		"interchange": {
+			"units": {"length": "m", "angle": "radian", "time": "second"},
+			"coordinates": {"handedness": "right", "forward": "-Z", "up": "+Y"},
+			"evaluation": {"fps": 60},
+		},
+	}
+
 
 static func default_project_settings() -> Dictionary:
 	return {
 		"format": FORMAT_ID,
-		"kind": "ProjectSettings",
-		"version": SCHEMA_VERSION,
+		"kind": "Behavior",
+		"version": BEHAVIOR_ROOT_VERSION,
 		"profile": "godot.motionflow/1",
 		"units": {"length": "m", "angle": "radian", "time": "second"},
 		"coordinates": {"handedness": "right", "forward": "-Z", "up": "+Y"},
@@ -738,22 +759,40 @@ static func default_project_settings() -> Dictionary:
 
 static func validate_space_block(block: Dictionary) -> Array:
 	var errs: Array = []
+	for k in block.keys():
+		if not (str(k) in ["units", "coordinates", "evaluation"]):
+			errs.append("space unexpected key: %s" % str(k))
 	var units_v: Variant = block.get("units", null)
 	if not (units_v is Dictionary):
 		errs.append("units must be an object")
 	else:
 		var u: Dictionary = units_v
-		if not (str(u.get("length", "")) in ["m", "cm", "mm"]):
-			errs.append("units.length must be m, cm, or mm")
+		var lu: String = str(u.get("length", ""))
+		if lu == "custom":
+			for uk in u.keys():
+				if not (str(uk) in ["length", "angle", "time", "metersPerUnit"]):
+					errs.append("units unexpected key: %s" % str(uk))
+			var mpu_v: Variant = u.get("metersPerUnit", null)
+			if not (mpu_v is int or mpu_v is float) or float(mpu_v) <= 0.0:
+				errs.append("units.metersPerUnit must be > 0 for custom length")
+		elif lu in ["m", "cm", "mm"]:
+			for uk in u.keys():
+				if not (str(uk) in ["length", "angle", "time"]):
+					errs.append("units unexpected key for built-in length: %s" % str(uk))
+		else:
+			errs.append("units.length must be m, cm, mm, or custom")
 		if not (str(u.get("angle", "")) in ["degree", "radian"]):
 			errs.append("units.angle must be degree or radian")
-		if not (str(u.get("time", "")) in ["second", "ms"]):
-			errs.append("units.time must be second or ms")
+		if not (str(u.get("time", "")) in ["second", "millisecond", "frame"]):
+			errs.append("units.time must be second, millisecond, or frame")
 	var coords_v: Variant = block.get("coordinates", null)
 	if not (coords_v is Dictionary):
 		errs.append("coordinates must be an object")
 	else:
 		var c: Dictionary = coords_v
+		for ck in c.keys():
+			if not (str(ck) in ["handedness", "forward", "up"]):
+				errs.append("coordinates unexpected key: %s" % str(ck))
 		if not (str(c.get("handedness", "")) in ["left", "right"]):
 			errs.append("coordinates.handedness must be left or right")
 		var fwd: String = str(c.get("forward", ""))
@@ -770,23 +809,108 @@ static func validate_space_block(block: Dictionary) -> Array:
 		errs.append("evaluation must be an object")
 	else:
 		var ev: Dictionary = eval_v
+		for ek in ev.keys():
+			if str(ek) != "fps":
+				errs.append("evaluation unexpected key: %s" % str(ek))
 		var fps_v: Variant = ev.get("fps", 0)
 		if not (fps_v is int or fps_v is float) or float(fps_v) <= 0.0:
 			errs.append("evaluation.fps must be > 0")
 	return errs
 
 
-static func load_project_settings(root_dir: String = "res://") -> Dictionary:
-	var p: String = root_dir.path_join("Content/project.settings.json")
+static func validate_interchange_block(ic: Dictionary) -> Array:
+	var errs: Array = []
+	for k in ic.keys():
+		if not (str(k) in ["units", "coordinates", "evaluation", "import", "export"]):
+			errs.append("interchange unexpected key: %s" % str(k))
+	var sp_count := 0
+	for sk in ["units", "coordinates", "evaluation"]:
+		if ic.has(sk):
+			sp_count += 1
+	if sp_count > 0 and sp_count < 3:
+		errs.append("interchange requires units, coordinates, evaluation together")
+	elif sp_count == 3:
+		errs.append_array(validate_space_block({
+			"units": ic["units"],
+			"coordinates": ic["coordinates"],
+			"evaluation": ic["evaluation"],
+		}))
+	for dir_k in ["import", "export"]:
+		if not ic.has(dir_k):
+			continue
+		var dv: Variant = ic[dir_k]
+		if not (dv is Dictionary):
+			errs.append("interchange.%s must be an object" % dir_k)
+			continue
+		var dd: Dictionary = dv
+		for dk in dd.keys():
+			if not (str(dk) in ["source", "target"]):
+				errs.append("interchange.%s unexpected key: %s" % [dir_k, str(dk)])
+		for ep in ["source", "target"]:
+			if not dd.has(ep):
+				continue
+			var ev: Variant = dd[ep]
+			if ev is String:
+				if not (str(ev) in ["unreal", "godot"]):
+					errs.append("interchange.%s.%s unknown preset: %s" % [dir_k, ep, str(ev)])
+			elif ev is Dictionary:
+				errs.append_array(validate_space_block(ev))
+			else:
+				errs.append("interchange.%s.%s must be preset string or space object" % [dir_k, ep])
+	return errs
+
+
+static func validate_behavior_root(doc: Dictionary) -> Array:
+	var errs: Array = []
+	var req := ["version", "kind", "id", "st", "bt", "interchange"]
+	for rk in req:
+		if not doc.has(rk):
+			errs.append("Behavior missing key: %s" % rk)
+	for k in doc.keys():
+		if not (str(k) in req):
+			errs.append("Behavior unexpected key: %s" % str(k))
+	var ver_v: Variant = doc.get("version", null)
+	if not (ver_v is int or ver_v is float) or int(ver_v) != BEHAVIOR_ROOT_VERSION or float(ver_v) != float(BEHAVIOR_ROOT_VERSION):
+		errs.append("Behavior version must equal %d" % BEHAVIOR_ROOT_VERSION)
+	if str(doc.get("kind", "")) != "Behavior":
+		errs.append("Behavior kind must be 'Behavior'")
+	if not (doc.get("id", null) is String) or str(doc.get("id", "")).strip_edges().is_empty():
+		errs.append("Behavior id must be non-empty string")
+	if not (doc.get("st", null) is String) or str(doc.get("st", "")).strip_edges().is_empty():
+		errs.append("Behavior st must be non-empty string")
+	var bt_v: Variant = doc.get("bt", null)
+	if bt_v != null and (not (bt_v is String) or str(bt_v).strip_edges().is_empty()):
+		errs.append("Behavior bt must be null or non-empty string")
+	var ic_v: Variant = doc.get("interchange", null)
+	if not (ic_v is Dictionary):
+		errs.append("Behavior interchange must be an object")
+	else:
+		errs.append_array(validate_interchange_block(ic_v))
+	return errs
+
+
+static func load_behavior_root(root_dir: String = "res://") -> Dictionary:
+	var p: String = root_dir.path_join("Content/graph.behavior.json")
 	if not FileAccess.file_exists(p):
-		return default_project_settings()
+		return default_behavior_root()
 	var parsed: Dictionary = validate_raw_bytes(FileAccess.get_file_as_bytes(p))
 	if not bool(parsed.get("ok", false)) or not (parsed.get("data", null) is Dictionary):
 		return {"ok": false, "error": str(parsed.get("error", "parse error"))}
 	var doc: Dictionary = parsed.data
-	var errs: Array = validate_space_block(doc)
-	if str(doc.get("format", "")) != FORMAT_ID or str(doc.get("kind", "")) != "ProjectSettings":
-		errs.append("invalid format/kind for ProjectSettings")
+	var errs: Array = validate_behavior_root(doc)
 	if not errs.is_empty():
 		return {"ok": false, "error": "; ".join(errs), "errors": errs}
 	return doc
+
+
+static func load_project_settings(root_dir: String = "res://") -> Dictionary:
+	var bdoc: Dictionary = load_behavior_root(root_dir)
+	if bdoc.has("error"):
+		return bdoc
+	var ic: Dictionary = bdoc.get("interchange", {})
+	var out: Dictionary = default_project_settings()
+	if ic.has("units") and ic.has("coordinates") and ic.has("evaluation"):
+		out["units"] = ic["units"]
+		out["coordinates"] = ic["coordinates"]
+		out["evaluation"] = ic["evaluation"]
+	return out

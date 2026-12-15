@@ -39,6 +39,20 @@ MAX_FOR_LIST_ITEMS = 64
 DEFAULT_EVAL_TIMEOUT_SEC = 2.0
 DEFAULT_WORKER_MEMORY_MB = 96
 MAX_OUTPUT_BYTES = 65536
+ERROR_CODES = (
+    "OK",
+    "VALIDATION_FAILED",
+    "DOCUMENT_NOT_FOUND",
+    "IO_ERROR",
+    "SHA_CONFLICT",
+    "REVISION_CONFLICT",
+    "LOCKED_BY_STUDIO",
+    "RECOVERY_REQUIRED",
+    "COMMIT_ROLLED_BACK",
+    "SANDBOX_REJECTED",
+    "UNSUPPORTED_FEATURE",
+    "LOSS_CONFIRMATION_REQUIRED",
+)
 VALID_KEYS = {
     *list("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"),
     "Shift", "Space", "Left", "Right", "Up", "Down", "Ctrl", "Alt", "RMB",
@@ -92,6 +106,8 @@ def validate_raw_json(text: str, *, strict_lf: bool = False) -> dict[str, Any]:
             return {"ok": False, "error": "CRLF is forbidden in strict interchange mode"}
         if not text.endswith("\n"):
             return {"ok": False, "error": "trailing LF required in strict interchange mode"}
+        if text.endswith("\n\n"):
+            return {"ok": False, "error": "multiple trailing LF forbidden in strict interchange mode"}
     try:
         parsed = json.loads(text, object_pairs_hook=_no_dup_pairs_hook, parse_constant=_reject_non_finite)
     except (ValueError, RecursionError) as exc:
@@ -127,7 +143,7 @@ def _norm_number(val: Any) -> Any:
 
 
 def _norm_interchange_number(val: Any) -> Any:
-    """Shortest round-trip canonical number (recommended standard for motionflow.interchange/1)."""
+    """Shortest round-trip canonical number matching binary64 repr(v).removesuffix('.0'), -0.0 -> 0."""
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         return val
     if isinstance(val, int):
@@ -137,9 +153,9 @@ def _norm_interchange_number(val: Any) -> Any:
         raise ValueError("Non-finite float forbidden")
     if fv == 0.0:  # covers -0.0 -> 0
         return 0
-    ri = int(round(fv))
-    if abs(fv - ri) == 0.0 and abs(fv) < 1e9:
-        return ri
+    r = repr(fv)
+    if r.endswith(".0"):
+        return int(fv)
     return fv
 
 
@@ -202,7 +218,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "engine": "Godot 4.8",
         "format": "MotionGraph",
         "version": 1,
-        "kinds": ["ST", "Character", "Ragdoll", "Layout", "Clips"],
+        "kinds": ["ST", "Behavior", "Character", "Ragdoll", "Layout", "Clips"],
         "units": {"length": "m", "angle": "radian", "time": "second"},
         "coordinates": {"handedness": "right", "forward": "-Z", "up": "+Y"},
         "evaluation": {"fps": 60},
@@ -222,7 +238,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "engine": "Unreal",
         "format": "MotionStudio",
         "version": 6,
-        "kinds": ["ST", "BT", "Character", "Layout", "Ragdoll"],
+        "kinds": ["ST", "BT", "Behavior", "Character", "Layout", "Ragdoll"],
         "units": {"length": "cm", "angle": "degree", "time": "second"},
         "coordinates": {"handedness": "left", "forward": "+X", "up": "+Z"},
         "evaluation": {"fps": 30},
@@ -262,19 +278,53 @@ PROFILES: dict[str, dict[str, Any]] = {
 
 VALID_LENGTH_UNITS = {"m": 1.0, "cm": 0.01, "mm": 0.001}
 VALID_ANGLE_UNITS = {"radian": 1.0, "degree": math.pi / 180.0}
-VALID_TIME_UNITS = {"second": 1.0, "ms": 0.001}
+VALID_TIME_UNITS = {"second": 1.0, "millisecond": 0.001}
 VALID_HANDEDNESS = {"left", "right"}
 VALID_AXES = {"+X", "-X", "+Y", "-Y", "+Z", "-Z"}
+BEHAVIOR_ROOT_VERSION = 6
+DEFAULT_BEHAVIOR_ROOT_ID = "4d6f74696f6e53747564696f476f646f"
+_HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
+
+SPACE_PRESETS: dict[str, dict[str, Any]] = {
+    "unreal": {
+        "units": {"length": "cm", "angle": "degree", "time": "second"},
+        "coordinates": {"handedness": "left", "forward": "+X", "up": "+Z"},
+        "evaluation": {"fps": 30},
+    },
+    "godot": {
+        "units": {"length": "m", "angle": "radian", "time": "second"},
+        "coordinates": {"handedness": "right", "forward": "-Z", "up": "+Y"},
+        "evaluation": {"fps": 60},
+    },
+    "interchange": {
+        "units": {"length": "m", "angle": "degree", "time": "second"},
+        "coordinates": {"handedness": "right", "forward": "-Z", "up": "+Y"},
+        "evaluation": {"fps": 60},
+    },
+}
+
+DEFAULT_BEHAVIOR_ROOT: dict[str, Any] = {
+    "version": BEHAVIOR_ROOT_VERSION,
+    "kind": "Behavior",
+    "id": DEFAULT_BEHAVIOR_ROOT_ID,
+    "st": "StateMachines",
+    "bt": None,
+    "interchange": copy.deepcopy(SPACE_PRESETS["godot"]),
+}
 
 DEFAULT_PROJECT_SETTINGS: dict[str, Any] = {
     "format": FORMAT_ID,
-    "kind": "ProjectSettings",
-    "version": SCHEMA_VERSION,
+    "kind": "Behavior",
+    "version": BEHAVIOR_ROOT_VERSION,
     "profile": "godot.motionflow/1",
     "units": {"length": "m", "angle": "radian", "time": "second"},
     "coordinates": {"handedness": "right", "forward": "-Z", "up": "+Y"},
     "evaluation": {"fps": 60},
 }
+
+
+def _is_finite_number(val: Any) -> bool:
+    return not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(float(val))
 
 
 def _axis_vec(axis: str) -> tuple[int, int, int]:
@@ -289,24 +339,79 @@ def _cross(a: tuple[int, int, int], b: tuple[int, int, int]) -> tuple[int, int, 
     return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
 
-def validate_space_block(block: Any, *, prefix: str = "") -> list[str]:
+def _space_basis(space: dict[str, Any]) -> dict[str, tuple[int, int, int]]:
+    coords = space["coordinates"]
+    fwd = _axis_vec(coords["forward"])
+    up = _axis_vec(coords["up"])
+    # Right-handed: right = cross(forward, up) (e.g. Godot -Z x +Y = +X)
+    # Left-handed:  right = cross(up, forward) (e.g. Unreal +Z x +X = +Y)
+    right = _cross(fwd, up) if coords["handedness"] == "right" else _cross(up, fwd)
+    return {"right": right, "up": up, "forward": fwd}
+
+
+def _meters_per_unit(space: dict[str, Any]) -> float:
+    units = space["units"]
+    lu = units["length"]
+    if lu == "custom":
+        return float(units["metersPerUnit"])
+    return float(VALID_LENGTH_UNITS[lu])
+
+
+def _seconds_per_unit(space: dict[str, Any]) -> float:
+    tu = space["units"]["time"]
+    if tu == "frame":
+        return 1.0 / float(space["evaluation"]["fps"])
+    return float(VALID_TIME_UNITS[tu])
+
+
+def _clean_space_num(val: float) -> int | float:
+    fv = float(val)
+    if not math.isfinite(fv):
+        raise ValueError("Non-finite number in space conversion")
+    if abs(fv) < 1e-12:
+        return 0
+    return _norm_interchange_number(fv)
+
+
+def validate_space_block(block: Any, *, prefix: str = "", closed: bool = True) -> list[str]:
     errs: list[str] = []
     if not isinstance(block, dict):
         return [f"{prefix}must be an object"]
+    if closed:
+        extra_top = sorted(set(block.keys()) - {"units", "coordinates", "evaluation"})
+        if extra_top:
+            errs.append(f"{prefix}unexpected keys: {extra_top}")
     units = block.get("units")
     if not isinstance(units, dict):
         errs.append(f"{prefix}units must be an object")
     else:
-        if units.get("length") not in VALID_LENGTH_UNITS:
-            errs.append(f"{prefix}units.length invalid: {units.get('length')!r}")
+        lu = units.get("length")
+        if lu == "custom":
+            expected_u = {"length", "angle", "time", "metersPerUnit"}
+            extra_u = sorted(set(units.keys()) - expected_u)
+            if extra_u:
+                errs.append(f"{prefix}units unexpected keys: {extra_u}")
+            mpu = units.get("metersPerUnit")
+            if not _is_finite_number(mpu) or float(mpu) <= 0.0:
+                errs.append(f"{prefix}units.metersPerUnit must be finite number > 0 for custom length, got {mpu!r}")
+        elif lu in VALID_LENGTH_UNITS:
+            extra_u = sorted(set(units.keys()) - {"length", "angle", "time"})
+            if extra_u:
+                errs.append(f"{prefix}units unexpected keys for built-in length '{lu}': {extra_u}")
+        else:
+            errs.append(f"{prefix}units.length invalid: {lu!r}")
         if units.get("angle") not in VALID_ANGLE_UNITS:
             errs.append(f"{prefix}units.angle invalid: {units.get('angle')!r}")
-        if units.get("time") not in VALID_TIME_UNITS:
-            errs.append(f"{prefix}units.time invalid: {units.get('time')!r}")
+        tu = units.get("time")
+        if tu not in VALID_TIME_UNITS and tu != "frame":
+            errs.append(f"{prefix}units.time invalid: {tu!r}")
     coords = block.get("coordinates")
     if not isinstance(coords, dict):
         errs.append(f"{prefix}coordinates must be an object")
     else:
+        extra_c = sorted(set(coords.keys()) - {"handedness", "forward", "up"})
+        if extra_c:
+            errs.append(f"{prefix}coordinates unexpected keys: {extra_c}")
         if coords.get("handedness") not in VALID_HANDEDNESS:
             errs.append(f"{prefix}coordinates.handedness invalid: {coords.get('handedness')!r}")
         fwd = coords.get("forward")
@@ -321,54 +426,654 @@ def validate_space_block(block: Any, *, prefix: str = "") -> list[str]:
     if not isinstance(ev, dict):
         errs.append(f"{prefix}evaluation must be an object")
     else:
+        extra_e = sorted(set(ev.keys()) - {"fps"})
+        if extra_e:
+            errs.append(f"{prefix}evaluation unexpected keys: {extra_e}")
         fps = ev.get("fps")
-        if isinstance(fps, bool) or not isinstance(fps, (int, float)) or float(fps) <= 0:
+        if not _is_finite_number(fps) or float(fps) <= 0.0:
             errs.append(f"{prefix}evaluation.fps must be number > 0, got {fps!r}")
     return errs
 
 
-def validate_project_settings(doc: Any) -> dict[str, Any]:
+def validate_interchange_block(ic: Any, *, prefix: str = "interchange.") -> list[str]:
+    """Validate Unreal/Godot unified graph.behavior.json `interchange` object (closed schema)."""
+    errs: list[str] = []
+    if not isinstance(ic, dict):
+        return [f"{prefix}must be an object"]
+    allowed_keys = {"units", "coordinates", "evaluation", "import", "export"}
+    extra_keys = sorted(set(ic.keys()) - allowed_keys)
+    if extra_keys:
+        errs.append(f"{prefix}unexpected keys: {extra_keys}")
+    space_present = [k for k in ("units", "coordinates", "evaluation") if k in ic]
+    if 0 < len(space_present) < 3:
+        errs.append(f"{prefix}expected units, coordinates, evaluation together (got {space_present})")
+    elif len(space_present) == 3:
+        errs.extend(validate_space_block(
+            {"units": ic["units"], "coordinates": ic["coordinates"], "evaluation": ic["evaluation"]},
+            prefix=prefix,
+            closed=True,
+        ))
+    for direction in ("import", "export"):
+        if direction not in ic:
+            continue
+        dobj = ic[direction]
+        if not isinstance(dobj, dict):
+            errs.append(f"{prefix}{direction} must be an object")
+            continue
+        extra_d = sorted(set(dobj.keys()) - {"source", "target"})
+        if extra_d:
+            errs.append(f"{prefix}{direction} unexpected keys (expected source and/or target): {extra_d}")
+        for ep in ("source", "target"):
+            if ep not in dobj:
+                continue
+            val = dobj[ep]
+            if isinstance(val, str):
+                if val not in ("unreal", "godot"):
+                    errs.append(f"{prefix}{direction}.{ep} unknown space preset: {val!r}")
+            elif isinstance(val, dict):
+                errs.extend(validate_space_block(val, prefix=f"{prefix}{direction}.{ep}.", closed=True))
+            else:
+                errs.append(f"{prefix}{direction}.{ep} must be 'unreal', 'godot', or a complete space object")
+    return errs
+
+
+def resolve_interchange(ic: Any, *, default_space: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Resolve validated `interchange` into {project, import:{source,target}, export:{source,target}}."""
+    errs = validate_interchange_block(ic)
+    if errs:
+        raise ValueError("; ".join(errs))
+    assert isinstance(ic, dict)
+    if "units" in ic:
+        proj_space = {
+            "units": copy.deepcopy(ic["units"]),
+            "coordinates": copy.deepcopy(ic["coordinates"]),
+            "evaluation": copy.deepcopy(ic["evaluation"]),
+        }
+    else:
+        proj_space = copy.deepcopy(default_space if default_space is not None else SPACE_PRESETS["godot"])
+
+    def _expand_ep(val: Any) -> dict[str, Any]:
+        if isinstance(val, str):
+            return copy.deepcopy(SPACE_PRESETS[val])
+        return copy.deepcopy(val)
+
+    out: dict[str, Any] = {"project": proj_space}
+    for direction in ("import", "export"):
+        dobj = ic.get(direction, {})
+        src = _expand_ep(dobj["source"]) if "source" in dobj else copy.deepcopy(proj_space)
+        dst = _expand_ep(dobj["target"]) if "target" in dobj else copy.deepcopy(proj_space)
+        out[direction] = {"source": src, "target": dst}
+    return out
+
+
+def validate_behavior_root(doc: Any, *, strict_unreal_refs: bool = False) -> dict[str, Any]:
+    """Validate unified v6 graph.behavior.json (exact 6 closed keys matching Unreal MotionDocument)."""
     errs: list[str] = []
     if not isinstance(doc, dict):
-        return {"ok": False, "errors": ["ProjectSettings must be JSON object"]}
+        return {"ok": False, "errors": ["Behavior root must be a JSON object"]}
+    required = {"version", "kind", "id", "st", "bt", "interchange"}
+    keys = set(doc.keys())
+    missing = sorted(required - keys)
+    extra = sorted(keys - required)
+    if missing:
+        errs.append(f"Behavior missing required keys: {missing}")
+    if extra:
+        errs.append(f"Behavior unexpected keys: {extra}")
+    if type(doc.get("version")) is not int or doc.get("version") != BEHAVIOR_ROOT_VERSION:
+        errs.append(f"Behavior: wrong version (expected int {BEHAVIOR_ROOT_VERSION}, got {doc.get('version')!r})")
+    if doc.get("kind") != "Behavior":
+        errs.append(f"Behavior: wrong kind (expected 'Behavior', got {doc.get('kind')!r})")
+    bid = doc.get("id")
+    if not isinstance(bid, str) or not bid.strip():
+        errs.append("Behavior: id must be a non-empty string")
+    elif strict_unreal_refs and (not _HEX32_RE.match(bid) or bid == "0" * 32):
+        errs.append("Behavior: wrong graph ID (expected nonzero 32 lowercase hex)")
+    st_ref = doc.get("st")
+    if not isinstance(st_ref, str) or not st_ref.strip():
+        errs.append("Behavior: invalid st reference")
+    elif strict_unreal_refs and st_ref != "graph.st.json":
+        errs.append("Behavior: invalid behavior references (st must be 'graph.st.json')")
+    bt_ref = doc.get("bt")
+    if bt_ref is not None and (not isinstance(bt_ref, str) or not bt_ref.strip()):
+        errs.append("Behavior: bt must be null or non-empty string")
+    elif strict_unreal_refs and bt_ref != "graph.bt.json":
+        errs.append("Behavior: invalid behavior references (bt must be 'graph.bt.json')")
+    if "interchange" in doc:
+        errs.extend(validate_interchange_block(doc["interchange"]))
+    return {"ok": len(errs) == 0, "errors": errs}
+
+
+def resolve_space_spec(spec: str | dict[str, Any] | None, *, fallback: dict[str, Any] | None = None, root: Path | str | None = None) -> dict[str, Any]:
+    """Resolve a preset name ('unreal'|'godot'|profile) or partial/full space dict into a validated space block."""
+    if fallback is None:
+        ps = load_project_settings(root)
+        base = ps["settings"] if ps.get("ok") and isinstance(ps.get("settings"), dict) else DEFAULT_PROJECT_SETTINGS
+        base_space = {
+            "units": copy.deepcopy(base["units"]),
+            "coordinates": copy.deepcopy(base["coordinates"]),
+            "evaluation": copy.deepcopy(base["evaluation"]),
+        }
+    else:
+        base_space = copy.deepcopy(fallback)
+
+    if spec is None or spec == "":
+        return base_space
+    if isinstance(spec, str):
+        key = spec.strip().lower()
+        if key in SPACE_PRESETS:
+            return copy.deepcopy(SPACE_PRESETS[key])
+        if spec in PROFILES:
+            return _profile_default_space(spec, float(base_space["evaluation"]["fps"]))
+        raise ValueError(f"Unknown space preset or profile: {spec!r}")
+    if not isinstance(spec, dict):
+        raise ValueError("Space spec must be preset string or object")
+
+    if isinstance(spec.get("preset"), str) and spec["preset"].strip():
+        out = resolve_space_spec(spec["preset"], fallback=base_space, root=root)
+    else:
+        out = copy.deepcopy(base_space)
+    for section in ("units", "coordinates", "evaluation"):
+        if isinstance(spec.get(section), dict):
+            out[section].update(copy.deepcopy(spec[section]))
+    if out["units"].get("length") != "custom" and "metersPerUnit" in out["units"] and "metersPerUnit" not in (spec.get("units") or {}):
+        out["units"].pop("metersPerUnit", None)
+    errs = validate_space_block(out)
+    if errs:
+        raise ValueError("; ".join(errs))
+    return out
+
+
+def space_basis_matrix(src_space: dict[str, Any], dst_space: dict[str, Any]) -> tuple[list[list[int]], int, dict[str, tuple[int, int, int]], dict[str, tuple[int, int, int]]]:
+    """Return (M, det(M), src_basis, dst_basis) where M = D * S^T maps src native axes to dst native axes."""
+    sb = _space_basis(src_space)
+    db = _space_basis(dst_space)
+    sr, su, sf = sb["right"], sb["up"], sb["forward"]
+    dr, du, df = db["right"], db["up"], db["forward"]
+    m = [
+        [dr[r] * sr[c] + du[r] * su[c] + df[r] * sf[c] for c in range(3)]
+        for r in range(3)
+    ]
+    det = (
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    )
+    return m, int(det), sb, db
+
+
+def _mat3_vec3(m: list[list[int]], v: list[float]) -> list[float]:
+    return [
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    ]
+
+
+def convert_length(value: float, src_space: dict[str, Any], dst_space: dict[str, Any]) -> int | float:
+    if not _is_finite_number(value):
+        raise ValueError(f"length must be finite number, got {value!r}")
+    meters = float(value) * _meters_per_unit(src_space)
+    return _clean_space_num(meters / _meters_per_unit(dst_space))
+
+
+def convert_angle(value: float, src_space: dict[str, Any], dst_space: dict[str, Any]) -> int | float:
+    if not _is_finite_number(value):
+        raise ValueError(f"angle must be finite number, got {value!r}")
+    sa = src_space["units"]["angle"]
+    da = dst_space["units"]["angle"]
+    if sa == da:
+        return _clean_space_num(float(value))
+    if sa == "radian" and da == "degree":
+        return _clean_space_num(math.degrees(float(value)))
+    return _clean_space_num(math.radians(float(value)))
+
+
+def convert_time(value: float, src_space: dict[str, Any], dst_space: dict[str, Any]) -> int | float:
+    if not _is_finite_number(value):
+        raise ValueError(f"time must be finite number, got {value!r}")
+    fv = float(value)
+    st = src_space["units"]["time"]
+    dt = dst_space["units"]["time"]
+    if st == "frame":
+        seconds = fv / float(src_space["evaluation"]["fps"])
+    else:
+        seconds = fv * float(VALID_TIME_UNITS[st])
+    if dt == "frame":
+        out = seconds * float(dst_space["evaluation"]["fps"])
+    else:
+        out = seconds / float(VALID_TIME_UNITS[dt])
+    return _clean_space_num(out)
+
+
+def convert_position(xyz: list[float] | tuple[float, ...], src_space: dict[str, Any], dst_space: dict[str, Any]) -> list[int | float]:
+    if not isinstance(xyz, (list, tuple)) or len(xyz) != 3 or not all(_is_finite_number(c) for c in xyz):
+        raise ValueError(f"position must be 3 finite numbers, got {xyz!r}")
+    m, _, _, _ = space_basis_matrix(src_space, dst_space)
+    scale = _meters_per_unit(src_space) / _meters_per_unit(dst_space)
+    rot = _mat3_vec3(m, [float(xyz[0]), float(xyz[1]), float(xyz[2])])
+    return [_clean_space_num(c * scale) for c in rot]
+
+
+def convert_direction(xyz: list[float] | tuple[float, ...], src_space: dict[str, Any], dst_space: dict[str, Any]) -> list[int | float]:
+    if not isinstance(xyz, (list, tuple)) or len(xyz) != 3 or not all(_is_finite_number(c) for c in xyz):
+        raise ValueError(f"direction must be 3 finite numbers, got {xyz!r}")
+    m, _, _, _ = space_basis_matrix(src_space, dst_space)
+    rot = _mat3_vec3(m, [float(xyz[0]), float(xyz[1]), float(xyz[2])])
+    return [_clean_space_num(c) for c in rot]
+
+
+def convert_rotation(xyzw: list[float] | tuple[float, ...], src_space: dict[str, Any], dst_space: dict[str, Any]) -> list[int | float]:
+    if not isinstance(xyzw, (list, tuple)) or len(xyzw) != 4 or not all(_is_finite_number(c) for c in xyzw):
+        raise ValueError(f"rotation must be 4 finite xyzw numbers, got {xyzw!r}")
+    q = [float(xyzw[0]), float(xyzw[1]), float(xyzw[2]), float(xyzw[3])]
+    norm = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if abs(norm - 1.0) >= 1e-5:
+        raise ValueError(f"rotation must be a unit quaternion (|norm - 1| < 1e-5, got norm={norm})")
+    m, det, _, _ = space_basis_matrix(src_space, dst_space)
+    rot_xyz = _mat3_vec3(m, q[:3])
+    return [_clean_space_num(det * rot_xyz[0]), _clean_space_num(det * rot_xyz[1]), _clean_space_num(det * rot_xyz[2]), _clean_space_num(q[3])]
+
+
+def convert_space_values(
+    kind_or_payload: str | dict[str, Any],
+    value: Any = None,
+    *,
+    from_space: str | dict[str, Any] | None = None,
+    to_space: str | dict[str, Any] | None = None,
+    root: Path | str | None = None,
+) -> dict[str, Any]:
+    """Convert position/direction/rotation/length/angle/time values between spaces (PC motion_space parity)."""
+    try:
+        src = resolve_space_spec(from_space, root=root)
+        dst = resolve_space_spec(to_space if to_space is not None else "unreal", root=root)
+    except ValueError as exc:
+        return make_envelope(ok=False, code="VALIDATION_FAILED", message=str(exc), diagnostics=[str(exc)], extra={"error_code": "VALIDATION_FAILED"})
+
+    dispatch = {
+        "position": convert_position,
+        "direction": convert_direction,
+        "rotation": convert_rotation,
+        "length": convert_length,
+        "angle": convert_angle,
+        "time": convert_time,
+    }
+    conversions: list[dict[str, Any]] = []
+    try:
+        if isinstance(kind_or_payload, str):
+            kind = kind_or_payload.strip().lower()
+            if kind not in dispatch:
+                return make_envelope(
+                    ok=False, code="UNSUPPORTED_FEATURE",
+                    message=f"Unsupported conversion kind {kind_or_payload!r}",
+                    diagnostics=[f"Supported kinds: {', '.join(sorted(dispatch.keys()))}"],
+                    extra={"error_code": "UNSUPPORTED_FEATURE"},
+                )
+            converted_val = dispatch[kind](value, src, dst)
+            conversions.append({"kind": kind, "input": value, "output": converted_val})
+            converted_out: Any = converted_val
+        elif isinstance(kind_or_payload, dict):
+            converted_dict: dict[str, Any] = {}
+            for k, v in kind_or_payload.items():
+                lk = str(k).strip().lower()
+                if lk not in dispatch:
+                    return make_envelope(
+                        ok=False, code="UNSUPPORTED_FEATURE",
+                        message=f"Unsupported conversion kind {k!r}",
+                        extra={"error_code": "UNSUPPORTED_FEATURE"},
+                    )
+                res_v = dispatch[lk](v, src, dst)
+                converted_dict[lk] = res_v
+                conversions.append({"kind": lk, "input": v, "output": res_v})
+            converted_out = converted_dict
+        else:
+            raise ValueError("kind_or_payload must be conversion kind string or dict")
+    except ValueError as exc:
+        return make_envelope(ok=False, code="VALIDATION_FAILED", message=str(exc), diagnostics=[str(exc)], extra={"error_code": "VALIDATION_FAILED"})
+
+    m, det, sb, db = space_basis_matrix(src, dst)
+    return make_envelope(
+        ok=True,
+        code="OK",
+        message=f"converted {len(conversions)} value(s)",
+        extra={
+            "converted": converted_out,
+            "conversions": conversions,
+            "changed": src != dst,
+            "source_space": src,
+            "target_space": dst,
+            "matrix": m,
+            "determinant": det,
+            "basis_vectors": {
+                "source": {k: list(v) for k, v in sb.items()},
+                "target": {k: list(v) for k, v in db.items()},
+            },
+        },
+    )
+
+
+def list_schemas(root: Path | str | None = None) -> dict[str, Any]:
+    mroot = (Path(root) if root else default_motion_root()).resolve()
+    sdir = mroot / "schemas"
+    if not sdir.exists():
+        return make_envelope(ok=True, code="OK", message="no schemas directory", project=mroot.name, extra={"schemas": []})
+    names = sorted(p.name[:-len(".schema.json")] for p in sdir.glob("*.schema.json"))
+    return make_envelope(
+        ok=True,
+        code="OK",
+        message=f"{len(names)} schema(s) available",
+        project=mroot.name,
+        extra={"schemas": names, "files": [f"schemas/{n}.schema.json" for n in names]},
+    )
+
+
+def load_schema(name: str, root: Path | str | None = None) -> dict[str, Any]:
+    mroot = (Path(root) if root else default_motion_root()).resolve()
+    clean = str(name or "").strip().lower().replace(".schema.json", "").replace(".json", "")
+    aliases = {
+        "graph.behavior": "behavior",
+        "behavior_root": "behavior",
+        "project_settings": "behavior",
+        "project-settings": "behavior",
+        "settings": "behavior",
+    }
+    clean = aliases.get(clean, clean)
+    fp = mroot / "schemas" / f"{clean}.schema.json"
+    if not fp.exists():
+        return make_envelope(
+            ok=False, code="DOCUMENT_NOT_FOUND", message=f"Schema not found: {name}",
+            project=mroot.name, document_id=clean,
+            extra={"error_code": "DOCUMENT_NOT_FOUND"},
+        )
+    try:
+        raw = fp.read_bytes()
+    except OSError as exc:
+        return make_envelope(
+            ok=False, code="IO_ERROR", message=str(exc),
+            project=mroot.name, document_id=clean,
+            extra={"error_code": "IO_ERROR"},
+        )
+    vr = validate_raw_bytes(raw)
+    if not vr["ok"]:
+        return make_envelope(
+            ok=False, code="VALIDATION_FAILED", message=str(vr.get("error", "invalid schema JSON")),
+            project=mroot.name, document_id=clean,
+            extra={"error_code": "VALIDATION_FAILED"},
+        )
+    return make_envelope(
+        ok=True, code="OK", message=f"loaded schema '{clean}'",
+        project=mroot.name, document_id=clean,
+        extra={"schema_name": clean, "path": str(fp), "schema": vr["data"]},
+    )
+
+
+def behavior_root_path(root: Path | str | None = None, *, stem: str = "") -> Path:
+    mroot = (Path(root) if root else default_motion_root()).resolve()
+    clean = str(stem or "").strip().replace(".behavior.json", "").replace(".character.json", "").replace(".st.json", "").replace(".json", "")
+    if clean:
+        return mroot / "Content" / "Behaviors" / f"{clean}.behavior.json"
+    return mroot / "Content" / "graph.behavior.json"
+
+
+def _behavior_doc_for(interchange: dict[str, Any], *, stem: str = "", st_id: str = "") -> dict[str, Any]:
+    clean = str(stem or "").strip()
+    if clean:
+        bid = st_id.strip() if st_id.strip() else f"st_{clean.lower()}"
+        return {
+            "version": BEHAVIOR_ROOT_VERSION,
+            "kind": "Behavior",
+            "id": bid,
+            "st": f"StateMachines/{clean}.st.json",
+            "bt": None,
+            "interchange": copy.deepcopy(interchange),
+        }
+    return {
+        "version": BEHAVIOR_ROOT_VERSION,
+        "kind": "Behavior",
+        "id": DEFAULT_BEHAVIOR_ROOT_ID,
+        "st": "StateMachines",
+        "bt": None,
+        "interchange": copy.deepcopy(interchange),
+    }
+
+
+def _extract_behavior_root_default_space(root: Path) -> dict[str, Any]:
+    fp = root / "Content" / "graph.behavior.json"
+    if not fp.exists():
+        return copy.deepcopy(SPACE_PRESETS["godot"])
+    try:
+        vr = validate_raw_bytes(fp.read_bytes())
+        if vr["ok"] and isinstance(vr["data"], dict) and validate_behavior_root(vr["data"])["ok"]:
+            return resolve_interchange(vr["data"]["interchange"], default_space=SPACE_PRESETS["godot"])["project"]
+    except Exception:
+        pass
+    return copy.deepcopy(SPACE_PRESETS["godot"])
+
+
+def load_behavior_root(root: Path | str | None = None, *, stem: str = "", default_preset: str = "godot") -> dict[str, Any]:
+    """Load unified graph.behavior.json (root or per-character Content/Behaviors/<stem>.behavior.json)."""
+    mroot = (Path(root) if root else default_motion_root()).resolve()
+    fp = behavior_root_path(mroot, stem=stem)
+    default_sp = _extract_behavior_root_default_space(mroot) if stem else copy.deepcopy(SPACE_PRESETS.get(default_preset, SPACE_PRESETS["godot"]))
+    if not fp.exists():
+        doc = _behavior_doc_for({} if stem else default_sp, stem=stem)
+        resolved = resolve_interchange(doc["interchange"], default_space=default_sp)
+        return {
+            "ok": True,
+            "code": "OK",
+            "source": "inherited" if stem else "default",
+            "exists": False,
+            "path": str(fp),
+            "revision": "",
+            "behavior": doc,
+            "interchange": copy.deepcopy(doc["interchange"]),
+            "space": resolved,
+            "errors": [],
+        }
+    try:
+        raw = fp.read_bytes()
+    except OSError as exc:
+        return {
+            "ok": False, "code": "IO_ERROR", "error_code": "IO_ERROR",
+            "source": "file", "exists": True, "path": str(fp), "revision": "",
+            "behavior": None, "interchange": None, "space": None, "errors": [str(exc)],
+        }
+    vr = validate_raw_bytes(raw)
+    if not vr["ok"]:
+        return {
+            "ok": False, "code": "VALIDATION_FAILED", "error_code": "VALIDATION_FAILED",
+            "source": "file", "exists": True, "path": str(fp), "revision": compute_sha256_bytes(raw)[:12],
+            "behavior": None, "interchange": None, "space": None, "errors": [vr["error"]],
+        }
+    val = validate_behavior_root(vr["data"])
+    if not val["ok"]:
+        return {
+            "ok": False, "code": "VALIDATION_FAILED", "error_code": "VALIDATION_FAILED",
+            "source": "file", "exists": True, "path": str(fp), "revision": compute_sha256_bytes(raw)[:12],
+            "behavior": vr["data"], "interchange": None, "space": None, "errors": val["errors"],
+        }
+    resolved = resolve_interchange(vr["data"]["interchange"], default_space=default_sp)
+    return {
+        "ok": True,
+        "code": "OK",
+        "source": "file",
+        "exists": True,
+        "path": str(fp),
+        "revision": compute_sha256_bytes(raw)[:12],
+        "behavior": vr["data"],
+        "interchange": copy.deepcopy(vr["data"]["interchange"]),
+        "space": resolved,
+        "errors": [],
+    }
+
+
+def save_behavior_root(
+    interchange_or_doc: dict[str, Any],
+    root: Path | str | None = None,
+    *,
+    stem: str = "",
+    st_id: str = "",
+    dry_run: bool = True,
+    expected_revision: str = "",
+    expected_preview: str = "",
+    expected_semantic_hash: str = "",
+    semantic_hash: str = "",
+) -> dict[str, Any]:
+    """Validate and save unified v6 graph.behavior.json (preview-first; atomic on apply)."""
+    mroot = (Path(root) if root else default_motion_root()).resolve()
+    fp = behavior_root_path(mroot, stem=stem)
+    if isinstance(interchange_or_doc, dict) and {"version", "kind", "id", "st", "bt", "interchange"} <= set(interchange_or_doc.keys()):
+        doc = copy.deepcopy(interchange_or_doc)
+    else:
+        if not isinstance(interchange_or_doc, dict):
+            return make_envelope(
+                ok=False, code="VALIDATION_FAILED", message="interchange must be an object",
+                project=mroot.name, document_id=stem or DEFAULT_BEHAVIOR_ROOT_ID,
+                diagnostics=["interchange must be an object"], extra={"error_code": "VALIDATION_FAILED"},
+            )
+        cur = load_behavior_root(mroot, stem=stem)
+        if cur.get("ok") and cur.get("exists") and isinstance(cur.get("behavior"), dict):
+            doc = copy.deepcopy(cur["behavior"])
+            doc["interchange"] = copy.deepcopy(interchange_or_doc)
+        else:
+            doc = _behavior_doc_for(interchange_or_doc, stem=stem, st_id=st_id)
+
+    val = validate_behavior_root(doc)
+    if not val["ok"]:
+        return make_envelope(
+            ok=False, code="VALIDATION_FAILED", message="; ".join(val["errors"]),
+            project=mroot.name, document_id=stem or str(doc.get("id", "")),
+            diagnostics=val["errors"], extra={"error_code": "VALIDATION_FAILED"},
+        )
+
+    default_sp = _extract_behavior_root_default_space(mroot) if stem else SPACE_PRESETS["godot"]
+    resolved = resolve_interchange(doc["interchange"], default_space=default_sp)
+    out_bytes = stringify_interchange(doc).encode("utf-8")
+    res_hash = compute_sha256_bytes(out_bytes)
+    res_rev = res_hash[:12]
+
+    orig_bytes = fp.read_bytes() if fp.exists() else b""
+    base_rev = compute_sha256_bytes(orig_bytes)[:12] if orig_bytes else (semantic_hash[:12] if semantic_hash else "none")
+    changed = orig_bytes != out_bytes
+    old_lines = orig_bytes.decode("utf-8", errors="replace").splitlines() if orig_bytes else []
+    new_lines = out_bytes.decode("utf-8").splitlines()
+    added = sum(1 for ln in difflib.unified_diff(old_lines, new_lines, lineterm="") if ln.startswith("+") and not ln.startswith("+++"))
+    removed = sum(1 for ln in difflib.unified_diff(old_lines, new_lines, lineterm="") if ln.startswith("-") and not ln.startswith("---"))
+    rel_path = str(fp.relative_to(mroot)).replace("\\", "/")
+    diff = [{"stem": stem or "graph", "files": [{"path": rel_path, "lines_added": added, "lines_removed": removed}]}] if changed else []
+    doc_id = stem or str(doc["id"])
+    sem_out = semantic_hash
+    preview_digest = compute_preview_digest(mroot.name, doc_id, base_rev, res_hash, diff)
+
+    if expected_revision and expected_revision not in (base_rev, compute_sha256_bytes(orig_bytes) if orig_bytes else ""):
+        return make_envelope(
+            ok=False, code="SHA_CONFLICT",
+            message=f"expected_revision mismatch ({expected_revision} != {base_rev})",
+            project=mroot.name, document_id=doc_id, base_revision=base_rev, diff=diff,
+            extra={"error_code": "SHA_CONFLICT", "applied": False, "changed": changed, "preview": preview_digest, "semantic_hash": sem_out, "result_hash": res_hash, "space": resolved},
+        )
+    if expected_semantic_hash and sem_out and expected_semantic_hash != sem_out:
+        return make_envelope(
+            ok=False, code="SHA_CONFLICT",
+            message=f"expected_semantic_hash mismatch ({expected_semantic_hash} != {sem_out})",
+            project=mroot.name, document_id=doc_id, base_revision=base_rev, diff=diff,
+            extra={"error_code": "SHA_CONFLICT", "applied": False, "changed": changed, "preview": preview_digest, "semantic_hash": sem_out, "result_hash": res_hash, "space": resolved},
+        )
+    if expected_preview and expected_preview != preview_digest:
+        return make_envelope(
+            ok=False, code="REVISION_CONFLICT",
+            message="expected_preview digest mismatch; run preview again before applying",
+            project=mroot.name, document_id=doc_id, base_revision=base_rev, diff=diff,
+            extra={"error_code": "REVISION_CONFLICT", "applied": False, "changed": changed, "preview": preview_digest, "semantic_hash": sem_out, "result_hash": res_hash, "space": resolved},
+        )
+
+    if dry_run:
+        return make_envelope(
+            ok=True, code="OK", message="behavior root dry-run preview ready",
+            project=mroot.name, document_id=doc_id, base_revision=base_rev, result_revision=res_rev, diff=diff,
+            extra={
+                "dry_run": True, "applied": False, "changed": changed,
+                "preview": preview_digest, "semantic_hash": sem_out, "result_hash": res_hash,
+                "path": str(fp), "behavior": doc, "space": resolved, "saved_files": [],
+            },
+        )
+    try:
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        tmp = fp.with_name(f".{fp.name}.tmp.{os.getpid()}.{time.monotonic_ns()}")
+        tmp.write_bytes(out_bytes)
+        _atomic_replace(tmp, fp)
+    except OSError as exc:
+        return make_envelope(
+            ok=False, code="IO_ERROR", message=str(exc),
+            project=mroot.name, document_id=doc_id, base_revision=base_rev,
+            diagnostics=[str(exc)], extra={"error_code": "IO_ERROR", "applied": False},
+        )
+    return make_envelope(
+        ok=True, code="OK", message=f"behavior root saved ({rel_path})",
+        project=mroot.name, document_id=doc_id, base_revision=base_rev, result_revision=res_rev, diff=diff,
+        extra={
+            "dry_run": False, "applied": True, "changed": changed,
+            "preview": preview_digest, "semantic_hash": sem_out, "result_hash": res_hash,
+            "path": str(fp), "behavior": doc, "space": resolved, "saved_files": [rel_path] if changed else [],
+        },
+    )
+
+
+def validate_project_settings(doc: Any) -> dict[str, Any]:
+    """Validate unified Behavior root (`graph.behavior.json`) or standalone space block."""
+    if not isinstance(doc, dict):
+        return {"ok": False, "errors": ["Behavior/settings must be JSON object"]}
+    if doc.get("kind") == "Behavior" or {"version", "kind", "id", "st", "bt", "interchange"} & set(doc.keys()) == {"version", "kind", "id", "st", "bt", "interchange"}:
+        return validate_behavior_root(doc)
+    errs: list[str] = []
     if doc.get("format") != FORMAT_ID:
         errs.append(f"format must be {FORMAT_ID!r}")
     if doc.get("kind") != "ProjectSettings":
-        errs.append("kind must be 'ProjectSettings'")
-    if doc.get("version") != SCHEMA_VERSION:
+        errs.append("kind must be 'Behavior' or 'ProjectSettings'")
+    if type(doc.get("version")) is not int or doc.get("version") != SCHEMA_VERSION:
         errs.append(f"version must be {SCHEMA_VERSION}")
     if not isinstance(doc.get("profile"), str) or not doc["profile"].strip():
         errs.append("profile must be non-empty string")
-    errs.extend(validate_space_block(doc))
+    errs.extend(validate_space_block(
+        {"units": doc.get("units"), "coordinates": doc.get("coordinates"), "evaluation": doc.get("evaluation")},
+        closed=True,
+    ))
     return {"ok": len(errs) == 0, "errors": errs}
 
 
 def load_project_settings(root: Path | str | None = None) -> dict[str, Any]:
-    mroot = (Path(root) if root else default_motion_root()).resolve()
-    fp = mroot / "Content" / "project.settings.json"
-    if not fp.exists():
-        return {"ok": True, "source": "default", "path": str(fp), "settings": copy.deepcopy(DEFAULT_PROJECT_SETTINGS), "errors": []}
-    vr = validate_raw_bytes(fp.read_bytes())
-    if not vr["ok"]:
-        return {"ok": False, "source": "file", "path": str(fp), "settings": None, "errors": [vr["error"]]}
-    val = validate_project_settings(vr["data"])
-    return {"ok": val["ok"], "source": "file", "path": str(fp), "settings": vr["data"], "errors": val["errors"]}
+    """Load project space from unified `Content/graph.behavior.json` (with compatible settings view)."""
+    res = load_behavior_root(root)
+    if not res["ok"]:
+        return {
+            "ok": False, "code": res.get("code", "VALIDATION_FAILED"),
+            "error_code": res.get("error_code", res.get("code", "VALIDATION_FAILED")),
+            "source": res["source"], "path": res["path"], "behavior": res["behavior"],
+            "space": None, "settings": None, "errors": res["errors"],
+        }
+    proj_sp = res["space"]["project"]
+    compat = {
+        "format": FORMAT_ID,
+        "kind": "Behavior",
+        "version": BEHAVIOR_ROOT_VERSION,
+        "profile": "godot.motionflow/1",
+        "units": copy.deepcopy(proj_sp["units"]),
+        "coordinates": copy.deepcopy(proj_sp["coordinates"]),
+        "evaluation": copy.deepcopy(proj_sp["evaluation"]),
+    }
+    return {
+        "ok": True, "code": "OK", "source": res["source"], "path": res["path"],
+        "behavior": res["behavior"], "space": res["space"], "settings": compat, "errors": [],
+    }
 
 
 def save_project_settings(doc: dict[str, Any], root: Path | str | None = None, *, dry_run: bool = True) -> dict[str, Any]:
-    mroot = (Path(root) if root else default_motion_root()).resolve()
-    val = validate_project_settings(doc)
-    if not val["ok"]:
-        return make_envelope(ok=False, code="VALIDATION_FAILED", message="; ".join(val["errors"]), diagnostics=val["errors"])
-    fp = mroot / "Content" / "project.settings.json"
-    out_bytes = stringify_canonical(doc).encode("utf-8")
-    if dry_run:
-        return make_envelope(ok=True, code="OK", message="project settings dry-run valid", extra={"dry_run": True, "path": str(fp), "bytes": len(out_bytes)})
-    fp.parent.mkdir(parents=True, exist_ok=True)
-    tmp = fp.with_name(f".{fp.name}.tmp.{os.getpid()}.{time.monotonic_ns()}")
-    tmp.write_bytes(out_bytes)
-    _atomic_replace(tmp, fp)
-    return make_envelope(ok=True, code="OK", message="project settings saved", extra={"dry_run": False, "path": str(fp)})
+    """Save project space into unified `Content/graph.behavior.json`."""
+    if isinstance(doc, dict) and doc.get("kind") == "Behavior":
+        return save_behavior_root(doc, root, dry_run=dry_run)
+    if isinstance(doc, dict) and all(k in doc for k in ("units", "coordinates", "evaluation")):
+        ic = {"units": doc["units"], "coordinates": doc["coordinates"], "evaluation": doc["evaluation"]}
+        return save_behavior_root(ic, root, dry_run=dry_run)
+    return make_envelope(ok=False, code="VALIDATION_FAILED", message="expected Behavior root or {units, coordinates, evaluation}", extra={"error_code": "VALIDATION_FAILED"})
 
 
 def _profile_default_space(profile_name: str, fallback_fps: float) -> dict[str, Any]:
@@ -427,17 +1132,14 @@ def resolve_conversion_plan(
     if space_errs:
         return make_envelope(ok=False, code="VALIDATION_FAILED", message="; ".join(space_errs), diagnostics=space_errs)
 
-    len_scale = VALID_LENGTH_UNITS[src_space["units"]["length"]] / VALID_LENGTH_UNITS[tgt_space["units"]["length"]]
+    len_scale = _meters_per_unit(src_space) / _meters_per_unit(tgt_space)
     ang_scale = VALID_ANGLE_UNITS[src_space["units"]["angle"]] / VALID_ANGLE_UNITS[tgt_space["units"]["angle"]]
-    time_scale = VALID_TIME_UNITS[src_space["units"]["time"]] / VALID_TIME_UNITS[tgt_space["units"]["time"]]
+    time_scale = _seconds_per_unit(src_space) / _seconds_per_unit(tgt_space)
     handedness_flip = src_space["coordinates"]["handedness"] != tgt_space["coordinates"]["handedness"]
 
-    sf = _axis_vec(src_space["coordinates"]["forward"])
-    su = _axis_vec(src_space["coordinates"]["up"])
-    sr = _cross(su, sf) if src_space["coordinates"]["handedness"] == "right" else _cross(sf, su)
-    tf = _axis_vec(tgt_space["coordinates"]["forward"])
-    tu = _axis_vec(tgt_space["coordinates"]["up"])
-    tr = _cross(tu, tf) if tgt_space["coordinates"]["handedness"] == "right" else _cross(tf, tu)
+    mat, det, sb, tb = space_basis_matrix(src_space, tgt_space)
+    sr, su, sf = sb["right"], sb["up"], sb["forward"]
+    tr, tu, tf = tb["right"], tb["up"], tb["forward"]
 
     src_fps = src_space["evaluation"]["fps"]
     tgt_fps = tgt_space["evaluation"]["fps"]
@@ -464,6 +1166,8 @@ def resolve_conversion_plan(
                 "angle_scale": round(ang_scale, 9),
                 "time_scale": round(time_scale, 9),
                 "handedness_flip": handedness_flip,
+                "matrix": mat,
+                "determinant": det,
                 "basis_vectors": {
                     "source": {"right": list(sr), "up": list(su), "forward": list(sf)},
                     "target": {"right": list(tr), "up": list(tu), "forward": list(tf)},
@@ -1153,6 +1857,7 @@ class CharacterHandle:
         self.char_path = project.root / "Content" / "Characters" / f"{stem}.character.json"
         self.st_path = project.root / "Content" / "StateMachines" / f"{stem}.st.json"
         self.layout_path = project.root / "Content" / "Layouts" / f"{stem}.layout.json"
+        self.behavior_path = project.root / "Content" / "Behaviors" / f"{stem}.behavior.json"
         self.v3_path = project.root / "Maps" / "History" / f"{stem}.json"
 
         self.char_raw = self.char_path.read_bytes()
@@ -1166,9 +1871,11 @@ class CharacterHandle:
         self.char_doc: dict[str, Any] = cr["data"]
         self.st_doc: dict[str, Any] = sr["data"]
         self._layout_doc: dict[str, Any] | None = None
+        self._staged_interchange: dict[str, Any] | None = None
         self.dirty_st = False
         self.dirty_char = False
         self.dirty_layout = False
+        self.dirty_behavior = False
 
     @property
     def layout_doc(self) -> dict[str, Any]:
@@ -1348,6 +2055,83 @@ class CharacterHandle:
             lines.append(f"    {f_s} --> {t_s}: {tid} ({lbl}, p={t.get('priority', 0)})")
         return "\n".join(lines)
 
+    def space(self) -> dict[str, Any]:
+        """Resolve character behavior root `interchange` into {project, import, export}, inheriting Content/graph.behavior.json."""
+        default_sp = self.project.space()["project"]
+        if self._staged_interchange is not None:
+            return resolve_interchange(self._staged_interchange, default_space=default_sp)
+        br = load_behavior_root(self.project.root, stem=self.stem)
+        if br["ok"] and isinstance(br.get("interchange"), dict):
+            return resolve_interchange(br["interchange"], default_space=default_sp)
+        return resolve_interchange({}, default_space=default_sp)
+
+    def set_space(self, config: str | dict[str, Any]) -> dict[str, Any]:
+        """Stage `Content/Behaviors/<stem>.behavior.json` interchange settings (leaves ST semantic_hash unchanged)."""
+        cur = self.space()
+        if isinstance(config, str):
+            key = config.strip().lower()
+            if key not in ("unreal", "godot"):
+                return make_envelope(
+                    ok=False, code="VALIDATION_FAILED", message=f"unknown space preset: {config!r}",
+                    project=self.project.root.name, document_id=self.stem, diagnostics=[f"unknown space preset: {config!r}"],
+                    extra={"error_code": "VALIDATION_FAILED", "changed": False},
+                )
+            ic: dict[str, Any] = copy.deepcopy(SPACE_PRESETS[key])
+        elif isinstance(config, dict):
+            ic = copy.deepcopy(config)
+        else:
+            return make_envelope(
+                ok=False, code="VALIDATION_FAILED", message="space config must be object or preset string",
+                project=self.project.root.name, document_id=self.stem, extra={"error_code": "VALIDATION_FAILED", "changed": False},
+            )
+        errs = validate_interchange_block(ic)
+        if errs:
+            return make_envelope(
+                ok=False, code="VALIDATION_FAILED", message="; ".join(errs),
+                project=self.project.root.name, document_id=self.stem, diagnostics=errs,
+                extra={"error_code": "VALIDATION_FAILED", "changed": False},
+            )
+        resolved = resolve_interchange(ic, default_space=self.project.space()["project"])
+        changed = resolved != cur or not self.behavior_path.exists()
+        self._staged_interchange = ic
+        self.dirty_behavior = True
+        return make_envelope(
+            ok=True, code="OK", message="character behavior space staged",
+            project=self.project.root.name, document_id=self.stem, profile=self.project.profile,
+            extra={"space": resolved, "changed": changed, "semantic_hash": self.semantic_hash},
+        )
+
+    def convert(
+        self,
+        direction_or_kind: str | dict[str, Any],
+        value: Any = None,
+        *,
+        from_space: str | dict[str, Any] | None = None,
+        to_space: str | dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if isinstance(direction_or_kind, str) and direction_or_kind.strip().lower() in ("import", "export"):
+            direction = direction_or_kind.strip().lower()
+            if not isinstance(value, dict) or not value:
+                return make_envelope(
+                    ok=False, code="VALIDATION_FAILED", message="values must be a non-empty object for direction convert",
+                    project=self.project.root.name, document_id=self.stem, extra={"error_code": "VALIDATION_FAILED"},
+                )
+            ep = self.space()[direction]
+            res = convert_space_values(value, from_space=ep["source"], to_space=ep["target"], root=self.project.root)
+            if res.get("ok"):
+                self.project._conversions.append({"direction": direction, "document_id": self.stem, "converted": res["converted"]})
+            return res
+        res = convert_space_values(
+            direction_or_kind,
+            value,
+            from_space=self.space()["project"] if from_space is None else from_space,
+            to_space=to_space,
+            root=self.project.root,
+        )
+        if res.get("ok"):
+            self.project._conversions.append({"kind": str(direction_or_kind), "document_id": self.stem, "converted": res["converted"]})
+        return res
+
 
 def _atomic_replace(src: Path, dst: Path) -> None:
     """Atomic rename with brief retry against transient Windows Defender/indexer locks."""
@@ -1471,6 +2255,14 @@ def recover_rollback(root: Path | str | None = None, name: str = "", *, apply: b
     )
 
 
+def _is_valid_ref_str(val: Any) -> bool:
+    return isinstance(val, str) and bool(val.strip()) and val.strip() != "*"
+
+
+def _is_int32(val: Any) -> bool:
+    return type(val) is int and -2147483648 <= val <= 2147483647
+
+
 def check_exchange_file(path: Path | str) -> dict[str, Any]:
     fp = Path(path).resolve()
     if not fp.exists():
@@ -1478,7 +2270,14 @@ def check_exchange_file(path: Path | str) -> dict[str, Any]:
             ok=False, code="DOCUMENT_NOT_FOUND", message=f"Exchange file not found: {fp}",
             extra={"error_code": "DOCUMENT_NOT_FOUND", "canonical": False},
         )
-    raw_bytes = fp.read_bytes()
+    try:
+        raw_bytes = fp.read_bytes()
+    except OSError as exc:
+        return make_envelope(
+            ok=False, code="IO_ERROR", message=str(exc),
+            diagnostics=[str(exc)],
+            extra={"error_code": "IO_ERROR", "canonical": False},
+        )
     vr = validate_raw_bytes(raw_bytes, strict_lf=True)
     if not vr["ok"] or not isinstance(vr["data"], dict):
         err = vr.get("error", "Exchange document must be strict LF UTF-8 JSON object")
@@ -1488,61 +2287,149 @@ def check_exchange_file(path: Path | str) -> dict[str, Any]:
         )
     doc = vr["data"]
     diags: list[str] = []
+    unsupported_diags: list[str] = []
     if doc.get("format") != "MotionFlow":
         diags.append(f"format must be 'MotionFlow', got {doc.get('format')!r}")
-    if doc.get("version") != 1:
+    if type(doc.get("version")) is not int or doc.get("version") != 1:
         diags.append(f"version must be 1, got {doc.get('version')!r}")
     prof = str(doc.get("profile", ""))
     if prof not in PROFILES:
         diags.append(f"unknown profile {prof!r}")
     kind = str(doc.get("kind", ""))
-    if kind not in {"ST", "Character", "Ragdoll", "Layout"}:
+    if kind == "BT":
+        unsupported_diags.append("kind 'BT' is unsupported in MotionFlow interchange v1")
+    elif kind not in {"ST", "Character", "Ragdoll", "Layout"}:
         diags.append(f"unsupported exchange kind {kind!r}")
-    doc_id = str(doc.get("id", "")).strip()
+    doc_id_raw = doc.get("id")
+    doc_id = doc_id_raw.strip() if isinstance(doc_id_raw, str) else ""
     if not doc_id:
         diags.append("id must be a non-empty string")
     data = doc.get("data")
     if not isinstance(data, dict):
         diags.append("data must be a JSON object")
-    elif kind == "ST":
-        states = data.get("states")
-        trans = data.get("transitions")
-        order = data.get("transitionOrder")
-        if not isinstance(states, dict):
-            diags.append("ST data.states must be an object")
-        if not isinstance(trans, dict):
-            diags.append("ST data.transitions must be an object")
-        if not isinstance(order, list):
-            diags.append("ST data.transitionOrder must be an array")
-        if isinstance(states, dict):
-            init_id = str(data.get("initial", ""))
-            if init_id and init_id not in states:
-                diags.append(f"ST data.initial '{init_id}' missing from states")
-            if isinstance(trans, dict):
-                for tid, tr in trans.items():
-                    if not isinstance(tr, dict):
-                        diags.append(f"transition '{tid}' must be an object")
+    else:
+        if "bt" in data or "behaviorTree" in data:
+            unsupported_diags.append("BT payloads (data.bt / data.behaviorTree) are unsupported in interchange v1")
+        allow_wildcard = bool(PROFILES.get(prof, {}).get("supports_wildcard_transitions", False))
+        if kind == "ST":
+            states = data.get("states")
+            trans = data.get("transitions")
+            order = data.get("transitionOrder")
+            if not isinstance(states, dict) or len(states) == 0:
+                diags.append("ST data.states must be a non-empty object")
+            if not isinstance(trans, dict):
+                diags.append("ST data.transitions must be an object")
+            if not isinstance(order, list):
+                diags.append("ST data.transitionOrder must be an array")
+            if isinstance(states, dict):
+                init_raw = data.get("initial")
+                if not isinstance(init_raw, str) or not init_raw.strip():
+                    diags.append("ST data.initial must be a non-empty string")
+                elif init_raw not in states:
+                    diags.append(f"ST data.initial '{init_raw}' missing from states")
+                for sid, st_obj in states.items():
+                    if not isinstance(st_obj, dict):
+                        diags.append(f"ST state '{sid}' must be an object")
                         continue
-                    fr = str(tr.get("from", ""))
-                    to = str(tr.get("to", ""))
-                    if fr and fr != "*" and fr not in states:
-                        diags.append(f"transition '{tid}' unknown from='{fr}'")
-                    if to and to not in states:
-                        diags.append(f"transition '{tid}' unknown to='{to}'")
-                if isinstance(order, list):
-                    seen_ord: set[str] = set()
-                    for tid in order:
-                        if tid not in trans:
-                            diags.append(f"transitionOrder references missing '{tid}'")
-                        if tid in seen_ord:
-                            diags.append(f"transitionOrder contains duplicate '{tid}'")
-                        seen_ord.add(str(tid))
+                    for forbidden in ("x", "y", "editorLayout"):
+                        if forbidden in st_obj:
+                            diags.append(f"ST state '{sid}' must not contain layout field '{forbidden}'")
+                if isinstance(trans, dict):
+                    for tid, tr in trans.items():
+                        if not isinstance(tr, dict):
+                            diags.append(f"transition '{tid}' must be an object")
+                            continue
+                        fr = tr.get("from")
+                        to = tr.get("to")
+                        if not isinstance(fr, str) or not fr.strip():
+                            diags.append(f"transition '{tid}' missing valid 'from'")
+                        elif fr == "*":
+                            if not allow_wildcard:
+                                unsupported_diags.append(f"wildcard transition from='*' ('{tid}') is unsupported in profile '{prof}'")
+                        elif fr not in states:
+                            diags.append(f"transition '{tid}' unknown from='{fr}'")
+                        if not isinstance(to, str) or not to.strip():
+                            diags.append(f"transition '{tid}' missing valid 'to'")
+                        elif to == "*":
+                            diags.append(f"transition '{tid}' target 'to' cannot be '*'")
+                        elif to not in states:
+                            diags.append(f"transition '{tid}' unknown to='{to}'")
+                        if "priority" in tr and not _is_int32(tr["priority"]):
+                            diags.append(f"transition '{tid}' priority must be int32, got {tr['priority']!r}")
+                    if isinstance(order, list):
+                        seen_ord: set[str] = set()
+                        for tid in order:
+                            if not isinstance(tid, str) or tid not in trans:
+                                diags.append(f"transitionOrder references missing '{tid}'")
+                            elif tid in seen_ord:
+                                diags.append(f"transitionOrder contains duplicate '{tid}'")
+                            if isinstance(tid, str):
+                                seen_ord.add(tid)
+                        for tid in trans:
+                            if tid not in seen_ord:
+                                diags.append(f"transition '{tid}' missing from transitionOrder")
+        elif kind == "Ragdoll":
+            for req_field in ("skeleton", "origin", "anchor"):
+                if not _is_valid_ref_str(data.get(req_field)):
+                    diags.append(f"Ragdoll data.{req_field} must be a non-empty non-wildcard string")
+            bodies = data.get("bodies")
+            body_order = data.get("bodyOrder")
+            if not isinstance(bodies, dict):
+                diags.append("Ragdoll data.bodies must be an object")
+            if not isinstance(body_order, list):
+                diags.append("Ragdoll data.bodyOrder must be an array")
+            if isinstance(bodies, dict) and isinstance(body_order, list):
+                seen_b: set[str] = set()
+                for bid in body_order:
+                    if not isinstance(bid, str) or bid not in bodies:
+                        diags.append(f"Ragdoll bodyOrder references missing '{bid}'")
+                    elif bid in seen_b:
+                        diags.append(f"Ragdoll bodyOrder contains duplicate '{bid}'")
+                    if isinstance(bid, str):
+                        seen_b.add(bid)
+                for bid in bodies:
+                    if bid not in seen_b:
+                        diags.append(f"Ragdoll body '{bid}' missing from bodyOrder")
+        elif kind == "Character":
+            for req_field in ("skeleton", "st"):
+                if not _is_valid_ref_str(data.get(req_field)):
+                    diags.append(f"Character data.{req_field} must be a non-empty non-wildcard string")
+        elif kind == "Layout":
+            gid = data.get("graphId")
+            if not _is_valid_ref_str(gid):
+                diags.append("Layout data.graphId must be a non-empty non-wildcard string")
+            nodes = data.get("nodes")
+            if not isinstance(nodes, dict):
+                diags.append("Layout data.nodes must be an object")
+            else:
+                for nid, nobj in nodes.items():
+                    if not isinstance(nobj, dict):
+                        diags.append(f"Layout node '{nid}' must be an object")
+                        continue
+                    if not _is_finite_number(nobj.get("x")) or not _is_finite_number(nobj.get("y")):
+                        diags.append(f"Layout node '{nid}' must have finite numeric x and y")
 
     canonical_bytes = stringify_interchange(doc).encode("utf-8")
     is_canonical = raw_bytes == canonical_bytes
-    sem_target = data if isinstance(data, dict) and kind == "ST" else doc
-    sem_hash = compute_interchange_hash(sem_target)["hash"]
+    full_canon_hash = compute_sha256_bytes(canonical_bytes)
     ich_hash = compute_interchange_hash(doc)["hash"]
+    sem_hash: str | None = None if kind == "Layout" else full_canon_hash
+
+    if unsupported_diags:
+        all_diags = unsupported_diags + diags
+        return make_envelope(
+            ok=False, code="UNSUPPORTED_FEATURE", message="; ".join(all_diags),
+            document_id=doc_id, profile=prof or "motionflow.interchange/1",
+            diagnostics=all_diags,
+            extra={
+                "error_code": "UNSUPPORTED_FEATURE",
+                "canonical": is_canonical,
+                "kind": kind,
+                "semantic_hash": sem_hash,
+                "interchange_hash": ich_hash,
+                "result_hash": full_canon_hash,
+            },
+        )
 
     if diags:
         return make_envelope(
@@ -1555,18 +2442,20 @@ def check_exchange_file(path: Path | str) -> dict[str, Any]:
                 "kind": kind,
                 "semantic_hash": sem_hash,
                 "interchange_hash": ich_hash,
+                "result_hash": full_canon_hash,
             },
         )
     return make_envelope(
         ok=True, code="OK",
         message="exchange document valid" + (" (canonical)" if is_canonical else " (non-canonical formatting)"),
         document_id=doc_id, profile=prof,
-        result_revision=sem_hash[:12],
+        result_revision=(sem_hash or full_canon_hash)[:12],
         extra={
             "canonical": is_canonical,
             "kind": kind,
             "semantic_hash": sem_hash,
             "interchange_hash": ich_hash,
+            "result_hash": full_canon_hash,
         },
     )
 
@@ -1583,6 +2472,9 @@ class MotionProject:
         self.locks = LockManager(self.root)
         self._handles: dict[str, CharacterHandle] = {}
         self._ragdoll_ids: set[str] | None = None
+        self._behavior_interchange_staged: dict[str, Any] | None = None
+        self._behavior_dirty: bool = False
+        self._conversions: list[dict[str, Any]] = []
 
     @classmethod
     def open(cls, root: Path | str | None = None, *, dry_run: bool = True, force_steal: bool = False, sync_v3: bool = True, profile: str = "godot.motionflow/1") -> "MotionProject":
@@ -1650,8 +2542,87 @@ class MotionProject:
     def list_characters(self, project: str | None = None) -> list[dict[str, Any]]:
         return [self.get(s).summary() for s in self.list_stems(project=project)]
 
+    def behavior_root(self, stem: str = "") -> dict[str, Any]:
+        return load_behavior_root(self.root, stem=stem)
+
     def project_settings(self) -> dict[str, Any]:
         return load_project_settings(self.root)
+
+    def space(self) -> dict[str, Any]:
+        """Resolve unified `Content/graph.behavior.json` interchange into {project, import, export}."""
+        if self._behavior_interchange_staged is not None:
+            return resolve_interchange(self._behavior_interchange_staged, default_space=SPACE_PRESETS["godot"])
+        br = load_behavior_root(self.root)
+        if br["ok"] and isinstance(br.get("space"), dict):
+            return copy.deepcopy(br["space"])
+        return resolve_interchange({}, default_space=SPACE_PRESETS["godot"])
+
+    def set_space(self, config: str | dict[str, Any]) -> dict[str, Any]:
+        """Stage unified `Content/graph.behavior.json` interchange settings (committed via commit/apply)."""
+        cur = self.space()
+        if isinstance(config, str):
+            key = config.strip().lower()
+            if key not in ("unreal", "godot"):
+                return make_envelope(
+                    ok=False, code="VALIDATION_FAILED", message=f"unknown space preset: {config!r}",
+                    project=self.root.name, profile=self.profile, diagnostics=[f"unknown space preset: {config!r}"],
+                    extra={"error_code": "VALIDATION_FAILED", "changed": False},
+                )
+            ic: dict[str, Any] = copy.deepcopy(SPACE_PRESETS[key])
+        elif isinstance(config, dict):
+            ic = copy.deepcopy(config)
+        else:
+            return make_envelope(
+                ok=False, code="VALIDATION_FAILED", message="space config must be object or preset string",
+                project=self.root.name, profile=self.profile, extra={"error_code": "VALIDATION_FAILED", "changed": False},
+            )
+        errs = validate_interchange_block(ic)
+        if errs:
+            return make_envelope(
+                ok=False, code="VALIDATION_FAILED", message="; ".join(errs),
+                project=self.root.name, profile=self.profile, diagnostics=errs,
+                extra={"error_code": "VALIDATION_FAILED", "changed": False},
+            )
+        resolved = resolve_interchange(ic, default_space=SPACE_PRESETS["godot"])
+        changed = resolved != cur
+        self._behavior_interchange_staged = ic
+        self._behavior_dirty = True
+        return make_envelope(
+            ok=True, code="OK", message="behavior root space staged",
+            project=self.root.name, profile=self.profile,
+            extra={"space": resolved, "changed": changed, "source": "graph.behavior.json"},
+        )
+
+    def convert(
+        self,
+        direction_or_kind: str | dict[str, Any],
+        value: Any = None,
+        *,
+        from_space: str | dict[str, Any] | None = None,
+        to_space: str | dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if isinstance(direction_or_kind, str) and direction_or_kind.strip().lower() in ("import", "export"):
+            direction = direction_or_kind.strip().lower()
+            if not isinstance(value, dict) or not value:
+                return make_envelope(
+                    ok=False, code="VALIDATION_FAILED", message="values must be a non-empty object for direction convert",
+                    project=self.root.name, profile=self.profile, extra={"error_code": "VALIDATION_FAILED"},
+                )
+            ep = self.space()[direction]
+            res = convert_space_values(value, from_space=ep["source"], to_space=ep["target"], root=self.root)
+            if res.get("ok"):
+                self._conversions.append({"direction": direction, "converted": res["converted"]})
+            return res
+        res = convert_space_values(
+            direction_or_kind,
+            value,
+            from_space=self.space()["project"] if from_space is None else from_space,
+            to_space=to_space,
+            root=self.root,
+        )
+        if res.get("ok"):
+            self._conversions.append({"kind": str(direction_or_kind), "converted": res["converted"]})
+        return res
 
     def conversion_plan(
         self,
@@ -1678,9 +2649,16 @@ class MotionProject:
         errors: list[dict[str, Any]] = []
         warnings: list[dict[str, Any]] = []
         if stems is None:
-            ps_res = load_project_settings(self.root)
-            if ps_res["source"] == "file" and not ps_res["ok"]:
-                errors.append({"id": "Content/project.settings.json", "ok": False, "syntax_errors": ps_res["errors"], "semantic_errors": [], "contract_errors": []})
+            br_res = load_behavior_root(self.root)
+            if br_res["source"] == "file" and not br_res["ok"]:
+                errors.append({"id": "Content/graph.behavior.json", "ok": False, "syntax_errors": br_res["errors"], "semantic_errors": [], "contract_errors": []})
+            bdir = self.root / "Content" / "Behaviors"
+            if bdir.exists():
+                for bfp in sorted(bdir.glob("*.behavior.json")):
+                    bstem = bfp.name[:-len(".behavior.json")]
+                    sub_br = load_behavior_root(self.root, stem=bstem)
+                    if not sub_br["ok"]:
+                        errors.append({"id": f"Content/Behaviors/{bfp.name}", "ok": False, "syntax_errors": sub_br["errors"], "semantic_errors": [], "contract_errors": []})
         for s in target_stems:
             try:
                 h = self.get(s)
@@ -1705,7 +2683,7 @@ class MotionProject:
     def _planned_writes(self) -> list[tuple[CharacterHandle, dict[Path, bytes]]]:
         planned: list[tuple[CharacterHandle, dict[Path, bytes]]] = []
         for h in self._handles.values():
-            if not (h.dirty_st or h.dirty_char or h.dirty_layout):
+            if not (h.dirty_st or h.dirty_char or h.dirty_layout or h.dirty_behavior):
                 continue
             writes: dict[Path, bytes] = {}
             if h.dirty_st:
@@ -1716,6 +2694,12 @@ class MotionProject:
                 writes[h.char_path] = stringify_canonical(h.char_doc).encode("utf-8")
             if h.dirty_layout:
                 writes[h.layout_path] = stringify_canonical(h.layout_doc).encode("utf-8")
+            if h.dirty_behavior and h._staged_interchange is not None:
+                bdoc = _behavior_doc_for(h._staged_interchange, stem=h.stem, st_id=str(h.st_doc.get("id", "")))
+                new_b_bytes = stringify_interchange(bdoc).encode("utf-8")
+                orig_b_bytes = h.behavior_path.read_bytes() if h.behavior_path.exists() else b""
+                if new_b_bytes != orig_b_bytes:
+                    writes[h.behavior_path] = new_b_bytes
             # M6=B: Dual v3 + v6 synchronized update when ST or Character semantically changed
             if self.sync_v3 and (h.st_path in writes or h.char_path in writes):
                 old_v3 = None
@@ -1760,9 +2744,25 @@ class MotionProject:
         is_dry = True if self._force_dry_run else (self.dry_run if dry_run is None else dry_run)
         planned = self._planned_writes()
         if not planned:
+            if self._behavior_dirty and self._behavior_interchange_staged is not None:
+                br_res = save_behavior_root(
+                    self._behavior_interchange_staged,
+                    self.root,
+                    dry_run=is_dry,
+                    expected_revision=expected_revision,
+                    expected_preview=expected_preview,
+                    expected_semantic_hash=expected_semantic_hash,
+                )
+                if not is_dry and br_res.get("ok"):
+                    self._behavior_dirty = False
+                return br_res
             return make_envelope(
-                ok=True, code="OK", message="no changes", profile=self.profile,
-                extra={"dry_run": is_dry, "applied": False, "preview": "", "semantic_hash": "", "saved_files": [], "live_reload": {"skipped": True}},
+                ok=True, code="OK", message="no changes", project=self.root.name, profile=self.profile,
+                extra={
+                    "dry_run": is_dry, "applied": False, "changed": False,
+                    "preview": "", "semantic_hash": "", "result_hash": "",
+                    "saved_files": [], "live_reload": {"skipped": True},
+                },
             )
 
         diff = self.diff_summary()
@@ -1845,9 +2845,13 @@ class MotionProject:
         if is_dry:
             return make_envelope(
                 ok=True, code="OK", message="dry-run preview ready",
-                document_id=doc_id, profile=self.profile, base_revision=base_rev,
+                project=self.root.name, document_id=doc_id, profile=self.profile, base_revision=base_rev,
                 result_revision=sem_hash[:12], diff=diff,
-                extra={"dry_run": True, "applied": False, "preview": preview_digest, "semantic_hash": sem_hash, "saved_files": []},
+                extra={
+                    "dry_run": True, "applied": False, "changed": True,
+                    "preview": preview_digest, "semantic_hash": sem_hash, "result_hash": sem_hash,
+                    "saved_files": [],
+                },
             )
 
         backups: dict[Path, bytes | None] = {}
@@ -1925,20 +2929,32 @@ class MotionProject:
         live_res: dict[str, Any] = {"skipped": True}
         if notify_live:
             live_res = notify_studio_tcp(self.root, "v6_reload", {})
-        res_rev = sem_hash[:12]
+        behavior_only = all(h.st_path not in writes and h.behavior_path in writes for h, writes in planned)
+        if behavior_only:
+            first_h, first_w = planned[0]
+            res_rev = compute_sha256_bytes(first_w[first_h.behavior_path])[:12]
+        else:
+            res_rev = sem_hash[:12]
         for h, writes in planned:
             if h.st_path in writes:
                 h.st_raw = writes[h.st_path]
             h.dirty_st = False
             h.dirty_char = False
             h.dirty_layout = False
+            h.dirty_behavior = False
+        if self._behavior_dirty and self._behavior_interchange_staged is not None:
+            br_res = save_behavior_root(self._behavior_interchange_staged, self.root, dry_run=False)
+            if br_res.get("ok"):
+                self._behavior_dirty = False
+                saved_paths.extend(br_res.get("saved_files", []))
         return make_envelope(
             ok=True, code="OK", message=f"committed {len(saved_paths)} files",
-            document_id=doc_id, profile=self.profile, base_revision=base_rev,
+            project=self.root.name, document_id=doc_id, profile=self.profile, base_revision=base_rev,
             result_revision=res_rev, diff=diff,
             extra={
-                "dry_run": False, "applied": True, "preview": preview_digest,
-                "semantic_hash": sem_hash, "saved_files": saved_paths, "live_reload": live_res,
+                "dry_run": False, "applied": True, "changed": True, "preview": preview_digest,
+                "semantic_hash": sem_hash, "result_hash": sem_hash,
+                "saved_files": saved_paths, "live_reload": live_res,
             },
         )
 
@@ -2028,6 +3044,7 @@ def eval_code_mode(
     env: dict[str, Any] = {
         "__builtins__": safe_builtins,
         "proj": proj,
+        "doc": proj,
         "result": None,
     }
     buf = io.StringIO()
@@ -2060,8 +3077,11 @@ def eval_code_mode(
         extra={
             "apply": bool(apply),
             "applied": bool(commit_res.get("applied", False)),
+            "changed": bool(commit_res.get("changed", False)),
             "preview": str(commit_res.get("preview", "")),
             "semantic_hash": str(commit_res.get("semantic_hash", "")),
+            "result_hash": str(commit_res.get("result_hash", commit_res.get("semantic_hash", ""))),
+            "conversions": list(proj._conversions),
             "stdout": buf.getvalue(),
             "result": env.get("result"),
             "commit": commit_res,

@@ -132,12 +132,18 @@ CODE_MODE_API_DOCS = {
         "handle.to_mermaid()": "Render stateDiagram-v2 string.",
         "proj.validate_all(stems=None, contract=True)": "Pre-parse BOM/duplicate-key/depth + schema + D6=B GDScript contract check.",
         "proj.commit(dry_run=None)": "Acquire short .locks/ lease, validate, write v6 + v3 atomically, and notify Studio v6_reload.",
-        "proj.project_settings()": "Load Content/project.settings.json (units, coordinates, evaluation).",
-        "proj.conversion_plan(direction='export', profile='', target_space=None)": "Resolve unit/axis/fps conversion plan from ProjectSettings + runtime target options.",
+        "proj.behavior_root(stem='')": "Load unified v6 graph.behavior.json (root Content/graph.behavior.json or Content/Behaviors/<stem>.behavior.json).",
+        "proj.project_settings()": "Load project space view from unified Content/graph.behavior.json.",
+        "proj.conversion_plan(direction='export', profile='', target_space=None)": "Resolve unit/axis/fps conversion plan from graph.behavior.json + runtime target options.",
+        "doc.space()": "Return resolved {project, import:{source,target}, export:{source,target}} from graph.behavior.json.",
+        "doc.set_space(config)": "Stage unified graph.behavior.json interchange settings (leaves ST semantic_hash unchanged; committed on apply=True).",
+        "doc.convert(direction, values)": "Convert values using import/export space (or direct kind/from_space/to_space); appended to response `conversions`.",
     },
-    "cli": "PlayForge/motion_studio/ms.cmd {ls|inspect|graph|validate|patch|state|link|lock|recover|check-exchange|profile|settings|cook|pack|sim|live} [--json]",
-    "sandbox": "Persistent isolated worker (timeout=2s, mem=96MiB, output<=64KiB); code<=32KiB, AST<=2048 nodes, list<=64 items; apply=False preview required before apply=True.",
+    "cli": "PlayForge/motion_studio/ms.cmd {ls|inspect|graph|validate|patch|state|link|lock|recover|check-exchange|profile|schema|space|settings|cook|pack|sim|live} [--json]",
+    "sandbox": "Persistent isolated worker (timeout=2s, mem=96MiB, output<=64KiB, stdio request<=256KiB); code<=32KiB, AST<=2048 nodes, list<=64 items; apply=False preview required before apply=True.",
 }
+
+MAX_STDIO_REQUEST_BYTES = 262144
 
 _LAST_PREVIEW: dict | None = None
 
@@ -217,16 +223,19 @@ def respond(req, legacy=None):
                 result = _search_code_api(str(args.get("query", "")))
                 out["result"] = {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "isError": False}
             else:
+                global _LAST_PREVIEW
                 code = args.get("code")
                 if not isinstance(code, str):
+                    if args.get("apply"):
+                        _LAST_PREVIEW = None
                     out["error"] = {"code": -32602, "message": "`code` string required"}
                 else:
-                    global _LAST_PREVIEW
                     apply_flag = bool(args.get("apply", False))
                     prof = str(args.get("profile", "godot.motionflow/1"))
                     force_steal_flag = bool(args.get("force_steal", False))
                     if apply_flag:
                         if force_steal_flag:
+                            _LAST_PREVIEW = None
                             result = sdk.make_envelope(
                                 ok=False, code="UNSUPPORTED_FEATURE",
                                 message="force_steal=true is disabled in MCP v1",
@@ -238,6 +247,7 @@ def respond(req, legacy=None):
                             or _LAST_PREVIEW.get("profile") != prof
                             or not _LAST_PREVIEW.get("preview")
                         ):
+                            _LAST_PREVIEW = None
                             result = sdk.make_envelope(
                                 ok=False, code="REVISION_CONFLICT",
                                 message="matching apply=false preview required before apply=true on same connection",
@@ -280,12 +290,26 @@ def respond(req, legacy=None):
         out["error"] = {"code": -32601, "message": "Method not found"}
     return out
 
+def process_stdio_line(line: bytes, legacy=None):
+    if len(line) > MAX_STDIO_REQUEST_BYTES:
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Request exceeds 256 KiB limit"}}
+    try:
+        return respond(json.loads(line), legacy=legacy)
+    except (ValueError, RecursionError):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+
+
 if __name__ == "__main__":
-    for line in sys.stdin.buffer:
-        try:
-            response = respond(json.loads(line))
-        except (ValueError, RecursionError):
-            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+    while True:
+        line = sys.stdin.buffer.readline(MAX_STDIO_REQUEST_BYTES + 1)
+        if not line:
+            break
+        if len(line) > MAX_STDIO_REQUEST_BYTES and not line.endswith(b"\n"):
+            while True:
+                chunk = sys.stdin.buffer.readline(65536)
+                if not chunk or chunk.endswith(b"\n"):
+                    break
+        response = process_stdio_line(line)
         if response is not None:
             sys.stdout.buffer.write(json.dumps(response).encode() + b"\n")
             sys.stdout.buffer.flush()

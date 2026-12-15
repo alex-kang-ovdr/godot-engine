@@ -102,8 +102,14 @@ def _handle_commit_result(res: dict[str, Any], args: argparse.Namespace, stem: s
     return 0 if res.get("ok") else 1
 
 
+def _resolve_dry_run(args: argparse.Namespace) -> bool:
+    if bool(getattr(args, "dry_run", False)):
+        return True
+    return not bool(getattr(args, "apply", False))
+
+
 def _commit_with_flags(proj: sdk.MotionProject, args: argparse.Namespace) -> dict[str, Any]:
-    dry = not bool(getattr(args, "apply", False)) if "--apply" in sys.argv else bool(args.dry_run)
+    dry = _resolve_dry_run(args)
     exp_rev = str(getattr(args, "expected_revision", "") or "")
     exp_hash = str(getattr(args, "expected_hash", "") or "")
     exp_prev = str(getattr(args, "preview", "") or "")
@@ -117,7 +123,7 @@ def _commit_with_flags(proj: sdk.MotionProject, args: argparse.Namespace) -> dic
 
 def cmd_patch(args: argparse.Namespace) -> int:
     ops = _load_ops_arg(args.ops)
-    dry = not bool(getattr(args, "apply", False)) if "--apply" in sys.argv else bool(args.dry_run)
+    dry = _resolve_dry_run(args)
     with sdk.MotionProject.open(dry_run=dry, force_steal=args.force_steal, sync_v3=not args.no_sync_v3) as proj:
         h = proj.get(args.id)
         h.patch_st(ops, expected_semantic_hash=args.expected_hash or "")
@@ -126,7 +132,7 @@ def cmd_patch(args: argparse.Namespace) -> int:
 
 
 def cmd_state(args: argparse.Namespace) -> int:
-    dry = not bool(getattr(args, "apply", False)) if "--apply" in sys.argv else bool(args.dry_run)
+    dry = _resolve_dry_run(args)
     with sdk.MotionProject.open(dry_run=dry, force_steal=args.force_steal, sync_v3=not args.no_sync_v3) as proj:
         h = proj.get(args.id)
         if args.action == "add":
@@ -138,7 +144,7 @@ def cmd_state(args: argparse.Namespace) -> int:
 
 
 def cmd_link(args: argparse.Namespace) -> int:
-    dry = not bool(getattr(args, "apply", False)) if "--apply" in sys.argv else bool(args.dry_run)
+    dry = _resolve_dry_run(args)
     with sdk.MotionProject.open(dry_run=dry, force_steal=args.force_steal, sync_v3=not args.no_sync_v3) as proj:
         h = proj.get(args.id)
         if args.action == "add":
@@ -186,6 +192,247 @@ def cmd_settings(args: argparse.Namespace) -> int:
         )
     else:
         res = {"ok": False, "error": f"Unknown settings action {args.action}"}
+    _emit(res, args.json)
+    return 0 if res.get("ok") else 1
+
+
+def _parse_space_arg(raw: str | None, *, fps: float | None = None, time_unit: str | None = None, meters_per_unit: float | None = None) -> dict[str, Any]:
+    spec: str | dict[str, Any] | None = None
+    if raw:
+        s = raw.strip()
+        if s.startswith("{"):
+            spec = json.loads(s)
+        else:
+            spec = s
+    resolved = sdk.resolve_space_spec(spec)
+    if fps is not None:
+        resolved["evaluation"]["fps"] = fps
+    if time_unit:
+        resolved["units"]["time"] = time_unit
+    if meters_per_unit is not None:
+        resolved["units"]["length"] = "custom"
+        resolved["units"]["metersPerUnit"] = meters_per_unit
+    errs = sdk.validate_space_block(resolved)
+    if errs:
+        raise ValueError("; ".join(errs))
+    return resolved
+
+
+def _parse_num_vec(raw: str) -> list[float]:
+    s = raw.strip()
+    if s.startswith("["):
+        vals = json.loads(s)
+        if not isinstance(vals, list):
+            raise ValueError("vector must be JSON array or comma-separated numbers")
+        return [float(x) for x in vals]
+    return [float(part.strip()) for part in s.split(",") if part.strip()]
+
+
+def _load_json_input(raw: str) -> Any:
+    s = raw.strip()
+    if s == "-":
+        return json.loads(sys.stdin.read())
+    if s.startswith("@"):
+        return json.loads(Path(s[1:]).read_text(encoding="utf-8"))
+    return json.loads(s)
+
+
+def cmd_space(args: argparse.Namespace) -> int:
+    target = str(getattr(args, "target", "") or "").strip()
+    if target == "presets":
+        res = sdk.make_envelope(
+            ok=True, code="OK", message="space presets",
+            extra={"presets": sdk.SPACE_PRESETS},
+        )
+        _emit(res, args.json)
+        return 0
+    if target == "convert":
+        try:
+            src_sp = _parse_space_arg(
+                args.from_space,
+                fps=args.from_fps,
+                time_unit=args.from_time_unit,
+                meters_per_unit=args.from_meters_per_unit,
+            )
+            dst_sp = _parse_space_arg(
+                args.to_space or "unreal",
+                fps=args.to_fps,
+                time_unit=args.to_time_unit,
+                meters_per_unit=args.to_meters_per_unit,
+            )
+            payload: dict[str, Any] = {}
+            if args.position:
+                payload["position"] = _parse_num_vec(args.position)
+            dir_raw = args.direction_vec or args.conv_direction
+            if dir_raw:
+                payload["direction"] = _parse_num_vec(dir_raw)
+            if args.rotation:
+                payload["rotation"] = _parse_num_vec(args.rotation)
+            if args.length is not None:
+                payload["length"] = args.length
+            if args.angle is not None:
+                payload["angle"] = args.angle
+            if args.time is not None:
+                payload["time"] = args.time
+            if not payload:
+                res = sdk.make_envelope(
+                    ok=False, code="VALIDATION_FAILED",
+                    message="provide at least one of --position/--direction-vec/--rotation/--length/--angle/--time",
+                    extra={"error_code": "VALIDATION_FAILED"},
+                )
+            else:
+                res = sdk.convert_space_values(payload, from_space=src_sp, to_space=dst_sp)
+        except (ValueError, json.JSONDecodeError) as exc:
+            res = sdk.make_envelope(ok=False, code="VALIDATION_FAILED", message=str(exc), diagnostics=[str(exc)], extra={"error_code": "VALIDATION_FAILED"})
+        _emit(res, args.json)
+        return 0 if res.get("ok") else 1
+
+    # Unified `graph.behavior.json` `ms space [NAME]` flow (1:1 Unreal CLI parity)
+    stem = "" if target in ("", "show") else target
+    root = sdk.default_motion_root()
+    st_id = ""
+    sem_hash = ""
+    if stem:
+        try:
+            with sdk.MotionProject.open(root, dry_run=True) as proj:
+                h = proj.get(stem)
+                stem = h.stem
+                st_id = str(h.st_doc.get("id", ""))
+                sem_hash = h.semantic_hash
+        except FileNotFoundError as exc:
+            res = sdk.make_envelope(
+                ok=False, code="DOCUMENT_NOT_FOUND", message=str(exc),
+                project=root.name, document_id=stem, extra={"error_code": "DOCUMENT_NOT_FOUND"},
+            )
+            _emit(res, args.json)
+            return 1
+
+    conv_dir = str(getattr(args, "conv_direction", "") or "").strip().lower()
+    raw_values = str(getattr(args, "values", "") or "").strip()
+    if bool(conv_dir) != bool(raw_values):
+        res = sdk.make_envelope(
+            ok=False, code="VALIDATION_FAILED",
+            message="--direction and --values must be supplied together",
+            project=root.name, document_id=stem or sdk.DEFAULT_BEHAVIOR_ROOT_ID,
+            extra={"error_code": "VALIDATION_FAILED"},
+        )
+        _emit(res, args.json)
+        return 1
+    if conv_dir and conv_dir not in ("import", "export"):
+        res = sdk.make_envelope(
+            ok=False, code="VALIDATION_FAILED",
+            message=f"--direction must be 'import' or 'export', got {conv_dir!r}",
+            project=root.name, document_id=stem or sdk.DEFAULT_BEHAVIOR_ROOT_ID,
+            extra={"error_code": "VALIDATION_FAILED"},
+        )
+        _emit(res, args.json)
+        return 1
+
+    raw_settings = str(getattr(args, "settings", "") or "").strip()
+    want_apply = bool(getattr(args, "apply", False)) and not bool(getattr(args, "dry_run", False))
+    if want_apply:
+        if not raw_settings:
+            res = sdk.make_envelope(
+                ok=False, code="VALIDATION_FAILED",
+                message="--apply requires --settings",
+                project=root.name, document_id=stem or sdk.DEFAULT_BEHAVIOR_ROOT_ID,
+                extra={"error_code": "VALIDATION_FAILED"},
+            )
+            _emit(res, args.json)
+            return 1
+        if not str(getattr(args, "expected_revision", "") or "").strip() or not str(getattr(args, "preview", "") or "").strip():
+            res = sdk.make_envelope(
+                ok=False, code="REVISION_CONFLICT",
+                message="--apply requires --expected-revision and --preview from prior preview",
+                project=root.name, document_id=stem or sdk.DEFAULT_BEHAVIOR_ROOT_ID,
+                extra={"error_code": "REVISION_CONFLICT", "applied": False},
+            )
+            _emit(res, args.json)
+            return 1
+
+    if raw_settings:
+        try:
+            ic_cfg = _load_json_input(raw_settings)
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            code = "IO_ERROR" if isinstance(exc, OSError) else "VALIDATION_FAILED"
+            res = sdk.make_envelope(
+                ok=False, code=code, message=str(exc),
+                project=root.name, document_id=stem or sdk.DEFAULT_BEHAVIOR_ROOT_ID,
+                diagnostics=[str(exc)], extra={"error_code": code},
+            )
+            _emit(res, args.json)
+            return 1
+        res = sdk.save_behavior_root(
+            ic_cfg,
+            root,
+            stem=stem,
+            st_id=st_id,
+            dry_run=(not want_apply),
+            expected_revision=str(getattr(args, "expected_revision", "") or ""),
+            expected_preview=str(getattr(args, "preview", "") or ""),
+            expected_semantic_hash=str(getattr(args, "expected_hash", "") or ""),
+            semantic_hash=sem_hash,
+        )
+        if not res.get("ok"):
+            _emit(res, args.json)
+            return 1
+        active_space = res["space"]
+    else:
+        br = sdk.load_behavior_root(root, stem=stem)
+        if not br["ok"]:
+            res = sdk.make_envelope(
+                ok=False, code=br.get("code", "VALIDATION_FAILED"), message="; ".join(br["errors"]),
+                project=root.name, document_id=stem or sdk.DEFAULT_BEHAVIOR_ROOT_ID,
+                diagnostics=br["errors"], extra={"error_code": br.get("code", "VALIDATION_FAILED")},
+            )
+            _emit(res, args.json)
+            return 1
+        active_space = br["space"]
+        res = sdk.make_envelope(
+            ok=True, code="OK", message="resolved behavior space",
+            project=root.name, document_id=stem or str(br["behavior"]["id"]),
+            base_revision=br["revision"], result_revision=br["revision"],
+            extra={
+                "space": active_space,
+                "behavior": br["behavior"],
+                "path": br["path"],
+                "source": br["source"],
+                "exists": br["exists"],
+                "semantic_hash": sem_hash,
+                "presets": sorted(sdk.SPACE_PRESETS.keys()),
+            },
+        )
+
+    if conv_dir and raw_values:
+        try:
+            vals_obj = json.loads(raw_values)
+            if not isinstance(vals_obj, dict) or not vals_obj:
+                raise ValueError("--values must be a non-empty JSON object")
+        except (ValueError, json.JSONDecodeError) as exc:
+            res = sdk.make_envelope(
+                ok=False, code="VALIDATION_FAILED", message=str(exc),
+                project=root.name, document_id=stem or sdk.DEFAULT_BEHAVIOR_ROOT_ID,
+                diagnostics=[str(exc)], extra={"error_code": "VALIDATION_FAILED"},
+            )
+            _emit(res, args.json)
+            return 1
+        ep = active_space[conv_dir]
+        c_res = sdk.convert_space_values(vals_obj, from_space=ep["source"], to_space=ep["target"], root=root)
+        if not c_res.get("ok"):
+            _emit(c_res, args.json)
+            return 1
+        res["converted"] = c_res["converted"]
+        res["conversions"] = [{"direction": conv_dir, "converted": c_res["converted"]}]
+
+    _emit(res, args.json)
+    return 0 if res.get("ok") else 1
+
+
+def cmd_schema(args: argparse.Namespace) -> int:
+    if args.name:
+        res = sdk.load_schema(args.name)
+    else:
+        res = sdk.list_schemas()
     _emit(res, args.json)
     return 0 if res.get("ok") else 1
 
@@ -359,6 +606,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg.add_argument("--source-profile", dest="source_profile", default="")
     p_cfg.add_argument("--json", action="store_true")
     p_cfg.set_defaults(func=cmd_settings)
+
+    p_sp = sub.add_parser("space", help="Inspect/update graph.behavior.json space settings or convert values")
+    p_sp.add_argument("target", nargs="?", default="", help="Optional character stem, or 'show'/'presets'/'convert'")
+    p_sp.add_argument("--settings", default="", help="Interchange JSON, @file, or - for stdin")
+    p_sp.add_argument("--direction", dest="conv_direction", default="", help="'import'|'export' (for behavior convert) or xyz vector with `space convert`")
+    p_sp.add_argument("--values", default="", help="Inline JSON object of values to convert")
+    p_sp.add_argument("--from", dest="from_space", default="")
+    p_sp.add_argument("--to", dest="to_space", default="")
+    p_sp.add_argument("--position", default="")
+    p_sp.add_argument("--direction-vec", dest="direction_vec", default="")
+    p_sp.add_argument("--rotation", default="")
+    p_sp.add_argument("--length", type=float, default=None)
+    p_sp.add_argument("--angle", type=float, default=None)
+    p_sp.add_argument("--time", type=float, default=None)
+    p_sp.add_argument("--from-fps", dest="from_fps", type=float, default=None)
+    p_sp.add_argument("--to-fps", dest="to_fps", type=float, default=None)
+    p_sp.add_argument("--from-time-unit", dest="from_time_unit", default="")
+    p_sp.add_argument("--to-time-unit", dest="to_time_unit", default="")
+    p_sp.add_argument("--from-meters-per-unit", dest="from_meters_per_unit", type=float, default=None)
+    p_sp.add_argument("--to-meters-per-unit", dest="to_meters_per_unit", type=float, default=None)
+    p_sp.add_argument("--dry-run", action="store_true")
+    p_sp.add_argument("--apply", action="store_true")
+    p_sp.add_argument("--expected-revision", default="")
+    p_sp.add_argument("--expected-hash", default="")
+    p_sp.add_argument("--preview", default="")
+    p_sp.add_argument("--json", action="store_true")
+    p_sp.set_defaults(func=cmd_space)
+
+    p_sc = sub.add_parser("schema", help="List or inspect MotionFlow JSON schemas")
+    p_sc.add_argument("name", nargs="?", default="")
+    p_sc.add_argument("--json", action="store_true")
+    p_sc.set_defaults(func=cmd_schema)
 
     p_pa = sub.add_parser("patch", help="Apply RFC 6902 patch with test precondition")
     p_pa.add_argument("id")

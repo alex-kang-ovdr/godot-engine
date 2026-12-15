@@ -58,5 +58,14 @@ func run() -> void:
 	if not _check(bool(r_valid.ok) and str(r_valid.doc.name) == "LocomotionPatched", "04_accept_valid_patch must succeed"):
 		return
 
-	print("M0_GODOT_ALL_PASS count=%d" % (raw_cases.size() + 3))
+	# 3. Unified graph.behavior.json root validation in Godot 4.8
+	var broot := Codec.load_behavior_root("res://")
+	if not _check(not broot.has("error") and int(broot.get("version", 0)) == 6 and str(broot.get("kind", "")) == "Behavior", "Content/graph.behavior.json must load cleanly"):
+		return
+	var bad_broot := broot.duplicate(true)
+	bad_broot["format"] = "MotionGraph"
+	if not _check(not Codec.validate_behavior_root(bad_broot).is_empty(), "Behavior root must reject unexpected key 'format'"):
+		return
+
+	print("M0_GODOT_ALL_PASS count=%d" % (raw_cases.size() + 5))
 	quit(0)

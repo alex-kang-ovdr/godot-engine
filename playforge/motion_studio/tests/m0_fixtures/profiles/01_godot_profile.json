@@ -6,6 +6,7 @@
   "version": 1,
   "kinds": [
     "ST",
+    "Behavior",
     "Character",
     "Ragdoll",
     "Layout",

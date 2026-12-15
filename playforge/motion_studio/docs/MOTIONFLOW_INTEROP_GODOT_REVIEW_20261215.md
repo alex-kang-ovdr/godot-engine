@@ -43,7 +43,7 @@ Unreal 제안서 §확인한 현재 동작에서 지적하신 두 극단(Godot �
 ### 3.3 Code Mode `motion_eval` 샌드박스 격리 강화
 Unreal 제안서의 *"AST 차단만으로 격리를 보장하지 말고 시간·출력 제한을 별도 적용"* 지적에 동의해, AST 화이트리스트(`_AstSafetyVisitor`)에 더해 `eval_code_mode_isolated()`를 추가했습니다.
 - MCP `motion_eval` 호출을 **별도 자식 프로세스(`python tools/motionflow_sdk.py --eval-worker`)** 에서 실행합니다.
-- 기본 타임아웃 **`timeout_sec=5.0`**(초과 시 프로세스 강제 종료 + `SANDBOX_REJECTED`), stdout/payload 상한 **`max_output_bytes=65536`** 을 적용합니다.
+- 기본 타임아웃 **`timeout_sec=2.0`**(초과 시 프로세스 강제 종료 + `SANDBOX_REJECTED`), stdout/payload 상한 **`max_output_bytes=65536`** 을 적용합니다.
 - 바깥 MCP 요청이 `apply=false`이면 코드 내부에서 `proj.commit(dry_run=False)`를 호출하더라도 SDK가 `_force_dry_run=True`로 강제 오버라이드해 디스크 쓰기를 원천 차단합니다.
 - `force_steal=true`는 MCP v1(`motion_eval`)에서 **`UNSUPPORTED_FEATURE`로 명시 거부**하고, CLI `ms lock --force-steal`에만 하위 호환으로 남겼습니다.
 
