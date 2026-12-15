@@ -3,9 +3,11 @@ Headless CLI (`ms.cmd`), M1..M6 policies, SHA-256 incremental Cook, and `ms sim`
 """
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -251,6 +253,158 @@ class TestMotionCliAndSdk(unittest.TestCase):
         self.assertFalse(loop_res["ok"])
         self.assertEqual(loop_res["code"], "SANDBOX_REJECTED")
         self.assertIn("timeout", loop_res["message"].lower())
+
+    def test_08_unreal_parity_persistent_worker_preview_exchange_recover(self) -> None:
+        # 1. Persistent worker PID reuse + warm speed + respawn after timeout
+        r1 = sdk.eval_code_mode_isolated("result = proj.get('Hero_01_Locomotion').summary()['stem']")
+        t0 = time.perf_counter()
+        r2 = sdk.eval_code_mode_isolated("result = proj.get('Orcs_Captain').summary()['stem']")
+        dt_warm_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertTrue(r1["ok"] and r2["ok"])
+        self.assertEqual(r1["worker_pid"], r2["worker_pid"])
+        self.assertLess(dt_warm_ms, 150.0, f"Warm persistent worker too slow: {dt_warm_ms:.1f} ms")
+
+        to_res = sdk.eval_code_mode_isolated("while True:\n    pass\n", timeout_sec=0.5)
+        self.assertFalse(to_res["ok"])
+        self.assertEqual(to_res["code"], "SANDBOX_REJECTED")
+        r3 = sdk.eval_code_mode_isolated("result = 42")
+        self.assertTrue(r3["ok"] and r3["result"] == 42)
+        self.assertNotEqual(r3["worker_pid"], r1["worker_pid"])
+
+        # 2. Input size, AST node, and loop list limits
+        too_big = "x = '" + ("a" * 33000) + "'\n"
+        self.assertEqual(sdk.eval_code_mode_isolated(too_big)["code"], "SANDBOX_REJECTED")
+        too_many_nodes = "\n".join(f"x{i} = {i}" for i in range(600))
+        self.assertEqual(sdk.eval_code_mode_isolated(too_many_nodes)["code"], "SANDBOX_REJECTED")
+        too_many_items = "for s in [" + ", ".join(f"'s{i}'" for i in range(65)) + "]:\n    pass\n"
+        self.assertEqual(sdk.eval_code_mode_isolated(too_many_items)["code"], "SANDBOX_REJECTED")
+
+        # 3. MCP 2-step preview gate (apply=False -> matching apply=True) + rollback restoration
+        mcp.reset_preview_state()
+        edit_code = (
+            "ch = proj.get('Hero_01_Locomotion')\n"
+            "ch.st_doc['states']['Idle']['_test_tag'] = 'p2step'\n"
+            "ch.dirty_st = True\n"
+            "result = {'ok': True}"
+        )
+        # Missing preview must fail with REVISION_CONFLICT
+        no_prev = json.loads(mcp.respond({
+            "jsonrpc": "2.0", "id": 21, "method": "tools/call",
+            "params": {"name": "motion_eval", "arguments": {"code": edit_code, "apply": True}},
+        }, legacy=False)["result"]["content"][0]["text"])
+        self.assertEqual(no_prev["code"], "REVISION_CONFLICT")
+
+        files_to_restore = [
+            MOTION_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json",
+            MOTION_ROOT / "Maps" / "History" / "Hero_01_Locomotion.json",
+        ]
+        backups = {p: p.read_bytes() for p in files_to_restore}
+        try:
+            prev_res = json.loads(mcp.respond({
+                "jsonrpc": "2.0", "id": 22, "method": "tools/call",
+                "params": {"name": "motion_eval", "arguments": {"code": edit_code, "apply": False}},
+            }, legacy=False)["result"]["content"][0]["text"])
+            self.assertTrue(prev_res["ok"] and prev_res["preview"] and not prev_res["applied"])
+
+            # Mismatched code must fail with REVISION_CONFLICT
+            bad_apply = json.loads(mcp.respond({
+                "jsonrpc": "2.0", "id": 23, "method": "tools/call",
+                "params": {"name": "motion_eval", "arguments": {"code": edit_code + "\nresult = 2", "apply": True}},
+            }, legacy=False)["result"]["content"][0]["text"])
+            self.assertEqual(bad_apply["code"], "REVISION_CONFLICT")
+
+            # Re-preview and apply with matching code -> succeeds
+            prev_res2 = json.loads(mcp.respond({
+                "jsonrpc": "2.0", "id": 24, "method": "tools/call",
+                "params": {"name": "motion_eval", "arguments": {"code": edit_code, "apply": False}},
+            }, legacy=False)["result"]["content"][0]["text"])
+            app_res = json.loads(mcp.respond({
+                "jsonrpc": "2.0", "id": 25, "method": "tools/call",
+                "params": {"name": "motion_eval", "arguments": {"code": edit_code, "apply": True}},
+            }, legacy=False)["result"]["content"][0]["text"])
+            self.assertTrue(app_res["ok"] and app_res["applied"])
+            self.assertEqual(app_res["preview"], prev_res2["preview"])
+        finally:
+            mcp.reset_preview_state()
+            for p, raw in backups.items():
+                p.write_bytes(raw)
+
+        # 4. `ms check-exchange` (non-canonical valid, canonical valid, CRLF invalid)
+        with tempfile.TemporaryDirectory(prefix="ms_exch_") as td:
+            tdp = Path(td)
+            noncanon_p = tdp / "hero_noncanon.st.json"
+            noncanon_doc = {
+                "format": "MotionFlow",
+                "version": 1,
+                "profile": "motionflow.interchange/1",
+                "kind": "ST",
+                "id": "hero",
+                "data": {"initial": "idle", "states": {"idle": {}}, "transitions": {}, "transitionOrder": []},
+            }
+            noncanon_p.write_bytes((json.dumps(noncanon_doc, indent=2) + "\n").encode("utf-8"))
+            rc1, out1, _ = run_cli("check-exchange", str(noncanon_p), "--json")
+            self.assertEqual(rc1, 0)
+            ex1 = json.loads(out1)
+            self.assertTrue(ex1["ok"] and not ex1["canonical"])
+
+            canon_p = tdp / "hero_canon.st.json"
+            canon_p.write_bytes(sdk.stringify_interchange(noncanon_doc).encode("utf-8"))
+            rc2, out2, _ = run_cli("check-exchange", str(canon_p), "--json")
+            self.assertEqual(rc2, 0)
+            self.assertTrue(json.loads(out2)["canonical"])
+
+            crlf_p = tdp / "bad_crlf.st.json"
+            crlf_p.write_bytes(b'{"format":"MotionFlow"}\r\n')
+            rc3, out3, _ = run_cli("check-exchange", str(crlf_p), "--json")
+            self.assertEqual(rc3, 1)
+            self.assertFalse(json.loads(out3)["ok"])
+
+        # 5. `.rollback` journal blocking & `ms recover --apply`
+        st_p = MOTION_ROOT / "Content" / "StateMachines" / "Orcs_Captain.st.json"
+        orig_orc = st_p.read_bytes()
+        rb_dir = MOTION_ROOT / "Maps" / "History" / ".rollback"
+        rb_dir.mkdir(parents=True, exist_ok=True)
+        rb_file = rb_dir / "Orcs_Captain.rollback.json"
+        try:
+            journal = {
+                "stem": "Orcs_Captain",
+                "base_revision": "test",
+                "files": [{
+                    "path": "Content/StateMachines/Orcs_Captain.st.json",
+                    "existed": True,
+                    "sha256": sdk.compute_sha256_bytes(orig_orc),
+                    "data_b64": base64.b64encode(orig_orc).decode("ascii"),
+                }],
+            }
+            rb_file.write_bytes(sdk.stringify_canonical(journal).encode("utf-8"))
+            # Simulate interrupted write on disk
+            corrupted = json.loads(orig_orc.decode("utf-8"))
+            corrupted["states"]["Idle"]["_corrupted"] = True
+            st_p.write_bytes(sdk.stringify_canonical(corrupted).encode("utf-8"))
+
+            # Further commit must block with RECOVERY_REQUIRED
+            blk = sdk.eval_code_mode_isolated(
+                "ch = proj.get('Orcs_Captain'); ch.st_doc['states']['Idle']['_x'] = 1; ch.dirty_st = True",
+                apply=True,
+            )
+            self.assertFalse(blk["ok"])
+            self.assertEqual(blk["code"], "RECOVERY_REQUIRED")
+
+            # `ms recover Orcs_Captain --json` reports pending; `--apply` restores exact original bytes
+            rc_s, out_s, _ = run_cli("recover", "Orcs_Captain", "--json")
+            self.assertEqual(rc_s, 1)
+            self.assertEqual(json.loads(out_s)["code"], "RECOVERY_REQUIRED")
+
+            rc_r, out_r, _ = run_cli("recover", "Orcs_Captain", "--apply", "--json")
+            self.assertEqual(rc_r, 0, f"recover failed: {out_r}")
+            rec = json.loads(out_r)
+            self.assertTrue(rec["ok"])
+            self.assertEqual(rec["code"], "COMMIT_ROLLED_BACK")
+            self.assertEqual(st_p.read_bytes(), orig_orc)
+            self.assertFalse(rb_file.exists())
+        finally:
+            rb_file.unlink(missing_ok=True)
+            st_p.write_bytes(orig_orc)
 
 
 if __name__ == "__main__":

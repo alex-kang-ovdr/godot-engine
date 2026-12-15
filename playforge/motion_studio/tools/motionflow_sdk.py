@@ -8,6 +8,8 @@ rules of `runtime/motion_v6_codec.gd` and `addons/motion_studio/document_sync.gd
 from __future__ import annotations
 
 import ast
+import atexit
+import base64
 import contextlib
 import copy
 import difflib
@@ -16,10 +18,12 @@ import io
 import json
 import math
 import os
+import queue
 import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -29,6 +33,12 @@ SCHEMA_VERSION = 1
 MAX_DEPTH = 32
 HEARTBEAT_TTL_MS = 60_000
 MCP_PORT = 17643
+MAX_CODE_BYTES = 32 * 1024
+MAX_AST_NODES = 2048
+MAX_FOR_LIST_ITEMS = 64
+DEFAULT_EVAL_TIMEOUT_SEC = 2.0
+DEFAULT_WORKER_MEMORY_MB = 96
+MAX_OUTPUT_BYTES = 65536
 VALID_KEYS = {
     *list("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"),
     "Shift", "Space", "Left", "Right", "Up", "Down", "Ctrl", "Alt", "RMB",
@@ -1120,6 +1130,228 @@ class CharacterHandle:
         return "\n".join(lines)
 
 
+def _atomic_replace(src: Path, dst: Path) -> None:
+    """Atomic rename with brief retry against transient Windows Defender/indexer locks."""
+    for attempt in range(5):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt >= 4:
+                raise
+            time.sleep(0.005 * (attempt + 1))
+
+
+def _rollback_dir(root: Path) -> Path:
+    return root / "Maps" / "History" / ".rollback"
+
+
+def _safe_resolve_under_root(root: Path, rel_path: str) -> Path:
+    root_res = root.resolve()
+    cand = Path(rel_path)
+    if cand.is_absolute() or ".." in cand.parts:
+        raise ValueError(f"Path escapes root: {rel_path}")
+    resolved = (root_res / cand).resolve()
+    try:
+        resolved.relative_to(root_res)
+    except ValueError as exc:
+        raise ValueError(f"Symlink/path escapes root: {rel_path}") from exc
+    return resolved
+
+
+def compute_preview_digest(
+    project: str,
+    document_id: str,
+    base_revision: str,
+    semantic_hash: str,
+    diff: list[dict[str, Any]],
+) -> str:
+    payload = {
+        "project": str(project),
+        "document_id": str(document_id),
+        "base_revision": str(base_revision),
+        "semantic_hash": str(semantic_hash),
+        "diff": diff,
+    }
+    return compute_sha256_bytes(stringify_canonical(payload).encode("utf-8"))
+
+
+def recover_rollback(root: Path | str | None = None, name: str = "", *, apply: bool = False) -> dict[str, Any]:
+    mroot = (Path(root) if root else default_motion_root()).resolve()
+    rb_dir = _rollback_dir(mroot)
+    clean_name = name.replace(".rollback.json", "").replace(".character.json", "").replace(".json", "").strip() if name else ""
+    if not rb_dir.exists():
+        return make_envelope(
+            ok=True, code="OK", message="no pending rollback journals",
+            project=mroot.name, document_id=clean_name, extra={"pending": [], "recovered": []},
+        )
+    if clean_name:
+        target_files = [rb_dir / f"{clean_name}.rollback.json"] if (rb_dir / f"{clean_name}.rollback.json").exists() else []
+    else:
+        target_files = sorted(rb_dir.glob("*.rollback.json"))
+
+    if not target_files:
+        return make_envelope(
+            ok=True, code="OK", message="no matching rollback journals",
+            project=mroot.name, document_id=clean_name, extra={"pending": [], "recovered": []},
+        )
+
+    pending_info = [{"stem": fp.name[:-len(".rollback.json")], "journal": str(fp.relative_to(mroot)).replace("\\", "/")} for fp in target_files]
+    if not apply:
+        return make_envelope(
+            ok=False, code="RECOVERY_REQUIRED",
+            message=f"{len(pending_info)} incomplete rollback journal(s) found",
+            project=mroot.name, document_id=",".join(p["stem"] for p in pending_info),
+            extra={"error_code": "RECOVERY_REQUIRED", "pending": pending_info, "recovered": []},
+        )
+
+    recovered: list[dict[str, Any]] = []
+    try:
+        for jpath in target_files:
+            raw_j = validate_raw_bytes(jpath.read_bytes())
+            if not raw_j["ok"] or not isinstance(raw_j["data"], dict):
+                raise ValueError(f"Corrupt rollback journal: {jpath.name}")
+            jdata = raw_j["data"]
+            entries = jdata.get("files", [])
+            if not isinstance(entries, list):
+                raise ValueError(f"Invalid journal entries in {jpath.name}")
+            restored_files: list[str] = []
+            for entry in entries:
+                rel = str(entry.get("path", ""))
+                target = _safe_resolve_under_root(mroot, rel)
+                existed = bool(entry.get("existed", True))
+                exp_sha = str(entry.get("sha256", ""))
+                if not existed:
+                    target.unlink(missing_ok=True)
+                else:
+                    raw_orig = base64.b64decode(str(entry.get("data_b64", "")).encode("ascii"))
+                    if exp_sha and compute_sha256_bytes(raw_orig) != exp_sha:
+                        raise ValueError(f"Journal SHA mismatch for {rel}")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = target.with_name(f".{target.name}.recover.{os.getpid()}.{time.monotonic_ns()}")
+                    with open(tmp, "wb") as f:
+                        f.write(raw_orig)
+                    _atomic_replace(tmp, target)
+                    if compute_sha256_bytes(target.read_bytes()) != exp_sha:
+                        raise ValueError(f"Post-restore SHA mismatch for {rel}")
+                restored_files.append(rel)
+            jpath.unlink(missing_ok=True)
+            recovered.append({"stem": str(jdata.get("stem", jpath.stem)), "restored_files": restored_files})
+    except Exception as exc:
+        return make_envelope(
+            ok=False, code="RECOVERY_REQUIRED", message=str(exc),
+            project=mroot.name, document_id=clean_name,
+            extra={"error_code": "RECOVERY_REQUIRED", "pending": pending_info, "recovered": recovered},
+        )
+
+    return make_envelope(
+        ok=True, code="COMMIT_ROLLED_BACK",
+        message=f"recovered {len(recovered)} rollback journal(s)",
+        project=mroot.name, document_id=",".join(r["stem"] for r in recovered),
+        extra={"pending": [], "recovered": recovered},
+    )
+
+
+def check_exchange_file(path: Path | str) -> dict[str, Any]:
+    fp = Path(path).resolve()
+    if not fp.exists():
+        return make_envelope(
+            ok=False, code="DOCUMENT_NOT_FOUND", message=f"Exchange file not found: {fp}",
+            extra={"error_code": "DOCUMENT_NOT_FOUND", "canonical": False},
+        )
+    raw_bytes = fp.read_bytes()
+    vr = validate_raw_bytes(raw_bytes, strict_lf=True)
+    if not vr["ok"] or not isinstance(vr["data"], dict):
+        err = vr.get("error", "Exchange document must be strict LF UTF-8 JSON object")
+        return make_envelope(
+            ok=False, code="VALIDATION_FAILED", message=err,
+            diagnostics=[err], extra={"error_code": "VALIDATION_FAILED", "canonical": False},
+        )
+    doc = vr["data"]
+    diags: list[str] = []
+    if doc.get("format") != "MotionFlow":
+        diags.append(f"format must be 'MotionFlow', got {doc.get('format')!r}")
+    if doc.get("version") != 1:
+        diags.append(f"version must be 1, got {doc.get('version')!r}")
+    prof = str(doc.get("profile", ""))
+    if prof not in PROFILES:
+        diags.append(f"unknown profile {prof!r}")
+    kind = str(doc.get("kind", ""))
+    if kind not in {"ST", "Character", "Ragdoll", "Layout"}:
+        diags.append(f"unsupported exchange kind {kind!r}")
+    doc_id = str(doc.get("id", "")).strip()
+    if not doc_id:
+        diags.append("id must be a non-empty string")
+    data = doc.get("data")
+    if not isinstance(data, dict):
+        diags.append("data must be a JSON object")
+    elif kind == "ST":
+        states = data.get("states")
+        trans = data.get("transitions")
+        order = data.get("transitionOrder")
+        if not isinstance(states, dict):
+            diags.append("ST data.states must be an object")
+        if not isinstance(trans, dict):
+            diags.append("ST data.transitions must be an object")
+        if not isinstance(order, list):
+            diags.append("ST data.transitionOrder must be an array")
+        if isinstance(states, dict):
+            init_id = str(data.get("initial", ""))
+            if init_id and init_id not in states:
+                diags.append(f"ST data.initial '{init_id}' missing from states")
+            if isinstance(trans, dict):
+                for tid, tr in trans.items():
+                    if not isinstance(tr, dict):
+                        diags.append(f"transition '{tid}' must be an object")
+                        continue
+                    fr = str(tr.get("from", ""))
+                    to = str(tr.get("to", ""))
+                    if fr and fr != "*" and fr not in states:
+                        diags.append(f"transition '{tid}' unknown from='{fr}'")
+                    if to and to not in states:
+                        diags.append(f"transition '{tid}' unknown to='{to}'")
+                if isinstance(order, list):
+                    seen_ord: set[str] = set()
+                    for tid in order:
+                        if tid not in trans:
+                            diags.append(f"transitionOrder references missing '{tid}'")
+                        if tid in seen_ord:
+                            diags.append(f"transitionOrder contains duplicate '{tid}'")
+                        seen_ord.add(str(tid))
+
+    canonical_bytes = stringify_interchange(doc).encode("utf-8")
+    is_canonical = raw_bytes == canonical_bytes
+    sem_target = data if isinstance(data, dict) and kind == "ST" else doc
+    sem_hash = compute_interchange_hash(sem_target)["hash"]
+    ich_hash = compute_interchange_hash(doc)["hash"]
+
+    if diags:
+        return make_envelope(
+            ok=False, code="VALIDATION_FAILED", message="; ".join(diags),
+            document_id=doc_id, profile=prof or "motionflow.interchange/1",
+            diagnostics=diags,
+            extra={
+                "error_code": "VALIDATION_FAILED",
+                "canonical": is_canonical,
+                "kind": kind,
+                "semantic_hash": sem_hash,
+                "interchange_hash": ich_hash,
+            },
+        )
+    return make_envelope(
+        ok=True, code="OK",
+        message="exchange document valid" + (" (canonical)" if is_canonical else " (non-canonical formatting)"),
+        document_id=doc_id, profile=prof,
+        result_revision=sem_hash[:12],
+        extra={
+            "canonical": is_canonical,
+            "kind": kind,
+            "semantic_hash": sem_hash,
+            "interchange_hash": ich_hash,
+        },
+    )
+
+
 class MotionProject:
     def __init__(self, root: Path | None = None, *, dry_run: bool = True, force_steal: bool = False, sync_v3: bool = True, owner_id: str = "", profile: str = "godot.motionflow/1", _force_dry_run: bool = False):
         self.root = (root or default_motion_root()).resolve()
@@ -1271,27 +1503,56 @@ class MotionProject:
             })
         return out
 
-    def commit(self, *, dry_run: bool | None = None, notify_live: bool = True, expected_revision: str = "") -> dict[str, Any]:
+    def commit(
+        self,
+        *,
+        dry_run: bool | None = None,
+        notify_live: bool = True,
+        expected_revision: str = "",
+        expected_semantic_hash: str = "",
+        expected_preview: str = "",
+    ) -> dict[str, Any]:
         # Outer apply=False guard: inner calls to proj.commit(dry_run=False) cannot bypass dry-run
         is_dry = True if self._force_dry_run else (self.dry_run if dry_run is None else dry_run)
         planned = self._planned_writes()
         if not planned:
             return make_envelope(
                 ok=True, code="OK", message="no changes", profile=self.profile,
-                extra={"dry_run": is_dry, "saved_files": [], "live_reload": {"skipped": True}},
+                extra={"dry_run": is_dry, "applied": False, "preview": "", "semantic_hash": "", "saved_files": [], "live_reload": {"skipped": True}},
             )
 
         diff = self.diff_summary()
         stems = [h.stem for h, _ in planned]
         doc_id = ",".join(stems)
         base_rev = planned[0][0].orig_st_sha[:12]
+        sem_hash = planned[0][0].semantic_hash
+        preview_digest = compute_preview_digest(self.root.name, doc_id, base_rev, sem_hash, diff)
 
         if expected_revision and expected_revision not in (planned[0][0].orig_st_sha, base_rev):
             return make_envelope(
                 ok=False, code="REVISION_CONFLICT",
                 message=f"expected_revision mismatch ({expected_revision} != {base_rev})",
                 document_id=doc_id, profile=self.profile, base_revision=base_rev,
-                diff=diff, extra={"error_code": "REVISION_CONFLICT"},
+                diff=diff, extra={"error_code": "REVISION_CONFLICT", "applied": False, "preview": preview_digest, "semantic_hash": sem_hash},
+            )
+
+        if expected_semantic_hash:
+            disk_vr = validate_raw_bytes(planned[0][0].st_path.read_bytes())
+            disk_sem = compute_semantic_hash(disk_vr["data"]) if disk_vr.get("ok") else planned[0][0].orig_st_sha
+            if expected_semantic_hash not in (disk_sem, planned[0][0].orig_st_sha):
+                return make_envelope(
+                    ok=False, code="SHA_CONFLICT",
+                    message=f"expected_semantic_hash mismatch ({expected_semantic_hash} != {disk_sem})",
+                    document_id=doc_id, profile=self.profile, base_revision=base_rev,
+                    diff=diff, extra={"error_code": "SHA_CONFLICT", "applied": False, "preview": preview_digest, "semantic_hash": disk_sem},
+                )
+
+        if expected_preview and expected_preview != preview_digest:
+            return make_envelope(
+                ok=False, code="REVISION_CONFLICT",
+                message="expected_preview digest mismatch; run preview again before applying",
+                document_id=doc_id, profile=self.profile, base_revision=base_rev,
+                diff=diff, extra={"error_code": "REVISION_CONFLICT", "applied": False, "preview": preview_digest, "semantic_hash": sem_hash},
             )
 
         # Pre-commit validation (D6=B contract enforced on modified characters)
@@ -1301,8 +1562,20 @@ class MotionProject:
                 ok=False, code="VALIDATION_FAILED", message="schema or contract validation failed",
                 document_id=doc_id, profile=self.profile, base_revision=base_rev,
                 diff=diff, diagnostics=val.get("errors", []),
-                extra={"error_code": "VALIDATION_FAILED", "validation": val},
+                extra={"error_code": "VALIDATION_FAILED", "validation": val, "applied": False, "preview": preview_digest, "semantic_hash": sem_hash},
             )
+
+        # Reject write if an unrecovered .rollback journal exists for any target stem
+        rb_dir = _rollback_dir(self.root)
+        if not is_dry and rb_dir.exists():
+            pending = [s for s in stems if (rb_dir / f"{s}.rollback.json").exists()]
+            if pending:
+                return make_envelope(
+                    ok=False, code="RECOVERY_REQUIRED",
+                    message=f"pending rollback journal exists for {pending}; run `recover --apply` first",
+                    document_id=doc_id, profile=self.profile, base_revision=base_rev,
+                    diff=diff, extra={"error_code": "RECOVERY_REQUIRED", "applied": False, "pending_recovery": pending, "preview": preview_digest, "semantic_hash": sem_hash},
+                )
 
         # Check .locks/ for BOTH v6 (*.character.json) and v3 (*.json) names (M4=A + M6=B)
         acquired_locks: list[str] = []
@@ -1322,19 +1595,20 @@ class MotionProject:
                 ok=False, code="LOCKED_BY_STUDIO", message="active Studio lock held by another owner",
                 document_id=doc_id, profile=self.profile, base_revision=base_rev,
                 diff=diff, diagnostics=lock_errors,
-                extra={"error_code": "LOCKED_BY_STUDIO", "locks": lock_errors},
+                extra={"error_code": "LOCKED_BY_STUDIO", "locks": lock_errors, "applied": False, "preview": preview_digest, "semantic_hash": sem_hash},
             )
 
         if is_dry:
             return make_envelope(
                 ok=True, code="OK", message="dry-run preview ready",
                 document_id=doc_id, profile=self.profile, base_revision=base_rev,
-                result_revision=planned[0][0].semantic_hash[:12], diff=diff,
-                extra={"dry_run": True, "saved_files": []},
+                result_revision=sem_hash[:12], diff=diff,
+                extra={"dry_run": True, "applied": False, "preview": preview_digest, "semantic_hash": sem_hash, "saved_files": []},
             )
 
         backups: dict[Path, bytes | None] = {}
         saved_paths: list[str] = []
+        journal_paths: list[Path] = []
         try:
             for h, _ in planned:
                 for lname in (f"{h.stem}.character.json", f"{h.stem}.json"):
@@ -1343,28 +1617,62 @@ class MotionProject:
                         raise RuntimeError(f"Lock acquire failed for {lname}: {acq}")
                     acquired_locks.append(lname)
 
-            for _, writes in planned:
-                for fp, data in writes.items():
-                    backups[fp] = fp.read_bytes() if fp.exists() else None
+            rb_dir.mkdir(parents=True, exist_ok=True)
+            for h, writes in planned:
+                j_entries: list[dict[str, Any]] = []
+                for fp in writes:
+                    rel = str(fp.relative_to(self.root)).replace("\\", "/")
+                    _safe_resolve_under_root(self.root, rel)
+                    orig_b = fp.read_bytes() if fp.exists() else None
+                    backups[fp] = orig_b
+                    j_entries.append({
+                        "path": rel,
+                        "existed": orig_b is not None,
+                        "sha256": compute_sha256_bytes(orig_b) if orig_b is not None else "",
+                        "data_b64": base64.b64encode(orig_b).decode("ascii") if orig_b is not None else "",
+                    })
+                jpath = rb_dir / f"{h.stem}.rollback.json"
+                jtmp = jpath.with_name(f".{jpath.name}.tmp.{os.getpid()}.{time.monotonic_ns()}")
+                with open(jtmp, "wb") as jf:
+                    jf.write(stringify_canonical({"stem": h.stem, "base_revision": base_rev, "files": j_entries}).encode("utf-8"))
+                _atomic_replace(jtmp, jpath)
+                journal_paths.append(jpath)
+
             for _, writes in planned:
                 for fp, data in writes.items():
                     fp.parent.mkdir(parents=True, exist_ok=True)
                     tmp = fp.with_name(f".{fp.name}.tmp.{os.getpid()}.{time.monotonic_ns()}")
                     with open(tmp, "wb") as f:
                         f.write(data)
-                    os.replace(tmp, fp)
+                    _atomic_replace(tmp, fp)
                     saved_paths.append(str(fp.relative_to(self.root)).replace("\\", "/"))
+            for jpath in journal_paths:
+                jpath.unlink(missing_ok=True)
         except Exception as exc:
+            restore_ok = True
             for fp, orig in backups.items():
-                if orig is None:
-                    fp.unlink(missing_ok=True)
-                else:
-                    fp.parent.mkdir(parents=True, exist_ok=True)
-                    fp.write_bytes(orig)
+                try:
+                    if orig is None:
+                        fp.unlink(missing_ok=True)
+                        if fp.exists():
+                            restore_ok = False
+                    else:
+                        fp.parent.mkdir(parents=True, exist_ok=True)
+                        fp.write_bytes(orig)
+                        if fp.read_bytes() != orig:
+                            restore_ok = False
+                except Exception:
+                    restore_ok = False
+            if restore_ok:
+                for jpath in journal_paths:
+                    jpath.unlink(missing_ok=True)
+                err_code = "COMMIT_ROLLED_BACK"
+            else:
+                err_code = "RECOVERY_REQUIRED"
             return make_envelope(
-                ok=False, code="COMMIT_ROLLED_BACK", message=str(exc),
+                ok=False, code=err_code, message=str(exc),
                 document_id=doc_id, profile=self.profile, base_revision=base_rev,
-                diff=diff, extra={"error_code": "COMMIT_ROLLED_BACK", "error": str(exc)},
+                diff=diff, extra={"error_code": err_code, "error": str(exc), "applied": False, "preview": preview_digest, "semantic_hash": sem_hash},
             )
         finally:
             for lname in acquired_locks:
@@ -1373,7 +1681,7 @@ class MotionProject:
         live_res: dict[str, Any] = {"skipped": True}
         if notify_live:
             live_res = notify_studio_tcp(self.root, "v6_reload", {})
-        res_rev = planned[0][0].semantic_hash[:12]
+        res_rev = sem_hash[:12]
         for h, writes in planned:
             if h.st_path in writes:
                 h.st_raw = writes[h.st_path]
@@ -1384,7 +1692,10 @@ class MotionProject:
             ok=True, code="OK", message=f"committed {len(saved_paths)} files",
             document_id=doc_id, profile=self.profile, base_revision=base_rev,
             result_revision=res_rev, diff=diff,
-            extra={"dry_run": False, "saved_files": saved_paths, "live_reload": live_res},
+            extra={
+                "dry_run": False, "applied": True, "preview": preview_digest,
+                "semantic_hash": sem_hash, "saved_files": saved_paths, "live_reload": live_res,
+            },
         )
 
 
@@ -1408,8 +1719,14 @@ _SAFE_BUILTINS = {
 
 
 def _check_safe_ast(code: str) -> None:
+    if len(code.encode("utf-8")) > MAX_CODE_BYTES:
+        raise PermissionError(f"Code Mode sandbox rejected script > {MAX_CODE_BYTES} bytes")
     tree = ast.parse(code, mode="exec")
+    node_count = 0
     for node in ast.walk(tree):
+        node_count += 1
+        if node_count > MAX_AST_NODES:
+            raise PermissionError(f"Code Mode sandbox rejected AST > {MAX_AST_NODES} nodes")
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name.split(".")[0] not in _ALLOWED_IMPORTS:
@@ -1427,6 +1744,9 @@ def _check_safe_ast(code: str) -> None:
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in _FORBIDDEN_CALLS:
                 raise PermissionError(f"Code Mode sandbox blocked call '{node.func.id}()'")
+        elif isinstance(node, ast.For):
+            if isinstance(node.iter, (ast.List, ast.Tuple)) and len(node.iter.elts) > MAX_FOR_LIST_ITEMS:
+                raise PermissionError(f"Code Mode sandbox rejected loop list > {MAX_FOR_LIST_ITEMS} items")
 
 
 def _safe_import(name: str, globals=None, locals=None, fromlist=(), level=0):
@@ -1436,7 +1756,17 @@ def _safe_import(name: str, globals=None, locals=None, fromlist=(), level=0):
     return __import__(name, globals, locals, fromlist, level)
 
 
-def eval_code_mode(code: str, root: Path | None = None, *, apply: bool = False, force_steal: bool = False, profile: str = "godot.motionflow/1") -> dict[str, Any]:
+def eval_code_mode(
+    code: str,
+    root: Path | None = None,
+    *,
+    apply: bool = False,
+    force_steal: bool = False,
+    profile: str = "godot.motionflow/1",
+    expected_revision: str = "",
+    expected_semantic_hash: str = "",
+    expected_preview: str = "",
+) -> dict[str, Any]:
     if not isinstance(code, str) or not code.strip():
         return make_envelope(ok=False, code="VALIDATION_FAILED", message="code must be non-empty string", profile=profile)
     prof_info = get_profile_capabilities(profile)
@@ -1466,7 +1796,12 @@ def eval_code_mode(code: str, root: Path | None = None, *, apply: bool = False, 
             profile=profile, extra={"error_code": "EXEC_ERROR", "error": f"{type(exc).__name__}: {exc}", "stdout": buf.getvalue()},
         )
 
-    commit_res = proj.commit(dry_run=(not apply))
+    commit_res = proj.commit(
+        dry_run=(not apply),
+        expected_revision=expected_revision,
+        expected_semantic_hash=expected_semantic_hash,
+        expected_preview=expected_preview,
+    )
     return make_envelope(
         ok=bool(commit_res.get("ok", True)),
         code=str(commit_res.get("code", "OK")),
@@ -1480,11 +1815,173 @@ def eval_code_mode(code: str, root: Path | None = None, *, apply: bool = False, 
         losses=commit_res.get("losses", []),
         extra={
             "apply": bool(apply),
+            "applied": bool(commit_res.get("applied", False)),
+            "preview": str(commit_res.get("preview", "")),
+            "semantic_hash": str(commit_res.get("semantic_hash", "")),
             "stdout": buf.getvalue(),
             "result": env.get("result"),
             "commit": commit_res,
         },
     )
+
+
+def _get_process_rss_bytes(pid: int) -> int:
+    if pid <= 0 or os.name != "nt":
+        return 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _PMC(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        handle = ctypes.windll.kernel32.OpenProcess(0x0400 | 0x0010, False, int(pid))
+        if not handle:
+            return 0
+        try:
+            pmc = _PMC()
+            pmc.cb = ctypes.sizeof(_PMC)
+            if ctypes.windll.psapi.GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb):
+                return int(pmc.WorkingSetSize)
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+    except Exception:
+        return 0
+    return 0
+
+
+class _PersistentEvalWorker:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[str] | None = None
+        self._queue: queue.Queue[str | None] | None = None
+
+    def _spawn_locked(self) -> None:
+        self._kill_locked()
+        proc = subprocess.Popen(
+            [sys.executable, "-B", str(Path(__file__).resolve()), "--eval-worker-loop"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        q: queue.Queue[str | None] = queue.Queue()
+
+        def _reader() -> None:
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    q.put(line)
+            finally:
+                q.put(None)
+
+        t = threading.Thread(target=_reader, daemon=True)
+        t.start()
+        self._proc = proc
+        self._queue = q
+
+    def _kill_locked(self) -> None:
+        if self._proc is not None:
+            try:
+                if self._proc.poll() is None:
+                    self._proc.kill()
+                    self._proc.wait(timeout=1.0)
+            except Exception:
+                pass
+            for stream in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+                try:
+                    if stream is not None:
+                        stream.close()
+                except Exception:
+                    pass
+        self._proc = None
+        self._queue = None
+
+    def close(self) -> None:
+        with self._lock:
+            self._kill_locked()
+
+    def request(
+        self,
+        payload: dict[str, Any],
+        *,
+        timeout_sec: float,
+        max_output_bytes: int,
+        max_memory_mb: int,
+    ) -> dict[str, Any]:
+        profile = str(payload.get("profile", "godot.motionflow/1"))
+        with self._lock:
+            if self._proc is None or self._proc.poll() is not None or self._queue is None:
+                self._spawn_locked()
+            assert self._proc is not None and self._proc.stdin is not None and self._queue is not None
+            try:
+                self._proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                self._proc.stdin.flush()
+            except OSError:
+                self._spawn_locked()
+                assert self._proc is not None and self._proc.stdin is not None
+                self._proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+                self._proc.stdin.flush()
+
+            try:
+                line = self._queue.get(timeout=timeout_sec)
+            except queue.Empty:
+                self._kill_locked()
+                return make_envelope(
+                    ok=False, code="SANDBOX_REJECTED",
+                    message=f"motion_eval exceeded {timeout_sec}s timeout and was terminated",
+                    profile=profile, extra={"error_code": "SANDBOX_REJECTED", "error": f"timeout after {timeout_sec}s"},
+                )
+
+            if line is None:
+                self._kill_locked()
+                return make_envelope(
+                    ok=False, code="SANDBOX_REJECTED",
+                    message="eval worker exited unexpectedly",
+                    profile=profile, extra={"error_code": "SANDBOX_REJECTED"},
+                )
+
+            if len(line.encode("utf-8", errors="replace")) > max_output_bytes:
+                self._kill_locked()
+                return make_envelope(
+                    ok=False, code="SANDBOX_REJECTED",
+                    message=f"motion_eval output exceeded {max_output_bytes} bytes limit",
+                    profile=profile, extra={"error_code": "SANDBOX_REJECTED", "error": "output size limit exceeded"},
+                )
+
+            rss_bytes = _get_process_rss_bytes(self._proc.pid)
+            if rss_bytes > max_memory_mb * 1024 * 1024:
+                self._kill_locked()
+
+            try:
+                return json.loads(line)
+            except ValueError as exc:
+                self._kill_locked()
+                return make_envelope(ok=False, code="SANDBOX_REJECTED", message=str(exc), profile=profile)
+
+
+_PERSISTENT_WORKER = _PersistentEvalWorker()
+
+
+def shutdown_eval_worker() -> None:
+    _PERSISTENT_WORKER.close()
+
+
+atexit.register(shutdown_eval_worker)
 
 
 def eval_code_mode_isolated(
@@ -1494,10 +1991,14 @@ def eval_code_mode_isolated(
     apply: bool = False,
     force_steal: bool = False,
     profile: str = "godot.motionflow/1",
-    timeout_sec: float = 5.0,
-    max_output_bytes: int = 65536,
+    timeout_sec: float = DEFAULT_EVAL_TIMEOUT_SEC,
+    max_output_bytes: int = MAX_OUTPUT_BYTES,
+    max_memory_mb: int = DEFAULT_WORKER_MEMORY_MB,
+    expected_revision: str = "",
+    expected_semantic_hash: str = "",
+    expected_preview: str = "",
 ) -> dict[str, Any]:
-    """Process + timeout + stdout-capped sandbox wrapper for MCP `motion_eval`."""
+    """Persistent isolated worker + timeout + RSS + output-capped sandbox for MCP `motion_eval`."""
     if force_steal:
         return make_envelope(
             ok=False, code="UNSUPPORTED_FEATURE",
@@ -1515,43 +2016,49 @@ def eval_code_mode_isolated(
         return make_envelope(ok=False, code="SANDBOX_REJECTED", message=str(exc), profile=profile, extra={"error_code": "SANDBOX_REJECTED", "error": str(exc)})
 
     mroot = (root or default_motion_root()).resolve()
-    req = json.dumps({"code": code, "root": str(mroot), "apply": bool(apply), "force_steal": False, "profile": profile}, ensure_ascii=False)
-    try:
-        proc = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), "--eval-worker"],
-            input=req,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_sec,
-        )
-    except subprocess.TimeoutExpired:
-        return make_envelope(
-            ok=False, code="SANDBOX_REJECTED",
-            message=f"motion_eval exceeded {timeout_sec}s timeout and was terminated",
-            profile=profile, extra={"error_code": "SANDBOX_REJECTED", "error": f"timeout after {timeout_sec}s"},
-        )
-    if len(proc.stdout.encode("utf-8", errors="replace")) > max_output_bytes:
-        return make_envelope(
-            ok=False, code="SANDBOX_REJECTED",
-            message=f"motion_eval output exceeded {max_output_bytes} bytes limit",
-            profile=profile, extra={"error_code": "SANDBOX_REJECTED", "error": "output size limit exceeded"},
-        )
-    if proc.returncode != 0 or not proc.stdout.strip():
-        return make_envelope(
-            ok=False, code="SANDBOX_REJECTED",
-            message=proc.stderr.strip() or f"worker exited with {proc.returncode}",
-            profile=profile, extra={"error_code": "SANDBOX_REJECTED"},
-        )
-    try:
-        return json.loads(proc.stdout)
-    except ValueError as exc:
-        return make_envelope(ok=False, code="SANDBOX_REJECTED", message=str(exc), profile=profile)
+    payload = {
+        "code": code,
+        "root": str(mroot),
+        "apply": bool(apply),
+        "force_steal": False,
+        "profile": profile,
+        "expected_revision": expected_revision,
+        "expected_semantic_hash": expected_semantic_hash,
+        "expected_preview": expected_preview,
+    }
+    return _PERSISTENT_WORKER.request(
+        payload,
+        timeout_sec=timeout_sec,
+        max_output_bytes=max_output_bytes,
+        max_memory_mb=max_memory_mb,
+    )
 
 
 if __name__ == "__main__":
-    if "--eval-worker" in sys.argv:
+    if "--eval-worker-loop" in sys.argv:
+        for raw_line in sys.stdin:
+            raw_line = raw_line.strip()
+            if not raw_line:
+                continue
+            try:
+                req_raw = json.loads(raw_line)
+                out_res = eval_code_mode(
+                    req_raw["code"],
+                    Path(req_raw["root"]),
+                    apply=bool(req_raw.get("apply", False)),
+                    force_steal=bool(req_raw.get("force_steal", False)),
+                    profile=str(req_raw.get("profile", "godot.motionflow/1")),
+                    expected_revision=str(req_raw.get("expected_revision", "")),
+                    expected_semantic_hash=str(req_raw.get("expected_semantic_hash", "")),
+                    expected_preview=str(req_raw.get("expected_preview", "")),
+                )
+                out_res["worker_pid"] = os.getpid()
+            except Exception as exc:
+                out_res = make_envelope(ok=False, code="SANDBOX_REJECTED", message=f"worker error: {exc}")
+                out_res["worker_pid"] = os.getpid()
+            sys.stdout.write(json.dumps(out_res, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+    elif "--eval-worker" in sys.argv:
         req_raw = json.loads(sys.stdin.read())
         out_res = eval_code_mode(
             req_raw["code"],
@@ -1559,6 +2066,10 @@ if __name__ == "__main__":
             apply=bool(req_raw.get("apply", False)),
             force_steal=bool(req_raw.get("force_steal", False)),
             profile=str(req_raw.get("profile", "godot.motionflow/1")),
+            expected_revision=str(req_raw.get("expected_revision", "")),
+            expected_semantic_hash=str(req_raw.get("expected_semantic_hash", "")),
+            expected_preview=str(req_raw.get("expected_preview", "")),
         )
+        out_res["worker_pid"] = os.getpid()
         sys.stdout.write(json.dumps(out_res, ensure_ascii=False))
         sys.stdout.flush()

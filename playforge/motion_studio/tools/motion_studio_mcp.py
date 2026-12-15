@@ -133,9 +133,16 @@ CODE_MODE_API_DOCS = {
         "proj.validate_all(stems=None, contract=True)": "Pre-parse BOM/duplicate-key/depth + schema + D6=B GDScript contract check.",
         "proj.commit(dry_run=None)": "Acquire short .locks/ lease, validate, write v6 + v3 atomically, and notify Studio v6_reload.",
     },
-    "cli": "PlayForge/motion_studio/ms.cmd {ls|inspect|graph|validate|patch|state|link|lock|cook|pack|sim|live} [--json]",
-    "sandbox": "Code Mode AST allows imports {json, math, re}; open/exec/eval/dunder attributes forbidden; apply defaults to False.",
+    "cli": "PlayForge/motion_studio/ms.cmd {ls|inspect|graph|validate|patch|state|link|lock|recover|check-exchange|profile|cook|pack|sim|live} [--json]",
+    "sandbox": "Persistent isolated worker (timeout=2s, mem=96MiB, output<=64KiB); code<=32KiB, AST<=2048 nodes, list<=64 items; apply=False preview required before apply=True.",
 }
+
+_LAST_PREVIEW: dict | None = None
+
+
+def reset_preview_state() -> None:
+    global _LAST_PREVIEW
+    _LAST_PREVIEW = None
 
 CODE_MODE_TOOLS = [
     {
@@ -149,11 +156,11 @@ CODE_MODE_TOOLS = [
     },
     {
         "name": "motion_eval",
-        "description": "Run AST-sandboxed Python against injected `proj` (MotionProject) headless in <100ms. `apply` defaults to False (dry-run preview).",
+        "description": "Run AST-sandboxed Python against injected `proj` (MotionProject) headless in persistent worker. `apply` defaults to False (preview required before apply=True).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "code": {"type": "string", "minLength": 1, "maxLength": 65536},
+                "code": {"type": "string", "minLength": 1, "maxLength": 32768},
                 "apply": {"type": "boolean"},
                 "force_steal": {"type": "boolean"},
                 "profile": {"type": "string", "maxLength": 64},
@@ -212,12 +219,54 @@ def respond(req, legacy=None):
                 if not isinstance(code, str):
                     out["error"] = {"code": -32602, "message": "`code` string required"}
                 else:
-                    result = sdk.eval_code_mode_isolated(
-                        code,
-                        apply=bool(args.get("apply", False)),
-                        force_steal=bool(args.get("force_steal", False)),
-                        profile=str(args.get("profile", "godot.motionflow/1")),
-                    )
+                    global _LAST_PREVIEW
+                    apply_flag = bool(args.get("apply", False))
+                    prof = str(args.get("profile", "godot.motionflow/1"))
+                    force_steal_flag = bool(args.get("force_steal", False))
+                    if apply_flag:
+                        if force_steal_flag:
+                            result = sdk.make_envelope(
+                                ok=False, code="UNSUPPORTED_FEATURE",
+                                message="force_steal=true is disabled in MCP v1",
+                                profile=prof, extra={"error_code": "UNSUPPORTED_FEATURE", "applied": False},
+                            )
+                        elif (
+                            _LAST_PREVIEW is None
+                            or _LAST_PREVIEW.get("code") != code
+                            or _LAST_PREVIEW.get("profile") != prof
+                            or not _LAST_PREVIEW.get("preview")
+                        ):
+                            result = sdk.make_envelope(
+                                ok=False, code="REVISION_CONFLICT",
+                                message="matching apply=false preview required before apply=true on same connection",
+                                profile=prof, extra={"error_code": "REVISION_CONFLICT", "applied": False},
+                            )
+                        else:
+                            result = sdk.eval_code_mode_isolated(
+                                code,
+                                apply=True,
+                                force_steal=False,
+                                profile=prof,
+                                expected_revision=str(_LAST_PREVIEW.get("base_revision", "")),
+                                expected_preview=str(_LAST_PREVIEW.get("preview", "")),
+                            )
+                            _LAST_PREVIEW = None
+                    else:
+                        result = sdk.eval_code_mode_isolated(
+                            code,
+                            apply=False,
+                            force_steal=force_steal_flag,
+                            profile=prof,
+                        )
+                        if result.get("ok") and result.get("preview"):
+                            _LAST_PREVIEW = {
+                                "code": code,
+                                "profile": prof,
+                                "preview": str(result.get("preview", "")),
+                                "base_revision": str(result.get("base_revision", "")),
+                            }
+                        else:
+                            _LAST_PREVIEW = None
                     out["result"] = {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "isError": not bool(result.get("ok", False))}
         elif not isinstance(name, str) or name not in TOOLS or not isinstance(args, dict) or args.keys() - PROPS.get(name, {}).keys():
             out["error"] = {"code": -32602, "message": "Unknown tool or invalid arguments"}

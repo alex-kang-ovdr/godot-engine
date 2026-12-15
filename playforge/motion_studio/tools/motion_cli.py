@@ -105,7 +105,14 @@ def _handle_commit_result(res: dict[str, Any], args: argparse.Namespace, stem: s
 def _commit_with_flags(proj: sdk.MotionProject, args: argparse.Namespace) -> dict[str, Any]:
     dry = not bool(getattr(args, "apply", False)) if "--apply" in sys.argv else bool(args.dry_run)
     exp_rev = str(getattr(args, "expected_revision", "") or "")
-    return proj.commit(dry_run=dry, expected_revision=exp_rev)
+    exp_hash = str(getattr(args, "expected_hash", "") or "")
+    exp_prev = str(getattr(args, "preview", "") or "")
+    return proj.commit(
+        dry_run=dry,
+        expected_revision=exp_rev,
+        expected_semantic_hash=exp_hash,
+        expected_preview=exp_prev,
+    )
 
 
 def cmd_patch(args: argparse.Namespace) -> int:
@@ -152,6 +159,18 @@ def cmd_link(args: argparse.Namespace) -> int:
 
 def cmd_profile(args: argparse.Namespace) -> int:
     res = sdk.get_profile_capabilities(args.name)
+    _emit(res, args.json)
+    return 0 if res.get("ok") else 1
+
+
+def cmd_check_exchange(args: argparse.Namespace) -> int:
+    res = sdk.check_exchange_file(args.file)
+    _emit(res, args.json)
+    return 0 if res.get("ok") else 1
+
+
+def cmd_recover(args: argparse.Namespace) -> int:
+    res = sdk.recover_rollback(name=args.name or "", apply=bool(args.apply))
     _emit(res, args.json)
     return 0 if res.get("ok") else 1
 
@@ -295,6 +314,8 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--dry-run", action="store_true")
         sp.add_argument("--apply", action="store_true")
         sp.add_argument("--expected-revision", default="")
+        sp.add_argument("--expected-hash", default="")
+        sp.add_argument("--preview", default="")
         sp.add_argument("--force-steal", action="store_true")
         sp.add_argument("--request-unlock", action="store_true")
         sp.add_argument("--no-sync-v3", action="store_true")
@@ -305,10 +326,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_pr.add_argument("--json", action="store_true")
     p_pr.set_defaults(func=cmd_profile)
 
+    p_ce = sub.add_parser("check-exchange", help="Validate MotionFlow interchange v1 document and canonical formatting")
+    p_ce.add_argument("file")
+    p_ce.add_argument("--json", action="store_true")
+    p_ce.set_defaults(func=cmd_check_exchange)
+
+    p_rc = sub.add_parser("recover", help="Inspect or apply incomplete .rollback journals")
+    p_rc.add_argument("name", nargs="?", default="")
+    p_rc.add_argument("--apply", action="store_true")
+    p_rc.add_argument("--json", action="store_true")
+    p_rc.set_defaults(func=cmd_recover)
+
     p_pa = sub.add_parser("patch", help="Apply RFC 6902 patch with test precondition")
     p_pa.add_argument("id")
     p_pa.add_argument("--ops", required=True)
-    p_pa.add_argument("--expected-hash", default="")
     _add_write_flags(p_pa)
     p_pa.set_defaults(func=cmd_patch)
 
