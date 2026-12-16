@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>Material Lab PoC 카탈로그 · PlayForge</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/poc.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <div class="brand">
+      <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M2 21l14 8 14-8-4-2-10 5-10-5z" fill="#0c8879"/>
+        <path d="M2 15l14 8 14-8-4-2-10 5-10-5z" fill="#25b49b"/>
+        <path d="M2 9l14 8 14-8-14-7z" fill="#122d39"/>
+      </svg>
+      PlayForge
+    </div>
+    <span class="crumb">Material Lab · 캐릭터 · 재질 · 셰이더</span>
+    <div class="grow"></div>
+    <span id="sync">연결 확인 중</span>
+    <button id="refresh" title="최신 결정 불러오기" aria-label="새로고침">↻</button>
+    <button id="download" disabled>↓ CSV 내보내기</button>
+  </div>
+</header>
+<main class="wrap" hidden>
+  <div class="intro">
+    <div>
+      <h1>Material Lab PoC 기술 검토 카탈로그</h1>
+      <p>UE 5.4 캐릭터 에셋 · 재질 · 셰이더 → Godot 샘플 · 애드온 · 엔진 수정 포팅 결정</p>
+    </div>
+    <div class="progress">
+      <div><span>결정 완료</span><b id="progress"></b></div>
+      <progress id="bar" value="0" max="101"></progress>
+    </div>
+  </div>
+  <nav id="tabs" aria-label="검토 상태"></nav>
+  <div class="layout">
+    <section class="list">
+      <div class="tools">
+        <label class="search">
+          <svg viewBox="0 0 24 24" width="18" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+          </svg>
+          <input id="q" type="search" placeholder="셰이더, 캐릭터, MSM, YEBIS/NPR, 검토 내용 검색" aria-label="검색">
+        </label>
+        <select id="scope" aria-label="자료 범위">
+          <option value="content">분석 대상 101</option>
+          <option value="short">우선 후보 P0~P1</option>
+          <option value="engine">엔진 검토 후보</option>
+          <option value="all">전체 자료 102</option>
+        </select>
+        <div id="implementationFilters" class="implementationFilters" role="group" aria-label="실제 구현 분류"></div>
+        <div class="filter">
+          <select id="category" aria-label="분류"></select>
+          <select id="route" aria-label="적용 방식"></select>
+          <select id="priority" aria-label="우선순위"></select>
+          <select id="mobile" aria-label="모바일 적합성"></select>
+          <select id="effort" aria-label="구현 규모"></select>
+          <select id="kind" aria-label="화면 출처">
+            <option value="">화면 출처</option>
+            <option value="godot">Godot PoC</option>
+            <option value="gallery">UE 원본 썸네일</option>
+            <option value="poc">웹 PoC</option>
+            <option value="admin">구조도</option>
+          </select>
+          <button id="reset">초기화</button>
+          <span class="grow"></span>
+          <span id="count"></span>
+        </div>
+      </div>
+      <div class="thead row">
+        <button id="sortName">에셋 / 셰이더 ↕</button>
+        <button id="sortPriority">우선순위 ↑</button>
+        <span>적용 방식</span>
+        <span>결정</span>
+      </div>
+      <div id="rows"></div>
+      <footer>
+        <button id="prev">‹ 이전</button>
+        <span id="page"></span>
+        <button id="next">다음 ›</button>
+      </footer>
+    </section>
+    <aside id="detail" aria-label="검토 상세"></aside>
+  </div>
+</main>
+<dialog id="preview">
+  <button id="closePreview">닫기 ×</button>
+  <img alt="검토 화면 확대">
+  <canvas width="960" height="540" hidden></canvas>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -1,0 +1,5 @@
+.godot/
+results/
+__pycache__/
+*.pyc
+*.sqlite3*

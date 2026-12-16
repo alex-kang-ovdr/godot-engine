@@ -1,0 +1,38 @@
+{
+	"Character_Rim_Suite": {
+		"status": "gpu_pass",
+		"summary": "변경 표본 476개 · RGB 차이 합계 72.084 · 원본과의 동등성은 별도 검토"
+	},
+	"Character_SubsurfaceProfile": {
+		"status": "gpu_pass",
+		"summary": "변경 표본 1394개 · RGB 차이 합계 251.679 · 원본과의 동등성은 별도 검토"
+	},
+	"DitherTemporalAA_Core": {
+		"status": "gpu_pass",
+		"summary": "변경 표본 1557개 · RGB 차이 합계 5188.194 · 원본과의 동등성은 별도 검토"
+	},
+	"F_MED_TheHerald": {
+		"status": "gpu_pass",
+		"summary": "변경 표본 1829개 · RGB 차이 합계 3087.624 · 원본과의 동등성은 별도 검토"
+	},
+	"MFC_EyeShader_MSM_Eye": {
+		"status": "gpu_pass",
+		"summary": "변경 표본 1829개 · RGB 차이 합계 3770.412 · 원본과의 동등성은 별도 검토"
+	},
+	"MF_FPMeshCameraOffset": {
+		"status": "gpu_pass",
+		"summary": "변경 표본 22개 · RGB 차이 합계 12.104 · 원본과의 동등성은 별도 검토"
+	},
+	"M_Hair_2021_HairLightingModel": {
+		"status": "gpu_pass",
+		"summary": "변경 표본 1756개 · RGB 차이 합계 1083.139 · 원본과의 동등성은 별도 검토"
+	},
+	"SceneColor_Blur": {
+		"status": "gpu_pass",
+		"summary": "변경 표본 1053개 · RGB 차이 합계 133.996 · 원본과의 동등성은 별도 검토"
+	},
+	"Stencil_ID_Definitions": {
+		"status": "gpu_pass",
+		"summary": "변경 표본 1829개 · RGB 차이 합계 1636.870 · 원본과의 동등성은 별도 검토"
+	}
+}
