@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 TOOLS_DIR = Path(__file__).resolve().parent
+ADDON_ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
@@ -24,7 +26,10 @@ import motionflow_sdk as sdk  # noqa: E402
 
 
 def _godot_console_exe(root: Path) -> Path:
-    return root / "engine" / "Godot_v4.8-stable_win64_console.exe"
+    local_exe = root / "engine" / "Godot_v4.8-stable_win64_console.exe"
+    if local_exe.is_file():
+        return local_exe
+    return ADDON_ROOT / "engine" / "Godot_v4.8-stable_win64_console.exe"
 
 
 def _emit(data: Any, as_json: bool) -> None:
@@ -467,7 +472,7 @@ def cmd_cook(args: argparse.Namespace) -> int:
     if args.json:
         uargs.append("--json")
     proc = subprocess.run(
-        [str(exe), "--headless", "--path", str(root), "--script", "res://tools/cook_and_pack_targets.gd", *uargs],
+        [str(exe), "--headless", "--path", str(root), "--script", "res://addons/motion_studio/tools/cook_and_pack_targets.gd", *uargs],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
     )
     if args.json:
@@ -492,7 +497,7 @@ def cmd_pack(args: argparse.Namespace) -> int:
     if args.json:
         uargs.append("--json")
     proc = subprocess.run(
-        [str(exe), "--headless", "--path", str(root), "--script", "res://tools/cook_and_pack_targets.gd", *uargs],
+        [str(exe), "--headless", "--path", str(root), "--script", "res://addons/motion_studio/tools/cook_and_pack_targets.gd", *uargs],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
     )
     sys.stdout.write(proc.stdout)
@@ -511,7 +516,7 @@ def cmd_sim(args: argparse.Namespace) -> int:
     if args.json:
         uargs.append("--json")
     proc = subprocess.run(
-        [str(exe), "--headless", "--fixed-fps", "60", "--path", str(root), "--script", "res://tools/sim_runner.gd", *uargs],
+        [str(exe), "--headless", "--fixed-fps", "60", "--path", str(root), "--script", "res://addons/motion_studio/tools/sim_runner.gd", *uargs],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45,
     )
     if args.json:
@@ -545,6 +550,7 @@ def cmd_live(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ms", description="MotionStudio Headless CLI & Code Mode Runner")
+    p.add_argument("--root", default="", help="Target Godot project directory (overrides MOTION_STUDIO_ROOT)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     p_ls = sub.add_parser("ls", help="List v6 characters")
@@ -709,6 +715,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if getattr(args, "root", ""):
+        os.environ["MOTION_STUDIO_ROOT"] = str(Path(args.root).resolve())
     return int(args.func(args))
 
 

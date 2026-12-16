@@ -21,8 +21,8 @@ extends VBoxContainer
 
 const HatShortcuts = preload("hat_shortcuts.gd")
 const TakeClass = preload("take.gd")
-const TakeV4Class = preload("res://runtime/motion_take_data.gd")
-const CodecClass = preload("res://runtime/motion_v6_codec.gd")
+const TakeV4Class = preload("res://addons/motion_studio/runtime/motion_take_data.gd")
+const CodecClass = preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
 
 enum PlaybackState {
 	DISABLED,

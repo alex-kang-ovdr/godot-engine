@@ -11,11 +11,11 @@ extends RefCounted
 #   - .cooked/Characters/<id>.character.res
 #   - .cooked/deploy_manifest.res
 
-const Codec = preload("res://runtime/motion_v6_codec.gd")
-const StDataRes = preload("res://runtime/motion_state_machine_data.gd")
-const CharDataRes = preload("res://runtime/motion_character_data.gd")
-const RagdollDataRes = preload("res://runtime/motion_ragdoll_data.gd")
-const DeployManifestRes = preload("res://runtime/motion_deploy_manifest.gd")
+const Codec = preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
+const StDataRes = preload("res://addons/motion_studio/runtime/motion_state_machine_data.gd")
+const CharDataRes = preload("res://addons/motion_studio/runtime/motion_character_data.gd")
+const RagdollDataRes = preload("res://addons/motion_studio/runtime/motion_ragdoll_data.gd")
+const DeployManifestRes = preload("res://addons/motion_studio/runtime/motion_deploy_manifest.gd")
 
 const COOK_ROOT := "res://.cooked"
 const CONTENT_ROOT := "res://Content"
@@ -39,21 +39,29 @@ static func _load_json_checked(res_path: String) -> Dictionary:
 		return {"ok": false, "error": "%s: %s" % [res_path, str(vr.error)]}
 	return {"ok": true, "data": vr.data, "bytes": bytes}
 
-static func _classify_clip_bundle(asset_name: String, clip_name: String) -> String:
+static func _load_clip_bundle_rules(asset_name: String) -> Dictionary:
+	var res_p := "%s/Clips/%s.bundles.json" % [CONTENT_ROOT, asset_name]
+	var abs_p := ProjectSettings.globalize_path(res_p)
+	if not FileAccess.file_exists(abs_p):
+		return {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(abs_p))
+	return parsed if parsed is Dictionary else {}
+
+static func _classify_clip_bundle(clip_name: String, bundle_rules: Dictionary) -> String:
+	if bundle_rules.is_empty():
+		return "default"
 	var low := clip_name.to_lower()
-	if asset_name == "Hero":
-		if "sword" in low or "block" in low or "evade" in low or "dodge" in low or "parry" in low or "damage" in low or "knockback" in low or "die" in low or "slash" in low or "stab" in low:
-			return "combat"
-		if "vault" in low or "climb" in low or "roll" in low or "ledge" in low or "jump" in low or "fall" in low or "land" in low or "crouch" in low or "getup" in low or "crawl" in low:
-			return "parkour"
-		return "base"
-	if asset_name == "Soldier":
-		if "engaged" in low or "aim" in low or "fire" in low or "shoot" in low or "crouch" in low or "kneel" in low or "reload" in low or "grenade" in low:
-			return "engaged"
-		if "signal" in low or "rally" in low or "halt" in low or "freeze" in low or "moveup" in low or "inspect" in low or "lookaround" in low:
-			return "signals"
-		return "base"
-	return "default"
+	for bname_raw in bundle_rules:
+		var bname := str(bname_raw)
+		if bname == "_default":
+			continue
+		var kws: Variant = bundle_rules[bname_raw]
+		if kws is Array:
+			for kw in kws:
+				var kw_s := str(kw).to_lower()
+				if kw_s != "" and kw_s in low:
+					return bname
+	return str(bundle_rules.get("_default", "base"))
 
 static func _remap_clip_tracks_to_character(root_node: Node3D, src_player: AnimationPlayer, anim: Animation) -> Animation:
 	var dup: Animation = anim.duplicate(true)
@@ -90,13 +98,14 @@ static func _cook_asset_glb(asset_name: String, glb_res_path: String) -> Diction
 	var libs_out := {} # bundle_name -> AnimationLibrary
 	var clip_manifest := {}
 	var clip_to_bundle := {}
+	var bundle_rules := _load_clip_bundle_rules(asset_name)
 
 	for cname_raw in ap.get_animation_list():
 		var cname := str(cname_raw)
 		if cname == "RESET":
 			continue
 		var anim := _remap_clip_tracks_to_character(scene, ap, ap.get_animation(cname))
-		var bname := _classify_clip_bundle(asset_name, cname)
+		var bname := _classify_clip_bundle(cname, bundle_rules)
 		if not libs_out.has(bname):
 			libs_out[bname] = AnimationLibrary.new()
 		if anim.length > 0.05 and anim.get_track_count() > 0:

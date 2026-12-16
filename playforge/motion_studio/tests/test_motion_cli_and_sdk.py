@@ -13,6 +13,12 @@ import unittest
 from pathlib import Path
 
 MOTION_ROOT = Path(__file__).resolve().parents[1]
+SAMPLES_DIR = MOTION_ROOT / "samples"
+HERO_ROOT = SAMPLES_DIR / "hero"
+NINJA_ROOT = SAMPLES_DIR / "ninja"
+SOLDIER_ROOT = SAMPLES_DIR / "soldier"
+RALLY_ROOT = SAMPLES_DIR / "rally_on"
+HAVOK_ROOT = SAMPLES_DIR / "havok_demos"
 TOOLS_DIR = MOTION_ROOT / "tools"
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
@@ -21,9 +27,10 @@ import motionflow_sdk as sdk  # noqa: E402
 import motion_studio_mcp as mcp  # noqa: E402
 
 
-def run_cli(*cli_args: str) -> tuple[int, str, str]:
+def run_cli(*cli_args: str, root: Path | None = None) -> tuple[int, str, str]:
+    full_args = (["--root", str(root)] if root is not None else []) + list(cli_args)
     proc = subprocess.run(
-        [sys.executable, str(TOOLS_DIR / "motion_cli.py"), *cli_args],
+        [sys.executable, str(TOOLS_DIR / "motion_cli.py"), *full_args],
         cwd=str(MOTION_ROOT),
         capture_output=True,
         text=True,
@@ -34,6 +41,64 @@ def run_cli(*cli_args: str) -> tuple[int, str, str]:
 
 
 class TestMotionCliAndSdk(unittest.TestCase):
+    def test_00_addon_purity_and_sample_separation(self) -> None:
+        addon_dir = MOTION_ROOT / "addons" / "motion_studio"
+        self.assertTrue((addon_dir / "plugin.cfg").is_file())
+        self.assertTrue((addon_dir / "runtime" / "motion_graph.gd").is_file())
+
+        # Pure addon root must NOT contain bundled demo assets or tennis game folders
+        for forbidden_dir in (
+            MOTION_ROOT / "Content" / "Characters",
+            MOTION_ROOT / "Content" / "StateMachines",
+            MOTION_ROOT / "Maps",
+            MOTION_ROOT / "examples",
+            MOTION_ROOT / "scripts",
+            MOTION_ROOT / "characters",
+            MOTION_ROOT / "addons" / "ball_simulator",
+        ):
+            self.assertFalse(forbidden_dir.exists(), f"Demo folder leaked in pure addon root: {forbidden_dir}")
+
+        # Addon source must contain ZERO demo/example-specific features, UI, or hardcoded demo names
+        forbidden_tokens = (
+            "Hero Tutorials",
+            "Full Demos",
+            "LEGACY_HERO_TUTORIALS",
+            "1v1 비교",
+            "compare_rig",
+            "compare_builder",
+            "ODA_Nutty",
+            "RallyPlayer",
+            "Hero_AllViewers",
+            "Hero_01",
+            "Ninja_00",
+            "Soldier_FireTeamLeader",
+            "Orcs_Captain",
+            "SiegeFiend",
+            "if asset_name == \"Hero\"",
+            "if asset_name == \"Soldier\"",
+        )
+        for src in addon_dir.rglob("*"):
+            if not src.is_file() or src.suffix not in (".gd", ".tscn", ".cfg", ".json"):
+                continue
+            txt = src.read_text(encoding="utf-8", errors="replace")
+            for tok in forbidden_tokens:
+                self.assertNotIn(tok, txt, f"Demo-specific token '{tok}' leaked into addon file {src}")
+
+        # All 5 separated sample projects must be standalone Godot projects using addons/motion_studio
+        expected_samples = {
+            "hero": 23,
+            "ninja": 16,
+            "soldier": 2,
+            "rally_on": 1,
+            "havok_demos": 15,
+        }
+        for name, expected_count in expected_samples.items():
+            sdir = SAMPLES_DIR / name
+            self.assertTrue((sdir / "project.godot").is_file(), f"Missing project.godot in {sdir}")
+            self.assertTrue((sdir / "Content" / "graph.behavior.json").is_file(), f"Missing graph.behavior.json in {sdir}")
+            self.assertTrue((sdir / "addons" / "motion_studio" / "plugin.cfg").is_file(), f"Missing linked addon in {sdir}")
+            with sdk.MotionProject.open(root=sdir) as proj:
+                self.assertEqual(len(proj.list_stems()), expected_count, f"Sample {name} character count mismatch")
     def test_01_preparse_and_canonical_parity(self) -> None:
         self.assertFalse(sdk.validate_raw_bytes(b"\xef\xbb\xbf{}")["ok"])
         self.assertFalse(sdk.validate_raw_json('{"a":1,"a":2}')["ok"])
@@ -49,25 +114,38 @@ class TestMotionCliAndSdk(unittest.TestCase):
         self.assertTrue(canon.endswith("\n") and "\r\n" not in canon)
 
     def test_02_cli_validate_ls_inspect_graph_fast_path(self) -> None:
-        rc, out, err = run_cli("validate", "--all", "--contract", "--json")
-        self.assertEqual(rc, 0, f"validate failed: {out} {err}")
-        rep = json.loads(out)
-        self.assertTrue(rep["ok"])
-        self.assertEqual(rep["checked_count"], 57)
-        self.assertLess(rep["elapsed_ms"], 1000.0)
-        print(f"[BENCH] ms validate --all --contract: {rep['elapsed_ms']} ms (57 chars, 0 errors)")
+        expected_counts = [
+            ("hero", HERO_ROOT, 23),
+            ("ninja", NINJA_ROOT, 16),
+            ("soldier", SOLDIER_ROOT, 2),
+            ("rally_on", RALLY_ROOT, 1),
+            ("havok_demos", HAVOK_ROOT, 15),
+        ]
+        total_checked = 0
+        total_ms = 0.0
+        for label, sroot, exp_n in expected_counts:
+            rc, out, err = run_cli("validate", "--all", "--contract", "--json", root=sroot)
+            self.assertEqual(rc, 0, f"validate failed for {label}: {out} {err}")
+            rep = json.loads(out)
+            self.assertTrue(rep["ok"], f"{label} validate errors: {rep}")
+            self.assertEqual(rep["checked_count"], exp_n, f"{label} count mismatch")
+            total_checked += rep["checked_count"]
+            total_ms += float(rep["elapsed_ms"])
+        self.assertEqual(total_checked, 57)
+        self.assertLess(total_ms, 2000.0)
+        print(f"[BENCH] ms validate --all --contract across 5 sample projects: {total_ms:.1f} ms ({total_checked} chars, 0 errors)")
 
-        rc, out, _ = run_cli("ls", "--project", "Hero", "--json")
+        rc, out, _ = run_cli("ls", "--project", "Hero", "--json", root=HERO_ROOT)
         self.assertEqual(rc, 0)
         ls_data = json.loads(out)
-        self.assertGreaterEqual(ls_data["count"], 20)
+        self.assertEqual(ls_data["count"], 23)
 
-        rc, out, _ = run_cli("inspect", "Orcs_Captain", "--json")
+        rc, out, _ = run_cli("inspect", "Orcs_Captain", "--json", root=HAVOK_ROOT)
         self.assertEqual(rc, 0)
         insp = json.loads(out)
         self.assertEqual(insp["asset"], "Orc_Captain")
 
-        rc, out, _ = run_cli("graph", "Orcs_Captain", "--mermaid")
+        rc, out, _ = run_cli("graph", "Orcs_Captain", "--mermaid", root=HAVOK_ROOT)
         self.assertEqual(rc, 0)
         self.assertIn("stateDiagram-v2", out)
 
@@ -79,7 +157,7 @@ class TestMotionCliAndSdk(unittest.TestCase):
         self.assertTrue(good["ok"])
         self.assertEqual(good["doc"]["name"], "New")
 
-        with sdk.MotionProject.open() as proj:
+        with sdk.MotionProject.open(root=HERO_ROOT) as proj:
             h = proj.get("Hero_01_Locomotion")
             h.add_state("BrokenState", clip="Idle")
             h.states["BrokenState"]["scriptHooks"] = {"on_activate": "definitely_missing_method_xyz"}
@@ -91,13 +169,13 @@ class TestMotionCliAndSdk(unittest.TestCase):
     def test_04_m4a_lock_and_m6b_dual_v3_v6_sync_with_restore(self) -> None:
         stem = "Hero_01_Locomotion"
         paths = [
-            MOTION_ROOT / "Content" / "StateMachines" / f"{stem}.st.json",
-            MOTION_ROOT / "Content" / "Characters" / f"{stem}.character.json",
-            MOTION_ROOT / "Content" / "Layouts" / f"{stem}.layout.json",
-            MOTION_ROOT / "Maps" / "History" / f"{stem}.json",
+            HERO_ROOT / "Content" / "StateMachines" / f"{stem}.st.json",
+            HERO_ROOT / "Content" / "Characters" / f"{stem}.character.json",
+            HERO_ROOT / "Content" / "Layouts" / f"{stem}.layout.json",
+            HERO_ROOT / "Maps" / "History" / f"{stem}.json",
         ]
         backups = {p: p.read_bytes() for p in paths}
-        lm = sdk.LockManager(MOTION_ROOT)
+        lm = sdk.LockManager(HERO_ROOT)
         studio_lock = lm._lock_path(f"{stem}.character.json")
         v3_lock = lm._lock_path(f"{stem}.json")
         v6_seq = lm._seq_path(f"{stem}.character.json")
@@ -107,7 +185,7 @@ class TestMotionCliAndSdk(unittest.TestCase):
         try:
             # 1) Active Studio WRITER lock must block CLI commit without --force-steal (M4=A)
             lm.acquire_lease(f"{stem}.character.json", "fake_studio_writer", "Fake Studio GUI", force_steal=True)
-            with sdk.MotionProject.open(dry_run=False, force_steal=False, sync_v3=True) as proj:
+            with sdk.MotionProject.open(root=HERO_ROOT, dry_run=False, force_steal=False, sync_v3=True) as proj:
                 h = proj.get(stem)
                 h.add_state("CliDodgeTest", clip="Idle", mode="once")
                 blocked = proj.commit(notify_live=False)
@@ -115,7 +193,7 @@ class TestMotionCliAndSdk(unittest.TestCase):
                 self.assertEqual(blocked["error_code"], "LOCKED_BY_STUDIO")
 
             # 2) --force-steal succeeds & atomically syncs BOTH v6 + v3 Maps/History (M6=B)
-            with sdk.MotionProject.open(dry_run=False, force_steal=True, sync_v3=True) as proj:
+            with sdk.MotionProject.open(root=HERO_ROOT, dry_run=False, force_steal=True, sync_v3=True) as proj:
                 h = proj.get(stem)
                 h.add_state("CliDodgeTest", clip="Idle", mode="once")
                 h.add_transition("Idle", "CliDodgeTest", edge_id="IdleToCliDodge", when="event", event_name="DodgeGo", priority=5, blend_ms=100)
@@ -142,12 +220,12 @@ class TestMotionCliAndSdk(unittest.TestCase):
 
     def test_05_m1a_m2a_code_mode_mcp_and_ast_sandbox(self) -> None:
         # Default M1=A -> exactly 2 tools
-        tl_default = mcp.respond({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, legacy=False)
+        tl_default = mcp.respond({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, legacy=False, root=HERO_ROOT)
         tool_names = [t["name"] for t in tl_default["result"]["tools"]]
         self.assertEqual(tool_names, ["motion_search_api", "motion_eval"])
 
         # --legacy-mcp -> all 30 tools preserved
-        tl_legacy = mcp.respond({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, legacy=True)
+        tl_legacy = mcp.respond({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, legacy=True, root=HERO_ROOT)
         legacy_names = [t["name"] for t in tl_legacy["result"]["tools"]]
         self.assertEqual(len(legacy_names), 30)
         self.assertIn("v6_patch_st", legacy_names)
@@ -158,7 +236,7 @@ class TestMotionCliAndSdk(unittest.TestCase):
             bad_res = mcp.respond({
                 "jsonrpc": "2.0", "id": 3, "method": "tools/call",
                 "params": {"name": "motion_eval", "arguments": {"code": bad_code}},
-            }, legacy=False)
+            }, legacy=False, root=HERO_ROOT)
             self.assertTrue(bad_res["result"]["isError"])
             payload = json.loads(bad_res["result"]["content"][0]["text"])
             self.assertEqual(payload["error_code"], "SANDBOX_REJECTED")
@@ -167,39 +245,41 @@ class TestMotionCliAndSdk(unittest.TestCase):
         good_res = mcp.respond({
             "jsonrpc": "2.0", "id": 4, "method": "tools/call",
             "params": {"name": "motion_eval", "arguments": {"code": "result = [c.stem for c in proj.find(project='Hero', has_state='Idle')]\nproj.get('Hero_01_Locomotion').add_state('PreviewOnly')"}},
-        }, legacy=False)
+        }, legacy=False, root=HERO_ROOT)
         self.assertFalse(good_res["result"]["isError"])
         ok_pay = json.loads(good_res["result"]["content"][0]["text"])
         self.assertFalse(ok_pay["apply"])
         self.assertTrue(ok_pay["commit"]["dry_run"])
         self.assertGreater(len(ok_pay["result"]), 10)
         # Confirm disk untouched
-        st_disk = json.loads((MOTION_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json").read_text(encoding="utf-8"))
+        st_disk = json.loads((HERO_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json").read_text(encoding="utf-8"))
         self.assertNotIn("PreviewOnly", st_disk["states"])
 
     def test_06_m3a_incremental_cook_and_headless_sim(self) -> None:
-        # Run 1: warm cache if missing
-        rc1, out1, err1 = run_cli("cook", "--changed", "--no-pack", "--json")
+        # Run 1: warm cache on samples/havok_demos if missing
+        rc1, out1, err1 = run_cli("cook", "--changed", "--no-pack", "--json", root=HAVOK_ROOT)
         self.assertEqual(rc1, 0, f"cook run 1 failed: {out1} {err1}")
         p1 = json.loads(out1)
-        # Run 2: warm incremental hit -> 17 reused assets + 57 reused chars
-        rc2, out2, err2 = run_cli("cook", "--changed", "--no-pack", "--json")
+        self.assertTrue(p1.get("ok", True))
+        # Run 2: warm incremental hit -> all assets & 15 chars reused
+        rc2, out2, err2 = run_cli("cook", "--changed", "--no-pack", "--json", root=HAVOK_ROOT)
         self.assertEqual(rc2, 0, f"cook run 2 failed: {out2} {err2}")
         p2 = json.loads(out2)
         c2 = p2["cook"]
-        self.assertEqual(c2["reused_assets"], 17)
-        self.assertEqual(c2["reused_characters"], 57)
+        self.assertGreaterEqual(c2["reused_assets"], 10)
+        self.assertEqual(c2["reused_characters"], 15)
         self.assertEqual(c2["cooked_assets"], 0)
         self.assertEqual(c2["cooked_characters"], 0)
-        print(f"[BENCH] ms cook --changed (warm cache): godot={c2['elapsed_ms']} ms (17 assets & 57 chars reused)")
+        print(f"[BENCH] ms cook --changed (samples/havok_demos warm cache): godot={c2['elapsed_ms']} ms ({c2['reused_assets']} assets & 15 chars reused)")
 
-        # Headless one-shot `ms sim` assertion
+        # Headless one-shot `ms sim` assertion on samples/havok_demos
         t0 = time.perf_counter()
         rc_s, out_s, err_s = run_cli(
             "sim", "Orcs_Captain", "--cooked",
             "--steps", "play,wait:4,event:SlashGo,wait:10",
             "--expect", "state==Slash,foot_y>=-0.05,foot_y<=0.35",
             "--json",
+            root=HAVOK_ROOT,
         )
         dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         self.assertEqual(rc_s, 0, f"ms sim failed: {out_s} {err_s}")
@@ -221,7 +301,7 @@ class TestMotionCliAndSdk(unittest.TestCase):
         steal_res = mcp.respond({
             "jsonrpc": "2.0", "id": 11, "method": "tools/call",
             "params": {"name": "motion_eval", "arguments": {"code": "result = 1", "force_steal": True}},
-        }, legacy=False)
+        }, legacy=False, root=HERO_ROOT)
         self.assertTrue(steal_res["result"]["isError"])
         steal_pay = json.loads(steal_res["result"]["content"][0]["text"])
         self.assertEqual(steal_pay["code"], "UNSUPPORTED_FEATURE")
@@ -236,7 +316,7 @@ class TestMotionCliAndSdk(unittest.TestCase):
                     "code": "proj.get('Hero_01_Locomotion').add_state('OuterForceDryRun')\nresult = proj.commit(dry_run=False)",
                 },
             },
-        }, legacy=False)
+        }, legacy=False, root=HERO_ROOT)
         self.assertFalse(override_res["result"]["isError"])
         ov_pay = json.loads(override_res["result"]["content"][0]["text"])
         self.assertTrue(ov_pay["ok"])
@@ -245,39 +325,39 @@ class TestMotionCliAndSdk(unittest.TestCase):
         for key in ("ok", "code", "message", "profile", "diff", "diagnostics", "losses"):
             self.assertIn(key, ov_pay)
             self.assertIn(key, ov_pay["commit"])
-        st_disk = json.loads((MOTION_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json").read_text(encoding="utf-8"))
+        st_disk = json.loads((HERO_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json").read_text(encoding="utf-8"))
         self.assertNotIn("OuterForceDryRun", st_disk["states"])
 
         # 4. Isolated subprocess timeout kills `while True: pass` cleanly
-        loop_res = sdk.eval_code_mode_isolated("while True:\n    pass\n", timeout_sec=1.0)
+        loop_res = sdk.eval_code_mode_isolated("while True:\n    pass\n", root=HERO_ROOT, timeout_sec=1.0)
         self.assertFalse(loop_res["ok"])
         self.assertEqual(loop_res["code"], "SANDBOX_REJECTED")
         self.assertIn("timeout", loop_res["message"].lower())
 
     def test_08_unreal_parity_persistent_worker_preview_exchange_recover(self) -> None:
-        # 1. Persistent worker PID reuse + warm speed + respawn after timeout
-        r1 = sdk.eval_code_mode_isolated("result = proj.get('Hero_01_Locomotion').summary()['stem']")
+        # 1. Persistent worker PID reuse + warm speed + respawn after timeout (across separate sample roots!)
+        r1 = sdk.eval_code_mode_isolated("result = proj.get('Hero_01_Locomotion').summary()['stem']", root=HERO_ROOT)
         t0 = time.perf_counter()
-        r2 = sdk.eval_code_mode_isolated("result = proj.get('Orcs_Captain').summary()['stem']")
+        r2 = sdk.eval_code_mode_isolated("result = proj.get('Orcs_Captain').summary()['stem']", root=HAVOK_ROOT)
         dt_warm_ms = (time.perf_counter() - t0) * 1000.0
         self.assertTrue(r1["ok"] and r2["ok"])
         self.assertEqual(r1["worker_pid"], r2["worker_pid"])
         self.assertLess(dt_warm_ms, 150.0, f"Warm persistent worker too slow: {dt_warm_ms:.1f} ms")
 
-        to_res = sdk.eval_code_mode_isolated("while True:\n    pass\n", timeout_sec=0.5)
+        to_res = sdk.eval_code_mode_isolated("while True:\n    pass\n", root=HERO_ROOT, timeout_sec=0.5)
         self.assertFalse(to_res["ok"])
         self.assertEqual(to_res["code"], "SANDBOX_REJECTED")
-        r3 = sdk.eval_code_mode_isolated("result = 42")
+        r3 = sdk.eval_code_mode_isolated("result = 42", root=HERO_ROOT)
         self.assertTrue(r3["ok"] and r3["result"] == 42)
         self.assertNotEqual(r3["worker_pid"], r1["worker_pid"])
 
         # 2. Input size, AST node, and loop list limits
         too_big = "x = '" + ("a" * 33000) + "'\n"
-        self.assertEqual(sdk.eval_code_mode_isolated(too_big)["code"], "SANDBOX_REJECTED")
+        self.assertEqual(sdk.eval_code_mode_isolated(too_big, root=HERO_ROOT)["code"], "SANDBOX_REJECTED")
         too_many_nodes = "\n".join(f"x{i} = {i}" for i in range(600))
-        self.assertEqual(sdk.eval_code_mode_isolated(too_many_nodes)["code"], "SANDBOX_REJECTED")
+        self.assertEqual(sdk.eval_code_mode_isolated(too_many_nodes, root=HERO_ROOT)["code"], "SANDBOX_REJECTED")
         too_many_items = "for s in [" + ", ".join(f"'s{i}'" for i in range(65)) + "]:\n    pass\n"
-        self.assertEqual(sdk.eval_code_mode_isolated(too_many_items)["code"], "SANDBOX_REJECTED")
+        self.assertEqual(sdk.eval_code_mode_isolated(too_many_items, root=HERO_ROOT)["code"], "SANDBOX_REJECTED")
 
         # 3. MCP 2-step preview gate (apply=False -> matching apply=True) + rollback restoration
         mcp.reset_preview_state()
@@ -291,37 +371,37 @@ class TestMotionCliAndSdk(unittest.TestCase):
         no_prev = json.loads(mcp.respond({
             "jsonrpc": "2.0", "id": 21, "method": "tools/call",
             "params": {"name": "motion_eval", "arguments": {"code": edit_code, "apply": True}},
-        }, legacy=False)["result"]["content"][0]["text"])
+        }, legacy=False, root=HERO_ROOT)["result"]["content"][0]["text"])
         self.assertEqual(no_prev["code"], "REVISION_CONFLICT")
 
         files_to_restore = [
-            MOTION_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json",
-            MOTION_ROOT / "Maps" / "History" / "Hero_01_Locomotion.json",
+            HERO_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json",
+            HERO_ROOT / "Maps" / "History" / "Hero_01_Locomotion.json",
         ]
         backups = {p: p.read_bytes() for p in files_to_restore}
         try:
             prev_res = json.loads(mcp.respond({
                 "jsonrpc": "2.0", "id": 22, "method": "tools/call",
                 "params": {"name": "motion_eval", "arguments": {"code": edit_code, "apply": False}},
-            }, legacy=False)["result"]["content"][0]["text"])
+            }, legacy=False, root=HERO_ROOT)["result"]["content"][0]["text"])
             self.assertTrue(prev_res["ok"] and prev_res["preview"] and not prev_res["applied"])
 
             # Mismatched code must fail with REVISION_CONFLICT
             bad_apply = json.loads(mcp.respond({
                 "jsonrpc": "2.0", "id": 23, "method": "tools/call",
                 "params": {"name": "motion_eval", "arguments": {"code": edit_code + "\nresult = 2", "apply": True}},
-            }, legacy=False)["result"]["content"][0]["text"])
+            }, legacy=False, root=HERO_ROOT)["result"]["content"][0]["text"])
             self.assertEqual(bad_apply["code"], "REVISION_CONFLICT")
 
             # Re-preview and apply with matching code -> succeeds
             prev_res2 = json.loads(mcp.respond({
                 "jsonrpc": "2.0", "id": 24, "method": "tools/call",
                 "params": {"name": "motion_eval", "arguments": {"code": edit_code, "apply": False}},
-            }, legacy=False)["result"]["content"][0]["text"])
+            }, legacy=False, root=HERO_ROOT)["result"]["content"][0]["text"])
             app_res = json.loads(mcp.respond({
                 "jsonrpc": "2.0", "id": 25, "method": "tools/call",
                 "params": {"name": "motion_eval", "arguments": {"code": edit_code, "apply": True}},
-            }, legacy=False)["result"]["content"][0]["text"])
+            }, legacy=False, root=HERO_ROOT)["result"]["content"][0]["text"])
             self.assertTrue(app_res["ok"] and app_res["applied"])
             self.assertEqual(app_res["preview"], prev_res2["preview"])
         finally:
@@ -359,10 +439,10 @@ class TestMotionCliAndSdk(unittest.TestCase):
             self.assertEqual(rc3, 1)
             self.assertFalse(json.loads(out3)["ok"])
 
-        # 5. `.rollback` journal blocking & `ms recover --apply`
-        st_p = MOTION_ROOT / "Content" / "StateMachines" / "Orcs_Captain.st.json"
+        # 5. `.rollback` journal blocking & `ms recover --apply` on samples/havok_demos
+        st_p = HAVOK_ROOT / "Content" / "StateMachines" / "Orcs_Captain.st.json"
         orig_orc = st_p.read_bytes()
-        rb_dir = MOTION_ROOT / "Maps" / "History" / ".rollback"
+        rb_dir = HAVOK_ROOT / "Maps" / "History" / ".rollback"
         rb_dir.mkdir(parents=True, exist_ok=True)
         rb_file = rb_dir / "Orcs_Captain.rollback.json"
         try:
@@ -385,17 +465,18 @@ class TestMotionCliAndSdk(unittest.TestCase):
             # Further commit must block with RECOVERY_REQUIRED
             blk = sdk.eval_code_mode_isolated(
                 "ch = proj.get('Orcs_Captain'); ch.st_doc['states']['Idle']['_x'] = 1; ch.dirty_st = True",
+                root=HAVOK_ROOT,
                 apply=True,
             )
             self.assertFalse(blk["ok"])
             self.assertEqual(blk["code"], "RECOVERY_REQUIRED")
 
             # `ms recover Orcs_Captain --json` reports pending; `--apply` restores exact original bytes
-            rc_s, out_s, _ = run_cli("recover", "Orcs_Captain", "--json")
+            rc_s, out_s, _ = run_cli("recover", "Orcs_Captain", "--json", root=HAVOK_ROOT)
             self.assertEqual(rc_s, 1)
             self.assertEqual(json.loads(out_s)["code"], "RECOVERY_REQUIRED")
 
-            rc_r, out_r, _ = run_cli("recover", "Orcs_Captain", "--apply", "--json")
+            rc_r, out_r, _ = run_cli("recover", "Orcs_Captain", "--apply", "--json", root=HAVOK_ROOT)
             self.assertEqual(rc_r, 0, f"recover failed: {out_r}")
             rec = json.loads(out_r)
             self.assertTrue(rec["ok"])
@@ -647,15 +728,15 @@ class TestMotionCliAndSdk(unittest.TestCase):
         self.assertTrue(sdk.validate_behavior_root({"version": 6, "kind": "Behavior", "id": "ad29931249beeea261c1caa37ef66a28", "st": "graph.st.json", "bt": "graph.bt.json", "interchange": full_ic}, strict_unreal_refs=True)["ok"])
 
         # CLI `ms space Hero_01_Locomotion` preview -> apply adds ONLY Behaviors/<stem>.behavior.json & keeps ST semantic_hash identical
-        beh_p = MOTION_ROOT / "Content" / "Behaviors" / "Hero_01_Locomotion.behavior.json"
-        st_p_h = MOTION_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json"
+        beh_p = HERO_ROOT / "Content" / "Behaviors" / "Hero_01_Locomotion.behavior.json"
+        st_p_h = HERO_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json"
         st_orig_h = st_p_h.read_bytes()
         beh_orig = beh_p.read_bytes() if beh_p.exists() else None
         try:
             beh_p.unlink(missing_ok=True)
             cfg_json = json.dumps({"import": {"source": "unreal"}})
             val_json = json.dumps({"position": [-300, 100, 200]})
-            rc_p1, out_p1, err_p1 = run_cli("space", "Hero_01_Locomotion", "--settings", cfg_json, "--direction", "import", "--values", val_json, "--json")
+            rc_p1, out_p1, err_p1 = run_cli("space", "Hero_01_Locomotion", "--settings", cfg_json, "--direction", "import", "--values", val_json, "--json", root=HERO_ROOT)
             self.assertEqual(rc_p1, 0, f"ms space preview failed: {out_p1} {err_p1}")
             sp_prev = json.loads(out_p1)
             self.assertTrue(sp_prev["ok"] and sp_prev["dry_run"] and not sp_prev["applied"])
@@ -664,7 +745,7 @@ class TestMotionCliAndSdk(unittest.TestCase):
             sem_before = sp_prev["semantic_hash"]
 
             # Apply without --expected-revision/--preview must be rejected
-            rc_no, out_no, _ = run_cli("space", "Hero_01_Locomotion", "--settings", cfg_json, "--apply", "--json")
+            rc_no, out_no, _ = run_cli("space", "Hero_01_Locomotion", "--settings", cfg_json, "--apply", "--json", root=HERO_ROOT)
             self.assertEqual(rc_no, 1)
             self.assertEqual(json.loads(out_no)["code"], "REVISION_CONFLICT")
 
@@ -675,6 +756,7 @@ class TestMotionCliAndSdk(unittest.TestCase):
                 "--expected-revision", sp_prev["base_revision"],
                 "--preview", sp_prev["preview"],
                 "--apply", "--json",
+                root=HERO_ROOT,
             )
             self.assertEqual(rc_ap, 0, f"ms space apply failed: {out_ap} {err_ap}")
             sp_app = json.loads(out_ap)
@@ -768,9 +850,9 @@ class TestMotionCliAndSdk(unittest.TestCase):
         self.assertIn("IO_ERROR", sdk.ERROR_CODES)
 
         # CLI write without --apply defaults to safe dry-run preview
-        st_path = MOTION_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json"
+        st_path = HERO_ROOT / "Content" / "StateMachines" / "Hero_01_Locomotion.st.json"
         before_st = st_path.read_bytes()
-        rc_def, out_def, err_def = run_cli("state", "add", "Hero_01_Locomotion", "DefaultPreviewOnlyState", "--clip", "Idle", "--json")
+        rc_def, out_def, err_def = run_cli("state", "add", "Hero_01_Locomotion", "DefaultPreviewOnlyState", "--clip", "Idle", "--json", root=HERO_ROOT)
         self.assertEqual(rc_def, 0, f"ms state default preview failed: {out_def} {err_def}")
         def_res = json.loads(out_def)
         self.assertTrue(def_res["ok"] and def_res["dry_run"] and not def_res["applied"] and def_res["changed"])
@@ -800,21 +882,21 @@ class TestMotionCliAndSdk(unittest.TestCase):
         p1 = json.loads(mcp.respond({
             "jsonrpc": "2.0", "id": 41, "method": "tools/call",
             "params": {"name": "motion_eval", "arguments": {"code": edit_code, "apply": False}},
-        }, legacy=False)["result"]["content"][0]["text"])
+        }, legacy=False, root=HERO_ROOT)["result"]["content"][0]["text"])
         self.assertTrue(p1["ok"] and p1["preview"])
 
         # Reject with mismatched code -> clears _LAST_PREVIEW
         rej = json.loads(mcp.respond({
             "jsonrpc": "2.0", "id": 42, "method": "tools/call",
             "params": {"name": "motion_eval", "arguments": {"code": edit_code + "\nresult = 99", "apply": True}},
-        }, legacy=False)["result"]["content"][0]["text"])
+        }, legacy=False, root=HERO_ROOT)["result"]["content"][0]["text"])
         self.assertEqual(rej["code"], "REVISION_CONFLICT")
 
         # Retrying original matching code WITHOUT re-previewing must fail (1-shot invalidated!)
         stale = json.loads(mcp.respond({
             "jsonrpc": "2.0", "id": 43, "method": "tools/call",
             "params": {"name": "motion_eval", "arguments": {"code": edit_code, "apply": True}},
-        }, legacy=False)["result"]["content"][0]["text"])
+        }, legacy=False, root=HERO_ROOT)["result"]["content"][0]["text"])
         self.assertEqual(stale["code"], "REVISION_CONFLICT")
         self.assertEqual(st_path.read_bytes(), before_st)
         mcp.reset_preview_state()

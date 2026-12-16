@@ -3,7 +3,7 @@ extends RefCounted
 
 const DIR := "res://Maps/History/"
 const WEB_DIR := "user://Maps/History/"
-const KEYS = preload("res://runtime/motion_graph.gd").KEYS
+const KEYS = preload("res://addons/motion_studio/runtime/motion_graph.gd").KEYS
 const TITLES := {
 	"rig":"물리 리그 가져오기",
 	"section":"장면 추가",
@@ -44,9 +44,9 @@ static func valid(id: String,args: Dictionary) -> bool:
 		"rig": return args.size()==1 and args.get("sha256") is String and args.sha256.length()==64 and args.sha256.is_valid_hex_number(false)
 		"section": return args.size()==1 and args.get("id") is String and args.id.length()<=200 and args.id.count("/")==1 and args.id.split("/")[0].is_valid_filename() and args.id.split("/")[1].is_valid_filename()
 		"character": return args.size()==1 and args.get("asset") is String and args.asset.is_valid_filename() and args.asset.length()<=100
-		"graph": return preload("res://runtime/motion_graph.gd").valid_edit(args)
-		"event": return args.size()==1 and preload("res://runtime/motion_graph.gd").valid_id(args.get("id"))
-		"bind": return args.size()==2 and preload("res://runtime/motion_graph.gd").valid_id(args.get("slot")) and args.get("clip") is String and args.clip.is_valid_filename() and args.clip.length()<=100
+		"graph": return preload("res://addons/motion_studio/runtime/motion_graph.gd").valid_edit(args)
+		"event": return args.size()==1 and preload("res://addons/motion_studio/runtime/motion_graph.gd").valid_id(args.get("id"))
+		"bind": return args.size()==2 and preload("res://addons/motion_studio/runtime/motion_graph.gd").valid_id(args.get("slot")) and args.get("clip") is String and args.clip.is_valid_filename() and args.clip.length()<=100
 		"speed": return args.size()==1 and number(args.get("value"),0.1,30)
 		"input": return args.size()==2 and args.get("key") in KEYS and args.get("down") is bool
 		"orbit": return args.size()==2 and number(args.get("x"),-10000,10000) and number(args.get("y"),-10000,10000)

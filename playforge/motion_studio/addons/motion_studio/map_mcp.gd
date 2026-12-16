@@ -1,6 +1,7 @@
 @tool
 extends RefCounted
 
+const PIE_LIVE_LINK = preload("res://addons/motion_studio/runtime/pie_live_link.gd")
 const PORT := 17643
 const KEY_FILE := "res://.local-assets/map-mcp.key"
 var server := TCPServer.new()
@@ -11,6 +12,8 @@ var buffer := PackedByteArray()
 var deadline := 0
 
 func start(private := false) -> bool:
+	if not PIE_LIVE_LINK.is_dev_build():
+		return false
 	if server.listen(0 if private else PORT,"127.0.0.1")!=OK: return false
 	token = Crypto.new().generate_random_bytes(32).hex_encode()
 	internal = private
@@ -35,6 +38,8 @@ func stop():
 	token = ""
 
 func poll(dispatch: Callable):
+	if not PIE_LIVE_LINK.is_dev_build():
+		return
 	if not server.is_listening(): return
 	if not peer:
 		if not server.is_connection_available(): return

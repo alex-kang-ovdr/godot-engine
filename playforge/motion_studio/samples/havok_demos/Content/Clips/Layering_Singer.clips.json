@@ -1,0 +1,39 @@
+{
+  "bundles": {
+    "default": {
+      "clipCount": 3,
+      "compressedBytes": 64215,
+      "resource": "res://.cooked/Anims/Layering_Singer/default.anim.res"
+    }
+  },
+  "characterId": "Layering_Singer",
+  "clips": {
+    "Sing": {
+      "bundle": "default",
+      "compressedBytes": 21405,
+      "durationMs": 5300,
+      "loop": false,
+      "tracks": 57
+    },
+    "SingArms": {
+      "bundle": "default",
+      "compressedBytes": 21405,
+      "durationMs": 5300,
+      "loop": false,
+      "tracks": 67
+    },
+    "Walk": {
+      "bundle": "default",
+      "compressedBytes": 21405,
+      "durationMs": 1000,
+      "loop": false,
+      "tracks": 13
+    }
+  },
+  "cookedModelBytes": 666714,
+  "format": "MotionGraph",
+  "kind": "Clips",
+  "modelScene": "res://.cooked/Models/Layering_Singer/model.scn",
+  "rawGlbBytes": 1215764,
+  "version": 1
+}

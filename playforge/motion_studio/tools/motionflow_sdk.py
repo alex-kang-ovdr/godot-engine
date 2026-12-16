@@ -751,9 +751,17 @@ def convert_space_values(
     )
 
 
+def _schemas_dir(root: Path | str | None = None) -> Path:
+    mroot = (Path(root) if root else default_motion_root()).resolve()
+    cand = mroot / "schemas"
+    if cand.is_dir():
+        return cand
+    return Path(__file__).resolve().parents[1] / "schemas"
+
+
 def list_schemas(root: Path | str | None = None) -> dict[str, Any]:
     mroot = (Path(root) if root else default_motion_root()).resolve()
-    sdir = mroot / "schemas"
+    sdir = _schemas_dir(mroot)
     if not sdir.exists():
         return make_envelope(ok=True, code="OK", message="no schemas directory", project=mroot.name, extra={"schemas": []})
     names = sorted(p.name[:-len(".schema.json")] for p in sdir.glob("*.schema.json"))
@@ -777,7 +785,7 @@ def load_schema(name: str, root: Path | str | None = None) -> dict[str, Any]:
         "settings": "behavior",
     }
     clean = aliases.get(clean, clean)
-    fp = mroot / "schemas" / f"{clean}.schema.json"
+    fp = _schemas_dir(mroot) / f"{clean}.schema.json"
     if not fp.exists():
         return make_envelope(
             ok=False, code="DOCUMENT_NOT_FOUND", message=f"Schema not found: {name}",
@@ -1806,27 +1814,10 @@ def sync_v6_to_v3_history(existing_v3: dict[str, Any] | None, char_doc: dict[str
 # ---------------------------------------------------------------------------
 
 def classify_project(stem: str) -> str:
-    if stem.startswith("AA_"):
-        return "AnimatedAttachments"
-    if stem.startswith("AB_"):
-        return "AnimationBundles"
-    if stem.startswith("AS_"):
-        return "AnimationSets"
-    if stem == "Hero" or stem.startswith("Hero_"):
-        return "Hero"
-    if stem.startswith("Layering_"):
-        return "Layering"
-    if stem == "Ninja" or stem.startswith("Ninja_"):
-        return "Ninja"
-    if stem.startswith("Orcs_"):
-        return "Orcs"
-    if stem.startswith("Retargeting_"):
-        return "Retargeting"
-    if stem.startswith("SiegeFiend_"):
-        return "SiegeFiend"
-    if stem == "Soldier" or stem.startswith("Soldier_"):
-        return "Soldier"
-    return "RallyOn"
+    s = str(stem or "").strip()
+    if not s:
+        return "default"
+    return s.split("_", 1)[0]
 
 
 def notify_studio_tcp(root: Path, method_name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:

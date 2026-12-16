@@ -1,0 +1,67 @@
+{
+  "bundles": {
+    "default": {
+      "clipCount": 7,
+      "compressedBytes": 63102,
+      "resource": "res://.cooked/Anims/Retarget_Male_Nocape/default.anim.res"
+    }
+  },
+  "characterId": "Retarget_Male_Nocape",
+  "clips": {
+    "CapeWalk": {
+      "bundle": "default",
+      "compressedBytes": 9015,
+      "durationMs": 1000,
+      "loop": false,
+      "tracks": 77
+    },
+    "Dive": {
+      "bundle": "default",
+      "compressedBytes": 9015,
+      "durationMs": 1333,
+      "loop": false,
+      "tracks": 54
+    },
+    "NinjaWalk": {
+      "bundle": "default",
+      "compressedBytes": 9015,
+      "durationMs": 967,
+      "loop": false,
+      "tracks": 75
+    },
+    "RunJump": {
+      "bundle": "default",
+      "compressedBytes": 9015,
+      "durationMs": 1367,
+      "loop": false,
+      "tracks": 52
+    },
+    "Walk": {
+      "bundle": "default",
+      "compressedBytes": 9015,
+      "durationMs": 1000,
+      "loop": false,
+      "tracks": 77
+    },
+    "WalkBack": {
+      "bundle": "default",
+      "compressedBytes": 9015,
+      "durationMs": 1200,
+      "loop": false,
+      "tracks": 77
+    },
+    "WalkSlow": {
+      "bundle": "default",
+      "compressedBytes": 9015,
+      "durationMs": 1333,
+      "loop": false,
+      "tracks": 77
+    }
+  },
+  "cookedModelBytes": 844424,
+  "format": "MotionGraph",
+  "kind": "Clips",
+  "modelScene": "res://.cooked/Models/Retarget_Male_Nocape/model.scn",
+  "rawGlbBytes": 1451328,
+  "version": 1
+}

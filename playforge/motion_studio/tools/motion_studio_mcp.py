@@ -13,8 +13,14 @@ if str(TOOLS_DIR) not in sys.path:
 
 import motionflow_sdk as sdk  # noqa: E402
 
-KEY = Path(__file__).resolve().parents[1] / ".local-assets" / "map-mcp.key"
+KEY = sdk.default_motion_root() / ".local-assets" / "map-mcp.key"
 LEGACY_MODE = "--legacy-mcp" in sys.argv
+CLI_ROOT: Path | None = None
+for _idx, _arg in enumerate(sys.argv):
+    if _arg == "--root" and _idx + 1 < len(sys.argv):
+        CLI_ROOT = Path(sys.argv[_idx + 1]).resolve()
+        KEY = CLI_ROOT / ".local-assets" / "map-mcp.key"
+        break
 ACTIONS = {
     "rig": "Attach a previously imported MotionStudio rig by SHA-256. Local paths are selected in the add-on.",
     "section": "Place a project scene from history_get.sections.",
@@ -121,9 +127,9 @@ def execute(name, args):
 CODE_MODE_API_DOCS = {
     "sdk": {
         "MotionProject.open(dry_run=True, force_steal=False, sync_v3=True)": "Open headless v6 project (respects Maps/History/.locks/ and M6=B dual v3+v6 sync).",
-        "proj.list_stems(project=None)": "List sorted character stems (optionally filter by project: Hero, Ninja, Soldier, Orcs, ...).",
+        "proj.list_stems(project=None)": "List sorted character stems in the active project (optionally filter by prefix/project).",
         "proj.list_characters(project=None)": "List compact character summaries (states/transitions/lock state).",
-        "proj.find(project=None, has_state=None, has_script=None)": "Filter CharacterHandle instances across all 57 characters.",
+        "proj.find(project=None, has_state=None, has_script=None)": "Filter CharacterHandle instances across characters in the active project.",
         "proj.get(stem_or_id)": "Load CharacterHandle (.character.json + .st.json + .layout.json).",
         "handle.add_state(state_id, clip='', name='', mode='', x=None, y=None)": "Add state + optional clip binding & layout coord.",
         "handle.remove_state(state_id)": "Remove non-initial state and connected transitions.",
@@ -195,12 +201,13 @@ def _search_code_api(query: str) -> dict:
     }
 
 
-def respond(req, legacy=None):
+def respond(req, legacy=None, root=None):
     if not isinstance(req, dict) or req.get("jsonrpc") != "2.0" or not isinstance(req.get("method"), str):
         return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid request"}}
     if "id" not in req:
         return None
     use_legacy = LEGACY_MODE if legacy is None else bool(legacy)
+    eff_root = Path(root).resolve() if root is not None else CLI_ROOT
     method = req["method"]
     params = req.get("params", {})
     out = {"jsonrpc": "2.0", "id": req["id"]}
@@ -256,6 +263,7 @@ def respond(req, legacy=None):
                         else:
                             result = sdk.eval_code_mode_isolated(
                                 code,
+                                root=eff_root,
                                 apply=True,
                                 force_steal=False,
                                 profile=prof,
@@ -266,6 +274,7 @@ def respond(req, legacy=None):
                     else:
                         result = sdk.eval_code_mode_isolated(
                             code,
+                            root=eff_root,
                             apply=False,
                             force_steal=force_steal_flag,
                             profile=prof,

@@ -1,0 +1,116 @@
+{
+  "bundles": {
+    "default": {
+      "clipCount": 14,
+      "compressedBytes": 287950,
+      "resource": "res://.cooked/Anims/Orc_Troll/default.anim.res"
+    }
+  },
+  "characterId": "Orc_Troll",
+  "clips": {
+    "HitBack": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 3200,
+      "loop": false,
+      "tracks": 112
+    },
+    "HitFront": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 3200,
+      "loop": false,
+      "tracks": 109
+    },
+    "Idle": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 2000,
+      "loop": false,
+      "tracks": 84
+    },
+    "KnockedDown": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 2000,
+      "loop": false,
+      "tracks": 84
+    },
+    "Roar": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 2840,
+      "loop": false,
+      "tracks": 85
+    },
+    "Run": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 1280,
+      "loop": false,
+      "tracks": 103
+    },
+    "SlamOne": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 3240,
+      "loop": false,
+      "tracks": 104
+    },
+    "SlamTwo": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 2720,
+      "loop": false,
+      "tracks": 83
+    },
+    "StandUp": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 2000,
+      "loop": false,
+      "tracks": 84
+    },
+    "SwingFront": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 2280,
+      "loop": false,
+      "tracks": 86
+    },
+    "SwingLeft": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 2200,
+      "loop": false,
+      "tracks": 99
+    },
+    "SwingRight": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 2160,
+      "loop": false,
+      "tracks": 91
+    },
+    "Swipe": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 2720,
+      "loop": false,
+      "tracks": 79
+    },
+    "Walk": {
+      "bundle": "default",
+      "compressedBytes": 20568,
+      "durationMs": 2000,
+      "loop": false,
+      "tracks": 105
+    }
+  },
+  "cookedModelBytes": 2313578,
+  "format": "MotionGraph",
+  "kind": "Clips",
+  "modelScene": "res://.cooked/Models/Orc_Troll/model.scn",
+  "rawGlbBytes": 4907812,
+  "version": 1
+}

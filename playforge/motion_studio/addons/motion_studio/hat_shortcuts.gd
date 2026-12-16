@@ -36,6 +36,9 @@ const LAYOUT_PRESETS := [
 const SHORTCUTS := [
 	# Global / File / Edit
 	{"key": "F1", "component": "Global", "action": "Keyboard Shortcuts / User Guide", "ko": "단축키 목록 열기"},
+	{"key": "F11", "component": "Global", "action": "Expand / Restore 3D Viewport", "ko": "3D 뷰포트 크게 보기 토글"},
+	{"key": "Shift+F11", "component": "Global", "action": "Maximize / Distraction-Free View", "ko": "모션 스튜디오 전체 크게 보기 토글"},
+	{"key": "Ctrl+Shift+U", "component": "Global", "action": "UnDock / Dock to Main Viewport Tab", "ko": "에디터 메인 뷰포트 탭 UnDock(별도 창 분리) / 다시 도킹"},
 	{"key": "Ctrl+N", "component": "Global", "action": "File > New Project / Map", "ko": "새 맵 생성"},
 	{"key": "Ctrl+O", "component": "Global", "action": "File > Open", "ko": "작업 이력 열기"},
 	{"key": "Ctrl+S", "component": "Global", "action": "File > Save Modified", "ko": "작업 이력 저장"},
@@ -114,7 +117,7 @@ static func show_dialog(parent: Node) -> AcceptDialog:
 		return existing
 	var dialog := AcceptDialog.new()
 	dialog.name = "HatShortcutDialog"
-	dialog.title = "Havok Animation Tool (HAT 2015.1)  ·  Keyboard Shortcuts & Controls (F1)"
+	dialog.title = "MotionStudio  ·  Keyboard Shortcuts & Controls (F1)"
 	dialog.ok_button_text = "닫기"
 	parent.add_child(dialog)
 

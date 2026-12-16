@@ -1,0 +1,321 @@
+{
+  "cursor": 24,
+  "steps": [
+    {
+      "arguments": {},
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_floor"
+    },
+    {
+      "arguments": {},
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_lighting"
+    },
+    {
+      "arguments": {},
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_camera"
+    },
+    {
+      "arguments": {
+        "asset": "Hero"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_character"
+    },
+    {
+      "arguments": {
+        "op": "clear"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "hand_left": "LeftArmPalm",
+        "hand_right": "RightArmPalm",
+        "height": 0.05,
+        "left": "LeftLegFoot",
+        "op": "rig",
+        "right": "RightLegFoot",
+        "torso": "Ribcage",
+        "weight": 0.85
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "enabled": true,
+        "op": "script_config",
+        "path": "res://scripts/hero_behavior.gd"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "WeaponDrawn",
+        "name": "WeaponDrawn",
+        "op": "variable",
+        "type": "bool",
+        "value": true
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Idle",
+        "name": "Idle",
+        "op": "state",
+        "x": -200.0,
+        "y": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Idle",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Idle",
+        "slot": "Idle"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "id": "IdleSword",
+        "name": "IdleSword",
+        "op": "state",
+        "x": 40.0,
+        "y": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IdleSword",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "IdleSword",
+        "slot": "IdleSword"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "id": "SwordAttack0",
+        "name": "SwordAttack0",
+        "op": "state",
+        "x": 280.0,
+        "y": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordAttack0",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "SwordAttack0",
+        "slot": "SwordAttack0"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "id": "IdleSword",
+        "op": "start"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.17,
+        "from": "IdleSword",
+        "id": "Sheath",
+        "key": "Q",
+        "op": "link",
+        "priority": 20,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.17,
+        "from": "Idle",
+        "id": "Draw",
+        "key": "Q",
+        "op": "link",
+        "priority": 20,
+        "to": "IdleSword",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.08,
+        "from": "IdleSword",
+        "id": "Slash",
+        "key": "F",
+        "op": "link",
+        "priority": 25,
+        "to": "SwordAttack0",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.16,
+        "from": "SwordAttack0",
+        "id": "SlashDone",
+        "op": "link",
+        "priority": 15,
+        "to": "IdleSword",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "asset": "",
+        "bone": "RightArmPalm",
+        "enabled_var": "WeaponDrawn",
+        "id": "HeroSword",
+        "offset": [
+          0.02,
+          0.0,
+          -0.22
+        ],
+        "op": "attachment",
+        "ragdoll_detach": false,
+        "rotation": [
+          15,
+          0,
+          0
+        ],
+        "scale": 1.0,
+        "shape": "sword"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "asset": "",
+        "bone": "SheathBack",
+        "enabled_var": "",
+        "id": "Scabbard",
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "op": "attachment",
+        "ragdoll_detach": false,
+        "rotation": [
+          180,
+          0,
+          20
+        ],
+        "scale": 1,
+        "shape": "scabbard"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    }
+  ],
+  "theme": {
+    "color": "65ffcf",
+    "label": "MotionStudio",
+    "seconds": 1.6,
+    "tips": {
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "stop": "편집 위치로 돌아갑니다.",
+      "zoom": "카메라 거리를 바꿉니다."
+    }
+  },
+  "version": 3
+}

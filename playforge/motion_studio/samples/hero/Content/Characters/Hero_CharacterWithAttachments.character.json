@@ -1,0 +1,73 @@
+{
+  "asset": "Hero",
+  "attachments": {
+    "HeroSword": {
+      "anim_clip": "",
+      "asset": "",
+      "bone": "RightArmPalm",
+      "enabled_var": "WeaponDrawn",
+      "offset": [
+        0.02,
+        0,
+        -0.22
+      ],
+      "ragdoll_detach": false,
+      "rotation": [
+        15,
+        0,
+        0
+      ],
+      "scale": 1,
+      "shape": "sword"
+    },
+    "Scabbard": {
+      "anim_clip": "",
+      "asset": "",
+      "bone": "SheathBack",
+      "enabled_var": "",
+      "offset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ragdoll_detach": false,
+      "rotation": [
+        180,
+        0,
+        20
+      ],
+      "scale": 1,
+      "shape": "scabbard"
+    }
+  },
+  "bindings": {
+    "Idle": "Idle",
+    "IdleSword": "IdleSword",
+    "SwordAttack0": "SwordAttack0"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "IdleSword": "IdleSword",
+    "SwordAttack0": "SwordAttack0"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_characterwithattachments",
+  "kind": "Character",
+  "name": "Hero_CharacterWithAttachments",
+  "ragdoll": null,
+  "rig": {
+    "hand_left": "LeftArmPalm",
+    "hand_right": "RightArmPalm",
+    "height": 0.05,
+    "left": "LeftLegFoot",
+    "op": "rig",
+    "right": "RightLegFoot",
+    "torso": "Ribcage",
+    "weight": 0.85
+  },
+  "script": "res://scripts/hero_behavior.gd",
+  "skeleton": "sk_hero",
+  "st": "st_hero_characterwithattachments",
+  "version": 1
+}

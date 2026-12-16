@@ -2,7 +2,7 @@
 extends RefCounted
 
 const ROOT := "res://.local-assets/"
-const Controller = preload("res://runtime/locomotion.gd")
+const Controller = preload("res://addons/motion_studio/runtime/locomotion.gd")
 var error := ""
 var manifest: Dictionary
 var actor
@@ -11,8 +11,8 @@ var bindings := {}
 var imported_clips := {}
 var asset_hashes := {}
 var skeleton_path: NodePath = ^"Model/Skeleton3D"
-var assets := preload("res://runtime/native_scene_assets.gd").new()
-const Graph = preload("res://runtime/motion_graph.gd")
+var assets := preload("res://addons/motion_studio/runtime/native_scene_assets.gd").new()
+const Graph = preload("res://addons/motion_studio/runtime/motion_graph.gd")
 
 func slots() -> Array:
 	return actor.graph.nodes.keys() if actor else Graph.DEFAULTS
@@ -60,7 +60,7 @@ func attach_rig(digest: String) -> bool:
 	if not FileAccess.file_exists(path) or FileAccess.get_sha256(path)!=digest:
 		error = "해당 물리 리그가 없거나 파일이 변경되었습니다."
 		return false
-	var rig := preload("res://runtime/physics_rig.gd").new()
+	var rig := preload("res://addons/motion_studio/runtime/physics_rig.gd").new()
 	error = rig.load_profile(path)
 	if error: return false
 	var next: Dictionary = actor.graph.duplicate(true)
@@ -281,6 +281,8 @@ func add_actor(world: Node3D, asset: String) -> bool:
 		error = "캐릭터 리그 데이터를 읽을 수 없습니다."
 		return false
 	asset_hashes["visual_assets.json"] = FileAccess.get_sha256(path)
+	imported_clips.clear()
+	skeleton_path = ^"Model/Skeleton3D"
 	manifest = data
 	var character := Controller.new()
 	character.controlled = true
@@ -478,6 +480,8 @@ func swap_character_rig(world: Node3D, asset_name: String) -> bool:
 	old_actor.free()
 	actor = null
 	bindings.clear()
+	imported_clips.clear()
+	skeleton_path = ^"Model/Skeleton3D"
 	if not add_actor(world, asset_name):
 		return false
 	actor.graph = saved_graph
@@ -508,6 +512,13 @@ func swap_character_rig(world: Node3D, asset_name: String) -> bool:
 			bind_motion(str(slot), chosen)
 	if was_running:
 		actor.start()
+	else:
+		var start_slot: String = str(saved_graph.get("start", ""))
+		var player: AnimationPlayer = actor.get_node_or_null("AnimationPlayer")
+		if player and start_slot != "" and player.has_animation(start_slot):
+			player.play(start_slot)
+			player.seek(0.0, true)
+			player.pause()
 	return true
 
 func add_camera(world: Node3D):
@@ -609,7 +620,7 @@ func load_cooked_character(world: Node3D, char_res_path: String) -> bool:
 
 # Loads Authoring MotionFlow v6 text SSOT (*.character.json + *.st.json + *.layout.json + *.ragdoll.json).
 func load_v6_character(world: Node3D, char_json_path: String) -> Dictionary:
-	const Codec = preload("res://runtime/motion_v6_codec.gd")
+	const Codec = preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
 	var cb := FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(char_json_path))
 	var cr := Codec.validate_raw_bytes(cb)
 	if not cr.ok:

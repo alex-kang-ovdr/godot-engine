@@ -10,8 +10,7 @@ config_version=5
 
 [application]
 
-config/name="랠리온 | Rally On"
-run/main_scene="res://examples/tennis/main.tscn"
+config/name="MotionStudio"
 config/features=PackedStringArray("4.8")
 
 [display]
@@ -22,15 +21,10 @@ window/size/window_width_override=1280
 window/size/window_height_override=800
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
-window/stretch/scale_mode="fractional"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/motion_history/plugin.cfg")
-
-[motion_studio]
-
-history="RallyPlayer.json"
+enabled=PackedStringArray("res://addons/motion_studio/plugin.cfg")
 
 [rendering]
 

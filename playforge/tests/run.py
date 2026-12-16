@@ -24,6 +24,12 @@ TESTS_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = TESTS_DIR / "project"
 ANIMATION_PROJECT = TESTS_DIR.parent / "animation_studio"
 MOTION_PROJECT = TESTS_DIR.parent / "motion_studio"
+MOTION_SAMPLES = MOTION_PROJECT / "samples"
+MOTION_SAMPLE_HERO = MOTION_SAMPLES / "hero"
+MOTION_SAMPLE_NINJA = MOTION_SAMPLES / "ninja"
+MOTION_SAMPLE_SOLDIER = MOTION_SAMPLES / "soldier"
+MOTION_SAMPLE_RALLY_ON = MOTION_SAMPLES / "rally_on"
+MOTION_SAMPLE_HAVOK = MOTION_SAMPLES / "havok_demos"
 REPO_ROOT = TESTS_DIR.parent.parent
 RESULTS_DIR = TESTS_DIR / "results"
 DEFAULT_BIN = REPO_ROOT / "bin" / "godot.windows.editor.x86_64.console.exe"
@@ -72,17 +78,20 @@ SUITES = [
     ("animation_gallery", "res://tests/animation_gallery.gd", ["--fixed-fps", "60"], [], 120, "Animation Studio", ANIMATION_PROJECT),
     ("animation_pose_parity", "res://tests/native_parity.gd", ["--fixed-fps", "60"], [], 30, "Animation Studio", ANIMATION_PROJECT),
     ("animation_compressed_parity", "res://tests/native_parity.gd", ["--fixed-fps", "60"], ["--compressed"], 30, "Animation Studio", ANIMATION_PROJECT),
-    ("motion_studio_ball_simulator", "res://tests/ball_simulator.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio RallyOn BallSimulator A/B", MOTION_PROJECT),
-    ("motion_studio_rally_tools", "res://tests/rally_tools.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio RallyOn Drills & Highlight Replay", MOTION_PROJECT),
-    ("motion_studio_tennis", "res://tests/tennis.gd", ["--fixed-fps", "60"], [], 120, "Motion Studio RallyOn Singles Match & Motion States", MOTION_PROJECT),
-    ("motion_studio_replay", "res://tools/replay_history.gd", ["--fixed-fps", "60"], ["RallyPlayer.json", "--exit"], 60, "Motion Studio RallyPlayer 75-Step History Replay", MOTION_PROJECT),
-    ("motion_studio_hat_parity", "res://tests/hat_parity.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio HAS/HAT 2015.1 StateMachine/Viewer/Timeline/Record/Shortcuts Parity", MOTION_PROJECT),
-    ("motion_studio_has_pie_live_link", "res://tests/has_pie_live_link.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio HAS Runtime Parity + Multi-Instance/Multi-Studio PIE Live Link", MOTION_PROJECT),
-    ("motion_studio_document_ssot", "res://tests/document_ssot_sync.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio Save-Point SSOT, Per-File Collab Lock, Unlock Request, Force Steal & Idle Auto-Release", MOTION_PROJECT),
-    ("motion_studio_havok_demos_parity", "res://tests/havok_demos_parity.gd", ["--fixed-fps", "60"], [], 90, "HAS/HAT 2015.1 Hero, Ninja, Soldier Reconstructed Demos & UI/UX Parity", MOTION_PROJECT),
-    ("motion_studio_hero_tutorials", "res://tests/hero_tutorials_and_layout.gd", ["--fixed-fps", "60"], [], 120, "HAT Hero 01..12 Tutorial Behaviors, PoseMirror/LookAt/Nested Refs & Zero-Margin 2x Layout", MOTION_PROJECT),
-    ("motion_studio_havok_toolassets_full", "res://tests/havok_toolassets_full_parity.gd", ["--fixed-fps", "60"], [], 180, "All 10 Havok ToolAssets Projects x 54 Behaviors Full Parity & Authoring UI", MOTION_PROJECT),
-    ("motion_studio_v6_and_cook", "res://tests/motionflow_v6_and_cook.gd", ["--fixed-fps", "60"], [], 180, "MotionFlow v6 Authoring SSOT, Godot Native .res Cook, Take v4 & Split PCK Parity", MOTION_PROJECT),
+    ("motion_studio_ball_simulator", "res://tests/ball_simulator.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio RallyOn BallSimulator A/B", MOTION_SAMPLE_RALLY_ON),
+    ("motion_studio_rally_tools", "res://tests/rally_tools.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio RallyOn Drills & Highlight Replay", MOTION_SAMPLE_RALLY_ON),
+    ("motion_studio_tennis", "res://tests/tennis.gd", ["--fixed-fps", "60"], [], 120, "Motion Studio RallyOn Singles Match & Motion States", MOTION_SAMPLE_RALLY_ON),
+    ("motion_studio_replay", "res://addons/motion_studio/tools/replay_history.gd", ["--fixed-fps", "60"], ["RallyPlayer.json", "--exit"], 60, "Motion Studio RallyPlayer 75-Step History Replay", MOTION_SAMPLE_RALLY_ON),
+    ("motion_studio_hat_parity", "res://tests/hat_parity.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio StateMachine/Viewer/Timeline/Record/Shortcuts Parity", MOTION_SAMPLE_RALLY_ON),
+    ("motion_studio_has_pie_live_link", "res://tests/has_pie_live_link.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio Runtime Parity + Multi-Instance/Multi-Studio PIE Live Link", MOTION_SAMPLE_RALLY_ON),
+    ("motion_studio_document_ssot", "res://tests/document_ssot_sync.gd", ["--fixed-fps", "60"], [], 60, "Motion Studio Save-Point SSOT, Per-File Collab Lock, Unlock Request, Force Steal & Idle Auto-Release", MOTION_SAMPLE_RALLY_ON),
+    ("motion_studio_hero_tutorials", "res://tests/hero_tutorials_and_layout.gd", ["--fixed-fps", "60"], [], 120, "Hero Sample Project (23 Behaviors, PoseMirror/LookAt/Nested Refs & Layout)", MOTION_SAMPLE_HERO),
+    ("motion_studio_ninja_parity", "res://tests/ninja_demo_parity.gd", ["--fixed-fps", "60"], [], 120, "Ninja Sample Project (16 Behaviors, HandIK, 4-Way Move, Ragdoll Detach & PoseMatching)", MOTION_SAMPLE_NINJA),
+    ("motion_studio_soldier_parity", "res://tests/soldier_demo_parity.gd", ["--fixed-fps", "60"], [], 90, "Soldier Sample Project (2 Behaviors, Multi-Layer Upper Body & GDScript Hooks)", MOTION_SAMPLE_SOLDIER),
+    ("motion_studio_havok_toolassets_full", "res://tests/havok_toolassets_full_parity.gd", ["--fixed-fps", "60"], [], 180, "Havok Demos Sample Project (7 Demo Groups x 15 Behaviors Parity & Authoring UI)", MOTION_SAMPLE_HAVOK),
+    ("motion_studio_v6_and_cook", "res://tests/motionflow_v6_and_cook.gd", ["--fixed-fps", "60"], [], 180, "MotionFlow v6 Authoring SSOT, Godot Native .res Cook, Take v4 & Split PCK Parity", MOTION_SAMPLE_HAVOK),
+    ("motion_studio_runtime_link_spec", "res://addons/motion_studio/tools/runtime_link_spec_test.gd", ["--fixed-fps", "60"], [], 90, "Motion Studio Common Spec: Dev Standalone 2-Process Read-Only Runtime Link, GUID/Name/Link Matching, OOO Seq, Unsaved Protection & Skeleton 3D Limit", MOTION_SAMPLE_HERO),
+    ("motion_studio_kawaii_physics", "res://addons/motion_studio/tools/kawaii_physics_test.gd", ["--fixed-fps", "60"], [], 90, "KawaiiPhysics SkeletonModifier3D Port, UE v6 graph.modifiers.json, 3 Skinned GLB Samples, X-Ray/Heatmap/Wireframe View Modes & DevOnly Gate", MOTION_PROJECT),
 ]
 
 # 실행으로 관찰할 수 없는 패치(빌드 플래그 등)는 소스에 표식이 남아 있는지만 확인한다.
@@ -122,8 +131,12 @@ def resolve_godot(arg: str | None) -> Path:
     return DEFAULT_BIN
 
 
+def _is_motion_project(project_dir: Path) -> bool:
+    return project_dir == MOTION_PROJECT or MOTION_PROJECT in project_dir.parents
+
+
 def resolve_project_godot(godot: Path, project_dir: Path) -> Path:
-    if project_dir == MOTION_PROJECT:
+    if _is_motion_project(project_dir):
         env_motion = os.environ.get("GODOT_MOTION_BIN")
         if env_motion:
             return Path(env_motion).resolve()
@@ -140,10 +153,15 @@ def git_head() -> str:
         return ""
 
 
-def run_suite(godot: Path, name: str, scene: str, engine_args: list[str], user_args: list[str], timeout: int, project_dir: Path = PROJECT_DIR) -> dict:
+def run_suite(godot: Path, name: str, scene: str, engine_args: list[str], user_args: list[str], timeout: int, project_dir: Path = PROJECT_DIR, rhi: str | None = None) -> dict:
     godot = resolve_project_godot(godot, project_dir)
     entry = ["--script", scene] if scene.endswith(".gd") else [scene]
-    cmd = [str(godot), "--headless", *engine_args, "--path", str(project_dir), *entry]
+    render_args: list[str]
+    if rhi:
+        render_args = [] if rhi == "default" else ["--rendering-driver", rhi]
+    else:
+        render_args = ["--headless"]
+    cmd = [str(godot), *render_args, *engine_args, "--path", str(project_dir), *entry]
     if user_args:
         cmd += ["--", *user_args]
     t0 = time.monotonic()
@@ -167,7 +185,7 @@ def run_suite(godot: Path, name: str, scene: str, engine_args: list[str], user_a
                 records.append(json.loads(line[len(PREFIX):]))
             except json.JSONDecodeError:
                 records.append({"status": "FAIL", "test": "unparseable_output", "detail": line})
-    if project_dir == MOTION_PROJECT and not records:
+    if _is_motion_project(project_dir) and not records:
         for line in out.splitlines():
             s = line.strip()
             if s.startswith("PASS: "):
@@ -271,13 +289,14 @@ def main() -> int:
     ap.add_argument("--quick", action="store_true", help="skip the ~30 s hide-budget exhaustion check")
     ap.add_argument("--only", help="comma-separated suite names")
     ap.add_argument("--repeat", type=int, default=1, help="run every suite N times (stability)")
+    ap.add_argument("--rhi", choices=["default", "opengl3", "vulkan", "d3d12"], help="run with real GPU RHI rendering instead of --headless")
     ap.add_argument("--output", default=str(RESULTS_DIR / "latest.json"))
     args = ap.parse_args()
 
     godot = resolve_godot(args.godot)
     only = set(args.only.split(",")) if args.only else None
     motion_only = bool(only) and all(
-        any(s[0] == name and len(s) > 6 and s[6] == MOTION_PROJECT for s in SUITES)
+        any(s[0] == name and len(s) > 6 and _is_motion_project(s[6]) for s in SUITES)
         for name in only
     )
     if motion_only and not godot.is_file():
@@ -309,8 +328,9 @@ def main() -> int:
             n = 2 if name == "jolt_determinism" and args.repeat == 1 else 1
             for k in range(n):
                 label = name if (rep == 0 and k == 0) else f"{name}#{rep * n + k + 1}"
-                print(f"[run] {label} ...", flush=True)
-                r = run_suite(godot, name, scene, eargs, uargs, timeout, *project)
+                print(f"[run] {label}{' (RHI=' + args.rhi + ')' if args.rhi else ''} ...", flush=True)
+                pdir = project[0] if project else PROJECT_DIR
+                r = run_suite(godot, name, scene, eargs, uargs, timeout, pdir, rhi=args.rhi)
                 r["label"] = label
                 r["guards"] = guards
                 results.append(r)

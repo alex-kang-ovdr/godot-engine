@@ -12,7 +12,7 @@ extends Window
 # - HAT Selection Shortcuts: Ctrl+A (All), Shift+A (States), Ctrl+Shift+A (Transitions),
 #   Delete / Shift+Delete
 
-const Graph = preload("res://runtime/motion_graph.gd")
+const Graph = preload("res://addons/motion_studio/runtime/motion_graph.gd")
 const HatShortcuts = preload("hat_shortcuts.gd")
 
 enum ViewMode { GRAPH, FLOW }
@@ -429,7 +429,7 @@ func button(parent: Control, caption: String, callback: Callable, tip := ""):
 
 func _ready():
 	get_tree().physics_frame.connect(sample_previous_tick)
-	title = "MotionStudio   /   HAT Behavior Editor"
+	title = "MotionStudio   /   Behavior Editor"
 	min_size = Vector2i(730, 490)
 	size = Vector2i(1040, 680)
 	visible = false

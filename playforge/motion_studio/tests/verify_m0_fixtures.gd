@@ -3,7 +3,7 @@ extends SceneTree
 # Godot 4.8 headless verifier for MotionFlow M0 Golden Fixtures (tests/m0_fixtures/).
 # Ensures MotionV6Codec matches Python SDK & Unreal interchange contract byte-for-byte.
 
-const Codec := preload("res://runtime/motion_v6_codec.gd")
+const Codec := preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
 
 func _initialize() -> void:
 	run.call_deferred()
