@@ -1,0 +1,1178 @@
+{
+ "ABP_Chain_BoneSubDivision/SkeletalMeshComponent0": {
+  "abp": "ABP_Chain_BoneSubDivision_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "ABP_Chain_KawaiiPhysics_Collision_World2/SkeletalMeshComponent0": {
+  "abp": "ABP_Chain_Collision_World_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "ABP_Chain_SharedCollision_Target/SkeletalMeshComponent0": {
+  "abp": "ABP_Chain_SharedCollision_Target_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "ABP_Chain_SharedCollision_Target2/SkeletalMeshComponent0": {
+  "abp": "ABP_Chain_SharedCollision_Target_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "ABP_GC_AnimDynamics/SkeletalMeshComponent0": {
+  "abp": "ABP_GC_AnimDynamics_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.371283791118944,
+  "err_f120_cm": 0.526520426610817,
+  "rate": 1.0,
+  "start_offset_s": 0.0000000238418577103161
+ },
+ "ABP_GC_AnimNodeFunction/SkeletalMeshComponent0": {
+  "abp": "ABP_GC_AnimNodeFunction_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000494402285074085,
+  "err_f120_cm": 1.6881428182976,
+  "rate": 0.25,
+  "start_offset_s": 0.341666690508525
+ },
+ "ABP_GC_ControlAlpha/SkeletalMeshComponent0": {
+  "abp": "ABP_GC_ControlAlpha_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.19634150003136,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "ABP_GC_SharedCollisionSource/SkeletalMeshComponent0": {
+  "abp": "ABP_GC_SharedCollisionSource_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.69982221168189,
+  "rate": 0.25,
+  "start_offset_s": 0.341666690508525
+ },
+ "ABP_GC_SourceType_AnimNode2/SkeletalMeshComponent0": {
+  "abp": "ABP_GC_SourceType_AnimNode_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.69982221168189,
+  "rate": 0.25,
+  "start_offset_s": 0.341666690508525
+ },
+ "ABP_GC_SourceType_AnimNode3/SkeletalMeshComponent0": {
+  "abp": "ABP_GC_SourceType_AnimNode_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.69982221168189,
+  "rate": 0.25,
+  "start_offset_s": 0.341666690508525
+ },
+ "ABP_GC_SourceType_DataAsset2/SkeletalMeshComponent0": {
+  "abp": "ABP_GC_SourceType_DataAsset_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.69982221168189,
+  "rate": 0.25,
+  "start_offset_s": 0.341666690508525
+ },
+ "ABP_GC_SourceType_PhysicsAsset2/SkeletalMeshComponent0": {
+  "abp": "ABP_GC_SourceType_PhysicsAsset_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.69982221168189,
+  "rate": 0.25,
+  "start_offset_s": 0.341666690508525
+ },
+ "ABP_GrayChan_UseTemplate2/SkeletalMeshComponent0": {
+  "abp": "ABP_GC_UseTemplate_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000488476496297521,
+  "err_f120_cm": 1.81582201321811,
+  "rate": 0.25,
+  "start_offset_s": 0.341666690508525
+ },
+ "ABP_GrayChan_UseTemplate_Override2/SkeletalMeshComponent0": {
+  "abp": "ABP_GC_UseTemplate_Override_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493280474990163,
+  "err_f120_cm": 1.70400810259633,
+  "rate": 0.25,
+  "start_offset_s": 0.341666690508525
+ },
+ "ABP_Kano_KawaiiPhysics/SkeletalMeshComponent0": {
+  "abp": "ABP_Kano_KawaiiPhysics_C",
+  "anim": "kano_run_cycle_for_UE",
+  "err_f060_cm": 0.0000507770191874822,
+  "err_f120_cm": 4.23606357514517,
+  "rate": 2.0,
+  "start_offset_s": 0.466666634877523
+ },
+ "ABP_Kano_KawaiiPhysics2/SkeletalMeshComponent0": {
+  "abp": "ABP_Kano_KawaiiPhysics_C",
+  "anim": "kano_run_cycle_for_UE",
+  "err_f060_cm": 0.0000507770191874822,
+  "err_f120_cm": 4.23606357514517,
+  "rate": 2.0,
+  "start_offset_s": 0.466666634877523
+ },
+ "ABP_Kano_KawaiiPhysics3/SkeletalMeshComponent0": {
+  "abp": "ABP_Kano_KawaiiPhysics_C",
+  "anim": "kano_run_cycle_for_UE",
+  "err_f060_cm": 0.0000507770191874822,
+  "err_f120_cm": 4.23606357514517,
+  "rate": 2.0,
+  "start_offset_s": 0.466666634877523
+ },
+ "ABP_Skirt_ExternalForce2/SkeletalMeshComponent0": {
+  "abp": "ABP_Skirt_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.00000298023223876953,
+  "err_f120_cm": 0.00000298023223876953,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "ABP_Skirt_SyncBone2/SkeletalMeshComponent0": {
+  "abp": "ABP_Skirt_SyncBone_C",
+  "anim": "A_CheckSkirt",
+  "err_f060_cm": 0.0000347377564954658,
+  "err_f120_cm": 0.0116013894214007,
+  "rate": 1.5,
+  "start_offset_s": 20.4541660308838
+ },
+ "ABP_Skirt_SyncBone3/SkeletalMeshComponent0": {
+  "abp": "ABP_Skirt_SyncBone_C",
+  "anim": "A_CheckSkirt",
+  "err_f060_cm": 0.0000347377564954658,
+  "err_f120_cm": 0.0116013894214007,
+  "rate": 1.5,
+  "start_offset_s": 20.4541660308838
+ },
+ "ABP_Skirt_SyncBone4/SkeletalMeshComponent0": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "A_CheckSkirt",
+  "err_f060_cm": 0.0000359630358101271,
+  "err_f120_cm": 0.00928928436773428,
+  "rate": 1.5,
+  "start_offset_s": 20.4541660308838
+ },
+ "AS_CheckSkirt4/S_Skirt": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "A_CheckSkirt",
+  "err_f060_cm": 0.0000412777465423157,
+  "err_f120_cm": 3.78089209554313,
+  "rate": 0.25,
+  "start_offset_s": 4.90833333333336
+ },
+ "AS_CheckSkirt5/S_Skirt": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "A_CheckSkirt",
+  "err_f060_cm": 0.0000412777465423157,
+  "err_f120_cm": 3.78089209554313,
+  "rate": 0.25,
+  "start_offset_s": 4.90833333333336
+ },
+ "AS_CheckSkirt6/S_Skirt": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "A_CheckSkirt",
+  "err_f060_cm": 0.0000412777465423157,
+  "err_f120_cm": 3.78089209554313,
+  "rate": 0.25,
+  "start_offset_s": 4.90833333333336
+ },
+ "BP GC Basic/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 7.22143856038728,
+  "err_f120_cm": 0.0000472734501386185,
+  "rate": 1.0,
+  "start_offset_s": 0.0000000238418577103161
+ },
+ "BP_Chain/SkeletalMesh": {
+  "abp": "ABP_Chain_AnimDynamics_C",
+  "anim": "",
+  "err_f060_cm": 19.9735322811951,
+  "err_f120_cm": 8.78532909167309,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain2/SkeletalMesh": {
+  "abp": "",
+  "anim": "",
+  "err_f060_cm": 35.7009714275288,
+  "err_f120_cm": 42.1007912050906,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain3/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain5/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain6/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic10/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic11/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic12/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic13/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic14/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic15/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic16/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic17/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic18/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic19/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic2/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic20/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic21/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic22/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic23/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic24/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic25/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic26/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic27/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic28/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic29/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic3/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic30/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic31/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic32/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic33/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic34/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic35/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic36/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic37/SkeletalMesh": {
+  "abp": "ABP_Chain_UseBoneLengthRate_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic38/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic39/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic4/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic5/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic6/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic7/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic8/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_Chain_Basic9/SkeletalMesh": {
+  "abp": "ABP_Chain_Basic_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GC_Basic/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GC_Basic2/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GC_Basic3/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GC_Basic4/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GC_Basic5/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GC_Basic6/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GC_Basic7/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GC_Basic8/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000608435476465274,
+  "err_f120_cm": 0.000105845174391561,
+  "rate": 1.0,
+  "start_offset_s": 0.566666714350382
+ },
+ "BP_GrayChan_Basic10/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.701662489435876,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic11/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic12/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic13/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic14/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic15/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic16/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic17/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic18/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic19/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic2/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000608435476465274,
+  "err_f120_cm": 0.000105845174391561,
+  "rate": 1.0,
+  "start_offset_s": 0.566666714350382
+ },
+ "BP_GrayChan_Basic20/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic21/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic22/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic23/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic24/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic25/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic26/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic27/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic28/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic29/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic3/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000608435476465274,
+  "err_f120_cm": 0.000105845174391561,
+  "rate": 1.0,
+  "start_offset_s": 0.566666714350382
+ },
+ "BP_GrayChan_Basic30/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic31/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic32/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic33/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic34/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic35/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic36/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 0.0000615328141066129,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "BP_GrayChan_Basic4/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000608435476465274,
+  "err_f120_cm": 0.000105845174391561,
+  "rate": 1.0,
+  "start_offset_s": 0.566666714350382
+ },
+ "BP_GrayChan_Basic5/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000608435476465274,
+  "err_f120_cm": 0.000105845174391561,
+  "rate": 1.0,
+  "start_offset_s": 0.566666714350382
+ },
+ "BP_GrayChan_Basic6/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 7.60920693906063,
+  "err_f120_cm": 3.33850829155298,
+  "rate": 1.0,
+  "start_offset_s": 0.566666714350382
+ },
+ "BP_GrayChan_Basic7/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000608435476465274,
+  "err_f120_cm": 0.000105845174391561,
+  "rate": 1.0,
+  "start_offset_s": 0.566666714350382
+ },
+ "BP_GrayChan_Basic8/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000608435476465274,
+  "err_f120_cm": 0.000105845174391561,
+  "rate": 1.0,
+  "start_offset_s": 0.566666714350382
+ },
+ "BP_GrayChan_Basic9/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 2.56464069517368,
+  "err_f120_cm": 0.000105845174391561,
+  "rate": 1.0,
+  "start_offset_s": 0.566666714350382
+ },
+ "BP_GrayChan_Default2/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonIdle",
+  "err_f060_cm": 12.7611469658758,
+  "err_f120_cm": 0.00054018266686171,
+  "rate": 1.25,
+  "start_offset_s": 0.124999999999996
+ },
+ "BP_GrayChan_ExternalForce12/SkeletalMesh": {
+  "abp": "ABP_GC_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.0000701100467801133,
+  "err_f120_cm": 0.0000701100467801133,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GrayChan_ExternalForce13/SkeletalMesh": {
+  "abp": "ABP_GC_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.0000701100467801133,
+  "err_f120_cm": 0.0000701100467801133,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GrayChan_ExternalForce14/SkeletalMesh": {
+  "abp": "ABP_GC_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.0000701100467801133,
+  "err_f120_cm": 0.0000701100467801133,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GrayChan_ExternalForce15/SkeletalMesh": {
+  "abp": "ABP_GC_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.0000701100467801133,
+  "err_f120_cm": 0.0000701100467801133,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GrayChan_ExternalForce16/SkeletalMesh": {
+  "abp": "ABP_GC_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.0000701100467801133,
+  "err_f120_cm": 0.0000701100467801133,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GrayChan_ExternalForce17/SkeletalMesh": {
+  "abp": "ABP_GC_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.0000701100467801133,
+  "err_f120_cm": 0.0000701100467801133,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GrayChan_ExternalForce18/SkeletalMesh": {
+  "abp": "ABP_GC_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.0000701100467801133,
+  "err_f120_cm": 0.0000701100467801133,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GrayChan_ExternalForce19/SkeletalMesh": {
+  "abp": "ABP_GC_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.0000701100467801133,
+  "err_f120_cm": 0.0000701100467801133,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GrayChan_ExternalForce20/SkeletalMesh": {
+  "abp": "ABP_GC_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.0000701100467801133,
+  "err_f120_cm": 0.0000701100467801133,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GrayChan_ExternalForce21/SkeletalMesh": {
+  "abp": "ABP_GC_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.0000701100467801133,
+  "err_f120_cm": 0.0000701100467801133,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GrayChan_ExternalForce22/SkeletalMesh": {
+  "abp": "ABP_GC_ExternalForce_C",
+  "anim": "",
+  "err_f060_cm": 0.0000701100467801133,
+  "err_f120_cm": 0.0000701100467801133,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "BP_GrayChan_ResetDynamic2/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonIdle",
+  "err_f060_cm": 12.7611469658758,
+  "err_f120_cm": 0.00054018266686171,
+  "rate": 1.25,
+  "start_offset_s": 0.124999999999996
+ },
+ "BP_GrayChan_WarmUp2/SkeletalMesh": {
+  "abp": "ABP_GC_Basic_C",
+  "anim": "ThirdPersonIdle",
+  "err_f060_cm": 12.7611469658758,
+  "err_f120_cm": 0.00054018266686171,
+  "rate": 1.25,
+  "start_offset_s": 0.124999999999996
+ },
+ "BP_SharedCollisionDemo/SkeletalMesh_Source": {
+  "abp": "ABP_GC_SharedCollisionSource_C",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 7.0428434258086,
+  "err_f120_cm": 0.000122011305927572,
+  "rate": 1.0,
+  "start_offset_s": 0.0000000238418577103161
+ },
+ "BP_SharedCollisionDemo/SkeletalMesh_Target": {
+  "abp": "ABP_Chain_SharedCollision_Target_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "Chain_KawaiiPhysics33/SkeletalMesh": {
+  "abp": "ABP_Chain_Collision_Planar_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "Chain_KawaiiPhysics34/SkeletalMesh": {
+  "abp": "ABP_Chain_Collision_Sphere_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "Chain_KawaiiPhysics35/SkeletalMesh": {
+  "abp": "ABP_Chain_Collision_Capsule_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "Chain_KawaiiPhysics36/SkeletalMesh": {
+  "abp": "ABP_Chain_Collision_Box_C",
+  "anim": "",
+  "err_f060_cm": 0.0,
+  "err_f120_cm": 0.0,
+  "rate": 1.0,
+  "start_offset_s": 0.0
+ },
+ "GrayChan_UsePostProcessABP/SkeletalMeshComponent0": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.19634150003136,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "GrayChan_UsePostProcessABP2/SkeletalMeshComponent0": {
+  "abp": "AnimSequencerInstance",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 7.04283289661088,
+  "err_f120_cm": 0.0000487522070102386,
+  "rate": 1.0,
+  "start_offset_s": 0.0000000238418577103161
+ },
+ "GrayChan_UsePostProcessABP3/SkeletalMeshComponent0": {
+  "abp": "AnimSequencerInstance",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 7.22143856038728,
+  "err_f120_cm": 0.0000472734501386185,
+  "rate": 1.0,
+  "start_offset_s": 0.0000000238418577103161
+ },
+ "SKM_Skirt2/SkeletalMeshComponent0": {
+  "abp": "",
+  "anim": "A_CheckSkirt",
+  "err_f060_cm": 0.000040324464597082,
+  "err_f120_cm": 0.0000403629515917432,
+  "rate": 1.0,
+  "start_offset_s": 20.6458326975505
+ },
+ "ThirdPersonRun3/SkeletalMeshComponent0": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.26536828516735,
+  "err_f120_cm": 0.213443597575917,
+  "rate": 1.0,
+  "start_offset_s": 0.0000000238418577103161
+ },
+ "ThirdPersonRun_SetAlphaConstant/SkeletalMeshComponent0": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.19634150003136,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "ThirdPersonRun_SetAlphaCurve/SkeletalMeshComponent0": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.19634150003136,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "ThirdPersonRun_UseAnimNotify2/SkeletalMeshComponent0": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.19634150003136,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "ThirdPersonRun_UseAnimNotifyState2/SkeletalMeshComponent0": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.19634150003136,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "ThirdPersonRun_UseAnimNotifyState_Filtered2/SkeletalMeshComponent0": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.19634150003136,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "ThirdPersonRun_UseAnimNotify_Filtered3/SkeletalMeshComponent0": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.19634150003136,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "ThirdPersonRun_UseAnimNotify_Filtered4/SkeletalMeshComponent0": {
+  "abp": "AnimSingleNodeInstance",
+  "anim": "ThirdPersonRun",
+  "err_f060_cm": 0.0000493876421899131,
+  "err_f120_cm": 1.19634150003136,
+  "rate": 1.0,
+  "start_offset_s": 0.166666714350383
+ },
+ "test_kano1_Skeleton_AnimBlueprint/SkeletalMeshComponent0": {
+  "abp": "ABP_Kano_SyncBone_C",
+  "anim": "kano_run_cycle_for_UE",
+  "err_f060_cm": 1.33626971981897,
+  "err_f120_cm": 0.683311584525126,
+  "rate": 1.0,
+  "start_offset_s": 1.51249996821086
+ },
+ "test_kano1_Skeleton_AnimBlueprint2/SkeletalMeshComponent0": {
+  "abp": "ABP_Kano_SyncBone_C",
+  "anim": "kano_run_cycle_for_UE",
+  "err_f060_cm": 0.44464661006661,
+  "err_f120_cm": 3.08185650883716,
+  "rate": 2.0,
+  "start_offset_s": 0.47083330154419
+ }
+}
