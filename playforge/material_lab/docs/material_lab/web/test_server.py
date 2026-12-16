@@ -18,6 +18,28 @@ import server
 
 
 class MaterialLabServerTest(unittest.TestCase):
+    def test_compare_only_matching_benchmarks(self):
+        def write(name, **changes):
+            report = dict(run_id="a" * 32, device="Android test", frames=48,
+                          resolution=[960, 540], instanced=True,
+                          items={str(i): {} for i in range(73)})
+            report.update(changes)
+            (self.image_root / name).write_text(json.dumps(report), encoding="utf-8")
+
+        def current():
+            return server.render_api.metrics(self.image_root)
+
+        write("performance.json", device="Windows")
+        write("android-optimized.json")
+        write("android-baseline.json", instanced=False, run_id="b" * 32)
+        self.assertEqual(current()["device"], "Windows")
+        self.assertNotIn("baseline", current())
+        write("android-baseline.json", instanced=False, resolution=[640, 360])
+        self.assertEqual(current()["device"], "Windows")
+        write("android-baseline.json", instanced=False)
+        self.assertEqual(current()["device"], "Android test")
+        self.assertEqual(len(current()["baseline"]), 73)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         tmp_path = Path(self.tmp.name)

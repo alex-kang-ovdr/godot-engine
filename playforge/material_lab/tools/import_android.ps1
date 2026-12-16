@@ -16,6 +16,13 @@ foreach ($mode in "baseline","optimized") {
         $report.frames -ne 48 -or (Compare-Object $ids $report.items.PSObject.Properties.Name)) {
         throw "Invalid $mode report"
     }
+    if ($report.run_id -notmatch '^[a-f0-9]{32}$') { throw "Missing benchmark run ID" }
+    if ($mode -eq "baseline") {
+        $baseline = $report
+    } elseif ($baseline.run_id -ne $report.run_id -or $baseline.device -ne $report.device -or
+              ($baseline.resolution -join 'x') -ne ($report.resolution -join 'x')) {
+        throw "Incomplete benchmark pair"
+    }
     foreach ($id in $ids) {
         $row = $report.items.$id
         if ($row.fps -le 0 -or $row.draw_calls -le 0 -or ($row.gpu_samples -gt 0 -and $row.gpu_ms -le 0)) {

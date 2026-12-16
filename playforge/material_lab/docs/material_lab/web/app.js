@@ -295,7 +295,7 @@ function livePanel() {
     '<label>YEBIS <select id="livePost"><option value="0">Off</option><option value="1" selected>Split</option><option value="2">On</option></select></label>' +
     '<label class="heroChoice"><input id="liveHero" type="checkbox"> 스키닝 캐릭터 비교</label><label class="autoChoice"><input id="liveAuto" type="checkbox"> 자동 회전</label></div>' +
     '<p id="liveStatus" class="liveStatus" role="status">프리뷰를 켜면 실제 Godot 프레임을 요청합니다.</p>' +
-    '<section class="liveMetrics"><div class="line"><h3>성능 측정</h3><span id="metricsUpdated">대기 중</span></div><p class="metricsDevice" id="metricsDevice"></p><div id="metricsValues"></div><small>기본 모델 · 후처리 끔 · GPU 중앙값 · 프리뷰 전송 속도와 별도</small></section></section>';
+    '<section class="liveMetrics"><div class="line"><h3>성능 측정</h3><span id="metricsUpdated">대기 중</span></div><p class="metricsDevice" id="metricsDevice"></p><div id="metricsValues"></div><p class="metricsDevice" id="metricsBaseline"></p><small>기본 모델 · 후처리 끔 · GPU 중앙값 · 프리뷰 전송 속도와 별도</small></section></section>';
 }
 
 function stopLive() {
@@ -361,10 +361,15 @@ async function refreshMetrics() {
       $('#engineMetrics').textContent = probe ? (probe.status === 'gpu_pass' ? 'GPU 비교 통과 · ' : '') + probe.summary : '검증 결과 대기 중';
     }
     if (!$('#metricsValues')) return;
-    $('#metricsDevice').textContent = [data.device, data.resolution?.join(' × '), data.frames ? data.frames + '프레임' : ''].filter(Boolean).join(' · ') || '측정 대기 중';
+    $('#metricsDevice').textContent = [data.device, data.instanced ? '일괄 렌더링 테스트' : '', data.resolution?.join(' × '), data.frames ? data.frames + '프레임' : ''].filter(Boolean).join(' · ') || '측정 대기 중';
     $('#metricsUpdated').textContent = data.updated ? new Date(data.updated).toLocaleString('ko-KR') : '미측정';
     const item = data.items?.[selected?.name] || {};
-    $('#metricsValues').innerHTML = [['GPU', item.gpu_ms == null ? '—' : Number(item.gpu_ms).toFixed(2) + ' ms'], ['측정 FPS', item.fps == null ? '—' : fmt(item.fps)], ['Draw calls', item.draw_calls == null ? '—' : fmt(item.draw_calls)], ['상태', item.status || '—']].map(([k,v]) => '<div><small>' + k + '</small><b>' + esc(v) + '</b></div>').join('');
+    const before = data.baseline?.[selected?.name];
+    $('#metricsBaseline').textContent = before
+      ? '기본 방식 · GPU ' + (before.gpu_ms == null ? '미지원' : Number(before.gpu_ms).toFixed(3) + ' ms') +
+        ' · ' + fmt(before.fps) + ' FPS · 드로우콜 ' + fmt(before.draw_calls) + '회'
+      : '동일 실행의 기본 측정값 없음';
+    $('#metricsValues').innerHTML = [['GPU', item.gpu_ms == null ? '—' : Number(item.gpu_ms).toFixed(3) + ' ms'], ['측정 FPS', item.fps == null ? '—' : fmt(item.fps)], ['Draw calls', item.draw_calls == null ? '—' : fmt(item.draw_calls)], ['상태', item.status || '—']].map(([k,v]) => '<div><small>' + k + '</small><b>' + esc(v) + '</b></div>').join('');
   } catch { if ($('#metricsUpdated')) $('#metricsUpdated').textContent = '측정 정보 연결 실패'; }
 }
 

@@ -22,6 +22,7 @@ async function test(browser, mobile) {
   assert.equal((await frame).status(),200);
   await page.waitForFunction(() => document.querySelector('#liveFrame')?.naturalWidth === 640);
   assert((await page.locator('#metricsValues').innerText()).includes('측정 완료'));
+  assert((await page.locator('#metricsBaseline').innerText()).includes('드로우콜'));
   await page.locator('#liveAuto').check();
   await page.waitForFunction(() => !document.querySelector('#liveStatus').textContent.includes('회전 0°'));
   assert(await page.locator('#detail').evaluate(el => el.scrollWidth <= el.clientWidth + 1));

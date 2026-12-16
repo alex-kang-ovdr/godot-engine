@@ -6,6 +6,8 @@ const WARMUP := 20
 const FRAMES := 48
 signal finished(report: Dictionary)
 
+var run_id := Crypto.new().generate_random_bytes(16).hex_encode()
+
 
 func measure(studio: Node3D, destination: String) -> void:
 	var view := studio.get_viewport()
@@ -14,6 +16,7 @@ func measure(studio: Node3D, destination: String) -> void:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	RenderingServer.viewport_set_measure_render_time(rid,true)
 	var report := {
+		"run_id": run_id,
 		"instanced": studio.specimen.instanced,
 		"device": OS.get_name() + " · " + RenderingServer.get_video_adapter_name(),
 		"resolution": [view.size.x,view.size.y],

@@ -50,10 +50,23 @@ def metrics(root):
             return value if isinstance(value, dict) else {}
         except (OSError, ValueError):
             return {}
+    def paired(before, after):
+        return (
+            bool(after.get("run_id"))
+            and all(before.get(k) == after.get(k) for k in ("run_id", "device", "resolution", "frames"))
+            and before.get("instanced") is False and after.get("instanced") is True
+            and isinstance(before.get("items"), dict) and isinstance(after.get("items"), dict)
+            and len(after["items"]) == 73 and before["items"].keys() == after["items"].keys()
+        )
+
+    baseline = read("baseline.json")
     report = read("performance.json")
     device = read("android-optimized.json")
-    if device.get("device","").startswith("Android") and len(device.get("items",{})) == 73:
-        report = device
+    original = read("android-baseline.json")
+    if str(device.get("device", "")).startswith("Android") and paired(original, device):
+        baseline, report = original, device
+    if paired(baseline, report):
+        report["baseline"] = baseline["items"]
     report["engine"] = read("engine_candidates.json")
     if not report["engine"]:
         report["engine"] = json.loads(Path(__file__).resolve().parents[1].joinpath("engine_candidates.json").read_text(encoding="utf-8"))
