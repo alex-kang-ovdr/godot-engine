@@ -27,6 +27,180 @@ const COMPLIANCE_VALUES := {
 	"Fat": 1.0,
 }
 
+# --- Typed modifier records (OVDR-18047 NM port spec 2026-12-17) ---------------------------
+# A record without `type` (or `type: "KawaiiPhysics"`) is a legacy flat Kawaii chain. Any other
+# type (NM.Posture, NM.Balance, NM.PhysicalBalance, NM.CoordinatedBalance, NM.Protect, future
+# types) is kept verbatim in `passthrough` so a load/save round trip never loses or reshapes it.
+const KAWAII_TYPE := "KawaiiPhysics"
+const MAX_STATES := 64
+# Parameter schemas the codec validates. Values stay in UE units in the file (spec section 8);
+# runtime conversion happens where the modifier is built. Types missing here pass through
+# unvalidated except for the common fields (`version`, `states`, `parameters` being a Dictionary).
+const NM_SCHEMAS := {
+	"NM.Protect": {
+		"version": 1,
+		"rootBone": "UpperTorso02",
+		"parameters": {
+			"stiffness": {"default": 30.0, "min": 0.0, "max": 200.0},
+			"damping": {"default": 2.0, "min": 0.0, "max": 20.0},
+			"maxTorque": {"default": 15.0, "min": 0.0, "max": 60.0},
+			"fallSpeed": {"default": 150.0, "min": 0.0, "max": 2000.0},
+		},
+	},
+}
+
+static func is_kawaii_type(t: Variant) -> bool:
+	var s := str(t) if t != null else ""
+	return s == "" or s == KAWAII_TYPE
+
+## Validates an optional `states` field. Absent (null) means "all states".
+## Returns {ok, states: Array[String], error}. `known_states` (name -> true) enables the
+## membership check; leave it empty when the state machine is not at hand.
+static func parse_states(raw: Variant, known_states: Dictionary = {}) -> Dictionary:
+	var out: Array[String] = []
+	if raw == null:
+		return {"ok": true, "states": out, "error": ""}
+	if not (raw is Array):
+		return {"ok": false, "states": out, "error": "states must be an array of state names"}
+	var arr: Array = raw
+	if arr.is_empty():
+		return {"ok": false, "states": out, "error": "states must not be empty (omit the field to run in every state)"}
+	if arr.size() > MAX_STATES:
+		return {"ok": false, "states": out, "error": "states has %d entries (max %d)" % [arr.size(), MAX_STATES]}
+	var seen := {}
+	for item in arr:
+		if not (item is String) or str(item).strip_edges() == "":
+			return {"ok": false, "states": out, "error": "states entries must be non-empty strings"}
+		var s := str(item)
+		if seen.has(s):
+			return {"ok": false, "states": out, "error": "duplicate state '%s' in states" % s}
+		if not known_states.is_empty() and not known_states.has(s):
+			return {"ok": false, "states": out, "error": "unknown state '%s' in states" % s}
+		seen[s] = true
+		out.append(s)
+	return {"ok": true, "states": out, "error": ""}
+
+## State names of a graph.st.json document (states are keyed by id, matched by `name`).
+static func known_states_from_st(st_doc: Dictionary) -> Dictionary:
+	var out := {}
+	var states = st_doc.get("states", {})
+	if states is Dictionary:
+		for sid in states.keys():
+			var s = states[sid]
+			out[str(s.get("name", sid)) if s is Dictionary else str(sid)] = true
+	return out
+
+## True when a modifier with this scope runs in `state` (empty scope = every state).
+static func runs_in(states: Array, state: String) -> bool:
+	return states.is_empty() or states.has(state)
+
+## Spec section 2: weight = runsIn(currentState) ? alpha : 0. Works on normalized Kawaii entries,
+## passthrough entries and raw records alike.
+static func modifier_weight(entry: Dictionary, state: String) -> float:
+	if not bool(entry.get("enabled", true)):
+		return 0.0
+	var states: Array = entry.get("states", []) if entry.get("states") is Array else []
+	return clampf(float(entry.get("alpha", 1.0)), 0.0, 1.0) if runs_in(states, state) else 0.0
+
+## Validates a non-Kawaii record. Returns a list of error strings (empty = valid).
+static func validate_typed_record(guid: String, raw: Dictionary) -> Array[String]:
+	var errs: Array[String] = []
+	var t := str(raw.get("type", ""))
+	var label := "%s (%s)" % [str(raw.get("name", guid)), t]
+	if raw.has("parameters") and not (raw.get("parameters") is Dictionary):
+		errs.append("%s: parameters must be an object" % label)
+		return errs
+	var schema: Dictionary = NM_SCHEMAS.get(t, {})
+	if schema.is_empty():
+		return errs
+	if raw.has("version") and int(raw.get("version")) != int(schema.version):
+		errs.append("%s: unsupported version %s (expected %d)" % [label, str(raw.get("version")), int(schema.version)])
+	var params: Dictionary = raw.get("parameters", {})
+	var defs: Dictionary = schema.parameters
+	for key in params.keys():
+		if not defs.has(key):
+			errs.append("%s: unknown parameter '%s'" % [label, key])
+			continue
+		var v = params[key]
+		if not (v is float or v is int):
+			errs.append("%s: parameter '%s' must be a number" % [label, key])
+			continue
+		var d: Dictionary = defs[key]
+		if float(v) < float(d.min) or float(v) > float(d.max):
+			errs.append("%s: %s=%s is outside %s..%s" % [label, key, str(v), str(d.min), str(d.max)])
+	return errs
+
+## Effective parameters of a typed record: schema defaults overlaid with the file's values.
+## Still UE units; the runtime converts (cm -> m, deg -> rad) when it builds the modifier.
+static func typed_parameters(raw: Dictionary) -> Dictionary:
+	var out := {}
+	var schema: Dictionary = NM_SCHEMAS.get(str(raw.get("type", "")), {})
+	if not schema.is_empty():
+		for key in schema.parameters.keys():
+			out[key] = float(schema.parameters[key].default)
+	var params = raw.get("parameters", {})
+	if params is Dictionary:
+		for key in params.keys():
+			out[key] = params[key]
+	return out
+
+static func _passthrough_entry(guid: String, raw: Dictionary, states: Array[String]) -> Dictionary:
+	var schema: Dictionary = NM_SCHEMAS.get(str(raw.get("type", "")), {})
+	return {
+		"id": guid,
+		"type": str(raw.get("type", "")),
+		"version": int(raw.get("version", 0)),
+		"name": str(raw.get("name", guid)),
+		"enabled": bool(raw.get("enabled", true)),
+		"alpha": clampf(float(raw.get("alpha", 1.0)), 0.0, 1.0),
+		"root_bone": str(raw.get("rootBone", schema.get("rootBone", ""))),
+		"states": states,
+		"parameters": typed_parameters(raw),
+		"raw": raw.duplicate(true),
+	}
+
+## Renames a state inside every modifier's `states` of a raw document (v6 map or flat list).
+## Returns how many references changed. Spec section 2: renaming a state renames its references.
+static func rename_state_in_document(doc: Dictionary, old_name: String, new_name: String) -> int:
+	var changed := 0
+	for rec in _raw_records(doc):
+		var states = rec.get("states")
+		if states is Array:
+			for i in states.size():
+				if str(states[i]) == old_name:
+					states[i] = new_name
+					changed += 1
+	return changed
+
+## Ids of modifiers whose `states` reference `state_name`. A state listed here must not be deleted.
+static func modifiers_using_state(doc: Dictionary, state_name: String) -> Array[String]:
+	var out: Array[String] = []
+	var mods = doc.get("modifiers")
+	if mods is Dictionary:
+		for guid in mods.keys():
+			var rec = mods[guid]
+			if rec is Dictionary and rec.get("states") is Array and rec.states.has(state_name):
+				out.append(str(guid))
+	elif mods is Array:
+		for i in mods.size():
+			var rec = mods[i]
+			if rec is Dictionary and rec.get("states") is Array and rec.states.has(state_name):
+				out.append(str(rec.get("id", i)))
+	return out
+
+static func _raw_records(doc: Dictionary) -> Array:
+	var out := []
+	var mods = doc.get("modifiers")
+	if mods is Dictionary:
+		for guid in mods.keys():
+			if mods[guid] is Dictionary:
+				out.append(mods[guid])
+	elif mods is Array:
+		for rec in mods:
+			if rec is Dictionary:
+				out.append(rec)
+	return out
+
 # UE Z-up (X_fwd, Y_right, Z_up) <-> Godot Y-up (X, Z, -Y) orthonormal conjugation basis M (det = +1)
 static func ue_to_godot_basis_matrix() -> Basis:
 	return Basis(
@@ -231,7 +405,7 @@ static func _default_collider_radius_cm(bone_name: String) -> float:
 		return 5.5
 	return 7.0
 
-static func _normalize_modifier_entry(guid: String, raw: Dictionary) -> Dictionary:
+static func _normalize_modifier_entry(guid: String, raw: Dictionary, states: Array[String] = []) -> Dictionary:
 	var phys: Dictionary = {}
 	if raw.get("physicsSettings") is Dictionary:
 		phys = raw.get("physicsSettings")
@@ -310,6 +484,8 @@ static func _normalize_modifier_entry(guid: String, raw: Dictionary) -> Dictiona
 
 	return {
 		"id": guid,
+		"type": KAWAII_TYPE,
+		"states": states,
 		"name": name_str,
 		"enabled": bool(raw.get("enabled", true)),
 		"alpha": clampf(float(raw.get("alpha", 1.0)), 0.0, 1.0),
@@ -348,15 +524,23 @@ static func _normalize_modifier_entry(guid: String, raw: Dictionary) -> Dictiona
 		"bone_constraints": bone_constraints,
 	}
 
-static func parse_document(doc: Dictionary) -> Dictionary:
+## Parses any of the 3 modifier contracts. `known_states` (state name -> true, see
+## known_states_from_st) enables the `states` membership check.
+## Result: modifiers (normalized Kawaii chains, evaluation order), passthrough (non-Kawaii typed
+## records kept verbatim in `raw`), order (every record id in file order), errors (all problems).
+static func parse_document(doc: Dictionary, known_states: Dictionary = {}) -> Dictionary:
 	var result := {
 		"ok": false,
 		"format": "",
 		"id": str(doc.get("id", "")),
 		"version": 0,
 		"modifiers": [] as Array[Dictionary],
+		"passthrough": [] as Array[Dictionary],
+		"order": [] as Array[String],
+		"errors": [] as Array[String],
 		"error": "",
 	}
+	var entries: Array = [] # [guid, raw]
 	# Format 1: UE MotionStudio v6 graph.modifiers.json
 	if str(doc.get("kind", "")) == "Modifiers" and doc.get("modifiers") is Dictionary:
 		var ver := int(doc.get("version", 0))
@@ -364,44 +548,49 @@ static func parse_document(doc: Dictionary) -> Dictionary:
 			result.error = "Unsupported graph.modifiers.json version: %d (expected %d)" % [ver, V6_VERSION]
 			return result
 		var mods_map: Dictionary = doc.get("modifiers")
-		var order: Array = doc.get("order", [])
 		var seen := {}
-		var out_list: Array[Dictionary] = []
-		for raw_guid in order:
+		for raw_guid in doc.get("order", []):
 			var guid := str(raw_guid)
-			if mods_map.has(guid) and mods_map[guid] is Dictionary:
-				out_list.append(_normalize_modifier_entry(guid, mods_map[guid]))
+			if mods_map.has(guid) and mods_map[guid] is Dictionary and not seen.has(guid):
+				entries.append([guid, mods_map[guid]])
 				seen[guid] = true
 		for raw_guid in mods_map.keys():
 			var guid := str(raw_guid)
 			if not seen.has(guid) and mods_map[guid] is Dictionary:
-				out_list.append(_normalize_modifier_entry(guid, mods_map[guid]))
-		result.ok = true
+				entries.append([guid, mods_map[guid]])
 		result.format = "ue_graph_modifiers_v6"
 		result.version = ver
-		result.modifiers = out_list
-		return result
-
 	# Format 2: Flat kawaii_modifiers.json (`schemaVersion: 6`, `modifiers: [...]`)
-	if doc.get("modifiers") is Array:
+	elif doc.get("modifiers") is Array:
 		var ver := int(doc.get("schemaVersion", doc.get("version", 0)))
 		if ver != V6_VERSION:
 			result.error = "Unsupported kawaii_modifiers.json schemaVersion: %d (expected %d)" % [ver, V6_VERSION]
 			return result
 		var arr: Array = doc.get("modifiers")
-		var out_list: Array[Dictionary] = []
 		for i in arr.size():
 			var entry = arr[i]
 			if entry is Dictionary:
-				var mtype := str(entry.get("type", "KawaiiPhysics"))
-				if mtype != "" and mtype != "KawaiiPhysics":
-					continue
-				var guid := str(entry.get("id", "mod_%03d_%s" % [i, str(entry.get("name", "chain"))]))
-				out_list.append(_normalize_modifier_entry(guid, entry))
-		result.ok = true
+				entries.append([str(entry.get("id", "mod_%03d_%s" % [i, str(entry.get("name", "chain"))])), entry])
 		result.format = "kawaii_modifiers_v6"
 		result.version = ver
-		result.modifiers = out_list
+	if result.format != "":
+		var errors: Array[String] = []
+		for pair in entries:
+			var guid: String = pair[0]
+			var raw: Dictionary = pair[1]
+			var st := parse_states(raw.get("states", null), known_states)
+			if not st.ok:
+				errors.append("%s: %s" % [str(raw.get("name", guid)), st.error])
+			result.order.append(guid)
+			if is_kawaii_type(raw.get("type", null)):
+				result.modifiers.append(_normalize_modifier_entry(guid, raw, st.states))
+			else:
+				errors.append_array(validate_typed_record(guid, raw))
+				result.passthrough.append(_passthrough_entry(guid, raw, st.states))
+		result.errors = errors
+		result.ok = errors.is_empty()
+		if not errors.is_empty():
+			result.error = "; ".join(errors)
 		return result
 
 	# Format 3: Embedded GLB extras (`kawaiiPhysicsChains: [...]`)
@@ -431,7 +620,11 @@ static func load_json_file(path: String) -> Dictionary:
 		return {"ok": false, "error": "Invalid JSON in " + path, "modifiers": []}
 	return parse_document(parser.data)
 
-static func to_ue_v6_document(modifiers: Array, doc_id: String = "") -> Dictionary:
+## Writes a UE v6 graph.modifiers.json. `passthrough` entries (from parse_document) are written
+## back verbatim from their `raw` record; only their `states` follow the entry, so a state rename
+## applied to the entry is saved. `order` (from parse_document) keeps the file's evaluation order;
+## ids not in it are appended in list order. `states` is written only when the scope is non-empty.
+static func to_ue_v6_document(modifiers: Array, doc_id: String = "", passthrough: Array = [], order_hint: Array = []) -> Dictionary:
 	var order: Array[String] = []
 	var mods_map := {}
 	for i in modifiers.size():
@@ -533,6 +726,36 @@ static func to_ue_v6_document(modifiers: Array, doc_id: String = "") -> Dictiona
 			"autoSiblingNetClosedLoop": bool(m.get("auto_sibling_net_closed_loop", false)),
 			"boneConstraints": bc_out,
 		}
+		var k_states: Array = m.get("states", []) if m.get("states") is Array else []
+		if not k_states.is_empty():
+			mods_map[guid]["states"] = k_states.duplicate()
+	for p in passthrough:
+		if not (p is Dictionary) or not (p.get("raw") is Dictionary):
+			continue
+		var pid := str(p.get("id", ""))
+		if pid == "" or mods_map.has(pid):
+			continue
+		var rec: Dictionary = p.raw.duplicate(true)
+		var p_states: Array = p.get("states", []) if p.get("states") is Array else []
+		if p_states.is_empty():
+			rec.erase("states")
+		else:
+			rec["states"] = p_states.duplicate()
+		mods_map[pid] = rec
+		order.append(pid)
+	if not order_hint.is_empty():
+		var final_order: Array[String] = []
+		var placed := {}
+		for raw_id in order_hint:
+			var oid := str(raw_id)
+			if mods_map.has(oid) and not placed.has(oid):
+				final_order.append(oid)
+				placed[oid] = true
+		for oid in order:
+			if not placed.has(oid):
+				final_order.append(oid)
+				placed[oid] = true
+		order = final_order
 	return {
 		"id": doc_id if doc_id != "" else ("motion_studio_modifiers_%d" % Time.get_ticks_msec()).md5_text(),
 		"kind": "Modifiers",
