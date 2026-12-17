@@ -22,6 +22,7 @@ const TIME_PARAM := &"kepler_sim_time"
 class Group:
 	extends RefCounted
 	var model: Resource
+	var kind := 0
 	var count := 0
 	var mm := MultiMesh.new()
 	var buf := PackedFloat32Array()
@@ -104,17 +105,21 @@ class Group:
 ## Advance kepler_sim_time and upload in _process. Tests turn this off and call advance().
 @export var auto_process := true
 @export var cast_shadows := true
+## > 0: split each kind into square chunks of this many units, one MultiMesh per (kind, chunk),
+## so the renderer can frustum/shadow-cull and pick mesh LODs per chunk. 0 = one per kind.
+@export var chunk_size := 0.0
 
 var models: Array = []
 var stats_flush_usec := 0
 var stats_uploads := 0
 
 var _groups: Array[Group] = []
-var _group_of := PackedInt32Array()
+var _group_of := PackedInt32Array() # turret -> buffer group (kind x chunk)
+var _kind_of := PackedInt32Array()
 var _local_of := PackedInt32Array()
 var _pivots := PackedVector3Array() # world-space yaw pivot (mount origin) per turret
 var _inv_bases: Array[Basis] = [] # world -> turret local (for aim_at_point)
-var _slew := PackedFloat32Array() # per kind, rad/s
+var _slew := PackedFloat32Array() # per group, rad/s
 var _sim_time := 0.0
 var _nodes: Array[Node] = []
 var _alive := PackedByteArray()
@@ -127,26 +132,40 @@ func build(p_models: Array, kinds: PackedInt32Array, transforms: Array) -> void:
 	var n := kinds.size()
 	assert(transforms.size() == n)
 	var counts := PackedInt32Array()
-	counts.resize(models.size())
+	var group_kind := PackedInt32Array()
+	var key_to_group := {}
 	_group_of.resize(n)
+	_kind_of.resize(n)
 	_local_of.resize(n)
 	_pivots.resize(n)
 	_inv_bases.resize(n)
 	for i in n:
 		var k := kinds[i]
-		_group_of[i] = k
-		_local_of[i] = counts[k]
-		counts[k] += 1
+		var key := Vector3i(k, 0, 0)
+		if chunk_size > 0.0:
+			var o: Vector3 = (transforms[i] as Transform3D).origin
+			key = Vector3i(k, floori(o.x / chunk_size), floori(o.z / chunk_size))
+		if not key_to_group.has(key):
+			key_to_group[key] = counts.size()
+			counts.append(0)
+			group_kind.append(k)
+		var gi: int = key_to_group[key]
+		_group_of[i] = gi
+		_kind_of[i] = k
+		_local_of[i] = counts[gi]
+		counts[gi] += 1
 	_alive.resize(n)
 	_alive.fill(1)
 
-	_slew.resize(models.size())
-	for k in models.size():
+	for m in models:
+		_ensure_cull_aabb(m)
+	_slew.resize(counts.size())
+	for gi in counts.size():
 		var g := Group.new()
-		g.setup(models[k], counts[k])
-		_ensure_cull_aabb(models[k])
+		g.kind = group_kind[gi]
+		g.setup(models[g.kind], counts[gi])
 		_groups.append(g)
-		_slew[k] = models[k].turret_slew
+		_slew[gi] = models[g.kind].turret_slew
 
 	for i in n:
 		var g := _groups[_group_of[i]]
@@ -158,9 +177,10 @@ func build(p_models: Array, kinds: PackedInt32Array, transforms: Array) -> void:
 		_pivots[i] = t.origin
 		_inv_bases[i] = t.basis.inverse()
 
-	for g in _groups:
+	for gi in _groups.size():
+		var g := _groups[gi]
 		g.upload_all()
-		_add_mmi(g.mm, "Turrets_%s" % g.model.id)
+		_add_mmi(g.mm, "Turrets_%s_%d" % [g.model.id, gi])
 	advance(0.0)
 
 
@@ -181,11 +201,16 @@ func sim_time() -> float:
 
 
 func kind_of(id: int) -> int:
-	return _group_of[id]
+	return _kind_of[id]
 
 
 func model_of(id: int) -> Resource:
-	return models[_group_of[id]]
+	return models[_kind_of[id]]
+
+
+## Number of MultiMeshes (kinds x chunks).
+func batch_count() -> int:
+	return _groups.size()
 
 
 func pivot_of(id: int) -> Vector3:
@@ -198,11 +223,10 @@ func is_alive(id: int) -> bool:
 
 ## Live turrets of one kind (= that MultiMesh's visible_instance_count), or of all kinds.
 func alive_count(kind := -1) -> int:
-	if kind >= 0:
-		return _groups[kind].live
 	var n := 0
 	for g in _groups:
-		n += g.live
+		if kind < 0 or g.kind == kind:
+			n += g.live
 	return n
 
 

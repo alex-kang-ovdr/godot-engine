@@ -108,3 +108,19 @@ func apply_motion_uniforms() -> void:
 		m.set_shader_parameter(&"barrel_origins", barrel_origins())
 		m.set_shader_parameter(&"barrel_translations", Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO))
 		m.set_shader_parameter(&"barrel_angles", barrel_angles())
+
+
+## Rebuilds mesh with automatic LODs (meshoptimizer index simplification via ImporterMesh).
+## Vertices, and so the COLOR motion mask and UVs, are kept; only index buffers shrink.
+## Returns the number of LOD levels of the first surface.
+func build_lods(normal_merge_angle := 25.0) -> int:
+	if mesh == null:
+		return 0
+	var im := ImporterMesh.new()
+	for s in mesh.get_surface_count():
+		im.add_surface(Mesh.PRIMITIVE_TRIANGLES, mesh.surface_get_arrays(s), [], {},
+			mesh.surface_get_material(s), mesh.surface_get_name(s))
+	im.generate_lods(normal_merge_angle, 60.0, [])
+	var lods := im.get_surface_lod_count(0) if im.get_surface_count() > 0 else 0
+	mesh = im.get_mesh()
+	return lods

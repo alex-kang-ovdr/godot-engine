@@ -165,7 +165,40 @@ func run() -> void:
 	test_destroy(models)
 	test_combat(models)
 	test_players()
+	test_chunks_and_lods(models)
 	quit(1 if _failed else 0)
+
+
+func test_chunks_and_lods(models: Array) -> void:
+	var kinds := PackedInt32Array()
+	var xforms: Array = []
+	for i in 300:
+		kinds.append(i % 3)
+		xforms.append(Transform3D(Basis(), Vector3(float(i % 50) * 6.0, 0, float(i / 50) * 6.0)))
+	var field: Node3D = TurretField.new()
+	field.auto_process = false
+	field.chunk_size = 48.0
+	root.add_child(field)
+	field.build(models, kinds, xforms)
+	# 300 u x 36 u grid -> 7 x 1 chunks per kind
+	check(field.batch_count() == 21, "chunked: 3 kinds x 7 chunks = %d MultiMeshes" % field.batch_count())
+	check(field.kind_of(4) == 1 and field.model_of(4) == models[1], "kind lookup independent of chunk")
+	field.aim_yaw(4, 1.0)
+	field.advance(10.0)
+	check(near(field.current_yaw(4), 1.0), "aim works in a chunk")
+	field.destroy(4)
+	check(field.alive_count(1) == 99 and field.alive_count() == 299, "alive per kind sums chunks")
+	field.respawn(4)
+	check(field.alive_count() == 300, "respawn in chunk")
+	field.queue_free()
+
+	var heavy: Resource = models[0].duplicate()
+	var before: int = (heavy.mesh.surface_get_arrays(0)[Mesh.ARRAY_INDEX] as PackedInt32Array).size()
+	var levels: int = heavy.build_lods()
+	check(levels > 0 and heavy.mesh.get_surface_count() == models[0].mesh.get_surface_count(), "LODs generated (%d levels), surfaces kept" % levels)
+	var arrays: Array = heavy.mesh.surface_get_arrays(0)
+	check((arrays[Mesh.ARRAY_INDEX] as PackedInt32Array).size() == before and arrays[Mesh.ARRAY_COLOR] != null, "LOD0 unchanged, motion mask COLOR kept")
+	check(heavy.mesh.surface_get_material(0) == models[0].mesh.surface_get_material(0), "materials kept")
 
 
 func test_players() -> void:

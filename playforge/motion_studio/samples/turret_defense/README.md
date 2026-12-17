@@ -5,7 +5,8 @@ material data and motion-mask shader**. Thousands of turrets with independent ya
 per-barrel recoil, one MultiMesh per turret kind, animated on the GPU.
 
 Status: P1 assets, P2 shader, P3 MultiMesh, P4 ST batching, P5 combat, P6 players done.
-Next: P7 LOD/optimization. ENet multiplayer (optional in the plan) is not started.
+P7 in progress: chunked MultiMesh and mesh LODs are on by default, 3.3× at 5,000 turrets (see
+[PROFILING.md](PROFILING.md)). ENet multiplayer (optional in the plan) is not started.
 
 ## Setup
 
@@ -134,6 +135,10 @@ networking):
 | Nearest-player batch computation, 4-player PIE | per-group player candidates; 1-4 in-process players (`--players`) |
 
 ## Numbers (RTX 4070 Laptop, Forward+, shadows on, 1600×900, after assets)
+
+With the P7 defaults (`--chunk=48`, LOD on), 4 players: 2,500 turrets at 111 / 107 FPS
+(track / st), 5,000 turrets at 73.5 / 72.8 FPS. Full matrix in [PROFILING.md](PROFILING.md).
+The tables below are the P3 render path (`--chunk=0 --no-lod`).
 
 `python tools\bench.py --modes track,st --secs 6 --extra --players=N` (combat on; 8 s per run
 including warmup):

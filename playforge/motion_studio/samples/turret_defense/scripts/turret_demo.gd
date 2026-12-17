@@ -25,7 +25,8 @@ extends Node3D
 ## staggered slices in every mode.
 ##
 ## User args (after --):  --count=2500 --mode=track|random|st --groups=16 --assets=after|before|placeholder
-##                        --players=2 --possess --slew=kepler|ue --closeup --no-shadows --no-combat
+##                        --players=2 --possess --chunk=48 --no-lod --shadow-mode=pssm4|pssm2|ortho
+##                        --shadow-dist=260 --lod-threshold=1 --slew=kepler|ue --closeup --no-shadows --no-combat
 ##                        --bench=7 --warmup=2 --out=res://test-results/bench.json
 ## Keys: 1-6 = 500/1000/1500/2000/2500/5000, M = mode, N = player count, P = possess player 1,
 ##       C = camera, H = shadows, V = mask view
@@ -56,6 +57,13 @@ var show_mask := false
 var combat := true
 var player_count := 2
 var _possess_on_start := false
+# P7 render options (tools/profile.py): chunked MultiMesh + mesh LODs are the defaults
+# (3.3x at 5000 turrets); --chunk=0 --no-lod restores the P3 single-MultiMesh-per-kind path.
+var chunk := 48.0
+var lod := true
+var lod_threshold := -1.0
+var shadow_mode := "pssm4"
+var shadow_dist := 260.0
 
 var field: Node3D
 var models: Array
@@ -96,12 +104,19 @@ func _ready() -> void:
 	models = load_models(assets, slew)
 	assets = "placeholder" if models[0].source_path == "placeholder" else assets
 	_spacing = _grid_spacing(models)
+	if lod:
+		for m in models:
+			print("LOD %s: %d levels" % [m.id, m.build_lods()])
+	if lod_threshold >= 0.0:
+		get_viewport().mesh_lod_threshold = lod_threshold
 	_build_environment()
 	field = TurretField.new()
 	field.name = "TurretField"
 	add_child(field)
 	_rebuild()
 	_last_ticks = Time.get_ticks_usec()
+	if _bench_secs > 0.0:
+		RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 
 
 ## Kepler GLBs from assets/kepler/<kind>-<variant>.glb; placeholders when missing.
@@ -148,6 +163,12 @@ func _parse_args() -> void:
 			"no-combat": combat = false
 			"players": player_count = clampi(int(val), 1, 4)
 			"possess": _possess_on_start = true
+			"chunk": chunk = float(val)
+			"lod": lod = true
+			"no-lod": lod = false
+			"lod-threshold": lod_threshold = float(val)
+			"shadow-mode": shadow_mode = val
+			"shadow-dist": shadow_dist = float(val)
 			"bench": _bench_secs = float(val)
 			"warmup": _warmup_secs = float(val)
 			"out": _bench_out = val
@@ -169,7 +190,9 @@ func _build_environment() -> void:
 	light = DirectionalLight3D.new()
 	light.rotation_degrees = Vector3(-50, -35, 0)
 	light.shadow_enabled = shadows
-	light.directional_shadow_max_distance = 260.0
+	light.directional_shadow_max_distance = shadow_dist
+	light.directional_shadow_mode = {"ortho": DirectionalLight3D.SHADOW_ORTHOGONAL,
+		"pssm2": DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS}.get(shadow_mode, DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS)
 	add_child(light)
 
 	var ground := MeshInstance3D.new()
@@ -235,6 +258,7 @@ func _rebuild() -> void:
 		var z := float(i / cols) * _spacing - half + _spacing * 0.5
 		xforms.append(Transform3D(Basis(), Vector3(x, 0, z)))
 	field.cast_shadows = shadows
+	field.chunk_size = chunk
 	field.build(models, kinds, xforms)
 	for i in count:
 		field.set_yaw_immediate(i, _rng.randf_range(-PI, PI))
@@ -515,6 +539,9 @@ func _bench_tick() -> void:
 		"st_ms": _st_usec / 1000.0,
 		"upload_ms": field.stats_flush_usec / 1000.0,
 		"draw_calls": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+		"primitives": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
+		"gpu_ms": RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()),
+		"render_cpu_ms": RenderingServer.viewport_get_measured_render_time_cpu(get_viewport().get_viewport_rid()) + RenderingServer.get_frame_setup_time_cpu(),
 	})
 	if _bench_elapsed >= _warmup_secs + _bench_secs:
 		_write_bench()
@@ -526,6 +553,9 @@ func _write_bench() -> void:
 	var logic := 0.0
 	var upload := 0.0
 	var draws := 0.0
+	var prims := 0.0
+	var gpu := 0.0
+	var rcpu := 0.0
 	var st_ms := 0.0
 	for s in _samples:
 		st_ms += s.st_ms
@@ -533,6 +563,9 @@ func _write_bench() -> void:
 		logic += s.logic_ms
 		upload += s.upload_ms
 		draws += s.draw_calls
+		prims += s.primitives
+		gpu += s.gpu_ms
+		rcpu += s.render_cpu_ms
 	var n := maxi(_samples.size(), 1)
 	var sorted := frames.duplicate()
 	sorted.sort()
@@ -558,6 +591,11 @@ func _write_bench() -> void:
 		"assets": assets,
 		"slew": slew,
 		"shadows": shadows,
+		"chunk": chunk,
+		"batches": field.batch_count(),
+		"lod": lod,
+		"shadow_mode": shadow_mode,
+		"shadow_dist": shadow_dist,
 		"triangles_per_3_kinds": tris,
 		"frames": _samples.size(),
 		"avg_fps": 1000.0 * float(_samples.size()) / maxf(total, 0.001),
@@ -567,6 +605,10 @@ func _write_bench() -> void:
 		"avg_upload_ms": upload / n,
 		"avg_st_advance_ms": st_ms / n,
 		"avg_draw_calls": draws / n,
+		"avg_primitives": prims / n,
+		"avg_gpu_ms": gpu / n,
+		"avg_render_cpu_ms": rcpu / n,
+		"resolution": str(get_viewport().get_visible_rect().size),
 	}
 	var path := _bench_out if _bench_out != "" else "res://test-results/bench_%d.json" % count
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(path).get_base_dir())
