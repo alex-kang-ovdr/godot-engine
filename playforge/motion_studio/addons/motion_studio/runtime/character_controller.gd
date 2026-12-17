@@ -37,6 +37,10 @@ var time_scales := {}
 var weights := {}
 var custom_conditions: Callable
 var modifier: SkeletonModifier3D
+# Typed modifier stack (NM.*) from graph.modifiers.json; Kawaii chains stay in KawaiiPhysicsModifier.
+const NmStack = preload("nm_modifier_stack.gd")
+var nm_stack = NmStack.new()
+var modifier_document: Dictionary = {}
 var flags := {}         # Bool view (100% backward compatible)
 var variables := {}     # HAS 2015.1 typed variables (bool / int / float)
 var fallback := ""
@@ -423,6 +427,47 @@ func ready_to_play() -> bool:
 			return false
 	return true
 
+## Loads a modifier document (graph.modifiers.json v6 or flat kawaii_modifiers.json). Typed records go
+## to nm_stack; Kawaii chains update an existing KawaiiPhysicsModifier. `states` are checked against
+## the current graph's state names.
+func load_modifier_document(doc: Dictionary) -> Dictionary:
+	var known := {}
+	for nd in graph.get("nodes", {}).values():
+		known[str(nd.get("name", ""))] = true
+	known.erase("")
+	var parsed: Dictionary = nm_stack.load_document(doc, known, nm_context())
+	if not parsed.ok:
+		return parsed
+	modifier_document = doc.duplicate(true)
+	if not parsed.modifiers.is_empty():
+		for k in _kawaii_nodes():
+			k.set_modifiers(parsed.modifiers)
+	_notify_modifier_state()
+	return parsed
+
+func modifier_state_name() -> String:
+	return str(graph.get("nodes", {}).get(state, {}).get("name", state))
+
+func _kawaii_nodes() -> Array:
+	var out := []
+	if not has_node("Model"):
+		return out
+	for n in get_node("Model").find_children("*", "SkeletonModifier3D", true, false):
+		if n.has_method("set_modifier_state") and n.has_method("set_modifiers"):
+			out.append(n)
+	return out
+
+func _notify_modifier_state() -> void:
+	var name_now := modifier_state_name()
+	nm_stack.set_modifier_state(name_now)
+	for k in _kawaii_nodes():
+		k.set_modifier_state(name_now)
+
+## Context handed to typed modifiers. locomotion.gd adds the ragdoll bodies.
+func nm_context() -> Dictionary:
+	var rigs: Array = get_node("Model").find_children("*", "Skeleton3D", true, false) if has_node("Model") else []
+	return {"actor": self, "skeleton": rigs[0] if not rigs.is_empty() else null, "bodies": {}, "simulating": false}
+
 func _choose_start_state() -> String:
 	var mode_str: String = str(graph.get("start_mode", "default"))
 	var ids: Array = graph.nodes.keys()
@@ -495,6 +540,7 @@ func rebuild():
 	if not graph.nodes.has(state):
 		fallback = state
 		state = _choose_start_state()
+	_notify_modifier_state()
 	playback.start(state, true)
 	applied_revision = graph.revision
 	state_time = 0.0
@@ -531,6 +577,7 @@ func restore_internal_state(snap: Dictionary) -> bool:
 	if not graph.nodes.has(target_state):
 		return false
 	state = target_state
+	_notify_modifier_state()
 	previous_state = str(snap.get("previous_state", ""))
 	state_time = float(snap.get("state_time", 0.0))
 	tick = int(snap.get("tick", tick))
@@ -726,6 +773,7 @@ func start():
 	jump_requested = false
 	velocity = Vector3.ZERO
 	state = _choose_start_state()
+	_notify_modifier_state()
 	tick = 0
 	trace.clear()
 	trace_head = 0
@@ -829,6 +877,7 @@ func _commit_state_transition(from_state: String, choice: Dictionary, already_bl
 	if from_state != to_state:
 		previous_state = from_state
 	state = to_state
+	_notify_modifier_state()
 	var enter_ev: String = str(graph.nodes.get(to_state, {}).get("enter_event", ""))
 	if enter_ev != "":
 		emitted_events.append(enter_ev)

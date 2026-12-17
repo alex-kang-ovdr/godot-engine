@@ -69,6 +69,28 @@ func reset_dynamics() -> void:
 		if is_instance_valid(skel):
 			_capture_chain_pose(skel, chain, true)
 
+## NM port spec 2026-12-17 section 2: chains with a `states` scope run only in those states.
+## "" (no state machine) runs every chain. A chain that becomes active again restarts from the pose.
+var modifier_state := ""
+
+func set_modifier_state(state_name: String) -> void:
+	var skel := get_skeleton()
+	for chain in _chains:
+		var scope: Array = chain.spec.get("states", []) if chain.spec.get("states") is Array else []
+		var was := state_name != modifier_state and modifier_state != "" and not KawaiiCodec.runs_in(scope, modifier_state)
+		if was and KawaiiCodec.runs_in(scope, state_name):
+			chain["initialized"] = false
+			chain["warmed_up"] = false
+			if is_instance_valid(skel):
+				_capture_chain_pose(skel, chain, true)
+	modifier_state = state_name
+
+func _chain_in_scope(spec: Dictionary) -> bool:
+	if modifier_state == "":
+		return true
+	var scope: Array = spec.get("states", []) if spec.get("states") is Array else []
+	return KawaiiCodec.runs_in(scope, modifier_state)
+
 func get_chain_count() -> int:
 	return _chains.size()
 
@@ -715,7 +737,7 @@ func step_simulation(delta: float) -> void:
 
 	for chain in _chains:
 		var spec: Dictionary = chain.spec
-		if not bool(spec.get("enabled", true)):
+		if not bool(spec.get("enabled", true)) or not _chain_in_scope(spec):
 			continue
 		var alpha := clampf(float(spec.get("alpha", 1.0)), 0.0, 1.0)
 		if alpha <= EPS:

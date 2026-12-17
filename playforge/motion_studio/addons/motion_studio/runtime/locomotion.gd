@@ -133,6 +133,13 @@ func _unhandled_input(event):
 		orbit -= event.relative.x*0.006
 		elevation = clampf(elevation+event.relative.y*0.005,-0.5,1.15)
 
+func nm_context() -> Dictionary:
+	var ctx := super.nm_context()
+	ctx.bodies = physical.bodies
+	ctx.rig = physical
+	ctx.simulating = not physical.bodies.is_empty()
+	return ctx
+
 func try_climb(dir: Vector3) -> bool:
 	var space := get_world_3d().direct_space_state
 	var point := global_position+dir*float(options.reach)
@@ -255,9 +262,13 @@ func _physics_process(dt):
 		if mode=="ragdoll" and not rag:
 			tree.active = false
 			physical.start(velocity,props)
+			# NM spec 7.2: full-ragdoll entry adds the state's EntrySpeed (UE cm/s, actor +Y) to every body.
+			NmStack.apply_entry_speed(physical.bodies,float(graph.nodes[state].get("entry_speed",0.0)),global_basis)
 	_update_graph_parameters(dt, axis)
 	if mode=="ragdoll":
 		velocity = physical.anchor.linear_velocity
+		# NM spec 7.3: torques go in before the physics step that follows this callback.
+		if not nm_stack.is_empty(): nm_stack.before_physics(dt,nm_context())
 	elif mode=="climb":
 		var duration: float = $AnimationPlayer.get_animation(state).length
 		var t := minf(1.0,(state_time+dt)/duration)

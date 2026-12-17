@@ -490,6 +490,8 @@ static func graph_to_v6_st_and_layout(graph: Dictionary, doc_id: String, doc_nam
 		if o_hooks is Dictionary and not o_hooks.is_empty(): st.scriptHooks = o_hooks.duplicate(true)
 		if str(nd.get("group", "")) != "": st.group = str(nd.get("group", ""))
 		if str(nd.get("behavior_ref", "")) != "": st.behaviorRef = str(nd.get("behavior_ref", ""))
+		# UE full-ragdoll EntrySpeed (cm/s along actor +Y), kept in UE units; omitted when 0.
+		if absf(float(nd.get("entry_speed", 0.0))) > 0.0: st.entrySpeed = _norm_float(float(nd.entry_speed))
 		states[sid] = st
 		layout_nodes[sid] = {"x": _norm_float(float(nd.get("x", 0.0))), "y": _norm_float(float(nd.get("y", 0.0)))}
 
@@ -591,6 +593,7 @@ static func v6_st_and_layout_to_graph(st_doc: Dictionary, layout_doc: Dictionary
 		if s.has("scriptHooks"): nd.script_hooks = s.scriptHooks.duplicate(true)
 		if s.has("group"): nd.group = str(s.group)
 		if s.has("behaviorRef"): nd.behavior_ref = str(s.behaviorRef)
+		if absf(float(s.get("entrySpeed", 0.0))) > 0.0: nd.entry_speed = float(s.entrySpeed)
 		nodes[sid] = nd
 
 	var edges := {}

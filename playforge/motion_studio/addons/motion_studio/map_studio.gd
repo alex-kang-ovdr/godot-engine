@@ -3276,6 +3276,14 @@ func attach_kawaii_modifiers_from_json(json_path: String) -> Dictionary:
 	if not is_instance_valid(kmod):
 		return {"ok": false, "error": "No active Skeleton3D"}
 	var res: Dictionary = kmod.call("load_from_json_file", json_path)
+	# The same file may carry typed NM records; hand it to the actor's modifier stack too.
+	if res.get("ok", false) and builder.actor.has_method("load_modifier_document"):
+		var doc_raw = JSON.parse_string(FileAccess.get_file_as_string(json_path))
+		if doc_raw is Dictionary:
+			var nm_res: Dictionary = builder.actor.load_modifier_document(doc_raw)
+			res["typed_modifiers"] = nm_res.get("passthrough", []).size()
+			if not nm_res.get("ok", false):
+				res["typed_error"] = str(nm_res.get("error", ""))
 	if hat_camera != null:
 		hat_camera.visual_dirty = true
 	if hat_docks != null:

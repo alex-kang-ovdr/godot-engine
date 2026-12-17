@@ -658,7 +658,17 @@ func load_v6_character(world: Node3D, char_json_path: String) -> Dictionary:
 			bind_motion(str(slot), str(cbinds[slot]))
 	if float(char_doc.get("runSpeed", -1.0)) > 0.0:
 		actor.run_speed = float(char_doc.runSpeed)
+	# Optional typed modifier stack (UE graph.modifiers.json v6): Content/Modifiers/<stem>.modifiers.json
+	var mod_file := base_content.path_join("Modifiers/%s.modifiers.json" % char_json_path.get_file().trim_suffix(".character.json"))
+	var mod_result := {}
+	if FileAccess.file_exists(ProjectSettings.globalize_path(mod_file)) and actor.has_method("load_modifier_document"):
+		var mr := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(mod_file)))
+		mod_result = actor.load_modifier_document(mr.data) if mr.ok else {"ok": false, "error": str(mr.error)}
+		if not bool(mod_result.get("ok", false)):
+			push_warning("%s: %s" % [mod_file, str(mod_result.get("error", ""))])
 	return {
+		"modifiers_path": mod_file if not mod_result.is_empty() else "",
+		"modifiers_error": "" if bool(mod_result.get("ok", true)) else str(mod_result.get("error", "")),
 		"ok": true,
 		"char_path": char_json_path,
 		"st_path": st_file,
