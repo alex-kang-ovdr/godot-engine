@@ -1,0 +1,17 @@
+.godot/
+.cooked/
+.local-assets/
+addons/motion_studio/
+test-results/
+Maps/History/.locks/
+Maps/History/.rollback/
+__pycache__/
+*.pyc
+*.log
+*.exit
+*.take.res
+*.uid
+assets/kepler/*.glb
+assets/kepler/*.import
+override.cfg
+assets/kepler/*.png
