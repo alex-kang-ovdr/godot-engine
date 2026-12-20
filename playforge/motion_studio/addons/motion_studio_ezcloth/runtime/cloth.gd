@@ -43,6 +43,16 @@ func configure(vertices: PackedVector3Array, indices: PackedInt32Array,
 	_pending_reset = true
 	return true
 
+func update_settings(cloth: Dictionary) -> bool:
+	if not solver or not solver.has_method("update_settings"):
+		return false
+	if not solver.update_settings(cloth):
+		return false
+	settings = cloth.duplicate(true)
+	acceleration = _vector(settings.get("gravity", {"z": -350.0}))
+	acceleration += _vector(settings.get("simpleExternalForce", {})) * settings.get("targetFramerate", 60)
+	return true
+
 # Inputs are world-space metres. Each capsule has two centres and two radii.
 func step(targets: PackedVector3Array, frame: Transform3D, shapes: Array, dt: float, reset: bool) -> bool:
 	if not solver or targets.size() != points.size() or not is_finite(dt) or dt < 0:

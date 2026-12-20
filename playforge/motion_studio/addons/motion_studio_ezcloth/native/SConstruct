@@ -11,4 +11,5 @@ sheet = env.SharedLibrary("../bin/ezcloth_sheet", source=["free_sheet_extension.
 sheet_test = env.Program("../bin/free_sheet_test", source=["tests/free_sheet_test.cpp"])
 projection_test = env.Program("../bin/ten_projection_test", source=["tests/ten_projection_test.cpp"])
 substeps_test = env.Program("../bin/ten_substeps_test", source=["tests/ten_substeps_test.cpp"])
-Default(library, test, sheet, sheet_test, projection_test, substeps_test)
+candidates_test = env.Program("../bin/ten_candidates_test", source=["tests/ten_candidates_test.cpp"])
+Default(library, test, sheet, sheet_test, projection_test, substeps_test, candidates_test)

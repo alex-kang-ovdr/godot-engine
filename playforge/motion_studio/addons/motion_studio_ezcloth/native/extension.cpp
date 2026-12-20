@@ -22,17 +22,48 @@ bool valid(Vector3 v) { return v.is_finite() && v.length_squared()<1.e12f; }
 class EzClothPhaseP : public RefCounted {
     GDCLASS(EzClothPhaseP, RefCounted)
     ez::Surface cloth;
-    float damping=0, pull=0, follow=0, rotation=0, teleport=0, frame_rate=60;
-    int steps=3, width=8, rail=0;
-    bool stretch=true, ready=false;
+    float damping=0, pull=0, follow=0, rotation=0, teleport=0, frame_rate=60, friction=.2f;
+    float standard_k=.98f, stretch_k=.78f, bend_k=.22f;
+    float dist_k=0, dist_max_cm=-1, dist_normal_k=1, dist_min_normal_cm=0, dist_max_normal_cm=-10;
+    int steps=3, width=8, rail=0, sim_mode=0;
+    bool enable_standard=true, stretch=true, enable_bend=true, enable_distance=false, ready=false;
     float previous_dt=0;
     Vector3 origin;
     Basis basis;
     std::vector<ez::Capsule> last, shapes, interpolated;
 
+    void apply_tuning_options(const Dictionary &settings) {
+        cloth.slack=option(settings,"allowedStretch",.04f,0,2.f);
+        cloth.radius=option(settings,"particleRadius",1,0,100);
+        friction=option(settings,"particleFriction",.2f);
+        enable_standard=settings.get("enableStandard",true);
+        stretch=settings.get("enableStretch",true);
+        enable_bend=settings.get("enableBend",true);
+        enable_distance=settings.get("enableDistance",false);
+        standard_k=option(settings,"standardStiffness",.98f);
+        stretch_k=option(settings,"stretchStiffness",.78f);
+        bend_k=option(settings,"bendStiffness",.22f);
+        dist_k=option(settings,"distanceStiffness",0.f);
+        dist_max_cm=option(settings,"distanceMaxCm",-1.f,-1.f,1000.f);
+        dist_normal_k=option(settings,"distanceNormalStiffness",1.f);
+        dist_min_normal_cm=option(settings,"distanceMinNormalCm",0.f,-10.f,100.f);
+        dist_max_normal_cm=option(settings,"distanceMaxNormalCm",-10.f,-10.f,100.f);
+        damping=option(settings,"damping",.054f);
+        pull=option(settings,"stiffness",.016f);
+        follow=option(settings,"worldDampingLocation",.3f);
+        rotation=option(settings,"worldDampingRotation",.2f);
+        teleport=bool(settings.get("resetAfterTeleport",true)) ? option(settings,"teleportVelocity",1500,0,1.e6f) : 0;
+        frame_rate=option(settings,"targetFramerate",60,1,240);
+        steps=int(option(settings,"subSteps",3,1,16));
+        sim_mode=int(option(settings,"simulationMethod",0,0,2));
+        width=int(option(settings,"particleWidth",8,1,8));
+        if (width!=4 && width!=8) width=1;
+    }
+
 protected:
     static void _bind_methods() {
         ClassDB::bind_method(D_METHOD("configure","vertices","triangles","weights","settings"),&EzClothPhaseP::configure);
+        ClassDB::bind_method(D_METHOD("update_settings","settings"),&EzClothPhaseP::update_settings);
         ClassDB::bind_method(D_METHOD("advance","targets","capsules","transform","acceleration","dt","reset"),&EzClothPhaseP::advance);
     }
 
@@ -60,28 +91,34 @@ public:
             sim.current.push_back(cm(vertices[i]));
             sim.inv_mass.push_back(w>0 ? 1/mass : 0.f);
         }
-        cloth.slack=option(settings,"allowedStretch",.04f);
-        cloth.radius=option(settings,"particleRadius",1,0,100);
-        stretch=settings.get("enableStretch",true);
-        bool bend=settings.get("enableBend",true);
-        if (!cloth.topology(indices.ptr(),int(indices.size()),option(settings,"standardStiffness",.98f),
-                            stretch ? option(settings,"stretchStiffness",.78f) : 0,
-                            bend ? option(settings,"bendStiffness",.22f) : 0)) return false;
-        sim.prepare(cloth.radius,option(settings,"particleFriction",.2f));
-        damping=option(settings,"damping",.054f);
-        pull=option(settings,"stiffness",.016f);
-        follow=option(settings,"worldDampingLocation",.3f);
-        rotation=option(settings,"worldDampingRotation",.2f);
-        teleport=bool(settings.get("resetAfterTeleport",true)) ? option(settings,"teleportVelocity",1500,0,1.e6f) : 0;
-        frame_rate=option(settings,"targetFramerate",60,1,240);
-        steps=int(option(settings,"subSteps",3,1,16));
+        apply_tuning_options(settings);
+        if (!cloth.topology(indices.ptr(),int(indices.size()),
+                            enable_standard ? standard_k : 0.f,
+                            stretch ? stretch_k : 0.f,
+                            enable_bend ? bend_k : 0.f)) return false;
+        cloth.rebuild_springs(enable_standard ? standard_k : 0.f,
+                              stretch ? stretch_k : 0.f,
+                              enable_bend ? bend_k : 0.f,
+                              enable_distance, dist_k, dist_max_cm,
+                              dist_normal_k, dist_min_normal_cm, dist_max_normal_cm);
+        sim.prepare(cloth.radius,friction);
         rail=int(option(settings,"railWidth",0,0,16));
         if (rail && vertices.size()%rail) return false;
-        width=int(option(settings,"particleWidth",8,1,8));
-        if (width!=4 && width!=8) width=1;
         previous_dt=0;
         last.clear();
         ready=true;
+        return true;
+    }
+
+    bool update_settings(const Dictionary &settings) {
+        if (!ready) return false;
+        apply_tuning_options(settings);
+        cloth.rebuild_springs(enable_standard ? standard_k : 0.f,
+                              stretch ? stretch_k : 0.f,
+                              enable_bend ? bend_k : 0.f,
+                              enable_distance, dist_k, dist_max_cm,
+                              dist_normal_k, dist_min_normal_cm, dist_max_normal_cm);
+        cloth.sim.prepare(cloth.radius,friction);
         return true;
     }
 
@@ -117,21 +154,32 @@ public:
             p+=(t-p)*(attraction+(1-attraction)*inverse*inverse);
             prev=p-v;
         }
+        if (!sim.distance.empty()) {
+            cloth.compute_target_normals();
+        }
         if (!reset) {
             if (last.size()==shapes.size()) for (size_t i=0;i<last.size();++i)
                 shapes[i].velocity=(shapes[i].a-last[i].a+shapes[i].b-last[i].b)*(.5f/dt);
-            interpolated=shapes;
-            for (int k=0;k<steps;++k) {
-                float t=float(k+1)/steps;
-                if (last.size()==shapes.size()) for (size_t i=0;i<last.size();++i) {
-                    interpolated[i].a=last[i].a+(shapes[i].a-last[i].a)*t;
-                    interpolated[i].b=last[i].b+(shapes[i].b-last[i].b)*t;
+            if (sim_mode==2) {
+                cloth.step_xpbd(dt,cm(acceleration),0.f,shapes,steps);
+            } else {
+                interpolated=shapes;
+                for (int k=0;k<steps;++k) {
+                    float t=float(k+1)/steps;
+                    if (last.size()==shapes.size()) for (size_t i=0;i<last.size();++i) {
+                        interpolated[i].a=last[i].a+(shapes[i].a-last[i].a)*t;
+                        interpolated[i].b=last[i].b+(shapes[i].b-last[i].b)*t;
+                    }
+                    sim.step(dt/steps,cm(acceleration),0,interpolated,1,width,steps,k);
                 }
-                sim.step(dt/steps,cm(acceleration),0,interpolated,1,width,steps,k);
+                if (rail) {
+                    if (stretch) cloth.constrain_rail(rail);
+                } else if (sim_mode==0) {
+                    cloth.project(shapes,stretch);
+                } else {
+                    sim.project_contacts(shapes,dt,width);
+                }
             }
-            if (rail) {
-                if (stretch) cloth.constrain_rail(rail);
-            } else cloth.project(shapes,stretch);
         }
         last=shapes;
         origin=frame.origin;

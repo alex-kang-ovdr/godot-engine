@@ -1,6 +1,7 @@
 #pragma once
 #include "solver.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 
@@ -20,12 +21,15 @@ struct Surface {
     struct Plane { int i; Vec normal; float bound, room; };
     std::vector<Edge> edges;
     std::vector<Plane> planes;
+    std::vector<int32_t> tri_indices;
+    std::vector<Vec> rest_pos;
+    std::vector<std::array<int, 4>> bend_quads;
     std::vector<Vec> targets, offsets;
     std::vector<float> weights, travel;
     float radius = 1, slack = .04f;
 
     void add_bend(int a, int b, int c, int d, float stiffness) {
-        const auto &p = sim.current;
+        const auto &p = rest_pos.empty() ? sim.current : rest_pos;
         const auto &m = sim.inv_mass;
         float sum = m[a]+m[b]+m[c]+m[d];
         if (sum <= 0 || stiffness <= 0) return;
@@ -37,10 +41,78 @@ struct Surface {
         sim.bend.push_back(link);
     }
 
+    void rebuild_springs(float standard_k, float stretch_k, float bend_k,
+                         bool enable_distance, float dist_k, float max_dist_cm,
+                         float normal_k, float min_normal_cm, float max_normal_cm) {
+        sim.standard.clear();
+        sim.stretch.clear();
+        sim.bend.clear();
+        sim.distance.clear();
+        const auto &p = rest_pos;
+        const auto &m = sim.inv_mass;
+        if (standard_k > 0.f) {
+            for (const Edge &e : edges) {
+                sim.standard.push_back({e.a, e.b, e.rest, standard_k});
+            }
+        }
+        if (stretch_k > 0.f) {
+            std::vector<int> pins;
+            for (int i = 0; i < int(p.size()); ++i) if (!m[i]) pins.push_back(i);
+            if (!pins.empty()) {
+                for (int i = 0; i < int(p.size()); ++i) if (m[i]) {
+                    int anchor = pins[0];
+                    float dist = dot(p[i] - p[anchor], p[i] - p[anchor]);
+                    for (int j : pins) {
+                        const Vec dj = p[i] - p[j];
+                        const float sq = dot(dj, dj);
+                        if (sq < dist) { dist = sq; anchor = j; }
+                    }
+                    sim.stretch.push_back({anchor, i, std::sqrt(dist) * (1.f + slack), stretch_k});
+                }
+            }
+        }
+        if (bend_k > 0.f) {
+            for (const auto &q : bend_quads) {
+                add_bend(q[0], q[1], q[2], q[3], bend_k);
+            }
+        }
+        if (enable_distance) {
+            for (int i = 0; i < int(p.size()); ++i) {
+                if (m[i] <= 0.f) continue;
+                const float max_d = max_dist_cm >= 0.f ? std::min(max_dist_cm, travel[i]) : -1.f;
+                sim.distance.push_back({i, max_d, dist_k, min_normal_cm, max_normal_cm, normal_k});
+            }
+        }
+    }
+
+    void compute_target_normals() {
+        const size_t n = targets.size();
+        sim.shape = targets;
+        sim.normals.assign(n, Vec{0.f, 0.f, 0.f});
+        for (size_t k = 0; k + 2 < tri_indices.size(); k += 3) {
+            const int a = tri_indices[k], b = tri_indices[k + 1], c = tri_indices[k + 2];
+            const Vec e1 = targets[b] - targets[a];
+            const Vec e2 = targets[c] - targets[a];
+            const Vec fn{e1.y * e2.z - e1.z * e2.y, e1.z * e2.x - e1.x * e2.z, e1.x * e2.y - e1.y * e2.x};
+            sim.normals[a] += fn;
+            sim.normals[b] += fn;
+            sim.normals[c] += fn;
+        }
+        for (size_t i = 0; i < n; ++i) {
+            const float sq = dot(sim.normals[i], sim.normals[i]);
+            if (sq > 1.e-12f) sim.normals[i] = sim.normals[i] * (1.f / std::sqrt(sq));
+            else sim.normals[i] = Vec{0.f, 1.f, 0.f};
+        }
+    }
+
     bool topology(const int32_t *index, int count, float standard, float stretch, float bend) {
         std::map<std::pair<int,int>, int> opposite;
         const auto &p = sim.current;
         const auto &m = sim.inv_mass;
+        rest_pos = p;
+        tri_indices.assign(index, index + count);
+        bend_quads.clear();
+        edges.clear();
         for (int i=0; i<count; i+=3) {
             for (int k=0; k<3; ++k) {
                 int a=index[i+k], b=index[i+(k+1)%3], c=index[i+(k+2)%3];
@@ -51,7 +123,7 @@ struct Surface {
                 if (!entry.second) {
                     int &d = entry.first->second;
                     if (d<0 || c==d) return false;
-                    add_bend(c,d,a,b,bend);
+                    bend_quads.push_back({c, d, a, b});
                     d=-1;
                     continue;
                 }
@@ -59,26 +131,85 @@ struct Surface {
                 float rest = length(p[b]-p[a]);
                 if (rest < 1.e-6f) return false;
                 edges.push_back({a,b,m[a]/(m[a]+m[b]),rest,rest});
-                if (standard>0) sim.standard.push_back({a,b,rest,standard});
             }
         }
-        // Long range, one-sided tethers use the closest pinned particle.
-        if (stretch>0) {
-            std::vector<int> pins;
-            for (int i=0; i<int(p.size()); ++i) if (!m[i]) pins.push_back(i);
-            for (int i=0; i<int(p.size()); ++i) if (m[i] && !pins.empty()) {
-                int anchor = pins[0];
-                float dist = dot(p[i]-p[anchor],p[i]-p[anchor]);
-                for (int j : pins) {
-                    float sq = dot(p[i]-p[j],p[i]-p[j]);
-                    if (sq<dist) { dist=sq; anchor=j; }
-                }
-                sim.stretch.push_back({anchor,i,std::sqrt(dist)*(1+slack),stretch});
-            }
-        }
+        rebuild_springs(standard, stretch, bend, false, 0.f, -1.f, 0.f, -10.f, -10.f);
         offsets.resize(p.size());
         targets = p;
         return !edges.empty();
+    }
+
+    // XPBD compliance-weighted substeps with standard/stretch/bend/distance/contacts.
+    void step_xpbd(float dt, Vec gravity, float damping, const std::vector<Capsule> &colliders, int substeps) {
+        auto &x = sim.current;
+        auto &prev = sim.previous;
+        const auto &m = sim.inv_mass;
+        const int n = static_cast<int>(x.size());
+        if (dt <= 1.e-6f || n == 0) return;
+        const int s_count = std::max(1, substeps);
+        const float sdt = dt / static_cast<float>(s_count);
+        const float damp_k = 1.f - std::clamp(damping, 0.f, 1.f);
+        const float inv_sdt2 = 1.f / (sdt * sdt);
+
+        std::vector<Vec> vel(n);
+        std::vector<Vec> saved(n);
+        for (int i = 0; i < n; ++i) vel[i] = (x[i] - prev[i]) * (1.f / dt);
+
+        for (int k = 0; k < s_count; ++k) {
+            for (int i = 0; i < n; ++i) {
+                saved[i] = x[i];
+                if (m[i] <= 0.f) continue;
+                x[i] += vel[i] * (sdt * damp_k) + gravity * (sdt * sdt);
+            }
+            for (const Link &link : sim.standard) {
+                const float wa = m[link.a], wb = m[link.b];
+                if (wa + wb <= 0.f) continue;
+                const Vec d = x[link.b] - x[link.a];
+                const float sq = dot(d, d);
+                if (sq < 1.e-12f) continue;
+                const float len = std::sqrt(sq);
+                const float kk = std::clamp(link.stiffness, 0.005f, 1.f);
+                const float alpha = ((1.f - kk) / kk) * 0.025f;
+                const float w_sum = wa + wb + alpha * inv_sdt2;
+                const float corr = (len - link.rest) / (len * w_sum);
+                if (wa > 0.f) x[link.a] += d * (corr * wa);
+                if (wb > 0.f) x[link.b] -= d * (corr * wb);
+            }
+            for (const Link &link : sim.stretch) {
+                const float wb = m[link.b];
+                if (wb <= 0.f) continue;
+                const Vec d = x[link.b] - x[link.a];
+                const float sq = dot(d, d);
+                if (link.rest >= 0.f && sq <= link.rest * link.rest) continue;
+                const float len = std::sqrt(sq);
+                const float corr = (len - link.rest) * std::clamp(link.stiffness, 0.f, 1.f) * 0.35f;
+                x[link.b] -= d * (corr / len);
+            }
+            for (const Bend &quad : sim.bend) {
+                Vec delta{};
+                for (int j = 0; j < 4; ++j) delta += x[quad.ids[j]] * quad.weights[j];
+                for (int j = 0; j < 4; ++j) {
+                    const int i = quad.ids[j];
+                    if (m[i] > 0.f) x[i] += delta * (quad.factors[j] * 0.28f);
+                }
+            }
+            if (!sim.distance.empty()) {
+                for (const Distance &limit : sim.distance) {
+                    if (m[limit.ParticleIndex] <= 0.f) continue;
+                    const int index = 0;
+                    btCloth::Spring::TBatch<float, Distance, Vec> batch{&limit, &index, x.data()};
+                    batch.SolveDistance(prev.data(), sim.shape.data(), sim.normals.data(), 1.f, true);
+                }
+            }
+            sim.project_contacts(colliders, sdt, 1);
+            for (int i = 0; i < n; ++i) {
+                if (m[i] <= 0.f) { x[i] = targets[i]; vel[i] = Vec{}; continue; }
+                vel[i] = (x[i] - saved[i]) * (1.f / sdt);
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            prev[i] = (m[i] > 0.f) ? (x[i] - vel[i] * dt) : x[i];
+        }
     }
 
     // Keep all rail columns together. Translating the history by the same

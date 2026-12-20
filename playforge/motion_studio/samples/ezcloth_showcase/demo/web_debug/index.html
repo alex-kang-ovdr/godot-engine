@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>Motion Studio · NM & EzCloth</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%2356efda'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <h1>GODOT <span>MOTION STUDIO</span></h1>
+        <a class="mode-link" href="/replay.html">파라곤 · TEN 실시간 ↗</a>
+        <span id="status-badge" class="badge">LOADING</span>
+        <span id="fps-badge" class="badge metric">-- FPS</span>
+      </div>
+      <div class="top-controls">
+        <div class="seg" id="char-switch" aria-label="Character">
+          <button data-char="eve" class="active">EVE</button>
+          <button data-char="tachy">TACHY</button>
+          <button data-char="both">BOTH</button>
+        </div>
+        <div class="seg cam-presets" id="cam-presets" aria-label="Camera Presets">
+          <button data-preset="face">Face</button>
+          <button data-preset="upper" class="active">Upper</button>
+          <button data-preset="full">Full</button>
+          <button data-preset="side">Side</button>
+          <button data-preset="back">Back</button>
+          <button data-preset="grip">Grip</button>
+        </div>
+        <button id="btn-translucency" class="btn-toggle-on" type="button" title="헤어·속눈썹 반투명 ON/OFF">반투명 ON</button>
+        <div class="seg tuning-io" aria-label="Tuning State">
+          <button id="btn-tuning-save" type="button" title="현재 튜닝 상태 저장 (서버 + 브라우저)">저장</button>
+          <button id="btn-tuning-load" type="button" title="저장된 튜닝 상태 불러오기">로드</button>
+          <button id="btn-tuning-reset" type="button" title="튜닝 상태를 기본값으로 초기화">리셋</button>
+        </div>
+        <button id="top-play-btn" class="btn-accent" title="Play / Pause">⏸</button>
+        <select id="top-speed" aria-label="Playback Speed">
+          <option value="0.1">0.1×</option>
+          <option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1.0×</option>
+          <option value="1.5">1.5×</option>
+        </select>
+      </div>
+    </header>
+
+    <div class="stage-bar" aria-label="Character Turntable & Jump Controls">
+      <span class="stage-lbl">턴테이블</span>
+      <input id="turntable-slider" type="range" min="-180" max="180" step="1" value="0" aria-label="캐릭터 턴테이블 회전">
+      <span id="turntable-readout" class="mono">0°</span>
+      <button id="btn-turntable-reset" class="btn small-btn" type="button" title="정면(0°)으로 리셋">0°</button>
+      <button id="btn-jump" class="btn-jump" type="button" title="모션 없이 위치만 점프">Jump ↑</button>
+    </div>
+
+    <section class="viewer-shell">
+      <iframe id="godot-frame" src="/godot/index.html" allow="autoplay; fullscreen" title="Godot 4.7.2 WebGL2 Character Viewer"></iframe>
+      <div id="loading-overlay" class="loading-overlay">
+        <div class="spinner"></div>
+        <div id="loading-text">Initializing Godot 4.7.2 WebGL2 Runtime...</div>
+      </div>
+      <div class="viewer-overlay-tl" id="hud-chip">EVE · Idle · 0.00s</div>
+      <div class="viewer-overlay-bl" aria-label="Zoom Controls">
+        <button id="btn-zoom-out" class="zoom-btn" type="button" title="Zoom Out">−</button>
+        <span id="zoom-readout" class="mono">2.1m</span>
+        <button id="btn-zoom-in" class="zoom-btn" type="button" title="Zoom In">+</button>
+      </div>
+      <div class="viewer-overlay-br">Drag Orbit · Pinch/Wheel Zoom · 2-Finger/Right-Drag Height</div>
+    </section>
+
+    <section class="workbench">
+      <nav class="tabbar" id="tabbar">
+        <button data-tab="motion" class="active">모션 선택</button>
+        <button data-tab="cloth">클로스 · 헤어 튜닝</button>
+        <button data-tab="wind">바람 조절</button>
+        <button data-tab="cheat">치트 · 디버그</button>
+        <button data-tab="profiler">프로파일러</button>
+      </nav>
+
+      <div class="tab-body">
+        <!-- 1. Motion Selector -->
+        <div class="pane active" id="pane-motion">
+          <div class="playback-bar">
+            <button id="btn-prev-frame" class="btn">−1f</button>
+            <button id="btn-play" class="btn-accent">Pause</button>
+            <button id="btn-next-frame" class="btn">+1f</button>
+            <input id="seek-slider" type="range" min="0" max="1" step="0.001" value="0">
+            <span id="time-readout" class="mono">0.00 / 0.00s</span>
+            <label class="chip-toggle"><input id="chk-loop" type="checkbox" checked>Loop</label>
+            <label class="chip-toggle"><input id="chk-autocycle" type="checkbox">Auto Cycle</label>
+          </div>
+          <div class="motion-toolbar">
+            <div class="seg" id="cat-filters">
+              <button data-cat="ALL" class="active">All</button>
+              <button data-cat="Idle">Idle</button>
+              <button data-cat="Move">Move</button>
+              <button data-cat="Step/Evade">Step</button>
+              <button data-cat="Attack">Attack</button>
+              <button data-cat="Guard/Parry">Guard/Parry</button>
+              <button data-cat="Hit/KO">Hit/KO</button>
+            </div>
+            <input id="clip-search" type="search" placeholder="Search 41 clips...">
+          </div>
+          <div id="clip-grid" class="clip-grid"></div>
+        </div>
+
+        <!-- 2. EzCloth & Hair Translucency Tuning -->
+        <div class="pane" id="pane-cloth">
+          <div class="toolbar-row">
+            <div class="seg" id="cloth-target">
+              <button data-target="both" class="active">BOTH</button>
+              <button data-target="eve">EVE</button>
+              <button data-target="tachy">TACHY</button>
+            </div>
+            <div class="seg" id="cloth-presets">
+              <button data-preset="Natural">Natural</button>
+              <button data-preset="Silky">Silky</button>
+              <button data-preset="Free Flow">Free Flow</button>
+              <button data-preset="Stiff">Stiff</button>
+              <button data-preset="Wind Test">Wind Test</button>
+              <button data-preset="Zero-G">Zero-G</button>
+            </div>
+            <label class="chip-toggle"><input id="chk-ez-enabled" type="checkbox" checked>EzCloth</label>
+            <label class="chip-toggle"><input id="chk-sim-mesh" type="checkbox">simMesh Wire</label>
+            <label class="chip-toggle"><input id="chk-stiff-map" type="checkbox">Alpha Stiff Map</label>
+            <label class="chip-toggle"><input id="chk-opaque-cmp" type="checkbox">반투명 OFF</label>
+            <button id="btn-reset-cloth" class="btn">Reset Cloth</button>
+            <button id="btn-cloth-save" class="btn-accent" type="button" title="튜닝 상태 저장">저장</button>
+            <button id="btn-cloth-load" class="btn" type="button" title="저장된 튜닝 상태 로드">로드</button>
+            <button id="btn-cloth-reset-all" class="btn-danger" type="button" title="모든 튜닝 기본값 리셋">튜닝 리셋</button>
+            <span id="tuning-status" class="tuning-status mono">기본값</span>
+          </div>
+          <div class="split-2">
+            <div class="card">
+              <h3>EzCloth Spring Solver (btCloth)</h3>
+              <div id="ez-sliders" class="slider-grid"></div>
+            </div>
+            <div class="card">
+              <h3>Hair Translucency Shader (2-Pass)</h3>
+              <div id="hair-sliders" class="slider-grid"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. 360° Wind Control -->
+        <div class="pane" id="pane-wind">
+          <div class="wind-layout">
+            <div class="card compass-card">
+              <h3>360° Wind Vector Compass</h3>
+              <canvas id="wind-compass" width="180" height="180"></canvas>
+              <div class="mono small" id="wind-readout">AZ +20° · EL +10° · STR 0.00</div>
+              <small>Click or drag arrow relative to character face (+Z = down)</small>
+            </div>
+            <div class="card wind-controls">
+              <div class="toolbar-row">
+                <div class="seg" id="wind-presets">
+                  <button data-wp="calm">Calm</button>
+                  <button data-wp="breeze">Breeze</button>
+                  <button data-wp="gale">Side Gale</button>
+                  <button data-wp="storm">Updraft Storm</button>
+                </div>
+                <label class="chip-toggle"><input id="chk-wind-gizmo" type="checkbox" checked>3D Arrow</label>
+              </div>
+              <div id="wind-sliders" class="slider-grid"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Cheat & Debug Controls -->
+        <div class="pane" id="pane-cheat">
+          <div class="split-2">
+            <div class="card">
+              <h3>NM 16-Body Impulse Cheats</h3>
+              <div class="toolbar-row">
+                <label class="chip-toggle"><input id="chk-nm-enabled" type="checkbox" checked>NM Active</label>
+                <label class="chip-toggle"><input id="chk-show-sword" type="checkbox" checked>Sword</label>
+                <label class="chip-toggle"><input id="chk-enforce-grip" type="checkbox" checked>Enforce Grip</label>
+              </div>
+              <div class="slider-row">
+                <span>Impulse Strength</span>
+                <input id="sl-impulse-str" type="range" min="0.2" max="2.5" step="0.05" value="1.0">
+                <span id="vl-impulse-str" class="val mono">1.00</span>
+              </div>
+              <div class="btn-grid">
+                <button class="btn" data-cheat="hit_front">Hit Front</button>
+                <button class="btn" data-cheat="hit_back">Hit Back</button>
+                <button class="btn" data-cheat="hit_left">Hit Left</button>
+                <button class="btn" data-cheat="hit_right">Hit Right</button>
+                <button class="btn-danger" data-cheat="hit_heavy">Heavy Slam</button>
+                <button class="btn" data-cheat="reset_all">Reset Pose & Cloth</button>
+              </div>
+              <div class="toolbar-row" style="margin-top:10px">
+                <label class="chip-toggle"><input id="chk-auto-orbit" type="checkbox">Turntable Orbit</label>
+                <input id="sl-orbit-speed" type="range" min="-60" max="60" step="2" value="18" style="max-width:140px">
+                <span id="vl-orbit-speed" class="val mono">18°/s</span>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Live Config JSON</h3>
+              <textarea id="config-json" rows="7" spellcheck="false" placeholder='Click "Export" to inspect current EzCloth / Wind / Hair config...'></textarea>
+              <div class="toolbar-row" style="margin-top:8px">
+                <button id="btn-export-cfg" class="btn">Export / Copy JSON</button>
+                <button id="btn-apply-cfg" class="btn-accent">Apply JSON</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. Profiler -->
+        <div class="pane" id="pane-profiler">
+          <div class="kpi-grid" id="kpi-grid"></div>
+          <div class="split-2">
+            <div class="card">
+              <div class="row-between">
+                <h3>Real-Time Timing Graph (60 samples)</h3>
+                <small class="mono"><span class="lg frame">Frame</span> <span class="lg ez">EzCloth</span> <span class="lg anim">Anim+NM</span> <span class="lg ref">16.6ms</span></small>
+              </div>
+              <canvas id="profiler-chart" width="600" height="160"></canvas>
+            </div>
+            <div class="card">
+              <div class="row-between">
+                <h3>Bridge & Debug Event Log</h3>
+                <button id="btn-clear-log" class="btn small-btn">Clear</button>
+              </div>
+              <pre id="event-log" class="event-log"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

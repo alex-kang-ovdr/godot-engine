@@ -1,5 +1,6 @@
 #pragma once
 #include "free_sheet.hpp"
+#include "ten_candidates.hpp"
 #include <cfloat>
 
 namespace ez {
@@ -31,7 +32,9 @@ class TenProfile {
         }
     }
 
-    void collide(Solver &sim,const Capsule &c,int id,float dt,int width,float band) const {
+    TenCandidates broad_phase;
+    void collide(Solver &sim,const Capsule &c,int id,float dt,int width,float band,
+                 const std::vector<int> &ids) const {
         if (frames.empty()) {
             sim.collide(c,dt,width);
             return;
@@ -56,7 +59,7 @@ class TenProfile {
         if (c.ra!=c.rb) {
             Capsule tapered=c;
             tapered.velocity=move/dt;
-            sim.collide(tapered,dt,width,center,spin/dt,band);
+            sim.collide(tapered,dt,width,center,spin/dt,band,&ids);
             return;
         }
         Vec axis=c.b-c.a;
@@ -64,7 +67,7 @@ class TenProfile {
         const auto &p=sim.particles[sim.movable.front()];
         const float radius=c.ra+p.Radius;
         const float outer=radius+band;
-        for (int i:sim.movable) {
+        for (int i:ids) {
             Vec &x=sim.current[i];
             float t=std::clamp(dot(x-c.a,axis)*inv,0.f,1.f);
             Vec start=c.a+axis*t;
@@ -348,7 +351,13 @@ public:
                 x[l.b]+=d*inv*(std::min(0.f,l.rest-sq*inv)*l.stiffness);
             }
         }
-        for (int j=0;j<int(shapes.size());++j) collide(sim,shapes[j],j,dt,width,band);
+        // Small rigs are cheaper to scan directly than to pack and refresh.
+        if (!frames.empty() && shapes.size()>=12 && sim.movable.size()>=32) {
+            broad_phase.visit(sim.movable,x,sim.particles[sim.movable.front()].Radius,shapes,band,
+                [&](int j,const std::vector<int> &ids) { collide(sim,shapes[j],j,dt,width,band,ids); });
+        } else if (!sim.movable.empty()) {
+            for (int j=0;j<int(shapes.size());++j) collide(sim,shapes[j],j,dt,width,band,sim.movable);
+        }
         update_normals(x,mesh_normals);
         frames.clear();
         normals.clear();

@@ -160,7 +160,8 @@ class Solver {
         }
     }
 
-    void collide(const Capsule &c, float dt, int width, Vec center={}, Vec angular={}, float band = 0.f) {
+    void collide(const Capsule &c, float dt, int width, Vec center={}, Vec angular={}, float band = 0.f,
+                 const std::vector<int> *subset = nullptr) {
         using Packet = btClothSimd::FVector3x4;
         const Vec axis = c.b - c.a;
         const float sq = dot(axis, axis);
@@ -214,7 +215,8 @@ class Solver {
                 solve_contact(current[i], previous[i], point, normal, velocity, dt, p, band, gap, tapered);
             }
         };
-        btCloth::SolveCandidates(bounds, width, movable.data(), static_cast<int>(movable.size()),
+        const auto &ids = subset ? *subset : movable;
+        btCloth::SolveCandidates(bounds, width, ids.data(), static_cast<int>(ids.size()),
             current.data(), previous.data(), particles.data(), center, angular, c.velocity, dt, project, single);
     }
 
