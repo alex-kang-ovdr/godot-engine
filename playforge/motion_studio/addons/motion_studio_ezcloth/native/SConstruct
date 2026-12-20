@@ -1,0 +1,10 @@
+import os
+from pathlib import Path
+
+root = Path(os.environ["EZCLOTH_ROOT"])
+env = SConscript(str(root / "godot-cpp" / "SConstruct"))
+patched = Path(os.environ["EZCLOTH_PATCHED"])
+env.Append(CPPPATH=[str(patched / "Plugins/ProceduralCloth/Source/ProceduralCloth/Public/btCloth")])
+library = env.SharedLibrary("../bin/ezcloth", source=["extension.cpp"])
+test = env.Program("../bin/solver_test", source=["tests/solver_test.cpp"])
+Default(library, test)

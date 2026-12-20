@@ -1,0 +1,184 @@
+extends Node3D
+
+const Character = preload("../runtime/ten.gd")
+const COLORS := {"hair": Color("ff9861"), "skirt": Color("52ddd4"), "body": Color("9aabc7")}
+var model := Character.new()
+var view := Camera3D.new()
+var geometry := ArrayMesh.new()
+var materials := {}
+var animation := OptionButton.new()
+var simulation := CheckButton.new()
+var play := Button.new()
+var counter := Label.new()
+var scrub := HSlider.new()
+var frame := 0
+var yaw := 2.79
+var running := true
+var loaded := false
+var seeking := false
+
+func _ready() -> void:
+	add_child(view)
+	view.projection = Camera3D.PROJECTION_ORTHOGONAL
+	view.size = 2.25
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = geometry
+	add_child(mesh)
+	for key in COLORS:
+		var mat := StandardMaterial3D.new()
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.albedo_color = COLORS[key]
+		mat.roughness = 0.74
+		materials[key] = mat
+	for angle in [-48, 135]:
+		var light := DirectionalLight3D.new()
+		light.rotation_degrees = Vector3(-35, angle, 0)
+		light.light_energy = 1.2 if angle < 0 else 0.8
+		add_child(light)
+	var env := Environment.new()
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("b2c5e5")
+	env.ambient_light_energy = 0.55
+	view.environment = env
+	var ui := CanvasLayer.new()
+	add_child(ui)
+	var margin := MarginContainer.new()
+	ui.add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 24)
+	var stack := VBoxContainer.new()
+	margin.add_child(stack)
+	var top := HBoxContainer.new()
+	stack.add_child(top)
+	var title := Label.new()
+	title.text = "ezCloth   /   PHASE P      "
+	title.add_theme_color_override("font_color", COLORS.skirt)
+	title.add_theme_font_size_override("font_size", 22)
+	top.add_child(title)
+	var preset := OptionButton.new()
+	preset.add_item("TEN_02")
+	preset.add_item("TEN_03")
+	preset.item_selected.connect(_load_preset)
+	top.add_child(preset)
+	for clip in ["Run", "Kick", "Jump"]:
+		animation.add_item(clip)
+	animation.item_selected.connect(_select_clip)
+	top.add_child(animation)
+	top.add_spacer(false)
+	simulation.text = "Simulation"
+	simulation.button_pressed = true
+	simulation.toggled.connect(func(_enabled): _draw_pose())
+	top.add_child(simulation)
+	stack.add_child(counter)
+	stack.add_spacer(false)
+	var help := Label.new()
+	help.text = "Right-drag to orbit    /    Wheel to zoom    /    Space to pause"
+	help.modulate = Color("93a8bf")
+	stack.add_child(help)
+	var controls := HBoxContainer.new()
+	stack.add_child(controls)
+	play.text = "Pause"
+	play.custom_minimum_size.x = 84
+	play.pressed.connect(_toggle)
+	controls.add_child(play)
+	scrub.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scrub.value_changed.connect(_seek)
+	scrub.drag_ended.connect(func(_changed): _finish_seek())
+	controls.add_child(scrub)
+	_load_preset(0)
+
+func _load_preset(id: int) -> void:
+	loaded = model.load_character("res://local/ten_0%d.json" % (id + 2))
+	if not loaded:
+		geometry.clear_surfaces()
+		counter.text = "Build the native extension and run import_ten.py first."
+		return
+	_select_clip(animation.selected)
+
+func _select_clip(id: int) -> void:
+	frame = Character.CLIPS[id]
+	scrub.set_value_no_signal(0)
+	scrub.max_value = Character.CLIPS[id+1] - frame - 1
+	_update_pose(true)
+
+func _toggle() -> void:
+	running = not running
+	play.text = "Pause" if running else "Play"
+
+func _seek(offset: float) -> void:
+	if running: _toggle()
+	frame = Character.CLIPS[animation.selected] + int(offset)
+	seeking = true
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_finish_seek()
+
+func _finish_seek() -> void:
+	if not loaded or not seeking: return
+	seeking = false
+	if model.seek(frame):
+		_draw_pose()
+	else:
+		counter.text = "Unable to simulate frame %d" % frame
+
+func _physics_process(_dt: float) -> void:
+	if seeking and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_finish_seek()
+	if not loaded or not running: return
+	frame += 1
+	if frame == Character.CLIPS[animation.selected + 1]:
+		frame = Character.CLIPS[animation.selected]
+	_update_pose(false)
+
+func _update_pose(reset: bool) -> void:
+	if not loaded: return
+	if not model.sample(frame, reset):
+		loaded = false
+		counter.text = "Unable to simulate frame %d" % frame
+		return
+	scrub.set_value_no_signal(frame - Character.CLIPS[animation.selected])
+	_draw_pose()
+
+func _draw_pose() -> void:
+	if not loaded: return
+	geometry.clear_surfaces()
+	var peak := 0.0
+	for part in model.parts:
+		var points: PackedVector3Array = part.points if simulation.button_pressed else part.targets
+		var indices: PackedInt32Array = part.indices
+		var normals := PackedVector3Array()
+		normals.resize(points.size())
+		for k in range(0, indices.size(), 3):
+			var a := indices[k]
+			var b := indices[k+1]
+			var c := indices[k+2]
+			var n := (points[b]-points[a]).cross(points[c]-points[a])
+			normals[a] += n
+			normals[b] += n
+			normals[c] += n
+		for i in points.size():
+			normals[i] = normals[i].normalized()
+			if part.kind != "body":
+				peak = maxf(peak, points[i].distance_to(part.targets[i]))
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = points
+		arrays[Mesh.ARRAY_NORMAL] = normals
+		arrays[Mesh.ARRAY_INDEX] = indices
+		geometry.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		geometry.surface_set_material(geometry.get_surface_count()-1, materials[part.kind])
+	counter.text = "Frame %03d  /  %d      Peak offset %.1f cm" % [int(scrub.value)+1, int(scrub.max_value)+1, peak*100]
+	_orbit()
+
+func _orbit() -> void:
+	var center := model.root.origin + Vector3.UP * 0.03
+	view.position = center + Vector3(sin(yaw)*4, 0.46, cos(yaw)*4)
+	view.look_at(center, Vector3.UP)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+		yaw -= event.relative.x * 0.008
+		_orbit()
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP: view.size = maxf(0.5, view.size * 0.9)
+		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN: view.size = minf(4.0, view.size / 0.9)
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE:
+		_toggle()

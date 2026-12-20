@@ -5,4 +5,4 @@ func _enter_tree() -> void:
 
 func describe() -> Dictionary:
 	return {"api": 1, "id": "ezcloth", "label": "ezCloth", "priority": 30,
-		"effect": preload("runtime/grid.gd")}
+		"effect": preload("runtime/preview.gd")}

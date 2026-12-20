@@ -1,0 +1,5 @@
+*.obj
+*.o
+.sconsign*
+*.pdb
+__pycache__/
