@@ -107,6 +107,8 @@ var paragon_toggle := CheckButton.new()
 var light_opt := OptionButton.new()
 var view_mode_opt := OptionButton.new()
 var tonemap_toggle := CheckBox.new()
+var key_light_toggle := CheckButton.new()
+var sky_light_toggle := CheckButton.new()
 var tuning_toggle := CheckButton.new()
 var sim_method_opt := OptionButton.new()
 var undo_btn := Button.new()
@@ -174,6 +176,7 @@ var _cam_height := 1.04
 var _capture_dir := ""
 var _ref_capture_dir := ""
 var _no_tonemap_cli := false
+var _capture_light_combos := false
 var _ref_lock_origin := false
 var _include_weapon_sections := false
 var _capturing := false
@@ -233,6 +236,13 @@ func _parse_no_tonemap_arg() -> bool:
 			return true
 	return false
 
+func _parse_light_combos_arg() -> bool:
+	var args := OS.get_cmdline_user_args()
+	for i in args.size():
+		if args[i] == "--capture-light-combos":
+			return true
+	return false
+
 func _exit_tree() -> void:
 	ParagonStudioEnv.clear_cache()
 
@@ -266,6 +276,7 @@ func _make_material(name: String) -> StandardMaterial3D:
 func _ready() -> void:
 	_motion_path = _resolve_motion_path()
 	_no_tonemap_cli = _parse_no_tonemap_arg()
+	_capture_light_combos = _parse_light_combos_arg()
 	_load_catalog()
 	_setup_environment()
 	_setup_ground()
@@ -576,6 +587,20 @@ func _setup_ui() -> void:
 		_apply_debug_view_mode(view_mode_opt.selected)
 	)
 	toggles.add_child(tonemap_toggle)
+
+	key_light_toggle.text = "KeyLight"
+	key_light_toggle.button_pressed = true
+	key_light_toggle.toggled.connect(func(_v: bool):
+		_apply_debug_view_mode(view_mode_opt.selected)
+	)
+	toggles.add_child(key_light_toggle)
+
+	sky_light_toggle.text = "SkyLight"
+	sky_light_toggle.button_pressed = true
+	sky_light_toggle.toggled.connect(func(_v: bool):
+		_apply_debug_view_mode(view_mode_opt.selected)
+	)
+	toggles.add_child(sky_light_toggle)
 
 	# Row 3: Simulation Method + Undo / Redo / Load / Save
 	var actions := HBoxContainer.new()
@@ -1724,6 +1749,7 @@ func _pose_neutral_standing(_cid: String) -> void:
 func _apply_debug_view_mode(idx: int) -> void:
 	if _paragon_loaded:
 		paragon_lib.set_debug_view_mode(idx)
+	ParagonStudioEnv.set_light_toggles(_studio_rig, key_light_toggle.button_pressed, sky_light_toggle.button_pressed)
 	ParagonStudioEnv.apply_view_mode(_studio_rig, _studio_floor, idx, light_opt.selected, tonemap_toggle.button_pressed)
 
 func _run_ref_capture_sequence() -> void:
@@ -1734,6 +1760,17 @@ func _run_ref_capture_sequence() -> void:
 	DirAccess.make_dir_recursive_absolute(_capture_dir.path_join("albedo"))
 	DirAccess.make_dir_recursive_absolute(_capture_dir.path_join("lighting"))
 	DirAccess.make_dir_recursive_absolute(_capture_dir.path_join("detail"))
+	var combo_defs := [
+		["k1_s0", true, false],
+		["k0_s1", false, true],
+		["k0_s0", false, false],
+	]
+	if _capture_light_combos:
+		for cd in combo_defs:
+			var croot := _capture_dir.path_join(str(cd[0]))
+			DirAccess.make_dir_recursive_absolute(croot.path_join("lighting"))
+			DirAccess.make_dir_recursive_absolute(croot.path_join("detail"))
+			DirAccess.make_dir_recursive_absolute(croot.path_join("lit"))
 	ParagonStudioEnv.set_studio_floor_ue5_match(_studio_floor, true)
 	get_window().content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 	get_window().borderless = true
@@ -1799,6 +1836,8 @@ func _run_ref_capture_sequence() -> void:
 			for me in mode_entries:
 				var dvm: int = me[0]
 				var sub: String = me[1]
+				key_light_toggle.set_pressed_no_signal(true)
+				sky_light_toggle.set_pressed_no_signal(true)
 				view_mode_opt.select(dvm)
 				_apply_debug_view_mode(dvm)
 				await get_tree().process_frame
@@ -1807,6 +1846,29 @@ func _run_ref_capture_sequence() -> void:
 				var fname := "godot_%s_%s.png" % [cid, str(sh[4])]
 				var rel := fname if sub.is_empty() else sub.path_join(fname)
 				await _save_shot(rel)
+			if _capture_light_combos:
+				var combo_modes := [
+					[ParagonStudioEnv.VIEW_MODE_LIGHTING, "lighting"],
+					[ParagonStudioEnv.VIEW_MODE_DETAIL, "detail"],
+					[ParagonStudioEnv.VIEW_MODE_LIT, "lit"],
+				]
+				for cd in combo_defs:
+					var cname: String = str(cd[0])
+					var kon: bool = bool(cd[1])
+					var son: bool = bool(cd[2])
+					key_light_toggle.set_pressed_no_signal(kon)
+					sky_light_toggle.set_pressed_no_signal(son)
+					for cme in combo_modes:
+						var cdvm: int = cme[0]
+						var csub: String = cme[1]
+						view_mode_opt.select(cdvm)
+						_apply_debug_view_mode(cdvm)
+						await get_tree().process_frame
+						await get_tree().process_frame
+						var cfname := "godot_%s_%s.png" % [cid, str(sh[4])]
+						await _save_shot(cname.path_join(csub).path_join(cfname))
+	key_light_toggle.set_pressed_no_signal(true)
+	sky_light_toggle.set_pressed_no_signal(true)
 	view_mode_opt.select(ParagonStudioEnv.VIEW_MODE_LIT)
 	_apply_debug_view_mode(ParagonStudioEnv.VIEW_MODE_LIT)
 	ParagonStudioEnv.set_studio_floor_ue5_match(_studio_floor, false)

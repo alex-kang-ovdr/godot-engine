@@ -4,7 +4,7 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 // Ports UE4 Paragon ML_Skin + MF_SkinPores + M_Countess_Skin3 makeup mask
 // Energy-conserving Burley wrap diffuse + shadow-terminator SSS + dual-lobe GGX specular.
 
-// Samplers (7 total, safely within GLES3 16-texture limit)
+// Samplers (8 total, safely within GLES3 16-texture limit)
 uniform sampler2D tex_albedo : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_spec : filter_linear_mipmap, repeat_enable;
@@ -12,6 +12,7 @@ uniform sampler2D tex_rgba : filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_pore_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_pore_spec : filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_makeup_mask : filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex_pbr_mrsa : filter_linear_mipmap, repeat_enable;
 
 uniform bool use_tex_albedo = false;
 uniform bool use_tex_normal = false;
@@ -20,6 +21,7 @@ uniform bool use_tex_rgba = false;
 uniform bool use_tex_pore_normal = false;
 uniform bool use_tex_pore_spec = false;
 uniform bool use_tex_makeup_mask = false;
+uniform bool use_tex_pbr_mrsa = false;
 uniform bool apply_makeup_albedo = true;
 uniform bool use_albedo_a_rough = false;
 uniform bool ue_normal_flip_y = true;
@@ -50,9 +52,40 @@ uniform float rim_strength : hint_range(0.0, 1.2) = 0.0;
 varying float v_sss_mask;
 varying float v_lip_mask;
 varying vec3 v_sss_col;
+varying vec3 v_base_lin;
+varying vec4 v_pbr_mrsa;
 
 vec3 _srgb_to_lin(vec3 c) {
 	return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878);
+}
+
+float ue5_pow5(float x) {
+	float x2 = x * x;
+	return x2 * x2 * x;
+}
+
+float ue5_d_ggx(float a2, float noh) {
+	float d = (noh * a2 - noh) * noh + 1.0;
+	return a2 / max(PI * d * d, 1e-6);
+}
+
+float ue5_vis_smith_joint_approx(float a2, float nov, float nol) {
+	float a = sqrt(max(a2, 1e-8));
+	float vis_v = nol * (nov * (1.0 - a) + a);
+	float vis_l = nov * (nol * (1.0 - a) + a);
+	return 0.5 / max(vis_v + vis_l, 1e-5);
+}
+
+vec3 ue5_f_schlick(vec3 f0, float voh) {
+	float fc = ue5_pow5(1.0 - clamp(voh, 0.0, 1.0));
+	return clamp(50.0 * f0.g, 0.0, 1.0) * fc + (1.0 - fc) * f0;
+}
+
+vec3 ue5_diffuse_burley(vec3 diff_col, float rough, float nov, float nol, float voh) {
+	float fd90 = 0.5 + 2.0 * voh * voh * rough;
+	float fdv = 1.0 + (fd90 - 1.0) * ue5_pow5(1.0 - nov);
+	float fdl = 1.0 + (fd90 - 1.0) * ue5_pow5(1.0 - nol);
+	return diff_col * ((1.0 / PI) * fdv * fdl);
 }
 
 vec3 blend_angle_corrected_normals(vec3 base_n, vec3 detail_n) {
@@ -153,14 +186,29 @@ void fragment() {
 	float rim = pow(max(1.0 - ndv, 0.0), 3.8) * rim_strength * ao * up_mask;
 
 	float valid_tb = step(1e-4, dot(TANGENT, TANGENT)) * step(1e-4, dot(BINORMAL, BINORMAL));
-	ALBEDO = clamp(alb, vec3(0.0), vec3(1.0));
+	vec3 final_alb = clamp(alb, vec3(0.0), vec3(1.0));
+	float out_metal = 0.0;
+	float out_rough = rough;
+	float out_ue_spec = clamp(spec_m * spec_intensity * mix(0.55, 1.0, ao), 0.10, 0.85) * 0.5;
+	float out_ao = ao;
+	if (use_tex_pbr_mrsa) {
+		vec4 mrsa = texture(tex_pbr_mrsa, UV);
+		out_metal = clamp(mrsa.r, 0.0, 1.0);
+		out_rough = clamp(mrsa.g, 0.04, 1.0);
+		out_ue_spec = clamp(mrsa.b, 0.0, 1.0);
+		out_ao = clamp(mrsa.a, 0.0, 1.0);
+	}
+	v_base_lin = OUTPUT_IS_SRGB ? _srgb_to_lin(final_alb) : final_alb;
+	v_pbr_mrsa = vec4(out_metal, out_rough, out_ue_spec, out_ao);
+
+	ALBEDO = final_alb;
 	NORMAL_MAP = n_out;
 	NORMAL_MAP_DEPTH = valid_tb;
-	ROUGHNESS = rough;
-	METALLIC = 0.0;
-	SPECULAR = clamp(spec_m * spec_intensity * mix(0.55, 1.0, ao), 0.10, 0.85);
-	AO = ao;
-	AO_LIGHT_AFFECT = 0.58;
+	ROUGHNESS = out_rough;
+	METALLIC = out_metal;
+	SPECULAR = use_tex_pbr_mrsa ? sqrt(clamp(out_ue_spec * 0.5, 0.0, 1.0)) : clamp(spec_m * spec_intensity * mix(0.55, 1.0, ao), 0.10, 0.85);
+	AO = out_ao;
+	AO_LIGHT_AFFECT = 0.0;
 	EMISSION = rim_color * rim;
 
 	if (debug_view_mode == 1) {
@@ -197,6 +245,24 @@ void light() {
 		float lambert = max(ndl, 0.0);
 		if (debug_view_mode == 2) {
 			DIFFUSE_LIGHT += vec3(lambert) * light_e;
+		} else if (debug_view_mode == 0 && use_tex_pbr_mrsa) {
+			// Verbatim UE 5.6.1 SubsurfaceProfileBxDF (ShadingModels.ush:671-686)
+			if (lambert > 0.0) {
+				float nov = clamp(abs(dot(n, v)) + 1e-5, 1e-5, 1.0);
+				vec3 h_raw = l + v;
+				vec3 h = dot(h_raw, h_raw) > 1e-6 ? normalize(h_raw) : n;
+				float noh = clamp(dot(n, h), 0.0, 1.0);
+				float voh = clamp(dot(v, h), 0.0, 1.0);
+				float metal = v_pbr_mrsa.x;
+				float r = clamp(v_pbr_mrsa.y, 0.04, 1.0);
+				float ue_spec = v_pbr_mrsa.z;
+				float a2 = r * r * r * r;
+				vec3 diff_col = v_base_lin * (1.0 - metal);
+				vec3 spec_col = mix(vec3(0.08 * ue_spec), v_base_lin, metal);
+				vec3 diff = ue5_diffuse_burley(diff_col, r, nov, lambert, voh);
+				vec3 spec = ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, nov, lambert) * ue5_f_schlick(spec_col, voh);
+				SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * lambert) * (diff + spec);
+			}
 		} else {
 			// Energy-conserving wrapped diffuse (Godot multiplies DIFFUSE_LIGHT by ALBEDO)
 			if (debug_view_mode == 3) {

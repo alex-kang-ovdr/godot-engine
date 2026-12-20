@@ -283,6 +283,8 @@ static func setup(root: Node3D, camera: Camera3D, preset := PRESET_UE4_STUDIO) -
 		"rim": rim,
 		"fill": fill,
 		"postprocess_enabled": true,
+		"key_enabled": true,
+		"sky_enabled": true,
 	}
 	apply_preset(rig, preset)
 	return rig
@@ -385,6 +387,10 @@ static func apply_preset(rig: Dictionary, preset: int) -> void:
 static func set_postprocess_enabled(rig: Dictionary, enabled: bool) -> void:
 	rig["postprocess_enabled"] = enabled
 
+static func set_light_toggles(rig: Dictionary, key_enabled: bool, sky_enabled: bool) -> void:
+	rig["key_enabled"] = key_enabled
+	rig["sky_enabled"] = sky_enabled
+
 static func _apply_raw_linear_rig(rig: Dictionary, preset: int) -> void:
 	var env: Environment = rig.env
 	var sky_mat: ShaderMaterial = rig.sky_mat
@@ -433,8 +439,19 @@ static func apply_view_mode(rig: Dictionary, floor_mi: MeshInstance3D, mode: int
 		key.light_energy = 0.0
 		rim.light_energy = 0.0
 		fill.light_energy = 0.0
-	elif not postprocess_enabled:
-		_apply_raw_linear_rig(rig, preset)
+	else:
+		if not postprocess_enabled:
+			_apply_raw_linear_rig(rig, preset)
+		var key_on := bool(rig.get("key_enabled", true))
+		var sky_on := bool(rig.get("sky_enabled", true))
+		key.visible = key_on
+		if not key_on:
+			key.light_energy = 0.0
+		if not sky_on:
+			env.ambient_light_source = Environment.AMBIENT_SOURCE_DISABLED
+			env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+			env.ambient_light_energy = 0.0
+			env.background_energy_multiplier = 0.0
 
 	if floor_mi != null and floor_mi.material_override is ShaderMaterial:
 		(floor_mi.material_override as ShaderMaterial).set_shader_parameter("debug_view_mode", mode)
@@ -496,6 +513,8 @@ void fragment() {
 		EMISSION = vec3(0.0);
 	} else if (debug_view_mode == 3) {
 		ALBEDO = vec3(0.461);
+		ROUGHNESS = 0.50;
+		SPECULAR = 0.50;
 		EMISSION = vec3(0.0);
 	}
 }

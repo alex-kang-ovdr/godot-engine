@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode cull_disabled, diffuse_lambert, specular_schlick_ggx;
 
 // Ports UE4 Paragon M_EyelashMaster.
 
@@ -24,6 +24,7 @@ void fragment() {
 	ROUGHNESS = 0.36;
 	METALLIC = 0.0;
 	SPECULAR = 0.45;
+	AO_LIGHT_AFFECT = 0.0;
 
 	if (debug_view_mode == 1) {
 		EMISSION = clamp(ALBEDO, vec3(0.0), vec3(1.0));

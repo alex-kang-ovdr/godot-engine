@@ -89,11 +89,11 @@ void fragment() {
 	ALBEDO = clamp(col, vec3(0.0), vec3(0.92));
 	ROUGHNESS = cornea_roughness;
 	METALLIC = 0.0;
-	SPECULAR = 0.90;
-	CLEARCOAT = 1.0;
+	SPECULAR = sqrt(0.5);
+	CLEARCOAT = 0.0;
 	CLEARCOAT_ROUGHNESS = 0.02;
 	AO = eyelid_ao;
-	AO_LIGHT_AFFECT = 0.60;
+	AO_LIGHT_AFFECT = 0.0;
 	EMISSION = eye_glow_color * (eye_glow_strength * glow_mask);
 
 	if (debug_view_mode == 1) {

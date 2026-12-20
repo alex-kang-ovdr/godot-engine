@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover" />
+  <title>UE 5.6.1 vs Godot 4.7.2 Paragon 비교 뷰어</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <h1>UE 5.6.1 vs Godot 4.7.2</h1>
+        <span class="subtitle">Paragon 비교 뷰어</span>
+      </div>
+      <div class="metric-pills" id="header-pills" aria-live="polite">
+        <span class="pill">로딩 중…</span>
+      </div>
+    </header>
+
+    <section class="toolbar" aria-label="비교 제어">
+      <div class="ctrl-group">
+        <label class="group-label">파이프라인</label>
+        <div class="seg" id="pipeline-seg">
+          <button type="button" data-pipeline="raw" class="active">Raw (PP OFF)</button>
+          <button type="button" data-pipeline="aces">ACES (PP ON)</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <label class="group-label">비교 대상</label>
+        <div class="seg" id="pair-seg">
+          <button type="button" data-pair="ue_after" class="active">UE5 vs After</button>
+          <button type="button" data-pair="ue_before">UE5 vs Before</button>
+          <button type="button" data-pair="before_after">Before vs After</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <label class="group-label">뷰모드 (1–4)</label>
+        <div class="seg" id="mode-seg">
+          <button type="button" data-mode="albedo">1 Albedo</button>
+          <button type="button" data-mode="lighting">2 Lighting</button>
+          <button type="button" data-mode="detail">3 Detail</button>
+          <button type="button" data-mode="lit" class="active">4 Final Lit</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <label class="group-label">조명 토글 (K / S)</label>
+        <div class="light-toggles" title="Raw After + Lighting / Detail / Final Lit 전용">
+          <button type="button" id="key-light-toggle" class="toggle-btn on" aria-pressed="true">K KeyLight ON</button>
+          <button type="button" id="sky-light-toggle" class="toggle-btn on" aria-pressed="true">S SkyLight ON</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <label class="group-label">비교 방식 (Q–Y)</label>
+        <div class="seg" id="cmp-seg">
+          <button type="button" data-cmp="swipe">Q 커튼</button>
+          <button type="button" data-cmp="side">W 나란히</button>
+          <button type="button" data-cmp="blink">E 깜빡이</button>
+          <button type="button" data-cmp="diff">R 차이</button>
+          <button type="button" data-cmp="quad">T 4모드</button>
+          <button type="button" data-cmp="all" class="active">Y 전체 캐릭터</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group shot-ctrl">
+        <label class="group-label" for="shot-select">샷 (← / →)</label>
+        <div class="shot-nav">
+          <button type="button" id="prev-shot" class="icon-btn" title="이전 샷 (←)">‹</button>
+          <select id="shot-select"></select>
+          <button type="button" id="next-shot" class="icon-btn" title="다음 샷 (→)">›</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group compact-row">
+        <div class="sub-ctrl" id="all-angle-ctrl">
+          <span class="group-label">각도</span>
+          <div class="seg" id="all-angle-seg">
+            <button type="button" data-angle="front34" class="active">전신 정면 (5)</button>
+            <button type="button" data-angle="closeup">클로즈업 (5)</button>
+            <button type="button" data-angle="all">전체 12샷</button>
+          </div>
+        </div>
+        <div class="sub-ctrl" id="blink-ctrl" hidden>
+          <button type="button" id="blink-toggle" class="action-btn">자동 깜빡이 OFF</button>
+          <span class="hint">Space 누름: 반전</span>
+        </div>
+        <div class="sub-ctrl" id="diff-ctrl" hidden>
+          <span class="group-label">배율</span>
+          <div class="seg" id="diff-gain-seg">
+            <button type="button" data-gain="1">1×</button>
+            <button type="button" data-gain="3" class="active">3×</button>
+            <button type="button" data-gain="5">5×</button>
+            <button type="button" data-gain="10">10×</button>
+          </div>
+          <div class="seg" id="diff-style-seg">
+            <button type="button" data-dstyle="abs" class="active">RGB</button>
+            <button type="button" data-dstyle="heat">히트맵</button>
+          </div>
+        </div>
+        <div class="sub-ctrl">
+          <span class="zoom-readout" id="zoom-readout">1.0×</span>
+          <button type="button" id="zoom-reset" class="action-btn" title="확대/이동 초기화 (0)">초기화 (0)</button>
+        </div>
+      </div>
+    </section>
+
+    <main class="stage-wrap">
+      <div class="stage-status" id="stage-status" hidden></div>
+
+      <!-- Swipe / Blink / Diff single canvas stage -->
+      <div class="viewer-stage" id="single-stage" data-cmp="swipe" hidden>
+        <div class="pan-layer" id="single-pan">
+          <div class="img-box">
+            <img id="img-left" alt="Left reference" decoding="async" />
+            <div class="clip-layer" id="clip-layer">
+              <img id="img-right" alt="Right target" decoding="async" />
+            </div>
+            <canvas id="diff-canvas" hidden></canvas>
+          </div>
+        </div>
+        <div class="split-handle" id="split-handle" role="slider" aria-label="비교 커튼 위치" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
+          <div class="split-knob">⇆</div>
+        </div>
+        <span class="corner-tag left" id="tag-left">UE 5.6.1</span>
+        <span class="corner-tag right" id="tag-right">Godot 4.7.2</span>
+      </div>
+
+      <!-- Side-by-Side stage -->
+      <div class="side-stage" id="side-stage" hidden>
+        <div class="side-pane" id="pane-left">
+          <div class="pan-layer" id="side-pan-left">
+            <img id="side-img-left" alt="Left reference" decoding="async" />
+          </div>
+          <span class="corner-tag left" id="side-tag-left">UE 5.6.1</span>
+        </div>
+        <div class="side-pane" id="pane-right">
+          <div class="pan-layer" id="side-pan-right">
+            <img id="side-img-right" alt="Right target" decoding="async" />
+          </div>
+          <span class="corner-tag right" id="side-tag-right">Godot 4.7.2</span>
+        </div>
+      </div>
+
+      <!-- 4-Up synchronized swipe stage -->
+      <div class="quad-stage" id="quad-stage" hidden></div>
+
+      <!-- All-Characters synchronized swipe stage -->
+      <div class="all-stage" id="all-stage"></div>
+    </main>
+
+    <section class="inspector" id="inspector" aria-label="픽셀 RGB 검사기">
+      <span class="insp-coord" id="insp-coord">XY (-, -)</span>
+      <span class="insp-chip" id="insp-left"><i class="swatch" id="sw-left"></i>L: —</span>
+      <span class="insp-chip" id="insp-right"><i class="swatch" id="sw-right"></i>R: —</span>
+      <span class="insp-chip" id="insp-delta">ΔRGB: — | MAE: —</span>
+      <span class="insp-hint">휠: 확대 · 드래그: 이동 · 마우스/터치: 픽셀 비교</span>
+    </section>
+
+    <section class="thumb-strip" id="thumb-strip" aria-label="샷 미리보기"></section>
+
+    <div class="drawers">
+      <details id="metrics-drawer" open>
+        <summary>정량 지표 요약 · 5캐릭터별 비교 및 12샷 상세 <span class="sum-hint">(행 클릭 시 해당 샷·모드로 이동)</span></summary>
+        <div class="drawer-body">
+          <h3 id="char-table-title">5캐릭터별 요약 (현재 모드)</h3>
+          <div class="table-scroll">
+            <table id="char-table">
+              <thead>
+                <tr>
+                  <th>캐릭터</th>
+                  <th>샷</th>
+                  <th>IoU</th>
+                  <th>fgMAE</th>
+                  <th>allMAE</th>
+                  <th>dRGB</th>
+                  <th>dL</th>
+                  <th>dS</th>
+                  <th>HueAng</th>
+                  <th>비고</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+
+          <h3>전체 평균 요약 (정식 에셋 4캐릭터 n=10 · 전체 5캐릭터 n=12)</h3>
+          <div class="table-scroll">
+            <table id="summary-table">
+              <thead>
+                <tr>
+                  <th>파이프라인</th>
+                  <th>뷰모드</th>
+                  <th>IoU</th>
+                  <th>fgMAE</th>
+                  <th>allMAE</th>
+                  <th>dRGB</th>
+                  <th>dL</th>
+                  <th>dS</th>
+                  <th>HueAng</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+
+          <h3 id="shot-table-title">현재 모드 12샷 상세</h3>
+          <div class="table-scroll">
+            <table id="shot-table">
+              <thead>
+                <tr>
+                  <th>샷</th>
+                  <th>IoU</th>
+                  <th>fgMAE</th>
+                  <th>allMAE</th>
+                  <th>dRGB</th>
+                  <th>dL</th>
+                  <th>dS</th>
+                  <th>HueAng</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </details>
+
+      <details id="notes-drawer">
+        <summary>분석 메모 (Sparrow Default Unlit 원인 · UE5 메탈릭/클리어코트 잔여 차이)</summary>
+        <div class="drawer-body notes-grid">
+          <article class="note-card">
+            <h4>Sparrow Default Unlit 차이 분석 (에셋 차이 아님)</h4>
+            <ul>
+              <li>순수 UV0 비-천 영역은 UE5와 0.000~0.004 수준으로 일치합니다 (얼굴 볼 <code>Δ=+0.004,0,0</code>, 눈 <code>Δ=0,0,-0.001</code>, 버클 <code>Δ=0,-0.004,0</code>, 바닥 <code>Δ=-0.004</code>).</li>
+              <li><strong>79% (0.0167 / 0.0211)</strong>: UE5 <code>MSM_CLOTH</code> / <code>FuzzyShading</code>이 시선각(<code>N·V</code>)에 따라 <code>GBuffer.BaseColor</code>를 변조하지만, 평면 직교(<code>N·V=1</code>) 베이크는 어두운 코어 톤만 고정되고 곡면 가장자리 벨벳 림이 빠집니다.</li>
+              <li><strong>21% (0.0045 / 0.0211)</strong>: UE5 <code>M_Sparrow_hair_Inst</code>의 메쉬 <code>VertexColor</code>(Godot <code>.bin</code> 미포함) + <code>DitherTemporalAA</code> vs 균일 그라데이션 + 하드 알파 컷(<code>0.33</code>).</li>
+            </ul>
+          </article>
+          <article class="note-card">
+            <h4>Lighting Only / Detail Lighting 순수 클레이 및 조명 토글</h4>
+            <ul>
+              <li>UE5 <code>Lighting Only</code> / <code>Detail Lighting</code>은 순수 <code>0.18</code> 클레이 머티리얼(<code>M_RefPureClayOpaque</code> / <code>M_RefPureClayMasked</code>, 노멀·헤어/레이스 알파 유지, <code>Metallic=0</code>)로 교체해 금속·레이스·클리어코트 원색 누수를 제거했습니다.</li>
+              <li><code>Raw After</code> + <code>Lighting / Detail / Final Lit</code>에서 <code>K</code>(<strong>KeyLight</strong>)·<code>S</code>(<strong>SkyLight</strong>)를 독립적으로 ON/OFF하여 4가지 조명 조합(<code>k1_s1</code>, <code>k1_s0</code>, <code>k0_s1</code>, <code>k0_s0</code>)을 비교할 수 있습니다.</li>
+              <li>단축키: <code>1~4</code> 뷰모드, <code>Q/W/E/R/T/Y</code> 비교 방식, <code>K/S</code> 조명 토글, <code>←/→</code> 샷 이동, <code>Space</code> 깜빡이 반전, <code>0</code> 확대 초기화.</li>
+            </ul>
+          </article>
+          <article class="note-card">
+            <h4>전체 캐릭터 비교 범위 (5종 포함 · 6종 미수집)</h4>
+            <ul>
+              <li><strong>정식 에셋 4종 (n=10)</strong>: <code>Sparrow (Rogue)</code>, <code>Sparrow (Default)</code>, <code>Countess (Shogun)</code>, <code>Countess (Default)</code> — UE5 메시·재질·PBR 베이크 전체 포함.</li>
+              <li><strong>Gideon (Default) (n=2)</strong>: 로컬 <code>Gideon.uasset</code> 기반 지오메트리·포즈·카메라 및 순수 클레이 <code>Lighting / Detail</code> 1:1 비교(4종 조명 조합 포함). UE5 바디 머티리얼/텍스처 미수집으로 <code>Albedo / Final Lit</code>은 UE5 <code>WorldGridMaterial</code>이 표시됩니다.</li>
+              <li>카탈로그 내 나머지 6종(<code>Shinbi</code>, <code>Revenant</code>, <code>Feng Mao</code>, <code>Sevarog</code>, <code>Rampage</code>, <code>Gideon White Undertow</code>)은 참조 이미지만 보유(메시 <code>.uasset</code> 미수집) 상태입니다.</li>
+            </ul>
+          </article>
+        </div>
+      </details>
+    </div>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

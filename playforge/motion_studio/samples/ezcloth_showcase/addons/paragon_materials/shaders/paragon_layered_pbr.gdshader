@@ -1,12 +1,13 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+render_mode cull_disabled, diffuse_lambert, specular_schlick_ggx;
 
-// Ports UE4 Paragon MatLayerBlend_TenLayerBlend (8 overlay slots + background)
-// + MLC_ScratchAndGrime + MF_ClothShading / MF_Fuzz_Layer + ClearCoat + Gem Emission
+// Ports UE 5.6.1 Paragon MatLayerBlend_TenLayerBlend (8 overlay slots + background)
+// + exact UE 5.6.1 baked G-Buffer PBR maps (UE5_MRSA / UE5_CUSTOM)
+// + verbatim DefaultLitBxDF / ClearCoatBxDF / ClothBxDF (BRDF.ush & ShadingModels.ush)
 // + Real UE4 Global MaterialLayer tiled detail normals (BlendAngleCorrectedNormals)
 // for Godot 4 (OpenGL 3.3 Compatibility & Forward+).
 
-// Samplers (9 total, safely within GLES3 16-texture limit)
+// Samplers (11 total, safely within GLES3 16-texture limit)
 uniform sampler2D tex_rgb : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_mask1 : filter_linear_mipmap, repeat_enable;
@@ -18,6 +19,10 @@ uniform sampler2D tex_detail_fabric_n : hint_normal, filter_linear_mipmap, repea
 uniform sampler2D tex_detail_leather_n : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D tex_detail_metal_n : hint_normal, filter_linear_mipmap, repeat_enable;
 
+// Exact UE 5.6.1 linear G-Buffer PBR maps (optional; procedural fallback when false)
+uniform sampler2D tex_pbr_mrsa : filter_linear_mipmap, repeat_enable;
+uniform sampler2D tex_pbr_custom : filter_linear_mipmap, repeat_enable;
+
 uniform bool use_tex_rgb = false;
 uniform bool use_tex_normal = false;
 uniform bool use_tex_mask1 = false;
@@ -27,6 +32,9 @@ uniform bool use_tex_detail_wool_n = false;
 uniform bool use_tex_detail_fabric_n = false;
 uniform bool use_tex_detail_leather_n = false;
 uniform bool use_tex_detail_metal_n = false;
+uniform bool use_tex_pbr_mrsa = false;
+uniform bool use_tex_pbr_custom = false;
+uniform int ue5_shading_model = 0; // 0=DefaultLit, 1=ClearCoat, 2=Cloth
 
 uniform bool ue_normal_flip_y = true;
 uniform float normal_strength : hint_range(0.0, 2.0) = 1.0;
@@ -47,8 +55,6 @@ uniform vec3 wear_tint : source_color = vec3(0.88, 0.84, 0.78);
 uniform float albedo_gain : hint_range(0.2, 3.0) = 1.0;
 
 // Layer 0 (Background) + Layers 1..8 (MatLayerBlend_TenLayerBlend slots)
-// *_pbr = vec4(metallic, roughness, specular, material_class)
-//   material_class: 0=leather, 1=wool, 2=fabric, 3=silk, 4=metal, 5=clearcoat/latex, 6=gem
 uniform vec3 l0_bg_color : source_color = vec3(0.32, 0.36, 0.42);
 uniform vec4 l0_bg_pbr = vec4(0.0, 0.82, 0.35, 1.0);
 uniform float l0_sheen : hint_range(0.0, 1.5) = 0.20;
@@ -56,7 +62,7 @@ uniform float l0_sheen : hint_range(0.0, 1.5) = 0.20;
 uniform vec3 l1_m1r_color : source_color = vec3(0.25, 0.14, 0.07);
 uniform vec4 l1_m1r_pbr = vec4(0.0, 0.62, 0.45, 0.0);
 uniform bool l1_enabled = false;
-uniform int l1_src = 0; // 0..3=M1.RGBA, 4..7=M2.RGBA, 8..10=RGB.RGB
+uniform int l1_src = 0;
 
 uniform vec3 l2_m1g_color : source_color = vec3(0.55, 0.44, 0.36);
 uniform vec4 l2_m1g_pbr = vec4(0.0, 0.58, 0.50, 3.0);
@@ -93,7 +99,7 @@ uniform vec4 l8_extra_pbr = vec4(0.05, 0.08, 0.90, 6.0);
 uniform bool l8_enabled = false;
 uniform int l8_src = 6;
 
-// Cloth silk / fuzz grazing scatter (UE4 MF_ClothShading / MF_Fuzz_Layer)
+// Procedural cloth sheen (used only when use_tex_pbr_mrsa == false)
 uniform vec3 silk_sheen_color : source_color = vec3(0.72, 0.56, 0.46);
 uniform float silk_sheen_strength : hint_range(0.0, 1.5) = 0.28;
 uniform float fuzz_core_darkness : hint_range(0.0, 0.6) = 0.08;
@@ -107,10 +113,66 @@ uniform float gem_emissive_strength : hint_range(0.0, 4.0) = 0.0;
 uniform vec3 accent_emissive : source_color = vec3(0.0, 0.0, 0.0);
 uniform float accent_emissive_strength : hint_range(0.0, 4.0) = 0.0;
 
-// Subtle UE4 MF_OrionRimlight (top-weighted grazing Fresnel; HDRI IBL handles main rim)
 uniform vec3 rim_color : source_color = vec3(0.62, 0.78, 0.96);
 uniform float rim_strength : hint_range(0.0, 1.5) = 0.0;
 uniform float rim_power : hint_range(1.0, 8.0) = 3.6;
+
+varying vec3 v_base_lin;
+varying vec4 v_pbr_mrsa;   // metallic, roughness, ue_specular, material_ao
+varying vec4 v_pbr_custom; // Cloth: (fuzz_lin.rgb, cloth_w); ClearCoat: (cc, cc_rough, 0, 0)
+
+vec3 _srgb_to_lin(vec3 c) {
+	return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878);
+}
+
+vec3 _lin_to_srgb(vec3 c) {
+	vec3 x = max(c, vec3(0.0));
+	return mix(x * 12.92, 1.055 * pow(x, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), x));
+}
+
+// --- Verbatim UE 5.6.1 BRDF.ush & ShadingModels.ush helpers ---
+float ue5_pow5(float x) {
+	float x2 = x * x;
+	return x2 * x2 * x;
+}
+
+float ue5_d_ggx(float a2, float noh) {
+	float d = (noh * a2 - noh) * noh + 1.0;
+	return a2 / max(PI * d * d, 1e-6);
+}
+
+float ue5_vis_smith_joint_approx(float a2, float nov, float nol) {
+	float a = sqrt(max(a2, 1e-8));
+	float vis_v = nol * (nov * (1.0 - a) + a);
+	float vis_l = nov * (nol * (1.0 - a) + a);
+	return 0.5 / max(vis_v + vis_l, 1e-5);
+}
+
+vec3 ue5_f_schlick(vec3 f0, float voh) {
+	float fc = ue5_pow5(1.0 - clamp(voh, 0.0, 1.0));
+	return clamp(50.0 * f0.g, 0.0, 1.0) * fc + (1.0 - fc) * f0;
+}
+
+float ue5_d_inv_ggx(float a2, float noh) {
+	float d = (noh - a2 * noh) * noh + a2;
+	return (1.0 / (PI * (1.0 + 4.0 * a2))) * (1.0 + 4.0 * a2 * a2 / max(d * d, 1e-6));
+}
+
+float ue5_vis_cloth(float nov, float nol) {
+	return 1.0 / max(4.0 * (nol + nov - nol * nov), 1e-4);
+}
+
+vec3 ue5_clearcoat_transmittance(float nol, float nov, float metallic, vec3 base_lin) {
+	vec3 trans = vec3(1.0);
+	if (metallic > 0.0) {
+		float thin_dist = (1.0 / max(nov, 1e-3)) + (1.0 / max(nol, 1e-3));
+		vec3 trans_col = base_lin * (1.0 / PI);
+		vec3 ext = -log(max(trans_col, vec3(0.0001))) * 0.5;
+		vec3 opt_depth = ext * max(thin_dist - 2.0, 0.0);
+		trans = mix(vec3(1.0), exp(-opt_depth), metallic);
+	}
+	return trans;
+}
 
 float select_channel(vec4 m1, vec4 m2, vec4 rgb_tex, int src) {
 	if (src == 0) return m1.r;
@@ -126,7 +188,6 @@ float select_channel(vec4 m1, vec4 m2, vec4 rgb_tex, int src) {
 	return rgb_tex.b;
 }
 
-// BlendAngleCorrectedNormals (Reoriented Normal Mapping)
 vec3 blend_angle_corrected_normals(vec3 base_n, vec3 detail_n) {
 	vec3 t = base_n * vec3(2.0, 2.0, 2.0) + vec3(-1.0, -1.0, 0.0);
 	vec3 u = detail_n * vec3(-2.0, -2.0, 2.0) + vec3(1.0, 1.0, -1.0);
@@ -150,7 +211,6 @@ vec3 decode_detail_n(vec3 raw_n, float strength) {
 	return (lsq > 1e-6 ? normalize(n) : vec3(0.0, 0.0, 1.0)) * 0.5 + 0.5;
 }
 
-// Fallback procedural woven fabric / twill micro-normal when shared detail maps are absent
 vec3 fabric_micro_normal(vec2 uv, float mode, float scale, float strength) {
 	if (mode < 0.5 || mode > 3.5 || strength <= 0.001) {
 		return vec3(0.5, 0.5, 1.0);
@@ -225,7 +285,6 @@ void fragment() {
 		pbr = mix(pbr, l8_extra_pbr, w);
 	}
 
-	// Material class weights (0=leather, 1=wool, 2=fabric, 3=silk, 4=metal, 5=clearcoat/latex, 6=gem)
 	float cls = pbr.w;
 	float leather_w = 1.0 - smoothstep(0.35, 0.85, cls);
 	float wool_w = smoothstep(0.55, 1.0, cls) * (1.0 - smoothstep(1.3, 1.85, cls));
@@ -245,12 +304,10 @@ void fragment() {
 			col = rgba.rgb;
 			ao = mix(1.0, clamp(rgba.a, 0.14, 1.0), ao_strength);
 		} else {
-			// Verified UE4 Paragon *_RGB packing (after BGRA->RGBA swap): R=Grime/Dirt, G=EdgeWear, B=Scratch, A=AO
 			ao = mix(1.0, clamp(rgba.a, 0.14, 1.0), ao_strength);
 			grime = clamp(rgba.r, 0.0, 1.0) * grime_strength;
 			wear = smoothstep(0.08, 0.95, clamp(rgba.g, 0.0, 1.0)) * wear_strength;
 			scratch = clamp(rgba.b, 0.0, 1.0) * scratch_strength;
-			// Suppress bright neutral wear_tint on cloth so olive wool & crimson silk never turn grey/pink
 			float wear_tint_gate = clamp(max(metal_w, leather_w * 0.35), 0.0, 1.0);
 			vec3 sc_col = mix(col * 1.10, mix(col * 1.25 + vec3(0.02), wear_tint, 0.30), wear_tint_gate);
 			vec3 wr_col = mix(col * 1.12, mix(col * 1.28, wear_tint, 0.38), wear_tint_gate);
@@ -260,7 +317,7 @@ void fragment() {
 		}
 	}
 
-	// Normal mapping with UE DirectX Y-flip + real UE4 Global MaterialLayer detail normals
+	// Normal mapping with UE DirectX Y-flip + shared Global MaterialLayer detail normals
 	vec3 base_n = vec3(0.5, 0.5, 1.0);
 	if (use_tex_normal) {
 		vec3 tn = texture(tex_normal, uv).rgb;
@@ -317,51 +374,79 @@ void fragment() {
 	NORMAL_MAP = blend_angle_corrected_normals(base_n, detail_n);
 	NORMAL_MAP_DEPTH = valid_tb;
 
-	// UE4 FuzzyShading (MF_ClothShading / MF_Fuzz_Layer): core darkening + grazing velvet scatter
-	vec3 n_view = dot(NORMAL, NORMAL) > 1e-6 ? normalize(NORMAL) : vec3(0.0, 0.0, 1.0);
-	vec3 v_view = dot(VIEW, VIEW) > 1e-6 ? normalize(VIEW) : vec3(0.0, 0.0, 1.0);
-	float ndv = clamp(dot(n_view, v_view), 0.0, 1.0);
-	float core_dark = rgb_mode == 1 ? 0.0 : fuzz_core_darkness;
-	col *= mix(1.0, 1.0 - core_dark * ndv, cloth_w);
-	float fuzz_fres = pow(max(1.0 - ndv, 0.0), fuzz_power);
-	float fuzz = fuzz_fres * (silk_w * silk_sheen_strength + (wool_w + fabric_w * 0.7) * l0_sheen);
-	vec3 sheen_tint = mix(col * 1.32 + vec3(0.015), silk_sheen_color, clamp(silk_w + fabric_w * 0.45, 0.0, 1.0));
-	col = mix(col, sheen_tint, clamp(fuzz, 0.0, 0.72));
+	vec3 raw_col = clamp(col * albedo_gain, vec3(0.0), vec3(1.2));
+	float metal = 0.0;
+	float rough = 0.5;
+	float ue_spec = 0.5;
+	vec4 cust = vec4(0.0);
+	vec3 em = accent_emissive * accent_emissive_strength;
+	vec3 base_lin = OUTPUT_IS_SRGB ? _srgb_to_lin(raw_col) : raw_col;
+	vec3 albedo_out = raw_col;
 
-	// UE4 MLC_ScratchAndGrime roughness / metallic physics + optional ClothRoughnessRGB modulation
-	float rough = pbr.y;
-	if (use_tex_roughness) {
-		float tr = texture(tex_roughness, uv).r;
-		rough *= mix(0.80, 1.20, tr);
+	if (use_tex_pbr_mrsa) {
+		vec4 mrsa = texture(tex_pbr_mrsa, uv);
+		metal = clamp(mrsa.r, 0.0, 1.0);
+		rough = clamp(mrsa.g, 0.04, 1.0);
+		ue_spec = clamp(mrsa.b, 0.0, 1.0);
+		ao = clamp(mrsa.a, 0.0, 1.0);
+		cust = use_tex_pbr_custom ? texture(tex_pbr_custom, uv) : vec4(0.0);
+		// UE 5.6.1 SkyLightingDiffuseShared.ush:126 adds ClothFuzz * Cloth to indirect diffuse
+		if (ue5_shading_model == 2 && use_tex_pbr_custom) {
+			vec3 ind_lin = clamp(base_lin + cust.rgb * cust.a, vec3(0.0), vec3(1.0));
+			albedo_out = OUTPUT_IS_SRGB ? _lin_to_srgb(ind_lin) : ind_lin;
+		}
+		if (rim_strength > 0.001) {
+			vec3 n_view = dot(NORMAL, NORMAL) > 1e-6 ? normalize(NORMAL) : vec3(0.0, 0.0, 1.0);
+			vec3 v_view = dot(VIEW, VIEW) > 1e-6 ? normalize(VIEW) : vec3(0.0, 0.0, 1.0);
+			float ndv = clamp(dot(n_view, v_view), 0.0, 1.0);
+			float up_mask = smoothstep(-0.1, 0.55, n_view.y);
+			em += rim_color * (pow(max(1.0 - ndv, 0.0), rim_power) * rim_strength * ao * up_mask);
+		}
+		em += gem_emissive_color * (gem_emissive_strength * gem_w);
+	} else {
+		// Procedural fallback (e.g., Gideon Default with no UE5 bake)
+		vec3 n_view = dot(NORMAL, NORMAL) > 1e-6 ? normalize(NORMAL) : vec3(0.0, 0.0, 1.0);
+		vec3 v_view = dot(VIEW, VIEW) > 1e-6 ? normalize(VIEW) : vec3(0.0, 0.0, 1.0);
+		float ndv = clamp(dot(n_view, v_view), 0.0, 1.0);
+		float core_dark = rgb_mode == 1 ? 0.0 : fuzz_core_darkness;
+		vec3 pcol = raw_col * mix(1.0, 1.0 - core_dark * ndv, cloth_w);
+		float fuzz_fres = pow(max(1.0 - ndv, 0.0), fuzz_power);
+		float fuzz = fuzz_fres * (silk_w * silk_sheen_strength + (wool_w + fabric_w * 0.7) * l0_sheen);
+		vec3 sheen_tint = mix(pcol * 1.32 + vec3(0.015), silk_sheen_color, clamp(silk_w + fabric_w * 0.45, 0.0, 1.0));
+		pcol = mix(pcol, sheen_tint, clamp(fuzz, 0.0, 0.72));
+		albedo_out = clamp(pcol, vec3(0.0), vec3(1.2));
+		base_lin = OUTPUT_IS_SRGB ? _srgb_to_lin(albedo_out) : albedo_out;
+
+		rough = pbr.y;
+		if (use_tex_roughness) {
+			float tr = texture(tex_roughness, uv).r;
+			rough *= mix(0.80, 1.20, tr);
+		}
+		rough = clamp(rough + grime * 0.20 - wear * 0.14 - scratch * 0.08, 0.06, 0.98);
+		metal = clamp(pbr.x * (1.0 - grime * 0.65) + wear * metal_w * 0.12, 0.0, 1.0);
+		ue_spec = clamp(pbr.z * mix(1.0, 0.52, clamp(wool_w + fabric_w * 0.85, 0.0, 1.0)), 0.0, 1.0);
+		float up_mask = smoothstep(-0.1, 0.55, n_view.y);
+		em += rim_color * (pow(max(1.0 - ndv, 0.0), rim_power) * rim_strength * ao * up_mask);
+		em += gem_emissive_color * (gem_emissive_strength * gem_w);
 	}
-	rough = clamp(rough + grime * 0.20 - wear * 0.14 - scratch * 0.08, 0.06, 0.98);
-	float metal = clamp(pbr.x * (1.0 - grime * 0.65) + wear * metal_w * 0.12, 0.0, 1.0);
 
-	// ClearCoat for UE4 ML_Shogun_LatexClearCoat, Countess latex bodysuit & ruby gems
-	float cc_amt = clamp(cc_w * 1.05 + gem_w, 0.0, 1.0) * mix(0.75, 1.0, ao) * (1.0 - grime * 0.42);
-	float cc_rough = mix(0.055, 0.020, gem_w);
+	v_base_lin = base_lin;
+	v_pbr_mrsa = vec4(metal, rough, ue_spec, ao);
+	v_pbr_custom = cust;
 
-	// Subtle top-weighted grazing rim (real HDRI IBL + directional rim carry the main silhouette)
-	float up_mask = smoothstep(-0.1, 0.55, n_view.y);
-	float rim = pow(max(1.0 - ndv, 0.0), rim_power) * rim_strength * ao * up_mask;
-	vec3 em = rim_color * rim;
-	em += gem_emissive_color * (gem_emissive_strength * gem_w);
-	em += accent_emissive * accent_emissive_strength;
-
-	ALBEDO = clamp(col * albedo_gain, vec3(0.0), vec3(1.2));
+	ALBEDO = albedo_out;
 	METALLIC = metal;
-	ROUGHNESS = mix(rough, min(rough, 0.12), cc_w);
-	// Keep wool/fabric low-specular so dielectric IBL never washes dark warm cloth to cool grey
-	float spec_base = pbr.z * mix(1.0, 0.52, clamp(wool_w + fabric_w * 0.85, 0.0, 1.0));
-	SPECULAR = clamp(spec_base * mix(0.45, 1.0, ao) + cc_w * 0.16, 0.0, 1.0);
-	CLEARCOAT = cc_amt;
-	CLEARCOAT_ROUGHNESS = clamp(cc_rough + grime * 0.06, 0.01, 0.40);
+	ROUGHNESS = rough;
+	// Match UE5 dielectric F0 = 0.08 * ue_spec inside Godot's 0.16 * SPECULAR^2
+	SPECULAR = sqrt(clamp(ue_spec * 0.5, 0.0, 1.0));
+	CLEARCOAT = 0.0;
+	CLEARCOAT_ROUGHNESS = 0.04;
 	AO = ao;
-	AO_LIGHT_AFFECT = 0.65;
+	AO_LIGHT_AFFECT = 0.0;
 	EMISSION = em;
 
 	if (debug_view_mode == 1) {
-		EMISSION = clamp(ALBEDO, vec3(0.0), vec3(1.0));
+		EMISSION = clamp(raw_col, vec3(0.0), vec3(1.0));
 		ALBEDO = vec3(0.0);
 		METALLIC = 0.0;
 		ROUGHNESS = 1.0;
@@ -379,10 +464,83 @@ void fragment() {
 	} else if (debug_view_mode == 3) {
 		ALBEDO = vec3(0.461);
 		METALLIC = 0.0;
-		ROUGHNESS = clamp(rough, 0.20, 0.96);
+		ROUGHNESS = clamp(rough, 0.04, 1.0);
 		SPECULAR = 0.50;
 		CLEARCOAT = 0.0;
 		AO = 1.0;
 		EMISSION = vec3(0.0);
+	}
+}
+
+void light() {
+	if (debug_view_mode == 1) {
+		DIFFUSE_LIGHT += vec3(0.0);
+	} else {
+		vec3 n = dot(NORMAL, NORMAL) > 1e-6 ? normalize(NORMAL) : vec3(0.0, 0.0, 1.0);
+		vec3 l = dot(LIGHT, LIGHT) > 1e-6 ? normalize(LIGHT) : vec3(0.0, 0.0, 1.0);
+		vec3 v = dot(VIEW, VIEW) > 1e-6 ? normalize(VIEW) : vec3(0.0, 0.0, 1.0);
+		float nol = max(dot(n, l), 0.0);
+
+		if (nol > 0.0) {
+			if (debug_view_mode == 2) {
+				DIFFUSE_LIGHT += vec3(nol) * (LIGHT_COLOR * ATTENUATION / PI);
+			} else if (debug_view_mode == 3) {
+				float nov = clamp(abs(dot(n, v)) + 1e-5, 1e-5, 1.0);
+				vec3 h_raw = l + v;
+				vec3 h = dot(h_raw, h_raw) > 1e-6 ? normalize(h_raw) : n;
+				float noh = clamp(dot(n, h), 0.0, 1.0);
+				float voh = clamp(dot(v, h), 0.0, 1.0);
+				float r = clamp(v_pbr_mrsa.y, 0.04, 1.0);
+				float a2 = r * r * r * r;
+				vec3 spec = ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, nov, nol) * ue5_f_schlick(vec3(0.04), voh);
+				SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol) * (vec3(0.18 / PI) + spec);
+			} else {
+				float nov = clamp(abs(dot(n, v)) + 1e-5, 1e-5, 1.0);
+				vec3 h_raw = l + v;
+				vec3 h = dot(h_raw, h_raw) > 1e-6 ? normalize(h_raw) : n;
+				float noh = clamp(dot(n, h), 0.0, 1.0);
+				float voh = clamp(dot(v, h), 0.0, 1.0);
+				float metal = v_pbr_mrsa.x;
+				float r = clamp(v_pbr_mrsa.y, 0.04, 1.0);
+				float ue_spec = v_pbr_mrsa.z;
+				float a2 = r * r * r * r;
+				vec3 diff_col = v_base_lin * (1.0 - metal);
+				vec3 spec_col = mix(vec3(0.08 * ue_spec), v_base_lin, metal);
+
+				if (ue5_shading_model == 1 && use_tex_pbr_custom && v_pbr_custom.x > 0.001) {
+					// Verbatim UE 5.6.1 ClearCoatBxDF (ShadingModels.ush:400-595)
+					float cc = clamp(v_pbr_custom.x, 0.0, 1.0);
+					float cc_r = max(v_pbr_custom.y, 0.02);
+					float cc_a2 = cc_r * cc_r * cc_r * cc_r;
+					float f_coat = 0.04 + 0.96 * ue5_pow5(1.0 - voh);
+					vec3 spec_top = vec3(cc * ue5_d_ggx(cc_a2, noh) * ue5_vis_smith_joint_approx(cc_a2, nov, nol) * f_coat);
+					float fres_coeff = (1.0 - f_coat) * (1.0 - f_coat);
+					// RefractClearCoatContext (eta = 1/1.5)
+					float eta = 1.0 / 1.5;
+					float ref_blend = (0.63 - 0.22 * voh) * voh - 0.745;
+					float ref_proj = ref_blend * noh;
+					float b_nov = clamp(eta * nov - ref_proj, 0.001, 1.0);
+					float b_nol = clamp(eta * nol - ref_proj, 0.001, 1.0);
+					float b_voh = clamp(eta * voh - ref_blend, 0.0, 1.0);
+					vec3 trans = ue5_clearcoat_transmittance(b_nol, b_nov, metal, v_base_lin);
+					vec3 def_diff = diff_col * (1.0 / PI);
+					vec3 diff_bot = mix(def_diff, fres_coeff * trans * def_diff, cc);
+					vec3 f_bot = ue5_f_schlick(spec_col, b_voh);
+					vec3 f_def = ue5_f_schlick(spec_col, voh);
+					vec3 spec_bot = (ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, b_nov, nol)) * mix(f_def, fres_coeff * trans * f_bot, cc);
+					SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol) * (diff_bot + spec_top + spec_bot);
+				} else if (ue5_shading_model == 2 && use_tex_pbr_custom && v_pbr_custom.a > 0.001) {
+					// Verbatim UE 5.6.1 ClothBxDF (ShadingModels.ush:736-773)
+					float cloth = clamp(v_pbr_custom.a, 0.0, 1.0);
+					vec3 spec1 = ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, nov, nol) * ue5_f_schlick(spec_col, voh);
+					vec3 spec2 = ue5_d_inv_ggx(a2, noh) * ue5_vis_cloth(nov, nol) * ue5_f_schlick(v_pbr_custom.rgb, voh);
+					SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol) * (diff_col * (1.0 / PI) + mix(spec1, spec2, cloth));
+				} else {
+					// Verbatim UE 5.6.1 DefaultLitBxDF (ShadingModels.ush:275-330)
+					vec3 spec = ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, nov, nol) * ue5_f_schlick(spec_col, voh);
+					SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol) * (diff_col * (1.0 / PI) + spec);
+				}
+			}
+		}
 	}
 }
