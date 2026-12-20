@@ -3,6 +3,7 @@ extends RefCounted
 const Cloth = preload("cloth.gd")
 const Binding = preload("binding.gd")
 const TenCloth = preload("ten_cloth.gd")
+const Motion = preload("ten_motion.gd")
 const Ribbon = preload("chain.gd")
 const CLIPS := [0, 240, 480, 660]
 var bones := PackedStringArray()
@@ -39,6 +40,9 @@ func load_character(path: String, body := true, packed_links := true, use_proxy 
 		var info: Variant = JSON.parse_string(FileAccess.get_file_as_string(sidecar))
 		if not info is Dictionary or info.get("version") != 1 or info.get("name") != data.name or not info.get("parts") is Dictionary:
 			return false
+		if info.has("animationHash") and FileAccess.get_sha256(path) != info.animationHash:
+			push_error("TEN animation changed. Rebuild the matching motion inputs.")
+			return false
 		proxies = info.parts
 	bones = PackedStringArray(data.bones)
 	rest = vectors(data.rest)
@@ -55,7 +59,7 @@ func load_character(path: String, body := true, packed_links := true, use_proxy 
 			"indices": PackedInt32Array(item.indices), "alpha": PackedFloat32Array(item.alpha),
 			"points": PackedVector3Array(), "targets": PackedVector3Array()
 		}
-		if item.has("kp") and item.settings.get("mapToBones", false):
+		if item.has("kp") and item.settings.get("mapToBones", false) and not proxies.has(item.name):
 			part.ribbons = []
 			part.kp_joints = PackedInt32Array(item.kp.joints)
 			part.kp_weights = PackedFloat32Array(item.kp.weights)
@@ -77,6 +81,15 @@ func load_character(path: String, body := true, packed_links := true, use_proxy 
 				if not proxies.has(item.name) or not _bind_proxy(part, cloth, proxies[item.name], settings):
 					push_error("Invalid TEN simulation proxy for " + item.name)
 					return false
+				if proxies[item.name].has("motion"):
+					if not cloth.settings.has("tenProfile") or not proxies[item.name].motion is Dictionary or item.name != item.name.get_file():
+						return false
+					var motion := Motion.new()
+					var input_path: String = path.get_basename() + "." + item.name + ".tenmotion"
+					if not motion.configure(input_path, proxies[item.name].motion, cloth.solver,
+							part.proxy.vertices.size(), poses.size()):
+						return false
+					part.motion = motion
 				using_proxy = true
 			elif not cloth.configure(part.vertices, part.indices, part.alpha, settings):
 				push_error("Cannot configure section " + part.name)
@@ -119,6 +132,7 @@ func _bind_proxy(part: Dictionary, cloth: Cloth, mesh: Dictionary, settings: Dic
 				return false
 			options[key] = profile[key]
 		options.tenProfile = profile
+		options.sourceMotion = mesh.has("motion")
 	if not cloth.configure(low, PackedInt32Array(mesh.indices), mask, options):
 		return false
 	if not cloth.solver.has_method("bind_render") or not cloth.solver.bind_render(
@@ -165,7 +179,10 @@ func sample(index: int, reset := false, skip_body := false) -> bool:
 		if targets.is_empty():
 			return false
 		part.targets = targets
-		if part.has("ribbons"):
+		if part.has("motion"):
+			if not part.motion.sample(part, index, reset):
+				return false
+		elif part.has("ribbons"):
 			var palette := skin.duplicate()
 			var shapes := Binding.colliders(part.settings, world)
 			for ribbon in part.ribbons:

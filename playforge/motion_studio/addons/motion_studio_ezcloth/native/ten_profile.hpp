@@ -10,12 +10,13 @@ class TenProfile {
     std::vector<Quad> quads;
     std::vector<Vec> normals;
     std::vector<float> limits;
-    float damping=0;
+    float damping=0, units=100;
     std::vector<Transform3D> frames;
     std::vector<Vec> mesh_normals;
-    std::vector<int32_t> ids;
+    std::vector<int32_t> triangle_ids;
     void update_normals(const std::vector<Vec> &x, std::vector<Vec> &out) const {
         out.assign(x.size(),Vec{});
+        const auto &ids=triangle_ids;
         for (size_t i=0;i<ids.size();i+=3) {
             int a=ids[i], b=ids[i+1], c=ids[i+2];
             Vec normal=cross(x[b]-x[a],x[c]-x[a]);
@@ -30,7 +31,7 @@ class TenProfile {
     }
 
     void collide(Solver &sim,const Capsule &c,int id,float dt,int width) const {
-        if (frames.empty() || c.ra!=c.rb) {
+        if (frames.empty()) {
             sim.collide(c,dt,width);
             return;
         }
@@ -42,6 +43,12 @@ class TenProfile {
         Vec center{now.origin.x,now.origin.y,now.origin.z};
         Vector3 shift=now.origin-old.origin;
         Vec move{shift.x,shift.y,shift.z};
+        if (c.ra!=c.rb) {
+            Capsule tapered=c;
+            tapered.velocity=move/dt;
+            sim.collide(tapered,dt,width,center,spin/dt);
+            return;
+        }
         Vec axis=c.b-c.a;
         float sq=dot(axis,axis), inv=sq>0 ? 1.f/sq : 0;
         const auto &p=sim.particles[sim.movable.front()];
@@ -66,6 +73,15 @@ class TenProfile {
     }
     static Vec cross(Vec a, Vec b) {
         return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
+    }
+    // The original single-step assets use a 12-bit reciprocal square root.
+    // Preserve full precision for retargeted centimetre meshes.
+    static float inv_sqrt(float sq) {
+#if defined(__SSE2__) || defined(_M_X64)
+        return _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(sq)));
+#else
+        return 1.f/std::sqrt(sq);
+#endif
     }
     static float inverse_length(Vec v) {
         return 1.f/std::sqrt(std::max(1.e-16f,dot(v,v)));
@@ -134,11 +150,11 @@ class TenProfile {
     static XYZ cross4(XYZ a,XYZ b) {
         return {{a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]}};
     }
-    static V inv4(XYZ a) {
+    V inv4(XYZ a) const {
         using namespace btClothSimd;
         V sq=VectorMax(btCloth::Dot(a,a),VectorSetFloat1(1.e-16f));
         V inv{_mm_rsqrt_ps(sq.Value)};
-        return inv*(VectorSetFloat1(1.5f)-sq*VectorSetFloat1(.5f)*inv*inv);
+        return units==1 ? inv : inv*(VectorSetFloat1(1.5f)-sq*VectorSetFloat1(.5f)*inv*inv);
     }
     bool packed_solve(Solver &sim,int width) const {
         using namespace btClothSimd;
@@ -148,7 +164,8 @@ class TenProfile {
             Vec v=sim.current[i];
             p[i]={v.x,v.y,v.z,0};
         }
-        btCloth::SpringFast::SolveStandardFast(sim.plan,p,1,1,1,1,1,width);
+        btCloth::SpringFast::SolveStandardFast(sim.plan,p,1,1,1,1,1,width,
+            btCloth::SpringFast::ESchedulerMode::ExactDag,units==1);
         for (const Block &q:blocks) {
             XYZ a=load4(p,q.ids[0]), b=load4(p,q.ids[1]), c=load4(p,q.ids[2]), d=load4(p,q.ids[3]);
             XYZ e=d-c, n=cross4(e,a-c), m=cross4(b-c,e);
@@ -172,8 +189,10 @@ class TenProfile {
 
 public:
     bool active=false;
-    bool configure(Surface &s, const Dictionary &data, const PackedInt32Array &indices) {
-        ids.assign(indices.ptr(),indices.ptr()+indices.size());
+    bool configure(Surface &s, const Dictionary &data, const PackedInt32Array &indices, float scale) {
+        units=scale;
+        for (float &r:s.travel) r*=units*.01f;
+        triangle_ids.assign(indices.ptr(),indices.ptr()+indices.size());
         Solver &sim=s.sim;
         const int count=int(sim.current.size());
         auto read=[&](const char *name,int stride) {
@@ -191,7 +210,7 @@ public:
                 motion[j+3]>1 || motion[j+4]<0 || motion[j+4]>1) return false;
         }
         limits.assign(ranges.ptr(),ranges.ptr()+count);
-        for (float r:limits) if (r<0) return false;
+        for (float &r:limits) { if (r<0) return false; r*=units*.01f; }
         damping=float(data.get("dampingPerSecond",-1.f));
         if (!(damping>=0 && damping<=1)) return false;
         for (int type=0;type<2;++type) {
@@ -204,7 +223,7 @@ public:
                 if (a==b || !sum || (type && (sim.inv_mass[a] || !sim.inv_mass[b]))) return false;
                 // Solver::prepare normalizes by the combined inverse mass.
                 float k=rows[i+3]*(type ? 1.f : sum);
-                (type ? sim.stretch : sim.standard).push_back({a,b,rows[i+2],k});
+                (type ? sim.stretch : sim.standard).push_back({a,b,rows[i+2]*(units*.01f),k});
             }
         }
         auto rows=read("quads",10);
@@ -217,7 +236,7 @@ public:
                 q.weights[j]=rows[i+4+j];
                 q.factors[j]=q.weights[j]*rows[i+8]*sim.inv_mass[p];
             }
-            q.curvature=rows[i+9];
+            q.curvature=rows[i+9]*(100.f/units);
             for (int j=0;j<4;++j) for (int k=0;k<j;++k)
                 if (q.ids[j]==q.ids[k]) return false;
             quads.push_back(q);
@@ -234,7 +253,7 @@ public:
             if (transforms[i].get_type()!=Variant::TRANSFORM3D) return false;
             Transform3D frame=transforms[i];
             if (!frame.is_finite() || std::abs(frame.basis.determinant()-1)>0.01f) return false;
-            frame.origin*=100;
+            frame.origin*=units;
             next.push_back(frame);
         }
         frames.swap(next);
@@ -271,7 +290,12 @@ public:
             sim.previous[i]=p;
             Vec delta=p+v+g-s.targets[i];
             float sq=dot(delta,delta), r=s.travel[i];
-            if (sq>r*r) delta=delta*(r/std::sqrt(sq));
+            if (units!=1) {
+                if (sq>r*r) delta=delta*(r/std::sqrt(sq));
+            } else if (sq>1.e-16f) {
+                float inv=inv_sqrt(sq);
+                delta+=delta*inv*std::min(0.f,r-sq*inv);
+            }
             float z=dot(delta,normal[i]);
             delta+=normal[i]*(std::clamp(z,0.f,limits[i])-z);
             x[i]=s.targets[i]+delta;
@@ -283,7 +307,12 @@ public:
         for (const Link &l:sim.stretch) {
             Vec d=x[l.b]-x[l.a];
             float sq=dot(d,d);
-            if (sq>l.rest*l.rest) x[l.b]+=d*((l.rest/std::sqrt(sq)-1)*l.stiffness);
+            if (units!=1) {
+                if (sq>l.rest*l.rest) x[l.b]+=d*((l.rest/std::sqrt(sq)-1)*l.stiffness);
+            } else if (sq>1.e-16f) {
+                float inv=inv_sqrt(sq);
+                x[l.b]+=d*inv*(std::min(0.f,l.rest-sq*inv)*l.stiffness);
+            }
         }
         for (int j=0;j<int(shapes.size());++j) collide(sim,shapes[j],j,dt,width);
         update_normals(x,mesh_normals);

@@ -1,12 +1,17 @@
-"""Bake TEN proxy sidecars from static SDK mesh exports. No motion samples are used.
+"""Bake TEN proxy sidecars, optionally with the matching animation inputs.
 
 Run after import_ten.py with NumPy on the Python path. The export directory
 contains <section>_Default.hkt.proxy.json (poses, triangles, fixed, ranges,
 and gather/deformer tables) and <section>.bind.npy (display XYZ in metres).
 Optional matching .params.json exports enable the single-pass TEN solver.
+With --motion-inputs, each section needs <section><start>.bin (targets,
+colliders, normals, transfer bone) and .rigid (previous/current collider
+transforms) for start=0,240,480. Hair also needs .skin from Animate only.
+No simulation outputs are used. Rebuild these inputs when clips change.
 The SDK, source data and generated sidecars stay outside the add-on.
 """
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -137,11 +142,70 @@ def convert(part, raw, model, folder):
     return result
 
 
+def bake_motion(part, raw, model, folder, output, proxy):
+    """Pack animation inputs only. No solved cloth coordinates are read."""
+    name = part["name"]
+    asset = json.loads((folder / (name+"_Default.hkt.proxy.json")).read_bytes())
+    cloth, = asset["cloths"]
+    pose = np.asarray(cloth["poses"][0])
+    count = len(pose)
+    config = json.loads((folder / (name+"_Default.hkt.params.json")).read_bytes())
+    shapes = len(config["cloths"][0]["colliders"])
+    op = asset["ops"][-1]
+    display = np.load(folder / (name+".bind.npy"), allow_pickle=False)
+    bindings = []
+    selected = []
+    if "blend" in op:
+        # Preserve the signed local triangle coordinates and the normal offset.
+        # Clamping the barycentric weights flattens hair tips outside the cage.
+        rows = {r[0]: r[1:] for r in op["blend"]}
+        triangles = np.asarray(cloth["triangles"]).reshape(-1, 3)
+        source = np.asarray(model.positions)[raw["ids"]] * .01
+        nearest_ids = nearest(source, display).argmin(axis=1)
+        lookup = {tuple(v): i for i, v in enumerate(np.asarray(part["vertices"]).reshape(-1, 3))}
+        seen = set()
+        for original, v in zip(raw["ids"], nearest_ids, strict=True):
+            dest = lookup[tuple(raw["p"][original*3:original*3+3])]
+            if dest in seen:
+                continue
+            seen.add(dest)
+            selected.append(v)
+            for index, weight in rows[v]:
+                a, b, c = triangles[op["subset"][index] if op["subset"] else index]
+                e, f = pose[b]-pose[a], pose[c]-pose[a]
+                normal = np.cross(e, f)
+                normal /= np.linalg.norm(normal)
+                u, w, h = np.linalg.solve(np.stack((e, f, normal), axis=1), display[v]-pose[a])
+                bindings.extend([dest, int(a), int(b), int(c), weight*(1-u-w), weight*u, weight*w, weight*h])
+    elif "map" not in op:
+        raise ValueError("Unsupported render mapping")
+    packed = []
+    for start, length in ((0, 240), (240, 240), (480, 180)):
+        prefix = name + str(start)
+        inputs = np.fromfile(folder / (prefix+".bin"), "<f4").reshape(length, 2+6*count+8*shapes+12)
+        if not np.all(inputs[:, :2].view("<u4") == [count, shapes]):
+            raise ValueError("Animation input dimensions disagree with the proxy")
+        rigid = np.fromfile(folder / (prefix+".rigid"), "<f4").reshape(length, 24*shapes)
+        arrays = [inputs[:, 2:], rigid]
+        if selected:
+            skin = np.fromfile(folder / (prefix+".skin"), "<f4").reshape(length, len(display), 3)
+            arrays.append(skin[:, selected].reshape(length, -1))
+        frame = np.concatenate(arrays, axis=1)
+        if not np.isfinite(frame).all():
+            raise ValueError("Non-finite animation input")
+        packed.append(frame)
+    np.concatenate(packed).astype("<f4").tofile(output)
+    proxy["motion"] = dict(shapes=shapes, rest=pose.ravel().tolist(),
+                           triangles=bindings, displayCount=len(selected))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("studio", type=Path)
     parser.add_argument("exports", type=Path)
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[3] / "local")
+    parser.add_argument("--motion-inputs", action="store_true",
+                        help="Use original TEN clip targets, collider frames and animated display skin")
     args = parser.parse_args()
     sys.path.insert(0, str(args.studio))
     from assembler import get_model
@@ -151,8 +215,16 @@ def main():
         character = json.loads((args.out / (name+".json")).read_bytes())
         raw = {p["name"]: p for p in model["parts"]}
         parts = {p["name"]: convert(p, raw[p["name"]], get_model(p["name"]), args.exports)
-                 for p in character["parts"] if p["kind"] != "body" and "kp" not in p}
+                 for p in character["parts"] if p["kind"] != "body" and ("kp" not in p or args.motion_inputs)}
+        if args.motion_inputs:
+            for item in character["parts"]:
+                key = item["name"]
+                if key in parts:
+                    bake_motion(item, raw[key], get_model(key), args.exports,
+                                args.out / (name+"."+key+".tenmotion"), parts[key])
         output = dict(version=1, name=character["name"], parts=parts)
+        if args.motion_inputs:
+            output["animationHash"] = hashlib.sha256((args.out / (name+".json")).read_bytes()).hexdigest()
         (args.out / (name+".proxy.json")).write_text(json.dumps(output, separators=(",", ":"), allow_nan=False))
 
 

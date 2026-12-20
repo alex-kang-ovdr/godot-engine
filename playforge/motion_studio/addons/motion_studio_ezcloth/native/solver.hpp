@@ -122,7 +122,7 @@ class Solver {
         }
     }
 
-    void collide(const Capsule &c, float dt, int width) {
+    void collide(const Capsule &c, float dt, int width, Vec center={}, Vec angular={}) {
         using Packet = btClothSimd::FVector3x4;
         const Vec axis = c.b - c.a;
         const float sq = dot(axis, axis);
@@ -166,12 +166,13 @@ class Solver {
                     }
                 }
                 normal = normal * (1.f / std::sqrt(dot(normal, normal)));
+                Vec velocity=btCloth::PointVelocity(point,center,angular,c.velocity);
                 btCloth::SolveContact(current[i], previous[i], point, normal,
-                    c.velocity, dt, p.Radius, p.Friction);
+                    velocity, dt, p.Radius, p.Friction);
             }
         };
         btCloth::SolveCandidates(bounds, width, movable.data(), static_cast<int>(movable.size()),
-            current.data(), previous.data(), particles.data(), c.a, Vec{}, c.velocity, dt, project, single);
+            current.data(), previous.data(), particles.data(), center, angular, c.velocity, dt, project, single);
     }
 
 public:

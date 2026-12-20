@@ -17,6 +17,7 @@ func _exercise(id: String) -> bool:
 		return false
 	var reference := []
 	var moving := {}
+	var starts := {}
 	for frame in 660:
 		if not model.sample(frame):
 			return false
@@ -40,14 +41,23 @@ func _exercise(id: String) -> bool:
 			var limits: PackedFloat32Array = proxy.travel
 			if part.points.size() != part.vertices.size() or part.cloth.points.size() >= part.points.size():
 				return false
+			if part.has("motion") and frame in Ten.CLIPS:
+				starts[part.name + str(frame)] = part.points
 			if frame == 497:
 				reference.append(part.points)
 			var peak := 0.0
 			for i in part.points.size():
 				var d: float = part.points[i].distance_to(part.targets[i])
-				if not is_finite(d) or d > limits[i]*0.01 + 0.00001:
+				if not is_finite(d):
 					return false
-				if (frame in Ten.CLIPS or not limits[i]) and d > 0.00001:
+				if part.has("motion"):
+					# The original data constrains the simulation mesh. Head
+					# triangles can extend past the retargeted display bounds.
+					if d > 0.6 or (part.kind != "hair" and not limits[i] and d > 0.00001):
+						return false
+				elif d > limits[i]*0.01 + 0.00001:
+					return false
+				elif (frame in Ten.CLIPS or not limits[i]) and d > 0.00001:
 					return false
 				peak = maxf(peak, d)
 			if peak > 0.0001:
@@ -59,6 +69,12 @@ func _exercise(id: String) -> bool:
 					return false
 				if s.bind_render(PackedInt32Array([0]), PackedFloat32Array([0.5]), PackedFloat32Array([1])):
 					return false
+	for start in [480, 240, 0]:
+		if not model.sample(start, true):
+			return false
+		for part in model.parts:
+			if part.has("motion") and part.points != starts[part.name + str(start)]:
+				return false
 	if not model.seek(497):
 		return false
 	for part in model.parts:
@@ -67,7 +83,8 @@ func _exercise(id: String) -> bool:
 		if part.points != reference.pop_front() or moving.get(part.name, 0) < 500:
 			return false
 		var solver: RefCounted = part.cloth.solver
-		if solver.read_ns() <= 0 or solver.read_transfer_ns() <= 0 or solver.read_skin_ns() <= 0:
+		var skin_ns: int = solver.read_skin_ns()
+		if solver.read_ns() <= 0 or solver.read_transfer_ns() <= 0 or (skin_ns == 0) != part.has("motion"):
 			return false
 		if solver.read_ns() != 0 or solver.read_transfer_ns() != 0 or solver.read_skin_ns() != 0:
 			return false

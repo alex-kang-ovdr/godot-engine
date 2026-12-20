@@ -106,7 +106,11 @@ func _load_preset(id: int, choose_default := true) -> void:
 		available = ClassDB.class_has_method("EzClothTen", "skin_proxy")
 	method.set_item_disabled(2, not available)
 	if choose_default and method.selected != 1:
-		method.select(2 if id == 1 and available else 0)
+		var original_motion := false
+		if available and id == 0:
+			var info: Variant = JSON.parse_string(FileAccess.get_file_as_string(path.get_basename() + ".proxy.json"))
+			original_motion = info is Dictionary and info.has("animationHash")
+		method.select(2 if available and (id == 1 or original_motion) else 0)
 	if not available and method.selected == 2:
 		method.select(0)
 	loaded = model.load_character(path, true, method.selected != 1, method.selected == 2)
