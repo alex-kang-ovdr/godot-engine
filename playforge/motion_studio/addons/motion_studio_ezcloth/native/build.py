@@ -48,7 +48,11 @@ def build(root):
                        cwd=HERE, env=env, check=True)
     output = HERE.parent / "bin"
     subprocess.run([str(output / "solver_test.exe")], check=True)
+    subprocess.run([str(output / "free_sheet_test.exe")], check=True)
+    subprocess.run([str(output / "ten_projection_test.exe")], check=True)
+    subprocess.run([str(output / "ten_substeps_test.exe")], check=True)
     shutil.copyfile(HERE / "ezcloth.gdextension.in", output / "ezcloth.gdextension")
+    shutil.copyfile(HERE / "ezcloth_sheet.gdextension.in", output / "ezcloth_sheet.gdextension")
 
 
 def git_head(repo):

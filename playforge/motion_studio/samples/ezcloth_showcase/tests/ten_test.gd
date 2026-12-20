@@ -3,15 +3,17 @@ extends SceneTree
 const Ten = preload("../runtime/ten.gd")
 
 func _initialize() -> void:
-	for id in ["02", "03"]:
-		if not _exercise(id):
-			quit(1)
-			return
+	for links in [false, true]:
+		for id in ["02", "03"]:
+			if not _exercise(id, links):
+				quit(1)
+				return
 	quit(0)
 
-func _exercise(id: String) -> bool:
+func _exercise(id: String, links: bool) -> bool:
 	var ten := Ten.new()
-	assert(ten.load_character("res://local/ten_" + id + ".json", false))
+	if not ten.load_character("res://local/ten_" + id + ".json", false, links) or ten.using_links != links:
+		return false
 	assert(ten.parts.size() == 2)
 	if id == "02":
 		assert(ten.parts[0].ribbons.size() == 4)
@@ -51,5 +53,5 @@ func _exercise(id: String) -> bool:
 	assert(ten.seek(497))
 	for j in ten.parts.size():
 		assert(ten.parts[j].points == reference[j])
-	print("PASS TEN_%s frames=660 peak_m=%s moving=%s test_ms=%d" % [id, peak, animated, (Time.get_ticks_usec()-start)/1000])
+	print("PASS TEN_%s links=%s frames=660 peak_m=%s moving=%s test_ms=%d" % [id, links, peak, animated, (Time.get_ticks_usec()-start)/1000])
 	return true

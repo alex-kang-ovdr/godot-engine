@@ -55,6 +55,9 @@ struct Distance {
 };
 
 class Solver {
+    friend class FreeSheet;
+    friend class TenSubsteps;
+    friend class TenProfile;
     struct Particle { float Mass, InverseMass, Radius, Friction; };
     struct Pair { int ParticleA, ParticleB; float StiffnessA, StiffnessB; };
     std::vector<Particle> particles;

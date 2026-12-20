@@ -1,0 +1,7 @@
+[configuration]
+entry_symbol = "ezcloth_sheet_init"
+compatibility_minimum = "4.5"
+reloadable = false
+
+[libraries]
+windows.x86_64 = "res://addons/motion_studio_ezcloth/bin/ezcloth_sheet.dll"

@@ -7,6 +7,8 @@ var view := Camera3D.new()
 var geometry := ArrayMesh.new()
 var materials := {}
 var animation := OptionButton.new()
+var method := OptionButton.new()
+var preset := OptionButton.new()
 var simulation := CheckButton.new()
 var play := Button.new()
 var counter := Label.new()
@@ -50,15 +52,19 @@ func _ready() -> void:
 	var top := HBoxContainer.new()
 	stack.add_child(top)
 	var title := Label.new()
-	title.text = "ezCloth   /   PHASE P      "
+	title.text = "ezCloth   /   TEN      "
 	title.add_theme_color_override("font_color", COLORS.skirt)
 	title.add_theme_font_size_override("font_size", 22)
 	top.add_child(title)
-	var preset := OptionButton.new()
 	preset.add_item("TEN_02")
 	preset.add_item("TEN_03")
 	preset.item_selected.connect(_load_preset)
 	top.add_child(preset)
+	method.add_item("Distance links")
+	method.add_item("Phase P")
+	method.add_item("Proxy links")
+	method.item_selected.connect(_change_method)
+	top.add_child(method)
 	for clip in ["Run", "Kick", "Jump"]:
 		animation.add_item(clip)
 	animation.item_selected.connect(_select_clip)
@@ -86,12 +92,29 @@ func _ready() -> void:
 	controls.add_child(scrub)
 	_load_preset(0)
 
-func _load_preset(id: int) -> void:
-	loaded = model.load_character("res://local/ten_0%d.json" % (id + 2))
+func _change_method(_index: int) -> void:
+	var saved := frame
+	_load_preset(preset.selected, false)
+	if loaded and model.seek(saved):
+		frame = saved
+		_draw_pose()
+
+func _load_preset(id: int, choose_default := true) -> void:
+	var path := "res://local/ten_0%d.json" % (id + 2)
+	var available := FileAccess.file_exists(path.get_basename() + ".proxy.json") and Character.TenCloth.links_available()
+	if available:
+		available = ClassDB.class_has_method("EzClothTen", "skin_proxy")
+	method.set_item_disabled(2, not available)
+	if choose_default and method.selected != 1:
+		method.select(2 if id == 1 and available else 0)
+	if not available and method.selected == 2:
+		method.select(0)
+	loaded = model.load_character(path, true, method.selected != 1, method.selected == 2)
 	if not loaded:
 		geometry.clear_surfaces()
 		counter.text = "Build the native extension and run import_ten.py first."
 		return
+	method.select(2 if model.using_proxy else (0 if model.using_links else 1))
 	_select_clip(animation.selected)
 
 func _select_clip(id: int) -> void:
