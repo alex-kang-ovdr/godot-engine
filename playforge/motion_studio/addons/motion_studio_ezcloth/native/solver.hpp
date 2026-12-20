@@ -122,7 +122,45 @@ class Solver {
         }
     }
 
-    void collide(const Capsule &c, float dt, int width, Vec center={}, Vec angular={}) {
+    // At grazing contacts a binary friction impulse can change the next
+    // step by a full stride. Keep normal separation exact and ramp only
+    // the change in tangential velocity within the requested contact band.
+    static void solve_contact(Vec &x, Vec &previous, Vec point, Vec normal, Vec velocity,
+                              float dt, const Particle &p, float band, float gap, bool tapered) {
+        float margin = 0;
+        if (band > 0 && gap > -band) {
+            // A point can travel several diameters along a moving surface
+            // while barely closing the normal gap. Include that slip in the
+            // friction ramp, bounded by the original sub-millimetre band.
+            const Vec travel = velocity * dt - (x - previous);
+            const float closing = dot(travel, normal);
+            const Vec tangent = travel - normal * closing;
+            const float slip = std::sqrt(dot(tangent, tangent));
+            // Empirical onset in particle radii per step. The sum accounts
+            // for both sliding and crossing a curved contact patch.
+            const float sweep = slip + std::abs(closing);
+            margin = std::clamp((sweep - 6.5f * p.Radius) / 32.f, 0.f, band);
+            if (tapered) {
+                const float approach = (closing - 4.f * p.Radius) / 64.f;
+                margin = std::max(margin, std::min(band, approach));
+            }
+            if (gap >= margin) return;
+        }
+        const bool separated = band > 0 && gap >= 0;
+        const Vec before = x, history = previous;
+        btCloth::SolveContact(x, previous, point, normal, velocity, dt, p.Radius, p.Friction);
+        if (band <= 0) return;
+        const Vec correction = x - before;
+        const float sq = dot(correction, correction);
+        if (separated) x = before;
+        if (sq < band * band || separated) {
+            const float depth = separated ? -std::sqrt(sq) : std::sqrt(sq);
+            const float weight = std::clamp((depth + margin) / band, 0.f, 1.f);
+            if (weight < 1) previous = history + (previous - history) * weight;
+        }
+    }
+
+    void collide(const Capsule &c, float dt, int width, Vec center={}, Vec angular={}, float band = 0.f) {
         using Packet = btClothSimd::FVector3x4;
         const Vec axis = c.b - c.a;
         const float sq = dot(axis, axis);
@@ -131,13 +169,19 @@ class Solver {
         const bool tapered = c.rb >= 0 && delta != 0;
         const bool degenerate = tapered && sq <= delta * delta + 1.e-8f;
         const float taper = tapered && !degenerate ? delta / std::sqrt(sq * (sq - delta * delta)) : 0;
-        const btCloth::FContactBounds bounds(c.a, c.b, std::max(c.ra, c.rb));
+        const btCloth::FContactBounds bounds(c.a, c.b, std::max(c.ra, c.rb) + band);
         const auto a = Packet::Broadcast(c.a), b = Packet::Broadcast(c.b), dir = Packet::Broadcast(axis);
         const bool has_axis = !degenerate && sq > 1.e-8f;
         const auto axial_limit = btClothSimd::VectorSetFloat1(.99999f * sq);
         auto project = [&](const Packet &x, auto radius, Packet &point, Packet &normal, auto &gap) {
             if (!btCloth::CapsuleContactPrecomputed(a, b, dir, inv, c.ra, c.rb, sq,
                     taper, degenerate, x, radius, point, normal, gap)) return false;
+            if (band > 0) {
+                using namespace btClothSimd;
+                // Recheck packets containing a grazing contact in the scalar path.
+                const auto nearby = VectorMaskBits(VectorCompareGT(VectorSetFloat1(band), gap));
+                if (nearby & VectorMaskBits(VectorCompareGT(gap, VectorSetFloat1(-band - 1.e-6f)))) return false;
+            }
             if (!has_axis) return true;
             // Roundoff can make a centerline point appear to have an axial
             // normal, leaving it inside the capsule. Recheck ambiguous packets.
@@ -150,7 +194,7 @@ class Solver {
             float gap;
             btCloth::CapsuleContactPrecomputed(c.a, c.b, axis, inv, c.ra, c.rb, sq,
                 taper, degenerate, current[i], p.Radius, point, normal, gap);
-            if (gap < 0) {
+            if (gap < band) {
                 if (has_axis) {
                     const float t = dot(current[i] - c.a, axis) / sq;
                     const Vec center = c.a + axis * t;
@@ -167,8 +211,7 @@ class Solver {
                 }
                 normal = normal * (1.f / std::sqrt(dot(normal, normal)));
                 Vec velocity=btCloth::PointVelocity(point,center,angular,c.velocity);
-                btCloth::SolveContact(current[i], previous[i], point, normal,
-                    velocity, dt, p.Radius, p.Friction);
+                solve_contact(current[i], previous[i], point, normal, velocity, dt, p, band, gap, tapered);
             }
         };
         btCloth::SolveCandidates(bounds, width, movable.data(), static_cast<int>(movable.size()),

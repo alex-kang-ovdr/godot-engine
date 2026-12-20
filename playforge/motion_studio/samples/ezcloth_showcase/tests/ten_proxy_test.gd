@@ -43,6 +43,19 @@ func _exercise(id: String) -> bool:
 				return false
 			if part.has("motion") and frame in Ten.CLIPS:
 				starts[part.name + str(frame)] = part.points
+			# Havok 2015.1 displacement relative to the animated skin (metres).
+			# A missed glancing contact at 265 affects a neighbouring vertex
+			# at 266. Also guard the later sphere-to-leg handoff.
+			if part.has("motion") and part.name == "F_CL_Z2" and frame in [266, 389]:
+				var index := 254 if frame == 266 else 212
+				var expected := Vector3(0.013559, 0.076634, -0.067396) if frame == 266 else Vector3(-0.001226, 0.008236, -0.179552)
+				var displacement: Vector3 = part.points[index] - part.targets[index]
+				var error_mm := displacement.distance_to(expected) * 1000.0
+				var detail := "frame %d, vertex %d (%.3f mm)" % [frame, index, error_mm]
+				if error_mm > 10.0:
+					push_error("TEN_02 skirt contact regression at " + detail)
+					return false
+				print("PASS TEN_02 skirt contact at ", detail)
 			if frame == 497:
 				reference.append(part.points)
 			var peak := 0.0

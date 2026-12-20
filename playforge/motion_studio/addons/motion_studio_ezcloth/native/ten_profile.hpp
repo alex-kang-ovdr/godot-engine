@@ -1,5 +1,6 @@
 #pragma once
 #include "free_sheet.hpp"
+#include <cfloat>
 
 namespace ez {
 
@@ -30,7 +31,7 @@ class TenProfile {
         }
     }
 
-    void collide(Solver &sim,const Capsule &c,int id,float dt,int width) const {
+    void collide(Solver &sim,const Capsule &c,int id,float dt,int width,float band) const {
         if (frames.empty()) {
             sim.collide(c,dt,width);
             return;
@@ -38,37 +39,49 @@ class TenProfile {
         const auto &old=frames[2*id], &now=frames[2*id+1];
         Quaternion q=(now.basis.get_rotation_quaternion()*old.basis.get_rotation_quaternion().inverse()).normalized();
         if (q.w<0) q=-q;
-        Vector3 omega=q.get_angle()>1.e-5f ? q.get_axis()*q.get_angle() : Vector3();
-        Vec spin{omega.x,omega.y,omega.z};
+        Vec spin{q.x,q.y,q.z};
+        if (band>0 && c.ra==c.rb) {
+            // Recover the axis-angle for a small rotation without subtracting
+            // almost equal values in acos(w). Tiny twists still move the skin.
+            float len=std::sqrt(dot(spin,spin));
+            float angle=len*len>FLT_EPSILON ? 2*std::atan2(len,float(q.w)) : 0;
+            spin=len>0 ? Vec{q.x*angle/len,q.y*angle/len,q.z*angle/len} : Vec{};
+        } else {
+            Vector3 omega=q.get_angle()>1.e-5f ? q.get_axis()*q.get_angle() : Vector3();
+            spin={omega.x,omega.y,omega.z};
+        }
         Vec center{now.origin.x,now.origin.y,now.origin.z};
         Vector3 shift=now.origin-old.origin;
         Vec move{shift.x,shift.y,shift.z};
         if (c.ra!=c.rb) {
             Capsule tapered=c;
             tapered.velocity=move/dt;
-            sim.collide(tapered,dt,width,center,spin/dt);
+            sim.collide(tapered,dt,width,center,spin/dt,band);
             return;
         }
         Vec axis=c.b-c.a;
         float sq=dot(axis,axis), inv=sq>0 ? 1.f/sq : 0;
         const auto &p=sim.particles[sim.movable.front()];
         const float radius=c.ra+p.Radius;
+        const float outer=radius+band;
         for (int i:sim.movable) {
             Vec &x=sim.current[i];
             float t=std::clamp(dot(x-c.a,axis)*inv,0.f,1.f);
             Vec start=c.a+axis*t;
             Vec r=x-start;
             float d=dot(r,r);
-            if (d>=radius*radius) continue;
+            if (d>=outer*outer) continue;
+            const float distance=std::sqrt(d);
             Vec n;
             if (d<=1.e-12f) {
                 Vec point;
                 float gap;
                 btCloth::SphereContact(start,c.ra,start,p.Radius,point,n,gap,sq>0 ? &axis : nullptr);
-            } else n=r*(1.f/std::sqrt(d));
+            } else n=r*(1.f/distance);
             Vec point=start+n*c.ra;
             Vec speed=(move+cross(spin,point-center))/dt;
-            btCloth::SolveContact(x,sim.previous[i],point,n,speed,dt,p.Radius,p.Friction);
+            const float gap=distance-radius;
+            Solver::solve_contact(x,sim.previous[i],point,n,speed,dt,p,band,gap,false);
         }
     }
     static Vec cross(Vec a, Vec b) {
@@ -279,6 +292,12 @@ public:
         const Vec g=gravity*(dt*dt);
         const auto &normal=normals;
         bool transfer=motion!=Transform3D();
+        // On original-scale rigs a particle can hand off between a round
+        // joint and a tapered limb. Stabilize both sides of that transition.
+        const bool tapered=units==1 && !frames.empty() && !sim.movable.empty() &&
+            std::any_of(shapes.begin(),shapes.end(),[](const Capsule &c){return c.ra!=c.rb;});
+        // One radius is shared by all particles in a TEN profile.
+        const float band=tapered ? sim.particles[sim.movable.front()].Radius/64.f : 0.f;
         for (int i:sim.movable) {
             Vec p=x[i], v=(p-sim.previous[i])*retain;
             if (transfer) {
@@ -288,8 +307,23 @@ public:
                 v={w.x,w.y,w.z};
             }
             sim.previous[i]=p;
-            Vec delta=p+v+g-s.targets[i];
-            float sq=dot(delta,delta), r=s.travel[i];
+            Vec pred=p+v+g;
+            Vec delta=pred-s.targets[i];
+            float r=s.travel[i];
+            if (tapered) {
+                // Project both limits using the same normalized direction.
+                // Work on the prediction directly to avoid a second round trip
+                // through the moving anchor near the contact boundary.
+                Vec rel=delta+Vec{FLT_EPSILON,FLT_EPSILON,FLT_EPSILON};
+                float sq=dot(rel,rel);
+                float inv=sq>1.e-16f ? inv_sqrt(sq) : 0;
+                float dist=sq*inv;
+                Vec dir=rel*inv;
+                float z=std::min(r,dist)*dot(dir,normal[i]);
+                x[i]=pred+dir*std::min(0.f,r-dist)+normal[i]*(std::clamp(z,0.f,limits[i])-z);
+                continue;
+            }
+            float sq=dot(delta,delta);
             if (units!=1) {
                 if (sq>r*r) delta=delta*(r/std::sqrt(sq));
             } else if (sq>1.e-16f) {
@@ -314,7 +348,7 @@ public:
                 x[l.b]+=d*inv*(std::min(0.f,l.rest-sq*inv)*l.stiffness);
             }
         }
-        for (int j=0;j<int(shapes.size());++j) collide(sim,shapes[j],j,dt,width);
+        for (int j=0;j<int(shapes.size());++j) collide(sim,shapes[j],j,dt,width,band);
         update_normals(x,mesh_normals);
         frames.clear();
         normals.clear();
