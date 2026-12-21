@@ -13,6 +13,8 @@ P7 in progress: chunked MultiMesh and mesh LODs are on by default, 3.3× at 5,00
 ```cmd
 python tools\fetch_kepler_assets.py --zip <Kepler3D_Material_Studio_AI_Handoff_*.zip>
 :: or: python tools\fetch_kepler_assets.py --drive-folder <Drive folder id>   (needs rclone)
+python tools\fetch_kepler_assets.py --optimized-zip <Kepler_Optimized_GLB.zip>
+:: OVDR (UE) optimized meshes, LOD0-2 per kind -> assets/kepler/optimized/ (default --assets=optimized)
 ```
 
 Copies `heavy_turret`, `cannon`, `aa_turret` × `after` (Material Studio PBR) / `before`

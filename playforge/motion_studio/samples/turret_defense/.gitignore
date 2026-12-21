@@ -15,3 +15,4 @@ assets/kepler/*.glb
 assets/kepler/*.import
 override.cfg
 assets/kepler/*.png
+assets/kepler/optimized/

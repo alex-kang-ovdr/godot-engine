@@ -97,8 +97,39 @@ func test_kepler_assets() -> void:
 	check(near(a.position.y, 0.0, 0.05), "mount origin stays at ground (y min %.3f)" % a.position.y)
 
 
+## OVDR optimized meshes (Kepler_Optimized_GLB) baked as one authored LOD chain.
+func test_optimized_lods() -> void:
+	var base := "res://assets/kepler/optimized/"
+	if not FileAccess.file_exists(base + "heavy_turret_LOD0.glb"):
+		print("SKIP: optimized LOD meshes not fetched (tools/fetch_kepler_assets.py --optimized-zip)")
+		return
+	var want := {"heavy_turret": [2923, 1549, 730, 3], "cannon": [2951, 1564, 738, 2], "aa_turret": [858, 456, 214, 0]}
+	for kind in want:
+		var paths := PackedStringArray()
+		for l in 3:
+			paths.append(base + "%s_LOD%d.glb" % [kind, l])
+		var m: Resource = Baker.load_lod_chain(paths, kind)
+		check(m != null and m.authored_lods == 3, "%s: LOD chain loaded" % kind)
+		if m == null:
+			continue
+		var w: Array = want[kind]
+		check(Array(m.lod_triangles) == w.slice(0, 3), "%s: triangles per LOD %s (OVDR README)" % [kind, m.lod_triangles])
+		var lod0 := 0
+		var lod_ok := true
+		var mask := mask_stats(m.mesh)
+		for s in m.mesh.get_surface_count():
+			lod0 += (m.mesh.surface_get_arrays(s)[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+		check(lod0 == w[0], "%s: Godot LOD0 = authored LOD0 (%d)" % [kind, lod0])
+		check(m.muzzles.size() == w[3], "%s: %d muzzles" % [kind, m.muzzles.size()])
+		check(mask.r > 0 and mask.r < mask.verts, "%s: COLOR_0 yaw mask kept %s" % [kind, mask])
+		check(m.build_lods() == 2, "%s: build_lods keeps the authored chain" % kind)
+		var e1 := Baker.lod_edge(1.0, 0.24)
+		check(near(e1 * 1080.0 * 0.24, 2.0), "UE screen size -> Godot edge conversion")
+
+
 func run() -> void:
 	test_kepler_assets()
+	test_optimized_lods()
 
 	# --- Placeholders follow the same contract ---
 	var models := Placeholder.make_models()

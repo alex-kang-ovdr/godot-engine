@@ -102,3 +102,36 @@ The frame is still GPU-bound (about 13.6 ms GPU vs about 4 ms CPU), in this orde
    - move aiming and target selection to the ST group level (already batched) or to native code;
    - more `SLICES`;
    - upload only the dirty chunk ranges (now 0.2 ms).
+
+## 5. OVDR optimized LOD meshes (2026-12-17)
+
+WorkPC's `Kepler_Optimized_GLB` (MountMesh + RotatingMesh, 3 authored LODs: heavy 2,923 / 1,549 /
+730, cannon 2,951 / 1,564 / 738, aa 858 / 456 / 214 triangles; `Shader/` variant with `COLOR_0`)
+is baked as one Godot LOD chain (`Baker.load_lod_chain`). LOD switches use the UE screen sizes
+1.0 / 0.24 / 0.085. Godot edge = 2r / (1080 · s), with `mesh_lod_threshold` = viewport height / 1080.
+
+`python tools\profile.py --set assets` (5,000 turrets, st, 4 players, shadows):
+
+| config | FPS | frame ms | GPU ms | render CPU ms | draws | MultiMeshes |
+|---|---:|---:|---:|---:|---:|---:|
+| Kepler after + Godot auto LOD, chunks 48 (previous default) | 80.0 | 12.5 | 12.4 | 1.03 | 2415 | 192 |
+| **OVDR LODs, chunks 48 (new default)** | **231.8** | 4.3 | 2.4 | 1.05 | 2415 | 192 |
+| OVDR LODs, chunks 24 | 123.7 | 8.1 | 2.8 | 3.64 | 8607 | 767 |
+| OVDR LODs, one MultiMesh per kind | 315.2 | 3.2 | 3.0 | 0.17 | 92 | 3 |
+| OVDR LOD0 only (LOD off) | 140.1 | 7.1 | 7.0 | 1.08 | 2415 | 192 |
+| close-up, Kepler after + auto LOD | 50.7 | 19.7 | 19.6 | 1.08 | 3070 | 192 |
+| close-up, OVDR LODs | 200.9 | 5.0 | 2.5 | 1.32 | 3053 | 192 |
+
+- **GPU cost is no longer the limit.** The GPU now takes 2.4 ms; the frame is bound by CPU
+  (logic 2.4 ms + render submission 1 ms). That is why one MultiMesh per kind is fastest here: it
+  has the fewest draws, and the whole field falls to LOD2. Chunks 48 stay the default because
+  near turrets keep LOD0 and the frame stays far under budget.
+- **Measured switch distance** (1 heavy turret, 1600×900, FOV 75): LOD1 at 15.5 m and LOD2 at
+  41.5 m, against 12.8 m / 36.1 m by the UE formula. Godot measures distance to the AABB surface
+  (`render_forward_clustered.cpp`), UE to the bounds center, so Godot keeps each LOD a little
+  longer. With MultiMesh chunks the LOD is chosen per chunk, while UE ISM chooses per instance.
+- `RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME` reads implausibly low with authored LOD chains
+  (0.2M), so use FPS and GPU ms for these runs.
+- **Image check:** with the OVDR meshes all 5,000 turrets render; close-up uses LOD0 with the
+  Flow materials.
+

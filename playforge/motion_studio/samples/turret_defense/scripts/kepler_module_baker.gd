@@ -15,37 +15,85 @@ const TurretModel := preload("res://scripts/turret_model.gd")
 const Specs := preload("res://scripts/kepler_specs.gd")
 const SHADER := preload("res://shaders/kepler_module_mask_instanced.gdshader")
 const YAW_NODES := [&"YawPivot", &"ScanHead"]
+## UE LOD Screen Sizes of the OVDR optimized meshes (Kepler_Optimized_GLB README).
+const UE_SCREEN_SIZES := [1.0, 0.24, 0.085]
+## Reference viewport height for the screen size -> Godot LOD edge conversion. The demo sets
+## Viewport.mesh_lod_threshold = height / LOD_REFERENCE_HEIGHT so the switch distances match UE
+## at any resolution (see lod_edge()).
+const LOD_REFERENCE_HEIGHT := 1080.0
 
 
 static func load_model(path: String, kind: String, slew_preset := "kepler") -> Resource:
-	var doc := GLTFDocument.new()
-	var state := GLTFState.new()
-	var err := doc.append_from_file(path, state)
-	if err != OK:
-		push_error("Kepler GLB load failed (%s): %s" % [error_string(err), path])
-		return null
-	var root := doc.generate_scene(state)
-	var godot_mats: Array = state.get_materials()
-	var gltf_mats: Array = state.json.get("materials", [])
+	return load_lod_chain(PackedStringArray([path]), kind, slew_preset)
 
-	var groups := {} # material index -> Array of part dictionaries
-	var muzzles := {} # slot -> Vector3
-	_collect(root, Transform3D.IDENTITY, false, godot_mats, groups, muzzles)
-	root.free()
+
+## Several GLBs of the same module (LOD0, LOD1, ...: the OVDR optimized meshes) baked into ONE
+## ArrayMesh: per material surface the vertices of every LOD file are concatenated, LOD0's
+## indices are the base index array and LOD k's indices become Godot mesh LOD k, so the
+## authored LOD meshes are used as they are (no runtime simplification) and switch at the UE
+## screen sizes. Materials and muzzles come from LOD0; glTF material indices must match across
+## files (they do in Kepler_Optimized_GLB). A material missing from a LOD gets an empty
+## (degenerate) index list at that LOD.
+static func load_lod_chain(paths: PackedStringArray, kind: String, slew_preset := "kepler", screen_sizes: Array = UE_SCREEN_SIZES) -> Resource:
+	var levels: Array[Dictionary] = []
+	var godot_mats: Array = []
+	var gltf_mats: Array = []
+	var muzzles := {} # slot -> Vector3 (LOD0)
+	for li in paths.size():
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		var err := doc.append_from_file(paths[li], state)
+		if err != OK:
+			push_error("Kepler GLB load failed (%s): %s" % [error_string(err), paths[li]])
+			return null
+		var root := doc.generate_scene(state)
+		var mats: Array = state.get_materials()
+		var groups := {} # material index -> Array of part dictionaries
+		_collect(root, Transform3D.IDENTITY, false, mats, groups, muzzles if li == 0 else {})
+		root.free()
+		if li == 0:
+			godot_mats = mats
+			gltf_mats = state.json.get("materials", [])
+		levels.append(groups)
+
+	var edges := PackedFloat32Array()
+	if paths.size() > 1:
+		var r := _bounds_radius(levels[0])
+		for li in range(1, paths.size()):
+			edges.append(lod_edge(r, float(screen_sizes[li])))
 
 	var mesh := ArrayMesh.new()
-	var keys := groups.keys()
+	var keys: Array = levels[0].keys()
 	keys.sort()
 	for key in keys:
 		var src_mat: Material = godot_mats[key] if key >= 0 and key < godot_mats.size() else null
 		var uv_set := _uv_set(gltf_mats[key] if key >= 0 and key < gltf_mats.size() else {})
 		var mat := convert_material(src_mat, uv_set)
-		_add_surface(mesh, groups[key], mat)
+		var lod_parts: Array = []
+		for li in range(1, levels.size()):
+			lod_parts.append(levels[li].get(key, []))
+		_add_surface(mesh, levels[0][key], mat, lod_parts, edges)
+	for li in range(1, levels.size()):
+		for key in levels[li]:
+			if not levels[0].has(key):
+				push_warning("%s: material %d only in LOD%d, dropped" % [paths[li], key, li])
+	var path := paths[0]
 
 	var model: Resource = TurretModel.new()
 	Specs.apply(model, kind, slew_preset)
 	model.mesh = mesh
 	model.source_path = path
+	if paths.size() > 1:
+		model.authored_lods = paths.size()
+		model.lod_screen_sizes = PackedFloat32Array(screen_sizes.slice(0, paths.size()))
+		var tris := PackedInt32Array()
+		for groups in levels:
+			var t := 0
+			for key in groups:
+				for part in groups[key]:
+					t += (part.index as PackedInt32Array).size() / 3
+			tris.append(t)
+		model.lod_triangles = tris
 	var slots := muzzles.keys()
 	slots.sort()
 	var spec_count: int = Specs.KINDS.get(kind, {}).get("muzzles", slots.size())
@@ -84,6 +132,35 @@ static func convert_material(src: Material, uv_set := 0) -> ShaderMaterial:
 	m.set_shader_parameter(&"use_uv2", uv_set == 1)
 	m.resource_name = b.resource_name
 	return m
+
+
+## Godot picks mesh LOD k when edge_k * scale / (distance * 2 / P00) <= threshold / width
+## (mesh_storage mesh_surface_get_lod). UE switches when its screen size
+## max(P00, P11) * r / distance drops below s_k. With threshold = height / H_ref these meet at
+## edge_k = 2 r / (H_ref s_k), independent of FOV and resolution.
+static func lod_edge(radius: float, screen_size: float) -> float:
+	return 2.0 * radius / (LOD_REFERENCE_HEIGHT * maxf(screen_size, 1.0e-4))
+
+
+## Bounding sphere radius like UE's mesh bounds: farthest vertex from the AABB center.
+static func _bounds_radius(groups: Dictionary) -> float:
+	var aabb := AABB()
+	var first := true
+	for key in groups:
+		for part in groups[key]:
+			for v in part.vertex:
+				if first:
+					aabb = AABB(v, Vector3.ZERO)
+					first = false
+				else:
+					aabb = aabb.expand(v)
+	var c := aabb.get_center()
+	var r := 0.0
+	for key in groups:
+		for part in groups[key]:
+			for v in part.vertex:
+				r = maxf(r, c.distance_to(v))
+	return r
 
 
 static func _uv_set(gltf_mat: Dictionary) -> int:
@@ -163,9 +240,12 @@ static func _part(arrays: Array, xf: Transform3D, yaw: bool) -> Dictionary:
 	return part
 
 
-static func _add_surface(mesh: ArrayMesh, parts: Array, mat: Material) -> void:
+static func _add_surface(mesh: ArrayMesh, parts: Array, mat: Material, lod_parts: Array = [], lod_edges := PackedFloat32Array()) -> void:
+	var everything: Array = parts.duplicate()
+	for lp in lod_parts:
+		everything.append_array(lp)
 	var all := func(key: String) -> bool:
-		for p in parts:
+		for p in everything:
 			if not p.has(key):
 				return false
 		return true
@@ -179,17 +259,25 @@ static func _add_surface(mesh: ArrayMesh, parts: Array, mat: Material) -> void:
 	var uv := PackedVector2Array()
 	var uv2 := PackedVector2Array()
 	var col := PackedColorArray()
-	var idx := PackedInt32Array()
-	for p in parts:
-		var base := v.size()
-		v.append_array(p.vertex)
-		col.append_array(p.color)
-		if has_n: nrm.append_array(p.normal)
-		if has_t: tan.append_array(p.tangent)
-		if has_uv: uv.append_array(p.uv)
-		if has_uv2: uv2.append_array(p.uv2)
-		for i in p.index:
-			idx.append(base + i)
+	var level_indices: Array[PackedInt32Array] = []
+	var level_parts: Array = [parts]
+	level_parts.append_array(lod_parts)
+	for lp in level_parts:
+		var li := PackedInt32Array()
+		for p in lp:
+			var base := v.size()
+			v.append_array(p.vertex)
+			col.append_array(p.color)
+			if has_n: nrm.append_array(p.normal)
+			if has_t: tan.append_array(p.tangent)
+			if has_uv: uv.append_array(p.uv)
+			if has_uv2: uv2.append_array(p.uv2)
+			for i in p.index:
+				li.append(base + i)
+		if li.is_empty():
+			li = PackedInt32Array([0, 0, 0]) # material absent at this LOD
+		level_indices.append(li)
+	var idx: PackedInt32Array = level_indices[0]
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = v
@@ -200,10 +288,16 @@ static func _add_surface(mesh: ArrayMesh, parts: Array, mat: Material) -> void:
 	if has_uv: arrays[Mesh.ARRAY_TEX_UV] = uv
 	if has_uv2: arrays[Mesh.ARRAY_TEX_UV2] = uv2
 	var needs_tangents: bool = mat is ShaderMaterial and mat.get_shader_parameter(&"use_normal_texture") == true
+	var lods := {}
+	for k in range(1, level_indices.size()):
+		lods[lod_edges[k - 1]] = level_indices[k]
 	if needs_tangents and not has_t and has_n and (has_uv or has_uv2):
-		var st := SurfaceTool.new()
-		st.create_from_arrays(arrays)
-		st.generate_tangents()
-		arrays = st.commit_to_arrays()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		if lods.is_empty():
+			var st := SurfaceTool.new()
+			st.create_from_arrays(arrays)
+			st.generate_tangents()
+			arrays = st.commit_to_arrays()
+		else:
+			push_warning("normal map without tangents in a LOD chain: tangents not generated")
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
 	mesh.surface_set_material(mesh.get_surface_count() - 1, mat)

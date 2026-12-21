@@ -49,6 +49,18 @@ OPT = [
     ("closeup_lod_chunk48", ["--closeup", "--lod", "--chunk=48"], RES, "closeup, LOD + chunks 48"),
 ]
 
+# OVDR optimized LOD meshes vs Kepler originals; base is replaced by DEFAULTS_BASE
+DEFAULTS_BASE = "--count=5000 --mode=st --players=4"
+ASSETS = [
+    ("after_auto_lod", [], RES, "Kepler after GLB + Godot auto LOD, chunks 48 (P7 default)"),
+    ("optimized_c48", ["--assets=optimized"], RES, "OVDR LOD0-2 GLBs, UE screen sizes, chunks 48"),
+    ("optimized_c24", ["--assets=optimized", "--chunk=24"], RES, "OVDR LODs, chunks 24"),
+    ("optimized_c0", ["--assets=optimized", "--chunk=0"], RES, "OVDR LODs, one MultiMesh per kind"),
+    ("optimized_lod0", ["--assets=optimized", "--lod-threshold=0"], RES, "OVDR LOD0 only (LOD off)"),
+    ("after_closeup", ["--closeup"], RES, "close-up, after + auto LOD"),
+    ("optimized_closeup", ["--assets=optimized", "--closeup"], RES, "close-up, OVDR LODs"),
+]
+
 
 def run(godot: Path, name: str, args: list[str], res: str, secs: float) -> dict:
     rel = f"test-results/profile_{name}.json"
@@ -67,15 +79,15 @@ def main() -> int:
     ap.add_argument("--secs", type=float, default=6.0)
     ap.add_argument("--base", default=BASE)
     ap.add_argument("--only", default="")
-    ap.add_argument("--set", default="factors", choices=["factors", "opt"])
+    ap.add_argument("--set", default="factors", choices=["factors", "opt", "assets"])
     args = ap.parse_args()
     only = set(filter(None, args.only.split(",")))
-    base = shlex.split(args.base)
+    base = shlex.split(DEFAULTS_BASE if args.set == "assets" and args.base == BASE else args.base)
     override = PROJECT / "override.cfg"
     override.write_text(OVERRIDE)
     results = []
     try:
-        for name, extra, res, why in (OPT if args.set == "opt" else MATRIX):
+        for name, extra, res, why in {"opt": OPT, "assets": ASSETS}.get(args.set, MATRIX):
             if only and name not in only:
                 continue
             # later args win in the demo's parser, so extras override the base

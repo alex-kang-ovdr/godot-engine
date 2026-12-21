@@ -24,7 +24,7 @@ extends Node3D
 ## track/random are plain per-turret GDScript, the baseline for st. Per-turret aiming runs in
 ## staggered slices in every mode.
 ##
-## User args (after --):  --count=2500 --mode=track|random|st --groups=16 --assets=after|before|placeholder
+## User args (after --):  --count=2500 --mode=track|random|st --groups=16 --assets=after|before|optimized|placeholder
 ##                        --players=2 --possess --chunk=48 --no-lod --shadow-mode=pssm4|pssm2|ortho
 ##                        --shadow-dist=260 --lod-threshold=1 --slew=kepler|ue --closeup --no-shadows --no-combat
 ##                        --bench=7 --warmup=2 --out=res://test-results/bench.json
@@ -49,7 +49,7 @@ const SLICES := 4 # each turret's logic runs every SLICES frames
 var count := 2500
 var mode := "track"
 var groups := 16 # st mode; rounded down to a square (k x k tiles)
-var assets := "after"
+var assets := "optimized" # OVDR LOD meshes when fetched, else Kepler after GLBs
 var slew := "kepler"
 var closeup := false
 var shadows := true
@@ -103,12 +103,18 @@ func _ready() -> void:
 	_rng.seed = 18217
 	models = load_models(assets, slew)
 	assets = "placeholder" if models[0].source_path == "placeholder" else assets
+	if assets == "optimized" and models[0].authored_lods <= 1:
+		assets = "after" if models[0].source_path != "placeholder" else assets
 	_spacing = _grid_spacing(models)
 	if lod:
 		for m in models:
 			print("LOD %s: %d levels" % [m.id, m.build_lods()])
 	if lod_threshold >= 0.0:
 		get_viewport().mesh_lod_threshold = lod_threshold
+	elif models[0].authored_lods > 1:
+		# UE screen-size semantics for authored LODs (see Baker.lod_edge)
+		get_viewport().size_changed.connect(_apply_ue_lod_threshold)
+		_apply_ue_lod_threshold()
 	_build_environment()
 	field = TurretField.new()
 	field.name = "TurretField"
@@ -120,7 +126,23 @@ func _ready() -> void:
 
 
 ## Kepler GLBs from assets/kepler/<kind>-<variant>.glb; placeholders when missing.
+## variant "optimized": the OVDR LOD meshes assets/kepler/optimized/<kind>_LOD0..2.glb as one
+## authored LOD chain (tools/fetch_kepler_assets.py --optimized-zip).
 static func load_models(variant: String, slew_preset: String) -> Array:
+	if variant == "optimized":
+		var out := []
+		for kind in KINDS:
+			var paths := PackedStringArray()
+			for lod in 3:
+				paths.append(ASSET_DIR + "optimized/%s_LOD%d.glb" % [kind, lod])
+			if not FileAccess.file_exists(paths[0]):
+				push_warning("%s missing, run tools/fetch_kepler_assets.py --optimized-zip; using after assets" % paths[0])
+				return load_models("after", slew_preset)
+			var m: Resource = Baker.load_lod_chain(paths, kind, slew_preset)
+			if m == null:
+				return load_models("after", slew_preset)
+			out.append(m)
+		return out
 	if variant != "placeholder":
 		var out := []
 		for kind in KINDS:
@@ -145,6 +167,10 @@ static func _grid_spacing(p_models: Array) -> float:
 		var a: AABB = m.mesh.get_aabb()
 		s = maxf(s, maxf(a.size.x, a.size.z))
 	return s + 0.6
+
+
+func _apply_ue_lod_threshold() -> void:
+	get_viewport().mesh_lod_threshold = float(get_viewport().get_visible_rect().size.y) / Baker.LOD_REFERENCE_HEIGHT
 
 
 func _parse_args() -> void:

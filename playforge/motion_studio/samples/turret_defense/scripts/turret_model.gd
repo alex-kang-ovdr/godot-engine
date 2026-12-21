@@ -26,6 +26,12 @@ enum RecoilMode { BARREL_ONLY, WEAPON_PIECE, NONE }
 @export var recoil_time := 0.315
 @export var recoil_kick := 0.055
 
+@export_group("LOD")
+## > 1: mesh carries authored LODs (load_lod_chain); build_lods() must not replace them.
+@export var authored_lods := 0
+@export var lod_screen_sizes := PackedFloat32Array()
+@export var lod_triangles := PackedInt32Array()
+
 @export_group("Gameplay")
 @export var max_hp := 100.0
 @export var damage := 12.0 # per barrel shot
@@ -116,6 +122,8 @@ func apply_motion_uniforms() -> void:
 func build_lods(normal_merge_angle := 25.0) -> int:
 	if mesh == null:
 		return 0
+	if authored_lods > 1:
+		return authored_lods - 1
 	var im := ImporterMesh.new()
 	for s in mesh.get_surface_count():
 		im.add_surface(Mesh.PRIMITIVE_TRIANGLES, mesh.surface_get_arrays(s), [], {},
