@@ -149,6 +149,7 @@ window.kawaiiReceive = raw => {
     }
     $('seek').max = state.duration - 1;
     const custom = state.character === 2;
+    if (custom && new URLSearchParams(location.search).get('stage') !== '0') setStageAddress(0);
     if (pendingName && custom) fileName = pendingName;
     pendingName = '';
     if (!(galleryState && galleryState.index > 0)) $('actor').textContent = ['GrayChan', 'Kano', fileName][state.character];
@@ -163,7 +164,13 @@ window.kawaiiReceive = raw => {
     if (state.speed === 0.25 || state.speed === 0.5) $('speed').value = String(state.speed).slice(1);
     setOptions($('motion'), state.clips, state.motion);
     $('motion').disabled = state.clips.length < 2;
-    setOptions($('chain'), state.names, state.chain);
+    const baseline = state.names.length === 0;
+    setOptions($('chain'), baseline ? ['물리 미적용'] : state.names, state.chain);
+    for (const element of document.querySelectorAll('#save,#reset,#physics,#chain,#ranges input,#windX,#layers input')) {
+      element.disabled = baseline;
+    }
+    if (baseline) $('stats').textContent = '입력 자세';
+    $('save').title = baseline ? '물리를 적용하지 않은 비교 대상입니다.' : '선택한 리그의 설정을 JSON으로 저장';
     for (const [key, value] of Object.entries(state.values)) values[key](value);
     for (const [key, value] of Object.entries(state.options)) $(key).checked = value;
   }

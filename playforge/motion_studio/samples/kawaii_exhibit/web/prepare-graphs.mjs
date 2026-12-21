@@ -3,7 +3,7 @@ import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const local = fileURLToPath(new URL('../../../local/', import.meta.url));
-const source = resolve(process.env.KAWAII_DEMO || 'D:/Git_OVDR/Master-Mono/sandbox-game/KawaiiDemo');
+const source = resolve(process.env.KAWAII_DEMO || join(local, 'ovdr-source/data/KawaiiDemo'));
 const parts = ['behavior', 'bt', 'character', 'layout', 'modifiers', 'st'];
 for (const actor of ['GrayChan', 'Kano']) {
   const from = join(source, 'MotionGraphs', 'Kawaii_07_' + actor);

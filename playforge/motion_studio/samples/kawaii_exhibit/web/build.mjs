@@ -129,13 +129,16 @@ function stageProject(stageDir) {
   mkdirSync(targetAddon, { recursive: true });
   const runtimeCount = copyGdFiles(join(addonDir, 'runtime'), join(targetAddon, 'runtime'));
   const demoCount = copyGdFiles(join(addonDir, 'demo'), join(targetAddon, 'demo'), ['subject.gd', 'overlay.gd']);
-  const webCount = copyGdFiles(scriptDir, join(targetAddon, 'web'));
+  const webCount = copyGdFiles(scriptDir, join(targetAddon, 'web'), [
+    'exhibit.gd', 'gallery.gd', 'gallery_subject.gd', 'main.gd',
+  ]);
   const mainScene = join(scriptDir, 'main.tscn');
   if (!existsSync(mainScene)) throw new Error(`Required staging source is missing: ${mainScene}`);
   copyFileSync(mainScene, join(targetAddon, 'web', 'main.tscn'));
   const mapDir = join(stageDir, 'local', 'kawaii-map');
   mkdirSync(mapDir, {recursive:true});
-  for (const file of ['gallery.json', 'Chain.bytes', 'Skirt.bytes']) {
+  const props = ['Pedestal', 'BoardFrame', 'Placard_176', 'Placard_230', 'Placard_280'];
+  for (const file of ['gallery.json', 'Chain.bytes', 'SkirtFinal.bytes', ...props.map(p => 'SM_KPS_' + p + '.bytes')]) {
     copyFileSync(join(localDir, 'kawaii-map', file), join(mapDir, file));
   }
   for (const name of ['GrayChan', 'Kano']) {
@@ -188,7 +191,12 @@ function main() {
     runGodot(['--headless', '--path', stageDir, '--export-release', 'Web', join(pending, 'kawaii.html')], 'export-release');
     validateAndCompress(pending);
     for (const file of readdirSync(pending)) {
-      renameSync(join(pending, file), join(outputDir, file));
+      const from = join(pending, file);
+      const to = join(outputDir, file);
+      // A running Windows server may still have the unchanged engine open.
+      if (existsSync(to) && statSync(from).size === statSync(to).size &&
+          readFileSync(from).equals(readFileSync(to))) continue;
+      renameSync(from, to);
     }
     log(`PASS Web export: ${outputDir}`);
   } catch (error) {

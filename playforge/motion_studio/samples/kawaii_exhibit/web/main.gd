@@ -100,8 +100,8 @@ func _play_clip(subject: Subject, index: int) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if bridge: return
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode in [KEY_PAGEUP,KEY_PAGEDOWN,KEY_HOME]:
-			var offset := 1 if event.keycode == KEY_PAGEDOWN else -1
+		if event.keycode in [KEY_PAGEUP,KEY_PAGEDOWN,KEY_HOME,KEY_Q,KEY_E]:
+			var offset := 1 if event.keycode in [KEY_PAGEDOWN, KEY_E] else -1
 			_gallery(0 if event.keycode == KEY_HOME else posmod(stage_index + offset, gallery.menu.size()))
 			_report(true)
 			return
@@ -185,7 +185,7 @@ func _gallery(index: int) -> void:
 	stage_index = index
 	if not index:
 		paired = home_paired
-		floor_mesh.position = Vector3.ZERO
+		floor_mesh.show()
 		_select(0)
 		_seek(0)
 		return
@@ -193,23 +193,22 @@ func _gallery(index: int) -> void:
 	var entry: Dictionary = gallery.entries[index-1]
 	var stage: Node3D = gallery.stages[index-1]
 	stage.show()
-	floor_mesh.position = stage.position
+	floor_mesh.hide()
 	paired = true
 	for i in entry.items.size():
 		var data: Dictionary = entry.items[i]
 		var anchor := stage.get_child(i)
 		var subject := DemoSubject.new()
 		anchor.add_child(subject)
-		var err := subject.setup(data, gallery.copy_model(data.model), gallery.mount_height(data.model))
+		var err := subject.setup(data, gallery.copy_model(data.model), entry.id)
 		if not err.is_empty():
 			subject.free()
 			_gallery(0)
 			push_error("%s %s: %s" % [entry.title, data.label, err])
 			if bridge: bridge.kawaiiError(err)
 			return
-		if data.get("effect") == "Shared": subject.shared_source = subjects[0]
 		subjects.append(subject)
-		clips[subject] = [subject.clip if subject.clip else data.get("drive","Sway")]
+		clips[subject] = [subject.clip if subject.clip else ("Motion" if data.has("move") else "Pose")]
 		defaults[subject] = subject.profile.document.duplicate(true)
 	_target(0)
 	_seek(0)
@@ -225,17 +224,22 @@ func _target(index: int) -> void:
 
 func _frame_stage() -> void:
 	var stage: Node3D = gallery.stages[stage_index-1]
+	var selected_sign = actor.get_parent().get_meta("sign") if actor.get_parent().has_meta("sign") else null
 	for subject in subjects:
 		var anchor := subject.get_parent() as Node3D
 		anchor.visible = paired or subject == actor
-		anchor.get_node("Caption").modulate = Color("64ffe1") if actor == subject else Color("c7d2f5")
+		if subject.hanger: subject.hanger.visible = anchor.visible
+		if anchor.has_meta("sign"):
+			var sign_node := anchor.get_meta("sign") as Node3D
+			sign_node.visible = paired or selected_sign == sign_node
+			sign_node.get_node("Caption").modulate = Color("64ffe1") if selected_sign == sign_node else Color.WHITE
 		if anchor.visible: subject.redraw()
-	var rows := 2 if paired and subjects.size() > 5 else 1
-	var columns := float(subjects.size()) / rows if paired else 1.0
-	focus = stage.position if paired else actor.get_parent().global_position
-	focus.y += 1.0 + (rows-1)*1.09
+	stage.get_node("Board").visible = paired
+	stage.get_node("Frame").visible = paired
+	focus = stage.global_position if paired else actor.get_parent().global_position
+	focus.y = 2.19 if paired else 1.05
 	var viewport := get_viewport().get_visible_rect().size
-	size = maxf(rows*2.24+0.20, (columns*1.72+0.18)*viewport.y/maxf(1,viewport.x))
+	size = maxf(4.95 if paired else 2.65, (6.72 if paired else 2.5)*viewport.y/maxf(1,viewport.x))
 	_reset_camera()
 
 func _gallery_report() -> Dictionary:
@@ -309,8 +313,8 @@ func _compare(value: bool) -> void:
 	_reset_camera()
 
 func _reset_camera() -> void:
-	yaw = 0.06
-	pitch = 0.075
+	yaw = 0.0 if stage_index else 0.06
+	pitch = 0.13 if stage_index else 0.075
 	zoom = 1.0
 	_orbit()
 
@@ -398,6 +402,7 @@ func _capsule_mode(change := false, tapered := false) -> int:
 func _receive(args: Array) -> void:
 	var cmd: Dictionary = JSON.parse_string(args[0])
 	var value = cmd.get("value")
+	if actor.modifier.modifier_specs.is_empty() and cmd.action in ["chain","tune","toggle","reset","save","wind","taper"]: return
 	match cmd.action:
 		"orbit":
 			yaw -= value[0] * 0.008
@@ -463,10 +468,10 @@ func _report(full: bool) -> void:
 		var names := []
 		for spec in actor.modifier.modifier_specs:
 			names.append(spec.name if spec.name else spec.root_bone)
-		var spec: Dictionary = actor.modifier.modifier_specs[chain]
+		var spec: Dictionary = actor.modifier.modifier_specs[chain] if not names.is_empty() else {}
 		var values := {}
 		for key in FIELDS:
-			values[key] = float(spec[FIELDS[key]]) * (100.0 if key == "radius" else 1.0)
+			values[key] = float(spec.get(FIELDS[key],0)) * (100.0 if key == "radius" else 1.0)
 		values.wind = actor.modifier.global_wind_velocity.x
 		data.taper = _capsule_mode()
 		data.gallery = _gallery_report()

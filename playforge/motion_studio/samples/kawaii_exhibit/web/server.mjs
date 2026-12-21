@@ -63,6 +63,7 @@ export function createServer() {
       });
       if (method === 'HEAD') return res.end();
       const stream = createReadStream(file);
+      res.once('close', () => stream.destroy());
       stream.on('error', () => {
         if (res.headersSent) res.destroy();
         else reply(res, 500, 'Internal Server Error\n', method);
