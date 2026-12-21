@@ -7,6 +7,7 @@ const engine = new Engine({
   ensureCrossOriginIsolationHeaders: false, persistentPaths: [],
 });
 let ready = false, playing = true, fileName = '', pendingName = '', toastTimer;
+let galleryState = null, deepLinkHandled = false;
 function send(action, value, key) {
   if (ready) window.kawaiiCommand(JSON.stringify({ action, value, key }));
 }
@@ -62,6 +63,23 @@ for (const input of document.querySelectorAll('#layers input, #physics')) {
 $('gray').onclick = () => send('character', 0);
 $('kano').onclick = () => send('character', 1);
 $('compare').onchange = () => send('compare', $('compare').checked);
+$('allTargets').onchange = () => send('compare', $('allTargets').checked);
+$('target').onchange = () => send('target', Number($('target').value));
+function setStageAddress(index) {
+  const url = new URL(location.href);
+  url.searchParams.set('stage', String(index));
+  history.replaceState(null, '', url);
+}
+function chooseStage(index) {
+  if (!galleryState?.list?.length) return;
+  const next = (index + galleryState.list.length) % galleryState.list.length;
+  send('gallery', next);
+  setStageAddress(next);
+}
+$('gallery').onchange = () => chooseStage(Number($('gallery').value));
+$('prevStage').onclick = () => chooseStage((galleryState?.index || 0) - 1);
+$('nextStage').onclick = () => chooseStage((galleryState?.index || 0) + 1);
+$('homeStage').onclick = () => chooseStage(0);
 $('taper').onchange = () => {
   send('taper', $('taper').checked);
   if (!$('colliders').checked) $('colliders').click();
@@ -88,14 +106,55 @@ window.kawaiiReceive = raw => {
   $('play').setAttribute('aria-label', playing ? '일시정지' : '재생');
   $('fps').textContent = state.fps + ' FPS';
   if (state.values) {
+    if (state.gallery) {
+      galleryState = state.gallery;
+      const list = galleryState.list || [];
+      const select = $('gallery');
+      const key = JSON.stringify(list.map(item => [item.group, item.title]));
+      if (select.dataset.items !== key) {
+        select.replaceChildren();
+        let groupName = null, group = null;
+        list.forEach((item, index) => {
+          if (item.group !== groupName) {
+            groupName = item.group || '전시';
+            group = document.createElement('optgroup');
+            group.label = groupName;
+            select.append(group);
+          }
+          group.append(new Option(String(index + 1).padStart(2, '0') + ' · ' + item.title, String(index)));
+        });
+        select.dataset.items = key;
+      }
+      const stageIndex = Number(galleryState.index) || 0;
+      select.value = String(stageIndex);
+      $('stageNumber').textContent = String(stageIndex + 1).padStart(2, '0') + ' / ' + String(list.length).padStart(2, '0');
+      $('stageHint').textContent = galleryState.hint || list[stageIndex]?.hint || '';
+      $('prevStage').disabled = $('nextStage').disabled = list.length < 2;
+      const active = stageIndex > 0;
+      document.querySelector('.cast').hidden = active;
+      document.querySelector('.target-row').hidden = !active;
+      if (active) {
+        const labels = galleryState.labels || [];
+        setOptions($('target'), labels, Number(galleryState.selected) || 0);
+        $('target').disabled = labels.length < 2;
+        $('allTargets').checked = !!galleryState.compare;
+        $('actor').textContent = labels[Number(galleryState.selected) || 0] || list[stageIndex]?.title || '전시';
+      }
+      if (!deepLinkHandled) {
+        deepLinkHandled = true;
+        const requested = Number(new URLSearchParams(location.search).get('stage'));
+        if (Number.isInteger(requested) && requested >= 0 && requested < list.length && requested !== stageIndex) queueMicrotask(() => chooseStage(requested));
+        else setStageAddress(stageIndex);
+      }
+    }
     $('seek').max = state.duration - 1;
     const custom = state.character === 2;
     if (pendingName && custom) fileName = pendingName;
     pendingName = '';
-    $('actor').textContent = ['GrayChan', 'Kano', fileName][state.character];
+    if (!(galleryState && galleryState.index > 0)) $('actor').textContent = ['GrayChan', 'Kano', fileName][state.character];
     $('gray').setAttribute('aria-pressed', String(state.character === 0));
     $('kano').setAttribute('aria-pressed', String(state.character === 1));
-    $('compare').disabled = custom;
+    $('compare').disabled = custom || !!(galleryState && galleryState.index > 0);
     $('compare').checked = !custom && state.paired;
     $('taper').disabled = state.taper < 0;
     $('taper').checked = state.taper === 1;

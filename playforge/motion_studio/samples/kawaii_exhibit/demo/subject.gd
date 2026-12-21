@@ -59,6 +59,10 @@ func load_character(path: String, settings := "") -> String:
 	if doc.append_from_buffer(file.get_buffer(file.get_length()), "", state) != OK:
 		return "Cannot decode GLB"
 	var model := doc.generate_scene(state)
+	source_path = path
+	return bind_model(model)
+
+func bind_model(model: Node) -> String:
 	if not model:
 		return "Cannot build GLB scene"
 	add_child(model)
@@ -84,7 +88,6 @@ func load_character(path: String, settings := "") -> String:
 	modifier.profile = profile
 	if modifier.get_chain_count() != profile.chains().size():
 		return "Failed to bind all Kawaii chains"
-	source_path = path
 	_prepare()
 	return ""
 
@@ -107,13 +110,15 @@ func restart() -> void:
 	sample(true)
 
 func sample(reset := false, draw := true) -> void:
+	_sample_pose(frame * STEP, reset, draw, true)
+
+func _sample_pose(t: float, reset: bool, draw: bool, sway: bool) -> void:
 	# Always restore the input pose. Even an unkeyed bone must not accumulate last frame's output.
 	skeleton.reset_bone_poses()
-	var t := frame * STEP
 	if not clip.is_empty():
 		var duration := player.get_animation(clip).length
 		player.seek(fposmod(t, maxf(duration, STEP)), true)
-	else:
+	elif sway:
 		position.x = 0.20 * sin(t * 3.0)
 		if generated:
 			skeleton.set_bone_pose_position(0, Vector3(0.05 * sin(t * 3.0), 1.5 + 0.03 * sin(t * 6.0), 0))

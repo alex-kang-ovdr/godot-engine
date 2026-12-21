@@ -98,7 +98,7 @@ runnable=true
 dedicated_server=false
 custom_features=""
 export_filter="all_resources"
-include_filter="local/kawaii-map/*.bytes,local/kawaii-map/*/graph.modifiers.json,local/kawaii-map/*/graph.st.json"
+include_filter="local/kawaii-map/*.bytes,local/kawaii-map/gallery.json,local/kawaii-map/*/graph.modifiers.json,local/kawaii-map/*/graph.st.json"
 exclude_filter=""
 export_path=""
 patches=PackedStringArray()
@@ -134,6 +134,10 @@ function stageProject(stageDir) {
   if (!existsSync(mainScene)) throw new Error(`Required staging source is missing: ${mainScene}`);
   copyFileSync(mainScene, join(targetAddon, 'web', 'main.tscn'));
   const mapDir = join(stageDir, 'local', 'kawaii-map');
+  mkdirSync(mapDir, {recursive:true});
+  for (const file of ['gallery.json', 'Chain.bytes', 'Skirt.bytes']) {
+    copyFileSync(join(localDir, 'kawaii-map', file), join(mapDir, file));
+  }
   for (const name of ['GrayChan', 'Kano']) {
     mkdirSync(join(mapDir, name), { recursive: true });
     for (const file of [name + '.bytes', name + '/graph.modifiers.json', name + '/graph.st.json']) {

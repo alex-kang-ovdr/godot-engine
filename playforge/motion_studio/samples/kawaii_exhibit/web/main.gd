@@ -1,6 +1,13 @@
 extends Node3D
 
 const Subject := preload("../demo/subject.gd")
+const DemoSubject := preload("gallery_subject.gd")
+@onready var gallery := $Gallery
+var stage_index := 0
+var subjects: Array[DemoSubject] = []
+var home_paired := true
+var floor_mesh: MeshInstance3D
+var native_title: Label
 const STEP := 1.0 / 60.0
 const FIELDS := {"damping":"damping", "stiffness":"stiffness", "limitAngle":"limit_angle",
 	"radius":"radius", "alpha":"alpha", "timeScale":"time_scale"}
@@ -30,6 +37,8 @@ var toggles := {"physics":true, "bones":false, "colliders":false, "constraints":
 
 func _ready() -> void:
 	_stage()
+	get_viewport().size_changed.connect(func():
+		if stage_index: _frame_stage())
 	if OS.has_feature("web"):
 		bridge = JavaScriptBridge.get_interface("window")
 		callback = JavaScriptBridge.create_callback(_receive)
@@ -57,6 +66,10 @@ func _ready() -> void:
 		_play_clip(subject, names.find("Run") if names.has("Run") else 0)
 	_select(0)
 	_seek(0)
+	if not bridge:
+		native_title = Label.new()
+		native_title.position = Vector2(16,12)
+		add_child(native_title)
 	_report(true)
 
 func _fail(message: String) -> void:
@@ -87,6 +100,14 @@ func _play_clip(subject: Subject, index: int) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if bridge: return
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode in [KEY_PAGEUP,KEY_PAGEDOWN,KEY_HOME]:
+			var offset := 1 if event.keycode == KEY_PAGEDOWN else -1
+			_gallery(0 if event.keycode == KEY_HOME else posmod(stage_index + offset, gallery.menu.size()))
+			_report(true)
+			return
+		if stage_index and event.keycode in [KEY_1, KEY_2, KEY_TAB]:
+			_target(posmod(subjects.find(actor) + (-1 if event.keycode == KEY_1 else 1), subjects.size()))
+			return
 		match event.keycode:
 			KEY_1, KEY_2: _select(event.keycode - KEY_1)
 			KEY_3: _compare(not paired)
@@ -121,6 +142,7 @@ func _stage() -> void:
 	var plane := MeshInstance3D.new()
 	var geo := PlaneMesh.new()
 	geo.size = Vector2(80, 80)
+	floor_mesh = plane
 	plane.mesh = geo
 	var shader := Shader.new()
 	shader.code = """
@@ -149,6 +171,82 @@ void fragment(){
 	plane.material_override = material
 	add_child(plane)
 
+func _gallery(index: int) -> void:
+	if index < 0 or index >= gallery.menu.size(): return
+	if stage_index:
+		gallery.stages[stage_index-1].visible = false
+		for subject in subjects:
+			clips.erase(subject)
+			defaults.erase(subject)
+			subject.free()
+		subjects.clear()
+	else:
+		home_paired = paired
+	stage_index = index
+	if not index:
+		paired = home_paired
+		floor_mesh.position = Vector3.ZERO
+		_select(0)
+		_seek(0)
+		return
+	for existing in actors: existing.hide()
+	var entry: Dictionary = gallery.entries[index-1]
+	var stage: Node3D = gallery.stages[index-1]
+	stage.show()
+	floor_mesh.position = stage.position
+	paired = true
+	for i in entry.items.size():
+		var data: Dictionary = entry.items[i]
+		var anchor := stage.get_child(i)
+		var subject := DemoSubject.new()
+		anchor.add_child(subject)
+		var err := subject.setup(data, gallery.copy_model(data.model), gallery.mount_height(data.model))
+		if not err.is_empty():
+			subject.free()
+			_gallery(0)
+			push_error("%s %s: %s" % [entry.title, data.label, err])
+			if bridge: bridge.kawaiiError(err)
+			return
+		if data.get("effect") == "Shared": subject.shared_source = subjects[0]
+		subjects.append(subject)
+		clips[subject] = [subject.clip if subject.clip else data.get("drive","Sway")]
+		defaults[subject] = subject.profile.document.duplicate(true)
+	_target(0)
+	_seek(0)
+
+func _target(index: int) -> void:
+	if index < 0 or index >= subjects.size(): return
+	actor = subjects[index]
+	chain = 0
+	motion = 0
+	duration = 240
+	_read_options()
+	_frame_stage()
+
+func _frame_stage() -> void:
+	var stage: Node3D = gallery.stages[stage_index-1]
+	for subject in subjects:
+		var anchor := subject.get_parent() as Node3D
+		anchor.visible = paired or subject == actor
+		anchor.get_node("Caption").modulate = Color("64ffe1") if actor == subject else Color("c7d2f5")
+		if anchor.visible: subject.redraw()
+	var rows := 2 if paired and subjects.size() > 5 else 1
+	var columns := float(subjects.size()) / rows if paired else 1.0
+	focus = stage.position if paired else actor.get_parent().global_position
+	focus.y += 1.0 + (rows-1)*1.09
+	var viewport := get_viewport().get_visible_rect().size
+	size = maxf(rows*2.24+0.20, (columns*1.72+0.18)*viewport.y/maxf(1,viewport.x))
+	_reset_camera()
+
+func _gallery_report() -> Dictionary:
+	var labels := []
+	var hint := "캐릭터를 선택하거나 기능별 비교 전시를 여세요."
+	if stage_index:
+		hint = gallery.entries[stage_index-1].hint
+		for subject in subjects: labels.append(subject.slot.label)
+	return {"index":stage_index, "list":gallery.menu, "labels":labels, "selected":subjects.find(actor),
+		"compare":paired, "hint":hint}
+
 func _open_file(has_settings: bool) -> void:
 	var next := Subject.new()
 	add_child(next)
@@ -157,6 +255,7 @@ func _open_file(has_settings: bool) -> void:
 		next.free()
 		bridge.kawaiiError(problem)
 		return
+	if stage_index: _gallery(0)
 	if actors.size() == 3:
 		var previous := actors.pop_back() as Subject
 		clips.erase(previous)
@@ -170,9 +269,7 @@ func _select(index: int) -> void:
 	actor = actors[index]
 	chain = 0
 	motion = maxi(0, clips[actor].find(actor.clip))
-	toggles = {"physics":actor.enabled, "bones":actor.show_bones, "colliders":actor.show_limits,
-		"constraints":actor.show_constraints, "angles":actor.overlay.show_angles,
-		"forces":actor.overlay.show_forces, "reference":actor.reference_pose}
+	_read_options()
 	duration = 240
 	if index == 2 and actor.clip:
 		duration = maxi(2, roundi(actor.player.get_animation(actor.clip).length / STEP))
@@ -190,8 +287,16 @@ func _select(index: int) -> void:
 	elif actor.frame >= duration:
 		_seek(0)
 
+func _read_options() -> void:
+	toggles = {"physics":actor.enabled, "bones":actor.show_bones, "colliders":actor.show_limits,
+		"constraints":actor.show_constraints, "angles":actor.overlay.show_angles,
+		"forces":actor.overlay.show_forces, "reference":actor.reference_pose}
+
 func _compare(value: bool) -> void:
 	paired = value
+	if stage_index:
+		_frame_stage()
+		return
 	var custom := actors.find(actor) == 2
 	for i in actors.size():
 		actors[i].visible = actors[i] == actor or (paired and not custom and i < 2)
@@ -224,6 +329,11 @@ func _options() -> void:
 	actor.overlay.show_forces = toggles.forces
 
 func _sample(reset := false, draw := true) -> void:
+	if stage_index:
+		for subject in subjects:
+			subject.frame = actor.frame
+			subject.sample(reset, draw and subject.is_visible_in_tree())
+		return
 	if actors.find(actor) == 2:
 		actor.sample(reset, draw)
 		return
@@ -266,7 +376,7 @@ func _process(dt: float) -> void:
 # Only the two demo graphs opt into the capsule comparison. Imported profiles
 # retain their own limit definitions, including any authored tapered capsules.
 func _capsule_mode(change := false, tapered := false) -> int:
-	if actors.find(actor) == 2: return -1
+	if stage_index or actors.find(actor) == 2: return -1
 	var id: String = actor.modifier.modifier_specs[chain].id
 	var original: Array = defaults[actor].modifiers[id].limits
 	var limits: Array = actor.profile.document.modifiers[id].limits
@@ -309,6 +419,8 @@ func _receive(args: Array) -> void:
 			playing = false
 			_seek(clampi(int(value), 0, duration - 1))
 		"restart": _seek(0)
+		"gallery": _gallery(int(value))
+		"target": _target(int(value))
 		"character":
 			var was_custom := actors.find(actor) == 2
 			_select(int(value))
@@ -342,7 +454,10 @@ func _receive(args: Array) -> void:
 	_report(true)
 
 func _report(full: bool) -> void:
-	if not bridge: return
+	if not bridge:
+		if full and native_title:
+			native_title.text = "PgUp / PgDn    %02d / %02d    %s" % [stage_index, gallery.entries.size(), gallery.menu[stage_index].title]
+		return
 	var data := {"frame":actor.frame, "target":seek_target, "fps":Engine.get_frames_per_second(), "playing":playing}
 	if full:
 		var names := []
@@ -354,7 +469,8 @@ func _report(full: bool) -> void:
 			values[key] = float(spec[FIELDS[key]]) * (100.0 if key == "radius" else 1.0)
 		values.wind = actor.modifier.global_wind_velocity.x
 		data.taper = _capsule_mode()
+		data.gallery = _gallery_report()
 		data.merge({"values":values, "names":names, "chain":chain, "options":toggles, "motion":motion,
-			"character":actors.find(actor), "paired":paired, "clips":clips[actor], "duration":duration, "speed":speed,
+			"character":3 if stage_index else actors.find(actor), "paired":paired, "clips":clips[actor], "duration":duration, "speed":speed,
 			"bones":actor.modifier.get_total_simulated_bones()})
 	bridge.kawaiiReceive(JSON.stringify(data))

@@ -56,10 +56,22 @@
     </div>
   </section>
   <section class="panel" aria-label="테스트 설정">
+    <div class="stage-browse" aria-label="기능별 비교 전시">
+      <button id="prevStage" type="button" aria-label="이전 전시">‹</button>
+      <label class="gallery-pick">비교 전시<select id="gallery" aria-label="비교 전시"></select></label>
+      <button id="nextStage" type="button" aria-label="다음 전시">›</button>
+      <span id="stageNumber" class="stage-number">01</span>
+      <p id="stageHint" class="stage-hint"></p>
+      <button id="homeStage" type="button" class="home-stage">GrayChan · Kano</button>
+    </div>
     <div class="cast" role="group" aria-label="설정 대상">
       <button id="gray" aria-pressed="true">GrayChan</button>
       <button id="kano" aria-pressed="false">Kano</button>
       <label><input type="checkbox" id="compare" checked>나란히 보기</label>
+    </div>
+    <div class="target-row" hidden>
+      <label>조정 대상<select id="target" aria-label="조정 대상"></select></label>
+      <label><input type="checkbox" id="allTargets">전체 비교</label>
     </div>
     <div class="toolbar">
       <div class="pickers">
