@@ -98,6 +98,24 @@ func set_modifier_state(state_name: String) -> void:
 				_capture_chain_pose(skel, chain, true)
 	modifier_state = state_name
 
+func _is_teleported(distance_m: float, rotation_deg: float, spec: Dictionary) -> bool:
+	var distance_threshold := maxf(0.0, float(spec.get("teleport_distance_threshold", TELEPORT_DIST_M)))
+	var rotation_threshold := maxf(0.0, float(spec.get("teleport_rotation_threshold", TELEPORT_ROT_DEG)))
+	return (distance_threshold > 0.0 and distance_m >= distance_threshold) or (rotation_threshold > 0.0 and rotation_deg >= rotation_threshold)
+
+func _scale_component_move(move_vec_skel: Vector3, spec: Dictionary) -> Vector3:
+	return move_vec_skel * float(spec.get("skel_comp_move_scale", 1.0))
+
+func _sample_damping_by_length(curve: Array, length_rate: float) -> float:
+	if curve.is_empty():
+		return 1.0
+	if curve.size() == 1:
+		return clampf(float(curve[0]), 0.0, 1.0)
+	var sample_pos := clampf(length_rate, 0.0, 1.0) * float(curve.size() - 1)
+	var lower := int(floor(sample_pos))
+	var upper := mini(lower + 1, curve.size() - 1)
+	return clampf(lerpf(float(curve[lower]), float(curve[upper]), sample_pos - float(lower)), 0.0, 1.0)
+
 func _chain_in_scope(spec: Dictionary) -> bool:
 	if modifier_state == "":
 		return true
@@ -722,9 +740,10 @@ func step_simulation(delta: float) -> void:
 	var cur_skel_xf := skel.global_transform
 	var move_vec_skel := Vector3.ZERO
 	var move_rot_skel := Quaternion.IDENTITY
-	var teleported := false
+	var world_delta_pos := Vector3.ZERO
+	var rotation_delta_deg := 0.0
 	if _has_prev_skel_xf:
-		var world_delta_pos := cur_skel_xf.origin - _prev_skel_xf.origin
+		world_delta_pos = cur_skel_xf.origin - _prev_skel_xf.origin
 		# UE: ComponentTransform.InverseTransformPosition -> includes component scale.
 		var inv_cur_basis := cur_skel_xf.basis.inverse()
 		move_vec_skel = -(inv_cur_basis * world_delta_pos)
@@ -732,9 +751,7 @@ func step_simulation(delta: float) -> void:
 		var q_cur := cur_skel_xf.basis.orthonormalized().get_rotation_quaternion()
 		var q_delta := (q_cur.inverse() * q_prev).normalized()
 		move_rot_skel = q_delta
-		var angle_deg := rad_to_deg(2.0 * acos(clampf(absf(q_delta.w), 0.0, 1.0)))
-		if world_delta_pos.length() >= TELEPORT_DIST_M or angle_deg >= TELEPORT_ROT_DEG:
-			teleported = true
+		rotation_delta_deg = rad_to_deg(2.0 * acos(clampf(absf(q_delta.w), 0.0, 1.0)))
 	_prev_skel_xf = cur_skel_xf
 	_has_prev_skel_xf = true
 
@@ -754,6 +771,7 @@ func step_simulation(delta: float) -> void:
 		if step_dt <= 1.0e-6:
 			continue
 
+		var teleported := _is_teleported(world_delta_pos.length(), rotation_delta_deg, spec)
 		var need_reset: bool = (not bool(chain.initialized)) or (teleported and bool(spec.get("reset_after_teleport", true)))
 		if need_reset:
 			chain.prev_planes.clear()
@@ -872,6 +890,7 @@ func _simulate_chain_once(
 	chain["prev_dt"] = step_dt
 
 	var damping := clampf(float(spec.get("damping", 0.1)) * global_damping_scale, 0.0, 1.0)
+	var damping_curve: Array = spec.get("damping_by_length", []) if spec.get("damping_by_length") is Array else []
 	var stiffness := clampf(float(spec.get("stiffness", 0.05)) * global_stiffness_scale, 0.0, 1.0)
 	var world_damp_loc := clampf(float(spec.get("world_damping_location", 0.8)), 0.0, 1.0)
 	var world_damp_rot := clampf(float(spec.get("world_damping_rotation", 0.8)), 0.0, 1.0)
@@ -902,7 +921,8 @@ func _simulate_chain_once(
 
 		var velocity := (loc - prev_loc) / prev_dt
 		prev_loc = loc
-		velocity *= (1.0 - damping)
+		var length_damping := _sample_damping_by_length(damping_curve, float(b.get("length_rate", 0.0)))
+		velocity *= (1.0 - damping * length_damping)
 		velocity += wind_sim
 		velocity += gravity_sim * step_dt
 		loc += velocity * step_dt
@@ -911,7 +931,7 @@ func _simulate_chain_once(
 			loc += ext_force_sim * step_dt
 
 		if not teleported:
-			loc += move_vec_skel * (1.0 - world_damp_loc)
+			loc += _scale_component_move(move_vec_skel, spec) * (1.0 - world_damp_loc)
 			loc += (move_rot_skel * prev_loc - prev_loc) * (1.0 - world_damp_rot)
 
 		var base_loc: Vector3 = Vector3(parent_b.location) + (Vector3(b.pose_location) - Vector3(parent_b.pose_location))

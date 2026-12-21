@@ -300,6 +300,15 @@ static func _normalize_modifier_entry(guid: String, raw: Dictionary, states: Arr
 			chain_bones.append(s)
 
 	var damping := float(raw.get("damping", phys.get("damping", 0.1)))
+	var damping_by_length: Array[float] = []
+	var damping_curve_raw = raw.get("dampingByLength", raw.get("damping_by_length", phys.get("dampingByLength", phys.get("damping_by_length", []))))
+	if damping_curve_raw is Array:
+		for point in damping_curve_raw:
+			if point is float or point is int:
+				damping_by_length.append(clampf(float(point), 0.0, 1.0))
+	var teleport_distance_cm := float(raw.get("teleportDistanceThreshold", phys.get("teleportDistanceThreshold", 300.0)))
+	var teleport_rotation_deg := float(raw.get("teleportRotationThreshold", phys.get("teleportRotationThreshold", 10.0)))
+	var skel_comp_move_scale := float(raw.get("skelCompMoveScale", phys.get("skelCompMoveScale", 1.0)))
 	var stiffness := float(raw.get("stiffness", phys.get("stiffness", 0.05)))
 	var world_damp_loc := float(raw.get("worldDampingLocation", phys.get("worldDampingLocation", 0.8)))
 	var world_damp_rot := float(raw.get("worldDampingRotation", phys.get("worldDampingRotation", 0.8)))
@@ -367,6 +376,10 @@ static func _normalize_modifier_entry(guid: String, raw: Dictionary, states: Arr
 		"dummy_bone_length": maxf(0.0, dummy_len_cm * UE_CM_TO_M),
 		"bone_subdivision_count": clampi(subdiv, 0, 16),
 		"damping": clampf(damping, 0.0, 1.0),
+		"damping_by_length": damping_by_length,
+		"teleport_distance_threshold": maxf(0.0, teleport_distance_cm) * UE_CM_TO_M,
+		"teleport_rotation_threshold": maxf(0.0, teleport_rotation_deg),
+		"skel_comp_move_scale": skel_comp_move_scale,
 		"stiffness": clampf(stiffness, 0.0, 1.0),
 		"world_damping_location": clampf(world_damp_loc, 0.0, 1.0),
 		"world_damping_rotation": clampf(world_damp_rot, 0.0, 1.0),
@@ -506,6 +519,16 @@ static func _validate_chain(raw: Dictionary) -> String:
 				"boneSubdivisionCount", "dummyBoneLength", "targetFramerate", "worldDampingLocation", "worldDampingRotation"]:
 			if settings.has(key) and (not (settings[key] is float or settings[key] is int) or not is_finite(settings[key])):
 				return "Expected a finite number for " + key
+		for key in ["teleportDistanceThreshold", "teleportRotationThreshold", "skelCompMoveScale"]:
+			if settings.has(key) and (not (settings[key] is float or settings[key] is int) or not is_finite(settings[key])):
+				return "Expected a finite number for " + key
+		for key in ["dampingByLength", "damping_by_length"]:
+			if settings.has(key):
+				if not settings[key] is Array:
+					return "Expected an array for " + key
+				for point in settings[key]:
+					if not (point is float or point is int) or not is_finite(point):
+						return "Expected finite numeric samples for " + key
 	return ""
 
 static func load_json_file(path: String) -> Dictionary:
@@ -603,6 +626,7 @@ static func to_ue_v6_document(modifiers: Array, doc_id: String = "", passthrough
 			"boneSubdivisionCount": int(m.get("bone_subdivision_count", 0)),
 			"dummyBoneLength": float(m.get("dummy_bone_length", 0.05)) * M_TO_UE_CM,
 			"damping": float(m.get("damping", 0.1)),
+			"dampingByLength": Array(m.get("damping_by_length", [])),
 			"stiffness": float(m.get("stiffness", 0.05)),
 			"worldDampingLocation": float(m.get("world_damping_location", 0.8)),
 			"worldDampingRotation": float(m.get("world_damping_rotation", 0.8)),
@@ -614,6 +638,9 @@ static func to_ue_v6_document(modifiers: Array, doc_id: String = "", passthrough
 			"timeScale": float(m.get("time_scale", 1.0)),
 			"warmUpFrames": int(m.get("warm_up_frames", 0)),
 			"resetAfterTeleport": bool(m.get("reset_after_teleport", true)),
+			"teleportDistanceThreshold": float(m.get("teleport_distance_threshold", 3.0)) * M_TO_UE_CM,
+			"teleportRotationThreshold": float(m.get("teleport_rotation_threshold", 10.0)),
+			"skelCompMoveScale": float(m.get("skel_comp_move_scale", 1.0)),
 			"limits": limits_out,
 			"syncBones": sync_out,
 			"boneConstraintCompliance": _sanitize_compliance(m.get("bone_constraint_compliance", "Leather")),
