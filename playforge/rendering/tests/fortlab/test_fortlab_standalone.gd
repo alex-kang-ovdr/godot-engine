@@ -1,6 +1,6 @@
 extends SceneTree
 
-const Materials := preload("res://addons/playforge_material_lab/library.gd")
+const Materials := preload("res://addons/playforge_material_fortlab/library.gd")
 
 
 func _initialize() -> void:

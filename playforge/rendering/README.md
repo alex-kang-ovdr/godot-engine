@@ -8,7 +8,7 @@ Godot 4.7.2용 **완전 독립 4종 + 선택 브리지 1종** 모듈형 재질·
 |---|---|---|
 | [playforge_material_yebis](addons/playforge_material_yebis/README.md) | 광학 후처리(Glare, Bokeh DoF, Motion Blur, LUT Baker, GLES3 폴백) | 없음 |
 | [playforge_material_npr](addons/playforge_material_npr/README.md) | 툰/외곽선/망점/해칭/카툰 수면/선택 마스크/LUT 로더 | 없음 |
-| [playforge_material_lab](addons/playforge_material_lab/README.md) | 구 FortMaterial 27종 아키타입 + PoC 3종(`skin_sss`, `derez_holo`, `superlevel_fx`) | 없음 |
+| [playforge_material_fortlab](addons/playforge_material_fortlab/README.md) | FortLab(구 FortMaterial) 27종 아키타입 + PoC 3종(`skin_sss`, `derez_holo`, `superlevel_fx`) | 없음 |
 | [playforge_material_unreal](addons/playforge_material_unreal/README.md) | Paragon 매니페스트·Eve/Tachy GLB 바인더·스튜디오 조명 | 없음 |
 | [playforge_material_studio](addons/playforge_material_studio/README.md) | 설치된 애드온만 동적 감지해 Uniform/뷰 모드를 동기화하는 선택 브리지 | 없음 |
 

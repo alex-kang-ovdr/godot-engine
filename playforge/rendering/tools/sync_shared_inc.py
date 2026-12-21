@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MAPPINGS = {
     "_shared_src/npr_common.gdshaderinc": [
         "addons/playforge_material_npr/shaders/common.gdshaderinc",
-        "addons/playforge_material_lab/shaders/npr_common.gdshaderinc",
+        "addons/playforge_material_fortlab/shaders/npr_common.gdshaderinc",
     ],
 }
 

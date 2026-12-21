@@ -9,8 +9,8 @@ const IDS := [
 	"Weapons_Wraps_MaterialFunctions"
 ]
 const SHAPE_BY_ID := ["sphere", "sphere", "torus", "sphere", "torus", "body", "torus", "box", "body", "box", "body", "body", "box"]
-const INCLUDE := "res://addons/playforge_material_lab/layers/material_layers.gdshaderinc"
-const LAYER_INCLUDE = preload("res://addons/playforge_material_lab/layers/material_layers.gdshaderinc")
+const INCLUDE := "res://addons/playforge_material_fortlab/layers/material_layers.gdshaderinc"
+const LAYER_INCLUDE = preload("res://addons/playforge_material_fortlab/layers/material_layers.gdshaderinc")
 
 static func shape(id: String) -> String:
 	var i := IDS.find(id)
@@ -19,7 +19,7 @@ static func shape(id: String) -> String:
 static func create(id: String) -> ShaderMaterial:
 	var i := IDS.find(id)
 	if i < 0:
-		push_warning("Unknown MaterialLab layer: %s" % id)
+		push_warning("Unknown FortLab layer: %s" % id)
 		return null
 	var shader := Shader.new()
 	shader.code = _source(i)

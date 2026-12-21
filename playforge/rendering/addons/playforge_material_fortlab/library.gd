@@ -1,4 +1,4 @@
-class_name PlayForgeMaterialLab
+class_name PlayForgeMaterialFortLab
 extends RefCounted
 
 const IDS := preload("ids.gd").IDS
@@ -43,7 +43,7 @@ static func shape(id: String) -> String:
 
 static func create(id: String, amount := 0.45) -> ShaderMaterial:
 	if not IDS.has(id):
-		push_error("Unknown MaterialLab preset: " + id)
+		push_error("Unknown FortLab preset: " + id)
 		return null
 	var mat := ShaderMaterial.new()
 	if PRESETS.has(id):
@@ -74,7 +74,7 @@ static func create(id: String, amount := 0.45) -> ShaderMaterial:
 
 static func create_extra(key: String) -> ShaderMaterial:
 	if not EXTRA_SHADERS.has(key):
-		push_error("Unknown MaterialLab extra shader: " + key)
+		push_error("Unknown FortLab extra shader: " + key)
 		return null
 	var mat := ShaderMaterial.new()
 	mat.shader = EXTRA_SHADERS[key]

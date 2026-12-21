@@ -9,7 +9,7 @@
 |---|---|---|---|
 | `addons/playforge_material_yebis` | 광학 후처리(Glare, Bokeh DoF, Motion Blur, LUT Baker, GLES3 폴백) | 없음 | `YebisProfile`, `YebisCompositorEffect`, `YebisCompatOverlay`, `YebisColorLutBaker`, `YebisVolume3D` |
 | `addons/playforge_material_npr` | 툰/수동 조명, 역외피 외곽선, 망점/해칭, 카툰 수면, 선택 마스크, LUT 로더 | 없음 | `PlayForgeMaterialNpr`, `PlayForgeNprLocalLuts` |
-| `addons/playforge_material_lab` | 캐릭터 아키타입·마스터 셰이더 27종 + PoC 3종(`skin_sss`, `derez_holo`, `superlevel_fx`), Bus, 마네킹 | 없음 | `PlayForgeMaterialLab` |
+| `addons/playforge_material_fortlab` | 캐릭터 아키타입·마스터 셰이더 27종 + PoC 3종(`skin_sss`, `derez_holo`, `superlevel_fx`), Bus, 마네킹 | 없음 | `PlayForgeMaterialFortLab` |
 | `addons/playforge_material_unreal` | Paragon 매니페스트·Eve/Tachy GLB 재질 매핑, 바인더, 스튜디오 조명/비교 모드 | 없음 | `UnrealMaterialBinder`, `UnrealMaterialLibrary`, `UnrealBladeMaterials`, `UnrealMaterialStudio` |
 | `addons/playforge_material_studio` *(선택)* | 설치된 애드온만 `ResourceLoader.exists()`로 동적 감지해 통합 제어하는 브리지 | 없음 (soft-discovery) | `PlayForgeMaterialStudioBridge`, `PlayForgeMaterialRegistry`, `PlayForgeMaterialBus` |
 
@@ -29,7 +29,7 @@
 ## 3. 프로젝트별 선택 조합 예시
 
 - **카툰 모바일 게임**: `playforge_material_npr` (+ 선택 `playforge_material_yebis`)
-- **캐릭터 커스터마이징 게임**: `playforge_material_lab`
+- **캐릭터 커스터마이징 게임**: `playforge_material_fortlab`
 - **UE(Paragon / Eve·Tachy) 임포트 프로젝트**: `playforge_material_unreal` (+ 선택 `playforge_material_yebis`)
 - **통합 쇼케이스 / QA 랩**: 4종 전체 + `playforge_material_studio`
 

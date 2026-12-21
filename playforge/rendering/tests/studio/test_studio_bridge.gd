@@ -16,7 +16,7 @@ func _fail(msg: String) -> void:
 func _run() -> void:
 	var avail := Registry.available_addons()
 	var installed := Registry.installed_keys()
-	var all_installed: bool = bool(avail.get("yebis", false)) and bool(avail.get("npr", false)) and bool(avail.get("lab", false)) and bool(avail.get("unreal", false))
+	var all_installed: bool = bool(avail.get("yebis", false)) and bool(avail.get("npr", false)) and bool(avail.get("fortlab", false)) and bool(avail.get("unreal", false))
 
 	var root := Node3D.new()
 	var bridge := StudioBridge.new()
@@ -89,10 +89,10 @@ void fragment() { ALBEDO = vec3(0.5); }
 		return
 
 	var npr_script := Registry.load_script("npr", "materials.gd")
-	var lab_script := Registry.load_script("lab", "library.gd")
+	var lab_script := Registry.load_script("fortlab", "library.gd")
 	var unreal_lib_script := Registry.load_script("unreal", "runtime/material_library.gd")
 	if npr_script == null or lab_script == null or unreal_lib_script == null:
-		_fail("Full mode must dynamically load NPR, Lab, and Unreal scripts")
+		_fail("Full mode must dynamically load NPR, FortLab, and Unreal scripts")
 		return
 
 	var npr_inst = npr_script.new()
@@ -118,7 +118,7 @@ void fragment() { ALBEDO = vec3(0.5); }
 
 	var bound := bridge.scan_and_bind_target()
 	if bound < 5:
-		_fail("Expected at least 5 bound materials (synth+pass, npr, lab, unreal), got %d" % bound)
+		_fail("Expected at least 5 bound materials (synth+pass, npr, fortlab, unreal), got %d" % bound)
 		return
 	var target_sun := Vector3(0.3, 0.9, 0.4)
 	bridge.sun_direction = target_sun
@@ -134,7 +134,7 @@ void fragment() { ALBEDO = vec3(0.5); }
 		_fail("NPR shader must receive normalized sun_direction")
 		return
 	if not is_equal_approx(float(lab_mat.get_shader_parameter("ml_wind_amp")), 0.12):
-		_fail("MaterialLab cloth shader must receive ml_wind_amp=0.12")
+		_fail("FortLab cloth shader must receive ml_wind_amp=0.12")
 		return
 	if unreal_lib == null:
 		_fail("UnrealMaterialLibrary instantiation failed")

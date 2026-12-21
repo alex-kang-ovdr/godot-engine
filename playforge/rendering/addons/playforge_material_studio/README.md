@@ -1,7 +1,7 @@
 # PlayForge Material · Studio Bridge
 
 여러 `playforge_material_*` 애드온을 함께 사용하는 프로젝트용 **선택형 소프트 연동 브리지**입니다.
-다른 4개 애드온(`yebis`, `npr`, `lab`, `unreal`)에 대한 하드 의존성이 없으며, 0개·일부·전체 어떤 조합에서도 오류 없이 동작합니다.
+다른 4개 애드온(`yebis`, `npr`, `fortlab`, `unreal`)에 대한 하드 의존성이 없으며, 0개·일부·전체 어떤 조합에서도 오류 없이 동작합니다.
 
 ## 설치 및 사용
 

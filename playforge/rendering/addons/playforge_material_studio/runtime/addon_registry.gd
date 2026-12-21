@@ -7,7 +7,7 @@ extends RefCounted
 const ADDON_IDS := {
 	"yebis": "playforge_material_yebis",
 	"npr": "playforge_material_npr",
-	"lab": "playforge_material_lab",
+	"fortlab": "playforge_material_fortlab",
 	"unreal": "playforge_material_unreal",
 }
 

@@ -12,7 +12,7 @@ ADDONS_SRC = ROOT / "addons"
 SHORT_MAP = {
     "yebis": "playforge_material_yebis",
     "npr": "playforge_material_npr",
-    "lab": "playforge_material_lab",
+    "fortlab": "playforge_material_fortlab",
     "unreal": "playforge_material_unreal",
     "studio": "playforge_material_studio",
 }

@@ -22,7 +22,7 @@ VERSION = "1.0.0"
 ADDONS = [
     ("yebis", "playforge_material_yebis", f"PlayForgeMaterial-Yebis-{VERSION}.zip", ["tests/yebis/test_yebis_contracts.gd"]),
     ("npr", "playforge_material_npr", f"PlayForgeMaterial-NPR-{VERSION}.zip", ["tests/npr/test_npr_standalone.gd"]),
-    ("lab", "playforge_material_lab", f"PlayForgeMaterial-Lab-{VERSION}.zip", ["tests/lab/test_lab_standalone.gd"]),
+    ("fortlab", "playforge_material_fortlab", f"PlayForgeMaterial-FortLab-{VERSION}.zip", ["tests/fortlab/test_fortlab_standalone.gd"]),
     (
         "unreal",
         "playforge_material_unreal",

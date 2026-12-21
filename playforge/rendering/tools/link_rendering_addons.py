@@ -14,7 +14,7 @@ ADDONS_SRC = ROOT / "addons"
 SHORT_MAP = {
     "yebis": "playforge_material_yebis",
     "npr": "playforge_material_npr",
-    "lab": "playforge_material_lab",
+    "fortlab": "playforge_material_fortlab",
     "unreal": "playforge_material_unreal",
     "studio": "playforge_material_studio",
 }
@@ -86,7 +86,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True, help="Target Godot project directory.")
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--addons", help="Comma-separated list (yebis,npr,lab,unreal,studio or folder names or 'all').")
+    group.add_argument("--addons", help="Comma-separated list (yebis,npr,fortlab,unreal,studio or folder names or 'all').")
     group.add_argument("--from-project", action="store_true", help="Detect addons declared in target/project.godot.")
     args = parser.parse_args()
 
