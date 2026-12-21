@@ -358,7 +358,7 @@ static func _build_92_theo_jansen_strandbeest(b) -> void:
 	b.set_gravity(9.81)
 	var mu := 0.72
 	var rest := 0.02
-	# Ground (layer=1, mask=1 so only FootTri on layer=2/mask=1 collides with ground; upper links mask=0)
+	# Ground (layer=1, mask=1); all Strandbeest bodies use layer=2, mask=1 (collide with ground only, zero self-collision)
 	var gs = b._make_box_shape(Vector3(80.0, 0.5, 30.0))
 	b._add_body(gs, Transform3D(Basis.IDENTITY, Vector3(20.0, -0.5, 0.0)), false, 0.0, b.SHAPE_BOX, Vector3(160.0, 1.0, 60.0), Color(0.20, 0.24, 0.30), mu, rest, 0.0, 0.0, 1, 1)
 
@@ -391,8 +391,8 @@ static func _build_92_theo_jansen_strandbeest(b) -> void:
 		var hx := 0.5 * seg_len + end_pad
 		var shp = b._make_box_shape(Vector3(hx, hy, hz))
 		var xf := Transform3D(Basis(Vector3.BACK, ang), Vector3(mid.x, origin_y + mid.y, z_pos))
-		var mask_bits := 1 if ground_contact else 0
-		var f_mu := mu if ground_contact else 0.0
+		var mask_bits := 1
+		var f_mu := mu if ground_contact else 0.35
 		var idx: int = b._add_body(shp, xf, true, mass, b.SHAPE_BOX, Vector3(hx * 2.0, hy * 2.0, hz * 2.0), col, f_mu, rest, 0.10, 0.35, 2, mask_bits)
 		return b.body_rids[idx]
 
@@ -428,8 +428,8 @@ static func _build_92_theo_jansen_strandbeest(b) -> void:
 				"color": col,
 			})
 		var xf := Transform3D(Basis.IDENTITY, Vector3(centroid.x, origin_y + centroid.y, z_pos))
-		var mask_bits := 1 if ground_contact else 0
-		var f_mu := mu if ground_contact else 0.0
+		var mask_bits := 1
+		var f_mu := mu if ground_contact else 0.35
 		var idx: int = b._add_compound_body(specs, xf, true, mass, f_mu, rest, 0.10, 0.35, false, 2, mask_bits)
 		return b.body_rids[idx]
 
@@ -438,7 +438,7 @@ static func _build_92_theo_jansen_strandbeest(b) -> void:
 	var ch_idx: int = b._add_body(
 		b._make_box_shape(ch_he),
 		Transform3D(Basis.IDENTITY, Vector3(0.0, origin_y - 0.5 * JANSEN_L * JANSEN_SCALE, 0.0)),
-		true, 16.0, b.SHAPE_BOX, ch_he * 2.0, col_chassis, 0.0, rest, 0.10, 0.30, 2, 0
+		true, 16.0, b.SHAPE_BOX, ch_he * 2.0, col_chassis, 0.35, rest, 0.10, 0.30, 2, 1
 	)
 	var chassis_rid: RID = b.body_rids[ch_idx]
 	var crank_rids: Array[RID] = []

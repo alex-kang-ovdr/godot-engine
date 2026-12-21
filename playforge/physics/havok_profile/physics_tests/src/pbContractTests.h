@@ -462,9 +462,33 @@ static inline int runPhysicsContractSuite(
 			if (d > maxLinkDist) maxLinkDist = d;
 		}
 		const float walkDx = p1.x - p0.x;
-		const bool ok = (nans == 0) && pbIsFiniteVec(p1) && (walkDx > 5.0f) && (p1.y > 2.50f) && (p1.y < 3.80f) && (maxLinkDist < 5.5f) && (maxZDrift < 0.40f);
+		// Flip-landing ground-containment regression check (guards against upper-link floor burial)
+		const pbVector vLaunch(0.0f, 10.5f, 0.0f);
+		const pbVector wRoll(0.0f, 0.0f, 4.2f);
+		for (size_t i = 1; i < bodies.size(); ++i) {
+			pbVector bp; bodies[i]->getPosition(bp);
+			const pbVector r = bp - p1;
+			const pbVector tang(wRoll.y * r.z - wRoll.z * r.y, wRoll.z * r.x - wRoll.x * r.z, wRoll.x * r.y - wRoll.y * r.x);
+			bodies[i]->setLinearVelocity(vLaunch + tang);
+			bodies[i]->setAngularVelocity(wRoll);
+		}
+		float minFlipUpY = 1.0f;
+		float minBodyY = 999.0f;
+		for (int f = 0; f < 240; ++f) {
+			demo->step(kDt);
+			pbMatrix Rch; demo->getChassisBody()->getOrientation(Rch);
+			if (Rch.c2.y < minFlipUpY) minFlipUpY = Rch.c2.y;
+			for (size_t i = 1; i < bodies.size(); ++i) {
+				pbVector bp; bodies[i]->getPosition(bp);
+				if (!pbIsFiniteVec(bp)) { ++nans; continue; }
+				if (bp.y < minBodyY) minBodyY = bp.y;
+			}
+		}
+		const bool ok = (nans == 0) && pbIsFiniteVec(p1) && (walkDx > 5.0f) && (p1.y > 2.50f) && (p1.y < 3.80f)
+			&& (maxLinkDist < 5.5f) && (maxZDrift < 0.40f) && (minFlipUpY < -0.30f) && (minBodyY > -0.25f);
 		addRes("C14", "Theo Jansen Strandbeest Walk", ok,
-			"dx=%+.2fm y=%.2fm maxR=%.2fm maxDz=%.2fm nans=%d (600f req dx>+5, dz<0.40)", walkDx, p1.y, maxLinkDist, maxZDrift, nans);
+			"dx=%+.2fm y=%.2fm maxR=%.2fm maxDz=%.2fm flipUpY=%.2f flipMinY=%.2fm nans=%d (600f req dx>+5, dz<0.40, flipMinY>-0.25)",
+			walkDx, p1.y, maxLinkDist, maxZDrift, minFlipUpY, minBodyY, nans);
 		delete demo;
 		destroyWorldFn(w);
 	}

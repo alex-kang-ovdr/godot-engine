@@ -18,8 +18,12 @@
 // - Full-rank joint topology: 28 Revolute (Hinge) joints keep the primary skeleton strictly planar
 //   (4 motorized cranks at O + 8x3 planar pivots at A, A, D), while 48 Spherical (Ball) joints
 //   attach both ends of the 3 coupler rods (j, k, f) with zero redundant constraints.
-// - Gravity (-9.81 m/s^2) and ground Coulomb friction (mu=0.85, e=0.02) on the lower foot
+// - Gravity (-9.81 m/s^2) and ground Coulomb friction (mu=0.72, e=0.02) on the lower foot
 //   triangles (g, h, i) propel the Strandbeest purely from crank motor torque.
+// - 3-team collision filtering (RED/GREEN/BLUE) keeps every structural link colliding with the
+//   static ground box (DEFAULT) to prevent floor burial if flipped, while eliminating internal
+//   link-vs-link collisions across all 360 deg (only straight coupler k stays NO_COLLISION,
+//   bounded between ground-colliding crank P and rocker D).
 class pbTheoJansenStrandbeest : public pbBenchmark
 {
 public:
@@ -97,6 +101,7 @@ public:
 		static float sColLower[4]   = { 0.88f, 0.32f, 0.26f, 1.0f };
 
 		const float kCoulombFriction = 0.72f;
+		const float kUpperFriction = 0.35f;
 		const float kRestitution = 0.02f;
 
 		// 1. Static ground plane with Coulomb friction
@@ -138,7 +143,7 @@ public:
 		const float kOriginY = -minFootRelY + kBarHalfY + 0.03f;
 
 		auto createBar = [&]( const Vec2& p0, const Vec2& p1, float zPos, float halfY, float halfZ,
-			float mass, float* color, bool enableGroundContact ) -> pbBody*
+			float mass, float* color, unsigned int collisionProfile, float friction ) -> pbBody*
 		{
 			const float dx = p1.x - p0.x;
 			const float dy = p1.y - p0.y;
@@ -149,7 +154,7 @@ public:
 
 			pbBoxShape* pShape = new pbBoxShape;
 			pShape->setExtent( 0.5f * len + kEndPad, halfY, halfZ );
-			pShape->setFriction( kCoulombFriction );
+			pShape->setFriction( friction );
 			pShape->setRestitution( kRestitution );
 			pShape->setUserData( color );
 
@@ -163,14 +168,14 @@ public:
 
 			pbBody* pBody = mpWorld->createBody( bd );
 			assert( pBody != NULL );
-			if ( !enableGroundContact )
-				mpWorld->setBodyCollisionProfile( pBody, pbWorld::PB_PROFILE_NO_COLLISION );
+			if ( collisionProfile != pbWorld::PB_PROFILE_DEFAULT )
+				mpWorld->setBodyCollisionProfile( pBody, collisionProfile );
 			mBodies.push_back( pBody );
 			return pBody;
 		};
 
 		auto createTriangle = [&]( const Vec2& v0, const Vec2& v1, const Vec2& v2, float zPos,
-			float halfY, float halfZ, float mass, float* color, bool enableGroundContact ) -> pbBody*
+			float halfY, float halfZ, float mass, float* color, unsigned int collisionProfile, float friction ) -> pbBody*
 		{
 			const Vec2 segA[3] = { v0, v1, v2 };
 			const Vec2 segB[3] = { v1, v2, v0 };
@@ -197,14 +202,14 @@ public:
 			}
 
 			pbCompoundShape* pComp = new pbCompoundShape;
-			pComp->setFriction( kCoulombFriction );
+			pComp->setFriction( friction );
 			pComp->setRestitution( kRestitution );
 			pComp->setUserData( color );
 			for ( int e = 0; e < 3; ++e )
 			{
 				pbBoxShape* pSub = new pbBoxShape;
 				pSub->setExtent( 0.5f * lens[e] + kEndPad, halfY, halfZ );
-				pSub->setFriction( kCoulombFriction );
+				pSub->setFriction( friction );
 				pSub->setRestitution( kRestitution );
 				pSub->setUserData( color );
 				const pbVector localOrg( mids[e].x - centroid.x, mids[e].y - centroid.y, 0.0f );
@@ -220,8 +225,8 @@ public:
 
 			pbBody* pBody = mpWorld->createBody( bd );
 			assert( pBody != NULL );
-			if ( !enableGroundContact )
-				mpWorld->setBodyCollisionProfile( pBody, pbWorld::PB_PROFILE_NO_COLLISION );
+			if ( collisionProfile != pbWorld::PB_PROFILE_DEFAULT )
+				mpWorld->setBodyCollisionProfile( pBody, collisionProfile );
 			mBodies.push_back( pBody );
 			return pBody;
 		};
@@ -254,7 +259,7 @@ public:
 		{
 			pbBoxShape* pChassisShape = new pbBoxShape;
 			pChassisShape->setExtent( kHolyA * kScale + 0.14f, 0.24f, 2.52f );
-			pChassisShape->setFriction( kCoulombFriction );
+			pChassisShape->setFriction( kUpperFriction );
 			pChassisShape->setRestitution( kRestitution );
 			pChassisShape->setUserData( sColChassis );
 
@@ -267,7 +272,7 @@ public:
 
 			pChassis = mpWorld->createBody( cd );
 			assert( pChassis != NULL );
-			mpWorld->setBodyCollisionProfile( pChassis, pbWorld::PB_PROFILE_NO_COLLISION );
+			mpWorld->setBodyCollisionProfile( pChassis, pbWorld::PB_PROFILE_RED );
 			mBodies.push_back( pChassis );
 			mChassisBody = pChassis;
 		}
@@ -285,8 +290,8 @@ public:
 			const Vec2 O = { 0.0f, 0.0f };
 			const Vec2 P = { kHolyM * kScale * std::cos( theta ), kHolyM * kScale * std::sin( theta ) };
 
-			// Crank arm link m (shared by left & right legs at station s)
-			pbBody* pCrank = createBar( O, P, zStation, 0.095f, 0.22f, 2.0f, sColCrank, false );
+			// Crank arm link m (shared by left & right legs at station s) — BLUE clears FootTri (1.64m) & LinkF (2.25m)
+			pbBody* pCrank = createBar( O, P, zStation, 0.095f, 0.22f, 2.0f, sColCrank, pbWorld::PB_PROFILE_BLUE, kUpperFriction );
 			addHinge( pChassis, pCrank, O, zStation, true, kCrankOmega, kCrankMaxTorque );
 
 			const float zMirror = ( s < 2 ) ? 1.0f : -1.0f;
@@ -298,16 +303,21 @@ public:
 
 				// Decreasing mass/inertia down the load path (Chassis 16 -> LinkC 2.6 -> FootTri 1.6)
 				// eliminates torsional flutter at Hinge(LinkC, FootTri, D) on 4-iteration solvers.
+				// 3-team profile assignment (RED/GREEN/BLUE) collides with ground (DEFAULT) with zero self-collision:
+				//   RED   : Chassis, UpperTri (directly hinge-joined at A)
+				//   GREEN : LinkC, LinkJ (360-deg XY clearance 0.687m)
+				//   BLUE  : FootTri, LinkF (ball-joined at E), Crank (360-deg clearance >= 1.64m)
+				//   NONE  : LinkK (straight coupler bounded between ground-colliding Crank P and LinkC D)
 				// Upper rigid box-triangle A-B-C (Holy Numbers b=41.5, d=40.1, e=55.8)
-				pbBody* pUpperTri = createTriangle( n.A, n.B, n.C, zLeg, kBarHalfY, kBarHalfZ, 2.6f, sColUpper, false );
+				pbBody* pUpperTri = createTriangle( n.A, n.B, n.C, zLeg, kBarHalfY, kBarHalfZ, 2.6f, sColUpper, pbWorld::PB_PROFILE_RED, kUpperFriction );
 				// Lower rocker box c (A->D, Holy Number c=39.3), wider cross-section for high torsional inertia
-				pbBody* pLinkC    = createBar( n.A, n.D, zLeg, 0.115f, 0.140f, 2.6f, sColUpper, false );
+				pbBody* pLinkC    = createBar( n.A, n.D, zLeg, 0.115f, 0.140f, 2.6f, sColUpper, pbWorld::PB_PROFILE_GREEN, kUpperFriction );
 				// Lower rigid foot box-triangle D-E-F (Holy Numbers g=36.7, h=65.7, i=49.0) with ground Coulomb friction
-				pbBody* pFootTri  = createTriangle( n.D, n.E, n.F, zLeg, 0.080f, 0.080f, 1.6f, sColLower, true );
+				pbBody* pFootTri  = createTriangle( n.D, n.E, n.F, zLeg, 0.080f, 0.080f, 1.6f, sColLower, pbWorld::PB_PROFILE_BLUE, kCoulombFriction );
 				// 3 coupler box rods: j (P->B, 50.0), k (P->D, 61.9), f (C->E, 39.4)
-				pbBody* pLinkJ    = createBar( n.P, n.B, zLeg, kBarHalfY, kBarHalfZ, 1.2f, sColCoupler, false );
-				pbBody* pLinkK    = createBar( n.P, n.D, zLeg, kBarHalfY, kBarHalfZ, 1.2f, sColCoupler, false );
-				pbBody* pLinkF    = createBar( n.C, n.E, zLeg, kBarHalfY, kBarHalfZ, 1.2f, sColRodF,    false );
+				pbBody* pLinkJ    = createBar( n.P, n.B, zLeg, kBarHalfY, kBarHalfZ, 1.2f, sColCoupler, pbWorld::PB_PROFILE_GREEN, kUpperFriction );
+				pbBody* pLinkK    = createBar( n.P, n.D, zLeg, kBarHalfY, kBarHalfZ, 1.2f, sColCoupler, pbWorld::PB_PROFILE_NO_COLLISION, kUpperFriction );
+				pbBody* pLinkF    = createBar( n.C, n.E, zLeg, kBarHalfY, kBarHalfZ, 1.2f, sColRodF,    pbWorld::PB_PROFILE_BLUE, kUpperFriction );
 
 				// 3 Revolute (Hinge) joints per leg keep the primary skeleton strictly planar
 				addHinge( pChassis, pUpperTri, n.A, zLeg );

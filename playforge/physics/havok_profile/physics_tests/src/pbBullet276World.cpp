@@ -640,7 +640,10 @@ void pbBullet276World::addRevoluteJoint(pbRevoluteJointDesc& desc)
 	}
 	if (desc.mEnableMotor)
 	{
-		c->enableAngularMotor(true, desc.mTargetVelocity, desc.mMaxForce);
+		// btHingeConstraint defaults useReferenceFrameA=false (m_referenceSign=+1), matching
+		// pbWorld's (omega1 - omega2).axis = +mTargetVelocity convention. Convert torque limit
+		// (N*m) to per-step angular impulse (N*m*s at 60 Hz).
+		c->enableAngularMotor(true, desc.mTargetVelocity, desc.mMaxForce * (1.0f / 60.0f));
 	}
 	mpDynamicsWorld->addConstraint(c, true);
 }
@@ -730,17 +733,20 @@ void pbBullet276World::setBodyCollisionProfile(pbBody* pBody, unsigned int profi
 	btRigidBody* rb = bb->getBtBody();
 	if (!rb) return;
 
-	short group = 1;
-	short mask = -1;
+	short group = btBroadphaseProxy::DefaultFilter;
+	short mask = btBroadphaseProxy::AllFilter;
 	if (profile == PB_PROFILE_NO_COLLISION)
 	{
-		group = static_cast<short>(1 << 8);
+		group = static_cast<short>(1 << 9);
 		mask = 0;
 	}
 	else if (profile >= PB_PROFILE_RED && profile <= PB_PROFILE_BLUE)
 	{
-		group = static_cast<short>(1 << profile);
-		mask = static_cast<short>((1 << profile) | 1);
+		// Use bits 6..8 so team profiles never collide with Bullet's StaticFilter (bit 1),
+		// while still colliding with DEFAULT dynamic (bit 0) and DEFAULT static (bit 1) bodies.
+		const short teamBit = static_cast<short>(1 << (profile + 5));
+		group = teamBit;
+		mask = static_cast<short>(teamBit | btBroadphaseProxy::DefaultFilter | btBroadphaseProxy::StaticFilter);
 	}
 
 	mBodyProfiles[rb] = profile;
