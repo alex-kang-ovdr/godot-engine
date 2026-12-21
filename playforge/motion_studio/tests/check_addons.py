@@ -7,7 +7,9 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-IDS = ("nm", "kawaii", "ezcloth")
+NAMES = {"nm": "NM", "kawaii": "Kawaii", "ezcloth": "EzCloth"}
+IDS = tuple(key for key in NAMES if (ROOT / "addons" / ("motion_studio_" + key) / "plugin.cfg").is_file())
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 def check_editor(godot):
     # Install a temporary editor-only driver to exercise real add-on callbacks.
@@ -32,6 +34,8 @@ func check() -> void:
         await get_tree().process_frame
     for suffix in ["NM", "Kawaii", "EzCloth"]:
         var addon: String = "motion_studio_" + suffix.to_lower()
+        if not FileAccess.file_exists("res://addons/" + addon + "/plugin.cfg"):
+            continue
         var key: String = "autoload/MotionStudio" + suffix
         for on in [true, false, true]:
             EditorInterface.set_plugin_enabled(addon, on)
@@ -48,7 +52,7 @@ func check() -> void:
         )
         result = subprocess.run(
             [godot, "--headless", "--editor", "--path", temp, "--quit-after", "300"],
-            timeout=40, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace"
+            creationflags=HIDDEN, timeout=40, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace"
         )
         if result.returncode or "ERROR:" in result.stdout or "PASS editor registration" not in result.stdout:
             print(result.stdout)
@@ -67,19 +71,27 @@ def run(godot, rig, enabled):
             shutil.copytree(ROOT / addon, path / addon)
             paths.append('"res://' + addon + '/plugin.cfg"')
         config = (ROOT / "project.godot").read_text(encoding="utf-8")
-        lines = []
-        for line in config.splitlines():
-            if line.startswith("enabled=PackedStringArray("):
-                line = "enabled=PackedStringArray(" + ", ".join(paths) + ")"
-            if '="*res://addons/' in line and not any(
-                "motion_studio_" + key + "/" in line for key in enabled
-            ):
-                continue
-            lines.append(line)
-        (path / "project.godot").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        # Run the real default configuration with no ezCloth folder. Other
+        # combinations explicitly register just the copied providers.
+        if enabled != ("nm", "kawaii"):
+            autoloads = [
+                f'MotionStudio{NAMES[key]}="*res://addons/motion_studio_{key}/provider.gd"'
+                for key in enabled
+            ]
+            lines = []
+            for line in config.splitlines():
+                if line.startswith('MotionStudio') and '="*res://addons/motion_studio_' in line:
+                    continue
+                if line.startswith("enabled=PackedStringArray("):
+                    line = "enabled=PackedStringArray(" + ", ".join(paths) + ")"
+                lines.append(line)
+                if line == "[autoload]":
+                    lines.extend(autoloads)
+            config = "\n".join(lines) + "\n"
+        (path / "project.godot").write_text(config, encoding="utf-8")
         result = subprocess.run(
             [godot, "--headless", "--path", temp, "--script", "res://tests/smoke.gd",
-             "--", str(rig), ",".join(enabled)], timeout=30, stdout=subprocess.PIPE,
+             "--", str(rig), ",".join(enabled)], creationflags=HIDDEN, timeout=30, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, encoding="utf-8", errors="replace"
         )
         print(result.stdout.strip())
