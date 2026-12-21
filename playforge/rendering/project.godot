@@ -1,0 +1,14 @@
+config_version=5
+
+[application]
+
+config/name="PlayForge Material Addons Suite"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/playforge_material_yebis/plugin.cfg", "res://addons/playforge_material_npr/plugin.cfg", "res://addons/playforge_material_lab/plugin.cfg", "res://addons/playforge_material_unreal/plugin.cfg", "res://addons/playforge_material_studio/plugin.cfg")
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
