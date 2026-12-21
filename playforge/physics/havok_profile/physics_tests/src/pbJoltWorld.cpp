@@ -62,6 +62,7 @@ static int gJoltStage4Flags = 19;
 static int gJoltStage5Flags = 31;
 static int gJoltStage6Flags = 63;
 static bool gJoltStageExplicit = false;
+static int gJoltPerfProfile = -1;
 #ifdef PB_JOLT_FORGE
 struct JoltProfAccum
 {
@@ -658,20 +659,23 @@ pbJoltWorld::pbJoltWorld(int threadCount, const char* customName, const float* c
 #ifdef PB_JOLT_FORGE
 	{
 		char envBuf[32] = {};
-		int profile = int(JPH::EPlayForgePhysicsProfile::Standard);
+		int profile = (gJoltPerfProfile >= 0) ? gJoltPerfProfile : int(JPH::EPlayForgePhysicsProfile::Standard);
+		if (gJoltPerfProfile < 0)
+		{
 #ifdef _WIN32
-		if (GetEnvironmentVariableA("PLAYFORGE_JOLT_PERF_PROFILE", envBuf, sizeof(envBuf)) > 0)
-		{
-			const int parsed = JPH::PlayForgeParsePhysicsProfileEnv(envBuf);
-			if (parsed >= 0) profile = parsed;
-		}
+			if (GetEnvironmentVariableA("PLAYFORGE_JOLT_PERF_PROFILE", envBuf, sizeof(envBuf)) > 0)
+			{
+				const int parsed = JPH::PlayForgeParsePhysicsProfileEnv(envBuf);
+				if (parsed >= 0) profile = parsed;
+			}
 #else
-		if (const char* v = std::getenv("PLAYFORGE_JOLT_PERF_PROFILE"))
-		{
-			const int parsed = JPH::PlayForgeParsePhysicsProfileEnv(v);
-			if (parsed >= 0) profile = parsed;
-		}
+			if (const char* v = std::getenv("PLAYFORGE_JOLT_PERF_PROFILE"))
+			{
+				const int parsed = JPH::PlayForgeParsePhysicsProfileEnv(v);
+				if (parsed >= 0) profile = parsed;
+			}
 #endif
+		}
 		JPH::PlayForgeApplyPhysicsProfile(profile);
 
 		int flags = gJoltStageExplicit ? gJoltStage4Flags : JPH::g_playforge_stage4_flags.load(std::memory_order_relaxed);
@@ -1850,6 +1854,23 @@ extern "C" PB_EXPORT void PB_CDECL SetPbJoltStageFlags(int stage4Flags, int stag
 	JPH::g_playforge_stage4_flags.store(stage4Flags, std::memory_order_relaxed);
 	JPH::g_playforge_stage5_flags.store(stage5Flags, std::memory_order_relaxed);
 	JPH::g_playforge_stage6_flags.store(stage6Flags, std::memory_order_relaxed);
+#endif
+}
+
+extern "C" PB_EXPORT void PB_CDECL SetPbJoltPerfProfile(const char* profileName)
+{
+#ifdef PB_JOLT_FORGE
+	int prof = int(JPH::EPlayForgePhysicsProfile::Standard);
+	if (profileName && profileName[0])
+	{
+		const int parsed = JPH::PlayForgeParsePhysicsProfileEnv(profileName);
+		if (parsed >= 0) prof = parsed;
+	}
+	gJoltPerfProfile = prof;
+	gJoltStageExplicit = false;
+	JPH::PlayForgeApplyPhysicsProfile(prof);
+#else
+	(void)profileName;
 #endif
 }
 

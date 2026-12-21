@@ -21,8 +21,10 @@
 #include <Physics/Physics/Collide/Query/hknpCollisionQuery.h>
 #include <Physics/Physics/Collide/Query/hknpCollisionResult.h>
 #include <Physics/Physics/Collide/Query/Collector/hknpClosestHitCollector.h>
+#include <Physics/Physics/Dynamics/Body/hknpBody.h>
 #include <Physics/Physics/Dynamics/Body/hknpBodyCinfo.h>
 #include <Physics/Physics/Dynamics/Body/hknpBodyQualityId.h>
+#include <Physics/Physics/Dynamics/Motion/hknpMotion.h>
 #include <Physics/Physics/Dynamics/Constraint/hknpConstraint.h>
 #include <Physics/Physics/Dynamics/Constraint/hknpConstraintCinfo.h>
 #include <Physics/Physics/Dynamics/Constraint/Data/BallAndSocket/hknpBallAndSocketConstraintData.h>
@@ -1232,6 +1234,9 @@ public:
                 if (mt == hknpMotionType::DYNAMIC) {
                     sit->second->world->setBodyMass(b.hk_body_id, b.mass);
                     sit->second->world->setBodyGravityFactor(b.hk_body_id, b.gravity_scale);
+                    if ((b.axis_lock & (8u | 16u | 32u)) != 0) {
+                        apply_body_axis_lock_inertia(sit->second->world, b, false);
+                    }
                 }
             }
         }
@@ -1312,6 +1317,9 @@ public:
                 sit->second->world->setBodyShape(b.hk_body_id, eff);
                 if (b.mode != BODY_MODE_STATIC) {
                     sit->second->world->setBodyMass(b.hk_body_id, b.mass > 1e-4f ? b.mass : 1.0f);
+                    if ((b.axis_lock & (8u | 16u | 32u)) != 0) {
+                        apply_body_axis_lock_inertia(sit->second->world, b, false);
+                    }
                 }
             }
         }
@@ -1429,6 +1437,9 @@ public:
                     auto sit = m_spaces.find(b.space_rid);
                     if (sit != m_spaces.end() && sit->second->world) {
                         sit->second->world->setBodyMass(b.hk_body_id, b.mass);
+                        if ((b.axis_lock & (8u | 16u | 32u)) != 0) {
+                            apply_body_axis_lock_inertia(sit->second->world, b, false);
+                        }
                     }
                 }
                 break;
@@ -1682,11 +1693,14 @@ public:
     void body_set_axis_lock(uint64_t body_rid, int64_t axis, bool lock) {
         auto it = m_bodies.find(body_rid);
         if (it == m_bodies.end()) return;
+        BodyEntry& b = it->second;
         const uint32_t bit = static_cast<uint32_t>(axis);
-        const bool was_upright = (it->second.axis_lock & (8u | 32u)) != 0;
-        if (lock) it->second.axis_lock |= bit;
-        else it->second.axis_lock &= ~bit;
-        const bool is_upright = (it->second.axis_lock & (8u | 32u)) != 0;
+        const uint32_t prev_ang = b.axis_lock & (8u | 16u | 32u);
+        const bool was_upright = prev_ang != 0;
+        if (lock) b.axis_lock |= bit;
+        else b.axis_lock &= ~bit;
+        const uint32_t next_ang = b.axis_lock & (8u | 16u | 32u);
+        const bool is_upright = next_ang != 0;
         if (is_upright && !was_upright) {
             m_axis_locked_rids.push_back(body_rid);
         } else if (!is_upright && was_upright) {
@@ -1696,6 +1710,13 @@ public:
                     m_axis_locked_rids.pop_back();
                     break;
                 }
+            }
+        }
+        if (prev_ang != next_ang && b.in_world && b.mode != BODY_MODE_STATIC) {
+            auto sit = m_spaces.find(b.space_rid);
+            if (sit != m_spaces.end() && sit->second->world) {
+                const bool unlocked_any = (prev_ang & ~next_ang) != 0;
+                apply_body_axis_lock_inertia(sit->second->world, b, unlocked_any);
             }
         }
     }
@@ -2045,7 +2066,7 @@ public:
         }
         auto bit = m_bodies.find(rid);
         if (bit != m_bodies.end()) {
-            if ((bit->second.axis_lock & (8u | 32u)) != 0) {
+            if ((bit->second.axis_lock & (8u | 16u | 32u)) != 0) {
                 for (size_t i = 0; i < m_axis_locked_rids.size(); ++i) {
                     if (m_axis_locked_rids[i] == rid) {
                         m_axis_locked_rids[i] = m_axis_locked_rids.back();
@@ -2133,18 +2154,21 @@ public:
             total_bodies += nb;
             if (nb == 0) continue;
 
-            // Enforce upright angular axis lock (O(K) over locked bodies only, zero cost when K==0)
+            // Enforce locked angular axes without teleporting transforms (solver already uses infinite inertia via setMotionInertia)
             if (!m_axis_locked_rids.empty()) {
-                hkRotation idRot;
-                idRot.setIdentity();
                 for (uint64_t locked_rid : m_axis_locked_rids) {
                     auto bit = m_bodies.find(locked_rid);
                     if (bit == m_bodies.end()) continue;
                     const BodyEntry& b = bit->second;
-                    if (b.in_world && b.space_rid == kv.first) {
-                        const hkPreciseTransform& xf = world->getBodyTransform(b.hk_body_id);
-                        world->setBodyTransform(b.hk_body_id, idRot, xf.getTranslation());
-                        world->setBodyAngularVelocity(b.hk_body_id, hkVector4::getZero());
+                    if (b.in_world && b.space_rid == kv.first && b.mode != BODY_MODE_STATIC) {
+                        hkVector4 av;
+                        world->getBodyAngularVelocity(b.hk_body_id, av);
+                        float ax = (b.axis_lock & 8u)  ? 0.0f : static_cast<float>(av(0));
+                        float ay = (b.axis_lock & 16u) ? 0.0f : static_cast<float>(av(1));
+                        float az = (b.axis_lock & 32u) ? 0.0f : static_cast<float>(av(2));
+                        if (ax != static_cast<float>(av(0)) || ay != static_cast<float>(av(1)) || az != static_cast<float>(av(2))) {
+                            world->setBodyAngularVelocity(b.hk_body_id, hkVector4(ax, ay, az));
+                        }
                     }
                 }
             }
@@ -2361,12 +2385,9 @@ private:
             if (b.gravity_scale != 1.0f) {
                 sp->world->setBodyGravityFactor(id, b.gravity_scale);
             }
-            if (b.linear_damp > 0.0f) {
-                sp->world->setBodyLinearDamping(id, b.linear_damp);
-            }
-            if (b.angular_damp > 0.0f) {
-                sp->world->setBodyAngularDamping(id, b.angular_damp);
-            }
+            // Always apply explicit damping (including 0.0f) so Havok's internal default damping never leaks.
+            sp->world->setBodyLinearDamping(id, b.linear_damp);
+            sp->world->setBodyAngularDamping(id, b.angular_damp);
             if (b.linear_velocity.x != 0.0f || b.linear_velocity.y != 0.0f || b.linear_velocity.z != 0.0f) {
                 sp->world->setBodyLinearVelocity(id, hkVector4(b.linear_velocity.x, b.linear_velocity.y, b.linear_velocity.z));
             }
@@ -2378,6 +2399,11 @@ private:
             }
             if (sp->world->isDeactivationEnabled() && !b.can_sleep) {
                 sp->world->setBodyActivationControl(id, hknpActivationControl::ALWAYS_ACTIVE);
+            }
+            if ((b.axis_lock & (8u | 16u | 32u)) != 0) {
+                b.hk_body_id = id;
+                b.in_world = true;
+                apply_body_axis_lock_inertia(sp->world, b, false);
             }
         }
 
@@ -2406,6 +2432,30 @@ private:
         }
         b.hk_body_id = hknpBodyId::invalid();
         b.in_world = false;
+    }
+
+    void apply_body_axis_lock_inertia(hknpWorld* world, const BodyEntry& b, bool rebuild_first) {
+        if (!world || !b.in_world || !b.hk_body_id.isValid() || b.mode == BODY_MODE_STATIC) return;
+        const hknpMotionId mid = world->getBody(b.hk_body_id).m_motionId;
+        if (!mid.isValid()) return;
+        if (rebuild_first) {
+            world->rebuildMotionMassProperties(mid);
+        }
+        const uint32_t ang_mask = b.axis_lock & (8u | 16u | 32u);
+        if (ang_mask != 0) {
+            const hknpMotion& mot = world->getMotion(mid);
+            const hkVector4 inv = mot.getInverseInertiaLocal();
+            const float ix = (ang_mask & 8u)  ? 0.0f : (inv(0) > 1e-9f ? 1.0f / static_cast<float>(inv(0)) : 0.0f);
+            const float iy = (ang_mask & 16u) ? 0.0f : (inv(1) > 1e-9f ? 1.0f / static_cast<float>(inv(1)) : 0.0f);
+            const float iz = (ang_mask & 32u) ? 0.0f : (inv(2) > 1e-9f ? 1.0f / static_cast<float>(inv(2)) : 0.0f);
+            world->setMotionInertia(mid, hkVector4(ix, iy, iz, 0.0f));
+            hkVector4 av;
+            world->getBodyAngularVelocity(b.hk_body_id, av);
+            world->setBodyAngularVelocity(b.hk_body_id, hkVector4(
+                (ang_mask & 8u)  ? 0.0f : static_cast<float>(av(0)),
+                (ang_mask & 16u) ? 0.0f : static_cast<float>(av(1)),
+                (ang_mask & 32u) ? 0.0f : static_cast<float>(av(2))));
+        }
     }
 
     void update_body_material(BodyEntry& b) {

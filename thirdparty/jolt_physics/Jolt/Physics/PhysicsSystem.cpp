@@ -218,6 +218,7 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 
 		mPreviousStepNumBodyPairs = 0;
 		mPreviousStepNumManifolds = 0;
+		mPreviousStepNumIslands = 0;
 		mBodyManager.UnlockAllBodies();
 		return EPhysicsUpdateError::None;
 	}
@@ -263,7 +264,17 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	context.mJobSystem = inJobSystem;
 	if (num_active_soft_bodies == 0u && mStepListeners.empty())
 	{
-		if (pf_work_score < 192u)
+		// PlayForge v7-50: Island-aware concurrency scaling — many independent small/medium islands (#36..#39, #24)
+		// have zero LargeIslandSplitter contention and scale cleanly across threads, while 1..2 island stacks (#25/#31) stay capped.
+		if (mPreviousStepNumIslands >= 16u && pf_work_score >= 384u)
+		{
+			// Uncapped (up to hardware threads) for 16+ independent islands
+		}
+		else if (mPreviousStepNumIslands >= 8u && pf_work_score >= 224u)
+		{
+			context.mMaxConcurrencyCap = min<int>(inJobSystem->GetMaxConcurrency(), max<int>(8, int(mPreviousStepNumIslands)));
+		}
+		else if (pf_work_score < 192u)
 			context.mMaxConcurrencyCap = 2;
 		else if (pf_work_score < 448u)
 			context.mMaxConcurrencyCap = 4;
@@ -760,12 +771,13 @@ EPhysicsUpdateError PhysicsSystem::Update(float inDeltaTime, int inCollisionStep
 	inJobSystem->DestroyBarrier(barrier);
 	mBroadPhase->SetIncrementalMovingMode(false);
 
-	// PlayForge v7-15 / v7-30: Remember step pair/manifold workload and still-body count for next step
+	// PlayForge v7-15 / v7-30 / v7-50: Remember step pair/manifold/island workload and still-body count for next step
 	if (!context.mSteps.empty())
 	{
 		const PhysicsUpdateContext::Step &last_step = context.mSteps.back();
 		mPreviousStepNumBodyPairs = max<uint32>(uint32(last_step.mNumBodyPairs.load(memory_order_relaxed)), last_step.mReplayCount);
 		mPreviousStepNumManifolds = max<uint32>(uint32(last_step.mNumManifolds.load(memory_order_relaxed)), last_step.mReplayCount);
+		mPreviousStepNumIslands = mIslandBuilder.GetNumIslands();
 		mPrevStepStillCount = last_step.mStillBodyCount.load(memory_order_relaxed);
 	}
 

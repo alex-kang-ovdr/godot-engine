@@ -1004,7 +1004,7 @@ private:
 		uint32					mFirstPoint;
 		uint8					mNumPoints;
 		uint8					mMotionPairType; // 0=DynDyn, 1=DynStat, 2=StatDyn, 3=DynKin, 4=KinDyn
-		uint8					mFlags;          // bit0=hasFriction, bit1=hasFrictionBias, bit2=hasDofLock, bit3=isIsoPoint, bit4=hasSimdBatch
+		uint8					mFlags;          // bit0=hasFriction, bit1=hasFrictionBias, bit2=hasDofLock, bit3=isIsoPoint, bit4=hasSimdBatch, bit5=hasDirectCachedPts
 		uint8					mPad;
 		Float3					mNormal;
 		float					mCombinedFriction;
@@ -1015,15 +1015,22 @@ private:
 	};
 	static_assert(sizeof(SolverVelHeader) == 64, "SolverVelHeader must be 64 bytes");
 
-	// Cold header (PositionSolve, fallback when SolverBodyVel disabled, DOF mask lookup, Stage 8B SIMD batch desc)
+	// Cold header (PositionSolve, fallback when SolverBodyVel disabled, DOF mask lookup, Stage 8B SIMD batch desc, direct CachedContactPoint* writeback when mSkipPosPack)
 	struct SolverPosHeader
 	{
 		MotionProperties *		mMP1;
 		MotionProperties *		mMP2;
 		Body *					mBody1;
 		Body *					mBody2;
-		uint32					mFirstPosPoint;
-		uint32					mSimdDescIdx;
+		union
+		{
+			struct
+			{
+				uint32			mFirstPosPoint;
+				uint32			mSimdDescIdx;
+			};
+			CachedContactPoint *mCachedPtsBase;
+		};
 		float					mInvInertiaScale1;
 		float					mInvInertiaScale2;
 	};
@@ -1298,6 +1305,14 @@ private:
 	uint32						mSolverPointCap = 0;
 	uint32						mSolverIsoPointCap = 0;
 	uint32						mSolverPosPointCap = 0;
+	uint32						mPrevStepVelGenPts = 0;
+	uint32						mPrevStepVelIsoPts = 0;
+	uint32						mPrevStepPosPts = 0;
+	bool						mPrevStepVelGenOvf = false;
+	bool						mPrevStepVelIsoOvf = false;
+	bool						mPrevStepPosOvf = false;
+	uint32						mPrevStepSimdGenBatches = 0;
+	uint32						mPrevStepSimdIsoBatches = 0;
 	uint32						mSolverBodyCount = 0;
 	uint32						mIdleShrinkFrames = 0;
 	bool						mUseSolverBodies = false;
@@ -1307,6 +1322,7 @@ private:
 	bool						mAnyTransDofLock = true;
 
 	void						ReleaseSolverBuffers();
+	void						RecordPrevSolverBufferUsage();
 	void						FinalizeSolverBufferArrays(uint32 inN, uint32 inTotalPts, int inStage8Flags, uint32 inPrevGenPts, uint32 inPrevIsoPts, bool inPrevGenOvf, bool inPrevIsoOvf, uint32 inPrevSimdGen, uint32 inPrevSimdIso, uint32 inNumIsoBodies, uint32 inNumGenBodies, bool inAnyPosOvr, bool inAnyStepOvr, bool inAnyDofLock);
 
 	// PlayForge v7-26: Cooperative parallel SolverBodyVel population state (eliminates single-threaded JobFinalizeIslands bottleneck on 4K-21K body scenes)

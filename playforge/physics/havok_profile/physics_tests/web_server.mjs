@@ -2,9 +2,10 @@
 /**
  * PlayForge PhysicsTests Live 3D Web Runner & Benchmark Portal
  * Zero-dependency pure Node.js 24 HTTP + RFC 6455 WebSocket server.
- * Spawns isolated PhysicsWebWorker_x64.exe sessions to run all 75 original
- * D:\HavokSDK\PhysicsTests demos live across:
- *   - Jolt Forge Stage 6 (AVX2 + Stage 3/4/4B/5/6, Godot-Refactoring b78c4070)
+ * Spawns isolated PhysicsWebWorker_x64.exe sessions to run all 92 PhysicsTests demos
+ * (#00~#91 across 18 categories + CMP16~CMP25) live across:
+ *   - Jolt Forge v7-49 MegaScale (AVX2 + FP16 CompactIso + S3-S11D, 664ed5dc)
+ *   - Jolt Forge v7-49 Standard (AVX2 + FP32 Exact + S3-S11D, 664ed5dc)
  *   - Jolt Forge Stage 5 / 4B / 3 (ablation live comparison)
  *   - Jolt Stock (Godot 4.7.2 SSE2 baseline ed003ce5)
  *   - Havok 2025.1.1 r1 (hknp)
@@ -38,36 +39,50 @@ const MAX_WORKERS = Number(process.env.PHYSICSTESTS_MAX_WORKERS || 6);
 const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
 const ENGINE_SPECS = {
-  'jolt-forge-s6': {
-    id: 'jolt-forge-s6',
+  'jolt-forge-mega': {
+    id: 'jolt-forge-mega',
     workerEngine: 'jolt-forge',
+    profile: 'megascale',
     s4: 31, s5: 63, s6: 63,
-    label: 'Jolt Forge Stage 11D (최신)',
-    shortLabel: 'Jolt Forge S11D',
-    badge: 'AVX2 + S3–S11D',
+    label: 'Jolt Forge v7-49 (MegaScale)',
+    shortLabel: 'Forge v7-49 Mega',
+    badge: 'AVX2 · MegaScale FP16 · 664ed5dc',
     color: '#06b6d4',
   },
-  'jolt-stock': {
-    id: 'jolt-stock',
-    workerEngine: 'jolt-stock',
-    s4: 0, s5: 0, s6: 0,
-    label: 'Jolt Stock (Godot 4.7.2)',
-    shortLabel: 'Jolt Stock',
-    badge: 'ed003ce5 · SSE2 Baseline',
-    color: '#3b82f6',
+  'jolt-forge-std': {
+    id: 'jolt-forge-std',
+    workerEngine: 'jolt-forge',
+    profile: 'standard',
+    s4: 31, s5: 63, s6: 63,
+    label: 'Jolt Forge v7-49 (Standard)',
+    shortLabel: 'Forge v7-49 Std',
+    badge: 'AVX2 · Standard FP32 · 664ed5dc',
+    color: '#0ea5e9',
   },
   'havok2025': {
     id: 'havok2025',
     workerEngine: 'havok2025',
+    profile: 'default',
     s4: 0, s5: 0, s6: 0,
     label: 'Havok 2025.1.1 r1 (hknp)',
     shortLabel: 'Havok 2025',
     badge: 'hknp · 4-iter Medium',
     color: '#22c55e',
   },
+  'jolt-stock': {
+    id: 'jolt-stock',
+    workerEngine: 'jolt-stock',
+    profile: 'default',
+    s4: 0, s5: 0, s6: 0,
+    label: 'Jolt Stock (Godot 4.7.2)',
+    shortLabel: 'Jolt Stock',
+    badge: 'ed003ce5 · SSE2 Baseline',
+    color: '#3b82f6',
+  },
   'bullet276': {
     id: 'bullet276',
     workerEngine: 'bullet276',
+    profile: 'default',
     s4: 0, s5: 0, s6: 0,
     label: 'Bullet 2.76 (Original)',
     shortLabel: 'Bullet 2.76',
@@ -77,6 +92,7 @@ const ENGINE_SPECS = {
   'jolt-forge-s5': {
     id: 'jolt-forge-s5',
     workerEngine: 'jolt-forge',
+    profile: 'ablation',
     s4: 31, s5: 63, s6: 0,
     label: 'Jolt Forge (S6 Flags OFF)',
     shortLabel: 'Jolt Forge S6-OFF',
@@ -86,6 +102,7 @@ const ENGINE_SPECS = {
   'jolt-forge-s4b': {
     id: 'jolt-forge-s4b',
     workerEngine: 'jolt-forge',
+    profile: 'ablation',
     s4: 31, s5: 0, s6: 0,
     label: 'Jolt Forge (S5–6 Flags OFF)',
     shortLabel: 'Jolt Forge S5-6 OFF',
@@ -95,6 +112,7 @@ const ENGINE_SPECS = {
   'jolt-forge-s3': {
     id: 'jolt-forge-s3',
     workerEngine: 'jolt-forge',
+    profile: 'ablation',
     s4: 0, s5: 0, s6: 0,
     label: 'Jolt Forge (S4–6 Flags OFF)',
     shortLabel: 'Jolt Forge S4-6 OFF',
@@ -104,24 +122,28 @@ const ENGINE_SPECS = {
 };
 
 const QUICK_PRESETS = [
-  { id: 'stock-vs-s6', label: 'Stock vs Forge S11D', left: 'jolt-stock', right: 'jolt-forge-s6', desc: 'Godot 4.7.2 기본 Jolt vs 최신 Stage 11D 패치' },
-  { id: 'havok-vs-s6', label: 'Havok vs Forge S11D', left: 'havok2025', right: 'jolt-forge-s6', desc: '상용 Havok 2025.1.1 vs 최신 Jolt Forge Stage 11D' },
-  { id: 's5-vs-s6', label: 'S6-OFF vs S11D', left: 'jolt-forge-s5', right: 'jolt-forge-s6', desc: 'Stage 6 플래그 OFF vs 최신 Stage 11D 실시간 비교' },
-  { id: 's3-vs-s6', label: 'S4-6 OFF vs S11D', left: 'jolt-forge-s3', right: 'jolt-forge-s6', desc: 'Stage 4~6 OFF vs 최신 Stage 11D 전체 패치 비교' },
-  { id: 'bullet-vs-s6', label: 'Bullet vs Forge S11D', left: 'bullet276', right: 'jolt-forge-s6', desc: '원본 Bullet 2.76 vs 최신 Jolt Forge Stage 11D' },
+  { id: 'havok-vs-mega', label: 'Havok vs Forge v7-49 Mega', left: 'havok2025', right: 'jolt-forge-mega', desc: 'Havok 2025.1.1 vs Jolt Forge v7-49 MegaScale 실시간 비교' },
+  { id: 'havok-vs-std', label: 'Havok vs Forge v7-49 Std', left: 'havok2025', right: 'jolt-forge-std', desc: 'Havok 2025.1.1 vs Jolt Forge v7-49 Standard(FP32 정밀) 비교' },
+  { id: 'std-vs-mega', label: 'Std vs MegaScale', left: 'jolt-forge-std', right: 'jolt-forge-mega', desc: 'Standard(FP32) vs MegaScale(FP16 CompactIso) 실시간 Dual-Mode 비교' },
+  { id: 'stock-vs-mega', label: 'Stock vs Forge v7-49 Mega', left: 'jolt-stock', right: 'jolt-forge-mega', desc: 'Godot 4.7.2 기본 Jolt vs 최신 Jolt Forge v7-49 MegaScale' },
+  { id: 'bullet-vs-mega', label: 'Bullet vs Forge v7-49', left: 'bullet276', right: 'jolt-forge-mega', desc: '원본 Bullet 2.76 vs 최신 Jolt Forge v7-49 MegaScale' },
 ];
 
 const FEATURED_DEMOS = [
-  { id: 34, tag: '대규모 스택', note: '10×30 피라미드 (4,650 박스 · S6 핵심 가속)' },
-  { id: 41, tag: '대규모 박스', note: '3,200 박스 바스켓 (S6 1.54× vs Stock)' },
-  { id: 46, tag: '컨벡스 메시', note: '1,024 Convex Shapes (GSK+AVX2+S6)' },
+  { id: 90, tag: 'ISM 복셀 S144 낙하', note: '21,319 동적 박스 (~65k 접촉 · v7-49 PW 16T 1.07×, GW 1.38× vs Havok)' },
+  { id: 91, tag: 'ISM 복셀 S144 폭파', note: '21,319 박스 낙하 + t=1.5s 방사 폭파 (v7-49 PW 16T 1.09×, GW 1.00×)' },
+  { id: 88, tag: 'ISM 복셀 S64 낙하', note: '4,149 동적 박스 중규모 복셀 지형 (v7-49 16T Fast Sweep)' },
+  { id: 89, tag: 'ISM 복셀 S64 폭파', note: '4,149 박스 낙하 + t=1.5s 방사 폭파(r=22.4m)' },
+  { id: 34, tag: '대규모 스택', note: '10×30 피라미드 4,650 박스 (Wavefront AVX2 + CompactIso)' },
+  { id: 41, tag: '대규모 박스', note: '3,200 박스 바스켓 (BroadPhase + Batch Solver)' },
+  { id: 46, tag: '컨벡스 메시', note: '1,024 Convex Shapes (GSK+AVX2+DirectHull)' },
   { id: 47, tag: '랜덤 컨벡스', note: '1,024 Random Convex Hulls (실제 메시)' },
-  { id: 45, tag: '캡슐 밀집', note: '1,024 캡슐 바스켓 (S6 1.53× vs Stock)' },
-  { id: 60, tag: '트라이앵글 메시', note: 'Uneven Mesh 웰딩 (Jolt가 Havok 대비 압도)' },
+  { id: 45, tag: '캡슐 밀집', note: '1,024 캡슐 바스켓 (Analytical Direct Collider)' },
+  { id: 50, tag: 'Contract C01', note: 'HeavyBoxes 500:1 CCD 핀치 크러쉬 계약 검증 기준 씬' },
+  { id: 60, tag: '트라이앵글 메시', note: 'Uneven Mesh 웰딩 (Enhanced Internal Edge Removal)' },
   { id: 55, tag: '조인트 체인', note: '20×10 Revolute 조인트 체인' },
   { id: 67, tag: '컴파운드', note: '1,024 Compound 형상 낙하' },
-  { id: 65, tag: '파티클', note: '경사면 500/s 파티클 충돌' },
-  { id: 71, tag: '레이캐스트', note: '1,000 Rays × 100×100 메시 (S6 2.13×)' },
+  { id: 71, tag: '레이캐스트', note: '1,000 Rays × 100×100 메시 (Simd Raycast vs Triangle)' },
   { id: 75, tag: '팀 프로필 충돌', note: 'TeamProfileCollideTest (RGB 3단 바닥 7.5초 순환 충돌 필터)' },
   { id: 76, tag: '팀 프로필 오버랩', note: 'TeamProfileOverlapTest (채널별 Box Overlap 쿼리 동결)' },
   { id: 77, tag: 'Havok 레그돌 군중', note: '200 Ragdolls (2,200 바디 · 2,000 조인트 · 대규모 군중 솔버)' },
@@ -135,10 +157,9 @@ const FEATURED_DEMOS = [
   { id: 85, tag: 'Havok 아치교·보로노이 파쇄', note: '2경간 파괴 아치교 + 4기둥 256 3D ConvexHull 보로노이 파편' },
   { id: 86, tag: 'ISM 복셀 S24 낙하', note: 'ISMProfile Size 24 복셀 지형+나무 629 동적 박스 낙하 (Seed 1337)' },
   { id: 87, tag: 'ISM 복셀 S24 폭파', note: 'ISMProfile Size 24 복셀 629 박스 낙하 + t=1.5s 방사 폭파(r=8.4m)' },
-  { id: 88, tag: 'ISM 복셀 S64 낙하', note: 'ISMProfile Size 64 복셀 지형+나무 4,149 동적 박스 낙하 (중규모)' },
-  { id: 89, tag: 'ISM 복셀 S64 폭파', note: 'ISMProfile Size 64 복셀 4,149 박스 낙하 + t=1.5s 방사 폭파(r=22.4m)' },
-  { id: 90, tag: 'ISM 복셀 S144 낙하', note: 'ISMProfile Size 144 초대형 복셀 21,319 동적 박스 낙하 (~65k 접촉)' },
-  { id: 91, tag: 'ISM 복셀 S144 폭파', note: 'ISMProfile Size 144 복셀 21,319 박스 + t=1.5s 방사 폭파(r=50.4m, ~72k 접촉)' },
+  { id: 2,  tag: 'CMP16 반발 계단', note: 'Varying Restitution 5구체 반발 높이 계단 (Comparison 이동)' },
+  { id: 10, tag: 'CMP24 경사면 웰딩', note: 'Sliding Box on Inclined Plane Mesh 웰딩 패리티 (Comparison 이동)' },
+  { id: 11, tag: 'CMP25 웨지 웰딩', note: 'Sliding Box on Wedge Welding 웰딩·마찰 결합 패리티 (Comparison 이동)' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -203,9 +224,66 @@ function readSummaryCsv(csvPath) {
   return map;
 }
 
+function getDashboardHtmlPath() {
+  const evidenceDir = process.env.PHYSICSTESTS_EVIDENCE_DIR ? path.resolve(process.env.PHYSICSTESTS_EVIDENCE_DIR) : '';
+  if (evidenceDir) {
+    const evDash = path.join(evidenceDir, 'full_86tc_table.html');
+    if (fs.existsSync(evDash)) return evDash;
+  }
+  return path.join(DOCS_HAVOK_DIR, 'physicstests_4engine_dashboard.html');
+}
+
+function loadLatestV749Refs() {
+  const refs = new Map();
+  try {
+    const dashPath = getDashboardHtmlPath();
+    if (!fs.existsSync(dashPath)) return refs;
+    const html = fs.readFileSync(dashPath, 'utf8');
+    const m = html.match(/const DATA = (\{.*?\});/);
+    if (!m) return refs;
+    const data = JSON.parse(m[1]);
+    const runs = Array.isArray(data?.runs) ? data.runs : [];
+    const findLatest = (pred) => {
+      for (let i = runs.length - 1; i >= 0; i--) {
+        if (pred(runs[i])) return runs[i];
+      }
+      return null;
+    };
+    const megaRun = findLatest((r) => String(r?.ver || '').includes('v7-49') && String(r?.ver || '').includes('Mega'))
+      || findLatest((r) => String(r?.ver || '').includes('Mega'));
+    const stdRun = findLatest((r) => String(r?.ver || '').includes('v7-49') && String(r?.ver || '').includes('Std'))
+      || findLatest((r) => String(r?.ver || '').includes('Std'));
+    const count = Math.max(megaRun?.tcs?.length || 0, stdRun?.tcs?.length || 0);
+    for (let i = 0; i < count; i++) {
+      const tm = megaRun?.tcs?.[i];
+      const ts = stdRun?.tcs?.[i];
+      if (!tm && !ts) continue;
+      const gwMegaF = tm ? Number(tm[0]) : null;
+      const gwMegaH = tm ? Number(tm[1]) : null;
+      const pwMegaF = tm ? Number(tm[2]) : null;
+      const pwMegaH = tm ? Number(tm[3]) : null;
+      const pwStdF = ts ? Number(ts[2]) : null;
+      const pwStdH = ts ? Number(ts[3]) : null;
+      const ratioMega = (pwMegaF > 0 && pwMegaH > 0) ? Number((pwMegaH / pwMegaF).toFixed(2)) : null;
+      const ratioStd = (pwStdF > 0 && pwStdH > 0) ? Number((pwStdH / pwStdF).toFixed(2)) : null;
+      refs.set(i, {
+        ver: megaRun?.ver || stdRun?.ver || 'v7-49',
+        gwMegaF, gwMegaH,
+        pwMegaF, pwMegaH,
+        pwStdF,
+        ratioMega, ratioStd,
+      });
+    }
+  } catch (err) {
+    console.warn('[Catalog] Failed to parse dashboard v7-49 refs:', err.message);
+  }
+  return refs;
+}
+
 function buildDemoCatalog() {
   const csv4t = readSummaryCsv(path.join(RESULTS_DIR, '4t_4pcore', 'summary.csv'));
   const csv1t = readSummaryCsv(path.join(RESULTS_DIR, '1t_pcore', 'summary.csv'));
+  const v749Refs = loadLatestV749Refs();
   const featuredMap = new Map(FEATURED_DEMOS.map((f) => [f.id, f]));
 
   let workerMeta = null;
@@ -223,17 +301,19 @@ function buildDemoCatalog() {
     }
   }
 
-  const totalDemos = Math.max(77, Array.isArray(workerMeta) ? workerMeta.length : 77);
+  const totalDemos = Math.max(92, Array.isArray(workerMeta) ? workerMeta.length : 92);
   const demos = [];
   for (let i = 0; i < totalDemos; i++) {
     const m = workerMeta?.[i];
     const r4 = csv4t.get(i);
     const r1 = csv1t.get(i);
     const feat = featuredMap.get(i);
+    const v749 = v749Refs.get(i) || null;
     const stock4 = r4?.engines['jolt-stock']?.meanMs;
     const forge4 = r4?.engines['jolt-forge']?.meanMs;
     const havok4 = r4?.engines['havok2025']?.meanMs;
     const speedup4 = (stock4 && forge4) ? Number((stock4 / forge4).toFixed(2)) : null;
+    const cmpId = (i >= 2 && i <= 11) ? ('CMP' + String(14 + i).padStart(2, '0')) : null;
 
     demos.push({
       id: i,
@@ -241,8 +321,10 @@ function buildDemoCatalog() {
       name: m?.name || r4?.name || r1?.name || `Demo #${i}`,
       maxFrames: m?.maxFrames || r4?.maxFrames || r1?.maxFrames || 300,
       bodies: m?.bodies ?? null,
+      cmpId,
       featuredTag: feat?.tag || null,
       featuredNote: feat?.note || null,
+      refV749: v749,
       ref4t: r4 ? {
         forgeMs: forge4 ?? null,
         stockMs: stock4 ?? null,
@@ -467,7 +549,7 @@ class WorkerSession {
       presets: QUICK_PRESETS,
       featured: FEATURED_DEMOS,
       commits: {
-        forge: 'Godot-Refactoring-Physics · Stage 11D AVX2',
+        forge: '664ed5dc (Godot-Refactoring-Physics · v7-49 MegaScale/Standard)',
         stock: 'ed003ce5 (Godot 4.7.2 Stock · SSE2)',
         havok: 'Havok 2025.1.1 r1 (hknp)',
         bullet: 'Bullet 2.76 (Original PhysicsTests)',
@@ -588,8 +670,9 @@ class WorkerSession {
         return;
       }
       const mode = msg.mode === 'single' ? 'single' : 'compare';
-      const leftSpec = ENGINE_SPECS[msg.left] || ENGINE_SPECS['jolt-stock'];
-      const rightSpec = ENGINE_SPECS[msg.right] || ENGINE_SPECS['jolt-forge-s6'];
+      const resolveEngineKey = (k) => (k === 'jolt-forge-s6' ? 'jolt-forge-mega' : k);
+      const leftSpec = ENGINE_SPECS[resolveEngineKey(msg.left)] || ENGINE_SPECS['havok2025'];
+      const rightSpec = ENGINE_SPECS[resolveEngineKey(msg.right)] || ENGINE_SPECS['jolt-forge-mega'];
       const reqT = Math.floor(Number(msg.threads));
       const threads = [1, 4, 8, 12, 16].includes(reqT) ? reqT : 4;
       const sleep = msg.sleep ? 1 : 0;
@@ -601,7 +684,8 @@ class WorkerSession {
         `LOAD ${demoIdx} ${mode} ` +
         `${leftSpec.workerEngine} ${leftSpec.s4} ${leftSpec.s5} ${leftSpec.s6} ` +
         `${rightSpec.workerEngine} ${rightSpec.s4} ${rightSpec.s5} ${rightSpec.s6} ` +
-        `${threads} ${sleep} ${joltVel} ${joltPos} ${havokIters}`
+        `${threads} ${sleep} ${joltVel} ${joltPos} ${havokIters} ` +
+        `${leftSpec.profile || 'default'} ${rightSpec.profile || 'default'}`
       );
     }
   }
@@ -664,8 +748,11 @@ const server = http.createServer((req, res) => {
       activeWorkers: activeSessions.size,
       maxWorkers: MAX_WORKERS,
       demoCount: DEMO_CATALOG.length,
-      forgeCommit: 'b78c4070',
+      forgeVersion: 'v7-49',
+      forgeCommit: '664ed5dc',
       stockCommit: 'ed003ce5',
+      contracts: '13/13 PASS (NaN=0)',
+      comparisonCount: 25,
     }));
     return;
   }
@@ -681,7 +768,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (p === '/dashboard' || p === '/physicstests_4engine_dashboard.html') {
-    serveFile(res, path.join(DOCS_HAVOK_DIR, 'physicstests_4engine_dashboard.html'));
+    serveFile(res, getDashboardHtmlPath());
     return;
   }
   if (p === '/lecture' || p === '/physics_optimization_lecture_note.html') {
@@ -690,6 +777,17 @@ const server = http.createServer((req, res) => {
   }
 
   const evidenceDir = process.env.PHYSICSTESTS_EVIDENCE_DIR ? path.resolve(process.env.PHYSICSTESTS_EVIDENCE_DIR) : '';
+  if (evidenceDir && (p === '/comparison' || p.startsWith('/comparison/'))) {
+    const sub = p === '/comparison' || p === '/comparison/' ? 'comparison_manifest.json' : p.slice('/comparison/'.length);
+    if (!sub.includes('..') && !sub.includes('\\')) {
+      const cmpDir = path.join(evidenceDir, 'comparison');
+      const target = path.resolve(cmpDir, sub);
+      if (target.startsWith(cmpDir) && fs.existsSync(target) && fs.statSync(target).isFile()) {
+        serveFile(res, target);
+        return;
+      }
+    }
+  }
   if (evidenceDir && (p === '/evidence' || p.startsWith('/evidence/'))) {
     const sub = p === '/evidence' || p === '/evidence/' ? 'index.html' : p.slice('/evidence/'.length);
     if (!sub.includes('..') && !sub.includes('\\')) {
