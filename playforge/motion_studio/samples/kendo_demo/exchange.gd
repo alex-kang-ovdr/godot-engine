@@ -68,6 +68,8 @@ func restart() -> void:
 		_fighter_label(defender), "ON" if active and defense_nm else "OFF"]
 
 func _fighter_label(actor) -> String:
+	if TenPicker.NAMES.has(actor.avatar.source):
+		return "TEN " + TenPicker.NAMES[actor.avatar.source].to_upper()
 	if actor.avatar.source == "eve": return "EVE"
 	if actor.avatar.source == "tachy": return "TACHY"
 	if actor.avatar.source == "Nutty001": return "NUTTY"

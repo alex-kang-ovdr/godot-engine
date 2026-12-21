@@ -58,6 +58,7 @@ const SWORD_GRIP_R_FINGERS := {
 }
 
 var rig: Skeleton3D
+var cloth: SkeletonModifier3D
 var bones := {}
 var bind := {}
 var aux_bones := {}
@@ -315,7 +316,15 @@ func _finalize_loaded_model(model: Node, role: String) -> bool:
 	for mesh in model.find_children("*", "MeshInstance3D", true, false):
 		if mesh.skin:
 			surfaces += mesh.mesh.get_surface_count()
-	if is_bip001:
+		if role.begins_with("ten_"):
+			# Preserve detail on white fabric under the arena's three lights.
+			for index in mesh.mesh.get_surface_count():
+				var mat = mesh.mesh.surface_get_material(index)
+				if mat is BaseMaterial3D:
+					var fabric := mat.duplicate() as BaseMaterial3D
+					fabric.albedo_color *= Color(0.77, 0.77, 0.77, 1.0)
+					mesh.set_surface_override_material(index, fabric)
+	if is_bip001 and not role.begins_with("ten_"):
 		_fix_materials(model, role)
 	# Attach character-specific EzCloth hair simulation (simMesh -> Skeleton3D bones).
 	if role == "eve":
@@ -334,6 +343,19 @@ func _finalize_loaded_model(model: Node, role: String) -> bool:
 			ez.setup_tachy(rig, head_idx, face)
 			hair = ez
 			add_child(ez.debug_mesh)
+	elif role.begins_with("ten_"):
+		var runtime := "res://local/nm/kawaii_physics_modifier.gd"
+		var config := "res://local/nm/" + role + ".json"
+		if FileAccess.file_exists(runtime) and FileAccess.file_exists(config):
+			var solver = load(runtime).new()
+			rig.add_child(solver)
+			var parsed: Dictionary = solver.load_from_json_file(config)
+			if parsed.get("ok", false) and solver.get_chain_count() > 0:
+				cloth = solver
+				print("TEN_CLOTH ", role, " chains=", solver.get_chain_count())
+			else:
+				solver.queue_free()
+				push_error("Invalid Cloth preset " + role)
 	else:
 		var strands := model.find_child("F_Hair_015", true, false)
 		var face := model.find_child("F_Face_015", true, false)

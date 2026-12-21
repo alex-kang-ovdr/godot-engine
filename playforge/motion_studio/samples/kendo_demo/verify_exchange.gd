@@ -4,6 +4,20 @@ extends SceneTree
 const DT := 1.0 / 60.0
 const TOLERANCE := 0.001
 var errors := 0
+var max_wrist_error := 0.0
+var wrist_checks := 0
+
+func inspect_ten_grip(actor) -> void:
+	if not actor.avatar.source.begins_with("ten_"):
+		return
+	var rig: Skeleton3D = actor.avatar.rig
+	for i in 2:
+		var key := "LeftHand" if i == 0 else "RightHand"
+		var wrist := rig.to_global(rig.get_bone_global_pose(actor.avatar.bones[key]).origin)
+		var grip: Vector3 = actor._blade.to_global(Vector3.UP * actor.GRIPS[i])
+		var deviation := absf(wrist.distance_to(grip) - 0.032)
+		max_wrist_error = maxf(max_wrist_error, deviation)
+		wrist_checks += 1
 
 func _initialize() -> void:
 	call_deferred("run")
@@ -51,6 +65,8 @@ func run() -> void:
 					for tick in 180:
 						await physics_frame
 						game.simulate(DT)
+						inspect_ten_grip(game.attacker)
+						inspect_ten_grip(game.defender)
 					inspect_contacts(game.contacts, baseline, label)
 					if not active:
 						baseline = game.contacts.duplicate(true)
@@ -65,5 +81,8 @@ func run() -> void:
 		game.simulate(DT)
 	check(game.contacts.is_empty(), "A missed opening strike triggered a clash or counter")
 	check(is_zero_approx(game.damage) and is_zero_approx(game.slide), "Miss caused damage or displacement")
+	if wrist_checks:
+		print("TEN wrist checks=", wrist_checks, " max_error_m=", max_wrist_error)
+		check(max_wrist_error < TOLERANCE, "Wrist-to-hilt distance drifted")
 	print("Exchange regression errors=", errors)
 	quit(1 if errors else 0)

@@ -44,7 +44,9 @@ var buttons: Array[Button] = []
 var readout := Label.new()
 var pulse: MeshInstance3D
 var sparks: Array[MeshInstance3D] = []
-var ez_tuner := EzClothTuner.new()
+var ez_tuner: EzClothTuner
+const TenPicker = preload("ten_picker.gd")
+var ten_picker: TenPicker
 var clash := Vector3.ZERO
 var gap := INF
 const BLADE_WIDTH := 0.030
@@ -59,6 +61,8 @@ func _ready() -> void:
 	add_child(defender)
 	attacker.setup(ORANGE, 1)
 	defender.setup(TEAL, -1)
+	if attacker.avatar.source.begins_with("ten_") and DisplayServer.get_name() != "headless":
+		get_viewport().msaa_3d = Viewport.MSAA_4X
 	for i in 2:
 		dots.append(arena.ring(0.115, TEAL))
 	pulse = arena.ring(0.25, ORANGE)
@@ -77,6 +81,7 @@ func _ready() -> void:
 	if not defender.avatar.hair_materials.is_empty():
 		avatar_map["TACHY"] = defender.avatar
 	if not hair_map.is_empty():
+		ez_tuner = EzClothTuner.new()
 		add_child(ez_tuner)
 		ez_tuner.setup(hair_map, false, avatar_map)
 	restart()
@@ -85,6 +90,7 @@ func _ready() -> void:
 func restart() -> void:
 	for actor in [attacker, defender]:
 		if actor.avatar.hair: actor.avatar.hair.reset_state()
+		if actor.avatar.cloth: actor.avatar.cloth.reset_dynamics()
 	contact_time = TEMPO[pattern] if guard_demo else 0.23
 	attacker.pattern = pattern if guard_demo else -1
 	defender.pattern = attacker.pattern
@@ -231,6 +237,11 @@ func _show_contact() -> void:
 func _hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	if attacker.avatar.cloth and defender.avatar.cloth:
+		ten_picker = TenPicker.new()
+		layer.add_child(ten_picker)
+		ten_picker.setup([attacker, defender])
+		ten_picker.changed.connect(restart)
 	var title := Label.new()
 	title.text = "GUARD LAB" if guard_demo else "OVER SMASH"
 	title.position = Vector2(38, 24)
@@ -317,10 +328,10 @@ func _choose_pattern(choice: int) -> void:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_T and ez_tuner.is_inside_tree():
+		if event.keycode == KEY_T and ez_tuner:
 			ez_tuner.toggle_panel()
 			return
-		if event.keycode == KEY_V and ez_tuner.is_inside_tree():
+		if event.keycode == KEY_V and ez_tuner:
 			ez_tuner.toggle_overlay()
 			return
 		if guard_demo:

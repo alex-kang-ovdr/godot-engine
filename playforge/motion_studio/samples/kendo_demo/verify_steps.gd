@@ -59,8 +59,8 @@ func run() -> void:
 					await physics_frame
 					game.simulate(DT)
 					if beat != game.beat:
-						inspect(a, game.axis, beat != 1, label + " Amber beat=%d" % beat)
-						inspect(b, -game.axis, beat == 1, label + " Nutty beat=%d" % beat)
+						inspect(a, game.axis, beat != 1, label + " A beat=%d" % beat)
+						inspect(b, -game.axis, beat == 1, label + " B beat=%d" % beat)
 						check(game.beat == beat + 1, label + " skipped beat")
 						beat = game.beat
 						# Use the previous tick as the origin before the role change.
@@ -68,8 +68,8 @@ func run() -> void:
 						b = [b.back()]
 					a.append(feet(game.attacker))
 					b.append(feet(game.defender))
-				inspect(a, game.axis, beat != 1, label + " Amber beat=%d" % beat)
-				inspect(b, -game.axis, beat == 1, label + " Nutty beat=%d" % beat)
+				inspect(a, game.axis, beat != 1, label + " A beat=%d" % beat)
+				inspect(b, -game.axis, beat == 1, label + " B beat=%d" % beat)
 				check(beat == 2 and game.contacts.size() == 3, label + " incomplete exchange")
 	print("Footwork regression errors=", errors)
 	quit(1 if errors else 0)

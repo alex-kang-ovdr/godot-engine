@@ -180,7 +180,11 @@ func setup(color: Color, facing: float) -> void:
 		_part(_blade, "wrap"+str(wrap), "trim", Vector3(.047,.006,.047), Vector3(0,-.073 + wrap * .014,0), 1.0)
 	_make_kote()
 	add_child(avatar)
-	var preferred := "eve" if facing > 0 else "tachy"
+	var preferred := "ten_white" if facing > 0 else "ten_pro"
+	if "--oda" in OS.get_cmdline_user_args():
+		preferred = "amber" if facing > 0 else "jade"
+	elif "--eve" in OS.get_cmdline_user_args() or not FileAccess.file_exists("res://local/nm/" + preferred + ".glb"):
+		preferred = "eve" if facing > 0 else "tachy"
 	var fallback := "amber" if facing > 0 else "jade"
 	if avatar.load_skin(preferred) or avatar.load_skin(fallback):
 		for item in _parts.values():
@@ -188,7 +192,7 @@ func setup(color: Color, facing: float) -> void:
 		if avatar.is_bip001:
 			for g in gloves: g.hide()
 			for c in cuffs: c.hide()
-			# Style katana blades to complement Eve (silver-cyan/emerald) and Tachy (obsidian/amber).
+			# Different blade finishes keep the two sides identifiable.
 			_paint("steel", Color("c8f4f8") if facing > 0 else Color("2a3240"), 0.85, 0.25 if facing > 0 else 0.08)
 			_paint("trim", Color("72e0a8") if facing > 0 else Color("f2a93b"), 0.78, 0.12)
 			_paint("cloth", Color("18262e") if facing > 0 else Color("1d191c"), 0.05)

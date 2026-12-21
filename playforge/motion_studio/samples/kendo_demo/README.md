@@ -1,10 +1,18 @@
-﻿# Over Smash · NM
+# Over Smash · NM
 
 Godot 4.7.2에서 over_smash.tscn을 열고 F6으로 실행한다. F5는 기존 ODA 프리뷰를 유지한다. Space는 재시작, M은 가드 모드, D는 방향, N은 NM 전환, S는 0.25배속, L은 반복이다. 후방 공격은 가드를 무시한다.
 
 ## 스키닝과 물리 제어
 
-피격자는 SKM_PC_ODA_Nutty001 LOD0의 17본, 6개 메시 섹션과 원본 가중치를 사용한다. 원본 디퓨즈 PNG 6장에 데모용 색상을 적용했다. 라이브 플레이어는 계정별 외형을 사용하므로 특정 QA 계정과의 외형 일치는 확인되지 않았다. 공격자는 Character Studio의 longsleeve_leggings 프리셋을 ODA로 변환했다. 로컬 에셋이 없으면 절차형 캐릭터로 실행한다.
+기본 대전은 TEN White와 Pro Pleats다. 위쪽 A와 B 메뉴에서 각각 캐릭터를 선택하면 현재 패턴을 처음부터 재생한다. Outfit + Hair 8종은 의상과 헤어에, Hair only 4종은 헤어에만 Kawaii Physics를 적용한다. Cloth ON/OFF는 양쪽의 보조 물리를 함께 전환한다. A/B 키는 각 선수의 NM 물리 반응에만 영향을 준다.
+
+프로젝트 루트에서 아래 명령으로 로컬 에셋을 준비한다. Character Studio의 assembler.py와 Godot-MotionStudio-kawaii 워크트리의 런타임이 필요하다.
+
+    py -3 -X utf8 addons/motion_studio_nm/demo/prepare_skin.py "<Character Studio 폴더>" --ten --runtime "<Kawaii 프로젝트>/addons/motion_studio_kawaii/runtime"
+
+local/nm에 TEN 가중치와 Bip001 본이 있는 GLB, Kawaii v6 설정 JSON, 로컬 런타임 스크립트가 생성된다. exchange.tscn에서 F6을 누른 뒤 TEN_CLOTH가 두 번 출력되는지 확인한다. verify_ten.gd를 --headless --fixed-fps 60 --script 옵션으로 실행하면 양쪽에서 각각 12개 프리셋의 본 움직임과 검 접촉, Cloth 토글을 검사한다. Kawaii의 본 체인 방식이며 EzCloth 네이티브 솔버와 별개다. v7 전용 테이퍼 캡슐은 이 경로에서 사용하지 않으며 collidableBones에 따른 구 충돌을 사용한다.
+
+기존 에셋은 유지된다. 실행 인자 `-- --oda`는 Amber와 Nutty001(없으면 Jade), `-- --eve`는 기존 캐릭터 세트를 선택한다. TEN 파일이 없으면 이전 로딩 순서로 대체하며 로컬 에셋이 전혀 없으면 절차형 캐릭터를 쓴다. 아래 추출 예시는 이전 ODA 구성용이다.
 
 Over Smash live 4888 v14의 ActionGameServer.lua에서 일반 피격 36cm/0.24초, 강타 가드 붕괴 92.5cm/0.52초, 감속 곡선 t(2-t), 가드 피해율 8%, 재방어 1초를 옮겼다. 기본 피해는 3으로 고정했다. KatanaEcho 전환 0.23초와 DuelImpact의 React 0.24초를 사용한다.
 
@@ -52,7 +60,7 @@ exchange.tscn을 열고 F6으로 실행한다. 첫 공격을 막은 쪽이 반�
 2. 손목 → 머리 반격 → 허리
 3. 허리 → 머리 반격 → 머리
 
-1~3으로 공방을 선택하고 C로 자동 순환한다. M은 마지막 타격의 가드 유지와 붕괴를 전환한다. A와 B는 공방 중 공격 역할이 바뀌어도 각각 Amber와 Nutty를 제어한다. N은 양쪽 NM을 전환한다. D는 좌우 반전이다. 동작은 게임용으로 구성한 절차형 연속기다.
+1~3으로 공방을 선택하고 C로 자동 순환한다. M은 마지막 타격의 가드 유지와 붕괴를 전환한다. A와 B는 공방 중 공격 역할이 바뀌어도 각각 상단 A와 B 메뉴에서 선택한 캐릭터를 제어한다. N은 양쪽 NM을 전환한다. D는 좌우 반전이다. 동작은 게임용으로 구성한 절차형 연속기다.
 
 ```powershell
 & $g --headless --fixed-fps 60 --path . --script "res://$d/verify_exchange.gd"
@@ -64,7 +72,7 @@ py -3 "$d/encode.py" captures/Kendo-Counter-Exchange-NM.mp4 --exchange
 
 전진은 앞발부터, 후퇴는 뒷발부터 이동하고 반격 때 진행 방향을 바꾼다. 검이 닿은 직후 다음 물리 틱에 반동을 시작한다. 가드 붕괴 때는 0.925m를 세 번에 나눠 물러난다.
 
-Amber의 F_Hair_015에는 전용 HKT가 없다. hair.gd는 머리 단일 본에 연결된 015의 정점에만 적용된다. 얼굴 정점 전체를 감싸는 방향별 평면에서 1mm 바깥을 초기 위치로 잡고, 인접 정점 거리 제약을 푼 뒤 정점마다 안쪽 변위와 최대 이동 거리를 제한한다. 최대 22mm는 데모 조정값이다. 검사는 정점 단위이며 삼각형 사이의 교차나 목·어깨 충돌까지 검사하지 않는다.
+이전 ODA 구성에서 Amber의 F_Hair_015에는 전용 HKT가 없다. hair.gd는 머리 단일 본에 연결된 015의 정점에만 적용된다. 얼굴 정점 전체를 감싸는 방향별 평면에서 1mm 바깥을 초기 위치로 잡고, 인접 정점 거리 제약을 푼 뒤 정점마다 안쪽 변위와 최대 이동 거리를 제한한다. 최대 22mm는 데모 조정값이다. 검사는 정점 단위이며 삼각형 사이의 교차나 목·어깨 충돌까지 검사하지 않는다.
 
 기존 captures/exchange의 NM ON 프레임을 보존해야 변경 전후 비교를 만들 수 있다. --before는 Windows Arial Bold를 사용한다.
 
