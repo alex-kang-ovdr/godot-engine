@@ -23,6 +23,10 @@ func _run() -> void:
 			"name": "GalleryChain", "rootBone": "Root", "resetAfterTeleport": false,
 			"teleportDistanceThreshold": 50.0, "teleportRotationThreshold": 1.0,
 			"skelCompMoveScale": 0.35, "damping": 0.5, "dampingByLength": [0.1, 0.9],
+			"radius": 4.5,
+			"radiusByLength": [{"x": 0.0, "y": 0.444444}, {"x": 0.208776, "y": 0.444444}, {"x": 0.417723, "y": 0.666667}, {"x": 0.626805, "y": 0.888889}, {"x": 1.0, "y": 1.0}],
+			"syncScaleByLength": [{"x": 0.0, "y": 0.0}, {"x": 0.5, "y": 1.0}, {"x": 1.0, "y": 1.0}],
+			"initialExtraSteps": 120,
 		}}
 	}
 	var parsed: Dictionary = Codec.parse_document(source)
@@ -30,6 +34,7 @@ func _run() -> void:
 	var spec: Dictionary = parsed.modifiers[0]
 	if not _check(_near(float(spec.teleport_distance_threshold), 0.50) and _near(float(spec.teleport_rotation_threshold), 1.0), "UE teleport thresholds did not normalize cm/degrees"): return
 	if not _check(_near(float(spec.skel_comp_move_scale), 0.35) and spec.damping_by_length.size() == 2 and not bool(spec.reset_after_teleport), "New fields or resetAfterTeleport were not preserved"): return
+	if not _check(_near(float(spec.radius), 0.045) and spec.radius_by_length.size() == 5 and spec.sync_scale_by_length.size() == 3 and int(spec.initial_extra_steps) == 120, "v6 radius/sync length curves or initialExtraSteps did not normalize"): return
 	var encoded: Dictionary = Codec.to_ue_v6_document(parsed.modifiers, "gallery")
 	var roundtrip: Dictionary = Codec.parse_document(encoded)
 	if not _check(bool(roundtrip.get("ok", false)) and roundtrip.modifiers.size() == 1, "v6 modifier round-trip did not parse"): return
@@ -37,6 +42,7 @@ func _run() -> void:
 	var raw: Dictionary = encoded.modifiers[encoded.order[0]]
 	if not _check(_near(float(raw.teleportDistanceThreshold), 50.0) and _near(float(raw.teleportRotationThreshold), 1.0) and _near(float(raw.skelCompMoveScale), 0.35), "v6 serialized thresholds or move scale mismatch"): return
 	if not _check(rt.damping_by_length == [0.1, 0.9] and not bool(rt.reset_after_teleport), "v6 serialized damping curve/reset mismatch"): return
+	if not _check(rt.radius_by_length == spec.radius_by_length and rt.sync_scale_by_length == spec.sync_scale_by_length and int(rt.initial_extra_steps) == 120, "v6 serialized radius/sync curves or initialExtraSteps mismatch"): return
 	print("PASS v6 codec cm/degrees/curve/move scale round-trip")
 
 	var defaults: Dictionary = Codec.parse_document({"kind": "Modifiers", "version": 6, "order": ["m"], "modifiers": {"m": {"rootBone": "Root"}}})
@@ -62,6 +68,16 @@ func _run() -> void:
 		and _near(modifier._sample_damping_by_length(curve, 0.5), 0.5)
 		and _near(modifier._sample_damping_by_length(curve, 1.0), 0.9), "Uniform damping curve interpolation mismatch"): return
 	if not _check(_near(modifier._sample_damping_by_length([], 0.5), 1.0), "Absent damping curve should preserve old damping"): return
+	var radius_curve: Array = [{"x": 0.0, "y": 0.444444}, {"x": 0.208776, "y": 0.444444}, {"x": 0.417723, "y": 0.666667}, {"x": 0.626805, "y": 0.888889}, {"x": 1.0, "y": 1.0}]
+	var sync_curve: Array = [{"x": 0.0, "y": 0.0}, {"x": 0.5, "y": 1.0}, {"x": 1.0, "y": 1.0}]
+	if not _check(_near(modifier._sample_length_curve(radius_curve, 0.1), 0.444444)
+		and _near(modifier._sample_length_curve(radius_curve, 0.3132495), 0.5555555)
+		and _near(modifier._sample_length_curve(radius_curve, 0.8), 0.9404, 0.001), "Non-uniform radiusByLength interpolation mismatch"): return
+	if not _check(_near(modifier._sample_length_curve(sync_curve, 0.0), 0.0)
+		and _near(modifier._sample_length_curve(sync_curve, 0.25), 0.5)
+		and _near(modifier._sample_length_curve(sync_curve, 0.75), 1.0)
+		and _near(modifier._sample_length_curve([], 0.5), 1.0), "syncScaleByLength interpolation/default mismatch"): return
+	if not _check(modifier._initial_extra_steps(spec) == 120 and modifier._initial_extra_steps({"initial_extra_steps": 999}) == 600, "initialExtraSteps was not bounded/applied as initialization steps"): return
 	var move := Vector3(1.2, -0.4, 0.0)
 	var no_move := modifier._scale_component_move(move, {"skel_comp_move_scale": 0.0})
 	var half_move := modifier._scale_component_move(move, {"skel_comp_move_scale": 0.5})

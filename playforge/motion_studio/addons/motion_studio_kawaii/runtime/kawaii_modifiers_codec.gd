@@ -306,6 +306,8 @@ static func _normalize_modifier_entry(guid: String, raw: Dictionary, states: Arr
 		for point in damping_curve_raw:
 			if point is float or point is int:
 				damping_by_length.append(clampf(float(point), 0.0, 1.0))
+	var radius_by_length := _normalize_length_curve(raw.get("radiusByLength", raw.get("radius_by_length", phys.get("radiusByLength", phys.get("radius_by_length", [])))))
+	var sync_scale_by_length := _normalize_length_curve(raw.get("syncScaleByLength", raw.get("sync_scale_by_length", phys.get("syncScaleByLength", phys.get("sync_scale_by_length", [])))))
 	var teleport_distance_cm := float(raw.get("teleportDistanceThreshold", phys.get("teleportDistanceThreshold", 300.0)))
 	var teleport_rotation_deg := float(raw.get("teleportRotationThreshold", phys.get("teleportRotationThreshold", 10.0)))
 	var skel_comp_move_scale := float(raw.get("skelCompMoveScale", phys.get("skelCompMoveScale", 1.0)))
@@ -384,6 +386,8 @@ static func _normalize_modifier_entry(guid: String, raw: Dictionary, states: Arr
 		"world_damping_location": clampf(world_damp_loc, 0.0, 1.0),
 		"world_damping_rotation": clampf(world_damp_rot, 0.0, 1.0),
 		"radius": maxf(0.0, radius_cm * UE_CM_TO_M),
+		"radius_by_length": radius_by_length,
+		"sync_scale_by_length": sync_scale_by_length,
 		"limit_angle": clampf(limit_angle, 0.0, 180.0),
 		"gravity": ue_vec_cm_to_godot_m(gravity_raw),
 		"simple_external_force": ue_vec_cm_to_godot_m(ext_force_raw),
@@ -391,6 +395,7 @@ static func _normalize_modifier_entry(guid: String, raw: Dictionary, states: Arr
 		"target_framerate": maxi(1, int(raw.get("targetFramerate", 60))),
 		"time_scale": maxf(0.0, float(raw.get("timeScale", 1.0))),
 		"warm_up_frames": clampi(int(raw.get("warmUpFrames", 0)), 0, 600),
+		"initial_extra_steps": clampi(int(raw.get("initialExtraSteps", 0)), 0, 600),
 		"reset_after_teleport": bool(raw.get("resetAfterTeleport", true)),
 		"limits": limits,
 		"sync_bones": sync_bones,
@@ -404,6 +409,23 @@ static func _normalize_modifier_entry(guid: String, raw: Dictionary, states: Arr
 		"auto_sibling_net_closed_loop": bool(raw.get("autoSiblingNetClosedLoop", raw.get("auto_sibling_net_closed_loop", false))),
 		"bone_constraints": bone_constraints,
 	}
+
+static func _normalize_length_curve(raw_curve: Variant) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if not raw_curve is Array:
+		return out
+	for raw_point in raw_curve:
+		if not raw_point is Dictionary:
+			continue
+		var x_val = raw_point.get("x")
+		var y_val = raw_point.get("y")
+		if not (x_val is int or x_val is float) or not (y_val is int or y_val is float):
+			continue
+		if not is_finite(float(x_val)) or not is_finite(float(y_val)):
+			continue
+		out.append({"x": float(x_val), "y": float(y_val)})
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.x) < float(b.x))
+	return out
 
 ## Parses any of the 3 modifier contracts. Pass state names as keys to validate scopes.
 ## Result: modifiers (normalized Kawaii chains, evaluation order), passthrough (non-Kawaii typed
@@ -522,6 +544,17 @@ static func _validate_chain(raw: Dictionary) -> String:
 		for key in ["teleportDistanceThreshold", "teleportRotationThreshold", "skelCompMoveScale"]:
 			if settings.has(key) and (not (settings[key] is float or settings[key] is int) or not is_finite(settings[key])):
 				return "Expected a finite number for " + key
+		if settings.has("initialExtraSteps") and (not (settings.initialExtraSteps is float or settings.initialExtraSteps is int) or not is_finite(settings.initialExtraSteps)):
+			return "Expected a finite number for initialExtraSteps"
+		for key in ["radiusByLength", "syncScaleByLength"]:
+			if settings.has(key):
+				if not settings[key] is Array:
+					return "Expected an array for " + key
+				for point in settings[key]:
+					if not point is Dictionary or not (point.get("x") is int or point.get("x") is float) or not (point.get("y") is int or point.get("y") is float):
+						return "Expected {x,y} numeric points for " + key
+					if not is_finite(float(point.x)) or not is_finite(float(point.y)):
+						return "Expected finite {x,y} points for " + key
 		for key in ["dampingByLength", "damping_by_length"]:
 			if settings.has(key):
 				if not settings[key] is Array:
@@ -631,12 +664,15 @@ static func to_ue_v6_document(modifiers: Array, doc_id: String = "", passthrough
 			"worldDampingLocation": float(m.get("world_damping_location", 0.8)),
 			"worldDampingRotation": float(m.get("world_damping_rotation", 0.8)),
 			"radius": float(m.get("radius", 0.03)) * M_TO_UE_CM,
+			"radiusByLength": Array(m.get("radius_by_length", [])),
+			"syncScaleByLength": Array(m.get("sync_scale_by_length", [])),
 			"limitAngle": float(m.get("limit_angle", 0.0)),
 			"gravity": godot_m_to_ue_vec_cm(m.get("gravity", Vector3(0.0, -9.8, 0.0))),
 			"simpleExternalForce": godot_m_to_ue_vec_cm(m.get("simple_external_force", Vector3.ZERO)),
 			"targetFramerate": int(m.get("target_framerate", 60)),
 			"timeScale": float(m.get("time_scale", 1.0)),
 			"warmUpFrames": int(m.get("warm_up_frames", 0)),
+			"initialExtraSteps": int(m.get("initial_extra_steps", 0)),
 			"resetAfterTeleport": bool(m.get("reset_after_teleport", true)),
 			"teleportDistanceThreshold": float(m.get("teleport_distance_threshold", 3.0)) * M_TO_UE_CM,
 			"teleportRotationThreshold": float(m.get("teleport_rotation_threshold", 10.0)),

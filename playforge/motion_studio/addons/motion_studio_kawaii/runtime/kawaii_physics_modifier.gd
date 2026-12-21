@@ -116,6 +116,29 @@ func _sample_damping_by_length(curve: Array, length_rate: float) -> float:
 	var upper := mini(lower + 1, curve.size() - 1)
 	return clampf(lerpf(float(curve[lower]), float(curve[upper]), sample_pos - float(lower)), 0.0, 1.0)
 
+func _sample_length_curve(curve: Array, length_rate: float, default_value: float = 1.0) -> float:
+	if curve.is_empty():
+		return default_value
+	var x := clampf(length_rate, 0.0, 1.0)
+	if curve.size() == 1:
+		return maxf(0.0, float(curve[0].get("y", default_value)))
+	var first: Dictionary = curve[0]
+	if x <= float(first.get("x", 0.0)):
+		return maxf(0.0, float(first.get("y", default_value)))
+	for i in range(1, curve.size()):
+		var right: Dictionary = curve[i]
+		var right_x := float(right.get("x", 1.0))
+		if x <= right_x:
+			var left: Dictionary = curve[i - 1]
+			var left_x := float(left.get("x", 0.0))
+			var span := right_x - left_x
+			var t := (x - left_x) / span if span > EPS else 1.0
+			return maxf(0.0, lerpf(float(left.get("y", default_value)), float(right.get("y", default_value)), t))
+	return maxf(0.0, float(curve[curve.size() - 1].get("y", default_value)))
+
+func _initial_extra_steps(spec: Dictionary) -> int:
+	return clampi(int(spec.get("initial_extra_steps", 0)), 0, 600)
+
 func _chain_in_scope(spec: Dictionary) -> bool:
 	if modifier_state == "":
 		return true
@@ -692,6 +715,7 @@ func _apply_sync_bones(skel: Skeleton3D, chain: Dictionary) -> void:
 				continue
 			var b: Dictionary = bones[mi]
 			var alpha_mul := 1.0
+			alpha_mul *= _sample_length_curve(chain.spec.get("sync_scale_by_length", []), float(b.get("length_rate", 0.0)))
 			if enable_atten:
 				var dist := cur_pos.distance_to(Vector3(b.location))
 				var atten := 0.0
@@ -703,7 +727,7 @@ func _apply_sync_bones(skel: Skeleton3D, chain: Dictionary) -> void:
 					var denom := outer_r - inner_r
 					var t := (dist - inner_r) / denom if denom > EPS else 1.0
 					atten = t * max_rate
-				alpha_mul = maxf(0.0, 1.0 - atten)
+				alpha_mul *= maxf(0.0, 1.0 - atten)
 			if alpha_mul <= EPS:
 				continue
 			var shift := filtered_gd * alpha_mul
@@ -782,9 +806,13 @@ func step_simulation(delta: float) -> void:
 
 		if not bool(chain.warmed_up):
 			chain.warmed_up = true
+			var initial_extra_steps := _initial_extra_steps(spec)
+			var initial_step_dt := 1.0 / float(maxi(1, int(spec.get("target_framerate", 60))))
+			for _initial_step in initial_extra_steps:
+				_simulate_chain_once(skel, chain, initial_step_dt, Vector3.ZERO, Quaternion.IDENTITY, inv_skel_rot, false)
 			var warm_frames := clampi(int(spec.get("warm_up_frames", 0)), 0, 600)
 			for _wf in warm_frames:
-				_simulate_chain_once(skel, chain, 1.0 / float(maxi(1, int(spec.get("target_framerate", 60)))), Vector3.ZERO, Quaternion.IDENTITY, inv_skel_rot, false)
+				_simulate_chain_once(skel, chain, initial_step_dt, Vector3.ZERO, Quaternion.IDENTITY, inv_skel_rot, false)
 
 		_simulate_chain_once(skel, chain, step_dt, move_vec_skel, move_rot_skel, inv_skel_rot, teleported)
 		_apply_chain_result(skel, chain, alpha)
@@ -826,7 +854,7 @@ func _adjust_by_bone_constraints(chain: Dictionary, step_dt: float) -> void:
 			b2.location = Vector3(b2.location) - corr * w2
 		bc.lambda = prev_lambda + d_lambda
 
-func _apply_bridge_dummy_collisions(chain: Dictionary, bone_radius: float, limits: Array[Dictionary], prev_planes: Dictionary) -> void:
+func _apply_bridge_dummy_collisions(chain: Dictionary, bone_radius: float, radius_curve: Array, limits: Array[Dictionary], prev_planes: Dictionary) -> void:
 	var spec: Dictionary = chain.spec
 	var subdiv := clampi(int(spec.get("bone_constraint_subdivision_count", 0)), 0, 10)
 	var fb_scale := clampf(float(spec.get("bone_constraint_subdivision_feedback_scale", 1.0)), 0.0, 2.0)
@@ -856,7 +884,9 @@ func _apply_bridge_dummy_collisions(chain: Dictionary, bone_radius: float, limit
 		for s in range(1, subdiv + 1):
 			var alpha_t := float(s) / float(subdiv + 1)
 			var proxy_pos := p1.lerp(p2, alpha_t)
-			var pushed := _adjust_by_limits(proxy_pos, proxy_pos, bone_radius, limits, prev_planes)
+			var proxy_rate := lerpf(float(bones[i1].get("length_rate", 0.0)), float(bones[i2].get("length_rate", 0.0)), alpha_t)
+			var proxy_radius := bone_radius * _sample_length_curve(radius_curve, proxy_rate)
+			var pushed := _adjust_by_limits(proxy_pos, proxy_pos, proxy_radius, limits, prev_planes)
 			var delta := pushed - proxy_pos
 			if delta.length_squared() > EPS * EPS:
 				var w1 := 1.0 - alpha_t
@@ -895,6 +925,7 @@ func _simulate_chain_once(
 	var world_damp_loc := clampf(float(spec.get("world_damping_location", 0.8)), 0.0, 1.0)
 	var world_damp_rot := clampf(float(spec.get("world_damping_rotation", 0.8)), 0.0, 1.0)
 	var bone_radius := maxf(0.0, float(spec.get("radius", 0.03)))
+	var radius_curve: Array = spec.get("radius_by_length", []) if spec.get("radius_by_length") is Array else []
 	var limit_angle_deg := clampf(float(spec.get("limit_angle", 0.0)) * global_limit_angle_scale, 0.0, 180.0)
 
 	var gravity_world: Vector3 = global_gravity_override if global_gravity_override_enabled else Vector3(spec.get("gravity", Vector3(0.0, -9.8, 0.0)))
@@ -955,8 +986,9 @@ func _simulate_chain_once(
 		var b: Dictionary = bones[i]
 		if int(b.parent_idx) < 0:
 			continue
-		b.location = _adjust_by_limits(Vector3(b.location), Vector3(b.prev_location), bone_radius, limits, prev_planes)
-	_apply_bridge_dummy_collisions(chain, bone_radius, limits, prev_planes)
+		var per_bone_radius := bone_radius * _sample_length_curve(radius_curve, float(b.get("length_rate", 0.0)))
+		b.location = _adjust_by_limits(Vector3(b.location), Vector3(b.prev_location), per_bone_radius, limits, prev_planes)
+	_apply_bridge_dummy_collisions(chain, bone_radius, radius_curve, limits, prev_planes)
 
 	# Pass 2c: XPBD Bone Constraints (After Collision)
 	var iters_after := clampi(int(spec.get("bone_constraint_iterations_after_collision", 1)), 0, 16)
