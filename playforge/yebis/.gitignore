@@ -1,0 +1,10 @@
+.godot/
+*.apk
+*.aab
+results/
+demo/npr/private/
+__pycache__/
+*.pyc
+*.sqlite3*
+docs/npr/catalog.*.translation
+docs/npr/catalog.csv.import

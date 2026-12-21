@@ -1,0 +1,407 @@
+{
+  "MarketplaceSamples|1MyLookDev": [
+    "조건부",
+    "소",
+    "룩 개발 비교 무대로 회색 구와 피부 재질을 배치하고 중립광에서 기준색이 유지되는지 확인하세요."
+  ],
+  "AssetPacks|2D_HomingMissile + Maps": [
+    "부적합",
+    "소",
+    "무기 또는 무기 애니메이션 중심 자료로 NPR 렌더링 연구 범위와 직접 관련이 없어 보류한다. 현 단계에서는 포팅이나 성능 검토 대상에서 제외한다."
+  ],
+  "MarketplaceSamples|2DGraveyardPackHandcraftedArt": [
+    "부적합",
+    "소",
+    "'2DGraveyardPackHandcraftedArt'은  2D 일러스트 중심이라 3D Godot NPR 셰이딩 시험과 직접성이 낮다. 2D 합성이나 배경 스타일 참고가 필요할 때만 재검토한다."
+  ],
+  "AssetPacks|3D_LOW_POLY_FarmAnimalPack": [
+    "조건부",
+    "대",
+    "'3D_LOW_POLY_FarmAnimalPack'은 LowPolyFarmAnimals.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "AssetPacks|3D_LOWPOLY_GoatSheep": [
+    "조건부",
+    "대",
+    "'3D_LOWPOLY_GoatSheep'은 LowPolyFarmAnimals.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|_SHADERSOURCE": [
+    "조건부",
+    "소",
+    "노멀·색상·마스크 입력을 추려 공통 셰이더로 분리할 수 있는지 검토하세요. UE 전용 함수에 의존하는 효과는 후순위입니다."
+  ],
+  "MarketplaceSamples|A_Surface_Footstep": [
+    "조건부",
+    "소",
+    "바닥별 발자국을 알파 컷 스프라이트로 단순화하고 화면에 동시에 남는 개수를 제한하세요."
+  ],
+  "MarketplaceSamples|AbilityPack-TimeAndSpace": [
+    "조건부",
+    "소",
+    "시간·공간 연출의 왜곡 효과는 화면 복사 비용이 커질 수 있습니다. 캐릭터 주변에만 적용하는 방식을 먼저 검토하세요."
+  ],
+  "AssetPacks|ADC_Component": [
+    "조건부",
+    "중",
+    "'ADC_Component'의 Showcase.umap | Showcase1.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "AssetPacks|Advanced_Light_Pack": [
+    "조건부",
+    "중",
+    "'Advanced_Light_Pack'의 ShowCase_Blueprint.umap | ShowCase_Day.umap | ShowCase_IES.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "AssetPacks|AdvancedAssetsTool": [
+    "조건부",
+    "중",
+    "'AdvancedAssetsTool'의 Showcase.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "AssetPacks|AdvancedAudioVisualizers": [
+    "조건부",
+    "소",
+    "오디오 반응형 재질이 필요할 때 소수의 주파수 대역만 묶어 셰이더로 전달하고 갱신 비용을 확인하세요."
+  ],
+  "AssetPacks|AdvancedDecal": [
+    "조건부",
+    "중",
+    "'AdvancedDecal'의 MAP_ExampleMap.umap | T_BakedDecal_Color.exr | T_BakedDecal_MSR.exr 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "AssetPacks|AdvancedDialogueSystem + MDL": [
+    "조건부",
+    "소",
+    "대화 시스템 전체 이식은 보류하세요. 얼굴 근접 카메라와 표정 전환만 분리하면 피부·눈 검증에 유용합니다."
+  ],
+  "AssetPacks|AdvancedRenamerTool": [
+    "조건부",
+    "소",
+    "런타임 도입은 제외하고 일괄 이름 변경 규칙을 Godot 재질 슬롯 매핑 도구에 응용하세요."
+  ],
+  "AssetPacks|AdvancedRifleAnimPack": [
+    "부적합",
+    "소",
+    "무기 또는 무기 애니메이션 중심 자료로 NPR 렌더링 연구 범위와 직접 관련이 없어 보류한다. 현 단계에서는 포팅이나 성능 검토 대상에서 제외한다."
+  ],
+  "AssetPacks|AdvancedSaveSystem": [
+    "조건부",
+    "소",
+    "저장 시스템 전체 이식은 보류하세요. 품질 프리셋은 ConfigFile로 저장하고 다시 실행했을 때 값이 유지되는지 확인하세요."
+  ],
+  "AssetPacks|AdvRockPack": [
+    "조건부",
+    "대",
+    "'AdvRockPack'은 L_Rock_Cave_Deco1.umap | L_Rock_Cave_Deco2.umap | L_Rock_Cave_Deco3.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|AnimalVarietyPack": [
+    "조건부",
+    "대",
+    "'AnimalVarietyPack'은 Overview.umap | Overview.umap | Overview.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "AssetPacks|APSV2": [
+    "조건부",
+    "중",
+    "'APSV2'은 예제 L_MultiplayerDemo.umap | L_SingleDemo.umap 기준으로 NPR 직접 기능이 불분명해 실제 텍스처·재질을 먼저 확인해야 한다. 필요한 메시·텍스처만 Godot로 옮겨 스타일화 명암과 외곽선을 적용하고 저사양 기기에서 프레임·메모리를 검증한다."
+  ],
+  "MarketplaceSamples|Asian_town": [
+    "조건부",
+    "대",
+    "'Asian_town'은 L_Assets.umap | L_Showcase_map.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "AssetPacks|BlinkAndDashVFX": [
+    "조건부",
+    "중",
+    "'BlinkAndDashVFX'의 Overview.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "MarketplaceSamples|BungeeMan": [
+    "조건부",
+    "소",
+    "골격과 스킨 가중치를 확인한 뒤 변형이 큰 포즈에서 외곽선 이음새를 검증하는 데 쓰세요."
+  ],
+  "AssetPacks|Cartoon_Essentials_SFX": [
+    "조건부",
+    "대",
+    "'Cartoon_Essentials_SFX'은 표본 파일 없음 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "AssetPacks|CarToon_SportConvert": [
+    "조건부",
+    "대",
+    "'CarToon_SportConvert'은 map_CT_SportConvert.umap | T_UI_widget_keys.png 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "AssetPacks|CarToon_Truck": [
+    "조건부",
+    "대",
+    "'CarToon_Truck'은 map_CT_Truck.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|ChameleonDemo": [
+    "조건부",
+    "중",
+    "'ChameleonDemo'의 ChameleonDemoHall.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "AssetPacks|Cities_Towns_and_Locations": [
+    "조건부",
+    "대",
+    "'Cities_Towns_and_Locations'은 표본 파일 없음 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "AssetPacks|CoinPickUp": [
+    "조건부",
+    "소",
+    "픽업 강조는 회전 메시와 발광 한 겹으로 구성하고 작은 화면에서 광택이 형태를 가리지 않는지 비교하세요."
+  ],
+  "MarketplaceSamples|Crystal_cave": [
+    "조건부",
+    "대",
+    "'Crystal_cave'은 L_assets.umap | L_showcase_map.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|CSC": [
+    "조건부",
+    "중",
+    "'CSC'의 Demo.umap | Overview.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "MarketplaceSamples|EF_Lewis": [
+    "조건부",
+    "중",
+    "'EF_Lewis'은 예제 DemoMap.umap | DemoMap2.umap | Overview.umap 기준으로 NPR 직접 기능이 불분명해 실제 텍스처·재질을 먼저 확인해야 한다. 필요한 메시·텍스처만 Godot로 옮겨 스타일화 명암과 외곽선을 적용하고 저사양 기기에서 프레임·메모리를 검증한다."
+  ],
+  "MarketplaceSamples|F1LevelEditor": [
+    "조건부",
+    "소",
+    "런타임 레벨 편집기 이식은 보류하고 비교 장면 배치와 카메라 위치 저장만 편집 도구로 분리하세요."
+  ],
+  "MarketplaceSamples|Fantastic_Village_Pack": [
+    "조건부",
+    "대",
+    "'Fantastic_Village_Pack'은 map_village_day.umap | map_village_night.umap | map_village_overview.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|FantasyOrchestral": [
+    "조건부",
+    "소",
+    "음악은 재질 검증과 직접 관련이 없어 후순위입니다. 쇼케이스에 쓰려면 스트리밍 메모리와 루프 경계를 확인하세요."
+  ],
+  "AssetPacks|FieldOfVision": [
+    "조건부",
+    "중",
+    "'FieldOfVision'의 DemoMap.umap | PPDemoMap.umap | ShowRoom.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "MarketplaceSamples|Flowers_and_Plants_Nature_Pack": [
+    "조건부",
+    "대",
+    "'Flowers_and_Plants_Nature_Pack'은 Demo_Lumen.umap | Overview.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|FogGradients": [
+    "조건부",
+    "중",
+    "'FogGradients'의 ExampleMap.umap | ExampleMap_LargeMap.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "MarketplaceSamples|Food_Pack_01": [
+    "조건부",
+    "대",
+    "'Food_Pack_01'은 Overview.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|FPPTemplate": [
+    "조건부",
+    "소",
+    "1인칭 장면의 근접 물체가 화면을 크게 차지할 때 외곽선 두께가 과장되는지 확인하는 용도로 한정하세요."
+  ],
+  "MarketplaceSamples|FPS_Assault_Pack": [
+    "부적합",
+    "소",
+    "무기 또는 무기 애니메이션 중심 자료로 NPR 렌더링 연구 범위와 직접 관련이 없어 보류한다. 현 단계에서는 포팅이나 성능 검토 대상에서 제외한다."
+  ],
+  "MarketplaceSamples|FPS_Weapon_Bundle": [
+    "부적합",
+    "소",
+    "무기 또는 무기 애니메이션 중심 자료로 NPR 렌더링 연구 범위와 직접 관련이 없어 보류한다. 현 단계에서는 포팅이나 성능 검토 대상에서 제외한다."
+  ],
+  "MarketplaceSamples|FXVarietyPack": [
+    "조건부",
+    "중",
+    "'FXVarietyPack'의 Overview.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "AssetPacks|HSVColorPicker": [
+    "조건부",
+    "소",
+    "램프 편집은 내장 컬러 피커를 활용하고 HSV 변경 후 선형색과 표시색 간 변환 오차를 확인하세요."
+  ],
+  "MarketplaceSamples|IceCool": [
+    "조건부",
+    "중",
+    "'IceCool'의 IceMap.umap | GeneratorMap.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "MarketplaceSamples|Isometric-Interiors": [
+    "조건부",
+    "대",
+    "'Isometric-Interiors'은 Map_1.umap | Map_2.umap | Map_3.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|Kobo_Dungeon": [
+    "조건부",
+    "대",
+    "'Kobo_Dungeon'은 L-Dungeon.umap | L-Overview.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|Kobo_ForestVillage": [
+    "조건부",
+    "대",
+    "'Kobo_ForestVillage'은 L-Demo.umap | L-Overview.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|LightProfilePack": [
+    "조건부",
+    "중",
+    "'LightProfilePack'의 Overview.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "MarketplaceSamples|Low_Poly_Viking_Interiors": [
+    "조건부",
+    "대",
+    "'Low_Poly_Viking_Interiors'은 Map_01_Interior.umap | Map_02_Interior.umap | Map_03_Interior.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "AssetPacks|LowPoly_Environments": [
+    "조건부",
+    "대",
+    "'LowPoly_Environments'은 DemoMap.umap | assets.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|LPSDeluxe2TropicalEnvironment": [
+    "조건부",
+    "대",
+    "'LPSDeluxe2TropicalEnvironment'은 DemoMap.umap | OverviewMap.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|LSS_LoadingScreenSystem": [
+    "조건부",
+    "소",
+    "로딩 미니게임은 후순위입니다. 최초 셰이더 준비 시 진행률 표시가 멈추지 않는지만 검증하세요."
+  ],
+  "MarketplaceSamples|MedievalDungeon": [
+    "조건부",
+    "대",
+    "'MedievalDungeon'은 Demonstration.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|MenuBuilderCarousel": [
+    "조건부",
+    "소",
+    "회전 진열대는 선택 모델과 양옆만 유지해 메모리를 제한하고 터치 이동 중 프레임 시간을 확인하세요."
+  ],
+  "AssetPacks|Minimap": [
+    "조건부",
+    "소",
+    "별도 카메라를 매 프레임 렌더링하면 장면 비용이 중복됩니다. 정적 지도에 아이콘만 갱신하는 안을 우선하세요."
+  ],
+  "MarketplaceSamples|MonsterForSurvivalGame": [
+    "조건부",
+    "대",
+    "'MonsterForSurvivalGame'은 BeholderAnimShowcase_MP.umap | CactusAnimShowcase_MP.umap | ChestMonsterAnimShowcase_MP.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|Orasot_Bundle": [
+    "조건부",
+    "대",
+    "'Orasot_Bundle'은 M_5_Bioms_Showcase.umap | M_Global_Overview.umap | M_LowPoly2_Showcase.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|PalaceHall": [
+    "조건부",
+    "대",
+    "'PalaceHall'은 Level_PalaceHall_Demo.umap | Level_PalaceHall_Demo_WithLumen.umap | Level_PalaceHall_Overview.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|Platformer": [
+    "조건부",
+    "대",
+    "'Platformer'은 Example_map_01.umap | OverView.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|ProceduralNaturePack": [
+    "조건부",
+    "대",
+    "'ProceduralNaturePack'은 Assets_Overview.umap | Demo_Scene.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|QuadrapedCreatures": [
+    "조건부",
+    "대",
+    "'QuadrapedCreatures'은 Overview.umap | Overview.umap | Overview.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "AssetPacks|RagdollAndGetup": [
+    "조건부",
+    "중",
+    "'RagdollAndGetup'은 예제 DemoMap.umap 기준으로 NPR 직접 기능이 불분명해 실제 텍스처·재질을 먼저 확인해야 한다. 필요한 메시·텍스처만 Godot로 옮겨 스타일화 명암과 외곽선을 적용하고 저사양 기기에서 프레임·메모리를 검증한다."
+  ],
+  "MarketplaceSamples|Retro_8Bit_Sounds": [
+    "조건부",
+    "소",
+    "효과음은 후순위입니다. 룩 전환 피드백으로 시험할 경우 동시 재생을 제한하고 빠른 전환에서 소리가 겹치는지 확인하세요."
+  ],
+  "AssetPacks|RunesSystem": [
+    "조건부",
+    "소",
+    "룬 진행 막대 텍스처를 2D 마스크로 검토하고 색보정 전후에도 진행량이 구분되는지 확인하세요."
+  ],
+  "MarketplaceSamples|RunesSystem": [
+    "조건부",
+    "소",
+    "AssetPacks의 동명 자료와 진행 막대 텍스처를 대조해 중복을 제거한 뒤 투명 경계를 확인하세요."
+  ],
+  "MarketplaceSamples|sA_PickupSet_1": [
+    "조건부",
+    "소",
+    "빔과 노이즈 PNG를 저해상도 발광 효과로 조합하고 아이템이 겹칠 때 투명 픽셀과 블룸 비용을 따로 측정하세요."
+  ],
+  "MarketplaceSamples|SampleLevel": [
+    "조건부",
+    "소",
+    "Infiltrator 전체 대신 실내 역광 구간만 재구성해 자동 노출과 실루엣을 비교하세요."
+  ],
+  "MarketplaceSamples|SCK_Casual01": [
+    "조건부",
+    "중",
+    "'SCK_Casual01'의 ThirdPersonExampleMap.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "MarketplaceSamples|Seaside_Town": [
+    "조건부",
+    "대",
+    "'Seaside_Town'은 Demonstration.umap | Overview.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|ShantyTown": [
+    "조건부",
+    "대",
+    "'ShantyTown'은 Demo_Map.umap | Overview.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|SkeletonCrew": [
+    "조건부",
+    "소",
+    "캐릭터 관절과 얇은 부위가 외곽선으로 뭉치는지 먼저 확인한 뒤 원거리용 단순 재질을 결정하세요."
+  ],
+  "MarketplaceSamples|SKnight_modular": [
+    "조건부",
+    "대",
+    "'SKnight_modular'은 Showcase.umap | Skeleton_Base.umap | SKnight_01.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|StylizedWinterCity": [
+    "조건부",
+    "대",
+    "'StylizedWinterCity'은 DemoScene.umap | PreviewScene.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "MarketplaceSamples|TextureMax": [
+    "조건부",
+    "중",
+    "'TextureMax'의 Overview_GrungeDecals.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "MarketplaceSamples|TheVagrant": [
+    "조건부",
+    "대",
+    "'TheVagrant'은 Ch01_Plain_Openfield.umap | Ch01_Plain_Openfield_Bossroad.umap | Ch01_RoomOfLucia.umap 예제의 환경·캐릭터·소품 구성이 NPR 평면 색면과 실루엣, 거리별 명도 분리에 참고될 수 있다. 대표 장면과 소품만 추려 텍스처 해상도·드로콜·투명 오버드로를 모바일 기기에서 확인한다."
+  ],
+  "AssetPacks|TM": [
+    "조건부",
+    "중",
+    "'TM'은 예제 Map_AMM_Props.umap 기준으로 NPR 직접 기능이 불분명해 실제 텍스처·재질을 먼저 확인해야 한다. 필요한 메시·텍스처만 Godot로 옮겨 스타일화 명암과 외곽선을 적용하고 저사양 기기에서 프레임·메모리를 검증한다."
+  ],
+  "MarketplaceSamples|TwinmotionMaterials": [
+    "조건부",
+    "중",
+    "'TwinmotionMaterials'의 Museum.umap | Showcase.umap | Brick.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "MarketplaceSamples|Vis": [
+    "조건부",
+    "중",
+    "'Vis'은 예제 visAI-logo-trans.png | VisAI_HideAndSeek_ExampleMap.umap | Woodcutter_ExampleMap.umap 기준으로 NPR 직접 기능이 불분명해 실제 텍스처·재질을 먼저 확인해야 한다. 필요한 메시·텍스처만 Godot로 옮겨 스타일화 명암과 외곽선을 적용하고 저사양 기기에서 프레임·메모리를 검증한다."
+  ],
+  "MarketplaceSamples|WarpsPack": [
+    "조건부",
+    "중",
+    "'WarpsPack'의 Warps.umap 샘플은 재질·조명·효과 색 처리로 NPR 톤과 윤곽 아이디어를 얻을 여지가 있다. 엔진 전용 기능은 Godot 셰이더로 단순화하고 전체 화면 패스와 투명 효과 비용을 모바일에서 확인한다."
+  ],
+  "MarketplaceSamples|Weapon_Pack": [
+    "부적합",
+    "소",
+    "무기 또는 무기 애니메이션 중심 자료로 NPR 렌더링 연구 범위와 직접 관련이 없어 보류한다. 현 단계에서는 포팅이나 성능 검토 대상에서 제외한다."
+  ]
+}
