@@ -1391,7 +1391,8 @@ void pbJoltWorld::addRevoluteJoint(pbRevoluteJointDesc& desc)
 	{
 		c->GetMotorSettings().SetTorqueLimit(desc.mMaxForce);
 		c->SetMotorState(JPH::EMotorState::Velocity);
-		c->SetTargetAngularVelocity(desc.mTargetVelocity);
+		// Match pbWorld convention (pbHavok2025World & pbBullet276World): +mTargetVelocity drives (omega_1 - omega_2) . axis
+		c->SetTargetAngularVelocity(-desc.mTargetVelocity);
 	}
 	mPhysicsSystem->AddConstraint(c);
 	mConstraints.push_back({ c, b1->getBodyId(), b2->getBodyId() });

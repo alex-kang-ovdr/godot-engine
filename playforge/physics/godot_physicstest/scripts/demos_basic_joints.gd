@@ -325,7 +325,7 @@ const JANSEN_K := 61.9
 const JANSEN_L := 7.8
 const JANSEN_M := 15.0
 const JANSEN_SCALE := 0.035
-const JANSEN_OMEGA := -2.0
+const JANSEN_OMEGA := -1.8
 
 
 static func _jansen_circle_intersect(p0: Vector2, r0: float, p1: Vector2, r1: float, sgn: float) -> Vector2:
@@ -356,7 +356,7 @@ static func _jansen_solve_leg(theta: float, dir: float) -> Dictionary:
 
 static func _build_92_theo_jansen_strandbeest(b) -> void:
 	b.set_gravity(9.81)
-	var mu := 0.85
+	var mu := 0.72
 	var rest := 0.02
 	# Ground (layer=1, mask=1 so only FootTri on layer=2/mask=1 collides with ground; upper links mask=0)
 	var gs = b._make_box_shape(Vector3(80.0, 0.5, 30.0))
@@ -393,7 +393,7 @@ static func _build_92_theo_jansen_strandbeest(b) -> void:
 		var xf := Transform3D(Basis(Vector3.BACK, ang), Vector3(mid.x, origin_y + mid.y, z_pos))
 		var mask_bits := 1 if ground_contact else 0
 		var f_mu := mu if ground_contact else 0.0
-		var idx: int = b._add_body(shp, xf, true, mass, b.SHAPE_BOX, Vector3(hx * 2.0, hy * 2.0, hz * 2.0), col, f_mu, rest, 0.10, 0.30, 2, mask_bits)
+		var idx: int = b._add_body(shp, xf, true, mass, b.SHAPE_BOX, Vector3(hx * 2.0, hy * 2.0, hz * 2.0), col, f_mu, rest, 0.10, 0.35, 2, mask_bits)
 		return b.body_rids[idx]
 
 	var make_triangle := func(v0: Vector2, v1: Vector2, v2: Vector2, z_pos: float, hy: float, hz: float, mass: float, col: Color, ground_contact: bool) -> RID:
@@ -430,7 +430,7 @@ static func _build_92_theo_jansen_strandbeest(b) -> void:
 		var xf := Transform3D(Basis.IDENTITY, Vector3(centroid.x, origin_y + centroid.y, z_pos))
 		var mask_bits := 1 if ground_contact else 0
 		var f_mu := mu if ground_contact else 0.0
-		var idx: int = b._add_compound_body(specs, xf, true, mass, f_mu, rest, 0.10, 0.30, false, 2, mask_bits)
+		var idx: int = b._add_compound_body(specs, xf, true, mass, f_mu, rest, 0.10, 0.35, false, 2, mask_bits)
 		return b.body_rids[idx]
 
 	# Chassis rigid body (encodes Holy Numbers a=38.0 and l=7.8)
@@ -438,7 +438,7 @@ static func _build_92_theo_jansen_strandbeest(b) -> void:
 	var ch_idx: int = b._add_body(
 		b._make_box_shape(ch_he),
 		Transform3D(Basis.IDENTITY, Vector3(0.0, origin_y - 0.5 * JANSEN_L * JANSEN_SCALE, 0.0)),
-		true, 14.0, b.SHAPE_BOX, ch_he * 2.0, col_chassis, 0.0, rest, 0.10, 0.30, 2, 0
+		true, 16.0, b.SHAPE_BOX, ch_he * 2.0, col_chassis, 0.0, rest, 0.10, 0.30, 2, 0
 	)
 	var chassis_rid: RID = b.body_rids[ch_idx]
 	var crank_rids: Array[RID] = []
@@ -459,15 +459,15 @@ static func _build_92_theo_jansen_strandbeest(b) -> void:
 			var n := _jansen_solve_leg(th, dir)
 
 			# Upper rigid box-triangle A-B-C (Holy Numbers b=41.5, d=40.1, e=55.8)
-			var upper_rid: RID = make_triangle.call(n.A, n.B, n.C, z_leg, bar_hy, bar_hz, 2.4, col_upper, false)
-			# Lower rocker box c (A->D, Holy Number c=39.3)
-			var c_rid: RID     = make_bar.call(n.A, n.D, z_leg, bar_hy, bar_hz, 1.2, col_upper, false)
+			var upper_rid: RID = make_triangle.call(n.A, n.B, n.C, z_leg, bar_hy, bar_hz, 2.6, col_upper, false)
+			# Lower rocker box c (A->D, Holy Number c=39.3), wider cross-section for high torsional inertia
+			var c_rid: RID     = make_bar.call(n.A, n.D, z_leg, 0.115, 0.140, 2.6, col_upper, false)
 			# Lower rigid foot box-triangle D-E-F (Holy Numbers g=36.7, h=65.7, i=49.0) with ground friction
-			var foot_rid: RID  = make_triangle.call(n.D, n.E, n.F, z_leg, bar_hy, bar_hz, 2.6, col_lower, true)
+			var foot_rid: RID  = make_triangle.call(n.D, n.E, n.F, z_leg, 0.080, 0.080, 1.6, col_lower, true)
 			# 3 coupler box rods: j (P->B, 50.0), k (P->D, 61.9), f (C->E, 39.4)
-			var j_rid: RID     = make_bar.call(n.P, n.B, z_leg, bar_hy, bar_hz, 1.0, col_coupler, false)
-			var k_rid: RID     = make_bar.call(n.P, n.D, z_leg, bar_hy, bar_hz, 1.0, col_coupler, false)
-			var f_rid: RID     = make_bar.call(n.C, n.E, z_leg, bar_hy, bar_hz, 1.0, col_rodf,    false)
+			var j_rid: RID     = make_bar.call(n.P, n.B, z_leg, bar_hy, bar_hz, 1.2, col_coupler, false)
+			var k_rid: RID     = make_bar.call(n.P, n.D, z_leg, bar_hy, bar_hz, 1.2, col_coupler, false)
+			var f_rid: RID     = make_bar.call(n.C, n.E, z_leg, bar_hy, bar_hz, 1.2, col_rodf,    false)
 
 			var a3 := Vector3(n.A.x, origin_y + n.A.y, z_leg)
 			var p3 := Vector3(n.P.x, origin_y + n.P.y, z_leg)
@@ -530,11 +530,11 @@ static func _step_92_theo_jansen_strandbeest(b, _tick: int) -> void:
 
 	for i in range(crank_rids.size()):
 		var err_w := JANSEN_OMEGA - rel_omegas[i]
-		var ti := clampf(float(tau_i[i]) + 180.0 * err_w * dt, -165.0, 165.0)
+		var ti := clampf(float(tau_i[i]) + 180.0 * err_w * dt, -150.0, 150.0)
 		tau_i[i] = ti
 		var sync_err := wrapf((mean_base + float(phases[i])) - raw_angs[i], -PI, PI)
 		# Smooth PI velocity motor + zero-sum phase lock (within dt=1/60s stability bound & righting moment)
-		var tau := clampf(ti + 12.0 * err_w + 40.0 * sync_err, -185.0, 185.0)
+		var tau := clampf(ti + 12.0 * err_w + 40.0 * sync_err, -180.0, 180.0)
 		var imp := z_ax * (tau * dt)
 		ps.body_apply_torque_impulse(crank_rids[i], imp)
 		ps.body_apply_torque_impulse(chassis_rid, -imp)

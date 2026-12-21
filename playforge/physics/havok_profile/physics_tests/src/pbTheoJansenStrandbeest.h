@@ -96,7 +96,7 @@ public:
 		static float sColRodF[4]    = { 0.22f, 0.82f, 0.46f, 1.0f };
 		static float sColLower[4]   = { 0.88f, 0.32f, 0.26f, 1.0f };
 
-		const float kCoulombFriction = 0.85f;
+		const float kCoulombFriction = 0.72f;
 		const float kRestitution = 0.02f;
 
 		// 1. Static ground plane with Coulomb friction
@@ -157,8 +157,8 @@ public:
 			bd.mMass = mass;
 			bd.mPosition = pbVector( cx, cy, zPos );
 			bd.mOrientation = pbMatRotationZ( angle );
-			bd.mLinearDamping = 0.12f;
-			bd.mAngularDamping = 0.45f;
+			bd.mLinearDamping = 0.10f;
+			bd.mAngularDamping = 0.35f;
 			bd.mpShape = pShape;
 
 			pbBody* pBody = mpWorld->createBody( bd );
@@ -215,7 +215,7 @@ public:
 			bd.mMass = mass;
 			bd.mPosition = pbVector( centroid.x, kOriginY + centroid.y, zPos );
 			bd.mLinearDamping = 0.10f;
-			bd.mAngularDamping = 0.30f;
+			bd.mAngularDamping = 0.35f;
 			bd.mpShape = pComp;
 
 			pbBody* pBody = mpWorld->createBody( bd );
@@ -259,7 +259,7 @@ public:
 			pChassisShape->setUserData( sColChassis );
 
 			pbBodyDesc cd;
-			cd.mMass = 14.0f;
+			cd.mMass = 16.0f;
 			cd.mPosition = pbVector( 0.0f, kOriginY - 0.5f * kHolyL * kScale, 0.0f );
 			cd.mLinearDamping = 0.10f;
 			cd.mAngularDamping = 0.30f;
@@ -273,8 +273,10 @@ public:
 		}
 
 		// 3. Build 4 phased crank stations x 2 opposing legs (8 legs total)
-		const float kCrankOmega = -2.0f; // CW rotation -> flat bottom stroke pushes -X -> walks +X
-		const float kCrankMaxTorque = 220.0f;
+		// Unified pbWorld convention: +mTargetVelocity drives (omega_body1 - omega_body2).Z > 0
+		// -> crank rotates CW (-1.8 rad/s) relative to chassis -> flat bottom stroke pushes -X -> walks +X
+		const float kCrankOmega = 1.8f;
+		const float kCrankMaxTorque = 180.0f;
 
 		for ( int s = 0; s < 4; ++s )
 		{
@@ -294,16 +296,18 @@ public:
 				const float zLeg = zStation + zMirror * ( ( side == 0 ) ? -0.20f : 0.20f );
 				const LegNodes2D n = solveLeg2D( theta, dir );
 
+				// Decreasing mass/inertia down the load path (Chassis 16 -> LinkC 2.6 -> FootTri 1.6)
+				// eliminates torsional flutter at Hinge(LinkC, FootTri, D) on 4-iteration solvers.
 				// Upper rigid box-triangle A-B-C (Holy Numbers b=41.5, d=40.1, e=55.8)
-				pbBody* pUpperTri = createTriangle( n.A, n.B, n.C, zLeg, kBarHalfY, kBarHalfZ, 2.4f, sColUpper, false );
-				// Lower rocker box c (A->D, Holy Number c=39.3)
-				pbBody* pLinkC    = createBar( n.A, n.D, zLeg, kBarHalfY, kBarHalfZ, 1.2f, sColUpper, false );
+				pbBody* pUpperTri = createTriangle( n.A, n.B, n.C, zLeg, kBarHalfY, kBarHalfZ, 2.6f, sColUpper, false );
+				// Lower rocker box c (A->D, Holy Number c=39.3), wider cross-section for high torsional inertia
+				pbBody* pLinkC    = createBar( n.A, n.D, zLeg, 0.115f, 0.140f, 2.6f, sColUpper, false );
 				// Lower rigid foot box-triangle D-E-F (Holy Numbers g=36.7, h=65.7, i=49.0) with ground Coulomb friction
-				pbBody* pFootTri  = createTriangle( n.D, n.E, n.F, zLeg, kBarHalfY, kBarHalfZ, 2.6f, sColLower, true );
+				pbBody* pFootTri  = createTriangle( n.D, n.E, n.F, zLeg, 0.080f, 0.080f, 1.6f, sColLower, true );
 				// 3 coupler box rods: j (P->B, 50.0), k (P->D, 61.9), f (C->E, 39.4)
-				pbBody* pLinkJ    = createBar( n.P, n.B, zLeg, kBarHalfY, kBarHalfZ, 1.0f, sColCoupler, false );
-				pbBody* pLinkK    = createBar( n.P, n.D, zLeg, kBarHalfY, kBarHalfZ, 1.0f, sColCoupler, false );
-				pbBody* pLinkF    = createBar( n.C, n.E, zLeg, kBarHalfY, kBarHalfZ, 1.0f, sColRodF,    false );
+				pbBody* pLinkJ    = createBar( n.P, n.B, zLeg, kBarHalfY, kBarHalfZ, 1.2f, sColCoupler, false );
+				pbBody* pLinkK    = createBar( n.P, n.D, zLeg, kBarHalfY, kBarHalfZ, 1.2f, sColCoupler, false );
+				pbBody* pLinkF    = createBar( n.C, n.E, zLeg, kBarHalfY, kBarHalfZ, 1.2f, sColRodF,    false );
 
 				// 3 Revolute (Hinge) joints per leg keep the primary skeleton strictly planar
 				addHinge( pChassis, pUpperTri, n.A, zLeg );

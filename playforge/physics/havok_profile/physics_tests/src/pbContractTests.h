@@ -431,11 +431,30 @@ static inline int runPhysicsContractSuite(
 		pbWorld* w = createWorldFn(threads);
 		pbTheoJansenStrandbeest* demo = new pbTheoJansenStrandbeest(w, false);
 		pbVector p0; demo->getChassisBody()->getPosition(p0);
-		for (int f = 0; f < 180; ++f) demo->step(kDt);
-		pbVector p1; demo->getChassisBody()->getPosition(p1);
-		int nans = 0;
-		float maxLinkDist = 0.0f;
 		const auto& bodies = demo->getAllBodies();
+		std::vector<float> initZ(bodies.size(), 0.0f);
+		for (size_t i = 1; i < bodies.size(); ++i) {
+			pbVector bp; bodies[i]->getPosition(bp);
+			initZ[i] = bp.z - p0.z;
+		}
+		int nans = 0;
+		float maxZDrift = 0.0f;
+		for (int f = 0; f < 600; ++f) {
+			demo->step(kDt);
+			if ((f + 1) % 10 == 0 || f == 599) {
+				pbVector pCh; demo->getChassisBody()->getPosition(pCh);
+				pbMatrix Rch; demo->getChassisBody()->getOrientation(Rch);
+				if (!pbIsFiniteVec(pCh)) { ++nans; break; }
+				for (size_t i = 1; i < bodies.size(); ++i) {
+					pbVector bp; bodies[i]->getPosition(bp);
+					if (!pbIsFiniteVec(bp)) { ++nans; continue; }
+					const float dz = std::fabs(pbVecDot(bp - pCh, Rch.c3) - initZ[i]);
+					if (dz > maxZDrift) maxZDrift = dz;
+				}
+			}
+		}
+		pbVector p1; demo->getChassisBody()->getPosition(p1);
+		float maxLinkDist = 0.0f;
 		for (size_t i = 1; i < bodies.size(); ++i) {
 			pbVector bp; bodies[i]->getPosition(bp);
 			if (!pbIsFiniteVec(bp)) { ++nans; continue; }
@@ -443,9 +462,9 @@ static inline int runPhysicsContractSuite(
 			if (d > maxLinkDist) maxLinkDist = d;
 		}
 		const float walkDx = p1.x - p0.x;
-		const bool ok = (nans == 0) && pbIsFiniteVec(p1) && (std::fabs(walkDx) > 0.50f) && (p1.y > 2.40f) && (p1.y < 4.00f) && (maxLinkDist < 6.0f);
+		const bool ok = (nans == 0) && pbIsFiniteVec(p1) && (walkDx > 5.0f) && (p1.y > 2.50f) && (p1.y < 3.80f) && (maxLinkDist < 5.5f) && (maxZDrift < 0.40f);
 		addRes("C14", "Theo Jansen Strandbeest Walk", ok,
-			"dx=%+.2fm y=%.2fm maxR=%.2fm nans=%d (req |dx|>0.5, y in 2.4..4.0)", walkDx, p1.y, maxLinkDist, nans);
+			"dx=%+.2fm y=%.2fm maxR=%.2fm maxDz=%.2fm nans=%d (600f req dx>+5, dz<0.40)", walkDx, p1.y, maxLinkDist, maxZDrift, nans);
 		delete demo;
 		destroyWorldFn(w);
 	}
