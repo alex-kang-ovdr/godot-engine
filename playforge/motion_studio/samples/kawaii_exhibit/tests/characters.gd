@@ -22,6 +22,11 @@ func run() -> void:
 					quit(1)
 					return
 				var mod := subject.modifier
+				var embedded := Subject.Profile.new()
+				if Subject.Codec.extract_glb_json(path).get("extras", {}).has("kawaiiPhysicsChains"):
+					assert(embedded.read(path))
+					assert(embedded.chains().size() == mod.get_chain_count())
+					assert(embedded.chains()[0].root_bone == mod.modifier_specs[0].root_bone)
 				var info := mod.get_debug_chain_info()
 				var max_motion := 0.0
 				var max_error := 0.0

@@ -392,8 +392,7 @@ static func _normalize_modifier_entry(guid: String, raw: Dictionary, states: Arr
 		"bone_constraints": bone_constraints,
 	}
 
-## Parses any of the 3 modifier contracts. `known_states` (state name -> true, see
-## known_states_from_st) enables the `states` membership check.
+## Parses any of the 3 modifier contracts. Pass state names as keys to validate scopes.
 ## Result: modifiers (normalized Kawaii chains, evaluation order), passthrough (non-Kawaii typed
 ## records kept verbatim in `raw`), order (every record id in file order), errors (all problems).
 static func parse_document(doc: Dictionary, known_states: Dictionary = {}) -> Dictionary:
@@ -412,6 +411,10 @@ static func parse_document(doc: Dictionary, known_states: Dictionary = {}) -> Di
 	if doc.has("order") and not doc.order is Array:
 		result.error = "Expected an array of modifier IDs"
 		return result
+	for key in ["version", "schemaVersion"]:
+		if doc.has(key) and not (doc[key] is int or doc[key] is float):
+			result.error = "Invalid " + key
+			return result
 	# Format 1: UE MotionStudio v6 graph.modifiers.json
 	if str(doc.get("kind", "")) == "Modifiers" and doc.get("modifiers") is Dictionary:
 		var ver := int(doc.get("version", 0))
@@ -491,6 +494,11 @@ static func _validate_chain(raw: Dictionary) -> String:
 			"boneNames", "chainBones", "limits", "syncBones", "boneConstraints", "collidableBones"]:
 		if raw.has(key) and not raw[key] is Array:
 			return "Expected an array for " + key
+		for item in raw.get(key, []):
+			if key in ["limits", "syncBones", "boneConstraints"]:
+				if not item is Dictionary: return "Invalid record in " + key
+			elif not item is String:
+				return "Invalid bone name in " + key
 	for settings in [raw, raw.get("physicsSettings", {}), raw.get("physics", {})]:
 		if not settings is Dictionary:
 			return "Invalid physics settings"
@@ -667,7 +675,7 @@ static func extract_glb_json(glb_path: String) -> Dictionary:
 	if bytes.size() < 20:
 		return {}
 	var magic := bytes.decode_u32(0)
-	if magic != GLB_MAGIC:
+	if magic != GLB_MAGIC or bytes.decode_u32(4) != 2:
 		return {}
 	var chunk_len := int(bytes.decode_u32(12))
 	var chunk_type := bytes.decode_u32(16)

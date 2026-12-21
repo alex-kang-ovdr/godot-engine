@@ -63,6 +63,8 @@ func _debug_material() -> StandardMaterial3D:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.vertex_color_use_as_albedo = true
 	mat.no_depth_test = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.render_priority = 100
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return mat
 

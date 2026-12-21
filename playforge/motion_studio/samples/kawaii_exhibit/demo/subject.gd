@@ -37,7 +37,11 @@ func load_character(path: String, settings := "") -> String:
 	if header.is_empty():
 		return "Invalid GLB or JSON chunk exceeds 4 MiB"
 	for group in ["buffers", "images"]:
+		if not header.get(group, []) is Array:
+			return "Invalid GLB " + group
 		for entry in header.get(group, []):
+			if not entry is Dictionary:
+				return "Invalid GLB entry in " + group
 			if entry.has("uri") and not str(entry.uri).begins_with("data:"):
 				return "Use a self-contained GLB"
 	if settings.is_empty():
@@ -61,10 +65,9 @@ func load_character(path: String, settings := "") -> String:
 	if rigs.size() != 1:
 		return "Expected one Skeleton3D, found %d" % rigs.size()
 	skeleton = rigs[0]
-	for spec in profile.chains():
-		for bone in [spec.root_bone] + spec.additional_root_bones:
-			if skeleton.find_bone(bone) < 0:
-				return "Missing root bone: " + bone
+	var error := check_roots(profile)
+	if not error.is_empty():
+		return error
 	var players := model.find_children("*", "AnimationPlayer", true, false)
 	if not players.is_empty():
 		player = players[0]
@@ -82,6 +85,13 @@ func load_character(path: String, settings := "") -> String:
 		return "Failed to bind all Kawaii chains"
 	source_path = path
 	_prepare()
+	return ""
+
+func check_roots(candidate: Profile) -> String:
+	for spec in candidate.chains():
+		for bone in [spec.root_bone] + spec.additional_root_bones:
+			if skeleton.find_bone(bone) < 0 or bone in spec.exclude_bones:
+				return "Missing or excluded root bone: " + bone
 	return ""
 
 func _prepare() -> void:
