@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="description" content="카툰/MMD 캐릭터 10종(CiciToon, miHoYo 공식 4종, HI3 수영복 수리본 5종) Blender 4.3 EEVEE Next vs (Marmoset 슬롯) vs Godot 4.7.2 Pass 1→3 렌더링 갭 축소 비교 페이지" />
+  <base href="/Experiments/godot-material-mmd/" />
+  <title>Godot-Material-MMD · 3-Way 캐릭터 툰 렌더링 비교</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-row">
+      <div class="header-left">
+        <a class="nav-back" href="../">← Experiments</a>
+        <span class="brand">
+          <span class="brand-mark" aria-hidden="true">MM</span>
+          <span>Godot-Material-MMD <em>3-Way Lookdev</em></span>
+        </span>
+      </div>
+      <div class="header-meta">
+        <span class="pill pill-accent">Pass 3 · SSIM 0.976</span>
+        <span class="pill pill-warn" id="marmoset-pill">Marmoset 슬롯 대기 0/30</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow">Godot-Material-MMD · ezCloth 카툰 10종 패리티 리포트</p>
+        <h1>Blender 4.3 vs <span>Marmoset</span> vs Godot 4.7.2</h1>
+        <p class="lead">
+          <code>UnrealMaterial</code> 스튜디오·바인더와 <code>FortLab/NPR</code> 셰이더를 이관해
+          카툰 캐릭터 10종(30샷)의 렌더링 갭을 Pass 1 기준선 대비 MAE <strong>65.34 → 4.08</strong>(16배 감소)까지 축소했습니다.
+          Marmoset Toolbag 슬롯은 이미지 투입 즉시 자동 활성화됩니다.
+        </p>
+      </div>
+      <div class="kpi-grid" id="kpi-grid" aria-label="패리티 KPI 요약"></div>
+    </section>
+
+    <section class="panel stage-panel" aria-labelledby="stage-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="stage-title">3-Way 인터랙티브 비교 스테이지</h2>
+          <p class="sub" id="stage-subtitle">캐릭터와 뷰, 비교 모드를 선택해 Blender·Marmoset·Godot 결과를 대조하세요.</p>
+        </div>
+        <div class="segmented" role="tablist" aria-label="비교 모드" id="mode-tabs">
+          <button type="button" role="tab" data-mode="3way" class="active">3-Way 비교</button>
+          <button type="button" role="tab" data-mode="swipe-bg">Swipe: Blender↔Godot</button>
+          <button type="button" role="tab" data-mode="swipe-p13">Swipe: Pass 1→3</button>
+          <button type="button" role="tab" data-mode="diff">Diff 히트맵</button>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <div class="filter-group" id="collection-filters" role="group" aria-label="컬렉션 필터">
+          <button type="button" data-col="all" class="active">전체 (10)</button>
+          <button type="button" data-col="cicitoon">CiciToon (1)</button>
+          <button type="button" data-col="mihoyo_official">miHoYo 공식 (4)</button>
+          <button type="button" data-col="hi3_swimsuit">HI3 수영복 (5)</button>
+        </div>
+        <div class="filter-group" id="view-tabs" role="group" aria-label="카메라 뷰">
+          <button type="button" data-view="front">Front</button>
+          <button type="button" data-view="face" class="active">Face</button>
+          <button type="button" data-view="back">Back 3/4</button>
+        </div>
+      </div>
+
+      <div class="char-strip" id="char-strip" aria-label="캐릭터 선택"></div>
+
+      <div id="stage-body" class="stage-body"></div>
+
+      <div class="shot-metrics-bar" id="shot-metrics-bar"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="table-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="table-title">전체 30샷 정량 패리티 표 (Pass 1 → Pass 3)</h2>
+          <p class="sub">헤더를 클릭해 정렬할 수 있으며, 행을 클릭하면 위 스테이지로 즉시 이동합니다.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table id="metrics-table">
+          <thead>
+            <tr>
+              <th data-sort="slug">캐릭터 / 뷰</th>
+              <th data-sort="collection">컬렉션</th>
+              <th data-sort="p1_mae">P1 MAE</th>
+              <th data-sort="p3_mae">P3 MAE</th>
+              <th data-sort="mae_delta">개선폭</th>
+              <th data-sort="p3_iou">IoU</th>
+              <th data-sort="p3_luma">Luma Δ</th>
+              <th data-sort="p3_rgb">RGB Δ</th>
+              <th data-sort="p3_ssim">SSIM</th>
+              <th data-sort="tris">삼각형</th>
+            </tr>
+          </thead>
+          <tbody id="metrics-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="two-col">
+      <article class="panel">
+        <h2>이관 셰이더 &amp; 파이프라인</h2>
+        <ul class="tech-list">
+          <li><strong><code>playforge_material_mmd</code></strong> — <code>Godot-UnrealMaterial</code>의 <code>studio.gd</code>·<code>material_binder.gd</code> 패턴을 이관하고 <code>PRESET_BLENDER_TOON_PARITY</code>(LINEAR 톤매퍼, <code>BG_COLOR</code>) 및 디버그 뷰(Lit/Albedo/Lighting/Detail)를 확장했습니다.</li>
+          <li><strong><code>FortLab / NPR</code> 셰이더</strong> — <code>Godot-Refactoring-Rendering</code>의 <code>ml_anime_shading</code>, <code>ml_vrm_mtoon</code>, <code>npr_common.gdshaderinc</code>를 <code>mmd_anime_4tone</code>·<code>mmd_vrm_mtoon</code> 선택 모드로 이관했습니다.</li>
+          <li><strong>Blender 4.3 1:1 해석적 패리티</strong> — <code>mmd_toon.gdshader</code>(양면), <code>mmd_toon_cull_back.gdshader</code>(단면), <code>mmd_toon_alpha.gdshader</code>(데칼/컷아웃), <code>mmd_outline.gdshader</code>(역면 헐 외곽선).</li>
+          <li><strong>공개 저장소 위생</strong> — 재배포 금지 3D 바이너리(<code>.glb/.pmx/.fbx/.blend</code>)와 원본 텍스처는 Git에서 제외하고 로컬 <code>MMD_ASSETS_ROOT</code>에 스테이징했습니다.</li>
+        </ul>
+      </article>
+      <article class="panel">
+        <h2>Marmoset Toolbag 드롭인 안내 &amp; 원인 수정</h2>
+        <p class="sub">현재 <code>AlexKang</code> PC 오프라인 및 <code>G16-7630</code>·<code>alexkang-work</code> 내 Toolbag 미설치로 Marmoset 슬롯은 대기 상태입니다.</p>
+        <pre class="code-box">hub/web/user/Experiments/godot-material-mmd/
+  shots/marmoset/&lt;slug&gt;_&lt;view&gt;.webp  (또는 .png)</pre>
+        <ul class="tech-list compact" id="upstream-fixes"></ul>
+      </article>
+    </section>
+
+    <section class="panel" aria-labelledby="sheet-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="sheet-title">Pass 3 컨택트 시트 (10종 Front · Face · Diff)</h2>
+          <p class="sub">좌→우: Blender Front · Godot Pass 3 Front · Diff(3×) · Blender Face · Godot Pass 3 Face · Diff(3×)</p>
+        </div>
+      </div>
+      <div class="sheet-wrap">
+        <img src="shots/contact_pass3_vs_blender.webp" alt="10종 카툰 캐릭터 Pass 3 vs Blender 컨택트 시트" loading="lazy" />
+      </div>
+    </section>
+  </main>
+
+  <footer class="shell footer">
+    <span>Godot-Material-MMD · Blender 4.3.2 EEVEE Next · Godot 4.7.2 Vulkan Forward+</span>
+    <span>Data: <code>data/parity-report.json</code> · <code>data/marmoset-slots.json</code></span>
+  </footer>
+
+  <script defer src="app.js"></script>
+</body>
+</html>
