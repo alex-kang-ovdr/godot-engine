@@ -289,7 +289,8 @@ def convert_clip(role: str, clip_name: str, is_loop: bool, glb_local: dict, glb_
         bip_local = keys[fi, i_bip, :3].astype(np.float64) * 0.01 * retarget_scale
         pel = pel_all[si]
         pz = float(pel[2])
-        rm_z = 0.0 if (si == 0 or is_loop) else (pz - prev_pz)
+        # Loop wrapping is handled by the motion graph. Keep each stride's travel.
+        rm_z = 0.0 if si == 0 else (pz - prev_pz)
         prev_pz = pz
         total_rm += rm_z
         # Center Root XZ so pelvis stays at (0, *, 0) in clip space.

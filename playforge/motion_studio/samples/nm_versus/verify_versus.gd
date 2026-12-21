@@ -11,6 +11,46 @@ func _place_close(game, dist := 1.55) -> void:
 func _idle() -> Dictionary:
 	return {"move_x": 0.0, "guard": false, "light": false, "heavy": false, "evade": false, "sidestep": 0}
 
+func _measure_graph_travel(graph, state_name: String, enabled: bool, scale: float, fps: int) -> Vector2:
+	# Walking transitions intentionally preserve stride phase. Start each trial at rest.
+	graph.reset()
+	graph.root_motion_enabled = enabled
+	graph.tuning.root_motion_scale = scale
+	graph.transition_to(state_name, true)
+	var move_dir := 1.0 if state_name == "WalkFwd" else (-1.0 if state_name == "WalkBack" else 0.0)
+	var total := Vector2.ZERO
+	for _i in fps * 2:
+		var res: Dictionary = graph.step(1.0 / float(fps), move_dir, false, false, 100.0)
+		total += Vector2(float(res.root_dx), float(res.side_dz))
+	return total
+
+func _verify_root_motion_travel(game) -> bool:
+	var states := ["WalkFwd", "WalkBack", "EvadeFwd", "EvadeBack", "DashAttack", "SidestepIn", "SidestepOut"]
+	var all_ok := true
+	for graph in [game.eve.graph, game.tachy.graph]:
+		var saved_enabled: bool = graph.root_motion_enabled
+		var saved_scale: float = float(graph.tuning.root_motion_scale)
+		for state_name in states:
+			var on30 := _measure_graph_travel(graph, state_name, true, 1.0, 30)
+			var on60 := _measure_graph_travel(graph, state_name, true, 1.0, 60)
+			var zero := _measure_graph_travel(graph, state_name, true, 0.0, 60)
+			var off := _measure_graph_travel(graph, state_name, false, 1.0, 60)
+			var sideways: bool = state_name in ["SidestepIn", "SidestepOut"]
+			var forward: bool = state_name in ["WalkFwd", "EvadeFwd", "DashAttack", "SidestepOut"]
+			var actual: float = on60.y if sideways else on60.x
+			var old_actual: float = off.y if sideways else off.x
+			var expected_sign := 1.0 if forward else -1.0
+			var axis_ok: bool = actual * expected_sign > 0.015 and old_actual * expected_sign > 0.015
+			var cross_axis: float = on60.x if sideways else on60.y
+			var state_ok: bool = axis_ok and absf(cross_axis) < 0.0001 and zero.length() < 0.0001 \
+				and on30.distance_to(on60) < 0.0001
+			print("ROOT_TRAVEL role=", graph.role, " state=", state_name, " on30=", on30, " on60=", on60, " scale0=", zero, " off=", off, " ok=", state_ok)
+			all_ok = all_ok and state_ok
+		graph.root_motion_enabled = saved_enabled
+		graph.tuning.root_motion_scale = saved_scale
+		graph.reset()
+	return all_ok
+
 func run() -> void:
 	var game := preload("character_versus.tscn").instantiate()
 	root.add_child(game)
@@ -27,6 +67,51 @@ func run() -> void:
 	if game.eve.avatar.hair.bone_count() != 95 or game.tachy.avatar.hair.bone_count() != 40:
 		push_error("Unexpected EzCloth hair bone counts")
 		errors += 1
+
+	# 0. Root-motion toggle: exercise the real M key and HUD button, and measure graph displacement.
+	var rm_scale: float = float(game.eve.graph.tuning.root_motion_scale)
+	var rm_button: Button = game.hud.root_motion_btn
+	var rm_default := rm_button.button_pressed and rm_button.text.ends_with("ON")
+	var rm_key := InputEventKey.new()
+	rm_key.pressed = true
+	rm_key.keycode = KEY_M
+	game._unhandled_key_input(rm_key)
+	game.restart_round()
+	var rm_off_by_key: bool = not game.eve.graph.root_motion_enabled and not game.tachy.graph.root_motion_enabled \
+		and not rm_button.button_pressed and rm_button.text.ends_with("OFF")
+	var attack_rm_off := 0.0
+	game.eve.graph.transition_to("Heavy", true)
+	for _i in 80:
+		var rm_res: Dictionary = game.eve.graph.step(dt, 0.0, false, false, 100.0)
+		attack_rm_off += float(rm_res.root_dx)
+	var walk_rm_off := 0.0
+	game.eve.graph.transition_to("Idle", true)
+	for _i in 12:
+		var walk_res: Dictionary = game.eve.graph.step(dt, 1.0, false, false, 100.0)
+		walk_rm_off += float(walk_res.root_dx)
+	for down in [true, false]:
+		var click := InputEventMouseButton.new()
+		click.button_index = MOUSE_BUTTON_LEFT
+		click.position = rm_button.get_global_rect().get_center()
+		click.pressed = down
+		root.push_input(click, true)
+	var rm_on_by_button: bool = game.eve.graph.root_motion_enabled and game.tachy.graph.root_motion_enabled \
+		and rm_button.button_pressed and rm_button.text.ends_with("ON")
+	var attack_rm_on := 0.0
+	game.eve.graph.transition_to("Heavy", true)
+	for _i in 80:
+		var rm_res: Dictionary = game.eve.graph.step(dt, 0.0, false, false, 100.0)
+		attack_rm_on += float(rm_res.root_dx)
+	game.restart_round()
+	var rm_ok: bool = rm_default and rm_off_by_key and rm_on_by_button \
+		and absf(attack_rm_off) < 0.00001 and attack_rm_on > 0.01 and walk_rm_off > 0.0 \
+		and is_equal_approx(float(game.eve.graph.tuning.root_motion_scale), rm_scale) \
+		and game.eve.graph.root_motion_enabled and game.tachy.graph.root_motion_enabled
+	print("SCENARIO 0 ROOT_MOTION key_off=", rm_off_by_key, " button_on=", rm_on_by_button, " attack_dx_off=", snappedf(attack_rm_off, 0.0001), " attack_dx_on=", snappedf(attack_rm_on, 0.0001), " walk_dx_off=", snappedf(walk_rm_off, 0.0001), " scale=", rm_scale, " restart_on=", game.eve.graph.root_motion_enabled and game.tachy.graph.root_motion_enabled, " ok=", rm_ok)
+	if not rm_ok: errors += 1
+	var rm_travel_ok: bool = _verify_root_motion_travel(game)
+	print("SCENARIO 0B ROOT_MOTION_TRAVEL ok=", rm_travel_ok)
+	if not rm_travel_ok: errors += 1
 
 	# 1. Combo Graph: Idle -> Light1 -> Light2 -> Light3
 	_place_close(game, 1.55)

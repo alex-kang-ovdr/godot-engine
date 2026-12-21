@@ -13,6 +13,7 @@ var tachy_ref: Node3D
 var cam_ref = null
 var panel := PanelContainer.new()
 var toggle_btn := Button.new()
+var root_motion_btn := Button.new()
 var graph_box := VBoxContainer.new()
 var cam_box := VBoxContainer.new()
 var tab_graph_btn := Button.new()
@@ -59,7 +60,7 @@ const TUNER_SPECS := [
 	["cancel_open_shift", "Cancel Shift", -0.15, 0.15, 0.01, "%+.2f"],
 	["parry_window", "Parry Window", 0.06, 0.30, 0.01, "%.2f"],
 	["hitstop_scale", "Hitstop Scale", 0.00, 2.00, 0.10, "%.1f"],
-	["root_motion_scale", "Root Motion", 0.00, 1.40, 0.05, "%.2f"],
+	["root_motion_scale", "Root Scale", 0.00, 1.40, 0.05, "%.2f"],
 ]
 
 const CAM_TUNER_SPECS := [
@@ -191,6 +192,19 @@ func _build_graph_drawer() -> void:
 	toggle_btn.pressed.connect(toggle_graph)
 	add_child(toggle_btn)
 
+	root_motion_btn.position = Vector2(150, 108)
+	root_motion_btn.custom_minimum_size = Vector2(164, 30)
+	root_motion_btn.focus_mode = Control.FOCUS_NONE
+	root_motion_btn.toggle_mode = true
+	root_motion_btn.tooltip_text = "Use animation movement for walking, evades, sidesteps, dashes and attacks (M)"
+	root_motion_btn.add_theme_font_size_override("font_size", 12)
+	root_motion_btn.add_theme_stylebox_override("normal", _style(Color("2b2330ee"), ORANGE))
+	root_motion_btn.add_theme_stylebox_override("pressed", _style(Color("173d47ee"), TEAL))
+	root_motion_btn.add_theme_color_override("font_color", ORANGE)
+	root_motion_btn.add_theme_color_override("font_pressed_color", TEAL)
+	root_motion_btn.toggled.connect(_on_root_motion_toggled)
+	add_child(root_motion_btn)
+
 	panel.position = Vector2(20, 142)
 	panel.custom_minimum_size = Vector2(276, 0)
 	panel.add_theme_stylebox_override("panel", _style(Color("0b1524cc"), Color("3e658a")))
@@ -310,7 +324,7 @@ func _build_footer() -> void:
 	var bg := _bar_bg(Vector2(0, 682), Vector2(1152, 38), Color("091320d8"))
 	bg.z_index = -1
 	var foot := Label.new()
-	foot.text = "A/D Move · W/S Sidestep · J Light · K Heavy · Space Guard/Parry · L Evade · C Cam · G Graph/Cam · T Hair · F1 Mode · R Rematch"
+	foot.text = "A/D Move · W/S Sidestep · J Light · K Heavy · Space Guard/Parry · L Evade · M Root Motion · C Cam · G Graph/Cam · T Hair · F1 Mode · R Rematch"
 	foot.position = Vector2(0, 690); foot.size = Vector2(1152, 24)
 	foot.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	foot.add_theme_font_size_override("font_size", 11)
@@ -324,6 +338,20 @@ func set_tab(tab_name: String) -> void:
 	tab_graph_btn.add_theme_stylebox_override("normal", _style(Color("1c3a57") if active_tab == "GRAPH" else Color("0f1d2e"), TEAL if active_tab == "GRAPH" else Color("335170")))
 	tab_cam_btn.add_theme_stylebox_override("normal", _style(Color("1c3a57") if active_tab == "CAMERA" else Color("0f1d2e"), TEAL if active_tab == "CAMERA" else Color("335170")))
 	sync_from_graph()
+
+func toggle_root_motion() -> void:
+	root_motion_btn.button_pressed = not root_motion_btn.button_pressed
+
+func _on_root_motion_toggled(enabled: bool) -> void:
+	for fighter in [eve_ref, tachy_ref]:
+		fighter.graph.root_motion_enabled = enabled
+	_sync_root_motion()
+
+func _sync_root_motion() -> void:
+	var enabled: bool = eve_ref.graph.root_motion_enabled
+	root_motion_btn.set_pressed_no_signal(enabled)
+	root_motion_btn.text = "M   Root Motion: ON" if enabled else "M   Root Motion: OFF"
+	sliders["root_motion_scale"].editable = enabled
 
 func _on_cam_toggle() -> void:
 	if cam_ref == null:
@@ -351,6 +379,7 @@ func sync_from_graph() -> void:
 	if not eve_ref or not eve_ref.graph:
 		return
 	_syncing = true
+	_sync_root_motion()
 	for spec in TUNER_SPECS:
 		var k: String = spec[0]
 		var v: float = float(eve_ref.graph.tuning.get(k, 1.0))

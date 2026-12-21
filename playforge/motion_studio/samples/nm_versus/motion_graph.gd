@@ -1,6 +1,7 @@
 extends RefCounted
 
 const SbMotion = preload("sb_motion.gd")
+const LocomotionCurve = preload("locomotion_curve.gd")
 
 # Data-driven, cross-fading Motion Graph for 1v1 fighting gameplay.
 # All clip_start/clip_end windows are grounded in extracted PSA peak-velocity telemetry.
@@ -8,6 +9,7 @@ const SbMotion = preload("sb_motion.gd")
 var role := "eve"
 var motions: SbMotion
 var nodes: Dictionary = {}
+var root_motion_enabled := true
 var tuning: Dictionary = {
 	"anim_speed": 1.15,
 	"blend_scale": 1.00,
@@ -79,10 +81,20 @@ static func _tachy_nodes() -> Dictionary:
 		"KnockDown": {"clip": "tachy/Result_State_KnockDown_S_Bw", "loop": false, "clip_start": 0.0, "clip_end": 2.45, "speed": 1.15, "blend_in": 0.08, "clamp_end": true, "reaction": true, "snappy_blend": true},
 	}
 
-func setup(char_role: String, loader: SbMotion) -> void:
+func setup(char_role: String, loader: SbMotion, avatar) -> void:
 	role = char_role
 	motions = loader
 	nodes = _eve_nodes() if char_role == "eve" else _tachy_nodes()
+	for node in nodes.values():
+		if not node.has("move_vel") and not node.has("side_vel"):
+			continue
+		var clip: Dictionary = motions.clips.get(node.clip, {})
+		if clip.is_empty() or clip.frames.is_empty():
+			continue
+		var curve := LocomotionCurve.new()
+		curve.bake(node, clip, avatar)
+		node.travel = curve
+	avatar.reset_pose()
 	reset()
 
 func reset() -> void:
@@ -360,6 +372,7 @@ func step(dt: float, move_dir: float, guard_held: bool, guard_locked: bool, stam
 	var clip_start: float = float(n.clip_start)
 	var clip_end: float = float(n.clip_end)
 
+	var previous_time := node_time
 	node_time += dt
 	var finished := false
 	if not is_loop and node_time >= dur:
@@ -381,21 +394,21 @@ func step(dt: float, move_dir: float, guard_held: bool, guard_locked: bool, stam
 	# Compute forward & lateral root-motion deltas.
 	var root_dx := 0.0
 	var side_dz := 0.0
-	if n.has("move_vel"):
-		var allow_v := true
-		if n.has("vel_window"):
-			var vw: Array = n.vel_window
-			allow_v = (node_time >= float(vw[0]) / spd and node_time <= float(vw[1]) / spd)
-		if allow_v:
-			root_dx += float(n.move_vel) * dt
-	if n.has("side_vel"):
-		var allow_s := true
-		if n.has("vel_window"):
-			var swv: Array = n.vel_window
-			allow_s = (node_time >= float(swv[0]) / spd and node_time <= float(swv[1]) / spd)
-		if allow_s:
-			side_dz += float(n.side_vel) * dt
-	elif not is_loop and bool(n.get("attack", false)) and motions and motions.loaded:
+	if root_motion_enabled and n.has("travel"):
+		var curve: LocomotionCurve = n.travel
+		var delta := curve.position_at(node_time * spd) - curve.position_at(previous_time * spd)
+		delta *= float(tuning.root_motion_scale)
+		if n.has("side_vel"):
+			side_dz = delta
+		else:
+			root_dx = delta
+	elif n.has("move_vel") or n.has("side_vel"):
+		# Fixed-speed controls are exclusive with animation travel, including DashAttack.
+		var window: Array = n.get("vel_window", [])
+		if window.is_empty() or (node_time * spd >= window[0] and node_time * spd <= window[1]):
+			root_dx = float(n.get("move_vel", 0.0)) * dt
+			side_dz = float(n.get("side_vel", 0.0)) * dt
+	elif root_motion_enabled and not is_loop and bool(n.get("attack", false)) and motions and motions.loaded:
 		var c_data: Dictionary = motions.clips.get(str(n.clip), {})
 		var frames: Array = c_data.get("frames", [])
 		if not frames.is_empty():
@@ -407,6 +420,7 @@ func step(dt: float, move_dir: float, guard_held: bool, guard_locked: bool, stam
 				for fi in range(i0 + 1, i1 + 1):
 					sum_rm += float(frames[fi].get("rm", 0.0))
 			root_dx += sum_rm * float(tuning.root_motion_scale)
+	# Keep sampling time current while disabled so re-enabling never replays skipped travel.
 	_prev_clip_t = clip_t
 
 	# Asymmetric cross-fade curve: snappy attack/react transitions vs smooth locomotion/recovery.

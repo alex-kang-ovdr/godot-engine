@@ -78,7 +78,7 @@ func _ready() -> void:
 
 	_update_camera(1.0)
 	hud.update_state(match_timer, MODES[mode_idx], _score_text(), 0.0)
-	print("VERSUS_READY ", scene_file_path, " clips=", motions.clips.size())
+	print("VERSUS_READY ", scene_file_path, " clips=", motions.clips.size(), " root_motion=", eve.graph.root_motion_enabled)
 
 func _score_text() -> String:
 	return "EVE %d  —  %d TACHY" % [eve_wins, tachy_wins]
@@ -350,6 +350,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			hud.sync_from_graph()
 			hud.show_callout("TEKKEN CAM ON" if bool(tekken_cam.params.enabled) else "CLASSIC 2.5D", Color("56efda"), 0.85)
 		KEY_G: hud.toggle_graph()
+		KEY_M: hud.toggle_root_motion()
 		KEY_T: ez_tuner.toggle_panel()
 		KEY_V: ez_tuner.toggle_overlay()
 		KEY_N: nm_enabled = not nm_enabled

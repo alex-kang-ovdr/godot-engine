@@ -53,7 +53,7 @@ func setup(char_role: String, start_facing: float, motions: SbMotion, start_x: f
 	if not ok:
 		push_error("VersusFighter failed to load skin: " + char_role)
 		return false
-	graph.setup(char_role, motions)
+	graph.setup(char_role, motions, avatar)
 	_build_sword()
 	reset_match(start_x, start_facing)
 	return true
