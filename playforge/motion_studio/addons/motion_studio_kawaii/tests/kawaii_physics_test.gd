@@ -127,7 +127,8 @@ func run() -> void:
 		return
 	var rest_tip_y := skel.get_bone_global_rest(4).origin.y
 	var rest_leaf_rot := skel.get_bone_global_rest(4).basis.get_rotation_quaternion()
-	for _f in 45:
+	# UE fixed-substep output interpolation returns PrevStepPoseOffset (1 step behind at 60 Hz), so frame 46 matches 45 simulated steps.
+	for _f in 46:
 		skel.reset_bone_poses()
 		skel.force_update_all_bone_transforms()
 		kmod.step_simulation(1.0 / 60.0)
@@ -172,7 +173,8 @@ func run() -> void:
 			"enabled": true,
 		}]
 	})])
-	for _f in 45:
+	# UE fixed-substep output interpolation returns PrevStepPoseOffset (1 step behind at 60 Hz), so frame 46 matches 45 simulated steps.
+	for _f in 46:
 		skel.reset_bone_poses()
 		skel.force_update_all_bone_transforms()
 		kmod.step_simulation(1.0 / 60.0)
@@ -240,7 +242,8 @@ func run() -> void:
 			"enabled": true,
 		}]
 	})])
-	for _f in 45:
+	# UE fixed-substep output interpolation returns PrevStepPoseOffset (1 step behind at 60 Hz), so frame 46 matches 45 simulated steps.
+	for _f in 46:
 		skel.reset_bone_poses()
 		skel.force_update_all_bone_transforms()
 		kmod.step_simulation(1.0 / 60.0)
@@ -298,7 +301,8 @@ func run() -> void:
 			"enabled": true,
 		}]
 	})])
-	for _f in 45:
+	# UE fixed-substep output interpolation returns PrevStepPoseOffset (1 step behind at 60 Hz), so frame 46 matches 45 simulated steps.
+	for _f in 46:
 		tc_skel.reset_bone_poses()
 		tc_skel.force_update_all_bone_transforms()
 		tc_mod.step_simulation(1.0 / 60.0)
