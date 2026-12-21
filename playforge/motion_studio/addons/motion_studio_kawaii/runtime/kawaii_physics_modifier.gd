@@ -1002,21 +1002,44 @@ func _resolve_limits_in_skeleton_space(skel: Skeleton3D, spec: Dictionary) -> Ar
 		var xf := base_xf * Transform3D(Basis(off_rot), off_loc)
 		var basis_ortho := xf.basis.orthonormalized()
 		var axis_up := basis_ortho.y.normalized() # UE +Z mapped to Godot +Y
-		resolved.append({
+		var shape := {
 			"type": str(lim.get("type", "Sphere")),
 			"driving_bone": driving,
 			"origin": xf.origin,
 			"basis": basis_ortho,
 			"xf": Transform3D(basis_ortho, xf.origin),
 			"radius": float(lim.get("radius", 0.05)),
-			"radius0": float(lim.get("radius0", 0.05)),
-			"radius1": float(lim.get("radius1", 0.03)),
-			"length": float(lim.get("length", 0.10)),
+			"radius0": maxf(0.0, float(lim.get("radius0", 0.05))),
+			"radius1": maxf(0.0, float(lim.get("radius1", 0.05))),
+			"length": maxf(0.0, float(lim.get("length", 0.10))),
 			"extent": Vector3(lim.get("extent", Vector3(0.05, 0.05, 0.05))),
 			"limit_type": str(lim.get("limit_type", "Outer")),
 			"axis": axis_up,
 			"normal": axis_up,
-		})
+		}
+		# Resolve the effective collider once per pose for both contacts and debug drawing.
+		if shape.type == "TaperedCapsule" or shape.type == "Capsule":
+			var half_axis := axis_up * (float(shape.length) * 0.5)
+			if shape.type == "Capsule":
+				if shape.length <= 0.0 or shape.radius <= 0.0:
+					continue
+				shape.radius0 = shape.radius
+				shape.radius1 = shape.radius
+			elif shape.radius0 <= 0.0 and shape.radius1 <= 0.0:
+				continue
+			elif shape.length <= absf(shape.radius0 - shape.radius1) + 0.000001:
+				# UE KINDA_SMALL_NUMBER in centimetres, converted to metres.
+				shape.type = "Sphere"
+				shape.limit_type = "Outer"
+				shape.radius = maxf(shape.radius0, shape.radius1)
+				shape.origin = xf.origin + (half_axis if shape.radius0 >= shape.radius1 else -half_axis)
+				shape.xf = Transform3D(basis_ortho, shape.origin)
+				shape.fallback_dir = basis_ortho.x
+			if shape.type != "Sphere":
+				shape.start = xf.origin + half_axis
+				shape.segment = -2.0 * half_axis
+				shape.inv_length_sq = 1.0 / (shape.length * shape.length)
+		resolved.append(shape)
 	return resolved
 
 func _adjust_by_limits(loc: Vector3, prev_loc: Vector3, bone_radius: float, limits: Array[Dictionary], prev_planes: Dictionary) -> Vector3:
@@ -1043,54 +1066,17 @@ func _adjust_by_limits(loc: Vector3, prev_loc: Vector3, bone_radius: float, limi
 					if dist > EPS:
 						p = center + (delta / dist) * limit_outer
 					else:
-						p = center + Vector3(0.0, limit_outer, 0.0)
-		elif ltype == "Capsule":
-			var r: float = lim.radius
-			var length: float = lim.length
-			if r <= 0.0 or length <= 0.0:
-				continue
-			var half_vec: Vector3 = Vector3(lim.axis) * (length * 0.5)
-			var start_pt: Vector3 = Vector3(lim.origin) + half_vec
-			var end_pt: Vector3 = Vector3(lim.origin) - half_vec
-			var seg := end_pt - start_pt
-			var seg_len_sq := seg.length_squared()
-			var t := 0.0
-			if seg_len_sq > EPS * EPS:
-				t = clampf((p - start_pt).dot(seg) / seg_len_sq, 0.0, 1.0)
-			var closest := start_pt + seg * t
-			var limit_dist := bone_radius + r
+						p = center + Vector3(lim.get("fallback_dir", Vector3.UP)) * limit_outer
+		elif ltype == "Capsule" or ltype == "TaperedCapsule":
+			var start: Vector3 = lim.start
+			var segment: Vector3 = lim.segment
+			var t := clampf((p - start).dot(segment) * float(lim.inv_length_sq), 0.0, 1.0)
+			var closest := start + segment * t
+			var limit_dist := bone_radius + lerpf(lim.radius0, lim.radius1, t)
 			var push := p - closest
 			var d_sq := push.length_squared()
 			if d_sq < limit_dist * limit_dist:
-				var push_dir := push.normalized() if d_sq > EPS * EPS else Basis(lim.basis).x.normalized()
-				p = closest + push_dir * limit_dist
-		elif ltype == "TaperedCapsule":
-			var r0 := maxf(0.0, float(lim.radius0))
-			var r1 := maxf(0.0, float(lim.radius1))
-			var length := maxf(0.0, float(lim.length))
-			if r0 <= 0.0 and r1 <= 0.0:
-				continue
-			var axis_vec := Vector3(lim.axis)
-			var half_vec := axis_vec * (length * 0.5)
-			var closest: Vector3 = Vector3(lim.origin)
-			var tapered_r := maxf(r0, r1)
-			if length <= absf(r0 - r1) + EPS:
-				# UsesSphereFallback: degenerate cone collapses to the larger end sphere
-				closest = Vector3(lim.origin) + (half_vec if r0 >= r1 else -half_vec)
-				tapered_r = maxf(r0, r1)
-			else:
-				var start_pt: Vector3 = Vector3(lim.origin) + half_vec # t=0 -> radius0 (+Z_ue / +Y_gd)
-				var end_pt: Vector3 = Vector3(lim.origin) - half_vec   # t=1 -> radius1 (-Z_ue / -Y_gd)
-				var seg := end_pt - start_pt
-				var seg_len_sq := seg.length_squared()
-				var t := clampf((p - start_pt).dot(seg) / seg_len_sq, 0.0, 1.0) if seg_len_sq > EPS * EPS else 0.0
-				closest = start_pt + seg * t
-				tapered_r = lerpf(r0, r1, t)
-			var limit_dist := bone_radius + tapered_r
-			var push := p - closest
-			var d_sq := push.length_squared()
-			if d_sq < limit_dist * limit_dist:
-				var push_dir := push.normalized() if d_sq > EPS * EPS else Basis(lim.basis).x.normalized()
+				var push_dir := push.normalized() if d_sq > EPS * EPS else Basis(lim.basis).x
 				p = closest + push_dir * limit_dist
 		elif ltype == "Box":
 			var ext: Vector3 = lim.extent

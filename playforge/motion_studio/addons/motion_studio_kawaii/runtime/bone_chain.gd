@@ -52,7 +52,7 @@ func build(host: Node) -> void:
 		{"id": "skirt", "name": "Skirt", "rootBone": roots[0], "additionalRootBones": roots.slice(1),
 			"autoSiblingNet": true, "autoSiblingNetClosedLoop": true, "boneConstraintSubdivisionCount": 2,
 			"stiffness": 0.16, "limitAngle": 35, "radius": 1.2, "dummyBoneLength": 0,
-			"limits": [{"type": "Capsule", "drivingBone": "LowerTorso", "radius": 14,
+			"limits": [{"type": "TaperedCapsule", "drivingBone": "LowerTorso", "radius0": 14, "radius1": 10,
 				"length": 24, "offsetLocation": {"z": -12}}]}
 	]})
 	modifier.profile = profile

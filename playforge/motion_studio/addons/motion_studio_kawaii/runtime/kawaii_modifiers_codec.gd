@@ -158,7 +158,7 @@ static func normalize_limit_dict(raw: Dictionary, ue_units: bool = true) -> Dict
 	var unit_scale := UE_CM_TO_M if ue_units else 1.0
 	var radius_raw := float(raw.get("radius", raw.get("Radius", 5.0 if ue_units else 0.05)))
 	var radius0_raw := float(raw.get("radius0", raw.get("Radius0", 5.0 if ue_units else 0.05)))
-	var radius1_raw := float(raw.get("radius1", raw.get("Radius1", 3.0 if ue_units else 0.03)))
+	var radius1_raw := float(raw.get("radius1", raw.get("Radius1", 5.0 if ue_units else 0.05)))
 	var length_raw := float(raw.get("length", raw.get("Length", 10.0 if ue_units else 0.10)))
 	var offset_loc: Vector3 = ue_vec_cm_to_godot_m(raw.get("offsetLocation", raw.get("offset_location", {}))) if ue_units else _parse_vec3_direct(raw.get("offset_location", Vector3.ZERO))
 	var offset_rot: Quaternion = ue_rotator_deg_to_godot_quat(raw.get("offsetRotation", raw.get("offset_rotation", {}))) if ue_units else _parse_quat_direct(raw.get("offset_rotation", Quaternion.IDENTITY))
@@ -552,7 +552,7 @@ static func to_ue_v6_document(modifiers: Array, doc_id: String = "", passthrough
 			}
 			if str(lim.get("type", "")) == "TaperedCapsule" or lim.has("radius0") or lim.has("radius1"):
 				ldict["radius0"] = float(lim.get("radius0", 0.05)) * M_TO_UE_CM
-				ldict["radius1"] = float(lim.get("radius1", 0.03)) * M_TO_UE_CM
+				ldict["radius1"] = float(lim.get("radius1", 0.05)) * M_TO_UE_CM
 			limits_out.append(ldict)
 
 		var sync_out: Array[Dictionary] = []

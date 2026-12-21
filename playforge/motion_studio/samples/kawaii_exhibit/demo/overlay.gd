@@ -95,17 +95,23 @@ func _draw_limit(mesh: ImmediateMesh, lim: Dictionary) -> void:
 			var r := float(lim.get("radius", 0.05))
 			_ring(mesh, o, x, y, r, r, color); _ring(mesh, o, x, z, r, r, color); _ring(mesh, o, y, z, r, r, color)
 		"Capsule", "TaperedCapsule":
-			var h := float(lim.get("length", 0.1)) * 0.5
-			var r0 := float(lim.get("radius0", lim.get("radius", 0.05)))
-			var r1 := float(lim.get("radius1", lim.get("radius", 0.05)))
-			if str(lim.type) == "Capsule":
-				r0 = float(lim.get("radius", 0.05))
-				r1 = r0
-			var c0 := o + y * h; var c1 := o - y * h
-			_ring(mesh, c0, x, z, r0, r0, color); _ring(mesh, c1, x, z, r1, r1, color)
+			var r0: float = lim.radius0
+			var r1: float = lim.radius1
+			var c0: Vector3 = lim.start
+			var c1: Vector3 = c0 + lim.segment
+			if r0 > 0.0: _ring(mesh, c0, x, z, r0, r0, color)
+			if r1 > 0.0: _ring(mesh, c1, x, z, r1, r1, color)
 			for i in 4:
 				var a := TAU * float(i) / 4.0
-				_line(mesh, c0 + (x * cos(a) + z * sin(a)) * r0, c1 + (x * cos(a) + z * sin(a)) * r1, color)
+				var radial := x * cos(a) + z * sin(a)
+				var prev := radial
+				_line(mesh, c0 + radial * r0, c1 + radial * r1, color)
+				for j in range(1, SEGMENTS / 4 + 1):
+					var t := TAU * j / SEGMENTS
+					var next := radial * cos(t) + y * sin(t)
+					if r0 > 0.0: _line(mesh, c0 + prev * r0, c0 + next * r0, color)
+					if r1 > 0.0: _line(mesh, c1 - prev * r1, c1 - next * r1, color)
+					prev = next
 		"Box":
 			var e: Vector3 = lim.get("extent", Vector3.ONE * 0.05)
 			var c: Array[Vector3] = []

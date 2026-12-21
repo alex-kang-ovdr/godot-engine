@@ -13,6 +13,8 @@ func _run() -> void:
 	var info := a.modifier.get_debug_chain_info()
 	assert(info.chains.size() == 2 and info.constraint_links.size() == 24)
 	assert(info.limits.size() == 2)
+	assert(info.limits[1].type == "TaperedCapsule")
+	assert(is_equal_approx(info.limits[1].radius0, 0.14) and is_equal_approx(info.limits[1].radius1, 0.10))
 	var pose := {"Head": Vector3(0, 1.5, 0), "LowerTorso": Vector3(0, 0.9, 0)}
 	var dt := 1.0 / 60.0
 	a.advance(pose, dt, true)

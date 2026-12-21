@@ -12,6 +12,12 @@ Godot 4.7.2용 독립 애드온이다. Motion Studio의 ODA 재생 화면에는 
 - **Pause → Step**으로 1/60초씩 진행한다. **Restart**는 0프레임부터 워밍업을 다시 적용한다. 오른쪽 드래그로 회전하고 가운데 드래그로 이동하며 휠로 확대한다. 애니메이션이 없으면 모델을 좌우로 움직인다.
 - 외부 자료가 없을 때도 내장 트윈테일·치마 예제가 동작한다. 프로젝트의 `local/kawaii/<예제명>/`에 GLB와 설정을 함께 두면 목록에 추가된다. 이 폴더와 ODA 원본은 버전 관리에서 제외한다.
 
+### Tapered Capsule 확인
+
+**Built-in / Twin tails + skirt → Skirt → Colliders**에서 골반 아래 주황색 충돌체를 확인한다. Kawaii가 직접 처리하며 ezCloth가 필요하지 않다. 이 예제는 위쪽 반경 14cm, 아래쪽 반경 10cm, 두 중심 사이 거리 24cm다.
+
+v6의 `radius0`은 로컬 +Y 끝(UE +Z), `radius1`은 −Y 끝(UE −Z)에 대응한다. 축 위 최근접점에서 두 반경을 선형 보간하고 본 반경을 더한다. 중심 간 거리가 반경 차이 이하이면 큰 쪽 구 하나로 계산하고 표시한다. 양쪽 반경이 모두 0인 충돌체는 건너뛴다.
+
 ## 런타임 연결
 
 ```gdscript
@@ -44,7 +50,7 @@ OVDR-18256의 KawaiiDemo 그래프를 입력으로 사용했다. 공통 Motion S
 $addon = 'res://addons/motion_studio_kawaii'
 godot --path . "$addon/demo/kawaii.tscn"
 godot --path . "$addon/demo/kawaii.tscn" -- D:/samples/character.glb D:/samples/graph.modifiers.json
-foreach ($test in 'profile','physics','preview','live','demo') {
+foreach ($test in 'profile','physics','tapered_capsule','preview','live','demo') {
     godot --headless --fixed-fps 60 --quit-after 180 --path . --script "$addon/tests/$test.gd"
 }
 # 외부 키트를 local/kawaii 아래에 배치한 경우
