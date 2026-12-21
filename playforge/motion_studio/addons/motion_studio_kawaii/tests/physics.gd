@@ -74,7 +74,8 @@ func run() -> void:
 	# Gravity moves the chain while each simulated segment retains its rest length.
 	var rest_tip := skeleton.get_bone_global_rest(4).origin
 	var rest_leaf_rotation := skeleton.get_bone_global_rest(4).basis.get_rotation_quaternion()
-	_simulate(skeleton, modifier, 45)
+	# UE fixed-substep output interpolation returns PrevStepPoseOffset (1 step behind at 60 Hz), so frame 46 matches 45 simulated steps.
+	_simulate(skeleton, modifier, 46)
 	var simulated_tip := skeleton.get_bone_global_pose(4).origin
 	if not _check(simulated_tip.y < rest_tip.y - 0.08, "Gravity did not droop chain: rest %.4f sim %.4f" % [rest_tip.y, simulated_tip.y]): return
 	if not _check(rest_leaf_rotation.angle_to(skeleton.get_bone_global_pose(4).basis.get_rotation_quaternion()) > 0.05, "Dummy leaf rotation did not follow chain"): return
