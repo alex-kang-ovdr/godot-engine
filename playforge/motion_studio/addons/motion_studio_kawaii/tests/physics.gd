@@ -169,6 +169,13 @@ func run() -> void:
 	if not _check(skeleton.get_bone_global_pose(4).origin.is_equal_approx(warm_tip), "Warmup frame count"): return
 	_simulate(skeleton, modifier, 1)
 	if not _check(skeleton.get_bone_global_pose(4).origin.is_equal_approx(second), "Warmup ran twice"): return
+	# A zero-length helper inside a sphere must not be separated from its parent.
+	skeleton.set_bone_rest(2, Transform3D.IDENTITY)
+	skeleton.reset_bone_poses()
+	modifier.set_modifiers([_spec({"limits": [{"type": "Sphere", "driving_bone": "BodyCore", "radius": 0.25}]})])
+	_simulate(skeleton, modifier, 15)
+	if not _check(skeleton.get_bone_global_pose(2).origin.is_equal_approx(skeleton.get_bone_global_pose(1).origin),
+			"Collision separated a coincident joint"): return
 	host.queue_free()
 	print("PASS: Kawaii physics conversion, gravity, lengths, dummy leaf, angle, sphere/capsule/box/plane, teleport and alpha")
 	quit(0)

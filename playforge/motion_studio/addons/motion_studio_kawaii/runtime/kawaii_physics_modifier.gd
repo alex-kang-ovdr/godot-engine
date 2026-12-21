@@ -611,17 +611,16 @@ func _capture_chain_pose(skel: Skeleton3D, chain: Dictionary, reset_sim: bool) -
 			b.pose_rotation = xf.basis.orthonormalized().get_rotation_quaternion()
 			b.pose_scale = xf.basis.get_scale()
 			var p_idx: int = int(b.parent_idx)
-			if p_idx >= 0 and int(bones[p_idx].bone_idx) >= 0:
+			if p_idx >= 0:
 				var p_pos: Vector3 = bones[p_idx].pose_location
-				var live_len := xf.origin.distance_to(p_pos)
-				if live_len > EPS:
-					b.length_from_parent = live_len
+				b.length_from_parent = xf.origin.distance_to(p_pos)
 		else:
 			var pb: Dictionary = bones[b.parent_idx]
 			if b.is_inter_bone_dummy:
 				var start: Vector3 = bones[b.from_bone].pose_location
 				var end := skel.get_bone_global_pose(b.to_skeleton).origin
 				b.pose_location = start.lerp(end, b.fraction)
+				b.length_from_parent = Vector3(b.pose_location).distance_to(pb.pose_location)
 			else:
 				b.pose_location = Vector3(pb.pose_location) + Quaternion(pb.pose_rotation) * Vector3(b.dummy_offset_local)
 			b.pose_rotation = pb.pose_rotation
@@ -958,7 +957,10 @@ func _simulate_chain_once(
 			loc = _adjust_by_angle_limit(loc, b, parent_b, limit_angle_deg)
 
 		var target_len: float = float(b.length_from_parent)
-		if target_len > EPS:
+		if target_len <= EPS:
+			# Coincident helper joints (e.g. Kano skirt) must stay pinned even inside a collider.
+			loc = parent_b.location
+		else:
 			var parent_loc: Vector3 = parent_b.location
 			var diff := loc - parent_loc
 			var cur_len := diff.length()
