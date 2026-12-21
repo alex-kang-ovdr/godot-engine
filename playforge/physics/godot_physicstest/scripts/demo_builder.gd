@@ -112,7 +112,7 @@ const DEMO_LIST := [
 	{"id": 90, "name": "#90 ISMProfile Size 144 Voxel Drop (21,319 Boxes)", "ticks": 480, "cam_pos": Vector3(-94, 130, 108), "cam_tgt": Vector3(0, 4, 0)},
 	{"id": 91, "name": "#91 ISMProfile Size 144 Voxel Blast (21,319 Boxes, t=1.5s)", "ticks": 480, "cam_pos": Vector3(-94, 130, 108), "cam_tgt": Vector3(0, 4, 0)},
 	# Theo Jansen Strandbeest Closed-Loop Linkage (92)
-	{"id": 92, "name": "#92 Theo Jansen Strandbeest (13 Holy Numbers)", "ticks": 360, "cam_pos": Vector3(3.0, 4.2, 11.5), "cam_tgt": Vector3(1.5, 1.8, 0.0)},
+	{"id": 92, "name": "#92 Theo Jansen Strandbeest & Animaris Percipiere", "ticks": 360, "cam_pos": Vector3(5.5, 6.2, 18.5), "cam_tgt": Vector3(2.0, 2.0, 0.0)},
 ]
 
 # Render groups: 0=Box, 1=Capsule, 2=Sphere, 3=Convex(Ico/Voronoi), 4=Cylinder, 5=Cone, 6=Wedge

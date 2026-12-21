@@ -426,69 +426,86 @@ static inline int runPhysicsContractSuite(
 		delete sFloor; delete sBox;
 	}
 
-	// C14: Theo Jansen Strandbeest (13 Holy Numbers, 53 Dynamic Bodies / 85 Box Shapes, 28 Hinge + 48 Ball Joints, Gravity + Ground Friction)
+	// C14: Theo Jansen Strandbeest (8-leg) & Animaris Percipiere (16-leg, PET stomach, 8 flapping sails)
 	{
 		pbWorld* w = createWorldFn(threads);
 		pbTheoJansenStrandbeest* demo = new pbTheoJansenStrandbeest(w, false);
-		pbVector p0; demo->getChassisBody()->getPosition(p0);
-		const auto& bodies = demo->getAllBodies();
-		std::vector<float> initZ(bodies.size(), 0.0f);
-		for (size_t i = 1; i < bodies.size(); ++i) {
-			pbVector bp; bodies[i]->getPosition(bp);
-			initZ[i] = bp.z - p0.z;
-		}
+		pbBody* ch1 = demo->getChassisBody();
+		pbBody* ch2 = demo->getPercipiereChassisBody();
+		const auto& b1 = demo->getBeast1Bodies();
+		const auto& b2 = demo->getBeast2Bodies();
+		pbVector p01, p02; ch1->getPosition(p01); ch2->getPosition(p02);
+		std::vector<float> initZ1(b1.size(), 0.0f), initZ2(b2.size(), 0.0f);
+		for (size_t i = 0; i < b1.size(); ++i) { pbVector bp; b1[i]->getPosition(bp); initZ1[i] = bp.z - p01.z; }
+		for (size_t i = 0; i < b2.size(); ++i) { pbVector bp; b2[i]->getPosition(bp); initZ2[i] = bp.z - p02.z; }
 		int nans = 0;
-		float maxZDrift = 0.0f;
+		float maxZDrift1 = 0.0f, maxZDrift2 = 0.0f;
+		auto trackDrift = [&](pbBody* ch, const std::vector<pbBody*>& list, const std::vector<float>& iz, float& maxDz) {
+			pbVector pCh; ch->getPosition(pCh);
+			pbMatrix Rch; ch->getOrientation(Rch);
+			if (!pbIsFiniteVec(pCh)) { ++nans; return; }
+			for (size_t i = 1; i < list.size(); ++i) {
+				pbVector bp; list[i]->getPosition(bp);
+				if (!pbIsFiniteVec(bp)) { ++nans; continue; }
+				const float dz = std::fabs(pbVecDot(bp - pCh, Rch.c3) - iz[i]);
+				if (dz > maxDz) maxDz = dz;
+			}
+		};
 		for (int f = 0; f < 600; ++f) {
 			demo->step(kDt);
 			if ((f + 1) % 10 == 0 || f == 599) {
-				pbVector pCh; demo->getChassisBody()->getPosition(pCh);
-				pbMatrix Rch; demo->getChassisBody()->getOrientation(Rch);
-				if (!pbIsFiniteVec(pCh)) { ++nans; break; }
-				for (size_t i = 1; i < bodies.size(); ++i) {
-					pbVector bp; bodies[i]->getPosition(bp);
-					if (!pbIsFiniteVec(bp)) { ++nans; continue; }
-					const float dz = std::fabs(pbVecDot(bp - pCh, Rch.c3) - initZ[i]);
-					if (dz > maxZDrift) maxZDrift = dz;
-				}
+				trackDrift(ch1, b1, initZ1, maxZDrift1);
+				trackDrift(ch2, b2, initZ2, maxZDrift2);
 			}
 		}
-		pbVector p1; demo->getChassisBody()->getPosition(p1);
-		float maxLinkDist = 0.0f;
-		for (size_t i = 1; i < bodies.size(); ++i) {
-			pbVector bp; bodies[i]->getPosition(bp);
+		pbVector p1, p2; ch1->getPosition(p1); ch2->getPosition(p2);
+		float maxLinkDist1 = 0.0f, maxLinkDist2 = 0.0f;
+		for (size_t i = 1; i < b1.size(); ++i) {
+			pbVector bp; b1[i]->getPosition(bp);
 			if (!pbIsFiniteVec(bp)) { ++nans; continue; }
-			const float d = pbVecDistance(bp, p1);
-			if (d > maxLinkDist) maxLinkDist = d;
+			maxLinkDist1 = std::max(maxLinkDist1, pbVecDistance(bp, p1));
 		}
-		const float walkDx = p1.x - p0.x;
-		// Flip-landing ground-containment regression check (guards against upper-link floor burial)
+		for (size_t i = 1; i < b2.size(); ++i) {
+			pbVector bp; b2[i]->getPosition(bp);
+			if (!pbIsFiniteVec(bp)) { ++nans; continue; }
+			maxLinkDist2 = std::max(maxLinkDist2, pbVecDistance(bp, p2));
+		}
+		const float walkDx1 = p1.x - p01.x;
+		const float walkDx2 = p2.x - p02.x;
+		// Flip-landing ground-containment regression check on BOTH beasts
 		const pbVector vLaunch(0.0f, 10.5f, 0.0f);
 		const pbVector wRoll(0.0f, 0.0f, 4.2f);
-		for (size_t i = 1; i < bodies.size(); ++i) {
-			pbVector bp; bodies[i]->getPosition(bp);
-			const pbVector r = bp - p1;
-			const pbVector tang(wRoll.y * r.z - wRoll.z * r.y, wRoll.z * r.x - wRoll.x * r.z, wRoll.x * r.y - wRoll.y * r.x);
-			bodies[i]->setLinearVelocity(vLaunch + tang);
-			bodies[i]->setAngularVelocity(wRoll);
-		}
-		float minFlipUpY = 1.0f;
+		auto launchFlip = [&](const std::vector<pbBody*>& list, const pbVector& center) {
+			for (pbBody* body : list) {
+				pbVector bp; body->getPosition(bp);
+				const pbVector r = bp - center;
+				const pbVector tang(wRoll.y * r.z - wRoll.z * r.y, wRoll.z * r.x - wRoll.x * r.z, wRoll.x * r.y - wRoll.y * r.x);
+				body->setLinearVelocity(vLaunch + tang);
+				body->setAngularVelocity(wRoll);
+			}
+		};
+		launchFlip(b1, p1);
+		launchFlip(b2, p2);
+		float minFlipUpY1 = 1.0f, minFlipUpY2 = 1.0f;
 		float minBodyY = 999.0f;
+		const auto& allBodies = demo->getAllBodies();
 		for (int f = 0; f < 240; ++f) {
 			demo->step(kDt);
-			pbMatrix Rch; demo->getChassisBody()->getOrientation(Rch);
-			if (Rch.c2.y < minFlipUpY) minFlipUpY = Rch.c2.y;
-			for (size_t i = 1; i < bodies.size(); ++i) {
-				pbVector bp; bodies[i]->getPosition(bp);
+			pbMatrix R1, R2; ch1->getOrientation(R1); ch2->getOrientation(R2);
+			if (R1.c2.y < minFlipUpY1) minFlipUpY1 = R1.c2.y;
+			if (R2.c2.y < minFlipUpY2) minFlipUpY2 = R2.c2.y;
+			for (size_t i = 1; i < allBodies.size(); ++i) {
+				pbVector bp; allBodies[i]->getPosition(bp);
 				if (!pbIsFiniteVec(bp)) { ++nans; continue; }
 				if (bp.y < minBodyY) minBodyY = bp.y;
 			}
 		}
-		const bool ok = (nans == 0) && pbIsFiniteVec(p1) && (walkDx > 5.0f) && (p1.y > 2.50f) && (p1.y < 3.80f)
-			&& (maxLinkDist < 5.5f) && (maxZDrift < 0.40f) && (minFlipUpY < -0.30f) && (minBodyY > -0.25f);
-		addRes("C14", "Theo Jansen Strandbeest Walk", ok,
-			"dx=%+.2fm y=%.2fm maxR=%.2fm maxDz=%.2fm flipUpY=%.2f flipMinY=%.2fm nans=%d (600f req dx>+5, dz<0.40, flipMinY>-0.25)",
-			walkDx, p1.y, maxLinkDist, maxZDrift, minFlipUpY, minBodyY, nans);
+		const bool ok1 = (walkDx1 > 5.0f) && (p1.y > 2.50f) && (p1.y < 3.80f) && (maxLinkDist1 < 5.5f) && (maxZDrift1 < 0.40f) && (minFlipUpY1 < -0.30f);
+		const bool ok2 = (walkDx2 > 5.0f) && (p2.y > 2.50f) && (p2.y < 3.80f) && (maxLinkDist2 < 7.5f) && (maxZDrift2 < 0.50f) && (minFlipUpY2 < -0.30f);
+		const bool ok = (nans == 0) && pbIsFiniteVec(p1) && pbIsFiniteVec(p2) && ok1 && ok2 && (minBodyY > -0.25f);
+		addRes("C14", "Strandbeest & Percipiere Walk", ok,
+			"b1(dx=%+.2f y=%.2f dz=%.2f up=%.2f) b2(dx=%+.2f y=%.2f dz=%.2f up=%.2f) flipMinY=%.2fm nan=%d",
+			walkDx1, p1.y, maxZDrift1, minFlipUpY1, walkDx2, p2.y, maxZDrift2, minFlipUpY2, minBodyY, nans);
 		delete demo;
 		destroyWorldFn(w);
 	}

@@ -769,7 +769,7 @@ func _run_all() -> void:
 		{"id": "CMP23", "demo": 9,  "title": "#09 Sliding Box on Inclined Box (10°)",     "ticks": [80, 150, 210], "cp": Vector3(15, 12, -5),  "ct": Vector3(0, 5.5, -10)},
 		{"id": "CMP24", "demo": 10, "title": "#10 Sliding Box on Inclined Plane Mesh",    "ticks": [80, 150, 210], "cp": Vector3(15, 12, -5),  "ct": Vector3(0, 5.5, -10)},
 		{"id": "CMP25", "demo": 11, "title": "#11 Box Sliding on Wedge on Mesh Plane",    "ticks": [80, 150, 210], "cp": Vector3(15, 12, -5),  "ct": Vector3(0, 5.5, -10)},
-		{"id": "CMP26", "demo": 92, "title": "#92 Theo Jansen Strandbeest (13 Holy Numbers)", "ticks": [60, 180, 300], "cp": Vector3(3.5, 4.2, 11.5), "ct": Vector3(1.5, 1.8, 0.0)},
+		{"id": "CMP26", "demo": 92, "title": "#92 Theo Jansen Strandbeest & Animaris Percipiere", "ticks": [60, 180, 300], "cp": Vector3(5.5, 6.2, 18.5), "ct": Vector3(2.0, 2.0, 0.0)},
 	]
 	for spec in basic_specs:
 		if _want(spec.id):

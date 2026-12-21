@@ -357,31 +357,24 @@ static func _jansen_solve_leg(theta: float, dir: float) -> Dictionary:
 static func _build_92_theo_jansen_strandbeest(b) -> void:
 	b.set_gravity(9.81)
 	var mu := 0.72
+	var upper_mu := 0.35
 	var rest := 0.02
-	# Ground (layer=1, mask=1); all Strandbeest bodies use layer=2, mask=1 (collide with ground only, zero self-collision)
-	var gs = b._make_box_shape(Vector3(80.0, 0.5, 30.0))
-	b._add_body(gs, Transform3D(Basis.IDENTITY, Vector3(20.0, -0.5, 0.0)), false, 0.0, b.SHAPE_BOX, Vector3(160.0, 1.0, 60.0), Color(0.20, 0.24, 0.30), mu, rest, 0.0, 0.0, 1, 1)
+	# Ground (layer=1, mask=1); all Strandbeest & Percipiere bodies use layer=2, mask=1 (collide with ground only, zero self-collision)
+	var gs = b._make_box_shape(Vector3(80.0, 0.5, 36.0))
+	b._add_body(gs, Transform3D(Basis.IDENTITY, Vector3(20.0, -0.5, 1.5)), false, 0.0, b.SHAPE_BOX, Vector3(160.0, 1.0, 72.0), Color(0.20, 0.24, 0.30), mu, rest, 0.0, 0.0, 1, 1)
 
-	var station_z := [-2.20, -0.75, 0.75, 2.20]
-	var station_phase := [0.0, PI, PI, 0.0]
 	var bar_hy := 0.095
 	var bar_hz := 0.095
 	var end_pad := 0.045
 
+	var all_phases := [0.0, PI * 0.5, PI, PI * 1.5]
 	var min_foot_y := 0.0
-	for s in range(4):
+	for ph in all_phases:
 		for side in range(2):
 			var dir := -1.0 if side == 0 else 1.0
-			var leg := _jansen_solve_leg(station_phase[s], dir)
+			var leg := _jansen_solve_leg(float(ph), dir)
 			min_foot_y = minf(min_foot_y, leg.F.y)
 	var origin_y := -min_foot_y + bar_hy + 0.03
-
-	var col_chassis := Color(0.18, 0.28, 0.46)
-	var col_crank   := Color(0.96, 0.76, 0.16)
-	var col_coupler := Color(0.95, 0.50, 0.16)
-	var col_upper   := Color(0.16, 0.78, 0.88)
-	var col_rodf    := Color(0.22, 0.82, 0.46)
-	var col_lower   := Color(0.88, 0.32, 0.26)
 
 	var make_bar := func(p0: Vector2, p1: Vector2, z_pos: float, hy: float, hz: float, mass: float, col: Color, ground_contact: bool) -> RID:
 		var dv := p1 - p0
@@ -391,9 +384,8 @@ static func _build_92_theo_jansen_strandbeest(b) -> void:
 		var hx := 0.5 * seg_len + end_pad
 		var shp = b._make_box_shape(Vector3(hx, hy, hz))
 		var xf := Transform3D(Basis(Vector3.BACK, ang), Vector3(mid.x, origin_y + mid.y, z_pos))
-		var mask_bits := 1
-		var f_mu := mu if ground_contact else 0.35
-		var idx: int = b._add_body(shp, xf, true, mass, b.SHAPE_BOX, Vector3(hx * 2.0, hy * 2.0, hz * 2.0), col, f_mu, rest, 0.10, 0.35, 2, mask_bits)
+		var f_mu := mu if ground_contact else upper_mu
+		var idx: int = b._add_body(shp, xf, true, mass, b.SHAPE_BOX, Vector3(hx * 2.0, hy * 2.0, hz * 2.0), col, f_mu, rest, 0.10, 0.35, 2, 1)
 		return b.body_rids[idx]
 
 	var make_triangle := func(v0: Vector2, v1: Vector2, v2: Vector2, z_pos: float, hy: float, hz: float, mass: float, col: Color, ground_contact: bool) -> RID:
@@ -428,113 +420,199 @@ static func _build_92_theo_jansen_strandbeest(b) -> void:
 				"color": col,
 			})
 		var xf := Transform3D(Basis.IDENTITY, Vector3(centroid.x, origin_y + centroid.y, z_pos))
-		var mask_bits := 1
-		var f_mu := mu if ground_contact else 0.35
-		var idx: int = b._add_compound_body(specs, xf, true, mass, f_mu, rest, 0.10, 0.35, false, 2, mask_bits)
+		var f_mu := mu if ground_contact else upper_mu
+		var idx: int = b._add_compound_body(specs, xf, true, mass, f_mu, rest, 0.10, 0.35, false, 2, 1)
 		return b.body_rids[idx]
 
-	# Chassis rigid body (encodes Holy Numbers a=38.0 and l=7.8)
+	var build_legs := func(chassis_rid: RID, z_center: float, station_z: Array, station_phase: Array,
+		col_crank: Color, col_upper: Color, col_coupler: Color, col_rodf: Color, col_lower: Color) -> Dictionary:
+		var crank_rids: Array[RID] = []
+		var tau_i: Array[float] = []
+		var n_st := station_z.size()
+		for s in range(n_st):
+			var z_st: float = z_center + float(station_z[s])
+			var th: float = float(station_phase[s])
+			var O := Vector2.ZERO
+			var P := Vector2(JANSEN_M * JANSEN_SCALE * cos(th), JANSEN_M * JANSEN_SCALE * sin(th))
+			var crank_rid: RID = make_bar.call(O, P, z_st, 0.095, 0.22, 2.0, col_crank, false)
+			b._add_hinge_joint(chassis_rid, crank_rid, Vector3(0.0, origin_y, z_st), Vector3.BACK, 0.2, true)
+			crank_rids.append(crank_rid)
+			tau_i.append(0.0)
+
+			var z_mirror := 1.0 if s < (n_st / 2) else -1.0
+			for side in range(2):
+				var dir := -1.0 if side == 0 else 1.0
+				var z_leg := z_st + z_mirror * (-0.20 if side == 0 else 0.20)
+				var n := _jansen_solve_leg(th, dir)
+
+				var upper_rid: RID = make_triangle.call(n.A, n.B, n.C, z_leg, bar_hy, bar_hz, 2.6, col_upper, false)
+				var c_rid: RID     = make_bar.call(n.A, n.D, z_leg, 0.115, 0.140, 2.6, col_upper, false)
+				var foot_rid: RID  = make_triangle.call(n.D, n.E, n.F, z_leg, 0.080, 0.080, 1.6, col_lower, true)
+				var j_rid: RID     = make_bar.call(n.P, n.B, z_leg, bar_hy, bar_hz, 1.2, col_coupler, false)
+				var k_rid: RID     = make_bar.call(n.P, n.D, z_leg, bar_hy, bar_hz, 1.2, col_coupler, false)
+				var f_rid: RID     = make_bar.call(n.C, n.E, z_leg, bar_hy, bar_hz, 1.2, col_rodf,    false)
+
+				var a3 := Vector3(n.A.x, origin_y + n.A.y, z_leg)
+				var p3 := Vector3(n.P.x, origin_y + n.P.y, z_leg)
+				var b3 := Vector3(n.B.x, origin_y + n.B.y, z_leg)
+				var c3 := Vector3(n.C.x, origin_y + n.C.y, z_leg)
+				var d3 := Vector3(n.D.x, origin_y + n.D.y, z_leg)
+				var e3 := Vector3(n.E.x, origin_y + n.E.y, z_leg)
+
+				b._add_hinge_joint(chassis_rid, upper_rid, a3, Vector3.BACK, 0.12, true)
+				b._add_hinge_joint(chassis_rid, c_rid,     a3, Vector3.BACK, 0.12, true)
+				b._add_hinge_joint(c_rid,       foot_rid,  d3, Vector3.BACK, 0.12, true)
+
+				b._add_pin_joint(crank_rid, j_rid,     p3, true)
+				b._add_pin_joint(j_rid,     upper_rid, b3, true)
+				b._add_pin_joint(crank_rid, k_rid,     p3, true)
+				b._add_pin_joint(k_rid,     c_rid,     d3, true)
+				b._add_pin_joint(upper_rid, f_rid,     c3, true)
+				b._add_pin_joint(f_rid,     foot_rid,  e3, true)
+		return {"chassis": chassis_rid, "cranks": crank_rids, "phases": station_phase, "tau_i": tau_i}
+
+	# Beast 1: Classic 8-leg Strandbeest (z = -5.50m)
+	var b1_z := -5.50
 	var ch_he := Vector3(JANSEN_A * JANSEN_SCALE + 0.14, 0.24, 2.52)
 	var ch_idx: int = b._add_body(
 		b._make_box_shape(ch_he),
-		Transform3D(Basis.IDENTITY, Vector3(0.0, origin_y - 0.5 * JANSEN_L * JANSEN_SCALE, 0.0)),
-		true, 16.0, b.SHAPE_BOX, ch_he * 2.0, col_chassis, 0.35, rest, 0.10, 0.30, 2, 1
+		Transform3D(Basis.IDENTITY, Vector3(0.0, origin_y - 0.5 * JANSEN_L * JANSEN_SCALE, b1_z)),
+		true, 16.0, b.SHAPE_BOX, ch_he * 2.0, Color(0.18, 0.28, 0.46), upper_mu, rest, 0.10, 0.30, 2, 1
 	)
-	var chassis_rid: RID = b.body_rids[ch_idx]
-	var crank_rids: Array[RID] = []
+	var b1_chassis: RID = b.body_rids[ch_idx]
+	var unit1: Dictionary = build_legs.call(
+		b1_chassis, b1_z, [-2.20, -0.75, 0.75, 2.20], [0.0, PI, PI, 0.0],
+		Color(0.96, 0.76, 0.16), Color(0.16, 0.78, 0.88), Color(0.95, 0.50, 0.16),
+		Color(0.22, 0.82, 0.46), Color(0.88, 0.32, 0.26)
+	)
 
-	for s in range(4):
-		var z_st: float = station_z[s]
-		var th: float = station_phase[s]
-		var O := Vector2.ZERO
-		var P := Vector2(JANSEN_M * JANSEN_SCALE * cos(th), JANSEN_M * JANSEN_SCALE * sin(th))
-		var crank_rid: RID = make_bar.call(O, P, z_st, 0.095, 0.22, 2.0, col_crank, false)
-		b._add_hinge_joint(chassis_rid, crank_rid, Vector3(0.0, origin_y, z_st), Vector3.BACK, 0.2, true)
-		crank_rids.append(crank_rid)
+	# Beast 2: Animaris Percipiere (z = +5.50m, 16 legs, PET-bottle stomach, 8 flapping sails)
+	var b2_z := 5.50
+	var col_p_frame  := Color(0.88, 0.76, 0.44)
+	var col_p_bottle := Color(0.28, 0.80, 0.96)
+	var col_p_sail   := Color(0.94, 0.96, 0.98)
+	var p_specs: Array[Dictionary] = []
+	var add_p_part := func(he: Vector3, off: Vector3, col: Color) -> void:
+		p_specs.append({
+			"shape": b._make_box_shape(he),
+			"local_xf": Transform3D(Basis.IDENTITY, off),
+			"group": b.SHAPE_BOX,
+			"scale": he * 2.0,
+			"color": col,
+		})
+	add_p_part.call(Vector3(JANSEN_A * JANSEN_SCALE + 0.14, 0.22, 4.90), Vector3(0.0, 0.0, 0.0), col_p_frame)
+	add_p_part.call(Vector3(0.24, 0.10, 4.70), Vector3(0.0, 1.55, 0.0), col_p_frame)
+	for mz in [-3.90, -1.30, 1.30, 3.90]:
+		add_p_part.call(Vector3(0.09, 0.68, 0.09), Vector3(0.0, 0.84, float(mz)), col_p_frame)
+	for bz in [-3.75, -2.25, -0.75, 0.75, 2.25, 3.75]:
+		add_p_part.call(Vector3(0.11, 0.11, 0.42), Vector3(-0.26, 1.05, float(bz)), col_p_bottle)
+		add_p_part.call(Vector3(0.11, 0.11, 0.42), Vector3( 0.26, 1.05, float(bz)), col_p_bottle)
 
-		var z_mirror := 1.0 if s < 2 else -1.0
-		for side in range(2):
-			var dir := -1.0 if side == 0 else 1.0
-			var z_leg := z_st + z_mirror * (-0.20 if side == 0 else 0.20)
-			var n := _jansen_solve_leg(th, dir)
+	var p_idx: int = b._add_compound_body(
+		p_specs,
+		Transform3D(Basis.IDENTITY, Vector3(0.0, origin_y - 0.5 * JANSEN_L * JANSEN_SCALE, b2_z)),
+		true, 32.0, upper_mu, rest, 0.10, 0.30, false, 2, 1
+	)
+	var b2_chassis: RID = b.body_rids[p_idx]
+	var unit2: Dictionary = build_legs.call(
+		b2_chassis, b2_z,
+		[-4.55, -3.25, -1.95, -0.65, 0.65, 1.95, 3.25, 4.55],
+		[0.0, PI * 0.5, PI, PI * 1.5, PI * 1.5, PI, PI * 0.5, 0.0],
+		Color(0.96, 0.68, 0.14), Color(0.93, 0.78, 0.34), Color(0.86, 0.66, 0.32),
+		Color(0.74, 0.68, 0.38), Color(0.86, 0.42, 0.24)
+	)
 
-			# Upper rigid box-triangle A-B-C (Holy Numbers b=41.5, d=40.1, e=55.8)
-			var upper_rid: RID = make_triangle.call(n.A, n.B, n.C, z_leg, bar_hy, bar_hz, 2.6, col_upper, false)
-			# Lower rocker box c (A->D, Holy Number c=39.3), wider cross-section for high torsional inertia
-			var c_rid: RID     = make_bar.call(n.A, n.D, z_leg, 0.115, 0.140, 2.6, col_upper, false)
-			# Lower rigid foot box-triangle D-E-F (Holy Numbers g=36.7, h=65.7, i=49.0) with ground friction
-			var foot_rid: RID  = make_triangle.call(n.D, n.E, n.F, z_leg, 0.080, 0.080, 1.6, col_lower, true)
-			# 3 coupler box rods: j (P->B, 50.0), k (P->D, 61.9), f (C->E, 39.4)
-			var j_rid: RID     = make_bar.call(n.P, n.B, z_leg, bar_hy, bar_hz, 1.2, col_coupler, false)
-			var k_rid: RID     = make_bar.call(n.P, n.D, z_leg, bar_hy, bar_hz, 1.2, col_coupler, false)
-			var f_rid: RID     = make_bar.call(n.C, n.E, z_leg, bar_hy, bar_hz, 1.2, col_rodf,    false)
+	var wings: Array = []
+	var wing_z := [-3.25, -1.30, 1.30, 3.25]
+	var wing_ph := [0.0, PI * 0.5, PI * 0.5, 0.0]
+	var w_hlen := 0.775
+	var w_hinge_y := 1.48
+	var dihedral := 0.66
+	for k in range(4):
+		var zw := b2_z + float(wing_z[k])
+		for s in range(2):
+			var side_dir := -1.0 if s == 0 else 1.0
+			var base_ang := dihedral if side_dir > 0.0 else (PI - dihedral)
+			var anchor := Vector3(side_dir * 0.16, origin_y + w_hinge_y, zw)
+			var w_he := Vector3(w_hlen, 0.035, 0.78)
+			var w_xf := Transform3D(
+				Basis(Vector3.BACK, base_ang),
+				Vector3(anchor.x + w_hlen * cos(base_ang), anchor.y + w_hlen * sin(base_ang), zw)
+			)
+			var w_idx: int = b._add_body(b._make_box_shape(w_he), w_xf, true, 0.30, b.SHAPE_BOX, w_he * 2.0, col_p_sail, upper_mu, rest, 0.10, 0.35, 2, 1)
+			var w_rid: RID = b.body_rids[w_idx]
+			var j_rid: RID = b._add_hinge_joint(b2_chassis, w_rid, anchor, Vector3.BACK, 0.2, true)
+			PhysicsServer3D.hinge_joint_set_flag(j_rid, PhysicsServer3D.HINGE_JOINT_FLAG_USE_LIMIT, true)
+			PhysicsServer3D.hinge_joint_set_param(j_rid, PhysicsServer3D.HINGE_JOINT_LIMIT_LOWER, -0.35)
+			PhysicsServer3D.hinge_joint_set_param(j_rid, PhysicsServer3D.HINGE_JOINT_LIMIT_UPPER, 0.35)
+			wings.append({"rid": w_rid, "base_ang": base_ang, "side_dir": side_dir, "phase": float(wing_ph[k])})
 
-			var a3 := Vector3(n.A.x, origin_y + n.A.y, z_leg)
-			var p3 := Vector3(n.P.x, origin_y + n.P.y, z_leg)
-			var b3 := Vector3(n.B.x, origin_y + n.B.y, z_leg)
-			var c3 := Vector3(n.C.x, origin_y + n.C.y, z_leg)
-			var d3 := Vector3(n.D.x, origin_y + n.D.y, z_leg)
-			var e3 := Vector3(n.E.x, origin_y + n.E.y, z_leg)
-
-			# 3 Hinge joints per leg keep the primary skeleton strictly planar
-			b._add_hinge_joint(chassis_rid, upper_rid, a3, Vector3.BACK, 0.12, true)
-			b._add_hinge_joint(chassis_rid, c_rid,     a3, Vector3.BACK, 0.12, true)
-			b._add_hinge_joint(c_rid,       foot_rid,  d3, Vector3.BACK, 0.12, true)
-
-			# 6 Ball/Pin joints per leg attach both ends of coupler rods (j, k, f)
-			b._add_pin_joint(crank_rid, j_rid,     p3, true)
-			b._add_pin_joint(j_rid,     upper_rid, b3, true)
-			b._add_pin_joint(crank_rid, k_rid,     p3, true)
-			b._add_pin_joint(k_rid,     c_rid,     d3, true)
-			b._add_pin_joint(upper_rid, f_rid,     c3, true)
-			b._add_pin_joint(f_rid,     foot_rid,  e3, true)
-
-	b.demo_state["jansen_chassis"] = chassis_rid
-	b.demo_state["jansen_cranks"] = crank_rids
-	b.demo_state["jansen_phases"] = station_phase
-	b.demo_state["jansen_tau_i"] = [0.0, 0.0, 0.0, 0.0]
+	b.demo_state["jansen_units"] = [unit1, unit2]
+	b.demo_state["jansen_chassis"] = b1_chassis
+	b.demo_state["percipiere_chassis"] = b2_chassis
+	b.demo_state["percipiere_wings"] = wings
 
 
-static func _step_92_theo_jansen_strandbeest(b, _tick: int) -> void:
+static func _step_92_theo_jansen_strandbeest(b, tick: int) -> void:
 	var st: Dictionary = b.demo_state
-	if not st.has("jansen_chassis"):
+	if not st.has("jansen_units"):
 		return
 	var ps := PhysicsServer3D
 	var dt := 1.0 / 60.0
-	var chassis_rid: RID = st["jansen_chassis"]
-	var crank_rids: Array = st["jansen_cranks"]
-	var phases: Array = st["jansen_phases"]
-	var tau_i: Array = st["jansen_tau_i"]
-	var ch_xf: Transform3D = ps.body_get_state(chassis_rid, PhysicsServer3D.BODY_STATE_TRANSFORM)
-	var ch_av: Vector3 = ps.body_get_state(chassis_rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
-	var z_ax := ch_xf.basis.z.normalized()
-	var inv_ch_basis := ch_xf.basis.inverse()
+	for unit in st["jansen_units"]:
+		var chassis_rid: RID = unit["chassis"]
+		var crank_rids: Array = unit["cranks"]
+		var phases: Array = unit["phases"]
+		var tau_i: Array = unit["tau_i"]
+		var ch_xf: Transform3D = ps.body_get_state(chassis_rid, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		var ch_av: Vector3 = ps.body_get_state(chassis_rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
+		var z_ax := ch_xf.basis.z.normalized()
+		var inv_ch_basis := ch_xf.basis.inverse()
 
-	# Compute circular-mean base phase across the 4 cranks so inter-crank sync adds zero net chassis torque
-	var sum_c := 0.0
-	var sum_s := 0.0
-	var raw_angs: Array[float] = []
-	var rel_omegas: Array[float] = []
-	for i in range(crank_rids.size()):
-		var cr_rid: RID = crank_rids[i]
-		var cr_xf: Transform3D = ps.body_get_state(cr_rid, PhysicsServer3D.BODY_STATE_TRANSFORM)
-		var cr_av: Vector3 = ps.body_get_state(cr_rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
-		var local_x := inv_ch_basis * cr_xf.basis.x
-		var raw_ang := atan2(local_x.y, local_x.x)
-		var base_ang := raw_ang - float(phases[i])
-		sum_c += cos(base_ang)
-		sum_s += sin(base_ang)
-		raw_angs.append(raw_ang)
-		rel_omegas.append((cr_av - ch_av).dot(z_ax))
-	var mean_base := atan2(sum_s, sum_c)
+		var sum_c := 0.0
+		var sum_s := 0.0
+		var raw_angs: Array[float] = []
+		var rel_omegas: Array[float] = []
+		for i in range(crank_rids.size()):
+			var cr_rid: RID = crank_rids[i]
+			var cr_xf: Transform3D = ps.body_get_state(cr_rid, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			var cr_av: Vector3 = ps.body_get_state(cr_rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
+			var local_x := inv_ch_basis * cr_xf.basis.x
+			var raw_ang := atan2(local_x.y, local_x.x)
+			var base_ang := raw_ang - float(phases[i])
+			sum_c += cos(base_ang)
+			sum_s += sin(base_ang)
+			raw_angs.append(raw_ang)
+			rel_omegas.append((cr_av - ch_av).dot(z_ax))
+		var mean_base := atan2(sum_s, sum_c)
 
-	for i in range(crank_rids.size()):
-		var err_w := JANSEN_OMEGA - rel_omegas[i]
-		var ti := clampf(float(tau_i[i]) + 180.0 * err_w * dt, -150.0, 150.0)
-		tau_i[i] = ti
-		var sync_err := wrapf((mean_base + float(phases[i])) - raw_angs[i], -PI, PI)
-		# Smooth PI velocity motor + zero-sum phase lock (within dt=1/60s stability bound & righting moment)
-		var tau := clampf(ti + 12.0 * err_w + 40.0 * sync_err, -180.0, 180.0)
-		var imp := z_ax * (tau * dt)
-		ps.body_apply_torque_impulse(crank_rids[i], imp)
-		ps.body_apply_torque_impulse(chassis_rid, -imp)
+		for i in range(crank_rids.size()):
+			var err_w := JANSEN_OMEGA - rel_omegas[i]
+			var ti := clampf(float(tau_i[i]) + 180.0 * err_w * dt, -150.0, 150.0)
+			tau_i[i] = ti
+			var sync_err := wrapf((mean_base + float(phases[i])) - raw_angs[i], -PI, PI)
+			var tau := clampf(ti + 12.0 * err_w + 40.0 * sync_err, -180.0, 180.0)
+			var imp := z_ax * (tau * dt)
+			ps.body_apply_torque_impulse(crank_rids[i], imp)
+			ps.body_apply_torque_impulse(chassis_rid, -imp)
+
+	if st.has("percipiere_chassis") and st.has("percipiere_wings"):
+		var pch: RID = st["percipiere_chassis"]
+		var ch_xf: Transform3D = ps.body_get_state(pch, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		var ch_av: Vector3 = ps.body_get_state(pch, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
+		var sim_t := float(tick + 1) * dt
+		var amp := 0.24
+		var omega_mag := absf(JANSEN_OMEGA)
+		for w in st["percipiere_wings"]:
+			var w_rid: RID = w["rid"]
+			var w_xf: Transform3D = ps.body_get_state(w_rid, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			var w_av: Vector3 = ps.body_get_state(w_rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
+			var cur_ang := atan2(w_xf.basis.x.dot(ch_xf.basis.y), w_xf.basis.x.dot(ch_xf.basis.x))
+			var phase_arg := omega_mag * sim_t + float(w["phase"])
+			var sd := float(w["side_dir"])
+			var tgt_ang := float(w["base_ang"]) + sd * amp * sin(phase_arg)
+			var err := wrapf(tgt_ang - cur_ang, -PI, PI)
+			var w_ff := sd * amp * omega_mag * cos(phase_arg)
+			var w_des := clampf(w_ff + 3.0 * err, -1.6, 1.6)
+			var w_tgt := ch_av + ch_xf.basis.z * w_des
+			ps.body_set_state(w_rid, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, w_av + (w_tgt - w_av) * 0.30)
