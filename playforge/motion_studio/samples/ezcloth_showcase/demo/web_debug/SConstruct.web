@@ -1,0 +1,11 @@
+# Invoked in a separate build directory by build_wasm.py.
+import os
+from pathlib import Path
+
+env = SConscript("godot-cpp/SConstruct")
+env.Append(CPPPATH=[os.environ["EZCLOTH_BT"]])
+env.Append(CCFLAGS=["-msimd128", "-msse2"])
+env.Append(LINKFLAGS=["-msimd128"])
+sheet = env.SharedLibrary("ezcloth_sheet", ["native/free_sheet_extension.cpp"])
+phase = env.SharedLibrary("ezcloth", ["native/extension.cpp"])
+Default(sheet, phase)

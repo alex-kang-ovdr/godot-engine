@@ -1,0 +1,366 @@
+#pragma once
+#include "free_sheet.hpp"
+#include "ten_candidates.hpp"
+#include <cfloat>
+
+namespace ez {
+
+// Single-iteration TEN assets. Rest data comes from the imported rig, not
+// from a second topology pass over the retargeted display mesh.
+class TenProfile {
+    struct Quad : Bend { float curvature; };
+    std::vector<Quad> quads;
+    std::vector<Vec> normals;
+    std::vector<float> limits;
+    float damping=0, units=100;
+    std::vector<Transform3D> frames;
+    std::vector<Vec> mesh_normals;
+    std::vector<int32_t> triangle_ids;
+    void update_normals(const std::vector<Vec> &x, std::vector<Vec> &out) const {
+        out.assign(x.size(),Vec{});
+        const auto &ids=triangle_ids;
+        for (size_t i=0;i<ids.size();i+=3) {
+            int a=ids[i], b=ids[i+1], c=ids[i+2];
+            Vec normal=cross(x[b]-x[a],x[c]-x[a]);
+            out[a]+=normal;
+            out[b]+=normal;
+            out[c]+=normal;
+        }
+        for (Vec &v:out) {
+            float sq=dot(v,v);
+            v=sq>1.e-12f ? v*(1.f/std::sqrt(sq)) : Vec{0,1,0};
+        }
+    }
+
+    TenCandidates broad_phase;
+    void collide(Solver &sim,const Capsule &c,int id,float dt,int width,float band,
+                 const std::vector<int> &ids) const {
+        if (frames.empty()) {
+            sim.collide(c,dt,width);
+            return;
+        }
+        const auto &old=frames[2*id], &now=frames[2*id+1];
+        Quaternion q=(now.basis.get_rotation_quaternion()*old.basis.get_rotation_quaternion().inverse()).normalized();
+        if (q.w<0) q=-q;
+        Vec spin{q.x,q.y,q.z};
+        if (band>0 && c.ra==c.rb) {
+            // Recover the axis-angle for a small rotation without subtracting
+            // almost equal values in acos(w). Tiny twists still move the skin.
+            float len=std::sqrt(dot(spin,spin));
+            float angle=len*len>FLT_EPSILON ? 2*std::atan2(len,float(q.w)) : 0;
+            spin=len>0 ? Vec{q.x*angle/len,q.y*angle/len,q.z*angle/len} : Vec{};
+        } else {
+            Vector3 omega=q.get_angle()>1.e-5f ? q.get_axis()*q.get_angle() : Vector3();
+            spin={omega.x,omega.y,omega.z};
+        }
+        Vec center{now.origin.x,now.origin.y,now.origin.z};
+        Vector3 shift=now.origin-old.origin;
+        Vec move{shift.x,shift.y,shift.z};
+        if (c.ra!=c.rb) {
+            Capsule tapered=c;
+            tapered.velocity=move/dt;
+            sim.collide(tapered,dt,width,center,spin/dt,band,&ids);
+            return;
+        }
+        Vec axis=c.b-c.a;
+        float sq=dot(axis,axis), inv=sq>0 ? 1.f/sq : 0;
+        const auto &p=sim.particles[sim.movable.front()];
+        const float radius=c.ra+p.Radius;
+        const float outer=radius+band;
+        for (int i:ids) {
+            Vec &x=sim.current[i];
+            float t=std::clamp(dot(x-c.a,axis)*inv,0.f,1.f);
+            Vec start=c.a+axis*t;
+            Vec r=x-start;
+            float d=dot(r,r);
+            if (d>=outer*outer) continue;
+            const float distance=std::sqrt(d);
+            Vec n;
+            if (d<=1.e-12f) {
+                Vec point;
+                float gap;
+                btCloth::SphereContact(start,c.ra,start,p.Radius,point,n,gap,sq>0 ? &axis : nullptr);
+            } else n=r*(1.f/distance);
+            Vec point=start+n*c.ra;
+            Vec speed=(move+cross(spin,point-center))/dt;
+            const float gap=distance-radius;
+            Solver::solve_contact(x,sim.previous[i],point,n,speed,dt,p,band,gap,false);
+        }
+    }
+    static Vec cross(Vec a, Vec b) {
+        return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
+    }
+    // The original single-step assets use a 12-bit reciprocal square root.
+    // Preserve full precision for retargeted centimetre meshes.
+    static float inv_sqrt(float sq) {
+#if defined(__SSE2__) || defined(_M_X64)
+        return _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(sq)));
+#else
+        return 1.f/std::sqrt(sq);
+#endif
+    }
+    static float inverse_length(Vec v) {
+        return 1.f/std::sqrt(std::max(1.e-16f,dot(v,v)));
+    }
+    void bend(std::vector<Vec> &x) const {
+        for (const auto &q:quads) {
+            Vec &a=x[q.ids[0]], &b=x[q.ids[1]], &c=x[q.ids[2]], &d=x[q.ids[3]];
+            Vec e=d-c, n=cross(e,a-c), m=cross(b-c,e);
+            float u=inverse_length(n), v=inverse_length(m);
+            Vec axis=n*u+m*v;
+            float denom=u*v*std::max(dot(e,e),1.e-12f);
+            Vec correction=axis*(q.curvature*inverse_length(axis)/denom);
+            correction+=a*q.weights[0]+b*q.weights[1]+c*q.weights[2]+d*q.weights[3];
+            for (int k=0;k<4;++k) x[q.ids[k]]+=correction*q.factors[k];
+        }
+    }
+
+#if (defined(__SSE2__) || defined(_M_X64)) && (!(defined(__clang__) && defined(_MSC_VER)) || (defined(__AVX2__) && defined(__FMA__)))
+    using V=btClothSimd::VectorRegister4Float;
+    using XYZ=btClothSimd::FVector3x4;
+    using P=Solver::Position4;
+    struct Block {
+        int ids[4][4];
+        V weights[4], factors[4], curvature;
+    };
+    std::vector<Block> blocks;
+    // A quad can only move ahead of quads that share no vertices with it.
+    // This keeps the sequential dependencies of both sides of every hinge.
+    void pack(int count) {
+        std::vector<int> next(count);
+        std::vector<std::vector<int>> levels;
+        for (int i=0;i<int(quads.size());++i) {
+            int level=0;
+            for (int id:quads[i].ids) level=std::max(level,next[id]);
+            if (level==int(levels.size())) levels.emplace_back();
+            levels[level].push_back(i);
+            for (int id:quads[i].ids) next[id]=level+1;
+        }
+        for (const auto &level:levels) for (size_t j=0;j<level.size();j+=4) {
+            Block b;
+            int lane[4];
+            for (int i=0;i<4;++i) lane[i]=level[std::min(j+i,level.size()-1)];
+            for (int k=0;k<4;++k) {
+                for (int i=0;i<4;++i) b.ids[k][i]=quads[lane[i]].ids[k];
+                b.weights[k]=btClothSimd::VectorGather4(lane,[&](int i){return quads[i].weights[k];});
+                b.factors[k]=btClothSimd::VectorGather4(lane,[&](int i){return quads[i].factors[k];});
+            }
+            b.curvature=btClothSimd::VectorGather4(lane,[&](int i){return quads[i].curvature;});
+            blocks.push_back(b);
+        }
+    }
+    static XYZ load4(const P *p,const int *ids) {
+        __m128 x=_mm_load_ps(&p[ids[0]].x), y=_mm_load_ps(&p[ids[1]].x);
+        __m128 z=_mm_load_ps(&p[ids[2]].x), w=_mm_load_ps(&p[ids[3]].x);
+        _MM_TRANSPOSE4_PS(x,y,z,w);
+        return {{V{x},V{y},V{z}}};
+    }
+    static void store4(P *p,const int *ids,XYZ a) {
+        __m128 x=a[0].Value,y=a[1].Value,z=a[2].Value,w=_mm_setzero_ps();
+        _MM_TRANSPOSE4_PS(x,y,z,w);
+        _mm_store_ps(&p[ids[0]].x,x);
+        _mm_store_ps(&p[ids[1]].x,y);
+        _mm_store_ps(&p[ids[2]].x,z);
+        _mm_store_ps(&p[ids[3]].x,w);
+    }
+    static XYZ cross4(XYZ a,XYZ b) {
+        return {{a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]}};
+    }
+    V inv4(XYZ a) const {
+        using namespace btClothSimd;
+        V sq=VectorMax(btCloth::Dot(a,a),VectorSetFloat1(1.e-16f));
+        V inv{_mm_rsqrt_ps(sq.Value)};
+        return units==1 ? inv : inv*(VectorSetFloat1(1.5f)-sq*VectorSetFloat1(.5f)*inv*inv);
+    }
+    bool packed_solve(Solver &sim,int width) const {
+        using namespace btClothSimd;
+        if (width<4 || sim.aligned.empty()) return false;
+        P *p=sim.aligned.data();
+        for (size_t i=0;i<sim.current.size();++i) {
+            Vec v=sim.current[i];
+            p[i]={v.x,v.y,v.z,0};
+        }
+        btCloth::SpringFast::SolveStandardFast(sim.plan,p,1,1,1,1,1,width,
+            btCloth::SpringFast::ESchedulerMode::ExactDag,units==1);
+        for (const Block &q:blocks) {
+            XYZ a=load4(p,q.ids[0]), b=load4(p,q.ids[1]), c=load4(p,q.ids[2]), d=load4(p,q.ids[3]);
+            XYZ e=d-c, n=cross4(e,a-c), m=cross4(b-c,e);
+            V u=inv4(n), v=inv4(m);
+            XYZ axis=n*u+m*v;
+            V denom=u*v*VectorMax(btCloth::Dot(e,e),VectorSetFloat1(1.e-12f));
+            XYZ correction=axis*(q.curvature*inv4(axis)/denom);
+            correction+=a*q.weights[0]+b*q.weights[1]+c*q.weights[2]+d*q.weights[3];
+            store4(p,q.ids[0],a+correction*q.factors[0]);
+            store4(p,q.ids[1],b+correction*q.factors[1]);
+            store4(p,q.ids[2],c+correction*q.factors[2]);
+            store4(p,q.ids[3],d+correction*q.factors[3]);
+        }
+        for (int i:sim.movable) sim.current[i]={p[i].x,p[i].y,p[i].z};
+        return true;
+    }
+#else
+    void pack(int) {}
+    bool packed_solve(Solver &,int) const { return false; }
+#endif
+
+public:
+    bool active=false;
+    bool configure(Surface &s, const Dictionary &data, const PackedInt32Array &indices, float scale) {
+        units=scale;
+        for (float &r:s.travel) r*=units*.01f;
+        triangle_ids.assign(indices.ptr(),indices.ptr()+indices.size());
+        Solver &sim=s.sim;
+        const int count=int(sim.current.size());
+        auto read=[&](const char *name,int stride) {
+            PackedFloat32Array a=data.get(name,PackedFloat32Array());
+            if (a.is_empty() || a.size()%stride || a.size()>int64_t(count)*stride*12) return PackedFloat32Array{};
+            for (int i=0;i<a.size();++i)
+                if (!std::isfinite(a[i]) || std::abs(a[i])>1.e7f) return PackedFloat32Array{};
+            return a;
+        };
+        auto ids=[&](float v){return v>=0 && v<count && v==int(v);};
+        auto ranges=read("normalCm",1), motion=read("motion",11);
+        if (ranges.size()!=count || motion.size()!=11) return false;
+        for (int j:{1,6}) {
+            if (motion[j+1]<0 || motion[j+2]<motion[j+1] || motion[j+3]<0 ||
+                motion[j+3]>1 || motion[j+4]<0 || motion[j+4]>1) return false;
+        }
+        limits.assign(ranges.ptr(),ranges.ptr()+count);
+        for (float &r:limits) { if (r<0) return false; r*=units*.01f; }
+        damping=float(data.get("dampingPerSecond",-1.f));
+        if (!(damping>=0 && damping<=1)) return false;
+        for (int type=0;type<2;++type) {
+            auto rows=read(type ? "tethers" : "links",4);
+            if (rows.is_empty()) return false;
+            for (int i=0;i<rows.size();i+=4) {
+                if (!ids(rows[i]) || !ids(rows[i+1]) || rows[i+2]<0 || rows[i+3]<0) return false;
+                int a=int(rows[i]), b=int(rows[i+1]);
+                float sum=sim.inv_mass[a]+sim.inv_mass[b];
+                if (a==b || !sum || (type && (sim.inv_mass[a] || !sim.inv_mass[b]))) return false;
+                // Solver::prepare normalizes by the combined inverse mass.
+                float k=rows[i+3]*(type ? 1.f : sum);
+                (type ? sim.stretch : sim.standard).push_back({a,b,rows[i+2]*(units*.01f),k});
+            }
+        }
+        auto rows=read("quads",10);
+        if (rows.is_empty()) return false;
+        for (int i=0;i<rows.size();i+=10) {
+            Quad q{};
+            for (int j=0;j<4;++j) {
+                if (!ids(rows[i+j])) return false;
+                int p=q.ids[j]=int(rows[i+j]);
+                q.weights[j]=rows[i+4+j];
+                q.factors[j]=q.weights[j]*rows[i+8]*sim.inv_mass[p];
+            }
+            q.curvature=rows[i+9]*(100.f/units);
+            for (int j=0;j<4;++j) for (int k=0;k<j;++k)
+                if (q.ids[j]==q.ids[k]) return false;
+            quads.push_back(q);
+        }
+        pack(count);
+        active=true;
+        return true;
+    }
+
+    bool set_frames(const Array &transforms) {
+        if (!active || transforms.size()%2 || transforms.size()>128) return false;
+        std::vector<Transform3D> next;
+        for (int i=0;i<transforms.size();++i) {
+            if (transforms[i].get_type()!=Variant::TRANSFORM3D) return false;
+            Transform3D frame=transforms[i];
+            if (!frame.is_finite() || std::abs(frame.basis.determinant()-1)>0.01f) return false;
+            frame.origin*=units;
+            next.push_back(frame);
+        }
+        frames.swap(next);
+        return true;
+    }
+    bool valid_frames(size_t n) const { return frames.empty() || frames.size()==2*n; }
+    void prepare_normals(const Surface &s) {
+        if (normals.empty()) update_normals(s.targets,normals);
+    }
+    bool set_normals(const PackedVector3Array &input) {
+        if (!active || input.size()!=int(limits.size())) return false;
+        for (int i=0;i<input.size();++i) if (!input[i].is_finite() || input[i].length_squared()>4) return false;
+        normals.resize(input.size());
+        for (int i=0;i<input.size();++i) normals[i]={input[i].x,input[i].y,input[i].z};
+        return true;
+    }
+
+    void step(Surface &s, const std::vector<Capsule> &shapes, float dt, Vec gravity,
+              const Transform3D &motion, int width) {
+        auto &sim=s.sim;
+        auto &x=sim.current;
+        const float retain=std::pow(1-damping,dt);
+        const Vec g=gravity*(dt*dt);
+        const auto &normal=normals;
+        bool transfer=motion!=Transform3D();
+        // On original-scale rigs a particle can hand off between a round
+        // joint and a tapered limb. Stabilize both sides of that transition.
+        const bool tapered=units==1 && !frames.empty() && !sim.movable.empty() &&
+            std::any_of(shapes.begin(),shapes.end(),[](const Capsule &c){return c.ra!=c.rb;});
+        // One radius is shared by all particles in a TEN profile.
+        const float band=tapered ? sim.particles[sim.movable.front()].Radius/64.f : 0.f;
+        for (int i:sim.movable) {
+            Vec p=x[i], v=(p-sim.previous[i])*retain;
+            if (transfer) {
+                Vector3 t=motion.xform(Vector3(p.x,p.y,p.z));
+                Vector3 w=motion.basis.xform(Vector3(v.x,v.y,v.z));
+                p={t.x,t.y,t.z};
+                v={w.x,w.y,w.z};
+            }
+            sim.previous[i]=p;
+            Vec pred=p+v+g;
+            Vec delta=pred-s.targets[i];
+            float r=s.travel[i];
+            if (tapered) {
+                // Project both limits using the same normalized direction.
+                // Work on the prediction directly to avoid a second round trip
+                // through the moving anchor near the contact boundary.
+                Vec rel=delta+Vec{FLT_EPSILON,FLT_EPSILON,FLT_EPSILON};
+                float sq=dot(rel,rel);
+                float inv=sq>1.e-16f ? inv_sqrt(sq) : 0;
+                float dist=sq*inv;
+                Vec dir=rel*inv;
+                float z=std::min(r,dist)*dot(dir,normal[i]);
+                x[i]=pred+dir*std::min(0.f,r-dist)+normal[i]*(std::clamp(z,0.f,limits[i])-z);
+                continue;
+            }
+            float sq=dot(delta,delta);
+            if (units!=1) {
+                if (sq>r*r) delta=delta*(r/std::sqrt(sq));
+            } else if (sq>1.e-16f) {
+                float inv=inv_sqrt(sq);
+                delta+=delta*inv*std::min(0.f,r-sq*inv);
+            }
+            float z=dot(delta,normal[i]);
+            delta+=normal[i]*(std::clamp(z,0.f,limits[i])-z);
+            x[i]=s.targets[i]+delta;
+        }
+        if (!packed_solve(sim,width)) {
+            sim.solve_standard(width,1);
+            bend(x);
+        }
+        for (const Link &l:sim.stretch) {
+            Vec d=x[l.b]-x[l.a];
+            float sq=dot(d,d);
+            if (units!=1) {
+                if (sq>l.rest*l.rest) x[l.b]+=d*((l.rest/std::sqrt(sq)-1)*l.stiffness);
+            } else if (sq>1.e-16f) {
+                float inv=inv_sqrt(sq);
+                x[l.b]+=d*inv*(std::min(0.f,l.rest-sq*inv)*l.stiffness);
+            }
+        }
+        // Small rigs are cheaper to scan directly than to pack and refresh.
+        if (!frames.empty() && shapes.size()>=12 && sim.movable.size()>=32) {
+            broad_phase.visit(sim.movable,x,sim.particles[sim.movable.front()].Radius,shapes,band,
+                [&](int j,const std::vector<int> &ids) { collide(sim,shapes[j],j,dt,width,band,ids); });
+        } else if (!sim.movable.empty()) {
+            for (int j=0;j<int(shapes.size());++j) collide(sim,shapes[j],j,dt,width,band,sim.movable);
+        }
+        update_normals(x,mesh_normals);
+        frames.clear();
+        normals.clear();
+    }
+};
+} // namespace ez

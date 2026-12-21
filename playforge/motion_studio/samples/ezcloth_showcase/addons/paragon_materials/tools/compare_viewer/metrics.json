@@ -1,0 +1,5536 @@
+{
+  "generatedAt": "2026-12-20T16:28:34.468Z",
+  "characters": [
+    {
+      "id": "sparrow_rogue",
+      "label": "Sparrow (Rogue)",
+      "hasUeMaterials": true,
+      "defaultFront": "sparrow_rogue_front34",
+      "defaultCloseup": "sparrow_rogue_closeup",
+      "note": ""
+    },
+    {
+      "id": "sparrow_default",
+      "label": "Sparrow (Default)",
+      "hasUeMaterials": true,
+      "defaultFront": "sparrow_default_front34",
+      "defaultCloseup": "sparrow_default_closeup",
+      "note": ""
+    },
+    {
+      "id": "countess_shogun",
+      "label": "Countess (Shogun)",
+      "hasUeMaterials": true,
+      "defaultFront": "countess_shogun_front34",
+      "defaultCloseup": "countess_shogun_closeup",
+      "note": ""
+    },
+    {
+      "id": "countess_default",
+      "label": "Countess (Default)",
+      "hasUeMaterials": true,
+      "defaultFront": "countess_default_front34",
+      "defaultCloseup": "countess_default_closeup",
+      "note": ""
+    },
+    {
+      "id": "gideon_default",
+      "label": "Gideon (Default)",
+      "hasUeMaterials": false,
+      "defaultFront": "gideon_default_front34",
+      "defaultCloseup": "gideon_default_closeup",
+      "note": "UE5 원본 텍스처 미수집(지오메트리·라이팅 비교)"
+    }
+  ],
+  "shots": [
+    {
+      "id": "sparrow_rogue_front34",
+      "charId": "sparrow_rogue",
+      "char": "Sparrow (Rogue)",
+      "angle": "Front 3/4",
+      "hasUeMaterials": true
+    },
+    {
+      "id": "sparrow_rogue_back34",
+      "charId": "sparrow_rogue",
+      "char": "Sparrow (Rogue)",
+      "angle": "Back 3/4",
+      "hasUeMaterials": true
+    },
+    {
+      "id": "sparrow_rogue_closeup",
+      "charId": "sparrow_rogue",
+      "char": "Sparrow (Rogue)",
+      "angle": "Closeup",
+      "hasUeMaterials": true
+    },
+    {
+      "id": "sparrow_default_front34",
+      "charId": "sparrow_default",
+      "char": "Sparrow (Default)",
+      "angle": "Front 3/4",
+      "hasUeMaterials": true
+    },
+    {
+      "id": "sparrow_default_closeup",
+      "charId": "sparrow_default",
+      "char": "Sparrow (Default)",
+      "angle": "Closeup",
+      "hasUeMaterials": true
+    },
+    {
+      "id": "countess_shogun_front34",
+      "charId": "countess_shogun",
+      "char": "Countess (Shogun)",
+      "angle": "Front 3/4",
+      "hasUeMaterials": true
+    },
+    {
+      "id": "countess_shogun_back34",
+      "charId": "countess_shogun",
+      "char": "Countess (Shogun)",
+      "angle": "Back 3/4",
+      "hasUeMaterials": true
+    },
+    {
+      "id": "countess_shogun_closeup",
+      "charId": "countess_shogun",
+      "char": "Countess (Shogun)",
+      "angle": "Closeup",
+      "hasUeMaterials": true
+    },
+    {
+      "id": "countess_default_front34",
+      "charId": "countess_default",
+      "char": "Countess (Default)",
+      "angle": "Front 3/4",
+      "hasUeMaterials": true
+    },
+    {
+      "id": "countess_default_closeup",
+      "charId": "countess_default",
+      "char": "Countess (Default)",
+      "angle": "Closeup",
+      "hasUeMaterials": true
+    },
+    {
+      "id": "gideon_default_front34",
+      "charId": "gideon_default",
+      "char": "Gideon (Default)",
+      "angle": "Front 3/4",
+      "hasUeMaterials": false
+    },
+    {
+      "id": "gideon_default_closeup",
+      "charId": "gideon_default",
+      "char": "Gideon (Default)",
+      "angle": "Closeup",
+      "hasUeMaterials": false
+    }
+  ],
+  "modes": [
+    {
+      "id": "albedo",
+      "label": "Albedo Only (Unlit)",
+      "sub": "albedo"
+    },
+    {
+      "id": "lighting",
+      "label": "Lighting Only",
+      "sub": "lighting"
+    },
+    {
+      "id": "detail",
+      "label": "Detail Lighting",
+      "sub": "detail"
+    },
+    {
+      "id": "lit",
+      "label": "Final Lit",
+      "sub": ""
+    }
+  ],
+  "datasets": {
+    "raw_after": {
+      "pipeline": "raw",
+      "variant": "after",
+      "light": "k1_s1",
+      "ueDir": "ue5_engine_ref_raw",
+      "gdDir": "godot_ue5match_raw_after",
+      "modes": {
+        "albedo": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.977,
+              "bgDiff": 0,
+              "fgMAE": 0.022,
+              "allMAE": 0.007,
+              "dRGB": 0.018,
+              "dL": 0.01,
+              "dS": 0.017,
+              "ang": 0.4
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.994,
+              "bgDiff": 0,
+              "fgMAE": 0.014,
+              "allMAE": 0.005,
+              "dRGB": 0.013,
+              "dL": 0.008,
+              "dS": 0.005,
+              "ang": 0.1
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.959,
+              "bgDiff": 0,
+              "fgMAE": 0.029,
+              "allMAE": 0.018,
+              "dRGB": 0.02,
+              "dL": 0.011,
+              "dS": 0.018,
+              "ang": 0.6
+            },
+            "sparrow_default_front34": {
+              "iou": 0.98,
+              "bgDiff": 0,
+              "fgMAE": 0.026,
+              "allMAE": 0.006,
+              "dRGB": 0.039,
+              "dL": 0.021,
+              "dS": 0.091,
+              "ang": 1.3
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.925,
+              "bgDiff": 0,
+              "fgMAE": 0.036,
+              "allMAE": 0.022,
+              "dRGB": 0.055,
+              "dL": 0.03,
+              "dS": 0.084,
+              "ang": 1.6
+            },
+            "countess_shogun_front34": {
+              "iou": 0.991,
+              "bgDiff": 0,
+              "fgMAE": 0.033,
+              "allMAE": 0.008,
+              "dRGB": 0.021,
+              "dL": 0.015,
+              "dS": 0.041,
+              "ang": 1
+            },
+            "countess_shogun_back34": {
+              "iou": 0.994,
+              "bgDiff": 0,
+              "fgMAE": 0.029,
+              "allMAE": 0.007,
+              "dRGB": 0.028,
+              "dL": 0.019,
+              "dS": 0.051,
+              "ang": 1.4
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.033,
+              "allMAE": 0.021,
+              "dRGB": 0.025,
+              "dL": 0.017,
+              "dS": 0.025,
+              "ang": 0.7
+            },
+            "countess_default_front34": {
+              "iou": 0.975,
+              "bgDiff": 0,
+              "fgMAE": 0.014,
+              "allMAE": 0.005,
+              "dRGB": 0.006,
+              "dL": 0.003,
+              "dS": 0.005,
+              "ang": 0.3
+            },
+            "countess_default_closeup": {
+              "iou": 0.97,
+              "bgDiff": 0,
+              "fgMAE": 0.017,
+              "allMAE": 0.014,
+              "dRGB": 0.024,
+              "dL": 0.008,
+              "dS": 0.015,
+              "ang": 1.3
+            },
+            "gideon_default_front34": {
+              "iou": 0.996,
+              "bgDiff": 0,
+              "fgMAE": 0.248,
+              "allMAE": 0.06,
+              "dRGB": 0.071,
+              "dL": 0.021,
+              "dS": 0.29,
+              "ang": 3
+            },
+            "gideon_default_closeup": {
+              "iou": 0.825,
+              "bgDiff": 0,
+              "fgMAE": 0.234,
+              "allMAE": 0.171,
+              "dRGB": 0.377,
+              "dL": 0.233,
+              "dS": 0.503,
+              "ang": 11.7
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.974,
+            "bgDiff": 0,
+            "fgMAE": 0.025,
+            "allMAE": 0.011,
+            "dRGB": 0.025,
+            "dL": 0.014,
+            "dS": 0.035,
+            "ang": 0.9
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.963,
+            "bgDiff": 0,
+            "fgMAE": 0.061,
+            "allMAE": 0.029,
+            "dRGB": 0.058,
+            "dL": 0.033,
+            "dS": 0.095,
+            "ang": 2
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.977,
+              "bgDiff": 0,
+              "fgMAE": 0.022,
+              "allMAE": 0.01,
+              "dRGB": 0.017,
+              "dL": 0.01,
+              "dS": 0.013,
+              "ang": 0.4
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.953,
+              "bgDiff": 0,
+              "fgMAE": 0.031,
+              "allMAE": 0.014,
+              "dRGB": 0.047,
+              "dL": 0.026,
+              "dS": 0.087,
+              "ang": 1.5
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.986,
+              "bgDiff": 0,
+              "fgMAE": 0.032,
+              "allMAE": 0.012,
+              "dRGB": 0.025,
+              "dL": 0.017,
+              "dS": 0.039,
+              "ang": 1
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.015,
+              "allMAE": 0.009,
+              "dRGB": 0.015,
+              "dL": 0.005,
+              "dS": 0.01,
+              "ang": 0.8
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.91,
+              "bgDiff": 0,
+              "fgMAE": 0.241,
+              "allMAE": 0.116,
+              "dRGB": 0.224,
+              "dL": 0.127,
+              "dS": 0.396,
+              "ang": 7.3
+            }
+          }
+        },
+        "lighting": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.914,
+              "bgDiff": 0,
+              "fgMAE": 0.056,
+              "allMAE": 0.044,
+              "dRGB": 0.067,
+              "dL": 0.04,
+              "dS": 0.008,
+              "ang": 0.3
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.971,
+              "bgDiff": 0,
+              "fgMAE": 0.036,
+              "allMAE": 0.025,
+              "dRGB": 0.059,
+              "dL": 0.018,
+              "dS": 0.148,
+              "ang": 4.6
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.914,
+              "bgDiff": 0,
+              "fgMAE": 0.051,
+              "allMAE": 0.036,
+              "dRGB": 0.042,
+              "dL": 0.024,
+              "dS": 0.037,
+              "ang": 1
+            },
+            "sparrow_default_front34": {
+              "iou": 0.887,
+              "bgDiff": 0,
+              "fgMAE": 0.053,
+              "allMAE": 0.045,
+              "dRGB": 0.06,
+              "dL": 0.036,
+              "dS": 0.027,
+              "ang": 0.7
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.858,
+              "bgDiff": 0,
+              "fgMAE": 0.052,
+              "allMAE": 0.036,
+              "dRGB": 0.05,
+              "dL": 0.029,
+              "dS": 0.051,
+              "ang": 1.3
+            },
+            "countess_shogun_front34": {
+              "iou": 0.88,
+              "bgDiff": 0,
+              "fgMAE": 0.055,
+              "allMAE": 0.046,
+              "dRGB": 0.056,
+              "dL": 0.034,
+              "dS": 0.023,
+              "ang": 0.5
+            },
+            "countess_shogun_back34": {
+              "iou": 0.953,
+              "bgDiff": 0,
+              "fgMAE": 0.042,
+              "allMAE": 0.027,
+              "dRGB": 0.039,
+              "dL": 0.013,
+              "dS": 0.097,
+              "ang": 3.3
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.912,
+              "bgDiff": 0,
+              "fgMAE": 0.063,
+              "allMAE": 0.046,
+              "dRGB": 0.029,
+              "dL": 0.016,
+              "dS": 0.051,
+              "ang": 1.2
+            },
+            "countess_default_front34": {
+              "iou": 0.873,
+              "bgDiff": 0,
+              "fgMAE": 0.049,
+              "allMAE": 0.045,
+              "dRGB": 0.063,
+              "dL": 0.038,
+              "dS": 0.027,
+              "ang": 0.7
+            },
+            "countess_default_closeup": {
+              "iou": 0.929,
+              "bgDiff": 0,
+              "fgMAE": 0.052,
+              "allMAE": 0.036,
+              "dRGB": 0.06,
+              "dL": 0.036,
+              "dS": 0.051,
+              "ang": 1.4
+            },
+            "gideon_default_front34": {
+              "iou": 0.877,
+              "bgDiff": 0,
+              "fgMAE": 0.05,
+              "allMAE": 0.047,
+              "dRGB": 0.064,
+              "dL": 0.038,
+              "dS": 0.024,
+              "ang": 0.5
+            },
+            "gideon_default_closeup": {
+              "iou": 0.919,
+              "bgDiff": 0,
+              "fgMAE": 0.048,
+              "allMAE": 0.04,
+              "dRGB": 0.051,
+              "dL": 0.029,
+              "dS": 0.065,
+              "ang": 1.7
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.909,
+            "bgDiff": 0,
+            "fgMAE": 0.051,
+            "allMAE": 0.039,
+            "dRGB": 0.053,
+            "dL": 0.028,
+            "dS": 0.052,
+            "ang": 1.5
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.907,
+            "bgDiff": 0,
+            "fgMAE": 0.051,
+            "allMAE": 0.039,
+            "dRGB": 0.053,
+            "dL": 0.029,
+            "dS": 0.051,
+            "ang": 1.4
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.933,
+              "bgDiff": 0,
+              "fgMAE": 0.048,
+              "allMAE": 0.035,
+              "dRGB": 0.056,
+              "dL": 0.027,
+              "dS": 0.064,
+              "ang": 2
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.873,
+              "bgDiff": 0,
+              "fgMAE": 0.052,
+              "allMAE": 0.04,
+              "dRGB": 0.055,
+              "dL": 0.033,
+              "dS": 0.039,
+              "ang": 1
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.915,
+              "bgDiff": 0,
+              "fgMAE": 0.053,
+              "allMAE": 0.04,
+              "dRGB": 0.041,
+              "dL": 0.021,
+              "dS": 0.057,
+              "ang": 1.7
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.901,
+              "bgDiff": 0,
+              "fgMAE": 0.051,
+              "allMAE": 0.04,
+              "dRGB": 0.061,
+              "dL": 0.037,
+              "dS": 0.039,
+              "ang": 1
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.898,
+              "bgDiff": 0,
+              "fgMAE": 0.049,
+              "allMAE": 0.043,
+              "dRGB": 0.057,
+              "dL": 0.034,
+              "dS": 0.044,
+              "ang": 1.1
+            }
+          }
+        },
+        "detail": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.956,
+              "bgDiff": 0,
+              "fgMAE": 0.071,
+              "allMAE": 0.044,
+              "dRGB": 0.113,
+              "dL": 0.068,
+              "dS": 0.009,
+              "ang": 0.6
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.941,
+              "bgDiff": 0,
+              "fgMAE": 0.058,
+              "allMAE": 0.036,
+              "dRGB": 0.067,
+              "dL": 0.026,
+              "dS": 0.139,
+              "ang": 4.2
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.987,
+              "bgDiff": 0,
+              "fgMAE": 0.06,
+              "allMAE": 0.039,
+              "dRGB": 0.039,
+              "dL": 0.023,
+              "dS": 0.027,
+              "ang": 0.7
+            },
+            "sparrow_default_front34": {
+              "iou": 0.936,
+              "bgDiff": 0,
+              "fgMAE": 0.078,
+              "allMAE": 0.048,
+              "dRGB": 0.131,
+              "dL": 0.077,
+              "dS": 0.023,
+              "ang": 1.2
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.976,
+              "bgDiff": 0,
+              "fgMAE": 0.068,
+              "allMAE": 0.044,
+              "dRGB": 0.044,
+              "dL": 0.027,
+              "dS": 0.031,
+              "ang": 0.7
+            },
+            "countess_shogun_front34": {
+              "iou": 0.947,
+              "bgDiff": 0,
+              "fgMAE": 0.081,
+              "allMAE": 0.051,
+              "dRGB": 0.141,
+              "dL": 0.083,
+              "dS": 0.02,
+              "ang": 1.2
+            },
+            "countess_shogun_back34": {
+              "iou": 0.942,
+              "bgDiff": 0,
+              "fgMAE": 0.066,
+              "allMAE": 0.041,
+              "dRGB": 0.05,
+              "dL": 0.013,
+              "dS": 0.079,
+              "ang": 2.4
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.959,
+              "bgDiff": 0,
+              "fgMAE": 0.084,
+              "allMAE": 0.059,
+              "dRGB": 0.033,
+              "dL": 0.021,
+              "dS": 0.032,
+              "ang": 0.6
+            },
+            "countess_default_front34": {
+              "iou": 0.939,
+              "bgDiff": 0,
+              "fgMAE": 0.079,
+              "allMAE": 0.049,
+              "dRGB": 0.149,
+              "dL": 0.087,
+              "dS": 0.028,
+              "ang": 1.3
+            },
+            "countess_default_closeup": {
+              "iou": 0.949,
+              "bgDiff": 0,
+              "fgMAE": 0.071,
+              "allMAE": 0.045,
+              "dRGB": 0.067,
+              "dL": 0.041,
+              "dS": 0.029,
+              "ang": 0.7
+            },
+            "gideon_default_front34": {
+              "iou": 0.965,
+              "bgDiff": 0,
+              "fgMAE": 0.076,
+              "allMAE": 0.05,
+              "dRGB": 0.131,
+              "dL": 0.077,
+              "dS": 0.01,
+              "ang": 0.9
+            },
+            "gideon_default_closeup": {
+              "iou": 0.949,
+              "bgDiff": 0,
+              "fgMAE": 0.061,
+              "allMAE": 0.049,
+              "dRGB": 0.064,
+              "dL": 0.038,
+              "dS": 0.056,
+              "ang": 1.4
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.953,
+            "bgDiff": 0,
+            "fgMAE": 0.072,
+            "allMAE": 0.046,
+            "dRGB": 0.083,
+            "dL": 0.047,
+            "dS": 0.042,
+            "ang": 1.4
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.954,
+            "bgDiff": 0,
+            "fgMAE": 0.071,
+            "allMAE": 0.046,
+            "dRGB": 0.086,
+            "dL": 0.048,
+            "dS": 0.04,
+            "ang": 1.3
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.961,
+              "bgDiff": 0,
+              "fgMAE": 0.063,
+              "allMAE": 0.04,
+              "dRGB": 0.073,
+              "dL": 0.039,
+              "dS": 0.058,
+              "ang": 1.8
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.956,
+              "bgDiff": 0,
+              "fgMAE": 0.073,
+              "allMAE": 0.046,
+              "dRGB": 0.087,
+              "dL": 0.052,
+              "dS": 0.027,
+              "ang": 0.9
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.949,
+              "bgDiff": 0,
+              "fgMAE": 0.077,
+              "allMAE": 0.05,
+              "dRGB": 0.075,
+              "dL": 0.039,
+              "dS": 0.044,
+              "ang": 1.4
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.944,
+              "bgDiff": 0,
+              "fgMAE": 0.075,
+              "allMAE": 0.047,
+              "dRGB": 0.108,
+              "dL": 0.064,
+              "dS": 0.029,
+              "ang": 1
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.957,
+              "bgDiff": 0,
+              "fgMAE": 0.069,
+              "allMAE": 0.05,
+              "dRGB": 0.098,
+              "dL": 0.057,
+              "dS": 0.033,
+              "ang": 1.1
+            }
+          }
+        },
+        "lit": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.978,
+              "bgDiff": 0,
+              "fgMAE": 0.043,
+              "allMAE": 0.026,
+              "dRGB": 0.035,
+              "dL": 0.018,
+              "dS": 0.076,
+              "ang": 1.5
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.923,
+              "bgDiff": 0,
+              "fgMAE": 0.037,
+              "allMAE": 0.022,
+              "dRGB": 0.076,
+              "dL": 0.04,
+              "dS": 0.1,
+              "ang": 3.4
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.986,
+              "bgDiff": 0,
+              "fgMAE": 0.069,
+              "allMAE": 0.046,
+              "dRGB": 0.022,
+              "dL": 0.009,
+              "dS": 0.092,
+              "ang": 1.6
+            },
+            "sparrow_default_front34": {
+              "iou": 0.976,
+              "bgDiff": 0,
+              "fgMAE": 0.058,
+              "allMAE": 0.034,
+              "dRGB": 0.081,
+              "dL": 0.049,
+              "dS": 0.003,
+              "ang": 0.3
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.982,
+              "bgDiff": 0,
+              "fgMAE": 0.14,
+              "allMAE": 0.087,
+              "dRGB": 0.229,
+              "dL": 0.138,
+              "dS": 0.004,
+              "ang": 1.1
+            },
+            "countess_shogun_front34": {
+              "iou": 0.973,
+              "bgDiff": 0,
+              "fgMAE": 0.055,
+              "allMAE": 0.033,
+              "dRGB": 0.049,
+              "dL": 0.032,
+              "dS": 0.095,
+              "ang": 1.4
+            },
+            "countess_shogun_back34": {
+              "iou": 0.934,
+              "bgDiff": 0,
+              "fgMAE": 0.046,
+              "allMAE": 0.026,
+              "dRGB": 0.04,
+              "dL": 0.025,
+              "dS": 0.026,
+              "ang": 1.5
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.107,
+              "allMAE": 0.074,
+              "dRGB": 0.048,
+              "dL": 0.032,
+              "dS": 0.106,
+              "ang": 1.9
+            },
+            "countess_default_front34": {
+              "iou": 0.975,
+              "bgDiff": 0,
+              "fgMAE": 0.042,
+              "allMAE": 0.025,
+              "dRGB": 0.04,
+              "dL": 0.025,
+              "dS": 0.04,
+              "ang": 0.3
+            },
+            "countess_default_closeup": {
+              "iou": 0.968,
+              "bgDiff": 0,
+              "fgMAE": 0.063,
+              "allMAE": 0.039,
+              "dRGB": 0.033,
+              "dL": 0.019,
+              "dS": 0.083,
+              "ang": 0.2
+            },
+            "gideon_default_front34": {
+              "iou": 0.962,
+              "bgDiff": 0,
+              "fgMAE": 0.093,
+              "allMAE": 0.059,
+              "dRGB": 0.165,
+              "dL": 0.099,
+              "dS": 0.026,
+              "ang": 0.9
+            },
+            "gideon_default_closeup": {
+              "iou": 0.933,
+              "bgDiff": 0,
+              "fgMAE": 0.198,
+              "allMAE": 0.162,
+              "dRGB": 0.47,
+              "dL": 0.284,
+              "dS": 0.061,
+              "ang": 4.7
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.967,
+            "bgDiff": 0,
+            "fgMAE": 0.066,
+            "allMAE": 0.041,
+            "dRGB": 0.065,
+            "dL": 0.039,
+            "dS": 0.063,
+            "ang": 1.3
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.964,
+            "bgDiff": 0,
+            "fgMAE": 0.079,
+            "allMAE": 0.053,
+            "dRGB": 0.107,
+            "dL": 0.064,
+            "dS": 0.059,
+            "ang": 1.6
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.962,
+              "bgDiff": 0,
+              "fgMAE": 0.05,
+              "allMAE": 0.031,
+              "dRGB": 0.044,
+              "dL": 0.022,
+              "dS": 0.089,
+              "ang": 2.2
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.979,
+              "bgDiff": 0,
+              "fgMAE": 0.099,
+              "allMAE": 0.06,
+              "dRGB": 0.155,
+              "dL": 0.093,
+              "dS": 0.004,
+              "ang": 0.7
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.96,
+              "bgDiff": 0,
+              "fgMAE": 0.069,
+              "allMAE": 0.044,
+              "dRGB": 0.046,
+              "dL": 0.03,
+              "dS": 0.076,
+              "ang": 1.6
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.053,
+              "allMAE": 0.032,
+              "dRGB": 0.037,
+              "dL": 0.022,
+              "dS": 0.061,
+              "ang": 0.3
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.948,
+              "bgDiff": 0,
+              "fgMAE": 0.146,
+              "allMAE": 0.111,
+              "dRGB": 0.318,
+              "dL": 0.192,
+              "dS": 0.043,
+              "ang": 2.8
+            }
+          }
+        }
+      }
+    },
+    "raw_after_k1_s0": {
+      "pipeline": "raw",
+      "variant": "after",
+      "light": "k1_s0",
+      "ueDir": "ue5_engine_ref_raw/k1_s0",
+      "gdDir": "godot_ue5match_raw_after/k1_s0",
+      "modes": {
+        "lighting": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.793,
+              "bgDiff": 0,
+              "fgMAE": 0.063,
+              "allMAE": 0.036,
+              "dRGB": 0.018,
+              "dL": 0.009,
+              "dS": 0.031,
+              "ang": 0.8
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.938,
+              "bgDiff": 0,
+              "fgMAE": 0.054,
+              "allMAE": 0.024,
+              "dRGB": 0.103,
+              "dL": 0.061,
+              "dS": 0.085,
+              "ang": 2.1
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.792,
+              "bgDiff": 0,
+              "fgMAE": 0.066,
+              "allMAE": 0.041,
+              "dRGB": 0.075,
+              "dL": 0.042,
+              "dS": 0.035,
+              "ang": 0.7
+            },
+            "sparrow_default_front34": {
+              "iou": 0.781,
+              "bgDiff": 0,
+              "fgMAE": 0.068,
+              "allMAE": 0.037,
+              "dRGB": 0.056,
+              "dL": 0.031,
+              "dS": 0.035,
+              "ang": 0.8
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.71,
+              "bgDiff": 0,
+              "fgMAE": 0.064,
+              "allMAE": 0.038,
+              "dRGB": 0.077,
+              "dL": 0.044,
+              "dS": 0.031,
+              "ang": 0.6
+            },
+            "countess_shogun_front34": {
+              "iou": 0.79,
+              "bgDiff": 0,
+              "fgMAE": 0.074,
+              "allMAE": 0.04,
+              "dRGB": 0.06,
+              "dL": 0.033,
+              "dS": 0.039,
+              "ang": 0.9
+            },
+            "countess_shogun_back34": {
+              "iou": 0.916,
+              "bgDiff": 0,
+              "fgMAE": 0.059,
+              "allMAE": 0.021,
+              "dRGB": 0.098,
+              "dL": 0.057,
+              "dS": 0.081,
+              "ang": 1.4
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.782,
+              "bgDiff": 0,
+              "fgMAE": 0.072,
+              "allMAE": 0.05,
+              "dRGB": 0.094,
+              "dL": 0.053,
+              "dS": 0.033,
+              "ang": 0.6
+            },
+            "countess_default_front34": {
+              "iou": 0.762,
+              "bgDiff": 0,
+              "fgMAE": 0.071,
+              "allMAE": 0.038,
+              "dRGB": 0.056,
+              "dL": 0.031,
+              "dS": 0.036,
+              "ang": 0.9
+            },
+            "countess_default_closeup": {
+              "iou": 0.768,
+              "bgDiff": 0,
+              "fgMAE": 0.06,
+              "allMAE": 0.037,
+              "dRGB": 0.084,
+              "dL": 0.047,
+              "dS": 0.031,
+              "ang": 0.6
+            },
+            "gideon_default_front34": {
+              "iou": 0.758,
+              "bgDiff": 0,
+              "fgMAE": 0.067,
+              "allMAE": 0.041,
+              "dRGB": 0.035,
+              "dL": 0.019,
+              "dS": 0.033,
+              "ang": 0.8
+            },
+            "gideon_default_closeup": {
+              "iou": 0.832,
+              "bgDiff": 0,
+              "fgMAE": 0.06,
+              "allMAE": 0.046,
+              "dRGB": 0.11,
+              "dL": 0.062,
+              "dS": 0.035,
+              "ang": 0.7
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.803,
+            "bgDiff": 0,
+            "fgMAE": 0.065,
+            "allMAE": 0.036,
+            "dRGB": 0.072,
+            "dL": 0.041,
+            "dS": 0.044,
+            "ang": 0.9
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.802,
+            "bgDiff": 0,
+            "fgMAE": 0.065,
+            "allMAE": 0.038,
+            "dRGB": 0.072,
+            "dL": 0.041,
+            "dS": 0.042,
+            "ang": 0.9
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.841,
+              "bgDiff": 0,
+              "fgMAE": 0.061,
+              "allMAE": 0.034,
+              "dRGB": 0.065,
+              "dL": 0.037,
+              "dS": 0.05,
+              "ang": 1.2
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.746,
+              "bgDiff": 0,
+              "fgMAE": 0.066,
+              "allMAE": 0.037,
+              "dRGB": 0.067,
+              "dL": 0.037,
+              "dS": 0.033,
+              "ang": 0.7
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.829,
+              "bgDiff": 0,
+              "fgMAE": 0.068,
+              "allMAE": 0.037,
+              "dRGB": 0.084,
+              "dL": 0.048,
+              "dS": 0.051,
+              "ang": 1
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.765,
+              "bgDiff": 0,
+              "fgMAE": 0.066,
+              "allMAE": 0.037,
+              "dRGB": 0.07,
+              "dL": 0.039,
+              "dS": 0.034,
+              "ang": 0.8
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.795,
+              "bgDiff": 0,
+              "fgMAE": 0.064,
+              "allMAE": 0.043,
+              "dRGB": 0.073,
+              "dL": 0.041,
+              "dS": 0.034,
+              "ang": 0.8
+            }
+          }
+        },
+        "detail": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.942,
+              "bgDiff": 0,
+              "fgMAE": 0.049,
+              "allMAE": 0.031,
+              "dRGB": 0.005,
+              "dL": 0.002,
+              "dS": 0.025,
+              "ang": 0.3
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.954,
+              "bgDiff": 0,
+              "fgMAE": 0.066,
+              "allMAE": 0.039,
+              "dRGB": 0.092,
+              "dL": 0.054,
+              "dS": 0.076,
+              "ang": 1.4
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.965,
+              "bgDiff": 0,
+              "fgMAE": 0.069,
+              "allMAE": 0.045,
+              "dRGB": 0.09,
+              "dL": 0.051,
+              "dS": 0.034,
+              "ang": 0.6
+            },
+            "sparrow_default_front34": {
+              "iou": 0.93,
+              "bgDiff": 0,
+              "fgMAE": 0.051,
+              "allMAE": 0.031,
+              "dRGB": 0.004,
+              "dL": 0.003,
+              "dS": 0.023,
+              "ang": 0.1
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.966,
+              "bgDiff": 0,
+              "fgMAE": 0.064,
+              "allMAE": 0.04,
+              "dRGB": 0.084,
+              "dL": 0.048,
+              "dS": 0.029,
+              "ang": 0.5
+            },
+            "countess_shogun_front34": {
+              "iou": 0.934,
+              "bgDiff": 0,
+              "fgMAE": 0.057,
+              "allMAE": 0.036,
+              "dRGB": 0.004,
+              "dL": 0.002,
+              "dS": 0.026,
+              "ang": 0.1
+            },
+            "countess_shogun_back34": {
+              "iou": 0.95,
+              "bgDiff": 0,
+              "fgMAE": 0.068,
+              "allMAE": 0.041,
+              "dRGB": 0.012,
+              "dL": 0.007,
+              "dS": 0.049,
+              "ang": 0.1
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.922,
+              "bgDiff": 0,
+              "fgMAE": 0.086,
+              "allMAE": 0.059,
+              "dRGB": 0.094,
+              "dL": 0.054,
+              "dS": 0.03,
+              "ang": 0.5
+            },
+            "countess_default_front34": {
+              "iou": 0.932,
+              "bgDiff": 0,
+              "fgMAE": 0.052,
+              "allMAE": 0.032,
+              "dRGB": 0.013,
+              "dL": 0.008,
+              "dS": 0.022,
+              "ang": 0.1
+            },
+            "countess_default_closeup": {
+              "iou": 0.939,
+              "bgDiff": 0,
+              "fgMAE": 0.062,
+              "allMAE": 0.038,
+              "dRGB": 0.075,
+              "dL": 0.042,
+              "dS": 0.027,
+              "ang": 0.5
+            },
+            "gideon_default_front34": {
+              "iou": 0.947,
+              "bgDiff": 0,
+              "fgMAE": 0.053,
+              "allMAE": 0.035,
+              "dRGB": 0.009,
+              "dL": 0.005,
+              "dS": 0.023,
+              "ang": 0.1
+            },
+            "gideon_default_closeup": {
+              "iou": 0.908,
+              "bgDiff": 0,
+              "fgMAE": 0.064,
+              "allMAE": 0.05,
+              "dRGB": 0.102,
+              "dL": 0.058,
+              "dS": 0.033,
+              "ang": 0.6
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.943,
+            "bgDiff": 0,
+            "fgMAE": 0.062,
+            "allMAE": 0.039,
+            "dRGB": 0.047,
+            "dL": 0.027,
+            "dS": 0.034,
+            "ang": 0.4
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.941,
+            "bgDiff": 0,
+            "fgMAE": 0.062,
+            "allMAE": 0.04,
+            "dRGB": 0.049,
+            "dL": 0.028,
+            "dS": 0.033,
+            "ang": 0.4
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.954,
+              "bgDiff": 0,
+              "fgMAE": 0.061,
+              "allMAE": 0.038,
+              "dRGB": 0.062,
+              "dL": 0.036,
+              "dS": 0.045,
+              "ang": 0.8
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.948,
+              "bgDiff": 0,
+              "fgMAE": 0.057,
+              "allMAE": 0.036,
+              "dRGB": 0.044,
+              "dL": 0.026,
+              "dS": 0.026,
+              "ang": 0.3
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.935,
+              "bgDiff": 0,
+              "fgMAE": 0.07,
+              "allMAE": 0.045,
+              "dRGB": 0.037,
+              "dL": 0.021,
+              "dS": 0.035,
+              "ang": 0.2
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.935,
+              "bgDiff": 0,
+              "fgMAE": 0.057,
+              "allMAE": 0.035,
+              "dRGB": 0.044,
+              "dL": 0.025,
+              "dS": 0.025,
+              "ang": 0.3
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.927,
+              "bgDiff": 0,
+              "fgMAE": 0.058,
+              "allMAE": 0.043,
+              "dRGB": 0.055,
+              "dL": 0.032,
+              "dS": 0.028,
+              "ang": 0.3
+            }
+          }
+        },
+        "lit": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.979,
+              "bgDiff": 0,
+              "fgMAE": 0.049,
+              "allMAE": 0.029,
+              "dRGB": 0.063,
+              "dL": 0.036,
+              "dS": 0.083,
+              "ang": 1.1
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.926,
+              "bgDiff": 0,
+              "fgMAE": 0.044,
+              "allMAE": 0.026,
+              "dRGB": 0.103,
+              "dL": 0.061,
+              "dS": 0.021,
+              "ang": 1.2
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.955,
+              "bgDiff": 0,
+              "fgMAE": 0.082,
+              "allMAE": 0.053,
+              "dRGB": 0.063,
+              "dL": 0.034,
+              "dS": 0.104,
+              "ang": 2.5
+            },
+            "sparrow_default_front34": {
+              "iou": 0.981,
+              "bgDiff": 0,
+              "fgMAE": 0.045,
+              "allMAE": 0.026,
+              "dRGB": 0.028,
+              "dL": 0.016,
+              "dS": 0.052,
+              "ang": 0.4
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.958,
+              "bgDiff": 0,
+              "fgMAE": 0.074,
+              "allMAE": 0.046,
+              "dRGB": 0.057,
+              "dL": 0.033,
+              "dS": 0.047,
+              "ang": 1.5
+            },
+            "countess_shogun_front34": {
+              "iou": 0.938,
+              "bgDiff": 0,
+              "fgMAE": 0.052,
+              "allMAE": 0.032,
+              "dRGB": 0.05,
+              "dL": 0.03,
+              "dS": 0.075,
+              "ang": 0.5
+            },
+            "countess_shogun_back34": {
+              "iou": 0.904,
+              "bgDiff": 0,
+              "fgMAE": 0.033,
+              "allMAE": 0.021,
+              "dRGB": 0.008,
+              "dL": 0.005,
+              "dS": 0.074,
+              "ang": 0.2
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.841,
+              "bgDiff": 0,
+              "fgMAE": 0.095,
+              "allMAE": 0.065,
+              "dRGB": 0.049,
+              "dL": 0.029,
+              "dS": 0.077,
+              "ang": 2.6
+            },
+            "countess_default_front34": {
+              "iou": 0.957,
+              "bgDiff": 0,
+              "fgMAE": 0.044,
+              "allMAE": 0.026,
+              "dRGB": 0.05,
+              "dL": 0.03,
+              "dS": 0.046,
+              "ang": 0.3
+            },
+            "countess_default_closeup": {
+              "iou": 0.91,
+              "bgDiff": 0,
+              "fgMAE": 0.066,
+              "allMAE": 0.042,
+              "dRGB": 0.067,
+              "dL": 0.038,
+              "dS": 0.028,
+              "ang": 0.9
+            },
+            "gideon_default_front34": {
+              "iou": 0.944,
+              "bgDiff": 0,
+              "fgMAE": 0.1,
+              "allMAE": 0.064,
+              "dRGB": 0.248,
+              "dL": 0.149,
+              "dS": 0.165,
+              "ang": 2.3
+            },
+            "gideon_default_closeup": {
+              "iou": 0.894,
+              "bgDiff": 0,
+              "fgMAE": 0.201,
+              "allMAE": 0.165,
+              "dRGB": 0.48,
+              "dL": 0.289,
+              "dS": 0.388,
+              "ang": 9.3
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.935,
+            "bgDiff": 0,
+            "fgMAE": 0.058,
+            "allMAE": 0.037,
+            "dRGB": 0.054,
+            "dL": 0.031,
+            "dS": 0.061,
+            "ang": 1.1
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.932,
+            "bgDiff": 0,
+            "fgMAE": 0.074,
+            "allMAE": 0.05,
+            "dRGB": 0.106,
+            "dL": 0.062,
+            "dS": 0.097,
+            "ang": 1.9
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.953,
+              "bgDiff": 0,
+              "fgMAE": 0.058,
+              "allMAE": 0.036,
+              "dRGB": 0.076,
+              "dL": 0.044,
+              "dS": 0.069,
+              "ang": 1.6
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.97,
+              "bgDiff": 0,
+              "fgMAE": 0.059,
+              "allMAE": 0.036,
+              "dRGB": 0.043,
+              "dL": 0.025,
+              "dS": 0.05,
+              "ang": 0.9
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.894,
+              "bgDiff": 0,
+              "fgMAE": 0.06,
+              "allMAE": 0.039,
+              "dRGB": 0.036,
+              "dL": 0.021,
+              "dS": 0.075,
+              "ang": 1.1
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.933,
+              "bgDiff": 0,
+              "fgMAE": 0.055,
+              "allMAE": 0.034,
+              "dRGB": 0.059,
+              "dL": 0.034,
+              "dS": 0.037,
+              "ang": 0.6
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.919,
+              "bgDiff": 0,
+              "fgMAE": 0.151,
+              "allMAE": 0.115,
+              "dRGB": 0.364,
+              "dL": 0.219,
+              "dS": 0.277,
+              "ang": 5.8
+            }
+          }
+        }
+      }
+    },
+    "raw_after_k0_s1": {
+      "pipeline": "raw",
+      "variant": "after",
+      "light": "k0_s1",
+      "ueDir": "ue5_engine_ref_raw/k0_s1",
+      "gdDir": "godot_ue5match_raw_after/k0_s1",
+      "modes": {
+        "lighting": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.932,
+              "bgDiff": 0,
+              "fgMAE": 0.041,
+              "allMAE": 0.04,
+              "dRGB": 0.077,
+              "dL": 0.045,
+              "dS": 0.064,
+              "ang": 2.5
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.967,
+              "bgDiff": 0,
+              "fgMAE": 0.036,
+              "allMAE": 0.036,
+              "dRGB": 0.065,
+              "dL": 0.021,
+              "dS": 0.158,
+              "ang": 5
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.857,
+              "bgDiff": 0,
+              "fgMAE": 0.045,
+              "allMAE": 0.031,
+              "dRGB": 0.081,
+              "dL": 0.047,
+              "dS": 0.063,
+              "ang": 2.7
+            },
+            "sparrow_default_front34": {
+              "iou": 0.937,
+              "bgDiff": 0,
+              "fgMAE": 0.042,
+              "allMAE": 0.042,
+              "dRGB": 0.075,
+              "dL": 0.044,
+              "dS": 0.063,
+              "ang": 2.6
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.853,
+              "bgDiff": 0,
+              "fgMAE": 0.047,
+              "allMAE": 0.032,
+              "dRGB": 0.082,
+              "dL": 0.048,
+              "dS": 0.064,
+              "ang": 2.8
+            },
+            "countess_shogun_front34": {
+              "iou": 0.948,
+              "bgDiff": 0,
+              "fgMAE": 0.044,
+              "allMAE": 0.043,
+              "dRGB": 0.076,
+              "dL": 0.045,
+              "dS": 0.062,
+              "ang": 2.7
+            },
+            "countess_shogun_back34": {
+              "iou": 0.952,
+              "bgDiff": 0,
+              "fgMAE": 0.044,
+              "allMAE": 0.041,
+              "dRGB": 0.067,
+              "dL": 0.034,
+              "dS": 0.117,
+              "ang": 4.6
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.835,
+              "bgDiff": 0,
+              "fgMAE": 0.053,
+              "allMAE": 0.038,
+              "dRGB": 0.093,
+              "dL": 0.055,
+              "dS": 0.062,
+              "ang": 2.8
+            },
+            "countess_default_front34": {
+              "iou": 0.943,
+              "bgDiff": 0,
+              "fgMAE": 0.039,
+              "allMAE": 0.042,
+              "dRGB": 0.071,
+              "dL": 0.041,
+              "dS": 0.063,
+              "ang": 2.7
+            },
+            "countess_default_closeup": {
+              "iou": 0.794,
+              "bgDiff": 0,
+              "fgMAE": 0.045,
+              "allMAE": 0.032,
+              "dRGB": 0.083,
+              "dL": 0.048,
+              "dS": 0.072,
+              "ang": 2.9
+            },
+            "gideon_default_front34": {
+              "iou": 0.938,
+              "bgDiff": 0,
+              "fgMAE": 0.042,
+              "allMAE": 0.043,
+              "dRGB": 0.074,
+              "dL": 0.043,
+              "dS": 0.059,
+              "ang": 2.6
+            },
+            "gideon_default_closeup": {
+              "iou": 0.856,
+              "bgDiff": 0,
+              "fgMAE": 0.042,
+              "allMAE": 0.035,
+              "dRGB": 0.081,
+              "dL": 0.047,
+              "dS": 0.061,
+              "ang": 2.7
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.902,
+            "bgDiff": 0,
+            "fgMAE": 0.044,
+            "allMAE": 0.038,
+            "dRGB": 0.077,
+            "dL": 0.043,
+            "dS": 0.079,
+            "ang": 3.1
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.901,
+            "bgDiff": 0,
+            "fgMAE": 0.043,
+            "allMAE": 0.038,
+            "dRGB": 0.077,
+            "dL": 0.043,
+            "dS": 0.076,
+            "ang": 3.1
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.919,
+              "bgDiff": 0,
+              "fgMAE": 0.041,
+              "allMAE": 0.036,
+              "dRGB": 0.074,
+              "dL": 0.038,
+              "dS": 0.095,
+              "ang": 3.4
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.895,
+              "bgDiff": 0,
+              "fgMAE": 0.044,
+              "allMAE": 0.037,
+              "dRGB": 0.079,
+              "dL": 0.046,
+              "dS": 0.064,
+              "ang": 2.7
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.912,
+              "bgDiff": 0,
+              "fgMAE": 0.047,
+              "allMAE": 0.041,
+              "dRGB": 0.079,
+              "dL": 0.045,
+              "dS": 0.08,
+              "ang": 3.4
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.869,
+              "bgDiff": 0,
+              "fgMAE": 0.042,
+              "allMAE": 0.037,
+              "dRGB": 0.077,
+              "dL": 0.044,
+              "dS": 0.068,
+              "ang": 2.8
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.897,
+              "bgDiff": 0,
+              "fgMAE": 0.042,
+              "allMAE": 0.039,
+              "dRGB": 0.077,
+              "dL": 0.045,
+              "dS": 0.06,
+              "ang": 2.7
+            }
+          }
+        },
+        "detail": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.949,
+              "bgDiff": 0,
+              "fgMAE": 0.067,
+              "allMAE": 0.042,
+              "dRGB": 0.093,
+              "dL": 0.054,
+              "dS": 0.075,
+              "ang": 2.8
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.967,
+              "bgDiff": 0,
+              "fgMAE": 0.055,
+              "allMAE": 0.034,
+              "dRGB": 0.083,
+              "dL": 0.039,
+              "dS": 0.149,
+              "ang": 4.7
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.995,
+              "bgDiff": 0,
+              "fgMAE": 0.056,
+              "allMAE": 0.037,
+              "dRGB": 0.093,
+              "dL": 0.054,
+              "dS": 0.073,
+              "ang": 3.1
+            },
+            "sparrow_default_front34": {
+              "iou": 0.946,
+              "bgDiff": 0,
+              "fgMAE": 0.07,
+              "allMAE": 0.043,
+              "dRGB": 0.101,
+              "dL": 0.054,
+              "dS": 0.101,
+              "ang": 3.7
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.982,
+              "bgDiff": 0,
+              "fgMAE": 0.061,
+              "allMAE": 0.038,
+              "dRGB": 0.099,
+              "dL": 0.057,
+              "dS": 0.08,
+              "ang": 3.4
+            },
+            "countess_shogun_front34": {
+              "iou": 0.946,
+              "bgDiff": 0,
+              "fgMAE": 0.071,
+              "allMAE": 0.044,
+              "dRGB": 0.091,
+              "dL": 0.049,
+              "dS": 0.094,
+              "ang": 3.6
+            },
+            "countess_shogun_back34": {
+              "iou": 0.962,
+              "bgDiff": 0,
+              "fgMAE": 0.06,
+              "allMAE": 0.038,
+              "dRGB": 0.079,
+              "dL": 0.044,
+              "dS": 0.095,
+              "ang": 2.9
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.96,
+              "bgDiff": 0,
+              "fgMAE": 0.067,
+              "allMAE": 0.046,
+              "dRGB": 0.097,
+              "dL": 0.056,
+              "dS": 0.076,
+              "ang": 3.4
+            },
+            "countess_default_front34": {
+              "iou": 0.946,
+              "bgDiff": 0,
+              "fgMAE": 0.069,
+              "allMAE": 0.042,
+              "dRGB": 0.096,
+              "dL": 0.051,
+              "dS": 0.105,
+              "ang": 3.8
+            },
+            "countess_default_closeup": {
+              "iou": 0.952,
+              "bgDiff": 0,
+              "fgMAE": 0.057,
+              "allMAE": 0.035,
+              "dRGB": 0.091,
+              "dL": 0.052,
+              "dS": 0.085,
+              "ang": 3.5
+            },
+            "gideon_default_front34": {
+              "iou": 0.951,
+              "bgDiff": 0,
+              "fgMAE": 0.067,
+              "allMAE": 0.044,
+              "dRGB": 0.091,
+              "dL": 0.05,
+              "dS": 0.086,
+              "ang": 3.4
+            },
+            "gideon_default_closeup": {
+              "iou": 0.945,
+              "bgDiff": 0,
+              "fgMAE": 0.05,
+              "allMAE": 0.04,
+              "dRGB": 0.076,
+              "dL": 0.042,
+              "dS": 0.076,
+              "ang": 3.3
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.961,
+            "bgDiff": 0,
+            "fgMAE": 0.063,
+            "allMAE": 0.04,
+            "dRGB": 0.092,
+            "dL": 0.051,
+            "dS": 0.093,
+            "ang": 3.5
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.958,
+            "bgDiff": 0,
+            "fgMAE": 0.063,
+            "allMAE": 0.04,
+            "dRGB": 0.091,
+            "dL": 0.05,
+            "dS": 0.091,
+            "ang": 3.5
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.97,
+              "bgDiff": 0,
+              "fgMAE": 0.059,
+              "allMAE": 0.038,
+              "dRGB": 0.09,
+              "dL": 0.049,
+              "dS": 0.099,
+              "ang": 3.5
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.964,
+              "bgDiff": 0,
+              "fgMAE": 0.066,
+              "allMAE": 0.04,
+              "dRGB": 0.1,
+              "dL": 0.056,
+              "dS": 0.09,
+              "ang": 3.5
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.956,
+              "bgDiff": 0,
+              "fgMAE": 0.066,
+              "allMAE": 0.043,
+              "dRGB": 0.089,
+              "dL": 0.05,
+              "dS": 0.088,
+              "ang": 3.3
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.949,
+              "bgDiff": 0,
+              "fgMAE": 0.063,
+              "allMAE": 0.039,
+              "dRGB": 0.093,
+              "dL": 0.051,
+              "dS": 0.095,
+              "ang": 3.6
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.948,
+              "bgDiff": 0,
+              "fgMAE": 0.059,
+              "allMAE": 0.042,
+              "dRGB": 0.083,
+              "dL": 0.046,
+              "dS": 0.081,
+              "ang": 3.3
+            }
+          }
+        },
+        "lit": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.973,
+              "bgDiff": 0,
+              "fgMAE": 0.088,
+              "allMAE": 0.054,
+              "dRGB": 0.12,
+              "dL": 0.072,
+              "dS": 0.023,
+              "ang": 0.4
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.913,
+              "bgDiff": 0,
+              "fgMAE": 0.066,
+              "allMAE": 0.041,
+              "dRGB": 0.098,
+              "dL": 0.055,
+              "dS": 0.102,
+              "ang": 3.6
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.995,
+              "bgDiff": 0,
+              "fgMAE": 0.07,
+              "allMAE": 0.046,
+              "dRGB": 0.084,
+              "dL": 0.05,
+              "dS": 0.014,
+              "ang": 1.6
+            },
+            "sparrow_default_front34": {
+              "iou": 0.969,
+              "bgDiff": 0,
+              "fgMAE": 0.099,
+              "allMAE": 0.059,
+              "dRGB": 0.058,
+              "dL": 0.034,
+              "dS": 0.051,
+              "ang": 0.9
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.987,
+              "bgDiff": 0,
+              "fgMAE": 0.097,
+              "allMAE": 0.061,
+              "dRGB": 0.088,
+              "dL": 0.048,
+              "dS": 0.079,
+              "ang": 3.9
+            },
+            "countess_shogun_front34": {
+              "iou": 0.966,
+              "bgDiff": 0,
+              "fgMAE": 0.102,
+              "allMAE": 0.063,
+              "dRGB": 0.128,
+              "dL": 0.079,
+              "dS": 0.072,
+              "ang": 1.1
+            },
+            "countess_shogun_back34": {
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.082,
+              "allMAE": 0.05,
+              "dRGB": 0.098,
+              "dL": 0.06,
+              "dS": 0.01,
+              "ang": 1.9
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.969,
+              "bgDiff": 0,
+              "fgMAE": 0.105,
+              "allMAE": 0.073,
+              "dRGB": 0.099,
+              "dL": 0.061,
+              "dS": 0.06,
+              "ang": 1.6
+            },
+            "countess_default_front34": {
+              "iou": 0.968,
+              "bgDiff": 0,
+              "fgMAE": 0.096,
+              "allMAE": 0.058,
+              "dRGB": 0.134,
+              "dL": 0.08,
+              "dS": 0.015,
+              "ang": 0.9
+            },
+            "countess_default_closeup": {
+              "iou": 0.948,
+              "bgDiff": 0,
+              "fgMAE": 0.077,
+              "allMAE": 0.049,
+              "dRGB": 0.102,
+              "dL": 0.06,
+              "dS": 0.039,
+              "ang": 1.7
+            },
+            "gideon_default_front34": {
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.122,
+              "allMAE": 0.078,
+              "dRGB": 0.17,
+              "dL": 0.104,
+              "dS": 0.074,
+              "ang": 1.4
+            },
+            "gideon_default_closeup": {
+              "iou": 0.938,
+              "bgDiff": 0,
+              "fgMAE": 0.152,
+              "allMAE": 0.122,
+              "dRGB": 0.334,
+              "dL": 0.201,
+              "dS": 0.234,
+              "ang": 7.3
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.966,
+            "bgDiff": 0,
+            "fgMAE": 0.088,
+            "allMAE": 0.055,
+            "dRGB": 0.101,
+            "dL": 0.06,
+            "dS": 0.046,
+            "ang": 1.8
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.964,
+            "bgDiff": 0,
+            "fgMAE": 0.096,
+            "allMAE": 0.063,
+            "dRGB": 0.126,
+            "dL": 0.075,
+            "dS": 0.064,
+            "ang": 2.2
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.96,
+              "bgDiff": 0,
+              "fgMAE": 0.075,
+              "allMAE": 0.047,
+              "dRGB": 0.101,
+              "dL": 0.059,
+              "dS": 0.046,
+              "ang": 1.9
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.978,
+              "bgDiff": 0,
+              "fgMAE": 0.098,
+              "allMAE": 0.06,
+              "dRGB": 0.073,
+              "dL": 0.041,
+              "dS": 0.065,
+              "ang": 2.4
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.969,
+              "bgDiff": 0,
+              "fgMAE": 0.096,
+              "allMAE": 0.062,
+              "dRGB": 0.108,
+              "dL": 0.067,
+              "dS": 0.047,
+              "ang": 1.5
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.958,
+              "bgDiff": 0,
+              "fgMAE": 0.086,
+              "allMAE": 0.054,
+              "dRGB": 0.118,
+              "dL": 0.07,
+              "dS": 0.027,
+              "ang": 1.3
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.955,
+              "bgDiff": 0,
+              "fgMAE": 0.137,
+              "allMAE": 0.1,
+              "dRGB": 0.252,
+              "dL": 0.152,
+              "dS": 0.154,
+              "ang": 4.3
+            }
+          }
+        }
+      }
+    },
+    "raw_after_k0_s0": {
+      "pipeline": "raw",
+      "variant": "after",
+      "light": "k0_s0",
+      "ueDir": "ue5_engine_ref_raw/k0_s0",
+      "gdDir": "godot_ue5match_raw_after/k0_s0",
+      "modes": {
+        "lighting": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.897,
+              "bgDiff": 0,
+              "fgMAE": 0.035,
+              "allMAE": 0.023,
+              "dRGB": 0.056,
+              "dL": 0.033,
+              "dS": 0.021,
+              "ang": 0.6
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.596,
+              "bgDiff": 0,
+              "fgMAE": 0.052,
+              "allMAE": 0.025,
+              "dRGB": 0.112,
+              "dL": 0.066,
+              "dS": 0.086,
+              "ang": 2.3
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.864,
+              "bgDiff": 0,
+              "fgMAE": 0.035,
+              "allMAE": 0.023,
+              "dRGB": 0.05,
+              "dL": 0.029,
+              "dS": 0.023,
+              "ang": 0.6
+            },
+            "sparrow_default_front34": {
+              "iou": 0.938,
+              "bgDiff": 0,
+              "fgMAE": 0.031,
+              "allMAE": 0.022,
+              "dRGB": 0.052,
+              "dL": 0.03,
+              "dS": 0.02,
+              "ang": 0.6
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.903,
+              "bgDiff": 0,
+              "fgMAE": 0.035,
+              "allMAE": 0.022,
+              "dRGB": 0.051,
+              "dL": 0.03,
+              "dS": 0.023,
+              "ang": 0.6
+            },
+            "countess_shogun_front34": {
+              "iou": 0.91,
+              "bgDiff": 0,
+              "fgMAE": 0.029,
+              "allMAE": 0.023,
+              "dRGB": 0.044,
+              "dL": 0.025,
+              "dS": 0.019,
+              "ang": 0.6
+            },
+            "countess_shogun_back34": {
+              "iou": 0.83,
+              "bgDiff": 0,
+              "fgMAE": 0.041,
+              "allMAE": 0.021,
+              "dRGB": 0.081,
+              "dL": 0.047,
+              "dS": 0.072,
+              "ang": 2.4
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.825,
+              "bgDiff": 0,
+              "fgMAE": 0.04,
+              "allMAE": 0.028,
+              "dRGB": 0.054,
+              "dL": 0.031,
+              "dS": 0.023,
+              "ang": 0.6
+            },
+            "countess_default_front34": {
+              "iou": 0.941,
+              "bgDiff": 0,
+              "fgMAE": 0.028,
+              "allMAE": 0.022,
+              "dRGB": 0.045,
+              "dL": 0.026,
+              "dS": 0.018,
+              "ang": 0.6
+            },
+            "countess_default_closeup": {
+              "iou": 0.915,
+              "bgDiff": 0,
+              "fgMAE": 0.035,
+              "allMAE": 0.022,
+              "dRGB": 0.052,
+              "dL": 0.03,
+              "dS": 0.024,
+              "ang": 0.6
+            },
+            "gideon_default_front34": {
+              "iou": 0.927,
+              "bgDiff": 0,
+              "fgMAE": 0.031,
+              "allMAE": 0.023,
+              "dRGB": 0.049,
+              "dL": 0.029,
+              "dS": 0.021,
+              "ang": 0.6
+            },
+            "gideon_default_closeup": {
+              "iou": 0.913,
+              "bgDiff": 0,
+              "fgMAE": 0.032,
+              "allMAE": 0.026,
+              "dRGB": 0.05,
+              "dL": 0.029,
+              "dS": 0.022,
+              "ang": 0.6
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.862,
+            "bgDiff": 0,
+            "fgMAE": 0.036,
+            "allMAE": 0.023,
+            "dRGB": 0.06,
+            "dL": 0.035,
+            "dS": 0.033,
+            "ang": 0.9
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.872,
+            "bgDiff": 0,
+            "fgMAE": 0.035,
+            "allMAE": 0.023,
+            "dRGB": 0.058,
+            "dL": 0.034,
+            "dS": 0.031,
+            "ang": 0.9
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.786,
+              "bgDiff": 0,
+              "fgMAE": 0.041,
+              "allMAE": 0.024,
+              "dRGB": 0.073,
+              "dL": 0.043,
+              "dS": 0.043,
+              "ang": 1.2
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.92,
+              "bgDiff": 0,
+              "fgMAE": 0.033,
+              "allMAE": 0.022,
+              "dRGB": 0.051,
+              "dL": 0.03,
+              "dS": 0.021,
+              "ang": 0.6
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.855,
+              "bgDiff": 0,
+              "fgMAE": 0.037,
+              "allMAE": 0.024,
+              "dRGB": 0.06,
+              "dL": 0.034,
+              "dS": 0.038,
+              "ang": 1.2
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.928,
+              "bgDiff": 0,
+              "fgMAE": 0.032,
+              "allMAE": 0.022,
+              "dRGB": 0.049,
+              "dL": 0.028,
+              "dS": 0.021,
+              "ang": 0.6
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.92,
+              "bgDiff": 0,
+              "fgMAE": 0.032,
+              "allMAE": 0.025,
+              "dRGB": 0.05,
+              "dL": 0.029,
+              "dS": 0.021,
+              "ang": 0.6
+            }
+          }
+        },
+        "detail": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.971,
+              "bgDiff": 0,
+              "fgMAE": 0.073,
+              "allMAE": 0.044,
+              "dRGB": 0.085,
+              "dL": 0.05,
+              "dS": 0.03,
+              "ang": 1
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.973,
+              "bgDiff": 0,
+              "fgMAE": 0.06,
+              "allMAE": 0.036,
+              "dRGB": 0.114,
+              "dL": 0.067,
+              "dS": 0.08,
+              "ang": 1.9
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.971,
+              "bgDiff": 0,
+              "fgMAE": 0.048,
+              "allMAE": 0.03,
+              "dRGB": 0.052,
+              "dL": 0.031,
+              "dS": 0.024,
+              "ang": 0.7
+            },
+            "sparrow_default_front34": {
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.077,
+              "allMAE": 0.045,
+              "dRGB": 0.1,
+              "dL": 0.059,
+              "dS": 0.041,
+              "ang": 1.4
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.05,
+              "allMAE": 0.03,
+              "dRGB": 0.062,
+              "dL": 0.036,
+              "dS": 0.025,
+              "ang": 0.7
+            },
+            "countess_shogun_front34": {
+              "iou": 0.961,
+              "bgDiff": 0,
+              "fgMAE": 0.076,
+              "allMAE": 0.046,
+              "dRGB": 0.088,
+              "dL": 0.052,
+              "dS": 0.038,
+              "ang": 1.4
+            },
+            "countess_shogun_back34": {
+              "iou": 0.973,
+              "bgDiff": 0,
+              "fgMAE": 0.056,
+              "allMAE": 0.034,
+              "dRGB": 0.083,
+              "dL": 0.049,
+              "dS": 0.052,
+              "ang": 0.9
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.915,
+              "bgDiff": 0,
+              "fgMAE": 0.058,
+              "allMAE": 0.04,
+              "dRGB": 0.062,
+              "dL": 0.036,
+              "dS": 0.025,
+              "ang": 0.7
+            },
+            "countess_default_front34": {
+              "iou": 0.969,
+              "bgDiff": 0,
+              "fgMAE": 0.076,
+              "allMAE": 0.045,
+              "dRGB": 0.099,
+              "dL": 0.058,
+              "dS": 0.041,
+              "ang": 1.4
+            },
+            "countess_default_closeup": {
+              "iou": 0.946,
+              "bgDiff": 0,
+              "fgMAE": 0.049,
+              "allMAE": 0.03,
+              "dRGB": 0.06,
+              "dL": 0.035,
+              "dS": 0.026,
+              "ang": 0.7
+            },
+            "gideon_default_front34": {
+              "iou": 0.967,
+              "bgDiff": 0,
+              "fgMAE": 0.073,
+              "allMAE": 0.046,
+              "dRGB": 0.086,
+              "dL": 0.05,
+              "dS": 0.036,
+              "ang": 1.2
+            },
+            "gideon_default_closeup": {
+              "iou": 0.939,
+              "bgDiff": 0,
+              "fgMAE": 0.044,
+              "allMAE": 0.034,
+              "dRGB": 0.049,
+              "dL": 0.028,
+              "dS": 0.022,
+              "ang": 0.6
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.962,
+            "bgDiff": 0,
+            "fgMAE": 0.062,
+            "allMAE": 0.038,
+            "dRGB": 0.08,
+            "dL": 0.047,
+            "dS": 0.038,
+            "ang": 1.1
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.961,
+            "bgDiff": 0,
+            "fgMAE": 0.062,
+            "allMAE": 0.038,
+            "dRGB": 0.078,
+            "dL": 0.046,
+            "dS": 0.037,
+            "ang": 1.1
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.06,
+              "allMAE": 0.037,
+              "dRGB": 0.084,
+              "dL": 0.049,
+              "dS": 0.045,
+              "ang": 1.2
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.064,
+              "allMAE": 0.037,
+              "dRGB": 0.081,
+              "dL": 0.048,
+              "dS": 0.033,
+              "ang": 1
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.95,
+              "bgDiff": 0,
+              "fgMAE": 0.063,
+              "allMAE": 0.04,
+              "dRGB": 0.078,
+              "dL": 0.046,
+              "dS": 0.038,
+              "ang": 1
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.958,
+              "bgDiff": 0,
+              "fgMAE": 0.063,
+              "allMAE": 0.037,
+              "dRGB": 0.08,
+              "dL": 0.046,
+              "dS": 0.034,
+              "ang": 1
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.953,
+              "bgDiff": 0,
+              "fgMAE": 0.058,
+              "allMAE": 0.04,
+              "dRGB": 0.068,
+              "dL": 0.039,
+              "dS": 0.029,
+              "ang": 0.9
+            }
+          }
+        },
+        "lit": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.97,
+              "bgDiff": 0,
+              "fgMAE": 0.085,
+              "allMAE": 0.05,
+              "dRGB": 0.086,
+              "dL": 0.05,
+              "dS": 0.043,
+              "ang": 0.4
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.953,
+              "bgDiff": 0,
+              "fgMAE": 0.067,
+              "allMAE": 0.041,
+              "dRGB": 0.119,
+              "dL": 0.07,
+              "dS": 0.022,
+              "ang": 1.3
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.904,
+              "bgDiff": 0,
+              "fgMAE": 0.058,
+              "allMAE": 0.036,
+              "dRGB": 0.014,
+              "dL": 0.007,
+              "dS": 0.036,
+              "ang": 2
+            },
+            "sparrow_default_front34": {
+              "iou": 0.969,
+              "bgDiff": 0,
+              "fgMAE": 0.089,
+              "allMAE": 0.053,
+              "dRGB": 0.1,
+              "dL": 0.059,
+              "dS": 0.048,
+              "ang": 0.6
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.921,
+              "bgDiff": 0,
+              "fgMAE": 0.057,
+              "allMAE": 0.04,
+              "dRGB": 0.034,
+              "dL": 0.019,
+              "dS": 0.031,
+              "ang": 2.8
+            },
+            "countess_shogun_front34": {
+              "iou": 0.936,
+              "bgDiff": 0,
+              "fgMAE": 0.09,
+              "allMAE": 0.052,
+              "dRGB": 0.083,
+              "dL": 0.049,
+              "dS": 0.05,
+              "ang": 1.7
+            },
+            "countess_shogun_back34": {
+              "iou": 0.937,
+              "bgDiff": 0,
+              "fgMAE": 0.064,
+              "allMAE": 0.038,
+              "dRGB": 0.05,
+              "dL": 0.03,
+              "dS": 0.065,
+              "ang": 0.7
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.81,
+              "bgDiff": 0,
+              "fgMAE": 0.066,
+              "allMAE": 0.041,
+              "dRGB": 0.028,
+              "dL": 0.017,
+              "dS": 0.069,
+              "ang": 1.1
+            },
+            "countess_default_front34": {
+              "iou": 0.951,
+              "bgDiff": 0,
+              "fgMAE": 0.089,
+              "allMAE": 0.051,
+              "dRGB": 0.109,
+              "dL": 0.064,
+              "dS": 0.049,
+              "ang": 1.6
+            },
+            "countess_default_closeup": {
+              "iou": 0.853,
+              "bgDiff": 0,
+              "fgMAE": 0.055,
+              "allMAE": 0.034,
+              "dRGB": 0.042,
+              "dL": 0.024,
+              "dS": 0.017,
+              "ang": 0.4
+            },
+            "gideon_default_front34": {
+              "iou": 0.952,
+              "bgDiff": 0,
+              "fgMAE": 0.103,
+              "allMAE": 0.064,
+              "dRGB": 0.146,
+              "dL": 0.087,
+              "dS": 0.182,
+              "ang": 2.6
+            },
+            "gideon_default_closeup": {
+              "iou": 0.771,
+              "bgDiff": 0,
+              "fgMAE": 0.094,
+              "allMAE": 0.077,
+              "dRGB": 0.171,
+              "dL": 0.102,
+              "dS": 0.349,
+              "ang": 6.2
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.92,
+            "bgDiff": 0,
+            "fgMAE": 0.072,
+            "allMAE": 0.044,
+            "dRGB": 0.067,
+            "dL": 0.039,
+            "dS": 0.043,
+            "ang": 1.3
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.911,
+            "bgDiff": 0,
+            "fgMAE": 0.076,
+            "allMAE": 0.048,
+            "dRGB": 0.082,
+            "dL": 0.048,
+            "dS": 0.08,
+            "ang": 1.8
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.942,
+              "bgDiff": 0,
+              "fgMAE": 0.07,
+              "allMAE": 0.042,
+              "dRGB": 0.073,
+              "dL": 0.042,
+              "dS": 0.034,
+              "ang": 1.2
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.945,
+              "bgDiff": 0,
+              "fgMAE": 0.073,
+              "allMAE": 0.046,
+              "dRGB": 0.067,
+              "dL": 0.039,
+              "dS": 0.04,
+              "ang": 1.7
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.894,
+              "bgDiff": 0,
+              "fgMAE": 0.073,
+              "allMAE": 0.044,
+              "dRGB": 0.054,
+              "dL": 0.032,
+              "dS": 0.061,
+              "ang": 1.2
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.902,
+              "bgDiff": 0,
+              "fgMAE": 0.072,
+              "allMAE": 0.042,
+              "dRGB": 0.075,
+              "dL": 0.044,
+              "dS": 0.033,
+              "ang": 1
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.861,
+              "bgDiff": 0,
+              "fgMAE": 0.099,
+              "allMAE": 0.071,
+              "dRGB": 0.159,
+              "dL": 0.095,
+              "dS": 0.265,
+              "ang": 4.4
+            }
+          }
+        }
+      }
+    },
+    "raw_before": {
+      "pipeline": "raw",
+      "variant": "before",
+      "light": "k1_s1",
+      "ueDir": "ue5_engine_ref_raw",
+      "gdDir": "godot_ue5match_raw_before",
+      "modes": {
+        "albedo": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.836,
+              "bgDiff": 0,
+              "fgMAE": 0.06,
+              "allMAE": 0.017,
+              "dRGB": 0.071,
+              "dL": 0.043,
+              "dS": 0.049,
+              "ang": 0.9
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.979,
+              "bgDiff": 0,
+              "fgMAE": 0.024,
+              "allMAE": 0.009,
+              "dRGB": 0.027,
+              "dL": 0.017,
+              "dS": 0.005,
+              "ang": 0.2
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.845,
+              "bgDiff": 0,
+              "fgMAE": 0.084,
+              "allMAE": 0.049,
+              "dRGB": 0.015,
+              "dL": 0.01,
+              "dS": 0.004,
+              "ang": 0.5
+            },
+            "sparrow_default_front34": {
+              "iou": 0.943,
+              "bgDiff": 0,
+              "fgMAE": 0.084,
+              "allMAE": 0.016,
+              "dRGB": 0.022,
+              "dL": 0.013,
+              "dS": 0.019,
+              "ang": 0.8
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.783,
+              "bgDiff": 0,
+              "fgMAE": 0.111,
+              "allMAE": 0.053,
+              "dRGB": 0.023,
+              "dL": 0.002,
+              "dS": 0.049,
+              "ang": 2.2
+            },
+            "countess_shogun_front34": {
+              "iou": 0.988,
+              "bgDiff": 0,
+              "fgMAE": 0.052,
+              "allMAE": 0.012,
+              "dRGB": 0.027,
+              "dL": 0.004,
+              "dS": 0.055,
+              "ang": 2
+            },
+            "countess_shogun_back34": {
+              "iou": 0.992,
+              "bgDiff": 0,
+              "fgMAE": 0.05,
+              "allMAE": 0.011,
+              "dRGB": 0.028,
+              "dL": 0.004,
+              "dS": 0.056,
+              "ang": 2.3
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.951,
+              "bgDiff": 0,
+              "fgMAE": 0.061,
+              "allMAE": 0.038,
+              "dRGB": 0.047,
+              "dL": 0.002,
+              "dS": 0.065,
+              "ang": 3.6
+            },
+            "countess_default_front34": {
+              "iou": 0.94,
+              "bgDiff": 0,
+              "fgMAE": 0.032,
+              "allMAE": 0.008,
+              "dRGB": 0.009,
+              "dL": 0.001,
+              "dS": 0.008,
+              "ang": 0.6
+            },
+            "countess_default_closeup": {
+              "iou": 0.903,
+              "bgDiff": 0,
+              "fgMAE": 0.035,
+              "allMAE": 0.026,
+              "dRGB": 0.047,
+              "dL": 0.009,
+              "dS": 0.02,
+              "ang": 2.6
+            },
+            "gideon_default_front34": {
+              "iou": 0.996,
+              "bgDiff": 0,
+              "fgMAE": 0.24,
+              "allMAE": 0.058,
+              "dRGB": 0.083,
+              "dL": 0.029,
+              "dS": 0.279,
+              "ang": 3.1
+            },
+            "gideon_default_closeup": {
+              "iou": 0.825,
+              "bgDiff": 0,
+              "fgMAE": 0.226,
+              "allMAE": 0.164,
+              "dRGB": 0.357,
+              "dL": 0.222,
+              "dS": 0.485,
+              "ang": 11.5
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.916,
+            "bgDiff": 0,
+            "fgMAE": 0.059,
+            "allMAE": 0.024,
+            "dRGB": 0.032,
+            "dL": 0.01,
+            "dS": 0.033,
+            "ang": 1.6
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.915,
+            "bgDiff": 0,
+            "fgMAE": 0.088,
+            "allMAE": 0.038,
+            "dRGB": 0.063,
+            "dL": 0.03,
+            "dS": 0.091,
+            "ang": 2.5
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.887,
+              "bgDiff": 0,
+              "fgMAE": 0.056,
+              "allMAE": 0.025,
+              "dRGB": 0.038,
+              "dL": 0.023,
+              "dS": 0.019,
+              "ang": 0.5
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.863,
+              "bgDiff": 0,
+              "fgMAE": 0.098,
+              "allMAE": 0.035,
+              "dRGB": 0.022,
+              "dL": 0.007,
+              "dS": 0.034,
+              "ang": 1.5
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.977,
+              "bgDiff": 0,
+              "fgMAE": 0.054,
+              "allMAE": 0.02,
+              "dRGB": 0.034,
+              "dL": 0.003,
+              "dS": 0.059,
+              "ang": 2.6
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.921,
+              "bgDiff": 0,
+              "fgMAE": 0.034,
+              "allMAE": 0.017,
+              "dRGB": 0.028,
+              "dL": 0.005,
+              "dS": 0.014,
+              "ang": 1.6
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.91,
+              "bgDiff": 0,
+              "fgMAE": 0.233,
+              "allMAE": 0.111,
+              "dRGB": 0.22,
+              "dL": 0.126,
+              "dS": 0.382,
+              "ang": 7.3
+            }
+          }
+        },
+        "lighting": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.894,
+              "bgDiff": 0,
+              "fgMAE": 0.162,
+              "allMAE": 0.049,
+              "dRGB": 0.286,
+              "dL": 0.169,
+              "dS": 0.08,
+              "ang": 2.7
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.929,
+              "bgDiff": 0,
+              "fgMAE": 0.107,
+              "allMAE": 0.047,
+              "dRGB": 0.112,
+              "dL": 0.058,
+              "dS": 0.12,
+              "ang": 3.7
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.861,
+              "bgDiff": 0,
+              "fgMAE": 0.205,
+              "allMAE": 0.126,
+              "dRGB": 0.365,
+              "dL": 0.214,
+              "dS": 0.128,
+              "ang": 4.3
+            },
+            "sparrow_default_front34": {
+              "iou": 0.85,
+              "bgDiff": 0,
+              "fgMAE": 0.183,
+              "allMAE": 0.041,
+              "dRGB": 0.331,
+              "dL": 0.194,
+              "dS": 0.113,
+              "ang": 3.8
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.809,
+              "bgDiff": 0,
+              "fgMAE": 0.226,
+              "allMAE": 0.12,
+              "dRGB": 0.391,
+              "dL": 0.229,
+              "dS": 0.142,
+              "ang": 4.4
+            },
+            "countess_shogun_front34": {
+              "iou": 0.856,
+              "bgDiff": 0,
+              "fgMAE": 0.168,
+              "allMAE": 0.043,
+              "dRGB": 0.292,
+              "dL": 0.173,
+              "dS": 0.004,
+              "ang": 0.4
+            },
+            "countess_shogun_back34": {
+              "iou": 0.944,
+              "bgDiff": 0,
+              "fgMAE": 0.114,
+              "allMAE": 0.042,
+              "dRGB": 0.184,
+              "dL": 0.11,
+              "dS": 0.049,
+              "ang": 1.7
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.797,
+              "bgDiff": 0,
+              "fgMAE": 0.196,
+              "allMAE": 0.126,
+              "dRGB": 0.335,
+              "dL": 0.197,
+              "dS": 0.04,
+              "ang": 1.4
+            },
+            "countess_default_front34": {
+              "iou": 0.855,
+              "bgDiff": 0,
+              "fgMAE": 0.186,
+              "allMAE": 0.041,
+              "dRGB": 0.324,
+              "dL": 0.19,
+              "dS": 0.114,
+              "ang": 3.9
+            },
+            "countess_default_closeup": {
+              "iou": 0.79,
+              "bgDiff": 0,
+              "fgMAE": 0.2,
+              "allMAE": 0.11,
+              "dRGB": 0.374,
+              "dL": 0.218,
+              "dS": 0.139,
+              "ang": 4.3
+            },
+            "gideon_default_front34": {
+              "iou": 0.865,
+              "bgDiff": 0,
+              "fgMAE": 0.194,
+              "allMAE": 0.058,
+              "dRGB": 0.319,
+              "dL": 0.188,
+              "dS": 0.101,
+              "ang": 3.3
+            },
+            "gideon_default_closeup": {
+              "iou": 0.9,
+              "bgDiff": 0,
+              "fgMAE": 0.198,
+              "allMAE": 0.15,
+              "dRGB": 0.391,
+              "dL": 0.228,
+              "dS": 0.154,
+              "ang": 4.8
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.859,
+            "bgDiff": 0,
+            "fgMAE": 0.175,
+            "allMAE": 0.074,
+            "dRGB": 0.299,
+            "dL": 0.175,
+            "dS": 0.093,
+            "ang": 3.1
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.862,
+            "bgDiff": 0,
+            "fgMAE": 0.178,
+            "allMAE": 0.079,
+            "dRGB": 0.309,
+            "dL": 0.181,
+            "dS": 0.099,
+            "ang": 3.2
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.895,
+              "bgDiff": 0,
+              "fgMAE": 0.158,
+              "allMAE": 0.074,
+              "dRGB": 0.254,
+              "dL": 0.147,
+              "dS": 0.109,
+              "ang": 3.6
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.83,
+              "bgDiff": 0,
+              "fgMAE": 0.205,
+              "allMAE": 0.081,
+              "dRGB": 0.361,
+              "dL": 0.212,
+              "dS": 0.128,
+              "ang": 4.1
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.866,
+              "bgDiff": 0,
+              "fgMAE": 0.159,
+              "allMAE": 0.07,
+              "dRGB": 0.27,
+              "dL": 0.16,
+              "dS": 0.031,
+              "ang": 1.2
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.823,
+              "bgDiff": 0,
+              "fgMAE": 0.193,
+              "allMAE": 0.075,
+              "dRGB": 0.349,
+              "dL": 0.204,
+              "dS": 0.127,
+              "ang": 4.1
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.883,
+              "bgDiff": 0,
+              "fgMAE": 0.196,
+              "allMAE": 0.104,
+              "dRGB": 0.355,
+              "dL": 0.208,
+              "dS": 0.128,
+              "ang": 4
+            }
+          }
+        },
+        "detail": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.407,
+              "bgDiff": 0,
+              "fgMAE": 0.188,
+              "allMAE": 0.134,
+              "dRGB": 0.392,
+              "dL": 0.23,
+              "dS": 0.096,
+              "ang": 3.4
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.533,
+              "bgDiff": 0,
+              "fgMAE": 0.152,
+              "allMAE": 0.113,
+              "dRGB": 0.182,
+              "dL": 0.099,
+              "dS": 0.135,
+              "ang": 4.4
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.905,
+              "bgDiff": 0,
+              "fgMAE": 0.231,
+              "allMAE": 0.151,
+              "dRGB": 0.391,
+              "dL": 0.229,
+              "dS": 0.115,
+              "ang": 3.9
+            },
+            "sparrow_default_front34": {
+              "iou": 0.28,
+              "bgDiff": 0,
+              "fgMAE": 0.22,
+              "allMAE": 0.132,
+              "dRGB": 0.518,
+              "dL": 0.303,
+              "dS": 0.121,
+              "ang": 4.1
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.867,
+              "bgDiff": 0,
+              "fgMAE": 0.25,
+              "allMAE": 0.151,
+              "dRGB": 0.437,
+              "dL": 0.256,
+              "dS": 0.121,
+              "ang": 3.8
+            },
+            "countess_shogun_front34": {
+              "iou": 0.318,
+              "bgDiff": 0,
+              "fgMAE": 0.185,
+              "allMAE": 0.129,
+              "dRGB": 0.433,
+              "dL": 0.255,
+              "dS": 0.081,
+              "ang": 3.1
+            },
+            "countess_shogun_back34": {
+              "iou": 0.37,
+              "bgDiff": 0,
+              "fgMAE": 0.173,
+              "allMAE": 0.14,
+              "dRGB": 0.478,
+              "dL": 0.282,
+              "dS": 0.068,
+              "ang": 3.6
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.863,
+              "bgDiff": 0,
+              "fgMAE": 0.216,
+              "allMAE": 0.15,
+              "dRGB": 0.367,
+              "dL": 0.216,
+              "dS": 0.074,
+              "ang": 2.6
+            },
+            "countess_default_front34": {
+              "iou": 0.283,
+              "bgDiff": 0,
+              "fgMAE": 0.214,
+              "allMAE": 0.131,
+              "dRGB": 0.491,
+              "dL": 0.287,
+              "dS": 0.131,
+              "ang": 4.4
+            },
+            "countess_default_closeup": {
+              "iou": 0.877,
+              "bgDiff": 0,
+              "fgMAE": 0.224,
+              "allMAE": 0.139,
+              "dRGB": 0.404,
+              "dL": 0.236,
+              "dS": 0.133,
+              "ang": 4.3
+            },
+            "gideon_default_front34": {
+              "iou": 0.377,
+              "bgDiff": 0,
+              "fgMAE": 0.218,
+              "allMAE": 0.142,
+              "dRGB": 0.447,
+              "dL": 0.261,
+              "dS": 0.113,
+              "ang": 3.8
+            },
+            "gideon_default_closeup": {
+              "iou": 0.845,
+              "bgDiff": 0,
+              "fgMAE": 0.219,
+              "allMAE": 0.173,
+              "dRGB": 0.398,
+              "dL": 0.232,
+              "dS": 0.131,
+              "ang": 4.2
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.57,
+            "bgDiff": 0,
+            "fgMAE": 0.205,
+            "allMAE": 0.137,
+            "dRGB": 0.409,
+            "dL": 0.239,
+            "dS": 0.108,
+            "ang": 3.8
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.577,
+            "bgDiff": 0,
+            "fgMAE": 0.208,
+            "allMAE": 0.14,
+            "dRGB": 0.411,
+            "dL": 0.241,
+            "dS": 0.11,
+            "ang": 3.8
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.615,
+              "bgDiff": 0,
+              "fgMAE": 0.19,
+              "allMAE": 0.133,
+              "dRGB": 0.322,
+              "dL": 0.186,
+              "dS": 0.115,
+              "ang": 3.9
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.574,
+              "bgDiff": 0,
+              "fgMAE": 0.235,
+              "allMAE": 0.142,
+              "dRGB": 0.478,
+              "dL": 0.279,
+              "dS": 0.121,
+              "ang": 3.9
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.517,
+              "bgDiff": 0,
+              "fgMAE": 0.191,
+              "allMAE": 0.14,
+              "dRGB": 0.426,
+              "dL": 0.251,
+              "dS": 0.074,
+              "ang": 3.1
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.58,
+              "bgDiff": 0,
+              "fgMAE": 0.219,
+              "allMAE": 0.135,
+              "dRGB": 0.448,
+              "dL": 0.261,
+              "dS": 0.132,
+              "ang": 4.3
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.611,
+              "bgDiff": 0,
+              "fgMAE": 0.218,
+              "allMAE": 0.157,
+              "dRGB": 0.422,
+              "dL": 0.246,
+              "dS": 0.122,
+              "ang": 4
+            }
+          }
+        },
+        "lit": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.412,
+              "bgDiff": 0,
+              "fgMAE": 0.17,
+              "allMAE": 0.132,
+              "dRGB": 0.26,
+              "dL": 0.151,
+              "dS": 0.147,
+              "ang": 5.5
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.57,
+              "bgDiff": 0,
+              "fgMAE": 0.127,
+              "allMAE": 0.119,
+              "dRGB": 0.095,
+              "dL": 0.043,
+              "dS": 0.169,
+              "ang": 5.8
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.817,
+              "bgDiff": 0,
+              "fgMAE": 0.172,
+              "allMAE": 0.111,
+              "dRGB": 0.253,
+              "dL": 0.149,
+              "dS": 0.134,
+              "ang": 5.1
+            },
+            "sparrow_default_front34": {
+              "iou": 0.357,
+              "bgDiff": 0,
+              "fgMAE": 0.217,
+              "allMAE": 0.146,
+              "dRGB": 0.41,
+              "dL": 0.24,
+              "dS": 0.202,
+              "ang": 8.7
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.844,
+              "bgDiff": 0,
+              "fgMAE": 0.214,
+              "allMAE": 0.135,
+              "dRGB": 0.35,
+              "dL": 0.207,
+              "dS": 0.086,
+              "ang": 4.6
+            },
+            "countess_shogun_front34": {
+              "iou": 0.381,
+              "bgDiff": 0,
+              "fgMAE": 0.169,
+              "allMAE": 0.137,
+              "dRGB": 0.249,
+              "dL": 0.148,
+              "dS": 0.159,
+              "ang": 6.9
+            },
+            "countess_shogun_back34": {
+              "iou": 0.377,
+              "bgDiff": 0,
+              "fgMAE": 0.169,
+              "allMAE": 0.147,
+              "dRGB": 0.315,
+              "dL": 0.189,
+              "dS": 0.188,
+              "ang": 8.8
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.823,
+              "bgDiff": 0,
+              "fgMAE": 0.161,
+              "allMAE": 0.112,
+              "dRGB": 0.214,
+              "dL": 0.125,
+              "dS": 0.097,
+              "ang": 2.8
+            },
+            "countess_default_front34": {
+              "iou": 0.359,
+              "bgDiff": 0,
+              "fgMAE": 0.18,
+              "allMAE": 0.139,
+              "dRGB": 0.278,
+              "dL": 0.162,
+              "dS": 0.169,
+              "ang": 6.8
+            },
+            "countess_default_closeup": {
+              "iou": 0.768,
+              "bgDiff": 0,
+              "fgMAE": 0.185,
+              "allMAE": 0.111,
+              "dRGB": 0.236,
+              "dL": 0.136,
+              "dS": 0.103,
+              "ang": 4
+            },
+            "gideon_default_front34": {
+              "iou": 0.428,
+              "bgDiff": 0,
+              "fgMAE": 0.304,
+              "allMAE": 0.18,
+              "dRGB": 0.494,
+              "dL": 0.292,
+              "dS": 0.083,
+              "ang": 4.1
+            },
+            "gideon_default_closeup": {
+              "iou": 0.805,
+              "bgDiff": 0,
+              "fgMAE": 0.298,
+              "allMAE": 0.235,
+              "dRGB": 0.586,
+              "dL": 0.349,
+              "dS": 0.026,
+              "ang": 1.8
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.571,
+            "bgDiff": 0,
+            "fgMAE": 0.176,
+            "allMAE": 0.129,
+            "dRGB": 0.266,
+            "dL": 0.155,
+            "dS": 0.145,
+            "ang": 5.9
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.578,
+            "bgDiff": 0,
+            "fgMAE": 0.197,
+            "allMAE": 0.142,
+            "dRGB": 0.312,
+            "dL": 0.183,
+            "dS": 0.13,
+            "ang": 5.4
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.6,
+              "bgDiff": 0,
+              "fgMAE": 0.156,
+              "allMAE": 0.121,
+              "dRGB": 0.203,
+              "dL": 0.114,
+              "dS": 0.15,
+              "ang": 5.5
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.601,
+              "bgDiff": 0,
+              "fgMAE": 0.215,
+              "allMAE": 0.141,
+              "dRGB": 0.38,
+              "dL": 0.223,
+              "dS": 0.144,
+              "ang": 6.6
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.527,
+              "bgDiff": 0,
+              "fgMAE": 0.166,
+              "allMAE": 0.132,
+              "dRGB": 0.259,
+              "dL": 0.154,
+              "dS": 0.148,
+              "ang": 6.2
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.564,
+              "bgDiff": 0,
+              "fgMAE": 0.182,
+              "allMAE": 0.125,
+              "dRGB": 0.257,
+              "dL": 0.149,
+              "dS": 0.136,
+              "ang": 5.4
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.617,
+              "bgDiff": 0,
+              "fgMAE": 0.301,
+              "allMAE": 0.207,
+              "dRGB": 0.54,
+              "dL": 0.321,
+              "dS": 0.054,
+              "ang": 2.9
+            }
+          }
+        }
+      }
+    },
+    "aces_after": {
+      "pipeline": "aces",
+      "variant": "after",
+      "light": "k1_s1",
+      "ueDir": "ue5_engine_ref",
+      "gdDir": "godot_ue5match_aces_after",
+      "modes": {
+        "albedo": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.977,
+              "bgDiff": 0,
+              "fgMAE": 0.022,
+              "allMAE": 0.007,
+              "dRGB": 0.018,
+              "dL": 0.01,
+              "dS": 0.017,
+              "ang": 0.4
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.994,
+              "bgDiff": 0,
+              "fgMAE": 0.014,
+              "allMAE": 0.005,
+              "dRGB": 0.013,
+              "dL": 0.008,
+              "dS": 0.005,
+              "ang": 0.1
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.959,
+              "bgDiff": 0,
+              "fgMAE": 0.029,
+              "allMAE": 0.018,
+              "dRGB": 0.02,
+              "dL": 0.011,
+              "dS": 0.018,
+              "ang": 0.6
+            },
+            "sparrow_default_front34": {
+              "iou": 0.98,
+              "bgDiff": 0,
+              "fgMAE": 0.026,
+              "allMAE": 0.006,
+              "dRGB": 0.039,
+              "dL": 0.021,
+              "dS": 0.091,
+              "ang": 1.3
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.925,
+              "bgDiff": 0,
+              "fgMAE": 0.036,
+              "allMAE": 0.022,
+              "dRGB": 0.055,
+              "dL": 0.03,
+              "dS": 0.084,
+              "ang": 1.7
+            },
+            "countess_shogun_front34": {
+              "iou": 0.991,
+              "bgDiff": 0,
+              "fgMAE": 0.033,
+              "allMAE": 0.008,
+              "dRGB": 0.021,
+              "dL": 0.015,
+              "dS": 0.041,
+              "ang": 1
+            },
+            "countess_shogun_back34": {
+              "iou": 0.994,
+              "bgDiff": 0,
+              "fgMAE": 0.029,
+              "allMAE": 0.007,
+              "dRGB": 0.028,
+              "dL": 0.019,
+              "dS": 0.051,
+              "ang": 1.4
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.033,
+              "allMAE": 0.021,
+              "dRGB": 0.025,
+              "dL": 0.017,
+              "dS": 0.025,
+              "ang": 0.7
+            },
+            "countess_default_front34": {
+              "iou": 0.975,
+              "bgDiff": 0,
+              "fgMAE": 0.014,
+              "allMAE": 0.005,
+              "dRGB": 0.006,
+              "dL": 0.003,
+              "dS": 0.005,
+              "ang": 0.3
+            },
+            "countess_default_closeup": {
+              "iou": 0.97,
+              "bgDiff": 0,
+              "fgMAE": 0.017,
+              "allMAE": 0.014,
+              "dRGB": 0.024,
+              "dL": 0.008,
+              "dS": 0.015,
+              "ang": 1.3
+            },
+            "gideon_default_front34": {
+              "iou": 0.996,
+              "bgDiff": 0,
+              "fgMAE": 0.248,
+              "allMAE": 0.06,
+              "dRGB": 0.071,
+              "dL": 0.021,
+              "dS": 0.29,
+              "ang": 3
+            },
+            "gideon_default_closeup": {
+              "iou": 0.825,
+              "bgDiff": 0,
+              "fgMAE": 0.234,
+              "allMAE": 0.171,
+              "dRGB": 0.377,
+              "dL": 0.233,
+              "dS": 0.503,
+              "ang": 11.7
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.974,
+            "bgDiff": 0,
+            "fgMAE": 0.025,
+            "allMAE": 0.011,
+            "dRGB": 0.025,
+            "dL": 0.014,
+            "dS": 0.035,
+            "ang": 0.9
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.963,
+            "bgDiff": 0,
+            "fgMAE": 0.061,
+            "allMAE": 0.029,
+            "dRGB": 0.058,
+            "dL": 0.033,
+            "dS": 0.095,
+            "ang": 2
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.977,
+              "bgDiff": 0,
+              "fgMAE": 0.022,
+              "allMAE": 0.01,
+              "dRGB": 0.017,
+              "dL": 0.01,
+              "dS": 0.013,
+              "ang": 0.4
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.953,
+              "bgDiff": 0,
+              "fgMAE": 0.031,
+              "allMAE": 0.014,
+              "dRGB": 0.047,
+              "dL": 0.026,
+              "dS": 0.087,
+              "ang": 1.5
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.986,
+              "bgDiff": 0,
+              "fgMAE": 0.032,
+              "allMAE": 0.012,
+              "dRGB": 0.025,
+              "dL": 0.017,
+              "dS": 0.039,
+              "ang": 1
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.015,
+              "allMAE": 0.009,
+              "dRGB": 0.015,
+              "dL": 0.005,
+              "dS": 0.01,
+              "ang": 0.8
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.91,
+              "bgDiff": 0,
+              "fgMAE": 0.241,
+              "allMAE": 0.116,
+              "dRGB": 0.224,
+              "dL": 0.127,
+              "dS": 0.396,
+              "ang": 7.3
+            }
+          }
+        },
+        "lighting": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.809,
+              "bgDiff": 0,
+              "fgMAE": 0.07,
+              "allMAE": 0.03,
+              "dRGB": 0.08,
+              "dL": 0.05,
+              "dS": 0.016,
+              "ang": 0.9
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.937,
+              "bgDiff": 0,
+              "fgMAE": 0.113,
+              "allMAE": 0.056,
+              "dRGB": 0.238,
+              "dL": 0.141,
+              "dS": 0.178,
+              "ang": 5.8
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.913,
+              "bgDiff": 0,
+              "fgMAE": 0.08,
+              "allMAE": 0.049,
+              "dRGB": 0.076,
+              "dL": 0.046,
+              "dS": 0.024,
+              "ang": 1.2
+            },
+            "sparrow_default_front34": {
+              "iou": 0.7,
+              "bgDiff": 0,
+              "fgMAE": 0.098,
+              "allMAE": 0.032,
+              "dRGB": 0.164,
+              "dL": 0.099,
+              "dS": 0.043,
+              "ang": 1.3
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.826,
+              "bgDiff": 0,
+              "fgMAE": 0.108,
+              "allMAE": 0.061,
+              "dRGB": 0.097,
+              "dL": 0.06,
+              "dS": 0.013,
+              "ang": 0.7
+            },
+            "countess_shogun_front34": {
+              "iou": 0.746,
+              "bgDiff": 0,
+              "fgMAE": 0.094,
+              "allMAE": 0.034,
+              "dRGB": 0.083,
+              "dL": 0.042,
+              "dS": 0.073,
+              "ang": 2.2
+            },
+            "countess_shogun_back34": {
+              "iou": 0.859,
+              "bgDiff": 0,
+              "fgMAE": 0.083,
+              "allMAE": 0.046,
+              "dRGB": 0.116,
+              "dL": 0.059,
+              "dS": 0.054,
+              "ang": 2
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.861,
+              "bgDiff": 0,
+              "fgMAE": 0.105,
+              "allMAE": 0.067,
+              "dRGB": 0.103,
+              "dL": 0.05,
+              "dS": 0.098,
+              "ang": 2.8
+            },
+            "countess_default_front34": {
+              "iou": 0.694,
+              "bgDiff": 0,
+              "fgMAE": 0.123,
+              "allMAE": 0.036,
+              "dRGB": 0.066,
+              "dL": 0.038,
+              "dS": 0.028,
+              "ang": 0.9
+            },
+            "countess_default_closeup": {
+              "iou": 0.859,
+              "bgDiff": 0,
+              "fgMAE": 0.134,
+              "allMAE": 0.075,
+              "dRGB": 0.149,
+              "dL": 0.089,
+              "dS": 0.006,
+              "ang": 0.6
+            },
+            "gideon_default_front34": {
+              "iou": 0.809,
+              "bgDiff": 0,
+              "fgMAE": 0.051,
+              "allMAE": 0.03,
+              "dRGB": 0.041,
+              "dL": 0.026,
+              "dS": 0.019,
+              "ang": 0.6
+            },
+            "gideon_default_closeup": {
+              "iou": 0.914,
+              "bgDiff": 0,
+              "fgMAE": 0.045,
+              "allMAE": 0.036,
+              "dRGB": 0.059,
+              "dL": 0.03,
+              "dS": 0.067,
+              "ang": 1.9
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.82,
+            "bgDiff": 0,
+            "fgMAE": 0.101,
+            "allMAE": 0.049,
+            "dRGB": 0.117,
+            "dL": 0.067,
+            "dS": 0.053,
+            "ang": 1.8
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.827,
+            "bgDiff": 0,
+            "fgMAE": 0.092,
+            "allMAE": 0.046,
+            "dRGB": 0.106,
+            "dL": 0.061,
+            "dS": 0.052,
+            "ang": 1.7
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.886,
+              "bgDiff": 0,
+              "fgMAE": 0.088,
+              "allMAE": 0.045,
+              "dRGB": 0.131,
+              "dL": 0.079,
+              "dS": 0.073,
+              "ang": 2.6
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.763,
+              "bgDiff": 0,
+              "fgMAE": 0.103,
+              "allMAE": 0.046,
+              "dRGB": 0.131,
+              "dL": 0.08,
+              "dS": 0.028,
+              "ang": 1
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.822,
+              "bgDiff": 0,
+              "fgMAE": 0.094,
+              "allMAE": 0.049,
+              "dRGB": 0.101,
+              "dL": 0.05,
+              "dS": 0.075,
+              "ang": 2.3
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.776,
+              "bgDiff": 0,
+              "fgMAE": 0.129,
+              "allMAE": 0.055,
+              "dRGB": 0.107,
+              "dL": 0.064,
+              "dS": 0.017,
+              "ang": 0.8
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.862,
+              "bgDiff": 0,
+              "fgMAE": 0.048,
+              "allMAE": 0.033,
+              "dRGB": 0.05,
+              "dL": 0.028,
+              "dS": 0.043,
+              "ang": 1.3
+            }
+          }
+        },
+        "detail": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.914,
+              "bgDiff": 0.003,
+              "fgMAE": 0.078,
+              "allMAE": 0.048,
+              "dRGB": 0.027,
+              "dL": 0.018,
+              "dS": 0.007,
+              "ang": 0.5
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.75,
+              "bgDiff": 0.003,
+              "fgMAE": 0.111,
+              "allMAE": 0.055,
+              "dRGB": 0.221,
+              "dL": 0.131,
+              "dS": 0.164,
+              "ang": 5.1
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.962,
+              "bgDiff": 0.003,
+              "fgMAE": 0.074,
+              "allMAE": 0.049,
+              "dRGB": 0.03,
+              "dL": 0.02,
+              "dS": 0.003,
+              "ang": 0.6
+            },
+            "sparrow_default_front34": {
+              "iou": 0.803,
+              "bgDiff": 0.003,
+              "fgMAE": 0.083,
+              "allMAE": 0.047,
+              "dRGB": 0.024,
+              "dL": 0.016,
+              "dS": 0.002,
+              "ang": 0.5
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.913,
+              "bgDiff": 0.003,
+              "fgMAE": 0.091,
+              "allMAE": 0.058,
+              "dRGB": 0.067,
+              "dL": 0.043,
+              "dS": 0.013,
+              "ang": 0.8
+            },
+            "countess_shogun_front34": {
+              "iou": 0.822,
+              "bgDiff": 0.003,
+              "fgMAE": 0.093,
+              "allMAE": 0.054,
+              "dRGB": 0.084,
+              "dL": 0.05,
+              "dS": 0.023,
+              "ang": 0.3
+            },
+            "countess_shogun_back34": {
+              "iou": 0.746,
+              "bgDiff": 0.003,
+              "fgMAE": 0.105,
+              "allMAE": 0.051,
+              "dRGB": 0.047,
+              "dL": 0.002,
+              "dS": 0.065,
+              "ang": 3
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.949,
+              "bgDiff": 0.003,
+              "fgMAE": 0.101,
+              "allMAE": 0.07,
+              "dRGB": 0.019,
+              "dL": 0.002,
+              "dS": 0.054,
+              "ang": 1.1
+            },
+            "countess_default_front34": {
+              "iou": 0.797,
+              "bgDiff": 0.003,
+              "fgMAE": 0.103,
+              "allMAE": 0.056,
+              "dRGB": 0.191,
+              "dL": 0.112,
+              "dS": 0.019,
+              "ang": 0.4
+            },
+            "countess_default_closeup": {
+              "iou": 0.949,
+              "bgDiff": 0.003,
+              "fgMAE": 0.145,
+              "allMAE": 0.09,
+              "dRGB": 0.209,
+              "dL": 0.124,
+              "dS": 0.018,
+              "ang": 0.4
+            },
+            "gideon_default_front34": {
+              "iou": 0.954,
+              "bgDiff": 0.003,
+              "fgMAE": 0.048,
+              "allMAE": 0.032,
+              "dRGB": 0.02,
+              "dL": 0.014,
+              "dS": 0.013,
+              "ang": 0.3
+            },
+            "gideon_default_closeup": {
+              "iou": 0.946,
+              "bgDiff": 0.003,
+              "fgMAE": 0.05,
+              "allMAE": 0.041,
+              "dRGB": 0.048,
+              "dL": 0.024,
+              "dS": 0.057,
+              "ang": 1.5
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.861,
+            "bgDiff": 0.003,
+            "fgMAE": 0.098,
+            "allMAE": 0.058,
+            "dRGB": 0.092,
+            "dL": 0.052,
+            "dS": 0.037,
+            "ang": 1.3
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.875,
+            "bgDiff": 0.003,
+            "fgMAE": 0.09,
+            "allMAE": 0.054,
+            "dRGB": 0.082,
+            "dL": 0.047,
+            "dS": 0.037,
+            "ang": 1.2
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.875,
+              "bgDiff": 0.003,
+              "fgMAE": 0.088,
+              "allMAE": 0.051,
+              "dRGB": 0.093,
+              "dL": 0.056,
+              "dS": 0.058,
+              "ang": 2.1
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.858,
+              "bgDiff": 0.003,
+              "fgMAE": 0.087,
+              "allMAE": 0.053,
+              "dRGB": 0.045,
+              "dL": 0.029,
+              "dS": 0.007,
+              "ang": 0.7
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.839,
+              "bgDiff": 0.003,
+              "fgMAE": 0.1,
+              "allMAE": 0.058,
+              "dRGB": 0.05,
+              "dL": 0.018,
+              "dS": 0.047,
+              "ang": 1.5
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.873,
+              "bgDiff": 0.003,
+              "fgMAE": 0.124,
+              "allMAE": 0.073,
+              "dRGB": 0.2,
+              "dL": 0.118,
+              "dS": 0.018,
+              "ang": 0.4
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.95,
+              "bgDiff": 0.003,
+              "fgMAE": 0.049,
+              "allMAE": 0.037,
+              "dRGB": 0.034,
+              "dL": 0.019,
+              "dS": 0.035,
+              "ang": 0.9
+            }
+          }
+        },
+        "lit": {
+          "shots": {
+            "sparrow_rogue_front34": {
+              "iou": 0.965,
+              "bgDiff": 0,
+              "fgMAE": 0.078,
+              "allMAE": 0.048,
+              "dRGB": 0.08,
+              "dL": 0.049,
+              "dS": 0.034,
+              "ang": 1.1
+            },
+            "sparrow_rogue_back34": {
+              "iou": 0.875,
+              "bgDiff": 0,
+              "fgMAE": 0.098,
+              "allMAE": 0.06,
+              "dRGB": 0.235,
+              "dL": 0.139,
+              "dS": 0.074,
+              "ang": 3
+            },
+            "sparrow_rogue_closeup": {
+              "iou": 0.952,
+              "bgDiff": 0,
+              "fgMAE": 0.098,
+              "allMAE": 0.064,
+              "dRGB": 0.062,
+              "dL": 0.039,
+              "dS": 0.042,
+              "ang": 1.8
+            },
+            "sparrow_default_front34": {
+              "iou": 0.966,
+              "bgDiff": 0,
+              "fgMAE": 0.098,
+              "allMAE": 0.058,
+              "dRGB": 0.017,
+              "dL": 0.011,
+              "dS": 0.033,
+              "ang": 0.7
+            },
+            "sparrow_default_closeup": {
+              "iou": 0.979,
+              "bgDiff": 0,
+              "fgMAE": 0.155,
+              "allMAE": 0.097,
+              "dRGB": 0.186,
+              "dL": 0.107,
+              "dS": 0.058,
+              "ang": 2.8
+            },
+            "countess_shogun_front34": {
+              "iou": 0.947,
+              "bgDiff": 0,
+              "fgMAE": 0.098,
+              "allMAE": 0.06,
+              "dRGB": 0.114,
+              "dL": 0.075,
+              "dS": 0.017,
+              "ang": 2.2
+            },
+            "countess_shogun_back34": {
+              "iou": 0.86,
+              "bgDiff": 0,
+              "fgMAE": 0.088,
+              "allMAE": 0.054,
+              "dRGB": 0.118,
+              "dL": 0.074,
+              "dS": 0.001,
+              "ang": 2.8
+            },
+            "countess_shogun_closeup": {
+              "iou": 0.934,
+              "bgDiff": 0,
+              "fgMAE": 0.138,
+              "allMAE": 0.096,
+              "dRGB": 0.108,
+              "dL": 0.076,
+              "dS": 0.064,
+              "ang": 4.3
+            },
+            "countess_default_front34": {
+              "iou": 0.942,
+              "bgDiff": 0,
+              "fgMAE": 0.088,
+              "allMAE": 0.052,
+              "dRGB": 0.121,
+              "dL": 0.075,
+              "dS": 0.006,
+              "ang": 1.6
+            },
+            "countess_default_closeup": {
+              "iou": 0.933,
+              "bgDiff": 0,
+              "fgMAE": 0.093,
+              "allMAE": 0.059,
+              "dRGB": 0.112,
+              "dL": 0.07,
+              "dS": 0.052,
+              "ang": 1.6
+            },
+            "gideon_default_front34": {
+              "iou": 0.927,
+              "bgDiff": 0,
+              "fgMAE": 0.152,
+              "allMAE": 0.101,
+              "dRGB": 0.321,
+              "dL": 0.194,
+              "dS": 0.094,
+              "ang": 1.6
+            },
+            "gideon_default_closeup": {
+              "iou": 0.918,
+              "bgDiff": 0,
+              "fgMAE": 0.292,
+              "allMAE": 0.24,
+              "dRGB": 0.723,
+              "dL": 0.436,
+              "dS": 0.131,
+              "ang": 5.9
+            }
+          },
+          "summary": {
+            "n": 10,
+            "iou": 0.935,
+            "bgDiff": 0,
+            "fgMAE": 0.103,
+            "allMAE": 0.065,
+            "dRGB": 0.115,
+            "dL": 0.072,
+            "dS": 0.038,
+            "ang": 2.2
+          },
+          "summaryAll": {
+            "n": 12,
+            "iou": 0.933,
+            "bgDiff": 0,
+            "fgMAE": 0.123,
+            "allMAE": 0.082,
+            "dRGB": 0.183,
+            "dL": 0.112,
+            "dS": 0.05,
+            "ang": 2.5
+          },
+          "byChar": {
+            "sparrow_rogue": {
+              "n": 3,
+              "iou": 0.931,
+              "bgDiff": 0,
+              "fgMAE": 0.091,
+              "allMAE": 0.057,
+              "dRGB": 0.126,
+              "dL": 0.076,
+              "dS": 0.05,
+              "ang": 2
+            },
+            "sparrow_default": {
+              "n": 2,
+              "iou": 0.972,
+              "bgDiff": 0,
+              "fgMAE": 0.127,
+              "allMAE": 0.077,
+              "dRGB": 0.102,
+              "dL": 0.059,
+              "dS": 0.045,
+              "ang": 1.8
+            },
+            "countess_shogun": {
+              "n": 3,
+              "iou": 0.914,
+              "bgDiff": 0,
+              "fgMAE": 0.108,
+              "allMAE": 0.07,
+              "dRGB": 0.113,
+              "dL": 0.075,
+              "dS": 0.027,
+              "ang": 3.1
+            },
+            "countess_default": {
+              "n": 2,
+              "iou": 0.938,
+              "bgDiff": 0,
+              "fgMAE": 0.09,
+              "allMAE": 0.055,
+              "dRGB": 0.116,
+              "dL": 0.073,
+              "dS": 0.029,
+              "ang": 1.6
+            },
+            "gideon_default": {
+              "n": 2,
+              "iou": 0.923,
+              "bgDiff": 0,
+              "fgMAE": 0.222,
+              "allMAE": 0.17,
+              "dRGB": 0.522,
+              "dL": 0.315,
+              "dS": 0.113,
+              "ang": 3.8
+            }
+          }
+        }
+      }
+    }
+  },
+  "availability": {
+    "raw_after": {
+      "albedo": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "lighting": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "detail": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "lit": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      }
+    },
+    "raw_after_k1_s0": {
+      "lighting": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "detail": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "lit": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      }
+    },
+    "raw_after_k0_s1": {
+      "lighting": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "detail": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "lit": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      }
+    },
+    "raw_after_k0_s0": {
+      "lighting": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "detail": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "lit": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      }
+    },
+    "raw_before": {
+      "albedo": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "lighting": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "detail": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "lit": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      }
+    },
+    "aces_after": {
+      "albedo": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "lighting": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "detail": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      },
+      "lit": {
+        "sparrow_rogue_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_rogue_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "sparrow_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_back34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_shogun_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "countess_default_closeup": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_front34": {
+          "ue": true,
+          "gd": true
+        },
+        "gideon_default_closeup": {
+          "ue": true,
+          "gd": true
+        }
+      }
+    }
+  }
+}

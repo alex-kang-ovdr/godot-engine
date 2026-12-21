@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Motion Studio · EzCloth 실시간 물리</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="replay.css">
+  <link rel="stylesheet" href="replay/tuning.css">
+</head>
+<body>
+<main class="app-shell">
+  <header class="topbar">
+    <div class="brand"><span class="dot"></span><h1>GODOT <span>MOTION STUDIO</span></h1><span class="badge">EzCloth</span></div>
+    <a class="mode-link" href="/">NM · 실시간 헤어 조정 ↗</a>
+  </header>
+  <div id="physics-toolbar" aria-label="물리 및 표시" hidden></div>
+  <div class="tools">
+    <div class="seg" aria-label="연산 모드">
+      <button id="live">실시간</button><button id="recorded">기록 재생</button>
+    </div>
+    <select id="character" aria-label="캐릭터">
+      <optgroup label="Paragon">
+        <option value="sparrow_rogue">Sparrow · Rogue</option>
+        <option value="countess_shogun">Countess · Shogun</option>
+        <option value="countess_default">Countess · Default</option>
+        <option value="gideon_default">Gideon · Default</option>
+        <option value="sparrow_default">Sparrow · Default</option>
+      </optgroup>
+      <optgroup label="TEN">
+        <option value="ten_02">TEN_02 · 캐주얼</option>
+        <option value="ten_03">TEN_03 · 롱헤어</option>
+      </optgroup>
+    </select>
+    <div class="seg" id="clips" aria-label="모션">
+      <button class="active">달리기</button><button>킥</button><button>점프</button>
+    </div>
+    <div class="armor-controls" id="armor-controls" aria-label="쇼군 갑옷 설정" hidden>
+      <div class="seg" id="armor-segments" aria-label="갑옷 분할">
+        <button type="button" data-segments="2" aria-pressed="false">갑옷 2단</button>
+        <button type="button" data-segments="4" aria-pressed="true">갑옷 4단</button>
+      </div>
+      <span id="armor-profile-bones">활성 본 —</span>
+    </div>
+    <button id="alpha" aria-pressed="true">반투명 ON</button>
+    <button id="tuning-toggle" aria-expanded="true" aria-controls="tuning" hidden>튜닝 패널</button>
+    <button id="reset">시점 초기화</button>
+  </div>
+  <div id="forces">
+    <label>좌우 바람 <input type="range" id="wind" min="-15" max="15" step="0.5" value="0"><output id="wind-val">0 m/s²</output></label>
+    <label>중력 <input type="range" id="ten-gravity" min="0" max="2" step="0.05" value="1"><output id="gravity-val">1.00×</output></label>
+    <button id="restore">물리 초기화</button>
+  </div>
+  <div class="workbench">
+  <section class="viewport">
+    <iframe id="player" data-engine="/engine/index.html" title="Godot EzCloth 3D 재생" allow="fullscreen"></iframe>
+    <div class="info">
+      <small id="source">실시간 · WebAssembly</small>
+      <strong id="time">—</strong>
+      <span id="map-time" hidden></span>
+      <span id="steps"></span>
+      <span id="count">메시 로드 중</span>
+    </div>
+    <div id="loading" role="status">Godot 구동 중…</div>
+    <div class="help">턴테이블 드래그: 캐릭터 회전 · 바깥 드래그: 시점 회전 · 휠/핀치 확대 · 우클릭/두 손가락 높이 조정</div>
+    <div class="zoom"><button id="in" aria-label="확대">＋</button><button id="out" aria-label="축소">−</button></div>
+  </section>
+  <aside id="tuning" hidden>
+    <div class="toolbar-row">
+      <div class="seg" id="tuning-tabs">
+        <button data-pane="cloth" class="active">클로스 튜닝</button>
+        <button data-pane="wind">바람 조절</button>
+      </div>
+      <label class="chip-toggle"><input type="checkbox" id="chk-ez-enabled" checked>EzCloth</label>
+    </div>
+    <div class="toolbar-row">
+      <div class="seg tuning-io">
+        <button id="btn-tuning-save">저장</button><button id="btn-tuning-load">로드</button><button id="btn-tuning-reset">리셋</button>
+      </div>
+      <span class="mono" role="status" id="tuning-status">준비 중</span>
+    </div>
+    <div id="pane-cloth" class="card">
+      <h3 id="part-title">주 메시</h3>
+      <div id="ez-sliders" class="slider-grid"></div>
+    </div>
+    <div id="pane-wind" class="card" hidden>
+      <div id="wind-presets" class="seg">
+        <button data-wp="calm">Calm</button><button data-wp="breeze">Breeze</button>
+        <button data-wp="gale">Side Gale</button><button data-wp="storm">Updraft Storm</button>
+      </div>
+      <canvas id="wind-compass" width="180" height="180"></canvas>
+      <div id="wind-readout" class="mono small"></div>
+      <div id="wind-sliders" class="slider-grid"></div>
+    </div>
+  </aside>
+  </div>
+  <div class="transport">
+    <button id="play" class="btn-accent">일시정지</button>
+    <input id="seek" type="range" min="0" max="239" value="0" aria-label="프레임">
+    <output id="frame">0 / 240</output>
+    <select id="speed" aria-label="재생 속도"><option value="0.25">¼×</option><option value="0.5">½×</option><option selected value="1">1×</option><option value="2">2×</option></select>
+  </div>
+  <footer><span id="note">고정 간격 1/60초 · 최근 30스텝의 평균 물리 연산 시간</span> <span id="material"></span></footer>
+</main>
+<script src="replay/tuning.js"></script>
+<script src="replay.js"></script>
+</body></html>
