@@ -1,0 +1,1738 @@
+{
+  "schema_version": 1,
+  "blender_version": "4.3.2",
+  "coordinate_note": "Godot/glTF = (x_B, z_B, -y_B), Camera3D.KEEP_HEIGHT with Blender sensor_fit=AUTO vertical FOV",
+  "character_count": 10,
+  "characters": [
+    {
+      "slug": "hayakawa",
+      "display_name": "Hayakawa (CiciToon)",
+      "collection": "cicitoon",
+      "glb_rel": "assets/hayakawa/hayakawa.glb",
+      "manifest_rel": "assets/hayakawa/manifest.json",
+      "glb_bytes": 2573148,
+      "verts": 27111,
+      "tris": 31832,
+      "material_count": 7,
+      "height_m": 1.6,
+      "blend_glb_bbox_diff_m": 0.0,
+      "bmin_godot": [
+        -0.662991,
+        0.0,
+        0.186977
+      ],
+      "bmax_godot": [
+        0.662991,
+        1.6,
+        -0.186977
+      ],
+      "lighting": {
+        "key_energy": 3.8,
+        "key_color": [
+          1.0,
+          0.98,
+          0.95
+        ],
+        "key_rot_deg": [
+          66.0,
+          0.0,
+          -20.0
+        ],
+        "key_dir_godot": [
+          -0.312451,
+          0.406737,
+          0.858452
+        ],
+        "fill_energy": 0.65,
+        "fill_color": [
+          0.82,
+          0.88,
+          1.0
+        ],
+        "fill_rot_deg": [
+          65.0,
+          0.0,
+          145.0
+        ],
+        "fill_dir_godot": [
+          0.519837,
+          0.422618,
+          -0.742404
+        ],
+        "world_ambient_color": [
+          0.16,
+          0.19,
+          0.24
+        ],
+        "world_ambient_strength": 0.65,
+        "world_ambient_linear": [
+          0.104,
+          0.1235,
+          0.156
+        ]
+      },
+      "shader_defaults": {
+        "ramp_lo": 0.28,
+        "ramp_hi": 0.34,
+        "shadow_tint_skin": [
+          0.91,
+          0.77,
+          0.74
+        ],
+        "shadow_tint_other": [
+          0.76,
+          0.73,
+          0.84
+        ],
+        "rim_blend": 0.35,
+        "rim_lo": 0.78,
+        "rim_hi": 0.92,
+        "rim_strength": 0.14,
+        "outline_width_m": 0.0014,
+        "outline_color": [
+          0.08,
+          0.06,
+          0.08
+        ],
+        "double_sided_default": false
+      },
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.832,
+            3.466977
+          ],
+          "cam_target": [
+            0.0,
+            0.8,
+            -0.0
+          ],
+          "blender_pos": [
+            0.0,
+            -3.46698,
+            0.832
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            0.8
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.064,
+            1.408,
+            1.178977
+          ],
+          "cam_target": [
+            0.0,
+            1.408,
+            -0.0
+          ],
+          "blender_pos": [
+            0.064,
+            -1.17898,
+            1.408
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            1.408
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.88,
+            0.832,
+            -3.306977
+          ],
+          "cam_target": [
+            0.0,
+            0.8,
+            -0.0
+          ],
+          "blender_pos": [
+            0.88,
+            3.30698,
+            0.832
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            0.8
+          ]
+        }
+      }
+    },
+    {
+      "slug": "kiana_hof",
+      "display_name": "Kiana HoF (HI3 Official)",
+      "collection": "mihoyo_official",
+      "glb_rel": "assets/kiana_hof/kiana_hof.glb",
+      "manifest_rel": "assets/kiana_hof/manifest.json",
+      "glb_bytes": 3859516,
+      "verts": 32661,
+      "tris": 35688,
+      "material_count": 36,
+      "height_m": 1.7094,
+      "blend_glb_bbox_diff_m": 0.0,
+      "bmin_godot": [
+        -0.599092,
+        0.0,
+        0.834834
+      ],
+      "bmax_godot": [
+        0.599092,
+        1.709377,
+        -0.834834
+      ],
+      "lighting": {
+        "key_energy": 3.0,
+        "key_color": [
+          1.0,
+          0.98,
+          0.95
+        ],
+        "key_rot_deg": [
+          52.0,
+          0.0,
+          -32.0
+        ],
+        "key_dir_godot": [
+          -0.417582,
+          0.615662,
+          0.668271
+        ],
+        "fill_energy": 0.65,
+        "fill_color": [
+          0.82,
+          0.88,
+          1.0
+        ],
+        "fill_rot_deg": [
+          65.0,
+          0.0,
+          145.0
+        ],
+        "fill_dir_godot": [
+          0.519837,
+          0.422618,
+          -0.742404
+        ],
+        "world_ambient_color": [
+          0.16,
+          0.19,
+          0.24
+        ],
+        "world_ambient_strength": 0.65,
+        "world_ambient_linear": [
+          0.104,
+          0.1235,
+          0.156
+        ]
+      },
+      "shader_defaults": {
+        "ramp_lo": 0.44,
+        "ramp_hi": 0.49,
+        "shadow_tint_skin": [
+          0.91,
+          0.78,
+          0.75
+        ],
+        "shadow_tint_other": [
+          0.74,
+          0.71,
+          0.82
+        ],
+        "rim_blend": 0.35,
+        "rim_lo": 0.77,
+        "rim_hi": 0.91,
+        "rim_strength": 0.14,
+        "outline_width_m": 0.002,
+        "outline_color": [
+          0.09,
+          0.06,
+          0.08
+        ],
+        "double_sided_default": false
+      },
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.888876,
+            4.339056
+          ],
+          "cam_target": [
+            0.0,
+            0.854688,
+            -0.0
+          ],
+          "blender_pos": [
+            0.0,
+            -4.33906,
+            0.88888
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            0.85469
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.068375,
+            1.512798,
+            1.945929
+          ],
+          "cam_target": [
+            0.0,
+            1.512798,
+            -0.0
+          ],
+          "blender_pos": [
+            0.06838,
+            -1.94593,
+            1.5128
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            1.5128
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.623908,
+            0.923063,
+            -3.740774
+          ],
+          "cam_target": [
+            0.0,
+            0.854688,
+            -0.0
+          ],
+          "blender_pos": [
+            1.62391,
+            3.74077,
+            0.92306
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            0.85469
+          ]
+        }
+      }
+    },
+    {
+      "slug": "furina",
+      "display_name": "Furina (Genshin Official)",
+      "collection": "mihoyo_official",
+      "glb_rel": "assets/furina/furina.glb",
+      "manifest_rel": "assets/furina/manifest.json",
+      "glb_bytes": 7207724,
+      "verts": 27300,
+      "tris": 33542,
+      "material_count": 31,
+      "height_m": 1.7224,
+      "blend_glb_bbox_diff_m": 0.0,
+      "bmin_godot": [
+        -0.528996,
+        0.0,
+        0.344977
+      ],
+      "bmax_godot": [
+        0.528996,
+        1.72241,
+        -0.344978
+      ],
+      "lighting": {
+        "key_energy": 3.0,
+        "key_color": [
+          1.0,
+          0.98,
+          0.95
+        ],
+        "key_rot_deg": [
+          52.0,
+          0.0,
+          -32.0
+        ],
+        "key_dir_godot": [
+          -0.417582,
+          0.615662,
+          0.668271
+        ],
+        "fill_energy": 0.65,
+        "fill_color": [
+          0.82,
+          0.88,
+          1.0
+        ],
+        "fill_rot_deg": [
+          65.0,
+          0.0,
+          145.0
+        ],
+        "fill_dir_godot": [
+          0.519837,
+          0.422618,
+          -0.742404
+        ],
+        "world_ambient_color": [
+          0.16,
+          0.19,
+          0.24
+        ],
+        "world_ambient_strength": 0.65,
+        "world_ambient_linear": [
+          0.104,
+          0.1235,
+          0.156
+        ]
+      },
+      "shader_defaults": {
+        "ramp_lo": 0.44,
+        "ramp_hi": 0.49,
+        "shadow_tint_skin": [
+          0.91,
+          0.78,
+          0.75
+        ],
+        "shadow_tint_other": [
+          0.74,
+          0.71,
+          0.82
+        ],
+        "rim_blend": 0.35,
+        "rim_lo": 0.77,
+        "rim_hi": 0.91,
+        "rim_strength": 0.14,
+        "outline_width_m": 0.002,
+        "outline_color": [
+          0.09,
+          0.06,
+          0.08
+        ],
+        "double_sided_default": false
+      },
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.895653,
+            3.875919
+          ],
+          "cam_target": [
+            0.0,
+            0.861205,
+            -0.0
+          ],
+          "blender_pos": [
+            0.0,
+            -3.87592,
+            0.89565
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            0.86121
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.068896,
+            1.524333,
+            1.464544
+          ],
+          "cam_target": [
+            0.0,
+            1.524333,
+            -0.0
+          ],
+          "blender_pos": [
+            0.0689,
+            -1.46454,
+            1.52433
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            1.52433
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.63629,
+            0.930102,
+            -3.273075
+          ],
+          "cam_target": [
+            0.0,
+            0.861205,
+            -0.0
+          ],
+          "blender_pos": [
+            1.63629,
+            3.27308,
+            0.9301
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            0.86121
+          ]
+        }
+      }
+    },
+    {
+      "slug": "firefly",
+      "display_name": "Firefly (HSR Official)",
+      "collection": "mihoyo_official",
+      "glb_rel": "assets/firefly/firefly.glb",
+      "manifest_rel": "assets/firefly/manifest.json",
+      "glb_bytes": 5741336,
+      "verts": 28791,
+      "tris": 37686,
+      "material_count": 34,
+      "height_m": 1.65,
+      "blend_glb_bbox_diff_m": 0.0,
+      "bmin_godot": [
+        -0.580484,
+        0.0,
+        0.269181
+      ],
+      "bmax_godot": [
+        0.580484,
+        1.649979,
+        -0.269181
+      ],
+      "lighting": {
+        "key_energy": 3.0,
+        "key_color": [
+          1.0,
+          0.98,
+          0.95
+        ],
+        "key_rot_deg": [
+          52.0,
+          0.0,
+          -32.0
+        ],
+        "key_dir_godot": [
+          -0.417582,
+          0.615662,
+          0.668271
+        ],
+        "fill_energy": 0.65,
+        "fill_color": [
+          0.82,
+          0.88,
+          1.0
+        ],
+        "fill_rot_deg": [
+          65.0,
+          0.0,
+          145.0
+        ],
+        "fill_dir_godot": [
+          0.519837,
+          0.422618,
+          -0.742404
+        ],
+        "world_ambient_color": [
+          0.16,
+          0.19,
+          0.24
+        ],
+        "world_ambient_strength": 0.65,
+        "world_ambient_linear": [
+          0.104,
+          0.1235,
+          0.156
+        ]
+      },
+      "shader_defaults": {
+        "ramp_lo": 0.44,
+        "ramp_hi": 0.49,
+        "shadow_tint_skin": [
+          0.91,
+          0.78,
+          0.75
+        ],
+        "shadow_tint_other": [
+          0.74,
+          0.71,
+          0.82
+        ],
+        "rim_blend": 0.35,
+        "rim_lo": 0.77,
+        "rim_hi": 0.91,
+        "rim_strength": 0.14,
+        "outline_width_m": 0.002,
+        "outline_color": [
+          0.09,
+          0.06,
+          0.08
+        ],
+        "double_sided_default": false
+      },
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.857989,
+            3.651639
+          ],
+          "cam_target": [
+            0.0,
+            0.82499,
+            -0.0
+          ],
+          "blender_pos": [
+            0.0,
+            -3.65164,
+            0.85799
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            0.82499
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.065999,
+            1.460232,
+            1.341668
+          ],
+          "cam_target": [
+            0.0,
+            1.460232,
+            -0.0
+          ],
+          "blender_pos": [
+            0.066,
+            -1.34167,
+            1.46023
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            1.46023
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.56748,
+            0.890989,
+            -3.074146
+          ],
+          "cam_target": [
+            0.0,
+            0.82499,
+            -0.0
+          ],
+          "blender_pos": [
+            1.56748,
+            3.07415,
+            0.89099
+          ],
+          "blender_target": [
+            0.0,
+            0.0,
+            0.82499
+          ]
+        }
+      }
+    },
+    {
+      "slug": "ellen_campus",
+      "display_name": "Ellen Joe Campus (ZZZ Official)",
+      "collection": "mihoyo_official",
+      "glb_rel": "assets/ellen_campus/ellen_campus.glb",
+      "manifest_rel": "assets/ellen_campus/manifest.json",
+      "glb_bytes": 8286424,
+      "verts": 13901,
+      "tris": 16560,
+      "material_count": 17,
+      "height_m": 1.5704,
+      "blend_glb_bbox_diff_m": 0.0,
+      "bmin_godot": [
+        -0.555088,
+        0.0,
+        0.710585
+      ],
+      "bmax_godot": [
+        0.555088,
+        1.570409,
+        -0.710585
+      ],
+      "lighting": {
+        "key_energy": 3.0,
+        "key_color": [
+          1.0,
+          0.98,
+          0.95
+        ],
+        "key_rot_deg": [
+          52.0,
+          0.0,
+          -32.0
+        ],
+        "key_dir_godot": [
+          -0.417582,
+          0.615662,
+          0.668271
+        ],
+        "fill_energy": 0.65,
+        "fill_color": [
+          0.82,
+          0.88,
+          1.0
+        ],
+        "fill_rot_deg": [
+          65.0,
+          0.0,
+          145.0
+        ],
+        "fill_dir_godot": [
+          0.519837,
+          0.422618,
+          -0.742404
+        ],
+        "world_ambient_color": [
+          0.16,
+          0.19,
+          0.24
+        ],
+        "world_ambient_strength": 0.65,
+        "world_ambient_linear": [
+          0.104,
+          0.1235,
+          0.156
+        ]
+      },
+      "shader_defaults": {
+        "ramp_lo": 0.44,
+        "ramp_hi": 0.49,
+        "shadow_tint_skin": [
+          0.91,
+          0.78,
+          0.75
+        ],
+        "shadow_tint_other": [
+          0.74,
+          0.71,
+          0.82
+        ],
+        "rim_blend": 0.35,
+        "rim_lo": 0.77,
+        "rim_hi": 0.91,
+        "rim_strength": 0.14,
+        "outline_width_m": 0.002,
+        "outline_color": [
+          0.09,
+          0.06,
+          0.08
+        ],
+        "double_sided_default": false
+      },
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.816612,
+            3.929923
+          ],
+          "cam_target": [
+            0.0,
+            0.785204,
+            0.0
+          ],
+          "blender_pos": [
+            0.0,
+            -3.92992,
+            0.81661
+          ],
+          "blender_target": [
+            0.0,
+            -0.0,
+            0.7852
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.062816,
+            1.389812,
+            1.731351
+          ],
+          "cam_target": [
+            0.0,
+            1.389812,
+            0.0
+          ],
+          "blender_pos": [
+            0.06282,
+            -1.73135,
+            1.38981
+          ],
+          "blender_target": [
+            0.0,
+            -0.0,
+            1.38981
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.491888,
+            0.848021,
+            -3.380279
+          ],
+          "cam_target": [
+            0.0,
+            0.785204,
+            0.0
+          ],
+          "blender_pos": [
+            1.49189,
+            3.38028,
+            0.84802
+          ],
+          "blender_target": [
+            0.0,
+            -0.0,
+            0.7852
+          ]
+        }
+      }
+    },
+    {
+      "slug": "bronya",
+      "display_name": "Bronya Swimsuit (HI3 Fixed)",
+      "collection": "hi3_swimsuit",
+      "glb_rel": "assets/bronya/bronya.glb",
+      "manifest_rel": "assets/bronya/manifest.json",
+      "glb_bytes": 6452240,
+      "verts": 14847,
+      "tris": 19998,
+      "material_count": 13,
+      "height_m": 1.4494,
+      "blend_glb_bbox_diff_m": 0.00243,
+      "bmin_godot": [
+        -0.50055,
+        -0.001797,
+        0.138417
+      ],
+      "bmax_godot": [
+        0.50055,
+        1.451246,
+        -0.138347
+      ],
+      "lighting": {
+        "key_energy": 3.0,
+        "key_color": [
+          1.0,
+          0.98,
+          0.95
+        ],
+        "key_rot_deg": [
+          52.0,
+          0.0,
+          -32.0
+        ],
+        "key_dir_godot": [
+          -0.417582,
+          0.615662,
+          0.668271
+        ],
+        "fill_energy": 0.65,
+        "fill_color": [
+          0.82,
+          0.88,
+          1.0
+        ],
+        "fill_rot_deg": [
+          65.0,
+          0.0,
+          145.0
+        ],
+        "fill_dir_godot": [
+          0.519837,
+          0.422618,
+          -0.742404
+        ],
+        "world_ambient_color": [
+          0.16,
+          0.19,
+          0.24
+        ],
+        "world_ambient_strength": 0.65,
+        "world_ambient_linear": [
+          0.104,
+          0.1235,
+          0.156
+        ]
+      },
+      "shader_defaults": {
+        "ramp_lo": 0.44,
+        "ramp_hi": 0.49,
+        "shadow_tint_skin": [
+          0.91,
+          0.77,
+          0.74
+        ],
+        "shadow_tint_other": [
+          0.74,
+          0.7,
+          0.81
+        ],
+        "rim_blend": 0.35,
+        "rim_lo": 0.77,
+        "rim_hi": 0.91,
+        "rim_strength": 0.14,
+        "outline_width_m": 0.0018,
+        "outline_color": [
+          0.09,
+          0.06,
+          0.08
+        ],
+        "double_sided_default": true
+      },
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.753785,
+            3.117156
+          ],
+          "cam_target": [
+            0.0,
+            0.724724,
+            3.5e-05
+          ],
+          "blender_pos": [
+            0.0,
+            -3.11716,
+            0.75379
+          ],
+          "blender_target": [
+            0.0,
+            -3e-05,
+            0.72472
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.058122,
+            1.284146,
+            1.082895
+          ],
+          "cam_target": [
+            0.0,
+            1.284146,
+            3.5e-05
+          ],
+          "blender_pos": [
+            0.05812,
+            -1.0829,
+            1.28415
+          ],
+          "blender_target": [
+            0.0,
+            -3e-05,
+            1.28415
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.380391,
+            0.782846,
+            -2.608521
+          ],
+          "cam_target": [
+            0.0,
+            0.724724,
+            3.5e-05
+          ],
+          "blender_pos": [
+            1.38039,
+            2.60852,
+            0.78285
+          ],
+          "blender_target": [
+            0.0,
+            -3e-05,
+            0.72472
+          ]
+        }
+      }
+    },
+    {
+      "slug": "kiana",
+      "display_name": "Kiana Swimsuit (HI3 Fixed)",
+      "collection": "hi3_swimsuit",
+      "glb_rel": "assets/kiana/kiana.glb",
+      "manifest_rel": "assets/kiana/manifest.json",
+      "glb_bytes": 6129692,
+      "verts": 14776,
+      "tris": 19957,
+      "material_count": 10,
+      "height_m": 1.6248,
+      "blend_glb_bbox_diff_m": 0.00699,
+      "bmin_godot": [
+        -0.494917,
+        -0.001799,
+        0.257167
+      ],
+      "bmax_godot": [
+        0.494918,
+        1.630494,
+        -0.256951
+      ],
+      "lighting": {
+        "key_energy": 3.0,
+        "key_color": [
+          1.0,
+          0.98,
+          0.95
+        ],
+        "key_rot_deg": [
+          52.0,
+          0.0,
+          -32.0
+        ],
+        "key_dir_godot": [
+          -0.417582,
+          0.615662,
+          0.668271
+        ],
+        "fill_energy": 0.65,
+        "fill_color": [
+          0.82,
+          0.88,
+          1.0
+        ],
+        "fill_rot_deg": [
+          65.0,
+          0.0,
+          145.0
+        ],
+        "fill_dir_godot": [
+          0.519837,
+          0.422618,
+          -0.742404
+        ],
+        "world_ambient_color": [
+          0.16,
+          0.19,
+          0.24
+        ],
+        "world_ambient_strength": 0.65,
+        "world_ambient_linear": [
+          0.104,
+          0.1235,
+          0.156
+        ]
+      },
+      "shader_defaults": {
+        "ramp_lo": 0.44,
+        "ramp_hi": 0.49,
+        "shadow_tint_skin": [
+          0.91,
+          0.77,
+          0.74
+        ],
+        "shadow_tint_other": [
+          0.74,
+          0.7,
+          0.81
+        ],
+        "rim_blend": 0.35,
+        "rim_lo": 0.77,
+        "rim_hi": 0.91,
+        "rim_strength": 0.14,
+        "outline_width_m": 0.0018,
+        "outline_color": [
+          0.09,
+          0.06,
+          0.08
+        ],
+        "double_sided_default": true
+      },
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.846993,
+            3.603366
+          ],
+          "cam_target": [
+            0.0,
+            0.814347,
+            0.000108
+          ],
+          "blender_pos": [
+            0.0,
+            -3.60337,
+            0.84699
+          ],
+          "blender_target": [
+            0.0,
+            -0.00011,
+            0.81435
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.065292,
+            1.44278,
+            1.318157
+          ],
+          "cam_target": [
+            0.0,
+            1.44278,
+            0.000108
+          ],
+          "blender_pos": [
+            0.06529,
+            -1.31816,
+            1.44278
+          ],
+          "blender_target": [
+            0.0,
+            -0.00011,
+            1.44278
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.550678,
+            0.879639,
+            -3.031848
+          ],
+          "cam_target": [
+            0.0,
+            0.814347,
+            0.000108
+          ],
+          "blender_pos": [
+            1.55068,
+            3.03185,
+            0.87964
+          ],
+          "blender_target": [
+            0.0,
+            -0.00011,
+            0.81435
+          ]
+        }
+      }
+    },
+    {
+      "slug": "mei",
+      "display_name": "Mei Swimsuit (HI3 Fixed)",
+      "collection": "hi3_swimsuit",
+      "glb_rel": "assets/mei/mei.glb",
+      "manifest_rel": "assets/mei/manifest.json",
+      "glb_bytes": 4547096,
+      "verts": 15218,
+      "tris": 19984,
+      "material_count": 10,
+      "height_m": 1.6477,
+      "blend_glb_bbox_diff_m": 0.02407,
+      "bmin_godot": [
+        -0.52506,
+        -0.001744,
+        0.246011
+      ],
+      "bmax_godot": [
+        0.52506,
+        1.67175,
+        -0.245806
+      ],
+      "lighting": {
+        "key_energy": 3.0,
+        "key_color": [
+          1.0,
+          0.98,
+          0.95
+        ],
+        "key_rot_deg": [
+          52.0,
+          0.0,
+          -32.0
+        ],
+        "key_dir_godot": [
+          -0.417582,
+          0.615662,
+          0.668271
+        ],
+        "fill_energy": 0.65,
+        "fill_color": [
+          0.82,
+          0.88,
+          1.0
+        ],
+        "fill_rot_deg": [
+          65.0,
+          0.0,
+          145.0
+        ],
+        "fill_dir_godot": [
+          0.519837,
+          0.422618,
+          -0.742404
+        ],
+        "world_ambient_color": [
+          0.16,
+          0.19,
+          0.24
+        ],
+        "world_ambient_strength": 0.65,
+        "world_ambient_linear": [
+          0.104,
+          0.1235,
+          0.156
+        ]
+      },
+      "shader_defaults": {
+        "ramp_lo": 0.44,
+        "ramp_hi": 0.49,
+        "shadow_tint_skin": [
+          0.91,
+          0.77,
+          0.74
+        ],
+        "shadow_tint_other": [
+          0.74,
+          0.7,
+          0.81
+        ],
+        "rim_blend": 0.35,
+        "rim_lo": 0.77,
+        "rim_hi": 0.91,
+        "rim_strength": 0.14,
+        "outline_width_m": 0.0018,
+        "outline_color": [
+          0.09,
+          0.06,
+          0.08
+        ],
+        "double_sided_default": true
+      },
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            -0.0,
+            0.868473,
+            3.676674
+          ],
+          "cam_target": [
+            -0.0,
+            0.835003,
+            0.000103
+          ],
+          "blender_pos": [
+            -0.0,
+            -3.67667,
+            0.86847
+          ],
+          "blender_target": [
+            -0.0,
+            -0.0001,
+            0.835
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.06694,
+            1.479298,
+            1.333783
+          ],
+          "cam_target": [
+            -0.0,
+            1.479298,
+            0.000103
+          ],
+          "blender_pos": [
+            0.06694,
+            -1.33378,
+            1.4793
+          ],
+          "blender_target": [
+            -0.0,
+            -0.0001,
+            1.4793
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.589819,
+            0.901943,
+            -3.090746
+          ],
+          "cam_target": [
+            -0.0,
+            0.835003,
+            0.000103
+          ],
+          "blender_pos": [
+            1.58982,
+            3.09075,
+            0.90194
+          ],
+          "blender_target": [
+            -0.0,
+            -0.0001,
+            0.835
+          ]
+        }
+      }
+    },
+    {
+      "slug": "theresa",
+      "display_name": "Theresa Swimsuit (HI3 Fixed)",
+      "collection": "hi3_swimsuit",
+      "glb_rel": "assets/theresa/theresa.glb",
+      "manifest_rel": "assets/theresa/manifest.json",
+      "glb_bytes": 7779016,
+      "verts": 14485,
+      "tris": 19045,
+      "material_count": 18,
+      "height_m": 1.42,
+      "blend_glb_bbox_diff_m": 0.00182,
+      "bmin_godot": [
+        -0.469806,
+        -0.001801,
+        0.210729
+      ],
+      "bmax_godot": [
+        0.469805,
+        1.421745,
+        -0.210729
+      ],
+      "lighting": {
+        "key_energy": 3.0,
+        "key_color": [
+          1.0,
+          0.98,
+          0.95
+        ],
+        "key_rot_deg": [
+          52.0,
+          0.0,
+          -32.0
+        ],
+        "key_dir_godot": [
+          -0.417582,
+          0.615662,
+          0.668271
+        ],
+        "fill_energy": 0.65,
+        "fill_color": [
+          0.82,
+          0.88,
+          1.0
+        ],
+        "fill_rot_deg": [
+          65.0,
+          0.0,
+          145.0
+        ],
+        "fill_dir_godot": [
+          0.519837,
+          0.422618,
+          -0.742404
+        ],
+        "world_ambient_color": [
+          0.16,
+          0.19,
+          0.24
+        ],
+        "world_ambient_strength": 0.65,
+        "world_ambient_linear": [
+          0.104,
+          0.1235,
+          0.156
+        ]
+      },
+      "shader_defaults": {
+        "ramp_lo": 0.44,
+        "ramp_hi": 0.49,
+        "shadow_tint_skin": [
+          0.91,
+          0.77,
+          0.74
+        ],
+        "shadow_tint_other": [
+          0.74,
+          0.7,
+          0.81
+        ],
+        "rim_blend": 0.35,
+        "rim_lo": 0.77,
+        "rim_hi": 0.91,
+        "rim_strength": 0.14,
+        "outline_width_m": 0.0018,
+        "outline_color": [
+          0.09,
+          0.06,
+          0.08
+        ],
+        "double_sided_default": true
+      },
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            -0.0,
+            0.738443,
+            3.128998
+          ],
+          "cam_target": [
+            -0.0,
+            0.709972,
+            -0.0
+          ],
+          "blender_pos": [
+            -0.0,
+            -3.129,
+            0.73844
+          ],
+          "blender_target": [
+            -0.0,
+            0.0,
+            0.70997
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.056942,
+            1.258037,
+            1.136033
+          ],
+          "cam_target": [
+            -0.0,
+            1.258037,
+            -0.0
+          ],
+          "blender_pos": [
+            0.05694,
+            -1.13603,
+            1.25804
+          ],
+          "blender_target": [
+            -0.0,
+            0.0,
+            1.25804
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.352369,
+            0.766914,
+            -2.630757
+          ],
+          "cam_target": [
+            -0.0,
+            0.709972,
+            -0.0
+          ],
+          "blender_pos": [
+            1.35237,
+            2.63076,
+            0.76691
+          ],
+          "blender_target": [
+            -0.0,
+            0.0,
+            0.70997
+          ]
+        }
+      }
+    },
+    {
+      "slug": "himeko",
+      "display_name": "Himeko Swimsuit (HI3 Fixed)",
+      "collection": "hi3_swimsuit",
+      "glb_rel": "assets/himeko/himeko.glb",
+      "manifest_rel": "assets/himeko/manifest.json",
+      "glb_bytes": 4081948,
+      "verts": 23807,
+      "tris": 32808,
+      "material_count": 16,
+      "height_m": 1.68,
+      "blend_glb_bbox_diff_m": 0.0018,
+      "bmin_godot": [
+        -0.585633,
+        -0.0018,
+        0.144787
+      ],
+      "bmax_godot": [
+        0.585633,
+        1.681716,
+        -0.144333
+      ],
+      "lighting": {
+        "key_energy": 3.0,
+        "key_color": [
+          1.0,
+          0.98,
+          0.95
+        ],
+        "key_rot_deg": [
+          52.0,
+          0.0,
+          -32.0
+        ],
+        "key_dir_godot": [
+          -0.417582,
+          0.615662,
+          0.668271
+        ],
+        "fill_energy": 0.65,
+        "fill_color": [
+          0.82,
+          0.88,
+          1.0
+        ],
+        "fill_rot_deg": [
+          65.0,
+          0.0,
+          145.0
+        ],
+        "fill_dir_godot": [
+          0.519837,
+          0.422618,
+          -0.742404
+        ],
+        "world_ambient_color": [
+          0.16,
+          0.19,
+          0.24
+        ],
+        "world_ambient_strength": 0.65,
+        "world_ambient_linear": [
+          0.104,
+          0.1235,
+          0.156
+        ]
+      },
+      "shader_defaults": {
+        "ramp_lo": 0.44,
+        "ramp_hi": 0.49,
+        "shadow_tint_skin": [
+          0.91,
+          0.77,
+          0.74
+        ],
+        "shadow_tint_other": [
+          0.74,
+          0.7,
+          0.81
+        ],
+        "rim_blend": 0.35,
+        "rim_lo": 0.77,
+        "rim_hi": 0.91,
+        "rim_strength": 0.14,
+        "outline_width_m": 0.0018,
+        "outline_color": [
+          0.09,
+          0.06,
+          0.08
+        ],
+        "double_sided_default": true
+      },
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            -0.0,
+            0.873628,
+            3.595994
+          ],
+          "cam_target": [
+            -0.0,
+            0.839958,
+            0.000227
+          ],
+          "blender_pos": [
+            -0.0,
+            -3.59599,
+            0.87363
+          ],
+          "blender_target": [
+            -0.0,
+            -0.00023,
+            0.83996
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.067341,
+            1.488112,
+            1.239072
+          ],
+          "cam_target": [
+            -0.0,
+            1.488112,
+            0.000227
+          ],
+          "blender_pos": [
+            0.06734,
+            -1.23907,
+            1.48811
+          ],
+          "blender_target": [
+            -0.0,
+            -0.00023,
+            1.48811
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.59934,
+            0.907299,
+            -3.00631
+          ],
+          "cam_target": [
+            -0.0,
+            0.839958,
+            0.000227
+          ],
+          "blender_pos": [
+            1.59934,
+            3.00631,
+            0.9073
+          ],
+          "blender_target": [
+            -0.0,
+            -0.00023,
+            0.83996
+          ]
+        }
+      }
+    }
+  ]
+}

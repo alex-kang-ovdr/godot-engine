@@ -1,0 +1,410 @@
+extends Node3D
+
+const Studio := preload("res://addons/playforge_material_mmd/runtime/mmd_studio.gd")
+const Binder := preload("res://addons/playforge_material_mmd/runtime/mmd_material_binder.gd")
+
+var _assets_root := "D:/Github/output/godot-material-mmd"
+var _spec: Dictionary = {}
+var _characters: Array = []
+var _rig: Dictionary = {}
+var _sub_vp: SubViewport
+var _vp_root: Node3D
+var _camera: Camera3D
+var _model_root: Node3D
+var _binder: Node
+var _current_idx := 0
+var _current_view := "front"
+var _current_style: int = Binder.ShaderStyle.BLENDER_PARITY
+var _current_preset := Studio.PRESET_BLENDER_TOON_PARITY
+var _current_debug_view := Studio.VIEW_MODE_LIT
+var _is_capture := false
+
+# Interactive UI refs
+var _tex_rect: TextureRect
+var _char_opt: OptionButton
+var _style_opt: OptionButton
+var _preset_opt: OptionButton
+var _debug_opt: OptionButton
+var _outline_chk: CheckBox
+var _outline_slider: HSlider
+var _status_lbl: Label
+
+
+func _get_env_assets_root() -> String:
+	var env_val := OS.get_environment("MMD_ASSETS_ROOT").strip_edges()
+	if not env_val.is_empty():
+		return env_val.replace("\\", "/")
+	return "D:/Github/output/godot-material-mmd"
+
+
+func _parse_user_args() -> Dictionary:
+	var out := {}
+	var args := OS.get_cmdline_user_args()
+	var i := 0
+	while i < args.size():
+		var a := args[i]
+		if a.begins_with("--"):
+			var k := a.substr(2)
+			if i + 1 < args.size() and not args[i + 1].begins_with("--"):
+				out[k] = args[i + 1]
+				i += 2
+			else:
+				out[k] = true
+				i += 1
+		else:
+			i += 1
+	return out
+
+
+func _ready() -> void:
+	_assets_root = _get_env_assets_root()
+	var uargs := _parse_user_args()
+	_is_capture = uargs.has("capture-all")
+
+	_setup_subviewport()
+	if not _is_capture:
+		_build_ui()
+
+	var spec_path := str(uargs.get("spec", _assets_root.path_join("shot_spec.json")))
+	if not _load_spec(spec_path):
+		push_error("Failed to load spec: " + spec_path)
+		if _is_capture:
+			get_tree().quit(2)
+		return
+
+	if _is_capture:
+		var pass_name := str(uargs.get("pass", "pass2"))
+		var out_dir := str(uargs.get("out", _assets_root.path_join("godot_" + pass_name)))
+		var only_slug := str(uargs.get("only", ""))
+		var shadow_w := float(uargs.get("shadow-weight", 1.0))
+		var outline_scale := float(uargs.get("outline-scale", 1.0))
+		await _run_batch_capture(pass_name, out_dir, only_slug, shadow_w, outline_scale)
+		get_tree().quit(0)
+	else:
+		_populate_char_dropdown()
+		if _characters.size() > 0:
+			_load_character(0)
+
+
+func _setup_subviewport() -> void:
+	_sub_vp = SubViewport.new()
+	_sub_vp.name = "CaptureViewport"
+	_sub_vp.own_world_3d = true
+	_sub_vp.size = Vector2i(900, 1200)
+	_sub_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	_sub_vp.msaa_3d = Viewport.MSAA_4X
+	_sub_vp.transparent_bg = false
+	add_child(_sub_vp)
+
+	_vp_root = Node3D.new()
+	_vp_root.name = "WorldRoot"
+	_sub_vp.add_child(_vp_root)
+
+	_camera = Camera3D.new()
+	_camera.name = "StudioCamera"
+	_camera.current = true
+	_rig = Studio.setup(_vp_root, _camera, Studio.PRESET_BLENDER_TOON_PARITY)
+
+
+func _load_spec(path: String) -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not (parsed is Dictionary):
+		return false
+	_spec = parsed
+	_characters = _spec.get("characters", [])
+	return _characters.size() > 0
+
+
+func _clear_model() -> void:
+	if is_instance_valid(_binder):
+		_binder.restore()
+		_binder.queue_free()
+		_binder = null
+	if is_instance_valid(_model_root):
+		_model_root.queue_free()
+		_model_root = null
+
+
+func _compute_godot_aabb(root: Node3D) -> AABB:
+	var has := false
+	var total := AABB()
+	var meshes := root.find_children("*", "MeshInstance3D", true, false)
+	if root is MeshInstance3D:
+		meshes.push_front(root)
+	for node in meshes:
+		var mi := node as MeshInstance3D
+		if not mi.mesh:
+			continue
+		var mb := mi.mesh.get_aabb()
+		var xf := mi.global_transform
+		for ci in 8:
+			var pt := xf * mb.get_endpoint(ci)
+			if not has:
+				total = AABB(pt, Vector3.ZERO)
+				has = true
+			else:
+				total = total.expand(pt)
+	return total
+
+
+func _load_glb_scene(glb_path: String) -> Node3D:
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	var err := doc.append_from_file(glb_path, state)
+	if err != OK:
+		push_error("GLTF load error %d for %s" % [err, glb_path])
+		return null
+	var scene := doc.generate_scene(state) as Node3D
+	return scene
+
+
+func _apply_camera_shot(shot: Dictionary) -> void:
+	var w := int(shot.get("width", 900))
+	var h := int(shot.get("height", 1200))
+	if _sub_vp.size != Vector2i(w, h):
+		_sub_vp.size = Vector2i(w, h)
+	_camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	_camera.fov = float(shot.get("fov_v_deg", 39.5978))
+	var cp: Array = shot.get("cam_pos", [0.0, 0.8, 3.0])
+	var ct: Array = shot.get("cam_target", [0.0, 0.8, 0.0])
+	var pos := Vector3(float(cp[0]), float(cp[1]), float(cp[2]))
+	var tgt := Vector3(float(ct[0]), float(ct[1]), float(ct[2]))
+	_camera.look_at_from_position(pos, tgt, Vector3.UP)
+
+
+func _bind_current_character(char_entry: Dictionary, style_val: int, shadow_w: float, outline_scale: float) -> int:
+	var manifest_path := _assets_root.path_join(str(char_entry.get("manifest_rel", "")))
+	if is_instance_valid(_binder):
+		_binder.restore()
+		_binder.queue_free()
+	_binder = Binder.new()
+	_binder.target = NodePath("..")
+	_binder.manifest_path = manifest_path
+	_binder.style = style_val
+	_binder.shadow_receive_weight = shadow_w
+	_binder.outline_scale = outline_scale
+	_binder.outline_enabled = _outline_chk.button_pressed if is_instance_valid(_outline_chk) else true
+	_binder.view = _current_debug_view
+	_model_root.add_child(_binder)
+
+	if style_val == Binder.ShaderStyle.RAW_PBR:
+		# Pass 1 baseline: raw Godot glTF PBR + Blender lighting preset direction
+		return 0
+	return _binder.apply()
+
+
+func _load_character(idx: int) -> void:
+	if idx < 0 or idx >= _characters.size():
+		return
+	_current_idx = idx
+	var entry: Dictionary = _characters[idx]
+	_clear_model()
+	var glb_path := _assets_root.path_join(str(entry.get("glb_rel", "")))
+	_model_root = _load_glb_scene(glb_path)
+	if _model_root == null:
+		return
+	_vp_root.add_child(_model_root)
+	Studio.apply_lighting_override(_rig, entry.get("lighting", {}))
+	Studio.apply_preset(_rig, _current_preset)
+	_bind_current_character(entry, _current_style, 1.0, _outline_slider.value if is_instance_valid(_outline_slider) else 1.0)
+	var shots: Dictionary = entry.get("shots", {})
+	if shots.has(_current_view):
+		_apply_camera_shot(shots[_current_view])
+	if is_instance_valid(_status_lbl):
+		var aabb := _compute_godot_aabb(_model_root)
+		_status_lbl.text = "%s | %s tris | Godot H=%.3fm" % [str(entry.get("display_name")), str(entry.get("tris")), aabb.size.y]
+
+
+func _settle_frames(n: int) -> void:
+	for _i in n:
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+
+
+func _run_batch_capture(pass_name: String, out_dir: String, only_slug: String, shadow_w: float, outline_scale: float) -> void:
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	var style_val: int = Binder.ShaderStyle.RAW_PBR if pass_name == "pass1" else Binder.ShaderStyle.BLENDER_PARITY
+	var log_items: Array = []
+
+	for entry_v in _characters:
+		var entry: Dictionary = entry_v
+		var slug := str(entry.get("slug", ""))
+		if not only_slug.is_empty() and slug != only_slug:
+			continue
+		var glb_path := _assets_root.path_join(str(entry.get("glb_rel", "")))
+		_clear_model()
+		_model_root = _load_glb_scene(glb_path)
+		if _model_root == null:
+			push_error("Skipping missing GLB: " + glb_path)
+			continue
+		_vp_root.add_child(_model_root)
+		await _settle_frames(2)
+
+		var aabb := _compute_godot_aabb(_model_root)
+		var expected_h := float(entry.get("height_m", 1.6))
+		var h_err := absf(aabb.size.y - expected_h)
+		if h_err > 0.05:
+			push_warning("AABB height drift for %s: godot=%.4f expected=%.4f" % [slug, aabb.size.y, expected_h])
+
+		Studio.apply_lighting_override(_rig, entry.get("lighting", {}))
+		if pass_name == "pass1":
+			# Standard Godot PBR baseline with neutral directional light & matching bg for silhouette check
+			Studio.apply_preset(_rig, Studio.PRESET_BLENDER_TOON_PARITY)
+			var key: DirectionalLight3D = _rig.key
+			key.light_energy = 1.6
+			key.light_color = Color.WHITE
+			var env: Environment = _rig.env
+			env.ambient_light_energy = 0.5
+			env.tonemap_mode = Environment.TONE_MAPPER_ACES
+		else:
+			Studio.apply_preset(_rig, Studio.PRESET_BLENDER_TOON_PARITY)
+
+		var bound_count := _bind_current_character(entry, style_val, shadow_w, outline_scale)
+
+		var shots: Dictionary = entry.get("shots", {})
+		for view_name in ["front", "face", "back"]:
+			if not shots.has(view_name):
+				continue
+			_apply_camera_shot(shots[view_name])
+			await _settle_frames(4)
+			var img := _sub_vp.get_texture().get_image()
+			var out_path := out_dir.path_join("%s_%s.png" % [slug, view_name])
+			var serr := img.save_png(out_path)
+			if serr != OK:
+				push_error("Failed saving " + out_path)
+			print("CAPTURED %s %s %dx%d bound=%d h=%.4f" % [slug, view_name, img.get_width(), img.get_height(), bound_count, aabb.size.y])
+
+		log_items.append({
+			"slug": slug,
+			"godot_height_m": snappedf(aabb.size.y, 0.0001),
+			"expected_height_m": expected_h,
+			"height_diff_m": snappedf(h_err, 0.0001),
+			"aabb_min": [snappedf(aabb.position.x, 0.0001), snappedf(aabb.position.y, 0.0001), snappedf(aabb.position.z, 0.0001)],
+			"aabb_max": [snappedf(aabb.end.x, 0.0001), snappedf(aabb.end.y, 0.0001), snappedf(aabb.end.z, 0.0001)],
+			"bound_surfaces": bound_count,
+		})
+
+	var log_path := out_dir.path_join("capture_log.json")
+	var f := FileAccess.open(log_path, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({
+			"pass": pass_name,
+			"shadow_receive_weight": shadow_w,
+			"outline_scale": outline_scale,
+			"characters": log_items,
+		}, "  "))
+		f.close()
+	print("CAPTURE_ALL_DONE pass=%s chars=%d -> %s" % [pass_name, log_items.size(), log_path])
+
+
+func _build_ui() -> void:
+	var cl := CanvasLayer.new()
+	add_child(cl)
+	var bg := ColorRect.new()
+	bg.color = Color(0.08, 0.09, 0.12)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cl.add_child(bg)
+
+	var hbox := HBoxContainer.new()
+	hbox.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cl.add_child(hbox)
+
+	_tex_rect = TextureRect.new()
+	_tex_rect.texture = _sub_vp.get_texture()
+	_tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_tex_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_tex_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	hbox.add_child(_tex_rect)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(300, 0)
+	hbox.add_child(panel)
+
+	var vb := VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 10)
+	panel.add_child(vb)
+
+	var title := Label.new()
+	title.text = "Godot-Material-MMD Studio"
+	vb.add_child(title)
+
+	_char_opt = OptionButton.new()
+	_char_opt.item_selected.connect(func(i: int): _load_character(i))
+	vb.add_child(_char_opt)
+
+	var cam_row := HBoxContainer.new()
+	for vname in ["front", "face", "back"]:
+		var btn := Button.new()
+		btn.text = vname.capitalize()
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var vn: String = vname
+		btn.pressed.connect(func():
+			_current_view = vn
+			if _current_idx < _characters.size():
+				var s: Dictionary = _characters[_current_idx].get("shots", {})
+				if s.has(vn):
+					_apply_camera_shot(s[vn])
+		)
+		cam_row.add_child(btn)
+	vb.add_child(cam_row)
+
+	_style_opt = OptionButton.new()
+	for lbl in ["Blender Toon Parity", "Raw Godot PBR (Pass 1)", "FortLab 4-Tone Anime", "FortLab MToon"]:
+		_style_opt.add_item(lbl)
+	_style_opt.item_selected.connect(func(i: int):
+		_current_style = i
+		if _current_idx < _characters.size():
+			_bind_current_character(_characters[_current_idx], _current_style, 1.0, _outline_slider.value)
+	)
+	vb.add_child(_style_opt)
+
+	_preset_opt = OptionButton.new()
+	for lbl in Studio.PRESET_LABELS:
+		_preset_opt.add_item(lbl)
+	_preset_opt.item_selected.connect(func(i: int):
+		_current_preset = i
+		Studio.apply_preset(_rig, _current_preset)
+	)
+	vb.add_child(_preset_opt)
+
+	_debug_opt = OptionButton.new()
+	for lbl in Studio.VIEW_MODE_LABELS:
+		_debug_opt.add_item(lbl)
+	_debug_opt.item_selected.connect(func(i: int):
+		_current_debug_view = i
+		Studio.apply_view_mode(_rig, _binder, i)
+	)
+	vb.add_child(_debug_opt)
+
+	_outline_chk = CheckBox.new()
+	_outline_chk.text = "Inverted-Hull Outline"
+	_outline_chk.button_pressed = true
+	_outline_chk.toggled.connect(func(on: bool):
+		if is_instance_valid(_binder):
+			_binder.outline_enabled = on
+	)
+	vb.add_child(_outline_chk)
+
+	_outline_slider = HSlider.new()
+	_outline_slider.min_value = 0.0
+	_outline_slider.max_value = 2.5
+	_outline_slider.step = 0.05
+	_outline_slider.value = 1.0
+	_outline_slider.value_changed.connect(func(v: float):
+		if is_instance_valid(_binder):
+			_binder.outline_scale = v
+	)
+	vb.add_child(_outline_slider)
+
+	_status_lbl = Label.new()
+	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_status_lbl)
+
+
+func _populate_char_dropdown() -> void:
+	_char_opt.clear()
+	for c in _characters:
+		_char_opt.add_item(str(c.get("display_name", c.get("slug", "?"))))
