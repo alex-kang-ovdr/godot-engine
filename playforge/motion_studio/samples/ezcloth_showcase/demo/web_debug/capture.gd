@@ -6,14 +6,13 @@ const Live = preload("live_solver.gd")
 const Paragon = preload("../../runtime/paragon_ten.gd")
 const Ten = preload("../../runtime/ten.gd")
 const CATALOG := "res://local/paragon_characters/catalog.json"
-const CLIPS := ["oda_female_run", "oda_kick", "oda_female_jump"]
 
 var output: String
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() < 2:
-		push_error("Expected output directory and ODA motion path, optionally one character ID")
+	if args.is_empty():
+		push_error("Expected output directory, optionally one character ID")
 		quit(1)
 		return
 	output = args[0]
@@ -31,9 +30,9 @@ func _initialize() -> void:
 		models.append({"id": id, "label": id.to_upper()})
 	var completed := 0
 	for entry in models:
-		if args.size() > 2 and args[2] != entry.id:
+		if args.size() > 1 and args[1] != entry.id:
 			continue
-		if not _capture(entry, args[1]):
+		if not _capture(entry):
 			push_error("Replay capture failed for " + entry.id)
 			quit(1)
 			return
@@ -42,7 +41,7 @@ func _initialize() -> void:
 		push_error("No matching characters")
 		quit(1)
 		return
-	print("PASS native replay: ", completed, " characters, ", Ten.CLIPS.back(), " frames each")
+	print("PASS native replay: ", completed, " characters")
 	quit()
 
 func _save(name: String, data: Dictionary) -> bool:
@@ -56,11 +55,15 @@ func _save(name: String, data: Dictionary) -> bool:
 	print(name, " ", raw.size(), " bytes")
 	return true
 
-func _capture(entry: Dictionary, motion_path: String) -> bool:
+func _capture(entry: Dictionary) -> bool:
 	var model: RefCounted
 	var header := {"label": entry.label, "sections": [], "wire": PackedInt32Array()}
 	if entry.has("manifest"):
 		model = Paragon.new()
+		var motion_path := ""
+		var source := "res://local/paragon_motions/" + str(entry.id).get_slice("_", 0) + ".motion.json"
+		if not FileAccess.file_exists(source):
+			motion_path = OS.get_environment("EZCLOTH_ODA_MOTION")
 		if not model.load_character(entry.manifest, motion_path):
 			push_error(model.last_error)
 			return false
@@ -70,19 +73,27 @@ func _capture(entry: Dictionary, motion_path: String) -> bool:
 		if not model.load_character("res://local/" + entry.id + ".json", true, true, true):
 			return false
 		_ten_header(header, model)
+	header.lengths = Live.lengths(model)
+	header.labels = ["달리기", "킥", "점프"]
+	if model is Paragon:
+		header.native_motion = model.motion is Paragon.HeroMotion
+		if header.native_motion:
+			header.labels = model.motion.names.map(func(key): return model.motion.clips[key].label)
+		else:
+			header.labels = ["ODA 달리기", "ODA 킥", "ODA 점프"]
 	if header.wire.is_empty() or not _save(entry.id, header):
 		return false
 	var sizes: Array[int] = []
 	for section in header.sections:
 		if section.dynamic:
 			sizes.append(section.vertices.size())
-	for clip in CLIPS.size():
+	for clip in Ten.CLIPS.size()-1:
 		var frames := []
 		var start: int = Ten.CLIPS[clip]
-		for f in range(start, Ten.CLIPS[clip+1]):
+		for f in range(start, start + int(header.lengths[clip])):
 			var frame: Dictionary
 			if model is Paragon:
-				frame = Live.paragon_frame(model, CLIPS[clip], f - start, f == start)
+				frame = Live.paragon_frame(model, Live.motion_keys(model)[clip], f - start, f == start)
 			else:
 				frame = Live.ten_frame(model, f, f == start)
 			if frame.is_empty() or frame.skin.size() != header.bone_count or frame.cloth.size() != sizes.size():
@@ -109,7 +120,7 @@ func _paragon_header(header: Dictionary, model: Paragon, materials_path: String)
 	if not model.has_cloth_render:
 		sections.append(model.cloak_section)
 	for s in sections:
-		if not s.visibleByDefault and not s.isCloak and not "eyelash" in s.name.to_lower():
+		if not s.visibleByDefault and not s.isCloak and not _extra_section(s.name, model.motion is Paragon.HeroMotion):
 			continue
 		var mat: Dictionary = materials.get(s.name, {})
 		var kind: String = mat.get("shader", "")
@@ -119,7 +130,7 @@ func _paragon_header(header: Dictionary, model: Paragon, materials_path: String)
 			"name": s.name, "dynamic": s.isCloak, "kind": kind,
 			"vertices": s.vertices, "normals": s.normals, "uvs": s.uvs, "indices": s.indices,
 			"bones": s.bones, "weights": s.weights,
-			"texture": _texture(materials_path.get_base_dir(), mat, kind),
+			"tangents": s.get("tangents", PackedFloat32Array()),
 		})
 
 func _ten_header(header: Dictionary, model: Ten) -> void:
@@ -142,54 +153,6 @@ func _ten_header(header: Dictionary, model: Ten) -> void:
 				header.wire.append(index + offset)
 			offset += part.proxy.vertices.size()
 
-func _image(folder: String, file: String) -> Image:
-	if file.is_empty() or not FileAccess.file_exists(folder.path_join(file)):
-		return null
-	var img := Image.new()
-	if img.load_png_from_buffer(FileAccess.get_file_as_bytes(folder.path_join(file))) != OK:
-		return null
-	var scale := 512.0 / maxi(img.get_width(), img.get_height())
-	if scale < 1.0:
-		img.resize(maxi(1, roundi(img.get_width()*scale)), maxi(1, roundi(img.get_height()*scale)), Image.INTERPOLATE_LANCZOS)
-	return img
-
-func _color(rgb: Array) -> Color:
-	return Color(rgb[0], rgb[1], rgb[2]).linear_to_srgb()
-
-func _texture(folder: String, mat: Dictionary, kind: String) -> PackedByteArray:
-	var maps: Dictionary = mat.get("textures", {})
-	var params: Dictionary = mat.get("params", {})
-	var name: String = maps.get("tex_albedo", maps.get("tex_rgb", maps.get("tex_eye_albedo", "")))
-	if kind == "hair":
-		name = maps.get("tex_alpha", "")
-	var img := _image(folder, name)
-	if not img:
-		return PackedByteArray()
-	# Bake the two card masks into RGBA so opacity can be switched at runtime.
-	if kind == "hair" or kind == "eyelash":
-		img.convert(Image.FORMAT_RGBA8)
-		var roots := _image(folder, maps.get("tex_roots", ""))
-		if roots and roots.get_size() != img.get_size():
-			roots.resize(img.get_width(), img.get_height())
-		var mid := _color(params.get("mid_color", params.get("lash_color", [0.04, 0.02, 0.01])))
-		var root := _color(params.get("root_color", [0.01, 0.01, 0.01]))
-		var tip := _color(params.get("tip_color", [0.1, 0.04, 0.01]))
-		var flip: bool = params.get("invert_roots", false)
-		var power: float = params.get("tip_curve_power", 1.0)
-		var rgb_only: bool = params.get("alpha_from_rgb", false)
-		for y in img.get_height():
-			for x in img.get_width():
-				var mask := img.get_pixel(x, y)
-				var c := mid
-				if kind == "hair":
-					var t := roots.get_pixel(x, y).r if roots else float(y)/img.get_height()
-					t = pow(1.0 - t if flip else t, power)
-					c = root.lerp(mid, 2*t) if t < 0.5 else mid.lerp(tip, 2*t - 1)
-					c.a = mask.r
-				else:
-					var lum := mask.get_luminance()
-					c.a = lum if rgb_only else maxf(lum, mask.a)
-				img.set_pixel(x, y, c)
-	else:
-		img.convert(Image.FORMAT_RGB8)
-	return img.save_webp_to_buffer(true, 0.85)
+func _extra_section(section: String, native_motion: bool) -> bool:
+	var name := section.to_lower()
+	return "eyelash" in name or (native_motion and ("bow" in name or "arrow" in name or "string" in name))

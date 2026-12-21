@@ -127,6 +127,19 @@ html, body, canvas {
     for (var k in delta) entry[k] = delta[k];
     q.push(entry);
   }
+  function canvasPoint(touch) {
+    var canvas = document.querySelector("canvas");
+    if (!canvas) return {x: 0, y: 0};
+    var rect = canvas.getBoundingClientRect();
+    return {
+      x: (touch.clientX - rect.left) / Math.max(1, rect.width),
+      y: (touch.clientY - rect.top) / Math.max(1, rect.height)
+    };
+  }
+  function pushPointer(phase, touch, dx, dy) {
+    var p = canvasPoint(touch);
+    window.__gdCmdQueue.push({type: "pointer", phase: phase, x: p.x, y: p.y, dx: dx || 0, dy: dy || 0});
+  }
   var prevPinchDist = 0;
   var prevPinchMidY = 0;
   var prevSingle = null;
@@ -143,6 +156,7 @@ html, body, canvas {
       if (e.type === "touchmove" && prevPinchDist > 6 && d > 6) {
         pushCamDelta({ zoom_factor: d / prevPinchDist, pan_dy: midY - prevPinchMidY });
       }
+      if (e.type === "touchstart") pushPointer("end", t0, 0, 0);
       prevPinchDist = d;
       prevPinchMidY = midY;
       prevSingle = null;
@@ -156,13 +170,15 @@ html, body, canvas {
       }
       if (e.type === "touchstart") {
         prevSingle = { x: s0.clientX, y: s0.clientY };
+        pushPointer("start", s0, 0, 0);
       } else if (e.type === "touchmove") {
         if (prevSingle) {
-          pushCamDelta({ orbit_dx: s0.clientX - prevSingle.x, orbit_dy: s0.clientY - prevSingle.y });
+          pushPointer("move", s0, s0.clientX - prevSingle.x, s0.clientY - prevSingle.y);
         }
         prevSingle = { x: s0.clientX, y: s0.clientY };
       }
     } else {
+      if (prevSingle) pushPointer("end", {clientX: prevSingle.x, clientY: prevSingle.y}, 0, 0);
       prevPinchDist = 0;
       prevPinchMidY = 0;
       prevSingle = null;
@@ -332,7 +348,7 @@ def stage_live_solver() -> None:
     (target / "bin").mkdir(exist_ok=True)
     (STAGE_DIR / "core").mkdir(exist_ok=True)
     shutil.copy2(PROJECT_ROOT / "core/oda_motion.gd", STAGE_DIR / "core")
-    for name in ("binding", "chain", "cloth", "paragon_ten", "sparrow_rogue",
+    for name in ("binding", "chain", "cloth", "paragon_motion", "paragon_ten", "sparrow_rogue",
                  "ten", "ten_motion", "ten_cloth"):
         shutil.copy2(source / "runtime" / (name + ".gd"), target / "runtime")
     for name in ("ezcloth", "ezcloth_sheet"):
@@ -352,7 +368,6 @@ def copy_live_inputs() -> None:
     local = PROJECT_ROOT / "local"
     live = DIST_DIR / "live"
     live.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(os.environ["EZCLOTH_ODA_MOTION"], live / "oda.json")
     paragon = local / "paragon_characters"
     catalog = json.loads((paragon / "catalog.json").read_text(encoding="utf-8"))
     files = {}
@@ -360,10 +375,23 @@ def copy_live_inputs() -> None:
         key = entry["id"]
         data = json.loads((paragon / (key + ".json")).read_text(encoding="utf-8"))
         data.pop("source", None)
+        if (local / "paragon_motions" / (key.split("_")[0] + ".motion.json")).is_file():
+            data.pop("odaRetarget", None)
         data["binFile"] = key + ".bin"
         (live / (key + ".json")).write_text(json.dumps(data), encoding="utf-8")
         shutil.copy2(paragon / data["binFile"], live)
-        files[key] = [key + ".json", data["binFile"], "oda.json"]
+        files[key] = [key + ".json", data["binFile"]]
+        stem = local / "paragon_motions" / key.split("_")[0]
+        if stem.with_suffix(".motion.json").is_file():
+            for ext in (".motion.json", ".motion.bin"):
+                shutil.copyfile(stem.with_suffix(ext), live / (key + ext))
+                files[key].append(key + ext)
+        else:
+            # Historical comparison is opt-in and labelled separately in the UI.
+            if not os.getenv("EZCLOTH_ODA_MOTION"):
+                raise FileNotFoundError(stem.with_suffix(".motion.json"))
+            shutil.copyfile(os.environ["EZCLOTH_ODA_MOTION"], live / (key + ".oda.json"))
+            files[key].append(key + ".oda.json")
     for key in ("ten_02", "ten_03"):
         names = [key + ".json", key + ".proxy.json"]
         names.extend(sorted(p.name for p in local.glob(key + ".*.tenmotion")))
@@ -376,12 +404,20 @@ def copy_live_inputs() -> None:
 
 
 def export_godot_web() -> None:
+    from paragon_assets import stage_paragon
     stage_live_solver()
+    stage_paragon(PROJECT_ROOT, STAGE_DIR, DIST_DIR)
+    stage_bg = STAGE_DIR / "addons" / "paragon_materials" / "runtime"
+    stage_bg.mkdir(parents=True, exist_ok=True)
+    for fn in ("paragon_studio_env.gd", "stage_background.gd"):
+        shutil.copy2(PROJECT_ROOT / "addons" / "paragon_materials" / "runtime" / fn, stage_bg / fn)
     stage_demo = STAGE_DIR / WEB_DEBUG_DIR.relative_to(PROJECT_ROOT) / "nm"
     stage_demo.mkdir(parents=True, exist_ok=True)
     GODOT_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    for fn in ("main.tscn", "main.gd", "replay.gd", "web_asset.gd", "live_solver.gd", "live.gd"):
+    for fn in ("main.tscn", "main.gd", "replay.gd", "web_asset.gd", "live_solver.gd", "live.gd",
+               "cape_skin.gd", "web_skin.gd", "turntable.gd", "shogun_waist.gd",
+               "shogun_panels.gd", "shogun_debug.gd"):
         shutil.copy2(WEB_DEBUG_DIR / fn, stage_demo.parent / fn)
     for fn in STAGE_FILES:
         src = DEMO_DIR / fn
@@ -464,12 +500,18 @@ progressive_web_app/enabled=false
 
 def copy_frontend() -> None:
     DIST_DIR.mkdir(parents=True, exist_ok=True)
+    shared = PROJECT_ROOT / "addons" / "motion_studio_ezcloth" / "demo" / "web_debug"
+    (DIST_DIR / "replay").mkdir(exist_ok=True)
+    for name in ("tuning.js", "tuning.css"):
+        shutil.copy2(shared / name, DIST_DIR / "replay" / name)
     ver = str(int(time.time()))
     for fn in ("index.html", "style.css", "app.js", "replay.html", "replay.js", "replay.css"):
         src = WEB_DEBUG_DIR / fn
         dst = DIST_DIR / fn
         if fn.endswith(".html"):
             html = src.read_text(encoding="utf-8")
+            for name in ("tuning.js", "tuning.css"):
+                html = html.replace(f'"replay/{name}"', f'"replay/{name}?v={ver}"')
             html = html.replace('href="style.css"', f'href="style.css?v={ver}"')
             html = html.replace('src="app.js"', f'src="app.js?v={ver}"')
             html = html.replace('src="/godot/index.html"', f'src="/engine/index.html?v={ver}"')
@@ -495,10 +537,9 @@ def main() -> None:
     split_motions()
     copy_live_inputs()
     if "--capture" in os.sys.argv:
-        motion = os.environ["EZCLOTH_ODA_MOTION"]
         subprocess.run([str(GODOT_BIN), "--headless", "--path", str(PROJECT_ROOT),
                         "--script", "res://addons/motion_studio_ezcloth/demo/web_debug/capture.gd",
-                        "--", str(DIST_DIR / "replay"), motion], check=True)
+                        "--", str(DIST_DIR / "replay")], check=True)
     if not skip_godot:
         export_godot_web()
     copy_frontend()

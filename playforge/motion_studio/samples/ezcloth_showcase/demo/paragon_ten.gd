@@ -2,6 +2,20 @@ extends "sparrow_rogue.gd"
 
 const ParagonTen = preload("../runtime/paragon_ten.gd")
 
+func _switch_character(idx: int) -> bool:
+	if idx < 0 or idx >= _catalog.size():
+		return false
+	var hero := str(_catalog[idx].id).get_slice("_", 0)
+	var path := "res://local/paragon_motions/" + hero + ".motion.json"
+	_motion_path = _resolve_motion_path()
+	if _motion_path.is_empty() and not FileAccess.file_exists(path):
+		_motion_path = super._resolve_motion_path()
+	_include_weapon_sections = _motion_path.is_empty()
+	return super._switch_character(idx)
+
+func _resolve_motion_path() -> String:
+	return super._resolve_motion_path() if "--motion" in OS.get_cmdline_user_args() else ""
+
 func _ready() -> void:
 	sparrow = ParagonTen.new()
 	super._ready()

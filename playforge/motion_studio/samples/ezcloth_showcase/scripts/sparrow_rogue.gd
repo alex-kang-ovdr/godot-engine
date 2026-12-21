@@ -7,17 +7,16 @@ const OdaMotion = preload("res://core/oda_motion.gd")
 const MODE_SURFACE := 0
 const MODE_BONE := 1
 const MODE_BOTH := 2
+const MODE_SIM_ONLY := 3 # Web playback can remap the same solved particles while paused.
 
 const SIM_PHASE_P_PROJECT := 0
 const SIM_PHASE_P_SPRINGS := 1
 const SIM_XPBD_SOFT := 2
-const SIM_BONE_CHAIN := 3
 
 const SIM_METHOD_LABELS := [
 	"Phase P + Project (Default)",
 	"Phase P Pure Springs",
 	"XPBD Soft",
-	"Bone Chain (Kawaii)",
 ]
 
 const CLOAK_BONE_LIMIT_ANGLE := 85.0
@@ -89,8 +88,6 @@ var cloak_bone_skin_weights := PackedFloat32Array()
 var cloak_bone_anim_pos := PackedVector3Array()
 var cloak_bone_anim_rot: Array[Quaternion] = []
 var _cloak_bone_anim_skin: Array[Transform3D] = []
-var _kawaii_pos := PackedVector3Array()
-var _kawaii_prev := PackedVector3Array()
 
 # Colliders (tagged by anatomical group)
 var sphere_defs: Array[Dictionary] = []
@@ -217,6 +214,13 @@ static func _classify_bone_group_fallback(bone_name: String) -> String:
 func is_loaded() -> bool:
 	return _loaded
 
+func _load_motion(path: String, _character: String) -> OdaMotion:
+	var source := OdaMotion.new()
+	if not source.read_file(path):
+		last_error = "Cannot load ODA motion JSON: " + path
+		return null
+	return source
+
 func load_character(json_path: String, motion_path: String) -> bool:
 	_loaded = false
 	last_error = ""
@@ -235,9 +239,8 @@ func load_character(json_path: String, motion_path: String) -> bool:
 	if raw.is_empty():
 		last_error = "Empty binary blob: " + bin_path
 		return false
-	var next_motion := OdaMotion.new()
-	if not next_motion.read_file(motion_path):
-		last_error = "Cannot load ODA motion JSON: " + motion_path
+	var next_motion := _load_motion(motion_path, str(parsed.get("id", "sparrow_rogue")))
+	if next_motion == null:
 		return false
 
 	manifest = parsed
@@ -366,6 +369,9 @@ func load_character(json_path: String, motion_path: String) -> bool:
 		cloak_bone_skin_weights = cloak_section.weights.duplicate()
 
 	default_settings = sm.settings.duplicate(true)
+	# Old manifests can still name the retired comparison solver.
+	if not _native_method(int(default_settings.get("simulationMethod", SIM_PHASE_P_PROJECT))):
+		default_settings.simulationMethod = SIM_PHASE_P_PROJECT
 	sim_settings = default_settings.duplicate(true)
 	simulation_method = int(sim_settings.get("simulationMethod", SIM_PHASE_P_PROJECT))
 	for grp in COLLIDABLE_GROUP_ORDER:
@@ -404,8 +410,6 @@ func load_character(json_path: String, motion_path: String) -> bool:
 	cloak_bone_anim_pos.resize(cloak_bone_defs.size())
 	cloak_bone_anim_rot.resize(cloak_bone_defs.size())
 	_cloak_bone_anim_skin.resize(cloak_bone_defs.size())
-	_kawaii_pos.resize(cloak_bone_defs.size())
-	_kawaii_prev.resize(cloak_bone_defs.size())
 	sim_targets = sim_rest.duplicate()
 	sim_points = sim_rest.duplicate()
 	cloak_targets = cloak_section.vertices.duplicate()
@@ -434,7 +438,13 @@ func reconfigure_cloak_alpha() -> bool:
 	_update_alpha_counts()
 	return true
 
+static func _native_method(method: int) -> bool:
+	return method >= SIM_PHASE_P_PROJECT and method <= SIM_XPBD_SOFT
+
 func apply_live_settings(patch: Dictionary, reconfigure_needed := false) -> bool:
+	if patch.has("simulationMethod") and not _native_method(int(patch.simulationMethod)):
+		last_error = "Expected an EzCloth simulation method"
+		return false
 	for k in patch.keys():
 		if k == "gravity" and patch[k] is Dictionary:
 			sim_settings["gravity"] = patch[k].duplicate(true)
@@ -451,11 +461,7 @@ func apply_live_settings(patch: Dictionary, reconfigure_needed := false) -> bool
 	return reconfigure_cloak_alpha()
 
 func set_simulation_method(method: int) -> bool:
-	simulation_method = clampi(method, SIM_PHASE_P_PROJECT, SIM_BONE_CHAIN)
-	sim_settings["simulationMethod"] = simulation_method
-	if simulation_method <= SIM_XPBD_SOFT:
-		return apply_live_settings({"simulationMethod": simulation_method}, false)
-	return true
+	return apply_live_settings({"simulationMethod": method}, false)
 
 func reset_physics_defaults() -> bool:
 	sim_settings = default_settings.duplicate(true)
@@ -599,8 +605,12 @@ func import_settings_dict(data: Dictionary, reset_sim := false) -> bool:
 			next_sim["gravity"] = data.simSettings[k].duplicate(true)
 		else:
 			next_sim[k] = data.simSettings[k]
+	var method := int(data.get("simulationMethod", next_sim.get("simulationMethod", 0)))
+	if not _native_method(method) or not _native_method(int(next_sim.get("simulationMethod", 0))):
+		last_error = "Preset requires an unsupported simulation method"
+		return false
 	sim_settings = next_sim
-	simulation_method = clampi(int(data.get("simulationMethod", sim_settings.get("simulationMethod", 0))), 0, SIM_BONE_CHAIN)
+	simulation_method = method
 	sim_settings["simulationMethod"] = simulation_method
 
 	if data.has("collidableGroups") and data.collidableGroups is Dictionary:
@@ -878,69 +888,6 @@ func _solve_cloak_bones() -> void:
 		var basis := Basis(solved_rot)
 		skin_xforms[bidx] = Transform3D(basis, after - basis * bone_rest[bidx])
 
-func _step_bone_chain_kawaii(dt: float, reset: bool) -> void:
-	var damp := clampf(float(sim_settings.get("damping", 0.035)), 0.0, 0.9)
-	var stiff := clampf(float(sim_settings.get("stiffness", 0.02)) * 8.0, 0.0, 0.85)
-	var g_dict: Dictionary = sim_settings.get("gravity", {"z": -920.0})
-	var gravity := Vector3(float(g_dict.get("x", 0.0)), float(g_dict.get("z", -920.0)), float(g_dict.get("y", 0.0))) * 0.01
-	var p_rad := clampf(float(sim_settings.get("particleRadius", 1.6)) * 0.01, 0.0, 0.12)
-	var limit_rad := deg_to_rad(CLOAK_BONE_LIMIT_ANGLE)
-
-	for k in cloak_bone_defs.size():
-		var def: Dictionary = cloak_bone_defs[k]
-		var bidx: int = def.boneIndex
-		var pidx: int = def.parent
-		var anim_pos := world_pos[bidx]
-		var anim_rot := world_rot[bidx]
-		cloak_bone_anim_pos[k] = anim_pos
-		cloak_bone_anim_rot[k] = anim_rot
-		_cloak_bone_anim_skin[k] = skin_xforms[bidx]
-		if reset or def.isRoot:
-			_kawaii_pos[k] = anim_pos
-			_kawaii_prev[k] = anim_pos
-			continue
-		var p_cur := _kawaii_pos[k]
-		var vel := (p_cur - _kawaii_prev[k]) * (1.0 - damp)
-		var next_p := p_cur + vel + gravity * (dt * dt)
-		# Soft return pull toward animated target pose
-		next_p = next_p.lerp(anim_pos, stiff)
-		# Keep bone length fixed to parent bone
-		var par_pos := world_pos[pidx]
-		var rest_len := bone_rest[bidx].distance_to(bone_rest[pidx])
-		if rest_len > 1e-4:
-			var seg := next_p - par_pos
-			var target_dir := (anim_pos - world_pos[pidx]).normalized()
-			var dir := seg.normalized() if seg.length_squared() > 1e-8 else target_dir
-			var ang := target_dir.angle_to(dir)
-			if ang > limit_rad and ang > 1e-5:
-				dir = target_dir.slerp(dir, limit_rad / ang)
-			next_p = par_pos + dir * rest_len
-		# Collide bone joint against active tapered capsules
-		for shape in active_shapes:
-			var a: Vector3 = shape[0]
-			var b: Vector3 = shape[1]
-			var ra: float = shape[2]
-			var rb: float = shape[3]
-			var ab := b - a
-			var sq := ab.length_squared()
-			var t := 0.0 if sq < 1e-8 else clampf((next_p - a).dot(ab) / sq, 0.0, 1.0)
-			var c := a + ab * t
-			var r := lerpf(ra, rb, t) + p_rad
-			var diff := next_p - c
-			var d_sq := diff.length_squared()
-			if d_sq < r * r:
-				var d := sqrt(maxf(d_sq, 1e-10))
-				next_p = c + (diff / d if d > 1e-5 else Vector3.BACK) * r
-		_kawaii_prev[k] = p_cur
-		_kawaii_pos[k] = next_p
-		var rest_dir := (bone_rest[bidx] - bone_rest[pidx]).normalized()
-		var cur_dir := (next_p - par_pos).normalized() if rest_len > 1e-4 else rest_dir
-		var solved_rot := (Quaternion(rest_dir, cur_dir) * world_rot[pidx]).normalized()
-		world_pos[bidx] = next_p
-		world_rot[bidx] = solved_rot
-		var basis := Basis(solved_rot)
-		skin_xforms[bidx] = Transform3D(basis, next_p - basis * bone_rest[bidx])
-
 func _step_straps(pelvis_xf: Transform3D, dt: float, reset: bool) -> bool:
 	var lower_shapes := _build_lower_body_colliders()
 	max_strap_angle_deg = 0.0
@@ -992,9 +939,6 @@ func step_rest() -> bool:
 	cloak_target_normals = compute_normals(cloak_targets, cloak_section.indices)
 	cloak_normals = compute_normals(cloak_points, cloak_section.indices)
 	_solve_cloak_bones()
-	for k in cloak_bone_defs.size():
-		_kawaii_pos[k] = world_pos[cloak_bone_defs[k].boneIndex]
-		_kawaii_prev[k] = _kawaii_pos[k]
 	_measure_offsets()
 	return true
 
@@ -1012,42 +956,27 @@ func step(clip_key: String, time: float, dt: float, reset: bool, enable_straps :
 	var pelvis_xf := skin_xforms[pelvis_idx]
 	var pelvis_frame := Transform3D(Basis(world_rot[pelvis_idx]), world_pos[pelvis_idx])
 
-	if simulation_method == SIM_BONE_CHAIN:
-		_step_bone_chain_kawaii(dt, reset)
-		sim_points = sim_targets.duplicate()
-		var t1k := Time.get_ticks_usec()
-		sim_solve_ms = float(t1k - t0) * 0.001
-		bone_map_ms = 0.005
-		surface_map_ms = 0.0
-		if mapping_mode == MODE_SURFACE or mapping_mode == MODE_BOTH:
-			var ts0k := Time.get_ticks_usec()
-			cloak_points = Binding.skin(cloak_section.vertices, cloak_bone_skin_bones, cloak_bone_skin_weights, skin_xforms)
-			cloak_normals = compute_normals(cloak_points, cloak_section.indices)
-			cloak_targets = _transfer_sim_to_render(sim_targets)
-			cloak_target_normals = compute_normals(cloak_targets, cloak_section.indices)
-			surface_map_ms = float(Time.get_ticks_usec() - ts0k) * 0.001
-	else:
-		if not cloak_cloth.step(sim_targets, pelvis_frame, active_shapes, dt, reset):
-			last_error = "EzClothPhaseP step failed"
-			return false
-		sim_points = cloak_cloth.points
-		var t1 := Time.get_ticks_usec()
-		sim_solve_ms = float(t1 - t0) * 0.001
+	if not cloak_cloth.step(sim_targets, pelvis_frame, active_shapes, dt, reset):
+		last_error = "EzClothPhaseP step failed"
+		return false
+	sim_points = cloak_cloth.points
+	var t1 := Time.get_ticks_usec()
+	sim_solve_ms = float(t1 - t0) * 0.001
 
-		surface_map_ms = 0.0
-		if mapping_mode == MODE_SURFACE or mapping_mode == MODE_BOTH:
-			var ts0 := Time.get_ticks_usec()
-			cloak_points = _transfer_sim_to_render(sim_points)
-			cloak_normals = compute_normals(cloak_points, cloak_section.indices)
-			surface_map_ms = float(Time.get_ticks_usec() - ts0) * 0.001
-			cloak_targets = _transfer_sim_to_render(sim_targets)
-			cloak_target_normals = compute_normals(cloak_targets, cloak_section.indices)
+	surface_map_ms = 0.0
+	if mapping_mode == MODE_SURFACE or mapping_mode == MODE_BOTH:
+		var ts0 := Time.get_ticks_usec()
+		cloak_points = _transfer_sim_to_render(sim_points)
+		cloak_normals = compute_normals(cloak_points, cloak_section.indices)
+		surface_map_ms = float(Time.get_ticks_usec() - ts0) * 0.001
+		cloak_targets = _transfer_sim_to_render(sim_targets)
+		cloak_target_normals = compute_normals(cloak_targets, cloak_section.indices)
 
-		bone_map_ms = 0.0
-		if mapping_mode == MODE_BONE or mapping_mode == MODE_BOTH:
-			var tb0 := Time.get_ticks_usec()
-			_solve_cloak_bones()
-			bone_map_ms = float(Time.get_ticks_usec() - tb0) * 0.001
+	bone_map_ms = 0.0
+	if mapping_mode == MODE_BONE or mapping_mode == MODE_BOTH:
+		var tb0 := Time.get_ticks_usec()
+		_solve_cloak_bones()
+		bone_map_ms = float(Time.get_ticks_usec() - tb0) * 0.001
 
 	straps_ms = 0.0
 	if enable_straps and not strap_chains.is_empty():
@@ -1059,11 +988,13 @@ func step(clip_key: String, time: float, dt: float, reset: bool, enable_straps :
 	else:
 		max_strap_angle_deg = 0.0
 
-	if mapping_mode == MODE_BONE:
+	if mapping_mode == MODE_SIM_ONLY:
+		solve_ms = sim_solve_ms + straps_ms
+	elif mapping_mode == MODE_BONE:
 		solve_ms = sim_solve_ms + bone_map_ms + straps_ms
 	else:
 		solve_ms = sim_solve_ms + surface_map_ms + straps_ms
-	_measure_offsets(mapping_mode != MODE_BONE)
+	_measure_offsets(mapping_mode == MODE_SURFACE or mapping_mode == MODE_BOTH)
 	return true
 
 func evaluate_bone_cloak_comparison() -> PackedVector3Array:

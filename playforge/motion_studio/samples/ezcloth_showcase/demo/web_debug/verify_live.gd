@@ -5,7 +5,6 @@ extends SceneTree
 const Live = preload("live_solver.gd")
 const IDS = ["sparrow_rogue", "countess_shogun", "countess_default", "gideon_default",
 	"sparrow_default", "ten_02", "ten_03"]
-const LENGTHS = [240, 240, 180]
 const EPS_M := 0.000001
 const PROBE_FRAMES := 60
 
@@ -22,17 +21,18 @@ func _initialize() -> void:
 			push_error("Failed to configure " + id)
 			quit(1)
 			return
-		for clip in LENGTHS.size():
+		var lengths := Live.lengths(solver.model)
+		for clip in lengths.size():
 			var name := "%s-%d" % [id, clip]
 			var path := args[1].path_join(name + ".bin")
 			var data: Variant = bytes_to_var(FileAccess.get_file_as_bytes(path))
-			if not data is Dictionary or not data.get("frames") is Array or data.frames.size() != LENGTHS[clip]:
+			if not data is Dictionary or not data.get("frames") is Array or data.frames.size() != lengths[clip]:
 				push_error("Missing or invalid reference " + path)
 				quit(1)
 				return
 			if not _check_clip(solver, name, clip, data.frames):
 				failures += 1
-	print("LIVE_VERIFY clips=", IDS.size() * LENGTHS.size(), " failures=", failures)
+	print("LIVE_VERIFY clips=", IDS.size() * 3, " failures=", failures)
 	quit(1 if failures else 0)
 
 func _check_clip(solver: Live, name: String, clip: int, reference: Array) -> bool:
@@ -43,12 +43,12 @@ func _check_clip(solver: Live, name: String, clip: int, reference: Array) -> boo
 	# finally reset the same solver so lingering velocity would be observable.
 	for pass_id in 3:
 		solver.wind = Vector3.ZERO
-		var count := reference.size() if pass_id == 0 else PROBE_FRAMES
+		var count := reference.size() if pass_id == 0 else mini(PROBE_FRAMES, reference.size())
 		for f in count:
-			if pass_id == 1 and f == 8:
+			if pass_id == 1 and f == mini(8, count / 2):
 				solver.wind = Vector3(12.0, 1.5, -4.0)
 			var frame: Dictionary = solver.step(clip, f, f == 0)
-			var under_wind := pass_id == 1 and f >= 8
+			var under_wind := pass_id == 1 and f >= mini(8, count / 2)
 			var delta := _error(frame, reference[f], not under_wind)
 			if not delta.is_finite():
 				push_error("%s pass=%d frame=%d invalid geometry or timing" % [name, pass_id, f])

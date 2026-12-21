@@ -8,9 +8,32 @@ var _last_shapes := {}
 var main_ns := 0
 var rails_ns := 0
 
-func load_character(json_path: String, motion_path: String) -> bool:
+const HeroMotion = preload("paragon_motion.gd")
+
+func _load_motion(path: String, id: String) -> OdaMotion:
+	# An explicit file keeps the historical cross-character benchmark reproducible.
+	if not path.is_empty() and not path.ends_with(".motion.json"):
+		return super._load_motion(path, id)
+	var source := HeroMotion.new()
+	var file := path if not path.is_empty() else "res://local/paragon_motions/" + id.get_slice("_", 0) + ".motion.json"
+	if not source.setup(id, file):
+		last_error = "Missing or invalid Paragon motion: " + file
+		return null
+	return source
+
+func _build_skeleton_pose(clip_key: String, time: float) -> void:
+	if motion is HeroMotion:
+		(motion as HeroMotion).pose(self, clip_key, time)
+	else:
+		super._build_skeleton_pose(clip_key, time)
+
+func load_character(json_path: String, motion_path: String = "") -> bool:
 	_last_shapes.clear()
 	if not super.load_character(json_path, motion_path):
+		return false
+	if motion is HeroMotion and not (motion as HeroMotion).bind_rig(bone_names):
+		last_error = "Missing required Paragon bone tracks: " + character_id
+		_loaded = false
 		return false
 	# The original secondary chains use a 3-wide rail. Keep that topology
 	# and the authored angle limits, with the same clock as the main cloth.

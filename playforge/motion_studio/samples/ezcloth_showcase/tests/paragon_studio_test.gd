@@ -114,8 +114,15 @@ func _init() -> void:
 			inward_with_dist += 1
 	print("CHECK DISTANCE_NON_INWARD deep_inward_verts=%d" % inward_with_dist)
 
-	# 3. All 4 simulation methods
-	for m in 4:
+	# 3. Only the three native methods can be selected or restored.
+	var previous_method := rt.simulation_method
+	if rt.set_simulation_method(3) or rt.apply_live_settings({"simulationMethod": 3}) \
+			or rt.import_settings_dict({"simulationMethod": 3, "simSettings": {}}) \
+			or rt.import_settings_dict({"simSettings": {"simulationMethod": 3}}) \
+			or rt.simulation_method != previous_method or SparrowRuntime.SIM_METHOD_LABELS.size() != 3:
+		_fail("An unsupported simulation method was accepted")
+		return
+	for m in SparrowRuntime.SIM_METHOD_LABELS.size():
 		rt.reset_physics_defaults()
 		if not rt.set_simulation_method(m):
 			_fail("set_simulation_method(%d) failed" % m)
@@ -127,7 +134,7 @@ func _init() -> void:
 		if not _check_finite(rt.sim_points, "method_%d" % m):
 			return
 		rt.evaluate_bone_cloak_comparison()
-		var disp := rt.bone_peak_offset_m if m == SparrowRuntime.SIM_BONE_CHAIN else rt.sim_peak_offset_m
+		var disp := rt.sim_peak_offset_m
 		print("CHECK SIM_METHOD %d (%s) peak=%.3fm" % [m, SparrowRuntime.SIM_METHOD_LABELS[m], disp])
 
 	# 4. Collidable group toggles update active collider count
@@ -192,5 +199,5 @@ func _init() -> void:
 		return
 	print("CHECK UNDO_REDO OK")
 
-	print("PASS PARAGON_STUDIO chars=%d methods=4 colliders=%d->%d" % [chars.size(), all_count, reduced_count])
+	print("PASS PARAGON_STUDIO chars=%d methods=3 colliders=%d->%d" % [chars.size(), all_count, reduced_count])
 	quit(0)

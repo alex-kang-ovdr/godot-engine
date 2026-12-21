@@ -9,12 +9,14 @@ const PRESET_UE4_STUDIO := 0
 const PRESET_DRAMATIC_RIM := 1
 const PRESET_NEUTRAL_LAB := 2
 const PRESET_UE_HERO_SELECT := 3
+const PRESET_ARENA := 4
 
 const PRESET_LABELS := [
 	"UE4 Studio",
 	"Dramatic Rim",
 	"Neutral Lab",
 	"UE Hero Select",
+	"Arena",
 ]
 
 const VIEW_MODE_LIT := 0
@@ -35,10 +37,16 @@ uniform float sky_yaw = 0.0;
 uniform bool sky_flip_x = false;
 uniform vec3 bg_bottom : source_color = vec3(0.065, 0.068, 0.074);
 uniform vec3 bg_top : source_color = vec3(0.115, 0.118, 0.126);
+uniform bool show_cubemap_bg = false;
+uniform float bg_cubemap_gain = 1.0;
+uniform float bg_cubemap_gamma = 2.2;
 void sky() {
+	float su = sky_flip_x ? (1.0 - SKY_COORDS.x) : SKY_COORDS.x;
+	vec3 env_col = texture(panorama_tex, vec2(fract(su + sky_yaw), SKY_COORDS.y)).rgb;
 	if (AT_CUBEMAP_PASS) {
-		float su = sky_flip_x ? (1.0 - SKY_COORDS.x) : SKY_COORDS.x;
-		COLOR = texture(panorama_tex, vec2(fract(su + sky_yaw), SKY_COORDS.y)).rgb;
+		COLOR = env_col;
+	} else if (show_cubemap_bg) {
+		COLOR = pow(max(env_col, vec3(0.0)), vec3(bg_cubemap_gamma)) * bg_cubemap_gain;
 	} else {
 		float g = clamp(EYEDIR.y * 0.5 + 0.5, 0.0, 1.0);
 		COLOR = mix(bg_bottom, bg_top, smoothstep(0.15, 0.85, g));
@@ -151,6 +159,17 @@ static func _build_hdri_texture(preset: int, raw_linear := false) -> ImageTextur
 		rim_col = Color(0.90 * peak, 0.93 * peak, 0.98 * peak)
 		fill_col = Color(0.65 * peak, 0.63 * peak, 0.60 * peak)
 		back_warm_col = Color(0.92 * peak, 0.86 * peak, 0.78 * peak)
+	elif preset == PRESET_ARENA:
+		sky_top = Color(0.08, 0.13, 0.23)
+		sky_mid = Color(0.13, 0.21, 0.35)
+		floor_col = Color(0.05, 0.08, 0.14)
+		bounce_col = Color(0.22, 0.40, 0.56)
+		key_col = Color(0.95 * peak, 0.92 * peak, 0.86 * peak)
+		strip_col = Color(0.45 * peak, 0.82 * peak, 0.98 * peak)
+		top_col = Color(0.55 * peak, 0.78 * peak, 0.95 * peak)
+		rim_col = Color(0.42 * peak, 0.86 * peak, 1.0 * peak)
+		back_warm_col = Color(0.75 * peak, 0.84 * peak, 0.96 * peak)
+		fill_col = Color(0.24 * peak, 0.38 * peak, 0.54 * peak)
 
 	for y in h:
 		var v := (float(y) + 0.5) / float(h)
@@ -234,6 +253,15 @@ static func _build_hdri_texture(preset: int, raw_linear := false) -> ImageTextur
 	_hdri_cache[cache_key] = tex
 	return tex
 
+static func create_sky_material(preset: int, visible_cubemap := true, gain := 1.0, gamma := 2.2) -> ShaderMaterial:
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = _get_sky_shader()
+	sky_mat.set_shader_parameter("panorama_tex", _build_hdri_texture(preset))
+	sky_mat.set_shader_parameter("show_cubemap_bg", visible_cubemap)
+	sky_mat.set_shader_parameter("bg_cubemap_gain", gain)
+	sky_mat.set_shader_parameter("bg_cubemap_gamma", gamma)
+	return sky_mat
+
 static func setup(root: Node3D, camera: Camera3D, preset := PRESET_UE4_STUDIO) -> Dictionary:
 	if camera.get_parent() == null:
 		root.add_child(camera)
@@ -310,7 +338,24 @@ static func apply_preset(rig: Dictionary, preset: int) -> void:
 	env.glow_bloom = 0.0
 	env.adjustment_enabled = true
 
-	if preset == PRESET_DRAMATIC_RIM:
+	if preset == PRESET_ARENA:
+		sky_mat.set_shader_parameter("bg_bottom", Color("121c2c"))
+		sky_mat.set_shader_parameter("bg_top", Color("172438"))
+		env.ambient_light_energy = 0.44
+		env.tonemap_exposure = 0.90
+		env.glow_intensity = 0.16
+		env.glow_strength = 0.42
+		env.glow_hdr_threshold = 1.60
+		env.adjustment_contrast = 1.04
+		env.adjustment_saturation = 1.03
+		key.light_color = Color("fff2df")
+		key.light_energy = 1.15
+		key.shadow_opacity = 0.86
+		rim.light_color = Color("9adfff")
+		rim.light_energy = 0.85
+		fill.light_color = Color("ffeede")
+		fill.light_energy = 0.35
+	elif preset == PRESET_DRAMATIC_RIM:
 		sky_mat.set_shader_parameter("bg_bottom", Color("090a0d"))
 		sky_mat.set_shader_parameter("bg_top", Color("12141a"))
 		env.ambient_light_energy = 0.42
