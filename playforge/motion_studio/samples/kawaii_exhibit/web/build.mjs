@@ -98,7 +98,7 @@ runnable=true
 dedicated_server=false
 custom_features=""
 export_filter="all_resources"
-include_filter=""
+include_filter="local/kawaii-map/*.bytes,local/kawaii-map/*/graph.modifiers.json,local/kawaii-map/*/graph.st.json"
 exclude_filter=""
 export_path=""
 patches=PackedStringArray()
@@ -133,6 +133,15 @@ function stageProject(stageDir) {
   const mainScene = join(scriptDir, 'main.tscn');
   if (!existsSync(mainScene)) throw new Error(`Required staging source is missing: ${mainScene}`);
   copyFileSync(mainScene, join(targetAddon, 'web', 'main.tscn'));
+  const mapDir = join(stageDir, 'local', 'kawaii-map');
+  for (const name of ['GrayChan', 'Kano']) {
+    mkdirSync(join(mapDir, name), { recursive: true });
+    for (const file of [name + '.bytes', name + '/graph.modifiers.json', name + '/graph.st.json']) {
+      const input = join(localDir, 'kawaii-map', file);
+      if (!existsSync(input)) throw Error('Run prepare-models.mjs and prepare-graphs.mjs first: ' + file);
+      copyFileSync(input, join(mapDir, file));
+    }
+  }
   writeStageProject(stageDir);
   log(`STAGE ${targetAddon}: runtime=${runtimeCount}, demo=${demoCount}, web=${webCount + 1}; copied .gd files without UID sidecars`);
 }

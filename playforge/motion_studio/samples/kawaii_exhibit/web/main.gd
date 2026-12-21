@@ -1,12 +1,14 @@
 extends Node3D
 
 const Subject := preload("../demo/subject.gd")
-const Mascot := preload("mascot.gd")
 const STEP := 1.0 / 60.0
 const FIELDS := {"damping":"damping", "stiffness":"stiffness", "limitAngle":"limit_angle",
 	"radius":"radius", "alpha":"alpha", "timeScale":"time_scale"}
 var actor: Subject
-var doll: Mascot
+var actors: Array[Subject] = []
+var clips := {}
+var defaults := {}
+var paired := true
 var camera := Camera3D.new()
 var focus := Vector3.UP
 var size := 2.36
@@ -21,7 +23,6 @@ var speed := 1.0
 var accum := 0.0
 var seek_target := -1
 var reports := 0.0
-var initial: Dictionary
 var bridge: JavaScriptObject
 var callback: JavaScriptObject
 var toggles := {"physics":true, "bones":false, "colliders":false, "constraints":false,
@@ -29,12 +30,77 @@ var toggles := {"physics":true, "bones":false, "colliders":false, "constraints":
 
 func _ready() -> void:
 	_stage()
-	_open(false)
 	if OS.has_feature("web"):
 		bridge = JavaScriptBridge.get_interface("window")
 		callback = JavaScriptBridge.create_callback(_receive)
 		bridge.kawaiiCommand = callback
-		_report(true)
+	for anchor in [$GrayChan, $Kano]:
+		var base := "res://local/kawaii-map/" + str(anchor.name)
+		var subject := Subject.new()
+		anchor.add_child(subject)
+		var error := subject.load_character(base + ".bytes", base + "/graph.modifiers.json")
+		if not error.is_empty():
+			_fail(str(anchor.name) + ": " + error + ". Run prepare-models.mjs and prepare-graphs.mjs.")
+			return
+		var machine = JSON.parse_string(FileAccess.get_file_as_string(base + "/graph.st.json"))
+		if not machine is Dictionary:
+			_fail("Missing Motion Studio state machine for " + str(anchor.name))
+			return
+		var names: Array = []
+		for id in machine.stateOrder:
+			var state: Dictionary = machine.states[id]
+			if not subject.player or not subject.player.has_animation(state.name):
+				_fail("Missing animation " + str(state.name))
+				return
+			names.append(state.name)
+		_register(subject, names)
+		_play_clip(subject, names.find("Run") if names.has("Run") else 0)
+	_select(0)
+	_seek(0)
+	_report(true)
+
+func _fail(message: String) -> void:
+	set_process(false)
+	set_process_unhandled_input(false)
+	push_error(message)
+	if bridge: bridge.kawaiiError(message)
+	else:
+		var label := Label.new()
+		label.text = message
+		add_child(label)
+
+func _register(subject: Subject, names: Array) -> void:
+	actors.append(subject)
+	clips[subject] = names
+	defaults[subject] = subject.profile.document.duplicate(true)
+	subject.show_limits = false
+	subject.show_bones = false
+	subject.show_constraints = false
+	subject.redraw()
+
+func _play_clip(subject: Subject, index: int) -> void:
+	subject.clip = clips[subject][index]
+	subject.modifier.set_modifier_state(subject.clip)
+	subject.player.play(subject.clip)
+	subject.player.advance(0)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if bridge: return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_1, KEY_2: _select(event.keycode - KEY_1)
+			KEY_3: _compare(not paired)
+			KEY_SPACE: playing = not playing
+			KEY_RIGHT: _receive([JSON.stringify({"action":"step"})])
+			KEY_C: _receive([JSON.stringify({"action":"toggle","key":"colliders","value":not toggles.colliders})])
+			KEY_TAB: _receive([JSON.stringify({"action":"motion","value":(motion + 1) % clips[actor].size()})])
+	elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		yaw -= event.relative.x * 0.008
+		pitch = clampf(pitch + event.relative.y * 0.006, -0.05, 1.2)
+		_orbit()
+	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		zoom = clampf(zoom * (1.1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0/1.1), 0.52, 3.5)
+		_orbit()
 
 func _stage() -> void:
 	add_child(camera)
@@ -69,12 +135,13 @@ void fragment(){
 	float fade = exp(-d*d * 0.084);
 	float line = 1.0 - min(min(lines.x, lines.y), 1.0);
 	float edge = max(fwidth(d), 0.001);
-	float ring = 1.0 - smoothstep(0.002, 0.002 + edge, abs(d - 0.93));
-	float halo = 1.0 - smoothstep(0.91, 0.93 + edge, d);
+	float pad = length(vec2(abs(xz.x) - 0.58, xz.y));
+	float ring = 1.0 - smoothstep(0.002, 0.002 + edge, abs(pad - 0.49));
+	float halo = 1.0 - smoothstep(0.47, 0.49 + edge, pad);
 	vec3 base = vec3(0.07843,0.10588,0.18824);
 	vec3 col = base + fade * (vec3(0.066,0.058,0.112) + line * vec3(0.089,0.082,0.144));
 	col += vec3(0.045,0.026,0.084) * halo + vec3(0.23,0.18,0.39) * ring;
-	col *= 1.0 - 0.57 * exp(-dot(xz*vec2(2.4,4.5), xz*vec2(2.4,4.5)));
+	col *= 1.0 - 0.57 * exp(-pad*pad*22.0);
 	ALBEDO = col;
 }"""
 	var material := ShaderMaterial.new()
@@ -82,33 +149,35 @@ void fragment(){
 	plane.material_override = material
 	add_child(plane)
 
-func _open(custom: bool, has_settings := false) -> void:
+func _open_file(has_settings: bool) -> void:
 	var next := Subject.new()
 	add_child(next)
-	var model: Mascot
-	if custom:
-		var problem := next.load_character("/tmp/model.glb", "/tmp/profile.json" if has_settings else "")
-		if problem != "":
-			next.free()
-			bridge.kawaiiError(problem)
-			return
-	else:
-		next.build_example()
-		model = Mascot.new()
-		next.add_child(model)
-		model.build(next.generated)
-	if actor: actor.free()
-	actor = next
-	doll = model
+	var problem := next.load_character("/tmp/model.glb", "/tmp/profile.json" if has_settings else "")
+	if problem != "":
+		next.free()
+		bridge.kawaiiError(problem)
+		return
+	if actors.size() == 3:
+		var previous := actors.pop_back() as Subject
+		clips.erase(previous)
+		defaults.erase(previous)
+		previous.free()
+	_register(next, [next.clip if next.clip else "Swing"])
+	_select(2)
+	_seek(0)
+
+func _select(index: int) -> void:
+	actor = actors[index]
 	chain = 0
-	motion = 0
-	initial = actor.profile.document.duplicate(true)
+	motion = maxi(0, clips[actor].find(actor.clip))
+	toggles = {"physics":actor.enabled, "bones":actor.show_bones, "colliders":actor.show_limits,
+		"constraints":actor.show_constraints, "angles":actor.overlay.show_angles,
+		"forces":actor.overlay.show_forces, "reference":actor.reference_pose}
 	duration = 240
-	focus = Vector3(0, 0.98, 0)
-	size = 2.36
-	if custom:
-		if actor.clip != "":
-			duration = maxi(2, roundi(actor.player.get_animation(actor.clip).length / STEP))
+	if index == 2 and actor.clip:
+		duration = maxi(2, roundi(actor.player.get_animation(actor.clip).length / STEP))
+	_compare(paired)
+	if index == 2:
 		var bounds := AABB()
 		for mesh in actor.find_children("*", "MeshInstance3D", true, false):
 			if not mesh.skin or not mesh.mesh: continue
@@ -117,13 +186,26 @@ func _open(custom: bool, has_settings := false) -> void:
 		if bounds.has_surface():
 			focus = bounds.get_center()
 			size = maxf(0.25, maxf(bounds.size.x, bounds.size.y) * 1.42)
+			_reset_camera()
+	elif actor.frame >= duration:
+		_seek(0)
+
+func _compare(value: bool) -> void:
+	paired = value
+	var custom := actors.find(actor) == 2
+	for i in actors.size():
+		actors[i].visible = actors[i] == actor or (paired and not custom and i < 2)
+		if actors[i].visible: actors[i].redraw()
+	focus = Vector3(0, 0.79, 0)
+	size = 2.04
+	if not paired and not custom:
+		focus.x = actor.get_parent().position.x
+		size = 1.89
 	_reset_camera()
-	_options()
-	_seek(0)
 
 func _reset_camera() -> void:
-	yaw = 0.23
-	pitch = 0.12
+	yaw = 0.06
+	pitch = 0.075
 	zoom = 1.0
 	_orbit()
 
@@ -142,15 +224,13 @@ func _options() -> void:
 	actor.overlay.show_forces = toggles.forces
 
 func _sample(reset := false, draw := true) -> void:
-	if not doll:
-		actor.sample(reset)
+	if actors.find(actor) == 2:
+		actor.sample(reset, draw)
 		return
-	doll.animate(actor.frame * STEP, motion)
-	if reset or not actor.enabled: actor.modifier.reset_dynamics()
-	if actor.enabled: actor.modifier.step_simulation(STEP)
-	if draw:
-		doll.update_mesh()
-		actor.redraw()
+	for index in 2:
+		var subject := actors[index]
+		subject.frame = actor.frame
+		subject.sample(reset, draw and subject.visible)
 
 func _seek(target: int) -> void:
 	accum = 0.0
@@ -183,6 +263,28 @@ func _process(dt: float) -> void:
 		reports = 0
 		_report(false)
 
+# Only the two demo graphs opt into the capsule comparison. Imported profiles
+# retain their own limit definitions, including any authored tapered capsules.
+func _capsule_mode(change := false, tapered := false) -> int:
+	if actors.find(actor) == 2: return -1
+	var id: String = actor.modifier.modifier_specs[chain].id
+	var original: Array = defaults[actor].modifiers[id].limits
+	var limits: Array = actor.profile.document.modifiers[id].limits
+	var mode := -1
+	for i in original.size():
+		if original[i].type != "Capsule": continue
+		if change:
+			limits[i] = original[i].duplicate(true)
+			if tapered:
+				limits[i].type = "TaperedCapsule"
+				limits[i].radius0 = original[i].radius
+				limits[i].radius1 = original[i].radius * 0.65
+		mode = int(limits[i].type == "TaperedCapsule")
+	if change and mode >= 0:
+		actor.profile.emit_changed()
+		actor.sample(true)
+	return mode
+
 func _receive(args: Array) -> void:
 	var cmd: Dictionary = JSON.parse_string(args[0])
 	var value = cmd.get("value")
@@ -207,29 +309,35 @@ func _receive(args: Array) -> void:
 			playing = false
 			_seek(clampi(int(value), 0, duration - 1))
 		"restart": _seek(0)
+		"character":
+			var was_custom := actors.find(actor) == 2
+			_select(int(value))
+			if was_custom: _seek(0)
+		"compare": _compare(value)
+		"taper": _capsule_mode(true, value)
 		"motion":
 			motion = int(value)
+			_play_clip(actor, motion)
 			_seek(0)
 		"chain": chain = clampi(int(value), 0, actor.modifier.modifier_specs.size() - 1)
 		"toggle":
 			if toggles.has(cmd.key):
 				toggles[cmd.key] = value
 				_options()
-				if cmd.key == "physics": _sample(true)
+				if cmd.key == "physics": actor.sample(true)
 				else: actor.redraw()
 		"tune":
 			var id: String = actor.modifier.modifier_specs[chain].id
 			if actor.profile.tune(id, cmd.key, value):
-				_sample(true)
+				actor.sample(true)
 		"wind":
 			actor.modifier.global_wind_velocity.x = clampf(value, -1.0, 1.0)
-			if not playing: _sample(true)
+			if not playing: actor.sample(true)
 		"reset":
-			actor.profile.decode(initial)
+			actor.profile.decode(defaults[actor])
 			actor.modifier.global_wind_velocity = Vector3.ZERO
 			_seek(0)
-		"example": _open(false)
-		"load": _open(true, bool(value))
+		"load": _open_file(bool(value))
 		"save": bridge.kawaiiSave(JSON.stringify(actor.profile.document, "\t", false, true))
 	_report(true)
 
@@ -239,13 +347,14 @@ func _report(full: bool) -> void:
 	if full:
 		var names := []
 		for spec in actor.modifier.modifier_specs:
-			names.append(spec.root_bone)
+			names.append(spec.name if spec.name else spec.root_bone)
 		var spec: Dictionary = actor.modifier.modifier_specs[chain]
 		var values := {}
 		for key in FIELDS:
 			values[key] = float(spec[FIELDS[key]]) * (100.0 if key == "radius" else 1.0)
 		values.wind = actor.modifier.global_wind_velocity.x
+		data.taper = _capsule_mode()
 		data.merge({"values":values, "names":names, "chain":chain, "options":toggles, "motion":motion,
-			"builtin":is_instance_valid(doll), "clip":actor.clip, "duration":duration, "speed":speed,
+			"character":actors.find(actor), "paired":paired, "clips":clips[actor], "duration":duration, "speed":speed,
 			"bones":actor.modifier.get_total_simulated_bones()})
 	bridge.kawaiiReceive(JSON.stringify(data))

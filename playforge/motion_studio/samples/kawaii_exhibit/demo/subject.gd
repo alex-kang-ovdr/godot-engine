@@ -55,6 +55,7 @@ func load_character(path: String, settings := "") -> String:
 		return profile.error
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
+	state.handle_binary_image_mode = GLTFState.HANDLE_BINARY_IMAGE_MODE_EMBED_AS_UNCOMPRESSED
 	if doc.append_from_buffer(file.get_buffer(file.get_length()), "", state) != OK:
 		return "Cannot decode GLB"
 	var model := doc.generate_scene(state)
@@ -105,7 +106,7 @@ func restart() -> void:
 		player.play(clip)
 	sample(true)
 
-func sample(reset := false) -> void:
+func sample(reset := false, draw := true) -> void:
 	# Always restore the input pose. Even an unkeyed bone must not accumulate last frame's output.
 	skeleton.reset_bone_poses()
 	var t := frame * STEP
@@ -122,7 +123,7 @@ func sample(reset := false) -> void:
 		modifier.step_simulation(STEP)
 	else:
 		modifier.reset_dynamics()
-	redraw()
+	if draw: redraw()
 
 func redraw() -> void:
 	overlay.show_input = not enabled or reference_pose
