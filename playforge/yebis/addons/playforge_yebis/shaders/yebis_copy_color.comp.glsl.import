@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://hf4jwrdnm1cw"
+path="res://.godot/imported/yebis_copy_color.comp.glsl-df9cf41e813e59c3c14df834dc863d09.res"
+
+[deps]
+
+source_file="res://addons/playforge_yebis/shaders/yebis_copy_color.comp.glsl"
+dest_files=["res://.godot/imported/yebis_copy_color.comp.glsl-df9cf41e813e59c3c14df834dc863d09.res"]
+
+[params]
+

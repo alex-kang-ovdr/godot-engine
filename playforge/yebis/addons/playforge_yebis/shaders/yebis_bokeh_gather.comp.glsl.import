@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cgaewchvusdd0"
+path="res://.godot/imported/yebis_bokeh_gather.comp.glsl-56b621d933031df66c04d9e589d7306a.res"
+
+[deps]
+
+source_file="res://addons/playforge_yebis/shaders/yebis_bokeh_gather.comp.glsl"
+dest_files=["res://.godot/imported/yebis_bokeh_gather.comp.glsl-56b621d933031df66c04d9e589d7306a.res"]
+
+[params]
+

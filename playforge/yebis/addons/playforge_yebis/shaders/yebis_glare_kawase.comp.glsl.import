@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dgeioml6f3oei"
+path="res://.godot/imported/yebis_glare_kawase.comp.glsl-1f8e79d90ecff03854b11f8941fcccb1.res"
+
+[deps]
+
+source_file="res://addons/playforge_yebis/shaders/yebis_glare_kawase.comp.glsl"
+dest_files=["res://.godot/imported/yebis_glare_kawase.comp.glsl-1f8e79d90ecff03854b11f8941fcccb1.res"]
+
+[params]
+

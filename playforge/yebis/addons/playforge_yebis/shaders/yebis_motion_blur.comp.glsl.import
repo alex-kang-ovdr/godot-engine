@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://di8wjb5kpmutd"
+path="res://.godot/imported/yebis_motion_blur.comp.glsl-4a6059d7b365f0fd581f145e4c74408d.res"
+
+[deps]
+
+source_file="res://addons/playforge_yebis/shaders/yebis_motion_blur.comp.glsl"
+dest_files=["res://.godot/imported/yebis_motion_blur.comp.glsl-4a6059d7b365f0fd581f145e4c74408d.res"]
+
+[params]
+

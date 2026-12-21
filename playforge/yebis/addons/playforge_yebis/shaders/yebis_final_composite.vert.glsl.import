@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dnvj0qrl7yc73"
+path="res://.godot/imported/yebis_final_composite.vert.glsl-7f0c00886f52ac85f7bddcfbbedf22aa.res"
+
+[deps]
+
+source_file="res://addons/playforge_yebis/shaders/yebis_final_composite.vert.glsl"
+dest_files=["res://.godot/imported/yebis_final_composite.vert.glsl-7f0c00886f52ac85f7bddcfbbedf22aa.res"]
+
+[params]
+

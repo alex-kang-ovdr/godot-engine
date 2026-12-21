@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://bppue0k4dhh7l"
+path="res://.godot/imported/yebis_glare_streak.comp.glsl-3067062e9f2ad3a12f2d524e839b4480.res"
+
+[deps]
+
+source_file="res://addons/playforge_yebis/shaders/yebis_glare_streak.comp.glsl"
+dest_files=["res://.godot/imported/yebis_glare_streak.comp.glsl-3067062e9f2ad3a12f2d524e839b4480.res"]
+
+[params]
+

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cku0ui20ln4yp"
+path="res://.godot/imported/yebis_histogram.comp.glsl-aa64701d2c29290f8e963f04a113f2bb.res"
+
+[deps]
+
+source_file="res://addons/playforge_yebis/shaders/yebis_histogram.comp.glsl"
+dest_files=["res://.godot/imported/yebis_histogram.comp.glsl-aa64701d2c29290f8e963f04a113f2bb.res"]
+
+[params]
+

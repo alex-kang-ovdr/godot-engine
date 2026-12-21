@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://de8peogc8ev8g"
+path="res://.godot/imported/yebis_glare_ghost.comp.glsl-790ab581858b4a999ee36f3b6aadea87.res"
+
+[deps]
+
+source_file="res://addons/playforge_yebis/shaders/yebis_glare_ghost.comp.glsl"
+dest_files=["res://.godot/imported/yebis_glare_ghost.comp.glsl-790ab581858b4a999ee36f3b6aadea87.res"]
+
+[params]
+

@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cmvilu74h6ims"
+path="res://.godot/imported/yebis_exposure_adapt.comp.glsl-7d82bc56bd6a776c0f1726923109f190.res"
+
+[deps]
+
+source_file="res://addons/playforge_yebis/shaders/yebis_exposure_adapt.comp.glsl"
+dest_files=["res://.godot/imported/yebis_exposure_adapt.comp.glsl-7d82bc56bd6a776c0f1726923109f190.res"]
+
+[params]
+

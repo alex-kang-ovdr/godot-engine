@@ -1,0 +1,7 @@
+.godot/
+*.apk
+*.aab
+results/
+__pycache__/
+*.pyc
+*.sqlite3*

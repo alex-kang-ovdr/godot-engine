@@ -1,0 +1,1900 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>PlayForge YEBIS Showcase — On / Off 비교 &amp; PC · Mobile 성능 Diff</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --bg-panel: #111827;
+    --bg-elev: #1e293b;
+    --bg-canvas: #070b14;
+    --border: rgba(148, 163, 184, 0.18);
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #06b6d4;
+    --accent-soft: rgba(6, 182, 212, 0.15);
+    --good: #10b981;
+    --good-soft: rgba(16, 185, 129, 0.16);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.16);
+    --bad: #ef4444;
+    --blue: #38bdf8;
+    --mobile: #34d399;
+    --gles: #fbbf24;
+    --purple: #a855f7;
+    --hud-bg: rgba(11, 17, 32, 0.82);
+  }
+  body.light {
+    --bg: #f1f5f9;
+    --bg-panel: #ffffff;
+    --bg-elev: #e2e8f0;
+    --bg-canvas: #cbd5e1;
+    --border: rgba(15, 23, 42, 0.14);
+    --text: #0f172a;
+    --muted: #475569;
+    --hud-bg: rgba(255, 255, 255, 0.90);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%; width: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', sans-serif;
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app { display: flex; flex-direction: column; height: 100dvh; width: 100vw; }
+
+  /* Header */
+  header.topbar {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 8px 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border);
+    z-index: 30; flex-shrink: 0;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 14px;
+    letter-spacing: -0.02em; white-space: nowrap;
+  }
+  .brand-dot {
+    width: 10px; height: 10px; border-radius: 50%; background: var(--accent);
+    box-shadow: 0 0 10px var(--accent);
+  }
+  .brand-sub { font-weight: 600; font-size: 11px; color: var(--muted); }
+  .pill-group {
+    display: inline-flex; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 2px; gap: 2px;
+  }
+  .pill-btn {
+    border: none; background: transparent; color: var(--muted); padding: 4px 10px;
+    border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer;
+    transition: all 0.15s; white-space: nowrap;
+  }
+  .pill-btn:hover { color: var(--text); }
+  .pill-btn.active { background: var(--accent); color: #04131c; }
+  .spacer { flex: 1; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--bg-elev); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 600;
+    cursor: pointer; white-space: nowrap; text-decoration: none;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .ws-badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px;
+    border-radius: 99px; font-size: 11px; font-weight: 700;
+    background: var(--good-soft); border: 1px solid rgba(16,185,129,0.35); color: var(--good);
+  }
+
+  /* Compare Bar */
+  .compare-bar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 7px 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .presets-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .preset-chip {
+    border: 1px solid var(--border); background: var(--bg); color: var(--muted);
+    border-radius: 99px; padding: 3px 10px; font-size: 11px; font-weight: 700;
+    cursor: pointer; white-space: nowrap;
+  }
+  .preset-chip:hover { color: var(--text); border-color: var(--accent); }
+  .preset-chip.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  .engine-pickers { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .picker-box {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 7px; padding: 2px 7px;
+  }
+  .picker-tag {
+    font-size: 10px; font-weight: 800; padding: 1px 5px; border-radius: 4px;
+    background: var(--bg-elev); color: var(--text);
+  }
+  select.eng-select {
+    background: transparent; color: var(--text); border: none; outline: none;
+    font-size: 12px; font-weight: 600; padding: 3px 2px; cursor: pointer;
+  }
+  select.eng-select option { background: var(--bg-panel); color: var(--text); }
+
+  /* Main Area */
+  .main-area { display: flex; flex: 1; min-height: 0; position: relative; }
+  .hidden { display: none !important; }
+
+  /* Sidebar */
+  aside.sidebar {
+    width: 300px; flex-shrink: 0; display: flex; flex-direction: column;
+    background: var(--bg-panel); border-right: 1px solid var(--border);
+    min-height: 0; z-index: 20;
+  }
+  .sidebar-head {
+    padding: 8px 10px; border-bottom: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .search-input {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 9px; font-size: 12px; outline: none;
+  }
+  .search-input:focus { border-color: var(--accent); }
+  .demo-list {
+    flex: 1; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .demo-item {
+    display: flex; flex-direction: column; gap: 4px; text-align: left; width: 100%;
+    background: transparent; border: 1px solid transparent; border-radius: 8px;
+    padding: 8px 9px; cursor: pointer; color: var(--text);
+  }
+  .demo-item:hover { background: var(--bg-elev); }
+  .demo-item.active { background: var(--accent-soft); border-color: var(--accent); }
+  .demo-item-top { display: flex; align-items: center; gap: 6px; }
+  .demo-idx {
+    font-size: 10px; font-weight: 800; color: var(--accent); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px; flex-shrink: 0;
+  }
+  .demo-title { font-size: 12.5px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .demo-meta { display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--muted); flex-wrap: wrap; }
+  .badge-speed {
+    font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
+    background: var(--good-soft); color: var(--good); font-variant-numeric: tabular-nums;
+  }
+  .badge-feat {
+    font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px;
+    background: var(--warn-soft); color: var(--warn);
+  }
+  .badge-fp { background: rgba(56, 189, 248, 0.16); color: var(--blue); }
+  .badge-mob { background: rgba(52, 211, 153, 0.16); color: var(--mobile); }
+  .badge-gl { background: rgba(251, 191, 36, 0.16); color: var(--gles); }
+
+  /* Visual Stage */
+  .stage-wrap { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+  .viewport-grid {
+    flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
+    background: var(--border); min-height: 0; position: relative;
+  }
+  .viewport-grid.single { grid-template-columns: 1fr; }
+  .pane {
+    position: relative; background: var(--bg-canvas); overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    user-select: none; touch-action: none; cursor: grab;
+  }
+  .pane:active { cursor: grabbing; }
+  .pane img {
+    max-width: 100%; max-height: 100%; object-fit: contain;
+    transform-origin: center center; will-change: transform; pointer-events: none;
+  }
+
+  /* Split Wipe Stage */
+  .wipe-stage {
+    flex: 1; position: relative; background: var(--bg-canvas); overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    user-select: none; touch-action: none;
+  }
+  .wipe-inner {
+    position: relative; width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .wipe-img {
+    position: absolute; max-width: 100%; max-height: 100%; object-fit: contain;
+    pointer-events: none; will-change: transform, clip-path;
+  }
+  .wipe-divider {
+    position: absolute; top: 0; bottom: 0; width: 2px; background: #fff;
+    box-shadow: 0 0 12px rgba(6,182,212,0.85); z-index: 15; cursor: ew-resize;
+  }
+  .wipe-handle {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #04131c;
+    display: flex; align-items: center; justify-content: center; font-weight: 900;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.45); border: 2px solid #fff;
+  }
+
+  /* HUD Overlays */
+  .pane-hud {
+    position: absolute; top: 10px; left: 10px; pointer-events: none; z-index: 12;
+    background: var(--hud-bg); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); border-radius: 9px;
+    padding: 8px 11px; min-width: 230px; max-width: calc(100% - 20px);
+    font-variant-numeric: tabular-nums;
+  }
+  .pane-hud.right { left: auto; right: 10px; }
+  .hud-title-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .hud-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+  .hud-eng { font-weight: 800; font-size: 13px; }
+  .hud-badge { font-size: 10px; color: var(--muted); font-weight: 700; margin-left: auto; }
+  .hud-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .hud-metric { display: flex; flex-direction: column; }
+  .hud-metric .k { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .hud-metric .v { font-size: 12.5px; font-weight: 800; }
+  .hud-sub { margin-top: 5px; font-size: 10.5px; color: var(--muted); line-height: 1.35; }
+
+  .speedup-banner {
+    position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 18;
+    pointer-events: none; background: var(--hud-bg); backdrop-filter: blur(10px);
+    border: 1px solid var(--accent); border-radius: 99px;
+    padding: 5px 14px; font-size: 12px; font-weight: 800;
+    box-shadow: 0 4px 18px rgba(0,0,0,0.4); white-space: nowrap;
+    font-variant-numeric: tabular-nums; color: var(--accent);
+  }
+  .demo-title-pill {
+    position: absolute; bottom: 10px; left: 10px; right: 10px; z-index: 16; pointer-events: none;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    background: var(--hud-bg); backdrop-filter: blur(8px);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 11px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .demo-title-pill strong { color: var(--text); }
+
+  /* Performance Diff Dashboard Tab */
+  .perf-wrap {
+    flex: 1; overflow-y: auto; padding: 18px 20px 48px; min-height: 0;
+  }
+  .perf-inner { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+  .banner-note {
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 16px; font-size: 12.5px; color: var(--muted);
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+  }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .kpi-card {
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+  }
+  .kpi-label { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi-val { font-size: 24px; font-weight: 800; margin: 4px 0; font-variant-numeric: tabular-nums; }
+  .kpi-sub { font-size: 11.5px; color: var(--muted); }
+  .panel-card {
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+  }
+  .panel-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .panel-head h2 { font-size: 15px; font-weight: 800; }
+  .legend-row { display: flex; gap: 14px; font-size: 12px; font-weight: 700; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-right: 5px; }
+
+  .bar-rows { display: flex; flex-direction: column; gap: 11px; }
+  .bar-row { display: grid; grid-template-columns: 260px 1fr; gap: 12px; align-items: center; }
+  .bar-label { font-size: 12px; font-weight: 700; }
+  .bar-label small { display: block; color: var(--muted); font-weight: 500; font-size: 10.5px; }
+  .bar-tracks { display: flex; flex-direction: column; gap: 4px; }
+  .bar-track {
+    display: flex; align-items: center; gap: 8px; height: 18px;
+  }
+  .bar-fill {
+    height: 12px; border-radius: 6px; min-width: 4px; transition: width 0.3s ease;
+  }
+  .bar-val { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .table-wrap { overflow-x: auto; }
+  table.perf-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  table.perf-table th, table.perf-table td {
+    padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap;
+  }
+  table.perf-table th:first-child, table.perf-table td:first-child { text-align: left; }
+  table.perf-table th { color: var(--muted); font-size: 11px; font-weight: 700; text-transform: uppercase; }
+  table.perf-table tr:hover td { background: rgba(148, 163, 184, 0.06); }
+  .diff-pos { color: var(--blue); font-weight: 800; }
+  .diff-mob { color: var(--mobile); font-weight: 800; }
+
+
+  /* Vertical Infinite Scroll Feed */
+  .feed-wrap {
+    flex: 1; overflow-y: auto; overflow-x: hidden; min-height: 0;
+    padding: 16px 20px 72px; scroll-behavior: smooth;
+    -webkit-overflow-scrolling: touch; background: var(--bg);
+  }
+  .feed-stream {
+    max-width: 1460px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px;
+  }
+  .feed-cycle-divider {
+    display: flex; align-items: center; gap: 12px; padding: 8px 4px;
+    color: var(--accent); font-size: 11.5px; font-weight: 800; letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .feed-cycle-divider::before, .feed-cycle-divider::after {
+    content: ""; flex: 1; height: 1px; background: rgba(6, 182, 212, 0.35);
+  }
+  .feed-card {
+    background: var(--bg-panel); border: 1px solid var(--border); border-radius: 14px;
+    overflow: hidden; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+  .feed-card.in-view {
+    border-color: rgba(6, 182, 212, 0.55);
+    box-shadow: 0 12px 34px rgba(6, 182, 212, 0.12);
+  }
+  .feed-card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    padding: 11px 15px; border-bottom: 1px solid var(--border); background: rgba(15, 23, 42, 0.45);
+  }
+  body.light .feed-card-head { background: rgba(241, 245, 249, 0.85); }
+  .feed-card-title-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+  .feed-card-title { font-size: 14.5px; font-weight: 800; color: var(--text); }
+  .feed-card-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .card-mode-pill {
+    display: inline-flex; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 7px; padding: 2px; gap: 2px;
+  }
+  .card-mode-btn {
+    border: none; background: transparent; color: var(--muted); padding: 3px 8px;
+    border-radius: 5px; font-size: 11px; font-weight: 700; cursor: pointer;
+  }
+  .card-mode-btn.active { background: var(--accent); color: #04131c; }
+
+  .feed-pair-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: var(--border);
+  }
+  .feed-pane {
+    position: relative; aspect-ratio: 16 / 9; background: var(--bg-canvas);
+    overflow: hidden; display: flex; align-items: center; justify-content: center;
+  }
+  .feed-pane img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .feed-wipe-box {
+    position: relative; width: 100%; aspect-ratio: 16 / 9; background: var(--bg-canvas);
+    overflow: hidden; user-select: none; touch-action: pan-y; cursor: ew-resize;
+  }
+  .feed-wipe-box img {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+    pointer-events: none; will-change: clip-path;
+  }
+
+  .feed-blink-box {
+    position: relative; width: 100%; aspect-ratio: 16 / 9; background: var(--bg-canvas);
+    overflow: hidden; cursor: pointer; user-select: none;
+  }
+  .feed-blink-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .feed-card-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 10px 15px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted);
+  }
+  .feed-card-summary { flex: 1; min-width: 240px; line-height: 1.45; }
+  .feed-card-links { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .feed-link-btn {
+    padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font-size: 11px; font-weight: 700;
+    text-decoration: none; white-space: nowrap;
+  }
+  .feed-link-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  .feed-sentinel {
+    text-align: center; padding: 22px 12px; color: var(--muted); font-size: 12px; font-weight: 700;
+  }
+  .feed-empty {
+    text-align: center; padding: 48px 16px; color: var(--muted); font-size: 13.5px;
+    background: var(--bg-panel); border: 1px dashed var(--border); border-radius: 12px;
+  }
+  @media (max-width: 760px) {
+    .feed-wrap { padding: 10px 10px 56px; }
+    .feed-pair-grid { grid-template-columns: 1fr; }
+    .pane-hud { min-width: 170px; padding: 6px 8px; }
+    .hud-metrics { gap: 4px; }
+  }
+
+  @media (max-width: 960px) {
+    aside.sidebar {
+      position: absolute; top: 0; bottom: 0; left: 0; transform: translateX(-100%);
+      transition: transform 0.2s ease; box-shadow: 12px 0 32px rgba(0,0,0,0.45);
+    }
+    aside.sidebar.open { transform: translateX(0); }
+    .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .bar-row { grid-template-columns: 1fr; gap: 4px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <button class="btn" id="btnSidebar" title="사이드바 토글">☰ 케이스</button>
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>PlayForge YEBIS Showcase</span>
+      <span class="brand-sub">Zone A Pure Addon · Godot 4.7.2</span>
+    </div>
+
+    <div class="pill-group" role="tablist" aria-label="메인 탭">
+      <button class="pill-btn active" id="tabVisual">시각 비교 (On/Off)</button>
+      <button class="pill-btn" id="tabPerf">성능 계측 Diff (PC vs Mobile)</button>
+    </div>
+
+    <div class="pill-group" id="layoutModeGroup" aria-label="레이아웃 모드">
+      <button class="pill-btn active" data-layout="feed">세로 무한 스크롤</button>
+      <button class="pill-btn" data-layout="single">단일 포커스</button>
+    </div>
+
+    <div class="pill-group" id="viewModeGroup" aria-label="비교 보기 모드">
+      <button class="pill-btn active" data-mode="side">나란히 비교</button>
+      <button class="pill-btn" data-mode="wipe">커튼 슬라이더</button>
+      <button class="pill-btn" data-mode="blink">단독 토글</button>
+    </div>
+
+    <div class="spacer"></div>
+    <span class="ws-badge" id="centerStatusBadge">세로 무한 스크롤 · 0건 엔진 수정</span>
+    <button class="btn hidden" id="btnZoomReset" title="줌/패닝 초기화 (0)">100%</button>
+    <button class="btn" id="btnTheme">테마</button>
+  </header>
+
+  <div class="compare-bar" id="compareBar">
+    <div class="presets-row" id="catChips">
+      <button class="preset-chip active" data-cat="all">전체 (7)</button>
+      <button class="preset-chip" data-cat="forward_plus">Forward+ (5)</button>
+      <button class="preset-chip" data-cat="mobile">Mobile (1)</button>
+      <button class="preset-chip" data-cat="gl_compatibility">GLES3 (1)</button>
+    </div>
+    <div class="spacer"></div>
+    <button class="preset-chip active" id="btnInfiniteLoop" title="하단 도달 시 다음 사이클(01~07) 자동 이어붙이기">무한 루프 ∞: ON</button>
+    <button class="btn" id="btnScrollTop" title="피드 맨 위로 이동">↑ 맨 위로</button>
+    <div class="engine-pickers hidden" id="enginePickers">
+      <label class="picker-box">
+        <span class="picker-tag" style="color:#94a3b8;">LEFT</span>
+        <select class="eng-select" id="selectLeft"></select>
+      </label>
+      <label class="picker-box">
+        <span class="picker-tag" style="color:#06b6d4;">RIGHT</span>
+        <select class="eng-select" id="selectRight"></select>
+      </label>
+    </div>
+  </div>
+
+  <!-- TAB 1: Visual On/Off Comparison -->
+  <div class="main-area" id="visualArea">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-head">
+        <input class="search-input" id="searchInput" type="search" placeholder="케이스/기능 검색 (예: Bokeh, Mobile, Glare)..." />
+      </div>
+      <div class="demo-list" id="caseList"></div>
+    </aside>
+
+    <div class="stage-wrap">
+      <!-- Vertical Infinite Scroll Feed (Default) -->
+      <div class="feed-wrap" id="feedWrap">
+        <div class="feed-stream" id="feedStream"></div>
+        <div class="feed-sentinel" id="feedSentinel">스크롤하면 다음 사이클을 계속 불러옵니다...</div>
+      </div>
+
+      <!-- Single Focus Stage (Optional) -->
+      <div class="stage-wrap hidden" id="singleStageWrap" style="flex:1;min-height:0;position:relative;display:flex;flex-direction:column;">
+      <div class="speedup-banner" id="centerBanner">GPU Diff +0.318 ms · Engine Core Edits: 0</div>
+
+      <!-- Side-by-Side 2-Pane Grid -->
+      <div class="viewport-grid" id="sideGrid">
+        <div class="pane" id="paneLeft">
+          <img id="imgLeft" alt="Left Comparison" />
+          <div class="pane-hud" id="hudLeft"></div>
+        </div>
+        <div class="pane" id="paneRight">
+          <img id="imgRight" alt="Right Comparison" />
+          <div class="pane-hud right" id="hudRight"></div>
+        </div>
+      </div>
+
+      <!-- Curtain Split Wipe -->
+      <div class="wipe-stage hidden" id="wipeStage">
+        <div class="wipe-inner" id="wipeInner">
+          <img class="wipe-img" id="wipeImgLeft" alt="Wipe Left" />
+          <img class="wipe-img" id="wipeImgRight" alt="Wipe Right" />
+          <div class="wipe-divider" id="wipeDivider" style="left: 50%;">
+            <div class="wipe-handle">⇆</div>
+          </div>
+        </div>
+        <div class="pane-hud" id="wipeHudLeft"></div>
+        <div class="pane-hud right" id="wipeHudRight"></div>
+      </div>
+
+      <!-- Single Blink Toggle -->
+      <div class="viewport-grid single hidden" id="blinkGrid">
+        <div class="pane" id="paneBlink">
+          <img id="imgBlink" alt="Blink Toggle" />
+          <div class="pane-hud" id="hudBlink"></div>
+        </div>
+      </div>
+
+      <div class="demo-title-pill">
+        <span id="bottomDesc"><strong>01. Cinematic Master</strong></span>
+        <span>단축키: ←/→ 케이스 · 1/2/3 모드 · Space OFF/ON 토글 · 휠 확대/드래그 동기화 · 0 리셋</span>
+      </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: PC vs Mobile On/Off Performance Telemetry Diff -->
+  <div class="perf-wrap hidden" id="perfArea">
+    <div class="perf-inner">
+      <div class="banner-note">
+        <div>
+          <strong>계측 환경:</strong> Godot 4.7.2-stable · <strong>01_cinematic (Grand Sunset Courtyard PBR · 163,790 Primitives)</strong> · 1280×720 · VSync OFF · 60+20+60 Frames ·
+          <span id="perfAdapter">NVIDIA GeForce RTX 4070 Laptop GPU</span>
+        </div>
+        <div>* <strong>Forward Mobile</strong> 수치는 PC GPU에서 모바일 렌더러 경로를 실행해 계측한 패리티 값입니다.</div>
+      </div>
+
+      <div class="kpi-grid" id="kpiGrid"></div>
+
+      <div class="panel-card">
+        <div class="panel-head">
+          <h2>기능별 GPU On/Off 비용 Diff (Baseline OFF 대비 추가 시간 +ms)</h2>
+          <div class="legend-row">
+            <span><span class="legend-dot" style="background:var(--blue);"></span>PC Desktop (Forward+ Compute)</span>
+            <span><span class="legend-dot" style="background:var(--mobile);"></span>Mobile (Forward Mobile Raster)</span>
+            <span><span class="legend-dot" style="background:var(--gles);"></span>Compatibility (GLES3 Overlay)</span>
+          </div>
+        </div>
+        <div class="bar-rows" id="perfBars"></div>
+      </div>
+
+      <div class="panel-card">
+        <div class="panel-head">
+          <h2>기능별 PC · Mobile · GLES3 전체 On/Off Diff 상세표</h2>
+          <span style="font-size:12px;color:var(--muted);">단위: GPU/CPU 평균 ms (괄호 안 p95), VRAM MB</span>
+        </div>
+        <div class="table-wrap">
+          <table class="perf-table" id="perfTable"></table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const EMBEDDED_PERF = {
+  "scene_name": "01_cinematic (Grand Sunset Courtyard PBR)",
+  "scene_complexity": {
+    "desktop": {
+      "draw_calls": 166,
+      "primitives": 163790
+    },
+    "mobile": {
+      "draw_calls": 77,
+      "primitives": 163790
+    },
+    "compat": {
+      "draw_calls": 173,
+      "primitives": 163790
+    }
+  },
+  "desktop": {
+    "adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+    "engine": "Godot 4.7.2-stable",
+    "features": [
+      {
+        "cpu_avg_ms": 0.152,
+        "cpu_diff_ms": 0.0,
+        "cpu_p95_ms": 0.186,
+        "est_fps": 1703.9,
+        "gpu_avg_ms": 0.587,
+        "gpu_diff_ms": 0.0,
+        "gpu_diff_pct": 0.0,
+        "gpu_p50_ms": 0.586,
+        "gpu_p95_ms": 0.595,
+        "key": "00_baseline_off",
+        "label": "Baseline (YEBIS OFF)",
+        "passes": [
+          "yebis_bokeh_coc",
+          "yebis_bokeh_gather",
+          "yebis_histogram_ae",
+          "yebis_glare_pipeline",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.0,
+        "vram_mb": 499.96,
+        "wall_avg_ms": 0.952
+      },
+      {
+        "cpu_avg_ms": 0.208,
+        "cpu_diff_ms": 0.057,
+        "cpu_p95_ms": 0.24,
+        "est_fps": 1542.9,
+        "gpu_avg_ms": 0.648,
+        "gpu_diff_ms": 0.061,
+        "gpu_diff_pct": 10.4,
+        "gpu_p50_ms": 0.648,
+        "gpu_p95_ms": 0.654,
+        "key": "01_composite_lut_lens",
+        "label": "Composite + ACES 2.0 + 2D Strip LUT + Optical Lens",
+        "passes": [
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.25,
+        "vram_mb": 500.21,
+        "wall_avg_ms": 1.055
+      },
+      {
+        "cpu_avg_ms": 0.262,
+        "cpu_diff_ms": 0.11,
+        "cpu_p95_ms": 0.293,
+        "est_fps": 1432.7,
+        "gpu_avg_ms": 0.698,
+        "gpu_diff_ms": 0.111,
+        "gpu_diff_pct": 18.9,
+        "gpu_p50_ms": 0.697,
+        "gpu_p95_ms": 0.705,
+        "key": "02_glare_flare",
+        "label": "HDR Optical Glare (Bloom + Star/Anamorphic + Ghost)",
+        "passes": [
+          "yebis_glare_pipeline",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.25,
+        "vram_mb": 500.21,
+        "wall_avg_ms": 1.049
+      },
+      {
+        "cpu_avg_ms": 0.219,
+        "cpu_diff_ms": 0.067,
+        "cpu_p95_ms": 0.263,
+        "est_fps": 1177.8,
+        "gpu_avg_ms": 0.849,
+        "gpu_diff_ms": 0.262,
+        "gpu_diff_pct": 44.7,
+        "gpu_p50_ms": 0.848,
+        "gpu_p95_ms": 0.857,
+        "key": "03_bokeh_dof",
+        "label": "Physically-Based Bokeh DoF (N-Blade + Squeeze + Cat's Eye)",
+        "passes": [
+          "yebis_bokeh_coc",
+          "yebis_bokeh_gather",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.25,
+        "vram_mb": 500.21,
+        "wall_avg_ms": 1.23
+      },
+      {
+        "cpu_avg_ms": 0.216,
+        "cpu_diff_ms": 0.064,
+        "cpu_p95_ms": 0.239,
+        "est_fps": 1629.3,
+        "gpu_avg_ms": 0.614,
+        "gpu_diff_ms": 0.027,
+        "gpu_diff_pct": 4.6,
+        "gpu_p50_ms": 0.613,
+        "gpu_p95_ms": 0.621,
+        "key": "04_exposure_local",
+        "label": "64-bin Histogram Auto Exposure + Local Exposure",
+        "passes": [
+          "yebis_histogram_ae",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.25,
+        "vram_mb": 500.21,
+        "wall_avg_ms": 0.957
+      },
+      {
+        "cpu_avg_ms": 0.209,
+        "cpu_diff_ms": 0.057,
+        "cpu_p95_ms": 0.246,
+        "est_fps": 1492.6,
+        "gpu_avg_ms": 0.67,
+        "gpu_diff_ms": 0.083,
+        "gpu_diff_pct": 14.2,
+        "gpu_p50_ms": 0.675,
+        "gpu_p95_ms": 0.701,
+        "key": "05_motion_blur",
+        "label": "Motion Blur (Per-Object JFA / Camera Depth)",
+        "passes": [
+          "yebis_motion_blur",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 4.0,
+        "vram_mb": 503.96,
+        "wall_avg_ms": 1.03
+      },
+      {
+        "cpu_avg_ms": 0.298,
+        "cpu_diff_ms": 0.146,
+        "cpu_p95_ms": 0.353,
+        "est_fps": 1105.7,
+        "gpu_avg_ms": 0.904,
+        "gpu_diff_ms": 0.318,
+        "gpu_diff_pct": 54.1,
+        "gpu_p50_ms": 0.904,
+        "gpu_p95_ms": 0.915,
+        "key": "06_cinematic_stack",
+        "label": "Cinematic Integrated Stack (Glare + Bokeh + AE + LUT + Lens)",
+        "passes": [
+          "yebis_bokeh_coc",
+          "yebis_bokeh_gather",
+          "yebis_histogram_ae",
+          "yebis_glare_pipeline",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 4.0,
+        "vram_mb": 503.96,
+        "wall_avg_ms": 1.487
+      },
+      {
+        "cpu_avg_ms": 0.306,
+        "cpu_diff_ms": 0.155,
+        "cpu_p95_ms": 0.364,
+        "est_fps": 1039.1,
+        "gpu_avg_ms": 0.962,
+        "gpu_diff_ms": 0.376,
+        "gpu_diff_pct": 64.0,
+        "gpu_p50_ms": 0.958,
+        "gpu_p95_ms": 0.993,
+        "key": "07_full_all_on",
+        "label": "Full Stack ALL ON (Cinematic + Motion Blur)",
+        "passes": [
+          "yebis_motion_blur",
+          "yebis_bokeh_coc",
+          "yebis_bokeh_gather",
+          "yebis_histogram_ae",
+          "yebis_glare_pipeline",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 4.0,
+        "vram_mb": 503.96,
+        "wall_avg_ms": 1.576
+      }
+    ],
+    "note": "Measured on PC GPU with VSync disabled; Forward Mobile measures mobile render-path parity on desktop GPU.",
+    "rendering_method": "forward_plus",
+    "resolution": "1280x720",
+    "sample_frames": 60,
+    "scene_draw_calls": 166,
+    "scene_name": "01_cinematic (Grand Sunset Courtyard PBR)",
+    "scene_primitives": 163790,
+    "warmup_frames": 20
+  },
+  "mobile": {
+    "adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+    "engine": "Godot 4.7.2-stable",
+    "features": [
+      {
+        "cpu_avg_ms": 0.127,
+        "cpu_diff_ms": 0.0,
+        "cpu_p95_ms": 0.145,
+        "est_fps": 1745.2,
+        "gpu_avg_ms": 0.573,
+        "gpu_diff_ms": 0.0,
+        "gpu_diff_pct": 0.0,
+        "gpu_p50_ms": 0.573,
+        "gpu_p95_ms": 0.578,
+        "key": "00_baseline_off",
+        "label": "Baseline (YEBIS OFF)",
+        "passes": [
+          "yebis_bokeh_coc",
+          "yebis_bokeh_gather",
+          "yebis_histogram_ae",
+          "yebis_glare_pipeline",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.0,
+        "vram_mb": 465.37,
+        "wall_avg_ms": 0.947
+      },
+      {
+        "cpu_avg_ms": 0.185,
+        "cpu_diff_ms": 0.058,
+        "cpu_p95_ms": 0.209,
+        "est_fps": 1664.5,
+        "gpu_avg_ms": 0.601,
+        "gpu_diff_ms": 0.028,
+        "gpu_diff_pct": 4.8,
+        "gpu_p50_ms": 0.6,
+        "gpu_p95_ms": 0.605,
+        "key": "01_composite_lut_lens",
+        "label": "Composite + ACES 2.0 + 2D Strip LUT + Optical Lens",
+        "passes": [
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.25,
+        "vram_mb": 465.62,
+        "wall_avg_ms": 0.975
+      },
+      {
+        "cpu_avg_ms": 0.252,
+        "cpu_diff_ms": 0.125,
+        "cpu_p95_ms": 0.306,
+        "est_fps": 1519.8,
+        "gpu_avg_ms": 0.658,
+        "gpu_diff_ms": 0.085,
+        "gpu_diff_pct": 14.8,
+        "gpu_p50_ms": 0.657,
+        "gpu_p95_ms": 0.664,
+        "key": "02_glare_flare",
+        "label": "HDR Optical Glare (Bloom + Star/Anamorphic + Ghost)",
+        "passes": [
+          "yebis_glare_pipeline",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.25,
+        "vram_mb": 465.62,
+        "wall_avg_ms": 1.06
+      },
+      {
+        "cpu_avg_ms": 0.205,
+        "cpu_diff_ms": 0.077,
+        "cpu_p95_ms": 0.253,
+        "est_fps": 1457.0,
+        "gpu_avg_ms": 0.686,
+        "gpu_diff_ms": 0.113,
+        "gpu_diff_pct": 19.8,
+        "gpu_p50_ms": 0.685,
+        "gpu_p95_ms": 0.693,
+        "key": "03_bokeh_dof",
+        "label": "Physically-Based Bokeh DoF (N-Blade + Squeeze + Cat's Eye)",
+        "passes": [
+          "yebis_bokeh_coc",
+          "yebis_bokeh_gather",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.25,
+        "vram_mb": 465.62,
+        "wall_avg_ms": 1.031
+      },
+      {
+        "cpu_avg_ms": 0.282,
+        "cpu_diff_ms": 0.155,
+        "cpu_p95_ms": 0.254,
+        "est_fps": 1507.3,
+        "gpu_avg_ms": 0.663,
+        "gpu_diff_ms": 0.09,
+        "gpu_diff_pct": 15.8,
+        "gpu_p50_ms": 0.604,
+        "gpu_p95_ms": 0.617,
+        "key": "04_exposure_local",
+        "label": "64-bin Histogram Auto Exposure + Local Exposure",
+        "passes": [
+          "yebis_histogram_ae",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.25,
+        "vram_mb": 465.62,
+        "wall_avg_ms": 1.196
+      },
+      {
+        "cpu_avg_ms": 0.227,
+        "cpu_diff_ms": 0.1,
+        "cpu_p95_ms": 0.371,
+        "est_fps": 1635.6,
+        "gpu_avg_ms": 0.611,
+        "gpu_diff_ms": 0.038,
+        "gpu_diff_pct": 6.7,
+        "gpu_p50_ms": 0.619,
+        "gpu_p95_ms": 0.659,
+        "key": "05_motion_blur",
+        "label": "Motion Blur (Per-Object JFA / Camera Depth)",
+        "passes": [
+          "yebis_motion_blur",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.25,
+        "vram_mb": 465.62,
+        "wall_avg_ms": 0.97
+      },
+      {
+        "cpu_avg_ms": 0.306,
+        "cpu_diff_ms": 0.178,
+        "cpu_p95_ms": 0.347,
+        "est_fps": 1267.9,
+        "gpu_avg_ms": 0.789,
+        "gpu_diff_ms": 0.216,
+        "gpu_diff_pct": 37.6,
+        "gpu_p50_ms": 0.788,
+        "gpu_p95_ms": 0.793,
+        "key": "06_cinematic_stack",
+        "label": "Cinematic Integrated Stack (Glare + Bokeh + AE + LUT + Lens)",
+        "passes": [
+          "yebis_bokeh_coc",
+          "yebis_bokeh_gather",
+          "yebis_histogram_ae",
+          "yebis_glare_pipeline",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.25,
+        "vram_mb": 465.62,
+        "wall_avg_ms": 1.246
+      },
+      {
+        "cpu_avg_ms": 0.258,
+        "cpu_diff_ms": 0.131,
+        "cpu_p95_ms": 0.292,
+        "est_fps": 1273.6,
+        "gpu_avg_ms": 0.785,
+        "gpu_diff_ms": 0.212,
+        "gpu_diff_pct": 37.0,
+        "gpu_p50_ms": 0.782,
+        "gpu_p95_ms": 0.832,
+        "key": "07_full_all_on",
+        "label": "Full Stack ALL ON (Cinematic + Motion Blur)",
+        "passes": [
+          "yebis_motion_blur",
+          "yebis_bokeh_coc",
+          "yebis_bokeh_gather",
+          "yebis_histogram_ae",
+          "yebis_glare_pipeline",
+          "yebis_final_composite"
+        ],
+        "vram_diff_mb": 0.25,
+        "vram_mb": 465.62,
+        "wall_avg_ms": 1.293
+      }
+    ],
+    "note": "Measured on PC GPU with VSync disabled; Forward Mobile measures mobile render-path parity on desktop GPU.",
+    "rendering_method": "mobile",
+    "resolution": "1280x720",
+    "sample_frames": 60,
+    "scene_draw_calls": 77,
+    "scene_name": "01_cinematic (Grand Sunset Courtyard PBR)",
+    "scene_primitives": 163790,
+    "warmup_frames": 20
+  },
+  "compat": {
+    "adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+    "engine": "Godot 4.7.2-stable",
+    "features": [
+      {
+        "cpu_avg_ms": 0.344,
+        "cpu_diff_ms": 0.0,
+        "cpu_p95_ms": 0.377,
+        "est_fps": 2829.8,
+        "gpu_avg_ms": 0.353,
+        "gpu_diff_ms": 0.0,
+        "gpu_diff_pct": 0.0,
+        "gpu_p50_ms": 0.353,
+        "gpu_p95_ms": 0.359,
+        "key": "00_baseline_off",
+        "label": "Baseline (YEBIS OFF)",
+        "passes": [],
+        "vram_diff_mb": 0.0,
+        "vram_mb": 320.3,
+        "wall_avg_ms": 0.534
+      },
+      {
+        "cpu_avg_ms": 0.433,
+        "cpu_diff_ms": 0.089,
+        "cpu_p95_ms": 0.547,
+        "est_fps": 2069.0,
+        "gpu_avg_ms": 0.483,
+        "gpu_diff_ms": 0.13,
+        "gpu_diff_pct": 36.8,
+        "gpu_p50_ms": 0.483,
+        "gpu_p95_ms": 0.491,
+        "key": "01_composite_lut_lens",
+        "label": "Composite + ACES 2.0 + 2D Strip LUT + Optical Lens",
+        "passes": [],
+        "vram_diff_mb": 0.0,
+        "vram_mb": 320.3,
+        "wall_avg_ms": 0.647
+      },
+      {
+        "cpu_avg_ms": 0.454,
+        "cpu_diff_ms": 0.11,
+        "cpu_p95_ms": 0.526,
+        "est_fps": 2204.3,
+        "gpu_avg_ms": 0.454,
+        "gpu_diff_ms": 0.1,
+        "gpu_diff_pct": 28.4,
+        "gpu_p50_ms": 0.45,
+        "gpu_p95_ms": 0.475,
+        "key": "02_glare_flare",
+        "label": "HDR Optical Glare (Bloom + Star/Anamorphic + Ghost)",
+        "passes": [],
+        "vram_diff_mb": 0.0,
+        "vram_mb": 320.3,
+        "wall_avg_ms": 0.656
+      },
+      {
+        "cpu_avg_ms": 0.455,
+        "cpu_diff_ms": 0.111,
+        "cpu_p95_ms": 0.531,
+        "est_fps": 2219.8,
+        "gpu_avg_ms": 0.45,
+        "gpu_diff_ms": 0.097,
+        "gpu_diff_pct": 27.5,
+        "gpu_p50_ms": 0.45,
+        "gpu_p95_ms": 0.453,
+        "key": "03_bokeh_dof",
+        "label": "Physically-Based Bokeh DoF (N-Blade + Squeeze + Cat's Eye)",
+        "passes": [],
+        "vram_diff_mb": 0.0,
+        "vram_mb": 320.3,
+        "wall_avg_ms": 0.673
+      },
+      {
+        "cpu_avg_ms": 0.435,
+        "cpu_diff_ms": 0.091,
+        "cpu_p95_ms": 0.492,
+        "est_fps": 2216.0,
+        "gpu_avg_ms": 0.451,
+        "gpu_diff_ms": 0.098,
+        "gpu_diff_pct": 27.7,
+        "gpu_p50_ms": 0.451,
+        "gpu_p95_ms": 0.457,
+        "key": "04_exposure_local",
+        "label": "64-bin Histogram Auto Exposure + Local Exposure",
+        "passes": [],
+        "vram_diff_mb": 0.0,
+        "vram_mb": 320.3,
+        "wall_avg_ms": 0.631
+      },
+      {
+        "cpu_avg_ms": 0.4,
+        "cpu_diff_ms": 0.056,
+        "cpu_p95_ms": 0.443,
+        "est_fps": 2196.6,
+        "gpu_avg_ms": 0.455,
+        "gpu_diff_ms": 0.102,
+        "gpu_diff_pct": 28.8,
+        "gpu_p50_ms": 0.459,
+        "gpu_p95_ms": 0.472,
+        "key": "05_motion_blur",
+        "label": "Motion Blur (Per-Object JFA / Camera Depth)",
+        "passes": [],
+        "vram_diff_mb": 0.0,
+        "vram_mb": 320.3,
+        "wall_avg_ms": 0.605
+      },
+      {
+        "cpu_avg_ms": 0.464,
+        "cpu_diff_ms": 0.12,
+        "cpu_p95_ms": 0.592,
+        "est_fps": 2238.3,
+        "gpu_avg_ms": 0.447,
+        "gpu_diff_ms": 0.093,
+        "gpu_diff_pct": 26.4,
+        "gpu_p50_ms": 0.447,
+        "gpu_p95_ms": 0.451,
+        "key": "06_cinematic_stack",
+        "label": "Cinematic Integrated Stack (Glare + Bokeh + AE + LUT + Lens)",
+        "passes": [],
+        "vram_diff_mb": 0.0,
+        "vram_mb": 320.3,
+        "wall_avg_ms": 0.683
+      },
+      {
+        "cpu_avg_ms": 0.417,
+        "cpu_diff_ms": 0.073,
+        "cpu_p95_ms": 0.472,
+        "est_fps": 2225.3,
+        "gpu_avg_ms": 0.449,
+        "gpu_diff_ms": 0.096,
+        "gpu_diff_pct": 27.2,
+        "gpu_p50_ms": 0.452,
+        "gpu_p95_ms": 0.463,
+        "key": "07_full_all_on",
+        "label": "Full Stack ALL ON (Cinematic + Motion Blur)",
+        "passes": [],
+        "vram_diff_mb": 0.0,
+        "vram_mb": 320.3,
+        "wall_avg_ms": 0.611
+      }
+    ],
+    "note": "Measured on PC GPU with VSync disabled; Forward Mobile measures mobile render-path parity on desktop GPU.",
+    "rendering_method": "gl_compatibility",
+    "resolution": "1280x720",
+    "sample_frames": 60,
+    "scene_draw_calls": 173,
+    "scene_name": "01_cinematic (Grand Sunset Courtyard PBR)",
+    "scene_primitives": 163790,
+    "warmup_frames": 20
+  }
+};
+
+const CASES = [
+  {
+    id: "01_cinematic",
+    idx: "01",
+    title: "황금 노을 대신전 안뜰 — Cinematic Master",
+    refTag: "UE5 Sun Temple / Unity Fontainebleau",
+    renderer: "forward_plus",
+    rendererLabel: "Forward+ (Desktop)",
+    badgeClass: "badge-fp",
+    perfTier: "desktop",
+    perfKey: "06_cinematic_stack",
+    summary: "DragonAttenuation·Knight·Mage·Lantern·cobblestone PBR + venice_sunset HDRI 환경에서 ACES 2.0 + AE/Local Exposure + 6-Blade DoF + Glare + 2D Strip LUT 통합 구동",
+    offInfo: "Godot 기본 LINEAR 출력 (일몰 톤 압축·글레어·보케·LUT 비활성)",
+    onInfo: "UE5 Sun Temple 구도 · 5개 패스 통합 · F/3.8 6-Blade Bokeh · ACES 2.0",
+    offImg: "01_cinematic_off.png?v=6",
+    onImg: "01_cinematic_on.png?v=6",
+  },
+  {
+    id: "02_glare",
+    idx: "02",
+    title: "야간 빗길 스포츠카 쇼룸 — Optical Glare",
+    refTag: "YEBIS 3/4 Night Automotive",
+    renderer: "forward_plus",
+    rendererLabel: "Forward+ (Desktop)",
+    badgeClass: "badge-fp",
+    perfTier: "desktop",
+    perfKey: "02_glare_flare",
+    summary: "젖은 asphalt_02 빗길 위 3/4 각도 CarConcept.glb 헤드라이트·네온 아치·shanghai_bund HDRI에서 Karis Bloom + 6-Ray Star Streak + Cyan Anamorphic + 6-Ghost + Lens Dirt",
+    offInfo: "고휘도 LED 헤드라이트·네온 사인 하드 클리핑 (광학 회절·스트릭 없음)",
+    onInfo: "YEBIS Car Demo 재현 · 6-Ray Star · Cyan Anamorphic · Multi-Ghost · Dirt",
+    offImg: "02_glare_off.png?v=6",
+    onImg: "02_glare_on.png?v=6",
+  },
+  {
+    id: "03_bokeh",
+    idx: "03",
+    title: "사이버 헬멧 매크로 & 등불 거리 — Physical Bokeh",
+    refTag: "YEBIS / Unity HDRP Bokeh",
+    renderer: "forward_plus",
+    rendererLabel: "Forward+ (Desktop)",
+    badgeClass: "badge-fp",
+    perfTier: "desktop",
+    perfKey: "03_bokeh_dof",
+    summary: "초점면(4.2m, 28° FOV) DamagedHelmet.glb은 면도날처럼 선명하고, 근경 Lantern.glb(Near DoF) 및 원경 56개 점광원·가로등(10~26m)이 6각형 아나모픽 보케 커튼으로 전개",
+    offInfo: "핀홀 카메라 무한 심도 (헬멧과 원경 전구가 모두 날카롭게 분리 안 됨)",
+    onInfo: "70mm f/2.8 · 6-Blade 육각 보케 · Cat's Eye 0.72 · Onion Ring · Axial CA",
+    offImg: "03_bokeh_off.png?v=6",
+    onImg: "03_bokeh_on.png?v=6",
+  },
+  {
+    id: "04_motion",
+    idx: "04",
+    title: "고속 조명 레이싱 터널 — Velocity Motion Blur",
+    refTag: "YEBIS GT / Unreal Speed Tunnel",
+    renderer: "forward_plus",
+    rendererLabel: "Forward+ (Desktop)",
+    badgeClass: "badge-fp",
+    perfTier: "desktop",
+    perfKey: "05_motion_blur",
+    summary: "concrete_floor_02 리브·cyan/amber 속도 LED·asphalt_02 터널을 질주하는 CarConcept 2대 & 트래킹 카메라의 Forward+ Per-Object Velocity + Camera Reprojection 블러",
+    offInfo: "시속 130km+ 추월 차량·터널 리브·LED 바 정지 컷 스냅샷 (블러 없음)",
+    onInfo: "16-tap Jittered Motion Blur · 240° 셔터 · 속도 벡터 확장 + Radial CA",
+    offImg: "04_motion_off.png?v=6",
+    onImg: "04_motion_on.png?v=6",
+  },
+  {
+    id: "05_grading",
+    idx: "05",
+    title: "어두운 석조 실내 → 태양광 안뜰 — Local Exposure",
+    refTag: "Unreal Engine 5.6 Local Exposure",
+    renderer: "forward_plus",
+    rendererLabel: "Forward+ (Desktop)",
+    badgeClass: "badge-fp",
+    perfTier: "desktop",
+    perfKey: "04_exposure_local",
+    summary: "실내 그늘 원목 테이블(마법서·왕관·머그·Knight)과 아치 밖 kloppenheim 1K 태양광(4.6x) DragonAttenuation 광장 간의 극한 명암비를 64-bin Histogram AE + Local Exposure로 동시 복원",
+    offInfo: "노출 압축 없음 — 실외 하늘·드래곤 흰색 포화 클리핑 및 실내 암부 대비",
+    onInfo: "UE5.6 Local Exposure · 실외 구름·드래곤 복원 + 실내 소품/갑옷 디테일 보존",
+    offImg: "05_grading_off.png?v=6",
+    onImg: "05_grading_on.png?v=6",
+  },
+  {
+    id: "06_mobile",
+    idx: "06",
+    title: "황혼 아케인 신전 대결 — Mobile Balanced",
+    refTag: "Unity 6 URP / Forward Mobile",
+    renderer: "mobile",
+    rendererLabel: "Forward Mobile",
+    badgeClass: "badge-mob",
+    perfTier: "mobile",
+    perfKey: "07_full_all_on",
+    summary: "venice_sunset 아래 아케인 룬 포탈 앞 Rogue_Hooded & Knight 대결 씬에서 can_be_storage==false 대응 Raster Final Composite + 피라미드 공유 + Depth Camera MB 구동",
+    offInfo: "Forward Mobile 기본 렌더링 (YEBIS OFF · 0.573 ms)",
+    onInfo: "Mobile Balanced · Half-Res Bokeh + Single-CL · 0 Errors · 0.785 ms (+0.212 ms)",
+    offImg: "06_mobile_off.png?v=6",
+    onImg: "06_mobile_on.png?v=6",
+  },
+  {
+    id: "07_compat",
+    idx: "07",
+    title: "스튜디오 룩뎁 디오라마 — Compatibility GLES3",
+    refTag: "GLES3 / WebGL 2 Look-Dev",
+    renderer: "gl_compatibility",
+    rendererLabel: "Compatibility (GLES3)",
+    badgeClass: "badge-gl",
+    perfTier: "compat",
+    perfKey: "01_composite_lut_lens",
+    summary: "studio_small_09 HDRI + 턴테이블 위 DamagedHelmet·RobotExpressive·crown_gold·소프트박스 패널 환경에서 CanvasLayer 1-pass 2D Strip LUT + Halation + Radial CA + Grain 적용",
+    offInfo: "GLES3 기본 sRGB 렌더링 (YebisCompatOverlay 비활성 · 0.353 ms)",
+    onInfo: "YebisCompatOverlay 1-pass · 6600K Strip LUT · Radial CA · Vignette · +0.130 ms",
+    offImg: "07_compat_off.png?v=6",
+    onImg: "07_compat_on.png?v=6",
+  }
+];
+
+let perfData = EMBEDDED_PERF;
+let activeCaseIdx = 0;
+let activeCat = "all";
+let searchQuery = "";
+let layoutMode = "feed"; // feed | single
+let viewMode = "side";   // side | wipe | blink
+let infiniteLoop = true;
+let loadedCycles = 0;
+const MAX_FEED_CYCLES = 8;
+
+let blinkIsOn = true;
+let wipeRatio = 0.5;
+let zoom = 1.0;
+let panX = 0;
+let panY = 0;
+
+// Build flat option list for LEFT/RIGHT cross-comparison pickers (Single Focus mode)
+const IMAGE_OPTIONS = [];
+CASES.forEach((c) => {
+  IMAGE_OPTIONS.push({ id: `${c.id}:off`, caseId: c.id, isOn: false, label: `${c.idx}. ${c.title} — OFF (${c.rendererLabel})`, img: c.offImg, c });
+  IMAGE_OPTIONS.push({ id: `${c.id}:on`, caseId: c.id, isOn: true, label: `${c.idx}. ${c.title} — ON (${c.rendererLabel})`, img: c.onImg, c });
+});
+
+let leftOptId = "01_cinematic:off";
+let rightOptId = "01_cinematic:on";
+
+function findPerfFeature(tier, key) {
+  const list = (perfData[tier] && perfData[tier].features) || [];
+  return list.find((f) => f.key === key) || list[0] || {};
+}
+
+function getOpt(id) {
+  return IMAGE_OPTIONS.find((o) => o.id === id) || IMAGE_OPTIONS[0];
+}
+
+function getFilteredCases() {
+  const q = searchQuery.trim().toLowerCase();
+  return CASES.map((c, idx) => ({ c, idx })).filter(({ c }) => {
+    if (activeCat !== "all" && c.renderer !== activeCat) return false;
+    if (q && !(c.title + " " + c.summary + " " + c.refTag + " " + c.rendererLabel).toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+function populatePickers() {
+  const selL = document.getElementById("selectLeft");
+  const selR = document.getElementById("selectRight");
+  selL.innerHTML = "";
+  selR.innerHTML = "";
+  IMAGE_OPTIONS.forEach((o) => {
+    selL.add(new Option(o.label, o.id));
+    selR.add(new Option(o.label, o.id));
+  });
+  selL.value = leftOptId;
+  selR.value = rightOptId;
+}
+
+function renderSidebar() {
+  const listEl = document.getElementById("caseList");
+  listEl.innerHTML = "";
+  const filtered = getFilteredCases();
+  filtered.forEach(({ c, idx }) => {
+    const pf = findPerfFeature(c.perfTier, c.perfKey);
+    const diffText = pf.gpu_diff_ms !== undefined ? `GPU ${pf.gpu_diff_ms >= 0 ? "+" : ""}${pf.gpu_diff_ms.toFixed(3)}ms` : "";
+    const btn = document.createElement("button");
+    btn.className = "demo-item" + (idx === activeCaseIdx ? " active" : "");
+    btn.innerHTML = `
+      <div class="demo-item-top">
+        <span class="demo-idx">${c.idx}</span>
+        <span class="demo-title">${c.title}</span>
+      </div>
+      <div class="demo-meta">
+        <span class="badge-feat ${c.badgeClass}">${c.rendererLabel}</span>
+        <span class="badge-feat">${c.refTag}</span>
+        <span class="badge-speed">${diffText}</span>
+      </div>`;
+    btn.addEventListener("click", () => selectCase(idx));
+    listEl.appendChild(btn);
+  });
+}
+
+function buildHudHtml(c, isOn) {
+  const fKey = isOn ? c.perfKey : "00_baseline_off";
+  const pf = findPerfFeature(c.perfTier, fKey);
+  const dotColor = isOn ? (c.renderer === "mobile" ? "var(--mobile)" : (c.renderer === "gl_compatibility" ? "var(--gles)" : "var(--accent)")) : "#64748b";
+  const modeLabel = isOn ? "YEBIS ON" : "Vanilla OFF";
+  const diffStr = isOn ? `+${(pf.gpu_diff_ms || 0).toFixed(3)} ms` : "Baseline";
+  const infoText = isOn ? c.onInfo : c.offInfo;
+  const vramStr = pf.vram_mb !== undefined ? `${pf.vram_mb.toFixed(1)} MB` : "-";
+  const cpuStr = pf.cpu_avg_ms !== undefined ? `${pf.cpu_avg_ms.toFixed(3)} ms` : "-";
+  const gpuStr = pf.gpu_avg_ms !== undefined ? `${pf.gpu_avg_ms.toFixed(3)} ms` : "-";
+
+  return `
+    <div class="hud-title-row">
+      <span class="hud-dot" style="background:${dotColor};"></span>
+      <span class="hud-eng">${modeLabel}</span>
+      <span class="hud-badge">${c.rendererLabel}</span>
+    </div>
+    <div class="hud-metrics">
+      <div class="hud-metric"><span class="k">GPU AVG</span><span class="v">${gpuStr}</span></div>
+      <div class="hud-metric"><span class="k">ON/OFF DIFF</span><span class="v" style="color:${isOn ? dotColor : "var(--muted)"}">${diffStr}</span></div>
+      <div class="hud-metric"><span class="k">CPU RENDER</span><span class="v">${cpuStr}</span></div>
+      <div class="hud-metric"><span class="k">VRAM</span><span class="v">${vramStr}</span></div>
+    </div>
+    <div class="hud-sub">${infoText}</div>`;
+}
+
+// ============================================================================
+// Vertical Infinite Scroll Feed Engine
+// ============================================================================
+const feedWrap = document.getElementById("feedWrap");
+const feedStream = document.getElementById("feedStream");
+const feedSentinel = document.getElementById("feedSentinel");
+let isAppendingCycle = false;
+
+const spyObserver = new IntersectionObserver((entries) => {
+  if (layoutMode !== "feed") return;
+  let best = null;
+  entries.forEach((en) => {
+    if (en.isIntersecting) {
+      if (!best || en.intersectionRatio > best.intersectionRatio) best = en;
+    }
+  });
+  if (best && best.target && best.target.dataset.caseIdx !== undefined) {
+    const idx = parseInt(best.target.dataset.caseIdx, 10);
+    document.querySelectorAll(".feed-card.in-view").forEach((el) => el.classList.remove("in-view"));
+    best.target.classList.add("in-view");
+    if (idx !== activeCaseIdx) {
+      activeCaseIdx = idx;
+      renderSidebar();
+      updateTopStatusBadge();
+    }
+  }
+}, { root: feedWrap, threshold: [0.35, 0.6] });
+
+const sentinelObserver = new IntersectionObserver((entries) => {
+  if (layoutMode !== "feed" || !infiniteLoop) return;
+  if (entries.some((e) => e.isIntersecting)) {
+    maybeAppendNextCycle();
+  }
+}, { root: feedWrap, rootMargin: "650px 0px" });
+
+function maybeAppendNextCycle() {
+  if (isAppendingCycle || !infiniteLoop || layoutMode !== "feed") return;
+  const filtered = getFilteredCases();
+  if (filtered.length === 0) return;
+  if (loadedCycles >= MAX_FEED_CYCLES) {
+    feedSentinel.textContent = `최대 ${MAX_FEED_CYCLES}사이클 (${loadedCycles * filtered.length}개 카드) 로드됨 · ↑ 맨 위로 이동하거나 필터를 변경하세요.`;
+    return;
+  }
+  isAppendingCycle = true;
+  loadedCycles += 1;
+  appendCycleCards(loadedCycles, filtered);
+  isAppendingCycle = false;
+  updateFeedSentinelText(filtered.length);
+  updateTopStatusBadge();
+}
+
+function updateFeedSentinelText(filteredLen) {
+  if (filteredLen === 0) {
+    feedSentinel.textContent = "";
+    return;
+  }
+  if (!infiniteLoop) {
+    feedSentinel.textContent = `총 ${filteredLen}개 쇼케이스 완료 · 상단 "무한 루프 ∞"를 켜면 아래로 끝없이 이어집니다.`;
+  } else if (loadedCycles >= MAX_FEED_CYCLES) {
+    feedSentinel.textContent = `최대 ${MAX_FEED_CYCLES}사이클 (${loadedCycles * filteredLen}개 카드) 로드 완료 · ↑ 맨 위로`;
+  } else {
+    feedSentinel.textContent = `Cycle #${loadedCycles} (${loadedCycles * filteredLen}개 카드 로드됨) · 아래로 스크롤하면 Cycle #${loadedCycles + 1} 자동 로드 ∞`;
+  }
+}
+
+function updateCardBodyMode(card, c, mode) {
+  card.dataset.cardMode = mode;
+  card.querySelectorAll(".card-mode-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.cmode === mode);
+  });
+  const body = card.querySelector(".feed-card-body");
+  if (mode === "side") {
+    body.innerHTML = `
+      <div class="feed-pair-grid">
+        <div class="feed-pane">
+          <img src="${c.offImg}" alt="${c.title} Vanilla OFF" loading="lazy" />
+          <div class="pane-hud">${buildHudHtml(c, false)}</div>
+        </div>
+        <div class="feed-pane">
+          <img src="${c.onImg}" alt="${c.title} YEBIS ON" loading="lazy" />
+          <div class="pane-hud right">${buildHudHtml(c, true)}</div>
+        </div>
+      </div>`;
+  } else if (mode === "wipe") {
+    let localRatio = 0.5;
+    body.innerHTML = `
+      <div class="feed-wipe-box">
+        <img class="fw-left" src="${c.offImg}" alt="${c.title} OFF" style="clip-path:inset(0 50% 0 0);" />
+        <img class="fw-right" src="${c.onImg}" alt="${c.title} ON" style="clip-path:inset(0 0 0 50%);" />
+        <div class="wipe-divider" style="left:50%;"><div class="wipe-handle">⇆</div></div>
+        <div class="pane-hud">${buildHudHtml(c, false)}</div>
+        <div class="pane-hud right">${buildHudHtml(c, true)}</div>
+      </div>`;
+    const box = body.querySelector(".feed-wipe-box");
+    const imgL = box.querySelector(".fw-left");
+    const imgR = box.querySelector(".fw-right");
+    const divEl = box.querySelector(".wipe-divider");
+    const setRatio = (clientX) => {
+      const rect = box.getBoundingClientRect();
+      localRatio = Math.min(0.98, Math.max(0.02, (clientX - rect.left) / Math.max(rect.width, 1)));
+      const pct = (localRatio * 100).toFixed(2);
+      imgL.style.clipPath = `inset(0 ${(100 - localRatio * 100).toFixed(2)}% 0 0)`;
+      imgR.style.clipPath = `inset(0 0 0 ${pct}%)`;
+      divEl.style.left = `${pct}%`;
+    };
+    let draggingWipe = false;
+    box.addEventListener("pointerdown", (e) => {
+      draggingWipe = true;
+      box.setPointerCapture(e.pointerId);
+      setRatio(e.clientX);
+    });
+    box.addEventListener("pointermove", (e) => {
+      if (draggingWipe) setRatio(e.clientX);
+    });
+    box.addEventListener("pointerup", () => { draggingWipe = false; });
+    box.addEventListener("pointercancel", () => { draggingWipe = false; });
+  } else {
+    let cardOn = true;
+    body.innerHTML = `
+      <div class="feed-blink-box" title="클릭/탭하여 OFF ↔ ON 전환">
+        <img class="fb-img" src="${c.onImg}" alt="${c.title} Toggle" />
+        <div class="pane-hud fb-hud">${buildHudHtml(c, true)}</div>
+      </div>`;
+    const box = body.querySelector(".feed-blink-box");
+    const img = box.querySelector(".fb-img");
+    const hud = box.querySelector(".fb-hud");
+    box.addEventListener("click", () => {
+      cardOn = !cardOn;
+      img.src = cardOn ? c.onImg : c.offImg;
+      hud.innerHTML = buildHudHtml(c, cardOn);
+    });
+  }
+}
+
+function appendCycleCards(cycleNum, filtered) {
+  if (cycleNum > 1) {
+    const div = document.createElement("div");
+    div.className = "feed-cycle-divider";
+    div.textContent = `Cycle #${cycleNum} · 01~07 무한 반복 탐색 (∞)`;
+    feedStream.appendChild(div);
+  }
+  filtered.forEach(({ c, idx }) => {
+    const pf = findPerfFeature(c.perfTier, c.perfKey);
+    const diffText = pf.gpu_diff_ms !== undefined ? `GPU ${pf.gpu_diff_ms >= 0 ? "+" : ""}${pf.gpu_diff_ms.toFixed(3)}ms` : "";
+    const card = document.createElement("article");
+    card.className = "feed-card" + (cycleNum === 1 && idx === activeCaseIdx ? " in-view" : "");
+    card.dataset.caseIdx = String(idx);
+    card.dataset.caseId = c.id;
+    card.dataset.cycle = String(cycleNum);
+    card.innerHTML = `
+      <div class="feed-card-head">
+        <div class="feed-card-title-group">
+          <span class="demo-idx">${c.idx}</span>
+          <span class="feed-card-title">${c.title}</span>
+          <span class="badge-feat ${c.badgeClass}">${c.rendererLabel}</span>
+          <span class="badge-feat">${c.refTag}</span>
+          <span class="badge-speed">${diffText}</span>
+        </div>
+        <div class="feed-card-actions">
+          <div class="card-mode-pill">
+            <button class="card-mode-btn ${viewMode === "side" ? "active" : ""}" data-cmode="side">나란히</button>
+            <button class="card-mode-btn ${viewMode === "wipe" ? "active" : ""}" data-cmode="wipe">커튼</button>
+            <button class="card-mode-btn ${viewMode === "blink" ? "active" : ""}" data-cmode="blink">토글</button>
+          </div>
+        </div>
+      </div>
+      <div class="feed-card-body"></div>
+      <div class="feed-card-foot">
+        <div class="feed-card-summary"><strong>구성:</strong> ${c.summary}</div>
+        <div class="feed-card-links">
+          <a class="feed-link-btn" href="${c.offImg}" target="_blank" rel="noopener">OFF 원본 ↗</a>
+          <a class="feed-link-btn" href="${c.onImg}" target="_blank" rel="noopener">ON 원본 ↗</a>
+        </div>
+      </div>`;
+
+    card.querySelectorAll(".card-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => updateCardBodyMode(card, c, btn.dataset.cmode));
+    });
+    updateCardBodyMode(card, c, viewMode);
+    feedStream.appendChild(card);
+    spyObserver.observe(card);
+  });
+}
+
+function rebuildFeed() {
+  spyObserver.disconnect();
+  feedStream.innerHTML = "";
+  loadedCycles = 0;
+  feedWrap.scrollTop = 0;
+  const filtered = getFilteredCases();
+  if (filtered.length === 0) {
+    feedStream.innerHTML = `<div class="feed-empty">검색/필터 조건과 일치하는 쇼케이스 케이스가 없습니다.</div>`;
+    updateFeedSentinelText(0);
+    return;
+  }
+  loadedCycles = 1;
+  appendCycleCards(1, filtered);
+  updateFeedSentinelText(filtered.length);
+  updateTopStatusBadge();
+}
+
+function refreshFeedCardModes() {
+  document.querySelectorAll(".feed-card").forEach((card) => {
+    const idx = parseInt(card.dataset.caseIdx || "0", 10);
+    if (CASES[idx]) updateCardBodyMode(card, CASES[idx], viewMode);
+  });
+}
+
+function updateTopStatusBadge() {
+  const cur = CASES[activeCaseIdx] || CASES[0];
+  const badge = document.getElementById("centerStatusBadge");
+  if (!badge) return;
+  if (layoutMode === "feed") {
+    badge.textContent = `${cur.idx}. ${cur.refTag} · Cycle #${Math.max(1, loadedCycles)} · 엔진 수정 0건`;
+  } else {
+    badge.textContent = `단일 포커스 · 엔진 코어 수정 0건`;
+  }
+}
+
+// ============================================================================
+// Single Focus Stage Engine (Original 100dvh Zoom/Pan Cross-Compare)
+// ============================================================================
+function applyTransform() {
+  const t = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+  ["imgLeft", "imgRight", "wipeImgLeft", "wipeImgRight", "imgBlink"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.style.transform = t;
+  });
+  document.getElementById("btnZoomReset").textContent = `${Math.round(zoom * 100)}%`;
+}
+
+function updateWipeClip() {
+  const pct = (wipeRatio * 100).toFixed(2);
+  document.getElementById("wipeImgLeft").style.clipPath = `inset(0 ${(100 - wipeRatio * 100).toFixed(2)}% 0 0)`;
+  document.getElementById("wipeImgRight").style.clipPath = `inset(0 0 0 ${pct}%)`;
+  document.getElementById("wipeDivider").style.left = `${pct}%`;
+}
+
+function renderSingleStage() {
+  const leftOpt = getOpt(leftOptId);
+  const rightOpt = getOpt(rightOptId);
+  const curCase = CASES[activeCaseIdx] || CASES[0];
+
+  document.getElementById("selectLeft").value = leftOpt.id;
+  document.getElementById("selectRight").value = rightOpt.id;
+
+  document.getElementById("imgLeft").src = leftOpt.img;
+  document.getElementById("imgRight").src = rightOpt.img;
+  document.getElementById("wipeImgLeft").src = leftOpt.img;
+  document.getElementById("wipeImgRight").src = rightOpt.img;
+
+  document.getElementById("hudLeft").innerHTML = buildHudHtml(leftOpt.c, leftOpt.isOn);
+  document.getElementById("hudRight").innerHTML = buildHudHtml(rightOpt.c, rightOpt.isOn);
+  document.getElementById("wipeHudLeft").innerHTML = buildHudHtml(leftOpt.c, leftOpt.isOn);
+  document.getElementById("wipeHudRight").innerHTML = buildHudHtml(rightOpt.c, rightOpt.isOn);
+
+  const blinkOpt = blinkIsOn ? rightOpt : leftOpt;
+  document.getElementById("imgBlink").src = blinkOpt.img;
+  document.getElementById("hudBlink").innerHTML = buildHudHtml(blinkOpt.c, blinkOpt.isOn);
+
+  const pfRight = findPerfFeature(rightOpt.c.perfTier, rightOpt.isOn ? rightOpt.c.perfKey : "00_baseline_off");
+  const passCount = (pfRight.passes && pfRight.passes.length) ? pfRight.passes.length : (rightOpt.c.renderer === "gl_compatibility" ? 1 : 0);
+  document.getElementById("centerBanner").textContent =
+    `${curCase.idx}. ${curCase.title} · GPU Diff +${(pfRight.gpu_diff_ms || 0).toFixed(3)} ms (+${(pfRight.gpu_diff_pct || 0).toFixed(1)}%) · ${passCount} Pass(es) · Engine Core Edits: 0`;
+
+  document.getElementById("bottomDesc").innerHTML = `<strong>${curCase.idx}. ${curCase.title}</strong> <span style="color:var(--accent);font-weight:700;">[${curCase.refTag}]</span> — ${curCase.summary}`;
+
+  document.getElementById("sideGrid").classList.toggle("hidden", viewMode !== "side");
+  document.getElementById("wipeStage").classList.toggle("hidden", viewMode !== "wipe");
+  document.getElementById("blinkGrid").classList.toggle("hidden", viewMode !== "blink");
+
+  updateWipeClip();
+  applyTransform();
+}
+
+function applyLayoutVisibility() {
+  const isFeed = layoutMode === "feed";
+  document.getElementById("feedWrap").classList.toggle("hidden", !isFeed);
+  document.getElementById("singleStageWrap").classList.toggle("hidden", isFeed);
+  document.getElementById("enginePickers").classList.toggle("hidden", isFeed);
+  document.getElementById("btnZoomReset").classList.toggle("hidden", isFeed);
+  document.getElementById("btnInfiniteLoop").classList.toggle("hidden", !isFeed);
+  document.getElementById("btnScrollTop").classList.toggle("hidden", !isFeed);
+  updateTopStatusBadge();
+  if (isFeed) {
+    if (feedStream.children.length === 0) rebuildFeed();
+  } else {
+    renderSingleStage();
+  }
+  renderSidebar();
+}
+
+function selectCase(idx) {
+  activeCaseIdx = ((idx % CASES.length) + CASES.length) % CASES.length;
+  const c = CASES[activeCaseIdx];
+  leftOptId = `${c.id}:off`;
+  rightOptId = `${c.id}:on`;
+  document.getElementById("sidebar").classList.remove("open");
+  if (layoutMode === "feed") {
+    const targetCard = feedStream.querySelector(`.feed-card[data-cycle="1"][data-case-idx="${activeCaseIdx}"]`)
+      || feedStream.querySelector(`.feed-card[data-case-idx="${activeCaseIdx}"]`);
+    if (targetCard) {
+      targetCard.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    renderSidebar();
+    updateTopStatusBadge();
+  } else {
+    renderSingleStage();
+    renderSidebar();
+  }
+}
+
+function renderPerfDashboard() {
+  const desk = perfData.desktop || { features: [] };
+  const mob = perfData.mobile || { features: [] };
+  const comp = perfData.compat || { features: [] };
+  document.getElementById("perfAdapter").textContent = desk.adapter || "RTX 4070 Laptop GPU";
+
+  const dCin = findPerfFeature("desktop", "06_cinematic_stack");
+  const mCin = findPerfFeature("mobile", "06_cinematic_stack");
+  const dFull = findPerfFeature("desktop", "07_full_all_on");
+  const mFull = findPerfFeature("mobile", "07_full_all_on");
+  const savingsPct = dCin.gpu_diff_ms > 0 ? ((1.0 - mCin.gpu_diff_ms / dCin.gpu_diff_ms) * 100.0) : 0;
+
+  document.getElementById("kpiGrid").innerHTML = `
+    <div class="kpi-card">
+      <div class="kpi-label">PC Desktop Cinematic Diff</div>
+      <div class="kpi-val" style="color:var(--blue);">+${(dCin.gpu_diff_ms || 0).toFixed(3)} ms</div>
+      <div class="kpi-sub">Total ${(dCin.gpu_avg_ms || 0).toFixed(3)} ms (예산 2.2 ms 대비 ${(100 * (dCin.gpu_avg_ms || 0) / 2.2).toFixed(0)}%)</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Forward Mobile Cinematic Diff</div>
+      <div class="kpi-val" style="color:var(--mobile);">+${(mCin.gpu_diff_ms || 0).toFixed(3)} ms</div>
+      <div class="kpi-sub">Total ${(mCin.gpu_avg_ms || 0).toFixed(3)} ms (예산 1.8 ms 대비 ${(100 * (mCin.gpu_avg_ms || 0) / 1.8).toFixed(0)}%)</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Mobile 스케일링 절감률 (vs PC)</div>
+      <div class="kpi-val" style="color:var(--good);">-${savingsPct.toFixed(1)}%</div>
+      <div class="kpi-sub">Full ALL ON: PC +${(dFull.gpu_diff_ms || 0).toFixed(3)}ms vs Mobile +${(mFull.gpu_diff_ms || 0).toFixed(3)}ms</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">엔진 코어 변경 (Zone A)</div>
+      <div class="kpi-val" style="color:var(--accent);">0 건</div>
+      <div class="kpi-sub">공식 Godot 4.7.2 바이너리 무수정 드롭인 호환</div>
+    </div>`;
+
+  const activeFeatures = (desk.features || []).filter((f) => f.key !== "00_baseline_off");
+  const maxDiff = Math.max(0.2, ...activeFeatures.map((f) => {
+    const mf = findPerfFeature("mobile", f.key);
+    return Math.max(f.gpu_diff_ms || 0, mf.gpu_diff_ms || 0);
+  }));
+
+  const barsEl = document.getElementById("perfBars");
+  barsEl.innerHTML = "";
+  activeFeatures.forEach((df) => {
+    const mf = findPerfFeature("mobile", df.key);
+    const cf = findPerfFeature("compat", df.key);
+    const dw = Math.max(2, ((df.gpu_diff_ms || 0) / maxDiff) * 100);
+    const mw = Math.max(2, ((mf.gpu_diff_ms || 0) / maxDiff) * 100);
+    const cw = Math.max(2, ((cf.gpu_diff_ms || 0) / maxDiff) * 100);
+
+    const row = document.createElement("div");
+    row.className = "bar-row";
+    row.innerHTML = `
+      <div class="bar-label">${df.label}<small>${(df.passes || []).join(" → ") || "1-pass Overlay"}</small></div>
+      <div class="bar-tracks">
+        <div class="bar-track">
+          <div class="bar-fill" style="width:${dw.toFixed(1)}%;background:var(--blue);"></div>
+          <span class="bar-val" style="color:var(--blue);">PC +${(df.gpu_diff_ms || 0).toFixed(3)} ms (${(df.gpu_avg_ms || 0).toFixed(3)} ms)</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" style="width:${mw.toFixed(1)}%;background:var(--mobile);"></div>
+          <span class="bar-val" style="color:var(--mobile);">Mobile +${(mf.gpu_diff_ms || 0).toFixed(3)} ms (${(mf.gpu_avg_ms || 0).toFixed(3)} ms)</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" style="width:${cw.toFixed(1)}%;background:var(--gles);"></div>
+          <span class="bar-val" style="color:var(--gles);">GLES3 +${(cf.gpu_diff_ms || 0).toFixed(3)} ms (${(cf.gpu_avg_ms || 0).toFixed(3)} ms)</span>
+        </div>
+      </div>`;
+    barsEl.appendChild(row);
+  });
+
+  const tableEl = document.getElementById("perfTable");
+  let html = `
+    <thead>
+      <tr>
+        <th>기능 구성</th>
+        <th>PC GPU (p95)</th>
+        <th>PC On/Off Diff</th>
+        <th>PC CPU Diff</th>
+        <th>PC VRAM Diff</th>
+        <th>Mobile GPU (p95)</th>
+        <th>Mobile On/Off Diff</th>
+        <th>Mobile VRAM Diff</th>
+        <th>GLES3 GPU Diff</th>
+      </tr>
+    </thead><tbody>`;
+
+  (desk.features || []).forEach((df) => {
+    const mf = findPerfFeature("mobile", df.key);
+    const cf = findPerfFeature("compat", df.key);
+    html += `
+      <tr>
+        <td><strong>${df.label}</strong></td>
+        <td>${df.gpu_avg_ms.toFixed(3)} (${(df.gpu_p95_ms || 0).toFixed(3)})</td>
+        <td class="diff-pos">${df.gpu_diff_ms >= 0 ? "+" : ""}${df.gpu_diff_ms.toFixed(3)} ms (+${df.gpu_diff_pct.toFixed(1)}%)</td>
+        <td>${df.cpu_diff_ms >= 0 ? "+" : ""}${df.cpu_diff_ms.toFixed(3)} ms</td>
+        <td>${df.vram_diff_mb >= 0 ? "+" : ""}${df.vram_diff_mb.toFixed(2)} MB</td>
+        <td>${(mf.gpu_avg_ms || 0).toFixed(3)} (${(mf.gpu_p95_ms || 0).toFixed(3)})</td>
+        <td class="diff-mob">${(mf.gpu_diff_ms || 0) >= 0 ? "+" : ""}${(mf.gpu_diff_ms || 0).toFixed(3)} ms (+${(mf.gpu_diff_pct || 0).toFixed(1)}%)</td>
+        <td>${(mf.vram_diff_mb || 0) >= 0 ? "+" : ""}${(mf.vram_diff_mb || 0).toFixed(2)} MB</td>
+        <td>+${(cf.gpu_diff_ms || 0).toFixed(3)} ms</td>
+      </tr>`;
+  });
+  html += "</tbody>";
+  tableEl.innerHTML = html;
+}
+
+// Event Wiring
+document.getElementById("tabVisual").addEventListener("click", () => {
+  document.getElementById("tabVisual").classList.add("active");
+  document.getElementById("tabPerf").classList.remove("active");
+  document.getElementById("visualArea").classList.remove("hidden");
+  document.getElementById("compareBar").classList.remove("hidden");
+  document.getElementById("viewModeGroup").classList.remove("hidden");
+  document.getElementById("layoutModeGroup").classList.remove("hidden");
+  document.getElementById("perfArea").classList.add("hidden");
+});
+document.getElementById("tabPerf").addEventListener("click", () => {
+  document.getElementById("tabPerf").classList.add("active");
+  document.getElementById("tabVisual").classList.remove("active");
+  document.getElementById("visualArea").classList.add("hidden");
+  document.getElementById("compareBar").classList.add("hidden");
+  document.getElementById("viewModeGroup").classList.add("hidden");
+  document.getElementById("layoutModeGroup").classList.add("hidden");
+  document.getElementById("perfArea").classList.remove("hidden");
+});
+
+document.querySelectorAll("#layoutModeGroup .pill-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#layoutModeGroup .pill-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    layoutMode = btn.dataset.layout;
+    applyLayoutVisibility();
+  });
+});
+
+document.querySelectorAll("#viewModeGroup .pill-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#viewModeGroup .pill-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    viewMode = btn.dataset.mode;
+    if (layoutMode === "feed") {
+      refreshFeedCardModes();
+    } else {
+      renderSingleStage();
+    }
+  });
+});
+
+document.querySelectorAll("#catChips .preset-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    document.querySelectorAll("#catChips .preset-chip").forEach((c) => c.classList.remove("active"));
+    chip.classList.add("active");
+    activeCat = chip.dataset.cat;
+    renderSidebar();
+    if (layoutMode === "feed") rebuildFeed();
+  });
+});
+
+document.getElementById("searchInput").addEventListener("input", (e) => {
+  searchQuery = e.target.value;
+  renderSidebar();
+  if (layoutMode === "feed") rebuildFeed();
+});
+
+document.getElementById("btnInfiniteLoop").addEventListener("click", (e) => {
+  infiniteLoop = !infiniteLoop;
+  e.currentTarget.classList.toggle("active", infiniteLoop);
+  e.currentTarget.textContent = infiniteLoop ? "무한 루프 ∞: ON" : "무한 루프 ∞: OFF";
+  updateFeedSentinelText(getFilteredCases().length);
+});
+
+document.getElementById("btnScrollTop").addEventListener("click", () => {
+  feedWrap.scrollTo({ top: 0, behavior: "smooth" });
+});
+
+feedWrap.addEventListener("scroll", () => {
+  if (layoutMode !== "feed" || !infiniteLoop) return;
+  if (feedWrap.scrollTop + feedWrap.clientHeight >= feedWrap.scrollHeight - 500) {
+    maybeAppendNextCycle();
+  }
+}, { passive: true });
+
+document.getElementById("selectLeft").addEventListener("change", (e) => { leftOptId = e.target.value; renderSingleStage(); });
+document.getElementById("selectRight").addEventListener("change", (e) => { rightOptId = e.target.value; renderSingleStage(); });
+
+document.getElementById("btnSidebar").addEventListener("click", () => {
+  document.getElementById("sidebar").classList.toggle("open");
+});
+document.getElementById("btnTheme").addEventListener("click", () => {
+  document.body.classList.toggle("light");
+});
+document.getElementById("btnZoomReset").addEventListener("click", () => {
+  zoom = 1.0; panX = 0; panY = 0; applyTransform();
+});
+
+// Synchronized Wheel Zoom + Drag Pan on Single Focus Panes
+let dragMode = null; // "pan" | "wipe"
+let dragStartX = 0, dragStartY = 0, startPanX = 0, startPanY = 0;
+
+["paneLeft", "paneRight", "paneBlink"].forEach((id) => {
+  const el = document.getElementById(id);
+  el.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    zoom = Math.min(6.0, Math.max(1.0, zoom * factor));
+    if (zoom <= 1.01) { zoom = 1.0; panX = 0; panY = 0; }
+    applyTransform();
+  }, { passive: false });
+
+  el.addEventListener("pointerdown", (e) => {
+    dragMode = "pan";
+    dragStartX = e.clientX; dragStartY = e.clientY;
+    startPanX = panX; startPanY = panY;
+  });
+});
+
+document.getElementById("paneBlink").addEventListener("click", (e) => {
+  if (Math.hypot(e.clientX - dragStartX, e.clientY - dragStartY) < 4) {
+    blinkIsOn = !blinkIsOn;
+    renderSingleStage();
+  }
+});
+
+const wipeStage = document.getElementById("wipeStage");
+wipeStage.addEventListener("pointerdown", (e) => {
+  dragMode = "wipe";
+  updateWipeFromClientX(e.clientX);
+});
+
+function updateWipeFromClientX(cx) {
+  const rect = wipeStage.getBoundingClientRect();
+  wipeRatio = Math.min(0.98, Math.max(0.02, (cx - rect.left) / Math.max(rect.width, 1)));
+  updateWipeClip();
+}
+
+window.addEventListener("pointermove", (e) => {
+  if (dragMode === "pan" && zoom > 1.0) {
+    panX = startPanX + (e.clientX - dragStartX);
+    panY = startPanY + (e.clientY - dragStartY);
+    applyTransform();
+  } else if (dragMode === "wipe") {
+    updateWipeFromClientX(e.clientX);
+  }
+});
+window.addEventListener("pointerup", () => { dragMode = null; });
+
+window.addEventListener("keydown", (e) => {
+  if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "SELECT")) return;
+  if (e.key === "ArrowRight") selectCase(activeCaseIdx + 1);
+  else if (e.key === "ArrowLeft") selectCase(activeCaseIdx - 1);
+  else if (e.key === "1") document.querySelector('[data-mode="side"]').click();
+  else if (e.key === "2") document.querySelector('[data-mode="wipe"]').click();
+  else if (e.key === "3") document.querySelector('[data-mode="blink"]').click();
+  else if (e.key === " " && layoutMode === "single") { e.preventDefault(); blinkIsOn = !blinkIsOn; renderSingleStage(); }
+  else if (e.key === "0" && layoutMode === "single") { zoom = 1.0; panX = 0; panY = 0; applyTransform(); }
+});
+
+populatePickers();
+rebuildFeed();
+applyLayoutVisibility();
+renderPerfDashboard();
+sentinelObserver.observe(feedSentinel);
+
+// Attempt live load of perf_summary.json when served over HTTP
+fetch("./perf_summary.json?v=6").then((r) => r.ok ? r.json() : null).then((json) => {
+  if (json && json.desktop && json.mobile) {
+    perfData = json;
+    if (layoutMode === "feed") refreshFeedCardModes();
+    else renderSingleStage();
+    renderSidebar();
+    renderPerfDashboard();
+  }
+}).catch(() => {});
+</script>
+</body>
+</html>

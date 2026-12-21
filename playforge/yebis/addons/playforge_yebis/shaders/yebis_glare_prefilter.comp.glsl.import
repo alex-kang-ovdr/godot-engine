@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cnl2lhtlrhxek"
+path="res://.godot/imported/yebis_glare_prefilter.comp.glsl-05332f0e0ba5366f614a315b157259be.res"
+
+[deps]
+
+source_file="res://addons/playforge_yebis/shaders/yebis_glare_prefilter.comp.glsl"
+dest_files=["res://.godot/imported/yebis_glare_prefilter.comp.glsl-05332f0e0ba5366f614a315b157259be.res"]
+
+[params]
+

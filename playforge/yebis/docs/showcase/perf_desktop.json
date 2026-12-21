@@ -1,0 +1,184 @@
+{
+	"adapter": "NVIDIA GeForce RTX 4070 Laptop GPU",
+	"engine": "Godot 4.7.2-stable",
+	"features": [
+		{
+			"cpu_avg_ms": 0.152,
+			"cpu_diff_ms": 0.0,
+			"cpu_p95_ms": 0.186,
+			"est_fps": 1703.9,
+			"gpu_avg_ms": 0.587,
+			"gpu_diff_ms": 0.0,
+			"gpu_diff_pct": 0.0,
+			"gpu_p50_ms": 0.586,
+			"gpu_p95_ms": 0.595,
+			"key": "00_baseline_off",
+			"label": "Baseline (YEBIS OFF)",
+			"passes": [
+				"yebis_bokeh_coc",
+				"yebis_bokeh_gather",
+				"yebis_histogram_ae",
+				"yebis_glare_pipeline",
+				"yebis_final_composite"
+			],
+			"vram_diff_mb": 0.0,
+			"vram_mb": 499.96,
+			"wall_avg_ms": 0.952
+		},
+		{
+			"cpu_avg_ms": 0.208,
+			"cpu_diff_ms": 0.057,
+			"cpu_p95_ms": 0.24,
+			"est_fps": 1542.9,
+			"gpu_avg_ms": 0.648,
+			"gpu_diff_ms": 0.061,
+			"gpu_diff_pct": 10.4,
+			"gpu_p50_ms": 0.648,
+			"gpu_p95_ms": 0.654,
+			"key": "01_composite_lut_lens",
+			"label": "Composite + ACES 2.0 + 2D Strip LUT + Optical Lens",
+			"passes": [
+				"yebis_final_composite"
+			],
+			"vram_diff_mb": 0.25,
+			"vram_mb": 500.21,
+			"wall_avg_ms": 1.055
+		},
+		{
+			"cpu_avg_ms": 0.262,
+			"cpu_diff_ms": 0.11,
+			"cpu_p95_ms": 0.293,
+			"est_fps": 1432.7,
+			"gpu_avg_ms": 0.698,
+			"gpu_diff_ms": 0.111,
+			"gpu_diff_pct": 18.9,
+			"gpu_p50_ms": 0.697,
+			"gpu_p95_ms": 0.705,
+			"key": "02_glare_flare",
+			"label": "HDR Optical Glare (Bloom + Star/Anamorphic + Ghost)",
+			"passes": [
+				"yebis_glare_pipeline",
+				"yebis_final_composite"
+			],
+			"vram_diff_mb": 0.25,
+			"vram_mb": 500.21,
+			"wall_avg_ms": 1.049
+		},
+		{
+			"cpu_avg_ms": 0.219,
+			"cpu_diff_ms": 0.067,
+			"cpu_p95_ms": 0.263,
+			"est_fps": 1177.8,
+			"gpu_avg_ms": 0.849,
+			"gpu_diff_ms": 0.262,
+			"gpu_diff_pct": 44.7,
+			"gpu_p50_ms": 0.848,
+			"gpu_p95_ms": 0.857,
+			"key": "03_bokeh_dof",
+			"label": "Physically-Based Bokeh DoF (N-Blade + Squeeze + Cat's Eye)",
+			"passes": [
+				"yebis_bokeh_coc",
+				"yebis_bokeh_gather",
+				"yebis_final_composite"
+			],
+			"vram_diff_mb": 0.25,
+			"vram_mb": 500.21,
+			"wall_avg_ms": 1.23
+		},
+		{
+			"cpu_avg_ms": 0.216,
+			"cpu_diff_ms": 0.064,
+			"cpu_p95_ms": 0.239,
+			"est_fps": 1629.3,
+			"gpu_avg_ms": 0.614,
+			"gpu_diff_ms": 0.027,
+			"gpu_diff_pct": 4.6,
+			"gpu_p50_ms": 0.613,
+			"gpu_p95_ms": 0.621,
+			"key": "04_exposure_local",
+			"label": "64-bin Histogram Auto Exposure + Local Exposure",
+			"passes": [
+				"yebis_histogram_ae",
+				"yebis_final_composite"
+			],
+			"vram_diff_mb": 0.25,
+			"vram_mb": 500.21,
+			"wall_avg_ms": 0.957
+		},
+		{
+			"cpu_avg_ms": 0.209,
+			"cpu_diff_ms": 0.057,
+			"cpu_p95_ms": 0.246,
+			"est_fps": 1492.6,
+			"gpu_avg_ms": 0.67,
+			"gpu_diff_ms": 0.083,
+			"gpu_diff_pct": 14.2,
+			"gpu_p50_ms": 0.675,
+			"gpu_p95_ms": 0.701,
+			"key": "05_motion_blur",
+			"label": "Motion Blur (Per-Object JFA / Camera Depth)",
+			"passes": [
+				"yebis_motion_blur",
+				"yebis_final_composite"
+			],
+			"vram_diff_mb": 4.0,
+			"vram_mb": 503.96,
+			"wall_avg_ms": 1.03
+		},
+		{
+			"cpu_avg_ms": 0.298,
+			"cpu_diff_ms": 0.146,
+			"cpu_p95_ms": 0.353,
+			"est_fps": 1105.7,
+			"gpu_avg_ms": 0.904,
+			"gpu_diff_ms": 0.318,
+			"gpu_diff_pct": 54.1,
+			"gpu_p50_ms": 0.904,
+			"gpu_p95_ms": 0.915,
+			"key": "06_cinematic_stack",
+			"label": "Cinematic Integrated Stack (Glare + Bokeh + AE + LUT + Lens)",
+			"passes": [
+				"yebis_bokeh_coc",
+				"yebis_bokeh_gather",
+				"yebis_histogram_ae",
+				"yebis_glare_pipeline",
+				"yebis_final_composite"
+			],
+			"vram_diff_mb": 4.0,
+			"vram_mb": 503.96,
+			"wall_avg_ms": 1.487
+		},
+		{
+			"cpu_avg_ms": 0.306,
+			"cpu_diff_ms": 0.155,
+			"cpu_p95_ms": 0.364,
+			"est_fps": 1039.1,
+			"gpu_avg_ms": 0.962,
+			"gpu_diff_ms": 0.376,
+			"gpu_diff_pct": 64.0,
+			"gpu_p50_ms": 0.958,
+			"gpu_p95_ms": 0.993,
+			"key": "07_full_all_on",
+			"label": "Full Stack ALL ON (Cinematic + Motion Blur)",
+			"passes": [
+				"yebis_motion_blur",
+				"yebis_bokeh_coc",
+				"yebis_bokeh_gather",
+				"yebis_histogram_ae",
+				"yebis_glare_pipeline",
+				"yebis_final_composite"
+			],
+			"vram_diff_mb": 4.0,
+			"vram_mb": 503.96,
+			"wall_avg_ms": 1.576
+		}
+	],
+	"note": "Measured on PC GPU with VSync disabled; Forward Mobile measures mobile render-path parity on desktop GPU.",
+	"rendering_method": "forward_plus",
+	"resolution": "1280x720",
+	"sample_frames": 60,
+	"scene_draw_calls": 166,
+	"scene_name": "01_cinematic (Grand Sunset Courtyard PBR)",
+	"scene_primitives": 163790,
+	"warmup_frames": 20
+}
