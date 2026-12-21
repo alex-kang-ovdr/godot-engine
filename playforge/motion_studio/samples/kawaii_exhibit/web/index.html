@@ -41,7 +41,7 @@
         <button id="fit" title="시점 초기화" aria-label="시점 초기화"><svg><use href="#i-fit"/></svg></button>
         <button id="full" title="화면 확대" aria-label="화면 확대"><svg><use href="#i-full"/></svg></button>
       </div>
-      <div class="caption"><strong id="actor">Miu</strong><span id="stats"></span></div>
+      <div class="caption"><strong id="actor">GrayChan</strong><span id="stats"></span></div>
       <span class="gesture">드래그 회전 · 스크롤 확대</span>
     </div>
     <div class="transport">
@@ -56,12 +56,16 @@
     </div>
   </section>
   <section class="panel" aria-label="테스트 설정">
+    <div class="cast" role="group" aria-label="설정 대상">
+      <button id="gray" aria-pressed="true">GrayChan</button>
+      <button id="kano" aria-pressed="false">Kano</button>
+      <label><input type="checkbox" id="compare" checked>나란히 보기</label>
+    </div>
     <div class="toolbar">
       <div class="pickers">
-        <label>동작<select id="motion"><option value="0">좌우 스윙</option><option value="1">제자리 달리기</option><option value="2">대기</option></select></label>
-        <label>체인<select id="chain"><option>트윈테일</option></select></label>
+        <label>동작<select id="motion"></select></label>
+        <label>체인<select id="chain"></select></label>
       </div>
-      <button id="example" hidden>내장 예제</button>
       <label class="power">물리<input type="checkbox" role="switch" id="physics" checked><span></span></label>
     </div>
     <div class="controls">
@@ -70,7 +74,9 @@
         <div id="ranges"></div>
       </div>
       <div class="views">
-        <div class="section-head"><h2><svg><use href="#i-eye"/></svg>디버그 표시</h2></div>
+        <div class="section-head"><h2><svg><use href="#i-eye"/></svg>디버그 표시</h2>
+          <label class="taper" title="선택한 체인의 캡슐 한쪽 반경을 65%로 조절합니다"><input type="checkbox" id="taper">Tapered Capsule</label>
+        </div>
         <div id="layers"></div>
         <div id="wind"></div>
       </div>

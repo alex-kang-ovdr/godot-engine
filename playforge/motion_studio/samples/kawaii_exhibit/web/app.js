@@ -56,10 +56,16 @@ for (const [id, title, color] of [
   label.innerHTML = '<input type="checkbox" id="' + id + '">' + title;
   $('layers').append(label);
 }
-for (const input of document.querySelectorAll('input[type=checkbox]')) {
+for (const input of document.querySelectorAll('#layers input, #physics')) {
   input.onchange = () => send('toggle', input.checked, input.id);
 }
-const motions = ['좌우 스윙', '제자리 달리기', '대기'];
+$('gray').onclick = () => send('character', 0);
+$('kano').onclick = () => send('character', 1);
+$('compare').onchange = () => send('compare', $('compare').checked);
+$('taper').onchange = () => {
+  send('taper', $('taper').checked);
+  if (!$('colliders').checked) $('colliders').click();
+};
 function setOptions(select, list, selected) {
   if (select.dataset.items !== JSON.stringify(list)) {
     select.replaceChildren(...list.map((label, i) => new Option(label, String(i))));
@@ -83,16 +89,22 @@ window.kawaiiReceive = raw => {
   $('fps').textContent = state.fps + ' FPS';
   if (state.values) {
     $('seek').max = state.duration - 1;
-    if (pendingName && !state.builtin) fileName = pendingName;
+    const custom = state.character === 2;
+    if (pendingName && custom) fileName = pendingName;
     pendingName = '';
-    $('actor').textContent = state.builtin ? 'Miu' : fileName;
+    $('actor').textContent = ['GrayChan', 'Kano', fileName][state.character];
+    $('gray').setAttribute('aria-pressed', String(state.character === 0));
+    $('kano').setAttribute('aria-pressed', String(state.character === 1));
+    $('compare').disabled = custom;
+    $('compare').checked = !custom && state.paired;
+    $('taper').disabled = state.taper < 0;
+    $('taper').checked = state.taper === 1;
     $('stats').textContent = state.names.length + ' 체인 · ' + state.bones + ' 본';
     $('speed').value = String(state.speed);
     if (state.speed === 0.25 || state.speed === 0.5) $('speed').value = String(state.speed).slice(1);
-    $('example').hidden = state.builtin;
-    setOptions($('motion'), state.builtin ? motions : [state.clip || '좌우 스윙'], state.motion);
-    $('motion').disabled = !state.builtin;
-    setOptions($('chain'), state.builtin ? ['트윈테일', '스커트'] : state.names, state.chain);
+    setOptions($('motion'), state.clips, state.motion);
+    $('motion').disabled = state.clips.length < 2;
+    setOptions($('chain'), state.names, state.chain);
     for (const [key, value] of Object.entries(state.values)) values[key](value);
     for (const [key, value] of Object.entries(state.options)) $(key).checked = value;
   }
@@ -101,6 +113,7 @@ window.kawaiiReceive = raw => {
   $('frame').value = String(state.frame + 1).padStart(3, '0') + ' / ' + (Number($('seek').max) + 1);
 };
 window.kawaiiError = message => {
+  if (!ready) return fail(message);
   pendingName = '';
   notify('모델을 열 수 없습니다. ' + message);
 };
@@ -112,7 +125,7 @@ window.kawaiiSave = text => {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };
 $('play').onclick = () => send('play', !playing);
-for (const action of ['restart', 'step', 'reset', 'save', 'example']) $(action).onclick = () => send(action);
+for (const action of ['restart', 'step', 'reset', 'save']) $(action).onclick = () => send(action);
 for (const key of ['speed', 'chain', 'motion']) $(key).onchange = () => send(key, Number($(key).value));
 $('fit').onclick = () => send('camera');
 $('full').onclick = () => {

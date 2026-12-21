@@ -2,6 +2,12 @@
 
 Godot 4.7.2용 독립 애드온이다. Motion Studio의 ODA 재생 화면에는 머리·골반을 따라가는 보조 본을 생성한다. 스킨이 있는 모델에서는 `Skeleton3D`에 모디파이어를 붙여 실제 본 자세를 바꾼다. NM과 ezCloth를 설치하지 않아도 동작한다.
 
+## GrayChan · Kano 샘플 맵
+
+[에셋과 Motion Studio 데이터 준비 방법](web/README.md)에 따라 두 모델을 가져온 뒤
+[Godot 장면](web/main.tscn)을 실행한다. 웹에서도 같은 장면의 상단 뷰포트와 하단 테스트 패널에서
+각 캐릭터의 물리 설정, 동작, 충돌체를 비교할 수 있다.
+
 ## 미리보기
 
 프로젝트 설정에서 **Motion Studio · Kawaii**를 활성화하고 **프로젝트 → 도구 → Kawaii Physics Preview**를 선택한다. 또는 `demo/kawaii.tscn`을 실행한다.

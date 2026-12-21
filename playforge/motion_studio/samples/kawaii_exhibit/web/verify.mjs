@@ -27,7 +27,9 @@ try {
   await page.goto(url.href, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('#loading').hidden &&
     Number(document.querySelector('#seek').value) > 0, null, { timeout: 60000 });
-  assert.match(await page.innerText('#stats'), /2 체인 · 44 본/);
+  assert.equal(await page.innerText('#actor'), 'GrayChan');
+  assert.match(await page.innerText('#stats'), /4 체인 · 41 본/);
+  assert.ok(await page.isChecked('#compare'));
   async function layout(width) {
     await page.waitForFunction(() => document.querySelector('#canvas').width === document.querySelector('#stage').clientWidth);
     const panel = await page.locator('.panel').boundingBox();
@@ -42,11 +44,27 @@ try {
   const frame = Number(await page.inputValue('#seek'));
   await page.click('#step');
   assert.equal(Number(await page.inputValue('#seek')), (frame + 1) % 240);
-  await page.selectOption('#chain', '1');
-  await page.selectOption('#motion', '1');
+  await page.selectOption('#motion', { label: 'Idle' });
+  await page.selectOption('#chain', { label: 'Skirt' });
+  await page.check('#taper');
+  assert.ok(await page.isChecked('#colliders'));
   await page.selectOption('#speed', '.5');
   await page.locator('#damping').fill('0.42');
   await page.locator('#windX').fill('0.3');
+  await page.click('#kano');
+  assert.equal(await page.innerText('#actor'), 'Kano');
+  assert.equal(await page.locator('#motion option:checked').innerText(), 'Run');
+  assert.equal(await page.inputValue('#windX'), '0');
+  assert.match(await page.innerText('#stats'), /4 체인/);
+  console.log('PASS Kano', await page.innerText('#stats'));
+  await page.uncheck('#compare');
+  await page.selectOption('#chain', { label: 'BeltAndRibbons' });
+  await page.locator('#damping').fill('0.31');
+  await page.click('#gray');
+  await page.check('#compare');
+  await page.selectOption('#chain', { label: 'Skirt' });
+  assert.equal(await page.inputValue('#damping'), '0.42');
+  assert.ok(await page.isChecked('#taper'));
   const overlays = ['colliders', 'constraints', 'bones', 'angles', 'forces', 'reference'];
   for (const id of overlays) await page.locator('#' + id).check();
   for (const enabled of [false, true]) {
@@ -60,17 +78,20 @@ try {
   const download = page.waitForEvent('download');
   await page.click('#save');
   const profile = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
-  assert.equal(profile.modifiers[1].damping, 0.42);
-  assert.equal(profile.modifiers[1].limits[0].type, 'TaperedCapsule');
+  const skirt = Object.values(profile.modifiers).find(m => m.name === 'Skirt');
+  assert.equal(skirt.damping, 0.42);
+  assert.equal(skirt.limits[0].type, 'TaperedCapsule');
+  assert.ok(skirt.limits[0].radius0 > skirt.limits[0].radius1);
   await page.click('#reset');
-  assert.equal(await page.inputValue('#damping'), '0.1');
+  assert.equal(await page.inputValue('#damping'), '0.15');
+  assert.ok(!await page.isChecked('#taper'));
   for (const id of overlays) await page.locator('#' + id).uncheck();
   if (files.length) {
     await page.locator('#files').setInputFiles(files);
-    await page.waitForSelector('#example:visible');
+    await page.waitForFunction(() => document.querySelector('#compare').disabled);
     console.log('PASS GLB + JSON', await page.innerText('#stats'));
-    await page.click('#example');
-    assert.equal(await page.innerText('#actor'), 'Miu');
+    await page.click('#gray');
+    assert.equal(await page.innerText('#actor'), 'GrayChan');
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await layout(390);

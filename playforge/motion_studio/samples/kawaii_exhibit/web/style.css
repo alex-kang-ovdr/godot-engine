@@ -56,9 +56,14 @@ input[type=range]::-moz-range-thumb{height:9px;width:9px;border:2px solid var(--
 .panel{margin-top:14px}
 .toolbar{padding:14px 23px;border-bottom:1px solid var(--edge);gap:16px}
 .pickers{gap:26px;min-width:0}
+.cast{display:flex;align-items:center;gap:6px;padding:10px clamp(12px,2vw,23px);border-bottom:1px solid var(--edge)}
+.cast button{font-weight:650;font-size:13px;min-width:84px}
+.cast button[aria-pressed=true]{background:#383454;color:#ded5ff;border-color:#a698ff}
+.cast label{display:flex;align-items:center;gap:6px;margin-left:auto;cursor:pointer;font-size:12px;white-space:nowrap}
+.cast input{width:16px;height:16px}
+@media(max-width:400px){.cast button{min-width:0;padding:0 9px}.cast label{gap:2px}}
 .pickers label{font-size:13px;font-weight:600;gap:12px;white-space:nowrap;min-width:0;color:var(--muted)}
 .pickers select{min-width:132px;color:var(--text);font-weight:500}
-#example{margin-left:auto}
 .power{font-weight:650;gap:10px;cursor:pointer;white-space:nowrap}
 .power input{position:absolute;opacity:0;width:1px}
 .power span{background:#444d61;width:39px;height:23px;border-radius:15px;padding:3px}
@@ -83,6 +88,8 @@ h2 svg{color:var(--purple)}
 #layers label:has(:checked){background:#292944;color:#fff;border-color:#796cae}
 #layers input:checked{background:var(--key);border-color:var(--key);box-shadow:0 0 8px color-mix(in srgb,var(--key) 36%,transparent)}
 #wind{margin-top:12px}
+.taper{display:flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;color:#d9ceff}
+.taper:has(:disabled){opacity:.55;cursor:default}
 #wind input{--purple:var(--mint)}
 footer{font-size:12px;color:#8794af;padding:13px 4px 18px}
 footer a{color:inherit;text-decoration:none}
@@ -102,7 +109,7 @@ body:has(.expanded){overflow:hidden}
  .controls{display:block}
  .views{border-left:0;border-top:1px solid var(--edge)}
  .brand span,.gesture{display:none}
- .stage{height:44svh;min-height:290px}
+ .stage{height:min(44svh,95vw);min-height:290px}
  #layers label{min-height:37px}
  .toolbar,.pickers{gap:12px}
  .pickers label{gap:7px}
@@ -142,5 +149,4 @@ body:has(.expanded){overflow:hidden}
  .range{grid-template-columns:68px 1fr 54px;gap:11px}
  .section-head{margin-bottom:7px}
  h2{font-size:14px}
- #example{order:3;min-height:32px;font-size:11px}
 }
