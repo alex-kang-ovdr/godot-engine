@@ -1,7 +1,7 @@
 extends Node3D
 
-const SparrowRuntime = preload("../runtime/sparrow_rogue.gd")
-const ClothHistory = preload("../runtime/cloth_history.gd")
+const SparrowRuntime = preload("res://scripts/sparrow_rogue.gd")
+const ClothHistory = preload("res://addons/motion_studio_ezcloth/runtime/cloth_history.gd")
 const ParagonLib = preload("res://addons/paragon_materials/runtime/paragon_material_library.gd")
 const ParagonStudioEnv = preload("res://addons/paragon_materials/runtime/paragon_studio_env.gd")
 

@@ -1,7 +1,7 @@
 extends Node3D
 
 const Subject := preload("subject.gd")
-const Profile := preload("../runtime/kawaii_profile.gd")
+const Profile := preload("res://addons/motion_studio_kawaii/runtime/kawaii_profile.gd")
 const SAMPLE_DIR := "res://local/kawaii"
 const FIELDS := {
 	"damping": ["Damping", "damping", 0.01],

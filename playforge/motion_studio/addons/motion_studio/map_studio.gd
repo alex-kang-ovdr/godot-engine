@@ -11,7 +11,7 @@ const HatInspectorDocks = preload("hat_inspector_docks.gd")
 const HatLiveLinkClient = preload("hat_live_link_client.gd")
 const RuntimeLinkMatcher = preload("res://addons/motion_studio/runtime/runtime_link_matcher.gd")
 const PieLiveLink = preload("res://addons/motion_studio/runtime/pie_live_link.gd")
-const KawaiiModScript = preload("res://addons/motion_studio/runtime/kawaii_physics_modifier.gd")
+const ExtRegistry = preload("res://addons/motion_studio/runtime/motion_extension_registry.gd")
 const DocSyncClass = preload("document_sync.gd")
 
 var history := History.new()
@@ -520,7 +520,7 @@ func _ready():
 	right_tabs.add_child(hat_docks.active_nodes_panel)
 	right_tabs.add_child(hat_docks.events_panel)
 	right_tabs.add_child(hat_docks.variables_panel)
-	right_tabs.add_child(hat_docks.kawaii_panel)
+	hat_docks.mount_extension_panels(right_tabs, self)
 	right_tabs.tab_changed.connect(func(_idx: int):
 		if is_instance_valid(hat_docks):
 			hat_docks.refresh_static()
@@ -3253,7 +3253,7 @@ func get_active_kawaii_modifier() -> Node:
 	if not is_instance_valid(rig):
 		return null
 	for child in rig.get_children():
-		if child.get_script() == KawaiiModScript or child.has_method("get_debug_chain_info"):
+		if child.has_method("get_debug_chain_info"):
 			return child
 	return null
 
@@ -3266,7 +3266,9 @@ func ensure_kawaii_modifier() -> Node:
 	var rig := builder.actor.get_node_or_null(builder.skeleton_path) as Skeleton3D
 	if not is_instance_valid(rig):
 		return null
-	var kmod: Node = KawaiiModScript.new()
+	var kmod: Node = ExtRegistry.create_skeleton_modifier("KawaiiPhysics")
+	if not is_instance_valid(kmod):
+		return null
 	kmod.name = "KawaiiPhysicsModifier"
 	rig.add_child(kmod)
 	return kmod
@@ -3274,7 +3276,7 @@ func ensure_kawaii_modifier() -> Node:
 func attach_kawaii_modifiers_from_json(json_path: String) -> Dictionary:
 	var kmod: Node = ensure_kawaii_modifier()
 	if not is_instance_valid(kmod):
-		return {"ok": false, "error": "No active Skeleton3D"}
+		return {"ok": false, "error": "motion_studio_kawaii addon not enabled or no active Skeleton3D"}
 	var res: Dictionary = kmod.call("load_from_json_file", json_path)
 	# The same file may carry typed NM records; hand it to the actor's modifier stack too.
 	if res.get("ok", false) and builder.actor.has_method("load_modifier_document"):
@@ -3287,18 +3289,18 @@ func attach_kawaii_modifiers_from_json(json_path: String) -> Dictionary:
 	if hat_camera != null:
 		hat_camera.visual_dirty = true
 	if hat_docks != null:
-		hat_docks.refresh_kawaii_inspector()
+		hat_docks.refresh_extension_panels()
 	return res
 
 func attach_kawaii_modifiers_from_glb(glb_path: String) -> Dictionary:
 	var kmod: Node = ensure_kawaii_modifier()
 	if not is_instance_valid(kmod):
-		return {"ok": false, "error": "No active Skeleton3D"}
+		return {"ok": false, "error": "motion_studio_kawaii addon not enabled or no active Skeleton3D"}
 	var res: Dictionary = kmod.call("load_from_glb_extras", glb_path)
 	if hat_camera != null:
 		hat_camera.visual_dirty = true
 	if hat_docks != null:
-		hat_docks.refresh_kawaii_inspector()
+		hat_docks.refresh_extension_panels()
 	return res
 
 func dispatch(name: String, args: Dictionary) -> Dictionary:

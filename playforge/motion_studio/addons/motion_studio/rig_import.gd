@@ -3,7 +3,7 @@ extends RefCounted
 
 const EXTENSION := "res://addons/motion_studio/native/motion_rig.gdextension"
 const PROFILE = preload("res://addons/motion_studio/runtime/physics_profile.gd")
-const KAWAII_CODEC = preload("res://addons/motion_studio/runtime/kawaii_modifiers_codec.gd")
+const ExtRegistry = preload("res://addons/motion_studio/runtime/motion_extension_registry.gd")
 const DIRECTORY := "res://characters/ImportedRigs/"
 const INPUTS := ["PhysicsProfile.json","ProfileRig.csv","ProfileDynamics.csv","ProfilePose.csv"]
 
@@ -83,13 +83,14 @@ static func load_skinned_glb(glb_path: String) -> Dictionary:
 	var skels := scene.find_children("*", "Skeleton3D", true, false)
 	var skel: Skeleton3D = skels[0] as Skeleton3D if not skels.is_empty() else null
 	var meshes := scene.find_children("*", "MeshInstance3D", true, false)
-	var glb_chains: Dictionary = KAWAII_CODEC.extract_glb_kawaii_chains(glb_path)
-	return {
+	var out := {
 		"ok": true,
 		"scene": scene,
 		"skeleton": skel,
 		"meshes": meshes,
-		"modifiers": glb_chains.get("modifiers", []),
-		"extras": glb_chains.get("extras", {}),
+		"modifiers": [],
+		"extras": {},
 		"error": "",
 	}
+	ExtRegistry.run_rig_import_hooks(glb_path, out)
+	return out

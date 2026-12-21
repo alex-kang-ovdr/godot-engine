@@ -2,8 +2,8 @@ extends SceneTree
 
 # Exercise the import contract with a known rigid transform, independently
 # of the UE installation and of any particular AnimSequence selection.
-const Actor = preload("../runtime/paragon_ten.gd")
-const Motion = preload("../runtime/paragon_motion.gd")
+const Actor = preload("res://scripts/paragon_ten.gd")
+const Motion = preload("res://scripts/paragon_motion.gd")
 const CATALOG := "res://local/paragon_characters/catalog.json"
 
 func _initialize() -> void:

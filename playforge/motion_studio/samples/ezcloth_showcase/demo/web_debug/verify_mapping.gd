@@ -1,7 +1,7 @@
 extends SceneTree
 
 const Live = preload("live_solver.gd")
-const Binding = preload("../../runtime/binding.gd")
+const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
 const CapeSkin = preload("cape_skin.gd")
 const IDS := ["sparrow_rogue", "countess_shogun", "countess_default", "gideon_default", "sparrow_default"]
 const FRAMES := 45

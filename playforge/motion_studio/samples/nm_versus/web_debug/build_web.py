@@ -326,7 +326,7 @@ def export_godot_web() -> None:
 
 [application]
 config/name="MotionStudio-WebViewer"
-run/main_scene="res://addons/motion_studio_nm/demo/web_viewer.tscn"
+run/main_scene="res://web_viewer.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
 [display]

@@ -1,6 +1,6 @@
 extends SceneTree
 
-const SparrowRuntime = preload("res://addons/motion_studio_ezcloth/runtime/sparrow_rogue.gd")
+const SparrowRuntime = preload("res://scripts/sparrow_rogue.gd")
 const ClothHistory = preload("res://addons/motion_studio_ezcloth/runtime/cloth_history.gd")
 const ParagonLib = preload("res://addons/paragon_materials/runtime/paragon_material_library.gd")
 

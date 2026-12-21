@@ -4,7 +4,7 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
-	var demo = load("res://addons/motion_studio_kawaii/demo/kawaii.tscn").instantiate()
+	var demo = load("res://demo/kawaii.tscn").instantiate()
 	root.add_child(demo)
 	demo.set_physics_process(false)
 	await process_frame

@@ -440,7 +440,7 @@ func load_modifier_document(doc: Dictionary) -> Dictionary:
 		return parsed
 	modifier_document = doc.duplicate(true)
 	if not parsed.modifiers.is_empty():
-		for k in _kawaii_nodes():
+		for k in _skeleton_modifier_nodes():
 			k.set_modifiers(parsed.modifiers)
 	_notify_modifier_state()
 	return parsed
@@ -448,7 +448,7 @@ func load_modifier_document(doc: Dictionary) -> Dictionary:
 func modifier_state_name() -> String:
 	return str(graph.get("nodes", {}).get(state, {}).get("name", state))
 
-func _kawaii_nodes() -> Array:
+func _skeleton_modifier_nodes() -> Array:
 	var out := []
 	if not has_node("Model"):
 		return out
@@ -457,10 +457,13 @@ func _kawaii_nodes() -> Array:
 			out.append(n)
 	return out
 
+func _kawaii_nodes() -> Array:
+	return _skeleton_modifier_nodes()
+
 func _notify_modifier_state() -> void:
 	var name_now := modifier_state_name()
 	nm_stack.set_modifier_state(name_now)
-	for k in _kawaii_nodes():
+	for k in _skeleton_modifier_nodes():
 		k.set_modifier_state(name_now)
 
 ## Context handed to typed modifiers. locomotion.gd adds the ragdoll bodies.

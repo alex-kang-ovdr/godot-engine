@@ -17,7 +17,7 @@ extends RefCounted
 #   evaluate_pose(weight: float, delta: float, ctx: Dictionary) -> void # pose modifiers
 # A type without an implementation logs one warning and stays idle.
 
-const Codec := preload("kawaii_modifiers_codec.gd")
+const Codec := preload("motion_modifiers_codec.gd")
 const DT_MIN := 1.0 / 240.0
 const DT_MAX := 1.0 / 15.0
 

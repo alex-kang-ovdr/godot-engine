@@ -1,6 +1,6 @@
 extends SceneTree
 
-const Map := preload("res://addons/motion_studio_kawaii/web/main.tscn")
+const Map := preload("res://web/main.tscn")
 
 func _initialize() -> void:
 	call_deferred("_run")

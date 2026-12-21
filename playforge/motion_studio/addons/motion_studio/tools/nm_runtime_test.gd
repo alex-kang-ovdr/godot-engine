@@ -9,9 +9,10 @@ extends SceneTree
 # Run: godot --headless --path samples/havok_demos --script res://addons/motion_studio/tools/nm_runtime_test.gd
 
 const Stack := preload("res://addons/motion_studio/runtime/nm_modifier_stack.gd")
-const Codec := preload("res://addons/motion_studio/runtime/kawaii_modifiers_codec.gd")
+const Codec := preload("res://addons/motion_studio/runtime/motion_modifiers_codec.gd")
 const V6 := preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
-const KawaiiMod := preload("res://addons/motion_studio/runtime/kawaii_physics_modifier.gd")
+const KAWAII_MOD_PATH := "res://addons/motion_studio_kawaii/runtime/kawaii_physics_modifier.gd"
+const KAWAII_CODEC_PATH := "res://addons/motion_studio_kawaii/runtime/kawaii_modifiers_codec.gd"
 const Builder := preload("res://addons/motion_studio/map_builder.gd")
 
 class Recorder:
@@ -131,30 +132,37 @@ func _part_a() -> void:
 	_check(Stack.apply_entry_speed(bodies, 0.0, Basis.IDENTITY) == 0, "EntrySpeed 0 leaves bodies alone")
 	for k in bodies: bodies[k].free()
 
-	# Kawaii chain scope
-	var skel := Skeleton3D.new()
-	skel.add_bone("Root")
-	skel.add_bone("C0")
-	skel.set_bone_parent(1, 0)
-	skel.set_bone_rest(1, Transform3D(Basis.IDENTITY, Vector3(0.1, 0, 0)))
-	skel.add_bone("C1")
-	skel.set_bone_parent(2, 1)
-	skel.set_bone_rest(2, Transform3D(Basis.IDENTITY, Vector3(0.1, 0, 0)))
-	var km := KawaiiMod.new()
-	skel.add_child(km)
-	root.add_child(skel)
-	var kp := Codec.parse_document({"schemaVersion": 6, "modifiers": [
-		{"id": "hair", "name": "Hair", "rootBone": "C0"},
-		{"id": "tail", "name": "Tail", "rootBone": "C0", "states": ["React"]},
-	]}, known)
-	km.set_modifiers(kp.modifiers)
-	_check(km._chain_in_scope(kp.modifiers[1]), "Kawaii: no state yet -> every chain runs")
-	km.set_modifier_state("Idle")
-	_check(km._chain_in_scope(kp.modifiers[0]) and not km._chain_in_scope(kp.modifiers[1]), "Kawaii Idle: unscoped runs, React-scoped sleeps")
-	for c in km._chains: c.initialized = true
-	km.set_modifier_state("React")
-	_check(km._chains.size() == 2 and km._chains[0].initialized and not km._chains[1].initialized, "Kawaii: chain waking in React restarts from the pose; running chain untouched")
-	skel.queue_free()
+	# Kawaii chain scope (exercised when optional motion_studio_kawaii addon is installed)
+	if ResourceLoader.exists(KAWAII_MOD_PATH) and ResourceLoader.exists(KAWAII_CODEC_PATH):
+		var kc := load(KAWAII_CODEC_PATH)
+		var km_script := load(KAWAII_MOD_PATH)
+		if kc != null and kc.has_method("register_with_core"):
+			kc.register_with_core()
+		var skel := Skeleton3D.new()
+		skel.add_bone("Root")
+		skel.add_bone("C0")
+		skel.set_bone_parent(1, 0)
+		skel.set_bone_rest(1, Transform3D(Basis.IDENTITY, Vector3(0.1, 0, 0)))
+		skel.add_bone("C1")
+		skel.set_bone_parent(2, 1)
+		skel.set_bone_rest(2, Transform3D(Basis.IDENTITY, Vector3(0.1, 0, 0)))
+		var km: Node = km_script.new()
+		skel.add_child(km)
+		root.add_child(skel)
+		var kp := Codec.parse_document({"schemaVersion": 6, "modifiers": [
+			{"id": "hair", "name": "Hair", "rootBone": "C0"},
+			{"id": "tail", "name": "Tail", "rootBone": "C0", "states": ["React"]},
+		]}, known)
+		km.set_modifiers(kp.modifiers)
+		_check(km._chain_in_scope(kp.modifiers[1]), "Kawaii: no state yet -> every chain runs")
+		km.set_modifier_state("Idle")
+		_check(km._chain_in_scope(kp.modifiers[0]) and not km._chain_in_scope(kp.modifiers[1]), "Kawaii Idle: unscoped runs, React-scoped sleeps")
+		for c in km._chains: c.initialized = true
+		km.set_modifier_state("React")
+		_check(km._chains.size() == 2 and km._chains[0].initialized and not km._chains[1].initialized, "Kawaii: chain waking in React restarts from the pose; running chain untouched")
+		skel.queue_free()
+	else:
+		print("SKIP: motion_studio_kawaii not installed; skipping Kawaii chain scope check")
 
 	# v6 state codec keeps EntrySpeed in UE units
 	var g := V6.v6_st_and_layout_to_graph({"initial": "Idle", "states": {"r": {"name": "React", "entrySpeed": 120}, "i": {"name": "Idle"}}, "transitions": {}})

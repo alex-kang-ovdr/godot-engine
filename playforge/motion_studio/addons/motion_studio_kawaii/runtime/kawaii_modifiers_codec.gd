@@ -8,6 +8,9 @@ extends RefCounted
 # 2) Flat `kawaii_modifiers.json` (`schemaVersion: 6`, `modifiers[]`)
 # 3) Skinned `.glb` root/scene/node `extras.kawaiiPhysicsChains`
 
+const CoreCodec := preload("res://addons/motion_studio/runtime/motion_modifiers_codec.gd")
+const ExtRegistry := preload("res://addons/motion_studio/runtime/motion_extension_registry.gd")
+
 const V6_VERSION := 6
 const UE_CM_TO_M := 0.01
 const M_TO_UE_CM := 100.0
@@ -35,39 +38,42 @@ const KAWAII_TYPE := "KawaiiPhysics"
 const MAX_STATES := 64
 
 static func is_kawaii_type(t: Variant) -> bool:
-	var s := str(t) if t != null else ""
-	return s == "" or s == KAWAII_TYPE
+	return CoreCodec.is_kawaii_type(t)
 
-## Validates an optional `states` field. Absent (null) means "all states".
-## Returns {ok, states: Array[String], error}. `known_states` (name -> true) enables the
-## membership check; leave it empty when the state machine is not at hand.
 static func parse_states(raw: Variant, known_states: Dictionary = {}) -> Dictionary:
-	var out: Array[String] = []
-	if raw == null:
-		return {"ok": true, "states": out, "error": ""}
-	if not (raw is Array):
-		return {"ok": false, "states": out, "error": "states must be an array of state names"}
-	var arr: Array = raw
-	if arr.is_empty():
-		return {"ok": false, "states": out, "error": "states must not be empty (omit the field to run in every state)"}
-	if arr.size() > MAX_STATES:
-		return {"ok": false, "states": out, "error": "states has %d entries (max %d)" % [arr.size(), MAX_STATES]}
-	var seen := {}
-	for item in arr:
-		if not (item is String) or str(item).strip_edges() == "":
-			return {"ok": false, "states": out, "error": "states entries must be non-empty strings"}
-		var s := str(item)
-		if seen.has(s):
-			return {"ok": false, "states": out, "error": "duplicate state '%s' in states" % s}
-		if not known_states.is_empty() and not known_states.has(s):
-			return {"ok": false, "states": out, "error": "unknown state '%s' in states" % s}
-		seen[s] = true
-		out.append(s)
-	return {"ok": true, "states": out, "error": ""}
+	return CoreCodec.parse_states(raw, known_states)
 
-## True when a modifier with this scope runs in `state` (empty scope = every state).
+static func known_states_from_st(st_doc: Dictionary) -> Dictionary:
+	return CoreCodec.known_states_from_st(st_doc)
+
 static func runs_in(states: Array, state: String) -> bool:
-	return states.is_empty() or states.has(state)
+	return CoreCodec.runs_in(states, state)
+
+static func modifier_weight(entry: Dictionary, state: String) -> float:
+	return CoreCodec.modifier_weight(entry, state)
+
+static func validate_typed_record(guid: String, raw: Dictionary) -> Array[String]:
+	return CoreCodec.validate_typed_record(guid, raw)
+
+static func typed_parameters(raw: Dictionary) -> Dictionary:
+	return CoreCodec.typed_parameters(raw)
+
+static func rename_state_in_document(doc: Dictionary, old_name: String, new_name: String) -> int:
+	return CoreCodec.rename_state_in_document(doc, old_name, new_name)
+
+static func modifiers_using_state(doc: Dictionary, state_name: String) -> Array[String]:
+	return CoreCodec.modifiers_using_state(doc, state_name)
+
+static func register_with_core() -> void:
+	ExtRegistry.register_codec_handler(KAWAII_TYPE, {
+		"normalize": Callable(KawaiiModifiersCodec, "_normalize_modifier_entry"),
+		"validate": Callable(KawaiiModifiersCodec, "_validate_chain"),
+		"serialize": Callable(KawaiiModifiersCodec, "serialize_modifier_entry"),
+		"extract_glb": Callable(KawaiiModifiersCodec, "extract_glb_kawaii_chains"),
+	})
+
+static func unregister_from_core() -> void:
+	ExtRegistry.unregister_codec_handler(KAWAII_TYPE)
 
 # UE Z-up (X_fwd, Y_right, Z_up) <-> Godot Y-up (X, Z, -Y) orthonormal conjugation basis M (det = +1)
 static func ue_to_godot_basis_matrix() -> Basis:
@@ -595,7 +601,8 @@ static func parse_document(doc: Dictionary, known_states: Dictionary = {}) -> Di
 					continue
 				result.modifiers.append(_normalize_modifier_entry(guid, raw, st.states))
 			else:
-				result.passthrough.append({"id": guid, "raw": raw.duplicate(true), "states": st.states})
+				errors.append_array(CoreCodec.validate_typed_record(guid, raw))
+				result.passthrough.append(CoreCodec._passthrough_entry(guid, raw, st.states))
 		result.errors = errors
 		result.ok = errors.is_empty()
 		if not errors.is_empty():
@@ -662,6 +669,118 @@ static func load_json_file(path: String) -> Dictionary:
 ## back verbatim from their `raw` record; only their `states` follow the entry, so a state rename
 ## applied to the entry is saved. `order` (from parse_document) keeps the file's evaluation order;
 ## ids not in it are appended in list order. `states` is written only when the scope is non-empty.
+static func serialize_modifier_entry(m: Dictionary) -> Dictionary:
+	var limits_out: Array[Dictionary] = []
+	for lim in m.get("limits", []):
+		if not (lim is Dictionary):
+			continue
+		var rot_deg: Dictionary = lim.get("offset_rotation_deg", {"pitch": 0.0, "yaw": 0.0, "roll": 0.0})
+		var ldict := {
+			"limitType": str(lim.get("limit_type", "Outer")),
+			"enabled": bool(lim.get("enabled", true)),
+			"type": str(lim.get("type", "Sphere")),
+			"drivingBone": str(lim.get("driving_bone", "")),
+			"radius": float(lim.get("radius", 0.05)) * M_TO_UE_CM,
+			"length": float(lim.get("length", 0.10)) * M_TO_UE_CM,
+			"extent": godot_extent_m_to_ue_cm(lim.get("extent", Vector3(0.05, 0.05, 0.05))),
+			"offsetLocation": godot_m_to_ue_vec_cm(lim.get("offset_location", Vector3.ZERO)),
+			"offsetRotation": {
+				"pitch": float(rot_deg.get("pitch", 0.0)),
+				"yaw": float(rot_deg.get("yaw", 0.0)),
+				"roll": float(rot_deg.get("roll", 0.0)),
+			},
+		}
+		if str(lim.get("type", "")) == "TaperedCapsule" or lim.has("radius0") or lim.has("radius1"):
+			ldict["radius0"] = float(lim.get("radius0", 0.05)) * M_TO_UE_CM
+			ldict["radius1"] = float(lim.get("radius1", 0.05)) * M_TO_UE_CM
+		limits_out.append(ldict)
+
+	var sync_out: Array[Dictionary] = []
+	for sb in m.get("sync_bones", []):
+		if not (sb is Dictionary):
+			continue
+		var tr_out: Array[Dictionary] = []
+		for tr in sb.get("target_roots", []):
+			if tr is Dictionary and str(tr.get("bone", "")) != "":
+				tr_out.append({
+					"bone": str(tr.get("bone", "")),
+					"includeChildBones": bool(tr.get("include_child_bones", true)),
+				})
+		var gs: Vector3 = sb.get("global_scale", Vector3.ONE) if sb.get("global_scale") is Vector3 else Vector3.ONE
+		sync_out.append({
+			"bone": str(sb.get("bone", "")),
+			"targetRoots": tr_out,
+			"globalScale": {"x": gs.x, "y": gs.y, "z": gs.z},
+			"applyDirectionX": _sanitize_sync_dir(sb.get("apply_direction_x", "Both")),
+			"applyDirectionY": _sanitize_sync_dir(sb.get("apply_direction_y", "Both")),
+			"applyDirectionZ": _sanitize_sync_dir(sb.get("apply_direction_z", "Both")),
+			"enableDistanceAttenuation": bool(sb.get("enable_distance_attenuation", false)),
+			"attenuationInnerRadius": float(sb.get("attenuation_inner_radius", 0.0)) * M_TO_UE_CM,
+			"attenuationOuterRadius": float(sb.get("attenuation_outer_radius", 0.0)) * M_TO_UE_CM,
+			"maxAttenuationRate": float(sb.get("max_attenuation_rate", 1.0)),
+		})
+
+	var bc_out: Array[Dictionary] = []
+	for bc in m.get("bone_constraints", []):
+		if not (bc is Dictionary):
+			continue
+		bc_out.append({
+			"bone1": str(bc.get("bone1", "")),
+			"bone2": str(bc.get("bone2", "")),
+			"overrideCompliance": bool(bc.get("override_compliance", false)),
+			"complianceType": _sanitize_compliance(bc.get("compliance_type", "Leather")),
+			"excludeFromSubdivision": bool(bc.get("exclude_from_subdivision", false)),
+		})
+
+	var rec := {
+		"windScale": float(m.get("wind_scale", 1.0)),
+		"name": str(m.get("name", "KawaiiPhysics")),
+		"enabled": bool(m.get("enabled", true)),
+		"alpha": float(m.get("alpha", 1.0)),
+		"rootBone": str(m.get("root_bone", "")),
+		"additionalRootBones": Array(m.get("additional_root_bones", [])),
+		"excludeBones": Array(m.get("exclude_bones", [])),
+		"boneSubdivisionCount": int(m.get("bone_subdivision_count", 0)),
+		"dummyBoneLength": float(m.get("dummy_bone_length", 0.05)) * M_TO_UE_CM,
+		"damping": float(m.get("damping", 0.1)),
+		"dampingByLength": Array(m.get("damping_by_length", [])),
+		"stiffness": float(m.get("stiffness", 0.05)),
+		"worldDampingLocation": float(m.get("world_damping_location", 0.8)),
+		"worldDampingRotation": float(m.get("world_damping_rotation", 0.8)),
+		"radius": float(m.get("radius", 0.03)) * M_TO_UE_CM,
+		"radiusByLength": Array(m.get("radius_by_length", [])),
+		"syncScaleByLength": Array(m.get("sync_scale_by_length", [])),
+		"limitAngle": float(m.get("limit_angle", 0.0)),
+		"gravity": godot_m_to_ue_vec_cm(m.get("gravity", Vector3(0.0, -9.8, 0.0))),
+		"simpleExternalForce": godot_m_to_ue_vec_cm(m.get("simple_external_force", Vector3.ZERO)),
+		"targetFramerate": int(m.get("target_framerate", 60)),
+		"timeScale": float(m.get("time_scale", 1.0)),
+		"warmUpFrames": int(m.get("warm_up_frames", 0)),
+		"initialExtraSteps": int(m.get("initial_extra_steps", 0)),
+		"resetAfterTeleport": bool(m.get("reset_after_teleport", true)),
+		"teleportDistanceThreshold": float(m.get("teleport_distance_threshold", 3.0)) * M_TO_UE_CM,
+		"teleportRotationThreshold": float(m.get("teleport_rotation_threshold", 10.0)),
+		"skelCompMoveScale": float(m.get("skel_comp_move_scale", 1.0)),
+		"limits": limits_out,
+		"syncBones": sync_out,
+		"boneConstraintCompliance": _sanitize_compliance(m.get("bone_constraint_compliance", "Leather")),
+		"boneConstraintIterationsBeforeCollision": clampi(int(m.get("bone_constraint_iterations_before_collision", 1)), 0, 16),
+		"boneConstraintIterationsAfterCollision": clampi(int(m.get("bone_constraint_iterations_after_collision", 1)), 0, 16),
+		"autoAddChildDummyBoneConstraint": bool(m.get("auto_add_child_dummy_bone_constraint", true)),
+		"boneConstraintSubdivisionCount": clampi(int(m.get("bone_constraint_subdivision_count", 0)), 0, 10),
+		"boneConstraintSubdivisionFeedbackScale": clampf(float(m.get("bone_constraint_subdivision_feedback_scale", 1.0)), 0.0, 2.0),
+		"autoSiblingNet": bool(m.get("auto_sibling_net", false)),
+		"autoSiblingNetClosedLoop": bool(m.get("auto_sibling_net_closed_loop", false)),
+		"boneConstraints": bc_out,
+	}
+	if float(m.get("stiffness_period", 0.0)) > 0.0:
+		rec["stiffnessPeriod"] = float(m.get("stiffness_period", 0.0))
+		rec["stiffnessPeak"] = float(m.get("stiffness_peak", 0.5))
+	var k_states: Array = m.get("states", []) if m.get("states") is Array else []
+	if not k_states.is_empty():
+		rec["states"] = k_states.duplicate()
+	return rec
+
 static func to_ue_v6_document(modifiers: Array, doc_id: String = "", passthrough: Array = [], order_hint: Array = []) -> Dictionary:
 	var order: Array[String] = []
 	var mods_map := {}
@@ -671,115 +790,7 @@ static func to_ue_v6_document(modifiers: Array, doc_id: String = "", passthrough
 		if guid == "":
 			guid = ("kawaii_%03d_%s" % [i, str(m.get("name", "chain"))]).md5_text()
 		order.append(guid)
-		var limits_out: Array[Dictionary] = []
-		for lim in m.get("limits", []):
-			if not (lim is Dictionary):
-				continue
-			var rot_deg: Dictionary = lim.get("offset_rotation_deg", {"pitch": 0.0, "yaw": 0.0, "roll": 0.0})
-			var ldict := {
-				"limitType": str(lim.get("limit_type", "Outer")),
-				"enabled": bool(lim.get("enabled", true)),
-				"type": str(lim.get("type", "Sphere")),
-				"drivingBone": str(lim.get("driving_bone", "")),
-				"radius": float(lim.get("radius", 0.05)) * M_TO_UE_CM,
-				"length": float(lim.get("length", 0.10)) * M_TO_UE_CM,
-				"extent": godot_extent_m_to_ue_cm(lim.get("extent", Vector3(0.05, 0.05, 0.05))),
-				"offsetLocation": godot_m_to_ue_vec_cm(lim.get("offset_location", Vector3.ZERO)),
-				"offsetRotation": {
-					"pitch": float(rot_deg.get("pitch", 0.0)),
-					"yaw": float(rot_deg.get("yaw", 0.0)),
-					"roll": float(rot_deg.get("roll", 0.0)),
-				},
-			}
-			if str(lim.get("type", "")) == "TaperedCapsule" or lim.has("radius0") or lim.has("radius1"):
-				ldict["radius0"] = float(lim.get("radius0", 0.05)) * M_TO_UE_CM
-				ldict["radius1"] = float(lim.get("radius1", 0.05)) * M_TO_UE_CM
-			limits_out.append(ldict)
-
-		var sync_out: Array[Dictionary] = []
-		for sb in m.get("sync_bones", []):
-			if not (sb is Dictionary):
-				continue
-			var tr_out: Array[Dictionary] = []
-			for tr in sb.get("target_roots", []):
-				if tr is Dictionary and str(tr.get("bone", "")) != "":
-					tr_out.append({
-						"bone": str(tr.get("bone", "")),
-						"includeChildBones": bool(tr.get("include_child_bones", true)),
-					})
-			var gs: Vector3 = sb.get("global_scale", Vector3.ONE) if sb.get("global_scale") is Vector3 else Vector3.ONE
-			sync_out.append({
-				"bone": str(sb.get("bone", "")),
-				"targetRoots": tr_out,
-				"globalScale": {"x": gs.x, "y": gs.y, "z": gs.z},
-				"applyDirectionX": _sanitize_sync_dir(sb.get("apply_direction_x", "Both")),
-				"applyDirectionY": _sanitize_sync_dir(sb.get("apply_direction_y", "Both")),
-				"applyDirectionZ": _sanitize_sync_dir(sb.get("apply_direction_z", "Both")),
-				"enableDistanceAttenuation": bool(sb.get("enable_distance_attenuation", false)),
-				"attenuationInnerRadius": float(sb.get("attenuation_inner_radius", 0.0)) * M_TO_UE_CM,
-				"attenuationOuterRadius": float(sb.get("attenuation_outer_radius", 0.0)) * M_TO_UE_CM,
-				"maxAttenuationRate": float(sb.get("max_attenuation_rate", 1.0)),
-			})
-
-		var bc_out: Array[Dictionary] = []
-		for bc in m.get("bone_constraints", []):
-			if not (bc is Dictionary):
-				continue
-			bc_out.append({
-				"bone1": str(bc.get("bone1", "")),
-				"bone2": str(bc.get("bone2", "")),
-				"overrideCompliance": bool(bc.get("override_compliance", false)),
-				"complianceType": _sanitize_compliance(bc.get("compliance_type", "Leather")),
-				"excludeFromSubdivision": bool(bc.get("exclude_from_subdivision", false)),
-			})
-
-		mods_map[guid] = {
-			"windScale": float(m.get("wind_scale", 1.0)),
-			"name": str(m.get("name", "KawaiiPhysics")),
-			"enabled": bool(m.get("enabled", true)),
-			"alpha": float(m.get("alpha", 1.0)),
-			"rootBone": str(m.get("root_bone", "")),
-			"additionalRootBones": Array(m.get("additional_root_bones", [])),
-			"excludeBones": Array(m.get("exclude_bones", [])),
-			"boneSubdivisionCount": int(m.get("bone_subdivision_count", 0)),
-			"dummyBoneLength": float(m.get("dummy_bone_length", 0.05)) * M_TO_UE_CM,
-			"damping": float(m.get("damping", 0.1)),
-			"dampingByLength": Array(m.get("damping_by_length", [])),
-			"stiffness": float(m.get("stiffness", 0.05)),
-			"worldDampingLocation": float(m.get("world_damping_location", 0.8)),
-			"worldDampingRotation": float(m.get("world_damping_rotation", 0.8)),
-			"radius": float(m.get("radius", 0.03)) * M_TO_UE_CM,
-			"radiusByLength": Array(m.get("radius_by_length", [])),
-			"syncScaleByLength": Array(m.get("sync_scale_by_length", [])),
-			"limitAngle": float(m.get("limit_angle", 0.0)),
-			"gravity": godot_m_to_ue_vec_cm(m.get("gravity", Vector3(0.0, -9.8, 0.0))),
-			"simpleExternalForce": godot_m_to_ue_vec_cm(m.get("simple_external_force", Vector3.ZERO)),
-			"targetFramerate": int(m.get("target_framerate", 60)),
-			"timeScale": float(m.get("time_scale", 1.0)),
-			"warmUpFrames": int(m.get("warm_up_frames", 0)),
-			"initialExtraSteps": int(m.get("initial_extra_steps", 0)),
-			"resetAfterTeleport": bool(m.get("reset_after_teleport", true)),
-			"teleportDistanceThreshold": float(m.get("teleport_distance_threshold", 3.0)) * M_TO_UE_CM,
-			"teleportRotationThreshold": float(m.get("teleport_rotation_threshold", 10.0)),
-			"skelCompMoveScale": float(m.get("skel_comp_move_scale", 1.0)),
-			"limits": limits_out,
-			"syncBones": sync_out,
-			"boneConstraintCompliance": _sanitize_compliance(m.get("bone_constraint_compliance", "Leather")),
-			"boneConstraintIterationsBeforeCollision": clampi(int(m.get("bone_constraint_iterations_before_collision", 1)), 0, 16),
-			"boneConstraintIterationsAfterCollision": clampi(int(m.get("bone_constraint_iterations_after_collision", 1)), 0, 16),
-			"autoAddChildDummyBoneConstraint": bool(m.get("auto_add_child_dummy_bone_constraint", true)),
-			"boneConstraintSubdivisionCount": clampi(int(m.get("bone_constraint_subdivision_count", 0)), 0, 10),
-			"boneConstraintSubdivisionFeedbackScale": clampf(float(m.get("bone_constraint_subdivision_feedback_scale", 1.0)), 0.0, 2.0),
-			"autoSiblingNet": bool(m.get("auto_sibling_net", false)),
-			"autoSiblingNetClosedLoop": bool(m.get("auto_sibling_net_closed_loop", false)),
-			"boneConstraints": bc_out,
-		}
-		if float(m.get("stiffness_period", 0.0)) > 0.0:
-			mods_map[guid]["stiffnessPeriod"] = float(m.get("stiffness_period", 0.0))
-			mods_map[guid]["stiffnessPeak"] = float(m.get("stiffness_peak", 0.5))
-		var k_states: Array = m.get("states", []) if m.get("states") is Array else []
-		if not k_states.is_empty():
-			mods_map[guid]["states"] = k_states.duplicate()
+		mods_map[guid] = serialize_modifier_entry(m)
 	for p in passthrough:
 		if not (p is Dictionary) or not (p.get("raw") is Dictionary):
 			continue

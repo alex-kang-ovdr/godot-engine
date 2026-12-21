@@ -3,8 +3,8 @@ extends SceneTree
 # Headless, native-only capture. The web player only reads the geometry and
 # frame buffers; it does not need to load the desktop solver extension.
 const Live = preload("live_solver.gd")
-const Paragon = preload("../../runtime/paragon_ten.gd")
-const Ten = preload("../../runtime/ten.gd")
+const Paragon = preload("res://scripts/paragon_ten.gd")
+const Ten = preload("res://scripts/ten.gd")
 const CATALOG := "res://local/paragon_characters/catalog.json"
 
 var output: String

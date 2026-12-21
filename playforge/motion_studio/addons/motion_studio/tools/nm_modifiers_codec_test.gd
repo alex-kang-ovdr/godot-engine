@@ -10,7 +10,8 @@ extends SceneTree
 #   6) Flat kawaii_modifiers.json keeps typed records in passthrough
 # Run: godot --headless --path <motion_studio> --script res://addons/motion_studio/tools/nm_modifiers_codec_test.gd
 
-const Codec := preload("res://addons/motion_studio/runtime/kawaii_modifiers_codec.gd")
+const Codec := preload("res://addons/motion_studio/runtime/motion_modifiers_codec.gd")
+const KAWAII_CODEC_PATH := "res://addons/motion_studio_kawaii/runtime/kawaii_modifiers_codec.gd"
 
 var _failed := 0
 var _passed := 0
@@ -73,6 +74,10 @@ func _with_params(doc: Dictionary, guid: String, patch: Dictionary) -> Dictionar
 	return d
 
 func run() -> void:
+	if ResourceLoader.exists(KAWAII_CODEC_PATH):
+		var kc := load(KAWAII_CODEC_PATH)
+		if kc != null and kc.has_method("register_with_core"):
+			kc.register_with_core()
 	var known := Codec.known_states_from_st(_st_doc())
 	_check(known.size() == 3 and known.has("React") and not known.has("b2"), "state scope matches graph.st.json names, not ids")
 

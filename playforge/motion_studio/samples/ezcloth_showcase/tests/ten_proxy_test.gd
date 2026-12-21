@@ -1,6 +1,6 @@
 extends SceneTree
 
-const Ten = preload("../runtime/ten.gd")
+const Ten = preload("res://scripts/ten.gd")
 
 func _initialize() -> void:
 	for id in ["02", "03"]:

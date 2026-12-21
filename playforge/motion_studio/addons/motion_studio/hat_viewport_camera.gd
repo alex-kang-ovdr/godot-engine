@@ -1,7 +1,7 @@
 @tool
 extends RefCounted
 
-const KawaiiModScript := preload("res://addons/motion_studio/runtime/kawaii_physics_modifier.gd")
+const ExtRegistry := preload("res://addons/motion_studio/runtime/motion_extension_registry.gd")
 
 # Havok Animation Tool (HAT) 2015.1 3D Viewport Camera & Display Overlay Controller
 # Exact parity with hkOrbitCamera.cs, hkVdbCameraHandler.cs, and 3D Viewport Display menu:
@@ -232,13 +232,21 @@ func _ensure_view_mode_materials() -> void:
 		_heatmap_mat = ShaderMaterial.new()
 		_heatmap_mat.shader = sh
 
-func _find_kawaii_modifier(rig: Skeleton3D) -> Node:
+func _collect_extension_bone_tags(rig: Skeleton3D) -> Dictionary:
+	var anchors := {}
+	var dynamics := {}
 	if not is_instance_valid(rig):
-		return null
-	for child in rig.get_children():
-		if child.get_script() == KawaiiModScript or child.has_method("get_debug_chain_info"):
-			return child
-	return null
+		return {"anchor_bones": anchors, "dynamic_bones": dynamics}
+	for spec in ExtRegistry.get_gizmo_emitters():
+		var fn: Callable = spec.get("bone_tags", Callable())
+		if fn.is_valid():
+			var info = fn.call(rig)
+			if info is Dictionary:
+				for k in info.get("anchor_bones", {}).keys():
+					anchors[k] = true
+				for k in info.get("dynamic_bones", {}).keys():
+					dynamics[k] = true
+	return {"anchor_bones": anchors, "dynamic_bones": dynamics}
 
 func _build_bone_roles_uniform(rig: Skeleton3D) -> PackedFloat32Array:
 	var roles := PackedFloat32Array()
@@ -246,8 +254,7 @@ func _build_bone_roles_uniform(rig: Skeleton3D) -> PackedFloat32Array:
 	roles.fill(0.0)
 	if not is_instance_valid(rig):
 		return roles
-	var kmod: Node = _find_kawaii_modifier(rig)
-	var debug_info: Dictionary = kmod.call("get_debug_chain_info") if kmod != null else {}
+	var debug_info := _collect_extension_bone_tags(rig)
 	var anchors: Dictionary = debug_info.get("anchor_bones", {})
 	var dynamics: Dictionary = debug_info.get("dynamic_bones", {})
 	var count := mini(rig.get_bone_count(), 256)
@@ -262,15 +269,14 @@ func _build_bone_roles_uniform(rig: Skeleton3D) -> PackedFloat32Array:
 				roles[i] = 0.45 if bname.ends_with("_00") else 1.0
 	return roles
 
-## Per skeleton bone index: 1.0 dynamic (KawaiiPhysics simulated), 0.45 anchor/root, 0.0 animated only.
+## Per skeleton bone index: 1.0 dynamic (extension simulated), 0.45 anchor/root, 0.0 animated only.
 func _build_bone_roles(rig: Skeleton3D) -> PackedFloat32Array:
 	var roles := PackedFloat32Array()
 	if not is_instance_valid(rig):
 		return roles
 	roles.resize(rig.get_bone_count())
 	roles.fill(0.0)
-	var kmod: Node = _find_kawaii_modifier(rig)
-	var debug_info: Dictionary = kmod.call("get_debug_chain_info") if kmod != null else {}
+	var debug_info := _collect_extension_bone_tags(rig)
 	var anchors: Dictionary = debug_info.get("anchor_bones", {})
 	var dynamics: Dictionary = debug_info.get("dynamic_bones", {})
 	for i in rig.get_bone_count():
@@ -679,78 +685,14 @@ func _add_diamond(center: Vector3, r: float, col: Color):
 	for pair in [[0,2],[2,1],[1,3],[3,0],[0,4],[4,1],[1,5],[5,0],[2,4],[4,3],[3,5],[5,2]]:
 		_add_line(pts[pair[0]], pts[pair[1]], col)
 
-func _add_kawaii_collider(skel_global: Transform3D, lim: Dictionary):
-	var ltype: String = str(lim.get("type", "Sphere"))
-	var world_xf := skel_global * Transform3D(Basis(lim.get("basis", Basis.IDENTITY)), Vector3(lim.get("origin", Vector3.ZERO)))
-	var b := world_xf.basis.orthonormalized()
-	var c := world_xf.origin
-	if ltype == "Sphere":
-		var r := float(lim.get("radius", 0.05))
-		var col := Color("fb923c") if str(lim.get("limit_type", "Outer")) == "Outer" else Color("a855f7")
-		_add_circle(c, b.x, b.y, r, col, 16)
-		_add_circle(c, b.y, b.z, r, col, 16)
-		_add_circle(c, b.z, b.x, r, col, 16)
-	elif ltype == "Capsule":
-		var r := float(lim.get("radius", 0.05))
-		var half_l := float(lim.get("length", 0.10)) * 0.5
-		var top := c + b.y * half_l
-		var bot := c - b.y * half_l
-		var col := Color("38bdf8")
-		_add_circle(top, b.x, b.z, r, col, 14)
-		_add_circle(bot, b.x, b.z, r, col, 14)
-		_add_line(top + b.x * r, bot + b.x * r, col)
-		_add_line(top - b.x * r, bot - b.x * r, col)
-		_add_line(top + b.z * r, bot + b.z * r, col)
-		_add_line(top - b.z * r, bot - b.z * r, col)
-	elif ltype == "TaperedCapsule":
-		var r0 := maxf(0.0, float(lim.get("radius0", 0.05)))
-		var r1 := maxf(0.0, float(lim.get("radius1", 0.03)))
-		var length := maxf(0.0, float(lim.get("length", 0.10)))
-		var half_l := length * 0.5
-		var col := Color("22d3ee")
-		if length <= absf(r0 - r1) + 1.0e-5:
-			var fc := c + (b.y * half_l if r0 >= r1 else -b.y * half_l)
-			var fr := maxf(r0, r1)
-			_add_circle(fc, b.x, b.y, fr, col, 16)
-			_add_circle(fc, b.y, b.z, fr, col, 16)
-			_add_circle(fc, b.z, b.x, fr, col, 16)
-		else:
-			var top := c + b.y * half_l
-			var bot := c - b.y * half_l
-			# Both end spheres
-			_add_circle(top, b.x, b.z, r0, col, 16)
-			_add_circle(top, b.x, b.y, r0, col, 14)
-			_add_circle(top, b.z, b.y, r0, col, 14)
-			_add_circle(bot, b.x, b.z, r1, col, 16)
-			_add_circle(bot, b.x, b.y, r1, col, 14)
-			_add_circle(bot, b.z, b.y, r1, col, 14)
-			# 4-way tangent connecting lines
-			_add_line(top + b.x * r0, bot + b.x * r1, col)
-			_add_line(top - b.x * r0, bot - b.x * r1, col)
-			_add_line(top + b.z * r0, bot + b.z * r1, col)
-			_add_line(top - b.z * r0, bot - b.z * r1, col)
-	elif ltype == "Box":
-		var ext := Vector3(lim.get("extent", Vector3(0.05, 0.05, 0.05)))
-		var col := Color("facc15")
-		var corners: Array[Vector3] = []
-		for sx in [-1.0, 1.0]:
-			for sy in [-1.0, 1.0]:
-				for sz in [-1.0, 1.0]:
-					corners.append(world_xf * Vector3(sx * ext.x, sy * ext.y, sz * ext.z))
-		for pair in [[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]]:
-			_add_line(corners[pair[0]], corners[pair[1]], col)
-	elif ltype == "Planar":
-		var col := Color("34d399")
-		var s := 0.22
-		var p0 := c + (-b.x - b.z) * s
-		var p1 := c + (b.x - b.z) * s
-		var p2 := c + (b.x + b.z) * s
-		var p3 := c + (-b.x + b.z) * s
-		_add_line(p0, p1, col)
-		_add_line(p1, p2, col)
-		_add_line(p2, p3, col)
-		_add_line(p3, p0, col)
-		_add_line(c, c + b.y * 0.14, Color("86efac"))
+func draw_debug_line(a: Vector3, b: Vector3, col: Color) -> void:
+	_add_line(a, b, col)
+
+func draw_debug_diamond(center: Vector3, r: float, col: Color) -> void:
+	_add_diamond(center, r, col)
+
+func draw_debug_circle(center: Vector3, axis_u: Vector3, axis_v: Vector3, radius: float, col: Color, segs: int = 16) -> void:
+	_add_circle(center, axis_u, axis_v, radius, col, segs)
 
 func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D) -> bool:
 	if not is_instance_valid(_immediate):
@@ -761,19 +703,19 @@ func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D) -> b
 	var has_trail := bool(overlays.extracted_motion) and root_trail.size() >= 2
 	var has_tripod := bool(overlays.world_from_model)
 	var has_bbox := bool(overlays.bounding_box)
-	var kmod: Node = _find_kawaii_modifier(rig)
-	var has_kawaii_colliders := (bool(overlays.get("kawaii_colliders", false)) or is_xray) and kmod != null and is_instance_valid(rig)
+	var gizmo_emitters := ExtRegistry.get_gizmo_emitters()
+	var has_ext_gizmos := not gizmo_emitters.is_empty() and is_instance_valid(rig)
 	var has_hand_ik: bool = is_instance_valid(actor) and ("modifier" in actor) and actor.modifier != null and bool(actor.modifier.get("hand_ik_active")) and not actor.modifier.hand_targets.is_empty()
 	var has_attach_gizmos: bool = is_instance_valid(actor) and ("attachment_nodes" in actor) and not actor.attachment_nodes.is_empty() and bool(overlays.local_frames or overlays.render_skeleton)
 	var has_burst: bool = is_instance_valid(actor) and ("active_particle_burst" in actor) and float(actor.active_particle_burst.get("ttl", 0.0)) > 0.0
-	var any_3d: bool = (has_skel or has_frames or has_trail or has_tripod or has_bbox or has_kawaii_colliders or has_hand_ik or has_attach_gizmos or has_burst) and is_instance_valid(actor)
+	var any_3d: bool = (has_skel or has_frames or has_trail or has_tripod or has_bbox or has_ext_gizmos or has_hand_ik or has_attach_gizmos or has_burst) and is_instance_valid(actor)
 	var geom_changed := false
 	if any_3d:
 		_immediate.clear_surfaces()
 		_immediate.surface_begin(Mesh.PRIMITIVE_LINES)
-		var kawaii_info: Dictionary = kmod.call("get_debug_chain_info") if kmod != null else {}
-		var k_anchors: Dictionary = kawaii_info.get("anchor_bones", {})
-		var k_dynamics: Dictionary = kawaii_info.get("dynamic_bones", {})
+		var ext_tags := _collect_extension_bone_tags(rig) if has_ext_gizmos else {"anchor_bones": {}, "dynamic_bones": {}}
+		var k_anchors: Dictionary = ext_tags.get("anchor_bones", {})
+		var k_dynamics: Dictionary = ext_tags.get("dynamic_bones", {})
 		if has_skel:
 			var count := rig.get_bone_count()
 			for i in count:
@@ -794,33 +736,11 @@ func _rebuild_debug_geometry(cam: Camera3D, actor: Node3D, rig: Skeleton3D) -> b
 					_add_line(pos - Vector3(r, 0, 0), pos + Vector3(r, 0, 0), jcol)
 					_add_line(pos - Vector3(0, r, 0), pos + Vector3(0, r, 0), jcol)
 					_add_line(pos - Vector3(0, 0, r), pos + Vector3(0, 0, r), jcol)
-		if has_kawaii_colliders:
-			for lim in kawaii_info.get("limits", []):
-				if lim is Dictionary:
-					_add_kawaii_collider(rig.global_transform, lim)
-			# SyncBone debug visualization: cyan source->target lines + distance attenuation spheres
-			for sl in kawaii_info.get("sync_links", []):
-				if sl is Dictionary:
-					var sp := rig.global_transform * Vector3(sl.get("source_pos", Vector3.ZERO))
-					var tp := rig.global_transform * Vector3(sl.get("target_pos", Vector3.ZERO))
-					_add_line(sp, tp, Color("06b6d4"))
-					_add_diamond(sp, 0.024, Color("67e8f9"))
-					if bool(sl.get("enable_attenuation", false)):
-						var ir := float(sl.get("inner_radius", 0.0))
-						var orad := float(sl.get("outer_radius", 0.0))
-						if ir > 0.001:
-							_add_circle(sp, Vector3.RIGHT, Vector3.UP, ir, Color("67e8f9"), 16)
-							_add_circle(sp, Vector3.RIGHT, Vector3.FORWARD, ir, Color("67e8f9"), 16)
-						if orad > 0.001:
-							_add_circle(sp, Vector3.RIGHT, Vector3.UP, orad, Color("0891b2"), 16)
-							_add_circle(sp, Vector3.RIGHT, Vector3.FORWARD, orad, Color("0891b2"), 16)
-			# XPBD BoneConstraints / Sibling Net debug visualization: green mesh net lines
-			for cl in kawaii_info.get("constraint_links", []):
-				if cl is Dictionary:
-					var p1 := rig.global_transform * Vector3(cl.get("pos1", Vector3.ZERO))
-					var p2 := rig.global_transform * Vector3(cl.get("pos2", Vector3.ZERO))
-					var net_col := Color("a3e635") if bool(cl.get("is_dummy", false)) else Color("4ade80")
-					_add_line(p1, p2, net_col)
+		if has_ext_gizmos:
+			for spec in gizmo_emitters:
+				var emitter: Callable = spec.get("emitter", Callable())
+				if emitter.is_valid():
+					emitter.call(self, actor, rig, overlays, is_xray)
 		if has_frames:
 			var count := rig.get_bone_count()
 			var stride := maxi(1, count / 28)

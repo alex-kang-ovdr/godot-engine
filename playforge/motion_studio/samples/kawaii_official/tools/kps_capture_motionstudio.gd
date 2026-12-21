@@ -105,8 +105,10 @@ func _capture_case(c: Dictionary, case_dir: String, out_abs: String) -> Dictiona
 	r["chains"] = int(km.get_chain_count()) if km != null else 0
 	r["modifiers"] = res.get("modifiers", []).size()
 	r["load_ok"] = bool(res.get("ok", false))
-	ms.right_tabs.current_tab = ms.right_tabs.get_tab_idx_from_control(ms.hat_docks.kawaii_panel)
-	ms.hat_docks.refresh_kawaii_inspector()
+	var kpanel: Control = ms.hat_docks.extension_panels.get("kawaii", null)
+	if is_instance_valid(kpanel):
+		ms.right_tabs.current_tab = ms.right_tabs.get_tab_idx_from_control(kpanel)
+	ms.hat_docks.refresh_extension_panels()
 	var actor: Node3D = ms.builder.actor
 	var rig: Skeleton3D = actor.get_node_or_null(ms.builder.skeleton_path) if actor else null
 	if actor and rig:
@@ -142,8 +144,9 @@ func _capture_case(c: Dictionary, case_dir: String, out_abs: String) -> Dictiona
 			if score > best_score:
 				best_score = score
 				best = i
-		ms.hat_docks._kp_mod_picker.select(best)
-		ms.hat_docks.refresh_kawaii_inspector()
+		if is_instance_valid(kpanel) and "_kp_mod_picker" in kpanel:
+			kpanel._kp_mod_picker.select(best)
+		ms.hat_docks.refresh_extension_panels()
 		r["inspected_modifier"] = str(km.modifier_specs[best].get("name", best))
 	await _wait(150)
 	var shots := {}
@@ -154,7 +157,7 @@ func _capture_case(c: Dictionary, case_dir: String, out_abs: String) -> Dictiona
 	await _wait(4)
 	var panel_rect := Rect2i(ms.right_tabs.get_global_rect())
 	shots["settings"] = _shot(out_abs + "/%s_settings.png" % c.case, panel_rect)
-	var scroll: ScrollContainer = ms.hat_docks.kawaii_panel.find_children("*", "ScrollContainer", true, false)[0]
+	var scroll: ScrollContainer = kpanel.find_children("*", "ScrollContainer", true, false)[0]
 	scroll.scroll_vertical = 100000
 	await _wait(4)
 	shots["settings_xpbd"] = _shot(out_abs + "/%s_settings_xpbd.png" % c.case, panel_rect)

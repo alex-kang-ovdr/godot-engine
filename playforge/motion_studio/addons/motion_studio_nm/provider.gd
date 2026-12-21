@@ -1,8 +1,24 @@
 extends Node
 
+const ExtRegistry := preload("res://addons/motion_studio/runtime/motion_extension_registry.gd")
+const NmStack := preload("res://addons/motion_studio/runtime/nm_modifier_stack.gd")
+const FootContact := preload("res://addons/motion_studio_nm/runtime/foot_contact.gd")
+const NmProtect := preload("res://addons/motion_studio_nm/runtime/nm_protect_modifier.gd")
+
 func _enter_tree() -> void:
 	add_to_group("motion_studio_features")
+	ExtRegistry.register_extension(describe())
+	NmStack.register_type("NM.Protect", NmProtect)
+
+func _exit_tree() -> void:
+	NmStack.unregister_type("NM.Protect")
+	ExtRegistry.unregister_extension("nm")
 
 func describe() -> Dictionary:
-	return {"api": 1, "id": "nm", "label": "NM · Feet", "priority": 10,
-		"effect": preload("runtime/foot_contact.gd")}
+	return {
+		"api": 1,
+		"id": "nm",
+		"label": "NM · Active Physics",
+		"priority": 10,
+		"effect": FootContact,
+	}

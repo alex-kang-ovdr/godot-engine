@@ -16,6 +16,7 @@ extends SkeletonModifier3D
 
 const KawaiiCodec := preload("kawaii_modifiers_codec.gd")
 const Profile := preload("kawaii_profile.gd")
+const ExtRegistry := preload("res://addons/motion_studio/runtime/motion_extension_registry.gd")
 const TELEPORT_DIST_M := 3.0        # UE 300 cm
 const TELEPORT_ROT_DEG := 10.0      # UE 10 deg
 const EPS := 1.0e-5
@@ -322,7 +323,13 @@ func get_debug_chain_info() -> Dictionary:
 		"constraint_links": constraint_links,
 	}
 
+func _exit_tree() -> void:
+	if _initialized_skeleton_id != 0:
+		ExtRegistry.release_skeleton_claims("kawaii", _initialized_skeleton_id)
+
 func rebuild_chains() -> void:
+	if _initialized_skeleton_id != 0:
+		ExtRegistry.release_skeleton_claims("kawaii", _initialized_skeleton_id)
 	_chains.clear()
 	_has_prev_skel_xf = false
 	var skel := get_skeleton()
@@ -333,7 +340,13 @@ func rebuild_chains() -> void:
 	for spec in modifier_specs:
 		var chain := _build_chain_for_spec(skel, spec)
 		if not chain.bones.is_empty():
-			_chains.append(chain)
+			var claimed_names: Array = []
+			for b in chain.bones:
+				var bi := int(b.get("bone_idx", -1))
+				if bi >= 0 and not bool(b.get("is_dummy", false)):
+					claimed_names.append(skel.get_bone_name(bi))
+			if ExtRegistry.claim_bone_chain("kawaii", _initialized_skeleton_id, claimed_names):
+				_chains.append(chain)
 
 func _build_chain_for_spec(skel: Skeleton3D, spec: Dictionary) -> Dictionary:
 	var exclude_set := {}

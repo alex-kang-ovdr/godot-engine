@@ -1,6 +1,6 @@
 extends Node3D
 
-const Character = preload("../runtime/ten.gd")
+const Character = preload("res://scripts/ten.gd")
 const COLORS := {"hair": Color("ff9861"), "skirt": Color("52ddd4"), "body": Color("9aabc7")}
 var model := Character.new()
 var view := Camera3D.new()

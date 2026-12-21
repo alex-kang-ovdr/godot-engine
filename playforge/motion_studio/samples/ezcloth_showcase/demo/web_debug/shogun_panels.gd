@@ -2,7 +2,7 @@ extends RefCounted
 
 # Each independent strip is a 3-column EzCloth sheet. Only orthonormal
 # segment poses reach the plate bones, never the stretch of a contact vertex.
-const Cloth = preload("../../runtime/cloth.gd")
+const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 const DT := 1.0 / 60.0
 const HAIR_BONES := 6
 const HAIR_TOP := 1.61

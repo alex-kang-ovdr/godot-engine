@@ -1,6 +1,6 @@
 extends "sparrow_rogue.gd"
 
-const ParagonTen = preload("../runtime/paragon_ten.gd")
+const ParagonTen = preload("res://scripts/paragon_ten.gd")
 
 func _switch_character(idx: int) -> bool:
 	if idx < 0 or idx >= _catalog.size():

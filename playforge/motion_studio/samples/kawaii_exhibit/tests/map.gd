@@ -1,6 +1,6 @@
 extends SceneTree
 
-const MAIN_SCENE := preload("res://addons/motion_studio_kawaii/web/main.tscn")
+const MAIN_SCENE := preload("res://web/main.tscn")
 const EPS := 0.0001
 
 func _initialize() -> void:

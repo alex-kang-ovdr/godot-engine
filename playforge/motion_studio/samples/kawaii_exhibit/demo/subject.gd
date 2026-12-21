@@ -1,9 +1,9 @@
 extends Node3D
 
-const Profile := preload("../runtime/kawaii_profile.gd")
-const Codec := preload("../runtime/kawaii_modifiers_codec.gd")
-const Solver := preload("../runtime/kawaii_physics_modifier.gd")
-const Preview := preload("../runtime/bone_chain.gd")
+const Profile := preload("res://addons/motion_studio_kawaii/runtime/kawaii_profile.gd")
+const Codec := preload("res://addons/motion_studio_kawaii/runtime/kawaii_modifiers_codec.gd")
+const Solver := preload("res://addons/motion_studio_kawaii/runtime/kawaii_physics_modifier.gd")
+const Preview := preload("res://addons/motion_studio_kawaii/runtime/bone_chain.gd")
 const Overlay := preload("overlay.gd")
 const STEP := 1.0 / 60.0
 

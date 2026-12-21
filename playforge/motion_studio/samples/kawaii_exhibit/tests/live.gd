@@ -1,8 +1,8 @@
 extends SceneTree
 
 # Exercise the Godot-managed modifier path, not the manual sample clock.
-const Profile := preload("../runtime/kawaii_profile.gd")
-const Solver := preload("../runtime/kawaii_physics_modifier.gd")
+const Profile := preload("res://addons/motion_studio_kawaii/runtime/kawaii_profile.gd")
+const Solver := preload("res://addons/motion_studio_kawaii/runtime/kawaii_physics_modifier.gd")
 var count := 0
 var tip := Vector3.ZERO
 

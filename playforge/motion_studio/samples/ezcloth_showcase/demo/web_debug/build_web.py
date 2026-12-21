@@ -433,7 +433,7 @@ def export_godot_web() -> None:
 
 [application]
 config/name="StellarBlade-WebViewer"
-run/main_scene="res://addons/motion_studio_ezcloth/demo/web_debug/main.tscn"
+run/main_scene="res://demo/web_debug/main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
 [display]
@@ -538,7 +538,7 @@ def main() -> None:
     copy_live_inputs()
     if "--capture" in os.sys.argv:
         subprocess.run([str(GODOT_BIN), "--headless", "--path", str(PROJECT_ROOT),
-                        "--script", "res://addons/motion_studio_ezcloth/demo/web_debug/capture.gd",
+                        "--script", "res://demo/web_debug/capture.gd",
                         "--", str(DIST_DIR / "replay")], check=True)
     if not skip_godot:
         export_godot_web()

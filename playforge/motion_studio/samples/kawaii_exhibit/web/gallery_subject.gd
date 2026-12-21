@@ -1,4 +1,4 @@
-extends "res://addons/motion_studio_kawaii/demo/subject.gd"
+extends "res://demo/subject.gd"
 
 const Gallery := preload("gallery.gd")
 var slot: Dictionary

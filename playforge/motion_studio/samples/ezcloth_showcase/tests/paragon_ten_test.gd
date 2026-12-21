@@ -1,5 +1,5 @@
 extends SceneTree
-const Runtime = preload("res://addons/motion_studio_ezcloth/runtime/paragon_ten.gd")
+const Runtime = preload("res://scripts/paragon_ten.gd")
 const MOTION = "D:/Github/output/FemaleCharacterStudio-2026-12-20/oda_rig_motions.json"
 const CATALOG = "res://local/paragon_characters/catalog.json"
 

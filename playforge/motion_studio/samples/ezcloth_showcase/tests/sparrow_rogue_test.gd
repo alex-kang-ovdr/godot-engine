@@ -1,6 +1,6 @@
 extends SceneTree
 
-const SparrowRuntime = preload("../runtime/sparrow_rogue.gd")
+const SparrowRuntime = preload("res://scripts/sparrow_rogue.gd")
 
 const MANIFEST_PATH := "res://local/sparrow_rogue.json"
 const DEFAULT_MOTION_PATH := "D:/Github/output/FemaleCharacterStudio-2026-12-20/oda_rig_motions.json"

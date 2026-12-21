@@ -9,8 +9,8 @@ extends Node3D
 ## The simulation is stepped manually at a fixed 1/60 s so a given UE capture frame is reproducible
 ## (also inside the editor, where this node runs as a tool script).
 
-const KawaiiCodec := preload("res://addons/motion_studio/runtime/kawaii_modifiers_codec.gd")
-const KawaiiModifierScript := preload("res://addons/motion_studio/runtime/kawaii_physics_modifier.gd")
+const KawaiiCodec := preload("res://addons/motion_studio_kawaii/runtime/kawaii_modifiers_codec.gd")
+const KawaiiModifierScript := preload("res://addons/motion_studio_kawaii/runtime/kawaii_physics_modifier.gd")
 const DATA_PATH := "res://data/kps_scene.json"
 const CALIBRATION_PATH := "res://data/kps_anim_calibration.json"
 const EXPORT_DIR := "res://.local-assets/ue_export"

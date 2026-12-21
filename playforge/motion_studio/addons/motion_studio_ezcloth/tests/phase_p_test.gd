@@ -2,16 +2,21 @@ extends SceneTree
 
 const Cloth = preload("../runtime/cloth.gd")
 const Preview = preload("../runtime/preview.gd")
-const Motion = preload("res://core/oda_motion.gd")
 
 func _initialize() -> void:
 	if not Cloth.available():
 		push_error("Missing Phase P native extension")
 		quit(1)
 		return
-	if not _solver() or not _motion():
+	if not _solver():
 		quit(1)
 		return
+	if not OS.get_cmdline_user_args().is_empty() and ResourceLoader.exists("res://core/oda_motion.gd"):
+		if not _motion():
+			quit(1)
+			return
+	else:
+		print("SKIP ODA clip sweep (optional oda_motion.gd / motion json not passed)")
 	quit(0)
 
 func _solver() -> bool:
@@ -53,7 +58,8 @@ func _solver() -> bool:
 	return true
 
 func _motion() -> bool:
-	var rig := Motion.new()
+	var motion_script := load("res://core/oda_motion.gd")
+	var rig = motion_script.new()
 	assert(rig.read_file(OS.get_cmdline_user_args()[0]))
 	var effect := Preview.new()
 	assert(effect.using_native)
@@ -63,7 +69,7 @@ func _motion() -> bool:
 	for key in rig.names:
 		var clip: Dictionary = rig.clips[key]
 		for j in clip.frames.size():
-			var pose := rig.sample(key, clip.duration * j / clip.frames.size())
+			var pose: Dictionary = rig.sample(key, clip.duration * j / clip.frames.size())
 			var frame := Preview.torso_frame(pose).translated_local(Vector3(0, 0.18, -0.13))
 			var targets: PackedVector3Array = frame * effect.rest
 			mesh.clear_surfaces()

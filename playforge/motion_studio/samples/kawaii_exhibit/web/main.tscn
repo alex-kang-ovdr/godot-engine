@@ -1,8 +1,8 @@
 [gd_scene load_steps=4 format=3]
 
-[ext_resource type="Script" path="res://addons/motion_studio_kawaii/web/main.gd" id="1"]
-[ext_resource type="Script" path="res://addons/motion_studio_kawaii/web/exhibit.gd" id="2"]
-[ext_resource type="Script" path="res://addons/motion_studio_kawaii/web/gallery.gd" id="3"]
+[ext_resource type="Script" path="res://web/main.gd" id="1"]
+[ext_resource type="Script" path="res://web/exhibit.gd" id="2"]
+[ext_resource type="Script" path="res://web/gallery.gd" id="3"]
 
 [node name="KawaiiDemo" type="Node3D"]
 script = ExtResource("1")

@@ -16,8 +16,11 @@ extends SceneTree
 #      + KawaiiPhysics Collider gizmos + lossless material restoration
 #   6) DevOnly / Shipping gate verification (`PieLiveLink.is_dev_build`, `MapMcp.start`, `MapStudio.dispatch`)
 
-const KawaiiCodec := preload("res://addons/motion_studio/runtime/kawaii_modifiers_codec.gd")
-const KawaiiMod := preload("res://addons/motion_studio/runtime/kawaii_physics_modifier.gd")
+const KawaiiCodec := preload("res://addons/motion_studio_kawaii/runtime/kawaii_modifiers_codec.gd")
+const KawaiiMod := preload("res://addons/motion_studio_kawaii/runtime/kawaii_physics_modifier.gd")
+const ExtRegistry := preload("res://addons/motion_studio/runtime/motion_extension_registry.gd")
+const GizmoEmitter := preload("res://addons/motion_studio_kawaii/editor/kawaii_gizmo_emitter.gd")
+const KawaiiPlugin := preload("res://addons/motion_studio_kawaii/plugin.gd")
 const RigImport := preload("res://addons/motion_studio/rig_import.gd")
 const HatViewportCamera := preload("res://addons/motion_studio/hat_viewport_camera.gd")
 const PieLiveLink := preload("res://addons/motion_studio/runtime/pie_live_link.gd")
@@ -91,6 +94,9 @@ func _resolve_kit_dir() -> String:
 	return ProjectSettings.globalize_path("res://.local-assets/kawaii_porting_kit")
 
 func run() -> void:
+	KawaiiCodec.register_with_core()
+	ExtRegistry.register_rig_import_hook("kawaii_glb_extras", Callable(KawaiiPlugin, "_on_rig_import"))
+	ExtRegistry.register_gizmo_emitter("kawaii", 20, Callable(GizmoEmitter, "emit_gizmos"), Callable(GizmoEmitter, "get_bone_tags"), [["kawaii_colliders", "KawaiiPhysics Colliders"]])
 	# =========================================================================
 	# 1. UE Z-up cm -> Godot 4 Y-up m Conversion Parity
 	# =========================================================================

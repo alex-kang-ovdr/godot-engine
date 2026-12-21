@@ -1,12 +1,12 @@
 extends RefCounted
 
 # Browser and desktop share the same GDExtension, topology and input motion.
-const Paragon = preload("../../runtime/paragon_ten.gd")
-const Ten = preload("../../runtime/ten.gd")
+const Paragon = preload("res://scripts/paragon_ten.gd")
+const Ten = preload("res://scripts/ten.gd")
 const CapeSkin = preload("cape_skin.gd")
 const Waist = preload("shogun_waist.gd")
 const Panels = preload("shogun_panels.gd")
-const Binding = preload("../../runtime/binding.gd")
+const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
 const DT := 1.0/60.0
 const JUMP_GRAVITY := 15.5
 const JUMP_VELOCITY := 4.31277173

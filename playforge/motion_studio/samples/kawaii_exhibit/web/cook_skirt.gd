@@ -84,7 +84,7 @@ func _retarget_animations(source_root: Node, target_root: Node3D, target_skeleto
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() != 2:
-		_fail("Usage: --script res://addons/motion_studio_kawaii/web/cook_skirt.gd -- <SKM_Skirt.fbx> <A_CheckSkirt.fbx>")
+		_fail("Usage: --script res://web/cook_skirt.gd -- <SKM_Skirt.fbx> <A_CheckSkirt.fbx>")
 		return
 	var mesh_path := ProjectSettings.globalize_path(str(args[0])) if str(args[0]).begins_with("res://") else str(args[0])
 	var animation_path := ProjectSettings.globalize_path(str(args[1])) if str(args[1]).begins_with("res://") else str(args[1])
