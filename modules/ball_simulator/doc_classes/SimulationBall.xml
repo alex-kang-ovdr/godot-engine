@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SimulationBall" inherits="Node3D" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		High-level deterministic ball simulation and playback node built into the engine.
+	</brief_description>
+	<description>
+		Provides a unified native API across Desktop, Mobile, and Web builds for simulating, re-simulating, solving target trajectories, querying snapshots/bounces, and advancing deterministic ball playback.
+	</description>
+</class>

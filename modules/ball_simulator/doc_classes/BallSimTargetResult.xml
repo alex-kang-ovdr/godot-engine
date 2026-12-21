@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BallSimTargetResult" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Result returned by [SimulationBall] target-velocity solver methods.
+	</brief_description>
+	<description>
+		Reports whether a trajectory hitting the requested target position was found, along with the solved launch direction, speed (km/h), and estimated time to target.
+	</description>
+</class>

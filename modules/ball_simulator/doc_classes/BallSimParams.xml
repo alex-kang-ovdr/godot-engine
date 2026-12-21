@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BallSimParams" inherits="Resource" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Parameter resource configuring a deterministic [SimulationBall] trajectory simulation.
+	</brief_description>
+	<description>
+		Holds launch kinematics, gravity, Magnus spin, damping, and surface contact parameters for [SimulationBall]. Game scripts tune physics exclusively through this resource.
+	</description>
+</class>

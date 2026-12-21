@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BallSnapshot" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Single simulation tick snapshot produced by [SimulationBall].
+	</brief_description>
+	<description>
+		Stores the simulated position, rotation, velocity direction, speed (km/h), spin axis, spin speed (RPM), hit count, and resting frame counter for a single step.
+	</description>
+</class>
