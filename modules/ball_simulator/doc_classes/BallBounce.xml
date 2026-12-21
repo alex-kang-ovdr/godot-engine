@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BallBounce" inherits="RefCounted" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Bounce or sliding contact event recorded during a [SimulationBall] simulation.
+	</brief_description>
+	<description>
+		Contains pre-impact and post-impact kinematics, impact point, surface normal, collider instance ID, and impulse metrics.
+	</description>
+</class>

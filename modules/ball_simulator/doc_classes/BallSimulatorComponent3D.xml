@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BallSimulatorComponent3D" inherits="Node3D" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Low-level native ball physics simulator component backed by Godot's 3D physics space.
+	</brief_description>
+	<description>
+		Owns the pure C++ deterministic ball physics solver (Magnus force, Coulomb/particle friction, rolling friction, resting sleep, target solver) and performs observer-only sphere sweeps against [PhysicsDirectSpaceState3D] or optional primitive colliders.
+	</description>
+</class>
