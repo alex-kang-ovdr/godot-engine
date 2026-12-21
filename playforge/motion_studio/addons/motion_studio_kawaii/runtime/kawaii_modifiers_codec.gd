@@ -18,13 +18,13 @@ const LIMIT_TYPES := ["Sphere", "Capsule", "TaperedCapsule", "Box", "Planar"]
 const SYNC_DIRECTIONS := ["Both", "Positive", "Negative", "None"]
 const COMPLIANCE_TYPES := ["Concrete", "Wood", "Leather", "Tendon", "Rubber", "Muscle", "Fat"]
 const COMPLIANCE_VALUES := {
-	"Concrete": 0.0,
-	"Wood": 1.0e-6,
-	"Leather": 1.0e-4,
-	"Tendon": 1.0e-3,
-	"Rubber": 1.0e-2,
-	"Muscle": 1.0e-1,
-	"Fat": 1.0,
+	"Concrete": 4.0e-11,
+	"Wood": 1.6e-10,
+	"Leather": 1.0e-9,
+	"Tendon": 2.0e-9,
+	"Rubber": 1.0e-7,
+	"Muscle": 2.0e-5,
+	"Fat": 1.0e-4,
 }
 
 # --- Typed modifier records (OVDR-18047 NM port spec 2026-12-17) ---------------------------
@@ -127,6 +127,77 @@ static func godot_extent_m_to_ue_cm(v: Vector3) -> Dictionary:
 		"z": absf(v.y) * M_TO_UE_CM,
 	}
 
+static func ue_vec_cm_to_ue_m(v: Variant) -> Vector3:
+	var x := 0.0
+	var y := 0.0
+	var z := 0.0
+	if v is Dictionary:
+		x = float(v.get("x", v.get("X", 0.0)))
+		y = float(v.get("y", v.get("Y", 0.0)))
+		z = float(v.get("z", v.get("Z", 0.0)))
+	elif v is Array and v.size() >= 3:
+		x = float(v[0])
+		y = float(v[1])
+		z = float(v[2])
+	elif v is Vector3:
+		x = v.x
+		y = v.y
+		z = v.z
+	return Vector3(x, y, z) * UE_CM_TO_M
+
+static func ue_extent_cm_to_ue_m(v: Variant) -> Vector3:
+	var x := 5.0
+	var y := 5.0
+	var z := 5.0
+	if v is Dictionary:
+		x = absf(float(v.get("x", v.get("X", 5.0))))
+		y = absf(float(v.get("y", v.get("Y", 5.0))))
+		z = absf(float(v.get("z", v.get("Z", 5.0))))
+	elif v is Array and v.size() >= 3:
+		x = absf(float(v[0]))
+		y = absf(float(v[1]))
+		z = absf(float(v[2]))
+	elif v is Vector3:
+		x = absf(v.x)
+		y = absf(v.y)
+		z = absf(v.z)
+	return Vector3(x, y, z) * UE_CM_TO_M
+
+static func ue_fbx_vec_cm_to_godot_m(v: Variant) -> Vector3:
+	var ue_m := ue_vec_cm_to_ue_m(v)
+	return Vector3(ue_m.x, ue_m.z, ue_m.y)
+
+static func ue_rotator_deg_to_ue_quat(rot: Variant) -> Quaternion:
+	var pitch_deg := 0.0
+	var yaw_deg := 0.0
+	var roll_deg := 0.0
+	if rot is Dictionary:
+		pitch_deg = float(rot.get("pitch", rot.get("Pitch", 0.0)))
+		yaw_deg = float(rot.get("yaw", rot.get("Yaw", 0.0)))
+		roll_deg = float(rot.get("roll", rot.get("Roll", 0.0)))
+	elif rot is Vector3:
+		pitch_deg = rot.x
+		yaw_deg = rot.y
+		roll_deg = rot.z
+	if is_zero_approx(pitch_deg) and is_zero_approx(yaw_deg) and is_zero_approx(roll_deg):
+		return Quaternion.IDENTITY
+	# Exact UE FRotator::Quaternion() formula
+	var half_p := deg_to_rad(pitch_deg) * 0.5
+	var half_y := deg_to_rad(yaw_deg) * 0.5
+	var half_r := deg_to_rad(roll_deg) * 0.5
+	var sp := sin(half_p)
+	var cp := cos(half_p)
+	var sy := sin(half_y)
+	var cy := cos(half_y)
+	var sr := sin(half_r)
+	var cr := cos(half_r)
+	return Quaternion(
+		cr * sp * sy - sr * cp * cy,
+		-cr * sp * cy - sr * cp * sy,
+		cr * cp * sy - sr * sp * cy,
+		cr * cp * cy + sr * sp * sy
+	).normalized()
+
 static func ue_rotator_deg_to_godot_quat(rot: Variant) -> Quaternion:
 	var pitch_deg := 0.0
 	var yaw_deg := 0.0
@@ -160,17 +231,19 @@ static func normalize_limit_dict(raw: Dictionary, ue_units: bool = true) -> Dict
 	var radius0_raw := float(raw.get("radius0", raw.get("Radius0", 5.0 if ue_units else 0.05)))
 	var radius1_raw := float(raw.get("radius1", raw.get("Radius1", 5.0 if ue_units else 0.05)))
 	var length_raw := float(raw.get("length", raw.get("Length", 10.0 if ue_units else 0.10)))
-	var offset_loc: Vector3 = ue_vec_cm_to_godot_m(raw.get("offsetLocation", raw.get("offset_location", {}))) if ue_units else _parse_vec3_direct(raw.get("offset_location", Vector3.ZERO))
-	var offset_rot: Quaternion = ue_rotator_deg_to_godot_quat(raw.get("offsetRotation", raw.get("offset_rotation", {}))) if ue_units else _parse_quat_direct(raw.get("offset_rotation", Quaternion.IDENTITY))
-	var extent: Vector3 = ue_extent_cm_to_godot_m(raw.get("extent", raw.get("Extent", {}))) if ue_units else _parse_vec3_direct(raw.get("extent", Vector3(0.05, 0.05, 0.05)))
+	var offset_loc_raw = raw.get("offsetLocation", raw.get("offset_location", {}))
+	var rot_raw = raw.get("offsetRotation", raw.get("offset_rotation", {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}))
+	var extent_raw = raw.get("extent", raw.get("Extent", {}))
+	var offset_loc: Vector3 = ue_vec_cm_to_godot_m(offset_loc_raw) if ue_units else _parse_vec3_direct(raw.get("offset_location", Vector3.ZERO))
+	var offset_rot: Quaternion = ue_rotator_deg_to_godot_quat(rot_raw) if ue_units else _parse_quat_direct(raw.get("offset_rotation", Quaternion.IDENTITY))
+	var extent: Vector3 = ue_extent_cm_to_godot_m(extent_raw) if ue_units else _parse_vec3_direct(raw.get("extent", Vector3(0.05, 0.05, 0.05)))
 	var limit_mode := str(raw.get("limitType", raw.get("limit_type", "Outer")))
-	var rot_raw := raw.get("offsetRotation", raw.get("offset_rotation", {"pitch": 0.0, "yaw": 0.0, "roll": 0.0}))
 	var rot_deg := {
 		"pitch": float(rot_raw.get("pitch", rot_raw.get("Pitch", 0.0))) if rot_raw is Dictionary else 0.0,
 		"yaw": float(rot_raw.get("yaw", rot_raw.get("Yaw", 0.0))) if rot_raw is Dictionary else 0.0,
 		"roll": float(rot_raw.get("roll", rot_raw.get("Roll", 0.0))) if rot_raw is Dictionary else 0.0,
 	}
-	return {
+	var out := {
 		"type": ltype,
 		"driving_bone": driving_bone,
 		"radius": maxf(0.0, radius_raw * unit_scale),
@@ -183,7 +256,13 @@ static func normalize_limit_dict(raw: Dictionary, ue_units: bool = true) -> Dict
 		"offset_rotation_deg": rot_deg,
 		"limit_type": limit_mode,
 		"enabled": bool(raw.get("enabled", true)),
+		"ue_space": ue_units,
 	}
+	if ue_units:
+		out["offset_location_ue"] = ue_vec_cm_to_ue_m(offset_loc_raw)
+		out["offset_rotation_ue"] = ue_rotator_deg_to_ue_quat(rot_raw)
+		out["extent_ue"] = ue_extent_cm_to_ue_m(extent_raw)
+	return out
 
 static func _sanitize_sync_dir(v: Variant) -> String:
 	var s := str(v)
@@ -383,6 +462,8 @@ static func _normalize_modifier_entry(guid: String, raw: Dictionary, states: Arr
 		"teleport_rotation_threshold": maxf(0.0, teleport_rotation_deg),
 		"skel_comp_move_scale": skel_comp_move_scale,
 		"stiffness": clampf(stiffness, 0.0, 1.0),
+		"stiffness_period": maxf(0.0, float(raw.get("stiffnessPeriod", raw.get("stiffness_period", phys.get("stiffnessPeriod", 0.0))))),
+		"stiffness_peak": clampf(float(raw.get("stiffnessPeak", raw.get("stiffness_peak", phys.get("stiffnessPeak", 0.5)))), 0.0, 1.0),
 		"world_damping_location": clampf(world_damp_loc, 0.0, 1.0),
 		"world_damping_rotation": clampf(world_damp_rot, 0.0, 1.0),
 		"radius": maxf(0.0, radius_cm * UE_CM_TO_M),
@@ -397,6 +478,9 @@ static func _normalize_modifier_entry(guid: String, raw: Dictionary, states: Arr
 		"warm_up_frames": clampi(int(raw.get("warmUpFrames", 0)), 0, 600),
 		"initial_extra_steps": clampi(int(raw.get("initialExtraSteps", 0)), 0, 600),
 		"reset_after_teleport": bool(raw.get("resetAfterTeleport", true)),
+		"bone_subdivision_collision_only": bool(raw.get("boneSubdivisionCollisionOnly", raw.get("bone_subdivision_collision_only", true))),
+		"use_fixed_substepping": bool(raw.get("useFixedSubstepping", raw.get("use_fixed_substepping", true))),
+		"max_substeps": clampi(int(raw.get("maxSubsteps", raw.get("max_substeps", 4))), 1, 16),
 		"limits": limits,
 		"sync_bones": sync_bones,
 		"bone_constraint_compliance": _sanitize_compliance(raw.get("boneConstraintCompliance", raw.get("bone_constraint_compliance", "Leather"))),
@@ -541,7 +625,8 @@ static func _validate_chain(raw: Dictionary) -> String:
 				"boneSubdivisionCount", "dummyBoneLength", "targetFramerate", "worldDampingLocation", "worldDampingRotation"]:
 			if settings.has(key) and (not (settings[key] is float or settings[key] is int) or not is_finite(settings[key])):
 				return "Expected a finite number for " + key
-		for key in ["teleportDistanceThreshold", "teleportRotationThreshold", "skelCompMoveScale"]:
+		for key in ["teleportDistanceThreshold", "teleportRotationThreshold", "skelCompMoveScale",
+				"stiffnessPeriod", "stiffnessPeak", "maxSubsteps"]:
 			if settings.has(key) and (not (settings[key] is float or settings[key] is int) or not is_finite(settings[key])):
 				return "Expected a finite number for " + key
 		if settings.has("initialExtraSteps") and (not (settings.initialExtraSteps is float or settings.initialExtraSteps is int) or not is_finite(settings.initialExtraSteps)):
@@ -689,6 +774,9 @@ static func to_ue_v6_document(modifiers: Array, doc_id: String = "", passthrough
 			"autoSiblingNetClosedLoop": bool(m.get("auto_sibling_net_closed_loop", false)),
 			"boneConstraints": bc_out,
 		}
+		if float(m.get("stiffness_period", 0.0)) > 0.0:
+			mods_map[guid]["stiffnessPeriod"] = float(m.get("stiffness_period", 0.0))
+			mods_map[guid]["stiffnessPeak"] = float(m.get("stiffness_peak", 0.5))
 		var k_states: Array = m.get("states", []) if m.get("states") is Array else []
 		if not k_states.is_empty():
 			mods_map[guid]["states"] = k_states.duplicate()

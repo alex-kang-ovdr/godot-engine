@@ -45,10 +45,4 @@ func sample(reset := false, draw := true) -> void:
 	scale = Gallery.world(slot.s).abs() * 100.0
 	if hanger:
 		hanger.transform = get_parent().transform * transform * Transform3D(Basis.IDENTITY,Vector3.UP*0.07)
-	if not baseline:
-		for spec in modifier.modifier_specs:
-			var raw: Dictionary = profile.document.modifiers[spec.id]
-			if raw.has("stiffnessPeak"):
-				var u := fposmod(t / float(raw.stiffnessPeriod), 1.0)
-				spec.stiffness = lerpf(raw.stiffness,raw.stiffnessPeak,1-absf(2*u-1))
 	_sample_pose(t * float(slot.get("rate",1.0)), reset or (frame==0 and exhibit=="KPS_02_09"), draw, false)
