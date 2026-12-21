@@ -93,6 +93,7 @@
 #include "pbHavokStructuralBuildingCollapse.h"
 #include "pbHavokShatterTowerAndBridge.h"
 #include "pbISMProfileVoxel.h"
+#include "pbTheoJansenStrandbeest.h"
 
 #include <algorithm>
 #include <cmath>
@@ -232,6 +233,9 @@ static pbBenchmarkEntry gBenchmarkEntries[] =
 	{ "ISMProfile-Voxel",  pbISMProfileVoxel<64,  true>::create },
 	{ "ISMProfile-Voxel",  pbISMProfileVoxel<144, false>::create },
 	{ "ISMProfile-Voxel",  pbISMProfileVoxel<144, true>::create },
+
+	// Theo Jansen Strandbeest Closed-Loop Linkage (92)
+	{ "Joints",            pbTheoJansenStrandbeest::create },
 };
 
 static const int kMaxEntries = static_cast<int>(sizeof(gBenchmarkEntries) / sizeof(pbBenchmarkEntry));

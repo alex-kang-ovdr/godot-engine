@@ -395,6 +395,7 @@ func _run_basic_demo_comparison(id: String, demo_id: int, title: String, ticks_l
 	var next_cap := 0
 	var frames: Array = []
 	for t in range(max_tick):
+		builder.step_demo_logic(t, _scene_node)
 		await physics_frame
 		var cur_tick := t + 1
 		while next_cap < ticks_list.size() and cur_tick == int(ticks_list[next_cap]):
@@ -768,6 +769,7 @@ func _run_all() -> void:
 		{"id": "CMP23", "demo": 9,  "title": "#09 Sliding Box on Inclined Box (10°)",     "ticks": [80, 150, 210], "cp": Vector3(15, 12, -5),  "ct": Vector3(0, 5.5, -10)},
 		{"id": "CMP24", "demo": 10, "title": "#10 Sliding Box on Inclined Plane Mesh",    "ticks": [80, 150, 210], "cp": Vector3(15, 12, -5),  "ct": Vector3(0, 5.5, -10)},
 		{"id": "CMP25", "demo": 11, "title": "#11 Box Sliding on Wedge on Mesh Plane",    "ticks": [80, 150, 210], "cp": Vector3(15, 12, -5),  "ct": Vector3(0, 5.5, -10)},
+		{"id": "CMP26", "demo": 92, "title": "#92 Theo Jansen Strandbeest (13 Holy Numbers)", "ticks": [60, 180, 300], "cp": Vector3(3.5, 4.2, 11.5), "ct": Vector3(1.5, 1.8, 0.0)},
 	]
 	for spec in basic_specs:
 		if _want(spec.id):

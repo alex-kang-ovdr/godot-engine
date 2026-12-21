@@ -111,6 +111,8 @@ const DEMO_LIST := [
 	{"id": 89, "name": "#89 ISMProfile Size 64 Voxel Blast (4,149 Boxes, t=1.5s)", "ticks": 480, "cam_pos": Vector3(-44, 62, 52), "cam_tgt": Vector3(0, 4, 0)},
 	{"id": 90, "name": "#90 ISMProfile Size 144 Voxel Drop (21,319 Boxes)", "ticks": 480, "cam_pos": Vector3(-94, 130, 108), "cam_tgt": Vector3(0, 4, 0)},
 	{"id": 91, "name": "#91 ISMProfile Size 144 Voxel Blast (21,319 Boxes, t=1.5s)", "ticks": 480, "cam_pos": Vector3(-94, 130, 108), "cam_tgt": Vector3(0, 4, 0)},
+	# Theo Jansen Strandbeest Closed-Loop Linkage (92)
+	{"id": 92, "name": "#92 Theo Jansen Strandbeest (13 Holy Numbers)", "ticks": 360, "cam_pos": Vector3(3.0, 4.2, 11.5), "cam_tgt": Vector3(1.5, 1.8, 0.0)},
 ]
 
 # Render groups: 0=Box, 1=Capsule, 2=Sphere, 3=Convex(Ico/Voronoi), 4=Cylinder, 5=Cone, 6=Wedge
@@ -340,7 +342,7 @@ func build_demo(demo_id: int, root: Node3D, world_space: RID) -> Dictionary:
 	active_demo_id = demo_id
 	rng.seed = 0x51A70000 + demo_id * 7919
 
-	if demo_id >= 0 and demo_id <= 19:
+	if (demo_id >= 0 and demo_id <= 19) or demo_id == 92:
 		DemosBasicJoints.build(self, demo_id, root)
 	elif demo_id >= 20 and demo_id <= 68:
 		DemosPerf.build(self, demo_id, root)
@@ -585,13 +587,17 @@ func _add_compound_body(
 	restitution: float = 0.05,
 	lin_damp: float = 0.0,
 	ang_damp: float = 0.0,
-	use_ccd: bool = false
+	use_ccd: bool = false,
+	col_layer: int = 1,
+	col_mask: int = 1
 ) -> int:
 	# Each spec: {shape: RID, local_xf: Transform3D, group: int, scale: Vector3, color: Color}
 	var ps := PhysicsServer3D
 	var b := ps.body_create()
 	ps.body_set_space(b, space_rid)
 	ps.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID if is_dynamic else PhysicsServer3D.BODY_MODE_STATIC)
+	ps.body_set_collision_layer(b, col_layer)
+	ps.body_set_collision_mask(b, col_mask)
 	for sp in sub_specs:
 		ps.body_add_shape(b, sp.shape, sp.local_xf)
 	ps.body_set_param(b, PhysicsServer3D.BODY_PARAM_FRICTION, friction)
@@ -974,7 +980,7 @@ func _shatter_pillar(pil: Dictionary, hit_pos: Vector3, blast_vel: Vector3, root
 # ---------------------------------------------------------------------------
 func step_demo_logic(tick: int, root: Node3D) -> void:
 	last_query_ms = 0.0
-	if active_demo_id >= 0 and active_demo_id <= 19:
+	if (active_demo_id >= 0 and active_demo_id <= 19) or active_demo_id == 92:
 		DemosBasicJoints.step(self, active_demo_id, tick, root)
 	elif active_demo_id >= 20 and active_demo_id <= 68:
 		DemosPerf.step(self, active_demo_id, tick, root)

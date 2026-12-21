@@ -14,6 +14,7 @@
 //   C10: 10km large-coordinate landing + raycast -> accurate bounds & collision
 
 #include <Physics/pbWorld.h>
+#include "pbTheoJansenStrandbeest.h"
 #include <Benchmarks/Performance/pbHeavyBoxesDroppedOnConvexShapes.h>
 
 #include <cmath>
@@ -423,6 +424,30 @@ static inline int runPhysicsContractSuite(
 			"pos=(%.2f,%.2f,%.2f) exp=(12.00,0.30,3.00)", p.x, p.y, p.z);
 		destroyWorldFn(w);
 		delete sFloor; delete sBox;
+	}
+
+	// C14: Theo Jansen Strandbeest (13 Holy Numbers, 53 Dynamic Bodies / 85 Box Shapes, 28 Hinge + 48 Ball Joints, Gravity + Ground Friction)
+	{
+		pbWorld* w = createWorldFn(threads);
+		pbTheoJansenStrandbeest* demo = new pbTheoJansenStrandbeest(w, false);
+		pbVector p0; demo->getChassisBody()->getPosition(p0);
+		for (int f = 0; f < 180; ++f) demo->step(kDt);
+		pbVector p1; demo->getChassisBody()->getPosition(p1);
+		int nans = 0;
+		float maxLinkDist = 0.0f;
+		const auto& bodies = demo->getAllBodies();
+		for (size_t i = 1; i < bodies.size(); ++i) {
+			pbVector bp; bodies[i]->getPosition(bp);
+			if (!pbIsFiniteVec(bp)) { ++nans; continue; }
+			const float d = pbVecDistance(bp, p1);
+			if (d > maxLinkDist) maxLinkDist = d;
+		}
+		const float walkDx = p1.x - p0.x;
+		const bool ok = (nans == 0) && pbIsFiniteVec(p1) && (std::fabs(walkDx) > 0.50f) && (p1.y > 2.40f) && (p1.y < 4.00f) && (maxLinkDist < 6.0f);
+		addRes("C14", "Theo Jansen Strandbeest Walk", ok,
+			"dx=%+.2fm y=%.2fm maxR=%.2fm nans=%d (req |dx|>0.5, y in 2.4..4.0)", walkDx, p1.y, maxLinkDist, nans);
+		delete demo;
+		destroyWorldFn(w);
 	}
 
 	int passed = 0;
