@@ -23,8 +23,8 @@ const VIEW_MODE_DETAIL := 3
 const VIEW_MODE_LABELS := [
 	"Final Lit",
 	"Albedo Only",
-	"Lighting / Cel",
-	"Normal / Detail",
+	"Lighting Only",
+	"Detail Lighting",
 ]
 
 # Blender StudioWorld linear background = (0.16, 0.19, 0.24) * 0.65 = (0.104, 0.1235, 0.156)
@@ -212,6 +212,9 @@ static func setup(root: Node3D, camera: Camera3D, preset := PRESET_BLENDER_TOON_
 		"key_dir": DEFAULT_KEY_DIR.normalized(),
 		"fill_dir": DEFAULT_FILL_DIR.normalized(),
 		"bg_linear": BLENDER_BG_LINEAR,
+		"postprocess_enabled": false,
+		"key_enabled": true,
+		"sky_enabled": true,
 	}
 	apply_preset(rig, preset)
 	return rig
@@ -336,14 +339,41 @@ static func apply_preset(rig: Dictionary, preset: int) -> void:
 		rim.light_energy = 0.65
 
 
+static func set_postprocess_enabled(rig: Dictionary, enabled: bool) -> void:
+	rig["postprocess_enabled"] = enabled
+
+
+static func set_light_toggles(rig: Dictionary, key_enabled: bool, sky_enabled: bool) -> void:
+	rig["key_enabled"] = key_enabled
+	rig["sky_enabled"] = sky_enabled
+
+
 static func apply_view_mode(rig: Dictionary, binder: Node, mode: int) -> void:
 	var clamped_mode := clampi(mode, VIEW_MODE_LIT, VIEW_MODE_DETAIL)
-	if binder != null and "view" in binder:
-		binder.view = clamped_mode
+	var key_on := bool(rig.get("key_enabled", true))
+	var sky_on := bool(rig.get("sky_enabled", true))
+	var pp_on := bool(rig.get("postprocess_enabled", false))
+	if binder != null:
+		if "key_enabled" in binder:
+			binder.key_enabled = key_on
+		if "sky_enabled" in binder:
+			binder.sky_enabled = sky_on
+		if "view" in binder:
+			binder.view = clamped_mode
 	var env: Environment = rig.env
+	var key: DirectionalLight3D = rig.key
 	if int(rig.get("preset", PRESET_BLENDER_TOON_PARITY)) == PRESET_BLENDER_TOON_PARITY:
-		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-		env.tonemap_exposure = 1.0
+		# Keep key.visible = true so Godot runs void light() even when direct lights are disabled (k0_s1 / albedo).
+		key.visible = true
+		key.shadow_enabled = key_on
+		if clamped_mode == VIEW_MODE_ALBEDO or not pp_on:
+			env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+			env.tonemap_exposure = 1.0
+			env.tonemap_white = 1.0
+		else:
+			env.tonemap_mode = Environment.TONE_MAPPER_AGX
+			env.tonemap_exposure = 1.0
+			env.tonemap_white = 1.0
 	elif clamped_mode != VIEW_MODE_LIT:
 		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 		env.tonemap_exposure = 1.0

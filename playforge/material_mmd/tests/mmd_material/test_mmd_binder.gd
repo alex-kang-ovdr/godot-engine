@@ -121,6 +121,24 @@ func _init() -> void:
 	if int((face_mat.next_pass as ShaderMaterial).get_shader_parameter("debug_view_mode")) != 2:
 		_fail("debug_view_mode did not propagate to outline next_pass")
 
+	binder.view = Binder.View.DETAIL
+	if int((face_mat.next_pass as ShaderMaterial).get_shader_parameter("debug_view_mode")) != 3:
+		_fail("DETAIL debug_view_mode did not propagate to outline next_pass")
+
+	# Key / Sky weight propagation
+	binder.key_enabled = false
+	binder.sky_enabled = true
+	if absf(float(face_mat.get_shader_parameter("key_enabled_weight")) - 0.0) > 0.001:
+		_fail("key_enabled_weight did not become 0.0")
+	if absf(float(face_mat.get_shader_parameter("sky_enabled_weight")) - 1.0) > 0.001:
+		_fail("sky_enabled_weight did not remain 1.0")
+	binder.key_enabled = true
+	binder.sky_enabled = false
+	if absf(float(lash_mat.get_shader_parameter("key_enabled_weight")) - 1.0) > 0.001:
+		_fail("alpha key_enabled_weight did not become 1.0")
+	if absf(float(lash_mat.get_shader_parameter("sky_enabled_weight")) - 0.0) > 0.001:
+		_fail("alpha sky_enabled_weight did not become 0.0")
+
 	# Alternate shader styles compile & bind
 	binder.style = Binder.ShaderStyle.FORTLAB_4TONE
 	if binder.apply(manifest) != 2:
@@ -138,5 +156,5 @@ func _init() -> void:
 	if not (mesh.surface_get_material(0) is StandardMaterial3D):
 		_fail("Base mesh material was mutated")
 
-	print("MMD_BINDER_TEST_PASS shaders=6 bound=2 styles=4 cull_back=ok rollback=ok")
+	print("MMD_BINDER_TEST_PASS shaders=6 bound=2 styles=4 cull_back=ok light_weights=ok rollback=ok")
 	quit(0)

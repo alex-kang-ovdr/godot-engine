@@ -29,6 +29,8 @@ uniform float rim_lo : hint_range(0.0, 1.0) = 0.77;
 uniform float rim_hi : hint_range(0.0, 1.0) = 0.91;
 uniform float rim_strength : hint_range(0.0, 1.0) = 0.14;
 uniform float shadow_receive_weight : hint_range(0.0, 1.0) = 1.0;
+uniform float key_enabled_weight : hint_range(0.0, 1.0) = 1.0;
+uniform float sky_enabled_weight : hint_range(0.0, 1.0) = 1.0;
 uniform int debug_view_mode : hint_range(0, 3) = 0;
 
 void fragment() {
@@ -48,9 +50,11 @@ void light() {
 			vec3 l_fill = normalize((VIEW_MATRIX * vec4(fill_dir_world, 0.0)).xyz);
 
 			float atten = mix(1.0, ATTENUATION, shadow_receive_weight);
-			vec3 e_key = (key_energy / 3.14159265) * key_color * max(dot(n, l_key), 0.0) * atten;
-			vec3 e_fill = (fill_energy / 3.14159265) * fill_color * max(dot(n, l_fill), 0.0);
-			float bw = dot(e_key + e_fill + world_ambient_linear * world_ambient_scale, vec3(0.2126, 0.7152, 0.0722));
+			vec3 e_key = (key_energy / 3.14159265) * key_color * max(dot(n, l_key), 0.0) * atten * key_enabled_weight;
+			vec3 e_fill = (fill_energy / 3.14159265) * fill_color * max(dot(n, l_fill), 0.0) * key_enabled_weight;
+			vec3 e_world = world_ambient_linear * world_ambient_scale * sky_enabled_weight;
+			vec3 raw_light = e_key + e_fill + e_world;
+			float bw = dot(raw_light, vec3(0.2126, 0.7152, 0.0722));
 			float cel_fac = clamp((bw - ramp_lo) / max(ramp_hi - ramp_lo, 0.0001), 0.0, 1.0);
 
 			vec3 base_col = texture(albedo_tex, UV).rgb * albedo_color.rgb;
@@ -68,9 +72,9 @@ void light() {
 			if (debug_view_mode == 1) {
 				out_col = base_col;
 			} else if (debug_view_mode == 2) {
-				out_col = vec3(cel_fac);
+				out_col = raw_light * 0.18;
 			} else if (debug_view_mode == 3) {
-				out_col = n * 0.5 + 0.5;
+				out_col = mix(vec3(0.65) * vec3(0.74, 0.70, 0.81), vec3(0.65), cel_fac) + vec3(rim * rim_strength);
 			}
 			DIFFUSE_LIGHT += out_col;
 		}

@@ -76,5 +76,32 @@ func _run() -> void:
 			_fail("Binder view mode mismatch for %d" % mode)
 			return
 
-	print("MMD_STUDIO_TEST_PASS presets=4 view_modes=4 key_dot=%.6f" % dot_align)
+	# Light toggles must keep key.visible=true while turning off shadow_enabled
+	Studio.set_light_toggles(rig, false, true)
+	Studio.apply_view_mode(rig, binder, Studio.VIEW_MODE_LIGHTING)
+	if not key.visible or key.shadow_enabled:
+		_fail("Expected key.visible=true and shadow_enabled=false when key_enabled=false")
+		return
+	if binder.key_enabled or not binder.sky_enabled:
+		_fail("Expected light toggles propagated to binder")
+		return
+
+	# AgX postprocess toggle: active on non-albedo, stays LINEAR on albedo
+	Studio.set_light_toggles(rig, true, true)
+	Studio.set_postprocess_enabled(rig, true)
+	Studio.apply_view_mode(rig, binder, Studio.VIEW_MODE_LIT)
+	if env.tonemap_mode != Environment.TONE_MAPPER_AGX:
+		_fail("Expected TONE_MAPPER_AGX when postprocess_enabled=true on LIT")
+		return
+	Studio.apply_view_mode(rig, binder, Studio.VIEW_MODE_ALBEDO)
+	if env.tonemap_mode != Environment.TONE_MAPPER_LINEAR:
+		_fail("Expected TONE_MAPPER_LINEAR on ALBEDO even when postprocess_enabled=true")
+		return
+	Studio.set_postprocess_enabled(rig, false)
+	Studio.apply_view_mode(rig, binder, Studio.VIEW_MODE_DETAIL)
+	if env.tonemap_mode != Environment.TONE_MAPPER_LINEAR:
+		_fail("Expected TONE_MAPPER_LINEAR when postprocess_enabled=false")
+		return
+
+	print("MMD_STUDIO_TEST_PASS presets=4 view_modes=4 light_toggles=ok agx=ok key_dot=%.6f" % dot_align)
 	quit(0)

@@ -31,8 +31,16 @@ const SHADER_VRM_MTOON := preload("../shaders/mmd_vrm_mtoon.gdshader")
 	set(value):
 		shadow_receive_weight = value
 		for slot in _slots:
-			if slot.material is ShaderMaterial:
+			if slot.material is ShaderMaterial and _is_parity_shader(slot.material):
 				(slot.material as ShaderMaterial).set_shader_parameter("shadow_receive_weight", shadow_receive_weight)
+@export var key_enabled := true:
+	set(value):
+		key_enabled = value
+		_sync_light_weights()
+@export var sky_enabled := true:
+	set(value):
+		sky_enabled = value
+		_sync_light_weights()
 @export var view := View.LIT:
 	set(value):
 		view = value
@@ -58,6 +66,23 @@ func _set_view(material: Material) -> void:
 	while cur is ShaderMaterial:
 		(cur as ShaderMaterial).set_shader_parameter("debug_view_mode", int(view))
 		cur = cur.next_pass
+
+
+func _is_parity_shader(material: Material) -> bool:
+	if not (material is ShaderMaterial):
+		return false
+	var sh := (material as ShaderMaterial).shader
+	return sh == SHADER_TOON or sh == SHADER_TOON_CULL_BACK or sh == SHADER_TOON_ALPHA
+
+
+func _sync_light_weights() -> void:
+	var kw := 1.0 if key_enabled else 0.0
+	var sw := 1.0 if sky_enabled else 0.0
+	for slot in _slots:
+		var mat: Material = slot.get("material")
+		if _is_parity_shader(mat):
+			(mat as ShaderMaterial).set_shader_parameter("key_enabled_weight", kw)
+			(mat as ShaderMaterial).set_shader_parameter("sky_enabled_weight", sw)
 
 
 func _sync_outline_state() -> void:
@@ -221,6 +246,8 @@ func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, 
 		sh_mat.set_shader_parameter("rim_hi", float(defaults.get("rim_hi", 0.91)))
 		sh_mat.set_shader_parameter("rim_strength", float(defaults.get("rim_strength", 0.14)))
 		sh_mat.set_shader_parameter("shadow_receive_weight", shadow_receive_weight)
+		sh_mat.set_shader_parameter("key_enabled_weight", 1.0 if key_enabled else 0.0)
+		sh_mat.set_shader_parameter("sky_enabled_weight", 1.0 if sky_enabled else 0.0)
 
 	var outline_w := 0.0
 	if bool(entry.get("has_outline", false)) and not is_alpha and style != ShaderStyle.RAW_PBR:
@@ -304,6 +331,7 @@ func apply(manifest_override: Dictionary = {}) -> int:
 		else:
 			inst.set_surface_override_material(slot.index, null)
 	_slots = pending
+	_sync_light_weights()
 	return _slots.size()
 
 

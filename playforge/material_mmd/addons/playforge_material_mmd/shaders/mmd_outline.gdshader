@@ -21,7 +21,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (debug_view_mode == 1 || debug_view_mode == 2 || debug_view_mode == 3 || outline_width_m <= 0.0) {
+	if (debug_view_mode == 1 || debug_view_mode == 2 || outline_width_m <= 0.0) {
 		discard;
 	}
 	ALBEDO = outline_color;
