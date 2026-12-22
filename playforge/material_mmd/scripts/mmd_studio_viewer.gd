@@ -32,7 +32,20 @@ var _ft_smoothstep := false
 var _ft_mouth_lift := 0.0
 var _ft_sss_strength := 0.0
 var _ft_mouth_outline_mask := false
+var _ft_pivot_back := 0.35
+var _ft_ramp_softness := 0.14
+var _ft_face_shadow_w := 1.0
 var _ft_syncing_ui := false
+
+# Live render server mode (--live-render-server --port 18521)
+var _is_live_server := false
+var _live_port := 18521
+var _tcp_server: TCPServer = null
+var _pending_clients: Array[StreamPeerTCP] = []
+var _http_busy := false
+var _loaded_slug := ""
+var _loaded_style := -999
+var _live_render_count := 0
 
 # Interactive UI refs
 var _tex_rect: TextureRect
@@ -87,16 +100,33 @@ func _ready() -> void:
 	_assets_root = _get_env_assets_root()
 	var uargs := _parse_user_args()
 	_is_capture = uargs.has("capture-all") or uargs.has("capture-matrix") or uargs.has("capture-face-toon")
+	_is_live_server = uargs.has("live-render-server")
+	_live_port = int(uargs.get("port", 18521))
 
 	_setup_subviewport()
-	if not _is_capture:
+	if not _is_capture and not _is_live_server:
 		_build_ui()
 
 	var spec_path := str(uargs.get("spec", _assets_root.path_join("shot_spec.json")))
 	if not _load_spec(spec_path):
 		push_error("Failed to load spec: " + spec_path)
-		if _is_capture:
+		if _is_capture or _is_live_server:
 			get_tree().quit(2)
+		return
+
+	if _is_live_server:
+		_configure_live_server_window()
+		if not _start_live_render_server(_live_port):
+			get_tree().quit(3)
+			return
+		# Pre-warm first character if available (default furina if present).
+		var warm_idx := 0
+		for i in _characters.size():
+			if str(_characters[i].get("slug", "")) == "furina":
+				warm_idx = i
+				break
+		if _characters.size() > 0:
+			_load_character(warm_idx)
 		return
 
 	if uargs.has("capture-face-toon"):
@@ -160,6 +190,8 @@ func _clear_model() -> void:
 	if is_instance_valid(_model_root):
 		_model_root.queue_free()
 		_model_root = null
+	_loaded_slug = ""
+	_loaded_style = -999
 
 
 func _compute_godot_aabb(root: Node3D) -> AABB:
@@ -240,10 +272,13 @@ func _push_face_toon_to_binder() -> void:
 	_binder.face_skin_tint_fix = _ft_skin_fix
 	_binder.face_normal_mode = _ft_normal_mode
 	_binder.face_normal_blend = _ft_normal_blend
+	_binder.face_pivot_back_offset = _ft_pivot_back
 	_binder.face_light_pitch_flatten = _ft_pitch_flatten
 	_binder.face_smoothstep_enabled = _ft_smoothstep
+	_binder.face_ramp_softness = _ft_ramp_softness
 	_binder.face_mouth_lift = _ft_mouth_lift
 	_binder.face_sss_strength = _ft_sss_strength
+	_binder.face_shadow_receive_weight = _ft_face_shadow_w
 	_binder.face_mouth_outline_suppress = _ft_mouth_outline_mask
 
 
@@ -254,25 +289,28 @@ func _apply_ft_preset(preset: int) -> void:
 		_ft_skin_fix = _binder.face_skin_tint_fix
 		_ft_normal_mode = _binder.face_normal_mode
 		_ft_normal_blend = _binder.face_normal_blend
+		_ft_pivot_back = _binder.face_pivot_back_offset
 		_ft_pitch_flatten = _binder.face_light_pitch_flatten
 		_ft_smoothstep = _binder.face_smoothstep_enabled
+		_ft_ramp_softness = _binder.face_ramp_softness
 		_ft_mouth_lift = _binder.face_mouth_lift
 		_ft_sss_strength = _binder.face_sss_strength
+		_ft_face_shadow_w = _binder.face_shadow_receive_weight
 		_ft_mouth_outline_mask = _binder.face_mouth_outline_suppress
 	else:
 		match preset:
 			Binder.FaceToonPreset.ANIME_SOFT_ELLIPSOID:
-				_ft_skin_fix = true; _ft_normal_mode = 1; _ft_normal_blend = 0.78; _ft_pitch_flatten = 0.60
-				_ft_smoothstep = true; _ft_mouth_lift = 0.12; _ft_sss_strength = 0.14; _ft_mouth_outline_mask = true
+				_ft_skin_fix = true; _ft_normal_mode = 1; _ft_normal_blend = 0.78; _ft_pivot_back = 0.35; _ft_pitch_flatten = 0.60
+				_ft_smoothstep = true; _ft_ramp_softness = 0.14; _ft_mouth_lift = 0.12; _ft_sss_strength = 0.14; _ft_face_shadow_w = 0.85; _ft_mouth_outline_mask = true
 			Binder.FaceToonPreset.ANIME_CYLINDRICAL_CLEAN:
-				_ft_skin_fix = true; _ft_normal_mode = 3; _ft_normal_blend = 0.85; _ft_pitch_flatten = 0.75
-				_ft_smoothstep = true; _ft_mouth_lift = 0.14; _ft_sss_strength = 0.12; _ft_mouth_outline_mask = true
+				_ft_skin_fix = true; _ft_normal_mode = 3; _ft_normal_blend = 0.85; _ft_pivot_back = 0.35; _ft_pitch_flatten = 0.75
+				_ft_smoothstep = true; _ft_ramp_softness = 0.16; _ft_mouth_lift = 0.14; _ft_sss_strength = 0.12; _ft_face_shadow_w = 0.80; _ft_mouth_outline_mask = true
 			Binder.FaceToonPreset.ANIME_SPHERICAL_SSS:
-				_ft_skin_fix = true; _ft_normal_mode = 2; _ft_normal_blend = 0.72; _ft_pitch_flatten = 0.50
-				_ft_smoothstep = true; _ft_mouth_lift = 0.10; _ft_sss_strength = 0.22; _ft_mouth_outline_mask = true
+				_ft_skin_fix = true; _ft_normal_mode = 2; _ft_normal_blend = 0.72; _ft_pivot_back = 0.30; _ft_pitch_flatten = 0.50
+				_ft_smoothstep = true; _ft_ramp_softness = 0.18; _ft_mouth_lift = 0.10; _ft_sss_strength = 0.22; _ft_face_shadow_w = 0.85; _ft_mouth_outline_mask = true
 			_:
-				_ft_skin_fix = false; _ft_normal_mode = 0; _ft_normal_blend = 0.0; _ft_pitch_flatten = 0.0
-				_ft_smoothstep = false; _ft_mouth_lift = 0.0; _ft_sss_strength = 0.0; _ft_mouth_outline_mask = false
+				_ft_skin_fix = false; _ft_normal_mode = 0; _ft_normal_blend = 0.0; _ft_pivot_back = 0.35; _ft_pitch_flatten = 0.0
+				_ft_smoothstep = false; _ft_ramp_softness = 0.14; _ft_mouth_lift = 0.0; _ft_sss_strength = 0.0; _ft_face_shadow_w = 1.0; _ft_mouth_outline_mask = false
 	_sync_ft_ui()
 
 
@@ -310,6 +348,8 @@ func _load_character(idx: int) -> void:
 	Studio.apply_lighting_override(_rig, entry.get("lighting", {}))
 	Studio.apply_preset(_rig, _current_preset)
 	_bind_current_character(entry, _current_style, 1.0, _outline_slider.value if is_instance_valid(_outline_slider) else 1.0)
+	_loaded_slug = str(entry.get("slug", ""))
+	_loaded_style = _current_style
 	_apply_rig_toggles()
 	var shots: Dictionary = entry.get("shots", {})
 	if shots.has(_current_view):
@@ -646,8 +686,300 @@ func _run_face_toon_capture(only_slug: String) -> void:
 	print("CAPTURE_FACE_TOON_DONE chars=%d -> %s" % [log_items.size(), log_path])
 
 
+func _configure_live_server_window() -> void:
+	var win := get_window()
+	win.borderless = true
+	win.unfocusable = true
+	win.size = Vector2i(64, 64)
+	win.position = Vector2i(-2400, -2400)
+	Engine.max_fps = 60
+
+
+func _start_live_render_server(port: int) -> bool:
+	_tcp_server = TCPServer.new()
+	var err := _tcp_server.listen(port, "127.0.0.1")
+	if err != OK:
+		push_error("Failed to listen on 127.0.0.1:%d (err=%d)" % [port, err])
+		return false
+	print("LIVE_RENDER_SERVER_READY http://127.0.0.1:%d/" % port)
+	return true
+
+
+func _process(_delta: float) -> void:
+	if not _is_live_server or _tcp_server == null:
+		return
+	while _tcp_server.is_connection_available():
+		var peer := _tcp_server.take_connection()
+		if peer != null:
+			peer.set_no_delay(true)
+			_pending_clients.append(peer)
+	if not _http_busy and _pending_clients.size() > 0:
+		var next_peer: StreamPeerTCP = _pending_clients.pop_front()
+		_http_busy = true
+		_handle_http_client(next_peer)
+
+
+func _read_http_request(peer: StreamPeerTCP) -> String:
+	var buf := PackedByteArray()
+	var start_ms := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start_ms < 2000:
+		peer.poll()
+		var status := peer.get_status()
+		var avail := peer.get_available_bytes()
+		if avail > 0:
+			var res := peer.get_partial_data(avail)
+			if res[0] == OK:
+				buf.append_array(res[1])
+				var text := buf.get_string_from_utf8()
+				if text.contains("\r\n\r\n") or text.contains("\n\n"):
+					return text
+		elif status == StreamPeerTCP.STATUS_ERROR or status == StreamPeerTCP.STATUS_NONE:
+			break
+		await get_tree().process_frame
+	return buf.get_string_from_utf8()
+
+
+func _write_all(peer: StreamPeerTCP, payload: PackedByteArray) -> void:
+	var offset := 0
+	var total := payload.size()
+	var start_ms := Time.get_ticks_msec()
+	while offset < total and Time.get_ticks_msec() - start_ms < 4000:
+		peer.poll()
+		var status := peer.get_status()
+		if status != StreamPeerTCP.STATUS_CONNECTED:
+			break
+		var end_idx := mini(offset + 65536, total)
+		var chunk := payload.slice(offset, end_idx)
+		var res := peer.put_partial_data(chunk)
+		var err: int = res[0]
+		var sent: int = res[1]
+		if err != OK and err != ERR_BUSY:
+			break
+		if sent > 0:
+			offset += sent
+		else:
+			await get_tree().process_frame
+
+
+func _send_http(peer: StreamPeerTCP, code: int, status_text: String, content_type: String, body: PackedByteArray, extra_headers := {}) -> void:
+	var hdr := "HTTP/1.1 %d %s\r\n" % [code, status_text]
+	hdr += "Content-Type: %s\r\n" % content_type
+	hdr += "Content-Length: %d\r\n" % body.size()
+	hdr += "Cache-Control: no-store\r\n"
+	hdr += "Connection: close\r\n"
+	for k in extra_headers.keys():
+		hdr += "%s: %s\r\n" % [str(k), str(extra_headers[k])]
+	hdr += "\r\n"
+	var payload := hdr.to_utf8_buffer()
+	payload.append_array(body)
+	await _write_all(peer, payload)
+	peer.disconnect_from_host()
+
+
+func _parse_query(qs: String) -> Dictionary:
+	var out := {}
+	if qs.is_empty():
+		return out
+	for part in qs.split("&"):
+		if part.is_empty():
+			continue
+		var eq := part.find("=")
+		if eq < 0:
+			out[part.uri_decode()] = ""
+		else:
+			var k := part.substr(0, eq).replace("+", " ").uri_decode()
+			var v := part.substr(eq + 1).replace("+", " ").uri_decode()
+			out[k] = v
+	return out
+
+
+func _find_char_idx(slug: String) -> int:
+	for i in _characters.size():
+		if str(_characters[i].get("slug", "")) == slug:
+			return i
+	return -1
+
+
+func _handle_http_client(peer: StreamPeerTCP) -> void:
+	var req_text := await _read_http_request(peer)
+	if req_text.is_empty():
+		peer.disconnect_from_host()
+		_http_busy = false
+		return
+
+	var first_line := req_text.get_slice("\n", 0).strip_edges()
+	var parts := first_line.split(" ")
+	if parts.size() < 2:
+		await _send_http(peer, 400, "Bad Request", "application/json; charset=utf-8", JSON.stringify({"ok": false, "error": "Bad Request"}).to_utf8_buffer())
+		_http_busy = false
+		return
+
+	var target := parts[1]
+	var qpos := target.find("?")
+	var path := target.substr(0, qpos) if qpos >= 0 else target
+	var qs := target.substr(qpos + 1) if qpos >= 0 else ""
+
+	if path == "/health":
+		var info := {
+			"ok": true,
+			"engine": "godot-4.7.2-vulkan",
+			"loadedSlug": _loaded_slug,
+			"renderCount": _live_render_count,
+			"characters": _characters.size(),
+		}
+		await _send_http(peer, 200, "OK", "application/json; charset=utf-8", JSON.stringify(info).to_utf8_buffer())
+		_http_busy = false
+		return
+
+	if path != "/render":
+		await _send_http(peer, 404, "Not Found", "application/json; charset=utf-8", JSON.stringify({"ok": false, "error": "Not Found"}).to_utf8_buffer())
+		_http_busy = false
+		return
+
+	var q := _parse_query(qs)
+	var t0 := Time.get_ticks_msec()
+	var slug := str(q.get("slug", str(_characters[0].get("slug", ""))))
+	var cidx := _find_char_idx(slug)
+	if cidx < 0:
+		await _send_http(peer, 404, "Not Found", "application/json; charset=utf-8", JSON.stringify({"ok": false, "error": "Unknown character: " + slug}).to_utf8_buffer())
+		_http_busy = false
+		return
+
+	var entry: Dictionary = _characters[cidx]
+	var view_name := str(q.get("view", "face"))
+	var shots: Dictionary = entry.get("shots", {})
+	if not shots.has(view_name):
+		view_name = "face" if shots.has("face") else ("front" if shots.has("front") else str(shots.keys()[0]))
+
+	var mode_str := str(q.get("mode", "lit")).to_lower()
+	var mode_id := Studio.VIEW_MODE_LIT
+	match mode_str:
+		"albedo": mode_id = Studio.VIEW_MODE_ALBEDO
+		"lighting": mode_id = Studio.VIEW_MODE_LIGHTING
+		"detail": mode_id = Studio.VIEW_MODE_DETAIL
+		_: mode_id = Studio.VIEW_MODE_LIT; mode_str = "lit"
+
+	var key_on := str(q.get("key", "1")) != "0"
+	var sky_on := str(q.get("sky", "1")) != "0"
+	var agx_on := str(q.get("agx", "0")) == "1"
+	var req_style := clampi(int(q.get("style", Binder.ShaderStyle.BLENDER_PARITY)), 0, 3)
+	var req_preset := clampi(int(q.get("preset", Studio.PRESET_BLENDER_TOON_PARITY)), 0, 3)
+	var outline_on := str(q.get("outline", "1")) != "0"
+	var outline_scale := clampf(float(q.get("outline_scale", 1.0)), 0.0, 4.0)
+	var shadow_w := clampf(float(q.get("shadow_w", 1.0)), 0.0, 1.0)
+	var key_yaw_deg := clampf(float(q.get("key_yaw_deg", 0.0)), -180.0, 180.0)
+	var key_pitch_deg := clampf(float(q.get("key_pitch_deg", 0.0)), -45.0, 45.0)
+	var ft_preset_q := int(q.get("ft_preset", 0))
+	var fmt := str(q.get("fmt", "webp")).to_lower()
+	var webp_q := clampf(float(q.get("q", 0.92)), 0.5, 1.0)
+
+	# 1) Cache GLB on GPU memory across tweaks on the active character
+	var reloaded_glb := false
+	if slug != _loaded_slug or not is_instance_valid(_model_root):
+		_clear_model()
+		var glb_path := _assets_root.path_join(str(entry.get("glb_rel", "")))
+		_model_root = _load_glb_scene(glb_path)
+		if _model_root == null:
+			await _send_http(peer, 500, "Internal Server Error", "application/json; charset=utf-8", JSON.stringify({"ok": false, "error": "Failed loading GLB"}).to_utf8_buffer())
+			_http_busy = false
+			return
+		_vp_root.add_child(_model_root)
+		_current_idx = cidx
+		_loaded_slug = slug
+		_loaded_style = -999
+		reloaded_glb = true
+
+	# 2) Cache binder unless shader style changes
+	if reloaded_glb or req_style != _loaded_style or not is_instance_valid(_binder):
+		if _loaded_style == Binder.ShaderStyle.RAW_PBR and req_style != Binder.ShaderStyle.RAW_PBR:
+			_apply_before_override(_model_root, "lit")
+		_current_style = req_style
+		_bind_current_character(entry, req_style, shadow_w, outline_scale)
+		_loaded_style = req_style
+
+	# 3) Lighting, preset, toggles
+	_current_preset = req_preset
+	_key_enabled = key_on
+	_sky_enabled = sky_on
+	_agx_enabled = agx_on
+	_current_debug_view = mode_id
+	Studio.apply_lighting_override(_rig, entry.get("lighting", {}))
+	Studio.apply_preset(_rig, _current_preset)
+	_apply_rig_toggles()
+
+	# Apply yaw/pitch AFTER _apply_rig_toggles() so non-parity presets keep the rotated direction,
+	# AND sync key_dir_world uniform on parity shaders so void light() accepts the rotated key light.
+	var base_dir: Vector3 = (_rig.get("key_dir", Studio.DEFAULT_KEY_DIR) as Vector3).normalized()
+	var final_key_dir := base_dir
+	if absf(key_yaw_deg) > 0.01 or absf(key_pitch_deg) > 0.01:
+		final_key_dir = base_dir.rotated(Vector3.UP, deg_to_rad(key_yaw_deg))
+		if absf(key_pitch_deg) > 0.01:
+			var right := Vector3.UP.cross(final_key_dir)
+			if right.length_squared() > 0.0001:
+				final_key_dir = final_key_dir.rotated(right.normalized(), deg_to_rad(key_pitch_deg))
+		final_key_dir.y = clampf(final_key_dir.y, -0.95, 0.95)
+		final_key_dir = final_key_dir.normalized()
+		Studio.set_directional_to_light(_rig.key, final_key_dir)
+	if req_style != Binder.ShaderStyle.RAW_PBR and is_instance_valid(_binder):
+		for slot_v in _binder._slots:
+			var mat: Variant = slot_v.get("material")
+			if mat is ShaderMaterial and _binder._is_parity_shader(mat):
+				(mat as ShaderMaterial).set_shader_parameter("key_dir_world", final_key_dir)
+
+	# 4) Style-specific uniforms / overrides
+	if req_style == Binder.ShaderStyle.RAW_PBR:
+		var env: Environment = _rig.env
+		var key: DirectionalLight3D = _rig.key
+		key.visible = key_on
+		key.shadow_enabled = key_on
+		key.light_energy = 1.6
+		key.light_color = Color.WHITE
+		env.ambient_light_energy = 0.5 if sky_on else 0.0
+		if mode_str == "lit":
+			env.tonemap_mode = Environment.TONE_MAPPER_AGX if agx_on else Environment.TONE_MAPPER_ACES
+		else:
+			env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+			env.tonemap_exposure = 1.0
+		_apply_before_override(_model_root, mode_str)
+	elif is_instance_valid(_binder):
+		_binder.outline_enabled = outline_on
+		_binder.outline_scale = outline_scale
+		_binder.shadow_receive_weight = shadow_w
+		if ft_preset_q >= 0:
+			_apply_ft_preset(clampi(ft_preset_q, 0, 3))
+		if q.has("ft_skin"): _ft_skin_fix = str(q["ft_skin"]) != "0"
+		if q.has("ft_nmode"): _ft_normal_mode = clampi(int(q["ft_nmode"]), 0, 3)
+		if q.has("ft_nblend"): _ft_normal_blend = clampf(float(q["ft_nblend"]), 0.0, 1.0)
+		if q.has("ft_back"): _ft_pivot_back = clampf(float(q["ft_back"]), 0.0, 1.0)
+		if q.has("ft_pitch"): _ft_pitch_flatten = clampf(float(q["ft_pitch"]), 0.0, 1.0)
+		if q.has("ft_smooth"): _ft_smoothstep = str(q["ft_smooth"]) != "0"
+		if q.has("ft_soft"): _ft_ramp_softness = clampf(float(q["ft_soft"]), 0.02, 0.35)
+		if q.has("ft_mouth"): _ft_mouth_lift = clampf(float(q["ft_mouth"]), 0.0, 0.5)
+		if q.has("ft_sss"): _ft_sss_strength = clampf(float(q["ft_sss"]), 0.0, 0.6)
+		if q.has("ft_fshw"): _ft_face_shadow_w = clampf(float(q["ft_fshw"]), 0.0, 1.0)
+		if q.has("ft_omask"): _ft_mouth_outline_mask = str(q["ft_omask"]) != "0"
+		_push_face_toon_to_binder()
+
+	# 5) Camera & render
+	_current_view = view_name
+	_apply_camera_shot(shots[view_name])
+	await _settle_frames(2)
+
+	var img := _sub_vp.get_texture().get_image()
+	var enc := img.save_png_to_buffer() if fmt == "png" else img.save_webp_to_buffer(true, webp_q)
+	var mime := "image/png" if fmt == "png" else "image/webp"
+	var render_ms := Time.get_ticks_msec() - t0
+	_live_render_count += 1
+
+	await _send_http(peer, 200, "OK", mime, enc, {
+		"X-Render-Ms": str(render_ms),
+		"X-Godot-Slug": slug,
+	})
+	_http_busy = false
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if _is_capture or not (event is InputEventKey):
+	if _is_capture or _is_live_server or not (event is InputEventKey):
 		return
 	var ke := event as InputEventKey
 	if not ke.pressed or ke.echo:
@@ -760,6 +1092,7 @@ func _build_ui() -> void:
 	_preset_opt.item_selected.connect(func(i: int):
 		_current_preset = i
 		Studio.apply_preset(_rig, _current_preset)
+		_apply_rig_toggles()
 	)
 	vb.add_child(_preset_opt)
 

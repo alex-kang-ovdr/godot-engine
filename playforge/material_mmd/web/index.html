@@ -108,6 +108,70 @@
 
       <div class="sub-toolbar" id="sub-toolbar" hidden></div>
 
+      <div class="live-godot-panel" id="live-godot-panel" hidden>
+        <div class="live-bar">
+          <button type="button" id="toggle-live-render" class="toggle-btn active" title="실시간 Godot 렌더 토글 (L)">실시간 Godot 렌더 [L]</button>
+          <div class="segmented" id="live-ft-preset-tabs" role="group" aria-label="Face Toon 프리셋">
+            <button type="button" data-ftpreset="0" class="active">OFF Parity</button>
+            <button type="button" data-ftpreset="1">Soft Ellipsoid</button>
+            <button type="button" data-ftpreset="2">Cylindrical</button>
+            <button type="button" data-ftpreset="3">Spherical SSS</button>
+          </div>
+          <select id="live-fmt-select" aria-label="전송 포맷">
+            <option value="webp" selected>WebP 빠름</option>
+            <option value="png">PNG 무손실</option>
+          </select>
+          <button type="button" id="live-reset-btn" class="toggle-btn">옵션 초기화</button>
+          <span class="live-status-badge" id="live-render-status">Live 대기</span>
+        </div>
+        <div class="live-grid">
+          <label class="live-field">
+            <span>Shader Style</span>
+            <select id="live-style">
+              <option value="0">Blender Parity</option>
+              <option value="1">Raw PBR</option>
+              <option value="2">FortLab 4-Tone</option>
+              <option value="3">FortLab MToon</option>
+            </select>
+          </label>
+          <label class="live-field">
+            <span>Studio Preset</span>
+            <select id="live-preset">
+              <option value="0">Blender Parity</option>
+              <option value="1">UE4 Studio</option>
+              <option value="2">Dramatic Rim</option>
+              <option value="3">Neutral Lab</option>
+            </select>
+          </label>
+          <label class="live-field">
+            <span>Face Normal</span>
+            <select id="live-ft-nmode">
+              <option value="0">Raw</option>
+              <option value="1">Ellipsoid</option>
+              <option value="2">Spherical</option>
+              <option value="3">Cylindrical</option>
+            </select>
+          </label>
+          <div class="live-checks">
+            <label><input type="checkbox" id="live-ft-skin" /> Skin Fix (颜)</label>
+            <label><input type="checkbox" id="live-ft-smooth" /> Smoothstep+AA</label>
+            <label><input type="checkbox" id="live-ft-omask" /> Mouth Outline Mask</label>
+            <label><input type="checkbox" id="live-outline" checked /> Outline ON</label>
+          </div>
+        </div>
+        <div class="live-sliders">
+          <label class="live-slider-row"><span>Normal Blend</span><input type="range" id="live-ft-nblend" min="0" max="1" step="0.02" value="0" /><output id="out-ft-nblend">0.00</output></label>
+          <label class="live-slider-row"><span>Pitch Flatten</span><input type="range" id="live-ft-pitch" min="0" max="1" step="0.02" value="0" /><output id="out-ft-pitch">0.00</output></label>
+          <label class="live-slider-row"><span>Ramp Softness</span><input type="range" id="live-ft-soft" min="0.02" max="0.35" step="0.01" value="0.14" /><output id="out-ft-soft">0.14</output></label>
+          <label class="live-slider-row"><span>Mouth Lift</span><input type="range" id="live-ft-mouth" min="0" max="0.40" step="0.01" value="0" /><output id="out-ft-mouth">0.00</output></label>
+          <label class="live-slider-row"><span>SSS Band</span><input type="range" id="live-ft-sss" min="0" max="0.50" step="0.01" value="0" /><output id="out-ft-sss">0.00</output></label>
+          <label class="live-slider-row"><span>Face Shadow W</span><input type="range" id="live-ft-fshw" min="0" max="1" step="0.05" value="1" /><output id="out-ft-fshw">1.00</output></label>
+          <label class="live-slider-row"><span>Outline Scale</span><input type="range" id="live-outline-scale" min="0" max="2.5" step="0.05" value="1" /><output id="out-outline-scale">1.00</output></label>
+          <label class="live-slider-row"><span>Key Yaw (°)</span><input type="range" id="live-key-yaw" min="-180" max="180" step="5" value="0" /><output id="out-key-yaw">0°</output></label>
+          <label class="live-slider-row"><span>Key Pitch (°)</span><input type="range" id="live-key-pitch" min="-45" max="45" step="5" value="0" /><output id="out-key-pitch">0°</output></label>
+        </div>
+      </div>
+
       <div class="controls-bar">
         <div class="filter-group" id="collection-filters" role="group" aria-label="컬렉션 필터">
           <button type="button" data-col="all" class="active">전체 (10)</button>
@@ -185,7 +249,7 @@
           <span><kbd>1</kbd>~<kbd>4</kbd> Albedo / Lighting / Detail / Lit</span>
           <span><kbd>Q</kbd> 커튼 · <kbd>W</kbd> 나란히 · <kbd>E</kbd> 깜빡이</span>
           <span><kbd>R</kbd> 실시간 Diff · <kbd>T</kbd> 4모드 한눈에</span>
-          <span><kbd>K</kbd> KeyLight · <kbd>S</kbd> SkyLight · <kbd>P</kbd> Raw/AgX</span>
+          <span><kbd>K</kbd> KeyLight · <kbd>S</kbd> SkyLight · <kbd>P</kbd> Raw/AgX · <kbd>L</kbd> 실시간 Godot 토글</span>
           <span><kbd>Space</kbd> 깜빡이 반전 · <kbd>0</kbd> 줌/팬 초기화</span>
           <span><kbd>←</kbd> / <kbd>→</kbd> 30샷 이전/다음 이동</span>
         </div>

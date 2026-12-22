@@ -12,8 +12,39 @@
     lit: "Final Lit",
   };
 
+  const FT_PRESETS = {
+    0: { ftSkin: false, ftNMode: 0, ftNBlend: 0.0, ftPitch: 0.0, ftSmooth: false, ftSoft: 0.14, ftMouth: 0.0, ftSss: 0.0, ftFshw: 1.0, ftOmask: false },
+    1: { ftSkin: true, ftNMode: 1, ftNBlend: 0.78, ftPitch: 0.60, ftSmooth: true, ftSoft: 0.14, ftMouth: 0.12, ftSss: 0.14, ftFshw: 0.85, ftOmask: true },
+    2: { ftSkin: true, ftNMode: 3, ftNBlend: 0.85, ftPitch: 0.75, ftSmooth: true, ftSoft: 0.16, ftMouth: 0.14, ftSss: 0.12, ftFshw: 0.80, ftOmask: true },
+    3: { ftSkin: true, ftNMode: 2, ftNBlend: 0.72, ftPitch: 0.50, ftSmooth: true, ftSoft: 0.18, ftMouth: 0.10, ftSss: 0.22, ftFshw: 0.85, ftOmask: true },
+  };
+  const STYLE_LABELS = ["Parity", "Raw PBR", "4-Tone", "MToon"];
+
+  function defaultLiveOpts() {
+    return {
+      style: 0,
+      preset: 0,
+      outline: true,
+      outlineScale: 1.0,
+      keyYaw: 0,
+      keyPitch: 0,
+      ftPreset: 0,
+      ...FT_PRESETS[0],
+      fmt: "webp",
+    };
+  }
+
   const state = {
     liveMode: false,
+    godotLiveAvailable: false,
+    liveRenderOn: false,
+    liveOpts: defaultLiveOpts(),
+    liveBusy: false,
+    liveQueued: false,
+    liveBlobUrl: null,
+    liveQuadBlobUrls: {},
+    liveLastMs: null,
+    liveRenderToken: 0,
     metrics: null,
     marmoset: null,
     pipeline: "raw",
@@ -59,6 +90,234 @@
       return "raw";
     }
     return state.pipeline;
+  }
+
+  function rightCombo() {
+    if (state.liveRenderOn) {
+      return state.viewMode === "albedo" ? "k1_s1" : `k${state.keyOn ? 1 : 0}_s${state.skyOn ? 1 : 0}`;
+    }
+    return effectiveCombo();
+  }
+
+  function rightPipeline() {
+    if (state.liveRenderOn) {
+      return state.viewMode === "albedo" ? "raw" : state.pipeline;
+    }
+    return effectivePipeline();
+  }
+
+  function leftComboFor(side) {
+    if (state.viewMode === "albedo" || side === "godot_before") return "k1_s1";
+    if (state.liveRenderOn) {
+      return state.pipeline === "agx" ? "k1_s1" : `k${state.keyOn ? 1 : 0}_s${state.skyOn ? 1 : 0}`;
+    }
+    return effectiveCombo();
+  }
+
+  function leftPipelineFor(side) {
+    if (state.viewMode === "albedo" || side === "godot_before") return "raw";
+    if (state.liveRenderOn) return state.pipeline;
+    return effectivePipeline();
+  }
+
+  function liveLabelText() {
+    const o = state.liveOpts;
+    const ft = o.ftPreset >= 0 ? `FT${o.ftPreset}` : "FT*";
+    const styleTxt = STYLE_LABELS[o.style] || "Parity";
+    const pipeTxt = rightPipeline() === "agx" ? "AgX" : "Raw";
+    return `Godot LIVE · ${styleTxt} · ${ft} · ${pipeTxt} (${rightCombo()})`;
+  }
+
+  function buildLiveRenderUrl(modeOverride) {
+    const o = state.liveOpts;
+    const m = modeOverride || state.viewMode;
+    const keyOn = m === "albedo" ? true : state.keyOn;
+    const skyOn = m === "albedo" ? true : state.skyOn;
+    const agxOn = m === "albedo" ? false : state.pipeline === "agx";
+    const p = new URLSearchParams({
+      slug: state.slug,
+      view: state.view,
+      mode: m,
+      key: keyOn ? "1" : "0",
+      sky: skyOn ? "1" : "0",
+      agx: agxOn ? "1" : "0",
+      style: String(o.style),
+      preset: String(o.preset),
+      outline: o.outline ? "1" : "0",
+      outline_scale: o.outlineScale.toFixed(2),
+      key_yaw_deg: String(o.keyYaw),
+      key_pitch_deg: String(o.keyPitch),
+      ft_preset: String(o.ftPreset),
+      ft_skin: o.ftSkin ? "1" : "0",
+      ft_nmode: String(o.ftNMode),
+      ft_nblend: o.ftNBlend.toFixed(2),
+      ft_pitch: o.ftPitch.toFixed(2),
+      ft_smooth: o.ftSmooth ? "1" : "0",
+      ft_soft: o.ftSoft.toFixed(2),
+      ft_mouth: o.ftMouth.toFixed(2),
+      ft_sss: o.ftSss.toFixed(2),
+      ft_fshw: o.ftFshw.toFixed(2),
+      ft_omask: o.ftOmask ? "1" : "0",
+      fmt: o.fmt,
+      q: "0.92",
+      t: String(Date.now()),
+    });
+    return `api/godot/render?${p.toString()}`;
+  }
+
+  function setLiveStatus(text, cls = "") {
+    const el = $("#live-render-status");
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove("on", "busy");
+    if (cls) el.classList.add(cls);
+  }
+
+  function syncLiveUi() {
+    const panel = $("#live-godot-panel");
+    if (!panel) return;
+    panel.hidden = !state.godotLiveAvailable;
+    if (!state.godotLiveAvailable) return;
+
+    const o = state.liveOpts;
+    const toggleBtn = $("#toggle-live-render");
+    if (toggleBtn) toggleBtn.classList.toggle("active", state.liveRenderOn);
+    $("#live-ft-preset-tabs")?.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.ftpreset) === o.ftPreset);
+    });
+    $("#live-fmt-select").value = o.fmt;
+    $("#live-style").value = String(o.style);
+    $("#live-preset").value = String(o.preset);
+    $("#live-ft-nmode").value = String(o.ftNMode);
+    $("#live-ft-skin").checked = o.ftSkin;
+    $("#live-ft-smooth").checked = o.ftSmooth;
+    $("#live-ft-omask").checked = o.ftOmask;
+    $("#live-outline").checked = o.outline;
+
+    $("#live-ft-nblend").value = String(o.ftNBlend);
+    $("#out-ft-nblend").textContent = o.ftNBlend.toFixed(2);
+    $("#live-ft-pitch").value = String(o.ftPitch);
+    $("#out-ft-pitch").textContent = o.ftPitch.toFixed(2);
+    $("#live-ft-soft").value = String(o.ftSoft);
+    $("#out-ft-soft").textContent = o.ftSoft.toFixed(2);
+    $("#live-ft-mouth").value = String(o.ftMouth);
+    $("#out-ft-mouth").textContent = o.ftMouth.toFixed(2);
+    $("#live-ft-sss").value = String(o.ftSss);
+    $("#out-ft-sss").textContent = o.ftSss.toFixed(2);
+    $("#live-ft-fshw").value = String(o.ftFshw);
+    $("#out-ft-fshw").textContent = o.ftFshw.toFixed(2);
+    $("#live-outline-scale").value = String(o.outlineScale);
+    $("#out-outline-scale").textContent = o.outlineScale.toFixed(2);
+    $("#live-key-yaw").value = String(o.keyYaw);
+    $("#out-key-yaw").textContent = `${o.keyYaw}°`;
+    $("#live-key-pitch").value = String(o.keyPitch);
+    $("#out-key-pitch").textContent = `${o.keyPitch}°`;
+
+    if (!state.liveBusy) {
+      if (state.liveRenderOn) {
+        setLiveStatus(state.liveLastMs != null ? `Live · ${state.liveLastMs} ms · ${o.fmt.toUpperCase()}` : "Live ON", "on");
+      } else {
+        setLiveStatus("Live OFF (정적 캡처)");
+      }
+    }
+  }
+
+  function applyLiveFtPreset(presetId) {
+    const p = FT_PRESETS[presetId];
+    if (!p) return;
+    state.liveOpts.ftPreset = presetId;
+    Object.assign(state.liveOpts, p);
+  }
+
+  function revokeBlobUrl(url) {
+    if (!url || !url.startsWith("blob:")) return;
+    state.pixelCache.delete(url);
+    URL.revokeObjectURL(url);
+  }
+
+  async function requestLiveGodotRender() {
+    if (!state.godotLiveAvailable || !state.liveRenderOn) return;
+    if (state.liveBusy) {
+      state.liveQueued = true;
+      return;
+    }
+    state.liveBusy = true;
+    do {
+      state.liveQueued = false;
+      const token = ++state.liveRenderToken;
+      setLiveStatus("Rendering…", "busy");
+      try {
+        if (state.pair !== "3way" && state.cmpMode === "quad") {
+          let lastMs = 0;
+          for (const m of VIEW_MODES) {
+            if (state.liveQueued || !state.liveRenderOn) break;
+            const t0 = performance.now();
+            const res = await fetch(buildLiveRenderUrl(m), { cache: "no-store" });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const xMs = Number(res.headers.get("X-Render-Ms"));
+            const blob = await res.blob();
+            lastMs = Number.isFinite(xMs) && xMs > 0 ? xMs : Math.round(performance.now() - t0);
+            const blobUrl = URL.createObjectURL(blob);
+            await loadPixels(blobUrl);
+            if (token !== state.liveRenderToken || !state.liveRenderOn) {
+              revokeBlobUrl(blobUrl);
+              break;
+            }
+            const prev = state.liveQuadBlobUrls[m];
+            state.liveQuadBlobUrls[m] = blobUrl;
+            document.querySelectorAll(`[data-live-godot-mode="${m}"]`).forEach((img) => {
+              img.src = blobUrl;
+            });
+            document.querySelectorAll(`.quad-cell[data-qmode="${m}"] .viewport-frame`).forEach((vp) => {
+              vp.dataset.qr = blobUrl;
+            });
+            if (m === state.viewMode) state.currentRightUrl = blobUrl;
+            if (prev && prev !== blobUrl) revokeBlobUrl(prev);
+          }
+          state.liveLastMs = lastMs;
+          document.querySelectorAll('[data-live-label="1"]').forEach((el) => {
+            el.textContent = liveLabelText();
+          });
+        } else {
+          const t0 = performance.now();
+          const res = await fetch(buildLiveRenderUrl(state.viewMode), { cache: "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const xMs = Number(res.headers.get("X-Render-Ms"));
+          const blob = await res.blob();
+          const renderMs = Number.isFinite(xMs) && xMs > 0 ? xMs : Math.round(performance.now() - t0);
+          const blobUrl = URL.createObjectURL(blob);
+          await loadPixels(blobUrl);
+          if (token !== state.liveRenderToken || !state.liveRenderOn) {
+            revokeBlobUrl(blobUrl);
+          } else {
+            const prev = state.liveBlobUrl;
+            state.liveBlobUrl = blobUrl;
+            state.currentRightUrl = blobUrl;
+            document.querySelectorAll('[data-live-godot="1"]').forEach((img) => {
+              img.src = blobUrl;
+            });
+            document.querySelectorAll('[data-live-label="1"]').forEach((el) => {
+              el.textContent = liveLabelText();
+            });
+            state.liveLastMs = renderMs;
+            if (state.pair !== "3way" && state.cmpMode === "diff") {
+              await drawDiffCanvas();
+            }
+            if (prev && prev !== blobUrl) revokeBlobUrl(prev);
+          }
+        }
+      } catch (err) {
+        setLiveStatus(`Live 오류 (${err.message})`);
+        state.liveBusy = false;
+        return;
+      }
+    } while (state.liveQueued && state.liveRenderOn);
+    state.liveBusy = false;
+    if (state.liveRenderOn) {
+      setLiveStatus(`Live · ${state.liveLastMs ?? 0} ms · ${state.liveOpts.fmt.toUpperCase()}`, "on");
+    } else {
+      setLiveStatus("Live OFF (정적 캡처)");
+    }
   }
 
   function activeDatasetKey() {
@@ -188,11 +447,12 @@
   }
 
   function syncControlStates() {
-    const combo = effectiveCombo();
+    const combo = state.liveRenderOn ? rightCombo() : effectiveCombo();
     $("#combo-badge").textContent = combo;
 
-    const lightsLocked =
-      state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.viewMode === "albedo";
+    const lightsLocked = state.liveRenderOn
+      ? state.viewMode === "albedo"
+      : (state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.viewMode === "albedo");
     const kBtn = $("#toggle-key");
     const sBtn = $("#toggle-sky");
     kBtn.disabled = lightsLocked;
@@ -201,9 +461,9 @@
     sBtn.classList.toggle("active", lightsLocked ? true : state.skyOn);
 
     $("#pipeline-tabs").querySelectorAll("button").forEach((b) => {
-      const dis = state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face";
+      const dis = !state.liveRenderOn && (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face");
       b.disabled = dis && b.dataset.pipeline === "agx";
-      b.classList.toggle("active", b.dataset.pipeline === effectivePipeline());
+      b.classList.toggle("active", b.dataset.pipeline === (state.liveRenderOn ? rightPipeline() : effectivePipeline()));
     });
     $("#pair-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.pair === state.pair));
     $("#viewmode-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.viewmode === state.viewMode));
@@ -211,6 +471,7 @@
     $("#view-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
     $("#collection-filters").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.col === state.collection));
     $("#zoom-readout").textContent = `${state.zoom.toFixed(1)}×`;
+    syncLiveUi();
 
     const sub = $("#sub-toolbar");
     if (state.pair !== "3way" && state.cmpMode === "diff") {
@@ -358,7 +619,7 @@
       }
       const lx = (e.clientX - rect.left - state.panX) / state.zoom;
       const ly = (e.clientY - rect.top - state.panY) / state.zoom;
-      updatePixelInspector(lx / rect.width, ly / rect.height, leftUrl || state.currentLeftUrl, rightUrl || state.currentRightUrl);
+      updatePixelInspector(lx / rect.width, ly / rect.height, frame.dataset.ql || leftUrl || state.currentLeftUrl, frame.dataset.qr || rightUrl || state.currentRightUrl);
     });
 
     const stop = () => { mode = null; };
@@ -408,7 +669,7 @@
     ov.style.opacity = showRight ? "0" : "1";
     if (lbl) {
       const [, , lLbl, rLbl] = pairSides();
-      lbl.textContent = showRight ? rLbl : lLbl;
+      lbl.textContent = showRight ? (state.liveRenderOn ? liveLabelText() : rLbl) : lLbl;
     }
   }
 
@@ -477,17 +738,20 @@
     const pipe = effectivePipeline();
     const combo = effectiveCombo();
     const dsKey = activeDatasetKey();
-    const [lSide, rSide, lLbl, rLbl] = pairSides();
+    const [lSide, rSide, lLbl, rLblRaw] = pairSides();
+    const rLbl = state.liveRenderOn ? liveLabelText() : rLblRaw;
+    const lPipe = leftPipelineFor(lSide);
+    const lCombo = leftComboFor(lSide);
 
-    state.currentLeftUrl = imgUrl(lSide, pipe, combo, state.viewMode, ch.slug, v);
+    state.currentLeftUrl = imgUrl(lSide, lPipe, lCombo, state.viewMode, ch.slug, v);
     state.currentRightUrl = imgUrl(rSide, pipe, combo, state.viewMode, ch.slug, v);
 
-    $("#stage-subtitle").textContent = `${ch.display_name} · ${v.toUpperCase()} (${shot.width}×${shot.height}, FOV ${shot.fov_v_deg.toFixed(1)}°) · ${VIEW_MODE_LABELS[state.viewMode]} · ${pipe.toUpperCase()} / ${combo}`;
+    $("#stage-subtitle").textContent = `${ch.display_name} · ${v.toUpperCase()} (${shot.width}×${shot.height}, FOV ${shot.fov_v_deg.toFixed(1)}°) · ${VIEW_MODE_LABELS[state.viewMode]} · ${(state.liveRenderOn ? rightPipeline() : pipe).toUpperCase()} / ${state.liveRenderOn ? rightCombo() : combo}${state.liveRenderOn ? " · LIVE" : ""}`;
 
     const body = $("#stage-body");
     if (state.pair === "3way") {
       const mUrl = await probeMarmosetSlot(ch.slug, v);
-      const bUrl = imgUrl("blender", pipe, combo, state.viewMode, ch.slug, v);
+      const bUrl = imgUrl("blender", leftPipelineFor("blender"), leftComboFor("blender"), state.viewMode, ch.slug, v);
       const gUrl = imgUrl("godot_after", pipe, combo, state.viewMode, ch.slug, v);
       state.currentLeftUrl = bUrl;
       state.currentRightUrl = gUrl;
@@ -499,19 +763,19 @@
             <div class="spec-box">path: shots/marmoset/${esc(ch.slug)}_${esc(v)}.webp\nsize: ${shot.width}x${shot.height}\nfov_v: ${shot.fov_v_deg.toFixed(3)} deg\npos: [${shot.cam_pos.map((n) => n.toFixed(3)).join(", ")}]\ntgt: [${shot.cam_target.map((n) => n.toFixed(3)).join(", ")}]</div>
           </div>`;
       body.innerHTML = `<div class="grid-3way">
-        <div class="shot-card"><header><span>Blender 4.3 (${pipe.toUpperCase()})</span><span class="badge">${esc(VIEW_MODE_LABELS[state.viewMode])}</span></header><img src="${esc(bUrl)}" alt="Blender" /></div>
+        <div class="shot-card"><header><span>Blender 4.3 (${leftPipelineFor("blender").toUpperCase()})</span><span class="badge">${esc(VIEW_MODE_LABELS[state.viewMode])}</span></header><img src="${esc(bUrl)}" alt="Blender" /></div>
         <div class="shot-card"><header><span>Marmoset Toolbag</span><span class="badge">${mUrl ? "Active" : "Drop-In Slot"}</span></header>${marmosetContent}</div>
-        <div class="shot-card"><header><span>Godot 4.7.2 After (${pipe.toUpperCase()})</span><span class="badge">${esc(combo)}</span></header><img src="${esc(gUrl)}" alt="Godot After" /></div>
+        <div class="shot-card"><header><span data-live-label="1">${esc(state.liveRenderOn ? liveLabelText() : `Godot 4.7.2 After (${pipe.toUpperCase()})`)}</span><span class="badge">${esc(state.liveRenderOn ? rightCombo() : combo)}</span></header><img data-live-godot="1" src="${esc(gUrl)}" alt="Godot After" /></div>
       </div>`;
       Promise.all([loadPixels(bUrl), loadPixels(gUrl)]).catch(() => {});
     } else if (state.cmpMode === "curtain") {
       body.innerHTML = `<div class="viewport-frame ${ratioCls}" id="curtain-vp">
-        <div class="zoom-layer"><img src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div>
+        <div class="zoom-layer"><img data-live-godot="1" src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div>
         <div class="curtain-overlay" style="clip-path: inset(0 ${100 - state.splitPct}% 0 0);">
           <div class="zoom-layer"><img src="${esc(state.currentLeftUrl)}" alt="${esc(lLbl)}" /></div>
         </div>
         <div class="curtain-handle" style="left:${state.splitPct}%;"></div>
-        <div class="vp-labels"><span>${esc(lLbl)}</span><span>${esc(rLbl)}</span></div>
+        <div class="vp-labels"><span>${esc(lLbl)}</span><span data-live-label="1">${esc(rLbl)}</span></div>
       </div>`;
       applyZoomTransform();
       wireViewportInteractions($("#curtain-vp"), { isCurtain: true });
@@ -521,8 +785,8 @@
         <div class="side-pane"><header><span>${esc(lLbl)}</span><span>${esc(VIEW_MODE_LABELS[state.viewMode])}</span></header>
           <div class="viewport-frame ${ratioCls}" id="side-l"><div class="zoom-layer"><img src="${esc(state.currentLeftUrl)}" alt="${esc(lLbl)}" /></div></div>
         </div>
-        <div class="side-pane"><header><span>${esc(rLbl)}</span><span>${esc(combo)}</span></header>
-          <div class="viewport-frame ${ratioCls}" id="side-r"><div class="zoom-layer"><img src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div></div>
+        <div class="side-pane"><header><span data-live-label="1">${esc(rLbl)}</span><span>${esc(state.liveRenderOn ? rightCombo() : combo)}</span></header>
+          <div class="viewport-frame ${ratioCls}" id="side-r"><div class="zoom-layer"><img data-live-godot="1" src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div></div>
         </div>
       </div>`;
       applyZoomTransform();
@@ -531,7 +795,7 @@
       Promise.all([loadPixels(state.currentLeftUrl), loadPixels(state.currentRightUrl)]).catch(() => {});
     } else if (state.cmpMode === "blink") {
       body.innerHTML = `<div class="viewport-frame ${ratioCls}" id="blink-vp">
-        <div class="zoom-layer"><img src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div>
+        <div class="zoom-layer"><img data-live-godot="1" src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div>
         <div class="zoom-layer" id="blink-left-layer"><img src="${esc(state.currentLeftUrl)}" alt="${esc(lLbl)}" /></div>
         <div class="vp-labels"><span id="blink-state-lbl">${esc(lLbl)}</span><span>Space 반전</span></div>
       </div>`;
@@ -542,35 +806,33 @@
     } else if (state.cmpMode === "diff") {
       body.innerHTML = `<div class="viewport-frame ${ratioCls}" id="diff-vp">
         <div class="zoom-layer"><canvas id="diff-canvas"></canvas></div>
-        <div class="vp-labels"><span>|${esc(lLbl)} − ${esc(rLbl)}| × ${state.diffGain}</span><span>${state.diffStyle === "heatmap" ? "Heatmap" : "RGB"}</span></div>
+        <div class="vp-labels"><span>|${esc(lLbl)} − <em data-live-label="1" style="font-style:normal;">${esc(rLbl)}</em>| × ${state.diffGain}</span><span>${state.diffStyle === "heatmap" ? "Heatmap" : "RGB"}</span></div>
       </div>`;
       applyZoomTransform();
       wireViewportInteractions($("#diff-vp"));
       drawDiffCanvas();
     } else if (state.cmpMode === "quad") {
       body.innerHTML = `<div class="quad-grid">${VIEW_MODES.map((m) => {
-        const lu = imgUrl(lSide, m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
+        const lu = imgUrl(lSide, m === "albedo" ? "raw" : lPipe, m === "albedo" ? "k1_s1" : lCombo, m, ch.slug, v);
         const ru = imgUrl(rSide, m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
         const ms = getMetric(dsKey, m, ch.slug, v);
         return `<div class="quad-cell" data-qmode="${m}">
           <header><span>${esc(VIEW_MODE_LABELS[m])} (더블클릭 확대)</span><span class="qstat">${ms ? `fgMAE ${ms.fgMAE.toFixed(4)} · ${ms.hueAng.toFixed(1)}°` : ""}</span></header>
           <div class="viewport-frame ${ratioCls}" data-ql="${esc(lu)}" data-qr="${esc(ru)}">
-            <div class="zoom-layer"><img src="${esc(ru)}" alt="${esc(rLbl)} ${m}" /></div>
+            <div class="zoom-layer"><img data-live-godot-mode="${m}" src="${esc(ru)}" alt="${esc(rLbl)} ${m}" /></div>
             <div class="curtain-overlay" style="clip-path: inset(0 ${100 - state.splitPct}% 0 0);">
               <div class="zoom-layer"><img src="${esc(lu)}" alt="${esc(lLbl)} ${m}" /></div>
             </div>
             <div class="curtain-handle" style="left:${state.splitPct}%;"></div>
-            <div class="vp-labels"><span>${esc(lLbl)}</span><span>${esc(rLbl)}</span></div>
+            <div class="vp-labels"><span>${esc(lLbl)}</span><span data-live-label="1">${esc(rLbl)}</span></div>
           </div>
         </div>`;
       }).join("")}</div>`;
       applyZoomTransform();
       body.querySelectorAll(".quad-cell").forEach((cell) => {
         const vp = cell.querySelector(".viewport-frame");
-        const lu = vp.dataset.ql;
-        const ru = vp.dataset.qr;
-        wireViewportInteractions(vp, { isCurtain: true, leftUrl: lu, rightUrl: ru });
-        Promise.all([loadPixels(lu), loadPixels(ru)]).catch(() => {});
+        wireViewportInteractions(vp, { isCurtain: true });
+        Promise.all([loadPixels(vp.dataset.ql), loadPixels(vp.dataset.qr)]).catch(() => {});
         cell.addEventListener("dblclick", () => {
           state.viewMode = cell.dataset.qmode;
           state.cmpMode = "curtain";
@@ -580,6 +842,9 @@
     }
 
     restartBlinkTimer();
+    if (state.liveRenderOn) {
+      requestLiveGodotRender();
+    }
 
     const m = getMetric(dsKey, state.viewMode, ch.slug, v);
     const mb = getMetric("raw_before_k1_s1", state.viewMode, ch.slug, v);
@@ -669,7 +934,22 @@
     $("#pair-tabs").querySelectorAll("button").forEach((btn) =>
       btn.addEventListener("click", () => {
         state.pair = btn.dataset.pair;
-        if (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face") state.pipeline = "raw";
+        if (!state.liveRenderOn && (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face")) {
+          state.pipeline = "raw";
+        }
+        if (state.liveRenderOn) {
+          if (state.pair === "b_after" || state.pair === "bef_after") {
+            state.liveOpts.style = 0;
+            applyLiveFtPreset(0);
+          } else if (state.pair === "after_face" || state.pair === "b_face") {
+            state.liveOpts.style = 0;
+            applyLiveFtPreset(1);
+          } else if (state.pair === "b_before") {
+            state.liveOpts.style = 1;
+            applyLiveFtPreset(0);
+          }
+          syncLiveUi();
+        }
         refreshAll();
       })
     );
@@ -746,10 +1026,12 @@
       else if (k === "t") { state.cmpMode = "quad"; if (state.pair === "3way") state.pair = "b_after"; refreshAll(); }
       else if (k === "k" && !$("#toggle-key").disabled) { state.keyOn = !state.keyOn; refreshAll(); }
       else if (k === "s" && !$("#toggle-sky").disabled) { state.skyOn = !state.skyOn; refreshAll(); }
-      else if (k === "p" && state.pair !== "b_before" && state.pair !== "bef_after" && state.pair !== "after_face" && state.pair !== "b_face") {
+      else if (k === "p" && (state.liveRenderOn || (state.pair !== "b_before" && state.pair !== "bef_after" && state.pair !== "after_face" && state.pair !== "b_face"))) {
         state.pipeline = state.pipeline === "raw" ? "agx" : "raw";
         if (state.pipeline === "agx" && state.viewMode === "albedo") state.viewMode = "lit";
         refreshAll();
+      } else if (k === "l" && state.godotLiveAvailable) {
+        toggleLiveRender();
       } else if (k === "0") {
         resetZoom();
       } else if (e.key === "ArrowLeft") {
@@ -772,6 +1054,93 @@
     });
   }
 
+  function toggleLiveRender() {
+    if (!state.godotLiveAvailable) return;
+    state.liveRenderOn = !state.liveRenderOn;
+    if (!state.liveRenderOn) {
+      state.liveRenderToken++;
+      refreshAll();
+    } else {
+      syncControlStates();
+      requestLiveGodotRender();
+    }
+  }
+
+  function triggerLiveOptionChange() {
+    if (!state.godotLiveAvailable) return;
+    if (!state.liveRenderOn) {
+      state.liveRenderOn = true;
+    }
+    syncLiveUi();
+    syncControlStates();
+    requestLiveGodotRender();
+  }
+
+  function wireLiveControls() {
+    $("#toggle-live-render")?.addEventListener("click", toggleLiveRender);
+    $("#live-ft-preset-tabs")?.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        applyLiveFtPreset(Number(btn.dataset.ftpreset));
+        triggerLiveOptionChange();
+      })
+    );
+    $("#live-reset-btn")?.addEventListener("click", () => {
+      state.liveOpts = defaultLiveOpts();
+      triggerLiveOptionChange();
+    });
+    $("#live-fmt-select")?.addEventListener("change", (e) => {
+      state.liveOpts.fmt = e.target.value;
+      triggerLiveOptionChange();
+    });
+    $("#live-style")?.addEventListener("change", (e) => {
+      state.liveOpts.style = Number(e.target.value);
+      triggerLiveOptionChange();
+    });
+    $("#live-preset")?.addEventListener("change", (e) => {
+      state.liveOpts.preset = Number(e.target.value);
+      triggerLiveOptionChange();
+    });
+    $("#live-ft-nmode")?.addEventListener("change", (e) => {
+      state.liveOpts.ftPreset = -1;
+      state.liveOpts.ftNMode = Number(e.target.value);
+      triggerLiveOptionChange();
+    });
+    const chkBindings = [
+      ["#live-ft-skin", "ftSkin", true],
+      ["#live-ft-smooth", "ftSmooth", true],
+      ["#live-ft-omask", "ftOmask", true],
+      ["#live-outline", "outline", false],
+    ];
+    for (const [sel, key, customFt] of chkBindings) {
+      $(sel)?.addEventListener("change", (e) => {
+        if (customFt) state.liveOpts.ftPreset = -1;
+        state.liveOpts[key] = e.target.checked;
+        triggerLiveOptionChange();
+      });
+    }
+    const sliderBindings = [
+      ["#live-ft-nblend", "#out-ft-nblend", "ftNBlend", true, (v) => v.toFixed(2)],
+      ["#live-ft-pitch", "#out-ft-pitch", "ftPitch", true, (v) => v.toFixed(2)],
+      ["#live-ft-soft", "#out-ft-soft", "ftSoft", true, (v) => v.toFixed(2)],
+      ["#live-ft-mouth", "#out-ft-mouth", "ftMouth", true, (v) => v.toFixed(2)],
+      ["#live-ft-sss", "#out-ft-sss", "ftSss", true, (v) => v.toFixed(2)],
+      ["#live-ft-fshw", "#out-ft-fshw", "ftFshw", true, (v) => v.toFixed(2)],
+      ["#live-outline-scale", "#out-outline-scale", "outlineScale", false, (v) => v.toFixed(2)],
+      ["#live-key-yaw", "#out-key-yaw", "keyYaw", false, (v) => `${v}°`],
+      ["#live-key-pitch", "#out-key-pitch", "keyPitch", false, (v) => `${v}°`],
+    ];
+    for (const [sel, outSel, key, customFt, fmtFn] of sliderBindings) {
+      $(sel)?.addEventListener("input", (e) => {
+        const val = Number(e.target.value);
+        if (customFt) state.liveOpts.ftPreset = -1;
+        state.liveOpts[key] = val;
+        const outEl = $(outSel);
+        if (outEl) outEl.textContent = fmtFn(val);
+        triggerLiveOptionChange();
+      });
+    }
+  }
+
   async function init() {
     try {
       const hRes = await fetch("api/health");
@@ -783,7 +1152,25 @@
       state.liveMode = false;
     }
 
-    $("#server-mode-pill").textContent = state.liveMode ? "Live PNG · 127.0.0.1" : "Static WebP · /Experiments/";
+    if (state.liveMode) {
+      try {
+        const gRes = await fetch("api/godot/health");
+        if (gRes.ok) {
+          const gj = await gRes.json();
+          if (gj && gj.ok) {
+            state.godotLiveAvailable = true;
+            state.liveRenderOn = true;
+          }
+        }
+      } catch {
+        state.godotLiveAvailable = false;
+        state.liveRenderOn = false;
+      }
+    }
+
+    $("#server-mode-pill").textContent = state.godotLiveAvailable
+      ? "Live Vulkan · Godot 4.7.2"
+      : (state.liveMode ? "Live PNG · 127.0.0.1" : "Static WebP · /Experiments/");
     const metricsUrl = state.liveMode ? "metrics.json" : "data/metrics.json";
     const [mRes, msRes] = await Promise.all([fetch(metricsUrl), fetch("data/marmoset-slots.json")]);
     state.metrics = await mRes.json();
@@ -792,6 +1179,7 @@
     $("#analysis-notes").innerHTML = (state.metrics.analysisNotes || []).map((t) => `<li>${esc(t)}</li>`).join("");
     $("#upstream-fixes").innerHTML = (state.metrics.upstreamFixes || []).map((t) => `<li>${esc(t)}</li>`).join("");
     wireControls();
+    wireLiveControls();
     refreshAll();
   }
 

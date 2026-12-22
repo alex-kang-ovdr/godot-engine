@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -158,4 +159,69 @@ test('compare_viewer/serve.mjs serves live assets and blocks path traversal', as
     const pngRes = await fetch(`${base}/captures/blender/raw/k1_s1/lit/furina_face.png`);
     assert.equal(pngRes.status, 200);
   }
+});
+
+test('compare_viewer/serve.mjs proxies /api/godot/health and /api/godot/render cleanly', async (t) => {
+  const modPath = path.join(PROJECT_DIR, 'tools', 'compare_viewer', 'serve.mjs');
+  const { createCompareServer } = await import(`file:///${modPath.replace(/\\/g, '/')}`);
+
+  // 1) Offline Godot daemon returns 503 JSON without crashing.
+  const offlineSrv = createCompareServer({ godotPort: 1 });
+  await new Promise((resolve) => offlineSrv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => offlineSrv.close(resolve)));
+  const offBase = `http://127.0.0.1:${offlineSrv.address().port}`;
+  const offHealth = await fetch(`${offBase}/api/godot/health`);
+  assert.equal(offHealth.status, 503);
+  const offHealthJson = await offHealth.json();
+  assert.equal(offHealthJson.ok, false);
+  const offRender = await fetch(`${offBase}/api/godot/render?slug=furina&view=face`);
+  assert.equal(offRender.status, 503);
+
+  // 2) Online mock Godot daemon proxies health, query string, bytes, and X-Render-Ms.
+  let lastReqUrl = '';
+  const mockBytes = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04]);
+  const mockGodot = http.createServer((req, res) => {
+    lastReqUrl = req.url || '';
+    if (lastReqUrl === '/health') {
+      const body = Buffer.from(JSON.stringify({ ok: true, engine: 'mock-godot' }));
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length });
+      res.end(body);
+      return;
+    }
+    if (lastReqUrl.startsWith('/render?')) {
+      res.writeHead(200, {
+        'Content-Type': 'image/webp',
+        'Content-Length': mockBytes.length,
+        'X-Render-Ms': '42',
+        'X-Godot-Slug': 'furina',
+      });
+      res.end(mockBytes);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => mockGodot.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => mockGodot.close(resolve)));
+
+  const proxySrv = createCompareServer({ godotPort: mockGodot.address().port });
+  await new Promise((resolve) => proxySrv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => proxySrv.close(resolve)));
+  const proxyBase = `http://127.0.0.1:${proxySrv.address().port}`;
+
+  const hRes = await fetch(`${proxyBase}/api/godot/health`);
+  assert.equal(hRes.status, 200);
+  const hj = await hRes.json();
+  assert.equal(hj.ok, true);
+  assert.equal(hj.engine, 'mock-godot');
+
+  const rRes = await fetch(`${proxyBase}/api/godot/render?slug=furina&view=face&ft_preset=1&fmt=webp`);
+  assert.equal(rRes.status, 200);
+  assert.equal(rRes.headers.get('content-type'), 'image/webp');
+  assert.equal(rRes.headers.get('x-render-ms'), '42');
+  assert.equal(rRes.headers.get('x-godot-slug'), 'furina');
+  assert.equal(rRes.headers.get('cache-control'), 'no-store');
+  assert.equal(lastReqUrl, '/render?slug=furina&view=face&ft_preset=1&fmt=webp');
+  const got = Buffer.from(await rRes.arrayBuffer());
+  assert.deepEqual(got, mockBytes);
 });

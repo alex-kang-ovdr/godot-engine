@@ -42,7 +42,55 @@ function resolveSafeSubpath(rootDir, reqSubPath) {
 export function createCompareServer({
   capturesDir = path.join(process.env.MMD_ASSETS_ROOT || 'D:\\Github\\output\\godot-material-mmd', 'captures'),
   frontendDir = FRONTEND_DIR,
+  godotPort = 18521,
 } = {}) {
+  const proxyGodot = (reqPath, timeoutMs, res, isHead, offlineBody) => {
+    const reqUp = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: godotPort,
+        path: reqPath,
+        method: 'GET',
+        timeout: timeoutMs,
+      },
+      (upRes) => {
+        const headers = {
+          'Content-Type': upRes.headers['content-type'] || 'application/octet-stream',
+          'Cache-Control': 'no-store',
+        };
+        if (upRes.headers['content-length']) headers['Content-Length'] = upRes.headers['content-length'];
+        if (upRes.headers['x-render-ms']) headers['X-Render-Ms'] = upRes.headers['x-render-ms'];
+        if (upRes.headers['x-godot-slug']) headers['X-Godot-Slug'] = upRes.headers['x-godot-slug'];
+        res.writeHead(upRes.statusCode || 200, headers);
+        if (isHead) {
+          upRes.resume();
+          res.end();
+          return;
+        }
+        upRes.pipe(res);
+      }
+    );
+    const sendOffline = () => {
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      const buf = Buffer.from(JSON.stringify(offlineBody));
+      res.writeHead(503, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Length': buf.length,
+        'Cache-Control': 'no-store',
+      });
+      if (isHead) res.end();
+      else res.end(buf);
+    };
+    reqUp.on('timeout', () => {
+      reqUp.destroy(new Error('timeout'));
+    });
+    reqUp.on('error', sendOffline);
+    reqUp.end();
+  };
+
   const server = http.createServer((req, res) => {
     const method = (req.method || 'GET').toUpperCase();
     if (method !== 'GET' && method !== 'HEAD') {
@@ -95,10 +143,29 @@ export function createCompareServer({
         ok: true,
         mode: 'live-png',
         port,
+        godotPort,
         shotCount: 30,
         capturesRoot: capturesDir,
       }));
       sendBytes(200, 'application/json; charset=utf-8', body);
+      return;
+    }
+
+    if (pathname === '/api/godot/health') {
+      proxyGodot('/health', 1500, res, isHead, {
+        ok: false,
+        offline: true,
+        godotPort,
+      });
+      return;
+    }
+
+    if (pathname === '/api/godot/render') {
+      const qs = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
+      proxyGodot(`/render${qs}`, 20000, res, isHead, {
+        ok: false,
+        error: 'Godot live render daemon offline',
+      });
       return;
     }
 
@@ -158,12 +225,27 @@ function parsePort() {
   return 18520;
 }
 
+function parseGodotPort() {
+  const args = process.argv.slice(2);
+  const idx = args.indexOf('--godot-port');
+  if (idx >= 0 && args[idx + 1]) {
+    const p = Number(args[idx + 1]);
+    if (Number.isInteger(p) && p >= 0 && p <= 65535) return p;
+  }
+  if (process.env.GODOT_RENDER_PORT) {
+    const p = Number(process.env.GODOT_RENDER_PORT);
+    if (Number.isInteger(p) && p >= 0 && p <= 65535) return p;
+  }
+  return 18521;
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMain) {
   const port = parsePort();
+  const godotPort = parseGodotPort();
   const host = '127.0.0.1';
-  const server = createCompareServer();
+  const server = createCompareServer({ godotPort });
   server.listen(port, host, () => {
-    console.log(`COMPARE_VIEWER_READY http://${host}:${port}/`);
+    console.log(`COMPARE_VIEWER_READY http://${host}:${port}/ godotPort=${godotPort}`);
   });
 }
