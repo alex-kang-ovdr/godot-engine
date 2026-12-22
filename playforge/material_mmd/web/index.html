@@ -37,7 +37,6 @@
           <span class="sidebar-title">Cam · 프리셋</span>
           <button type="button" class="sidebar-toggle-btn" id="toggle-sidebar-btn" aria-expanded="true" title="Cam/프리셋 사이드바 접기/펼치기">‹</button>
         </div>
-        <span class="sidebar-collapsed-label" aria-hidden="true">CAM</span>
         <div class="sidebar-body">
           <div class="sidebar-group">
             <span class="deck-label">Cam</span>
@@ -75,6 +74,7 @@
       <section class="panel stage-panel" aria-label="비교 뷰포트">
         <div class="stage-wrap">
           <div id="stage-body" class="stage-body"></div>
+          <button type="button" class="vp-sidebar-open-btn" id="vp-sidebar-open-btn" title="Cam/프리셋 사이드바 펼치기">› Cam</button>
           <div class="vp-overlay-toggle" id="vp-overlay-toggle" role="group" aria-label="뷰포트 보기 전환">
             <button type="button" data-vp-cmp="curtain" class="active">겹쳐서 보기</button>
             <button type="button" data-vp-cmp="side">나란히 보기</button>
@@ -282,10 +282,6 @@
     <div class="lower-tab-pane" data-ltab-pane="guide" hidden>
     <section class="panel guide-studio-panel" id="cartoon-guide-panel" hidden aria-label="카툰 가이드 기능별 실시간 튜닝">
       <div class="panel-head guide-head">
-        <div>
-          <h2>카툰 가이드 기능별 실시간 ON/OFF · 파라미터 튜닝 <span class="guide-active-badge" id="guide-active-badge">활성 기능 0개</span></h2>
-          <p class="sub">모든 기능은 기본 OFF(Blender Parity 유지)이며, 개별 스위치·슬라이더 변경 시 즉시 실시간 렌더에 반영됩니다.</p>
-        </div>
         <div class="guide-preset-row" id="guide-preset-tabs" role="group" aria-label="카툰 가이드 프리셋">
           <button type="button" data-gpreset="off" class="active">전체 OFF (Parity)</button>
           <button type="button" data-gpreset="recommended">추천 풀세트</button>

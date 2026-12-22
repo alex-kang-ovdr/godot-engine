@@ -1660,6 +1660,9 @@
     $("#toggle-sidebar-btn")?.addEventListener("click", () => {
       applySidebarState(!state.sidebarCollapsed);
     });
+    $("#vp-sidebar-open-btn")?.addEventListener("click", () => {
+      applySidebarState(false);
+    });
     document.querySelector(".sidebar-collapsed-label")?.addEventListener("click", () => {
       applySidebarState(false);
     });
