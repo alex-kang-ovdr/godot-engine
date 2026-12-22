@@ -1721,6 +1721,25 @@ tbody tr.selected { background: var(--accent-dim); }
   color: var(--accent);
   border-color: rgba(57, 208, 168, 0.55);
 }
+.preset-note {
+  flex: 1 1 100%;
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.ab-preset-slot button[data-gpreset="titan"],
+.ab-preset-slot button[data-gpreset="spider"],
+.ab-preset-slot button[data-gpreset="simpsons"],
+.ab-preset-slot button[data-gpreset="naruto"],
+.ab-preset-slot button[data-gpreset="borderlands"],
+.ab-preset-slot button[data-gpreset="dragonball"] {
+  flex: 1 1 auto;
+}
+@media (max-width: 680px) {
+  #guide-preset-tabs button { flex: 1 1 calc(50% - 5px); text-align: left; }
+  .ab-preset-slot button { flex: 1 1 calc(50% - 5px); text-align: left; }
+}
 .guide-pillar-bar {
   display: flex;
   flex-wrap: wrap;
@@ -1965,4 +1984,74 @@ tbody tr.selected { background: var(--accent-dim); }
   .shortcut-grid, .live-sliders, .live-sliders.compact-2col { grid-template-columns: 1fr; }
   .panel { padding: 12px; }
   .brand em { display: none; }
+}
+
+/* Floating Korean Parameter Tooltip */
+.ui-tooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  max-width: 320px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(10, 14, 22, 0.96);
+  border: 1px solid rgba(106, 169, 255, 0.48);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(57, 208, 168, 0.08);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 0.1s ease, transform 0.1s ease;
+}
+.ui-tooltip.is-open {
+  opacity: 1;
+  transform: translateY(0);
+}
+.ui-tooltip[hidden] {
+  display: none;
+}
+.ui-tooltip-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--blue);
+  margin-bottom: 3px;
+  line-height: 1.3;
+}
+.ui-tooltip-body {
+  font-size: 11.5px;
+  color: #d6e0f0;
+  line-height: 1.48;
+  word-break: keep-all;
+}
+.ui-tooltip-meta {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--accent);
+  line-height: 1.35;
+}
+.has-tip-label {
+  text-decoration: underline dotted rgba(147, 162, 189, 0.42);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.tip-q-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  margin-left: 5px;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(106, 169, 255, 0.14);
+  color: var(--blue);
+  border: 1px solid rgba(106, 169, 255, 0.35);
+  vertical-align: 1px;
+  cursor: help;
+}
+.guide-card-title[data-tip] {
+  cursor: help;
 }

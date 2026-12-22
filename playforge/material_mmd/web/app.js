@@ -142,6 +142,51 @@
         invLutStr: 1.0,
       },
     },
+    titan: {
+      ftPreset: 2,
+      guide: { ...defaultGuideOpts(), outProxy: true, outSs: true, outPx: 2.8, outFarScale: 0.62, outFaceScale: 0.78,
+        ftFWeight: true, dfInk: true, dfNear: 0.16, dfFar: 0.34, dfStr: 0.66, dfCol: "#211b19",
+        aoOn: true, aoPre: true, aoStr: 0.62, celTones: 2, celMid: 0.38, celDeep: 0.68,
+        ovlOn: true, ovlRad: 1.9, ovlThr: 0.12, ovlStr: 0.72, ovlCol: "#171311", hiGuard: true },
+    },
+    spider: {
+      ftPreset: 1,
+      guide: { ...defaultGuideOpts(), outProxy: true, outSs: true, outPx: 2.0, outFarScale: 0.48,
+        dfInk: true, dfNear: 0.14, dfFar: 0.25, dfStr: 0.55, dfCol: "#151326",
+        celTones: 3, celMid: 0.32, celDeep: 0.70, shLift: 0.08, hiGuard: true,
+        hairGloss: true, hgMode: 1, hgStep: true, hgStr: 0.38, hgShift: -0.08,
+        ovlOn: true, ovlRad: 1.3, ovlThr: 0.09, ovlStr: 0.58, ovlCol: "#171329" },
+    },
+    simpsons: {
+      ftPreset: 3,
+      guide: { ...defaultGuideOpts(), outProxy: true, outSs: true, outPx: 1.8, outFarScale: 0.34,
+        dfInk: true, dfNear: 0.20, dfFar: 0.30, dfStr: 0.36, dfCol: "#44351d",
+        celTones: 2, celMid: 0.30, celDeep: 0.78, shLift: 0.10, hiGuard: true,
+        aoOn: true, aoStr: 0.28, ovlOn: true, ovlRad: 1.1, ovlThr: 0.16, ovlStr: 0.35, ovlCol: "#2c2418" },
+    },
+    naruto: {
+      ftPreset: 2,
+      guide: { ...defaultGuideOpts(), outProxy: true, outSs: true, outPx: 2.2, outFarScale: 0.48,
+        ftFWeight: true, dfInk: true, dfNear: 0.17, dfFar: 0.29, dfStr: 0.48, dfCol: "#211a23",
+        celTones: 3, celMid: 0.36, celDeep: 0.73, shLift: 0.04, aoOn: true, aoStr: 0.36,
+        hairGloss: true, hgMode: 0, hgStep: true, hgStr: 0.54, hgShift: -0.12, hiGuard: true,
+        ovlOn: true, ovlRad: 1.4, ovlThr: 0.11, ovlStr: 0.62, ovlCol: "#16121a" },
+    },
+    borderlands: {
+      ftPreset: 0,
+      guide: { ...defaultGuideOpts(), outProxy: true, outSs: true, outPx: 3.2, outFarScale: 0.72, outFaceScale: 0.9,
+        dfInk: true, dfNear: 0.12, dfFar: 0.38, dfStr: 0.86, dfCol: "#17131b",
+        celTones: 3, celMid: 0.40, celDeep: 0.66, aoOn: true, aoPre: true, aoStr: 0.68,
+        ovlOn: true, ovlRad: 2.2, ovlThr: 0.08, ovlStr: 0.92, ovlCol: "#100d13", hiGuard: true },
+    },
+    dragonball: {
+      ftPreset: 2,
+      guide: { ...defaultGuideOpts(), outProxy: true, outSs: true, outPx: 2.4, outFarScale: 0.52,
+        ftFWeight: true, dfInk: true, dfNear: 0.16, dfFar: 0.30, dfStr: 0.56, dfCol: "#21151c",
+        celTones: 2, celMid: 0.35, celDeep: 0.74, shLift: 0.08, aoOn: true, aoStr: 0.34,
+        hairGloss: true, hgMode: 0, hgStep: true, hgStr: 0.72, hgShift: -0.14, hiGuard: true,
+        ovlOn: true, ovlRad: 1.5, ovlThr: 0.10, ovlStr: 0.68, ovlCol: "#171019" },
+    },
   };
 
   function defaultLiveOpts() {
@@ -599,22 +644,21 @@
     if (abModeBar) abModeBar.hidden = !isAb;
     if (engCommon) engCommon.hidden = isAb;
     if (abCommon) abCommon.hidden = !isAb;
-    if (enginePanel) enginePanel.hidden = isAb || !anyAvail;
+    if (enginePanel) enginePanel.hidden = isAb;
     if (abEngines) abEngines.hidden = !isAb || !state.godotLiveAvailable;
-    if (sharedBar) sharedBar.hidden = !anyAvail;
+    if (sharedBar) sharedBar.hidden = false;
     const guidePanel = $("#cartoon-guide-panel");
-    if (guidePanel) guidePanel.hidden = isAb || !anyAvail;
+    if (guidePanel) guidePanel.hidden = isAb;
     if (abGuide) abGuide.hidden = !isAb || !state.godotLiveAvailable;
     const topGizmos = $("#vp-top-gizmos");
     if (topGizmos) topGizmos.hidden = !anyAvail;
     if (board) board.classList.toggle("single-col", !anyAvail);
-    if (gSection) gSection.hidden = !state.godotLiveAvailable;
-    if (bSection) bSection.hidden = !state.blenderLiveAvailable;
+    if (gSection) gSection.hidden = anyAvail && !state.godotLiveAvailable;
+    if (bSection) bSection.hidden = anyAvail && !state.blenderLiveAvailable;
     if (gBadge) gBadge.hidden = !state.godotLiveAvailable;
     if (bBadge) bBadge.hidden = !state.blenderLiveAvailable;
     if (gBtn) gBtn.hidden = !state.godotLiveAvailable;
     if (bBtn) bBtn.hidden = !state.blenderLiveAvailable;
-    if (!anyAvail) return;
 
     const o = state.liveOpts;
     const bo = state.blenderOpts;
@@ -701,37 +745,33 @@
     if ($("#live-ft-fshw")) $("#live-ft-fshw").value = String(o.ftFshw);
     if ($("#out-ft-fshw")) $("#out-ft-fshw").textContent = o.ftFshw.toFixed(2);
 
-    if (state.godotLiveAvailable) {
-      $("#live-style").value = String(o.style);
-      $("#live-preset").value = String(o.preset);
-      if (!state.liveBusy) {
-        if (state.liveRenderOn) {
-          setLiveStatus(state.liveLastMs != null ? `Godot · ${state.liveLastMs} ms · ${o.fmt.toUpperCase()}` : "Godot Live ON", "on");
-        } else {
-          setLiveStatus("Godot OFF (정적)");
-        }
+    $("#live-style").value = String(o.style);
+    $("#live-preset").value = String(o.preset);
+    if (state.godotLiveAvailable && !state.liveBusy) {
+      if (state.liveRenderOn) {
+        setLiveStatus(state.liveLastMs != null ? `Godot · ${state.liveLastMs} ms · ${o.fmt.toUpperCase()}` : "Godot Live ON", "on");
+      } else {
+        setLiveStatus("Godot OFF (정적)");
       }
     }
 
     syncGuideUi();
     syncLowerTabs();
 
-    if (state.blenderLiveAvailable) {
-      $("#bl-samples").value = String(bo.samples);
-      $("#bl-look").value = bo.look;
-      $("#bl-jitter").checked = bo.jitter;
-      $("#bl-sun-angle").value = String(bo.sunAngle);
-      $("#out-bl-sun-angle").textContent = `${bo.sunAngle.toFixed(1)}°`;
-      $("#bl-sfilter").value = String(bo.shadowFilter);
-      $("#out-bl-sfilter").textContent = bo.shadowFilter.toFixed(1);
-      if (!state.blenderBusy) {
-        if (!isBlenderLeftPair()) {
-          setBlenderStatus("Blender 대기 (좌측 Godot)");
-        } else if (state.blenderLiveOn) {
-          setBlenderStatus(state.blenderLastMs != null ? `Blender · ${state.blenderLastMs} ms · ${bo.samples}spp` : "Blender Live ON", "on");
-        } else {
-          setBlenderStatus("Blender OFF (정적)");
-        }
+    $("#bl-samples").value = String(bo.samples);
+    $("#bl-look").value = bo.look;
+    $("#bl-jitter").checked = bo.jitter;
+    $("#bl-sun-angle").value = String(bo.sunAngle);
+    $("#out-bl-sun-angle").textContent = `${bo.sunAngle.toFixed(1)}°`;
+    $("#bl-sfilter").value = String(bo.shadowFilter);
+    $("#out-bl-sfilter").textContent = bo.shadowFilter.toFixed(1);
+    if (state.blenderLiveAvailable && !state.blenderBusy) {
+      if (!isBlenderLeftPair()) {
+        setBlenderStatus("Blender 대기 (좌측 Godot)");
+      } else if (state.blenderLiveOn) {
+        setBlenderStatus(state.blenderLastMs != null ? `Blender · ${state.blenderLastMs} ms · ${bo.samples}spp` : "Blender Live ON", "on");
+      } else {
+        setBlenderStatus("Blender OFF (정적)");
       }
     }
   }
@@ -848,14 +888,6 @@
   }
 
   function syncLowerTabs() {
-    const anyAvail = state.godotLiveAvailable || state.blenderLiveAvailable;
-    const engBtn = $("#ltab-btn-engines");
-    const guideBtn = $("#ltab-btn-guide");
-    if (engBtn) engBtn.hidden = !anyAvail;
-    if (guideBtn) guideBtn.hidden = !anyAvail;
-    if (!anyAvail && (state.lowerTab === "engines" || state.lowerTab === "guide")) {
-      state.lowerTab = "common";
-    }
     $("#lower-tabs-bar")?.querySelectorAll("button[data-ltab]").forEach((btn) => {
       const active = btn.dataset.ltab === state.lowerTab;
       btn.classList.toggle("active", active);
@@ -1637,6 +1669,7 @@
     const seq = ++state.stageRenderSeq;
     const ch = getChar(state.slug);
     if (!ch) return;
+    window.EzClothUI?.setCharacter?.(ch.slug, ch.display_name || ch.slug);
     const v = state.view;
     const shot = ch.shots[v];
     const ratioCls = v === "face" ? "face-ratio" : "portrait-ratio";
@@ -3279,6 +3312,843 @@
     }
   }
 
+  // Comprehensive Korean Tooltip Registry (grounded in mmd_toon_core.gdshaderinc / mmd_outline.gdshader / Blender parity)
+  const TIP_COMMON_SLIDERS = {
+    backlight: {
+      title: "백라이트 세기 (Backlight ×)",
+      body: "후면 보조광(Fill Energy)과 역광 림라이트(Rim Strength)를 동시에 배율 조절해 머리카락·어깨 윤곽 분리를 제어합니다.",
+      meta: "0.0× = 끔 · 1.0× = 기본 · 최대 3.0×",
+    },
+    keyYaw: {
+      title: "주광 수평 회전 (Key Yaw °)",
+      body: "Key 태양광의 수평(방위각) 방향을 Y축 기준으로 회전합니다. 얼굴·헤어 그림자 방향과 광택 하이라이트 위치를 결정합니다.",
+      meta: "기본 0° · −180°~+180° (양수 반시계)",
+    },
+    keyPitch: {
+      title: "주광 고도각 (Key Pitch °)",
+      body: "Key 태양광의 상하(고도각) 기울기를 조절합니다. 위/아래에서 비출 때 턱 밑·앞머리 그림자 길이가 크게 변합니다.",
+      meta: "기본 0° · −45°~+45°",
+    },
+    keyScale: {
+      title: "주광 세기 (Key Energy ×)",
+      body: "주 태양광(Key Light) 강도 배율입니다. 올릴수록 밝은 면의 광량이 증가해 셀 램프의 명암 경계가 그림자 쪽으로 밀립니다.",
+      meta: "기본 1.00× · 0.20×~2.50×",
+    },
+    keyTemp: {
+      title: "주광 색온도 (Key Temp)",
+      body: "Key 태양광 색상에 따뜻한 황금빛/차가운 청백색 틴트를 곱해 저녁노을·실내 등 조명 분위기를 맞춥니다.",
+      meta: "기본 0.00 · − 차가움(청) / + 따뜻함(난)",
+    },
+    fillScale: {
+      title: "보조광 세기 (Fill Energy ×)",
+      body: "캐릭터 반대/후면에서 들어오는 Fill 광원의 세기입니다. 올리면 어두운 면이 밝아지고 백라이트 강도와 함께 곱해집니다.",
+      meta: "기본 1.00× · 0.00×~2.50×",
+    },
+    fillYaw: {
+      title: "보조광 수평 회전 (Fill Yaw °)",
+      body: "Fill 보조광의 수평 방향을 회전해 그림자 쪽 뺨이나 옷 주름에 들어오는 반사광 위치를 이동시킵니다.",
+      meta: "기본 0° · −180°~+180°",
+    },
+    skyScale: {
+      title: "환경광 세기 (Sky Ambient ×)",
+      body: "전 방향에서 균일하게 더해지는 월드 앰비언트(Sky Light) 배율입니다. 올릴수록 전체 그림자가 얕고 화사해집니다.",
+      meta: "기본 1.00× · 0.00×~2.50×",
+    },
+    exposure: {
+      title: "노출 보정 (Exposure EV)",
+      body: "카메라 노출을 스톱(EV) 단위로 2^EV 배 조절합니다. Albedo Only 뷰모드를 제외한 모든 패스에 반영됩니다.",
+      meta: "기본 0.0 EV · +1 EV = 밝기 2배",
+    },
+    rampShift: {
+      title: "셀 램프 위치 이동 (Ramp Shift)",
+      body: "명암이 갈라지는 기준 임계값(ramp_lo/hi 중심)을 평행 이동합니다.",
+      meta: "기본 0.00 · + 그림자 확대 / − 밝은 면 확대",
+    },
+    rampWidth: {
+      title: "셀 램프 폭 (Ramp Width ×)",
+      body: "명암 경계의 전이 폭을 배율 조절합니다. 작을수록 칼같이 딱 떨어지는 셀 경계, 클수록 부드러운 그라데이션이 됩니다.",
+      meta: "기본 1.0× · 0.1× 샤프 ~ 5.0× 소프트",
+    },
+    rimScale: {
+      title: "림라이트 세기 (Rim Strength ×)",
+      body: "시선 각도 기반 프레넬 림 하이라이트(rim_strength) 배율입니다. 백라이트 세기와 함께 곱해져 역광 윤곽을 강조합니다.",
+      meta: "기본 1.00× · 0.00×~3.00×",
+    },
+    outlineScale: {
+      title: "외곽선 두께 배율 (Outline Scale)",
+      body: "캐릭터 전체 인버티드 헐(Inverted Hull) 외곽선 기본 폭에 곱해지는 배율입니다.",
+      meta: "기본 1.00 · 0.00 = 숨김 ~ 2.50",
+    },
+    camLensScale: {
+      title: "카메라 화각/렌즈 배율 (Cam Lens ×)",
+      body: "초점 거리(lens_mm)를 배율 조절합니다. 올릴수록 망원(원근 왜곡 감소·클로즈업), 내릴수록 광각으로 보입니다.",
+      meta: "기본 1.00× · 0.50× 광각 ~ 2.00× 망원",
+    },
+  };
+
+  const TIP_GUIDE_CARDS = {
+    outlineProxy: {
+      title: "Smooth Shadow-Free 외곽선 (Ch.02/09)",
+      body: "평균화(Smooth)된 노멀 방향과 그림자 제외 마스크로 외곽선을 밀어내 하드 엣지 벌어짐과 깨짐을 없앱니다.",
+      meta: "BL+GD 실시간 동기 · 인버티드 헐 프록시",
+    },
+    faceToon: {
+      title: "얼굴 노멀 · Face-Weight (Ch.03/13B)",
+      body: "얼굴 메시의 원본 노멀 대신 머리 피봇 기준 타원체·구형·원통형 프록시 노멀과 정점 가중치(Face-Weight)로 깔끔한 애니메 얼굴 셰이딩을 만듭니다.",
+      meta: "BL+GD 실시간 동기 · 기본값 Ellipsoid(FT1)",
+    },
+    uvCheck: {
+      title: "UV 텍셀 정렬 체커 (Ch.04)",
+      body: "표면 UV 위에 4분면 색상 격자를 덮어 텍스처 늘어짐·밀도 불균형·심(seam) 정렬 상태를 눈으로 진단합니다.",
+      meta: "BL+GD 실시간 동기 · 베이스 컬러 합성",
+    },
+    dfInk: {
+      title: "표면 거리장(DF) 잉크선 (Ch.06)",
+      body: "지오메트리 경계와 텍스처 색 변화 거리장(min(geo_df, tex_df))이 임계값 이하인 곳에 안티앨리어싱된 내부 잉크선을 그립니다.",
+      meta: "BL+GD 실시간 동기 · 눈/입/눈썹 디테일 제외",
+    },
+    ao: {
+      title: "Cavity AO 램프 전/후 (Ch.07)",
+      body: "주름·틈새의 차폐(Cavity AO) 값을 셀 램프 전(광량 성형) 또는 후(색상 곱셈)에 적용해 지저분한 얼룩 없이 입체감을 보강합니다.",
+      meta: "BL+GD 실시간 동기 · Pre-Ramp 권장",
+    },
+    hairGloss: {
+      title: "모발 이방성 광택 띠 (Ch.08)",
+      body: "Kajiya-Kay 방식으로 머리카락 결(탄젠트)을 따라 천사 링 형태의 이방성 하이라이트 띠를 추가합니다.",
+      meta: "BL+GD 실시간 동기 · Hair 재질 전용",
+    },
+    fxGlow: {
+      title: "장식·보석 선택 발광 (Ch.11)",
+      body: "색상 마스크 조건에 맞는 보석·금속·포인트 장식만 골라 발광(emissive)을 더해 눈부심을 억제하면서 포인트를 살립니다.",
+      meta: "BL+GD 실시간 동기 · 얼굴·헤어 자동 제외",
+    },
+    celRamp: {
+      title: "다단계 셀 & 명암 보호 (Ch.07/12/13)",
+      body: "2/3/4-Tone 셀 단계 분할과 짙은 그림자 밝기 보정(Shadow Lift), 과노출 방지 소프트 클립(Highlight Guard)을 제어합니다.",
+      meta: "BL+GD 실시간 동기 · 2-Tone = Parity 기본",
+    },
+    halftone: {
+      title: "스크린 공간 망점 (Ch.07)",
+      body: "음영 구간에 화면 픽셀 좌표 기준 원형/교차선/사선 만화책 망점(halftone) 틴트를 합성합니다.",
+      meta: "BL+GD 실시간 동기 · 눈·눈썹·입 자동 제외",
+    },
+    overlap: {
+      title: "부위 ID 버퍼 겹침선 (Ch.01/05/13A)",
+      body: "별도 Part-ID 버퍼에서 인접 픽셀 ID 차이와 깊이 차이를 검출해 머리카락·옷·얼굴이 겹치는 경계에 얇은 선을 그립니다.",
+      meta: "BL+GD 실시간 동기 · Albedo/Lighting 제외",
+    },
+    invLut: {
+      title: "톤매퍼 · 33³ 역 LUT (Ch.10/13C)",
+      body: "ACES/AgX 톤매퍼 적용으로 탁해진 원색·채도를 33³ 역방향 룩업 테이블(Inverse LUT)로 원본 sRGB 색감에 가깝게 복원합니다.",
+      meta: "BL+GD 실시간 동기 · 포스트 프로세스 패스",
+    },
+    diag: {
+      title: "채널 진단 오버레이 (Ch.03~11)",
+      body: "최종 렌더 대신 부위 ID, Face-Weight, Cavity AO, Surface DF, Hair 탄젠트, FX 발광 마스크 채널을 화면에 직접 시각화합니다.",
+      meta: "BL+GD 실시간 동기 · OFF 시 정상 출력",
+    },
+  };
+
+  const TIP_BY_ID = {
+    // Lower tab buttons
+    "ltab-btn-engines": {
+      title: "엔진 전용 옵션 (BL/GD)",
+      body: "Blender 4.3 EEVEE Next 전용 옵션(샘플·룩·그림자 필터)과 Godot 4.7.2 전용 옵션(셰이더 스타일·스튜디오 프리셋)을 개별 제어합니다.",
+      meta: "각 엔진 데몬 단독 갱신",
+    },
+    "ltab-btn-guide": {
+      title: "카툰 파라미터 (12종)",
+      body: "모델링·텍스처링·셰이더·버퍼·진단 채널별 카툰 렌더링 기능을 실시간 ON/OFF 및 세부 튜닝합니다.",
+      meta: "BL+GD 실시간 동기 · 고도 파라미터 A/B 지원",
+    },
+    "ltab-btn-ezcloth": {
+      title: "EzCloth 튜닝 (Godot 전용)",
+      body: "Godot-MotionStudio-EzCloth 기반 클로스·헤어 스프링 물리 파라미터, 멀티 부위 레인, 움직임 조절 그래프 및 33×5 아이콘 일람표를 제공합니다. Blender에는 EzCloth를 적용하지 않습니다.",
+      meta: "Godot 전용 · Blender 미적용",
+    },
+    "ez-godot-only-pill": {
+      title: "Godot 전용 · Blender 미적용",
+      body: "EzCloth 클로스·헤어 물리 튜닝은 Godot 전용 기능입니다. Blender 4.3 레퍼런스 렌더에는 EzCloth 파라미터가 전송되거나 적용되지 않습니다.",
+      meta: "Blender 데몬 호출 0건 보장",
+    },
+    // Common tabs / toggles
+    "toggle-key": {
+      title: "주광 토글 (KeyLight [K])",
+      body: "Key 태양광과 Fill 보조광 기여도를 한 번에 켜거나 끕니다. 꺼지면 Sky 환경광만 남아 그림자 색감을 분리 확인할 수 있습니다.",
+      meta: "단축키 K · Albedo 뷰모드에서는 잠금",
+    },
+    "toggle-sky": {
+      title: "환경광 토글 (SkyLight [S])",
+      body: "월드 앰비언트(Sky Light) 기여도를 켜거나 끕니다. 꺼지면 직접광(Key+Fill) 명암 경계만 단독 확인할 수 있습니다.",
+      meta: "단축키 S · Albedo 뷰모드에서는 잠금",
+    },
+    "combo-badge": {
+      title: "현재 조명 조합 코드",
+      body: "k1/k0은 KeyLight ON/OFF, s1/s0은 SkyLight ON/OFF 상태를 나타냅니다.",
+      meta: "예: k1_s1 = Key ON + Sky ON",
+    },
+    "toggle-blender-live": {
+      title: "실시간 Blender 렌더 [B]",
+      body: "Blender 4.3 EEVEE Next 데몬(포트 18522)의 실시간 렌더링을 켜거나 끕니다. 끄면 정적 캡처 이미지를 표시합니다.",
+      meta: "단축키 B · 블렌더 vs 고도 모드 좌측",
+    },
+    "toggle-live-render": {
+      title: "실시간 Godot 렌더 [L]",
+      body: "Godot 4.7.2 Vulkan Forward+ 데몬(포트 18521)의 실시간 렌더링을 켜거나 끕니다. 끄면 정적 캡처 이미지를 표시합니다.",
+      meta: "단축키 L · 우측 Godot 실시간 뷰",
+    },
+    "live-fmt-select": {
+      title: "라이브 이미지 전송 포맷",
+      body: "실시간 렌더 프레임의 HTTP 전송 압축 방식입니다. WebP는 반응이 빠르고, PNG는 무손실 픽셀 비교(Diff/MAE)에 적합합니다.",
+      meta: "기본 WebP · 픽셀 정밀 검증 시 PNG",
+    },
+    "live-reset-btn": {
+      title: "공통/엔진 옵션 초기화",
+      body: "공통 조명·셰이더 슬라이더, 엔진 전용 옵션, 카툰 파라미터 옵션을 모두 초기 기본값(얼굴 노멀 Ellipsoid ON)으로 되돌립니다.",
+      meta: "전체 OFF(Parity)와 다름",
+    },
+    "live-cast-shadow": {
+      title: "셀프 섀도 투사 (Cast Shadow)",
+      body: "Key 태양광의 실시간 그림자 맵 투사를 켜거나 끕니다. 끄면 앞머리·꽃 장식 등의 드리워진 그림자가 사라집니다.",
+      meta: "기본 ON · BL+GD 동기",
+    },
+    "live-fill-on": {
+      title: "후면 보조광 (Fill Light)",
+      body: "캐릭터 반대/후면 방향 Fill 보조광을 켜거나 끕니다. 끄면 어두운 면이 더 깊어지고 대비가 강해집니다.",
+      meta: "기본 ON · BL+GD 동기",
+    },
+    "live-outline": {
+      title: "외곽선 표시 (Outline ON)",
+      body: "인버티드 헐 실루엣 외곽선 패스를 켜거나 끕니다.",
+      meta: "기본 ON · BL+GD 동기",
+    },
+    "live-outline-color": {
+      title: "외곽선 색상 (Outline Color)",
+      body: "모든 재질의 실루엣 외곽선 기본 색상을 지정합니다. sRGB 선택값을 리니어 RGB로 변환해 Blender·Godot에 동일 적용합니다.",
+      meta: "BL+GD 공통 오버라이드",
+    },
+    "live-outline-color-reset": {
+      title: "외곽선 기본색 복원",
+      body: "사용자 지정 외곽선 색상을 해제하고 캐릭터 매니페스트의 기본 외곽선 색으로 되돌립니다.",
+      meta: "outline_color 해제",
+    },
+    // Engine-specific controls
+    "bl-samples": {
+      title: "Blender EEVEE 샘플 수 (Samples)",
+      body: "EEVEE Next 렌더링 누적 샘플 수입니다. 높을수록 그림자·안티앨리어싱 노이즈가 줄고 렌더 시간이 늘어납니다.",
+      meta: "Blender 전용 · 기본 16spp",
+    },
+    "bl-look": {
+      title: "Blender 컬러 매니지먼트 / Look",
+      body: "Blender 뷰 트랜스폼 및 콘트라스트 룩을 덮어씁니다. Auto는 상단 Raw/AgX 파이프라인 선택을 따릅니다.",
+      meta: "Blender 전용 · False Color로 노출 진단",
+    },
+    "bl-jitter": {
+      title: "Blender Shadow Jitter",
+      body: "태양광 그림자 경계에 지터링 샘플링을 활성화해 부드러운 펜넘브라(반그림자)를 계산합니다.",
+      meta: "Blender 전용 · 샘플 수와 함께 효과 상승",
+    },
+    "bl-sun-angle": {
+      title: "Blender Sun Angle (°)",
+      body: "태양광의 겉보기 각지름을 조절합니다. 각도가 클수록 그림자 경계가 넓고 부드럽게 번집니다.",
+      meta: "Blender 전용 · 기본 0.5° · 최대 15°",
+    },
+    "bl-sfilter": {
+      title: "Blender Shadow Filter",
+      body: "EEVEE 그림자 필터 블러 반경 배율입니다. 올릴수록 계단 현상이 줄고 그림자 가장자리가 부드러워집니다.",
+      meta: "Blender 전용 · 기본 1.0 · 0.0 샤프",
+    },
+    "live-style": {
+      title: "Godot 셰이더 스타일 (Shader Style)",
+      body: "Godot 측 재질 바인딩 셰이더를 즉시 교체합니다. Parity(Blender 1:1), Raw PBR(원본 PBR), FortLab 4-Tone, MToon 중 선택합니다.",
+      meta: "Godot 전용 · 기본 Blender Parity",
+    },
+    "live-preset": {
+      title: "Godot 스튜디오 프리셋 (Studio Preset)",
+      body: "Godot 3D 스튜디오 조명·환경 프리셋을 변경합니다. UE4 Studio / Dramatic Rim / Neutral Lab 룩을 즉시 시험할 수 있습니다.",
+      meta: "Godot 전용 · 기본 Blender Parity",
+    },
+    // Top-of-viewport A/B bar
+    "ab-diff-badge": {
+      title: "A/B 파라미터 차이 개수",
+      body: "현재 슬롯 A와 슬롯 B 사이에서 값이 다른 공통 항목·Godot 전용 항목·카툰 파라미터 카드 개수를 집계합니다.",
+      meta: "노란색 테두리 = A와 B가 다른 항목",
+    },
+    "ab-copy-a2b": {
+      title: "A → B 복사",
+      body: "왼쪽 A 슬롯의 모든 파라미터를 오른쪽 B 슬롯으로 복사하고 B만 다시 렌더링합니다.",
+      meta: "한쪽 기준선에서 미세 튜닝할 때 유용",
+    },
+    "ab-copy-b2a": {
+      title: "B → A 복사",
+      body: "오른쪽 B 슬롯의 모든 파라미터를 왼쪽 A 슬롯으로 복사하고 A만 다시 렌더링합니다.",
+      meta: "마음에 든 B 설정을 새 기준으로 고정",
+    },
+    "ab-swap-btn": {
+      title: "A ↔ B 맞바꾸기",
+      body: "A와 B의 파라미터와 이미 렌더링된 이미지를 재렌더 없이 즉시 맞바꿉니다(0ms).",
+      meta: "커튼·깜빡이 비교 방향 반전",
+    },
+    "ab-reset-btn": {
+      title: "A/B 모두 초기화",
+      body: "A와 B 슬롯을 모두 기본값(얼굴 노멀 Ellipsoid ON, Parity)으로 초기화하고 양쪽을 다시 렌더링합니다.",
+      meta: "Godot A/B 전체 리셋",
+    },
+    // Cartoon Guide sub-controls (automatically inherited by A/B clones via data-tip*)
+    "cg-out-proxy": {
+      title: "Smooth 외곽선 프록시 ON/OFF",
+      body: "하드 엣지를 용접·평균화한 부드러운 외곽선 노멀을 사용해 꺾인 모서리 벌어짐 없이 깨끗한 실루엣을 만듭니다.",
+      meta: "끄면 원본 메시 노멀 기준 출력",
+    },
+    "cg-out-ss": {
+      title: "Screen-Space 픽셀 폭 유지",
+      body: "월드 미터(m) 고정 폭 대신 클립 공간 야코비안 투영으로 카메라 거리가 변해도 화면상 픽셀 두께가 일정하게 유지되도록 합니다.",
+      meta: "끄면 원거리에서 선이 과도하게 얇아짐",
+    },
+    "cg-out-px": {
+      title: "외곽선 화면 픽셀 폭 (px)",
+      body: "Screen-Space 모드에서 목표로 하는 외곽선 기준 두께(픽셀)입니다.",
+      meta: "기본 2.4 px · 0.5~8.0 px",
+    },
+    "cg-out-far-scale": {
+      title: "원거리 외곽선 축소 배율 (Far Scale)",
+      body: "카메라 거리 1m→6m 구간에서 외곽선 픽셀 폭을 이 배율까지 서서히 줄여 원경에서 캐릭터가 먹칠로 뭉개지는 것을 막습니다.",
+      meta: "기본 0.45 · 1.0 = 축소 없음",
+    },
+    "cg-out-face-scale": {
+      title: "얼굴 외곽선 배율 (Face Scale)",
+      body: "얼굴 재질에만 외곽선 두께 배율을 곱합니다. 0.7~0.85로 줄이면 클로즈업 인상이 한층 맑고 부드러워집니다.",
+      meta: "기본 1.00 · 0.00 = 얼굴 외곽선 숨김",
+    },
+    "cg-out-far-col": {
+      title: "원거리 색 혼합 (Far Color Mix)",
+      body: "카메라가 멀어질수록 외곽선 색을 대기 원근용 청회색(outline_far_color) 쪽으로 섞어 부드럽게 후퇴시킵니다.",
+      meta: "기본 0.00 · 1.00 = 원경 100% 혼합",
+    },
+    "cg-face-on": {
+      title: "얼굴 카툰 보정 ON/OFF",
+      body: "얼굴 프록시 노멀(Ellipsoid), 피부 톤 보정, Smooth+AA 램프, 입 외곽선 억제, Face-Weight를 묶어 켜거나 끕니다.",
+      meta: "ON 시 FT1 Ellipsoid 프리셋 적용",
+    },
+    "live-ft-nmode": {
+      title: "얼굴 프록시 노멀 모드",
+      body: "0 Mesh Raw(원본) / 1 Ellipsoid(타원체, 권장) / 2 Spherical(구형) / 3 Cylindrical(원통 수평) / 4 Head Forward(+Z 평면 정면) 중 선택합니다.",
+      meta: "기본 1 Ellipsoid Pivot",
+    },
+    "cg-ft-fweight": {
+      title: "정점 Face-Weight 마스크",
+      body: "구워진 정점 G채널(얼굴 중심 가중치)을 곱해 코·턱·눈가·귀 주변은 원본 입체감을 남기고 볼/이마만 프록시 노멀을 강하게 씁니다.",
+      meta: "진단 채널 Face W로 분포 확인",
+    },
+    "live-ft-skin": {
+      title: "Skin Fix (颜/脸 피부 인식)",
+      body: "한자/영문 재질명 변형을 포괄해 얼굴 피부 재질 판별을 보정합니다(눈·입·블러시 제외).",
+      meta: "기본 ON (FT1)",
+    },
+    "live-ft-smooth": {
+      title: "Smooth+AA 램프 안티앨리어싱",
+      body: "얼굴 램프 경계에 선형 클램프 대신 fwidth(bw_ramp) 기반 smoothstep을 적용해 볼·코 그림자 계단 현상을 없앱니다.",
+      meta: "기본 ON (FT1)",
+    },
+    "live-ft-omask": {
+      title: "입 주변 외곽선 억제 (입 외곽선↓)",
+      body: "입술·턱 근처 정점 영역의 인버티드 헐 외곽선을 마스크로 지워 클로즈업에서 입 주변이 검은 선으로 뭉치는 문제를 줄입니다.",
+      meta: "기본 ON (FT1)",
+    },
+    "live-ft-nblend": {
+      title: "노멀 블렌드 (Normal Blend)",
+      body: "원본 메시 노멀과 프록시 얼굴 노멀 사이의 혼합 비율입니다. 1.0이면 100% 프록시 노멀을 사용합니다.",
+      meta: "기본 0.78 (FT1) · 0.00 = 원본",
+    },
+    "cg-ft-fw-falloff": {
+      title: "Face-Weight 감쇠 지수 (Falloff)",
+      body: "Face-Weight 마스크에 pow(w, falloff)를 적용해 얼굴 중심과 외곽의 노멀 보정 경계 날카로움을 조절합니다.",
+      meta: "기본 1.0 · 높을수록 중심부만 적용",
+    },
+    "live-ft-pitch": {
+      title: "조명 고도각 평탄화 (Pitch Flatten)",
+      body: "얼굴 셰이딩 계산 시 주광의 상하(Y) 성분을 눌러주어 위쪽 조명에서도 앞머리/눈밑/코 밑이 과도하게 어두워지지 않게 합니다.",
+      meta: "기본 0.60 (FT1) · 1.00 = 완전 수평광",
+    },
+    "live-ft-soft": {
+      title: "얼굴 램프 부드러움 (Ramp Softness)",
+      body: "얼굴 Smooth+AA 모드에서 명암 경계 전이 폭(face_ramp_hi − face_ramp_lo)을 조절합니다.",
+      meta: "기본 0.14 · 낮을수록 샤프한 애니 톤",
+    },
+    "live-ft-mouth": {
+      title: "입 주변 광량 리프트 (Mouth Lift)",
+      body: "얼굴 피봇 기준 입/인중 주변 영역에 가우시안 광량을 더해 입 주변이 어둡고 칙칙하게 가라앉는 현상을 완화합니다.",
+      meta: "기본 0.12 (FT1) · 0.00 = 끔",
+    },
+    "live-ft-sss": {
+      title: "피부 경계 혈색 SSS (SSS Band)",
+      body: "명암이 교차하는 중간 경계(4·t·(1−t))에 따뜻한 주황·코랄 피하산란(SSS) 띠를 더해 생기를 줍니다.",
+      meta: "기본 0.14 (FT1) · 0.00 = 끔",
+    },
+    "live-ft-fshw": {
+      title: "얼굴 셀프 섀도 수신량 (Face Shadow W)",
+      body: "앞머리·장식 등이 얼굴에 드리우는 cast shadow의 강도 가중치입니다. 낮추면 얼굴에 떨어지는 거친 그림자를 부드럽게 약화합니다.",
+      meta: "기본 0.85 (FT1) · 0.00 = 얼굴 그림자 무시",
+    },
+    "cg-uv-check": {
+      title: "UV 텍셀 정렬 체커 ON/OFF",
+      body: "알베도 위에 4분면 UV 체크 격자를 합성해 텍스처 왜곡과 해상도 밀도 차이를 확인합니다.",
+      meta: "모델링/UV 검수용",
+    },
+    "cg-uv-scale": {
+      title: "UV 체커 격자 밀도 (Grid Scale)",
+      body: "UV 0~1 공간당 반복할 체커 칸 수입니다. 높을수록 촘촘한 격자로 미세 늘어짐을 잡습니다.",
+      meta: "기본 24 · 8~64",
+    },
+    "cg-uv-blend": {
+      title: "UV 체커 혼합 강도 (Blend)",
+      body: "원본 텍스처와 UV 체커 격자 사이의 알파 혼합 비율입니다.",
+      meta: "기본 0.85 · 1.00 = 체커만 표시",
+    },
+    "cg-df-ink": {
+      title: "표면 거리장(DF) 잉크선 ON/OFF",
+      body: "지오메트리/텍스처 경계에서 추출한 거리장(DF)이 임계값 이하인 곳에 손그림 스타일 내부 잉크선을 합성합니다.",
+      meta: "얼굴은 0.25 가중치 · 눈/입 제외",
+    },
+    "cg-df-col": {
+      title: "DF 잉크 색상 (Ink Color)",
+      body: "내부 거리장 잉크선의 색상입니다. 순검정 대신 짙은 남보라/갈색을 쓰면 부드러운 일러스트 인상이 납니다.",
+      meta: "기본 #241c2e",
+    },
+    "cg-df-near": {
+      title: "근거리 DF 임계값 (Near Thresh)",
+      body: "근거리(1.2m 이하)에서 잉크선이 그려지는 거리장 기준값입니다. 높을수록 선이 더 넓고 많이 나타납니다.",
+      meta: "기본 0.24 · 0.05~0.60",
+    },
+    "cg-df-far": {
+      title: "원거리 DF 임계값 (Far Thresh)",
+      body: "원거리(6.0m 이상)에서 잉크선이 그려지는 거리장 기준값입니다. 거리별 선 밀도 유지에 사용합니다.",
+      meta: "기본 0.38 · 0.10~0.80",
+    },
+    "cg-df-str": {
+      title: "DF 잉크 불투명도 (Strength)",
+      body: "최종 색상에 DF 잉크 색을 섞는 강도입니다.",
+      meta: "기본 0.85 · 0.00 = 투명",
+    },
+    "cg-ao-on": {
+      title: "Cavity AO ON/OFF",
+      body: "구워진 정점 곡률/차폐(Cavity AO, R채널) 값을 이용해 주름·틈새 음영을 깊게 만듭니다.",
+      meta: "진단 채널 Cavity AO로 분포 확인",
+    },
+    "cg-ao-pre": {
+      title: "Pre-Ramp 적용 (권장)",
+      body: "체크 시 셀 램프 통과 전 광량(bw)을 깎아 깔끔한 셀 그림자 모양으로 틈새가 어두워집니다. 해제 시 램프 후에 곱해져 그라데이션 얼룩처럼 남습니다.",
+      meta: "기본 ON (Pre-Ramp 권장)",
+    },
+    "cg-ao-str": {
+      title: "AO 강도 (AO Strength)",
+      body: "Cavity 차폐 영역을 어둡게 누르는 강도입니다.",
+      meta: "기본 0.50 · 0.00~1.00",
+    },
+    "cg-hair-gloss": {
+      title: "모발 이방성 광택 띠 ON/OFF",
+      body: "Hair 재질 표면에 결 방향을 따라 휘어지는 만화 스타일 천사 링 하이라이트 띠를 더합니다.",
+      meta: "髪/髮/发/hair 토큰 재질 적용",
+    },
+    "cg-hg-mode": {
+      title: "모발 탄젠트 계산 모드",
+      body: "0 Head-Ellipsoid 통합은 머리 타원체 중심으로 끊김 없는 하나의 링을 만들고, 1 Raw UV Bitangent는 UV 방향을 그대로 따릅니다.",
+      meta: "기본 0 Head-Ellipsoid 통합",
+    },
+    "cg-hg-step": {
+      title: "Toon Halo 스텝",
+      body: "체크 시 광택 띠를 smoothstep(0.28, 0.42)으로 깔끔한 애니메 셀 띠로 깎습니다. 해제 시 부드러운 PBR 광택처럼 퍼집니다.",
+      meta: "기본 ON",
+    },
+    "cg-hg-str": {
+      title: "모발 광택 강도 (Strength)",
+      body: "이방성 하이라이트 띠의 밝기 배율입니다.",
+      meta: "기본 0.65 · 0.00~1.50",
+    },
+    "cg-hg-shift": {
+      title: "모발 광택 상하 이동 (Shift)",
+      body: "탄젠트를 법선 방향으로 밀어 천사 링 위치를 정수리 쪽이나 끝단 쪽으로 이동시킵니다.",
+      meta: "기본 −0.10 · −0.50~+0.50",
+    },
+    "cg-hg-exp": {
+      title: "모발 광택 폭 지수 (Exponent)",
+      body: "값이 클수록 하이라이트 띠가 얇고 선명해지고, 작을수록 넓게 퍼집니다.",
+      meta: "기본 68 · 12~160",
+    },
+    "cg-fx-glow": {
+      title: "장식·보석 선택 발광 ON/OFF",
+      body: "지정한 색상 조건에 해당하는 악세사리·보석·금속 포인트 픽셀만 선별해 emissive 발광을 추가합니다.",
+      meta: "얼굴·머리카락 자동 제외",
+    },
+    "cg-fx-mode": {
+      title: "발광 마스크 색상 모드",
+      body: "0 청보라(B−G) / 1 고채도 포인트(채도×명도) / 2 금색·웜 장식(R−B) 기준으로 발광 영역을 추출합니다.",
+      meta: "진단 채널 FX Mask로 범위 확인",
+    },
+    "cg-fx-str": {
+      title: "발광 강도 (Strength)",
+      body: "추출된 장식 픽셀에 더해지는 emissive 배율입니다. 톤매퍼/Highlight Guard와 함께 쓰면 자연스럽게 빛납니다.",
+      meta: "기본 1.4 · 0.0~3.0",
+    },
+    "cg-fx-thresh": {
+      title: "마스크 임계값 (Threshold)",
+      body: "색상 마스크 감도입니다. 낮출수록 더 넓은 영역이 발광 대상으로 잡히고, 올릴수록 가장 선명한 포인트만 남습니다.",
+      meta: "기본 0.05 · 0.01~0.40",
+    },
+    "cg-cel-on": {
+      title: "다단계 셀 · 명암 보호 ON/OFF",
+      body: "3/4-Tone 다단계 셀 램프 또는 Highlight Guard / Shadow Lift 보정을 묶어 제어합니다. 끄면 Parity 2-Tone으로 복귀합니다.",
+      meta: "기본 2-Tone (Parity)",
+    },
+    "cg-hi-guard": {
+      title: "Highlight Guard (Ch.12)",
+      body: "채널 값이 0.88을 넘는 하이라이트를 소프트 숄더 곡선으로 눌러 발광·강한 림라이트 시 색이 하얗게 날아가는 현상을 막습니다.",
+      meta: "0.88 초과분 소프트 압축",
+    },
+    "cg-cel-mid": {
+      title: "Deep 그림자 경계 (Mid Split)",
+      body: "3/4-Tone에서 기본 그림자와 더 짙은 2차 그림자(Deep)가 갈라지는 임계 위치 비율(× ramp_lo)입니다.",
+      meta: "기본 0.34 · 0.15~0.70",
+    },
+    "cg-cel-deep": {
+      title: "Deep 그림자 명도 (Deep Dark)",
+      body: "3/4-Tone의 가장 어두운 그림자 띠에 곱해지는 밝기 배율입니다. 낮을수록 깊고 진한 2차 음영이 생깁니다.",
+      meta: "기본 0.72 · 0.45~0.95",
+    },
+    "cg-sh-lift": {
+      title: "그림자 밝기 리프트 (Shadow Lift)",
+      body: "너무 어두운 그림자 색을 최소 바닥값(0.08 + 0.45·albedo) 쪽으로 들어 올려 디테일이 검게 죽는 것을 방지합니다.",
+      meta: "기본 0.00 · 0.00~0.35",
+    },
+    "cg-ht-on": {
+      title: "스크린 공간 망점 ON/OFF",
+      body: "음영 구간에 만화책 인쇄 스타일 망점 패턴을 합성합니다. 눈·눈썹·입 디테일은 자동으로 건너뜁니다.",
+      meta: "기본 OFF",
+    },
+    "cg-ht-pitch": {
+      title: "망점 간격 (Pitch px)",
+      body: "화면 픽셀 기준 망점 도트·빗금의 반복 주기입니다. 클수록 굵고 선명한 복고풍 망점이 됩니다.",
+      meta: "기본 10 px · 4~28 px",
+    },
+    "cg-ht-str": {
+      title: "망점 농도 (Strength)",
+      body: "망점 패턴이 틴트 색으로 눌리는 불투명도 강도입니다.",
+      meta: "기본 0.78 · 0.00~1.00",
+    },
+    "cg-ht-lo": {
+      title: "망점 시작 음영 (Range Lo)",
+      body: "망점이 최대 밀도로 차오르는 어두운 쪽 광량 임계값입니다.",
+      meta: "기본 0.16 · 0.00~0.50",
+    },
+    "cg-ht-hi": {
+      title: "망점 종료 음영 (Range Hi)",
+      body: "망점이 사라지기 시작하는 밝은 쪽 광량 임계값입니다. 올릴수록 밝은 영역까지 망점이 확장됩니다.",
+      meta: "기본 0.72 · 0.30~1.00",
+    },
+    "cg-ovl-on": {
+      title: "부위 ID 버퍼 겹침선 ON/OFF",
+      body: "머리카락·얼굴·옷·장식 등 Part-ID가 다른 부위가 맞닿는 실루엣 안쪽 경계에 정밀한 겹침선을 그립니다.",
+      meta: "진단 채널 부위 ID로 마스크 확인",
+    },
+    "cg-ovl-col": {
+      title: "겹침선 잉크 색 (Ink Color)",
+      body: "부위 경계 겹침선에 사용되는 잉크 색상입니다.",
+      meta: "기본 #100a1a",
+    },
+    "cg-ovl-rad": {
+      title: "겹침선 검출 반경 (Radius px)",
+      body: "주변 Part-ID와 깊이를 탐색하는 픽셀 반경입니다. 클수록 겹침선이 두꺼워집니다.",
+      meta: "기본 1.5 px · 1.0~4.0 px",
+    },
+    "cg-ovl-thr": {
+      title: "겹침선 ID 차이 임계값 (Threshold)",
+      body: "부위 ID가 얼마나 달라야 선으로 간주할지 정합니다. 낮추면 미세한 부위 경계에도 선이 생깁니다.",
+      meta: "기본 0.10 · 0.02~0.40",
+    },
+    "cg-ovl-str": {
+      title: "겹침선 강도 (Strength)",
+      body: "검출된 겹침선을 화면에 덮는 불투명도입니다.",
+      meta: "기본 0.88 · 0.00~1.00",
+    },
+    "cg-inv-lut": {
+      title: "33³ 역 LUT 색 복원 ON/OFF",
+      body: "ACES 또는 AgX 톤매퍼 적용 시 채도와 원색이 꺾이는 현상을 33³ 역 LUT로 되돌려 선명한 카툰 색감을 보존합니다.",
+      meta: "Auto/Linear 상태에서는 ACES 자동 전환",
+    },
+    "cg-inv-lut-str": {
+      title: "역 LUT 적용 강도 (LUT Strength)",
+      body: "톤매핑 원본 결과와 33³ 역 LUT 복원 색 사이의 혼합 비율입니다.",
+      meta: "기본 1.00 · 0.00~1.00",
+    },
+  };
+
+  const TIP_AB_ENGINE_FIELDS = {
+    style: TIP_BY_ID["live-style"],
+    preset: TIP_BY_ID["live-preset"],
+  };
+
+  const TIP_BY_SELECTOR = [
+    ["#pipeline-tabs button[data-pipeline='raw']", { title: "Raw 파이프라인 (PP OFF)", body: "톤매퍼 없이 리니어→sRGB 직결 출력합니다. Blender vs Godot 셰이더 1:1 색감 비교의 기본 기준입니다.", meta: "단축키 P 전환" }],
+    ["#pipeline-tabs button[data-pipeline='agx']", { title: "AgX 파이프라인 (PP ON)", body: "Blender 4.3 / Godot 4.7.2의 AgX 필름형 톤매퍼를 적용해 강한 하이라이트 롤오프를 비교합니다.", meta: "단축키 P 전환 · Albedo 제외" }],
+    ["#pair-tabs button[data-pair='b_after']", { title: "Blender vs After", body: "Blender 4.3 레퍼런스와 Pass 3 셰이더 개선(Parity) 후 Godot 결과를 비교합니다.", meta: "기본 비교 대상" }],
+    ["#pair-tabs button[data-pair='after_face']", { title: "Parity vs Face+", body: "Godot 기본 Parity와 얼굴 노멀 Ellipsoid(Face+) 런타임 보정 결과를 비교합니다.", meta: "얼굴 보정 전/후" }],
+    ["#pair-tabs button[data-pair='b_face']", { title: "Blender vs Face+", body: "Blender 4.3 레퍼런스와 Godot Face+ 런타임 보정 결과를 직접 비교합니다.", meta: "레퍼런스 vs 얼굴 보정" }],
+    ["#pair-tabs button[data-pair='b_before']", { title: "Blender vs Before", body: "Blender 레퍼런스와 개선 전(Pass 1 Raw PBR) Godot 출력을 비교합니다.", meta: "개선 전 기준선" }],
+    ["#pair-tabs button[data-pair='bef_after']", { title: "Before vs After", body: "Godot 개선 전(Pass 1)과 개선 후(Pass 3)를 나란히/커튼으로 비교합니다.", meta: "셰이더 개선폭 확인" }],
+    ["#pair-tabs button[data-pair='3way']", { title: "3-Way (+Marmoset)", body: "Blender · Marmoset(투입 슬롯) · Godot 세 엔진을 3열로 동시 비교합니다.", meta: "고도 A/B에서는 미사용" }],
+    ["[data-viewmode='albedo']", { title: "1 Albedo Only", body: "조명과 그림자를 제거한 순수 기본 텍스처(Base Color)만 표시합니다.", meta: "단축키 1 · 텍스처 색감 검수" }],
+    ["[data-viewmode='lighting']", { title: "2 Lighting Only", body: "텍스처를 뺀 순수 광량(raw_light × 0.18)만 표시해 Key/Fill/Sky 분포를 확인합니다.", meta: "단축키 2 · 광량 검수" }],
+    ["[data-viewmode='detail']", { title: "3 Detail Lighting", body: "단일 회색 알베도(0.65) 위에 셀 명암과 림라이트만 입혀 셰이딩 경계와 그림자를 검수합니다.", meta: "단축키 3 · 형태/그림자 검수" }],
+    ["[data-viewmode='lit']", { title: "4 Final Lit", body: "알베도·셀 램프·림라이트·외곽선·발광·포스트 패스를 모두 합친 최종 화면입니다.", meta: "단축키 4 · 최종 결과" }],
+    ["[data-cmpmode='curtain']", { title: "Q 커튼 비교 (겹쳐서 보기)", body: "좌/우 이미지를 겹친 채 중앙 분할 핸들을 드래그해 픽셀 단위 차이를 즉각 확인합니다.", meta: "단축키 Q" }],
+    ["[data-cmpmode='side']", { title: "W 나란히 보기", body: "좌측과 우측 이미지를 2열로 분리해 전체 실루엣과 인상을 나란히 비교합니다.", meta: "단축키 W" }],
+    ["[data-cmpmode='blink']", { title: "E 깜빡이 비교", body: "좌/우 이미지를 600ms 주기로 번갈아 표시합니다. Space를 누르면 즉시 반전됩니다.", meta: "단축키 E · Space 반전" }],
+    ["[data-cmpmode='diff']", { title: "R 실시간 차이 맵", body: "두 이미지의 절대 RGB 차이를 배율(1×~10×) 히트맵 또는 RGB로 시각화합니다.", meta: "단축키 R" }],
+    ["[data-cmpmode='quad']", { title: "T 4뷰모드 한눈에", body: "Albedo · Lighting · Detail · Final Lit 4모드를 동시에 커튼 비교합니다. 더블클릭 시 확대됩니다.", meta: "단축키 T" }],
+    // Guide presets
+    ["#guide-preset-tabs button[data-gpreset='off']", { title: "전체 OFF (Parity)", body: "모든 카툰 파라미터 기능과 얼굴 노멀 보정을 꺼서 Blender Pass 3 Parity 원본 기준선으로 복귀합니다.", meta: "얼굴 노멀도 Mesh Raw(0)로 해제" }],
+    ["#guide-preset-tabs button[data-gpreset='recommended']", { title: "추천 풀세트", body: "Smooth 외곽선(SS), 얼굴 Ellipsoid + Face-Weight, Cavity AO, 모발 광택 띠, DF 잉크선, 부위 ID 겹침선, Highlight Guard를 한 번에 켭니다.", meta: "실전 애니메 룩 권장 조합" }],
+    ["#guide-preset-tabs button[data-gpreset='halftone']", { title: "망점 카툰 (Ch.07)", body: "3-Tone 셀 램프 + 원형 망점(Pitch 10px) + Pre-Ramp AO + 얼굴 Ellipsoid + 겹침선을 조합해 만화책 인쇄 느낌을 냅니다.", meta: "Ch.07 스크린 공간 망점 프리셋" }],
+    ["#guide-preset-tabs button[data-gpreset='aces_lut']", { title: "ACES + 33³ 역 LUT", body: "ACES 톤매핑과 33³ 역 LUT 색 복원, Smooth 외곽선, 겹침선을 켜서 원색 선명도 복원 효과를 확인합니다.", meta: "Ch.10/13C 색감 보존 프리셋" }],
+    // Face Toon preset buttons (inherited by A/B clones)
+    ["#live-ft-preset-tabs button[data-ftpreset='0']", { title: "FT0 OFF (원본 노멀)", body: "얼굴 프록시 노멀·피부 보정·입 리프트·SSS·입 외곽선 억제를 모두 끄고 원본 메시 노멀을 씁니다.", meta: "Pass 3 Parity 기준" }],
+    ["#live-ft-preset-tabs button[data-ftpreset='1']", { title: "FT1 Ellipsoid (기본값)", body: "타원체 피봇 노멀(0.78), 고도각 평탄화(0.60), Smooth+AA, Mouth Lift(0.12), SSS(0.14), 입 외곽선 억제를 켭니다.", meta: "권장 기본값 · 자연스러운 입체감" }],
+    ["#live-ft-preset-tabs button[data-ftpreset='2']", { title: "FT2 Cylindrical", body: "원통 수평(Yaw) 노멀(0.85)과 높은 평탄화(0.75)로 회전 시 매우 평면적이고 정돈된 셀 그림자를 만듭니다.", meta: "고전 애니·셀 룩 지향" }],
+    ["#live-ft-preset-tabs button[data-ftpreset='3']", { title: "FT3 Spherical SSS", body: "구형 피봇 노멀(0.72), 넓은 램프(0.18), 강한 혈색 SSS(0.22)로 부드럽고 화사한 피부 톤을 만듭니다.", meta: "소프트 일러스트 룩" }],
+    // Cel tones
+    ["#cg-cel-tones-tabs button[data-cel='2']", { title: "2-Tone 셀 램프", body: "밝은 면 / 그림자 2단계로 단순 분할합니다(Blender Parity 기본).", meta: "기본 2-Tone" }],
+    ["#cg-cel-tones-tabs button[data-cel='3']", { title: "3-Tone 셀 램프", body: "밝은 면 · 기본 그림자 · 깊은 2차 그림자(Deep) 3단계로 나눕니다.", meta: "Mid Split / Deep Dark 활성화" }],
+    ["#cg-cel-tones-tabs button[data-cel='4']", { title: "4-Tone 셀 램프", body: "Deep 그림자 · 기본 그림자 · 중간 밝기 · 상단 하이라이트 4단계로 입체감을 세분화합니다.", meta: "고밀도 일러스트 톤" }],
+    // Halftone modes
+    ["#cg-ht-mode-tabs button[data-ht='0']", { title: "망점 OFF", body: "스크린 공간 망점 합성을 끕니다.", meta: "기본 OFF" }],
+    ["#cg-ht-mode-tabs button[data-ht='1']", { title: "원형 도트 망점", body: "화면 픽셀 기준 원형 하프톤 도트를 음영 깊이에 비례해 키웁니다.", meta: "만화책 클래식 도트" }],
+    ["#cg-ht-mode-tabs button[data-ht='2']", { title: "교차선 (Crosshatch)", body: "45° 대각선 두 방향이 겹치는 크로스해칭 음영 패턴을 생성합니다.", meta: "스케치·펜화 느낌" }],
+    ["#cg-ht-mode-tabs button[data-ht='3']", { title: "사선 (Stripes)", body: "단일 45° 대각선 스트라이프 패턴으로 경쾌한 음영을 만듭니다.", meta: "일러스트·코믹스 음영" }],
+    // Tonemap tabs
+    ["#cg-tonemap-tabs button[data-tm='auto']", { title: "톤매퍼 Auto", body: "상단 파이프라인 선택(Raw/AgX)을 그대로 따릅니다.", meta: "기본 Auto" }],
+    ["#cg-tonemap-tabs button[data-tm='linear']", { title: "Linear (톤매핑 OFF)", body: "톤매퍼를 끄고 선형 결과를 sRGB로 출력합니다(역 LUT 자동 해제).", meta: "Raw 색감 기준" }],
+    ["#cg-tonemap-tabs button[data-tm='aces']", { title: "ACES Filmic", body: "영화용 ACES 톤매퍼를 강제 적용합니다. 역 LUT와 함께 쓰면 채도 저하를 복원할 수 있습니다.", meta: "역 LUT 호환" }],
+    ["#cg-tonemap-tabs button[data-tm='agx']", { title: "AgX Filmic", body: "하이라이트 탈색이 부드러운 AgX 톤매퍼를 적용합니다. 역 LUT와 함께 비교 가능합니다.", meta: "역 LUT 호환" }],
+    // Diagnostic channel tabs
+    ["#cg-diag-tabs button[data-diag='0']", { title: "진단 오버레이 OFF", body: "정상 최종 셰이딩 결과를 표시합니다.", meta: "기본 OFF" }],
+    ["#cg-diag-tabs button[data-diag='1']", { title: "진단: 부위 ID 버퍼", body: "겹침선 검출용 Part-ID(얼굴·피부·헤어·의상·장식) 버퍼를 색상으로 시각화합니다.", meta: "Overlap 카드 검수용" }],
+    ["#cg-diag-tabs button[data-diag='2']", { title: "진단: Face-Weight", body: "얼굴 메시 정점에 구워진 Face-Weight(초록/민트) 가중치 분포를 표시합니다.", meta: "얼굴 노멀 카드 검수용" }],
+    ["#cg-diag-tabs button[data-diag='3']", { title: "진단: Cavity AO", body: "정점 R채널에 구워진 곡률·틈새 차폐(AO) 흑백 맵을 표시합니다.", meta: "Cavity AO 카드 검수용" }],
+    ["#cg-diag-tabs button[data-diag='4']", { title: "진단: Surface DF", body: "지오메트리·텍스처 경계에서 추출된 거리장(DF) 흑백 맵을 표시합니다.", meta: "DF 잉크선 카드 검수용" }],
+    ["#cg-diag-tabs button[data-diag='5']", { title: "진단: Hair Tangent", body: "머리카락 이방성 광택 계산에 쓰이는 뷰 공간 탄젠트 벡터를 RGB로 시각화합니다.", meta: "모발 광택 카드 검수용" }],
+    ["#cg-diag-tabs button[data-diag='6']", { title: "진단: FX Mask", body: "장식·보석 선택 발광 대상 마스크를 흑백(흰색=발광)으로 시각화합니다.", meta: "선택 발광 카드 검수용" }],
+    // Top-of-viewport mode toggle
+    ["#vp-compare-mode-toggle button[data-vp-mode='engine']", { title: "블렌더 vs 고도 비교", body: "Blender 4.3 EEVEE Next 레퍼런스와 Godot 4.7.2 실시간 렌더를 동일 파라미터로 1:1 비교합니다.", meta: "기본 비교 모드" }],
+    ["#vp-compare-mode-toggle button[data-vp-mode='ab']", { title: "고도 파라미터 A/B 비교", body: "Godot 4.7.2 한 엔진 안에서 왼쪽 A · 오른쪽 B 파라미터를 독립 조정해 셰이더 차이를 직접 비교합니다.", meta: "A/B 2열 독립 제어" }],
+  ];
+
+  function attachTip(el, info) {
+    if (!el || !info) return;
+    let host = el;
+    if (el.matches("input, select")) {
+      const wrap = el.closest(".live-slider-row, .live-field, .live-check-inline, .color-pick-inline");
+      if (wrap) {
+        host = wrap;
+        const lblSpan = wrap.querySelector(":scope > span");
+        if (lblSpan) lblSpan.classList.add("has-tip-label");
+      }
+    }
+    host.dataset.tipTitle = info.title || "";
+    host.dataset.tip = info.body || "";
+    if (info.meta) host.dataset.tipMeta = info.meta;
+    else delete host.dataset.tipMeta;
+    if (host.hasAttribute("title")) host.removeAttribute("title");
+    if (el !== host && el.hasAttribute("title")) el.removeAttribute("title");
+  }
+
+  function applyStaticTooltips() {
+    // 1) Guide card headers (cloned automatically into #ab-guide-grid by buildAbUi)
+    document.querySelectorAll("#guide-cards-grid .guide-card[data-guide-card]").forEach((card) => {
+      const info = TIP_GUIDE_CARDS[card.dataset.guideCard];
+      const titleWrap = card.querySelector(".guide-card-title");
+      if (info && titleWrap) {
+        attachTip(titleWrap, info);
+        const h3 = titleWrap.querySelector("h3");
+        if (h3 && !h3.querySelector(".tip-q-badge")) {
+          const badge = document.createElement("span");
+          badge.className = "tip-q-badge";
+          badge.setAttribute("aria-hidden", "true");
+          badge.textContent = "?";
+          h3.appendChild(badge);
+        }
+      }
+    });
+
+    // 2) ID-based controls (common, engine-only, guide sub-controls, A/B bar)
+    for (const [id, info] of Object.entries(TIP_BY_ID)) {
+      const el = document.getElementById(id);
+      if (el) attachTip(el, info);
+    }
+
+    // 3) Common slider rows by id map
+    const commonIdMap = [
+      ["live-key-yaw", "keyYaw"],
+      ["live-key-pitch", "keyPitch"],
+      ["live-key-scale", "keyScale"],
+      ["live-key-temp", "keyTemp"],
+      ["live-fill-scale", "fillScale"],
+      ["live-fill-yaw", "fillYaw"],
+      ["live-sky-scale", "skyScale"],
+      ["live-exposure", "exposure"],
+      ["live-ramp-shift", "rampShift"],
+      ["live-ramp-width", "rampWidth"],
+      ["live-rim-scale", "rimScale"],
+      ["live-outline-scale", "outlineScale"],
+      ["live-cam-lens", "camLensScale"],
+    ];
+    for (const [id, key] of commonIdMap) {
+      const el = document.getElementById(id);
+      if (el && TIP_COMMON_SLIDERS[key]) attachTip(el, TIP_COMMON_SLIDERS[key]);
+    }
+
+    // 4) Selector-based segmented buttons & presets
+    for (const [sel, info] of TIP_BY_SELECTOR) {
+      document.querySelectorAll(sel).forEach((el) => attachTip(el, info));
+    }
+  }
+
+  function applyAbTooltips() {
+    // A/B common slot controls
+    document.querySelectorAll("#ab-common-grid .ab-slot-col").forEach((col) => {
+      col.querySelectorAll("[data-ab-pipe='raw']").forEach((el) => attachTip(el, { title: "Raw 파이프라인", body: "이 슬롯에 톤매퍼 없는 Raw(리니어→sRGB) 출력을 적용합니다.", meta: "슬롯별 독립 적용" }));
+      col.querySelectorAll("[data-ab-pipe='agx']").forEach((el) => attachTip(el, { title: "AgX 파이프라인", body: "이 슬롯에 AgX 필름형 톤매퍼를 적용합니다.", meta: "슬롯별 독립 적용" }));
+      col.querySelectorAll("[data-ab-chk='keyOn']").forEach((el) => attachTip(el, TIP_BY_ID["toggle-key"]));
+      col.querySelectorAll("[data-ab-chk='skyOn']").forEach((el) => attachTip(el, TIP_BY_ID["toggle-sky"]));
+      col.querySelectorAll("[data-ab-livechk='castShadow']").forEach((el) => attachTip(el, TIP_BY_ID["live-cast-shadow"]));
+      col.querySelectorAll("[data-ab-livechk='fillOn']").forEach((el) => attachTip(el, TIP_BY_ID["live-fill-on"]));
+      col.querySelectorAll("[data-ab-livechk='outline']").forEach((el) => attachTip(el, TIP_BY_ID["live-outline"]));
+      col.querySelectorAll("[data-ab-livecol='outlineColor']").forEach((el) => attachTip(el, TIP_BY_ID["live-outline-color"]));
+      col.querySelectorAll("[data-ab-act='resetOutlineColor']").forEach((el) => attachTip(el, TIP_BY_ID["live-outline-color-reset"]));
+      col.querySelectorAll("[data-ab-livesld]").forEach((el) => {
+        const info = TIP_COMMON_SLIDERS[el.dataset.abLivesld];
+        if (info) attachTip(el, info);
+      });
+    });
+
+    // A/B Godot engine-only controls
+    document.querySelectorAll("#ab-engines-grid [data-ab-engsel]").forEach((el) => {
+      const info = TIP_AB_ENGINE_FIELDS[el.dataset.abEngsel];
+      if (info) attachTip(el, info);
+    });
+
+    // A/B preset buttons & shared view/cmp tabs
+    const presetMap = {
+      off: "#guide-preset-tabs button[data-gpreset='off']",
+      recommended: "#guide-preset-tabs button[data-gpreset='recommended']",
+      halftone: "#guide-preset-tabs button[data-gpreset='halftone']",
+      aces_lut: "#guide-preset-tabs button[data-gpreset='aces_lut']",
+    };
+    const presetTipMap = Object.fromEntries(TIP_BY_SELECTOR);
+    document.querySelectorAll(".ab-preset-slot button[data-gpreset]").forEach((btn) => {
+      const info = presetTipMap[presetMap[btn.dataset.gpreset]];
+      if (info) attachTip(btn, info);
+    });
+  }
+
+  function initFloatingTooltip() {
+    let tipEl = document.getElementById("ui-tooltip");
+    if (!tipEl) {
+      tipEl = document.createElement("div");
+      tipEl.id = "ui-tooltip";
+      tipEl.className = "ui-tooltip";
+      tipEl.setAttribute("role", "tooltip");
+      tipEl.hidden = true;
+      tipEl.innerHTML = `<div class="ui-tooltip-title"></div><div class="ui-tooltip-body"></div><div class="ui-tooltip-meta"></div>`;
+      document.body.appendChild(tipEl);
+    }
+    const titleEl = tipEl.querySelector(".ui-tooltip-title");
+    const bodyEl = tipEl.querySelector(".ui-tooltip-body");
+    const metaEl = tipEl.querySelector(".ui-tooltip-meta");
+    let showTimer = null;
+    let activeTarget = null;
+    let isOpen = false;
+
+    const hideTip = () => {
+      if (showTimer) {
+        clearTimeout(showTimer);
+        showTimer = null;
+      }
+      activeTarget = null;
+      isOpen = false;
+      tipEl.classList.remove("is-open");
+      tipEl.hidden = true;
+    };
+
+    const showTipFor = (target) => {
+      if (!target || !target.dataset.tip) return;
+      activeTarget = target;
+      titleEl.textContent = target.dataset.tipTitle || "";
+      titleEl.hidden = !titleEl.textContent;
+      bodyEl.textContent = target.dataset.tip;
+      if (target.dataset.tipMeta) {
+        metaEl.textContent = target.dataset.tipMeta;
+        metaEl.hidden = false;
+      } else {
+        metaEl.textContent = "";
+        metaEl.hidden = true;
+      }
+      tipEl.hidden = false;
+      tipEl.classList.remove("is-open");
+      const rect = target.getBoundingClientRect();
+      const tipW = tipEl.offsetWidth || 280;
+      const tipH = tipEl.offsetHeight || 72;
+      let top = rect.top - tipH - 8;
+      if (top < 8) top = rect.bottom + 8;
+      if (top + tipH > window.innerHeight - 8) {
+        top = Math.max(8, window.innerHeight - tipH - 8);
+      }
+      const centerX = rect.left + rect.width * 0.5 - tipW * 0.5;
+      const left = Math.max(8, Math.min(window.innerWidth - tipW - 8, centerX));
+      tipEl.style.left = `${Math.round(left)}px`;
+      tipEl.style.top = `${Math.round(top)}px`;
+      tipEl.classList.add("is-open");
+      isOpen = true;
+    };
+
+    const scheduleShow = (target, delayMs) => {
+      if (showTimer) {
+        clearTimeout(showTimer);
+        showTimer = null;
+      }
+      if (delayMs <= 0) showTipFor(target);
+      else showTimer = setTimeout(() => showTipFor(target), delayMs);
+    };
+
+    document.addEventListener("pointerover", (e) => {
+      const hit = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
+      if (!hit) {
+        if (activeTarget) hideTip();
+        return;
+      }
+      if (hit === activeTarget && isOpen) return;
+      scheduleShow(hit, isOpen ? 0 : 120);
+    });
+    document.addEventListener("pointerout", (e) => {
+      if (!activeTarget) return;
+      const next = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest("[data-tip]") : null;
+      if (next !== activeTarget) hideTip();
+    });
+    document.addEventListener("focusin", (e) => {
+      const hit = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
+      if (hit) scheduleShow(hit, 0);
+    });
+    document.addEventListener("focusout", (e) => {
+      const next = e.relatedTarget && e.relatedTarget.closest ? e.relatedTarget.closest("[data-tip]") : null;
+      if (!next) hideTip();
+    });
+    document.addEventListener("pointerdown", hideTip, true);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") hideTip();
+    });
+    $("#lower-scroll-area")?.addEventListener("scroll", hideTip, { passive: true });
+    window.addEventListener("resize", hideTip);
+  }
+
   async function init() {
     try {
       const hRes = await fetch("api/health");
@@ -3329,11 +4199,16 @@
     $("#upstream-fixes").innerHTML = (state.metrics.upstreamFixes || []).map((t) => `<li>${esc(t)}</li>`).join("");
     wireControls();
     wireLiveControls();
+    applyStaticTooltips();
     buildAbUi();
+    applyAbTooltips();
+    initFloatingTooltip();
     applySidebarState(state.sidebarCollapsed);
     applyViewportHeight(state.vpHeight);
     syncLowerTabs();
     refreshAll();
+    const initCh = getChar(state.slug);
+    window.EzClothUI?.setCharacter?.(state.slug, initCh?.display_name || state.slug);
   }
 
   init().catch((err) => {

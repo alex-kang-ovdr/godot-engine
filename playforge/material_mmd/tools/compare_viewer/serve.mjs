@@ -7,7 +7,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const REPO_ROOT = path.resolve(__dirname, '../../../../..');
-const FRONTEND_DIR = path.join(REPO_ROOT, 'hub', 'web', 'user', 'Experiments', 'godot-material-mmd');
+const FRONTEND_DIR = path.join(REPO_ROOT, 'hub', 'web', 'user', 'Experiments', 'Godot-Material-MMD');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -214,7 +214,7 @@ export function createCompareServer({
           return;
         }
         const rewritten = html.replace(
-          /<base\s+href="\/Experiments\/godot-material-mmd\/"\s*\/?>/i,
+          /<base\s+href="\/Experiments\/Godot-Material-MMD\/"\s*\/?>/i,
           '<base href="/" />'
         );
         sendBytes(200, 'text/html; charset=utf-8', Buffer.from(rewritten, 'utf8'));

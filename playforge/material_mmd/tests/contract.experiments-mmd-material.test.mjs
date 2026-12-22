@@ -8,11 +8,11 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '../..');
-const EXP_DIR = path.join(REPO_ROOT, 'hub', 'web', 'user', 'Experiments', 'godot-material-mmd');
+const EXP_DIR = path.join(REPO_ROOT, 'hub', 'web', 'user', 'Experiments', 'Godot-Material-MMD');
 const MANIFEST_PATH = path.join(REPO_ROOT, 'hub', 'web', 'user', 'Experiments', 'manifest.json');
 const PROJECT_DIR = path.join(REPO_ROOT, 'forge', 'Projects', 'Godot-Material-MMD');
 
-test('godot-material-mmd experiment.json and manifest entry are valid', () => {
+test('Godot-Material-MMD experiment.json and manifest entry are valid', () => {
   const meta = JSON.parse(fs.readFileSync(path.join(EXP_DIR, 'experiment.json'), 'utf8'));
   assert.equal(meta.category, 'report');
   assert.equal(meta.status, 'active');
@@ -20,8 +20,8 @@ test('godot-material-mmd experiment.json and manifest entry are valid', () => {
   assert.equal(meta.thumbnail, 'thumbnail.png');
 
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-  const entry = manifest.items.find(item => item.slug === 'godot-material-mmd');
-  assert.ok(entry, 'godot-material-mmd missing from Experiments manifest.json');
+  const entry = manifest.items.find(item => item.slug === 'Godot-Material-MMD');
+  assert.ok(entry, 'Godot-Material-MMD missing from Experiments manifest.json');
   assert.equal(entry.updatedAt, meta.updatedAt);
   assert.equal(entry.warnings.length, 0);
 });

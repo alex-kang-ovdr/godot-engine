@@ -1,4 +1,4 @@
-"""Package optimized WebP showcase + Paragon matrix assets, thumbnail, and JSON reports for /Experiments/godot-material-mmd/."""
+"""Package optimized WebP showcase + Paragon matrix assets, thumbnail, and JSON reports for /Experiments/Godot-Material-MMD/."""
 import argparse
 import json
 from pathlib import Path
@@ -73,7 +73,7 @@ def export_matrix_webps(cap_root: Path, matrix_root: Path, characters: list[dict
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=r"D:\Github\output\godot-material-mmd")
-    ap.add_argument("--exp-dir", default=r"D:\Github\GoDotProjects-worktrees\Godot-Material-MMD\hub\web\user\Experiments\godot-material-mmd")
+    ap.add_argument("--exp-dir", default=r"D:\Github\GoDotProjects-worktrees\Godot-Material-MMD\hub\web\user\Experiments\Godot-Material-MMD")
     args = ap.parse_args()
 
     out_root = Path(args.root)

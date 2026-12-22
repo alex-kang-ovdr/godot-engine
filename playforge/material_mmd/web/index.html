@@ -6,9 +6,10 @@
   <meta name="color-scheme" content="dark" />
   <meta name="robots" content="noindex, nofollow" />
   <meta name="description" content="카툰/MMD 캐릭터 10종(30샷) Blender 4.3 EEVEE Next vs Godot 4.7.2 Paragon급 4뷰모드(Albedo/Lighting/Detail/Final Lit)·Key/Sky 독립 토글·Raw/AgX·양방향 실시간 렌더 비교 뷰어" />
-  <base href="/Experiments/godot-material-mmd/" />
+  <base href="/Experiments/Godot-Material-MMD/" />
   <title>Godot-Material-MMD · Paragon급 4뷰모드 비교 뷰어</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="ezcloth.css" />
 </head>
 <body>
   <!-- 1줄: 슬림 헤더 (상태 정보) -->
@@ -155,8 +156,9 @@
     <!-- 하단 메뉴 탭 바 -->
     <nav class="lower-tabs-bar" id="lower-tabs-bar" role="tablist" aria-label="하단 메뉴 탭">
       <button type="button" role="tab" aria-selected="true" data-ltab="common" class="active">공통 · 비교 옵션</button>
-      <button type="button" role="tab" aria-selected="false" data-ltab="engines" id="ltab-btn-engines" hidden>엔진 전용 (BL/GD)</button>
-      <button type="button" role="tab" aria-selected="false" data-ltab="guide" id="ltab-btn-guide" hidden>카툰 가이드 <span class="tab-badge" id="tab-guide-count">1</span></button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="engines" id="ltab-btn-engines">엔진 전용 (BL/GD)</button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="guide" id="ltab-btn-guide">카툰 파라미터 <span class="tab-badge" id="tab-guide-count">1</span></button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="ezcloth" id="ltab-btn-ezcloth">EzCloth 튜닝 <span class="tab-badge" id="tab-ezcloth-badge">GD</span></button>
       <button type="button" role="tab" aria-selected="false" data-ltab="metrics">정량 지표 (30샷)</button>
       <button type="button" role="tab" aria-selected="false" data-ltab="docs">분석 · 시트 · 단축키</button>
     </nav>
@@ -241,7 +243,7 @@
           </div>
         </div>
 
-        <div class="live-shared-bar" id="live-shared-bar" hidden>
+        <div class="live-shared-bar" id="live-shared-bar">
           <div class="live-bar">
             <button type="button" id="toggle-blender-live" class="toggle-btn blender-btn" hidden title="실시간 Blender 렌더 토글 (B)">실시간 Blender [B]</button>
             <button type="button" id="toggle-live-render" class="toggle-btn active" hidden title="실시간 Godot 렌더 토글 (L)">실시간 Godot [L]</button>
@@ -310,7 +312,7 @@
 
     <!-- 탭 2: 엔진별 전용 실시간 렌더 옵션 -->
     <div class="lower-tab-pane" data-ltab-pane="engines" hidden>
-      <article class="panel engine-options-card" id="live-godot-panel" hidden>
+      <article class="panel engine-options-card" id="live-godot-panel">
         <div class="panel-head compact-head">
           <div>
             <h2>엔진별 전용 실시간 렌더 옵션</h2>
@@ -319,7 +321,7 @@
         </div>
 
         <div class="engines-split">
-        <div class="engine-section blender-section" id="live-blender-section" hidden>
+        <div class="engine-section blender-section" id="live-blender-section">
           <div class="engine-section-head">
             <span class="engine-tag blender-tag">Blender 4.3 · EEVEE Next 전용</span>
           </div>
@@ -355,7 +357,7 @@
           </div>
         </div>
 
-        <div class="engine-section godot-section" id="live-godot-section" hidden>
+        <div class="engine-section godot-section" id="live-godot-section">
           <div class="engine-section-head">
             <span class="engine-tag godot-tag">Godot 4.7.2 · Vulkan Forward+ 전용</span>
           </div>
@@ -379,7 +381,7 @@
               </select>
             </label>
           </div>
-          <p class="sub">얼굴 노멀·외곽선·텍스처링·망점·역 LUT 세부 토글은 <strong>카툰 가이드</strong> 탭에서 제어합니다.</p>
+          <p class="sub">얼굴 노멀·외곽선·텍스처링·망점·역 LUT 세부 토글은 <strong>카툰 파라미터</strong> 탭에서 제어합니다.</p>
         </div>
         </div>
       </article>
@@ -392,19 +394,26 @@
       </article>
     </div>
 
-    <!-- 탭 3: 카툰 가이드 기반 기능별 실시간 ON/OFF 및 파라미터 튜닝 -->
+    <!-- 탭 3: 카툰 파라미터 기반 기능별 실시간 ON/OFF 및 파라미터 튜닝 -->
     <div class="lower-tab-pane" data-ltab-pane="guide" hidden>
-    <section class="panel guide-studio-panel" id="cartoon-guide-panel" hidden aria-label="카툰 가이드 기능별 실시간 튜닝">
+    <section class="panel guide-studio-panel" id="cartoon-guide-panel" aria-label="카툰 파라미터 기능별 실시간 튜닝">
       <div class="panel-head guide-head">
-        <div class="guide-preset-row" id="guide-preset-tabs" role="group" aria-label="카툰 가이드 프리셋">
+        <div class="guide-preset-row" id="guide-preset-tabs" role="group" aria-label="카툰 파라미터 프리셋">
           <button type="button" data-gpreset="off">전체 OFF (Parity)</button>
           <button type="button" data-gpreset="recommended">추천 풀세트</button>
           <button type="button" data-gpreset="halftone">망점 카툰 (Ch.07)</button>
           <button type="button" data-gpreset="aces_lut">ACES + 33³ 역 LUT</button>
+          <button type="button" data-gpreset="titan" title="거친 잉크선 · 깊은 셀 그림자">진격의 거인</button>
+          <button type="button" data-gpreset="spider" title="선명한 3단 명암 · 또렷한 윤곽">스파이더맨</button>
+          <button type="button" data-gpreset="simpsons" title="밝은 면색 · 단순한 그림자">심슨</button>
+          <button type="button" data-gpreset="naruto" title="정돈된 셀 명암 · 부드러운 헤어 띠광">나루토</button>
+          <button type="button" data-gpreset="borderlands" title="굵은 잉크선 · 강한 겹침선과 AO">보더랜드</button>
+          <button type="button" data-gpreset="dragonball" title="강한 셀 명암 · 뚜렷한 헤어 하이라이트">드래곤볼</button>
         </div>
+        <p class="preset-note">현재 선택 캐릭터의 Godot 카툰 셰이더에 적용되는 스타일 해석입니다. 원작 캐릭터·색상·텍스처를 재현하지 않습니다.</p>
       </div>
 
-      <div class="guide-pillar-bar" id="guide-pillar-tabs" role="tablist" aria-label="카툰 가이드 분류">
+      <div class="guide-pillar-bar" id="guide-pillar-tabs" role="tablist" aria-label="카툰 파라미터 분류">
         <button type="button" data-pillar="all" class="active">전체 (12)</button>
         <button type="button" data-pillar="modeling">모델링 (2)</button>
         <button type="button" data-pillar="texturing">텍스처링 (5)</button>
@@ -696,8 +705,8 @@
         </article>
       </div>
     </section>
-    <section class="panel guide-studio-panel ab-panel" id="ab-guide-panel" hidden aria-label="고도 카툰 가이드 A/B 비교">
-      <div class="guide-pillar-bar" id="ab-guide-pillar-tabs" role="tablist" aria-label="A/B 카툰 가이드 분류">
+    <section class="panel guide-studio-panel ab-panel" id="ab-guide-panel" hidden aria-label="고도 카툰 파라미터 A/B 비교">
+      <div class="guide-pillar-bar" id="ab-guide-pillar-tabs" role="tablist" aria-label="A/B 카툰 파라미터 분류">
         <button type="button" data-pillar="all" class="active">전체 (12)</button>
         <button type="button" data-pillar="modeling">모델링 (2)</button>
         <button type="button" data-pillar="texturing">텍스처링 (5)</button>
@@ -709,21 +718,159 @@
         <div class="ab-col-head ab-b"><span>B · 우측</span><span class="ab-col-meta" id="ab-meta-guide-b"></span></div>
       </div>
       <div class="ab-split-grid ab-preset-split">
-        <div class="guide-preset-row ab-preset-slot" data-ab-preset-slot="a" role="group" aria-label="A 카툰 가이드 프리셋">
+        <div class="guide-preset-row ab-preset-slot" data-ab-preset-slot="a" role="group" aria-label="A 카툰 파라미터 프리셋">
           <button type="button" data-gpreset="off">전체 OFF</button>
           <button type="button" data-gpreset="recommended">추천 풀세트</button>
           <button type="button" data-gpreset="halftone">망점 카툰</button>
           <button type="button" data-gpreset="aces_lut">ACES + 역 LUT</button>
+          <button type="button" data-gpreset="titan" title="거친 잉크선 · 깊은 셀 그림자">진격의 거인</button>
+          <button type="button" data-gpreset="spider" title="선명한 3단 명암 · 또렷한 윤곽">스파이더맨</button>
+          <button type="button" data-gpreset="simpsons" title="밝은 면색 · 단순한 그림자">심슨</button>
+          <button type="button" data-gpreset="naruto" title="정돈된 셀 명암 · 부드러운 헤어 띠광">나루토</button>
+          <button type="button" data-gpreset="borderlands" title="굵은 잉크선 · 강한 겹침선과 AO">보더랜드</button>
+          <button type="button" data-gpreset="dragonball" title="강한 셀 명암 · 뚜렷한 헤어 하이라이트">드래곤볼</button>
         </div>
-        <div class="guide-preset-row ab-preset-slot" data-ab-preset-slot="b" role="group" aria-label="B 카툰 가이드 프리셋">
+        <div class="guide-preset-row ab-preset-slot" data-ab-preset-slot="b" role="group" aria-label="B 카툰 파라미터 프리셋">
           <button type="button" data-gpreset="off">전체 OFF</button>
           <button type="button" data-gpreset="recommended">추천 풀세트</button>
           <button type="button" data-gpreset="halftone">망점 카툰</button>
           <button type="button" data-gpreset="aces_lut">ACES + 역 LUT</button>
+          <button type="button" data-gpreset="titan" title="거친 잉크선 · 깊은 셀 그림자">진격의 거인</button>
+          <button type="button" data-gpreset="spider" title="선명한 3단 명암 · 또렷한 윤곽">스파이더맨</button>
+          <button type="button" data-gpreset="simpsons" title="밝은 면색 · 단순한 그림자">심슨</button>
+          <button type="button" data-gpreset="naruto" title="정돈된 셀 명암 · 부드러운 헤어 띠광">나루토</button>
+          <button type="button" data-gpreset="borderlands" title="굵은 잉크선 · 강한 겹침선과 AO">보더랜드</button>
+          <button type="button" data-gpreset="dragonball" title="강한 셀 명암 · 뚜렷한 헤어 하이라이트">드래곤볼</button>
         </div>
       </div>
       <div class="ab-split-grid ab-guide-grid" id="ab-guide-grid"></div>
     </section>
+    </div>
+
+    <!-- 탭 4: EzCloth 튜닝 (Godot 전용 · Blender 미적용) -->
+    <div class="lower-tab-pane" data-ltab-pane="ezcloth" hidden>
+      <section class="panel" id="ezcloth-panel" aria-label="EzCloth 클로스 및 헤어 물리 튜닝 (Godot 전용 · Blender 미적용)">
+        <div class="ez-head-row">
+          <div class="ez-head-left">
+            <h2>EzCloth 튜닝</h2>
+            <span class="ez-godot-only-pill" id="ez-godot-only-pill">Godot 전용 · Blender 미적용</span>
+            <span id="ez-char-pill" class="ez-char-pill mono">Furina (Genshin Official) (furina)</span>
+          </div>
+          <span class="ez-head-note">Godot-MotionStudio-EzCloth 워크벤치 이관 · 캐릭터별 로컬 프로파일(localStorage) 저장 · Blender 렌더 미영향</span>
+        </div>
+        <div class="toolbar-row">
+          <div class="seg" id="cloth-presets">
+            <button type="button" data-preset="Natural">Natural</button>
+            <button type="button" data-preset="Silky">Silky</button>
+            <button type="button" data-preset="Free Flow">Free Flow</button>
+            <button type="button" data-preset="Stiff">Stiff</button>
+            <button type="button" data-preset="Wind Test">Wind Test</button>
+            <button type="button" data-preset="Zero-G">Zero-G</button>
+          </div>
+          <label class="chip-toggle"><input id="chk-ez-enabled" type="checkbox" checked />EzCloth</label>
+          <button id="btn-reset-cloth" class="btn" type="button">Reset Cloth</button>
+          <button id="btn-cloth-save" class="btn-accent" type="button" title="현재 캐릭터 튜닝 상태 저장 (localStorage)">저장</button>
+          <button id="btn-cloth-load" class="btn" type="button" title="저장된 캐릭터 튜닝 상태 로드">로드</button>
+          <button id="btn-cloth-reset-all" class="btn-danger" type="button" title="현재 캐릭터 모든 튜닝 기본값 리셋">튜닝 리셋</button>
+          <span id="tuning-status" class="tuning-status mono">기본값 (Godot 전용)</span>
+        </div>
+        <div class="toolbar-row part-bar">
+          <span class="part-lbl">부위 선택</span>
+          <div class="seg part-seg" id="cloth-part" aria-label="Cloth Part"></div>
+          <span id="part-badge" class="part-badge mono">전체</span>
+          <label class="chip-toggle"><input id="chk-part-enabled" type="checkbox" checked />부위 활성</label>
+          <button id="btn-reset-part" class="btn small-btn" type="button" title="선택 부위 파라미터·그래프·뿌리 본 초기화">부위 리셋</button>
+        </div>
+        <div class="toolbar-row root-bone-bar" id="root-bone-bar">
+          <span class="part-lbl">뿌리 시작 본</span>
+          <button id="btn-root-bones-toggle" class="btn small-btn root-bone-trigger" type="button" aria-expanded="false" aria-controls="root-bone-popover">
+            <span id="root-bone-summary" class="mono">기본 본</span> ▾
+          </button>
+          <button id="btn-root-bones-reset" class="btn small-btn" type="button" title="기본 뿌리 시작 본으로 복원">본 리셋</button>
+          <div id="root-bone-chips" class="root-bone-chips" aria-label="선택된 뿌리 시작 본"></div>
+          <div id="root-bone-popover" class="root-bone-popover" hidden>
+            <div class="root-bone-popover-hdr">
+              <span>뿌리 시작 본 (복수 선택 가능)</span>
+              <div class="graph-hdr-actions">
+                <button id="btn-rb-default" class="btn small-btn" type="button">기본</button>
+                <button id="btn-rb-close" class="btn small-btn" type="button">닫기</button>
+              </div>
+            </div>
+            <div id="root-bone-options" class="root-bone-options"></div>
+          </div>
+        </div>
+        <div class="split-2 cloth-split-layout">
+          <div class="card">
+            <div class="row-between">
+              <h3>EzCloth Spring Solver</h3>
+              <div class="solver-hdr-actions">
+                <button id="btn-open-icon-catalog" class="btn small-btn icon-cat-trigger" type="button" title="스프링 파라미터 33종 × 후보 5개 아이콘 일람표 열기 (선택·복사·적용)">아이콘 일람표</button>
+                <span id="ez-part-lbl" class="part-pill mono">전체</span>
+              </div>
+            </div>
+            <div id="param-selection-bar" class="param-selection-bar" hidden>
+              <div class="param-sel-meta">
+                <span id="param-sel-count" class="param-sel-count mono">0개 선택</span>
+                <span id="mp-sel-dots" class="mp-sel-dots" hidden></span>
+              </div>
+              <div class="param-sel-actions">
+                <div id="mp-batch-edit" class="mp-batch-edit" hidden>
+                  <input id="mp-batch-val" class="mp-batch-val mono" type="text" inputmode="decimal" placeholder="일괄 값" aria-label="선택된 컨트롤 포인트 일괄 수치 입력" />
+                  <button id="btn-mp-batch-apply" class="btn small-btn" type="button" title="선택된 컨트롤 포인트들에 동일 수치 일괄 적용">적용</button>
+                </div>
+                <button id="btn-param-sel-graph-on" class="btn small-btn" type="button" title="선택된 스프링 파라미터를 일괄 그래프 연결">그래프 연결</button>
+                <button id="btn-param-sel-graph-off" class="btn small-btn" type="button" title="선택된 스프링 파라미터를 고정 상수로 일괄 전환">상수 전환</button>
+                <button id="btn-param-sel-all" class="btn small-btn" type="button" title="표시된 파라미터 전체 선택">전체</button>
+                <button id="btn-param-sel-clear" class="btn small-btn" type="button" title="선택 해제 (Esc)">선택 해제</button>
+              </div>
+            </div>
+            <div id="ez-sliders" class="spring-groups"></div>
+          </div>
+          <div class="right-stack">
+            <div class="card alpha-curve-card" id="alpha-curve-card">
+              <div class="row-between graph-card-hdr">
+                <input id="alpha-graph-name" class="graph-name-input" type="text" value="움직임 조절 그래프" maxlength="40" aria-label="기본 그래프 이름" />
+                <div class="graph-hdr-actions">
+                  <span id="alpha-curve-part" class="part-pill mono">전체(대표)</span>
+                  <button id="btn-add-motion-graph" class="btn small-btn" type="button" title="커스텀 움직임 조절 그래프 추가 (최대 5개)">+ 그래프 추가 (0/5)</button>
+                </div>
+              </div>
+              <div class="graph-controls-bar" id="alpha-graph-controls">
+                <div class="graph-ctrl-group">
+                  <span class="graph-ctrl-lbl">범위</span>
+                  <div class="seg graph-range-seg" id="alpha-curve-range" data-graph-range="base" aria-label="그래프 Y 범위">
+                    <button type="button" data-range="0_1" class="active">0~1</button>
+                    <button type="button" data-range="-1_1">-1~1</button>
+                    <button type="button" data-range="-10_10">-10~10</button>
+                    <button type="button" data-range="0_100">0~100</button>
+                  </div>
+                </div>
+                <div class="graph-ctrl-group">
+                  <span class="graph-ctrl-lbl">포인트</span>
+                  <div class="seg graph-pts-seg" id="alpha-curve-pts" data-graph-pts="base" aria-label="그래프 컨트롤 포인트 개수">
+                    <button type="button" data-pts="3" class="active">3</button>
+                    <button type="button" data-pts="4">4</button>
+                    <button type="button" data-pts="5">5</button>
+                  </div>
+                </div>
+              </div>
+              <canvas id="alpha-curve-canvas" width="420" height="168" aria-label="움직임 조절 그래프"></canvas>
+              <div id="alpha-curve-readout" class="alpha-readout mono">고정 0~10% · 전이 10~58% · 자유 58~100% (0.05)</div>
+              <div class="curve-presets-row">
+                <div class="seg" id="alpha-curve-presets">
+                  <button data-cp="default" type="button">기본</button>
+                  <button data-cp="root_lock" type="button">뿌리 고정</button>
+                  <button data-cp="free_sway" type="button">자유 찰랑</button>
+                  <button data-cp="strong_lock" type="button">강한 고정</button>
+                  <button data-cp="linear" type="button">선형</button>
+                </div>
+                <small id="alpha-curve-hint" class="curve-hint">드래그: <b style="color:#ff5f6d">F</b> 고정 · <b style="color:#ffda47">M</b> 전이 · <b style="color:#56efda">L</b> 자유</small>
+              </div>
+            </div>
+            <div id="motion-graphs-list" class="motion-graphs-list"></div>
+          </div>
+        </div>
+      </section>
     </div>
 
     <!-- 탭 4: 정량 지표 테이블 -->
@@ -770,7 +917,7 @@
       <article class="panel">
         <h2>Marmoset Toolbag 드롭인 &amp; 단축키</h2>
         <p class="sub">현재 <code>AlexKang</code> PC 오프라인 및 <code>G16-7630</code>·<code>alexkang-work</code> 내 Toolbag 미설치로 Marmoset 슬롯은 대기 상태입니다.</p>
-        <pre class="code-box">hub/web/user/Experiments/godot-material-mmd/
+        <pre class="code-box">hub/web/user/Experiments/Godot-Material-MMD/
   shots/marmoset/&lt;slug&gt;_&lt;view&gt;.webp  (또는 .png)</pre>
         <div class="shortcut-grid">
           <span><kbd>1</kbd>~<kbd>4</kbd> Albedo / Lighting / Detail / Lit</span>
@@ -808,6 +955,56 @@
     </div>
   </main>
 
+  <div id="icon-catalog-modal" class="icon-modal-backdrop" hidden>
+    <div class="icon-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="icon-modal-title">
+      <div class="icon-modal-hdr">
+        <div class="icon-modal-title-wrap">
+          <h2 id="icon-modal-title">스프링 파라미터 아이콘 일람표</h2>
+          <span id="icon-modal-stats" class="part-pill mono">33종 × 5후보 = 165</span>
+        </div>
+        <div class="icon-modal-hdr-actions">
+          <button id="btn-icon-copy-json" class="btn small-btn" type="button" title="현재 선택된 33개 아이콘 매핑 JSON 복사">JSON 복사</button>
+          <button id="btn-icon-copy-bundle" class="btn small-btn" type="button" title="현재 선택된 33개 SVG 마크업 묶음 전체 복사">SVG 묶음 복사</button>
+          <button id="btn-icon-paste-toggle" class="btn small-btn" type="button" title="복사한 JSON 또는 SVG 코드를 붙여넣어 적용">붙여넣기 적용</button>
+          <button id="btn-icon-reset" class="btn small-btn" type="button" title="모든 스프링 파라미터 아이콘을 후보 #1로 복원">기본 복원</button>
+          <button id="btn-icon-close" class="btn small-btn" type="button" aria-label="일람표 닫기">닫기 ✕</button>
+        </div>
+      </div>
+      <div class="icon-modal-toolbar">
+        <div id="icon-cat-groups" class="seg icon-cat-groups" role="tablist" aria-label="스프링 그룹 필터"></div>
+        <div class="icon-modal-tools-right">
+          <div id="icon-cat-batch-styles" class="seg icon-batch-seg" aria-label="일괄 스타일 적용">
+            <button type="button" data-batch-style="1" title="전체 33종에 후보 #1(와이어) 일괄 적용">전체 #1</button>
+            <button type="button" data-batch-style="2" title="전체 33종에 후보 #2(벡터) 일괄 적용">전체 #2</button>
+            <button type="button" data-batch-style="3" title="전체 33종에 후보 #3(메쉬) 일괄 적용">전체 #3</button>
+            <button type="button" data-batch-style="4" title="전체 33종에 후보 #4(게이지) 일괄 적용">전체 #4</button>
+            <button type="button" data-batch-style="5" title="전체 33종에 후보 #5(심볼) 일괄 적용">전체 #5</button>
+          </div>
+          <input id="icon-cat-search" class="icon-cat-search" type="search" placeholder="파라미터 검색 (예: bend, stiffness, 굽힘)..." aria-label="파라미터 검색" />
+        </div>
+      </div>
+      <div id="icon-paste-panel" class="icon-paste-panel" hidden>
+        <div class="icon-paste-top">
+          <label class="icon-paste-lbl" for="icon-paste-target">적용 대상</label>
+          <select id="icon-paste-target" class="icon-paste-select" aria-label="붙여넣기 적용 대상"></select>
+          <span class="icon-paste-hint">선택 JSON, SVG 묶음, 또는 단일 &lt;svg&gt; 코드를 붙여넣고 적용하세요.</span>
+        </div>
+        <textarea id="icon-paste-input" class="icon-paste-input mono" rows="4" spellcheck="false" placeholder='예: {"stiffness": 3, "bend_stiffness": 4} 또는 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">...</svg>'></textarea>
+        <div class="icon-paste-actions">
+          <span id="icon-paste-status" class="icon-paste-status mono"></span>
+          <button id="btn-icon-paste-fill-last" class="btn small-btn" type="button">방금 복사한 내용 넣기</button>
+          <button id="btn-icon-paste-apply" class="btn-accent small-btn" type="button">적용하기</button>
+          <button id="btn-icon-paste-cancel" class="btn small-btn" type="button">접기</button>
+        </div>
+      </div>
+      <div id="icon-cat-list" class="icon-cat-list"></div>
+      <div id="icon-modal-toast" class="icon-modal-toast" role="status" aria-live="polite" hidden></div>
+    </div>
+  </div>
+
+  <script defer src="spring_icons.js"></script>
+  <script defer src="ezcloth_tuning.js"></script>
+  <script defer src="ezcloth_ui.js"></script>
   <script defer src="app.js"></script>
 </body>
 </html>
