@@ -216,6 +216,22 @@
     slug: "furina",
     view: "face",
     splitPct: 50,
+    vpHeight: (() => {
+      try {
+        const saved = Number(localStorage.getItem("mmd_vp_height"));
+        return Number.isFinite(saved) && saved >= 260 && saved <= 960 ? Math.round(saved) : 520;
+      } catch {
+        return 520;
+      }
+    })(),
+    sidebarCollapsed: (() => {
+      try {
+        return localStorage.getItem("mmd_sidebar_collapsed") === "1";
+      } catch {
+        return false;
+      }
+    })(),
+    lowerTab: "common",
     zoom: 1.0,
     panX: 0,
     panY: 0,
@@ -564,6 +580,7 @@
     }
 
     syncGuideUi();
+    syncLowerTabs();
 
     if (state.blenderLiveAvailable) {
       $("#bl-samples").value = String(bo.samples);
@@ -693,6 +710,66 @@
     });
     const badge = $("#guide-active-badge");
     if (badge) badge.textContent = `활성 기능 ${countActiveGuideFeatures()}개`;
+    syncLowerTabs();
+  }
+
+  function syncLowerTabs() {
+    const anyAvail = state.godotLiveAvailable || state.blenderLiveAvailable;
+    const engBtn = $("#ltab-btn-engines");
+    const guideBtn = $("#ltab-btn-guide");
+    if (engBtn) engBtn.hidden = !anyAvail;
+    if (guideBtn) guideBtn.hidden = !anyAvail;
+    if (!anyAvail && (state.lowerTab === "engines" || state.lowerTab === "guide")) {
+      state.lowerTab = "common";
+    }
+    $("#lower-tabs-bar")?.querySelectorAll("button[data-ltab]").forEach((btn) => {
+      const active = btn.dataset.ltab === state.lowerTab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    document.querySelectorAll(".lower-tab-pane[data-ltab-pane]").forEach((pane) => {
+      pane.hidden = pane.dataset.ltabPane !== state.lowerTab;
+    });
+    const cnt = $("#tab-guide-count");
+    if (cnt) cnt.textContent = String(countActiveGuideFeatures());
+  }
+
+  function applySidebarState(collapsed) {
+    state.sidebarCollapsed = Boolean(collapsed);
+    const layout = $("#workspace-layout");
+    if (layout) layout.classList.toggle("sidebar-collapsed", state.sidebarCollapsed);
+    const btn = $("#toggle-sidebar-btn");
+    if (btn) {
+      btn.textContent = state.sidebarCollapsed ? "›" : "‹";
+      btn.setAttribute("aria-expanded", state.sidebarCollapsed ? "false" : "true");
+    }
+    try {
+      localStorage.setItem("mmd_sidebar_collapsed", state.sidebarCollapsed ? "1" : "0");
+    } catch {
+      // Ignore storage errors in private contexts.
+    }
+  }
+
+  function applyViewportHeight(px) {
+    const h = Math.max(260, Math.min(960, Math.round(Number(px) || 520)));
+    state.vpHeight = h;
+    const layout = $("#workspace-layout");
+    if (layout) layout.style.setProperty("--vp-height", `${h}px`);
+    const out = $("#vp-resize-readout");
+    if (out) out.textContent = `${h}px`;
+    try {
+      localStorage.setItem("mmd_vp_height", String(h));
+    } catch {
+      // Ignore storage errors in private contexts.
+    }
+    if (state.zoom > 1.01) {
+      const frame = document.querySelector(".viewport-frame");
+      if (frame) {
+        const rect = frame.getBoundingClientRect();
+        clampPan(rect.width, rect.height);
+        applyZoomTransform();
+      }
+    }
   }
 
   function applyLiveFtPreset(presetId) {
@@ -983,22 +1060,27 @@
   function renderKpis() {
     const k = activeDatasetKey();
     const s = state.metrics.datasets[k]?.modes?.[state.viewMode]?.summary;
-    const mPop = state.marmoset?.populatedCount || 0;
-    const mTot = state.marmoset?.totalSlots || 30;
-    const pills = [
-      ["샷", `${state.metrics.characters.length}종/${state.metrics.shotCount}샷`, false],
-      ["모드", `${VIEW_MODE_LABELS[state.viewMode]}`, false],
-      ["fgMAE", `${s.fgMAE.toFixed(4)} (${s.fgMAE255.toFixed(2)}/255)`, false],
-      ["SSIM", `${s.ssim.toFixed(4)}`, false],
-      ["IoU", `${s.iou.toFixed(4)}`, false],
-      ["dRGB", `${s.dRGB.toFixed(4)}`, false],
-      ["Hue", `${s.hueAng.toFixed(2)}°`, false],
-      ["Marmoset", `${mPop}/${mTot}`, mPop === 0],
-    ];
-    $("#kpi-grid").innerHTML = pills
-      .map(([lbl, val, warn]) => `<span class="kpi-pill${warn ? " warn" : ""}">${esc(lbl)} <b>${esc(val)}</b></span>`)
-      .join("");
-    $("#headline-pill").textContent = `${VIEW_MODE_LABELS[state.viewMode]} · fgMAE ${s.fgMAE.toFixed(4)}`;
+    if (!s) return;
+    const kpiEl = $("#kpi-grid");
+    if (kpiEl) {
+      const mPop = state.marmoset?.populatedCount || 0;
+      const mTot = state.marmoset?.totalSlots || 30;
+      const pills = [
+        ["샷", `${state.metrics.characters.length}종/${state.metrics.shotCount}샷`, false],
+        ["모드", `${VIEW_MODE_LABELS[state.viewMode]}`, false],
+        ["fgMAE", `${s.fgMAE.toFixed(4)} (${s.fgMAE255.toFixed(2)}/255)`, false],
+        ["SSIM", `${s.ssim.toFixed(4)}`, false],
+        ["IoU", `${s.iou.toFixed(4)}`, false],
+        ["dRGB", `${s.dRGB.toFixed(4)}`, false],
+        ["Hue", `${s.hueAng.toFixed(2)}°`, false],
+        ["Marmoset", `${mPop}/${mTot}`, mPop === 0],
+      ];
+      kpiEl.innerHTML = pills
+        .map(([lbl, val, warn]) => `<span class="kpi-pill${warn ? " warn" : ""}">${esc(lbl)} <b>${esc(val)}</b></span>`)
+        .join("");
+    }
+    const headline = $("#headline-pill");
+    if (headline) headline.textContent = `${VIEW_MODE_LABELS[state.viewMode]} · fgMAE ${s.fgMAE.toFixed(4)}`;
   }
 
   function syncControlStates() {
@@ -1415,9 +1497,10 @@
 
     const m = getMetric(dsKey, state.viewMode, ch.slug, v);
     const mb = getMetric("raw_before_k1_s1", state.viewMode, ch.slug, v);
-    if (m) {
+    const smBar = $("#shot-metrics-bar");
+    if (smBar && m) {
       const maeTxt = dsKey === "raw_after_k1_s1" && mb ? `${mb.fgMAE.toFixed(4)} → ${m.fgMAE.toFixed(4)}` : `${m.fgMAE.toFixed(4)} (${m.fgMAE255.toFixed(1)}/255)`;
-      $("#shot-metrics-bar").innerHTML = [
+      smBar.innerHTML = [
         ["IoU", m.iou.toFixed(4)],
         ["bgDiff", m.bgDiff.toFixed(4)],
         ["fgMAE", maeTxt],
@@ -1572,6 +1655,49 @@
       else applyZoomTransform();
     });
     $("#zoom-reset-btn").addEventListener("click", resetZoom);
+
+    // Collapsible left Cam/Preset sidebar
+    $("#toggle-sidebar-btn")?.addEventListener("click", () => {
+      applySidebarState(!state.sidebarCollapsed);
+    });
+    document.querySelector(".sidebar-collapsed-label")?.addEventListener("click", () => {
+      applySidebarState(false);
+    });
+
+    // Lower menu tabs
+    $("#lower-tabs-bar")?.querySelectorAll("button[data-ltab]").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.lowerTab = btn.dataset.ltab;
+        syncLowerTabs();
+      })
+    );
+
+    // Vertical viewport resize handle
+    const rHandle = $("#vp-resize-handle");
+    if (rHandle) {
+      let dragging = false;
+      let startY = 0;
+      let startH = state.vpHeight;
+      rHandle.addEventListener("pointerdown", (e) => {
+        dragging = true;
+        startY = e.clientY;
+        startH = state.vpHeight;
+        rHandle.classList.add("dragging");
+        rHandle.setPointerCapture(e.pointerId);
+      });
+      rHandle.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        applyViewportHeight(startH + (e.clientY - startY));
+      });
+      const endDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        rHandle.classList.remove("dragging");
+      };
+      rHandle.addEventListener("pointerup", endDrag);
+      rHandle.addEventListener("pointercancel", endDrag);
+      rHandle.addEventListener("dblclick", () => applyViewportHeight(520));
+    }
 
     document.querySelectorAll("#metrics-table th[data-sort]").forEach((th) => {
       th.addEventListener("click", () => {
@@ -1825,6 +1951,7 @@
       btn.addEventListener("click", () => {
         state.guidePillar = btn.dataset.pillar;
         syncGuideUi();
+    syncLowerTabs();
       })
     );
 
@@ -2041,6 +2168,9 @@
     $("#upstream-fixes").innerHTML = (state.metrics.upstreamFixes || []).map((t) => `<li>${esc(t)}</li>`).join("");
     wireControls();
     wireLiveControls();
+    applySidebarState(state.sidebarCollapsed);
+    applyViewportHeight(state.vpHeight);
+    syncLowerTabs();
     refreshAll();
   }
 

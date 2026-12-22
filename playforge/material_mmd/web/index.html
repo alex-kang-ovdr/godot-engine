@@ -30,59 +30,74 @@
   </header>
 
   <main class="shell">
-    <!-- 2줄: 읽기 전용 KPI 한 줄 스트립 -->
-    <section class="top-kpi-strip" id="kpi-grid" aria-label="패리티 KPI 요약"></section>
-
-    <section class="panel stage-panel" aria-label="비교 뷰포트">
-      <div class="stage-wrap">
-        <div id="stage-body" class="stage-body"></div>
-        <div class="vp-overlay-toggle" id="vp-overlay-toggle" role="group" aria-label="뷰포트 보기 전환">
-          <button type="button" data-vp-cmp="curtain" class="active">겹쳐서 보기</button>
-          <button type="button" data-vp-cmp="side">나란히 보기</button>
+    <!-- 좌측 접이식 Cam·프리셋 사이드바 + 우측 세로 조절 뷰포트 -->
+    <div class="workspace-layout" id="workspace-layout">
+      <aside class="panel selector-sidebar" id="selector-sidebar" aria-label="카메라 및 캐릭터 프리셋 선택">
+        <div class="sidebar-head">
+          <span class="sidebar-title">Cam · 프리셋</span>
+          <button type="button" class="sidebar-toggle-btn" id="toggle-sidebar-btn" aria-expanded="true" title="Cam/프리셋 사이드바 접기/펼치기">‹</button>
         </div>
-      </div>
+        <span class="sidebar-collapsed-label" aria-hidden="true">CAM</span>
+        <div class="sidebar-body">
+          <div class="sidebar-group">
+            <span class="deck-label">Cam</span>
+            <div class="filter-group" id="view-tabs" role="group" aria-label="카메라 뷰">
+              <button type="button" data-view="front">Front</button>
+              <button type="button" data-view="face" class="active">Face</button>
+              <button type="button" data-view="back">Back 3/4</button>
+            </div>
+          </div>
+          <div class="sidebar-group">
+            <span class="deck-label">컬렉션</span>
+            <div class="filter-group" id="collection-filters" role="group" aria-label="컬렉션 필터">
+              <button type="button" data-col="all" class="active">전체 (10)</button>
+              <button type="button" data-col="cicitoon">CiciToon</button>
+              <button type="button" data-col="mihoyo_official">miHoYo</button>
+              <button type="button" data-col="hi3_swimsuit">HI3</button>
+            </div>
+          </div>
+          <div class="sidebar-nav-row">
+            <div class="zoom-controls" aria-label="줌 및 팬 컨트롤">
+              <button type="button" id="zoom-out-btn" title="축소">-</button>
+              <span id="zoom-readout">1.0×</span>
+              <button type="button" id="zoom-in-btn" title="확대">+</button>
+              <button type="button" id="zoom-reset-btn" title="초기화 (0)">0</button>
+            </div>
+            <div class="shot-step-btns">
+              <button type="button" class="strip-nav" id="prev-shot-btn" title="이전 샷 (←)">‹</button>
+              <button type="button" class="strip-nav" id="next-shot-btn" title="다음 샷 (→)">›</button>
+            </div>
+          </div>
+          <div class="thumb-strip" id="thumb-strip" aria-label="30샷 캐릭터 프리셋 네비게이터"></div>
+        </div>
+      </aside>
 
-      <div class="shot-metrics-bar" id="shot-metrics-bar"></div>
-    </section>
-
-    <!-- 뷰포트 바로 아래: Cam · 컬렉션 · 줌 · 캐릭터 프리셋 선택 -->
-    <section class="panel selector-panel" aria-label="카메라 및 캐릭터 프리셋 선택">
-      <div class="selector-top-row">
-        <div class="deck-group">
-          <span class="deck-label">Cam</span>
-          <div class="filter-group" id="view-tabs" role="group" aria-label="카메라 뷰">
-            <button type="button" data-view="front">Front</button>
-            <button type="button" data-view="face" class="active">Face</button>
-            <button type="button" data-view="back">Back 3/4</button>
+      <section class="panel stage-panel" aria-label="비교 뷰포트">
+        <div class="stage-wrap">
+          <div id="stage-body" class="stage-body"></div>
+          <div class="vp-overlay-toggle" id="vp-overlay-toggle" role="group" aria-label="뷰포트 보기 전환">
+            <button type="button" data-vp-cmp="curtain" class="active">겹쳐서 보기</button>
+            <button type="button" data-vp-cmp="side">나란히 보기</button>
           </div>
         </div>
-        <div class="deck-group">
-          <span class="deck-label">컬렉션</span>
-          <div class="filter-group" id="collection-filters" role="group" aria-label="컬렉션 필터">
-            <button type="button" data-col="all" class="active">전체 (10)</button>
-            <button type="button" data-col="cicitoon">CiciToon (1)</button>
-            <button type="button" data-col="mihoyo_official">miHoYo 공식 (4)</button>
-            <button type="button" data-col="hi3_swimsuit">HI3 수영복 (5)</button>
-          </div>
+        <div class="vp-resize-handle" id="vp-resize-handle" role="separator" aria-orientation="horizontal" aria-label="뷰포트 세로 길이 조절" title="위아래로 드래그하여 뷰포트 세로 길이 조절 (더블클릭 초기화)">
+          <span class="vp-resize-grip" aria-hidden="true"></span>
+          <span class="vp-resize-readout" id="vp-resize-readout">520px</span>
         </div>
-        <div class="zoom-controls" aria-label="줌 및 팬 컨트롤">
-          <button type="button" id="zoom-out-btn" title="축소">-</button>
-          <span id="zoom-readout">1.0×</span>
-          <button type="button" id="zoom-in-btn" title="확대">+</button>
-          <button type="button" id="zoom-reset-btn" title="초기화 (0)">0 초기화</button>
-        </div>
-      </div>
+      </section>
+    </div>
 
-      <div class="thumb-strip-wrap">
-        <button type="button" class="strip-nav" id="prev-shot-btn" title="이전 샷 (←)">‹</button>
-        <div class="thumb-strip" id="thumb-strip" aria-label="30샷 캐릭터 프리셋 네비게이터"></div>
-        <button type="button" class="strip-nav" id="next-shot-btn" title="다음 샷 (→)">›</button>
-      </div>
-    </section>
+    <!-- 하단 메뉴 탭 바 -->
+    <nav class="lower-tabs-bar" id="lower-tabs-bar" role="tablist" aria-label="하단 메뉴 탭">
+      <button type="button" role="tab" aria-selected="true" data-ltab="common" class="active">공통 · 비교 옵션</button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="engines" id="ltab-btn-engines" hidden>엔진 전용 (BL/GD)</button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="guide" id="ltab-btn-guide" hidden>카툰 가이드 <span class="tab-badge" id="tab-guide-count">0</span></button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="metrics">정량 지표 (30샷)</button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="docs">분석 · 시트 · 단축키</button>
+    </nav>
 
-    <!-- 별도 레이아웃: 비교/공통 씬 옵션 + 엔진별 실시간 옵션 -->
-    <section class="controls-board single-col" id="controls-board" aria-label="렌더 및 비교 옵션 패널">
-      <!-- Card A: 비교 · 조명 · Godot+Blender 공통 옵션 -->
+    <!-- 탭 1: 공통 비교 · 조명 · 셰이더 옵션 -->
+    <div class="lower-tab-pane" data-ltab-pane="common">
       <article class="panel compare-controls-card">
         <div class="panel-head compact-head">
           <div>
@@ -167,7 +182,7 @@
               <button type="button" id="live-outline-color-reset" class="mini-btn" title="캐릭터 기본 아웃라인 색으로 복원">기본색</button>
             </label>
           </div>
-          <div class="live-sliders compact-2col">
+          <div class="live-sliders">
             <label class="live-slider-row"><span>Key Yaw (°)</span><input type="range" id="live-key-yaw" min="-180" max="180" step="5" value="0" /><output id="out-key-yaw">0°</output></label>
             <label class="live-slider-row"><span>Key Pitch (°)</span><input type="range" id="live-key-pitch" min="-45" max="45" step="5" value="0" /><output id="out-key-pitch">0°</output></label>
             <label class="live-slider-row"><span>Key Energy ×</span><input type="range" id="live-key-scale" min="0.2" max="2.5" step="0.05" value="1" /><output id="out-key-scale">1.00×</output></label>
@@ -184,8 +199,10 @@
           </div>
         </div>
       </article>
+    </div>
 
-      <!-- Card B: 엔진별 전용 실시간 렌더 옵션 -->
+    <!-- 탭 2: 엔진별 전용 실시간 렌더 옵션 -->
+    <div class="lower-tab-pane" data-ltab-pane="engines" hidden>
       <article class="panel engine-options-card" id="live-godot-panel" hidden>
         <div class="panel-head compact-head">
           <div>
@@ -194,6 +211,7 @@
           </div>
         </div>
 
+        <div class="engines-split">
         <div class="engine-section blender-section" id="live-blender-section" hidden>
           <div class="engine-section-head">
             <span class="engine-tag blender-tag">Blender 4.3 · EEVEE Next 전용</span>
@@ -254,12 +272,14 @@
               </select>
             </label>
           </div>
-          <p class="sub">얼굴 노멀·외곽선·텍스처링·망점·역 LUT 세부 토글은 아래 <strong>카툰 가이드 기능별 실시간 튜닝</strong> 패널에서 제어합니다.</p>
+          <p class="sub">얼굴 노멀·외곽선·텍스처링·망점·역 LUT 세부 토글은 <strong>카툰 가이드</strong> 탭에서 제어합니다.</p>
+        </div>
         </div>
       </article>
-    </section>
+    </div>
 
-    <!-- 카툰 가이드 기반 기능별 실시간 ON/OFF 및 파라미터 튜닝 패널 -->
+    <!-- 탭 3: 카툰 가이드 기반 기능별 실시간 ON/OFF 및 파라미터 튜닝 -->
+    <div class="lower-tab-pane" data-ltab-pane="guide" hidden>
     <section class="panel guide-studio-panel" id="cartoon-guide-panel" hidden aria-label="카툰 가이드 기능별 실시간 튜닝">
       <div class="panel-head guide-head">
         <div>
@@ -566,7 +586,10 @@
         </article>
       </div>
     </section>
+    </div>
 
+    <!-- 탭 4: 정량 지표 테이블 -->
+    <div class="lower-tab-pane" data-ltab-pane="metrics" hidden>
     <section class="panel" aria-labelledby="table-title">
       <div class="panel-head">
         <div>
@@ -595,7 +618,10 @@
         </table>
       </div>
     </section>
+    </div>
 
+    <!-- 탭 5: 진단 분석 · 시트 · 단축키 -->
+    <div class="lower-tab-pane" data-ltab-pane="docs" hidden>
     <section class="two-col">
       <article class="panel">
         <h2>진단 분석 메모 &amp; 원인 수정</h2>
@@ -635,6 +661,7 @@
         </div>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="shell footer">
