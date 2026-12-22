@@ -43,12 +43,13 @@ export function createCompareServer({
   capturesDir = path.join(process.env.MMD_ASSETS_ROOT || 'D:\\Github\\output\\godot-material-mmd', 'captures'),
   frontendDir = FRONTEND_DIR,
   godotPort = 18521,
+  blenderPort = 18522,
 } = {}) {
-  const proxyGodot = (reqPath, timeoutMs, res, isHead, offlineBody) => {
+  const proxyUpstream = (port, reqPath, timeoutMs, res, isHead, offlineBody) => {
     const reqUp = http.request(
       {
         hostname: '127.0.0.1',
-        port: godotPort,
+        port,
         path: reqPath,
         method: 'GET',
         timeout: timeoutMs,
@@ -61,6 +62,7 @@ export function createCompareServer({
         if (upRes.headers['content-length']) headers['Content-Length'] = upRes.headers['content-length'];
         if (upRes.headers['x-render-ms']) headers['X-Render-Ms'] = upRes.headers['x-render-ms'];
         if (upRes.headers['x-godot-slug']) headers['X-Godot-Slug'] = upRes.headers['x-godot-slug'];
+        if (upRes.headers['x-blender-slug']) headers['X-Blender-Slug'] = upRes.headers['x-blender-slug'];
         res.writeHead(upRes.statusCode || 200, headers);
         if (isHead) {
           upRes.resume();
@@ -144,6 +146,7 @@ export function createCompareServer({
         mode: 'live-png',
         port,
         godotPort,
+        blenderPort,
         shotCount: 30,
         capturesRoot: capturesDir,
       }));
@@ -152,7 +155,7 @@ export function createCompareServer({
     }
 
     if (pathname === '/api/godot/health') {
-      proxyGodot('/health', 1500, res, isHead, {
+      proxyUpstream(godotPort, '/health', 1500, res, isHead, {
         ok: false,
         offline: true,
         godotPort,
@@ -162,9 +165,27 @@ export function createCompareServer({
 
     if (pathname === '/api/godot/render') {
       const qs = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
-      proxyGodot(`/render${qs}`, 20000, res, isHead, {
+      proxyUpstream(godotPort, `/render${qs}`, 20000, res, isHead, {
         ok: false,
         error: 'Godot live render daemon offline',
+      });
+      return;
+    }
+
+    if (pathname === '/api/blender/health') {
+      proxyUpstream(blenderPort, '/health', 1500, res, isHead, {
+        ok: false,
+        offline: true,
+        blenderPort,
+      });
+      return;
+    }
+
+    if (pathname === '/api/blender/render') {
+      const qs = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
+      proxyUpstream(blenderPort, `/render${qs}`, 30000, res, isHead, {
+        ok: false,
+        error: 'Blender live render daemon offline',
       });
       return;
     }
@@ -239,13 +260,28 @@ function parseGodotPort() {
   return 18521;
 }
 
+function parseBlenderPort() {
+  const args = process.argv.slice(2);
+  const idx = args.indexOf('--blender-port');
+  if (idx >= 0 && args[idx + 1]) {
+    const p = Number(args[idx + 1]);
+    if (Number.isInteger(p) && p >= 0 && p <= 65535) return p;
+  }
+  if (process.env.BLENDER_RENDER_PORT) {
+    const p = Number(process.env.BLENDER_RENDER_PORT);
+    if (Number.isInteger(p) && p >= 0 && p <= 65535) return p;
+  }
+  return 18522;
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMain) {
   const port = parsePort();
   const godotPort = parseGodotPort();
+  const blenderPort = parseBlenderPort();
   const host = '127.0.0.1';
-  const server = createCompareServer({ godotPort });
+  const server = createCompareServer({ godotPort, blenderPort });
   server.listen(port, host, () => {
-    console.log(`COMPARE_VIEWER_READY http://${host}:${port}/ godotPort=${godotPort}`);
+    console.log(`COMPARE_VIEWER_READY http://${host}:${port}/ godotPort=${godotPort} blenderPort=${blenderPort}`);
   });
 }

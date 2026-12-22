@@ -225,3 +225,68 @@ test('compare_viewer/serve.mjs proxies /api/godot/health and /api/godot/render c
   const got = Buffer.from(await rRes.arrayBuffer());
   assert.deepEqual(got, mockBytes);
 });
+
+test('compare_viewer/serve.mjs proxies /api/blender/health and /api/blender/render cleanly', async (t) => {
+  const modPath = path.join(PROJECT_DIR, 'tools', 'compare_viewer', 'serve.mjs');
+  const { createCompareServer } = await import(`file:///${modPath.replace(/\\/g, '/')}`);
+
+  // 1) Offline Blender daemon returns 503 JSON without crashing.
+  const offlineSrv = createCompareServer({ blenderPort: 1 });
+  await new Promise((resolve) => offlineSrv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => offlineSrv.close(resolve)));
+  const offBase = `http://127.0.0.1:${offlineSrv.address().port}`;
+  const offHealth = await fetch(`${offBase}/api/blender/health`);
+  assert.equal(offHealth.status, 503);
+  const offHealthJson = await offHealth.json();
+  assert.equal(offHealthJson.ok, false);
+  const offRender = await fetch(`${offBase}/api/blender/render?slug=furina&view=face`);
+  assert.equal(offRender.status, 503);
+
+  // 2) Online mock Blender daemon proxies health, query string, bytes, X-Render-Ms, X-Blender-Slug.
+  let lastReqUrl = '';
+  const mockBytes = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x11, 0x22, 0x33, 0x44]);
+  const mockBlender = http.createServer((req, res) => {
+    lastReqUrl = req.url || '';
+    if (lastReqUrl === '/health') {
+      const body = Buffer.from(JSON.stringify({ ok: true, engine: 'mock-blender' }));
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length });
+      res.end(body);
+      return;
+    }
+    if (lastReqUrl.startsWith('/render?')) {
+      res.writeHead(200, {
+        'Content-Type': 'image/webp',
+        'Content-Length': mockBytes.length,
+        'X-Render-Ms': '310',
+        'X-Blender-Slug': 'furina',
+      });
+      res.end(mockBytes);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => mockBlender.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => mockBlender.close(resolve)));
+
+  const proxySrv = createCompareServer({ blenderPort: mockBlender.address().port });
+  await new Promise((resolve) => proxySrv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => proxySrv.close(resolve)));
+  const proxyBase = `http://127.0.0.1:${proxySrv.address().port}`;
+
+  const hRes = await fetch(`${proxyBase}/api/blender/health`);
+  assert.equal(hRes.status, 200);
+  const hj = await hRes.json();
+  assert.equal(hj.ok, true);
+  assert.equal(hj.engine, 'mock-blender');
+
+  const rRes = await fetch(`${proxyBase}/api/blender/render?slug=furina&view=face&key_yaw_deg=65&bl_look=agx_punchy&fmt=webp`);
+  assert.equal(rRes.status, 200);
+  assert.equal(rRes.headers.get('content-type'), 'image/webp');
+  assert.equal(rRes.headers.get('x-render-ms'), '310');
+  assert.equal(rRes.headers.get('x-blender-slug'), 'furina');
+  assert.equal(rRes.headers.get('cache-control'), 'no-store');
+  assert.equal(lastReqUrl, '/render?slug=furina&view=face&key_yaw_deg=65&bl_look=agx_punchy&fmt=webp');
+  const got = Buffer.from(await rRes.arrayBuffer());
+  assert.deepEqual(got, mockBytes);
+});
