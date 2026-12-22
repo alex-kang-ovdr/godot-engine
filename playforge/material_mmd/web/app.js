@@ -712,6 +712,7 @@
     $("#pair-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.pair === state.pair));
     $("#viewmode-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.viewmode === state.viewMode));
     $("#cmpmode-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", state.pair !== "3way" && b.dataset.cmpmode === state.cmpMode));
+    $("#vp-overlay-toggle")?.querySelectorAll("button").forEach((b) => b.classList.toggle("active", state.pair !== "3way" && b.dataset.vpCmp === state.cmpMode));
     $("#view-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
     $("#collection-filters").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.col === state.collection));
     $("#zoom-readout").textContent = `${state.zoom.toFixed(1)}×`;
@@ -790,6 +791,8 @@
   }
 
   function updatePixelInspector(u, v, leftUrl, rightUrl) {
+    const box = $("#pixel-inspector");
+    if (!box) return;
     if (u < 0 || u > 1 || v < 0 || v > 1) return;
     const lp = state.pixelCache.get(leftUrl);
     const rp = state.pixelCache.get(rightUrl);
@@ -806,7 +809,6 @@
     const rLum = rr * 0.2126 + rg * 0.7152 + rb * 0.0722;
     const dr = rr - lr, dg = rg - lg, db = rb - lb;
     const mae = (Math.abs(dr) + Math.abs(dg) + Math.abs(db)) / 3;
-    const box = $("#pixel-inspector");
     box.querySelector(".pi-coord").textContent = `XY (${x}, ${y})`;
     box.querySelector(".pi-left").textContent = `L: ${lr.toFixed(3)},${lg.toFixed(3)},${lb.toFixed(3)} (${lp.data[li]},${lp.data[li + 1]},${lp.data[li + 2]}) L=${lLum.toFixed(3)}`;
     box.querySelector(".pi-right").textContent = `R: ${rr.toFixed(3)},${rg.toFixed(3)},${rb.toFixed(3)} (${rp.data[ri]},${rp.data[ri + 1]},${rp.data[ri + 2]}) L=${rLum.toFixed(3)}`;
@@ -1224,6 +1226,13 @@
     $("#cmpmode-tabs").querySelectorAll("button").forEach((btn) =>
       btn.addEventListener("click", () => {
         state.cmpMode = btn.dataset.cmpmode;
+        if (state.pair === "3way") state.pair = "b_after";
+        refreshAll();
+      })
+    );
+    $("#vp-overlay-toggle")?.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.cmpMode = btn.dataset.vpCmp;
         if (state.pair === "3way") state.pair = "b_after";
         refreshAll();
       })

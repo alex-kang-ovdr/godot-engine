@@ -34,13 +34,12 @@
     <section class="top-kpi-strip" id="kpi-grid" aria-label="패리티 KPI 요약"></section>
 
     <section class="panel stage-panel" aria-label="비교 뷰포트">
-      <div id="stage-body" class="stage-body"></div>
-
-      <div class="pixel-inspector" id="pixel-inspector">
-        <span class="pi-coord">XY (-, -)</span>
-        <span class="pi-left">Left: 이미지 위에 마우스/터치를 올리면 RGB·Luma·ΔRGB·MAE를 표시합니다.</span>
-        <span class="pi-right"></span>
-        <span class="pi-delta"></span>
+      <div class="stage-wrap">
+        <div id="stage-body" class="stage-body"></div>
+        <div class="vp-overlay-toggle" id="vp-overlay-toggle" role="group" aria-label="뷰포트 보기 전환">
+          <button type="button" data-vp-cmp="curtain" class="active">겹쳐서 보기</button>
+          <button type="button" data-vp-cmp="side">나란히 보기</button>
+        </div>
       </div>
 
       <div class="shot-metrics-bar" id="shot-metrics-bar"></div>
