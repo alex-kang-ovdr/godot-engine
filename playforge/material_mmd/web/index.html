@@ -141,7 +141,7 @@
             <span class="vp-dock-sep" aria-hidden="true"></span>
             <div class="vp-overlay-toggle vp-mode-toggle" id="vp-compare-mode-toggle" role="group" aria-label="비교 대상 모드">
               <button type="button" data-vp-mode="engine" class="active">블렌더 vs 고도</button>
-              <button type="button" data-vp-mode="ab">파라미터 A/B</button>
+              <button type="button" data-vp-mode="ab">고도 파라미터 A/B</button>
             </div>
           </div>
         </div>
@@ -164,11 +164,7 @@
     <!-- A/B 비교 모드 제어 바 -->
     <div class="ab-mode-bar" id="ab-mode-bar" hidden>
       <div class="ab-mode-left">
-        <span class="ab-mode-pill">파라미터 A/B</span>
-        <div class="segmented guide-mini-seg" id="ab-engine-tabs" role="group" aria-label="A/B 대상 엔진">
-          <button type="button" data-ab-engine="godot" class="active">Godot</button>
-          <button type="button" data-ab-engine="blender">Blender</button>
-        </div>
+        <span class="ab-mode-pill">고도 파라미터 A/B</span>
         <span class="ab-diff-badge" id="ab-diff-badge">A = B</span>
       </div>
       <div class="ab-mode-actions">
@@ -700,7 +696,7 @@
         </article>
       </div>
     </section>
-    <section class="panel guide-studio-panel ab-panel" id="ab-guide-panel" hidden aria-label="카툰 가이드 A/B 비교">
+    <section class="panel guide-studio-panel ab-panel" id="ab-guide-panel" hidden aria-label="고도 카툰 가이드 A/B 비교">
       <div class="guide-pillar-bar" id="ab-guide-pillar-tabs" role="tablist" aria-label="A/B 카툰 가이드 분류">
         <button type="button" data-pillar="all" class="active">전체 (12)</button>
         <button type="button" data-pillar="modeling">모델링 (2)</button>

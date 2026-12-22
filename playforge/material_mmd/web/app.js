@@ -186,7 +186,6 @@
 
   const state = {
     compareMode: "engine",
-    abEngine: "godot",
     abInitialized: false,
     ab: { a: null, b: null },
     abBusy: false,
@@ -404,24 +403,18 @@
     ensureAbSlots();
     const slot = state.ab[slotKey];
     const tag = slotKey.toUpperCase();
-    const eng = state.abEngine === "blender" ? "Blender" : "Godot";
     const o = slot.liveOpts;
     const g = slot.guideOpts;
-    const bo = slot.blenderOpts;
     const combo = state.viewMode === "albedo" ? "k1_s1" : `k${slot.keyOn ? 1 : 0}_s${slot.skyOn ? 1 : 0}`;
     const pipeTxt = g.tonemap !== "auto"
       ? g.tonemap.toUpperCase()
-      : (state.abEngine === "blender"
-        ? (bo.look === "auto" ? (slot.pipeline === "agx" ? "AgX" : "Raw") : bo.look)
-        : (slot.pipeline === "agx" ? "AgX" : "Raw"));
+      : (slot.pipeline === "agx" ? "AgX" : "Raw");
     const cgCount = countActiveGuideFeatures(o, g);
     const cgTag = cgCount > 0 ? ` · CG${cgCount}` : "";
     const ft = o.ftPreset >= 0 ? `FT${o.ftPreset}` : "FT*";
-    const detail = state.abEngine === "blender"
-      ? `${pipeTxt}${cgTag} · ${bo.samples}spp (${combo})`
-      : `${STYLE_LABELS[o.style] || "Parity"} · ${ft}${cgTag} · ${pipeTxt} (${combo})`;
+    const detail = `${STYLE_LABELS[o.style] || "Parity"} · ${ft}${cgTag} · ${pipeTxt} (${combo})`;
     const ms = slotKey === "a" ? state.abLastMsA : state.abLastMsB;
-    return `${tag} · ${eng} · ${detail}${ms != null ? ` · ${ms}ms` : ""}`;
+    return `${tag} · Godot · ${detail}${ms != null ? ` · ${ms}ms` : ""}`;
   }
 
   function appendSharedParams(p, o = state.liveOpts, g = state.guideOpts) {
@@ -566,10 +559,7 @@
 
   function buildAbRenderUrl(slotKey, modeOverride) {
     ensureAbSlots();
-    const slot = state.ab[slotKey];
-    return state.abEngine === "blender"
-      ? buildBlenderRenderUrl(modeOverride, slot)
-      : buildLiveRenderUrl(modeOverride, slot);
+    return buildLiveRenderUrl(modeOverride, state.ab[slotKey]);
   }
 
   function setLiveStatus(text, cls = "") {
@@ -610,11 +600,11 @@
     if (engCommon) engCommon.hidden = isAb;
     if (abCommon) abCommon.hidden = !isAb;
     if (enginePanel) enginePanel.hidden = isAb || !anyAvail;
-    if (abEngines) abEngines.hidden = !isAb || !anyAvail;
+    if (abEngines) abEngines.hidden = !isAb || !state.godotLiveAvailable;
     if (sharedBar) sharedBar.hidden = !anyAvail;
     const guidePanel = $("#cartoon-guide-panel");
     if (guidePanel) guidePanel.hidden = isAb || !anyAvail;
-    if (abGuide) abGuide.hidden = !isAb || !anyAvail;
+    if (abGuide) abGuide.hidden = !isAb || !state.godotLiveAvailable;
     const topGizmos = $("#vp-top-gizmos");
     if (topGizmos) topGizmos.hidden = !anyAvail;
     if (board) board.classList.toggle("single-col", !anyAvail);
@@ -1113,9 +1103,7 @@
   }
 
   async function requestLiveAbRender({ a = false, b = false } = {}) {
-    if (state.compareMode !== "ab") return;
-    const engAvail = state.abEngine === "blender" ? state.blenderLiveAvailable : state.godotLiveAvailable;
-    if (!engAvail) return;
+    if (state.compareMode !== "ab" || !state.godotLiveAvailable) return;
     ensureAbSlots();
     if (a) state.abDirtyA = true;
     if (b) state.abDirtyB = true;
@@ -1208,7 +1196,7 @@
             const ms = slotKey === "a" ? state.abLastMsA : state.abLastMsB;
             metaIds.forEach((id) => {
               const el = $(id);
-              if (el) el.textContent = `${state.abEngine === "blender" ? "BL" : "GD"} · ${ms ?? 0}ms`;
+              if (el) el.textContent = `GD · ${ms ?? 0}ms`;
             });
           } catch (err) {
             metaIds.forEach((id) => {
@@ -1362,9 +1350,8 @@
     sBtn.classList.toggle("active", lightsLocked ? true : state.skyOn);
 
     const isAb = state.compareMode === "ab";
-    const anyAvail = state.godotLiveAvailable || state.blenderLiveAvailable;
     $("#vp-compare-mode-toggle")?.querySelectorAll("button").forEach((b) => {
-      b.disabled = b.dataset.vpMode === "ab" && !anyAvail;
+      b.disabled = b.dataset.vpMode === "ab" && !state.godotLiveAvailable;
       b.classList.toggle("active", b.dataset.vpMode === state.compareMode);
     });
     $("#pipeline-tabs").querySelectorAll("button").forEach((b) => {
@@ -1664,7 +1651,7 @@
     const lPipe = leftPipelineFor(lSide);
     const lCombo = leftComboFor(lSide);
 
-    const staticFallback = imgUrl(state.abEngine === "blender" ? "blender" : "godot_after", pipe, combo, state.viewMode, ch.slug, v);
+    const staticFallback = imgUrl("godot_after", pipe, combo, state.viewMode, ch.slug, v);
     state.currentLeftUrl = isAb ? (state.abBlobUrlA || staticFallback) : imgUrl(lSide, lPipe, lCombo, state.viewMode, ch.slug, v);
     state.currentRightUrl = isAb ? (state.abBlobUrlB || staticFallback) : imgUrl(rSide, pipe, combo, state.viewMode, ch.slug, v);
 
@@ -1715,7 +1702,7 @@
         <div class="side-pane"><header><span ${lLblAttr}>${esc(lLbl)}</span><span>${esc(VIEW_MODE_LABELS[state.viewMode])}</span></header>
           <div class="viewport-frame ${ratioCls}" id="side-l"><div class="zoom-layer"><img ${lImgAttr} src="${esc(state.currentLeftUrl)}" alt="${esc(lLbl)}" /></div></div>
         </div>
-        <div class="side-pane"><header><span ${rLblAttr}>${esc(rLbl)}</span><span>${esc(isAb ? state.abEngine.toUpperCase() : (state.liveRenderOn ? rightCombo() : combo))}</span></header>
+        <div class="side-pane"><header><span ${rLblAttr}>${esc(rLbl)}</span><span>${esc(isAb ? "GODOT" : (state.liveRenderOn ? rightCombo() : combo))}</span></header>
           <div class="viewport-frame ${ratioCls}" id="side-r"><div class="zoom-layer"><img ${rImgAttr} src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div></div>
         </div>
       </div>`;
@@ -1743,7 +1730,7 @@
       drawDiffCanvas();
     } else if (state.cmpMode === "quad") {
       body.innerHTML = `<div class="quad-grid">${VIEW_MODES.map((m) => {
-        const fbUrl = imgUrl(state.abEngine === "blender" ? "blender" : "godot_after", m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
+        const fbUrl = imgUrl("godot_after", m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
         const lu = isAb ? (state.abQuadBlobUrlsA[m] || fbUrl) : imgUrl(lSide, m === "albedo" ? "raw" : lPipe, m === "albedo" ? "k1_s1" : lCombo, m, ch.slug, v);
         const ru = isAb ? (state.abQuadBlobUrlsB[m] || fbUrl) : imgUrl(rSide, m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
         const ms = isAb ? null : getMetric(dsKey, m, ch.slug, v);
@@ -1937,16 +1924,10 @@
       btn.addEventListener("click", () => {
         const nextMode = btn.dataset.vpMode;
         if (nextMode === state.compareMode) return;
-        const anyAvail = state.godotLiveAvailable || state.blenderLiveAvailable;
-        if (nextMode === "ab" && !anyAvail) return;
+        if (nextMode === "ab" && !state.godotLiveAvailable) return;
         state.compareMode = nextMode;
         if (nextMode === "ab") {
           ensureAbSlots();
-          if (state.abEngine === "godot" && !state.godotLiveAvailable && state.blenderLiveAvailable) {
-            state.abEngine = "blender";
-          } else if (state.abEngine === "blender" && !state.blenderLiveAvailable && state.godotLiveAvailable) {
-            state.abEngine = "godot";
-          }
           if (state.pair === "3way") state.pair = "b_after";
         } else {
           state.abRenderToken++;
@@ -2771,7 +2752,7 @@
     enginesGrid.innerHTML = ["a", "b"].map((sk) => `
       <div class="ab-slot-col ab-slot-${sk}" data-ab-slot="${sk}">
         <div class="engine-section godot-section">
-          <div class="engine-section-head"><span class="engine-tag godot-tag">Godot 4.7.2</span></div>
+          <div class="engine-section-head"><span class="engine-tag godot-tag">Godot 4.7.2 · Vulkan Forward+</span></div>
           <div class="live-grid">
             <label class="live-field" data-ab-diff="style">
               <span>Shader Style</span>
@@ -2793,37 +2774,6 @@
             </label>
           </div>
         </div>
-        <div class="engine-section blender-section">
-          <div class="engine-section-head"><span class="engine-tag blender-tag">Blender 4.3 · EEVEE Next</span></div>
-          <div class="live-grid">
-            <label class="live-field" data-ab-diff="samples">
-              <span>Samples</span>
-              <select data-ab-blsel="samples">
-                <option value="8">8 (빠름)</option>
-                <option value="16">16 (기본)</option>
-                <option value="24">24 (레퍼런스)</option>
-                <option value="32">32 (고품질)</option>
-              </select>
-            </label>
-            <label class="live-field" data-ab-diff="look">
-              <span>Color / Look</span>
-              <select data-ab-blsel="look">
-                <option value="auto">Auto (Raw/AgX)</option>
-                <option value="agx_punchy">AgX · Punchy</option>
-                <option value="agx_high">AgX · High Contrast</option>
-                <option value="agx_low">AgX · Low Contrast</option>
-                <option value="pbr_neutral">Khronos PBR Neutral</option>
-                <option value="filmic">Filmic</option>
-                <option value="false_color">False Color</option>
-              </select>
-            </label>
-            <label class="live-check-inline" data-ab-diff="jitter"><input type="checkbox" data-ab-blchk="jitter" /> Shadow Jitter</label>
-          </div>
-          <div class="live-sliders compact-2col">
-            <label class="live-slider-row" data-ab-diff="sunAngle"><span>Sun Angle (°)</span><input type="range" data-ab-blsld="sunAngle" min="0.5" max="15" step="0.5" value="0.5" /><output data-ab-blout="sunAngle">0.5°</output></label>
-            <label class="live-slider-row" data-ab-diff="shadowFilter"><span>Shadow Filter</span><input type="range" data-ab-blsld="shadowFilter" min="0" max="3.0" step="0.1" value="1" /><output data-ab-blout="shadowFilter">1.0</output></label>
-          </div>
-        </div>
       </div>`).join("");
 
     enginesGrid.querySelectorAll(".ab-slot-col").forEach((col) => {
@@ -2831,23 +2781,6 @@
       col.querySelectorAll("[data-ab-engsel]").forEach((sel) => {
         sel.addEventListener("change", (e) => {
           state.ab[sk].liveOpts[sel.dataset.abEngsel] = Number(e.target.value);
-          onAbSlotChanged(sk);
-        });
-      });
-      col.querySelectorAll("[data-ab-blsel]").forEach((sel) => {
-        sel.addEventListener("change", (e) => {
-          const k = sel.dataset.abBlsel;
-          state.ab[sk].blenderOpts[k] = k === "samples" ? Number(e.target.value) : e.target.value;
-          onAbSlotChanged(sk);
-        });
-      });
-      col.querySelector("[data-ab-blchk='jitter']")?.addEventListener("change", (e) => {
-        state.ab[sk].blenderOpts.jitter = e.target.checked;
-        onAbSlotChanged(sk);
-      });
-      col.querySelectorAll("[data-ab-blsld]").forEach((inp) => {
-        inp.addEventListener("input", (e) => {
-          state.ab[sk].blenderOpts[inp.dataset.abBlsld] = Number(e.target.value);
           onAbSlotChanged(sk);
         });
       });
@@ -2893,23 +2826,6 @@
     });
 
     // Wire A/B mode bar controls
-    $("#ab-engine-tabs")?.querySelectorAll("button[data-ab-engine]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const eng = btn.dataset.abEngine;
-        if (eng === "godot" && !state.godotLiveAvailable) return;
-        if (eng === "blender" && !state.blenderLiveAvailable) return;
-        if (eng === state.abEngine) return;
-        state.abEngine = eng;
-        state.abRenderToken++;
-        state.abBlobUrlA = null;
-        state.abBlobUrlB = null;
-        state.abQuadBlobUrlsA = {};
-        state.abQuadBlobUrlsB = {};
-        state.abLastMsA = null;
-        state.abLastMsB = null;
-        refreshAll();
-      });
-    });
     $("#ab-copy-a2b")?.addEventListener("click", () => {
       state.ab.b = cloneSlot(state.ab.a);
       onAbSlotChanged("b");
@@ -3277,9 +3193,6 @@
     for (const k of ["style", "preset"]) {
       if (a.liveOpts[k] !== b.liveOpts[k]) diffs.add(k);
     }
-    for (const k of ["samples", "look", "jitter", "sunAngle", "shadowFilter"]) {
-      if (a.blenderOpts[k] !== b.blenderOpts[k]) diffs.add(k);
-    }
     for (const [cardKey, fn] of Object.entries(AB_GUIDE_CARD_DIFF_KEYS)) {
       if (JSON.stringify(fn(a.liveOpts, a.guideOpts)) !== JSON.stringify(fn(b.liveOpts, b.guideOpts))) {
         diffs.add(`card:${cardKey}`);
@@ -3293,11 +3206,6 @@
     const isAb = state.compareMode === "ab";
     const abModeBar = $("#ab-mode-bar");
     if (abModeBar) abModeBar.hidden = !isAb;
-    $("#ab-engine-tabs")?.querySelectorAll("button[data-ab-engine]").forEach((b) => {
-      const eng = b.dataset.abEngine;
-      b.disabled = eng === "godot" ? !state.godotLiveAvailable : !state.blenderLiveAvailable;
-      b.classList.toggle("active", eng === state.abEngine);
-    });
     $("#ab-guide-pillar-tabs")?.querySelectorAll("button[data-pillar]").forEach((b) => {
       b.classList.toggle("active", b.dataset.pillar === state.guidePillar);
     });
@@ -3305,9 +3213,8 @@
     for (const sk of ["a", "b"]) {
       const slot = state.ab[sk];
       const o = slot.liveOpts;
-      const bo = slot.blenderOpts;
       const ms = sk === "a" ? state.abLastMsA : state.abLastMsB;
-      const metaTxt = `${state.abEngine === "blender" ? "BL" : "GD"}${ms != null ? ` · ${ms}ms` : ""}`;
+      const metaTxt = `GD${ms != null ? ` · ${ms}ms` : ""}`;
       for (const id of [`#ab-meta-common-${sk}`, `#ab-meta-engines-${sk}`, `#ab-meta-guide-${sk}`]) {
         const el = $(id);
         if (el) el.textContent = metaTxt;
@@ -3339,19 +3246,6 @@
         eCol.querySelectorAll("[data-ab-engsel]").forEach((sel) => {
           sel.value = String(o[sel.dataset.abEngsel]);
         });
-        eCol.querySelectorAll("[data-ab-blsel]").forEach((sel) => {
-          sel.value = String(bo[sel.dataset.abBlsel]);
-        });
-        const jit = eCol.querySelector("[data-ab-blchk='jitter']");
-        if (jit) jit.checked = Boolean(bo.jitter);
-        const sa = eCol.querySelector("[data-ab-blsld='sunAngle']");
-        const saOut = eCol.querySelector("[data-ab-blout='sunAngle']");
-        if (sa) sa.value = String(bo.sunAngle);
-        if (saOut) saOut.textContent = `${Number(bo.sunAngle).toFixed(1)}°`;
-        const sf = eCol.querySelector("[data-ab-blsld='shadowFilter']");
-        const sfOut = eCol.querySelector("[data-ab-blout='shadowFilter']");
-        if (sf) sf.value = String(bo.shadowFilter);
-        if (sfOut) sfOut.textContent = Number(bo.shadowFilter).toFixed(1);
       }
 
       document.querySelectorAll(`.ab-preset-slot[data-ab-preset-slot="${sk}"] button[data-gpreset]`).forEach((b) => {
