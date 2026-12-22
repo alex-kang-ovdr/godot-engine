@@ -155,7 +155,7 @@ export function createCompareServer({
     }
 
     if (pathname === '/api/godot/health') {
-      proxyUpstream(godotPort, '/health', 1500, res, isHead, {
+      proxyUpstream(godotPort, '/health', 4000, res, isHead, {
         ok: false,
         offline: true,
         godotPort,
@@ -173,7 +173,7 @@ export function createCompareServer({
     }
 
     if (pathname === '/api/blender/health') {
-      proxyUpstream(blenderPort, '/health', 1500, res, isHead, {
+      proxyUpstream(blenderPort, '/health', 4000, res, isHead, {
         ok: false,
         offline: true,
         blenderPort,

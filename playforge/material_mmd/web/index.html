@@ -11,43 +11,33 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- 1줄: 슬림 헤더 (상태 정보) -->
   <header class="site-header">
     <div class="shell header-row">
       <div class="header-left">
         <a class="nav-back" href="../">← Experiments</a>
         <span class="brand">
           <span class="brand-mark" aria-hidden="true">MM</span>
-          <span>Godot-Material-MMD <em>Paragon Compare</em></span>
+          <span>Godot-Material-MMD <em>Paragon</em></span>
         </span>
       </div>
       <div class="header-meta">
         <span class="pill pill-info" id="server-mode-pill">Loading…</span>
         <span class="pill pill-accent" id="headline-pill">4-Mode · 30 Shots</span>
-        <span class="pill pill-warn" id="marmoset-pill">Marmoset 대기 0/30</span>
+        <span class="pill pill-warn" id="marmoset-pill">Marmoset 0/30</span>
       </div>
     </div>
   </header>
 
   <main class="shell">
-    <!-- 상단: 터치/조작 없는 단순 정보 표시 영역 -->
-    <section class="hero info-banner" aria-label="프로젝트 및 패리티 요약">
-      <div class="hero-copy">
-        <p class="eyebrow">Godot-Material-MMD · Paragon-Grade Diagnostic Compare</p>
-        <h1>Blender 4.3 vs <span>Godot 4.7.2</span> · 4뷰모드 진단</h1>
-        <p class="lead" id="hero-lead">
-          상단 뷰포트에서 결과를 바로 확인하고, 아래 Cam·캐릭터 프리셋과 옵션 패널에서 조명·셰이더·라이트 방향을 실시간으로 조절합니다.
-        </p>
-      </div>
-      <div class="kpi-grid" id="kpi-grid" aria-label="패리티 KPI 요약"></div>
-    </section>
+    <!-- 2줄: 읽기 전용 KPI 한 줄 스트립 -->
+    <section class="top-kpi-strip" id="kpi-grid" aria-label="패리티 KPI 요약"></section>
 
-    <!-- 1) 상단 메인 뷰포트 (버튼 없음, 읽기 전용 정보 헤더 + 뷰포트 + 인스펙터) -->
-    <section class="panel stage-panel" aria-labelledby="stage-title">
+    <!-- 3줄: 읽기 전용 뷰포트 정보 바 + 메인 뷰포트 -->
+    <section class="panel stage-panel" aria-label="비교 뷰포트">
       <div class="stage-head-info">
-        <div class="stage-info-copy">
-          <h2 id="stage-title">비교 뷰포트</h2>
-          <p class="sub" id="stage-subtitle">캐릭터·뷰모드·조명 정보를 불러오는 중…</p>
-        </div>
+        <h2 id="stage-title" class="sr-only">비교 뷰포트</h2>
+        <p class="stage-line-info" id="stage-subtitle">캐릭터·뷰모드·조명 정보를 불러오는 중…</p>
         <div class="live-status-group" aria-label="실시간 렌더 상태">
           <span class="live-status-badge blender-badge" id="blender-render-status" hidden>Blender 대기</span>
           <span class="live-status-badge" id="live-render-status" hidden>Godot 대기</span>
@@ -66,7 +56,7 @@
       <div class="shot-metrics-bar" id="shot-metrics-bar"></div>
     </section>
 
-    <!-- 2) 뷰포트 바로 아래: Cam · 컬렉션 · 줌 · 캐릭터 프리셋 선택 -->
+    <!-- 뷰포트 바로 아래: Cam · 컬렉션 · 줌 · 캐릭터 프리셋 선택 -->
     <section class="panel selector-panel" aria-label="카메라 및 캐릭터 프리셋 선택">
       <div class="selector-top-row">
         <div class="deck-group">
@@ -101,14 +91,14 @@
       </div>
     </section>
 
-    <!-- 3) 별도 레이아웃: 비교/공통 씬 옵션 + 엔진별 실시간 옵션 -->
+    <!-- 별도 레이아웃: 비교/공통 씬 옵션 + 엔진별 실시간 옵션 -->
     <section class="controls-board single-col" id="controls-board" aria-label="렌더 및 비교 옵션 패널">
-      <!-- Card A: 비교 · 조명 · 공통 씬 옵션 -->
+      <!-- Card A: 비교 · 조명 · Godot+Blender 공통 옵션 -->
       <article class="panel compare-controls-card">
         <div class="panel-head compact-head">
           <div>
-            <h2>비교 · 조명 · 공통 씬 옵션</h2>
-            <p class="sub">변경 시 활성화된 Blender/Godot 실시간 엔진이 동기화됩니다.</p>
+            <h2>공통 비교 · 조명 · 셰이더 옵션 (Blender + Godot)</h2>
+            <p class="sub">변경 시 활성화된 Blender/Godot 실시간 엔진이 1:1 수식으로 동시 갱신됩니다.</p>
           </div>
         </div>
 
@@ -176,31 +166,48 @@
               <option value="webp" selected>WebP 빠름</option>
               <option value="png">PNG 무손실</option>
             </select>
-            <button type="button" id="live-reset-btn" class="toggle-btn">옵션 초기화</button>
+            <button type="button" id="live-reset-btn" class="toggle-btn">공통/엔진 초기화</button>
           </div>
           <div class="shared-inline-row">
-            <label class="live-check-inline"><input type="checkbox" id="live-outline" checked /> Outline ON (공통)</label>
+            <label class="live-check-inline"><input type="checkbox" id="live-cast-shadow" checked /> Cast Shadow</label>
+            <label class="live-check-inline"><input type="checkbox" id="live-fill-on" checked /> Fill Light</label>
+            <label class="live-check-inline"><input type="checkbox" id="live-outline" checked /> Outline ON</label>
+            <label class="color-pick-inline">
+              <span>Outline</span>
+              <input type="color" id="live-outline-color" value="#171014" title="아웃라인 색상 (공통)" />
+              <button type="button" id="live-outline-color-reset" class="mini-btn" title="캐릭터 기본 아웃라인 색으로 복원">기본색</button>
+            </label>
           </div>
           <div class="live-sliders compact-2col">
             <label class="live-slider-row"><span>Key Yaw (°)</span><input type="range" id="live-key-yaw" min="-180" max="180" step="5" value="0" /><output id="out-key-yaw">0°</output></label>
             <label class="live-slider-row"><span>Key Pitch (°)</span><input type="range" id="live-key-pitch" min="-45" max="45" step="5" value="0" /><output id="out-key-pitch">0°</output></label>
+            <label class="live-slider-row"><span>Key Energy ×</span><input type="range" id="live-key-scale" min="0.2" max="2.5" step="0.05" value="1" /><output id="out-key-scale">1.00×</output></label>
+            <label class="live-slider-row"><span>Key Temp</span><input type="range" id="live-key-temp" min="-1" max="1" step="0.05" value="0" /><output id="out-key-temp">0.00</output></label>
+            <label class="live-slider-row"><span>Fill Energy ×</span><input type="range" id="live-fill-scale" min="0" max="2.5" step="0.05" value="1" /><output id="out-fill-scale">1.00×</output></label>
+            <label class="live-slider-row"><span>Fill Yaw (°)</span><input type="range" id="live-fill-yaw" min="-180" max="180" step="5" value="0" /><output id="out-fill-yaw">0°</output></label>
+            <label class="live-slider-row"><span>Sky Ambient ×</span><input type="range" id="live-sky-scale" min="0" max="2.5" step="0.05" value="1" /><output id="out-sky-scale">1.00×</output></label>
+            <label class="live-slider-row"><span>Exposure EV</span><input type="range" id="live-exposure" min="-2" max="2" step="0.1" value="0" /><output id="out-exposure">0.0 EV</output></label>
+            <label class="live-slider-row"><span>Ramp Shift</span><input type="range" id="live-ramp-shift" min="-0.3" max="0.3" step="0.01" value="0" /><output id="out-ramp-shift">0.00</output></label>
+            <label class="live-slider-row"><span>Ramp Width ×</span><input type="range" id="live-ramp-width" min="0.1" max="5.0" step="0.1" value="1" /><output id="out-ramp-width">1.0×</output></label>
+            <label class="live-slider-row"><span>Rim Strength ×</span><input type="range" id="live-rim-scale" min="0" max="3.0" step="0.05" value="1" /><output id="out-rim-scale">1.00×</output></label>
             <label class="live-slider-row"><span>Outline Scale</span><input type="range" id="live-outline-scale" min="0" max="2.5" step="0.05" value="1" /><output id="out-outline-scale">1.00</output></label>
+            <label class="live-slider-row"><span>Cam Lens ×</span><input type="range" id="live-cam-lens" min="0.5" max="2.0" step="0.05" value="1" /><output id="out-cam-lens">1.00×</output></label>
           </div>
         </div>
       </article>
 
-      <!-- Card B: 엔진별 실시간 렌더 옵션 -->
+      <!-- Card B: 엔진별 전용 실시간 렌더 옵션 -->
       <article class="panel engine-options-card" id="live-godot-panel" hidden>
         <div class="panel-head compact-head">
           <div>
-            <h2>엔진별 실시간 렌더 옵션</h2>
-            <p class="sub">엔진 전용 옵션은 해당 데몬만 단독 갱신해 반응 속도를 유지합니다.</p>
+            <h2>엔진별 전용 실시간 렌더 옵션</h2>
+            <p class="sub">전용 옵션은 해당 데몬만 단독 갱신해 반응 속도를 유지합니다.</p>
           </div>
         </div>
 
         <div class="engine-section blender-section" id="live-blender-section" hidden>
           <div class="engine-section-head">
-            <span class="engine-tag blender-tag">Blender 4.3 · EEVEE Next</span>
+            <span class="engine-tag blender-tag">Blender 4.3 · EEVEE Next 전용</span>
           </div>
           <div class="live-grid">
             <label class="live-field">
@@ -225,21 +232,18 @@
               </select>
             </label>
             <div class="live-checks">
-              <label><input type="checkbox" id="bl-fill" checked /> Fill Light</label>
-              <label><input type="checkbox" id="bl-shadow" checked /> Cast Shadow</label>
               <label><input type="checkbox" id="bl-jitter" /> Shadow Jitter</label>
             </div>
           </div>
           <div class="live-sliders compact-2col">
             <label class="live-slider-row"><span>Sun Angle (°)</span><input type="range" id="bl-sun-angle" min="0.5" max="15" step="0.5" value="0.5" /><output id="out-bl-sun-angle">0.5°</output></label>
-            <label class="live-slider-row"><span>Key Energy ×</span><input type="range" id="bl-key-scale" min="0.2" max="2.0" step="0.05" value="1" /><output id="out-bl-key-scale">1.00×</output></label>
             <label class="live-slider-row"><span>Shadow Filter</span><input type="range" id="bl-sfilter" min="0" max="3.0" step="0.1" value="1" /><output id="out-bl-sfilter">1.0</output></label>
           </div>
         </div>
 
         <div class="engine-section godot-section" id="live-godot-section" hidden>
           <div class="engine-section-head">
-            <span class="engine-tag godot-tag">Godot 4.7.2 · Vulkan Forward+</span>
+            <span class="engine-tag godot-tag">Godot 4.7.2 · Vulkan Forward+ 전용</span>
           </div>
           <div class="live-bar">
             <div class="segmented" id="live-ft-preset-tabs" role="group" aria-label="Face Toon 프리셋">

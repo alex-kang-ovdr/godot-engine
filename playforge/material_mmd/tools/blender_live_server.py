@@ -1,15 +1,18 @@
 """Persistent Blender 4.3 EEVEE Next live render HTTP server.
 
-Runs strictly on Blender's main thread (--background) and keeps the active
-character scene cached in memory so lighting/option tweaks render in ~300 ms.
+Uses a ThreadingHTTPServer so /health always responds immediately (<1 ms),
+while /render requests execute strictly on Blender's main thread via a queue.
+Active character scene stays cached in memory for ~250-400 ms updates.
 """
 import json
 import math
 import os
+import queue
 import sys
 import tempfile
+import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -38,6 +41,48 @@ LOOK_PRESETS = {
 
 def clampf(val: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, val))
+
+
+def srgb_to_linear(c: float) -> float:
+    c = clampf(c, 0.0, 1.0)
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def parse_hex_linear(hex_str: str, fallback):
+    s = (hex_str or "").strip().lstrip("#")
+    if len(s) != 6:
+        return list(fallback)
+    try:
+        r = int(s[0:2], 16) / 255.0
+        g = int(s[2:4], 16) / 255.0
+        b = int(s[4:6], 16) / 255.0
+        return [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b)]
+    except ValueError:
+        return list(fallback)
+
+
+def key_temp_tint(t: float):
+    t = clampf(t, -1.0, 1.0)
+    if t >= 0.0:
+        return (1.0, 1.0 - 0.22 * t, 1.0 - 0.48 * t)
+    return (1.0 + 0.40 * t, 1.0 + 0.14 * t, 1.0)
+
+
+def rotate_godot_dir_to_blender_euler(base_dir_godot, yaw_deg: float, pitch_deg: float):
+    # Match mmd_studio_viewer.gd rotation in Godot Y-up space, then map back to Blender Z-up.
+    g_up = Vector((0.0, 1.0, 0.0))
+    d = Vector(base_dir_godot).normalized()
+    d = Matrix.Rotation(math.radians(yaw_deg), 3, g_up) @ d
+    if abs(pitch_deg) > 0.01:
+        right = g_up.cross(d)
+        if right.length_squared > 1e-4:
+            d = Matrix.Rotation(math.radians(pitch_deg), 3, right.normalized()) @ d
+    d.y = clampf(d.y, -0.95, 0.95)
+    d.normalize()
+    # Inverse of export_cartoon_glbs.py: lg = (lb.x, lb.z, -lb.y) => lb = (lg.x, -lg.z, lg.y)
+    d_b = Vector((d.x, -d.z, d.y)).normalized()
+    up_axis = "Y" if abs(d_b.y) < 0.98 else "X"
+    return (-d_b).to_track_quat("-Z", up_axis).to_euler()
 
 
 def parse_args():
@@ -77,22 +122,30 @@ class LiveBlenderState:
         self.defaults = {}
         self.base_key_energy = 3.0
         self.base_fill_energy = 0.65
+        self.base_key_color = [1.0, 0.98, 0.95]
+        self.base_world_strength = 0.65
+        self.base_ramp_lo = 0.44
+        self.base_ramp_hi = 0.49
+        self.base_rim_strength = 0.14
+        self.base_outline_color = [0.09, 0.06, 0.08]
         self.world_sky_on = None
         self.world_sky_off = None
+        self.world_bg_env = None
         self.key_data = None
         self.fill_data = None
         self.key_obj = None
+        self.fill_obj = None
+        self.outline_em_node = None
         self.mat_records = []
+        self.mat_tune_records = []
         self.outline_objs = []
         self.outline_mesh_records = []
         self.current_outline_scale = 1.0
         self.cam_d = None
         self.cam_o = None
 
-        fd, tmp_dir = None, Path(tempfile.gettempdir())
-        self.tmp_dir = tmp_dir
+        self.tmp_dir = Path(tempfile.gettempdir())
         self._tmp_seq = 0
-        del fd
 
     def load_character(self, slug: str) -> None:
         if slug not in self.chars_by_slug:
@@ -122,6 +175,17 @@ class LiveBlenderState:
 
         world_sky_on, world_sky_off, key_data, fill_data = ref.setup_scene(scene, lighting)
         key_obj = bpy.data.objects["KeySun"]
+        fill_obj = bpy.data.objects["FillSun"]
+
+        # Cache ambient-ray Background node inside StudioWorld_SkyOn (leaving camera ray background constant)
+        world_bg_env = None
+        if world_sky_on and world_sky_on.use_nodes and world_sky_on.node_tree:
+            for n in world_sky_on.node_tree.nodes:
+                if n.type == "MIX_SHADER" and n.inputs[1].is_linked:
+                    src = n.inputs[1].links[0].from_node
+                    if src.type == "BACKGROUND":
+                        world_bg_env = src
+                        break
 
         ne = bpy.data.collections.get("glTF_not_exported")
         ne_objs = set(ne.objects) if ne else set()
@@ -145,11 +209,18 @@ class LiveBlenderState:
                 ext_img_cache[k] = bpy.data.images.load(str(p), check_existing=False)
             return ext_img_cache[k]
 
-        outline_mat = ref.make_outline_material(
-            "CanonicalOutline", defaults.get("outline_color", [0.09, 0.06, 0.08])
-        )
+        base_outline_color = [float(x) for x in defaults.get("outline_color", [0.09, 0.06, 0.08])]
+        outline_mat = ref.make_outline_material("CanonicalOutline", base_outline_color)
+        outline_em_node = None
+        if outline_mat.use_nodes and outline_mat.node_tree:
+            for n in outline_mat.node_tree.nodes:
+                if n.type == "EMISSION":
+                    outline_em_node = n
+                    break
+
         mat_cache = {}
         mat_records = []
+        mat_tune_records = []
         outline_slot_map = {}
 
         for o in meshes:
@@ -177,6 +248,21 @@ class LiveBlenderState:
                     has_out = bool(entry.get("has_outline", False)) and not bool(entry.get("use_alpha", False))
                     mat_cache[orig_name] = (new_m, has_out)
                     mat_records.append((new_m, em_node, mode_sockets))
+
+                    ramp_node = None
+                    rim_nodes = []
+                    for n in new_m.node_tree.nodes:
+                        if n.type == "VALTORGB" and n.inputs["Fac"].is_linked:
+                            src_t = n.inputs["Fac"].links[0].from_node.type
+                            if src_t == "RGBTOBW":
+                                ramp_node = n
+                        elif n.type == "MIX" and n.blend_type == "ADD" and len(n.inputs) > 7 and n.inputs[7].is_linked:
+                            r_src = n.inputs[7].links[0].from_node
+                            if r_src.type == "VALTORGB" and r_src.inputs["Fac"].is_linked:
+                                if r_src.inputs["Fac"].links[0].from_node.type == "LAYER_WEIGHT":
+                                    rim_nodes.append(n)
+                    mat_tune_records.append((ramp_node, rim_nodes))
+
                 slot.material = new_m
                 if has_out:
                     keep_outline_idxs.add(si)
@@ -242,12 +328,22 @@ class LiveBlenderState:
         self.defaults = defaults
         self.base_key_energy = float(lighting.get("key_energy", 3.0))
         self.base_fill_energy = float(lighting.get("fill_energy", 0.65))
+        self.base_key_color = [float(x) for x in lighting.get("key_color", [1.0, 0.98, 0.95])]
+        self.base_world_strength = float(lighting.get("world_ambient_strength", 0.65))
+        self.base_ramp_lo = float(defaults.get("ramp_lo", 0.44))
+        self.base_ramp_hi = float(defaults.get("ramp_hi", 0.49))
+        self.base_rim_strength = float(defaults.get("rim_strength", 0.14))
+        self.base_outline_color = base_outline_color
         self.world_sky_on = world_sky_on
         self.world_sky_off = world_sky_off
+        self.world_bg_env = world_bg_env
         self.key_data = key_data
         self.fill_data = fill_data
         self.key_obj = key_obj
+        self.fill_obj = fill_obj
+        self.outline_em_node = outline_em_node
         self.mat_records = mat_records
+        self.mat_tune_records = mat_tune_records
         self.outline_objs = outline_objs
         self.outline_mesh_records = outline_mesh_records
         self.current_outline_scale = 1.0
@@ -264,7 +360,7 @@ class LiveBlenderState:
             dup.data.update()
         self.current_outline_scale = scale
 
-    def _apply_light_direction(self, key_yaw_deg: float, key_pitch_deg: float) -> None:
+    def _apply_key_direction(self, key_yaw_deg: float, key_pitch_deg: float) -> None:
         if abs(key_yaw_deg) <= 0.01 and abs(key_pitch_deg) <= 0.01:
             kr = self.lighting.get("key_rot_deg", [52.0, 0.0, -32.0])
             self.key_obj.rotation_euler = (
@@ -273,20 +369,20 @@ class LiveBlenderState:
                 math.radians(float(kr[2])),
             )
             return
-        # Match mmd_studio_viewer.gd rotation in Godot Y-up space, then map back to Blender Z-up.
-        g_up = Vector((0.0, 1.0, 0.0))
-        d = Vector(self.lighting.get("key_dir_godot", [0.417574, 0.615661, 0.668265])).normalized()
-        d = Matrix.Rotation(math.radians(key_yaw_deg), 3, g_up) @ d
-        if abs(key_pitch_deg) > 0.01:
-            right = g_up.cross(d)
-            if right.length_squared > 1e-4:
-                d = Matrix.Rotation(math.radians(key_pitch_deg), 3, right.normalized()) @ d
-        d.y = clampf(d.y, -0.95, 0.95)
-        d.normalize()
-        # Inverse of export_cartoon_glbs.py: lg = (lb.x, lb.z, -lb.y) => lb = (lg.x, -lg.z, lg.y)
-        d_b = Vector((d.x, -d.z, d.y)).normalized()
-        up_axis = "Y" if abs(d_b.y) < 0.98 else "X"
-        self.key_obj.rotation_euler = (-d_b).to_track_quat("-Z", up_axis).to_euler()
+        base_kd = self.lighting.get("key_dir_godot", [0.417574, 0.615661, 0.668265])
+        self.key_obj.rotation_euler = rotate_godot_dir_to_blender_euler(base_kd, key_yaw_deg, key_pitch_deg)
+
+    def _apply_fill_direction(self, fill_yaw_deg: float) -> None:
+        if abs(fill_yaw_deg) <= 0.01:
+            fr = self.lighting.get("fill_rot_deg", [65.0, 0.0, 145.0])
+            self.fill_obj.rotation_euler = (
+                math.radians(float(fr[0])),
+                math.radians(float(fr[1])),
+                math.radians(float(fr[2])),
+            )
+            return
+        base_fd = self.lighting.get("fill_dir_godot", [-0.519837, 0.422618, -0.742404])
+        self.fill_obj.rotation_euler = rotate_godot_dir_to_blender_euler(base_fd, fill_yaw_deg, 0.0)
 
     def render(self, q: dict):
         t0 = time.perf_counter()
@@ -310,49 +406,91 @@ class LiveBlenderState:
         if mode not in ("albedo", "lighting", "detail", "lit"):
             mode = "lit"
 
+        # Shared 1:1 parameters (with backward-compatible bl_* fallbacks)
         key_on = g("key", "1") != "0"
         sky_on = g("sky", "1") != "0"
         agx_on = g("agx", "0") == "1"
+        cast_shadow = g("cast_shadow", g("bl_shadow", "1")) != "0"
+        key_scale = clampf(float(g("key_scale", g("bl_key_scale", "1.0"))), 0.2, 2.5)
+        key_temp = clampf(float(g("key_temp", "0.0")), -1.0, 1.0)
+        fill_on = g("fill", g("bl_fill", "1")) != "0"
+        fill_scale = clampf(float(g("fill_scale", "1.0")), 0.0, 2.5)
+        fill_yaw_deg = clampf(float(g("fill_yaw_deg", "0.0")), -180.0, 180.0)
+        sky_scale = clampf(float(g("sky_scale", "1.0")), 0.0, 2.5)
+        exposure_ev = clampf(float(g("exposure", "0.0")), -2.0, 2.0)
+        ramp_shift = clampf(float(g("ramp_shift", "0.0")), -0.35, 0.35)
+        ramp_width_scale = clampf(float(g("ramp_width_scale", "1.0")), 0.1, 5.0)
+        rim_scale = clampf(float(g("rim_scale", "1.0")), 0.0, 3.0)
         outline_on = g("outline", "1") != "0"
         outline_scale = clampf(float(g("outline_scale", "1.0")), 0.0, 4.0)
+        outline_color_hex = g("outline_color", "")
+        cam_lens_scale = clampf(float(g("cam_lens_scale", "1.0")), 0.5, 2.0)
         key_yaw_deg = clampf(float(g("key_yaw_deg", "0.0")), -180.0, 180.0)
         key_pitch_deg = clampf(float(g("key_pitch_deg", "0.0")), -45.0, 45.0)
+
+        # Output / Blender-specific parameters
         samples = int(clampf(float(g("samples", "16")), 4.0, 32.0))
         fmt = g("fmt", "webp").lower()
         q_raw = float(g("q", "0.92"))
         webp_q = int(round(clampf(q_raw * 100.0 if q_raw <= 1.0 else q_raw, 50.0, 100.0)))
-
         bl_look = g("bl_look", "auto").lower()
         if bl_look not in LOOK_PRESETS:
             bl_look = "auto"
         bl_sun_angle = clampf(float(g("bl_sun_angle", "0.53")), 0.1, 30.0)
-        bl_key_scale = clampf(float(g("bl_key_scale", "1.0")), 0.2, 2.5)
-        bl_fill = g("bl_fill", "1") != "0"
-        bl_shadow = g("bl_shadow", "1") != "0"
         bl_jitter = g("bl_jitter", "0") == "1"
         bl_sfilter = clampf(float(g("bl_sfilter", "1.0")), 0.0, 4.0)
 
         scene = bpy.context.scene
 
-        # Apply material mode and outlines
+        # Apply material mode & outlines
         ref.set_view_mode(self.mat_records, self.outline_objs, mode)
         hide_out = (not outline_on) or (mode in ("albedo", "lighting")) or (outline_scale <= 0.001)
         for obj in self.outline_objs:
             obj.hide_render = hide_out
         if not hide_out:
             self._apply_outline_scale(outline_scale)
+        if self.outline_em_node is not None:
+            out_rgb = parse_hex_linear(outline_color_hex, self.base_outline_color)
+            self.outline_em_node.inputs["Color"].default_value = (out_rgb[0], out_rgb[1], out_rgb[2], 1.0)
+
+        # Apply toon ramp & rim tuning
+        mid = 0.5 * (self.base_ramp_lo + self.base_ramp_hi) + ramp_shift
+        half = max(0.002, 0.5 * (self.base_ramp_hi - self.base_ramp_lo) * ramp_width_scale)
+        eff_lo = clampf(mid - half, 0.0, 0.99)
+        eff_hi = clampf(mid + half, eff_lo + 0.002, 1.0)
+        eff_rim = self.base_rim_strength * rim_scale
+        for ramp_node, rim_nodes in self.mat_tune_records:
+            if ramp_node is not None:
+                elems = ramp_node.color_ramp.elements
+                if eff_lo > elems[1].position:
+                    elems[1].position = eff_hi
+                    elems[0].position = eff_lo
+                else:
+                    elems[0].position = eff_lo
+                    elems[1].position = eff_hi
+            for rn in rim_nodes:
+                rn.inputs[0].default_value = eff_rim
 
         # Apply lighting & shadows
-        self._apply_light_direction(key_yaw_deg, key_pitch_deg)
-        self.key_data.energy = (self.base_key_energy * bl_key_scale) if key_on else 0.0
-        self.fill_data.energy = self.base_fill_energy if (key_on and bl_fill) else 0.0
+        self._apply_key_direction(key_yaw_deg, key_pitch_deg)
+        self._apply_fill_direction(fill_yaw_deg)
+        tint = key_temp_tint(key_temp)
+        self.key_data.color = (
+            self.base_key_color[0] * tint[0],
+            self.base_key_color[1] * tint[1],
+            self.base_key_color[2] * tint[2],
+        )
+        self.key_data.energy = (self.base_key_energy * key_scale) if key_on else 0.0
+        self.fill_data.energy = (self.base_fill_energy * fill_scale) if (key_on and fill_on) else 0.0
         self.key_data.angle = math.radians(bl_sun_angle)
-        self.key_data.use_shadow = bl_shadow
+        self.key_data.use_shadow = cast_shadow
         self.key_data.use_shadow_jitter = bl_jitter
         self.key_data.shadow_filter_radius = bl_sfilter
+        if self.world_bg_env is not None:
+            self.world_bg_env.inputs["Strength"].default_value = self.base_world_strength * sky_scale
         scene.world = self.world_sky_on if sky_on else self.world_sky_off
 
-        # Apply color management
+        # Apply color management & exposure
         if bl_look == "false_color":
             vt, lk = LOOK_PRESETS["false_color"]
         elif mode == "albedo":
@@ -363,10 +501,11 @@ class LiveBlenderState:
             vt, lk = LOOK_PRESETS[bl_look]
         scene.view_settings.view_transform = vt
         scene.view_settings.look = lk
+        scene.view_settings.exposure = 0.0 if mode == "albedo" else exposure_ev
 
-        # Apply camera shot
+        # Apply camera shot & lens scale
         shot = shots[view_name]
-        self.cam_d.lens = float(shot["lens_mm"])
+        self.cam_d.lens = float(shot["lens_mm"]) * cam_lens_scale
         loc = Vector(shot["blender_pos"])
         tgt = Vector(shot["blender_target"])
         self.cam_o.location = loc
@@ -408,7 +547,7 @@ class LiveBlenderState:
         )
 
 
-def make_handler(state: LiveBlenderState):
+def make_handler(state: LiveBlenderState, render_q: "queue.Queue"):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             return
@@ -444,13 +583,20 @@ def make_handler(state: LiveBlenderState):
             if parsed.path != "/render":
                 self._send(404, "application/json; charset=utf-8", b'{"ok":false,"error":"Not Found"}')
                 return
-            try:
-                q = parse_qs(parsed.query, keep_blank_values=False)
-                code, mime, data, extra = state.render(q)
-                self._send(code, mime, data, extra)
-            except Exception as exc:
-                err = json.dumps({"ok": False, "error": str(exc)}).encode("utf-8")
+
+            q = parse_qs(parsed.query, keep_blank_values=False)
+            done = threading.Event()
+            box = {}
+            render_q.put((q, done, box))
+            if not done.wait(timeout=30.0):
+                self._send(504, "application/json; charset=utf-8", b'{"ok":false,"error":"Render timeout"}')
+                return
+            if "error" in box:
+                err = json.dumps({"ok": False, "error": box["error"]}).encode("utf-8")
                 self._send(500, "application/json; charset=utf-8", err)
+                return
+            code, mime, data, extra = box["result"]
+            self._send(code, mime, data, extra)
 
     return Handler
 
@@ -460,12 +606,30 @@ def main():
     state = LiveBlenderState(assets_root)
     if warm_slug and warm_slug in state.chars_by_slug:
         state.load_character(warm_slug)
-        # Pre-compile EEVEE Next shaders once so the first interactive request is fast.
         state.render({"slug": [warm_slug], "view": ["face"], "mode": ["lit"], "samples": ["8"], "fmt": ["webp"]})
-    server = HTTPServer(("127.0.0.1", port), make_handler(state))
+
+    render_q = queue.Queue()
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(state, render_q))
+    server.daemon_threads = True
     server.allow_reuse_address = True
+
+    http_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    http_thread.start()
     print(f"BLENDER_LIVE_SERVER_READY http://127.0.0.1:{port}/ warm={state.loaded_slug}", flush=True)
-    server.serve_forever()
+
+    try:
+        while True:
+            q, done, box = render_q.get()
+            try:
+                box["result"] = state.render(q)
+            except Exception as exc:
+                box["error"] = str(exc)
+            finally:
+                done.set()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.shutdown()
 
 
 if __name__ == "__main__":

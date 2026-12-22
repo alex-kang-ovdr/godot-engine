@@ -793,6 +793,43 @@ func _parse_query(qs: String) -> Dictionary:
 	return out
 
 
+func _srgb_to_linear(c: float) -> float:
+	var x := clampf(c, 0.0, 1.0)
+	return x / 12.92 if x <= 0.04045 else pow((x + 0.055) / 1.055, 2.4)
+
+
+func _parse_hex_linear(hex_str: String, fallback: Vector3) -> Vector3:
+	var s := hex_str.strip_edges().trim_prefix("#")
+	if s.length() != 6:
+		return fallback
+	if not s.is_valid_hex_number(false):
+		return fallback
+	var val := s.hex_to_int()
+	var r := float((val >> 16) & 0xFF) / 255.0
+	var g := float((val >> 8) & 0xFF) / 255.0
+	var b := float(val & 0xFF) / 255.0
+	return Vector3(_srgb_to_linear(r), _srgb_to_linear(g), _srgb_to_linear(b))
+
+
+func _key_temp_tint(t: float) -> Vector3:
+	var x := clampf(t, -1.0, 1.0)
+	if x >= 0.0:
+		return Vector3(1.0, 1.0 - 0.22 * x, 1.0 - 0.48 * x)
+	return Vector3(1.0 + 0.40 * x, 1.0 + 0.14 * x, 1.0)
+
+
+func _rotate_dir_godot(base_dir: Vector3, yaw_deg: float, pitch_deg: float) -> Vector3:
+	var d := base_dir.normalized()
+	if absf(yaw_deg) > 0.01:
+		d = d.rotated(Vector3.UP, deg_to_rad(yaw_deg))
+	if absf(pitch_deg) > 0.01:
+		var right := Vector3.UP.cross(d)
+		if right.length_squared() > 0.0001:
+			d = d.rotated(right.normalized(), deg_to_rad(pitch_deg))
+	d.y = clampf(d.y, -0.95, 0.95)
+	return d.normalized()
+
+
 func _find_char_idx(slug: String) -> int:
 	for i in _characters.size():
 		if str(_characters[i].get("slug", "")) == slug:
@@ -862,16 +899,33 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var key_on := str(q.get("key", "1")) != "0"
 	var sky_on := str(q.get("sky", "1")) != "0"
 	var agx_on := str(q.get("agx", "0")) == "1"
+	var cast_shadow := str(q.get("cast_shadow", "1")) != "0"
+	var key_scale := clampf(float(q.get("key_scale", 1.0)), 0.2, 2.5)
+	var key_temp := clampf(float(q.get("key_temp", 0.0)), -1.0, 1.0)
+	var fill_on := str(q.get("fill", "1")) != "0"
+	var fill_scale := clampf(float(q.get("fill_scale", 1.0)), 0.0, 2.5)
+	var fill_yaw_deg := clampf(float(q.get("fill_yaw_deg", 0.0)), -180.0, 180.0)
+	var sky_scale := clampf(float(q.get("sky_scale", 1.0)), 0.0, 2.5)
+	var exposure_ev := clampf(float(q.get("exposure", 0.0)), -2.0, 2.0)
+	var ramp_shift := clampf(float(q.get("ramp_shift", 0.0)), -0.35, 0.35)
+	var ramp_width_scale := clampf(float(q.get("ramp_width_scale", 1.0)), 0.1, 5.0)
+	var rim_scale := clampf(float(q.get("rim_scale", 1.0)), 0.0, 3.0)
+	var outline_color_hex := str(q.get("outline_color", ""))
+	var cam_lens_scale := clampf(float(q.get("cam_lens_scale", 1.0)), 0.5, 2.0)
 	var req_style := clampi(int(q.get("style", Binder.ShaderStyle.BLENDER_PARITY)), 0, 3)
 	var req_preset := clampi(int(q.get("preset", Studio.PRESET_BLENDER_TOON_PARITY)), 0, 3)
 	var outline_on := str(q.get("outline", "1")) != "0"
 	var outline_scale := clampf(float(q.get("outline_scale", 1.0)), 0.0, 4.0)
 	var shadow_w := clampf(float(q.get("shadow_w", 1.0)), 0.0, 1.0)
+	var eff_shadow_w := shadow_w if cast_shadow else 0.0
 	var key_yaw_deg := clampf(float(q.get("key_yaw_deg", 0.0)), -180.0, 180.0)
 	var key_pitch_deg := clampf(float(q.get("key_pitch_deg", 0.0)), -45.0, 45.0)
 	var ft_preset_q := int(q.get("ft_preset", 0))
 	var fmt := str(q.get("fmt", "webp")).to_lower()
 	var webp_q := clampf(float(q.get("q", 0.92)), 0.5, 1.0)
+
+	var lighting: Dictionary = entry.get("lighting", {})
+	var defaults: Dictionary = entry.get("shader_defaults", {})
 
 	# 1) Cache GLB on GPU memory across tweaks on the active character
 	var reloaded_glb := false
@@ -894,57 +948,89 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 		if _loaded_style == Binder.ShaderStyle.RAW_PBR and req_style != Binder.ShaderStyle.RAW_PBR:
 			_apply_before_override(_model_root, "lit")
 		_current_style = req_style
-		_bind_current_character(entry, req_style, shadow_w, outline_scale)
+		_bind_current_character(entry, req_style, eff_shadow_w, outline_scale)
 		_loaded_style = req_style
 
-	# 3) Lighting, preset, toggles
+	# 3) Lighting, preset, toggles, exposure
 	_current_preset = req_preset
 	_key_enabled = key_on
 	_sky_enabled = sky_on
 	_agx_enabled = agx_on
 	_current_debug_view = mode_id
-	Studio.apply_lighting_override(_rig, entry.get("lighting", {}))
+	Studio.apply_lighting_override(_rig, lighting)
 	Studio.apply_preset(_rig, _current_preset)
 	_apply_rig_toggles()
 
-	# Apply yaw/pitch AFTER _apply_rig_toggles() so non-parity presets keep the rotated direction,
-	# AND sync key_dir_world uniform on parity shaders so void light() accepts the rotated key light.
-	var base_dir: Vector3 = (_rig.get("key_dir", Studio.DEFAULT_KEY_DIR) as Vector3).normalized()
-	var final_key_dir := base_dir
-	if absf(key_yaw_deg) > 0.01 or absf(key_pitch_deg) > 0.01:
-		final_key_dir = base_dir.rotated(Vector3.UP, deg_to_rad(key_yaw_deg))
-		if absf(key_pitch_deg) > 0.01:
-			var right := Vector3.UP.cross(final_key_dir)
-			if right.length_squared() > 0.0001:
-				final_key_dir = final_key_dir.rotated(right.normalized(), deg_to_rad(key_pitch_deg))
-		final_key_dir.y = clampf(final_key_dir.y, -0.95, 0.95)
-		final_key_dir = final_key_dir.normalized()
-		Studio.set_directional_to_light(_rig.key, final_key_dir)
+	var env: Environment = _rig.env
+	var key_light: DirectionalLight3D = _rig.key
+	key_light.shadow_enabled = key_on and cast_shadow
+	env.tonemap_exposure = 1.0 if mode_str == "albedo" else pow(2.0, exposure_ev)
+
+	# Compute shared lighting/toon/outline parameters from character manifest base values
+	var base_key_dir: Vector3 = (_rig.get("key_dir", Studio.DEFAULT_KEY_DIR) as Vector3).normalized()
+	var final_key_dir := _rotate_dir_godot(base_key_dir, key_yaw_deg, key_pitch_deg)
+	Studio.set_directional_to_light(key_light, final_key_dir)
+
+	var fd_arr: Array = lighting.get("fill_dir_godot", [])
+	var base_fill_dir := Vector3(float(fd_arr[0]), float(fd_arr[1]), float(fd_arr[2])).normalized() if fd_arr.size() == 3 else Studio.DEFAULT_FILL_DIR.normalized()
+	var final_fill_dir := _rotate_dir_godot(base_fill_dir, fill_yaw_deg, 0.0)
+
+	var kc_arr: Array = lighting.get("key_color", [1.0, 0.98, 0.95])
+	var base_key_col := Vector3(float(kc_arr[0]), float(kc_arr[1]), float(kc_arr[2])) if kc_arr.size() == 3 else Vector3(1.0, 0.98, 0.95)
+	var tint := _key_temp_tint(key_temp)
+	var final_key_col := Vector3(base_key_col.x * tint.x, base_key_col.y * tint.y, base_key_col.z * tint.z)
+
+	var eff_key_energy := float(lighting.get("key_energy", 3.0)) * key_scale
+	var eff_fill_energy := float(lighting.get("fill_energy", 0.65)) * (fill_scale if fill_on else 0.0)
+	var eff_world_scale := 0.86 * sky_scale
+
+	var base_lo := float(defaults.get("ramp_lo", 0.44))
+	var base_hi := float(defaults.get("ramp_hi", 0.49))
+	var mid := 0.5 * (base_lo + base_hi) + ramp_shift
+	var half := maxf(0.002, 0.5 * (base_hi - base_lo) * ramp_width_scale)
+	var eff_ramp_lo := clampf(mid - half, 0.0, 0.99)
+	var eff_ramp_hi := clampf(mid + half, eff_ramp_lo + 0.002, 1.0)
+	var eff_rim_strength := float(defaults.get("rim_strength", 0.14)) * rim_scale
+
+	var oc_arr: Array = defaults.get("outline_color", [0.09, 0.06, 0.08])
+	var base_out_col := Vector3(float(oc_arr[0]), float(oc_arr[1]), float(oc_arr[2])) if oc_arr.size() == 3 else Vector3(0.09, 0.06, 0.08)
+	var eff_out_col := _parse_hex_linear(outline_color_hex, base_out_col)
+
 	if req_style != Binder.ShaderStyle.RAW_PBR and is_instance_valid(_binder):
 		for slot_v in _binder._slots:
 			var mat: Variant = slot_v.get("material")
-			if mat is ShaderMaterial and _binder._is_parity_shader(mat):
-				(mat as ShaderMaterial).set_shader_parameter("key_dir_world", final_key_dir)
+			if mat is ShaderMaterial:
+				var sm := mat as ShaderMaterial
+				if _binder._is_parity_shader(sm):
+					sm.set_shader_parameter("key_dir_world", final_key_dir)
+					sm.set_shader_parameter("fill_dir_world", final_fill_dir)
+					sm.set_shader_parameter("key_energy", eff_key_energy)
+					sm.set_shader_parameter("key_color", final_key_col)
+					sm.set_shader_parameter("fill_energy", eff_fill_energy)
+					sm.set_shader_parameter("world_ambient_scale", eff_world_scale)
+					sm.set_shader_parameter("ramp_lo", eff_ramp_lo)
+					sm.set_shader_parameter("ramp_hi", eff_ramp_hi)
+					sm.set_shader_parameter("rim_strength", eff_rim_strength)
+				if sm.next_pass is ShaderMaterial:
+					(sm.next_pass as ShaderMaterial).set_shader_parameter("outline_color", eff_out_col)
 
 	# 4) Style-specific uniforms / overrides
 	if req_style == Binder.ShaderStyle.RAW_PBR:
-		var env: Environment = _rig.env
-		var key: DirectionalLight3D = _rig.key
-		key.visible = key_on
-		key.shadow_enabled = key_on
-		key.light_energy = 1.6
-		key.light_color = Color.WHITE
-		env.ambient_light_energy = 0.5 if sky_on else 0.0
+		key_light.visible = key_on
+		key_light.shadow_enabled = key_on and cast_shadow
+		key_light.light_energy = 1.6 * key_scale
+		key_light.light_color = Color(final_key_col.x, final_key_col.y, final_key_col.z)
+		env.ambient_light_energy = (0.5 * sky_scale) if sky_on else 0.0
 		if mode_str == "lit":
 			env.tonemap_mode = Environment.TONE_MAPPER_AGX if agx_on else Environment.TONE_MAPPER_ACES
 		else:
 			env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-			env.tonemap_exposure = 1.0
+		env.tonemap_exposure = 1.0 if mode_str == "albedo" else pow(2.0, exposure_ev)
 		_apply_before_override(_model_root, mode_str)
 	elif is_instance_valid(_binder):
 		_binder.outline_enabled = outline_on
 		_binder.outline_scale = outline_scale
-		_binder.shadow_receive_weight = shadow_w
+		_binder.shadow_receive_weight = eff_shadow_w
 		if ft_preset_q >= 0:
 			_apply_ft_preset(clampi(ft_preset_q, 0, 3))
 		if q.has("ft_skin"): _ft_skin_fix = str(q["ft_skin"]) != "0"
@@ -960,9 +1046,16 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 		if q.has("ft_omask"): _ft_mouth_outline_mask = str(q["ft_omask"]) != "0"
 		_push_face_toon_to_binder()
 
-	# 5) Camera & render
+	# 5) Camera & lens scale & render
 	_current_view = view_name
-	_apply_camera_shot(shots[view_name])
+	var shot: Dictionary = shots[view_name]
+	_apply_camera_shot(shot)
+	if absf(cam_lens_scale - 1.0) > 0.0001:
+		var sw := float(shot.get("width", 900))
+		var sh := float(shot.get("height", 900))
+		var sensor_v := 36.0 if sh >= sw else 36.0 * (sh / maxf(sw, 1.0))
+		var eff_lens := maxf(float(shot.get("lens_mm", 50.0)) * cam_lens_scale, 0.1)
+		_camera.fov = rad_to_deg(2.0 * atan(sensor_v / (2.0 * eff_lens)))
 	await _settle_frames(2)
 
 	var img := _sub_vp.get_texture().get_image()
