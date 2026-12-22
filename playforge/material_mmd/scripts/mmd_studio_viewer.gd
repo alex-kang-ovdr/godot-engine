@@ -22,6 +22,18 @@ var _sky_enabled := true
 var _agx_enabled := false
 var _is_capture := false
 
+# Runtime face toon state preserved across character switches
+var _ft_preset := Binder.FaceToonPreset.OFF_PARITY
+var _ft_skin_fix := false
+var _ft_normal_mode := 0
+var _ft_normal_blend := 0.0
+var _ft_pitch_flatten := 0.0
+var _ft_smoothstep := false
+var _ft_mouth_lift := 0.0
+var _ft_sss_strength := 0.0
+var _ft_mouth_outline_mask := false
+var _ft_syncing_ui := false
+
 # Interactive UI refs
 var _tex_rect: TextureRect
 var _char_opt: OptionButton
@@ -33,6 +45,15 @@ var _sky_chk: CheckBox
 var _agx_chk: CheckBox
 var _outline_chk: CheckBox
 var _outline_slider: HSlider
+var _ft_preset_opt: OptionButton
+var _ft_skin_chk: CheckBox
+var _ft_normal_opt: OptionButton
+var _ft_blend_slider: HSlider
+var _ft_pitch_slider: HSlider
+var _ft_smooth_chk: CheckBox
+var _ft_mouth_slider: HSlider
+var _ft_sss_slider: HSlider
+var _ft_outline_mask_chk: CheckBox
 var _status_lbl: Label
 
 
@@ -65,7 +86,7 @@ func _parse_user_args() -> Dictionary:
 func _ready() -> void:
 	_assets_root = _get_env_assets_root()
 	var uargs := _parse_user_args()
-	_is_capture = uargs.has("capture-all") or uargs.has("capture-matrix")
+	_is_capture = uargs.has("capture-all") or uargs.has("capture-matrix") or uargs.has("capture-face-toon")
 
 	_setup_subviewport()
 	if not _is_capture:
@@ -78,7 +99,11 @@ func _ready() -> void:
 			get_tree().quit(2)
 		return
 
-	if uargs.has("capture-matrix"):
+	if uargs.has("capture-face-toon"):
+		var only_ft := str(uargs.get("only", ""))
+		await _run_face_toon_capture(only_ft)
+		get_tree().quit(0)
+	elif uargs.has("capture-matrix"):
 		var only_slug := str(uargs.get("only", ""))
 		await _run_matrix_capture(only_slug)
 		get_tree().quit(0)
@@ -204,7 +229,65 @@ func _bind_current_character(char_entry: Dictionary, style_val: int, shadow_w: f
 	if style_val == Binder.ShaderStyle.RAW_PBR:
 		# Pass 1 baseline: raw Godot glTF PBR + Blender lighting preset direction
 		return 0
-	return _binder.apply()
+	var bound: int = _binder.apply()
+	_push_face_toon_to_binder()
+	return bound
+
+
+func _push_face_toon_to_binder() -> void:
+	if not is_instance_valid(_binder):
+		return
+	_binder.face_skin_tint_fix = _ft_skin_fix
+	_binder.face_normal_mode = _ft_normal_mode
+	_binder.face_normal_blend = _ft_normal_blend
+	_binder.face_light_pitch_flatten = _ft_pitch_flatten
+	_binder.face_smoothstep_enabled = _ft_smoothstep
+	_binder.face_mouth_lift = _ft_mouth_lift
+	_binder.face_sss_strength = _ft_sss_strength
+	_binder.face_mouth_outline_suppress = _ft_mouth_outline_mask
+
+
+func _apply_ft_preset(preset: int) -> void:
+	_ft_preset = preset
+	if is_instance_valid(_binder):
+		_binder.face_toon_preset = preset
+		_ft_skin_fix = _binder.face_skin_tint_fix
+		_ft_normal_mode = _binder.face_normal_mode
+		_ft_normal_blend = _binder.face_normal_blend
+		_ft_pitch_flatten = _binder.face_light_pitch_flatten
+		_ft_smoothstep = _binder.face_smoothstep_enabled
+		_ft_mouth_lift = _binder.face_mouth_lift
+		_ft_sss_strength = _binder.face_sss_strength
+		_ft_mouth_outline_mask = _binder.face_mouth_outline_suppress
+	else:
+		match preset:
+			Binder.FaceToonPreset.ANIME_SOFT_ELLIPSOID:
+				_ft_skin_fix = true; _ft_normal_mode = 1; _ft_normal_blend = 0.78; _ft_pitch_flatten = 0.60
+				_ft_smoothstep = true; _ft_mouth_lift = 0.12; _ft_sss_strength = 0.14; _ft_mouth_outline_mask = true
+			Binder.FaceToonPreset.ANIME_CYLINDRICAL_CLEAN:
+				_ft_skin_fix = true; _ft_normal_mode = 3; _ft_normal_blend = 0.85; _ft_pitch_flatten = 0.75
+				_ft_smoothstep = true; _ft_mouth_lift = 0.14; _ft_sss_strength = 0.12; _ft_mouth_outline_mask = true
+			Binder.FaceToonPreset.ANIME_SPHERICAL_SSS:
+				_ft_skin_fix = true; _ft_normal_mode = 2; _ft_normal_blend = 0.72; _ft_pitch_flatten = 0.50
+				_ft_smoothstep = true; _ft_mouth_lift = 0.10; _ft_sss_strength = 0.22; _ft_mouth_outline_mask = true
+			_:
+				_ft_skin_fix = false; _ft_normal_mode = 0; _ft_normal_blend = 0.0; _ft_pitch_flatten = 0.0
+				_ft_smoothstep = false; _ft_mouth_lift = 0.0; _ft_sss_strength = 0.0; _ft_mouth_outline_mask = false
+	_sync_ft_ui()
+
+
+func _sync_ft_ui() -> void:
+	_ft_syncing_ui = true
+	if is_instance_valid(_ft_preset_opt): _ft_preset_opt.select(_ft_preset)
+	if is_instance_valid(_ft_skin_chk): _ft_skin_chk.button_pressed = _ft_skin_fix
+	if is_instance_valid(_ft_normal_opt): _ft_normal_opt.select(_ft_normal_mode)
+	if is_instance_valid(_ft_blend_slider): _ft_blend_slider.value = _ft_normal_blend
+	if is_instance_valid(_ft_pitch_slider): _ft_pitch_slider.value = _ft_pitch_flatten
+	if is_instance_valid(_ft_smooth_chk): _ft_smooth_chk.button_pressed = _ft_smoothstep
+	if is_instance_valid(_ft_mouth_slider): _ft_mouth_slider.value = _ft_mouth_lift
+	if is_instance_valid(_ft_sss_slider): _ft_sss_slider.value = _ft_sss_strength
+	if is_instance_valid(_ft_outline_mask_chk): _ft_outline_mask_chk.button_pressed = _ft_mouth_outline_mask
+	_ft_syncing_ui = false
 
 
 func _apply_rig_toggles() -> void:
@@ -506,6 +589,63 @@ func _run_matrix_capture(only_slug: String) -> void:
 	print("CAPTURE_MATRIX_DONE chars=%d -> %s" % [log_items.size(), log_path])
 
 
+func _run_face_toon_capture(only_slug: String) -> void:
+	var ft_root := _assets_root.path_join("captures/godot_face_toon")
+	var log_items: Array = []
+	var modes := [
+		["lighting", Studio.VIEW_MODE_LIGHTING],
+		["detail", Studio.VIEW_MODE_DETAIL],
+		["lit", Studio.VIEW_MODE_LIT],
+	]
+	for entry_v in _characters:
+		var entry: Dictionary = entry_v
+		var slug := str(entry.get("slug", ""))
+		if not only_slug.is_empty() and slug != only_slug:
+			continue
+		var glb_path := _assets_root.path_join(str(entry.get("glb_rel", "")))
+		_clear_model()
+		_model_root = _load_glb_scene(glb_path)
+		if _model_root == null:
+			push_error("Skipping missing GLB: " + glb_path)
+			continue
+		_vp_root.add_child(_model_root)
+		await _settle_frames(2)
+
+		var shots: Dictionary = entry.get("shots", {})
+		Studio.apply_lighting_override(_rig, entry.get("lighting", {}))
+		Studio.apply_preset(_rig, Studio.PRESET_BLENDER_TOON_PARITY)
+		_key_enabled = true
+		_sky_enabled = true
+		_agx_enabled = false
+		_current_debug_view = Studio.VIEW_MODE_LIT
+		var bound_count := _bind_current_character(entry, Binder.ShaderStyle.BLENDER_PARITY, 1.0, 1.0)
+		_apply_ft_preset(Binder.FaceToonPreset.ANIME_SOFT_ELLIPSOID)
+		await _settle_frames(2)
+
+		var n := 0
+		Studio.set_postprocess_enabled(_rig, false)
+		Studio.set_light_toggles(_rig, true, true)
+		Studio.apply_view_mode(_rig, _binder, Studio.VIEW_MODE_ALBEDO)
+		n += await _capture_views_to(shots, slug, ft_root.path_join("raw/albedo"))
+
+		for m_arr in modes:
+			var mname := str(m_arr[0])
+			var mid := int(m_arr[1])
+			Studio.apply_view_mode(_rig, _binder, mid)
+			n += await _capture_views_to(shots, slug, ft_root.path_join("raw/k1_s1/%s" % mname))
+
+		print("CAPTURED_FACE_TOON %s shots=%d bound=%d" % [slug, n, bound_count])
+		log_items.append({"slug": slug, "shots": n, "bound_surfaces": bound_count})
+
+	var log_path := ft_root.path_join("capture_face_toon_log.json")
+	DirAccess.make_dir_recursive_absolute(log_path.get_base_dir())
+	var f := FileAccess.open(log_path, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({"preset": "ANIME_SOFT_ELLIPSOID", "chars": log_items}, "  "))
+		f.close()
+	print("CAPTURE_FACE_TOON_DONE chars=%d -> %s" % [log_items.size(), log_path])
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if _is_capture or not (event is InputEventKey):
 		return
@@ -541,6 +681,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_agx_enabled = not _agx_enabled
 			if is_instance_valid(_agx_chk): _agx_chk.button_pressed = _agx_enabled
 			_apply_rig_toggles()
+		KEY_F:
+			var next_p: int = Binder.FaceToonPreset.OFF_PARITY if _ft_preset != Binder.FaceToonPreset.OFF_PARITY else Binder.FaceToonPreset.ANIME_SOFT_ELLIPSOID
+			_apply_ft_preset(next_p)
 
 
 func _build_ui() -> void:
@@ -564,12 +707,18 @@ func _build_ui() -> void:
 	hbox.add_child(_tex_rect)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(300, 0)
+	panel.custom_minimum_size = Vector2(316, 0)
 	hbox.add_child(panel)
 
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	panel.add_child(scroll)
+
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
-	panel.add_child(vb)
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vb.add_theme_constant_override("separation", 8)
+	scroll.add_child(vb)
 
 	var title := Label.new()
 	title.text = "Godot-Material-MMD Studio"
@@ -671,6 +820,106 @@ func _build_ui() -> void:
 			_binder.outline_scale = v
 	)
 	vb.add_child(_outline_slider)
+
+	var sep := HSeparator.new()
+	vb.add_child(sep)
+	var ft_hdr := Label.new()
+	ft_hdr.text = "Face Toon (Runtime) [F]"
+	vb.add_child(ft_hdr)
+
+	_ft_preset_opt = OptionButton.new()
+	for lbl in ["OFF (Blender Parity)", "Anime Soft Ellipsoid", "Anime Cylindrical Clean", "Anime Spherical SSS"]:
+		_ft_preset_opt.add_item(lbl)
+	_ft_preset_opt.item_selected.connect(func(i: int):
+		if _ft_syncing_ui: return
+		_apply_ft_preset(i)
+	)
+	vb.add_child(_ft_preset_opt)
+
+	_ft_skin_chk = CheckBox.new()
+	_ft_skin_chk.text = "Skin Tint Fix (颜)"
+	_ft_skin_chk.toggled.connect(func(on: bool):
+		if _ft_syncing_ui: return
+		_ft_skin_fix = on
+		_push_face_toon_to_binder()
+	)
+	vb.add_child(_ft_skin_chk)
+
+	_ft_normal_opt = OptionButton.new()
+	for lbl in ["Normal: Mesh Raw", "Normal: Ellipsoid Pivot", "Normal: Spherical Pivot", "Normal: Cylindrical Yaw"]:
+		_ft_normal_opt.add_item(lbl)
+	_ft_normal_opt.item_selected.connect(func(i: int):
+		if _ft_syncing_ui: return
+		_ft_normal_mode = i
+		_push_face_toon_to_binder()
+	)
+	vb.add_child(_ft_normal_opt)
+
+	var nb_lbl := Label.new()
+	nb_lbl.text = "Normal Blend"
+	vb.add_child(nb_lbl)
+	_ft_blend_slider = HSlider.new()
+	_ft_blend_slider.min_value = 0.0; _ft_blend_slider.max_value = 1.0; _ft_blend_slider.step = 0.02
+	_ft_blend_slider.value_changed.connect(func(v: float):
+		if _ft_syncing_ui: return
+		_ft_normal_blend = v
+		_push_face_toon_to_binder()
+	)
+	vb.add_child(_ft_blend_slider)
+
+	var pf_lbl := Label.new()
+	pf_lbl.text = "Light Pitch Flatten"
+	vb.add_child(pf_lbl)
+	_ft_pitch_slider = HSlider.new()
+	_ft_pitch_slider.min_value = 0.0; _ft_pitch_slider.max_value = 1.0; _ft_pitch_slider.step = 0.02
+	_ft_pitch_slider.value_changed.connect(func(v: float):
+		if _ft_syncing_ui: return
+		_ft_pitch_flatten = v
+		_push_face_toon_to_binder()
+	)
+	vb.add_child(_ft_pitch_slider)
+
+	_ft_smooth_chk = CheckBox.new()
+	_ft_smooth_chk.text = "Face Smoothstep + fwidth AA"
+	_ft_smooth_chk.toggled.connect(func(on: bool):
+		if _ft_syncing_ui: return
+		_ft_smoothstep = on
+		_push_face_toon_to_binder()
+	)
+	vb.add_child(_ft_smooth_chk)
+
+	var ml_lbl := Label.new()
+	ml_lbl.text = "Mouth / Philtrum Lift"
+	vb.add_child(ml_lbl)
+	_ft_mouth_slider = HSlider.new()
+	_ft_mouth_slider.min_value = 0.0; _ft_mouth_slider.max_value = 0.4; _ft_mouth_slider.step = 0.01
+	_ft_mouth_slider.value_changed.connect(func(v: float):
+		if _ft_syncing_ui: return
+		_ft_mouth_lift = v
+		_push_face_toon_to_binder()
+	)
+	vb.add_child(_ft_mouth_slider)
+
+	var sss_lbl := Label.new()
+	sss_lbl.text = "SSS Terminator Band"
+	vb.add_child(sss_lbl)
+	_ft_sss_slider = HSlider.new()
+	_ft_sss_slider.min_value = 0.0; _ft_sss_slider.max_value = 0.5; _ft_sss_slider.step = 0.01
+	_ft_sss_slider.value_changed.connect(func(v: float):
+		if _ft_syncing_ui: return
+		_ft_sss_strength = v
+		_push_face_toon_to_binder()
+	)
+	vb.add_child(_ft_sss_slider)
+
+	_ft_outline_mask_chk = CheckBox.new()
+	_ft_outline_mask_chk.text = "Mouth Outline Suppress"
+	_ft_outline_mask_chk.toggled.connect(func(on: bool):
+		if _ft_syncing_ui: return
+		_ft_mouth_outline_mask = on
+		_push_face_toon_to_binder()
+	)
+	vb.add_child(_ft_outline_mask_chk)
 
 	_status_lbl = Label.new()
 	_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

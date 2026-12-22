@@ -127,11 +127,13 @@ func _init() -> void:
 		"shader_defaults": {
 			"ramp_lo": 0.44,
 			"ramp_hi": 0.49,
+			"shadow_tint_skin": [0.91, 0.78, 0.75],
+			"shadow_tint_other": [0.74, 0.71, 0.82],
 			"outline_width_m": 0.0018,
 			"outline_color": [0.09, 0.06, 0.08],
 		},
 		"materials": [
-			{"name": "Mat_Face", "is_skin": true, "use_alpha": false, "double_sided": false, "has_outline": true, "outline_width_m": 0.0018},
+			{"name": "Mat_Face", "orig_name": "颜", "is_skin": false, "use_alpha": false, "double_sided": false, "has_outline": true, "outline_width_m": 0.0018},
 			{"name": "Mat_Eyelash", "is_skin": false, "use_alpha": true, "alpha_mode": "blend", "has_outline": false, "diffuse_alpha": 0.9},
 			{"name": "Mat_Blush", "is_skin": false, "use_alpha": true, "alpha_mode": "blend", "has_outline": false, "diffuse_alpha": 0.6},
 			{"name": "Mat_Cutout", "is_skin": false, "use_alpha": true, "alpha_mode": "scissor", "alpha_scissor": 0.5, "double_sided": false, "has_outline": false},
@@ -189,6 +191,47 @@ func _init() -> void:
 	if absf(float(lash_mat.get_shader_parameter("sky_enabled_weight")) - 0.0) > 0.001:
 		_fail("alpha sky_enabled_weight did not become 0.0")
 
+	# Face toon runtime switching checks
+	if not bool(face_mat.get_shader_parameter("is_face_surface")):
+		_fail("Expected Mat_Face (颜) to be auto-detected as is_face_surface=true")
+	if bool(cut_mat.get_shader_parameter("is_face_surface")):
+		_fail("Expected non-face Mat_Cutout to remain is_face_surface=false")
+	var radii: Vector3 = face_mat.get_shader_parameter("face_ellipsoid_radii")
+	if radii.x <= 0.0 or radii.y <= 0.0:
+		_fail("Expected auto-computed non-zero face_ellipsoid_radii, got " + str(radii))
+	if int(face_mat.get_shader_parameter("face_normal_mode")) != 0 or bool(face_mat.get_shader_parameter("face_smoothstep_enabled")):
+		_fail("Expected OFF_PARITY defaults to keep face toon disabled")
+	if bool((face_mat.next_pass as ShaderMaterial).get_shader_parameter("face_mouth_outline_suppress")):
+		_fail("Expected OFF_PARITY outline mask disabled")
+
+	binder.face_toon_preset = Binder.FaceToonPreset.ANIME_SOFT_ELLIPSOID
+	if int(face_mat.get_shader_parameter("face_normal_mode")) != 1:
+		_fail("Expected ANIME_SOFT_ELLIPSOID face_normal_mode=1")
+	if float(face_mat.get_shader_parameter("face_normal_blend")) <= 0.5:
+		_fail("Expected ANIME_SOFT_ELLIPSOID face_normal_blend > 0.5")
+	if float(face_mat.get_shader_parameter("face_light_pitch_flatten")) <= 0.4:
+		_fail("Expected ANIME_SOFT_ELLIPSOID face_light_pitch_flatten > 0.4")
+	if not bool(face_mat.get_shader_parameter("face_smoothstep_enabled")):
+		_fail("Expected ANIME_SOFT_ELLIPSOID face_smoothstep_enabled=true")
+	if float(face_mat.get_shader_parameter("face_mouth_lift")) <= 0.0 or float(face_mat.get_shader_parameter("face_sss_strength")) <= 0.0:
+		_fail("Expected ANIME_SOFT_ELLIPSOID mouth lift and SSS strength > 0")
+	if not bool((face_mat.next_pass as ShaderMaterial).get_shader_parameter("face_mouth_outline_suppress")):
+		_fail("Expected ANIME_SOFT_ELLIPSOID outline mask enabled")
+	var fixed_st: Vector3 = face_mat.get_shader_parameter("shadow_tint")
+	if fixed_st.distance_to(Vector3(0.91, 0.78, 0.75)) > 0.01:
+		_fail("Expected face_skin_tint_fix to apply skin shadow tint to 颜, got " + str(fixed_st))
+
+	binder.face_skin_tint_fix = false
+	var restored_st: Vector3 = face_mat.get_shader_parameter("shadow_tint")
+	if restored_st.distance_to(Vector3(0.74, 0.71, 0.82)) > 0.01:
+		_fail("Expected disabling face_skin_tint_fix to restore original tint, got " + str(restored_st))
+
+	binder.face_toon_preset = Binder.FaceToonPreset.OFF_PARITY
+	if int(face_mat.get_shader_parameter("face_normal_mode")) != 0 or bool(face_mat.get_shader_parameter("face_smoothstep_enabled")) or float(face_mat.get_shader_parameter("face_sss_strength")) != 0.0:
+		_fail("Expected OFF_PARITY reset to clear all face toon params")
+	if bool((face_mat.next_pass as ShaderMaterial).get_shader_parameter("face_mouth_outline_suppress")):
+		_fail("Expected OFF_PARITY reset to disable outline mask")
+
 	# Alternate shader styles compile & bind
 	binder.style = Binder.ShaderStyle.FORTLAB_4TONE
 	if binder.apply(manifest) != 4:
@@ -208,5 +251,5 @@ func _init() -> void:
 	if not (mesh.surface_get_material(0) is StandardMaterial3D):
 		_fail("Base mesh material was mutated")
 
-	print("MMD_BINDER_TEST_PASS shaders=6 bound=4 styles=4 cull_back=ok cutout=ok alpha_priority=ok light_weights=ok rollback=ok")
+	print("MMD_BINDER_TEST_PASS shaders=6 bound=4 styles=4 cull_back=ok cutout=ok alpha_priority=ok light_weights=ok face_toon=ok rollback=ok")
 	quit(0)

@@ -5,6 +5,7 @@ extends Node
 
 enum ShaderStyle { BLENDER_PARITY, RAW_PBR, FORTLAB_4TONE, FORTLAB_MTOON }
 enum View { LIT, ALBEDO, LIGHTING, DETAIL }
+enum FaceToonPreset { OFF_PARITY, ANIME_SOFT_ELLIPSOID, ANIME_CYLINDRICAL_CLEAN, ANIME_SPHERICAL_SSS }
 
 const Studio := preload("mmd_studio.gd")
 
@@ -47,16 +48,248 @@ const SHADER_VRM_MTOON := preload("../shaders/mmd_vrm_mtoon.gdshader")
 		for slot in _slots:
 			_set_view(slot.material)
 
+@export var face_toon_preset := FaceToonPreset.OFF_PARITY:
+	set(value):
+		if _in_preset_apply:
+			face_toon_preset = value
+			return
+		apply_face_toon_preset(value)
+@export var face_skin_tint_fix := false:
+	set(value):
+		face_skin_tint_fix = value
+		_sync_face_toon_state()
+@export_range(0, 3) var face_normal_mode := 0:
+	set(value):
+		face_normal_mode = value
+		_sync_face_toon_state()
+@export_range(0.0, 1.0) var face_normal_blend := 0.0:
+	set(value):
+		face_normal_blend = value
+		_sync_face_toon_state()
+@export_range(0.0, 1.0) var face_pivot_back_offset := 0.35:
+	set(value):
+		face_pivot_back_offset = value
+		_sync_face_toon_state()
+@export_range(0.0, 1.0) var face_light_pitch_flatten := 0.0:
+	set(value):
+		face_light_pitch_flatten = value
+		_sync_face_toon_state()
+@export var face_smoothstep_enabled := false:
+	set(value):
+		face_smoothstep_enabled = value
+		_sync_face_toon_state()
+@export_range(0.02, 0.35) var face_ramp_softness := 0.14:
+	set(value):
+		face_ramp_softness = value
+		_sync_face_toon_state()
+@export_range(0.0, 0.5) var face_mouth_lift := 0.0:
+	set(value):
+		face_mouth_lift = value
+		_sync_face_toon_state()
+@export_range(0.0, 0.6) var face_sss_strength := 0.0:
+	set(value):
+		face_sss_strength = value
+		_sync_face_toon_state()
+@export var face_sss_color := Vector3(0.95, 0.42, 0.30):
+	set(value):
+		face_sss_color = value
+		_sync_face_toon_state()
+@export_range(0.0, 1.0) var face_shadow_receive_weight := 1.0:
+	set(value):
+		face_shadow_receive_weight = value
+		_sync_face_toon_state()
+@export var face_mouth_outline_suppress := false:
+	set(value):
+		face_mouth_outline_suppress = value
+		_sync_face_toon_state()
+
 var last_error := ""
 var _slots: Array[Dictionary] = []
 var _tex_cache: Dictionary = {}
 var _cast_shadow_prev: Dictionary = {}
 var _alpha_order := 0
+var _head_skeleton: Skeleton3D = null
+var _head_bone_idx := -1
+var _in_preset_apply := false
 
 
 func _ready() -> void:
 	if apply_on_ready and apply() == 0:
 		push_warning("MMD Material: " + last_error)
+
+
+func _process(_delta: float) -> void:
+	if _head_skeleton == null or _head_bone_idx < 0 or not is_instance_valid(_head_skeleton):
+		return
+	if face_normal_mode == 0 and face_mouth_lift <= 0.001 and not face_mouth_outline_suppress:
+		return
+	if not _head_skeleton.is_inside_tree():
+		return
+	var bone_world := _head_skeleton.global_transform * _head_skeleton.get_bone_global_pose(_head_bone_idx)
+	for slot in _slots:
+		if not bool(slot.get("is_face", false)):
+			continue
+		var inst: MeshInstance3D = slot.get("instance")
+		if not is_instance_valid(inst) or not inst.is_inside_tree():
+			continue
+		var mat: Material = slot.get("material")
+		if not _is_parity_shader(mat):
+			continue
+		var piv_b: Vector3 = slot.get("head_pivot_bone_local", Vector3.ZERO)
+		var fwd_b: Vector3 = slot.get("head_fwd_bone_local", Vector3.BACK)
+		var inv_xf := inst.global_transform.affine_inverse()
+		var piv_l := inv_xf * (bone_world * piv_b)
+		var fwd_l := (inv_xf.basis * (bone_world.basis * fwd_b)).normalized()
+		var sm := mat as ShaderMaterial
+		sm.set_shader_parameter("face_pivot_local", piv_l)
+		sm.set_shader_parameter("face_forward_local", fwd_l)
+		if sm.next_pass is ShaderMaterial:
+			(sm.next_pass as ShaderMaterial).set_shader_parameter("face_pivot_local", piv_l)
+
+
+func apply_face_toon_preset(preset: int) -> void:
+	_in_preset_apply = true
+	face_toon_preset = preset
+	match preset:
+		FaceToonPreset.ANIME_SOFT_ELLIPSOID:
+			face_skin_tint_fix = true
+			face_normal_mode = 1
+			face_normal_blend = 0.78
+			face_pivot_back_offset = 0.35
+			face_light_pitch_flatten = 0.60
+			face_smoothstep_enabled = true
+			face_ramp_softness = 0.14
+			face_mouth_lift = 0.12
+			face_sss_strength = 0.14
+			face_shadow_receive_weight = 0.85
+			face_mouth_outline_suppress = true
+		FaceToonPreset.ANIME_CYLINDRICAL_CLEAN:
+			face_skin_tint_fix = true
+			face_normal_mode = 3
+			face_normal_blend = 0.85
+			face_pivot_back_offset = 0.35
+			face_light_pitch_flatten = 0.75
+			face_smoothstep_enabled = true
+			face_ramp_softness = 0.16
+			face_mouth_lift = 0.14
+			face_sss_strength = 0.12
+			face_shadow_receive_weight = 0.80
+			face_mouth_outline_suppress = true
+		FaceToonPreset.ANIME_SPHERICAL_SSS:
+			face_skin_tint_fix = true
+			face_normal_mode = 2
+			face_normal_blend = 0.72
+			face_pivot_back_offset = 0.30
+			face_light_pitch_flatten = 0.50
+			face_smoothstep_enabled = true
+			face_ramp_softness = 0.18
+			face_mouth_lift = 0.10
+			face_sss_strength = 0.22
+			face_shadow_receive_weight = 0.85
+			face_mouth_outline_suppress = true
+		_:
+			face_skin_tint_fix = false
+			face_normal_mode = 0
+			face_normal_blend = 0.0
+			face_pivot_back_offset = 0.35
+			face_light_pitch_flatten = 0.0
+			face_smoothstep_enabled = false
+			face_ramp_softness = 0.14
+			face_mouth_lift = 0.0
+			face_sss_strength = 0.0
+			face_shadow_receive_weight = 1.0
+			face_mouth_outline_suppress = false
+	_in_preset_apply = false
+	_sync_face_toon_state()
+
+
+func _is_face_entry(entry: Dictionary, mat_name: String, surface_name: String) -> bool:
+	if bool(entry.get("use_alpha", false)):
+		return false
+	if str(entry.get("role", "")).to_lower() == "face":
+		return true
+	var combined := (str(entry.get("orig_name", "")) + " " + mat_name + " " + surface_name).to_lower()
+	for ex in ["blush", "脸红", "cheek", "face01", "eye", "lash", "brow", "mouth", "morth", "tongue", "teeth", "lens", "neck", "body", "hair", "cloth"]:
+		if combined.contains(ex):
+			return false
+	for inc in ["face", "脸", "颜", "顔"]:
+		if combined.contains(inc):
+			return true
+	return false
+
+
+func _compute_surface_aabb(mesh: Mesh, surface_idx: int) -> AABB:
+	var arrays := mesh.surface_get_arrays(surface_idx)
+	if arrays.size() <= Mesh.ARRAY_VERTEX:
+		return AABB()
+	var verts: Variant = arrays[Mesh.ARRAY_VERTEX]
+	if not (verts is PackedVector3Array) or (verts as PackedVector3Array).is_empty():
+		return AABB()
+	var pva := verts as PackedVector3Array
+	var box := AABB(pva[0], Vector3.ZERO)
+	for i in range(1, pva.size()):
+		box = box.expand(pva[i])
+	return box
+
+
+func _find_head_bone(root: Node) -> Dictionary:
+	var skels := root.find_children("*", "Skeleton3D", true, false)
+	if root is Skeleton3D:
+		skels.push_front(root)
+	for sk_v in skels:
+		var sk := sk_v as Skeleton3D
+		for candidate in ["Head", "頭", "head"]:
+			var bidx := sk.find_bone(candidate)
+			if bidx >= 0:
+				return {"skeleton": sk, "bone_idx": bidx}
+	return {"skeleton": null, "bone_idx": -1}
+
+
+func _sync_face_toon_state() -> void:
+	for slot in _slots:
+		var mat: Material = slot.get("material")
+		if not _is_parity_shader(mat):
+			continue
+		var sm := mat as ShaderMaterial
+		var is_face := bool(slot.get("is_face", false))
+		sm.set_shader_parameter("is_face_surface", is_face)
+		if not is_face:
+			sm.set_shader_parameter("face_normal_mode", 0)
+			sm.set_shader_parameter("face_normal_blend", 0.0)
+			sm.set_shader_parameter("face_smoothstep_enabled", false)
+			sm.set_shader_parameter("face_mouth_lift", 0.0)
+			sm.set_shader_parameter("face_sss_strength", 0.0)
+			sm.set_shader_parameter("face_shadow_receive_weight", 1.0)
+			if sm.next_pass is ShaderMaterial:
+				(sm.next_pass as ShaderMaterial).set_shader_parameter("face_mouth_outline_suppress", false)
+			continue
+		var base_st: Vector3 = slot.get("base_shadow_tint", Vector3(0.91, 0.78, 0.75))
+		var skin_st: Vector3 = slot.get("skin_shadow_tint", Vector3(0.91, 0.78, 0.75))
+		sm.set_shader_parameter("shadow_tint", skin_st if face_skin_tint_fix else base_st)
+		sm.set_shader_parameter("face_normal_mode", face_normal_mode)
+		sm.set_shader_parameter("face_normal_blend", face_normal_blend)
+		sm.set_shader_parameter("face_pivot_back_offset", face_pivot_back_offset)
+		sm.set_shader_parameter("face_light_pitch_flatten", face_light_pitch_flatten)
+		sm.set_shader_parameter("face_smoothstep_enabled", face_smoothstep_enabled)
+		var base_hi := float(slot.get("base_ramp_hi", 0.49))
+		var f_lo := maxf(0.04, base_hi - face_ramp_softness)
+		sm.set_shader_parameter("face_ramp_lo", f_lo)
+		sm.set_shader_parameter("face_ramp_hi", base_hi)
+		sm.set_shader_parameter("face_mouth_lift", face_mouth_lift)
+		sm.set_shader_parameter("face_sss_strength", face_sss_strength)
+		sm.set_shader_parameter("face_sss_color", face_sss_color)
+		sm.set_shader_parameter("face_shadow_receive_weight", face_shadow_receive_weight)
+		var piv_l: Vector3 = slot.get("face_pivot_local", Vector3(0.0, 1.45, 0.0))
+		var rad_l: Vector3 = slot.get("face_ellipsoid_radii", Vector3(0.09, 0.10, 0.07))
+		var fwd_l: Vector3 = slot.get("face_forward_local", Vector3.BACK)
+		sm.set_shader_parameter("face_pivot_local", piv_l)
+		sm.set_shader_parameter("face_ellipsoid_radii", rad_l)
+		sm.set_shader_parameter("face_forward_local", fwd_l)
+		if sm.next_pass is ShaderMaterial:
+			var om := sm.next_pass as ShaderMaterial
+			om.set_shader_parameter("face_mouth_outline_suppress", face_mouth_outline_suppress)
+			om.set_shader_parameter("face_pivot_local", piv_l)
+			om.set_shader_parameter("face_ellipsoid_radii", rad_l)
 
 
 func _exit_tree() -> void:
@@ -312,6 +545,14 @@ func apply(manifest_override: Dictionary = {}) -> int:
 
 	var pending: Array[Dictionary] = []
 	var needs_double_sided_shadow: Dictionary = {}
+	var default_skin_st := _vec3_from_arr(defaults.get("shadow_tint_skin"), Vector3(0.91, 0.78, 0.75))
+	var default_other_st := _vec3_from_arr(defaults.get("shadow_tint_other"), Vector3(0.74, 0.70, 0.81))
+	var default_ramp_lo := float(defaults.get("ramp_lo", 0.44))
+	var default_ramp_hi := float(defaults.get("ramp_hi", 0.49))
+	var primary_face_vol := -1.0
+	var primary_world_center := Vector3(0.0, 1.45, 0.0)
+	var primary_world_radii := Vector3(0.09, 0.10, 0.07)
+	var has_primary_face := false
 	_alpha_order = 0
 	for mesh_node in meshes:
 		var instance := mesh_node as MeshInstance3D
@@ -335,6 +576,24 @@ func apply(manifest_override: Dictionary = {}) -> int:
 			var is_double_sided := bool(entry.get("double_sided", defaults.get("double_sided_default", true)))
 			if (not is_alpha or is_cutout) and (is_double_sided or is_cutout):
 				needs_double_sided_shadow[instance] = true
+			var is_face := _is_face_entry(entry, mat_name, surface_name)
+			if is_face:
+				var saabb := _compute_surface_aabb(instance.mesh, index)
+				var vol := saabb.size.x * saabb.size.y * saabb.size.z
+				if saabb.size != Vector3.ZERO and vol > primary_face_vol:
+					primary_face_vol = vol
+					has_primary_face = true
+					var lc := saabb.position + saabb.size * 0.5
+					var lr := saabb.size * 0.5
+					if instance.is_inside_tree():
+						primary_world_center = instance.global_transform * lc
+						var sc := instance.global_transform.basis.get_scale()
+						primary_world_radii = Vector3(maxf(0.005, lr.x * absf(sc.x)), maxf(0.005, lr.y * absf(sc.y)), maxf(0.005, lr.z * absf(sc.z)))
+					else:
+						primary_world_center = lc
+						primary_world_radii = Vector3(maxf(0.005, lr.x), maxf(0.005, lr.y), maxf(0.005, lr.z))
+			var is_skin := bool(entry.get("is_skin", false))
+			var base_st := _vec3_from_arr(entry.get("shadow_tint"), default_skin_st if is_skin else default_other_st)
 			pending.append({
 				"instance": instance,
 				"mesh": instance.mesh,
@@ -342,11 +601,50 @@ func apply(manifest_override: Dictionary = {}) -> int:
 				"material": mat,
 				"outline_width_m": float(built.outline_width_m),
 				"is_alpha": is_alpha,
+				"is_face": is_face,
+				"base_shadow_tint": base_st,
+				"skin_shadow_tint": default_skin_st,
+				"base_ramp_lo": default_ramp_lo,
+				"base_ramp_hi": default_ramp_hi,
+				"face_pivot_local": primary_world_center,
+				"face_ellipsoid_radii": primary_world_radii,
+				"face_forward_local": Vector3.BACK,
+				"head_pivot_bone_local": Vector3.ZERO,
+				"head_fwd_bone_local": Vector3.BACK,
 			})
 
 	if pending.is_empty():
 		last_error = "No mesh surfaces under " + str(root.name)
 		return 0
+
+	var head_info := _find_head_bone(root)
+	_head_skeleton = head_info.skeleton
+	_head_bone_idx = int(head_info.bone_idx)
+	var has_head_xf := has_primary_face and _head_skeleton != null and _head_bone_idx >= 0 and _head_skeleton.is_inside_tree()
+	var head_bone_world := (_head_skeleton.global_transform * _head_skeleton.get_bone_global_pose(_head_bone_idx)) if has_head_xf else Transform3D.IDENTITY
+	if has_primary_face:
+		for slot in pending:
+			if not bool(slot.is_face):
+				continue
+			var inst: MeshInstance3D = slot.instance
+			if inst.is_inside_tree():
+				var inv_xf := inst.global_transform.affine_inverse()
+				var sc := inst.global_transform.basis.get_scale()
+				slot["face_pivot_local"] = inv_xf * primary_world_center
+				slot["face_ellipsoid_radii"] = Vector3(
+					maxf(0.005, primary_world_radii.x / maxf(absf(sc.x), 0.001)),
+					maxf(0.005, primary_world_radii.y / maxf(absf(sc.y), 0.001)),
+					maxf(0.005, primary_world_radii.z / maxf(absf(sc.z), 0.001)),
+				)
+				slot["face_forward_local"] = (inv_xf.basis * Vector3.BACK).normalized()
+			else:
+				slot["face_pivot_local"] = primary_world_center
+				slot["face_ellipsoid_radii"] = primary_world_radii
+				slot["face_forward_local"] = Vector3.BACK
+			if has_head_xf:
+				var inv_bone := head_bone_world.affine_inverse()
+				slot["head_pivot_bone_local"] = inv_bone * primary_world_center
+				slot["head_fwd_bone_local"] = (inv_bone.basis * Vector3.BACK).normalized()
 
 	restore()
 	for slot in pending:
@@ -363,6 +661,7 @@ func apply(manifest_override: Dictionary = {}) -> int:
 			ds_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	_slots = pending
 	_sync_light_weights()
+	_sync_face_toon_state()
 	return _slots.size()
 
 
@@ -382,3 +681,5 @@ func restore() -> void:
 			if cur == slot.material or (style == ShaderStyle.RAW_PBR and cur == null):
 				instance.set_surface_override_material(slot.index, slot.previous)
 	_slots.clear()
+	_head_skeleton = null
+	_head_bone_idx = -1

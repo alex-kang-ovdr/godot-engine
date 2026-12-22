@@ -80,6 +80,8 @@ test('data/metrics.json contains full Paragon matrix proving After improves over
     'raw_before_k1_s1',
     'before_vs_after_k1_s1',
     'agx_after_k1_s1',
+    'after_vs_face_toon_k1_s1',
+    'blender_vs_face_toon_k1_s1',
   ];
   const expectedModes = ['albedo', 'lighting', 'detail', 'lit'];
   assert.equal(metrics.shotCount, 30);
@@ -120,6 +122,12 @@ test('all static shots/matrix WebP assets exist', () => {
         const p = path.join(matrixDir, sub, `${c.slug}_${view}.webp`);
         assert.ok(fs.existsSync(p), `Missing matrix WebP: ${p}`);
       }
+    }
+  }
+  for (const c of metrics.characters) {
+    for (const view of ['front', 'face', 'back']) {
+      const p = path.join(matrixDir, 'godot_face_toon', 'raw', 'k1_s1', 'lit', `${c.slug}_${view}.webp`);
+      assert.ok(fs.existsSync(p), `Missing Face+ matrix WebP: ${p}`);
     }
   }
 });

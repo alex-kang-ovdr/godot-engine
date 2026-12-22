@@ -262,6 +262,15 @@ def main():
         "before_vs_after_k1_s1": ("godot_before", "raw", "k1_s1", "godot_after", "raw", "k1_s1", "Godot Before (Pass 1) vs Godot After (Pass 3) k1_s1"),
         "agx_after_k1_s1": ("blender", "agx", "k1_s1", "godot_after", "agx", "k1_s1", "Blender AgX k1_s1 vs Godot After AgX k1_s1"),
     }
+    if (cap_root / "godot_face_toon").is_dir():
+        dataset_defs["after_vs_face_toon_k1_s1"] = (
+            "godot_after", "raw", "k1_s1", "godot_face_toon", "raw", "k1_s1",
+            "Godot Parity (OFF) vs Godot Face+ (Runtime Toon) k1_s1",
+        )
+        dataset_defs["blender_vs_face_toon_k1_s1"] = (
+            "blender", "raw", "k1_s1", "godot_face_toon", "raw", "k1_s1",
+            "Blender Raw vs Godot Face+ (Runtime Toon) k1_s1",
+        )
 
     datasets = {
         ds_key: {"label": label, "modes": {mode: {"shots": []} for mode in MODES}}
@@ -362,6 +371,7 @@ def main():
             "kiana_hof_back / hayakawa_face: manifest double_sided=false용 mmd_toon_cull_back.gdshader 분기로 단면 백페이스 차폐 해소.",
             "world_ambient_scale=0.86: Blender 4.3 EEVEE Next 월드 디퓨즈 프로브 실측 응답(0.1046 vs 0.1217) 정합.",
             "4뷰모드·Key/Sky 독립 토글·AgX 비교: Blender 두 개의 World 데이터블록 교체와 Godot key_enabled_weight/sky_enabled_weight로 완전 분리 검증.",
+            "런타임 페이스 툰 스위칭(Face+): 스킨 틴트 보정(颜), 피봇 기준 타원체·구면·원통형 노멀, 광원 피치 압축, smoothstep+fwidth AA, 입·인중 리프트, SSS 밴드, 입꼬리 아웃라인 마스킹을 10종 전체에 비파괴 런타임 토글로 적용.",
         ],
         "analysisNotes": analysis_notes,
         "marmosetStatus": {
@@ -384,7 +394,11 @@ def main():
         make_4mode_sheet(cap_root, slug, view, datasets["raw_after_k1_s1"]["modes"], sheets_dir / f"cmp_{slug}_{view}_4modes.png")
 
     print("METRICS_BUILD_DONE ->", metrics_path)
-    for ds_key in ("raw_before_k1_s1", "raw_after_k1_s1", "raw_after_k1_s0", "raw_after_k0_s1", "raw_after_k0_s0", "agx_after_k1_s1", "before_vs_after_k1_s1"):
+    summary_keys = ["raw_before_k1_s1", "raw_after_k1_s1", "raw_after_k1_s0", "raw_after_k0_s1", "raw_after_k0_s0", "agx_after_k1_s1", "before_vs_after_k1_s1"]
+    for extra_k in ("after_vs_face_toon_k1_s1", "blender_vs_face_toon_k1_s1"):
+        if extra_k in datasets:
+            summary_keys.append(extra_k)
+    for ds_key in summary_keys:
         for mode in MODES:
             s = datasets[ds_key]["modes"][mode]["summary"]
             print(f"  {ds_key:22s} | {mode:8s} | IoU={s['iou']:.4f} bg={s['bgDiff']:.4f} fgMAE={s['fgMAE']:.4f} allMAE={s['allMAE']:.4f} dRGB={s['dRGB']:.4f} dL={s['dL']:.4f} dS={s['dS']:.4f} ang={s['hueAng']:.2f} ssim={s['ssim']:.4f}")

@@ -49,6 +49,10 @@ def export_matrix_webps(cap_root: Path, matrix_root: Path, characters: list[dict
                 subdirs.append(f"{side}/raw/{combo}/{mode}")
         for mode in ("lighting", "detail", "lit"):
             subdirs.append(f"{side}/agx/k1_s1/{mode}")
+    if (cap_root / "godot_face_toon").is_dir():
+        subdirs.append("godot_face_toon/raw/albedo")
+        for mode in ("lighting", "detail", "lit"):
+            subdirs.append(f"godot_face_toon/raw/k1_s1/{mode}")
 
     count = 0
     for sub in subdirs:

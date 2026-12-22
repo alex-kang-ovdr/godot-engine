@@ -38,6 +38,45 @@ uniform bool use_clip_tex = false;
 uniform sampler2D clip_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float alpha_scissor : hint_range(0.0, 1.0) = 0.5;
 
+uniform bool is_face_surface = false;
+uniform int face_normal_mode : hint_range(0, 3) = 0; // 0=Raw, 1=Ellipsoid, 2=Spherical, 3=Cylindrical
+uniform float face_normal_blend : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 face_pivot_local = vec3(0.0, 1.45, 0.0);
+uniform vec3 face_ellipsoid_radii = vec3(0.09, 0.10, 0.07);
+uniform float face_pivot_back_offset : hint_range(0.0, 1.0) = 0.35;
+uniform vec3 face_forward_local = vec3(0.0, 0.0, 1.0);
+uniform float face_light_pitch_flatten : hint_range(0.0, 1.0) = 0.0;
+uniform bool face_smoothstep_enabled = false;
+uniform float face_ramp_lo : hint_range(0.0, 1.0) = 0.35;
+uniform float face_ramp_hi : hint_range(0.0, 1.0) = 0.49;
+uniform float face_mouth_lift : hint_range(0.0, 0.5) = 0.0;
+uniform float face_sss_strength : hint_range(0.0, 0.6) = 0.0;
+uniform vec3 face_sss_color = vec3(0.95, 0.42, 0.30);
+uniform float face_shadow_receive_weight : hint_range(0.0, 1.0) = 1.0;
+
+varying vec3 v_local_pos;
+varying vec3 v_face_pivot_normal_view;
+
+void vertex() {
+	v_local_pos = VERTEX;
+	vec3 pn_local = NORMAL;
+	if (is_face_surface && face_normal_mode > 0) {
+		vec3 fwd = normalize(face_forward_local);
+		vec3 rad = max(face_ellipsoid_radii, vec3(0.005));
+		vec3 pivot = face_pivot_local - fwd * (rad.z * face_pivot_back_offset);
+		vec3 d = VERTEX - pivot;
+		if (face_normal_mode == 1) {
+			vec3 r2 = rad * rad * vec3(1.15 * 1.15, 1.15 * 1.15, 1.35 * 1.35);
+			pn_local = normalize(d / max(r2, vec3(0.00001)));
+		} else if (face_normal_mode == 2) {
+			pn_local = normalize(d);
+		} else {
+			pn_local = normalize(vec3(d.x, d.y * 0.08, d.z));
+		}
+	}
+	v_face_pivot_normal_view = normalize((MODELVIEW_MATRIX * vec4(pn_local, 0.0)).xyz);
+}
+
 void fragment() {
 	if (use_alpha_scissor) {
 		float a = use_clip_tex ? texture(clip_tex, UV).r : (texture(albedo_tex, UV).a * albedo_color.a);
@@ -56,25 +95,51 @@ void light() {
 	if (LIGHT_IS_DIRECTIONAL) {
 		vec3 key_view = normalize((VIEW_MATRIX * vec4(key_dir_world, 0.0)).xyz);
 		if (dot(normalize(LIGHT), key_view) > 0.95) {
-			vec3 n = normalize(NORMAL);
+			vec3 n_mesh = normalize(NORMAL);
+			vec3 n_shade = (is_face_surface && face_normal_mode > 0 && face_normal_blend > 0.001)
+				? normalize(mix(n_mesh, normalize(v_face_pivot_normal_view), face_normal_blend))
+				: n_mesh;
 			vec3 v = normalize(VIEW);
 			vec3 l_key = normalize(LIGHT);
+			vec3 l_key_shade = l_key;
+			if (is_face_surface && face_light_pitch_flatten > 0.001) {
+				vec3 kd_flat = key_dir_world;
+				kd_flat.y *= (1.0 - face_light_pitch_flatten);
+				l_key_shade = normalize((VIEW_MATRIX * vec4(normalize(kd_flat), 0.0)).xyz);
+			}
 			vec3 l_fill = normalize((VIEW_MATRIX * vec4(fill_dir_world, 0.0)).xyz);
 
-			float atten = mix(1.0, ATTENUATION, shadow_receive_weight);
-			vec3 e_key = (key_energy / 3.14159265) * key_color * max(dot(n, l_key), 0.0) * atten * key_enabled_weight;
-			vec3 e_fill = (fill_energy / 3.14159265) * fill_color * max(dot(n, l_fill), 0.0) * key_enabled_weight;
+			float atten_w = is_face_surface ? (shadow_receive_weight * face_shadow_receive_weight) : shadow_receive_weight;
+			float atten = mix(1.0, ATTENUATION, atten_w);
+			vec3 e_key = (key_energy / 3.14159265) * key_color * max(dot(n_shade, l_key_shade), 0.0) * atten * key_enabled_weight;
+			vec3 e_fill = (fill_energy / 3.14159265) * fill_color * max(dot(n_shade, l_fill), 0.0) * key_enabled_weight;
 			vec3 e_world = world_ambient_linear * world_ambient_scale * sky_enabled_weight;
 			vec3 raw_light = e_key + e_fill + e_world;
 			float bw = dot(raw_light, vec3(0.2126, 0.7152, 0.0722));
-			float cel_fac = clamp((bw - ramp_lo) / max(ramp_hi - ramp_lo, 0.0001), 0.0, 1.0);
+			if (is_face_surface && face_mouth_lift > 0.001) {
+				vec3 nc = (v_local_pos - face_pivot_local) / max(face_ellipsoid_radii, vec3(0.005));
+				vec3 md = (nc - vec3(0.0, -0.58, 0.62)) / vec3(0.36, 0.28, 0.55);
+				float mouth_mask = exp(-dot(md, md) * 1.6) * smoothstep(0.15, 0.45, nc.z);
+				bw += face_mouth_lift * mouth_mask;
+			}
+			float cel_fac;
+			if (is_face_surface && face_smoothstep_enabled) {
+				float fw = clamp(fwidth(bw) * 0.75, 0.0, 0.04);
+				cel_fac = smoothstep(face_ramp_lo - fw, face_ramp_hi + fw, bw);
+			} else {
+				cel_fac = clamp((bw - ramp_lo) / max(ramp_hi - ramp_lo, 0.0001), 0.0, 1.0);
+			}
 
 			vec3 base_col = texture(albedo_tex, UV).rgb * albedo_color.rgb;
 			vec3 sh_col = use_shadow_tex ? texture(shadow_tex, UV).rgb : (base_col * shadow_tint);
 			vec3 cel_col = mix(sh_col, base_col, cel_fac);
+			if (is_face_surface && face_sss_strength > 0.001) {
+				float sss_band = 4.0 * cel_fac * (1.0 - cel_fac);
+				cel_col += base_col * face_sss_color * (sss_band * face_sss_strength);
+			}
 
 			float facing_exp = rim_blend < 0.5 ? max(2.0 * rim_blend, 0.0001) : (0.5 / max(1.0 - rim_blend, 0.0001));
-			float facing = 1.0 - pow(clamp(abs(dot(n, v)), 0.0, 1.0), facing_exp);
+			float facing = 1.0 - pow(clamp(abs(dot(n_mesh, v)), 0.0, 1.0), facing_exp);
 			float rim = clamp((facing - rim_lo) / max(rim_hi - rim_lo, 0.0001), 0.0, 1.0);
 
 			vec3 em_col = use_emissive_tex ? (texture(emissive_tex, UV).rgb * emissive_strength) : vec3(0.0);

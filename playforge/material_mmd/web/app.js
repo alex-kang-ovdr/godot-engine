@@ -48,14 +48,14 @@
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   function effectiveCombo() {
-    if (state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.viewMode === "albedo") {
+    if (state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.viewMode === "albedo") {
       return "k1_s1";
     }
     return `k${state.keyOn ? 1 : 0}_s${state.skyOn ? 1 : 0}`;
   }
 
   function effectivePipeline() {
-    if (state.pair === "b_before" || state.pair === "bef_after" || state.viewMode === "albedo") {
+    if (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.viewMode === "albedo") {
       return "raw";
     }
     return state.pipeline;
@@ -64,6 +64,8 @@
   function activeDatasetKey() {
     if (state.pair === "b_before") return "raw_before_k1_s1";
     if (state.pair === "bef_after") return "before_vs_after_k1_s1";
+    if (state.pair === "after_face") return "after_vs_face_toon_k1_s1";
+    if (state.pair === "b_face") return "blender_vs_face_toon_k1_s1";
     if (state.pipeline === "agx") return "agx_after_k1_s1";
     return `raw_after_${effectiveCombo()}`;
   }
@@ -80,6 +82,8 @@
   function pairSides() {
     if (state.pair === "b_before") return ["blender", "godot_before", "Blender 4.3", "Godot Before (Pass 1)"];
     if (state.pair === "bef_after") return ["godot_before", "godot_after", "Godot Before (Pass 1)", "Godot After (Pass 3)"];
+    if (state.pair === "after_face") return ["godot_after", "godot_face_toon", "Godot Parity (OFF)", "Godot Face+ (Runtime Toon)"];
+    if (state.pair === "b_face") return ["blender", "godot_face_toon", "Blender 4.3", "Godot Face+ (Runtime Toon)"];
     const pipeLbl = effectivePipeline() === "agx" ? "AgX" : "Raw";
     return ["blender", "godot_after", `Blender 4.3 (${pipeLbl})`, `Godot After (${pipeLbl})`];
   }
@@ -188,7 +192,7 @@
     $("#combo-badge").textContent = combo;
 
     const lightsLocked =
-      state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.viewMode === "albedo";
+      state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.viewMode === "albedo";
     const kBtn = $("#toggle-key");
     const sBtn = $("#toggle-sky");
     kBtn.disabled = lightsLocked;
@@ -197,7 +201,7 @@
     sBtn.classList.toggle("active", lightsLocked ? true : state.skyOn);
 
     $("#pipeline-tabs").querySelectorAll("button").forEach((b) => {
-      const dis = state.pair === "b_before" || state.pair === "bef_after";
+      const dis = state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face";
       b.disabled = dis && b.dataset.pipeline === "agx";
       b.classList.toggle("active", b.dataset.pipeline === effectivePipeline());
     });
@@ -665,7 +669,7 @@
     $("#pair-tabs").querySelectorAll("button").forEach((btn) =>
       btn.addEventListener("click", () => {
         state.pair = btn.dataset.pair;
-        if (state.pair === "b_before" || state.pair === "bef_after") state.pipeline = "raw";
+        if (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face") state.pipeline = "raw";
         refreshAll();
       })
     );
@@ -742,7 +746,7 @@
       else if (k === "t") { state.cmpMode = "quad"; if (state.pair === "3way") state.pair = "b_after"; refreshAll(); }
       else if (k === "k" && !$("#toggle-key").disabled) { state.keyOn = !state.keyOn; refreshAll(); }
       else if (k === "s" && !$("#toggle-sky").disabled) { state.skyOn = !state.skyOn; refreshAll(); }
-      else if (k === "p" && state.pair !== "b_before" && state.pair !== "bef_after") {
+      else if (k === "p" && state.pair !== "b_before" && state.pair !== "bef_after" && state.pair !== "after_face" && state.pair !== "b_face") {
         state.pipeline = state.pipeline === "raw" ? "agx" : "raw";
         if (state.pipeline === "agx" && state.viewMode === "albedo") state.viewMode = "lit";
         refreshAll();
