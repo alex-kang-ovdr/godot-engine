@@ -2,7 +2,8 @@
 
 Uses a ThreadingHTTPServer so /health always responds immediately (<1 ms),
 while /render requests execute strictly on Blender's main thread via a queue.
-Active character scene stays cached in memory for ~250-400 ms updates.
+Active character scene stays cached in memory for fast real-time updates across
+all 12 Cartoon Guide cards, turntable/camera orbit gizmos, and backlight toggle.
 """
 import json
 import math
@@ -25,6 +26,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+import blender_cartoon_guide as cg  # noqa: E402
 import render_blender_ref as ref  # noqa: E402
 
 
@@ -68,21 +70,32 @@ def key_temp_tint(t: float):
     return (1.0 + 0.40 * t, 1.0 + 0.14 * t, 1.0)
 
 
-def rotate_godot_dir_to_blender_euler(base_dir_godot, yaw_deg: float, pitch_deg: float):
-    # Match mmd_studio_viewer.gd rotation in Godot Y-up space, then map back to Blender Z-up.
+def compute_godot_dir(base_dir_godot, yaw_deg: float, pitch_deg: float) -> Vector:
     g_up = Vector((0.0, 1.0, 0.0))
     d = Vector(base_dir_godot).normalized()
-    d = Matrix.Rotation(math.radians(yaw_deg), 3, g_up) @ d
+    if abs(yaw_deg) > 0.01:
+        d = Matrix.Rotation(math.radians(yaw_deg), 3, g_up) @ d
     if abs(pitch_deg) > 0.01:
         right = g_up.cross(d)
         if right.length_squared > 1e-4:
             d = Matrix.Rotation(math.radians(pitch_deg), 3, right.normalized()) @ d
     d.y = clampf(d.y, -0.95, 0.95)
-    d.normalize()
+    return d.normalized()
+
+
+def godot_dir_to_blender(d_godot: Vector) -> Vector:
     # Inverse of export_cartoon_glbs.py: lg = (lb.x, lb.z, -lb.y) => lb = (lg.x, -lg.z, lg.y)
-    d_b = Vector((d.x, -d.z, d.y)).normalized()
+    return Vector((d_godot.x, -d_godot.z, d_godot.y)).normalized()
+
+
+def blender_dir_to_euler(d_b: Vector):
     up_axis = "Y" if abs(d_b.y) < 0.98 else "X"
     return (-d_b).to_track_quat("-Z", up_axis).to_euler()
+
+
+def _smoothstep_np(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - e0) / max(e1 - e0, 1e-5), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
 
 def parse_args():
@@ -123,10 +136,13 @@ class LiveBlenderState:
         self.base_key_energy = 3.0
         self.base_fill_energy = 0.65
         self.base_key_color = [1.0, 0.98, 0.95]
+        self.base_fill_color = [0.82, 0.88, 1.0]
+        self.base_world_color = [0.16, 0.19, 0.24]
         self.base_world_strength = 0.65
         self.base_ramp_lo = 0.44
         self.base_ramp_hi = 0.49
         self.base_rim_strength = 0.14
+        self.base_outline_width_m = 0.0018
         self.base_outline_color = [0.09, 0.06, 0.08]
         self.world_sky_on = None
         self.world_sky_off = None
@@ -135,13 +151,15 @@ class LiveBlenderState:
         self.fill_data = None
         self.key_obj = None
         self.fill_obj = None
-        self.outline_em_node = None
+        self.turntable_obj = None
+        self.outline_col_inp = None
+        self.outline_far_blend_inp = None
         self.mat_records = []
-        self.mat_tune_records = []
-        self.uv_check_records = []
+        self.cg_mat_ctrls = []
         self.outline_objs = []
         self.outline_mesh_records = []
-        self.current_outline_scale = 1.0
+        self.last_outline_key = None
+        self.comp_ctrl = {}
         self.cam_d = None
         self.cam_o = None
 
@@ -178,7 +196,6 @@ class LiveBlenderState:
         key_obj = bpy.data.objects["KeySun"]
         fill_obj = bpy.data.objects["FillSun"]
 
-        # Cache ambient-ray Background node inside StudioWorld_SkyOn (leaving camera ray background constant)
         world_bg_env = None
         if world_sky_on and world_sky_on.use_nodes and world_sky_on.node_tree:
             for n in world_sky_on.node_tree.nodes:
@@ -197,6 +214,44 @@ class LiveBlenderState:
             if o.type == "MESH" and o not in ne_objs and o not in bone_shapes and o.name != "Icosphere"
         ]
 
+        # Classify roles for every mesh material slot before baking attributes
+        bpy.context.view_layer.update()
+        mesh_slot_roles = {}
+        part_counters = {}
+        mat_role_cache = {}
+        for o in meshes:
+            roles = {}
+            for si, slot in enumerate(o.material_slots):
+                orig_m = slot.material
+                if orig_m is None:
+                    continue
+                orig_name = orig_m.name
+                if orig_name not in mat_role_cache:
+                    entry = ref.lookup_manifest_entry(by_name, orig_name) or {}
+                    is_face = cg.is_face_entry(entry, orig_name)
+                    is_hair = cg.is_hair_entry(entry, orig_name)
+                    is_eye = cg.is_eye_or_detail_entry(entry, orig_name)
+                    part_id = cg.compute_part_id(entry, orig_name, is_face, is_hair, is_eye, part_counters)
+                    mat_role_cache[orig_name] = {
+                        "entry": entry,
+                        "is_face": is_face,
+                        "is_hair": is_hair,
+                        "is_eye": is_eye,
+                        "part_id": part_id,
+                    }
+                roles[si] = mat_role_cache[orig_name]
+            mesh_slot_roles[o] = roles
+
+        # Estimate rest-pose face ellipsoid & hair bounds and bake per-corner attributes
+        face_pivot_w, face_radii_w, hair_center_w = cg.estimate_face_and_hair_bounds(meshes, mesh_slot_roles)
+        mesh_baked_info = {}
+        for o in meshes:
+            mesh_baked_info[o] = cg.bake_mesh_cartoon_attributes(
+                o, mesh_slot_roles.get(o, {}), face_pivot_w, face_radii_w, hair_center_w
+            )
+
+        node_groups = cg.ensure_cartoon_node_groups()
+
         ext_img_cache = {}
 
         def load_ext(rel):
@@ -212,17 +267,11 @@ class LiveBlenderState:
 
         base_outline_color = [float(x) for x in defaults.get("outline_color", [0.09, 0.06, 0.08])]
         outline_mat = ref.make_outline_material("CanonicalOutline", base_outline_color)
-        outline_em_node = None
-        if outline_mat.use_nodes and outline_mat.node_tree:
-            for n in outline_mat.node_tree.nodes:
-                if n.type == "EMISSION":
-                    outline_em_node = n
-                    break
+        outline_col_inp, outline_far_blend_inp = cg.enhance_outline_material(outline_mat)
 
         mat_cache = {}
         mat_records = []
-        mat_tune_records = []
-        uv_check_records = []
+        cg_mat_ctrls = []
         outline_slot_map = {}
 
         for o in meshes:
@@ -235,7 +284,8 @@ class LiveBlenderState:
                 if orig_name in mat_cache:
                     new_m, has_out = mat_cache[orig_name]
                 else:
-                    entry = ref.lookup_manifest_entry(by_name, orig_name) or {}
+                    role = mat_role_cache[orig_name]
+                    entry = role["entry"]
                     b_img, b_col = ref.extract_principled_base(orig_m)
                     new_m, em_node, mode_sockets = ref.build_canonical_toon_mat(
                         f"{orig_name}_ref",
@@ -247,46 +297,13 @@ class LiveBlenderState:
                         entry,
                         defaults,
                     )
+                    cg_ctrl = cg.enhance_toon_material(
+                        new_m, em_node, mode_sockets, entry, defaults, role, b_img, node_groups
+                    )
                     has_out = bool(entry.get("has_outline", False)) and not bool(entry.get("use_alpha", False))
-                    # Splice UV Texel Checker Mix node right after base_out (inactive at Factor=0.0)
-                    nt = new_m.node_tree
-                    base_sock = mode_sockets.get("albedo")
-                    if base_sock is not None:
-                        tc = nt.nodes.new("ShaderNodeTexCoord")
-                        chk = nt.nodes.new("ShaderNodeTexChecker")
-                        chk.inputs["Scale"].default_value = 24.0
-                        chk.inputs["Color1"].default_value = (0.14, 0.14, 0.14, 1.0)
-                        chk.inputs["Color2"].default_value = (0.20, 0.72, 0.56, 1.0)
-                        nt.links.new(tc.outputs["UV"], chk.inputs["Vector"])
-                        uv_mix = nt.nodes.new("ShaderNodeMix")
-                        uv_mix.data_type = "RGBA"
-                        uv_mix.blend_type = "MIX"
-                        uv_mix.inputs[0].default_value = 0.0
-                        existing_links = [lnk for lnk in list(nt.links) if lnk.from_socket == base_sock]
-                        nt.links.new(base_sock, uv_mix.inputs[6])
-                        nt.links.new(chk.outputs["Color"], uv_mix.inputs[7])
-                        for lnk in existing_links:
-                            to_sock = lnk.to_socket
-                            nt.links.remove(lnk)
-                            nt.links.new(uv_mix.outputs[2], to_sock)
-                        mode_sockets["albedo"] = uv_mix.outputs[2]
-                        uv_check_records.append((uv_mix, chk))
                     mat_cache[orig_name] = (new_m, has_out)
                     mat_records.append((new_m, em_node, mode_sockets))
-
-                    ramp_node = None
-                    rim_nodes = []
-                    for n in new_m.node_tree.nodes:
-                        if n.type == "VALTORGB" and n.inputs["Fac"].is_linked:
-                            src_t = n.inputs["Fac"].links[0].from_node.type
-                            if src_t == "RGBTOBW":
-                                ramp_node = n
-                        elif n.type == "MIX" and n.blend_type == "ADD" and len(n.inputs) > 7 and n.inputs[7].is_linked:
-                            r_src = n.inputs[7].links[0].from_node
-                            if r_src.type == "VALTORGB" and r_src.inputs["Fac"].is_linked:
-                                if r_src.inputs["Fac"].links[0].from_node.type == "LAYER_WEIGHT":
-                                    rim_nodes.append(n)
-                    mat_tune_records.append((ramp_node, rim_nodes))
+                    cg_mat_ctrls.append(cg_ctrl)
 
                 slot.material = new_m
                 if has_out:
@@ -299,6 +316,7 @@ class LiveBlenderState:
         ow = float(defaults.get("outline_width_m", 0.0018))
         if ow > 0.0:
             for o, keep_idxs in outline_slot_map.items():
+                info = mesh_baked_info.get(o) or {}
                 dup = o.copy()
                 dup.data = o.data.copy()
                 dup.name = f"{o.name}_Outline"
@@ -310,6 +328,10 @@ class LiveBlenderState:
                 local_off = ow / w_scale
                 bm = bmesh.new()
                 bm.from_mesh(dup.data)
+                bm.verts.ensure_lookup_table()
+                orig_vi_layer = bm.verts.layers.int.new("orig_vi")
+                for i, v in enumerate(bm.verts):
+                    v[orig_vi_layer] = i
                 to_del = [f for f in bm.faces if f.material_index not in keep_idxs]
                 if to_del:
                     bmesh.ops.delete(bm, geom=to_del, context="FACES")
@@ -319,12 +341,24 @@ class LiveBlenderState:
                 if len(bm.verts) > 0:
                     bm.normal_update()
                     bm.verts.ensure_lookup_table()
+                    kept_orig = np.array([v[orig_vi_layer] for v in bm.verts], dtype=np.int32)
                     orig_cos = np.array([v.co[:] for v in bm.verts], dtype=np.float32)
-                    norm_step = np.array(
-                        [(v.normal.normalized() * local_off)[:] if v.normal.length > 1e-6 else (0.0, 0.0, 0.0) for v in bm.verts],
+                    raw_n_unit = np.array(
+                        [v.normal.normalized()[:] if v.normal.length > 1e-6 else (0.0, 0.0, 0.0) for v in bm.verts],
                         dtype=np.float32,
                     )
-                    init_cos = orig_cos + norm_step
+                    if "smooth_normals_local" in info and kept_orig.max() < len(info["smooth_normals_local"]):
+                        smooth_n_unit = info["smooth_normals_local"][kept_orig].astype(np.float32)
+                        is_face_v = info["is_face_v"][kept_orig].astype(np.float32)
+                        is_eye_v = info["is_eye_v"][kept_orig].astype(np.float32)
+                        mouth_keep_v = info["mouth_keep_v"][kept_orig].astype(np.float32)
+                    else:
+                        smooth_n_unit = raw_n_unit.copy()
+                        is_face_v = np.zeros(orig_cos.shape[0], dtype=np.float32)
+                        is_eye_v = np.zeros(orig_cos.shape[0], dtype=np.float32)
+                        mouth_keep_v = np.ones(orig_cos.shape[0], dtype=np.float32)
+                    out_mask_v = np.where(is_face_v > 0.5, 0.55, np.where(is_eye_v > 0.5, 0.0, 1.0)).astype(np.float32)
+                    init_cos = orig_cos + raw_n_unit * local_off
                     for i, v in enumerate(bm.verts):
                         v.co = (float(init_cos[i, 0]), float(init_cos[i, 1]), float(init_cos[i, 2]))
                     bmesh.ops.reverse_faces(bm, faces=bm.faces)
@@ -338,15 +372,39 @@ class LiveBlenderState:
                     dup.data.update()
                     outline_objs.append(dup)
                     if len(dup.data.vertices) == orig_cos.shape[0]:
-                        outline_mesh_records.append((dup, orig_cos, norm_step))
+                        outline_mesh_records.append({
+                            "obj": dup,
+                            "orig_cos": orig_cos,
+                            "raw_n": raw_n_unit,
+                            "smooth_n": smooth_n_unit,
+                            "out_mask": out_mask_v,
+                            "is_face": is_face_v > 0.5,
+                            "mouth_keep": mouth_keep_v,
+                            "base_local_off": local_off,
+                            "w_scale": w_scale,
+                        })
                 else:
                     bm.free()
                     bpy.data.objects.remove(dup, do_unlink=True)
+
+        # Create CharTurntable Empty at origin parenting all top-level character/outline roots
+        turntable_obj = bpy.data.objects.new("CharTurntable", None)
+        turntable_obj.location = (0.0, 0.0, 0.0)
+        scene.collection.objects.link(turntable_obj)
+        excluded = {key_obj, fill_obj, turntable_obj} | ne_objs | bone_shapes
+        for obj in list(scene.objects):
+            if obj in excluded or obj.parent is not None:
+                continue
+            mw = obj.matrix_world.copy()
+            obj.parent = turntable_obj
+            obj.matrix_world = mw
 
         cam_d = bpy.data.cameras.new("RefCam")
         cam_o = bpy.data.objects.new("RefCam", cam_d)
         scene.collection.objects.link(cam_o)
         scene.camera = cam_o
+
+        comp_ctrl = cg.setup_part_id_compositor(scene)
 
         self.c_spec = c_spec
         self.lighting = lighting
@@ -354,10 +412,13 @@ class LiveBlenderState:
         self.base_key_energy = float(lighting.get("key_energy", 3.0))
         self.base_fill_energy = float(lighting.get("fill_energy", 0.65))
         self.base_key_color = [float(x) for x in lighting.get("key_color", [1.0, 0.98, 0.95])]
+        self.base_fill_color = [float(x) for x in lighting.get("fill_color", [0.82, 0.88, 1.0])]
+        self.base_world_color = [float(x) for x in lighting.get("world_ambient_color", [0.16, 0.19, 0.24])]
         self.base_world_strength = float(lighting.get("world_ambient_strength", 0.65))
         self.base_ramp_lo = float(defaults.get("ramp_lo", 0.44))
         self.base_ramp_hi = float(defaults.get("ramp_hi", 0.49))
         self.base_rim_strength = float(defaults.get("rim_strength", 0.14))
+        self.base_outline_width_m = ow
         self.base_outline_color = base_outline_color
         self.world_sky_on = world_sky_on
         self.world_sky_off = world_sky_off
@@ -366,49 +427,77 @@ class LiveBlenderState:
         self.fill_data = fill_data
         self.key_obj = key_obj
         self.fill_obj = fill_obj
-        self.outline_em_node = outline_em_node
+        self.turntable_obj = turntable_obj
+        self.outline_col_inp = outline_col_inp
+        self.outline_far_blend_inp = outline_far_blend_inp
         self.mat_records = mat_records
-        self.mat_tune_records = mat_tune_records
-        self.uv_check_records = uv_check_records
+        self.cg_mat_ctrls = cg_mat_ctrls
         self.outline_objs = outline_objs
         self.outline_mesh_records = outline_mesh_records
-        self.current_outline_scale = 1.0
+        self.last_outline_key = None
+        self.comp_ctrl = comp_ctrl
         self.cam_d = cam_d
         self.cam_o = cam_o
         self.loaded_slug = slug
 
-    def _apply_outline_scale(self, scale: float) -> None:
-        if abs(scale - self.current_outline_scale) <= 1e-4:
+    def _apply_outline_state(
+        self,
+        scale: float,
+        out_proxy: bool,
+        out_ss: bool,
+        out_px: float,
+        out_far_scale: float,
+        out_face_scale: float,
+        ft_omask: bool,
+        cam_loc: Vector,
+        tan_half_fov_v: float,
+        res_y: int,
+        char_yaw_deg: float,
+    ) -> None:
+        key = (
+            round(scale, 4),
+            bool(out_proxy),
+            bool(out_ss),
+            round(out_px, 2),
+            round(out_far_scale, 3),
+            round(out_face_scale, 3),
+            bool(ft_omask),
+            round(cam_loc.x, 3) if out_ss else 0.0,
+            round(cam_loc.y, 3) if out_ss else 0.0,
+            round(cam_loc.z, 3) if out_ss else 0.0,
+            round(tan_half_fov_v, 4) if out_ss else 0.0,
+            int(res_y) if out_ss else 0,
+            round(char_yaw_deg, 1) if out_ss else 0.0,
+        )
+        if key == self.last_outline_key:
             return
-        for dup, orig_cos, norm_step in self.outline_mesh_records:
-            new_cos = (orig_cos + norm_step * scale).ravel()
+        cam_np = np.array([cam_loc.x, cam_loc.y, cam_loc.z], dtype=np.float32)
+        px_factor = (2.0 * tan_half_fov_v) / max(float(res_y), 1.0)
+        for rec in self.outline_mesh_records:
+            dup = rec["obj"]
+            orig_cos = rec["orig_cos"]
+            n_dir = rec["smooth_n"] if out_proxy else rec["raw_n"]
+            eff_w = np.full(orig_cos.shape[0], scale, dtype=np.float32)
+            if out_proxy:
+                eff_w *= rec["out_mask"]
+            if ft_omask:
+                eff_w *= rec["mouth_keep"]
+            if abs(out_face_scale - 1.0) > 1e-3:
+                eff_w = np.where(rec["is_face"], eff_w * out_face_scale, eff_w)
+            if out_ss:
+                mw = np.array(dup.matrix_world, dtype=np.float32)
+                wcos = orig_cos @ mw[:3, :3].T + mw[:3, 3]
+                dists = np.linalg.norm(wcos - cam_np[None, :], axis=1)
+                dist_t = _smoothstep_np(1.0, 6.0, dists)
+                dist_scale = 1.0 * (1.0 - dist_t) + out_far_scale * dist_t
+                local_w = (out_px * dists * px_factor * dist_scale) / max(rec["w_scale"], 1e-4)
+                step = local_w * eff_w
+            else:
+                step = rec["base_local_off"] * eff_w
+            new_cos = (orig_cos + n_dir * step[:, None]).ravel()
             dup.data.vertices.foreach_set("co", new_cos)
             dup.data.update()
-        self.current_outline_scale = scale
-
-    def _apply_key_direction(self, key_yaw_deg: float, key_pitch_deg: float) -> None:
-        if abs(key_yaw_deg) <= 0.01 and abs(key_pitch_deg) <= 0.01:
-            kr = self.lighting.get("key_rot_deg", [52.0, 0.0, -32.0])
-            self.key_obj.rotation_euler = (
-                math.radians(float(kr[0])),
-                math.radians(float(kr[1])),
-                math.radians(float(kr[2])),
-            )
-            return
-        base_kd = self.lighting.get("key_dir_godot", [0.417574, 0.615661, 0.668265])
-        self.key_obj.rotation_euler = rotate_godot_dir_to_blender_euler(base_kd, key_yaw_deg, key_pitch_deg)
-
-    def _apply_fill_direction(self, fill_yaw_deg: float) -> None:
-        if abs(fill_yaw_deg) <= 0.01:
-            fr = self.lighting.get("fill_rot_deg", [65.0, 0.0, 145.0])
-            self.fill_obj.rotation_euler = (
-                math.radians(float(fr[0])),
-                math.radians(float(fr[1])),
-                math.radians(float(fr[2])),
-            )
-            return
-        base_fd = self.lighting.get("fill_dir_godot", [-0.519837, 0.422618, -0.742404])
-        self.fill_obj.rotation_euler = rotate_godot_dir_to_blender_euler(base_fd, fill_yaw_deg, 0.0)
+        self.last_outline_key = key
 
     def render(self, q: dict):
         t0 = time.perf_counter()
@@ -432,7 +521,7 @@ class LiveBlenderState:
         if mode not in ("albedo", "lighting", "detail", "lit"):
             mode = "lit"
 
-        # Shared 1:1 parameters (with backward-compatible bl_* fallbacks)
+        # Shared 1:1 parameters (including top-of-viewport gizmos & backlight)
         key_on = g("key", "1") != "0"
         sky_on = g("sky", "1") != "0"
         agx_on = g("agx", "0") == "1"
@@ -453,6 +542,9 @@ class LiveBlenderState:
         cam_lens_scale = clampf(float(g("cam_lens_scale", "1.0")), 0.5, 2.0)
         key_yaw_deg = clampf(float(g("key_yaw_deg", "0.0")), -180.0, 180.0)
         key_pitch_deg = clampf(float(g("key_pitch_deg", "0.0")), -45.0, 45.0)
+        char_yaw_deg = clampf(float(g("char_yaw_deg", "0.0")), -180.0, 180.0)
+        cam_yaw_deg = clampf(float(g("cam_yaw_deg", "0.0")), -180.0, 180.0)
+        backlight_on = g("backlight", "1") != "0"
 
         # Output / Blender-specific parameters
         samples = int(clampf(float(g("samples", "16")), 4.0, 32.0))
@@ -466,93 +558,136 @@ class LiveBlenderState:
         bl_jitter = g("bl_jitter", "0") == "1"
         bl_sfilter = clampf(float(g("bl_sfilter", "1.0")), 0.0, 4.0)
 
-        # Shared Cartoon Guide features (UV Checker + Multi-Tone Cel Ramp)
+        # ALL 12 Cartoon Guide cards (shared 1:1 with Godot)
+        out_proxy = g("out_proxy", "0") == "1"
+        out_ss = g("out_ss", "0") == "1"
+        out_px = clampf(float(g("out_px", "2.4")), 0.0, 12.0)
+        out_far_scale = clampf(float(g("out_far_scale", "0.45")), 0.1, 1.0)
+        out_face_scale = clampf(float(g("out_face_scale", "1.0")), 0.0, 1.5)
+        out_far_col = clampf(float(g("out_far_col", "0.0")), 0.0, 1.0)
+
+        ft_preset_q = int(g("ft_preset", "0"))
+        ft = dict(cg.FT_PRESETS.get(clampf(ft_preset_q, 0, 3) if ft_preset_q >= 0 else 0, cg.FT_PRESETS[0]))
+        if "ft_skin" in q: ft["ft_skin"] = g("ft_skin", "0") != "0"
+        if "ft_nmode" in q: ft["ft_nmode"] = int(clampf(float(g("ft_nmode", "0")), 0.0, 4.0))
+        if "ft_nblend" in q: ft["ft_nblend"] = clampf(float(g("ft_nblend", "0.0")), 0.0, 1.0)
+        if "ft_pitch" in q: ft["ft_pitch"] = clampf(float(g("ft_pitch", "0.0")), 0.0, 1.0)
+        if "ft_smooth" in q: ft["ft_smooth"] = g("ft_smooth", "0") != "0"
+        if "ft_soft" in q: ft["ft_soft"] = clampf(float(g("ft_soft", "0.14")), 0.02, 0.35)
+        if "ft_mouth" in q: ft["ft_mouth"] = clampf(float(g("ft_mouth", "0.0")), 0.0, 0.5)
+        if "ft_sss" in q: ft["ft_sss"] = clampf(float(g("ft_sss", "0.0")), 0.0, 0.6)
+        if "ft_fshw" in q: ft["ft_fshw"] = clampf(float(g("ft_fshw", "1.0")), 0.0, 1.0)
+        if "ft_omask" in q: ft["ft_omask"] = g("ft_omask", "0") != "0"
+        ft_fweight = g("ft_fweight", "0") == "1"
+        ft_fw_falloff = clampf(float(g("ft_fw_falloff", "1.0")), 0.2, 3.0)
+
         uv_check = g("uv_check", "0") == "1"
         uv_scale = clampf(float(g("uv_scale", "24.0")), 4.0, 64.0)
         uv_blend = clampf(float(g("uv_blend", "0.85")), 0.0, 1.0)
+
+        df_ink = g("df_ink", "0") == "1"
+        df_near = clampf(float(g("df_near", "0.24")), 0.05, 0.70)
+        df_far = clampf(float(g("df_far", "0.38")), 0.05, 0.85)
+        df_str = clampf(float(g("df_str", "0.85")), 0.0, 1.0)
+        df_col = parse_hex_linear(g("df_col", ""), (0.04, 0.03, 0.06))
+
+        ao_on = g("ao_on", "0") == "1"
+        ao_pre = g("ao_pre", "1") != "0"
+        ao_str = clampf(float(g("ao_str", "0.50")), 0.0, 1.0)
+
+        hair_gloss = g("hair_gloss", "0") == "1"
+        hg_mode = int(clampf(float(g("hg_mode", "0")), 0.0, 1.0))
+        hg_step = g("hg_step", "1") != "0"
+        hg_str = clampf(float(g("hg_str", "0.65")), 0.0, 1.5)
+        hg_shift = clampf(float(g("hg_shift", "-0.10")), -0.6, 0.6)
+        hg_exp = clampf(float(g("hg_exp", "68.0")), 8.0, 180.0)
+
+        fx_glow = g("fx_glow", "0") == "1"
+        fx_mode = int(clampf(float(g("fx_mode", "0")), 0.0, 2.0))
+        fx_str = clampf(float(g("fx_str", "1.4")), 0.0, 3.0)
+        fx_thresh = clampf(float(g("fx_thresh", "0.05")), 0.01, 0.45)
+
         cel_tones = int(clampf(float(g("cel_tones", "2")), 2.0, 4.0))
         cel_mid = clampf(float(g("cel_mid", "0.34")), 0.10, 0.75)
         cel_deep = clampf(float(g("cel_deep", "0.72")), 0.40, 0.95)
+        sh_lift = clampf(float(g("sh_lift", "0.0")), 0.0, 0.40)
+        hi_guard = g("hi_guard", "0") == "1"
+
+        ht_mode = int(clampf(float(g("ht_mode", "0")), 0.0, 3.0))
+        ht_pitch = clampf(float(g("ht_pitch", "10.0")), 4.0, 32.0)
+        ht_str = clampf(float(g("ht_str", "0.78")), 0.0, 1.0)
+        ht_lo = clampf(float(g("ht_lo", "0.16")), 0.0, 0.60)
+        ht_hi = clampf(float(g("ht_hi", "0.72")), 0.20, 1.0)
+
+        ovl_on = g("ovl_on", "0") == "1"
+        ovl_rad = clampf(float(g("ovl_rad", "1.5")), 1.0, 4.0)
+        ovl_thr = clampf(float(g("ovl_thr", "0.10")), 0.02, 0.50)
+        ovl_str = clampf(float(g("ovl_str", "0.88")), 0.0, 1.0)
+        ovl_col_lin = parse_hex_linear(g("ovl_col", ""), (0.005, 0.003, 0.010))
+
+        tonemap_req = g("tonemap", "auto").lower()
+        inv_lut = g("inv_lut", "0") == "1"
+        inv_lut_str = clampf(float(g("inv_lut_str", "1.0")), 0.0, 1.0)
+        diag_mode = int(clampf(float(g("diag", "0")), 0.0, 6.0))
 
         scene = bpy.context.scene
 
-        # Apply material mode & outlines
-        ref.set_view_mode(self.mat_records, self.outline_objs, mode)
-        hide_out = (not outline_on) or (mode in ("albedo", "lighting")) or (outline_scale <= 0.001)
-        for obj in self.outline_objs:
-            obj.hide_render = hide_out
-        if not hide_out:
-            self._apply_outline_scale(outline_scale)
-        if self.outline_em_node is not None:
-            out_rgb = parse_hex_linear(outline_color_hex, self.base_outline_color)
-            self.outline_em_node.inputs["Color"].default_value = (out_rgb[0], out_rgb[1], out_rgb[2], 1.0)
+        # 1) Apply character turntable & camera orbit FIRST so view_layer updates world matrices
+        self.turntable_obj.rotation_euler = (0.0, 0.0, math.radians(char_yaw_deg))
+        shot = shots[view_name]
+        res_x = int(shot["width"])
+        res_y = int(shot["height"])
+        eff_lens = max(float(shot["lens_mm"]) * cam_lens_scale, 0.1)
+        self.cam_d.lens = eff_lens
+        base_loc = Vector(shot["blender_pos"])
+        tgt = Vector(shot["blender_target"])
+        if abs(cam_yaw_deg) > 0.01:
+            loc = tgt + (Matrix.Rotation(math.radians(cam_yaw_deg), 3, "Z") @ (base_loc - tgt))
+        else:
+            loc = base_loc
+        self.cam_o.location = loc
+        self.cam_o.rotation_euler = (tgt - loc).to_track_quat("-Z", "Y").to_euler()
+        scene.render.resolution_x = res_x
+        scene.render.resolution_y = res_y
+        scene.eevee.taa_render_samples = samples
+        bpy.context.view_layer.update()
 
-        # Apply shared UV Texel Checker
-        for uv_mix, chk in self.uv_check_records:
-            chk.inputs["Scale"].default_value = uv_scale
-            uv_mix.inputs[0].default_value = uv_blend if uv_check else 0.0
+        # 2) Compute & apply lighting directions/energies (backlight controls FillSun + Rim)
+        base_kd = self.lighting.get("key_dir_godot", [0.417574, 0.615661, 0.668265])
+        base_fd = self.lighting.get("fill_dir_godot", [-0.519837, 0.422618, -0.742404])
+        if abs(key_yaw_deg) <= 0.01 and abs(key_pitch_deg) <= 0.01:
+            kr = self.lighting.get("key_rot_deg", [52.0, 0.0, -32.0])
+            self.key_obj.rotation_euler = (math.radians(float(kr[0])), math.radians(float(kr[1])), math.radians(float(kr[2])))
+            kd_g = Vector(base_kd).normalized()
+            kd_b = godot_dir_to_blender(kd_g)
+        else:
+            kd_g = compute_godot_dir(base_kd, key_yaw_deg, key_pitch_deg)
+            kd_b = godot_dir_to_blender(kd_g)
+            self.key_obj.rotation_euler = blender_dir_to_euler(kd_b)
 
-        # Apply toon ramp (2/3/4-tone) & rim tuning
-        mid = 0.5 * (self.base_ramp_lo + self.base_ramp_hi) + ramp_shift
-        half = max(0.002, 0.5 * (self.base_ramp_hi - self.base_ramp_lo) * ramp_width_scale)
-        eff_lo = clampf(mid - half, 0.0, 0.99)
-        eff_hi = clampf(mid + half, eff_lo + 0.002, 1.0)
-        eff_rim = self.base_rim_strength * rim_scale
-        for ramp_node, rim_nodes in self.mat_tune_records:
-            if ramp_node is not None:
-                elems = ramp_node.color_ramp.elements
-                while len(elems) > 2:
-                    elems.remove(elems[-1])
-                if cel_tones <= 2:
-                    if eff_lo > elems[1].position:
-                        elems[1].position = eff_hi
-                        elems[0].position = eff_lo
-                    else:
-                        elems[0].position = eff_lo
-                        elems[1].position = eff_hi
-                    elems[0].color = (0.0, 0.0, 0.0, 1.0)
-                    elems[1].color = (1.0, 1.0, 1.0, 1.0)
-                elif cel_tones == 3:
-                    d_pos = clampf(cel_mid * eff_lo, 0.02, max(0.04, eff_lo - 0.02))
-                    s_val = clampf(1.0 - cel_deep, 0.05, 0.85)
-                    elems[0].position = clampf(d_pos - 0.02, 0.0, 0.92)
-                    elems[0].color = (0.0, 0.0, 0.0, 1.0)
-                    elems[1].position = eff_hi
-                    elems[1].color = (1.0, 1.0, 1.0, 1.0)
-                    e1 = elems.new(clampf(d_pos + 0.02, 0.01, 0.94))
-                    e1.color = (s_val, s_val, s_val, 1.0)
-                    e2 = elems.new(clampf(eff_lo, 0.02, 0.96))
-                    e2.color = (s_val, s_val, s_val, 1.0)
-                else:
-                    d_pos = clampf(cel_mid * eff_lo, 0.02, max(0.04, eff_lo - 0.02))
-                    hi_pos = clampf(eff_hi + 0.24, min(0.94, eff_hi + 0.04), 0.95)
-                    s_val = clampf(1.0 - cel_deep, 0.05, 0.85)
-                    elems[0].position = clampf(d_pos - 0.02, 0.0, 0.90)
-                    elems[0].color = (0.0, 0.0, 0.0, 1.0)
-                    elems[1].position = clampf(hi_pos + 0.025, 0.05, 1.0)
-                    elems[1].color = (1.0, 1.0, 1.0, 1.0)
-                    e1 = elems.new(clampf(d_pos + 0.02, 0.01, 0.92))
-                    e1.color = (s_val, s_val, s_val, 1.0)
-                    e2 = elems.new(clampf(eff_lo, 0.02, 0.93))
-                    e2.color = (s_val, s_val, s_val, 1.0)
-                    e3 = elems.new(eff_hi)
-                    e3.color = (0.74, 0.74, 0.74, 1.0)
-                    e4 = elems.new(clampf(hi_pos - 0.025, 0.04, 0.97))
-                    e4.color = (0.74, 0.74, 0.74, 1.0)
-            for rn in rim_nodes:
-                rn.inputs[0].default_value = eff_rim
+        if abs(fill_yaw_deg) <= 0.01:
+            fr = self.lighting.get("fill_rot_deg", [65.0, 0.0, 145.0])
+            self.fill_obj.rotation_euler = (math.radians(float(fr[0])), math.radians(float(fr[1])), math.radians(float(fr[2])))
+            fd_g = Vector(base_fd).normalized()
+            fd_b = godot_dir_to_blender(fd_g)
+        else:
+            fd_g = compute_godot_dir(base_fd, fill_yaw_deg, 0.0)
+            fd_b = godot_dir_to_blender(fd_g)
+            self.fill_obj.rotation_euler = blender_dir_to_euler(fd_b)
 
-        # Apply lighting & shadows
-        self._apply_key_direction(key_yaw_deg, key_pitch_deg)
-        self._apply_fill_direction(fill_yaw_deg)
         tint = key_temp_tint(key_temp)
-        self.key_data.color = (
+        eff_key_col = (
             self.base_key_color[0] * tint[0],
             self.base_key_color[1] * tint[1],
             self.base_key_color[2] * tint[2],
         )
-        self.key_data.energy = (self.base_key_energy * key_scale) if key_on else 0.0
-        self.fill_data.energy = (self.base_fill_energy * fill_scale) if (key_on and fill_on) else 0.0
+        eff_key_energy = (self.base_key_energy * key_scale) if key_on else 0.0
+        eff_fill_energy = (self.base_fill_energy * fill_scale) if (key_on and fill_on and backlight_on) else 0.0
+        eff_world_strength = (self.base_world_strength * sky_scale) if sky_on else 0.0
+
+        self.key_data.color = eff_key_col
+        self.key_data.energy = eff_key_energy
+        self.fill_data.energy = eff_fill_energy
         self.key_data.angle = math.radians(bl_sun_angle)
         self.key_data.use_shadow = cast_shadow
         self.key_data.use_shadow_jitter = bl_jitter
@@ -561,50 +696,228 @@ class LiveBlenderState:
             self.world_bg_env.inputs["Strength"].default_value = self.base_world_strength * sky_scale
         scene.world = self.world_sky_on if sky_on else self.world_sky_off
 
-        # Apply color management & exposure
-        if bl_look == "false_color":
+        kd_flat_g = Vector((kd_g.x, kd_g.y * (1.0 - ft["ft_pitch"]), kd_g.z)).normalized()
+        kd_flat_b = godot_dir_to_blender(kd_flat_g)
+        inv_pi = 1.0 / math.pi
+        key_luma = (eff_key_energy * inv_pi) * (0.2126 * eff_key_col[0] + 0.7152 * eff_key_col[1] + 0.0722 * eff_key_col[2])
+        fill_luma = (eff_fill_energy * inv_pi) * (0.2126 * self.base_fill_color[0] + 0.7152 * self.base_fill_color[1] + 0.0722 * self.base_fill_color[2])
+        world_luma = eff_world_strength * (0.2126 * self.base_world_color[0] + 0.7152 * self.base_world_color[1] + 0.0722 * self.base_world_color[2])
+
+        # 3) Apply material mode / diagnostic view & outline state
+        active_socket_key = f"diag_{diag_mode}" if diag_mode in (2, 3, 4, 5, 6) else mode
+        for mat, em_node, mode_sockets in self.mat_records:
+            nt = mat.node_tree
+            sock = mode_sockets.get(active_socket_key) or mode_sockets["lit"]
+            if not (em_node.inputs["Color"].is_linked and em_node.inputs["Color"].links[0].from_socket == sock):
+                for lnk in list(em_node.inputs["Color"].links):
+                    nt.links.remove(lnk)
+                nt.links.new(sock, em_node.inputs["Color"])
+
+        hide_out = (not outline_on) or (mode in ("albedo", "lighting")) or (outline_scale <= 0.001) or (diag_mode > 0)
+        for obj in self.outline_objs:
+            obj.hide_render = hide_out
+        if not hide_out:
+            sensor_v = 36.0 if res_y >= res_x else 36.0 * (res_y / max(float(res_x), 1.0))
+            tan_half_fov_v = sensor_v / (2.0 * eff_lens)
+            self._apply_outline_state(
+                outline_scale, out_proxy, out_ss, out_px, out_far_scale, out_face_scale,
+                ft["ft_omask"], loc, tan_half_fov_v, res_y, char_yaw_deg,
+            )
+        if self.outline_col_inp is not None:
+            out_rgb = parse_hex_linear(outline_color_hex, self.base_outline_color)
+            self.outline_col_inp.default_value = (out_rgb[0], out_rgb[1], out_rgb[2], 1.0)
+        if self.outline_far_blend_inp is not None:
+            self.outline_far_blend_inp.default_value = out_far_col if out_ss else 0.0
+
+        # 4) Update all 12 Cartoon Guide live scalar/vector inputs
+        mid = 0.5 * (self.base_ramp_lo + self.base_ramp_hi) + ramp_shift
+        half = max(0.002, 0.5 * (self.base_ramp_hi - self.base_ramp_lo) * ramp_width_scale)
+        eff_lo = clampf(mid - half, 0.0, 0.99)
+        eff_hi = clampf(mid + half, eff_lo + 0.002, 1.0)
+        eff_rim = (self.base_rim_strength * rim_scale) if backlight_on else 0.0
+
+        face_lo = max(0.04, self.base_ramp_hi - ft["ft_soft"])
+        face_active = (
+            ft["ft_nmode"] > 0 or ft["ft_pitch"] > 0.001 or ft["ft_mouth"] > 0.001
+            or ft["ft_fshw"] < 0.999
+        )
+
+        for ctrl in self.cg_mat_ctrls:
+            ctrl["uv_scale"].default_value = uv_scale
+            ctrl["uv_mix_fac"].default_value = uv_blend if uv_check else 0.0
+            ctrl["ao_pre_str"].default_value = ao_str if (ao_on and ao_pre) else 0.0
+            ctrl["ao_post_str"].default_value = ao_str if (ao_on and not ao_pre) else 0.0
+            ctrl["sh_lift"].default_value = sh_lift
+
+            is_face = ctrl["is_face"]
+            if is_face and ft["ft_smooth"]:
+                ctrl["cel_lo"].default_value = face_lo
+                ctrl["cel_hi"].default_value = self.base_ramp_hi
+                ctrl["cel_smooth"].default_value = 1.0
+            else:
+                ctrl["cel_lo"].default_value = eff_lo
+                ctrl["cel_hi"].default_value = eff_hi
+                ctrl["cel_smooth"].default_value = 0.0
+            ctrl["cel_tones"].default_value = float(cel_tones)
+            ctrl["cel_mid"].default_value = cel_mid
+            ctrl["cel_deep"].default_value = cel_deep
+            ctrl["rim_str"].default_value = eff_rim
+
+            ctrl["ht_mode"].default_value = float(ht_mode)
+            ctrl["ht_pitch"].default_value = ht_pitch
+            ctrl["ht_str"].default_value = ht_str
+            ctrl["ht_lo"].default_value = ht_lo
+            ctrl["ht_hi"].default_value = ht_hi
+            ctrl["ht_rx"].default_value = float(res_x)
+            ctrl["ht_ry"].default_value = float(res_y)
+
+            hg_grp = ctrl["hg_grp"]
+            if hg_grp is not None:
+                hg_grp.inputs["Enabled"].default_value = 1.0 if hair_gloss else 0.0
+                hg_grp.inputs["Mode"].default_value = float(hg_mode)
+                hg_grp.inputs["Strength"].default_value = hg_str
+                hg_grp.inputs["Shift"].default_value = hg_shift
+                hg_grp.inputs["Exp"].default_value = hg_exp
+                hg_grp.inputs["ToonStep"].default_value = 1.0 if hg_step else 0.0
+                hg_grp.inputs["KeyDirW"].default_value = (kd_b.x, kd_b.y, kd_b.z)
+
+            ctrl["fx_mode"].default_value = float(fx_mode)
+            ctrl["fx_thresh"].default_value = fx_thresh
+            ctrl["fx_str"].default_value = fx_str if fx_glow else 0.0
+
+            ctrl["df_near"].default_value = df_near
+            ctrl["df_far"].default_value = df_far
+            ctrl["df_col"].default_value = (df_col[0], df_col[1], df_col[2], 1.0)
+            role_df_w = 0.0 if ctrl["is_eye"] else (0.25 if is_face else 1.0)
+            ctrl["df_str"].default_value = (df_str * role_df_w) if df_ink else 0.0
+
+            ctrl["hi_guard"].default_value = 1.0 if hi_guard else 0.0
+
+            if is_face:
+                if ctrl["sh_tint_inp"] is not None:
+                    st = ctrl["skin_st"] if ft["ft_skin"] else ctrl["base_st"]
+                    ctrl["sh_tint_inp"].default_value = (st[0], st[1], st[2], 1.0)
+                if ctrl["sss_str"] is not None:
+                    ctrl["sss_str"].default_value = ft["ft_sss"]
+                fn_node = ctrl["face_n_node"]
+                if fn_node is not None:
+                    nm = ft["ft_nmode"]
+                    fn_node.inputs["W1"].default_value = 1.0 if nm == 1 else 0.0
+                    fn_node.inputs["W2"].default_value = 1.0 if nm == 2 else 0.0
+                    fn_node.inputs["W3"].default_value = 1.0 if nm == 3 else 0.0
+                    fn_node.inputs["W4"].default_value = 1.0 if nm == 4 else 0.0
+                    fn_node.inputs["Blend"].default_value = ft["ft_nblend"]
+                    fn_node.inputs["UseFW"].default_value = 1.0 if ft_fweight else 0.0
+                    fn_node.inputs["FwFalloff"].default_value = ft_fw_falloff
+                fbw = ctrl["face_bw_node"]
+                if fbw is not None:
+                    fbw.inputs["KeyDirRaw"].default_value = (kd_b.x, kd_b.y, kd_b.z)
+                    fbw.inputs["KeyDirFlat"].default_value = (kd_flat_b.x, kd_flat_b.y, kd_flat_b.z)
+                    fbw.inputs["FillDir"].default_value = (fd_b.x, fd_b.y, fd_b.z)
+                    fbw.inputs["KeyLuma"].default_value = key_luma
+                    fbw.inputs["FillLuma"].default_value = fill_luma
+                    fbw.inputs["WorldLuma"].default_value = world_luma
+                    fbw.inputs["ShadowWeight"].default_value = ft["ft_fshw"]
+                    fbw.inputs["MouthLift"].default_value = ft["ft_mouth"]
+                    fbw.inputs["Active"].default_value = 1.0 if face_active else 0.0
+
+        # 5) Color management + Tonemapper override + ACES / 33^3 Inverse LUT flags
+        do_aces_np = False
+        inv_mode_np = ""
+        if diag_mode > 0:
+            vt, lk = "Standard", "None"
+        elif bl_look == "false_color":
             vt, lk = LOOK_PRESETS["false_color"]
         elif mode == "albedo":
             vt, lk = "Standard", "None"
+        elif tonemap_req == "linear":
+            vt, lk = "Standard", "None"
+        elif tonemap_req == "aces":
+            vt, lk = "Standard", "None"
+            do_aces_np = True
+            if inv_lut:
+                inv_mode_np = "aces"
+        elif tonemap_req == "agx":
+            vt, lk = "AgX", "None"
+            if inv_lut:
+                inv_mode_np = "agx"
         elif bl_look == "auto":
             vt, lk = ("AgX", "None") if agx_on else ("Standard", "None")
+            if inv_lut and agx_on:
+                inv_mode_np = "agx"
         else:
             vt, lk = LOOK_PRESETS[bl_look]
+
+        need_np_post = (do_aces_np or bool(inv_mode_np)) and diag_mode == 0 and mode != "albedo"
+        eff_ovl = ovl_on and diag_mode == 0 and mode not in ("albedo", "lighting")
+        eff_diag1 = diag_mode == 1
+        use_comp = eff_ovl or eff_diag1 or bool(inv_mode_np)
+        scene.use_nodes = use_comp
+        if use_comp and self.comp_ctrl:
+            for tr, dx, dy in self.comp_ctrl["rad_nodes"]:
+                tr.inputs["X"].default_value = dx * ovl_rad
+                tr.inputs["Y"].default_value = dy * ovl_rad
+            self.comp_ctrl["mr_edge"].inputs["From Min"].default_value = ovl_thr
+            self.comp_ctrl["mr_edge"].inputs["From Max"].default_value = ovl_thr + 0.03
+            self.comp_ctrl["ovl_str"].default_value = ovl_str if eff_ovl else 0.0
+            self.comp_ctrl["ovl_col"].default_value = (ovl_col_lin[0], ovl_col_lin[1], ovl_col_lin[2], 1.0)
+            self.comp_ctrl["diag1_fac"].default_value = 1.0 if eff_diag1 else 0.0
+            self.comp_ctrl["alpha_bias"].default_value = 0.0 if (need_np_post and inv_mode_np) else 1.0
+
         scene.view_settings.view_transform = vt
         scene.view_settings.look = lk
-        scene.view_settings.exposure = 0.0 if mode == "albedo" else exposure_ev
-
-        # Apply camera shot & lens scale
-        shot = shots[view_name]
-        self.cam_d.lens = float(shot["lens_mm"]) * cam_lens_scale
-        loc = Vector(shot["blender_pos"])
-        tgt = Vector(shot["blender_target"])
-        self.cam_o.location = loc
-        self.cam_o.rotation_euler = (tgt - loc).to_track_quat("-Z", "Y").to_euler()
-        scene.render.resolution_x = int(shot["width"])
-        scene.render.resolution_y = int(shot["height"])
-        scene.eevee.taa_render_samples = samples
+        scene.view_settings.exposure = 0.0 if (mode == "albedo" or diag_mode > 0) else exposure_ev
 
         if fmt == "png":
-            scene.render.image_settings.file_format = "PNG"
-            ext = ".png"
-            mime = "image/png"
+            final_fmt, ext, mime = "PNG", ".png", "image/png"
         else:
-            scene.render.image_settings.file_format = "WEBP"
-            scene.render.image_settings.quality = webp_q
-            ext = ".webp"
-            mime = "image/webp"
+            final_fmt, ext, mime = "WEBP", ".webp", "image/webp"
 
-        bpy.context.view_layer.update()
         self._tmp_seq += 1
         tmp_path = self.tmp_dir / f"mmd_bl_live_{os.getpid()}_{self._tmp_seq}{ext}"
+        tmp_raw_path = self.tmp_dir / f"mmd_bl_raw_{os.getpid()}_{self._tmp_seq}.png"
+        loaded_img = None
         try:
-            scene.render.filepath = str(tmp_path)
-            bpy.ops.render.render(write_still=True)
-            img_bytes = tmp_path.read_bytes()
+            if need_np_post:
+                scene.render.image_settings.file_format = "PNG"
+                scene.render.image_settings.color_mode = "RGBA"
+                scene.render.filepath = str(tmp_raw_path)
+                bpy.ops.render.render(write_still=True)
+
+                loaded_img = bpy.data.images.load(str(tmp_raw_path), check_existing=False)
+                iw, ih = loaded_img.size[0], loaded_img.size[1]
+                buf = np.empty(iw * ih * 4, dtype=np.float32)
+                loaded_img.pixels.foreach_get(buf)
+                rgba = buf.reshape(ih, iw, 4)
+                out_rgba = cg.apply_aces_and_inv_lut_np(rgba, do_aces_np, inv_mode_np, inv_lut_str)
+                loaded_img.pixels.foreach_set(out_rgba.ravel())
+
+                scene.view_settings.view_transform = "Standard"
+                scene.view_settings.look = "None"
+                scene.view_settings.exposure = 0.0
+                scene.render.image_settings.file_format = final_fmt
+                scene.render.image_settings.color_mode = "RGB"
+                if final_fmt == "WEBP":
+                    scene.render.image_settings.quality = webp_q
+                loaded_img.save_render(str(tmp_path), scene=scene)
+                img_bytes = tmp_path.read_bytes()
+            else:
+                scene.render.image_settings.file_format = final_fmt
+                scene.render.image_settings.color_mode = "RGB"
+                if final_fmt == "WEBP":
+                    scene.render.image_settings.quality = webp_q
+                scene.render.filepath = str(tmp_path)
+                bpy.ops.render.render(write_still=True)
+                img_bytes = tmp_path.read_bytes()
         finally:
+            if loaded_img is not None:
+                try:
+                    bpy.data.images.remove(loaded_img, do_unlink=True)
+                except Exception:
+                    pass
             try:
                 tmp_path.unlink(missing_ok=True)
+                tmp_raw_path.unlink(missing_ok=True)
             except OSError:
                 pass
 
@@ -694,6 +1007,8 @@ def main():
             try:
                 box["result"] = state.render(q)
             except Exception as exc:
+                import traceback
+                traceback.print_exc()
                 box["error"] = str(exc)
             finally:
                 done.set()

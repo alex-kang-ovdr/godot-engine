@@ -429,7 +429,7 @@ func _is_hair_entry(entry: Dictionary, mat_name: String, surface_name: String) -
 	for ex in ["eye", "face", "lash", "brow", "body", "cloth", "dress", "skirt", "ribbon", "bow", "hat", "flower", "headband"]:
 		if combined.contains(ex):
 			return false
-	for inc in ["hair", "髪", "发", "發", "bang", "pony", "tail", "braid", "ahoge", "twintail"]:
+	for inc in ["hair", "髪", "发", "髮", "發", "bang", "pony", "tail", "braid", "ahoge", "twintail"]:
 		if combined.contains(inc):
 			return true
 	return false

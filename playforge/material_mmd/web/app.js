@@ -165,6 +165,9 @@
       camLensScale: 1.0,
       keyYaw: 0,
       keyPitch: 0,
+      charYaw: 0,
+      camYaw: 0,
+      backlightOn: true,
       ftPreset: 0,
       ...FT_PRESETS[0],
       fmt: "webp",
@@ -335,8 +338,13 @@
 
   function blenderLabelText() {
     const bo = state.blenderOpts;
-    const pipeTxt = bo.look === "auto" ? (rightPipeline() === "agx" ? "AgX" : "Raw") : bo.look;
-    return `Blender LIVE · ${pipeTxt} · ${bo.samples}spp (${rightCombo()})`;
+    const g = state.guideOpts;
+    const pipeTxt = g.tonemap !== "auto"
+      ? g.tonemap.toUpperCase()
+      : (bo.look === "auto" ? (rightPipeline() === "agx" ? "AgX" : "Raw") : bo.look);
+    const cgCount = countActiveGuideFeatures();
+    const cgTag = cgCount > 0 ? ` · CG${cgCount}` : "";
+    return `Blender LIVE · ${pipeTxt}${cgTag} · ${bo.samples}spp (${rightCombo()})`;
   }
 
   function appendSharedParams(p) {
@@ -358,13 +366,69 @@
     p.set("cam_lens_scale", o.camLensScale.toFixed(2));
     p.set("key_yaw_deg", String(o.keyYaw));
     p.set("key_pitch_deg", String(o.keyPitch));
+    p.set("char_yaw_deg", String(o.charYaw));
+    p.set("cam_yaw_deg", String(o.camYaw));
+    p.set("backlight", o.backlightOn ? "1" : "0");
+    p.set("ft_preset", String(o.ftPreset));
+    p.set("ft_skin", o.ftSkin ? "1" : "0");
+    p.set("ft_nmode", String(o.ftNMode));
+    p.set("ft_nblend", o.ftNBlend.toFixed(2));
+    p.set("ft_pitch", o.ftPitch.toFixed(2));
+    p.set("ft_smooth", o.ftSmooth ? "1" : "0");
+    p.set("ft_soft", o.ftSoft.toFixed(2));
+    p.set("ft_mouth", o.ftMouth.toFixed(2));
+    p.set("ft_sss", o.ftSss.toFixed(2));
+    p.set("ft_fshw", o.ftFshw.toFixed(2));
+    p.set("ft_omask", o.ftOmask ? "1" : "0");
     const g = state.guideOpts;
+    p.set("out_proxy", g.outProxy ? "1" : "0");
+    p.set("out_ss", g.outSs ? "1" : "0");
+    p.set("out_px", g.outPx.toFixed(1));
+    p.set("out_far_scale", g.outFarScale.toFixed(2));
+    p.set("out_face_scale", g.outFaceScale.toFixed(2));
+    p.set("out_far_col", g.outFarCol.toFixed(2));
+    p.set("ft_fweight", g.ftFWeight ? "1" : "0");
+    p.set("ft_fw_falloff", g.ftFwFalloff.toFixed(1));
     p.set("uv_check", g.uvCheck ? "1" : "0");
     p.set("uv_scale", String(g.uvScale));
     p.set("uv_blend", g.uvBlend.toFixed(2));
+    p.set("df_ink", g.dfInk ? "1" : "0");
+    p.set("df_near", g.dfNear.toFixed(2));
+    p.set("df_far", g.dfFar.toFixed(2));
+    p.set("df_str", g.dfStr.toFixed(2));
+    p.set("df_col", g.dfCol.replace(/^#/, ""));
+    p.set("ao_on", g.aoOn ? "1" : "0");
+    p.set("ao_pre", g.aoPre ? "1" : "0");
+    p.set("ao_str", g.aoStr.toFixed(2));
+    p.set("hair_gloss", g.hairGloss ? "1" : "0");
+    p.set("hg_mode", String(g.hgMode));
+    p.set("hg_step", g.hgStep ? "1" : "0");
+    p.set("hg_str", g.hgStr.toFixed(2));
+    p.set("hg_shift", g.hgShift.toFixed(2));
+    p.set("hg_exp", String(g.hgExp));
+    p.set("fx_glow", g.fxGlow ? "1" : "0");
+    p.set("fx_mode", String(g.fxMode));
+    p.set("fx_str", g.fxStr.toFixed(1));
+    p.set("fx_thresh", g.fxThresh.toFixed(2));
     p.set("cel_tones", String(g.celTones));
     p.set("cel_mid", g.celMid.toFixed(2));
     p.set("cel_deep", g.celDeep.toFixed(2));
+    p.set("sh_lift", g.shLift.toFixed(2));
+    p.set("hi_guard", g.hiGuard ? "1" : "0");
+    p.set("ht_mode", String(g.htMode));
+    p.set("ht_pitch", String(g.htPitch));
+    p.set("ht_str", g.htStr.toFixed(2));
+    p.set("ht_lo", g.htLo.toFixed(2));
+    p.set("ht_hi", g.htHi.toFixed(2));
+    p.set("ovl_on", g.ovlOn ? "1" : "0");
+    p.set("ovl_rad", g.ovlRad.toFixed(1));
+    p.set("ovl_thr", g.ovlThr.toFixed(2));
+    p.set("ovl_str", g.ovlStr.toFixed(2));
+    p.set("ovl_col", g.ovlCol.replace(/^#/, ""));
+    p.set("tonemap", g.tonemap);
+    p.set("inv_lut", g.invLut ? "1" : "0");
+    p.set("inv_lut_str", g.invLutStr.toFixed(2));
+    p.set("diag", String(g.diag));
   }
 
   function buildBlenderRenderUrl(modeOverride) {
@@ -409,59 +473,6 @@
       agx: agxOn ? "1" : "0",
       style: String(o.style),
       preset: String(o.preset),
-      ft_preset: String(o.ftPreset),
-      ft_skin: o.ftSkin ? "1" : "0",
-      ft_nmode: String(o.ftNMode),
-      ft_nblend: o.ftNBlend.toFixed(2),
-      ft_pitch: o.ftPitch.toFixed(2),
-      ft_smooth: o.ftSmooth ? "1" : "0",
-      ft_soft: o.ftSoft.toFixed(2),
-      ft_mouth: o.ftMouth.toFixed(2),
-      ft_sss: o.ftSss.toFixed(2),
-      ft_fshw: o.ftFshw.toFixed(2),
-      ft_omask: o.ftOmask ? "1" : "0",
-      out_proxy: state.guideOpts.outProxy ? "1" : "0",
-      out_ss: state.guideOpts.outSs ? "1" : "0",
-      out_px: state.guideOpts.outPx.toFixed(1),
-      out_far_scale: state.guideOpts.outFarScale.toFixed(2),
-      out_face_scale: state.guideOpts.outFaceScale.toFixed(2),
-      out_far_col: state.guideOpts.outFarCol.toFixed(2),
-      ft_fweight: state.guideOpts.ftFWeight ? "1" : "0",
-      ft_fw_falloff: state.guideOpts.ftFwFalloff.toFixed(1),
-      df_ink: state.guideOpts.dfInk ? "1" : "0",
-      df_near: state.guideOpts.dfNear.toFixed(2),
-      df_far: state.guideOpts.dfFar.toFixed(2),
-      df_str: state.guideOpts.dfStr.toFixed(2),
-      df_col: state.guideOpts.dfCol.replace(/^#/, ""),
-      ao_on: state.guideOpts.aoOn ? "1" : "0",
-      ao_pre: state.guideOpts.aoPre ? "1" : "0",
-      ao_str: state.guideOpts.aoStr.toFixed(2),
-      hair_gloss: state.guideOpts.hairGloss ? "1" : "0",
-      hg_mode: String(state.guideOpts.hgMode),
-      hg_step: state.guideOpts.hgStep ? "1" : "0",
-      hg_str: state.guideOpts.hgStr.toFixed(2),
-      hg_shift: state.guideOpts.hgShift.toFixed(2),
-      hg_exp: String(state.guideOpts.hgExp),
-      fx_glow: state.guideOpts.fxGlow ? "1" : "0",
-      fx_mode: String(state.guideOpts.fxMode),
-      fx_str: state.guideOpts.fxStr.toFixed(1),
-      fx_thresh: state.guideOpts.fxThresh.toFixed(2),
-      sh_lift: state.guideOpts.shLift.toFixed(2),
-      hi_guard: state.guideOpts.hiGuard ? "1" : "0",
-      ht_mode: String(state.guideOpts.htMode),
-      ht_pitch: String(state.guideOpts.htPitch),
-      ht_str: state.guideOpts.htStr.toFixed(2),
-      ht_lo: state.guideOpts.htLo.toFixed(2),
-      ht_hi: state.guideOpts.htHi.toFixed(2),
-      ovl_on: state.guideOpts.ovlOn ? "1" : "0",
-      ovl_rad: state.guideOpts.ovlRad.toFixed(1),
-      ovl_thr: state.guideOpts.ovlThr.toFixed(2),
-      ovl_str: state.guideOpts.ovlStr.toFixed(2),
-      ovl_col: state.guideOpts.ovlCol.replace(/^#/, ""),
-      tonemap: state.guideOpts.tonemap,
-      inv_lut: state.guideOpts.invLut ? "1" : "0",
-      inv_lut_str: state.guideOpts.invLutStr.toFixed(2),
-      diag: String(state.guideOpts.diag),
       fmt: o.fmt,
       q: "0.92",
       t: String(Date.now()),
@@ -502,6 +513,8 @@
     if (sharedBar) sharedBar.hidden = !anyAvail;
     const guidePanel = $("#cartoon-guide-panel");
     if (guidePanel) guidePanel.hidden = !anyAvail;
+    const topGizmos = $("#vp-top-gizmos");
+    if (topGizmos) topGizmos.hidden = !anyAvail;
     if (board) board.classList.toggle("single-col", !anyAvail);
     if (gSection) gSection.hidden = !state.godotLiveAvailable;
     if (bSection) bSection.hidden = !state.blenderLiveAvailable;
@@ -548,28 +561,49 @@
     $("#live-cam-lens").value = String(o.camLensScale);
     $("#out-cam-lens").textContent = `${o.camLensScale.toFixed(2)}×`;
 
+    const syncDial = (dialSel, handSel, outSel, deg) => {
+      const dial = $(dialSel);
+      if (dial) {
+        dial.setAttribute("aria-valuenow", String(deg));
+        dial.classList.toggle("is-rotated", Math.abs(deg) > 0.5);
+      }
+      const hand = $(handSel);
+      if (hand) hand.setAttribute("transform", `rotate(${deg} 12 12)`);
+      const out = $(outSel);
+      if (out) out.textContent = `${deg}°`;
+    };
+    syncDial("#gizmo-char-yaw", "#hand-char-yaw", "#out-gizmo-char-yaw", o.charYaw);
+    syncDial("#gizmo-light-yaw", "#hand-light-yaw", "#out-gizmo-light-yaw", o.keyYaw);
+    syncDial("#gizmo-cam-yaw", "#hand-cam-yaw", "#out-gizmo-cam-yaw", o.camYaw);
+    const blBtn = $("#toggle-backlight-btn");
+    if (blBtn) {
+      blBtn.classList.toggle("active", Boolean(o.backlightOn));
+      blBtn.setAttribute("aria-pressed", o.backlightOn ? "true" : "false");
+    }
+
+    $("#live-ft-preset-tabs")?.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.ftpreset) === o.ftPreset);
+    });
+    if ($("#live-ft-nmode")) $("#live-ft-nmode").value = String(o.ftNMode);
+    if ($("#live-ft-skin")) $("#live-ft-skin").checked = o.ftSkin;
+    if ($("#live-ft-smooth")) $("#live-ft-smooth").checked = o.ftSmooth;
+    if ($("#live-ft-omask")) $("#live-ft-omask").checked = o.ftOmask;
+    if ($("#live-ft-nblend")) $("#live-ft-nblend").value = String(o.ftNBlend);
+    if ($("#out-ft-nblend")) $("#out-ft-nblend").textContent = o.ftNBlend.toFixed(2);
+    if ($("#live-ft-pitch")) $("#live-ft-pitch").value = String(o.ftPitch);
+    if ($("#out-ft-pitch")) $("#out-ft-pitch").textContent = o.ftPitch.toFixed(2);
+    if ($("#live-ft-soft")) $("#live-ft-soft").value = String(o.ftSoft);
+    if ($("#out-ft-soft")) $("#out-ft-soft").textContent = o.ftSoft.toFixed(2);
+    if ($("#live-ft-mouth")) $("#live-ft-mouth").value = String(o.ftMouth);
+    if ($("#out-ft-mouth")) $("#out-ft-mouth").textContent = o.ftMouth.toFixed(2);
+    if ($("#live-ft-sss")) $("#live-ft-sss").value = String(o.ftSss);
+    if ($("#out-ft-sss")) $("#out-ft-sss").textContent = o.ftSss.toFixed(2);
+    if ($("#live-ft-fshw")) $("#live-ft-fshw").value = String(o.ftFshw);
+    if ($("#out-ft-fshw")) $("#out-ft-fshw").textContent = o.ftFshw.toFixed(2);
+
     if (state.godotLiveAvailable) {
-      $("#live-ft-preset-tabs")?.querySelectorAll("button").forEach((b) => {
-        b.classList.toggle("active", Number(b.dataset.ftpreset) === o.ftPreset);
-      });
       $("#live-style").value = String(o.style);
       $("#live-preset").value = String(o.preset);
-      $("#live-ft-nmode").value = String(o.ftNMode);
-      $("#live-ft-skin").checked = o.ftSkin;
-      $("#live-ft-smooth").checked = o.ftSmooth;
-      $("#live-ft-omask").checked = o.ftOmask;
-      $("#live-ft-nblend").value = String(o.ftNBlend);
-      $("#out-ft-nblend").textContent = o.ftNBlend.toFixed(2);
-      $("#live-ft-pitch").value = String(o.ftPitch);
-      $("#out-ft-pitch").textContent = o.ftPitch.toFixed(2);
-      $("#live-ft-soft").value = String(o.ftSoft);
-      $("#out-ft-soft").textContent = o.ftSoft.toFixed(2);
-      $("#live-ft-mouth").value = String(o.ftMouth);
-      $("#out-ft-mouth").textContent = o.ftMouth.toFixed(2);
-      $("#live-ft-sss").value = String(o.ftSss);
-      $("#out-ft-sss").textContent = o.ftSss.toFixed(2);
-      $("#live-ft-fshw").value = String(o.ftFshw);
-      $("#out-ft-fshw").textContent = o.ftFshw.toFixed(2);
       if (!state.liveBusy) {
         if (state.liveRenderOn) {
           setLiveStatus(state.liveLastMs != null ? `Godot · ${state.liveLastMs} ms · ${o.fmt.toUpperCase()}` : "Godot Live ON", "on");
@@ -1326,32 +1360,33 @@
     }
   }
 
+  function filteredChars() {
+    return (state.metrics?.characters || []).filter(
+      (c) => state.collection === "all" || c.collection === state.collection
+    );
+  }
+
   function renderThumbStrip() {
-    const list = filteredShots();
-    if (!list.some((x) => x.slug === state.slug && x.view === state.view) && list.length) {
+    const list = filteredChars();
+    if (!list.some((c) => c.slug === state.slug) && list.length) {
       state.slug = list[0].slug;
-      state.view = list[0].view;
     }
-    const dsKey = activeDatasetKey();
     const pipe = effectivePipeline();
     const combo = effectiveCombo();
     const mode = state.viewMode;
     $("#thumb-strip").innerHTML = list
-      .map((item) => {
-        const m = getMetric(dsKey, mode, item.slug, item.view);
-        const active = item.slug === state.slug && item.view === state.view;
-        const src = imgUrl("godot_after", pipe, combo, mode, item.slug, item.view);
-        return `<button type="button" class="thumb-btn${active ? " active" : ""}" data-slug="${esc(item.slug)}" data-view="${esc(item.view)}">
-          <img src="${esc(src)}" alt="${esc(item.slug)} ${esc(item.view)}" loading="lazy" />
-          <span class="tname">${esc(item.slug)}·${esc(item.view === "back" ? "B" : item.view === "face" ? "Fa" : "F")}</span>
-          <span class="tmae">${m ? m.fgMAE.toFixed(3) : ""}</span>
+      .map((c) => {
+        const active = c.slug === state.slug;
+        const src = imgUrl("godot_after", pipe, combo, mode, c.slug, "face");
+        return `<button type="button" class="thumb-btn${active ? " active" : ""}" data-slug="${esc(c.slug)}" title="${esc(c.display_name || c.slug)}">
+          <img src="${esc(src)}" alt="${esc(c.slug)} face" loading="lazy" />
+          <span class="tname">${esc(c.slug)}</span>
         </button>`;
       })
       .join("");
     $("#thumb-strip").querySelectorAll(".thumb-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.slug = btn.dataset.slug;
-        state.view = btn.dataset.view;
         refreshAll();
       });
     });
@@ -1360,12 +1395,11 @@
   }
 
   function stepShot(delta) {
-    const list = filteredShots();
+    const list = filteredChars();
     if (!list.length) return;
-    const idx = list.findIndex((x) => x.slug === state.slug && x.view === state.view);
+    const idx = list.findIndex((c) => c.slug === state.slug);
     const next = (idx + delta + list.length) % list.length;
     state.slug = list[next].slug;
-    state.view = list[next].view;
     refreshAll();
   }
 
@@ -1887,11 +1921,95 @@
       });
     }
 
-    // Godot-only controls
+    // Top-of-viewport rotary gizmos (charYaw, keyYaw, camYaw) & backlight toggle
+    const wrapYaw = (deg) => {
+      let d = Math.round(deg / 5) * 5;
+      while (d > 180) d -= 360;
+      while (d < -180) d += 360;
+      return d === -0 ? 0 : d;
+    };
+    const topGizmosEl = $("#vp-top-gizmos");
+    if (topGizmosEl) {
+      for (const evtName of ["pointerdown", "pointermove", "pointerup", "wheel", "dblclick", "click"]) {
+        topGizmosEl.addEventListener(evtName, (e) => e.stopPropagation());
+      }
+    }
+    document.querySelectorAll(".gizmo-dial[data-gizmo]").forEach((dial) => {
+      const key = dial.dataset.gizmo;
+      let dragging = false;
+      let startX = 0;
+      let startVal = 0;
+      dial.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dragging = true;
+        startX = e.clientX;
+        startVal = Number(state.liveOpts[key] || 0);
+        dial.classList.add("dragging");
+        dial.setPointerCapture(e.pointerId);
+      });
+      dial.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        e.stopPropagation();
+        const nextVal = wrapYaw(startVal + (e.clientX - startX) * 1.2);
+        if (nextVal !== state.liveOpts[key]) {
+          state.liveOpts[key] = nextVal;
+          triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+        }
+      });
+      const endDial = (e) => {
+        if (!dragging) return;
+        if (e) e.stopPropagation();
+        dragging = false;
+        dial.classList.remove("dragging");
+      };
+      dial.addEventListener("pointerup", endDial);
+      dial.addEventListener("pointercancel", endDial);
+      dial.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const step = e.deltaY < 0 ? 15 : -15;
+        state.liveOpts[key] = wrapYaw(Number(state.liveOpts[key] || 0) + step);
+        triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      }, { passive: false });
+      dial.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        state.liveOpts[key] = 0;
+        triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      });
+      dial.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          e.stopPropagation();
+          state.liveOpts[key] = wrapYaw(Number(state.liveOpts[key] || 0) + (e.key === "ArrowRight" ? 15 : -15));
+          triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+        } else if (e.key === "Home" || e.key === "0") {
+          e.preventDefault();
+          e.stopPropagation();
+          state.liveOpts[key] = 0;
+          triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+        }
+      });
+    });
+    $("#toggle-backlight-btn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.liveOpts.backlightOn = !state.liveOpts.backlightOn;
+      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+    });
+    $("#gizmo-reset-btn")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.liveOpts.charYaw = 0;
+      state.liveOpts.keyYaw = 0;
+      state.liveOpts.camYaw = 0;
+      state.liveOpts.backlightOn = true;
+      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+    });
+
+    // Shared Face Toon controls (BL+GD) + Godot-only style/preset
     $("#live-ft-preset-tabs")?.querySelectorAll("button").forEach((btn) =>
       btn.addEventListener("click", () => {
         applyLiveFtPreset(Number(btn.dataset.ftpreset));
-        triggerLiveOptionChange({ syncGodot: true, syncBlender: false });
+        triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
       })
     );
     $("#live-style")?.addEventListener("change", (e) => {
@@ -1905,7 +2023,7 @@
     $("#live-ft-nmode")?.addEventListener("change", (e) => {
       state.liveOpts.ftPreset = -1;
       state.liveOpts.ftNMode = Number(e.target.value);
-      triggerLiveOptionChange({ syncGodot: true, syncBlender: false });
+      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
     });
     const chkBindings = [
       ["#live-ft-skin", "ftSkin", true],
@@ -1916,7 +2034,7 @@
       $(sel)?.addEventListener("change", (e) => {
         if (customFt) state.liveOpts.ftPreset = -1;
         state.liveOpts[key] = e.target.checked;
-        triggerLiveOptionChange({ syncGodot: true, syncBlender: false });
+        triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
       });
     }
     const sliderBindings = [
@@ -1934,7 +2052,7 @@
         state.liveOpts[key] = val;
         const outEl = $(outSel);
         if (outEl) outEl.textContent = fmtFn(val);
-        triggerLiveOptionChange({ syncGodot: true, syncBlender: false });
+        triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
       });
     }
 
@@ -1958,7 +2076,7 @@
       })
     );
 
-    const cgChange = (syncBlender = false) => {
+    const cgChange = (syncBlender = true) => {
       state.guidePreset = "custom";
       triggerLiveOptionChange({ syncGodot: true, syncBlender });
     };

@@ -932,6 +932,9 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var eff_shadow_w := shadow_w if cast_shadow else 0.0
 	var key_yaw_deg := clampf(float(q.get("key_yaw_deg", 0.0)), -180.0, 180.0)
 	var key_pitch_deg := clampf(float(q.get("key_pitch_deg", 0.0)), -45.0, 45.0)
+	var char_yaw_deg := clampf(float(q.get("char_yaw_deg", 0.0)), -180.0, 180.0)
+	var cam_yaw_deg := clampf(float(q.get("cam_yaw_deg", 0.0)), -180.0, 180.0)
+	var backlight_on := str(q.get("backlight", "1")) != "0"
 	var ft_preset_q := int(q.get("ft_preset", 0))
 	var fmt := str(q.get("fmt", "webp")).to_lower()
 	var webp_q := clampf(float(q.get("q", 0.92)), 0.5, 1.0)
@@ -1027,6 +1030,8 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 		_bind_current_character(entry, req_style, eff_shadow_w, outline_scale)
 		_loaded_style = req_style
 
+	_model_root.rotation = Vector3(0.0, deg_to_rad(char_yaw_deg), 0.0)
+
 	# 3) Lighting, preset, toggles, exposure
 	_current_preset = req_preset
 	_key_enabled = key_on
@@ -1068,7 +1073,7 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var final_key_col := Vector3(base_key_col.x * tint.x, base_key_col.y * tint.y, base_key_col.z * tint.z)
 
 	var eff_key_energy := float(lighting.get("key_energy", 3.0)) * key_scale
-	var eff_fill_energy := float(lighting.get("fill_energy", 0.65)) * (fill_scale if fill_on else 0.0)
+	var eff_fill_energy := float(lighting.get("fill_energy", 0.65)) * (fill_scale if (fill_on and backlight_on) else 0.0)
 	var eff_world_scale := 0.86 * sky_scale
 
 	var base_lo := float(defaults.get("ramp_lo", 0.44))
@@ -1077,7 +1082,7 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var half := maxf(0.002, 0.5 * (base_hi - base_lo) * ramp_width_scale)
 	var eff_ramp_lo := clampf(mid - half, 0.0, 0.99)
 	var eff_ramp_hi := clampf(mid + half, eff_ramp_lo + 0.002, 1.0)
-	var eff_rim_strength := float(defaults.get("rim_strength", 0.14)) * rim_scale
+	var eff_rim_strength := (float(defaults.get("rim_strength", 0.14)) * rim_scale) if backlight_on else 0.0
 
 	var oc_arr: Array = defaults.get("outline_color", [0.09, 0.06, 0.08])
 	var base_out_col := Vector3(float(oc_arr[0]), float(oc_arr[1]), float(oc_arr[2])) if oc_arr.size() == 3 else Vector3(0.09, 0.06, 0.08)
@@ -1208,6 +1213,13 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	_current_view = view_name
 	var shot: Dictionary = shots[view_name]
 	_apply_camera_shot(shot)
+	if absf(cam_yaw_deg) > 0.01:
+		var cp_arr: Array = shot.get("cam_pos", [0.0, 0.8, 3.0])
+		var ct_arr: Array = shot.get("cam_target", [0.0, 0.8, 0.0])
+		var cpos := Vector3(float(cp_arr[0]), float(cp_arr[1]), float(cp_arr[2]))
+		var ctgt := Vector3(float(ct_arr[0]), float(ct_arr[1]), float(ct_arr[2]))
+		var orbit_pos := ctgt + (cpos - ctgt).rotated(Vector3.UP, deg_to_rad(cam_yaw_deg))
+		_camera.look_at_from_position(orbit_pos, ctgt, Vector3.UP)
 	if absf(cam_lens_scale - 1.0) > 0.0001:
 		var sw := float(shot.get("width", 900))
 		var sh := float(shot.get("height", 900))

@@ -611,6 +611,114 @@ kbd {
 .stage-wrap {
   position: relative;
 }
+.vp-top-gizmos {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 999px;
+  background: rgba(11, 14, 20, 0.80);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  max-width: calc(100% - 20px);
+}
+.vp-top-gizmos[hidden] { display: none; }
+.gizmo-dial {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(25, 32, 46, 0.62);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: ew-resize;
+  user-select: none;
+  touch-action: none;
+  white-space: nowrap;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+.gizmo-dial:hover,
+.gizmo-dial.dragging {
+  color: var(--text);
+  border-color: rgba(57, 208, 168, 0.58);
+  background: rgba(57, 208, 168, 0.14);
+}
+.gizmo-dial.is-rotated {
+  color: var(--accent);
+  border-color: rgba(57, 208, 168, 0.45);
+}
+.gizmo-dial.gizmo-light:hover,
+.gizmo-dial.gizmo-light.dragging,
+.gizmo-dial.gizmo-light.is-rotated {
+  color: var(--warn);
+  border-color: rgba(245, 185, 81, 0.52);
+  background: rgba(245, 185, 81, 0.13);
+}
+.gizmo-dial.gizmo-cam:hover,
+.gizmo-dial.gizmo-cam.dragging,
+.gizmo-dial.gizmo-cam.is-rotated {
+  color: var(--blue);
+  border-color: rgba(106, 169, 255, 0.52);
+  background: rgba(106, 169, 255, 0.13);
+}
+.gizmo-svg {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  display: block;
+}
+.gizmo-val {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10.5px;
+  min-width: 28px;
+  text-align: right;
+}
+.gizmo-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 2px;
+}
+.gizmo-icon-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(25, 32, 46, 0.65);
+  color: var(--muted);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.gizmo-icon-btn svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+.gizmo-icon-btn:hover {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+#toggle-backlight-btn.active {
+  color: var(--warn);
+  border-color: rgba(245, 185, 81, 0.62);
+  background: rgba(245, 185, 81, 0.18);
+  box-shadow: 0 0 10px rgba(245, 185, 81, 0.25);
+}
+#toggle-backlight-btn .bl-slash { display: block; }
+#toggle-backlight-btn.active .bl-slash { display: none; }
+
 .vp-overlay-toggle {
   position: absolute;
   bottom: 18px;
@@ -823,10 +931,26 @@ kbd {
 }
 .selector-sidebar .thumb-btn {
   width: 100%;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  border-radius: 8px;
 }
 .selector-sidebar .thumb-btn img {
   width: 100%;
-  height: 64px;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  border-radius: 0;
+  object-fit: cover;
+  object-position: center center;
+  display: block;
+}
+.selector-sidebar .thumb-btn span.tname {
+  padding: 3px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: rgba(11, 14, 20, 0.72);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 /* Vertical viewport resize handle */
@@ -1484,9 +1608,14 @@ tbody tr.selected { background: var(--accent-dim); }
     max-height: none;
   }
   .selector-sidebar .thumb-btn {
-    width: 78px;
+    width: 92px;
     flex: 0 0 auto;
   }
+}
+@media (max-width: 720px) {
+  .gizmo-label { display: none; }
+  .gizmo-dial { padding: 2px 5px 2px 3px; gap: 3px; }
+  .gizmo-val { min-width: 24px; font-size: 10px; }
 }
 @media (max-width: 680px) {
   .guide-cards-grid { grid-template-columns: 1fr; }
