@@ -168,8 +168,8 @@
       charYaw: 0,
       camYaw: 0,
       backlight: 1.0,
-      ftPreset: 0,
-      ...FT_PRESETS[0],
+      ftPreset: 1,
+      ...FT_PRESETS[1],
       fmt: "webp",
     };
   }
@@ -185,6 +185,20 @@
   }
 
   const state = {
+    compareMode: "engine",
+    abEngine: "godot",
+    abInitialized: false,
+    ab: { a: null, b: null },
+    abBusy: false,
+    abDirtyA: false,
+    abDirtyB: false,
+    abRenderToken: 0,
+    abBlobUrlA: null,
+    abBlobUrlB: null,
+    abQuadBlobUrlsA: {},
+    abQuadBlobUrlsB: {},
+    abLastMsA: null,
+    abLastMsB: null,
     liveMode: false,
     godotLiveAvailable: false,
     liveRenderOn: false,
@@ -192,7 +206,7 @@
     blenderLiveOn: false,
     liveOpts: defaultLiveOpts(),
     guideOpts: defaultGuideOpts(),
-    guidePreset: "off",
+    guidePreset: "",
     guidePillar: "all",
     blenderOpts: defaultBlenderOpts(),
     liveBusy: false,
@@ -222,10 +236,11 @@
     vpHeight: (() => {
       try {
         const saved = Number(localStorage.getItem("mmd_vp_height"));
-        return Number.isFinite(saved) && saved >= 260 && saved <= 960 ? Math.round(saved) : 520;
+        if (Number.isFinite(saved) && saved >= 240 && saved <= 960) return Math.round(saved);
       } catch {
-        return 520;
+        // Ignore storage errors in private contexts.
       }
+      return Math.min(500, Math.max(280, Math.round(window.innerHeight * 0.48)));
     })(),
     sidebarCollapsed: (() => {
       try {
@@ -307,9 +322,47 @@
     return effectivePipeline();
   }
 
-  function countActiveGuideFeatures() {
-    const g = state.guideOpts;
-    const o = state.liveOpts;
+  function createDefaultSlot() {
+    return {
+      liveOpts: defaultLiveOpts(),
+      guideOpts: defaultGuideOpts(),
+      guidePreset: "",
+      blenderOpts: defaultBlenderOpts(),
+      pipeline: "raw",
+      keyOn: true,
+      skyOn: true,
+    };
+  }
+
+  function cloneSlot(src) {
+    return {
+      liveOpts: { ...src.liveOpts },
+      guideOpts: { ...src.guideOpts },
+      guidePreset: src.guidePreset || "",
+      blenderOpts: { ...src.blenderOpts },
+      pipeline: src.pipeline || "raw",
+      keyOn: src.keyOn !== false,
+      skyOn: src.skyOn !== false,
+    };
+  }
+
+  function ensureAbSlots() {
+    if (state.abInitialized && state.ab.a && state.ab.b) return;
+    const base = {
+      liveOpts: { ...state.liveOpts },
+      guideOpts: { ...state.guideOpts },
+      guidePreset: state.guidePreset || "",
+      blenderOpts: { ...state.blenderOpts },
+      pipeline: state.pipeline,
+      keyOn: state.keyOn,
+      skyOn: state.skyOn,
+    };
+    state.ab.a = cloneSlot(base);
+    state.ab.b = cloneSlot(base);
+    state.abInitialized = true;
+  }
+
+  function countActiveGuideFeatures(o = state.liveOpts, g = state.guideOpts) {
     let n = 0;
     if (g.outProxy) n++;
     if (o.ftPreset > 0 || o.ftNMode > 0 || o.ftSkin || o.ftSmooth || o.ftOmask || o.ftMouth > 0 || o.ftSss > 0 || g.ftFWeight) n++;
@@ -347,8 +400,31 @@
     return `Blender LIVE · ${pipeTxt}${cgTag} · ${bo.samples}spp (${rightCombo()})`;
   }
 
-  function appendSharedParams(p) {
-    const o = state.liveOpts;
+  function abLabelText(slotKey) {
+    ensureAbSlots();
+    const slot = state.ab[slotKey];
+    const tag = slotKey.toUpperCase();
+    const eng = state.abEngine === "blender" ? "Blender" : "Godot";
+    const o = slot.liveOpts;
+    const g = slot.guideOpts;
+    const bo = slot.blenderOpts;
+    const combo = state.viewMode === "albedo" ? "k1_s1" : `k${slot.keyOn ? 1 : 0}_s${slot.skyOn ? 1 : 0}`;
+    const pipeTxt = g.tonemap !== "auto"
+      ? g.tonemap.toUpperCase()
+      : (state.abEngine === "blender"
+        ? (bo.look === "auto" ? (slot.pipeline === "agx" ? "AgX" : "Raw") : bo.look)
+        : (slot.pipeline === "agx" ? "AgX" : "Raw"));
+    const cgCount = countActiveGuideFeatures(o, g);
+    const cgTag = cgCount > 0 ? ` · CG${cgCount}` : "";
+    const ft = o.ftPreset >= 0 ? `FT${o.ftPreset}` : "FT*";
+    const detail = state.abEngine === "blender"
+      ? `${pipeTxt}${cgTag} · ${bo.samples}spp (${combo})`
+      : `${STYLE_LABELS[o.style] || "Parity"} · ${ft}${cgTag} · ${pipeTxt} (${combo})`;
+    const ms = slotKey === "a" ? state.abLastMsA : state.abLastMsB;
+    return `${tag} · ${eng} · ${detail}${ms != null ? ` · ${ms}ms` : ""}`;
+  }
+
+  function appendSharedParams(p, o = state.liveOpts, g = state.guideOpts) {
     p.set("cast_shadow", o.castShadow ? "1" : "0");
     p.set("key_scale", o.keyScale.toFixed(2));
     p.set("key_temp", o.keyTemp.toFixed(2));
@@ -380,7 +456,6 @@
     p.set("ft_sss", o.ftSss.toFixed(2));
     p.set("ft_fshw", o.ftFshw.toFixed(2));
     p.set("ft_omask", o.ftOmask ? "1" : "0");
-    const g = state.guideOpts;
     p.set("out_proxy", g.outProxy ? "1" : "0");
     p.set("out_ss", g.outSs ? "1" : "0");
     p.set("out_px", g.outPx.toFixed(1));
@@ -431,13 +506,17 @@
     p.set("diag", String(g.diag));
   }
 
-  function buildBlenderRenderUrl(modeOverride) {
-    const o = state.liveOpts;
-    const bo = state.blenderOpts;
+  function buildBlenderRenderUrl(modeOverride, slot = null) {
+    const o = slot ? slot.liveOpts : state.liveOpts;
+    const bo = slot ? slot.blenderOpts : state.blenderOpts;
+    const g = slot ? slot.guideOpts : state.guideOpts;
     const m = modeOverride || state.viewMode;
-    const keyOn = m === "albedo" ? true : state.keyOn;
-    const skyOn = m === "albedo" ? true : state.skyOn;
-    const agxOn = m === "albedo" ? false : state.pipeline === "agx";
+    const keyFlag = slot ? slot.keyOn : state.keyOn;
+    const skyFlag = slot ? slot.skyOn : state.skyOn;
+    const pipe = slot ? slot.pipeline : state.pipeline;
+    const keyOn = m === "albedo" ? true : keyFlag;
+    const skyOn = m === "albedo" ? true : skyFlag;
+    const agxOn = m === "albedo" ? false : pipe === "agx";
     const p = new URLSearchParams({
       slug: state.slug,
       view: state.view,
@@ -450,20 +529,24 @@
       bl_jitter: bo.jitter ? "1" : "0",
       bl_sun_angle: bo.sunAngle.toFixed(1),
       bl_sfilter: bo.shadowFilter.toFixed(1),
-      fmt: o.fmt,
+      fmt: state.liveOpts.fmt,
       q: "0.92",
       t: String(Date.now()),
     });
-    appendSharedParams(p);
+    appendSharedParams(p, o, g);
     return `api/blender/render?${p.toString()}`;
   }
 
-  function buildLiveRenderUrl(modeOverride) {
-    const o = state.liveOpts;
+  function buildLiveRenderUrl(modeOverride, slot = null) {
+    const o = slot ? slot.liveOpts : state.liveOpts;
+    const g = slot ? slot.guideOpts : state.guideOpts;
     const m = modeOverride || state.viewMode;
-    const keyOn = m === "albedo" ? true : state.keyOn;
-    const skyOn = m === "albedo" ? true : state.skyOn;
-    const agxOn = m === "albedo" ? false : state.pipeline === "agx";
+    const keyFlag = slot ? slot.keyOn : state.keyOn;
+    const skyFlag = slot ? slot.skyOn : state.skyOn;
+    const pipe = slot ? slot.pipeline : state.pipeline;
+    const keyOn = m === "albedo" ? true : keyFlag;
+    const skyOn = m === "albedo" ? true : skyFlag;
+    const agxOn = m === "albedo" ? false : pipe === "agx";
     const p = new URLSearchParams({
       slug: state.slug,
       view: state.view,
@@ -473,12 +556,20 @@
       agx: agxOn ? "1" : "0",
       style: String(o.style),
       preset: String(o.preset),
-      fmt: o.fmt,
+      fmt: state.liveOpts.fmt,
       q: "0.92",
       t: String(Date.now()),
     });
-    appendSharedParams(p);
+    appendSharedParams(p, o, g);
     return `api/godot/render?${p.toString()}`;
+  }
+
+  function buildAbRenderUrl(slotKey, modeOverride) {
+    ensureAbSlots();
+    const slot = state.ab[slotKey];
+    return state.abEngine === "blender"
+      ? buildBlenderRenderUrl(modeOverride, slot)
+      : buildLiveRenderUrl(modeOverride, slot);
   }
 
   function setLiveStatus(text, cls = "") {
@@ -509,10 +600,21 @@
     const gBtn = $("#toggle-live-render");
     const bBtn = $("#toggle-blender-live");
 
-    if (enginePanel) enginePanel.hidden = !anyAvail;
+    const isAb = state.compareMode === "ab";
+    const engCommon = $("#engine-common-card");
+    const abCommon = $("#ab-common-card");
+    const abEngines = $("#ab-engines-card");
+    const abGuide = $("#ab-guide-panel");
+    const abModeBar = $("#ab-mode-bar");
+    if (abModeBar) abModeBar.hidden = !isAb;
+    if (engCommon) engCommon.hidden = isAb;
+    if (abCommon) abCommon.hidden = !isAb;
+    if (enginePanel) enginePanel.hidden = isAb || !anyAvail;
+    if (abEngines) abEngines.hidden = !isAb || !anyAvail;
     if (sharedBar) sharedBar.hidden = !anyAvail;
     const guidePanel = $("#cartoon-guide-panel");
-    if (guidePanel) guidePanel.hidden = !anyAvail;
+    if (guidePanel) guidePanel.hidden = isAb || !anyAvail;
+    if (abGuide) abGuide.hidden = !isAb || !anyAvail;
     const topGizmos = $("#vp-top-gizmos");
     if (topGizmos) topGizmos.hidden = !anyAvail;
     if (board) board.classList.toggle("single-col", !anyAvail);
@@ -572,14 +674,15 @@
       const out = $(outSel);
       if (out) out.textContent = `${deg}°`;
     };
-    syncDial("#gizmo-char-yaw", "#hand-char-yaw", "#out-gizmo-char-yaw", o.charYaw);
-    syncDial("#gizmo-light-yaw", "#hand-light-yaw", "#out-gizmo-light-yaw", o.keyYaw);
-    syncDial("#gizmo-cam-yaw", "#hand-cam-yaw", "#out-gizmo-cam-yaw", o.camYaw);
+    const gzOpts = (state.compareMode === "ab" && state.ab.a) ? state.ab.a.liveOpts : o;
+    syncDial("#gizmo-char-yaw", "#hand-char-yaw", "#out-gizmo-char-yaw", gzOpts.charYaw);
+    syncDial("#gizmo-light-yaw", "#hand-light-yaw", "#out-gizmo-light-yaw", gzOpts.keyYaw);
+    syncDial("#gizmo-cam-yaw", "#hand-cam-yaw", "#out-gizmo-cam-yaw", gzOpts.camYaw);
     const blWrap = $("#gizmo-backlight");
     const blSlider = $("#gizmo-backlight-slider");
     const blIcon = $("#gizmo-backlight-icon");
     const blOut = $("#out-gizmo-backlight");
-    const blVal = Number(o.backlight);
+    const blVal = Number(gzOpts.backlight);
     if (blWrap) {
       blWrap.classList.toggle("is-off", blVal <= 0.001);
       blWrap.classList.toggle("is-boosted", blVal > 1.05);
@@ -772,7 +875,13 @@
       pane.hidden = pane.dataset.ltabPane !== state.lowerTab;
     });
     const cnt = $("#tab-guide-count");
-    if (cnt) cnt.textContent = String(countActiveGuideFeatures());
+    if (cnt) {
+      if (state.compareMode === "ab" && state.ab.a && state.ab.b) {
+        cnt.textContent = `${countActiveGuideFeatures(state.ab.a.liveOpts, state.ab.a.guideOpts)}/${countActiveGuideFeatures(state.ab.b.liveOpts, state.ab.b.guideOpts)}`;
+      } else {
+        cnt.textContent = String(countActiveGuideFeatures());
+      }
+    }
   }
 
   function applySidebarState(collapsed) {
@@ -791,17 +900,20 @@
     }
   }
 
-  function applyViewportHeight(px) {
-    const h = Math.max(260, Math.min(960, Math.round(Number(px) || 520)));
+  function applyViewportHeight(px, { persist = true } = {}) {
+    const maxVpH = window.innerWidth > 820 ? Math.max(240, Math.min(960, window.innerHeight - 230)) : 960;
+    const h = Math.max(240, Math.min(maxVpH, Math.round(Number(px) || 480)));
     state.vpHeight = h;
     const layout = $("#workspace-layout");
     if (layout) layout.style.setProperty("--vp-height", `${h}px`);
     const out = $("#vp-resize-readout");
     if (out) out.textContent = `${h}px`;
-    try {
-      localStorage.setItem("mmd_vp_height", String(h));
-    } catch {
-      // Ignore storage errors in private contexts.
+    if (persist) {
+      try {
+        localStorage.setItem("mmd_vp_height", String(h));
+      } catch {
+        // Ignore storage errors in private contexts.
+      }
     }
     if (state.zoom > 1.01) {
       const frame = document.querySelector(".viewport-frame");
@@ -1000,6 +1112,117 @@
     }
   }
 
+  async function requestLiveAbRender({ a = false, b = false } = {}) {
+    if (state.compareMode !== "ab") return;
+    const engAvail = state.abEngine === "blender" ? state.blenderLiveAvailable : state.godotLiveAvailable;
+    if (!engAvail) return;
+    ensureAbSlots();
+    if (a) state.abDirtyA = true;
+    if (b) state.abDirtyB = true;
+    if (state.abBusy) return;
+    state.abBusy = true;
+    try {
+      while (state.compareMode === "ab" && (state.abDirtyA || state.abDirtyB)) {
+        for (const slotKey of ["a", "b"]) {
+          const isDirty = slotKey === "a" ? state.abDirtyA : state.abDirtyB;
+          if (!isDirty || state.compareMode !== "ab") continue;
+          if (slotKey === "a") state.abDirtyA = false;
+          else state.abDirtyB = false;
+          const token = state.abRenderToken;
+          const labelEls = document.querySelectorAll(`[data-live-ab-label="${slotKey}"]`);
+          const metaIds = [`#ab-meta-common-${slotKey}`, `#ab-meta-engines-${slotKey}`, `#ab-meta-guide-${slotKey}`];
+          metaIds.forEach((id) => {
+            const el = $(id);
+            if (el) el.textContent = "Rendering…";
+          });
+          try {
+            if (state.cmpMode === "quad") {
+              let lastMs = 0;
+              const quadMap = slotKey === "a" ? state.abQuadBlobUrlsA : state.abQuadBlobUrlsB;
+              for (const m of VIEW_MODES) {
+                if (state.compareMode !== "ab" || token !== state.abRenderToken) break;
+                if (slotKey === "a" ? state.abDirtyA : state.abDirtyB) break;
+                const t0 = performance.now();
+                const res = await fetch(buildAbRenderUrl(slotKey, m), { cache: "no-store" });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const xMs = Number(res.headers.get("X-Render-Ms"));
+                const blob = await res.blob();
+                lastMs = Number.isFinite(xMs) && xMs > 0 ? xMs : Math.round(performance.now() - t0);
+                const blobUrl = URL.createObjectURL(blob);
+                if (state.compareMode !== "ab" || token !== state.abRenderToken) {
+                  revokeBlobUrl(blobUrl);
+                  break;
+                }
+                const prev = quadMap[m];
+                quadMap[m] = blobUrl;
+                document.querySelectorAll(`[data-live-ab-mode="${slotKey}:${m}"]`).forEach((img) => {
+                  img.src = blobUrl;
+                });
+                document.querySelectorAll(`.quad-cell[data-qmode="${m}"] .viewport-frame`).forEach((vp) => {
+                  if (slotKey === "a") vp.dataset.ql = blobUrl;
+                  else vp.dataset.qr = blobUrl;
+                });
+                if (m === state.viewMode) {
+                  if (slotKey === "a") state.currentLeftUrl = blobUrl;
+                  else state.currentRightUrl = blobUrl;
+                }
+                loadPixels(blobUrl).catch(() => {});
+                if (prev && prev !== blobUrl) revokeBlobUrl(prev);
+              }
+              if (slotKey === "a") state.abLastMsA = lastMs;
+              else state.abLastMsB = lastMs;
+            } else {
+              const t0 = performance.now();
+              const res = await fetch(buildAbRenderUrl(slotKey, state.viewMode), { cache: "no-store" });
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              const xMs = Number(res.headers.get("X-Render-Ms"));
+              const blob = await res.blob();
+              const renderMs = Number.isFinite(xMs) && xMs > 0 ? xMs : Math.round(performance.now() - t0);
+              const blobUrl = URL.createObjectURL(blob);
+              if (state.compareMode !== "ab" || token !== state.abRenderToken) {
+                revokeBlobUrl(blobUrl);
+                continue;
+              }
+              const prev = slotKey === "a" ? state.abBlobUrlA : state.abBlobUrlB;
+              if (slotKey === "a") {
+                state.abBlobUrlA = blobUrl;
+                state.currentLeftUrl = blobUrl;
+                state.abLastMsA = renderMs;
+              } else {
+                state.abBlobUrlB = blobUrl;
+                state.currentRightUrl = blobUrl;
+                state.abLastMsB = renderMs;
+              }
+              document.querySelectorAll(`[data-live-ab="${slotKey}"]`).forEach((img) => {
+                img.src = blobUrl;
+              });
+              if (state.cmpMode === "diff") {
+                await drawDiffCanvas();
+              } else {
+                loadPixels(blobUrl).catch(() => {});
+              }
+              if (prev && prev !== blobUrl) revokeBlobUrl(prev);
+            }
+            const lbl = abLabelText(slotKey);
+            labelEls.forEach((el) => { el.textContent = lbl; });
+            const ms = slotKey === "a" ? state.abLastMsA : state.abLastMsB;
+            metaIds.forEach((id) => {
+              const el = $(id);
+              if (el) el.textContent = `${state.abEngine === "blender" ? "BL" : "GD"} · ${ms ?? 0}ms`;
+            });
+          } catch (err) {
+            metaIds.forEach((id) => {
+              const el = $(id);
+              if (el) el.textContent = `오류: ${err.message}`;
+            });
+          }
+        }
+      }
+    } finally {
+      state.abBusy = false;
+    }
+  }
+
   function activeDatasetKey() {
     if (state.pair === "b_before") return "raw_before_k1_s1";
     if (state.pair === "bef_after") return "before_vs_after_k1_s1";
@@ -1138,6 +1361,12 @@
     kBtn.classList.toggle("active", lightsLocked ? true : state.keyOn);
     sBtn.classList.toggle("active", lightsLocked ? true : state.skyOn);
 
+    const isAb = state.compareMode === "ab";
+    const anyAvail = state.godotLiveAvailable || state.blenderLiveAvailable;
+    $("#vp-compare-mode-toggle")?.querySelectorAll("button").forEach((b) => {
+      b.disabled = b.dataset.vpMode === "ab" && !anyAvail;
+      b.classList.toggle("active", b.dataset.vpMode === state.compareMode);
+    });
     $("#pipeline-tabs").querySelectorAll("button").forEach((b) => {
       const dis = !anyLiveOn() && (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face");
       b.disabled = dis && b.dataset.pipeline === "agx";
@@ -1145,15 +1374,18 @@
     });
     $("#pair-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.pair === state.pair));
     $("#viewmode-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.viewmode === state.viewMode));
-    $("#cmpmode-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", state.pair !== "3way" && b.dataset.cmpmode === state.cmpMode));
-    $("#vp-overlay-toggle")?.querySelectorAll("button").forEach((b) => b.classList.toggle("active", state.pair !== "3way" && b.dataset.vpCmp === state.cmpMode));
+    $("#ab-viewmode-tabs")?.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.viewmode === state.viewMode));
+    $("#cmpmode-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", (isAb || state.pair !== "3way") && b.dataset.cmpmode === state.cmpMode));
+    $("#ab-cmpmode-tabs")?.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.cmpmode === state.cmpMode));
+    $("#vp-overlay-toggle")?.querySelectorAll("button").forEach((b) => b.classList.toggle("active", (isAb || state.pair !== "3way") && b.dataset.vpCmp === state.cmpMode));
     $("#view-tabs").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.view === state.view));
     $("#collection-filters").querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.col === state.collection));
     $("#zoom-readout").textContent = `${state.zoom.toFixed(1)}×`;
     syncLiveUi();
+    syncAbUi();
 
     const sub = $("#sub-toolbar");
-    if (state.pair !== "3way" && state.cmpMode === "diff") {
+    if ((isAb || state.pair !== "3way") && state.cmpMode === "diff") {
       sub.hidden = false;
       sub.innerHTML = `
         <strong>Diff 배율:</strong>
@@ -1177,7 +1409,7 @@
           drawDiffCanvas();
         })
       );
-    } else if (state.pair !== "3way" && state.cmpMode === "blink") {
+    } else if ((isAb || state.pair !== "3way") && state.cmpMode === "blink") {
       sub.hidden = false;
       sub.innerHTML = `
         <button type="button" class="toggle-btn${state.blinkAuto ? " active" : ""}" id="blink-auto-btn">${state.blinkAuto ? "자동 깜빡임 ON (600ms)" : "자동 깜빡임 일시정지"}</button>
@@ -1348,9 +1580,13 @@
     const showRight = state.spaceHold ? !state.blinkShowRight : state.blinkShowRight;
     ov.style.opacity = showRight ? "0" : "1";
     if (lbl) {
-      const [lSide, , lLblRaw, rLbl] = pairSides();
-      const lLbl = (state.blenderLiveOn && lSide === "blender") ? blenderLabelText() : lLblRaw;
-      lbl.textContent = showRight ? (state.liveRenderOn ? liveLabelText() : rLbl) : lLbl;
+      if (state.compareMode === "ab") {
+        lbl.textContent = showRight ? abLabelText("b") : abLabelText("a");
+      } else {
+        const [lSide, , lLblRaw, rLbl] = pairSides();
+        const lLbl = (state.blenderLiveOn && lSide === "blender") ? blenderLabelText() : lLblRaw;
+        lbl.textContent = showRight ? (state.liveRenderOn ? liveLabelText() : rLbl) : lLbl;
+      }
     }
   }
 
@@ -1359,7 +1595,7 @@
       clearInterval(state.blinkTimer);
       state.blinkTimer = null;
     }
-    if (state.pair !== "3way" && state.cmpMode === "blink" && state.blinkAuto) {
+    if ((state.compareMode === "ab" || state.pair !== "3way") && state.cmpMode === "blink" && state.blinkAuto) {
       state.blinkTimer = setInterval(() => {
         state.blinkShowRight = !state.blinkShowRight;
         updateBlinkFrame();
@@ -1420,22 +1656,29 @@
     const pipe = effectivePipeline();
     const combo = effectiveCombo();
     const dsKey = activeDatasetKey();
+    const isAb = state.compareMode === "ab";
     const [lSide, rSide, lLblRaw, rLblRaw] = pairSides();
-    const blLeftActive = state.blenderLiveOn && lSide === "blender";
-    const lLbl = blLeftActive ? blenderLabelText() : lLblRaw;
-    const rLbl = state.liveRenderOn ? liveLabelText() : rLblRaw;
+    const blLeftActive = !isAb && state.blenderLiveOn && lSide === "blender";
+    const lLbl = isAb ? abLabelText("a") : (blLeftActive ? blenderLabelText() : lLblRaw);
+    const rLbl = isAb ? abLabelText("b") : (state.liveRenderOn ? liveLabelText() : rLblRaw);
     const lPipe = leftPipelineFor(lSide);
     const lCombo = leftComboFor(lSide);
 
-    state.currentLeftUrl = imgUrl(lSide, lPipe, lCombo, state.viewMode, ch.slug, v);
-    state.currentRightUrl = imgUrl(rSide, pipe, combo, state.viewMode, ch.slug, v);
+    const staticFallback = imgUrl(state.abEngine === "blender" ? "blender" : "godot_after", pipe, combo, state.viewMode, ch.slug, v);
+    state.currentLeftUrl = isAb ? (state.abBlobUrlA || staticFallback) : imgUrl(lSide, lPipe, lCombo, state.viewMode, ch.slug, v);
+    state.currentRightUrl = isAb ? (state.abBlobUrlB || staticFallback) : imgUrl(rSide, pipe, combo, state.viewMode, ch.slug, v);
 
     const liveTags = [state.blenderLiveOn && isBlenderLeftPair() ? "BL" : "", state.liveRenderOn ? "GD" : ""].filter(Boolean).join("+");
     const subEl = $("#stage-subtitle");
     if (subEl) subEl.textContent = `${ch.display_name} · ${v.toUpperCase()} (${shot.width}×${shot.height}, FOV ${shot.fov_v_deg.toFixed(1)}°) · ${VIEW_MODE_LABELS[state.viewMode]} · ${(anyLiveOn() ? rightPipeline() : pipe).toUpperCase()} / ${anyLiveOn() ? rightCombo() : combo}${liveTags ? ` · LIVE ${liveTags}` : ""}`;
 
+    const lImgAttr = isAb ? 'data-live-ab="a"' : (lSide === "blender" ? 'data-live-blender="1"' : "");
+    const rImgAttr = isAb ? 'data-live-ab="b"' : 'data-live-godot="1"';
+    const lLblAttr = isAb ? 'class="vp-lbl-a" data-live-ab-label="a"' : (lSide === "blender" ? 'data-live-blender-label="1"' : "");
+    const rLblAttr = isAb ? 'class="vp-lbl-b" data-live-ab-label="b"' : 'data-live-label="1"';
+
     const body = $("#stage-body");
-    if (state.pair === "3way") {
+    if (!isAb && state.pair === "3way") {
       const mUrl = await probeMarmosetSlot(ch.slug, v);
       if (seq !== state.stageRenderSeq) return;
       const bUrl = imgUrl("blender", leftPipelineFor("blender"), leftComboFor("blender"), state.viewMode, ch.slug, v);
@@ -1457,23 +1700,23 @@
       Promise.all([loadPixels(bUrl), loadPixels(gUrl)]).catch(() => {});
     } else if (state.cmpMode === "curtain") {
       body.innerHTML = `<div class="viewport-frame ${ratioCls}" id="curtain-vp">
-        <div class="zoom-layer"><img data-live-godot="1" src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div>
+        <div class="zoom-layer"><img ${rImgAttr} src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div>
         <div class="curtain-overlay" style="clip-path: inset(0 ${100 - state.splitPct}% 0 0);">
-          <div class="zoom-layer"><img ${lSide === "blender" ? 'data-live-blender="1"' : ""} src="${esc(state.currentLeftUrl)}" alt="${esc(lLbl)}" /></div>
+          <div class="zoom-layer"><img ${lImgAttr} src="${esc(state.currentLeftUrl)}" alt="${esc(lLbl)}" /></div>
         </div>
         <div class="curtain-handle" style="left:${state.splitPct}%;"></div>
-        <div class="vp-labels"><span ${lSide === "blender" ? 'data-live-blender-label="1"' : ""}>${esc(lLbl)}</span><span data-live-label="1">${esc(rLbl)}</span></div>
+        <div class="vp-labels"><span ${lLblAttr}>${esc(lLbl)}</span><span ${rLblAttr}>${esc(rLbl)}</span></div>
       </div>`;
       applyZoomTransform();
       wireViewportInteractions($("#curtain-vp"), { isCurtain: true });
       Promise.all([loadPixels(state.currentLeftUrl), loadPixels(state.currentRightUrl)]).catch(() => {});
     } else if (state.cmpMode === "side") {
       body.innerHTML = `<div class="side-grid">
-        <div class="side-pane"><header><span ${lSide === "blender" ? 'data-live-blender-label="1"' : ""}>${esc(lLbl)}</span><span>${esc(VIEW_MODE_LABELS[state.viewMode])}</span></header>
-          <div class="viewport-frame ${ratioCls}" id="side-l"><div class="zoom-layer"><img ${lSide === "blender" ? 'data-live-blender="1"' : ""} src="${esc(state.currentLeftUrl)}" alt="${esc(lLbl)}" /></div></div>
+        <div class="side-pane"><header><span ${lLblAttr}>${esc(lLbl)}</span><span>${esc(VIEW_MODE_LABELS[state.viewMode])}</span></header>
+          <div class="viewport-frame ${ratioCls}" id="side-l"><div class="zoom-layer"><img ${lImgAttr} src="${esc(state.currentLeftUrl)}" alt="${esc(lLbl)}" /></div></div>
         </div>
-        <div class="side-pane"><header><span data-live-label="1">${esc(rLbl)}</span><span>${esc(state.liveRenderOn ? rightCombo() : combo)}</span></header>
-          <div class="viewport-frame ${ratioCls}" id="side-r"><div class="zoom-layer"><img data-live-godot="1" src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div></div>
+        <div class="side-pane"><header><span ${rLblAttr}>${esc(rLbl)}</span><span>${esc(isAb ? state.abEngine.toUpperCase() : (state.liveRenderOn ? rightCombo() : combo))}</span></header>
+          <div class="viewport-frame ${ratioCls}" id="side-r"><div class="zoom-layer"><img ${rImgAttr} src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div></div>
         </div>
       </div>`;
       applyZoomTransform();
@@ -1482,8 +1725,8 @@
       Promise.all([loadPixels(state.currentLeftUrl), loadPixels(state.currentRightUrl)]).catch(() => {});
     } else if (state.cmpMode === "blink") {
       body.innerHTML = `<div class="viewport-frame ${ratioCls}" id="blink-vp">
-        <div class="zoom-layer"><img data-live-godot="1" src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div>
-        <div class="zoom-layer" id="blink-left-layer"><img ${lSide === "blender" ? 'data-live-blender="1"' : ""} src="${esc(state.currentLeftUrl)}" alt="${esc(lLbl)}" /></div>
+        <div class="zoom-layer"><img ${rImgAttr} src="${esc(state.currentRightUrl)}" alt="${esc(rLbl)}" /></div>
+        <div class="zoom-layer" id="blink-left-layer"><img ${lImgAttr} src="${esc(state.currentLeftUrl)}" alt="${esc(lLbl)}" /></div>
         <div class="vp-labels"><span id="blink-state-lbl">${esc(lLbl)}</span><span>Space 반전</span></div>
       </div>`;
       applyZoomTransform();
@@ -1493,25 +1736,28 @@
     } else if (state.cmpMode === "diff") {
       body.innerHTML = `<div class="viewport-frame ${ratioCls}" id="diff-vp">
         <div class="zoom-layer"><canvas id="diff-canvas"></canvas></div>
-        <div class="vp-labels"><span>|<em ${lSide === "blender" ? 'data-live-blender-label="1"' : ""} style="font-style:normal;">${esc(lLbl)}</em> − <em data-live-label="1" style="font-style:normal;">${esc(rLbl)}</em>| × ${state.diffGain}</span><span>${state.diffStyle === "heatmap" ? "Heatmap" : "RGB"}</span></div>
+        <div class="vp-labels"><span>|<em ${lLblAttr} style="font-style:normal;">${esc(lLbl)}</em> − <em ${rLblAttr} style="font-style:normal;">${esc(rLbl)}</em>| × ${state.diffGain}</span><span>${state.diffStyle === "heatmap" ? "Heatmap" : "RGB"}</span></div>
       </div>`;
       applyZoomTransform();
       wireViewportInteractions($("#diff-vp"));
       drawDiffCanvas();
     } else if (state.cmpMode === "quad") {
       body.innerHTML = `<div class="quad-grid">${VIEW_MODES.map((m) => {
-        const lu = imgUrl(lSide, m === "albedo" ? "raw" : lPipe, m === "albedo" ? "k1_s1" : lCombo, m, ch.slug, v);
-        const ru = imgUrl(rSide, m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
-        const ms = getMetric(dsKey, m, ch.slug, v);
+        const fbUrl = imgUrl(state.abEngine === "blender" ? "blender" : "godot_after", m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
+        const lu = isAb ? (state.abQuadBlobUrlsA[m] || fbUrl) : imgUrl(lSide, m === "albedo" ? "raw" : lPipe, m === "albedo" ? "k1_s1" : lCombo, m, ch.slug, v);
+        const ru = isAb ? (state.abQuadBlobUrlsB[m] || fbUrl) : imgUrl(rSide, m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
+        const ms = isAb ? null : getMetric(dsKey, m, ch.slug, v);
+        const qLImg = isAb ? `data-live-ab-mode="a:${m}"` : (lSide === "blender" ? `data-live-blender-mode="${m}"` : "");
+        const qRImg = isAb ? `data-live-ab-mode="b:${m}"` : `data-live-godot-mode="${m}"`;
         return `<div class="quad-cell" data-qmode="${m}">
           <header><span>${esc(VIEW_MODE_LABELS[m])} (더블클릭 확대)</span><span class="qstat">${ms ? `fgMAE ${ms.fgMAE.toFixed(4)} · ${ms.hueAng.toFixed(1)}°` : ""}</span></header>
           <div class="viewport-frame ${ratioCls}" data-ql="${esc(lu)}" data-qr="${esc(ru)}">
-            <div class="zoom-layer"><img data-live-godot-mode="${m}" src="${esc(ru)}" alt="${esc(rLbl)} ${m}" /></div>
+            <div class="zoom-layer"><img ${qRImg} src="${esc(ru)}" alt="${esc(rLbl)} ${m}" /></div>
             <div class="curtain-overlay" style="clip-path: inset(0 ${100 - state.splitPct}% 0 0);">
-              <div class="zoom-layer"><img ${lSide === "blender" ? `data-live-blender-mode="${m}"` : ""} src="${esc(lu)}" alt="${esc(lLbl)} ${m}" /></div>
+              <div class="zoom-layer"><img ${qLImg} src="${esc(lu)}" alt="${esc(lLbl)} ${m}" /></div>
             </div>
             <div class="curtain-handle" style="left:${state.splitPct}%;"></div>
-            <div class="vp-labels"><span ${lSide === "blender" ? 'data-live-blender-label="1"' : ""}>${esc(lLbl)}</span><span data-live-label="1">${esc(rLbl)}</span></div>
+            <div class="vp-labels"><span ${lLblAttr}>${esc(lLbl)}</span><span ${rLblAttr}>${esc(rLbl)}</span></div>
           </div>
         </div>`;
       }).join("")}</div>`;
@@ -1529,11 +1775,15 @@
     }
 
     restartBlinkTimer();
-    if (state.liveRenderOn) {
-      requestLiveGodotRender();
-    }
-    if (state.blenderLiveOn && isBlenderLeftPair()) {
-      requestLiveBlenderRender();
+    if (isAb) {
+      requestLiveAbRender({ a: true, b: true });
+    } else {
+      if (state.liveRenderOn) {
+        requestLiveGodotRender();
+      }
+      if (state.blenderLiveOn && isBlenderLeftPair()) {
+        requestLiveBlenderRender();
+      }
     }
 
     const m = getMetric(dsKey, state.viewMode, ch.slug, v);
@@ -1601,7 +1851,6 @@
         state.slug = tr.dataset.slug;
         state.view = tr.dataset.view;
         refreshAll();
-        ($(".stage-panel") || $("#stage-body"))?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
     });
   }
@@ -1631,7 +1880,7 @@
         if (state.liveRenderOn) {
           if (state.pair === "b_after" || state.pair === "bef_after") {
             state.liveOpts.style = 0;
-            applyLiveFtPreset(0);
+            applyLiveFtPreset(1);
           } else if (state.pair === "after_face" || state.pair === "b_face") {
             state.liveOpts.style = 0;
             applyLiveFtPreset(1);
@@ -1658,6 +1907,12 @@
         refreshAll();
       })
     );
+    $("#ab-viewmode-tabs")?.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.viewMode = btn.dataset.viewmode;
+        refreshAll();
+      })
+    );
     $("#cmpmode-tabs").querySelectorAll("button").forEach((btn) =>
       btn.addEventListener("click", () => {
         state.cmpMode = btn.dataset.cmpmode;
@@ -1665,10 +1920,39 @@
         refreshAll();
       })
     );
+    $("#ab-cmpmode-tabs")?.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.cmpMode = btn.dataset.cmpmode;
+        refreshAll();
+      })
+    );
     $("#vp-overlay-toggle")?.querySelectorAll("button").forEach((btn) =>
       btn.addEventListener("click", () => {
         state.cmpMode = btn.dataset.vpCmp;
         if (state.pair === "3way") state.pair = "b_after";
+        refreshAll();
+      })
+    );
+    $("#vp-compare-mode-toggle")?.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const nextMode = btn.dataset.vpMode;
+        if (nextMode === state.compareMode) return;
+        const anyAvail = state.godotLiveAvailable || state.blenderLiveAvailable;
+        if (nextMode === "ab" && !anyAvail) return;
+        state.compareMode = nextMode;
+        if (nextMode === "ab") {
+          ensureAbSlots();
+          if (state.abEngine === "godot" && !state.godotLiveAvailable && state.blenderLiveAvailable) {
+            state.abEngine = "blender";
+          } else if (state.abEngine === "blender" && !state.blenderLiveAvailable && state.godotLiveAvailable) {
+            state.abEngine = "godot";
+          }
+          if (state.pair === "3way") state.pair = "b_after";
+        } else {
+          state.abRenderToken++;
+          state.abDirtyA = false;
+          state.abDirtyB = false;
+        }
         refreshAll();
       })
     );
@@ -1740,8 +2024,9 @@
       };
       rHandle.addEventListener("pointerup", endDrag);
       rHandle.addEventListener("pointercancel", endDrag);
-      rHandle.addEventListener("dblclick", () => applyViewportHeight(520));
+      rHandle.addEventListener("dblclick", () => applyViewportHeight(Math.min(500, Math.max(280, Math.round(window.innerHeight * 0.48)))));
     }
+    window.addEventListener("resize", () => applyViewportHeight(state.vpHeight, { persist: false }));
 
     document.querySelectorAll("#metrics-table th[data-sort]").forEach((th) => {
       th.addEventListener("click", () => {
@@ -1768,12 +2053,46 @@
       else if (k === "e") { state.cmpMode = "blink"; if (state.pair === "3way") state.pair = "b_after"; refreshAll(); }
       else if (k === "r") { state.cmpMode = "diff"; if (state.pair === "3way") state.pair = "b_after"; refreshAll(); }
       else if (k === "t") { state.cmpMode = "quad"; if (state.pair === "3way") state.pair = "b_after"; refreshAll(); }
-      else if (k === "k" && !$("#toggle-key").disabled) { state.keyOn = !state.keyOn; refreshAll(); }
-      else if (k === "s" && !$("#toggle-sky").disabled) { state.skyOn = !state.skyOn; refreshAll(); }
-      else if (k === "p" && (anyLiveOn() || (state.pair !== "b_before" && state.pair !== "bef_after" && state.pair !== "after_face" && state.pair !== "b_face"))) {
-        state.pipeline = state.pipeline === "raw" ? "agx" : "raw";
-        if (state.pipeline === "agx" && state.viewMode === "albedo") state.viewMode = "lit";
-        refreshAll();
+      else if (k === "k" && (state.compareMode === "ab" ? state.viewMode !== "albedo" : !$("#toggle-key").disabled)) {
+        if (state.compareMode === "ab") {
+          ensureAbSlots();
+          const next = !(state.ab.a.keyOn && state.ab.b.keyOn);
+          state.ab.a.keyOn = next;
+          state.ab.b.keyOn = next;
+          syncAbUi();
+          requestLiveAbRender({ a: true, b: true });
+        } else {
+          state.keyOn = !state.keyOn;
+          refreshAll();
+        }
+      }
+      else if (k === "s" && (state.compareMode === "ab" ? state.viewMode !== "albedo" : !$("#toggle-sky").disabled)) {
+        if (state.compareMode === "ab") {
+          ensureAbSlots();
+          const next = !(state.ab.a.skyOn && state.ab.b.skyOn);
+          state.ab.a.skyOn = next;
+          state.ab.b.skyOn = next;
+          syncAbUi();
+          requestLiveAbRender({ a: true, b: true });
+        } else {
+          state.skyOn = !state.skyOn;
+          refreshAll();
+        }
+      }
+      else if (k === "p" && (state.compareMode === "ab" || anyLiveOn() || (state.pair !== "b_before" && state.pair !== "bef_after" && state.pair !== "after_face" && state.pair !== "b_face"))) {
+        if (state.compareMode === "ab") {
+          ensureAbSlots();
+          const next = state.ab.a.pipeline === "raw" ? "agx" : "raw";
+          state.ab.a.pipeline = next;
+          state.ab.b.pipeline = next;
+          if (next === "agx" && state.viewMode === "albedo") state.viewMode = "lit";
+          syncAbUi();
+          requestLiveAbRender({ a: true, b: true });
+        } else {
+          state.pipeline = state.pipeline === "raw" ? "agx" : "raw";
+          if (state.pipeline === "agx" && state.viewMode === "albedo") state.viewMode = "lit";
+          refreshAll();
+        }
       } else if (k === "l" && state.godotLiveAvailable) {
         toggleLiveRender();
       } else if (k === "b" && state.blenderLiveAvailable) {
@@ -1854,7 +2173,7 @@
     $("#live-reset-btn")?.addEventListener("click", () => {
       state.liveOpts = defaultLiveOpts();
       state.guideOpts = defaultGuideOpts();
-      state.guidePreset = "off";
+      state.guidePreset = "";
       state.blenderOpts = defaultBlenderOpts();
       triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
     });
@@ -1941,6 +2260,22 @@
         topGizmosEl.addEventListener(evtName, (e) => e.stopPropagation());
       }
     }
+    const applyGizmoValue = (key, val) => {
+      if (state.compareMode === "ab") {
+        ensureAbSlots();
+        state.ab.a.liveOpts[key] = val;
+        state.ab.b.liveOpts[key] = val;
+        syncLiveUi();
+        syncAbUi();
+        requestLiveAbRender({ a: true, b: true });
+      } else {
+        state.liveOpts[key] = val;
+        triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      }
+    };
+    const readGizmoValue = (key) => (
+      state.compareMode === "ab" && state.ab.a ? Number(state.ab.a.liveOpts[key] || 0) : Number(state.liveOpts[key] || 0)
+    );
     document.querySelectorAll(".gizmo-dial[data-gizmo]").forEach((dial) => {
       const key = dial.dataset.gizmo;
       let dragging = false;
@@ -1951,7 +2286,7 @@
         e.stopPropagation();
         dragging = true;
         startX = e.clientX;
-        startVal = Number(state.liveOpts[key] || 0);
+        startVal = readGizmoValue(key);
         dial.classList.add("dragging");
         dial.setPointerCapture(e.pointerId);
       });
@@ -1959,9 +2294,8 @@
         if (!dragging) return;
         e.stopPropagation();
         const nextVal = wrapYaw(startVal + (e.clientX - startX) * 1.2);
-        if (nextVal !== state.liveOpts[key]) {
-          state.liveOpts[key] = nextVal;
-          triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+        if (nextVal !== readGizmoValue(key)) {
+          applyGizmoValue(key, nextVal);
         }
       });
       const endDial = (e) => {
@@ -1976,25 +2310,21 @@
         e.preventDefault();
         e.stopPropagation();
         const step = e.deltaY < 0 ? 15 : -15;
-        state.liveOpts[key] = wrapYaw(Number(state.liveOpts[key] || 0) + step);
-        triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+        applyGizmoValue(key, wrapYaw(readGizmoValue(key) + step));
       }, { passive: false });
       dial.addEventListener("dblclick", (e) => {
         e.stopPropagation();
-        state.liveOpts[key] = 0;
-        triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+        applyGizmoValue(key, 0);
       });
       dial.addEventListener("keydown", (e) => {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
           e.preventDefault();
           e.stopPropagation();
-          state.liveOpts[key] = wrapYaw(Number(state.liveOpts[key] || 0) + (e.key === "ArrowRight" ? 15 : -15));
-          triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+          applyGizmoValue(key, wrapYaw(readGizmoValue(key) + (e.key === "ArrowRight" ? 15 : -15)));
         } else if (e.key === "Home" || e.key === "0") {
           e.preventDefault();
           e.stopPropagation();
-          state.liveOpts[key] = 0;
-          triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+          applyGizmoValue(key, 0);
         }
       });
     });
@@ -2003,42 +2333,54 @@
     $("#gizmo-backlight-slider")?.addEventListener("input", (e) => {
       e.stopPropagation();
       const v = clampBl(Number(e.target.value));
-      state.liveOpts.backlight = v;
       if (v > 0.001) lastBacklight = v;
-      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      applyGizmoValue("backlight", v);
     });
     $("#gizmo-backlight-icon")?.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (state.liveOpts.backlight > 0.001) {
-        lastBacklight = state.liveOpts.backlight;
-        state.liveOpts.backlight = 0.0;
+      const cur = readGizmoValue("backlight");
+      let next;
+      if (cur > 0.001) {
+        lastBacklight = cur;
+        next = 0.0;
       } else {
-        state.liveOpts.backlight = lastBacklight > 0.001 ? lastBacklight : 1.0;
+        next = lastBacklight > 0.001 ? lastBacklight : 1.0;
       }
-      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      applyGizmoValue("backlight", next);
     });
     $("#gizmo-backlight-icon")?.addEventListener("dblclick", (e) => {
       e.stopPropagation();
-      state.liveOpts.backlight = 1.0;
       lastBacklight = 1.0;
-      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      applyGizmoValue("backlight", 1.0);
     });
     $("#gizmo-backlight")?.addEventListener("wheel", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const next = clampBl(state.liveOpts.backlight + (e.deltaY < 0 ? 0.2 : -0.2));
-      state.liveOpts.backlight = next;
+      const next = clampBl(readGizmoValue("backlight") + (e.deltaY < 0 ? 0.2 : -0.2));
       if (next > 0.001) lastBacklight = next;
-      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      applyGizmoValue("backlight", next);
     }, { passive: false });
     $("#gizmo-reset-btn")?.addEventListener("click", (e) => {
       e.stopPropagation();
-      state.liveOpts.charYaw = 0;
-      state.liveOpts.keyYaw = 0;
-      state.liveOpts.camYaw = 0;
-      state.liveOpts.backlight = 1.0;
       lastBacklight = 1.0;
-      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      if (state.compareMode === "ab") {
+        ensureAbSlots();
+        for (const k of ["charYaw", "keyYaw", "camYaw"]) {
+          state.ab.a.liveOpts[k] = 0;
+          state.ab.b.liveOpts[k] = 0;
+        }
+        state.ab.a.liveOpts.backlight = 1.0;
+        state.ab.b.liveOpts.backlight = 1.0;
+        syncLiveUi();
+        syncAbUi();
+        requestLiveAbRender({ a: true, b: true });
+      } else {
+        state.liveOpts.charYaw = 0;
+        state.liveOpts.keyYaw = 0;
+        state.liveOpts.camYaw = 0;
+        state.liveOpts.backlight = 1.0;
+        triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      }
     });
 
     // Shared Face Toon controls (BL+GD) + Godot-only style/preset
@@ -2275,6 +2617,774 @@
     );
   }
 
+  const AB_COMMON_SLIDERS = [
+    ["backlight", "Backlight ×", 0, 3, 0.1, (v) => `${v.toFixed(1)}×`],
+    ["keyYaw", "Key Yaw (°)", -180, 180, 5, (v) => `${v}°`],
+    ["keyPitch", "Key Pitch (°)", -45, 45, 5, (v) => `${v}°`],
+    ["keyScale", "Key Energy ×", 0.2, 2.5, 0.05, (v) => `${v.toFixed(2)}×`],
+    ["keyTemp", "Key Temp", -1, 1, 0.05, (v) => v.toFixed(2)],
+    ["fillScale", "Fill Energy ×", 0, 2.5, 0.05, (v) => `${v.toFixed(2)}×`],
+    ["fillYaw", "Fill Yaw (°)", -180, 180, 5, (v) => `${v}°`],
+    ["skyScale", "Sky Ambient ×", 0, 2.5, 0.05, (v) => `${v.toFixed(2)}×`],
+    ["exposure", "Exposure EV", -2, 2, 0.1, (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} EV`],
+    ["rampShift", "Ramp Shift", -0.3, 0.3, 0.01, (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`],
+    ["rampWidth", "Ramp Width ×", 0.1, 5.0, 0.1, (v) => `${v.toFixed(1)}×`],
+    ["rimScale", "Rim Strength ×", 0, 3.0, 0.05, (v) => `${v.toFixed(2)}×`],
+    ["outlineScale", "Outline Scale", 0, 2.5, 0.05, (v) => v.toFixed(2)],
+    ["camLensScale", "Cam Lens ×", 0.5, 2.0, 0.05, (v) => `${v.toFixed(2)}×`],
+  ];
+
+  const AB_GUIDE_CARD_DIFF_KEYS = {
+    outlineProxy: (o, g) => [g.outProxy, g.outSs, g.outPx, g.outFarScale, g.outFaceScale, g.outFarCol],
+    faceToon: (o, g) => [o.ftPreset, o.ftNMode, o.ftSkin, o.ftSmooth, o.ftOmask, o.ftNBlend, o.ftPitch, o.ftSoft, o.ftMouth, o.ftSss, o.ftFshw, g.ftFWeight, g.ftFwFalloff],
+    uvCheck: (o, g) => [g.uvCheck, g.uvScale, g.uvBlend],
+    dfInk: (o, g) => [g.dfInk, g.dfCol, g.dfNear, g.dfFar, g.dfStr],
+    ao: (o, g) => [g.aoOn, g.aoPre, g.aoStr],
+    hairGloss: (o, g) => [g.hairGloss, g.hgMode, g.hgStep, g.hgStr, g.hgShift, g.hgExp],
+    fxGlow: (o, g) => [g.fxGlow, g.fxMode, g.fxStr, g.fxThresh],
+    celRamp: (o, g) => [g.celTones, g.hiGuard, g.celMid, g.celDeep, g.shLift],
+    halftone: (o, g) => [g.htMode, g.htPitch, g.htStr, g.htLo, g.htHi],
+    overlap: (o, g) => [g.ovlOn, g.ovlCol, g.ovlRad, g.ovlThr, g.ovlStr],
+    invLut: (o, g) => [g.invLut, g.tonemap, g.invLutStr],
+    diag: (o, g) => [g.diag],
+  };
+
+  function applyFtPresetTo(liveOpts, presetId) {
+    const p = FT_PRESETS[presetId];
+    if (!p) return;
+    liveOpts.ftPreset = presetId;
+    Object.assign(liveOpts, p);
+  }
+
+  function onAbSlotChanged(slotKey) {
+    syncLiveUi();
+    syncAbUi();
+    requestLiveAbRender({ [slotKey]: true });
+  }
+
+  function swapAbSlots() {
+    ensureAbSlots();
+    state.abRenderToken++;
+    [state.ab.a, state.ab.b] = [state.ab.b, state.ab.a];
+    [state.abBlobUrlA, state.abBlobUrlB] = [state.abBlobUrlB, state.abBlobUrlA];
+    [state.abQuadBlobUrlsA, state.abQuadBlobUrlsB] = [state.abQuadBlobUrlsB, state.abQuadBlobUrlsA];
+    [state.abLastMsA, state.abLastMsB] = [state.abLastMsB, state.abLastMsA];
+    [state.abDirtyA, state.abDirtyB] = [state.abDirtyB, state.abDirtyA];
+    [state.currentLeftUrl, state.currentRightUrl] = [state.currentRightUrl, state.currentLeftUrl];
+    if (state.abBlobUrlA) {
+      document.querySelectorAll('[data-live-ab="a"]').forEach((img) => { img.src = state.abBlobUrlA; });
+    }
+    if (state.abBlobUrlB) {
+      document.querySelectorAll('[data-live-ab="b"]').forEach((img) => { img.src = state.abBlobUrlB; });
+    }
+    for (const m of VIEW_MODES) {
+      const ua = state.abQuadBlobUrlsA[m];
+      const ub = state.abQuadBlobUrlsB[m];
+      if (ua) {
+        document.querySelectorAll(`[data-live-ab-mode="a:${m}"]`).forEach((img) => { img.src = ua; });
+        document.querySelectorAll(`.quad-cell[data-qmode="${m}"] .viewport-frame`).forEach((vp) => { vp.dataset.ql = ua; });
+      }
+      if (ub) {
+        document.querySelectorAll(`[data-live-ab-mode="b:${m}"]`).forEach((img) => { img.src = ub; });
+        document.querySelectorAll(`.quad-cell[data-qmode="${m}"] .viewport-frame`).forEach((vp) => { vp.dataset.qr = ub; });
+      }
+    }
+    document.querySelectorAll('[data-live-ab-label="a"]').forEach((el) => { el.textContent = abLabelText("a"); });
+    document.querySelectorAll('[data-live-ab-label="b"]').forEach((el) => { el.textContent = abLabelText("b"); });
+    if (state.cmpMode === "diff") drawDiffCanvas();
+    syncLiveUi();
+    syncAbUi();
+    if (state.abDirtyA || state.abDirtyB) requestLiveAbRender({});
+  }
+
+  function buildAbUi() {
+    ensureAbSlots();
+    const commonGrid = $("#ab-common-grid");
+    const enginesGrid = $("#ab-engines-grid");
+    const guideGrid = $("#ab-guide-grid");
+    if (!commonGrid || !enginesGrid || !guideGrid) return;
+
+    commonGrid.innerHTML = ["a", "b"].map((sk) => `
+      <div class="ab-slot-col ab-slot-${sk}" data-ab-slot="${sk}">
+        <div class="ab-row-group" data-ab-diff="pipeline_lights">
+          <div class="segmented guide-mini-seg">
+            <button type="button" data-ab-pipe="raw">Raw</button>
+            <button type="button" data-ab-pipe="agx">AgX</button>
+          </div>
+          <label class="live-check-inline"><input type="checkbox" data-ab-chk="keyOn" /> Key</label>
+          <label class="live-check-inline"><input type="checkbox" data-ab-chk="skyOn" /> Sky</label>
+        </div>
+        <div class="ab-row-group" data-ab-diff="common_toggles">
+          <label class="live-check-inline"><input type="checkbox" data-ab-livechk="castShadow" /> Cast Shadow</label>
+          <label class="live-check-inline"><input type="checkbox" data-ab-livechk="fillOn" /> Fill</label>
+          <label class="live-check-inline"><input type="checkbox" data-ab-livechk="outline" /> Outline</label>
+          <label class="color-pick-inline">
+            <span>색</span>
+            <input type="color" data-ab-livecol="outlineColor" value="#171014" />
+            <button type="button" class="mini-btn" data-ab-act="resetOutlineColor">기본</button>
+          </label>
+        </div>
+        <div class="live-sliders">
+          ${AB_COMMON_SLIDERS.map(([key, label, min, max, step]) => `
+            <label class="live-slider-row" data-ab-diff="${key}"><span>${esc(label)}</span><input type="range" data-ab-livesld="${key}" min="${min}" max="${max}" step="${step}" value="0" /><output data-ab-liveout="${key}">0</output></label>
+          `).join("")}
+        </div>
+      </div>`).join("");
+
+    commonGrid.querySelectorAll(".ab-slot-col").forEach((col) => {
+      const sk = col.dataset.abSlot;
+      col.querySelectorAll("[data-ab-pipe]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.ab[sk].pipeline = btn.dataset.abPipe;
+          if (state.ab[sk].pipeline === "agx" && state.viewMode === "albedo") state.viewMode = "lit";
+          onAbSlotChanged(sk);
+        });
+      });
+      col.querySelectorAll("[data-ab-chk]").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          state.ab[sk][chk.dataset.abChk] = e.target.checked;
+          onAbSlotChanged(sk);
+        });
+      });
+      col.querySelectorAll("[data-ab-livechk]").forEach((chk) => {
+        chk.addEventListener("change", (e) => {
+          state.ab[sk].liveOpts[chk.dataset.abLivechk] = e.target.checked;
+          onAbSlotChanged(sk);
+        });
+      });
+      col.querySelector("[data-ab-livecol='outlineColor']")?.addEventListener("input", (e) => {
+        state.ab[sk].liveOpts.outlineColor = e.target.value;
+        onAbSlotChanged(sk);
+      });
+      col.querySelector("[data-ab-act='resetOutlineColor']")?.addEventListener("click", () => {
+        state.ab[sk].liveOpts.outlineColor = "";
+        onAbSlotChanged(sk);
+      });
+      col.querySelectorAll("[data-ab-livesld]").forEach((inp) => {
+        inp.addEventListener("input", (e) => {
+          state.ab[sk].liveOpts[inp.dataset.abLivesld] = Number(e.target.value);
+          onAbSlotChanged(sk);
+        });
+      });
+    });
+
+    enginesGrid.innerHTML = ["a", "b"].map((sk) => `
+      <div class="ab-slot-col ab-slot-${sk}" data-ab-slot="${sk}">
+        <div class="engine-section godot-section">
+          <div class="engine-section-head"><span class="engine-tag godot-tag">Godot 4.7.2</span></div>
+          <div class="live-grid">
+            <label class="live-field" data-ab-diff="style">
+              <span>Shader Style</span>
+              <select data-ab-engsel="style">
+                <option value="0">Blender Parity</option>
+                <option value="1">Raw PBR</option>
+                <option value="2">FortLab 4-Tone</option>
+                <option value="3">FortLab MToon</option>
+              </select>
+            </label>
+            <label class="live-field" data-ab-diff="preset">
+              <span>Studio Preset</span>
+              <select data-ab-engsel="preset">
+                <option value="0">Blender Parity</option>
+                <option value="1">UE4 Studio</option>
+                <option value="2">Dramatic Rim</option>
+                <option value="3">Neutral Lab</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="engine-section blender-section">
+          <div class="engine-section-head"><span class="engine-tag blender-tag">Blender 4.3 · EEVEE Next</span></div>
+          <div class="live-grid">
+            <label class="live-field" data-ab-diff="samples">
+              <span>Samples</span>
+              <select data-ab-blsel="samples">
+                <option value="8">8 (빠름)</option>
+                <option value="16">16 (기본)</option>
+                <option value="24">24 (레퍼런스)</option>
+                <option value="32">32 (고품질)</option>
+              </select>
+            </label>
+            <label class="live-field" data-ab-diff="look">
+              <span>Color / Look</span>
+              <select data-ab-blsel="look">
+                <option value="auto">Auto (Raw/AgX)</option>
+                <option value="agx_punchy">AgX · Punchy</option>
+                <option value="agx_high">AgX · High Contrast</option>
+                <option value="agx_low">AgX · Low Contrast</option>
+                <option value="pbr_neutral">Khronos PBR Neutral</option>
+                <option value="filmic">Filmic</option>
+                <option value="false_color">False Color</option>
+              </select>
+            </label>
+            <label class="live-check-inline" data-ab-diff="jitter"><input type="checkbox" data-ab-blchk="jitter" /> Shadow Jitter</label>
+          </div>
+          <div class="live-sliders compact-2col">
+            <label class="live-slider-row" data-ab-diff="sunAngle"><span>Sun Angle (°)</span><input type="range" data-ab-blsld="sunAngle" min="0.5" max="15" step="0.5" value="0.5" /><output data-ab-blout="sunAngle">0.5°</output></label>
+            <label class="live-slider-row" data-ab-diff="shadowFilter"><span>Shadow Filter</span><input type="range" data-ab-blsld="shadowFilter" min="0" max="3.0" step="0.1" value="1" /><output data-ab-blout="shadowFilter">1.0</output></label>
+          </div>
+        </div>
+      </div>`).join("");
+
+    enginesGrid.querySelectorAll(".ab-slot-col").forEach((col) => {
+      const sk = col.dataset.abSlot;
+      col.querySelectorAll("[data-ab-engsel]").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          state.ab[sk].liveOpts[sel.dataset.abEngsel] = Number(e.target.value);
+          onAbSlotChanged(sk);
+        });
+      });
+      col.querySelectorAll("[data-ab-blsel]").forEach((sel) => {
+        sel.addEventListener("change", (e) => {
+          const k = sel.dataset.abBlsel;
+          state.ab[sk].blenderOpts[k] = k === "samples" ? Number(e.target.value) : e.target.value;
+          onAbSlotChanged(sk);
+        });
+      });
+      col.querySelector("[data-ab-blchk='jitter']")?.addEventListener("change", (e) => {
+        state.ab[sk].blenderOpts.jitter = e.target.checked;
+        onAbSlotChanged(sk);
+      });
+      col.querySelectorAll("[data-ab-blsld]").forEach((inp) => {
+        inp.addEventListener("input", (e) => {
+          state.ab[sk].blenderOpts[inp.dataset.abBlsld] = Number(e.target.value);
+          onAbSlotChanged(sk);
+        });
+      });
+    });
+
+    // Clone the 12 Cartoon Guide cards in [A, B] pairs with zero duplicate DOM IDs.
+    guideGrid.innerHTML = "";
+    document.querySelectorAll("#guide-cards-grid .guide-card").forEach((origCard) => {
+      const cardKey = origCard.dataset.guideCard;
+      for (const sk of ["a", "b"]) {
+        const clone = origCard.cloneNode(true);
+        if (clone.id) {
+          clone.dataset.abId = clone.id;
+          clone.removeAttribute("id");
+        }
+        clone.querySelectorAll("[id]").forEach((el) => {
+          el.dataset.abId = el.id;
+          el.removeAttribute("id");
+        });
+        clone.classList.add(`ab-slot-${sk}`);
+        clone.dataset.abSlot = sk;
+        clone.dataset.abGuideCard = cardKey;
+        guideGrid.appendChild(clone);
+        wireAbGuideCardClone(clone, sk);
+      }
+    });
+
+    // Wire A/B guide presets
+    document.querySelectorAll(".ab-preset-slot[data-ab-preset-slot]").forEach((wrap) => {
+      const sk = wrap.dataset.abPresetSlot;
+      wrap.querySelectorAll("button[data-gpreset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const name = btn.dataset.gpreset;
+          const preset = GUIDE_PRESETS[name];
+          if (!preset) return;
+          const slot = state.ab[sk];
+          slot.guidePreset = name;
+          slot.guideOpts = { ...preset.guide };
+          applyFtPresetTo(slot.liveOpts, preset.ftPreset);
+          onAbSlotChanged(sk);
+        });
+      });
+    });
+
+    // Wire A/B mode bar controls
+    $("#ab-engine-tabs")?.querySelectorAll("button[data-ab-engine]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const eng = btn.dataset.abEngine;
+        if (eng === "godot" && !state.godotLiveAvailable) return;
+        if (eng === "blender" && !state.blenderLiveAvailable) return;
+        if (eng === state.abEngine) return;
+        state.abEngine = eng;
+        state.abRenderToken++;
+        state.abBlobUrlA = null;
+        state.abBlobUrlB = null;
+        state.abQuadBlobUrlsA = {};
+        state.abQuadBlobUrlsB = {};
+        state.abLastMsA = null;
+        state.abLastMsB = null;
+        refreshAll();
+      });
+    });
+    $("#ab-copy-a2b")?.addEventListener("click", () => {
+      state.ab.b = cloneSlot(state.ab.a);
+      onAbSlotChanged("b");
+    });
+    $("#ab-copy-b2a")?.addEventListener("click", () => {
+      state.ab.a = cloneSlot(state.ab.b);
+      onAbSlotChanged("a");
+    });
+    $("#ab-swap-btn")?.addEventListener("click", swapAbSlots);
+    $("#ab-reset-btn")?.addEventListener("click", () => {
+      state.ab.a = createDefaultSlot();
+      state.ab.b = createDefaultSlot();
+      syncLiveUi();
+      syncAbUi();
+      requestLiveAbRender({ a: true, b: true });
+    });
+    $("#ab-guide-pillar-tabs")?.querySelectorAll("button[data-pillar]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.guidePillar = btn.dataset.pillar;
+        syncGuideUi();
+        syncAbUi();
+      });
+    });
+  }
+
+  function wireAbGuideCardClone(card, sk) {
+    const q = (abId) => card.querySelector(`[data-ab-id="${abId}"]`);
+    const slot = () => state.ab[sk];
+    const change = () => {
+      slot().guidePreset = "custom";
+      onAbSlotChanged(sk);
+    };
+
+    // 1) Outline Proxy
+    q("cg-out-proxy")?.addEventListener("change", (e) => { slot().guideOpts.outProxy = e.target.checked; change(); });
+    q("cg-out-ss")?.addEventListener("change", (e) => {
+      slot().guideOpts.outSs = e.target.checked;
+      if (e.target.checked) slot().guideOpts.outProxy = true;
+      change();
+    });
+    for (const [id, key, autoSs] of [
+      ["cg-out-px", "outPx", true],
+      ["cg-out-far-scale", "outFarScale", true],
+      ["cg-out-face-scale", "outFaceScale", false],
+      ["cg-out-far-col", "outFarCol", true],
+    ]) {
+      q(id)?.addEventListener("input", (e) => {
+        slot().guideOpts[key] = Number(e.target.value);
+        slot().guideOpts.outProxy = true;
+        if (autoSs) slot().guideOpts.outSs = true;
+        change();
+      });
+    }
+
+    // 2) Face Toon & Face-Weight
+    q("cg-face-on")?.addEventListener("change", (e) => {
+      if (e.target.checked) {
+        applyFtPresetTo(slot().liveOpts, 1);
+        slot().guideOpts.ftFWeight = true;
+      } else {
+        applyFtPresetTo(slot().liveOpts, 0);
+        slot().guideOpts.ftFWeight = false;
+      }
+      change();
+    });
+    q("live-ft-preset-tabs")?.querySelectorAll("button[data-ftpreset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        applyFtPresetTo(slot().liveOpts, Number(btn.dataset.ftpreset));
+        change();
+      });
+    });
+    q("live-ft-nmode")?.addEventListener("change", (e) => {
+      slot().liveOpts.ftPreset = -1;
+      slot().liveOpts.ftNMode = Number(e.target.value);
+      change();
+    });
+    for (const [id, key] of [["live-ft-skin", "ftSkin"], ["live-ft-smooth", "ftSmooth"], ["live-ft-omask", "ftOmask"]]) {
+      q(id)?.addEventListener("change", (e) => {
+        slot().liveOpts.ftPreset = -1;
+        slot().liveOpts[key] = e.target.checked;
+        change();
+      });
+    }
+    for (const [id, key] of [
+      ["live-ft-nblend", "ftNBlend"],
+      ["live-ft-pitch", "ftPitch"],
+      ["live-ft-soft", "ftSoft"],
+      ["live-ft-mouth", "ftMouth"],
+      ["live-ft-sss", "ftSss"],
+      ["live-ft-fshw", "ftFshw"],
+    ]) {
+      q(id)?.addEventListener("input", (e) => {
+        slot().liveOpts.ftPreset = -1;
+        slot().liveOpts[key] = Number(e.target.value);
+        change();
+      });
+    }
+    q("cg-ft-fweight")?.addEventListener("change", (e) => { slot().guideOpts.ftFWeight = e.target.checked; change(); });
+    q("cg-ft-fw-falloff")?.addEventListener("input", (e) => {
+      slot().guideOpts.ftFwFalloff = Number(e.target.value);
+      slot().guideOpts.ftFWeight = true;
+      change();
+    });
+
+    // 3) UV Checker
+    q("cg-uv-check")?.addEventListener("change", (e) => { slot().guideOpts.uvCheck = e.target.checked; change(); });
+    q("cg-uv-scale")?.addEventListener("input", (e) => { slot().guideOpts.uvScale = Number(e.target.value); slot().guideOpts.uvCheck = true; change(); });
+    q("cg-uv-blend")?.addEventListener("input", (e) => { slot().guideOpts.uvBlend = Number(e.target.value); slot().guideOpts.uvCheck = true; change(); });
+
+    // 4) DF Ink
+    q("cg-df-ink")?.addEventListener("change", (e) => { slot().guideOpts.dfInk = e.target.checked; change(); });
+    q("cg-df-col")?.addEventListener("input", (e) => { slot().guideOpts.dfCol = e.target.value; slot().guideOpts.dfInk = true; change(); });
+    for (const [id, key] of [["cg-df-near", "dfNear"], ["cg-df-far", "dfFar"], ["cg-df-str", "dfStr"]]) {
+      q(id)?.addEventListener("input", (e) => { slot().guideOpts[key] = Number(e.target.value); slot().guideOpts.dfInk = true; change(); });
+    }
+
+    // 5) Cavity AO
+    q("cg-ao-on")?.addEventListener("change", (e) => { slot().guideOpts.aoOn = e.target.checked; change(); });
+    q("cg-ao-pre")?.addEventListener("change", (e) => { slot().guideOpts.aoPre = e.target.checked; slot().guideOpts.aoOn = true; change(); });
+    q("cg-ao-str")?.addEventListener("input", (e) => { slot().guideOpts.aoStr = Number(e.target.value); slot().guideOpts.aoOn = true; change(); });
+
+    // 6) Hair Gloss
+    q("cg-hair-gloss")?.addEventListener("change", (e) => { slot().guideOpts.hairGloss = e.target.checked; change(); });
+    q("cg-hg-mode")?.addEventListener("change", (e) => { slot().guideOpts.hgMode = Number(e.target.value); slot().guideOpts.hairGloss = true; change(); });
+    q("cg-hg-step")?.addEventListener("change", (e) => { slot().guideOpts.hgStep = e.target.checked; slot().guideOpts.hairGloss = true; change(); });
+    for (const [id, key] of [["cg-hg-str", "hgStr"], ["cg-hg-shift", "hgShift"], ["cg-hg-exp", "hgExp"]]) {
+      q(id)?.addEventListener("input", (e) => { slot().guideOpts[key] = Number(e.target.value); slot().guideOpts.hairGloss = true; change(); });
+    }
+
+    // 7) FX Glow
+    q("cg-fx-glow")?.addEventListener("change", (e) => { slot().guideOpts.fxGlow = e.target.checked; change(); });
+    q("cg-fx-mode")?.addEventListener("change", (e) => { slot().guideOpts.fxMode = Number(e.target.value); slot().guideOpts.fxGlow = true; change(); });
+    for (const [id, key] of [["cg-fx-str", "fxStr"], ["cg-fx-thresh", "fxThresh"]]) {
+      q(id)?.addEventListener("input", (e) => { slot().guideOpts[key] = Number(e.target.value); slot().guideOpts.fxGlow = true; change(); });
+    }
+
+    // 8) Cel Ramp
+    q("cg-cel-on")?.addEventListener("change", (e) => {
+      if (e.target.checked) {
+        if (slot().guideOpts.celTones <= 2) slot().guideOpts.celTones = 3;
+      } else {
+        slot().guideOpts.celTones = 2;
+        slot().guideOpts.hiGuard = false;
+        slot().guideOpts.shLift = 0.0;
+      }
+      change();
+    });
+    q("cg-cel-tones-tabs")?.querySelectorAll("button[data-cel]").forEach((btn) => {
+      btn.addEventListener("click", () => { slot().guideOpts.celTones = Number(btn.dataset.cel); change(); });
+    });
+    q("cg-hi-guard")?.addEventListener("change", (e) => { slot().guideOpts.hiGuard = e.target.checked; change(); });
+    q("cg-cel-mid")?.addEventListener("input", (e) => {
+      slot().guideOpts.celMid = Number(e.target.value);
+      if (slot().guideOpts.celTones <= 2) slot().guideOpts.celTones = 3;
+      change();
+    });
+    q("cg-cel-deep")?.addEventListener("input", (e) => {
+      slot().guideOpts.celDeep = Number(e.target.value);
+      if (slot().guideOpts.celTones <= 2) slot().guideOpts.celTones = 3;
+      change();
+    });
+    q("cg-sh-lift")?.addEventListener("input", (e) => { slot().guideOpts.shLift = Number(e.target.value); change(); });
+
+    // 9) Halftone
+    q("cg-ht-on")?.addEventListener("change", (e) => {
+      slot().guideOpts.htMode = e.target.checked ? (slot().guideOpts.htMode || 1) : 0;
+      change();
+    });
+    q("cg-ht-mode-tabs")?.querySelectorAll("button[data-ht]").forEach((btn) => {
+      btn.addEventListener("click", () => { slot().guideOpts.htMode = Number(btn.dataset.ht); change(); });
+    });
+    for (const [id, key] of [["cg-ht-pitch", "htPitch"], ["cg-ht-str", "htStr"], ["cg-ht-lo", "htLo"], ["cg-ht-hi", "htHi"]]) {
+      q(id)?.addEventListener("input", (e) => {
+        slot().guideOpts[key] = Number(e.target.value);
+        if (slot().guideOpts.htMode === 0) slot().guideOpts.htMode = 1;
+        change();
+      });
+    }
+
+    // 10) Overlap
+    q("cg-ovl-on")?.addEventListener("change", (e) => { slot().guideOpts.ovlOn = e.target.checked; change(); });
+    q("cg-ovl-col")?.addEventListener("input", (e) => { slot().guideOpts.ovlCol = e.target.value; slot().guideOpts.ovlOn = true; change(); });
+    for (const [id, key] of [["cg-ovl-rad", "ovlRad"], ["cg-ovl-thr", "ovlThr"], ["cg-ovl-str", "ovlStr"]]) {
+      q(id)?.addEventListener("input", (e) => { slot().guideOpts[key] = Number(e.target.value); slot().guideOpts.ovlOn = true; change(); });
+    }
+
+    // 11) Inverse LUT
+    q("cg-inv-lut")?.addEventListener("change", (e) => {
+      slot().guideOpts.invLut = e.target.checked;
+      if (e.target.checked && (slot().guideOpts.tonemap === "auto" || slot().guideOpts.tonemap === "linear")) {
+        slot().guideOpts.tonemap = "aces";
+      }
+      change();
+    });
+    q("cg-tonemap-tabs")?.querySelectorAll("button[data-tm]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        slot().guideOpts.tonemap = btn.dataset.tm;
+        if (slot().guideOpts.tonemap === "linear") slot().guideOpts.invLut = false;
+        change();
+      });
+    });
+    q("cg-inv-lut-str")?.addEventListener("input", (e) => {
+      slot().guideOpts.invLutStr = Number(e.target.value);
+      slot().guideOpts.invLut = true;
+      if (slot().guideOpts.tonemap === "auto" || slot().guideOpts.tonemap === "linear") slot().guideOpts.tonemap = "aces";
+      change();
+    });
+
+    // 12) Diag
+    q("cg-diag-tabs")?.querySelectorAll("button[data-diag]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        slot().guideOpts.diag = Number(btn.dataset.diag);
+        change();
+      });
+    });
+  }
+
+  function syncAbGuideCardClone(card, slot) {
+    const q = (abId) => card.querySelector(`[data-ab-id="${abId}"]`);
+    const o = slot.liveOpts;
+    const g = slot.guideOpts;
+    const faceOn = o.ftPreset > 0 || o.ftNMode > 0 || o.ftSkin || o.ftSmooth || o.ftOmask || o.ftMouth > 0 || o.ftSss > 0 || g.ftFWeight;
+    const celOn = g.celTones > 2 || g.hiGuard || g.shLift > 0.001;
+    const htOn = g.htMode > 0;
+    const setSw = (id, on, lblText) => {
+      const el = q(id);
+      if (el) {
+        el.checked = on;
+        const lbl = el.closest(".switch-pill")?.querySelector(".switch-lbl");
+        if (lbl) lbl.textContent = lblText ?? (on ? "ON" : "OFF");
+      }
+      card.classList.toggle("is-on", on);
+    };
+    const setV = (id, outId, val, txt) => {
+      const el = q(id);
+      if (el) el.value = String(val);
+      const out = q(outId);
+      if (out) out.textContent = txt;
+    };
+    switch (card.dataset.abGuideCard) {
+      case "outlineProxy":
+        setSw("cg-out-proxy", g.outProxy);
+        if (q("cg-out-ss")) q("cg-out-ss").checked = g.outSs;
+        setV("cg-out-px", "out-cg-out-px", g.outPx, `${g.outPx.toFixed(1)} px`);
+        setV("cg-out-far-scale", "out-cg-out-far-scale", g.outFarScale, g.outFarScale.toFixed(2));
+        setV("cg-out-face-scale", "out-cg-out-face-scale", g.outFaceScale, g.outFaceScale.toFixed(2));
+        setV("cg-out-far-col", "out-cg-out-far-col", g.outFarCol, g.outFarCol.toFixed(2));
+        break;
+      case "faceToon":
+        setSw("cg-face-on", faceOn);
+        q("live-ft-preset-tabs")?.querySelectorAll("button[data-ftpreset]").forEach((b) => {
+          b.classList.toggle("active", Number(b.dataset.ftpreset) === o.ftPreset);
+        });
+        if (q("live-ft-nmode")) q("live-ft-nmode").value = String(o.ftNMode);
+        if (q("cg-ft-fweight")) q("cg-ft-fweight").checked = g.ftFWeight;
+        if (q("live-ft-skin")) q("live-ft-skin").checked = o.ftSkin;
+        if (q("live-ft-smooth")) q("live-ft-smooth").checked = o.ftSmooth;
+        if (q("live-ft-omask")) q("live-ft-omask").checked = o.ftOmask;
+        setV("live-ft-nblend", "out-ft-nblend", o.ftNBlend, o.ftNBlend.toFixed(2));
+        setV("cg-ft-fw-falloff", "out-cg-ft-fw-falloff", g.ftFwFalloff, g.ftFwFalloff.toFixed(1));
+        setV("live-ft-pitch", "out-ft-pitch", o.ftPitch, o.ftPitch.toFixed(2));
+        setV("live-ft-soft", "out-ft-soft", o.ftSoft, o.ftSoft.toFixed(2));
+        setV("live-ft-mouth", "out-ft-mouth", o.ftMouth, o.ftMouth.toFixed(2));
+        setV("live-ft-sss", "out-ft-sss", o.ftSss, o.ftSss.toFixed(2));
+        setV("live-ft-fshw", "out-ft-fshw", o.ftFshw, o.ftFshw.toFixed(2));
+        break;
+      case "uvCheck":
+        setSw("cg-uv-check", g.uvCheck);
+        setV("cg-uv-scale", "out-cg-uv-scale", g.uvScale, String(g.uvScale));
+        setV("cg-uv-blend", "out-cg-uv-blend", g.uvBlend, g.uvBlend.toFixed(2));
+        break;
+      case "dfInk":
+        setSw("cg-df-ink", g.dfInk);
+        if (q("cg-df-col")) q("cg-df-col").value = g.dfCol;
+        setV("cg-df-near", "out-cg-df-near", g.dfNear, g.dfNear.toFixed(2));
+        setV("cg-df-far", "out-cg-df-far", g.dfFar, g.dfFar.toFixed(2));
+        setV("cg-df-str", "out-cg-df-str", g.dfStr, g.dfStr.toFixed(2));
+        break;
+      case "ao":
+        setSw("cg-ao-on", g.aoOn);
+        if (q("cg-ao-pre")) q("cg-ao-pre").checked = g.aoPre;
+        setV("cg-ao-str", "out-cg-ao-str", g.aoStr, g.aoStr.toFixed(2));
+        break;
+      case "hairGloss":
+        setSw("cg-hair-gloss", g.hairGloss);
+        if (q("cg-hg-mode")) q("cg-hg-mode").value = String(g.hgMode);
+        if (q("cg-hg-step")) q("cg-hg-step").checked = g.hgStep;
+        setV("cg-hg-str", "out-cg-hg-str", g.hgStr, g.hgStr.toFixed(2));
+        setV("cg-hg-shift", "out-cg-hg-shift", g.hgShift, g.hgShift.toFixed(2));
+        setV("cg-hg-exp", "out-cg-hg-exp", g.hgExp, String(g.hgExp));
+        break;
+      case "fxGlow":
+        setSw("cg-fx-glow", g.fxGlow);
+        if (q("cg-fx-mode")) q("cg-fx-mode").value = String(g.fxMode);
+        setV("cg-fx-str", "out-cg-fx-str", g.fxStr, g.fxStr.toFixed(1));
+        setV("cg-fx-thresh", "out-cg-fx-thresh", g.fxThresh, g.fxThresh.toFixed(2));
+        break;
+      case "celRamp":
+        setSw("cg-cel-on", celOn, `${g.celTones}-Tone`);
+        q("cg-cel-tones-tabs")?.querySelectorAll("button[data-cel]").forEach((b) => {
+          b.classList.toggle("active", Number(b.dataset.cel) === g.celTones);
+        });
+        if (q("cg-hi-guard")) q("cg-hi-guard").checked = g.hiGuard;
+        setV("cg-cel-mid", "out-cg-cel-mid", g.celMid, g.celMid.toFixed(2));
+        setV("cg-cel-deep", "out-cg-cel-deep", g.celDeep, g.celDeep.toFixed(2));
+        setV("cg-sh-lift", "out-cg-sh-lift", g.shLift, g.shLift.toFixed(2));
+        break;
+      case "halftone":
+        setSw("cg-ht-on", htOn);
+        q("cg-ht-mode-tabs")?.querySelectorAll("button[data-ht]").forEach((b) => {
+          b.classList.toggle("active", Number(b.dataset.ht) === g.htMode);
+        });
+        setV("cg-ht-pitch", "out-cg-ht-pitch", g.htPitch, `${g.htPitch} px`);
+        setV("cg-ht-str", "out-cg-ht-str", g.htStr, g.htStr.toFixed(2));
+        setV("cg-ht-lo", "out-cg-ht-lo", g.htLo, g.htLo.toFixed(2));
+        setV("cg-ht-hi", "out-cg-ht-hi", g.htHi, g.htHi.toFixed(2));
+        break;
+      case "overlap":
+        setSw("cg-ovl-on", g.ovlOn);
+        if (q("cg-ovl-col")) q("cg-ovl-col").value = g.ovlCol;
+        setV("cg-ovl-rad", "out-cg-ovl-rad", g.ovlRad, `${g.ovlRad.toFixed(1)} px`);
+        setV("cg-ovl-thr", "out-cg-ovl-thr", g.ovlThr, g.ovlThr.toFixed(2));
+        setV("cg-ovl-str", "out-cg-ovl-str", g.ovlStr, g.ovlStr.toFixed(2));
+        break;
+      case "invLut":
+        setSw("cg-inv-lut", g.invLut || g.tonemap !== "auto", g.invLut ? "ON" : "OFF");
+        q("cg-tonemap-tabs")?.querySelectorAll("button[data-tm]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.tm === g.tonemap);
+        });
+        setV("cg-inv-lut-str", "out-cg-inv-lut-str", g.invLutStr, g.invLutStr.toFixed(2));
+        break;
+      case "diag":
+        card.classList.toggle("is-on", g.diag > 0);
+        if (q("cg-diag-state")) q("cg-diag-state").textContent = DIAG_LABELS[g.diag] || "OFF";
+        q("cg-diag-tabs")?.querySelectorAll("button[data-diag]").forEach((b) => {
+          b.classList.toggle("active", Number(b.dataset.diag) === g.diag);
+        });
+        break;
+      default:
+        break;
+    }
+  }
+
+  function computeAbDiffs() {
+    const a = state.ab.a;
+    const b = state.ab.b;
+    const diffs = new Set();
+    if (!a || !b) return diffs;
+    if (a.pipeline !== b.pipeline || a.keyOn !== b.keyOn || a.skyOn !== b.skyOn) {
+      diffs.add("pipeline_lights");
+    }
+    if (
+      a.liveOpts.castShadow !== b.liveOpts.castShadow
+      || a.liveOpts.fillOn !== b.liveOpts.fillOn
+      || a.liveOpts.outline !== b.liveOpts.outline
+      || (a.liveOpts.outlineColor || "") !== (b.liveOpts.outlineColor || "")
+    ) {
+      diffs.add("common_toggles");
+    }
+    for (const [key] of AB_COMMON_SLIDERS) {
+      if (Math.abs(Number(a.liveOpts[key]) - Number(b.liveOpts[key])) > 1e-4) {
+        diffs.add(key);
+      }
+    }
+    for (const k of ["style", "preset"]) {
+      if (a.liveOpts[k] !== b.liveOpts[k]) diffs.add(k);
+    }
+    for (const k of ["samples", "look", "jitter", "sunAngle", "shadowFilter"]) {
+      if (a.blenderOpts[k] !== b.blenderOpts[k]) diffs.add(k);
+    }
+    for (const [cardKey, fn] of Object.entries(AB_GUIDE_CARD_DIFF_KEYS)) {
+      if (JSON.stringify(fn(a.liveOpts, a.guideOpts)) !== JSON.stringify(fn(b.liveOpts, b.guideOpts))) {
+        diffs.add(`card:${cardKey}`);
+      }
+    }
+    return diffs;
+  }
+
+  function syncAbUi() {
+    ensureAbSlots();
+    const isAb = state.compareMode === "ab";
+    const abModeBar = $("#ab-mode-bar");
+    if (abModeBar) abModeBar.hidden = !isAb;
+    $("#ab-engine-tabs")?.querySelectorAll("button[data-ab-engine]").forEach((b) => {
+      const eng = b.dataset.abEngine;
+      b.disabled = eng === "godot" ? !state.godotLiveAvailable : !state.blenderLiveAvailable;
+      b.classList.toggle("active", eng === state.abEngine);
+    });
+    $("#ab-guide-pillar-tabs")?.querySelectorAll("button[data-pillar]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.pillar === state.guidePillar);
+    });
+
+    for (const sk of ["a", "b"]) {
+      const slot = state.ab[sk];
+      const o = slot.liveOpts;
+      const bo = slot.blenderOpts;
+      const ms = sk === "a" ? state.abLastMsA : state.abLastMsB;
+      const metaTxt = `${state.abEngine === "blender" ? "BL" : "GD"}${ms != null ? ` · ${ms}ms` : ""}`;
+      for (const id of [`#ab-meta-common-${sk}`, `#ab-meta-engines-${sk}`, `#ab-meta-guide-${sk}`]) {
+        const el = $(id);
+        if (el) el.textContent = metaTxt;
+      }
+
+      const cCol = document.querySelector(`#ab-common-grid .ab-slot-col[data-ab-slot="${sk}"]`);
+      if (cCol) {
+        cCol.querySelectorAll("[data-ab-pipe]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.abPipe === slot.pipeline);
+        });
+        cCol.querySelectorAll("[data-ab-chk]").forEach((chk) => {
+          chk.checked = Boolean(slot[chk.dataset.abChk]);
+        });
+        cCol.querySelectorAll("[data-ab-livechk]").forEach((chk) => {
+          chk.checked = Boolean(o[chk.dataset.abLivechk]);
+        });
+        const colInp = cCol.querySelector("[data-ab-livecol='outlineColor']");
+        if (colInp) colInp.value = o.outlineColor || "#171014";
+        for (const [key, , , , , fmtFn] of AB_COMMON_SLIDERS) {
+          const inp = cCol.querySelector(`[data-ab-livesld="${key}"]`);
+          const out = cCol.querySelector(`[data-ab-liveout="${key}"]`);
+          if (inp) inp.value = String(o[key]);
+          if (out) out.textContent = fmtFn(Number(o[key]));
+        }
+      }
+
+      const eCol = document.querySelector(`#ab-engines-grid .ab-slot-col[data-ab-slot="${sk}"]`);
+      if (eCol) {
+        eCol.querySelectorAll("[data-ab-engsel]").forEach((sel) => {
+          sel.value = String(o[sel.dataset.abEngsel]);
+        });
+        eCol.querySelectorAll("[data-ab-blsel]").forEach((sel) => {
+          sel.value = String(bo[sel.dataset.abBlsel]);
+        });
+        const jit = eCol.querySelector("[data-ab-blchk='jitter']");
+        if (jit) jit.checked = Boolean(bo.jitter);
+        const sa = eCol.querySelector("[data-ab-blsld='sunAngle']");
+        const saOut = eCol.querySelector("[data-ab-blout='sunAngle']");
+        if (sa) sa.value = String(bo.sunAngle);
+        if (saOut) saOut.textContent = `${Number(bo.sunAngle).toFixed(1)}°`;
+        const sf = eCol.querySelector("[data-ab-blsld='shadowFilter']");
+        const sfOut = eCol.querySelector("[data-ab-blout='shadowFilter']");
+        if (sf) sf.value = String(bo.shadowFilter);
+        if (sfOut) sfOut.textContent = Number(bo.shadowFilter).toFixed(1);
+      }
+
+      document.querySelectorAll(`.ab-preset-slot[data-ab-preset-slot="${sk}"] button[data-gpreset]`).forEach((b) => {
+        b.classList.toggle("active", b.dataset.gpreset === slot.guidePreset);
+      });
+    }
+
+    document.querySelectorAll("#ab-guide-grid .guide-card").forEach((card) => {
+      const sk = card.dataset.abSlot;
+      if (sk === "a" || sk === "b") {
+        syncAbGuideCardClone(card, state.ab[sk]);
+      }
+      card.hidden = state.guidePillar !== "all" && card.dataset.pillar !== state.guidePillar;
+    });
+
+    const diffs = computeAbDiffs();
+    document.querySelectorAll("#ab-common-grid [data-ab-diff], #ab-engines-grid [data-ab-diff]").forEach((el) => {
+      el.classList.toggle("is-ab-diff", diffs.has(el.dataset.abDiff));
+    });
+    document.querySelectorAll("#ab-guide-grid .guide-card").forEach((card) => {
+      card.classList.toggle("is-ab-diff", diffs.has(`card:${card.dataset.abGuideCard}`));
+    });
+    const badge = $("#ab-diff-badge");
+    if (badge) {
+      badge.textContent = diffs.size === 0 ? "A = B" : `차이 ${diffs.size}개`;
+      badge.classList.toggle("has-diff", diffs.size > 0);
+    }
+    const cnt = $("#tab-guide-count");
+    if (cnt && isAb) {
+      cnt.textContent = `${countActiveGuideFeatures(state.ab.a.liveOpts, state.ab.a.guideOpts)}/${countActiveGuideFeatures(state.ab.b.liveOpts, state.ab.b.guideOpts)}`;
+    }
+  }
+
   async function init() {
     try {
       const hRes = await fetch("api/health");
@@ -2325,6 +3435,7 @@
     $("#upstream-fixes").innerHTML = (state.metrics.upstreamFixes || []).map((t) => `<li>${esc(t)}</li>`).join("");
     wireControls();
     wireLiveControls();
+    buildAbUi();
     applySidebarState(state.sidebarCollapsed);
     applyViewportHeight(state.vpHeight);
     syncLowerTabs();

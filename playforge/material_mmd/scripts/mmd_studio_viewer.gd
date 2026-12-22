@@ -153,6 +153,7 @@ func _ready() -> void:
 		_populate_char_dropdown()
 		if _characters.size() > 0:
 			_load_character(0)
+			_apply_ft_preset(Binder.FaceToonPreset.ANIME_SOFT_ELLIPSOID)
 
 
 func _setup_subviewport() -> void:
@@ -1049,7 +1050,7 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var char_yaw_deg := clampf(float(q.get("char_yaw_deg", 0.0)), -180.0, 180.0)
 	var cam_yaw_deg := clampf(float(q.get("cam_yaw_deg", 0.0)), -180.0, 180.0)
 	var backlight_strength := clampf(float(q.get("backlight", 1.0)), 0.0, 3.0)
-	var ft_preset_q := int(q.get("ft_preset", 0))
+	var ft_preset_q := int(q.get("ft_preset", 1))
 	var fmt := str(q.get("fmt", "webp")).to_lower()
 	var webp_q := clampf(float(q.get("q", 0.92)), 0.5, 1.0)
 

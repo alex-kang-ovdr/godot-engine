@@ -29,7 +29,7 @@
     </div>
   </header>
 
-  <main class="shell">
+  <main class="shell app-main">
     <!-- 좌측 접이식 Cam·프리셋 사이드바 + 우측 세로 조절 뷰포트 -->
     <div class="workspace-layout" id="workspace-layout">
       <aside class="panel selector-sidebar" id="selector-sidebar" aria-label="카메라 및 캐릭터 프리셋 선택">
@@ -133,9 +133,16 @@
             </button>
           </div>
           <button type="button" class="vp-sidebar-open-btn" id="vp-sidebar-open-btn" title="Cam/프리셋 사이드바 펼치기">› Cam</button>
-          <div class="vp-overlay-toggle" id="vp-overlay-toggle" role="group" aria-label="뷰포트 보기 전환">
-            <button type="button" data-vp-cmp="curtain" class="active">겹쳐서 보기</button>
-            <button type="button" data-vp-cmp="side">나란히 보기</button>
+          <div class="vp-bottom-dock" id="vp-bottom-dock">
+            <div class="vp-overlay-toggle" id="vp-overlay-toggle" role="group" aria-label="뷰포트 보기 전환">
+              <button type="button" data-vp-cmp="curtain" class="active">겹쳐서 보기</button>
+              <button type="button" data-vp-cmp="side">나란히 보기</button>
+            </div>
+            <span class="vp-dock-sep" aria-hidden="true"></span>
+            <div class="vp-overlay-toggle vp-mode-toggle" id="vp-compare-mode-toggle" role="group" aria-label="비교 대상 모드">
+              <button type="button" data-vp-mode="engine" class="active">블렌더 vs 고도</button>
+              <button type="button" data-vp-mode="ab">파라미터 A/B</button>
+            </div>
           </div>
         </div>
         <div class="vp-resize-handle" id="vp-resize-handle" role="separator" aria-orientation="horizontal" aria-label="뷰포트 세로 길이 조절" title="위아래로 드래그하여 뷰포트 세로 길이 조절 (더블클릭 초기화)">
@@ -149,14 +156,34 @@
     <nav class="lower-tabs-bar" id="lower-tabs-bar" role="tablist" aria-label="하단 메뉴 탭">
       <button type="button" role="tab" aria-selected="true" data-ltab="common" class="active">공통 · 비교 옵션</button>
       <button type="button" role="tab" aria-selected="false" data-ltab="engines" id="ltab-btn-engines" hidden>엔진 전용 (BL/GD)</button>
-      <button type="button" role="tab" aria-selected="false" data-ltab="guide" id="ltab-btn-guide" hidden>카툰 가이드 <span class="tab-badge" id="tab-guide-count">0</span></button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="guide" id="ltab-btn-guide" hidden>카툰 가이드 <span class="tab-badge" id="tab-guide-count">1</span></button>
       <button type="button" role="tab" aria-selected="false" data-ltab="metrics">정량 지표 (30샷)</button>
       <button type="button" role="tab" aria-selected="false" data-ltab="docs">분석 · 시트 · 단축키</button>
     </nav>
 
+    <!-- A/B 비교 모드 제어 바 -->
+    <div class="ab-mode-bar" id="ab-mode-bar" hidden>
+      <div class="ab-mode-left">
+        <span class="ab-mode-pill">파라미터 A/B</span>
+        <div class="segmented guide-mini-seg" id="ab-engine-tabs" role="group" aria-label="A/B 대상 엔진">
+          <button type="button" data-ab-engine="godot" class="active">Godot</button>
+          <button type="button" data-ab-engine="blender">Blender</button>
+        </div>
+        <span class="ab-diff-badge" id="ab-diff-badge">A = B</span>
+      </div>
+      <div class="ab-mode-actions">
+        <button type="button" id="ab-copy-a2b" class="mini-btn" title="A 파라미터를 B로 복사">A → B</button>
+        <button type="button" id="ab-copy-b2a" class="mini-btn" title="B 파라미터를 A로 복사">B → A</button>
+        <button type="button" id="ab-swap-btn" class="mini-btn" title="A와 B 파라미터 맞바꾸기">A ↔ B</button>
+        <button type="button" id="ab-reset-btn" class="mini-btn" title="A/B 모두 기본값으로 초기화">A/B 초기화</button>
+      </div>
+    </div>
+
+    <div class="lower-scroll-area" id="lower-scroll-area">
     <!-- 탭 1: 공통 비교 · 조명 · 셰이더 옵션 -->
     <div class="lower-tab-pane" data-ltab-pane="common">
-      <article class="panel compare-controls-card">
+      <div class="sub-toolbar" id="sub-toolbar" hidden></div>
+      <article class="panel compare-controls-card" id="engine-common-card">
         <div class="panel-head compact-head">
           <div>
             <h2>공통 비교 · 조명 · 셰이더 옵션 (Blender + Godot)</h2>
@@ -218,8 +245,6 @@
           </div>
         </div>
 
-        <div class="sub-toolbar" id="sub-toolbar" hidden></div>
-
         <div class="live-shared-bar" id="live-shared-bar" hidden>
           <div class="live-bar">
             <button type="button" id="toggle-blender-live" class="toggle-btn blender-btn" hidden title="실시간 Blender 렌더 토글 (B)">실시간 Blender [B]</button>
@@ -256,6 +281,34 @@
             <label class="live-slider-row"><span>Cam Lens ×</span><input type="range" id="live-cam-lens" min="0.5" max="2.0" step="0.05" value="1" /><output id="out-cam-lens">1.00×</output></label>
           </div>
         </div>
+      </article>
+      <article class="panel ab-panel" id="ab-common-card" hidden>
+        <div class="control-deck ab-shared-deck">
+          <div class="deck-group">
+            <span class="deck-label">뷰모드 (1~4)</span>
+            <div class="segmented" id="ab-viewmode-tabs" role="tablist" aria-label="A/B 뷰모드">
+              <button type="button" data-viewmode="albedo">1 Albedo</button>
+              <button type="button" data-viewmode="lighting">2 Lighting</button>
+              <button type="button" data-viewmode="detail">3 Detail</button>
+              <button type="button" data-viewmode="lit" class="active">4 Final Lit</button>
+            </div>
+          </div>
+          <div class="deck-group">
+            <span class="deck-label">비교 방식 (Q~T)</span>
+            <div class="segmented" id="ab-cmpmode-tabs" role="tablist" aria-label="A/B 비교 방식">
+              <button type="button" data-cmpmode="curtain" class="active">Q 커튼</button>
+              <button type="button" data-cmpmode="side">W 나란히</button>
+              <button type="button" data-cmpmode="blink">E 깜빡이</button>
+              <button type="button" data-cmpmode="diff">R 차이 맵</button>
+              <button type="button" data-cmpmode="quad">T 4모드</button>
+            </div>
+          </div>
+        </div>
+        <div class="ab-col-headers">
+          <div class="ab-col-head ab-a"><span>A · 좌측</span><span class="ab-col-meta" id="ab-meta-common-a"></span></div>
+          <div class="ab-col-head ab-b"><span>B · 우측</span><span class="ab-col-meta" id="ab-meta-common-b"></span></div>
+        </div>
+        <div class="ab-split-grid" id="ab-common-grid"></div>
       </article>
     </div>
 
@@ -334,6 +387,13 @@
         </div>
         </div>
       </article>
+      <article class="panel ab-panel" id="ab-engines-card" hidden>
+        <div class="ab-col-headers">
+          <div class="ab-col-head ab-a"><span>A · 좌측</span><span class="ab-col-meta" id="ab-meta-engines-a"></span></div>
+          <div class="ab-col-head ab-b"><span>B · 우측</span><span class="ab-col-meta" id="ab-meta-engines-b"></span></div>
+        </div>
+        <div class="ab-split-grid" id="ab-engines-grid"></div>
+      </article>
     </div>
 
     <!-- 탭 3: 카툰 가이드 기반 기능별 실시간 ON/OFF 및 파라미터 튜닝 -->
@@ -341,7 +401,7 @@
     <section class="panel guide-studio-panel" id="cartoon-guide-panel" hidden aria-label="카툰 가이드 기능별 실시간 튜닝">
       <div class="panel-head guide-head">
         <div class="guide-preset-row" id="guide-preset-tabs" role="group" aria-label="카툰 가이드 프리셋">
-          <button type="button" data-gpreset="off" class="active">전체 OFF (Parity)</button>
+          <button type="button" data-gpreset="off">전체 OFF (Parity)</button>
           <button type="button" data-gpreset="recommended">추천 풀세트</button>
           <button type="button" data-gpreset="halftone">망점 카툰 (Ch.07)</button>
           <button type="button" data-gpreset="aces_lut">ACES + 33³ 역 LUT</button>
@@ -379,19 +439,19 @@
         </article>
 
         <!-- 2. 모델링: 얼굴 노멀 & 정점 Face-Weight 제어 -->
-        <article class="guide-card" data-pillar="modeling" data-guide-card="faceToon">
+        <article class="guide-card is-on" data-pillar="modeling" data-guide-card="faceToon">
           <header class="guide-card-head">
             <div class="guide-card-title">
               <span class="guide-chip model">모델링 · Ch.03/13B</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>얼굴 노멀 · Face-Weight</h3>
             </div>
-            <label class="switch-pill"><input type="checkbox" id="cg-face-on" /><span class="switch-track"></span><span class="switch-lbl">OFF</span></label>
+            <label class="switch-pill"><input type="checkbox" id="cg-face-on" checked /><span class="switch-track"></span><span class="switch-lbl">ON</span></label>
           </header>
           <div class="guide-card-body">
             <div class="segmented guide-mini-seg" id="live-ft-preset-tabs" role="group" aria-label="Face Toon 프리셋">
-              <button type="button" data-ftpreset="0" class="active">OFF</button>
-              <button type="button" data-ftpreset="1">Ellipsoid</button>
+              <button type="button" data-ftpreset="0">OFF</button>
+              <button type="button" data-ftpreset="1" class="active">Ellipsoid</button>
               <button type="button" data-ftpreset="2">Cyl</button>
               <button type="button" data-ftpreset="3">Sph SSS</button>
             </div>
@@ -399,7 +459,7 @@
               <span>Normal Mode</span>
               <select id="live-ft-nmode">
                 <option value="0">0 Mesh Raw</option>
-                <option value="1">1 Ellipsoid Pivot</option>
+                <option value="1" selected>1 Ellipsoid Pivot</option>
                 <option value="2">2 Spherical Pivot</option>
                 <option value="3">3 Cylindrical Yaw</option>
                 <option value="4">4 Head Forward +Z</option>
@@ -407,17 +467,17 @@
             </label>
             <div class="guide-inline-row">
               <label class="live-check-inline"><input type="checkbox" id="cg-ft-fweight" /> Face-Weight</label>
-              <label class="live-check-inline"><input type="checkbox" id="live-ft-skin" /> Skin Fix (颜)</label>
-              <label class="live-check-inline"><input type="checkbox" id="live-ft-smooth" /> Smooth+AA</label>
-              <label class="live-check-inline"><input type="checkbox" id="live-ft-omask" /> 입 외곽선↓</label>
+              <label class="live-check-inline"><input type="checkbox" id="live-ft-skin" checked /> Skin Fix (颜)</label>
+              <label class="live-check-inline"><input type="checkbox" id="live-ft-smooth" checked /> Smooth+AA</label>
+              <label class="live-check-inline"><input type="checkbox" id="live-ft-omask" checked /> 입 외곽선↓</label>
             </div>
-            <label class="live-slider-row"><span>Normal Blend</span><input type="range" id="live-ft-nblend" min="0" max="1" step="0.02" value="0" /><output id="out-ft-nblend">0.00</output></label>
+            <label class="live-slider-row"><span>Normal Blend</span><input type="range" id="live-ft-nblend" min="0" max="1" step="0.02" value="0.78" /><output id="out-ft-nblend">0.78</output></label>
             <label class="live-slider-row"><span>FW Falloff</span><input type="range" id="cg-ft-fw-falloff" min="0.2" max="3.0" step="0.1" value="1.0" /><output id="out-cg-ft-fw-falloff">1.0</output></label>
-            <label class="live-slider-row"><span>Pitch Flatten</span><input type="range" id="live-ft-pitch" min="0" max="1" step="0.02" value="0" /><output id="out-ft-pitch">0.00</output></label>
+            <label class="live-slider-row"><span>Pitch Flatten</span><input type="range" id="live-ft-pitch" min="0" max="1" step="0.02" value="0.60" /><output id="out-ft-pitch">0.60</output></label>
             <label class="live-slider-row"><span>Ramp Softness</span><input type="range" id="live-ft-soft" min="0.02" max="0.35" step="0.01" value="0.14" /><output id="out-ft-soft">0.14</output></label>
-            <label class="live-slider-row"><span>Mouth Lift</span><input type="range" id="live-ft-mouth" min="0" max="0.40" step="0.01" value="0" /><output id="out-ft-mouth">0.00</output></label>
-            <label class="live-slider-row"><span>SSS Band</span><input type="range" id="live-ft-sss" min="0" max="0.50" step="0.01" value="0" /><output id="out-ft-sss">0.00</output></label>
-            <label class="live-slider-row"><span>Face Shadow W</span><input type="range" id="live-ft-fshw" min="0" max="1" step="0.05" value="1" /><output id="out-ft-fshw">1.00</output></label>
+            <label class="live-slider-row"><span>Mouth Lift</span><input type="range" id="live-ft-mouth" min="0" max="0.40" step="0.01" value="0.12" /><output id="out-ft-mouth">0.12</output></label>
+            <label class="live-slider-row"><span>SSS Band</span><input type="range" id="live-ft-sss" min="0" max="0.50" step="0.01" value="0.14" /><output id="out-ft-sss">0.14</output></label>
+            <label class="live-slider-row"><span>Face Shadow W</span><input type="range" id="live-ft-fshw" min="0" max="1" step="0.05" value="0.85" /><output id="out-ft-fshw">0.85</output></label>
           </div>
         </article>
 
@@ -640,6 +700,34 @@
         </article>
       </div>
     </section>
+    <section class="panel guide-studio-panel ab-panel" id="ab-guide-panel" hidden aria-label="카툰 가이드 A/B 비교">
+      <div class="guide-pillar-bar" id="ab-guide-pillar-tabs" role="tablist" aria-label="A/B 카툰 가이드 분류">
+        <button type="button" data-pillar="all" class="active">전체 (12)</button>
+        <button type="button" data-pillar="modeling">모델링 (2)</button>
+        <button type="button" data-pillar="texturing">텍스처링 (5)</button>
+        <button type="button" data-pillar="shader">셰이더·버퍼 (4)</button>
+        <button type="button" data-pillar="diag">진단 채널 (1)</button>
+      </div>
+      <div class="ab-col-headers">
+        <div class="ab-col-head ab-a"><span>A · 좌측</span><span class="ab-col-meta" id="ab-meta-guide-a"></span></div>
+        <div class="ab-col-head ab-b"><span>B · 우측</span><span class="ab-col-meta" id="ab-meta-guide-b"></span></div>
+      </div>
+      <div class="ab-split-grid ab-preset-split">
+        <div class="guide-preset-row ab-preset-slot" data-ab-preset-slot="a" role="group" aria-label="A 카툰 가이드 프리셋">
+          <button type="button" data-gpreset="off">전체 OFF</button>
+          <button type="button" data-gpreset="recommended">추천 풀세트</button>
+          <button type="button" data-gpreset="halftone">망점 카툰</button>
+          <button type="button" data-gpreset="aces_lut">ACES + 역 LUT</button>
+        </div>
+        <div class="guide-preset-row ab-preset-slot" data-ab-preset-slot="b" role="group" aria-label="B 카툰 가이드 프리셋">
+          <button type="button" data-gpreset="off">전체 OFF</button>
+          <button type="button" data-gpreset="recommended">추천 풀세트</button>
+          <button type="button" data-gpreset="halftone">망점 카툰</button>
+          <button type="button" data-gpreset="aces_lut">ACES + 역 LUT</button>
+        </div>
+      </div>
+      <div class="ab-split-grid ab-guide-grid" id="ab-guide-grid"></div>
+    </section>
     </div>
 
     <!-- 탭 4: 정량 지표 테이블 -->
@@ -716,12 +804,13 @@
       </div>
     </section>
     </div>
-  </main>
 
-  <footer class="shell footer">
-    <span>Godot-Material-MMD · Blender 4.3.2 EEVEE Next · Godot 4.7.2 Vulkan Forward+</span>
-    <span>Data: <code>data/metrics.json</code> · <code>data/marmoset-slots.json</code> · Live server: <code>serve.mjs --port 18520</code></span>
-  </footer>
+    <footer class="footer">
+      <span>Godot-Material-MMD · Blender 4.3.2 EEVEE Next · Godot 4.7.2 Vulkan Forward+</span>
+      <span>Data: <code>data/metrics.json</code> · <code>data/marmoset-slots.json</code> · Live server: <code>serve.mjs --port 18520</code></span>
+    </footer>
+    </div>
+  </main>
 
   <script defer src="app.js"></script>
 </body>

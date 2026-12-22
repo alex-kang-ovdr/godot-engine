@@ -570,7 +570,7 @@ class LiveBlenderState:
         out_face_scale = clampf(float(g("out_face_scale", "1.0")), 0.0, 1.5)
         out_far_col = clampf(float(g("out_far_col", "0.0")), 0.0, 1.0)
 
-        ft_preset_q = int(g("ft_preset", "0"))
+        ft_preset_q = int(g("ft_preset", "1"))
         ft = dict(cg.FT_PRESETS.get(clampf(ft_preset_q, 0, 3) if ft_preset_q >= 0 else 0, cg.FT_PRESETS[0]))
         if "ft_skin" in q: ft["ft_skin"] = g("ft_skin", "0") != "0"
         if "ft_nmode" in q: ft["ft_nmode"] = int(clampf(float(g("ft_nmode", "0")), 0.0, 4.0))
