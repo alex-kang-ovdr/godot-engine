@@ -138,6 +138,7 @@ class LiveBlenderState:
         self.outline_em_node = None
         self.mat_records = []
         self.mat_tune_records = []
+        self.uv_check_records = []
         self.outline_objs = []
         self.outline_mesh_records = []
         self.current_outline_scale = 1.0
@@ -221,6 +222,7 @@ class LiveBlenderState:
         mat_cache = {}
         mat_records = []
         mat_tune_records = []
+        uv_check_records = []
         outline_slot_map = {}
 
         for o in meshes:
@@ -246,6 +248,29 @@ class LiveBlenderState:
                         defaults,
                     )
                     has_out = bool(entry.get("has_outline", False)) and not bool(entry.get("use_alpha", False))
+                    # Splice UV Texel Checker Mix node right after base_out (inactive at Factor=0.0)
+                    nt = new_m.node_tree
+                    base_sock = mode_sockets.get("albedo")
+                    if base_sock is not None:
+                        tc = nt.nodes.new("ShaderNodeTexCoord")
+                        chk = nt.nodes.new("ShaderNodeTexChecker")
+                        chk.inputs["Scale"].default_value = 24.0
+                        chk.inputs["Color1"].default_value = (0.14, 0.14, 0.14, 1.0)
+                        chk.inputs["Color2"].default_value = (0.20, 0.72, 0.56, 1.0)
+                        nt.links.new(tc.outputs["UV"], chk.inputs["Vector"])
+                        uv_mix = nt.nodes.new("ShaderNodeMix")
+                        uv_mix.data_type = "RGBA"
+                        uv_mix.blend_type = "MIX"
+                        uv_mix.inputs[0].default_value = 0.0
+                        existing_links = [lnk for lnk in list(nt.links) if lnk.from_socket == base_sock]
+                        nt.links.new(base_sock, uv_mix.inputs[6])
+                        nt.links.new(chk.outputs["Color"], uv_mix.inputs[7])
+                        for lnk in existing_links:
+                            to_sock = lnk.to_socket
+                            nt.links.remove(lnk)
+                            nt.links.new(uv_mix.outputs[2], to_sock)
+                        mode_sockets["albedo"] = uv_mix.outputs[2]
+                        uv_check_records.append((uv_mix, chk))
                     mat_cache[orig_name] = (new_m, has_out)
                     mat_records.append((new_m, em_node, mode_sockets))
 
@@ -344,6 +369,7 @@ class LiveBlenderState:
         self.outline_em_node = outline_em_node
         self.mat_records = mat_records
         self.mat_tune_records = mat_tune_records
+        self.uv_check_records = uv_check_records
         self.outline_objs = outline_objs
         self.outline_mesh_records = outline_mesh_records
         self.current_outline_scale = 1.0
@@ -440,6 +466,14 @@ class LiveBlenderState:
         bl_jitter = g("bl_jitter", "0") == "1"
         bl_sfilter = clampf(float(g("bl_sfilter", "1.0")), 0.0, 4.0)
 
+        # Shared Cartoon Guide features (UV Checker + Multi-Tone Cel Ramp)
+        uv_check = g("uv_check", "0") == "1"
+        uv_scale = clampf(float(g("uv_scale", "24.0")), 4.0, 64.0)
+        uv_blend = clampf(float(g("uv_blend", "0.85")), 0.0, 1.0)
+        cel_tones = int(clampf(float(g("cel_tones", "2")), 2.0, 4.0))
+        cel_mid = clampf(float(g("cel_mid", "0.34")), 0.10, 0.75)
+        cel_deep = clampf(float(g("cel_deep", "0.72")), 0.40, 0.95)
+
         scene = bpy.context.scene
 
         # Apply material mode & outlines
@@ -453,7 +487,12 @@ class LiveBlenderState:
             out_rgb = parse_hex_linear(outline_color_hex, self.base_outline_color)
             self.outline_em_node.inputs["Color"].default_value = (out_rgb[0], out_rgb[1], out_rgb[2], 1.0)
 
-        # Apply toon ramp & rim tuning
+        # Apply shared UV Texel Checker
+        for uv_mix, chk in self.uv_check_records:
+            chk.inputs["Scale"].default_value = uv_scale
+            uv_mix.inputs[0].default_value = uv_blend if uv_check else 0.0
+
+        # Apply toon ramp (2/3/4-tone) & rim tuning
         mid = 0.5 * (self.base_ramp_lo + self.base_ramp_hi) + ramp_shift
         half = max(0.002, 0.5 * (self.base_ramp_hi - self.base_ramp_lo) * ramp_width_scale)
         eff_lo = clampf(mid - half, 0.0, 0.99)
@@ -462,12 +501,44 @@ class LiveBlenderState:
         for ramp_node, rim_nodes in self.mat_tune_records:
             if ramp_node is not None:
                 elems = ramp_node.color_ramp.elements
-                if eff_lo > elems[1].position:
+                while len(elems) > 2:
+                    elems.remove(elems[-1])
+                if cel_tones <= 2:
+                    if eff_lo > elems[1].position:
+                        elems[1].position = eff_hi
+                        elems[0].position = eff_lo
+                    else:
+                        elems[0].position = eff_lo
+                        elems[1].position = eff_hi
+                    elems[0].color = (0.0, 0.0, 0.0, 1.0)
+                    elems[1].color = (1.0, 1.0, 1.0, 1.0)
+                elif cel_tones == 3:
+                    d_pos = clampf(cel_mid * eff_lo, 0.02, max(0.04, eff_lo - 0.02))
+                    s_val = clampf(1.0 - cel_deep, 0.05, 0.85)
+                    elems[0].position = clampf(d_pos - 0.02, 0.0, 0.92)
+                    elems[0].color = (0.0, 0.0, 0.0, 1.0)
                     elems[1].position = eff_hi
-                    elems[0].position = eff_lo
+                    elems[1].color = (1.0, 1.0, 1.0, 1.0)
+                    e1 = elems.new(clampf(d_pos + 0.02, 0.01, 0.94))
+                    e1.color = (s_val, s_val, s_val, 1.0)
+                    e2 = elems.new(clampf(eff_lo, 0.02, 0.96))
+                    e2.color = (s_val, s_val, s_val, 1.0)
                 else:
-                    elems[0].position = eff_lo
-                    elems[1].position = eff_hi
+                    d_pos = clampf(cel_mid * eff_lo, 0.02, max(0.04, eff_lo - 0.02))
+                    hi_pos = clampf(eff_hi + 0.24, min(0.94, eff_hi + 0.04), 0.95)
+                    s_val = clampf(1.0 - cel_deep, 0.05, 0.85)
+                    elems[0].position = clampf(d_pos - 0.02, 0.0, 0.90)
+                    elems[0].color = (0.0, 0.0, 0.0, 1.0)
+                    elems[1].position = clampf(hi_pos + 0.025, 0.05, 1.0)
+                    elems[1].color = (1.0, 1.0, 1.0, 1.0)
+                    e1 = elems.new(clampf(d_pos + 0.02, 0.01, 0.92))
+                    e1.color = (s_val, s_val, s_val, 1.0)
+                    e2 = elems.new(clampf(eff_lo, 0.02, 0.93))
+                    e2.color = (s_val, s_val, s_val, 1.0)
+                    e3 = elems.new(eff_hi)
+                    e3.color = (0.74, 0.74, 0.74, 1.0)
+                    e4 = elems.new(clampf(hi_pos - 0.025, 0.04, 0.97))
+                    e4.color = (0.74, 0.74, 0.74, 1.0)
             for rn in rim_nodes:
                 rn.inputs[0].default_value = eff_rim
 

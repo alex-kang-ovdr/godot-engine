@@ -234,14 +234,6 @@
           <div class="engine-section-head">
             <span class="engine-tag godot-tag">Godot 4.7.2 · Vulkan Forward+ 전용</span>
           </div>
-          <div class="live-bar">
-            <div class="segmented" id="live-ft-preset-tabs" role="group" aria-label="Face Toon 프리셋">
-              <button type="button" data-ftpreset="0" class="active">OFF Parity</button>
-              <button type="button" data-ftpreset="1">Soft Ellipsoid</button>
-              <button type="button" data-ftpreset="2">Cylindrical</button>
-              <button type="button" data-ftpreset="3">Spherical SSS</button>
-            </div>
-          </div>
           <div class="live-grid">
             <label class="live-field">
               <span>Shader Style</span>
@@ -261,31 +253,318 @@
                 <option value="3">Neutral Lab</option>
               </select>
             </label>
-            <label class="live-field">
-              <span>Face Normal</span>
+          </div>
+          <p class="sub">얼굴 노멀·외곽선·텍스처링·망점·역 LUT 세부 토글은 아래 <strong>카툰 가이드 기능별 실시간 튜닝</strong> 패널에서 제어합니다.</p>
+        </div>
+      </article>
+    </section>
+
+    <!-- 카툰 가이드 기반 기능별 실시간 ON/OFF 및 파라미터 튜닝 패널 -->
+    <section class="panel guide-studio-panel" id="cartoon-guide-panel" hidden aria-label="카툰 가이드 기능별 실시간 튜닝">
+      <div class="panel-head guide-head">
+        <div>
+          <h2>카툰 가이드 기능별 실시간 ON/OFF · 파라미터 튜닝 <span class="guide-active-badge" id="guide-active-badge">활성 기능 0개</span></h2>
+          <p class="sub">모든 기능은 기본 OFF(Blender Parity 유지)이며, 개별 스위치·슬라이더 변경 시 즉시 실시간 렌더에 반영됩니다.</p>
+        </div>
+        <div class="guide-preset-row" id="guide-preset-tabs" role="group" aria-label="카툰 가이드 프리셋">
+          <button type="button" data-gpreset="off" class="active">전체 OFF (Parity)</button>
+          <button type="button" data-gpreset="recommended">추천 풀세트</button>
+          <button type="button" data-gpreset="halftone">망점 카툰 (Ch.07)</button>
+          <button type="button" data-gpreset="aces_lut">ACES + 33³ 역 LUT</button>
+        </div>
+      </div>
+
+      <div class="guide-pillar-bar" id="guide-pillar-tabs" role="tablist" aria-label="카툰 가이드 분류">
+        <button type="button" data-pillar="all" class="active">전체 (12)</button>
+        <button type="button" data-pillar="modeling">모델링 (2)</button>
+        <button type="button" data-pillar="texturing">텍스처링 (5)</button>
+        <button type="button" data-pillar="shader">셰이더·버퍼 (4)</button>
+        <button type="button" data-pillar="diag">진단 채널 (1)</button>
+      </div>
+
+      <div class="guide-cards-grid" id="guide-cards-grid">
+        <!-- 1. 모델링: Smooth Shadow-Free Outline Proxy -->
+        <article class="guide-card" data-pillar="modeling" data-guide-card="outlineProxy">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip model">모델링 · Ch.02/09</span>
+              <span class="guide-eng">Godot</span>
+              <h3>Smooth Shadow-Free 외곽선</h3>
+            </div>
+            <label class="switch-pill"><input type="checkbox" id="cg-out-proxy" /><span class="switch-track"></span><span class="switch-lbl">OFF</span></label>
+          </header>
+          <div class="guide-card-body">
+            <div class="guide-inline-row">
+              <label class="live-check-inline"><input type="checkbox" id="cg-out-ss" /> Screen-Space Px</label>
+            </div>
+            <label class="live-slider-row"><span>Pixel Width</span><input type="range" id="cg-out-px" min="0.5" max="8.0" step="0.1" value="2.4" /><output id="out-cg-out-px">2.4 px</output></label>
+            <label class="live-slider-row"><span>Far Scale</span><input type="range" id="cg-out-far-scale" min="0.1" max="1.0" step="0.05" value="0.45" /><output id="out-cg-out-far-scale">0.45</output></label>
+            <label class="live-slider-row"><span>Face Scale</span><input type="range" id="cg-out-face-scale" min="0.0" max="1.5" step="0.05" value="1.0" /><output id="out-cg-out-face-scale">1.00</output></label>
+            <label class="live-slider-row"><span>Far Color Mix</span><input type="range" id="cg-out-far-col" min="0.0" max="1.0" step="0.05" value="0.0" /><output id="out-cg-out-far-col">0.00</output></label>
+          </div>
+        </article>
+
+        <!-- 2. 모델링: 얼굴 노멀 & 정점 Face-Weight 제어 -->
+        <article class="guide-card" data-pillar="modeling" data-guide-card="faceToon">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip model">모델링 · Ch.03/13B</span>
+              <span class="guide-eng">Godot</span>
+              <h3>얼굴 노멀 · Face-Weight</h3>
+            </div>
+            <label class="switch-pill"><input type="checkbox" id="cg-face-on" /><span class="switch-track"></span><span class="switch-lbl">OFF</span></label>
+          </header>
+          <div class="guide-card-body">
+            <div class="segmented guide-mini-seg" id="live-ft-preset-tabs" role="group" aria-label="Face Toon 프리셋">
+              <button type="button" data-ftpreset="0" class="active">OFF</button>
+              <button type="button" data-ftpreset="1">Ellipsoid</button>
+              <button type="button" data-ftpreset="2">Cyl</button>
+              <button type="button" data-ftpreset="3">Sph SSS</button>
+            </div>
+            <label class="live-field guide-field-row">
+              <span>Normal Mode</span>
               <select id="live-ft-nmode">
-                <option value="0">Raw</option>
-                <option value="1">Ellipsoid</option>
-                <option value="2">Spherical</option>
-                <option value="3">Cylindrical</option>
+                <option value="0">0 Mesh Raw</option>
+                <option value="1">1 Ellipsoid Pivot</option>
+                <option value="2">2 Spherical Pivot</option>
+                <option value="3">3 Cylindrical Yaw</option>
+                <option value="4">4 Head Forward +Z</option>
               </select>
             </label>
-            <div class="live-checks">
-              <label><input type="checkbox" id="live-ft-skin" /> Skin Fix (颜)</label>
-              <label><input type="checkbox" id="live-ft-smooth" /> Smoothstep+AA</label>
-              <label><input type="checkbox" id="live-ft-omask" /> Mouth Outline Mask</label>
+            <div class="guide-inline-row">
+              <label class="live-check-inline"><input type="checkbox" id="cg-ft-fweight" /> Face-Weight</label>
+              <label class="live-check-inline"><input type="checkbox" id="live-ft-skin" /> Skin Fix (颜)</label>
+              <label class="live-check-inline"><input type="checkbox" id="live-ft-smooth" /> Smooth+AA</label>
+              <label class="live-check-inline"><input type="checkbox" id="live-ft-omask" /> 입 외곽선↓</label>
             </div>
-          </div>
-          <div class="live-sliders compact-2col">
             <label class="live-slider-row"><span>Normal Blend</span><input type="range" id="live-ft-nblend" min="0" max="1" step="0.02" value="0" /><output id="out-ft-nblend">0.00</output></label>
+            <label class="live-slider-row"><span>FW Falloff</span><input type="range" id="cg-ft-fw-falloff" min="0.2" max="3.0" step="0.1" value="1.0" /><output id="out-cg-ft-fw-falloff">1.0</output></label>
             <label class="live-slider-row"><span>Pitch Flatten</span><input type="range" id="live-ft-pitch" min="0" max="1" step="0.02" value="0" /><output id="out-ft-pitch">0.00</output></label>
             <label class="live-slider-row"><span>Ramp Softness</span><input type="range" id="live-ft-soft" min="0.02" max="0.35" step="0.01" value="0.14" /><output id="out-ft-soft">0.14</output></label>
             <label class="live-slider-row"><span>Mouth Lift</span><input type="range" id="live-ft-mouth" min="0" max="0.40" step="0.01" value="0" /><output id="out-ft-mouth">0.00</output></label>
             <label class="live-slider-row"><span>SSS Band</span><input type="range" id="live-ft-sss" min="0" max="0.50" step="0.01" value="0" /><output id="out-ft-sss">0.00</output></label>
             <label class="live-slider-row"><span>Face Shadow W</span><input type="range" id="live-ft-fshw" min="0" max="1" step="0.05" value="1" /><output id="out-ft-fshw">1.00</output></label>
           </div>
-        </div>
-      </article>
+        </article>
+
+        <!-- 3. 텍스처링: UV 텍셀 정렬 체커 (BL+GD) -->
+        <article class="guide-card" data-pillar="texturing" data-guide-card="uvCheck">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip tex">텍스처링 · Ch.04</span>
+              <span class="guide-eng shared">BL+GD</span>
+              <h3>UV 텍셀 정렬 체커</h3>
+            </div>
+            <label class="switch-pill"><input type="checkbox" id="cg-uv-check" /><span class="switch-track"></span><span class="switch-lbl">OFF</span></label>
+          </header>
+          <div class="guide-card-body">
+            <label class="live-slider-row"><span>Grid Scale</span><input type="range" id="cg-uv-scale" min="8" max="64" step="2" value="24" /><output id="out-cg-uv-scale">24</output></label>
+            <label class="live-slider-row"><span>Blend</span><input type="range" id="cg-uv-blend" min="0.1" max="1.0" step="0.05" value="0.85" /><output id="out-cg-uv-blend">0.85</output></label>
+          </div>
+        </article>
+
+        <!-- 4. 텍스처링: 표면 거리장(DF) 잉크선 -->
+        <article class="guide-card" data-pillar="texturing" data-guide-card="dfInk">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip tex">텍스처링 · Ch.06</span>
+              <span class="guide-eng">Godot</span>
+              <h3>표면 거리장(DF) 잉크선</h3>
+            </div>
+            <label class="switch-pill"><input type="checkbox" id="cg-df-ink" /><span class="switch-track"></span><span class="switch-lbl">OFF</span></label>
+          </header>
+          <div class="guide-card-body">
+            <div class="guide-inline-row">
+              <label class="color-pick-inline"><span>Ink Color</span><input type="color" id="cg-df-col" value="#241c2e" /></label>
+            </div>
+            <label class="live-slider-row"><span>Near Thresh</span><input type="range" id="cg-df-near" min="0.05" max="0.60" step="0.01" value="0.24" /><output id="out-cg-df-near">0.24</output></label>
+            <label class="live-slider-row"><span>Far Thresh</span><input type="range" id="cg-df-far" min="0.10" max="0.80" step="0.01" value="0.38" /><output id="out-cg-df-far">0.38</output></label>
+            <label class="live-slider-row"><span>Strength</span><input type="range" id="cg-df-str" min="0.0" max="1.0" step="0.05" value="0.85" /><output id="out-cg-df-str">0.85</output></label>
+          </div>
+        </article>
+
+        <!-- 5. 텍스처링: Cavity AO (Pre/Post Ramp) -->
+        <article class="guide-card" data-pillar="texturing" data-guide-card="ao">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip tex">텍스처링 · Ch.07</span>
+              <span class="guide-eng">Godot</span>
+              <h3>Cavity AO (램프 전/후)</h3>
+            </div>
+            <label class="switch-pill"><input type="checkbox" id="cg-ao-on" /><span class="switch-track"></span><span class="switch-lbl">OFF</span></label>
+          </header>
+          <div class="guide-card-body">
+            <div class="guide-inline-row">
+              <label class="live-check-inline"><input type="checkbox" id="cg-ao-pre" checked /> Pre-Ramp 적용 (권장)</label>
+            </div>
+            <label class="live-slider-row"><span>AO Strength</span><input type="range" id="cg-ao-str" min="0.0" max="1.0" step="0.05" value="0.50" /><output id="out-cg-ao-str">0.50</output></label>
+          </div>
+        </article>
+
+        <!-- 6. 텍스처링: 모발 타원체 이방성 광택 띠 -->
+        <article class="guide-card" data-pillar="texturing" data-guide-card="hairGloss">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip tex">텍스처링 · Ch.08</span>
+              <span class="guide-eng">Godot</span>
+              <h3>모발 이방성 광택 띠</h3>
+            </div>
+            <label class="switch-pill"><input type="checkbox" id="cg-hair-gloss" /><span class="switch-track"></span><span class="switch-lbl">OFF</span></label>
+          </header>
+          <div class="guide-card-body">
+            <label class="live-field guide-field-row">
+              <span>Tangent</span>
+              <select id="cg-hg-mode">
+                <option value="0">0 Head-Ellipsoid 통합</option>
+                <option value="1">1 Raw UV Bitangent (전)</option>
+              </select>
+            </label>
+            <div class="guide-inline-row">
+              <label class="live-check-inline"><input type="checkbox" id="cg-hg-step" checked /> Toon Halo 스텝</label>
+            </div>
+            <label class="live-slider-row"><span>Strength</span><input type="range" id="cg-hg-str" min="0.0" max="1.5" step="0.05" value="0.65" /><output id="out-cg-hg-str">0.65</output></label>
+            <label class="live-slider-row"><span>Shift</span><input type="range" id="cg-hg-shift" min="-0.5" max="0.5" step="0.02" value="-0.10" /><output id="out-cg-hg-shift">-0.10</output></label>
+            <label class="live-slider-row"><span>Exponent</span><input type="range" id="cg-hg-exp" min="12" max="160" step="4" value="68" /><output id="out-cg-hg-exp">68</output></label>
+          </div>
+        </article>
+
+        <!-- 7. 텍스처링: 장식/보석 선택 발광 마스크 -->
+        <article class="guide-card" data-pillar="texturing" data-guide-card="fxGlow">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip tex">텍스처링 · Ch.11</span>
+              <span class="guide-eng">Godot</span>
+              <h3>장식·보석 선택 발광</h3>
+            </div>
+            <label class="switch-pill"><input type="checkbox" id="cg-fx-glow" /><span class="switch-track"></span><span class="switch-lbl">OFF</span></label>
+          </header>
+          <div class="guide-card-body">
+            <label class="live-field guide-field-row">
+              <span>Mask Mode</span>
+              <select id="cg-fx-mode">
+                <option value="0">0 청보라 (B−G)</option>
+                <option value="1">1 고채도 포인트</option>
+                <option value="2">2 금색·웜 장식</option>
+              </select>
+            </label>
+            <label class="live-slider-row"><span>Strength</span><input type="range" id="cg-fx-str" min="0.0" max="3.0" step="0.1" value="1.4" /><output id="out-cg-fx-str">1.4</output></label>
+            <label class="live-slider-row"><span>Threshold</span><input type="range" id="cg-fx-thresh" min="0.01" max="0.40" step="0.01" value="0.05" /><output id="out-cg-fx-thresh">0.05</output></label>
+          </div>
+        </article>
+
+        <!-- 8. 셰이더: 다단계 셀 램프 (2/3/4) & 밝기·어둠 보호 -->
+        <article class="guide-card" data-pillar="shader" data-guide-card="celRamp">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip shd">셰이더 · Ch.07/12/13</span>
+              <span class="guide-eng shared">BL+GD</span>
+              <h3>다단계 셀 &amp; 명암 보호</h3>
+            </div>
+            <label class="switch-pill"><input type="checkbox" id="cg-cel-on" /><span class="switch-track"></span><span class="switch-lbl">2-Tone</span></label>
+          </header>
+          <div class="guide-card-body">
+            <div class="segmented guide-mini-seg" id="cg-cel-tones-tabs" role="group" aria-label="셀 단계">
+              <button type="button" data-cel="2" class="active">2-Tone</button>
+              <button type="button" data-cel="3">3-Tone</button>
+              <button type="button" data-cel="4">4-Tone</button>
+            </div>
+            <div class="guide-inline-row">
+              <label class="live-check-inline"><input type="checkbox" id="cg-hi-guard" /> Highlight Guard (Ch.12)</label>
+            </div>
+            <label class="live-slider-row"><span>Mid Split</span><input type="range" id="cg-cel-mid" min="0.15" max="0.70" step="0.02" value="0.34" /><output id="out-cg-cel-mid">0.34</output></label>
+            <label class="live-slider-row"><span>Deep Dark</span><input type="range" id="cg-cel-deep" min="0.45" max="0.95" step="0.02" value="0.72" /><output id="out-cg-cel-deep">0.72</output></label>
+            <label class="live-slider-row"><span>Shadow Lift</span><input type="range" id="cg-sh-lift" min="0.0" max="0.35" step="0.01" value="0.0" /><output id="out-cg-sh-lift">0.00</output></label>
+          </div>
+        </article>
+
+        <!-- 9. 셰이더: 스크린 공간 망점 음영 -->
+        <article class="guide-card" data-pillar="shader" data-guide-card="halftone">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip shd">셰이더 · Ch.07</span>
+              <span class="guide-eng">Godot</span>
+              <h3>스크린 공간 망점 (눈 제외)</h3>
+            </div>
+            <label class="switch-pill"><input type="checkbox" id="cg-ht-on" /><span class="switch-track"></span><span class="switch-lbl">OFF</span></label>
+          </header>
+          <div class="guide-card-body">
+            <div class="segmented guide-mini-seg" id="cg-ht-mode-tabs" role="group" aria-label="망점 패턴">
+              <button type="button" data-ht="0" class="active">OFF</button>
+              <button type="button" data-ht="1">원형</button>
+              <button type="button" data-ht="2">교차선</button>
+              <button type="button" data-ht="3">사선</button>
+            </div>
+            <label class="live-slider-row"><span>Pitch (px)</span><input type="range" id="cg-ht-pitch" min="4" max="28" step="1" value="10" /><output id="out-cg-ht-pitch">10 px</output></label>
+            <label class="live-slider-row"><span>Strength</span><input type="range" id="cg-ht-str" min="0.0" max="1.0" step="0.05" value="0.78" /><output id="out-cg-ht-str">0.78</output></label>
+            <label class="live-slider-row"><span>Range Lo</span><input type="range" id="cg-ht-lo" min="0.0" max="0.50" step="0.02" value="0.16" /><output id="out-cg-ht-lo">0.16</output></label>
+            <label class="live-slider-row"><span>Range Hi</span><input type="range" id="cg-ht-hi" min="0.30" max="1.0" step="0.02" value="0.72" /><output id="out-cg-ht-hi">0.72</output></label>
+          </div>
+        </article>
+
+        <!-- 10. 버퍼: 부위 ID 버퍼 겹침선 -->
+        <article class="guide-card" data-pillar="shader" data-guide-card="overlap">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip shd">버퍼 · Ch.01/05/13A</span>
+              <span class="guide-eng">Godot</span>
+              <h3>부위 ID 버퍼 겹침선</h3>
+            </div>
+            <label class="switch-pill"><input type="checkbox" id="cg-ovl-on" /><span class="switch-track"></span><span class="switch-lbl">OFF</span></label>
+          </header>
+          <div class="guide-card-body">
+            <div class="guide-inline-row">
+              <label class="color-pick-inline"><span>Ink Color</span><input type="color" id="cg-ovl-col" value="#100a1a" /></label>
+            </div>
+            <label class="live-slider-row"><span>Radius (px)</span><input type="range" id="cg-ovl-rad" min="1.0" max="4.0" step="0.5" value="1.5" /><output id="out-cg-ovl-rad">1.5 px</output></label>
+            <label class="live-slider-row"><span>Threshold</span><input type="range" id="cg-ovl-thr" min="0.02" max="0.40" step="0.02" value="0.10" /><output id="out-cg-ovl-thr">0.10</output></label>
+            <label class="live-slider-row"><span>Strength</span><input type="range" id="cg-ovl-str" min="0.0" max="1.0" step="0.05" value="0.88" /><output id="out-cg-ovl-str">0.88</output></label>
+          </div>
+        </article>
+
+        <!-- 11. 포스트: 톤매퍼 & 33^3 역 LUT 색 복원 -->
+        <article class="guide-card" data-pillar="shader" data-guide-card="invLut">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip shd">포스트 · Ch.10/13C</span>
+              <span class="guide-eng">Godot</span>
+              <h3>톤매퍼 · 33³ 역 LUT</h3>
+            </div>
+            <label class="switch-pill"><input type="checkbox" id="cg-inv-lut" /><span class="switch-track"></span><span class="switch-lbl">OFF</span></label>
+          </header>
+          <div class="guide-card-body">
+            <div class="segmented guide-mini-seg" id="cg-tonemap-tabs" role="group" aria-label="톤매퍼 선택">
+              <button type="button" data-tm="auto" class="active">Auto</button>
+              <button type="button" data-tm="linear">Linear</button>
+              <button type="button" data-tm="aces">ACES</button>
+              <button type="button" data-tm="agx">AgX</button>
+            </div>
+            <label class="live-slider-row"><span>LUT Strength</span><input type="range" id="cg-inv-lut-str" min="0.0" max="1.0" step="0.05" value="1.0" /><output id="out-cg-inv-lut-str">1.00</output></label>
+          </div>
+        </article>
+
+        <!-- 12. 진단: 채널 진단 오버레이 -->
+        <article class="guide-card" data-pillar="diag" data-guide-card="diag">
+          <header class="guide-card-head">
+            <div class="guide-card-title">
+              <span class="guide-chip diag">진단 · Ch.03~11</span>
+              <span class="guide-eng">Godot</span>
+              <h3>채널 진단 오버레이</h3>
+            </div>
+            <span class="guide-diag-state" id="cg-diag-state">OFF</span>
+          </header>
+          <div class="guide-card-body">
+            <div class="segmented guide-mini-seg" id="cg-diag-tabs" role="group" aria-label="진단 채널">
+              <button type="button" data-diag="0" class="active">OFF</button>
+              <button type="button" data-diag="1">부위 ID</button>
+              <button type="button" data-diag="2">Face W</button>
+              <button type="button" data-diag="3">Cavity AO</button>
+              <button type="button" data-diag="4">Surface DF</button>
+              <button type="button" data-diag="5">Hair T</button>
+              <button type="button" data-diag="6">FX Mask</button>
+            </div>
+          </div>
+        </article>
+      </div>
     </section>
 
     <section class="panel" aria-labelledby="table-title">

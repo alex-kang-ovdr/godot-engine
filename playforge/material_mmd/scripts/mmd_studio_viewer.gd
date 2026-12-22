@@ -2,6 +2,8 @@ extends Node3D
 
 const Studio := preload("res://addons/playforge_material_mmd/runtime/mmd_studio.gd")
 const Binder := preload("res://addons/playforge_material_mmd/runtime/mmd_material_binder.gd")
+const ToonPipeline := preload("res://addons/playforge_material_mmd/runtime/mmd_toon_pipeline.gd")
+const InverseLut := preload("res://addons/playforge_material_mmd/runtime/mmd_inverse_lut.gd")
 
 var _assets_root := "D:/Github/output/godot-material-mmd"
 var _spec: Dictionary = {}
@@ -10,6 +12,7 @@ var _rig: Dictionary = {}
 var _sub_vp: SubViewport
 var _vp_root: Node3D
 var _camera: Camera3D
+var _toon_pipeline: Node
 var _model_root: Node3D
 var _binder: Node
 var _current_idx := 0
@@ -170,6 +173,11 @@ func _setup_subviewport() -> void:
 	_camera.current = true
 	_rig = Studio.setup(_vp_root, _camera, Studio.PRESET_BLENDER_TOON_PARITY)
 
+	_toon_pipeline = ToonPipeline.new()
+	_toon_pipeline.name = "ToonPipeline"
+	_sub_vp.add_child(_toon_pipeline)
+	_toon_pipeline.setup(_sub_vp, _camera)
+
 
 func _load_spec(path: String) -> bool:
 	if not FileAccess.file_exists(path):
@@ -183,6 +191,8 @@ func _load_spec(path: String) -> bool:
 
 
 func _clear_model() -> void:
+	if is_instance_valid(_toon_pipeline):
+		_toon_pipeline.clear_proxies()
 	if is_instance_valid(_binder):
 		_binder.restore()
 		_binder.queue_free()
@@ -262,6 +272,8 @@ func _bind_current_character(char_entry: Dictionary, style_val: int, shadow_w: f
 		# Pass 1 baseline: raw Godot glTF PBR + Blender lighting preset direction
 		return 0
 	var bound: int = _binder.apply()
+	if is_instance_valid(_toon_pipeline):
+		_toon_pipeline.bind_proxies(_binder.get_region_proxy_specs())
 	_push_face_toon_to_binder()
 	return bound
 
@@ -924,6 +936,70 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var fmt := str(q.get("fmt", "webp")).to_lower()
 	var webp_q := clampf(float(q.get("q", 0.92)), 0.5, 1.0)
 
+	# Cartoon Guide parameters (all default OFF for exact Pass 3 parity)
+	var out_proxy := str(q.get("out_proxy", "0")) == "1"
+	var out_ss := str(q.get("out_ss", "0")) == "1"
+	var out_px := clampf(float(q.get("out_px", 2.4)), 0.0, 12.0)
+	var out_far_scale := clampf(float(q.get("out_far_scale", 0.45)), 0.1, 1.0)
+	var out_face_scale := clampf(float(q.get("out_face_scale", 1.0)), 0.0, 1.5)
+	var out_far_col := clampf(float(q.get("out_far_col", 0.0)), 0.0, 1.0)
+
+	var ft_fweight := str(q.get("ft_fweight", "0")) == "1"
+	var ft_fw_falloff := clampf(float(q.get("ft_fw_falloff", 1.0)), 0.2, 3.0)
+
+	var uv_check := str(q.get("uv_check", "0")) == "1"
+	var uv_scale := clampf(float(q.get("uv_scale", 24.0)), 4.0, 64.0)
+	var uv_blend := clampf(float(q.get("uv_blend", 0.85)), 0.0, 1.0)
+
+	var df_ink := str(q.get("df_ink", "0")) == "1"
+	var df_near := clampf(float(q.get("df_near", 0.24)), 0.05, 0.70)
+	var df_far := clampf(float(q.get("df_far", 0.38)), 0.05, 0.85)
+	var df_str := clampf(float(q.get("df_str", 0.85)), 0.0, 1.0)
+	var df_col := _parse_hex_linear(str(q.get("df_col", "")), Vector3(0.04, 0.03, 0.06))
+
+	var ao_on := str(q.get("ao_on", "0")) == "1"
+	var ao_str := clampf(float(q.get("ao_str", 0.50)), 0.0, 1.0)
+	var ao_pre := str(q.get("ao_pre", "1")) != "0"
+
+	var cel_tones := clampi(int(q.get("cel_tones", 2)), 2, 4)
+	var cel_mid := clampf(float(q.get("cel_mid", 0.34)), 0.10, 0.75)
+	var cel_deep := clampf(float(q.get("cel_deep", 0.72)), 0.40, 0.95)
+	var sh_lift := clampf(float(q.get("sh_lift", 0.0)), 0.0, 0.40)
+	var hi_guard := str(q.get("hi_guard", "0")) == "1"
+
+	var ht_mode := clampi(int(q.get("ht_mode", 0)), 0, 3)
+	var ht_pitch := clampf(float(q.get("ht_pitch", 10.0)), 4.0, 32.0)
+	var ht_str := clampf(float(q.get("ht_str", 0.78)), 0.0, 1.0)
+	var ht_lo := clampf(float(q.get("ht_lo", 0.16)), 0.0, 0.6)
+	var ht_hi := clampf(float(q.get("ht_hi", 0.72)), 0.2, 1.0)
+
+	var hair_gloss := str(q.get("hair_gloss", "0")) == "1"
+	var hg_mode := clampi(int(q.get("hg_mode", 0)), 0, 1)
+	var hg_str := clampf(float(q.get("hg_str", 0.65)), 0.0, 1.5)
+	var hg_shift := clampf(float(q.get("hg_shift", -0.10)), -0.6, 0.6)
+	var hg_exp := clampf(float(q.get("hg_exp", 68.0)), 8.0, 180.0)
+	var hg_step := str(q.get("hg_step", "1")) != "0"
+
+	var fx_glow := str(q.get("fx_glow", "0")) == "1"
+	var fx_mode := clampi(int(q.get("fx_mode", 0)), 0, 2)
+	var fx_str := clampf(float(q.get("fx_str", 1.4)), 0.0, 3.0)
+	var fx_thresh := clampf(float(q.get("fx_thresh", 0.05)), 0.01, 0.45)
+
+	var ovl_on := str(q.get("ovl_on", "0")) == "1"
+	var ovl_rad := clampf(float(q.get("ovl_rad", 1.5)), 1.0, 4.0)
+	var ovl_thr := clampf(float(q.get("ovl_thr", 0.10)), 0.02, 0.5)
+	var ovl_str := clampf(float(q.get("ovl_str", 0.88)), 0.0, 1.0)
+	var ovl_col_hex := str(q.get("ovl_col", "")).strip_edges().trim_prefix("#")
+	var ovl_col_srgb := Vector3(0.06, 0.04, 0.10)
+	if ovl_col_hex.length() == 6 and ovl_col_hex.is_valid_hex_number(false):
+		var ov := ovl_col_hex.hex_to_int()
+		ovl_col_srgb = Vector3(float((ov >> 16) & 0xFF) / 255.0, float((ov >> 8) & 0xFF) / 255.0, float(ov & 0xFF) / 255.0)
+
+	var tonemap_req := str(q.get("tonemap", "auto")).to_lower()
+	var inv_lut_on := str(q.get("inv_lut", "0")) == "1"
+	var inv_lut_str := clampf(float(q.get("inv_lut_str", 1.0)), 0.0, 1.0)
+	var diag_mode := clampi(int(q.get("diag", 0)), 0, 6)
+
 	var lighting: Dictionary = entry.get("lighting", {})
 	var defaults: Dictionary = entry.get("shader_defaults", {})
 
@@ -964,6 +1040,17 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var env: Environment = _rig.env
 	var key_light: DirectionalLight3D = _rig.key
 	key_light.shadow_enabled = key_on and cast_shadow
+	if mode_str != "albedo":
+		match tonemap_req:
+			"linear":
+				env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+				env.tonemap_white = 1.0
+			"agx":
+				env.tonemap_mode = Environment.TONE_MAPPER_AGX
+				env.tonemap_white = 1.0
+			"aces":
+				env.tonemap_mode = Environment.TONE_MAPPER_ACES
+				env.tonemap_white = 1.0
 	env.tonemap_exposure = 1.0 if mode_str == "albedo" else pow(2.0, exposure_ev)
 
 	# Compute shared lighting/toon/outline parameters from character manifest base values
@@ -1022,7 +1109,15 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 		key_light.light_color = Color(final_key_col.x, final_key_col.y, final_key_col.z)
 		env.ambient_light_energy = (0.5 * sky_scale) if sky_on else 0.0
 		if mode_str == "lit":
-			env.tonemap_mode = Environment.TONE_MAPPER_AGX if agx_on else Environment.TONE_MAPPER_ACES
+			if tonemap_req == "linear":
+				env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+			elif tonemap_req == "agx":
+				env.tonemap_mode = Environment.TONE_MAPPER_AGX
+			elif tonemap_req == "aces":
+				env.tonemap_mode = Environment.TONE_MAPPER_ACES
+			else:
+				env.tonemap_mode = Environment.TONE_MAPPER_AGX if agx_on else Environment.TONE_MAPPER_ACES
+			env.tonemap_white = 1.0
 		else:
 			env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 		env.tonemap_exposure = 1.0 if mode_str == "albedo" else pow(2.0, exposure_ev)
@@ -1034,7 +1129,7 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 		if ft_preset_q >= 0:
 			_apply_ft_preset(clampi(ft_preset_q, 0, 3))
 		if q.has("ft_skin"): _ft_skin_fix = str(q["ft_skin"]) != "0"
-		if q.has("ft_nmode"): _ft_normal_mode = clampi(int(q["ft_nmode"]), 0, 3)
+		if q.has("ft_nmode"): _ft_normal_mode = clampi(int(q["ft_nmode"]), 0, 4)
 		if q.has("ft_nblend"): _ft_normal_blend = clampf(float(q["ft_nblend"]), 0.0, 1.0)
 		if q.has("ft_back"): _ft_pivot_back = clampf(float(q["ft_back"]), 0.0, 1.0)
 		if q.has("ft_pitch"): _ft_pitch_flatten = clampf(float(q["ft_pitch"]), 0.0, 1.0)
@@ -1045,6 +1140,69 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 		if q.has("ft_fshw"): _ft_face_shadow_w = clampf(float(q["ft_fshw"]), 0.0, 1.0)
 		if q.has("ft_omask"): _ft_mouth_outline_mask = str(q["ft_omask"]) != "0"
 		_push_face_toon_to_binder()
+		_binder.apply_cartoon_guide_params({
+			"outline_proxy_mode": out_proxy,
+			"outline_screen_space": out_ss,
+			"outline_width_px": out_px,
+			"outline_far_scale": out_far_scale,
+			"outline_face_scale": out_face_scale,
+			"outline_far_color_blend": out_far_col,
+			"outline_color": eff_out_col,
+			"face_weight_enabled": ft_fweight,
+			"face_weight_falloff": ft_fw_falloff,
+			"uv_check_enabled": uv_check,
+			"uv_check_scale": uv_scale,
+			"uv_check_blend": uv_blend,
+			"df_ink_enabled": df_ink,
+			"df_ink_near": df_near,
+			"df_ink_far": df_far,
+			"df_ink_strength": df_str,
+			"df_ink_color": df_col,
+			"ao_enabled": ao_on,
+			"ao_strength": ao_str,
+			"ao_pre_ramp": ao_pre,
+			"cel_tones": cel_tones,
+			"cel_mid_pos": cel_mid,
+			"cel_deep_dark": cel_deep,
+			"shadow_lift": sh_lift,
+			"highlight_guard": hi_guard,
+			"halftone_mode": ht_mode,
+			"halftone_pitch_px": ht_pitch,
+			"halftone_strength": ht_str,
+			"halftone_lo": ht_lo,
+			"halftone_hi": ht_hi,
+			"hair_gloss_enabled": hair_gloss,
+			"hair_gloss_mode": hg_mode,
+			"hair_gloss_strength": hg_str,
+			"hair_gloss_shift": hg_shift,
+			"hair_gloss_exp": hg_exp,
+			"hair_gloss_toon_step": hg_step,
+			"fx_glow_enabled": fx_glow,
+			"fx_glow_mode": fx_mode,
+			"fx_glow_strength": fx_str,
+			"fx_glow_thresh": fx_thresh,
+			"diag_mode": diag_mode,
+		})
+
+	# Configure Part-ID Overlap Buffer + 33^3 Inverse LUT post-pass
+	if is_instance_valid(_toon_pipeline):
+		var lut_tex: Texture3D = null
+		if inv_lut_on and mode_str != "albedo":
+			if env.tonemap_mode == Environment.TONE_MAPPER_ACES:
+				lut_tex = InverseLut.get_aces_lut()
+			elif env.tonemap_mode == Environment.TONE_MAPPER_AGX:
+				lut_tex = InverseLut.get_agx_lut(env.tonemap_agx_contrast, env.tonemap_agx_white)
+		_toon_pipeline.configure({
+			"overlap_enabled": ovl_on and req_style != Binder.ShaderStyle.RAW_PBR and mode_str != "albedo" and mode_str != "lighting",
+			"overlap_radius_px": ovl_rad,
+			"overlap_threshold": ovl_thr,
+			"overlap_strength": ovl_str,
+			"overlap_color": ovl_col_srgb,
+			"inv_lut_enabled": inv_lut_on and lut_tex != null,
+			"inv_lut_strength": inv_lut_str,
+			"inv_lut_tex": lut_tex,
+			"debug_regions": diag_mode == 1,
+		})
 
 	# 5) Camera & lens scale & render
 	_current_view = view_name
@@ -1056,7 +1214,9 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 		var sensor_v := 36.0 if sh >= sw else 36.0 * (sh / maxf(sw, 1.0))
 		var eff_lens := maxf(float(shot.get("lens_mm", 50.0)) * cam_lens_scale, 0.1)
 		_camera.fov = rad_to_deg(2.0 * atan(sensor_v / (2.0 * eff_lens)))
-	await _settle_frames(2)
+	if is_instance_valid(_toon_pipeline):
+		_toon_pipeline.sync_camera(_camera, _sub_vp.size)
+	await _settle_frames(3 if (is_instance_valid(_toon_pipeline) and _toon_pipeline.is_active()) else 2)
 
 	var img := _sub_vp.get_texture().get_image()
 	var enc := img.save_png_to_buffer() if fmt == "png" else img.save_webp_to_buffer(true, webp_q)

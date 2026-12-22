@@ -37,6 +37,28 @@ uniform float key_enabled_weight : hint_range(0.0, 1.0) = 1.0;
 uniform float sky_enabled_weight : hint_range(0.0, 1.0) = 1.0;
 uniform int debug_view_mode : hint_range(0, 3) = 0;
 
+uniform bool uv_check_enabled = false;
+uniform float uv_check_scale : hint_range(4.0, 64.0) = 24.0;
+uniform float uv_check_blend : hint_range(0.0, 1.0) = 0.85;
+uniform int cel_tones : hint_range(2, 4) = 2;
+uniform float cel_mid_pos : hint_range(0.10, 0.75) = 0.34;
+uniform float cel_deep_dark : hint_range(0.40, 0.95) = 0.72;
+
+vec3 mmd_alpha_uv_checker(vec2 uv, float scale) {
+	vec2 g = uv * scale;
+	vec2 cell = floor(g);
+	float checker = mod(cell.x + cell.y, 2.0);
+	vec2 f = fract(g);
+	vec2 fw = max(fwidth(g), vec2(0.002));
+	vec2 edge = smoothstep(vec2(0.0), fw * 1.4, f) * smoothstep(vec2(0.0), fw * 1.4, 1.0 - f);
+	float grid = 1.0 - min(edge.x, edge.y);
+	vec2 quad = floor(fract(uv) * 2.0);
+	vec3 tint = mix(vec3(0.20, 0.45, 0.85), vec3(0.22, 0.72, 0.56), quad.x);
+	tint = mix(tint, mix(vec3(0.86, 0.55, 0.22), vec3(0.75, 0.30, 0.62), quad.x), quad.y);
+	vec3 col = mix(vec3(0.14), tint, checker);
+	return mix(col, vec3(0.95), grid * 0.75);
+}
+
 void fragment() {
 	float a = texture(albedo_tex, UV).a * albedo_color.a * diffuse_alpha;
 	if (use_clip_tex) {
@@ -72,8 +94,25 @@ void light() {
 		float cel_fac = clamp((bw - ramp_lo) / max(ramp_hi - ramp_lo, 0.0001), 0.0, 1.0);
 
 		vec3 base_col = texture(albedo_tex, UV).rgb * albedo_color.rgb;
+		if (uv_check_enabled) {
+			base_col = mix(base_col, mmd_alpha_uv_checker(UV, uv_check_scale), uv_check_blend);
+		}
 		vec3 sh_col = use_shadow_tex ? texture(shadow_tex, UV).rgb : (base_col * shadow_tint);
-		vec3 cel_col = mix(sh_col, base_col, cel_fac);
+		vec3 cel_col;
+		if (cel_tones <= 2) {
+			cel_col = mix(sh_col, base_col, cel_fac);
+		} else if (cel_tones == 3) {
+			float deep_t = smoothstep(cel_mid_pos * ramp_lo - 0.02, cel_mid_pos * ramp_lo + 0.02, bw);
+			vec3 sh_band = mix(sh_col * cel_deep_dark, sh_col, deep_t);
+			cel_col = mix(sh_band, base_col, cel_fac);
+		} else {
+			float deep_t = smoothstep(cel_mid_pos * ramp_lo - 0.02, cel_mid_pos * ramp_lo + 0.02, bw);
+			float hi_pos = min(0.95, ramp_hi + 0.24);
+			float hi_t = smoothstep(hi_pos - 0.025, hi_pos + 0.025, bw);
+			vec3 sh_band = mix(sh_col * cel_deep_dark, sh_col, deep_t);
+			vec3 lit_band = mix(mix(sh_col, base_col, 0.74), base_col * 1.04, hi_t);
+			cel_col = mix(sh_band, lit_band, cel_fac);
+		}
 
 		float facing_exp = rim_blend < 0.5 ? max(2.0 * rim_blend, 0.0001) : (0.5 / max(1.0 - rim_blend, 0.0001));
 		float facing = 1.0 - pow(clamp(abs(dot(n, v)), 0.0, 1.0), facing_exp);

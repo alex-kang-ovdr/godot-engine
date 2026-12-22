@@ -1,6 +1,8 @@
 extends SceneTree
 
 const Binder := preload("res://addons/playforge_material_mmd/runtime/mmd_material_binder.gd")
+const MeshBaker := preload("res://addons/playforge_material_mmd/runtime/mmd_cartoon_mesh_baker.gd")
+const InverseLut := preload("res://addons/playforge_material_mmd/runtime/mmd_inverse_lut.gd")
 
 
 func _fail(msg: String) -> void:
@@ -86,7 +88,7 @@ func _make_test_mesh() -> ArrayMesh:
 
 
 func _init() -> void:
-	# Verify all 6 shaders load cleanly
+	# Verify all 8 shaders load cleanly
 	var shader_paths := [
 		"res://addons/playforge_material_mmd/shaders/mmd_toon.gdshader",
 		"res://addons/playforge_material_mmd/shaders/mmd_toon_cull_back.gdshader",
@@ -94,6 +96,8 @@ func _init() -> void:
 		"res://addons/playforge_material_mmd/shaders/mmd_outline.gdshader",
 		"res://addons/playforge_material_mmd/shaders/mmd_anime_4tone.gdshader",
 		"res://addons/playforge_material_mmd/shaders/mmd_vrm_mtoon.gdshader",
+		"res://addons/playforge_material_mmd/shaders/mmd_toon_regions.gdshader",
+		"res://addons/playforge_material_mmd/shaders/mmd_toon_composite.gdshader",
 	]
 	for sp in shader_paths:
 		var sh := load(sp)
@@ -232,6 +236,85 @@ func _init() -> void:
 	if bool((face_mat.next_pass as ShaderMaterial).get_shader_parameter("face_mouth_outline_suppress")):
 		_fail("Expected OFF_PARITY reset to disable outline mask")
 
+	# Cartoon Guide: baked mesh, inverse LUT round-trips, feature uniforms & shadow-free proxy toggle
+	if inst_a.mesh == mesh:
+		_fail("Expected inst_a.mesh to be swapped to non-mutating baked ArrayMesh")
+	if inst_b.mesh != mesh:
+		_fail("Shared mesh sibling mesh reference was unexpectedly mutated")
+	var baked_arr := inst_a.mesh.surface_get_arrays(0)
+	if baked_arr.size() <= Mesh.ARRAY_TEX_UV2 or not (baked_arr[Mesh.ARRAY_COLOR] is PackedColorArray) or not (baked_arr[Mesh.ARRAY_TEX_UV2] is PackedVector2Array):
+		_fail("Expected baked_mesh to contain ARRAY_COLOR and ARRAY_TEX_UV2")
+
+	var lut_samples := [
+		Vector3(0.25, 0.30, 0.40),
+		Vector3(0.75, 0.60, 0.52),
+		Vector3(0.18, 0.72, 0.80),
+		Vector3(0.84, 0.82, 0.78),
+	]
+	for s in lut_samples:
+		var aces_rt := InverseLut.inverse_aces_display(InverseLut.aces_display(s))
+		var aces_err := maxf(absf(aces_rt.x - s.x), maxf(absf(aces_rt.y - s.y), absf(aces_rt.z - s.z)))
+		if aces_err > 0.015:
+			_fail("ACES inverse round-trip error too high: %f for %s -> %s" % [aces_err, str(s), str(aces_rt)])
+		var agx_rt := InverseLut.inverse_agx_display(InverseLut.agx_display(s, 1.25, 1.0), 1.25, 1.0)
+		var agx_err := maxf(absf(agx_rt.x - s.x), maxf(absf(agx_rt.y - s.y), absf(agx_rt.z - s.z)))
+		if agx_err > 0.015:
+			_fail("AgX inverse round-trip error too high: %f for %s -> %s" % [agx_err, str(s), str(agx_rt)])
+
+	if InverseLut.get_aces_lut() == null or InverseLut.get_agx_lut(1.25, 1.0) == null:
+		_fail("Expected cached 33^3 ImageTexture3D LUTs to be non-null")
+
+	binder.apply_cartoon_guide_params({
+		"outline_proxy_mode": true,
+		"outline_screen_space": true,
+		"outline_width_px": 2.6,
+		"outline_face_scale": 0.8,
+		"face_weight_enabled": true,
+		"face_weight_falloff": 1.2,
+		"uv_check_enabled": true,
+		"uv_check_scale": 32.0,
+		"df_ink_enabled": true,
+		"ao_enabled": true,
+		"ao_pre_ramp": true,
+		"cel_tones": 3,
+		"halftone_mode": 1,
+		"hair_gloss_enabled": true,
+		"fx_glow_enabled": true,
+		"highlight_guard": true,
+		"diag_mode": 3,
+	})
+	if float((face_mat.next_pass as ShaderMaterial).get_shader_parameter("outline_width_m")) != 0.0:
+		_fail("Expected outline_proxy_mode to zero next_pass outline_width_m")
+	var found_proxy: MeshInstance3D = null
+	for ch in root.get_children():
+		if ch is MeshInstance3D and ch.name.ends_with("_OutlineProxy"):
+			found_proxy = ch
+			break
+	if found_proxy == null or not found_proxy.visible:
+		_fail("Expected visible shadow-free _OutlineProxy when outline_proxy_mode=true")
+	if found_proxy.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+		_fail("Expected _OutlineProxy cast_shadow == SHADOW_CASTING_SETTING_OFF")
+	if int(face_mat.get_shader_parameter("cel_tones")) != 3 or int(face_mat.get_shader_parameter("halftone_mode")) != 1 or not bool(face_mat.get_shader_parameter("ao_enabled")):
+		_fail("Expected Cartoon Guide uniforms to propagate onto face_mat")
+	if int(lash_mat.get_shader_parameter("cel_tones")) != 3 or not bool(lash_mat.get_shader_parameter("uv_check_enabled")):
+		_fail("Expected shared Cartoon Guide uniforms to propagate onto alpha mat")
+
+	binder.apply_cartoon_guide_params({
+		"outline_proxy_mode": false,
+		"outline_screen_space": false,
+		"uv_check_enabled": false,
+		"df_ink_enabled": false,
+		"ao_enabled": false,
+		"cel_tones": 2,
+		"halftone_mode": 0,
+		"hair_gloss_enabled": false,
+		"fx_glow_enabled": false,
+		"highlight_guard": false,
+		"diag_mode": 0,
+	})
+	if found_proxy.visible:
+		_fail("Expected _OutlineProxy hidden when outline_proxy_mode=false")
+
 	# Alternate shader styles compile & bind
 	binder.style = Binder.ShaderStyle.FORTLAB_4TONE
 	if binder.apply(manifest) != 4:
@@ -240,8 +323,13 @@ func _init() -> void:
 	if binder.apply(manifest) != 4:
 		_fail("FORTLAB_MTOON bind failed")
 
-	# Restore leaves no overrides
+	# Restore leaves no overrides, frees proxies, restores original mesh
 	binder.restore()
+	if inst_a.mesh != mesh:
+		_fail("restore() did not restore original inst_a.mesh")
+	for ch in root.get_children():
+		if ch is MeshInstance3D and ch.name.ends_with("_OutlineProxy"):
+			_fail("restore() did not remove _OutlineProxy node")
 	if inst_a.get_surface_override_material(0) != null or inst_a.get_surface_override_material(1) != null or inst_a.get_surface_override_material(2) != null or inst_a.get_surface_override_material(3) != null:
 		_fail("restore() did not clear overrides")
 	if inst_a.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
@@ -251,5 +339,5 @@ func _init() -> void:
 	if not (mesh.surface_get_material(0) is StandardMaterial3D):
 		_fail("Base mesh material was mutated")
 
-	print("MMD_BINDER_TEST_PASS shaders=6 bound=4 styles=4 cull_back=ok cutout=ok alpha_priority=ok light_weights=ok face_toon=ok rollback=ok")
+	print("MMD_BINDER_TEST_PASS shaders=8 bound=4 styles=4 baker=ok lut=ok proxy=ok cartoon_guide=ok rollback=ok")
 	quit(0)

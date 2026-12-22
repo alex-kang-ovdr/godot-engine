@@ -1,13 +1,14 @@
 class_name MmdMaterialBinder
 extends Node
 ## Applies instance-local MMD/Cartoon shader overrides with clean rollback.
-## Patterned on UnrealMaterialBinder (Godot-UnrealMaterial).
+## Supports Cartoon Guide modeling/texturing/shader features (all default OFF for Pass 3 parity).
 
 enum ShaderStyle { BLENDER_PARITY, RAW_PBR, FORTLAB_4TONE, FORTLAB_MTOON }
 enum View { LIT, ALBEDO, LIGHTING, DETAIL }
 enum FaceToonPreset { OFF_PARITY, ANIME_SOFT_ELLIPSOID, ANIME_CYLINDRICAL_CLEAN, ANIME_SPHERICAL_SSS }
 
 const Studio := preload("mmd_studio.gd")
+const MeshBaker := preload("mmd_cartoon_mesh_baker.gd")
 
 const SHADER_TOON := preload("../shaders/mmd_toon.gdshader")
 const SHADER_TOON_CULL_BACK := preload("../shaders/mmd_toon_cull_back.gdshader")
@@ -47,6 +48,7 @@ const SHADER_VRM_MTOON := preload("../shaders/mmd_vrm_mtoon.gdshader")
 		view = value
 		for slot in _slots:
 			_set_view(slot.material)
+		_sync_outline_state()
 
 @export var face_toon_preset := FaceToonPreset.OFF_PARITY:
 	set(value):
@@ -58,7 +60,7 @@ const SHADER_VRM_MTOON := preload("../shaders/mmd_vrm_mtoon.gdshader")
 	set(value):
 		face_skin_tint_fix = value
 		_sync_face_toon_state()
-@export_range(0, 3) var face_normal_mode := 0:
+@export_range(0, 4) var face_normal_mode := 0:
 	set(value):
 		face_normal_mode = value
 		_sync_face_toon_state()
@@ -102,11 +104,68 @@ const SHADER_VRM_MTOON := preload("../shaders/mmd_vrm_mtoon.gdshader")
 	set(value):
 		face_mouth_outline_suppress = value
 		_sync_face_toon_state()
+		_sync_outline_state()
+
+# Cartoon Guide feature state (all default OFF / neutral Parity)
+var outline_proxy_mode := false
+var outline_screen_space := false
+var outline_width_px := 2.4
+var outline_far_scale := 0.45
+var outline_face_scale := 1.0
+var outline_far_color_blend := 0.0
+var _outline_color_override: Variant = null
+
+var face_weight_enabled := false
+var face_weight_falloff := 1.0
+
+var uv_check_enabled := false
+var uv_check_scale := 24.0
+var uv_check_blend := 0.85
+
+var df_ink_enabled := false
+var df_ink_near := 0.24
+var df_ink_far := 0.38
+var df_ink_strength := 0.85
+var df_ink_color := Vector3(0.04, 0.03, 0.06)
+
+var ao_enabled := false
+var ao_strength := 0.50
+var ao_pre_ramp := true
+
+var cel_tones := 2
+var cel_mid_pos := 0.34
+var cel_deep_dark := 0.72
+var shadow_lift := 0.0
+var highlight_guard := false
+
+var halftone_mode := 0
+var halftone_pitch_px := 10.0
+var halftone_strength := 0.78
+var halftone_lo := 0.16
+var halftone_hi := 0.72
+
+var hair_gloss_enabled := false
+var hair_gloss_mode := 0
+var hair_gloss_strength := 0.65
+var hair_gloss_shift := -0.10
+var hair_gloss_exp := 68.0
+var hair_gloss_toon_step := true
+
+var fx_glow_enabled := false
+var fx_glow_mode := 0
+var fx_glow_strength := 1.4
+var fx_glow_thresh := 0.05
+
+var diag_mode := 0
 
 var last_error := ""
 var _slots: Array[Dictionary] = []
 var _tex_cache: Dictionary = {}
 var _cast_shadow_prev: Dictionary = {}
+var _orig_mesh_prev: Dictionary = {}
+var _outline_proxies: Array[MeshInstance3D] = []
+var _outline_proxy_mats: Array[Dictionary] = []
+var _region_proxy_specs: Array = []
 var _alpha_order := 0
 var _head_skeleton: Skeleton3D = null
 var _head_bone_idx := -1
@@ -118,33 +177,55 @@ func _ready() -> void:
 		push_warning("MMD Material: " + last_error)
 
 
+func get_region_proxy_specs() -> Array:
+	return _region_proxy_specs
+
+
 func _process(_delta: float) -> void:
 	if _head_skeleton == null or _head_bone_idx < 0 or not is_instance_valid(_head_skeleton):
 		return
-	if face_normal_mode == 0 and face_mouth_lift <= 0.001 and not face_mouth_outline_suppress:
+	var need_face := face_normal_mode > 0 or face_mouth_lift > 0.001 or face_mouth_outline_suppress
+	var need_hair := hair_gloss_enabled
+	if not need_face and not need_hair:
 		return
 	if not _head_skeleton.is_inside_tree():
 		return
 	var bone_world := _head_skeleton.global_transform * _head_skeleton.get_bone_global_pose(_head_bone_idx)
 	for slot in _slots:
-		if not bool(slot.get("is_face", false)):
-			continue
 		var inst: MeshInstance3D = slot.get("instance")
 		if not is_instance_valid(inst) or not inst.is_inside_tree():
 			continue
 		var mat: Material = slot.get("material")
 		if not _is_parity_shader(mat):
 			continue
-		var piv_b: Vector3 = slot.get("head_pivot_bone_local", Vector3.ZERO)
-		var fwd_b: Vector3 = slot.get("head_fwd_bone_local", Vector3.BACK)
-		var inv_xf := inst.global_transform.affine_inverse()
-		var piv_l := inv_xf * (bone_world * piv_b)
-		var fwd_l := (inv_xf.basis * (bone_world.basis * fwd_b)).normalized()
 		var sm := mat as ShaderMaterial
-		sm.set_shader_parameter("face_pivot_local", piv_l)
-		sm.set_shader_parameter("face_forward_local", fwd_l)
-		if sm.next_pass is ShaderMaterial:
-			(sm.next_pass as ShaderMaterial).set_shader_parameter("face_pivot_local", piv_l)
+		var inv_xf := inst.global_transform.affine_inverse()
+		if need_face and bool(slot.get("is_face", false)):
+			var piv_b: Vector3 = slot.get("head_pivot_bone_local", Vector3.ZERO)
+			var fwd_b: Vector3 = slot.get("head_fwd_bone_local", Vector3.BACK)
+			var piv_l := inv_xf * (bone_world * piv_b)
+			var fwd_l := (inv_xf.basis * (bone_world.basis * fwd_b)).normalized()
+			sm.set_shader_parameter("face_pivot_local", piv_l)
+			sm.set_shader_parameter("face_forward_local", fwd_l)
+			if sm.next_pass is ShaderMaterial:
+				(sm.next_pass as ShaderMaterial).set_shader_parameter("face_pivot_local", piv_l)
+		if need_hair and bool(slot.get("is_hair", false)):
+			var hp_b: Vector3 = slot.get("hair_center_bone_local", Vector3.ZERO)
+			var hu_b: Vector3 = slot.get("hair_up_bone_local", Vector3.UP)
+			var hp_l := inv_xf * (bone_world * hp_b)
+			var hu_l := (inv_xf.basis * (bone_world.basis * hu_b)).normalized()
+			sm.set_shader_parameter("hair_center_local", hp_l)
+			sm.set_shader_parameter("hair_up_local", hu_l)
+	if need_face:
+		for pm in _outline_proxy_mats:
+			if not bool(pm.get("is_face", false)):
+				continue
+			var pinst: MeshInstance3D = pm.get("instance")
+			if not is_instance_valid(pinst) or not pinst.is_inside_tree():
+				continue
+			var pinv := pinst.global_transform.affine_inverse()
+			var piv_l := pinv * (bone_world * (pm.get("head_pivot_bone_local", Vector3.ZERO) as Vector3))
+			(pm.mat as ShaderMaterial).set_shader_parameter("face_pivot_local", piv_l)
 
 
 func apply_face_toon_preset(preset: int) -> void:
@@ -201,6 +282,127 @@ func apply_face_toon_preset(preset: int) -> void:
 			face_mouth_outline_suppress = false
 	_in_preset_apply = false
 	_sync_face_toon_state()
+	_sync_outline_state()
+
+
+func apply_cartoon_guide_params(cfg: Dictionary) -> void:
+	if cfg.has("outline_proxy_mode"): outline_proxy_mode = bool(cfg["outline_proxy_mode"])
+	if cfg.has("outline_screen_space"): outline_screen_space = bool(cfg["outline_screen_space"])
+	if cfg.has("outline_width_px"): outline_width_px = clampf(float(cfg["outline_width_px"]), 0.0, 12.0)
+	if cfg.has("outline_far_scale"): outline_far_scale = clampf(float(cfg["outline_far_scale"]), 0.1, 1.0)
+	if cfg.has("outline_face_scale"): outline_face_scale = clampf(float(cfg["outline_face_scale"]), 0.0, 1.5)
+	if cfg.has("outline_far_color_blend"): outline_far_color_blend = clampf(float(cfg["outline_far_color_blend"]), 0.0, 1.0)
+	if cfg.has("outline_color"): _outline_color_override = cfg["outline_color"]
+
+	if cfg.has("face_weight_enabled"): face_weight_enabled = bool(cfg["face_weight_enabled"])
+	if cfg.has("face_weight_falloff"): face_weight_falloff = clampf(float(cfg["face_weight_falloff"]), 0.2, 3.0)
+
+	if cfg.has("uv_check_enabled"): uv_check_enabled = bool(cfg["uv_check_enabled"])
+	if cfg.has("uv_check_scale"): uv_check_scale = clampf(float(cfg["uv_check_scale"]), 4.0, 64.0)
+	if cfg.has("uv_check_blend"): uv_check_blend = clampf(float(cfg["uv_check_blend"]), 0.0, 1.0)
+
+	if cfg.has("df_ink_enabled"): df_ink_enabled = bool(cfg["df_ink_enabled"])
+	if cfg.has("df_ink_near"): df_ink_near = clampf(float(cfg["df_ink_near"]), 0.05, 0.70)
+	if cfg.has("df_ink_far"): df_ink_far = clampf(float(cfg["df_ink_far"]), 0.05, 0.85)
+	if cfg.has("df_ink_strength"): df_ink_strength = clampf(float(cfg["df_ink_strength"]), 0.0, 1.0)
+	if cfg.has("df_ink_color"): df_ink_color = cfg["df_ink_color"]
+
+	if cfg.has("ao_enabled"): ao_enabled = bool(cfg["ao_enabled"])
+	if cfg.has("ao_strength"): ao_strength = clampf(float(cfg["ao_strength"]), 0.0, 1.0)
+	if cfg.has("ao_pre_ramp"): ao_pre_ramp = bool(cfg["ao_pre_ramp"])
+
+	if cfg.has("cel_tones"): cel_tones = clampi(int(cfg["cel_tones"]), 2, 4)
+	if cfg.has("cel_mid_pos"): cel_mid_pos = clampf(float(cfg["cel_mid_pos"]), 0.10, 0.75)
+	if cfg.has("cel_deep_dark"): cel_deep_dark = clampf(float(cfg["cel_deep_dark"]), 0.40, 0.95)
+	if cfg.has("shadow_lift"): shadow_lift = clampf(float(cfg["shadow_lift"]), 0.0, 0.40)
+	if cfg.has("highlight_guard"): highlight_guard = bool(cfg["highlight_guard"])
+
+	if cfg.has("halftone_mode"): halftone_mode = clampi(int(cfg["halftone_mode"]), 0, 3)
+	if cfg.has("halftone_pitch_px"): halftone_pitch_px = clampf(float(cfg["halftone_pitch_px"]), 4.0, 32.0)
+	if cfg.has("halftone_strength"): halftone_strength = clampf(float(cfg["halftone_strength"]), 0.0, 1.0)
+	if cfg.has("halftone_lo"): halftone_lo = clampf(float(cfg["halftone_lo"]), 0.0, 0.6)
+	if cfg.has("halftone_hi"): halftone_hi = clampf(float(cfg["halftone_hi"]), 0.2, 1.0)
+
+	if cfg.has("hair_gloss_enabled"): hair_gloss_enabled = bool(cfg["hair_gloss_enabled"])
+	if cfg.has("hair_gloss_mode"): hair_gloss_mode = clampi(int(cfg["hair_gloss_mode"]), 0, 1)
+	if cfg.has("hair_gloss_strength"): hair_gloss_strength = clampf(float(cfg["hair_gloss_strength"]), 0.0, 1.5)
+	if cfg.has("hair_gloss_shift"): hair_gloss_shift = clampf(float(cfg["hair_gloss_shift"]), -0.6, 0.6)
+	if cfg.has("hair_gloss_exp"): hair_gloss_exp = clampf(float(cfg["hair_gloss_exp"]), 8.0, 180.0)
+	if cfg.has("hair_gloss_toon_step"): hair_gloss_toon_step = bool(cfg["hair_gloss_toon_step"])
+
+	if cfg.has("fx_glow_enabled"): fx_glow_enabled = bool(cfg["fx_glow_enabled"])
+	if cfg.has("fx_glow_mode"): fx_glow_mode = clampi(int(cfg["fx_glow_mode"]), 0, 2)
+	if cfg.has("fx_glow_strength"): fx_glow_strength = clampf(float(cfg["fx_glow_strength"]), 0.0, 3.0)
+	if cfg.has("fx_glow_thresh"): fx_glow_thresh = clampf(float(cfg["fx_glow_thresh"]), 0.01, 0.45)
+
+	if cfg.has("diag_mode"): diag_mode = clampi(int(cfg["diag_mode"]), 0, 6)
+
+	_sync_cartoon_guide_state()
+	_sync_outline_state()
+
+
+func _sync_cartoon_guide_state() -> void:
+	for slot in _slots:
+		var mat: Material = slot.get("material")
+		if not (mat is ShaderMaterial):
+			continue
+		var sm := mat as ShaderMaterial
+		if sm.shader == SHADER_TOON_ALPHA:
+			sm.set_shader_parameter("uv_check_enabled", uv_check_enabled)
+			sm.set_shader_parameter("uv_check_scale", uv_check_scale)
+			sm.set_shader_parameter("uv_check_blend", uv_check_blend)
+			sm.set_shader_parameter("cel_tones", cel_tones)
+			sm.set_shader_parameter("cel_mid_pos", cel_mid_pos)
+			sm.set_shader_parameter("cel_deep_dark", cel_deep_dark)
+			continue
+		if not _is_parity_shader(sm):
+			continue
+		sm.set_shader_parameter("is_hair_surface", bool(slot.get("is_hair", false)))
+		sm.set_shader_parameter("is_eye_or_detail", bool(slot.get("is_eye", false)))
+		sm.set_shader_parameter("face_weight_enabled", face_weight_enabled)
+		sm.set_shader_parameter("face_weight_falloff", face_weight_falloff)
+
+		sm.set_shader_parameter("uv_check_enabled", uv_check_enabled)
+		sm.set_shader_parameter("uv_check_scale", uv_check_scale)
+		sm.set_shader_parameter("uv_check_blend", uv_check_blend)
+
+		sm.set_shader_parameter("df_ink_enabled", df_ink_enabled)
+		sm.set_shader_parameter("df_ink_near", df_ink_near)
+		sm.set_shader_parameter("df_ink_far", df_ink_far)
+		sm.set_shader_parameter("df_ink_strength", df_ink_strength)
+		sm.set_shader_parameter("df_ink_color", df_ink_color)
+
+		sm.set_shader_parameter("ao_enabled", ao_enabled)
+		sm.set_shader_parameter("ao_strength", ao_strength)
+		sm.set_shader_parameter("ao_pre_ramp", ao_pre_ramp)
+
+		sm.set_shader_parameter("cel_tones", cel_tones)
+		sm.set_shader_parameter("cel_mid_pos", cel_mid_pos)
+		sm.set_shader_parameter("cel_deep_dark", cel_deep_dark)
+		sm.set_shader_parameter("shadow_lift", shadow_lift)
+		sm.set_shader_parameter("highlight_guard", highlight_guard)
+
+		sm.set_shader_parameter("halftone_mode", halftone_mode)
+		sm.set_shader_parameter("halftone_pitch_px", halftone_pitch_px)
+		sm.set_shader_parameter("halftone_strength", halftone_strength)
+		sm.set_shader_parameter("halftone_lo", halftone_lo)
+		sm.set_shader_parameter("halftone_hi", halftone_hi)
+
+		sm.set_shader_parameter("hair_gloss_enabled", hair_gloss_enabled)
+		sm.set_shader_parameter("hair_gloss_mode", hair_gloss_mode)
+		sm.set_shader_parameter("hair_gloss_strength", hair_gloss_strength)
+		sm.set_shader_parameter("hair_gloss_shift", hair_gloss_shift)
+		sm.set_shader_parameter("hair_gloss_exp", hair_gloss_exp)
+		sm.set_shader_parameter("hair_gloss_toon_step", hair_gloss_toon_step)
+		sm.set_shader_parameter("hair_center_local", slot.get("hair_center_local", Vector3(0.0, 1.50, 0.0)))
+		sm.set_shader_parameter("hair_up_local", slot.get("hair_up_local", Vector3.UP))
+
+		sm.set_shader_parameter("fx_glow_enabled", fx_glow_enabled)
+		sm.set_shader_parameter("fx_glow_mode", fx_glow_mode)
+		sm.set_shader_parameter("fx_glow_strength", fx_glow_strength)
+		sm.set_shader_parameter("fx_glow_thresh", fx_glow_thresh)
+
+		sm.set_shader_parameter("diag_mode", diag_mode)
 
 
 func _is_face_entry(entry: Dictionary, mat_name: String, surface_name: String) -> bool:
@@ -209,13 +411,56 @@ func _is_face_entry(entry: Dictionary, mat_name: String, surface_name: String) -
 	if str(entry.get("role", "")).to_lower() == "face":
 		return true
 	var combined := (str(entry.get("orig_name", "")) + " " + mat_name + " " + surface_name).to_lower()
-	for ex in ["blush", "脸红", "cheek", "face01", "eye", "lash", "brow", "mouth", "morth", "tongue", "teeth", "lens", "neck", "body", "hair", "cloth"]:
+	for ex in ["blush", "脸红", "cheek", "face01", "eye", "lash", "brow", "mouth", "morth", "tongue", "teeth", "lens", "neck", "body", "hair", "cloth", "眼", "睫", "唇", "嘴", "舌", "齿", "牙", "腮红", "高光"]:
 		if combined.contains(ex):
 			return false
 	for inc in ["face", "脸", "颜", "顔"]:
 		if combined.contains(inc):
 			return true
 	return false
+
+
+func _is_hair_entry(entry: Dictionary, mat_name: String, surface_name: String) -> bool:
+	if bool(entry.get("use_alpha", false)):
+		return false
+	if str(entry.get("role", "")).to_lower() == "hair":
+		return true
+	var combined := (str(entry.get("orig_name", "")) + " " + mat_name + " " + surface_name).to_lower()
+	for ex in ["eye", "face", "lash", "brow", "body", "cloth", "dress", "skirt", "ribbon", "bow", "hat", "flower", "headband"]:
+		if combined.contains(ex):
+			return false
+	for inc in ["hair", "髪", "发", "發", "bang", "pony", "tail", "braid", "ahoge", "twintail"]:
+		if combined.contains(inc):
+			return true
+	return false
+
+
+func _is_eye_or_detail_entry(entry: Dictionary, mat_name: String, surface_name: String) -> bool:
+	var combined := (str(entry.get("orig_name", "")) + " " + mat_name + " " + surface_name).to_lower()
+	for inc in ["eye", "iris", "pupil", "lash", "brow", "mouth", "morth", "tongue", "teeth", "blush", "lens", "highlight", "cheek", "瞳", "目", "眉", "まつ毛", "口", "歯", "脸红", "眼", "睫", "唇", "嘴", "舌", "齿", "牙", "腮红", "高光"]:
+		if combined.contains(inc):
+			return true
+	return false
+
+
+func _compute_part_id(entry: Dictionary, mat_name: String, surface_name: String, is_face: bool, is_hair: bool, is_eye: bool, counters: Dictionary) -> float:
+	if is_face or is_eye:
+		return 0.12
+	var combined := (str(entry.get("orig_name", "")) + " " + mat_name + " " + surface_name).to_lower()
+	if bool(entry.get("is_skin", false)) or combined.contains("skin") or combined.contains("body") or combined.contains("neck") or combined.contains("arm") or combined.contains("leg"):
+		return 0.18
+	if is_hair:
+		var hi := int(counters.get("hair", 0))
+		counters["hair"] = hi + 1
+		return 0.34 + float(hi % 4) * 0.05
+	for acc in ["ribbon", "bow", "collar", "flower", "gem", "jewel", "metal", "gold", "silver", "ring", "brooch", "ornament", "hat", "cape", "tie", "acc", "decor", "star", "crown", "earring", "clip"]:
+		if combined.contains(acc):
+			var ai := int(counters.get("acc", 0))
+			counters["acc"] = ai + 1
+			return 0.80 + float(ai % 4) * 0.05
+	var ci := int(counters.get("cloth", 0))
+	counters["cloth"] = ci + 1
+	return 0.54 + float(ci % 5) * 0.06
 
 
 func _compute_surface_aabb(mesh: Mesh, surface_idx: int) -> AABB:
@@ -320,14 +565,42 @@ func _sync_light_weights() -> void:
 			(mat as ShaderMaterial).set_shader_parameter("sky_enabled_weight", sw)
 
 
+func _apply_outline_uniforms(om: ShaderMaterial, base_w: float, base_col: Vector3, is_face: bool, active_pass: bool) -> void:
+	var eff_w := (base_w * outline_scale) if (outline_enabled and active_pass) else 0.0
+	var eff_px := (outline_width_px * outline_scale) if (outline_enabled and active_pass) else 0.0
+	om.set_shader_parameter("outline_width_m", eff_w)
+	om.set_shader_parameter("outline_width_px", eff_px)
+	om.set_shader_parameter("screen_space_mode", outline_screen_space)
+	om.set_shader_parameter("outline_far_scale", outline_far_scale)
+	om.set_shader_parameter("outline_far_color_blend", outline_far_color_blend)
+	om.set_shader_parameter("is_face_surface", is_face)
+	om.set_shader_parameter("outline_face_scale", outline_face_scale)
+	om.set_shader_parameter("face_mouth_outline_suppress", face_mouth_outline_suppress if is_face else false)
+	om.set_shader_parameter("debug_view_mode", int(view))
+	var col: Vector3 = (_outline_color_override as Vector3) if (_outline_color_override is Vector3) else base_col
+	om.set_shader_parameter("outline_color", col)
+
+
 func _sync_outline_state() -> void:
+	var use_proxy := outline_proxy_mode and style != ShaderStyle.RAW_PBR
+	var view_allows := (view != View.ALBEDO and view != View.LIGHTING)
+	var show_proxy := use_proxy and outline_enabled and view_allows and outline_scale > 0.001
+
 	for slot in _slots:
 		var mat: Material = slot.get("material")
 		if mat is ShaderMaterial and slot.has("outline_width_m"):
 			var np_mat: Material = (mat as ShaderMaterial).next_pass
 			if np_mat is ShaderMaterial:
-				var w := float(slot.outline_width_m) * outline_scale if outline_enabled else 0.0
-				(np_mat as ShaderMaterial).set_shader_parameter("outline_width_m", w)
+				var bc: Vector3 = slot.get("base_outline_color", Vector3(0.09, 0.06, 0.08))
+				_apply_outline_uniforms(np_mat as ShaderMaterial, float(slot.outline_width_m), bc, bool(slot.get("is_face", false)), not use_proxy)
+
+	for proxy in _outline_proxies:
+		if is_instance_valid(proxy):
+			proxy.visible = show_proxy
+	for pm in _outline_proxy_mats:
+		var om: ShaderMaterial = pm.mat
+		if om != null:
+			_apply_outline_uniforms(om, float(pm.base_width_m), pm.base_color as Vector3, bool(pm.is_face), use_proxy)
 
 
 func _load_external_tex(base_dir: String, rel_path: Variant) -> Texture2D:
@@ -382,7 +655,6 @@ func _lookup_entry(by_name: Dictionary, mat_name: String, surface_name: String) 
 			stripped = low.substr(0, re_idx)
 			if by_name.has(stripped):
 				return by_name[stripped]
-		# Prefix fallback for glTF material suffixing like Mat_Face_001
 		for k_v in by_name.keys():
 			var k: String = str(k_v)
 			if low.begins_with(k) and (low.length() == k.length() or low[k.length()] == "_" or low[k.length()] == "."):
@@ -416,12 +688,13 @@ func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, 
 		albedo_color = (source as BaseMaterial3D).albedo_color
 
 	if style == ShaderStyle.RAW_PBR:
-		return {"material": source, "outline_width_m": 0.0}
+		return {"material": source, "outline_width_m": 0.0, "outline_color": Vector3(0.09, 0.06, 0.08), "albedo_tex": albedo_tex, "clip_tex": null}
 
 	var is_alpha := bool(entry.get("use_alpha", false))
 	var alpha_scissor := float(entry.get("alpha_scissor", 0.0))
 	var alpha_mode := str(entry.get("alpha_mode", "blend" if is_alpha else "opaque")).to_lower()
 	var is_cutout := is_alpha and (alpha_mode == "scissor" or alpha_scissor > 0.0)
+	var clip_tex: Texture2D = null
 	var sh_mat := ShaderMaterial.new()
 
 	if style == ShaderStyle.FORTLAB_4TONE and not is_alpha:
@@ -463,7 +736,7 @@ func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, 
 
 		if is_cutout:
 			var sc_val := alpha_scissor if alpha_scissor > 0.0 else 0.5
-			var clip_tex := _load_external_tex(base_dir, entry.get("clip_tex"))
+			clip_tex = _load_external_tex(base_dir, entry.get("clip_tex"))
 			sh_mat.set_shader_parameter("use_alpha_scissor", true)
 			sh_mat.set_shader_parameter("use_clip_tex", clip_tex != null)
 			if clip_tex != null:
@@ -471,7 +744,7 @@ func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, 
 			sh_mat.set_shader_parameter("alpha_scissor", sc_val)
 		elif is_alpha:
 			sh_mat.set_shader_parameter("diffuse_alpha", float(entry.get("diffuse_alpha", 1.0)))
-			var clip_tex := _load_external_tex(base_dir, entry.get("clip_tex"))
+			clip_tex = _load_external_tex(base_dir, entry.get("clip_tex"))
 			sh_mat.set_shader_parameter("use_clip_tex", clip_tex != null)
 			if clip_tex != null:
 				sh_mat.set_shader_parameter("clip_tex", clip_tex)
@@ -500,17 +773,18 @@ func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, 
 		sh_mat.set_shader_parameter("sky_enabled_weight", 1.0 if sky_enabled else 0.0)
 
 	var outline_w := 0.0
+	var out_col := _vec3_from_arr(entry.get("outline_color", defaults.get("outline_color")), Vector3(0.09, 0.06, 0.08))
 	if bool(entry.get("has_outline", false)) and not is_alpha and style != ShaderStyle.RAW_PBR:
 		outline_w = float(entry.get("outline_width_m", defaults.get("outline_width_m", 0.0018)))
 		if outline_w > 0.0:
 			var out_mat := ShaderMaterial.new()
 			out_mat.shader = SHADER_OUTLINE
 			out_mat.set_shader_parameter("outline_width_m", outline_w * outline_scale if outline_enabled else 0.0)
-			out_mat.set_shader_parameter("outline_color", _vec3_from_arr(entry.get("outline_color", defaults.get("outline_color")), Vector3(0.09, 0.06, 0.08)))
+			out_mat.set_shader_parameter("outline_color", out_col)
 			out_mat.set_shader_parameter("use_vertex_mask", false)
 			sh_mat.next_pass = out_mat
 
-	return {"material": sh_mat, "outline_width_m": outline_w}
+	return {"material": sh_mat, "outline_width_m": outline_w, "outline_color": out_col, "albedo_tex": albedo_tex, "clip_tex": clip_tex}
 
 
 func apply(manifest_override: Dictionary = {}) -> int:
@@ -545,19 +819,30 @@ func apply(manifest_override: Dictionary = {}) -> int:
 
 	var pending: Array[Dictionary] = []
 	var needs_double_sided_shadow: Dictionary = {}
+	var per_instance_surfaces: Dictionary = {}
+	var part_counters := {}
+
 	var default_skin_st := _vec3_from_arr(defaults.get("shadow_tint_skin"), Vector3(0.91, 0.78, 0.75))
 	var default_other_st := _vec3_from_arr(defaults.get("shadow_tint_other"), Vector3(0.74, 0.70, 0.81))
 	var default_ramp_lo := float(defaults.get("ramp_lo", 0.44))
 	var default_ramp_hi := float(defaults.get("ramp_hi", 0.49))
+
 	var primary_face_vol := -1.0
 	var primary_world_center := Vector3(0.0, 1.45, 0.0)
 	var primary_world_radii := Vector3(0.09, 0.10, 0.07)
 	var has_primary_face := false
+
+	var has_hair_box := false
+	var hair_world_box := AABB()
+
 	_alpha_order = 0
 	for mesh_node in meshes:
 		var instance := mesh_node as MeshInstance3D
 		if not instance.mesh or instance.material_override:
 			continue
+		if instance.name.ends_with("_OutlineProxy") or instance.name.ends_with("_RegionProxy"):
+			continue
+		var inst_surfs: Array = []
 		for index in instance.mesh.get_surface_count():
 			var source := instance.mesh.surface_get_material(index)
 			var mat_name := source.resource_name if source else ""
@@ -576,7 +861,12 @@ func apply(manifest_override: Dictionary = {}) -> int:
 			var is_double_sided := bool(entry.get("double_sided", defaults.get("double_sided_default", true)))
 			if (not is_alpha or is_cutout) and (is_double_sided or is_cutout):
 				needs_double_sided_shadow[instance] = true
+
 			var is_face := _is_face_entry(entry, mat_name, surface_name)
+			var is_hair := _is_hair_entry(entry, mat_name, surface_name)
+			var is_eye := _is_eye_or_detail_entry(entry, mat_name, surface_name)
+			var part_id := _compute_part_id(entry, mat_name, surface_name, is_face, is_hair, is_eye, part_counters)
+
 			if is_face:
 				var saabb := _compute_surface_aabb(instance.mesh, index)
 				var vol := saabb.size.x * saabb.size.y * saabb.size.z
@@ -592,16 +882,50 @@ func apply(manifest_override: Dictionary = {}) -> int:
 					else:
 						primary_world_center = lc
 						primary_world_radii = Vector3(maxf(0.005, lr.x), maxf(0.005, lr.y), maxf(0.005, lr.z))
+			elif is_hair:
+				var haabb := _compute_surface_aabb(instance.mesh, index)
+				if haabb.size != Vector3.ZERO:
+					var hmin := instance.global_transform * haabb.position if instance.is_inside_tree() else haabb.position
+					var hmax := instance.global_transform * haabb.end if instance.is_inside_tree() else haabb.end
+					var hb := AABB(hmin, Vector3.ZERO).expand(hmax)
+					if not has_hair_box:
+						hair_world_box = hb
+						has_hair_box = true
+					else:
+						hair_world_box = hair_world_box.merge(hb)
+
 			var is_skin := bool(entry.get("is_skin", false))
 			var base_st := _vec3_from_arr(entry.get("shadow_tint"), default_skin_st if is_skin else default_other_st)
+			var outline_w := float(built.outline_width_m)
+			var s_info := {
+				"is_face": is_face,
+				"is_hair": is_hair,
+				"is_eye": is_eye,
+				"is_alpha": is_alpha,
+				"is_cutout": is_cutout,
+				"is_soft_alpha": is_alpha and not is_cutout,
+				"alpha_scissor": alpha_scissor if alpha_scissor > 0.0 else 0.5,
+				"albedo_tex": built.albedo_tex,
+				"clip_tex": built.clip_tex,
+				"has_outline": bool(entry.get("has_outline", false)) and not is_alpha and outline_w > 0.0,
+				"outline_width_m": outline_w,
+				"outline_color": built.outline_color,
+				"part_id": part_id,
+			}
+			inst_surfs.append(s_info)
+
 			pending.append({
 				"instance": instance,
+				"orig_mesh": instance.mesh,
 				"mesh": instance.mesh,
 				"index": index,
 				"material": mat,
-				"outline_width_m": float(built.outline_width_m),
+				"outline_width_m": outline_w,
+				"base_outline_color": built.outline_color,
 				"is_alpha": is_alpha,
 				"is_face": is_face,
+				"is_hair": is_hair,
+				"is_eye": is_eye,
 				"base_shadow_tint": base_st,
 				"skin_shadow_tint": default_skin_st,
 				"base_ramp_lo": default_ramp_lo,
@@ -611,7 +935,12 @@ func apply(manifest_override: Dictionary = {}) -> int:
 				"face_forward_local": Vector3.BACK,
 				"head_pivot_bone_local": Vector3.ZERO,
 				"head_fwd_bone_local": Vector3.BACK,
+				"hair_center_local": Vector3(0.0, 1.50, 0.0),
+				"hair_up_local": Vector3.UP,
+				"hair_center_bone_local": Vector3.ZERO,
+				"hair_up_bone_local": Vector3.UP,
 			})
+		per_instance_surfaces[instance] = inst_surfs
 
 	if pending.is_empty():
 		last_error = "No mesh surfaces under " + str(root.name)
@@ -620,56 +949,147 @@ func apply(manifest_override: Dictionary = {}) -> int:
 	var head_info := _find_head_bone(root)
 	_head_skeleton = head_info.skeleton
 	_head_bone_idx = int(head_info.bone_idx)
-	var has_head_xf := has_primary_face and _head_skeleton != null and _head_bone_idx >= 0 and _head_skeleton.is_inside_tree()
+	var has_head_xf := _head_skeleton != null and _head_bone_idx >= 0 and _head_skeleton.is_inside_tree()
 	var head_bone_world := (_head_skeleton.global_transform * _head_skeleton.get_bone_global_pose(_head_bone_idx)) if has_head_xf else Transform3D.IDENTITY
-	if has_primary_face:
+
+	var hair_world_center := (hair_world_box.position + hair_world_box.size * 0.5) if has_hair_box else (primary_world_center + Vector3(0.0, 0.05, 0.0))
+
+	if has_primary_face or has_hair_box:
 		for slot in pending:
-			if not bool(slot.is_face):
-				continue
 			var inst: MeshInstance3D = slot.instance
-			if inst.is_inside_tree():
-				var inv_xf := inst.global_transform.affine_inverse()
-				var sc := inst.global_transform.basis.get_scale()
+			var inv_xf := inst.global_transform.affine_inverse() if inst.is_inside_tree() else Transform3D.IDENTITY
+			var sc := inst.global_transform.basis.get_scale() if inst.is_inside_tree() else Vector3.ONE
+			if has_primary_face:
 				slot["face_pivot_local"] = inv_xf * primary_world_center
 				slot["face_ellipsoid_radii"] = Vector3(
 					maxf(0.005, primary_world_radii.x / maxf(absf(sc.x), 0.001)),
 					maxf(0.005, primary_world_radii.y / maxf(absf(sc.y), 0.001)),
-					maxf(0.005, primary_world_radii.z / maxf(absf(sc.z), 0.001)),
+					maxf(0.005, primary_world_radii.z / maxf(absf(sc.z), 0.001))
 				)
 				slot["face_forward_local"] = (inv_xf.basis * Vector3.BACK).normalized()
-			else:
-				slot["face_pivot_local"] = primary_world_center
-				slot["face_ellipsoid_radii"] = primary_world_radii
-				slot["face_forward_local"] = Vector3.BACK
+				if has_head_xf:
+					var inv_bone := head_bone_world.affine_inverse()
+					slot["head_pivot_bone_local"] = inv_bone * primary_world_center
+					slot["head_fwd_bone_local"] = (inv_bone.basis * Vector3.BACK).normalized()
+			slot["hair_center_local"] = inv_xf * hair_world_center
+			slot["hair_up_local"] = (inv_xf.basis * Vector3.UP).normalized()
 			if has_head_xf:
-				var inv_bone := head_bone_world.affine_inverse()
-				slot["head_pivot_bone_local"] = inv_bone * primary_world_center
-				slot["head_fwd_bone_local"] = (inv_bone.basis * Vector3.BACK).normalized()
+				var inv_bone_h := head_bone_world.affine_inverse()
+				slot["hair_center_bone_local"] = inv_bone_h * hair_world_center
+				slot["hair_up_bone_local"] = (inv_bone_h.basis * Vector3.UP).normalized()
 
 	restore()
+	# Re-assign head bone after restore() cleared it
+	_head_skeleton = head_info.skeleton
+	_head_bone_idx = int(head_info.bone_idx)
+
+	var baked_by_inst: Dictionary = {}
+	var new_proxies: Array[MeshInstance3D] = []
+	var new_proxy_mats: Array[Dictionary] = []
+	var new_region_specs: Array = []
+
+	if style != ShaderStyle.RAW_PBR:
+		for inst_v in per_instance_surfaces.keys():
+			var inst: MeshInstance3D = inst_v
+			var surfs: Array = per_instance_surfaces[inst]
+			var inv_xf := inst.global_transform.affine_inverse() if inst.is_inside_tree() else Transform3D.IDENTITY
+			var sc := inst.global_transform.basis.get_scale() if inst.is_inside_tree() else Vector3.ONE
+			var fp_l := inv_xf * primary_world_center
+			var fr_l := Vector3(
+				maxf(0.005, primary_world_radii.x / maxf(absf(sc.x), 0.001)),
+				maxf(0.005, primary_world_radii.y / maxf(absf(sc.y), 0.001)),
+				maxf(0.005, primary_world_radii.z / maxf(absf(sc.z), 0.001))
+			)
+			var ff_l := (inv_xf.basis * Vector3.BACK).normalized()
+			var baked := MeshBaker.bake_instance_mesh(inst.mesh, surfs, fp_l, fr_l, ff_l)
+			var baked_mesh: ArrayMesh = baked.get("baked_mesh")
+			if baked_mesh != null:
+				_orig_mesh_prev[inst] = inst.mesh
+				inst.mesh = baked_mesh
+				baked_by_inst[inst] = baked_mesh
+				new_region_specs.append({
+					"instance": inst,
+					"baked_mesh": baked_mesh,
+					"surfaces": surfs,
+				})
+			var proxy_mesh: ArrayMesh = baked.get("outline_proxy_mesh")
+			var proxy_surfs: Array = baked.get("outline_proxy_surfaces", [])
+			if proxy_mesh != null and inst.get_parent() != null:
+				var proxy := MeshInstance3D.new()
+				proxy.name = inst.name + "_OutlineProxy"
+				proxy.mesh = proxy_mesh
+				proxy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				proxy.transform = inst.transform
+				if inst.skin != null:
+					proxy.skin = inst.skin
+				if not str(inst.skeleton).is_empty():
+					var sk_n := inst.get_node_or_null(inst.skeleton)
+					if sk_n != null:
+						proxy.skeleton = inst.skeleton
+				proxy.visible = false
+				inst.get_parent().add_child(proxy)
+				var inv_bone_p := head_bone_world.affine_inverse() if has_head_xf else Transform3D.IDENTITY
+				for psi in proxy_mesh.get_surface_count():
+					var pinfo: Dictionary = proxy_surfs[psi] if psi < proxy_surfs.size() else {}
+					var om := ShaderMaterial.new()
+					om.shader = SHADER_OUTLINE
+					om.set_shader_parameter("use_vertex_mask", true)
+					om.set_shader_parameter("face_pivot_local", fp_l)
+					om.set_shader_parameter("face_ellipsoid_radii", fr_l)
+					proxy.set_surface_override_material(psi, om)
+					new_proxy_mats.append({
+						"mat": om,
+						"instance": proxy,
+						"base_width_m": float(pinfo.get("outline_width_m", defaults.get("outline_width_m", 0.0018))),
+						"base_color": pinfo.get("outline_color", Vector3(0.09, 0.06, 0.08)),
+						"is_face": bool(pinfo.get("is_face", false)),
+						"head_pivot_bone_local": (inv_bone_p * primary_world_center) if has_head_xf else Vector3.ZERO,
+					})
+				new_proxies.append(proxy)
+
 	for slot in pending:
 		var inst: MeshInstance3D = slot.instance
+		if baked_by_inst.has(inst):
+			slot.mesh = baked_by_inst[inst]
 		slot.previous = inst.get_surface_override_material(slot.index)
 		if style != ShaderStyle.RAW_PBR:
 			inst.set_surface_override_material(slot.index, slot.material)
 		else:
 			inst.set_surface_override_material(slot.index, null)
+
 	if style != ShaderStyle.RAW_PBR:
 		for inst_v in needs_double_sided_shadow.keys():
 			var ds_inst: MeshInstance3D = inst_v
 			_cast_shadow_prev[ds_inst] = ds_inst.cast_shadow
 			ds_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+
 	_slots = pending
+	_outline_proxies = new_proxies
+	_outline_proxy_mats = new_proxy_mats
+	_region_proxy_specs = new_region_specs
 	_sync_light_weights()
 	_sync_face_toon_state()
+	_sync_cartoon_guide_state()
+	_sync_outline_state()
 	return _slots.size()
 
 
 func restore() -> void:
+	for proxy in _outline_proxies:
+		if is_instance_valid(proxy):
+			proxy.visible = false
+			if proxy.get_parent() != null:
+				proxy.get_parent().remove_child(proxy)
+			proxy.queue_free()
+	_outline_proxies.clear()
+	_outline_proxy_mats.clear()
+	_region_proxy_specs.clear()
+
 	for inst_v in _cast_shadow_prev.keys():
 		if is_instance_valid(inst_v):
 			(inst_v as MeshInstance3D).cast_shadow = _cast_shadow_prev[inst_v]
 	_cast_shadow_prev.clear()
+
 	for slot in _slots:
 		if not is_instance_valid(slot.instance):
 			continue
@@ -680,6 +1100,12 @@ func restore() -> void:
 			var cur := instance.get_surface_override_material(slot.index)
 			if cur == slot.material or (style == ShaderStyle.RAW_PBR and cur == null):
 				instance.set_surface_override_material(slot.index, slot.previous)
+
+	for inst_v in _orig_mesh_prev.keys():
+		if is_instance_valid(inst_v):
+			(inst_v as MeshInstance3D).mesh = _orig_mesh_prev[inst_v]
+	_orig_mesh_prev.clear()
+
 	_slots.clear()
 	_head_skeleton = null
 	_head_bone_idx = -1

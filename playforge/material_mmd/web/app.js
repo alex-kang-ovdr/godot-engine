@@ -19,6 +19,130 @@
     3: { ftSkin: true, ftNMode: 2, ftNBlend: 0.72, ftPitch: 0.50, ftSmooth: true, ftSoft: 0.18, ftMouth: 0.10, ftSss: 0.22, ftFshw: 0.85, ftOmask: true },
   };
   const STYLE_LABELS = ["Parity", "Raw PBR", "4-Tone", "MToon"];
+  const DIAG_LABELS = ["OFF", "부위ID", "FaceW", "AO", "DF", "HairT", "FX"];
+
+  function defaultGuideOpts() {
+    return {
+      outProxy: false,
+      outSs: false,
+      outPx: 2.4,
+      outFarScale: 0.45,
+      outFaceScale: 1.0,
+      outFarCol: 0.0,
+      ftFWeight: false,
+      ftFwFalloff: 1.0,
+      uvCheck: false,
+      uvScale: 24,
+      uvBlend: 0.85,
+      dfInk: false,
+      dfNear: 0.24,
+      dfFar: 0.38,
+      dfStr: 0.85,
+      dfCol: "#241c2e",
+      aoOn: false,
+      aoPre: true,
+      aoStr: 0.50,
+      hairGloss: false,
+      hgMode: 0,
+      hgStep: true,
+      hgStr: 0.65,
+      hgShift: -0.10,
+      hgExp: 68,
+      fxGlow: false,
+      fxMode: 0,
+      fxStr: 1.4,
+      fxThresh: 0.05,
+      celTones: 2,
+      celMid: 0.34,
+      celDeep: 0.72,
+      shLift: 0.0,
+      hiGuard: false,
+      htMode: 0,
+      htPitch: 10,
+      htStr: 0.78,
+      htLo: 0.16,
+      htHi: 0.72,
+      ovlOn: false,
+      ovlRad: 1.5,
+      ovlThr: 0.10,
+      ovlStr: 0.88,
+      ovlCol: "#100a1a",
+      tonemap: "auto",
+      invLut: false,
+      invLutStr: 1.0,
+      diag: 0,
+    };
+  }
+
+  const GUIDE_PRESETS = {
+    off: {
+      ftPreset: 0,
+      guide: defaultGuideOpts(),
+    },
+    recommended: {
+      ftPreset: 1,
+      guide: {
+        ...defaultGuideOpts(),
+        outProxy: true,
+        outSs: true,
+        outPx: 2.2,
+        outFaceScale: 0.85,
+        ftFWeight: true,
+        ftFwFalloff: 1.0,
+        aoOn: true,
+        aoPre: true,
+        aoStr: 0.45,
+        hairGloss: true,
+        hgMode: 0,
+        hgStep: true,
+        hgStr: 0.65,
+        dfInk: true,
+        dfNear: 0.18,
+        dfFar: 0.28,
+        dfStr: 0.45,
+        ovlOn: true,
+        ovlRad: 1.5,
+        ovlThr: 0.10,
+        ovlStr: 0.85,
+        hiGuard: true,
+      },
+    },
+    halftone: {
+      ftPreset: 1,
+      guide: {
+        ...defaultGuideOpts(),
+        outProxy: true,
+        outSs: true,
+        outPx: 2.4,
+        ftFWeight: true,
+        aoOn: true,
+        aoPre: true,
+        aoStr: 0.55,
+        celTones: 3,
+        htMode: 1,
+        htPitch: 10,
+        htStr: 0.78,
+        ovlOn: true,
+        ovlRad: 1.5,
+        ovlThr: 0.10,
+        ovlStr: 0.85,
+      },
+    },
+    aces_lut: {
+      ftPreset: 0,
+      guide: {
+        ...defaultGuideOpts(),
+        outProxy: true,
+        ovlOn: true,
+        ovlRad: 1.5,
+        ovlThr: 0.10,
+        ovlStr: 0.85,
+        tonemap: "aces",
+        invLut: true,
+        invLutStr: 1.0,
+      },
+    },
+  };
 
   function defaultLiveOpts() {
     return {
@@ -64,6 +188,9 @@
     blenderLiveAvailable: false,
     blenderLiveOn: false,
     liveOpts: defaultLiveOpts(),
+    guideOpts: defaultGuideOpts(),
+    guidePreset: "off",
+    guidePillar: "all",
     blenderOpts: defaultBlenderOpts(),
     liveBusy: false,
     liveQueued: false,
@@ -161,12 +288,33 @@
     return effectivePipeline();
   }
 
+  function countActiveGuideFeatures() {
+    const g = state.guideOpts;
+    const o = state.liveOpts;
+    let n = 0;
+    if (g.outProxy) n++;
+    if (o.ftPreset > 0 || o.ftNMode > 0 || o.ftSkin || o.ftSmooth || o.ftOmask || o.ftMouth > 0 || o.ftSss > 0 || g.ftFWeight) n++;
+    if (g.uvCheck) n++;
+    if (g.dfInk) n++;
+    if (g.aoOn) n++;
+    if (g.hairGloss) n++;
+    if (g.fxGlow) n++;
+    if (g.celTones > 2 || g.hiGuard || g.shLift > 0.001) n++;
+    if (g.htMode > 0) n++;
+    if (g.ovlOn) n++;
+    if (g.invLut || g.tonemap !== "auto") n++;
+    if (g.diag > 0) n++;
+    return n;
+  }
+
   function liveLabelText() {
     const o = state.liveOpts;
     const ft = o.ftPreset >= 0 ? `FT${o.ftPreset}` : "FT*";
     const styleTxt = STYLE_LABELS[o.style] || "Parity";
-    const pipeTxt = rightPipeline() === "agx" ? "AgX" : "Raw";
-    return `Godot LIVE · ${styleTxt} · ${ft} · ${pipeTxt} (${rightCombo()})`;
+    const pipeTxt = state.guideOpts.tonemap !== "auto" ? state.guideOpts.tonemap.toUpperCase() : (rightPipeline() === "agx" ? "AgX" : "Raw");
+    const cgCount = countActiveGuideFeatures();
+    const cgTag = cgCount > 0 ? ` · CG${cgCount}` : "";
+    return `Godot LIVE · ${styleTxt} · ${ft}${cgTag} · ${pipeTxt} (${rightCombo()})`;
   }
 
   function blenderLabelText() {
@@ -194,6 +342,13 @@
     p.set("cam_lens_scale", o.camLensScale.toFixed(2));
     p.set("key_yaw_deg", String(o.keyYaw));
     p.set("key_pitch_deg", String(o.keyPitch));
+    const g = state.guideOpts;
+    p.set("uv_check", g.uvCheck ? "1" : "0");
+    p.set("uv_scale", String(g.uvScale));
+    p.set("uv_blend", g.uvBlend.toFixed(2));
+    p.set("cel_tones", String(g.celTones));
+    p.set("cel_mid", g.celMid.toFixed(2));
+    p.set("cel_deep", g.celDeep.toFixed(2));
   }
 
   function buildBlenderRenderUrl(modeOverride) {
@@ -249,6 +404,48 @@
       ft_sss: o.ftSss.toFixed(2),
       ft_fshw: o.ftFshw.toFixed(2),
       ft_omask: o.ftOmask ? "1" : "0",
+      out_proxy: state.guideOpts.outProxy ? "1" : "0",
+      out_ss: state.guideOpts.outSs ? "1" : "0",
+      out_px: state.guideOpts.outPx.toFixed(1),
+      out_far_scale: state.guideOpts.outFarScale.toFixed(2),
+      out_face_scale: state.guideOpts.outFaceScale.toFixed(2),
+      out_far_col: state.guideOpts.outFarCol.toFixed(2),
+      ft_fweight: state.guideOpts.ftFWeight ? "1" : "0",
+      ft_fw_falloff: state.guideOpts.ftFwFalloff.toFixed(1),
+      df_ink: state.guideOpts.dfInk ? "1" : "0",
+      df_near: state.guideOpts.dfNear.toFixed(2),
+      df_far: state.guideOpts.dfFar.toFixed(2),
+      df_str: state.guideOpts.dfStr.toFixed(2),
+      df_col: state.guideOpts.dfCol.replace(/^#/, ""),
+      ao_on: state.guideOpts.aoOn ? "1" : "0",
+      ao_pre: state.guideOpts.aoPre ? "1" : "0",
+      ao_str: state.guideOpts.aoStr.toFixed(2),
+      hair_gloss: state.guideOpts.hairGloss ? "1" : "0",
+      hg_mode: String(state.guideOpts.hgMode),
+      hg_step: state.guideOpts.hgStep ? "1" : "0",
+      hg_str: state.guideOpts.hgStr.toFixed(2),
+      hg_shift: state.guideOpts.hgShift.toFixed(2),
+      hg_exp: String(state.guideOpts.hgExp),
+      fx_glow: state.guideOpts.fxGlow ? "1" : "0",
+      fx_mode: String(state.guideOpts.fxMode),
+      fx_str: state.guideOpts.fxStr.toFixed(1),
+      fx_thresh: state.guideOpts.fxThresh.toFixed(2),
+      sh_lift: state.guideOpts.shLift.toFixed(2),
+      hi_guard: state.guideOpts.hiGuard ? "1" : "0",
+      ht_mode: String(state.guideOpts.htMode),
+      ht_pitch: String(state.guideOpts.htPitch),
+      ht_str: state.guideOpts.htStr.toFixed(2),
+      ht_lo: state.guideOpts.htLo.toFixed(2),
+      ht_hi: state.guideOpts.htHi.toFixed(2),
+      ovl_on: state.guideOpts.ovlOn ? "1" : "0",
+      ovl_rad: state.guideOpts.ovlRad.toFixed(1),
+      ovl_thr: state.guideOpts.ovlThr.toFixed(2),
+      ovl_str: state.guideOpts.ovlStr.toFixed(2),
+      ovl_col: state.guideOpts.ovlCol.replace(/^#/, ""),
+      tonemap: state.guideOpts.tonemap,
+      inv_lut: state.guideOpts.invLut ? "1" : "0",
+      inv_lut_str: state.guideOpts.invLutStr.toFixed(2),
+      diag: String(state.guideOpts.diag),
       fmt: o.fmt,
       q: "0.92",
       t: String(Date.now()),
@@ -287,6 +484,8 @@
 
     if (enginePanel) enginePanel.hidden = !anyAvail;
     if (sharedBar) sharedBar.hidden = !anyAvail;
+    const guidePanel = $("#cartoon-guide-panel");
+    if (guidePanel) guidePanel.hidden = !anyAvail;
     if (board) board.classList.toggle("single-col", !anyAvail);
     if (gSection) gSection.hidden = !state.godotLiveAvailable;
     if (bSection) bSection.hidden = !state.blenderLiveAvailable;
@@ -364,6 +563,8 @@
       }
     }
 
+    syncGuideUi();
+
     if (state.blenderLiveAvailable) {
       $("#bl-samples").value = String(bo.samples);
       $("#bl-look").value = bo.look;
@@ -382,6 +583,116 @@
         }
       }
     }
+  }
+
+  function syncGuideUi() {
+    const g = state.guideOpts;
+    const o = state.liveOpts;
+    const faceOn = o.ftPreset > 0 || o.ftNMode > 0 || o.ftSkin || o.ftSmooth || o.ftOmask || o.ftMouth > 0 || o.ftSss > 0 || g.ftFWeight;
+    const celOn = g.celTones > 2 || g.hiGuard || g.shLift > 0.001;
+    const htOn = g.htMode > 0;
+    const setSwitch = (chkSel, cardKey, on, lblText) => {
+      const el = $(chkSel);
+      if (el) {
+        el.checked = on;
+        const lbl = el.closest(".switch-pill")?.querySelector(".switch-lbl");
+        if (lbl) lbl.textContent = lblText ?? (on ? "ON" : "OFF");
+      }
+      const card = document.querySelector(`.guide-card[data-guide-card="${cardKey}"]`);
+      if (card) card.classList.toggle("is-on", on);
+    };
+    const setVal = (sel, outSel, val, txt) => {
+      const el = $(sel);
+      if (el) el.value = String(val);
+      const out = $(outSel);
+      if (out) out.textContent = txt;
+    };
+
+    setSwitch("#cg-out-proxy", "outlineProxy", g.outProxy);
+    if ($("#cg-out-ss")) $("#cg-out-ss").checked = g.outSs;
+    setVal("#cg-out-px", "#out-cg-out-px", g.outPx, `${g.outPx.toFixed(1)} px`);
+    setVal("#cg-out-far-scale", "#out-cg-out-far-scale", g.outFarScale, g.outFarScale.toFixed(2));
+    setVal("#cg-out-face-scale", "#out-cg-out-face-scale", g.outFaceScale, g.outFaceScale.toFixed(2));
+    setVal("#cg-out-far-col", "#out-cg-out-far-col", g.outFarCol, g.outFarCol.toFixed(2));
+
+    setSwitch("#cg-face-on", "faceToon", faceOn);
+    if ($("#cg-ft-fweight")) $("#cg-ft-fweight").checked = g.ftFWeight;
+    setVal("#cg-ft-fw-falloff", "#out-cg-ft-fw-falloff", g.ftFwFalloff, g.ftFwFalloff.toFixed(1));
+
+    setSwitch("#cg-uv-check", "uvCheck", g.uvCheck);
+    setVal("#cg-uv-scale", "#out-cg-uv-scale", g.uvScale, String(g.uvScale));
+    setVal("#cg-uv-blend", "#out-cg-uv-blend", g.uvBlend, g.uvBlend.toFixed(2));
+
+    setSwitch("#cg-df-ink", "dfInk", g.dfInk);
+    if ($("#cg-df-col")) $("#cg-df-col").value = g.dfCol;
+    setVal("#cg-df-near", "#out-cg-df-near", g.dfNear, g.dfNear.toFixed(2));
+    setVal("#cg-df-far", "#out-cg-df-far", g.dfFar, g.dfFar.toFixed(2));
+    setVal("#cg-df-str", "#out-cg-df-str", g.dfStr, g.dfStr.toFixed(2));
+
+    setSwitch("#cg-ao-on", "ao", g.aoOn);
+    if ($("#cg-ao-pre")) $("#cg-ao-pre").checked = g.aoPre;
+    setVal("#cg-ao-str", "#out-cg-ao-str", g.aoStr, g.aoStr.toFixed(2));
+
+    setSwitch("#cg-hair-gloss", "hairGloss", g.hairGloss);
+    if ($("#cg-hg-mode")) $("#cg-hg-mode").value = String(g.hgMode);
+    if ($("#cg-hg-step")) $("#cg-hg-step").checked = g.hgStep;
+    setVal("#cg-hg-str", "#out-cg-hg-str", g.hgStr, g.hgStr.toFixed(2));
+    setVal("#cg-hg-shift", "#out-cg-hg-shift", g.hgShift, g.hgShift.toFixed(2));
+    setVal("#cg-hg-exp", "#out-cg-hg-exp", g.hgExp, String(g.hgExp));
+
+    setSwitch("#cg-fx-glow", "fxGlow", g.fxGlow);
+    if ($("#cg-fx-mode")) $("#cg-fx-mode").value = String(g.fxMode);
+    setVal("#cg-fx-str", "#out-cg-fx-str", g.fxStr, g.fxStr.toFixed(1));
+    setVal("#cg-fx-thresh", "#out-cg-fx-thresh", g.fxThresh, g.fxThresh.toFixed(2));
+
+    setSwitch("#cg-cel-on", "celRamp", celOn, `${g.celTones}-Tone`);
+    $("#cg-cel-tones-tabs")?.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.cel) === g.celTones);
+    });
+    if ($("#cg-hi-guard")) $("#cg-hi-guard").checked = g.hiGuard;
+    setVal("#cg-cel-mid", "#out-cg-cel-mid", g.celMid, g.celMid.toFixed(2));
+    setVal("#cg-cel-deep", "#out-cg-cel-deep", g.celDeep, g.celDeep.toFixed(2));
+    setVal("#cg-sh-lift", "#out-cg-sh-lift", g.shLift, g.shLift.toFixed(2));
+
+    setSwitch("#cg-ht-on", "halftone", htOn);
+    $("#cg-ht-mode-tabs")?.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.ht) === g.htMode);
+    });
+    setVal("#cg-ht-pitch", "#out-cg-ht-pitch", g.htPitch, `${g.htPitch} px`);
+    setVal("#cg-ht-str", "#out-cg-ht-str", g.htStr, g.htStr.toFixed(2));
+    setVal("#cg-ht-lo", "#out-cg-ht-lo", g.htLo, g.htLo.toFixed(2));
+    setVal("#cg-ht-hi", "#out-cg-ht-hi", g.htHi, g.htHi.toFixed(2));
+
+    setSwitch("#cg-ovl-on", "overlap", g.ovlOn);
+    if ($("#cg-ovl-col")) $("#cg-ovl-col").value = g.ovlCol;
+    setVal("#cg-ovl-rad", "#out-cg-ovl-rad", g.ovlRad, `${g.ovlRad.toFixed(1)} px`);
+    setVal("#cg-ovl-thr", "#out-cg-ovl-thr", g.ovlThr, g.ovlThr.toFixed(2));
+    setVal("#cg-ovl-str", "#out-cg-ovl-str", g.ovlStr, g.ovlStr.toFixed(2));
+
+    setSwitch("#cg-inv-lut", "invLut", g.invLut || g.tonemap !== "auto", g.invLut ? "ON" : "OFF");
+    $("#cg-tonemap-tabs")?.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tm === g.tonemap);
+    });
+    setVal("#cg-inv-lut-str", "#out-cg-inv-lut-str", g.invLutStr, g.invLutStr.toFixed(2));
+
+    const diagCard = document.querySelector('.guide-card[data-guide-card="diag"]');
+    if (diagCard) diagCard.classList.toggle("is-on", g.diag > 0);
+    if ($("#cg-diag-state")) $("#cg-diag-state").textContent = DIAG_LABELS[g.diag] || "OFF";
+    $("#cg-diag-tabs")?.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.diag) === g.diag);
+    });
+
+    $("#guide-preset-tabs")?.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.gpreset === state.guidePreset);
+    });
+    $("#guide-pillar-tabs")?.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.pillar === state.guidePillar);
+    });
+    document.querySelectorAll(".guide-card").forEach((card) => {
+      card.hidden = state.guidePillar !== "all" && card.dataset.pillar !== state.guidePillar;
+    });
+    const badge = $("#guide-active-badge");
+    if (badge) badge.textContent = `활성 기능 ${countActiveGuideFeatures()}개`;
   }
 
   function applyLiveFtPreset(presetId) {
@@ -1372,6 +1683,8 @@
 
     $("#live-reset-btn")?.addEventListener("click", () => {
       state.liveOpts = defaultLiveOpts();
+      state.guideOpts = defaultGuideOpts();
+      state.guidePreset = "off";
       state.blenderOpts = defaultBlenderOpts();
       triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
     });
@@ -1495,6 +1808,187 @@
         triggerLiveOptionChange({ syncGodot: true, syncBlender: false });
       });
     }
+
+    // Cartoon Guide preset & pillar filter controls
+    $("#guide-preset-tabs")?.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.gpreset;
+        const preset = GUIDE_PRESETS[name];
+        if (!preset) return;
+        state.guidePreset = name;
+        state.guideOpts = { ...preset.guide };
+        applyLiveFtPreset(preset.ftPreset);
+        triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      })
+    );
+    $("#guide-pillar-tabs")?.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.guidePillar = btn.dataset.pillar;
+        syncGuideUi();
+      })
+    );
+
+    const cgChange = (syncBlender = false) => {
+      state.guidePreset = "custom";
+      triggerLiveOptionChange({ syncGodot: true, syncBlender });
+    };
+
+    // 1) Outline Proxy & Screen-Space
+    $("#cg-out-proxy")?.addEventListener("change", (e) => { state.guideOpts.outProxy = e.target.checked; cgChange(); });
+    $("#cg-out-ss")?.addEventListener("change", (e) => {
+      state.guideOpts.outSs = e.target.checked;
+      if (e.target.checked) state.guideOpts.outProxy = true;
+      cgChange();
+    });
+    for (const [sel, key, autoSs] of [
+      ["#cg-out-px", "outPx", true],
+      ["#cg-out-far-scale", "outFarScale", true],
+      ["#cg-out-face-scale", "outFaceScale", false],
+      ["#cg-out-far-col", "outFarCol", true],
+    ]) {
+      $(sel)?.addEventListener("input", (e) => {
+        state.guideOpts[key] = Number(e.target.value);
+        state.guideOpts.outProxy = true;
+        if (autoSs) state.guideOpts.outSs = true;
+        cgChange();
+      });
+    }
+
+    // 2) Face Toon & Face-Weight
+    $("#cg-face-on")?.addEventListener("change", (e) => {
+      if (e.target.checked) {
+        applyLiveFtPreset(1);
+        state.guideOpts.ftFWeight = true;
+      } else {
+        applyLiveFtPreset(0);
+        state.guideOpts.ftFWeight = false;
+      }
+      cgChange();
+    });
+    $("#cg-ft-fweight")?.addEventListener("change", (e) => { state.guideOpts.ftFWeight = e.target.checked; cgChange(); });
+    $("#cg-ft-fw-falloff")?.addEventListener("input", (e) => {
+      state.guideOpts.ftFwFalloff = Number(e.target.value);
+      state.guideOpts.ftFWeight = true;
+      cgChange();
+    });
+
+    // 3) UV Checker (BL+GD)
+    $("#cg-uv-check")?.addEventListener("change", (e) => { state.guideOpts.uvCheck = e.target.checked; cgChange(true); });
+    $("#cg-uv-scale")?.addEventListener("input", (e) => { state.guideOpts.uvScale = Number(e.target.value); state.guideOpts.uvCheck = true; cgChange(true); });
+    $("#cg-uv-blend")?.addEventListener("input", (e) => { state.guideOpts.uvBlend = Number(e.target.value); state.guideOpts.uvCheck = true; cgChange(true); });
+
+    // 4) DF Ink
+    $("#cg-df-ink")?.addEventListener("change", (e) => { state.guideOpts.dfInk = e.target.checked; cgChange(); });
+    $("#cg-df-col")?.addEventListener("input", (e) => { state.guideOpts.dfCol = e.target.value; state.guideOpts.dfInk = true; cgChange(); });
+    for (const [sel, key] of [["#cg-df-near", "dfNear"], ["#cg-df-far", "dfFar"], ["#cg-df-str", "dfStr"]]) {
+      $(sel)?.addEventListener("input", (e) => { state.guideOpts[key] = Number(e.target.value); state.guideOpts.dfInk = true; cgChange(); });
+    }
+
+    // 5) Cavity AO
+    $("#cg-ao-on")?.addEventListener("change", (e) => { state.guideOpts.aoOn = e.target.checked; cgChange(); });
+    $("#cg-ao-pre")?.addEventListener("change", (e) => { state.guideOpts.aoPre = e.target.checked; state.guideOpts.aoOn = true; cgChange(); });
+    $("#cg-ao-str")?.addEventListener("input", (e) => { state.guideOpts.aoStr = Number(e.target.value); state.guideOpts.aoOn = true; cgChange(); });
+
+    // 6) Hair Gloss
+    $("#cg-hair-gloss")?.addEventListener("change", (e) => { state.guideOpts.hairGloss = e.target.checked; cgChange(); });
+    $("#cg-hg-mode")?.addEventListener("change", (e) => { state.guideOpts.hgMode = Number(e.target.value); state.guideOpts.hairGloss = true; cgChange(); });
+    $("#cg-hg-step")?.addEventListener("change", (e) => { state.guideOpts.hgStep = e.target.checked; state.guideOpts.hairGloss = true; cgChange(); });
+    for (const [sel, key] of [["#cg-hg-str", "hgStr"], ["#cg-hg-shift", "hgShift"], ["#cg-hg-exp", "hgExp"]]) {
+      $(sel)?.addEventListener("input", (e) => { state.guideOpts[key] = Number(e.target.value); state.guideOpts.hairGloss = true; cgChange(); });
+    }
+
+    // 7) FX Glow
+    $("#cg-fx-glow")?.addEventListener("change", (e) => { state.guideOpts.fxGlow = e.target.checked; cgChange(); });
+    $("#cg-fx-mode")?.addEventListener("change", (e) => { state.guideOpts.fxMode = Number(e.target.value); state.guideOpts.fxGlow = true; cgChange(); });
+    for (const [sel, key] of [["#cg-fx-str", "fxStr"], ["#cg-fx-thresh", "fxThresh"]]) {
+      $(sel)?.addEventListener("input", (e) => { state.guideOpts[key] = Number(e.target.value); state.guideOpts.fxGlow = true; cgChange(); });
+    }
+
+    // 8) Multi-Tone Cel Ramp & Guard (BL+GD for celTones/mid/deep)
+    $("#cg-cel-on")?.addEventListener("change", (e) => {
+      if (e.target.checked) {
+        if (state.guideOpts.celTones <= 2) state.guideOpts.celTones = 3;
+      } else {
+        state.guideOpts.celTones = 2;
+        state.guideOpts.hiGuard = false;
+        state.guideOpts.shLift = 0.0;
+      }
+      cgChange(true);
+    });
+    $("#cg-cel-tones-tabs")?.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.guideOpts.celTones = Number(btn.dataset.cel);
+        cgChange(true);
+      })
+    );
+    $("#cg-hi-guard")?.addEventListener("change", (e) => { state.guideOpts.hiGuard = e.target.checked; cgChange(); });
+    $("#cg-cel-mid")?.addEventListener("input", (e) => {
+      state.guideOpts.celMid = Number(e.target.value);
+      if (state.guideOpts.celTones <= 2) state.guideOpts.celTones = 3;
+      cgChange(true);
+    });
+    $("#cg-cel-deep")?.addEventListener("input", (e) => {
+      state.guideOpts.celDeep = Number(e.target.value);
+      if (state.guideOpts.celTones <= 2) state.guideOpts.celTones = 3;
+      cgChange(true);
+    });
+    $("#cg-sh-lift")?.addEventListener("input", (e) => { state.guideOpts.shLift = Number(e.target.value); cgChange(); });
+
+    // 9) Halftone
+    $("#cg-ht-on")?.addEventListener("change", (e) => {
+      state.guideOpts.htMode = e.target.checked ? (state.guideOpts.htMode || 1) : 0;
+      cgChange();
+    });
+    $("#cg-ht-mode-tabs")?.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.guideOpts.htMode = Number(btn.dataset.ht);
+        cgChange();
+      })
+    );
+    for (const [sel, key] of [["#cg-ht-pitch", "htPitch"], ["#cg-ht-str", "htStr"], ["#cg-ht-lo", "htLo"], ["#cg-ht-hi", "htHi"]]) {
+      $(sel)?.addEventListener("input", (e) => {
+        state.guideOpts[key] = Number(e.target.value);
+        if (state.guideOpts.htMode === 0) state.guideOpts.htMode = 1;
+        cgChange();
+      });
+    }
+
+    // 10) Overlap Part-ID Buffer
+    $("#cg-ovl-on")?.addEventListener("change", (e) => { state.guideOpts.ovlOn = e.target.checked; cgChange(); });
+    $("#cg-ovl-col")?.addEventListener("input", (e) => { state.guideOpts.ovlCol = e.target.value; state.guideOpts.ovlOn = true; cgChange(); });
+    for (const [sel, key] of [["#cg-ovl-rad", "ovlRad"], ["#cg-ovl-thr", "ovlThr"], ["#cg-ovl-str", "ovlStr"]]) {
+      $(sel)?.addEventListener("input", (e) => { state.guideOpts[key] = Number(e.target.value); state.guideOpts.ovlOn = true; cgChange(); });
+    }
+
+    // 11) Tonemap & 33^3 Inverse LUT
+    $("#cg-inv-lut")?.addEventListener("change", (e) => {
+      state.guideOpts.invLut = e.target.checked;
+      if (e.target.checked && (state.guideOpts.tonemap === "auto" || state.guideOpts.tonemap === "linear")) {
+        state.guideOpts.tonemap = "aces";
+      }
+      cgChange();
+    });
+    $("#cg-tonemap-tabs")?.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.guideOpts.tonemap = btn.dataset.tm;
+        if (state.guideOpts.tonemap === "linear") state.guideOpts.invLut = false;
+        cgChange();
+      })
+    );
+    $("#cg-inv-lut-str")?.addEventListener("input", (e) => {
+      state.guideOpts.invLutStr = Number(e.target.value);
+      state.guideOpts.invLut = true;
+      if (state.guideOpts.tonemap === "auto" || state.guideOpts.tonemap === "linear") state.guideOpts.tonemap = "aces";
+      cgChange();
+    });
+
+    // 12) Diagnostics
+    $("#cg-diag-tabs")?.querySelectorAll("button").forEach((btn) =>
+      btn.addEventListener("click", () => {
+        state.guideOpts.diag = Number(btn.dataset.diag);
+        cgChange();
+      })
+    );
   }
 
   async function init() {
