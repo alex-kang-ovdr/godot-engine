@@ -69,3 +69,85 @@ test('no copyrighted 3D model binaries exist in repo folders', () => {
   walk(PROJECT_DIR);
   walk(EXP_DIR);
 });
+
+test('data/metrics.json contains full Paragon matrix proving After improves over Before', () => {
+  const metrics = JSON.parse(fs.readFileSync(path.join(EXP_DIR, 'data', 'metrics.json'), 'utf8'));
+  const expectedDatasets = [
+    'raw_after_k1_s1',
+    'raw_after_k1_s0',
+    'raw_after_k0_s1',
+    'raw_after_k0_s0',
+    'raw_before_k1_s1',
+    'before_vs_after_k1_s1',
+    'agx_after_k1_s1',
+  ];
+  const expectedModes = ['albedo', 'lighting', 'detail', 'lit'];
+  assert.equal(metrics.shotCount, 30);
+  for (const ds of expectedDatasets) {
+    assert.ok(metrics.datasets[ds], `Missing dataset ${ds}`);
+    for (const mode of expectedModes) {
+      assert.equal(metrics.datasets[ds].modes[mode].shots.length, 30, `Expected 30 shots in ${ds}.${mode}`);
+    }
+  }
+  const aft = metrics.datasets.raw_after_k1_s1.modes.lit.summary;
+  const bef = metrics.datasets.raw_before_k1_s1.modes.lit.summary;
+  assert.ok(aft.fgMAE < bef.fgMAE, `After fgMAE (${aft.fgMAE}) must beat Before (${bef.fgMAE})`);
+  assert.ok(aft.dRGB < bef.dRGB, `After dRGB (${aft.dRGB}) must beat Before (${bef.dRGB})`);
+  assert.ok(aft.hueAng < bef.hueAng, `After hueAng (${aft.hueAng}) must beat Before (${bef.hueAng})`);
+  assert.ok(aft.ssim > bef.ssim, `After ssim (${aft.ssim}) must beat Before (${bef.ssim})`);
+});
+
+test('all static shots/matrix WebP assets exist', () => {
+  const metrics = JSON.parse(fs.readFileSync(path.join(EXP_DIR, 'data', 'metrics.json'), 'utf8'));
+  const matrixDir = path.join(EXP_DIR, 'shots', 'matrix');
+  const subdirs = [
+    'blender/raw/albedo',
+    'godot_after/raw/albedo',
+    'godot_before/raw/albedo',
+    'godot_before/raw/k1_s1/lighting',
+    'godot_before/raw/k1_s1/detail',
+    'godot_before/raw/k1_s1/lit',
+  ];
+  for (const side of ['blender', 'godot_after']) {
+    for (const combo of ['k1_s1', 'k1_s0', 'k0_s1', 'k0_s0']) {
+      for (const mode of ['lighting', 'detail', 'lit']) subdirs.push(`${side}/raw/${combo}/${mode}`);
+    }
+    for (const mode of ['lighting', 'detail', 'lit']) subdirs.push(`${side}/agx/k1_s1/${mode}`);
+  }
+  for (const sub of subdirs) {
+    for (const c of metrics.characters) {
+      for (const view of ['front', 'face', 'back']) {
+        const p = path.join(matrixDir, sub, `${c.slug}_${view}.webp`);
+        assert.ok(fs.existsSync(p), `Missing matrix WebP: ${p}`);
+      }
+    }
+  }
+});
+
+test('compare_viewer/serve.mjs serves live assets and blocks path traversal', async (t) => {
+  const modPath = path.join(PROJECT_DIR, 'tools', 'compare_viewer', 'serve.mjs');
+  const { createCompareServer } = await import(`file:///${modPath.replace(/\\/g, '/')}`);
+  const capturesDir = path.join(process.env.MMD_ASSETS_ROOT || 'D:\\Github\\output\\godot-material-mmd', 'captures');
+  const hasCaptures = fs.existsSync(path.join(capturesDir, 'metrics.json'));
+  const srv = createCompareServer({ capturesDir });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => srv.close(resolve)));
+  const port = srv.address().port;
+  const base = `http://127.0.0.1:${port}`;
+
+  for (const route of ['/', '/app.js', '/style.css', '/api/health']) {
+    const res = await fetch(base + route);
+    assert.equal(res.status, 200, `Expected 200 for ${route}`);
+  }
+  const trav = await fetch(`${base}/captures/../shot_spec.json`);
+  assert.equal(trav.status, 404, 'Path traversal must return 404');
+  const travEnc = await fetch(`${base}/captures/%2e%2e/shot_spec.json`);
+  assert.equal(travEnc.status, 404, 'Encoded path traversal must return 404');
+
+  if (hasCaptures) {
+    const mRes = await fetch(`${base}/metrics.json`);
+    assert.equal(mRes.status, 200);
+    const pngRes = await fetch(`${base}/captures/blender/raw/k1_s1/lit/furina_face.png`);
+    assert.equal(pngRes.status, 200);
+  }
+});
