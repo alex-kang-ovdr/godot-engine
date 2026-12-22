@@ -10,6 +10,80 @@ extends RefCounted
 
 const WELD_SCALE := 5000.0
 
+const FACE_REGION_PALETTE_8BIT: Array[Vector3i] = [
+	Vector3i(255, 0, 128),    # 01
+	Vector3i(0, 0, 128),      # 02
+	Vector3i(128, 255, 128),  # 03
+	Vector3i(128, 255, 255),  # 04
+	Vector3i(128, 128, 0),    # 05
+	Vector3i(0, 0, 255),      # 06
+	Vector3i(255, 0, 255),    # 07
+	Vector3i(128, 128, 255),  # 08
+	Vector3i(128, 0, 128),    # 09
+	Vector3i(128, 0, 255),    # 10
+]
+
+
+static func _classify_face_region_zone(
+	nx: float,
+	ny: float,
+	nz: float,
+	subrole: int,
+	eye_ny: float,
+	mouth_ny: float,
+	nose_ny: float,
+	neck_cz: float
+) -> int:
+	var ax := absf(nx)
+	var in_head := ax < 1.8 and ny > -1.5 and ny < 1.6 and absf(nz) < 1.8
+	if subrole == 3:
+		return 5 if in_head else 0
+	if subrole == 4:
+		return 3 if in_head else 0
+	if subrole == 5:
+		if not in_head:
+			return 0
+		if ax < 0.38 and ny < (eye_ny - 0.26):
+			return 8 if ny < mouth_ny else 5
+		return 5
+	if subrole == 2:
+		if ny < -2.9 or ny > 0.25 or ax >= 2.4 or absf(nz) >= 2.2:
+			return 0
+		var back_z_thresh := neck_cz - 0.08
+		var z_out := 3 if ny > -2.05 else 4
+		if ny > (-1.38 + 0.32 * ax) and nz >= back_z_thresh:
+			z_out = 5
+		if ax > 0.52:
+			if ny < -1.10:
+				z_out = 7 if nx > 0.0 else 6
+			else:
+				z_out = 1 if nx > 0.0 else 2
+		if nz < back_z_thresh and ax < 0.72:
+			z_out = 9 if ny > -1.85 else 10
+		return z_out
+	if subrole == 1:
+		var split_y := eye_ny - 0.14 - 0.10 * exp(-pow((ax - 0.36) / 0.24, 2.0))
+		var fz_out := 3 if ny > split_y else 4
+		if ny < -0.86 and nz < 0.55:
+			fz_out = 5
+		var nd_t := 1.0 - absf(ny - nose_ny) / 0.16
+		if ny > (nose_ny - 0.12) and ny < (nose_ny + 0.16) and nx > (-0.075 * maxf(nd_t, 0.0)) and nx < 0.015:
+			fz_out = 2
+		var mx_t := ax / 0.21
+		var lo_lip := mouth_ny - 0.08 * (1.0 - mx_t * mx_t)
+		var hi_lip := mouth_ny + 0.065 * (1.0 - mx_t)
+		if ax < 0.21 and nz > 0.20 and ny > lo_lip and ny < hi_lip:
+			fz_out = 8 if ny < mouth_ny else 5
+		if ax > 0.74 or nz < 0.16:
+			var side_col := 1 if nx > 0.0 else 2
+			if nx > 0.0 and ny > -0.72 and ny < -0.40 and nz > -0.08 and nz < 0.32:
+				side_col = 5
+			fz_out = side_col
+		if nz < -0.18 and ax < 0.68:
+			fz_out = 9 if ny > -0.55 else 10
+		return fz_out
+	return 0
+
 
 static func _weld_key(v: Vector3) -> Vector3i:
 	return Vector3i(
@@ -44,7 +118,8 @@ static func bake_instance_mesh(
 	surface_infos: Array,
 	face_pivot_local: Vector3,
 	face_radii_local: Vector3,
-	face_forward_local: Vector3
+	face_forward_local: Vector3,
+	face_anchors: Dictionary = {}
 ) -> Dictionary:
 	if orig_mesh == null:
 		return {"baked_mesh": null, "outline_proxy_mesh": null}
@@ -264,13 +339,20 @@ static func bake_instance_mesh(
 		var is_eye := bool(info.get("is_eye", false))
 		var has_outline := bool(info.get("has_outline", false)) and not is_alpha and not is_eye
 		var part_id := float(info.get("part_id", 0.50))
+		var head_subrole := int(info.get("head_subrole", 0))
 		var out_mask := 0.55 if is_face else (0.0 if (is_alpha or is_eye) else 1.0)
+		var eye_ny := float(face_anchors.get("eye_ny", 0.06))
+		var mouth_ny := float(face_anchors.get("mouth_ny", -0.44))
+		var nose_ny := float(face_anchors.get("nose_ny", 0.55 * eye_ny + 0.45 * mouth_ny))
+		var neck_cz := float(face_anchors.get("neck_cz", -0.35))
 
 		var vcount := verts.size()
 		var cols := PackedColorArray()
 		cols.resize(vcount)
 		var uv2 := PackedVector2Array()
 		uv2.resize(vcount)
+		var custom0 := PackedByteArray()
+		custom0.resize(vcount * 4)
 		var proxy_cols := PackedColorArray()
 		proxy_cols.resize(vcount)
 		var proxy_n := PackedVector3Array()
@@ -296,6 +378,17 @@ static func bake_instance_mesh(
 			var ao_v := cavity_ao[wid]
 			cols[vi] = Color(ao_v, fw, out_mask, 1.0)
 			uv2[vi] = Vector2(part_id, clampf(df_vals[wid], 0.0, 1.0))
+			if head_subrole > 0:
+				var r_rel := v - face_pivot_local
+				var r_nc := r_rel / rad
+				var zid := _classify_face_region_zone(r_nc.x, r_nc.y, r_nc.z, head_subrole, eye_ny, mouth_ny, nose_ny, neck_cz)
+				if zid >= 1 and zid <= 10:
+					var pal := FACE_REGION_PALETTE_8BIT[zid - 1]
+					var bo := vi * 4
+					custom0[bo] = pal.x
+					custom0[bo + 1] = pal.y
+					custom0[bo + 2] = pal.z
+					custom0[bo + 3] = 255
 			if has_outline:
 				proxy_cols[vi] = Color(out_mask, fw, 1.0, 1.0)
 				var sn := smooth_n[wid]
@@ -313,11 +406,12 @@ static func bake_instance_mesh(
 			baked_arr.resize(Mesh.ARRAY_MAX)
 		baked_arr[Mesh.ARRAY_COLOR] = cols
 		baked_arr[Mesh.ARRAY_TEX_UV2] = uv2
+		baked_arr[Mesh.ARRAY_CUSTOM0] = custom0
 
 		var bs_arr: Array = all_blend_arrays[si]
 		var prim: int = int(all_prims[si])
 		var out_idx := baked_mesh.get_surface_count()
-		baked_mesh.add_surface_from_arrays(prim, baked_arr, bs_arr)
+		baked_mesh.add_surface_from_arrays(prim, baked_arr, bs_arr, {}, Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 		var sname := str(all_names[si])
 		if not sname.is_empty():
 			baked_mesh.surface_set_name(out_idx, sname)

@@ -919,10 +919,12 @@ def ensure_cartoon_node_groups() -> dict:
     _sock(ng, "FnSph", "INPUT", "NodeSocketColor", (0.5, 0.0, 0.5, 1.0))
     _sock(ng, "FnCyl", "INPUT", "NodeSocketColor", (0.5, 0.0, 0.5, 1.0))
     _sock(ng, "FnFwd", "INPUT", "NodeSocketColor", (0.5, 0.0, 0.5, 1.0))
+    _sock(ng, "FnVreg", "INPUT", "NodeSocketColor", (0.5, 0.0, 0.5, 1.0))
     _sock(ng, "W1", "INPUT", "NodeSocketFloat", 0.0)
     _sock(ng, "W2", "INPUT", "NodeSocketFloat", 0.0)
     _sock(ng, "W3", "INPUT", "NodeSocketFloat", 0.0)
     _sock(ng, "W4", "INPUT", "NodeSocketFloat", 0.0)
+    _sock(ng, "W5", "INPUT", "NodeSocketFloat", 0.0)
     _sock(ng, "Blend", "INPUT", "NodeSocketFloat", 0.0)
     _sock(ng, "FaceWeight", "INPUT", "NodeSocketFloat", 1.0)
     _sock(ng, "UseFW", "INPUT", "NodeSocketFloat", 0.0)
@@ -936,6 +938,7 @@ def ensure_cartoon_node_groups() -> dict:
     acc = _build_vec(nt, "ADD", acc, _build_vec(nt, "SCALE", dec_vec(gi.outputs["FnSph"]), scale=gi.outputs["W2"]).outputs["Vector"]).outputs["Vector"]
     acc = _build_vec(nt, "ADD", acc, _build_vec(nt, "SCALE", dec_vec(gi.outputs["FnCyl"]), scale=gi.outputs["W3"]).outputs["Vector"]).outputs["Vector"]
     acc = _build_vec(nt, "ADD", acc, _build_vec(nt, "SCALE", dec_vec(gi.outputs["FnFwd"]), scale=gi.outputs["W4"]).outputs["Vector"]).outputs["Vector"]
+    acc = _build_vec(nt, "ADD", acc, _build_vec(nt, "SCALE", dec_vec(gi.outputs["FnVreg"]), scale=gi.outputs["W5"]).outputs["Vector"]).outputs["Vector"]
     acc = _build_vec(nt, "ADD", acc, (0.0, -0.0001, 0.0)).outputs["Vector"]
     vt_fn = nt.nodes.new("ShaderNodeVectorTransform")
     vt_fn.vector_type = "NORMAL"
@@ -946,7 +949,8 @@ def ensure_cartoon_node_groups() -> dict:
 
     fw_pow = _build_math(nt, "POWER", _build_math(nt, "MAXIMUM", gi.outputs["FaceWeight"], 0.0001), gi.outputs["FwFalloff"], clamp=True)
     fw_mask = _build_math(nt, "ADD", _build_math(nt, "SUBTRACT", 1.0, gi.outputs["UseFW"]), _build_math(nt, "MULTIPLY", fw_pow, gi.outputs["UseFW"]))
-    has_mode = _build_math(nt, "GREATER_THAN", _build_math(nt, "ADD", _build_math(nt, "ADD", gi.outputs["W1"], gi.outputs["W2"]), _build_math(nt, "ADD", gi.outputs["W3"], gi.outputs["W4"])), 0.5)
+    w_sum = _build_math(nt, "ADD", _build_math(nt, "ADD", _build_math(nt, "ADD", gi.outputs["W1"], gi.outputs["W2"]), _build_math(nt, "ADD", gi.outputs["W3"], gi.outputs["W4"])), gi.outputs["W5"])
+    has_mode = _build_math(nt, "GREATER_THAN", w_sum, 0.5)
     eff_b = _build_math(nt, "MULTIPLY", _build_math(nt, "MULTIPLY", gi.outputs["Blend"], fw_mask), has_mode, clamp=True)
     mx_n = nt.nodes.new("ShaderNodeMix")
     mx_n.data_type = "VECTOR"
@@ -1047,6 +1051,8 @@ def enhance_toon_material(mat, em_node, mode_sockets: dict, entry: dict, default
     is_face = bool(role["is_face"])
     is_hair = bool(role["is_hair"])
     is_eye = bool(role["is_eye"])
+    head_subrole = int(role.get("head_subrole", 0))
+    is_neck_vreg = (head_subrole == 2) and not is_face
     is_soft_alpha = bool(entry.get("use_alpha", False)) and str(entry.get("alpha_mode", "")).lower() != "scissor" and float(entry.get("alpha_scissor", 0.0)) <= 0.0
 
     # Find core canonical nodes created by render_blender_ref.build_canonical_toon_mat
@@ -1124,30 +1130,38 @@ def enhance_toon_material(mat, em_node, mode_sockets: dict, entry: dict, default
     geom = nt.nodes.new("ShaderNodeNewGeometry")
     bw_raw_sock = bw_node.outputs["Val"] if bw_node is not None else None
 
-    # Face normal + BW adjustment (only instantiated on face materials)
+    # Face normal + BW adjustment (instantiated on face materials and neck/body materials for ft_nmode=5)
     face_n_node = None
     face_bw_node = None
-    if is_face and bw_raw_sock is not None:
-        a_ell = nt.nodes.new("ShaderNodeAttribute"); a_ell.attribute_name = "CG_FN_ELL"
-        a_sph = nt.nodes.new("ShaderNodeAttribute"); a_sph.attribute_name = "CG_FN_SPH"
-        a_cyl = nt.nodes.new("ShaderNodeAttribute"); a_cyl.attribute_name = "CG_FN_CYL"
-        a_fwd = nt.nodes.new("ShaderNodeAttribute"); a_fwd.attribute_name = "CG_FN_FWD"
+    if (is_face or is_neck_vreg) and bw_raw_sock is not None:
+        a_vreg = nt.nodes.new("ShaderNodeAttribute"); a_vreg.attribute_name = "CG_FN_VREG"
 
         face_n_node = nt.nodes.new("ShaderNodeGroup")
         face_n_node.node_tree = node_groups["face_normal"]
         nt.links.new(geom.outputs["Normal"], face_n_node.inputs["MeshNormalW"])
-        nt.links.new(a_ell.outputs["Color"], face_n_node.inputs["FnEll"])
-        nt.links.new(a_sph.outputs["Color"], face_n_node.inputs["FnSph"])
-        nt.links.new(a_cyl.outputs["Color"], face_n_node.inputs["FnCyl"])
-        nt.links.new(a_fwd.outputs["Color"], face_n_node.inputs["FnFwd"])
-        nt.links.new(face_w_s, face_n_node.inputs["FaceWeight"])
+        nt.links.new(a_vreg.outputs["Color"], face_n_node.inputs["FnVreg"])
+        if is_face:
+            a_ell = nt.nodes.new("ShaderNodeAttribute"); a_ell.attribute_name = "CG_FN_ELL"
+            a_sph = nt.nodes.new("ShaderNodeAttribute"); a_sph.attribute_name = "CG_FN_SPH"
+            a_cyl = nt.nodes.new("ShaderNodeAttribute"); a_cyl.attribute_name = "CG_FN_CYL"
+            a_fwd = nt.nodes.new("ShaderNodeAttribute"); a_fwd.attribute_name = "CG_FN_FWD"
+            nt.links.new(a_ell.outputs["Color"], face_n_node.inputs["FnEll"])
+            nt.links.new(a_sph.outputs["Color"], face_n_node.inputs["FnSph"])
+            nt.links.new(a_cyl.outputs["Color"], face_n_node.inputs["FnCyl"])
+            nt.links.new(a_fwd.outputs["Color"], face_n_node.inputs["FnFwd"])
+            nt.links.new(face_w_s, face_n_node.inputs["FaceWeight"])
+        else:
+            face_n_node.inputs["FaceWeight"].default_value = 1.0
 
         face_bw_node = nt.nodes.new("ShaderNodeGroup")
         face_bw_node.node_tree = node_groups["face_bw"]
         nt.links.new(bw_raw_sock, face_bw_node.inputs["BwEevee"])
         nt.links.new(geom.outputs["Normal"], face_bw_node.inputs["MeshNormalW"])
         nt.links.new(face_n_node.outputs["OutNormalW"], face_bw_node.inputs["ShadeNormalW"])
-        nt.links.new(mouth_mask_s, face_bw_node.inputs["MouthMask"])
+        if is_face:
+            nt.links.new(mouth_mask_s, face_bw_node.inputs["MouthMask"])
+        else:
+            face_bw_node.inputs["MouthMask"].default_value = 0.0
         bw_for_ramp = face_bw_node.outputs["OutBw"]
     else:
         bw_for_ramp = bw_raw_sock if bw_raw_sock is not None else 0.5
@@ -1314,12 +1328,33 @@ def enhance_toon_material(mat, em_node, mode_sockets: dict, entry: dict, default
 
     mode_sockets["lit"] = cur
 
-    # Diagnostic channel outputs (2=FaceW, 3=CavityAO, 4=SurfaceDF, 5=HairT, 6=FXMask)
+    # Diagnostic channel outputs (2=FaceW, 3=CavityAO, 4=SurfaceDF, 5=HairT, 6=FXMask, 7=FaceRegionsSharp)
+    attr_fr_sharp = nt.nodes.new("ShaderNodeAttribute")
+    attr_fr_sharp.attribute_name = "FaceRegionsSharp"
     mode_sockets["diag_2"] = _build_mix_rgba(nt, face_w_s if is_face else 0.0, (0.08, 0.09, 0.12), (0.18, 0.90, 0.72), "MIX")
     mode_sockets["diag_3"] = _build_vec(nt, "SCALE", (1.0, 1.0, 1.0), scale=cavity_ao_s).outputs["Vector"]
     mode_sockets["diag_4"] = _build_vec(nt, "SCALE", (1.0, 1.0, 1.0), scale=df_val_sock).outputs["Vector"]
     mode_sockets["diag_5"] = strand_vis_sock if strand_vis_sock is not None else _build_vec(nt, "SCALE", base_uv_sock, scale=0.10).outputs["Vector"]
     mode_sockets["diag_6"] = _build_vec(nt, "SCALE", (1.0, 1.0, 1.0), scale=fx_grp.outputs["Mask"]).outputs["Vector"]
+    mode_sockets["diag_7"] = attr_fr_sharp.outputs["Color"]
+
+    # Splice diag_7 visibility gate before Material Output (transparent on non-head meshes when active)
+    diag7_val = nt.nodes.new("ShaderNodeValue")
+    diag7_val.outputs[0].default_value = 0.0
+    out_node = next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output), None) or next((n for n in nt.nodes if n.type == "OUTPUT_MATERIAL"), None)
+    if out_node is not None and out_node.inputs["Surface"].is_linked:
+        prev_surf_sock = out_node.inputs["Surface"].links[0].from_socket
+        tr_bsdf = nt.nodes.new("ShaderNodeBsdfTransparent")
+        diag7_sh_mix = nt.nodes.new("ShaderNodeMixShader")
+        inv_a = _build_math(nt, "SUBTRACT", 1.0, attr_fr_sharp.outputs["Alpha"], clamp=True)
+        hid = _build_math(nt, "MULTIPLY", diag7_val.outputs[0], inv_a, clamp=True)
+        vis = _build_math(nt, "SUBTRACT", 1.0, hid, clamp=True)
+        nt.links.new(vis, diag7_sh_mix.inputs["Fac"])
+        nt.links.new(tr_bsdf.outputs["BSDF"], diag7_sh_mix.inputs[1])
+        nt.links.new(prev_surf_sock, diag7_sh_mix.inputs[2])
+        for lnk in list(out_node.inputs["Surface"].links):
+            nt.links.remove(lnk)
+        nt.links.new(diag7_sh_mix.outputs["Shader"], out_node.inputs["Surface"])
 
     # Determine shadow tint base (for non-shadow-tex materials)
     is_skin = bool(entry.get("is_skin", False))
@@ -1335,6 +1370,9 @@ def enhance_toon_material(mat, em_node, mode_sockets: dict, entry: dict, default
         "is_face": is_face,
         "is_hair": is_hair,
         "is_eye": is_eye,
+        "head_subrole": head_subrole,
+        "is_neck_vreg": is_neck_vreg,
+        "diag7_active": diag7_val.outputs[0],
         "uv_mix_fac": uv_mix.inputs[0],
         "uv_scale": chk.inputs["Scale"],
         "ao_pre_str": ao_pre_amt.inputs[1],

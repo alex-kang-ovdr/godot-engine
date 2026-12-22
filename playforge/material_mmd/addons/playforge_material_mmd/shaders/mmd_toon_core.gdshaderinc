@@ -42,7 +42,7 @@ uniform bool is_hair_surface = false;
 uniform bool is_eye_or_detail = false;
 
 // Face shading (Ch.03 & Ch.13B)
-uniform int face_normal_mode : hint_range(0, 4) = 0; // 0=Raw, 1=Ellipsoid, 2=Spherical, 3=Cylindrical, 4=Head Forward +Z
+uniform int face_normal_mode : hint_range(0, 5) = 0; // 0=Raw, 1=Ellipsoid, 2=Spherical, 3=Cylindrical, 4=Head Forward +Z, 5=FaceRegions 10-Zone
 uniform float face_normal_blend : hint_range(0.0, 1.0) = 0.0;
 uniform bool face_weight_enabled = false;
 uniform float face_weight_falloff : hint_range(0.2, 3.0) = 1.0;
@@ -107,8 +107,10 @@ uniform int fx_glow_mode : hint_range(0, 2) = 0; // 0=Blue-Violet B-G, 1=High-Ch
 uniform float fx_glow_strength : hint_range(0.0, 3.0) = 1.4;
 uniform float fx_glow_thresh : hint_range(0.01, 0.45) = 0.05;
 
-// Diagnostic Channel Visualizer (2=FaceWeight, 3=CavityAO, 4=SurfaceDF, 5=HairTangent, 6=FXMask)
-uniform int diag_mode : hint_range(0, 6) = 0;
+// Diagnostic Channel Visualizer (2=FaceWeight, 3=CavityAO, 4=SurfaceDF, 5=HairTangent, 6=FXMask, 7=FaceRegions 10-Zone)
+uniform int diag_mode : hint_range(0, 7) = 0;
+uniform int head_subrole = 0;
+uniform vec4 face_region_anchors = vec4(0.06, -0.44, -0.165, -0.35);
 
 varying vec3 v_local_pos;
 varying vec3 v_face_pivot_normal_view;
@@ -116,6 +118,109 @@ varying vec3 v_vert_data;
 varying vec2 v_region_df;
 varying vec3 v_hair_strand_view;
 varying float v_view_dist;
+varying vec4 v_face_region;
+varying flat vec4 v_face_region_flat;
+
+vec3 mmd_srgb_to_linear(vec3 c) {
+	vec3 x = clamp(c, vec3(0.0), vec3(1.0));
+	return mix(x / 12.92, pow((x + vec3(0.055)) / 1.055, vec3(2.4)), step(vec3(0.04045), x));
+}
+
+int mmd_classify_face_zone(vec3 local_pos) {
+	if (head_subrole <= 0) {
+		return 0;
+	}
+	vec3 rad = max(face_ellipsoid_radii, vec3(0.005));
+	vec3 nc = (local_pos - face_pivot_local) / rad;
+	float nx = nc.x;
+	float ny = nc.y;
+	float nz = nc.z;
+	float ax = abs(nx);
+	float eye_ny = face_region_anchors.x;
+	float mouth_ny = face_region_anchors.y;
+	float nose_ny = face_region_anchors.z;
+	float neck_cz = face_region_anchors.w;
+	bool in_head = (ax < 1.8 && ny > -1.5 && ny < 1.6 && abs(nz) < 1.8);
+	if (head_subrole == 3) {
+		return in_head ? 5 : 0;
+	}
+	if (head_subrole == 4) {
+		return in_head ? 3 : 0;
+	}
+	if (head_subrole == 5) {
+		if (!in_head) {
+			return 0;
+		}
+		if (ax < 0.38 && ny < (eye_ny - 0.26)) {
+			return ny < mouth_ny ? 8 : 5;
+		}
+		return 5;
+	}
+	if (head_subrole == 2) {
+		if (ny < -2.9 || ny > 0.25 || ax >= 2.4 || abs(nz) >= 2.2) {
+			return 0;
+		}
+		float back_z_thresh = neck_cz - 0.08;
+		int z_out = ny > -2.05 ? 3 : 4;
+		if (ny > (-1.38 + 0.32 * ax) && nz >= back_z_thresh) {
+			z_out = 5;
+		}
+		if (ax > 0.52) {
+			if (ny < -1.10) {
+				z_out = nx > 0.0 ? 7 : 6;
+			} else {
+				z_out = nx > 0.0 ? 1 : 2;
+			}
+		}
+		if (nz < back_z_thresh && ax < 0.72) {
+			z_out = ny > -1.85 ? 9 : 10;
+		}
+		return z_out;
+	}
+	if (head_subrole == 1) {
+		float split_y = eye_ny - 0.14 - 0.10 * exp(-pow((ax - 0.36) / 0.24, 2.0));
+		int fz_out = ny > split_y ? 3 : 4;
+		if (ny < -0.86 && nz < 0.55) {
+			fz_out = 5;
+		}
+		float nd_t = 1.0 - abs(ny - nose_ny) / 0.16;
+		if (ny > (nose_ny - 0.12) && ny < (nose_ny + 0.16) && nx > (-0.075 * max(nd_t, 0.0)) && nx < 0.015) {
+			fz_out = 2;
+		}
+		float mx_t = ax / 0.21;
+		float lo_lip = mouth_ny - 0.08 * (1.0 - mx_t * mx_t);
+		float hi_lip = mouth_ny + 0.065 * (1.0 - mx_t);
+		if (ax < 0.21 && nz > 0.20 && ny > lo_lip && ny < hi_lip) {
+			fz_out = ny < mouth_ny ? 8 : 5;
+		}
+		if (ax > 0.74 || nz < 0.16) {
+			int side_col = nx > 0.0 ? 1 : 2;
+			if (nx > 0.0 && ny > -0.72 && ny < -0.40 && nz > -0.08 && nz < 0.32) {
+				side_col = 5;
+			}
+			fz_out = side_col;
+		}
+		if (nz < -0.18 && ax < 0.68) {
+			fz_out = ny > -0.55 ? 9 : 10;
+		}
+		return fz_out;
+	}
+	return 0;
+}
+
+vec3 mmd_face_zone_srgb(int zid) {
+	if (zid == 1) return vec3(255.0, 0.0, 128.0) / 255.0;
+	if (zid == 2) return vec3(0.0, 0.0, 128.0) / 255.0;
+	if (zid == 3) return vec3(128.0, 255.0, 128.0) / 255.0;
+	if (zid == 4) return vec3(128.0, 255.0, 255.0) / 255.0;
+	if (zid == 5) return vec3(128.0, 128.0, 0.0) / 255.0;
+	if (zid == 6) return vec3(0.0, 0.0, 255.0) / 255.0;
+	if (zid == 7) return vec3(255.0, 0.0, 255.0) / 255.0;
+	if (zid == 8) return vec3(128.0, 128.0, 255.0) / 255.0;
+	if (zid == 9) return vec3(128.0, 0.0, 128.0) / 255.0;
+	if (zid == 10) return vec3(128.0, 0.0, 255.0) / 255.0;
+	return vec3(0.0);
+}
 
 vec3 mmd_uv_checker(vec2 uv, float scale) {
 	vec2 g = uv * scale;
@@ -185,11 +290,36 @@ void vertex() {
 	v_local_pos = VERTEX;
 	v_vert_data = COLOR.rgb;
 	v_region_df = UV2;
+	v_face_region = CUSTOM0;
+	v_face_region_flat = CUSTOM0;
 	vec3 mv_pos = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_view_dist = length(mv_pos);
 
 	vec3 pn_local = NORMAL;
-	if (is_face_surface && face_normal_mode > 0) {
+	if (face_normal_mode == 5 && CUSTOM0.a > 0.5 && !is_eye_or_detail) {
+		vec3 fwd = normalize(face_forward_local);
+		vec3 up_ref = abs(fwd.y) > 0.95 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
+		vec3 right = normalize(cross(up_ref, fwd));
+		vec3 up_o = cross(fwd, right);
+		vec3 vdec = CUSTOM0.rgb * 2.0 - vec3(1.0);
+		float is_side = abs(vdec.x);
+		float is_lip_chin = max(0.0, (1.0 - abs(vdec.x)) * (1.0 - abs(vdec.y)));
+		float front_z = mix(vdec.y, 0.28, is_side) + 0.70 * is_lip_chin;
+		float up_y = vdec.z * mix(0.06, 0.45, is_lip_chin);
+		vec3 raw_d = right * (vdec.x * 0.88) + up_o * up_y + fwd * front_z;
+		vec3 n_zone = dot(raw_d, raw_d) > 1e-6 ? normalize(raw_d) : fwd;
+		if (is_face_surface) {
+			vec3 rad = max(face_ellipsoid_radii, vec3(0.005));
+			vec3 pivot = face_pivot_local - fwd * (rad.z * face_pivot_back_offset);
+			vec3 d = VERTEX - pivot;
+			vec3 r2 = rad * rad * vec3(1.15 * 1.15, 1.15 * 1.15, 1.35 * 1.35);
+			vec3 n_ell = normalize(d / max(r2, vec3(0.00001)));
+			vec3 mixed_n = mix(n_ell, n_zone, 0.45);
+			pn_local = dot(mixed_n, mixed_n) > 1e-6 ? normalize(mixed_n) : n_ell;
+		} else {
+			pn_local = n_zone;
+		}
+	} else if (is_face_surface && face_normal_mode > 0 && face_normal_mode < 5) {
 		vec3 fwd = normalize(face_forward_local);
 		vec3 rad = max(face_ellipsoid_radii, vec3(0.005));
 		vec3 pivot = face_pivot_local - fwd * (rad.z * face_pivot_back_offset);
@@ -239,6 +369,9 @@ void vertex() {
 }
 
 void fragment() {
+	if (diag_mode == 7 && (head_subrole == 0 || mmd_classify_face_zone(v_local_pos) == 0)) {
+		discard;
+	}
 	if (use_alpha_scissor) {
 		float a = use_clip_tex ? texture(clip_tex, UV).r : (texture(albedo_tex, UV).a * albedo_color.a);
 		if (a < alpha_scissor) {
@@ -257,15 +390,17 @@ void light() {
 		vec3 key_view = normalize((VIEW_MATRIX * vec4(key_dir_world, 0.0)).xyz);
 		if (dot(normalize(LIGHT), key_view) > 0.95) {
 			vec3 n_mesh = normalize(NORMAL);
-			float fw_mask = face_weight_enabled ? pow(clamp(v_vert_data.g, 0.0, 1.0), face_weight_falloff) : 1.0;
+			float fw_mask = (is_face_surface && face_weight_enabled) ? pow(clamp(v_vert_data.g, 0.0, 1.0), face_weight_falloff) : 1.0;
 			float eff_nblend = face_normal_blend * fw_mask;
-			vec3 n_shade = (is_face_surface && face_normal_mode > 0 && eff_nblend > 0.001)
-				? normalize(mix(n_mesh, normalize(v_face_pivot_normal_view), eff_nblend))
+			bool use_vreg_neck = (!is_face_surface && face_normal_mode == 5 && !is_eye_or_detail && v_face_region.a > 0.5);
+			bool use_face_pn = (is_face_surface && face_normal_mode > 0 && eff_nblend > 0.001);
+			vec3 n_shade = (use_face_pn || (use_vreg_neck && face_normal_blend > 0.001))
+				? normalize(mix(n_mesh, normalize(v_face_pivot_normal_view), use_face_pn ? eff_nblend : face_normal_blend))
 				: n_mesh;
 			vec3 v = normalize(VIEW);
 			vec3 l_key = normalize(LIGHT);
 			vec3 l_key_shade = l_key;
-			if (is_face_surface && face_light_pitch_flatten > 0.001) {
+			if ((is_face_surface || use_vreg_neck) && face_light_pitch_flatten > 0.001) {
 				vec3 kd_flat = key_dir_world;
 				kd_flat.y *= (1.0 - face_light_pitch_flatten);
 				l_key_shade = normalize((VIEW_MATRIX * vec4(normalize(kd_flat), 0.0)).xyz);
@@ -279,6 +414,11 @@ void light() {
 			vec3 e_world = world_ambient_linear * world_ambient_scale * sky_enabled_weight;
 			vec3 raw_light = e_key + e_fill + e_world;
 			float bw = dot(raw_light, vec3(0.2126, 0.7152, 0.0722));
+			if (use_vreg_neck) {
+				vec3 vdec_n = v_face_region.rgb * 2.0 - vec3(1.0);
+				float chin_band = max(0.0, -vdec_n.z) * max(0.0, 1.0 - abs(vdec_n.x)) * max(0.0, 1.0 - abs(vdec_n.y));
+				bw -= 0.14 * chin_band;
+			}
 			if (is_face_surface && face_mouth_lift > 0.001) {
 				vec3 nc = (v_local_pos - face_pivot_local) / max(face_ellipsoid_radii, vec3(0.005));
 				vec3 md = (nc - vec3(0.0, -0.58, 0.62)) / vec3(0.36, 0.28, 0.55);
@@ -419,6 +559,9 @@ void light() {
 			} else if (diag_mode == 6) {
 				float mvis = mmd_compute_fx_mask(base_col, fx_glow_mode, fx_glow_thresh);
 				out_col = vec3(mvis);
+			} else if (diag_mode == 7) {
+				int zid = mmd_classify_face_zone(v_local_pos);
+				out_col = mmd_srgb_to_linear(mmd_face_zone_srgb(zid));
 			}
 
 			DIFFUSE_LIGHT += out_col;

@@ -158,6 +158,8 @@
       <button type="button" role="tab" aria-selected="true" data-ltab="common" class="active">공통 · 비교 옵션</button>
       <button type="button" role="tab" aria-selected="false" data-ltab="engines" id="ltab-btn-engines">엔진 전용 (BL/GD)</button>
       <button type="button" role="tab" aria-selected="false" data-ltab="guide" id="ltab-btn-guide">카툰 파라미터 <span class="tab-badge" id="tab-guide-count">1</span></button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="face_regions" id="ltab-btn-face-regions">정점 색 전후 비교 <span class="tab-badge">4방향 GD</span></button>
+      <button type="button" data-open-ref aria-haspopup="dialog">복원 샷 비교</button>
       <button type="button" role="tab" aria-selected="false" data-ltab="ezcloth" id="ltab-btn-ezcloth">EzCloth 튜닝 <span class="tab-badge" id="tab-ezcloth-badge">GD</span></button>
       <button type="button" role="tab" aria-selected="false" data-ltab="metrics">정량 지표 (30샷)</button>
       <button type="button" role="tab" aria-selected="false" data-ltab="docs">분석 · 시트 · 단축키</button>
@@ -214,6 +216,7 @@
               <button type="button" data-pair="b_after" class="active">Blender vs After</button>
               <button type="button" data-pair="after_face">Parity vs Face+</button>
               <button type="button" data-pair="b_face">Blender vs Face+</button>
+              <button type="button" data-pair="fr_asis_tobe">정점 색 AS-IS/TO-BE</button>
               <button type="button" data-pair="b_before">Blender vs Before</button>
               <button type="button" data-pair="bef_after">Before vs After</button>
               <button type="button" data-pair="3way">3-Way (+Marmoset)</button>
@@ -404,13 +407,13 @@
           <button type="button" data-gpreset="halftone">망점 카툰 (Ch.07)</button>
           <button type="button" data-gpreset="aces_lut">ACES + 33³ 역 LUT</button>
           <button type="button" data-gpreset="titan" title="거친 잉크선 · 깊은 셀 그림자">진격의 거인</button>
-          <button type="button" data-gpreset="spider" title="선명한 3단 명암 · 또렷한 윤곽">스파이더맨</button>
+          <button type="button" data-gpreset="spider" title="2단 명암 · 거리장 끔">스파이더맨</button>
           <button type="button" data-gpreset="simpsons" title="밝은 면색 · 단순한 그림자">심슨</button>
-          <button type="button" data-gpreset="naruto" title="정돈된 셀 명암 · 부드러운 헤어 띠광">나루토</button>
+          <button type="button" data-gpreset="naruto" title="2단 명암 · 가는 근거리 잉크선">나루토</button>
           <button type="button" data-gpreset="borderlands" title="굵은 잉크선 · 강한 겹침선과 AO">보더랜드</button>
-          <button type="button" data-gpreset="dragonball" title="강한 셀 명암 · 뚜렷한 헤어 하이라이트">드래곤볼</button>
+          <button type="button" data-gpreset="dragonball" title="2단 명암 · 도복 거리장">드래곤볼</button>
         </div>
-        <p class="preset-note">현재 선택 캐릭터의 Godot 카툰 셰이더에 적용되는 스타일 해석입니다. 원작 캐릭터·색상·텍스처를 재현하지 않습니다.</p>
+        <p class="preset-note">에렌·스파이더맨·나루토·손오공은 추출 재질을 기준으로 환산합니다. 심슨·보더랜드는 스타일 예시입니다. 복원 샷 비교에서 엔진별 결과와 기준값을 확인하세요.</p>
       </div>
 
       <div class="guide-pillar-bar" id="guide-pillar-tabs" role="tablist" aria-label="카툰 파라미터 분류">
@@ -468,6 +471,7 @@
                 <option value="2">2 Spherical Pivot</option>
                 <option value="3">3 Cylindrical Yaw</option>
                 <option value="4">4 Head Forward +Z</option>
+                <option value="5">5 FaceRegions 10구역 (Ch.03)</option>
               </select>
             </label>
             <div class="guide-inline-row">
@@ -700,6 +704,7 @@
               <button type="button" data-diag="4">Surface DF</button>
               <button type="button" data-diag="5">Hair T</button>
               <button type="button" data-diag="6">FX Mask</button>
+              <button type="button" data-diag="7">정점 색 10구역</button>
             </div>
           </div>
         </article>
@@ -724,11 +729,11 @@
           <button type="button" data-gpreset="halftone">망점 카툰</button>
           <button type="button" data-gpreset="aces_lut">ACES + 역 LUT</button>
           <button type="button" data-gpreset="titan" title="거친 잉크선 · 깊은 셀 그림자">진격의 거인</button>
-          <button type="button" data-gpreset="spider" title="선명한 3단 명암 · 또렷한 윤곽">스파이더맨</button>
+          <button type="button" data-gpreset="spider" title="2단 명암 · 거리장 끔">스파이더맨</button>
           <button type="button" data-gpreset="simpsons" title="밝은 면색 · 단순한 그림자">심슨</button>
-          <button type="button" data-gpreset="naruto" title="정돈된 셀 명암 · 부드러운 헤어 띠광">나루토</button>
+          <button type="button" data-gpreset="naruto" title="2단 명암 · 가는 근거리 잉크선">나루토</button>
           <button type="button" data-gpreset="borderlands" title="굵은 잉크선 · 강한 겹침선과 AO">보더랜드</button>
-          <button type="button" data-gpreset="dragonball" title="강한 셀 명암 · 뚜렷한 헤어 하이라이트">드래곤볼</button>
+          <button type="button" data-gpreset="dragonball" title="2단 명암 · 도복 거리장">드래곤볼</button>
         </div>
         <div class="guide-preset-row ab-preset-slot" data-ab-preset-slot="b" role="group" aria-label="B 카툰 파라미터 프리셋">
           <button type="button" data-gpreset="off">전체 OFF</button>
@@ -736,15 +741,53 @@
           <button type="button" data-gpreset="halftone">망점 카툰</button>
           <button type="button" data-gpreset="aces_lut">ACES + 역 LUT</button>
           <button type="button" data-gpreset="titan" title="거친 잉크선 · 깊은 셀 그림자">진격의 거인</button>
-          <button type="button" data-gpreset="spider" title="선명한 3단 명암 · 또렷한 윤곽">스파이더맨</button>
+          <button type="button" data-gpreset="spider" title="2단 명암 · 거리장 끔">스파이더맨</button>
           <button type="button" data-gpreset="simpsons" title="밝은 면색 · 단순한 그림자">심슨</button>
-          <button type="button" data-gpreset="naruto" title="정돈된 셀 명암 · 부드러운 헤어 띠광">나루토</button>
+          <button type="button" data-gpreset="naruto" title="2단 명암 · 가는 근거리 잉크선">나루토</button>
           <button type="button" data-gpreset="borderlands" title="굵은 잉크선 · 강한 겹침선과 AO">보더랜드</button>
-          <button type="button" data-gpreset="dragonball" title="강한 셀 명암 · 뚜렷한 헤어 하이라이트">드래곤볼</button>
+          <button type="button" data-gpreset="dragonball" title="2단 명암 · 도복 거리장">드래곤볼</button>
         </div>
       </div>
       <div class="ab-split-grid ab-guide-grid" id="ab-guide-grid"></div>
     </section>
+    </div>
+
+    <!-- 탭 4: 얼굴 정점 색 10구역 방향별 AS-IS vs TO-BE 비교 (Godot 4.7.2 렌더 샷) -->
+    <div class="lower-tab-pane" data-ltab-pane="face_regions" hidden>
+      <section class="panel fr-compare-panel" id="fr-compare-panel" aria-label="얼굴 정점 색 10구역 방향별 전후 비교">
+        <div class="fr-head-row">
+          <div class="fr-head-left">
+            <h2>정점 색 10구역 · 방향별 전후 비교</h2>
+            <span class="fr-renderer-pill">Godot 4.7.2 Vulkan Forward+</span>
+            <span id="fr-char-pill" class="ez-char-pill mono">furina</span>
+          </div>
+          <div class="fr-live-actions">
+            <button type="button" class="toggle-btn active" id="fr-apply-live-btn">뷰포트에 10구역 적용 (ft_nmode=5)</button>
+            <button type="button" class="toggle-btn" id="fr-show-zones-live-btn">뷰포트 10구역 맵 (diag=7)</button>
+          </div>
+        </div>
+        <div class="fr-toolbar">
+          <div class="deck-group">
+            <span class="deck-label">방향</span>
+            <div class="segmented" id="fr-dir-tabs" role="group" aria-label="비교 방향 선택">
+              <button type="button" data-fr-dir="all" class="active">4방향 전체</button>
+              <button type="button" data-fr-dir="front">정면 (0°)</button>
+              <button type="button" data-fr-dir="side_a">측면 A (+X)</button>
+              <button type="button" data-fr-dir="side_b">측면 B (-X)</button>
+              <button type="button" data-fr-dir="back">후면 (+Y)</button>
+            </div>
+          </div>
+          <div class="deck-group">
+            <span class="deck-label">표시</span>
+            <div class="segmented" id="fr-mode-tabs" role="group" aria-label="비교 표시 방식">
+              <button type="button" data-fr-mode="trio" class="active">3열 (맵 · AS-IS · TO-BE)</button>
+              <button type="button" data-fr-mode="curtain">커튼 (AS-IS ↔ TO-BE)</button>
+            </div>
+          </div>
+        </div>
+        <div class="fr-palette-strip" id="fr-palette-strip" aria-label="8비트 RGB 정점 색 10개 기준값"></div>
+        <div class="fr-compare-body" id="fr-compare-body"></div>
+      </section>
     </div>
 
     <!-- 탭 4: EzCloth 튜닝 (Godot 전용 · Blender 미적용) -->
@@ -1006,5 +1049,25 @@
   <script defer src="ezcloth_tuning.js"></script>
   <script defer src="ezcloth_ui.js"></script>
   <script defer src="app.js"></script>
+  <dialog id="ref-view" aria-labelledby="ref-name">
+    <div class="ref-top"><div><small>26.30　/　캐릭터 재질 검수</small><h2 id="ref-name"></h2></div>
+      <button type="button" id="ref-close">닫기 ×</button></div>
+    <div id="ref-picker" aria-label="복원 캐릭터" role="group"></div>
+    <div class="ref-pair">
+      <figure><figcaption>Blender <small>4.3 · Cycles</small></figcaption><a target="_blank" rel="noopener"><img data-engine="blender" width="900" height="1000"></a></figure>
+      <figure><figcaption>Godot <small>4.7.2 · Forward+</small></figcaption><a target="_blank" rel="noopener"><img data-engine="godot" width="900" height="1000"></a></figure>
+    </div>
+    <p id="ref-tip"></p>
+    <div class="ref-data"><code id="ref-id"></code><div id="ref-source"></div><div id="ref-target"></div><div id="ref-check"></div></div>
+    <details><summary>촬영 조건과 프리셋 환산 방법</summary>
+      두 장은 동일 메시와 정사영 카메라로 촬영한 고정 이미지입니다. 클릭하면 900 × 1000 파일을 엽니다.
+      부위별 색과 거리장 맵으로 두 엔진에서 같은 명암식을 구현했습니다.
+      페이지에서는 다른 캐릭터에 몸 재질 기준값을 공통 적용합니다. 거리장 극성이 반대여서 비교 샷의 경계 0.65 − 0.28 × 두께를 1에서 빼고 소수 둘째 자리로 반올림합니다.
+      경도는 비교 샷의 경계 폭에만 반영합니다. 외피와 겹침선 등 나머지 값은 페이지용 보정입니다.
+      오차는 전체 화면 기준입니다. 잉크 변화는 Godot에서 선을 껐을 때 RGB 한 채널이라도 8단계 넘게 달라진 픽셀 수입니다. 별도 외피·겹침선·역 LUT는 이 샷에서 검증하지 않았습니다. 심슨과 보더랜드는 스타일 프리셋만 제공합니다.
+    </details>
+    <div class="ref-actions"><button data-ref-apply="single">현재 캐릭터에 적용</button><button data-ref-apply="a">A에 적용</button><button data-ref-apply="b">B에 적용</button></div>
+  </dialog>
+
 </body>
 </html>

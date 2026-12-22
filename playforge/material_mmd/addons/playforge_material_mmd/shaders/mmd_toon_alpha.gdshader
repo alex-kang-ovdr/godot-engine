@@ -44,6 +44,60 @@ uniform int cel_tones : hint_range(2, 4) = 2;
 uniform float cel_mid_pos : hint_range(0.10, 0.75) = 0.34;
 uniform float cel_deep_dark : hint_range(0.40, 0.95) = 0.72;
 
+uniform int diag_mode : hint_range(0, 7) = 0;
+uniform int head_subrole = 0;
+uniform vec3 face_pivot_local = vec3(0.0, 1.45, 0.0);
+uniform vec3 face_ellipsoid_radii = vec3(0.09, 0.10, 0.07);
+uniform vec4 face_region_anchors = vec4(0.06, -0.44, -0.165, -0.35);
+
+varying vec3 v_local_pos;
+varying vec4 v_face_region;
+varying flat vec4 v_face_region_flat;
+
+vec3 mmd_alpha_srgb_to_linear(vec3 c) {
+	vec3 x = clamp(c, vec3(0.0), vec3(1.0));
+	return mix(x / 12.92, pow((x + vec3(0.055)) / 1.055, vec3(2.4)), step(vec3(0.04045), x));
+}
+
+int mmd_alpha_classify_face_zone(vec3 local_pos) {
+	if (head_subrole <= 0) {
+		return 0;
+	}
+	vec3 rad = max(face_ellipsoid_radii, vec3(0.005));
+	vec3 nc = (local_pos - face_pivot_local) / rad;
+	float ax = abs(nc.x);
+	float ny = nc.y;
+	float nz = nc.z;
+	bool in_head = (ax < 1.8 && ny > -1.5 && ny < 1.6 && abs(nz) < 1.8);
+	if (head_subrole == 3) {
+		return in_head ? 5 : 0;
+	}
+	if (head_subrole == 4) {
+		return in_head ? 3 : 0;
+	}
+	if (head_subrole == 5) {
+		if (!in_head) return 0;
+		if (ax < 0.38 && ny < (face_region_anchors.x - 0.26)) {
+			return ny < face_region_anchors.y ? 8 : 5;
+		}
+		return 5;
+	}
+	return 0;
+}
+
+vec3 mmd_alpha_face_zone_srgb(int zid) {
+	if (zid == 3) return vec3(128.0, 255.0, 128.0) / 255.0;
+	if (zid == 5) return vec3(128.0, 128.0, 0.0) / 255.0;
+	if (zid == 8) return vec3(128.0, 128.0, 255.0) / 255.0;
+	return vec3(0.0);
+}
+
+void vertex() {
+	v_local_pos = VERTEX;
+	v_face_region = CUSTOM0;
+	v_face_region_flat = CUSTOM0;
+}
+
 vec3 mmd_alpha_uv_checker(vec2 uv, float scale) {
 	vec2 g = uv * scale;
 	vec2 cell = floor(g);
@@ -64,14 +118,25 @@ void fragment() {
 	if (use_clip_tex) {
 		a = texture(clip_tex, UV).r;
 	}
-	if (alpha_scissor > 0.0 && a <= alpha_scissor) {
-		discard;
+	if (diag_mode == 7) {
+		if (head_subrole == 0 || mmd_alpha_classify_face_zone(v_local_pos) == 0 || a < 0.20) {
+			discard;
+		}
+		ALBEDO = vec3(1.0);
+		ALPHA = 1.0;
+		ROUGHNESS = 1.0;
+		METALLIC = 0.0;
+		SPECULAR = 0.0;
+	} else {
+		if (alpha_scissor > 0.0 && a <= alpha_scissor) {
+			discard;
+		}
+		ALBEDO = vec3(1.0);
+		ALPHA = alpha_scissor > 0.0 ? 1.0 : a;
+		ROUGHNESS = 1.0;
+		METALLIC = 0.0;
+		SPECULAR = 0.0;
 	}
-	ALBEDO = vec3(1.0);
-	ALPHA = alpha_scissor > 0.0 ? 1.0 : a;
-	ROUGHNESS = 1.0;
-	METALLIC = 0.0;
-	SPECULAR = 0.0;
 }
 
 void light() {
@@ -128,6 +193,9 @@ void light() {
 			out_col = raw_light * 0.18;
 		} else if (debug_view_mode == 3) {
 			out_col = mix(vec3(0.65) * vec3(0.74, 0.70, 0.81), vec3(0.65), cel_fac) + vec3(rim * rim_strength);
+		}
+		if (diag_mode == 7) {
+			out_col = mmd_alpha_srgb_to_linear(mmd_alpha_face_zone_srgb(mmd_alpha_classify_face_zone(v_local_pos)));
 		}
 		DIFFUSE_LIGHT += out_col;
 		}

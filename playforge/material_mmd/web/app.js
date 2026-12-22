@@ -19,7 +19,7 @@
     3: { ftSkin: true, ftNMode: 2, ftNBlend: 0.72, ftPitch: 0.50, ftSmooth: true, ftSoft: 0.18, ftMouth: 0.10, ftSss: 0.22, ftFshw: 0.85, ftOmask: true },
   };
   const STYLE_LABELS = ["Parity", "Raw PBR", "4-Tone", "MToon"];
-  const DIAG_LABELS = ["OFF", "부위ID", "FaceW", "AO", "DF", "HairT", "FX"];
+  const DIAG_LABELS = ["OFF", "부위ID", "FaceW", "AO", "DF", "HairT", "FX", "정점색10"];
 
   function defaultGuideOpts() {
     return {
@@ -189,6 +189,101 @@
     },
   };
 
+  // Body MI overrides from release 26.30. The viewer samples a low-valued
+  // line field, whereas the study renders use a high-valued ink mask.
+  const restored = {
+    titan: { label: "에렌 예거", error: "1.05", ink: "29,066", id: "M_MED_ClearRadius_Body", near: .60, far: .80, hardness: .90,
+      detail: "재킷의 주머니와 옷깃을 확인하세요. 모발에는 별도 음영 맵이 없어 기본색을 어둡게 처리했습니다." },
+    naruto: { label: "나루토", error: "0.90", ink: "10,208", id: "MI_Headband_Body", near: .05, far: .65, hardness: 1,
+      detail: "지퍼와 볼의 선을 비교하세요. 얼굴과 모발은 몸과 다른 재질을 사용합니다." },
+    dragonball: { label: "손오공", error: "1.04", ink: "10,665", id: "M_MED_Stamina_Body", near: .50, far: .60, hardness: null,
+      detail: "도복 주름과 모발 경계를 비교하세요. PC용 두께를 사용했고 경도는 미지정이라 0.95로 계산했습니다." },
+    spider: { label: "스파이더맨", error: "0.69", ink: "0", id: "M_MED_Parallel_Comic_Body", near: null, far: null, hardness: null,
+      detail: "저해상도 확인용 · 몸 256×256, 마스크 256×128 내장 미리보기입니다. 거미줄 디테일과 실크 반사는 검수 대상에서 제외했습니다." }
+  };
+  for (const [key, body] of Object.entries(restored)) {
+    const g = GUIDE_PRESETS[key].guide;
+    const threshold = width => Math.round((.35 + .28 * width) * 100) / 100;
+    g.celTones = 2;
+    g.hairGloss = false;
+    g.dfInk = body.near !== null;
+    if (g.dfInk) {
+      g.dfNear = threshold(body.near);
+      g.dfFar = threshold(body.far);
+      g.dfStr = 1;
+      g.dfCol = "#140d18";
+    }
+  }
+
+  function setupReference() {
+    const dialog = $("#ref-view");
+    const picker = $("#ref-picker");
+    let selected = "titan";
+    const select = (key) => {
+      selected = key;
+      const item = restored[key];
+      const g = GUIDE_PRESETS[key].guide;
+      for (const b of picker.children) b.setAttribute("aria-pressed", String(b.dataset.key === key));
+      $("#ref-name").textContent = item.label;
+      $("#ref-id").textContent = item.id;
+      $("#ref-tip").textContent = item.detail;
+      $("#ref-check").textContent = "두 엔진 RGB 평균 절대 오차 " + item.error + " / 255 · Godot 잉크 변화 " + item.ink + " px";
+      $("#ref-source").textContent = g.dfInk
+        ? "몸 재질 · DF 근거리 " + item.near.toFixed(2) + " / 원거리 " + item.far.toFixed(2) + " / 경도 " + (item.hardness?.toFixed(2) ?? "미지정")
+        : "몸 재질 · Cloth Roughness 0.75 / Silk Fresnel 0.40 · DF 맵 없음";
+      $("#ref-target").textContent = g.dfInk
+        ? "페이지 · 2단 셀 / DF 임계값 " + g.dfNear.toFixed(2) + " → " + g.dfFar.toFixed(2)
+        : "페이지 · 2단 셀 / DF 꺼짐 · 천의 반사값은 이식하지 않음";
+      for (const img of dialog.querySelectorAll("img")) {
+        const url = "shots/study/" + key + "-" + img.dataset.engine + ".png";
+        img.alt = item.label + " · " + img.dataset.engine;
+        img.src = url;
+        img.parentElement.href = url;
+      }
+    };
+    for (const [key, item] of Object.entries(restored)) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.key = key;
+      b.textContent = item.label;
+      b.onclick = () => select(key);
+      picker.append(b);
+    }
+    for (const b of document.querySelectorAll("[data-gpreset]")) {
+      if (restored[b.dataset.gpreset]) {
+        b.title = restored[b.dataset.gpreset].id + " · 몸 재질 기반 2단 셀 근사";
+        b.addEventListener("click", () => { selected = b.dataset.gpreset; });
+      }
+    }
+    for (const button of document.querySelectorAll("[data-open-ref]")) {
+      button.onclick = () => {
+        select(selected);
+        const ab = state.compareMode === "ab";
+        for (const b of dialog.querySelectorAll("[data-ref-apply]")) {
+          b.hidden = ab ? b.dataset.refApply === "single" : b.dataset.refApply !== "single";
+        }
+        dialog.showModal();
+        dialog.scrollTop = 0;
+      };
+    }
+    for (const b of dialog.querySelectorAll("[data-ref-apply]")) {
+      b.onclick = () => {
+        const target = b.dataset.refApply;
+        const row = target === "single" ? $("#guide-preset-tabs") : document.querySelector('[data-ab-preset-slot="' + target + '"]');
+        dialog.close();
+        $("#ltab-btn-guide").click();
+        row.querySelector('[data-gpreset="' + selected + '"]').click();
+      };
+    }
+    $("#ref-close").onclick = () => dialog.close();
+    const initial = new URLSearchParams(location.search).get("study");
+    if (Object.hasOwn(restored, initial)) {
+      selected = initial;
+      $("[data-open-ref]").click();
+    }
+  }
+
+
   function defaultLiveOpts() {
     return {
       style: 0,
@@ -294,6 +389,10 @@
       }
     })(),
     lowerTab: "common",
+    faceRegionsData: null,
+    frDir: "all",
+    frMode: "trio",
+    frSplitPct: 50,
     zoom: 1.0,
     panX: 0,
     panY: 0,
@@ -317,17 +416,33 @@
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   function effectiveCombo() {
-    if (state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.viewMode === "albedo") {
+    if (state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.pair === "fr_asis_tobe" || state.viewMode === "albedo") {
       return "k1_s1";
     }
     return `k${state.keyOn ? 1 : 0}_s${state.skyOn ? 1 : 0}`;
   }
 
   function effectivePipeline() {
-    if (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.viewMode === "albedo") {
+    if (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.pair === "fr_asis_tobe" || state.viewMode === "albedo") {
       return "raw";
     }
     return state.pipeline;
+  }
+
+  function activeFrDir() {
+    if (state.frDir && state.frDir !== "all") return state.frDir;
+    return state.view === "back" ? "back" : "front";
+  }
+
+  function frDirLabel(dirKey) {
+    const found = (state.faceRegionsData?.directions || []).find((d) => d.key === dirKey);
+    if (found) return found.label;
+    return ({ front: "정면 (0°)", side_a: "측면 A (+X)", side_b: "측면 B (-X)", back: "후면 (+Y)" })[dirKey] || dirKey;
+  }
+
+  function frShotUrl(slug, dirKey, layer) {
+    return state.faceRegionsData?.characters?.[slug]?.directions?.[dirKey]?.[layer]
+      || `shots/face_regions/${slug}_${dirKey}_${layer}.webp`;
   }
 
   function anyLiveOn() {
@@ -1262,6 +1377,10 @@
   }
 
   function pairSides() {
+    if (state.pair === "fr_asis_tobe") {
+      const dl = frDirLabel(activeFrDir());
+      return ["fr_asis", "fr_tobe", `Godot AS-IS · ${dl}`, `Godot TO-BE (10구역) · ${dl}`];
+    }
     if (state.pair === "b_before") return ["blender", "godot_before", "Blender 4.3", "Godot Before (Pass 1)"];
     if (state.pair === "bef_after") return ["godot_before", "godot_after", "Godot Before (Pass 1)", "Godot After (Pass 3)"];
     if (state.pair === "after_face") return ["godot_after", "godot_face_toon", "Godot Parity (OFF)", "Godot Face+ (Runtime Toon)"];
@@ -1372,8 +1491,8 @@
     $("#combo-badge").textContent = combo;
 
     const lightsLocked = anyLiveOn()
-      ? state.viewMode === "albedo"
-      : (state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.viewMode === "albedo");
+      ? (state.viewMode === "albedo" || state.pair === "fr_asis_tobe")
+      : (state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.pair === "fr_asis_tobe" || state.viewMode === "albedo");
     const kBtn = $("#toggle-key");
     const sBtn = $("#toggle-sky");
     kBtn.disabled = lightsLocked;
@@ -1387,7 +1506,7 @@
       b.classList.toggle("active", b.dataset.vpMode === state.compareMode);
     });
     $("#pipeline-tabs").querySelectorAll("button").forEach((b) => {
-      const dis = !anyLiveOn() && (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face");
+      const dis = state.pair === "fr_asis_tobe" || (!anyLiveOn() && (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face"));
       b.disabled = dis && b.dataset.pipeline === "agx";
       b.classList.toggle("active", b.dataset.pipeline === (anyLiveOn() ? rightPipeline() : effectivePipeline()));
     });
@@ -1677,25 +1796,27 @@
     const combo = effectiveCombo();
     const dsKey = activeDatasetKey();
     const isAb = state.compareMode === "ab";
+    const isFrPair = !isAb && state.pair === "fr_asis_tobe";
     const [lSide, rSide, lLblRaw, rLblRaw] = pairSides();
-    const blLeftActive = !isAb && state.blenderLiveOn && lSide === "blender";
+    const blLeftActive = !isAb && !isFrPair && state.blenderLiveOn && lSide === "blender";
     const lLbl = isAb ? abLabelText("a") : (blLeftActive ? blenderLabelText() : lLblRaw);
-    const rLbl = isAb ? abLabelText("b") : (state.liveRenderOn ? liveLabelText() : rLblRaw);
+    const rLbl = isAb ? abLabelText("b") : ((!isFrPair && state.liveRenderOn) ? liveLabelText() : rLblRaw);
     const lPipe = leftPipelineFor(lSide);
     const lCombo = leftComboFor(lSide);
 
     const staticFallback = imgUrl("godot_after", pipe, combo, state.viewMode, ch.slug, v);
-    state.currentLeftUrl = isAb ? (state.abBlobUrlA || staticFallback) : imgUrl(lSide, lPipe, lCombo, state.viewMode, ch.slug, v);
-    state.currentRightUrl = isAb ? (state.abBlobUrlB || staticFallback) : imgUrl(rSide, pipe, combo, state.viewMode, ch.slug, v);
+    const frDirKey = activeFrDir();
+    state.currentLeftUrl = isAb ? (state.abBlobUrlA || staticFallback) : (isFrPair ? frShotUrl(ch.slug, frDirKey, "asis") : imgUrl(lSide, lPipe, lCombo, state.viewMode, ch.slug, v));
+    state.currentRightUrl = isAb ? (state.abBlobUrlB || staticFallback) : (isFrPair ? frShotUrl(ch.slug, frDirKey, "tobe") : imgUrl(rSide, pipe, combo, state.viewMode, ch.slug, v));
 
-    const liveTags = [state.blenderLiveOn && isBlenderLeftPair() ? "BL" : "", state.liveRenderOn ? "GD" : ""].filter(Boolean).join("+");
+    const liveTags = [state.blenderLiveOn && isBlenderLeftPair() ? "BL" : "", state.liveRenderOn && !isFrPair ? "GD" : ""].filter(Boolean).join("+");
     const subEl = $("#stage-subtitle");
     if (subEl) subEl.textContent = `${ch.display_name} · ${v.toUpperCase()} (${shot.width}×${shot.height}, FOV ${shot.fov_v_deg.toFixed(1)}°) · ${VIEW_MODE_LABELS[state.viewMode]} · ${(anyLiveOn() ? rightPipeline() : pipe).toUpperCase()} / ${anyLiveOn() ? rightCombo() : combo}${liveTags ? ` · LIVE ${liveTags}` : ""}`;
 
-    const lImgAttr = isAb ? 'data-live-ab="a"' : (lSide === "blender" ? 'data-live-blender="1"' : "");
-    const rImgAttr = isAb ? 'data-live-ab="b"' : 'data-live-godot="1"';
-    const lLblAttr = isAb ? 'class="vp-lbl-a" data-live-ab-label="a"' : (lSide === "blender" ? 'data-live-blender-label="1"' : "");
-    const rLblAttr = isAb ? 'class="vp-lbl-b" data-live-ab-label="b"' : 'data-live-label="1"';
+    const lImgAttr = isAb ? 'data-live-ab="a"' : (isFrPair ? "" : (lSide === "blender" ? 'data-live-blender="1"' : ""));
+    const rImgAttr = isAb ? 'data-live-ab="b"' : (isFrPair ? "" : 'data-live-godot="1"');
+    const lLblAttr = isAb ? 'class="vp-lbl-a" data-live-ab-label="a"' : (isFrPair ? "" : (lSide === "blender" ? 'data-live-blender-label="1"' : ""));
+    const rLblAttr = isAb ? 'class="vp-lbl-b" data-live-ab-label="b"' : (isFrPair ? "" : 'data-live-label="1"');
 
     const body = $("#stage-body");
     if (!isAb && state.pair === "3way") {
@@ -1764,11 +1885,11 @@
     } else if (state.cmpMode === "quad") {
       body.innerHTML = `<div class="quad-grid">${VIEW_MODES.map((m) => {
         const fbUrl = imgUrl("godot_after", m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
-        const lu = isAb ? (state.abQuadBlobUrlsA[m] || fbUrl) : imgUrl(lSide, m === "albedo" ? "raw" : lPipe, m === "albedo" ? "k1_s1" : lCombo, m, ch.slug, v);
-        const ru = isAb ? (state.abQuadBlobUrlsB[m] || fbUrl) : imgUrl(rSide, m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
-        const ms = isAb ? null : getMetric(dsKey, m, ch.slug, v);
-        const qLImg = isAb ? `data-live-ab-mode="a:${m}"` : (lSide === "blender" ? `data-live-blender-mode="${m}"` : "");
-        const qRImg = isAb ? `data-live-ab-mode="b:${m}"` : `data-live-godot-mode="${m}"`;
+        const lu = isAb ? (state.abQuadBlobUrlsA[m] || fbUrl) : (isFrPair ? frShotUrl(ch.slug, frDirKey, "asis") : imgUrl(lSide, m === "albedo" ? "raw" : lPipe, m === "albedo" ? "k1_s1" : lCombo, m, ch.slug, v));
+        const ru = isAb ? (state.abQuadBlobUrlsB[m] || fbUrl) : (isFrPair ? frShotUrl(ch.slug, frDirKey, "tobe") : imgUrl(rSide, m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v));
+        const ms = (isAb || isFrPair) ? null : getMetric(dsKey, m, ch.slug, v);
+        const qLImg = isAb ? `data-live-ab-mode="a:${m}"` : (isFrPair ? "" : (lSide === "blender" ? `data-live-blender-mode="${m}"` : ""));
+        const qRImg = isAb ? `data-live-ab-mode="b:${m}"` : (isFrPair ? "" : `data-live-godot-mode="${m}"`);
         return `<div class="quad-cell" data-qmode="${m}">
           <header><span>${esc(VIEW_MODE_LABELS[m])} (더블클릭 확대)</span><span class="qstat">${ms ? `fgMAE ${ms.fgMAE.toFixed(4)} · ${ms.hueAng.toFixed(1)}°` : ""}</span></header>
           <div class="viewport-frame ${ratioCls}" data-ql="${esc(lu)}" data-qr="${esc(ru)}">
@@ -1797,7 +1918,7 @@
     restartBlinkTimer();
     if (isAb) {
       requestLiveAbRender({ a: true, b: true });
-    } else {
+    } else if (!isFrPair) {
       if (state.liveRenderOn) {
         requestLiveGodotRender();
       }
@@ -1875,12 +1996,207 @@
     });
   }
 
+  function renderFaceRegionsPalette() {
+    const strip = $("#fr-palette-strip");
+    if (!strip) return;
+    const pal = state.faceRegionsData?.palette || [
+      { id: "01", rgb: [255, 0, 128], hex: "#ff0080", label: "우측(+X) 측면 · 귀" },
+      { id: "02", rgb: [0, 0, 128], hex: "#000080", label: "좌측(-X) 측면 · 귀 · 콧대" },
+      { id: "03", rgb: [128, 255, 128], hex: "#80ff80", label: "이마 · 목 중앙 · 눈" },
+      { id: "04", rgb: [128, 255, 255], hex: "#80ffff", label: "볼 · 턱 · 쇄골" },
+      { id: "05", rgb: [128, 128, 0], hex: "#808000", label: "눈썹 · 윗입술 · 턱밑 · 턱각" },
+      { id: "06", rgb: [0, 0, 255], hex: "#0000ff", label: "좌측(-X) 목 · 어깨" },
+      { id: "07", rgb: [255, 0, 255], hex: "#ff00ff", label: "우측(+X) 목 · 어깨" },
+      { id: "08", rgb: [128, 128, 255], hex: "#8080ff", label: "아랫입술" },
+      { id: "09", rgb: [128, 0, 128], hex: "#800080", label: "뒤통수 · 뒷목 상단" },
+      { id: "10", rgb: [128, 0, 255], hex: "#8000ff", label: "뒷목 하단 · 목덜미" },
+    ];
+    strip.innerHTML = pal.map((p) => `
+      <div class="fr-swatch-chip" title="${esc(`${p.id} (${p.rgb.join(", ")}) · ${p.label}`)}">
+        <span class="fr-swatch-box" style="background:${esc(p.hex)};"></span>
+        <span class="fr-swatch-meta">
+          <b>${esc(p.id)} · ${esc(p.rgb.join(", "))}</b>
+          <span>${esc(p.label)}</span>
+        </span>
+      </div>`).join("");
+  }
+
+  function renderFaceRegionsPanel() {
+    const body = $("#fr-compare-body");
+    if (!body) return;
+    const ch = getChar(state.slug);
+    const pill = $("#fr-char-pill");
+    if (pill) pill.textContent = ch ? `${ch.display_name || ch.slug} (${ch.slug})` : state.slug;
+
+    $("#fr-dir-tabs")?.querySelectorAll("button[data-fr-dir]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.frDir === state.frDir);
+    });
+    $("#fr-mode-tabs")?.querySelectorAll("button[data-fr-mode]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.frMode === state.frMode);
+    });
+
+    const allDirs = state.faceRegionsData?.directions || [
+      { key: "front", label: "정면 (0°)", desc: "이마(03)·볼(04)·콧대(02)·입술(05/08)·턱밑(05) 정면 경계" },
+      { key: "side_a", label: "측면 A (+X · -60°)", desc: "우측 측면(01)·귀·턱선 쐐기(05)·볼 전환" },
+      { key: "side_b", label: "측면 B (-X · +60°)", desc: "좌측 측면(02)·콧대 음영·귀·볼 전환" },
+      { key: "back", label: "후면 (+Y · 180°)", desc: "뒤통수(09)·뒷목 하단(10)·어깨(06/07)" },
+    ];
+    const dirs = state.frDir === "all" ? allDirs : allDirs.filter((d) => d.key === state.frDir);
+    const single = dirs.length === 1;
+    const useCurtain = state.frMode === "curtain" || single;
+
+    body.innerHTML = `<div class="fr-dir-grid${single ? " single" : ""}">${dirs.map((d) => {
+      const zUrl = frShotUrl(state.slug, d.key, "zones");
+      const aUrl = frShotUrl(state.slug, d.key, "asis");
+      const tUrl = frShotUrl(state.slug, d.key, "tobe");
+      if (useCurtain) {
+        return `<article class="fr-dir-card" data-fr-card="${esc(d.key)}">
+          <div class="fr-dir-head">
+            <div class="fr-dir-head-left">
+              <h3>${esc(d.label)}</h3>
+              <span class="fr-dir-desc">${esc(d.desc)}</span>
+            </div>
+            <button type="button" class="mini-btn" data-fr-open-vp="${esc(d.key)}" title="상단 메인 뷰포트에서 커튼·확대·Diff 비교 열기">상단 뷰포트 비교</button>
+          </div>
+          <div class="fr-curtain-layout">
+            <div class="fr-tile">
+              <img src="${esc(zUrl)}" alt="${esc(`${state.slug} ${d.label} 10구역 정점 색`)}" loading="lazy" />
+              <span class="fr-tile-badge zones">10구역 정점 색 (Godot)</span>
+            </div>
+            <div class="fr-curtain-stage" data-fr-curtain="${esc(d.key)}">
+              <img src="${esc(tUrl)}" alt="${esc(`${state.slug} ${d.label} TO-BE`)}" loading="lazy" />
+              <div class="fr-curtain-overlay" style="clip-path: inset(0 ${100 - state.frSplitPct}% 0 0);">
+                <img src="${esc(aUrl)}" alt="${esc(`${state.slug} ${d.label} AS-IS`)}" loading="lazy" />
+              </div>
+              <div class="fr-curtain-handle" style="left:${state.frSplitPct}%;"></div>
+              <span class="fr-tile-badge asis">AS-IS 적용 전</span>
+              <span class="fr-curtain-lbl-r">TO-BE 적용 후</span>
+            </div>
+          </div>
+        </article>`;
+      }
+      return `<article class="fr-dir-card" data-fr-card="${esc(d.key)}">
+        <div class="fr-dir-head">
+          <div class="fr-dir-head-left">
+            <h3>${esc(d.label)}</h3>
+            <span class="fr-dir-desc">${esc(d.desc)}</span>
+          </div>
+          <div style="display:flex;gap:5px;">
+            <button type="button" class="mini-btn" data-fr-zoom="${esc(d.key)}">커튼 확대</button>
+            <button type="button" class="mini-btn" data-fr-open-vp="${esc(d.key)}">상단 비교</button>
+          </div>
+        </div>
+        <div class="fr-trio-grid">
+          <div class="fr-tile">
+            <img src="${esc(zUrl)}" alt="${esc(`${state.slug} ${d.label} 10구역 정점 색`)}" loading="lazy" />
+            <span class="fr-tile-badge zones">10구역 맵</span>
+          </div>
+          <div class="fr-tile">
+            <img src="${esc(aUrl)}" alt="${esc(`${state.slug} ${d.label} AS-IS`)}" loading="lazy" />
+            <span class="fr-tile-badge asis">AS-IS 전</span>
+          </div>
+          <div class="fr-tile">
+            <img src="${esc(tUrl)}" alt="${esc(`${state.slug} ${d.label} TO-BE`)}" loading="lazy" />
+            <span class="fr-tile-badge tobe">TO-BE 후</span>
+          </div>
+        </div>
+      </article>`;
+    }).join("")}</div>`;
+
+    body.querySelectorAll("[data-fr-zoom]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.frDir = btn.dataset.frZoom;
+        state.frMode = "curtain";
+        renderFaceRegionsPanel();
+      });
+    });
+    body.querySelectorAll("[data-fr-open-vp]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.frDir = btn.dataset.frOpenVp;
+        state.pair = "fr_asis_tobe";
+        state.cmpMode = "curtain";
+        refreshAll();
+      });
+    });
+    body.querySelectorAll(".fr-curtain-stage").forEach((stage) => {
+      let dragging = false;
+      const updatePct = (clientX) => {
+        const rect = stage.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+        state.frSplitPct = pct;
+        body.querySelectorAll(".fr-curtain-overlay").forEach((ov) => {
+          ov.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+        });
+        body.querySelectorAll(".fr-curtain-handle").forEach((hd) => {
+          hd.style.left = `${pct}%`;
+        });
+      };
+      stage.addEventListener("pointerdown", (e) => {
+        dragging = true;
+        stage.setPointerCapture(e.pointerId);
+        updatePct(e.clientX);
+      });
+      stage.addEventListener("pointermove", (e) => {
+        if (dragging) updatePct(e.clientX);
+      });
+      const stop = () => { dragging = false; };
+      stage.addEventListener("pointerup", stop);
+      stage.addEventListener("pointercancel", stop);
+    });
+  }
+
+  function wireFaceRegionsControls() {
+    $("#fr-dir-tabs")?.querySelectorAll("button[data-fr-dir]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.frDir = btn.dataset.frDir;
+        renderFaceRegionsPanel();
+        if (state.pair === "fr_asis_tobe") renderStage();
+      });
+    });
+    $("#fr-mode-tabs")?.querySelectorAll("button[data-fr-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.frMode = btn.dataset.frMode;
+        renderFaceRegionsPanel();
+      });
+    });
+    $("#fr-apply-live-btn")?.addEventListener("click", () => {
+      if (state.pair === "fr_asis_tobe") state.pair = "b_after";
+      state.compareMode = "engine";
+      applyLiveFtPreset(1);
+      state.liveOpts.ftPreset = -1;
+      state.liveOpts.ftNMode = 5;
+      state.liveOpts.ftNBlend = 0.78;
+      state.liveOpts.ftSoft = 0.15;
+      state.liveOpts.ftMouth = 0.10;
+      state.guideOpts.diag = 0;
+      if (state.frDir === "side_a") state.liveOpts.charYaw = -60;
+      else if (state.frDir === "side_b") state.liveOpts.charYaw = 60;
+      else if (state.frDir === "back") state.liveOpts.charYaw = 180;
+      else if (state.frDir === "front") state.liveOpts.charYaw = 0;
+      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      refreshAll();
+    });
+    $("#fr-show-zones-live-btn")?.addEventListener("click", () => {
+      if (state.pair === "fr_asis_tobe") state.pair = "b_after";
+      state.compareMode = "engine";
+      state.guideOpts.diag = 7;
+      if (state.frDir === "side_a") state.liveOpts.charYaw = -60;
+      else if (state.frDir === "side_b") state.liveOpts.charYaw = 60;
+      else if (state.frDir === "back") state.liveOpts.charYaw = 180;
+      else if (state.frDir === "front") state.liveOpts.charYaw = 0;
+      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+      refreshAll();
+    });
+  }
+
   function refreshAll() {
     syncControlStates();
     renderKpis();
     renderThumbStrip();
     renderStage();
     renderTable();
+    renderFaceRegionsPanel();
   }
 
   function wireControls() {
@@ -1894,10 +2210,10 @@
     $("#pair-tabs").querySelectorAll("button").forEach((btn) =>
       btn.addEventListener("click", () => {
         state.pair = btn.dataset.pair;
-        if (!anyLiveOn() && (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face")) {
+        if (!anyLiveOn() && (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.pair === "fr_asis_tobe")) {
           state.pipeline = "raw";
         }
-        if (state.liveRenderOn) {
+        if (state.liveRenderOn && state.pair !== "fr_asis_tobe") {
           if (state.pair === "b_after" || state.pair === "bef_after") {
             state.liveOpts.style = 0;
             applyLiveFtPreset(1);
@@ -2055,6 +2371,7 @@
     });
 
     window.addEventListener("keydown", (e) => {
+      if ($("#ref-view").open) return;
       const tag = (e.target && e.target.tagName) || "";
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
       const k = e.key.toLowerCase();
@@ -3461,6 +3778,21 @@
       body: "모델링·텍스처링·셰이더·버퍼·진단 채널별 카툰 렌더링 기능을 실시간 ON/OFF 및 세부 튜닝합니다.",
       meta: "BL+GD 실시간 동기 · 고도 파라미터 A/B 지원",
     },
+    "ltab-btn-face-regions": {
+      title: "정점 색 10구역 전후 비교 (4방향 Godot)",
+      body: "Ch.03 face-rgb.svg 10개 8비트 RGB 정점 색 기준으로 정면·측면 A(+X)·측면 B(-X)·후면(+Y) 4방향의 10구역 맵과 Godot AS-IS(적용 전) vs TO-BE(적용 후) 샷을 비교합니다.",
+      meta: "Godot 4.7.2 Vulkan · 정적/실시간 모두 지원",
+    },
+    "fr-apply-live-btn": {
+      title: "라이브 뷰포트에 10구역 셰이딩 적용",
+      body: "상단 메인 뷰포트를 ft_nmode=5 (FaceRegions 10구역 + Ellipsoid 하이브리드 노멀)로 전환해 Blender/Godot 실시간 결과를 즉시 비교합니다.",
+      meta: "ft_nmode=5 · diag=0",
+    },
+    "fr-show-zones-live-btn": {
+      title: "라이브 뷰포트 10구역 맵 보기",
+      body: "머리카락·의상·장식을 투명하게 숨기고 Blender와 Godot 양쪽에서 10구역 정점 색 맵(diag=7)을 1:1 대조합니다.",
+      meta: "diag=7 · 8비트 sRGB 정확 출력",
+    },
     "ltab-btn-ezcloth": {
       title: "EzCloth 튜닝 (Godot 전용)",
       body: "Godot-MotionStudio-EzCloth 기반 클로스·헤어 스프링 물리 파라미터, 멀티 부위 레인, 움직임 조절 그래프 및 33×5 아이콘 일람표를 제공합니다. Blender에는 EzCloth를 적용하지 않습니다.",
@@ -3893,6 +4225,7 @@
     ["#pair-tabs button[data-pair='b_after']", { title: "Blender vs After", body: "Blender 4.3 레퍼런스와 Pass 3 셰이더 개선(Parity) 후 Godot 결과를 비교합니다.", meta: "기본 비교 대상" }],
     ["#pair-tabs button[data-pair='after_face']", { title: "Parity vs Face+", body: "Godot 기본 Parity와 얼굴 노멀 Ellipsoid(Face+) 런타임 보정 결과를 비교합니다.", meta: "얼굴 보정 전/후" }],
     ["#pair-tabs button[data-pair='b_face']", { title: "Blender vs Face+", body: "Blender 4.3 레퍼런스와 Godot Face+ 런타임 보정 결과를 직접 비교합니다.", meta: "레퍼런스 vs 얼굴 보정" }],
+    ["#pair-tabs button[data-pair='fr_asis_tobe']", { title: "정점 색 AS-IS vs TO-BE (Godot)", body: "10구역 정점 색 적용 전(ft_nmode=0)과 적용 후(ft_nmode=5) 방향별 Godot 4.7.2 렌더를 상단 뷰포트에서 커튼·Diff·확대로 비교합니다.", meta: "정면/측면 A/측면 B/후면 연동" }],
     ["#pair-tabs button[data-pair='b_before']", { title: "Blender vs Before", body: "Blender 레퍼런스와 개선 전(Pass 1 Raw PBR) Godot 출력을 비교합니다.", meta: "개선 전 기준선" }],
     ["#pair-tabs button[data-pair='bef_after']", { title: "Before vs After", body: "Godot 개선 전(Pass 1)과 개선 후(Pass 3)를 나란히/커튼으로 비교합니다.", meta: "셰이더 개선폭 확인" }],
     ["#pair-tabs button[data-pair='3way']", { title: "3-Way (+Marmoset)", body: "Blender · Marmoset(투입 슬롯) · Godot 세 엔진을 3열로 동시 비교합니다.", meta: "고도 A/B에서는 미사용" }],
@@ -3937,6 +4270,7 @@
     ["#cg-diag-tabs button[data-diag='4']", { title: "진단: Surface DF", body: "지오메트리·텍스처 경계에서 추출된 거리장(DF) 흑백 맵을 표시합니다.", meta: "DF 잉크선 카드 검수용" }],
     ["#cg-diag-tabs button[data-diag='5']", { title: "진단: Hair Tangent", body: "머리카락 이방성 광택 계산에 쓰이는 뷰 공간 탄젠트 벡터를 RGB로 시각화합니다.", meta: "모발 광택 카드 검수용" }],
     ["#cg-diag-tabs button[data-diag='6']", { title: "진단: FX Mask", body: "장식·보석 선택 발광 대상 마스크를 흑백(흰색=발광)으로 시각화합니다.", meta: "선택 발광 카드 검수용" }],
+    ["#cg-diag-tabs button[data-diag='7']", { title: "진단: 정점 색 10구역 (Ch.03)", body: "비머리/의상/헤어를 숨기고 Ch.03 face-rgb.svg 10개 8비트 sRGB 기준 구역을 픽셀 단위로 정확하게 표시합니다.", meta: "BL+GD 1:1 정점 색 검수용" }],
     // Top-of-viewport mode toggle
     ["#vp-compare-mode-toggle button[data-vp-mode='engine']", { title: "블렌더 vs 고도 비교", body: "Blender 4.3 EEVEE Next 레퍼런스와 Godot 4.7.2 실시간 렌더를 동일 파라미터로 1:1 비교합니다.", meta: "기본 비교 모드" }],
     ["#vp-compare-mode-toggle button[data-vp-mode='ab']", { title: "고도 파라미터 A/B 비교", body: "Godot 4.7.2 한 엔진 안에서 왼쪽 A · 오른쪽 B 파라미터를 독립 조정해 셰이더 차이를 직접 비교합니다.", meta: "A/B 2열 독립 제어" }],
@@ -4191,16 +4525,24 @@
           ? "Live EEVEE · Blender 4.3"
           : (state.liveMode ? "Live PNG · 127.0.0.1" : "Static WebP · /Experiments/");
     const metricsUrl = state.liveMode ? "metrics.json" : "data/metrics.json";
-    const [mRes, msRes] = await Promise.all([fetch(metricsUrl), fetch("data/marmoset-slots.json")]);
+    const [mRes, msRes, frData] = await Promise.all([
+      fetch(metricsUrl),
+      fetch("data/marmoset-slots.json"),
+      fetch("data/face-regions-shots.json").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]);
     state.metrics = await mRes.json();
     state.marmoset = await msRes.json();
+    state.faceRegionsData = frData;
 
     $("#analysis-notes").innerHTML = (state.metrics.analysisNotes || []).map((t) => `<li>${esc(t)}</li>`).join("");
     $("#upstream-fixes").innerHTML = (state.metrics.upstreamFixes || []).map((t) => `<li>${esc(t)}</li>`).join("");
     wireControls();
     wireLiveControls();
+    wireFaceRegionsControls();
+    renderFaceRegionsPalette();
     applyStaticTooltips();
     buildAbUi();
+    setupReference();
     applyAbTooltips();
     initFloatingTooltip();
     applySidebarState(state.sidebarCollapsed);

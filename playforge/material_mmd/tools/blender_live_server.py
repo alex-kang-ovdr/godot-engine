@@ -27,6 +27,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import blender_cartoon_guide as cg  # noqa: E402
+import blender_face_regions as bfr  # noqa: E402
 import render_blender_ref as ref  # noqa: E402
 
 
@@ -233,23 +234,30 @@ class LiveBlenderState:
                     is_hair = cg.is_hair_entry(entry, orig_name)
                     is_eye = cg.is_eye_or_detail_entry(entry, orig_name)
                     part_id = cg.compute_part_id(entry, orig_name, is_face, is_hair, is_eye, part_counters)
+                    head_subrole = bfr.classify_head_subrole(entry, orig_name)
                     mat_role_cache[orig_name] = {
                         "entry": entry,
+                        "mat_name": orig_name,
                         "is_face": is_face,
                         "is_hair": is_hair,
                         "is_eye": is_eye,
                         "part_id": part_id,
+                        "head_subrole": head_subrole,
                     }
                 roles[si] = mat_role_cache[orig_name]
             mesh_slot_roles[o] = roles
 
         # Estimate rest-pose face ellipsoid & hair bounds and bake per-corner attributes
         face_pivot_w, face_radii_w, hair_center_w, has_face = cg.estimate_face_and_hair_bounds(meshes, mesh_slot_roles)
+        face_anchors = bfr.estimate_face_anchors(meshes, mesh_slot_roles, face_pivot_w, face_radii_w)
         pelvis_b = cg.estimate_pelvis_pivot_blender(arms, meshes, face_pivot_w, face_radii_w, has_face)
         mesh_baked_info = {}
         for o in meshes:
             mesh_baked_info[o] = cg.bake_mesh_cartoon_attributes(
                 o, mesh_slot_roles.get(o, {}), face_pivot_w, face_radii_w, hair_center_w
+            )
+            bfr.bake_face_regions_on_mesh(
+                o, mesh_slot_roles.get(o, {}), face_pivot_w, face_radii_w, face_anchors, set_active=False
             )
 
         node_groups = cg.ensure_cartoon_node_groups()
@@ -573,7 +581,7 @@ class LiveBlenderState:
         ft_preset_q = int(g("ft_preset", "1"))
         ft = dict(cg.FT_PRESETS.get(clampf(ft_preset_q, 0, 3) if ft_preset_q >= 0 else 0, cg.FT_PRESETS[0]))
         if "ft_skin" in q: ft["ft_skin"] = g("ft_skin", "0") != "0"
-        if "ft_nmode" in q: ft["ft_nmode"] = int(clampf(float(g("ft_nmode", "0")), 0.0, 4.0))
+        if "ft_nmode" in q: ft["ft_nmode"] = int(clampf(float(g("ft_nmode", "0")), 0.0, 5.0))
         if "ft_nblend" in q: ft["ft_nblend"] = clampf(float(g("ft_nblend", "0.0")), 0.0, 1.0)
         if "ft_pitch" in q: ft["ft_pitch"] = clampf(float(g("ft_pitch", "0.0")), 0.0, 1.0)
         if "ft_smooth" in q: ft["ft_smooth"] = g("ft_smooth", "0") != "0"
@@ -632,7 +640,7 @@ class LiveBlenderState:
         tonemap_req = g("tonemap", "auto").lower()
         inv_lut = g("inv_lut", "0") == "1"
         inv_lut_str = clampf(float(g("inv_lut_str", "1.0")), 0.0, 1.0)
-        diag_mode = int(clampf(float(g("diag", "0")), 0.0, 6.0))
+        diag_mode = int(clampf(float(g("diag", "0")), 0.0, 7.0))
 
         scene = bpy.context.scene
 
@@ -713,7 +721,7 @@ class LiveBlenderState:
         world_luma = eff_world_strength * (0.2126 * self.base_world_color[0] + 0.7152 * self.base_world_color[1] + 0.0722 * self.base_world_color[2])
 
         # 3) Apply material mode / diagnostic view & outline state
-        active_socket_key = f"diag_{diag_mode}" if diag_mode in (2, 3, 4, 5, 6) else mode
+        active_socket_key = f"diag_{diag_mode}" if diag_mode in (2, 3, 4, 5, 6, 7) else mode
         for mat, em_node, mode_sockets in self.mat_records:
             nt = mat.node_tree
             sock = mode_sockets.get(active_socket_key) or mode_sockets["lit"]
@@ -801,6 +809,8 @@ class LiveBlenderState:
             ctrl["df_str"].default_value = (df_str * role_df_w) if df_ink else 0.0
 
             ctrl["hi_guard"].default_value = 1.0 if hi_guard else 0.0
+            if ctrl.get("diag7_active") is not None:
+                ctrl["diag7_active"].default_value = 1.0 if diag_mode == 7 else 0.0
 
             if is_face:
                 if ctrl["sh_tint_inp"] is not None:
@@ -815,6 +825,7 @@ class LiveBlenderState:
                     fn_node.inputs["W2"].default_value = 1.0 if nm == 2 else 0.0
                     fn_node.inputs["W3"].default_value = 1.0 if nm == 3 else 0.0
                     fn_node.inputs["W4"].default_value = 1.0 if nm == 4 else 0.0
+                    fn_node.inputs["W5"].default_value = 1.0 if nm == 5 else 0.0
                     fn_node.inputs["Blend"].default_value = ft["ft_nblend"]
                     fn_node.inputs["UseFW"].default_value = 1.0 if ft_fweight else 0.0
                     fn_node.inputs["FwFalloff"].default_value = ft_fw_falloff
@@ -829,6 +840,29 @@ class LiveBlenderState:
                     fbw.inputs["ShadowWeight"].default_value = ft["ft_fshw"]
                     fbw.inputs["MouthLift"].default_value = ft["ft_mouth"]
                     fbw.inputs["Active"].default_value = 1.0 if face_active else 0.0
+            elif ctrl.get("is_neck_vreg"):
+                fn_node = ctrl["face_n_node"]
+                fbw = ctrl["face_bw_node"]
+                use_vreg_neck = (ft["ft_nmode"] == 5)
+                if fn_node is not None:
+                    fn_node.inputs["W1"].default_value = 0.0
+                    fn_node.inputs["W2"].default_value = 0.0
+                    fn_node.inputs["W3"].default_value = 0.0
+                    fn_node.inputs["W4"].default_value = 0.0
+                    fn_node.inputs["W5"].default_value = 1.0 if use_vreg_neck else 0.0
+                    fn_node.inputs["Blend"].default_value = (ft["ft_nblend"] * 0.72) if use_vreg_neck else 0.0
+                    fn_node.inputs["UseFW"].default_value = 0.0
+                    fn_node.inputs["FwFalloff"].default_value = 1.0
+                if fbw is not None:
+                    fbw.inputs["KeyDirRaw"].default_value = (kd_b.x, kd_b.y, kd_b.z)
+                    fbw.inputs["KeyDirFlat"].default_value = (kd_flat_b.x, kd_flat_b.y, kd_flat_b.z)
+                    fbw.inputs["FillDir"].default_value = (fd_b.x, fd_b.y, fd_b.z)
+                    fbw.inputs["KeyLuma"].default_value = key_luma
+                    fbw.inputs["FillLuma"].default_value = fill_luma
+                    fbw.inputs["WorldLuma"].default_value = world_luma
+                    fbw.inputs["ShadowWeight"].default_value = 1.0
+                    fbw.inputs["MouthLift"].default_value = 0.0
+                    fbw.inputs["Active"].default_value = 1.0 if use_vreg_neck else 0.0
 
         # 5) Color management + Tonemapper override + ACES / 33^3 Inverse LUT flags
         do_aces_np = False

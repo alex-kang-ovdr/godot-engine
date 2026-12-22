@@ -60,7 +60,7 @@ const SHADER_VRM_MTOON := preload("../shaders/mmd_vrm_mtoon.gdshader")
 	set(value):
 		face_skin_tint_fix = value
 		_sync_face_toon_state()
-@export_range(0, 4) var face_normal_mode := 0:
+@export_range(0, 5) var face_normal_mode := 0:
 	set(value):
 		face_normal_mode = value
 		_sync_face_toon_state()
@@ -157,6 +157,7 @@ var fx_glow_strength := 1.4
 var fx_glow_thresh := 0.05
 
 var diag_mode := 0
+var _face_region_anchors := Vector4(0.06, -0.44, -0.165, -0.35)
 
 var last_error := ""
 var _slots: Array[Dictionary] = []
@@ -335,7 +336,7 @@ func apply_cartoon_guide_params(cfg: Dictionary) -> void:
 	if cfg.has("fx_glow_strength"): fx_glow_strength = clampf(float(cfg["fx_glow_strength"]), 0.0, 3.0)
 	if cfg.has("fx_glow_thresh"): fx_glow_thresh = clampf(float(cfg["fx_glow_thresh"]), 0.01, 0.45)
 
-	if cfg.has("diag_mode"): diag_mode = clampi(int(cfg["diag_mode"]), 0, 6)
+	if cfg.has("diag_mode"): diag_mode = clampi(int(cfg["diag_mode"]), 0, 7)
 
 	_sync_cartoon_guide_state()
 	_sync_outline_state()
@@ -354,11 +355,20 @@ func _sync_cartoon_guide_state() -> void:
 			sm.set_shader_parameter("cel_tones", cel_tones)
 			sm.set_shader_parameter("cel_mid_pos", cel_mid_pos)
 			sm.set_shader_parameter("cel_deep_dark", cel_deep_dark)
+			sm.set_shader_parameter("diag_mode", diag_mode)
+			sm.set_shader_parameter("head_subrole", int(slot.get("head_subrole", 0)))
+			sm.set_shader_parameter("face_pivot_local", slot.get("face_pivot_local", Vector3(0.0, 1.45, 0.0)))
+			sm.set_shader_parameter("face_ellipsoid_radii", slot.get("face_ellipsoid_radii", Vector3(0.09, 0.10, 0.07)))
+			sm.set_shader_parameter("face_region_anchors", _face_region_anchors)
 			continue
 		if not _is_parity_shader(sm):
 			continue
 		sm.set_shader_parameter("is_hair_surface", bool(slot.get("is_hair", false)))
 		sm.set_shader_parameter("is_eye_or_detail", bool(slot.get("is_eye", false)))
+		sm.set_shader_parameter("head_subrole", int(slot.get("head_subrole", 0)))
+		sm.set_shader_parameter("face_pivot_local", slot.get("face_pivot_local", Vector3(0.0, 1.45, 0.0)))
+		sm.set_shader_parameter("face_ellipsoid_radii", slot.get("face_ellipsoid_radii", Vector3(0.09, 0.10, 0.07)))
+		sm.set_shader_parameter("face_region_anchors", _face_region_anchors)
 		sm.set_shader_parameter("face_weight_enabled", face_weight_enabled)
 		sm.set_shader_parameter("face_weight_falloff", face_weight_falloff)
 
@@ -443,6 +453,64 @@ func _is_eye_or_detail_entry(entry: Dictionary, mat_name: String, surface_name: 
 	return false
 
 
+func _classify_head_subrole(entry: Dictionary, mat_name: String, surface_name: String) -> int:
+	var combined := (str(entry.get("orig_name", "")) + " " + mat_name + " " + surface_name).to_lower()
+	if combined.contains("神之眼") or combined.contains("vision"):
+		return 0
+	var role_str := str(entry.get("role", "")).to_lower()
+	if role_str == "face":
+		var is_blush := combined.contains("face01") or combined.contains("blush") or combined.contains("脸红") or combined.contains("cheek")
+		if not is_blush:
+			return 1
+	for ex in ["blush", "脸红", "cheek", "face01"]:
+		if combined.contains(ex):
+			return 0
+	if combined.contains("morth"):
+		var has_lip := combined.contains("mouth") or combined.contains("lip") or combined.contains("口") or combined.contains("舌") or combined.contains("唇")
+		if not has_lip:
+			return 0
+	for k in ["mouth", "tongue", "teeth", "lip", "口", "舌", "唇", "齿", "牙"]:
+		if combined.contains(k):
+			return 5
+	for k in ["brow", "lash", "目枠", "眉", "睫"]:
+		if combined.contains(k):
+			return 3
+	for k in ["eye", "iris", "sclera", "白目", "眼白", "目", "星目", "目光", "眼", "瞳"]:
+		if combined.contains(k):
+			return 4
+	if role_str == "hair":
+		return 0
+	for k in ["hair", "髪", "发", "髮", "發", "cloth", "dress", "skirt", "ribbon", "bow", "hat", "flower", "jacket", "shirt", "swimsuit", "shoe", "boot", "glove", "sock", "wing", "ring"]:
+		if combined.contains(k):
+			return 0
+	if not bool(entry.get("use_alpha", false)):
+		for k in ["face", "脸", "颜", "顔"]:
+			if combined.contains(k):
+				return 1
+	var is_body_tok := bool(entry.get("is_skin", false)) or (combined.contains("手") and combined.contains("足"))
+	if not is_body_tok:
+		for k in ["skin", "body", "neck", "体", "肌", "肤", "首", "皮肤", "身体", "手・足"]:
+			if combined.contains(k):
+				is_body_tok = true
+				break
+	if is_body_tok:
+		for ex in ["手甲", "手套", "胸饰", "glove"]:
+			if combined.contains(ex):
+				return 0
+		return 2
+	return 0
+
+
+static func _median_float(vals: Array[float], fallback: float) -> float:
+	if vals.is_empty():
+		return fallback
+	vals.sort()
+	var n := vals.size()
+	if n % 2 == 1:
+		return vals[n / 2]
+	return 0.5 * (vals[n / 2 - 1] + vals[n / 2])
+
+
 func _compute_part_id(entry: Dictionary, mat_name: String, surface_name: String, is_face: bool, is_hair: bool, is_eye: bool, counters: Dictionary) -> float:
 	if is_face or is_eye:
 		return 0.12
@@ -499,8 +567,15 @@ func _sync_face_toon_state() -> void:
 		var is_face := bool(slot.get("is_face", false))
 		sm.set_shader_parameter("is_face_surface", is_face)
 		if not is_face:
-			sm.set_shader_parameter("face_normal_mode", 0)
-			sm.set_shader_parameter("face_normal_blend", 0.0)
+			var is_neck_vreg := int(slot.get("head_subrole", 0)) == 2
+			if is_neck_vreg and face_normal_mode == 5:
+				sm.set_shader_parameter("face_normal_mode", 5)
+				sm.set_shader_parameter("face_normal_blend", face_normal_blend * 0.72)
+				sm.set_shader_parameter("face_light_pitch_flatten", face_light_pitch_flatten)
+				sm.set_shader_parameter("face_forward_local", slot.get("face_forward_local", Vector3.BACK))
+			else:
+				sm.set_shader_parameter("face_normal_mode", 0)
+				sm.set_shader_parameter("face_normal_blend", 0.0)
 			sm.set_shader_parameter("face_smoothstep_enabled", false)
 			sm.set_shader_parameter("face_mouth_lift", 0.0)
 			sm.set_shader_parameter("face_sss_strength", 0.0)
@@ -583,7 +658,7 @@ func _apply_outline_uniforms(om: ShaderMaterial, base_w: float, base_col: Vector
 
 func _sync_outline_state() -> void:
 	var use_proxy := outline_proxy_mode and style != ShaderStyle.RAW_PBR
-	var view_allows := (view != View.ALBEDO and view != View.LIGHTING)
+	var view_allows := (view != View.ALBEDO and view != View.LIGHTING and diag_mode != 7)
 	var show_proxy := use_proxy and outline_enabled and view_allows and outline_scale > 0.001
 
 	for slot in _slots:
@@ -592,7 +667,7 @@ func _sync_outline_state() -> void:
 			var np_mat: Material = (mat as ShaderMaterial).next_pass
 			if np_mat is ShaderMaterial:
 				var bc: Vector3 = slot.get("base_outline_color", Vector3(0.09, 0.06, 0.08))
-				_apply_outline_uniforms(np_mat as ShaderMaterial, float(slot.outline_width_m), bc, bool(slot.get("is_face", false)), not use_proxy)
+				_apply_outline_uniforms(np_mat as ShaderMaterial, float(slot.outline_width_m), bc, bool(slot.get("is_face", false)), (not use_proxy) and view_allows)
 
 	for proxy in _outline_proxies:
 		if is_instance_valid(proxy):
@@ -865,6 +940,7 @@ func apply(manifest_override: Dictionary = {}) -> int:
 			var is_face := _is_face_entry(entry, mat_name, surface_name)
 			var is_hair := _is_hair_entry(entry, mat_name, surface_name)
 			var is_eye := _is_eye_or_detail_entry(entry, mat_name, surface_name)
+			var head_subrole := _classify_head_subrole(entry, mat_name, surface_name)
 			var part_id := _compute_part_id(entry, mat_name, surface_name, is_face, is_hair, is_eye, part_counters)
 
 			if is_face:
@@ -901,6 +977,7 @@ func apply(manifest_override: Dictionary = {}) -> int:
 				"is_face": is_face,
 				"is_hair": is_hair,
 				"is_eye": is_eye,
+				"head_subrole": head_subrole,
 				"is_alpha": is_alpha,
 				"is_cutout": is_cutout,
 				"is_soft_alpha": is_alpha and not is_cutout,
@@ -926,6 +1003,7 @@ func apply(manifest_override: Dictionary = {}) -> int:
 				"is_face": is_face,
 				"is_hair": is_hair,
 				"is_eye": is_eye,
+				"head_subrole": head_subrole,
 				"base_shadow_tint": base_st,
 				"skin_shadow_tint": default_skin_st,
 				"base_ramp_lo": default_ramp_lo,
@@ -989,6 +1067,63 @@ func apply(manifest_override: Dictionary = {}) -> int:
 	var new_region_specs: Array = []
 
 	if style != ShaderStyle.RAW_PBR:
+		var eye_y_pts: Array[float] = []
+		var brow_y_pts: Array[float] = []
+		var mouth_y_pts: Array[float] = []
+		var neck_z_min := INF
+		var neck_z_max := -INF
+		var has_neck_z := false
+		var rx_w := maxf(primary_world_radii.x, 0.005)
+		var ry_w := maxf(primary_world_radii.y, 0.005)
+		var rz_w := maxf(primary_world_radii.z, 0.005)
+		for inst_v in per_instance_surfaces.keys():
+			var ainst: MeshInstance3D = inst_v
+			var asurfs: Array = per_instance_surfaces[ainst]
+			var axf := ainst.global_transform if ainst.is_inside_tree() else Transform3D.IDENTITY
+			for si in mini(asurfs.size(), ainst.mesh.get_surface_count()):
+				var sr := int((asurfs[si] as Dictionary).get("head_subrole", 0))
+				if sr != 4 and sr != 3 and sr != 5 and sr != 2:
+					continue
+				var sarr := ainst.mesh.surface_get_arrays(si)
+				if sarr.size() <= Mesh.ARRAY_VERTEX or not (sarr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
+					continue
+				var sverts: PackedVector3Array = sarr[Mesh.ARRAY_VERTEX]
+				for vi in sverts.size():
+					var wp := axf * sverts[vi]
+					var nx := (wp.x - primary_world_center.x) / rx_w
+					var ny := (wp.y - primary_world_center.y) / ry_w
+					var nz := (wp.z - primary_world_center.z) / rz_w
+					if sr == 4 and absf(nx) < 1.5 and absf(ny) < 1.5 and absf(nz) < 1.6:
+						eye_y_pts.append(ny)
+					elif sr == 3 and absf(nx) < 1.5 and ny > -0.60 and ny < 0.45 and absf(nz) < 1.6:
+						brow_y_pts.append(ny)
+					elif sr == 5 and absf(nx) < 1.0 and ny > -1.2 and ny < 0.2 and nz > -0.2 and nz < 1.8:
+						mouth_y_pts.append(ny)
+					elif sr == 2 and ny > -1.75 and ny < -1.00 and absf(nx) < 0.55 and absf(nz) < 2.2:
+						if not has_neck_z:
+							neck_z_min = nz
+							neck_z_max = nz
+							has_neck_z = true
+						else:
+							neck_z_min = minf(neck_z_min, nz)
+							neck_z_max = maxf(neck_z_max, nz)
+		var raw_eye_ny := _median_float(eye_y_pts, _median_float(brow_y_pts, 0.06))
+		var eye_ny := clampf(raw_eye_ny, -0.30, 0.45)
+		var mouth_low: Array[float] = []
+		for mv in mouth_y_pts:
+			if mv < (eye_ny - 0.30) and mv > -0.95:
+				mouth_low.append(mv)
+		var mouth_fb := minf(-0.44, eye_ny - 0.36)
+		var mouth_ny := clampf(_median_float(mouth_low, mouth_fb), -0.82, eye_ny - 0.28)
+		var neck_cz := (0.5 * (neck_z_min + neck_z_max)) if has_neck_z else -0.35
+		var face_anchors := {
+			"eye_ny": eye_ny,
+			"mouth_ny": mouth_ny,
+			"nose_ny": 0.55 * eye_ny + 0.45 * mouth_ny,
+			"neck_cz": neck_cz,
+		}
+		_face_region_anchors = Vector4(eye_ny, mouth_ny, 0.55 * eye_ny + 0.45 * mouth_ny, neck_cz)
+
 		for inst_v in per_instance_surfaces.keys():
 			var inst: MeshInstance3D = inst_v
 			var surfs: Array = per_instance_surfaces[inst]
@@ -1001,7 +1136,7 @@ func apply(manifest_override: Dictionary = {}) -> int:
 				maxf(0.005, primary_world_radii.z / maxf(absf(sc.z), 0.001))
 			)
 			var ff_l := (inv_xf.basis * Vector3.BACK).normalized()
-			var baked := MeshBaker.bake_instance_mesh(inst.mesh, surfs, fp_l, fr_l, ff_l)
+			var baked := MeshBaker.bake_instance_mesh(inst.mesh, surfs, fp_l, fr_l, ff_l, face_anchors)
 			var baked_mesh: ArrayMesh = baked.get("baked_mesh")
 			if baked_mesh != null:
 				_orig_mesh_prev[inst] = inst.mesh

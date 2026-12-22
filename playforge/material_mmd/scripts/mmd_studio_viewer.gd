@@ -1116,7 +1116,7 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var tonemap_req := str(q.get("tonemap", "auto")).to_lower()
 	var inv_lut_on := str(q.get("inv_lut", "0")) == "1"
 	var inv_lut_str := clampf(float(q.get("inv_lut_str", 1.0)), 0.0, 1.0)
-	var diag_mode := clampi(int(q.get("diag", 0)), 0, 6)
+	var diag_mode := clampi(int(q.get("diag", 0)), 0, 7)
 
 	var lighting: Dictionary = entry.get("lighting", {})
 	var defaults: Dictionary = entry.get("shader_defaults", {})
@@ -1176,7 +1176,12 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 			"aces":
 				env.tonemap_mode = Environment.TONE_MAPPER_ACES
 				env.tonemap_white = 1.0
-	env.tonemap_exposure = 1.0 if mode_str == "albedo" else pow(2.0, exposure_ev)
+	if diag_mode > 0:
+		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+		env.tonemap_white = 1.0
+		env.tonemap_exposure = 1.0
+	else:
+		env.tonemap_exposure = 1.0 if mode_str == "albedo" else pow(2.0, exposure_ev)
 
 	# Compute shared lighting/toon/outline parameters from character manifest base values
 	var base_key_dir: Vector3 = (_rig.get("key_dir", Studio.DEFAULT_KEY_DIR) as Vector3).normalized()
@@ -1245,7 +1250,12 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 			env.tonemap_white = 1.0
 		else:
 			env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
-		env.tonemap_exposure = 1.0 if mode_str == "albedo" else pow(2.0, exposure_ev)
+		if diag_mode > 0:
+			env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+			env.tonemap_white = 1.0
+			env.tonemap_exposure = 1.0
+		else:
+			env.tonemap_exposure = 1.0 if mode_str == "albedo" else pow(2.0, exposure_ev)
 		_apply_before_override(_model_root, mode_str)
 	elif is_instance_valid(_binder):
 		_binder.outline_enabled = outline_on
@@ -1254,7 +1264,7 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 		if ft_preset_q >= 0:
 			_apply_ft_preset(clampi(ft_preset_q, 0, 3))
 		if q.has("ft_skin"): _ft_skin_fix = str(q["ft_skin"]) != "0"
-		if q.has("ft_nmode"): _ft_normal_mode = clampi(int(q["ft_nmode"]), 0, 4)
+		if q.has("ft_nmode"): _ft_normal_mode = clampi(int(q["ft_nmode"]), 0, 5)
 		if q.has("ft_nblend"): _ft_normal_blend = clampf(float(q["ft_nblend"]), 0.0, 1.0)
 		if q.has("ft_back"): _ft_pivot_back = clampf(float(q["ft_back"]), 0.0, 1.0)
 		if q.has("ft_pitch"): _ft_pitch_flatten = clampf(float(q["ft_pitch"]), 0.0, 1.0)
@@ -1312,18 +1322,18 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	# Configure Part-ID Overlap Buffer + 33^3 Inverse LUT post-pass
 	if is_instance_valid(_toon_pipeline):
 		var lut_tex: Texture3D = null
-		if inv_lut_on and mode_str != "albedo":
+		if inv_lut_on and mode_str != "albedo" and diag_mode == 0:
 			if env.tonemap_mode == Environment.TONE_MAPPER_ACES:
 				lut_tex = InverseLut.get_aces_lut()
 			elif env.tonemap_mode == Environment.TONE_MAPPER_AGX:
 				lut_tex = InverseLut.get_agx_lut(env.tonemap_agx_contrast, env.tonemap_agx_white)
 		_toon_pipeline.configure({
-			"overlap_enabled": ovl_on and req_style != Binder.ShaderStyle.RAW_PBR and mode_str != "albedo" and mode_str != "lighting",
+			"overlap_enabled": ovl_on and diag_mode == 0 and req_style != Binder.ShaderStyle.RAW_PBR and mode_str != "albedo" and mode_str != "lighting",
 			"overlap_radius_px": ovl_rad,
 			"overlap_threshold": ovl_thr,
 			"overlap_strength": ovl_str,
 			"overlap_color": ovl_col_srgb,
-			"inv_lut_enabled": inv_lut_on and lut_tex != null,
+			"inv_lut_enabled": inv_lut_on and diag_mode == 0 and lut_tex != null,
 			"inv_lut_strength": inv_lut_str,
 			"inv_lut_tex": lut_tex,
 			"debug_regions": diag_mode == 1,
@@ -1568,7 +1578,7 @@ func _build_ui() -> void:
 	vb.add_child(_ft_skin_chk)
 
 	_ft_normal_opt = OptionButton.new()
-	for lbl in ["Normal: Mesh Raw", "Normal: Ellipsoid Pivot", "Normal: Spherical Pivot", "Normal: Cylindrical Yaw"]:
+	for lbl in ["Normal: Mesh Raw", "Normal: Ellipsoid Pivot", "Normal: Spherical Pivot", "Normal: Cylindrical Yaw", "Normal: Head Forward +Z", "Normal: FaceRegions 10-Zone"]:
 		_ft_normal_opt.add_item(lbl)
 	_ft_normal_opt.item_selected.connect(func(i: int):
 		if _ft_syncing_ui: return
