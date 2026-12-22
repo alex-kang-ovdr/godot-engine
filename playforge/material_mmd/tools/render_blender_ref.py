@@ -6,6 +6,7 @@ and camera specs used by Godot 4.7.2.
 """
 import json
 import math
+import shutil
 import sys
 from pathlib import Path
 
@@ -118,6 +119,12 @@ def build_canonical_toon_mat(mat_name: str, base_img, base_col, shadow_img, emis
     nt.links.new(s2r.outputs["Color"], bw.inputs["Color"])
     nt.links.new(bw.outputs["Val"], ramp.inputs["Fac"])
 
+    # Pure 0.18 clay lighting-only branch
+    l_diff = nt.nodes.new("ShaderNodeBsdfDiffuse")
+    l_diff.inputs["Color"].default_value = (0.18, 0.18, 0.18, 1.0)
+    l_s2r = nt.nodes.new("ShaderNodeShaderToRGB")
+    nt.links.new(l_diff.outputs["BSDF"], l_s2r.inputs["Shader"])
+
     cel = nt.nodes.new("ShaderNodeMix")
     cel.data_type = "RGBA"
     cel.blend_type = "MIX"
@@ -135,6 +142,20 @@ def build_canonical_toon_mat(mat_name: str, base_img, base_col, shadow_img, emis
     rr.color_ramp.elements[1].position = float(defaults.get("rim_hi", 0.91))
     rr.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
     nt.links.new(lw.outputs["Facing"], rr.inputs["Fac"])
+
+    # Neutral 0.65 cel+rim detail-lighting branch
+    d_cel = nt.nodes.new("ShaderNodeMix")
+    d_cel.data_type = "RGBA"
+    d_cel.blend_type = "MIX"
+    d_cel.inputs[6].default_value = (0.65 * 0.74, 0.65 * 0.70, 0.65 * 0.81, 1.0)
+    d_cel.inputs[7].default_value = (0.65, 0.65, 0.65, 1.0)
+    nt.links.new(ramp.outputs["Color"], d_cel.inputs[0])
+    d_rim = nt.nodes.new("ShaderNodeMix")
+    d_rim.data_type = "RGBA"
+    d_rim.blend_type = "ADD"
+    d_rim.inputs[0].default_value = float(defaults.get("rim_strength", 0.14))
+    nt.links.new(d_cel.outputs[2], d_rim.inputs[6])
+    nt.links.new(rr.outputs["Color"], d_rim.inputs[7])
 
     rim = nt.nodes.new("ShaderNodeMix")
     rim.data_type = "RGBA"
@@ -200,7 +221,34 @@ def build_canonical_toon_mat(mat_name: str, base_img, base_col, shadow_img, emis
     else:
         nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
         mat.use_backface_culling = not double_sided
-    return mat
+    mode_sockets = {
+        "albedo": base_out,
+        "lighting": l_s2r.outputs["Color"],
+        "detail": d_rim.outputs[2],
+        "lit": cur,
+    }
+    return mat, em, mode_sockets
+
+
+def make_studio_world(name: str, wc, env_strength: float, cam_strength: float):
+    world = bpy.data.worlds.new(name)
+    world.use_nodes = True
+    nt = world.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputWorld")
+    lp = nt.nodes.new("ShaderNodeLightPath")
+    bg_env = nt.nodes.new("ShaderNodeBackground")
+    bg_env.inputs["Color"].default_value = (float(wc[0]), float(wc[1]), float(wc[2]), 1.0)
+    bg_env.inputs["Strength"].default_value = float(env_strength)
+    bg_cam = nt.nodes.new("ShaderNodeBackground")
+    bg_cam.inputs["Color"].default_value = (float(wc[0]), float(wc[1]), float(wc[2]), 1.0)
+    bg_cam.inputs["Strength"].default_value = float(cam_strength)
+    mix_sh = nt.nodes.new("ShaderNodeMixShader")
+    nt.links.new(lp.outputs["Is Camera Ray"], mix_sh.inputs["Fac"])
+    nt.links.new(bg_env.outputs["Background"], mix_sh.inputs[1])
+    nt.links.new(bg_cam.outputs["Background"], mix_sh.inputs[2])
+    nt.links.new(mix_sh.outputs["Shader"], out.inputs["Surface"])
+    return world
 
 
 def setup_scene(scene, lighting: dict):
@@ -210,17 +258,11 @@ def setup_scene(scene, lighting: dict):
     scene.eevee.taa_render_samples = 24
     scene.render.image_settings.file_format = "PNG"
 
-    world = bpy.data.worlds.new("StudioWorld")
-    scene.world = world
-    world.use_nodes = True
-    nt = world.node_tree
-    nt.nodes.clear()
-    out = nt.nodes.new("ShaderNodeOutputWorld")
-    bg = nt.nodes.new("ShaderNodeBackground")
     wc = lighting.get("world_ambient_color", [0.16, 0.19, 0.24])
-    bg.inputs["Color"].default_value = (float(wc[0]), float(wc[1]), float(wc[2]), 1.0)
-    bg.inputs["Strength"].default_value = float(lighting.get("world_ambient_strength", 0.65))
-    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+    ws = float(lighting.get("world_ambient_strength", 0.65))
+    world_sky_on = make_studio_world("StudioWorld_SkyOn", wc, ws, ws)
+    world_sky_off = make_studio_world("StudioWorld_SkyOff", wc, 0.0, ws)
+    scene.world = world_sky_on
 
     key_data = bpy.data.lights.new("KeySun", type="SUN")
     key_data.energy = float(lighting.get("key_energy", 3.0))
@@ -240,9 +282,21 @@ def setup_scene(scene, lighting: dict):
     scene.collection.objects.link(fill_obj)
     fr = lighting.get("fill_rot_deg", [65.0, 0.0, 145.0])
     fill_obj.rotation_euler = (math.radians(fr[0]), math.radians(fr[1]), math.radians(fr[2]))
+    return world_sky_on, world_sky_off, key_data, fill_data
 
 
-def render_character(out_root: Path, c_spec: dict, ref_dir: Path):
+def set_view_mode(mat_records: list, outline_objs: list, mode: str):
+    for mat, em_node, mode_sockets in mat_records:
+        nt = mat.node_tree
+        for lnk in list(em_node.inputs["Color"].links):
+            nt.links.remove(lnk)
+        nt.links.new(mode_sockets[mode], em_node.inputs["Color"])
+    hide_out = mode in ("albedo", "lighting")
+    for obj in outline_objs:
+        obj.hide_render = hide_out
+
+
+def render_character(out_root: Path, c_spec: dict, ref_dir: Path, matrix_mode: bool = False):
     slug = c_spec["slug"]
     glb_path = out_root / c_spec["glb_rel"]
     manifest_path = out_root / c_spec["manifest_rel"]
@@ -250,6 +304,8 @@ def render_character(out_root: Path, c_spec: dict, ref_dir: Path):
     lighting = manifest["lighting"]
     defaults = manifest["shader_defaults"]
     base_dir = manifest_path.parent
+    base_key_energy = float(lighting.get("key_energy", 3.0))
+    base_fill_energy = float(lighting.get("fill_energy", 0.65))
 
     by_name = {}
     for m in manifest.get("materials", []):
@@ -267,7 +323,7 @@ def render_character(out_root: Path, c_spec: dict, ref_dir: Path):
         if o.type in ("CAMERA", "LIGHT"):
             bpy.data.objects.remove(o, do_unlink=True)
 
-    setup_scene(scene, lighting)
+    world_sky_on, world_sky_off, key_data, fill_data = setup_scene(scene, lighting)
 
     ne = bpy.data.collections.get("glTF_not_exported")
     ne_objs = set(ne.objects) if ne else set()
@@ -290,6 +346,7 @@ def render_character(out_root: Path, c_spec: dict, ref_dir: Path):
 
     outline_mat = make_outline_material("CanonicalOutline", defaults.get("outline_color", [0.09, 0.06, 0.08]))
     mat_cache = {}
+    mat_records = []
     outline_slot_map = {}
 
     for o in meshes:
@@ -307,9 +364,12 @@ def render_character(out_root: Path, c_spec: dict, ref_dir: Path):
                 s_img = load_ext(entry.get("shadow_tex"))
                 e_img = load_ext(entry.get("emissive_tex"))
                 cl_img = load_ext(entry.get("clip_tex"))
-                new_m = build_canonical_toon_mat(f"{orig_name}_ref", b_img, b_col, s_img, e_img, cl_img, entry, defaults)
+                new_m, em_node, mode_sockets = build_canonical_toon_mat(
+                    f"{orig_name}_ref", b_img, b_col, s_img, e_img, cl_img, entry, defaults
+                )
                 has_out = bool(entry.get("has_outline", False)) and not bool(entry.get("use_alpha", False))
                 mat_cache[orig_name] = (new_m, has_out)
+                mat_records.append((new_m, em_node, mode_sockets))
             slot.material = new_m
             if has_out:
                 keep_outline_idxs.add(si)
@@ -317,6 +377,7 @@ def render_character(out_root: Path, c_spec: dict, ref_dir: Path):
             outline_slot_map[o] = keep_outline_idxs
 
     # Build shadow-free inverted-hull outlines matching mmd_outline.gdshader
+    outline_objs = []
     ow = float(defaults.get("outline_width_m", 0.0018))
     if ow > 0.0:
         for o, keep_idxs in outline_slot_map.items():
@@ -351,6 +412,7 @@ def render_character(out_root: Path, c_spec: dict, ref_dir: Path):
                 dup.data.materials.append(outline_mat)
                 dup.visible_shadow = False
                 dup.data.update()
+                outline_objs.append(dup)
             else:
                 bm.free()
                 bpy.data.objects.remove(dup, do_unlink=True)
@@ -360,33 +422,106 @@ def render_character(out_root: Path, c_spec: dict, ref_dir: Path):
     scene.collection.objects.link(cam_o)
     scene.camera = cam_o
 
+    def render_views(dest_dir: Path, samples: int):
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        scene.eevee.taa_render_samples = samples
+        for vname in ("front", "face", "back"):
+            shot = c_spec["shots"][vname]
+            cam_d.lens = float(shot["lens_mm"])
+            loc = Vector(shot["blender_pos"])
+            tgt = Vector(shot["blender_target"])
+            cam_o.location = loc
+            cam_o.rotation_euler = (tgt - loc).to_track_quat("-Z", "Y").to_euler()
+            scene.render.resolution_x = int(shot["width"])
+            scene.render.resolution_y = int(shot["height"])
+            scene.render.filepath = str(dest_dir / f"{slug}_{vname}.png")
+            bpy.ops.render.render(write_still=True)
+
+    if not matrix_mode:
+        set_view_mode(mat_records, outline_objs, "lit")
+        render_views(ref_dir, 24)
+        print(f"RENDERED_REF {slug} (3 views)")
+        return
+
+    cap_root = out_root / "captures" / "blender"
+    # 1) Albedo Only (Standard, k1_s1, outline hidden)
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.look = "None"
+    key_data.energy = base_key_energy
+    fill_data.energy = base_fill_energy
+    scene.world = world_sky_on
+    set_view_mode(mat_records, outline_objs, "albedo")
+    render_views(cap_root / "raw" / "albedo", 16)
+
+    # 2) Raw (Standard) 4 lighting combos x 3 lit/clay modes = 36 shots
+    for combo, key_on, sky_on in (
+        ("k1_s1", True, True),
+        ("k1_s0", True, False),
+        ("k0_s1", False, True),
+        ("k0_s0", False, False),
+    ):
+        key_data.energy = base_key_energy if key_on else 0.0
+        fill_data.energy = base_fill_energy if key_on else 0.0
+        scene.world = world_sky_on if sky_on else world_sky_off
+        bpy.context.view_layer.update()
+        scene.view_settings.view_transform = "Standard"
+        scene.view_settings.look = "None"
+        for mode, samples in (("lighting", 16), ("detail", 16), ("lit", 24)):
+            set_view_mode(mat_records, outline_objs, mode)
+            render_views(cap_root / "raw" / combo / mode, samples)
+
+    # Sync legacy blender_ref/
+    ref_dir.mkdir(parents=True, exist_ok=True)
     for vname in ("front", "face", "back"):
-        shot = c_spec["shots"][vname]
-        cam_d.lens = float(shot["lens_mm"])
-        loc = Vector(shot["blender_pos"])
-        tgt = Vector(shot["blender_target"])
-        cam_o.location = loc
-        cam_o.rotation_euler = (tgt - loc).to_track_quat("-Z", "Y").to_euler()
-        scene.render.resolution_x = int(shot["width"])
-        scene.render.resolution_y = int(shot["height"])
-        scene.render.filepath = str(ref_dir / f"{slug}_{vname}.png")
-        bpy.ops.render.render(write_still=True)
-    print(f"RENDERED_REF {slug} (3 views)")
+        src = cap_root / "raw" / "k1_s1" / "lit" / f"{slug}_{vname}.png"
+        if src.is_file():
+            shutil.copy2(src, ref_dir / f"{slug}_{vname}.png")
+
+    # 3) AgX (k1_s1) x 3 modes = 9 shots
+    key_data.energy = base_key_energy
+    fill_data.energy = base_fill_energy
+    scene.world = world_sky_on
+    bpy.context.view_layer.update()
+    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.look = "None"
+    for mode, samples in (("lighting", 16), ("detail", 16), ("lit", 24)):
+        set_view_mode(mat_records, outline_objs, mode)
+        render_views(cap_root / "agx" / "k1_s1" / mode, samples)
+
+    print(f"RENDERED_MATRIX {slug} (48 views)")
 
 
 def main():
     argv = sys.argv
     idx = argv.index("--")
-    out_root = Path(argv[idx + 1])
-    only = argv[idx + 2] if len(argv) > idx + 2 else ""
+    rest = argv[idx + 1:]
+    out_root = Path(rest[0])
+    matrix_mode = False
+    only = ""
+    i = 1
+    while i < len(rest):
+        tok = rest[i]
+        if tok == "--matrix":
+            matrix_mode = True
+            i += 1
+        elif tok == "--only" and i + 1 < len(rest):
+            only = rest[i + 1]
+            i += 2
+        elif not tok.startswith("--") and not only:
+            only = tok
+            i += 1
+        else:
+            i += 1
     spec = json.loads((out_root / "shot_spec.json").read_text(encoding="utf-8"))
     ref_dir = out_root / "blender_ref"
     ref_dir.mkdir(parents=True, exist_ok=True)
+    count = 0
     for c_spec in spec["characters"]:
         if only and c_spec["slug"] != only:
             continue
-        render_character(out_root, c_spec, ref_dir)
-    print("CANONICAL_BLENDER_REF_DONE")
+        render_character(out_root, c_spec, ref_dir, matrix_mode=matrix_mode)
+        count += 1
+    print(f"CANONICAL_BLENDER_REF_DONE matrix={matrix_mode} chars={count}")
 
 
 if __name__ == "__main__":

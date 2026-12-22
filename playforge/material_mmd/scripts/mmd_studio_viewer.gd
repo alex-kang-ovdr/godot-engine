@@ -17,6 +17,9 @@ var _current_view := "front"
 var _current_style: int = Binder.ShaderStyle.BLENDER_PARITY
 var _current_preset := Studio.PRESET_BLENDER_TOON_PARITY
 var _current_debug_view := Studio.VIEW_MODE_LIT
+var _key_enabled := true
+var _sky_enabled := true
+var _agx_enabled := false
 var _is_capture := false
 
 # Interactive UI refs
@@ -25,6 +28,9 @@ var _char_opt: OptionButton
 var _style_opt: OptionButton
 var _preset_opt: OptionButton
 var _debug_opt: OptionButton
+var _key_chk: CheckBox
+var _sky_chk: CheckBox
+var _agx_chk: CheckBox
 var _outline_chk: CheckBox
 var _outline_slider: HSlider
 var _status_lbl: Label
@@ -59,7 +65,7 @@ func _parse_user_args() -> Dictionary:
 func _ready() -> void:
 	_assets_root = _get_env_assets_root()
 	var uargs := _parse_user_args()
-	_is_capture = uargs.has("capture-all")
+	_is_capture = uargs.has("capture-all") or uargs.has("capture-matrix")
 
 	_setup_subviewport()
 	if not _is_capture:
@@ -72,7 +78,11 @@ func _ready() -> void:
 			get_tree().quit(2)
 		return
 
-	if _is_capture:
+	if uargs.has("capture-matrix"):
+		var only_slug := str(uargs.get("only", ""))
+		await _run_matrix_capture(only_slug)
+		get_tree().quit(0)
+	elif _is_capture:
 		var pass_name := str(uargs.get("pass", "pass2"))
 		var out_dir := str(uargs.get("out", _assets_root.path_join("godot_" + pass_name)))
 		var only_slug := str(uargs.get("only", ""))
@@ -187,12 +197,20 @@ func _bind_current_character(char_entry: Dictionary, style_val: int, shadow_w: f
 	_binder.outline_scale = outline_scale
 	_binder.outline_enabled = _outline_chk.button_pressed if is_instance_valid(_outline_chk) else true
 	_binder.view = _current_debug_view
+	_binder.key_enabled = _key_enabled
+	_binder.sky_enabled = _sky_enabled
 	_model_root.add_child(_binder)
 
 	if style_val == Binder.ShaderStyle.RAW_PBR:
 		# Pass 1 baseline: raw Godot glTF PBR + Blender lighting preset direction
 		return 0
 	return _binder.apply()
+
+
+func _apply_rig_toggles() -> void:
+	Studio.set_light_toggles(_rig, _key_enabled, _sky_enabled)
+	Studio.set_postprocess_enabled(_rig, _agx_enabled)
+	Studio.apply_view_mode(_rig, _binder, _current_debug_view)
 
 
 func _load_character(idx: int) -> void:
@@ -209,6 +227,7 @@ func _load_character(idx: int) -> void:
 	Studio.apply_lighting_override(_rig, entry.get("lighting", {}))
 	Studio.apply_preset(_rig, _current_preset)
 	_bind_current_character(entry, _current_style, 1.0, _outline_slider.value if is_instance_valid(_outline_slider) else 1.0)
+	_apply_rig_toggles()
 	var shots: Dictionary = entry.get("shots", {})
 	if shots.has(_current_view):
 		_apply_camera_shot(shots[_current_view])
@@ -299,6 +318,231 @@ func _run_batch_capture(pass_name: String, out_dir: String, only_slug: String, s
 	print("CAPTURE_ALL_DONE pass=%s chars=%d -> %s" % [pass_name, log_items.size(), log_path])
 
 
+func _collect_meshes(root: Node3D) -> Array:
+	var meshes := root.find_children("*", "MeshInstance3D", true, false)
+	if root is MeshInstance3D:
+		meshes.push_front(root)
+	return meshes
+
+
+func _apply_before_override(root: Node3D, mode: String) -> void:
+	var clay_lin := Color(0.18, 0.18, 0.18, 1.0).linear_to_srgb()
+	for node in _collect_meshes(root):
+		var mi := node as MeshInstance3D
+		if not mi.mesh or mi.material_override:
+			continue
+		for si in mi.mesh.get_surface_count():
+			if mode == "lit":
+				mi.set_surface_override_material(si, null)
+				continue
+			var src := mi.mesh.surface_get_material(si)
+			var mat := StandardMaterial3D.new()
+			if src is BaseMaterial3D:
+				var bm := src as BaseMaterial3D
+				mat.cull_mode = bm.cull_mode
+				mat.transparency = bm.transparency
+				mat.alpha_scissor_threshold = bm.alpha_scissor_threshold
+				mat.alpha_hash_scale = bm.alpha_hash_scale
+				mat.depth_draw_mode = bm.depth_draw_mode
+				if mode == "albedo":
+					mat.albedo_texture = bm.albedo_texture
+					mat.albedo_color = bm.albedo_color
+					mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			if mode == "albedo":
+				mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			elif mode == "lighting":
+				mat.albedo_color = clay_lin
+				mat.roughness = 1.0
+				mat.metallic = 0.0
+				mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+			elif mode == "detail":
+				mat.albedo_color = clay_lin
+				mat.roughness = 0.55
+				mat.metallic = 0.0
+			mi.set_surface_override_material(si, mat)
+
+
+func _save_shot(out_dir: String, slug: String, view_name: String, copy_dir := "") -> void:
+	DirAccess.make_dir_recursive_absolute(out_dir)
+	var img := _sub_vp.get_texture().get_image()
+	var out_path := out_dir.path_join("%s_%s.png" % [slug, view_name])
+	var err := img.save_png(out_path)
+	if err != OK:
+		push_error("Failed saving " + out_path)
+	if not copy_dir.is_empty():
+		DirAccess.make_dir_recursive_absolute(copy_dir)
+		var copy_path := copy_dir.path_join("%s_%s.png" % [slug, view_name])
+		img.save_png(copy_path)
+
+
+func _capture_views_to(shots: Dictionary, slug: String, out_dir: String, copy_dir := "") -> int:
+	var n := 0
+	for view_name in ["front", "face", "back"]:
+		if not shots.has(view_name):
+			continue
+		_apply_camera_shot(shots[view_name])
+		await _settle_frames(3)
+		_save_shot(out_dir, slug, view_name, copy_dir)
+		n += 1
+	return n
+
+
+func _run_matrix_capture(only_slug: String) -> void:
+	var after_root := _assets_root.path_join("captures/godot_after")
+	var before_root := _assets_root.path_join("captures/godot_before")
+	var pass1_dir := _assets_root.path_join("godot_pass1")
+	var pass3_dir := _assets_root.path_join("godot_pass3")
+	var log_items: Array = []
+
+	var combos := [
+		["k1_s1", true, true],
+		["k1_s0", true, false],
+		["k0_s1", false, true],
+		["k0_s0", false, false],
+	]
+	var modes := [
+		["lighting", Studio.VIEW_MODE_LIGHTING],
+		["detail", Studio.VIEW_MODE_DETAIL],
+		["lit", Studio.VIEW_MODE_LIT],
+	]
+
+	for entry_v in _characters:
+		var entry: Dictionary = entry_v
+		var slug := str(entry.get("slug", ""))
+		if not only_slug.is_empty() and slug != only_slug:
+			continue
+		var glb_path := _assets_root.path_join(str(entry.get("glb_rel", "")))
+		_clear_model()
+		_model_root = _load_glb_scene(glb_path)
+		if _model_root == null:
+			push_error("Skipping missing GLB: " + glb_path)
+			continue
+		_vp_root.add_child(_model_root)
+		await _settle_frames(2)
+
+		var shots: Dictionary = entry.get("shots", {})
+		var env: Environment = _rig.env
+		var key: DirectionalLight3D = _rig.key
+
+		# --- AFTER (Blender Toon Parity) ---
+		Studio.apply_lighting_override(_rig, entry.get("lighting", {}))
+		Studio.apply_preset(_rig, Studio.PRESET_BLENDER_TOON_PARITY)
+		_key_enabled = true
+		_sky_enabled = true
+		_agx_enabled = false
+		_current_debug_view = Studio.VIEW_MODE_LIT
+		var bound_count := _bind_current_character(entry, Binder.ShaderStyle.BLENDER_PARITY, 1.0, 1.0)
+		var after_n := 0
+
+		# Raw albedo (k1_s1, LINEAR)
+		Studio.set_postprocess_enabled(_rig, false)
+		Studio.set_light_toggles(_rig, true, true)
+		Studio.apply_view_mode(_rig, _binder, Studio.VIEW_MODE_ALBEDO)
+		after_n += await _capture_views_to(shots, slug, after_root.path_join("raw/albedo"))
+
+		# Raw 4 combos x 3 modes
+		for c_arr in combos:
+			var cname := str(c_arr[0])
+			var k_on := bool(c_arr[1])
+			var s_on := bool(c_arr[2])
+			Studio.set_postprocess_enabled(_rig, false)
+			Studio.set_light_toggles(_rig, k_on, s_on)
+			for m_arr in modes:
+				var mname := str(m_arr[0])
+				var mid := int(m_arr[1])
+				Studio.apply_view_mode(_rig, _binder, mid)
+				var copy_d := pass3_dir if (cname == "k1_s1" and mname == "lit") else ""
+				after_n += await _capture_views_to(shots, slug, after_root.path_join("raw/%s/%s" % [cname, mname]), copy_d)
+
+		# AgX (k1_s1) x 3 modes
+		Studio.set_postprocess_enabled(_rig, true)
+		Studio.set_light_toggles(_rig, true, true)
+		for m_arr in modes:
+			var mname := str(m_arr[0])
+			var mid := int(m_arr[1])
+			Studio.apply_view_mode(_rig, _binder, mid)
+			after_n += await _capture_views_to(shots, slug, after_root.path_join("agx/k1_s1/%s" % mname))
+
+		# --- BEFORE (Pass 1 Raw glTF PBR baseline, k1_s1 only) ---
+		if is_instance_valid(_binder):
+			_binder.restore()
+			_binder.queue_free()
+			_binder = null
+		Studio.apply_lighting_override(_rig, entry.get("lighting", {}))
+		Studio.apply_preset(_rig, Studio.PRESET_BLENDER_TOON_PARITY)
+		key.visible = true
+		key.shadow_enabled = true
+		key.light_energy = 1.6
+		key.light_color = Color.WHITE
+		env.ambient_light_energy = 0.5
+		var before_n := 0
+
+		# lit (ACES)
+		env.tonemap_mode = Environment.TONE_MAPPER_ACES
+		_apply_before_override(_model_root, "lit")
+		before_n += await _capture_views_to(shots, slug, before_root.path_join("raw/k1_s1/lit"), pass1_dir)
+
+		# albedo / lighting / detail (LINEAR)
+		env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+		env.tonemap_exposure = 1.0
+		_apply_before_override(_model_root, "albedo")
+		before_n += await _capture_views_to(shots, slug, before_root.path_join("raw/albedo"))
+
+		_apply_before_override(_model_root, "lighting")
+		before_n += await _capture_views_to(shots, slug, before_root.path_join("raw/k1_s1/lighting"))
+
+		_apply_before_override(_model_root, "detail")
+		before_n += await _capture_views_to(shots, slug, before_root.path_join("raw/k1_s1/detail"))
+
+		print("CAPTURED_MATRIX %s after=%d before=%d bound=%d" % [slug, after_n, before_n, bound_count])
+		log_items.append({"slug": slug, "after_shots": after_n, "before_shots": before_n, "bound_surfaces": bound_count})
+
+	var log_path := _assets_root.path_join("captures/capture_matrix_log.json")
+	DirAccess.make_dir_recursive_absolute(log_path.get_base_dir())
+	var f := FileAccess.open(log_path, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({"chars": log_items}, "  "))
+		f.close()
+	print("CAPTURE_MATRIX_DONE chars=%d -> %s" % [log_items.size(), log_path])
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _is_capture or not (event is InputEventKey):
+		return
+	var ke := event as InputEventKey
+	if not ke.pressed or ke.echo:
+		return
+	match ke.keycode:
+		KEY_1:
+			_current_debug_view = Studio.VIEW_MODE_ALBEDO
+			if is_instance_valid(_debug_opt): _debug_opt.select(_current_debug_view)
+			_apply_rig_toggles()
+		KEY_2:
+			_current_debug_view = Studio.VIEW_MODE_LIGHTING
+			if is_instance_valid(_debug_opt): _debug_opt.select(_current_debug_view)
+			_apply_rig_toggles()
+		KEY_3:
+			_current_debug_view = Studio.VIEW_MODE_DETAIL
+			if is_instance_valid(_debug_opt): _debug_opt.select(_current_debug_view)
+			_apply_rig_toggles()
+		KEY_4:
+			_current_debug_view = Studio.VIEW_MODE_LIT
+			if is_instance_valid(_debug_opt): _debug_opt.select(_current_debug_view)
+			_apply_rig_toggles()
+		KEY_K:
+			_key_enabled = not _key_enabled
+			if is_instance_valid(_key_chk): _key_chk.button_pressed = _key_enabled
+			_apply_rig_toggles()
+		KEY_S:
+			_sky_enabled = not _sky_enabled
+			if is_instance_valid(_sky_chk): _sky_chk.button_pressed = _sky_enabled
+			_apply_rig_toggles()
+		KEY_P:
+			_agx_enabled = not _agx_enabled
+			if is_instance_valid(_agx_chk): _agx_chk.button_pressed = _agx_enabled
+			_apply_rig_toggles()
+
+
 func _build_ui() -> void:
 	var cl := CanvasLayer.new()
 	add_child(cl)
@@ -375,9 +619,38 @@ func _build_ui() -> void:
 		_debug_opt.add_item(lbl)
 	_debug_opt.item_selected.connect(func(i: int):
 		_current_debug_view = i
-		Studio.apply_view_mode(_rig, _binder, i)
+		_apply_rig_toggles()
 	)
 	vb.add_child(_debug_opt)
+
+	var light_row := HBoxContainer.new()
+	_key_chk = CheckBox.new()
+	_key_chk.text = "KeyLight (K)"
+	_key_chk.button_pressed = true
+	_key_chk.toggled.connect(func(on: bool):
+		_key_enabled = on
+		_apply_rig_toggles()
+	)
+	light_row.add_child(_key_chk)
+
+	_sky_chk = CheckBox.new()
+	_sky_chk.text = "SkyLight (S)"
+	_sky_chk.button_pressed = true
+	_sky_chk.toggled.connect(func(on: bool):
+		_sky_enabled = on
+		_apply_rig_toggles()
+	)
+	light_row.add_child(_sky_chk)
+	vb.add_child(light_row)
+
+	_agx_chk = CheckBox.new()
+	_agx_chk.text = "AgX Tonemap (P)"
+	_agx_chk.button_pressed = false
+	_agx_chk.toggled.connect(func(on: bool):
+		_agx_enabled = on
+		_apply_rig_toggles()
+	)
+	vb.add_child(_agx_chk)
 
 	_outline_chk = CheckBox.new()
 	_outline_chk.text = "Inverted-Hull Outline"
