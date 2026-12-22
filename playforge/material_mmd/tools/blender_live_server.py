@@ -152,6 +152,7 @@ class LiveBlenderState:
         self.key_obj = None
         self.fill_obj = None
         self.turntable_obj = None
+        self.pelvis_pivot_b = Vector((0.0, 0.0, 0.85))
         self.outline_col_inp = None
         self.outline_far_blend_inp = None
         self.mat_records = []
@@ -243,7 +244,8 @@ class LiveBlenderState:
             mesh_slot_roles[o] = roles
 
         # Estimate rest-pose face ellipsoid & hair bounds and bake per-corner attributes
-        face_pivot_w, face_radii_w, hair_center_w = cg.estimate_face_and_hair_bounds(meshes, mesh_slot_roles)
+        face_pivot_w, face_radii_w, hair_center_w, has_face = cg.estimate_face_and_hair_bounds(meshes, mesh_slot_roles)
+        pelvis_b = cg.estimate_pelvis_pivot_blender(arms, meshes, face_pivot_w, face_radii_w, has_face)
         mesh_baked_info = {}
         for o in meshes:
             mesh_baked_info[o] = cg.bake_mesh_cartoon_attributes(
@@ -387,17 +389,18 @@ class LiveBlenderState:
                     bm.free()
                     bpy.data.objects.remove(dup, do_unlink=True)
 
-        # Create CharTurntable Empty at origin parenting all top-level character/outline roots
+        # Create CharTurntable Empty centered at pelvis pivot parenting all top-level character/outline roots
         turntable_obj = bpy.data.objects.new("CharTurntable", None)
-        turntable_obj.location = (0.0, 0.0, 0.0)
+        turntable_obj.location = (pelvis_b.x, pelvis_b.y, pelvis_b.z)
         scene.collection.objects.link(turntable_obj)
+        bpy.context.view_layer.update()
+        inv_tt = turntable_obj.matrix_world.inverted()
         excluded = {key_obj, fill_obj, turntable_obj} | ne_objs | bone_shapes
         for obj in list(scene.objects):
             if obj in excluded or obj.parent is not None:
                 continue
-            mw = obj.matrix_world.copy()
             obj.parent = turntable_obj
-            obj.matrix_world = mw
+            obj.matrix_parent_inverse = inv_tt.copy()
 
         cam_d = bpy.data.cameras.new("RefCam")
         cam_o = bpy.data.objects.new("RefCam", cam_d)
@@ -428,6 +431,7 @@ class LiveBlenderState:
         self.key_obj = key_obj
         self.fill_obj = fill_obj
         self.turntable_obj = turntable_obj
+        self.pelvis_pivot_b = pelvis_b
         self.outline_col_inp = outline_col_inp
         self.outline_far_blend_inp = outline_far_blend_inp
         self.mat_records = mat_records
@@ -544,7 +548,7 @@ class LiveBlenderState:
         key_pitch_deg = clampf(float(g("key_pitch_deg", "0.0")), -45.0, 45.0)
         char_yaw_deg = clampf(float(g("char_yaw_deg", "0.0")), -180.0, 180.0)
         cam_yaw_deg = clampf(float(g("cam_yaw_deg", "0.0")), -180.0, 180.0)
-        backlight_on = g("backlight", "1") != "0"
+        backlight_strength = clampf(float(g("backlight", "1.0")), 0.0, 3.0)
 
         # Output / Blender-specific parameters
         samples = int(clampf(float(g("samples", "16")), 4.0, 32.0))
@@ -640,11 +644,16 @@ class LiveBlenderState:
         eff_lens = max(float(shot["lens_mm"]) * cam_lens_scale, 0.1)
         self.cam_d.lens = eff_lens
         base_loc = Vector(shot["blender_pos"])
-        tgt = Vector(shot["blender_target"])
+        base_tgt = Vector(shot["blender_target"])
         if abs(cam_yaw_deg) > 0.01:
-            loc = tgt + (Matrix.Rotation(math.radians(cam_yaw_deg), 3, "Z") @ (base_loc - tgt))
+            rot_z = Matrix.Rotation(math.radians(cam_yaw_deg), 3, "Z")
+            p_loc = Vector((self.pelvis_pivot_b.x, self.pelvis_pivot_b.y, base_loc.z))
+            p_tgt = Vector((self.pelvis_pivot_b.x, self.pelvis_pivot_b.y, base_tgt.z))
+            loc = p_loc + (rot_z @ (base_loc - p_loc))
+            tgt = p_tgt + (rot_z @ (base_tgt - p_tgt))
         else:
             loc = base_loc
+            tgt = base_tgt
         self.cam_o.location = loc
         self.cam_o.rotation_euler = (tgt - loc).to_track_quat("-Z", "Y").to_euler()
         scene.render.resolution_x = res_x
@@ -682,7 +691,7 @@ class LiveBlenderState:
             self.base_key_color[2] * tint[2],
         )
         eff_key_energy = (self.base_key_energy * key_scale) if key_on else 0.0
-        eff_fill_energy = (self.base_fill_energy * fill_scale) if (key_on and fill_on and backlight_on) else 0.0
+        eff_fill_energy = (self.base_fill_energy * fill_scale * backlight_strength) if (key_on and fill_on) else 0.0
         eff_world_strength = (self.base_world_strength * sky_scale) if sky_on else 0.0
 
         self.key_data.color = eff_key_col
@@ -734,7 +743,7 @@ class LiveBlenderState:
         half = max(0.002, 0.5 * (self.base_ramp_hi - self.base_ramp_lo) * ramp_width_scale)
         eff_lo = clampf(mid - half, 0.0, 0.99)
         eff_hi = clampf(mid + half, eff_lo + 0.002, 1.0)
-        eff_rim = (self.base_rim_strength * rim_scale) if backlight_on else 0.0
+        eff_rim = self.base_rim_strength * rim_scale * backlight_strength
 
         face_lo = max(0.04, self.base_ramp_hi - ft["ft_soft"])
         face_active = (
@@ -955,12 +964,14 @@ def make_handler(state: LiveBlenderState, render_q: "queue.Queue"):
         def do_GET(self):
             parsed = urlparse(self.path)
             if parsed.path == "/health":
+                p = state.pelvis_pivot_b
                 payload = json.dumps({
                     "ok": True,
                     "engine": "blender-4.3-eevee-next",
                     "loadedSlug": state.loaded_slug,
                     "renderCount": state.render_count,
                     "characters": len(state.chars_by_slug),
+                    "pelvisPivot": [round(float(p.x), 4), round(float(p.z), 4), round(float(-p.y), 4)],
                 }).encode("utf-8")
                 self._send(200, "application/json; charset=utf-8", payload)
                 return

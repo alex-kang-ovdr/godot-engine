@@ -167,7 +167,7 @@
       keyPitch: 0,
       charYaw: 0,
       camYaw: 0,
-      backlightOn: true,
+      backlight: 1.0,
       ftPreset: 0,
       ...FT_PRESETS[0],
       fmt: "webp",
@@ -368,7 +368,7 @@
     p.set("key_pitch_deg", String(o.keyPitch));
     p.set("char_yaw_deg", String(o.charYaw));
     p.set("cam_yaw_deg", String(o.camYaw));
-    p.set("backlight", o.backlightOn ? "1" : "0");
+    p.set("backlight", o.backlight.toFixed(2));
     p.set("ft_preset", String(o.ftPreset));
     p.set("ft_skin", o.ftSkin ? "1" : "0");
     p.set("ft_nmode", String(o.ftNMode));
@@ -575,11 +575,18 @@
     syncDial("#gizmo-char-yaw", "#hand-char-yaw", "#out-gizmo-char-yaw", o.charYaw);
     syncDial("#gizmo-light-yaw", "#hand-light-yaw", "#out-gizmo-light-yaw", o.keyYaw);
     syncDial("#gizmo-cam-yaw", "#hand-cam-yaw", "#out-gizmo-cam-yaw", o.camYaw);
-    const blBtn = $("#toggle-backlight-btn");
-    if (blBtn) {
-      blBtn.classList.toggle("active", Boolean(o.backlightOn));
-      blBtn.setAttribute("aria-pressed", o.backlightOn ? "true" : "false");
+    const blWrap = $("#gizmo-backlight");
+    const blSlider = $("#gizmo-backlight-slider");
+    const blIcon = $("#gizmo-backlight-icon");
+    const blOut = $("#out-gizmo-backlight");
+    const blVal = Number(o.backlight);
+    if (blWrap) {
+      blWrap.classList.toggle("is-off", blVal <= 0.001);
+      blWrap.classList.toggle("is-boosted", blVal > 1.05);
     }
+    if (blSlider) blSlider.value = blVal.toFixed(1);
+    if (blOut) blOut.textContent = `${blVal.toFixed(1)}×`;
+    if (blIcon) blIcon.setAttribute("aria-pressed", blVal > 0.001 ? "true" : "false");
 
     $("#live-ft-preset-tabs")?.querySelectorAll("button").forEach((b) => {
       b.classList.toggle("active", Number(b.dataset.ftpreset) === o.ftPreset);
@@ -1991,17 +1998,46 @@
         }
       });
     });
-    $("#toggle-backlight-btn")?.addEventListener("click", (e) => {
+    let lastBacklight = state.liveOpts.backlight > 0.001 ? state.liveOpts.backlight : 1.0;
+    const clampBl = (v) => Math.max(0.0, Math.min(3.0, Math.round(v * 10) / 10));
+    $("#gizmo-backlight-slider")?.addEventListener("input", (e) => {
       e.stopPropagation();
-      state.liveOpts.backlightOn = !state.liveOpts.backlightOn;
+      const v = clampBl(Number(e.target.value));
+      state.liveOpts.backlight = v;
+      if (v > 0.001) lastBacklight = v;
       triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
     });
+    $("#gizmo-backlight-icon")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (state.liveOpts.backlight > 0.001) {
+        lastBacklight = state.liveOpts.backlight;
+        state.liveOpts.backlight = 0.0;
+      } else {
+        state.liveOpts.backlight = lastBacklight > 0.001 ? lastBacklight : 1.0;
+      }
+      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+    });
+    $("#gizmo-backlight-icon")?.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      state.liveOpts.backlight = 1.0;
+      lastBacklight = 1.0;
+      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+    });
+    $("#gizmo-backlight")?.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const next = clampBl(state.liveOpts.backlight + (e.deltaY < 0 ? 0.2 : -0.2));
+      state.liveOpts.backlight = next;
+      if (next > 0.001) lastBacklight = next;
+      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
+    }, { passive: false });
     $("#gizmo-reset-btn")?.addEventListener("click", (e) => {
       e.stopPropagation();
       state.liveOpts.charYaw = 0;
       state.liveOpts.keyYaw = 0;
       state.liveOpts.camYaw = 0;
-      state.liveOpts.backlightOn = true;
+      state.liveOpts.backlight = 1.0;
+      lastBacklight = 1.0;
       triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
     });
 

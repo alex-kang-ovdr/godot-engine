@@ -167,7 +167,49 @@ def estimate_face_and_hair_bounds(meshes: list, mesh_slot_roles: dict):
     else:
         hair_center_w = face_pivot_w + np.array([0.0, 0.0, 0.05], dtype=np.float32)
 
-    return face_pivot_w, face_radii_w, hair_center_w
+    return face_pivot_w, face_radii_w, hair_center_w, (best_vol > 0.0)
+
+
+def estimate_pelvis_pivot_blender(arms: list, meshes: list, face_pivot_w: np.ndarray, face_radii_w: np.ndarray, has_face: bool) -> Vector:
+    """Resolve pelvis pivot in Blender world space (bone exact -> substring -> static spine-pelvis fallback)."""
+    cands = ("pelvis", "hips", "hip", "lowerbody", "下半身", "腰", "骨盆", "盆骨")
+    for cand in cands:
+        for arm in arms:
+            for pb in arm.pose.bones:
+                if pb.name.lower() == cand:
+                    return arm.matrix_world @ pb.head
+    for cand in cands:
+        for arm in arms:
+            for pb in arm.pose.bones:
+                if cand in pb.name.lower():
+                    return arm.matrix_world @ pb.head
+
+    # Static-mesh fallback matching mmd_studio_viewer.gd
+    wmin = None
+    wmax = None
+    for obj in meshes:
+        mesh = obj.data
+        nv = len(mesh.vertices)
+        if nv == 0:
+            continue
+        cos = np.empty(nv * 3, dtype=np.float32)
+        mesh.vertices.foreach_get("co", cos)
+        cos = cos.reshape(-1, 3)
+        mw = np.array(obj.matrix_world, dtype=np.float32)
+        wcos = cos @ mw[:3, :3].T + mw[:3, 3]
+        omin = wcos.min(axis=0)
+        omax = wcos.max(axis=0)
+        wmin = omin if wmin is None else np.minimum(wmin, omin)
+        wmax = omax if wmax is None else np.maximum(wmax, omax)
+
+    if wmin is None or wmax is None:
+        return Vector((0.0, 0.0, 0.85))
+    pz = float(wmin[2] + 0.54 * (wmax[2] - wmin[2]))
+    if has_face:
+        return Vector((float(face_pivot_w[0]), float(face_pivot_w[1] + face_radii_w[1] * 0.35), pz))
+    cx = float(0.5 * (wmin[0] + wmax[0]))
+    cy = float(0.5 * (wmin[1] + wmax[1]))
+    return Vector((cx, cy, pz))
 
 
 def _write_corner_float_color(mesh, name: str, rgba_arr: np.ndarray) -> None:

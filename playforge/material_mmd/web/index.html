@@ -74,8 +74,8 @@
       <section class="panel stage-panel" aria-label="비교 뷰포트">
         <div class="stage-wrap">
           <div id="stage-body" class="stage-body"></div>
-          <div class="vp-top-gizmos" id="vp-top-gizmos" hidden role="toolbar" aria-label="뷰포트 회전 기즈모 및 백라이트 토글">
-            <div class="gizmo-dial" id="gizmo-char-yaw" data-gizmo="charYaw" role="slider" tabindex="0" aria-label="캐릭터 턴테이블 회전" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0" title="드래그/휠로 캐릭터 턴테이블 회전 (더블클릭 0°)">
+          <div class="vp-top-gizmos" id="vp-top-gizmos" hidden role="toolbar" aria-label="뷰포트 회전 기즈모 및 백라이트 세기">
+            <div class="gizmo-dial" id="gizmo-char-yaw" data-gizmo="charYaw" role="slider" tabindex="0" aria-label="캐릭터 턴테이블 회전 (Pelvis 기준)" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0" title="드래그/휠로 캐릭터 턴테이블 회전 (Pelvis 기준, 더블클릭 0°)">
               <svg class="gizmo-svg" viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.3" opacity="0.45" />
                 <circle cx="12" cy="9.5" r="2.3" fill="currentColor" opacity="0.88" />
@@ -99,7 +99,7 @@
               <span class="gizmo-label">라이트</span>
               <span class="gizmo-val" id="out-gizmo-light-yaw">0°</span>
             </div>
-            <div class="gizmo-dial gizmo-cam" id="gizmo-cam-yaw" data-gizmo="camYaw" role="slider" tabindex="0" aria-label="카메라 Yaw 회전" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0" title="드래그/휠로 카메라 오빗 Yaw 회전 (더블클릭 0°)">
+            <div class="gizmo-dial gizmo-cam" id="gizmo-cam-yaw" data-gizmo="camYaw" role="slider" tabindex="0" aria-label="카메라 Yaw 회전 (Pelvis 기준)" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0" title="드래그/휠로 카메라 오빗 Yaw 회전 (Pelvis 기준, 더블클릭 0°)">
               <svg class="gizmo-svg" viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.3" opacity="0.45" />
                 <rect x="7.4" y="9.4" width="6.9" height="5.2" rx="1.2" fill="currentColor" opacity="0.9" />
@@ -112,15 +112,19 @@
               <span class="gizmo-val" id="out-gizmo-cam-yaw">0°</span>
             </div>
             <span class="gizmo-sep" aria-hidden="true"></span>
-            <button type="button" class="gizmo-icon-btn active" id="toggle-backlight-btn" aria-pressed="true" title="백라이트 ON/OFF (후면 Fill + Rim)">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="12" cy="12" r="7.5" fill="currentColor" opacity="0.18" />
-                <path d="M12 3.2v2.2M5.6 5.6l1.5 1.5M18.4 5.6l-1.5 1.5M3.2 12h2.2M18.6 12h2.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                <circle cx="12" cy="11.2" r="2.9" fill="#0d1118" stroke="currentColor" stroke-width="1.5" />
-                <path d="M7.6 18.7c.9-2.5 2.5-3.8 4.4-3.8s3.5 1.3 4.4 3.8" fill="#0d1118" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                <line class="bl-slash" x1="4.5" y1="19.5" x2="19.5" y2="4.5" stroke="#ff6b6b" stroke-width="2.1" stroke-linecap="round" />
-              </svg>
-            </button>
+            <div class="gizmo-backlight" id="gizmo-backlight" title="백라이트 세기 조절 (후면 Fill + Rim, 휠 ±0.2×, 아이콘 클릭 음소거, 더블클릭 1.0×)">
+              <button type="button" class="gizmo-bl-icon" id="gizmo-backlight-icon" aria-pressed="true" title="백라이트 음소거/복원 (더블클릭 1.0×)">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="7.5" fill="currentColor" opacity="0.18" />
+                  <path d="M12 3.2v2.2M5.6 5.6l1.5 1.5M18.4 5.6l-1.5 1.5M3.2 12h2.2M18.6 12h2.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                  <circle cx="12" cy="11.2" r="2.9" fill="#0d1118" stroke="currentColor" stroke-width="1.5" />
+                  <path d="M7.6 18.7c.9-2.5 2.5-3.8 4.4-3.8s3.5 1.3 4.4 3.8" fill="#0d1118" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                  <line class="bl-slash" x1="4.5" y1="19.5" x2="19.5" y2="4.5" stroke="#ff6b6b" stroke-width="2.1" stroke-linecap="round" />
+                </svg>
+              </button>
+              <input type="range" id="gizmo-backlight-slider" min="0" max="3" step="0.1" value="1" aria-label="백라이트 세기" />
+              <span class="gizmo-val" id="out-gizmo-backlight">1.0×</span>
+            </div>
             <button type="button" class="gizmo-icon-btn" id="gizmo-reset-btn" title="캐릭터·라이트·카메라 회전 및 백라이트 초기화">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M5.5 12a6.5 6.5 0 1 1 1.9 4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />

@@ -710,14 +710,62 @@ kbd {
   color: var(--text);
   border-color: rgba(255, 255, 255, 0.35);
 }
-#toggle-backlight-btn.active {
+.gizmo-backlight {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 2px 8px 2px 3px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 185, 81, 0.52);
+  background: rgba(245, 185, 81, 0.14);
   color: var(--warn);
-  border-color: rgba(245, 185, 81, 0.62);
-  background: rgba(245, 185, 81, 0.18);
-  box-shadow: 0 0 10px rgba(245, 185, 81, 0.25);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow: 0 0 10px rgba(245, 185, 81, 0.18);
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
-#toggle-backlight-btn .bl-slash { display: block; }
-#toggle-backlight-btn.active .bl-slash { display: none; }
+.gizmo-backlight.is-boosted {
+  border-color: rgba(245, 185, 81, 0.85);
+  box-shadow: 0 0 12px rgba(245, 185, 81, 0.34);
+}
+.gizmo-backlight.is-off {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(25, 32, 46, 0.65);
+  color: var(--muted);
+  box-shadow: none;
+}
+.gizmo-bl-icon {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.gizmo-bl-icon svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+.gizmo-backlight .bl-slash { display: none; }
+.gizmo-backlight.is-off .bl-slash { display: block; }
+#gizmo-backlight-slider {
+  width: 64px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--warn);
+  cursor: pointer;
+}
+.gizmo-backlight .gizmo-val {
+  min-width: 29px;
+}
 
 .vp-overlay-toggle {
   position: absolute;
@@ -1616,6 +1664,7 @@ tbody tr.selected { background: var(--accent-dim); }
   .gizmo-label { display: none; }
   .gizmo-dial { padding: 2px 5px 2px 3px; gap: 3px; }
   .gizmo-val { min-width: 24px; font-size: 10px; }
+  #gizmo-backlight-slider { width: 48px; }
 }
 @media (max-width: 680px) {
   .guide-cards-grid { grid-template-columns: 1fr; }

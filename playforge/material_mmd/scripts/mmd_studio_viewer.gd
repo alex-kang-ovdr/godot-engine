@@ -49,6 +49,7 @@ var _http_busy := false
 var _loaded_slug := ""
 var _loaded_style := -999
 var _live_render_count := 0
+var _pelvis_pivot_godot := Vector3.ZERO
 
 # Interactive UI refs
 var _tex_rect: TextureRect
@@ -346,6 +347,113 @@ func _apply_rig_toggles() -> void:
 	Studio.apply_view_mode(_rig, _binder, _current_debug_view)
 
 
+func _compute_pelvis_pivot_godot(root: Node3D, entry: Dictionary) -> Vector3:
+	if root == null:
+		return Vector3.ZERO
+	var prev_xf := root.transform
+	root.transform = Transform3D.IDENTITY
+	var pelvis_cands := ["pelvis", "hips", "hip", "lowerbody", "下半身", "腰", "骨盆", "盆骨"]
+	var skels := root.find_children("*", "Skeleton3D", true, false)
+	if root is Skeleton3D:
+		skels.push_front(root)
+	# Priority 1a: exact lowercase bone match
+	for cand in pelvis_cands:
+		for sk_v in skels:
+			var sk := sk_v as Skeleton3D
+			for bi in sk.get_bone_count():
+				if sk.get_bone_name(bi).to_lower() == cand:
+					var pos_exact := sk.global_transform * sk.get_bone_global_pose(bi).origin
+					root.transform = prev_xf
+					return pos_exact
+	# Priority 1b: substring bone match
+	for cand in pelvis_cands:
+		for sk_v in skels:
+			var sk := sk_v as Skeleton3D
+			for bi in sk.get_bone_count():
+				if sk.get_bone_name(bi).to_lower().contains(cand):
+					var pos_sub := sk.global_transform * sk.get_bone_global_pose(bi).origin
+					root.transform = prev_xf
+					return pos_sub
+
+	# Priority 2: static-mesh spine-pelvis fallback matching blender_cartoon_guide.py
+	var total := _compute_godot_aabb(root)
+	var py := total.position.y + total.size.y * 0.54
+	var manifest_by_name := {}
+	var manifest_path := _assets_root.path_join(str(entry.get("manifest_rel", "")))
+	if FileAccess.file_exists(manifest_path):
+		var mp: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
+		if mp is Dictionary and mp.get("materials") is Array:
+			for m_v in mp["materials"]:
+				if m_v is Dictionary:
+					var mn := str(m_v.get("name", "")).to_lower()
+					if not mn.is_empty():
+						manifest_by_name[mn] = m_v
+					var on := str(m_v.get("orig_name", "")).to_lower()
+					if not on.is_empty() and not manifest_by_name.has(on):
+						manifest_by_name[on] = m_v
+
+	var best_vol := -1.0
+	var face_center := Vector3.ZERO
+	var face_rad := Vector3(0.09, 0.10, 0.07)
+	var meshes := _collect_meshes(root)
+	for node in meshes:
+		var mi := node as MeshInstance3D
+		if not mi.mesh or mi.name.ends_with("_OutlineProxy") or mi.name.ends_with("_RegionProxy"):
+			continue
+		for si in mi.mesh.get_surface_count():
+			var src := mi.mesh.surface_get_material(si)
+			var mat_name := src.resource_name if src else ""
+			var surf_name := (mi.mesh as ArrayMesh).surface_get_name(si) if mi.mesh is ArrayMesh else ""
+			var ment: Dictionary = {}
+			for raw in [mat_name, surf_name]:
+				var low := str(raw).to_lower()
+				if manifest_by_name.has(low):
+					ment = manifest_by_name[low]
+					break
+				var dot_i := low.rfind(".")
+				if dot_i > 0 and manifest_by_name.has(low.substr(0, dot_i)):
+					ment = manifest_by_name[low.substr(0, dot_i)]
+					break
+			if bool(ment.get("use_alpha", false)):
+				continue
+			var is_face := str(ment.get("role", "")).to_lower() == "face"
+			if not is_face:
+				var comb := (str(ment.get("orig_name", "")) + " " + mat_name + " " + surf_name).to_lower()
+				var excl := false
+				for ex in ["blush", "脸红", "cheek", "face01", "eye", "lash", "brow", "mouth", "morth", "tongue", "teeth", "lens", "neck", "body", "hair", "cloth", "眼", "睫", "唇", "嘴", "舌", "齿", "牙", "腮红", "高光"]:
+					if comb.contains(ex):
+						excl = true
+						break
+				if not excl:
+					for inc in ["face", "脸", "颜", "顔"]:
+						if comb.contains(inc):
+							is_face = true
+							break
+			if not is_face:
+				continue
+			var arr := mi.mesh.surface_get_arrays(si)
+			if arr.size() <= Mesh.ARRAY_VERTEX or not (arr[Mesh.ARRAY_VERTEX] is PackedVector3Array):
+				continue
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			if verts.is_empty():
+				continue
+			var xf := mi.global_transform
+			var wp0 := xf * verts[0]
+			var wbox := AABB(wp0, Vector3.ZERO)
+			for vi in range(1, verts.size()):
+				wbox = wbox.expand(xf * verts[vi])
+			var vol := wbox.size.x * wbox.size.y * wbox.size.z
+			if vol > best_vol:
+				best_vol = vol
+				face_center = wbox.get_center()
+				face_rad = Vector3(maxf(0.005, wbox.size.x * 0.5), maxf(0.005, wbox.size.y * 0.5), maxf(0.005, wbox.size.z * 0.5))
+
+	root.transform = prev_xf
+	if best_vol > 0.0:
+		return Vector3(face_center.x, py, face_center.z - face_rad.z * 0.35)
+	return Vector3(total.get_center().x, py, total.get_center().z)
+
+
 func _load_character(idx: int) -> void:
 	if idx < 0 or idx >= _characters.size():
 		return
@@ -357,6 +465,7 @@ func _load_character(idx: int) -> void:
 	if _model_root == null:
 		return
 	_vp_root.add_child(_model_root)
+	_pelvis_pivot_godot = _compute_pelvis_pivot_godot(_model_root, entry)
 	Studio.apply_lighting_override(_rig, entry.get("lighting", {}))
 	Studio.apply_preset(_rig, _current_preset)
 	_bind_current_character(entry, _current_style, 1.0, _outline_slider.value if is_instance_valid(_outline_slider) else 1.0)
@@ -875,6 +984,11 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 			"loadedSlug": _loaded_slug,
 			"renderCount": _live_render_count,
 			"characters": _characters.size(),
+			"pelvisPivot": [
+				snappedf(_pelvis_pivot_godot.x, 0.0001),
+				snappedf(_pelvis_pivot_godot.y, 0.0001),
+				snappedf(_pelvis_pivot_godot.z, 0.0001),
+			],
 		}
 		await _send_http(peer, 200, "OK", "application/json; charset=utf-8", JSON.stringify(info).to_utf8_buffer())
 		_http_busy = false
@@ -934,7 +1048,7 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var key_pitch_deg := clampf(float(q.get("key_pitch_deg", 0.0)), -45.0, 45.0)
 	var char_yaw_deg := clampf(float(q.get("char_yaw_deg", 0.0)), -180.0, 180.0)
 	var cam_yaw_deg := clampf(float(q.get("cam_yaw_deg", 0.0)), -180.0, 180.0)
-	var backlight_on := str(q.get("backlight", "1")) != "0"
+	var backlight_strength := clampf(float(q.get("backlight", 1.0)), 0.0, 3.0)
 	var ft_preset_q := int(q.get("ft_preset", 0))
 	var fmt := str(q.get("fmt", "webp")).to_lower()
 	var webp_q := clampf(float(q.get("q", 0.92)), 0.5, 1.0)
@@ -1017,6 +1131,7 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 			_http_busy = false
 			return
 		_vp_root.add_child(_model_root)
+		_pelvis_pivot_godot = _compute_pelvis_pivot_godot(_model_root, entry)
 		_current_idx = cidx
 		_loaded_slug = slug
 		_loaded_style = -999
@@ -1030,7 +1145,11 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 		_bind_current_character(entry, req_style, eff_shadow_w, outline_scale)
 		_loaded_style = req_style
 
-	_model_root.rotation = Vector3(0.0, deg_to_rad(char_yaw_deg), 0.0)
+	if absf(char_yaw_deg) > 0.01:
+		var rot_b := Basis(Vector3.UP, deg_to_rad(char_yaw_deg))
+		_model_root.transform = Transform3D(rot_b, _pelvis_pivot_godot - rot_b * _pelvis_pivot_godot)
+	else:
+		_model_root.transform = Transform3D.IDENTITY
 
 	# 3) Lighting, preset, toggles, exposure
 	_current_preset = req_preset
@@ -1073,7 +1192,7 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var final_key_col := Vector3(base_key_col.x * tint.x, base_key_col.y * tint.y, base_key_col.z * tint.z)
 
 	var eff_key_energy := float(lighting.get("key_energy", 3.0)) * key_scale
-	var eff_fill_energy := float(lighting.get("fill_energy", 0.65)) * (fill_scale if (fill_on and backlight_on) else 0.0)
+	var eff_fill_energy := float(lighting.get("fill_energy", 0.65)) * (fill_scale if fill_on else 0.0) * backlight_strength
 	var eff_world_scale := 0.86 * sky_scale
 
 	var base_lo := float(defaults.get("ramp_lo", 0.44))
@@ -1082,7 +1201,7 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var half := maxf(0.002, 0.5 * (base_hi - base_lo) * ramp_width_scale)
 	var eff_ramp_lo := clampf(mid - half, 0.0, 0.99)
 	var eff_ramp_hi := clampf(mid + half, eff_ramp_lo + 0.002, 1.0)
-	var eff_rim_strength := (float(defaults.get("rim_strength", 0.14)) * rim_scale) if backlight_on else 0.0
+	var eff_rim_strength := float(defaults.get("rim_strength", 0.14)) * rim_scale * backlight_strength
 
 	var oc_arr: Array = defaults.get("outline_color", [0.09, 0.06, 0.08])
 	var base_out_col := Vector3(float(oc_arr[0]), float(oc_arr[1]), float(oc_arr[2])) if oc_arr.size() == 3 else Vector3(0.09, 0.06, 0.08)
@@ -1218,8 +1337,12 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 		var ct_arr: Array = shot.get("cam_target", [0.0, 0.8, 0.0])
 		var cpos := Vector3(float(cp_arr[0]), float(cp_arr[1]), float(cp_arr[2]))
 		var ctgt := Vector3(float(ct_arr[0]), float(ct_arr[1]), float(ct_arr[2]))
-		var orbit_pos := ctgt + (cpos - ctgt).rotated(Vector3.UP, deg_to_rad(cam_yaw_deg))
-		_camera.look_at_from_position(orbit_pos, ctgt, Vector3.UP)
+		var p_pos := Vector3(_pelvis_pivot_godot.x, cpos.y, _pelvis_pivot_godot.z)
+		var p_tgt := Vector3(_pelvis_pivot_godot.x, ctgt.y, _pelvis_pivot_godot.z)
+		var rad := deg_to_rad(cam_yaw_deg)
+		var orbit_pos := p_pos + (cpos - p_pos).rotated(Vector3.UP, rad)
+		var orbit_tgt := p_tgt + (ctgt - p_tgt).rotated(Vector3.UP, rad)
+		_camera.look_at_from_position(orbit_pos, orbit_tgt, Vector3.UP)
 	if absf(cam_lens_scale - 1.0) > 0.0001:
 		var sw := float(shot.get("width", 900))
 		var sh := float(shot.get("height", 900))
