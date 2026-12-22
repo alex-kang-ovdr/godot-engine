@@ -21,7 +21,13 @@ const MIME_TYPES = {
   '.jpeg': 'image/jpeg',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
+  '.pck': 'application/octet-stream',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
 };
+
+const ALLOWED_WEB_ASSET_EXTS = new Set(['.glb', '.json', '.png', '.jpg', '.jpeg', '.webp']);
 
 function resolveSafeSubpath(rootDir, reqSubPath) {
   let decoded;
@@ -40,7 +46,8 @@ function resolveSafeSubpath(rootDir, reqSubPath) {
 }
 
 export function createCompareServer({
-  capturesDir = path.join(process.env.MMD_ASSETS_ROOT || 'D:\\Github\\output\\godot-material-mmd', 'captures'),
+  assetsRoot = process.env.MMD_ASSETS_ROOT || 'D:\\Github\\output\\godot-material-mmd',
+  capturesDir = path.join(assetsRoot, 'captures'),
   frontendDir = FRONTEND_DIR,
   godotPort = 18521,
   blenderPort = 18522,
@@ -149,6 +156,7 @@ export function createCompareServer({
         blenderPort,
         shotCount: 30,
         capturesRoot: capturesDir,
+        webAssetsAvailable: fs.existsSync(path.join(assetsRoot, 'shot_spec.json')),
       }));
       sendBytes(200, 'application/json; charset=utf-8', body);
       return;
@@ -187,6 +195,22 @@ export function createCompareServer({
         ok: false,
         error: 'Blender live render daemon offline',
       });
+      return;
+    }
+
+    if (pathname.startsWith('/api/web-assets/')) {
+      const sub = pathname.slice('/api/web-assets/'.length);
+      const target = resolveSafeSubpath(assetsRoot, sub);
+      if (!target) {
+        sendBytes(404, 'text/plain; charset=utf-8', Buffer.from('Not Found'));
+        return;
+      }
+      const ext = path.extname(target).toLowerCase();
+      if (!ALLOWED_WEB_ASSET_EXTS.has(ext)) {
+        sendBytes(404, 'text/plain; charset=utf-8', Buffer.from('Not Found'));
+        return;
+      }
+      sendFile(target);
       return;
     }
 

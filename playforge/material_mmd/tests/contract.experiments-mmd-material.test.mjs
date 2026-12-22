@@ -290,3 +290,46 @@ test('compare_viewer/serve.mjs proxies /api/blender/health and /api/blender/rend
   const got = Buffer.from(await rRes.arrayBuffer());
   assert.deepEqual(got, mockBytes);
 });
+
+test('compare_viewer/serve.mjs serves .wasm MIME and guards /api/web-assets/', async (t) => {
+  const os = await import('node:os');
+  const tmpAssets = fs.mkdtempSync(path.join(os.tmpdir(), 'mmd-assets-test-'));
+  t.after(() => fs.rmSync(tmpAssets, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(tmpAssets, 'shot_spec.json'), '{}', 'utf8');
+  fs.writeFileSync(path.join(tmpAssets, 'secret.blend'), 'blend-data', 'utf8');
+  fs.mkdirSync(path.join(tmpAssets, 'assets', 'demo'), { recursive: true });
+  fs.writeFileSync(path.join(tmpAssets, 'assets', 'demo', 'demo.glb'), Buffer.from('glTF'));
+
+  const tmpFrontend = fs.mkdtempSync(path.join(os.tmpdir(), 'mmd-front-test-'));
+  t.after(() => fs.rmSync(tmpFrontend, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(tmpFrontend, 'index.html'), '<html></html>', 'utf8');
+  fs.writeFileSync(path.join(tmpFrontend, 'test.wasm'), Buffer.from([0x00, 0x61, 0x73, 0x6d]));
+
+  const modPath = path.join(PROJECT_DIR, 'tools', 'compare_viewer', 'serve.mjs');
+  const { createCompareServer } = await import(`file:///${modPath.replace(/\\/g, '/')}`);
+  const srv = createCompareServer({ assetsRoot: tmpAssets, frontendDir: tmpFrontend });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => srv.close(resolve)));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+
+  const hRes = await fetch(`${base}/api/health`);
+  const hj = await hRes.json();
+  assert.equal(hj.webAssetsAvailable, true);
+
+  const wasmRes = await fetch(`${base}/test.wasm`);
+  assert.equal(wasmRes.status, 200);
+  assert.equal(wasmRes.headers.get('content-type'), 'application/wasm');
+
+  const glbRes = await fetch(`${base}/api/web-assets/assets/demo/demo.glb`);
+  assert.equal(glbRes.status, 200);
+  assert.equal(glbRes.headers.get('content-type'), 'model/gltf-binary');
+
+  const blendRes = await fetch(`${base}/api/web-assets/secret.blend`);
+  assert.equal(blendRes.status, 404);
+
+  const travRes = await fetch(`${base}/api/web-assets/../shot_spec.json`);
+  assert.equal(travRes.status, 404);
+
+  const encTravRes = await fetch(`${base}/api/web-assets/%2e%2e/shot_spec.json`);
+  assert.equal(encTravRes.status, 404);
+});

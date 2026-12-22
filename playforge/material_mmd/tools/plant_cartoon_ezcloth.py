@@ -1,0 +1,1766 @@
+"""Unified EzCloth authoring script for all 5 cartoon characters in Blender 4.3.
+
+Characters:
+  - hayakawa  (CiciToon, rigged 257j)     -> Hair 55 + Skirt 80 = 135 bones, 14 colliders
+  - firefly   (HSR Official, PMX rig)     -> Hair 55 + Skirt 80 = 135 bones, 14 colliders
+  - kiana_hof (HI3 Official, PMX rig)     -> Hair 55 + Skirt 80 = 135 bones, 14 colliders
+  - kiana     (HI3 Swimsuit, rigged 217j) -> Hair 55 only       =  55 bones, 14 colliders
+  - furina    (Genshin Official, PMX rig) -> Hair 55 + Skirt 80 = 135 bones, 14 colliders
+
+Inputs (read-only, never modified):
+  D:/Github/output/godot-material-mmd/assets/{slug}/{slug}.glb
+  (+ source PMX binaries for firefly, kiana_hof, furina)
+
+Outputs (kept strictly outside Git repo & public GCS):
+  D:/Github/output/godot-material-mmd/assets/{slug}/{slug}_ezcloth.glb
+  D:/Github/output/godot-material-mmd/assets/{slug}/{slug}_ezcloth.json
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import struct
+import sys
+from pathlib import Path
+
+import bmesh
+import bpy
+from mathutils import Matrix, Vector
+from mathutils.kdtree import KDTree
+
+ASSETS_ROOT = Path(os.environ.get("MMD_ASSETS_ROOT", r"D:\Github\output\godot-material-mmd"))
+
+ROW_PIN_HAIR = [0.0, 0.16, 0.38, 0.64, 0.86, 1.0]
+ROW_PIN_SKIRT = [0.0, 0.14, 0.36, 0.62, 0.84, 1.0]
+
+CANONICAL_BODY_BONES = [
+    "Hips", "Spine", "Chest", "Neck", "Head",
+    "L_Shoulder", "L_UpperArm", "L_LowerArm", "L_Hand",
+    "R_Shoulder", "R_UpperArm", "R_LowerArm", "R_Hand",
+    "L_UpperLeg", "L_LowerLeg", "L_Foot",
+    "R_UpperLeg", "R_LowerLeg", "R_Foot",
+]
+
+CANONICAL_PARENTS = {
+    "Hips": None,
+    "Spine": "Hips",
+    "Chest": "Spine",
+    "Neck": "Chest",
+    "Head": "Neck",
+    "L_Shoulder": "Chest",
+    "L_UpperArm": "L_Shoulder",
+    "L_LowerArm": "L_UpperArm",
+    "L_Hand": "L_LowerArm",
+    "R_Shoulder": "Chest",
+    "R_UpperArm": "R_Shoulder",
+    "R_LowerArm": "R_UpperArm",
+    "R_Hand": "R_LowerArm",
+    "L_UpperLeg": "Hips",
+    "L_LowerLeg": "L_UpperLeg",
+    "L_Foot": "L_LowerLeg",
+    "R_UpperLeg": "Hips",
+    "R_LowerLeg": "R_UpperLeg",
+    "R_Foot": "R_LowerLeg",
+}
+
+MMD_TO_CANONICAL = {
+    "下半身": "Hips",
+    "上半身": "Spine",
+    "上半身2": "Chest",
+    "首": "Neck",
+    "頭": "Head",
+    "左肩": "L_Shoulder",
+    "左腕": "L_UpperArm",
+    "左ひじ": "L_LowerArm",
+    "左手首": "L_Hand",
+    "右肩": "R_Shoulder",
+    "右腕": "R_UpperArm",
+    "右ひじ": "R_LowerArm",
+    "右手首": "R_Hand",
+    "左足": "L_UpperLeg",
+    "左ひざ": "L_LowerLeg",
+    "左足首": "L_Foot",
+    "右足": "R_UpperLeg",
+    "右ひざ": "R_LowerLeg",
+    "右足首": "R_Foot",
+}
+
+KIANA_BODY_BONE_MAP = {
+    "Hips": "Hips",
+    "Spine": "Spine",
+    "Chest": "Chest",
+    "Neck": "Neck",
+    "Head": "Head",
+    "L_Shoulder": "Shoulder.L",
+    "L_UpperArm": "UpperArm.L",
+    "L_LowerArm": "LowerArm.L",
+    "L_Hand": "Hand.L",
+    "R_Shoulder": "Shoulder.R",
+    "R_UpperArm": "UpperArm.R",
+    "R_LowerArm": "LowerArm.R_1",
+    "R_Hand": "Hand.R",
+    "L_UpperLeg": "UpperLeg.L",
+    "L_LowerLeg": "LowerLeg.L",
+    "L_Foot": "Foot.L",
+    "R_UpperLeg": "UpperLeg.R",
+    "R_LowerLeg": "LowerLeg.R",
+    "R_Foot": "Foot.R",
+}
+
+DEFAULT_BODY_BONE_MAP = {k: k for k in CANONICAL_BODY_BONES}
+
+CHAR_SPECS = {
+    "hayakawa": {
+        "mode": "rigged",
+        "body_bone_map": DEFAULT_BODY_BONE_MAP,
+        "has_skirt": True,
+        "hair_mats": ["MI_Kawa_Hair"],
+        "skirt_mats": ["MI_Kawa_Cloth"],
+        "face_mats": ["MI_Kawa_Face"],
+        "body_mats": ["MI_Kawa_Face", "MI_Kawa_Body", "MI_Kawa_Cloth"],
+        "exclude_body_vg_sub": ["PB_Backpack", "Hair", "Skirt"],
+        "hair_style": "hayakawa",
+        "skirt_z_cap_offset": 0.08,
+        "hair_dangling_mode": "pb_hair",
+        "skirt_dangling_mode": "vg_skirt",
+    },
+    "kiana": {
+        "mode": "rigged",
+        "body_bone_map": KIANA_BODY_BONE_MAP,
+        "has_skirt": False,
+        "hair_mats": ["Mat_Hair"],
+        "skirt_mats": [],
+        "face_mats": ["Mat_Face"],
+        "body_mats": ["Mat_Body", "Mat_Neck", "Mat_Face", "Mat_Swimsuit"],
+        "exclude_body_vg_sub": ["Hair"],
+        "hair_style": "pigtails",
+        "hair_dangling_mode": "pigtail_ramp",
+    },
+    "firefly": {
+        "mode": "pmx_rig",
+        "pmx_path": r"D:\Github\output\mihoyo-official-toon\extracted\firefly\星穹铁道—流萤无武器\流萤3.0.pmx",
+        "body_bone_map": DEFAULT_BODY_BONE_MAP,
+        "has_skirt": True,
+        "hair_mats": ["Mat_20_Mat_20"],
+        "skirt_mats": ["Mat_09_Mat_09", "Mat_10_1", "Mat_21_Mat_21", "Mat_16_Mat_16"],
+        "skirt_mats_below_waist": ["Mat_15_Mat_15"],
+        "face_mats": ["Mat_25_Mat_25"],
+        "body_mats": [
+            "Mat_00_Mat_00", "Mat_03_Mat_03", "Mat_04_Mat_04", "Mat_05_Mat_05",
+            "Mat_06_Mat_06", "Mat_13_Mat_13", "Mat_18_Mat_18", "Mat_19_Mat_19",
+            "Mat_23_Mat_23", "Mat_24_Mat_24", "Mat_25_Mat_25",
+        ],
+        "exclude_mats_collider": [
+            "Mat_09_Mat_09", "Mat_10_1", "Mat_11_Mat_11", "Mat_12_Mat_12",
+            "Mat_14_Mat_14", "Mat_16_Mat_16", "Mat_20_Mat_20", "Mat_21_Mat_21",
+            "Mat_26_Mat_26", "Mat_27_Mat_27", "Mat_28_Mat_28", "Mat_29_Mat_29",
+            "Mat_30_Mat_30", "Mat_31_Mat_31", "Mat_32_1", "Mat_33_Mat_33",
+        ],
+        "hair_style": "standard",
+        "skirt_z_cap_offset": 0.06,
+        "hair_dangling_mode": "pmx_physics",
+        "skirt_dangling_mode": "pmx_physics",
+    },
+    "kiana_hof": {
+        "mode": "pmx_rig",
+        "pmx_path": r"D:\Github\output\mihoyo-official-toon\extracted\kiana_hof\琪亚娜—终焉律者\琪亚娜1.0.pmx",
+        "body_bone_map": DEFAULT_BODY_BONE_MAP,
+        "has_skirt": True,
+        "hair_mats": ["Mat_24_Mat_24", "Mat_25_Mat_25", "Mat_26_1"],
+        "skirt_mats": [
+            "Mat_15_Mat_15", "Mat_21_Mat_21", "Mat_05_Mat_05", "Mat_06_Mat_06",
+            "Mat_17_Mat_17", "Mat_18_1", "Mat_19_Mat_19", "Mat_20_1",
+        ],
+        "skirt_mats_below_waist": ["Mat_14_Mat_14"],
+        "face_mats": ["Mat_29_Mat_29"],
+        "body_mats": [
+            "Mat_00_Mat_00", "Mat_01_1", "Mat_03_Mat_03", "Mat_04_Mat_04",
+            "Mat_07_Mat_07", "Mat_08_Mat_08", "Mat_09_Mat_09", "Mat_28_Mat_28",
+            "Mat_29_Mat_29",
+        ],
+        "exclude_mats_collider": [
+            "Mat_02", "Mat_05_Mat_05", "Mat_06_Mat_06", "Mat_10_Mat_10",
+            "Mat_11_Mat_11", "Mat_13_Mat_13", "Mat_14_Mat_14", "Mat_15_Mat_15",
+            "Mat_16_1", "Mat_17_Mat_17", "Mat_18_1", "Mat_19_Mat_19",
+            "Mat_20_1", "Mat_21_Mat_21", "Mat_24_Mat_24", "Mat_25_Mat_25",
+            "Mat_26_1", "Mat_27_Mat_27",
+        ],
+        "hair_style": "long_tail",
+        "skirt_z_cap_offset": 0.05,
+        "hair_dangling_mode": "pmx_physics",
+        "skirt_dangling_mode": "pmx_physics",
+    },
+    "furina": {
+        "mode": "pmx_rig",
+        "pmx_path": r"D:\Github\output\mihoyo-official-toon\extracted\furina\【芙宁娜】.pmx",
+        "body_bone_map": DEFAULT_BODY_BONE_MAP,
+        "has_skirt": True,
+        "hair_mats": ["Mat_10_Mat_10", "Mat_11_2"],
+        "skirt_mats": [
+            "Mat_23_Mat_23", "Mat_24_1", "Mat_25_2", "Mat_26_3",
+            "Mat_27_Mat_27", "Mat_28_Mat_28", "Mat_29_1", "Mat_30_2",
+        ],
+        "skirt_mats_below_waist": ["Mat_15_1", "Mat_19_Mat_19", "Mat_21_Mat_21"],
+        "face_mats": ["Mat_00_Mat_00"],
+        "body_mats": [
+            "Mat_00_Mat_00", "Mat_12_Mat_12", "Mat_14_2", "Mat_17_Mat_17", "Mat_20_Mat_20",
+        ],
+        "exclude_mats_collider": [
+            "Mat_10_Mat_10", "Mat_11_2", "Mat_15_1", "Mat_18_Mat_18", "Mat_19_Mat_19",
+            "Mat_21_Mat_21", "Mat_23_Mat_23", "Mat_24_1", "Mat_25_2", "Mat_26_3",
+            "Mat_27_Mat_27", "Mat_28_Mat_28", "Mat_29_1", "Mat_30_2",
+        ],
+        "hair_style": "back_tails",
+        "skirt_z_cap_offset": 0.06,
+        "hair_dangling_mode": "pmx_physics",
+        "skirt_dangling_mode": "pmx_physics",
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Coordinate & math helpers
+# ---------------------------------------------------------------------------
+
+def b_to_g(v: Vector) -> list[float]:
+    """Blender Z-up right-handed (x, y, z) -> glTF/Godot Y-up (x, z, -y)."""
+    return [round(float(v.x), 5), round(float(v.z), 5), round(float(-v.y), 5)]
+
+
+def b_to_g_dir(v: Vector) -> list[float]:
+    d = Vector((v.x, v.z, -v.y))
+    if d.length > 1e-8:
+        d.normalize()
+    return [round(float(d.x), 5), round(float(d.y), 5), round(float(d.z), 5)]
+
+
+def b_to_g_vec(v: Vector) -> Vector:
+    return Vector((float(v.x), float(v.z), float(-v.y)))
+
+
+def smoothstep(edge0: float, edge1: float, x: float) -> float:
+    if abs(edge1 - edge0) < 1e-8:
+        return 1.0 if x >= edge1 else 0.0
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def median(vals: list[float], default: float = 0.0) -> float:
+    if not vals:
+        return default
+    s = sorted(vals)
+    n = len(s)
+    m = n // 2
+    return float(s[m]) if (n % 2 == 1) else 0.5 * (float(s[m - 1]) + float(s[m]))
+
+
+def percentile(vals: list[float], q: float, default: float = 0.0) -> float:
+    if not vals:
+        return default
+    s = sorted(vals)
+    idx = max(0, min(len(s) - 1, int(round((len(s) - 1) * q))))
+    return float(s[idx])
+
+
+def dist_point_to_segment(p: Vector, a: Vector, b: Vector) -> float:
+    ab = b - a
+    l2 = ab.length_squared
+    if l2 < 1e-12:
+        return (p - a).length
+    t = max(0.0, min(1.0, (p - a).dot(ab) / l2))
+    return (p - (a + ab * t)).length
+
+
+def mat_matches(mat_name: str, patterns: list[str]) -> bool:
+    for pat in patterns:
+        if mat_name == pat or mat_name.startswith(pat + ".") or (pat in mat_name and not pat.startswith("Mat_")):
+            return True
+    return False
+
+
+def alpha_to_heat(a: float) -> tuple[float, float, float, float]:
+    """Red (pinned=0) -> Yellow (0.5) -> Cyan (free=1)."""
+    t = max(0.0, min(1.0, float(a)))
+    if t < 0.5:
+        u = t * 2.0
+        return (1.0, u, 0.12, t)
+    u = (t - 0.5) * 2.0
+    return (1.0 - u, 1.0, 0.12 + 0.88 * u, t)
+
+
+def make_simmesh_object(name, verts_local, faces, alphas, parent_arm, anchor_bone_name):
+    mesh = bpy.data.meshes.new(name + "_Mesh")
+    bm = bmesh.new()
+    bm_verts = [bm.verts.new(Vector(p)) for p in verts_local]
+    bm.verts.ensure_lookup_table()
+    degen = 0
+    for f in faces:
+        try:
+            vs = [bm_verts[i] for i in f]
+            face = bm.faces.new(vs)
+            if face.calc_area() < 1e-8:
+                degen += 1
+        except ValueError:
+            degen += 1
+    bm.normal_update()
+    bm.to_mesh(mesh)
+    bm.free()
+
+    # Single BYTE_COLOR (POINT) attribute wired to Principled BSDF Base Color
+    # so glTF exports clean COLOR_0 with zero warnings and no duplicate COLOR_1.
+    col_attr = mesh.color_attributes.new(name="Color", type="BYTE_COLOR", domain="POINT")
+    for i, a in enumerate(alphas):
+        r, g, b, al = alpha_to_heat(a)
+        col_attr.data[i].color = (r, g, b, al)
+    mesh.color_attributes.active_color = col_attr
+    mesh.color_attributes.render_color_index = 0
+
+    mat = bpy.data.materials.new(name=name + "_Mat")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = nt.nodes.get("Principled BSDF")
+    if bsdf:
+        vcol = nt.nodes.new("ShaderNodeVertexColor")
+        vcol.layer_name = "Color"
+        nt.links.new(vcol.outputs["Color"], bsdf.inputs["Base Color"])
+        bsdf.inputs["Roughness"].default_value = 0.65
+    mesh.materials.append(mat)
+
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj.parent = parent_arm
+    obj.matrix_parent_inverse = parent_arm.matrix_world.inverted()
+    obj.matrix_world = parent_arm.matrix_world.copy()
+
+    vg = obj.vertex_groups.new(name=anchor_bone_name)
+    vg.add(list(range(len(verts_local))), 1.0, "REPLACE")
+    mod = obj.modifiers.new(name="Armature", type="ARMATURE")
+    mod.object = parent_arm
+    return obj, degen
+
+
+# ---------------------------------------------------------------------------
+# Pure-Python PMX binary parser (vertices, bone weights, bones)
+# ---------------------------------------------------------------------------
+
+def parse_pmx_rig(path: Path) -> dict:
+    b = path.read_bytes()
+    if b[:4] != b"PMX ":
+        raise RuntimeError(f"Not a PMX file: {path}")
+    gcnt = b[8]
+    g = list(b[9 : 9 + gcnt])
+    pos = 9 + gcnt
+    enc = "utf-16-le" if g[0] == 0 else "utf-8"
+    add_uv, v_sz, t_sz, m_sz, b_sz = g[1], g[2], g[3], g[4], g[5]
+
+    def rstr() -> str:
+        nonlocal pos
+        n = struct.unpack_from("<i", b, pos)[0]
+        pos += 4
+        s = b[pos : pos + n].decode(enc, errors="replace")
+        pos += n
+        return s
+
+    def ridx(sz: int, signed: bool = True) -> int:
+        nonlocal pos
+        fmt = {1: ("<b" if signed else "<B"), 2: ("<h" if signed else "<H"), 4: "<i"}[sz]
+        v = struct.unpack_from(fmt, b, pos)[0]
+        pos += sz
+        return v
+
+    rstr(); rstr(); rstr(); rstr()
+    vcnt = struct.unpack_from("<i", b, pos)[0]
+    pos += 4
+    verts_pos = []
+    verts_weights = []
+    for _ in range(vcnt):
+        x, y, z = struct.unpack_from("<3f", b, pos)
+        pos += 32 + 16 * add_uv
+        wt = b[pos]
+        pos += 1
+        ws: list[tuple[int, float]] = []
+        if wt == 0:  # BDEF1
+            bi0 = ridx(b_sz, True)
+            ws = [(bi0, 1.0)]
+        elif wt == 1:  # BDEF2
+            bi0 = ridx(b_sz, True)
+            bi1 = ridx(b_sz, True)
+            w0 = struct.unpack_from("<f", b, pos)[0]
+            pos += 4
+            ws = [(bi0, w0), (bi1, 1.0 - w0)]
+        elif wt == 2 or wt == 4:  # BDEF4 / QDEF
+            bis = [ridx(b_sz, True) for _ in range(4)]
+            fws = struct.unpack_from("<4f", b, pos)
+            pos += 16
+            ws = [(bis[k], fws[k]) for k in range(4) if fws[k] > 1e-5]
+        elif wt == 3:  # SDEF
+            bi0 = ridx(b_sz, True)
+            bi1 = ridx(b_sz, True)
+            w0 = struct.unpack_from("<f", b, pos)[0]
+            pos += 40
+            ws = [(bi0, w0), (bi1, 1.0 - w0)]
+        else:
+            raise RuntimeError(f"Unsupported PMX weight type {wt} in {path}")
+        pos += 4  # edge scale
+        verts_pos.append((x, y, z))
+        verts_weights.append(ws)
+
+    fcnt = struct.unpack_from("<i", b, pos)[0]
+    pos += 4 + fcnt * v_sz
+    tcnt = struct.unpack_from("<i", b, pos)[0]
+    pos += 4
+    for _ in range(tcnt):
+        rstr()
+    mcnt = struct.unpack_from("<i", b, pos)[0]
+    pos += 4
+    for _ in range(mcnt):
+        rstr(); rstr()
+        pos += 16 + 12 + 4 + 12 + 1 + 16 + 4 + t_sz + t_sz + 1
+        stf = b[pos]
+        pos += 1 + (1 if stf == 1 else t_sz)
+        rstr()
+        pos += 4
+
+    bcnt = struct.unpack_from("<i", b, pos)[0]
+    pos += 4
+    bones = []
+    for _ in range(bcnt):
+        bn = rstr(); rstr()
+        px, py, pz = struct.unpack_from("<3f", b, pos)
+        pos += 12
+        par = ridx(b_sz, True)
+        pos += 4  # transform layer
+        flags = struct.unpack_from("<H", b, pos)[0]
+        pos += 2
+        if flags & 0x0001:
+            pos += b_sz
+        else:
+            pos += 12
+        if flags & 0x0100 or flags & 0x0200:
+            pos += b_sz + 4
+        if flags & 0x0400:
+            pos += 12
+        if flags & 0x0800:
+            pos += 24
+        if flags & 0x2000:
+            pos += 4
+        if flags & 0x0020:
+            pos += b_sz + 8
+            lk = struct.unpack_from("<i", b, pos)[0]
+            pos += 4
+            for _ in range(lk):
+                pos += b_sz
+                lim = b[pos]
+                pos += 1
+                if lim:
+                    pos += 24
+        bones.append({"name": bn, "pos": (px, py, pz), "parent": par})
+
+    # Map every PMX bone to its nearest canonical MMD ancestor (if any)
+    bone_to_canon: list[str] = ["Hips"] * bcnt
+    bone_is_non_core_sub: list[bool] = [False] * bcnt
+    for bi in range(bcnt):
+        cur = bi
+        hops = 0
+        found = "Hips"
+        seen = set()
+        while 0 <= cur < bcnt and cur not in seen:
+            seen.add(cur)
+            nm = bones[cur]["name"]
+            if nm in MMD_TO_CANONICAL:
+                found = MMD_TO_CANONICAL[nm]
+                break
+            cur = bones[cur]["parent"]
+            hops += 1
+        bone_to_canon[bi] = found
+        # Non-core bones hanging beneath Head/Hips/Spine/Chest (hair/skirt/ribbon physics bones)
+        nm0 = bones[bi]["name"]
+        bone_is_non_core_sub[bi] = (nm0 not in MMD_TO_CANONICAL) and (hops > 0)
+
+    return {
+        "verts_pos": verts_pos,
+        "verts_weights": verts_weights,
+        "bones": bones,
+        "bone_to_canon": bone_to_canon,
+        "bone_is_non_core_sub": bone_is_non_core_sub,
+    }
+
+
+def align_and_rig_from_pmx(slug: str, spec: dict, mesh_objs: list) -> tuple[object, dict, dict, float]:
+    """Build 19-bone EzArmature from PMX, align to imported GLB (<2mm), and transfer weights via KDTree."""
+    pmx_path = Path(spec["pmx_path"])
+    if not pmx_path.exists():
+        raise FileNotFoundError(f"Missing PMX for {slug}: {pmx_path}")
+    pmx = parse_pmx_rig(pmx_path)
+
+    # Compute GLB combined bbox in world space
+    glb_pts = []
+    for obj in mesh_objs:
+        mw = obj.matrix_world
+        for v in obj.data.vertices:
+            glb_pts.append(mw @ v.co)
+    g_min = Vector((min(p.x for p in glb_pts), min(p.y for p in glb_pts), min(p.z for p in glb_pts)))
+    g_max = Vector((max(p.x for p in glb_pts), max(p.y for p in glb_pts), max(p.z for p in glb_pts)))
+    g_size = g_max - g_min
+    g_cx = 0.5 * (g_min.x + g_max.x)
+    g_cy = 0.5 * (g_min.y + g_max.y)
+
+    # Test orientation candidates to find exact PMX->Blender match (<2mm mean error)
+    pmx_raw = pmx["verts_pos"]
+    candidates = [
+        ("x_z_y", lambda p: Vector((p[0], p[2], p[1]))),
+        ("-x_z_y", lambda p: Vector((-p[0], p[2], p[1]))),
+        ("x_-z_y", lambda p: Vector((p[0], -p[2], p[1]))),
+        ("-x_-z_y", lambda p: Vector((-p[0], -p[2], p[1]))),
+    ]
+    sample_glb = glb_pts[:: max(1, len(glb_pts) // 2500)]
+    best = None
+    for label, fn in candidates:
+        tpts = [fn(p) for p in pmx_raw]
+        p_min_x = min(v.x for v in tpts); p_max_x = max(v.x for v in tpts)
+        p_min_y = min(v.y for v in tpts); p_max_y = max(v.y for v in tpts)
+        p_min_z = min(v.z for v in tpts); p_max_z = max(v.z for v in tpts)
+        pz_h = max(1e-5, p_max_z - p_min_z)
+        sc_candidates = [g_size.z / pz_h, 0.08]
+        for sc in sc_candidates:
+            pcx = 0.5 * (p_min_x + p_max_x)
+            pcy = 0.5 * (p_min_y + p_max_y)
+            norm_off = mesh_objs[0].parent.matrix_world.translation.copy() if mesh_objs[0].parent is not None else Vector((0.0, 0.0, 0.0))
+            init_offs = [
+                norm_off,
+                Vector((0.0, 0.0, 0.0)),
+                Vector((0.0, 0.0, g_min.z - p_min_z * sc)),
+                Vector((g_cx - pcx * sc, g_cy - pcy * sc, g_min.z - p_min_z * sc)),
+            ]
+            base_kd = KDTree(len(tpts))
+            for i, v in enumerate(tpts):
+                base_kd.insert(v * sc, i)
+            base_kd.balance()
+            for init_off in init_offs:
+                off = init_off.copy()
+                # 4-step median-delta ICP refinement so skipped parts (e.g. wings, hair+) cannot bias offset
+                for _ in range(4):
+                    dxs, dys, dzs = [], [], []
+                    for gp in sample_glb:
+                        co, _, d = base_kd.find(gp - off)
+                        if d < 0.15:
+                            dp = gp - co
+                            dxs.append(dp.x); dys.append(dp.y); dzs.append(dp.z)
+                    if len(dxs) < 100:
+                        break
+                    off = Vector((median(dxs), median(dys), median(dzs)))
+                # Measure trimmed mean (p90) error after refinement
+                dists = sorted(base_kd.find(gp - off)[2] for gp in sample_glb)
+                trim_n = max(1, int(len(dists) * 0.90))
+                mean_d = sum(dists[:trim_n]) / trim_n
+                if best is None or mean_d < best[0]:
+                    best = (mean_d, label, fn, sc, off, base_kd, tpts)
+
+    mean_err, best_label, best_fn, best_sc, best_off, _, best_tpts = best
+    kd = KDTree(len(best_tpts))
+    for i, v in enumerate(best_tpts):
+        kd.insert(v * best_sc + best_off, i)
+    kd.balance()
+    print(f"  [{slug}] PMX align: candidate={best_label} scale={best_sc:.6f} mean_kdtree_err={mean_err*1000:.3f}mm")
+    if mean_err > 0.003:
+        raise RuntimeError(f"PMX->GLB alignment error too large for {slug}: {mean_err*1000:.3f}mm (> 3mm)")
+
+    # Build canonical 19-bone positions in Blender world space
+    canon_pos: dict[str, Vector] = {}
+    for binfo in pmx["bones"]:
+        cn = MMD_TO_CANONICAL.get(binfo["name"])
+        if cn:
+            canon_pos[cn] = best_fn(binfo["pos"]) * best_sc + best_off
+
+    missing = [cn for cn in CANONICAL_BODY_BONES if cn not in canon_pos]
+    if missing:
+        raise RuntimeError(f"[{slug}] Missing canonical MMD bones: {missing}")
+
+    # Create EzArmature
+    arm_data = bpy.data.armatures.new("EzArmature_Data")
+    arm_obj = bpy.data.objects.new("EzArmature", arm_data)
+    bpy.context.scene.collection.objects.link(arm_obj)
+    arm_obj.matrix_world = Matrix.Identity(4)
+
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    ebones = arm_data.edit_bones
+    created = {}
+    for cn in CANONICAL_BODY_BONES:
+        eb = ebones.new(cn)
+        head = canon_pos[cn]
+        # Orient tail naturally toward child bone (or sensible default offset)
+        child_map = {
+            "Hips": "Spine", "Spine": "Chest", "Chest": "Neck", "Neck": "Head",
+            "L_Shoulder": "L_UpperArm", "L_UpperArm": "L_LowerArm", "L_LowerArm": "L_Hand",
+            "R_Shoulder": "R_UpperArm", "R_UpperArm": "R_LowerArm", "R_LowerArm": "R_Hand",
+            "L_UpperLeg": "L_LowerLeg", "L_LowerLeg": "L_Foot",
+            "R_UpperLeg": "R_LowerLeg", "R_LowerLeg": "R_Foot",
+        }
+        if cn in child_map and child_map[cn] in canon_pos:
+            tail = canon_pos[child_map[cn]]
+            if (tail - head).length < 0.01:
+                tail = head + Vector((0.0, 0.0, 0.05))
+        elif cn == "Head":
+            tail = head + Vector((0.0, 0.0, 0.14))
+        elif cn == "L_Hand":
+            tail = head + Vector((0.06, 0.0, 0.0))
+        elif cn == "R_Hand":
+            tail = head + Vector((-0.06, 0.0, 0.0))
+        else:
+            tail = head + Vector((0.0, -0.08, -0.02))
+        eb.head = head
+        eb.tail = tail
+        eb.use_connect = False
+        eb.use_deform = True
+        created[cn] = eb
+    for cn in CANONICAL_BODY_BONES:
+        pn = CANONICAL_PARENTS[cn]
+        if pn:
+            created[cn].parent = created[pn]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.context.view_layer.update()
+
+    # Transfer weights to every GLB mesh vertex via KDTree + record physics-sub flags per (obj, vi)
+    pmx_vw = pmx["verts_weights"]
+    b2c = pmx["bone_to_canon"]
+    b_sub = pmx["bone_is_non_core_sub"]
+    head_sub_map: dict[tuple[str, int], float] = {}
+    hips_sub_map: dict[tuple[str, int], float] = {}
+    unskinned_fallback = 0
+    total_verts = 0
+
+    for obj in mesh_objs:
+        mw = obj.matrix_world
+        obj.parent = arm_obj
+        obj.matrix_parent_inverse = arm_obj.matrix_world.inverted()
+        obj.matrix_world = mw
+        vg_map = {cn: obj.vertex_groups.new(name=cn) for cn in CANONICAL_BODY_BONES}
+
+        for v in obj.data.vertices:
+            total_verts += 1
+            wp = mw @ v.co
+            _, pi, _ = kd.find(wp)
+            acc: dict[str, float] = {}
+            head_sub_w = 0.0
+            hips_sub_w = 0.0
+            for bi, w in pmx_vw[pi]:
+                if bi < 0 or bi >= len(b2c) or w <= 1e-5:
+                    continue
+                cn = b2c[bi]
+                acc[cn] = acc.get(cn, 0.0) + w
+                if b_sub[bi]:
+                    if cn == "Head":
+                        head_sub_w += w
+                    elif cn in ("Hips", "Spine", "Chest", "L_UpperLeg", "R_UpperLeg"):
+                        hips_sub_w += w
+            s = sum(acc.values())
+            if s < 1e-5:
+                # Fallback to nearest canonical bone segment
+                unskinned_fallback += 1
+                best_cn = "Head" if wp.z >= canon_pos["Neck"].z else "Hips"
+                acc = {best_cn: 1.0}
+                s = 1.0
+            # Keep top 4 influences normalized to 1.0
+            top = sorted(acc.items(), key=lambda kv: kv[1], reverse=True)[:4]
+            ts = sum(w for _, w in top) or 1.0
+            for cn, w in top:
+                vg_map[cn].add([v.index], w / ts, "REPLACE")
+            head_sub_map[(obj.name, v.index)] = min(1.0, head_sub_w / s)
+            hips_sub_map[(obj.name, v.index)] = min(1.0, hips_sub_w / s)
+
+        mod = obj.modifiers.new(name="Armature", type="ARMATURE")
+        mod.object = arm_obj
+
+    print(f"  [{slug}] Weight transfer complete: verts={total_verts} fallback={unskinned_fallback} ({unskinned_fallback*100.0/max(1,total_verts):.2f}%)")
+    if total_verts > 0 and (unskinned_fallback / total_verts) > 0.01:
+        raise RuntimeError(f"[{slug}] Too many unskinned fallback verts: {unskinned_fallback}/{total_verts}")
+    return arm_obj, head_sub_map, hips_sub_map, mean_err
+
+
+# ---------------------------------------------------------------------------
+# Vertex gathering across single-mesh (Hayakawa) or multi-mesh (Kiana/miHoYo)
+# ---------------------------------------------------------------------------
+
+def get_mat_name(obj, poly_mat_idx: int) -> str:
+    if 0 <= poly_mat_idx < len(obj.material_slots):
+        sl = obj.material_slots[poly_mat_idx]
+        if sl and sl.material:
+            return sl.material.name
+    return ""
+
+
+def collect_verts_by_mats(mesh_objs: list, mat_patterns: list[str], z_max: float | None = None) -> list[tuple[object, int, Vector]]:
+    seen = set()
+    out = []
+    for obj in mesh_objs:
+        me = obj.data
+        mw = obj.matrix_world
+        for poly in me.polygons:
+            mn = get_mat_name(obj, poly.material_index)
+            if not mat_matches(mn, mat_patterns):
+                continue
+            for vi in poly.vertices:
+                key = (obj.name, vi)
+                if key in seen:
+                    continue
+                wp = mw @ me.vertices[vi].co
+                if z_max is not None and wp.z > z_max:
+                    continue
+                seen.add(key)
+                out.append((obj, vi, wp))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Hair SimMesh & 55 bone chains
+# ---------------------------------------------------------------------------
+
+def ang_diff_deg(a: float, b: float) -> float:
+    return abs((a - b + 180.0) % 360.0 - 180.0)
+
+
+def pt_az_deg(p: Vector, center: Vector) -> float:
+    # 0 deg = front (-Y), +90 = +X (left), 180 = +Y (back), -90 = -X (right)
+    return math.degrees(math.atan2(p.x - center.x, -(p.y - center.y)))
+
+
+def build_hair_simmesh(
+    slug: str,
+    hair_style: str,
+    hair_entries: list[tuple[object, int, Vector]],
+    head_pos_b: Vector,
+    floor_z: float,
+):
+    pts = [wp for _, _, wp in hair_entries]
+    if len(pts) < 20:
+        raise RuntimeError(f"[{slug}] Expected hair verts >= 20, got {len(pts)}")
+
+    rows = 6
+    verts_world: list[Vector] = []
+    alphas: list[float] = []
+    col_chains: list[list[int]] = []
+    col_meta: list[dict] = []
+
+    if hair_style == "pigtails":
+        # Kiana twin pigtails: columns 0..1 right tail, 2..4 back hair, 5..6 left tail,
+        # 7 side L, 8..9 bangs, 10 side R.
+        l_tail_pts = [p for p in pts if p.x > head_pos_b.x + 0.085 and p.z < head_pos_b.z + 0.14]
+        r_tail_pts = [p for p in pts if p.x < head_pos_b.x - 0.085 and p.z < head_pos_b.z + 0.14]
+        core_pts = [p for p in pts if abs(p.x - head_pos_b.x) <= 0.115]
+
+        def build_tail_col(label, tail_pool, x_off, kind):
+            if len(tail_pool) < 8:
+                tail_pool = core_pts
+            zs = [p.z for p in tail_pool]
+            z_hi = min(head_pos_b.z + 0.12, max(zs) - 0.01)
+            z_lo = max(floor_z + 0.08, min(zs) + 0.01)
+            chain_pts = []
+            for r in range(rows):
+                t = r / float(rows - 1)
+                zt = z_hi + (z_lo - z_hi) * t
+                bh = max(0.04, (z_hi - z_lo) * 0.16)
+                band = [p for p in tail_pool if abs(p.z - zt) <= bh]
+                if len(band) < 3:
+                    band = [p for p in tail_pool if abs(p.z - zt) <= bh * 2.5]
+                if band:
+                    cx = sum(p.x for p in band) / len(band) + x_off
+                    cy = sum(p.y for p in band) / len(band)
+                    pos = Vector((cx, cy, zt))
+                else:
+                    pos = chain_pts[-1] + Vector((x_off * 0.2, 0.0, -0.08)) if chain_pts else head_pos_b + Vector((x_off, 0.04, 0.05))
+                if r > 0 and (pos - chain_pts[-1]).length < 0.014:
+                    pos = chain_pts[-1] + Vector((0.0, 0.0, -0.018))
+                chain_pts.append(pos)
+            return label, kind, 0.0, chain_pts
+
+        def build_angle_col(label, deg, hw_deg, z_top_def, z_bot_def, kind, pool):
+            wedge = [p for p in pool if ang_diff_deg(pt_az_deg(p, head_pos_b), deg) <= hw_deg]
+            if len(wedge) >= 5:
+                zs = [p.z for p in wedge]
+                if kind == "mantle":
+                    z_lo = max(min(zs), head_pos_b.z - 0.34)
+                    z_hi = min(head_pos_b.z + 0.13, max(zs) - 0.015)
+                elif kind == "side":
+                    z_lo = max(min(zs), head_pos_b.z - 0.22)
+                    z_hi = min(head_pos_b.z + 0.10, max(zs) - 0.015)
+                else:
+                    z_lo = max(min(zs), head_pos_b.z + 0.025)
+                    z_hi = min(head_pos_b.z + 0.15, max(zs) - 0.01)
+                if z_hi - z_lo < 0.08:
+                    z_hi, z_lo = z_top_def, z_bot_def
+            else:
+                z_hi, z_lo = z_top_def, z_bot_def
+            rad_dir = Vector((math.sin(math.radians(deg)), -math.cos(math.radians(deg)), 0.0))
+            chain_pts = []
+            for r in range(rows):
+                t = r / float(rows - 1)
+                zt = z_hi + (z_lo - z_hi) * t
+                bh = max(0.032, (z_hi - z_lo) * 0.18)
+                band = [p for p in wedge if abs(p.z - zt) <= bh]
+                if len(band) < 3:
+                    band = [p for p in wedge if abs(p.z - zt) <= bh * 2.4]
+                if band:
+                    rs = [Vector((p.x - head_pos_b.x, p.y - head_pos_b.y, 0.0)).dot(rad_dir) for p in band]
+                    r_pick = percentile([max(0.055, rv) for rv in rs], 0.68, 0.095)
+                    pos = Vector((head_pos_b.x + rad_dir.x * r_pick, head_pos_b.y + rad_dir.y * r_pick, zt))
+                else:
+                    r_fb = 0.095 + 0.018 * t
+                    pos = Vector((head_pos_b.x + rad_dir.x * r_fb, head_pos_b.y + rad_dir.y * r_fb, zt))
+                if r > 0 and (pos - chain_pts[-1]).length < 0.014:
+                    pos = chain_pts[-1] + Vector((0.0, 0.0, -0.016))
+                chain_pts.append(pos)
+            return label, kind, deg, chain_pts
+
+        built_cols = [
+            build_tail_col("tail_r_out", r_tail_pts, -0.025, "tail"),
+            build_tail_col("tail_r_in", r_tail_pts, 0.025, "tail"),
+            build_angle_col("back_r1", -150.0, 26.0, head_pos_b.z + 0.10, head_pos_b.z - 0.25, "mantle", core_pts),
+            build_angle_col("back_c0", 180.0, 26.0, head_pos_b.z + 0.10, head_pos_b.z - 0.25, "mantle", core_pts),
+            build_angle_col("back_l1", 150.0, 26.0, head_pos_b.z + 0.10, head_pos_b.z - 0.25, "mantle", core_pts),
+            build_tail_col("tail_l_in", l_tail_pts, -0.025, "tail"),
+            build_tail_col("tail_l_out", l_tail_pts, 0.025, "tail"),
+            build_angle_col("side_l", 56.0, 26.0, head_pos_b.z + 0.09, head_pos_b.z - 0.18, "side", core_pts),
+            build_angle_col("bang_l", 20.0, 24.0, head_pos_b.z + 0.14, head_pos_b.z + 0.03, "bang", core_pts),
+            build_angle_col("bang_r", -20.0, 24.0, head_pos_b.z + 0.14, head_pos_b.z + 0.03, "bang", core_pts),
+            build_angle_col("side_r", -56.0, 26.0, head_pos_b.z + 0.09, head_pos_b.z - 0.18, "side", core_pts),
+        ]
+        for label, kind, deg, chain_pts in built_cols:
+            s_idx = len(verts_world)
+            for r, p in enumerate(chain_pts):
+                verts_world.append(p)
+                alphas.append(ROW_PIN_HAIR[r])
+            col_chains.append([s_idx + r for r in range(rows)])
+            col_meta.append({"label": label, "kind": kind, "deg": deg, "indices": col_chains[-1]})
+    else:
+        # Standard / long_tail (kiana_hof) / back_tails (furina)
+        is_long = hair_style == "long_tail"
+        is_back_tails = hair_style == "back_tails"
+        col_specs = [
+            ("back_r3", -102.0, 24.0, head_pos_b.z + 0.10, head_pos_b.z - 0.34, "mantle"),
+            ("back_r2", -128.0, 22.0, head_pos_b.z + 0.10, head_pos_b.z - (0.65 if is_long else (0.48 if is_back_tails else 0.36)), "mantle"),
+            ("back_r1", -154.0, 22.0, head_pos_b.z + 0.10, head_pos_b.z - (0.98 if is_long else (0.58 if is_back_tails else 0.37)), "mantle"),
+            ("back_c0",  180.0, 24.0, head_pos_b.z + 0.10, head_pos_b.z - (1.08 if is_long else (0.60 if is_back_tails else 0.37)), "mantle"),
+            ("back_l1",  154.0, 22.0, head_pos_b.z + 0.10, head_pos_b.z - (0.98 if is_long else (0.58 if is_back_tails else 0.37)), "mantle"),
+            ("back_l2",  128.0, 22.0, head_pos_b.z + 0.10, head_pos_b.z - (0.65 if is_long else (0.48 if is_back_tails else 0.36)), "mantle"),
+            ("back_l3",  102.0, 24.0, head_pos_b.z + 0.10, head_pos_b.z - 0.34, "mantle"),
+            ("side_l",    54.0, 24.0, head_pos_b.z + 0.08, head_pos_b.z - 0.23, "side"),
+            ("bang_l",    20.0, 24.0, head_pos_b.z + 0.13, head_pos_b.z + 0.03, "bang"),
+            ("bang_r",   -20.0, 24.0, head_pos_b.z + 0.13, head_pos_b.z + 0.03, "bang"),
+            ("side_r",   -54.0, 24.0, head_pos_b.z + 0.08, head_pos_b.z - 0.23, "side"),
+        ]
+        # Track actual sweeping back trajectory for long_tail / back_tails
+        for label, deg, hw_deg, z_top_def, z_bot_def, kind in col_specs:
+            wedge = [p for p in pts if ang_diff_deg(pt_az_deg(p, head_pos_b), deg) <= hw_deg]
+            if len(wedge) >= 6:
+                zs = [p.z for p in wedge]
+                if kind == "mantle":
+                    max_drop = 1.25 if is_long else (0.68 if is_back_tails else 0.42)
+                    z_lo = max(floor_z + 0.10, min(zs), head_pos_b.z - max_drop)
+                    z_hi = min(head_pos_b.z + 0.115, max(zs) - 0.015)
+                elif kind == "side":
+                    z_lo = max(floor_z + 0.15, min(zs), head_pos_b.z - 0.26)
+                    z_hi = min(head_pos_b.z + 0.095, max(zs) - 0.015)
+                else:
+                    z_lo = max(min(zs), head_pos_b.z + 0.025)
+                    z_hi = min(head_pos_b.z + 0.145, max(zs) - 0.01)
+                if z_hi - z_lo < 0.08:
+                    z_hi, z_lo = z_top_def, z_bot_def
+            else:
+                z_hi, z_lo = z_top_def, z_bot_def
+
+            rad_dir = Vector((math.sin(math.radians(deg)), -math.cos(math.radians(deg)), 0.0))
+            chain_pts = []
+            for r in range(rows):
+                t = r / float(rows - 1)
+                zt = z_hi + (z_lo - z_hi) * t
+                bh = max(0.036, (z_hi - z_lo) * 0.16)
+                band = [p for p in wedge if abs(p.z - zt) <= bh]
+                if len(band) < 3:
+                    band = [p for p in wedge if abs(p.z - zt) <= bh * 2.5]
+                if band:
+                    if (is_long or is_back_tails) and kind == "mantle" and r >= 2:
+                        # Use real slice centroid X and outer-biased back Y so tails hug swept ponytail!
+                        cx = sum(p.x for p in band) / len(band)
+                        cy = percentile([p.y for p in band], 0.72, head_pos_b.y + 0.12)
+                        pos = Vector((cx, cy, zt))
+                    else:
+                        rs = [Vector((p.x - head_pos_b.x, p.y - head_pos_b.y, 0.0)).dot(rad_dir) for p in band]
+                        r_pick = percentile([max(0.055, rv) for rv in rs], 0.68, 0.095)
+                        pos = Vector((head_pos_b.x + rad_dir.x * r_pick, head_pos_b.y + rad_dir.y * r_pick, zt))
+                else:
+                    r_fb = 0.095 + 0.025 * t if kind == "mantle" else (0.088 + 0.016 * t if kind == "side" else 0.094)
+                    pos = Vector((head_pos_b.x + rad_dir.x * r_fb, head_pos_b.y + rad_dir.y * r_fb, zt))
+                if r > 0 and (pos - chain_pts[-1]).length < 0.014:
+                    pos = chain_pts[-1] + Vector((0.0, 0.0, -0.016))
+                chain_pts.append(pos)
+
+            s_idx = len(verts_world)
+            for r, p in enumerate(chain_pts):
+                verts_world.append(p)
+                alphas.append(ROW_PIN_HAIR[r])
+            col_chains.append([s_idx + r for r in range(rows)])
+            col_meta.append({"label": label, "kind": kind, "deg": deg, "indices": col_chains[-1]})
+
+    faces = []
+    quad_pairs = [(10, 0), (0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (8, 9)]
+    for c0, c1 in quad_pairs:
+        for r in range(rows - 1):
+            a, b = col_chains[c0][r], col_chains[c1][r]
+            d, e = col_chains[c1][r + 1], col_chains[c0][r + 1]
+            faces.append((a, b, d, e))
+
+    return verts_world, faces, alphas, col_chains, col_meta
+
+
+# ---------------------------------------------------------------------------
+# Skirt SimMesh & 80 bone chains (closed 360-deg cone)
+# ---------------------------------------------------------------------------
+
+def build_skirt_simmesh(
+    slug: str,
+    skirt_entries: list[tuple[object, int, Vector]],
+    hips_pos_b: Vector,
+):
+    pts = [wp for _, _, wp in skirt_entries]
+    if len(pts) < 40:
+        raise RuntimeError(f"[{slug}] Expected skirt verts >= 40, got {len(pts)}")
+
+    xs = [p.x for p in pts]
+    ys = [p.y for p in pts]
+    zs = [p.z for p in pts]
+    cx = sum(xs) / len(xs)
+    cy = sum(ys) / len(ys)
+    z_top = max(zs) - 0.006
+    z_bot = min(zs) + 0.006
+    if z_top - z_bot < 0.12:
+        raise RuntimeError(f"[{slug}] Skirt Z span too small: {z_top - z_bot:.3f}m")
+
+    cols = 16
+    rows = 6
+    radii_grid = [[0.14 for _ in range(rows)] for _ in range(cols)]
+    for r in range(rows):
+        t = r / float(rows - 1)
+        zt = z_top + (z_bot - z_top) * t
+        bh = max(0.036, (z_top - z_bot) * 0.15)
+        all_rs = []
+        for c in range(cols):
+            ang_deg = -180.0 + (360.0 * c / float(cols))
+            bin_rs = []
+            for p in pts:
+                if abs(p.z - zt) > bh:
+                    continue
+                pd = math.degrees(math.atan2(p.x - cx, -(p.y - cy)))
+                if abs((pd - ang_deg + 180.0) % 360.0 - 180.0) <= 20.0:
+                    rv = math.hypot(p.x - cx, p.y - cy)
+                    bin_rs.append(rv)
+                    all_rs.append(rv)
+            radii_grid[c][r] = median(bin_rs) if len(bin_rs) >= 3 else -1.0
+        fb_r = median(all_rs, 0.12 + 0.06 * t)
+        for c in range(cols):
+            if radii_grid[c][r] < 0.0:
+                radii_grid[c][r] = fb_r
+
+    smooth_grid = [[0.0 for _ in range(rows)] for _ in range(cols)]
+    for r in range(rows):
+        for c in range(cols):
+            val = 0.25 * radii_grid[(c - 1) % cols][r] + 0.50 * radii_grid[c][r] + 0.25 * radii_grid[(c + 1) % cols][r]
+            smooth_grid[c][r] = max(0.088, val + 0.005)
+
+    verts_world = []
+    alphas = []
+    col_chains = []
+    col_meta = []
+    for c in range(cols):
+        ang_deg = -180.0 + (360.0 * c / float(cols))
+        rad = math.radians(ang_deg)
+        dx, dy = math.sin(rad), -math.cos(rad)
+        s_idx = len(verts_world)
+        for r in range(rows):
+            t = r / float(rows - 1)
+            zt = z_top + (z_bot - z_top) * t
+            rv = smooth_grid[c][r]
+            verts_world.append(Vector((cx + dx * rv, cy + dy * rv, zt)))
+            alphas.append(ROW_PIN_SKIRT[r])
+        col_chains.append([s_idx + r for r in range(rows)])
+        col_meta.append({"label": f"skirt_{c:02d}", "deg": ang_deg, "indices": col_chains[-1]})
+
+    faces = []
+    for c in range(cols):
+        cn = (c + 1) % cols
+        for r in range(rows - 1):
+            faces.append((col_chains[c][r], col_chains[cn][r], col_chains[cn][r + 1], col_chains[c][r + 1]))
+
+    return verts_world, faces, alphas, col_chains, col_meta, Vector((cx, cy, hips_pos_b.z)), z_top, z_bot
+
+
+# ---------------------------------------------------------------------------
+# Eve-style 14 Tight-Fitted Colliders (3 spheres + 2 OBB boxes + 9 tapered capsules)
+# ---------------------------------------------------------------------------
+
+def build_eve_colliders(
+    slug: str,
+    spec: dict,
+    mesh_objs: list,
+    arm_obj,
+    bone_pos: dict[str, Vector],
+    floor_z: float,
+    sim_rest_pts_g: list[Vector],
+) -> tuple[list[dict], int]:
+    """Compute 14 Eve-style colliders in Godot Skeleton-local rest coordinates."""
+    exclude_mats = spec.get("exclude_mats_collider", [])
+    exclude_vg_subs = spec.get("exclude_body_vg_sub", [])
+    face_mats = spec.get("face_mats", [])
+    body_mats = spec.get("body_mats", [])
+
+    # Gather pure body + face vertices (strictly excluding hair, skirt, backpack, wings)
+    body_pts: list[Vector] = []
+    face_pts: list[Vector] = []
+    for obj in mesh_objs:
+        me = obj.data
+        mw = obj.matrix_world
+        vgroups = {vg.index: vg.name for vg in obj.vertex_groups}
+        # Map vertex -> material names touching it
+        v_mats: dict[int, set[str]] = {}
+        for poly in me.polygons:
+            mn = get_mat_name(obj, poly.material_index)
+            for vi in poly.vertices:
+                v_mats.setdefault(vi, set()).add(mn)
+        for vi, mset in v_mats.items():
+            if any(mat_matches(m, face_mats) for m in mset):
+                face_pts.append(mw @ me.vertices[vi].co)
+            if exclude_mats and all(mat_matches(m, exclude_mats) for m in mset):
+                continue
+            if body_mats and not any(mat_matches(m, body_mats) for m in mset):
+                continue
+            v = me.vertices[vi]
+            if exclude_vg_subs:
+                skip_vg = False
+                for g in v.groups:
+                    gn = vgroups.get(g.group, "")
+                    if g.weight > 0.25 and any(sub in gn for sub in exclude_vg_subs):
+                        skip_vg = True
+                        break
+                if skip_vg:
+                    continue
+            body_pts.append(mw @ v.co)
+
+    if len(body_pts) < 100:
+        raise RuntimeError(f"[{slug}] Too few pure body verts for colliders: {len(body_pts)}")
+
+    head = bone_pos["Head"]
+    neck = bone_pos["Neck"]
+    chest = bone_pos["Chest"]
+    spine = bone_pos["Spine"]
+    hips = bone_pos["Hips"]
+    lua = bone_pos["L_UpperArm"]; lla = bone_pos["L_LowerArm"]; lha = bone_pos["L_Hand"]
+    rua = bone_pos["R_UpperArm"]; rla = bone_pos["R_LowerArm"]; rha = bone_pos["R_Hand"]
+    lul = bone_pos["L_UpperLeg"]; lll = bone_pos["L_LowerLeg"]; lft = bone_pos["L_Foot"]
+    rul = bone_pos["R_UpperLeg"]; rll = bone_pos["R_LowerLeg"]; rft = bone_pos["R_Foot"]
+
+    def seg_radius(a: Vector, b: Vector, q: float, r_min: float, r_max: float, pool: list[Vector] | None = None, end_trim: float = 0.14):
+        src = pool if pool is not None else body_pts
+        ab = b - a
+        l2 = ab.length_squared
+        if l2 < 1e-8:
+            return (r_min + r_max) * 0.5, (r_min + r_max) * 0.5
+        rs_a, rs_b = [], []
+        for p in src:
+            u = (p - a).dot(ab) / l2
+            if u < end_trim or u > 1.0 - end_trim:
+                continue
+            d = (p - (a + ab * u)).length
+            if d > r_max * 1.9:
+                continue
+            if u <= 0.55:
+                rs_a.append(d)
+            if u >= 0.45:
+                rs_b.append(d)
+        ra = max(r_min, min(r_max, percentile(rs_a, q, (r_min + r_max) * 0.5)))
+        rb = max(r_min, min(r_max, percentile(rs_b, q, (r_min + r_max) * 0.5)))
+        return ra, rb
+
+    # 1) Head cranium sphere (Eve formula: r = clamp((hi.x-lo.x)*0.51, 0.072, 0.088))
+    if len(face_pts) >= 20:
+        fxs = [p.x for p in face_pts]
+        fys = [p.y for p in face_pts]
+        fzs = [p.z for p in face_pts]
+        fx_lo, fx_hi = percentile(fxs, 0.05), percentile(fxs, 0.95)
+        fy_lo, fy_hi = percentile(fys, 0.05), percentile(fys, 0.95)
+        fz_lo, fz_hi = percentile(fzs, 0.05), percentile(fzs, 0.95)
+        head_r = max(0.072, min(0.088, (fx_hi - fx_lo) * 0.51))
+        head_c = Vector((0.5 * (fx_lo + fx_hi), fy_hi - head_r * 0.28, 0.5 * (fz_lo + fz_hi) + 0.012))
+    else:
+        head_r = 0.080
+        head_c = head + Vector((0.0, 0.015, 0.068))
+
+    # 2) Bust spheres (front chest left/right quadrants, attached to Chest)
+    torso_front_z0 = chest.z - 0.04
+    torso_front_z1 = neck.z - 0.02
+    chest_front_y = percentile([p.y for p in body_pts if torso_front_z0 <= p.z <= torso_front_z1 and abs(p.x - chest.x) < 0.13], 0.12, chest.y - 0.09)
+    bust_pts_l = [p for p in body_pts if torso_front_z0 <= p.z <= torso_front_z1 and 0.015 <= (p.x - chest.x) <= 0.115 and p.y < chest.y - 0.02]
+    bust_r = 0.046
+    bust_y = chest.y - 0.042
+    bust_z = chest.z + 0.055
+    bust_x = 0.054
+    if len(bust_pts_l) >= 12:
+        bust_z = median([p.z for p in bust_pts_l], bust_z)
+        front_edge = percentile([p.y for p in bust_pts_l], 0.05, chest_front_y)
+        bust_r = max(0.036, min(0.060, abs(chest.y - front_edge) * 0.48))
+        bust_y = front_edge + bust_r * 0.92
+        bust_x = max(0.040, min(0.072, median([abs(p.x - chest.x) for p in bust_pts_l], 0.054)))
+
+    # 3) Two back-curve-tilted Torso OBB boxes (torso_upper on Chest, torso_lower on Spine)
+    def fit_torso_obb(z_lo: float, z_hi: float, fallback_center: Vector, half_cap: tuple[float, float, float]):
+        band = [p for p in body_pts if z_lo <= p.z <= z_hi and abs(p.x - fallback_center.x) <= 0.16]
+        if len(band) >= 20:
+            x_hi = percentile([abs(p.x - fallback_center.x) for p in band], 0.88, 0.105)
+            y_front = percentile([p.y for p in band], 0.08, fallback_center.y - 0.075)
+            y_back = percentile([p.y for p in band], 0.92, fallback_center.y + 0.065)
+            # Clamp back extent so trailing accessories can never push the OBB backwards
+            y_back = min(y_back, fallback_center.y + 0.088)
+            y_front = max(y_front, fallback_center.y - 0.115)
+            cx = fallback_center.x
+            cy = 0.5 * (y_front + y_back)
+            cz = 0.5 * (z_lo + z_hi)
+            hx = max(0.065, min(half_cap[0], x_hi * 0.92))
+            hy = max(0.052, min(half_cap[1], 0.5 * (y_back - y_front) * 0.90))
+            hz = max(0.055, min(half_cap[2], 0.5 * (z_hi - z_lo) * 0.96))
+            return Vector((cx, cy, cz)), Vector((hx, hy, hz))
+        return fallback_center, Vector(half_cap)
+
+    z_mid_torso = 0.5 * (chest.z + spine.z) + 0.015
+    u_c, u_h = fit_torso_obb(z_mid_torso, neck.z - 0.025, chest, (0.118, 0.086, 0.115))
+    l_c, l_h = fit_torso_obb(max(floor_z + 0.55, hips.z - 0.065), z_mid_torso + 0.01, hips, (0.122, 0.088, 0.115))
+
+    # 4) 9 Tapered Capsules (neck + 4 arms + 4 legs)
+    nk_ra, nk_rb = seg_radius(neck, head, 0.65, 0.036, 0.056, end_trim=0.05)
+    l_ua_ra, l_ua_rb = seg_radius(lua, lla, 0.62, 0.030, 0.048)
+    l_la_ra, l_la_rb = seg_radius(lla, lha, 0.62, 0.024, 0.040)
+    r_ua_ra, r_ua_rb = seg_radius(rua, rla, 0.62, 0.030, 0.048)
+    r_la_ra, r_la_rb = seg_radius(rla, rha, 0.62, 0.024, 0.040)
+    l_th_ra, l_th_rb = seg_radius(lul, lll, 0.62, 0.044, 0.078)
+    l_cf_ra, l_cf_rb = seg_radius(lll, lft, 0.60, 0.030, 0.056)
+    r_th_ra, r_th_rb = seg_radius(rul, rll, 0.62, 0.044, 0.078)
+    r_cf_ra, r_cf_rb = seg_radius(rll, rft, 0.60, 0.030, 0.056)
+
+    # Convert Blender box half-extents (x=left, y=back, z=up) -> Godot (x=left, y=up, z=back-negated)
+    def box_half_g(hb: Vector) -> list[float]:
+        return [round(float(hb.x), 5), round(float(hb.z), 5), round(float(hb.y), 5)]
+
+    colliders: list[dict] = [
+        {
+            "id": "head_cranium",
+            "part": "all",
+            "type": "sphere",
+            "bone": "Head",
+            "center_rest": b_to_g(head_c),
+            "radius": round(float(head_r), 5),
+            "use_head_rest_clamp": True,
+        },
+        {
+            "id": "bust_l",
+            "part": "all",
+            "type": "sphere",
+            "bone": "Chest",
+            "center_rest": b_to_g(Vector((chest.x + bust_x, bust_y, bust_z))),
+            "radius": round(float(bust_r), 5),
+        },
+        {
+            "id": "bust_r",
+            "part": "all",
+            "type": "sphere",
+            "bone": "Chest",
+            "center_rest": b_to_g(Vector((chest.x - bust_x, bust_y, bust_z))),
+            "radius": round(float(bust_r), 5),
+        },
+        {
+            "id": "torso_upper",
+            "part": "all",
+            "type": "box",
+            "bone": "Chest",
+            "center_rest": b_to_g(u_c),
+            "half_extents": box_half_g(u_h),
+            "pitch_deg": -10.0,
+            "hair_z_bias": -1,
+        },
+        {
+            "id": "torso_lower",
+            "part": "all",
+            "type": "box",
+            "bone": "Spine",
+            "center_rest": b_to_g(l_c),
+            "half_extents": box_half_g(l_h),
+            "pitch_deg": 12.0,
+            "hair_z_bias": -1,
+        },
+        {
+            "id": "neck",
+            "part": "all",
+            "type": "tapered_capsule",
+            "bone_a": "Neck",
+            "bone_b": "Head",
+            "p0_rest": b_to_g(neck),
+            "p1_rest": b_to_g(head),
+            "radius_a": round(float(nk_ra), 5),
+            "radius_b": round(float(nk_rb), 5),
+        },
+        {
+            "id": "arm_l_upper",
+            "part": "all",
+            "type": "tapered_capsule",
+            "bone_a": "L_UpperArm",
+            "bone_b": "L_LowerArm",
+            "p0_rest": b_to_g(lua),
+            "p1_rest": b_to_g(lla),
+            "radius_a": round(float(l_ua_ra), 5),
+            "radius_b": round(float(l_ua_rb), 5),
+        },
+        {
+            "id": "arm_l_lower",
+            "part": "all",
+            "type": "tapered_capsule",
+            "bone_a": "L_LowerArm",
+            "bone_b": "L_Hand",
+            "p0_rest": b_to_g(lla),
+            "p1_rest": b_to_g(lha),
+            "radius_a": round(float(l_la_ra), 5),
+            "radius_b": round(float(l_la_rb), 5),
+        },
+        {
+            "id": "arm_r_upper",
+            "part": "all",
+            "type": "tapered_capsule",
+            "bone_a": "R_UpperArm",
+            "bone_b": "R_LowerArm",
+            "p0_rest": b_to_g(rua),
+            "p1_rest": b_to_g(rla),
+            "radius_a": round(float(r_ua_ra), 5),
+            "radius_b": round(float(r_ua_rb), 5),
+        },
+        {
+            "id": "arm_r_lower",
+            "part": "all",
+            "type": "tapered_capsule",
+            "bone_a": "R_LowerArm",
+            "bone_b": "R_Hand",
+            "p0_rest": b_to_g(rla),
+            "p1_rest": b_to_g(rha),
+            "radius_a": round(float(r_la_ra), 5),
+            "radius_b": round(float(r_la_rb), 5),
+        },
+        {
+            "id": "leg_l_thigh",
+            "part": "all",
+            "type": "tapered_capsule",
+            "bone_a": "L_UpperLeg",
+            "bone_b": "L_LowerLeg",
+            "p0_rest": b_to_g(lul),
+            "p1_rest": b_to_g(lll),
+            "radius_a": round(float(l_th_ra), 5),
+            "radius_b": round(float(l_th_rb), 5),
+        },
+        {
+            "id": "leg_l_calf",
+            "part": "all",
+            "type": "tapered_capsule",
+            "bone_a": "L_LowerLeg",
+            "bone_b": "L_Foot",
+            "p0_rest": b_to_g(lll),
+            "p1_rest": b_to_g(lft),
+            "radius_a": round(float(l_cf_ra), 5),
+            "radius_b": round(float(l_cf_rb), 5),
+        },
+        {
+            "id": "leg_r_thigh",
+            "part": "all",
+            "type": "tapered_capsule",
+            "bone_a": "R_UpperLeg",
+            "bone_b": "R_LowerLeg",
+            "p0_rest": b_to_g(rul),
+            "p1_rest": b_to_g(rll),
+            "radius_a": round(float(r_th_ra), 5),
+            "radius_b": round(float(r_th_rb), 5),
+        },
+        {
+            "id": "leg_r_calf",
+            "part": "all",
+            "type": "tapered_capsule",
+            "bone_a": "R_LowerLeg",
+            "bone_b": "R_Foot",
+            "p0_rest": b_to_g(rll),
+            "p1_rest": b_to_g(rft),
+            "radius_a": round(float(r_cf_ra), 5),
+            "radius_b": round(float(r_cf_rb), 5),
+        },
+    ]
+
+    # Automatic rest-clearance guard: gently shrink non-head colliders if any SimMesh rest vertex starts inside (<2mm)
+    shrunk_cnt = 0
+    for c in colliders:
+        if c.get("use_head_rest_clamp"):
+            continue
+        ct = c["type"]
+        if ct == "sphere":
+            ctr = Vector(c["center_rest"])
+            min_d = min(((p - ctr).length for p in sim_rest_pts_g), default=1.0)
+            if min_d - c["radius"] < 0.002:
+                new_r = max(0.024, min_d - 0.003)
+                if new_r < c["radius"]:
+                    c["radius"] = round(new_r, 5)
+                    shrunk_cnt += 1
+        elif ct == "box":
+            ctr = Vector(c["center_rest"])
+            hx, hy, hz = c["half_extents"]
+            pr = math.radians(float(c.get("pitch_deg", 0.0)))
+            cp, sp = math.cos(-pr), math.sin(-pr)
+            scale_min = 1.0
+            for p in sim_rest_pts_g:
+                dp = p - ctr
+                # Rotate by inverse X-pitch into OBB local frame
+                lx = dp.x
+                ly = cp * dp.y - sp * dp.z
+                lz = sp * dp.y + cp * dp.z
+                if abs(lx) < hx and abs(ly) < hy and abs(lz) < hz:
+                    ratios = [abs(lx) / max(1e-4, hx), abs(ly) / max(1e-4, hy), abs(lz) / max(1e-4, hz)]
+                    scale_min = min(scale_min, max(0.68, max(ratios) - 0.04))
+            if scale_min < 0.999:
+                c["half_extents"] = [round(max(0.032, hx * scale_min), 5), round(max(0.035, hy * scale_min), 5), round(max(0.028, hz * scale_min), 5)]
+                shrunk_cnt += 1
+        elif ct == "tapered_capsule":
+            p0 = Vector(c["p0_rest"]); p1 = Vector(c["p1_rest"])
+            ra = c["radius_a"]; rb = c["radius_b"]
+            ab = p1 - p0; l2 = ab.length_squared
+            if l2 < 1e-8:
+                continue
+            scale_min = 1.0
+            for p in sim_rest_pts_g:
+                u = max(0.0, min(1.0, (p - p0).dot(ab) / l2))
+                rad = ra + (rb - ra) * u
+                d = (p - (p0 + ab * u)).length
+                if d - rad < 0.002:
+                    scale_min = min(scale_min, max(0.65, (d - 0.003) / max(1e-4, rad)))
+            if scale_min < 0.999:
+                c["radius_a"] = round(max(0.022, ra * scale_min), 5)
+                c["radius_b"] = round(max(0.018, rb * scale_min), 5)
+                shrunk_cnt += 1
+
+    return colliders, shrunk_cnt
+
+
+# ---------------------------------------------------------------------------
+# Post-export GLB JSON assertion
+# ---------------------------------------------------------------------------
+
+def verify_exported_glb(glb_path: Path, expected_bones: int, expected_orig_mats: list[str], has_skirt: bool):
+    data = glb_path.read_bytes()
+    jlen = struct.unpack_from("<I", data, 12)[0]
+    g = json.loads(data[20 : 20 + jlen].decode("utf-8"))
+    nodes = g.get("nodes", [])
+    meshes = g.get("meshes", [])
+    skins = g.get("skins", [])
+    mats = {m.get("name", "") for m in g.get("materials", [])}
+
+    assert len(skins) >= 1, f"Missing skins in {glb_path}"
+    joint_names = [nodes[j].get("name", "") for j in skins[0]["joints"]]
+    ez_bones = [n for n in joint_names if n.startswith("EzHair_") or n.startswith("EzSkirt_")]
+    assert len(ez_bones) == expected_bones, f"Expected {expected_bones} Ez bones, got {len(ez_bones)} in {glb_path}"
+
+    sim_names = ["SimMesh_Hair"] + (["SimMesh_Skirt"] if has_skirt else [])
+    for sn in sim_names:
+        found = [m for m in meshes if m.get("name", "").startswith(sn)]
+        assert len(found) == 1, f"Missing {sn} in {glb_path}"
+        attrs = found[0]["primitives"][0]["attributes"]
+        assert "COLOR_0" in attrs, f"{sn} missing COLOR_0 in {glb_path}: {list(attrs.keys())}"
+        assert "COLOR_1" not in attrs, f"{sn} has duplicate COLOR_1 in {glb_path}: {list(attrs.keys())}"
+
+    missing_mats = [m for m in expected_orig_mats if m not in mats]
+    assert not missing_mats, f"Missing original materials in {glb_path}: {missing_mats}"
+
+
+# ---------------------------------------------------------------------------
+# Character pipeline
+# ---------------------------------------------------------------------------
+
+def process_character(slug: str):
+    spec = CHAR_SPECS[slug]
+    in_glb = ASSETS_ROOT / "assets" / slug / f"{slug}.glb"
+    out_glb = ASSETS_ROOT / "assets" / slug / f"{slug}_ezcloth.glb"
+    out_json = ASSETS_ROOT / "assets" / slug / f"{slug}_ezcloth.json"
+    if not in_glb.exists():
+        raise FileNotFoundError(f"Missing input GLB: {in_glb}")
+
+    # Capture original GLB material names before Blender touches anything
+    raw_in = in_glb.read_bytes()
+    jlen_in = struct.unpack_from("<I", raw_in, 12)[0]
+    g_in = json.loads(raw_in[20 : 20 + jlen_in].decode("utf-8"))
+    orig_mat_names = [m.get("name", "") for m in g_in.get("materials", [])]
+
+    print(f"\n=== Processing {slug} ===")
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=str(in_glb))
+    bpy.context.view_layer.update()
+
+    # Filter out Blender glTF importer's synthetic bone custom-shape Icosphere (Z=[-1,1])
+    # and any unexported helper meshes.
+    mesh_objs = [
+        o for o in bpy.context.scene.objects
+        if o.type == "MESH"
+        and o.name != "Icosphere"
+        and not o.name.startswith("Icosphere.")
+        and o.users_collection
+        and not any("glTF_not_exported" in c.name for c in o.users_collection)
+    ]
+    if not mesh_objs:
+        raise RuntimeError(f"No mesh objects in {in_glb}")
+
+    all_zs = [(o.matrix_world @ v.co).z for o in mesh_objs for v in o.data.vertices]
+    floor_z = min(all_zs)
+    max_z = max(all_zs)
+    print(f"  [{slug}] imported meshes={len(mesh_objs)} Z=[{floor_z:.4f}, {max_z:.4f}] h={max_z-floor_z:.4f}")
+
+    head_sub_map: dict[tuple[str, int], float] = {}
+    hips_sub_map: dict[tuple[str, int], float] = {}
+    pmx_err = 0.0
+
+    if spec["mode"] == "pmx_rig":
+        arm_obj, head_sub_map, hips_sub_map, pmx_err = align_and_rig_from_pmx(slug, spec, mesh_objs)
+    else:
+        arms = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
+        if not arms:
+            raise RuntimeError(f"No armature in rigged GLB: {in_glb}")
+        arm_obj = arms[0]
+
+    bpy.context.view_layer.update()
+    mw_arm = arm_obj.matrix_world
+    mw_arm_inv = mw_arm.inverted()
+    bb_map = spec["body_bone_map"]
+
+    bone_pos: dict[str, Vector] = {}
+    for cn in CANONICAL_BODY_BONES:
+        actual = bb_map.get(cn, cn)
+        bd = arm_obj.data.bones.get(actual)
+        if bd is not None:
+            bone_pos[cn] = mw_arm @ bd.head_local
+        elif cn not in ("L_Shoulder", "R_Shoulder"):
+            raise RuntimeError(f"[{slug}] Missing mapped bone {cn} -> {actual}")
+
+    head_bone_actual = bb_map["Head"]
+    hips_bone_actual = bb_map["Hips"]
+    head_pos_b = bone_pos["Head"]
+    hips_pos_b = bone_pos["Hips"]
+
+    # Gather hair vertices
+    hair_entries = collect_verts_by_mats(mesh_objs, spec["hair_mats"])
+    h_verts_w, h_faces, h_alphas, h_chains, h_meta = build_hair_simmesh(
+        slug, spec["hair_style"], hair_entries, head_pos_b, floor_z
+    )
+    h_verts_l = [mw_arm_inv @ p for p in h_verts_w]
+
+    # Gather skirt vertices (if enabled)
+    has_skirt = bool(spec["has_skirt"])
+    s_entries = []
+    s_verts_w = []; s_faces = []; s_alphas = []; s_chains = []; s_meta = []
+    s_verts_l = []; skirt_center_b = hips_pos_b; skirt_z_top = hips_pos_b.z; skirt_z_bot = hips_pos_b.z - 0.35
+    if has_skirt:
+        s_entries = collect_verts_by_mats(mesh_objs, spec["skirt_mats"])
+        extra_pats = spec.get("skirt_mats_below_waist", [])
+        if extra_pats:
+            waist_cap = hips_pos_b.z + float(spec.get("skirt_z_cap_offset", 0.06))
+            s_entries.extend(collect_verts_by_mats(mesh_objs, extra_pats, z_max=waist_cap))
+        # Deduplicate
+        dedup = {}
+        for o, vi, wp in s_entries:
+            dedup[(o.name, vi)] = (o, vi, wp)
+        s_entries = list(dedup.values())
+        if spec["skirt_dangling_mode"] == "vg_skirt":
+            # Hayakawa: keep strictly *Skirt* weighted verts
+            filtered = []
+            for o, vi, wp in s_entries:
+                vgs = {vg.index: vg.name for vg in o.vertex_groups}
+                sw = sum(g.weight for g in o.data.vertices[vi].groups if "Skirt" in vgs.get(g.group, ""))
+                if sw > 0.05:
+                    filtered.append((o, vi, wp))
+            s_entries = filtered
+        s_verts_w, s_faces, s_alphas, s_chains, s_meta, skirt_center_b, skirt_z_top, skirt_z_bot = build_skirt_simmesh(
+            slug, s_entries, hips_pos_b
+        )
+        s_verts_l = [mw_arm_inv @ p for p in s_verts_w]
+
+    # Plant 55 Hair Bones + 80 Skirt Bones on Armature
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    ebones = arm_obj.data.edit_bones
+
+    hair_bone_defs = []
+    for ci, ch in enumerate(h_chains):
+        parent_eb = ebones[head_bone_actual]
+        for r in range(len(ch) - 1):
+            p0, p1 = h_verts_l[ch[r]], h_verts_l[ch[r + 1]]
+            if (p1 - p0).length < 0.008:
+                p1 = p0 + Vector((0.0, 0.0, -0.02))
+            bname = f"EzHair_{ci:02d}_{r:02d}"
+            eb = ebones.new(bname)
+            eb.head = p0
+            eb.tail = p1
+            eb.use_connect = False
+            eb.use_deform = True
+            eb.parent = parent_eb
+            parent_eb = eb
+            hair_bone_defs.append((bname, h_verts_w[ch[r]], h_verts_w[ch[r + 1]], ci, r))
+
+    skirt_bone_defs = []
+    if has_skirt:
+        for ci, ch in enumerate(s_chains):
+            parent_eb = ebones[hips_bone_actual]
+            for r in range(len(ch) - 1):
+                p0, p1 = s_verts_l[ch[r]], s_verts_l[ch[r + 1]]
+                if (p1 - p0).length < 0.008:
+                    p1 = p0 + Vector((0.0, 0.0, -0.02))
+                bname = f"EzSkirt_{ci:02d}_{r:02d}"
+                eb = ebones.new(bname)
+                eb.head = p0
+                eb.tail = p1
+                eb.use_connect = False
+                eb.use_deform = True
+                eb.parent = parent_eb
+                parent_eb = eb
+                skirt_bone_defs.append((bname, s_verts_w[ch[r]], s_verts_w[ch[r + 1]], ci, r))
+
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.context.view_layer.update()
+
+    # Helper to bind a vertex to nearest 3 Ez bones smoothly
+    def get_vg(obj, name):
+        vg = obj.vertex_groups.get(name)
+        return vg if vg is not None else obj.vertex_groups.new(name=name)
+
+    def bind_to_ez_bones(obj, vi: int, wp: Vector, bone_defs, anchor_name: str, w_free: float, clear_vgs: list[str], keep_non_clear_weight: bool = False):
+        # Preserve original non-clear anchor weight if requested (Hayakawa skirt)
+        non_clear = 0.0
+        if keep_non_clear_weight:
+            cset = set(clear_vgs)
+            vgs_idx = {vg.index: vg.name for vg in obj.vertex_groups}
+            for g in obj.data.vertices[vi].groups:
+                gn = vgs_idx.get(g.group, "")
+                if gn not in cset:
+                    non_clear += g.weight
+        if keep_non_clear_weight and non_clear > 0.001:
+            w_scale = max(0.0, 1.0 - non_clear)
+        else:
+            w_scale = w_free
+
+        if clear_vgs:
+            for gn in clear_vgs:
+                vg = obj.vertex_groups.get(gn)
+                if vg is not None:
+                    vg.remove([vi])
+
+        if not keep_non_clear_weight:
+            # Remove all previous canonical/body weights on this vertex before writing Head/Hips + Ez
+            for vg in obj.vertex_groups:
+                vg.remove([vi])
+            if 1.0 - w_scale > 0.001:
+                get_vg(obj, anchor_name).add([vi], 1.0 - w_scale, "REPLACE")
+        elif non_clear <= 0.001 and (1.0 - w_scale) > 0.001:
+            get_vg(obj, anchor_name).add([vi], 1.0 - w_scale, "REPLACE")
+
+        if w_scale <= 0.001:
+            return
+        dists = [(dist_point_to_segment(wp, a, b), bn) for bn, a, b, _, _ in bone_defs]
+        dists.sort(key=lambda x: x[0])
+        top = dists[:3]
+        raw_ws = [1.0 / ((d + 0.016) ** 2.3) for d, _ in top]
+        s_raw = sum(raw_ws) or 1.0
+        for (_, bn), rw in zip(top, raw_ws):
+            bw = (rw / s_raw) * w_scale
+            if bw > 0.001:
+                get_vg(obj, bn).add([vi], bw, "REPLACE")
+
+    # Re-skin Hair vertices
+    hair_mode = spec["hair_dangling_mode"]
+    hair_reskinned = 0
+    # Pre-cache scalp Z threshold per character
+    hair_min_z = min(wp.z for _, _, wp in hair_entries)
+    for obj, vi, wp in hair_entries:
+        if hair_mode == "pb_hair":
+            vgs_idx = {vg.index: vg.name for vg in obj.vertex_groups}
+            pb_names = [vg.name for vg in obj.vertex_groups if vg.name.startswith("PB_") and "Hair" in vg.name]
+            pb_w = sum(g.weight for g in obj.data.vertices[vi].groups if g.group in vgs_idx and vgs_idx[g.group].startswith("PB_") and "Hair" in vgs_idx[g.group])
+            if pb_w <= 0.02:
+                continue
+            bind_to_ez_bones(obj, vi, wp, hair_bone_defs, head_bone_actual, min(1.0, pb_w), pb_names, keep_non_clear_weight=False)
+            hair_reskinned += 1
+        elif hair_mode == "pigtail_ramp":
+            # Kiana: pigtails + lower side/back hair swing freely; scalp stays locked to Head
+            vgs_idx = {vg.index: vg.name for vg in obj.vertex_groups}
+            dist_x = abs(wp.x - head_pos_b.x)
+            is_tail = dist_x > 0.095
+            hair_vg_w = sum(g.weight for g in obj.data.vertices[vi].groups if "Hair" in vgs_idx.get(g.group, "") and not vgs_idx.get(g.group, "").startswith("EzHair_"))
+            if is_tail:
+                w_free = smoothstep(0.085, 0.145, dist_x)
+            else:
+                drop = head_pos_b.z + 0.06 - wp.z
+                w_free = max(hair_vg_w * 0.85, smoothstep(0.02, 0.18, drop) * 0.92)
+            if w_free <= 0.04:
+                continue
+            bind_to_ez_bones(obj, vi, wp, hair_bone_defs, head_bone_actual, min(1.0, w_free), [], keep_non_clear_weight=False)
+            hair_reskinned += 1
+        else:
+            # pmx_physics: combine PMX sub-bone weight + smooth height drop below crown
+            sub_w = head_sub_map.get((obj.name, vi), 0.0)
+            drop = (head_pos_b.z + 0.04) - wp.z
+            ramp_w = smoothstep(0.01, 0.19, drop)
+            w_free = max(sub_w, ramp_w * (0.95 if wp.y > head_pos_b.y - 0.02 else 0.72))
+            if w_free <= 0.04:
+                continue
+            bind_to_ez_bones(obj, vi, wp, hair_bone_defs, head_bone_actual, min(1.0, w_free), [], keep_non_clear_weight=False)
+            hair_reskinned += 1
+
+    # Re-skin Skirt vertices
+    skirt_reskinned = 0
+    if has_skirt:
+        skirt_mode = spec["skirt_dangling_mode"]
+        for obj, vi, wp in s_entries:
+            if skirt_mode == "vg_skirt":
+                vgs_idx = {vg.index: vg.name for vg in obj.vertex_groups}
+                sk_names = [vg.name for vg in obj.vertex_groups if "Skirt" in vg.name and not vg.name.startswith("EzSkirt_")]
+                sw = sum(g.weight for g in obj.data.vertices[vi].groups if "Skirt" in vgs_idx.get(g.group, ""))
+                if sw <= 0.05:
+                    continue
+                bind_to_ez_bones(obj, vi, wp, skirt_bone_defs, hips_bone_actual, min(1.0, sw), sk_names, keep_non_clear_weight=True)
+                skirt_reskinned += 1
+            else:
+                sub_w = hips_sub_map.get((obj.name, vi), 0.0)
+                t_drop = (skirt_z_top - wp.z) / max(0.05, skirt_z_top - skirt_z_bot)
+                ramp_w = smoothstep(0.02, 0.28, t_drop)
+                w_free = max(sub_w * 0.95, ramp_w)
+                if w_free <= 0.04:
+                    continue
+                bind_to_ez_bones(obj, vi, wp, skirt_bone_defs, hips_bone_actual, min(1.0, w_free), [], keep_non_clear_weight=False)
+                skirt_reskinned += 1
+
+    # Build SimMesh_Hair (& SimMesh_Skirt if applicable)
+    make_simmesh_object("SimMesh_Hair", h_verts_l, h_faces, h_alphas, arm_obj, head_bone_actual)
+    sim_rest_pts_g = [b_to_g_vec(p) for p in h_verts_w]
+    if has_skirt:
+        make_simmesh_object("SimMesh_Skirt", s_verts_l, s_faces, s_alphas, arm_obj, hips_bone_actual)
+        sim_rest_pts_g.extend([b_to_g_vec(p) for p in s_verts_w])
+
+    # Compute Eve-style 14 tight-fitted colliders
+    colliders, shrunk_cnt = build_eve_colliders(slug, spec, mesh_objs, arm_obj, bone_pos, floor_z, sim_rest_pts_g)
+
+    # Export {slug}_ezcloth.glb (only real character meshes + SimMesh_* + Armature, never Icosphere bone shapes)
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    for o in mesh_objs:
+        o.select_set(True)
+    for nm in ("SimMesh_Hair", "SimMesh_Skirt"):
+        so = bpy.data.objects.get(nm)
+        if so is not None:
+            so.select_set(True)
+    bpy.ops.export_scene.gltf(
+        filepath=str(out_glb),
+        export_format="GLB",
+        use_selection=True,
+        export_yup=True,
+        export_apply=False,
+        export_texcoords=True,
+        export_normals=True,
+        export_attributes=True,
+        export_materials="EXPORT",
+        export_skins=True,
+        export_all_influences=False,
+        export_def_bones=False,
+    )
+
+    total_bones = len(hair_bone_defs) + len(skirt_bone_defs)
+    verify_exported_glb(out_glb, total_bones, orig_mat_names, has_skirt)
+
+    # Save metadata JSON
+    parts_meta = {
+        "hair": {
+            "simMeshNode": "SimMesh_Hair",
+            "anchorBone": head_bone_actual,
+            "bonePrefix": "EzHair_",
+            "cols": 11,
+            "rows": 6,
+            "verts": len(h_verts_l),
+            "tris": len(h_faces) * 2,
+            "chains": len(h_chains),
+            "bonesPerChain": 5,
+            "boneCount": len(hair_bone_defs),
+            "reskinnedVerts": hair_reskinned,
+            "meta": h_meta,
+        }
+    }
+    if has_skirt:
+        parts_meta["skirt"] = {
+            "simMeshNode": "SimMesh_Skirt",
+            "anchorBone": hips_bone_actual,
+            "bonePrefix": "EzSkirt_",
+            "cols": 16,
+            "rows": 6,
+            "verts": len(s_verts_l),
+            "tris": len(s_faces) * 2,
+            "chains": len(s_chains),
+            "bonesPerChain": 5,
+            "boneCount": len(skirt_bone_defs),
+            "reskinnedVerts": skirt_reskinned,
+            "closedLoop": True,
+            "centerGodot": b_to_g(skirt_center_b),
+            "meta": s_meta,
+        }
+
+    meta = {
+        "version": 2,
+        "slug": slug,
+        "sourceGlb": f"{slug}.glb",
+        "outputGlb": f"{slug}_ezcloth.glb",
+        "rigMode": spec["mode"],
+        "pmxAlignErrMm": round(pmx_err * 1000.0, 3),
+        "bodyBoneMap": bb_map,
+        "parts": parts_meta,
+        "totalPlantedBones": total_bones,
+        "referenceBonesGodot": {cn: b_to_g(bone_pos[cn]) for cn in CANONICAL_BODY_BONES if cn in bone_pos},
+        "colliders": colliders,
+        "colliderCounts": {
+            "total": len(colliders),
+            "spheres": sum(1 for c in colliders if c["type"] == "sphere"),
+            "boxes": sum(1 for c in colliders if c["type"] == "box"),
+            "tapered": sum(1 for c in colliders if c["type"] == "tapered_capsule"),
+        },
+        "collidersAdjustedForRestClearance": shrunk_cnt,
+        "groundPlane": {"enabled": True, "y": round(float(floor_z), 5)},
+    }
+    out_json.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    print(
+        f"  [{slug}] DONE bytes={out_glb.stat().st_size} "
+        f"hair={len(hair_bone_defs)}b/{hair_reskinned}v "
+        f"skirt={len(skirt_bone_defs)}b/{skirt_reskinned}v "
+        f"total={total_bones}b cols={len(colliders)} (shrunk={shrunk_cnt}) ground_y={floor_z:.4f}"
+    )
+
+
+def main():
+    argv = sys.argv
+    slugs = ["hayakawa", "firefly", "kiana_hof", "kiana", "furina"]
+    if "--" in argv:
+        extra = argv[argv.index("--") + 1 :]
+        for i, tok in enumerate(extra):
+            if tok == "--slugs" and i + 1 < len(extra):
+                slugs = [s.strip() for s in extra[i + 1].split(",") if s.strip()]
+    for slug in slugs:
+        process_character(slug)
+    print("\nALL_EZCLOTH_DONE:", slugs)
+
+
+if __name__ == "__main__":
+    main()

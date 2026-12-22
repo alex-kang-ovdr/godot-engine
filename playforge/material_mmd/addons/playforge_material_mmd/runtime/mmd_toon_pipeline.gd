@@ -35,7 +35,11 @@ func setup(host_viewport: Viewport, source_camera: Camera3D) -> void:
 	_buffer.positional_shadow_atlas_size = 0
 	_buffer.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	if host_viewport is SubViewport:
-		_buffer.size = (host_viewport as SubViewport).size
+		var sv_sz := (host_viewport as SubViewport).size
+		_buffer.size = Vector2i(maxi(2, sv_sz.x), maxi(2, sv_sz.y))
+	elif host_viewport != null:
+		var vr_sz := Vector2i(host_viewport.get_visible_rect().size)
+		_buffer.size = Vector2i(maxi(2, vr_sz.x), maxi(2, vr_sz.y))
 	add_child(_buffer)
 
 	_eye = Camera3D.new()
@@ -153,8 +157,9 @@ func configure(cfg: Dictionary) -> void:
 func sync_camera(source_camera: Camera3D, vp_size: Vector2i) -> void:
 	if _buffer == null or _eye == null or source_camera == null:
 		return
-	if vp_size.x > 0 and vp_size.y > 0 and _buffer.size != vp_size:
-		_buffer.size = vp_size
+	var safe_sz := Vector2i(maxi(2, vp_size.x), maxi(2, vp_size.y))
+	if _buffer.size != safe_sz:
+		_buffer.size = safe_sz
 	if source_camera.is_inside_tree() and _eye.is_inside_tree():
 		_eye.global_transform = source_camera.global_transform
 	else:

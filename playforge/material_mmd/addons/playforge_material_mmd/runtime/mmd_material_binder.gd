@@ -678,10 +678,19 @@ func _sync_outline_state() -> void:
 			_apply_outline_uniforms(om, float(pm.base_width_m), pm.base_color as Vector3, bool(pm.is_face), use_proxy)
 
 
-func _load_external_tex(base_dir: String, rel_path: Variant) -> Texture2D:
+func _load_external_tex(base_dir: String, rel_path: Variant, ext_textures: Dictionary = {}) -> Texture2D:
 	if rel_path == null or str(rel_path).is_empty():
 		return null
-	var full := base_dir.path_join(str(rel_path))
+	var rel_str := str(rel_path).replace("\\", "/")
+	if not ext_textures.is_empty():
+		if ext_textures.has(rel_str) and ext_textures[rel_str] is Texture2D:
+			return ext_textures[rel_str] as Texture2D
+		var base_name := rel_str.get_file()
+		if ext_textures.has(base_name) and ext_textures[base_name] is Texture2D:
+			return ext_textures[base_name] as Texture2D
+	if base_dir.is_empty():
+		return null
+	var full := base_dir.path_join(rel_str)
 	if _tex_cache.has(full):
 		return _tex_cache[full]
 	if not FileAccess.file_exists(full):
@@ -755,7 +764,7 @@ func _auto_classify_role(mat_name: String) -> Dictionary:
 	}
 
 
-func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, defaults: Dictionary, base_dir: String) -> Dictionary:
+func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, defaults: Dictionary, base_dir: String, ext_textures: Dictionary = {}) -> Dictionary:
 	var albedo_tex: Texture2D = null
 	var albedo_color := Color.WHITE
 	if source is BaseMaterial3D:
@@ -799,19 +808,19 @@ func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, 
 		var st := _vec3_from_arr(entry.get("shadow_tint"), default_st)
 		sh_mat.set_shader_parameter("shadow_tint", st)
 
-		var shadow_tex := _load_external_tex(base_dir, entry.get("shadow_tex"))
+		var shadow_tex := _load_external_tex(base_dir, entry.get("shadow_tex"), ext_textures)
 		sh_mat.set_shader_parameter("use_shadow_tex", shadow_tex != null)
 		if shadow_tex != null:
 			sh_mat.set_shader_parameter("shadow_tex", shadow_tex)
 
-		var em_tex := _load_external_tex(base_dir, entry.get("emissive_tex"))
+		var em_tex := _load_external_tex(base_dir, entry.get("emissive_tex"), ext_textures)
 		sh_mat.set_shader_parameter("use_emissive_tex", em_tex != null)
 		if em_tex != null:
 			sh_mat.set_shader_parameter("emissive_tex", em_tex)
 
 		if is_cutout:
 			var sc_val := alpha_scissor if alpha_scissor > 0.0 else 0.5
-			clip_tex = _load_external_tex(base_dir, entry.get("clip_tex"))
+			clip_tex = _load_external_tex(base_dir, entry.get("clip_tex"), ext_textures)
 			sh_mat.set_shader_parameter("use_alpha_scissor", true)
 			sh_mat.set_shader_parameter("use_clip_tex", clip_tex != null)
 			if clip_tex != null:
@@ -819,7 +828,7 @@ func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, 
 			sh_mat.set_shader_parameter("alpha_scissor", sc_val)
 		elif is_alpha:
 			sh_mat.set_shader_parameter("diffuse_alpha", float(entry.get("diffuse_alpha", 1.0)))
-			clip_tex = _load_external_tex(base_dir, entry.get("clip_tex"))
+			clip_tex = _load_external_tex(base_dir, entry.get("clip_tex"), ext_textures)
 			sh_mat.set_shader_parameter("use_clip_tex", clip_tex != null)
 			if clip_tex != null:
 				sh_mat.set_shader_parameter("clip_tex", clip_tex)
@@ -862,7 +871,7 @@ func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, 
 	return {"material": sh_mat, "outline_width_m": outline_w, "outline_color": out_col, "albedo_tex": albedo_tex, "clip_tex": clip_tex}
 
 
-func apply(manifest_override: Dictionary = {}) -> int:
+func apply(manifest_override: Dictionary = {}, ext_textures: Dictionary = {}) -> int:
 	last_error = ""
 	var root := get_node_or_null(target)
 	if root == null:
@@ -915,7 +924,7 @@ func apply(manifest_override: Dictionary = {}) -> int:
 		var instance := mesh_node as MeshInstance3D
 		if not instance.mesh or instance.material_override:
 			continue
-		if instance.name.ends_with("_OutlineProxy") or instance.name.ends_with("_RegionProxy"):
+		if instance.name.ends_with("_OutlineProxy") or instance.name.ends_with("_RegionProxy") or instance.name.begins_with("SimMesh_"):
 			continue
 		var inst_surfs: Array = []
 		for index in instance.mesh.get_surface_count():
@@ -925,7 +934,7 @@ func apply(manifest_override: Dictionary = {}) -> int:
 			var entry := _lookup_entry(by_name, mat_name, surface_name)
 			if entry.is_empty():
 				entry = _auto_classify_role(mat_name if not mat_name.is_empty() else surface_name)
-			var built := _build_material(source, entry, lighting, defaults, base_dir)
+			var built := _build_material(source, entry, lighting, defaults, base_dir, ext_textures)
 			var mat: Material = built.material
 			if mat != source:
 				_set_view(mat)

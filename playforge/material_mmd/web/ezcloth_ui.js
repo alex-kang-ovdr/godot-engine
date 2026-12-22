@@ -50,74 +50,53 @@
   const MAX_CUSTOM_GRAPHS = 5;
   const STORAGE_PREFIX = "mmd_ezcloth_v1:";
 
+  const EZ_HAIR_ROOT_BONES = Array.from({ length: 11 }, (_, i) => ({
+    name: `EzHair_${String(i).padStart(2, "0")}_00`,
+    meta: "hair",
+  }));
+  const EZ_SKIRT_ROOT_BONES = Array.from({ length: 16 }, (_, i) => ({
+    name: `EzSkirt_${String(i).padStart(2, "0")}_00`,
+    meta: "skirt",
+  }));
+
   const CHARACTER_CLOTH_SPECS = {
     furina: {
       label: "Furina (Genshin Official)",
       parts: [
         { id: "all", label: "전체" },
-        { id: "hair", label: "헤어·리본", color: "#6aa9ff" },
-        { id: "coat", label: "외투·망토", color: "#56efda" },
-        { id: "skirt", label: "스커트·프릴", color: "#ffa85b" },
-        { id: "ribbon", label: "리본·장식", color: "#e879f9" },
+        { id: "hair", label: "헤어 (55본)", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트 (80본)", color: "#ffa85b" },
       ],
-      rootBones: [
-        { name: "Hair_Root_L", meta: "hair" },
-        { name: "Hair_Root_R", meta: "hair" },
-        { name: "Coat_Tail_01", meta: "coat" },
-        { name: "Coat_Collar_01", meta: "coat" },
-        { name: "Skirt_F_01", meta: "skirt" },
-        { name: "Skirt_B_01", meta: "skirt" },
-        { name: "Ribbon_Back_01", meta: "ribbon" },
-      ],
+      rootBones: [...EZ_HAIR_ROOT_BONES, ...EZ_SKIRT_ROOT_BONES],
       partOffsets: {
-        hair:   { stiffness: 0.84, bend_stiffness: 0.18, damping: 0.032, local_range_scale: 1.15, wind_scale: 1.05 },
-        coat:   { stiffness: 0.92, bend_stiffness: 0.36, damping: 0.058, local_range_scale: 0.92, wind_scale: 0.85 },
-        skirt:  { stiffness: 0.88, bend_stiffness: 0.24, damping: 0.044, local_range_scale: 1.25, wind_scale: 1.15 },
-        ribbon: { stiffness: 0.76, bend_stiffness: 0.12, damping: 0.022, local_range_scale: 1.45, wind_scale: 1.35 },
+        hair:  { stiffness: 0.85, bend_stiffness: 0.20, damping: 0.036, local_range_scale: 1.15, wind_scale: 1.05 },
+        skirt: { stiffness: 0.88, bend_stiffness: 0.18, damping: 0.032, local_range_scale: 1.30, wind_scale: 1.25 },
       },
     },
     hayakawa: {
       label: "Hayakawa (CiciToon)",
       parts: [
         { id: "all", label: "전체" },
-        { id: "hair", label: "헤어 · MI_Kawa_Hair", color: "#6aa9ff" },
-        { id: "cloth", label: "의상 · MI_Kawa_Cloth", color: "#56efda" },
+        { id: "hair", label: "헤어 (55본)", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트 (80본)", color: "#ffa85b" },
       ],
-      rootBones: [
-        { name: "Hair_Front_01", meta: "hair" },
-        { name: "Hair_Side_L_01", meta: "hair" },
-        { name: "Hair_Side_R_01", meta: "hair" },
-        { name: "Hair_Back_01", meta: "hair" },
-        { name: "Skirt_01", meta: "cloth" },
-        { name: "Ribbon_Chest_01", meta: "cloth" },
-      ],
+      rootBones: [...EZ_HAIR_ROOT_BONES, ...EZ_SKIRT_ROOT_BONES],
       partOffsets: {
-        hair:  { stiffness: 0.85, bend_stiffness: 0.20, damping: 0.034, local_range_scale: 1.12, wind_scale: 1.00 },
-        cloth: { stiffness: 0.93, bend_stiffness: 0.38, damping: 0.060, local_range_scale: 0.88, wind_scale: 0.80 },
+        hair:  { stiffness: 0.85, bend_stiffness: 0.20, damping: 0.036, local_range_scale: 1.15, wind_scale: 1.05 },
+        skirt: { stiffness: 0.88, bend_stiffness: 0.18, damping: 0.032, local_range_scale: 1.30, wind_scale: 1.25 },
       },
     },
     firefly: {
       label: "Firefly (HSR Official)",
       parts: [
         { id: "all", label: "전체" },
-        { id: "hair", label: "헤어", color: "#6aa9ff" },
-        { id: "coat", label: "재킷·숄", color: "#56efda" },
-        { id: "skirt", label: "스커트", color: "#ffa85b" },
-        { id: "ribbon", label: "리본·스카프", color: "#e879f9" },
+        { id: "hair", label: "헤어 (55본)", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트 (80본)", color: "#ffa85b" },
       ],
-      rootBones: [
-        { name: "Hair_Bang_01", meta: "hair" },
-        { name: "Hair_Back_01", meta: "hair" },
-        { name: "Jacket_Hem_L", meta: "coat" },
-        { name: "Jacket_Hem_R", meta: "coat" },
-        { name: "Skirt_Layer_01", meta: "skirt" },
-        { name: "Scarf_Tail_01", meta: "ribbon" },
-      ],
+      rootBones: [...EZ_HAIR_ROOT_BONES, ...EZ_SKIRT_ROOT_BONES],
       partOffsets: {
-        hair:   { stiffness: 0.82, bend_stiffness: 0.16, damping: 0.028, local_range_scale: 1.22, wind_scale: 1.10 },
-        coat:   { stiffness: 0.91, bend_stiffness: 0.34, damping: 0.052, local_range_scale: 0.95, wind_scale: 0.90 },
-        skirt:  { stiffness: 0.86, bend_stiffness: 0.22, damping: 0.040, local_range_scale: 1.30, wind_scale: 1.20 },
-        ribbon: { stiffness: 0.72, bend_stiffness: 0.10, damping: 0.020, local_range_scale: 1.55, wind_scale: 1.40 },
+        hair:  { stiffness: 0.85, bend_stiffness: 0.18, damping: 0.034, local_range_scale: 1.20, wind_scale: 1.10 },
+        skirt: { stiffness: 0.87, bend_stiffness: 0.18, damping: 0.034, local_range_scale: 1.30, wind_scale: 1.25 },
       },
     },
     ellen_campus: {
@@ -147,24 +126,13 @@
       label: "Kiana HoF (HI3 Official)",
       parts: [
         { id: "all", label: "전체" },
-        { id: "hair", label: "포니테일·헤어", color: "#6aa9ff" },
-        { id: "cape", label: "망토·스카프", color: "#56efda" },
-        { id: "skirt", label: "전투 스커트", color: "#ffa85b" },
-        { id: "ribbon", label: "리본·스트랩", color: "#e879f9" },
+        { id: "hair", label: "헤어·포니테일 (55본)", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트 (80본)", color: "#ffa85b" },
       ],
-      rootBones: [
-        { name: "Ponytail_01", meta: "hair" },
-        { name: "Hair_Side_01", meta: "hair" },
-        { name: "Cape_Main_01", meta: "cape" },
-        { name: "Cape_Wing_L", meta: "cape" },
-        { name: "Skirt_Armor_01", meta: "skirt" },
-        { name: "Strap_Back_01", meta: "ribbon" },
-      ],
+      rootBones: [...EZ_HAIR_ROOT_BONES, ...EZ_SKIRT_ROOT_BONES],
       partOffsets: {
-        hair:   { stiffness: 0.80, bend_stiffness: 0.14, damping: 0.025, local_range_scale: 1.35, wind_scale: 1.25 },
-        cape:   { stiffness: 0.78, bend_stiffness: 0.16, damping: 0.030, local_range_scale: 1.50, wind_scale: 1.40 },
-        skirt:  { stiffness: 0.92, bend_stiffness: 0.36, damping: 0.055, local_range_scale: 0.95, wind_scale: 0.85 },
-        ribbon: { stiffness: 0.74, bend_stiffness: 0.11, damping: 0.022, local_range_scale: 1.42, wind_scale: 1.30 },
+        hair:  { stiffness: 0.82, bend_stiffness: 0.16, damping: 0.030, local_range_scale: 1.32, wind_scale: 1.20 },
+        skirt: { stiffness: 0.90, bend_stiffness: 0.24, damping: 0.042, local_range_scale: 1.22, wind_scale: 1.10 },
       },
     },
     bronya: {
@@ -194,20 +162,11 @@
       label: "Kiana Swimsuit (HI3 Fixed)",
       parts: [
         { id: "all", label: "전체" },
-        { id: "hair", label: "헤어", color: "#6aa9ff" },
-        { id: "swimsuit", label: "수영복", color: "#56efda" },
-        { id: "acc", label: "헤어 장식", color: "#ffa85b" },
+        { id: "hair", label: "트윈테일 헤어 (55본)", color: "#6aa9ff" },
       ],
-      rootBones: [
-        { name: "Hair_Tail_L", meta: "hair" },
-        { name: "Hair_Tail_R", meta: "hair" },
-        { name: "Swimsuit_Ribbon_01", meta: "swimsuit" },
-        { name: "HairAcc_01", meta: "acc" },
-      ],
+      rootBones: [...EZ_HAIR_ROOT_BONES],
       partOffsets: {
-        hair:     { stiffness: 0.83, bend_stiffness: 0.18, damping: 0.030, local_range_scale: 1.25, wind_scale: 1.10 },
-        swimsuit: { stiffness: 0.95, bend_stiffness: 0.52, damping: 0.088, local_range_scale: 0.60, wind_scale: 0.45 },
-        acc:      { stiffness: 0.88, bend_stiffness: 0.34, damping: 0.048, local_range_scale: 0.92, wind_scale: 0.85 },
+        hair: { stiffness: 0.84, bend_stiffness: 0.18, damping: 0.034, local_range_scale: 1.22, wind_scale: 1.12 },
       },
     },
     mei: {
@@ -397,6 +356,109 @@
   let lastParamAnchorKey = null;
   let isBatchSyncingParams = false;
   let suppressNextToggleClickUntil = 0;
+
+  // Shared Godot-only runtime simulation controls (never sent to Blender)
+  const simLive = {
+    motionMode: "idle_breeze",
+    debugSimMesh: false,
+    debugBones: false,
+    debugColliders: false,
+    windStrength: 0.55,
+    windAzDeg: 25,
+    gravityScale: 1.0,
+  };
+  let onChangeCallback = null;
+  let notifyTimer = null;
+
+  function buildSimConfig() {
+    const p = curProfile();
+    const partsOut = {};
+    for (const pid of realPartIds()) {
+      const ps = p.parts[pid];
+      if (!ps) continue;
+      partsOut[pid] = {
+        enabled: Boolean(ps.enabled),
+        params: { ...ps.params },
+        alphaCurve: ps.alphaCurve,
+        rootBones: Array.isArray(ps.rootBones) ? ps.rootBones.slice() : [],
+      };
+    }
+    return {
+      slug: p.slug,
+      ezEnabled: Boolean(p.ezEnabled),
+      enabled: Boolean(p.ezEnabled),
+      motionMode: simLive.motionMode,
+      debugSimMesh: Boolean(simLive.debugSimMesh),
+      debugBones: Boolean(simLive.debugBones),
+      debugColliders: Boolean(simLive.debugColliders),
+      gravityScale: Number(simLive.gravityScale),
+      wind: {
+        strength: Number(simLive.windStrength),
+        azimuth_deg: Number(simLive.windAzDeg),
+      },
+      globalParams: { ...p.globalParams },
+      parts: partsOut,
+    };
+  }
+
+  function notifyChange(reason = "param", immediate = false) {
+    if (typeof onChangeCallback !== "function") return;
+    if (notifyTimer) { clearTimeout(notifyTimer); notifyTimer = null; }
+    if (immediate) {
+      onChangeCallback(buildSimConfig(), reason);
+    } else {
+      notifyTimer = setTimeout(() => {
+        notifyTimer = null;
+        onChangeCallback(buildSimConfig(), reason);
+      }, 40);
+    }
+  }
+
+  function syncSimLiveBar() {
+    document.querySelectorAll("#ez-motion-tabs button[data-ez-motion]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.ezMotion === simLive.motionMode);
+    });
+    const cs = document.getElementById("chk-ez-dbg-simmesh");
+    const cb = document.getElementById("chk-ez-dbg-bones");
+    const cc = document.getElementById("chk-ez-dbg-colliders");
+    if (cs) cs.checked = Boolean(simLive.debugSimMesh);
+    if (cb) cb.checked = Boolean(simLive.debugBones);
+    if (cc) cc.checked = Boolean(simLive.debugColliders);
+    const rw = document.getElementById("rng-ez-wind");
+    const ow = document.getElementById("out-ez-wind");
+    if (rw) rw.value = String(simLive.windStrength);
+    if (ow) ow.textContent = Number(simLive.windStrength).toFixed(2);
+    const ra = document.getElementById("rng-ez-wind-az");
+    const oa = document.getElementById("out-ez-wind-az");
+    if (ra) ra.value = String(simLive.windAzDeg);
+    if (oa) oa.textContent = `${Math.round(simLive.windAzDeg)}°`;
+    const rg = document.getElementById("rng-ez-grav");
+    const og = document.getElementById("out-ez-grav");
+    if (rg) rg.value = String(simLive.gravityScale);
+    if (og) og.textContent = `${Number(simLive.gravityScale).toFixed(2)}×`;
+  }
+
+  function updateRuntimeBadge(stats) {
+    const el = document.getElementById("ez-sim-runtime-badge");
+    if (!el) return;
+    if (!stats || !stats.active) {
+      el.classList.remove("is-active");
+      el.textContent = stats && stats.slug ? `미장착 (${stats.slug})` : "대기 (Godot 전용)";
+      return;
+    }
+    el.classList.add("is-active");
+    const hb = Number(stats.hairBones || 0);
+    const sb = Number(stats.skirtBones || 0);
+    const tb = Number(stats.totalBones || (hb + sb));
+    const ct = Number(stats.collidersTotal || 0);
+    const boxes = Number(stats.colliderBoxes || 0);
+    const sphs = Number(stats.colliderSpheres || 0);
+    const taps = Number(stats.colliderTapered || 0);
+    const gp = stats.groundPlane ? "+지면" : "";
+    const ms = Number.isFinite(Number(stats.lastSolveUs)) ? ` · ${(Number(stats.lastSolveUs) / 1000).toFixed(2)}ms` : "";
+    const partTxt = sb > 0 ? `H${hb}+S${sb}` : `H${hb}`;
+    el.textContent = `활성 ${tb}본(${partTxt}) · 충돌체 ${ct}(${sphs}구·${boxes}박스·${taps}테이퍼드${gp})${ms}`;
+  }
 
   function curProfile() {
     if (!profiles.has(activeSlug)) {
@@ -799,6 +861,7 @@
       if (ctrl?.setVal) ctrl.setVal(val);
       setStatus("변경됨 (Godot 전용)");
       if (mode === "direct") propagateBatchNumericEdit(key, val, mode, ctrl);
+      notifyChange("param");
       return;
     }
     const targets = getTargetParts();
@@ -817,6 +880,7 @@
       if (ctrl?.setVal) ctrl.setVal(val);
       setStatus("변경됨 (Godot 전용)");
       if (mode === "direct") propagateBatchNumericEdit(key, val, mode, ctrl);
+      notifyChange("param");
       return;
     }
     if (!multiDragBase || multiDragBase.key !== key) captureDragBase(key, ctrl);
@@ -2075,6 +2139,7 @@
 
   function syncAll() {
     syncToolbarUi();
+    syncSimLiveBar();
     renderPartBar();
     renderRootBones();
     syncSliders();
@@ -2167,21 +2232,29 @@
     const p = curProfile();
     p.activePreset = name;
     const { wind_strength, gravity_scale, ...clothPatch } = preset;
+    if (Number.isFinite(Number(wind_strength))) simLive.windStrength = Number(wind_strength);
+    if (Number.isFinite(Number(gravity_scale))) simLive.gravityScale = Number(gravity_scale);
     for (const pid of getTargetParts()) {
       if (p.parts[pid]) Object.assign(p.parts[pid].params, clothPatch);
     }
     setStatus(`프리셋: ${name}`);
     syncAll();
+    notifyChange("preset", true);
     return true;
   }
 
   function resetAll() {
     const prev = curProfile();
     profiles.set(activeSlug, createCharacterProfile(prev.slug, prev.displayName));
+    simLive.motionMode = "idle_breeze";
+    simLive.windStrength = 0.55;
+    simLive.windAzDeg = 25;
+    simLive.gravityScale = 1.0;
     clearSelectedParams();
     try { localStorage.removeItem(STORAGE_PREFIX + activeSlug); } catch {}
     setStatus("기본값 리셋 (Godot 전용)");
     syncAll();
+    notifyChange("reset", true);
   }
 
   function resetSelectedParts() {
@@ -2194,6 +2267,7 @@
     clearSelectedParams();
     setStatus("부위 리셋 (Godot 전용)");
     syncAll();
+    notifyChange("reset", true);
   }
 
   // Toolbar bindings + tooltips
@@ -2202,9 +2276,44 @@
     if (PRESET_TOOLTIPS[name]) attachTooltip(btn, `프리셋: ${name}`, PRESET_TOOLTIPS[name]);
     btn.addEventListener("click", () => applyPreset(name));
   });
+  document.querySelectorAll("#ez-motion-tabs button[data-ez-motion]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      simLive.motionMode = btn.dataset.ezMotion || "idle_breeze";
+      syncSimLiveBar();
+      notifyChange("motion", true);
+    });
+  });
+  document.getElementById("chk-ez-dbg-simmesh")?.addEventListener("change", (ev) => {
+    simLive.debugSimMesh = Boolean(ev.target.checked);
+    notifyChange("debug", true);
+  });
+  document.getElementById("chk-ez-dbg-bones")?.addEventListener("change", (ev) => {
+    simLive.debugBones = Boolean(ev.target.checked);
+    notifyChange("debug", true);
+  });
+  document.getElementById("chk-ez-dbg-colliders")?.addEventListener("change", (ev) => {
+    simLive.debugColliders = Boolean(ev.target.checked);
+    notifyChange("debug", true);
+  });
+  document.getElementById("rng-ez-wind")?.addEventListener("input", (ev) => {
+    simLive.windStrength = Number(ev.target.value);
+    syncSimLiveBar();
+    notifyChange("wind");
+  });
+  document.getElementById("rng-ez-wind-az")?.addEventListener("input", (ev) => {
+    simLive.windAzDeg = Number(ev.target.value);
+    syncSimLiveBar();
+    notifyChange("wind");
+  });
+  document.getElementById("rng-ez-grav")?.addEventListener("input", (ev) => {
+    simLive.gravityScale = Number(ev.target.value);
+    syncSimLiveBar();
+    notifyChange("gravity");
+  });
   document.getElementById("chk-ez-enabled")?.addEventListener("change", (ev) => {
     curProfile().ezEnabled = Boolean(ev.target.checked);
     setStatus(ev.target.checked ? "EzCloth ON (Godot 전용)" : "EzCloth OFF");
+    notifyChange("enabled", true);
   });
   document.getElementById("btn-reset-cloth")?.addEventListener("click", resetSelectedParts);
   document.getElementById("btn-cloth-save")?.addEventListener("click", saveProfileToStorage);
@@ -2217,6 +2326,7 @@
     }
     setStatus(enabled ? "부위 활성 (Godot 전용)" : "부위 비활성");
     renderPartBar();
+    notifyChange("part_enabled", true);
   });
   document.getElementById("btn-reset-part")?.addEventListener("click", resetSelectedParts);
 
@@ -2685,6 +2795,11 @@
       };
     },
     applyPreset,
+    setOnChange(fn) {
+      onChangeCallback = typeof fn === "function" ? fn : null;
+    },
+    getSimConfig: buildSimConfig,
+    setRuntimeStats: updateRuntimeBadge,
     openIconCatalog: () => iconCatalogApi?.open(),
     closeIconCatalog: () => iconCatalogApi?.close(),
   };

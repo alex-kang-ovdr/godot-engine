@@ -215,75 +215,6 @@
     }
   }
 
-  function setupReference() {
-    const dialog = $("#ref-view");
-    const picker = $("#ref-picker");
-    let selected = "titan";
-    const select = (key) => {
-      selected = key;
-      const item = restored[key];
-      const g = GUIDE_PRESETS[key].guide;
-      for (const b of picker.children) b.setAttribute("aria-pressed", String(b.dataset.key === key));
-      $("#ref-name").textContent = item.label;
-      $("#ref-id").textContent = item.id;
-      $("#ref-tip").textContent = item.detail;
-      $("#ref-check").textContent = "두 엔진 RGB 평균 절대 오차 " + item.error + " / 255 · Godot 잉크 변화 " + item.ink + " px";
-      $("#ref-source").textContent = g.dfInk
-        ? "몸 재질 · DF 근거리 " + item.near.toFixed(2) + " / 원거리 " + item.far.toFixed(2) + " / 경도 " + (item.hardness?.toFixed(2) ?? "미지정")
-        : "몸 재질 · Cloth Roughness 0.75 / Silk Fresnel 0.40 · DF 맵 없음";
-      $("#ref-target").textContent = g.dfInk
-        ? "페이지 · 2단 셀 / DF 임계값 " + g.dfNear.toFixed(2) + " → " + g.dfFar.toFixed(2)
-        : "페이지 · 2단 셀 / DF 꺼짐 · 천의 반사값은 이식하지 않음";
-      for (const img of dialog.querySelectorAll("img")) {
-        const url = "shots/study/" + key + "-" + img.dataset.engine + ".png";
-        img.alt = item.label + " · " + img.dataset.engine;
-        img.src = url;
-        img.parentElement.href = url;
-      }
-    };
-    for (const [key, item] of Object.entries(restored)) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.dataset.key = key;
-      b.textContent = item.label;
-      b.onclick = () => select(key);
-      picker.append(b);
-    }
-    for (const b of document.querySelectorAll("[data-gpreset]")) {
-      if (restored[b.dataset.gpreset]) {
-        b.title = restored[b.dataset.gpreset].id + " · 몸 재질 기반 2단 셀 근사";
-        b.addEventListener("click", () => { selected = b.dataset.gpreset; });
-      }
-    }
-    for (const button of document.querySelectorAll("[data-open-ref]")) {
-      button.onclick = () => {
-        select(selected);
-        const ab = state.compareMode === "ab";
-        for (const b of dialog.querySelectorAll("[data-ref-apply]")) {
-          b.hidden = ab ? b.dataset.refApply === "single" : b.dataset.refApply !== "single";
-        }
-        dialog.showModal();
-        dialog.scrollTop = 0;
-      };
-    }
-    for (const b of dialog.querySelectorAll("[data-ref-apply]")) {
-      b.onclick = () => {
-        const target = b.dataset.refApply;
-        const row = target === "single" ? $("#guide-preset-tabs") : document.querySelector('[data-ab-preset-slot="' + target + '"]');
-        dialog.close();
-        $("#ltab-btn-guide").click();
-        row.querySelector('[data-gpreset="' + selected + '"]').click();
-      };
-    }
-    $("#ref-close").onclick = () => dialog.close();
-    const initial = new URLSearchParams(location.search).get("study");
-    if (Object.hasOwn(restored, initial)) {
-      selected = initial;
-      $("[data-open-ref]").click();
-    }
-  }
-
-
   function defaultLiveOpts() {
     return {
       style: 0,
@@ -343,6 +274,17 @@
     liveRenderOn: false,
     blenderLiveAvailable: false,
     blenderLiveOn: false,
+    godotWebOn: false,
+    godotWebReady: false,
+    godotWebAssetsAvailable: false,
+    godotWebModelInfo: null,
+    godotWebLoadedSlug: "",
+    godotWebLocalGlbName: "",
+    godotWebLimitsOpen: false,
+    godotWebFallbackReason: "",
+    webSnapPending: new Map(),
+    webSnapSeq: 0,
+    ezClothPcActive: false,
     liveOpts: defaultLiveOpts(),
     guideOpts: defaultGuideOpts(),
     guidePreset: "",
@@ -389,10 +331,6 @@
       }
     })(),
     lowerTab: "common",
-    faceRegionsData: null,
-    frDir: "all",
-    frMode: "trio",
-    frSplitPct: 50,
     zoom: 1.0,
     panX: 0,
     panY: 0,
@@ -415,34 +353,20 @@
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+  const EZCLOTH_SLUGS = new Set(["hayakawa", "firefly", "kiana_hof", "kiana", "furina"]);
+
   function effectiveCombo() {
-    if (state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.pair === "fr_asis_tobe" || state.viewMode === "albedo") {
+    if (state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.viewMode === "albedo") {
       return "k1_s1";
     }
     return `k${state.keyOn ? 1 : 0}_s${state.skyOn ? 1 : 0}`;
   }
 
   function effectivePipeline() {
-    if (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.pair === "fr_asis_tobe" || state.viewMode === "albedo") {
+    if (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.viewMode === "albedo") {
       return "raw";
     }
     return state.pipeline;
-  }
-
-  function activeFrDir() {
-    if (state.frDir && state.frDir !== "all") return state.frDir;
-    return state.view === "back" ? "back" : "front";
-  }
-
-  function frDirLabel(dirKey) {
-    const found = (state.faceRegionsData?.directions || []).find((d) => d.key === dirKey);
-    if (found) return found.label;
-    return ({ front: "정면 (0°)", side_a: "측면 A (+X)", side_b: "측면 B (-X)", back: "후면 (+Y)" })[dirKey] || dirKey;
-  }
-
-  function frShotUrl(slug, dirKey, layer) {
-    return state.faceRegionsData?.characters?.[slug]?.directions?.[dirKey]?.[layer]
-      || `shots/face_regions/${slug}_${dirKey}_${layer}.webp`;
   }
 
   function anyLiveOn() {
@@ -714,6 +638,23 @@
       t: String(Date.now()),
     });
     appendSharedParams(p, o, g);
+    // EzCloth is STRICTLY Godot-only (never appended to buildBlenderRenderUrl!)
+    if (state.ezClothPcActive && EZCLOTH_SLUGS.has(state.slug) && window.EzClothUI?.getSimConfig) {
+      const ez = window.EzClothUI.getSimConfig();
+      if (ez && ez.enabled !== false) {
+        p.set("ez_on", "1");
+        p.set("ez_motion", String(ez.motionMode || "idle_breeze"));
+        p.set("ez_time", "0.75");
+        p.set("ez_sim_mesh", ez.debugSimMesh ? "1" : "0");
+        p.set("ez_bones", ez.debugBones ? "1" : "0");
+        p.set("ez_colliders", ez.debugColliders ? "1" : "0");
+        p.set("ez_wind", String(ez.wind?.strength ?? 0.55));
+        p.set("ez_wind_az", String(ez.wind?.azimuth_deg ?? 25));
+        p.set("ez_grav", String(ez.gravityScale ?? 1.0));
+        if (ez.globalParams?.radius_scale != null) p.set("ez_rscale", String(ez.globalParams.radius_scale));
+        p.set("ez_json", JSON.stringify(ez));
+      }
+    }
     return `api/godot/render?${p.toString()}`;
   }
 
@@ -749,7 +690,42 @@
     const bBadge = $("#blender-render-status");
     const gBtn = $("#toggle-live-render");
     const bBtn = $("#toggle-blender-live");
+    const webBtn = $("#toggle-godot-web");
+    const webOn = state.godotWebOn;
 
+    const isWebAb = webOn && state.compareMode === "ab";
+    document.body.classList.toggle("is-godot-web", webOn);
+    document.body.classList.toggle("is-web-ab", isWebAb);
+    if (webBtn) {
+      webBtn.classList.toggle("is-active", webOn);
+      webBtn.setAttribute("aria-pressed", webOn ? "true" : "false");
+      const wLbl = webBtn.querySelector(".wrt-label");
+      if (wLbl) wLbl.textContent = webOn ? "고도 웹 렌더링 끄기" : "고도 웹 렌더링 켜기";
+    }
+    const vpDock = $("#vp-bottom-dock");
+    if (vpDock) vpDock.hidden = false;
+    const cmpModeToggle = $("#vp-compare-mode-toggle");
+    if (cmpModeToggle) cmpModeToggle.hidden = false;
+    const ezWebPill = $("#ez-web-note-pill");
+    if (ezWebPill) ezWebPill.hidden = !webOn;
+    const engTabBtn = $("#ltab-btn-engines");
+    if (engTabBtn) engTabBtn.textContent = webOn ? "엔진 전용 (GD Web)" : "엔진 전용 (BL/GD)";
+    const gdTag = $("#godot-engine-tag");
+    if (gdTag) gdTag.textContent = webOn ? "Godot 4.7.2 · WebGL2 (Compatibility)" : "Godot 4.7.2 · Vulkan Forward+ 전용";
+    const srvPill = $("#server-mode-pill");
+    if (srvPill) {
+      srvPill.textContent = webOn
+        ? (isWebAb ? "WebGL2 A/B · Godot 4.7.2" : "WebGL2 · Godot 4.7.2")
+        : ((state.godotLiveAvailable && state.blenderLiveAvailable)
+          ? "Live Dual · Blender + Godot"
+          : state.godotLiveAvailable
+            ? "Live Vulkan · Godot 4.7.2"
+            : state.blenderLiveAvailable
+              ? "Live EEVEE · Blender 4.3"
+              : (state.liveMode ? "Live PNG · 127.0.0.1" : "Static WebP · /Experiments/"));
+    }
+
+    const canAb = state.godotLiveAvailable || webOn;
     const isAb = state.compareMode === "ab";
     const engCommon = $("#engine-common-card");
     const abCommon = $("#ab-common-card");
@@ -760,20 +736,20 @@
     if (engCommon) engCommon.hidden = isAb;
     if (abCommon) abCommon.hidden = !isAb;
     if (enginePanel) enginePanel.hidden = isAb;
-    if (abEngines) abEngines.hidden = !isAb || !state.godotLiveAvailable;
+    if (abEngines) abEngines.hidden = !isAb || !canAb;
     if (sharedBar) sharedBar.hidden = false;
     const guidePanel = $("#cartoon-guide-panel");
     if (guidePanel) guidePanel.hidden = isAb;
-    if (abGuide) abGuide.hidden = !isAb || !state.godotLiveAvailable;
+    if (abGuide) abGuide.hidden = !isAb || !canAb;
     const topGizmos = $("#vp-top-gizmos");
-    if (topGizmos) topGizmos.hidden = !anyAvail;
-    if (board) board.classList.toggle("single-col", !anyAvail);
-    if (gSection) gSection.hidden = anyAvail && !state.godotLiveAvailable;
-    if (bSection) bSection.hidden = anyAvail && !state.blenderLiveAvailable;
-    if (gBadge) gBadge.hidden = !state.godotLiveAvailable;
-    if (bBadge) bBadge.hidden = !state.blenderLiveAvailable;
-    if (gBtn) gBtn.hidden = !state.godotLiveAvailable;
-    if (bBtn) bBtn.hidden = !state.blenderLiveAvailable;
+    if (topGizmos) topGizmos.hidden = !webOn && !anyAvail;
+    if (board) board.classList.toggle("single-col", !webOn && !anyAvail);
+    if (gSection) gSection.hidden = !webOn && anyAvail && !state.godotLiveAvailable;
+    if (bSection) bSection.hidden = webOn || (anyAvail && !state.blenderLiveAvailable);
+    if (gBadge) gBadge.hidden = webOn || !state.godotLiveAvailable;
+    if (bBadge) bBadge.hidden = webOn || !state.blenderLiveAvailable;
+    if (gBtn) gBtn.hidden = webOn || !state.godotLiveAvailable;
+    if (bBtn) bBtn.hidden = webOn || !state.blenderLiveAvailable;
 
     const o = state.liveOpts;
     const bo = state.blenderOpts;
@@ -1249,8 +1225,43 @@
     }
   }
 
+  function requestWebAbSnapshot(slotKey, modeOverride) {
+    ensureAbSlots();
+    if (!state.godotWebOn || !state.godotWebReady) {
+      return Promise.reject(new Error("WebGL2 준비 대기 중"));
+    }
+    const reqId = `snap_${++state.webSnapSeq}_${slotKey}`;
+    const params = buildGodotWebParamsForSlot(slotKey, modeOverride);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        state.webSnapPending.delete(reqId);
+        reject(new Error("WebGL2 스냅샷 타임아웃"));
+      }, 15000);
+      state.webSnapPending.set(reqId, { resolve, reject, timer });
+      postToGodotWeb({ type: "render_snapshot", reqId, params, useOrbit: false });
+    });
+  }
+
+  async function fetchAbBlob(slotKey, modeOverride) {
+    if (state.godotWebOn) {
+      return requestWebAbSnapshot(slotKey, modeOverride);
+    }
+    const t0 = performance.now();
+    const res = await fetch(buildAbRenderUrl(slotKey, modeOverride), { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const xMs = Number(res.headers.get("X-Render-Ms"));
+    const blob = await res.blob();
+    const renderMs = Number.isFinite(xMs) && xMs > 0 ? xMs : Math.round(performance.now() - t0);
+    return { blob, renderMs };
+  }
+
   async function requestLiveAbRender({ a = false, b = false } = {}) {
-    if (state.compareMode !== "ab" || !state.godotLiveAvailable) return;
+    if (state.compareMode !== "ab") return;
+    if (state.godotWebOn) {
+      if (!state.godotWebReady) return;
+    } else if (!state.godotLiveAvailable) {
+      return;
+    }
     ensureAbSlots();
     if (a) state.abDirtyA = true;
     if (b) state.abDirtyB = true;
@@ -1277,12 +1288,8 @@
               for (const m of VIEW_MODES) {
                 if (state.compareMode !== "ab" || token !== state.abRenderToken) break;
                 if (slotKey === "a" ? state.abDirtyA : state.abDirtyB) break;
-                const t0 = performance.now();
-                const res = await fetch(buildAbRenderUrl(slotKey, m), { cache: "no-store" });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                const xMs = Number(res.headers.get("X-Render-Ms"));
-                const blob = await res.blob();
-                lastMs = Number.isFinite(xMs) && xMs > 0 ? xMs : Math.round(performance.now() - t0);
+                const { blob, renderMs } = await fetchAbBlob(slotKey, m);
+                lastMs = renderMs;
                 const blobUrl = URL.createObjectURL(blob);
                 if (state.compareMode !== "ab" || token !== state.abRenderToken) {
                   revokeBlobUrl(blobUrl);
@@ -1307,12 +1314,7 @@
               if (slotKey === "a") state.abLastMsA = lastMs;
               else state.abLastMsB = lastMs;
             } else {
-              const t0 = performance.now();
-              const res = await fetch(buildAbRenderUrl(slotKey, state.viewMode), { cache: "no-store" });
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-              const xMs = Number(res.headers.get("X-Render-Ms"));
-              const blob = await res.blob();
-              const renderMs = Number.isFinite(xMs) && xMs > 0 ? xMs : Math.round(performance.now() - t0);
+              const { blob, renderMs } = await fetchAbBlob(slotKey, state.viewMode);
               const blobUrl = URL.createObjectURL(blob);
               if (state.compareMode !== "ab" || token !== state.abRenderToken) {
                 revokeBlobUrl(blobUrl);
@@ -1341,9 +1343,10 @@
             const lbl = abLabelText(slotKey);
             labelEls.forEach((el) => { el.textContent = lbl; });
             const ms = slotKey === "a" ? state.abLastMsA : state.abLastMsB;
+            const tag = state.godotWebOn ? "WebGL2" : "GD";
             metaIds.forEach((id) => {
               const el = $(id);
-              if (el) el.textContent = `GD · ${ms ?? 0}ms`;
+              if (el) el.textContent = `${tag} · ${ms ?? 0}ms`;
             });
           } catch (err) {
             metaIds.forEach((id) => {
@@ -1377,10 +1380,6 @@
   }
 
   function pairSides() {
-    if (state.pair === "fr_asis_tobe") {
-      const dl = frDirLabel(activeFrDir());
-      return ["fr_asis", "fr_tobe", `Godot AS-IS · ${dl}`, `Godot TO-BE (10구역) · ${dl}`];
-    }
     if (state.pair === "b_before") return ["blender", "godot_before", "Blender 4.3", "Godot Before (Pass 1)"];
     if (state.pair === "bef_after") return ["godot_before", "godot_after", "Godot Before (Pass 1)", "Godot After (Pass 3)"];
     if (state.pair === "after_face") return ["godot_after", "godot_face_toon", "Godot Parity (OFF)", "Godot Face+ (Runtime Toon)"];
@@ -1491,8 +1490,8 @@
     $("#combo-badge").textContent = combo;
 
     const lightsLocked = anyLiveOn()
-      ? (state.viewMode === "albedo" || state.pair === "fr_asis_tobe")
-      : (state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.pair === "fr_asis_tobe" || state.viewMode === "albedo");
+      ? (state.viewMode === "albedo")
+      : (state.pipeline === "agx" || state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.viewMode === "albedo");
     const kBtn = $("#toggle-key");
     const sBtn = $("#toggle-sky");
     kBtn.disabled = lightsLocked;
@@ -1501,12 +1500,19 @@
     sBtn.classList.toggle("active", lightsLocked ? true : state.skyOn);
 
     const isAb = state.compareMode === "ab";
+    const canAb = state.godotLiveAvailable || state.godotWebOn;
     $("#vp-compare-mode-toggle")?.querySelectorAll("button").forEach((b) => {
-      b.disabled = b.dataset.vpMode === "ab" && !state.godotLiveAvailable;
-      b.classList.toggle("active", b.dataset.vpMode === state.compareMode);
+      const vm = b.dataset.vpMode;
+      b.disabled = vm === "ab" && !canAb;
+      if (state.godotWebOn) {
+        b.hidden = vm === "engine";
+      } else {
+        b.hidden = vm === "web3d";
+      }
+      b.classList.toggle("active", vm === state.compareMode);
     });
     $("#pipeline-tabs").querySelectorAll("button").forEach((b) => {
-      const dis = state.pair === "fr_asis_tobe" || (!anyLiveOn() && (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face"));
+      const dis = !anyLiveOn() && (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face");
       b.disabled = dis && b.dataset.pipeline === "agx";
       b.classList.toggle("active", b.dataset.pipeline === (anyLiveOn() ? rightPipeline() : effectivePipeline()));
     });
@@ -1784,11 +1790,239 @@
     refreshAll();
   }
 
+  function buildGodotWebParamsForSlot(slotKey = null, modeOverride = null) {
+    const slot = slotKey ? (ensureAbSlots(), state.ab[slotKey]) : null;
+    const o = slot ? slot.liveOpts : state.liveOpts;
+    const g = slot ? slot.guideOpts : state.guideOpts;
+    const m = modeOverride || state.viewMode;
+    const keyFlag = slot ? slot.keyOn : state.keyOn;
+    const skyFlag = slot ? slot.skyOn : state.skyOn;
+    const pipe = slot ? slot.pipeline : state.pipeline;
+    const keyOn = m === "albedo" ? true : keyFlag;
+    const skyOn = m === "albedo" ? true : skyFlag;
+    const agxOn = m === "albedo" ? false : pipe === "agx";
+    const p = new URLSearchParams({
+      slug: state.slug,
+      view: state.view,
+      mode: m,
+      key: keyOn ? "1" : "0",
+      sky: skyOn ? "1" : "0",
+      agx: agxOn ? "1" : "0",
+      style: String(o.style),
+      preset: String(o.preset),
+      fmt: state.liveOpts.fmt,
+      q: "0.92",
+    });
+    appendSharedParams(p, o, g);
+    return Object.fromEntries(p.entries());
+  }
+
+  function buildGodotWebParams() {
+    return buildGodotWebParamsForSlot(null, null);
+  }
+
+  function postToGodotWeb(msg) {
+    const iframe = $("#godot-web-frame");
+    if (!iframe || !iframe.contentWindow) return;
+    iframe.contentWindow.postMessage({ target: "godot-web", ...msg }, "*");
+  }
+
+  function godotWebStatusText() {
+    if (!state.godotWebReady) return "WebGL2 초기화 중…";
+    const info = state.godotWebModelInfo;
+    if (info?.modelSource === "local_server_ezcloth_glb") {
+      return `${info.displayName || info.slug} (EzCloth GLB) · WebGL2`;
+    }
+    if (info?.modelSource === "local_server_glb") {
+      return `${info.displayName || info.slug} (GLB) · WebGL2`;
+    }
+    if (info?.modelSource === "user_local_glb") {
+      return `${state.godotWebLocalGlbName || info.displayName || "로컬 GLB"} · WebGL2`;
+    }
+    if (state.godotWebFallbackReason === "assets_unavailable") {
+      return "내장 데모 헤드 (GLB 미포함 정적 호스트) · WebGL2";
+    }
+    return "내장 데모 헤드 · WebGL2";
+  }
+
+  function syncGodotWebDock() {
+    const stEl = $("#godot-web-status");
+    if (stEl) {
+      stEl.textContent = godotWebStatusText();
+      stEl.classList.toggle("is-warn", !state.godotWebReady || (state.godotWebModelInfo?.modelSource === "procedural" && state.godotWebFallbackReason === "assets_unavailable"));
+    }
+    const pop = $("#godot-web-limits-popover");
+    if (pop) pop.hidden = !state.godotWebLimitsOpen;
+    const limBtn = $("#godot-web-limits-btn");
+    if (limBtn) {
+      limBtn.classList.toggle("is-active", state.godotWebLimitsOpen);
+      limBtn.setAttribute("aria-expanded", state.godotWebLimitsOpen ? "true" : "false");
+    }
+  }
+
+  function ensureGodotWebStage() {
+    const host = $("#godot-web-host");
+    if (!host) return false;
+    host.hidden = false;
+    let stage = $("#godot-web-stage");
+    if (stage) return false;
+
+    host.innerHTML = `<div class="godot-web-stage" id="godot-web-stage">
+      <div class="godot-web-frame-wrap" id="godot-web-frame-wrap">
+        <iframe class="godot-web-frame" id="godot-web-frame" src="godot-web/viewer.html" title="Godot 4.7.2 WebGL2 실시간 뷰포트" allow="fullscreen"></iframe>
+      </div>
+      <div class="godot-web-limits-popover" id="godot-web-limits-popover" hidden role="region" aria-label="웹 렌더링 제한사항">
+        <div class="gwl-head">
+          <h3>웹 렌더링(WebGL2/WASM) 불가 · 차이 기능</h3>
+          <button type="button" class="mini-btn" id="godot-web-limits-close">닫기 ✕</button>
+        </div>
+        <div class="gwl-sec">
+          <div class="gwl-sec-title no">사용 불가</div>
+          <ul class="gwl-list">
+            <li><b>블렌더 vs 고도 실시간 비교</b> — 브라우저에서 Blender EEVEE Next 실행 불가</li>
+            <li><b>Marmoset · 정적 30샷 커튼</b> — <code>고도 웹 렌더링 끄기</code> 클릭 시 PC/정적 비교로 복귀</li>
+          </ul>
+        </div>
+        <div class="gwl-sec">
+          <div class="gwl-sec-title cond">웹에서도 지원되는 기능</div>
+          <ul class="gwl-list">
+            <li><b>고도 파라미터 A/B 비교</b> — 동일 WebGL2 컨텍스트 스냅샷(iframe 재로드 없음)으로 커튼·나란히·깜빡이·Diff·4모드 지원</li>
+            <li><b>EzCloth 실시간 물리 (5종)</b> — 순수 GDScript 솔버 + Eve형 14충돌체 + 지면 그리드 (hayakawa · firefly · kiana_hof · kiana · furina)</li>
+            <li><b>캐릭터 .glb</b> — 로컬 <code>:18520</code> 서버에서는 <code>/api/web-assets/</code> 자동 로드, 정적 배포에서는 내장 데모 헤드 또는 <b>로컬 GLB 불러오기</b> 사용</li>
+          </ul>
+        </div>
+        <div class="gwl-sec">
+          <div class="gwl-sec-title diff">Vulkan Forward+ 대비 차이점</div>
+          <ul class="gwl-list">
+            <li><b>렌더러</b> — Forward+ 대신 WebGL2(Compatibility) · 디렉셔널 섀도우 4096 → 2048px</li>
+            <li><b>HDRI 폴백</b> — <code>RGBAF</code> 대신 <code>RGBA8</code> 클램프 스카이(UE4/Dramatic 프리셋 호환)</li>
+            <li><b>스레드/전송</b> — COOP/COEP 없이 동작하도록 싱글 스레드 WASM(초기 약 38 MB 지연 로드)</li>
+            <li><b>ACES 암부·배경 톤</b> — WebGL2 비-HDR sRGB 버퍼 근사로 Vulkan Forward+ 대비 배경·암부가 미세하게 어둡게 표현될 수 있음</li>
+            <li><b>구형·모바일 GPU 편차</b> — MSAA, <code>sampler3D</code>(33³ 역 LUT), <code>hint_screen_texture</code>(부위 ID 겹침선) 성능·지원 차이 가능</li>
+          </ul>
+        </div>
+      </div>
+      <div class="godot-web-dock" id="godot-web-dock">
+        <span class="gw-status-pill is-warn" id="godot-web-status">WebGL2 초기화 중…</span>
+        <input type="file" id="godot-web-glb-input" accept=".glb" hidden />
+        <button type="button" class="gw-dock-btn" id="godot-web-glb-btn">로컬 GLB 불러오기</button>
+        <button type="button" class="gw-dock-btn" id="godot-web-reset-orbit-btn">카메라 리셋</button>
+        <button type="button" class="gw-dock-btn" id="godot-web-limits-btn" aria-expanded="false">웹 제한사항</button>
+      </div>
+    </div>`;
+
+    const glbInput = $("#godot-web-glb-input");
+    $("#godot-web-glb-btn")?.addEventListener("click", () => glbInput?.click());
+    glbInput?.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const buf = await file.arrayBuffer();
+        state.godotWebLocalGlbName = file.name;
+        state.godotWebLoadedSlug = "__local__:" + file.name;
+        state.godotWebFallbackReason = "";
+        postToGodotWeb({ type: "load_local_glb", name: file.name, buffer: buf });
+        postToGodotWeb({ type: "sync_params", params: buildGodotWebParams() });
+      } catch {
+        // Ignore cancelled read
+      } finally {
+        e.target.value = "";
+      }
+    });
+    $("#godot-web-reset-orbit-btn")?.addEventListener("click", () => {
+      postToGodotWeb({ type: "reset_orbit" });
+    });
+    $("#godot-web-limits-btn")?.addEventListener("click", () => {
+      state.godotWebLimitsOpen = !state.godotWebLimitsOpen;
+      syncGodotWebDock();
+    });
+    $("#godot-web-limits-close")?.addEventListener("click", () => {
+      state.godotWebLimitsOpen = false;
+      syncGodotWebDock();
+    });
+
+    const limBtn = $("#godot-web-limits-btn");
+    const glbBtn = $("#godot-web-glb-btn");
+    const rstBtn = $("#godot-web-reset-orbit-btn");
+    for (const [el, id] of [[limBtn, "godot-web-limits-btn"], [glbBtn, "godot-web-glb-btn"], [rstBtn, "godot-web-reset-orbit-btn"]]) {
+      if (el && TIP_BY_ID[id]) attachTip(el, TIP_BY_ID[id]);
+    }
+
+    syncGodotWebDock();
+    return true;
+  }
+
+  function syncGodotWebModelAndParams({ forceLoad = false } = {}) {
+    if (!state.godotWebOn) return;
+    const params = buildGodotWebParams();
+    const isLocalFile = state.godotWebLoadedSlug.startsWith("__local__:");
+    if (state.godotWebAssetsAvailable && !isLocalFile && (forceLoad || state.godotWebLoadedSlug !== state.slug)) {
+      state.godotWebLoadedSlug = state.slug;
+      postToGodotWeb({ type: "load_character", slug: state.slug, assetBase: "../api/web-assets/", params });
+    } else {
+      if (!state.godotWebAssetsAvailable && !isLocalFile) {
+        state.godotWebFallbackReason = "assets_unavailable";
+      }
+      postToGodotWeb({ type: "sync_params", params });
+    }
+    syncGodotWebDock();
+  }
+
+  function clearWebSnapPending() {
+    for (const [, p] of state.webSnapPending) {
+      clearTimeout(p.timer);
+      try { p.reject(new Error("cancelled")); } catch {}
+    }
+    state.webSnapPending.clear();
+  }
+
+  function toggleGodotWeb(forceState) {
+    const next = typeof forceState === "boolean" ? forceState : !state.godotWebOn;
+    if (next === state.godotWebOn) return;
+    state.godotWebOn = next;
+    clearWebSnapPending();
+    state.abRenderToken++;
+    state.abDirtyA = false;
+    state.abDirtyB = false;
+    if (next) {
+      state.compareMode = "web3d";
+      state.liveRenderToken++;
+      state.blenderRenderToken++;
+      state.godotWebReady = false;
+      state.godotWebModelInfo = null;
+      state.godotWebLoadedSlug = "";
+      state.godotWebLocalGlbName = "";
+      state.godotWebFallbackReason = state.godotWebAssetsAvailable ? "" : "assets_unavailable";
+      state.godotWebLimitsOpen = false;
+      refreshAll();
+    } else {
+      state.compareMode = "engine";
+      state.godotWebReady = false;
+      state.godotWebModelInfo = null;
+      state.godotWebLoadedSlug = "";
+      state.godotWebLocalGlbName = "";
+      state.godotWebLimitsOpen = false;
+      const host = $("#godot-web-host");
+      if (host) {
+        host.innerHTML = "";
+        host.hidden = true;
+      }
+      refreshAll();
+    }
+  }
+
   async function renderStage() {
-    const seq = ++state.stageRenderSeq;
     const ch = getChar(state.slug);
     if (!ch) return;
     window.EzClothUI?.setCharacter?.(ch.slug, ch.display_name || ch.slug);
+    if (state.godotWebOn) {
+      const created = ensureGodotWebStage();
+      syncGodotWebModelAndParams({ forceLoad: created });
+      if (state.compareMode !== "ab") {
+        return;
+      }
+    }
+    const seq = ++state.stageRenderSeq;
     const v = state.view;
     const shot = ch.shots[v];
     const ratioCls = v === "face" ? "face-ratio" : "portrait-ratio";
@@ -1796,27 +2030,25 @@
     const combo = effectiveCombo();
     const dsKey = activeDatasetKey();
     const isAb = state.compareMode === "ab";
-    const isFrPair = !isAb && state.pair === "fr_asis_tobe";
     const [lSide, rSide, lLblRaw, rLblRaw] = pairSides();
-    const blLeftActive = !isAb && !isFrPair && state.blenderLiveOn && lSide === "blender";
+    const blLeftActive = !isAb && state.blenderLiveOn && lSide === "blender";
     const lLbl = isAb ? abLabelText("a") : (blLeftActive ? blenderLabelText() : lLblRaw);
-    const rLbl = isAb ? abLabelText("b") : ((!isFrPair && state.liveRenderOn) ? liveLabelText() : rLblRaw);
+    const rLbl = isAb ? abLabelText("b") : (state.liveRenderOn ? liveLabelText() : rLblRaw);
     const lPipe = leftPipelineFor(lSide);
     const lCombo = leftComboFor(lSide);
 
     const staticFallback = imgUrl("godot_after", pipe, combo, state.viewMode, ch.slug, v);
-    const frDirKey = activeFrDir();
-    state.currentLeftUrl = isAb ? (state.abBlobUrlA || staticFallback) : (isFrPair ? frShotUrl(ch.slug, frDirKey, "asis") : imgUrl(lSide, lPipe, lCombo, state.viewMode, ch.slug, v));
-    state.currentRightUrl = isAb ? (state.abBlobUrlB || staticFallback) : (isFrPair ? frShotUrl(ch.slug, frDirKey, "tobe") : imgUrl(rSide, pipe, combo, state.viewMode, ch.slug, v));
+    state.currentLeftUrl = isAb ? (state.abBlobUrlA || staticFallback) : imgUrl(lSide, lPipe, lCombo, state.viewMode, ch.slug, v);
+    state.currentRightUrl = isAb ? (state.abBlobUrlB || staticFallback) : imgUrl(rSide, pipe, combo, state.viewMode, ch.slug, v);
 
-    const liveTags = [state.blenderLiveOn && isBlenderLeftPair() ? "BL" : "", state.liveRenderOn && !isFrPair ? "GD" : ""].filter(Boolean).join("+");
+    const liveTags = [state.blenderLiveOn && isBlenderLeftPair() ? "BL" : "", state.liveRenderOn ? "GD" : ""].filter(Boolean).join("+");
     const subEl = $("#stage-subtitle");
     if (subEl) subEl.textContent = `${ch.display_name} · ${v.toUpperCase()} (${shot.width}×${shot.height}, FOV ${shot.fov_v_deg.toFixed(1)}°) · ${VIEW_MODE_LABELS[state.viewMode]} · ${(anyLiveOn() ? rightPipeline() : pipe).toUpperCase()} / ${anyLiveOn() ? rightCombo() : combo}${liveTags ? ` · LIVE ${liveTags}` : ""}`;
 
-    const lImgAttr = isAb ? 'data-live-ab="a"' : (isFrPair ? "" : (lSide === "blender" ? 'data-live-blender="1"' : ""));
-    const rImgAttr = isAb ? 'data-live-ab="b"' : (isFrPair ? "" : 'data-live-godot="1"');
-    const lLblAttr = isAb ? 'class="vp-lbl-a" data-live-ab-label="a"' : (isFrPair ? "" : (lSide === "blender" ? 'data-live-blender-label="1"' : ""));
-    const rLblAttr = isAb ? 'class="vp-lbl-b" data-live-ab-label="b"' : (isFrPair ? "" : 'data-live-label="1"');
+    const lImgAttr = isAb ? 'data-live-ab="a"' : (lSide === "blender" ? 'data-live-blender="1"' : "");
+    const rImgAttr = isAb ? 'data-live-ab="b"' : 'data-live-godot="1"';
+    const lLblAttr = isAb ? 'class="vp-lbl-a" data-live-ab-label="a"' : (lSide === "blender" ? 'data-live-blender-label="1"' : "");
+    const rLblAttr = isAb ? 'class="vp-lbl-b" data-live-ab-label="b"' : 'data-live-label="1"';
 
     const body = $("#stage-body");
     if (!isAb && state.pair === "3way") {
@@ -1885,11 +2117,11 @@
     } else if (state.cmpMode === "quad") {
       body.innerHTML = `<div class="quad-grid">${VIEW_MODES.map((m) => {
         const fbUrl = imgUrl("godot_after", m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
-        const lu = isAb ? (state.abQuadBlobUrlsA[m] || fbUrl) : (isFrPair ? frShotUrl(ch.slug, frDirKey, "asis") : imgUrl(lSide, m === "albedo" ? "raw" : lPipe, m === "albedo" ? "k1_s1" : lCombo, m, ch.slug, v));
-        const ru = isAb ? (state.abQuadBlobUrlsB[m] || fbUrl) : (isFrPair ? frShotUrl(ch.slug, frDirKey, "tobe") : imgUrl(rSide, m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v));
-        const ms = (isAb || isFrPair) ? null : getMetric(dsKey, m, ch.slug, v);
-        const qLImg = isAb ? `data-live-ab-mode="a:${m}"` : (isFrPair ? "" : (lSide === "blender" ? `data-live-blender-mode="${m}"` : ""));
-        const qRImg = isAb ? `data-live-ab-mode="b:${m}"` : (isFrPair ? "" : `data-live-godot-mode="${m}"`);
+        const lu = isAb ? (state.abQuadBlobUrlsA[m] || fbUrl) : imgUrl(lSide, m === "albedo" ? "raw" : lPipe, m === "albedo" ? "k1_s1" : lCombo, m, ch.slug, v);
+        const ru = isAb ? (state.abQuadBlobUrlsB[m] || fbUrl) : imgUrl(rSide, m === "albedo" ? "raw" : pipe, m === "albedo" ? "k1_s1" : combo, m, ch.slug, v);
+        const ms = isAb ? null : getMetric(dsKey, m, ch.slug, v);
+        const qLImg = isAb ? `data-live-ab-mode="a:${m}"` : (lSide === "blender" ? `data-live-blender-mode="${m}"` : "");
+        const qRImg = isAb ? `data-live-ab-mode="b:${m}"` : `data-live-godot-mode="${m}"`;
         return `<div class="quad-cell" data-qmode="${m}">
           <header><span>${esc(VIEW_MODE_LABELS[m])} (더블클릭 확대)</span><span class="qstat">${ms ? `fgMAE ${ms.fgMAE.toFixed(4)} · ${ms.hueAng.toFixed(1)}°` : ""}</span></header>
           <div class="viewport-frame ${ratioCls}" data-ql="${esc(lu)}" data-qr="${esc(ru)}">
@@ -1918,7 +2150,7 @@
     restartBlinkTimer();
     if (isAb) {
       requestLiveAbRender({ a: true, b: true });
-    } else if (!isFrPair) {
+    } else {
       if (state.liveRenderOn) {
         requestLiveGodotRender();
       }
@@ -1996,207 +2228,12 @@
     });
   }
 
-  function renderFaceRegionsPalette() {
-    const strip = $("#fr-palette-strip");
-    if (!strip) return;
-    const pal = state.faceRegionsData?.palette || [
-      { id: "01", rgb: [255, 0, 128], hex: "#ff0080", label: "우측(+X) 측면 · 귀" },
-      { id: "02", rgb: [0, 0, 128], hex: "#000080", label: "좌측(-X) 측면 · 귀 · 콧대" },
-      { id: "03", rgb: [128, 255, 128], hex: "#80ff80", label: "이마 · 목 중앙 · 눈" },
-      { id: "04", rgb: [128, 255, 255], hex: "#80ffff", label: "볼 · 턱 · 쇄골" },
-      { id: "05", rgb: [128, 128, 0], hex: "#808000", label: "눈썹 · 윗입술 · 턱밑 · 턱각" },
-      { id: "06", rgb: [0, 0, 255], hex: "#0000ff", label: "좌측(-X) 목 · 어깨" },
-      { id: "07", rgb: [255, 0, 255], hex: "#ff00ff", label: "우측(+X) 목 · 어깨" },
-      { id: "08", rgb: [128, 128, 255], hex: "#8080ff", label: "아랫입술" },
-      { id: "09", rgb: [128, 0, 128], hex: "#800080", label: "뒤통수 · 뒷목 상단" },
-      { id: "10", rgb: [128, 0, 255], hex: "#8000ff", label: "뒷목 하단 · 목덜미" },
-    ];
-    strip.innerHTML = pal.map((p) => `
-      <div class="fr-swatch-chip" title="${esc(`${p.id} (${p.rgb.join(", ")}) · ${p.label}`)}">
-        <span class="fr-swatch-box" style="background:${esc(p.hex)};"></span>
-        <span class="fr-swatch-meta">
-          <b>${esc(p.id)} · ${esc(p.rgb.join(", "))}</b>
-          <span>${esc(p.label)}</span>
-        </span>
-      </div>`).join("");
-  }
-
-  function renderFaceRegionsPanel() {
-    const body = $("#fr-compare-body");
-    if (!body) return;
-    const ch = getChar(state.slug);
-    const pill = $("#fr-char-pill");
-    if (pill) pill.textContent = ch ? `${ch.display_name || ch.slug} (${ch.slug})` : state.slug;
-
-    $("#fr-dir-tabs")?.querySelectorAll("button[data-fr-dir]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.frDir === state.frDir);
-    });
-    $("#fr-mode-tabs")?.querySelectorAll("button[data-fr-mode]").forEach((b) => {
-      b.classList.toggle("active", b.dataset.frMode === state.frMode);
-    });
-
-    const allDirs = state.faceRegionsData?.directions || [
-      { key: "front", label: "정면 (0°)", desc: "이마(03)·볼(04)·콧대(02)·입술(05/08)·턱밑(05) 정면 경계" },
-      { key: "side_a", label: "측면 A (+X · -60°)", desc: "우측 측면(01)·귀·턱선 쐐기(05)·볼 전환" },
-      { key: "side_b", label: "측면 B (-X · +60°)", desc: "좌측 측면(02)·콧대 음영·귀·볼 전환" },
-      { key: "back", label: "후면 (+Y · 180°)", desc: "뒤통수(09)·뒷목 하단(10)·어깨(06/07)" },
-    ];
-    const dirs = state.frDir === "all" ? allDirs : allDirs.filter((d) => d.key === state.frDir);
-    const single = dirs.length === 1;
-    const useCurtain = state.frMode === "curtain" || single;
-
-    body.innerHTML = `<div class="fr-dir-grid${single ? " single" : ""}">${dirs.map((d) => {
-      const zUrl = frShotUrl(state.slug, d.key, "zones");
-      const aUrl = frShotUrl(state.slug, d.key, "asis");
-      const tUrl = frShotUrl(state.slug, d.key, "tobe");
-      if (useCurtain) {
-        return `<article class="fr-dir-card" data-fr-card="${esc(d.key)}">
-          <div class="fr-dir-head">
-            <div class="fr-dir-head-left">
-              <h3>${esc(d.label)}</h3>
-              <span class="fr-dir-desc">${esc(d.desc)}</span>
-            </div>
-            <button type="button" class="mini-btn" data-fr-open-vp="${esc(d.key)}" title="상단 메인 뷰포트에서 커튼·확대·Diff 비교 열기">상단 뷰포트 비교</button>
-          </div>
-          <div class="fr-curtain-layout">
-            <div class="fr-tile">
-              <img src="${esc(zUrl)}" alt="${esc(`${state.slug} ${d.label} 10구역 정점 색`)}" loading="lazy" />
-              <span class="fr-tile-badge zones">10구역 정점 색 (Godot)</span>
-            </div>
-            <div class="fr-curtain-stage" data-fr-curtain="${esc(d.key)}">
-              <img src="${esc(tUrl)}" alt="${esc(`${state.slug} ${d.label} TO-BE`)}" loading="lazy" />
-              <div class="fr-curtain-overlay" style="clip-path: inset(0 ${100 - state.frSplitPct}% 0 0);">
-                <img src="${esc(aUrl)}" alt="${esc(`${state.slug} ${d.label} AS-IS`)}" loading="lazy" />
-              </div>
-              <div class="fr-curtain-handle" style="left:${state.frSplitPct}%;"></div>
-              <span class="fr-tile-badge asis">AS-IS 적용 전</span>
-              <span class="fr-curtain-lbl-r">TO-BE 적용 후</span>
-            </div>
-          </div>
-        </article>`;
-      }
-      return `<article class="fr-dir-card" data-fr-card="${esc(d.key)}">
-        <div class="fr-dir-head">
-          <div class="fr-dir-head-left">
-            <h3>${esc(d.label)}</h3>
-            <span class="fr-dir-desc">${esc(d.desc)}</span>
-          </div>
-          <div style="display:flex;gap:5px;">
-            <button type="button" class="mini-btn" data-fr-zoom="${esc(d.key)}">커튼 확대</button>
-            <button type="button" class="mini-btn" data-fr-open-vp="${esc(d.key)}">상단 비교</button>
-          </div>
-        </div>
-        <div class="fr-trio-grid">
-          <div class="fr-tile">
-            <img src="${esc(zUrl)}" alt="${esc(`${state.slug} ${d.label} 10구역 정점 색`)}" loading="lazy" />
-            <span class="fr-tile-badge zones">10구역 맵</span>
-          </div>
-          <div class="fr-tile">
-            <img src="${esc(aUrl)}" alt="${esc(`${state.slug} ${d.label} AS-IS`)}" loading="lazy" />
-            <span class="fr-tile-badge asis">AS-IS 전</span>
-          </div>
-          <div class="fr-tile">
-            <img src="${esc(tUrl)}" alt="${esc(`${state.slug} ${d.label} TO-BE`)}" loading="lazy" />
-            <span class="fr-tile-badge tobe">TO-BE 후</span>
-          </div>
-        </div>
-      </article>`;
-    }).join("")}</div>`;
-
-    body.querySelectorAll("[data-fr-zoom]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.frDir = btn.dataset.frZoom;
-        state.frMode = "curtain";
-        renderFaceRegionsPanel();
-      });
-    });
-    body.querySelectorAll("[data-fr-open-vp]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.frDir = btn.dataset.frOpenVp;
-        state.pair = "fr_asis_tobe";
-        state.cmpMode = "curtain";
-        refreshAll();
-      });
-    });
-    body.querySelectorAll(".fr-curtain-stage").forEach((stage) => {
-      let dragging = false;
-      const updatePct = (clientX) => {
-        const rect = stage.getBoundingClientRect();
-        if (rect.width <= 0) return;
-        const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
-        state.frSplitPct = pct;
-        body.querySelectorAll(".fr-curtain-overlay").forEach((ov) => {
-          ov.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
-        });
-        body.querySelectorAll(".fr-curtain-handle").forEach((hd) => {
-          hd.style.left = `${pct}%`;
-        });
-      };
-      stage.addEventListener("pointerdown", (e) => {
-        dragging = true;
-        stage.setPointerCapture(e.pointerId);
-        updatePct(e.clientX);
-      });
-      stage.addEventListener("pointermove", (e) => {
-        if (dragging) updatePct(e.clientX);
-      });
-      const stop = () => { dragging = false; };
-      stage.addEventListener("pointerup", stop);
-      stage.addEventListener("pointercancel", stop);
-    });
-  }
-
-  function wireFaceRegionsControls() {
-    $("#fr-dir-tabs")?.querySelectorAll("button[data-fr-dir]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.frDir = btn.dataset.frDir;
-        renderFaceRegionsPanel();
-        if (state.pair === "fr_asis_tobe") renderStage();
-      });
-    });
-    $("#fr-mode-tabs")?.querySelectorAll("button[data-fr-mode]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.frMode = btn.dataset.frMode;
-        renderFaceRegionsPanel();
-      });
-    });
-    $("#fr-apply-live-btn")?.addEventListener("click", () => {
-      if (state.pair === "fr_asis_tobe") state.pair = "b_after";
-      state.compareMode = "engine";
-      applyLiveFtPreset(1);
-      state.liveOpts.ftPreset = -1;
-      state.liveOpts.ftNMode = 5;
-      state.liveOpts.ftNBlend = 0.78;
-      state.liveOpts.ftSoft = 0.15;
-      state.liveOpts.ftMouth = 0.10;
-      state.guideOpts.diag = 0;
-      if (state.frDir === "side_a") state.liveOpts.charYaw = -60;
-      else if (state.frDir === "side_b") state.liveOpts.charYaw = 60;
-      else if (state.frDir === "back") state.liveOpts.charYaw = 180;
-      else if (state.frDir === "front") state.liveOpts.charYaw = 0;
-      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
-      refreshAll();
-    });
-    $("#fr-show-zones-live-btn")?.addEventListener("click", () => {
-      if (state.pair === "fr_asis_tobe") state.pair = "b_after";
-      state.compareMode = "engine";
-      state.guideOpts.diag = 7;
-      if (state.frDir === "side_a") state.liveOpts.charYaw = -60;
-      else if (state.frDir === "side_b") state.liveOpts.charYaw = 60;
-      else if (state.frDir === "back") state.liveOpts.charYaw = 180;
-      else if (state.frDir === "front") state.liveOpts.charYaw = 0;
-      triggerLiveOptionChange({ syncGodot: true, syncBlender: true });
-      refreshAll();
-    });
-  }
-
   function refreshAll() {
     syncControlStates();
     renderKpis();
     renderThumbStrip();
     renderStage();
     renderTable();
-    renderFaceRegionsPanel();
   }
 
   function wireControls() {
@@ -2210,10 +2247,10 @@
     $("#pair-tabs").querySelectorAll("button").forEach((btn) =>
       btn.addEventListener("click", () => {
         state.pair = btn.dataset.pair;
-        if (!anyLiveOn() && (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face" || state.pair === "fr_asis_tobe")) {
+        if (!anyLiveOn() && (state.pair === "b_before" || state.pair === "bef_after" || state.pair === "after_face" || state.pair === "b_face")) {
           state.pipeline = "raw";
         }
-        if (state.liveRenderOn && state.pair !== "fr_asis_tobe") {
+        if (state.liveRenderOn) {
           if (state.pair === "b_after" || state.pair === "bef_after") {
             state.liveOpts.style = 0;
             applyLiveFtPreset(1);
@@ -2273,7 +2310,10 @@
       btn.addEventListener("click", () => {
         const nextMode = btn.dataset.vpMode;
         if (nextMode === state.compareMode) return;
-        if (nextMode === "ab" && !state.godotLiveAvailable) return;
+        const canAb = state.godotLiveAvailable || state.godotWebOn;
+        if (nextMode === "ab" && !canAb) return;
+        if (state.godotWebOn && nextMode === "engine") return;
+        if (!state.godotWebOn && nextMode === "web3d") return;
         state.compareMode = nextMode;
         if (nextMode === "ab") {
           ensureAbSlots();
@@ -2282,6 +2322,7 @@
           state.abRenderToken++;
           state.abDirtyA = false;
           state.abDirtyB = false;
+          clearWebSnapPending();
         }
         refreshAll();
       })
@@ -2371,7 +2412,6 @@
     });
 
     window.addEventListener("keydown", (e) => {
-      if ($("#ref-view").open) return;
       const tag = (e.target && e.target.tagName) || "";
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
       const k = e.key.toLowerCase();
@@ -2475,6 +2515,14 @@
   }
 
   function triggerLiveOptionChange({ syncGodot = true, syncBlender = false } = {}) {
+    if (state.godotWebOn) {
+      syncLiveUi();
+      syncControlStates();
+      if (syncGodot) {
+        postToGodotWeb({ type: "sync_params", params: buildGodotWebParams() });
+      }
+      return;
+    }
     if (syncGodot && state.godotLiveAvailable && !state.liveRenderOn) {
       state.liveRenderOn = true;
     }
@@ -2498,6 +2546,7 @@
   }
 
   function wireLiveControls() {
+    $("#toggle-godot-web")?.addEventListener("click", () => toggleGodotWeb());
     $("#toggle-live-render")?.addEventListener("click", toggleLiveRender);
     $("#toggle-blender-live")?.addEventListener("click", toggleBlenderLive);
 
@@ -3767,6 +3816,26 @@
   };
 
   const TIP_BY_ID = {
+    "toggle-godot-web": {
+      title: "고도 웹 렌더링 (WebGL2/WASM)",
+      body: "브라우저 안에서 Godot 4.7.2 Compatibility(WebGL2) 엔진을 직접 실행해 60fps 실시간으로 3D 조작·카툰 파라미터를 튜닝합니다. 켜면 블렌더 vs 고도 비교 모드가 숨겨집니다.",
+      meta: "기본 OFF · 켤 때 약 38 MB 지연 로드",
+    },
+    "godot-web-glb-btn": {
+      title: "로컬 GLB 불러오기",
+      body: "내 PC의 .glb 캐릭터 파일을 서버 업로드 없이 브라우저 메모리에서 Godot WebGL2 뷰포트로 즉시 로드합니다.",
+      meta: "지원 형식: .glb (glTF Binary)",
+    },
+    "godot-web-reset-orbit-btn": {
+      title: "웹 3D 카메라 리셋",
+      body: "마우스/터치로 회전·줌·이동한 3D 오빗 오프셋을 현재 카메라 프리셋(Front/Face/Back) 기준으로 초기화합니다.",
+      meta: "캔버스 더블클릭으로도 리셋 가능",
+    },
+    "godot-web-limits-btn": {
+      title: "웹 렌더링 제한사항 보기",
+      body: "WebGL2/WASM 환경의 지원 기능(고도 파라미터 A/B·EzCloth 5종 물리 등)과 미지원 항목(Blender EEVEE 비교), Vulkan Forward+ 대비 차이점을 표시합니다.",
+      meta: "실제 WebGL2 소스·런타임 검수 기준",
+    },
     // Lower tab buttons
     "ltab-btn-engines": {
       title: "엔진 전용 옵션 (BL/GD)",
@@ -3777,21 +3846,6 @@
       title: "카툰 파라미터 (12종)",
       body: "모델링·텍스처링·셰이더·버퍼·진단 채널별 카툰 렌더링 기능을 실시간 ON/OFF 및 세부 튜닝합니다.",
       meta: "BL+GD 실시간 동기 · 고도 파라미터 A/B 지원",
-    },
-    "ltab-btn-face-regions": {
-      title: "정점 색 10구역 전후 비교 (4방향 Godot)",
-      body: "Ch.03 face-rgb.svg 10개 8비트 RGB 정점 색 기준으로 정면·측면 A(+X)·측면 B(-X)·후면(+Y) 4방향의 10구역 맵과 Godot AS-IS(적용 전) vs TO-BE(적용 후) 샷을 비교합니다.",
-      meta: "Godot 4.7.2 Vulkan · 정적/실시간 모두 지원",
-    },
-    "fr-apply-live-btn": {
-      title: "라이브 뷰포트에 10구역 셰이딩 적용",
-      body: "상단 메인 뷰포트를 ft_nmode=5 (FaceRegions 10구역 + Ellipsoid 하이브리드 노멀)로 전환해 Blender/Godot 실시간 결과를 즉시 비교합니다.",
-      meta: "ft_nmode=5 · diag=0",
-    },
-    "fr-show-zones-live-btn": {
-      title: "라이브 뷰포트 10구역 맵 보기",
-      body: "머리카락·의상·장식을 투명하게 숨기고 Blender와 Godot 양쪽에서 10구역 정점 색 맵(diag=7)을 1:1 대조합니다.",
-      meta: "diag=7 · 8비트 sRGB 정확 출력",
     },
     "ltab-btn-ezcloth": {
       title: "EzCloth 튜닝 (Godot 전용)",
@@ -4225,7 +4279,6 @@
     ["#pair-tabs button[data-pair='b_after']", { title: "Blender vs After", body: "Blender 4.3 레퍼런스와 Pass 3 셰이더 개선(Parity) 후 Godot 결과를 비교합니다.", meta: "기본 비교 대상" }],
     ["#pair-tabs button[data-pair='after_face']", { title: "Parity vs Face+", body: "Godot 기본 Parity와 얼굴 노멀 Ellipsoid(Face+) 런타임 보정 결과를 비교합니다.", meta: "얼굴 보정 전/후" }],
     ["#pair-tabs button[data-pair='b_face']", { title: "Blender vs Face+", body: "Blender 4.3 레퍼런스와 Godot Face+ 런타임 보정 결과를 직접 비교합니다.", meta: "레퍼런스 vs 얼굴 보정" }],
-    ["#pair-tabs button[data-pair='fr_asis_tobe']", { title: "정점 색 AS-IS vs TO-BE (Godot)", body: "10구역 정점 색 적용 전(ft_nmode=0)과 적용 후(ft_nmode=5) 방향별 Godot 4.7.2 렌더를 상단 뷰포트에서 커튼·Diff·확대로 비교합니다.", meta: "정면/측면 A/측면 B/후면 연동" }],
     ["#pair-tabs button[data-pair='b_before']", { title: "Blender vs Before", body: "Blender 레퍼런스와 개선 전(Pass 1 Raw PBR) Godot 출력을 비교합니다.", meta: "개선 전 기준선" }],
     ["#pair-tabs button[data-pair='bef_after']", { title: "Before vs After", body: "Godot 개선 전(Pass 1)과 개선 후(Pass 3)를 나란히/커튼으로 비교합니다.", meta: "셰이더 개선폭 확인" }],
     ["#pair-tabs button[data-pair='3way']", { title: "3-Way (+Marmoset)", body: "Blender · Marmoset(투입 슬롯) · Godot 세 엔진을 3열로 동시 비교합니다.", meta: "고도 A/B에서는 미사용" }],
@@ -4489,6 +4542,7 @@
       if (hRes.ok) {
         const hj = await hRes.json();
         if (hj && hj.mode === "live-png") state.liveMode = true;
+        if (hj && hj.webAssetsAvailable) state.godotWebAssetsAvailable = true;
       }
     } catch {
       state.liveMode = false;
@@ -4525,24 +4579,81 @@
           ? "Live EEVEE · Blender 4.3"
           : (state.liveMode ? "Live PNG · 127.0.0.1" : "Static WebP · /Experiments/");
     const metricsUrl = state.liveMode ? "metrics.json" : "data/metrics.json";
-    const [mRes, msRes, frData] = await Promise.all([
+    const [mRes, msRes] = await Promise.all([
       fetch(metricsUrl),
       fetch("data/marmoset-slots.json"),
-      fetch("data/face-regions-shots.json").then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ]);
     state.metrics = await mRes.json();
     state.marmoset = await msRes.json();
-    state.faceRegionsData = frData;
 
     $("#analysis-notes").innerHTML = (state.metrics.analysisNotes || []).map((t) => `<li>${esc(t)}</li>`).join("");
     $("#upstream-fixes").innerHTML = (state.metrics.upstreamFixes || []).map((t) => `<li>${esc(t)}</li>`).join("");
+    window.addEventListener("message", (ev) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== "object" || msg.source !== "godot-web") return;
+      if (msg.type === "ready") {
+        state.godotWebReady = true;
+        syncGodotWebDock();
+        syncGodotWebModelAndParams({ forceLoad: true });
+        if (window.EzClothUI?.getSimConfig) {
+          postToGodotWeb({ type: "apply_ezcloth", config: window.EzClothUI.getSimConfig() });
+        }
+      } else if (msg.type === "model_loaded") {
+        state.godotWebModelInfo = msg;
+        if (msg.modelSource === "procedural" && !state.godotWebAssetsAvailable) {
+          state.godotWebFallbackReason = "assets_unavailable";
+        } else if (msg.modelSource !== "procedural") {
+          state.godotWebFallbackReason = "";
+        }
+        if (msg.ezCloth) {
+          window.EzClothUI?.setRuntimeStats?.({ ...msg.ezCloth, slug: msg.slug });
+        }
+        if (state.godotWebOn && state.compareMode === "ab") {
+          requestLiveAbRender({ a: true, b: true });
+        }
+        syncGodotWebDock();
+      } else if (msg.type === "ezcloth_state") {
+        window.EzClothUI?.setRuntimeStats?.(msg);
+      } else if (msg.type === "snapshot_ready") {
+        const pending = state.webSnapPending.get(msg.reqId);
+        if (pending) {
+          state.webSnapPending.delete(msg.reqId);
+          clearTimeout(pending.timer);
+          if (msg.pngBase64) {
+            try {
+              const bin = atob(msg.pngBase64);
+              const bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              pending.resolve({ blob: new Blob([bytes], { type: "image/png" }), renderMs: Number(msg.renderMs) || 0 });
+            } catch (err) {
+              pending.reject(err);
+            }
+          } else {
+            pending.reject(new Error(msg.error || "empty snapshot"));
+          }
+        }
+      } else if (msg.type === "asset_loading") {
+        const stEl = $("#godot-web-status");
+        if (stEl) {
+          stEl.textContent = `${msg.displayName || msg.slug} GLB 로드 중…`;
+          stEl.classList.add("is-warn");
+        }
+      } else if (msg.type === "fallback_procedural") {
+        state.godotWebFallbackReason = msg.reason || "assets_unavailable";
+        syncGodotWebDock();
+      } else if (msg.type === "error") {
+        const stEl = $("#godot-web-status");
+        if (stEl) {
+          stEl.textContent = `WebGL2 오류: ${msg.message || "unknown"}`;
+          stEl.classList.add("is-warn");
+        }
+      }
+    });
+
     wireControls();
     wireLiveControls();
-    wireFaceRegionsControls();
-    renderFaceRegionsPalette();
     applyStaticTooltips();
     buildAbUi();
-    setupReference();
     applyAbTooltips();
     initFloatingTooltip();
     applySidebarState(state.sidebarCollapsed);
@@ -4551,6 +4662,15 @@
     refreshAll();
     const initCh = getChar(state.slug);
     window.EzClothUI?.setCharacter?.(state.slug, initCh?.display_name || state.slug);
+    // STRICTLY Godot-only EzCloth live wiring (0 Blender requests!)
+    window.EzClothUI?.setOnChange?.((cfg, reason) => {
+      if (state.godotWebOn) {
+        postToGodotWeb({ type: reason === "reset" ? "reset_ezcloth" : "apply_ezcloth", config: cfg });
+      } else if (state.godotLiveAvailable && state.liveRenderOn && EZCLOTH_SLUGS.has(state.slug)) {
+        state.ezClothPcActive = cfg.enabled !== false;
+        requestLiveGodotRender();
+      }
+    });
   }
 
   init().catch((err) => {

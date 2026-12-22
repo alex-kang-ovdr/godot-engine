@@ -4,6 +4,9 @@ const Studio := preload("res://addons/playforge_material_mmd/runtime/mmd_studio.
 const Binder := preload("res://addons/playforge_material_mmd/runtime/mmd_material_binder.gd")
 const ToonPipeline := preload("res://addons/playforge_material_mmd/runtime/mmd_toon_pipeline.gd")
 const InverseLut := preload("res://addons/playforge_material_mmd/runtime/mmd_inverse_lut.gd")
+const EzClothSim := preload("res://addons/playforge_material_mmd/runtime/mmd_ezcloth_sim.gd")
+
+const EZCLOTH_SLUGS := ["hayakawa", "firefly", "kiana_hof", "kiana", "furina"]
 
 var _assets_root := "D:/Github/output/godot-material-mmd"
 var _spec: Dictionary = {}
@@ -50,6 +53,34 @@ var _loaded_slug := ""
 var _loaded_style := -999
 var _live_render_count := 0
 var _pelvis_pivot_godot := Vector3.ZERO
+
+# WebGL2 / WASM direct browser mode (OS.has_feature("web"))
+var _is_web := false
+var _web_entry: Dictionary = {}
+var _web_manifest: Dictionary = {}
+var _web_ext_textures: Dictionary = {}
+var _web_model_source := "procedural"
+var _last_web_params: Dictionary = {}
+var _web_orbit_yaw := 0.0
+var _web_orbit_pitch := 0.0
+var _web_orbit_dist_scale := 1.0
+var _web_orbit_pan := Vector2.ZERO
+var _web_dragging_orbit := false
+var _web_dragging_pan := false
+var _web_touch_pts: Dictionary = {}
+var _web_last_pinch_dist := -1.0
+var _web_active_shot: Dictionary = {}
+var _web_cam_yaw_deg := 0.0
+var _web_cam_lens_scale := 1.0
+var _js_callbacks: Array = []
+var _web_snap_queue: Array[Dictionary] = []
+var _web_snap_busy := false
+var _web_snap_use_orbit := true
+
+# EzCloth simulation (Godot-only: PC Vulkan :18521 + WebGL2/WASM; never sent to Blender)
+var _ez_sim: Node = null
+var _ez_spec: Dictionary = {}
+var _ez_active_cfg: Dictionary = {}
 
 # Interactive UI refs
 var _tex_rect: TextureRect
@@ -101,6 +132,10 @@ func _parse_user_args() -> Dictionary:
 
 
 func _ready() -> void:
+	_is_web = OS.has_feature("web")
+	if _is_web:
+		_setup_web_viewer()
+		return
 	_assets_root = _get_env_assets_root()
 	var uargs := _parse_user_args()
 	_is_capture = uargs.has("capture-all") or uargs.has("capture-matrix") or uargs.has("capture-face-toon")
@@ -193,6 +228,10 @@ func _load_spec(path: String) -> bool:
 
 
 func _clear_model() -> void:
+	if is_instance_valid(_ez_sim):
+		_ez_sim.queue_free()
+		_ez_sim = null
+	_ez_spec = {}
 	if is_instance_valid(_toon_pipeline):
 		_toon_pipeline.clear_proxies()
 	if is_instance_valid(_binder):
@@ -214,7 +253,7 @@ func _compute_godot_aabb(root: Node3D) -> AABB:
 		meshes.push_front(root)
 	for node in meshes:
 		var mi := node as MeshInstance3D
-		if not mi.mesh:
+		if not mi.mesh or mi.name.begins_with("SimMesh_"):
 			continue
 		var mb := mi.mesh.get_aabb()
 		var xf := mi.global_transform
@@ -253,8 +292,9 @@ func _apply_camera_shot(shot: Dictionary) -> void:
 	_camera.look_at_from_position(pos, tgt, Vector3.UP)
 
 
-func _bind_current_character(char_entry: Dictionary, style_val: int, shadow_w: float, outline_scale: float) -> int:
-	var manifest_path := _assets_root.path_join(str(char_entry.get("manifest_rel", "")))
+func _bind_current_character(char_entry: Dictionary, style_val: int, shadow_w: float, outline_scale: float, manifest_override: Dictionary = {}, ext_textures: Dictionary = {}) -> int:
+	var manifest_rel := str(char_entry.get("manifest_rel", ""))
+	var manifest_path := "" if (manifest_override.size() > 0 or manifest_rel.is_empty()) else _assets_root.path_join(manifest_rel)
 	if is_instance_valid(_binder):
 		_binder.restore()
 		_binder.queue_free()
@@ -273,7 +313,7 @@ func _bind_current_character(char_entry: Dictionary, style_val: int, shadow_w: f
 	if style_val == Binder.ShaderStyle.RAW_PBR:
 		# Pass 1 baseline: raw Godot glTF PBR + Blender lighting preset direction
 		return 0
-	var bound: int = _binder.apply()
+	var bound: int = _binder.apply(manifest_override, ext_textures)
 	if is_instance_valid(_toon_pipeline):
 		_toon_pipeline.bind_proxies(_binder.get_region_proxy_specs())
 	_push_face_toon_to_binder()
@@ -348,7 +388,7 @@ func _apply_rig_toggles() -> void:
 	Studio.apply_view_mode(_rig, _binder, _current_debug_view)
 
 
-func _compute_pelvis_pivot_godot(root: Node3D, entry: Dictionary) -> Vector3:
+func _compute_pelvis_pivot_godot(root: Node3D, entry: Dictionary, manifest_override: Dictionary = {}) -> Vector3:
 	if root == null:
 		return Vector3.ZERO
 	var prev_xf := root.transform
@@ -380,10 +420,14 @@ func _compute_pelvis_pivot_godot(root: Node3D, entry: Dictionary) -> Vector3:
 	var total := _compute_godot_aabb(root)
 	var py := total.position.y + total.size.y * 0.54
 	var manifest_by_name := {}
-	var manifest_path := _assets_root.path_join(str(entry.get("manifest_rel", "")))
-	if FileAccess.file_exists(manifest_path):
-		var mp: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
-		if mp is Dictionary and mp.get("materials") is Array:
+	var mp: Variant = manifest_override if not manifest_override.is_empty() else null
+	if mp == null:
+		var manifest_rel := str(entry.get("manifest_rel", ""))
+		if not manifest_rel.is_empty():
+			var manifest_path := _assets_root.path_join(manifest_rel)
+			if FileAccess.file_exists(manifest_path):
+				mp = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
+	if mp is Dictionary and mp.get("materials") is Array:
 			for m_v in mp["materials"]:
 				if m_v is Dictionary:
 					var mn := str(m_v.get("name", "")).to_lower()
@@ -564,10 +608,18 @@ func _run_batch_capture(pass_name: String, out_dir: String, only_slug: String, s
 
 
 func _collect_meshes(root: Node3D) -> Array:
+	var out: Array = []
 	var meshes := root.find_children("*", "MeshInstance3D", true, false)
 	if root is MeshInstance3D:
 		meshes.push_front(root)
-	return meshes
+	for node in meshes:
+		var mi := node as MeshInstance3D
+		if mi.name.begins_with("SimMesh_"):
+			mi.visible = false
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			continue
+		out.append(mi)
+	return out
 
 
 func _apply_before_override(root: Node3D, mode: String) -> void:
@@ -827,7 +879,13 @@ func _start_live_render_server(port: int) -> bool:
 	return true
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if _is_web:
+		if is_instance_valid(_ez_sim) and _ez_sim.is_active() and not _web_snap_busy and _web_snap_queue.is_empty():
+			_ez_sim.step(delta)
+		if not _web_snap_busy and not _web_snap_queue.is_empty():
+			_process_web_snapshot_queue()
+		return
 	if not _is_live_server or _tcp_server == null:
 		return
 	while _tcp_server.is_connection_available():
@@ -1014,7 +1072,101 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var shots: Dictionary = entry.get("shots", {})
 	if not shots.has(view_name):
 		view_name = "face" if shots.has("face") else ("front" if shots.has("front") else str(shots.keys()[0]))
+	var fmt := str(q.get("fmt", "webp")).to_lower()
+	var webp_q := clampf(float(q.get("q", 0.92)), 0.5, 1.0)
+	var req_style := clampi(int(q.get("style", Binder.ShaderStyle.BLENDER_PARITY)), 0, 3)
+	var cast_shadow := str(q.get("cast_shadow", "1")) != "0"
+	var shadow_w := clampf(float(q.get("shadow_w", 1.0)), 0.0, 1.0)
+	var eff_shadow_w := shadow_w if cast_shadow else 0.0
+	var outline_scale := clampf(float(q.get("outline_scale", 1.0)), 0.0, 4.0)
 
+	# 1) Cache GLB on GPU memory across tweaks on the active character
+	var reloaded_glb := false
+	if slug != _loaded_slug or not is_instance_valid(_model_root):
+		_clear_model()
+		var ez_glb_path := _assets_root.path_join("assets/%s/%s_ezcloth.glb" % [slug, slug])
+		var ez_json_path := _assets_root.path_join("assets/%s/%s_ezcloth.json" % [slug, slug])
+		var glb_path := _assets_root.path_join(str(entry.get("glb_rel", "")))
+		var used_ez := false
+		if EZCLOTH_SLUGS.has(slug) and FileAccess.file_exists(ez_glb_path):
+			glb_path = ez_glb_path
+			used_ez = true
+		_model_root = _load_glb_scene(glb_path)
+		if _model_root == null:
+			await _send_http(peer, 500, "Internal Server Error", "application/json; charset=utf-8", JSON.stringify({"ok": false, "error": "Failed loading GLB"}).to_utf8_buffer())
+			_http_busy = false
+			return
+		_vp_root.add_child(_model_root)
+		var ez_spec_local: Dictionary = {}
+		if used_ez and FileAccess.file_exists(ez_json_path):
+			var parsed_ez: Variant = JSON.parse_string(FileAccess.get_file_as_string(ez_json_path))
+			if parsed_ez is Dictionary:
+				ez_spec_local = parsed_ez
+		_setup_ezcloth_for_model(slug, ez_spec_local, false)
+		_pelvis_pivot_godot = _compute_pelvis_pivot_godot(_model_root, entry)
+		_current_idx = cidx
+		_loaded_slug = slug
+		_loaded_style = -999
+		reloaded_glb = true
+
+	# 2) Cache binder unless shader style changes
+	if reloaded_glb or req_style != _loaded_style or not is_instance_valid(_binder):
+		if _loaded_style == Binder.ShaderStyle.RAW_PBR and req_style != Binder.ShaderStyle.RAW_PBR:
+			_apply_before_override(_model_root, "lit")
+		_current_style = req_style
+		_bind_current_character(entry, req_style, eff_shadow_w, outline_scale)
+		_loaded_style = req_style
+
+	# 3-5) Apply shared lighting, shader, cartoon guide, pipeline, and camera params
+	_current_view = view_name
+	_apply_render_params_dict(q, entry, shots[view_name], false)
+
+	# 6) Godot-only EzCloth simulation step (never touches Blender!)
+	if is_instance_valid(_ez_sim) and _ez_sim.is_active():
+		var ez_on := str(q.get("ez_on", "0")) == "1"
+		if ez_on:
+			var ez_cfg := {}
+			var ez_json_s := str(q.get("ez_json", ""))
+			if not ez_json_s.is_empty():
+				var pj: Variant = JSON.parse_string(ez_json_s)
+				if pj is Dictionary:
+					ez_cfg = (pj as Dictionary).duplicate(true)
+			ez_cfg["enabled"] = true
+			if q.has("ez_motion"): ez_cfg["motionMode"] = str(q["ez_motion"])
+			if q.has("ez_sim_mesh"): ez_cfg["debugSimMesh"] = str(q["ez_sim_mesh"]) == "1"
+			if q.has("ez_bones"): ez_cfg["debugBones"] = str(q["ez_bones"]) == "1"
+			if q.has("ez_colliders"): ez_cfg["debugColliders"] = str(q["ez_colliders"]) == "1"
+			if q.has("ez_grav"): ez_cfg["gravityScale"] = clampf(float(q["ez_grav"]), 0.0, 2.5)
+			var wind_d: Dictionary = (ez_cfg["wind"] as Dictionary).duplicate(true) if (ez_cfg.has("wind") and ez_cfg["wind"] is Dictionary) else {}
+			if q.has("ez_wind"): wind_d["strength"] = clampf(float(q["ez_wind"]), 0.0, 4.0)
+			if q.has("ez_wind_az"): wind_d["azimuth_deg"] = float(q["ez_wind_az"])
+			if not wind_d.is_empty():
+				ez_cfg["wind"] = wind_d
+			if q.has("ez_rscale"):
+				ez_cfg["globalParams"] = {"radius_scale": clampf(float(q["ez_rscale"]), 0.75, 1.35)}
+			_ez_sim.apply_config(ez_cfg)
+			var ez_time := clampf(float(q.get("ez_time", 0.75)), 0.05, 3.0)
+			_ez_sim.simulate_to_time(ez_time)
+		else:
+			_ez_sim.apply_config({"enabled": false, "debugSimMesh": false, "debugBones": false, "debugColliders": false})
+			_ez_sim.reset_sim()
+
+	await _settle_frames(3 if (is_instance_valid(_toon_pipeline) and _toon_pipeline.is_active()) else 2)
+
+	var img := _sub_vp.get_texture().get_image()
+	var enc := img.save_png_to_buffer() if fmt == "png" else img.save_webp_to_buffer(true, webp_q)
+	var mime := "image/png" if fmt == "png" else "image/webp"
+	var render_ms := Time.get_ticks_msec() - t0
+	_live_render_count += 1
+
+	await _send_http(peer, 200, "OK", mime, enc, {
+		"X-Render-Ms": str(render_ms),
+		"X-Godot-Slug": slug,
+	})
+	_http_busy = false
+
+
+func _apply_render_params_dict(q: Dictionary, entry: Dictionary, shot: Dictionary, is_web_direct: bool = false) -> void:
 	var mode_str := str(q.get("mode", "lit")).to_lower()
 	var mode_id := Studio.VIEW_MODE_LIT
 	match mode_str:
@@ -1051,8 +1203,6 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var cam_yaw_deg := clampf(float(q.get("cam_yaw_deg", 0.0)), -180.0, 180.0)
 	var backlight_strength := clampf(float(q.get("backlight", 1.0)), 0.0, 3.0)
 	var ft_preset_q := int(q.get("ft_preset", 1))
-	var fmt := str(q.get("fmt", "webp")).to_lower()
-	var webp_q := clampf(float(q.get("q", 0.92)), 0.5, 1.0)
 
 	# Cartoon Guide parameters (all default OFF for exact Pass 3 parity)
 	var out_proxy := str(q.get("out_proxy", "0")) == "1"
@@ -1121,36 +1271,12 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 	var lighting: Dictionary = entry.get("lighting", {})
 	var defaults: Dictionary = entry.get("shader_defaults", {})
 
-	# 1) Cache GLB on GPU memory across tweaks on the active character
-	var reloaded_glb := false
-	if slug != _loaded_slug or not is_instance_valid(_model_root):
-		_clear_model()
-		var glb_path := _assets_root.path_join(str(entry.get("glb_rel", "")))
-		_model_root = _load_glb_scene(glb_path)
-		if _model_root == null:
-			await _send_http(peer, 500, "Internal Server Error", "application/json; charset=utf-8", JSON.stringify({"ok": false, "error": "Failed loading GLB"}).to_utf8_buffer())
-			_http_busy = false
-			return
-		_vp_root.add_child(_model_root)
-		_pelvis_pivot_godot = _compute_pelvis_pivot_godot(_model_root, entry)
-		_current_idx = cidx
-		_loaded_slug = slug
-		_loaded_style = -999
-		reloaded_glb = true
-
-	# 2) Cache binder unless shader style changes
-	if reloaded_glb or req_style != _loaded_style or not is_instance_valid(_binder):
-		if _loaded_style == Binder.ShaderStyle.RAW_PBR and req_style != Binder.ShaderStyle.RAW_PBR:
-			_apply_before_override(_model_root, "lit")
-		_current_style = req_style
-		_bind_current_character(entry, req_style, eff_shadow_w, outline_scale)
-		_loaded_style = req_style
-
-	if absf(char_yaw_deg) > 0.01:
-		var rot_b := Basis(Vector3.UP, deg_to_rad(char_yaw_deg))
-		_model_root.transform = Transform3D(rot_b, _pelvis_pivot_godot - rot_b * _pelvis_pivot_godot)
-	else:
-		_model_root.transform = Transform3D.IDENTITY
+	if is_instance_valid(_model_root):
+		if absf(char_yaw_deg) > 0.01:
+			var rot_b := Basis(Vector3.UP, deg_to_rad(char_yaw_deg))
+			_model_root.transform = Transform3D(rot_b, _pelvis_pivot_godot - rot_b * _pelvis_pivot_godot)
+		else:
+			_model_root.transform = Transform3D.IDENTITY
 
 	# 3) Lighting, preset, toggles, exposure
 	_current_preset = req_preset
@@ -1232,7 +1358,7 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 					(sm.next_pass as ShaderMaterial).set_shader_parameter("outline_color", eff_out_col)
 
 	# 4) Style-specific uniforms / overrides
-	if req_style == Binder.ShaderStyle.RAW_PBR:
+	if req_style == Binder.ShaderStyle.RAW_PBR and is_instance_valid(_model_root):
 		key_light.visible = key_on
 		key_light.shadow_enabled = key_on and cast_shadow
 		key_light.light_energy = 1.6 * key_scale
@@ -1339,45 +1465,904 @@ func _handle_http_client(peer: StreamPeerTCP) -> void:
 			"debug_regions": diag_mode == 1,
 		})
 
-	# 5) Camera & lens scale & render
+	# 5) Camera & lens scale
+	if is_web_direct:
+		_web_active_shot = shot
+		_web_cam_yaw_deg = cam_yaw_deg
+		_web_cam_lens_scale = cam_lens_scale
+		_apply_web_camera()
+	else:
+		_apply_camera_shot(shot)
+		if absf(cam_yaw_deg) > 0.01:
+			var cp_arr: Array = shot.get("cam_pos", [0.0, 0.8, 3.0])
+			var ct_arr: Array = shot.get("cam_target", [0.0, 0.8, 0.0])
+			var cpos := Vector3(float(cp_arr[0]), float(cp_arr[1]), float(cp_arr[2]))
+			var ctgt := Vector3(float(ct_arr[0]), float(ct_arr[1]), float(ct_arr[2]))
+			var p_pos := Vector3(_pelvis_pivot_godot.x, cpos.y, _pelvis_pivot_godot.z)
+			var p_tgt := Vector3(_pelvis_pivot_godot.x, ctgt.y, _pelvis_pivot_godot.z)
+			var rad := deg_to_rad(cam_yaw_deg)
+			var orbit_pos := p_pos + (cpos - p_pos).rotated(Vector3.UP, rad)
+			var orbit_tgt := p_tgt + (ctgt - p_tgt).rotated(Vector3.UP, rad)
+			_camera.look_at_from_position(orbit_pos, orbit_tgt, Vector3.UP)
+		if absf(cam_lens_scale - 1.0) > 0.0001:
+			var sw := float(shot.get("width", 900))
+			var sh := float(shot.get("height", 900))
+			var sensor_v := 36.0 if sh >= sw else 36.0 * (sh / maxf(sw, 1.0))
+			var eff_lens := maxf(float(shot.get("lens_mm", 50.0)) * cam_lens_scale, 0.1)
+			_camera.fov = rad_to_deg(2.0 * atan(sensor_v / (2.0 * eff_lens)))
+		if is_instance_valid(_toon_pipeline):
+			_toon_pipeline.sync_camera(_camera, _sub_vp.size)
+
+
+# ==============================================================================
+# WebGL2 / WASM Direct Browser Mode
+# ==============================================================================
+
+func _emit_web_event(payload: Dictionary) -> void:
+	if not _is_web:
+		return
+	var j := JSON.stringify(payload)
+	JavaScriptBridge.eval("window.__onGodotWebEvent && window.__onGodotWebEvent(" + j + ");", true)
+
+
+func _setup_web_viewer() -> void:
+	if is_instance_valid(_sub_vp):
+		_sub_vp.queue_free()
+		_sub_vp = null
+
+	_vp_root = Node3D.new()
+	_vp_root.name = "WebWorldRoot"
+	add_child(_vp_root)
+
+	_camera = Camera3D.new()
+	_camera.name = "WebStudioCamera"
+	_camera.current = true
+	_rig = Studio.setup(_vp_root, _camera, Studio.PRESET_BLENDER_TOON_PARITY)
+
+	_toon_pipeline = ToonPipeline.new()
+	_toon_pipeline.name = "WebToonPipeline"
+	add_child(_toon_pipeline)
+	_toon_pipeline.setup(get_viewport(), _camera)
+
+	_last_web_params = {
+		"view": "face",
+		"mode": "lit",
+		"key": "1",
+		"sky": "1",
+		"agx": "0",
+		"style": "0",
+		"preset": "0",
+		"ft_preset": "1",
+		"outline": "1",
+		"outline_scale": "1.0",
+	}
+
+	_load_procedural_showcase()
+	_register_web_js_bridge()
+	_emit_web_event({
+		"type": "ready",
+		"engine": "godot-4.7.2-webgl2",
+		"renderer": RenderingServer.get_video_adapter_name(),
+		"modelSource": _web_model_source,
+		"slug": _loaded_slug,
+	})
+
+
+func _setup_ezcloth_for_model(slug: String, spec_override: Dictionary, auto_enable: bool) -> void:
+	if is_instance_valid(_ez_sim):
+		_ez_sim.queue_free()
+		_ez_sim = null
+	_ez_spec = spec_override.duplicate(true) if not spec_override.is_empty() else {}
+	if not is_instance_valid(_model_root):
+		return
+	var sim := EzClothSim.new()
+	_vp_root.add_child(sim)
+	var ok := sim.setup(_model_root, _ez_spec)
+	if not ok:
+		sim.queue_free()
+		if _is_web:
+			_emit_web_event({"type": "ezcloth_state", "slug": slug, "active": false, "totalBones": 0, "collidersTotal": 0})
+		return
+	_ez_sim = sim
+	if not _ez_active_cfg.is_empty():
+		_ez_sim.apply_config(_ez_active_cfg)
+	elif auto_enable:
+		_ez_sim.apply_config({"enabled": true, "motionMode": "idle_breeze", "debugSimMesh": false, "debugBones": false, "debugColliders": false})
+	else:
+		_ez_sim.apply_config({"enabled": false, "debugSimMesh": false, "debugBones": false, "debugColliders": false})
+	if _is_web:
+		var st: Dictionary = _ez_sim.get_stats()
+		st["type"] = "ezcloth_state"
+		st["slug"] = slug
+		_emit_web_event(st)
+
+
+func _register_web_js_bridge() -> void:
+	var cb_apply := JavaScriptBridge.create_callback(_js_apply_params)
+	var cb_load_glb := JavaScriptBridge.create_callback(_js_load_glb)
+	var cb_load_proc := JavaScriptBridge.create_callback(_js_load_procedural)
+	var cb_reset_orbit := JavaScriptBridge.create_callback(_js_reset_orbit)
+	var cb_get_info := JavaScriptBridge.create_callback(_js_get_info)
+	var cb_snap := JavaScriptBridge.create_callback(_js_render_snapshot)
+	var cb_ez_apply := JavaScriptBridge.create_callback(_js_apply_ezcloth)
+	var cb_ez_reset := JavaScriptBridge.create_callback(_js_reset_ezcloth)
+	_js_callbacks = [cb_apply, cb_load_glb, cb_load_proc, cb_reset_orbit, cb_get_info, cb_snap, cb_ez_apply, cb_ez_reset]
+	var bridge: Variant = JavaScriptBridge.create_object("Object")
+	bridge.applyParams = cb_apply
+	bridge.loadGlb = cb_load_glb
+	bridge.loadProcedural = cb_load_proc
+	bridge.resetOrbit = cb_reset_orbit
+	bridge.getInfo = cb_get_info
+	bridge.renderSnapshot = cb_snap
+	bridge.applyEzCloth = cb_ez_apply
+	bridge.resetEzCloth = cb_ez_reset
+	var win: Variant = JavaScriptBridge.get_interface("window")
+	if win != null:
+		win.__godotWebBridge = bridge
+
+
+func _js_render_snapshot(args: Array) -> void:
+	if args.is_empty():
+		return
+	var parsed: Variant = JSON.parse_string(str(args[0]))
+	if not (parsed is Dictionary):
+		return
+	_web_snap_queue.append((parsed as Dictionary).duplicate(true))
+
+
+func _js_apply_ezcloth(args: Array) -> void:
+	if args.is_empty():
+		return
+	var parsed: Variant = JSON.parse_string(str(args[0]))
+	if not (parsed is Dictionary):
+		return
+	var cfg: Dictionary = parsed
+	_ez_active_cfg = cfg.duplicate(true)
+	if is_instance_valid(_ez_sim) and _ez_sim.is_active():
+		_ez_sim.apply_config(_ez_active_cfg)
+		var st: Dictionary = _ez_sim.get_stats()
+		st["type"] = "ezcloth_state"
+		st["slug"] = _loaded_slug
+		_emit_web_event(st)
+	else:
+		_emit_web_event({"type": "ezcloth_state", "slug": _loaded_slug, "active": false, "totalBones": 0, "collidersTotal": 0})
+
+
+func _js_reset_ezcloth(_args: Array) -> void:
+	if is_instance_valid(_ez_sim) and _ez_sim.is_active():
+		_ez_sim.reset_sim()
+		var st: Dictionary = _ez_sim.get_stats()
+		st["type"] = "ezcloth_state"
+		st["slug"] = _loaded_slug
+		_emit_web_event(st)
+
+
+func _process_web_snapshot_queue() -> void:
+	if _web_snap_busy or _web_snap_queue.is_empty():
+		return
+	if _web_entry.is_empty() or not is_instance_valid(_model_root):
+		_web_snap_queue.clear()
+		return
+	_web_snap_busy = true
+	var req: Dictionary = _web_snap_queue.pop_front()
+	var req_id := str(req.get("reqId", ""))
+	var q: Dictionary = req.get("params", {}) if (req.get("params") is Dictionary) else _last_web_params.duplicate(true)
+	var use_orbit := bool(req.get("useOrbit", false))
+	var t0 := Time.get_ticks_msec()
+
+	var prev_params := _last_web_params.duplicate(true)
+	var prev_use_orbit := _web_snap_use_orbit
+	var prev_view := _current_view
+	var prev_style := _loaded_style
+	_web_snap_use_orbit = use_orbit
+
+	var req_style := clampi(int(q.get("style", Binder.ShaderStyle.BLENDER_PARITY)), 0, 3)
+	var cast_shadow := str(q.get("cast_shadow", "1")) != "0"
+	var shadow_w := clampf(float(q.get("shadow_w", 1.0)), 0.0, 1.0)
+	var eff_shadow_w := shadow_w if cast_shadow else 0.0
+	var outline_scale := clampf(float(q.get("outline_scale", 1.0)), 0.0, 4.0)
+	if req_style != _loaded_style or not is_instance_valid(_binder):
+		if _loaded_style == Binder.ShaderStyle.RAW_PBR and req_style != Binder.ShaderStyle.RAW_PBR:
+			_apply_before_override(_model_root, "lit")
+		_current_style = req_style
+		_bind_current_character(_web_entry, req_style, eff_shadow_w, outline_scale, _web_manifest, _web_ext_textures)
+		_loaded_style = req_style
+
+	var shots: Dictionary = _web_entry.get("shots", {})
+	var view_name := str(q.get("view", _current_view))
+	if not shots.has(view_name):
+		view_name = "face" if shots.has("face") else ("front" if shots.has("front") else str(shots.keys()[0]))
 	_current_view = view_name
-	var shot: Dictionary = shots[view_name]
-	_apply_camera_shot(shot)
-	if absf(cam_yaw_deg) > 0.01:
-		var cp_arr: Array = shot.get("cam_pos", [0.0, 0.8, 3.0])
-		var ct_arr: Array = shot.get("cam_target", [0.0, 0.8, 0.0])
-		var cpos := Vector3(float(cp_arr[0]), float(cp_arr[1]), float(cp_arr[2]))
-		var ctgt := Vector3(float(ct_arr[0]), float(ct_arr[1]), float(ct_arr[2]))
+	_apply_render_params_dict(q, _web_entry, shots[view_name], true)
+
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+
+	var img := get_viewport().get_texture().get_image()
+	var b64 := ""
+	var w := 0
+	var h := 0
+	if img != null and not img.is_empty():
+		w = img.get_width()
+		h = img.get_height()
+		var png_buf := img.save_png_to_buffer()
+		b64 = Marshalls.raw_to_base64(png_buf)
+	var render_ms := Time.get_ticks_msec() - t0
+	var win: Variant = JavaScriptBridge.get_interface("window")
+	if win != null:
+		win.__godotSnapshotResult = b64
+
+	# Restore live viewer state without reloading GLB
+	_web_snap_use_orbit = prev_use_orbit
+	_current_view = prev_view
+	if prev_style != _loaded_style:
+		if _loaded_style == Binder.ShaderStyle.RAW_PBR and prev_style != Binder.ShaderStyle.RAW_PBR:
+			_apply_before_override(_model_root, "lit")
+		_current_style = prev_style
+		_bind_current_character(_web_entry, prev_style, 1.0, clampf(float(prev_params.get("outline_scale", 1.0)), 0.0, 4.0), _web_manifest, _web_ext_textures)
+		_loaded_style = prev_style
+	if shots.has(prev_view):
+		_apply_render_params_dict(prev_params, _web_entry, shots[prev_view], true)
+
+	_emit_web_event({
+		"type": "snapshot_ready",
+		"reqId": req_id,
+		"width": w,
+		"height": h,
+		"renderMs": render_ms,
+	})
+	_web_snap_busy = false
+
+
+func _js_apply_params(args: Array) -> void:
+	if args.is_empty():
+		return
+	var parsed: Variant = JSON.parse_string(str(args[0]))
+	if not (parsed is Dictionary):
+		return
+	var q: Dictionary = parsed
+	_last_web_params = q.duplicate(true)
+	if _web_entry.is_empty() or not is_instance_valid(_model_root):
+		return
+	var req_style := clampi(int(q.get("style", Binder.ShaderStyle.BLENDER_PARITY)), 0, 3)
+	var cast_shadow := str(q.get("cast_shadow", "1")) != "0"
+	var shadow_w := clampf(float(q.get("shadow_w", 1.0)), 0.0, 1.0)
+	var eff_shadow_w := shadow_w if cast_shadow else 0.0
+	var outline_scale := clampf(float(q.get("outline_scale", 1.0)), 0.0, 4.0)
+	if req_style != _loaded_style or not is_instance_valid(_binder):
+		if _loaded_style == Binder.ShaderStyle.RAW_PBR and req_style != Binder.ShaderStyle.RAW_PBR:
+			_apply_before_override(_model_root, "lit")
+		_current_style = req_style
+		_bind_current_character(_web_entry, req_style, eff_shadow_w, outline_scale, _web_manifest, _web_ext_textures)
+		_loaded_style = req_style
+
+	var view_name := str(q.get("view", _current_view))
+	var shots: Dictionary = _web_entry.get("shots", {})
+	if not shots.has(view_name):
+		view_name = "face" if shots.has("face") else ("front" if shots.has("front") else str(shots.keys()[0]))
+	if view_name != _current_view:
+		_web_orbit_yaw = 0.0
+		_web_orbit_pitch = 0.0
+		_web_orbit_dist_scale = 1.0
+		_web_orbit_pan = Vector2.ZERO
+	_current_view = view_name
+	_apply_render_params_dict(q, _web_entry, shots[view_name], true)
+
+
+func _js_reset_orbit(_args: Array) -> void:
+	_web_orbit_yaw = 0.0
+	_web_orbit_pitch = 0.0
+	_web_orbit_dist_scale = 1.0
+	_web_orbit_pan = Vector2.ZERO
+	_apply_web_camera()
+
+
+func _js_load_procedural(_args: Array) -> void:
+	_load_procedural_showcase()
+
+
+func _js_get_info(_args: Array) -> void:
+	_emit_web_event({
+		"type": "info",
+		"engine": "godot-4.7.2-webgl2",
+		"renderer": RenderingServer.get_video_adapter_name(),
+		"modelSource": _web_model_source,
+		"slug": _loaded_slug,
+		"pelvisPivot": [_pelvis_pivot_godot.x, _pelvis_pivot_godot.y, _pelvis_pivot_godot.z],
+	})
+
+
+func _decode_b64_texture(b64_str: String, mime_hint: String = "") -> Texture2D:
+	if b64_str.is_empty():
+		return null
+	var raw := Marshalls.base64_to_raw(b64_str)
+	if raw.is_empty():
+		return null
+	var img := Image.new()
+	var err := ERR_INVALID_DATA
+	var hint := mime_hint.to_lower()
+	if hint.contains("webp") or raw.size() >= 12 and raw[0] == 0x52 and raw[1] == 0x49 and raw[2] == 0x46 and raw[3] == 0x46:
+		err = img.load_webp_from_buffer(raw)
+	elif hint.contains("jpeg") or hint.contains("jpg") or (raw.size() >= 2 and raw[0] == 0xFF and raw[1] == 0xD8):
+		err = img.load_jpg_from_buffer(raw)
+	else:
+		err = img.load_png_from_buffer(raw)
+	if err != OK or img.is_empty():
+		return null
+	return ImageTexture.create_from_image(img)
+
+
+func _js_load_glb(args: Array) -> void:
+	if args.is_empty():
+		return
+	var meta_v: Variant = JSON.parse_string(str(args[0]))
+	if not (meta_v is Dictionary):
+		_emit_web_event({"type": "error", "message": "Invalid GLB metadata JSON"})
+		return
+	var meta: Dictionary = meta_v
+	var win: Variant = JavaScriptBridge.get_interface("window")
+	if win == null:
+		return
+	var raw_glb_v: Variant = win.__godotPendingGlbBase64
+	var glb_b64 := "" if raw_glb_v == null else str(raw_glb_v)
+	win.__godotPendingGlbBase64 = ""
+	if glb_b64.is_empty():
+		_emit_web_event({"type": "error", "message": "Empty GLB buffer"})
+		return
+	var glb_bytes := Marshalls.base64_to_raw(glb_b64)
+	if glb_bytes.is_empty():
+		_emit_web_event({"type": "error", "message": "Failed decoding GLB base64"})
+		return
+	var raw_tex_v: Variant = win.__godotPendingExtTexJson
+	var ext_tex_json := "" if raw_tex_v == null else str(raw_tex_v)
+	win.__godotPendingExtTexJson = ""
+	var decoded_tex := {}
+	if not ext_tex_json.is_empty():
+		var parsed_tex: Variant = JSON.parse_string(ext_tex_json)
+		if parsed_tex is Dictionary:
+			for k_v in (parsed_tex as Dictionary).keys():
+				var key := str(k_v)
+				var tex := _decode_b64_texture(str((parsed_tex as Dictionary)[key]), key)
+				if tex != null:
+					decoded_tex[key.replace("\\", "/")] = tex
+	var manifest_dict: Dictionary = meta.get("manifest", {}) if meta.get("manifest") is Dictionary else {}
+	var entry_dict: Dictionary = meta.get("entry", {}) if meta.get("entry") is Dictionary else {}
+	var ez_spec_dict: Dictionary = meta.get("ezSpec", {}) if meta.get("ezSpec") is Dictionary else {}
+	var src_kind := str(meta.get("source", "local_glb"))
+	_load_glb_from_bytes(glb_bytes, manifest_dict, decoded_tex, entry_dict, src_kind, ez_spec_dict)
+
+
+func _compute_default_shots_from_aabb(total: AABB) -> Dictionary:
+	var h := maxf(total.size.y, 0.25)
+	var cx := total.get_center().x
+	var cz := total.get_center().z
+	var y_mid := total.position.y + h * 0.52
+	var y_head := total.position.y + h * 0.85
+	var dist_front := maxf(h * 2.0, 1.4)
+	var dist_face := maxf(h * 0.62, 0.55)
+	return {
+		"front": {
+			"width": 900, "height": 1200, "fov_v_deg": 39.5978, "lens_mm": 50.0,
+			"cam_pos": [cx, y_mid + h * 0.04, cz + dist_front],
+			"cam_target": [cx, y_mid, cz],
+		},
+		"face": {
+			"width": 900, "height": 900, "fov_v_deg": 23.9, "lens_mm": 85.0,
+			"cam_pos": [cx, y_head, cz + dist_face],
+			"cam_target": [cx, y_head - h * 0.02, cz],
+		},
+		"back": {
+			"width": 900, "height": 1200, "fov_v_deg": 39.5978, "lens_mm": 50.0,
+			"cam_pos": [cx - dist_front * 0.55, y_mid + h * 0.08, cz - dist_front * 0.85],
+			"cam_target": [cx, y_mid, cz],
+		},
+	}
+
+
+func _count_mesh_stats(root: Node3D) -> Dictionary:
+	var verts := 0
+	var tris := 0
+	var mats := 0
+	for node in _collect_meshes(root):
+		var mi := node as MeshInstance3D
+		if not mi.mesh or mi.name.ends_with("_OutlineProxy") or mi.name.ends_with("_RegionProxy"):
+			continue
+		for si in mi.mesh.get_surface_count():
+			mats += 1
+			var arr := mi.mesh.surface_get_arrays(si)
+			if arr.size() > Mesh.ARRAY_VERTEX and arr[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+				verts += (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+			if arr.size() > Mesh.ARRAY_INDEX and arr[Mesh.ARRAY_INDEX] is PackedInt32Array:
+				tris += (arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3
+	return {"verts": verts, "tris": tris, "materials": mats}
+
+
+func _load_glb_from_bytes(glb_bytes: PackedByteArray, manifest_dict: Dictionary, ext_textures: Dictionary, entry_meta: Dictionary, src_kind: String, ez_spec_dict: Dictionary = {}) -> void:
+	var doc := GLTFDocument.new()
+	var gltf_state := GLTFState.new()
+	var err := doc.append_from_buffer(glb_bytes, "", gltf_state)
+	if err != OK:
+		_emit_web_event({"type": "error", "message": "GLTF parse error %d" % err})
+		return
+	var scene := doc.generate_scene(gltf_state) as Node3D
+	if scene == null:
+		_emit_web_event({"type": "error", "message": "GLTF scene generation returned null"})
+		return
+
+	_clear_model()
+	_model_root = scene
+	_vp_root.add_child(_model_root)
+	var total := _compute_godot_aabb(_model_root)
+	var entry := entry_meta.duplicate(true)
+	if not entry.has("shots") or not (entry["shots"] is Dictionary) or (entry["shots"] as Dictionary).is_empty():
+		entry["shots"] = _compute_default_shots_from_aabb(total)
+	if not entry.has("lighting"):
+		entry["lighting"] = {
+			"key_energy": 3.0,
+			"key_color": [1.0, 0.98, 0.95],
+			"key_dir_godot": [Studio.DEFAULT_KEY_DIR.x, Studio.DEFAULT_KEY_DIR.y, Studio.DEFAULT_KEY_DIR.z],
+			"fill_energy": 0.65,
+			"fill_color": [0.82, 0.88, 1.0],
+			"fill_dir_godot": [Studio.DEFAULT_FILL_DIR.x, Studio.DEFAULT_FILL_DIR.y, Studio.DEFAULT_FILL_DIR.z],
+			"world_ambient_linear": [0.104, 0.1235, 0.156],
+		}
+	if not entry.has("shader_defaults"):
+		entry["shader_defaults"] = manifest_dict.get("shader_defaults", {
+			"ramp_lo": 0.44, "ramp_hi": 0.49,
+			"outline_width_m": 0.0018, "outline_color": [0.09, 0.06, 0.08],
+			"shadow_tint_skin": [0.91, 0.78, 0.75], "shadow_tint_other": [0.74, 0.70, 0.81],
+			"rim_strength": 0.14, "double_sided_default": true,
+		})
+	_web_entry = entry
+	_web_manifest = manifest_dict
+	_web_ext_textures = ext_textures
+	_web_model_source = src_kind
+	_loaded_slug = str(entry.get("slug", "local_glb"))
+	_pelvis_pivot_godot = _compute_pelvis_pivot_godot(_model_root, _web_entry, _web_manifest)
+	_web_orbit_yaw = 0.0
+	_web_orbit_pitch = 0.0
+	_web_orbit_dist_scale = 1.0
+	_web_orbit_pan = Vector2.ZERO
+	_loaded_style = -999
+
+	var q := _last_web_params.duplicate(true)
+	var req_style := clampi(int(q.get("style", Binder.ShaderStyle.BLENDER_PARITY)), 0, 3)
+	var outline_scale := clampf(float(q.get("outline_scale", 1.0)), 0.0, 4.0)
+	_current_style = req_style
+	_bind_current_character(_web_entry, req_style, 1.0, outline_scale, _web_manifest, _web_ext_textures)
+	_loaded_style = req_style
+
+	var view_name := str(q.get("view", _current_view))
+	var shots: Dictionary = _web_entry.get("shots", {})
+	if not shots.has(view_name):
+		view_name = "face" if shots.has("face") else str(shots.keys()[0])
+	_current_view = view_name
+	_apply_render_params_dict(q, _web_entry, shots[view_name], true)
+	_setup_ezcloth_for_model(_loaded_slug, ez_spec_dict, true)
+
+	var stats := _count_mesh_stats(_model_root)
+	var ez_stats: Dictionary = _ez_sim.get_stats() if (is_instance_valid(_ez_sim) and _ez_sim.is_active()) else {"active": false, "totalBones": 0, "collidersTotal": 0}
+	_emit_web_event({
+		"type": "model_loaded",
+		"slug": _loaded_slug,
+		"displayName": str(entry.get("display_name", _loaded_slug)),
+		"modelSource": _web_model_source,
+		"verts": stats.verts,
+		"tris": stats.tris,
+		"materials": stats.materials,
+		"ezCloth": ez_stats,
+		"pelvisPivot": [
+			snappedf(_pelvis_pivot_godot.x, 0.0001),
+			snappedf(_pelvis_pivot_godot.y, 0.0001),
+			snappedf(_pelvis_pivot_godot.z, 0.0001),
+		],
+	})
+
+
+func _make_solid_tex(col: Color) -> ImageTexture:
+	var img := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	img.fill(col)
+	return ImageTexture.create_from_image(img)
+
+
+func _make_skin_tex() -> ImageTexture:
+	var w := 128
+	var h := 128
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var base := Color(0.98, 0.87, 0.81, 1.0)
+	var blush := Color(0.97, 0.62, 0.62, 1.0)
+	for y in h:
+		var v := float(y) / float(h - 1)
+		for x in w:
+			var u := float(x) / float(w - 1)
+			var dx_l := (u - 0.34) / 0.09
+			var dx_r := (u - 0.66) / 0.09
+			var dy := (v - 0.62) / 0.055
+			var b := clampf(exp(-(dx_l * dx_l + dy * dy)) + exp(-(dx_r * dx_r + dy * dy)), 0.0, 1.0)
+			img.set_pixel(x, y, base.lerp(blush, b * 0.42))
+	return ImageTexture.create_from_image(img)
+
+
+func _make_eye_tex() -> ImageTexture:
+	var w := 128
+	var h := 128
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in h:
+		var v := float(y) / float(h - 1)
+		for x in w:
+			var u := float(x) / float(w - 1)
+			var dx := (u - 0.5) / 0.44
+			var dy := (v - 0.5) / 0.46
+			var r := sqrt(dx * dx + dy * dy)
+			var c := Color(0.97, 0.98, 1.0, 1.0)
+			if r < 0.72:
+				var iris_t := clampf((v - 0.20) / 0.62, 0.0, 1.0)
+				c = Color(0.12, 0.28, 0.72, 1.0).lerp(Color(0.32, 0.76, 0.98, 1.0), iris_t)
+				if r < 0.34:
+					c = Color(0.06, 0.09, 0.22, 1.0)
+				elif r > 0.64:
+					c = Color(0.08, 0.14, 0.36, 1.0)
+			var hi1 := Vector2(u - 0.38, v - 0.34).length()
+			var hi2 := Vector2(u - 0.63, v - 0.64).length()
+			if hi1 < 0.12 or hi2 < 0.065:
+				c = Color(1.0, 1.0, 1.0, 1.0)
+			img.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(img)
+
+
+func _make_hair_tex() -> ImageTexture:
+	var w := 128
+	var h := 128
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var base := Color(0.84, 0.88, 0.98, 1.0)
+	var streak := Color(0.56, 0.68, 0.93, 1.0)
+	for y in h:
+		var v := float(y) / float(h - 1)
+		for x in w:
+			var u := float(x) / float(w - 1)
+			var s := 0.5 + 0.5 * sin(u * TAU * 14.0)
+			var tip := clampf(v * 0.65, 0.0, 1.0)
+			var col := base.lerp(streak, s * 0.30 + tip * 0.32)
+			img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)
+
+
+func _make_cloth_tex() -> ImageTexture:
+	var w := 128
+	var h := 128
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var navy := Color(0.14, 0.19, 0.34, 1.0)
+	var trim := Color(0.24, 0.52, 0.96, 1.0)
+	var gold := Color(0.95, 0.78, 0.32, 1.0)
+	for y in h:
+		var v := float(y) / float(h - 1)
+		for x in w:
+			var u := float(x) / float(w - 1)
+			var col := navy
+			if v < 0.18:
+				col = trim
+			elif v > 0.24 and v < 0.28:
+				col = gold
+			var jewel := Vector2((u - 0.5) / 0.06, (v - 0.38) / 0.08).length()
+			if jewel < 1.0:
+				col = Color(0.18, 0.42, 0.98, 1.0).lerp(Color(0.65, 0.92, 1.0, 1.0), 1.0 - jewel)
+			img.set_pixel(x, y, col)
+	return ImageTexture.create_from_image(img)
+
+
+func _add_uv_ellipsoid(st: SurfaceTool, center: Vector3, radii: Vector3, stacks: int, slices: int, u_range := Vector2(0.0, 1.0), v_range := Vector2(0.0, 1.0), phi_start := 0.0, phi_end := PI, theta_start := 0.0, theta_end := TAU, bulge_z := 0.0) -> void:
+	for i in stacks:
+		var t0 := float(i) / float(stacks)
+		var t1 := float(i + 1) / float(stacks)
+		var phi0 := lerpf(phi_start, phi_end, t0)
+		var phi1 := lerpf(phi_start, phi_end, t1)
+		for j in slices:
+			var s0 := float(j) / float(slices)
+			var s1 := float(j + 1) / float(slices)
+			var th0 := lerpf(theta_start, theta_end, s0)
+			var th1 := lerpf(theta_start, theta_end, s1)
+			var pts: Array[Vector3] = []
+			var nrms: Array[Vector3] = []
+			var uvs: Array[Vector2] = []
+			for pair in [[phi0, th0, t0, s0], [phi1, th0, t1, s0], [phi1, th1, t1, s1], [phi0, th1, t0, s1]]:
+				var ph: float = pair[0]
+				var th: float = pair[1]
+				var dir := Vector3(sin(ph) * sin(th), cos(ph), sin(ph) * cos(th))
+				var pos := center + Vector3(dir.x * radii.x, dir.y * radii.y, dir.z * radii.z)
+				if bulge_z > 0.0 and dir.z > 0.0:
+					var nose := exp(-pow(dir.x / 0.16, 2.0) - pow((dir.y + 0.16) / 0.14, 2.0))
+					var chin := maxf(0.0, -dir.y - 0.35)
+					pos.z += bulge_z * nose
+					pos.x *= 1.0 - chin * 0.42
+					pos.y -= chin * 0.015
+				pts.append(pos)
+				nrms.append((Vector3(dir.x / radii.x, dir.y / radii.y, dir.z / radii.z)).normalized())
+				uvs.append(Vector2(lerpf(u_range.x, u_range.y, pair[3]), lerpf(v_range.x, v_range.y, pair[2])))
+			for idx in [0, 3, 2, 0, 2, 1]:
+				st.set_normal(nrms[idx])
+				st.set_uv(uvs[idx])
+				st.add_vertex(pts[idx])
+
+
+func _build_procedural_showcase_character() -> Dictionary:
+	var mesh := ArrayMesh.new()
+	var mats_meta: Array = []
+
+	var add_surf := func(sname: String, tex: Texture2D, is_skin: bool, role: String, has_outline: bool, out_w: float, st: SurfaceTool) -> void:
+		var mat := StandardMaterial3D.new()
+		mat.resource_name = sname
+		mat.albedo_texture = tex
+		mat.albedo_color = Color.WHITE
+		mat.roughness = 1.0
+		var idx := mesh.get_surface_count()
+		st.commit(mesh)
+		mesh.surface_set_name(idx, sname)
+		mesh.surface_set_material(idx, mat)
+		mats_meta.append({
+			"name": sname,
+			"orig_name": sname,
+			"role": role,
+			"is_skin": is_skin,
+			"use_alpha": false,
+			"alpha_mode": "opaque",
+			"has_outline": has_outline,
+			"outline_width_m": out_w,
+			"outline_color": [0.10, 0.08, 0.14],
+			"double_sided": true,
+		})
+
+	# 1) Face (head ellipsoid matching KianaGuide face_pivot=(0, 1.45, 0), radii=(0.09, 0.10, 0.07))
+	var st_face := SurfaceTool.new()
+	st_face.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_uv_ellipsoid(st_face, Vector3(0.0, 1.45, 0.0), Vector3(0.090, 0.102, 0.074), 22, 32, Vector2(0.0, 1.0), Vector2(0.0, 1.0), 0.0, PI, -PI, PI, 0.015)
+	add_surf.call("Face", _make_skin_tex(), true, "face", true, 0.0018, st_face)
+
+	# 2) Eye (left & right anime irises)
+	var st_eye := SurfaceTool.new()
+	st_eye.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sx in [-1.0, 1.0]:
+		_add_uv_ellipsoid(st_eye, Vector3(sx * 0.036, 1.454, 0.066), Vector3(0.018, 0.020, 0.009), 10, 16, Vector2(0.0, 1.0), Vector2(0.0, 1.0), 0.0, PI, -PI * 0.5, PI * 0.5, 0.0)
+	add_surf.call("Eye", _make_eye_tex(), false, "eye", false, 0.0, st_eye)
+
+	# 3) Brow (left & right curved eyebrows)
+	var st_brow := SurfaceTool.new()
+	st_brow.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for sx in [-1.0, 1.0]:
+		_add_uv_ellipsoid(st_brow, Vector3(sx * 0.037, 1.484, 0.070), Vector3(0.020, 0.004, 0.005), 6, 10, Vector2(0.0, 1.0), Vector2(0.0, 1.0), 0.0, PI, -PI * 0.5, PI * 0.5, 0.0)
+	add_surf.call("Brow", _make_solid_tex(Color(0.28, 0.34, 0.54, 1.0)), false, "brow", false, 0.0, st_brow)
+
+	# 4) Mouth (subtle curved smile)
+	var st_mouth := SurfaceTool.new()
+	st_mouth.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_uv_ellipsoid(st_mouth, Vector3(0.0, 1.404, 0.070), Vector3(0.015, 0.0036, 0.004), 6, 12, Vector2(0.0, 1.0), Vector2(0.0, 1.0), 0.0, PI, -PI * 0.5, PI * 0.5, 0.0)
+	add_surf.call("Mouth", _make_solid_tex(Color(0.76, 0.38, 0.40, 1.0)), false, "mouth", false, 0.0, st_mouth)
+
+	# 5) Hair (crown + back hair + twin side locks + bangs)
+	var st_hair := SurfaceTool.new()
+	st_hair.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_uv_ellipsoid(st_hair, Vector3(0.0, 1.486, -0.016), Vector3(0.110, 0.112, 0.100), 16, 28, Vector2(0.0, 1.0), Vector2(0.0, 1.0), 0.0, PI * 0.44, -PI, PI, 0.0)
+	_add_uv_ellipsoid(st_hair, Vector3(0.0, 1.385, -0.068), Vector3(0.125, 0.165, 0.068), 14, 22, Vector2(0.0, 1.0), Vector2(0.0, 1.0), 0.0, PI, -PI, PI, 0.0)
+	for sx in [-1.0, 1.0]:
+		_add_uv_ellipsoid(st_hair, Vector3(sx * 0.095, 1.372, 0.012), Vector3(0.032, 0.115, 0.044), 12, 14, Vector2(0.0, 1.0), Vector2(0.0, 1.0), 0.0, PI, -PI, PI, 0.0)
+	for bi in [-1.5, -0.5, 0.5, 1.5]:
+		_add_uv_ellipsoid(st_hair, Vector3(bi * 0.030, 1.532, 0.064), Vector3(0.024, 0.040, 0.022), 8, 10, Vector2(0.0, 1.0), Vector2(0.0, 1.0), 0.0, PI, -PI, PI, 0.0)
+	add_surf.call("Hair", _make_hair_tex(), false, "hair", true, 0.0022, st_hair)
+
+	# 6) Neck
+	var st_neck := SurfaceTool.new()
+	st_neck.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_uv_ellipsoid(st_neck, Vector3(0.0, 1.318, -0.006), Vector3(0.040, 0.062, 0.038), 10, 18, Vector2(0.0, 1.0), Vector2(0.0, 1.0), 0.0, PI, -PI, PI, 0.0)
+	add_surf.call("Neck", _make_solid_tex(Color(0.95, 0.83, 0.77, 1.0)), true, "skin", true, 0.0018, st_neck)
+
+	# 7) Cloth_Outfit (bust/shoulders with blue/gold trim & jewel accent for FX Glow / DF Ink / Overlap Lines)
+	var st_cloth := SurfaceTool.new()
+	st_cloth.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_uv_ellipsoid(st_cloth, Vector3(0.0, 1.155, -0.008), Vector3(0.168, 0.162, 0.095), 14, 24, Vector2(0.0, 1.0), Vector2(0.0, 1.0), 0.0, PI * 0.78, -PI, PI, 0.0)
+	_add_uv_ellipsoid(st_cloth, Vector3(0.0, 1.258, -0.004), Vector3(0.072, 0.022, 0.062), 8, 18, Vector2(0.0, 1.0), Vector2(0.0, 1.0), 0.0, PI, -PI, PI, 0.0)
+	add_surf.call("Cloth_Outfit", _make_cloth_tex(), false, "other", true, 0.0024, st_cloth)
+
+	var root := Node3D.new()
+	root.name = "ProceduralAnimeBust"
+	var mi := MeshInstance3D.new()
+	mi.name = "BustMesh"
+	mi.mesh = mesh
+	root.add_child(mi)
+
+	var manifest := {
+		"slug": "procedural_demo",
+		"materials": mats_meta,
+		"lighting": {
+			"key_energy": 3.0,
+			"key_color": [1.0, 0.98, 0.95],
+			"key_dir_godot": [Studio.DEFAULT_KEY_DIR.x, Studio.DEFAULT_KEY_DIR.y, Studio.DEFAULT_KEY_DIR.z],
+			"fill_energy": 0.65,
+			"fill_color": [0.82, 0.88, 1.0],
+			"fill_dir_godot": [Studio.DEFAULT_FILL_DIR.x, Studio.DEFAULT_FILL_DIR.y, Studio.DEFAULT_FILL_DIR.z],
+			"world_ambient_linear": [0.104, 0.1235, 0.156],
+		},
+		"shader_defaults": {
+			"ramp_lo": 0.44, "ramp_hi": 0.49,
+			"outline_width_m": 0.0018, "outline_color": [0.10, 0.08, 0.14],
+			"shadow_tint_skin": [0.91, 0.78, 0.75], "shadow_tint_other": [0.74, 0.70, 0.81],
+			"rim_strength": 0.16, "double_sided_default": true,
+		},
+	}
+	var entry := {
+		"slug": "procedural_demo",
+		"display_name": "내장 데모 헤드 (비저작권 절차적 메쉬)",
+		"lighting": manifest["lighting"],
+		"shader_defaults": manifest["shader_defaults"],
+		"shots": {
+			"front": {
+				"width": 900, "height": 900, "fov_v_deg": 32.0, "lens_mm": 60.0,
+				"cam_pos": [0.0, 1.38, 0.92],
+				"cam_target": [0.0, 1.34, 0.0],
+			},
+			"face": {
+				"width": 900, "height": 900, "fov_v_deg": 24.0, "lens_mm": 85.0,
+				"cam_pos": [0.0, 1.46, 0.68],
+				"cam_target": [0.0, 1.44, 0.0],
+			},
+			"back": {
+				"width": 900, "height": 900, "fov_v_deg": 32.0, "lens_mm": 60.0,
+				"cam_pos": [-0.52, 1.44, -0.78],
+				"cam_target": [0.0, 1.36, 0.0],
+			},
+		},
+	}
+	return {"root": root, "manifest": manifest, "entry": entry}
+
+
+func _load_procedural_showcase() -> void:
+	_clear_model()
+	var built := _build_procedural_showcase_character()
+	_model_root = built["root"]
+	_vp_root.add_child(_model_root)
+	_web_manifest = built["manifest"]
+	_web_entry = built["entry"]
+	_web_ext_textures = {}
+	_web_model_source = "procedural"
+	_loaded_slug = "procedural_demo"
+	_pelvis_pivot_godot = Vector3(0.0, 1.18, 0.0)
+	_web_orbit_yaw = 0.0
+	_web_orbit_pitch = 0.0
+	_web_orbit_dist_scale = 1.0
+	_web_orbit_pan = Vector2.ZERO
+	_loaded_style = -999
+
+	var q := _last_web_params.duplicate(true)
+	var req_style := clampi(int(q.get("style", Binder.ShaderStyle.BLENDER_PARITY)), 0, 3)
+	var outline_scale := clampf(float(q.get("outline_scale", 1.0)), 0.0, 4.0)
+	_current_style = req_style
+	_bind_current_character(_web_entry, req_style, 1.0, outline_scale, _web_manifest, {})
+	_loaded_style = req_style
+
+	var shots: Dictionary = _web_entry["shots"]
+	var vname := str(q.get("view", "face"))
+	if not shots.has(vname):
+		vname = "face"
+	_current_view = vname
+	_apply_render_params_dict(q, _web_entry, shots[vname], true)
+
+	var stats := _count_mesh_stats(_model_root)
+	_emit_web_event({
+		"type": "model_loaded",
+		"slug": _loaded_slug,
+		"displayName": str(_web_entry.get("display_name", _loaded_slug)),
+		"modelSource": "procedural",
+		"verts": stats.verts,
+		"tris": stats.tris,
+		"materials": stats.materials,
+		"pelvisPivot": [_pelvis_pivot_godot.x, _pelvis_pivot_godot.y, _pelvis_pivot_godot.z],
+	})
+	_emit_web_event({"type": "ezcloth_state", "slug": _loaded_slug, "active": false, "totalBones": 0, "collidersTotal": 0})
+
+
+func _apply_web_camera() -> void:
+	if _web_active_shot.is_empty() or _camera == null:
+		return
+	var shot := _web_active_shot
+	var cp_arr: Array = shot.get("cam_pos", [0.0, 1.44, 0.72])
+	var ct_arr: Array = shot.get("cam_target", [0.0, 1.42, 0.0])
+	var cpos := Vector3(float(cp_arr[0]), float(cp_arr[1]), float(cp_arr[2]))
+	var ctgt := Vector3(float(ct_arr[0]), float(ct_arr[1]), float(ct_arr[2]))
+
+	# Apply top-bar camera yaw gizmo around pelvis X/Z
+	if absf(_web_cam_yaw_deg) > 0.01:
 		var p_pos := Vector3(_pelvis_pivot_godot.x, cpos.y, _pelvis_pivot_godot.z)
 		var p_tgt := Vector3(_pelvis_pivot_godot.x, ctgt.y, _pelvis_pivot_godot.z)
-		var rad := deg_to_rad(cam_yaw_deg)
-		var orbit_pos := p_pos + (cpos - p_pos).rotated(Vector3.UP, rad)
-		var orbit_tgt := p_tgt + (ctgt - p_tgt).rotated(Vector3.UP, rad)
-		_camera.look_at_from_position(orbit_pos, orbit_tgt, Vector3.UP)
-	if absf(cam_lens_scale - 1.0) > 0.0001:
-		var sw := float(shot.get("width", 900))
-		var sh := float(shot.get("height", 900))
+		var rad := deg_to_rad(_web_cam_yaw_deg)
+		cpos = p_pos + (cpos - p_pos).rotated(Vector3.UP, rad)
+		ctgt = p_tgt + (ctgt - p_tgt).rotated(Vector3.UP, rad)
+
+	# Apply interactive user orbit / zoom / pan (disabled when snapshotting deterministically)
+	var offset := cpos - ctgt
+	var dist := maxf(offset.length() * (_web_orbit_dist_scale if _web_snap_use_orbit else 1.0), 0.15)
+	var dir := offset.normalized() if offset.length_squared() > 1e-6 else Vector3.BACK
+	if _web_snap_use_orbit:
+		if absf(_web_orbit_yaw) > 0.0001:
+			dir = dir.rotated(Vector3.UP, _web_orbit_yaw)
+		if absf(_web_orbit_pitch) > 0.0001:
+			var right_axis := Vector3.UP.cross(dir)
+			if right_axis.length_squared() > 1e-6:
+				dir = dir.rotated(right_axis.normalized(), _web_orbit_pitch)
+	var basis_right := Vector3.UP.cross(dir)
+	basis_right = basis_right.normalized() if basis_right.length_squared() > 1e-6 else Vector3.RIGHT
+	var basis_up := dir.cross(basis_right).normalized()
+	var pan_world := (basis_right * _web_orbit_pan.x + basis_up * _web_orbit_pan.y) if _web_snap_use_orbit else Vector3.ZERO
+	var final_tgt := ctgt + pan_world
+	var final_pos := final_tgt + dir * dist
+
+	_camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	var sw := float(shot.get("width", 900))
+	var sh := float(shot.get("height", 900))
+	if absf(_web_cam_lens_scale - 1.0) > 0.0001:
 		var sensor_v := 36.0 if sh >= sw else 36.0 * (sh / maxf(sw, 1.0))
-		var eff_lens := maxf(float(shot.get("lens_mm", 50.0)) * cam_lens_scale, 0.1)
+		var eff_lens := maxf(float(shot.get("lens_mm", 50.0)) * _web_cam_lens_scale, 0.1)
 		_camera.fov = rad_to_deg(2.0 * atan(sensor_v / (2.0 * eff_lens)))
+	else:
+		_camera.fov = float(shot.get("fov_v_deg", 39.5978))
+	_camera.look_at_from_position(final_pos, final_tgt, Vector3.UP)
 	if is_instance_valid(_toon_pipeline):
-		_toon_pipeline.sync_camera(_camera, _sub_vp.size)
-	await _settle_frames(3 if (is_instance_valid(_toon_pipeline) and _toon_pipeline.is_active()) else 2)
-
-	var img := _sub_vp.get_texture().get_image()
-	var enc := img.save_png_to_buffer() if fmt == "png" else img.save_webp_to_buffer(true, webp_q)
-	var mime := "image/png" if fmt == "png" else "image/webp"
-	var render_ms := Time.get_ticks_msec() - t0
-	_live_render_count += 1
-
-	await _send_http(peer, 200, "OK", mime, enc, {
-		"X-Render-Ms": str(render_ms),
-		"X-Godot-Slug": slug,
-	})
-	_http_busy = false
+		_toon_pipeline.sync_camera(_camera, Vector2i(get_viewport().get_visible_rect().size))
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _is_web:
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed and mb.double_click:
+					_js_reset_orbit([])
+				elif mb.shift_pressed:
+					_web_dragging_pan = mb.pressed
+					_web_dragging_orbit = false
+				else:
+					_web_dragging_orbit = mb.pressed
+					_web_dragging_pan = false
+			elif mb.button_index == MOUSE_BUTTON_RIGHT or mb.button_index == MOUSE_BUTTON_MIDDLE:
+				_web_dragging_pan = mb.pressed
+			elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_web_orbit_dist_scale = clampf(_web_orbit_dist_scale / 1.12, 0.35, 2.8)
+				_apply_web_camera()
+			elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_web_orbit_dist_scale = clampf(_web_orbit_dist_scale * 1.12, 0.35, 2.8)
+				_apply_web_camera()
+		elif event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			if _web_dragging_orbit:
+				_web_orbit_yaw -= mm.relative.x * 0.008
+				_web_orbit_pitch = clampf(_web_orbit_pitch + mm.relative.y * 0.007, -1.2, 1.2)
+				_apply_web_camera()
+			elif _web_dragging_pan:
+				_web_orbit_pan.x -= mm.relative.x * 0.0014 * _web_orbit_dist_scale
+				_web_orbit_pan.y += mm.relative.y * 0.0014 * _web_orbit_dist_scale
+				_apply_web_camera()
+		elif event is InputEventScreenTouch:
+			var st := event as InputEventScreenTouch
+			if st.pressed:
+				_web_touch_pts[st.index] = st.position
+			else:
+				_web_touch_pts.erase(st.index)
+				if _web_touch_pts.size() < 2:
+					_web_last_pinch_dist = -1.0
+		elif event is InputEventScreenDrag:
+			var sd := event as InputEventScreenDrag
+			_web_touch_pts[sd.index] = sd.position
+			if _web_touch_pts.size() == 1:
+				_web_orbit_yaw -= sd.relative.x * 0.009
+				_web_orbit_pitch = clampf(_web_orbit_pitch + sd.relative.y * 0.008, -1.2, 1.2)
+				_apply_web_camera()
+			elif _web_touch_pts.size() >= 2:
+				var keys := _web_touch_pts.keys()
+				var d := (_web_touch_pts[keys[0]] as Vector2).distance_to(_web_touch_pts[keys[1]] as Vector2)
+				if _web_last_pinch_dist > 1.0 and d > 1.0:
+					_web_orbit_dist_scale = clampf(_web_orbit_dist_scale * (_web_last_pinch_dist / d), 0.35, 2.8)
+					_apply_web_camera()
+				_web_last_pinch_dist = d
+		return
 	if _is_capture or _is_live_server or not (event is InputEventKey):
 		return
 	var ke := event as InputEventKey

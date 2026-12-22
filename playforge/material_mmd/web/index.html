@@ -23,6 +23,10 @@
         </span>
       </div>
       <div class="header-meta">
+        <button type="button" class="web-render-toggle-btn" id="toggle-godot-web" aria-pressed="false" title="브라우저에서 Godot 4.7.2 WebGL2/WASM으로 직접 실시간 3D 렌더링 (블렌더 vs 고도 숨김)">
+          <span class="wrt-dot" aria-hidden="true"></span>
+          <span class="wrt-label">고도 웹 렌더링 켜기</span>
+        </button>
         <span class="pill pill-info" id="server-mode-pill">Loading…</span>
         <span class="pill pill-accent" id="headline-pill">4-Mode · 30 Shots</span>
         <span class="pill pill-warn" id="marmoset-pill">Marmoset 0/30</span>
@@ -74,6 +78,7 @@
 
       <section class="panel stage-panel" aria-label="비교 뷰포트">
         <div class="stage-wrap">
+          <div id="godot-web-host" class="godot-web-host" hidden></div>
           <div id="stage-body" class="stage-body"></div>
           <div class="vp-top-gizmos" id="vp-top-gizmos" hidden role="toolbar" aria-label="뷰포트 회전 기즈모 및 백라이트 세기">
             <div class="gizmo-dial" id="gizmo-char-yaw" data-gizmo="charYaw" role="slider" tabindex="0" aria-label="캐릭터 턴테이블 회전 (Pelvis 기준)" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0" title="드래그/휠로 캐릭터 턴테이블 회전 (Pelvis 기준, 더블클릭 0°)">
@@ -141,6 +146,7 @@
             </div>
             <span class="vp-dock-sep" aria-hidden="true"></span>
             <div class="vp-overlay-toggle vp-mode-toggle" id="vp-compare-mode-toggle" role="group" aria-label="비교 대상 모드">
+              <button type="button" data-vp-mode="web3d" hidden>3D 실시간</button>
               <button type="button" data-vp-mode="engine" class="active">블렌더 vs 고도</button>
               <button type="button" data-vp-mode="ab">고도 파라미터 A/B</button>
             </div>
@@ -158,8 +164,6 @@
       <button type="button" role="tab" aria-selected="true" data-ltab="common" class="active">공통 · 비교 옵션</button>
       <button type="button" role="tab" aria-selected="false" data-ltab="engines" id="ltab-btn-engines">엔진 전용 (BL/GD)</button>
       <button type="button" role="tab" aria-selected="false" data-ltab="guide" id="ltab-btn-guide">카툰 파라미터 <span class="tab-badge" id="tab-guide-count">1</span></button>
-      <button type="button" role="tab" aria-selected="false" data-ltab="face_regions" id="ltab-btn-face-regions">정점 색 전후 비교 <span class="tab-badge">4방향 GD</span></button>
-      <button type="button" data-open-ref aria-haspopup="dialog">복원 샷 비교</button>
       <button type="button" role="tab" aria-selected="false" data-ltab="ezcloth" id="ltab-btn-ezcloth">EzCloth 튜닝 <span class="tab-badge" id="tab-ezcloth-badge">GD</span></button>
       <button type="button" role="tab" aria-selected="false" data-ltab="metrics">정량 지표 (30샷)</button>
       <button type="button" role="tab" aria-selected="false" data-ltab="docs">분석 · 시트 · 단축키</button>
@@ -209,14 +213,13 @@
           </div>
         </div>
 
-        <div class="control-deck">
+        <div class="control-deck" id="deck-pair-wrap">
           <div class="deck-group">
             <span class="deck-label">비교 대상</span>
             <div class="segmented" id="pair-tabs" role="tablist" aria-label="비교 대상">
               <button type="button" data-pair="b_after" class="active">Blender vs After</button>
               <button type="button" data-pair="after_face">Parity vs Face+</button>
               <button type="button" data-pair="b_face">Blender vs Face+</button>
-              <button type="button" data-pair="fr_asis_tobe">정점 색 AS-IS/TO-BE</button>
               <button type="button" data-pair="b_before">Blender vs Before</button>
               <button type="button" data-pair="bef_after">Before vs After</button>
               <button type="button" data-pair="3way">3-Way (+Marmoset)</button>
@@ -234,7 +237,7 @@
               <button type="button" data-viewmode="lit" class="active">4 Final Lit</button>
             </div>
           </div>
-          <div class="deck-group">
+          <div class="deck-group" id="deck-cmpmode-wrap">
             <span class="deck-label">비교 방식 (Q~T)</span>
             <div class="segmented" id="cmpmode-tabs" role="tablist" aria-label="비교 방식">
               <button type="button" data-cmpmode="curtain" class="active">Q 커튼</button>
@@ -362,7 +365,7 @@
 
         <div class="engine-section godot-section" id="live-godot-section">
           <div class="engine-section-head">
-            <span class="engine-tag godot-tag">Godot 4.7.2 · Vulkan Forward+ 전용</span>
+            <span class="engine-tag godot-tag" id="godot-engine-tag">Godot 4.7.2 · Vulkan Forward+ 전용</span>
           </div>
           <div class="live-grid">
             <label class="live-field">
@@ -413,7 +416,7 @@
           <button type="button" data-gpreset="borderlands" title="굵은 잉크선 · 강한 겹침선과 AO">보더랜드</button>
           <button type="button" data-gpreset="dragonball" title="2단 명암 · 도복 거리장">드래곤볼</button>
         </div>
-        <p class="preset-note">에렌·스파이더맨·나루토·손오공은 추출 재질을 기준으로 환산합니다. 심슨·보더랜드는 스타일 예시입니다. 복원 샷 비교에서 엔진별 결과와 기준값을 확인하세요.</p>
+        <p class="preset-note">에렌·스파이더맨·나루토·손오공은 추출 재질을 기준으로 환산합니다. 심슨·보더랜드는 스타일 예시입니다.</p>
       </div>
 
       <div class="guide-pillar-bar" id="guide-pillar-tabs" role="tablist" aria-label="카툰 파라미터 분류">
@@ -752,44 +755,6 @@
     </section>
     </div>
 
-    <!-- 탭 4: 얼굴 정점 색 10구역 방향별 AS-IS vs TO-BE 비교 (Godot 4.7.2 렌더 샷) -->
-    <div class="lower-tab-pane" data-ltab-pane="face_regions" hidden>
-      <section class="panel fr-compare-panel" id="fr-compare-panel" aria-label="얼굴 정점 색 10구역 방향별 전후 비교">
-        <div class="fr-head-row">
-          <div class="fr-head-left">
-            <h2>정점 색 10구역 · 방향별 전후 비교</h2>
-            <span class="fr-renderer-pill">Godot 4.7.2 Vulkan Forward+</span>
-            <span id="fr-char-pill" class="ez-char-pill mono">furina</span>
-          </div>
-          <div class="fr-live-actions">
-            <button type="button" class="toggle-btn active" id="fr-apply-live-btn">뷰포트에 10구역 적용 (ft_nmode=5)</button>
-            <button type="button" class="toggle-btn" id="fr-show-zones-live-btn">뷰포트 10구역 맵 (diag=7)</button>
-          </div>
-        </div>
-        <div class="fr-toolbar">
-          <div class="deck-group">
-            <span class="deck-label">방향</span>
-            <div class="segmented" id="fr-dir-tabs" role="group" aria-label="비교 방향 선택">
-              <button type="button" data-fr-dir="all" class="active">4방향 전체</button>
-              <button type="button" data-fr-dir="front">정면 (0°)</button>
-              <button type="button" data-fr-dir="side_a">측면 A (+X)</button>
-              <button type="button" data-fr-dir="side_b">측면 B (-X)</button>
-              <button type="button" data-fr-dir="back">후면 (+Y)</button>
-            </div>
-          </div>
-          <div class="deck-group">
-            <span class="deck-label">표시</span>
-            <div class="segmented" id="fr-mode-tabs" role="group" aria-label="비교 표시 방식">
-              <button type="button" data-fr-mode="trio" class="active">3열 (맵 · AS-IS · TO-BE)</button>
-              <button type="button" data-fr-mode="curtain">커튼 (AS-IS ↔ TO-BE)</button>
-            </div>
-          </div>
-        </div>
-        <div class="fr-palette-strip" id="fr-palette-strip" aria-label="8비트 RGB 정점 색 10개 기준값"></div>
-        <div class="fr-compare-body" id="fr-compare-body"></div>
-      </section>
-    </div>
-
     <!-- 탭 4: EzCloth 튜닝 (Godot 전용 · Blender 미적용) -->
     <div class="lower-tab-pane" data-ltab-pane="ezcloth" hidden>
       <section class="panel" id="ezcloth-panel" aria-label="EzCloth 클로스 및 헤어 물리 튜닝 (Godot 전용 · Blender 미적용)">
@@ -797,9 +762,10 @@
           <div class="ez-head-left">
             <h2>EzCloth 튜닝</h2>
             <span class="ez-godot-only-pill" id="ez-godot-only-pill">Godot 전용 · Blender 미적용</span>
+            <span class="ez-web-note-pill" id="ez-web-note-pill" hidden>WebGL2·Vulkan 실시간 물리 · 5종 지원 (hayakawa · firefly · kiana_hof · kiana · furina)</span>
             <span id="ez-char-pill" class="ez-char-pill mono">Furina (Genshin Official) (furina)</span>
           </div>
-          <span class="ez-head-note">Godot-MotionStudio-EzCloth 워크벤치 이관 · 캐릭터별 로컬 프로파일(localStorage) 저장 · Blender 렌더 미영향</span>
+          <span class="ez-head-note">Godot-MotionStudio-EzCloth 워크벤치 이관 · GDScript 실시간 솔버 · Eve형 14충돌체(3구·2박스·9테이퍼드+지면) · Blender 미영향</span>
         </div>
         <div class="toolbar-row">
           <div class="seg" id="cloth-presets">
@@ -816,6 +782,26 @@
           <button id="btn-cloth-load" class="btn" type="button" title="저장된 캐릭터 튜닝 상태 로드">로드</button>
           <button id="btn-cloth-reset-all" class="btn-danger" type="button" title="현재 캐릭터 모든 튜닝 기본값 리셋">튜닝 리셋</button>
           <span id="tuning-status" class="tuning-status mono">기본값 (Godot 전용)</span>
+        </div>
+        <div class="toolbar-row ez-sim-live-bar" id="ez-sim-live-bar">
+          <span id="ez-sim-runtime-badge" class="ez-runtime-badge mono">대기 (Godot 전용)</span>
+          <div class="seg ez-motion-tabs" id="ez-motion-tabs" role="group" aria-label="EzCloth 모션 테스트">
+            <button type="button" data-ez-motion="static">정지</button>
+            <button type="button" data-ez-motion="idle_breeze" class="active">산들바람</button>
+            <button type="button" data-ez-motion="turn_sway">회전·스웨이</button>
+            <button type="button" data-ez-motion="walk_cycle">걷기</button>
+            <button type="button" data-ez-motion="jump_bounce">점프</button>
+          </div>
+          <div class="ez-dbg-checks" role="group" aria-label="EzCloth 디버그 오버레이">
+            <label class="chip-toggle"><input id="chk-ez-dbg-simmesh" type="checkbox" />SimMesh</label>
+            <label class="chip-toggle"><input id="chk-ez-dbg-bones" type="checkbox" />Bones</label>
+            <label class="chip-toggle"><input id="chk-ez-dbg-colliders" type="checkbox" />Colliders</label>
+          </div>
+          <div class="ez-env-sliders">
+            <label class="ez-mini-sld"><span>바람</span><input id="rng-ez-wind" type="range" min="0" max="4" step="0.05" value="0.55" /><b id="out-ez-wind" class="mono">0.55</b></label>
+            <label class="ez-mini-sld"><span>풍향</span><input id="rng-ez-wind-az" type="range" min="-180" max="180" step="5" value="25" /><b id="out-ez-wind-az" class="mono">25°</b></label>
+            <label class="ez-mini-sld"><span>중력</span><input id="rng-ez-grav" type="range" min="0" max="2.5" step="0.05" value="1.00" /><b id="out-ez-grav" class="mono">1.00×</b></label>
+          </div>
         </div>
         <div class="toolbar-row part-bar">
           <span class="part-lbl">부위 선택</span>
@@ -1049,25 +1035,6 @@
   <script defer src="ezcloth_tuning.js"></script>
   <script defer src="ezcloth_ui.js"></script>
   <script defer src="app.js"></script>
-  <dialog id="ref-view" aria-labelledby="ref-name">
-    <div class="ref-top"><div><small>26.30　/　캐릭터 재질 검수</small><h2 id="ref-name"></h2></div>
-      <button type="button" id="ref-close">닫기 ×</button></div>
-    <div id="ref-picker" aria-label="복원 캐릭터" role="group"></div>
-    <div class="ref-pair">
-      <figure><figcaption>Blender <small>4.3 · Cycles</small></figcaption><a target="_blank" rel="noopener"><img data-engine="blender" width="900" height="1000"></a></figure>
-      <figure><figcaption>Godot <small>4.7.2 · Forward+</small></figcaption><a target="_blank" rel="noopener"><img data-engine="godot" width="900" height="1000"></a></figure>
-    </div>
-    <p id="ref-tip"></p>
-    <div class="ref-data"><code id="ref-id"></code><div id="ref-source"></div><div id="ref-target"></div><div id="ref-check"></div></div>
-    <details><summary>촬영 조건과 프리셋 환산 방법</summary>
-      두 장은 동일 메시와 정사영 카메라로 촬영한 고정 이미지입니다. 클릭하면 900 × 1000 파일을 엽니다.
-      부위별 색과 거리장 맵으로 두 엔진에서 같은 명암식을 구현했습니다.
-      페이지에서는 다른 캐릭터에 몸 재질 기준값을 공통 적용합니다. 거리장 극성이 반대여서 비교 샷의 경계 0.65 − 0.28 × 두께를 1에서 빼고 소수 둘째 자리로 반올림합니다.
-      경도는 비교 샷의 경계 폭에만 반영합니다. 외피와 겹침선 등 나머지 값은 페이지용 보정입니다.
-      오차는 전체 화면 기준입니다. 잉크 변화는 Godot에서 선을 껐을 때 RGB 한 채널이라도 8단계 넘게 달라진 픽셀 수입니다. 별도 외피·겹침선·역 LUT는 이 샷에서 검증하지 않았습니다. 심슨과 보더랜드는 스타일 프리셋만 제공합니다.
-    </details>
-    <div class="ref-actions"><button data-ref-apply="single">현재 캐릭터에 적용</button><button data-ref-apply="a">A에 적용</button><button data-ref-apply="b">B에 적용</button></div>
-  </dialog>
 
 </body>
 </html>

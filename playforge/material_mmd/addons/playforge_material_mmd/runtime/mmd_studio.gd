@@ -90,7 +90,8 @@ static func _build_hdri_texture(preset: int) -> ImageTexture:
 		return _hdri_cache[preset]
 	var w := 128
 	var h := 64
-	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBAF)
+	var is_web := OS.has_feature("web")
+	var img := Image.create_empty(w, h, false, Image.FORMAT_RGBA8 if is_web else Image.FORMAT_RGBAF)
 	var sky_top := Color(0.26, 0.265, 0.275)
 	var sky_mid := Color(0.32, 0.325, 0.335)
 	var floor_col := Color(0.14, 0.145, 0.155)
@@ -140,6 +141,8 @@ static func _build_hdri_texture(preset: int) -> ImageTexture:
 			c += rim_col * _rect_softbox(dir, rim_dir, 0.14, 0.56, 0.12)
 			c += fill_col * _rect_softbox(dir, fill_dir, 0.38, 0.28, 0.24)
 			c.a = 1.0
+			if is_web:
+				c = Color(clampf(c.r, 0.0, 1.0), clampf(c.g, 0.0, 1.0), clampf(c.b, 0.0, 1.0), 1.0)
 			img.set_pixel(x, y, c)
 
 	var tex := ImageTexture.create_from_image(img)

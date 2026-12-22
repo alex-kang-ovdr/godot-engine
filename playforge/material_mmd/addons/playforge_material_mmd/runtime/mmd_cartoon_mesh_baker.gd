@@ -410,8 +410,9 @@ static func bake_instance_mesh(
 
 		var bs_arr: Array = all_blend_arrays[si]
 		var prim: int = int(all_prims[si])
+		var bone8_flag := (orig_am.surface_get_format(si) & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS) if orig_am != null else 0
 		var out_idx := baked_mesh.get_surface_count()
-		baked_mesh.add_surface_from_arrays(prim, baked_arr, bs_arr, {}, Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+		baked_mesh.add_surface_from_arrays(prim, baked_arr, bs_arr, {}, bone8_flag | (Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT))
 		var sname := str(all_names[si])
 		if not sname.is_empty():
 			baked_mesh.surface_set_name(out_idx, sname)
@@ -426,8 +427,12 @@ static func bake_instance_mesh(
 			p_arr[Mesh.ARRAY_NORMAL] = proxy_n
 			p_arr[Mesh.ARRAY_COLOR] = proxy_cols
 			p_arr[Mesh.ARRAY_TEX_UV2] = uv2
+			p_arr[Mesh.ARRAY_CUSTOM0] = null
+			p_arr[Mesh.ARRAY_CUSTOM1] = null
+			p_arr[Mesh.ARRAY_CUSTOM2] = null
+			p_arr[Mesh.ARRAY_CUSTOM3] = null
 			var p_idx := proxy_mesh.get_surface_count()
-			proxy_mesh.add_surface_from_arrays(prim, p_arr, bs_arr)
+			proxy_mesh.add_surface_from_arrays(prim, p_arr, bs_arr, {}, bone8_flag)
 			if not sname.is_empty():
 				proxy_mesh.surface_set_name(p_idx, sname)
 			proxy_surface_infos.append(info)

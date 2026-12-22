@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Godot-Material-MMD · WebGL2 Live Viewport</title>
+  <style>
+    html, body, #canvas {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      width: 100%;
+      height: 100%;
+      background: #1a1f28;
+      color: #e8eef9;
+      overflow: hidden;
+      font-family: "Pretendard", "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    body {
+      touch-action: none;
+    }
+    #canvas {
+      display: block;
+      outline: none;
+      cursor: grab;
+    }
+    #canvas:active {
+      cursor: grabbing;
+    }
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 24px;
+      background: radial-gradient(circle at 50% 42%, rgba(26, 36, 52, 0.96), rgba(11, 14, 20, 0.98));
+      z-index: 20;
+      text-align: center;
+    }
+    #loading-overlay.is-hidden {
+      display: none;
+    }
+    .ld-badge {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: #39d0a8;
+      background: rgba(57, 208, 168, 0.14);
+      border: 1px solid rgba(57, 208, 168, 0.35);
+      border-radius: 999px;
+      padding: 3px 10px;
+    }
+    .ld-title {
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .ld-bar-wrap {
+      width: min(360px, 82vw);
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+      border: 1px solid rgba(147, 162, 189, 0.28);
+    }
+    .ld-bar-fill {
+      width: 4%;
+      height: 100%;
+      background: linear-gradient(90deg, #0d9488, #39d0a8, #6aa9ff);
+      transition: width 140ms ease;
+    }
+    .ld-status {
+      font-size: 12px;
+      color: #93a2bd;
+      font-variant-numeric: tabular-nums;
+      white-space: pre-line;
+      max-width: min(520px, 90vw);
+    }
+    .ld-status.is-error {
+      color: #ff8b8b;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" tabindex="0">WebGL2 캔버스를 지원하지 않는 브라우저입니다.</canvas>
+  <div id="loading-overlay">
+    <span class="ld-badge">Godot 4.7.2 · WebGL2 WASM</span>
+    <div class="ld-title" id="ld-title">Godot 웹 렌더러 초기화 중…</div>
+    <div class="ld-bar-wrap"><div class="ld-bar-fill" id="ld-bar"></div></div>
+    <div class="ld-status" id="ld-status">싱글 스레드 Compatibility (GLES3/WebGL2) 엔진 로드 대기 중 (약 38 MB)</div>
+  </div>
+
+  <script src="mmd_web.js"></script>
+  <script>
+  (() => {
+    const GODOT_CONFIG = {
+      args: [],
+      canvasResizePolicy: 2,
+      emscriptenPoolSize: 8,
+      ensureCrossOriginIsolationHeaders: false,
+      executable: "mmd_web",
+      experimentalVK: false,
+      fileSizes: {
+        "mmd_web.pck": 260640,
+        "mmd_web.wasm": 39514754,
+      },
+      focusCanvas: false,
+      gdextensionLibs: [],
+      godotPoolSize: 4,
+    };
+
+    const overlayEl = document.getElementById("loading-overlay");
+    const titleEl = document.getElementById("ld-title");
+    const barEl = document.getElementById("ld-bar");
+    const statusEl = document.getElementById("ld-status");
+
+    const EZCLOTH_SLUGS = new Set(["hayakawa", "firefly", "kiana_hof", "kiana", "furina"]);
+    let bridgeReady = false;
+    let pendingParams = null;
+    let pendingCharMsg = null;
+    let pendingEzCloth = null;
+    let shotSpecCache = null;
+    let webAssetBase = "../api/web-assets/";
+    const charPayloadCache = new Map();
+    let loadingSlugToken = 0;
+
+    function postParent(payload) {
+      try {
+        window.parent.postMessage({ source: "godot-web", ...payload }, "*");
+      } catch {
+        // Standalone test window
+      }
+    }
+
+    function setProgress(pct, text) {
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      barEl.style.width = clamped + "%";
+      if (text) statusEl.textContent = text;
+      postParent({ type: "progress", pct: clamped, message: text || "" });
+    }
+
+    function showError(msg) {
+      overlayEl.classList.remove("is-hidden");
+      titleEl.textContent = "Godot 웹 렌더링 시작 실패";
+      statusEl.classList.add("is-error");
+      statusEl.textContent = msg;
+      postParent({ type: "error", message: msg });
+    }
+
+    function arrayBufferToBase64(buf) {
+      const bytes = new Uint8Array(buf);
+      const chunk = 0x8000;
+      const parts = [];
+      for (let i = 0; i < bytes.length; i += chunk) {
+        parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunk)));
+      }
+      return btoa(parts.join(""));
+    }
+
+    async function fetchShotSpec() {
+      if (shotSpecCache !== null) return shotSpecCache;
+      try {
+        const res = await fetch(`${webAssetBase}shot_spec.json`, { cache: "no-store" });
+        if (!res.ok) {
+          shotSpecCache = false;
+          return false;
+        }
+        shotSpecCache = await res.json();
+        return shotSpecCache;
+      } catch {
+        shotSpecCache = false;
+        return false;
+      }
+    }
+
+    async function loadCharacterFromAssets(slug) {
+      const token = ++loadingSlugToken;
+      if (!slug) return;
+      const spec = await fetchShotSpec();
+      if (token !== loadingSlugToken) return;
+      if (!spec || !Array.isArray(spec.characters)) {
+        postParent({ type: "fallback_procedural", slug, reason: "assets_unavailable" });
+        return;
+      }
+      const entry = spec.characters.find((c) => c.slug === slug);
+      if (!entry) {
+        postParent({ type: "fallback_procedural", slug, reason: "slug_not_found" });
+        return;
+      }
+      if (charPayloadCache.has(slug)) {
+        const cached = charPayloadCache.get(slug);
+        window.__godotPendingGlbBase64 = cached.glbB64;
+        window.__godotPendingExtTexJson = cached.extTexJson;
+        window.__godotWebBridge.loadGlb(JSON.stringify({ source: cached.srcKind || "local_server_glb", entry, manifest: cached.manifest, ezSpec: cached.ezSpec || {} }));
+        return;
+      }
+      postParent({ type: "asset_loading", slug, displayName: entry.display_name || slug });
+      try {
+        const manifestRel = String(entry.manifest_rel || "").replace(/\\/g, "/");
+        const baseRel = manifestRel.includes("/") ? manifestRel.slice(0, manifestRel.lastIndexOf("/") + 1) : "";
+        let glbRel = String(entry.glb_rel || "").replace(/\\/g, "/");
+        let ezSpec = {};
+        let srcKind = "local_server_glb";
+        let glbRes = null;
+        if (EZCLOTH_SLUGS.has(slug)) {
+          const [ezGlbRes, ezJsonRes] = await Promise.all([
+            fetch(`${webAssetBase}assets/${slug}/${slug}_ezcloth.glb`),
+            fetch(`${webAssetBase}assets/${slug}/${slug}_ezcloth.json`),
+          ]);
+          if (ezGlbRes.ok) {
+            glbRes = ezGlbRes;
+            srcKind = "local_server_ezcloth_glb";
+            if (ezJsonRes.ok) {
+              try { ezSpec = await ezJsonRes.json(); } catch { ezSpec = {}; }
+            }
+          }
+        }
+        const [finalGlbRes, mRes] = await Promise.all([
+          glbRes ? Promise.resolve(glbRes) : fetch(`${webAssetBase}${glbRel}`),
+          fetch(`${webAssetBase}${manifestRel}`),
+        ]);
+        if (!finalGlbRes.ok || !mRes.ok) {
+          throw new Error(`HTTP glb=${finalGlbRes.status} manifest=${mRes.status}`);
+        }
+        const [glbBuf, manifest] = await Promise.all([finalGlbRes.arrayBuffer(), mRes.json()]);
+        if (token !== loadingSlugToken) return;
+
+        // Collect referenced external textures (e.g. Hayakawa shadow_tex PNGs)
+        const texKeys = new Set();
+        for (const mat of (manifest.materials || [])) {
+          for (const tk of ["shadow_tex", "emissive_tex", "clip_tex"]) {
+            if (mat && typeof mat[tk] === "string" && mat[tk].trim()) {
+              texKeys.add(mat[tk].replace(/\\/g, "/").trim());
+            }
+          }
+        }
+        const extTexMap = {};
+        await Promise.all([...texKeys].map(async (rel) => {
+          try {
+            const tr = await fetch(`${webAssetBase}${baseRel}${rel}`);
+            if (tr.ok) {
+              const tb = await tr.arrayBuffer();
+              extTexMap[rel] = arrayBufferToBase64(tb);
+            }
+          } catch {
+            // Optional external texture
+          }
+        }));
+        if (token !== loadingSlugToken) return;
+
+        const glbB64 = arrayBufferToBase64(glbBuf);
+        const extTexJson = JSON.stringify(extTexMap);
+        if (charPayloadCache.size >= 3) {
+          const firstKey = charPayloadCache.keys().next().value;
+          charPayloadCache.delete(firstKey);
+        }
+        charPayloadCache.set(slug, { glbB64, extTexJson, manifest, ezSpec, srcKind });
+        window.__godotPendingGlbBase64 = glbB64;
+        window.__godotPendingExtTexJson = extTexJson;
+        window.__godotWebBridge.loadGlb(JSON.stringify({ source: srcKind, entry, manifest, ezSpec }));
+      } catch (err) {
+        if (token !== loadingSlugToken) return;
+        postParent({ type: "fallback_procedural", slug, reason: String(err && err.message || err) });
+      }
+    }
+
+    function flushQueues() {
+      if (!bridgeReady || !window.__godotWebBridge) return;
+      if (pendingParams) {
+        const p = pendingParams;
+        pendingParams = null;
+        window.__godotWebBridge.applyParams(JSON.stringify(p));
+      }
+      if (pendingEzCloth) {
+        const ez = pendingEzCloth;
+        pendingEzCloth = null;
+        window.__godotWebBridge.applyEzCloth(JSON.stringify(ez));
+      }
+      if (pendingCharMsg) {
+        const cm = pendingCharMsg;
+        pendingCharMsg = null;
+        if (cm.type === "load_character") {
+          void loadCharacterFromAssets(cm.slug);
+        } else if (cm.type === "load_local_glb") {
+          window.__godotPendingGlbBase64 = arrayBufferToBase64(cm.buffer);
+          window.__godotPendingExtTexJson = "{}";
+          window.__godotWebBridge.loadGlb(JSON.stringify({
+            source: "user_local_glb",
+            entry: { slug: cm.name || "local_glb", display_name: cm.name || "Local GLB" },
+            manifest: {},
+          }));
+        } else if (cm.type === "load_procedural") {
+          window.__godotWebBridge.loadProcedural();
+        }
+      }
+    }
+
+    window.__onGodotWebEvent = (evt) => {
+      if (!evt || typeof evt !== "object") return;
+      if (evt.type === "ready") {
+        bridgeReady = true;
+        overlayEl.classList.add("is-hidden");
+        postParent(evt);
+        flushQueues();
+      } else if (evt.type === "snapshot_ready") {
+        const b64 = window.__godotSnapshotResult || "";
+        window.__godotSnapshotResult = "";
+        postParent({ ...evt, pngBase64: b64 });
+      } else {
+        postParent(evt);
+      }
+    };
+
+    window.addEventListener("message", (ev) => {
+      const msg = ev.data;
+      if (!msg || typeof msg !== "object" || msg.target !== "godot-web") return;
+      if (msg.assetBase && typeof msg.assetBase === "string") {
+        webAssetBase = msg.assetBase;
+      }
+      if (msg.type === "sync_params") {
+        if (bridgeReady && window.__godotWebBridge) {
+          window.__godotWebBridge.applyParams(JSON.stringify(msg.params || {}));
+        } else {
+          pendingParams = msg.params || {};
+        }
+      } else if (msg.type === "load_character") {
+        if (msg.params) {
+          if (bridgeReady && window.__godotWebBridge) {
+            window.__godotWebBridge.applyParams(JSON.stringify(msg.params));
+          } else {
+            pendingParams = msg.params;
+          }
+        }
+        if (bridgeReady && window.__godotWebBridge) {
+          void loadCharacterFromAssets(msg.slug);
+        } else {
+          pendingCharMsg = msg;
+        }
+      } else if (msg.type === "load_local_glb" && msg.buffer) {
+        if (bridgeReady && window.__godotWebBridge) {
+          window.__godotPendingGlbBase64 = arrayBufferToBase64(msg.buffer);
+          window.__godotPendingExtTexJson = "{}";
+          window.__godotWebBridge.loadGlb(JSON.stringify({
+            source: "user_local_glb",
+            entry: { slug: msg.name || "local_glb", display_name: msg.name || "Local GLB" },
+            manifest: {},
+          }));
+        } else {
+          pendingCharMsg = msg;
+        }
+      } else if (msg.type === "load_procedural") {
+        if (bridgeReady && window.__godotWebBridge) {
+          window.__godotWebBridge.loadProcedural();
+        } else {
+          pendingCharMsg = msg;
+        }
+      } else if (msg.type === "reset_orbit") {
+        if (bridgeReady && window.__godotWebBridge) {
+          window.__godotWebBridge.resetOrbit();
+        }
+      } else if (msg.type === "render_snapshot") {
+        if (bridgeReady && window.__godotWebBridge && typeof window.__godotWebBridge.renderSnapshot === "function") {
+          window.__godotWebBridge.renderSnapshot(JSON.stringify({
+            reqId: msg.reqId || "",
+            params: msg.params || {},
+            useOrbit: !!msg.useOrbit,
+          }));
+        } else {
+          postParent({ type: "snapshot_ready", reqId: msg.reqId || "", pngBase64: "", error: "bridge_not_ready" });
+        }
+      } else if (msg.type === "apply_ezcloth") {
+        if (bridgeReady && window.__godotWebBridge && typeof window.__godotWebBridge.applyEzCloth === "function") {
+          window.__godotWebBridge.applyEzCloth(JSON.stringify(msg.config || {}));
+        } else {
+          pendingEzCloth = msg.config || {};
+        }
+      } else if (msg.type === "reset_ezcloth") {
+        if (bridgeReady && window.__godotWebBridge && typeof window.__godotWebBridge.resetEzCloth === "function") {
+          window.__godotWebBridge.resetEzCloth();
+        }
+      }
+    });
+
+    // Guard WebGL2 availability explicitly
+    const testCanvas = document.createElement("canvas");
+    const gl2 = testCanvas.getContext("webgl2");
+    if (!gl2) {
+      showError("이 브라우저/기기에서 WebGL2를 사용할 수 없습니다.\nPC Chrome·Edge·Firefox 최신 버전 또는 WebGL2가 활성화된 모바일 브라우저에서 시도해 주세요.");
+      return;
+    }
+
+    const missing = Engine.getMissingFeatures({ threads: false });
+    if (missing.length > 0) {
+      showError("Godot Web 실행에 필요한 브라우저 기능이 누락되었습니다:\n" + missing.join("\n"));
+      return;
+    }
+
+    const engine = new Engine(GODOT_CONFIG);
+    setProgress(6, "Godot 4.7.2 WebGL2/WASM 다운로드 시작…");
+    engine.startGame({
+      onProgress(current, total) {
+        if (total > 0) {
+          const pct = Math.min(96, Math.max(6, (current / total) * 96));
+          const mbCur = (current / (1024 * 1024)).toFixed(1);
+          const mbTot = (total / (1024 * 1024)).toFixed(1);
+          setProgress(pct, `WASM / PCK 다운로드 중… ${mbCur} / ${mbTot} MB (${Math.round(pct)}%)`);
+        } else {
+          setProgress(50, "엔진 컴파일 및 셰이더 초기화 중…");
+        }
+      },
+    }).then(() => {
+      setProgress(98, "첫 프레임 및 셰이더 컴파일 중…");
+    }).catch((err) => {
+      showError(String(err && err.message || err));
+    });
+  })();
+  </script>
+</body>
+</html>
