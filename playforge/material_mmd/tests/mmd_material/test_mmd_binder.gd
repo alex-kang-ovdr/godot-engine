@@ -46,6 +46,42 @@ func _make_test_mesh() -> ArrayMesh:
 	st2.set_material(m_lash)
 	st2.commit(mesh)
 	mesh.surface_set_name(1, "Mat_Eyelash")
+
+	var st3 := SurfaceTool.new()
+	st3.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st3.set_normal(Vector3(0, 0, 1))
+	st3.set_uv(Vector2(0, 0))
+	st3.add_vertex(Vector3(-0.15, 0.42, 0.015))
+	st3.set_normal(Vector3(0, 0, 1))
+	st3.set_uv(Vector2(1, 0))
+	st3.add_vertex(Vector3(0.15, 0.42, 0.015))
+	st3.set_normal(Vector3(0, 0, 1))
+	st3.set_uv(Vector2(0.5, 0.58))
+	st3.add_vertex(Vector3(0.0, 0.58, 0.015))
+	var m_blush := StandardMaterial3D.new()
+	m_blush.resource_name = "Mat_Blush"
+	m_blush.albedo_color = Color(1.0, 0.6, 0.6, 0.5)
+	st3.set_material(m_blush)
+	st3.commit(mesh)
+	mesh.surface_set_name(2, "Mat_Blush")
+
+	var st4 := SurfaceTool.new()
+	st4.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st4.set_normal(Vector3(0, 0, 1))
+	st4.set_uv(Vector2(0, 0))
+	st4.add_vertex(Vector3(-0.1, 0.45, 0.02))
+	st4.set_normal(Vector3(0, 0, 1))
+	st4.set_uv(Vector2(1, 0))
+	st4.add_vertex(Vector3(0.1, 0.45, 0.02))
+	st4.set_normal(Vector3(0, 0, 1))
+	st4.set_uv(Vector2(0.5, 0.55))
+	st4.add_vertex(Vector3(0.0, 0.55, 0.02))
+	var m_cut := StandardMaterial3D.new()
+	m_cut.resource_name = "Mat_Cutout"
+	m_cut.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
+	st4.set_material(m_cut)
+	st4.commit(mesh)
+	mesh.surface_set_name(3, "Mat_Cutout")
 	return mesh
 
 
@@ -96,22 +132,32 @@ func _init() -> void:
 		},
 		"materials": [
 			{"name": "Mat_Face", "is_skin": true, "use_alpha": false, "double_sided": false, "has_outline": true, "outline_width_m": 0.0018},
-			{"name": "Mat_Eyelash", "is_skin": false, "use_alpha": true, "has_outline": false, "diffuse_alpha": 0.9},
+			{"name": "Mat_Eyelash", "is_skin": false, "use_alpha": true, "alpha_mode": "blend", "has_outline": false, "diffuse_alpha": 0.9},
+			{"name": "Mat_Blush", "is_skin": false, "use_alpha": true, "alpha_mode": "blend", "has_outline": false, "diffuse_alpha": 0.6},
+			{"name": "Mat_Cutout", "is_skin": false, "use_alpha": true, "alpha_mode": "scissor", "alpha_scissor": 0.5, "double_sided": false, "has_outline": false},
 		],
 	}
 
 	var count := binder.apply(manifest)
-	if count != 2:
-		_fail("Expected 2 bound surfaces, got %d (%s)" % [count, binder.last_error])
+	if count != 4:
+		_fail("Expected 4 bound surfaces, got %d (%s)" % [count, binder.last_error])
 
 	var face_mat := inst_a.get_surface_override_material(0) as ShaderMaterial
 	var lash_mat := inst_a.get_surface_override_material(1) as ShaderMaterial
+	var blush_mat := inst_a.get_surface_override_material(2) as ShaderMaterial
+	var cut_mat := inst_a.get_surface_override_material(3) as ShaderMaterial
 	if face_mat == null or face_mat.next_pass == null:
 		_fail("Expected face ShaderMaterial with outline next_pass")
 	if face_mat.shader.resource_path != "res://addons/playforge_material_mmd/shaders/mmd_toon_cull_back.gdshader":
 		_fail("Expected double_sided=false to bind mmd_toon_cull_back.gdshader, got " + face_mat.shader.resource_path)
 	if lash_mat == null or lash_mat.next_pass != null:
 		_fail("Expected eyelash ShaderMaterial without outline next_pass")
+	if blush_mat == null or lash_mat.render_priority >= blush_mat.render_priority:
+		_fail("Expected monotonic render_priority for soft-alpha surfaces (%d vs %d)" % [lash_mat.render_priority, blush_mat.render_priority])
+	if cut_mat == null or cut_mat.shader.resource_path != "res://addons/playforge_material_mmd/shaders/mmd_toon_cull_back.gdshader":
+		_fail("Expected scissor double_sided=false to bind mmd_toon_cull_back.gdshader, got " + (cut_mat.shader.resource_path if cut_mat else "null"))
+	if not bool(cut_mat.get_shader_parameter("use_alpha_scissor")):
+		_fail("Expected use_alpha_scissor=true on cutout material")
 	if inst_b.get_surface_override_material(0) != null:
 		_fail("Shared mesh sibling was unexpectedly mutated")
 
@@ -141,20 +187,20 @@ func _init() -> void:
 
 	# Alternate shader styles compile & bind
 	binder.style = Binder.ShaderStyle.FORTLAB_4TONE
-	if binder.apply(manifest) != 2:
+	if binder.apply(manifest) != 4:
 		_fail("FORTLAB_4TONE bind failed")
 	binder.style = Binder.ShaderStyle.FORTLAB_MTOON
-	if binder.apply(manifest) != 2:
+	if binder.apply(manifest) != 4:
 		_fail("FORTLAB_MTOON bind failed")
 
 	# Restore leaves no overrides
 	binder.restore()
-	if inst_a.get_surface_override_material(0) != null or inst_a.get_surface_override_material(1) != null:
+	if inst_a.get_surface_override_material(0) != null or inst_a.get_surface_override_material(1) != null or inst_a.get_surface_override_material(2) != null or inst_a.get_surface_override_material(3) != null:
 		_fail("restore() did not clear overrides")
 
 	# Original shared mesh materials intact
 	if not (mesh.surface_get_material(0) is StandardMaterial3D):
 		_fail("Base mesh material was mutated")
 
-	print("MMD_BINDER_TEST_PASS shaders=6 bound=2 styles=4 cull_back=ok light_weights=ok rollback=ok")
+	print("MMD_BINDER_TEST_PASS shaders=6 bound=4 styles=4 cull_back=ok cutout=ok alpha_priority=ok light_weights=ok rollback=ok")
 	quit(0)

@@ -33,7 +33,18 @@ uniform float key_enabled_weight : hint_range(0.0, 1.0) = 1.0;
 uniform float sky_enabled_weight : hint_range(0.0, 1.0) = 1.0;
 uniform int debug_view_mode : hint_range(0, 3) = 0;
 
+uniform bool use_alpha_scissor = false;
+uniform bool use_clip_tex = false;
+uniform sampler2D clip_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform float alpha_scissor : hint_range(0.0, 1.0) = 0.5;
+
 void fragment() {
+	if (use_alpha_scissor) {
+		float a = use_clip_tex ? texture(clip_tex, UV).r : (texture(albedo_tex, UV).a * albedo_color.a);
+		if (a < alpha_scissor) {
+			discard;
+		}
+	}
 	ALBEDO = vec3(1.0);
 	ROUGHNESS = 1.0;
 	METALLIC = 0.0;

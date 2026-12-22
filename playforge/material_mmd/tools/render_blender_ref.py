@@ -191,6 +191,7 @@ def build_canonical_toon_mat(mat_name: str, base_img, base_col, shadow_img, emis
     if use_alpha and (clip_img is not None or alpha_out is not None):
         tr = nt.nodes.new("ShaderNodeBsdfTransparent")
         msh = nt.nodes.new("ShaderNodeMixShader")
+        is_scissor = str(entry.get("alpha_mode", "")).lower() == "scissor"
         if clip_img is not None:
             try:
                 clip_img.colorspace_settings.name = "Non-Color"
@@ -202,6 +203,12 @@ def build_canonical_toon_mat(mat_name: str, base_img, base_col, shadow_img, emis
             gt.operation = "GREATER_THAN"
             gt.inputs[1].default_value = float(entry.get("alpha_scissor", 0.45))
             nt.links.new(cl_node.outputs["Color"], gt.inputs[0])
+            nt.links.new(gt.outputs["Value"], msh.inputs["Fac"])
+        elif is_scissor and alpha_out is not None:
+            gt = nt.nodes.new("ShaderNodeMath")
+            gt.operation = "GREATER_THAN"
+            gt.inputs[1].default_value = float(entry.get("alpha_scissor", 0.5))
+            nt.links.new(alpha_out, gt.inputs[0])
             nt.links.new(gt.outputs["Value"], msh.inputs["Fac"])
         else:
             if abs(diff_a - 1.0) < 0.01:
@@ -217,7 +224,7 @@ def build_canonical_toon_mat(mat_name: str, base_img, base_col, shadow_img, emis
         nt.links.new(msh.outputs["Shader"], out.inputs["Surface"])
         if hasattr(mat, "surface_render_method"):
             mat.surface_render_method = "DITHERED"
-        mat.use_backface_culling = False
+        mat.use_backface_culling = not double_sided
     else:
         nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
         mat.use_backface_culling = not double_sided

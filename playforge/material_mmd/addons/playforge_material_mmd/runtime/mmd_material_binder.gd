@@ -50,6 +50,7 @@ const SHADER_VRM_MTOON := preload("../shaders/mmd_vrm_mtoon.gdshader")
 var last_error := ""
 var _slots: Array[Dictionary] = []
 var _tex_cache: Dictionary = {}
+var _alpha_order := 0
 
 
 func _ready() -> void:
@@ -185,6 +186,8 @@ func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, 
 
 	var is_alpha := bool(entry.get("use_alpha", false))
 	var alpha_scissor := float(entry.get("alpha_scissor", 0.0))
+	var alpha_mode := str(entry.get("alpha_mode", "blend" if is_alpha else "opaque")).to_lower()
+	var is_cutout := is_alpha and (alpha_mode == "scissor" or alpha_scissor > 0.0)
 	var sh_mat := ShaderMaterial.new()
 
 	if style == ShaderStyle.FORTLAB_4TONE and not is_alpha:
@@ -199,7 +202,9 @@ func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, 
 		sh_mat.set_shader_parameter("ml_lit_color", albedo_color)
 	else:
 		var is_double_sided := bool(entry.get("double_sided", defaults.get("double_sided_default", true)))
-		if is_alpha:
+		if is_cutout:
+			sh_mat.shader = SHADER_TOON if is_double_sided else SHADER_TOON_CULL_BACK
+		elif is_alpha:
 			sh_mat.shader = SHADER_TOON_ALPHA
 		else:
 			sh_mat.shader = SHADER_TOON if is_double_sided else SHADER_TOON_CULL_BACK
@@ -222,14 +227,25 @@ func _build_material(source: Material, entry: Dictionary, lighting: Dictionary, 
 		if em_tex != null:
 			sh_mat.set_shader_parameter("emissive_tex", em_tex)
 
-		if is_alpha:
+		if is_cutout:
+			var sc_val := alpha_scissor if alpha_scissor > 0.0 else 0.5
+			var clip_tex := _load_external_tex(base_dir, entry.get("clip_tex"))
+			sh_mat.set_shader_parameter("use_alpha_scissor", true)
+			sh_mat.set_shader_parameter("use_clip_tex", clip_tex != null)
+			if clip_tex != null:
+				sh_mat.set_shader_parameter("clip_tex", clip_tex)
+			sh_mat.set_shader_parameter("alpha_scissor", sc_val)
+		elif is_alpha:
 			sh_mat.set_shader_parameter("diffuse_alpha", float(entry.get("diffuse_alpha", 1.0)))
 			var clip_tex := _load_external_tex(base_dir, entry.get("clip_tex"))
 			sh_mat.set_shader_parameter("use_clip_tex", clip_tex != null)
 			if clip_tex != null:
 				sh_mat.set_shader_parameter("clip_tex", clip_tex)
-			sh_mat.set_shader_parameter("alpha_scissor", alpha_scissor)
-			sh_mat.render_priority = 1
+			sh_mat.set_shader_parameter("alpha_scissor", 0.0)
+			sh_mat.render_priority = mini(127, 1 + _alpha_order)
+			_alpha_order += 1
+		else:
+			sh_mat.set_shader_parameter("use_alpha_scissor", false)
 
 		sh_mat.set_shader_parameter("key_dir_world", _vec3_from_arr(lighting.get("key_dir_godot"), Studio.DEFAULT_KEY_DIR))
 		sh_mat.set_shader_parameter("key_energy", float(lighting.get("key_energy", 3.0)))
@@ -294,6 +310,7 @@ func apply(manifest_override: Dictionary = {}) -> int:
 		meshes.push_front(root)
 
 	var pending: Array[Dictionary] = []
+	_alpha_order = 0
 	for mesh_node in meshes:
 		var instance := mesh_node as MeshInstance3D
 		if not instance.mesh or instance.material_override:

@@ -588,6 +588,22 @@ def sanitize_mat_name(idx: int, raw: str) -> str:
     return f"Mat_{idx:02d}_{clean[:28]}"
 
 
+def image_is_binary_cutout(img) -> bool:
+    if img is None or img.channels < 4:
+        return False
+    try:
+        import numpy as np
+        w, h = img.size[0], img.size[1]
+        if w <= 0 or h <= 0:
+            return False
+        buf = np.empty(w * h * 4, dtype=np.float32)
+        img.pixels.foreach_get(buf)
+        alphas = buf[3::4]
+        return float(np.mean((alphas >= 0.10) & (alphas <= 0.90))) < 0.05
+    except Exception:
+        return False
+
+
 def process_mihoyo_official(out_root: Path):
     audit = json.loads(MIHOYO_AUDIT_PATH.read_text(encoding="utf-8"))
     ref_dir = out_root / "blender_ref"
@@ -701,6 +717,7 @@ def process_mihoyo_official(out_root: Path):
             created.append(obj)
 
             used_alpha = rm.should_use_alpha(orig_name, img, m["diffuse"][3])
+            is_cutout = used_alpha and float(m["diffuse"][3]) >= 0.99 and image_is_binary_cutout(img)
             double_sided = bool(m["double_sided"])
             is_skin = bool(rm.SKIN_RE.search(orig_name))
             has_outline = (not used_alpha) and bool(m["has_edge"]) and float(m["edge_size"]) > 0.0 and not bool(rm.OUTLINE_SKIP_RE.search(orig_name))
@@ -713,7 +730,7 @@ def process_mihoyo_official(out_root: Path):
                 use_alpha=used_alpha,
                 double_sided=double_sided,
                 missing_tex=missing_tex,
-                is_cutout=False,
+                is_cutout=is_cutout,
             )
             me.materials.append(mat)
             mat_entries.append({
@@ -722,8 +739,8 @@ def process_mihoyo_official(out_root: Path):
                 "role": "skin" if is_skin else ("decal" if used_alpha else "opaque"),
                 "is_skin": is_skin,
                 "use_alpha": used_alpha,
-                "alpha_mode": "blend" if used_alpha else "opaque",
-                "alpha_scissor": 0.0,
+                "alpha_mode": "scissor" if is_cutout else ("blend" if used_alpha else "opaque"),
+                "alpha_scissor": 0.5 if is_cutout else 0.0,
                 "double_sided": double_sided,
                 "has_outline": has_outline,
                 "outline_width_m": shader_defaults["outline_width_m"] if has_outline else 0.0,
