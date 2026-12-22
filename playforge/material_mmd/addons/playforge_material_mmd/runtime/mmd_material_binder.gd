@@ -50,6 +50,7 @@ const SHADER_VRM_MTOON := preload("../shaders/mmd_vrm_mtoon.gdshader")
 var last_error := ""
 var _slots: Array[Dictionary] = []
 var _tex_cache: Dictionary = {}
+var _cast_shadow_prev: Dictionary = {}
 var _alpha_order := 0
 
 
@@ -310,6 +311,7 @@ func apply(manifest_override: Dictionary = {}) -> int:
 		meshes.push_front(root)
 
 	var pending: Array[Dictionary] = []
+	var needs_double_sided_shadow: Dictionary = {}
 	_alpha_order = 0
 	for mesh_node in meshes:
 		var instance := mesh_node as MeshInstance3D
@@ -326,13 +328,20 @@ func apply(manifest_override: Dictionary = {}) -> int:
 			var mat: Material = built.material
 			if mat != source:
 				_set_view(mat)
+			var is_alpha := bool(entry.get("use_alpha", false))
+			var alpha_scissor := float(entry.get("alpha_scissor", 0.0))
+			var alpha_mode := str(entry.get("alpha_mode", "blend" if is_alpha else "opaque")).to_lower()
+			var is_cutout := is_alpha and (alpha_mode == "scissor" or alpha_scissor > 0.0)
+			var is_double_sided := bool(entry.get("double_sided", defaults.get("double_sided_default", true)))
+			if (not is_alpha or is_cutout) and (is_double_sided or is_cutout):
+				needs_double_sided_shadow[instance] = true
 			pending.append({
 				"instance": instance,
 				"mesh": instance.mesh,
 				"index": index,
 				"material": mat,
 				"outline_width_m": float(built.outline_width_m),
-				"is_alpha": bool(entry.get("use_alpha", false)),
+				"is_alpha": is_alpha,
 			})
 
 	if pending.is_empty():
@@ -347,12 +356,21 @@ func apply(manifest_override: Dictionary = {}) -> int:
 			inst.set_surface_override_material(slot.index, slot.material)
 		else:
 			inst.set_surface_override_material(slot.index, null)
+	if style != ShaderStyle.RAW_PBR:
+		for inst_v in needs_double_sided_shadow.keys():
+			var ds_inst: MeshInstance3D = inst_v
+			_cast_shadow_prev[ds_inst] = ds_inst.cast_shadow
+			ds_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	_slots = pending
 	_sync_light_weights()
 	return _slots.size()
 
 
 func restore() -> void:
+	for inst_v in _cast_shadow_prev.keys():
+		if is_instance_valid(inst_v):
+			(inst_v as MeshInstance3D).cast_shadow = _cast_shadow_prev[inst_v]
+	_cast_shadow_prev.clear()
 	for slot in _slots:
 		if not is_instance_valid(slot.instance):
 			continue

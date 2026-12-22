@@ -160,6 +160,10 @@ func _init() -> void:
 		_fail("Expected use_alpha_scissor=true on cutout material")
 	if inst_b.get_surface_override_material(0) != null:
 		_fail("Shared mesh sibling was unexpectedly mutated")
+	if inst_a.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED:
+		_fail("Expected cutout/double-sided mesh to enable DOUBLE_SIDED shadow casting")
+	if inst_b.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
+		_fail("Shared mesh sibling cast_shadow was unexpectedly mutated")
 
 	binder.view = Binder.View.LIGHTING
 	if int(face_mat.get_shader_parameter("debug_view_mode")) != 2:
@@ -197,6 +201,8 @@ func _init() -> void:
 	binder.restore()
 	if inst_a.get_surface_override_material(0) != null or inst_a.get_surface_override_material(1) != null or inst_a.get_surface_override_material(2) != null or inst_a.get_surface_override_material(3) != null:
 		_fail("restore() did not clear overrides")
+	if inst_a.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
+		_fail("restore() did not roll back cast_shadow setting")
 
 	# Original shared mesh materials intact
 	if not (mesh.surface_get_material(0) is StandardMaterial3D):

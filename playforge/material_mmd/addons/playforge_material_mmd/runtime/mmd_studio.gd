@@ -179,11 +179,12 @@ static func setup(root: Node3D, camera: Camera3D, preset := PRESET_BLENDER_TOON_
 	var key := DirectionalLight3D.new()
 	key.name = "MmdKeyLight"
 	key.shadow_enabled = true
-	key.shadow_bias = 0.03
-	key.shadow_normal_bias = 0.45
-	key.shadow_blur = 1.4
+	key.shadow_bias = 0.070
+	key.shadow_normal_bias = 1.2
+	key.shadow_blur = 0.30
 	key.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	key.directional_shadow_max_distance = 6.0
+	key.directional_shadow_max_distance = 5.8
+	key.directional_shadow_pancake_size = 1.5
 	key.directional_shadow_fade_start = 0.95
 	key.shadow_opacity = 1.0
 	root.add_child(key)

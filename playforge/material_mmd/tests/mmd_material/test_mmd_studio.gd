@@ -42,6 +42,10 @@ func _run() -> void:
 	if not key.visible or fill.visible or rim.visible:
 		_fail("Expected only KeySun visible in BLENDER_TOON_PARITY")
 		return
+	var eff_bias_m := (key.shadow_bias / 100.0) * (key.directional_shadow_max_distance + key.directional_shadow_pancake_size) * (key.shadow_blur * 2.0)
+	if key.directional_shadow_pancake_size > 2.0 or key.shadow_blur > 0.7 or eff_bias_m > 0.0055:
+		_fail("Shadow bias/pancake settings too loose: pancake=%.3f bias=%.4f blur=%.3f eff_mm=%.2f" % [key.directional_shadow_pancake_size, key.shadow_bias, key.shadow_blur, eff_bias_m * 1000.0])
+		return
 
 	# Apply lighting override and verify exact basis alignment
 	var custom_dir := Vector3(0.32, 0.41, 0.85).normalized()
