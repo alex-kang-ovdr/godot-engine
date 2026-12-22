@@ -995,7 +995,8 @@
     state.currentRightUrl = imgUrl(rSide, pipe, combo, state.viewMode, ch.slug, v);
 
     const liveTags = [state.blenderLiveOn && isBlenderLeftPair() ? "BL" : "", state.liveRenderOn ? "GD" : ""].filter(Boolean).join("+");
-    $("#stage-subtitle").textContent = `${ch.display_name} · ${v.toUpperCase()} (${shot.width}×${shot.height}, FOV ${shot.fov_v_deg.toFixed(1)}°) · ${VIEW_MODE_LABELS[state.viewMode]} · ${(anyLiveOn() ? rightPipeline() : pipe).toUpperCase()} / ${anyLiveOn() ? rightCombo() : combo}${liveTags ? ` · LIVE ${liveTags}` : ""}`;
+    const subEl = $("#stage-subtitle");
+    if (subEl) subEl.textContent = `${ch.display_name} · ${v.toUpperCase()} (${shot.width}×${shot.height}, FOV ${shot.fov_v_deg.toFixed(1)}°) · ${VIEW_MODE_LABELS[state.viewMode]} · ${(anyLiveOn() ? rightPipeline() : pipe).toUpperCase()} / ${anyLiveOn() ? rightCombo() : combo}${liveTags ? ` · LIVE ${liveTags}` : ""}`;
 
     const body = $("#stage-body");
     if (state.pair === "3way") {
@@ -1163,7 +1164,7 @@
         state.slug = tr.dataset.slug;
         state.view = tr.dataset.view;
         refreshAll();
-        $("#stage-title").scrollIntoView({ behavior: "smooth", block: "start" });
+        ($(".stage-panel") || $("#stage-body"))?.scrollIntoView({ behavior: "smooth", block: "start" });
       });
     });
   }
