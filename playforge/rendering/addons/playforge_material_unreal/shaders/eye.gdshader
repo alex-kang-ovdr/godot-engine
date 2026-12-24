@@ -13,7 +13,7 @@ uniform bool use_tex_iris_override = false;
 
 uniform vec3 iris_tint : source_color = vec3(0.45, 0.78, 0.52);
 uniform vec3 sclera_tint : source_color = vec3(0.88, 0.86, 0.84);
-uniform float iris_brightness : hint_range(0.2, 2.5) = 0.85;
+uniform float iris_brightness : hint_range(0.2, 3.0) = 0.85;
 uniform float parallax_depth : hint_range(0.0, 0.08) = 0.026;
 uniform float cornea_roughness : hint_range(0.015, 0.4) = 0.032;
 uniform float limbus_darkening : hint_range(0.0, 1.0) = 0.58;
@@ -90,8 +90,8 @@ void fragment() {
 	ROUGHNESS = cornea_roughness;
 	METALLIC = 0.0;
 	SPECULAR = sqrt(0.5);
-	CLEARCOAT = 0.0;
-	CLEARCOAT_ROUGHNESS = 0.02;
+	CLEARCOAT = 0.32;
+	CLEARCOAT_ROUGHNESS = cornea_roughness;
 	AO = eyelid_ao;
 	AO_LIGHT_AFFECT = 0.0;
 	EMISSION = eye_glow_color * (eye_glow_strength * glow_mask);

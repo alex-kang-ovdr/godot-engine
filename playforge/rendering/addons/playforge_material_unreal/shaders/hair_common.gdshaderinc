@@ -32,8 +32,19 @@ uniform float roughness_val : hint_range(0.0, 1.0) = 0.5;
 uniform float hair_lit_desat : hint_range(0.0, 1.0) = 0.25;
 uniform float lit_albedo_gamma : hint_range(0.1, 3.0) = 1.0;
 uniform float lit_albedo_gain : hint_range(0.0, 2.0) = 0.44;
+uniform vec3 specular_tint : source_color = vec3(1.0, 0.94, 0.90);
+uniform float spec_strength : hint_range(0.0, 2.0) = 0.45;
+uniform float secondary_tint_mix : hint_range(0.0, 1.0) = 0.35;
+uniform float scatter_strength : hint_range(0.0, 1.0) = 0.20;
+uniform float anisotropy_shift : hint_range(-0.5, 0.5) = 0.10;
+uniform bool invert_dye_mask = false;
+uniform bool strand_along_binormal = true;
 
 varying float hair_model_y;
+varying vec3 v_hair_col_lin;
+varying float v_hair_depth;
+varying float v_hair_id;
+varying vec3 v_hair_tangent;
 
 vec3 hair_srgb_to_lin(vec3 c) {
 	return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878);
@@ -56,7 +67,9 @@ void hair_get_surface(vec2 uv, out float alpha_value, out vec3 color_linear, out
 	color_linear = gradient < 0.5 ? mix(rc, mc, gradient * 2.0) : mix(mc, tc, (gradient - 0.5) * 2.0);
 	color_linear *= hair_brightness;
 	if (use_tex_dye_mask && dye_strength > 0.001) {
-		float mask = pow(clamp(texture(tex_dye_mask, uv).r, 0.0, 1.0), dye_power);
+		float raw_m = clamp(texture(tex_dye_mask, uv).r, 0.0, 1.0);
+		if (invert_dye_mask) raw_m = 1.0 - raw_m;
+		float mask = pow(raw_m, dye_power);
 		color_linear = mix(color_linear, dc, clamp(mask * dye_strength, 0.0, 1.0));
 	}
 	if (use_height_dye) {
@@ -97,6 +110,11 @@ void fragment() {
 	AO = mix(0.34, 1.0, clamp(depth_value, 0.0, 1.0)) * clamp(occlusion_value, 0.0, 1.0);
 	AO_LIGHT_AFFECT = 0.0;
 	BACKLIGHT = ALBEDO * (0.08 + 0.12 * (1.0 - depth_value));
+	v_hair_col_lin = color_linear;
+	v_hair_depth = clamp(depth_value, 0.0, 1.0);
+	v_hair_id = clamp(id_value, 0.0, 1.0);
+	vec3 raw_strand_t = strand_along_binormal ? BINORMAL : TANGENT;
+	v_hair_tangent = dot(raw_strand_t, raw_strand_t) > 1e-4 ? normalize(raw_strand_t) : vec3(0.0, 1.0, 0.0);
 	if (debug_view_mode == 1) {
 		EMISSION = clamp(OUTPUT_IS_SRGB ? hair_lin_to_srgb(color_linear) : color_linear, vec3(0.0), vec3(1.0));
 		ALBEDO = vec3(0.0); ROUGHNESS = 1.0; SPECULAR = 0.0; AO = 0.0;
@@ -106,4 +124,48 @@ void fragment() {
 		ALBEDO = vec3(0.461); AO = 1.0; EMISSION = vec3(0.0);
 	}
 	if (debug_view_mode >= 1 && debug_view_mode <= 3) BACKLIGHT = vec3(0.0);
+}
+
+void light() {
+	if (debug_view_mode == 1) {
+		DIFFUSE_LIGHT += vec3(0.0);
+	} else {
+		vec3 n = dot(NORMAL, NORMAL) > 1e-6 ? normalize(NORMAL) : vec3(0.0, 0.0, 1.0);
+		vec3 l = dot(LIGHT, LIGHT) > 1e-6 ? normalize(LIGHT) : vec3(0.0, 0.0, 1.0);
+		vec3 v = dot(VIEW, VIEW) > 1e-6 ? normalize(VIEW) : vec3(0.0, 0.0, 1.0);
+		float ndl = dot(n, l);
+		vec3 light_e = LIGHT_COLOR * ATTENUATION / PI;
+		float lambert = max(ndl, 0.0);
+		if (debug_view_mode == 2) {
+			DIFFUSE_LIGHT += vec3(lambert) * light_e;
+		} else {
+			// Wrapped strand diffuse + depth self-shadowing + forward scatter
+			float depth_ao = mix(0.42, 1.0, v_hair_depth);
+			float wrap_diff = clamp((ndl + 0.35) / 1.35, 0.0, 1.0) * depth_ao;
+			float back_scatter = pow(max(dot(v, -l), 0.0), 3.0) * scatter_strength * (0.4 + 0.6 * (1.0 - v_hair_depth));
+			DIFFUSE_LIGHT += (debug_view_mode == 3 ? vec3(lambert) : vec3(wrap_diff + back_scatter * 0.65)) * light_e;
+
+			// UE4 Kajiya-Kay / Marschner dual-lobe anisotropic strand highlight
+			float t_ok = step(1e-4, dot(v_hair_tangent, v_hair_tangent));
+			vec3 t = t_ok > 0.5 ? normalize(v_hair_tangent) : normalize(cross(n, vec3(1.0, 0.0, 0.0)) + vec3(0.0, 1e-4, 0.0));
+			vec3 h_raw = l + v;
+			vec3 h = dot(h_raw, h_raw) > 1e-6 ? normalize(h_raw) : n;
+			float shift_var = (v_hair_id - 0.5) * 0.16;
+			vec3 t1 = normalize(t + n * (anisotropy_shift + shift_var));
+			vec3 t2 = normalize(t + n * (-anisotropy_shift * 0.85 + shift_var * 0.7));
+			float td1 = dot(t1, h);
+			float td2 = dot(t2, h);
+			float sin1 = sqrt(max(1.0 - td1 * td1, 0.0));
+			float sin2 = sqrt(max(1.0 - td2 * td2, 0.0));
+			float rough = clamp(roughness_val, 0.12, 0.90);
+			float exp1 = mix(110.0, 14.0, rough);
+			float exp2 = mix(42.0, 7.0, rough);
+			float spec1 = pow(sin1, exp1) * 0.55;
+			float spec2 = pow(sin2, exp2) * 0.35;
+			vec3 tint1 = OUTPUT_IS_SRGB ? hair_srgb_to_lin(specular_tint) : specular_tint;
+			vec3 tint2 = mix(tint1, max(v_hair_col_lin * 2.2, vec3(0.06)), secondary_tint_mix);
+			float mask = smoothstep(-0.20, 0.35, ndl) * depth_ao * spec_strength;
+			SPECULAR_LIGHT += (tint1 * spec1 + tint2 * spec2) * mask * light_e;
+		}
+	}
 }

@@ -35,6 +35,7 @@ uniform int ue5_shading_model = 0;
 uniform bool ue_normal_flip_y = true;
 uniform float normal_strength : hint_range(0.0, 2.0) = 1.0;
 uniform float mask1_tile : hint_range(0.5, 32.0) = 1.0;
+uniform float mask_harden : hint_range(1.0, 4.0) = 1.0;
 uniform float detail_tile : hint_range(2.0, 96.0) = 26.0;
 uniform float detail_strength : hint_range(0.0, 1.5) = 0.65;
 uniform int debug_view_mode = 0;
@@ -100,6 +101,12 @@ uniform float fuzz_power : hint_range(1.0, 6.0) = 2.2;
 uniform float weave_scale : hint_range(8.0, 256.0) = 96.0;
 uniform float weave_bump_strength : hint_range(0.0, 0.5) = 0.14;
 
+uniform float clearcoat_strength : hint_range(0.0, 1.0) = 1.0;
+uniform float clearcoat_roughness : hint_range(0.02, 1.0) = 0.12;
+uniform float cloth_fuzz_strength : hint_range(0.0, 2.0) = 0.55;
+uniform float metal_iridescence : hint_range(0.0, 0.25) = 0.0;
+uniform float cavity_ao_direct : hint_range(0.0, 0.6) = 0.0;
+
 uniform vec3 gem_emissive_color : source_color = vec3(0.55, 0.02, 0.03);
 uniform float gem_emissive_strength : hint_range(0.0, 4.0) = 0.0;
 uniform vec3 accent_emissive : source_color = vec3(0.0, 0.0, 0.0);
@@ -129,6 +136,9 @@ varying vec3 rest;
 varying float strain;
 varying vec3 v_base_lin;
 varying vec4 v_pbr_mrsa;
+varying vec4 v_pbr_custom;
+varying float v_cc_w;
+varying float v_cloth_w;
 
 vec3 _srgb_to_lin(vec3 c) {
 	return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878);
@@ -197,6 +207,27 @@ vec3 ue5_f_schlick(vec3 f0, float voh) {
 	return clamp(50.0 * f0.g, 0.0, 1.0) * fc + (1.0 - fc) * f0;
 }
 
+float ue5_d_inv_ggx(float a2, float noh) {
+	float d = (noh - a2 * noh) * noh + a2;
+	return (1.0 / (PI * (1.0 + 4.0 * a2))) * (1.0 + 4.0 * a2 * a2 / max(d * d, 1e-6));
+}
+
+float ue5_vis_cloth(float nov, float nol) {
+	return 1.0 / max(4.0 * (nol + nov - nol * nov), 1e-4);
+}
+
+vec3 ue5_clearcoat_transmittance(float nol, float nov, float metallic, vec3 base_lin) {
+	vec3 trans = vec3(1.0);
+	if (metallic > 0.0) {
+		float thin_dist = (1.0 / max(nov, 1e-3)) + (1.0 / max(nol, 1e-3));
+		vec3 trans_col = base_lin * (1.0 / PI);
+		vec3 ext = -log(max(trans_col, vec3(0.0001))) * 0.5;
+		vec3 opt_depth = ext * max(thin_dist - 2.0, 0.0);
+		trans = mix(vec3(1.0), exp(-opt_depth), metallic);
+	}
+	return trans;
+}
+
 float select_channel(vec4 m1, vec4 m2, vec4 rgb_tex, int src) {
 	if (src == 0) return m1.r;
 	if (src == 1) return m1.g;
@@ -209,6 +240,10 @@ float select_channel(vec4 m1, vec4 m2, vec4 rgb_tex, int src) {
 	if (src == 8) return rgb_tex.r;
 	if (src == 9) return rgb_tex.g;
 	return rgb_tex.b;
+}
+
+float harden_mask(float w) {
+	return mask_harden > 1.001 ? clamp((w - 0.5) * mask_harden + 0.5, 0.0, 1.0) : clamp(w, 0.0, 1.0);
 }
 
 vec3 blend_angle_corrected_normals(vec3 base_n, vec3 detail_n) {
@@ -268,42 +303,42 @@ void fragment() {
 	vec4 pbr = l0_bg_pbr;
 
 	if (l1_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l1_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l1_src));
 		col = mix(col, l1_m1r_color, w);
 		pbr = mix(pbr, l1_m1r_pbr, w);
 	}
 	if (l2_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l2_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l2_src));
 		col = mix(col, l2_m1g_color, w);
 		pbr = mix(pbr, l2_m1g_pbr, w);
 	}
 	if (l3_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l3_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l3_src));
 		col = mix(col, l3_m1b_color, w);
 		pbr = mix(pbr, l3_m1b_pbr, w);
 	}
 	if (l4_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l4_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l4_src));
 		col = mix(col, l4_m1a_color, w);
 		pbr = mix(pbr, l4_m1a_pbr, w);
 	}
 	if (l5_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l5_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l5_src));
 		col = mix(col, l5_m2r_color, w);
 		pbr = mix(pbr, l5_m2r_pbr, w);
 	}
 	if (l6_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l6_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l6_src));
 		col = mix(col, l6_m2g_color, w);
 		pbr = mix(pbr, l6_m2g_pbr, w);
 	}
 	if (l7_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l7_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l7_src));
 		col = mix(col, l7_extra_color, w);
 		pbr = mix(pbr, l7_extra_pbr, w);
 	}
 	if (l8_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l8_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l8_src));
 		col = mix(col, l8_extra_color, w);
 		pbr = mix(pbr, l8_extra_pbr, w);
 	}
@@ -406,11 +441,18 @@ void fragment() {
 	float fuzz = fuzz_fres * (silk_w * silk_sheen_strength + (wool_w + fabric_w * 0.7) * l0_sheen);
 	vec3 sheen_tint = mix(pcol * 1.32 + vec3(0.015), silk_sheen_color, clamp(silk_w + fabric_w * 0.45, 0.0, 1.0));
 	pcol = mix(pcol, sheen_tint, clamp(fuzz, 0.0, 0.72));
+	if (metal_iridescence > 0.001 && metal_w > 0.01) {
+		float iri = pow(max(1.0 - ndv, 0.0), 2.4) * metal_iridescence * metal_w;
+		pcol += mix(vec3(0.32, 0.42, 0.78), vec3(0.62, 0.48, 0.86), 0.5 + 0.5 * sin(ndv * 8.0)) * iri;
+	}
 
 	vec3 base = clamp(pcol, vec3(0.0), vec3(1.2));
-	float rough = clamp(pbr.y + grime * 0.20 - wear * 0.14 - scratch * 0.08, 0.06, 0.98);
+	float rough = clamp(pbr.y + grime * 0.20 - wear * 0.14 - scratch * 0.08, 0.04, 0.98);
 	float metal = clamp(pbr.x * (1.0 - grime * 0.65) + wear * metal_w * 0.12, 0.0, 1.0);
 	float ue_spec = clamp(pbr.z * mix(1.0, 0.52, clamp(wool_w + fabric_w * 0.85, 0.0, 1.0)), 0.0, 1.0);
+	float out_cc_w = clamp(cc_w * clearcoat_strength, 0.0, 1.0);
+	float out_cc_rough = clamp(clearcoat_roughness + grime * 0.28, 0.02, 1.0);
+	float out_cloth_w = clamp(cloth_w * cloth_fuzz_strength, 0.0, 1.0);
 	float up_mask = smoothstep(-0.1, 0.55, n_view.y);
 	vec3 em = accent_emissive * accent_emissive_strength;
 	em += rim_color * (pow(max(1.0 - ndv, 0.0), rim_power) * rim_strength * ao * up_mask);
@@ -585,6 +627,8 @@ void fragment() {
 		rough = mix(rough, mix(0.79, 0.57 + pore * 0.045, exposed * inside), max(inside, ridge));
 		ue_spec = mix(ue_spec, 0.32, inside * exposed);
 		metal *= 1.0 - max(inside, ridge);
+		out_cc_w *= 1.0 - max(inside, ridge);
+		out_cloth_w *= 1.0 - max(inside, ridge);
 		NORMAL_MAP = mix(NORMAL_MAP, detail, inside * exposed);
 		NORMAL_MAP_DEPTH = mix(NORMAL_MAP_DEPTH, 0.31 * exposed, inside);
 		em *= 1.0 - inside;
@@ -616,19 +660,27 @@ void fragment() {
 		rough = mix(rough, 0.18 - 0.11 * drop, wet);
 		ue_spec = mix(ue_spec, 0.92, wet);
 		metal *= 1.0 - 0.61 * wet;
+		out_cc_w = max(out_cc_w, wet * 0.85);
+		out_cc_rough = mix(out_cc_rough, 0.06, wet);
 		NORMAL_MAP.xy += 0.32 * drop * bead / radius;
 	}
 
 	vec3 base_lin = OUTPUT_IS_SRGB ? _srgb_to_lin(base) : base;
+	vec3 fuzz_lin = OUTPUT_IS_SRGB ? _srgb_to_lin(silk_sheen_color) : silk_sheen_color;
 	v_base_lin = base_lin;
 	v_pbr_mrsa = vec4(metal, rough, ue_spec, ao);
+	v_pbr_custom = out_cc_w > 0.001 ? vec4(out_cc_w, out_cc_rough, 0.0, 0.0) : vec4(fuzz_lin, out_cloth_w);
+	v_cc_w = out_cc_w;
+	v_cloth_w = out_cloth_w;
 
 	ALBEDO = base;
 	METALLIC = metal;
 	ROUGHNESS = rough;
 	SPECULAR = sqrt(clamp(ue_spec * 0.5, 0.0, 1.0));
+	CLEARCOAT = out_cc_w;
+	CLEARCOAT_ROUGHNESS = out_cc_rough;
 	AO = ao;
-	AO_LIGHT_AFFECT = 0.0;
+	AO_LIGHT_AFFECT = cavity_ao_direct;
 	EMISSION = em;
 
 	if (debug_view_mode == 1) {
@@ -637,7 +689,9 @@ void fragment() {
 		METALLIC = 0.0;
 		ROUGHNESS = 1.0;
 		SPECULAR = 0.0;
+		CLEARCOAT = 0.0;
 		AO = 0.0;
+		AO_LIGHT_AFFECT = 0.0;
 	}
 }
 
@@ -661,8 +715,37 @@ void light() {
 			float a2 = r * r * r * r;
 			vec3 diff_col = v_base_lin * (1.0 - metal);
 			vec3 spec_col = mix(vec3(0.08 * ue_spec), v_base_lin, metal);
-			vec3 spec = ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, nov, nol) * ue5_f_schlick(spec_col, voh);
-			SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol) * (diff_col * (1.0 / PI) + spec);
+			float direct_ao = cavity_ao_direct > 0.001 ? mix(1.0, v_pbr_mrsa.a, cavity_ao_direct) : 1.0;
+
+			if (v_cc_w > 0.001) {
+				float cc = clamp(v_cc_w, 0.0, 1.0);
+				float cc_r = max(v_pbr_custom.y, 0.02);
+				float cc_a2 = cc_r * cc_r * cc_r * cc_r;
+				float f_coat = 0.04 + 0.96 * ue5_pow5(1.0 - voh);
+				vec3 spec_top = vec3(cc * ue5_d_ggx(cc_a2, noh) * ue5_vis_smith_joint_approx(cc_a2, nov, nol) * f_coat);
+				float fres_coeff = (1.0 - f_coat) * (1.0 - f_coat);
+				float eta = 1.0 / 1.5;
+				float ref_blend = (0.63 - 0.22 * voh) * voh - 0.745;
+				float ref_proj = ref_blend * noh;
+				float b_nov = clamp(eta * nov - ref_proj, 0.001, 1.0);
+				float b_nol = clamp(eta * nol - ref_proj, 0.001, 1.0);
+				float b_voh = clamp(eta * voh - ref_blend, 0.0, 1.0);
+				vec3 trans = ue5_clearcoat_transmittance(b_nol, b_nov, metal, v_base_lin);
+				vec3 def_diff = diff_col * (1.0 / PI);
+				vec3 diff_bot = mix(def_diff, fres_coeff * trans * def_diff, cc);
+				vec3 f_bot = ue5_f_schlick(spec_col, b_voh);
+				vec3 f_def = ue5_f_schlick(spec_col, voh);
+				vec3 spec_bot = (ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, b_nov, nol)) * mix(f_def, fres_coeff * trans * f_bot, cc);
+				SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol * direct_ao) * (diff_bot + spec_top + spec_bot);
+			} else if (v_cloth_w > 0.001) {
+				float cloth = clamp(v_cloth_w, 0.0, 1.0);
+				vec3 spec1 = ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, nov, nol) * ue5_f_schlick(spec_col, voh);
+				vec3 spec2 = ue5_d_inv_ggx(a2, noh) * ue5_vis_cloth(nov, nol) * ue5_f_schlick(v_pbr_custom.rgb, voh);
+				SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol * direct_ao) * (diff_col * (1.0 / PI) + mix(spec1, spec2, cloth));
+			} else {
+				vec3 spec = ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, nov, nol) * ue5_f_schlick(spec_col, voh);
+				SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol * direct_ao) * (diff_col * (1.0 / PI) + spec);
+			}
 		}
 	}
 }
