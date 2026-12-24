@@ -4,6 +4,7 @@ extends RefCounted
 
 const SHADERS := {
 	"layered_pbr": preload("../shaders/layered_pbr.gdshader"),
+	"layered_pbr_tear": preload("../shaders/cutting/layered_pbr_tear.gdshader"),
 	"skin": preload("../shaders/skin.gdshader"),
 	"hair": preload("../shaders/hair.gdshader"),
 	"eye": preload("../shaders/eye.gdshader"),
@@ -27,6 +28,12 @@ const CHANNEL_MAP := {
 
 const SHARED_DETAIL_BINDINGS := {
 	"layered_pbr": {
+		"tex_detail_wool_n": "T_Whool01_N.png",
+		"tex_detail_fabric_n": "T_FineFabric01_N.png",
+		"tex_detail_leather_n": "T_ML_FineLeather01_N.png",
+		"tex_detail_metal_n": "T_Metal_SandCast_Med_N.png",
+	},
+	"layered_pbr_tear": {
 		"tex_detail_wool_n": "T_Whool01_N.png",
 		"tex_detail_fabric_n": "T_FineFabric01_N.png",
 		"tex_detail_leather_n": "T_ML_FineLeather01_N.png",
