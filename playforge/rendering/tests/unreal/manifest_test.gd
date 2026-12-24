@@ -51,6 +51,24 @@ func _init() -> void:
 	DirAccess.remove_absolute(manifest)
 	DirAccess.remove_absolute(FIXTURE + "/map.png")
 	DirAccess.remove_absolute(FIXTURE)
+	check(Library.BUILTIN_PRESETS.has("countess_shogun"), "countess_shogun builtin preset registered")
+	var preset_path := str(Library.BUILTIN_PRESETS.get("countess_shogun", ""))
+	var preset_data: Variant = null
+	if FileAccess.file_exists(preset_path):
+		preset_data = JSON.parse_string(FileAccess.get_file_as_string(preset_path))
+		if preset_data is Dictionary and preset_data.get("materials") is Dictionary and preset_data.materials.size() == 14:
+			var layered_names := PackedStringArray()
+			for u in Library.SHADERS["layered_pbr"].get_shader_uniform_list():
+				layered_names.append(str(u.name))
+			for sec_name in preset_data.materials:
+				var sec_spec: Dictionary = preset_data.materials[sec_name]
+				for slot_name in sec_spec.get("layers", {}):
+					if sec_spec.layers[slot_name].has("color"):
+						check((slot_name + "_color") in layered_names, "%s invalid layer slot %s" % [sec_name, slot_name])
+		else:
+			check(false, "countess_shogun preset has 14 sections")
+	else:
+		check(false, "missing builtin preset json: " + preset_path)
 	var args := OS.get_cmdline_user_args()
 	if not args.is_empty():
 		var total := 0
@@ -62,6 +80,16 @@ func _init() -> void:
 				total += lib.get_section_names().size()
 				print(character, " sections=", lib.get_section_names().size(), " textures=", lib.get_loaded_texture_count(), " shared=", lib.get_shared_texture_count())
 		check(total == 63, "expected 63 sections")
+		var shogun_dir := args[0].path_join("countess_shogun")
+		var preset_loaded := lib.load_preset("countess_shogun", shogun_dir)
+		check(preset_loaded, "load_preset countess_shogun: " + lib.last_error)
+		if preset_loaded:
+			check(lib.get_section_names().size() == 14, "preset loaded 14 sections")
+			var lower := lib.get_material("M01_lowerbody")
+			check(lower != null and is_equal_approx(float(lower.get_shader_parameter("mask_harden")), 2.0), "preset mask_harden=2")
+			check(lower != null and is_equal_approx(float(lower.get_shader_parameter("clearcoat_strength")), 1.0), "preset clearcoat_strength=1")
+			var skin := lib.get_material("M14_Shogun_ShoulderSkin")
+			check(skin != null and bool(skin.get_shader_parameter("ao_from_rgba_alpha")), "preset shoulder skin uses rgba alpha AO")
 	if errors == 0:
 		print("PASS manifest, PBR, hair passes, reload, shaders=", lib.get_shader_count())
 	quit(1 if errors else 0)

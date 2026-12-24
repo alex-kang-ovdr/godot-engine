@@ -10,6 +10,8 @@ enum View { LIT, ALBEDO, LIGHTING, DETAIL }
 @export var profile := Profile.MANIFEST
 @export var target := NodePath("..")
 @export_file("*.json") var manifest_path := ""
+@export var preset_id := ""
+@export_dir var texture_dir := ""
 @export var apply_on_ready := true
 @export var view := View.LIT:
 	set(value):
@@ -65,9 +67,16 @@ func apply() -> int:
 		last_error = "Missing target: " + str(target)
 		return 0
 	var library := Library.new()
-	if profile == Profile.MANIFEST and not library.load_from_manifest(manifest_path):
-		last_error = library.last_error
-		return 0
+	if profile == Profile.MANIFEST:
+		var loaded := false
+		if not preset_id.is_empty():
+			var resolved_dir := texture_dir if not texture_dir.is_empty() else manifest_path.get_base_dir()
+			loaded = library.load_preset(preset_id, resolved_dir)
+		else:
+			loaded = library.load_from_manifest(manifest_path)
+		if not loaded:
+			last_error = library.last_error
+			return 0
 	var options := hair_options.duplicate()
 	options.merge({"studio": studio, "translucent": translucent, "cape_opacity": cape_opacity}, true)
 	var meshes := root.find_children("*", "MeshInstance3D", true, false)

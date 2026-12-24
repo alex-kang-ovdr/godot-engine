@@ -65,6 +65,10 @@ func _init() -> void:
 		if src_mat != null:
 			src_mat.resource_name = "M01_Armor"
 			src_mat.set_shader_parameter("debug_view_mode", 2)
+			src_mat.set_shader_parameter("clearcoat_strength", 0.88)
+			src_mat.set_shader_parameter("clearcoat_roughness", 0.09)
+			src_mat.set_shader_parameter("mask_harden", 2.0)
+			src_mat.set_shader_parameter("cloth_fuzz_strength", 0.72)
 			var skin_tex := ImageTexture.create_from_image(image)
 			var converted := TearMaterials.convert_layered_pbr(src_mat, skin_tex, skin_tex)
 			check(converted.resource_name == "M01_Armor", "convert_layered_pbr preserves resource_name")
@@ -73,6 +77,10 @@ func _init() -> void:
 			check(int(converted.get_shader_parameter("l1_src")) == 0, "l1_src copied")
 			check(converted.get_shader_parameter("tex_rgb") == src_mat.get_shader_parameter("tex_rgb"), "tex_rgb copied")
 			check(int(converted.get_shader_parameter("debug_view_mode")) == 2, "debug_view_mode copied")
+			check(is_equal_approx(float(converted.get_shader_parameter("clearcoat_strength")), 0.88), "clearcoat_strength copied")
+			check(is_equal_approx(float(converted.get_shader_parameter("clearcoat_roughness")), 0.09), "clearcoat_roughness copied")
+			check(is_equal_approx(float(converted.get_shader_parameter("mask_harden")), 2.0), "mask_harden copied")
+			check(is_equal_approx(float(converted.get_shader_parameter("cloth_fuzz_strength")), 0.72), "cloth_fuzz_strength copied")
 			check(bool(converted.get_shader_parameter("has_skin")), "has_skin enabled")
 			check(int(converted.get_shader_parameter("cut_count")) == 0, "cut_count reset")
 			check((converted.get_shader_parameter("bounds") as PackedVector4Array).size() == 8, "bounds size 8")

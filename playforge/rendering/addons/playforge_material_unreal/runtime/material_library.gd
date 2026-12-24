@@ -11,6 +11,9 @@ const SHADERS := {
 	"eyelash": preload("../shaders/eyelash.gdshader"),
 }
 const FRINGE := preload("../shaders/hair_fringe.gdshader")
+const BUILTIN_PRESETS := {
+	"countess_shogun": "res://addons/playforge_material_unreal/presets/countess_shogun_ue.json",
+}
 
 const CHANNEL_MAP := {
 	"M1.R": 0,
@@ -210,8 +213,15 @@ func _build_section(spec: Dictionary, base_dir: String, linear: bool) -> ShaderM
 	return material
 
 
+func load_preset(preset_id: String, texture_dir: String) -> bool:
+	if not BUILTIN_PRESETS.has(preset_id):
+		last_error = "Unknown preset: " + preset_id
+		return false
+	return load_from_manifest(str(BUILTIN_PRESETS[preset_id]), texture_dir)
+
+
 ## A failed reload leaves the previous complete set usable, including its caches.
-func load_from_manifest(path: String) -> bool:
+func load_from_manifest(path: String, texture_dir_override: String = "") -> bool:
 	last_error = ""
 	var read_path := path
 	if not FileAccess.file_exists(read_path) and path.begins_with("res://"):
@@ -227,6 +237,7 @@ func load_from_manifest(path: String) -> bool:
 	if not data is Dictionary or not data.get("materials") is Dictionary or data.materials.is_empty():
 		last_error = "Expected non-empty materials dictionary"
 		return false
+	var tex_base_dir := texture_dir_override if not texture_dir_override.is_empty() else path.get_base_dir()
 	var previous_textures := _textures
 	var previous_shared := _shared_textures
 	_textures = {}
@@ -235,7 +246,7 @@ func load_from_manifest(path: String) -> bool:
 	for section in data.materials:
 		var spec: Variant = data.materials[section]
 		if spec is Dictionary:
-			pending[section] = _build_section(spec, path.get_base_dir(), bool(data.get("linearColors", true)))
+			pending[section] = _build_section(spec, tex_base_dir, bool(data.get("linearColors", true)))
 		else:
 			last_error = "Invalid section"
 		if not pending.get(section):
