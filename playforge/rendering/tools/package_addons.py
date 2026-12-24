@@ -31,6 +31,7 @@ ADDONS = [
             "tests/unreal/studio_test.gd",
             "tests/unreal/manifest_test.gd",
             "tests/unreal/binder_test.gd",
+            "tests/unreal/tear_test.gd",
         ],
     ),
     ("studio", "playforge_material_studio", f"PlayForgeMaterial-Studio-{VERSION}.zip", ["tests/studio/test_studio_bridge.gd"]),
@@ -100,7 +101,7 @@ def _write_project(sandbox: Path, title: str, enabled_folders: list[str]) -> Non
     (sandbox / "project.godot").write_text(content, encoding="utf-8")
 
 
-def verify_package(godot: str, label: str, zip_path: Path, folders: list[str], test_scripts: list[str], glb_dir: str | None) -> bool:
+def verify_package(godot: str, label: str, zip_path: Path, folders: list[str], test_scripts: list[str], glb_dir: str | None, paragon_dir: str | None) -> bool:
     sandbox = RESULTS_DIR / label
     if sandbox.exists():
         shutil.rmtree(sandbox)
@@ -135,7 +136,7 @@ def verify_package(godot: str, label: str, zip_path: Path, folders: list[str], t
             return False
 
     scripts_to_run = list(test_scripts)
-    if glb_dir and "unreal" in label or (label == "suite" and glb_dir):
+    if glb_dir and ("unreal" in label or label == "suite"):
         if Path(glb_dir).is_dir():
             scripts_to_run.append("tests/unreal/glb_test.gd")
 
@@ -144,6 +145,8 @@ def verify_package(godot: str, label: str, zip_path: Path, folders: list[str], t
         cmd = [godot, "--headless", "--path", str(sandbox), "--log-file", str(tlog), "--script", f"res://{rel}"]
         if rel.endswith("glb_test.gd") and glb_dir:
             cmd.extend(["--", glb_dir])
+        elif rel.endswith("manifest_test.gd") and paragon_dir and Path(paragon_dir).is_dir():
+            cmd.extend(["--", paragon_dir])
         pt = subprocess.run(cmd, capture_output=True, text=True)
         tbad = _check_log(tlog, allow_known_glsl_import=False)
         if pt.returncode != 0 or tbad:
@@ -159,6 +162,7 @@ def main() -> int:
     parser.add_argument("--verify", action="store_true", help="Verify all 6 ZIPs in isolated blank Godot sandboxes.")
     parser.add_argument("--godot", default="godot", help="Path to Godot 4.7.2 console executable.")
     parser.add_argument("--glb-dir", default="", help="Optional folder containing eve.glb and tachy.glb for glb_test.gd.")
+    parser.add_argument("--paragon-dir", default="", help="Optional folder containing Paragon character texture folders for manifest_test.gd.")
     args = parser.parse_args()
 
     built: list[tuple[str, Path, list[str], list[str]]] = []
@@ -181,9 +185,10 @@ def main() -> int:
         return 0
 
     glb_dir = args.glb_dir.strip() or None
+    paragon_dir = args.paragon_dir.strip() or None
     ok = True
     for label, zpath, folders, tests in built:
-        if not verify_package(args.godot, label, zpath, folders, tests, glb_dir):
+        if not verify_package(args.godot, label, zpath, folders, tests, glb_dir, paragon_dir):
             ok = False
     if not ok:
         return 1

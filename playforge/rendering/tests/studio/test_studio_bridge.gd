@@ -57,6 +57,15 @@ void fragment() { ALBEDO = vec3(0.5); }
 			if not bridge.setup_unreal_studio(root, Camera3D.new()).is_empty():
 				_fail("Standalone bridge must return empty dict for missing Unreal studio")
 				return
+			if not bridge.setup_unreal_stage(root, Camera3D.new()).is_empty():
+				_fail("Standalone bridge must return empty dict for missing Unreal stage")
+				return
+			if bridge.apply_unreal_stage({}, "arena") != "":
+				_fail("Standalone bridge must return empty string for missing Unreal stage apply")
+				return
+			if bridge.create_unreal_turntable() != null:
+				_fail("Standalone bridge must return null for missing Unreal turntable")
+				return
 		if bridge.scan_and_bind_target() < 2:
 			_fail("Bridge must bind synthetic material and its next_pass")
 			return
@@ -107,6 +116,21 @@ void fragment() { ALBEDO = vec3(0.5); }
 	lab_mesh.mesh = PlaneMesh.new()
 	lab_mesh.material_override = lab_mat
 	root.add_child(lab_mesh)
+
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	var stage_rig := bridge.setup_unreal_stage(root, cam, false, "arena")
+	if stage_rig.is_empty() or stage_rig.get("current_bg") != "arena":
+		_fail("Full mode must dynamically setup UnrealStageBackground with arena preset")
+		return
+	if bridge.apply_unreal_stage(stage_rig, "ue4_studio") != "ue4_studio":
+		_fail("Full mode must switch UnrealStageBackground to ue4_studio")
+		return
+	var turntable := bridge.create_unreal_turntable(cam)
+	if turntable == null:
+		_fail("Full mode must dynamically instantiate UnrealStageTurntable")
+		return
+	root.add_child(turntable)
 
 	var unreal_lib = unreal_lib_script.new()
 	var unreal_mat := ShaderMaterial.new()

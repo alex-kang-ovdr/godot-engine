@@ -49,11 +49,11 @@ View 변경은 두 헤어 패스에 즉시 반영됩니다. 프로필, 경로, S
 }
 ```
 
-- 셰이더 키는 `layered_pbr`, `skin`, `eye`, `eyelash`, `hair`입니다. `textures`는 셰이더의 sampler 이름과 JSON 기준 상대 경로를 연결합니다. 예를 들어 `{"tex_alpha": "opacity.png"}`를 hair에 지정하면 R 채널의 컷오프 미만 영역을 두 번째 패스에서 처리합니다.
+- 셰이더 키는 `layered_pbr`, `layered_pbr_tear`, `skin`, `eye`, `eyelash`, `hair`입니다. `textures`는 셰이더의 sampler 이름과 JSON 기준 상대 경로를 연결합니다. 예를 들어 `{"tex_alpha": "opacity.png"}`를 hair에 지정하면 R 채널의 컷오프 미만 영역을 두 번째 패스에서 처리합니다.
 - 레이어 마스크는 M1·M2의 RGBA와 RGB의 RGB 채널을 지원합니다. `tex_pbr_mrsa`는 금속성, 거칠기, 반사 강도, AO 순이며 `tex_pbr_custom`은 Clear Coat 또는 Cloth용입니다. 원본 DirectX 노멀은 `ue_normal_flip_y`를 확인하세요. 공유 디테일 맵은 선택 사항이며 캐릭터 폴더와 나란히 있는 `_shared/`에서 찾습니다.
 - `params`의 숫자 3개 배열은 색상, 4개 배열은 Vector4입니다. 기본값은 선형 입력 색상입니다. sRGB 입력이면 `linearColors`를 false로 설정합니다.
 - `UnrealMaterialLibrary.new().load_from_manifest(path)`는 전체 로드가 성공해야 기존 세트를 교체합니다. 원본 렌더러가 직접 섹션을 구성하면 `get_material(section_name)`과 `set_debug_view_mode(mode)`를 사용합니다. 매니페스트에 명시한 이미지가 누락되면 `last_error`를 확인하세요.
-- 내보낼 때 JSON을 비리소스 포함 필터에 추가하고 동적으로 불러오는 이미지도 포함하세요. 외부 파일은 절대 경로나 `user://`에 둘 수 있습니다.
+- 내보낼 때 JSON을 비리소스 포함 필터에 추가하고 동적으로 불러오는 이미지도 포함하세요. 외부 파일은 절대 경로나 `user://`에 둘 수 있습니다. `res://` 매니페스트와 비임포트 PNG/JPG/WebP 텍스처는 Web `.pck` 호환을 위해 `FileAccess` 버퍼 디코딩을 우선 사용하며 필요 시 `globalize_path`로 폴백합니다.
 
 ## Eve와 Tachy
 
@@ -63,14 +63,19 @@ GLB의 Head, Skin, Eye, Suit, Metal, Lace와 헤어 아틀라스 이름에 맞�
 
 ## 조명과 검증
 
-`UnrealMaterialStudio.setup(root, camera)`로 조명과 환경을 만들고, `set_light_toggles(rig, key_on, sky_on)` 후 `apply_view_mode(rig, null, binder.view, preset, postprocess_enabled)`를 호출합니다. Lit·Albedo·Lighting·Detail은 순서대로 0~3입니다. 스튜디오 설정은 카메라 환경과 화각을 변경하므로 비교용 카메라를 권장합니다. 일반 재질로 유지되는 반투명 장식은 디버그 셰이더 전환 대상에서 제외됩니다.
+`UnrealMaterialStudio.setup(root, camera)`로 조명과 환경을 만들고(5개 프리셋: UE4 Studio, Dramatic Rim, Neutral Lab, UE Hero Select, Arena), `create_sky_material(preset, visible_cubemap, gain, gamma)`로 큐브맵 배경을 표시할 수 있습니다. `set_light_toggles(rig, key_on, sky_on)` 후 `apply_view_mode(rig, null, binder.view, preset, postprocess_enabled)`를 호출합니다. Lit·Albedo·Lighting·Detail은 순서대로 0~3입니다. 공용 스테이지 전환은 `UnrealStageBackground.setup(host, camera, for_standard_pbr, default_bg)` / `apply(rig, bg_id)`를 사용하고, 인터랙티브 턴테이블은 `UnrealStageTurntable`을 사용하세요.
 
-저장소의 `forge/Godot`에서 다음 검사를 실행할 수 있습니다. 마지막 두 검사는 사용 권한이 있는 로컬 입력이 필요합니다.
+## Cutting Lab 찢김/변형 셰이더
+
+`shaders/cutting/layered_pbr_tear.gdshader`(10-샘플러 WebGL2 안전 8레이어 PBR) 및 `shaders/cutting/suit_tear.gdshader`(glTF 메탈릭-러프니스 수트)는 `CUSTOM0`에 바인드 포즈 정점 좌표를 기록해 찢김·원형 구멍·눌림·당김·물기를 포즈와 무관하게 고정합니다. `UnrealTearMaterials`의 `convert_layered_pbr()`, `create_suit_tear()`, `bake_rest_positions_to_custom0()`, `reset_interactions()` 정적 메서드로 변환 및 초기화를 수행합니다.
+
+저장소의 `playforge/rendering`에서 다음 검사를 실행할 수 있습니다. 마지막 두 검사는 사용 권한이 있는 로컬 입력이 필요합니다.
 
 ```sh
 godot --headless --script res://tests/unreal/studio_test.gd
 godot --headless --script res://tests/unreal/manifest_test.gd
 godot --headless --script res://tests/unreal/binder_test.gd
+godot --headless --script res://tests/unreal/tear_test.gd
 godot --headless --script res://tests/unreal/manifest_test.gd -- <paragon_textures>
 godot --headless --script res://tests/unreal/glb_test.gd -- <eve.glb와_tachy.glb가_있는_폴더>
 ```

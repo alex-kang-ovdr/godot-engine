@@ -11,7 +11,7 @@
 
 - `PlayForgeMaterialRegistry`: `has_addon(key)`, `available_addons()`, `installed_keys()`, `load_script(key, rel_path)`
 - `PlayForgeMaterialBus`: 각 `Shader`가 실제로 선언한 uniform만 선별 갱신 (`next_pass` 체인 포함)
-- `PlayForgeMaterialStudioBridge`: `create_yebis_profile(preset)`, `setup_unreal_studio(root, camera)` 등 설치된 애드온만 동적 호출
+- `PlayForgeMaterialStudioBridge`: `create_yebis_profile(preset)`, `setup_unreal_studio(root, camera)`, `setup_unreal_stage(host, camera, for_standard_pbr, default_bg)`, `apply_unreal_stage(rig, bg_id)`, `create_unreal_turntable(camera)` 등 설치된 애드온만 동적 호출
 
 ## 검증
 

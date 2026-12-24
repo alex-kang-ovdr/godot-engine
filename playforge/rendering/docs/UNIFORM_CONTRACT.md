@@ -10,7 +10,7 @@
 | `addons/playforge_material_yebis` | 광학 후처리(Glare, Bokeh DoF, Motion Blur, LUT Baker, GLES3 폴백) | 없음 | `YebisProfile`, `YebisCompositorEffect`, `YebisCompatOverlay`, `YebisColorLutBaker`, `YebisVolume3D` |
 | `addons/playforge_material_npr` | 툰/수동 조명, 역외피 외곽선, 망점/해칭, 카툰 수면, 선택 마스크, LUT 로더 | 없음 | `PlayForgeMaterialNpr`, `PlayForgeNprLocalLuts` |
 | `addons/playforge_material_fortlab` | 캐릭터 아키타입·마스터 셰이더 27종 + PoC 3종(`skin_sss`, `derez_holo`, `superlevel_fx`), Bus, 마네킹 | 없음 | `PlayForgeMaterialFortLab` |
-| `addons/playforge_material_unreal` | Paragon 매니페스트·Eve/Tachy GLB 재질 매핑, 바인더, 스튜디오 조명/비교 모드 | 없음 | `UnrealMaterialBinder`, `UnrealMaterialLibrary`, `UnrealBladeMaterials`, `UnrealMaterialStudio` |
+| `addons/playforge_material_unreal` | Paragon 매니페스트·Eve/Tachy GLB 재질 매핑, Web `.pck` 로더, 바인더, 스튜디오/아레나 스테이지, 턴테이블, Cutting Lab 찢김 셰이더 | 없음 | `UnrealMaterialBinder`, `UnrealMaterialLibrary`, `UnrealBladeMaterials`, `UnrealMaterialStudio`, `UnrealStageBackground`, `UnrealStageTurntable`, `UnrealTearMaterials` |
 | `addons/playforge_material_studio` *(선택)* | 설치된 애드온만 `ResourceLoader.exists()`로 동적 감지해 통합 제어하는 브리지 | 없음 (soft-discovery) | `PlayForgeMaterialStudioBridge`, `PlayForgeMaterialRegistry`, `PlayForgeMaterialBus` |
 
 ## 2. 표준 Uniform 연동 규약
@@ -41,3 +41,12 @@
 python playforge/rendering/tools/sync_shared_inc.py --check --strict
 python playforge/rendering/tools/sync_shared_inc.py --sync
 ```
+
+## 5. Cutting Lab 찢김/변형 셰이더 계약 (`playforge_material_unreal`)
+
+`layered_pbr_tear.gdshader` 및 `suit_tear.gdshader`는 `CUSTOM0` (`ARRAY_CUSTOM_RGB_FLOAT`)에 저장된 바인드 포즈 좌표를 기준으로 다음 공통 인터랙션 uniform 계약을 사용합니다.
+
+- 찢김/구멍: `cut_count` (`int`), `closure[8]` (`float`), `bounds[8]` (`vec4`), `paths[72]` (`vec4`, 컷당 9샘플), `torso_frame` (`mat3`)
+- 물 분사: `wet_count` (`int`), `wet_spots[16]` (`vec4`), `wet_time` (`float`)
+- 눌림/당김: `press_center` / `press_offset` (`vec3`), `pull_active` (`bool`), `pull_center` (`vec3`), `pull_radius` / `pull_limit` (`float`), `pull_offsets[9]` (`vec3`)
+- 내부 피부 노출(선택): `skin_diffuse`, `skin_normal`, `skin_patch` (`vec4`), `has_skin` (`bool`)

@@ -69,3 +69,27 @@ func setup_unreal_studio(root: Node3D, camera: Camera3D) -> Dictionary:
 	if script == null or not script.has_method("setup"):
 		return {}
 	return script.call("setup", root, camera) as Dictionary
+
+
+func setup_unreal_stage(host: Node3D, camera: Camera3D, for_standard_pbr := false, default_bg := "arena") -> Dictionary:
+	var script := Registry.load_script("unreal", "runtime/stage_background.gd")
+	if script == null or not script.has_method("setup"):
+		return {}
+	return script.call("setup", host, camera, for_standard_pbr, default_bg) as Dictionary
+
+
+func apply_unreal_stage(rig: Dictionary, bg_id: String) -> String:
+	var script := Registry.load_script("unreal", "runtime/stage_background.gd")
+	if script == null or not script.has_method("apply"):
+		return ""
+	return str(script.call("apply", rig, bg_id))
+
+
+func create_unreal_turntable(camera: Camera3D = null) -> Node3D:
+	var script := Registry.load_script("unreal", "runtime/stage_turntable.gd")
+	if script == null:
+		return null
+	var turntable := script.new() as Node3D
+	if turntable != null and camera != null:
+		turntable.set("camera", camera)
+	return turntable
