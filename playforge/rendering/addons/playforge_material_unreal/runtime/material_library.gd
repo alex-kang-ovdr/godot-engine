@@ -71,6 +71,29 @@ func set_debug_view_mode(mode: int) -> void:
 			material.next_pass.set_shader_parameter("debug_view_mode", mode)
 
 
+func _load_image(path: String) -> Image:
+	if FileAccess.file_exists(path):
+		var bytes := FileAccess.get_file_as_bytes(path)
+		if not bytes.is_empty():
+			var ext := path.get_extension().to_lower()
+			var image := Image.new()
+			var err := FAILED
+			if ext == "png":
+				err = image.load_png_from_buffer(bytes)
+			elif ext == "jpg" or ext == "jpeg":
+				err = image.load_jpg_from_buffer(bytes)
+			elif ext == "webp":
+				err = image.load_webp_from_buffer(bytes)
+			if err == OK and not image.is_empty():
+				return image
+	var abs_path := ProjectSettings.globalize_path(path) if path.begins_with("res://") else path
+	if FileAccess.file_exists(abs_path):
+		var fallback := Image.load_from_file(abs_path)
+		if fallback and not fallback.is_empty():
+			return fallback
+	return null
+
+
 func _texture(path: String, shared: bool) -> Texture2D:
 	var cache := _shared_textures if shared else _textures
 	if cache.has(path):
@@ -78,8 +101,8 @@ func _texture(path: String, shared: bool) -> Texture2D:
 	var texture: Texture2D
 	if path.begins_with("res://") and ResourceLoader.exists(path, "Texture2D"):
 		texture = load(path) as Texture2D
-	elif FileAccess.file_exists(path):
-		var image := Image.load_from_file(path)
+	else:
+		var image := _load_image(path)
 		if image and not image.is_empty():
 			if not image.is_compressed() and not image.has_mipmaps():
 				image.generate_mipmaps()
@@ -183,11 +206,14 @@ func _build_section(spec: Dictionary, base_dir: String, linear: bool) -> ShaderM
 ## A failed reload leaves the previous complete set usable, including its caches.
 func load_from_manifest(path: String) -> bool:
 	last_error = ""
-	if not FileAccess.file_exists(path):
-		last_error = "Missing manifest: " + path
+	var read_path := path
+	if not FileAccess.file_exists(read_path) and path.begins_with("res://"):
+		read_path = ProjectSettings.globalize_path(path)
+	if not FileAccess.file_exists(read_path):
+		last_error = "Missing manifest: " + read_path
 		return false
 	var parser := JSON.new()
-	if parser.parse(FileAccess.get_file_as_string(path)) != OK:
+	if parser.parse(FileAccess.get_file_as_string(read_path)) != OK:
 		last_error = "Invalid JSON at line %d: %s" % [parser.get_error_line(), parser.get_error_message()]
 		return false
 	var data: Variant = parser.data
