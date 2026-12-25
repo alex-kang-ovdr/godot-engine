@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "ezcloth_init"
+compatibility_minimum = "4.5"
+reloadable = false
+
+[libraries]
+windows.x86_64 = "res://addons/playforge_material_mmd/bin/ezcloth.dll"
+web.wasm32 = "res://addons/playforge_material_mmd/bin/ezcloth.wasm"

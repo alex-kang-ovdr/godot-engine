@@ -49,6 +49,7 @@ export function createCompareServer({
   assetsRoot = process.env.MMD_ASSETS_ROOT || 'D:\\Github\\output\\godot-material-mmd',
   capturesDir = path.join(assetsRoot, 'captures'),
   frontendDir = FRONTEND_DIR,
+  webAssetAllowlist = null,
   godotPort = 18521,
   blenderPort = 18522,
 } = {}) {
@@ -200,6 +201,10 @@ export function createCompareServer({
 
     if (pathname.startsWith('/api/web-assets/')) {
       const sub = pathname.slice('/api/web-assets/'.length);
+      if (webAssetAllowlist && !webAssetAllowlist.has(sub)) {
+        sendBytes(404, 'text/plain; charset=utf-8', Buffer.from('Not Found'));
+        return;
+      }
       const target = resolveSafeSubpath(assetsRoot, sub);
       if (!target) {
         sendBytes(404, 'text/plain; charset=utf-8', Buffer.from('Not Found'));
