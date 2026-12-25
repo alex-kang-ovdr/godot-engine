@@ -9,7 +9,7 @@ const BONES_PER_ISLAND := LEVELS_PER_ISLAND * COLS_PER_ISLAND
 const PATCH_SIZE := 10
 # M16's free rows allow 85 cm. Blend the intermediate waistband row
 # with its original body weights once, before keeping the four strongest slots.
-const FULL_WAIST_TRAVEL_CM := 85.0
+const FULL_WAIST_TRAVEL_CM := 50.0
 
 var _base := 0
 var _component := PackedInt32Array()
