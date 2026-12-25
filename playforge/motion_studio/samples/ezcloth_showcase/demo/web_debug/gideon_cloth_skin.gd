@@ -1,17 +1,12 @@
-extends RefCounted
+extends "patch_binding.gd"
 
 # Island-isolated 2-column hierarchical bone rig for Gideon's split front/back
 # loincloth (M03_LegsCloth_skin03). Zero cross-island parent or skin links.
 const PATCH_SIZE := 10
 
-var rest := PackedVector3Array()
-var parents := PackedInt32Array()
-var indices := PackedInt32Array()
-var weights := PackedFloat32Array()
 var island_count := 0
 var _base := 0
 var _component := PackedInt32Array()
-var _patches: Array[Dictionary] = []
 var _island_meta: Array[Dictionary] = []
 
 func build(actor: RefCounted, base: int) -> bool:
@@ -26,13 +21,14 @@ func build(actor: RefCounted, base: int) -> bool:
 		return false
 	if sources.size() != vertices.size() * 3 or bary.size() != vertices.size() * 4:
 		return false
+	if not _begin_patch_layout(points.size()):
+		return false
 
 	_base = base
 	rest.clear()
 	parents.clear()
 	indices.clear()
 	weights.clear()
-	_patches.clear()
 	_island_meta.clear()
 
 	# Union-Find SimMesh islands.
@@ -133,7 +129,7 @@ func build(actor: RefCounted, base: int) -> bool:
 				for vi in patch_ids:
 					heights.append(points[vi].y - y)
 				var patch := {"ids": patch_ids, "triangles": patch_tris, "heights": heights}
-				var frame := _frame(patch, points, Vector3.BACK if avg_z >= 0.0 else Vector3.FORWARD)
+				var frame := _patch_frame(patch, points, Basis(Vector3.RIGHT, Vector3.UP, Vector3.BACK if avg_z >= 0.0 else Vector3.FORWARD))
 				if not frame.is_finite():
 					return false
 				patch.normal = frame.basis.z
@@ -217,14 +213,7 @@ func build(actor: RefCounted, base: int) -> bool:
 		for k in 4:
 			indices.append(int(ids[k]) if k < keep else 0)
 			weights.append(float(mix[ids[k]]) / wsum if k < keep else 0.0)
-	return true
-
-func append_pose(palette: Array[Transform3D], points: PackedVector3Array) -> void:
-	if points.size() != _component.size():
-		return
-	for patch in _patches:
-		var frame := _frame(patch, points, patch.normal)
-		palette.append(frame * patch.inverse)
+	return _finish_patch_layout()
 
 static func _uf_find(p: PackedInt32Array, x: int) -> int:
 	while p[x] != x:
@@ -237,31 +226,3 @@ static func _uf_union(p: PackedInt32Array, a: int, b: int) -> void:
 	var rb := _uf_find(p, b)
 	if ra != rb:
 		p[rb] = ra
-
-static func _frame(patch: Dictionary, points: PackedVector3Array, fallback_normal: Vector3) -> Transform3D:
-	var origin := Vector3.ZERO
-	var ids: PackedInt32Array = patch.ids
-	for id in ids:
-		origin += points[id]
-	origin /= ids.size()
-	var normal := Vector3.ZERO
-	var tris: PackedInt32Array = patch.triangles
-	for k in range(0, tris.size(), 3):
-		var a: Vector3 = points[tris[k]]
-		var b: Vector3 = points[tris[k + 1]]
-		var c: Vector3 = points[tris[k + 2]]
-		normal += (b - a).cross(c - a)
-	if normal.length_squared() < 1e-12:
-		normal = fallback_normal
-	else:
-		normal = normal.normalized()
-	var tangent := Vector3.ZERO
-	for k in ids.size():
-		tangent += (points[ids[k]] - origin) * patch.heights[k]
-	tangent = tangent.slide(normal)
-	if tangent.length_squared() < 1e-8:
-		tangent = (Vector3.RIGHT if absf(normal.x) < 0.9 else Vector3.UP).slide(normal)
-	tangent = tangent.normalized()
-	var lateral := tangent.cross(normal).normalized()
-	normal = lateral.cross(tangent).normalized()
-	return Transform3D(Basis(lateral, tangent, normal), origin)

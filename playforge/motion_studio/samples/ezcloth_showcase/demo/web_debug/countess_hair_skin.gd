@@ -1,4 +1,4 @@
-extends RefCounted
+extends "patch_binding.gd"
 
 # Azimuthal 6-sector x 4-level hair rig for Countess (Default) M09_Hair +
 # coherent card-component skinning (zero through-skull jumps, zero pin drift)
@@ -11,15 +11,9 @@ const PATCH_SIZE := 10
 # through the transition to the first loose row when building the palette.
 const FULL_HAIR_TRAVEL_CM := 12.0
 
-var rest := PackedVector3Array()
-var parents := PackedInt32Array()
-var indices := PackedInt32Array()
-var weights := PackedFloat32Array()
 var _base := 0
 var _center := Vector3.ZERO
-var _patches: Array[Dictionary] = []
 var _sector_levels: Array[PackedFloat32Array] = []
-var _sim_count := 0
 var _min_y_all := 1.52
 var _max_y_all := 1.79
 
@@ -35,14 +29,14 @@ func build(actor: RefCounted, base: int) -> bool:
 		return false
 	if sources.size() != vertices.size() * 3 or bary.size() != vertices.size() * 4:
 		return false
+	if not _begin_patch_layout(points.size()):
+		return false
 
 	_base = base
-	_sim_count = points.size()
 	rest.clear()
 	parents.clear()
 	indices.clear()
 	weights.clear()
-	_patches.clear()
 	_sector_levels.clear()
 
 	# Center on skull interior XZ so azimuthal sectors wrap outside the skull.
@@ -120,7 +114,7 @@ func build(actor: RefCounted, base: int) -> bool:
 				heights.append(points[vi].y - y)
 			var out_n := Vector3(dir_c.x, 0.0, dir_c.y).normalized()
 			var patch := {"ids": patch_ids, "triangles": patch_tris, "heights": heights}
-			var frame := _frame(patch, points, out_n)
+			var frame := _patch_frame(patch, points, Basis(Vector3.RIGHT, Vector3.UP, out_n))
 			if not frame.is_finite():
 				return false
 			patch.normal = frame.basis.z
@@ -196,7 +190,7 @@ func build(actor: RefCounted, base: int) -> bool:
 		for k in 4:
 			indices.append(int(ids[k]) if k < keep else 0)
 			weights.append(float(mix[ids[k]]) / wsum if k < keep else 0.0)
-	return true
+	return _finish_patch_layout()
 
 func bind_under_hair(data: Dictionary) -> void:
 	# Bind M14_Hair_under_back & M15_Hair_under_sides coherently while preserving all 4 original slots.
@@ -248,13 +242,6 @@ func bind_under_hair(data: Dictionary) -> void:
 		section.bones = out_b
 		section.weights = out_w
 
-func append_pose(palette: Array[Transform3D], points: PackedVector3Array) -> void:
-	if points.size() != _sim_count:
-		return
-	for patch in _patches:
-		var frame := _frame(patch, points, patch.normal)
-		palette.append(frame * patch.inverse)
-
 func _card_angles(verts: PackedVector3Array, idxs: PackedInt32Array) -> PackedFloat32Array:
 	var n := verts.size()
 	var p := PackedInt32Array()
@@ -290,31 +277,3 @@ static func _uf_find(p: PackedInt32Array, x: int) -> int:
 		p[x] = p[p[x]]
 		x = p[x]
 	return x
-
-static func _frame(patch: Dictionary, points: PackedVector3Array, fallback_normal: Vector3) -> Transform3D:
-	var origin := Vector3.ZERO
-	var ids: PackedInt32Array = patch.ids
-	for id in ids:
-		origin += points[id]
-	origin /= ids.size()
-	var normal := Vector3.ZERO
-	var tris: PackedInt32Array = patch.triangles
-	for k in range(0, tris.size(), 3):
-		var a: Vector3 = points[tris[k]]
-		var b: Vector3 = points[tris[k + 1]]
-		var c: Vector3 = points[tris[k + 2]]
-		normal += (b - a).cross(c - a)
-	if normal.length_squared() < 1e-12:
-		normal = fallback_normal
-	else:
-		normal = normal.normalized()
-	var tangent := Vector3.ZERO
-	for k in ids.size():
-		tangent += (points[ids[k]] - origin) * patch.heights[k]
-	tangent = tangent.slide(normal)
-	if tangent.length_squared() < 1e-8:
-		tangent = (Vector3.RIGHT if absf(normal.x) < 0.9 else Vector3.UP).slide(normal)
-	tangent = tangent.normalized()
-	var lateral := tangent.cross(normal).normalized()
-	normal = lateral.cross(tangent).normalized()
-	return Transform3D(Basis(lateral, tangent, normal), origin)

@@ -490,9 +490,9 @@ func configure(id: String, folder: String) -> bool:
 			if part.has("cloth_rig"):
 				has_cloth_rig = true
 				break
-		if has_cloth_rig:
+		if has_cloth_rig or id.begins_with("ten_"):
 			var ts := TenSkin.new()
-			if ts.build(ten):
+			if ts.build(ten, not has_cloth_rig):
 				ten_skin = ts
 				bone_count = ts.total_bones
 				for ti in mini(ten_parts.size(), ts.per_part_counts.size()):
@@ -3041,6 +3041,9 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 	var sxf_inv := sxf.affine_inverse() if use_stage else Transform3D.IDENTITY
 	var cloth := []
 	var part_sim_pts: Array = []
+	var particle_targets := []
+	var deferred := {}
+	var defer_surface := bone_mode and ten_skin != null and bone_count > 0
 	var part_leg_shapes: Array = []
 	var part_enabled: Array[bool] = []
 	var sim := PackedVector3Array()
@@ -3053,10 +3056,13 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 	for i in ten.parts.size():
 		var part: Dictionary = ten.parts[i]
 		var tp: Dictionary = ten_parts[i]
-		var targets := Binding.skin(part.vertices, part.joints, part.weights, skin)
-		if targets.is_empty():
-			return {}
+		var targets := PackedVector3Array()
+		if not (defer_surface and part.has("proxy")):
+			targets = Binding.skin(part.vertices, part.joints, part.weights, skin)
+			if targets.is_empty():
+				return {}
 		part.targets = targets
+		particle_targets.append(targets)
 		var shapes := Binding.colliders(part.settings if part.has("settings") else part.cloth.settings, world)
 		if not is_equal_approx(radius_scale, 1.0):
 			for sh in shapes:
@@ -3132,6 +3138,7 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 				var goals: PackedVector3Array = part.cloth.solver.skin_proxy(p_mesh.vertices, p_mesh.joints, p_mesh.weights, skin)
 				if goals.is_empty():
 					return {}
+				particle_targets[i] = goals
 				var goals_w := sxf * goals if use_stage else goals
 				var targets_w := sxf * targets if use_stage else targets
 				if part_on:
@@ -3190,40 +3197,19 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 								gp_chg = true
 						if gp_chg:
 							part.cloth.points = gp_pts
-					var tr_pts: PackedVector3Array = part.cloth.solver.transfer(targets_w)
-					if proj_changed and not tr_pts.is_empty():
-						var p_ids: PackedInt32Array = p_mesh.ids
-						var p_inf: PackedFloat32Array = p_mesh.influence
-						var p_trav: PackedFloat32Array = p_mesh.travel
-						var n_disp := tr_pts.size()
-						@warning_ignore("integer_division")
-						var stride := p_ids.size() / maxi(1, n_disp)
-						if stride > 0 and p_ids.size() == n_disp * stride and p_inf.size() == p_ids.size():
-							var n_pd := proj_delta.size()
-							for di in n_disp:
-								if di < p_trav.size() and p_trav[di] <= 0.0:
-									continue
-								var d_acc := Vector3.ZERO
-								var base_k := di * stride
-								for kk in stride:
-									var pid := p_ids[base_k + kk]
-									var pw := p_inf[base_k + kk]
-									if pw > 0.0 and pid >= 0 and pid < n_pd:
-										d_acc += proj_delta[pid] * pw
-								if d_acc.length_squared() > 1e-12:
-									tr_pts[di] += d_acc
-					if ground_plane_enabled and not tr_pts.is_empty():
-						var tr_trav: PackedFloat32Array = p_mesh.travel
-						for di in mini(tr_pts.size(), tr_trav.size()):
-							if tr_trav[di] > 0.0 and tr_pts[di].y < y_min_w:
-								tr_pts[di].y = y_min_w
-					part.points = sxf_inv * tr_pts if use_stage else tr_pts
-					if part.points.size() != targets.size():
-						return {}
+					if defer_surface:
+						deferred[i] = [proj_delta, y_min_w]
+					else:
+						part.points = _proxy_surface(part, targets_w, proj_delta, y_min_w, ground_plane_enabled, sxf_inv, use_stage)
+						if part.points.size() != targets.size():
+							return {}
 				else:
+					if defer_surface:
+						deferred[i] = []
 					part.points = targets
 					part.cloth.points = goals_w
-				sim.append_array(sxf_inv * part.cloth.points if use_stage else part.cloth.points)
+				part_sim_pts.append(sxf_inv * part.cloth.points if use_stage else part.cloth.points)
+				sim.append_array(part_sim_pts[-1])
 				ten_sim_alpha.append_array(p_mesh.alpha)
 				var dt_p: PackedFloat32Array = tp.depth_t
 				ten_sim_depth_t.append_array(dt_p)
@@ -3256,20 +3242,65 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 				ten_sim_depth_t.append_array(dt_m)
 				for _di in dt_m.size():
 					ten_sim_part_idx.append(i)
-		if part.has("proxy") and part.has("cloth"):
-			part_sim_pts.append(sxf_inv * part.cloth.points if use_stage else part.cloth.points)
-		elif part.has("ribbons"):
-			part_sim_pts.append(PackedVector3Array())
-		else:
-			part_sim_pts.append(part.points)
+		if not part.has("proxy"):
+			part_sim_pts.append(PackedVector3Array() if part.has("ribbons") else part.points)
 		part_enabled.append(part_on)
 		part_leg_shapes.append(shapes.slice(1) if (character_id.begins_with("toon_") and part.kind == "skirt" and shapes.size() > 1) else [])
 		cloth.append(part.points)
 	var us := 0.0 if do_reset else float(Time.get_ticks_usec() - t0)
 	ten.previous = index
-	var sample := {"skin": skin, "body_skin": skin.duplicate(), "cloth": cloth, "surface_cloth": cloth.duplicate(), "sim": sim, "part_sim": part_sim_pts, "part_leg_shapes": part_leg_shapes, "part_enabled": part_enabled, "us": us}
+	var sample := {"skin": skin, "body_skin": skin.duplicate(), "cloth": cloth, "surface_cloth": cloth.duplicate(), "sim": sim, "part_sim": part_sim_pts, "particle_targets": particle_targets, "part_leg_shapes": part_leg_shapes, "part_enabled": part_enabled, "us": us}
+	if not deferred.is_empty():
+		sample.deferred = deferred
+		sample.stage = sxf if use_stage else Transform3D.IDENTITY
+		sample.use_ground = ground_plane_enabled
 	map_sample(sample)
 	return sample
+
+static func _proxy_surface(part: Dictionary, targets_w: PackedVector3Array, proj_delta: PackedVector3Array,
+		y_min_w: float, use_ground: bool, sxf_inv: Transform3D, use_stage: bool) -> PackedVector3Array:
+	var p_mesh: Dictionary = part.proxy
+	var tr_pts: PackedVector3Array = part.cloth.solver.transfer(targets_w)
+	if not proj_delta.is_empty() and not tr_pts.is_empty():
+		var p_ids: PackedInt32Array = p_mesh.ids
+		var p_inf: PackedFloat32Array = p_mesh.influence
+		var p_trav: PackedFloat32Array = p_mesh.travel
+		var n_disp := tr_pts.size()
+		@warning_ignore("integer_division")
+		var stride := p_ids.size() / maxi(1, n_disp)
+		if stride > 0 and p_ids.size() == n_disp * stride and p_inf.size() == p_ids.size():
+			var n_pd := proj_delta.size()
+			for di in n_disp:
+				if di < p_trav.size() and p_trav[di] <= 0.0:
+					continue
+				var d_acc := Vector3.ZERO
+				var base_k := di * stride
+				for kk in stride:
+					var pid := p_ids[base_k + kk]
+					var pw := p_inf[base_k + kk]
+					if pw > 0.0 and pid >= 0 and pid < n_pd:
+						d_acc += proj_delta[pid] * pw
+				if d_acc.length_squared() > 1e-12:
+					tr_pts[di] += d_acc
+	if use_ground and not tr_pts.is_empty():
+		var tr_trav: PackedFloat32Array = p_mesh.travel
+		for di in mini(tr_pts.size(), tr_trav.size()):
+			if tr_trav[di] > 0.0 and tr_pts[di].y < y_min_w:
+				tr_pts[di].y = y_min_w
+	return sxf_inv * tr_pts if use_stage else tr_pts
+
+# Only the current live sample can switch back to surface without advancing.
+func _restore_surface(sample: Dictionary) -> void:
+	var stage: Transform3D = sample.stage
+	var moved := stage != Transform3D.IDENTITY
+	for i in sample.deferred:
+		var part: Dictionary = model.parts[i]
+		var t := Binding.skin(part.vertices, part.joints, part.weights, sample.body_skin)
+		var args: Array = sample.deferred[i]
+		if not args.is_empty():
+			t = _proxy_surface(part, stage * t if moved else t, args[0], args[1], sample.use_ground, stage.affine_inverse(), moved)
+		sample.surface_cloth[i] = t
+	sample.erase("deferred")
 
 func _skin_only_frame(clip: int, frame: int) -> Dictionary:
 	var actor := model as Paragon
@@ -3305,11 +3336,13 @@ func map_sample(sample: Dictionary) -> void:
 			var lims: Array[float] = []
 			for tp in ten_parts:
 				lims.append(float(tp.get("limit_angle", 180.0)))
-			sample.skin = ten_skin.solve_palette(sample.body_skin, sample.part_sim, sample.part_enabled, lims, sample.get("part_leg_shapes", []), 0.014, get_ground_plane_local_y())
+			sample.skin = ten_skin.solve_palette(sample.body_skin, sample.part_sim, sample.part_enabled, lims, sample.get("part_leg_shapes", []), 0.014, get_ground_plane_local_y(), sample.get("particle_targets", []))
 			sample.cloth = []
 		else:
 			if sample.has("body_skin"):
 				sample.skin = (sample.body_skin as Array).duplicate()
+			if sample.has("deferred"):
+				_restore_surface(sample)
 			if sample.has("surface_cloth"):
 				sample.cloth = (sample.surface_cloth as Array).duplicate()
 		sample.map_us = Time.get_ticks_usec() - t_start

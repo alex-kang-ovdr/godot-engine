@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>Godot Motion Studio · EzCloth Debug Workbench</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%2356efda'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="replay/tuning.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-studio data-paragon="0">
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-row topbar-primary">
+        <div class="brand">
+          <span class="dot"></span>
+          <h1>GODOT <span>MOTION STUDIO</span></h1>
+          <span id="status-badge" class="badge">LOADING</span>
+          <span id="fps-badge" class="badge metric">-- FPS</span>
+        </div>
+        <div class="top-selects">
+          <select id="character-select" class="top-select" aria-label="캐릭터 선택"></select>
+          <select id="bg-select" class="top-select" aria-label="배경 선택"></select>
+        </div>
+      </div>
+      <div class="topbar-row top-controls">
+        <button id="btn-pc-stream" class="btn-toggle-on is-off" type="button" title="PC GPU 렌더링 영상 스트리밍 ON/OFF (모바일 고속 로딩)">PC 영상 OFF</button>
+        <button id="btn-translucency" class="btn-toggle-on" type="button" title="헤어·속눈썹 반투명 ON/OFF">반투명 ON</button>
+        <div class="seg tuning-io" aria-label="Tuning State">
+          <button id="btn-tuning-save" type="button" title="현재 튜닝 상태 저장 (서버 + 브라우저)">저장</button>
+          <button id="btn-tuning-load" type="button" title="저장된 튜닝 상태 불러오기">로드</button>
+          <button id="btn-tuning-reset" type="button" title="튜닝 상태를 기본값으로 초기화">리셋</button>
+        </div>
+        <button id="top-play-btn" class="btn-accent" title="Play / Pause">⏸</button>
+        <select id="top-speed" aria-label="Playback Speed">
+          <option value="0.1">0.1×</option>
+          <option value="0.25">0.25×</option>
+          <option value="0.5">0.5×</option>
+          <option value="1" selected>1.0×</option>
+          <option value="1.5">1.5×</option>
+        </select>
+        <button id="btn-jump" class="btn-jump" type="button" title="모션 없이 위치만 점프">Jump ↑</button>
+      </div>
+    </header>
+
+    <div class="stage-bar">
+      <div id="physics-toolbar" aria-label="물리 및 표시"></div>
+    </div>
+
+    <section class="viewer-shell">
+      <iframe id="godot-frame" data-src="/godot/index.html" allow="autoplay; fullscreen" title="Godot 4.7.2 WebGL2 Character Viewer"></iframe>
+      <iframe id="paragon-frame" data-engine="/engine/index.html?live=1" hidden allow="fullscreen" title="Godot Paragon EzCloth"></iframe>
+      <div id="pc-stream-stage" class="pc-stream-stage" hidden>
+        <img id="pc-stream-img" alt="PC GPU Stream" draggable="false">
+        <div id="pc-stream-touch" class="pc-stream-touch" aria-label="PC 스트림 뷰포트 조작"></div>
+      </div>
+      <div id="loading-overlay" class="loading-overlay">
+        <div class="spinner"></div>
+        <div id="loading-text">Initializing Godot 4.7.2 WebGL2 Runtime...</div>
+      </div>
+      <div class="viewer-overlay-tl" id="hud-chip">EVE · Idle · 0.00s</div>
+      <div class="viewer-overlay-tr" id="collider-legend" hidden></div>
+      <div class="viewer-overlay-bl" aria-label="Zoom Controls">
+        <button id="btn-zoom-out" class="zoom-btn" type="button" title="Zoom Out">−</button>
+        <span id="zoom-readout" class="mono">4.3m</span>
+        <button id="btn-zoom-in" class="zoom-btn" type="button" title="Zoom In">+</button>
+      </div>
+      <div class="viewer-overlay-br">Drag Orbit · Drag Turntable · Pinch/Wheel Zoom</div>
+    </section>
+
+    <div id="layout-resizer" class="layout-resizer" role="separator" aria-orientation="horizontal" aria-label="뷰포트·하단 UI 높이 조절" tabindex="0" title="드래그해 뷰포트/하단 UI 비중 조절 (더블클릭: 기본 비율)"></div>
+
+    <section class="workbench">
+      <nav class="tabbar" id="tabbar">
+        <button data-tab="motion" class="active">모션 선택</button>
+        <button data-tab="cloth">클로스 튜닝</button>
+        <button data-tab="hair">헤어 튜닝</button>
+        <button data-tab="wind">바람 조절</button>
+        <button data-tab="cheat">치트 · 디버그</button>
+        <button data-tab="profiler">프로파일러</button>
+      </nav>
+
+      <div class="tab-body">
+        <!-- 1. Motion Selector -->
+        <div class="pane active" id="pane-motion">
+          <div class="playback-bar">
+            <button id="btn-prev-frame" class="btn">−1f</button>
+            <button id="btn-play" class="btn-accent">Pause</button>
+            <button id="btn-next-frame" class="btn">+1f</button>
+            <input id="seek-slider" type="range" min="0" max="1" step="0.001" value="0">
+            <span id="time-readout" class="mono">0.00 / 0.00s</span>
+            <label class="chip-toggle"><input id="chk-loop" type="checkbox" checked>Loop</label>
+            <label class="chip-toggle"><input id="chk-autocycle" type="checkbox">Auto Cycle</label>
+          </div>
+          <div class="motion-toolbar">
+            <div class="seg" id="cat-filters">
+              <button data-cat="ALL" class="active">All</button>
+              <button data-cat="Idle">Idle</button>
+              <button data-cat="Move">Move</button>
+              <button data-cat="Step/Evade">Step</button>
+              <button data-cat="Attack">Attack</button>
+              <button data-cat="Guard/Parry">Guard/Parry</button>
+              <button data-cat="Hit/KO">Hit/KO</button>
+            </div>
+            <input id="clip-search" type="search" placeholder="Search 41 clips...">
+          </div>
+          <div id="clip-grid" class="clip-grid"></div>
+        </div>
+
+        <!-- 2. EzCloth & Hair Translucency Tuning -->
+        <div class="pane" id="pane-cloth">
+          <div class="toolbar-row">
+            <div id="armor-segments" class="seg" hidden>
+              <button data-segments="2">갑옷 2단</button><button data-segments="4" class="active">갑옷 4단</button>
+            </div>
+            <div class="seg" id="cloth-presets">
+              <button data-preset="Paragon Optimal">Paragon Optimal</button>
+              <button data-preset="Natural">Natural</button>
+              <button data-preset="Silky">Silky</button>
+              <button data-preset="Free Flow">Free Flow</button>
+              <button data-preset="Stiff">Stiff</button>
+              <button data-preset="Wind Test">Wind Test</button>
+              <button data-preset="Zero-G">Zero-G</button>
+            </div>
+            <label class="chip-toggle"><input id="chk-ez-enabled" type="checkbox" checked>EzCloth</label>
+            <label class="chip-toggle"><input id="chk-opaque-cmp" type="checkbox">반투명 OFF</label>
+            <button id="btn-reset-cloth" class="btn">Reset Cloth</button>
+            <button id="btn-cloth-save" class="btn-accent" type="button" title="튜닝 상태 저장">저장</button>
+            <button id="btn-cloth-load" class="btn" type="button" title="저장된 튜닝 상태 로드">로드</button>
+            <button id="btn-cloth-reset-all" class="btn-danger" type="button" title="모든 튜닝 기본값 리셋">튜닝 리셋</button>
+            <span id="tuning-status" class="tuning-status mono">기본값</span>
+          </div>
+          <div class="toolbar-row part-bar">
+            <span class="part-lbl">부위 선택</span>
+            <div class="seg part-seg" id="cloth-part" aria-label="Cloth Part"></div>
+            <span id="part-badge" class="part-badge mono">전체</span>
+            <label class="chip-toggle"><input id="chk-part-enabled" type="checkbox" checked>부위 활성</label>
+            <button id="btn-reset-part" class="btn small-btn" type="button" title="선택 부위 파라미터·그래프·뿌리 본 초기화">부위 리셋</button>
+          </div>
+          <div class="toolbar-row root-bone-bar" id="root-bone-bar">
+            <span class="part-lbl">뿌리 시작 본</span>
+            <button id="btn-root-bones-toggle" class="btn small-btn root-bone-trigger" type="button" aria-expanded="false" aria-controls="root-bone-popover">
+              <span id="root-bone-summary" class="mono">기본 본</span> ▾
+            </button>
+            <button id="btn-root-bones-reset" class="btn small-btn" type="button" title="기본 뿌리 시작 본으로 복원">본 리셋</button>
+            <div id="root-bone-chips" class="root-bone-chips" aria-label="선택된 뿌리 시작 본"></div>
+            <div id="root-bone-popover" class="root-bone-popover" hidden>
+              <div class="root-bone-popover-hdr">
+                <span>뿌리 시작 본 (복수 선택 가능)</span>
+                <div class="graph-hdr-actions">
+                  <button id="btn-rb-default" class="btn small-btn" type="button">기본</button>
+                  <button id="btn-rb-close" class="btn small-btn" type="button">닫기</button>
+                </div>
+              </div>
+              <div id="root-bone-options" class="root-bone-options"></div>
+            </div>
+          </div>
+          <div class="split-2 cloth-split-layout">
+            <div class="card">
+              <div class="row-between">
+                <h3>EzCloth Spring Solver</h3>
+                <div class="solver-hdr-actions">
+                  <button id="btn-open-icon-catalog" class="btn small-btn icon-cat-trigger" type="button" title="스프링 파라미터 33종 × 후보 5개 아이콘 일람표 열기 (선택·복사·적용)">아이콘 일람표</button>
+                  <span id="ez-part-lbl" class="part-pill mono">전체</span>
+                </div>
+              </div>
+              <div id="param-selection-bar" class="param-selection-bar" hidden>
+                <div class="param-sel-meta">
+                  <span id="param-sel-count" class="param-sel-count mono">0개 선택</span>
+                  <span id="mp-sel-dots" class="mp-sel-dots" hidden></span>
+                </div>
+                <div class="param-sel-actions">
+                  <div id="mp-batch-edit" class="mp-batch-edit" hidden>
+                    <input id="mp-batch-val" class="mp-batch-val mono" type="text" inputmode="decimal" placeholder="일괄 값" aria-label="선택된 컨트롤 포인트 일괄 수치 입력">
+                    <button id="btn-mp-batch-apply" class="btn small-btn" type="button" title="선택된 컨트롤 포인트들에 동일 수치 일괄 적용">적용</button>
+                  </div>
+                  <button id="btn-param-sel-graph-on" class="btn small-btn" type="button" title="선택된 스프링 파라미터를 일괄 그래프 연결">그래프 연결</button>
+                  <button id="btn-param-sel-graph-off" class="btn small-btn" type="button" title="선택된 스프링 파라미터를 고정 상수로 일괄 전환">상수 전환</button>
+                  <button id="btn-param-sel-all" class="btn small-btn" type="button" title="표시된 파라미터 전체 선택">전체</button>
+                  <button id="btn-param-sel-clear" class="btn small-btn" type="button" title="선택 해제 (Esc)">선택 해제</button>
+                </div>
+              </div>
+              <div id="ez-sliders" class="spring-groups"></div>
+            </div>
+            <div class="right-stack">
+              <div class="card alpha-curve-card" id="alpha-curve-card">
+                <div class="row-between graph-card-hdr">
+                  <input id="alpha-graph-name" class="graph-name-input" type="text" value="움직임 조절 그래프" maxlength="40" aria-label="기본 그래프 이름">
+                  <div class="graph-hdr-actions">
+                    <span id="alpha-curve-part" class="part-pill mono">전체(대표)</span>
+                    <button id="btn-add-motion-graph" class="btn small-btn" type="button" title="커스텀 움직임 조절 그래프 추가 (최대 5개)">+ 그래프 추가 (0/5)</button>
+                  </div>
+                </div>
+                <div class="graph-controls-bar" id="alpha-graph-controls">
+                  <div class="graph-ctrl-group">
+                    <span class="graph-ctrl-lbl">범위</span>
+                    <div class="seg graph-range-seg" id="alpha-curve-range" data-graph-range="base" aria-label="그래프 Y 범위">
+                      <button type="button" data-range="0_1" class="active">0~1</button>
+                      <button type="button" data-range="-1_1">-1~1</button>
+                      <button type="button" data-range="-10_10">-10~10</button>
+                      <button type="button" data-range="0_100">0~100</button>
+                    </div>
+                  </div>
+                  <div class="graph-ctrl-group">
+                    <span class="graph-ctrl-lbl">포인트</span>
+                    <div class="seg graph-pts-seg" id="alpha-curve-pts" data-graph-pts="base" aria-label="그래프 컨트롤 포인트 개수">
+                      <button type="button" data-pts="3" class="active">3</button>
+                      <button type="button" data-pts="4">4</button>
+                      <button type="button" data-pts="5">5</button>
+                    </div>
+                  </div>
+                </div>
+                <canvas id="alpha-curve-canvas" width="420" height="168" aria-label="움직임 조절 그래프"></canvas>
+                <div id="alpha-curve-readout" class="alpha-readout mono">고정 0~10% · 전이 10~58% · 자유 58~100% (0.05)</div>
+                <div class="curve-presets-row">
+                  <div class="seg" id="alpha-curve-presets">
+                    <button data-cp="default" type="button">기본</button>
+                    <button data-cp="root_lock" type="button">뿌리 고정</button>
+                    <button data-cp="free_sway" type="button">자유 찰랑</button>
+                    <button data-cp="strong_lock" type="button">강한 고정</button>
+                    <button data-cp="linear" type="button">선형</button>
+                  </div>
+                  <small id="alpha-curve-hint" class="curve-hint">드래그: <b style="color:#ff5f6d">F</b> 고정 · <b style="color:#ffda47">M</b> 전이 · <b style="color:#56efda">L</b> 자유</small>
+                </div>
+              </div>
+              <div id="motion-graphs-list" class="motion-graphs-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 2b. Dedicated Hair Tuning Tab -->
+        <div class="pane" id="pane-hair">
+          <div class="toolbar-row part-bar">
+            <span class="part-lbl">헤어 부위</span>
+            <div class="seg part-seg" id="hair-part-seg" aria-label="Hair Part"></div>
+            <span id="hair-part-status" class="part-badge mono">헤어</span>
+            <label class="chip-toggle"><input id="chk-hair-enabled" type="checkbox" checked>헤어 물리 활성</label>
+            <label class="chip-toggle"><input id="chk-hair-opaque-cmp" type="checkbox">반투명 OFF</label>
+            <button id="btn-hair-open-cloth" class="btn small-btn" type="button">스프링 그래프 편집 →</button>
+          </div>
+          <div class="split-2">
+            <div class="card" id="hair-phys-card">
+              <div class="row-between">
+                <h3>헤어 물리 세부 튜닝</h3>
+                <span id="hair-phys-lbl" class="part-pill mono">전체</span>
+              </div>
+              <div id="hair-phys-sliders" class="slider-grid"></div>
+              <p id="hair-phys-note" class="small hair-note" hidden>이 캐릭터의 헤어는 클로스 스프링 파라미터(Standard / Stretch / Bend / Local Range)로 구동됩니다. 상단 부위 버튼 선택 후 <b>스프링 그래프 편집 →</b>으로 이동하세요.</p>
+            </div>
+            <div class="card" id="hair-shader-card">
+              <h3>Hair Translucency Shader (2-Pass)</h3>
+              <div id="hair-sliders" class="slider-grid"></div>
+              <p id="hair-paragon-note" class="small hair-note" hidden>Paragon · TEN 헤어는 알파 카드 재질(반투명 ON/OFF)을 사용합니다. 위 체크박스로 알파 투과를 비교하세요.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. 360° Wind Control -->
+        <div class="pane" id="pane-wind">
+          <div class="wind-layout">
+            <div class="card compass-card">
+              <h3>360° Wind Vector Compass</h3>
+              <canvas id="wind-compass" width="180" height="180"></canvas>
+              <div class="mono small" id="wind-readout">AZ +20° · EL +10° · STR 0.00</div>
+              <small>Click or drag arrow relative to character face (+Z = down)</small>
+            </div>
+            <div class="card wind-controls">
+              <div class="toolbar-row">
+                <div class="seg" id="wind-presets">
+                  <button data-wp="calm">Calm</button>
+                  <button data-wp="breeze">Breeze</button>
+                  <button data-wp="gale">Side Gale</button>
+                  <button data-wp="storm">Updraft Storm</button>
+                </div>
+                <label class="chip-toggle"><input id="chk-wind-gizmo" type="checkbox" checked>3D Arrow</label>
+              </div>
+              <div id="wind-sliders" class="slider-grid"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4. Cheat & Debug Controls -->
+        <div class="pane" id="pane-cheat">
+          <div class="split-2">
+            <div class="card">
+              <h3>NM 16-Body Impulse Cheats</h3>
+              <div class="toolbar-row">
+                <label class="chip-toggle"><input id="chk-nm-enabled" type="checkbox" checked>NM Active</label>
+                <label class="chip-toggle"><input id="chk-show-sword" type="checkbox" checked>Sword</label>
+                <label class="chip-toggle"><input id="chk-enforce-grip" type="checkbox" checked>Enforce Grip</label>
+              </div>
+              <div class="slider-row">
+                <span>Impulse Strength</span>
+                <input id="sl-impulse-str" type="range" min="0.2" max="2.5" step="0.05" value="1.0">
+                <span id="vl-impulse-str" class="val mono">1.00</span>
+              </div>
+              <div class="btn-grid">
+                <button class="btn" data-cheat="hit_front">Hit Front</button>
+                <button class="btn" data-cheat="hit_back">Hit Back</button>
+                <button class="btn" data-cheat="hit_left">Hit Left</button>
+                <button class="btn" data-cheat="hit_right">Hit Right</button>
+                <button class="btn-danger" data-cheat="hit_heavy">Heavy Slam</button>
+                <button class="btn" data-cheat="reset_all">Reset Pose & Cloth</button>
+              </div>
+              <div class="toolbar-row" style="margin-top:10px">
+                <label class="chip-toggle"><input id="chk-auto-orbit" type="checkbox">Turntable Orbit</label>
+                <input id="sl-orbit-speed" type="range" min="-60" max="60" step="2" value="18" style="max-width:140px">
+                <span id="vl-orbit-speed" class="val mono">18°/s</span>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Live Config JSON</h3>
+              <textarea id="config-json" rows="7" spellcheck="false" placeholder='Click "Export" to inspect current EzCloth / Wind / Hair config...'></textarea>
+              <div class="toolbar-row" style="margin-top:8px">
+                <button id="btn-export-cfg" class="btn">Export / Copy JSON</button>
+                <button id="btn-apply-cfg" class="btn-accent">Apply JSON</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. Profiler -->
+        <div class="pane" id="pane-profiler">
+          <div class="kpi-grid" id="kpi-grid"></div>
+          <div class="split-2">
+            <div class="card">
+              <div class="row-between">
+                <h3>Real-Time Timing Graph (60 samples)</h3>
+                <small class="mono"><span class="lg frame">Frame</span> <span class="lg ez">EzCloth</span> <span class="lg anim">Anim+NM</span> <span class="lg ref">16.6ms</span></small>
+              </div>
+              <canvas id="profiler-chart" width="600" height="160"></canvas>
+            </div>
+            <div class="card">
+              <div class="row-between">
+                <h3>Bridge & Debug Event Log</h3>
+                <button id="btn-clear-log" class="btn small-btn">Clear</button>
+              </div>
+              <pre id="event-log" class="event-log"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div id="icon-catalog-modal" class="icon-modal-backdrop" hidden>
+    <div class="icon-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="icon-modal-title">
+      <div class="icon-modal-hdr">
+        <div class="icon-modal-title-wrap">
+          <h2 id="icon-modal-title">스프링 파라미터 아이콘 일람표</h2>
+          <span id="icon-modal-stats" class="part-pill mono">33종 × 5후보 = 165</span>
+        </div>
+        <div class="icon-modal-hdr-actions">
+          <button id="btn-icon-copy-json" class="btn small-btn" type="button" title="현재 선택된 33개 아이콘 매핑 JSON 복사">JSON 복사</button>
+          <button id="btn-icon-copy-bundle" class="btn small-btn" type="button" title="현재 선택된 33개 SVG 마크업 묶음 전체 복사">SVG 묶음 복사</button>
+          <button id="btn-icon-paste-toggle" class="btn small-btn" type="button" title="복사한 JSON 또는 SVG 코드를 붙여넣어 적용">붙여넣기 적용</button>
+          <button id="btn-icon-reset" class="btn small-btn" type="button" title="모든 스프링 파라미터 아이콘을 후보 #1로 복원">기본 복원</button>
+          <button id="btn-icon-close" class="btn small-btn" type="button" aria-label="일람표 닫기">닫기 ✕</button>
+        </div>
+      </div>
+      <div class="icon-modal-toolbar">
+        <div id="icon-cat-groups" class="seg icon-cat-groups" role="tablist" aria-label="스프링 그룹 필터"></div>
+        <div class="icon-modal-tools-right">
+          <div id="icon-cat-batch-styles" class="seg icon-batch-seg" aria-label="일괄 스타일 적용">
+            <button type="button" data-batch-style="1" title="전체 33종에 후보 #1(와이어) 일괄 적용">전체 #1</button>
+            <button type="button" data-batch-style="2" title="전체 33종에 후보 #2(벡터) 일괄 적용">전체 #2</button>
+            <button type="button" data-batch-style="3" title="전체 33종에 후보 #3(메쉬) 일괄 적용">전체 #3</button>
+            <button type="button" data-batch-style="4" title="전체 33종에 후보 #4(게이지) 일괄 적용">전체 #4</button>
+            <button type="button" data-batch-style="5" title="전체 33종에 후보 #5(심볼) 일괄 적용">전체 #5</button>
+          </div>
+          <input id="icon-cat-search" class="icon-cat-search" type="search" placeholder="파라미터 검색 (예: bend, stiffness, 굽힘)..." aria-label="파라미터 검색">
+        </div>
+      </div>
+      <div id="icon-paste-panel" class="icon-paste-panel" hidden>
+        <div class="icon-paste-top">
+          <label class="icon-paste-lbl" for="icon-paste-target">적용 대상</label>
+          <select id="icon-paste-target" class="icon-paste-select" aria-label="붙여넣기 적용 대상"></select>
+          <span class="icon-paste-hint">선택 JSON, SVG 묶음, 또는 단일 &lt;svg&gt; 코드를 붙여넣고 적용하세요.</span>
+        </div>
+        <textarea id="icon-paste-input" class="icon-paste-input mono" rows="4" spellcheck="false" placeholder='예: {"stiffness": 3, "bend_stiffness": 4} 또는 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">...</svg>'></textarea>
+        <div class="icon-paste-actions">
+          <span id="icon-paste-status" class="icon-paste-status mono"></span>
+          <button id="btn-icon-paste-fill-last" class="btn small-btn" type="button">방금 복사한 내용 넣기</button>
+          <button id="btn-icon-paste-apply" class="btn-accent small-btn" type="button">적용하기</button>
+          <button id="btn-icon-paste-cancel" class="btn small-btn" type="button">접기</button>
+        </div>
+      </div>
+      <div id="icon-cat-list" class="icon-cat-list"></div>
+      <div id="icon-modal-toast" class="icon-modal-toast" role="status" aria-live="polite" hidden></div>
+    </div>
+  </div>
+  <script src="spring_icons.js"></script>
+  <script src="replay/tuning.js"></script>
+  <script src="replay/paragon.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

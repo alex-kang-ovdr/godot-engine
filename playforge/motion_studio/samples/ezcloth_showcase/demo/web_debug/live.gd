@@ -108,7 +108,7 @@ func draw_sample(sample: Dictionary) -> void:
 				var lims: Array[float] = []
 				for tp in solver.ten_parts:
 					lims.append(float(tp.get("limit_angle", 180.0)))
-				var proj := solver.ten_skin.solve_palette(sample.body_skin, sample.part_sim, sample.part_enabled, lims)
+				var proj: Array = solver.ten_skin.solve_palette(sample.body_skin, sample.part_sim, sample.part_enabled, lims, [], 0.014, -999.0, sample.get("particle_targets", []))
 				skinned.apply_ten_overlay(proj)
 	elif skinned and not dynamic.is_empty():
 		var node: MeshInstance3D = dynamic[0].node
