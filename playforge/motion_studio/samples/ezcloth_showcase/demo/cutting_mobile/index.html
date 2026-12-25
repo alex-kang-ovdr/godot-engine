@@ -323,33 +323,30 @@
     #gizmo-speed.scaled svg, #gizmo-speed:not(.scaled) span { display:none; }
     #gizmo-speed span { font:600 10px system-ui; letter-spacing:-.6px; }
     #toolbar-tip, #speed-panel, #gravity-panel, #wind-panel {
-      position:absolute; left:50%; transform:translateX(-50%); z-index:5;
+      position:absolute; top:var(--toolbar-bottom); left:50%; transform:translateX(-50%); z-index:5;
       background:#0c1521f5; border:1px solid #415164; border-radius:12px;
       color:#e7f1ff; box-shadow:0 4px 16px #0005; white-space:nowrap;
     }
-    #toolbar-tip { top:62px; padding:6px 11px; font-size:13px; pointer-events:none; }
-    #speed-panel { top:99px; padding:4px; gap:2px; }
+    #toolbar-tip { padding:6px 11px; font-size:13px; pointer-events:none; }
+    #speed-panel { padding:3px; gap:2px; }
     #speed-panel:not([hidden]), #gravity-panel:not([hidden]), #wind-panel:not([hidden]) { display:flex; }
-    #speed-panel button { font-size:14px; height:40px; min-width:48px; padding:0 6px; border-radius:8px; }
+    #speed-panel button { font-size:14px; height:32px; min-width:48px; padding:0 6px; border-radius:8px; }
     #speed-panel button[aria-pressed=true] { background:#68e7d4; color:#0c1521; }
-    #gravity-panel, #wind-panel { top:99px; width:min(340px,calc(100% - 20px)); padding:12px; flex-direction:column; gap:10px; white-space:normal; }
-    #wind-panel { max-height:calc(100dvh - 150px); overflow:auto; overscroll-behavior:contain; font-size:13px; }
-    #wind-panel .choices { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; }
+    #gravity-panel, #wind-panel { width:min(340px,calc(100% - 20px)); padding:6px; flex-direction:column; gap:4px; white-space:normal; }
+    #wind-panel { max-height:calc(100% - var(--toolbar-bottom) - 4px); overflow:auto; overscroll-behavior:contain; font-size:13px; }
+    #wind-panel .choices { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:3px; }
     #wind-panel button[aria-pressed=true] { background:#68e7d4; border-color:#68e7d4; color:#0c1521; }
     #wind-panel label { display:grid; grid-template-columns:60px 1fr 48px; gap:8px; align-items:center; }
-    #wind-panel input { width:100%; min-width:0; height:32px; accent-color:#68e7d4; }
+    #wind-panel input { width:100%; min-width:0; height:28px; margin:0; accent-color:#68e7d4; }
     #wind-panel output { text-align:right; font-variant-numeric:tabular-nums; }
-    .gravity-directions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
-    #gravity-panel button, #wind-panel button { min-height:40px; height:auto; padding:7px 6px; border:1px solid #344456; background:#141e2a; font-size:13px; }
+    .gravity-directions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:3px; }
+    #gravity-panel button, #wind-panel button { min-height:32px; height:auto; padding:3px 5px; border:1px solid #344456; background:#141e2a; font-size:13px; }
     #gravity-panel button[aria-pressed=true] { color:#121920; background:var(--gold); border-color:var(--gold); }
     .gravity-scale-row { display:grid; grid-template-columns:auto minmax(70px,1fr) 42px; align-items:center; gap:9px; }
-    #gravity-scale { width:100%; min-height:36px; accent-color:var(--gold); touch-action:pan-x; }
+    #gravity-scale { width:100%; height:28px; margin:0; accent-color:var(--gold); touch-action:pan-x; }
     #gravity-scale-value { text-align:right; font-variant-numeric:tabular-nums; }
-    #gravity-reset { align-self:flex-end; }
     @media(max-width:400px) {
       #vp-top-gizmos .camera-mode-toggle span { padding-inline:3px; }
-      #toolbar-tip { top:48px; }
-      #speed-panel, #gravity-panel, #wind-panel { top:86px; }
     }
   </style>
 </head>
@@ -419,7 +416,6 @@
         <button type="button" data-gravity-dir="3" aria-pressed="false">오른쪽</button><button type="button" data-gravity-dir="4" aria-pressed="false">앞 (−Z)</button><button type="button" data-gravity-dir="5" aria-pressed="false">뒤 (+Z)</button>
       </div>
       <label class="gravity-scale-row" for="gravity-scale"><span>세기</span><input id="gravity-scale" type="range" min="0" max="2" step="0.1" value="1" aria-label="중력 세기"><output id="gravity-scale-value" for="gravity-scale">1.0×</output></label>
-      <button type="button" id="gravity-reset">기본 복원</button>
     </div>
     <div id="speed-panel" role="group" aria-label="시간 배율 선택" hidden>
       <button data-speed="0.25">0.25×</button><button data-speed="0.5">0.5×</button>
@@ -629,6 +625,12 @@
       if (ready) engine.contentWindow.postMessage({ type: 'cut-command', cmd }, location.origin);
     }
     const toolbar = find('#vp-top-gizmos');
+    function alignToolbarPanels() {
+      toolbar.parentElement.style.setProperty('--toolbar-bottom', (toolbar.offsetTop + toolbar.offsetHeight + 3) + 'px');
+    }
+    new ResizeObserver(alignToolbarPanels).observe(toolbar);
+    window.addEventListener('resize', alignToolbarPanels);
+    alignToolbarPanels();
     const tip = find('#toolbar-tip');
     const speedButton = find('#gizmo-speed');
     const speedPanel = find('#speed-panel');
@@ -645,6 +647,7 @@
       ['#wind-gust', 3, 2, '×'], ['#wind-period', 4, 1, '초']
     ];
     function showWind(open) {
+      if (open) alignToolbarPanels();
       windPanel.hidden = !open;
       windButton.setAttribute('aria-expanded', String(open));
       if (open) { showRates(false); showGravity(false); tip.hidden = true; clearTimeout(tipTimer); syncWind(); }
@@ -681,6 +684,7 @@
     for (const b of windPanel.querySelectorAll('[data-az]')) b.addEventListener('click', () => applyWind({1:Number(b.dataset.az)}));
     let tipTimer, tapStart;
     function showTip(text) {
+      alignToolbarPanels();
       showRates(false);
       showGravity(false);
       clearTimeout(tipTimer);
@@ -689,11 +693,13 @@
       tipTimer = setTimeout(() => { tip.hidden = true; }, 3000);
     }
     function showRates(open) {
+      if (open) alignToolbarPanels();
       speedPanel.hidden = !open;
       speedButton.setAttribute('aria-expanded', String(open));
       if (open) { showWind(false); showGravity(false); tip.hidden = true; clearTimeout(tipTimer); }
     }
     function showGravity(open) {
+      if (open) alignToolbarPanels();
       gravityPanel.hidden = !open;
       gravityButton.setAttribute('aria-expanded', String(open));
       if (open) { showWind(false); showRates(false); tip.hidden = true; clearTimeout(tipTimer); }
@@ -716,11 +722,6 @@
     gravityScale.addEventListener('input', () => {
       latestState.gravity_scale = Number(gravityScale.value);
       syncGravity(); sendValue('gravity_scale', latestState.gravity_scale);
-    });
-    find('#gravity-reset').addEventListener('click', () => {
-      latestState.gravity_dir = 0; latestState.gravity_scale = 1;
-      syncGravity();
-      sendValue('gravity_dir', 0); sendValue('gravity_scale', 1);
     });
     for (const option of speedPanel.children) {
       option.addEventListener('click', () => {
