@@ -112,5 +112,3 @@ func _process_modification_with_delta(delta: float) -> void:
 	var inverse := world.affine_inverse()
 	for i in _ids.size():
 		rig.set_bone_global_pose(_ids[i], inverse * result[i])
-
-\n
