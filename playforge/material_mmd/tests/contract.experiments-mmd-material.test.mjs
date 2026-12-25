@@ -7,23 +7,32 @@ import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const REPO_ROOT = path.resolve(__dirname, '../..');
-const EXP_DIR = path.join(REPO_ROOT, 'hub', 'web', 'user', 'Experiments', 'Godot-Material-MMD');
-const MANIFEST_PATH = path.join(REPO_ROOT, 'hub', 'web', 'user', 'Experiments', 'manifest.json');
-const PROJECT_DIR = path.join(REPO_ROOT, 'forge', 'Projects', 'Godot-Material-MMD');
+const PROJECT_DIR = path.resolve(__dirname, '..');
+const EXP_DIR = path.join(PROJECT_DIR, 'web');
+const MOTION_STUDIO_EZCLOTH_DIR = path.resolve(PROJECT_DIR, '..', 'motion_studio', 'addons', 'motion_studio_ezcloth');
 
-test('Godot-Material-MMD experiment.json and manifest entry are valid', () => {
+test('web/experiment.json metadata is valid', () => {
   const meta = JSON.parse(fs.readFileSync(path.join(EXP_DIR, 'experiment.json'), 'utf8'));
   assert.equal(meta.category, 'report');
   assert.equal(meta.status, 'active');
   assert.equal(meta.entry, 'index.html');
   assert.equal(meta.thumbnail, 'thumbnail.png');
+  assert.ok(meta.title && meta.updatedAt);
+});
 
-  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-  const entry = manifest.items.find(item => item.slug === 'Godot-Material-MMD');
-  assert.ok(entry, 'Godot-Material-MMD missing from Experiments manifest.json');
-  assert.equal(entry.updatedAt, meta.updatedAt);
-  assert.equal(entry.warnings.length, 0);
+test('shared motion_studio_ezcloth GDExtension and export paths use engine-relative layout', () => {
+  const gdext = fs.readFileSync(path.join(PROJECT_DIR, 'addons', 'playforge_material_mmd', 'playforge_material_mmd.gdextension'), 'utf8');
+  assert.match(gdext, /windows\.x86_64\s*=\s*"res:\/\/addons\/playforge_material_mmd\/bin\/ezcloth\.dll"/);
+  assert.match(gdext, /web\.wasm32\s*=\s*"res:\/\/addons\/playforge_material_mmd\/bin\/ezcloth\.wasm"/);
+
+  const syncPy = fs.readFileSync(path.join(PROJECT_DIR, 'tools', 'sync_ezcloth_extension.py'), 'utf8');
+  assert.match(syncPy, /"motion_studio"/);
+  assert.match(syncPy, /"motion_studio_ezcloth"/);
+  assert.ok(fs.existsSync(path.join(MOTION_STUDIO_EZCLOTH_DIR, 'native', 'extension.cpp')), 'Missing shared motion_studio_ezcloth native/extension.cpp');
+
+  const preset = fs.readFileSync(path.join(PROJECT_DIR, 'export_presets.cfg'), 'utf8');
+  assert.match(preset, /variant\/extensions_support=true/);
+  assert.match(preset, /export_path="web\/godot-web\/mmd_web\.html"/);
 });
 
 test('parity-report.json proves Pass 3 improvement across 10 characters / 30 shots', () => {

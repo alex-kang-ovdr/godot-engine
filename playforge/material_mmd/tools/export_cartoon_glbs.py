@@ -845,7 +845,7 @@ def main():
     spec_path.write_text(json.dumps(spec, indent=2, ensure_ascii=False), encoding="utf-8")
 
     # Sanitized repo copy (relative paths only, no absolute local paths)
-    repo_manifest = Path(r"D:\Github\GoDotProjects-worktrees\Godot-Material-MMD\forge\Projects\Godot-Material-MMD\data\characters_manifest.json")
+    repo_manifest = Path(__file__).resolve().parent.parent / "data" / "characters_manifest.json"
     repo_manifest.parent.mkdir(parents=True, exist_ok=True)
     repo_manifest.write_text(json.dumps(spec, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"EXPORT_ALL_DONE chars={len(characters)} -> {spec_path}")

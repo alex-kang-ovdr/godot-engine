@@ -73,7 +73,7 @@ def export_matrix_webps(cap_root: Path, matrix_root: Path, characters: list[dict
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=r"D:\Github\output\godot-material-mmd")
-    ap.add_argument("--exp-dir", default=r"D:\Github\GoDotProjects-worktrees\Godot-Material-MMD\hub\web\user\Experiments\Godot-Material-MMD")
+    ap.add_argument("--exp-dir", default=str(Path(__file__).resolve().parent.parent / "web"))
     args = ap.parse_args()
 
     out_root = Path(args.root)

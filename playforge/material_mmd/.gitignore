@@ -1,5 +1,7 @@
 .godot/
 local_assets/
 renders_raw/
-addons/playforge_material_mmd
+addons/playforge_material_mmd/bin/
+web/godot-web/mmd_web.*
+web/godot-web/ezcloth.wasm
 *.import

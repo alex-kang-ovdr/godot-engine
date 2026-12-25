@@ -6,8 +6,10 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const REPO_ROOT = path.resolve(__dirname, '../../../../..');
-const FRONTEND_DIR = path.join(REPO_ROOT, 'hub', 'web', 'user', 'Experiments', 'Godot-Material-MMD');
+const PROJECT_ROOT = path.resolve(__dirname, '../..');
+const FRONTEND_DIR = process.env.MMD_FRONTEND_DIR
+  ? path.resolve(process.env.MMD_FRONTEND_DIR)
+  : path.join(PROJECT_ROOT, 'web');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
