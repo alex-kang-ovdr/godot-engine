@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_characterwithattachments",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -200,
+      "y": 0
+    },
+    "IdleSword": {
+      "x": 40,
+      "y": 0
+    },
+    "SwordAttack0": {
+      "x": 280,
+      "y": 0
+    }
+  },
+  "version": 1
+}

@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_ninja_07_multiplecontrollers",
+  "kind": "Layout",
+  "nodes": {
+    "Keyframe": {
+      "x": -220,
+      "y": 0
+    },
+    "PoweredRagdoll": {
+      "x": 40,
+      "y": -90
+    },
+    "RigidRagdoll": {
+      "x": 40,
+      "y": 100
+    }
+  },
+  "version": 1
+}

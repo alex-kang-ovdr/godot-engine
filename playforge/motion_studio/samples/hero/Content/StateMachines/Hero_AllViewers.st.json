@@ -1,0 +1,117 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_allviewers",
+  "initial": "Idle",
+  "inputs": {
+    "LookAtOn": "bool",
+    "LookAtTargetX": "float",
+    "LookAtTargetY": "float",
+    "LookAtTargetZ": "float"
+  },
+  "kind": "ST",
+  "name": "Hero_AllViewers",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "LookAround": {
+      "name": "LookAround",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Walk": {
+      "name": "Walk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.8
+      }
+    }
+  },
+  "transitionOrder": [
+    "Scan",
+    "Back",
+    "WalkGo",
+    "WalkSlow",
+    "WalkStop"
+  ],
+  "transitions": {
+    "Back": {
+      "blendMs": 200,
+      "from": "LookAround",
+      "key": "L",
+      "priority": 20,
+      "to": "Idle",
+      "when": "event"
+    },
+    "Scan": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "L",
+      "priority": 20,
+      "to": "LookAround",
+      "when": "event"
+    },
+    "WalkGo": {
+      "blendMs": 160,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Walk",
+      "when": "running"
+    },
+    "WalkSlow": {
+      "blendMs": 160,
+      "from": "Idle",
+      "priority": 10,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "WalkStop": {
+      "blendMs": 200,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    }
+  },
+  "variables": {
+    "LookAtOn": {
+      "name": "LookAtOn",
+      "value": true
+    },
+    "LookAtTargetX": {
+      "max": 4,
+      "min": -4,
+      "name": "LookAtTargetX",
+      "type": "float",
+      "value": 0.6
+    },
+    "LookAtTargetY": {
+      "max": 3,
+      "min": 0,
+      "name": "LookAtTargetY",
+      "type": "float",
+      "value": 1.7
+    },
+    "LookAtTargetZ": {
+      "max": 5,
+      "min": -5,
+      "name": "LookAtTargetZ",
+      "type": "float",
+      "value": -2.4
+    }
+  },
+  "version": 1
+}

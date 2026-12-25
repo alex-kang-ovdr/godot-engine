@@ -1,0 +1,35 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "Idle": "Idle",
+    "Run": "Run"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "Run": "Run"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_09_lookat_footik",
+  "kind": "Character",
+  "name": "Hero_09_LookAt_FootIK",
+  "ragdoll": null,
+  "rig": {
+    "aim_max_pitch": 35,
+    "aim_max_yaw": 60,
+    "aim_weight": 1,
+    "aim_x_var": "LookYaw",
+    "aim_y_var": "LookPitch",
+    "height": 0.05,
+    "left": "LeftLegFoot",
+    "look_bone": "Head",
+    "op": "rig",
+    "right": "RightLegFoot",
+    "torso": "Ribcage",
+    "weight": 0.9
+  },
+  "script": "res://scripts/hero_tutorial_parkour.gd",
+  "skeleton": "sk_hero",
+  "st": "st_hero_09_lookat_footik",
+  "version": 1
+}

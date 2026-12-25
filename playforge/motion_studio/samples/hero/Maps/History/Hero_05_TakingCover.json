@@ -1,0 +1,522 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "Hero"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "ShortTallSelector",
+        "name": "ShortTall (0:Short 1:Tall)",
+        "type": "int",
+        "value": 0,
+        "min": 0,
+        "max": 1
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "SlowFastSelector",
+        "name": "SlowFast (0:Slow 1:Fast)",
+        "type": "int",
+        "value": 0,
+        "min": 0,
+        "max": 1
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "LeftRightSelector",
+        "name": "LeftRight (0:L 1:R)",
+        "type": "int",
+        "value": 0,
+        "min": 0,
+        "max": 1
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
+        "id": "MovementSpeed",
+        "name": "MovementSpeed",
+        "type": "float",
+        "value": 0.0,
+        "min": -2.5,
+        "max": 2.5
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/hero_tutorial_cover.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Undocked",
+        "name": "Undocked (Idle)",
+        "x": 80.0,
+        "y": 160.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Undocked",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Undocked",
+        "clip": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Undocked",
+        "group": "Main"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Docking",
+        "name": "Docking Entry",
+        "x": 300.0,
+        "y": 160.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Docking",
+        "loop": false,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Docking",
+        "clip": "IntoCover"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Docking",
+        "group": "Docked"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "DockedLeft",
+        "name": "Docked Left (Idle)",
+        "x": 530.0,
+        "y": 90.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "DockedLeft",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "DockedLeft",
+        "clip": "InCoverIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "DockedLeft",
+        "group": "Docked"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "DockedRight",
+        "name": "Docked Right (Mirror)",
+        "x": 530.0,
+        "y": 230.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "DockedRight",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0,
+        "mirror": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "DockedRight",
+        "clip": "InCoverWalk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "DockedRight",
+        "group": "Docked"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Undocking",
+        "name": "Out of Cover",
+        "x": 760.0,
+        "y": 160.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Undocking",
+        "loop": false,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Undocking",
+        "clip": "OutOfCover"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "Undocking",
+        "group": "Main"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "DockedRight",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0,
+        "mirror": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Undocked",
+        "on_activate": "on_activate_undocked",
+        "on_handle_event": "on_handle_undocked_event"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "Docking",
+        "on_activate": "on_activate_docking"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "DockedLeft",
+        "on_activate": "on_activate_docked",
+        "on_pre_update": "on_update_docked",
+        "on_deactivate": "on_deactivate_docked"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_script",
+        "id": "DockedRight",
+        "on_activate": "on_activate_docked",
+        "on_pre_update": "on_update_docked",
+        "on_deactivate": "on_deactivate_docked"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "DockEv",
+        "from": "Undocked",
+        "to": "Docking",
+        "when": "event",
+        "priority": 40,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "Dock"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "CommitDock",
+        "from": "Docking",
+        "to": "DockedLeft",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.15,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "MoveRight",
+        "from": "DockedLeft",
+        "to": "DockedRight",
+        "when": "event",
+        "priority": 30,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "MoveRight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "MoveLeft",
+        "from": "DockedRight",
+        "to": "DockedLeft",
+        "when": "event",
+        "priority": 30,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "MoveLeft"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "UndockL",
+        "from": "DockedLeft",
+        "to": "Undocking",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "Undock"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "UndockR",
+        "from": "DockedRight",
+        "to": "Undocking",
+        "when": "event",
+        "priority": 50,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "Undock"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "UndockDone",
+        "from": "Undocking",
+        "to": "Undocked",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.15,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "Undocked"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 43,
+  "theme": {
+    "label": "Hero 05 · Taking Cover",
+    "color": "ff9f43",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

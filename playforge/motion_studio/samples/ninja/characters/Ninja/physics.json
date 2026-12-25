@@ -1,0 +1,2056 @@
+{
+  "version": 1,
+  "origin": "Bip01",
+  "anchor": "Bip01 Pelvis",
+  "offset": 1.1229928731918335,
+  "face_axis": [
+    0.0,
+    0.0,
+    1.0
+  ],
+  "drive_speed": 6.0,
+  "drive_stiffness": 110.0,
+  "gravity_cutoff": 2.5,
+  "presets": {
+    "Normal": {
+      "friction": 0.7,
+      "drive": 1.0,
+      "damping": 2.0,
+      "ccd": true
+    },
+    "Loose": {
+      "friction": 0.4,
+      "drive": 0.25,
+      "damping": 0.6,
+      "ccd": false
+    },
+    "Stiff": {
+      "friction": 0.9,
+      "drive": 2.0,
+      "damping": 6.0,
+      "ccd": true
+    }
+  },
+  "bodies": {
+    "Bip01": {
+      "simulated": false,
+      "ccd": false,
+      "gravity": false,
+      "rest": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 1.0,
+      "linear_damping": 0.1,
+      "angular_damping": 1.0,
+      "friction": 0.5,
+      "restitution": 0.0,
+      "inertia": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "shapes": [
+        {
+          "type": "sphere",
+          "radius": 0.05,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Bip01 Pelvis": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.0011687494115903974,
+        1.1229928731918335,
+        0.006129112560302019,
+        -0.0030086690094321966,
+        -0.008088129572570324,
+        0.7070229649543762,
+        0.707137942314148
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 12.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.12,
+        0.12,
+        0.12
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.11,
+          "height": 0.24,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Bip01 Spine": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.0011612647213041782,
+        1.2096320390701294,
+        0.006855325773358345,
+        -0.003291652537882328,
+        -0.007808043621480465,
+        0.7070221304893494,
+        0.7071406841278076
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 10.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.1,
+          "height": 0.202,
+          "transform": [
+            0.06515389680862427,
+            1.8684659153223038e-08,
+            6.467080675065517e-05,
+            0.0007018635515123606,
+            0.0,
+            -0.7071062326431274,
+            0.7071069478988647
+          ]
+        }
+      ]
+    },
+    "Bip01 Spine1": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.0011480309767648578,
+        1.3399362564086914,
+        0.007817083969712257,
+        -0.003291652537882328,
+        -0.007808043621480465,
+        0.7070221304893494,
+        0.7071406841278076
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 10.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.11,
+          "height": 0.2222,
+          "transform": [
+            0.08121341466903687,
+            3.14321368932724e-08,
+            7.138727232813835e-05,
+            0.0006215524044819176,
+            4.1159024105619224e-11,
+            -0.7071064114570618,
+            0.70710688829422
+          ]
+        }
+      ]
+    },
+    "Bip01 Spine2": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.0011312622809782624,
+        1.5023589134216309,
+        0.008997457101941109,
+        -0.003291652537882328,
+        -0.007808043621480465,
+        0.7070221304893494,
+        0.7071406841278076
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 12.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.12,
+        0.12,
+        0.12
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.12,
+          "height": 0.26,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Bip01 Neck": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.001111821155063808,
+        1.681682825088501,
+        0.010243258439004421,
+        -0.003291652537882328,
+        -0.007808043621480465,
+        0.7070221304893494,
+        0.7071406841278076
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 4.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.04,
+        0.04,
+        0.04
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.06,
+          "height": 0.1212,
+          "transform": [
+            0.06292998790740967,
+            -2.4097971618175507e-08,
+            -4.656612873077393e-10,
+            -5.232359878704074e-09,
+            1.5700926965105832e-16,
+            -0.70710688829422,
+            0.7071066498756409
+          ]
+        }
+      ]
+    },
+    "Bip01 Head": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.0010969938011839986,
+        1.8075401782989502,
+        0.01104728039354086,
+        -0.08102080971002579,
+        0.07000146061182022,
+        0.7023724913597107,
+        0.7037103772163391
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 5.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.1,
+          "height": 0.22,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Bip01 L Clavicle": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.06082038953900337,
+        1.663234829902649,
+        0.009073165245354176,
+        8.065171277849004e-05,
+        0.9999628663063049,
+        0.0035917162895202637,
+        0.007847317494452
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 3.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.03,
+        0.03,
+        0.03
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.05,
+          "height": 0.10393831729888915,
+          "transform": [
+            0.0633770227432251,
+            1.1920928955078125e-07,
+            -6.752088665962219e-09,
+            -7.533396484404875e-08,
+            -2.512145138043381e-15,
+            -0.7071059942245483,
+            0.7071075439453125
+          ]
+        }
+      ]
+    },
+    "Bip01 L UpperArm": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.1875588297843933,
+        1.6632626056671143,
+        0.0070839691907167435,
+        -0.03942283242940903,
+        0.999194324016571,
+        0.0069420612417161465,
+        0.002899768529459834
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 4.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.06,
+          "height": 0.21710106372833252,
+          "transform": [
+            0.1323786973953247,
+            0.0,
+            -1.5366822481155396e-08,
+            -8.208258606146046e-08,
+            0.0,
+            -0.7071068286895752,
+            0.7071068286895752
+          ]
+        }
+      ]
+    },
+    "Bip01 L Forearm": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.45148882269859314,
+        1.642415165901184,
+        0.0054048518650233746,
+        -0.03669792786240578,
+        0.9706866145133972,
+        0.0159879419952631,
+        0.23699229955673218
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 3.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.04,
+        0.04,
+        0.04
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.05,
+          "height": 0.24,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Bip01 R Clavicle": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.05859048664569855,
+        1.6609930992126465,
+        0.01093157660216093,
+        0.9999628663063049,
+        -8.065172005444765e-05,
+        0.007847318425774574,
+        -0.0035917162895202637
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 3.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.03,
+        0.03,
+        0.03
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.05,
+          "height": 0.10393834173679352,
+          "transform": [
+            0.06337703764438629,
+            -1.1920928955078125e-07,
+            7.450580596923828e-09,
+            8.312728994042118e-08,
+            -2.5121504319993012e-15,
+            -0.7071074843406677,
+            0.7071061730384827
+          ]
+        }
+      ]
+    },
+    "Bip01 R UpperArm": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.18532893061637878,
+        1.6609658002853394,
+        0.012920775450766087,
+        0.9993346333503723,
+        -0.03284569829702377,
+        0.013043167069554329,
+        -0.009030239656567574
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 4.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.06,
+          "height": 0.21710106372833252,
+          "transform": [
+            0.1323786973953247,
+            0.0,
+            6.51925802230835e-09,
+            3.4822914329879495e-08,
+            1.2560740513293481e-15,
+            -0.7071068286895752,
+            0.7071068286895752
+          ]
+        }
+      ]
+    },
+    "Bip01 R Forearm": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.44942498207092285,
+        1.6435227394104004,
+        0.019665660336613655,
+        0.9767653942108154,
+        -0.029980869963765144,
+        -0.2115873098373413,
+        -0.01617196761071682
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 3.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.04,
+        0.04,
+        0.04
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.05,
+          "height": 0.24,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Bip01 L Thigh": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.09865988045930862,
+        1.1230146884918213,
+        0.004598886705935001,
+        0.020108260214328766,
+        0.00753391208127141,
+        -0.7421945333480835,
+        0.6698404550552368
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 8.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.09,
+        0.09,
+        0.09
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.08,
+          "height": 0.36,
+          "transform": [
+            0.23323804140090942,
+            -7.450580596923828e-08,
+            4.0978193283081055e-08,
+            1.242334377593579e-07,
+            0.0,
+            -0.70710688829422,
+            0.7071066498756409
+          ]
+        }
+      ]
+    },
+    "Bip01 L Calf": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.14615604281425476,
+        0.6593371629714966,
+        -0.014032791368663311,
+        -0.055916983634233475,
+        -0.06102423369884491,
+        -0.7403581142425537,
+        0.6670975685119629
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 5.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.065,
+          "height": 0.34,
+          "transform": [
+            0.2710711359977722,
+            4.470348358154297e-08,
+            -1.862645149230957e-08,
+            -4.85883120404651e-08,
+            0.0,
+            -0.7071066498756409,
+            0.70710688829422
+          ]
+        }
+      ]
+    },
+    "Bip01 L Foot": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.20238058269023895,
+        0.12751851975917816,
+        0.07499530911445618,
+        -0.044771306216716766,
+        -0.03120715357363224,
+        -0.7056761384010315,
+        0.7064296007156372
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 2.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.03,
+        0.03,
+        0.03
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.05,
+          "height": 0.16,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Bip01 R Thigh": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.09632241725921631,
+        1.122971534729004,
+        0.007659207098186016,
+        0.01691717654466629,
+        0.005545836873352528,
+        -0.6702272295951843,
+        0.7419424057006836
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 8.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.09,
+        0.09,
+        0.09
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.08,
+          "height": 0.36,
+          "transform": [
+            0.23323798179626465,
+            -1.341104507446289e-07,
+            5.774199962615967e-08,
+            1.7505627170066873e-07,
+            0.0,
+            -0.7071069478988647,
+            0.7071065902709961
+          ]
+        }
+      ]
+    },
+    "Bip01 R Calf": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.14368318021297455,
+        0.6591300368309021,
+        -0.006757629103958607,
+        -0.04711916297674179,
+        -0.06528231501579285,
+        -0.6687828898429871,
+        0.7390855550765991
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 5.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.065,
+          "height": 0.34,
+          "transform": [
+            0.2710711359977722,
+            3.725290298461914e-08,
+            -5.587935447692871e-08,
+            -1.4576494322682265e-07,
+            -5.024294934767972e-15,
+            -0.7071066498756409,
+            0.70710688829422
+          ]
+        }
+      ]
+    },
+    "Bip01 R Foot": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.19623598456382751,
+        0.12651675939559937,
+        0.07972663640975952,
+        -0.004710173700004816,
+        -0.07119196653366089,
+        -0.707366943359375,
+        0.7032365202903748
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 2.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.03,
+        0.03,
+        0.03
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.05,
+          "height": 0.16,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    }
+  },
+  "exclusions": [
+    [
+      "Bip01 L Thigh",
+      "Bip01 R Thigh"
+    ],
+    [
+      "Bip01 Spine",
+      "Bip01 L Thigh"
+    ],
+    [
+      "Bip01 Spine",
+      "Bip01 R Thigh"
+    ],
+    [
+      "Bip01 Neck",
+      "Bip01 L Clavicle"
+    ],
+    [
+      "Bip01 Neck",
+      "Bip01 R Clavicle"
+    ],
+    [
+      "Bip01 Spine2",
+      "Bip01 L UpperArm"
+    ],
+    [
+      "Bip01 Spine2",
+      "Bip01 R UpperArm"
+    ],
+    [
+      "Bip01 L Clavicle",
+      "Bip01 R Clavicle"
+    ],
+    [
+      "Bip01 Pelvis",
+      "Bip01 L Thigh"
+    ],
+    [
+      "Bip01 Pelvis",
+      "Bip01 R Thigh"
+    ],
+    [
+      "Bip01 Pelvis",
+      "Bip01 Spine"
+    ],
+    [
+      "Bip01 Spine",
+      "Bip01 Spine1"
+    ],
+    [
+      "Bip01 Spine1",
+      "Bip01 Spine2"
+    ],
+    [
+      "Bip01 Spine2",
+      "Bip01 Neck"
+    ],
+    [
+      "Bip01 Neck",
+      "Bip01 Head"
+    ],
+    [
+      "Bip01 Spine2",
+      "Bip01 L Clavicle"
+    ],
+    [
+      "Bip01 L Clavicle",
+      "Bip01 L UpperArm"
+    ],
+    [
+      "Bip01 L UpperArm",
+      "Bip01 L Forearm"
+    ],
+    [
+      "Bip01 Spine2",
+      "Bip01 R Clavicle"
+    ],
+    [
+      "Bip01 R Clavicle",
+      "Bip01 R UpperArm"
+    ],
+    [
+      "Bip01 R UpperArm",
+      "Bip01 R Forearm"
+    ],
+    [
+      "Bip01 L Thigh",
+      "Bip01 L Calf"
+    ],
+    [
+      "Bip01 L Calf",
+      "Bip01 L Foot"
+    ],
+    [
+      "Bip01 R Thigh",
+      "Bip01 R Calf"
+    ],
+    [
+      "Bip01 R Calf",
+      "Bip01 R Foot"
+    ]
+  ],
+  "joints": [
+    {
+      "parent": "Bip01 Pelvis",
+      "child": "Bip01 L Thigh",
+      "parent_frame": [
+        4.76837158203125e-07,
+        0.09750314801931381,
+        -2.0209699869155884e-07,
+        2.5410986398145093e-21,
+        2.3283064365386963e-10,
+        3.637978807091713e-12,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -0.015558323822915554,
+        0.0012387121096253395,
+        0.9985664486885071,
+        -0.05120034143328667
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 Pelvis",
+      "child": "Bip01 R Thigh",
+      "parent_frame": [
+        1.1920928955078125e-07,
+        -0.0975031852722168,
+        6.798654794692993e-08,
+        2.5410986398145093e-21,
+        2.3283064365386963e-10,
+        3.637978807091713e-12,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -0.012695187702775002,
+        2.1743146135122515e-05,
+        0.9986335635185242,
+        0.0506938099861145
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 Pelvis",
+      "child": "Bip01 Spine",
+      "parent_frame": [
+        0.08664214611053467,
+        8.987262845039368e-08,
+        0.00010375445708632469,
+        2.5410986398145093e-21,
+        2.3283064365386963e-10,
+        3.637978807091713e-12,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        2.081249249386019e-06,
+        -0.0003981583286076784,
+        -6.450289333770343e-07,
+        0.9999999403953552
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 Spine",
+      "child": "Bip01 Spine1",
+      "parent_frame": [
+        0.13030779361724854,
+        3.7369318306446075e-08,
+        0.00012934161350131035,
+        9.313225746154785e-10,
+        2.3283064365386963e-10,
+        -2.168404344971009e-19,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        9.313225746154785e-10,
+        2.3283064365386963e-10,
+        -2.168404344971009e-19,
+        1.0
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 Spine1",
+      "child": "Bip01 Spine2",
+      "parent_frame": [
+        0.16242682933807373,
+        6.28642737865448e-08,
+        0.0001427745446562767,
+        9.313225746154785e-10,
+        2.3283064365386963e-10,
+        -2.168404344971009e-19,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        9.313225746154785e-10,
+        2.3283064365386963e-10,
+        -2.168404344971009e-19,
+        1.0
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 Spine2",
+      "child": "Bip01 Neck",
+      "parent_frame": [
+        0.17932820320129395,
+        4.3190084397792816e-08,
+        0.00010022800415754318,
+        9.313225746154785e-10,
+        2.3283064365386963e-10,
+        -2.168404344971009e-19,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        9.313225746154785e-10,
+        2.3283064365386963e-10,
+        -2.168404344971009e-19,
+        1.0
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 30.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 30.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 30.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 Neck",
+      "child": "Bip01 Head",
+      "parent_frame": [
+        0.12585997581481934,
+        -4.819594323635101e-08,
+        -9.313225746154785e-10,
+        9.313225746154785e-10,
+        2.3283064365386963e-10,
+        -2.168404344971009e-19,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        4.544731257993817e-10,
+        -0.10996702313423157,
+        -3.8951702663325705e-07,
+        0.993935227394104
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 Spine2",
+      "child": "Bip01 L Clavicle",
+      "parent_frame": [
+        0.16086602210998535,
+        0.05971560999751091,
+        -1.4632940292358398e-05,
+        9.313225746154785e-10,
+        2.3283064365386963e-10,
+        -2.168404344971009e-19,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        0.7071067094802856,
+        0.7071067690849304,
+        0.0002825214178301394,
+        -0.0002805602562148124
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 L Clavicle",
+      "child": "Bip01 L UpperArm",
+      "parent_frame": [
+        0.1267540454864502,
+        2.384185791015625e-07,
+        -1.3504177331924438e-08,
+        0.0,
+        -4.484155085839415e-44,
+        -3.637978807091713e-12,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        0.003662578295916319,
+        -0.00508348923176527,
+        0.03945789113640785,
+        0.9992015957832336
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 65.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 65.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 65.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 L UpperArm",
+      "child": "Bip01 L Forearm",
+      "parent_frame": [
+        0.2647573947906494,
+        0.0,
+        -3.073364496231079e-08,
+        -4.656613428188905e-10,
+        2.3283064365386963e-10,
+        1.6880221664905548e-09,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -1.0668397415480868e-10,
+        0.23436209559440613,
+        -2.084882932962273e-09,
+        0.9721494913101196
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 Spine2",
+      "child": "Bip01 R Clavicle",
+      "parent_frame": [
+        0.15865039825439453,
+        -0.059710219502449036,
+        -1.660361886024475e-05,
+        9.313225746154785e-10,
+        2.3283064365386963e-10,
+        -2.168404344971009e-19,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -0.7071067690849304,
+        0.7071067094802856,
+        -0.0002805609256029129,
+        -0.0002825207484420389
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 25.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 R Clavicle",
+      "child": "Bip01 R UpperArm",
+      "parent_frame": [
+        0.12675407528877258,
+        -2.384185791015625e-07,
+        1.4901161193847656e-08,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -0.005183878820389509,
+        -0.005317827686667442,
+        -0.03278788551688194,
+        0.999434769153595
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 65.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 65.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 65.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 R UpperArm",
+      "child": "Bip01 R Forearm",
+      "parent_frame": [
+        0.2647573947906494,
+        0.0,
+        1.30385160446167e-08,
+        -9.31322685637781e-10,
+        -6.911789883570856e-19,
+        7.421476766467094e-10,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -3.901722056554036e-09,
+        0.22444704174995422,
+        1.615437672519704e-09,
+        0.9744862914085388
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 L Thigh",
+      "child": "Bip01 L Calf",
+      "parent_frame": [
+        0.46647608280181885,
+        -1.4901161193847656e-07,
+        8.195638656616211e-08,
+        4.336808689942018e-18,
+        1.862645149230957e-09,
+        -1.6880221664905548e-09,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -1.2842158447767815e-08,
+        0.10229095816612244,
+        -8.30282260722015e-08,
+        0.9947545528411865
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 L Calf",
+      "child": "Bip01 L Foot",
+      "parent_frame": [
+        0.5421422719955444,
+        8.940696716308594e-08,
+        -3.725290298461914e-08,
+        4.656612873077393e-10,
+        7.450580596923828e-09,
+        1.1641532182693481e-10,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        0.010324295610189438,
+        -0.02860359661281109,
+        -0.05324316769838333,
+        0.9981184601783752
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 R Thigh",
+      "child": "Bip01 R Calf",
+      "parent_frame": [
+        0.4664759635925293,
+        -2.682209014892578e-07,
+        1.1548399925231934e-07,
+        -6.2341624917916505e-19,
+        9.313225746154785e-10,
+        2.1827872842550278e-09,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        1.0723257837241817e-09,
+        0.09542903304100037,
+        3.57420830709998e-08,
+        0.9954362511634827
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Bip01 R Calf",
+      "child": "Bip01 R Foot",
+      "parent_frame": [
+        0.5421422719955444,
+        7.450580596923828e-08,
+        -1.1175870895385742e-07,
+        -2.6020845522207206e-17,
+        -7.4505797087454084e-09,
+        -3.7252898543727042e-09,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -0.03108811378479004,
+        -0.02347240224480629,
+        0.05553911626338959,
+        0.9976963400840759
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    }
+  ]
+}

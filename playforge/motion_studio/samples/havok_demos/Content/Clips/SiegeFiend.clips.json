@@ -1,0 +1,46 @@
+{
+  "bundles": {
+    "default": {
+      "clipCount": 4,
+      "compressedBytes": 26070,
+      "resource": "res://.cooked/Anims/SiegeFiend/default.anim.res"
+    }
+  },
+  "characterId": "SiegeFiend",
+  "clips": {
+    "MoveForward": {
+      "bundle": "default",
+      "compressedBytes": 6518,
+      "durationMs": 1400,
+      "loop": false,
+      "tracks": 33
+    },
+    "Neutral": {
+      "bundle": "default",
+      "compressedBytes": 6518,
+      "durationMs": 2000,
+      "loop": false,
+      "tracks": 31
+    },
+    "TurnLeft": {
+      "bundle": "default",
+      "compressedBytes": 6518,
+      "durationMs": 1333,
+      "loop": false,
+      "tracks": 33
+    },
+    "TurnRight": {
+      "bundle": "default",
+      "compressedBytes": 6518,
+      "durationMs": 1333,
+      "loop": false,
+      "tracks": 33
+    }
+  },
+  "cookedModelBytes": 698799,
+  "format": "MotionGraph",
+  "kind": "Clips",
+  "modelScene": "res://.cooked/Models/SiegeFiend/model.scn",
+  "rawGlbBytes": 902984,
+  "version": 1
+}

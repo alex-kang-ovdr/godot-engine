@@ -1,0 +1,160 @@
+{
+  "format": "MotionGraph",
+  "id": "st_layering_behavior",
+  "initial": "SingWalk",
+  "inputs": {
+    "ArmsEnabled": "bool",
+    "ArmsWeight": "float",
+    "SingEnabled": "bool",
+    "SingWeight": "float"
+  },
+  "kind": "ST",
+  "name": "Layering_Behavior",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/layering_behavior.gd"
+  },
+  "states": {
+    "Sing": {
+      "name": "Sing",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "SingArms": {
+      "name": "SingArms",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "SingWalk": {
+      "layers": [
+        {
+          "additive": false,
+          "bone": "Bip01 Spine1",
+          "clip": "Sing",
+          "partition": "upper_body",
+          "weight": 1,
+          "weight_var": "SingWeight"
+        },
+        {
+          "additive": false,
+          "bone": "Bip01 L Clavicle",
+          "clip": "SingArms",
+          "partition": "left_arm",
+          "weight": 1,
+          "weight_var": "ArmsWeight"
+        },
+        {
+          "additive": false,
+          "bone": "Bip01 R Clavicle",
+          "clip": "SingArms",
+          "partition": "right_arm",
+          "weight": 1,
+          "weight_var": "ArmsWeight"
+        }
+      ],
+      "name": "SingWalk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.3
+      }
+    },
+    "Walk": {
+      "name": "Walk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.3
+      }
+    }
+  },
+  "transitionOrder": [
+    "ToggleSing",
+    "ResumeSing",
+    "PreviewSing",
+    "BackFromSing",
+    "PreviewArms",
+    "BackFromArms"
+  ],
+  "transitions": {
+    "BackFromArms": {
+      "blendMs": 350,
+      "from": "SingArms",
+      "key": "8",
+      "priority": 10,
+      "to": "SingWalk",
+      "when": "event"
+    },
+    "BackFromSing": {
+      "blendMs": 350,
+      "from": "Sing",
+      "key": "7",
+      "priority": 10,
+      "to": "SingWalk",
+      "when": "event"
+    },
+    "PreviewArms": {
+      "blendMs": 350,
+      "from": "SingWalk",
+      "key": "8",
+      "priority": 10,
+      "to": "SingArms",
+      "when": "event"
+    },
+    "PreviewSing": {
+      "blendMs": 350,
+      "from": "SingWalk",
+      "key": "7",
+      "priority": 10,
+      "to": "Sing",
+      "when": "event"
+    },
+    "ResumeSing": {
+      "blendMs": 500,
+      "from": "Walk",
+      "key": "K",
+      "priority": 20,
+      "to": "SingWalk",
+      "when": "event"
+    },
+    "ToggleSing": {
+      "blendMs": 500,
+      "from": "SingWalk",
+      "key": "K",
+      "priority": 20,
+      "to": "Walk",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "ArmsEnabled": {
+      "name": "ArmsEnabled",
+      "value": true
+    },
+    "ArmsWeight": {
+      "max": 1,
+      "min": 0,
+      "name": "ArmsWeight",
+      "type": "float",
+      "value": 1
+    },
+    "SingEnabled": {
+      "name": "SingEnabled",
+      "value": true
+    },
+    "SingWeight": {
+      "max": 1,
+      "min": 0,
+      "name": "SingWeight",
+      "type": "float",
+      "value": 1
+    }
+  },
+  "version": 1
+}

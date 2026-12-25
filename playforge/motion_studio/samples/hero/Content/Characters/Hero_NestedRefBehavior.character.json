@@ -1,0 +1,29 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "CombatSub": "IdleSword",
+    "SubRoot": "Idle"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "IdleSword": "IdleSword"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_nestedrefbehavior",
+  "kind": "Character",
+  "name": "Hero_NestedRefBehavior",
+  "ragdoll": null,
+  "rig": {
+    "height": 0.05,
+    "left": "LeftLegFoot",
+    "op": "rig",
+    "right": "RightLegFoot",
+    "torso": "Ribcage",
+    "weight": 0.85
+  },
+  "script": "res://scripts/hero_behavior.gd",
+  "skeleton": "sk_hero",
+  "st": "st_hero_nestedrefbehavior",
+  "version": 1
+}

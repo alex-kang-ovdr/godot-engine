@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://playforge.dev/schemas/motionflow/v6/st.schema.json",
+  "title": "MotionFlow v6 StateMachine (ST)",
+  "type": "object",
+  "required": ["format", "kind", "version", "id", "name", "initial", "states", "transitions", "transitionOrder"],
+  "properties": {
+    "format": { "const": "MotionGraph" },
+    "kind": { "const": "ST" },
+    "version": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "displayName": { "type": "string", "maxLength": 120 },
+    "initial": { "type": "string", "minLength": 1 },
+    "startMode": { "type": "string", "enum": ["default", "random", "sync"] },
+    "syncVar": { "type": "string" },
+    "returnPrevEvent": { "type": "string" },
+    "randomTransEvent": { "type": "string" },
+    "firstPerson": { "type": "boolean" },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "enum": ["bool", "int", "float", "string"] }
+    },
+    "variables": { "type": "object" },
+    "controls": { "type": "object" },
+    "settings": { "type": "object" },
+    "script": {
+      "type": "object",
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "hooks": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "states": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "displayName": { "type": "string" },
+          "clip": { "type": "string" },
+          "mode": { "type": "string", "enum": ["motion", "ragdoll", "recover", "launch", "once", "roll", "climb"] },
+          "playback": { "type": "object" },
+          "physics": { "type": "object" },
+          "blend": { "type": "object" },
+          "selector": { "type": "object" },
+          "layer": { "type": "object" },
+          "layers": { "type": "array" },
+          "generator": { "type": "object" },
+          "modifiers": { "type": "array" },
+          "triggers": { "type": "array" },
+          "enterEvent": { "type": "string" },
+          "exitEvent": { "type": "string" },
+          "onEnterSet": { "type": "object" },
+          "onExitSet": { "type": "object" },
+          "scriptHooks": { "type": "object" },
+          "group": { "type": "string" },
+          "behaviorRef": { "type": "string" }
+        }
+      }
+    },
+    "transitions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["from", "to", "priority", "blendMs"],
+        "properties": {
+          "from": { "type": "string", "minLength": 1 },
+          "to": { "type": "string", "minLength": 1 },
+          "when": { "type": "string" },
+          "key": { "type": "string" },
+          "equals": {},
+          "value": { "type": "number" },
+          "priority": { "type": "integer", "minimum": -999, "maximum": 999 },
+          "blendMs": { "type": "integer", "minimum": 0, "maximum": 5000 },
+          "triggerEnterMs": { "type": "integer", "minimum": 0, "maximum": 600000 },
+          "triggerExitMs": { "type": "integer", "minimum": 0, "maximum": 600000 },
+          "eventName": { "type": "string" },
+          "transitionClip": { "type": "string" },
+          "selfMode": { "type": "string", "enum": ["continue", "reset", "blend"] },
+          "disabled": { "type": "boolean" },
+          "delayStateChange": { "type": "boolean" },
+          "uninterruptible": { "type": "boolean" },
+          "abutEnd": { "type": "boolean" },
+          "allowSelf": { "type": "boolean" }
+        }
+      }
+    },
+    "transitionOrder": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "modifiers": { "type": "array" },
+    "curves": { "type": "object" },
+    "eventPayloads": { "type": "object" }
+  }
+}

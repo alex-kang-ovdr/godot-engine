@@ -1,0 +1,22 @@
+{
+  "asset": "HivequeenDischarger",
+  "bindings": {
+    "FireGun": "Shoot",
+    "Idle": "Idle",
+    "RefPose": "Idle"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "Shoot": "Shoot"
+  },
+  "format": "MotionGraph",
+  "id": "char_aa_animatedgun",
+  "kind": "Character",
+  "name": "AA_AnimatedGun",
+  "ragdoll": null,
+  "script": "res://scripts/animated_attachments_behavior.gd",
+  "skeleton": "sk_hivequeendischarger",
+  "st": "st_aa_animatedgun",
+  "version": 1
+}

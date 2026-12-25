@@ -1,0 +1,89 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_09_lookat_footik",
+  "initial": "Idle",
+  "inputs": {
+    "FootIkOn": "bool",
+    "LookAtIsInLimitCone": "bool",
+    "LookAtOn": "bool",
+    "LookPitch": "float",
+    "LookYaw": "float"
+  },
+  "kind": "ST",
+  "name": "Hero_09_LookAt_FootIK",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_tutorial_parkour.gd"
+  },
+  "states": {
+    "Idle": {
+      "group": "IK",
+      "name": "Idle + LookAt/FootIK",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Run": {
+      "group": "IK",
+      "name": "Run + LookAt/FootIK",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    }
+  },
+  "transitionOrder": [
+    "ToRun",
+    "ToIdle"
+  ],
+  "transitions": {
+    "ToIdle": {
+      "blendMs": 160,
+      "eventName": "ToIdle",
+      "from": "Run",
+      "priority": 30,
+      "to": "Idle",
+      "when": "event"
+    },
+    "ToRun": {
+      "blendMs": 160,
+      "eventName": "ToRun",
+      "from": "Idle",
+      "priority": 30,
+      "to": "Run",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "FootIkOn": {
+      "name": "FootIkOn",
+      "value": true
+    },
+    "LookAtIsInLimitCone": {
+      "name": "LookAtIsInLimitCone",
+      "value": true
+    },
+    "LookAtOn": {
+      "name": "LookAtOn",
+      "value": true
+    },
+    "LookPitch": {
+      "max": 45,
+      "min": -45,
+      "name": "LookPitch (deg)",
+      "type": "float",
+      "value": 10
+    },
+    "LookYaw": {
+      "max": 90,
+      "min": -90,
+      "name": "LookYaw (deg)",
+      "type": "float",
+      "value": 30
+    }
+  },
+  "version": 1
+}

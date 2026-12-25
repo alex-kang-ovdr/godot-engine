@@ -1,0 +1,24 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_as_sharedbehaviorgraph",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -200,
+      "y": 0
+    },
+    "Jump": {
+      "x": 280,
+      "y": 0
+    },
+    "Run": {
+      "x": 60,
+      "y": 90
+    },
+    "Walk": {
+      "x": 60,
+      "y": -90
+    }
+  },
+  "version": 1
+}

@@ -1,0 +1,320 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "Hero"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "left": "LeftLegFoot",
+        "right": "RightLegFoot",
+        "torso": "Ribcage",
+        "height": 0.05,
+        "weight": 0.85,
+        "op": "rig"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/hero_behavior.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "SelectorIndex",
+        "type": "int",
+        "value": 0,
+        "min": 0,
+        "max": 3,
+        "op": "variable",
+        "name": "SelectorIndex"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "DeterminismTick",
+        "type": "float",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 999.0,
+        "op": "variable",
+        "name": "DeterminismTick"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "RefPose",
+        "name": "RefPose",
+        "x": -220.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "RefPose",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "RefPose",
+        "clip": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Walk",
+        "name": "Walk",
+        "x": 40.0,
+        "y": -90.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Walk",
+        "loop": true,
+        "speed": 1.8,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Walk",
+        "clip": "Walk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Run",
+        "name": "Run",
+        "x": 40.0,
+        "y": 90.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Run",
+        "loop": true,
+        "speed": 4.4,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Run",
+        "clip": "Run"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "RefPose"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Step1",
+        "from": "RefPose",
+        "to": "Walk",
+        "when": "event",
+        "priority": 15,
+        "blend": 0.13,
+        "value": 0.0,
+        "key": "7"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Step2",
+        "from": "Walk",
+        "to": "Run",
+        "when": "event",
+        "priority": 15,
+        "blend": 0.13,
+        "value": 0.0,
+        "key": "8"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Reset",
+        "from": "Run",
+        "to": "RefPose",
+        "when": "event",
+        "priority": 15,
+        "blend": 0.13,
+        "value": 0.0,
+        "key": "9"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "RefPose",
+        "kind": "reference_pose",
+        "clips": [
+          "Idle"
+        ],
+        "params": {},
+        "op": "generator"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "event": "Step1",
+        "kind": "int",
+        "value": 1,
+        "intensity": 0.0,
+        "duration": 0.0,
+        "op": "event_payload"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "event": "Step2",
+        "kind": "real",
+        "value": 2.5,
+        "intensity": 0.0,
+        "duration": 0.0,
+        "op": "event_payload"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "on_pre_update": "on_determinism_select_new_index",
+        "op": "state_script",
+        "id": "RefPose"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 26,
+  "theme": {
+    "label": "Hero · Determinism Test",
+    "color": "818cf8",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

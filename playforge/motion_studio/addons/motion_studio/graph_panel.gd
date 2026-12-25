@@ -12,7 +12,7 @@ extends Window
 # - HAT Selection Shortcuts: Ctrl+A (All), Shift+A (States), Ctrl+Shift+A (Transitions),
 #   Delete / Shift+Delete
 
-const Graph = preload("res://runtime/motion_graph.gd")
+const Graph = preload("res://addons/motion_studio/runtime/motion_graph.gd")
 const HatShortcuts = preload("hat_shortcuts.gd")
 
 enum ViewMode { GRAPH, FLOW }
@@ -73,6 +73,7 @@ class FlowViewCanvas extends Control:
 		var layout_state := func(sid: String, parent_key: String, depth: int) -> float:
 			var n: Dictionary = doc.nodes[sid]
 			var skey := "state:" + sid
+			var has_sel := n.has("selector")
 			var has_blend := n.has("blend")
 			var has_layer := n.has("layer")
 			var clip_name := str(bindings.get(sid, "Unbound"))
@@ -81,7 +82,12 @@ class FlowViewCanvas extends Control:
 			if not collapsed.get(skey, false):
 				var child_depth := depth + 1
 				var parent_for_clip := skey
-				if has_blend:
+				if has_sel:
+					var slkey := "sel:" + sid
+					add_node.call(slkey, skey, "Selector (%s)" % str(n.selector.get("var_id", "")), "%d clips" % n.selector.get("clips", []).size(), "generator", sid, child_depth, next_y[0], true)
+					parent_for_clip = slkey
+					child_depth += 1
+				elif has_blend:
 					var bkey := "blend:" + sid
 					add_node.call(bkey, skey, "Blend (%s)" % n.blend.mode, "%d clips" % n.blend.clips.size(), "blend", sid, child_depth, next_y[0], true)
 					parent_for_clip = bkey
@@ -89,10 +95,19 @@ class FlowViewCanvas extends Control:
 				add_node.call("clip:" + sid, parent_for_clip, clip_name, "hkbClipGenerator", "clip", sid, child_depth, next_y[0], false)
 				next_y[0] += box_h + row_gap
 				if has_layer:
-					add_node.call("layer:" + sid, skey, "Layer: " + str(n.layer.clip), "w=%.2f" % float(n.layer.weight), "blend", sid, depth + 1, next_y[0], false)
+					var wtxt := str(n.layer.weight_var) if str(n.layer.get("weight_var", "")) != "" else ("w=%.2f" % float(n.layer.weight))
+					add_node.call("layer:" + sid, skey, "Layer: " + str(n.layer.clip), wtxt, "blend", sid, depth + 1, next_y[0], false)
+					next_y[0] += box_h + row_gap
+				if n.has("script") and not n.script.is_empty():
+					var hook_txt := ", ".join(n.script.values()).left(26)
+					add_node.call("script:" + sid, skey, "GDScript (%d)" % n.script.size(), hook_txt, "script", sid, depth + 1, next_y[0], false)
+					next_y[0] += box_h + row_gap
+				var bref: String = str(n.get("behavior_ref", ""))
+				if bref != "":
+					add_node.call("bref:" + sid, skey, "Ref: " + bref, "hkbBehaviorReferenceGenerator", "behavior_ref", sid, depth + 1, next_y[0], false)
 					next_y[0] += box_h + row_gap
 				if has_mod:
-					add_node.call("mod:" + sid, skey, "PoseModifier", "FootIK / Torso", "modifier", sid, depth + 1, next_y[0], false)
+					add_node.call("mod:" + sid, skey, "PoseModifier", "FootIK / LookAt", "modifier", sid, depth + 1, next_y[0], false)
 					next_y[0] += box_h + row_gap
 			else:
 				next_y[0] += box_h + row_gap
@@ -108,8 +123,36 @@ class FlowViewCanvas extends Control:
 			var state_ids: Array = doc.nodes.keys()
 			var y_start: float = next_y[0]
 			if not collapsed.get(sm_key, false):
+				var grouped := {}
+				var group_order := []
 				for sid in state_ids:
-					layout_state.call(sid, sm_key, 1)
+					var gname: String = str(doc.nodes[sid].get("group", ""))
+					if not grouped.has(gname):
+						grouped[gname] = []
+						group_order.append(gname)
+				if group_order.size() == 1 and group_order[0] == "":
+					for sid in state_ids:
+						layout_state.call(sid, sm_key, 1)
+				else:
+					for sid in state_ids:
+						var gname: String = str(doc.nodes[sid].get("group", ""))
+						grouped[gname].append(sid)
+					for gname_v in group_order:
+						var gname: String = str(gname_v)
+						var gmembers: Array = grouped[gname]
+						if gname == "":
+							for sid in gmembers:
+								layout_state.call(sid, sm_key, 1)
+						else:
+							var gkey := "subsm:" + gname
+							var gy0: float = next_y[0]
+							if not collapsed.get(gkey, false):
+								for sid in gmembers:
+									layout_state.call(sid, gkey, 2)
+							else:
+								next_y[0] += box_h + row_gap
+							var gy_mid := (gy0 + maxf(gy0, next_y[0] - box_h - row_gap)) * 0.5
+							add_node.call(gkey, sm_key, "Sub-SM: " + gname, "%d states" % gmembers.size(), "state_machine", str(gmembers[0]), 1, gy_mid, true)
 			else:
 				next_y[0] += box_h + row_gap
 			var y_mid := (y_start + maxf(y_start, next_y[0] - box_h - row_gap)) * 0.5
@@ -285,10 +328,16 @@ var content_root := VBoxContainer.new()
 var docked: bool = false
 var view_mode: int = ViewMode.GRAPH
 var flow_root_state: String = ""
+var current_sub_sm: String = ""
+var breadcrumb_bar: HFlowContainer
+var state_edges_list: ItemList
 var canvas := GraphEdit.new()
 var flow_canvas: FlowViewCanvas
 var btn_graph_view: Button
 var btn_flow_view: Button
+var btn_pad_toggle: Button
+var _pad_manual_state: int = -1 # -1=auto, 0=hide, 1=show
+var _pad_last_auto: bool = true
 var btn_float: CheckButton
 var state_id := ""
 var state_name := LineEdit.new()
@@ -312,6 +361,31 @@ var edge_self_mode := OptionButton.new()
 var edge_trigger_enter := SpinBox.new()
 var edge_trigger_exit := SpinBox.new()
 var edge_event_name := LineEdit.new()
+var edge_transition_clip := LineEdit.new()
+var scratchpad_tabs: TabContainer
+var _gen_kind: OptionButton
+var _gen_clips: LineEdit
+var _anim_set_summary: Label
+var _layers_list_lbl: Label
+var _layer_clip_edit: LineEdit
+var _layer_bone_edit: LineEdit
+var _layer_weight_spin: SpinBox
+var _mods_summary_lbl: Label
+var _mod_kind: OptionButton
+var _mod_param_edit: LineEdit
+var _rig_quad_chk: CheckBox
+var _rig_hand_chk: CheckBox
+var _rig_slope_chk: CheckBox
+var _rig_world_gain: SpinBox
+var _payload_event_edit: LineEdit
+var _payload_kind: OptionButton
+var _payload_val_spin: SpinBox
+var _attach_summary_lbl: Label
+var _attach_id_edit: LineEdit
+var _attach_bone_edit: LineEdit
+var _attach_shape_edit: LineEdit
+var _attach_ragdoll_chk: CheckBox
+var _hook_edits := {}
 var report := Label.new()
 var trace := RichTextLabel.new()
 var freeze := CheckButton.new()
@@ -355,7 +429,7 @@ func button(parent: Control, caption: String, callback: Callable, tip := ""):
 
 func _ready():
 	get_tree().physics_frame.connect(sample_previous_tick)
-	title = "MotionStudio   /   HAT Behavior Editor"
+	title = "MotionStudio   /   Behavior Editor"
 	min_size = Vector2i(730, 490)
 	size = Vector2i(1040, 680)
 	visible = false
@@ -386,31 +460,129 @@ func _ready():
 	add_child(content_root)
 	content_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
-	# --- HAT BehaviorEditor Toolbar (hkBehaviorEditorToolbar parity) ---
+	# --- Compact Single-Row HAT BehaviorEditor Toolbar ---
 	var hat_bar := HFlowContainer.new()
 	hat_bar.add_theme_constant_override("h_separation", 4)
 	hat_bar.add_theme_constant_override("v_separation", 3)
 	content_root.add_child(hat_bar)
 
-	btn_graph_view = button(hat_bar, "Graph (G)", func(): set_view_mode(ViewMode.GRAPH), "G: 상태머신 Graph View")
-	btn_flow_view = button(hat_bar, "Flow (F)", func(): set_view_mode(ViewMode.FLOW, ""), "F: 포즈 흐름 Flow View (Shift+F: 선택 상태 루트)")
-	button(hat_bar, "Parent", func():
+	btn_graph_view = button(hat_bar, "Graph", func(): set_view_mode(ViewMode.GRAPH), "G: 상태머신 Graph View")
+	btn_flow_view = button(hat_bar, "Flow", func(): set_view_mode(ViewMode.FLOW, ""), "F: 포즈 흐름 Flow View (Shift+F: 선택 상태 루트)")
+	button(hat_bar, "↑", func():
 		flow_root_state = ""
-		if view_mode == ViewMode.FLOW:
+		if current_sub_sm != "":
+			set_sub_sm("")
+		elif view_mode == ViewMode.FLOW:
 			flow_canvas.rebuild_layout()
 			flow_canvas.zoom_extents(false)
 		else:
 			zoom_extents_all(), "상위 루트 StateMachine으로 이동 (XBtn1 / C)")
-	button(hat_bar, "Zoom All (Shift+Z)", zoom_extents_all, "Shift+Z 또는 Alt+RMB: 전체 맞춤")
-	button(hat_bar, "Zoom Sel", zoom_extents_selected, "Ctrl+Shift+Z: 선택 노드 맞춤")
-	button(hat_bar, "Organize", organize_layout, "HAT Organize: 상태 노드 자동 레이아웃 정렬")
-	button(hat_bar, "Auto-Rename (R)", auto_rename_selected, "R: 연결된 클립 이름으로 상태 자동 명명")
+	add_state = button(hat_bar, "+ State", func(): write_node(true), "새 상태 추가 (캔버스 Ctrl+RMB로도 즉시 생성)")
+
+	var m_gedit := MenuButton.new()
+	m_gedit.text = "Edit ▾"
+	m_gedit.tooltip_text = "상태 이름/복제/삭제/시작 상태/실행 취소"
+	var pge := m_gedit.get_popup()
+	pge.add_item("Rename Selected (F2)", 0)
+	pge.add_item("Auto-Rename (R)", 1)
+	pge.add_item("Duplicate State", 2)
+	pge.add_item("Set as Start State", 3)
+	pge.add_item("Delete State (Del)", 4)
+	pge.add_separator()
+	pge.add_item("Undo (Ctrl+Z)", 5)
+	pge.add_item("Redo (Ctrl+Y)", 6)
+	pge.add_item("Clear Graph...", 7)
+	pge.id_pressed.connect(func(eid: int):
+		match eid:
+			0: begin_rename_selected()
+			1: auto_rename_selected()
+			2: duplicate_state()
+			3: edit({"op": "start", "id": state_id})
+			4: edit({"op": "remove", "id": state_id})
+			5: studio.action("undo")
+			6: studio.action("redo")
+			7:
+				var confirm := ConfirmationDialog.new()
+				content_root.add_child(confirm)
+				confirm.dialog_text = "모든 상태와 전이를 지울까요? 작업 이력에서 되돌릴 수 있습니다."
+				confirm.confirmed.connect(func(): edit({"op": "clear"}))
+				confirm.visibility_changed.connect(func():
+					if not confirm.visible:
+						confirm.queue_free())
+				confirm.popup_centered()
+	)
+	hat_bar.add_child(m_gedit)
+
+	var m_cfg := MenuButton.new()
+	m_cfg.text = "Config ▾"
+	m_cfg.tooltip_text = "혼합·클립 재생·리그/IK·물리·변수·트리거·GDScript 훅 설정"
+	var pgc := m_cfg.get_popup()
+	pgc.add_item("Blend / Layer Mix...", 0)
+	pgc.add_item("Clip Playback & Mirror...", 1)
+	pgc.add_item("Rig / IK / LookAt...", 2)
+	pgc.add_item("Physics Dynamics...", 3)
+	pgc.add_item("Variables & Flags...", 4)
+	pgc.add_item("Triggers, Notify & SM Config...", 5)
+	pgc.add_item("Input Mapping & Test...", 6)
+	pgc.add_separator()
+	pgc.add_item("Open GDScript Dock", 7)
+	pgc.about_to_popup.connect(func():
+		var has_phys: bool = is_instance_valid(studio) and is_instance_valid(studio.builder.actor) and studio.builder.actor.has_method("motion_sensors")
+		pgc.set_item_disabled(pgc.get_item_index(3), not has_phys))
+	pgc.id_pressed.connect(func(cid: int):
+		match cid:
+			0: edit_mix()
+			1: edit_playback()
+			2: edit_rig()
+			3: edit_physics()
+			4: edit_flag()
+			5: edit_has_state_and_sm()
+			6: open_mapping()
+			7:
+				if is_instance_valid(studio) and studio.has_method("focus_gdscript_dock"):
+					studio.focus_gdscript_dock()
+	)
+	hat_bar.add_child(m_cfg)
+
+	var m_gview := MenuButton.new()
+	m_gview.text = "View ▾"
+	m_gview.tooltip_text = "그래프 맞춤 · 자동 정렬 · 별도 창 분리"
+	var pgv := m_gview.get_popup()
+	pgv.add_item("Zoom All (Shift+Z)", 0)
+	pgv.add_item("Zoom Selected (Ctrl+Shift+Z)", 1)
+	pgv.add_item("Organize Layout", 2)
+	pgv.add_separator()
+	pgv.add_check_item("Float in Separate Window", 3)
+	pgv.about_to_popup.connect(func():
+		pgv.set_item_checked(pgv.get_item_index(3), is_instance_valid(btn_float) and btn_float.button_pressed))
+	pgv.id_pressed.connect(func(vid: int):
+		match vid:
+			0: zoom_extents_all()
+			1: zoom_extents_selected()
+			2: organize_layout()
+			3:
+				if is_instance_valid(btn_float):
+					btn_float.button_pressed = not btn_float.button_pressed
+	)
+	hat_bar.add_child(m_gview)
+
+	var bar_spacer := Control.new()
+	bar_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hat_bar.add_child(bar_spacer)
+
+	btn_pad_toggle = Button.new()
+	btn_pad_toggle.text = "Props"
+	btn_pad_toggle.toggle_mode = true
+	btn_pad_toggle.button_pressed = false
+	btn_pad_toggle.tooltip_text = "선택 상태·전이 Scratchpad 인스펙터 열기/닫기"
+	btn_pad_toggle.toggled.connect(func(on: bool): set_inspector_visible(on))
+	hat_bar.add_child(btn_pad_toggle)
 
 	btn_float = CheckButton.new()
 	btn_float.text = "별도 창"
-	btn_float.tooltip_text = "Behavior Editor를 별도 창으로 분리하거나 워크스페이스에 도킹합니다."
 	btn_float.name = "Floating"
-	hat_bar.add_child(btn_float)
+	btn_float.visible = false
+	content_root.add_child(btn_float)
 	btn_float.toggled.connect(func(enabled):
 		if enabled:
 			if docked:
@@ -424,40 +596,11 @@ func _ready():
 			if is_instance_valid(studio) and studio.has_method("redock_graph_panel"):
 				studio.redock_graph_panel())
 
-	# --- State Editing Row ---
-	var bar := HFlowContainer.new()
-	bar.add_theme_constant_override("h_separation", 4)
-	bar.add_theme_constant_override("v_separation", 3)
-	content_root.add_child(bar)
-	state_name.placeholder_text = "상태 이름 (F2)"
-	state_name.custom_minimum_size.x = 120
-	state_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	state_name.text_submitted.connect(func(_t): write_node(false))
-	bar.add_child(state_name)
-	add_state = button(bar, "추가", func(): write_node(true), "새 상태 추가 (캔버스 Ctrl+RMB로도 즉시 생성)")
-	button(bar, "복제", duplicate_state)
-	button(bar, "혼합", edit_mix)
-	button(bar, "클립 재생", edit_playback)
-	button(bar, "리그", edit_rig)
-	var dynamics: Button = button(bar, "물리", edit_physics)
-	dynamics.visible = is_instance_valid(studio) and is_instance_valid(studio.builder.actor) and studio.builder.actor.has_method("motion_sensors")
-	button(bar, "변수", edit_flag)
-	button(bar, "트리거·알림", edit_has_state_and_sm, "HAS 2015.1 State Enter/Exit Notify, Clip Triggers & Start State Mode")
-	button(bar, "매핑 · 테스트", open_mapping)
-	button(bar, "이름 적용", func(): write_node(false))
-	button(bar, "시작 상태", func(): edit({"op": "start", "id": state_id}))
-	button(bar, "상태 삭제", func(): edit({"op": "remove", "id": state_id}), "Delete / Shift+Delete")
-	button(bar, "빈 그래프", func():
-		var confirm := ConfirmationDialog.new()
-		content_root.add_child(confirm)
-		confirm.dialog_text = "모든 상태와 전이를 지울까요? 작업 이력에서 되돌릴 수 있습니다."
-		confirm.confirmed.connect(func(): edit({"op": "clear"}))
-		confirm.visibility_changed.connect(func():
-			if not confirm.visible:
-				confirm.queue_free())
-		confirm.popup_centered())
-	button(bar, "취소", func(): studio.action("undo"), "Ctrl+Z")
-	button(bar, "다시 실행", func(): studio.action("redo"), "Ctrl+Y")
+	# --- HAT Sub-StateMachine Breadcrumb Bar (Root > Sub-SM) ---
+	breadcrumb_bar = HFlowContainer.new()
+	breadcrumb_bar.add_theme_constant_override("h_separation", 4)
+	breadcrumb_bar.add_theme_constant_override("v_separation", 2)
+	content_root.add_child(breadcrumb_bar)
 
 	# --- Main Split: GraphEdit / FlowView + Scratchpad/Inspector ---
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -467,7 +610,7 @@ func _ready():
 	var view_stack := Control.new()
 	view_stack.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	view_stack.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	view_stack.custom_minimum_size = Vector2(300, 220)
+	view_stack.custom_minimum_size = Vector2(170, 140)
 	split.add_child(view_stack)
 
 	canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -527,8 +670,23 @@ func _ready():
 
 	# --- Right Side Scratchpad (Transitions + Notes + Trace) ---
 	var side := VBoxContainer.new()
-	timeline_split.custom_minimum_size.x = 252
+	timeline_split.custom_minimum_size.x = 178
+	timeline_split.visible = false
+	_pad_last_auto = false
 	split.add_child(timeline_split)
+	split.resized.connect(func():
+		if not is_instance_valid(timeline_split) or not is_instance_valid(split):
+			return
+		var want_auto := split.size.x >= 680.0
+		if want_auto != _pad_last_auto:
+			_pad_last_auto = want_auto
+			_pad_manual_state = -1
+		var show_pad := want_auto if _pad_manual_state < 0 else (_pad_manual_state == 1)
+		timeline_split.visible = show_pad
+		if is_instance_valid(btn_pad_toggle):
+			btn_pad_toggle.set_pressed_no_signal(show_pad)
+		if is_instance_valid(studio) and studio.has_method("_sync_chrome_menu_checks"):
+			studio._sync_chrome_menu_checks())
 	var scroll := ScrollContainer.new()
 	scroll.custom_minimum_size.y = 195
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -537,13 +695,33 @@ func _ready():
 	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(side)
 
-	control(side, Label.new()).text = "Scratchpad  ·  전이 속성 (우선순위 높은 순)"
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 4)
+	side.add_child(name_row)
+	state_name.placeholder_text = "상태 이름 (F2)"
+	state_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	state_name.text_submitted.connect(func(_t): write_node(false))
+	name_row.add_child(state_name)
+	button(name_row, "적용", func(): write_node(false))
+
+	scratchpad_tabs = TabContainer.new()
+	scratchpad_tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scratchpad_tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scratchpad_tabs.clip_tabs = true
+	side.add_child(scratchpad_tabs)
+
+	var tab_trans := VBoxContainer.new()
+	tab_trans.name = "Transitions"
+	tab_trans.add_theme_constant_override("separation", 4)
+	scratchpad_tabs.add_child(tab_trans)
+
+	control(tab_trans, Label.new()).text = "전이 속성 (우선순위 높은 순)"
 	edges.fit_to_longest_item = false
-	side.add_child(edges)
+	tab_trans.add_child(edges)
 	edges.item_selected.connect(read_edge)
 	for pair in [["출발", source], ["도착", target], ["조건", condition], ["우선순위", priority], ["혼합 시간 (초)", fade], ["속도 기준 (m/s)", limit]]:
 		var row := HBoxContainer.new()
-		side.add_child(row)
+		tab_trans.add_child(row)
 		control(row, Label.new()).text = pair[0]
 		pair[1].size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(pair[1])
@@ -552,7 +730,7 @@ func _ready():
 	option(event_key, "단축키 없음", "")
 	for key in Graph.KEYS:
 		option(event_key, key, key)
-	side.add_child(event_key)
+	tab_trans.add_child(event_key)
 	event_key.visible = false
 	event_key.tooltip_text = "이벤트 전이에 연결할 키입니다. 출발 상태가 다르면 같은 키를 사용할 수 있습니다."
 	condition.item_selected.connect(func(_i): event_key.visible = selected(condition) == "event")
@@ -568,7 +746,7 @@ func _ready():
 	# HAS 2015.1 Extended Transition Flags, Trigger Interval & Event+Condition
 	var has_flags_row := HFlowContainer.new()
 	has_flags_row.add_theme_constant_override("h_separation", 6)
-	side.add_child(has_flags_row)
+	tab_trans.add_child(has_flags_row)
 	edge_disabled.text = "Disabled"
 	edge_delay_state.text = "Delay State"
 	edge_uninterruptible.text = "Uninterrupt"
@@ -578,14 +756,14 @@ func _ready():
 		cb.add_theme_font_size_override("font_size", 11)
 		has_flags_row.add_child(cb)
 	var self_row := HBoxContainer.new()
-	side.add_child(self_row)
+	tab_trans.add_child(self_row)
 	control(self_row, Label.new()).text = "Self Mode"
 	for sm in Graph.SELF_MODES:
 		option(edge_self_mode, sm, sm)
 	edge_self_mode.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	self_row.add_child(edge_self_mode)
 	var iv_row := HBoxContainer.new()
-	side.add_child(iv_row)
+	tab_trans.add_child(iv_row)
 	control(iv_row, Label.new()).text = "Interval(s)"
 	for sb in [edge_trigger_enter, edge_trigger_exit]:
 		sb.min_value = 0.0
@@ -594,9 +772,11 @@ func _ready():
 		sb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		iv_row.add_child(sb)
 	edge_event_name.placeholder_text = "Event+Cond 이름 (선택)"
-	side.add_child(edge_event_name)
+	tab_trans.add_child(edge_event_name)
+	edge_transition_clip.placeholder_text = "GeneratorTransition Clip (선택)"
+	tab_trans.add_child(edge_transition_clip)
 	var edge_btns := HBoxContainer.new()
-	side.add_child(edge_btns)
+	tab_trans.add_child(edge_btns)
 	apply_edge = button(edge_btns, "전이 적용", write_edge)
 	button(edge_btns, "삭제", func(): edit({"op": "unlink", "id": selected(edges)}))
 	button(edge_btns, "이벤트 발화", func():
@@ -604,9 +784,19 @@ func _ready():
 		if eid != "" and is_instance_valid(studio):
 			studio.raise_event_live(eid))
 
+	control(tab_trans, Label.new()).text = "선택 상태 연결 전이 (클릭 시 편집)"
+	state_edges_list = ItemList.new()
+	state_edges_list.custom_minimum_size.y = 72
+	state_edges_list.item_selected.connect(func(idx: int):
+		var eid: String = str(state_edges_list.get_item_metadata(idx))
+		if eid != "":
+			choose(edges, eid)
+			read_edge(edges.selected))
+	tab_trans.add_child(state_edges_list)
+
 	# Review #hashtag note field for selected state (hkReviewList parity)
 	var note_row := HBoxContainer.new()
-	side.add_child(note_row)
+	tab_trans.add_child(note_row)
 	state_note.placeholder_text = "리뷰 노트 (N) 예: #todo 블렌드 확인"
 	state_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	state_note.text_submitted.connect(func(_t): save_state_note())
@@ -614,11 +804,170 @@ func _ready():
 	button(note_row, "노트", save_state_note, "선택 상태에 #해시태그 리뷰 노트 저장")
 
 	stop_on.text = "선택한 조건 실패 시 정지"
-	side.add_child(stop_on)
+	tab_trans.add_child(stop_on)
 	stop_on.toggled.connect(func(on):
 		if is_instance_valid(current_actor):
 			current_actor.break_on_edge = selected(edges) if on else "")
-	pause = button(side, "계속 실행", resume)
+	pause = button(tab_trans, "계속 실행", resume)
+
+	# Tab 2: State & Gen (Generator Kind + AnimSets/Bundles)
+	var tab_gen := VBoxContainer.new()
+	tab_gen.name = "State & Gen"
+	tab_gen.add_theme_constant_override("separation", 5)
+	scratchpad_tabs.add_child(tab_gen)
+	control(tab_gen, Label.new()).text = "Generator Kind (HAS)"
+	_gen_kind = OptionButton.new()
+	for gk in ["clip", "blend", "selector", "sequence", "pose_matching", "docking", "parametric", "reference_pose", "pin_bones"]:
+		option(_gen_kind, gk, gk)
+	tab_gen.add_child(_gen_kind)
+	_gen_clips = LineEdit.new()
+	_gen_clips.placeholder_text = "Clips (쉼표 구분: Idle,Walk)"
+	tab_gen.add_child(_gen_clips)
+	button(tab_gen, "Generator 적용", func():
+		if state_id == "":
+			return
+		var cl := []
+		for part in _gen_clips.text.split(","):
+			var p := part.strip_edges()
+			if p != "":
+				cl.append(p)
+		edit({"op": "generator", "id": state_id, "kind": selected(_gen_kind), "clips": cl, "params": {}}))
+	_anim_set_summary = Label.new()
+	_anim_set_summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_anim_set_summary.text = "AnimSet / Bundle: -"
+	tab_gen.add_child(_anim_set_summary)
+
+	# Tab 3: Layers & Mods (Multi-Layers, State Modifiers, Rig IK, Event Payloads)
+	var tab_mods := VBoxContainer.new()
+	tab_mods.name = "Layers & Mods"
+	tab_mods.add_theme_constant_override("separation", 4)
+	scratchpad_tabs.add_child(tab_mods)
+	_layers_list_lbl = Label.new()
+	_layers_list_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_layers_list_lbl.text = "Layers: (없음)"
+	tab_mods.add_child(_layers_list_lbl)
+	var lrow := HBoxContainer.new()
+	tab_mods.add_child(lrow)
+	_layer_clip_edit = LineEdit.new()
+	_layer_clip_edit.placeholder_text = "Layer Clip/State"
+	_layer_clip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lrow.add_child(_layer_clip_edit)
+	_layer_bone_edit = LineEdit.new()
+	_layer_bone_edit.placeholder_text = "Root Bone"
+	_layer_bone_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lrow.add_child(_layer_bone_edit)
+	_layer_weight_spin = SpinBox.new()
+	_layer_weight_spin.min_value = 0.0
+	_layer_weight_spin.max_value = 1.0
+	_layer_weight_spin.step = 0.05
+	_layer_weight_spin.value = 1.0
+	lrow.add_child(_layer_weight_spin)
+	button(tab_mods, "Multi-Layer 추가/갱신", func():
+		if state_id == "" or _layer_clip_edit.text.strip_edges() == "":
+			return
+		var cur_items: Array = graph_cache.get("nodes", {}).get(state_id, {}).get("layers", []).duplicate(true)
+		cur_items.append({"clip": _layer_clip_edit.text.strip_edges(), "bone": _layer_bone_edit.text.strip_edges(), "weight": _layer_weight_spin.value, "additive": false, "partition": "upper"})
+		edit({"op": "layers", "id": state_id, "items": cur_items}))
+	_mods_summary_lbl = Label.new()
+	_mods_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_mods_summary_lbl.text = "Modifiers: -"
+	tab_mods.add_child(_mods_summary_lbl)
+	var mrow := HBoxContainer.new()
+	tab_mods.add_child(mrow)
+	_mod_kind = OptionButton.new()
+	for mk in ["timer", "delayed", "event_driven", "expression", "rotate_character"]:
+		option(_mod_kind, mk, mk)
+	mrow.add_child(_mod_kind)
+	_mod_param_edit = LineEdit.new()
+	_mod_param_edit.placeholder_text = "param (예: 0.8)"
+	_mod_param_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mrow.add_child(_mod_param_edit)
+	button(tab_mods, "Modifier 추가", func():
+		if state_id == "":
+			return
+		var cur_m: Array = graph_cache.get("nodes", {}).get(state_id, {}).get("modifiers", []).duplicate(true)
+		cur_m.append({"kind": selected(_mod_kind), "params": {"value": _mod_param_edit.text.strip_edges()}})
+		edit({"op": "state_modifiers", "id": state_id, "items": cur_m}))
+	var rig_row := HFlowContainer.new()
+	tab_mods.add_child(rig_row)
+	_rig_quad_chk = CheckBox.new(); _rig_quad_chk.text = "Quadruped"
+	_rig_hand_chk = CheckBox.new(); _rig_hand_chk.text = "HandIK"
+	_rig_slope_chk = CheckBox.new(); _rig_slope_chk.text = "SlopeAlign"
+	rig_row.add_child(_rig_quad_chk)
+	rig_row.add_child(_rig_hand_chk)
+	rig_row.add_child(_rig_slope_chk)
+	_rig_world_gain = SpinBox.new()
+	_rig_world_gain.min_value = 0.0; _rig_world_gain.max_value = 3.0; _rig_world_gain.step = 0.05; _rig_world_gain.value = 1.0
+	rig_row.add_child(_rig_world_gain)
+	button(rig_row, "Rig 적용", func():
+		var r: Dictionary = graph_cache.get("rig", {}).duplicate(true)
+		if r.is_empty():
+			return
+		r["op"] = "rig"
+		r["slope_align"] = _rig_slope_chk.button_pressed
+		r["world_gain"] = _rig_world_gain.value
+		r["hand_weight"] = 1.0 if _rig_hand_chk.button_pressed else 0.0
+		edit(r))
+	var prow := HBoxContainer.new()
+	tab_mods.add_child(prow)
+	_payload_event_edit = LineEdit.new(); _payload_event_edit.placeholder_text = "Event"
+	_payload_event_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prow.add_child(_payload_event_edit)
+	_payload_kind = OptionButton.new()
+	for pk in ["int", "real", "camera_shake", "particle"]:
+		option(_payload_kind, pk, pk)
+	prow.add_child(_payload_kind)
+	_payload_val_spin = SpinBox.new(); _payload_val_spin.min_value = 0.0; _payload_val_spin.max_value = 100.0; _payload_val_spin.step = 0.1; _payload_val_spin.value = 0.5
+	prow.add_child(_payload_val_spin)
+	button(tab_mods, "Payload 등록", func():
+		var ev := _payload_event_edit.text.strip_edges()
+		if ev != "":
+			edit({"op": "event_payload", "event": ev, "kind": selected(_payload_kind), "value": _payload_val_spin.value, "intensity": _payload_val_spin.value, "duration": 0.5}))
+
+	# Tab 4: Attach & Script
+	var tab_att := VBoxContainer.new()
+	tab_att.name = "Attach & Script"
+	tab_att.add_theme_constant_override("separation", 4)
+	scratchpad_tabs.add_child(tab_att)
+	_attach_summary_lbl = Label.new()
+	_attach_summary_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_attach_summary_lbl.text = "Attachments: (없음)"
+	tab_att.add_child(_attach_summary_lbl)
+	_attach_id_edit = LineEdit.new(); _attach_id_edit.placeholder_text = "Attachment ID (예: Sword)"
+	_attach_bone_edit = LineEdit.new(); _attach_bone_edit.placeholder_text = "Bone (예: RightHand)"
+	_attach_shape_edit = LineEdit.new(); _attach_shape_edit.placeholder_text = "Shape (sword/staff/box/glb)"
+	_attach_ragdoll_chk = CheckBox.new(); _attach_ragdoll_chk.text = "Ragdoll Detach"
+	tab_att.add_child(_attach_id_edit)
+	tab_att.add_child(_attach_bone_edit)
+	tab_att.add_child(_attach_shape_edit)
+	tab_att.add_child(_attach_ragdoll_chk)
+	var ab_row := HBoxContainer.new()
+	tab_att.add_child(ab_row)
+	button(ab_row, "부착 적용", func():
+		var aid := _attach_id_edit.text.strip_edges()
+		if aid != "":
+			edit({"op": "attachment", "id": aid, "bone": _attach_bone_edit.text.strip_edges(), "shape": _attach_shape_edit.text.strip_edges() if _attach_shape_edit.text.strip_edges() != "" else "sword", "ragdoll_detach": _attach_ragdoll_chk.button_pressed}))
+	button(ab_row, "부착 제거", func():
+		var aid := _attach_id_edit.text.strip_edges()
+		if aid != "":
+			edit({"op": "attachment", "id": aid, "remove": true}))
+	control(tab_att, Label.new()).text = "State GDScript Hooks"
+	for hk in Graph.SCRIPT_HOOKS:
+		var hrow := HBoxContainer.new()
+		tab_att.add_child(hrow)
+		control(hrow, Label.new()).text = hk
+		var le := LineEdit.new()
+		le.placeholder_text = "함수명"
+		le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		hrow.add_child(le)
+		_hook_edits[hk] = le
+	button(tab_att, "GDScript Hooks 적용", func():
+		if state_id == "":
+			return
+		var ha := {"op": "state_script", "id": state_id}
+		for hk in Graph.SCRIPT_HOOKS:
+			ha[hk] = _hook_edits[hk].text.strip_edges()
+		edit(ha))
 
 	var debug := VBoxContainer.new()
 	debug.custom_minimum_size.y = 110
@@ -910,20 +1259,91 @@ func delete_selected():
 	elif state_id != "" and graph_cache.get("nodes", {}).has(state_id):
 		edit({"op": "remove", "id": state_id})
 
+func set_sub_sm(group_name: String):
+	current_sub_sm = group_name
+	graph_cache = {}
+	sync_graph()
+	call_deferred("zoom_extents_all")
+
+func _rebuild_breadcrumbs(doc: Dictionary):
+	if not is_instance_valid(breadcrumb_bar):
+		return
+	for ch in breadcrumb_bar.get_children():
+		ch.queue_free()
+	var groups := []
+	for sid in doc.get("nodes", {}):
+		var g: String = str(doc.nodes[sid].get("group", ""))
+		if g != "" and g not in groups:
+			groups.append(g)
+	breadcrumb_bar.visible = not groups.is_empty()
+	if groups.is_empty():
+		return
+	var root_btn := Button.new()
+	root_btn.text = "Root (%d)" % doc.get("nodes", {}).size()
+	root_btn.modulate = Color("74f3d0") if current_sub_sm == "" else Color.WHITE
+	root_btn.pressed.connect(func(): set_sub_sm(""))
+	breadcrumb_bar.add_child(root_btn)
+	for g in groups:
+		var sep := Label.new()
+		sep.text = ">"
+		sep.add_theme_color_override("font_color", Color("6b87a8"))
+		breadcrumb_bar.add_child(sep)
+		var gname: String = g
+		var gb := Button.new()
+		gb.text = gname
+		gb.modulate = Color("74f3d0") if current_sub_sm == gname else Color("c0edc2")
+		gb.pressed.connect(func(): set_sub_sm(gname))
+		breadcrumb_bar.add_child(gb)
+
+func _refresh_state_edges_list():
+	if not is_instance_valid(state_edges_list) or graph_cache.is_empty():
+		return
+	state_edges_list.clear()
+	if state_id == "":
+		return
+	for eid in graph_cache.get("edges", {}):
+		var e: Dictionary = graph_cache.edges[eid]
+		if e.from == state_id or e.from == "*" or e.to == state_id:
+			var dir_tag := "OUT" if e.from == state_id else ("WILD" if e.from == "*" else "IN")
+			var fl := []
+			if e.get("disabled", false): fl.append("Dis")
+			if e.get("delay_state_change", false): fl.append("Delay")
+			if e.get("uninterruptible", false): fl.append("Unint")
+			if e.get("abut_end", false): fl.append("Abut")
+			if e.get("allow_self", false): fl.append("Self")
+			if float(e.get("trigger_enter", 0.0)) > 0.0 or float(e.get("trigger_exit", 0.0)) > 0.0: fl.append("Iv")
+			var fsuf := (" [" + ",".join(fl) + "]") if not fl.is_empty() else ""
+			var idx := state_edges_list.add_item("[%s] %s: %s→%s (%s)%s" % [dir_tag, eid, e.from, e.to, e.get("event_name", e.when), fsuf])
+			state_edges_list.set_item_metadata(idx, eid)
+
 func drilldown_state(sid: String):
 	if not graph_cache.get("nodes", {}).has(sid):
 		return
 	var n: Dictionary = graph_cache.nodes[sid]
-	if Input.is_key_pressed(KEY_SHIFT) and (n.has("blend") or n.has("layer")):
+	var grp: String = str(n.get("group", ""))
+	if current_sub_sm == "" and grp != "":
+		set_sub_sm(grp)
+	elif Input.is_key_pressed(KEY_SHIFT) and (n.has("blend") or n.has("layer") or n.has("selector")):
 		edit_mix()
 	else:
 		focus_scratchpad()
 
+func set_inspector_visible(on: bool):
+	_pad_manual_state = 1 if on else 0
+	if is_instance_valid(timeline_split):
+		timeline_split.visible = on
+	if is_instance_valid(btn_pad_toggle):
+		btn_pad_toggle.set_pressed_no_signal(on)
+	if is_instance_valid(studio) and studio.has_method("_sync_chrome_menu_checks"):
+		studio._sync_chrome_menu_checks()
+
 func focus_scratchpad():
+	set_inspector_visible(true)
 	state_name.grab_focus()
 	state_name.select_all()
 
 func focus_review_note():
+	set_inspector_visible(true)
 	state_note.grab_focus()
 	state_note.select_all()
 
@@ -1232,9 +1652,9 @@ func edit_flag():
 		return
 	var dialog := ConfirmationDialog.new()
 	(studio if docked else self).add_child(dialog)
-	dialog.title = "현재 값 변경" if playing else "전이 조건 · 논리 변수"
+	dialog.title = "현재 값 변경" if playing else "전이 조건 · 타입 변수 (bool/int/float)"
 	var box := VBoxContainer.new()
-	box.custom_minimum_size.x = 300
+	box.custom_minimum_size.x = 320
 	dialog.add_child(box)
 	var picker := OptionButton.new()
 	box.add_child(picker)
@@ -1247,29 +1667,53 @@ func edit_flag():
 	lbl.max_length = 60
 	lbl.editable = not playing
 	box.add_child(lbl)
+	var type_picker := OptionButton.new()
+	for vt in Graph.VAR_TYPES:
+		option(type_picker, vt, vt)
+	type_picker.disabled = playing
+	box.add_child(type_picker)
 	var value := CheckBox.new()
-	value.text = "현재 값" if playing else "시작 값"
+	value.text = "현재 값 (bool)" if playing else "시작 값 (bool)"
 	box.add_child(value)
+	var num_val := SpinBox.new()
+	num_val.min_value = -10000.0
+	num_val.max_value = 10000.0
+	num_val.step = 0.05
+	box.add_child(num_val)
+	var update_vt := func():
+		var vt := selected(type_picker)
+		value.visible = vt == "bool"
+		num_val.visible = vt != "bool"
+		num_val.step = 1.0 if vt == "int" else 0.05
+	type_picker.item_selected.connect(func(_i): update_vt.call())
 	var remove = button(box, "삭제", func():
 		edit({"op": "erase_flag", "id": selected(picker)})
 		dialog.hide())
-	var refresh_cb := func(i):
+	var refresh_cb := func(_i):
 		var id := selected(picker)
-		lbl.text = flags.get(id, {}).get("name", "")
-		value.button_pressed = current_actor.flags.get(id, false) if playing else flags.get(id, {}).get("value", false)
-		remove.visible = not playing and i > 0
+		var spec: Dictionary = flags.get(id, {})
+		lbl.text = spec.get("name", "")
+		var vtype := str(spec.get("type", Graph.infer_var_type(spec.get("value", false))))
+		choose(type_picker, vtype)
+		var cur = current_actor.variables.get(id, spec.get("value", false)) if playing else spec.get("value", false)
+		value.button_pressed = bool(cur)
+		num_val.value = 0.0 if cur is bool else float(cur)
+		update_vt.call()
+		remove.visible = not playing and picker.selected > 0
 	picker.item_selected.connect(refresh_cb)
 	refresh_cb.call(picker.selected)
 	dialog.confirmed.connect(func():
 		var id := selected(picker)
+		var vt := selected(type_picker)
+		var out_val = value.button_pressed if vt == "bool" else (int(round(num_val.value)) if vt == "int" else float(num_val.value))
 		if playing:
-			edit({"op": "set_flag", "id": id, "value": value.button_pressed})
+			edit({"op": "set_var", "id": id, "value": out_val})
 		else:
 			if not id:
 				id = "V" + str(graph_cache.revision + 1)
 				while flags.has(id):
 					id += "_"
-			edit({"op": "variable", "id": id, "name": lbl.text, "value": value.button_pressed}))
+			edit({"op": "variable", "id": id, "name": lbl.text, "type": vt, "value": out_val}))
 	dialog.visibility_changed.connect(func():
 		if not dialog.visible:
 			dialog.queue_free())
@@ -1468,10 +1912,24 @@ func edit_mix():
 	box.custom_minimum_size.x = 360
 	dialog.add_child(box)
 	var mode := OptionButton.new()
-	for s in ["기본 클립", "속도 · 저속, 고속", "방향 · 앞, 오른쪽, 뒤, 왼쪽"]:
+	for s in ["기본 클립", "속도 · 저속, 고속", "방향 · 앞, 오른쪽, 뒤, 왼쪽", "변수 1D 블렌드 (var_1d)", "변수 2D 블렌드 (var_2d)", "매뉴얼 셀렉터 (selector)"]:
 		mode.add_item(s)
-	mode.select(["off", "speed", "direction"].find(node.get("blend", {}).get("mode", "off")))
+	var init_idx := 5 if node.has("selector") else ["off", "speed", "direction", "var_1d", "var_2d"].find(node.get("blend", {}).get("mode", "off"))
+	mode.select(maxi(0, init_idx))
 	box.add_child(mode)
+	var var_row := HBoxContainer.new()
+	box.add_child(var_row)
+	var var_x := OptionButton.new()
+	var var_y := OptionButton.new()
+	for vk in graph_cache.get("variables", {}):
+		option(var_x, vk, vk)
+		option(var_y, vk, vk)
+	choose(var_x, str(node.get("selector", {}).get("var_id", node.get("blend", {}).get("param_x", ""))))
+	choose(var_y, str(node.get("blend", {}).get("param_y", "")))
+	var_x.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var_y.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var_row.add_child(var_x)
+	var_row.add_child(var_y)
 	var choices := []
 	for i in 5:
 		if i == 4:
@@ -1480,12 +1938,18 @@ func edit_mix():
 		box.add_child(picker)
 		for key in graph_cache.nodes:
 			option(picker, graph_cache.nodes[key].name + " · " + key, key)
-		var values: Array = node.get("blend", {}).get("clips", [])
+		var values: Array = node.get("selector", {}).get("clips", node.get("blend", {}).get("clips", []))
 		choose(picker, node.get("layer", {}).get("clip", id) if i == 4 else values[i] if i < values.size() else id)
 		choices.append(picker)
 	var update := func(index):
+		var show_cnt := 0
+		if index == 1: show_cnt = 2
+		elif index in [2, 4]: show_cnt = 4
+		elif index in [3, 5]: show_cnt = 3
 		for j in 4:
-			choices[j].visible = j < index * 2
+			choices[j].visible = j < show_cnt
+		var_row.visible = index in [3, 4, 5]
+		var_y.visible = index == 4
 	mode.item_selected.connect(update)
 	update.call(mode.selected)
 	var bone := OptionButton.new()
@@ -1499,18 +1963,48 @@ func edit_mix():
 	weight.step = 0.05
 	weight.value = node.get("layer", {}).get("weight", 0)
 	box.add_child(weight)
+	var weight_var := OptionButton.new()
+	option(weight_var, "동적 가중치 변수 없음", "")
+	for vk in graph_cache.get("variables", {}):
+		option(weight_var, "Weight Var: " + vk, vk)
+	choose(weight_var, str(node.get("layer", {}).get("weight_var", "")))
+	box.add_child(weight_var)
 	var additive := CheckBox.new()
 	additive.text = "가산 혼합"
 	additive.button_pressed = node.get("layer", {}).get("additive", false)
 	box.add_child(additive)
 	dialog.confirmed.connect(func():
-		var clips := []
-		for i in mode.selected * 2:
-			clips.append(selected(choices[i]))
-		if mode.selected or node.has("blend"):
-			edit({"op": "blend", "id": id, "mode": ["off", "speed", "direction"][mode.selected], "clips": clips})
-		if weight.value or node.has("layer"):
-			edit({"op": "layer", "id": id, "clip": selected(choices[4]), "bone": selected(bone), "weight": weight.value, "additive": additive.button_pressed})
+		var idx := mode.selected
+		if idx == 5:
+			var sclips := []
+			for i in 3:
+				if choices[i].visible: sclips.append(selected(choices[i]))
+			if selected(var_x) != "":
+				edit({"op": "selector", "id": id, "var_id": selected(var_x), "clips": sclips})
+		else:
+			if node.has("selector"):
+				edit({"op": "selector", "id": id, "var_id": "", "clips": []})
+			var mnames := ["off", "speed", "direction", "var_1d", "var_2d"]
+			var mname: String = mnames[idx]
+			var clips := []
+			for j in 4:
+				if choices[j].visible: clips.append(selected(choices[j]))
+			if idx > 0 or node.has("blend"):
+				var bargs := {"op": "blend", "id": id, "mode": mname, "clips": clips}
+				if mname == "var_1d":
+					bargs.param_x = selected(var_x)
+					bargs.min_x = float(graph_cache.variables.get(bargs.param_x, {}).get("min", 0.0))
+					bargs.max_x = float(graph_cache.variables.get(bargs.param_x, {}).get("max", 6.0))
+				elif mname == "var_2d":
+					bargs.param_x = selected(var_x)
+					bargs.param_y = selected(var_y)
+					bargs.min_x = -1.0; bargs.max_x = 1.0; bargs.min_y = -1.0; bargs.max_y = 1.0
+				edit(bargs)
+		var wv := selected(weight_var)
+		if weight.value > 0 or wv != "" or node.has("layer"):
+			var largs := {"op": "layer", "id": id, "clip": selected(choices[4]), "bone": selected(bone), "weight": weight.value, "additive": additive.button_pressed}
+			if wv != "": largs.weight_var = wv
+			edit(largs)
 		dialog.queue_free())
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered()
@@ -1611,6 +2105,8 @@ func focus_state(id: String, select_graph: bool):
 				child.selected = str(child.name) == id
 	if is_instance_valid(flow_canvas):
 		flow_canvas.queue_redraw()
+	_refresh_state_edges_list()
+	_sync_scratchpad_tabs()
 
 func edit_has_state_and_sm():
 	if not is_instance_valid(current_actor) or not graph_cache.nodes.has(state_id):
@@ -1618,11 +2114,17 @@ func edit_has_state_and_sm():
 	var id := state_id
 	var node: Dictionary = graph_cache.nodes[id]
 	var dialog := ConfirmationDialog.new()
-	dialog.title = "%s · HAS 2015.1 State Notify, Clip Triggers & StateMachine" % node.name
+	dialog.title = "%s · HAS 2015.1 State Notify, Triggers & Sub-SM" % node.name
 	(studio if docked else self).add_child(dialog)
 	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(440, 380)
+	box.custom_minimum_size = Vector2(440, 420)
 	dialog.add_child(box)
+
+	control(box, Label.new()).text = "Sub-StateMachine Group (예: Locomotion, Jump, Cover)"
+	var grp_edit := LineEdit.new()
+	grp_edit.placeholder_text = "Sub-SM Group 이름 (빈 값이면 Root)"
+	grp_edit.text = str(node.get("group", ""))
+	box.add_child(grp_edit)
 
 	control(box, Label.new()).text = "State Enter / Exit Notify Events (HAS Manual p.47)"
 	var enter_edit := LineEdit.new()
@@ -1691,6 +2193,7 @@ func edit_has_state_and_sm():
 	box.add_child(rnd_edit)
 
 	dialog.confirmed.connect(func():
+		edit({"op": "state_group", "id": id, "group": grp_edit.text.strip_edges()})
 		edit({"op": "state_notify", "id": id, "enter_event": enter_edit.text.strip_edges(), "exit_event": exit_edit.text.strip_edges()})
 		edit({"op": "triggers", "id": id, "items": triggers_copy})
 		edit({"op": "sm_config", "start_mode": selected(sm_mode), "return_prev_event": ret_edit.text.strip_edges(), "random_trans_event": rnd_edit.text.strip_edges()}))
@@ -1719,6 +2222,7 @@ func write_edge():
 	if edge_trigger_enter.value > 0.0: args.trigger_enter = edge_trigger_enter.value
 	if edge_trigger_exit.value > 0.0: args.trigger_exit = edge_trigger_exit.value
 	if edge_event_name.text.strip_edges() != "": args.event_name = edge_event_name.text.strip_edges()
+	if edge_transition_clip.text.strip_edges() != "": args.transition_clip = edge_transition_clip.text.strip_edges()
 	edit(args)
 	choose(edges, id)
 	if not studio.failure:
@@ -1739,6 +2243,7 @@ func read_edge(i: int):
 		edge_trigger_enter.value = 0.0
 		edge_trigger_exit.value = 0.0
 		edge_event_name.text = ""
+		edge_transition_clip.text = ""
 		return
 	var e = graph_cache.edges[selected(edges)]
 	event_key.visible = e.when == "event"
@@ -1758,6 +2263,50 @@ func read_edge(i: int):
 	edge_trigger_enter.value = float(e.get("trigger_enter", 0.0))
 	edge_trigger_exit.value = float(e.get("trigger_exit", 0.0))
 	edge_event_name.text = str(e.get("event_name", ""))
+	edge_transition_clip.text = str(e.get("transition_clip", ""))
+
+func _sync_scratchpad_tabs():
+	if not is_instance_valid(scratchpad_tabs) or graph_cache.is_empty():
+		return
+	var nd: Dictionary = graph_cache.get("nodes", {}).get(state_id, {})
+	if is_instance_valid(_gen_kind):
+		var gk := str(nd.get("generator", {}).get("kind", "clip"))
+		choose(_gen_kind, gk)
+	if is_instance_valid(_gen_clips):
+		var gclips: Array = nd.get("generator", {}).get("clips", [])
+		_gen_clips.text = ", ".join(gclips)
+	if is_instance_valid(_anim_set_summary):
+		_anim_set_summary.text = "AnimSet: %s (%d) | Bundle: %s (%d)" % [
+			str(graph_cache.get("active_anim_set", "-")), graph_cache.get("animation_sets", {}).size(),
+			str(graph_cache.get("active_anim_bundle", "-")), graph_cache.get("animation_bundles", graph_cache.get("anim_bundles", {})).size(),
+		]
+	if is_instance_valid(_layers_list_lbl):
+		var lys: Array = nd.get("layers", [])
+		var lparts := []
+		for ly in lys:
+			lparts.append("%s @ %s (w=%.2f)" % [str(ly.get("clip", "")), str(ly.get("bone", "")), float(ly.get("weight", 1.0))])
+		_layers_list_lbl.text = "Layers: " + (", ".join(lparts) if not lparts.is_empty() else "(없음)")
+	if is_instance_valid(_mods_summary_lbl):
+		var ms: Array = nd.get("modifiers", [])
+		var mparts := []
+		for m in ms:
+			mparts.append(str(m.get("kind", "")))
+		_mods_summary_lbl.text = "Modifiers: " + (", ".join(mparts) if not mparts.is_empty() else "(없음)")
+	var rig_d: Dictionary = graph_cache.get("rig", {})
+	if is_instance_valid(_rig_quad_chk): _rig_quad_chk.set_pressed_no_signal(str(rig_d.get("front_left", "")) != "")
+	if is_instance_valid(_rig_hand_chk): _rig_hand_chk.set_pressed_no_signal(str(rig_d.get("hand_left", "")) != "" or str(rig_d.get("hand_right", "")) != "")
+	if is_instance_valid(_rig_slope_chk): _rig_slope_chk.set_pressed_no_signal(bool(rig_d.get("slope_align", false)))
+	if is_instance_valid(_rig_world_gain): _rig_world_gain.set_value_no_signal(float(rig_d.get("world_gain", 1.0)))
+	if is_instance_valid(_attach_summary_lbl):
+		var atts: Dictionary = graph_cache.get("attachments", {})
+		var aparts := []
+		for aid in atts:
+			aparts.append("%s->%s" % [str(aid), str(atts[aid].get("bone", ""))])
+		_attach_summary_lbl.text = "Attachments: " + (", ".join(aparts) if not aparts.is_empty() else "(없음)")
+	var sc_d: Dictionary = nd.get("script", {})
+	for hk in _hook_edits:
+		if is_instance_valid(_hook_edits[hk]):
+			_hook_edits[hk].text = str(sc_d.get(hk, ""))
 
 func option(box: OptionButton, label: String, id: String):
 	box.add_item(label)
@@ -1818,27 +2367,40 @@ func sync_graph():
 	option(source, "모든 상태 (*)", "*")
 	for id in doc.nodes:
 		var data = doc.nodes[id]
+		for box in [source, target]:
+			option(box, data.name + " · " + id, id)
+		var grp_str: String = str(data.get("group", ""))
+		if current_sub_sm != "" and grp_str != current_sub_sm:
+			continue
 		var node := GraphNode.new()
 		node.name = id
 		node.title = ("★ " if id == doc.start else "") + data.name
+		if grp_str != "" and current_sub_sm == "":
+			node.title = "[%s] %s" % [grp_str, node.title]
 		if data.has("physics") and data.physics.mode != "motion":
 			node.title += " · " + data.physics.mode
-		if data.has("blend"):
-			node.title += " [Blend]"
+		var badges := []
+		if data.has("blend"): badges.append("Blend:" + str(data.blend.mode))
+		if data.has("selector"): badges.append("Sel:" + str(data.selector.var_id))
+		if data.has("layer"): badges.append("Layer:" + str(data.layer.clip))
+		if data.has("script") and not data.script.is_empty(): badges.append("GDScript")
+		if data.get("playback", {}).get("mirror", false): badges.append("Mirror")
 		node.position_offset = Vector2(data.x, data.y)
-		node.custom_minimum_size.x = 172
+		node.custom_minimum_size.x = 184
 		var clip_lbl: Label = control(node, Label.new())
 		clip_lbl.text = id + "  ·  " + str(studio.builder.bindings.get(id, "미연결"))
+		if not badges.is_empty():
+			clip_lbl.text += "\n[" + " | ".join(badges) + "]"
 		clip_lbl.add_theme_color_override("font_color", HatShortcuts.NODE_COLORS.clip)
 		node.set_slot(0, true, 0, HatShortcuts.NODE_COLORS.blend, true, 0, HatShortcuts.NODE_COLORS.state_machine)
 		canvas.add_child(node)
-		for box in [source, target]:
-			option(box, data.name + " · " + id, id)
 	for id in doc.edges:
 		var e = doc.edges[id]
 		option(edges, "%s  %s → %s  ·  %s  %s" % [id, e.from, e.to, e.when, e.get("key", "")], id)
-		if e.from != "*" and not canvas.is_node_connected(e.from, 0, e.to, 0):
+		if e.from != "*" and canvas.has_node(NodePath(e.from)) and canvas.has_node(NodePath(e.to)) and not canvas.is_node_connected(e.from, 0, e.to, 0):
 			canvas.connect_node(e.from, 0, e.to, 0)
+	_rebuild_breadcrumbs(doc)
+	_refresh_state_edges_list()
 	choose(edges, old)
 	read_edge(edges.selected)
 	if not doc.nodes.has(state_id):
@@ -1852,6 +2414,7 @@ func sync_graph():
 	report.text += "도달 불가 " + ", ".join(missing) if missing else "Ctrl+RMB: 상태 추가 · Shift+LMB: 이벤트 발화 · G/F: 뷰 전환 · Shift+Z: 전체 맞춤"
 	if is_instance_valid(flow_canvas):
 		flow_canvas.rebuild_layout()
+	_sync_scratchpad_tabs()
 
 func resume():
 	if is_instance_valid(current_actor) and current_actor.paused:

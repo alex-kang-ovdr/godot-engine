@@ -1,0 +1,32 @@
+{
+  "bundles": {
+    "default": {
+      "clipCount": 2,
+      "compressedBytes": 3436,
+      "resource": "res://.cooked/Anims/HivequeenDischarger/default.anim.res"
+    }
+  },
+  "characterId": "HivequeenDischarger",
+  "clips": {
+    "Idle": {
+      "bundle": "default",
+      "compressedBytes": 1718,
+      "durationMs": 667,
+      "loop": false,
+      "tracks": 14
+    },
+    "Shoot": {
+      "bundle": "default",
+      "compressedBytes": 1718,
+      "durationMs": 667,
+      "loop": false,
+      "tracks": 14
+    }
+  },
+  "cookedModelBytes": 591820,
+  "format": "MotionGraph",
+  "kind": "Clips",
+  "modelScene": "res://.cooked/Models/HivequeenDischarger/model.scn",
+  "rawGlbBytes": 576344,
+  "version": 1
+}

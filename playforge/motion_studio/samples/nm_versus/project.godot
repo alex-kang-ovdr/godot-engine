@@ -1,0 +1,28 @@
+; Engine configuration file.
+
+config_version=5
+
+[application]
+
+config/name="MotionStudio Sample - NM Versus"
+run/main_scene="res://character_versus.tscn"
+config/features=PackedStringArray("4.8")
+
+[autoload]
+
+MotionStudioNM="*res://addons/motion_studio_nm/provider.gd"
+MotionStudioEzCloth="*res://addons/motion_studio_ezcloth/provider.gd"
+
+[display]
+
+window/size/viewport_width=1152
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/motion_studio/plugin.cfg", "res://addons/motion_studio_nm/plugin.cfg", "res://addons/motion_studio_ezcloth/plugin.cfg", "res://addons/paragon_materials/plugin.cfg")
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"

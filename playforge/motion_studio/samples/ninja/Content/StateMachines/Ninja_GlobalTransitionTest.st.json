@@ -1,0 +1,91 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_globaltransitiontest",
+  "initial": "Idle",
+  "inputs": {},
+  "kind": "ST",
+  "name": "Ninja_GlobalTransitionTest",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Walk": {
+      "mode": "motion",
+      "name": "Walk",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 1.8
+      }
+    },
+    "Wave": {
+      "mode": "once",
+      "name": "Wave",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "Go",
+    "GoSlow",
+    "Stop",
+    "GlobalWave",
+    "WaveEnd"
+  ],
+  "transitions": {
+    "GlobalWave": {
+      "blendMs": 200,
+      "from": "*",
+      "key": "H",
+      "priority": 50,
+      "to": "Wave",
+      "when": "event"
+    },
+    "Go": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Walk",
+      "when": "running"
+    },
+    "GoSlow": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 10,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "Stop": {
+      "blendMs": 250,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "WaveEnd": {
+      "blendMs": 250,
+      "from": "Wave",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    }
+  },
+  "variables": {},
+  "version": 1
+}

@@ -1,0 +1,28 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "ClimbUp": "ClimbUp",
+    "DockingJumpUp": "ClimbJumpUp",
+    "DropDown": "DropDown",
+    "HangIdle": "ClimbHang",
+    "HangShuffleRight": "ClimbHang",
+    "Undocked": "Idle"
+  },
+  "bt": null,
+  "clips": {
+    "ClimbHang": "ClimbHang",
+    "ClimbJumpUp": "ClimbJumpUp",
+    "ClimbUp": "ClimbUp",
+    "DropDown": "DropDown",
+    "Idle": "Idle"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_07_climbing",
+  "kind": "Character",
+  "name": "Hero_07_Climbing",
+  "ragdoll": null,
+  "script": "res://scripts/hero_tutorial_parkour.gd",
+  "skeleton": "sk_hero",
+  "st": "st_hero_07_climbing",
+  "version": 1
+}

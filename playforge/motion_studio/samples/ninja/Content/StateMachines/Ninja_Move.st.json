@@ -1,0 +1,134 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_move",
+  "initial": "Idle",
+  "inputs": {},
+  "kind": "ST",
+  "name": "Ninja_Move",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "StrafeL": {
+      "mode": "motion",
+      "name": "StrafeL",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 1.5
+      }
+    },
+    "StrafeR": {
+      "mode": "motion",
+      "name": "StrafeR",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 1.5
+      }
+    },
+    "WalkBack": {
+      "mode": "motion",
+      "name": "WalkBack",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 1.4
+      }
+    },
+    "WalkFwd": {
+      "mode": "motion",
+      "name": "WalkFwd",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 1.8
+      }
+    }
+  },
+  "transitionOrder": [
+    "Fwd",
+    "FwdStop",
+    "Back",
+    "BackStop",
+    "Left",
+    "LeftStop",
+    "Right",
+    "RightStop"
+  ],
+  "transitions": {
+    "Back": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 15,
+      "to": "WalkBack",
+      "when": "held:back"
+    },
+    "BackStop": {
+      "blendMs": 200,
+      "from": "WalkBack",
+      "priority": 15,
+      "to": "Idle",
+      "when": "released:back"
+    },
+    "Fwd": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 15,
+      "to": "WalkFwd",
+      "when": "held:forward"
+    },
+    "FwdStop": {
+      "blendMs": 200,
+      "from": "WalkFwd",
+      "priority": 15,
+      "to": "Idle",
+      "when": "released:forward"
+    },
+    "Left": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 15,
+      "to": "StrafeL",
+      "when": "held:left"
+    },
+    "LeftStop": {
+      "blendMs": 200,
+      "from": "StrafeL",
+      "priority": 15,
+      "to": "Idle",
+      "when": "released:left"
+    },
+    "Right": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 15,
+      "to": "StrafeR",
+      "when": "held:right"
+    },
+    "RightStop": {
+      "blendMs": 200,
+      "from": "StrafeR",
+      "priority": 15,
+      "to": "Idle",
+      "when": "released:right"
+    }
+  },
+  "variables": {},
+  "version": 1
+}

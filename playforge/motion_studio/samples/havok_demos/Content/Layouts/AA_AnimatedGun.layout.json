@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_aa_animatedgun",
+  "kind": "Layout",
+  "nodes": {
+    "FireGun": {
+      "x": 260,
+      "y": 0
+    },
+    "Idle": {
+      "x": 0,
+      "y": 0
+    },
+    "RefPose": {
+      "x": -240,
+      "y": 0
+    }
+  },
+  "version": 1
+}

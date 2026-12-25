@@ -1,0 +1,64 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_proxycontrols",
+  "initial": "Idle",
+  "inputs": {},
+  "kind": "ST",
+  "name": "Ninja_ProxyControls",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Run": {
+      "mode": "motion",
+      "name": "Run",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 4.2
+      }
+    }
+  },
+  "transitionOrder": [
+    "Go",
+    "GoSlow",
+    "Stop"
+  ],
+  "transitions": {
+    "Go": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Run",
+      "when": "running"
+    },
+    "GoSlow": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 10,
+      "to": "Run",
+      "when": "walking"
+    },
+    "Stop": {
+      "blendMs": 250,
+      "from": "Run",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    }
+  },
+  "variables": {},
+  "version": 1
+}

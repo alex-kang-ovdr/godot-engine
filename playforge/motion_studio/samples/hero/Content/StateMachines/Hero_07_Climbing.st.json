@@ -1,0 +1,144 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_07_climbing",
+  "initial": "Undocked",
+  "inputs": {},
+  "kind": "ST",
+  "name": "Hero_07_Climbing",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_tutorial_parkour.gd"
+  },
+  "states": {
+    "ClimbUp": {
+      "group": "Climb",
+      "name": "Climb Up To Idle",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "DockingJumpUp": {
+      "group": "Climb",
+      "name": "Docking Jump Up",
+      "playback": {
+        "launch": 2.8,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "DropDown": {
+      "group": "Climb",
+      "name": "Undocking Drop",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "HangIdle": {
+      "group": "Climb",
+      "name": "Hanging Ledge",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "HangShuffleRight": {
+      "group": "Climb",
+      "name": "Hang Shuffle (Mirror)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "mirror": true,
+        "speed": 0
+      }
+    },
+    "Undocked": {
+      "group": "Main",
+      "name": "Undocked",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "StartDock",
+    "FinishDock",
+    "ShuffleR",
+    "ShuffleL",
+    "ClimbUpEv",
+    "DropEv",
+    "ClimbDone",
+    "DropDone"
+  ],
+  "transitions": {
+    "ClimbDone": {
+      "blendMs": 150,
+      "from": "ClimbUp",
+      "priority": 25,
+      "to": "Undocked",
+      "when": "finished"
+    },
+    "ClimbUpEv": {
+      "blendMs": 140,
+      "eventName": "Continue",
+      "from": "HangIdle",
+      "priority": 40,
+      "to": "ClimbUp",
+      "when": "event"
+    },
+    "DropDone": {
+      "blendMs": 150,
+      "from": "DropDown",
+      "priority": 25,
+      "to": "Undocked",
+      "when": "finished"
+    },
+    "DropEv": {
+      "blendMs": 140,
+      "eventName": "Undock",
+      "from": "HangIdle",
+      "priority": 40,
+      "to": "DropDown",
+      "when": "event"
+    },
+    "FinishDock": {
+      "blendMs": 120,
+      "from": "DockingJumpUp",
+      "priority": 25,
+      "to": "HangIdle",
+      "when": "finished"
+    },
+    "ShuffleL": {
+      "blendMs": 120,
+      "eventName": "MoveLeft",
+      "from": "HangShuffleRight",
+      "priority": 30,
+      "to": "HangIdle",
+      "when": "event"
+    },
+    "ShuffleR": {
+      "blendMs": 120,
+      "eventName": "MoveRight",
+      "from": "HangIdle",
+      "priority": 30,
+      "to": "HangShuffleRight",
+      "when": "event"
+    },
+    "StartDock": {
+      "blendMs": 120,
+      "eventName": "StartDock",
+      "from": "Undocked",
+      "priority": 45,
+      "to": "DockingJumpUp",
+      "when": "event"
+    }
+  },
+  "variables": {},
+  "version": 1
+}

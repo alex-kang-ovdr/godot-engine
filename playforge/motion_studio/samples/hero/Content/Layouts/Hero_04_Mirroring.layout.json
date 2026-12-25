@@ -1,0 +1,24 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_04_mirroring",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": 80,
+      "y": 160
+    },
+    "Run": {
+      "x": 320,
+      "y": 80
+    },
+    "RunMirrored": {
+      "x": 320,
+      "y": 220
+    },
+    "Turn180Mirrored": {
+      "x": 560,
+      "y": 220
+    }
+  },
+  "version": 1
+}

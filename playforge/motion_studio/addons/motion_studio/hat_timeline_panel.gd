@@ -21,6 +21,8 @@ extends VBoxContainer
 
 const HatShortcuts = preload("hat_shortcuts.gd")
 const TakeClass = preload("take.gd")
+const TakeV4Class = preload("res://addons/motion_studio/runtime/motion_take_data.gd")
+const CodecClass = preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
 
 enum PlaybackState {
 	DISABLED,
@@ -59,6 +61,7 @@ const FILTER_DEFS := [
 const SPEED_PRESETS := [0.1, 0.25, 0.5, 1.0, 1.5, 2.0]
 
 class TimelineCanvas extends Control:
+	const LEFT_GUTTER := 92.0
 	var panel
 	var pixels_per_frame: float = 12.0
 	var row_height: float = 22.0
@@ -89,14 +92,14 @@ class TimelineCanvas extends Control:
 		custom_minimum_size = Vector2(320, 130)
 
 	func frame_to_x(frame_val: float) -> float:
-		return (frame_val - scroll_frame) * pixels_per_frame + 12.0
+		return (frame_val - scroll_frame) * pixels_per_frame + LEFT_GUTTER
 
 	func x_to_frame(x: float) -> float:
-		return scroll_frame + (x - 12.0) / maxf(0.5, pixels_per_frame)
+		return scroll_frame + (x - LEFT_GUTTER) / maxf(0.5, pixels_per_frame)
 
 	func zoom_extents(total_frames: int):
 		var span := maxf(10.0, float(total_frames + 2))
-		var avail := maxf(80.0, size.x - 24.0)
+		var avail := maxf(80.0, size.x - LEFT_GUTTER - 12.0)
 		pixels_per_frame = clampf(avail / span, 1.5, 64.0)
 		scroll_frame = 0.0
 		scroll_y = 0.0
@@ -158,14 +161,14 @@ class TimelineCanvas extends Control:
 			if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
 				var anchor := x_to_frame(event.position.x)
 				pixels_per_frame = clampf(pixels_per_frame * 1.18, 1.5, 80.0)
-				scroll_frame = maxf(0.0, anchor - (event.position.x - 12.0) / pixels_per_frame)
+				scroll_frame = maxf(0.0, anchor - (event.position.x - LEFT_GUTTER) / pixels_per_frame)
 				queue_redraw()
 				accept_event()
 				return
 			if event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
 				var anchor := x_to_frame(event.position.x)
 				pixels_per_frame = clampf(pixels_per_frame / 1.18, 1.5, 80.0)
-				scroll_frame = maxf(0.0, anchor - (event.position.x - 12.0) / pixels_per_frame)
+				scroll_frame = maxf(0.0, anchor - (event.position.x - LEFT_GUTTER) / pixels_per_frame)
 				queue_redraw()
 				accept_event()
 				return
@@ -223,7 +226,7 @@ class TimelineCanvas extends Control:
 				var delta: Vector2 = event.position - drag_anchor
 				pixels_per_frame = clampf(drag_start_ppf * exp(delta.x * 0.008), 1.5, 80.0)
 				row_height = clampf(drag_start_rh * exp(-delta.y * 0.005), 14.0, 42.0)
-				scroll_frame = maxf(0.0, zoom_anchor_frame - (drag_anchor.x - 12.0) / pixels_per_frame)
+				scroll_frame = maxf(0.0, zoom_anchor_frame - (drag_anchor.x - LEFT_GUTTER) / pixels_per_frame)
 				queue_redraw()
 				accept_event()
 				return
@@ -247,33 +250,37 @@ class TimelineCanvas extends Control:
 			if float(candidate) * pixels_per_frame >= 44.0:
 				step = candidate
 				break
-		var first_frame := maxi(0, int(floor(x_to_frame(0.0))))
+		var first_frame := maxi(0, int(floor(x_to_frame(LEFT_GUTTER))))
 		var last_frame := int(ceil(x_to_frame(w))) + 1
 		var aligned_start := (first_frame / step) * step
 
 		# Ruler background
 		draw_rect(Rect2(0, 0, w, ruler_height), Color("182538"))
 		draw_line(Vector2(0, ruler_height), Vector2(w, ruler_height), Color("2f4662"), 1.0)
+		draw_string(font, Vector2(8.0, 15.0), "Frame", HORIZONTAL_ALIGNMENT_LEFT, LEFT_GUTTER - 10.0, 11, Color("8da5be"))
 
 		# Vertical frame gridlines + ruler ticks
 		for f in range(aligned_start, last_frame + step, step):
 			var gx := frame_to_x(float(f))
-			if gx < -20.0 or gx > w + 20.0:
+			if gx < LEFT_GUTTER - 4.0 or gx > w + 20.0:
 				continue
 			draw_line(Vector2(gx, ruler_height), Vector2(gx, h), Color(0.24, 0.34, 0.46, 0.38), 1.0)
 			draw_line(Vector2(gx, ruler_height - 7.0), Vector2(gx, ruler_height), Color("7b96b4"), 1.0)
 			draw_string(font, Vector2(gx + 3.0, 15.0), str(f), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("b8cde2"))
 
-		# Top pinned 'User Raised Events' track (#B0BAC4 HAT accent band)
+		# Top pinned 'User Raised Events' track (#B0BAC4 HAT accent band) + fixed left label gutter
 		var ev_top := ruler_height
 		draw_rect(Rect2(0, ev_top, w, event_track_height), Color(0.690, 0.729, 0.769, 0.24))
 		draw_line(Vector2(0, ev_top + event_track_height), Vector2(w, ev_top + event_track_height), Color("536982"), 1.0)
-		draw_string(font, Vector2(6.0, ev_top + 16.0), "User Raised Events", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("dce7f2"))
+		draw_rect(Rect2(0, ev_top, LEFT_GUTTER - 4.0, event_track_height), Color("1d2b3c"))
+		draw_line(Vector2(LEFT_GUTTER - 4.0, ev_top), Vector2(LEFT_GUTTER - 4.0, h), Color("334a66"), 1.0)
+		draw_string(font, Vector2(6.0, ev_top + 16.0), "Raised Events", HORIZONTAL_ALIGNMENT_LEFT, LEFT_GUTTER - 12.0, 10, Color("dce7f2"))
 
 		if is_instance_valid(panel):
+			var last_ev_label_x := -1000.0
 			for ev in panel.user_events:
 				var ex := frame_to_x(float(ev.frame))
-				if ex < -80.0 or ex > w + 80.0:
+				if ex < LEFT_GUTTER - 4.0 or ex > w + 80.0:
 					continue
 				var cy := ev_top + event_track_height * 0.5
 				var pts := PackedVector2Array([
@@ -282,7 +289,9 @@ class TimelineCanvas extends Control:
 				])
 				draw_colored_polygon(pts, Color("ff9f43"))
 				draw_polyline(pts, Color("101824"), 1.2, true)
-				draw_string(font, Vector2(ex + 9.0, cy + 4.0), str(ev.name), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("ffe2b8"))
+				if ex - last_ev_label_x >= 72.0:
+					draw_string(font, Vector2(ex + 9.0, cy + 4.0), str(ev.name), HORIZONTAL_ALIGNMENT_LEFT, 82.0, 11, Color("ffe2b8"))
+					last_ev_label_x = ex
 
 			# Node-flow horizontal bars (exact HAT hex palette)
 			var rows := _visible_rows()
@@ -293,11 +302,14 @@ class TimelineCanvas extends Control:
 					continue
 				var row_entry: Dictionary = rows[r_idx]
 				var row_bg := Color(0.11, 0.16, 0.24, 0.65) if r_idx % 2 == 0 else Color(0.09, 0.14, 0.21, 0.45)
-				draw_rect(Rect2(0, ry, w, row_height), row_bg)
+				draw_rect(Rect2(LEFT_GUTTER - 4.0, ry, w - (LEFT_GUTTER - 4.0), row_height), row_bg)
+				var row_tag_col: Color = HatShortcuts.NODE_COLORS.get(row_entry.type, Color("#AECAE9"))
+				draw_rect(Rect2(4.0, ry + 3.0, 4.0, row_height - 6.0), row_tag_col)
+				draw_string(font, Vector2(12.0, ry + row_height * 0.5 + 4.0), str(row_entry.type).capitalize(), HORIZONTAL_ALIGNMENT_LEFT, LEFT_GUTTER - 20.0, 10, Color("9cb4cc"))
 				for seg in row_entry.segments:
-					var x0 := frame_to_x(float(seg.start))
+					var x0 := maxf(LEFT_GUTTER, frame_to_x(float(seg.start)))
 					var x1 := maxf(x0 + 6.0, frame_to_x(float(seg.end + 1)))
-					if x1 < 0.0 or x0 > w:
+					if x1 < LEFT_GUTTER or x0 > w:
 						continue
 					var bar_col: Color = HatShortcuts.NODE_COLORS.get(seg.type, Color("#AECAE9"))
 					var rect := Rect2(x0, ry + 1.0, x1 - x0, row_height - 2.0)
@@ -318,9 +330,9 @@ class TimelineCanvas extends Control:
 
 			# Empty hint
 			if rows.is_empty():
-				draw_string(font, Vector2(18.0, ev_top + event_track_height + 34.0),
+				draw_string(font, Vector2(LEFT_GUTTER + 8.0, ev_top + event_track_height + 34.0),
 					"Space: 시뮬레이션 시작   |   Shift+Space: 녹화 시작 -> 종료 시 즉시 Movie 타임라인 스크럽   |   LMB: 프레임 스크럽, MMB: 팬, RMB/휠: 줌",
-					HORIZONTAL_ALIGNMENT_LEFT, w - 32.0, 12, Color("8da5be"))
+					HORIZONTAL_ALIGNMENT_LEFT, maxf(100.0, w - LEFT_GUTTER - 16.0), 12, Color("8da5be"))
 
 			# Yellow Current Frame Cursor (#FDE578 / dragging #FDE500)
 			var cx := frame_to_x(float(panel.current_frame))
@@ -332,6 +344,8 @@ class TimelineCanvas extends Control:
 			draw_colored_polygon(tri, cursor_col)
 
 
+const MAX_MOVIE_BYTES := 64 * 1024 * 1024
+
 var studio
 var playback_state: int = PlaybackState.SIMULATION_READY
 var always_record: bool = false
@@ -339,14 +353,21 @@ var loop_movie: bool = true
 var speed_multiplier: float = 1.0
 var current_frame: int = 0
 var movie_accumulator: float = 0.0
+var max_movie_bytes: int = MAX_MOVIE_BYTES
+var _recorded_movie_bytes: int = 0
 
 # Recorded / Live Take & Timeline data
 var take = TakeClass.new()
+var take_v4: TakeV4Class = null
+var take_v4_mismatch: bool = false
 var live_frames: Array = []       # Rolling live capture during simulation (when not recording)
 var user_events: Array = []       # Array of {frame: int, name: String}
 var filter_flags: Dictionary = {} # type_key -> bool
 var _cached_rows: Array = []
+var _rows_by_key: Dictionary = {}
+var _row_order: Array = []
 var _rows_dirty: bool = true
+var _canvas_needs_redraw: bool = false
 var _pre_movie_pose := {}         # Saved actor transform before Movie pose scrubbing
 
 # UI controls
@@ -368,6 +389,9 @@ var speed_picker: OptionButton
 var frame_label: Label
 var quick_scrubber: HSlider
 var filter_checks := {}
+var btn_filters_toggle: Button
+var _filters_manual: bool = false
+var filter_scroll: ScrollContainer
 var canvas: TimelineCanvas
 
 signal playback_state_changed(new_state: int)
@@ -382,73 +406,128 @@ func _ready():
 	for def in FILTER_DEFS:
 		filter_flags[def[0]] = true
 
-	# --- Top Playback Control Strip (hkPlaybackControl parity) ---
+	# --- Compact Single-Row Playback Control Strip (hkPlaybackControl parity) ---
 	var transport := HFlowContainer.new()
-	transport.add_theme_constant_override("h_separation", 5)
-	transport.add_theme_constant_override("v_separation", 4)
+	transport.add_theme_constant_override("h_separation", 4)
+	transport.add_theme_constant_override("v_separation", 3)
 	add_child(transport)
 
 	state_badge = Label.new()
-	state_badge.custom_minimum_size.x = 112
+	state_badge.custom_minimum_size.x = 92
 	state_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var badge_box := StyleBoxFlat.new()
 	badge_box.bg_color = Color("1b2b40")
 	badge_box.set_corner_radius_all(4)
 	badge_box.set_content_margin_all(4)
 	state_badge.add_theme_stylebox_override("normal", badge_box)
-	state_badge.add_theme_font_size_override("font_size", 12)
+	state_badge.add_theme_font_size_override("font_size", 11)
 	transport.add_child(state_badge)
 
-	btn_sim = _mk_btn(transport, "▶ Simulate (Space)", "Space: 시뮬레이션 시작/일시정지 (무비 시 재생/일시정지)", toggle_simulate_pause)
-	btn_root_sim = _mk_btn(transport, "⟳ Root (Ctrl+Space)", "Ctrl+Space: 루트 상태머신부터 시뮬레이션 시작/중지", toggle_simulate_from_root)
-	btn_stop = _mk_btn(transport, "■ Stop", "시뮬레이션 중지 및 편집 위치 복귀", stop_all)
-	btn_record = _mk_btn(transport, "● Record (Shift+Space)", "Shift+Space: 녹화 시작 -> 녹화 종료·Movie 로드 -> Movie 해제", toggle_movie_state)
-
-	chk_always_rec = CheckBox.new()
-	chk_always_rec.text = "Always Record"
-	chk_always_rec.tooltip_text = "시뮬레이션 시작 시 자동으로 타임라인 녹화를 시작합니다."
-	chk_always_rec.toggled.connect(func(on): always_record = on)
-	transport.add_child(chk_always_rec)
-
-	btn_save_movie = _mk_btn(transport, "Save .mst", "현재 녹화된 무비를 .mst 파일로 저장", save_current_movie)
-	btn_load_movie = _mk_btn(transport, "Load .mst", "저장된 .mst 무비 파일 로드", open_load_movie_dialog)
+	btn_sim = _mk_btn(transport, "▶", "Space: 시뮬레이션 시작/일시정지 (무비 시 재생/일시정지)", toggle_simulate_pause)
+	btn_stop = _mk_btn(transport, "■", "시뮬레이션 중지 및 편집 위치 복귀", stop_all)
+	btn_record = _mk_btn(transport, "●", "Shift+Space: 녹화 시작 -> 녹화 종료·Movie 로드 -> Movie 해제", toggle_movie_state)
 
 	btn_first = _mk_btn(transport, "|<", "Ctrl+[: 첫 프레임", go_to_start)
 	btn_prev = _mk_btn(transport, "<", "[: 이전 프레임", step_backward)
-	btn_movie_play = _mk_btn(transport, "▶", "Movie 재생/일시정지", toggle_movie_play_pause)
+	btn_movie_play = _mk_btn(transport, "▶|", "Movie 재생/일시정지", toggle_movie_play_pause)
 	btn_next = _mk_btn(transport, ">", "]: 다음 프레임", step_forward)
 	btn_last = _mk_btn(transport, ">|", "Ctrl+]: 마지막 프레임", go_to_end)
-
-	chk_loop = CheckBox.new()
-	chk_loop.text = "Loop"
-	chk_loop.button_pressed = true
-	chk_loop.toggled.connect(func(on): loop_movie = on)
-	transport.add_child(chk_loop)
-
-	speed_picker = OptionButton.new()
-	speed_picker.tooltip_text = "재생 속도 배율 (Playback Speed)"
-	for s in SPEED_PRESETS:
-		speed_picker.add_item(String.num(s, 2) + "x")
-	speed_picker.select(3) # 1.0x
-	speed_picker.item_selected.connect(func(i): speed_multiplier = SPEED_PRESETS[i])
-	transport.add_child(speed_picker)
 
 	frame_label = Label.new()
 	frame_label.text = "Frame 0 / 0  (0.00s)"
 	frame_label.add_theme_color_override("font_color", Color("dce9f8"))
-	frame_label.add_theme_font_size_override("font_size", 12)
+	frame_label.add_theme_font_size_override("font_size", 11)
 	transport.add_child(frame_label)
 
 	quick_scrubber = HSlider.new()
 	quick_scrubber.min_value = 0
 	quick_scrubber.max_value = 0
 	quick_scrubber.step = 1
-	quick_scrubber.custom_minimum_size.x = 140
+	quick_scrubber.custom_minimum_size.x = 90
 	quick_scrubber.size_flags_horizontal = SIZE_EXPAND_FILL
 	quick_scrubber.value_changed.connect(func(val):
 		if int(val) != current_frame:
 			scrub_to_frame(int(val)))
 	transport.add_child(quick_scrubber)
+
+	btn_filters_toggle = Button.new()
+	btn_filters_toggle.text = "Filters"
+	btn_filters_toggle.toggle_mode = true
+	btn_filters_toggle.button_pressed = false
+	btn_filters_toggle.custom_minimum_size.y = 26
+	btn_filters_toggle.add_theme_font_size_override("font_size", 11)
+	btn_filters_toggle.tooltip_text = "9종 HAT 노드 타입 필터 사이드바 표시/숨김"
+	btn_filters_toggle.toggled.connect(func(on: bool): set_filters_visible(on))
+	transport.add_child(btn_filters_toggle)
+
+	var m_tl_opts := MenuButton.new()
+	m_tl_opts.text = "Options ▾"
+	m_tl_opts.custom_minimum_size.y = 26
+	m_tl_opts.add_theme_font_size_override("font_size", 11)
+	m_tl_opts.tooltip_text = "Root 시뮬레이션 · 자동 녹화 · 반복 · 속도 · .mst 저장/열기"
+	var pto := m_tl_opts.get_popup()
+	pto.add_item("Simulate from Root (Ctrl+Space)", 0)
+	pto.add_check_item("Always Record", 1)
+	pto.add_check_item("Loop Movie", 2)
+	var spd_sub := PopupMenu.new()
+	spd_sub.name = "SpeedMenu"
+	for si in SPEED_PRESETS.size():
+		spd_sub.add_radio_check_item(String.num(SPEED_PRESETS[si], 2) + "x", si)
+	spd_sub.id_pressed.connect(func(si: int):
+		speed_multiplier = SPEED_PRESETS[si]
+		if is_instance_valid(speed_picker):
+			speed_picker.select(si))
+	pto.add_child(spd_sub)
+	pto.add_submenu_item("Playback Speed", "SpeedMenu", 3)
+	pto.add_separator()
+	pto.add_item("Zoom Extents", 4)
+	pto.add_item("Fit Track Vertical", 5)
+	pto.add_separator()
+	pto.add_item("Save Movie (.mst)", 6)
+	pto.add_item("Load Movie (.take.res / .mst)...", 7)
+	pto.add_item("Save Take v4 (.take.res)", 8)
+	pto.about_to_popup.connect(func():
+		pto.set_item_checked(pto.get_item_index(1), always_record)
+		pto.set_item_checked(pto.get_item_index(2), loop_movie)
+		for si in SPEED_PRESETS.size():
+			spd_sub.set_item_checked(si, absf(speed_multiplier - SPEED_PRESETS[si]) < 0.01))
+	pto.id_pressed.connect(func(oid: int):
+		match oid:
+			0: toggle_simulate_from_root()
+			1:
+				always_record = not always_record
+				if is_instance_valid(chk_always_rec): chk_always_rec.set_pressed_no_signal(always_record)
+			2:
+				loop_movie = not loop_movie
+				if is_instance_valid(chk_loop): chk_loop.set_pressed_no_signal(loop_movie)
+			4: canvas.zoom_extents(get_total_frames())
+			5: canvas.track_vertical_extents(get_filtered_rows().size())
+			6: save_current_movie()
+			7: open_load_movie_dialog()
+			8: save_current_movie_v4()
+	)
+	transport.add_child(m_tl_opts)
+
+	# Hidden compatibility controls kept intact for existing _update_ui() sync
+	var compat_tl := HBoxContainer.new()
+	compat_tl.visible = false
+	add_child(compat_tl)
+	btn_root_sim = _mk_btn(compat_tl, "Root", "", toggle_simulate_from_root)
+	chk_always_rec = CheckBox.new()
+	chk_always_rec.toggled.connect(func(on): always_record = on)
+	compat_tl.add_child(chk_always_rec)
+	btn_save_movie = _mk_btn(compat_tl, "Save", "", save_current_movie)
+	btn_load_movie = _mk_btn(compat_tl, "Load", "", open_load_movie_dialog)
+	chk_loop = CheckBox.new()
+	chk_loop.button_pressed = true
+	chk_loop.toggled.connect(func(on): loop_movie = on)
+	compat_tl.add_child(chk_loop)
+	speed_picker = OptionButton.new()
+	for s in SPEED_PRESETS:
+		speed_picker.add_item(String.num(s, 2) + "x")
+	speed_picker.select(3)
+	speed_picker.item_selected.connect(func(i): speed_multiplier = SPEED_PRESETS[i])
+	compat_tl.add_child(speed_picker)
 
 	# --- Bottom Split: Filter Sidebar + Custom Timeline Canvas (hkTimeline.xaml parity) ---
 	var body := HSplitContainer.new()
@@ -456,10 +535,15 @@ func _ready():
 	body.size_flags_horizontal = SIZE_EXPAND_FILL
 	add_child(body)
 
-	var filter_scroll := ScrollContainer.new()
-	filter_scroll.custom_minimum_size.x = 166
+	filter_scroll = ScrollContainer.new()
+	filter_scroll.custom_minimum_size.x = 128
+	filter_scroll.visible = false
 	filter_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	body.add_child(filter_scroll)
+	resized.connect(func():
+		if is_instance_valid(filter_scroll):
+			filter_scroll.visible = _filters_manual and size.x >= 420.0
+			filter_scroll.custom_minimum_size.x = 108 if size.x < 680.0 else 138)
 
 	var filter_box := VBoxContainer.new()
 	filter_box.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -510,6 +594,15 @@ func _ready():
 
 	_update_ui()
 
+func set_filters_visible(on: bool):
+	_filters_manual = on
+	if is_instance_valid(filter_scroll):
+		filter_scroll.visible = on
+	if is_instance_valid(btn_filters_toggle):
+		btn_filters_toggle.set_pressed_no_signal(on)
+	if is_instance_valid(studio) and studio.has_method("_sync_chrome_menu_checks"):
+		studio._sync_chrome_menu_checks()
+
 func _mk_btn(parent: Control, caption: String, tip: String, cb: Callable) -> Button:
 	var b := Button.new()
 	b.text = caption
@@ -522,6 +615,31 @@ func _mk_btn(parent: Control, caption: String, tip: String, cb: Callable) -> But
 
 func is_movie_loaded() -> bool:
 	return playback_state in [PlaybackState.MOVIE_PLAYING, PlaybackState.MOVIE_PAUSED]
+
+func is_movie_mode() -> bool:
+	return is_movie_loaded()
+
+func current_movie_frame() -> Dictionary:
+	var frames := active_frame_list()
+	if current_frame >= 0 and current_frame < frames.size():
+		return frames[current_frame]
+	return {}
+
+func clear_live_history():
+	live_frames.clear()
+	user_events.clear()
+	_cached_rows.clear()
+	take = TakeClass.new()
+	_pre_movie_pose = {}
+	current_frame = 0
+	movie_accumulator = 0.0
+	_rows_dirty = true
+	if is_instance_valid(canvas):
+		canvas.scroll_frame = 0.0
+		canvas.scroll_y = 0.0
+		canvas.selected_bar_key = ""
+		canvas.queue_redraw()
+	_set_state(PlaybackState.SIMULATION_READY if is_instance_valid(studio) and studio.allowed("play") else PlaybackState.DISABLED)
 
 func is_recording() -> bool:
 	return playback_state == PlaybackState.RECORDING
@@ -695,6 +813,7 @@ func start_recording() -> bool:
 		take = TakeClass.new()
 		take.frames.clear()
 		take.recording = true
+		_recorded_movie_bytes = 0
 		var bones: Array = studio.live_client.instance_detail.get("bones", [])
 		take.header = {
 			"version": 1, "engine": Engine.get_version_info().string, "rate": 30,
@@ -726,10 +845,22 @@ func start_recording() -> bool:
 func _begin_take_capture():
 	user_events.clear()
 	live_frames.clear()
+	_recorded_movie_bytes = 0
+	take_v4_mismatch = false
 	take = TakeClass.new()
 	take.begin(studio.builder)
 	take.attach_inputs(studio)
 	take.header.guide = {"color": studio.history.style.color, "seconds": studio.history.style.seconds}
+	take_v4 = TakeV4Class.new()
+	var actor = studio.builder.actor if is_instance_valid(studio) else null
+	if is_instance_valid(actor):
+		var rig := actor.get_node_or_null(studio.builder.skeleton_path) as Skeleton3D
+		var v6_docs: Dictionary = studio._v6_active_docs
+		var st_id := str(v6_docs.get("st_doc", {}).get("id", actor.graph.get("st_id", actor.graph.get("name", "st_active"))))
+		var sem_hash := str(actor.graph.get("semantic_hash", ""))
+		if sem_hash == "" and not v6_docs.get("st_doc", {}).is_empty():
+			sem_hash = CodecClass.compute_semantic_hash(v6_docs.st_doc)
+		take_v4.begin_capture(st_id, sem_hash, rig, actor.graph.nodes.keys(), Array(actor.graph.get("transitionOrder", [])))
 	current_frame = 0
 	_rows_dirty = true
 	canvas.queue_redraw()
@@ -755,6 +886,8 @@ func _finish_recording_into_movie():
 func unload_movie():
 	if not is_movie_loaded():
 		return
+	take_v4 = null
+	take_v4_mismatch = false
 	_restore_pre_movie_pose()
 	_set_state(PlaybackState.SIMULATION_READY if studio.allowed("play") else PlaybackState.DISABLED)
 	studio.status.text = "Movie 언로드 완료 · Live 편집/시뮬레이션 모드로 복귀했습니다."
@@ -826,15 +959,32 @@ func save_current_movie() -> String:
 		studio.status.text = "Movie 저장: " + res
 	return res
 
+func save_current_movie_v4(path_override: String = "") -> String:
+	if take_v4 == null or take_v4.frame_count() <= 0:
+		if is_instance_valid(studio):
+			studio.status.text = "저장할 Take v4 프레임이 없습니다. 먼저 Shift+Space로 녹화하세요."
+		return ""
+	var takes_dir := "user://Takes"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(takes_dir))
+	var save_path := path_override if path_override != "" else takes_dir.path_join("take_%d.take.res" % int(Time.get_unix_time_from_system()))
+	var err := ResourceSaver.save(take_v4, save_path, ResourceSaver.FLAG_COMPRESS)
+	if err != OK:
+		if is_instance_valid(studio):
+			studio.status.text = "Take v4 저장 실패 (err=%d)" % err
+		return ""
+	if is_instance_valid(studio):
+		studio.status.text = "Take v4 저장 완료 (%d프레임): %s" % [take_v4.frame_count(), save_path]
+	return save_path
+
 func open_load_movie_dialog():
 	if not is_instance_valid(studio):
 		return
 	var dialog := FileDialog.new()
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
-	dialog.filters = PackedStringArray(["*.mst ; MotionStudio Movie / Take"])
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(TakeClass.DIR))
-	dialog.current_dir = ProjectSettings.globalize_path(TakeClass.DIR)
+	dialog.filters = PackedStringArray(["*.take.res ; MotionFlow v6 Take v4", "*.mst ; Legacy MotionStudio Movie"])
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://Takes"))
+	dialog.current_dir = ProjectSettings.globalize_path("user://Takes")
 	studio.add_child(dialog)
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.file_selected.connect(func(path):
@@ -847,6 +997,45 @@ func load_movie_file(path: String) -> String:
 		_finish_recording_into_movie()
 	if is_instance_valid(studio) and studio.running:
 		studio.action("stop")
+	if path.ends_with(".take.res"):
+		var loaded := ResourceLoader.load(path) as TakeV4Class
+		if loaded == null or loaded.frame_count() <= 0:
+			var err_msg := "Take v4 로드 실패: " + path.get_file()
+			if is_instance_valid(studio):
+				studio.status.text = err_msg
+			return err_msg
+		take_v4 = loaded
+		var actor = studio.builder.actor if is_instance_valid(studio) else null
+		var cur_st_id := ""
+		var cur_hash := ""
+		if is_instance_valid(actor):
+			var v6_docs: Dictionary = studio._v6_active_docs
+			cur_st_id = str(v6_docs.get("st_doc", {}).get("id", actor.graph.get("st_id", actor.graph.get("name", ""))))
+			cur_hash = str(actor.graph.get("semantic_hash", ""))
+			if cur_hash == "" and not v6_docs.get("st_doc", {}).is_empty():
+				cur_hash = CodecClass.compute_semantic_hash(v6_docs.st_doc)
+		take_v4_mismatch = not loaded.matches_graph(cur_st_id, cur_hash)
+		take = TakeClass.new()
+		user_events.clear()
+		for i in loaded.frame_count():
+			var s_idx := int(loaded.frame_state_idx[i])
+			var s_id := str(loaded.index_to_state_id[s_idx]) if (not take_v4_mismatch and s_idx >= 0 and s_idx < loaded.index_to_state_id.size()) else ""
+			var evs: Array = loaded.frame_events[i] if i < loaded.frame_events.size() else []
+			var ev_str := str(evs[0]) if not evs.is_empty() else ""
+			take.frames.append({"tick": i, "time": float(loaded.frame_times[i]), "state": s_id, "event": ev_str})
+			if ev_str != "":
+				user_events.append({"frame": i, "name": ev_str})
+		_save_pre_movie_pose()
+		_rows_dirty = true
+		current_frame = 0
+		_set_state(PlaybackState.MOVIE_PAUSED)
+		canvas.zoom_extents(loaded.frame_count())
+		_apply_movie_frame(0)
+		if is_instance_valid(studio):
+			studio.status.text = "Take v4 로드됨 (그래프 해시 불일치 — 순수 포즈 재생 전용)" if take_v4_mismatch else ("Take v4 로드 완료: %s (%d프레임)" % [path.get_file(), loaded.frame_count()])
+		return ""
+	take_v4 = null
+	take_v4_mismatch = false
 	var loader := TakeClass.new()
 	var err: String = loader.open_take(path)
 	if err != "":
@@ -898,6 +1087,16 @@ func _apply_movie_frame(frame_idx: int):
 	if is_instance_valid(studio) and is_instance_valid(studio.builder.actor):
 		var actor = studio.builder.actor
 		var rig := actor.get_node_or_null(studio.builder.skeleton_path) as Skeleton3D
+		if take_v4 != null and frame_idx < take_v4.frame_count():
+			take_v4.apply_frame(frame_idx, actor, rig, true)
+			var evs: Array = take_v4.frame_events[frame_idx] if frame_idx < take_v4.frame_events.size() else []
+			var state_out := ""
+			if not take_v4_mismatch:
+				var s_idx := int(take_v4.frame_state_idx[frame_idx])
+				if s_idx >= 0 and s_idx < take_v4.index_to_state_id.size():
+					state_out = str(take_v4.index_to_state_id[s_idx])
+			movie_frame_changed.emit(frame_idx, {"frame": frame_idx, "time": float(take_v4.frame_times[frame_idx]), "state": state_out, "event": str(evs[0]) if not evs.is_empty() else "", "mismatch": take_v4_mismatch})
+			return
 		if is_instance_valid(rig) and f.has("pose"):
 			var pose: PackedFloat32Array = f.pose
 			var count := mini(rig.get_bone_count(), pose.size() / 7)
@@ -910,6 +1109,25 @@ func _apply_movie_frame(frame_idx: int):
 		if f.has("yaw"):
 			actor.rotation.y = float(f.yaw)
 	movie_frame_changed.emit(frame_idx, f)
+
+static func _estimate_frame_bytes(entry: Dictionary) -> int:
+	var bytes := 256
+	if entry.has("pose"):
+		var pose = entry.pose
+		if pose is PackedFloat32Array or pose is Array:
+			bytes += pose.size() * 4
+	if entry.has("global_pose") and (entry.global_pose is PackedFloat32Array or entry.global_pose is Array):
+		bytes += entry.global_pose.size() * 4
+	return bytes
+
+func _check_movie_budget_after_append(entry: Dictionary) -> bool:
+	_recorded_movie_bytes += _estimate_frame_bytes(entry)
+	if max_movie_bytes > 0 and _recorded_movie_bytes >= max_movie_bytes:
+		_finish_recording_into_movie()
+		if is_instance_valid(studio):
+			studio.status.text = "Movie 용량 상한(%d KB)에 도달해 자동 종료되었습니다 (%d 프레임)." % [maxi(1, max_movie_bytes / 1024), take.frames.size()]
+		return true
+	return false
 
 func ingest_live_frame(frame: Dictionary):
 	# Ingest real-time telemetry + optional pose streamed from a PIE instance over Live Link
@@ -929,14 +1147,15 @@ func ingest_live_frame(frame: Dictionary):
 		"weights": frame.get("weights", {}),
 		"failed": [],
 	}
-	if frame.has("pose") and frame.pose is Array:
+	var recording := is_recording()
+	if recording and frame.has("pose") and frame.pose is Array:
 		var pf := PackedFloat32Array()
 		pf.resize(frame.pose.size())
 		for i in frame.pose.size():
 			pf[i] = float(frame.pose[i])
 		entry.pose = pf
 	var emitted: Array = frame.get("emitted_events", [])
-	if is_recording():
+	if recording:
 		take.frames.append(entry)
 		var f_idx: int = take.frames.size() - 1
 		if entry.event != "":
@@ -945,16 +1164,21 @@ func ingest_live_frame(frame: Dictionary):
 			if str(ev) != "":
 				record_user_event(str(ev), f_idx)
 		current_frame = f_idx
-		_rows_dirty = true
+		if not _rows_dirty:
+			_append_frame_to_rows(entry, f_idx)
+		if _check_movie_budget_after_append(entry):
+			return
 		if take.frames.size() >= 1800:
 			_finish_recording_into_movie()
 		else:
 			_update_ui()
-			canvas.queue_redraw()
+			_queue_canvas_redraw()
 	else:
+		var popped := false
 		live_frames.append(entry)
 		if live_frames.size() > 600:
 			live_frames.pop_front()
+			popped = true
 			for ev_item in user_events:
 				ev_item.frame -= 1
 			user_events = user_events.filter(func(e): return e.frame >= 0)
@@ -965,9 +1189,12 @@ func ingest_live_frame(frame: Dictionary):
 			if str(ev) != "":
 				record_user_event(str(ev), f_idx)
 		current_frame = f_idx
-		_rows_dirty = true
+		if popped or _rows_dirty:
+			_rows_dirty = true
+		else:
+			_append_frame_to_rows(entry, f_idx)
 		_update_ui()
-		canvas.queue_redraw()
+		_queue_canvas_redraw()
 
 # Called every physics frame from map_studio to capture live/recorded ticks cleanly
 func sample_physics_tick():
@@ -980,12 +1207,17 @@ func sample_physics_tick():
 		var before_n: int = take.frames.size()
 		take.sample()
 		if take.frames.size() > before_n:
+			if take_v4 != null:
+				var rig := actor.get_node_or_null(studio.builder.skeleton_path) as Skeleton3D
+				take_v4.record_frame(float(take_v4.frame_count()) / 60.0, actor, rig, str(actor.state), actor.emitted_events)
 			var latest: Dictionary = take.frames[take.frames.size() - 1]
 			var ev: String = str(latest.get("event", ""))
 			if ev != "":
 				record_user_event(ev, take.frames.size() - 1)
 			current_frame = take.frames.size() - 1
 			_rows_dirty = true
+			if _check_movie_budget_after_append(latest):
+				return
 			if not take.recording:
 				_finish_recording_into_movie()
 			else:
@@ -995,13 +1227,30 @@ func sample_physics_tick():
 		if live_frames and live_frames[live_frames.size() - 1].tick == actor.tick:
 			return
 		var node_def: Dictionary = actor.graph.nodes.get(actor.state, {})
+		var frame_sub_group: String = ""
+		var frame_selector: String = ""
+		if actor.graph.nodes.has(actor.state):
+			var nd_def: Dictionary = actor.graph.nodes[actor.state]
+			frame_sub_group = str(nd_def.get("group", ""))
+			if nd_def.has("selector"):
+				frame_selector = str(nd_def.selector.get("var_id", ""))
+		var rag_active: bool = actor.get("physical") != null and not actor.physical.bodies.is_empty()
+		var script_hook: String = ""
+		if actor.graph.nodes.has(actor.state):
+			var sh_dict: Dictionary = actor.graph.nodes[actor.state].get("script", {})
+			if not sh_dict.is_empty():
+				script_hook = ", ".join(sh_dict.values())
 		var entry := {
 			"tick": actor.tick,
 			"state": actor.state,
+			"sub_sm": frame_sub_group,
 			"clip": str(studio.builder.bindings.get(actor.state, actor.state)),
 			"state_time": actor.state_time,
 			"blend_mode": str(node_def.get("blend", {}).get("mode", "")),
+			"selector_var": frame_selector,
 			"layer_clip": str(node_def.get("layer", {}).get("clip", "")),
+			"script_hook": script_hook,
+			"ragdoll": rag_active,
 			"winner": "",
 			"event": "",
 		}
@@ -1010,7 +1259,7 @@ func sample_physics_tick():
 			entry.winner = trace.winner
 			entry.event = trace.event
 			if trace.event != "":
-				user_events.append({"frame": live_frames.size(), "name": trace.event})
+				record_user_event(trace.event, live_frames.size())
 		live_frames.append(entry)
 		if live_frames.size() > 600:
 			live_frames.pop_front()
@@ -1047,65 +1296,118 @@ func _process(delta: float):
 	canvas.queue_redraw()
 
 # Build grouped horizontal node-flow rows (StateMachine, States, Clips, Blends/Layers, Transitions, Modifiers)
+func _queue_canvas_redraw():
+	if not is_instance_valid(canvas):
+		return
+	if canvas.is_visible_in_tree():
+		_canvas_needs_redraw = false
+		canvas.queue_redraw()
+	else:
+		_canvas_needs_redraw = true
+
+func redraw_if_needed():
+	if _canvas_needs_redraw and is_instance_valid(canvas) and canvas.is_visible_in_tree():
+		_canvas_needs_redraw = false
+		canvas.queue_redraw()
+
+func _add_row_span(rows_by_key: Dictionary, row_order: Array, row_list: Array, row_key: String, type_key: String, type_label: String, display_name: String, state_id: String, f_idx: int):
+	if not filter_flags.get(type_key, true):
+		return
+	if not rows_by_key.has(row_key):
+		var row_dict := {"key": row_key, "type": type_key, "segments": []}
+		rows_by_key[row_key] = row_dict
+		row_order.append(row_key)
+		row_list.append(row_dict)
+	var segs: Array = rows_by_key[row_key].segments
+	if not segs.is_empty() and segs[segs.size() - 1].end == f_idx - 1 and segs[segs.size() - 1].name == display_name:
+		segs[segs.size() - 1].end = f_idx
+	else:
+		segs.append({
+			"key": row_key + ":" + str(f_idx),
+			"type": type_key,
+			"type_label": type_label,
+			"name": display_name,
+			"state_id": state_id,
+			"start": f_idx,
+			"end": f_idx,
+		})
+
+func _get_modifier_info(actor) -> Array:
+	var has_modifier := is_instance_valid(actor) and actor.modifier != null
+	var mod_label := "PoseModifier"
+	if has_modifier:
+		var mparts := []
+		if not actor.modifier.feet.is_empty(): mparts.append("FootIK")
+		if actor.modifier.torso >= 0: mparts.append("Torso")
+		if actor.modifier.look_bone >= 0: mparts.append("LookAtIK")
+		if actor.modifier.get("mirror_active"): mparts.append("Mirror")
+		if not mparts.is_empty():
+			mod_label = "Modifier (" + "/".join(mparts) + ")"
+	return [has_modifier, mod_label]
+
+func _append_frame_to_rows(f: Dictionary, f_idx: int, actor = null, has_modifier: bool = false, mod_label: String = "PoseModifier"):
+	if actor == null and is_instance_valid(studio):
+		actor = studio.builder.actor
+		var mi := _get_modifier_info(actor)
+		has_modifier = bool(mi[0])
+		mod_label = str(mi[1])
+	var st: String = str(f.get("state", ""))
+	var node_def: Dictionary = actor.graph.nodes.get(st, {}) if is_instance_valid(actor) else {}
+	var sub_sm: String = str(f.get("sub_sm", node_def.get("group", "")))
+	var clip_name: String = str(f.get("clip", st))
+	var blend_mode: String = str(f.get("blend_mode", node_def.get("blend", {}).get("mode", "")))
+	var selector_var: String = str(f.get("selector_var", node_def.get("selector", {}).get("var_id", "")))
+	var layer_clip: String = str(f.get("layer_clip", node_def.get("layer", {}).get("clip", "")))
+	var script_hook: String = str(f.get("script_hook", ""))
+	if script_hook == "" and not node_def.is_empty():
+		var sh: Dictionary = node_def.get("script", {})
+		if not sh.is_empty():
+			script_hook = ", ".join(sh.values())
+	var winner: String = str(f.get("winner", ""))
+	var rag_on: bool = bool(f.get("ragdoll", false))
+
+	_add_row_span(_rows_by_key, _row_order, _cached_rows, "sm:root", "state_machine", "State Machine", "Root StateMachine", st, f_idx)
+	if sub_sm != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "subsm:" + sub_sm, "state_machine", "Sub-StateMachine", "Sub-SM: " + sub_sm, st, f_idx)
+	if st != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "state:" + st, "state_machine", "State", "State: " + st, st, f_idx)
+	if clip_name != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "clip:" + clip_name, "clip", "Clip Generator", "Clip: " + clip_name, st, f_idx)
+	if selector_var != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "sel:" + st, "generator", "ManualSelector", "Selector (" + selector_var + "): " + st, st, f_idx)
+	if blend_mode != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "blend:" + st, "blend", "Blend Generator", "Blend (" + blend_mode + "): " + st, st, f_idx)
+	if layer_clip != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "layer:" + st, "blend", "Layer Generator", "Layer: " + layer_clip, st, f_idx)
+	if script_hook != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "script:" + st, "script", "GDScript Behavior Hook", "GDScript: " + script_hook, st, f_idx)
+	var bref_name: String = str(node_def.get("behavior_ref", ""))
+	if bref_name != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "bref:" + st, "behavior_ref", "Behavior Reference", "BehaviorRef: " + bref_name, st, f_idx)
+	if winner != "":
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "trans:" + winner, "transition", "Transition Effect", "Transition: " + winner, st, f_idx)
+	if rag_on:
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "mod:ragdoll", "modifier", "Ragdoll Physics", "PhysicsRagdoll (RigidBody)", st, f_idx)
+	elif has_modifier:
+		_add_row_span(_rows_by_key, _row_order, _cached_rows, "mod:rig", "modifier", "Modifier", mod_label, st, f_idx)
+
 func get_filtered_rows() -> Array:
 	if not _rows_dirty:
 		return _cached_rows
 	_rows_dirty = false
 	_cached_rows = []
+	_rows_by_key.clear()
+	_row_order.clear()
 	var frames := active_frame_list()
 	if frames.is_empty():
 		return _cached_rows
 
-	var rows_by_key := {}
-	var row_order: Array = []
-
-	var add_span := func(row_key: String, type_key: String, type_label: String, display_name: String, state_id: String, f_idx: int):
-		if not filter_flags.get(type_key, true):
-			return
-		if not rows_by_key.has(row_key):
-			rows_by_key[row_key] = {"key": row_key, "type": type_key, "segments": []}
-			row_order.append(row_key)
-		var segs: Array = rows_by_key[row_key].segments
-		if not segs.is_empty() and segs[segs.size() - 1].end == f_idx - 1 and segs[segs.size() - 1].name == display_name:
-			segs[segs.size() - 1].end = f_idx
-		else:
-			segs.append({
-				"key": row_key + ":" + str(f_idx),
-				"type": type_key,
-				"type_label": type_label,
-				"name": display_name,
-				"state_id": state_id,
-				"start": f_idx,
-				"end": f_idx,
-			})
-
 	var actor = studio.builder.actor if is_instance_valid(studio) else null
-	var has_modifier := is_instance_valid(actor) and actor.modifier != null
-
+	var mi := _get_modifier_info(actor)
+	var has_modifier := bool(mi[0])
+	var mod_label := str(mi[1])
 	for i in frames.size():
-		var f: Dictionary = frames[i]
-		var st: String = str(f.get("state", ""))
-		var clip_name: String = str(f.get("clip", st))
-		var blend_mode: String = str(f.get("blend_mode", ""))
-		var layer_clip: String = str(f.get("layer_clip", ""))
-		var winner: String = str(f.get("winner", ""))
-
-		add_span.call("sm:root", "state_machine", "State Machine", "Root StateMachine", st, i)
-		if st != "":
-			add_span.call("state:" + st, "state_machine", "State", "State: " + st, st, i)
-		if clip_name != "":
-			add_span.call("clip:" + clip_name, "clip", "Clip Generator", "Clip: " + clip_name, st, i)
-		if blend_mode != "":
-			add_span.call("blend:" + st, "blend", "Blend Generator", "Blend (" + blend_mode + "): " + st, st, i)
-		if layer_clip != "":
-			add_span.call("layer:" + st, "blend", "Layer Generator", "Layer: " + layer_clip, st, i)
-		if winner != "":
-			add_span.call("trans:" + winner, "transition", "Transition Effect", "Transition: " + winner, st, i)
-		if has_modifier:
-			add_span.call("mod:rig", "modifier", "Modifier", "PoseModifier (FootIK/Torso)", st, i)
-
-	for rk in row_order:
-		_cached_rows.append(rows_by_key[rk])
+		_append_frame_to_rows(frames[i], i, actor, has_modifier, mod_label)
 	return _cached_rows
 
 func _update_ui():
@@ -1116,33 +1418,29 @@ func _update_ui():
 	var total := get_total_frames()
 	var rate := float(take.header.get("rate", Engine.physics_ticks_per_second))
 	var sec := float(current_frame) / maxf(1.0, rate)
-	frame_label.text = "Frame %d / %d  (%.2fs)" % [current_frame, maxi(0, total - 1), sec]
+	frame_label.text = "%d/%d (%.2fs)" % [current_frame, maxi(0, total - 1), sec]
 
 	quick_scrubber.set_block_signals(true)
 	quick_scrubber.max_value = maxi(0, total - 1)
 	quick_scrubber.value = clampi(current_frame, 0, maxi(0, total - 1))
 	quick_scrubber.set_block_signals(false)
 
-	if playback_state == PlaybackState.SIMULATION_PLAYING:
-		btn_sim.text = "❚❚ Pause (Space)"
-	elif playback_state == PlaybackState.MOVIE_PLAYING:
-		btn_sim.text = "❚❚ Movie (Space)"
-	elif playback_state == PlaybackState.MOVIE_PAUSED:
-		btn_sim.text = "▶ Movie (Space)"
+	if playback_state == PlaybackState.SIMULATION_PLAYING or playback_state == PlaybackState.MOVIE_PLAYING:
+		btn_sim.text = "❚❚"
 	else:
-		btn_sim.text = "▶ Simulate (Space)"
+		btn_sim.text = "▶"
 
 	if is_recording():
-		btn_record.text = "■ Stop Rec (Shift+Space)"
+		btn_record.text = "■ Rec"
 		btn_record.modulate = Color("ff7684")
 	elif is_movie_loaded():
-		btn_record.text = "⏏ Unload Movie (Shift+Space)"
+		btn_record.text = "⏏"
 		btn_record.modulate = Color("fde578")
 	else:
-		btn_record.text = "● Record (Shift+Space)"
+		btn_record.text = "●"
 		btn_record.modulate = Color.WHITE
 
-	btn_movie_play.text = "❚❚" if playback_state == PlaybackState.MOVIE_PLAYING else "▶"
+	btn_movie_play.text = "❚❚" if playback_state == PlaybackState.MOVIE_PLAYING else "▶|"
 	var can_step := total > 0
 	for b in [btn_first, btn_prev, btn_next, btn_last]:
 		b.disabled = not can_step

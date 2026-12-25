@@ -1,0 +1,1723 @@
+{
+  "version": 1,
+  "origin": "DeformationSystem",
+  "anchor": "Root_M",
+  "offset": 0.9670230150222778,
+  "face_axis": [
+    0.0,
+    0.0,
+    1.0
+  ],
+  "drive_speed": 6.0,
+  "drive_stiffness": 110.0,
+  "gravity_cutoff": 2.5,
+  "presets": {
+    "Normal": {
+      "friction": 0.7,
+      "drive": 1.0,
+      "damping": 2.0,
+      "ccd": true
+    },
+    "Loose": {
+      "friction": 0.4,
+      "drive": 0.25,
+      "damping": 0.6,
+      "ccd": false
+    },
+    "Stiff": {
+      "friction": 0.9,
+      "drive": 2.0,
+      "damping": 6.0,
+      "ccd": true
+    }
+  },
+  "bodies": {
+    "DeformationSystem": {
+      "simulated": false,
+      "ccd": false,
+      "gravity": false,
+      "rest": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 1.0,
+      "linear_damping": 0.1,
+      "angular_damping": 1.0,
+      "friction": 0.5,
+      "restitution": 0.0,
+      "inertia": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "shapes": [
+        {
+          "type": "sphere",
+          "radius": 0.05,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Root_M": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -3.9930572737212344e-11,
+        0.9670230150222778,
+        -0.0004567459982354194,
+        -0.5,
+        -0.5,
+        0.5000000596046448,
+        0.5
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 14.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.14,
+        0.14,
+        0.14
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.11,
+          "height": 0.24,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "BackA_M": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -4.019289762124956e-11,
+        1.0613254308700562,
+        -0.00045974666136316955,
+        -0.49994340538978577,
+        -0.5000566244125366,
+        0.49994343519210815,
+        0.5000565648078918
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 32.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.28,
+        0.28,
+        0.28
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.13,
+          "height": 0.34,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Neck1_M": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -1.894043855088512e-08,
+        1.51150643825531,
+        0.001168950111605227,
+        -0.530758261680603,
+        -0.4672212302684784,
+        0.5307583808898926,
+        0.4672212600708008
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 6.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.08,
+          "height": 0.2,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Shoulder_L": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.1684294193983078,
+        1.4591400623321533,
+        0.010742314159870148,
+        0.9998945593833923,
+        0.010805809870362282,
+        -0.008985894732177258,
+        -0.003653767053037882
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 6.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.065,
+          "height": 0.23528613924980163,
+          "transform": [
+            -0.14346715807914734,
+            -1.7881393432617188e-07,
+            -1.30385160446167e-08,
+            -6.426298426731591e-08,
+            0.0,
+            0.7071071863174438,
+            0.707106351852417
+          ]
+        }
+      ]
+    },
+    "Elbow_L": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.45525044202804565,
+        1.4529210329055786,
+        0.015875862911343575,
+        0.9996957182884216,
+        0.010723144747316837,
+        0.02151115983724594,
+        -0.005546451546251774
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 4.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.04,
+        0.04,
+        0.04
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.055,
+          "height": 0.23700505256652832,
+          "transform": [
+            -0.1445152759552002,
+            0.0,
+            -5.681067705154419e-08,
+            -2.7797213419944455e-07,
+            0.0,
+            0.7071068286895752,
+            0.7071068286895752
+          ]
+        }
+      ]
+    },
+    "Wrist_L": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.7439470291137695,
+        1.4467931985855103,
+        0.003410613862797618,
+        0.9994221925735474,
+        -0.022778602316975594,
+        0.02273559384047985,
+        -0.010932429693639278
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 2.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.02,
+        0.02,
+        0.02
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.045,
+          "height": 0.12,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Shoulder_R": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.16842934489250183,
+        1.4591400623321533,
+        0.010742373764514923,
+        0.0036537551786750555,
+        -0.008985836058855057,
+        -0.010805760510265827,
+        0.9998945593833923
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 6.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.065,
+          "height": 0.23528611481189726,
+          "transform": [
+            0.14346714317798615,
+            -5.960464477539063e-08,
+            6.51925802230835e-09,
+            3.213148858094428e-08,
+            -1.2560741572084665e-15,
+            -0.70710688829422,
+            0.7071066498756409
+          ]
+        }
+      ]
+    },
+    "Elbow_R": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.4552502930164337,
+        1.4529207944869995,
+        0.01587587408721447,
+        0.005546450614929199,
+        0.021511219441890717,
+        -0.010723098181188107,
+        0.9996957182884216
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 4.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.04,
+        0.04,
+        0.04
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.055,
+          "height": 0.23700505256652832,
+          "transform": [
+            0.1445152759552002,
+            1.7881393432617188e-07,
+            4.7497451305389404e-08,
+            2.3240278324010433e-07,
+            0.0,
+            -0.707106351852417,
+            0.7071071863174438
+          ]
+        }
+      ]
+    },
+    "Wrist_R": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.74394690990448,
+        1.4467934370040894,
+        0.00341057893820107,
+        0.010932418517768383,
+        0.022735660895705223,
+        0.022778645157814026,
+        0.9994221925735474
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 2.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.02,
+        0.02,
+        0.02
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.045,
+          "height": 0.12,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Hip_L": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.09515860676765442,
+        0.9302860498428345,
+        -0.013265381567180157,
+        -0.48132985830307007,
+        -0.5179975032806396,
+        0.48133042454719543,
+        0.5179973840713501
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 12.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.11,
+        0.11,
+        0.11
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.08,
+          "height": 0.32811972618103025,
+          "transform": [
+            -0.2000730037689209,
+            -7.450580596923828e-09,
+            -4.0978193283081055e-08,
+            -1.4482694155049103e-07,
+            0.0,
+            0.7071068286895752,
+            0.7071068286895752
+          ]
+        }
+      ]
+    },
+    "Knee_L": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.09515827149152756,
+        0.5312160849571228,
+        -0.0425901859998703,
+        -0.5236122012138367,
+        -0.47521576285362244,
+        0.5236127972602844,
+        0.4752156734466553
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 8.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.07,
+        0.07,
+        0.07
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.065,
+          "height": 0.36,
+          "transform": [
+            -0.22097402811050415,
+            -2.3283064365386963e-09,
+            -2.2351741790771484e-08,
+            -7.15245533911002e-08,
+            2.5121481026586963e-15,
+            0.7071068286895752,
+            0.7071068286895752
+          ]
+        }
+      ]
+    },
+    "Ankle_L": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        -0.0951579213142395,
+        0.09133833646774292,
+        0.00013741565635427833,
+        0.5000829100608826,
+        0.5000837445259094,
+        -0.49991655349731445,
+        -0.49991679191589355
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 3.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.03,
+        0.03,
+        0.03
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.055,
+          "height": 0.16,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    },
+    "Hip_R": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.0951586440205574,
+        0.9302860498428345,
+        -0.013265466317534447,
+        0.5179975628852844,
+        -0.4813298285007477,
+        -0.5179973840713501,
+        0.4813304841518402
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 12.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.11,
+        0.11,
+        0.11
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.08,
+          "height": 0.3281196773052215,
+          "transform": [
+            0.2000729739665985,
+            6.705522537231445e-08,
+            1.1175870895385742e-08,
+            3.9498253556757845e-08,
+            1.256073733691993e-15,
+            -0.7071066498756409,
+            0.70710688829422
+          ]
+        }
+      ]
+    },
+    "Knee_R": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.09515892714262009,
+        0.5312160849571228,
+        -0.04259015619754791,
+        0.47521570324897766,
+        -0.5236122012138367,
+        -0.4752156436443329,
+        0.5236128568649292
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 8.0,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.07,
+        0.07,
+        0.07
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.065,
+          "height": 0.36,
+          "transform": [
+            0.22097402811050415,
+            3.213062882423401e-08,
+            4.470348358154297e-08,
+            1.4304907836049097e-07,
+            0.0,
+            -0.7071066498756409,
+            0.70710688829422
+          ]
+        }
+      ]
+    },
+    "Ankle_R": {
+      "simulated": true,
+      "ccd": true,
+      "gravity": true,
+      "rest": [
+        0.09515918791294098,
+        0.09133833646774292,
+        0.000137551745865494,
+        0.4999169707298279,
+        -0.4999160170555115,
+        -0.5000835657119751,
+        0.5000835061073303
+      ],
+      "principal": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "mass": 3.5,
+      "linear_damping": 0.1,
+      "angular_damping": 2.0,
+      "friction": 0.7,
+      "restitution": 0.05,
+      "inertia": [
+        0.03,
+        0.03,
+        0.03
+      ],
+      "shapes": [
+        {
+          "type": "cap",
+          "radius": 0.055,
+          "height": 0.16,
+          "transform": [
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      ]
+    }
+  },
+  "exclusions": [
+    [
+      "Hip_L",
+      "Hip_R"
+    ],
+    [
+      "BackA_M",
+      "Hip_L"
+    ],
+    [
+      "BackA_M",
+      "Hip_R"
+    ],
+    [
+      "Neck1_M",
+      "Shoulder_L"
+    ],
+    [
+      "Neck1_M",
+      "Shoulder_R"
+    ],
+    [
+      "Shoulder_L",
+      "Shoulder_R"
+    ],
+    [
+      "Root_M",
+      "Shoulder_L"
+    ],
+    [
+      "Root_M",
+      "Shoulder_R"
+    ],
+    [
+      "Root_M",
+      "BackA_M"
+    ],
+    [
+      "BackA_M",
+      "Neck1_M"
+    ],
+    [
+      "BackA_M",
+      "Shoulder_L"
+    ],
+    [
+      "Shoulder_L",
+      "Elbow_L"
+    ],
+    [
+      "Elbow_L",
+      "Wrist_L"
+    ],
+    [
+      "BackA_M",
+      "Shoulder_R"
+    ],
+    [
+      "Shoulder_R",
+      "Elbow_R"
+    ],
+    [
+      "Elbow_R",
+      "Wrist_R"
+    ],
+    [
+      "Root_M",
+      "Hip_L"
+    ],
+    [
+      "Hip_L",
+      "Knee_L"
+    ],
+    [
+      "Knee_L",
+      "Ankle_L"
+    ],
+    [
+      "Root_M",
+      "Hip_R"
+    ],
+    [
+      "Hip_R",
+      "Knee_R"
+    ],
+    [
+      "Knee_R",
+      "Ankle_R"
+    ]
+  ],
+  "joints": [
+    {
+      "parent": "Root_M",
+      "child": "BackA_M",
+      "parent_frame": [
+        0.09430241584777832,
+        3.0006631277501583e-06,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        2.980229751869956e-08,
+        2.980229751869956e-08,
+        0.00011321900092298165,
+        1.0
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 28.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 28.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 28.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "BackA_M",
+      "child": "Neck1_M",
+      "parent_frame": [
+        0.45018136501312256,
+        -0.001526758773252368,
+        -7.884281671977078e-09,
+        -8.881784197001252e-16,
+        6.982261990806649e-16,
+        6.2014944209268994e-31,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -2.9773762122431435e-08,
+        -1.3954147171091336e-08,
+        -0.06365003436803818,
+        0.997972309589386
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 32.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 32.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 32.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "BackA_M",
+      "child": "Shoulder_L",
+      "parent_frame": [
+        0.39781713485717773,
+        -0.011111976578831673,
+        0.1684293895959854,
+        -8.881784197001252e-16,
+        6.982261990806649e-16,
+        6.2014944209268994e-31,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        0.49908602237701416,
+        -0.49182188510894775,
+        -0.497268408536911,
+        0.5116137862205505
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 60.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 60.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 60.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Shoulder_L",
+      "child": "Elbow_L",
+      "parent_frame": [
+        -0.2869343161582947,
+        -3.5762786865234375e-07,
+        -2.60770320892334e-08,
+        0.0,
+        0.0,
+        5.820766646458253e-10,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -0.001564409234561026,
+        -0.03051280416548252,
+        4.792915206053294e-05,
+        0.9995331764221191
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Elbow_L",
+      "child": "Wrist_L",
+      "parent_frame": [
+        -0.2890305519104004,
+        0.0,
+        -1.1362135410308838e-07,
+        -4.656613428188905e-10,
+        -1.862645149230957e-09,
+        -8.673618413859801e-19,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -0.004652065224945545,
+        -0.0014735158765688539,
+        -0.03359769657254219,
+        0.9994235038757324
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "BackA_M",
+      "child": "Shoulder_R",
+      "parent_frame": [
+        0.39781713485717773,
+        -0.011112045496702194,
+        -0.16842937469482422,
+        -8.881784197001252e-16,
+        6.982261990806649e-16,
+        6.2014944209268994e-31,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -0.49182188510894775,
+        -0.49908608198165894,
+        0.511613667011261,
+        0.49726834893226624
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 60.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 60.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 60.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Shoulder_R",
+      "child": "Elbow_R",
+      "parent_frame": [
+        0.2869342863559723,
+        -1.1920928955078125e-07,
+        1.30385160446167e-08,
+        2.3283067140944524e-10,
+        9.31322685637781e-10,
+        8.440111387564286e-10,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -0.0015644216910004616,
+        -0.030512802302837372,
+        4.793188418261707e-05,
+        0.9995331764221191
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Elbow_R",
+      "child": "Wrist_R",
+      "parent_frame": [
+        0.2890305519104004,
+        3.5762786865234375e-07,
+        9.499490261077881e-08,
+        4.656613428188905e-10,
+        1.558540881441854e-19,
+        3.346940780080132e-10,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -0.004652054980397224,
+        -0.0014735257718712091,
+        -0.033597689121961594,
+        0.9994235038757324
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 35.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Root_M",
+      "child": "Hip_L",
+      "parent_frame": [
+        -0.03673696517944336,
+        0.012808644212782383,
+        0.09515860676765442,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -2.1913368186687876e-07,
+        3.2676709338375076e-07,
+        0.03666731342673302,
+        0.999327540397644
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Hip_L",
+      "child": "Knee_L",
+      "parent_frame": [
+        -0.4001460075378418,
+        -1.4901161193847656e-08,
+        -8.195638656616211e-08,
+        0.0,
+        8.881784197001252e-15,
+        0.0,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -1.7326144075013872e-08,
+        -1.226038115476058e-08,
+        -0.08498858660459518,
+        0.996381938457489
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Knee_L",
+      "child": "Ankle_L",
+      "parent_frame": [
+        -0.4419480562210083,
+        -4.6566128730773926e-09,
+        -4.470348358154297e-08,
+        2.842170943040401e-14,
+        1.4210854715202004e-14,
+        -4.0389678347315804e-28,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        0.00016671407502144575,
+        -8.091332347248681e-06,
+        0.048397306352853775,
+        0.9988281726837158
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 30.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 30.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 30.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Root_M",
+      "child": "Hip_R",
+      "parent_frame": [
+        -0.03673696517944336,
+        0.01280871219933033,
+        -0.0951586440205574,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        -3.8742447827644355e-07,
+        -2.4673039433764643e-07,
+        0.999327540397644,
+        -0.03666732832789421
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 45.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Hip_R",
+      "child": "Knee_R",
+      "parent_frame": [
+        0.400145947933197,
+        1.341104507446289e-07,
+        2.2351741790771484e-08,
+        -2.8421712818535796e-14,
+        7.105428204633949e-15,
+        2.0194843988482763e-28,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        7.275366442627273e-08,
+        3.3359619067141466e-08,
+        -0.08498865365982056,
+        0.996381938457489
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 55.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    },
+    {
+      "parent": "Knee_R",
+      "child": "Ankle_R",
+      "parent_frame": [
+        0.4419480562210083,
+        6.426125764846802e-08,
+        8.940696716308594e-08,
+        0.0,
+        -3.552713678800501e-15,
+        0.0,
+        1.0
+      ],
+      "child_frame": [
+        0.0,
+        0.0,
+        0.0,
+        0.00016653502825647593,
+        -8.165841791196726e-06,
+        0.048397310078144073,
+        0.9988281726837158
+      ],
+      "disable_collision": true,
+      "distance": 0.0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "angular": [
+        {
+          "motion": "limited",
+          "degrees": 30.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 30.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        },
+        {
+          "motion": "limited",
+          "degrees": 30.0,
+          "stiffness": 18.0,
+          "damping": 2.5,
+          "position_drive": true,
+          "velocity_drive": false,
+          "soft": true
+        }
+      ]
+    }
+  ]
+}

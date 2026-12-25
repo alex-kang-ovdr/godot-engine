@@ -1,0 +1,301 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "Ninja"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "left": "Bip01 L Foot",
+        "right": "Bip01 R Foot",
+        "torso": "Bip01 Spine1",
+        "height": 0.05,
+        "weight": 0.85,
+        "op": "rig"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/ninja_behavior.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "MoveSpeed",
+        "type": "float",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 6.0,
+        "op": "variable",
+        "name": "MoveSpeed"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Idle",
+        "name": "Idle",
+        "x": -160.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Idle",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Idle",
+        "clip": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Walk",
+        "name": "Walk",
+        "x": 60.0,
+        "y": -80.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Walk",
+        "mode": "motion",
+        "speed": 1.8,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Walk",
+        "clip": "Walk"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Run",
+        "name": "Run",
+        "x": 260.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Run",
+        "mode": "motion",
+        "speed": 4.2,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Run",
+        "clip": "Run"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WalkGo",
+        "from": "Idle",
+        "to": "Walk",
+        "when": "walking",
+        "priority": 12,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "RunGo",
+        "from": "Idle",
+        "to": "Run",
+        "when": "running",
+        "priority": 14,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WalkStop",
+        "from": "Walk",
+        "to": "Idle",
+        "when": "idle",
+        "priority": 12,
+        "blend": 0.25,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Sprint",
+        "from": "Walk",
+        "to": "Run",
+        "when": "running",
+        "priority": 20,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WalkFromRun",
+        "from": "Run",
+        "to": "Walk",
+        "when": "walking",
+        "priority": 18,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "DropRun",
+        "from": "Run",
+        "to": "Idle",
+        "when": "idle",
+        "priority": 15,
+        "blend": 0.25,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 24,
+  "theme": {
+    "label": "Ninja 00 · Character Proxy",
+    "color": "34d399",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

@@ -1,0 +1,161 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_05_takingcover",
+  "initial": "Undocked",
+  "inputs": {
+    "LeftRightSelector": "int",
+    "MovementSpeed": "float",
+    "ShortTallSelector": "int",
+    "SlowFastSelector": "int"
+  },
+  "kind": "ST",
+  "name": "Hero_05_TakingCover",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_tutorial_cover.gd"
+  },
+  "states": {
+    "DockedLeft": {
+      "group": "Docked",
+      "name": "Docked Left (Idle)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "DockedRight": {
+      "group": "Docked",
+      "name": "Docked Right (Mirror)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "mirror": true,
+        "speed": 0
+      }
+    },
+    "Docking": {
+      "group": "Docked",
+      "name": "Docking Entry",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Undocked": {
+      "group": "Main",
+      "name": "Undocked (Idle)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Undocking": {
+      "group": "Main",
+      "name": "Out of Cover",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "DockEv",
+    "CommitDock",
+    "MoveRight",
+    "MoveLeft",
+    "UndockL",
+    "UndockR",
+    "UndockDone"
+  ],
+  "transitions": {
+    "CommitDock": {
+      "blendMs": 150,
+      "from": "Docking",
+      "priority": 25,
+      "to": "DockedLeft",
+      "when": "finished"
+    },
+    "DockEv": {
+      "blendMs": 140,
+      "eventName": "Dock",
+      "from": "Undocked",
+      "priority": 40,
+      "to": "Docking",
+      "when": "event"
+    },
+    "MoveLeft": {
+      "blendMs": 140,
+      "eventName": "MoveLeft",
+      "from": "DockedRight",
+      "priority": 30,
+      "to": "DockedLeft",
+      "when": "event"
+    },
+    "MoveRight": {
+      "blendMs": 140,
+      "eventName": "MoveRight",
+      "from": "DockedLeft",
+      "priority": 30,
+      "to": "DockedRight",
+      "when": "event"
+    },
+    "UndockDone": {
+      "blendMs": 150,
+      "from": "Undocking",
+      "priority": 25,
+      "to": "Undocked",
+      "when": "finished"
+    },
+    "UndockL": {
+      "blendMs": 140,
+      "eventName": "Undock",
+      "from": "DockedLeft",
+      "priority": 50,
+      "to": "Undocking",
+      "when": "event"
+    },
+    "UndockR": {
+      "blendMs": 140,
+      "eventName": "Undock",
+      "from": "DockedRight",
+      "priority": 50,
+      "to": "Undocking",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "LeftRightSelector": {
+      "max": 1,
+      "min": 0,
+      "name": "LeftRight (0:L 1:R)",
+      "type": "int",
+      "value": 0
+    },
+    "MovementSpeed": {
+      "max": 2.5,
+      "min": -2.5,
+      "name": "MovementSpeed",
+      "type": "float",
+      "value": 0
+    },
+    "ShortTallSelector": {
+      "max": 1,
+      "min": 0,
+      "name": "ShortTall (0:Short 1:Tall)",
+      "type": "int",
+      "value": 0
+    },
+    "SlowFastSelector": {
+      "max": 1,
+      "min": 0,
+      "name": "SlowFast (0:Slow 1:Fast)",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

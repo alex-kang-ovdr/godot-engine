@@ -1,0 +1,31 @@
+{
+  "asset": "Ninja",
+  "bindings": {
+    "Idle": "Idle",
+    "Run": "Run",
+    "Walk": "Walk"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "Run": "Run",
+    "Walk": "Walk"
+  },
+  "format": "MotionGraph",
+  "id": "char_ninja_00_characterproxy",
+  "kind": "Character",
+  "name": "Ninja_00_CharacterProxy",
+  "ragdoll": "ragdoll_ninja",
+  "rig": {
+    "height": 0.05,
+    "left": "Bip01 L Foot",
+    "op": "rig",
+    "right": "Bip01 R Foot",
+    "torso": "Bip01 Spine1",
+    "weight": 0.85
+  },
+  "script": "res://scripts/ninja_behavior.gd",
+  "skeleton": "sk_ninja",
+  "st": "st_ninja_00_characterproxy",
+  "version": 1
+}

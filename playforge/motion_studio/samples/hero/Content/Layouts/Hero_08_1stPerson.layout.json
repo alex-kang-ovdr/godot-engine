@@ -1,0 +1,28 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_08_1stperson",
+  "kind": "Layout",
+  "nodes": {
+    "Strafe": {
+      "x": 120,
+      "y": 140
+    },
+    "StrafeBack": {
+      "x": 380,
+      "y": 220
+    },
+    "StrafeFwd": {
+      "x": 380,
+      "y": 60
+    },
+    "StrafeLeft": {
+      "x": 600,
+      "y": 220
+    },
+    "StrafeRight": {
+      "x": 600,
+      "y": 60
+    }
+  },
+  "version": 1
+}

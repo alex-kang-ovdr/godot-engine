@@ -1,0 +1,12 @@
+[
+  {
+    "op": "test",
+    "path": "/transitionOrder/0",
+    "value": "e1"
+  },
+  {
+    "op": "replace",
+    "path": "/transitionOrder/0",
+    "value": "e2"
+  }
+]

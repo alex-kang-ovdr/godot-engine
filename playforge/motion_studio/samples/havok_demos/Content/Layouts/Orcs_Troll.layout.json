@@ -1,0 +1,28 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_orcs_troll",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -220,
+      "y": 0
+    },
+    "Ragdoll": {
+      "x": 280,
+      "y": 160
+    },
+    "Roar": {
+      "x": 280,
+      "y": 0
+    },
+    "SlamTwo": {
+      "x": 40,
+      "y": 100
+    },
+    "Walk": {
+      "x": 40,
+      "y": -100
+    }
+  },
+  "version": 1
+}

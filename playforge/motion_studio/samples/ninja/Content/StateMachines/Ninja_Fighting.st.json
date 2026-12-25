@@ -1,0 +1,118 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_fighting",
+  "initial": "FightIdle",
+  "inputs": {
+    "combatStance": "bool"
+  },
+  "kind": "ST",
+  "name": "Ninja_Fighting",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "FightIdle": {
+      "mode": "motion",
+      "name": "FightIdle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "KickLeft": {
+      "mode": "once",
+      "name": "KickLeft",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "KickRight": {
+      "mode": "once",
+      "name": "KickRight",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "KickSoccer": {
+      "mode": "once",
+      "name": "KickSoccer",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "K1",
+    "K2",
+    "K3",
+    "R1",
+    "R2",
+    "R3"
+  ],
+  "transitions": {
+    "K1": {
+      "blendMs": 150,
+      "from": "FightIdle",
+      "key": "7",
+      "priority": 20,
+      "to": "KickLeft",
+      "when": "event"
+    },
+    "K2": {
+      "blendMs": 150,
+      "from": "FightIdle",
+      "key": "8",
+      "priority": 20,
+      "to": "KickRight",
+      "when": "event"
+    },
+    "K3": {
+      "blendMs": 150,
+      "from": "FightIdle",
+      "key": "9",
+      "priority": 20,
+      "to": "KickSoccer",
+      "when": "event"
+    },
+    "R1": {
+      "blendMs": 200,
+      "from": "KickLeft",
+      "priority": 15,
+      "to": "FightIdle",
+      "when": "finished"
+    },
+    "R2": {
+      "blendMs": 200,
+      "from": "KickRight",
+      "priority": 15,
+      "to": "FightIdle",
+      "when": "finished"
+    },
+    "R3": {
+      "blendMs": 200,
+      "from": "KickSoccer",
+      "priority": 15,
+      "to": "FightIdle",
+      "when": "finished"
+    }
+  },
+  "variables": {
+    "combatStance": {
+      "name": "combatStance",
+      "value": true
+    }
+  },
+  "version": 1
+}

@@ -10,9 +10,14 @@ config_version=5
 
 [application]
 
-config/name="랠리온 | Rally On"
-run/main_scene="res://examples/tennis/main.tscn"
+config/name="MotionStudio"
 config/features=PackedStringArray("4.8")
+
+[autoload]
+
+MotionStudioNM="*res://addons/motion_studio_nm/provider.gd"
+MotionStudioKawaii="*res://addons/motion_studio_kawaii/provider.gd"
+MotionStudioEzCloth="*res://addons/motion_studio_ezcloth/provider.gd"
 
 [display]
 
@@ -21,14 +26,11 @@ window/size/viewport_height=900
 window/size/window_width_override=1280
 window/size/window_height_override=800
 window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/motion_history/plugin.cfg")
-
-[motion_studio]
-
-history="RallyPlayer.json"
+enabled=PackedStringArray("res://addons/motion_studio/plugin.cfg", "res://addons/motion_studio_nm/plugin.cfg", "res://addons/motion_studio_kawaii/plugin.cfg", "res://addons/motion_studio_ezcloth/plugin.cfg")
 
 [rendering]
 

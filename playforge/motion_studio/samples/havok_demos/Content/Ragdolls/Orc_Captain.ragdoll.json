@@ -1,0 +1,1830 @@
+{
+  "anchor": "Orc_Bip01 Pelvis",
+  "bodies": {
+    "Orc_Bip01 Head": {
+      "inertia": [
+        0.07,
+        0.07,
+        0.07
+      ],
+      "mass": 6,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0,
+        1.7327,
+        -0.0784,
+        -0.0228,
+        0.0228,
+        0.7067,
+        0.7067
+      ],
+      "shapes": [
+        {
+          "height": 0.2255,
+          "radius": 0.11,
+          "transform": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 L Calf": {
+      "inertia": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "mass": 6,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        -0.1055,
+        0.5778,
+        -0.0408,
+        -0.0461,
+        -0.0696,
+        -0.7071,
+        0.7022
+      ],
+      "shapes": [
+        {
+          "height": 0.34,
+          "radius": 0.07,
+          "transform": [
+            0.231,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 L Foot": {
+      "inertia": [
+        0.03,
+        0.03,
+        0.03
+      ],
+      "mass": 2.8,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        -0.1099,
+        0.122,
+        0.0344,
+        -0.0126,
+        0.0127,
+        -0.704,
+        0.71
+      ],
+      "shapes": [
+        {
+          "height": 0.16,
+          "radius": 0.055,
+          "transform": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 L Forearm": {
+      "inertia": [
+        0.04,
+        0.04,
+        0.04
+      ],
+      "mass": 3.5,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        -0.4633,
+        1.3437,
+        0.0292,
+        -0.3063,
+        0.9298,
+        0.1289,
+        0.1583
+      ],
+      "shapes": [
+        {
+          "height": 0.2262,
+          "radius": 0.055,
+          "transform": [
+            0.1379,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 L Hand": {
+      "inertia": [
+        0.02,
+        0.02,
+        0.02
+      ],
+      "mass": 1.8,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        -0.6736,
+        1.1979,
+        -0.0738,
+        -0.3749,
+        0.6623,
+        0.6314,
+        -0.149
+      ],
+      "shapes": [
+        {
+          "height": 0.12,
+          "radius": 0.045,
+          "transform": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 L Thigh": {
+      "inertia": [
+        0.09,
+        0.09,
+        0.09
+      ],
+      "mass": 9,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        -0.1047,
+        1.1108,
+        0,
+        0.0389,
+        0.015,
+        -0.7075,
+        0.7055
+      ],
+      "shapes": [
+        {
+          "height": 0.36,
+          "radius": 0.085,
+          "transform": [
+            0.2673,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 L UpperArm": {
+      "inertia": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "mass": 5,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        -0.1855,
+        1.563,
+        0.0201,
+        -0.3262,
+        0.9425,
+        0.0635,
+        -0.0355
+      ],
+      "shapes": [
+        {
+          "height": 0.28,
+          "radius": 0.065,
+          "transform": [
+            0.177,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 Neck": {
+      "inertia": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "mass": 4.5,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0,
+        1.6012,
+        -0.0572,
+        -0.0565,
+        0.0565,
+        0.7048,
+        0.7048
+      ],
+      "shapes": [
+        {
+          "height": 0.1313,
+          "radius": 0.065,
+          "transform": [
+            0.0666,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 Pelvis": {
+      "inertia": [
+        0.14,
+        0.14,
+        0.14
+      ],
+      "mass": 14,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0,
+        1.1108,
+        0,
+        0,
+        0,
+        0.7071,
+        0.7071
+      ],
+      "shapes": [
+        {
+          "height": 0.26,
+          "radius": 0.12,
+          "transform": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 R Calf": {
+      "inertia": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "mass": 6,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0.1055,
+        0.5778,
+        -0.0408,
+        -0.0696,
+        -0.0461,
+        -0.7022,
+        0.7071
+      ],
+      "shapes": [
+        {
+          "height": 0.34,
+          "radius": 0.07,
+          "transform": [
+            0.231,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 R Foot": {
+      "inertia": [
+        0.03,
+        0.03,
+        0.03
+      ],
+      "mass": 2.8,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0.1099,
+        0.122,
+        0.0344,
+        0.0127,
+        -0.0126,
+        -0.71,
+        0.704
+      ],
+      "shapes": [
+        {
+          "height": 0.16,
+          "radius": 0.055,
+          "transform": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 R Forearm": {
+      "inertia": [
+        0.04,
+        0.04,
+        0.04
+      ],
+      "mass": 3.5,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0.4633,
+        1.3437,
+        0.0292,
+        0.9298,
+        -0.3063,
+        -0.1583,
+        -0.1289
+      ],
+      "shapes": [
+        {
+          "height": 0.2262,
+          "radius": 0.055,
+          "transform": [
+            0.1379,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 R Hand": {
+      "inertia": [
+        0.02,
+        0.02,
+        0.02
+      ],
+      "mass": 1.8,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0.6736,
+        1.1979,
+        -0.0738,
+        -0.6623,
+        0.3749,
+        -0.149,
+        0.6314
+      ],
+      "shapes": [
+        {
+          "height": 0.12,
+          "radius": 0.045,
+          "transform": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 R Thigh": {
+      "inertia": [
+        0.09,
+        0.09,
+        0.09
+      ],
+      "mass": 9,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0.1047,
+        1.1108,
+        0,
+        0.015,
+        0.0389,
+        -0.7055,
+        0.7075
+      ],
+      "shapes": [
+        {
+          "height": 0.36,
+          "radius": 0.085,
+          "transform": [
+            0.2673,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 R UpperArm": {
+      "inertia": [
+        0.06,
+        0.06,
+        0.06
+      ],
+      "mass": 5,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0.1855,
+        1.563,
+        0.0201,
+        0.9425,
+        -0.3262,
+        0.0355,
+        -0.0635
+      ],
+      "shapes": [
+        {
+          "height": 0.28,
+          "radius": 0.065,
+          "transform": [
+            0.177,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 Spine": {
+      "inertia": [
+        0.12,
+        0.12,
+        0.12
+      ],
+      "mass": 12,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0,
+        1.195,
+        -0.0345,
+        -0.0778,
+        0.0778,
+        0.7028,
+        0.7028
+      ],
+      "shapes": [
+        {
+          "height": 0.246,
+          "radius": 0.12,
+          "transform": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Bip01 Spine1": {
+      "inertia": [
+        0.12,
+        0.12,
+        0.12
+      ],
+      "mass": 12,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0,
+        1.2543,
+        -0.0477,
+        -0.0228,
+        0.0228,
+        0.7067,
+        0.7067
+      ],
+      "shapes": [
+        {
+          "height": 0.2665,
+          "radius": 0.13,
+          "transform": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Orc_Character_Root": {
+      "angular_damping": 1,
+      "ccd": false,
+      "friction": 0.5,
+      "gravity": false,
+      "inertia": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "mass": 1,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "restitution": 0,
+      "shapes": [
+        {
+          "radius": 0.05,
+          "transform": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "type": "sphere"
+        }
+      ],
+      "simulated": false
+    }
+  },
+  "bodyOrder": [
+    "Orc_Character_Root",
+    "Orc_Bip01 Pelvis",
+    "Orc_Bip01 Spine",
+    "Orc_Bip01 Spine1",
+    "Orc_Bip01 Neck",
+    "Orc_Bip01 Head",
+    "Orc_Bip01 L UpperArm",
+    "Orc_Bip01 L Forearm",
+    "Orc_Bip01 L Hand",
+    "Orc_Bip01 R UpperArm",
+    "Orc_Bip01 R Forearm",
+    "Orc_Bip01 R Hand",
+    "Orc_Bip01 L Thigh",
+    "Orc_Bip01 L Calf",
+    "Orc_Bip01 L Foot",
+    "Orc_Bip01 R Thigh",
+    "Orc_Bip01 R Calf",
+    "Orc_Bip01 R Foot"
+  ],
+  "driveSpeed": 6,
+  "driveStiffness": 110,
+  "exclusions": [
+    [
+      "Orc_Bip01 L Thigh",
+      "Orc_Bip01 R Thigh"
+    ],
+    [
+      "Orc_Bip01 Spine",
+      "Orc_Bip01 L Thigh"
+    ],
+    [
+      "Orc_Bip01 Spine",
+      "Orc_Bip01 R Thigh"
+    ],
+    [
+      "Orc_Bip01 Spine1",
+      "Orc_Bip01 L UpperArm"
+    ],
+    [
+      "Orc_Bip01 Spine1",
+      "Orc_Bip01 R UpperArm"
+    ],
+    [
+      "Orc_Bip01 Pelvis",
+      "Orc_Bip01 L Thigh"
+    ],
+    [
+      "Orc_Bip01 Pelvis",
+      "Orc_Bip01 R Thigh"
+    ],
+    [
+      "Orc_Bip01 Pelvis",
+      "Orc_Bip01 Spine"
+    ],
+    [
+      "Orc_Bip01 Spine",
+      "Orc_Bip01 Spine1"
+    ],
+    [
+      "Orc_Bip01 Spine1",
+      "Orc_Bip01 Neck"
+    ],
+    [
+      "Orc_Bip01 Neck",
+      "Orc_Bip01 Head"
+    ],
+    [
+      "Orc_Bip01 L UpperArm",
+      "Orc_Bip01 L Forearm"
+    ],
+    [
+      "Orc_Bip01 L Forearm",
+      "Orc_Bip01 L Hand"
+    ],
+    [
+      "Orc_Bip01 R UpperArm",
+      "Orc_Bip01 R Forearm"
+    ],
+    [
+      "Orc_Bip01 R Forearm",
+      "Orc_Bip01 R Hand"
+    ],
+    [
+      "Orc_Bip01 L Thigh",
+      "Orc_Bip01 L Calf"
+    ],
+    [
+      "Orc_Bip01 L Calf",
+      "Orc_Bip01 L Foot"
+    ],
+    [
+      "Orc_Bip01 R Thigh",
+      "Orc_Bip01 R Calf"
+    ],
+    [
+      "Orc_Bip01 R Calf",
+      "Orc_Bip01 R Foot"
+    ]
+  ],
+  "faceAxis": [
+    0,
+    0,
+    1
+  ],
+  "format": "MotionGraph",
+  "gravityCutoff": 2.5,
+  "id": "ragdoll_orc_captain",
+  "joints": [
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 45,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 45,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 45,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 L Thigh",
+      "child_frame": [
+        0,
+        0,
+        0,
+        -0.0381,
+        0.0169,
+        0.9991,
+        -0.0014
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 Pelvis",
+      "parent_frame": [
+        0,
+        0.1047,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 45,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 45,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 45,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 R Thigh",
+      "child_frame": [
+        0,
+        0,
+        0,
+        -0.0381,
+        -0.0169,
+        0.9991,
+        0.0014
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 Pelvis",
+      "parent_frame": [
+        0,
+        -0.1047,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 Spine",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        -0.11,
+        0,
+        0.9939
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 Pelvis",
+      "parent_frame": [
+        0.0842,
+        0,
+        -0.0345,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 Spine1",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0.0779,
+        0,
+        0.997
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 Spine",
+      "parent_frame": [
+        0.0607,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 30,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 30,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 30,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 Neck",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        -0.0477,
+        0,
+        0.9989
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 Spine1",
+      "parent_frame": [
+        0.3469,
+        0,
+        0.0129,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 Head",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0.0477,
+        0,
+        0.9989
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 Neck",
+      "parent_frame": [
+        0.1331,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 65,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 65,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 65,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 L UpperArm",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0.4333,
+        0.896,
+        0.084,
+        -0.0488
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 Spine1",
+      "parent_frame": [
+        0.3037,
+        0.1855,
+        0.0877,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 L Forearm",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0.2048,
+        0,
+        0.9788
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 L UpperArm",
+      "parent_frame": [
+        0.3541,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 L Hand",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0.6066,
+        -0.0984,
+        0.0266,
+        0.7884
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 L Forearm",
+      "parent_frame": [
+        0.2758,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 65,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 65,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 65,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 R UpperArm",
+      "child_frame": [
+        0,
+        0,
+        0,
+        -0.4333,
+        0.896,
+        -0.084,
+        -0.0488
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 Spine1",
+      "parent_frame": [
+        0.3037,
+        -0.1855,
+        0.0877,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 R Forearm",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0.2048,
+        0,
+        0.9788
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 R UpperArm",
+      "parent_frame": [
+        0.3541,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 R Hand",
+      "child_frame": [
+        0,
+        0,
+        0,
+        -0.6066,
+        -0.0984,
+        -0.0266,
+        0.7884
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 R Forearm",
+      "parent_frame": [
+        0.2758,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 L Calf",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0.1197,
+        0,
+        0.9928
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 L Thigh",
+      "parent_frame": [
+        0.5346,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 L Foot",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0.0342,
+        -0.0818,
+        -0.0091,
+        0.996
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 L Calf",
+      "parent_frame": [
+        0.4619,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 R Calf",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0.1197,
+        0,
+        0.9928
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 R Thigh",
+      "parent_frame": [
+        0.5346,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Orc_Bip01 R Foot",
+      "child_frame": [
+        0,
+        0,
+        0,
+        -0.0342,
+        -0.0818,
+        0.0091,
+        0.996
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Orc_Bip01 R Calf",
+      "parent_frame": [
+        0.4619,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    }
+  ],
+  "kind": "Ragdoll",
+  "name": "Orc_Captain Ragdoll",
+  "offset": 1.1108,
+  "origin": "Orc_Character_Root",
+  "presets": {
+    "Loose": {
+      "ccd": false,
+      "damping": 0.6,
+      "drive": 0.25,
+      "friction": 0.4
+    },
+    "Normal": {
+      "ccd": true,
+      "damping": 2,
+      "drive": 1,
+      "friction": 0.7
+    },
+    "Stiff": {
+      "ccd": true,
+      "damping": 6,
+      "drive": 2,
+      "friction": 0.9
+    }
+  },
+  "skeleton": "sk_orc_captain",
+  "version": 1
+}

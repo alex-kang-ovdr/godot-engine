@@ -1,11 +1,38 @@
-# 랠리온 | Rally On 사용 안내
+# MotionStudio (Godot 4.8 Addon + Separated Sample Projects)
 
-이 폴더에는 Godot 4.8 Windows x64와 실행에 필요한 로컬 에셋이 들어 있습니다. `Play.cmd`를 실행해 단식 경기를 시작하고 `Edit.cmd`로 `Maps/History/RallyPlayer.json`을 MotionStudio에서 엽니다. `Replay.cmd`는 해당 맵을 구성한 편집 이력을 재생합니다. 게임은 시작할 때 이력 파일과 `.local-assets/RallyPlayer/`의 캐릭터·코트 자료를 읽습니다.
+이 저장소 폴더(`playforge/motion_studio`)는 **순수 MotionStudio 애드온(`addons/motion_studio/`)**, 공용 스키마(`schemas/`), 그리고 프로젝트 독립형 Headless CLI/SDK/MCP 도구(`tools/`, `ms.cmd`)를 제공합니다.
 
-`Studio.bat`는 일반 2D·3D·Game 화면과 독립된 `Motion - RallyPlayer.json` 편집 탭을 Godot 편집기에 엽니다. 이 탭은 파일마다 하나씩 열립니다. 이미 열린 파일을 다시 열면 기존 탭으로 이동하고, 다른 이력 파일은 별도 탭으로 엽니다. 탭은 따로 분리하거나 편집기 메인 화면에 다시 도킹할 수 있습니다. 상단 `열기` 또는 프로젝트 도구 메뉴의 `MotionStudio · 비헤이비어 열기`로 이력을 선택하고, 새 비헤이비어는 빈 맵에서 시작합니다. 저장하면 새 이력 이름이 탭 제목에 표시됩니다.
+애드온 내부(`addons/motion_studio/`)에는 특정 예제·데모 전용 기능, UI, 프리셋 분류, 하드코딩된 캐릭터 에셋 경로가 전혀 포함되어 있지 않습니다.
 
-`Studio.bat`의 자동 재생은 기본 `RallyPlayer.json`에 대해 수행합니다. 75단계는 캐릭터와 동작 그래프 구성 이력으로, 전체 경기장 제작 과정은 포함하지 않습니다. 완료하면 메인 씬을 실행하고, 중간에 `Esc`로 취소하면 자동 실행하지 않습니다. `F5`는 메인 씬 직접 실행, `F8`은 중지입니다.
+## 디렉터리 구조
 
-Space를 누르고 있다가 놓으면 서브나 타격을 합니다. 방향키와 드래그로 조준하고, 리턴에서 Ctrl은 로브, Shift는 슬라이스입니다. 높은 로브를 리턴하면 스매시를 자동 선택합니다. `M`으로 자동 이동 보조를 켜고 끄며, 보조를 끈 상태에서는 `WASD`로 움직입니다. `P` 또는 `Esc`는 일시 정지, `R`은 재시작입니다.
+- `addons/motion_studio/` — 독립 배포 가능한 Godot 4.8 애드온 (`plugin.cfg`, `plugin.gd`, `map_studio.*`, `runtime/`, `cook/`, `native/`, `tools/`)
+- `schemas/` — MotionFlow v6 공용 JSON Schema (`behavior.schema.json`, `character.schema.json`, `st.schema.json`, `layout.schema.json`, `ragdoll.schema.json`, `motionflow.interchange.schema.json`)
+- `tools/` — 공용 Python SDK(`motionflow_sdk.py`), CLI(`motion_cli.py`), MCP 서버(`motion_studio_mcp.py`), 샘플 애드온 링크 유틸(`link_samples_addon.py`)
+- `samples/` — 애드온과 완전히 분리된 5개의 독립 Godot 4.8 샘플/데모 프로젝트:
+  - `samples/hero/` — Hero 프로젝트 (23 behaviors, `Hero.bundles.json`, `scripts/hero_*.gd`)
+  - `samples/ninja/` — Ninja 프로젝트 (16 behaviors, HandIK/Ragdoll/PoseMatching, `scripts/ninja_behavior.gd`)
+  - `samples/soldier/` — Soldier 프로젝트 (2 behaviors, `Soldier.bundles.json`, `scripts/soldier_behavior.gd`)
+  - `samples/rally_on/` — Rally On 테니스 게임 데모 (`examples/tennis/`, `addons/ball_simulator/`, `Play.cmd`, `Edit.cmd`, `Replay.cmd`)
+  - `samples/havok_demos/` — 나머지 7개 데모 그룹 (15 behaviors: AnimatedAttachments, AnimationBundles, AnimationSets, Layering, Orcs, Retargeting, SiegeFiend)
 
-웹 테스트, 게임 규칙·이동 보간 조정과 BallSimulator A/B 비교는 [아키텍처 문서](examples/tennis/ARCHITECTURE.md)를 참고하세요. `B` 키로 A 기준 GDScript 계산과 B BallSimulator 계산을 전환하고, 웹 `물리` 탭에서 같은 발사 조건의 궤적 오차를 비교할 수 있습니다. `연출` 탭에는 카메라 선택, 최근 6초 하이라이트(0.5배 재생·1틱·복귀), 점수를 유지하는 파워샷·슬라이스·로브·스매시 단발 테스트가 있습니다. 스킬 테스트 중 자동 이동 보조는 임시로 켜지며 경기 종료 뒤에는 시작할 수 없습니다. 하이라이트 중 `P`는 일시 정지, `Esc`는 실시간 복귀, `R`은 재시작입니다. 이력의 필수 상태와 이벤트 ID는 `examples/tennis/player.gd`에 지정되어 있으므로 이름을 바꾸면 게임과 연결되지 않을 수 있습니다.
+## 시작하기
+
+1. 새 클론/워크트리에서는 먼저 샘플 프로젝트에 `addons/motion_studio` 링크를 생성합니다:
+   ```cmd
+   python tools\link_samples_addon.py
+   ```
+2. 각 샘플 폴더의 `Studio.bat` 또는 `Edit.cmd`로 해당 독립 Godot 프로젝트를 엽니다.
+3. Headless CLI는 `--root` 옵션(또는 `MOTION_STUDIO_ROOT` 환경 변수)으로 원하는 Godot 프로젝트를 지정합니다:
+   ```cmd
+   ms.cmd --root samples\hero validate --all --contract --json
+   ms.cmd --root samples\ninja ls --json
+   ms.cmd --root samples\soldier inspect Soldier_FireTeamLeader_Layers --json
+   ms.cmd --root samples\havok_demos cook --changed --no-pack --json
+   ```
+4. 전체 자동화 테스트 실행:
+   ```cmd
+   Run_MotionStudio_Tests.bat --no-pause
+   python tests\verify_m0_fixtures.py
+   python tests\test_motion_cli_and_sdk.py
+   ```

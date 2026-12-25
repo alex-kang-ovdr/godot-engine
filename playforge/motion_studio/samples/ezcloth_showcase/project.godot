@@ -13,7 +13,7 @@ MotionStudioEzCloth="*res://addons/motion_studio_ezcloth/provider.gd"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/motion_studio_ezcloth/plugin.cfg", "res://addons/paragon_materials/plugin.cfg")
+enabled=PackedStringArray("res://addons/motion_studio/plugin.cfg", "res://addons/motion_studio_ezcloth/plugin.cfg", "res://addons/paragon_materials/plugin.cfg")
 
 [rendering]
 

@@ -1,0 +1,399 @@
+{
+  "cursor": 33,
+  "steps": [
+    {
+      "arguments": {},
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_floor"
+    },
+    {
+      "arguments": {},
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_lighting"
+    },
+    {
+      "arguments": {},
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_camera"
+    },
+    {
+      "arguments": {
+        "asset": "Hero"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_character"
+    },
+    {
+      "arguments": {
+        "op": "clear"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "UpperBodyWeight",
+        "max": 1.0,
+        "min": 0.0,
+        "name": "UpperBodyWeight (Spine2)",
+        "op": "variable",
+        "type": "float",
+        "value": 1.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Idle",
+        "name": "Idle",
+        "op": "state",
+        "x": 80.0,
+        "y": 160.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Idle",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Idle",
+        "slot": "Idle"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Partial",
+        "id": "Idle",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "UpperAndLowerBlend",
+        "name": "UpperAndLowerBlend",
+        "op": "state",
+        "x": 340.0,
+        "y": 80.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "UpperAndLowerBlend",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Run",
+        "slot": "UpperAndLowerBlend"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Partial",
+        "id": "UpperAndLowerBlend",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "UpperOnly",
+        "name": "UpperOnly (Spine2)",
+        "op": "state",
+        "x": 340.0,
+        "y": 220.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "UpperOnly",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Idle",
+        "slot": "UpperOnly"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Partial",
+        "id": "UpperOnly",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "LowerOnly",
+        "name": "LowerOnly (Legs)",
+        "op": "state",
+        "x": 600.0,
+        "y": 160.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "LowerOnly",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Run",
+        "slot": "LowerOnly"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Partial",
+        "id": "LowerOnly",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IdleSword",
+        "name": "Sword Pose Ref",
+        "op": "state",
+        "x": 600.0,
+        "y": 290.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IdleSword",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "IdleSword",
+        "slot": "IdleSword"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Partial",
+        "id": "IdleSword",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "additive": false,
+        "bone": "Ribcage",
+        "clip": "IdleSword",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "id": "UpperAndLowerBlend",
+        "op": "layer",
+        "weight": 1.0,
+        "weight_var": "UpperBodyWeight"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "additive": false,
+        "bone": "Ribcage",
+        "clip": "IdleSword",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "id": "UpperOnly",
+        "op": "layer",
+        "weight": 1.0,
+        "weight_var": "UpperBodyWeight"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.16,
+        "event_name": "ToUpperLowerBlend",
+        "from": "*",
+        "id": "ToBlend",
+        "op": "link",
+        "priority": 40,
+        "to": "UpperAndLowerBlend",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.16,
+        "event_name": "ToUpperBody",
+        "from": "*",
+        "id": "ToUpper",
+        "op": "link",
+        "priority": 40,
+        "to": "UpperOnly",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.16,
+        "event_name": "ToLowerBody",
+        "from": "*",
+        "id": "ToLower",
+        "op": "link",
+        "priority": 40,
+        "to": "LowerOnly",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.16,
+        "event_name": "ToIdle",
+        "from": "*",
+        "id": "ToIdle",
+        "op": "link",
+        "priority": 45,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Idle",
+        "op": "start"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    }
+  ],
+  "theme": {
+    "color": "65ffcf",
+    "label": "MotionStudio",
+    "seconds": 1.6,
+    "tips": {
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "stop": "편집 위치로 돌아갑니다.",
+      "zoom": "카메라 거리를 바꿉니다."
+    }
+  },
+  "version": 3
+}

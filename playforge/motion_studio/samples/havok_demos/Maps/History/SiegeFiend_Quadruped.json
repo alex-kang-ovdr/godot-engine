@@ -1,0 +1,397 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "SiegeFiend"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "left": "Bip01 L Foot",
+        "right": "Bip01 R Foot",
+        "torso": "Bip01 Spine",
+        "height": 0.12,
+        "weight": 0.9,
+        "front_left": "Bip01 L Hand",
+        "front_right": "Bip01 R Hand",
+        "back_left": "Bip01 L Foot",
+        "back_right": "Bip01 R Foot",
+        "world_gain": 1.0,
+        "slope_align": true,
+        "op": "rig"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/siege_fiend_behavior.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "FootIkEnabled",
+        "type": "bool",
+        "value": true,
+        "op": "variable",
+        "name": "FootIkEnabled"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "WalkSpeed",
+        "type": "float",
+        "value": 0.0,
+        "min": 0.0,
+        "max": 5.0,
+        "op": "variable",
+        "name": "WalkSpeed"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "SlopePitchDeg",
+        "type": "float",
+        "value": 0.0,
+        "min": -30.0,
+        "max": 30.0,
+        "op": "variable",
+        "name": "SlopePitchDeg"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Neutral",
+        "name": "Neutral",
+        "x": -200.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "Neutral",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Neutral",
+        "clip": "Neutral"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "MoveForward",
+        "name": "MoveForward",
+        "x": 60.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "MoveForward",
+        "loop": true,
+        "speed": 2.6,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "MoveForward",
+        "clip": "MoveForward"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "TurnLeft",
+        "name": "TurnLeft",
+        "x": 60.0,
+        "y": -130.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "TurnLeft",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "TurnLeft",
+        "clip": "TurnLeft"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "TurnRight",
+        "name": "TurnRight",
+        "x": 60.0,
+        "y": 130.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "TurnRight",
+        "loop": true,
+        "speed": 0.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "TurnRight",
+        "clip": "TurnRight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "Neutral"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Forward",
+        "from": "Neutral",
+        "to": "MoveForward",
+        "when": "held:forward",
+        "priority": 12,
+        "blend": 0.25,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Halt",
+        "from": "MoveForward",
+        "to": "Neutral",
+        "when": "released:forward",
+        "priority": 12,
+        "blend": 0.25,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "TurnL",
+        "from": "Neutral",
+        "to": "TurnLeft",
+        "when": "held:left",
+        "priority": 14,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "TurnLDone",
+        "from": "TurnLeft",
+        "to": "Neutral",
+        "when": "released:left",
+        "priority": 14,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "TurnR",
+        "from": "Neutral",
+        "to": "TurnRight",
+        "when": "held:right",
+        "priority": 14,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "TurnRDone",
+        "from": "TurnRight",
+        "to": "Neutral",
+        "when": "released:right",
+        "priority": 14,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "TurnLeft",
+        "items": [
+          {
+            "kind": "rotate_character",
+            "params": {
+              "speed_deg": 65.0
+            }
+          }
+        ],
+        "op": "state_modifiers"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "TurnRight",
+        "items": [
+          {
+            "kind": "rotate_character",
+            "params": {
+              "speed_deg": -65.0
+            }
+          }
+        ],
+        "op": "state_modifiers"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 31,
+  "theme": {
+    "label": "SiegeFiend · Quadruped Foot IK",
+    "color": "b45309",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "_default": "base",
+  "engaged": [
+    "engaged",
+    "aim",
+    "fire",
+    "shoot",
+    "crouch",
+    "kneel",
+    "reload",
+    "grenade"
+  ],
+  "signals": [
+    "signal",
+    "rally",
+    "halt",
+    "freeze",
+    "moveup",
+    "inspect",
+    "lookaround"
+  ]
+}

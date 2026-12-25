@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://playforge.dev/schemas/motionflow/v6/clips.schema.json",
+  "title": "MotionFlow v6 Character Clips Manifest",
+  "type": "object",
+  "required": ["format", "kind", "version", "characterId", "modelScene", "clips"],
+  "properties": {
+    "format": { "const": "MotionGraph" },
+    "kind": { "const": "Clips" },
+    "version": { "type": "integer", "const": 1 },
+    "characterId": { "type": "string", "minLength": 1 },
+    "modelScene": { "type": "string", "minLength": 1 },
+    "rawGlbBytes": { "type": "integer", "minimum": 0 },
+    "cookedModelBytes": { "type": "integer", "minimum": 0 },
+    "bundles": { "type": "object" },
+    "clips": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["durationMs", "loop", "bundle", "tracks"],
+        "properties": {
+          "durationMs": { "type": "integer", "minimum": 1 },
+          "loop": { "type": "boolean" },
+          "bundle": { "type": "string", "minLength": 1 },
+          "tracks": { "type": "integer", "minimum": 0 },
+          "compressedBytes": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

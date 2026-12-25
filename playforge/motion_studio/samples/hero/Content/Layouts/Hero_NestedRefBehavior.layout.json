@@ -1,0 +1,16 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_nestedrefbehavior",
+  "kind": "Layout",
+  "nodes": {
+    "CombatSub": {
+      "x": 140,
+      "y": 0
+    },
+    "SubRoot": {
+      "x": -160,
+      "y": 0
+    }
+  },
+  "version": 1
+}

@@ -1,0 +1,133 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_random",
+  "initial": "IdleRandom",
+  "inputs": {
+    "RandomIndex": "int"
+  },
+  "kind": "ST",
+  "name": "Ninja_Random",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "Action": {
+      "mode": "once",
+      "name": "Action",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "IdleImpatient": {
+      "mode": "motion",
+      "name": "IdleImpatient",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "IdleInterrupt": {
+      "mode": "once",
+      "name": "IdleInterrupt",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "IdleRandom": {
+      "generator": {
+        "clips": [
+          "IdleRandom",
+          "IdleImpatient",
+          "IdleInterrupt"
+        ],
+        "kind": "selector",
+        "params": {
+          "var": "RandomIndex"
+        }
+      },
+      "mode": "motion",
+      "name": "IdleRandom",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "PickRandom",
+    "Return",
+    "Imp1",
+    "Imp1B",
+    "Int2",
+    "Int2B"
+  ],
+  "transitions": {
+    "Imp1": {
+      "blendMs": 200,
+      "from": "IdleRandom",
+      "key": "7",
+      "priority": 10,
+      "to": "IdleImpatient",
+      "when": "event"
+    },
+    "Imp1B": {
+      "blendMs": 200,
+      "from": "IdleImpatient",
+      "key": "7",
+      "priority": 10,
+      "to": "IdleRandom",
+      "when": "event"
+    },
+    "Int2": {
+      "blendMs": 200,
+      "from": "IdleRandom",
+      "key": "8",
+      "priority": 10,
+      "to": "IdleInterrupt",
+      "when": "event"
+    },
+    "Int2B": {
+      "blendMs": 200,
+      "from": "IdleInterrupt",
+      "priority": 15,
+      "to": "IdleRandom",
+      "when": "finished"
+    },
+    "PickRandom": {
+      "blendMs": 200,
+      "from": "IdleRandom",
+      "key": "F",
+      "priority": 20,
+      "to": "Action",
+      "when": "event"
+    },
+    "Return": {
+      "blendMs": 250,
+      "from": "Action",
+      "priority": 15,
+      "to": "IdleRandom",
+      "when": "finished"
+    }
+  },
+  "variables": {
+    "RandomIndex": {
+      "max": 2,
+      "min": 0,
+      "name": "RandomIndex",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

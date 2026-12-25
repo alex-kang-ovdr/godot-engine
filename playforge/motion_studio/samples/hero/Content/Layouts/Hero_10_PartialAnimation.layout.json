@@ -1,0 +1,28 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_10_partialanimation",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": 80,
+      "y": 160
+    },
+    "IdleSword": {
+      "x": 600,
+      "y": 290
+    },
+    "LowerOnly": {
+      "x": 600,
+      "y": 160
+    },
+    "UpperAndLowerBlend": {
+      "x": 340,
+      "y": 80
+    },
+    "UpperOnly": {
+      "x": 340,
+      "y": 220
+    }
+  },
+  "version": 1
+}

@@ -1,0 +1,147 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_02_interactive3rdperson",
+  "initial": "Idle",
+  "inputs": {
+    "DirectionAnimation": "int",
+    "IsRightFootForward": "bool",
+    "LeftStickX": "float",
+    "LeftStickY": "float"
+  },
+  "kind": "ST",
+  "name": "Hero_02_Interactive3rdPerson",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_tutorial_locomotion.gd"
+  },
+  "states": {
+    "Idle": {
+      "group": "Locomotion",
+      "name": "Idle 0",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "IdleToRun": {
+      "group": "Locomotion",
+      "name": "Idle to Run",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 3.6
+      }
+    },
+    "Run": {
+      "group": "Locomotion",
+      "name": "Run Forward",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "Turn180": {
+      "group": "Locomotion",
+      "name": "Run Turn 180",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 1.2
+      }
+    }
+  },
+  "transitionOrder": [
+    "Go",
+    "MoveRun",
+    "Continue",
+    "StopEv",
+    "RunIdle",
+    "Turn180",
+    "TurnDone"
+  ],
+  "transitions": {
+    "Continue": {
+      "blendMs": 140,
+      "from": "IdleToRun",
+      "priority": 25,
+      "to": "Run",
+      "when": "finished"
+    },
+    "Go": {
+      "blendMs": 140,
+      "eventName": "Go",
+      "from": "Idle",
+      "priority": 30,
+      "to": "IdleToRun",
+      "when": "event"
+    },
+    "MoveRun": {
+      "blendMs": 140,
+      "from": "Idle",
+      "priority": 14,
+      "to": "Run",
+      "when": "running"
+    },
+    "RunIdle": {
+      "blendMs": 180,
+      "from": "Run",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "StopEv": {
+      "blendMs": 180,
+      "eventName": "Stop",
+      "from": "*",
+      "priority": 45,
+      "to": "Idle",
+      "when": "event"
+    },
+    "Turn180": {
+      "blendMs": 120,
+      "eventName": "Turn180",
+      "from": "Run",
+      "priority": 42,
+      "to": "Turn180",
+      "when": "event"
+    },
+    "TurnDone": {
+      "abutEnd": true,
+      "blendMs": 140,
+      "from": "Turn180",
+      "priority": 25,
+      "to": "Run",
+      "when": "finished"
+    }
+  },
+  "variables": {
+    "DirectionAnimation": {
+      "max": 7,
+      "min": 0,
+      "name": "DirectionAnimation (0..7)",
+      "type": "int",
+      "value": 0
+    },
+    "IsRightFootForward": {
+      "name": "IsRightFootForward",
+      "value": false
+    },
+    "LeftStickX": {
+      "max": 1,
+      "min": -1,
+      "name": "LeftStickX (-1..1)",
+      "type": "float",
+      "value": 0
+    },
+    "LeftStickY": {
+      "max": 1,
+      "min": -1,
+      "name": "LeftStickY (-1..1)",
+      "type": "float",
+      "value": 0
+    }
+  },
+  "version": 1
+}

@@ -1,0 +1,36 @@
+{
+  "ok": true,
+  "profile": "motionflow.interchange/1",
+  "engine": "Interchange",
+  "format": "MotionFlow",
+  "version": 1,
+  "kinds": [
+    "ST",
+    "Character",
+    "Ragdoll",
+    "Layout"
+  ],
+  "units": {
+    "length": "m",
+    "angle": "degree",
+    "time": "second"
+  },
+  "coordinates": {
+    "handedness": "right",
+    "forward": "-Z",
+    "up": "+Y"
+  },
+  "evaluation": {
+    "fps": null
+  },
+  "default_rate_hz": null,
+  "supports_wildcard_transitions": false,
+  "supports_bt": false,
+  "supports_gdscript_hooks": false,
+  "supports_lua_hooks": false,
+  "supports_force_steal_cli": false,
+  "supports_force_steal_mcp": false,
+  "supports_v3_sync": false,
+  "number_canonicalization": "shortest-round-trip",
+  "loss_policy": "reject_unless_confirmed"
+}

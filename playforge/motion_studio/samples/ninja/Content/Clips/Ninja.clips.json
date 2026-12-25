@@ -1,0 +1,172 @@
+{
+  "bundles": {
+    "default": {
+      "clipCount": 22,
+      "compressedBytes": 218234,
+      "resource": "res://.cooked/Anims/Ninja/default.anim.res"
+    }
+  },
+  "characterId": "Ninja",
+  "clips": {
+    "FightIdle": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 2000,
+      "loop": false,
+      "tracks": 65
+    },
+    "GetupBack": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 2633,
+      "loop": false,
+      "tracks": 84
+    },
+    "GetupFront": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1800,
+      "loop": false,
+      "tracks": 67
+    },
+    "Idle": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1967,
+      "loop": false,
+      "tracks": 65
+    },
+    "IdleFront": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1967,
+      "loop": false,
+      "tracks": 66
+    },
+    "IdleImpatient": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1967,
+      "loop": false,
+      "tracks": 66
+    },
+    "IdleInterrupt": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 3967,
+      "loop": false,
+      "tracks": 65
+    },
+    "InAir": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 967,
+      "loop": false,
+      "tracks": 85
+    },
+    "Jump": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 967,
+      "loop": false,
+      "tracks": 85
+    },
+    "KickLeft": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 800,
+      "loop": false,
+      "tracks": 65
+    },
+    "KickRight": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1133,
+      "loop": false,
+      "tracks": 65
+    },
+    "KickSoccer": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1467,
+      "loop": false,
+      "tracks": 65
+    },
+    "Knockdown": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 2633,
+      "loop": false,
+      "tracks": 85
+    },
+    "Run": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 767,
+      "loop": false,
+      "tracks": 66
+    },
+    "Scan": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 3967,
+      "loop": false,
+      "tracks": 65
+    },
+    "StrafeLeft": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1967,
+      "loop": false,
+      "tracks": 64
+    },
+    "StrafeRight": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1967,
+      "loop": false,
+      "tracks": 64
+    },
+    "TurnLeft": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1967,
+      "loop": false,
+      "tracks": 64
+    },
+    "TurnRight": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1967,
+      "loop": false,
+      "tracks": 64
+    },
+    "Walk": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1967,
+      "loop": false,
+      "tracks": 64
+    },
+    "WalkBackward": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 1967,
+      "loop": false,
+      "tracks": 64
+    },
+    "Wave": {
+      "bundle": "default",
+      "compressedBytes": 9920,
+      "durationMs": 3967,
+      "loop": false,
+      "tracks": 65
+    }
+  },
+  "cookedModelBytes": 2753046,
+  "format": "MotionGraph",
+  "kind": "Clips",
+  "modelScene": "res://.cooked/Models/Ninja/model.scn",
+  "rawGlbBytes": 5065316,
+  "version": 1
+}

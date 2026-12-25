@@ -1,0 +1,108 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_05_ragdollattachments",
+  "initial": "FightIdle",
+  "inputs": {
+    "StaffAttached": "bool",
+    "isTouchingGround": "bool"
+  },
+  "kind": "ST",
+  "name": "Ninja_05_RagdollAttachments",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "FightIdle": {
+      "mode": "motion",
+      "name": "FightIdle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "GetupFront": {
+      "mode": "recover",
+      "name": "GetupFront",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "recover",
+        "speed": 0
+      }
+    },
+    "Knockdown": {
+      "mode": "ragdoll",
+      "name": "Knockdown",
+      "physics": {
+        "ccd": true,
+        "damping": 0.6,
+        "drive": 0,
+        "friction": 0.5,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "DropRagdoll",
+    "CollapseX",
+    "StandUp",
+    "StandUpFront",
+    "DoneGetup"
+  ],
+  "transitions": {
+    "CollapseX": {
+      "blendMs": 200,
+      "from": "FightIdle",
+      "priority": 28,
+      "to": "Knockdown",
+      "when": "sensor:collapse"
+    },
+    "DoneGetup": {
+      "blendMs": 250,
+      "from": "GetupFront",
+      "priority": 15,
+      "to": "FightIdle",
+      "when": "finished"
+    },
+    "DropRagdoll": {
+      "blendMs": 200,
+      "from": "FightIdle",
+      "key": "Z",
+      "priority": 30,
+      "to": "Knockdown",
+      "when": "event"
+    },
+    "StandUp": {
+      "blendMs": 250,
+      "from": "Knockdown",
+      "key": "G",
+      "priority": 20,
+      "to": "GetupFront",
+      "when": "event"
+    },
+    "StandUpFront": {
+      "blendMs": 250,
+      "from": "Knockdown",
+      "priority": 22,
+      "to": "GetupFront",
+      "when": "sensor:rise_front"
+    }
+  },
+  "variables": {
+    "StaffAttached": {
+      "name": "StaffAttached",
+      "value": true
+    },
+    "isTouchingGround": {
+      "name": "isTouchingGround",
+      "value": true
+    }
+  },
+  "version": 1
+}

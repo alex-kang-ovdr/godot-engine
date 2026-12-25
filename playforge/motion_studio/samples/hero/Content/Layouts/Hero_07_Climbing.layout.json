@@ -1,0 +1,32 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_07_climbing",
+  "kind": "Layout",
+  "nodes": {
+    "ClimbUp": {
+      "x": 740,
+      "y": 100
+    },
+    "DockingJumpUp": {
+      "x": 290,
+      "y": 160
+    },
+    "DropDown": {
+      "x": 740,
+      "y": 240
+    },
+    "HangIdle": {
+      "x": 510,
+      "y": 160
+    },
+    "HangShuffleRight": {
+      "x": 510,
+      "y": 290
+    },
+    "Undocked": {
+      "x": 80,
+      "y": 160
+    }
+  },
+  "version": 1
+}

@@ -1,0 +1,75 @@
+{
+  "format": "MotionGraph",
+  "id": "st_siegefiend_quadrupedlessworldgain",
+  "initial": "Neutral",
+  "inputs": {
+    "FootIkEnabled": "bool",
+    "WalkSpeed": "float"
+  },
+  "kind": "ST",
+  "name": "SiegeFiend_QuadrupedLessWorldGain",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/siege_fiend_behavior.gd"
+  },
+  "states": {
+    "MoveForward": {
+      "name": "MoveForward",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 2.4
+      }
+    },
+    "Neutral": {
+      "name": "Neutral",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "Forward",
+    "ForwardWalk",
+    "Halt"
+  ],
+  "transitions": {
+    "Forward": {
+      "blendMs": 250,
+      "from": "Neutral",
+      "priority": 12,
+      "to": "MoveForward",
+      "when": "running"
+    },
+    "ForwardWalk": {
+      "blendMs": 250,
+      "from": "Neutral",
+      "priority": 10,
+      "to": "MoveForward",
+      "when": "walking"
+    },
+    "Halt": {
+      "blendMs": 300,
+      "from": "MoveForward",
+      "priority": 12,
+      "to": "Neutral",
+      "when": "idle"
+    }
+  },
+  "variables": {
+    "FootIkEnabled": {
+      "name": "FootIkEnabled",
+      "value": true
+    },
+    "WalkSpeed": {
+      "max": 5,
+      "min": 0,
+      "name": "WalkSpeed",
+      "type": "float",
+      "value": 0
+    }
+  },
+  "version": 1
+}

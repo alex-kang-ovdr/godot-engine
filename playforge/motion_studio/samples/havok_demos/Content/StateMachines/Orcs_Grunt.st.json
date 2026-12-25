@@ -1,0 +1,170 @@
+{
+  "format": "MotionGraph",
+  "id": "st_orcs_grunt",
+  "initial": "Idle",
+  "inputs": {
+    "Health": "float",
+    "IsRagdoll": "bool",
+    "LowHealth": "bool",
+    "StaggerTimer": "float"
+  },
+  "kind": "ST",
+  "name": "Orcs_Grunt",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/orcs_behavior.gd"
+  },
+  "states": {
+    "GetupMatch": {
+      "generator": {
+        "clips": [
+          "GetupFront",
+          "GetupBack"
+        ],
+        "kind": "pose_matching",
+        "params": {
+          "auto_select": true
+        }
+      },
+      "name": "GetupMatch",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "HitBack": {
+      "modifiers": [
+        {
+          "kind": "timer",
+          "params": {
+            "event": "ToGetup",
+            "seconds": 0.85
+          }
+        },
+        {
+          "kind": "delayed",
+          "params": {
+            "delay": 0.25
+          }
+        }
+      ],
+      "name": "HitBack",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Idle": {
+      "modifiers": [
+        {
+          "kind": "expression",
+          "params": {
+            "expr": "Health < 30 -> LowHealth"
+          }
+        }
+      ],
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Jog": {
+      "name": "Jog",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 3
+      }
+    }
+  },
+  "transitionOrder": [
+    "Move",
+    "MoveSlow",
+    "Stop",
+    "Stagger",
+    "ToGetup",
+    "HitDone",
+    "Recover"
+  ],
+  "transitions": {
+    "HitDone": {
+      "blendMs": 250,
+      "from": "HitBack",
+      "priority": 18,
+      "to": "GetupMatch",
+      "when": "finished"
+    },
+    "Move": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Jog",
+      "when": "running"
+    },
+    "MoveSlow": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 10,
+      "to": "Jog",
+      "when": "walking"
+    },
+    "Recover": {
+      "blendMs": 300,
+      "from": "GetupMatch",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "Stagger": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "H",
+      "priority": 25,
+      "to": "HitBack",
+      "when": "event"
+    },
+    "Stop": {
+      "blendMs": 300,
+      "from": "Jog",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "ToGetup": {
+      "blendMs": 250,
+      "from": "HitBack",
+      "priority": 22,
+      "to": "GetupMatch",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "Health": {
+      "max": 100,
+      "min": 0,
+      "name": "Health",
+      "type": "float",
+      "value": 100
+    },
+    "IsRagdoll": {
+      "name": "IsRagdoll",
+      "value": false
+    },
+    "LowHealth": {
+      "name": "LowHealth",
+      "value": false
+    },
+    "StaggerTimer": {
+      "max": 10,
+      "min": 0,
+      "name": "StaggerTimer",
+      "type": "float",
+      "value": 0
+    }
+  },
+  "version": 1
+}

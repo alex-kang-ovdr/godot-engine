@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_determinismtest",
+  "kind": "Layout",
+  "nodes": {
+    "RefPose": {
+      "x": -220,
+      "y": 0
+    },
+    "Run": {
+      "x": 40,
+      "y": 90
+    },
+    "Walk": {
+      "x": 40,
+      "y": -90
+    }
+  },
+  "version": 1
+}

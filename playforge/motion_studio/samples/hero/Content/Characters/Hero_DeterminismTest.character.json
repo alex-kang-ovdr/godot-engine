@@ -1,0 +1,31 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "RefPose": "Idle",
+    "Run": "Run",
+    "Walk": "Walk"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "Run": "Run",
+    "Walk": "Walk"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_determinismtest",
+  "kind": "Character",
+  "name": "Hero_DeterminismTest",
+  "ragdoll": null,
+  "rig": {
+    "height": 0.05,
+    "left": "LeftLegFoot",
+    "op": "rig",
+    "right": "RightLegFoot",
+    "torso": "Ribcage",
+    "weight": 0.85
+  },
+  "script": "res://scripts/hero_behavior.gd",
+  "skeleton": "sk_hero",
+  "st": "st_hero_determinismtest",
+  "version": 1
+}

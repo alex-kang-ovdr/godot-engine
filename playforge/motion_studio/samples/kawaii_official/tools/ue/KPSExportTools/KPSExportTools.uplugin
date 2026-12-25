@@ -1,0 +1,12 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0",
+	"FriendlyName": "KPS Export Tools",
+	"Description": "Editor-only reflection text export helpers for the KawaiiPhysics sample -> Godot reconstruction pipeline.",
+	"Category": "Editor",
+	"CanContainContent": false,
+	"Modules": [
+		{ "Name": "KPSExportTools", "Type": "Editor", "LoadingPhase": "Default" }
+	]
+}

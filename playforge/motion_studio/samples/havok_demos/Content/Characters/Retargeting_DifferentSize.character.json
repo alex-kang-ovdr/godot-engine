@@ -1,0 +1,49 @@
+{
+  "activeAnimSet": "Retarget_Boy",
+  "animationSets": {
+    "Retarget_Boy": {
+      "RunJump": "RunJump",
+      "Walk": "Walk",
+      "WalkSlow": "WalkSlow"
+    },
+    "Retarget_Girl": {
+      "RunJump": "Dive",
+      "Walk": "Walk",
+      "WalkSlow": "WalkSlow"
+    },
+    "Retarget_Male_Nocape": {
+      "RunJump": "RunJump",
+      "Walk": "Walk",
+      "WalkSlow": "WalkSlow"
+    }
+  },
+  "asset": "Retarget_Boy",
+  "bindings": {
+    "RunJump": "RunJump",
+    "Walk": "Walk",
+    "WalkSlow": "WalkSlow"
+  },
+  "bt": null,
+  "clips": {
+    "RunJump": "RunJump",
+    "Walk": "Walk",
+    "WalkSlow": "WalkSlow"
+  },
+  "format": "MotionGraph",
+  "id": "char_retargeting_differentsize",
+  "kind": "Character",
+  "name": "Retargeting_DifferentSize",
+  "ragdoll": null,
+  "rig": {
+    "height": 0.05,
+    "left": "Bip01 L Foot",
+    "op": "rig",
+    "right": "Bip01 R Foot",
+    "torso": "Bip01 Spine1",
+    "weight": 0.85
+  },
+  "script": "res://scripts/retargeting_behavior.gd",
+  "skeleton": "sk_retarget_boy",
+  "st": "st_retargeting_differentsize",
+  "version": 1
+}

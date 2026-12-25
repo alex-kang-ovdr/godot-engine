@@ -1,0 +1,93 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_lookat",
+  "initial": "Idle",
+  "inputs": {
+    "LookAtGain": "float",
+    "LookAtOn": "bool",
+    "LookAtTargetX": "float",
+    "LookAtTargetY": "float",
+    "LookAtTargetZ": "float"
+  },
+  "kind": "ST",
+  "name": "Hero_LookAt",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "LookAround": {
+      "name": "LookAround",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "Track",
+    "Untrack"
+  ],
+  "transitions": {
+    "Track": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "L",
+      "priority": 15,
+      "to": "LookAround",
+      "when": "event"
+    },
+    "Untrack": {
+      "blendMs": 200,
+      "from": "LookAround",
+      "key": "L",
+      "priority": 15,
+      "to": "Idle",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "LookAtGain": {
+      "max": 1,
+      "min": 0,
+      "name": "LookAtGain",
+      "type": "float",
+      "value": 0.85
+    },
+    "LookAtOn": {
+      "name": "LookAtOn",
+      "value": true
+    },
+    "LookAtTargetX": {
+      "max": 4,
+      "min": -4,
+      "name": "LookAtTargetX",
+      "type": "float",
+      "value": 1.2
+    },
+    "LookAtTargetY": {
+      "max": 3,
+      "min": 0,
+      "name": "LookAtTargetY",
+      "type": "float",
+      "value": 1.65
+    },
+    "LookAtTargetZ": {
+      "max": 5,
+      "min": -5,
+      "name": "LookAtTargetZ",
+      "type": "float",
+      "value": -2.2
+    }
+  },
+  "version": 1
+}

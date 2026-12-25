@@ -1,0 +1,108 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_00_characterproxy",
+  "initial": "Idle",
+  "inputs": {
+    "MoveSpeed": "float"
+  },
+  "kind": "ST",
+  "name": "Ninja_00_CharacterProxy",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Run": {
+      "mode": "motion",
+      "name": "Run",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 4.2
+      }
+    },
+    "Walk": {
+      "mode": "motion",
+      "name": "Walk",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 1.8
+      }
+    }
+  },
+  "transitionOrder": [
+    "WalkGo",
+    "RunGo",
+    "WalkStop",
+    "Sprint",
+    "WalkFromRun",
+    "DropRun"
+  ],
+  "transitions": {
+    "DropRun": {
+      "blendMs": 250,
+      "from": "Run",
+      "priority": 15,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "RunGo": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 14,
+      "to": "Run",
+      "when": "running"
+    },
+    "Sprint": {
+      "blendMs": 200,
+      "from": "Walk",
+      "priority": 20,
+      "to": "Run",
+      "when": "running"
+    },
+    "WalkFromRun": {
+      "blendMs": 200,
+      "from": "Run",
+      "priority": 18,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "WalkGo": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "WalkStop": {
+      "blendMs": 250,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    }
+  },
+  "variables": {
+    "MoveSpeed": {
+      "max": 6,
+      "min": 0,
+      "name": "MoveSpeed",
+      "type": "float",
+      "value": 0
+    }
+  },
+  "version": 1
+}

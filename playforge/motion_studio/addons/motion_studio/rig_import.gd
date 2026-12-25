@@ -2,7 +2,8 @@
 extends RefCounted
 
 const EXTENSION := "res://addons/motion_studio/native/motion_rig.gdextension"
-const PROFILE = preload("res://runtime/physics_profile.gd")
+const PROFILE = preload("res://addons/motion_studio/runtime/physics_profile.gd")
+const ExtRegistry = preload("res://addons/motion_studio/runtime/motion_extension_registry.gd")
 const DIRECTORY := "res://characters/ImportedRigs/"
 const INPUTS := ["PhysicsProfile.json","ProfileRig.csv","ProfileDynamics.csv","ProfilePose.csv"]
 
@@ -50,3 +51,46 @@ static func store_rig(encoded: String) -> Dictionary:
 		file.close()
 	if FileAccess.get_sha256(path)!=digest: return {"error":"저장된 리그가 원본과 다릅니다."}
 	return {"sha256":digest}
+
+static func load_glb_prop_scene(glb_path: String) -> Node:
+	if not FileAccess.file_exists(glb_path):
+		return null
+	var f := FileAccess.open(glb_path, FileAccess.READ)
+	if not f:
+		return null
+	var doc := GLTFDocument.new()
+	var st := GLTFState.new()
+	if doc.append_from_buffer(f.get_buffer(f.get_length()), "", st) != OK:
+		return null
+	return doc.generate_scene(st)
+
+static func load_skinned_glb(glb_path: String) -> Dictionary:
+	if not FileAccess.file_exists(glb_path):
+		return {"ok": false, "error": "GLB not found: " + glb_path}
+	var f := FileAccess.open(glb_path, FileAccess.READ)
+	if not f:
+		return {"ok": false, "error": "Cannot open GLB: " + glb_path}
+	var buf := f.get_buffer(f.get_length())
+	f.close()
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	var err := doc.append_from_buffer(buf, glb_path.get_base_dir(), state)
+	if err != OK:
+		return {"ok": false, "error": "GLTFDocument append_from_buffer failed (%d)" % err}
+	var scene := doc.generate_scene(state)
+	if not is_instance_valid(scene):
+		return {"ok": false, "error": "GLTFDocument generate_scene returned null"}
+	var skels := scene.find_children("*", "Skeleton3D", true, false)
+	var skel: Skeleton3D = skels[0] as Skeleton3D if not skels.is_empty() else null
+	var meshes := scene.find_children("*", "MeshInstance3D", true, false)
+	var out := {
+		"ok": true,
+		"scene": scene,
+		"skeleton": skel,
+		"meshes": meshes,
+		"modifiers": [],
+		"extras": {},
+		"error": "",
+	}
+	ExtRegistry.run_rig_import_hooks(glb_path, out)
+	return out

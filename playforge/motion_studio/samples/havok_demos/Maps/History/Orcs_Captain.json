@@ -1,0 +1,585 @@
+{
+  "version": 3,
+  "steps": [
+    {
+      "tool": "map_floor",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_lighting",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_camera",
+      "arguments": {},
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_character",
+      "arguments": {
+        "asset": "Orc_Captain"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "clear"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "left": "Orc_Bip01 L Foot",
+        "right": "Orc_Bip01 R Foot",
+        "torso": "Orc_Bip01 Spine1",
+        "height": 0.05,
+        "weight": 0.85,
+        "twist_bone": "Orc_Bip01 Spine1",
+        "twist_axis": "Y",
+        "op": "rig"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "script_config",
+        "path": "res://scripts/orcs_behavior.gd",
+        "enabled": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "HasWeapon",
+        "type": "bool",
+        "value": true,
+        "op": "variable",
+        "name": "HasWeapon"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "WeaponSensed",
+        "type": "bool",
+        "value": false,
+        "op": "variable",
+        "name": "WeaponSensed"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "TwistAngle",
+        "type": "float",
+        "value": 12.0,
+        "min": -45.0,
+        "max": 45.0,
+        "op": "variable",
+        "name": "TwistAngle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "IsRagdoll",
+        "type": "bool",
+        "value": false,
+        "op": "variable",
+        "name": "IsRagdoll"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Idle",
+        "name": "Idle",
+        "x": -240.0,
+        "y": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Idle",
+        "mode": "motion",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Idle",
+        "clip": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Jog",
+        "name": "Jog",
+        "x": 0.0,
+        "y": -100.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Jog",
+        "mode": "motion",
+        "speed": 3.2,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Jog",
+        "clip": "Jog"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Slash",
+        "name": "Slash",
+        "x": 0.0,
+        "y": 100.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Slash",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Slash",
+        "clip": "SlashIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Taunt",
+        "name": "Taunt",
+        "x": 240.0,
+        "y": -100.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Taunt",
+        "mode": "once",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Taunt",
+        "clip": "Taunt"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Ragdoll",
+        "name": "Ragdoll",
+        "x": 240.0,
+        "y": 220.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Ragdoll",
+        "mode": "ragdoll",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8,
+        "friction": 0.7,
+        "drive": 0.75,
+        "damping": 2.0,
+        "ccd": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Ragdoll",
+        "clip": "GetupQuick"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "Getup",
+        "name": "Getup",
+        "x": 240.0,
+        "y": 100.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "Getup",
+        "mode": "recover",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "Getup",
+        "clip": "GetupQuick"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "start",
+        "id": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Move",
+        "from": "Idle",
+        "to": "Jog",
+        "when": "running",
+        "priority": 12,
+        "blend": 0.25,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "MoveSlow",
+        "from": "Idle",
+        "to": "Jog",
+        "when": "walking",
+        "priority": 10,
+        "blend": 0.25,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Stop",
+        "from": "Jog",
+        "to": "Idle",
+        "when": "idle",
+        "priority": 12,
+        "blend": 0.3,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "SlashGo",
+        "from": "Idle",
+        "to": "Slash",
+        "when": "event",
+        "priority": 25,
+        "blend": 0.2,
+        "value": 0.0,
+        "key": "F"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "SlashEnd",
+        "from": "Slash",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 15,
+        "blend": 0.25,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Roar",
+        "from": "Idle",
+        "to": "Taunt",
+        "when": "event",
+        "priority": 20,
+        "blend": 0.2,
+        "value": 0.0,
+        "key": "T"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "RoarEnd",
+        "from": "Taunt",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 15,
+        "blend": 0.25,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FallRag",
+        "from": "Idle",
+        "to": "Ragdoll",
+        "when": "sensor:collapse",
+        "priority": 24,
+        "blend": 0.2,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FallEv",
+        "from": "Idle",
+        "to": "Ragdoll",
+        "when": "event",
+        "priority": 22,
+        "blend": 0.2,
+        "value": 0.0,
+        "key": "Z"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "RecoverFromRag",
+        "from": "Ragdoll",
+        "to": "Getup",
+        "when": "event",
+        "priority": 25,
+        "blend": 0.25,
+        "value": 0.0,
+        "key": "G"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "FallRecover",
+        "from": "Idle",
+        "to": "Getup",
+        "when": "event",
+        "priority": 20,
+        "blend": 0.2,
+        "value": 0.0,
+        "key": "G"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "Recovered",
+        "from": "Getup",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 15,
+        "blend": 0.25,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "id": "CaptainSword",
+        "bone": "Orc_Bip01 R Hand",
+        "asset": "",
+        "shape": "sword",
+        "offset": [
+          0,
+          0,
+          -0.25
+        ],
+        "rotation": [
+          12,
+          0,
+          0
+        ],
+        "scale": 1.35,
+        "ragdoll_detach": true,
+        "enabled_var": "HasWeapon",
+        "op": "attachment"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "on_pre_update": "on_captain_weapon_sense",
+        "op": "state_script",
+        "id": "Idle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "on_activate": "on_activate_ragdoll",
+        "op": "state_script",
+        "id": "Ragdoll"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    }
+  ],
+  "cursor": 45,
+  "theme": {
+    "label": "Orcs · Captain Twist & Sword",
+    "color": "f97316",
+    "seconds": 1.2,
+    "tips": {
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "zoom": "카메라 거리를 바꿉니다.",
+      "stop": "편집 위치로 돌아갑니다."
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_ninja_getup",
+  "kind": "Layout",
+  "nodes": {
+    "GetupMatch": {
+      "x": 240,
+      "y": 0
+    },
+    "Idle": {
+      "x": -240,
+      "y": 0
+    },
+    "Knockdown": {
+      "x": 0,
+      "y": 0
+    }
+  },
+  "version": 1
+}

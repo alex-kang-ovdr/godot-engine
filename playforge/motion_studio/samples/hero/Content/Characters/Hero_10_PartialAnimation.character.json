@@ -1,0 +1,24 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "Idle": "Idle",
+    "IdleSword": "IdleSword",
+    "LowerOnly": "Run",
+    "UpperAndLowerBlend": "Run",
+    "UpperOnly": "Idle"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "IdleSword": "IdleSword",
+    "Run": "Run"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_10_partialanimation",
+  "kind": "Character",
+  "name": "Hero_10_PartialAnimation",
+  "ragdoll": null,
+  "skeleton": "sk_hero",
+  "st": "st_hero_10_partialanimation",
+  "version": 1
+}

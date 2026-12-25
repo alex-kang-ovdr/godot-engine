@@ -1,0 +1,179 @@
+{
+  "id": "2c1f9c591f26405bab27cf10a455cdbf",
+  "initial": "adbad7b85345445091c857169621764a",
+  "kind": "ST",
+  "stateOrder": [
+    "adbad7b85345445091c857169621764a",
+    "ed04f8e973874e2089d72b3235f60fe4",
+    "ff48684be1f54124a127f3400c009633",
+    "ff7eb830859a44308ef7600e20bc4ba2",
+    "faa1f26b75a74f298c2ddf4b5d56c39c"
+  ],
+  "states": {
+    "adbad7b85345445091c857169621764a": {
+      "blendIn": 0.12,
+      "clip": "",
+      "endSpeed": 0,
+      "entrySpeed": 0,
+      "loop": false,
+      "name": "Idle",
+      "phaseInput": "",
+      "physicsRoot": "None",
+      "playback": "Standard",
+      "rate": 1,
+      "simulate": false,
+      "startTime": 0
+    },
+    "ed04f8e973874e2089d72b3235f60fe4": {
+      "blendIn": 0.12,
+      "clip": "",
+      "endSpeed": 0,
+      "entrySpeed": 0,
+      "loop": false,
+      "name": "Aim",
+      "phaseInput": "",
+      "physicsRoot": "None",
+      "playback": "Standard",
+      "rate": 1,
+      "simulate": false,
+      "startTime": 0
+    },
+    "faa1f26b75a74f298c2ddf4b5d56c39c": {
+      "blendIn": 0.12,
+      "clip": "",
+      "endSpeed": 0,
+      "entrySpeed": 0,
+      "loop": false,
+      "name": "Destroyed",
+      "phaseInput": "",
+      "physicsRoot": "None",
+      "playback": "Standard",
+      "rate": 1,
+      "simulate": false,
+      "startTime": 0
+    },
+    "ff48684be1f54124a127f3400c009633": {
+      "blendIn": 0.12,
+      "clip": "",
+      "endSpeed": 0,
+      "entrySpeed": 0,
+      "loop": false,
+      "name": "Fire",
+      "phaseInput": "",
+      "physicsRoot": "None",
+      "playback": "Standard",
+      "rate": 1,
+      "simulate": false,
+      "startTime": 0
+    },
+    "ff7eb830859a44308ef7600e20bc4ba2": {
+      "blendIn": 0.12,
+      "clip": "",
+      "endSpeed": 0,
+      "entrySpeed": 0,
+      "loop": false,
+      "name": "Cooldown",
+      "phaseInput": "",
+      "physicsRoot": "None",
+      "playback": "Standard",
+      "rate": 1,
+      "simulate": false,
+      "startTime": 0
+    }
+  },
+  "transitionOrder": [
+    "73fcd8696d644a7f8c7f2338118fafbf",
+    "d99f3ac0ffb24f5e9aa06df432e90b61",
+    "9b4a115c4ed24e46827912bdfb59d9f3",
+    "64c050e572b64c4d88f8923803497d66",
+    "9b7a56cead2b4b43b312dba947366442",
+    "78dba7bbfdb642bf95442eac5e0e9c76",
+    "cc82cbfe2c8a42c78b3bf1b2a99609d4",
+    "ba972fca79c34472aba0740b50f1da32",
+    "bb9af05bb19f4017ae106866e957ca1c",
+    "862a0595b87f4fcc891f968f0bbb732c"
+  ],
+  "transitions": {
+    "64c050e572b64c4d88f8923803497d66": {
+      "after": 0,
+      "condition": "Destroyed",
+      "expected": true,
+      "from": "ff7eb830859a44308ef7600e20bc4ba2",
+      "priority": 10,
+      "to": "faa1f26b75a74f298c2ddf4b5d56c39c"
+    },
+    "73fcd8696d644a7f8c7f2338118fafbf": {
+      "after": 0,
+      "condition": "Destroyed",
+      "expected": true,
+      "from": "adbad7b85345445091c857169621764a",
+      "priority": 10,
+      "to": "faa1f26b75a74f298c2ddf4b5d56c39c"
+    },
+    "78dba7bbfdb642bf95442eac5e0e9c76": {
+      "after": 0,
+      "condition": "HasPlayer",
+      "expected": false,
+      "from": "ed04f8e973874e2089d72b3235f60fe4",
+      "priority": 5,
+      "to": "adbad7b85345445091c857169621764a"
+    },
+    "862a0595b87f4fcc891f968f0bbb732c": {
+      "after": 0.47999999999999998,
+      "condition": "HasPlayer",
+      "expected": false,
+      "from": "ff7eb830859a44308ef7600e20bc4ba2",
+      "priority": 0,
+      "to": "adbad7b85345445091c857169621764a"
+    },
+    "9b4a115c4ed24e46827912bdfb59d9f3": {
+      "after": 0,
+      "condition": "Destroyed",
+      "expected": true,
+      "from": "ff48684be1f54124a127f3400c009633",
+      "priority": 10,
+      "to": "faa1f26b75a74f298c2ddf4b5d56c39c"
+    },
+    "9b7a56cead2b4b43b312dba947366442": {
+      "after": 0,
+      "condition": "HasPlayer",
+      "expected": true,
+      "from": "adbad7b85345445091c857169621764a",
+      "priority": 0,
+      "to": "ed04f8e973874e2089d72b3235f60fe4"
+    },
+    "ba972fca79c34472aba0740b50f1da32": {
+      "after": 0.17000000000000001,
+      "condition": "",
+      "expected": true,
+      "from": "ff48684be1f54124a127f3400c009633",
+      "priority": 0,
+      "to": "ff7eb830859a44308ef7600e20bc4ba2"
+    },
+    "bb9af05bb19f4017ae106866e957ca1c": {
+      "after": 0.47999999999999998,
+      "condition": "HasPlayer",
+      "expected": true,
+      "from": "ff7eb830859a44308ef7600e20bc4ba2",
+      "priority": 0,
+      "to": "ed04f8e973874e2089d72b3235f60fe4"
+    },
+    "cc82cbfe2c8a42c78b3bf1b2a99609d4": {
+      "after": 0.10000000000000001,
+      "condition": "HasPlayer",
+      "expected": true,
+      "from": "ed04f8e973874e2089d72b3235f60fe4",
+      "priority": 0,
+      "to": "ff48684be1f54124a127f3400c009633"
+    },
+    "d99f3ac0ffb24f5e9aa06df432e90b61": {
+      "after": 0,
+      "condition": "Destroyed",
+      "expected": true,
+      "from": "ed04f8e973874e2089d72b3235f60fe4",
+      "priority": 10,
+      "to": "faa1f26b75a74f298c2ddf4b5d56c39c"
+    }
+  },
+  "version": 6
+}

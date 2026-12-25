@@ -1,0 +1,30 @@
+{
+  "_default": "base",
+  "combat": [
+    "sword",
+    "block",
+    "evade",
+    "dodge",
+    "parry",
+    "damage",
+    "knockback",
+    "die",
+    "slash",
+    "stab"
+  ],
+  "parkour": [
+    "vault",
+    "climb",
+    "roll",
+    "ledge",
+    "jump",
+    "fall",
+    "land",
+    "crouch",
+    "getup",
+    "crawl",
+    "inair",
+    "hang",
+    "platform"
+  ]
+}

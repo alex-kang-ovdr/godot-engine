@@ -1,0 +1,210 @@
+{
+  "format": "MotionGraph",
+  "id": "st_orcs_captain",
+  "initial": "Idle",
+  "inputs": {
+    "HasWeapon": "bool",
+    "IsRagdoll": "bool",
+    "TwistAngle": "float",
+    "WeaponSensed": "bool"
+  },
+  "kind": "ST",
+  "name": "Orcs_Captain",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/orcs_behavior.gd"
+  },
+  "states": {
+    "Getup": {
+      "mode": "recover",
+      "name": "Getup",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "recover",
+        "speed": 0
+      }
+    },
+    "Idle": {
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Jog": {
+      "mode": "motion",
+      "name": "Jog",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 3.2
+      }
+    },
+    "Ragdoll": {
+      "mode": "ragdoll",
+      "name": "Ragdoll",
+      "physics": {
+        "ccd": true,
+        "damping": 2,
+        "drive": 0.75,
+        "friction": 0.7,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      }
+    },
+    "Slash": {
+      "mode": "once",
+      "name": "Slash",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "Taunt": {
+      "mode": "once",
+      "name": "Taunt",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "Move",
+    "MoveSlow",
+    "Stop",
+    "SlashGo",
+    "SlashEnd",
+    "Roar",
+    "RoarEnd",
+    "FallRag",
+    "FallEv",
+    "RecoverFromRag",
+    "FallRecover",
+    "Recovered"
+  ],
+  "transitions": {
+    "FallEv": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "Z",
+      "priority": 22,
+      "to": "Ragdoll",
+      "when": "event"
+    },
+    "FallRag": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 24,
+      "to": "Ragdoll",
+      "when": "sensor:collapse"
+    },
+    "FallRecover": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "G",
+      "priority": 20,
+      "to": "Getup",
+      "when": "event"
+    },
+    "Move": {
+      "blendMs": 250,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Jog",
+      "when": "running"
+    },
+    "MoveSlow": {
+      "blendMs": 250,
+      "from": "Idle",
+      "priority": 10,
+      "to": "Jog",
+      "when": "walking"
+    },
+    "RecoverFromRag": {
+      "blendMs": 250,
+      "from": "Ragdoll",
+      "key": "G",
+      "priority": 25,
+      "to": "Getup",
+      "when": "event"
+    },
+    "Recovered": {
+      "blendMs": 250,
+      "from": "Getup",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "Roar": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "T",
+      "priority": 20,
+      "to": "Taunt",
+      "when": "event"
+    },
+    "RoarEnd": {
+      "blendMs": 250,
+      "from": "Taunt",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "SlashEnd": {
+      "blendMs": 250,
+      "from": "Slash",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "SlashGo": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "F",
+      "priority": 25,
+      "to": "Slash",
+      "when": "event"
+    },
+    "Stop": {
+      "blendMs": 300,
+      "from": "Jog",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    }
+  },
+  "variables": {
+    "HasWeapon": {
+      "name": "HasWeapon",
+      "value": true
+    },
+    "IsRagdoll": {
+      "name": "IsRagdoll",
+      "value": false
+    },
+    "TwistAngle": {
+      "max": 45,
+      "min": -45,
+      "name": "TwistAngle",
+      "type": "float",
+      "value": 12
+    },
+    "WeaponSensed": {
+      "name": "WeaponSensed",
+      "value": false
+    }
+  },
+  "version": 1
+}

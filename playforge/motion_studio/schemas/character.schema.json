@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://playforge.dev/schemas/motionflow/v6/character.schema.json",
+  "title": "MotionFlow v6 Character Definition",
+  "type": "object",
+  "required": ["format", "kind", "version", "id", "skeleton", "st"],
+  "properties": {
+    "format": { "const": "MotionGraph" },
+    "kind": { "const": "Character" },
+    "version": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "name": { "type": "string" },
+    "asset": { "type": "string", "minLength": 1 },
+    "skeleton": { "type": "string", "minLength": 1 },
+    "st": { "type": "string", "minLength": 1 },
+    "bt": { "type": ["string", "null"] },
+    "ragdoll": { "type": ["string", "null"] },
+    "script": { "type": ["string", "null"] },
+    "bindings": { "type": "object" },
+    "clips": { "type": "object", "additionalProperties": { "type": "string" } },
+    "inputs": { "type": "object" },
+    "bones": { "type": "object", "additionalProperties": { "type": "string" } },
+    "rig": { "type": "object" },
+    "attachments": { "type": "object" },
+    "animationSets": { "type": "object" },
+    "animationBundles": { "type": "object" },
+    "activeAnimSet": { "type": "string" },
+    "activeAnimBundle": { "type": "string" },
+    "runSpeed": { "type": "number" },
+    "viewers": { "type": "object" }
+  }
+}

@@ -13,7 +13,8 @@ extends RefCounted
 
 const HatShortcuts = preload("hat_shortcuts.gd")
 const HatLiveLinkClient = preload("hat_live_link_client.gd")
-const Graph = preload("res://runtime/motion_graph.gd")
+const Graph = preload("res://addons/motion_studio/runtime/motion_graph.gd")
+const ExtRegistry = preload("res://addons/motion_studio/runtime/motion_extension_registry.gd")
 
 var studio
 var active_nodes_panel: VBoxContainer
@@ -24,14 +25,20 @@ var reviews_panel: VBoxContainer
 var output_panel: VBoxContainer
 var rebuild_panel: VBoxContainer
 var find_panel: VBoxContainer
+var script_panel: VBoxContainer
+var extension_panels: Dictionary = {}   # ext_id -> Control
+var _extension_refresh_cbs: Dictionary = {} # ext_id -> Callable
 
 var _active_tree: Tree
 var _internal_tree: Tree
 var _events_list: VBoxContainer
+var _event_filter_edit: LineEdit
 var _custom_event_edit: LineEdit
 var _vars_list: VBoxContainer
+var _var_filter_edit: LineEdit
 var _var_name_edit: LineEdit
 var _var_type_picker: OptionButton
+var _var_row_controls := {}   # var_id -> {type, spin, slider, check}
 var _reviews_tag_bar: HFlowContainer
 var _reviews_tree: Tree
 var _review_filter_tag: String = ""
@@ -41,10 +48,22 @@ var _find_input: LineEdit
 var _find_tree: Tree
 var _btn_snapshot: Button
 var _btn_restore: Button
+var _script_path_lbl: Label
+var _script_enabled_chk: CheckBox
+var _script_stats_lbl: Label
+var _script_hooks_tree: Tree
+var _script_code_view: TextEdit
+var _script_log_view: RichTextLabel
+var _last_script_path_loaded: String = ""
+var _last_script_hooks_sig: String = ""
 
 var _last_events_sig: String = ""
 var _last_vars_sig: String = ""
 var _last_reviews_sig: String = ""
+var _last_active_sig: String = ""
+var _last_internal_ms: int = 0
+var _last_internal_state_id: String = ""
+var _last_script_ms: int = 0
 var remote_host: String = "127.0.0.1"
 var remote_port: int = 17650
 var remote_connected: bool = false
@@ -58,6 +77,7 @@ func build_all(owner_studio):
 	studio = owner_studio
 	_build_active_nodes()
 	_build_internal_state()
+	_build_script_panel()
 	_build_events()
 	_build_variables()
 	_build_reviews()
@@ -66,9 +86,36 @@ func build_all(owner_studio):
 	_build_find_results()
 	log_output("MotionStudio HAS/HAT 2015.1 워크스페이스 초기화 완료 (F1: 단축키, Shift+N: PIE Live Link 연동)")
 
+func mount_extension_panels(tab_container: TabContainer, owner_studio) -> void:
+	studio = owner_studio
+	for spec in ExtRegistry.get_inspector_panels():
+		var pid := str(spec.get("id", ""))
+		if pid == "" or extension_panels.has(pid):
+			continue
+		var factory: Callable = spec.get("factory", Callable())
+		if not factory.is_valid():
+			continue
+		var panel = factory.call(studio)
+		if is_instance_valid(panel) and panel is Control:
+			if panel.name == "":
+				panel.name = str(spec.get("label", pid))
+			tab_container.add_child(panel)
+			extension_panels[pid] = panel
+			var ref_cb: Callable = spec.get("refresh", Callable())
+			if ref_cb.is_valid():
+				_extension_refresh_cbs[pid] = ref_cb
+
+func refresh_extension_panels() -> void:
+	for pid in extension_panels.keys():
+		var ref_cb: Callable = _extension_refresh_cbs.get(pid, Callable())
+		if ref_cb.is_valid():
+			ref_cb.call(extension_panels[pid], studio)
+
 func _header(parent: Control, text: String, color := "78dec7") -> Label:
 	var l := Label.new()
 	l.text = text
+	l.clip_text = true
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	l.add_theme_color_override("font_color", Color(color))
 	l.add_theme_font_size_override("font_size", 13)
 	parent.add_child(l)
@@ -109,7 +156,8 @@ func _build_internal_state():
 	var hrow := HBoxContainer.new()
 	hrow.add_theme_constant_override("separation", 8)
 	internal_state_panel.add_child(hrow)
-	_header(hrow, "Node Internal State  ·  HAS 내부 상태 / PIE 실시간 모니터")
+	var ih := _header(hrow, "Node Internal State · HAS/PIE")
+	ih.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_btn_snapshot = Button.new()
 	_btn_snapshot.text = "Snapshot"
 	_btn_snapshot.tooltip_text = "HAS getInternalStateOfGraph: 현재 행동 그래프 내부 상태 저장"
@@ -140,9 +188,21 @@ func _build_events():
 	events_panel = VBoxContainer.new()
 	events_panel.name = "Events"
 	events_panel.add_theme_constant_override("separation", 4)
-	_header(events_panel, "Events (Shift+E)  ·  로컬 / PIE 실시간 이벤트 발송")
+	var eh_row := HBoxContainer.new()
+	events_panel.add_child(eh_row)
+	var eh := _header(eh_row, "Events (Shift+E)")
+	eh.clip_text = true
+	eh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var custom_row := HBoxContainer.new()
 	custom_row.add_theme_constant_override("separation", 4)
+	custom_row.visible = false
+	var btn_toggle_custom := Button.new()
+	btn_toggle_custom.text = "+ Custom"
+	btn_toggle_custom.toggle_mode = true
+	btn_toggle_custom.add_theme_font_size_override("font_size", 11)
+	btn_toggle_custom.tooltip_text = "사용자 지정 이벤트 발송 입력창 열기/닫기"
+	btn_toggle_custom.toggled.connect(func(on: bool): custom_row.visible = on)
+	eh_row.add_child(btn_toggle_custom)
 	events_panel.add_child(custom_row)
 	_custom_event_edit = LineEdit.new()
 	_custom_event_edit.placeholder_text = "이벤트명 (예: PlaySmash)"
@@ -156,6 +216,13 @@ func _build_events():
 			studio.raise_event_live(ev_name)
 			_custom_event_edit.clear())
 	custom_row.add_child(btn_fire)
+	_event_filter_edit = LineEdit.new()
+	_event_filter_edit.placeholder_text = "이벤트 검색 필터..."
+	_event_filter_edit.clear_button_enabled = true
+	_event_filter_edit.text_changed.connect(func(_t):
+		_last_events_sig = ""
+		_refresh_events_panel())
+	events_panel.add_child(_event_filter_edit)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	events_panel.add_child(scroll)
@@ -168,20 +235,35 @@ func _build_variables():
 	variables_panel = VBoxContainer.new()
 	variables_panel.name = "Variables"
 	variables_panel.add_theme_constant_override("separation", 4)
-	_header(variables_panel, "Variables (Shift+V)  ·  HAS 타입 변수 (bool/int/float)")
+	var vh_row := HBoxContainer.new()
+	variables_panel.add_child(vh_row)
+	var vh := _header(vh_row, "Variables (Shift+V)")
+	vh.clip_text = true
+	vh.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var add_row := HBoxContainer.new()
 	add_row.add_theme_constant_override("separation", 4)
+	add_row.visible = false
+	var btn_toggle_add := Button.new()
+	btn_toggle_add.text = "+ New"
+	btn_toggle_add.toggle_mode = true
+	btn_toggle_add.add_theme_font_size_override("font_size", 11)
+	btn_toggle_add.tooltip_text = "새 HAS 변수 추가 입력창 열기/닫기"
+	btn_toggle_add.toggled.connect(func(on: bool): add_row.visible = on)
+	vh_row.add_child(btn_toggle_add)
 	variables_panel.add_child(add_row)
 	_var_name_edit = LineEdit.new()
 	_var_name_edit.placeholder_text = "변수명"
+	_var_name_edit.custom_minimum_size.x = 40
 	_var_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	add_row.add_child(_var_name_edit)
 	_var_type_picker = OptionButton.new()
+	_var_type_picker.custom_minimum_size.x = 58
 	for vt in Graph.VAR_TYPES:
 		_var_type_picker.add_item(vt)
 	add_row.add_child(_var_type_picker)
 	var btn_add := Button.new()
-	btn_add.text = "+Add"
+	btn_add.text = "+"
+	btn_add.tooltip_text = "변수 추가"
 	btn_add.pressed.connect(func():
 		var actor = studio.builder.actor
 		var pie_on: bool = studio.has_method("is_pie_attached") and studio.is_pie_attached()
@@ -207,8 +289,17 @@ func _build_variables():
 		refresh_static())
 	add_row.add_child(btn_add)
 
+	_var_filter_edit = LineEdit.new()
+	_var_filter_edit.placeholder_text = "변수 검색 필터..."
+	_var_filter_edit.clear_button_enabled = true
+	_var_filter_edit.text_changed.connect(func(_t):
+		_last_vars_sig = ""
+		_refresh_variables_panel())
+	variables_panel.add_child(_var_filter_edit)
+
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	variables_panel.add_child(scroll)
 	_vars_list = VBoxContainer.new()
 	_vars_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -326,6 +417,159 @@ func _build_find_results():
 			node_selected.emit(item.get_metadata(0), true))
 	find_panel.add_child(_find_tree)
 
+func _build_script_panel():
+	script_panel = VBoxContainer.new()
+	script_panel.name = "GDScript"
+	script_panel.add_theme_constant_override("separation", 4)
+
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 6)
+	script_panel.add_child(top)
+	_header(top, "GDScript Hooks", "f0f078")
+	_script_path_lbl = Label.new()
+	_script_path_lbl.text = "(연결된 스크립트 없음)"
+	_script_path_lbl.add_theme_color_override("font_color", Color("b8d0e8"))
+	_script_path_lbl.add_theme_font_size_override("font_size", 12)
+	_script_path_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_script_path_lbl.clip_text = true
+	top.add_child(_script_path_lbl)
+
+	_script_stats_lbl = Label.new()
+	_script_stats_lbl.text = "calls: 0"
+	_script_stats_lbl.clip_text = true
+	_script_stats_lbl.add_theme_color_override("font_color", Color("74f3d0"))
+	_script_stats_lbl.add_theme_font_size_override("font_size", 12)
+	top.add_child(_script_stats_lbl)
+
+	_script_enabled_chk = CheckBox.new()
+	_script_enabled_chk.text = "Enabled"
+	_script_enabled_chk.button_pressed = true
+	_script_enabled_chk.toggled.connect(func(on: bool):
+		var actor = studio.builder.actor if is_instance_valid(studio) else null
+		if is_instance_valid(actor):
+			actor.behavior_script_enabled = on
+			if actor.graph.get("script") is Dictionary:
+				actor.graph.script.enabled = on
+			_refresh_script_panel())
+	top.add_child(_script_enabled_chk)
+
+	var btn_reload := Button.new()
+	btn_reload.text = "Reload"
+	btn_reload.pressed.connect(func():
+		var actor = studio.builder.actor if is_instance_valid(studio) else null
+		if is_instance_valid(actor) and actor.has_method("reload_behavior_script_live"):
+			actor.reload_behavior_script_live()
+			_last_script_path_loaded = ""
+			_last_script_hooks_sig = ""
+			_refresh_script_panel()
+			log_output("GDScript 리로드 완료: " + str(actor.behavior_script_path)))
+	top.add_child(btn_reload)
+
+	var split := HSplitContainer.new()
+	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	script_panel.add_child(split)
+
+	_script_hooks_tree = Tree.new()
+	_script_hooks_tree.custom_minimum_size.x = 340
+	_script_hooks_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_script_hooks_tree.columns = 3
+	_script_hooks_tree.column_titles_visible = true
+	_script_hooks_tree.hide_root = true
+	_script_hooks_tree.set_column_title(0, "State")
+	_script_hooks_tree.set_column_title(1, "Hook Lifecycle")
+	_script_hooks_tree.set_column_title(2, "GDScript Method")
+	_script_hooks_tree.set_column_expand(0, false)
+	_script_hooks_tree.set_column_custom_minimum_width(0, 110)
+	_script_hooks_tree.set_column_expand(1, false)
+	_script_hooks_tree.set_column_custom_minimum_width(1, 110)
+	_script_hooks_tree.set_column_expand(2, true)
+	_script_hooks_tree.item_selected.connect(func():
+		var item := _script_hooks_tree.get_selected()
+		if item and item.get_metadata(0) is String and item.get_metadata(0) != "":
+			node_selected.emit(item.get_metadata(0), false))
+	split.add_child(_script_hooks_tree)
+
+	var right_vsplit := VSplitContainer.new()
+	right_vsplit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_vsplit.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split.add_child(right_vsplit)
+
+	_script_code_view = TextEdit.new()
+	_script_code_view.editable = false
+	_script_code_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_script_code_view.add_theme_font_size_override("font_size", 11)
+	_script_code_view.placeholder_text = "연결된 Behavior GDScript 소스 코드가 여기에 표시됩니다."
+	right_vsplit.add_child(_script_code_view)
+
+	_script_log_view = RichTextLabel.new()
+	_script_log_view.custom_minimum_size.y = 58
+	_script_log_view.scroll_following = true
+	_script_log_view.add_theme_font_size_override("normal_font_size", 11)
+	right_vsplit.add_child(_script_log_view)
+
+func _refresh_script_panel():
+	if not is_instance_valid(_script_hooks_tree):
+		return
+	var actor = studio.builder.actor if is_instance_valid(studio) else null
+	if not is_instance_valid(actor):
+		_script_path_lbl.text = "(캐릭터 없음)"
+		_script_stats_lbl.text = ""
+		_script_hooks_tree.clear()
+		_script_code_view.text = ""
+		_script_log_view.clear()
+		_last_script_path_loaded = ""
+		_last_script_hooks_sig = ""
+		return
+	var doc: Dictionary = actor.graph
+	var spath: String = str(doc.get("script", {}).get("path", actor.get("behavior_script_path")))
+	var enabled: bool = bool(actor.get("behavior_script_enabled"))
+	_script_enabled_chk.set_pressed_no_signal(enabled)
+	_script_path_lbl.text = spath if spath != "" else "(연결된 GDScript 없음)"
+	var stats: Dictionary = actor.get("script_stats") if "script_stats" in actor else {}
+	_script_stats_lbl.text = "act:%d  pre:%d  gen:%d  ev:%d" % [
+		int(stats.get("activate", 0)),
+		int(stats.get("pre_update", 0)),
+		int(stats.get("generate", 0)),
+		int(stats.get("handle_event", 0)),
+	]
+	if spath != _last_script_path_loaded:
+		_last_script_path_loaded = spath
+		if spath != "" and FileAccess.file_exists(spath):
+			_script_code_view.text = FileAccess.get_file_as_string(spath)
+		else:
+			_script_code_view.text = ""
+
+	var active_state: String = str(actor.state) if studio.running else str(doc.get("start", ""))
+	var hook_sig := "%s:%d:%s:%s" % [spath, int(doc.get("revision", 0)), active_state, str(enabled)]
+	if hook_sig != _last_script_hooks_sig:
+		_last_script_hooks_sig = hook_sig
+		_script_hooks_tree.clear()
+		var hroot := _script_hooks_tree.create_item()
+		for sid in doc.get("nodes", {}):
+			var sdict: Dictionary = doc.nodes[sid].get("script", {})
+			if sdict.is_empty():
+				continue
+			for hk in sdict:
+				var row := _script_hooks_tree.create_item(hroot)
+				row.set_text(0, ("▶ " if sid == active_state else "") + sid)
+				row.set_text(1, str(hk))
+				row.set_text(2, str(sdict[hk]) + "()")
+				row.set_metadata(0, sid)
+				if sid == active_state:
+					row.set_custom_color(0, Color("f0f078"))
+					row.set_custom_color(1, Color("74f3d0"))
+					row.set_custom_color(2, Color("f0f078"))
+				else:
+					row.set_custom_color(1, Color("9eb7d1"))
+
+	if "script_logs" in actor:
+		_script_log_view.clear()
+		var logs: Array = actor.script_logs
+		var start_i := maxi(0, logs.size() - 12)
+		for idx in range(start_i, logs.size()):
+			_script_log_view.append_text(str(logs[idx]) + "\n")
+
 func log_output(msg: String):
 	if not is_instance_valid(_output_log):
 		return
@@ -412,6 +656,21 @@ func run_rebuild_validation() -> Array:
 		var bone_err: String = studio.builder.bone_error(doc.get("bones", {}))
 		if bone_err != "":
 			issues.append({"severity": "ERROR", "target": "PhysicsRig", "message": bone_err})
+	const Codec = preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
+	var st_id := str(doc.get("st_id", studio._v6_active_docs.get("st_doc", {}).get("id", "st_active")))
+	var st_name := str(doc.get("name", studio._v6_active_docs.get("st_doc", {}).get("name", "ActiveST")))
+	var conv: Dictionary = Codec.graph_to_v6_st_and_layout(doc, st_id, st_name)
+	var v_st: Dictionary = Codec.validate_st(conv.st)
+	for serr in v_st.get("syntax_errors", []):
+		issues.append({"severity": "ERROR", "target": "MotionFlowV6", "message": str(serr)})
+	for sem_err in v_st.get("semantic_errors", []):
+		issues.append({"severity": "ERROR", "target": "MotionFlowV6", "message": str(sem_err)})
+	var script_meta: Dictionary = doc.get("script", {}) if doc.get("script") is Dictionary else {}
+	var script_path := str(script_meta.get("path", studio._v6_active_docs.get("char_doc", {}).get("script", "")))
+	var script_on := bool(script_meta.get("enabled", true)) if not script_meta.is_empty() else (script_path != "")
+	if script_on and script_path != "":
+		for cerr in Codec.validate_script_contract(conv.st, script_path):
+			issues.append({"severity": "ERROR", "target": "ScriptContract", "message": str(cerr)})
 
 	var has_errors := false
 	for issue in issues:
@@ -442,16 +701,23 @@ func refresh_static(force := false):
 		_last_events_sig = ""
 		_last_vars_sig = ""
 		_last_reviews_sig = ""
+		_last_script_hooks_sig = ""
+		_last_active_sig = ""
+		_last_internal_ms = 0
+		_last_internal_state_id = ""
+		_last_script_ms = 0
 	_refresh_events_panel()
 	_refresh_variables_panel()
 	_refresh_reviews_panel()
+	_refresh_script_panel()
 
 func _refresh_events_panel():
 	var pie_on: bool = is_instance_valid(studio) and studio.has_method("is_pie_attached") and studio.is_pie_attached()
 	var actor = studio.builder.actor if is_instance_valid(studio) else null
 	var pie_events: Array = studio.live_client.instance_detail.get("events", []) if pie_on else []
-	var sig: String = "pie:%s:%d" % [studio.live_client.subscribed_id, pie_events.size()] if pie_on else (
-		"loc:%d:%s:%d" % [actor.graph.revision, str(studio.running), actor.graph.edges.size()] if is_instance_valid(actor) else "empty"
+	var ev_filter: String = _event_filter_edit.text.strip_edges().to_lower() if is_instance_valid(_event_filter_edit) else ""
+	var sig: String = "pie:%s:%d:%s" % [studio.live_client.subscribed_id, pie_events.size(), ev_filter] if pie_on else (
+		"loc:%d:%s:%d:%s" % [actor.graph.revision, str(studio.running), actor.graph.edges.size(), ev_filter] if is_instance_valid(actor) else "empty"
 	)
 	if sig == _last_events_sig:
 		return
@@ -478,7 +744,11 @@ func _refresh_events_panel():
 		return
 
 	var can_raise: bool = pie_on or (is_instance_valid(studio) and studio.running)
+	var shown := 0
 	for entry in rows_data:
+		if ev_filter != "" and not (ev_filter in str(entry.id).to_lower() or ev_filter in str(entry.from).to_lower() or ev_filter in str(entry.to).to_lower()):
+			continue
+		shown += 1
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 6)
 		_events_list.add_child(row)
@@ -499,6 +769,11 @@ func _refresh_events_panel():
 			if is_instance_valid(studio):
 				studio.raise_event_live(ev_id))
 		row.add_child(btn)
+	if shown == 0 and ev_filter != "":
+		var no_match := Label.new()
+		no_match.text = "필터 '%s'에 해당하는 이벤트가 없습니다." % ev_filter
+		no_match.add_theme_color_override("font_color", Color("8da5be"))
+		_events_list.add_child(no_match)
 
 func _refresh_variables_panel():
 	var pie_on: bool = is_instance_valid(studio) and studio.has_method("is_pie_attached") and studio.is_pie_attached()
@@ -517,12 +792,26 @@ func _refresh_variables_panel():
 		var_defs = actor.graph.get("variables", {})
 		live_vals = actor.variables if studio.running else {}
 
-	var sig: String = ("pie:" + studio.live_client.subscribed_id + ":" + str(var_defs.keys()) + ":" + str(live_vals)) if pie_on else (
-		("loc:" + str(actor.graph.revision) + ":" + str(studio.running) + ":" + str(live_vals)) if is_instance_valid(actor) else "empty"
+	var v_filter: String = _var_filter_edit.text.strip_edges().to_lower() if is_instance_valid(_var_filter_edit) else ""
+	var struct_sig: String = ("pie:" + studio.live_client.subscribed_id + ":" + str(var_defs.keys()) + ":" + v_filter) if pie_on else (
+		("loc:" + str(actor.graph.revision) + ":" + str(studio.running) + ":" + str(var_defs.keys()) + ":" + v_filter) if is_instance_valid(actor) else "empty"
 	)
-	if sig == _last_vars_sig:
+	if struct_sig == _last_vars_sig and not _var_row_controls.is_empty():
+		for vid in var_defs:
+			if not _var_row_controls.has(vid): continue
+			var ctrl: Dictionary = _var_row_controls[vid]
+			var spec: Dictionary = var_defs[vid]
+			var cur_val = live_vals.get(vid, spec.get("value", false))
+			if ctrl.type == "bool" and is_instance_valid(ctrl.get("check")):
+				ctrl.check.set_pressed_no_signal(bool(cur_val))
+			else:
+				if is_instance_valid(ctrl.get("slider")): ctrl.slider.set_value_no_signal(float(cur_val))
+				if is_instance_valid(ctrl.get("spin")): ctrl.spin.set_value_no_signal(float(cur_val))
 		return
-	_last_vars_sig = sig
+	if struct_sig == _last_vars_sig:
+		return
+	_last_vars_sig = struct_sig
+	_var_row_controls.clear()
 	for c in _vars_list.get_children():
 		c.queue_free()
 
@@ -536,18 +825,23 @@ func _refresh_variables_panel():
 
 	for vid in var_defs:
 		var spec: Dictionary = var_defs[vid]
-		var cur_val = live_vals.get(vid, spec.get("value", false))
-		var vtype: String = str(spec.get("type", Graph.infer_var_type(cur_val)))
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
-		_vars_list.add_child(row)
 		var var_id: String = vid
 		var var_name: String = str(spec.get("name", vid))
+		if v_filter != "" and not (v_filter in var_name.to_lower() or v_filter in var_id.to_lower()):
+			continue
+		var cur_val = live_vals.get(vid, spec.get("value", false))
+		var vtype: String = str(spec.get("type", Graph.infer_var_type(cur_val)))
 
 		if vtype == "bool":
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 6)
+			_vars_list.add_child(row)
 			var cb := CheckBox.new()
-			cb.text = "%s (%s)" % [var_name, vid]
+			cb.text = var_name if (var_name == vid or vid in var_name) else "%s (%s)" % [var_name, vid]
+			cb.tooltip_text = "%s (%s · bool)" % [var_name, vid]
 			cb.clip_text = true
+			cb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			cb.custom_minimum_size.x = 40
 			cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			cb.set_pressed_no_signal(bool(cur_val))
 			cb.toggled.connect(func(on):
@@ -556,27 +850,79 @@ func _refresh_variables_panel():
 				else:
 					studio.perform("graph", {"op": "variable", "id": var_id, "name": var_name, "type": "bool", "value": on}, "UI"))
 			row.add_child(cb)
+			_var_row_controls[vid] = {"type": "bool", "check": cb}
 		else:
+			var box := VBoxContainer.new()
+			box.add_theme_constant_override("separation", 2)
+			_vars_list.add_child(box)
+			var top_row := HBoxContainer.new()
+			top_row.add_theme_constant_override("separation", 6)
+			box.add_child(top_row)
 			var lbl := Label.new()
 			lbl.text = "%s [%s]" % [var_name, vtype]
+			lbl.tooltip_text = "%s (%s · %s)" % [var_name, vid, vtype]
 			lbl.clip_text = true
 			lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			lbl.custom_minimum_size.x = 40
 			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			lbl.add_theme_font_size_override("font_size", 12)
-			row.add_child(lbl)
+			top_row.add_child(lbl)
+			var vmin: float = float(spec.get("min", 0.0 if vtype == "int" else -10.0))
+			var vmax: float = float(spec.get("max", 10.0))
+			if vmax <= vmin: vmax = vmin + 1.0
+			var slider := HSlider.new()
+			slider.min_value = vmin
+			slider.max_value = vmax
+			slider.step = 1.0 if vtype == "int" else maxf(0.01, (vmax - vmin) / 100.0)
+			slider.custom_minimum_size.x = 56
+			slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			slider.set_value_no_signal(clampf(float(cur_val), vmin, vmax))
 			var spin := SpinBox.new()
-			spin.min_value = float(spec.get("min", -1000.0))
-			spin.max_value = float(spec.get("max", 1000.0))
-			spin.step = 1.0 if vtype == "int" else 0.1
-			spin.custom_minimum_size.x = 92
+			spin.min_value = float(spec.get("min", -10000.0))
+			spin.max_value = float(spec.get("max", 10000.0))
+			spin.step = 1.0 if vtype == "int" else 0.05
+			spin.custom_minimum_size.x = 64
 			spin.set_value_no_signal(float(cur_val))
-			spin.value_changed.connect(func(nv):
+			var apply_num := func(nv: float):
 				var typed_v = int(round(nv)) if vtype == "int" else float(nv)
+				slider.set_value_no_signal(clampf(float(typed_v), vmin, vmax))
+				spin.set_value_no_signal(float(typed_v))
 				if pie_on or studio.running:
 					studio.set_variable_live(var_id, typed_v)
 				else:
-					studio.perform("graph", {"op": "variable", "id": var_id, "name": var_name, "type": vtype, "value": typed_v}, "UI"))
-			row.add_child(spin)
+					studio.perform("graph", {"op": "variable", "id": var_id, "name": var_name, "type": vtype, "value": typed_v}, "UI")
+			slider.value_changed.connect(apply_num)
+			spin.value_changed.connect(apply_num)
+			var slider_row := HBoxContainer.new()
+			slider_row.add_theme_constant_override("separation", 6)
+			box.add_child(slider_row)
+			slider_row.add_child(slider)
+			slider_row.add_child(spin)
+			_var_row_controls[vid] = {"type": vtype, "slider": slider, "spin": spin}
+
+func sync_variable_values(live_vals: Dictionary):
+	if live_vals.is_empty():
+		return
+	if _var_row_controls.is_empty():
+		if is_instance_valid(variables_panel) and variables_panel.is_visible_in_tree():
+			_refresh_variables_panel()
+		return
+	for vid in _var_row_controls:
+		if not live_vals.has(vid):
+			continue
+		var ctrl: Dictionary = _var_row_controls[vid]
+		var cur_val = live_vals[vid]
+		if ctrl.type == "bool" and is_instance_valid(ctrl.get("check")):
+			var b := bool(cur_val)
+			if ctrl.check.button_pressed != b:
+				ctrl.check.set_pressed_no_signal(b)
+		else:
+			var f := float(cur_val)
+			if is_instance_valid(ctrl.get("slider")) and not is_equal_approx(ctrl.slider.value, f):
+				ctrl.slider.set_value_no_signal(f)
+			if is_instance_valid(ctrl.get("spin")) and not is_equal_approx(ctrl.spin.value, f):
+				ctrl.spin.set_value_no_signal(f)
 
 func collect_review_notes() -> Array:
 	var items: Array = []
@@ -643,13 +989,15 @@ func _refresh_reviews_panel():
 		row.set_text(2, it.note)
 		row.set_metadata(0, it.state_id)
 
-func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
+func update_live_telemetry(movie_or_pie_frame: Dictionary = {}, force := false):
 	if not is_instance_valid(studio):
 		return
 	var pie_on: bool = studio.has_method("is_pie_attached") and studio.is_pie_attached()
 	var frame := movie_or_pie_frame
 	if frame.is_empty() and pie_on:
 		frame = studio.live_client.last_frame
+	elif frame.is_empty() and is_instance_valid(studio.hat_timeline) and studio.hat_timeline.is_movie_loaded():
+		frame = studio.hat_timeline.current_movie_frame()
 
 	var actor = studio.builder.actor
 	var doc: Dictionary = {}
@@ -658,6 +1006,7 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
 	elif is_instance_valid(actor):
 		doc = actor.graph
 	if doc.is_empty() and frame.is_empty():
+		_last_active_sig = "empty"
 		_active_tree.clear()
 		_internal_tree.clear()
 		return
@@ -668,57 +1017,149 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
 	var weights: Dictionary = frame.get("weights", actor.weights if (is_instance_valid(actor) and studio.running) else {})
 
 	# --- Active Nodes Tree (hkActiveNodeList) ---
-	_active_tree.clear()
-	var aroot := _active_tree.create_item()
-	var sm_item := _active_tree.create_item(aroot)
-	var sm_title := "PIE: %s" % studio.live_client.subscribed_id if pie_on else "Root StateMachine"
-	sm_item.set_text(0, sm_title)
-	sm_item.set_text(1, "StateMach")
-	sm_item.set_text(2, "1.00")
-	sm_item.set_custom_color(0, Color("4bd7af") if pie_on else HatShortcuts.NODE_COLORS.state_machine)
-	sm_item.set_metadata(0, state_id)
+	var mod_on: bool = is_instance_valid(actor) and not pie_on and actor.modifier != null and actor.modifier.active
+	var rag_on: bool = bool(frame.get("ragdoll", false)) or (is_instance_valid(actor) and actor.get("physical") != null and not actor.physical.bodies.is_empty())
+	var active_sig := "%s|%s|%s|%s|%s|%s|%s|%d|%s|%s" % [
+		state_id,
+		clip_name,
+		str(weights),
+		str(pie_on),
+		studio.live_client.subscribed_id if pie_on else "",
+		str(frame.get("blend_mode", "")),
+		str(frame.get("layer_clip", "")),
+		int(doc.get("revision", 0)),
+		str(mod_on),
+		str(rag_on),
+	]
+	if force or active_sig != _last_active_sig:
+		_last_active_sig = active_sig
+		_active_tree.clear()
+		var aroot := _active_tree.create_item()
+		var sm_item := _active_tree.create_item(aroot)
+		var sm_title := "PIE: %s" % studio.live_client.subscribed_id if pie_on else "Root StateMachine"
+		sm_item.set_text(0, sm_title)
+		sm_item.set_text(1, "StateMach")
+		sm_item.set_text(2, "1.00")
+		sm_item.set_custom_color(0, Color("4bd7af") if pie_on else HatShortcuts.NODE_COLORS.state_machine)
+		sm_item.set_metadata(0, state_id)
 
-	if state_id != "":
-		var st_item := _active_tree.create_item(sm_item)
-		st_item.set_text(0, "%s (%s)" % [node_def.get("name", state_id), state_id])
-		st_item.set_text(1, "State")
-		st_item.set_text(2, "1.00")
-		st_item.set_custom_color(0, HatShortcuts.NODE_COLORS.state_machine)
-		st_item.set_metadata(0, state_id)
+		if state_id != "":
+			var st_parent := sm_item
+			var grp: String = str(node_def.get("group", ""))
+			if grp != "":
+				var grp_item := _active_tree.create_item(sm_item)
+				grp_item.set_text(0, "Sub-SM: " + grp)
+				grp_item.set_text(1, "StateMach")
+				grp_item.set_text(2, "1.00")
+				grp_item.set_custom_color(0, HatShortcuts.NODE_COLORS.state_machine)
+				grp_item.set_metadata(0, state_id)
+				st_parent = grp_item
+			var st_item := _active_tree.create_item(st_parent)
+			st_item.set_text(0, "%s (%s)" % [node_def.get("name", state_id), state_id])
+			st_item.set_text(1, "State")
+			st_item.set_text(2, "1.00")
+			st_item.set_custom_color(0, HatShortcuts.NODE_COLORS.state_machine)
+			st_item.set_metadata(0, state_id)
 
-		var parent_for_clip := st_item
-		if node_def.has("blend") or str(frame.get("blend_mode", "")) != "":
-			var bl := _active_tree.create_item(st_item)
-			bl.set_text(0, "Blend (%s)" % node_def.get("blend", {}).get("mode", frame.get("blend_mode", "")))
-			bl.set_text(1, "Blend")
-			bl.set_text(2, "1.00")
-			bl.set_custom_color(0, HatShortcuts.NODE_COLORS.blend)
-			bl.set_metadata(0, state_id)
-			parent_for_clip = bl
-		if node_def.has("layer") or str(frame.get("layer_clip", "")) != "":
-			var ly := _active_tree.create_item(st_item)
-			ly.set_text(0, "Layer (%s)" % node_def.get("layer", {}).get("clip", frame.get("layer_clip", "")))
-			ly.set_text(1, "Layer")
-			ly.set_text(2, "%.2f" % float(node_def.get("layer", {}).get("weight", 1.0)))
-			ly.set_custom_color(0, HatShortcuts.NODE_COLORS.blend)
-			ly.set_metadata(0, state_id)
+			var parent_for_clip := st_item
+			if node_def.has("selector"):
+				var sel_def: Dictionary = node_def.selector
+				var sl := _active_tree.create_item(st_item)
+				sl.set_text(0, "Selector (%s)" % str(sel_def.get("var_id", "")))
+				sl.set_text(1, "Selector")
+				sl.set_text(2, "1.00")
+				sl.set_custom_color(0, HatShortcuts.NODE_COLORS.generator)
+				sl.set_metadata(0, state_id)
+				parent_for_clip = sl
+			elif node_def.has("blend") or str(frame.get("blend_mode", "")) != "":
+				var bl := _active_tree.create_item(st_item)
+				bl.set_text(0, "Blend (%s)" % node_def.get("blend", {}).get("mode", frame.get("blend_mode", "")))
+				bl.set_text(1, "Blend")
+				bl.set_text(2, "1.00")
+				bl.set_custom_color(0, HatShortcuts.NODE_COLORS.blend)
+				bl.set_metadata(0, state_id)
+				for wk in weights:
+					if str(wk).begins_with("layer:"): continue
+					var ch_i := _active_tree.create_item(bl)
+					ch_i.set_text(0, str(wk))
+					ch_i.set_text(1, "Clip")
+					ch_i.set_text(2, "%.2f" % float(weights[wk]))
+					ch_i.set_custom_color(0, HatShortcuts.NODE_COLORS.clip)
+					ch_i.set_metadata(0, str(wk) if doc.get("nodes", {}).has(str(wk)) else state_id)
+				parent_for_clip = bl
+			if node_def.has("layer") or str(frame.get("layer_clip", "")) != "":
+				var ly := _active_tree.create_item(st_item)
+				var lclip: String = str(node_def.get("layer", {}).get("clip", frame.get("layer_clip", "")))
+				var lw: float = float(weights.get("layer:" + lclip, node_def.get("layer", {}).get("weight", 1.0)))
+				ly.set_text(0, "Layer (%s)" % lclip)
+				ly.set_text(1, "Layer")
+				ly.set_text(2, "%.2f" % lw)
+				ly.set_custom_color(0, HatShortcuts.NODE_COLORS.blend)
+				ly.set_metadata(0, state_id)
 
-		var cl := _active_tree.create_item(parent_for_clip)
-		cl.set_text(0, clip_name)
-		cl.set_text(1, "Clip")
-		cl.set_text(2, "1.00")
-		cl.set_custom_color(0, HatShortcuts.NODE_COLORS.clip)
-		cl.set_metadata(0, state_id)
+			if not node_def.has("blend") or weights.is_empty():
+				var cl := _active_tree.create_item(parent_for_clip)
+				cl.set_text(0, clip_name)
+				cl.set_text(1, "Clip")
+				cl.set_text(2, "1.00")
+				cl.set_custom_color(0, HatShortcuts.NODE_COLORS.clip)
+				cl.set_metadata(0, state_id)
 
-		if is_instance_valid(actor) and actor.modifier != null and not pie_on:
-			var md := _active_tree.create_item(st_item)
-			md.set_text(0, "PoseModifier (FootIK/Torso)")
-			md.set_text(1, "Modifier")
-			md.set_text(2, "1.00" if actor.modifier.active else "0.00")
-			md.set_custom_color(0, HatShortcuts.NODE_COLORS.modifier)
-			md.set_metadata(0, state_id)
+			if is_instance_valid(actor) and not pie_on:
+				if actor.modifier != null and actor.modifier.active:
+					var mparts := []
+					if not actor.modifier.feet.is_empty(): mparts.append("FootIK")
+					if actor.modifier.get("quadruped_active"): mparts.append("Quadruped(g=%.2f)" % float(actor.modifier.get("world_gain")))
+					if actor.modifier.get("hand_ik_active"): mparts.append("HandIK")
+					if actor.modifier.get("jiggler_active"): mparts.append("Jiggler")
+					if actor.modifier.get("twist_active"): mparts.append("Twist")
+					if actor.modifier.torso >= 0: mparts.append("Torso")
+					if actor.modifier.look_bone >= 0: mparts.append("LookAtIK")
+					if actor.modifier.get("mirror_active"): mparts.append("Mirror")
+					var md := _active_tree.create_item(st_item)
+					md.set_text(0, "PoseModifier (%s)" % "/".join(mparts))
+					md.set_text(1, "Modifier")
+					md.set_text(2, "1.00")
+					md.set_custom_color(0, HatShortcuts.NODE_COLORS.modifier)
+					md.set_metadata(0, state_id)
+				if "attachment_nodes" in actor and not actor.attachment_nodes.is_empty():
+					var at_item := _active_tree.create_item(st_item)
+					at_item.set_text(0, "Attachments (%d)" % actor.attachment_nodes.size())
+					at_item.set_text(1, "Attach")
+					at_item.set_text(2, "1.00")
+					at_item.set_custom_color(0, HatShortcuts.NODE_COLORS.clip)
+					at_item.set_metadata(0, state_id)
+				if "_extra_layer_mixers" in actor and not actor._extra_layer_mixers.is_empty():
+					var xl := _active_tree.create_item(st_item)
+					xl.set_text(0, "MultiLayers (%d)" % actor._extra_layer_mixers.size())
+					xl.set_text(1, "Layer")
+					xl.set_text(2, "1.00")
+					xl.set_custom_color(0, HatShortcuts.NODE_COLORS.blend)
+					xl.set_metadata(0, state_id)
+				var live_rag_cnt: int = actor.physical.bodies.size() if (actor.get("physical") != null and not actor.physical.bodies.is_empty()) else 0
+				var movie_rag: bool = bool(frame.get("ragdoll", false))
+				if live_rag_cnt > 0 or movie_rag:
+					var body_cnt: int = live_rag_cnt if live_rag_cnt > 0 else (actor.physical.slots.size() if actor.get("physical") != null else 0)
+					var rd := _active_tree.create_item(st_item)
+					rd.set_text(0, "PhysicsRagdoll (%d bodies)" % body_cnt)
+					rd.set_text(1, "Ragdoll")
+					rd.set_text(2, "1.00")
+					rd.set_custom_color(0, HatShortcuts.NODE_COLORS.modifier)
+					rd.set_metadata(0, state_id)
+
+	var now_ms := Time.get_ticks_msec()
+	var script_visible := is_instance_valid(script_panel) and script_panel.is_visible_in_tree()
+	if force or (script_visible and now_ms - _last_script_ms >= 100):
+		_last_script_ms = now_ms
+		_refresh_script_panel()
 
 	# --- Node Internal State Tree (hkInternalStatePanel) ---
+	if not force and is_instance_valid(internal_state_panel) and not internal_state_panel.is_visible_in_tree():
+		return
+	if not force and state_id == _last_internal_state_id and str(frame.get("winner", "")) == "" and (now_ms - _last_internal_ms) < 100:
+		return
+	_last_internal_ms = now_ms
+	_last_internal_state_id = state_id
 	_internal_tree.clear()
 	var iroot := _internal_tree.create_item()
 	var add_kv := func(parent_item: TreeItem, k: String, v: String, col := Color("dce8f5")):
@@ -752,6 +1193,18 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
 	var vel_arr = frame.get("velocity", [actor.velocity.x, actor.velocity.y, actor.velocity.z] if is_instance_valid(actor) else [0.0, 0.0, 0.0])
 	add_kv.call(iroot, "Velocity", "(%.2f, %.2f, %.2f) m/s" % [vel_arr[0], vel_arr[1], vel_arr[2]])
 	add_kv.call(iroot, "Heading Yaw", "%.1f°" % rad_to_deg(float(frame.get("yaw", actor.rotation.y if is_instance_valid(actor) else 0.0))))
+	if doc.get("active_anim_set", "") != "" or doc.get("active_anim_bundle", "") != "":
+		add_kv.call(iroot, "AnimSet / Bundle", "set=%s | bundle=%s" % [str(doc.get("active_anim_set", "-")), str(doc.get("active_anim_bundle", "-"))], Color("e879f9"))
+	if is_instance_valid(actor) and actor.modifier != null:
+		var m = actor.modifier
+		if m.get("hand_ik_active") or m.get("quadruped_active") or m.get("jiggler_active") or m.get("twist_active"):
+			add_kv.call(iroot, "Extended Rig Mods", "HandIK=%s Quad=%s(gain=%.2f) Jig=%s Twist=%s" % [
+				str(m.get("hand_ik_active")), str(m.get("quadruped_active")), float(m.get("world_gain")), str(m.get("jiggler_active")), str(m.get("twist_active"))
+			], Color("38bdf8"))
+	if is_instance_valid(actor) and "last_payload_event" in actor and not actor.last_payload_event.is_empty():
+		add_kv.call(iroot, "EventPayload", "%s (shake=%.2f burst=%.2f)" % [
+			str(actor.last_payload_event.get("event", "")), float(actor.active_camera_shake), float(actor.active_particle_burst.get("ttl", 0.0))
+		], Color("fb923c"))
 
 	if not weights.is_empty():
 		var w_branch := add_kv.call(iroot, "Blend Weights", "%d channels" % weights.size(), HatShortcuts.NODE_COLORS.blend)
@@ -789,6 +1242,9 @@ func update_live_telemetry(movie_or_pie_frame: Dictionary = {}):
 		var v_branch := add_kv.call(iroot, "Typed Variables", "%d vars" % vars_dict.size(), Color("8cc8f0"))
 		for vid in vars_dict:
 			add_kv.call(v_branch, str(vid), str(vars_dict[vid]))
+	if is_instance_valid(actor) and actor.get("behavior_script_path") != "":
+		var st_stats: Dictionary = actor.script_stats
+		add_kv.call(iroot, "GDScript", "%s (act:%d pre:%d)" % [actor.behavior_script_path.get_file(), int(st_stats.get("activate", 0)), int(st_stats.get("pre_update", 0))], Color("f0f078"))
 
 func show_connect_dialog() -> AcceptDialog:
 	# Exact HAT Network > Connect... (Shift+N) ConnectDialog.cs + Multi-PIE Instance Discovery

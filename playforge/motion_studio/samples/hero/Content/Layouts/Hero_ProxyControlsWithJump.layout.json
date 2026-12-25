@@ -1,0 +1,28 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_proxycontrolswithjump",
+  "kind": "Layout",
+  "nodes": {
+    "Falling": {
+      "x": 260,
+      "y": 120
+    },
+    "Idle": {
+      "x": -200,
+      "y": 0
+    },
+    "JumpSpot": {
+      "x": 40,
+      "y": 120
+    },
+    "LandStop": {
+      "x": 260,
+      "y": -80
+    },
+    "Run": {
+      "x": 40,
+      "y": -80
+    }
+  },
+  "version": 1
+}

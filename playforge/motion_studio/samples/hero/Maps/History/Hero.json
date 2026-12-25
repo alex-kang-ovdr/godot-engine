@@ -1,0 +1,2958 @@
+{
+  "cursor": 239,
+  "steps": [
+    {
+      "arguments": {},
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_floor"
+    },
+    {
+      "arguments": {},
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_lighting"
+    },
+    {
+      "arguments": {},
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_camera"
+    },
+    {
+      "arguments": {
+        "asset": "Hero"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_character"
+    },
+    {
+      "arguments": {
+        "op": "clear"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "WalkSpeed",
+        "max": 6.0,
+        "min": 0.0,
+        "name": "WalkSpeed (m/s)",
+        "op": "variable",
+        "type": "float",
+        "value": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "WalkDirection",
+        "max": 180.0,
+        "min": -180.0,
+        "name": "WalkDirection (deg)",
+        "op": "variable",
+        "type": "float",
+        "value": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "WeaponDrawn",
+        "name": "WeaponDrawn (UpperLayer)",
+        "op": "variable",
+        "type": "bool",
+        "value": false
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "WeaponType",
+        "max": 2,
+        "min": 0,
+        "name": "WeaponType (0:None 1:Sword)",
+        "op": "variable",
+        "type": "int",
+        "value": 1
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "AttackDirection",
+        "max": 3,
+        "min": 0,
+        "name": "AttackDir (0:Fwd 1:R 2:Back 3:L)",
+        "op": "variable",
+        "type": "int",
+        "value": 0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IsRightFootForward",
+        "name": "IsRightFootForward",
+        "op": "variable",
+        "type": "bool",
+        "value": false
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "CoverCrouched",
+        "name": "CoverCrouched",
+        "op": "variable",
+        "type": "bool",
+        "value": true
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "LookYaw",
+        "max": 60.0,
+        "min": -60.0,
+        "name": "LookYaw (deg)",
+        "op": "variable",
+        "type": "float",
+        "value": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "LookPitch",
+        "max": 35.0,
+        "min": -35.0,
+        "name": "LookPitch (deg)",
+        "op": "variable",
+        "type": "float",
+        "value": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SpeedMode",
+        "max": 2,
+        "min": 0,
+        "name": "SpeedMode",
+        "op": "variable",
+        "type": "int",
+        "value": 1
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "op": "sm_config",
+        "return_prev_event": "ReturnPrev",
+        "start_mode": "default"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "enabled": true,
+        "op": "script_config",
+        "path": "res://scripts/hero_behavior.gd"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "aim_max_pitch": 35.0,
+        "aim_max_yaw": 60.0,
+        "aim_weight": 0.9,
+        "aim_x_var": "LookYaw",
+        "aim_y_var": "LookPitch",
+        "height": 0.05,
+        "left": "LeftLegFoot",
+        "look_bone": "Head",
+        "op": "rig",
+        "right": "RightLegFoot",
+        "torso": "Ribcage",
+        "weight": 0.85
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Idle",
+        "name": "Idle",
+        "op": "state",
+        "x": 80.0,
+        "y": 180.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Idle",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Idle",
+        "slot": "Idle"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "Idle",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IdleToWalk",
+        "name": "Idle to Walk",
+        "op": "state",
+        "x": 290.0,
+        "y": 80.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IdleToWalk",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 1.5
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "IdleToWalk",
+        "slot": "IdleToWalk"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "IdleToWalk",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Walk",
+        "name": "Walking (1D Blend)",
+        "op": "state",
+        "x": 500.0,
+        "y": 80.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Walk",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": -1.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Walk",
+        "slot": "Walk"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "Walk",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IdleToRun",
+        "name": "Idle to Run",
+        "op": "state",
+        "x": 290.0,
+        "y": 220.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IdleToRun",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 3.8
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "IdleToRun",
+        "slot": "IdleToRun"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "IdleToRun",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Run",
+        "name": "Running",
+        "op": "state",
+        "x": 500.0,
+        "y": 220.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Run",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": -1.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Run",
+        "slot": "Run"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "Run",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SpeedBlend",
+        "name": "Locomotion Blend (1D)",
+        "op": "state",
+        "x": 500.0,
+        "y": 10.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SpeedBlend",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Run",
+        "slot": "SpeedBlend"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "SpeedBlend",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Strafe",
+        "name": "Strafe (2D Blend)",
+        "op": "state",
+        "x": 500.0,
+        "y": 360.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Strafe",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": -1.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "StrafeForward",
+        "slot": "Strafe"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "Strafe",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Turn180",
+        "name": "Turn 180",
+        "op": "state",
+        "x": 720.0,
+        "y": 220.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Turn180",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 1.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Turn180",
+        "slot": "Turn180"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "Turn180",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "StrafeForward",
+        "name": "Strafe Fwd Clip",
+        "op": "state",
+        "x": 720.0,
+        "y": 360.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "StrafeForward",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": -1.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "StrafeForward",
+        "slot": "StrafeForward"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "StrafeForward",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "StrafeRight",
+        "name": "Strafe Right Clip",
+        "op": "state",
+        "x": 940.0,
+        "y": 360.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "StrafeRight",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": -1.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "StrafeRight",
+        "slot": "StrafeRight"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "StrafeRight",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "StrafeBack",
+        "name": "Strafe Back Clip",
+        "op": "state",
+        "x": 720.0,
+        "y": 480.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "StrafeBack",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": -1.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "StrafeBack",
+        "slot": "StrafeBack"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "StrafeBack",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "StrafeLeft",
+        "name": "Strafe Left Clip",
+        "op": "state",
+        "x": 940.0,
+        "y": 480.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "StrafeLeft",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": -1.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "StrafeLeft",
+        "slot": "StrafeLeft"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Locomotion",
+        "id": "StrafeLeft",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "JumpSpot",
+        "name": "Jump On Spot",
+        "op": "state",
+        "x": 80.0,
+        "y": 520.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "JumpSpot",
+        "launch": 4.8,
+        "loop": false,
+        "op": "playback",
+        "speed": 1.8
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "JumpSpot",
+        "slot": "JumpSpot"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Jump",
+        "id": "JumpSpot",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "RunJump",
+        "name": "Run Jump",
+        "op": "state",
+        "x": 290.0,
+        "y": 520.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "RunJump",
+        "launch": 5.4,
+        "loop": false,
+        "op": "playback",
+        "speed": 4.8
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "RunJump",
+        "slot": "RunJump"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Jump",
+        "id": "RunJump",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Falling",
+        "name": "Falling",
+        "op": "state",
+        "x": 500.0,
+        "y": 520.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Falling",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": -1.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Falling",
+        "slot": "Falling"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Jump",
+        "id": "Falling",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "LandStop",
+        "name": "Land Stop",
+        "op": "state",
+        "x": 290.0,
+        "y": 650.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "LandStop",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "LandStop",
+        "slot": "LandStop"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Jump",
+        "id": "LandStop",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "LandRun",
+        "name": "Land Run",
+        "op": "state",
+        "x": 500.0,
+        "y": 650.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "LandRun",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 4.5
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "LandRun",
+        "slot": "LandRun"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Jump",
+        "id": "LandRun",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "VaultWall",
+        "name": "Vault Wall",
+        "op": "state",
+        "x": 960.0,
+        "y": 80.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "VaultWall",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 2.5
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "VaultWall",
+        "slot": "VaultWall"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Parkour",
+        "id": "VaultWall",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "ClimbJumpUp",
+        "name": "Climb Jump Up",
+        "op": "state",
+        "x": 960.0,
+        "y": 200.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "ClimbJumpUp",
+        "launch": 3.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "ClimbJumpUp",
+        "slot": "ClimbJumpUp"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Parkour",
+        "id": "ClimbJumpUp",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "ClimbHang",
+        "name": "Hanging Ledge",
+        "op": "state",
+        "x": 1180.0,
+        "y": 200.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "ClimbHang",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "ClimbHang",
+        "slot": "ClimbHang"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Parkour",
+        "id": "ClimbHang",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "ClimbUp",
+        "name": "Climb Up",
+        "op": "state",
+        "x": 1400.0,
+        "y": 200.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "ClimbUp",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "ClimbUp",
+        "slot": "ClimbUp"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Parkour",
+        "id": "ClimbUp",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "DropDown",
+        "name": "Drop Down",
+        "op": "state",
+        "x": 1180.0,
+        "y": 320.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "DropDown",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "DropDown",
+        "slot": "DropDown"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Parkour",
+        "id": "DropDown",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Leap",
+        "name": "Leap Roll",
+        "op": "state",
+        "x": 1400.0,
+        "y": 80.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Leap",
+        "launch": 3.2,
+        "loop": false,
+        "op": "playback",
+        "speed": 5.2
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "Leap",
+        "slot": "Leap"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Parkour",
+        "id": "Leap",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IntoCover",
+        "name": "Into Cover",
+        "op": "state",
+        "x": 960.0,
+        "y": 520.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IntoCover",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "IntoCover",
+        "slot": "IntoCover"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Cover",
+        "id": "IntoCover",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "InCover",
+        "name": "In Cover (Blend)",
+        "op": "state",
+        "x": 1180.0,
+        "y": 520.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "InCover",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "InCoverIdle",
+        "slot": "InCover"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Cover",
+        "id": "InCover",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "InCoverWalk",
+        "name": "Cover Walk Clip",
+        "op": "state",
+        "x": 1400.0,
+        "y": 520.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "InCoverWalk",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 1.4
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "InCoverWalk",
+        "slot": "InCoverWalk"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Cover",
+        "id": "InCoverWalk",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "OutOfCover",
+        "name": "Out Of Cover",
+        "op": "state",
+        "x": 1180.0,
+        "y": 650.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "OutOfCover",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "OutOfCover",
+        "slot": "OutOfCover"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "Cover",
+        "id": "OutOfCover",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IdleSword",
+        "name": "Idle Sword Pose",
+        "op": "state",
+        "x": 80.0,
+        "y": 790.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IdleSword",
+        "launch": 0.0,
+        "loop": true,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "IdleSword",
+        "slot": "IdleSword"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "WeaponLayer",
+        "id": "IdleSword",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordDraw",
+        "name": "Draw Sword",
+        "op": "state",
+        "x": 290.0,
+        "y": 790.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordDraw",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "SwordDraw",
+        "slot": "SwordDraw"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "WeaponLayer",
+        "id": "SwordDraw",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordSheath",
+        "name": "Sheath Sword",
+        "op": "state",
+        "x": 500.0,
+        "y": 790.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordSheath",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "SwordSheath",
+        "slot": "SwordSheath"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "WeaponLayer",
+        "id": "SwordSheath",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordAttack",
+        "name": "Sword Attack (Sel)",
+        "op": "state",
+        "x": 720.0,
+        "y": 790.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordAttack",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.5
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "SwordAttack0",
+        "slot": "SwordAttack"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "WeaponLayer",
+        "id": "SwordAttack",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordAttack90",
+        "name": "Attack Right Clip",
+        "op": "state",
+        "x": 940.0,
+        "y": 790.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordAttack90",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.5
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "SwordAttack90",
+        "slot": "SwordAttack90"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "WeaponLayer",
+        "id": "SwordAttack90",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordAttack270",
+        "name": "Attack Left Clip",
+        "op": "state",
+        "x": 1160.0,
+        "y": 790.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordAttack270",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.5
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "SwordAttack270",
+        "slot": "SwordAttack270"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "group": "WeaponLayer",
+        "id": "SwordAttack270",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clips": [
+          "Idle",
+          "Walk",
+          "Run"
+        ],
+        "id": "SpeedBlend",
+        "max_x": 6.0,
+        "min_x": 0.0,
+        "mode": "var_1d",
+        "op": "blend",
+        "param_x": "WalkSpeed"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clips": [
+          "Walk",
+          "Run"
+        ],
+        "id": "Walk",
+        "mode": "speed",
+        "op": "blend"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clips": [
+          "StrafeForward",
+          "StrafeRight",
+          "StrafeBack",
+          "StrafeLeft"
+        ],
+        "id": "Strafe",
+        "mode": "direction",
+        "op": "blend"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clips": [
+          "InCover",
+          "InCoverWalk"
+        ],
+        "id": "InCover",
+        "max_x": 2.5,
+        "min_x": 0.0,
+        "mode": "var_1d",
+        "op": "blend",
+        "param_x": "WalkSpeed"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clips": [
+          "SwordAttack",
+          "SwordAttack90",
+          "SwordAttack270"
+        ],
+        "id": "SwordAttack",
+        "op": "selector",
+        "var_id": "AttackDirection"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "additive": false,
+        "bone": "Ribcage",
+        "clip": "IdleSword",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "id": "Idle",
+        "op": "layer",
+        "weight": 0.0,
+        "weight_var": "WeaponDrawn"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "additive": false,
+        "bone": "Ribcage",
+        "clip": "IdleSword",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "id": "Walk",
+        "op": "layer",
+        "weight": 0.0,
+        "weight_var": "WeaponDrawn"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "additive": false,
+        "bone": "Ribcage",
+        "clip": "IdleSword",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "id": "Run",
+        "op": "layer",
+        "weight": 0.0,
+        "weight_var": "WeaponDrawn"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "additive": false,
+        "bone": "Ribcage",
+        "clip": "IdleSword",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "id": "SpeedBlend",
+        "op": "layer",
+        "weight": 0.0,
+        "weight_var": "WeaponDrawn"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordDraw",
+        "on_enter_set": {
+          "WeaponDrawn": true,
+          "WeaponType": 1
+        },
+        "op": "state_actions"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordSheath",
+        "on_enter_set": {
+          "WeaponDrawn": false,
+          "WeaponType": 0
+        },
+        "op": "state_actions"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "enter_event": "WeaponToggle",
+        "exit_event": "SwordDrawn",
+        "id": "SwordDraw",
+        "op": "state_notify"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "enter_event": "WeaponToggle",
+        "exit_event": "SwordSheathed",
+        "id": "SwordSheath",
+        "op": "state_notify"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "enter_event": "IntoCover",
+        "id": "IntoCover",
+        "op": "state_notify"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "exit_event": "OutOfCover",
+        "id": "OutOfCover",
+        "op": "state_notify"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Walk",
+        "items": [
+          {
+            "acyclic": false,
+            "event": "FootDown",
+            "relative_to_end": false,
+            "time": 0.25
+          },
+          {
+            "acyclic": false,
+            "event": "FootUp",
+            "relative_to_end": false,
+            "time": 0.78
+          }
+        ],
+        "op": "triggers"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Run",
+        "items": [
+          {
+            "acyclic": false,
+            "event": "FootDown",
+            "relative_to_end": false,
+            "time": 0.16
+          },
+          {
+            "acyclic": false,
+            "event": "FootDown",
+            "relative_to_end": false,
+            "time": 0.48
+          }
+        ],
+        "op": "triggers"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "VaultWall",
+        "launch": 0.0,
+        "loop": false,
+        "mirror": true,
+        "op": "playback",
+        "speed": 2.5
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Idle",
+        "on_activate": "on_activate_idle",
+        "on_pre_update": "on_update_idle",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Walk",
+        "on_generate": "on_generate_locomotion",
+        "on_pre_update": "on_update_locomotion",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SpeedBlend",
+        "on_generate": "on_generate_locomotion",
+        "on_pre_update": "on_update_locomotion",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Run",
+        "on_generate": "on_generate_locomotion",
+        "on_pre_update": "on_update_running",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Strafe",
+        "on_pre_update": "on_update_strafing",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "IntoCover",
+        "on_activate": "on_activate_cover",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "InCover",
+        "on_deactivate": "on_deactivate_cover",
+        "on_pre_update": "on_update_in_cover",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "OutOfCover",
+        "on_activate": "on_deactivate_cover",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "VaultWall",
+        "on_activate": "on_activate_vault",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "ClimbJumpUp",
+        "on_activate": "on_activate_climb",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Falling",
+        "on_activate": "on_activate_falling",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordDraw",
+        "on_activate": "on_activate_weapon_draw",
+        "on_handle_event": "on_handle_weapon_event",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordSheath",
+        "on_activate": "on_activate_weapon_sheath",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordAttack",
+        "on_activate": "on_activate_attack",
+        "op": "state_script"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.16,
+        "from": "Idle",
+        "id": "IdleToWalk",
+        "op": "link",
+        "priority": 12,
+        "to": "Walk",
+        "value": 0.0,
+        "when": "walking"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.14,
+        "event_name": "StartWalking",
+        "from": "Idle",
+        "id": "IdleStepWalkEv",
+        "op": "link",
+        "priority": 28,
+        "to": "IdleToWalk",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.14,
+        "from": "IdleToWalk",
+        "id": "IdleToWalkDone",
+        "op": "link",
+        "priority": 25,
+        "to": "Walk",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.14,
+        "from": "Idle",
+        "id": "IdleToRun",
+        "op": "link",
+        "priority": 14,
+        "to": "Run",
+        "value": 0.0,
+        "when": "running"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.14,
+        "event_name": "ToRunning",
+        "from": "Idle",
+        "id": "IdleStepRunEv",
+        "op": "link",
+        "priority": 29,
+        "to": "IdleToRun",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.14,
+        "from": "IdleToRun",
+        "id": "IdleToRunDone",
+        "op": "link",
+        "priority": 25,
+        "to": "Run",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "event_name": "StartRunning",
+        "from": "Idle",
+        "id": "StartRunningEv",
+        "op": "link",
+        "priority": 30,
+        "to": "SpeedBlend",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.16,
+        "from": "Walk",
+        "id": "WalkToRun",
+        "op": "link",
+        "priority": 14,
+        "to": "Run",
+        "value": 0.0,
+        "when": "running"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.18,
+        "from": "Run",
+        "id": "RunToWalk",
+        "op": "link",
+        "priority": 12,
+        "to": "Walk",
+        "value": 0.0,
+        "when": "walking"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.2,
+        "from": "Walk",
+        "id": "WalkToIdle",
+        "op": "link",
+        "priority": 10,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "idle"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.22,
+        "from": "Run",
+        "id": "RunToIdle",
+        "op": "link",
+        "priority": 10,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "idle"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.18,
+        "event_name": "Stop",
+        "from": "*",
+        "id": "StopEv",
+        "op": "link",
+        "priority": 45,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.18,
+        "from": "Idle",
+        "id": "SpeedRun",
+        "op": "link",
+        "priority": 16,
+        "to": "SpeedBlend",
+        "value": 0.25,
+        "when": "var_gt:WalkSpeed"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.2,
+        "from": "SpeedBlend",
+        "id": "SpeedStop",
+        "op": "link",
+        "priority": 15,
+        "to": "Idle",
+        "value": 0.15,
+        "when": "var_lte:WalkSpeed"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.12,
+        "event_name": "Turn180",
+        "from": "*",
+        "id": "Turn180Ev",
+        "op": "link",
+        "priority": 42,
+        "to": "Turn180",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "abut_end": true,
+        "blend": 0.15,
+        "from": "Turn180",
+        "id": "TurnDone",
+        "op": "link",
+        "priority": 20,
+        "to": "Run",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.08,
+        "from": "Idle",
+        "id": "SpotJump",
+        "op": "link",
+        "priority": 50,
+        "to": "JumpSpot",
+        "value": 0.0,
+        "when": "jumping"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.08,
+        "event_name": "Jump",
+        "from": "Idle",
+        "id": "SpotJumpEv",
+        "op": "link",
+        "priority": 55,
+        "to": "JumpSpot",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.08,
+        "from": "Run",
+        "id": "MoveJump",
+        "op": "link",
+        "priority": 50,
+        "to": "RunJump",
+        "value": 0.0,
+        "when": "jumping"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.08,
+        "from": "Walk",
+        "id": "WalkJump",
+        "op": "link",
+        "priority": 50,
+        "to": "RunJump",
+        "value": 0.0,
+        "when": "jumping"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.12,
+        "from": "JumpSpot",
+        "id": "SpotToFall",
+        "op": "link",
+        "priority": 30,
+        "to": "Falling",
+        "value": 0.0,
+        "when": "airborne"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.12,
+        "from": "RunJump",
+        "id": "RunToFall",
+        "op": "link",
+        "priority": 30,
+        "to": "Falling",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.1,
+        "from": "Falling",
+        "id": "FallLandStop",
+        "op": "link",
+        "priority": 42,
+        "to": "LandStop",
+        "value": 0.0,
+        "when": "landed"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.1,
+        "from": "Falling",
+        "id": "FallLandRun",
+        "op": "link",
+        "priority": 38,
+        "to": "LandRun",
+        "value": 0.0,
+        "when": "grounded"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.1,
+        "event_name": "Land",
+        "from": "Falling",
+        "id": "FallLandEv",
+        "op": "link",
+        "priority": 45,
+        "to": "LandStop",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "from": "LandStop",
+        "id": "LandToIdle",
+        "op": "link",
+        "priority": 20,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "from": "LandRun",
+        "id": "LandRunToRun",
+        "op": "link",
+        "priority": 20,
+        "to": "Run",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.12,
+        "event_name": "Vault",
+        "from": "*",
+        "id": "VaultEv",
+        "op": "link",
+        "priority": 60,
+        "to": "VaultWall",
+        "uninterruptible": true,
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "from": "VaultWall",
+        "id": "VaultDone",
+        "op": "link",
+        "priority": 20,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.12,
+        "event_name": "Climb",
+        "from": "*",
+        "id": "ClimbEv",
+        "op": "link",
+        "priority": 60,
+        "to": "ClimbJumpUp",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.12,
+        "from": "ClimbJumpUp",
+        "id": "ClimbGrab",
+        "op": "link",
+        "priority": 25,
+        "to": "ClimbHang",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "event_name": "Continue",
+        "from": "ClimbHang",
+        "id": "ClimbUpEv",
+        "op": "link",
+        "priority": 30,
+        "to": "ClimbUp",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "from": "ClimbUp",
+        "id": "ClimbUpDone",
+        "op": "link",
+        "priority": 20,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.12,
+        "event_name": "DropDown",
+        "from": "ClimbHang",
+        "id": "DropEv",
+        "op": "link",
+        "priority": 35,
+        "to": "DropDown",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "from": "DropDown",
+        "id": "DropDone",
+        "op": "link",
+        "priority": 20,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.12,
+        "event_name": "Leap",
+        "from": "*",
+        "id": "LeapEv",
+        "op": "link",
+        "priority": 58,
+        "to": "Leap",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "from": "Leap",
+        "id": "LeapDone",
+        "op": "link",
+        "priority": 20,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "event_name": "IntoCover",
+        "from": "*",
+        "id": "IntoCoverEv",
+        "op": "link",
+        "priority": 56,
+        "to": "IntoCover",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "from": "IntoCover",
+        "id": "IntoCoverDone",
+        "op": "link",
+        "priority": 25,
+        "to": "InCover",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "event_name": "OutOfCover",
+        "from": "InCover",
+        "id": "OutCoverEv",
+        "op": "link",
+        "priority": 56,
+        "to": "OutOfCover",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "from": "OutOfCover",
+        "id": "OutCoverDone",
+        "op": "link",
+        "priority": 25,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.12,
+        "event_name": "WeaponToggle",
+        "from": "Idle",
+        "id": "DrawSwordEv",
+        "op": "link",
+        "priority": 65,
+        "to": "SwordDraw",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "from": "SwordDraw",
+        "id": "DrawDone",
+        "op": "link",
+        "priority": 25,
+        "to": "IdleSword",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.12,
+        "event_name": "WeaponToggle",
+        "from": "IdleSword",
+        "id": "SheathEv",
+        "op": "link",
+        "priority": 65,
+        "to": "SwordSheath",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "from": "SwordSheath",
+        "id": "SheathDone",
+        "op": "link",
+        "priority": 25,
+        "to": "Idle",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.1,
+        "event_name": "Attack",
+        "from": "*",
+        "id": "AttackEv",
+        "op": "link",
+        "priority": 70,
+        "to": "SwordAttack",
+        "uninterruptible": true,
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "abut_end": true,
+        "blend": 0.15,
+        "from": "SwordAttack",
+        "id": "AttackDone",
+        "op": "link",
+        "priority": 25,
+        "to": "IdleSword",
+        "value": 0.0,
+        "when": "finished"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "blend": 0.15,
+        "event_name": "Strafe",
+        "from": "*",
+        "id": "PlayStrafeEv",
+        "op": "link",
+        "priority": 48,
+        "to": "Strafe",
+        "value": 0.0,
+        "when": "event"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "Idle",
+        "op": "start"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordAttack180",
+        "name": "Attack Back Clip",
+        "op": "state",
+        "x": 640.0,
+        "y": 500.0
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "group": "WeaponLayer",
+        "id": "SwordAttack180",
+        "op": "state_group"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "id": "SwordAttack180",
+        "launch": 0.0,
+        "loop": false,
+        "op": "playback",
+        "speed": 0.5
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "clip": "SwordAttack180",
+        "slot": "SwordAttack180"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_bind"
+    },
+    {
+      "arguments": {
+        "clips": [
+          "SwordAttack",
+          "SwordAttack90",
+          "SwordAttack180",
+          "SwordAttack270"
+        ],
+        "id": "SwordAttack",
+        "op": "selector",
+        "var_id": "AttackDirection"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "anim_clip": "",
+        "asset": "",
+        "bone": "RightArmPalm",
+        "enabled_var": "WeaponDrawn",
+        "id": "Broadsword",
+        "inactive_bone": "SheathBack",
+        "inactive_offset": [
+          0.0,
+          0.0,
+          0.02
+        ],
+        "inactive_rotation": [
+          180.0,
+          0.0,
+          20.0
+        ],
+        "inactive_scale": 1.0,
+        "offset": [
+          0.02,
+          0.0,
+          -0.22
+        ],
+        "op": "attachment",
+        "ragdoll_detach": false,
+        "rotation": [
+          15.0,
+          0.0,
+          0.0
+        ],
+        "scale": 1.0,
+        "shape": "sword"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "anim_clip": "",
+        "asset": "",
+        "bone": "SheathBack",
+        "enabled_var": "",
+        "id": "Scabbard",
+        "offset": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "op": "attachment",
+        "ragdoll_detach": false,
+        "rotation": [
+          180.0,
+          0.0,
+          20.0
+        ],
+        "scale": 1.0,
+        "shape": "scabbard"
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_graph"
+    },
+    {
+      "arguments": {
+        "value": 5.5
+      },
+      "delay": 0.0,
+      "source": "MCP",
+      "tool": "map_speed"
+    }
+  ],
+  "theme": {
+    "color": "65ffcf",
+    "label": "Hero · 3rdPersonActionAdventure",
+    "seconds": 1.2,
+    "tips": {
+      "bind": "선택한 클립을 동작에 연결합니다.",
+      "camera": "추적 카메라를 추가합니다.",
+      "character": "선택한 리그와 스킨을 배치합니다.",
+      "event": "이벤트 전이를 요청합니다.",
+      "floor": "충돌 가능한 평면을 추가합니다.",
+      "graph": "상태와 전이를 편집합니다.",
+      "input": "캐릭터를 조작합니다.",
+      "lighting": "장면 조명을 추가합니다.",
+      "orbit": "카메라를 회전합니다.",
+      "play": "시뮬레이션을 시작합니다.",
+      "rig": "가져온 물리 리그를 현재 캐릭터에 연결합니다.",
+      "save": "맵 저장 단계입니다. 재생 중에는 파일을 쓰지 않습니다.",
+      "section": "프로젝트에 등록한 3D 장면을 배치합니다.",
+      "speed": "달리기 속도를 변경합니다.",
+      "stop": "편집 위치로 돌아갑니다.",
+      "zoom": "카메라 거리를 바꿉니다."
+    }
+  },
+  "version": 3
+}

@@ -1,0 +1,24 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_02_interactive3rdperson",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": 80,
+      "y": 160
+    },
+    "IdleToRun": {
+      "x": 310,
+      "y": 80
+    },
+    "Run": {
+      "x": 550,
+      "y": 160
+    },
+    "Turn180": {
+      "x": 310,
+      "y": 260
+    }
+  },
+  "version": 1
+}

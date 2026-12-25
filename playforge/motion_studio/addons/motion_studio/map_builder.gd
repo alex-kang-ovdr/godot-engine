@@ -2,7 +2,7 @@
 extends RefCounted
 
 const ROOT := "res://.local-assets/"
-const Controller = preload("res://runtime/locomotion.gd")
+const Controller = preload("res://addons/motion_studio/runtime/locomotion.gd")
 var error := ""
 var manifest: Dictionary
 var actor
@@ -11,8 +11,8 @@ var bindings := {}
 var imported_clips := {}
 var asset_hashes := {}
 var skeleton_path: NodePath = ^"Model/Skeleton3D"
-var assets := preload("res://runtime/native_scene_assets.gd").new()
-const Graph = preload("res://runtime/motion_graph.gd")
+var assets := preload("res://addons/motion_studio/runtime/native_scene_assets.gd").new()
+const Graph = preload("res://addons/motion_studio/runtime/motion_graph.gd")
 
 func slots() -> Array:
 	return actor.graph.nodes.keys() if actor else Graph.DEFAULTS
@@ -60,7 +60,7 @@ func attach_rig(digest: String) -> bool:
 	if not FileAccess.file_exists(path) or FileAccess.get_sha256(path)!=digest:
 		error = "해당 물리 리그가 없거나 파일이 변경되었습니다."
 		return false
-	var rig := preload("res://runtime/physics_rig.gd").new()
+	var rig := preload("res://addons/motion_studio/runtime/physics_rig.gd").new()
 	error = rig.load_profile(path)
 	if error: return false
 	var next: Dictionary = actor.graph.duplicate(true)
@@ -128,6 +128,9 @@ func edit_graph(args: Dictionary) -> bool:
 				error = "서로 다른 본을 지정하세요. 발목 위에는 무릎과 허벅지 본이 필요합니다."
 				return false
 			used.append(idx)
+		if args.get("look_bone", "") != "" and rig.find_bone(args.look_bone) < 0:
+			error = "LookAt 대상 본을 찾을 수 없습니다."
+			return false
 	var next: Dictionary = actor.graph.duplicate(true)
 	error = Graph.edit(next,args)
 	if error: return false
@@ -137,15 +140,19 @@ func edit_graph(args: Dictionary) -> bool:
 			if edge.has("key") and layout.values().any(func(pair): return edge.key in pair):
 				error = "입력에 이미 연결된 키입니다 · "+edge.key
 				return false
-	if args.op=="playback" and (actor.running or actor.uses_physics()):
-		error = "기본 컨트롤러의 편집 모드에서 재생 설정을 변경하세요."
+	if args.op=="playback" and actor.running:
+		error = "편집 모드에서 재생 설정을 변경하세요."
 		return false
+	if args.op=="playback" and actor.uses_physics() and not (args.has("clip_speed") or args.has("speed_var") or args.has("mirror")):
+		if args.speed != -1 or args.launch != 0:
+			error = "기본 컨트롤러의 편집 모드에서 재생 설정을 변경하세요."
+			return false
 	if args.op in ["remove","physics"] and actor.uses_physics()!=actor.uses_physics(next):
 		if actor.running:
 			error = "테스트를 중지한 뒤 상태 물리를 변경하세요."
 			return false
 		if not change_layout(next,actor.uses_physics(next),false): return false
-	if args.op=="layer" and args.weight>0 and actor.get_node(skeleton_path).find_bone(args.bone)<0:
+	if args.op=="layer" and (args.weight>0 or str(args.get("weight_var",""))!="") and actor.get_node(skeleton_path).find_bone(args.bone)<0:
 		error = "마스크를 시작할 본을 선택하세요."
 		return false
 	if actor.running and (next.nodes.is_empty() or next.nodes.keys().any(func(id): return not bindings.has(id))):
@@ -274,6 +281,8 @@ func add_actor(world: Node3D, asset: String) -> bool:
 		error = "캐릭터 리그 데이터를 읽을 수 없습니다."
 		return false
 	asset_hashes["visual_assets.json"] = FileAccess.get_sha256(path)
+	imported_clips.clear()
+	skeleton_path = ^"Model/Skeleton3D"
 	manifest = data
 	var character := Controller.new()
 	character.controlled = true
@@ -355,13 +364,14 @@ func bind_motion(slot: String,title: String) -> bool:
 	return true
 
 func set_animation(slot: String,title: String,animation: Animation):
+	var cloned: Animation = animation.duplicate(true)
 	var loop: bool = actor.graph.nodes[slot].get("playback",{}).get("loop",slot!="Jump")
-	animation.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
+	cloned.loop_mode = Animation.LOOP_LINEAR if loop else Animation.LOOP_NONE
 	var player: AnimationPlayer = actor.get_node("AnimationPlayer")
 	var library := player.get_animation_library("")
 	player.stop()
 	if library.has_animation(slot): library.remove_animation(slot)
-	library.add_animation(slot,animation)
+	library.add_animation(slot,cloned)
 	bindings[slot] = title
 	player.play(slot)
 	player.seek(0,true)
@@ -450,8 +460,65 @@ func load_glb(world: Node3D,path: String) -> bool:
 	player.add_animation_library("",AnimationLibrary.new())
 	actor = character
 	imported_clips = clips
+	if "clip_pool" in actor:
+		actor.clip_pool = clips
 	manifest = {"clips":{}}
 	for key in clips: manifest.clips[key] = {}
+	return true
+
+func swap_character_rig(world: Node3D, asset_name: String) -> bool:
+	if not is_instance_valid(world) or not is_instance_valid(actor):
+		return add_actor(world, asset_name)
+	var saved_graph: Dictionary = actor.graph.duplicate(true)
+	var saved_bindings: Dictionary = bindings.duplicate(true)
+	var saved_xf: Transform3D = actor.transform
+	var was_running: bool = actor.running
+	if was_running:
+		actor.stop()
+	var old_actor: Node = actor
+	world.remove_child(old_actor)
+	old_actor.free()
+	actor = null
+	bindings.clear()
+	imported_clips.clear()
+	skeleton_path = ^"Model/Skeleton3D"
+	if not add_actor(world, asset_name):
+		return false
+	actor.graph = saved_graph
+	actor.transform = saved_xf
+	var available: Array = imported_clips.keys() if not imported_clips.is_empty() else manifest.get("clips", {}).keys()
+	var active_set_name: String = str(saved_graph.get("active_anim_set", ""))
+	var set_map: Dictionary = saved_graph.get("animation_sets", {}).get(active_set_name, {})
+	if set_map.is_empty() and saved_graph.get("animation_sets", {}).has(asset_name):
+		set_map = saved_graph.animation_sets[asset_name]
+		saved_graph.active_anim_set = asset_name
+	for slot in saved_graph.get("nodes", {}):
+		var chosen := ""
+		if set_map.has(slot) and str(set_map[slot]) in available:
+			chosen = str(set_map[slot])
+		elif saved_bindings.has(slot) and str(saved_bindings[slot]) in available:
+			chosen = str(saved_bindings[slot])
+		elif str(slot) in available:
+			chosen = str(slot)
+		else:
+			var sl_low := str(slot).to_lower()
+			for av in available:
+				if sl_low in str(av).to_lower() or str(av).to_lower() in sl_low:
+					chosen = str(av)
+					break
+		if chosen == "" and not available.is_empty():
+			chosen = str(available[0])
+		if chosen != "":
+			bind_motion(str(slot), chosen)
+	if was_running:
+		actor.start()
+	else:
+		var start_slot: String = str(saved_graph.get("start", ""))
+		var player: AnimationPlayer = actor.get_node_or_null("AnimationPlayer")
+		if player and start_slot != "" and player.has_animation(start_slot):
+			player.play(start_slot)
+			player.seek(0.0, true)
+			player.pause()
 	return true
 
 func add_camera(world: Node3D):
@@ -459,9 +526,8 @@ func add_camera(world: Node3D):
 	camera.name = "FollowCamera"
 	camera.fov = 45
 	camera.near = 0.05
-	camera.position = Vector3(0,1.9,4.25)
 	world.add_child(camera)
-	camera.look_at(Vector3(0,1.16,0))
+	camera.look_at_from_position(Vector3(0,1.9,4.25), Vector3(0,1.16,0))
 	camera.current = true
 
 func pack(world: Node3D) -> PackedScene:
@@ -472,3 +538,143 @@ func pack(world: Node3D) -> PackedScene:
 		error = "맵을 장면으로 변환할 수 없습니다."
 		return null
 	return scene
+
+# Loads Cooked Godot binary resources (.character.res / .st.res / .ragdoll.res / model.scn / *.anim.res)
+# Zero GLTFDocument parsing and zero JSON parsing at runtime.
+func load_cooked_character(world: Node3D, char_res_path: String) -> bool:
+	var ch_res = ResourceLoader.load(char_res_path)
+	if ch_res == null or not ("character_id" in ch_res):
+		error = "Cooked character resource load failed: " + char_res_path
+		return false
+	var st_res = ResourceLoader.load(str(ch_res.st_data_path))
+	if st_res == null or not ("graph_payload" in st_res):
+		error = "Cooked ST resource load failed: " + str(ch_res.st_data_path)
+		return false
+	var model_ps := ResourceLoader.load(str(ch_res.model_scene_path)) as PackedScene
+	if model_ps == null:
+		error = "Cooked model scene load failed: " + str(ch_res.model_scene_path)
+		return false
+	var model := model_ps.instantiate()
+	var skels := model.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		model.free()
+		error = "Cooked model scene missing Skeleton3D"
+		return false
+
+	var character := Controller.new()
+	if str(ch_res.ragdoll_data_path) != "":
+		var rag_res = ResourceLoader.load(str(ch_res.ragdoll_data_path))
+		if rag_res == null or not ("profile_v1" in rag_res):
+			character.free()
+			model.free()
+			error = "Cooked ragdoll resource load failed"
+			return false
+		error = character.physical.load_profile_dict(rag_res.profile_v1)
+		if error != "":
+			character.free()
+			model.free()
+			return false
+		character.physics_asset = str(ch_res.ragdoll_data_path)
+	character.name = "Character"
+	character.controlled = true
+	character.pelvis_compensation = 0.0
+	world.add_child(character)
+	model.name = "Model"
+	character.add_child(model)
+	skeleton_path = character.get_path_to(skels[0])
+
+	var capsule := CollisionShape3D.new()
+	capsule.shape = CapsuleShape3D.new()
+	capsule.shape.height = 1.92
+	capsule.shape.radius = 0.32
+	capsule.position.y = 0.96
+	character.add_child(capsule)
+	var player := AnimationPlayer.new()
+	player.name = "AnimationPlayer"
+	character.add_child(player)
+	player.add_animation_library("", AnimationLibrary.new())
+
+	actor = character
+	folder = ROOT.path_join(str(ch_res.asset_name))
+	bindings.clear()
+	imported_clips.clear()
+	manifest = {"clips": {}}
+	for bname in ch_res.clip_bundle_paths:
+		var lib_res := ResourceLoader.load(str(ch_res.clip_bundle_paths[bname])) as AnimationLibrary
+		if lib_res == null:
+			continue
+		for cname in lib_res.get_animation_list():
+			var cstr := str(cname)
+			imported_clips[cstr] = lib_res.get_animation(cname)
+			manifest.clips[cstr] = {}
+	if "clip_pool" in actor:
+		actor.clip_pool = imported_clips
+	actor.graph = st_res.graph_payload.duplicate(true)
+	for slot in ch_res.clip_bindings:
+		var clip_name := str(ch_res.clip_bindings[slot])
+		if actor.graph.nodes.has(str(slot)) and imported_clips.has(clip_name):
+			bind_motion(str(slot), clip_name)
+	if float(ch_res.run_speed_override) > 0.0:
+		actor.run_speed = float(ch_res.run_speed_override)
+	return true
+
+# Loads Authoring MotionFlow v6 text SSOT (*.character.json + *.st.json + *.layout.json + *.ragdoll.json).
+func load_v6_character(world: Node3D, char_json_path: String) -> Dictionary:
+	const Codec = preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
+	var cb := FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(char_json_path))
+	var cr := Codec.validate_raw_bytes(cb)
+	if not cr.ok:
+		error = str(cr.error)
+		return {"ok": false, "error": error}
+	var char_doc: Dictionary = cr.data
+	var base_content := char_json_path.get_base_dir().get_base_dir()
+	var st_file := base_content.path_join("StateMachines/%s.st.json" % char_json_path.get_file().trim_suffix(".character.json"))
+	var lay_file := base_content.path_join("Layouts/%s.layout.json" % char_json_path.get_file().trim_suffix(".character.json"))
+	var sr := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(st_file)))
+	if not sr.ok:
+		error = str(sr.error)
+		return {"ok": false, "error": error}
+	var st_doc: Dictionary = sr.data
+	var lay_doc := {}
+	if FileAccess.file_exists(ProjectSettings.globalize_path(lay_file)):
+		var lr := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(lay_file)))
+		if lr.ok:
+			lay_doc = lr.data
+	var asset_name := str(char_doc.get("asset", ""))
+	if not add_actor(world, asset_name):
+		return {"ok": false, "error": error}
+	if char_doc.get("ragdoll", null) != null and str(char_doc.ragdoll) != "":
+		var rfile := base_content.path_join("Ragdolls/%s.ragdoll.json" % asset_name)
+		if FileAccess.file_exists(ProjectSettings.globalize_path(rfile)):
+			var rr := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(rfile)))
+			if rr.ok:
+				var perr: String = actor.physical.load_profile_dict(rr.data)
+				if perr == "":
+					actor.physics_asset = rfile
+	actor.graph = Codec.v6_st_and_layout_to_graph(st_doc, lay_doc, char_doc)
+	var cbinds: Dictionary = char_doc.get("bindings", {})
+	for slot in cbinds:
+		if actor.graph.nodes.has(str(slot)):
+			bind_motion(str(slot), str(cbinds[slot]))
+	if float(char_doc.get("runSpeed", -1.0)) > 0.0:
+		actor.run_speed = float(char_doc.runSpeed)
+	# Optional typed modifier stack (UE graph.modifiers.json v6): Content/Modifiers/<stem>.modifiers.json
+	var mod_file := base_content.path_join("Modifiers/%s.modifiers.json" % char_json_path.get_file().trim_suffix(".character.json"))
+	var mod_result := {}
+	if FileAccess.file_exists(ProjectSettings.globalize_path(mod_file)) and actor.has_method("load_modifier_document"):
+		var mr := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(mod_file)))
+		mod_result = actor.load_modifier_document(mr.data) if mr.ok else {"ok": false, "error": str(mr.error)}
+		if not bool(mod_result.get("ok", false)):
+			push_warning("%s: %s" % [mod_file, str(mod_result.get("error", ""))])
+	return {
+		"modifiers_path": mod_file if not mod_result.is_empty() else "",
+		"modifiers_error": "" if bool(mod_result.get("ok", true)) else str(mod_result.get("error", "")),
+		"ok": true,
+		"char_path": char_json_path,
+		"st_path": st_file,
+		"layout_path": lay_file,
+		"char_doc": char_doc,
+		"st_doc": st_doc,
+		"layout_doc": lay_doc,
+		"st_sha256": Codec.compute_sha256_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(st_file))),
+	}

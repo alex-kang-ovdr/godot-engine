@@ -1,0 +1,28 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_06_vaulting",
+  "kind": "Layout",
+  "nodes": {
+    "IntoVault": {
+      "x": 300,
+      "y": 160
+    },
+    "OutOfVault": {
+      "x": 760,
+      "y": 160
+    },
+    "Undocked": {
+      "x": 80,
+      "y": 160
+    },
+    "VaultFast": {
+      "x": 520,
+      "y": 230
+    },
+    "VaultSlow": {
+      "x": 520,
+      "y": 80
+    }
+  },
+  "version": 1
+}

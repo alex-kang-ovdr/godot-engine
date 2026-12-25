@@ -1,0 +1,38 @@
+{
+  "ok": true,
+  "profile": "godot.motionflow/1",
+  "engine": "Godot 4.8",
+  "format": "MotionGraph",
+  "version": 1,
+  "kinds": [
+    "ST",
+    "Behavior",
+    "Character",
+    "Ragdoll",
+    "Layout",
+    "Clips"
+  ],
+  "units": {
+    "length": "m",
+    "angle": "radian",
+    "time": "second"
+  },
+  "coordinates": {
+    "handedness": "right",
+    "forward": "-Z",
+    "up": "+Y"
+  },
+  "evaluation": {
+    "fps": 60
+  },
+  "default_rate_hz": 60,
+  "supports_wildcard_transitions": true,
+  "supports_bt": false,
+  "supports_gdscript_hooks": true,
+  "supports_lua_hooks": false,
+  "supports_force_steal_cli": true,
+  "supports_force_steal_mcp": false,
+  "supports_v3_sync": true,
+  "number_canonicalization": "4-decimal-rounded",
+  "loss_policy": "reject_unless_confirmed"
+}

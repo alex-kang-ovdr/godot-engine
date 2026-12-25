@@ -41,10 +41,11 @@ func sample():
 	if not recording or not is_instance_valid(actor) or not actor.running or actor.paused or actor.tick==0: return
 	if frames and frames[-1].tick==actor.tick: return
 	var pose := PackedFloat32Array()
-	if actor.modifier and actor.modifier.active and actor.modifier.pose.size()==rig.get_bone_count()*7:
+	var in_ragdoll: bool = ("physical" in actor and actor.physical != null and not actor.physical.bodies.is_empty())
+	if not in_ragdoll and actor.modifier and actor.modifier.active and actor.modifier.pose.size()==rig.get_bone_count()*7:
 		pose = actor.modifier.pose
 	for i in (0 if pose.size() else rig.get_bone_count()):
-		var q := rig.get_bone_pose_rotation(i)
+		var q := rig.get_bone_pose_rotation(i).normalized()
 		var p := rig.get_bone_pose_position(i)
 		pose.append_array([p.x,p.y,p.z,q.x,q.y,q.z,q.w])
 	var frame := {"tick":actor.tick,"position":vec(actor.position),"yaw":actor.rotation.y,"state":actor.state,
@@ -52,6 +53,9 @@ func sample():
 	var node_def: Dictionary = actor.graph.nodes.get(actor.state, {})
 	frame.clip = str(header.get("bindings", {}).get(actor.state, actor.state))
 	frame.state_time = actor.state_time
+	frame.ragdoll = in_ragdoll
+	if node_def.has("script") and not node_def.script.is_empty():
+		frame.script_hook = ", ".join(node_def.script.values())
 	if node_def.has("blend"):
 		frame.blend_mode = str(node_def.blend.get("mode", ""))
 	if node_def.has("layer"):

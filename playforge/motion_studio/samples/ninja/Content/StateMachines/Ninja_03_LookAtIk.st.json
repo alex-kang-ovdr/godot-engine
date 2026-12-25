@@ -1,0 +1,89 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_03_lookatik",
+  "initial": "Scan",
+  "inputs": {
+    "LookAtOn": "bool",
+    "LookAtTargetX": "float",
+    "LookAtTargetY": "float",
+    "LookAtTargetZ": "float"
+  },
+  "kind": "ST",
+  "name": "Ninja_03_LookAtIk",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Scan": {
+      "mode": "motion",
+      "name": "Scan",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "ToIdle",
+    "ToScan"
+  ],
+  "transitions": {
+    "ToIdle": {
+      "blendMs": 300,
+      "from": "Scan",
+      "key": "L",
+      "priority": 15,
+      "to": "Idle",
+      "when": "event"
+    },
+    "ToScan": {
+      "blendMs": 300,
+      "from": "Idle",
+      "key": "L",
+      "priority": 15,
+      "to": "Scan",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "LookAtOn": {
+      "name": "LookAtOn",
+      "value": true
+    },
+    "LookAtTargetX": {
+      "max": 3,
+      "min": -3,
+      "name": "LookAtTargetX",
+      "type": "float",
+      "value": 0.8
+    },
+    "LookAtTargetY": {
+      "max": 3,
+      "min": 0,
+      "name": "LookAtTargetY",
+      "type": "float",
+      "value": 1.5
+    },
+    "LookAtTargetZ": {
+      "max": 5,
+      "min": -5,
+      "name": "LookAtTargetZ",
+      "type": "float",
+      "value": -2.5
+    }
+  },
+  "version": 1
+}

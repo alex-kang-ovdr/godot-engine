@@ -1,0 +1,110 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ninja_getup",
+  "initial": "Idle",
+  "inputs": {
+    "RagdollActive": "bool",
+    "isTouchingGround": "bool"
+  },
+  "kind": "ST",
+  "name": "Ninja_Getup",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/ninja_behavior.gd"
+  },
+  "states": {
+    "GetupMatch": {
+      "generator": {
+        "clips": [
+          "GetupFront",
+          "GetupBack"
+        ],
+        "kind": "pose_matching",
+        "params": {
+          "auto_select": true
+        }
+      },
+      "mode": "recover",
+      "name": "GetupMatch",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "recover",
+        "speed": 0
+      }
+    },
+    "Idle": {
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Knockdown": {
+      "mode": "ragdoll",
+      "name": "Knockdown",
+      "physics": {
+        "ccd": true,
+        "damping": 0.6,
+        "drive": 0,
+        "friction": 0.7,
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "ragdoll",
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "Fall",
+    "CollapseX",
+    "Getup",
+    "Recovered"
+  ],
+  "transitions": {
+    "CollapseX": {
+      "blendMs": 200,
+      "from": "Idle",
+      "priority": 24,
+      "to": "Knockdown",
+      "when": "sensor:collapse"
+    },
+    "Fall": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "Z",
+      "priority": 25,
+      "to": "Knockdown",
+      "when": "event"
+    },
+    "Getup": {
+      "blendMs": 250,
+      "from": "Knockdown",
+      "key": "G",
+      "priority": 25,
+      "to": "GetupMatch",
+      "when": "event"
+    },
+    "Recovered": {
+      "blendMs": 250,
+      "from": "GetupMatch",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    }
+  },
+  "variables": {
+    "RagdollActive": {
+      "name": "RagdollActive",
+      "value": false
+    },
+    "isTouchingGround": {
+      "name": "isTouchingGround",
+      "value": true
+    }
+  },
+  "version": 1
+}

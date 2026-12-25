@@ -1,0 +1,86 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_11_transitiontest",
+  "initial": "Frozen",
+  "inputs": {},
+  "kind": "ST",
+  "name": "Hero_11_TransitionTest",
+  "states": {
+    "Frozen": {
+      "group": "Transitions",
+      "name": "Frozen (Start)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "StateA": {
+      "group": "Transitions",
+      "name": "State A (Walk/Run)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "StateB": {
+      "group": "Transitions",
+      "name": "State B (Sprint)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    }
+  },
+  "transitionOrder": [
+    "StartA",
+    "AtoB_Sync",
+    "BtoA_Abut",
+    "ResetSelfA"
+  ],
+  "transitions": {
+    "AtoB_Sync": {
+      "blendMs": 350,
+      "eventName": "SwapStatesSync",
+      "from": "StateA",
+      "priority": 45,
+      "to": "StateB",
+      "triggerEnterMs": 100,
+      "triggerExitMs": 2000,
+      "uninterruptible": true,
+      "when": "event"
+    },
+    "BtoA_Abut": {
+      "abutEnd": true,
+      "blendMs": 200,
+      "eventName": "SwapStates",
+      "from": "StateB",
+      "priority": 45,
+      "to": "StateA",
+      "when": "event"
+    },
+    "ResetSelfA": {
+      "allowSelf": true,
+      "blendMs": 150,
+      "eventName": "TriggerStart",
+      "from": "StateA",
+      "priority": 50,
+      "selfMode": "reset",
+      "to": "StateA",
+      "when": "event"
+    },
+    "StartA": {
+      "blendMs": 250,
+      "delayStateChange": true,
+      "eventName": "SwapStates",
+      "from": "Frozen",
+      "priority": 40,
+      "to": "StateA",
+      "when": "event"
+    }
+  },
+  "variables": {},
+  "version": 1
+}

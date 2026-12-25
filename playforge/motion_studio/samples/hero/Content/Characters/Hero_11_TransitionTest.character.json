@@ -1,0 +1,22 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "Frozen": "Idle",
+    "StateA": "Walk",
+    "StateB": "RunSprint"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "RunSprint": "RunSprint",
+    "Walk": "Walk"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_11_transitiontest",
+  "kind": "Character",
+  "name": "Hero_11_TransitionTest",
+  "ragdoll": null,
+  "skeleton": "sk_hero",
+  "st": "st_hero_11_transitiontest",
+  "version": 1
+}

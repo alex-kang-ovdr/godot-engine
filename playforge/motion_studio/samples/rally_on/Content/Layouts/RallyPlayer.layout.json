@@ -1,0 +1,68 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_rallyplayer",
+  "kind": "Layout",
+  "nodes": {
+    "Back": {
+      "x": 736,
+      "y": 336
+    },
+    "BackSlice": {
+      "x": 262,
+      "y": 336
+    },
+    "Backhand": {
+      "x": 25,
+      "y": 182
+    },
+    "Forehand": {
+      "x": 736,
+      "y": 28
+    },
+    "Forward": {
+      "x": 499,
+      "y": 336
+    },
+    "Left": {
+      "x": 262,
+      "y": 28
+    },
+    "Ready": {
+      "x": 25,
+      "y": 28
+    },
+    "ReturnLeft": {
+      "x": 262,
+      "y": 490
+    },
+    "ReturnRight": {
+      "x": 499,
+      "y": 490
+    },
+    "Right": {
+      "x": 499,
+      "y": 28
+    },
+    "Serve": {
+      "x": 262,
+      "y": 182
+    },
+    "Slice": {
+      "x": 25,
+      "y": 336
+    },
+    "Smash": {
+      "x": 25,
+      "y": 490
+    },
+    "Split": {
+      "x": 736,
+      "y": 182
+    },
+    "Wait": {
+      "x": 499,
+      "y": 182
+    }
+  },
+  "version": 1
+}

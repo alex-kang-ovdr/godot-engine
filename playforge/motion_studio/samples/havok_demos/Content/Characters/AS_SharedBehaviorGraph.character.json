@@ -1,0 +1,54 @@
+{
+  "activeAnimSet": "HeroSet",
+  "animationSets": {
+    "HeroSet": {
+      "Idle": "Idle",
+      "Jump": "RunJump",
+      "Run": "Run",
+      "Walk": "Walk"
+    },
+    "Retarget_Boy": {
+      "Idle": "WalkSlow",
+      "Jump": "RunJump",
+      "Run": "CapeWalk",
+      "Walk": "Walk"
+    },
+    "Retarget_Female_Ponytail": {
+      "Idle": "WalkSlow",
+      "Jump": "Dive",
+      "Run": "Walk",
+      "Walk": "WalkBack"
+    }
+  },
+  "asset": "Hero",
+  "bindings": {
+    "Idle": "Idle",
+    "Jump": "RunJump",
+    "Run": "Run",
+    "Walk": "Walk"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "Run": "Run",
+    "RunJump": "RunJump",
+    "Walk": "Walk"
+  },
+  "format": "MotionGraph",
+  "id": "char_as_sharedbehaviorgraph",
+  "kind": "Character",
+  "name": "AS_SharedBehaviorGraph",
+  "ragdoll": null,
+  "rig": {
+    "height": 0.05,
+    "left": "LeftLegFoot",
+    "op": "rig",
+    "right": "RightLegFoot",
+    "torso": "Ribcage",
+    "weight": 0.85
+  },
+  "script": "res://scripts/retargeting_behavior.gd",
+  "skeleton": "sk_hero",
+  "st": "st_as_sharedbehaviorgraph",
+  "version": 1
+}

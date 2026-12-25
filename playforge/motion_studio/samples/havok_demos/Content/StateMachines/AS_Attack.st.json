@@ -1,0 +1,137 @@
+{
+  "format": "MotionGraph",
+  "id": "st_as_attack",
+  "initial": "Idle",
+  "inputs": {
+    "WeaponSet": "int"
+  },
+  "kind": "ST",
+  "name": "AS_Attack",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/animated_attachments_behavior.gd"
+  },
+  "states": {
+    "Attack": {
+      "mode": "once",
+      "name": "Attack",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "once",
+        "speed": 0
+      }
+    },
+    "Idle": {
+      "mode": "motion",
+      "name": "Idle",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 0
+      }
+    },
+    "Move": {
+      "mode": "motion",
+      "name": "Move",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 2.2
+      }
+    },
+    "MoveFast": {
+      "mode": "motion",
+      "name": "MoveFast",
+      "physics": {
+        "gravity": 9.8,
+        "launch": 0,
+        "mode": "motion",
+        "speed": 3.6
+      }
+    }
+  },
+  "transitionOrder": [
+    "Fly",
+    "FlyWalk",
+    "Stop",
+    "Strike",
+    "AttackDone",
+    "Dash",
+    "DashStop",
+    "DashIdle"
+  ],
+  "transitions": {
+    "AttackDone": {
+      "blendMs": 500,
+      "from": "Attack",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "Dash": {
+      "blendMs": 300,
+      "from": "Move",
+      "key": "V",
+      "priority": 20,
+      "to": "MoveFast",
+      "when": "event"
+    },
+    "DashIdle": {
+      "blendMs": 500,
+      "from": "MoveFast",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "DashStop": {
+      "blendMs": 300,
+      "from": "MoveFast",
+      "key": "V",
+      "priority": 20,
+      "to": "Move",
+      "when": "event"
+    },
+    "Fly": {
+      "blendMs": 500,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Move",
+      "when": "running"
+    },
+    "FlyWalk": {
+      "blendMs": 500,
+      "from": "Idle",
+      "priority": 10,
+      "to": "Move",
+      "when": "walking"
+    },
+    "Stop": {
+      "blendMs": 500,
+      "from": "Move",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "Strike": {
+      "blendMs": 200,
+      "from": "Idle",
+      "key": "F",
+      "priority": 25,
+      "to": "Attack",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "WeaponSet": {
+      "max": 1,
+      "min": 0,
+      "name": "WeaponSet",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

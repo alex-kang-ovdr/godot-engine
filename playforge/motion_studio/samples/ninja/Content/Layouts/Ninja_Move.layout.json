@@ -1,0 +1,28 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_ninja_move",
+  "kind": "Layout",
+  "nodes": {
+    "Idle": {
+      "x": -200,
+      "y": 0
+    },
+    "StrafeL": {
+      "x": 260,
+      "y": -100
+    },
+    "StrafeR": {
+      "x": 260,
+      "y": 100
+    },
+    "WalkBack": {
+      "x": 40,
+      "y": 100
+    },
+    "WalkFwd": {
+      "x": 40,
+      "y": -100
+    }
+  },
+  "version": 1
+}

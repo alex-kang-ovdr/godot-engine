@@ -1,0 +1,127 @@
+{
+  "format": "MotionGraph",
+  "id": "st_ab_3rdpersonactionadventuretestbfr",
+  "initial": "Idle",
+  "inputs": {
+    "BundleIndex": "int"
+  },
+  "kind": "ST",
+  "name": "AB_3rdPersonActionAdventureTestBFR",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "Idle": {
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "Run": {
+      "name": "Run",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 4.4
+      }
+    },
+    "Sprint": {
+      "name": "Sprint",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 5.8
+      }
+    },
+    "Walk": {
+      "name": "Walk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.8
+      }
+    }
+  },
+  "transitionOrder": [
+    "ToWalk",
+    "ToRunDirect",
+    "WalkToRun",
+    "RunToWalk",
+    "WalkStop",
+    "RunToIdle",
+    "ToSprint",
+    "SprintEnd"
+  ],
+  "transitions": {
+    "RunToIdle": {
+      "blendMs": 200,
+      "from": "Run",
+      "priority": 15,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "RunToWalk": {
+      "blendMs": 170,
+      "from": "Run",
+      "priority": 12,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "SprintEnd": {
+      "blendMs": 200,
+      "from": "Sprint",
+      "priority": 15,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "ToRunDirect": {
+      "blendMs": 170,
+      "from": "Idle",
+      "priority": 14,
+      "to": "Run",
+      "when": "running"
+    },
+    "ToSprint": {
+      "blendMs": 150,
+      "from": "Run",
+      "key": "F",
+      "priority": 20,
+      "to": "Sprint",
+      "when": "event"
+    },
+    "ToWalk": {
+      "blendMs": 170,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Walk",
+      "when": "walking"
+    },
+    "WalkStop": {
+      "blendMs": 200,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "WalkToRun": {
+      "blendMs": 170,
+      "from": "Walk",
+      "priority": 12,
+      "to": "Run",
+      "when": "running"
+    }
+  },
+  "variables": {
+    "BundleIndex": {
+      "max": 2,
+      "min": 0,
+      "name": "BundleIndex",
+      "type": "int",
+      "value": 0
+    }
+  },
+  "version": 1
+}

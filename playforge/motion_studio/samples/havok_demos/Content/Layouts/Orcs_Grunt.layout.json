@@ -1,0 +1,24 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_orcs_grunt",
+  "kind": "Layout",
+  "nodes": {
+    "GetupMatch": {
+      "x": 240,
+      "y": 110
+    },
+    "HitBack": {
+      "x": 0,
+      "y": 110
+    },
+    "Idle": {
+      "x": -240,
+      "y": 0
+    },
+    "Jog": {
+      "x": 0,
+      "y": -110
+    }
+  },
+  "version": 1
+}

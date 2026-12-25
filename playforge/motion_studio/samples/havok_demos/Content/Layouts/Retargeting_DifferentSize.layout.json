@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_retargeting_differentsize",
+  "kind": "Layout",
+  "nodes": {
+    "RunJump": {
+      "x": 80,
+      "y": 90
+    },
+    "Walk": {
+      "x": -160,
+      "y": 0
+    },
+    "WalkSlow": {
+      "x": 80,
+      "y": -90
+    }
+  },
+  "version": 1
+}

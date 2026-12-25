@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_hero_11_transitiontest",
+  "kind": "Layout",
+  "nodes": {
+    "Frozen": {
+      "x": 80,
+      "y": 160
+    },
+    "StateA": {
+      "x": 340,
+      "y": 80
+    },
+    "StateB": {
+      "x": 340,
+      "y": 240
+    }
+  },
+  "version": 1
+}

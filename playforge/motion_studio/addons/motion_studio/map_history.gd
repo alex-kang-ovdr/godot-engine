@@ -2,7 +2,8 @@
 extends RefCounted
 
 const DIR := "res://Maps/History/"
-const KEYS = preload("res://runtime/motion_graph.gd").KEYS
+const WEB_DIR := "user://Maps/History/"
+const KEYS = preload("res://addons/motion_studio/runtime/motion_graph.gd").KEYS
 const TITLES := {
 	"rig":"물리 리그 가져오기",
 	"section":"장면 추가",
@@ -10,10 +11,19 @@ const TITLES := {
 	"floor":"바닥 추가","lighting":"조명 추가","character":"캐릭터 배치","bind":"모션 연결",
 	"camera":"카메라 추가","speed":"속도 적용","save":"맵 저장","play":"플레이",
 	"input":"키 입력","orbit":"시점 회전","zoom":"거리 조절","stop":"편집 복귀"}
-const LIMIT := 512
+const LIMIT := 1024
+const MAX_HISTORY_BYTES := 1048576
+const RUNTIME_ONLY_OPS := ["play", "input", "orbit", "zoom", "stop", "event"]
+const RUNTIME_GRAPH_OPS := ["set_flag", "set_var", "impulse"]
+
 var steps: Array = []
 var position := 0
 var dirty := false
+var doc_revision := 0
+var saved_doc_revision := 0
+var saved_cursor := 0
+var base_sha256 := ""
+var last_saved_at_ms := 0
 var file_name := ""
 var style := {
 	"label":"MotionStudio","color":"65ffcf","seconds":1.6,
@@ -34,9 +44,9 @@ static func valid(id: String,args: Dictionary) -> bool:
 		"rig": return args.size()==1 and args.get("sha256") is String and args.sha256.length()==64 and args.sha256.is_valid_hex_number(false)
 		"section": return args.size()==1 and args.get("id") is String and args.id.length()<=200 and args.id.count("/")==1 and args.id.split("/")[0].is_valid_filename() and args.id.split("/")[1].is_valid_filename()
 		"character": return args.size()==1 and args.get("asset") is String and args.asset.is_valid_filename() and args.asset.length()<=100
-		"graph": return preload("res://runtime/motion_graph.gd").valid_edit(args)
-		"event": return args.size()==1 and preload("res://runtime/motion_graph.gd").valid_id(args.get("id"))
-		"bind": return args.size()==2 and preload("res://runtime/motion_graph.gd").valid_id(args.get("slot")) and args.get("clip") is String and args.clip.is_valid_filename() and args.clip.length()<=100
+		"graph": return preload("res://addons/motion_studio/runtime/motion_graph.gd").valid_edit(args)
+		"event": return args.size()==1 and preload("res://addons/motion_studio/runtime/motion_graph.gd").valid_id(args.get("id"))
+		"bind": return args.size()==2 and preload("res://addons/motion_studio/runtime/motion_graph.gd").valid_id(args.get("slot")) and args.get("clip") is String and args.clip.is_valid_filename() and args.clip.length()<=100
 		"speed": return args.size()==1 and number(args.get("value"),0.1,30)
 		"input": return args.size()==2 and args.get("key") in KEYS and args.get("down") is bool
 		"orbit": return args.size()==2 and number(args.get("x"),-10000,10000) and number(args.get("y"),-10000,10000)
@@ -45,6 +55,13 @@ static func valid(id: String,args: Dictionary) -> bool:
 
 static func number(value,low,high) -> bool:
 	return (value is float or value is int) and is_finite(value) and value>=low and value<=high
+
+static func is_doc_edit_op(id: String, args: Dictionary = {}) -> bool:
+	if id in RUNTIME_ONLY_OPS:
+		return false
+	if id == "graph" and str(args.get("op", "")) in RUNTIME_GRAPH_OPS:
+		return false
+	return true
 
 func append(id: String, args: Dictionary, source: String, delay: float):
 	steps.resize(position)
@@ -55,7 +72,9 @@ func append(id: String, args: Dictionary, source: String, delay: float):
 	if id=="graph" and args.op in ["controls","bones"]:
 		if not style.has("comments"): style.comments = {}
 		style.comments[str(position)] = "물리 리그의 각 본을 캐릭터의 본에 연결합니다." if args.op=="bones" else "캐릭터에 사용할 입력과 동작 설정을 적용합니다."
-	dirty = true
+	if is_doc_edit_op(id, args):
+		doc_revision += 1
+		dirty = true
 
 func configure(values: Dictionary) -> String:
 	var next := style.duplicate(true)
@@ -90,17 +109,26 @@ func configure(values: Dictionary) -> String:
 func document() -> Dictionary:
 	return {"version":3,"steps":steps,"cursor":position,"theme":style}
 
+static func writable_dir() -> String:
+	return WEB_DIR if (OS.has_feature("web") and not Engine.is_editor_hint()) else DIR
+
+static func resolve_read_path(name: String) -> String:
+	if FileAccess.file_exists(WEB_DIR + name):
+		return WEB_DIR + name
+	return DIR + name
+
 func save() -> String:
-	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))!=OK: return "이력 폴더를 만들 수 없습니다."
+	var target_dir := writable_dir()
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(target_dir))!=OK: return "이력 폴더를 만들 수 없습니다."
 	var name := "Map_%s" % Time.get_datetime_string_from_system().replace(":","-")
-	var path := DIR+name+".json"
+	var path := target_dir+name+".json"
 	var n := 1
 	while FileAccess.file_exists(path):
-		path = DIR+name+"_%d.json"%n
+		path = target_dir+name+"_%d.json"%n
 		n+=1
 	var encoded := JSON.stringify(document(),"  ",false,true)
-	if encoded.to_utf8_buffer().size()>524288:
-		return "이력이 512 KiB를 넘습니다. 설명 길이를 줄이세요."
+	if encoded.to_utf8_buffer().size()>MAX_HISTORY_BYTES:
+		return "이력이 1 MiB를 넘습니다. 설명 길이를 줄이세요."
 	var out := FileAccess.open(path+".tmp",FileAccess.WRITE)
 	if out==null: return "작업 이력을 쓸 수 없습니다."
 	out.store_string(encoded)
@@ -113,10 +141,37 @@ func save() -> String:
 	dirty = false
 	return ""
 
+func save_atomic(doc_sync, target_file: String = "", owner_id: String = "", fencing_token: int = -1, client_save_id: String = "") -> Dictionary:
+	var target_dir := writable_dir()
+	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(target_dir)) != OK:
+		return {"ok": false, "error_code": "IO_ERROR", "message": "이력 폴더를 만들 수 없습니다."}
+	var name := target_file.get_file() if target_file != "" else file_name
+	if name == "":
+		name = "Map_%s.json" % Time.get_datetime_string_from_system().replace(":", "-")
+		var n := 1
+		while FileAccess.file_exists(target_dir + name):
+			name = "Map_%s_%d.json" % [Time.get_datetime_string_from_system().replace(":", "-"), n]
+			n += 1
+	var path := target_dir + name
+	var encoded := JSON.stringify(document(), "  ", false, true)
+	if encoded.to_utf8_buffer().size() > MAX_HISTORY_BYTES:
+		return {"ok": false, "error_code": "SIZE_LIMIT", "message": "이력이 1 MiB를 넘습니다. 설명 길이를 줄이세요."}
+	var res: Dictionary = doc_sync.atomic_save(path, encoded, base_sha256, client_save_id, fencing_token, owner_id)
+	if not bool(res.get("ok", false)):
+		return res
+	file_name = name
+	base_sha256 = str(res.get("sha256", ""))
+	saved_cursor = position
+	saved_doc_revision = doc_revision
+	last_saved_at_ms = int(res.get("saved_at_ms", 0))
+	dirty = false
+	return res
+
 func read_file(name: String) -> String:
 	if not name.is_valid_filename() or name.get_file()!=name or not name.ends_with(".json"): return "이력 파일명을 확인하세요."
-	var file := FileAccess.open(DIR+name,FileAccess.READ)
-	if file==null or file.get_length()>524288: return "이력 파일을 읽을 수 없습니다."
+	var rpath := resolve_read_path(name)
+	var file := FileAccess.open(rpath,FileAccess.READ)
+	if file==null or file.get_length()>MAX_HISTORY_BYTES: return "이력 파일을 읽을 수 없습니다."
 	var parser := JSON.new()
 	if parser.parse(file.get_as_text())!=OK: return "손상된 이력입니다. 이전 저장본을 선택하세요."
 	var data = parser.data
@@ -134,5 +189,8 @@ func read_file(name: String) -> String:
 	steps = data.steps
 	position = int(pos)
 	file_name = name
+	saved_cursor = position
+	base_sha256 = preload("document_sync.gd").compute_file_sha256(resolve_read_path(name))
+	saved_doc_revision = doc_revision
 	dirty = false
 	return ""

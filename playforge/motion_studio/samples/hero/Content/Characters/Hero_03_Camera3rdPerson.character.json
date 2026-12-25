@@ -1,0 +1,31 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "Idle": "Idle",
+    "IdleToRun": "IdleToRun",
+    "Run": "Run"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "IdleToRun": "IdleToRun",
+    "Run": "Run"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_03_camera3rdperson",
+  "kind": "Character",
+  "name": "Hero_03_Camera3rdPerson",
+  "ragdoll": null,
+  "rig": {
+    "height": 0.05,
+    "left": "LeftLegFoot",
+    "op": "rig",
+    "right": "RightLegFoot",
+    "torso": "Ribcage",
+    "weight": 0.85
+  },
+  "script": "res://scripts/hero_tutorial_camera.gd",
+  "skeleton": "sk_hero",
+  "st": "st_hero_03_camera3rdperson",
+  "version": 1
+}

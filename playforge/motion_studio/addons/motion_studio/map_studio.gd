@@ -9,6 +9,10 @@ const HatViewportCamera = preload("hat_viewport_camera.gd")
 const HatTimelinePanel = preload("hat_timeline_panel.gd")
 const HatInspectorDocks = preload("hat_inspector_docks.gd")
 const HatLiveLinkClient = preload("hat_live_link_client.gd")
+const RuntimeLinkMatcher = preload("res://addons/motion_studio/runtime/runtime_link_matcher.gd")
+const PieLiveLink = preload("res://addons/motion_studio/runtime/pie_live_link.gd")
+const ExtRegistry = preload("res://addons/motion_studio/runtime/motion_extension_registry.gd")
+const DocSyncClass = preload("document_sync.gd")
 
 var history := History.new()
 var mcp := preload("map_mcp.gd").new()
@@ -61,6 +65,26 @@ var hat_camera := HatViewportCamera.new()
 var hat_timeline: HatTimelinePanel
 var hat_docks := HatInspectorDocks.new()
 var live_client := HatLiveLinkClient.new()
+var doc_sync := DocSyncClass.new()
+var studio_id: String = ""
+var studio_label: String = "Studio Desktop"
+var lease_fencing_token: int = 0
+var lease_role: String = "UNLOCKED"
+var allow_remote_save: bool = true
+var remote_save_token: String = ""
+var _lock_poll_accum: float = 0.0
+var _pending_unlock_request: Dictionary = {}
+var _pending_unlock_request_id: String = ""
+var _banner_mode: String = ""
+var lock_badge: Button
+var idle_timeout_picker: OptionButton
+var btn_extend_lock: Button
+var btn_request_unlock: Button
+var btn_force_steal: Button
+var collab_banner: HBoxContainer
+var collab_banner_label: Label
+var btn_banner_primary: Button
+var btn_banner_secondary: Button
 var _local_snapshot := {}
 var _pie_discovery_accum: float = 0.0
 var _auto_attach_accum: float = 0.0
@@ -90,6 +114,45 @@ var cam_mode_picker: OptionButton
 var overlay_buttons := {}
 var connect_pill: Button
 var _view_menu_popup: PopupMenu
+var lock_menu_btn: MenuButton
+var _lock_menu_popup: PopupMenu
+var _idle_sub_popup: PopupMenu
+var _network_menu_popup: PopupMenu
+var pie_menu_btn: MenuButton
+var _pie_menu_popup: PopupMenu
+var quick_action_bar: HFlowContainer
+var history_row: HBoxContainer
+var scene_setup_toggle: Button
+var scene_setup_box: VBoxContainer
+var display_menu_btn: MenuButton
+var _display_menu_popup: PopupMenu
+var _prefs_dialog: AcceptDialog
+var preset_picker: OptionButton
+var preset_search: LineEdit
+var preset_tree: Tree
+var rig_swap_picker: OptionButton
+var anim_set_picker: OptionButton
+var _last_viewers_sig: String = ""
+var control_palette_bar: HFlowContainer
+var btn_palette_toggle: Button
+var _last_palette_sig: String = ""
+var _cached_rig_actor: Node = null
+var _cached_rig: Skeleton3D = null
+var _last_phase_text: String = ""
+var _viewport_always: bool = false
+var suppress_exit_cleanup: bool = false
+var btn_dock_toggle: Button
+var btn_maximize_view: Button
+var btn_viewport_expand: Button
+var _viewport_expanded: bool = false
+var _pre_expand_layout_state := {}
+var runtime_doc_match: Dictionary = {}
+var runtime_skeleton_map: Dictionary = {}
+var runtime_3d_limited: bool = false
+var runtime_link_warnings: Array = []
+var runtime_last_matched_state: Dictionary = {}
+var runtime_last_matched_transition: Dictionary = {}
+var runtime_unsaved_edit_protected: bool = false
 
 signal document_requested(file: String, locked: bool)
 signal duplicate_studio_requested(file: String)
@@ -98,6 +161,9 @@ signal replay_finished
 signal action_applied(id: String)
 signal hat_layout_changed(preset_name: String)
 signal pie_link_changed(attached: bool, instance_id: String)
+signal editor_dock_toggle_requested
+signal editor_maximize_toggle_requested
+signal editor_play_main_requested
 
 func label(parent: Control, text: String, pixels := 14, color := "cad8e8") -> Label:
 	var item := Label.new()
@@ -120,13 +186,22 @@ func button(parent: Control, id: String, caption: String):
 	parent.add_child(item)
 
 func _ready():
+	if not PieLiveLink.is_dev_build():
+		visible = false
+		set_process(false)
+		set_physics_process(false)
+		return
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	clip_contents = true
 	theme = Theme.new()
 	theme.default_font_size = 13
 	for style in ["normal", "hover", "pressed", "disabled"]:
 		var box := StyleBoxFlat.new()
 		box.set_corner_radius_all(4)
-		box.set_content_margin_all(6)
+		box.content_margin_left = 5
+		box.content_margin_right = 5
+		box.content_margin_top = 4
+		box.content_margin_bottom = 4
 		box.bg_color = Color({"normal": "24364e", "hover": "33506e", "pressed": "1f6b63", "disabled": "151e2b"}[style])
 		theme.set_stylebox(style, "Button", box)
 
@@ -139,31 +214,34 @@ func _ready():
 	add_child(pad)
 	pad.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	for side in ["left", "right", "top", "bottom"]:
-		pad.add_theme_constant_override("margin_" + side, 8)
+		pad.add_theme_constant_override("margin_" + side, 4)
 
 	var stack := VBoxContainer.new()
-	stack.add_theme_constant_override("separation", 6)
+	stack.add_theme_constant_override("separation", 4)
 	pad.add_child(stack)
 
 	# --- 1. HAT 2015.1 Top Menu Bar & Layout Switcher ---
 	_build_hat_menu_bar(stack)
 
-	# --- 2. Compact Action Bar (preserving all existing buttons[id] contracts) ---
-	var bar := HFlowContainer.new()
-	bar.add_theme_constant_override("h_separation", 5)
-	bar.add_theme_constant_override("v_separation", 4)
-	stack.add_child(bar)
-	title = label(bar, "MotionStudio · HAT 2015.1", 16, "66e2c4")
+	# --- 2. Optional Quick Action Bar (toggled via View > Show Quick Action Bar; hidden by default to reduce clutter) ---
+	quick_action_bar = HFlowContainer.new()
+	quick_action_bar.add_theme_constant_override("h_separation", 3)
+	quick_action_bar.add_theme_constant_override("v_separation", 4)
+	quick_action_bar.visible = false
+	stack.add_child(quick_action_bar)
+	title = label(quick_action_bar, "MotionStudio · HAT 2015.1", 15, "66e2c4")
 	title.size_flags_horizontal = SIZE_EXPAND_FILL
-	button(bar, "new", "빈 맵")
-	button(bar, "import", "GLB 가져오기")
-	button(bar, "export", "독립 실행")
-	button(bar, "undo", "실행 취소")
-	button(bar, "redo", "다시 실행")
-	button(bar, "save_history", "이력 저장")
-	button(bar, "load_history", "열기")
-	button(bar, "replay", "리플레이")
-	button(bar, "mcp", "MCP 꺼짐")
+	button(quick_action_bar, "new", "빈 맵")
+	button(quick_action_bar, "import", "GLB")
+	button(quick_action_bar, "export", "내보내기")
+	button(quick_action_bar, "undo", "취소")
+	button(quick_action_bar, "redo", "다시")
+	button(quick_action_bar, "save_history", "저장")
+	button(quick_action_bar, "load_history", "열기")
+	button(quick_action_bar, "replay", "리플레이")
+	button(quick_action_bar, "mcp", "MCP 꺼짐")
+	for bid in ["new", "import", "export", "undo", "redo", "save_history", "load_history", "replay", "mcp"]:
+		buttons[bid].add_theme_font_size_override("font_size", 12)
 	buttons.undo.tooltip_text = "Ctrl+Z"
 	buttons.redo.tooltip_text = "Ctrl+Y"
 	buttons.mcp.tooltip_text = "이 컴퓨터의 MCP/VDB 서버 연결을 허용합니다 (Shift+N)."
@@ -177,7 +255,9 @@ func _ready():
 
 	# Left Dock: Characters & Scene / Motion & Clips
 	left_tabs = TabContainer.new()
-	left_tabs.custom_minimum_size.x = 216
+	left_tabs.custom_minimum_size.x = 180
+	left_tabs.clip_contents = true
+	left_tabs.clip_tabs = true
 	outer_hsplit.add_child(left_tabs)
 
 	var left_scene_scroll := ScrollContainer.new()
@@ -189,25 +269,78 @@ func _ready():
 	left.size_flags_vertical = SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 5)
 	left_scene_scroll.add_child(left)
-	label(left, "장면 구성", 14, "78dec7")
-	for id in ["floor", "lighting", "camera"]:
-		button(left, id, History.TITLES[id])
-	for id in Builder.sections():
-		sections.add_item(id)
-	if sections.item_count:
-		left.add_child(sections)
-		button(left, "section", History.TITLES.section)
-	else:
-		sections.free()
-	label(left, "캐릭터 에셋", 13, "9eb7d1")
-	assets.custom_minimum_size.y = 76
-	for asset in Builder.catalog():
-		assets.add_item(asset)
-	assets.item_selected.connect(func(_i): refresh_buttons())
-	left.add_child(assets)
-	button(left, "character", History.TITLES.character)
-	button(left, "rig", History.TITLES.rig)
-	label(left, "장면 트리 (0-9 깊이 · F3 정렬)", 12, "9eb7d1")
+	var bh_lbl := label(left, "Behaviors", 13, "fde578")
+	bh_lbl.clip_text = true
+	var preset_row := HBoxContainer.new()
+	preset_row.visible = false
+	left.add_child(preset_row)
+	preset_picker = OptionButton.new()
+	preset_row.add_child(preset_picker)
+	var btn_open_preset := Button.new()
+	btn_open_preset.text = "불러오기"
+	btn_open_preset.pressed.connect(func():
+		if preset_picker.selected >= 0:
+			open_preset(str(preset_picker.get_item_metadata(preset_picker.selected))))
+	preset_row.add_child(btn_open_preset)
+	preset_search = LineEdit.new()
+	preset_search.placeholder_text = "비헤이비어 검색..."
+	preset_search.clear_button_enabled = true
+	preset_search.tooltip_text = "현재 프로젝트의 비헤이비어 검색"
+	preset_search.text_changed.connect(func(_t): _refresh_presets_list())
+	left.add_child(preset_search)
+	preset_tree = Tree.new()
+	preset_tree.custom_minimum_size.y = 165
+	preset_tree.hide_root = true
+	preset_tree.tooltip_text = "현재 프로젝트의 비헤이비어 목록 (더블클릭으로 열기)"
+	preset_tree.item_activated.connect(func():
+		var item := preset_tree.get_selected()
+		if item and item.get_metadata(0) is String and str(item.get_metadata(0)) != "":
+			open_preset(str(item.get_metadata(0))))
+	preset_tree.item_selected.connect(func():
+		var item := preset_tree.get_selected()
+		if item and item.get_metadata(0) is String and str(item.get_metadata(0)) != "":
+			var fn := str(item.get_metadata(0))
+			for idx in preset_picker.item_count:
+				if str(preset_picker.get_item_metadata(idx)) == fn:
+					preset_picker.select(idx)
+					break)
+	left.add_child(preset_tree)
+	_refresh_presets_list()
+	var swap_row := HBoxContainer.new()
+	swap_row.add_theme_constant_override("separation", 4)
+	left.add_child(swap_row)
+	rig_swap_picker = OptionButton.new()
+	rig_swap_picker.size_flags_horizontal = SIZE_EXPAND_FILL
+	rig_swap_picker.fit_to_longest_item = false
+	for cname in Builder.catalog():
+		rig_swap_picker.add_item(str(cname))
+	swap_row.add_child(rig_swap_picker)
+	var btn_swap_rig := Button.new()
+	btn_swap_rig.text = "Swap Rig"
+	btn_swap_rig.tooltip_text = "현재 Behavior Graph를 유지한 채 캐릭터 리그 교체"
+	btn_swap_rig.pressed.connect(func():
+		if is_instance_valid(rig_swap_picker) and rig_swap_picker.selected >= 0:
+			var target_rig := rig_swap_picker.get_item_text(rig_swap_picker.selected)
+			swap_rig(target_rig))
+	swap_row.add_child(btn_swap_rig)
+	anim_set_picker = OptionButton.new()
+	anim_set_picker.size_flags_horizontal = SIZE_EXPAND_FILL
+	anim_set_picker.fit_to_longest_item = false
+	anim_set_picker.tooltip_text = "Animation Set / Bundle 전환"
+	anim_set_picker.item_selected.connect(func(idx: int):
+		if not is_instance_valid(builder.actor) or idx < 0:
+			return
+		var meta = anim_set_picker.get_item_metadata(idx)
+		if meta is Dictionary:
+			if str(meta.get("kind", "")) == "set" and builder.actor.has_method("apply_animation_set"):
+				builder.actor.apply_animation_set(str(meta.name))
+				refresh()
+			elif str(meta.get("kind", "")) == "bundle" and builder.actor.has_method("apply_animation_bundle"):
+				builder.actor.apply_animation_bundle(str(meta.name))
+				refresh())
+	left.add_child(anim_set_picker)
+	var ss_lbl := label(left, "Scene & States (0-9 · F3)", 12, "9eb7d1")
+	ss_lbl.clip_text = true
 	tree.custom_minimum_size.y = 140
 	tree.size_flags_vertical = SIZE_EXPAND_FILL
 	tree.hide_root = true
@@ -216,13 +349,51 @@ func _ready():
 		if row and row.get_metadata(0) is String:
 			select_state(row.get_metadata(0), true))
 	left.add_child(tree)
-	button(left, "save", "맵 저장 · .scn")
 
+	# Collapsible Accordion for one-time Scene / Asset creation tools (hidden by default)
+	scene_setup_toggle = Button.new()
+	scene_setup_toggle.text = "▸ 장면 · 에셋 구성"
+	scene_setup_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	scene_setup_toggle.tooltip_text = "바닥·조명·카메라·캐릭터 배치 및 .scn 저장 도구 펼치기/접기"
+	scene_setup_toggle.pressed.connect(func():
+		if is_instance_valid(scene_setup_box):
+			scene_setup_box.visible = not scene_setup_box.visible
+			scene_setup_toggle.text = ("▾ " if scene_setup_box.visible else "▸ ") + "장면 · 에셋 구성")
+	left.add_child(scene_setup_toggle)
+	scene_setup_box = VBoxContainer.new()
+	scene_setup_box.add_theme_constant_override("separation", 4)
+	scene_setup_box.visible = false
+	left.add_child(scene_setup_box)
+	for id in ["floor", "lighting", "camera"]:
+		button(scene_setup_box, id, History.TITLES[id])
+	for id in Builder.sections():
+		sections.add_item(id)
+	if sections.item_count:
+		scene_setup_box.add_child(sections)
+		button(scene_setup_box, "section", History.TITLES.section)
+	else:
+		sections.free()
+	label(scene_setup_box, "캐릭터 에셋", 12, "9eb7d1")
+	assets.custom_minimum_size.y = 70
+	for asset in Builder.catalog():
+		assets.add_item(asset)
+	assets.item_selected.connect(func(_i): refresh_buttons())
+	scene_setup_box.add_child(assets)
+	button(scene_setup_box, "character", History.TITLES.character)
+	button(scene_setup_box, "rig", History.TITLES.rig)
+	button(scene_setup_box, "save", "맵 저장 · .scn")
+
+	var left_motion_scroll := ScrollContainer.new()
+	left_motion_scroll.name = "Motion & Clips"
+	left_motion_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_tabs.add_child(left_motion_scroll)
 	var left_motion := VBoxContainer.new()
-	left_motion.name = "Motion & Clips"
+	left_motion.size_flags_horizontal = SIZE_EXPAND_FILL
+	left_motion.size_flags_vertical = SIZE_EXPAND_FILL
 	left_motion.add_theme_constant_override("separation", 5)
-	left_tabs.add_child(left_motion)
-	label(left_motion, "동작 상태 & 클립 바인딩", 14, "78dec7")
+	left_motion_scroll.add_child(left_motion)
+	var lm_lbl := label(left_motion, "동작 상태 & 클립 바인딩", 13, "78dec7")
+	lm_lbl.clip_text = true
 	slots.custom_minimum_size.y = 130
 	left_motion.add_child(slots)
 	slots.item_selected.connect(func(i):
@@ -235,9 +406,11 @@ func _ready():
 	clips.item_selected.connect(func(_i): refresh_buttons())
 	button(left_motion, "bind", History.TITLES.bind)
 	info = label(left_motion, "", 12)
+	info.clip_text = true
 	var spd_row := HBoxContainer.new()
 	left_motion.add_child(spd_row)
 	speed.size_flags_horizontal = SIZE_EXPAND_FILL
+	speed.custom_minimum_size.x = 50
 	speed.placeholder_text = "m/s"
 	spd_row.add_child(speed)
 	button(spd_row, "speed", History.TITLES.speed)
@@ -246,6 +419,7 @@ func _ready():
 	for id in ["play", "stop"]:
 		button(playback_row, id, History.TITLES[id])
 	controls = label(left_motion, "", 12, "98acc6")
+	controls.clip_text = true
 
 	# Main Area: Top (Viewport + Behavior Editor + Right Inspector) / Bottom (Timeline & Debug Docks)
 	main_vsplit = VSplitContainer.new()
@@ -262,9 +436,10 @@ func _ready():
 
 	# 3D Viewport Pane
 	viewport_pane = VBoxContainer.new()
+	viewport_pane.clip_contents = true
 	viewport_pane.size_flags_horizontal = SIZE_EXPAND_FILL
 	viewport_pane.size_flags_vertical = SIZE_EXPAND_FILL
-	viewport_pane.custom_minimum_size = Vector2(340, 220)
+	viewport_pane.custom_minimum_size = Vector2(220, 200)
 	viewport_pane.add_theme_constant_override("separation", 4)
 	top_hsplit.add_child(viewport_pane)
 
@@ -276,13 +451,21 @@ func _ready():
 	screen.stretch = true
 	screen.focus_mode = FOCUS_CLICK
 	screen.gui_input.connect(_on_viewport_gui_input)
+	screen.resized.connect(mark_viewport_dirty.call_deferred)
 	viewport.own_world_3d = true
 	screen.add_child(viewport)
 	viewport_pane.add_child(screen)
 	hat_camera.attach_viewport(viewport, screen)
 
-	var history_row := HBoxContainer.new()
+	control_palette_bar = HFlowContainer.new()
+	control_palette_bar.add_theme_constant_override("h_separation", 4)
+	control_palette_bar.add_theme_constant_override("v_separation", 3)
+	control_palette_bar.visible = false
+	viewport_pane.add_child(control_palette_bar)
+
+	history_row = HBoxContainer.new()
 	history_row.add_theme_constant_override("separation", 4)
+	history_row.visible = false
 	viewport_pane.add_child(history_row)
 	label(history_row, "이력", 12, "78dec7")
 	selection.size_flags_horizontal = SIZE_EXPAND_FILL
@@ -303,9 +486,10 @@ func _ready():
 	top_hsplit.add_child(editor_right_hsplit)
 
 	behavior_dock_host = PanelContainer.new()
+	behavior_dock_host.clip_contents = true
 	behavior_dock_host.size_flags_horizontal = SIZE_EXPAND_FILL
 	behavior_dock_host.size_flags_vertical = SIZE_EXPAND_FILL
-	behavior_dock_host.custom_minimum_size = Vector2(320, 220)
+	behavior_dock_host.custom_minimum_size = Vector2(220, 200)
 	var host_style := StyleBoxFlat.new()
 	host_style.bg_color = Color("111b29")
 	host_style.border_color = Color("283e58")
@@ -330,16 +514,30 @@ func _ready():
 		_update_connect_pill())
 
 	right_tabs = TabContainer.new()
-	right_tabs.custom_minimum_size.x = 256
+	right_tabs.custom_minimum_size.x = 180
+	right_tabs.clip_contents = true
+	right_tabs.clip_tabs = true
 	right_tabs.add_child(hat_docks.active_nodes_panel)
 	right_tabs.add_child(hat_docks.events_panel)
 	right_tabs.add_child(hat_docks.variables_panel)
+	hat_docks.mount_extension_panels(right_tabs, self)
+	right_tabs.tab_changed.connect(func(_idx: int):
+		if is_instance_valid(hat_docks):
+			hat_docks.refresh_static()
+			hat_docks.update_live_telemetry({}, true))
 	editor_right_hsplit.add_child(right_tabs)
 
 	# Bottom Dock: Timeline / Internal State / Reviews / Output / Rebuild Errors / Find Results
 	bottom_tabs = TabContainer.new()
-	bottom_tabs.custom_minimum_size.y = 205
+	bottom_tabs.custom_minimum_size.y = 180
+	bottom_tabs.clip_contents = true
+	bottom_tabs.clip_tabs = true
 	bottom_tabs.size_flags_horizontal = SIZE_EXPAND_FILL
+	bottom_tabs.tab_changed.connect(func(_idx: int):
+		if is_instance_valid(hat_timeline):
+			hat_timeline.redraw_if_needed()
+		if is_instance_valid(hat_docks):
+			hat_docks.update_live_telemetry({}, true))
 	main_vsplit.add_child(bottom_tabs)
 
 	hat_timeline = HatTimelinePanel.new()
@@ -352,6 +550,7 @@ func _ready():
 			graph_panel.focus_scratchpad())
 	bottom_tabs.add_child(hat_timeline)
 	bottom_tabs.add_child(hat_docks.internal_state_panel)
+	bottom_tabs.add_child(hat_docks.script_panel)
 	bottom_tabs.add_child(hat_docks.reviews_panel)
 	bottom_tabs.add_child(hat_docks.output_panel)
 	bottom_tabs.add_child(hat_docks.rebuild_panel)
@@ -363,11 +562,25 @@ func _ready():
 	add_child(graph_panel)
 	graph_panel.mount_in_dock(behavior_dock_host)
 
-	# Status Bar
+	# Status Bar & Collab Lock Banner
+	collab_banner = HBoxContainer.new()
+	collab_banner.visible = false
+	collab_banner.add_theme_constant_override("separation", 6)
+	stack.add_child(collab_banner)
+	collab_banner_label = label(collab_banner, "", 12, "ffd479")
+	collab_banner_label.size_flags_horizontal = SIZE_EXPAND_FILL
+	collab_banner_label.clip_text = true
+	btn_banner_primary = Button.new()
+	btn_banner_primary.pressed.connect(_on_collab_banner_primary)
+	collab_banner.add_child(btn_banner_primary)
+	btn_banner_secondary = Button.new()
+	btn_banner_secondary.pressed.connect(_on_collab_banner_secondary)
+	collab_banner.add_child(btn_banner_secondary)
+
 	status = label(stack, "", 13, "b8c8de")
 	status.clip_text = true
 
-	# Replay pointer overlay (unchanged for 75-step RallyPlayer.json replay)
+	# Replay pointer overlay
 	add_child(cursor)
 	cursor.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	cursor.mouse_filter = MOUSE_FILTER_IGNORE
@@ -387,12 +600,36 @@ func _ready():
 
 	hat_camera.mode_changed.connect(func(m):
 		if is_instance_valid(cam_mode_picker):
-			cam_mode_picker.select(m))
-	hat_camera.overlay_changed.connect(_sync_overlay_ui)
+			cam_mode_picker.select(m)
+		mark_viewport_dirty())
+	hat_camera.overlay_changed.connect(func(_k, _v):
+		_sync_overlay_ui(_k, _v)
+		mark_viewport_dirty())
 
 	live_client.connected_changed.connect(_on_pie_connected_changed)
 	live_client.detail_received.connect(_on_pie_detail_received)
 	live_client.frame_received.connect(_on_pie_frame_received)
+	if live_client.has_signal("lock_event_received"):
+		live_client.lock_event_received.connect(_on_pie_lock_event)
+	if live_client.has_signal("doc_saved_received"):
+		live_client.doc_saved_received.connect(_on_pie_doc_saved)
+	if live_client.has_signal("protocol_incompatible"):
+		live_client.protocol_incompatible.connect(func(info):
+			var msg := str(info.get("message", "프로토콜 호환성 오류"))
+			runtime_link_warnings.append(msg)
+			status.text = "연동 거부 (프로토콜 불일치): " + msg
+			hat_docks.log_output("[PROTOCOL_INCOMPATIBLE] " + msg))
+	if live_client.has_signal("session_ended"):
+		live_client.session_ended.connect(func(sid, reason):
+			hat_docks.log_output("Runtime Link 세션 종료 (%s): %s" % [sid, reason])
+			status.text = "Runtime Link 종료 (%s) — 재접속 대기" % reason if live_client.auto_reconnect else ("Runtime Link 종료 (%s)" % reason))
+	if live_client.has_signal("read_only_blocked"):
+		live_client.read_only_blocked.connect(func(cmd):
+			status.text = "읽기 전용 런타임 연동: '%s' (이벤트 주입/라이브 편집 비활성)" % cmd
+			hat_docks.log_output("[READ_ONLY] blocked runtime mutation: " + cmd))
+	studio_id = "studio_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec() % 100000]
+	studio_label = "Studio #%d" % (OS.get_process_id() % 10000)
+	live_client.studio_id = studio_id
 	live_client.event_acked.connect(func(iid, ev_name, ok):
 		hat_docks.log_output("PIE Event [%s] %s -> %s" % [iid, ev_name, "OK" if ok else "FAIL"]))
 	live_client.variable_acked.connect(func(iid, vid, val, ok):
@@ -404,14 +641,25 @@ func _ready():
 		status.text = "PIE 내부 상태 스냅샷 저장 완료 (%s)" % iid)
 
 	reset_map()
-	# Auto-Attach is ON by default in GUI/Editor/Demo sessions (kept opt-in under headless unit tests)
-	set_auto_attach(DisplayServer.get_name() != "headless", false)
-	refresh_pie_instances()
+	var is_web_runtime := OS.has_feature("web")
+	if not is_web_runtime:
+		# Auto-Attach is ON by default in Desktop GUI/Editor/Demo sessions (kept opt-in under headless unit tests)
+		set_auto_attach(DisplayServer.get_name() != "headless", false)
+		refresh_pie_instances()
+	else:
+		set_auto_attach(false, false)
+		_update_connect_pill()
+	resized.connect(func():
+		_apply_responsive_layout()
+		mark_viewport_dirty())
 	apply_hat_layout("Default")
+	call_deferred("_apply_responsive_layout")
+	mark_viewport_dirty()
 
 func _build_hat_menu_bar(parent: VBoxContainer):
-	var mrow := HBoxContainer.new()
-	mrow.add_theme_constant_override("separation", 4)
+	var mrow := HFlowContainer.new()
+	mrow.add_theme_constant_override("h_separation", 4)
+	mrow.add_theme_constant_override("v_separation", 4)
 	parent.add_child(mrow)
 
 	# File Menu
@@ -427,6 +675,24 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	pf.add_item("Export Standalone...", 5)
 	pf.add_item("Save Map (.scn)", 6)
 	pf.add_item("Diagnostics...", 7)
+	pf.add_separator()
+	pf.add_item("Validate & Cook v6 (.res/.scn)", 10)
+	pf.add_item("Save Movie Take v4 (.take.res)", 11)
+	pf.add_item("Load Movie Take v4 (.take.res)...", 12)
+	pf.add_separator()
+	var preset_menu := PopupMenu.new()
+	preset_menu.name = "BehaviorPresetsMenu"
+	var pnames := _scan_history_presets()
+	for idx in pnames.size():
+		preset_menu.add_item(pnames[idx].get_basename(), idx)
+	preset_menu.id_pressed.connect(func(pid: int):
+		var cur := _scan_history_presets()
+		if pid >= 0 and pid < cur.size():
+			open_preset(cur[pid]))
+	pf.add_child(preset_menu)
+	pf.add_submenu_item("Open Behavior Preset", "BehaviorPresetsMenu", 8)
+	pf.add_separator()
+	pf.add_item("New MotionStudio Window", 9)
 	pf.id_pressed.connect(_on_file_menu_id)
 	mrow.add_child(m_file)
 
@@ -468,6 +734,20 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 		pv.add_check_item("Overlay: " + def[1], 400 + i)
 		pv.set_item_checked(pv.get_item_index(400 + i), bool(hat_camera.overlays[def[0]]))
 	pv.id_pressed.connect(_on_view_menu_id)
+	pv.add_separator()
+	pv.add_check_item("Show Quick Action Bar", 500)
+	pv.add_check_item("Show 3D Event Palette", 501)
+	pv.add_check_item("Show History & Theme Bar", 502)
+	pv.add_check_item("Show Behavior Inspector", 503)
+	pv.add_check_item("Show Timeline Node Filters", 504)
+	pv.add_separator()
+	pv.add_item("Theme...", 505)
+	pv.add_item("Workspace Preferences...", 506)
+	pv.add_separator()
+	pv.add_item("크게 보기 / 전체 확장 (Shift+F11)", 511)
+	pv.add_item("3D 뷰포트 크게 보기 (F11)", 512)
+	if Engine.is_editor_hint():
+		pv.add_item("UnDock (별도 창 분리) / 메인 탭 도킹 (Ctrl+Shift+U)", 510)
 	mrow.add_child(m_view)
 
 	# Playback Menu
@@ -486,15 +766,41 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	pp.add_separator()
 	pp.add_item("Save Movie (.mst)", 8)
 	pp.add_item("Load Movie (.mst)...", 9)
+	pp.add_separator()
+	pp.add_item("Replay Step History", 10)
+	if Engine.is_editor_hint():
+		pp.add_separator()
+		pp.add_item("Run Main Scene (PIE · F5)", 11)
 	pp.id_pressed.connect(_on_playback_menu_id)
 	mrow.add_child(m_play)
 
-	# Network Menu (Shift+N)
+	# Network Menu (Shift+N) + Collab Lock Actions
 	var m_net := MenuButton.new()
 	m_net.text = "Network"
 	var pn := m_net.get_popup()
+	_network_menu_popup = pn
 	pn.add_item("Connect... (Shift+N)", 0)
+	pn.add_item("Refresh PIE Instances", 2)
+	pn.add_check_item("Auto-Attach PIE", 3)
+	pn.set_item_checked(pn.get_item_index(3), auto_attach_enabled)
+	pn.add_item("+ New Studio Window", 4)
 	pn.add_item("Toggle Local MCP Server", 1)
+	pn.add_separator()
+	pn.add_item("Acquire / Extend File Lock", 10)
+	pn.add_item("Request Unlock", 11)
+	pn.add_item("Force Steal Lock", 12)
+	_idle_sub_popup = PopupMenu.new()
+	_idle_sub_popup.name = "IdleAutoReleaseMenu"
+	var idle_labels := ["Off (수동 유지)", "1분", "3분", "5분 (기본)", "10분", "30분"]
+	for ii in idle_labels.size():
+		_idle_sub_popup.add_radio_check_item(idle_labels[ii], ii)
+	_idle_sub_popup.set_item_checked(3, true)
+	_idle_sub_popup.id_pressed.connect(func(idx: int):
+		if is_instance_valid(idle_timeout_picker):
+			idle_timeout_picker.select(idx)
+		_on_idle_timeout_selected(idx))
+	pn.add_child(_idle_sub_popup)
+	pn.add_submenu_item("Idle Lock Auto-Release", "IdleAutoReleaseMenu", 13)
 	pn.id_pressed.connect(_on_network_menu_id)
 	mrow.add_child(m_net)
 
@@ -510,55 +816,111 @@ func _build_hat_menu_bar(parent: VBoxContainer):
 	spacer.size_flags_horizontal = SIZE_EXPAND_FILL
 	mrow.add_child(spacer)
 
-	label(mrow, "Layout:", 12, "9eb7d1")
 	layout_picker = OptionButton.new()
+	layout_picker.custom_minimum_size.x = 74
+	layout_picker.fit_to_longest_item = false
+	layout_picker.clip_text = true
 	layout_picker.tooltip_text = "HAT 2015.1 6대 워크스페이스 레이아웃 프리셋"
 	for preset in HatShortcuts.LAYOUT_PRESETS:
 		layout_picker.add_item(preset)
 	layout_picker.item_selected.connect(func(i): apply_hat_layout(HatShortcuts.LAYOUT_PRESETS[i]))
 	mrow.add_child(layout_picker)
 
-	var btn_find := Button.new()
-	btn_find.text = "Find (Ctrl+F)"
-	btn_find.pressed.connect(open_find_panel)
-	mrow.add_child(btn_find)
-
-	label(mrow, "PIE:", 12, "74f3d0")
 	pie_picker = OptionButton.new()
-	pie_picker.custom_minimum_size.x = 165
+	pie_picker.custom_minimum_size.x = 94
+	pie_picker.fit_to_longest_item = false
+	pie_picker.clip_text = true
 	pie_picker.tooltip_text = "실행 중인 PIE 캐릭터 인스턴스를 선택해 실시간 모니터링·이벤트 발송·변수 변경으로 즉시 연동합니다."
 	pie_picker.item_selected.connect(_on_pie_picker_selected)
 	mrow.add_child(pie_picker)
 
-	var btn_pie_refresh := Button.new()
-	btn_pie_refresh.text = "⟳"
-	btn_pie_refresh.tooltip_text = "실행 중인 PIE 세션 및 캐릭터 인스턴스 목록 새로고침"
-	btn_pie_refresh.pressed.connect(refresh_pie_instances)
-	mrow.add_child(btn_pie_refresh)
-
 	auto_attach_btn = Button.new()
 	auto_attach_btn.toggle_mode = true
 	auto_attach_btn.text = "Auto ✓"
-	auto_attach_btn.tooltip_text = "자동 PIE Attach (기본 활성): 실행 중인 PIE 캐릭터 인스턴스를 자동 탐색·연결합니다. 여러 MotionStudio 실행 시 미연결 캐릭터에 자동 분산 연결됩니다."
+	auto_attach_btn.tooltip_text = "자동 PIE Attach (기본 활성): 실행 중인 PIE 캐릭터를 자동 탐색·연결합니다."
 	auto_attach_btn.toggled.connect(func(on: bool): set_auto_attach(on))
 	mrow.add_child(auto_attach_btn)
 
-	var btn_new_studio := Button.new()
-	btn_new_studio.text = "+ Studio"
-	btn_new_studio.tooltip_text = "여러 PIE 인스턴스를 동시 작업할 새 MotionStudio 창/탭 열기"
-	btn_new_studio.pressed.connect(spawn_additional_studio)
-	mrow.add_child(btn_new_studio)
+	pie_menu_btn = MenuButton.new()
+	pie_menu_btn.text = "Link ▾"
+	pie_menu_btn.tooltip_text = "PIE Live Link · 새 스튜디오 · MCP 연결 설정 (Shift+N)"
+	_pie_menu_popup = pie_menu_btn.get_popup()
+	_pie_menu_popup.add_item("Refresh PIE Instances", 2)
+	_pie_menu_popup.add_item("Connect... (Shift+N)", 0)
+	_pie_menu_popup.add_item("+ New Studio Window", 4)
+	_pie_menu_popup.add_separator()
+	_pie_menu_popup.add_item("Toggle Local MCP Server", 1)
+	_pie_menu_popup.id_pressed.connect(_on_network_menu_id)
+	mrow.add_child(pie_menu_btn)
 
+	lock_menu_btn = MenuButton.new()
+	lock_menu_btn.text = "🔓 Lock ▾"
+	lock_menu_btn.tooltip_text = "파일당 Collab 편집 잠금 · 해제 요청 · 강제 탈취 · 자동 해제 설정"
+	_lock_menu_popup = lock_menu_btn.get_popup()
+	_lock_menu_popup.add_item("잠금 획득 / 타이머 연장", 10)
+	_lock_menu_popup.add_item("잠금 해제 요청 (양보 요청)", 11)
+	_lock_menu_popup.add_item("잠금 강제 탈취 (RO 전환)", 12)
+	_lock_menu_popup.add_separator()
+	_lock_menu_popup.add_item("Workspace Preferences...", 20)
+	_lock_menu_popup.id_pressed.connect(func(lid: int):
+		if lid == 20:
+			open_preferences_dialog()
+		else:
+			_on_network_menu_id(lid))
+	mrow.add_child(lock_menu_btn)
+
+	if Engine.is_editor_hint():
+		btn_dock_toggle = Button.new()
+		btn_dock_toggle.text = "↗ UnDock"
+		btn_dock_toggle.tooltip_text = "UnDock · 메인 뷰포트 탭에서 별도 창으로 떼어내기 / 다시 도킹 (Ctrl+Shift+U)"
+		btn_dock_toggle.pressed.connect(func(): editor_dock_toggle_requested.emit())
+		mrow.add_child(btn_dock_toggle)
+
+	btn_maximize_view = Button.new()
+	btn_maximize_view.toggle_mode = true
+	btn_maximize_view.text = "⛶ 크게 보기"
+	btn_maximize_view.tooltip_text = "에디터 전체 확장(Distraction-Free) 또는 창 최대화 토글 (Shift+F11)"
+	btn_maximize_view.pressed.connect(toggle_maximize_view)
+	mrow.add_child(btn_maximize_view)
+
+	btn_viewport_expand = Button.new()
+	btn_viewport_expand.toggle_mode = true
+	btn_viewport_expand.text = "⛶ 3D 확대"
+	btn_viewport_expand.tooltip_text = "MotionStudio 내부 3D 뷰포트만 크게 보기 / 원래 레이아웃 복원 (F11)"
+	btn_viewport_expand.pressed.connect(func(): toggle_viewport_expand())
+	mrow.add_child(btn_viewport_expand)
+
+	# Hidden compatibility nodes preserved for automated test contracts & legacy callers
+	var compat_hidden := HBoxContainer.new()
+	compat_hidden.visible = false
+	parent.add_child(compat_hidden)
 	connect_pill = Button.new()
 	connect_pill.text = "Link: Local (Shift+N)"
-	connect_pill.tooltip_text = "Shift+N: Network > Connect... (PIE Live Instances / Local / MCP / Movie)"
 	connect_pill.pressed.connect(func(): hat_docks.show_connect_dialog())
-	mrow.add_child(connect_pill)
-
-	var btn_help := Button.new()
-	btn_help.text = "Shortcuts (F1)"
-	btn_help.pressed.connect(func(): HatShortcuts.show_dialog(self))
-	mrow.add_child(btn_help)
+	compat_hidden.add_child(connect_pill)
+	lock_badge = Button.new()
+	lock_badge.text = "🔓 UNLOCKED"
+	lock_badge.pressed.connect(func():
+		if lease_role == "UNLOCKED" and history.file_name != "":
+			acquire_file_lock(false)
+		elif lease_role == "WRITER":
+			extend_file_lock())
+	compat_hidden.add_child(lock_badge)
+	idle_timeout_picker = OptionButton.new()
+	for opt_lbl in ["자동해제 Off", "자동해제 1분", "자동해제 3분", "자동해제 5분", "자동해제 10분", "자동해제 30분"]:
+		idle_timeout_picker.add_item(opt_lbl)
+	idle_timeout_picker.select(3)
+	idle_timeout_picker.item_selected.connect(_on_idle_timeout_selected)
+	compat_hidden.add_child(idle_timeout_picker)
+	btn_extend_lock = Button.new()
+	btn_extend_lock.pressed.connect(extend_file_lock)
+	compat_hidden.add_child(btn_extend_lock)
+	btn_request_unlock = Button.new()
+	btn_request_unlock.pressed.connect(func(): request_file_unlock("편집 권한 요청"))
+	compat_hidden.add_child(btn_request_unlock)
+	btn_force_steal = Button.new()
+	btn_force_steal.pressed.connect(force_steal_file_lock)
+	compat_hidden.add_child(btn_force_steal)
 
 func _on_file_menu_id(id: int):
 	match id:
@@ -573,6 +935,14 @@ func _on_file_menu_id(id: int):
 		5: action("export")
 		6: action("save")
 		7: action("diagnostics")
+		9: spawn_additional_studio()
+		10: cook_active_v6_character()
+		11:
+			if is_instance_valid(hat_timeline):
+				hat_timeline.save_current_movie_v4()
+		12:
+			if is_instance_valid(hat_timeline):
+				hat_timeline.open_load_movie_dialog()
 
 func _on_edit_menu_id(id: int):
 	match id:
@@ -611,8 +981,39 @@ func _on_view_menu_id(id: int):
 	elif id >= 400 and id < 400 + HatViewportCamera.OVERLAY_KEYS.size():
 		var key: String = HatViewportCamera.OVERLAY_KEYS[id - 400][0]
 		hat_camera.toggle_overlay(key)
+	elif id >= 600 and id < 600 + HatViewportCamera.VIEW_MODE_NAMES.size():
+		set_viewport_view_mode(id - 600)
+	elif id == 500 and is_instance_valid(quick_action_bar):
+		quick_action_bar.visible = not quick_action_bar.visible
+	elif id == 501 and is_instance_valid(control_palette_bar):
+		control_palette_bar.visible = not control_palette_bar.visible
+		if is_instance_valid(btn_palette_toggle):
+			btn_palette_toggle.set_pressed_no_signal(control_palette_bar.visible)
+	elif id == 502 and is_instance_valid(history_row):
+		history_row.visible = not history_row.visible
+	elif id == 503 and is_instance_valid(graph_panel) and is_instance_valid(graph_panel.timeline_split):
+		graph_panel.set_inspector_visible(not graph_panel.timeline_split.visible)
+	elif id == 504 and is_instance_valid(hat_timeline):
+		hat_timeline.set_filters_visible(not hat_timeline.filter_scroll.visible)
+	elif id == 505:
+		action("theme")
+	elif id == 506:
+		open_preferences_dialog()
+	elif id == 510:
+		editor_dock_toggle_requested.emit()
+	elif id == 511:
+		toggle_maximize_view()
+	elif id == 512:
+		toggle_viewport_expand()
+	_sync_chrome_menu_checks()
 
 func _on_playback_menu_id(id: int):
+	if id == 10:
+		action("replay")
+		return
+	if id == 11:
+		editor_play_main_requested.emit()
+		return
 	if not is_instance_valid(hat_timeline):
 		return
 	match id:
@@ -628,21 +1029,33 @@ func _on_playback_menu_id(id: int):
 		9: hat_timeline.open_load_movie_dialog()
 
 func _on_network_menu_id(id: int):
-	if id == 0:
-		hat_docks.show_connect_dialog()
-	elif id == 1:
-		action("mcp")
+	match id:
+		0: hat_docks.show_connect_dialog()
+		1: action("mcp")
+		2: refresh_pie_instances()
+		3: set_auto_attach(not auto_attach_enabled)
+		4: spawn_additional_studio()
+		10:
+			if lease_role == "UNLOCKED" and history.file_name != "":
+				acquire_file_lock(false)
+			elif lease_role == "WRITER":
+				extend_file_lock()
+		11: request_file_unlock("편집 권한 요청")
+		12: force_steal_file_lock()
 
 func _build_viewport_toolbar(parent: VBoxContainer):
-	var row := HFlowContainer.new()
-	row.add_theme_constant_override("h_separation", 4)
-	row.add_theme_constant_override("v_separation", 2)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
 	parent.add_child(row)
 
-	phase = label(row, "", 13, "dae7fa")
+	phase = label(row, "", 12, "dae7fa")
 	phase.size_flags_horizontal = SIZE_EXPAND_FILL
+	phase.clip_text = true
 
 	cam_mode_picker = OptionButton.new()
+	cam_mode_picker.custom_minimum_size.x = 76
+	cam_mode_picker.fit_to_longest_item = false
+	cam_mode_picker.clip_text = true
 	cam_mode_picker.tooltip_text = "HAT 3D Viewport Camera Mode (T: Toggle Tracking, Y: Zoom Extents)"
 	for m_name in HatViewportCamera.MODE_NAMES:
 		cam_mode_picker.add_item("Cam: " + m_name)
@@ -650,18 +1063,37 @@ func _build_viewport_toolbar(parent: VBoxContainer):
 	cam_mode_picker.item_selected.connect(func(i): hat_camera.set_mode(i))
 	row.add_child(cam_mode_picker)
 
-	var btn_track := Button.new()
-	btn_track.text = "Track (T)"
-	btn_track.tooltip_text = "T: Orbit <-> Tracking 카메라 토글"
-	btn_track.pressed.connect(func(): hat_camera.toggle_tracking())
-	row.add_child(btn_track)
-
 	var btn_fit := Button.new()
-	btn_fit.text = "Fit (Y)"
+	btn_fit.text = "Fit"
 	btn_fit.tooltip_text = "Y: 현재 캐릭터 AABB 전체 맞춤"
 	btn_fit.pressed.connect(zoom_extents_character)
 	row.add_child(btn_fit)
 
+	display_menu_btn = MenuButton.new()
+	display_menu_btn.text = "Disp ▾"
+	display_menu_btn.tooltip_text = "3D 뷰 모드 (Textured/X-Ray/Heatmap/Wireframe), 오버레이 (Skeleton/Kawaii Colliders/Axes/Trail/BBox), Camera Tracking (T)"
+	_display_menu_popup = display_menu_btn.get_popup()
+	_display_menu_popup.add_check_item("Camera Tracking (T)", 300)
+	_display_menu_popup.add_separator("View Mode")
+	for vm_i in HatViewportCamera.VIEW_MODE_NAMES.size():
+		_display_menu_popup.add_radio_check_item("View: " + str(HatViewportCamera.VIEW_MODE_NAMES[vm_i]), 600 + vm_i)
+		_display_menu_popup.set_item_checked(_display_menu_popup.get_item_index(600 + vm_i), hat_camera.view_mode == vm_i)
+	_display_menu_popup.add_separator("Overlays")
+	for i in HatViewportCamera.OVERLAY_KEYS.size():
+		var def: Array = HatViewportCamera.OVERLAY_KEYS[i]
+		_display_menu_popup.add_check_item(def[1], 400 + i)
+		_display_menu_popup.set_item_checked(_display_menu_popup.get_item_index(400 + i), bool(hat_camera.overlays[def[0]]))
+	_display_menu_popup.add_separator()
+	_display_menu_popup.add_check_item("Quick Event Palette", 501)
+	_display_menu_popup.add_check_item("History & Theme Bar", 502)
+	_display_menu_popup.add_item("Zoom Extents (Y)", 301)
+	_display_menu_popup.id_pressed.connect(_on_view_menu_id)
+	row.add_child(display_menu_btn)
+
+	# Keep hidden compatibility overlay buttons so existing overlay bindings remain valid
+	var hidden_ov := Control.new()
+	hidden_ov.visible = false
+	parent.add_child(hidden_ov)
 	for pair in [["render_skeleton", "Skel"], ["bone_names", "Names"], ["local_frames", "Axes"], ["extracted_motion", "Trail"], ["world_from_model", "Tripod"], ["bounding_box", "BBox"]]:
 		var b := Button.new()
 		b.text = pair[1]
@@ -669,19 +1101,124 @@ func _build_viewport_toolbar(parent: VBoxContainer):
 		b.button_pressed = bool(hat_camera.overlays[pair[0]])
 		var okey: String = pair[0]
 		b.toggled.connect(func(on): hat_camera.set_overlay(okey, on))
-		row.add_child(b)
+		hidden_ov.add_child(b)
 		overlay_buttons[okey] = b
+	btn_palette_toggle = Button.new()
+	btn_palette_toggle.text = "Palette"
+	btn_palette_toggle.toggle_mode = true
+	btn_palette_toggle.button_pressed = false
+	btn_palette_toggle.toggled.connect(func(on: bool):
+		if is_instance_valid(control_palette_bar):
+			control_palette_bar.visible = on
+		_sync_chrome_menu_checks())
+	hidden_ov.add_child(btn_palette_toggle)
 
 func _sync_overlay_ui(key: String, enabled: bool):
 	if overlay_buttons.has(key):
 		overlay_buttons[key].set_pressed_no_signal(enabled)
-	if is_instance_valid(_view_menu_popup):
-		for i in HatViewportCamera.OVERLAY_KEYS.size():
-			if HatViewportCamera.OVERLAY_KEYS[i][0] == key:
-				_view_menu_popup.set_item_checked(_view_menu_popup.get_item_index(400 + i), enabled)
-				break
+	for pop in [_view_menu_popup, _display_menu_popup]:
+		if is_instance_valid(pop):
+			for i in HatViewportCamera.OVERLAY_KEYS.size():
+				if HatViewportCamera.OVERLAY_KEYS[i][0] == key:
+					var idx: int = pop.get_item_index(400 + i)
+					if idx >= 0:
+						pop.set_item_checked(idx, enabled)
+					break
+
+func _sync_chrome_menu_checks():
+	var view_popups := [_view_menu_popup, _display_menu_popup]
+	for pop in view_popups:
+		if not is_instance_valid(pop):
+			continue
+		for pair in [
+			[500, is_instance_valid(quick_action_bar) and quick_action_bar.visible],
+			[501, is_instance_valid(control_palette_bar) and control_palette_bar.visible],
+			[502, is_instance_valid(history_row) and history_row.visible],
+			[503, is_instance_valid(graph_panel) and is_instance_valid(graph_panel.timeline_split) and graph_panel.timeline_split.visible],
+			[504, is_instance_valid(hat_timeline) and is_instance_valid(hat_timeline.filter_scroll) and hat_timeline.filter_scroll.visible],
+			[300, hat_camera != null and hat_camera.mode == HatViewportCamera.CameraMode.TRACKING],
+		]:
+			var idx: int = pop.get_item_index(int(pair[0]))
+			if idx >= 0:
+				pop.set_item_checked(idx, bool(pair[1]))
+		if hat_camera != null:
+			for vm_i in HatViewportCamera.VIEW_MODE_NAMES.size():
+				var vidx: int = pop.get_item_index(600 + vm_i)
+				if vidx >= 0:
+					pop.set_item_checked(vidx, hat_camera.view_mode == vm_i)
+	if is_instance_valid(_network_menu_popup):
+		var aidx: int = _network_menu_popup.get_item_index(3)
+		if aidx >= 0:
+			_network_menu_popup.set_item_checked(aidx, auto_attach_enabled)
+
+func open_preferences_dialog():
+	if not is_instance_valid(_prefs_dialog):
+		_prefs_dialog = AcceptDialog.new()
+		_prefs_dialog.title = "MotionStudio Workspace Preferences"
+		_prefs_dialog.min_size = Vector2i(400, 310)
+		add_child(_prefs_dialog)
+	for c in _prefs_dialog.get_children():
+		if c is VBoxContainer:
+			c.queue_free()
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	_prefs_dialog.add_child(box)
+	var add_chk := func(lbl: String, cur: bool, cb: Callable):
+		var c := CheckBox.new()
+		c.text = lbl
+		c.button_pressed = cur
+		c.toggled.connect(func(on: bool):
+			cb.call(on)
+			_sync_chrome_menu_checks())
+		box.add_child(c)
+	add_chk.call("상단 빠른 작업 바 표시 (Quick Action Bar)", is_instance_valid(quick_action_bar) and quick_action_bar.visible, func(on: bool):
+		if is_instance_valid(quick_action_bar): quick_action_bar.visible = on)
+	add_chk.call("3D 뷰포트 빠른 이벤트 팔레트 (Control Palette)", is_instance_valid(control_palette_bar) and control_palette_bar.visible, func(on: bool):
+		if is_instance_valid(control_palette_bar): control_palette_bar.visible = on)
+	add_chk.call("이력 · 테마 · 진단 바 표시 (History Bar)", is_instance_valid(history_row) and history_row.visible, func(on: bool):
+		if is_instance_valid(history_row): history_row.visible = on)
+	add_chk.call("Behavior Scratchpad 속성 도크 표시", is_instance_valid(graph_panel) and is_instance_valid(graph_panel.timeline_split) and graph_panel.timeline_split.visible, func(on: bool):
+		if is_instance_valid(graph_panel): graph_panel.set_inspector_visible(on))
+	add_chk.call("Timeline 노드 타입 필터 사이드바 표시", is_instance_valid(hat_timeline) and is_instance_valid(hat_timeline.filter_scroll) and hat_timeline.filter_scroll.visible, func(on: bool):
+		if is_instance_valid(hat_timeline): hat_timeline.set_filters_visible(on))
+	add_chk.call("PIE 캐릭터 자동 연결 (Auto-Attach PIE)", auto_attach_enabled, func(on: bool): set_auto_attach(on))
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var l := Label.new()
+	l.text = "Collab 잠금 유휴 자동 해제:"
+	l.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(l)
+	var opt := OptionButton.new()
+	for opt_lbl in ["사용 안 함", "1분", "3분", "5분", "10분", "30분"]:
+		opt.add_item(opt_lbl)
+	if is_instance_valid(idle_timeout_picker):
+		opt.select(idle_timeout_picker.selected)
+	opt.item_selected.connect(func(idx: int):
+		if is_instance_valid(idle_timeout_picker):
+			idle_timeout_picker.select(idx)
+		_on_idle_timeout_selected(idx))
+	row.add_child(opt)
+	_prefs_dialog.popup_centered()
 
 func _update_connect_pill():
+	var narrow_bar: bool = size.x > 20.0 and size.x < 1050.0
+	var short_txt := "Link ▾"
+	var pill_col := Color.WHITE
+	if is_pie_attached():
+		short_txt = "LIVE ▾" if narrow_bar else ("LIVE: %s ▾" % live_client.subscribed_id)
+		pill_col = Color("5df2c8")
+	elif is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded():
+		short_txt = "Movie ▾"
+		pill_col = Color("fde578")
+	elif mcp.server.is_listening():
+		short_txt = "MCP ▾"
+		pill_col = Color("4bd7af")
+	elif OS.has_feature("web"):
+		short_txt = "WebWS ▾"
+		pill_col = Color("74f3d0")
+	if is_instance_valid(pie_menu_btn):
+		pie_menu_btn.text = short_txt
+		pie_menu_btn.modulate = pill_col
 	if not is_instance_valid(connect_pill):
 		return
 	if is_pie_attached():
@@ -693,6 +1230,9 @@ func _update_connect_pill():
 	elif mcp.server.is_listening():
 		connect_pill.text = "Link: Remote MCP (Shift+N)"
 		connect_pill.modulate = Color("4bd7af")
+	elif OS.has_feature("web"):
+		connect_pill.text = "Link: Web Bridge / WS"
+		connect_pill.modulate = Color("74f3d0")
 	else:
 		connect_pill.text = "Link: Local (Shift+N)"
 		connect_pill.modulate = Color.WHITE
@@ -721,6 +1261,10 @@ func set_auto_attach(enabled: bool, immediate := true):
 		auto_attach_btn.add_theme_stylebox_override("normal", sb)
 		auto_attach_btn.add_theme_stylebox_override("pressed", sb)
 		auto_attach_btn.add_theme_stylebox_override("hover", sb)
+	if is_instance_valid(_network_menu_popup):
+		var aidx: int = _network_menu_popup.get_item_index(3)
+		if aidx >= 0:
+			_network_menu_popup.set_item_checked(aidx, enabled)
 	if enabled and immediate and not is_pie_attached() and not running and not replaying:
 		try_auto_attach_pie()
 
@@ -826,8 +1370,79 @@ func _on_pie_connected_changed(is_conn: bool):
 	else:
 		_update_connect_pill()
 
+func configure_dev_standalone_readonly(enable := true) -> void:
+	live_client.read_only_mode = enable
+	live_client.host_kind = "standalone_process" if enable else "editor_window"
+	live_client.auto_reconnect = enable
+	_update_connect_pill()
+
+func has_unsaved_edits() -> bool:
+	return history != null and bool(history.dirty)
+
+func _current_local_behavior_info() -> Dictionary:
+	var fname := str(history.file_name) if history != null else ""
+	var bpath := ProjectSettings.globalize_path(History.DIR.path_join(fname)) if fname != "" else ""
+	var doc_id := ""
+	if is_instance_valid(builder.actor) and "graph" in builder.actor and builder.actor.graph is Dictionary:
+		doc_id = str(builder.actor.graph.get("id", builder.actor.graph.get("document_id", "")))
+	if doc_id == "" and fname != "":
+		doc_id = fname.get_basename()
+	return {
+		"behavior_path": bpath,
+		"behavior_file": fname,
+		"document_id": doc_id,
+	}
+
 func _on_pie_detail_received(detail: Dictionary):
 	var iid: String = str(detail.get("instance_id", ""))
+	runtime_link_warnings.clear()
+	runtime_unsaved_edit_protected = false
+	runtime_3d_limited = false
+	runtime_skeleton_map = {}
+	runtime_last_matched_state = {}
+	runtime_last_matched_transition = {}
+
+	# 1. Resolve same-PC Behavior path & document ID (NO strict hash match; mismatch allowed with warning)
+	var remote_info := {
+		"behavior_path": str(detail.get("behavior_path", "")),
+		"behavior_file": str(detail.get("behavior_file", "")),
+		"document_id": str(detail.get("document_id", "")),
+	}
+	var local_info := _current_local_behavior_info()
+	runtime_doc_match = RuntimeLinkMatcher.evaluate_document_match(local_info, remote_info)
+
+	# Protect unsaved local edits: NEVER overwrite dirty document on attach!
+	if has_unsaved_edits():
+		runtime_unsaved_edit_protected = true
+		var dirty_warn := "미저장 편집 보호: 저장되지 않은 로컬 그래프를 유지하고 읽기 전용으로 연동합니다"
+		runtime_link_warnings.append(dirty_warn)
+		hat_docks.log_output("[WARN] " + dirty_warn)
+	elif not bool(runtime_doc_match.get("matched", true)) and str(remote_info.behavior_file) != "":
+		# If local document is empty/clean and remote behavior exists on same PC, prefer loading it in Read-Only mode
+		var candidate_file := str(remote_info.behavior_file).get_file()
+		if str(local_info.behavior_file) == "" and candidate_file != "" and FileAccess.file_exists(History.DIR.path_join(candidate_file)):
+			load_history(candidate_file, true)
+			local_info = _current_local_behavior_info()
+			runtime_doc_match = RuntimeLinkMatcher.evaluate_document_match(local_info, remote_info)
+	if str(runtime_doc_match.get("warning", "")) != "":
+		runtime_link_warnings.append(str(runtime_doc_match.warning))
+		hat_docks.log_output("[WARN] " + str(runtime_doc_match.warning))
+	if live_client.protocol_warning != "":
+		runtime_link_warnings.append(live_client.protocol_warning)
+
+	# 2. Skeleton compatibility check -> mismatch degrades 3D preview ONLY (Graph/Flow/Vars stay active)
+	var remote_bones: Array = detail.get("bones", []) if detail.get("bones") is Array else []
+	var local_skel: Skeleton3D = null
+	if is_instance_valid(builder.actor):
+		local_skel = builder.actor.get_node_or_null(builder.skeleton_path) as Skeleton3D
+		_cached_rig_actor = builder.actor
+		_cached_rig = local_skel
+	runtime_skeleton_map = RuntimeLinkMatcher.build_skeleton_bone_map(remote_bones, local_skel)
+	runtime_3d_limited = bool(runtime_skeleton_map.get("preview_3d_limited", false))
+	if runtime_3d_limited and str(runtime_skeleton_map.get("reason", "")) != "":
+		runtime_link_warnings.append(str(runtime_skeleton_map.reason))
+		hat_docks.log_output("[WARN] " + str(runtime_skeleton_map.reason))
+
 	if is_instance_valid(hat_timeline):
 		hat_timeline.live_frames.clear()
 		hat_timeline.user_events.clear()
@@ -837,37 +1452,93 @@ func _on_pie_detail_received(detail: Dictionary):
 	hat_docks.refresh_static(true)
 	_update_connect_pill()
 	refresh_pie_instances()
-	status.text = "PIE LIVE 연결됨 · %s (%s:%d) — 실시간 모니터링·이벤트 발송·변수 변경 활성" % [iid, live_client.host, live_client.port]
-	hat_docks.log_output("PIE Subscribed: %s (bones=%d, vars=%d)" % [iid, detail.get("bones", []).size(), detail.get("variables", {}).size()])
+	var mode_lbl := "독립 프로세스 · 읽기 전용" if live_client.read_only_mode else "실시간 모니터링"
+	var warn_suffix := ("  [경고 %d건]" % runtime_link_warnings.size()) if not runtime_link_warnings.is_empty() else ""
+	status.text = "PIE LIVE 연결됨 · %s (%s:%d · %s)%s" % [iid, live_client.host, live_client.port, mode_lbl, warn_suffix]
+	hat_docks.log_output("PIE Subscribed: %s (bones=%d, vars=%d, mode=%s, 3d_limited=%s)" % [
+		iid, remote_bones.size(), detail.get("variables", {}).size(), mode_lbl, str(runtime_3d_limited)
+	])
 	pie_link_changed.emit(true, iid)
 
+func mark_viewport_dirty():
+	if not is_instance_valid(viewport):
+		return
+	if viewport.render_target_update_mode != SubViewport.UPDATE_ALWAYS:
+		viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+func _sync_viewport_update_mode():
+	if not is_instance_valid(viewport):
+		return
+	var movie_playing: bool = is_instance_valid(hat_timeline) and hat_timeline.playback_state == hat_timeline.PlaybackState.MOVIE_PLAYING
+	var want_always: bool = running or replaying or movie_playing
+	if want_always != _viewport_always:
+		_viewport_always = want_always
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS if want_always else SubViewport.UPDATE_ONCE
+
 func _on_pie_frame_received(frame: Dictionary):
-	# 1. Mirror live 3D skeleton pose in MotionStudio 3D Viewport if matching rig loaded
-	if is_instance_valid(builder.actor) and frame.has("pose") and frame.pose is Array:
-		var rig := builder.actor.get_node_or_null(builder.skeleton_path) as Skeleton3D
-		if is_instance_valid(rig):
-			var pose_arr: Array = frame.pose
-			var count := mini(rig.get_bone_count(), pose_arr.size() / 7)
-			for i in count:
-				var j := i * 7
-				rig.set_bone_pose_position(i, Vector3(float(pose_arr[j]), float(pose_arr[j + 1]), float(pose_arr[j + 2])))
-				rig.set_bone_pose_rotation(i, Quaternion(float(pose_arr[j + 3]), float(pose_arr[j + 4]), float(pose_arr[j + 5]), float(pose_arr[j + 6])).normalized())
-		if frame.has("yaw"):
+	# 1. Mirror live 3D skeleton pose ONLY if skeleton is compatible (bounds-checked bone-name map; never raw external indices)
+	if not runtime_3d_limited and not bool(frame.get("_pose_coalesced", false)) and is_instance_valid(builder.actor):
+		if _cached_rig_actor != builder.actor or not is_instance_valid(_cached_rig):
+			_cached_rig_actor = builder.actor
+			_cached_rig = builder.actor.get_node_or_null(builder.skeleton_path) as Skeleton3D
+			var rbones: Array = live_client.instance_detail.get("bones", []) if live_client.instance_detail.get("bones") is Array else []
+			runtime_skeleton_map = RuntimeLinkMatcher.build_skeleton_bone_map(rbones, _cached_rig)
+			runtime_3d_limited = bool(runtime_skeleton_map.get("preview_3d_limited", false))
+		if not runtime_3d_limited and is_instance_valid(_cached_rig) and frame.has("pose") and frame.pose is Array:
+			RuntimeLinkMatcher.apply_pose_safely(_cached_rig, frame.pose, runtime_skeleton_map)
+		if not runtime_3d_limited and frame.has("yaw"):
 			builder.actor.rotation.y = float(frame.yaw)
-	# 2. Highlight active state in Graph View & Flow View
-	if is_instance_valid(graph_panel) and frame.has("state"):
-		graph_panel.set_active_state_display(str(frame.state), str(frame.get("winner", "")))
+		mark_viewport_dirty()
+
+	# 2. Match State & Transition by GUID -> Unique Name -> Unambiguous Link; unmatched -> "Unknown" & omit highlight only
+	var local_graph: Dictionary = builder.actor.graph if (is_instance_valid(builder.actor) and "graph" in builder.actor and builder.actor.graph is Dictionary) else {}
+	if not local_graph.is_empty() and frame.has("state"):
+		var st_guid := str(frame.get("state_guid", ""))
+		var st_name := str(frame.get("state_name", frame.get("state", "")))
+		var st_match := RuntimeLinkMatcher.resolve_state(local_graph, st_guid, st_name)
+		var prev_match := RuntimeLinkMatcher.resolve_state(local_graph, "", str(frame.get("previous_state", "")))
+		var tr_match := RuntimeLinkMatcher.resolve_transition(
+			local_graph,
+			str(frame.get("winner_guid", "")),
+			str(frame.get("winner_name", frame.get("winner", ""))),
+			str(frame.get("winner_from", prev_match.get("local_id", ""))),
+			str(frame.get("winner_to", st_match.get("local_id", ""))),
+			str(frame.get("winner_event", frame.get("event", "")))
+		)
+		runtime_last_matched_state = st_match
+		runtime_last_matched_transition = tr_match
+		frame["_matched_state_id"] = str(st_match.local_id)
+		frame["_matched_state_display"] = str(st_match.display)
+		frame["_matched_transition_id"] = str(tr_match.local_id)
+		frame["_matched_transition_display"] = str(tr_match.display)
+		if is_instance_valid(graph_panel):
+			# If unmatched, pass "" so highlight is omitted without crashing or highlighting wrong node
+			graph_panel.set_active_state_display(
+				str(st_match.local_id) if bool(st_match.matched) else "",
+				str(tr_match.local_id) if bool(tr_match.matched) else ""
+			)
+	elif is_instance_valid(graph_panel) and frame.has("state"):
+		runtime_last_matched_state = {"matched": false, "local_id": "", "display": RuntimeLinkMatcher.UNKNOWN_LABEL, "matched_by": "unknown"}
+		runtime_last_matched_transition = {"matched": false, "local_id": "", "display": RuntimeLinkMatcher.UNKNOWN_LABEL, "matched_by": "unknown"}
+		frame["_matched_state_display"] = RuntimeLinkMatcher.UNKNOWN_LABEL
+		graph_panel.set_active_state_display("", "")
+
 	# 3. Stream live frame into HAT Clip Flow Timeline (supports live view & Shift+Space PIE recording)
 	if is_instance_valid(hat_timeline):
 		hat_timeline.ingest_live_frame(frame)
-	# 4. Update Active Nodes, Node Internal State & Variables docks
+	# 4. Update Active Nodes, Node Internal State & Variables docks (zero-alloc variable value sync)
 	hat_docks.update_live_telemetry(frame)
-	hat_docks.refresh_static()
+	if frame.has("variables") and frame.variables is Dictionary:
+		hat_docks.sync_variable_values(frame.variables)
 
 func raise_event_live(event_id: String) -> bool:
 	if event_id == "":
 		return false
 	if is_pie_attached():
+		if live_client.read_only_mode:
+			status.text = "읽기 전용 런타임 연동: 이벤트 주입 비활성 (%s)" % event_id
+			hat_docks.log_output("[READ_ONLY] raise_event_live blocked: " + event_id)
+			return false
 		var ok: bool = live_client.raise_event(event_id)
 		if ok and is_instance_valid(hat_timeline):
 			hat_timeline.record_user_event(event_id)
@@ -888,6 +1559,10 @@ func set_variable_live(var_id: String, value) -> bool:
 	if var_id == "":
 		return false
 	if is_pie_attached():
+		if live_client.read_only_mode:
+			status.text = "읽기 전용 런타임 연동: 라이브 변수 변경 비활성 (%s)" % var_id
+			hat_docks.log_output("[READ_ONLY] set_variable_live blocked: " + var_id)
+			return false
 		var ok: bool = live_client.set_variable(var_id, value)
 		status.text = "PIE 변수 변경 [%s]: %s = %s" % [live_client.subscribed_id, var_id, str(value)]
 		return ok
@@ -913,6 +1588,10 @@ func restore_state_live() -> bool:
 		status.text = "복원할 내부 상태 스냅샷이 없습니다. 먼저 Snapshot을 누르세요."
 		return false
 	if is_pie_attached():
+		if live_client.read_only_mode:
+			status.text = "읽기 전용 런타임 연동: 상태 복원 비활성"
+			hat_docks.log_output("[READ_ONLY] restore_state_live blocked")
+			return false
 		var ok: bool = live_client.restore_snapshot(_local_snapshot)
 		hat_docks.log_output("PIE Snapshot restore requested [%s]" % live_client.subscribed_id)
 		return ok
@@ -940,9 +1619,86 @@ func spawn_additional_studio():
 	win.popup_centered_clamped(Vector2i(1360, 860), 0.92)
 	hat_docks.log_output("Spawned additional concurrent MotionStudio window.")
 
+func sync_editor_host_state(docked_in_main: bool, is_maximized: bool) -> void:
+	if is_instance_valid(btn_dock_toggle):
+		btn_dock_toggle.text = "↗ UnDock" if docked_in_main else "⊞ Dock (메인 탭)"
+		btn_dock_toggle.tooltip_text = (
+			"UnDock · 현재 메인 뷰포트 탭에 도킹됨 · 클릭해 별도 창으로 떼어내기 (Ctrl+Shift+U)"
+			if docked_in_main else
+			"Dock · 현재 별도 창(UnDock) 상태 · 클릭해 에디터 메인 뷰포트 탭으로 도킹 (Ctrl+Shift+U)"
+		)
+	if is_instance_valid(btn_maximize_view):
+		btn_maximize_view.set_pressed_no_signal(is_maximized)
+		btn_maximize_view.text = "🗗 기본 크기" if is_maximized else "⛶ 크게 보기"
+
+func toggle_maximize_view() -> void:
+	if Engine.is_editor_hint():
+		editor_maximize_toggle_requested.emit()
+		return
+	var win := get_window()
+	if not is_instance_valid(win):
+		return
+	var wid := win.get_window_id()
+	var currently_max := DisplayServer.window_get_mode(wid) == DisplayServer.WINDOW_MODE_MAXIMIZED
+	var target_max := not currently_max
+	DisplayServer.window_set_mode(
+		DisplayServer.WINDOW_MODE_MAXIMIZED if target_max else DisplayServer.WINDOW_MODE_WINDOWED,
+		wid
+	)
+	if is_instance_valid(btn_maximize_view):
+		btn_maximize_view.set_pressed_no_signal(target_max)
+		btn_maximize_view.text = "🗗 기본 크기" if target_max else "⛶ 크게 보기"
+
+func is_viewport_expanded() -> bool:
+	return _viewport_expanded
+
+func toggle_viewport_expand(force_state = null) -> void:
+	var target: bool = (not _viewport_expanded) if force_state == null else bool(force_state)
+	if target == _viewport_expanded:
+		if is_instance_valid(btn_viewport_expand):
+			btn_viewport_expand.set_pressed_no_signal(_viewport_expanded)
+		return
+	if target:
+		_pre_expand_layout_state = {
+			"left": is_instance_valid(left_tabs) and left_tabs.visible,
+			"editor_right": is_instance_valid(editor_right_hsplit) and editor_right_hsplit.visible,
+			"behavior": is_instance_valid(behavior_dock_host) and behavior_dock_host.visible,
+			"right": is_instance_valid(right_tabs) and right_tabs.visible,
+			"bottom": is_instance_valid(bottom_tabs) and bottom_tabs.visible,
+			"quick": is_instance_valid(quick_action_bar) and quick_action_bar.visible,
+			"history": is_instance_valid(history_row) and history_row.visible,
+		}
+		if is_instance_valid(left_tabs): left_tabs.visible = false
+		if is_instance_valid(editor_right_hsplit): editor_right_hsplit.visible = false
+		if is_instance_valid(behavior_dock_host): behavior_dock_host.visible = false
+		if is_instance_valid(right_tabs): right_tabs.visible = false
+		if is_instance_valid(bottom_tabs): bottom_tabs.visible = false
+		if is_instance_valid(quick_action_bar): quick_action_bar.visible = false
+		if is_instance_valid(history_row): history_row.visible = false
+		if is_instance_valid(viewport_pane): viewport_pane.visible = true
+		_viewport_expanded = true
+	else:
+		if is_instance_valid(left_tabs): left_tabs.visible = bool(_pre_expand_layout_state.get("left", true))
+		if is_instance_valid(editor_right_hsplit): editor_right_hsplit.visible = bool(_pre_expand_layout_state.get("editor_right", true))
+		if is_instance_valid(behavior_dock_host): behavior_dock_host.visible = bool(_pre_expand_layout_state.get("behavior", true))
+		if is_instance_valid(right_tabs): right_tabs.visible = bool(_pre_expand_layout_state.get("right", true))
+		if is_instance_valid(bottom_tabs): bottom_tabs.visible = bool(_pre_expand_layout_state.get("bottom", true))
+		if is_instance_valid(quick_action_bar): quick_action_bar.visible = bool(_pre_expand_layout_state.get("quick", false))
+		if is_instance_valid(history_row): history_row.visible = bool(_pre_expand_layout_state.get("history", false))
+		_viewport_expanded = false
+	if is_instance_valid(btn_viewport_expand):
+		btn_viewport_expand.set_pressed_no_signal(_viewport_expanded)
+		btn_viewport_expand.text = "🗗 3D 복원" if _viewport_expanded else "⛶ 3D 확대"
+	mark_viewport_dirty.call_deferred()
+
 func apply_hat_layout(preset_name: String):
 	if preset_name not in HatShortcuts.LAYOUT_PRESETS:
 		return
+	if _viewport_expanded:
+		_viewport_expanded = false
+		if is_instance_valid(btn_viewport_expand):
+			btn_viewport_expand.set_pressed_no_signal(false)
+			btn_viewport_expand.text = "⛶ 3D 확대"
 	current_layout_preset = preset_name
 	if is_instance_valid(layout_picker):
 		var idx := HatShortcuts.LAYOUT_PRESETS.find(preset_name)
@@ -960,7 +1716,7 @@ func apply_hat_layout(preset_name: String):
 		"Default":
 			left_tabs.current_tab = 0
 			right_tabs.current_tab = 0 # Active Nodes
-			bottom_tabs.current_tab = 0 # Timeline
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_timeline))
 			bottom_tabs.custom_minimum_size.y = 215
 			viewport_pane.custom_minimum_size.x = 340
 			behavior_dock_host.custom_minimum_size.x = 360
@@ -969,7 +1725,7 @@ func apply_hat_layout(preset_name: String):
 		"Graph Editing":
 			left_tabs.current_tab = 1 # Motion & Clips
 			right_tabs.current_tab = 1 # Events
-			bottom_tabs.current_tab = 2 # Reviews
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.reviews_panel))
 			bottom_tabs.custom_minimum_size.y = 140
 			viewport_pane.custom_minimum_size.x = 240
 			behavior_dock_host.custom_minimum_size.x = 520
@@ -978,7 +1734,7 @@ func apply_hat_layout(preset_name: String):
 		"Debug":
 			left_tabs.current_tab = 0
 			right_tabs.current_tab = 0 # Active Nodes
-			bottom_tabs.current_tab = 1 # Internal State
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.internal_state_panel))
 			bottom_tabs.custom_minimum_size.y = 245
 			viewport_pane.custom_minimum_size.x = 380
 			behavior_dock_host.custom_minimum_size.x = 320
@@ -987,7 +1743,7 @@ func apply_hat_layout(preset_name: String):
 		"Movie":
 			left_tabs.visible = false
 			right_tabs.current_tab = 0 # Active Nodes
-			bottom_tabs.current_tab = 0 # Timeline expanded
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_timeline))
 			bottom_tabs.custom_minimum_size.y = 320
 			viewport_pane.custom_minimum_size.x = 460
 			behavior_dock_host.custom_minimum_size.x = 260
@@ -996,7 +1752,7 @@ func apply_hat_layout(preset_name: String):
 		"Scripting":
 			left_tabs.current_tab = 0
 			right_tabs.current_tab = 2 # Variables
-			bottom_tabs.current_tab = 3 # Output
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.script_panel))
 			bottom_tabs.custom_minimum_size.y = 230
 			viewport_pane.custom_minimum_size.x = 260
 			behavior_dock_host.custom_minimum_size.x = 440
@@ -1005,15 +1761,53 @@ func apply_hat_layout(preset_name: String):
 		"Legacy":
 			left_tabs.current_tab = 0
 			right_tabs.current_tab = 1 # Events
-			bottom_tabs.current_tab = 0 # Timeline
+			bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_timeline))
 			bottom_tabs.custom_minimum_size.y = 190
 			viewport_pane.custom_minimum_size.x = 360
 			behavior_dock_host.custom_minimum_size.x = 360
 			main_vsplit.split_offset = 160
 			top_hsplit.split_offset = 0
 
+	_apply_responsive_layout()
+	_sync_chrome_menu_checks()
 	hat_docks.log_output("Layout switched: " + preset_name)
 	hat_layout_changed.emit(preset_name)
+
+func _apply_responsive_layout():
+	if not is_instance_valid(outer_hsplit) or not is_instance_valid(bottom_tabs):
+		return
+	var w: float = size.x
+	var h: float = size.y
+	if w <= 20.0 or h <= 20.0:
+		return
+	if w >= 1220.0:
+		left_tabs.custom_minimum_size.x = 208
+		viewport_pane.custom_minimum_size.x = 320
+		behavior_dock_host.custom_minimum_size.x = 340
+		right_tabs.custom_minimum_size.x = 236
+		bottom_tabs.custom_minimum_size.y = clampf(h * 0.23, 180.0, 230.0)
+	elif w >= 860.0:
+		left_tabs.custom_minimum_size.x = 156
+		viewport_pane.custom_minimum_size.x = 220
+		behavior_dock_host.custom_minimum_size.x = 240
+		right_tabs.custom_minimum_size.x = 186
+		bottom_tabs.custom_minimum_size.y = clampf(h * 0.22, 155.0, 200.0)
+		main_vsplit.split_offset = 0
+		top_hsplit.split_offset = 0
+	else:
+		left_tabs.custom_minimum_size.x = 124
+		viewport_pane.custom_minimum_size.x = 180
+		behavior_dock_host.custom_minimum_size.x = 185
+		right_tabs.custom_minimum_size.x = 148
+		bottom_tabs.custom_minimum_size.y = clampf(h * 0.22, 148.0, 185.0)
+		main_vsplit.split_offset = 0
+		top_hsplit.split_offset = 0
+	_update_connect_pill()
+	_refresh_lock_ui()
+
+func focus_gdscript_dock():
+	if is_instance_valid(bottom_tabs) and hat_docks != null and is_instance_valid(hat_docks.script_panel):
+		bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.script_panel))
 
 func redock_graph_panel():
 	if is_instance_valid(graph_panel) and is_instance_valid(behavior_dock_host):
@@ -1023,16 +1817,17 @@ func zoom_extents_character():
 	var actor = builder.actor if is_instance_valid(builder.actor) else null
 	var rig: Skeleton3D = actor.get_node_or_null(builder.skeleton_path) as Skeleton3D if is_instance_valid(actor) else null
 	hat_camera.zoom_extents_character(actor, rig)
+	mark_viewport_dirty()
 	status.text = "HAT Y · 현재 캐릭터 AABB 맞춤 완료"
 
 func trigger_rebuild_all() -> Array:
 	var issues := hat_docks.run_rebuild_validation()
-	bottom_tabs.current_tab = 4 # Rebuild Errors
+	bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.rebuild_panel))
 	status.text = "Rebuild All (Ctrl+E) · 오류/경고 %d건" % issues.size()
 	return issues
 
 func open_find_panel(query := ""):
-	bottom_tabs.current_tab = 5 # Find Results
+	bottom_tabs.current_tab = maxi(0, bottom_tabs.get_tab_idx_from_control(hat_docks.find_panel))
 	hat_docks.focus_find(query)
 
 func _on_movie_frame_changed(_frame_idx: int, frame_data: Dictionary):
@@ -1040,6 +1835,7 @@ func _on_movie_frame_changed(_frame_idx: int, frame_data: Dictionary):
 		graph_panel.set_active_state_display(str(frame_data.state), str(frame_data.get("winner", "")))
 	hat_docks.update_live_telemetry(frame_data)
 	_update_connect_pill()
+	mark_viewport_dirty()
 
 func _on_viewport_gui_input(event: InputEvent):
 	if replaying:
@@ -1048,6 +1844,7 @@ func _on_viewport_gui_input(event: InputEvent):
 	if consumed:
 		if event is InputEventMouseButton and event.pressed:
 			screen.grab_focus()
+		mark_viewport_dirty()
 		screen.accept_event()
 
 # --- HAT Asset/Scene Tree Depth Expand (0-9 / `) & Re-Sort (F3) ---
@@ -1100,6 +1897,10 @@ func select_parent_node():
 	status.text = "Selected Parent StateMachine (C)"
 
 func _exit_tree():
+	if suppress_exit_cleanup:
+		return
+	if lease_role == "WRITER" and history.file_name != "":
+		release_file_lock("studio_closed")
 	live_client.disconnect_link()
 	mcp.stop()
 	replay_client.stop()
@@ -1140,6 +1941,17 @@ func _shortcut_input(event):
 	# Global HAT shortcuts (always active)
 	if code == KEY_F1 and not ctrl and not alt:
 		HatShortcuts.show_dialog(self)
+		get_viewport().set_input_as_handled()
+		return
+	if code == KEY_F11 and not ctrl and not alt:
+		if shift:
+			toggle_maximize_view()
+		else:
+			toggle_viewport_expand()
+		get_viewport().set_input_as_handled()
+		return
+	if code == KEY_U and ctrl and shift and not alt and Engine.is_editor_hint():
+		editor_dock_toggle_requested.emit()
 		get_viewport().set_input_as_handled()
 		return
 	if ctrl and not alt:
@@ -1372,6 +2184,8 @@ func reset_map():
 	speed.clear()
 	running = false
 	builder = Builder.new()
+	_cached_rig_actor = null
+	_cached_rig = null
 	last_file = ""
 	failure = ""
 	state_notes.clear()
@@ -1379,6 +2193,7 @@ func reset_map():
 	selection_cursor = -1
 	status.text = "빈 맵  ·  장면에 추가할 항목을 선택하세요. (F1: HAT 단축키 목록)"
 	refresh()
+	mark_viewport_dirty()
 
 func allowed(id: String) -> bool:
 	if running:
@@ -1432,6 +2247,13 @@ func select_state(id: String, select_graph: bool):
 		get_viewport().gui_release_focus()
 	if select_graph and is_instance_valid(graph_panel) and graph_panel.is_active_view():
 		graph_panel.focus_state(id, true)
+	if not running and is_instance_valid(builder.actor):
+		var ap: AnimationPlayer = builder.actor.get_node_or_null("AnimationPlayer")
+		if ap and ap.has_animation(id):
+			ap.play(id)
+			ap.seek(0.0, true)
+			ap.pause()
+			mark_viewport_dirty()
 
 func refresh():
 	refresh_buttons()
@@ -1492,6 +2314,45 @@ func refresh():
 				clips.add_item(clip)
 		speed.text = String.num(builder.actor.run_speed, 3)
 		info.text = "달리기 속도 (m/s)   ·   본 %d개" % builder.actor.get_node(builder.skeleton_path).get_bone_count()
+		# Auto-apply Viewers overlays declared by the behavior document
+		var vspec: Array = builder.actor.graph.get("viewers", {}).get("enabled", [])
+		var vsig := str(history.file_name) + "|" + str(vspec)
+		if not vspec.is_empty() and vsig != _last_viewers_sig:
+			_last_viewers_sig = vsig
+			for ovk in hat_camera.overlays.keys():
+				var want_on := str(ovk) in vspec or str(ovk) == "display_mesh"
+				hat_camera.set_overlay(str(ovk), want_on)
+				if overlay_buttons.has(ovk) and is_instance_valid(overlay_buttons[ovk]):
+					overlay_buttons[ovk].set_pressed_no_signal(want_on)
+		elif history.file_name != "" and not _last_viewers_sig.begins_with(history.file_name + "|"):
+			_last_viewers_sig = vsig
+		# Sync Rig Swap picker to active character asset
+		if is_instance_valid(rig_swap_picker):
+			var active_asset: String = builder.folder.get_file()
+			for r_idx in rig_swap_picker.item_count:
+				if rig_swap_picker.get_item_text(r_idx) == active_asset:
+					rig_swap_picker.select(r_idx)
+					break
+		# Sync AnimSet / AnimBundle quick picker
+		if is_instance_valid(anim_set_picker):
+			anim_set_picker.clear()
+			var sets_map: Dictionary = builder.actor.graph.get("animation_sets", {})
+			var bundles_map: Dictionary = builder.actor.graph.get("animation_bundles", builder.actor.graph.get("anim_bundles", {}))
+			var cur_set := str(builder.actor.graph.get("active_anim_set", ""))
+			var cur_bundle := str(builder.actor.graph.get("active_anim_bundle", ""))
+			for sname in sets_map:
+				anim_set_picker.add_item("Set: " + str(sname))
+				anim_set_picker.set_item_metadata(anim_set_picker.item_count - 1, {"kind": "set", "name": str(sname)})
+				if str(sname) == cur_set:
+					anim_set_picker.select(anim_set_picker.item_count - 1)
+			for bname in bundles_map:
+				anim_set_picker.add_item("Bundle: " + str(bname))
+				anim_set_picker.set_item_metadata(anim_set_picker.item_count - 1, {"kind": "bundle", "name": str(bname)})
+				if str(bname) == cur_bundle:
+					anim_set_picker.select(anim_set_picker.item_count - 1)
+			if anim_set_picker.item_count == 0:
+				anim_set_picker.add_item("(Anim Set / Bundle 없음)")
+			anim_set_picker.disabled = (sets_map.is_empty() and bundles_map.is_empty())
 	else:
 		info.text = "캐릭터를 먼저 배치하세요."
 	status.tooltip_text = status.text
@@ -1499,6 +2360,8 @@ func refresh():
 		hat_timeline.sync_from_studio()
 	hat_docks.refresh_static()
 	hat_docks.update_live_telemetry()
+	_refresh_control_palette()
+	mark_viewport_dirty()
 
 func describe(id: String, args: Dictionary) -> String:
 	match id:
@@ -1681,8 +2544,10 @@ func apply_step(id: String, args: Dictionary, export_file := false) -> bool:
 			elif args.op == "controls" and args.settings.has("yaw") and world.has_node("FollowCamera"): actor.frame_camera()
 		"event":
 			if not actor.graph.edges.has(args.id) or actor.graph.edges[args.id].when != "event": failure = "이벤트 전이가 없습니다."
-			else: actor.trigger = args.id
-		"speed": actor.run_speed = float(args.value)
+			else:
+				actor.trigger = args.id
+		"speed":
+			actor.run_speed = float(args.value)
 		"save":
 			if export_file: save_map()
 		"play":
@@ -1701,7 +2566,8 @@ func apply_step(id: String, args: Dictionary, export_file := false) -> bool:
 			actor.start()
 			actor.trace_enabled = true
 			get_viewport().gui_release_focus()
-		"input": actor.set_key(args.key, args.down)
+		"input":
+			actor.set_key(args.key, args.down)
 		"orbit":
 			actor.orbit -= args.x * 0.006
 			actor.elevation = clampf(actor.elevation + args.y * 0.005, -0.1, 1.15)
@@ -1720,19 +2586,24 @@ func apply_step(id: String, args: Dictionary, export_file := false) -> bool:
 					cam_mode_picker.select(hat_camera.mode)
 	if running and not failure and id in ["input", "orbit", "zoom", "event", "graph"]:
 		input_log.append({"tick": actor.tick + 1, "op": id, "args": args.duplicate(true)})
+	if not failure:
+		mark_viewport_dirty()
 	return failure.is_empty()
 
 func perform(id: String, args: Dictionary, source: String):
-	if read_only:
-		failure = "읽기 전용 이력입니다. 편집하려면 일반 모드로 다시 여세요."
+	var is_doc_op := History.is_doc_edit_op(id, args)
+	if read_only and (is_doc_op or id != "graph"):
+		failure = "잠긴 읽기 전용(RO) 문서입니다. [해제 요청] 또는 [강제 탈취]로 편집 권한을 얻으세요." if lease_role == "LOCKED_RO" else "읽기 전용 이력입니다. 편집하려면 일반 모드로 다시 여세요."
 	elif history.position >= History.LIMIT:
 		failure = "이력 512단계에 도달했습니다."
 	elif apply_step(id, args, true):
-		if id in ["event", "input"] or (id == "graph" and args.op == "set_flag"):
+		if id in ["event", "input"] or (id == "graph" and args.op in ["set_flag", "set_var"]):
 			builder.actor.origin = source
 		history.append(id, args, source, elapsed)
 		if id in ["input", "orbit", "zoom", "stop", "event"]:
 			history.steps.back().tick = builder.actor.tick
+		if is_doc_op and lease_role == "WRITER" and history.file_name != "":
+			doc_sync.touch_activity(history.file_name, studio_id)
 		elapsed = 0
 		action_applied.emit(id)
 	if failure:
@@ -1852,16 +2723,293 @@ func move_to(index: int, other = null):
 	status.text = "작업 이력   %d / %d" % [index, history.steps.size()]
 	refresh()
 
+var prefer_v6_content: bool = true
+
+func _preset_stem(fn: String) -> String:
+	var base := fn.get_file()
+	if base.ends_with(".character.json"):
+		return base.trim_suffix(".character.json")
+	if base.ends_with(".st.json"):
+		return base.trim_suffix(".st.json")
+	return base.get_basename()
+
+func _scan_history_presets() -> Array:
+	var seen_stems := {}
+	var out := []
+	if prefer_v6_content:
+		var v6_dir := ProjectSettings.globalize_path("res://Content/Characters")
+		if DirAccess.dir_exists_absolute(v6_dir):
+			for f in DirAccess.get_files_at(v6_dir):
+				if f.ends_with(".character.json"):
+					var stem := _preset_stem(f)
+					if not seen_stems.has(stem):
+						seen_stems[stem] = true
+						out.append(f)
+	for d in [History.DIR, History.WEB_DIR]:
+		if not DirAccess.dir_exists_absolute(d):
+			continue
+		for f in DirAccess.get_files_at(d):
+			if f.ends_with(".json"):
+				var stem := _preset_stem(f)
+				if not seen_stems.has(stem):
+					seen_stems[stem] = true
+					out.append(f)
+	out.sort()
+	return out
+
+var _v6_active_docs: Dictionary = {}
+
+func open_v6_character(char_json_path: String) -> bool:
+	reset_map()
+	builder.add_floor(world)
+	builder.add_light(world)
+	builder.add_camera(world)
+	var res: Dictionary = builder.load_v6_character(world, char_json_path)
+	if not bool(res.get("ok", false)):
+		failure = str(res.get("error", builder.error))
+		status.text = failure
+		return false
+	const Codec = preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
+	res["semantic_hash"] = Codec.compute_semantic_hash(res.st_doc)
+	if is_instance_valid(builder.actor):
+		builder.actor.graph["st_id"] = str(res.st_doc.get("id", "st_doc"))
+		builder.actor.graph["semantic_hash"] = str(res["semantic_hash"])
+	_v6_active_docs = res
+	read_only = false
+	refresh()
+	return true
+
+func cook_active_v6_character() -> Dictionary:
+	var issues := trigger_rebuild_all()
+	var err_list := []
+	for iss in issues:
+		if str(iss.get("severity", "")) == "ERROR":
+			err_list.append(str(iss.get("message", "")))
+	if not err_list.is_empty():
+		status.text = "Cook 차단 (%d건 오류) · Rebuild Errors 탭을 확인하세요." % err_list.size()
+		return {"ok": false, "blocked": true, "errors": err_list, "issues": issues}
+	const Cooker = preload("res://addons/motion_studio/cook/motion_cooker.gd")
+	var cres: Dictionary = Cooker.cook_all()
+	if not bool(cres.get("ok", false)):
+		status.text = "Cook 실패: " + str(cres.get("errors", []))
+		if hat_docks != null:
+			hat_docks.log_output("Cook v6 실패: " + str(cres.get("errors", [])))
+		return cres
+	var st_mb := float(cres.get("stats", {}).get("cooked_models_bytes", 0) + cres.get("stats", {}).get("cooked_anims_bytes", 0) + cres.get("stats", {}).get("cooked_meta_bytes", 0)) / 1048576.0
+	status.text = "Cook v6 완료 · 캐릭터 %d종 (%.2f MB)" % [int(cres.get("character_count", 0)), st_mb]
+	if hat_docks != null:
+		hat_docks.log_output(status.text)
+	return cres
+
+func save_v6_documents() -> Dictionary:
+	if _v6_active_docs.is_empty() or not is_instance_valid(builder.actor):
+		return {"ok": false, "error": "no active v6 character loaded"}
+	const Codec = preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
+	var st_path := str(_v6_active_docs.st_path)
+	var lay_path := str(_v6_active_docs.layout_path)
+	var old_st: Dictionary = _v6_active_docs.st_doc
+	var conv := Codec.graph_to_v6_st_and_layout(builder.actor.graph, str(old_st.get("id", "st_doc")), str(old_st.get("name", "ST")))
+	var new_st: Dictionary = conv.st
+	var new_lay: Dictionary = conv.layout
+	var v_st := Codec.validate_st(new_st)
+	if not v_st.syntax_errors.is_empty():
+		return {"ok": false, "error": "syntax validation failed: " + str(v_st.syntax_errors)}
+	var old_st_sha := Codec.compute_semantic_hash(old_st)
+	var new_st_sha := Codec.compute_semantic_hash(new_st)
+	var bundle := {
+		lay_path: Codec.stringify_canonical(new_lay),
+	}
+	# Preserve exact bytes of *.st.json when only editor layout coordinates changed
+	if new_st_sha != old_st_sha:
+		bundle[st_path] = Codec.stringify_canonical(new_st)
+	var sr: Dictionary = doc_sync.save_atomic_bundle(bundle, studio_id, lease_fencing_token)
+	if sr.get("ok", false):
+		_v6_active_docs.st_doc = new_st
+		_v6_active_docs.layout_doc = new_lay
+		_v6_active_docs.st_sha256 = new_st_sha
+		history.dirty = false
+	return sr
+
+func _refresh_presets_list():
+	if not is_instance_valid(preset_picker):
+		return
+	var cur := str(preset_picker.get_item_metadata(preset_picker.selected)) if preset_picker.selected >= 0 else ""
+	preset_picker.clear()
+	var files := _scan_history_presets()
+	var active_target := str(history.file_name if history.file_name != "" else cur)
+	var active_stem := _preset_stem(active_target)
+	for fn in files:
+		var fn_s := str(fn)
+		preset_picker.add_item(_preset_stem(fn_s))
+		preset_picker.set_item_metadata(preset_picker.item_count - 1, fn_s)
+		if fn_s == cur or fn_s == history.file_name or (active_stem != "" and _preset_stem(fn_s) == active_stem):
+			preset_picker.select(preset_picker.item_count - 1)
+	if is_instance_valid(preset_tree):
+		preset_tree.clear()
+		var troot := preset_tree.create_item()
+		var active_fn: String = active_target
+		var filter_q: String = preset_search.text.strip_edges().to_lower() if is_instance_valid(preset_search) else ""
+		var matched: Array = []
+		for fn_raw in files:
+			var fn: String = str(fn_raw)
+			var stem: String = _preset_stem(fn)
+			if filter_q == "" or filter_q in fn.to_lower() or filter_q in stem.to_lower():
+				matched.append(fn)
+		if not matched.is_empty():
+			var folder := preset_tree.create_item(troot)
+			folder.set_text(0, "Behaviors (%d)" % matched.size())
+			folder.set_custom_color(0, Color("74f3d0"))
+			folder.collapsed = false
+			for fn in matched:
+				var bn: String = _preset_stem(str(fn))
+				var row: TreeItem = preset_tree.create_item(folder)
+				row.set_text(0, bn)
+				row.set_metadata(0, fn)
+				if str(fn) == active_fn or (active_stem != "" and bn == active_stem):
+					row.set_custom_color(0, Color("66e2c4"))
+					row.select(0)
+
+func swap_rig(target_rig: String) -> bool:
+	if target_rig == "" or replaying:
+		return false
+	var was_running := running
+	if was_running:
+		action("stop")
+	if not builder.swap_character_rig(world, target_rig):
+		status.text = builder.error
+		return false
+	if is_instance_valid(clips):
+		clips.clear()
+	if is_instance_valid(graph_panel):
+		graph_panel.sync_graph()
+	refresh()
+	if was_running and allowed("play"):
+		action("play")
+	var bone_cnt := 0
+	if is_instance_valid(builder.actor) and builder.actor.has_node(builder.skeleton_path):
+		bone_cnt = builder.actor.get_node(builder.skeleton_path).get_bone_count()
+	status.text = "Rig 교체 완료 · %s (본 %d개 · 클립 %d/%d)" % [target_rig, bone_cnt, builder.bindings.size(), builder.slots().size()]
+	return true
+
+func open_preset(file_name: String) -> bool:
+	if file_name == "" or replaying:
+		return false
+	if is_pie_attached():
+		set_auto_attach(false, false)
+		detach_pie_instance()
+	if is_instance_valid(hat_timeline):
+		if hat_timeline.is_movie_loaded():
+			hat_timeline.unload_movie()
+		hat_timeline.clear_live_history()
+	if running:
+		action("stop")
+	if is_instance_valid(graph_panel):
+		graph_panel.current_sub_sm = ""
+		graph_panel.flow_root_state = ""
+	if file_name.ends_with(".character.json"):
+		var clean_fn := file_name.get_file()
+		var full_path := file_name if file_name.begins_with("res://") else ("res://Content/Characters/" + clean_fn)
+		if lease_role == "WRITER" and history.file_name != "" and history.file_name != clean_fn:
+			release_file_lock("switched_file")
+		var target_ro := false
+		var acq := doc_sync.acquire_lease(clean_fn, studio_id, studio_label, false)
+		if bool(acq.get("ok", false)):
+			lease_fencing_token = int(acq.get("fencing_token", 1))
+			lease_role = "WRITER"
+		else:
+			lease_fencing_token = 0
+			lease_role = "LOCKED_RO"
+			target_ro = true
+		failure = ""
+		if open_v6_character(full_path):
+			read_only = target_ro
+			history.file_name = clean_fn
+			history.dirty = false
+			_refresh_lock_ui()
+		else:
+			if lease_role == "WRITER":
+				release_file_lock("open_v6_failed")
+	else:
+		_v6_active_docs = {}
+		load_history(file_name)
+	_refresh_presets_list()
+	if failure == "" and is_instance_valid(graph_panel):
+		graph_panel.zoom_extents_all()
+	return failure == ""
+
+func _refresh_control_palette():
+	if not is_instance_valid(control_palette_bar):
+		return
+	var pie_on := is_pie_attached()
+	var actor = builder.actor
+	var ev_names := []
+	if pie_on:
+		for ev in live_client.instance_detail.get("events", []):
+			var nm := str(ev.get("event_name", ev.get("id", "")))
+			if nm != "" and nm not in ev_names:
+				ev_names.append(nm)
+	elif is_instance_valid(actor):
+		for eid in actor.graph.get("edges", {}):
+			var e: Dictionary = actor.graph.edges[eid]
+			if e.when == "event" or str(e.get("event_name", "")) != "":
+				var nm := str(e.get("event_name", eid))
+				if nm != "" and nm not in ev_names:
+					ev_names.append(nm)
+	var sig := str(ev_names) + ":" + str(running) + ":" + str(pie_on)
+	if sig == _last_palette_sig:
+		return
+	_last_palette_sig = sig
+	for ch in control_palette_bar.get_children():
+		ch.queue_free()
+	if ev_names.is_empty():
+		var hint := label(control_palette_bar, "Control Palette · 이벤트 전이가 있는 비헤이비어를 열면 빠른 발화 버튼이 표시됩니다.", 11, "7f99b8")
+		return
+	label(control_palette_bar, "Palette:", 11, "fde578")
+	var shown := mini(10, ev_names.size())
+	for i in shown:
+		var ev_str: String = ev_names[i]
+		var b := Button.new()
+		b.text = ev_str
+		b.custom_minimum_size.y = 24
+		b.add_theme_font_size_override("font_size", 11)
+		b.tooltip_text = "Control Palette: '%s' 이벤트 즉시 발화" % ev_str
+		b.pressed.connect(func():
+			if not running and not is_pie_attached() and allowed("play"):
+				action("play")
+			raise_event_live(ev_str))
+		control_palette_bar.add_child(b)
+
 func load_history(file: String, locked := false):
+	_v6_active_docs = {}
+	if lease_role == "WRITER" and history.file_name != "" and history.file_name != file:
+		release_file_lock("switched_file")
 	var next := History.new()
 	failure = next.read_file(file)
 	if not failure:
 		var prior := read_only
-		read_only = locked
+		var target_ro := locked
+		if not locked:
+			var acq := doc_sync.acquire_lease(file, studio_id, studio_label, false)
+			if bool(acq.get("ok", false)):
+				lease_fencing_token = int(acq.get("fencing_token", 1))
+				lease_role = "WRITER"
+				target_ro = false
+			else:
+				lease_fencing_token = 0
+				lease_role = "LOCKED_RO"
+				target_ro = true
+		else:
+			lease_fencing_token = 0
+			lease_role = "LOCKED_RO"
+		read_only = target_ro
 		move_to(next.position, next)
 		if failure:
 			read_only = prior
 			refresh()
+		else:
+			history.dirty = false
+			history.saved_cursor = history.position
+			_refresh_lock_ui()
 	if failure:
 		status.text = failure
 
@@ -1919,9 +3067,44 @@ func action(id: String):
 			confirm.canceled.connect(confirm.queue_free)
 			confirm.popup_centered()
 		"save_history":
-			failure = history.save()
-			if not failure:
-				document_changed.emit()
+			if not _v6_active_docs.is_empty():
+				var v6_sr: Dictionary = save_v6_documents()
+				if not bool(v6_sr.get("ok", false)):
+					failure = str(v6_sr.get("error", v6_sr.get("error_code", "v6 저장 실패")))
+					status.text = failure
+				else:
+					failure = ""
+					var st_saved: bool = v6_sr.get("sha256_map", {}).has(str(_v6_active_docs.get("st_path", "")))
+					status.text = "v6 저장 완료 (%s)" % ("*.st.json + layout 갱신" if st_saved else "*.st.json 무변경 보존 + layout 갱신")
+					document_changed.emit()
+					_sync_saved_to_live_link()
+			elif history.file_name != "":
+				var save_res := history.save_atomic(doc_sync, history.file_name, studio_id, lease_fencing_token)
+				if not bool(save_res.get("ok", false)):
+					var ec := str(save_res.get("error_code", ""))
+					if ec == "LEASE_STOLEN":
+						lease_role = "LOCKED_RO"
+						read_only = true
+						var conflict := doc_sync.write_conflict_copy(History.DIR + history.file_name, JSON.stringify(history.document(), "  ", false, true))
+						failure = "잠금이 다른 스튜디오에 의해 탈취되어 저장이 차단되었습니다. 충돌 사본: " + conflict.get_file()
+					elif ec == "SHA_CONFLICT":
+						var conflict := doc_sync.write_conflict_copy(History.DIR + history.file_name, JSON.stringify(history.document(), "  ", false, true))
+						failure = "디스크 파일이 외부에서 먼저 수정되었습니다. 충돌 사본: " + conflict.get_file()
+					else:
+						failure = str(save_res.get("message", "저장에 실패했습니다: " + ec))
+				else:
+					failure = ""
+					document_changed.emit()
+					_sync_saved_to_live_link()
+			else:
+				failure = history.save()
+				if not failure:
+					history.base_sha256 = doc_sync.compute_file_sha256(History.DIR + history.file_name)
+					history.saved_cursor = history.position
+					history.saved_doc_revision = history.doc_revision
+					acquire_file_lock(false)
+					document_changed.emit()
+					_sync_saved_to_live_link()
 			status.text = failure if failure else "이력 저장 완료   " + history.file_name
 			refresh()
 		"theme": edit_theme()
@@ -2054,10 +3237,209 @@ func edit_theme():
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.popup_centered()
 
+func set_viewport_view_mode(mode_idx: int) -> void:
+	if hat_camera != null:
+		hat_camera.set_view_mode(mode_idx)
+		_sync_chrome_menu_checks()
+
+func set_heatmap_inspect_bone(bone_idx: int) -> void:
+	if hat_camera != null:
+		hat_camera.set_inspect_bone(bone_idx)
+
+func get_active_kawaii_modifier() -> Node:
+	if not is_instance_valid(builder.actor) or not builder.actor.has_node(builder.skeleton_path):
+		return null
+	var rig := builder.actor.get_node_or_null(builder.skeleton_path) as Skeleton3D
+	if not is_instance_valid(rig):
+		return null
+	for child in rig.get_children():
+		if child.has_method("get_debug_chain_info"):
+			return child
+	return null
+
+func ensure_kawaii_modifier() -> Node:
+	var existing: Node = get_active_kawaii_modifier()
+	if is_instance_valid(existing):
+		return existing
+	if not is_instance_valid(builder.actor) or not builder.actor.has_node(builder.skeleton_path):
+		return null
+	var rig := builder.actor.get_node_or_null(builder.skeleton_path) as Skeleton3D
+	if not is_instance_valid(rig):
+		return null
+	var kmod: Node = ExtRegistry.create_skeleton_modifier("KawaiiPhysics")
+	if not is_instance_valid(kmod):
+		return null
+	kmod.name = "KawaiiPhysicsModifier"
+	rig.add_child(kmod)
+	return kmod
+
+func attach_kawaii_modifiers_from_json(json_path: String) -> Dictionary:
+	var kmod: Node = ensure_kawaii_modifier()
+	if not is_instance_valid(kmod):
+		return {"ok": false, "error": "motion_studio_kawaii addon not enabled or no active Skeleton3D"}
+	var res: Dictionary = kmod.call("load_from_json_file", json_path)
+	# The same file may carry typed NM records; hand it to the actor's modifier stack too.
+	if res.get("ok", false) and builder.actor.has_method("load_modifier_document"):
+		var doc_raw = JSON.parse_string(FileAccess.get_file_as_string(json_path))
+		if doc_raw is Dictionary:
+			var nm_res: Dictionary = builder.actor.load_modifier_document(doc_raw)
+			res["typed_modifiers"] = nm_res.get("passthrough", []).size()
+			if not nm_res.get("ok", false):
+				res["typed_error"] = str(nm_res.get("error", ""))
+	if hat_camera != null:
+		hat_camera.visual_dirty = true
+	if hat_docks != null:
+		hat_docks.refresh_extension_panels()
+	return res
+
+func attach_kawaii_modifiers_from_glb(glb_path: String) -> Dictionary:
+	var kmod: Node = ensure_kawaii_modifier()
+	if not is_instance_valid(kmod):
+		return {"ok": false, "error": "motion_studio_kawaii addon not enabled or no active Skeleton3D"}
+	var res: Dictionary = kmod.call("load_from_glb_extras", glb_path)
+	if hat_camera != null:
+		hat_camera.visual_dirty = true
+	if hat_docks != null:
+		hat_docks.refresh_extension_panels()
+	return res
+
 func dispatch(name: String, args: Dictionary) -> Dictionary:
+	if not PieLiveLink.is_dev_build():
+		return {"error": "DEV_ONLY_BLOCKED"}
 	failure = ""
-	if replaying and name not in ["history_get", "history_stop"]:
+	if name == "set_view_mode":
+		var mode_val = args.get("mode", 0)
+		var mode_idx := int(mode_val)
+		if mode_val is String:
+			var lower := str(mode_val).to_lower()
+			if lower in ["textured", "default"]: mode_idx = HatViewportCamera.ViewMode.TEXTURED
+			elif lower in ["xray", "x-ray", "xray_bones"]: mode_idx = HatViewportCamera.ViewMode.XRAY_BONES
+			elif lower in ["heatmap", "skinning_heatmap"]: mode_idx = HatViewportCamera.ViewMode.SKINNING_HEATMAP
+			elif lower in ["wireframe", "wire"]: mode_idx = HatViewportCamera.ViewMode.WIREFRAME
+		set_viewport_view_mode(mode_idx)
+		if args.has("inspect_bone"):
+			set_heatmap_inspect_bone(int(args.get("inspect_bone", -1)))
+		return {"ok": true, "view_mode": hat_camera.view_mode, "inspect_bone": hat_camera.inspect_bone_index}
+	if name == "load_kawaii_modifiers":
+		var path := str(args.get("path", ""))
+		if path == "":
+			return {"error": "path 인수가 필요합니다."}
+		var res := attach_kawaii_modifiers_from_glb(path) if path.to_lower().ends_with(".glb") else attach_kawaii_modifiers_from_json(path)
+		if res.get("ok", false):
+			var kmod: Node = get_active_kawaii_modifier()
+			return {"ok": true, "format": str(res.get("format", "")), "chains": int(kmod.call("get_chain_count")) if is_instance_valid(kmod) else 0}
+		return {"error": str(res.get("error", "load_kawaii_modifiers failed"))}
+	if replaying and name not in ["history_get", "history_stop", "v6_list"]:
 		return {"error": "리플레이를 먼저 중지하세요."}
+	if name == "v6_list":
+		var chars := []
+		var sts := []
+		var cdir := ProjectSettings.globalize_path("res://Content/Characters")
+		if DirAccess.dir_exists_absolute(cdir):
+			for f in DirAccess.get_files_at(cdir):
+				if str(f).ends_with(".character.json"):
+					chars.append(str(f))
+		var sdir := ProjectSettings.globalize_path("res://Content/StateMachines")
+		if DirAccess.dir_exists_absolute(sdir):
+			for f in DirAccess.get_files_at(sdir):
+				if str(f).ends_with(".st.json"):
+					sts.append(str(f))
+		chars.sort()
+		sts.sort()
+		return {"ok": true, "characters": chars, "state_machines": sts, "active_character": str(_v6_active_docs.get("char_path", ""))}
+	if name == "v6_open":
+		var req_ch := str(args.get("character", ""))
+		if req_ch == "":
+			return {"error": "character 인수가 필요합니다."}
+		var target_ch := req_ch if req_ch.ends_with(".character.json") else (req_ch + ".character.json")
+		if not open_preset(target_ch.get_file()):
+			return {"error": failure if failure != "" else "v6 character open failed"}
+		return {
+			"ok": true,
+			"char_path": str(_v6_active_docs.get("char_path", "")),
+			"st_path": str(_v6_active_docs.get("st_path", "")),
+			"layout_path": str(_v6_active_docs.get("layout_path", "")),
+			"st_sha256": str(_v6_active_docs.get("st_sha256", "")),
+			"semantic_hash": str(_v6_active_docs.get("semantic_hash", "")),
+			"st_doc": _v6_active_docs.get("st_doc", {}),
+			"char_doc": _v6_active_docs.get("char_doc", {}),
+		}
+	if name == "v6_validate":
+		var req_ch := str(args.get("character", ""))
+		if req_ch != "" and str(_v6_active_docs.get("char_path", "")).get_file() != (req_ch if req_ch.ends_with(".character.json") else req_ch + ".character.json"):
+			var target_ch := req_ch if req_ch.ends_with(".character.json") else (req_ch + ".character.json")
+			if not open_preset(target_ch.get_file()):
+				return {"error": failure}
+		if _v6_active_docs.is_empty():
+			return {"error": "활성화된 v6 캐릭터가 없습니다."}
+		const CodecV6 = preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
+		var sd: Dictionary = _v6_active_docs.st_doc
+		var cd: Dictionary = _v6_active_docs.char_doc
+		var vst: Dictionary = CodecV6.validate_st(sd)
+		var spath := str(cd.get("script", sd.get("script", {}).get("path", "")))
+		var sc_errs: Array = CodecV6.validate_script_contract(sd, spath, cd) if spath != "" else []
+		return {"ok": vst.ok and sc_errs.is_empty(), "syntax_errors": vst.syntax_errors, "semantic_errors": vst.semantic_errors, "contract_errors": sc_errs, "semantic_hash": CodecV6.compute_semantic_hash(sd)}
+	if name == "v6_patch_st":
+		if _v6_active_docs.is_empty():
+			return {"error": "v6_open으로 v6 캐릭터를 먼저 여세요."}
+		if read_only and not bool(args.get("dry_run", false)):
+			return {"error": "읽기 전용 잠금 상태이므로 패치를 적용할 수 없습니다."}
+		var ops = args.get("ops", [])
+		var exp_hash := str(args.get("expected_semantic_hash", ""))
+		if not ops is Array or exp_hash == "":
+			return {"error": "ops(배열)와 expected_semantic_hash가 필요합니다."}
+		const CodecV6 = preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
+		var pr: Dictionary = CodecV6.apply_json_patch(_v6_active_docs.st_doc, ops, exp_hash)
+		if not bool(pr.get("ok", false)):
+			return {"error": str(pr.get("error", "JSON Patch failed"))}
+		var patched_st: Dictionary = pr.doc
+		var vst: Dictionary = CodecV6.validate_st(patched_st)
+		if not vst.ok:
+			return {"error": "패치 후 스키마/의미 검증 실패: " + str(vst.syntax_errors + vst.semantic_errors)}
+		var cd: Dictionary = _v6_active_docs.char_doc
+		var spath := str(cd.get("script", patched_st.get("script", {}).get("path", "")))
+		var sc_errs: Array = CodecV6.validate_script_contract(patched_st, spath, cd) if spath != "" else []
+		if not sc_errs.is_empty():
+			return {"error": "스크립트 계약 검증 실패: " + "; ".join(sc_errs)}
+		var next_hash := CodecV6.compute_semantic_hash(patched_st)
+		var is_dry := bool(args.get("dry_run", false))
+		if not is_dry:
+			var st_path := str(_v6_active_docs.st_path)
+			var sr: Dictionary = doc_sync.save_atomic_bundle({st_path: CodecV6.stringify_canonical(patched_st)}, studio_id, lease_fencing_token)
+			if not bool(sr.get("ok", false)):
+				return {"error": "원자적 저장 실패: " + str(sr)}
+			_v6_active_docs.st_doc = patched_st
+			_v6_active_docs.semantic_hash = next_hash
+			_v6_active_docs.st_sha256 = str(sr.get("sha256_map", {}).get(st_path, ""))
+			if is_instance_valid(builder.actor):
+				builder.actor.graph = CodecV6.v6_st_and_layout_to_graph(patched_st, _v6_active_docs.get("layout_doc", {}), cd)
+				builder.actor.graph["st_id"] = str(patched_st.get("id", "st_doc"))
+				builder.actor.graph["semantic_hash"] = next_hash
+				refresh()
+		return {"ok": true, "dry_run": is_dry, "saved": not is_dry, "semantic_hash": next_hash, "st_path": str(_v6_active_docs.get("st_path", ""))}
+	if name == "v6_cook":
+		return cook_active_v6_character()
+	if name == "v6_reload":
+		if _v6_active_docs.is_empty():
+			return {"ok": true, "reloaded": false, "reason": "no active v6 document"}
+		var prev_ro := read_only
+		var prev_role := lease_role
+		var prev_tok := lease_fencing_token
+		var prev_fname := history.file_name
+		var ch_path := str(_v6_active_docs.get("char_path", ""))
+		if ch_path == "" or not open_v6_character(ch_path):
+			return {"error": failure if failure != "" else "v6 reload failed"}
+		read_only = prev_ro
+		lease_role = prev_role
+		lease_fencing_token = prev_tok
+		history.file_name = prev_fname
+		history.dirty = false
+		_refresh_lock_ui()
+		_refresh_presets_list()
+		if is_instance_valid(graph_panel):
+			graph_panel.zoom_extents_all()
+		status.text = "v6 핫리로드 완료: " + prev_fname
+		return {"ok": true, "reloaded": true, "char_path": ch_path, "semantic_hash": str(_v6_active_docs.get("semantic_hash", ""))}
 	if name.begins_with("history_") and not args.is_empty() and name not in ["history_theme", "history_load"]:
 		return {"error": "이 도구는 인수가 없습니다."}
 	match name:
@@ -2248,35 +3630,52 @@ func highlight_item(list: ItemList, value: String) -> Vector2:
 	return list.get_global_rect().get_center()
 
 func _process(delta):
-	mcp.poll(dispatch)
-	live_client.poll()
+	var is_web := OS.has_feature("web")
+	if not is_web:
+		mcp.poll(dispatch)
+		live_client.poll()
+		live_client.poll_reconnect(delta)
+	_sync_viewport_update_mode()
 	if not replaying:
 		elapsed += delta
 		if running and elapsed >= 0.08:
 			flush_drag()
-		hat_camera.update_frame(self, delta)
-		_pie_discovery_accum += delta
-		if _pie_discovery_accum >= 2.0:
-			_pie_discovery_accum = 0.0
-			if not is_pie_attached():
-				refresh_pie_instances()
-		if auto_attach_enabled and not is_pie_attached() and not running:
-			_auto_attach_accum += delta
-			if _auto_attach_accum >= 0.45:
-				_auto_attach_accum = 0.0
-				try_auto_attach_pie()
+		if hat_camera.update_frame(self, delta):
+			mark_viewport_dirty()
+		if not is_web:
+			_pie_discovery_accum += delta
+			if _pie_discovery_accum >= 2.0:
+				_pie_discovery_accum = 0.0
+				if not is_pie_attached():
+					refresh_pie_instances()
+			if auto_attach_enabled and not is_pie_attached() and not running:
+				_auto_attach_accum += delta
+				if _auto_attach_accum >= 0.45:
+					_auto_attach_accum = 0.0
+					try_auto_attach_pie()
 		_telemetry_accum += delta
 		if _telemetry_accum >= 0.06:
 			_telemetry_accum = 0.0
-			if not (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()) and not is_pie_attached():
+			if running and not (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()) and not is_pie_attached():
 				hat_docks.update_live_telemetry()
+		_lock_poll_accum += delta
+		if _lock_poll_accum >= 0.5:
+			_lock_poll_accum = 0.0
+			_poll_collab_locks()
 	var mode := "REPLAY" if replaying else ("PIE·LIVE" if is_pie_attached() else ("MOVIE" if (is_instance_valid(hat_timeline) and hat_timeline.is_movie_loaded()) else ("REC" if (is_instance_valid(hat_timeline) and hat_timeline.is_recording()) else ("PLAY" if running else "EDIT"))))
-	var state_tag: String = str(live_client.last_frame.get("state", live_client.subscribed_id)) if is_pie_attached() else (str(builder.actor.state) if (running and is_instance_valid(builder.actor)) else ("노드 %d" % world.get_child_count()))
-	phase.text = "%s  ·  %s" % [mode, state_tag]
+	var state_tag: String = str(live_client.last_frame.get("_matched_state_display", live_client.last_frame.get("state", live_client.subscribed_id))) if is_pie_attached() else (str(builder.actor.state) if (running and is_instance_valid(builder.actor)) else ("노드 %d" % world.get_child_count()))
+	var next_phase := "%s  ·  %s" % [mode, state_tag]
+	if is_pie_attached() and live_client.read_only_mode:
+		next_phase += " · RO-LINK"
+	if runtime_3d_limited and is_pie_attached():
+		next_phase += " · 3D제한"
 	if read_only:
-		phase.text += " · RO"
+		next_phase += " · RO"
 	if history.dirty and not replaying:
-		phase.text += " · *"
+		next_phase += " · *"
+	if next_phase != _last_phase_text:
+		_last_phase_text = next_phase
+		phase.text = next_phase
 	if not replaying:
 		return
 	replay_client.poll(replay_call)
@@ -2373,3 +3772,352 @@ func draw_pointer():
 	var points := PackedVector2Array([pointer, pointer + Vector2(3, 28), pointer + Vector2(10, 21), pointer + Vector2(16, 32), pointer + Vector2(22, 29), pointer + Vector2(16, 18), pointer + Vector2(26, 17), pointer])
 	cursor.draw_colored_polygon(points, accent)
 	cursor.draw_polyline(points, Color("092235"), 2.5, true)
+
+# --- Per-File Collab Lock, Unlock Request, Force-Steal, Idle Auto-Release & Remote Safe Save ---
+
+const IDLE_TIMEOUT_PRESETS := [0.0, 60.0, 180.0, 300.0, 600.0, 1800.0]
+
+func set_idle_unlock_policy(enabled: bool, timeout_sec: float, timeout_ms_override: int = -1):
+	doc_sync.update_lock_idle_policy(history.file_name, studio_id, enabled, timeout_sec, timeout_ms_override)
+	if live_client and live_client.connected and history.file_name != "":
+		live_client.send_lock_command("lock_config", {
+			"file": history.file_name,
+			"owner_id": studio_id,
+			"idle_auto_release": enabled,
+			"idle_timeout_sec": timeout_sec,
+		})
+	_refresh_lock_ui()
+
+func _on_idle_timeout_selected(idx: int):
+	if idx < 0 or idx >= IDLE_TIMEOUT_PRESETS.size():
+		return
+	var sec := float(IDLE_TIMEOUT_PRESETS[idx])
+	set_idle_unlock_policy(sec > 0.0, sec)
+	status.text = "유휴 자동 잠금 해제: " + ("사용 안 함 (수동 유지)" if sec <= 0.0 else ("%d분" % int(sec / 60.0)))
+
+func acquire_file_lock(force_steal: bool = false) -> bool:
+	if history.file_name == "":
+		lease_role = "UNLOCKED"
+		lease_fencing_token = 0
+		_refresh_lock_ui()
+		return false
+	var res := doc_sync.acquire_lease(history.file_name, studio_id, studio_label, force_steal)
+	if bool(res.get("ok", false)):
+		lease_fencing_token = int(res.get("fencing_token", 1))
+		lease_role = "WRITER"
+		read_only = false
+		_banner_mode = ""
+		if is_instance_valid(collab_banner):
+			collab_banner.visible = false
+		if live_client and live_client.connected:
+			live_client.send_lock_command("lock_force_steal" if force_steal else "lock_acquire", {
+				"file": history.file_name,
+				"owner_id": studio_id,
+				"owner_name": studio_label,
+				"fencing_token": lease_fencing_token,
+				"stolen_from": str(res.get("stolen_from", "")),
+				"idle_auto_release": doc_sync.idle_auto_release,
+				"idle_timeout_sec": doc_sync.idle_timeout_sec,
+			})
+		status.text = ("잠금 강제 탈취 완료 (%s · token=%d)" if force_steal else "편집 잠금 획득 (%s · token=%d)") % [history.file_name, lease_fencing_token]
+		_refresh_lock_ui()
+		refresh()
+		return true
+	lease_role = "LOCKED_RO"
+	lease_fencing_token = 0
+	read_only = true
+	var holder: String = str(res.get("lock", {}).get("owner_name", "다른 스튜디오"))
+	status.text = "잠금 보유 중 (%s): %s · 읽기 전용(RO)" % [holder, history.file_name]
+	_refresh_lock_ui()
+	refresh()
+	return false
+
+func release_file_lock(reason: String = "manual"):
+	if history.file_name == "":
+		return
+	doc_sync.release_lease(history.file_name, studio_id, reason)
+	lease_role = "UNLOCKED"
+	lease_fencing_token = 0
+	if live_client and live_client.connected:
+		live_client.send_lock_command("lock_release", {
+			"file": history.file_name,
+			"owner_id": studio_id,
+			"reason": reason,
+		})
+	_refresh_lock_ui()
+
+func extend_file_lock():
+	if history.file_name == "" or lease_role != "WRITER":
+		return
+	var res := doc_sync.touch_activity(history.file_name, studio_id)
+	if bool(res.get("ok", false)):
+		if live_client and live_client.connected:
+			live_client.send_lock_command("lock_touch", {"file": history.file_name, "owner_id": studio_id})
+		status.text = "편집 잠금 유휴 타이머 연장됨 (%s)" % history.file_name
+	_refresh_lock_ui()
+
+func request_file_unlock(reason: String = "") -> Dictionary:
+	if history.file_name == "":
+		return {"ok": false, "error_code": "NO_FILE"}
+	var res := doc_sync.request_unlock(history.file_name, studio_id, studio_label, reason)
+	if bool(res.get("ok", false)):
+		var req: Dictionary = res.get("request", {})
+		_pending_unlock_request_id = str(req.get("request_id", ""))
+		if live_client and live_client.connected:
+			live_client.send_lock_command("lock_request_release", req)
+		status.text = "잠금 해제 요청을 보냈습니다 (%s). 소유자 응답 대기 중..." % history.file_name
+	return res
+
+func respond_to_unlock_request(accepted: bool) -> Dictionary:
+	if history.file_name == "" or _pending_unlock_request.is_empty():
+		return {"ok": false, "error_code": "NO_PENDING_REQUEST"}
+	var req_id := str(_pending_unlock_request.get("request_id", ""))
+	if accepted:
+		if history.dirty:
+			var save_res := history.save_atomic(doc_sync, history.file_name, studio_id, lease_fencing_token)
+			if bool(save_res.get("ok", false)):
+				_sync_saved_to_live_link()
+	var res := doc_sync.respond_unlock_request(history.file_name, req_id, studio_id, accepted)
+	var resp: Dictionary = res.get("response", {})
+	if accepted:
+		lease_role = "LOCKED_RO"
+		lease_fencing_token = 0
+		read_only = true
+	if live_client and live_client.connected and not resp.is_empty():
+		live_client.send_lock_command("lock_release_response", resp)
+	_pending_unlock_request.clear()
+	_banner_mode = ""
+	if is_instance_valid(collab_banner):
+		collab_banner.visible = false
+	status.text = "저장 후 잠금을 양보했습니다 (RO 전환)" if accepted else "잠금 해제 요청을 거절했습니다."
+	_refresh_lock_ui()
+	refresh()
+	return res
+
+func force_steal_file_lock() -> Dictionary:
+	if history.file_name == "":
+		return {"ok": false, "error_code": "NO_FILE"}
+	var ok := acquire_file_lock(true)
+	return {"ok": ok, "fencing_token": lease_fencing_token, "role": lease_role}
+
+func reload_from_disk_preserving_view():
+	if history.file_name == "":
+		return
+	var cur_file := history.file_name
+	var next := History.new()
+	var err := next.read_file(cur_file)
+	if err != "":
+		status.text = "리로드 실패: " + err
+		return
+	var saved_cam_mode := hat_camera.mode
+	var saved_frame: int = hat_timeline.current_frame if is_instance_valid(hat_timeline) else 0
+	move_to(next.position, next)
+	history.dirty = false
+	hat_camera.mode = saved_cam_mode
+	if is_instance_valid(hat_timeline) and hat_timeline.get_total_frames() > 0:
+		hat_timeline.scrub_to_frame(mini(saved_frame, hat_timeline.get_total_frames() - 1))
+	status.text = "외부 저장본을 뷰/타임라인 상태 보존 채 리로드했습니다: " + cur_file
+
+func _sync_saved_to_live_link():
+	if live_client and live_client.connected:
+		if is_instance_valid(builder.actor):
+			live_client.send_reload_graph(builder.actor.graph, builder.bindings)
+		live_client.send_lock_command("doc_saved", {
+			"file": history.file_name,
+			"sha256": history.base_sha256,
+			"owner_id": studio_id,
+			"owner_name": studio_label,
+			"fencing_token": lease_fencing_token,
+		})
+
+func handle_remote_save(payload: Dictionary) -> Dictionary:
+	# 4-Gate Remote Safe Save Guard
+	# Gate 1: Explicit allowance + Origin/Token check
+	if not allow_remote_save:
+		return {"ok": false, "status": 403, "error_code": "REMOTE_SAVE_DISABLED"}
+	var token := str(payload.get("session_token", ""))
+	if remote_save_token != "" and token != remote_save_token:
+		return {"ok": false, "status": 403, "error_code": "INVALID_SESSION_TOKEN"}
+	# Gate 2: Path whitelist under res://Maps/History/*.json
+	var safe_path := DocSyncClass.validate_remote_history_path(str(payload.get("file", "")))
+	if safe_path == "":
+		return {"ok": false, "status": 400, "error_code": "INVALID_PATH"}
+	var clean_file := safe_path.get_file()
+	# Gate 3: Lock ownership / fencing_token check
+	var req_owner := str(payload.get("owner_id", ""))
+	var req_tok := int(payload.get("fencing_token", -1))
+	var st := doc_sync.get_lock_status(clean_file)
+	if bool(st.get("locked", false)):
+		var cur_owner := str(st.lock.get("owner_id", ""))
+		var cur_tok := int(st.lock.get("fencing_token", 0))
+		if req_owner == "" or req_owner != cur_owner or (req_tok >= 0 and req_tok < cur_tok):
+			return {"ok": false, "status": 409, "error_code": "LEASE_STOLEN", "current_lock": st.lock}
+	# Gate 4: SHA-256 CAS + client_save_id idempotency + atomic rename
+	var content_str := str(payload.get("content", ""))
+	if content_str == "" and payload.get("document") is Dictionary:
+		content_str = JSON.stringify(payload.document, "  ", false, true)
+	if content_str == "":
+		return {"ok": false, "status": 400, "error_code": "EMPTY_CONTENT"}
+	var expected_sha := str(payload.get("expected_sha256", ""))
+	var save_id := str(payload.get("client_save_id", ""))
+	var save_res := doc_sync.atomic_save(safe_path, content_str, expected_sha, save_id, req_tok, req_owner)
+	if not bool(save_res.get("ok", false)):
+		var code := 409 if str(save_res.get("error_code", "")) in ["SHA_CONFLICT", "LEASE_STOLEN"] else 500
+		return {"ok": false, "status": code, "error_code": str(save_res.get("error_code", "SAVE_FAILED")), "detail": save_res}
+	if history.file_name == clean_file and not history.dirty:
+		reload_from_disk_preserving_view()
+	if live_client and live_client.connected and is_instance_valid(builder.actor):
+		live_client.send_reload_graph(builder.actor.graph, builder.bindings)
+	return {"ok": true, "status": 200, "sha256": str(save_res.get("sha256", "")), "deduplicated": bool(save_res.get("deduplicated", false))}
+
+func _poll_collab_locks():
+	if history.file_name == "":
+		_refresh_lock_ui()
+		return
+	var now_ms := DocSyncClass.now_unix_ms()
+	if lease_role == "WRITER":
+		var hb := doc_sync.heartbeat(history.file_name, studio_id, now_ms)
+		if not bool(hb.get("ok", false)):
+			var err_c := str(hb.get("error_code", ""))
+			lease_role = "LOCKED_RO"
+			lease_fencing_token = 0
+			read_only = true
+			if err_c == "IDLE_EXPIRED":
+				_show_collab_banner("idle_released", "지정 시간 동안 업데이트가 없어 편집 잠금이 자동 해제되었습니다 (RO 전환).", "다시 잠금", "닫기")
+				status.text = "유휴 시간 만료로 잠금이 자동 해제되었습니다 (읽기 전용)."
+			else:
+				_show_collab_banner("idle_released", "다른 스튜디오가 편집 잠금을 강제 탈취해 읽기 전용(RO)으로 전환되었습니다.", "충돌 사본 저장", "해제 요청")
+				status.text = "잠금이 다른 스튜디오로 이동되었습니다 (RO)."
+			_refresh_lock_ui()
+			refresh()
+			return
+		var req := doc_sync.poll_unlock_request(history.file_name, studio_id, now_ms)
+		if not req.is_empty():
+			_pending_unlock_request = req
+			var rname := str(req.get("requester_name", req.get("requester_id", "동료")))
+			_show_collab_banner("unlock_req", "%s님이 '%s' 잠금 해제를 요청했습니다." % [rname, history.file_name], "저장 후 양보", "거절")
+	elif lease_role == "LOCKED_RO":
+		if _pending_unlock_request_id != "":
+			var resp := doc_sync.poll_unlock_response(history.file_name, studio_id)
+			if not resp.is_empty():
+				_pending_unlock_request_id = ""
+				if bool(resp.get("accepted", false)):
+					status.text = "상대방이 잠금을 양보했습니다. 자동으로 편집 잠금을 획득합니다."
+					acquire_file_lock(false)
+					return
+				else:
+					status.text = "상대방이 잠금 해제 요청을 거절했습니다. 필요 시 [강제 탈취]를 사용할 수 있습니다."
+		var ext := doc_sync.check_external_change(History.DIR + history.file_name, history.base_sha256)
+		if bool(ext.get("changed", false)):
+			if not history.dirty:
+				reload_from_disk_preserving_view()
+			else:
+				_show_collab_banner("external_dirty", "디스크의 '%s' 파일이 외부에서 갱신되었습니다." % history.file_name, "디스크 리로드", "현재 편집 유지")
+	_refresh_lock_ui()
+
+func _show_collab_banner(mode: String, msg: String, primary_text: String, secondary_text: String):
+	_banner_mode = mode
+	if is_instance_valid(collab_banner):
+		collab_banner_label.text = msg
+		btn_banner_primary.text = primary_text
+		btn_banner_secondary.text = secondary_text
+		collab_banner.visible = true
+
+func _on_collab_banner_primary():
+	match _banner_mode:
+		"unlock_req": respond_to_unlock_request(true)
+		"external_dirty":
+			reload_from_disk_preserving_view()
+			collab_banner.visible = false
+		"idle_released":
+			acquire_file_lock(false)
+			collab_banner.visible = false
+
+func _on_collab_banner_secondary():
+	match _banner_mode:
+		"unlock_req": respond_to_unlock_request(false)
+		"external_dirty": collab_banner.visible = false
+		"idle_released": collab_banner.visible = false
+
+func _on_pie_lock_event(msg: Dictionary):
+	var t := str(msg.get("type", ""))
+	var f := str(msg.get("file", ""))
+	if f != "" and history.file_name != "" and f != history.file_name:
+		return
+	if t == "lock_request_release" and lease_role == "WRITER":
+		_pending_unlock_request = msg
+		var rname := str(msg.get("requester_name", msg.get("requester_id", "원격 스튜디오")))
+		_show_collab_banner("unlock_req", "%s님이 '%s' 잠금 해제를 요청했습니다." % [rname, history.file_name], "저장 후 양보", "거절")
+	elif t == "lock_release_response" and str(msg.get("requester_id", "")) == studio_id:
+		if bool(msg.get("accepted", false)):
+			acquire_file_lock(false)
+		else:
+			status.text = "원격 소유자가 잠금 해제 요청을 거절했습니다."
+	elif t == "lock_stolen" and str(msg.get("stolen_from", "")) == studio_id:
+		lease_role = "LOCKED_RO"
+		lease_fencing_token = 0
+		read_only = true
+		_refresh_lock_ui()
+		refresh()
+		status.text = "다른 스튜디오가 잠금을 강제 탈취했습니다 (읽기 전용 전환)."
+
+func _on_pie_doc_saved(msg: Dictionary):
+	var f := str(msg.get("file", ""))
+	if f != "" and f == history.file_name and lease_role != "WRITER":
+		if not history.dirty:
+			reload_from_disk_preserving_view()
+		else:
+			_show_collab_banner("external_dirty", "원격 스튜디오가 '%s'를 저장했습니다." % f, "디스크 리로드", "현재 편집 유지")
+
+func _refresh_lock_ui():
+	if not is_instance_valid(lock_badge):
+		return
+	var has_file := history.file_name != ""
+	var st := doc_sync.get_lock_status(history.file_name) if has_file else {}
+	if lease_role == "WRITER" and bool(st.get("locked", false)):
+		var rem_ms := int(st.get("lock", {}).get("idle_remaining_ms", -1))
+		var rem_txt := ""
+		if rem_ms >= 0:
+			var s := ceili(float(rem_ms) / 1000.0)
+			rem_txt = " · %02d:%02d" % [s / 60, s % 60]
+		lock_badge.text = "🔒 WRITER%s" % rem_txt
+		lock_badge.modulate = Color("66e2c4")
+	elif has_file and bool(st.get("locked", false)):
+		var owner_n := str(st.get("lock", {}).get("owner_name", "다른 스튜디오"))
+		lock_badge.text = "🔒 RO · %s" % owner_n
+		lock_badge.modulate = Color("ff9f43")
+	else:
+		lock_badge.text = "🔓 UNLOCKED"
+		lock_badge.modulate = Color("b8c8de")
+	if is_instance_valid(btn_extend_lock):
+		btn_extend_lock.visible = (lease_role == "WRITER") and has_file
+	if is_instance_valid(btn_request_unlock):
+		btn_request_unlock.visible = (lease_role == "LOCKED_RO") and has_file and bool(st.get("locked", false))
+	if is_instance_valid(btn_force_steal):
+		btn_force_steal.visible = (lease_role == "LOCKED_RO") and has_file and bool(st.get("locked", false))
+	if is_instance_valid(lock_menu_btn) and is_instance_valid(lock_badge):
+		var narrow_lock: bool = size.x > 20.0 and size.x < 1050.0
+		if narrow_lock:
+			if lease_role == "WRITER" and bool(st.get("locked", false)):
+				lock_menu_btn.text = "🔒 WRITER ▾"
+			elif has_file and bool(st.get("locked", false)):
+				lock_menu_btn.text = "🔒 RO ▾"
+			else:
+				lock_menu_btn.text = "🔓 ▾"
+		else:
+			lock_menu_btn.text = lock_badge.text + " ▾"
+		lock_menu_btn.modulate = lock_badge.modulate
+	if is_instance_valid(_lock_menu_popup):
+		var locked_flag := has_file and bool(st.get("locked", false))
+		_lock_menu_popup.set_item_disabled(_lock_menu_popup.get_item_index(10), not has_file or lease_role == "LOCKED_RO")
+		_lock_menu_popup.set_item_disabled(_lock_menu_popup.get_item_index(11), not (lease_role == "LOCKED_RO" and locked_flag))
+		_lock_menu_popup.set_item_disabled(_lock_menu_popup.get_item_index(12), not (lease_role == "LOCKED_RO" and locked_flag))
+	if is_instance_valid(_idle_sub_popup) and is_instance_valid(idle_timeout_picker):
+		for ii in _idle_sub_popup.item_count:
+			_idle_sub_popup.set_item_checked(ii, ii == idle_timeout_picker.selected)
+	if is_instance_valid(_network_menu_popup):
+		var locked_flag2 := has_file and bool(st.get("locked", false))
+		_network_menu_popup.set_item_disabled(_network_menu_popup.get_item_index(10), not has_file or lease_role == "LOCKED_RO")
+		_network_menu_popup.set_item_disabled(_network_menu_popup.get_item_index(11), not (lease_role == "LOCKED_RO" and locked_flag2))
+		_network_menu_popup.set_item_disabled(_network_menu_popup.get_item_index(12), not (lease_role == "LOCKED_RO" and locked_flag2))
+

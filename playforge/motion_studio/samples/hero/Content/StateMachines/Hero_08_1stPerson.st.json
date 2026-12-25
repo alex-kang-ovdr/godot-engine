@@ -1,0 +1,112 @@
+{
+  "firstPerson": true,
+  "format": "MotionGraph",
+  "id": "st_hero_08_1stperson",
+  "initial": "Strafe",
+  "inputs": {
+    "Direction": "float",
+    "FirstPerson": "bool",
+    "Speed": "float"
+  },
+  "kind": "ST",
+  "name": "Hero_08_1stPerson",
+  "states": {
+    "Strafe": {
+      "blend": {
+        "clips": [
+          "StrafeFwd",
+          "StrafeRight",
+          "StrafeBack",
+          "StrafeLeft"
+        ],
+        "max_x": 1,
+        "max_y": 1,
+        "min_x": -1,
+        "min_y": -1,
+        "mode": "var_2d",
+        "param_x": "Direction",
+        "param_y": "Speed"
+      },
+      "group": "FirstPerson",
+      "name": "1stPerson Strafe (2D)",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      },
+      "triggers": [
+        {
+          "acyclic": false,
+          "event": "RightDown",
+          "relative_to_end": false,
+          "time": 0.25
+        },
+        {
+          "acyclic": false,
+          "event": "LeftDown",
+          "relative_to_end": false,
+          "time": 0.72
+        }
+      ]
+    },
+    "StrafeBack": {
+      "group": "FirstPerson",
+      "name": "Walk Strafe Back",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "StrafeFwd": {
+      "group": "FirstPerson",
+      "name": "Walk Strafe Fwd",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "StrafeLeft": {
+      "group": "FirstPerson",
+      "name": "Walk Strafe Left",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "StrafeRight": {
+      "group": "FirstPerson",
+      "name": "Walk Strafe Right",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    }
+  },
+  "transitionOrder": [],
+  "transitions": {},
+  "variables": {
+    "Direction": {
+      "max": 1,
+      "min": -1,
+      "name": "Direction (X)",
+      "type": "float",
+      "value": 0
+    },
+    "FirstPerson": {
+      "name": "FirstPerson Eye Cam",
+      "value": true
+    },
+    "Speed": {
+      "max": 1,
+      "min": -1,
+      "name": "Speed (Y)",
+      "type": "float",
+      "value": 0.6
+    }
+  },
+  "version": 1
+}

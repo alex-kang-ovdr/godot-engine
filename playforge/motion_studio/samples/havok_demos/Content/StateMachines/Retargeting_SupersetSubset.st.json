@@ -1,0 +1,61 @@
+{
+  "format": "MotionGraph",
+  "id": "st_retargeting_supersetsubset",
+  "initial": "CapeWalk",
+  "inputs": {
+    "RetargetActive": "bool"
+  },
+  "kind": "ST",
+  "name": "Retargeting_SupersetSubset",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/retargeting_behavior.gd"
+  },
+  "states": {
+    "CapeWalk": {
+      "name": "CapeWalk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.7
+      }
+    },
+    "NinjaWalk": {
+      "name": "NinjaWalk",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 1.9
+      }
+    }
+  },
+  "transitionOrder": [
+    "SwitchClip",
+    "SwitchBack"
+  ],
+  "transitions": {
+    "SwitchBack": {
+      "blendMs": 250,
+      "from": "NinjaWalk",
+      "key": "N",
+      "priority": 20,
+      "to": "CapeWalk",
+      "when": "event"
+    },
+    "SwitchClip": {
+      "blendMs": 250,
+      "from": "CapeWalk",
+      "key": "N",
+      "priority": 20,
+      "to": "NinjaWalk",
+      "when": "event"
+    }
+  },
+  "variables": {
+    "RetargetActive": {
+      "name": "RetargetActive",
+      "value": true
+    }
+  },
+  "version": 1
+}

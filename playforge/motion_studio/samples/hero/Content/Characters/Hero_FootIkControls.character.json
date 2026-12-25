@@ -1,0 +1,30 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "Idle": "Idle",
+    "Walk": "Walk"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "Walk": "Walk"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_footikcontrols",
+  "kind": "Character",
+  "name": "Hero_FootIkControls",
+  "ragdoll": null,
+  "rig": {
+    "height": 0.05,
+    "left": "LeftLegFoot",
+    "op": "rig",
+    "right": "RightLegFoot",
+    "slope_align": true,
+    "torso": "Ribcage",
+    "weight": 1
+  },
+  "script": "res://scripts/hero_behavior.gd",
+  "skeleton": "sk_hero",
+  "st": "st_hero_footikcontrols",
+  "version": 1
+}

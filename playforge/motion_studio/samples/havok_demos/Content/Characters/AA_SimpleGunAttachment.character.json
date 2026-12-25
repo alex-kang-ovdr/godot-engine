@@ -1,0 +1,57 @@
+{
+  "asset": "FlyingImp",
+  "attachments": {
+    "HiveGun": {
+      "anim_clip": "Shoot",
+      "asset": "HivequeenDischarger",
+      "bone": "Bip01 R Hand",
+      "enabled_var": "GunAttached",
+      "offset": [
+        0.05,
+        0.02,
+        -0.1
+      ],
+      "ragdoll_detach": false,
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "scale": 0.25,
+      "shape": "glb"
+    }
+  },
+  "bindings": {
+    "Detached": "Idle",
+    "FlyGun": "FastForwardGun",
+    "GunAttached": "NeutralGun",
+    "Shoot": "ShootShort"
+  },
+  "bt": null,
+  "clips": {
+    "FastForwardGun": "FastForwardGun",
+    "Idle": "Idle",
+    "NeutralGun": "NeutralGun",
+    "ShootShort": "ShootShort"
+  },
+  "format": "MotionGraph",
+  "id": "char_aa_simplegunattachment",
+  "kind": "Character",
+  "name": "AA_SimpleGunAttachment",
+  "ragdoll": "ragdoll_flyingimp",
+  "rig": {
+    "hand_left": "Bip01 L Hand",
+    "hand_right": "Bip01 R Hand",
+    "hand_weight": 0.65,
+    "height": 0.05,
+    "left": "Bip01 L Foot",
+    "op": "rig",
+    "right": "Bip01 R Foot",
+    "torso": "Bip01 Spine1",
+    "weight": 0.8
+  },
+  "script": "res://scripts/animated_attachments_behavior.gd",
+  "skeleton": "sk_flyingimp",
+  "st": "st_aa_simplegunattachment",
+  "version": 1
+}

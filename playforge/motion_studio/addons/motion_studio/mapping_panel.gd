@@ -1,7 +1,7 @@
 @tool
 extends Window
 
-const Graph = preload("res://runtime/motion_graph.gd")
+const Graph = preload("res://addons/motion_studio/runtime/motion_graph.gd")
 var studio
 var actor
 var keys := {}

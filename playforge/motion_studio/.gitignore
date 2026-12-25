@@ -1,8 +1,15 @@
 .godot/
 engine/
 .local-assets/
+.cooked/
 test-results/
 __pycache__/
 *.pyc
 *.log
 *.exit
+*.take.res
+samples/*/addons/motion_studio/
+samples/*/addons/motion_studio_nm/
+samples/*/addons/motion_studio_kawaii/
+samples/*/addons/motion_studio_ezcloth/
+samples/*/.godot/

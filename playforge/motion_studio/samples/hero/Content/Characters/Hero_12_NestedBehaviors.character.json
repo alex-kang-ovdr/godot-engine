@@ -1,0 +1,22 @@
+{
+  "asset": "Hero",
+  "bindings": {
+    "ReferenceBehavior": "Walk",
+    "SubBehavior": "Idle",
+    "SubBehaviorReferenceBehavior": "Run"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "Run": "Run",
+    "Walk": "Walk"
+  },
+  "format": "MotionGraph",
+  "id": "char_hero_12_nestedbehaviors",
+  "kind": "Character",
+  "name": "Hero_12_NestedBehaviors",
+  "ragdoll": null,
+  "skeleton": "sk_hero",
+  "st": "st_hero_12_nestedbehaviors",
+  "version": 1
+}

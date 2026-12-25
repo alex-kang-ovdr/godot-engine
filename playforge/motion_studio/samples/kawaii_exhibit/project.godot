@@ -1,0 +1,21 @@
+; Engine configuration file.
+
+config_version=5
+
+[application]
+
+config/name="MotionStudio Sample - Kawaii Exhibit"
+run/main_scene="res://demo/kawaii.tscn"
+config/features=PackedStringArray("4.8")
+
+[autoload]
+
+MotionStudioKawaii="*res://addons/motion_studio_kawaii/provider.gd"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/motion_studio/plugin.cfg", "res://addons/motion_studio_kawaii/plugin.cfg")
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"

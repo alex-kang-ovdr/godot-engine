@@ -1,0 +1,149 @@
+{
+  "format": "MotionGraph",
+  "id": "st_hero_proxycontrolswithjump",
+  "initial": "Idle",
+  "inputs": {
+    "Airborne": "bool"
+  },
+  "kind": "ST",
+  "name": "Hero_ProxyControlsWithJump",
+  "script": {
+    "enabled": true,
+    "path": "res://scripts/hero_behavior.gd"
+  },
+  "states": {
+    "Falling": {
+      "name": "Falling",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": -1
+      }
+    },
+    "Idle": {
+      "name": "Idle",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 0
+      }
+    },
+    "JumpSpot": {
+      "name": "JumpSpot",
+      "playback": {
+        "launch": 5,
+        "loop": false,
+        "speed": 1.5
+      }
+    },
+    "LandStop": {
+      "name": "LandStop",
+      "playback": {
+        "launch": 0,
+        "loop": false,
+        "speed": 0
+      }
+    },
+    "Run": {
+      "name": "Run",
+      "playback": {
+        "launch": 0,
+        "loop": true,
+        "speed": 4.4
+      }
+    }
+  },
+  "transitionOrder": [
+    "RunGo",
+    "WalkGo",
+    "RunStop",
+    "Jump",
+    "RunJump",
+    "JumpEv",
+    "Fall",
+    "Land",
+    "LandGnd",
+    "Recover"
+  ],
+  "transitions": {
+    "Fall": {
+      "blendMs": 120,
+      "from": "JumpSpot",
+      "priority": 20,
+      "to": "Falling",
+      "when": "finished"
+    },
+    "Jump": {
+      "blendMs": 100,
+      "from": "Idle",
+      "priority": 25,
+      "to": "JumpSpot",
+      "when": "jumping"
+    },
+    "JumpEv": {
+      "blendMs": 100,
+      "from": "Idle",
+      "key": "J",
+      "priority": 24,
+      "to": "JumpSpot",
+      "when": "event"
+    },
+    "Land": {
+      "blendMs": 100,
+      "from": "Falling",
+      "priority": 25,
+      "to": "LandStop",
+      "when": "landed"
+    },
+    "LandGnd": {
+      "blendMs": 100,
+      "from": "Falling",
+      "key": "F",
+      "priority": 20,
+      "to": "LandStop",
+      "when": "event"
+    },
+    "Recover": {
+      "blendMs": 160,
+      "from": "LandStop",
+      "priority": 15,
+      "to": "Idle",
+      "when": "finished"
+    },
+    "RunGo": {
+      "blendMs": 160,
+      "from": "Idle",
+      "priority": 12,
+      "to": "Run",
+      "when": "running"
+    },
+    "RunJump": {
+      "blendMs": 100,
+      "from": "Run",
+      "priority": 26,
+      "to": "JumpSpot",
+      "when": "jumping"
+    },
+    "RunStop": {
+      "blendMs": 200,
+      "from": "Run",
+      "priority": 12,
+      "to": "Idle",
+      "when": "idle"
+    },
+    "WalkGo": {
+      "blendMs": 160,
+      "from": "Idle",
+      "priority": 10,
+      "to": "Run",
+      "when": "walking"
+    }
+  },
+  "variables": {
+    "Airborne": {
+      "name": "Airborne",
+      "value": false
+    }
+  },
+  "version": 1
+}

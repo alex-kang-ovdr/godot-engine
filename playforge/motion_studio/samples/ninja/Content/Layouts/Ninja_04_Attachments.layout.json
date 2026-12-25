@@ -1,0 +1,20 @@
+{
+  "format": "MotionGraph",
+  "graphId": "st_ninja_04_attachments",
+  "kind": "Layout",
+  "nodes": {
+    "FightIdle": {
+      "x": 80,
+      "y": 0
+    },
+    "Idle": {
+      "x": -160,
+      "y": 0
+    },
+    "KickRight": {
+      "x": 300,
+      "y": 0
+    }
+  },
+  "version": 1
+}

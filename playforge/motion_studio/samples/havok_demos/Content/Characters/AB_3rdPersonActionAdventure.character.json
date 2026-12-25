@@ -1,0 +1,51 @@
+{
+  "activeAnimBundle": "BaseExploration",
+  "animationBundles": {
+    "BaseExploration": {
+      "Idle": "Idle",
+      "Run": "Run",
+      "VaultWall": "VaultWall"
+    },
+    "CombatSword": {
+      "Idle": "IdleSword",
+      "Run": "SwordRun",
+      "SwordAttack0": "SwordAttack0",
+      "SwordDraw": "SwordDraw"
+    }
+  },
+  "asset": "Hero",
+  "bindings": {
+    "Idle": "Idle",
+    "IdleSword": "IdleSword",
+    "Run": "Run",
+    "SwordAttack0": "SwordAttack0",
+    "SwordDraw": "SwordDraw",
+    "VaultWall": "VaultWall"
+  },
+  "bt": null,
+  "clips": {
+    "Idle": "Idle",
+    "IdleSword": "IdleSword",
+    "Run": "Run",
+    "SwordAttack0": "SwordAttack0",
+    "SwordDraw": "SwordDraw",
+    "VaultWall": "VaultWall"
+  },
+  "format": "MotionGraph",
+  "id": "char_ab_3rdpersonactionadventure",
+  "kind": "Character",
+  "name": "AB_3rdPersonActionAdventure",
+  "ragdoll": null,
+  "rig": {
+    "height": 0.05,
+    "left": "LeftLegFoot",
+    "op": "rig",
+    "right": "RightLegFoot",
+    "torso": "Ribcage",
+    "weight": 0.85
+  },
+  "script": "res://scripts/hero_behavior.gd",
+  "skeleton": "sk_hero",
+  "st": "st_ab_3rdpersonactionadventure",
+  "version": 1
+}

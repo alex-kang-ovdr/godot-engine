@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://playforge.dev/schemas/motionflow/v6/layout.schema.json",
+  "title": "MotionFlow v6 Editor Layout Sidecar",
+  "type": "object",
+  "required": ["format", "kind", "version", "graphId", "nodes"],
+  "properties": {
+    "format": { "const": "MotionGraph" },
+    "kind": { "const": "Layout" },
+    "version": { "type": "integer", "const": 1 },
+    "graphId": { "type": "string", "minLength": 1 },
+    "nodes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["x", "y"],
+        "properties": {
+          "x": { "type": "number" },
+          "y": { "type": "number" },
+          "group": { "type": "string" }
+        }
+      }
+    },
+    "comments": { "type": "object" }
+  }
+}

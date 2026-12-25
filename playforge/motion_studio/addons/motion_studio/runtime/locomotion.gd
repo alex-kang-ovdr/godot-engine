@@ -1,0 +1,322 @@
+@tool
+extends "res://addons/motion_studio/runtime/character_controller.gd"
+
+@export var physics_asset := ""
+var advanced := false
+var walking := false
+var crouched := false
+var first_person := false
+var face_view := true
+var shoulder := 1.0
+var since_crouch := 1.0
+var camera_hold := 0.0
+var physical := preload("physics_rig.gd").new()
+var mode := ""
+var last_floor := false
+var recover_hit := {}
+var climb_from := Vector3.ZERO
+var climb_to := Vector3.ZERO
+var action_dir := Vector3.ZERO
+var hud: CanvasLayer
+var hud_hints := ""
+
+func uses_physics(doc: Dictionary = graph) -> bool:
+	return physics_asset!="" or doc.nodes.values().any(func(n): return n.has("physics"))
+
+func default_keys() -> Dictionary:
+	if physics_asset: return Graph.ADVANCED
+	if not uses_physics(): return Graph.BASIC
+	var keys := Graph.ADVANCED.duplicate()
+	keys.erase("ragdoll")
+	return keys
+
+func parameters() -> Dictionary:
+	var schema: Dictionary = Graph.SETTINGS if uses_physics() else Graph.VIEW
+	var values := {}
+	for id in schema: values[id] = schema[id][1]
+	values.merge(graph.get("settings",{}),true)
+	return values
+
+func motion_sensors() -> Array:
+	if not uses_physics(): return []
+	var sensors := ["takeoff","descending","low_ledge","high_ledge","roll","sprint","crouch","sneak","walkback","walkleft","walkright","runback","runleft","runright"]
+	if physics_asset: sensors.append_array(["collapse","rise_front","rise_back","release_air"])
+	return sensors
+
+func controls_hint() -> String:
+	if not uses_physics(): return super.controls_hint()
+	return "%s%s%s%s 이동   %s 질주   %s 걷기\n%s 앉기 / 구르기   %s 점프"%[action_key("forward"),action_key("left"),action_key("back"),action_key("right"),action_key("sprint"),action_key("walk"),action_key("crouch"),action_key("jump")]
+
+func start():
+	if physics_asset and physical.source.is_empty():
+		var problem := physical.load_profile(physics_asset)
+		if problem:
+			push_error(problem)
+			return
+	advanced = uses_physics()
+	if not advanced:
+		super.start()
+		return
+	walking = false
+	crouched = false
+	first_person = false
+	face_view = true
+	shoulder = 1.0
+	since_crouch = 1.0
+	camera_hold = 0
+	mode = ""
+	last_floor = false
+	var root_id: String = physical.source.get("origin","root")
+	var anchor_id: String = physical.source.get("anchor","")
+	for id in graph.nodes:
+		var clip: Animation = $AnimationPlayer.get_animation(id)
+		# 캡슐이 이동량을 담당한다. 루트 이동을 더하면 벽을 통과한다.
+		if root_id != "" and root_id != anchor_id:
+			for i in clip.get_track_count():
+				if str(clip.track_get_path(i)).get_slice(":",1)==root_id and clip.track_get_type(i)==Animation.TYPE_POSITION_3D:
+					clip.track_set_enabled(i,false)
+		if graph.nodes[id].get("physics",{}).get("mode","motion") in ["roll","climb","recover","once"]:
+			clip.loop_mode = Animation.LOOP_NONE
+	super.start()
+	options = parameters()
+	rotation.y = PI if pelvis_compensation != 0.0 else 0.0
+	if pelvis_compensation != 0.0:
+		$Model.rotation.y = PI
+	orbit = PI if pelvis_compensation != 0.0 else 0.0
+	distance = options.distance
+	elevation = 0.17
+	update_camera(1)
+	var rig: Skeleton3D = $Model.find_children("*","Skeleton3D",true,false)[0]
+	var anim: AnimationPlayer = $AnimationPlayer
+	tree.active = false
+	anim.play(graph.start)
+	anim.seek(0,true)
+	anim.pause()
+	$Model.position.y = 0
+	if physics_asset:
+		physical.prepare(self,rig)
+		$Model.position.y = physical.origin_height
+	tree.active = true
+	playback.start(graph.start,true)
+	hud = CanvasLayer.new()
+	add_child(hud)
+	var caption := Label.new()
+	caption.name = "State"
+	caption.position = Vector2(10, 8)
+	caption.add_theme_font_size_override("font_size", 12)
+	caption.add_theme_color_override("font_color", Color("d8ecff"))
+	caption.add_theme_color_override("font_outline_color", Color("0c1724"))
+	caption.add_theme_constant_override("outline_size", 4)
+	hud.add_child(caption)
+	var hints := PackedStringArray()
+	var captions := {"crouch":" ×2  구르기","camera":"  시점","ragdoll":"  래그돌"}
+	for id in captions:
+		var key := action_key(id)
+		if key: hints.append(key+captions[id])
+	hud_hints = "     ".join(hints)
+
+func stop():
+	if not advanced:
+		super.stop()
+		return
+	physical.release()
+	if is_instance_valid(hud): hud.free()
+	$Model.visible = true
+	$Model.position.y = 0
+	$Model.rotation.y = 0
+	super.stop()
+
+func _unhandled_input(event):
+	if not running or controlled: return
+	super._unhandled_input(event)
+	if advanced and event is InputEventMouseMotion and not event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+		orbit -= event.relative.x*0.006
+		elevation = clampf(elevation+event.relative.y*0.005,-0.5,1.15)
+
+func nm_context() -> Dictionary:
+	var ctx := super.nm_context()
+	ctx.bodies = physical.bodies
+	ctx.rig = physical
+	ctx.simulating = not physical.bodies.is_empty()
+	return ctx
+
+func try_climb(dir: Vector3) -> bool:
+	var space := get_world_3d().direct_space_state
+	var point := global_position+dir*float(options.reach)
+	var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(point+Vector3.UP*float(options.high),point+Vector3.UP*float(options.low),1,[get_rid()]))
+	if not hit or hit.normal.y<options.slope: return false
+	var goal: Vector3 = hit.position+Vector3.UP*0.02
+	var move := goal-global_position
+	var up := Vector3.UP*move.y
+	var raised := global_transform.translated(up)
+	if test_move(global_transform,up) or test_move(raised,move-up): return false
+	climb_from = global_position
+	climb_to = goal
+	return true
+
+func _physics_process(dt):
+	if not advanced:
+		super._physics_process(dt)
+		return
+	if not running or paused: return
+	if applied_revision!=graph.revision:
+		rebuild()
+		if not physical.bodies.is_empty(): tree.active = false
+	tick += 1
+	state_time += dt
+	emitted_events.clear()
+	var axis := read_actions()
+	since_crouch += dt
+	if physics_asset:
+		if pushed.has("walk"): walking = not walking
+	else:
+		walking = actions.has("walk")
+	if pushed.has("face_view"): face_view = true
+	if pushed.has("face_move"): face_view = false
+	if actions.has("camera"):
+		camera_hold += dt
+		if camera_hold>=options.hold and camera_hold-dt<options.hold: first_person = not first_person
+	elif camera_hold>0:
+		if camera_hold<options.hold and not first_person: shoulder *= -1
+		camera_hold = 0
+	$Model.visible = not first_person
+	var dir := Vector3(axis.x,0,axis.y).normalized().rotated(Vector3.UP,orbit)
+	var moving := dir.length_squared()>0.01
+	var forward := dir if moving else -global_basis.z
+	var aiming := actions.has("aim")
+	var sprint := moving and actions.has("sprint") and not aiming and not crouched and axis.y<0
+	var strafe := (face_view or first_person or aiming) and not sprint
+	var grounded := is_on_floor()
+	var rag := not physical.bodies.is_empty()
+	var length_sec: float = $AnimationPlayer.get_animation(state).length
+	_evaluate_clip_triggers(length_sec, dt)
+	var finished := state_time>=length_sec
+	var locked: bool = mode in ["roll","climb","recover","once"] and not finished and not (mode=="once" and (moving or jump_requested or pushed.has("crouch")))
+	var toggle := pushed.has("ragdoll")
+	var roll := false
+	if pushed.has("crouch") and not locked and not rag and grounded:
+		roll = since_crouch<=options.double_tap
+		crouched = false if roll else not crouched
+		since_crouch = 0
+	var can_move := not rag and not locked
+	var jump: bool = can_move and jump_requested and grounded and not crouched
+	if jump_requested and crouched: crouched = false
+	var ledge := jump and try_climb(forward)
+	var free := can_move and grounded
+	var slow := walking and not sprint
+	var directional := strafe and (axis.y>0 or axis.x!=0)
+	var basic := free and not crouched and (not physics_asset or (not directional and not sprint))
+	var facts := {"always":true,"idle":free and not moving and not crouched,
+		"walking":basic and moving and slow,"running":basic and moving and not slow,
+		"jumping":jump,"grounded":grounded,"airborne":can_move and not grounded and tick>1 and (mode!="launch" or velocity.y<=0),
+		"landed":free and not last_floor and tick>2 and not moving,
+		"finished":finished,"event":trigger,"speed_above":velocity.length(),"__state_time":state_time,
+		"sensor:takeoff":jump,"sensor:descending":velocity.y<=0,
+		"sensor:collapse":toggle and not rag,"sensor:roll":roll,
+		"sensor:sprint":free and sprint,"sensor:sneak":free and moving and crouched,
+		"sensor:crouch":free and not moving and crouched,
+		"sensor:low_ledge":ledge and climb_to.y-climb_from.y<options.split,
+		"sensor:high_ledge":ledge and climb_to.y-climb_from.y>=options.split}
+	if free and directional and moving and not crouched:
+		facts["sensor:"+("walk" if slow else "run")+("back" if axis.y>0 else "left" if axis.x<0 else "right")] = true
+	if rag:
+		var pivot := physical.anchor.global_position
+		global_position = pivot - Vector3.UP*float(physical.source.offset)
+		physical.sync()
+		if toggle or jump_requested:
+			recover_hit = get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(pivot,pivot-Vector3.UP*float(options.recovery),1))
+			var face_up := (physical.anchor.global_basis*physical.face_axis).y>0
+			facts["sensor:rise_back"] = not recover_hit.is_empty() and face_up
+			facts["sensor:rise_front"] = not recover_hit.is_empty() and not face_up
+			facts["sensor:release_air"] = recover_hit.is_empty()
+	for id in flags: facts["flag:"+id] = flags[id]
+	for id in variables: facts["var:"+id] = variables[id]
+	input_conditions(facts)
+	_evaluate_curves()
+	_evaluate_modifiers(dt)
+	_update_attachments(dt)
+	var before := state
+	var choice := _step_has_state_machine(length_sec, dt, facts)
+	if grounded or tick > 2:
+		jump_requested = false
+	last_floor = grounded
+	trigger = ""
+	var props: Dictionary = graph.nodes[state].get("physics",{})
+	var next_mode: String = props.get("mode","motion")
+	var entering := before!=state or mode!=next_mode
+	mode = next_mode
+	var accel: float = props.get("gravity",gravity)
+	if rag and mode!="ragdoll":
+		velocity = physical.anchor.linear_velocity
+		if recover_hit:
+			global_position = recover_hit.position+Vector3.UP*0.001
+			velocity = Vector3.ZERO
+		physical.release()
+		tree.active = true
+		playback.start(state,true)
+		recover_hit.clear()
+	if entering:
+		action_dir = forward
+		if mode=="launch": velocity.y = props.launch
+		elif jump and not physics_asset and not props: velocity.y = jump_velocity
+		if mode=="ragdoll" and not rag:
+			tree.active = false
+			physical.start(velocity,props)
+			# NM spec 7.2: full-ragdoll entry adds the state's EntrySpeed (UE cm/s, actor +Y) to every body.
+			NmStack.apply_entry_speed(physical.bodies,float(graph.nodes[state].get("entry_speed",0.0)),global_basis)
+	_update_graph_parameters(dt, axis)
+	if mode=="ragdoll":
+		velocity = physical.anchor.linear_velocity
+		# NM spec 7.3: torques go in before the physics step that follows this callback.
+		if not nm_stack.is_empty(): nm_stack.before_physics(dt,nm_context())
+	elif mode=="climb":
+		var duration: float = $AnimationPlayer.get_animation(state).length
+		var t := minf(1.0,(state_time+dt)/duration)
+		var next := climb_from.lerp(climb_to,smoothstep(0.55,1,t))
+		next.y = lerpf(climb_from.y,climb_to.y,smoothstep(0.05,0.55,t))
+		move_and_collide(next-global_position)
+		velocity = Vector3.ZERO
+	else:
+		if mode=="roll": heading = atan2(-action_dir.x,-action_dir.z)
+		elif strafe: heading = orbit
+		elif moving: heading = atan2(-dir.x,-dir.z)
+		else: heading = rotation.y
+		rotation.y = lerp_angle(rotation.y,heading,1.0-exp(-dt*15))
+		if mode not in ["launch","fall"]:
+			var speed: float = props.get("speed",(walk_speed if slow else run_speed) if moving else 0.0)
+			var target := (action_dir if mode=="roll" else dir)*speed
+			velocity.x = move_toward(velocity.x,target.x,dt*float(options.accel))
+			velocity.z = move_toward(velocity.z,target.z,dt*float(options.accel))
+		# UE PhysFalling은 틱의 시작과 끝 속도 평균으로 변위를 적분한다.
+		var final_y: float = velocity.y-accel*dt
+		velocity.y = (velocity.y+final_y)*0.5
+		move_and_slide()
+		if not is_on_floor() and not is_on_ceiling(): velocity.y = final_y
+	if trace_enabled:
+		last_result = [tick,graph,before,facts,state,choice.get("id",""),inputs.keys(),origin,position,state_time,weights,modifier.contacts if modifier else NO_CONTACTS,get_position_delta().length(),fallback]
+		if trace.size()<600: trace.append(last_result)
+		else:
+			trace[trace_head] = last_result
+			trace_head = (trace_head+1)%600
+	origin = ""
+	update_camera(dt)
+	hud.get_node("State").text = "%s     %.1f m/s    ·    %s\n%s"%[graph.nodes[state].name,Vector2(velocity.x,velocity.z).length(),"조준" if aiming else "시점" if face_view else "이동",hud_hints]
+
+func update_camera(delta: float):
+	if suppress_camera:
+		return
+	if not advanced or options.is_empty():
+		super.update_camera(delta)
+		return
+	var camera: Camera3D = get_parent().get_node("FollowCamera")
+	var pivot := global_position+Vector3.UP*(1.07 if crouched else 1.62 if first_person else 1.32)
+	if not physical.bodies.is_empty(): pivot = physical.anchor.global_position+Vector3.UP*0.45
+	camera.fov = options.first_fov if first_person else options.fov
+	var back := Vector3(0,sin(elevation),cos(elevation)).rotated(Vector3.UP,orbit)
+	var offset := Vector3.RIGHT.rotated(Vector3.UP,orbit)*shoulder*float(options.shoulder)
+	var desired := pivot if first_person else pivot+offset+back*(float(options.zoom) if actions.has("aim") else distance)
+	if not first_person:
+		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(pivot,desired,1,[get_rid()]))
+		if hit: desired = hit.position+hit.normal*0.12
+	camera.global_position = camera.global_position.lerp(desired,1.0-exp(-delta*18))
+	camera.look_at(camera.global_position-back,Vector3.UP)

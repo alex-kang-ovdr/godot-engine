@@ -1,0 +1,59 @@
+{
+  "asset": "Orc_Captain",
+  "attachments": {
+    "CaptainSword": {
+      "anim_clip": "",
+      "asset": "",
+      "bone": "Orc_Bip01 R Hand",
+      "enabled_var": "HasWeapon",
+      "offset": [
+        0,
+        0,
+        -0.25
+      ],
+      "ragdoll_detach": true,
+      "rotation": [
+        12,
+        0,
+        0
+      ],
+      "scale": 1.35,
+      "shape": "sword"
+    }
+  },
+  "bindings": {
+    "Getup": "GetupQuick",
+    "Idle": "Idle",
+    "Jog": "Jog",
+    "Ragdoll": "GetupQuick",
+    "Slash": "SlashIdle",
+    "Taunt": "Taunt"
+  },
+  "bt": null,
+  "clips": {
+    "GetupQuick": "GetupQuick",
+    "Idle": "Idle",
+    "Jog": "Jog",
+    "SlashIdle": "SlashIdle",
+    "Taunt": "Taunt"
+  },
+  "format": "MotionGraph",
+  "id": "char_orcs_captain",
+  "kind": "Character",
+  "name": "Orcs_Captain",
+  "ragdoll": "ragdoll_orc_captain",
+  "rig": {
+    "height": 0.05,
+    "left": "Orc_Bip01 L Foot",
+    "op": "rig",
+    "right": "Orc_Bip01 R Foot",
+    "torso": "Orc_Bip01 Spine1",
+    "twist_axis": "Y",
+    "twist_bone": "Orc_Bip01 Spine1",
+    "weight": 0.85
+  },
+  "script": "res://scripts/orcs_behavior.gd",
+  "skeleton": "sk_orc_captain",
+  "st": "st_orcs_captain",
+  "version": 1
+}
