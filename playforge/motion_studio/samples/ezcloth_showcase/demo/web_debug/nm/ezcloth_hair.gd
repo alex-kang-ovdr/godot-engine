@@ -161,6 +161,9 @@ var params := {
 	"debug_sim_mesh": false,
 }
 
+## World-space gravity direction and strength multiplier (magnitude is clamped to 0..2).
+var gravity_vector := Vector3.DOWN
+
 var rig: Skeleton3D
 var head_bone := -1
 var _head_rest := Transform3D.IDENTITY
@@ -220,7 +223,7 @@ var _debug_mat := StandardMaterial3D.new()
 
 var previous := Transform3D.IDENTITY
 var last_speed := Vector3.ZERO
-var _last_grav_local := Vector3.DOWN * 9.81
+var _last_grav_local := Vector3.ZERO
 var _clock := 0.0
 var fresh := true
 var _min_gap_seen := INF
@@ -882,7 +885,8 @@ func tick(head_world: Transform3D, dt: float) -> void:
 		return
 	var _t0 := Time.get_ticks_usec()
 	_clock += dt
-	var grav_local := head_world.basis.inverse() * (Vector3.DOWN * 9.81)
+	var grav_world := gravity_vector.limit_length(2.0) * 9.81
+	var grav_local := head_world.basis.inverse() * grav_world
 
 	if not bool(params.enabled):
 		for i in p_pos.size():

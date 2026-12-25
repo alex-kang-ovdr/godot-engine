@@ -21,6 +21,8 @@ const WEIGHTS := [0, 0, 0, 0.72, 0.89, 0.73, 0.88, 1.0, 0.90, 0.75, 0.94, 0.78]
 var rig: Skeleton3D
 var mode: int
 var profile: Dictionary
+# The authored standing rest pose already includes normal downward sag.
+var gravity_vector := Vector3.DOWN
 var spine: int
 var lever_length := 0.093
 var tips: Array[int] = []
@@ -295,7 +297,7 @@ func _native_step(reset: bool) -> bool:
 		if not bone_solver.set_driver_poses(_drivers, frame):
 			return false
 	var inputs := _inputs if arm_shapes.is_empty() else _contact_inputs
-	var solved: Array = bone_solver.advance(inputs, Vector3.ZERO, DT, restart and arm_shapes.is_empty())
+	var solved: Array = bone_solver.advance(inputs, (gravity_vector - Vector3.DOWN) * 9.81, DT, restart and arm_shapes.is_empty())
 	if solved.size() != 2:
 		return false
 	if mode == Mode.COMBINED:
@@ -400,7 +402,7 @@ func _solve(reset: bool) -> bool:
 		anchors[i] = anchor
 		speeds[i] = v
 		var patch = patches[i]
-		patch.acceleration = Vector3.ZERO if cut else force * (float(profile.gain) / sqrt(1.0 + force.length_squared() / 100.0))
+		patch.acceleration = Vector3.ZERO if cut else f.basis.transposed() * (gravity_vector - Vector3.DOWN) * 9.81 + force * (float(profile.gain) / sqrt(1.0 + force.length_squared() / 100.0))
 		if not patch.step(rest, Transform3D.IDENTITY, [], DT, cut):
 			return false
 		var p: PackedVector3Array = patch.points

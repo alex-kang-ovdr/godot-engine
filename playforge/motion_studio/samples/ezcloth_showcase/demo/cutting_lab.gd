@@ -22,8 +22,9 @@ var arm_fold_enabled: bool:
 var chest_debug_enabled := false
 var chest_debug := preload("res://scripts/chest_debug.gd").new()
 var spin := 0.0
-var roll_degrees := 0.0
-var roll_speed := 0.0
+const GRAVITY_DIRECTIONS := [Vector3.DOWN, Vector3.UP, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]
+var gravity_dir := 0
+var gravity_scale := 1.0
 var wind := DEFAULT_WIND.duplicate()
 var pitch := 0.0
 var camera_mode := false
@@ -176,7 +177,7 @@ func _finish_actor() -> void:
 	# 최초 부팅 때만 기본 프레이밍을 잡고, 이후 캐릭터 전환에서는 턴테이블과 카메라를 그대로 유지한다.
 	if not _camera_initialized:
 		turntable.rotation.y = 0
-	_apply_actor_rotation()
+	actor.basis = Basis(Vector3.UP, turntable.rotation.y)
 	if role == "shogun":
 		idle = null
 		dynamics = null
@@ -201,6 +202,7 @@ func _finish_actor() -> void:
 		elapsed = 0.0
 		feedback_time = 0
 		dragging = false
+		_apply_gravity()
 		pose()
 		loading_role = ""
 		if not _camera_initialized:
@@ -247,6 +249,7 @@ func _finish_actor() -> void:
 	elapsed = 0.0
 	feedback_time = 0
 	dragging = false
+	_apply_gravity()
 	pose()
 	loading_role = ""
 	if not _camera_initialized:
@@ -294,6 +297,7 @@ func _replace_chest(value: String, mask: int) -> bool:
 		return false
 	dynamics.restore()
 	dynamics = next
+	dynamics.gravity_vector = GRAVITY_DIRECTIONS[gravity_dir] * gravity_scale
 	tie.arm_driver = dynamics
 	chest_mode = value
 	soft_mask = mask
@@ -379,21 +383,19 @@ func set_wind(values:Array) -> void:
 	actor.hair.params.wind_freq=wind[4]
 	hud.queue_redraw()
 
-# Roll around the actor's forward axis at body centre, after stage yaw.
-# The stage stays horizontal and the camera remains independent.
-func _apply_actor_rotation() -> void:
-	var pivot := Vector3.UP * (0.94 if role == "shogun" else 0.90)
-	var orientation := Basis(Vector3.UP, turntable.rotation.y) * Basis(Vector3.FORWARD, deg_to_rad(roll_degrees))
-	actor.transform = Transform3D(orientation, pivot - orientation * pivot)
-
-func set_roll(degrees: float) -> void:
-	roll_degrees = wrapf(degrees, -180.0, 180.0)
-	_apply_actor_rotation()
-	hud.queue_redraw()
+func _apply_gravity() -> void:
+	var gravity: Vector3 = GRAVITY_DIRECTIONS[gravity_dir] * gravity_scale
+	if role == "shogun":
+		actor.gravity_vector = gravity
+	else:
+		actor.hair.gravity_vector = gravity
+		tie.gravity_vector = gravity
+		dynamics.gravity_vector = gravity
+	hair_cut.gravity_vector = gravity
 
 func set_turn(degrees:float) -> void:
 	turntable.rotation.y=wrapf(deg_to_rad(degrees),-PI,PI)
-	_apply_actor_rotation()
+	actor.basis = Basis(Vector3.UP, turntable.rotation.y)
 	hud.queue_redraw()
 
 func gizmo_value(cmd:String) -> float:
@@ -410,10 +412,15 @@ func gizmo_value(cmd:String) -> float:
 
 func gizmo(cmd:String,value:=0.0) -> void:
 	match cmd:
-		"roll":
-			roll_speed = 0.0
-			set_roll(value)
-		"roll_spin": roll_speed = clampf(value, -90.0, 90.0)
+		"gravity_dir":
+			if not is_finite(value) or value != floorf(value) or value < 0 or value >= GRAVITY_DIRECTIONS.size():
+				return
+			gravity_dir = int(value)
+			_apply_gravity()
+		"gravity_scale":
+			if not is_finite(value): return
+			gravity_scale = clampf(value, 0.0, 2.0)
+			_apply_gravity()
 		"turn": set_turn(value)
 		"motion":
 			if role == "shogun":
@@ -454,6 +461,9 @@ func gizmo(cmd:String,value:=0.0) -> void:
 				playback_rate = value
 				_tick_credit = 0.0
 		"home":
+			gravity_dir = 0
+			gravity_scale = 1.0
+			_apply_gravity()
 			playback_rate = 1.0
 			_tick_credit = 0.0
 			paused=false
@@ -475,8 +485,6 @@ func framing(full:bool) -> void:
 	cancel()
 	fly=false
 	spin=0.0
-	roll_degrees=0.0
-	roll_speed=0.0
 	set_turn(0.0)
 	yaw=0.0
 	pitch=0.13 if full else 0.0
@@ -600,7 +608,6 @@ func _simulation_tick(dt: float) -> void:
 		if not pull.held and not pressure.held:
 			if not turntable.pointer_claimed and not water.held and not hair_pull.held and tie.grab_row < 0:
 				if spin != 0.0: set_turn(turntable.rotation_degrees.y + spin * dt)
-				if roll_speed != 0.0: set_roll(roll_degrees + roll_speed * dt)
 			water.advance_hair(dt)
 			pose(dt)
 			water.pose_hair()

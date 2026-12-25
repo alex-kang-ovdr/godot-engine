@@ -40,7 +40,9 @@ var _face_center_set := false
 var previous := Transform3D.IDENTITY
 var fresh := true
 var last_speed := Vector3.ZERO
-var _last_gravity_local := Vector3.DOWN * 9.81
+var _last_gravity_local := Vector3.ZERO
+## World-space gravity direction and strength multiplier (magnitude is clamped to 0..2).
+var gravity_vector := Vector3.DOWN
 var _min_gap_seen := INF
 var _peak_seen := 0.0
 
@@ -270,7 +272,8 @@ func reset_state() -> void:
 func tick(head: Transform3D, dt: float) -> void:
 	if dt <= 0.0:
 		return
-	var grav_local := (head.basis.inverse() * (Vector3.DOWN * 9.81))
+	var grav_world := gravity_vector.limit_length(2.0) * 9.81
+	var grav_local := head.basis.inverse() * grav_world
 	if fresh or head.origin.distance_to(previous.origin) > 0.45:
 		previous = head
 		last_speed = Vector3.ZERO

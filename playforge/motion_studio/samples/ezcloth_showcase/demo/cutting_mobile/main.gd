@@ -79,8 +79,8 @@ func _publish(busy: bool = false) -> void:
 		"hanging":hanging_val,"armor_hit":suit.last_hit_armor,
 		"idle":idle_name,"wind":wind,"turn":turntable.rotation_degrees.y,"spin":spin,"yaw":gizmo_value("yaw"),"pitch":rad_to_deg(pitch),"height":height,"span":span,"light":light_yaw,"fly":fly,"backlight":backlight,
 		"total":links,"paused":paused,"busy":busy}
-	payload["roll"] = roll_degrees
-	payload["roll_spin"] = roll_speed
+	payload["gravity_dir"] = gravity_dir
+	payload["gravity_scale"] = gravity_scale
 	payload["speed"] = playback_rate
 	payload["chest_mode"] = chest_mode
 	if dynamics and role in ["eve", "tachy"] and chest_mode == "C":
@@ -113,7 +113,7 @@ func _process(_dt:float) -> void:
 		return
 	if not actor or not suit: return
 	state_time+=_dt
-	if state_time>=0.14 and (role != "shogun" or last_depth!=pressure.depth or last_wet!=water.wet or last_hair_wet!=water.hair_wet.wet or ((spin!=0 or roll_speed!=0) and not paused)):
+	if state_time>=0.14 and (role != "shogun" or last_depth!=pressure.depth or last_wet!=water.wet or last_hair_wet!=water.hair_wet.wet or (spin!=0 and not paused)):
 		last_depth=pressure.depth
 		last_hair_wet=water.hair_wet.wet
 		last_wet=water.wet
@@ -124,8 +124,8 @@ func _process(_dt:float) -> void:
 	for e in events:
 		if not pending.is_empty(): break
 		match e[0]:
-			"speed":
-				gizmo("speed", float(e[1]))
+			"speed", "gravity_dir", "gravity_scale":
+				gizmo(e[0], float(e[1]))
 				_publish()
 			"soft_mask", "soft_toggle":
 				var mask := int(e[1])
@@ -176,7 +176,7 @@ func _process(_dt:float) -> void:
 						toggle_fringe()
 					"home","full","collider": gizmo(e[0])
 					"motion": gizmo("motion")
-					"roll","roll_spin","turn","light","backlight","yaw","azimuth","strength","fly","spin": gizmo(e[0],e[1])
+					"turn","light","backlight","yaw","azimuth","strength","fly","spin": gizmo(e[0],e[1])
 				_publish()
 
 func _orbit(delta:Vector2,zoom:float) -> void:

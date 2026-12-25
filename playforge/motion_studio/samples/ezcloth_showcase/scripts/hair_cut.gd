@@ -1,5 +1,7 @@
 extends RefCounted
 
+var gravity_vector := Vector3.DOWN
+
 const WaistCutPatch = preload("res://scripts/waist_cut_patch.gd")
 ## Cut the live EzCloth cards and partition the corresponding skinned hair triangles.
 ## Works on instance-local solver arrays. The imported GLBs stay untouched.
@@ -1140,9 +1142,9 @@ func advance(dt: float) -> void:
 			var vel: Vector3 = flap.vel
 			# 중력으로 약 30° 자연스럽게 벌어져 매달리며, 최대 회전각을 55°로 제한해 과도한 뒤집힘을 막는다.
 			var h_side := float(flap.hinge_side)
-			var sag_target := (rest_d + Vector3.DOWN * 0.52 + Vector3(0.24 * h_side, 0.0, 0.18)).normalized()
+			var sag_target := (rest_d + gravity_vector * 0.52 + Vector3(0.24 * h_side, 0.0, 0.18)).normalized()
 			for _s in 2:
-				var acc: Vector3 = Vector3.DOWN * 3.6 + wind_w * 1.4 + inertia * 1.1 + (sag_target - cur_d) * 9.5
+				var acc: Vector3 = gravity_vector * 3.6 + wind_w * 1.4 + inertia * 1.1 + (sag_target - cur_d) * 9.5
 				acc -= cur_d * acc.dot(cur_d)
 				vel = (vel + acc * sub_dt) * exp(-3.8 * sub_dt)
 				cur_d = (cur_d + vel * (sub_dt / arm)).normalized()
@@ -1161,7 +1163,7 @@ func advance(dt: float) -> void:
 	for i in range(debris.size()-1,-1,-1):
 		var d: Dictionary = debris[i]
 		d.age += dt
-		d.velocity += Vector3.DOWN * (9.81*dt)
+		d.velocity += gravity_vector * (9.81*dt)
 		d.velocity *= exp(-1.65*dt)
 		d.node.global_position += d.velocity*dt
 		d.node.rotation += d.spin*dt

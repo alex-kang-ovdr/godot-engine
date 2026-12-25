@@ -240,10 +240,11 @@
     .camera-mode-toggle { gap: 1px; height: 32px; font-size: 12px; line-height: 24px; }
     .camera-mode-toggle[aria-pressed=false] span:first-child, .camera-mode-toggle[aria-pressed=true] span:last-child { background: #42e5d4; box-shadow: inset 0 1px 4px #a5fff1, 0 0 8px #12d5c747; }
     .gizmo-dial, .gizmo-icon-btn { background: #141c29; border-color: #283142; color: #8b9bb2; }
+    .gizmo-gravity { font:700 18px/1 Georgia,serif; color:#f1bd7a; }
     .gizmo-power:not([aria-valuenow="0"]) { color: #ffc262; background: #30271f; border-color: #a07b4e; box-shadow: 0 0 11px #e9a43932; }
     .gizmo-wind, .gizmo-wind-power:not([aria-valuenow="0"]) { --accent: #54ebd7; color: #54ebd7; }
     .gizmo-hand circle { stroke: none; }
-    .gizmo-dial[data-gizmo="charYaw"][aria-pressed=true], #gizmo-char-roll[data-auto=true] { border-color: #42e5d4; color: #42e5d4; }
+    .gizmo-dial[data-gizmo="charYaw"][aria-pressed=true] { border-color: #42e5d4; color: #42e5d4; }
     .vp-top-gizmos .gizmo-svg { height: 25px; width: 25px; }
     .vp-top-gizmos .gizmo-bl-icon svg { width: 24px; height: 24px; }
     .vp-top-gizmos .gizmo-hand { transform-origin: 50% 50%; }
@@ -314,7 +315,6 @@
       .tools svg { display:none; }
       .dock { padding-block: 4px; }
     }
-    #gizmo-char-roll { --accent:#c7a3ff; color:var(--accent); }
     @media(max-width: 450px) {
       #vp-top-gizmos { gap:2px; padding-inline:3px; }
       #vp-top-gizmos .gizmo-dial, #vp-top-gizmos .gizmo-icon-btn { width:28px; height:28px; padding:1px; }
@@ -322,20 +322,28 @@
     #gizmo-speed[aria-expanded=true], #gizmo-speed.scaled { color:#68e7d4; border-color:currentColor; }
     #gizmo-speed.scaled svg, #gizmo-speed:not(.scaled) span { display:none; }
     #gizmo-speed span { font:600 10px system-ui; letter-spacing:-.6px; }
-    #toolbar-tip, #speed-panel {
+    #toolbar-tip, #speed-panel, #gravity-panel {
       position:absolute; left:50%; transform:translateX(-50%); z-index:5;
       background:#0c1521f5; border:1px solid #415164; border-radius:12px;
       color:#e7f1ff; box-shadow:0 4px 16px #0005; white-space:nowrap;
     }
     #toolbar-tip { top:62px; padding:6px 11px; font-size:13px; pointer-events:none; }
     #speed-panel { top:99px; padding:4px; gap:2px; }
-    #speed-panel:not([hidden]) { display:flex; }
+    #speed-panel:not([hidden]), #gravity-panel:not([hidden]) { display:flex; }
     #speed-panel button { font-size:14px; height:40px; min-width:48px; padding:0 6px; border-radius:8px; }
     #speed-panel button[aria-pressed=true] { background:#68e7d4; color:#0c1521; }
+    #gravity-panel { top:99px; width:min(340px,calc(100% - 20px)); padding:12px; flex-direction:column; gap:10px; white-space:normal; }
+    .gravity-directions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+    #gravity-panel button { min-height:40px; height:auto; padding:7px 6px; border:1px solid #344456; background:#141e2a; font-size:13px; }
+    #gravity-panel button[aria-pressed=true] { color:#121920; background:var(--gold); border-color:var(--gold); }
+    .gravity-scale-row { display:grid; grid-template-columns:auto minmax(70px,1fr) 42px; align-items:center; gap:9px; }
+    #gravity-scale { width:100%; min-height:36px; accent-color:var(--gold); touch-action:pan-x; }
+    #gravity-scale-value { text-align:right; font-variant-numeric:tabular-nums; }
+    #gravity-reset { align-self:flex-end; }
     @media(max-width:400px) {
       #vp-top-gizmos .camera-mode-toggle span { padding-inline:3px; }
       #toolbar-tip { top:48px; }
-      #speed-panel { top:86px; }
+      #speed-panel, #gravity-panel { top:86px; }
     }
   </style>
 </head>
@@ -361,12 +369,7 @@
     <iframe id="engine" src="./engine/index.html" title="EzCloth 3D 실험 화면" allow="fullscreen"></iframe>
     <div class="vp-top-gizmos" id="vp-top-gizmos" role="toolbar" aria-label="카메라 모드 및 원형 조절 아이콘">
       <button type="button" id="camera-mode-toggle" class="camera-mode-toggle" aria-pressed="false" aria-label="카메라 모드 전환" title="Orbit / Fly"><span>Orbit</span><span>Fly</span></button>
-      <div class="gizmo-dial" id="gizmo-char-roll" data-gizmo="charRoll" role="slider" tabindex="0" aria-label="옆돌기 · 드래그로 각도 조절, 탭으로 자동 회전" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0">
-        <svg class="gizmo-svg" viewBox="0 0 24 24" aria-hidden="true" stroke-width="1.6">
-          <path d="M3 13a9 9 0 1 1 4 6.5M3 17v-4h4"/>
-          <g id="hand-char-roll" class="gizmo-hand"><circle cx="12" cy="7.5" r="1.65" fill="currentColor" stroke="none"/><path d="M7.5 10.5h9M12 10.5v3l-3 4M12 13.5l3 4"/></g>
-        </svg>
-      </div>
+      <button type="button" class="gizmo-icon-btn gizmo-gravity" id="gizmo-gravity" aria-label="중력 설정" aria-controls="gravity-panel" aria-expanded="false" title="중력 설정"><span aria-hidden="true">G</span></button>
       <div class="gizmo-dial" id="gizmo-char-yaw" data-gizmo="charYaw" role="slider" tabindex="0" aria-label="캐릭터 회전, 탭하여 자동 회전 전환" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0" title="드래그/휠 회전 · 탭 자동 회전 · 더블탭 초기화">
         <svg class="gizmo-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" stroke-width="1.3" opacity=".45"/><circle cx="12" cy="9.5" r="2.3" fill="currentColor" opacity=".88"/><path d="M8.1 16.3c.7-2.2 2.2-3.3 3.9-3.3s3.2 1.1 3.9 3.3" stroke-width="1.5" opacity=".88"/><g class="gizmo-hand" id="hand-char-yaw"><circle cx="12" cy="2.5" r="2.1" fill="#39d0a8"/></g></svg>
         <span class="gizmo-label">캐릭터</span><span class="gizmo-val" id="out-gizmo-char-yaw">0°</span>
@@ -396,6 +399,14 @@
       <button type="button" class="gizmo-icon-btn" id="gizmo-reset-btn" aria-label="장면과 손상 초기화" title="의상·헤어·시점·조명·바람 초기화"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12a6.5 6.5 0 1 1 1.9 4.6" stroke-width="1.8"/><path d="M5.5 7.5v4.8h4.8" stroke-width="1.8"/></svg></button>
     </div>
     <div id="toolbar-tip" role="tooltip" hidden></div>
+    <div id="gravity-panel" role="group" aria-label="중력 설정" hidden>
+      <div class="gravity-directions" role="group" aria-label="중력 방향">
+        <button type="button" data-gravity-dir="0" aria-pressed="true">아래</button><button type="button" data-gravity-dir="1" aria-pressed="false">위</button><button type="button" data-gravity-dir="2" aria-pressed="false">왼쪽</button>
+        <button type="button" data-gravity-dir="3" aria-pressed="false">오른쪽</button><button type="button" data-gravity-dir="4" aria-pressed="false">앞 (−Z)</button><button type="button" data-gravity-dir="5" aria-pressed="false">뒤 (+Z)</button>
+      </div>
+      <label class="gravity-scale-row" for="gravity-scale"><span>세기</span><input id="gravity-scale" type="range" min="0" max="2" step="0.1" value="1" aria-label="중력 세기"><output id="gravity-scale-value" for="gravity-scale">1.0×</output></label>
+      <button type="button" id="gravity-reset">기본 복원</button>
+    </div>
     <div id="speed-panel" role="group" aria-label="시간 배율 선택" hidden>
       <button data-speed="0.25">0.25×</button><button data-speed="0.5">0.5×</button>
       <button data-speed="1" aria-pressed="true">1×</button>
@@ -484,7 +495,7 @@
     let latestTool = 'suit';
     let switchingRole = '';
     const ROLE_LABELS = { eve: '이브', tachy: '타키', shogun: '쇼군' };
-    let latestState = { roll: 0, roll_spin: 0, turn: 0, light: 0, yaw: 0, backlight: 1, spin: 0, fly: false, wind: [1, 0] };
+    let latestState = { gravity_dir: 0, gravity_scale: 1, turn: 0, light: 0, yaw: 0, backlight: 1, spin: 0, fly: false, wind: [1, 0] };
 
     // 캐릭터 전환 시 반투명 로딩 창을 즉시 띄우고 진행률을 초기화한다.
     function showSwitching(role) {
@@ -574,8 +585,8 @@
       colBtn.hidden = state.role !== 'shogun';
       colBtn.setAttribute('aria-pressed', String(Boolean(state.collider)));
       if (Number.isFinite(state.speed)) syncSpeed(state.speed);
-      if (Number.isFinite(state.roll)) latestState.roll = state.roll;
-      if (Number.isFinite(state.roll_spin)) latestState.roll_spin = state.roll_spin;
+      if (Number.isInteger(state.gravity_dir)) latestState.gravity_dir = Math.max(0, Math.min(5, state.gravity_dir));
+      if (Number.isFinite(state.gravity_scale)) latestState.gravity_scale = Math.max(0, Math.min(2, state.gravity_scale));
       if (Number.isFinite(state.turn)) latestState.turn = state.turn;
       if (Number.isFinite(state.light)) latestState.light = state.light;
       if (Number.isFinite(state.yaw)) latestState.yaw = state.yaw;
@@ -607,8 +618,14 @@
     const tip = find('#toolbar-tip');
     const speedButton = find('#gizmo-speed');
     const speedPanel = find('#speed-panel');
+    const gravityButton = find('#gizmo-gravity');
+    const gravityPanel = find('#gravity-panel');
+    const gravityScale = find('#gravity-scale');
+    const gravityScaleValue = find('#gravity-scale-value');
     let tipTimer, tapStart;
     function showTip(text) {
+      showRates(false);
+      showGravity(false);
       clearTimeout(tipTimer);
       tip.textContent = text;
       tip.hidden = false;
@@ -617,6 +634,12 @@
     function showRates(open) {
       speedPanel.hidden = !open;
       speedButton.setAttribute('aria-expanded', String(open));
+      if (open) { showGravity(false); tip.hidden = true; clearTimeout(tipTimer); }
+    }
+    function showGravity(open) {
+      gravityPanel.hidden = !open;
+      gravityButton.setAttribute('aria-expanded', String(open));
+      if (open) { showRates(false); tip.hidden = true; clearTimeout(tipTimer); }
     }
     function syncSpeed(rate) {
       speedButton.classList.toggle('scaled', rate !== 1);
@@ -626,6 +649,22 @@
         option.setAttribute('aria-pressed', String(Number(option.dataset.speed) === rate));
     }
     speedButton.addEventListener('click', () => showRates(speedPanel.hidden));
+    gravityButton.addEventListener('click', () => showGravity(gravityPanel.hidden));
+    for (const option of gravityPanel.querySelectorAll('[data-gravity-dir]')) {
+      option.addEventListener('click', () => {
+        latestState.gravity_dir = Number(option.dataset.gravityDir);
+        syncGravity(); sendValue('gravity_dir', latestState.gravity_dir);
+      });
+    }
+    gravityScale.addEventListener('input', () => {
+      latestState.gravity_scale = Number(gravityScale.value);
+      syncGravity(); sendValue('gravity_scale', latestState.gravity_scale);
+    });
+    find('#gravity-reset').addEventListener('click', () => {
+      latestState.gravity_dir = 0; latestState.gravity_scale = 1;
+      syncGravity();
+      sendValue('gravity_dir', 0); sendValue('gravity_scale', 1);
+    });
     for (const option of speedPanel.children) {
       option.addEventListener('click', () => {
         const rate = Number(option.dataset.speed);
@@ -636,10 +675,11 @@
     }
     document.addEventListener('pointerdown', event => {
       if (!speedPanel.contains(event.target) && !speedButton.contains(event.target)) showRates(false);
+      if (!gravityPanel.contains(event.target) && !gravityButton.contains(event.target)) showGravity(false);
     }, true);
-    window.addEventListener('blur', () => showRates(false));
+    window.addEventListener('blur', () => { showRates(false); showGravity(false); });
     window.addEventListener('keydown', event => {
-      if (event.key === 'Escape') { showRates(false); tip.hidden = true; }
+      if (event.key === 'Escape') { showRates(false); showGravity(false); tip.hidden = true; }
     });
     toolbar.addEventListener('pointerdown', event => {
       const item = event.target.closest('.gizmo-dial, .gizmo-icon-btn, #camera-mode-toggle');
@@ -654,12 +694,11 @@
     toolbar.addEventListener('pointerup', event => {
       const tap = tapStart;
       tapStart = null;
-      if (tap && event.pointerId === tap.id && performance.now() - tap.time < 500)
+      if (tap && event.pointerId === tap.id && performance.now() - tap.time < 500 && speedPanel.hidden && gravityPanel.hidden)
         showTip(tap.item.getAttribute('aria-label'));
     }, true);
     const wrapAngle = value => ((Math.round(value) % 360 + 540) % 360) - 180;
     const dialDefs = {
-      charRoll: { id: 'gizmo-char-roll', state: 'roll', cmd: 'roll', wrap: true, hand: '#hand-char-roll' },
       charYaw: { id: 'gizmo-char-yaw', state: 'turn', cmd: 'turn', wrap: true, hand: '#hand-char-yaw', out: '#out-gizmo-char-yaw' },
       keyYaw: { id: 'gizmo-light-yaw', state: 'light', cmd: 'light', wrap: true, hand: '#hand-light-yaw', out: '#out-gizmo-light-yaw' },
       camYaw: { id: 'gizmo-cam-yaw', state: 'yaw', cmd: 'yaw', wrap: true, hand: '#hand-cam-yaw', out: '#out-gizmo-cam-yaw' },
@@ -674,6 +713,7 @@
     }
     function syncGizmos() {
       find('#camera-mode-toggle').setAttribute('aria-pressed', String(latestState.fly));
+      syncGravity();
       for (const [key, def] of Object.entries(dialDefs)) {
         const value = readDial(def.state);
         const dial = find(`#${def.id}`);
@@ -681,10 +721,18 @@
         if (def.hand) find(def.hand).style.transform = `rotate(${value}deg)`;
         if (def.out) find(def.out).textContent = `${Number(value).toFixed(key === 'backlight' || key === 'wind' ? 1 : 0)}${key === 'backlight' || key === 'wind' ? '×' : '°'}`;
       }
-      find('#gizmo-char-roll').dataset.auto = String(latestState.roll_spin !== 0);
       find('#gizmo-char-yaw').setAttribute('aria-pressed', String(latestState.spin !== 0));
       find('#gizmo-backlight-icon').setAttribute('aria-pressed', String(latestState.backlight > 0));
       find('#gizmo-backlight').dataset.muted = String(latestState.backlight <= 0);
+    }
+    function syncGravity() {
+      gravityScale.value = String(latestState.gravity_scale);
+      gravityScaleValue.value = latestState.gravity_scale.toFixed(1) + '×';
+      gravityScaleValue.textContent = gravityScaleValue.value;
+      const directions = ['아래', '위', '왼쪽', '오른쪽', '앞 (−Z)', '뒤 (+Z)'];
+      gravityButton.setAttribute('aria-label', '중력 설정 · ' + directions[latestState.gravity_dir] + ', ' + latestState.gravity_scale.toFixed(1) + '배');
+      for (const option of gravityPanel.querySelectorAll('[data-gravity-dir]'))
+        option.setAttribute('aria-pressed', String(Number(option.dataset.gravityDir) === latestState.gravity_dir));
     }
     function applyDial(key, rawValue) {
       const def = dialDefs[key];
@@ -760,10 +808,7 @@
         tapTime = now;
         tapTimer = setTimeout(() => {
           tapTime = 0;
-          if (key === 'charRoll') {
-            latestState.roll_spin = latestState.roll_spin === 0 ? 45 : 0;
-            syncGizmos(); sendValue('roll_spin', latestState.roll_spin);
-          } else if (key === 'charYaw') {
+          if (key === 'charYaw') {
             latestState.spin = latestState.spin === 0 ? 30 : 0;
             syncGizmos(); sendValue('spin', latestState.spin);
           } else if (key === 'camYaw') sendCommand('full');
@@ -777,8 +822,10 @@
       syncGizmos(); sendValue('backlight', latestState.backlight);
     });
     find('#gizmo-reset-btn').addEventListener('click', () => {
-      latestState = { roll: 0, roll_spin: 0, turn: 0, light: 0, yaw: 0, backlight: 1, spin: 0, fly: false, wind: [1, 0] };
+      latestState = { gravity_dir: 0, gravity_scale: 1, turn: 0, light: 0, yaw: 0, backlight: 1, spin: 0, fly: false, wind: [1, 0] };
       syncGizmos();
+      sendValue('gravity_dir', 0);
+      sendValue('gravity_scale', 1);
       if (ready) engine.contentWindow.postMessage({ type: 'cut-command', cmd: 'home' }, location.origin);
     });
     syncGizmos();

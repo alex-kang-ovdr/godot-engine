@@ -51,6 +51,7 @@ var hair_pull_offsets := {}
 
 var _skin := Skin.new()
 var waist_wetness := 0.0
+var gravity_vector := Vector3.DOWN
 var _base_gravity := Vector3(0.0, -9.81, 0.0)
 var _hair_lane_panels: Array[Dictionary] = []
 var _cut_strips_meta: Array[Dictionary] = []
@@ -539,9 +540,11 @@ func step_sim(dt: float, wind_vec: Vector3, reset := false) -> bool:
 	# 액터 노드 자체가 turntable rotation.y를 따르므로 stage_xf는 IDENTITY로 두어 이중 회전을 방지한다.
 	model.stage_yaw = 0.0
 	model.stage_xf = Transform3D.IDENTITY
-	model.cloak_cloth.acceleration = WetLoad.load_accel(model.cloak_cloth,_base_gravity,wind_vec,WetLoad.WAIST,waist_wetness)
+	var local_gravity := global_basis.orthonormalized().transposed() * gravity_vector
+	var gravity := local_gravity * _base_gravity.length()
+	model.cloak_cloth.acceleration = WetLoad.load_accel(model.cloak_cloth,gravity,wind_vec,WetLoad.WAIST,waist_wetness)
 	for i in model.strap_chains.size():
-		model.strap_chains[i].cloth.acceleration = _base_gravity + wind_vec
+		model.strap_chains[i].cloth.acceleration = gravity + wind_vec
 	# armor.step()은 armor.skin을 직접 갱신하므로 반드시 step 호출 직전에 바디 팔레트 + 헤어 슬롯으로 시드한다.
 	var key := current_clip_name()
 	if not model.step(key, anim_time, 1.0 / 60.0, reset, true, Paragon.MODE_SIM_ONLY):
@@ -549,7 +552,8 @@ func step_sim(dt: float, wind_vec: Vector3, reset := false) -> bool:
 	armor.skin = model.skin_xforms.duplicate()
 	for i in Panels.HAIR_BONES:
 		armor.skin.append(armor.skin[armor.head])
-	if not armor.step(model, wind_vec, 1.0, reset):
+	armor.gravity_direction = local_gravity.normalized()
+	if not armor.step(model, wind_vec, gravity_vector.length(), reset):
 		return false
 	var palette := armor.skin.duplicate()
 	waist.append_pose(palette, model.sim_points)

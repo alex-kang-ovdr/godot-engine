@@ -23,6 +23,8 @@ var _ten_starts: Array[int] = []
 var _ten_grab := -1
 var wetness := 0.0
 var wind := Vector3.ZERO
+## World-space gravity direction and strength multiplier (magnitude is clamped to 0..2).
+var gravity_vector := Vector3.DOWN
 var fabric: ShaderMaterial
 var grab_row := -1
 var _grab_point := Vector3.ZERO
@@ -346,7 +348,8 @@ func _advance_ten(dt: float, frame: Transform3D, inv: Transform3D) -> bool:
 	if _ten_grab != grab_row or _ten_rows != total_rows or _ten_cut != partial_row or _ten_gaps != _gaps:
 		if not _configure_ten(inv): return false
 	_ten_time += minf(dt,0.1)
-	var force := inv.basis * WetLoad.load_accel(ten,Vector3.DOWN*9.81,wind,WetLoad.TIE,wetness)
+	var gravity_world := gravity_vector.limit_length(2.0) * 9.81
+	var force := inv.basis * WetLoad.load_accel(ten,gravity_world,wind,WetLoad.TIE,wetness)
 	while _ten_time >= TEN_STEP:
 		_ten_time -= TEN_STEP
 		if not ten.tick(self,force,inv): return false

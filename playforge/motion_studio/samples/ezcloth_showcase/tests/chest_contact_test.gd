@@ -23,19 +23,20 @@ func run() -> void:
 	root.add_child(lab)
 	lab.set_physics_process(false)
 	lab.set_turn(63.0)
-	var front: Vector3 = lab.actor.basis.z
-	var center := Vector3.UP * 0.90
-	lab.gizmo("roll", 90.0)
-	check(lab.actor.basis.z.is_equal_approx(front), "roll changed facing")
-	check((lab.actor.transform * center).is_equal_approx(center), "roll pivot drifted")
-	check(absf(lab.actor.basis.y.dot(Vector3.UP)) < 0.00001, "missing roll")
-	check(lab.turntable.basis.y.is_equal_approx(Vector3.UP), "stage tilted")
-	lab.gizmo("roll_spin", 45.0)
-	for k in 60:
+	var initial: Transform3D = lab.actor.transform
+	var axes := [Vector3.DOWN, Vector3.UP, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]
+	lab.gizmo("gravity_scale", 2.5)
+	for i in axes.size():
+		lab.gizmo("gravity_dir", float(i))
+		for system in [lab.actor.hair, lab.tie, lab.dynamics, lab.hair_cut]:
+			check(system.gravity_vector == axes[i] * 2.0, "gravity axis %d" % i)
 		lab._physics_process(DT)
-	check(absf(lab.roll_degrees - 135.0) < 0.001, "auto roll")
+		check(lab.actor.transform.is_equal_approx(initial), "gravity rotated actor")
+	lab.gizmo("gravity_scale", 0.0)
+	check(lab.tie.gravity_vector == Vector3.ZERO, "zero gravity")
 	lab.gizmo("home")
-	check(lab.actor.transform.is_equal_approx(Transform3D.IDENTITY) and lab.roll_speed == 0.0, "roll reset")
+	check(lab.actor.transform.is_equal_approx(Transform3D.IDENTITY), "yaw reset %s" % lab.actor.transform)
+	check(lab.actor.hair.gravity_vector == Vector3.DOWN, "gravity reset %s" % lab.actor.hair.gravity_vector)
 	for speed in [0.25, 0.5, 1.0, 1.5, 2.0]:
 		lab.gizmo("speed", speed)
 		var start: float = lab.elapsed

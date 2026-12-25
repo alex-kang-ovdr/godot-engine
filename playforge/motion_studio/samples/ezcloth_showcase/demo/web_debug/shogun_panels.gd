@@ -1114,6 +1114,8 @@ func get_root_bone_positions(kind_filter := "all") -> PackedVector3Array:
 			out.append(skin[int(panel.parent)] * (panel.root as Vector3))
 	return out
 
+var gravity_direction := Vector3.DOWN
+
 func step(actor: RefCounted, wind: Vector3, gravity: float, reset: bool) -> bool:
 	skin = actor.skin_xforms.duplicate()
 	for i in HAIR_BONES:
@@ -1173,7 +1175,7 @@ func step(actor: RefCounted, wind: Vector3, gravity: float, reset: bool) -> bool
 		# 젖은 패널은 고정점과 중력을 유지하고 질량과 바람 반응만 조절한다.
 		var wet := float(panel.get("wetness", 0.0))
 		var region := WetLoad.LONG if panel.kind == "hair" else (WetLoad.LEATHER if is_lc else WetLoad.TASSEL)
-		cloth.acceleration = WetLoad.load_accel(cloth,Vector3.DOWN * 9.81 * g_scale,wind * w_scale,region,wet,WetLoad.SHORT_HAIR_SHRINK if panel.kind == "hair" else WetLoad.SHRINK)
+		cloth.acceleration = WetLoad.load_accel(cloth,gravity_direction * 9.81 * g_scale,wind * w_scale,region,wet,WetLoad.SHORT_HAIR_SHRINK if panel.kind == "hair" else WetLoad.SHRINK)
 		var start := Time.get_ticks_usec()
 		if not cloth.step(targets_w, frame, panel_shapes_w, DT, reset):
 			return false
@@ -1892,14 +1894,14 @@ func _pose_loincloth(panel: Dictionary, bind_targets: PackedVector3Array, xf: Tr
 			var seg_axis_j := (xf.basis * rest_dir_j)
 			seg_axis_j = axis0 if seg_axis_j.length_squared() < 1e-10 else seg_axis_j.normalized()
 			var prev_dir := (Basis(prev_q) * seg_axis_j).normalized()
-			var prev_elev := acos(clampf(prev_dir.dot(Vector3.DOWN), -1.0, 1.0))
+			var prev_elev := acos(clampf(prev_dir.dot(gravity_direction), -1.0, 1.0))
 			if grav_w > 0.001 and prev_elev > deg_to_rad(5.0):
 				var frac_j := float(j) / float(maxi(nb - 1, 1))
 				# 4~5mm 두꺼운 안장 가죽 수준의 중력 드레이프로 과도한 쳐짐 없이 자연스러운 곡선을 형성한다.
 				var drape_cap := (lerpf(6.5, 11.5, frac_j) if nb >= 5 else lerpf(7.0, 12.0, frac_j)) * grav_w
 				var drape_rad := minf(prev_elev - deg_to_rad(3.0), deg_to_rad(drape_cap) * sin(prev_elev))
 				if drape_rad > 1e-4:
-					var drape_ax := prev_dir.cross(Vector3.DOWN)
+					var drape_ax := prev_dir.cross(gravity_direction)
 					if drape_ax.length_squared() > 1e-8:
 						q_target_j = (Quaternion(drape_ax.normalized(), drape_rad) * q_phys_j).normalized()
 			var targ_elev := acos(clampf((Basis(q_target_j) * seg_axis_j).normalized().dot(Vector3.DOWN), -1.0, 1.0))
