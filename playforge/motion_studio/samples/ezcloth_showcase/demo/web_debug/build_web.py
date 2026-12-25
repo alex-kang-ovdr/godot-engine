@@ -409,7 +409,7 @@ def export_godot_web() -> None:
 
     for fn in ("main.tscn", "main.gd", "replay.gd", "web_asset.gd", "live_solver.gd", "live.gd", "lod_benchmark.gd",
                "cape_skin.gd", "gideon_cloth_skin.gd", "countess_hair_skin.gd", "web_skin.gd", "ten_skin.gd", "patch_binding.gd", "turntable.gd", "shogun_waist.gd",
-               "shogun_panels.gd", "shogun_debug.gd"):
+               "patch_contact.gd", "shogun_panels.gd", "shogun_debug.gd"):
         shutil.copy2(WEB_DEBUG_DIR / fn, stage_demo.parent / fn)
     for fn in STAGE_FILES:
         src = DEMO_DIR / fn

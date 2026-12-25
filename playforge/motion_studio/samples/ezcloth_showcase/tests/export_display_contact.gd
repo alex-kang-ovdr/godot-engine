@@ -8,11 +8,16 @@ const SECTIONS := {
 	"countess_shogun": "M01_lowerbody",
 }
 
+var _contact_mode := ""
+
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
+	if not args.is_empty() and args[-1] in ["--local", "--swept", "--both"]:
+		_contact_mode = args[-1]
+		args.remove_at(args.size() - 1)
 	if (args.size() < 2 or args.size() > 4 or (args.size() == 4 and args[3] != "--stress")
 			or not args[1].is_absolute_path() or FileAccess.file_exists(args[1])):
-		push_error("Expected live folder, new absolute output file, [frames] [--stress]")
+		push_error("Expected live folder, new absolute output file, [frames] [--stress] [--local|--swept|--both]")
 		quit(1)
 		return
 	var count := int(args[2]) if args.size() > 2 else 45
@@ -40,6 +45,8 @@ func _initialize() -> void:
 func _write_clip(file: FileAccess, folder: String, id: String, clip: int, count: int, stress: bool) -> bool:
 	var solver := Live.new()
 	if not solver.configure(id, folder) or not solver.model.has_cloth_render:
+		return false
+	if not solver.set_patch_contact(_contact_mode in ["--local", "--both"], _contact_mode in ["--swept", "--both"]):
 		return false
 	var actor = solver.model
 	var body: Dictionary = {}

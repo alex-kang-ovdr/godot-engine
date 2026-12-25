@@ -8,6 +8,7 @@ const CapeSkin = preload("cape_skin.gd")
 const Waist = preload("shogun_waist.gd")
 const GideonSkin = preload("gideon_cloth_skin.gd")
 const CountessHair = preload("countess_hair_skin.gd")
+const PatchContact = preload("patch_contact.gd")
 const Panels = preload("shogun_panels.gd")
 const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
 const DT := 1.0/60.0
@@ -36,6 +37,7 @@ var cape: CapeSkin
 var waist: Waist
 var gideon_skin: GideonSkin
 var countess_hair: CountessHair
+var _patch_contact: PatchContact
 var armor: Panels
 var segments := 4
 var radius_scale := 1.0
@@ -222,6 +224,7 @@ static func _build_stitch_pairs(indices: PackedInt32Array, verts: PackedVector3A
 	return out
 
 func configure(id: String, folder: String) -> bool:
+	_patch_contact = null
 	var path := folder.path_join(id + ".json")
 	character_id = id
 	_gravity.clear()
@@ -616,10 +619,25 @@ func _main_part_label() -> String:
 func _straps_part_label() -> String:
 	return "포니테일" if character_id == "sparrow_default" else "스트랩"
 
+func set_patch_contact(local_contact: bool, swept_contact: bool = false) -> bool:
+	if not local_contact and not swept_contact:
+		_patch_contact = null
+		return true
+	if not waist and not countess_hair:
+		return false
+	if _patch_contact and _patch_contact.local_enabled == local_contact and _patch_contact.sweep_enabled == swept_contact:
+		return true
+	_patch_contact = PatchContact.new(local_contact, swept_contact)
+	return true
+
+func _patch_contact_active() -> bool:
+	return main_enabled and main_enable_collision and main_collision_active >= 0.5 and bool(_tuning.get("enabled", true))
+
 func get_tuning_defaults() -> Dictionary:
 	if model is Paragon:
 		var defaults: Dictionary = model.default_settings
-		return {"stiffness":defaults.standardStiffness, "lateral_stiffness":1.0, "shear_stiffness":1.0, "stretch_limit":1.0, "compression_limit":1.0, "standard_use_substep":false,
+		return {"local_patch_contact":false, "swept_patch_contact":false,
+			"stiffness":defaults.standardStiffness, "lateral_stiffness":1.0, "shear_stiffness":1.0, "stretch_limit":1.0, "compression_limit":1.0, "standard_use_substep":false,
 			"stretch_stiffness":defaults.stretchStiffness, "allowed_stretch":float(defaults.get("allowedStretch", 0.04)), "stretch_rigid_factor":0.0, "stretch_use_substep":false,
 			"bend_stiffness":defaults.bendStiffness, "bend_curvature":1.0, "bend_flatness":0.0, "bend_max_angle_deg":180.0, "bend_use_substep":false,
 			"stitch_stiffness":0.0, "allowed_stitch_distance":0.05, "stitch_use_substep":false,
@@ -1812,6 +1830,9 @@ func _apply_ten_tuning(params: Dictionary) -> bool:
 	return true
 
 func apply_tuning(params: Dictionary) -> bool:
+	for flag in ["local_patch_contact", "swept_patch_contact"]:
+		if params.has(flag) and (not params[flag] is bool or (params[flag] and not waist and not countess_hair)):
+			return false
 	if model is Ten:
 		return _apply_ten_tuning(params)
 	if not model is Paragon:
@@ -1950,6 +1971,9 @@ func apply_tuning(params: Dictionary) -> bool:
 	straps_gravity_scale = gravity_scale
 	radius_scale = float(next.radius_scale)
 	actor.collider_radius_scale = radius_scale
+	if params.has("local_patch_contact") or params.has("swept_patch_contact"):
+		set_patch_contact(params.get("local_patch_contact", _patch_contact != null and _patch_contact.local_enabled),
+				params.get("swept_patch_contact", _patch_contact != null and _patch_contact.sweep_enabled))
 	if armor:
 		for kind in ["armor", "tassel", "hair"]:
 			if armor.group_tuning.has(kind):
@@ -2901,6 +2925,8 @@ func set_stage_transform(yaw_rad: float, jump_height: float) -> void:
 		actor.stage_xf = Transform3D(Basis(Vector3.UP, yaw_rad), Vector3(0.0, jump_height, 0.0))
 
 func step_stage_only(clip: int, frame: int) -> Dictionary:
+	if _patch_contact:
+		_patch_contact.begin_frame(clip, frame, true)
 	if model is Paragon:
 		if _tuning_ready:
 			wind = _wind_at(frame * DT)
@@ -2970,6 +2996,8 @@ static func lengths(actor: RefCounted) -> Array:
 	return [240, 240, 180]
 
 func step(clip: int, frame: int, reset: bool) -> Dictionary:
+	if _patch_contact:
+		_patch_contact.begin_frame(clip, frame, reset or _resume_reset)
 	if model is Paragon:
 		if _tuning_ready:
 			wind = _wind_at(frame * DT)
@@ -3363,6 +3391,8 @@ func map_sample(sample: Dictionary) -> void:
 		elif waist:
 			var palette := armor.skin.duplicate()
 			waist.append_pose(palette, sample.sim)
+			if _patch_contact and _patch_contact_active() and palette.size() == waist._base + bone_count:
+				_patch_contact.apply(palette, waist.rest, actor, false)
 			sample.skin = palette
 		elif gideon_skin:
 			var palette := actor.skin_xforms.duplicate()
@@ -3371,6 +3401,8 @@ func map_sample(sample: Dictionary) -> void:
 		elif countess_hair:
 			var palette := actor.skin_xforms.duplicate()
 			countess_hair.append_pose(palette, sample.sim)
+			if _patch_contact and _patch_contact_active() and palette.size() == countess_hair._base + bone_count:
+				_patch_contact.apply(palette, countess_hair.rest, actor, true)
 			sample.skin = palette
 		else:
 			actor._solve_cloak_bones()

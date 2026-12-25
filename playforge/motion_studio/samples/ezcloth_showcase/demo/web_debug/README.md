@@ -1,5 +1,26 @@
 # Motion Studio 웹 뷰어
 
+## Countess 본 접촉 보정 (P2)
+
+Godot에서 `LiveSolver.configure()` 후 `bone_mode = true`일 때 사용한다. 두 옵션의 기본값은 꺼짐이다. 캐릭터를 다시 설정하면 초기화된다. 지원하지 않는 캐릭터에 활성화를 요청하면 `false`를 반환한다.
+
+```gdscript
+solver.set_patch_contact(true, false)  # 국소 보정만
+solver.set_patch_contact(false, true)  # 프레임 사이 교차 검사만
+solver.set_patch_contact(true, true)   # 두 기능 함께 사용
+solver.set_patch_contact(false, false) # 끄고 이력 해제
+```
+
+실시간 뷰어에서 사용하는 전체 `apply_tuning()` 입력에도 `local_patch_contact`, `swept_patch_contact` 불리언을 넣을 수 있다. 개별 전환에는 위 API를 사용한다.
+
+- 국소 보정은 Countess Default 헤어의 본 6개와 Shogun 허리 천의 본 12개를 머리 구체와 허벅지 캡슐에서 최대 6 mm 밀어낸다.
+- 이동 구간 검사는 각각 4쌍과 2쌍에 한정한다. 상대 이동이 1 cm 이상이고 양 끝점이 충돌체 밖일 때 최근접 시점을 추정해 최대 3 mm 보정한다. 회전하거나 양 끝 반경이 다른 캡슐에서는 근삿값이다. 탐색, 클립 변경, 리셋 시 이력을 끊는다.
+- 화면에 쓰는 본의 위치만 바꾼다. SimMesh와 표면 매핑은 그대로 유지된다. 물리 입자나 모든 삼각형의 연속 충돌을 보장하지 않는다.
+
+샘플 프로젝트 루트에서 `godot --headless --path . --script res://tests/patch_contact_test.gd -- <dist/live 절대경로>`로 모션별 검사를 실행한다. 메시 교차 비교는 `tests/export_display_contact.gd`의 출력 경로와 프레임 수 뒤에 선택적으로 `--stress`와 `--local`, `--swept`, `--both` 중 하나를 붙이고 `tools/check_display_contact.py`로 검사한다.
+
+## 화면 전환
+
 상단에서 두 화면을 전환한다.
 
 - [NM 헤어 조정](http://127.0.0.1:18478/)에서 EVE·TACHY의 모션 41개와 GDScript 헤어 솔버를 실시간으로 조정한다. 반투명 버튼은 헤어와 속눈썹의 재질을 함께 바꾼다. 로컬 서버에는 마지막으로 저장한 튜닝 한 벌이 남는다.
