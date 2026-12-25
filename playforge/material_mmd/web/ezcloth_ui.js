@@ -50,26 +50,21 @@
   const MAX_CUSTOM_GRAPHS = 5;
   const STORAGE_PREFIX = "mmd_ezcloth_v1:";
 
-  const EZ_HAIR_ROOT_BONES = Array.from({ length: 11 }, (_, i) => ({
-    name: `EzHair_${String(i).padStart(2, "0")}_00`,
-    meta: "hair",
-  }));
-  const EZ_SKIRT_ROOT_BONES = Array.from({ length: 16 }, (_, i) => ({
-    name: `EzSkirt_${String(i).padStart(2, "0")}_00`,
-    meta: "skirt",
-  }));
+  const DEFAULT_WIND_STRENGTH = 1;
+  const DEFAULT_WIND_YAW = 0;
 
   const CHARACTER_CLOTH_SPECS = {
     furina: {
       label: "Furina (Genshin Official)",
       parts: [
         { id: "all", label: "전체" },
-        { id: "hair", label: "헤어 (55본)", color: "#6aa9ff" },
-        { id: "skirt", label: "스커트 (80본)", color: "#ffa85b" },
+        { id: "hair", label: "헤어", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트", color: "#ffa85b" },
+        { id: "tail", label: "장식 리본", color: "#54df9a" },
       ],
-      rootBones: [...EZ_HAIR_ROOT_BONES, ...EZ_SKIRT_ROOT_BONES],
+      rootBones: [],
       partOffsets: {
-        hair:  { stiffness: 0.85, bend_stiffness: 0.20, damping: 0.036, local_range_scale: 1.15, wind_scale: 1.05 },
+        hair: { stiffness: 0.85, bend_stiffness: 0.20, damping: 0.036, local_range_scale: 1.15, wind_scale: 1.05 },
         skirt: { stiffness: 0.88, bend_stiffness: 0.18, damping: 0.032, local_range_scale: 1.30, wind_scale: 1.25 },
       },
     },
@@ -77,12 +72,12 @@
       label: "Hayakawa (CiciToon)",
       parts: [
         { id: "all", label: "전체" },
-        { id: "hair", label: "헤어 (55본)", color: "#6aa9ff" },
-        { id: "skirt", label: "스커트 (80본)", color: "#ffa85b" },
+        { id: "hair", label: "헤어", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트", color: "#ffa85b" },
       ],
-      rootBones: [...EZ_HAIR_ROOT_BONES, ...EZ_SKIRT_ROOT_BONES],
+      rootBones: [],
       partOffsets: {
-        hair:  { stiffness: 0.85, bend_stiffness: 0.20, damping: 0.036, local_range_scale: 1.15, wind_scale: 1.05 },
+        hair: { stiffness: 0.85, bend_stiffness: 0.20, damping: 0.036, local_range_scale: 1.15, wind_scale: 1.05 },
         skirt: { stiffness: 0.88, bend_stiffness: 0.18, damping: 0.032, local_range_scale: 1.30, wind_scale: 1.25 },
       },
     },
@@ -90,13 +85,15 @@
       label: "Firefly (HSR Official)",
       parts: [
         { id: "all", label: "전체" },
-        { id: "hair", label: "헤어 (55본)", color: "#6aa9ff" },
-        { id: "skirt", label: "스커트 (80본)", color: "#ffa85b" },
+        { id: "hair", label: "헤어", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트", color: "#ffa85b" },
+        { id: "wing", label: "날개", color: "#e879f9" },
       ],
-      rootBones: [...EZ_HAIR_ROOT_BONES, ...EZ_SKIRT_ROOT_BONES],
+      rootBones: [],
       partOffsets: {
-        hair:  { stiffness: 0.85, bend_stiffness: 0.18, damping: 0.034, local_range_scale: 1.20, wind_scale: 1.10 },
+        hair: { stiffness: 0.85, bend_stiffness: 0.18, damping: 0.034, local_range_scale: 1.20, wind_scale: 1.10 },
         skirt: { stiffness: 0.87, bend_stiffness: 0.18, damping: 0.034, local_range_scale: 1.30, wind_scale: 1.25 },
+        wing: { stiffness: 0.91, bend_stiffness: 0.26, damping: 0.042, local_range_scale: 1.10, wind_scale: 1.20 },
       },
     },
     ellen_campus: {
@@ -104,34 +101,25 @@
       parts: [
         { id: "all", label: "전체" },
         { id: "hair", label: "헤어", color: "#6aa9ff" },
-        { id: "cardigan", label: "가디건·상의", color: "#56efda" },
         { id: "skirt", label: "플리츠 스커트", color: "#ffa85b" },
-        { id: "tail_acc", label: "꼬리·장식", color: "#ff6b8b" },
       ],
-      rootBones: [
-        { name: "Hair_Front_01", meta: "hair" },
-        { name: "Cardigan_L_01", meta: "cardigan" },
-        { name: "Cardigan_R_01", meta: "cardigan" },
-        { name: "Skirt_Pleat_01", meta: "skirt" },
-        { name: "Tail_Base_01", meta: "tail_acc" },
-      ],
+      rootBones: [],
       partOffsets: {
-        hair:     { stiffness: 0.87, bend_stiffness: 0.24, damping: 0.036, local_range_scale: 1.05, wind_scale: 0.95 },
-        cardigan: { stiffness: 0.94, bend_stiffness: 0.42, damping: 0.068, local_range_scale: 0.80, wind_scale: 0.72 },
-        skirt:    { stiffness: 0.89, bend_stiffness: 0.30, damping: 0.048, local_range_scale: 1.15, wind_scale: 1.05 },
-        tail_acc: { stiffness: 0.95, bend_stiffness: 0.50, damping: 0.082, local_range_scale: 0.90, wind_scale: 0.60 },
+        hair: { stiffness: 0.87, bend_stiffness: 0.24, damping: 0.036, local_range_scale: 1.05, wind_scale: 0.95 },
+        skirt: { stiffness: 0.89, bend_stiffness: 0.30, damping: 0.048, local_range_scale: 1.15, wind_scale: 1.05 },
       },
     },
     kiana_hof: {
       label: "Kiana HoF (HI3 Official)",
       parts: [
         { id: "all", label: "전체" },
-        { id: "hair", label: "헤어·포니테일 (55본)", color: "#6aa9ff" },
-        { id: "skirt", label: "스커트 (80본)", color: "#ffa85b" },
+        { id: "hair", label: "헤어·포니테일", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트", color: "#ffa85b" },
+        { id: "tail", label: "트레인", color: "#54df9a" },
       ],
-      rootBones: [...EZ_HAIR_ROOT_BONES, ...EZ_SKIRT_ROOT_BONES],
+      rootBones: [],
       partOffsets: {
-        hair:  { stiffness: 0.82, bend_stiffness: 0.16, damping: 0.030, local_range_scale: 1.32, wind_scale: 1.20 },
+        hair: { stiffness: 0.82, bend_stiffness: 0.16, damping: 0.030, local_range_scale: 1.32, wind_scale: 1.20 },
         skirt: { stiffness: 0.90, bend_stiffness: 0.24, damping: 0.042, local_range_scale: 1.22, wind_scale: 1.10 },
       },
     },
@@ -140,31 +128,19 @@
       parts: [
         { id: "all", label: "전체" },
         { id: "hair", label: "드릴 헤어", color: "#6aa9ff" },
-        { id: "shirt", label: "오버셔츠", color: "#56efda" },
-        { id: "swimsuit", label: "수영복", color: "#ffa85b" },
-        { id: "acc", label: "헤어 장식", color: "#e879f9" },
       ],
-      rootBones: [
-        { name: "Drill_L_01", meta: "hair" },
-        { name: "Drill_R_01", meta: "hair" },
-        { name: "Shirt_Hem_01", meta: "shirt" },
-        { name: "Swimsuit_Strap_01", meta: "swimsuit" },
-        { name: "HairAcc_01", meta: "acc" },
-      ],
+      rootBones: [],
       partOffsets: {
-        hair:     { stiffness: 0.88, bend_stiffness: 0.32, damping: 0.042, local_range_scale: 1.00, wind_scale: 0.90 },
-        shirt:    { stiffness: 0.84, bend_stiffness: 0.22, damping: 0.038, local_range_scale: 1.24, wind_scale: 1.15 },
-        swimsuit: { stiffness: 0.96, bend_stiffness: 0.58, damping: 0.095, local_range_scale: 0.55, wind_scale: 0.40 },
-        acc:      { stiffness: 0.90, bend_stiffness: 0.40, damping: 0.050, local_range_scale: 0.85, wind_scale: 0.75 },
+        hair: { stiffness: 0.88, bend_stiffness: 0.32, damping: 0.042, local_range_scale: 1.00, wind_scale: 0.90 },
       },
     },
     kiana: {
       label: "Kiana Swimsuit (HI3 Fixed)",
       parts: [
         { id: "all", label: "전체" },
-        { id: "hair", label: "트윈테일 헤어 (55본)", color: "#6aa9ff" },
+        { id: "hair", label: "트윈테일 헤어", color: "#6aa9ff" },
       ],
-      rootBones: [...EZ_HAIR_ROOT_BONES],
+      rootBones: [],
       partOffsets: {
         hair: { stiffness: 0.84, bend_stiffness: 0.18, damping: 0.034, local_range_scale: 1.22, wind_scale: 1.12 },
       },
@@ -174,22 +150,10 @@
       parts: [
         { id: "all", label: "전체" },
         { id: "hair", label: "롱 헤어", color: "#6aa9ff" },
-        { id: "swimsuit", label: "수영복", color: "#56efda" },
-        { id: "trim", label: "프릴 트림", color: "#ffa85b" },
-        { id: "acc", label: "헤어 장식", color: "#e879f9" },
       ],
-      rootBones: [
-        { name: "Hair_Back_L_01", meta: "hair" },
-        { name: "Hair_Back_C_01", meta: "hair" },
-        { name: "Hair_Back_R_01", meta: "hair" },
-        { name: "Frill_Trim_01", meta: "trim" },
-        { name: "HairAcc_01", meta: "acc" },
-      ],
+      rootBones: [],
       partOffsets: {
-        hair:     { stiffness: 0.79, bend_stiffness: 0.14, damping: 0.026, local_range_scale: 1.38, wind_scale: 1.22 },
-        swimsuit: { stiffness: 0.96, bend_stiffness: 0.55, damping: 0.092, local_range_scale: 0.55, wind_scale: 0.42 },
-        trim:     { stiffness: 0.86, bend_stiffness: 0.24, damping: 0.042, local_range_scale: 1.18, wind_scale: 1.08 },
-        acc:      { stiffness: 0.90, bend_stiffness: 0.38, damping: 0.052, local_range_scale: 0.86, wind_scale: 0.78 },
+        hair: { stiffness: 0.79, bend_stiffness: 0.14, damping: 0.026, local_range_scale: 1.38, wind_scale: 1.22 },
       },
     },
     theresa: {
@@ -197,19 +161,10 @@
       parts: [
         { id: "all", label: "전체" },
         { id: "hair", label: "헤어", color: "#6aa9ff" },
-        { id: "float_ring", label: "튜브·장식", color: "#56efda" },
-        { id: "acc", label: "리본·소품", color: "#ffa85b" },
       ],
-      rootBones: [
-        { name: "Hair_Side_L", meta: "hair" },
-        { name: "Hair_Side_R", meta: "hair" },
-        { name: "FloatRing_Root", meta: "float_ring" },
-        { name: "Ribbon_01", meta: "acc" },
-      ],
+      rootBones: [],
       partOffsets: {
-        hair:       { stiffness: 0.86, bend_stiffness: 0.22, damping: 0.036, local_range_scale: 1.14, wind_scale: 1.02 },
-        float_ring: { stiffness: 0.97, bend_stiffness: 0.70, damping: 0.140, local_range_scale: 0.45, wind_scale: 0.35 },
-        acc:        { stiffness: 0.82, bend_stiffness: 0.18, damping: 0.032, local_range_scale: 1.28, wind_scale: 1.18 },
+        hair: { stiffness: 0.86, bend_stiffness: 0.22, damping: 0.036, local_range_scale: 1.14, wind_scale: 1.02 },
       },
     },
     himeko: {
@@ -217,22 +172,90 @@
       parts: [
         { id: "all", label: "전체" },
         { id: "hair", label: "헤어", color: "#6aa9ff" },
-        { id: "jacket", label: "재킷", color: "#56efda" },
-        { id: "swimsuit", label: "수영복", color: "#ffa85b" },
-        { id: "acc", label: "장식 파츠", color: "#e879f9" },
       ],
-      rootBones: [
-        { name: "Hair_Back_01", meta: "hair" },
-        { name: "Jacket_Hem_L", meta: "jacket" },
-        { name: "Jacket_Hem_R", meta: "jacket" },
-        { name: "Swimsuit_Belt_01", meta: "swimsuit" },
-        { name: "Acc_Chain_01", meta: "acc" },
-      ],
+      rootBones: [],
       partOffsets: {
-        hair:     { stiffness: 0.82, bend_stiffness: 0.16, damping: 0.030, local_range_scale: 1.26, wind_scale: 1.12 },
-        jacket:   { stiffness: 0.90, bend_stiffness: 0.34, damping: 0.056, local_range_scale: 1.02, wind_scale: 0.95 },
-        swimsuit: { stiffness: 0.96, bend_stiffness: 0.56, damping: 0.094, local_range_scale: 0.55, wind_scale: 0.40 },
-        acc:      { stiffness: 0.89, bend_stiffness: 0.30, damping: 0.044, local_range_scale: 1.08, wind_scale: 0.90 },
+        hair: { stiffness: 0.82, bend_stiffness: 0.16, damping: 0.030, local_range_scale: 1.26, wind_scale: 1.12 },
+      },
+    },
+    nocturne: {
+      label: "Nocturne Mobile",
+      parts: [
+        { id: "all", label: "전체" },
+        { id: "hair", label: "헤어", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트", color: "#ffa85b" },
+        { id: "cape", label: "케이프", color: "#e879f9" },
+      ],
+      rootBones: [],
+      partOffsets: {
+        hair: { stiffness: 0.84, bend_stiffness: 0.18, damping: 0.034, local_range_scale: 1.22, wind_scale: 1.08 },
+        skirt: { stiffness: 0.90, bend_stiffness: 0.24, damping: 0.042, local_range_scale: 1.22, wind_scale: 1.10 },
+        cape: { stiffness: 0.90, bend_stiffness: 0.34, damping: 0.060, local_range_scale: 1.10, wind_scale: 0.90 },
+      },
+    },
+    camellya: {
+      label: "Camellya (WuWa)",
+      parts: [
+        { id: "all", label: "전체" },
+        { id: "hair", label: "헤어", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트", color: "#ffa85b" },
+      ],
+      rootBones: [],
+      partOffsets: {
+        hair: { stiffness: 0.84, bend_stiffness: 0.18, damping: 0.032, local_range_scale: 1.24, wind_scale: 1.12 },
+        skirt: { stiffness: 0.88, bend_stiffness: 0.20, damping: 0.034, local_range_scale: 1.28, wind_scale: 1.20 },
+      },
+    },
+    nanally: {
+      label: "Nanally (NTE)",
+      parts: [
+        { id: "all", label: "전체" },
+        { id: "hair", label: "헤어", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트·재킷", color: "#ffa85b" },
+      ],
+      rootBones: [],
+      partOffsets: {
+        hair: { stiffness: 0.84, bend_stiffness: 0.18, damping: 0.034, local_range_scale: 1.22, wind_scale: 1.10 },
+        skirt: { stiffness: 0.89, bend_stiffness: 0.24, damping: 0.040, local_range_scale: 1.22, wind_scale: 1.12 },
+      },
+    },
+    chitose: {
+      label: "Chitose (Stella Sora)",
+      parts: [
+        { id: "all", label: "전체" },
+        { id: "hair", label: "롱 헤어", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트", color: "#ffa85b" },
+      ],
+      rootBones: [],
+      partOffsets: {
+        hair: { stiffness: 0.83, bend_stiffness: 0.17, damping: 0.032, local_range_scale: 1.26, wind_scale: 1.14 },
+        skirt: { stiffness: 0.89, bend_stiffness: 0.26, damping: 0.042, local_range_scale: 1.20, wind_scale: 1.10 },
+      },
+    },
+    avywenna: {
+      label: "Avywenna (Endfield)",
+      parts: [
+        { id: "all", label: "전체" },
+        { id: "hair", label: "헤어", color: "#6aa9ff" },
+        { id: "skirt", label: "스커트", color: "#ffa85b" },
+      ],
+      rootBones: [],
+      partOffsets: {
+        hair: { stiffness: 0.86, bend_stiffness: 0.22, damping: 0.036, local_range_scale: 1.12, wind_scale: 1.00 },
+        skirt: { stiffness: 0.89, bend_stiffness: 0.24, damping: 0.040, local_range_scale: 1.22, wind_scale: 1.12 },
+      },
+    },
+    tololo: {
+      label: "Tololo (GFL2)",
+      parts: [
+        { id: "all", label: "전체" },
+        { id: "hair", label: "롱 헤어", color: "#6aa9ff" },
+        { id: "skirt", label: "재킷·하단", color: "#ffa85b" },
+      ],
+      rootBones: [],
+      partOffsets: {
+        hair: { stiffness: 0.82, bend_stiffness: 0.16, damping: 0.030, local_range_scale: 1.28, wind_scale: 1.15 },
+        skirt: { stiffness: 0.90, bend_stiffness: 0.28, damping: 0.044, local_range_scale: 1.18, wind_scale: 1.08 },
       },
     },
   };
@@ -282,6 +305,37 @@
     return out;
   }
 
+  const DETAIL_RANGE_ID = "mmd-detail-range";
+  const DETAIL_PARTS = {
+    ellen_campus: { tail: "꼬리", finup: "위 지느러미", findown: "아래 지느러미" },
+    furina: { bangs: "앞머리", curl: "정수리 가닥" },
+    firefly: { chestcloth: "가슴 천", handcloth: "손목 끈", armcloth_r_a: "팔 A", armcloth_r_b: "팔 B",
+      armcloth_r_c: "팔 C", armcloth_r_d: "팔 D", armcloth_r_e: "팔 E" },
+    kiana_hof: { armclothl: "왼팔 천", armclothr: "오른팔 천", cuffr: "오른팔 소매", frontcloth: "가슴 앞천" },
+  };
+  for (const [slug, labels] of Object.entries(DETAIL_PARTS)) {
+    for (const [id, label] of Object.entries(labels)) {
+      CHARACTER_CLOTH_SPECS[slug].parts.push({ id, label, color: "#ce9dff" });
+    }
+  }
+
+  function detailTuning(slug, id) {
+    if (slug === "furina" && id === "tail") {
+      return { damping: .088, bend_stiffness: .26, wind_scale: .78, limit_angle: 72 };
+    }
+    if (!DETAIL_PARTS[slug]?.[id]) return null;
+    const shaft = id === "tail";
+    const fin = id.startsWith("fin");
+    const reach = { bangs: .6, curl: 1.25, frontcloth: 2.6, chestcloth: 1.1, tail: 11, finup: 3.8, findown: 2.3 };
+    return {
+      stiffness: .96, local_range_stiffness: .85, bend_stiffness: shaft ? .72 : .62, damping: .095,
+      local_range_scale: 1, local_range_max_cm: reach[id] ?? .95, enable_local_range: true,
+      use_min_normal_dist: !shaft && !fin, min_normal_dist: 0, normal_stiffness: 1,
+      wind_scale: shaft ? .65 : fin ? .68 : .42, limit_angle: shaft ? 26 : 18,
+      world_damp_loc: .85, world_damp_rot: .85, particle_radius: .2,
+    };
+  }
+
   function makeSpec(slug, displayName) {
     if (CHARACTER_CLOTH_SPECS[slug]) return CHARACTER_CLOTH_SPECS[slug];
     return {
@@ -309,10 +363,94 @@
     return {
       enabled: true,
       params: { ...baseDefaults, ...(offsets || {}) },
-      alphaCurve: sanitizeCurve(DEFAULT_PARAGON_ALPHA_CURVE, DEFAULT_PARAGON_ALPHA_CURVE),
+      alphaCurve: sanitizeBaseCurve(DEFAULT_PARAGON_ALPHA_CURVE),
       rootBones: [],
     };
   }
+
+  const ROOT_RANGE_ID = "mmd-root-range";
+  const RANGE_KEY = "local_range_stiffness";
+  const LONG_HAIR = new Set(["furina", "kiana_hof", "firefly", "hayakawa", "kiana", "mei", "camellya", "nanally", "chitose", "tololo"]);
+
+  // A chain retains its structural constraints all the way to the tip.
+  // Only the local pose spring fades out past the attachment.
+  function fitParts(p, targets) {
+    const spec = makeSpec(p.slug, p.displayName);
+    const base = getBaseNumericDefaults();
+    const long = (id) => id === "tail" || id === "wing" || (id === "hair" && LONG_HAIR.has(p.slug));
+    if (targets.length) {
+      let graph = p.customGraphs.find(g => g.id === ROOT_RANGE_ID);
+      if (!graph) {
+        if (p.customGraphs.length >= MAX_CUSTOM_GRAPHS) {
+          setStatus("MMD Fit 적용에 그래프 한 칸이 필요합니다.");
+          return false;
+        }
+        graph = { id: ROOT_RANGE_ID, name: "Distance · 뿌리 고정" };
+        p.customGraphs.push(graph);
+      }
+      graph.curve = sanitizeCurve({ y_min: 0, y_max: 1, points: [
+        { x: 0, y: 0.48 }, { x: 0.15, y: 0.32 }, { x: 0.32, y: 0 }, { x: 1, y: 0 }
+      ] }, DEFAULT_PARAGON_ALPHA_CURVE);
+    }
+    if (targets.some(id => DETAIL_PARTS[p.slug]?.[id])) {
+      let graph = p.customGraphs.find(g => g.id === DETAIL_RANGE_ID);
+      if (!graph) {
+        if (p.customGraphs.length >= MAX_CUSTOM_GRAPHS) {
+          setStatus("형태 유지 그래프를 추가할 공간이 필요합니다.");
+          return false;
+        }
+        graph = { id: DETAIL_RANGE_ID, name: "Distance · 형태 유지" };
+        p.customGraphs.push(graph);
+      }
+      graph.curve = sanitizeCurve({ y_min: 0, y_max: 1, points: [
+        { x: 0, y: .96 }, { x: .25, y: .78 }, { x: .65, y: .41 }, { x: 1, y: .16 }
+      ] }, DEFAULT_PARAGON_ALPHA_CURVE);
+    }
+    for (const pid of targets) {
+      const part = p.parts[pid];
+      const offsets = spec.partOffsets?.[pid] || {};
+      const garment = pid === "skirt";
+      const train = pid === "tail" && p.slug === "kiana_hof";
+      const tuning = pid === "cape"
+        ? { damping: 0.075, bend_stiffness: 0.72, local_range_scale: 1.00,
+            local_range_max_cm: 0.65, local_range_stiffness: 0.85, wind_scale: 0.50,
+            use_min_normal_dist: true, min_normal_dist: 0, use_max_normal_dist: true,
+            max_normal_dist: 0.03, normal_stiffness: 1, world_damp_loc: 0.85,
+            world_damp_rot: 0.85, particle_radius: 0.2, limit_angle: 18 }
+        : long(pid)
+        ? { damping: train ? 0.10 : 0.078, bend_stiffness: train ? 0.48 : 0.38,
+            world_damp_rot: 0.72, wind_scale: pid === "wing" ? 0.72 : pid === "tail" ? 0.8 : 1.04,
+            limit_angle: train ? 75 : 68 }
+        : garment
+          ? { damping: 0.052, bend_stiffness: 0.25, local_range_stiffness: 0.055,
+              wind_scale: 1.15, iterations: 4, particle_radius: p.slug === "hayakawa" ? 1.3 : 0.9 }
+          : { damping: 0.05, local_range_stiffness: 0.14, wind_scale: 1.25, limit_angle: 62 };
+      part.params = { ...base, ...offsets, ...tuning, ...detailTuning(p.slug, pid) };
+      part.alphaCurve = sanitizeBaseCurve(DEFAULT_PARAGON_ALPHA_CURVE);
+      part.rangeGraphId = DETAIL_PARTS[p.slug]?.[pid] ? DETAIL_RANGE_ID : ROOT_RANGE_ID;
+    }
+    p.activePreset = "MMD Fit";
+    return true;
+  }
+
+  // Old saved profiles do not carry the shape curve for newly added parts.
+  function restoreRangeGraphs(p, defaults) {
+    for (const graph of defaults.customGraphs) {
+      if (!Object.values(p.parts).some(part => part.rangeGraphId === graph.id)) continue;
+      if (!p.customGraphs.some(g => g.id === graph.id)) p.customGraphs.push(graph);
+    }
+  }
+
+  function curveId(p, key, pid = getCurveTargetKey()) {
+    return key === RANGE_KEY ? (p.parts[pid]?.rangeGraphId ?? p.propCurveAssign[key]) : p.propCurveAssign[key];
+  }
+
+  function assignCurve(p, key, id) {
+    if (key === RANGE_KEY) {
+      for (const pid of getTargetParts()) p.parts[pid].rangeGraphId = id;
+    } else p.propCurveAssign[key] = id;
+  }
+
 
   function createCharacterProfile(slug, displayName) {
     const spec = makeSpec(slug, displayName);
@@ -322,7 +460,7 @@
       if (p.id === "all") continue;
       parts[p.id] = createDefaultPartState(base, spec.partOffsets?.[p.id]);
     }
-    return {
+    const profile = {
       slug,
       displayName: displayName || spec.label,
       ezEnabled: true,
@@ -338,10 +476,13 @@
       lastLinkedGraphId: {},
       status: "기본값 (Godot 전용)",
     };
+    if (CHARACTER_CLOTH_SPECS[slug]) fitParts(profile, Object.keys(parts));
+    return profile;
   }
 
   // Runtime state (strictly Godot-only; NEVER touches Blender)
   const profiles = new Map();
+  const runtimeRootsBySlug = new Map();
   let activeSlug = "furina";
   let rootBonePopoverOpen = false;
   let dragCurveHandle = null;
@@ -363,25 +504,60 @@
     debugSimMesh: false,
     debugBones: false,
     debugColliders: false,
-    windStrength: 0.55,
-    windAzDeg: 25,
+    windStrength: DEFAULT_WIND_STRENGTH,
+    windAzDeg: DEFAULT_WIND_YAW,
     gravityScale: 1.0,
   };
   let onChangeCallback = null;
   let notifyTimer = null;
+  let heatPreview = null;
 
-  function buildSimConfig() {
+  function previewGraph(graph = null) {
+    heatPreview = graph;
+    if (!simLive.debugSimMesh) {
+      simLive.debugSimMesh = true;
+      syncSimLiveBar();
+    }
+    setStatus("그래프 변경됨 · SimMesh 히트맵 표시 (Godot 전용)");
+    notifyCurveChange();
+  }
+
+  function buildSimConfig(compact = false) {
     const p = curProfile();
     const partsOut = {};
+    const curveLibrary = {};
     for (const pid of realPartIds()) {
       const ps = p.parts[pid];
       if (!ps) continue;
+      const paramCurves = {};
+      for (const key of SPRING_PROP_KEYS) {
+        const id = curveId(p, key, pid);
+        if (!id || id === "const") continue;
+        const curve = id === "base" ? ps.alphaCurve : getMotionGraphCurveById(id);
+        if (!curve) continue;
+        paramCurves[key] = compact ? id : curve;
+        if (compact && id !== "base") curveLibrary[id] = curve;
+      }
       partsOut[pid] = {
+        paramCurves,
         enabled: Boolean(ps.enabled),
         params: { ...ps.params },
         alphaCurve: ps.alphaCurve,
+        // Preview custom graph values without changing the fixed/movable mask.
+        heatPreview: heatPreview && p.customGraphs.includes(heatPreview) && getTargetParts().includes(pid)
+          ? Array.from({ length: 33 }, (_, i) => evalAlphaCurve(i / 32, heatPreview.curve)) : [],
         rootBones: Array.isArray(ps.rootBones) ? ps.rootBones.slice() : [],
       };
+    }
+    // Share identical scalar values across parts for the PC GET request.
+    const sharedParams = {};
+    if (compact) {
+      const parts = Object.values(partsOut);
+      for (const [key, value] of Object.entries(parts[0]?.params || {})) {
+        if (!parts.every(part => part.params[key] === value)) continue;
+        sharedParams[key] = value;
+        for (const part of parts) delete part.params[key];
+      }
     }
     return {
       slug: p.slug,
@@ -398,20 +574,41 @@
       },
       globalParams: { ...p.globalParams },
       parts: partsOut,
+      ...(compact ? { curveLibrary, sharedParams } : {}),
     };
   }
 
+  // Publish one complete profile per frame, including multi-part and marker edits.
   function notifyChange(reason = "param", immediate = false) {
     if (typeof onChangeCallback !== "function") return;
-    if (notifyTimer) { clearTimeout(notifyTimer); notifyTimer = null; }
+    if (notifyTimer !== null) {
+      if (!immediate) return;
+      cancelAnimationFrame(notifyTimer);
+      notifyTimer = null;
+    }
     if (immediate) {
       onChangeCallback(buildSimConfig(), reason);
-    } else {
-      notifyTimer = setTimeout(() => {
-        notifyTimer = null;
-        onChangeCallback(buildSimConfig(), reason);
-      }, 40);
+      return;
     }
+    const slug = activeSlug;
+    notifyTimer = requestAnimationFrame(() => {
+      notifyTimer = null;
+      if (slug === activeSlug) onChangeCallback(buildSimConfig(), reason);
+    });
+  }
+
+  function notifyCurveChange() {
+    notifyChange("alpha_curve");
+  }
+
+  function setWind(yawDegrees, strength) {
+    const yaw = Number(yawDegrees);
+    const magnitude = Number(strength);
+    if (!Number.isFinite(yaw) || !Number.isFinite(magnitude)) return;
+    simLive.windAzDeg = yaw >= -180 && yaw <= 180 ? yaw : ((yaw + 180) % 360 + 360) % 360 - 180;
+    simLive.windStrength = Math.max(0, Math.min(3, magnitude));
+    syncSimLiveBar();
+    notifyChange("wind", true);
   }
 
   function syncSimLiveBar() {
@@ -426,7 +623,10 @@
     if (cc) cc.checked = Boolean(simLive.debugColliders);
     const rw = document.getElementById("rng-ez-wind");
     const ow = document.getElementById("out-ez-wind");
-    if (rw) rw.value = String(simLive.windStrength);
+    if (rw) {
+      rw.max = "3";
+      rw.value = String(simLive.windStrength);
+    }
     if (ow) ow.textContent = Number(simLive.windStrength).toFixed(2);
     const ra = document.getElementById("rng-ez-wind-az");
     const oa = document.getElementById("out-ez-wind-az");
@@ -439,9 +639,20 @@
   }
 
   function updateRuntimeBadge(stats) {
+    if (stats?.slug && stats.partRoots && typeof stats.partRoots === "object") {
+      const roots = Object.entries(stats.partRoots).flatMap(([meta, names]) => (
+        Array.isArray(names) ? names.map((name) => ({ name, meta })) : []
+      ));
+      const previous = runtimeRootsBySlug.get(stats.slug);
+      if (JSON.stringify(previous) !== JSON.stringify(roots)) {
+        runtimeRootsBySlug.set(stats.slug, roots);
+        if (stats.slug === activeSlug) renderRootBones();
+      }
+    }
     const el = document.getElementById("ez-sim-runtime-badge");
     if (!el) return;
     if (!stats || !stats.active) {
+      delete el.dataset.tip;
       el.classList.remove("is-active");
       el.textContent = stats && stats.slug ? `미장착 (${stats.slug})` : "대기 (Godot 전용)";
       return;
@@ -449,15 +660,19 @@
     el.classList.add("is-active");
     const hb = Number(stats.hairBones || 0);
     const sb = Number(stats.skirtBones || 0);
-    const tb = Number(stats.totalBones || (hb + sb));
+    const wb = Number(stats.wingBones || 0);
+    const tail = Number(stats.tailBones || 0);
+    const tb = Number(stats.totalBones || (hb + sb + wb + tail));
     const ct = Number(stats.collidersTotal || 0);
     const boxes = Number(stats.colliderBoxes || 0);
     const sphs = Number(stats.colliderSpheres || 0);
     const taps = Number(stats.colliderTapered || 0);
     const gp = stats.groundPlane ? "+지면" : "";
     const ms = Number.isFinite(Number(stats.lastSolveUs)) ? ` · ${(Number(stats.lastSolveUs) / 1000).toFixed(2)}ms` : "";
-    const partTxt = sb > 0 ? `H${hb}+S${sb}` : `H${hb}`;
-    el.textContent = `활성 ${tb}본(${partTxt}) · 충돌체 ${ct}(${sphs}구·${boxes}박스·${taps}테이퍼드${gp})${ms}`;
+    const partTxt = curSpec().parts.filter(part => stats[part.id + "Bones"])
+      .map(part => part.label + " " + stats[part.id + "Bones"]).join(", ");
+    el.dataset.tip = `활성 ${tb}본(${partTxt}) · 충돌체 ${ct}(${sphs}구·${boxes}박스·${taps}테이퍼드${gp})${ms}`;
+    el.textContent = `활성 · ${tb}본${ms}`;
   }
 
   function curProfile() {
@@ -545,10 +760,14 @@
     const p = curProfile();
     if (key === "radius_scale") {
       p.globalParams.radius_scale = val;
+      notifyChange("param");
       return;
     }
     const ps = p.parts[pid];
-    if (ps) ps.params[key] = val;
+    if (ps) {
+      ps.params[key] = val;
+      notifyChange("param");
+    }
   }
 
   function computeStatsFromValues(targets, valuesByPart) {
@@ -1143,10 +1362,10 @@
         }
       });
       const hitKeys = new Set();
-      if (!dragState.fromTrack && hitMarkers.size === 0) {
+      if (hitMarkers.size === 0) {
         for (const row of getSelectableParamRows()) {
           const r = row.getBoundingClientRect();
-          if (r.bottom >= top && r.top <= top + height) {
+          if (r.right >= left && r.left <= left + width && r.bottom >= top && r.top <= top + height) {
             hitKeys.add(row.dataset.key);
             row.classList.add("is-drag-preview");
           }
@@ -1166,6 +1385,7 @@
       clearPreview();
       marquee.hidden = true;
       document.body.classList.remove("is-param-marquee");
+      if (ev.type === "pointercancel") return;
       if (ds.isDragging) {
         suppressNextToggleClickUntil = performance.now() + 120;
         const mHits = ds.previewMarkers || new Set();
@@ -1177,7 +1397,7 @@
           syncParamSelectionUI();
           return;
         }
-        if (ds.fromTrack) {
+        if (ds.fromTrack && !rHits.size) {
           if (!ds.additive) selectedMarkers.clear();
           syncParamSelectionUI();
           return;
@@ -1238,7 +1458,7 @@
         const min = Number(inp.min), max = Number(inp.max), val = Number(inp.value);
         const frac = (max - min) > 1e-9 && Number.isFinite(val) ? Math.max(0, Math.min(1, (val - min) / (max - min))) : 0.5;
         const thumbX = rect.left + 4 + Math.max(0, rect.width - 8) * frac;
-        if (Math.abs(ev.clientX - thumbX) <= 11) return;
+        if (Math.abs(ev.clientX - thumbX) <= (ev.pointerType === "touch" ? 11 : 5)) return;
         ev.preventDefault();
         fromTrack = true;
         trackRangeEl = inp;
@@ -1283,20 +1503,20 @@
         if (!SPRING_PROP_KEYS.includes(pk)) continue;
         const lastId = p.lastLinkedGraphId[pk];
         const targetId = (lastId === "base" || p.customGraphs.some((g) => g.id === lastId)) ? lastId : "base";
-        p.propCurveAssign[pk] = targetId;
+        assignCurve(p, pk, targetId);
         p.lastLinkedGraphId[pk] = targetId;
         syncPropCurveRowUI(pk);
       }
-      setStatus("그래프 연결됨 (Godot 전용)");
+      notifyChange("param_curve"); setStatus("그래프 연결됨 (Godot 전용)");
     });
     document.getElementById("btn-param-sel-graph-off")?.addEventListener("click", () => {
       const p = curProfile();
       for (const pk of selectedParamKeys) {
         if (!SPRING_PROP_KEYS.includes(pk)) continue;
-        p.propCurveAssign[pk] = "const";
+        assignCurve(p, pk, "const");
         syncPropCurveRowUI(pk);
       }
-      setStatus("상수 전환됨 (Godot 전용)");
+      notifyChange("param_curve"); setStatus("상수 전환됨 (Godot 전용)");
     });
     document.getElementById("btn-param-sel-all")?.addEventListener("click", () => {
       selectedMarkers.clear();
@@ -1320,20 +1540,23 @@
   }
 
   // Motion Regulation Graphs
+  function sanitizeBaseCurve(curve) {
+    return sanitizeCurve({ ...curve, y_min: 0, y_max: 1 }, DEFAULT_PARAGON_ALPHA_CURVE);
+  }
+
   function getActiveCurve() {
     const p = curProfile();
     const key = getCurveTargetKey();
-    return p.parts[key]?.alphaCurve || sanitizeCurve(DEFAULT_PARAGON_ALPHA_CURVE, DEFAULT_PARAGON_ALPHA_CURVE);
+    return p.parts[key]?.alphaCurve || sanitizeBaseCurve(DEFAULT_PARAGON_ALPHA_CURVE);
   }
 
   function setActiveCurve(cv) {
     const p = curProfile();
-    const safe = sanitizeCurve(cv, DEFAULT_PARAGON_ALPHA_CURVE);
-    const targets = (!p.allPartsMode && p.selectedParts.length > 1) ? getTargetParts() : [getCurveTargetKey()];
-    for (const pid of targets) {
-      if (p.parts[pid]) p.parts[pid].alphaCurve = sanitizeCurve(safe, safe);
+    const safe = sanitizeBaseCurve(cv);
+    for (const pid of getTargetParts()) {
+      if (p.parts[pid]) p.parts[pid].alphaCurve = safe;
     }
-    setStatus("그래프 변경됨 (Godot 전용)");
+    previewGraph();
     return safe;
   }
 
@@ -1373,7 +1596,8 @@
     });
     if (hintEl) {
       const specs = handleSpecsForCount(nPts);
-      hintEl.innerHTML = `드래그(${nPts}pt): ` + specs.map(([lbl, col]) => `<b style="color:${col}">${lbl}</b>`).join(" · ");
+      hintEl.title = `그래프 조절점 드래그: ${specs.map(([lbl]) => lbl).join(" · ")} (${nPts}개)`;
+      hintEl.textContent = "";
     }
   }
 
@@ -1532,7 +1756,7 @@
 
   function syncPropCurveRowUI(key) {
     const p = curProfile();
-    const gid = p.propCurveAssign[key] || "const";
+    const gid = curveId(p, key) || "const";
     const linked = gid !== "const";
     ezInputs[key]?.row?.classList.toggle("is-graph-linked", linked);
     propGraphToggles[key]?.setAttribute("aria-pressed", String(linked));
@@ -1546,7 +1770,7 @@
   function redrawPropMiniCanvases() {
     const p = curProfile();
     for (const key of SPRING_PROP_KEYS) {
-      const gid = p.propCurveAssign[key];
+      const gid = curveId(p, key);
       if (!gid || gid === "const") continue;
       drawMiniCurveOnCanvas(propMiniCanvases[key], getMotionGraphCurveById(gid) || getActiveCurve());
     }
@@ -1578,7 +1802,7 @@
           og.textContent = g.name;
           sel.appendChild(og);
         }
-        if (p.propCurveAssign[key] !== "const") sel.value = p.propCurveAssign[key];
+        if (curveId(p, key) !== "const") sel.value = curveId(p, key);
       }
       syncPropCurveRowUI(key);
     }
@@ -1594,11 +1818,11 @@
       ? Array.from(selectedParamKeys).filter((k) => SPRING_PROP_KEYS.includes(k))
       : [propKey];
     for (const k of batchKeys) {
-      p.propCurveAssign[k] = nextId;
+      assignCurve(p, k, nextId);
       if (nextId !== "const") p.lastLinkedGraphId[k] = nextId;
       syncPropCurveRowUI(k);
     }
-    setStatus("그래프 연결 변경 (Godot 전용)");
+    notifyChange("param_curve"); setStatus("그래프 연결 변경 (Godot 전용)");
     return true;
   }
 
@@ -1610,20 +1834,20 @@
       : [propKey];
     if (!nextLinked) {
       for (const k of batchKeys) {
-        p.propCurveAssign[k] = "const";
+        assignCurve(p, k, "const");
         syncPropCurveRowUI(k);
       }
-      setStatus("상수 전환됨 (Godot 전용)");
+      notifyChange("param_curve"); setStatus("상수 전환됨 (Godot 전용)");
       return true;
     }
     for (const k of batchKeys) {
       const lastId = p.lastLinkedGraphId[k];
       const targetId = (lastId === "base" || p.customGraphs.some((g) => g.id === lastId)) ? lastId : "base";
-      p.propCurveAssign[k] = targetId;
+      assignCurve(p, k, targetId);
       p.lastLinkedGraphId[k] = targetId;
       syncPropCurveRowUI(k);
     }
-    setStatus("그래프 연결됨 (Godot 전용)");
+    notifyChange("param_curve"); setStatus("그래프 연결됨 (Godot 전용)");
     return true;
   }
 
@@ -1635,7 +1859,7 @@
     const text = drawMotionCurveOnCanvas(alphaCanvas, cv, dragCurveHandle, { showNodes: true, pad: { l: 38, r: 16, t: 18, b: 24 } });
     if (alphaReadout) alphaReadout.textContent = text;
     syncGraphControlButtons(
-      document.getElementById("alpha-curve-range"),
+      null,
       document.getElementById("alpha-curve-pts"),
       document.getElementById("alpha-curve-hint"),
       cv
@@ -1690,7 +1914,7 @@
       g.curve = sanitizeCurve({ ...cv, points: pts, point_count: pts.length }, cv);
       readout.textContent = drawMotionCurveOnCanvas(canvas, g.curve, idx);
       redrawPropMiniCanvases();
-      setStatus("그래프 변경됨 (Godot 전용)");
+      previewGraph(g);
     });
     const endDrag = () => {
       if (!dragCustomHandle || dragCustomHandle.id !== g.id) return;
@@ -1734,7 +1958,10 @@
       rmBtn.textContent = "삭제";
       rmBtn.addEventListener("click", () => {
         p.customGraphs = p.customGraphs.filter((it) => it.id !== g.id);
+        if (heatPreview === g) previewGraph();
+        else notifyChange("param_curve");
         for (const k of SPRING_PROP_KEYS) if (p.propCurveAssign[k] === g.id) p.propCurveAssign[k] = "const";
+        for (const part of Object.values(p.parts)) if (part.rangeGraphId === g.id) part.rangeGraphId = "const";
         renderMotionGraphsList();
         refreshPropCurveDropdowns();
       });
@@ -1772,6 +1999,7 @@
           readout.textContent = drawMotionCurveOnCanvas(canvas, g.curve, null);
           syncGraphControlButtons(rSeg, pSeg, hint, g.curve);
           redrawPropMiniCanvases();
+          previewGraph(g);
         });
         rSeg.appendChild(b);
       }
@@ -1783,6 +2011,7 @@
           readout.textContent = drawMotionCurveOnCanvas(canvas, g.curve, null);
           syncGraphControlButtons(rSeg, pSeg, hint, g.curve);
           redrawPropMiniCanvases();
+          previewGraph(g);
         });
         pSeg.appendChild(b);
       }
@@ -1796,6 +2025,7 @@
           readout.textContent = drawMotionCurveOnCanvas(canvas, g.curve, null);
           syncGraphControlButtons(rSeg, pSeg, hint, g.curve);
           redrawPropMiniCanvases();
+          previewGraph(g);
         });
         seg.appendChild(b);
       }
@@ -1834,12 +2064,7 @@
       refreshPropCurveDropdowns();
     });
     document.getElementById("btn-add-motion-graph")?.addEventListener("click", addMotionGraph);
-    document.querySelectorAll("#alpha-curve-range button[data-range]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        setActiveCurve(setCurveRange(getActiveCurve(), btn.dataset.range));
-        drawAlphaCurve();
-      });
-    });
+    document.getElementById("alpha-curve-range")?.remove();
     document.querySelectorAll("#alpha-curve-pts button[data-pts]").forEach((btn) => {
       btn.addEventListener("click", () => {
         setActiveCurve(resampleCurvePoints(getActiveCurve(), Number(btn.dataset.pts)));
@@ -1853,7 +2078,7 @@
         const preset = cpKey === "default" ? DEFAULT_PARAGON_ALPHA_CURVE : CURVE_PRESETS[cpKey];
         if (!preset) return;
         const next = resampleCurvePoints(sanitizeCurve(preset, cur), cur.points.length);
-        setActiveCurve(setCurveRange(next, cur.y_min, cur.y_max));
+        setActiveCurve(next);
         drawAlphaCurve();
       });
     });
@@ -1920,13 +2145,14 @@
 
   function renderRootBones() {
     const p = curProfile();
-    const spec = curSpec();
     const targets = getTargetParts();
+    const roots = (runtimeRootsBySlug.get(activeSlug) || curSpec().rootBones)
+      .filter((root) => targets.includes(root.meta));
     const primary = p.parts[targets[0]];
     const bones = primary ? primary.rootBones : [];
     const summaryEl = document.getElementById("root-bone-summary");
     if (summaryEl) {
-      summaryEl.textContent = bones.length ? `커스텀 ${bones.length}개` : `기본 본 (${spec.rootBones.length})`;
+      summaryEl.textContent = bones.length ? `커스텀 ${bones.length}개` : `기본 본 (${roots.length})`;
     }
     const chipsEl = document.getElementById("root-bone-chips");
     if (chipsEl) {
@@ -1954,7 +2180,7 @@
     const optsEl = document.getElementById("root-bone-options");
     if (optsEl) {
       optsEl.replaceChildren();
-      for (const item of spec.rootBones) {
+      for (const item of roots) {
         const lbl = document.createElement("label");
         lbl.className = "root-bone-opt";
         const chk = document.createElement("input");
@@ -1982,6 +2208,7 @@
     }
     setStatus("뿌리 본 변경됨 (Godot 전용)");
     renderRootBones();
+    notifyChange("root_bones", true);
   }
 
   // Part Bar Rendering
@@ -2125,7 +2352,7 @@
   function syncToolbarUi() {
     const p = curProfile();
     const charPill = document.getElementById("ez-char-pill");
-    if (charPill) charPill.textContent = `${p.displayName} (${p.slug})`;
+    if (charPill) { charPill.textContent = p.slug; charPill.title = p.displayName; }
     const chkEz = document.getElementById("chk-ez-enabled");
     if (chkEz) chkEz.checked = Boolean(p.ezEnabled);
     document.querySelectorAll("#cloth-presets button[data-preset]").forEach((btn) => {
@@ -2191,12 +2418,13 @@
       if (data.parts && typeof data.parts === "object") {
         for (const pid of realPartIds()) {
           if (!data.parts[pid]) continue;
+          p.parts[pid].rangeGraphId = data.parts[pid].rangeGraphId;
           if (typeof data.parts[pid].enabled === "boolean") p.parts[pid].enabled = data.parts[pid].enabled;
           if (data.parts[pid].params && typeof data.parts[pid].params === "object") {
             Object.assign(p.parts[pid].params, data.parts[pid].params);
           }
           if (data.parts[pid].alphaCurve) {
-            p.parts[pid].alphaCurve = sanitizeCurve(data.parts[pid].alphaCurve, DEFAULT_PARAGON_ALPHA_CURVE);
+            p.parts[pid].alphaCurve = sanitizeBaseCurve(data.parts[pid].alphaCurve);
           }
           if (Array.isArray(data.parts[pid].rootBones)) {
             p.parts[pid].rootBones = data.parts[pid].rootBones.slice();
@@ -2217,8 +2445,10 @@
           if (typeof data.propCurveAssign[k] === "string") p.propCurveAssign[k] = data.propCurveAssign[k];
         }
       }
+      restoreRangeGraphs(p, createCharacterProfile(p.slug, p.displayName));
       setStatus("로드됨 (Godot 전용)");
       syncAll();
+      notifyChange("load", true);
       return true;
     } catch {
       setStatus("로드 실패");
@@ -2227,16 +2457,38 @@
   }
 
   function applyPreset(name) {
+    if (name === "MMD Fit") {
+      const p = curProfile();
+      if (!fitParts(p, getTargetParts())) return false;
+      simLive.gravityScale = 1;
+      simLive.windStrength = DEFAULT_WIND_STRENGTH;
+      setStatus("MMD Fit · 캐릭터별 추천값 적용");
+      syncAll();
+      notifyChange("preset", true);
+      return true;
+    }
     const preset = PARAGON_CLOTH_PRESETS[name];
     if (!preset) return false;
     const p = curProfile();
+    const fromFit = p.activePreset === "MMD Fit";
     p.activePreset = name;
     const { wind_strength, gravity_scale, ...clothPatch } = preset;
     if (Number.isFinite(Number(wind_strength))) simLive.windStrength = Number(wind_strength);
     if (Number.isFinite(Number(gravity_scale))) simLive.gravityScale = Number(gravity_scale);
     for (const pid of getTargetParts()) {
-      if (p.parts[pid]) Object.assign(p.parts[pid].params, clothPatch);
+      const part = p.parts[pid];
+      if (!part) continue;
+      if (part.rangeGraphId === ROOT_RANGE_ID || fromFit) {
+        part.rangeGraphId = "const";
+        part.params = { ...getBaseNumericDefaults(), ...curSpec().partOffsets?.[pid] };
+      }
+      Object.assign(part.params, clothPatch);
+      if (DETAIL_PARTS[p.slug]?.[pid]) {
+        Object.assign(part.params, detailTuning(p.slug, pid));
+        part.rangeGraphId = DETAIL_RANGE_ID;
+      }
     }
+    if (DETAIL_PARTS[p.slug]) restoreRangeGraphs(p, createCharacterProfile(p.slug, p.displayName));
     setStatus(`프리셋: ${name}`);
     syncAll();
     notifyChange("preset", true);
@@ -2247,8 +2499,8 @@
     const prev = curProfile();
     profiles.set(activeSlug, createCharacterProfile(prev.slug, prev.displayName));
     simLive.motionMode = "idle_breeze";
-    simLive.windStrength = 0.55;
-    simLive.windAzDeg = 25;
+    simLive.windStrength = DEFAULT_WIND_STRENGTH;
+    simLive.windAzDeg = DEFAULT_WIND_YAW;
     simLive.gravityScale = 1.0;
     clearSelectedParams();
     try { localStorage.removeItem(STORAGE_PREFIX + activeSlug); } catch {}
@@ -2260,10 +2512,11 @@
   function resetSelectedParts() {
     const p = curProfile();
     const spec = curSpec();
-    const base = getBaseNumericDefaults();
+    const defaults = createCharacterProfile(p.slug, spec.label);
     for (const pid of getTargetParts()) {
-      p.parts[pid] = createDefaultPartState(base, spec.partOffsets?.[pid]);
+      p.parts[pid] = defaults.parts[pid];
     }
+    restoreRangeGraphs(p, defaults);
     clearSelectedParams();
     setStatus("부위 리셋 (Godot 전용)");
     syncAll();
@@ -2296,14 +2549,10 @@
     notifyChange("debug", true);
   });
   document.getElementById("rng-ez-wind")?.addEventListener("input", (ev) => {
-    simLive.windStrength = Number(ev.target.value);
-    syncSimLiveBar();
-    notifyChange("wind");
+    setWind(simLive.windAzDeg, ev.target.value);
   });
   document.getElementById("rng-ez-wind-az")?.addEventListener("input", (ev) => {
-    simLive.windAzDeg = Number(ev.target.value);
-    syncSimLiveBar();
-    notifyChange("wind");
+    setWind(ev.target.value, simLive.windStrength);
   });
   document.getElementById("rng-ez-grav")?.addEventListener("input", (ev) => {
     simLive.gravityScale = Number(ev.target.value);
@@ -2579,9 +2828,7 @@
           titles.append(lblEl, keyEl);
           metaTop.append(activePrev, titles);
 
-          const descEl = document.createElement("div");
-          descEl.className = "icon-cat-desc";
-          descEl.textContent = PROPERTY_TOOLTIPS[entry.key] || "";
+          titles.title = PROPERTY_TOOLTIPS[entry.key] || entry.label;
 
           const metaBtns = document.createElement("div");
           metaBtns.className = "icon-cat-meta-actions";
@@ -2603,7 +2850,7 @@
             modalEl.scrollTop = 0;
           });
           metaBtns.append(copyActiveBtn, pasteOneBtn);
-          meta.append(metaTop, descEl, metaBtns);
+          meta.append(metaTop, metaBtns);
 
           const grid = document.createElement("div");
           grid.className = "icon-cat-candidates";
@@ -2768,6 +3015,10 @@
   window.EzClothUI = {
     setCharacter(slug, displayName) {
       if (!slug) return;
+      if (slug !== activeSlug && notifyTimer !== null) {
+        cancelAnimationFrame(notifyTimer);
+        notifyTimer = null;
+      }
       activeSlug = slug;
       if (!profiles.has(slug)) {
         profiles.set(slug, createCharacterProfile(slug, displayName));
@@ -2795,6 +3046,7 @@
       };
     },
     applyPreset,
+    setWind,
     setOnChange(fn) {
       onChangeCallback = typeof fn === "function" ? fn : null;
     },

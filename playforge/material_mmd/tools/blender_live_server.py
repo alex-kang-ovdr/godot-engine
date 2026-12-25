@@ -89,6 +89,37 @@ def godot_dir_to_blender(d_godot: Vector) -> Vector:
     return Vector((d_godot.x, -d_godot.z, d_godot.y)).normalized()
 
 
+def camera_shot_transform(shot, pelvis, yaw_deg, pitch_deg, fly, move):
+    pos = Vector(shot["blender_pos"])
+    target = Vector(shot["blender_target"])
+    base = (target - pos).to_track_quat("-Z", "Y").to_matrix()
+    yaw = math.radians(yaw_deg)
+    pitch = math.radians(pitch_deg)
+    if fly:
+        rotation = Matrix.Rotation(yaw, 3, "Y") @ Matrix.Rotation(pitch, 3, "X")
+        local_move = Vector((move[0], move[1], -move[2]))
+        return pos + base @ local_move, base @ rotation
+
+    yaw_rotation = Matrix.Rotation(yaw, 3, "Z")
+    right = yaw_rotation @ base.col[0]
+    rotation = Matrix.Rotation(pitch, 3, right) @ yaw_rotation
+    return pelvis + rotation @ (pos - pelvis), rotation @ base
+
+
+def read_reference_pelvis(glb_path):
+    rig_path = glb_path.with_name(f"{glb_path.stem}_ezcloth.json")
+    if not rig_path.is_file():
+        return None
+    try:
+        data = json.loads(rig_path.read_text(encoding="utf-8"))
+        x, y, z = data["referenceBonesGodot"]["Hips"]
+        if all(math.isfinite(v) for v in (x, y, z)):
+            return Vector((x, -z, y))
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return None
+
+
 def blender_dir_to_euler(d_b: Vector):
     up_axis = "Y" if abs(d_b.y) < 0.98 else "X"
     return (-d_b).to_track_quat("-Z", up_axis).to_euler()
@@ -250,7 +281,9 @@ class LiveBlenderState:
         # Estimate rest-pose face ellipsoid & hair bounds and bake per-corner attributes
         face_pivot_w, face_radii_w, hair_center_w, has_face = cg.estimate_face_and_hair_bounds(meshes, mesh_slot_roles)
         face_anchors = bfr.estimate_face_anchors(meshes, mesh_slot_roles, face_pivot_w, face_radii_w)
-        pelvis_b = cg.estimate_pelvis_pivot_blender(arms, meshes, face_pivot_w, face_radii_w, has_face)
+        pelvis_b = read_reference_pelvis(glb_path)
+        if pelvis_b is None:
+            pelvis_b = cg.estimate_pelvis_pivot_blender(arms, meshes, face_pivot_w, face_radii_w, has_face)
         mesh_baked_info = {}
         for o in meshes:
             mesh_baked_info[o] = cg.bake_mesh_cartoon_attributes(
@@ -556,6 +589,9 @@ class LiveBlenderState:
         key_pitch_deg = clampf(float(g("key_pitch_deg", "0.0")), -45.0, 45.0)
         char_yaw_deg = clampf(float(g("char_yaw_deg", "0.0")), -180.0, 180.0)
         cam_yaw_deg = clampf(float(g("cam_yaw_deg", "0.0")), -180.0, 180.0)
+        cam_pitch_deg = clampf(float(g("cam_pitch_deg", "0.0")), -70.0, 70.0)
+        cam_fly = g("cam_fly", "0") == "1"
+        cam_move = tuple(float(g(f"cam_move_{axis}", "0.0")) for axis in "xyz")
         backlight_strength = clampf(float(g("backlight", "1.0")), 0.0, 3.0)
 
         # Output / Blender-specific parameters
@@ -651,19 +687,11 @@ class LiveBlenderState:
         res_y = int(shot["height"])
         eff_lens = max(float(shot["lens_mm"]) * cam_lens_scale, 0.1)
         self.cam_d.lens = eff_lens
-        base_loc = Vector(shot["blender_pos"])
-        base_tgt = Vector(shot["blender_target"])
-        if abs(cam_yaw_deg) > 0.01:
-            rot_z = Matrix.Rotation(math.radians(cam_yaw_deg), 3, "Z")
-            p_loc = Vector((self.pelvis_pivot_b.x, self.pelvis_pivot_b.y, base_loc.z))
-            p_tgt = Vector((self.pelvis_pivot_b.x, self.pelvis_pivot_b.y, base_tgt.z))
-            loc = p_loc + (rot_z @ (base_loc - p_loc))
-            tgt = p_tgt + (rot_z @ (base_tgt - p_tgt))
-        else:
-            loc = base_loc
-            tgt = base_tgt
+        loc, camera_basis = camera_shot_transform(
+            shot, self.pelvis_pivot_b, cam_yaw_deg, cam_pitch_deg, cam_fly, cam_move
+        )
         self.cam_o.location = loc
-        self.cam_o.rotation_euler = (tgt - loc).to_track_quat("-Z", "Y").to_euler()
+        self.cam_o.rotation_euler = camera_basis.to_euler()
         scene.render.resolution_x = res_x
         scene.render.resolution_y = res_y
         scene.eevee.taa_render_samples = samples

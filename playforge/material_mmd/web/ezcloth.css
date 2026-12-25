@@ -711,6 +711,7 @@
   background: color-mix(in srgb, var(--mp-color, #56efda) 24%, #1b2c42);
 }
 #ezcloth-panel .slider-track-wrap input[type="range"] {
+  touch-action: none;
   position: relative;
   z-index: 2;
   -webkit-appearance: none;
@@ -1722,4 +1723,39 @@ body.is-icon-modal-open {
   .icon-modal-dialog { height: 94dvh; border-radius: 10px; }
   .icon-cat-row { grid-template-columns: 1fr; gap: 8px; }
   .icon-cat-candidates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 600px) {
+  #ezcloth-panel { padding: 8px 8px 12px; }
+  #ezcloth-panel .ez-head-row { gap: 5px 8px; margin-bottom: 7px; padding-bottom: 6px; }
+  #ezcloth-panel .ez-head-left { gap: 5px; }
+  #ezcloth-panel .ez-head-note { display: none; }
+  #ezcloth-panel .toolbar-row { gap: 5px; margin-bottom: 6px; }
+  #ezcloth-panel .chip-toggle { min-height: 36px; padding: 6px 9px; }
+  #ezcloth-panel .part-bar, #ezcloth-panel .root-bone-bar { padding: 5px 6px; }
+  #ezcloth-panel .part-lbl { display: block; margin: 0 0 4px 2px; }
+  #ezcloth-panel .part-seg { display: flex; width: 100%; gap: 3px; }
+  #ezcloth-panel .part-seg button { min-height: 36px; flex: 1 1 auto; justify-content: center; padding: 6px 7px; }
+  #ezcloth-panel :is(.btn, .btn-accent, .btn-danger, .seg button) { min-height: 36px; }
+  #ezcloth-panel .card { padding: 8px; }
+  #ezcloth-panel .slider-row { gap: 4px; padding-left: 2px; padding-right: 2px; }
+  #ezcloth-panel .slider-row input[type="range"], #ezcloth-panel .slider-track-wrap { height: 38px; }
+  #ezcloth-panel .slider-track-wrap input[type="range"] { height: 38px; }
+  #ezcloth-panel .slider-row.is-multi { grid-template-columns: minmax(72px, 104px) minmax(64px, 1fr) 66px; }
+  #ezcloth-panel .param-selection-bar { align-items: flex-start; }
+  #ezcloth-panel .param-sel-actions { width: 100%; }
+  #ezcloth-panel .param-sel-actions button { min-height: 36px; }
+  #ezcloth-panel .graph-controls-bar { justify-content: flex-start; }
+  #ezcloth-panel .graph-ctrl-group { gap: 3px; }
+  #ezcloth-panel :is(.graph-range-seg, .graph-pts-seg) button,
+  #ezcloth-panel .curve-presets-row .seg button { min-height: 36px; padding: 5px 8px; }
+  #ezcloth-panel .curve-presets-row { align-items: flex-start; }
+  #ezcloth-panel .curve-presets-row > .seg { flex-wrap: wrap; }
+  #ezcloth-panel .motion-graph-card canvas { height: 112px; }
+  #ezcloth-panel .root-bone-popover { left: 0; right: 0; min-width: 0; max-width: 100%; }
+  #ezcloth-panel .root-bone-options { grid-template-columns: 1fr; max-height: 42vh; }
+  #ezcloth-panel .root-bone-opt { min-height: 36px; }
+  #ezcloth-panel .spring-group-hdr { align-items: flex-start; }
+  #ezcloth-panel .spring-group-actions { flex-wrap: wrap; justify-content: flex-end; }
+  #ezcloth-panel .spring-toggle { min-height: 32px; }
 }

@@ -1,6 +1,6 @@
 {
-  "title": "Godot-Material-MMD · 카툰 10종 Blender vs (Marmoset) vs Godot 4.7.2 비교",
-  "summary": "ezCloth 채팅 카툰 캐릭터 10종(CiciToon 1 · miHoYo 공식 4 · HI3 수영복 수리본 5)의 Blender 4.3 EEVEE Next vs (Marmoset drop-in 슬롯) vs Godot 4.7.2 Pass 1→3 샷 갭 축소 및 UnrealMaterial·FortLab 셰이더 이관 리포트입니다.",
+  "title": "Godot-Material-MMD · 카툰 16종 Blender vs (Marmoset) vs Godot 4.7.2 비교",
+  "summary": "ezCloth 카툰 10종 + Nocturne Mobile + 외부 MMD 5종(WuWa Camellya · NTE Nanally · Stella Sora Chitose · Endfield Avywenna · GFL2 Tololo) 총 16종의 Blender 4.3 EEVEE Next vs (Marmoset 슬롯) vs Godot 4.7.2 비교 및 EzCloth 시뮬레이션 리포트입니다.",
   "category": "report",
   "status": "active",
   "tags": [
@@ -14,7 +14,7 @@
     "comparison"
   ],
   "author": "Godot-Material-MMD",
-  "updatedAt": "2026-12-22",
+  "updatedAt": "2026-12-24",
   "order": 8,
   "entry": "index.html",
   "thumbnail": "thumbnail.png"

@@ -1,13 +1,14 @@
 <!doctype html>
 <html lang="ko">
 <head>
+  <link rel="icon" href="data:," />
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark" />
   <meta name="robots" content="noindex, nofollow" />
-  <meta name="description" content="카툰/MMD 캐릭터 10종(30샷) Blender 4.3 EEVEE Next vs Godot 4.7.2 Paragon급 4뷰모드(Albedo/Lighting/Detail/Final Lit)·Key/Sky 독립 토글·Raw/AgX·양방향 실시간 렌더 비교 뷰어" />
+  <meta name="description" content="카툰/MMD 캐릭터 16종 · 정적 48샷 및 외부 MMD/Nocturne 실시간 비교 · Blender 4.3 EEVEE Next vs Godot 4.7.2" />
   <base href="/Experiments/Godot-Material-MMD/" />
-  <title>Godot-Material-MMD · Paragon급 4뷰모드 비교 뷰어</title>
+  <title>Godot Material MMD</title>
   <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="ezcloth.css" />
 </head>
@@ -19,13 +20,13 @@
         <a class="nav-back" href="../">← Experiments</a>
         <span class="brand">
           <span class="brand-mark" aria-hidden="true">MM</span>
-          <span>Godot-Material-MMD <em>Paragon</em></span>
+          <span>Godot Material MMD</span>
         </span>
       </div>
       <div class="header-meta">
-        <button type="button" class="web-render-toggle-btn" id="toggle-godot-web" aria-pressed="false" title="브라우저에서 Godot 4.7.2 WebGL2/WASM으로 직접 실시간 3D 렌더링 (블렌더 vs 고도 숨김)">
+        <button type="button" class="web-render-toggle-btn" id="toggle-godot-web" aria-pressed="true" title="브라우저에서 Godot 4.7.2 WebGL2/WASM으로 직접 실시간 3D 렌더링 (블렌더 vs 고도 숨김)">
           <span class="wrt-dot" aria-hidden="true"></span>
-          <span class="wrt-label">고도 웹 렌더링 켜기</span>
+          <span class="wrt-label">Godot 웹 라이브</span>
         </button>
         <span class="pill pill-info" id="server-mode-pill">Loading…</span>
         <span class="pill pill-accent" id="headline-pill">4-Mode · 30 Shots</span>
@@ -35,6 +36,12 @@
   </header>
 
   <main class="shell app-main">
+    <div class="mobile-picker" aria-label="모델과 시점">
+      <select id="mobile-collection" aria-label="컬렉션"></select>
+      <select id="mobile-character" aria-label="캐릭터"></select>
+      <select id="mobile-view" aria-label="카메라 뷰"></select>
+      <button type="button" id="mobile-presets" aria-expanded="false" aria-controls="selector-sidebar" title="캐릭터 목록과 확대·축소">▦</button>
+    </div>
     <!-- 좌측 접이식 Cam·프리셋 사이드바 + 우측 세로 조절 뷰포트 -->
     <div class="workspace-layout" id="workspace-layout">
       <aside class="panel selector-sidebar" id="selector-sidebar" aria-label="카메라 및 캐릭터 프리셋 선택">
@@ -54,10 +61,12 @@
           <div class="sidebar-group">
             <span class="deck-label">컬렉션</span>
             <div class="filter-group" id="collection-filters" role="group" aria-label="컬렉션 필터">
-              <button type="button" data-col="all" class="active">전체 (10)</button>
+              <button type="button" data-col="all" class="active">전체 (16)</button>
               <button type="button" data-col="cicitoon">CiciToon</button>
               <button type="button" data-col="mihoyo_official">miHoYo</button>
               <button type="button" data-col="hi3_swimsuit">HI3</button>
+              <button type="button" data-col="nocturne_mobile">Nocturne</button>
+              <button type="button" data-col="external_mmd">외부 MMD</button>
             </div>
           </div>
           <div class="sidebar-nav-row">
@@ -80,7 +89,8 @@
         <div class="stage-wrap">
           <div id="godot-web-host" class="godot-web-host" hidden></div>
           <div id="stage-body" class="stage-body"></div>
-          <div class="vp-top-gizmos" id="vp-top-gizmos" hidden role="toolbar" aria-label="뷰포트 회전 기즈모 및 백라이트 세기">
+          <div class="vp-top-gizmos" id="vp-top-gizmos" hidden role="toolbar" aria-label="뷰포트 회전, 백라이트 및 바람 기즈모">
+            <button type="button" id="camera-mode-toggle" class="camera-mode-toggle" aria-pressed="false" aria-label="Fly 모드" title="Orbit · 골반을 중심으로 드래그 회전 / Fly · 드래그로 시선 회전, WASD 이동, Q/E 하강·상승, 휠 전후 이동"><span>Orbit</span><span>Fly</span></button>
             <div class="gizmo-dial" id="gizmo-char-yaw" data-gizmo="charYaw" role="slider" tabindex="0" aria-label="캐릭터 턴테이블 회전 (Pelvis 기준)" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0" title="드래그/휠로 캐릭터 턴테이블 회전 (Pelvis 기준, 더블클릭 0°)">
               <svg class="gizmo-svg" viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.3" opacity="0.45" />
@@ -117,8 +127,17 @@
               <span class="gizmo-label">카메라</span>
               <span class="gizmo-val" id="out-gizmo-cam-yaw">0°</span>
             </div>
+            <div class="gizmo-dial gizmo-wind" id="gizmo-wind-yaw" data-gizmo="windYaw" role="slider" tabindex="0" aria-label="EzCloth 바람 방향" aria-valuemin="-180" aria-valuemax="180" aria-valuenow="0" title="드래그/휠로 바람 방향 조절 (더블클릭 0°)">
+              <svg class="gizmo-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.3" opacity="0.45" />
+                <path d="M4.5 9.2c2.1-2.2 3.7.8 5.7-1.4s3.6.7 5.2-.6M4.8 14.2c1.8-1.9 3.3.7 5.1-1.1s3 .6 4.7-.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                <g class="gizmo-hand" id="hand-wind-yaw" transform="rotate(0 12 12)"><circle cx="12" cy="2.5" r="2.1" fill="#56efda" /></g>
+              </svg>
+              <span class="gizmo-label">바람 방향</span>
+              <span class="gizmo-val" id="out-gizmo-wind-yaw">0°</span>
+            </div>
             <span class="gizmo-sep" aria-hidden="true"></span>
-            <div class="gizmo-backlight" id="gizmo-backlight" title="백라이트 세기 조절 (후면 Fill + Rim, 휠 ±0.2×, 아이콘 클릭 음소거, 더블클릭 1.0×)">
+            <div class="gizmo-backlight gizmo-dial gizmo-power" id="gizmo-backlight" data-power="backlight" role="slider" tabindex="0" aria-label="백라이트 세기" aria-valuemin="0" aria-valuemax="3" aria-valuenow="1" title="드래그/휠로 백라이트 세기 조절, 아이콘 클릭 음소거, 더블클릭 1.0×">
               <button type="button" class="gizmo-bl-icon" id="gizmo-backlight-icon" aria-pressed="true" title="백라이트 음소거/복원 (더블클릭 1.0×)">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <circle cx="12" cy="12" r="7.5" fill="currentColor" opacity="0.18" />
@@ -128,8 +147,12 @@
                   <line class="bl-slash" x1="4.5" y1="19.5" x2="19.5" y2="4.5" stroke="#ff6b6b" stroke-width="2.1" stroke-linecap="round" />
                 </svg>
               </button>
-              <input type="range" id="gizmo-backlight-slider" min="0" max="3" step="0.1" value="1" aria-label="백라이트 세기" />
               <span class="gizmo-val" id="out-gizmo-backlight">1.0×</span>
+            </div>
+            <div class="gizmo-backlight gizmo-dial gizmo-power gizmo-wind-power" id="gizmo-wind-strength" data-power="wind" role="slider" tabindex="0" aria-label="EzCloth 바람 세기" aria-valuemin="0" aria-valuemax="3" aria-valuenow="1" title="드래그/휠로 바람 세기 조절 (0~3, 더블클릭 1.0)">
+              <span class="gizmo-bl-icon" aria-hidden="true">〰</span>
+              <span class="gizmo-label">바람 세기</span>
+              <span class="gizmo-val" id="out-gizmo-wind-strength">1.0×</span>
             </div>
             <button type="button" class="gizmo-icon-btn" id="gizmo-reset-btn" title="캐릭터·라이트·카메라 회전 및 백라이트 초기화">
               <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -146,9 +169,9 @@
             </div>
             <span class="vp-dock-sep" aria-hidden="true"></span>
             <div class="vp-overlay-toggle vp-mode-toggle" id="vp-compare-mode-toggle" role="group" aria-label="비교 대상 모드">
-              <button type="button" data-vp-mode="web3d" hidden>3D 실시간</button>
+              <button type="button" data-vp-mode="web3d" hidden>라이브</button>
               <button type="button" data-vp-mode="engine" class="active">블렌더 vs 고도</button>
-              <button type="button" data-vp-mode="ab">고도 파라미터 A/B</button>
+              <button type="button" data-vp-mode="ab" title="고도 파라미터 A/B">A/B</button>
             </div>
           </div>
         </div>
@@ -161,12 +184,12 @@
 
     <!-- 하단 메뉴 탭 바 -->
     <nav class="lower-tabs-bar" id="lower-tabs-bar" role="tablist" aria-label="하단 메뉴 탭">
-      <button type="button" role="tab" aria-selected="true" data-ltab="common" class="active">공통 · 비교 옵션</button>
-      <button type="button" role="tab" aria-selected="false" data-ltab="engines" id="ltab-btn-engines">엔진 전용 (BL/GD)</button>
-      <button type="button" role="tab" aria-selected="false" data-ltab="guide" id="ltab-btn-guide">카툰 파라미터 <span class="tab-badge" id="tab-guide-count">1</span></button>
-      <button type="button" role="tab" aria-selected="false" data-ltab="ezcloth" id="ltab-btn-ezcloth">EzCloth 튜닝 <span class="tab-badge" id="tab-ezcloth-badge">GD</span></button>
-      <button type="button" role="tab" aria-selected="false" data-ltab="metrics">정량 지표 (30샷)</button>
-      <button type="button" role="tab" aria-selected="false" data-ltab="docs">분석 · 시트 · 단축키</button>
+      <button type="button" role="tab" aria-selected="true" data-ltab="common" class="active">공통</button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="engines" id="ltab-btn-engines">엔진</button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="guide" id="ltab-btn-guide">카툰 <span class="tab-badge" id="tab-guide-count">1</span></button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="ezcloth" id="ltab-btn-ezcloth">EzCloth <span class="tab-badge" id="tab-ezcloth-badge">GD</span></button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="metrics">지표</button>
+      <button type="button" role="tab" aria-selected="false" data-ltab="docs">자료</button>
     </nav>
 
     <!-- A/B 비교 모드 제어 바 -->
@@ -190,24 +213,23 @@
       <article class="panel compare-controls-card" id="engine-common-card">
         <div class="panel-head compact-head">
           <div>
-            <h2>공통 비교 · 조명 · 셰이더 옵션 (Blender + Godot)</h2>
-            <p class="sub">변경 시 활성화된 Blender/Godot 실시간 엔진이 1:1 수식으로 동시 갱신됩니다.</p>
+            <h2>조명·셰이더</h2>
           </div>
         </div>
 
         <div class="control-deck">
           <div class="deck-group">
-            <span class="deck-label">파이프라인 (P)</span>
+            <span class="deck-label">톤 매핑</span>
             <div class="segmented" id="pipeline-tabs" role="tablist" aria-label="톤매핑 파이프라인">
-              <button type="button" data-pipeline="raw" class="active">Raw (PP OFF)</button>
-              <button type="button" data-pipeline="agx">AgX (PP ON)</button>
+              <button type="button" data-pipeline="raw" class="active">Raw</button>
+              <button type="button" data-pipeline="agx">AgX</button>
             </div>
           </div>
           <div class="deck-group">
-            <span class="deck-label">조명 토글</span>
+            <span class="deck-label">조명</span>
             <div class="toggle-group">
-              <button type="button" id="toggle-key" class="toggle-btn active" title="KeyLight 토글 (K)">KeyLight [K]</button>
-              <button type="button" id="toggle-sky" class="toggle-btn active" title="SkyLight 토글 (S)">SkyLight [S]</button>
+              <button type="button" id="toggle-key" class="toggle-btn active" title="KeyLight 토글 (K)">Key</button>
+              <button type="button" id="toggle-sky" class="toggle-btn active" title="SkyLight 토글 (S)">Sky</button>
               <span class="combo-badge" id="combo-badge">k1_s1</span>
             </div>
           </div>
@@ -229,7 +251,7 @@
 
         <div class="control-deck">
           <div class="deck-group">
-            <span class="deck-label">뷰모드 (1~4)</span>
+            <span class="deck-label">뷰 모드</span>
             <div class="segmented" id="viewmode-tabs" role="tablist" aria-label="뷰모드">
               <button type="button" data-viewmode="albedo">1 Albedo</button>
               <button type="button" data-viewmode="lighting">2 Lighting</button>
@@ -322,7 +344,6 @@
         <div class="panel-head compact-head">
           <div>
             <h2>엔진별 전용 실시간 렌더 옵션</h2>
-            <p class="sub">전용 옵션은 해당 데몬만 단독 갱신해 반응 속도를 유지합니다.</p>
           </div>
         </div>
 
@@ -387,7 +408,6 @@
               </select>
             </label>
           </div>
-          <p class="sub">얼굴 노멀·외곽선·텍스처링·망점·역 LUT 세부 토글은 <strong>카툰 파라미터</strong> 탭에서 제어합니다.</p>
         </div>
         </div>
       </article>
@@ -404,10 +424,10 @@
     <div class="lower-tab-pane" data-ltab-pane="guide" hidden>
     <section class="panel guide-studio-panel" id="cartoon-guide-panel" aria-label="카툰 파라미터 기능별 실시간 튜닝">
       <div class="panel-head guide-head">
-        <div class="guide-preset-row" id="guide-preset-tabs" role="group" aria-label="카툰 파라미터 프리셋">
+        <div class="guide-preset-row" id="guide-preset-tabs" data-tip="에렌·스파이더맨·나루토·손오공은 추출 재질 기준이며 심슨·보더랜드는 스타일 예시입니다." role="group" aria-label="카툰 파라미터 프리셋">
           <button type="button" data-gpreset="off">전체 OFF (Parity)</button>
           <button type="button" data-gpreset="recommended">추천 풀세트</button>
-          <button type="button" data-gpreset="halftone">망점 카툰 (Ch.07)</button>
+          <button type="button" data-gpreset="halftone">망점 카툰</button>
           <button type="button" data-gpreset="aces_lut">ACES + 33³ 역 LUT</button>
           <button type="button" data-gpreset="titan" title="거친 잉크선 · 깊은 셀 그림자">진격의 거인</button>
           <button type="button" data-gpreset="spider" title="2단 명암 · 거리장 끔">스파이더맨</button>
@@ -416,7 +436,6 @@
           <button type="button" data-gpreset="borderlands" title="굵은 잉크선 · 강한 겹침선과 AO">보더랜드</button>
           <button type="button" data-gpreset="dragonball" title="2단 명암 · 도복 거리장">드래곤볼</button>
         </div>
-        <p class="preset-note">에렌·스파이더맨·나루토·손오공은 추출 재질을 기준으로 환산합니다. 심슨·보더랜드는 스타일 예시입니다.</p>
       </div>
 
       <div class="guide-pillar-bar" id="guide-pillar-tabs" role="tablist" aria-label="카툰 파라미터 분류">
@@ -432,7 +451,7 @@
         <article class="guide-card" data-pillar="modeling" data-guide-card="outlineProxy">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip model">모델링 · Ch.02/09</span>
+              <span class="guide-chip model">모델링</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>Smooth Shadow-Free 외곽선</h3>
             </div>
@@ -453,7 +472,7 @@
         <article class="guide-card is-on" data-pillar="modeling" data-guide-card="faceToon">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip model">모델링 · Ch.03/13B</span>
+              <span class="guide-chip model">모델링B</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>얼굴 노멀 · Face-Weight</h3>
             </div>
@@ -474,7 +493,7 @@
                 <option value="2">2 Spherical Pivot</option>
                 <option value="3">3 Cylindrical Yaw</option>
                 <option value="4">4 Head Forward +Z</option>
-                <option value="5">5 FaceRegions 10구역 (Ch.03)</option>
+                <option value="5">5 FaceRegions 10구역</option>
               </select>
             </label>
             <div class="guide-inline-row">
@@ -497,7 +516,7 @@
         <article class="guide-card" data-pillar="texturing" data-guide-card="uvCheck">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip tex">텍스처링 · Ch.04</span>
+              <span class="guide-chip tex">텍스처링</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>UV 텍셀 정렬 체커</h3>
             </div>
@@ -513,7 +532,7 @@
         <article class="guide-card" data-pillar="texturing" data-guide-card="dfInk">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip tex">텍스처링 · Ch.06</span>
+              <span class="guide-chip tex">텍스처링</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>표면 거리장(DF) 잉크선</h3>
             </div>
@@ -533,7 +552,7 @@
         <article class="guide-card" data-pillar="texturing" data-guide-card="ao">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip tex">텍스처링 · Ch.07</span>
+              <span class="guide-chip tex">텍스처링</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>Cavity AO (램프 전/후)</h3>
             </div>
@@ -551,7 +570,7 @@
         <article class="guide-card" data-pillar="texturing" data-guide-card="hairGloss">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip tex">텍스처링 · Ch.08</span>
+              <span class="guide-chip tex">텍스처링</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>모발 이방성 광택 띠</h3>
             </div>
@@ -578,7 +597,7 @@
         <article class="guide-card" data-pillar="texturing" data-guide-card="fxGlow">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip tex">텍스처링 · Ch.11</span>
+              <span class="guide-chip tex">텍스처링</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>장식·보석 선택 발광</h3>
             </div>
@@ -602,7 +621,7 @@
         <article class="guide-card" data-pillar="shader" data-guide-card="celRamp">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip shd">셰이더 · Ch.07/12/13</span>
+              <span class="guide-chip shd">셰이더</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>다단계 셀 &amp; 명암 보호</h3>
             </div>
@@ -615,7 +634,7 @@
               <button type="button" data-cel="4">4-Tone</button>
             </div>
             <div class="guide-inline-row">
-              <label class="live-check-inline"><input type="checkbox" id="cg-hi-guard" /> Highlight Guard (Ch.12)</label>
+              <label class="live-check-inline"><input type="checkbox" id="cg-hi-guard" /> Highlight Guard</label>
             </div>
             <label class="live-slider-row"><span>Mid Split</span><input type="range" id="cg-cel-mid" min="0.15" max="0.70" step="0.02" value="0.34" /><output id="out-cg-cel-mid">0.34</output></label>
             <label class="live-slider-row"><span>Deep Dark</span><input type="range" id="cg-cel-deep" min="0.45" max="0.95" step="0.02" value="0.72" /><output id="out-cg-cel-deep">0.72</output></label>
@@ -627,7 +646,7 @@
         <article class="guide-card" data-pillar="shader" data-guide-card="halftone">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip shd">셰이더 · Ch.07</span>
+              <span class="guide-chip shd">셰이더</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>스크린 공간 망점 (눈 제외)</h3>
             </div>
@@ -651,7 +670,7 @@
         <article class="guide-card" data-pillar="shader" data-guide-card="overlap">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip shd">버퍼 · Ch.01/05/13A</span>
+              <span class="guide-chip shd">버퍼A</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>부위 ID 버퍼 겹침선</h3>
             </div>
@@ -671,7 +690,7 @@
         <article class="guide-card" data-pillar="shader" data-guide-card="invLut">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip shd">포스트 · Ch.10/13C</span>
+              <span class="guide-chip shd">포스트C</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>톤매퍼 · 33³ 역 LUT</h3>
             </div>
@@ -692,7 +711,7 @@
         <article class="guide-card" data-pillar="diag" data-guide-card="diag">
           <header class="guide-card-head">
             <div class="guide-card-title">
-              <span class="guide-chip diag">진단 · Ch.03~11</span>
+              <span class="guide-chip diag">진단~11</span>
               <span class="guide-eng shared">BL+GD</span>
               <h3>채널 진단 오버레이</h3>
             </div>
@@ -760,15 +779,13 @@
       <section class="panel" id="ezcloth-panel" aria-label="EzCloth 클로스 및 헤어 물리 튜닝 (Godot 전용 · Blender 미적용)">
         <div class="ez-head-row">
           <div class="ez-head-left">
-            <h2>EzCloth 튜닝</h2>
-            <span class="ez-godot-only-pill" id="ez-godot-only-pill">Godot 전용 · Blender 미적용</span>
-            <span class="ez-web-note-pill" id="ez-web-note-pill" hidden>WebGL2·Vulkan 실시간 물리 · 5종 지원 (hayakawa · firefly · kiana_hof · kiana · furina)</span>
+            <h2 data-tip="Godot에서만 적용되는 실시간 의상 물리입니다.">EzCloth 튜닝</h2>
             <span id="ez-char-pill" class="ez-char-pill mono">Furina (Genshin Official) (furina)</span>
           </div>
-          <span class="ez-head-note">Godot-MotionStudio-EzCloth 워크벤치 이관 · GDScript 실시간 솔버 · Eve형 14충돌체(3구·2박스·9테이퍼드+지면) · Blender 미영향</span>
         </div>
         <div class="toolbar-row">
           <div class="seg" id="cloth-presets">
+            <button type="button" data-preset="MMD Fit" title="캐릭터별 추천 설정 · 긴 체인의 Distance는 뿌리에만 적용">MMD Fit</button>
             <button type="button" data-preset="Natural">Natural</button>
             <button type="button" data-preset="Silky">Silky</button>
             <button type="button" data-preset="Free Flow">Free Flow</button>
@@ -798,8 +815,8 @@
             <label class="chip-toggle"><input id="chk-ez-dbg-colliders" type="checkbox" />Colliders</label>
           </div>
           <div class="ez-env-sliders">
-            <label class="ez-mini-sld"><span>바람</span><input id="rng-ez-wind" type="range" min="0" max="4" step="0.05" value="0.55" /><b id="out-ez-wind" class="mono">0.55</b></label>
-            <label class="ez-mini-sld"><span>풍향</span><input id="rng-ez-wind-az" type="range" min="-180" max="180" step="5" value="25" /><b id="out-ez-wind-az" class="mono">25°</b></label>
+            <label class="ez-mini-sld"><span>바람</span><input id="rng-ez-wind" type="range" min="0" max="3" step="0.1" value="1" /><b id="out-ez-wind" class="mono">1.00</b></label>
+            <label class="ez-mini-sld"><span>풍향</span><input id="rng-ez-wind-az" type="range" min="-180" max="180" step="5" value="0" /><b id="out-ez-wind-az" class="mono">0°</b></label>
             <label class="ez-mini-sld"><span>중력</span><input id="rng-ez-grav" type="range" min="0" max="2.5" step="0.05" value="1.00" /><b id="out-ez-grav" class="mono">1.00×</b></label>
           </div>
         </div>
@@ -866,13 +883,7 @@
               </div>
               <div class="graph-controls-bar" id="alpha-graph-controls">
                 <div class="graph-ctrl-group">
-                  <span class="graph-ctrl-lbl">범위</span>
-                  <div class="seg graph-range-seg" id="alpha-curve-range" data-graph-range="base" aria-label="그래프 Y 범위">
-                    <button type="button" data-range="0_1" class="active">0~1</button>
-                    <button type="button" data-range="-1_1">-1~1</button>
-                    <button type="button" data-range="-10_10">-10~10</button>
-                    <button type="button" data-range="0_100">0~100</button>
-                  </div>
+                  <span class="graph-ctrl-lbl">0 움직임 허용 · 1 고정</span>
                 </div>
                 <div class="graph-ctrl-group">
                   <span class="graph-ctrl-lbl">포인트</span>
@@ -907,8 +918,7 @@
     <section class="panel" aria-labelledby="table-title">
       <div class="panel-head">
         <div>
-          <h2 id="table-title">정량 지표 테이블 (Paragon 규격)</h2>
-          <p class="sub" id="table-subtitle">현재 선택된 데이터셋·뷰모드 기준 30샷입니다. 헤더 클릭으로 정렬하고 행 클릭 시 스테이지로 즉시 이동합니다.</p>
+          <h2 id="table-title">정량 지표</h2>
         </div>
       </div>
       <div class="table-wrap">
@@ -945,7 +955,6 @@
       </article>
       <article class="panel">
         <h2>Marmoset Toolbag 드롭인 &amp; 단축키</h2>
-        <p class="sub">현재 <code>AlexKang</code> PC 오프라인 및 <code>G16-7630</code>·<code>alexkang-work</code> 내 Toolbag 미설치로 Marmoset 슬롯은 대기 상태입니다.</p>
         <pre class="code-box">hub/web/user/Experiments/Godot-Material-MMD/
   shots/marmoset/&lt;slug&gt;_&lt;view&gt;.webp  (또는 .png)</pre>
         <div class="shortcut-grid">
@@ -963,7 +972,6 @@
       <div class="panel-head">
         <div>
           <h2 id="sheet-title">대표 4뷰모드 비교 시트 (Furina Face · Hayakawa Face)</h2>
-          <p class="sub">좌→우: Blender 4.3 · Godot 4.7.2 · 5× |Diff| 히트맵 (Albedo / Lighting / Detail / Final Lit)</p>
         </div>
       </div>
       <div class="two-col sheet-pair">
@@ -977,10 +985,7 @@
     </section>
     </div>
 
-    <footer class="footer">
-      <span>Godot-Material-MMD · Blender 4.3.2 EEVEE Next · Godot 4.7.2 Vulkan Forward+</span>
-      <span>Data: <code>data/metrics.json</code> · <code>data/marmoset-slots.json</code> · Live server: <code>serve.mjs --port 18520</code></span>
-    </footer>
+    
     </div>
   </main>
 
@@ -1016,9 +1021,8 @@
         <div class="icon-paste-top">
           <label class="icon-paste-lbl" for="icon-paste-target">적용 대상</label>
           <select id="icon-paste-target" class="icon-paste-select" aria-label="붙여넣기 적용 대상"></select>
-          <span class="icon-paste-hint">선택 JSON, SVG 묶음, 또는 단일 &lt;svg&gt; 코드를 붙여넣고 적용하세요.</span>
         </div>
-        <textarea id="icon-paste-input" class="icon-paste-input mono" rows="4" spellcheck="false" placeholder='예: {"stiffness": 3, "bend_stiffness": 4} 또는 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">...</svg>'></textarea>
+        <textarea id="icon-paste-input" title="선택 JSON 또는 SVG 코드 붙여넣기" class="icon-paste-input mono" rows="4" spellcheck="false" placeholder='예: {"stiffness": 3, "bend_stiffness": 4} 또는 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">...</svg>'></textarea>
         <div class="icon-paste-actions">
           <span id="icon-paste-status" class="icon-paste-status mono"></span>
           <button id="btn-icon-paste-fill-last" class="btn small-btn" type="button">방금 복사한 내용 넣기</button>

@@ -1043,7 +1043,7 @@ window.MotionTuning = (() => {
       hdr.className = "spring-group-hdr";
       const title = document.createElement("span");
       title.className = "spring-group-title";
-      title.textContent = grp.label;
+      title.textContent = grp.id === "stitch" ? "Stitch Spring · 현재 봉합선 없음" : grp.label;
       if (SPRING_GROUP_TOOLTIPS[grp.id]) attachTooltip(title, grp.label, SPRING_GROUP_TOOLTIPS[grp.id]);
       hdr.appendChild(title);
 
@@ -1220,6 +1220,18 @@ window.MotionTuning = (() => {
       const row = document.createElement("div");
       row.className = "slider-row advanced-row";
       row.dataset.key = sp.key;
+      const unavailable = {
+        double_sided: "양면 렌더링은 현재 재질에서 결정됩니다.",
+        dummy_bone_length: "더미 본 길이는 리그를 생성할 때 결정됩니다.",
+        simulation_method: "현재 Godot 솔버는 기본 적분 방식만 지원합니다.",
+      }[sp.key];
+      if (unavailable) {
+        row.textContent = sp.label + " · 실시간 미지원";
+        row.setAttribute("aria-disabled", "true");
+        attachTooltip(row, sp.label, unavailable);
+        body.appendChild(row);
+        continue;
+      }
       if (PROPERTY_TOOLTIPS[sp.key]) attachTooltip(row, sp.label, PROPERTY_TOOLTIPS[sp.key]);
       const lbl = document.createElement("span");
       lbl.textContent = sp.label;

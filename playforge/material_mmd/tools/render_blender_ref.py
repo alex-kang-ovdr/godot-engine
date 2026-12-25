@@ -435,8 +435,16 @@ def render_character(out_root: Path, c_spec: dict, ref_dir: Path, matrix_mode: b
         for vname in ("front", "face", "back"):
             shot = c_spec["shots"][vname]
             cam_d.lens = float(shot["lens_mm"])
-            loc = Vector(shot["blender_pos"])
-            tgt = Vector(shot["blender_target"])
+            if "blender_pos" in shot:
+                loc = Vector(shot["blender_pos"])
+            else:
+                cp = shot["cam_pos"]
+                loc = Vector((cp[0], -cp[2], cp[1]))
+            if "blender_target" in shot:
+                tgt = Vector(shot["blender_target"])
+            else:
+                ct = shot["cam_target"]
+                tgt = Vector((ct[0], -ct[2], ct[1]))
             cam_o.location = loc
             cam_o.rotation_euler = (tgt - loc).to_track_quat("-Z", "Y").to_euler()
             scene.render.resolution_x = int(shot["width"])

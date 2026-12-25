@@ -1,0 +1,2817 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-22",
+  "branch": "Godot-Material-MMD",
+  "blenderVersion": "4.3.2",
+  "godotVersion": "4.7.2",
+  "renderer": "Vulkan Forward+ (MSAA 4X, 4096 Shadow Atlas)",
+  "marmosetStatus": {
+    "installed": false,
+    "populatedCount": 0,
+    "totalSlots": 30,
+    "reason": "AlexKang PC offline (unreachable); Marmoset Toolbag not installed on G16-7630 or alexkang-work.",
+    "dropInDir": "shots/marmoset/",
+    "naming": "<slug>_<view>.webp (or .png)"
+  },
+  "upstreamFixes": [
+    "bronya / kiana / mei / theresa / hayakawa: 원본 ezCloth 스크립트의 KeySun·FillSun 삭제 버그를 수정해 정규화된 Blender 리트 레퍼런스로 재렌더링.",
+    "furina / ellen_campus: 머리를 검게 덮거나 Z-fighting을 유발하던 불투명 스페큘러 쉘(髮+ / spa_h.png) 제거.",
+    "kiana_hof_back / hayakawa_face: manifest double_sided=false용 mmd_toon_cull_back.gdshader 분기로 단면 백페이스 차폐 해소.",
+    "world_ambient_scale=0.86: Blender 4.3 EEVEE Next 월드 디퓨즈 프로브 실측 응답(0.1046 vs 0.1217) 정합.",
+    "4뷰모드·Key/Sky 독립 토글·AgX 비교: Blender 두 개의 World 데이터블록 교체와 Godot key_enabled_weight/sky_enabled_weight로 완전 분리 검증.",
+    "런타임 페이스 툰 스위칭(Face+): 스킨 틴트 보정(颜), 피봇 기준 타원체·구면·원통형 노멀, 광원 피치 압축, smoothstep+fwidth AA, 입·인중 리프트, SSS 밴드, 입꼬리 아웃라인 마스킹을 10종 전체에 비파괴 런타임 토글로 적용."
+  ],
+  "characters": [
+    {
+      "slug": "hayakawa",
+      "display_name": "Hayakawa (CiciToon)",
+      "collection": "cicitoon",
+      "verts": 27111,
+      "tris": 31832,
+      "material_count": 7,
+      "height_m": 1.6,
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.832,
+            3.466977
+          ],
+          "cam_target": [
+            0.0,
+            0.8,
+            -0.0
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.064,
+            1.408,
+            1.178977
+          ],
+          "cam_target": [
+            0.0,
+            1.408,
+            -0.0
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.88,
+            0.832,
+            -3.306977
+          ],
+          "cam_target": [
+            0.0,
+            0.8,
+            -0.0
+          ]
+        }
+      }
+    },
+    {
+      "slug": "kiana_hof",
+      "display_name": "Kiana HoF (HI3 Official)",
+      "collection": "mihoyo_official",
+      "verts": 32661,
+      "tris": 35688,
+      "material_count": 36,
+      "height_m": 1.7094,
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.888876,
+            4.339056
+          ],
+          "cam_target": [
+            0.0,
+            0.854688,
+            -0.0
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.068375,
+            1.512798,
+            1.945929
+          ],
+          "cam_target": [
+            0.0,
+            1.512798,
+            -0.0
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.623908,
+            0.923063,
+            -3.740774
+          ],
+          "cam_target": [
+            0.0,
+            0.854688,
+            -0.0
+          ]
+        }
+      }
+    },
+    {
+      "slug": "furina",
+      "display_name": "Furina (Genshin Official)",
+      "collection": "mihoyo_official",
+      "verts": 27300,
+      "tris": 33542,
+      "material_count": 31,
+      "height_m": 1.7224,
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.895653,
+            3.875919
+          ],
+          "cam_target": [
+            0.0,
+            0.861205,
+            -0.0
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.068896,
+            1.524333,
+            1.464544
+          ],
+          "cam_target": [
+            0.0,
+            1.524333,
+            -0.0
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.63629,
+            0.930102,
+            -3.273075
+          ],
+          "cam_target": [
+            0.0,
+            0.861205,
+            -0.0
+          ]
+        }
+      }
+    },
+    {
+      "slug": "firefly",
+      "display_name": "Firefly (HSR Official)",
+      "collection": "mihoyo_official",
+      "verts": 28791,
+      "tris": 37686,
+      "material_count": 34,
+      "height_m": 1.65,
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.857989,
+            3.651639
+          ],
+          "cam_target": [
+            0.0,
+            0.82499,
+            -0.0
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.065999,
+            1.460232,
+            1.341668
+          ],
+          "cam_target": [
+            0.0,
+            1.460232,
+            -0.0
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.56748,
+            0.890989,
+            -3.074146
+          ],
+          "cam_target": [
+            0.0,
+            0.82499,
+            -0.0
+          ]
+        }
+      }
+    },
+    {
+      "slug": "ellen_campus",
+      "display_name": "Ellen Joe Campus (ZZZ Official)",
+      "collection": "mihoyo_official",
+      "verts": 13901,
+      "tris": 16560,
+      "material_count": 17,
+      "height_m": 1.5704,
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.816612,
+            3.929923
+          ],
+          "cam_target": [
+            0.0,
+            0.785204,
+            0.0
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.062816,
+            1.389812,
+            1.731351
+          ],
+          "cam_target": [
+            0.0,
+            1.389812,
+            0.0
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.491888,
+            0.848021,
+            -3.380279
+          ],
+          "cam_target": [
+            0.0,
+            0.785204,
+            0.0
+          ]
+        }
+      }
+    },
+    {
+      "slug": "bronya",
+      "display_name": "Bronya Swimsuit (HI3 Fixed)",
+      "collection": "hi3_swimsuit",
+      "verts": 14847,
+      "tris": 19998,
+      "material_count": 13,
+      "height_m": 1.4494,
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.753785,
+            3.117156
+          ],
+          "cam_target": [
+            0.0,
+            0.724724,
+            3.5e-05
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.058122,
+            1.284146,
+            1.082895
+          ],
+          "cam_target": [
+            0.0,
+            1.284146,
+            3.5e-05
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.380391,
+            0.782846,
+            -2.608521
+          ],
+          "cam_target": [
+            0.0,
+            0.724724,
+            3.5e-05
+          ]
+        }
+      }
+    },
+    {
+      "slug": "kiana",
+      "display_name": "Kiana Swimsuit (HI3 Fixed)",
+      "collection": "hi3_swimsuit",
+      "verts": 14776,
+      "tris": 19957,
+      "material_count": 10,
+      "height_m": 1.6248,
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            0.0,
+            0.846993,
+            3.603366
+          ],
+          "cam_target": [
+            0.0,
+            0.814347,
+            0.000108
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.065292,
+            1.44278,
+            1.318157
+          ],
+          "cam_target": [
+            0.0,
+            1.44278,
+            0.000108
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.550678,
+            0.879639,
+            -3.031848
+          ],
+          "cam_target": [
+            0.0,
+            0.814347,
+            0.000108
+          ]
+        }
+      }
+    },
+    {
+      "slug": "mei",
+      "display_name": "Mei Swimsuit (HI3 Fixed)",
+      "collection": "hi3_swimsuit",
+      "verts": 15218,
+      "tris": 19984,
+      "material_count": 10,
+      "height_m": 1.6477,
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            -0.0,
+            0.868473,
+            3.676674
+          ],
+          "cam_target": [
+            -0.0,
+            0.835003,
+            0.000103
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.06694,
+            1.479298,
+            1.333783
+          ],
+          "cam_target": [
+            -0.0,
+            1.479298,
+            0.000103
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.589819,
+            0.901943,
+            -3.090746
+          ],
+          "cam_target": [
+            -0.0,
+            0.835003,
+            0.000103
+          ]
+        }
+      }
+    },
+    {
+      "slug": "theresa",
+      "display_name": "Theresa Swimsuit (HI3 Fixed)",
+      "collection": "hi3_swimsuit",
+      "verts": 14485,
+      "tris": 19045,
+      "material_count": 18,
+      "height_m": 1.42,
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            -0.0,
+            0.738443,
+            3.128998
+          ],
+          "cam_target": [
+            -0.0,
+            0.709972,
+            -0.0
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.056942,
+            1.258037,
+            1.136033
+          ],
+          "cam_target": [
+            -0.0,
+            1.258037,
+            -0.0
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.352369,
+            0.766914,
+            -2.630757
+          ],
+          "cam_target": [
+            -0.0,
+            0.709972,
+            -0.0
+          ]
+        }
+      }
+    },
+    {
+      "slug": "himeko",
+      "display_name": "Himeko Swimsuit (HI3 Fixed)",
+      "collection": "hi3_swimsuit",
+      "verts": 23807,
+      "tris": 32808,
+      "material_count": 16,
+      "height_m": 1.68,
+      "shots": {
+        "front": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            -0.0,
+            0.873628,
+            3.595994
+          ],
+          "cam_target": [
+            -0.0,
+            0.839958,
+            0.000227
+          ]
+        },
+        "face": {
+          "width": 900,
+          "height": 900,
+          "lens_mm": 85.0,
+          "fov_v_deg": 23.91317,
+          "cam_pos": [
+            0.067341,
+            1.488112,
+            1.239072
+          ],
+          "cam_target": [
+            -0.0,
+            1.488112,
+            0.000227
+          ]
+        },
+        "back": {
+          "width": 900,
+          "height": 1200,
+          "lens_mm": 50.0,
+          "fov_v_deg": 39.59775,
+          "cam_pos": [
+            1.59934,
+            0.907299,
+            -3.00631
+          ],
+          "cam_target": [
+            -0.0,
+            0.839958,
+            0.000227
+          ]
+        }
+      }
+    }
+  ],
+  "passes": {
+    "pass1": {
+      "summary": {
+        "mean_bg_rgb_delta": 20.0,
+        "mean_silhouette_iou": 0.9708,
+        "mean_abs_fg_luma_delta": 40.3547,
+        "mean_fg_mean_rgb_delta": 42.1427,
+        "mean_fg_mae": 65.2183,
+        "mean_ssim": 0.7976,
+        "shot_count": 30
+      },
+      "shots": [
+        {
+          "slug": "hayakawa",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9445,
+          "fg_luma_blender": 133.56,
+          "fg_luma_godot": 164.32,
+          "fg_luma_delta": 30.77,
+          "fg_mean_rgb_delta": 30.57,
+          "fg_mae": 45.51,
+          "ssim": 0.9042,
+          "shadow_ratio_blender": 0.3944,
+          "shadow_ratio_godot": 0.2054
+        },
+        {
+          "slug": "hayakawa",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9858,
+          "fg_luma_blender": 123.19,
+          "fg_luma_godot": 146.43,
+          "fg_luma_delta": 23.24,
+          "fg_mean_rgb_delta": 23.48,
+          "fg_mae": 35.8,
+          "ssim": 0.8357,
+          "shadow_ratio_blender": 0.5543,
+          "shadow_ratio_godot": 0.3457
+        },
+        {
+          "slug": "hayakawa",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9641,
+          "fg_luma_blender": 86.29,
+          "fg_luma_godot": 24.22,
+          "fg_luma_delta": -62.07,
+          "fg_mean_rgb_delta": 63.81,
+          "fg_mae": 65.75,
+          "ssim": 0.7864,
+          "shadow_ratio_blender": 0.6801,
+          "shadow_ratio_godot": 0.9808
+        },
+        {
+          "slug": "kiana_hof",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9808,
+          "fg_luma_blender": 166.66,
+          "fg_luma_godot": 145.52,
+          "fg_luma_delta": -21.13,
+          "fg_mean_rgb_delta": 23.51,
+          "fg_mae": 50.85,
+          "ssim": 0.835,
+          "shadow_ratio_blender": 0.2719,
+          "shadow_ratio_godot": 0.4095
+        },
+        {
+          "slug": "kiana_hof",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9615,
+          "fg_luma_blender": 190.16,
+          "fg_luma_godot": 188.89,
+          "fg_luma_delta": -1.27,
+          "fg_mean_rgb_delta": 3.39,
+          "fg_mae": 39.87,
+          "ssim": 0.8263,
+          "shadow_ratio_blender": 0.1376,
+          "shadow_ratio_godot": 0.2268
+        },
+        {
+          "slug": "kiana_hof",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9849,
+          "fg_luma_blender": 161.06,
+          "fg_luma_godot": 78.04,
+          "fg_luma_delta": -83.02,
+          "fg_mean_rgb_delta": 87.69,
+          "fg_mae": 95.07,
+          "ssim": 0.755,
+          "shadow_ratio_blender": 0.2254,
+          "shadow_ratio_godot": 0.7545
+        },
+        {
+          "slug": "furina",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9771,
+          "fg_luma_blender": 141.82,
+          "fg_luma_godot": 119.92,
+          "fg_luma_delta": -21.9,
+          "fg_mean_rgb_delta": 23.19,
+          "fg_mae": 58.82,
+          "ssim": 0.7958,
+          "shadow_ratio_blender": 0.3377,
+          "shadow_ratio_godot": 0.5113
+        },
+        {
+          "slug": "furina",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9588,
+          "fg_luma_blender": 155.61,
+          "fg_luma_godot": 150.06,
+          "fg_luma_delta": -5.55,
+          "fg_mean_rgb_delta": 6.13,
+          "fg_mae": 49.03,
+          "ssim": 0.7191,
+          "shadow_ratio_blender": 0.3044,
+          "shadow_ratio_godot": 0.369
+        },
+        {
+          "slug": "furina",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9805,
+          "fg_luma_blender": 141.31,
+          "fg_luma_godot": 41.03,
+          "fg_luma_delta": -100.28,
+          "fg_mean_rgb_delta": 104.21,
+          "fg_mae": 107.5,
+          "ssim": 0.6923,
+          "shadow_ratio_blender": 0.2748,
+          "shadow_ratio_godot": 0.9477
+        },
+        {
+          "slug": "firefly",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9681,
+          "fg_luma_blender": 148.14,
+          "fg_luma_godot": 139.52,
+          "fg_luma_delta": -8.62,
+          "fg_mean_rgb_delta": 8.86,
+          "fg_mae": 48.84,
+          "ssim": 0.8369,
+          "shadow_ratio_blender": 0.3044,
+          "shadow_ratio_godot": 0.4182
+        },
+        {
+          "slug": "firefly",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9773,
+          "fg_luma_blender": 156.2,
+          "fg_luma_godot": 160.37,
+          "fg_luma_delta": 4.17,
+          "fg_mean_rgb_delta": 4.04,
+          "fg_mae": 50.51,
+          "ssim": 0.7692,
+          "shadow_ratio_blender": 0.291,
+          "shadow_ratio_godot": 0.2778
+        },
+        {
+          "slug": "firefly",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9688,
+          "fg_luma_blender": 130.09,
+          "fg_luma_godot": 34.58,
+          "fg_luma_delta": -95.51,
+          "fg_mean_rgb_delta": 97.2,
+          "fg_mae": 99.35,
+          "ssim": 0.7295,
+          "shadow_ratio_blender": 0.3211,
+          "shadow_ratio_godot": 0.9618
+        },
+        {
+          "slug": "ellen_campus",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9652,
+          "fg_luma_blender": 103.35,
+          "fg_luma_godot": 109.46,
+          "fg_luma_delta": 6.11,
+          "fg_mean_rgb_delta": 6.25,
+          "fg_mae": 31.9,
+          "ssim": 0.8976,
+          "shadow_ratio_blender": 0.6832,
+          "shadow_ratio_godot": 0.607
+        },
+        {
+          "slug": "ellen_campus",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9715,
+          "fg_luma_blender": 166.0,
+          "fg_luma_godot": 182.65,
+          "fg_luma_delta": 16.65,
+          "fg_mean_rgb_delta": 17.18,
+          "fg_mae": 40.26,
+          "ssim": 0.8507,
+          "shadow_ratio_blender": 0.3147,
+          "shadow_ratio_godot": 0.2107
+        },
+        {
+          "slug": "ellen_campus",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9681,
+          "fg_luma_blender": 83.28,
+          "fg_luma_godot": 18.0,
+          "fg_luma_delta": -65.27,
+          "fg_mean_rgb_delta": 66.88,
+          "fg_mae": 69.94,
+          "ssim": 0.7554,
+          "shadow_ratio_blender": 0.7635,
+          "shadow_ratio_godot": 0.9626
+        },
+        {
+          "slug": "bronya",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9655,
+          "fg_luma_blender": 177.14,
+          "fg_luma_godot": 176.23,
+          "fg_luma_delta": -0.91,
+          "fg_mean_rgb_delta": 7.8,
+          "fg_mae": 39.58,
+          "ssim": 0.8735,
+          "shadow_ratio_blender": 0.1987,
+          "shadow_ratio_godot": 0.2895
+        },
+        {
+          "slug": "bronya",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9669,
+          "fg_luma_blender": 166.72,
+          "fg_luma_godot": 170.06,
+          "fg_luma_delta": 3.34,
+          "fg_mean_rgb_delta": 4.47,
+          "fg_mae": 44.59,
+          "ssim": 0.769,
+          "shadow_ratio_blender": 0.2418,
+          "shadow_ratio_godot": 0.2584
+        },
+        {
+          "slug": "bronya",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9655,
+          "fg_luma_blender": 163.93,
+          "fg_luma_godot": 47.26,
+          "fg_luma_delta": -116.66,
+          "fg_mean_rgb_delta": 119.03,
+          "fg_mae": 122.3,
+          "ssim": 0.7491,
+          "shadow_ratio_blender": 0.1897,
+          "shadow_ratio_godot": 0.9699
+        },
+        {
+          "slug": "kiana",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9714,
+          "fg_luma_blender": 202.23,
+          "fg_luma_godot": 193.46,
+          "fg_luma_delta": -8.78,
+          "fg_mean_rgb_delta": 9.68,
+          "fg_mae": 48.2,
+          "ssim": 0.8587,
+          "shadow_ratio_blender": 0.0231,
+          "shadow_ratio_godot": 0.2065
+        },
+        {
+          "slug": "kiana",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9743,
+          "fg_luma_blender": 195.41,
+          "fg_luma_godot": 173.16,
+          "fg_luma_delta": -22.25,
+          "fg_mean_rgb_delta": 23.75,
+          "fg_mae": 58.09,
+          "ssim": 0.7572,
+          "shadow_ratio_blender": 0.0602,
+          "shadow_ratio_godot": 0.3122
+        },
+        {
+          "slug": "kiana",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9704,
+          "fg_luma_blender": 191.57,
+          "fg_luma_godot": 60.46,
+          "fg_luma_delta": -131.11,
+          "fg_mean_rgb_delta": 131.57,
+          "fg_mae": 135.12,
+          "ssim": 0.7582,
+          "shadow_ratio_blender": 0.028,
+          "shadow_ratio_godot": 0.9532
+        },
+        {
+          "slug": "mei",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9751,
+          "fg_luma_blender": 157.24,
+          "fg_luma_godot": 146.04,
+          "fg_luma_delta": -11.2,
+          "fg_mean_rgb_delta": 12.38,
+          "fg_mae": 45.18,
+          "ssim": 0.8373,
+          "shadow_ratio_blender": 0.3339,
+          "shadow_ratio_godot": 0.3766
+        },
+        {
+          "slug": "mei",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.979,
+          "fg_luma_blender": 132.74,
+          "fg_luma_godot": 123.73,
+          "fg_luma_delta": -9.01,
+          "fg_mean_rgb_delta": 9.93,
+          "fg_mae": 44.66,
+          "ssim": 0.759,
+          "shadow_ratio_blender": 0.5251,
+          "shadow_ratio_godot": 0.4432
+        },
+        {
+          "slug": "mei",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9743,
+          "fg_luma_blender": 117.16,
+          "fg_luma_godot": 26.26,
+          "fg_luma_delta": -90.9,
+          "fg_mean_rgb_delta": 96.66,
+          "fg_mae": 98.4,
+          "ssim": 0.7031,
+          "shadow_ratio_blender": 0.559,
+          "shadow_ratio_godot": 0.978
+        },
+        {
+          "slug": "theresa",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9693,
+          "fg_luma_blender": 194.37,
+          "fg_luma_godot": 177.76,
+          "fg_luma_delta": -16.62,
+          "fg_mean_rgb_delta": 17.29,
+          "fg_mae": 55.0,
+          "ssim": 0.8433,
+          "shadow_ratio_blender": 0.0435,
+          "shadow_ratio_godot": 0.2727
+        },
+        {
+          "slug": "theresa",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9721,
+          "fg_luma_blender": 204.75,
+          "fg_luma_godot": 199.14,
+          "fg_luma_delta": -5.61,
+          "fg_mean_rgb_delta": 7.42,
+          "fg_mae": 47.85,
+          "ssim": 0.8145,
+          "shadow_ratio_blender": 0.0687,
+          "shadow_ratio_godot": 0.2046
+        },
+        {
+          "slug": "theresa",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9675,
+          "fg_luma_blender": 185.27,
+          "fg_luma_godot": 56.22,
+          "fg_luma_delta": -129.06,
+          "fg_mean_rgb_delta": 129.71,
+          "fg_mae": 133.39,
+          "ssim": 0.7471,
+          "shadow_ratio_blender": 0.0387,
+          "shadow_ratio_godot": 0.9639
+        },
+        {
+          "slug": "himeko",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.973,
+          "fg_luma_blender": 180.13,
+          "fg_luma_godot": 177.49,
+          "fg_luma_delta": -2.64,
+          "fg_mean_rgb_delta": 6.28,
+          "fg_mae": 37.35,
+          "ssim": 0.8795,
+          "shadow_ratio_blender": 0.2262,
+          "shadow_ratio_godot": 0.2789
+        },
+        {
+          "slug": "himeko",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.97,
+          "fg_luma_blender": 155.91,
+          "fg_luma_godot": 158.69,
+          "fg_luma_delta": 2.78,
+          "fg_mean_rgb_delta": 4.72,
+          "fg_mae": 37.68,
+          "ssim": 0.8067,
+          "shadow_ratio_blender": 0.4267,
+          "shadow_ratio_godot": 0.3113
+        },
+        {
+          "slug": "himeko",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            107.0,
+            118.0,
+            135.0
+          ],
+          "bg_rgb_delta": 20.0,
+          "silhouette_iou": 0.9722,
+          "fg_luma_blender": 164.52,
+          "fg_luma_godot": 50.31,
+          "fg_luma_delta": -114.21,
+          "fg_mean_rgb_delta": 117.2,
+          "fg_mae": 120.16,
+          "ssim": 0.7813,
+          "shadow_ratio_blender": 0.2438,
+          "shadow_ratio_godot": 0.9687
+        }
+      ]
+    },
+    "pass2": {
+      "summary": {
+        "mean_bg_rgb_delta": 0.33,
+        "mean_silhouette_iou": 0.9938,
+        "mean_abs_fg_luma_delta": 6.0707,
+        "mean_fg_mean_rgb_delta": 6.0713,
+        "mean_fg_mae": 9.5283,
+        "mean_ssim": 0.9571,
+        "shot_count": 30
+      },
+      "shots": [
+        {
+          "slug": "hayakawa",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9787,
+          "fg_luma_blender": 133.56,
+          "fg_luma_godot": 137.17,
+          "fg_luma_delta": 3.61,
+          "fg_mean_rgb_delta": 3.54,
+          "fg_mae": 7.07,
+          "ssim": 0.9766,
+          "shadow_ratio_blender": 0.3944,
+          "shadow_ratio_godot": 0.3773
+        },
+        {
+          "slug": "hayakawa",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9983,
+          "fg_luma_blender": 123.19,
+          "fg_luma_godot": 125.78,
+          "fg_luma_delta": 2.59,
+          "fg_mean_rgb_delta": 2.67,
+          "fg_mae": 4.87,
+          "ssim": 0.936,
+          "shadow_ratio_blender": 0.5543,
+          "shadow_ratio_godot": 0.5387
+        },
+        {
+          "slug": "hayakawa",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.976,
+          "fg_luma_blender": 86.29,
+          "fg_luma_godot": 88.28,
+          "fg_luma_delta": 1.98,
+          "fg_mean_rgb_delta": 1.94,
+          "fg_mae": 4.71,
+          "ssim": 0.9806,
+          "shadow_ratio_blender": 0.6801,
+          "shadow_ratio_godot": 0.6493
+        },
+        {
+          "slug": "kiana_hof",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9938,
+          "fg_luma_blender": 165.73,
+          "fg_luma_godot": 161.06,
+          "fg_luma_delta": -4.67,
+          "fg_mean_rgb_delta": 4.35,
+          "fg_mae": 11.62,
+          "ssim": 0.9471,
+          "shadow_ratio_blender": 0.2746,
+          "shadow_ratio_godot": 0.3145
+        },
+        {
+          "slug": "kiana_hof",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9956,
+          "fg_luma_blender": 187.66,
+          "fg_luma_godot": 183.64,
+          "fg_luma_delta": -4.02,
+          "fg_mean_rgb_delta": 3.62,
+          "fg_mae": 6.98,
+          "ssim": 0.9561,
+          "shadow_ratio_blender": 0.1368,
+          "shadow_ratio_godot": 0.1773
+        },
+        {
+          "slug": "kiana_hof",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9937,
+          "fg_luma_blender": 159.83,
+          "fg_luma_godot": 112.1,
+          "fg_luma_delta": -47.73,
+          "fg_mean_rgb_delta": 43.94,
+          "fg_mae": 50.19,
+          "ssim": 0.874,
+          "shadow_ratio_blender": 0.2301,
+          "shadow_ratio_godot": 0.5679
+        },
+        {
+          "slug": "furina",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9923,
+          "fg_luma_blender": 141.82,
+          "fg_luma_godot": 132.97,
+          "fg_luma_delta": -8.85,
+          "fg_mean_rgb_delta": 9.0,
+          "fg_mae": 16.28,
+          "ssim": 0.9442,
+          "shadow_ratio_blender": 0.3377,
+          "shadow_ratio_godot": 0.4047
+        },
+        {
+          "slug": "furina",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9949,
+          "fg_luma_blender": 155.61,
+          "fg_luma_godot": 101.78,
+          "fg_luma_delta": -53.83,
+          "fg_mean_rgb_delta": 54.26,
+          "fg_mae": 68.57,
+          "ssim": 0.763,
+          "shadow_ratio_blender": 0.3044,
+          "shadow_ratio_godot": 0.5998
+        },
+        {
+          "slug": "furina",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9931,
+          "fg_luma_blender": 141.31,
+          "fg_luma_godot": 136.57,
+          "fg_luma_delta": -4.74,
+          "fg_mean_rgb_delta": 5.18,
+          "fg_mae": 12.98,
+          "ssim": 0.939,
+          "shadow_ratio_blender": 0.2748,
+          "shadow_ratio_godot": 0.3196
+        },
+        {
+          "slug": "firefly",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9913,
+          "fg_luma_blender": 148.14,
+          "fg_luma_godot": 145.9,
+          "fg_luma_delta": -2.25,
+          "fg_mean_rgb_delta": 2.2,
+          "fg_mae": 7.06,
+          "ssim": 0.9596,
+          "shadow_ratio_blender": 0.3044,
+          "shadow_ratio_godot": 0.3143
+        },
+        {
+          "slug": "firefly",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9978,
+          "fg_luma_blender": 156.2,
+          "fg_luma_godot": 156.91,
+          "fg_luma_delta": 0.71,
+          "fg_mean_rgb_delta": 3.02,
+          "fg_mae": 6.68,
+          "ssim": 0.9397,
+          "shadow_ratio_blender": 0.291,
+          "shadow_ratio_godot": 0.2464
+        },
+        {
+          "slug": "firefly",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9896,
+          "fg_luma_blender": 130.09,
+          "fg_luma_godot": 130.97,
+          "fg_luma_delta": 0.88,
+          "fg_mean_rgb_delta": 1.01,
+          "fg_mae": 6.32,
+          "ssim": 0.9601,
+          "shadow_ratio_blender": 0.3211,
+          "shadow_ratio_godot": 0.3153
+        },
+        {
+          "slug": "ellen_campus",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9949,
+          "fg_luma_blender": 103.35,
+          "fg_luma_godot": 96.95,
+          "fg_luma_delta": -6.4,
+          "fg_mean_rgb_delta": 6.76,
+          "fg_mae": 8.13,
+          "ssim": 0.9711,
+          "shadow_ratio_blender": 0.6832,
+          "shadow_ratio_godot": 0.6974
+        },
+        {
+          "slug": "ellen_campus",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9981,
+          "fg_luma_blender": 166.0,
+          "fg_luma_godot": 145.46,
+          "fg_luma_delta": -20.54,
+          "fg_mean_rgb_delta": 21.63,
+          "fg_mae": 22.55,
+          "ssim": 0.8527,
+          "shadow_ratio_blender": 0.3147,
+          "shadow_ratio_godot": 0.3404
+        },
+        {
+          "slug": "ellen_campus",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9921,
+          "fg_luma_blender": 83.28,
+          "fg_luma_godot": 77.19,
+          "fg_luma_delta": -6.09,
+          "fg_mean_rgb_delta": 6.36,
+          "fg_mae": 7.37,
+          "ssim": 0.9666,
+          "shadow_ratio_blender": 0.7635,
+          "shadow_ratio_godot": 0.7688
+        },
+        {
+          "slug": "bronya",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9949,
+          "fg_luma_blender": 177.14,
+          "fg_luma_godot": 175.95,
+          "fg_luma_delta": -1.18,
+          "fg_mean_rgb_delta": 1.05,
+          "fg_mae": 3.96,
+          "ssim": 0.9835,
+          "shadow_ratio_blender": 0.1987,
+          "shadow_ratio_godot": 0.2235
+        },
+        {
+          "slug": "bronya",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9978,
+          "fg_luma_blender": 166.72,
+          "fg_luma_godot": 166.37,
+          "fg_luma_delta": -0.35,
+          "fg_mean_rgb_delta": 0.39,
+          "fg_mae": 2.33,
+          "ssim": 0.9753,
+          "shadow_ratio_blender": 0.2418,
+          "shadow_ratio_godot": 0.2524
+        },
+        {
+          "slug": "bronya",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9946,
+          "fg_luma_blender": 163.93,
+          "fg_luma_godot": 162.75,
+          "fg_luma_delta": -1.18,
+          "fg_mean_rgb_delta": 1.01,
+          "fg_mae": 3.29,
+          "ssim": 0.983,
+          "shadow_ratio_blender": 0.1897,
+          "shadow_ratio_godot": 0.2161
+        },
+        {
+          "slug": "kiana",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9915,
+          "fg_luma_blender": 202.23,
+          "fg_luma_godot": 201.0,
+          "fg_luma_delta": -1.24,
+          "fg_mean_rgb_delta": 1.23,
+          "fg_mae": 3.92,
+          "ssim": 0.9846,
+          "shadow_ratio_blender": 0.0231,
+          "shadow_ratio_godot": 0.0483
+        },
+        {
+          "slug": "kiana",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9974,
+          "fg_luma_blender": 195.41,
+          "fg_luma_godot": 194.63,
+          "fg_luma_delta": -0.78,
+          "fg_mean_rgb_delta": 0.93,
+          "fg_mae": 2.62,
+          "ssim": 0.9777,
+          "shadow_ratio_blender": 0.0602,
+          "shadow_ratio_godot": 0.0697
+        },
+        {
+          "slug": "kiana",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.993,
+          "fg_luma_blender": 191.57,
+          "fg_luma_godot": 190.63,
+          "fg_luma_delta": -0.93,
+          "fg_mean_rgb_delta": 0.86,
+          "fg_mae": 2.63,
+          "ssim": 0.9879,
+          "shadow_ratio_blender": 0.028,
+          "shadow_ratio_godot": 0.05
+        },
+        {
+          "slug": "mei",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9948,
+          "fg_luma_blender": 157.24,
+          "fg_luma_godot": 155.91,
+          "fg_luma_delta": -1.33,
+          "fg_mean_rgb_delta": 1.22,
+          "fg_mae": 3.46,
+          "ssim": 0.9849,
+          "shadow_ratio_blender": 0.3339,
+          "shadow_ratio_godot": 0.3572
+        },
+        {
+          "slug": "mei",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9982,
+          "fg_luma_blender": 132.74,
+          "fg_luma_godot": 132.07,
+          "fg_luma_delta": -0.66,
+          "fg_mean_rgb_delta": 0.67,
+          "fg_mae": 1.61,
+          "ssim": 0.9865,
+          "shadow_ratio_blender": 0.5251,
+          "shadow_ratio_godot": 0.5307
+        },
+        {
+          "slug": "mei",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9949,
+          "fg_luma_blender": 117.16,
+          "fg_luma_godot": 116.44,
+          "fg_luma_delta": -0.72,
+          "fg_mean_rgb_delta": 0.67,
+          "fg_mae": 1.65,
+          "ssim": 0.9915,
+          "shadow_ratio_blender": 0.559,
+          "shadow_ratio_godot": 0.5717
+        },
+        {
+          "slug": "theresa",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9957,
+          "fg_luma_blender": 194.37,
+          "fg_luma_godot": 193.7,
+          "fg_luma_delta": -0.67,
+          "fg_mean_rgb_delta": 0.58,
+          "fg_mae": 3.79,
+          "ssim": 0.9837,
+          "shadow_ratio_blender": 0.0435,
+          "shadow_ratio_godot": 0.0612
+        },
+        {
+          "slug": "theresa",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9984,
+          "fg_luma_blender": 204.75,
+          "fg_luma_godot": 205.43,
+          "fg_luma_delta": 0.68,
+          "fg_mean_rgb_delta": 0.7,
+          "fg_mae": 3.55,
+          "ssim": 0.974,
+          "shadow_ratio_blender": 0.0687,
+          "shadow_ratio_godot": 0.0699
+        },
+        {
+          "slug": "theresa",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9949,
+          "fg_luma_blender": 185.27,
+          "fg_luma_godot": 184.51,
+          "fg_luma_delta": -0.77,
+          "fg_mean_rgb_delta": 0.63,
+          "fg_mae": 2.41,
+          "ssim": 0.9898,
+          "shadow_ratio_blender": 0.0387,
+          "shadow_ratio_godot": 0.0525
+        },
+        {
+          "slug": "himeko",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9945,
+          "fg_luma_blender": 180.13,
+          "fg_luma_godot": 178.88,
+          "fg_luma_delta": -1.25,
+          "fg_mean_rgb_delta": 1.22,
+          "fg_mae": 3.96,
+          "ssim": 0.9828,
+          "shadow_ratio_blender": 0.2262,
+          "shadow_ratio_godot": 0.2454
+        },
+        {
+          "slug": "himeko",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9981,
+          "fg_luma_blender": 155.91,
+          "fg_luma_godot": 155.4,
+          "fg_luma_delta": -0.51,
+          "fg_mean_rgb_delta": 0.5,
+          "fg_mae": 2.63,
+          "ssim": 0.975,
+          "shadow_ratio_blender": 0.4267,
+          "shadow_ratio_godot": 0.4321
+        },
+        {
+          "slug": "himeko",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.995,
+          "fg_luma_blender": 164.52,
+          "fg_luma_godot": 163.54,
+          "fg_luma_delta": -0.98,
+          "fg_mean_rgb_delta": 1.0,
+          "fg_mae": 2.66,
+          "ssim": 0.9856,
+          "shadow_ratio_blender": 0.2438,
+          "shadow_ratio_godot": 0.255
+        }
+      ]
+    },
+    "pass3": {
+      "summary": {
+        "mean_bg_rgb_delta": 0.33,
+        "mean_silhouette_iou": 0.9938,
+        "mean_abs_fg_luma_delta": 1.635,
+        "mean_fg_mean_rgb_delta": 1.555,
+        "mean_fg_mae": 3.8487,
+        "mean_ssim": 0.9755,
+        "shot_count": 30
+      },
+      "shots": [
+        {
+          "slug": "hayakawa",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9789,
+          "fg_luma_blender": 133.56,
+          "fg_luma_godot": 136.23,
+          "fg_luma_delta": 2.67,
+          "fg_mean_rgb_delta": 2.64,
+          "fg_mae": 6.72,
+          "ssim": 0.9784,
+          "shadow_ratio_blender": 0.3944,
+          "shadow_ratio_godot": 0.3828
+        },
+        {
+          "slug": "hayakawa",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9983,
+          "fg_luma_blender": 123.19,
+          "fg_luma_godot": 123.67,
+          "fg_luma_delta": 0.48,
+          "fg_mean_rgb_delta": 0.63,
+          "fg_mae": 3.44,
+          "ssim": 0.9439,
+          "shadow_ratio_blender": 0.5543,
+          "shadow_ratio_godot": 0.5543
+        },
+        {
+          "slug": "hayakawa",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9765,
+          "fg_luma_blender": 86.29,
+          "fg_luma_godot": 87.04,
+          "fg_luma_delta": 0.74,
+          "fg_mean_rgb_delta": 0.77,
+          "fg_mae": 5.63,
+          "ssim": 0.978,
+          "shadow_ratio_blender": 0.6801,
+          "shadow_ratio_godot": 0.6526
+        },
+        {
+          "slug": "kiana_hof",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9937,
+          "fg_luma_blender": 166.66,
+          "fg_luma_godot": 163.83,
+          "fg_luma_delta": -2.83,
+          "fg_mean_rgb_delta": 2.69,
+          "fg_mae": 6.92,
+          "ssim": 0.9719,
+          "shadow_ratio_blender": 0.2719,
+          "shadow_ratio_godot": 0.3022
+        },
+        {
+          "slug": "kiana_hof",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9958,
+          "fg_luma_blender": 190.16,
+          "fg_luma_godot": 188.23,
+          "fg_luma_delta": -1.93,
+          "fg_mean_rgb_delta": 1.81,
+          "fg_mae": 3.54,
+          "ssim": 0.974,
+          "shadow_ratio_blender": 0.1376,
+          "shadow_ratio_godot": 0.1512
+        },
+        {
+          "slug": "kiana_hof",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9934,
+          "fg_luma_blender": 161.06,
+          "fg_luma_godot": 159.24,
+          "fg_luma_delta": -1.83,
+          "fg_mean_rgb_delta": 1.68,
+          "fg_mae": 4.56,
+          "ssim": 0.9799,
+          "shadow_ratio_blender": 0.2254,
+          "shadow_ratio_godot": 0.2501
+        },
+        {
+          "slug": "furina",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.992,
+          "fg_luma_blender": 141.82,
+          "fg_luma_godot": 134.0,
+          "fg_luma_delta": -7.82,
+          "fg_mean_rgb_delta": 7.28,
+          "fg_mae": 12.11,
+          "ssim": 0.9422,
+          "shadow_ratio_blender": 0.3377,
+          "shadow_ratio_godot": 0.423
+        },
+        {
+          "slug": "furina",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9947,
+          "fg_luma_blender": 155.61,
+          "fg_luma_godot": 153.75,
+          "fg_luma_delta": -1.86,
+          "fg_mean_rgb_delta": 1.78,
+          "fg_mae": 3.0,
+          "ssim": 0.9664,
+          "shadow_ratio_blender": 0.3044,
+          "shadow_ratio_godot": 0.3152
+        },
+        {
+          "slug": "furina",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9932,
+          "fg_luma_blender": 141.31,
+          "fg_luma_godot": 141.12,
+          "fg_luma_delta": -0.19,
+          "fg_mean_rgb_delta": 0.38,
+          "fg_mae": 5.17,
+          "ssim": 0.9646,
+          "shadow_ratio_blender": 0.2748,
+          "shadow_ratio_godot": 0.2821
+        },
+        {
+          "slug": "firefly",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9914,
+          "fg_luma_blender": 148.14,
+          "fg_luma_godot": 146.09,
+          "fg_luma_delta": -2.05,
+          "fg_mean_rgb_delta": 1.95,
+          "fg_mae": 5.11,
+          "ssim": 0.9697,
+          "shadow_ratio_blender": 0.3044,
+          "shadow_ratio_godot": 0.3258
+        },
+        {
+          "slug": "firefly",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9981,
+          "fg_luma_blender": 156.2,
+          "fg_luma_godot": 154.16,
+          "fg_luma_delta": -2.04,
+          "fg_mean_rgb_delta": 1.96,
+          "fg_mae": 3.23,
+          "ssim": 0.9631,
+          "shadow_ratio_blender": 0.291,
+          "shadow_ratio_godot": 0.3051
+        },
+        {
+          "slug": "firefly",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9899,
+          "fg_luma_blender": 130.09,
+          "fg_luma_godot": 128.68,
+          "fg_luma_delta": -1.41,
+          "fg_mean_rgb_delta": 1.36,
+          "fg_mae": 3.88,
+          "ssim": 0.9743,
+          "shadow_ratio_blender": 0.3211,
+          "shadow_ratio_godot": 0.3391
+        },
+        {
+          "slug": "ellen_campus",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.995,
+          "fg_luma_blender": 103.35,
+          "fg_luma_godot": 102.13,
+          "fg_luma_delta": -1.22,
+          "fg_mean_rgb_delta": 1.18,
+          "fg_mae": 2.51,
+          "ssim": 0.9857,
+          "shadow_ratio_blender": 0.6832,
+          "shadow_ratio_godot": 0.6882
+        },
+        {
+          "slug": "ellen_campus",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.998,
+          "fg_luma_blender": 166.0,
+          "fg_luma_godot": 164.87,
+          "fg_luma_delta": -1.13,
+          "fg_mean_rgb_delta": 1.08,
+          "fg_mae": 1.91,
+          "ssim": 0.9768,
+          "shadow_ratio_blender": 0.3147,
+          "shadow_ratio_godot": 0.3191
+        },
+        {
+          "slug": "ellen_campus",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9921,
+          "fg_luma_blender": 83.28,
+          "fg_luma_godot": 82.38,
+          "fg_luma_delta": -0.9,
+          "fg_mean_rgb_delta": 0.87,
+          "fg_mae": 1.94,
+          "ssim": 0.9873,
+          "shadow_ratio_blender": 0.7635,
+          "shadow_ratio_godot": 0.7677
+        },
+        {
+          "slug": "bronya",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9949,
+          "fg_luma_blender": 177.14,
+          "fg_luma_godot": 175.26,
+          "fg_luma_delta": -1.88,
+          "fg_mean_rgb_delta": 1.69,
+          "fg_mae": 4.09,
+          "ssim": 0.9816,
+          "shadow_ratio_blender": 0.1987,
+          "shadow_ratio_godot": 0.2241
+        },
+        {
+          "slug": "bronya",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9977,
+          "fg_luma_blender": 166.72,
+          "fg_luma_godot": 165.36,
+          "fg_luma_delta": -1.37,
+          "fg_mean_rgb_delta": 1.3,
+          "fg_mae": 2.46,
+          "ssim": 0.9683,
+          "shadow_ratio_blender": 0.2418,
+          "shadow_ratio_godot": 0.2536
+        },
+        {
+          "slug": "bronya",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9946,
+          "fg_luma_blender": 163.93,
+          "fg_luma_godot": 162.72,
+          "fg_luma_delta": -1.2,
+          "fg_mean_rgb_delta": 1.03,
+          "fg_mae": 3.29,
+          "ssim": 0.983,
+          "shadow_ratio_blender": 0.1897,
+          "shadow_ratio_godot": 0.2161
+        },
+        {
+          "slug": "kiana",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9915,
+          "fg_luma_blender": 202.23,
+          "fg_luma_godot": 200.23,
+          "fg_luma_delta": -2.01,
+          "fg_mean_rgb_delta": 1.93,
+          "fg_mae": 4.03,
+          "ssim": 0.9829,
+          "shadow_ratio_blender": 0.0231,
+          "shadow_ratio_godot": 0.0486
+        },
+        {
+          "slug": "kiana",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9974,
+          "fg_luma_blender": 195.41,
+          "fg_luma_godot": 193.93,
+          "fg_luma_delta": -1.48,
+          "fg_mean_rgb_delta": 1.55,
+          "fg_mae": 2.8,
+          "ssim": 0.9734,
+          "shadow_ratio_blender": 0.0602,
+          "shadow_ratio_godot": 0.0697
+        },
+        {
+          "slug": "kiana",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.993,
+          "fg_luma_blender": 191.57,
+          "fg_luma_godot": 190.59,
+          "fg_luma_delta": -0.98,
+          "fg_mean_rgb_delta": 0.9,
+          "fg_mae": 2.64,
+          "ssim": 0.9878,
+          "shadow_ratio_blender": 0.028,
+          "shadow_ratio_godot": 0.05
+        },
+        {
+          "slug": "mei",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9948,
+          "fg_luma_blender": 157.24,
+          "fg_luma_godot": 155.45,
+          "fg_luma_delta": -1.79,
+          "fg_mean_rgb_delta": 1.65,
+          "fg_mae": 3.63,
+          "ssim": 0.9829,
+          "shadow_ratio_blender": 0.3339,
+          "shadow_ratio_godot": 0.3579
+        },
+        {
+          "slug": "mei",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9982,
+          "fg_luma_blender": 132.74,
+          "fg_luma_godot": 131.53,
+          "fg_luma_delta": -1.21,
+          "fg_mean_rgb_delta": 1.19,
+          "fg_mae": 1.9,
+          "ssim": 0.9798,
+          "shadow_ratio_blender": 0.5251,
+          "shadow_ratio_godot": 0.536
+        },
+        {
+          "slug": "mei",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9949,
+          "fg_luma_blender": 117.16,
+          "fg_luma_godot": 116.43,
+          "fg_luma_delta": -0.73,
+          "fg_mean_rgb_delta": 0.68,
+          "fg_mae": 1.65,
+          "ssim": 0.9915,
+          "shadow_ratio_blender": 0.559,
+          "shadow_ratio_godot": 0.5717
+        },
+        {
+          "slug": "theresa",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9957,
+          "fg_luma_blender": 194.37,
+          "fg_luma_godot": 193.04,
+          "fg_luma_delta": -1.33,
+          "fg_mean_rgb_delta": 1.19,
+          "fg_mae": 3.87,
+          "ssim": 0.9828,
+          "shadow_ratio_blender": 0.0435,
+          "shadow_ratio_godot": 0.0614
+        },
+        {
+          "slug": "theresa",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9984,
+          "fg_luma_blender": 204.75,
+          "fg_luma_godot": 204.32,
+          "fg_luma_delta": -0.44,
+          "fg_mean_rgb_delta": 0.3,
+          "fg_mae": 3.48,
+          "ssim": 0.9706,
+          "shadow_ratio_blender": 0.0687,
+          "shadow_ratio_godot": 0.0703
+        },
+        {
+          "slug": "theresa",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9949,
+          "fg_luma_blender": 185.27,
+          "fg_luma_godot": 184.46,
+          "fg_luma_delta": -0.81,
+          "fg_mean_rgb_delta": 0.67,
+          "fg_mae": 2.42,
+          "ssim": 0.9897,
+          "shadow_ratio_blender": 0.0387,
+          "shadow_ratio_godot": 0.0525
+        },
+        {
+          "slug": "himeko",
+          "view": "front",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9945,
+          "fg_luma_blender": 180.13,
+          "fg_luma_godot": 177.99,
+          "fg_luma_delta": -2.14,
+          "fg_mean_rgb_delta": 2.02,
+          "fg_mae": 4.14,
+          "ssim": 0.9806,
+          "shadow_ratio_blender": 0.2262,
+          "shadow_ratio_godot": 0.2455
+        },
+        {
+          "slug": "himeko",
+          "view": "face",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.9981,
+          "fg_luma_blender": 155.91,
+          "fg_luma_godot": 154.34,
+          "fg_luma_delta": -1.57,
+          "fg_mean_rgb_delta": 1.47,
+          "fg_mae": 2.73,
+          "ssim": 0.9697,
+          "shadow_ratio_blender": 0.4267,
+          "shadow_ratio_godot": 0.4322
+        },
+        {
+          "slug": "himeko",
+          "view": "back",
+          "bg_rgb_blender": [
+            91.0,
+            99.0,
+            110.0
+          ],
+          "bg_rgb_godot": [
+            91.0,
+            98.0,
+            110.0
+          ],
+          "bg_rgb_delta": 0.33,
+          "silhouette_iou": 0.995,
+          "fg_luma_blender": 164.52,
+          "fg_luma_godot": 163.52,
+          "fg_luma_delta": -1.01,
+          "fg_mean_rgb_delta": 1.02,
+          "fg_mae": 2.66,
+          "ssim": 0.9856,
+          "shadow_ratio_blender": 0.2438,
+          "shadow_ratio_godot": 0.2551
+        }
+      ]
+    }
+  }
+}

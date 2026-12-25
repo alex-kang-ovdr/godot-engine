@@ -772,13 +772,12 @@ kbd {
 }
 .gizmo-backlight .bl-slash { display: none; }
 .gizmo-backlight.is-off .bl-slash { display: block; }
-#gizmo-backlight-slider {
-  width: 64px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--warn);
-  cursor: pointer;
-}
+.gizmo-power { cursor: ew-resize; touch-action: none; }
+.gizmo-wind { color: #56efda; }
+.gizmo-wind-power { color: #56efda; }
+.gizmo-wind-power:hover,
+.gizmo-wind-power.dragging { border-color: rgba(86, 239, 218, 0.62); background: rgba(86, 239, 218, 0.12); color: #56efda; }
+.gizmo-wind-power .gizmo-bl-icon { width: 20px; height: 20px; border: 1px solid currentColor; font-size: 14px; line-height: 1; }
 .gizmo-backlight .gizmo-val {
   min-width: 29px;
 }
@@ -1973,7 +1972,6 @@ tbody tr.selected { background: var(--accent-dim); }
   .gizmo-label { display: none; }
   .gizmo-dial { padding: 2px 5px 2px 3px; gap: 3px; }
   .gizmo-val { min-width: 24px; font-size: 10px; }
-  #gizmo-backlight-slider { width: 48px; }
 }
 @media (max-width: 680px) {
   .guide-cards-grid { grid-template-columns: 1fr; }
@@ -2127,6 +2125,7 @@ tbody tr.selected { background: var(--accent-dim); }
   display: none;
 }
 .godot-web-frame-wrap {
+  touch-action: none;
   position: absolute;
   inset: 0;
   z-index: 1;
@@ -2396,4 +2395,113 @@ body.is-godot-web .engines-split {
   .header-meta { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .header-meta::-webkit-scrollbar { display: none; }
   .godot-web-limits-popover { left: 8px; right: 8px; width: auto; top: 56px; }
+}
+
+.camera-mode-toggle {
+  display: inline-flex;
+  flex: none;
+  padding: 2px;
+  border: 1px solid #465467;
+  border-radius: 20px;
+  background: #111924;
+  color: #afbdce;
+  font: 600 11px/20px system-ui, sans-serif;
+  cursor: pointer;
+}
+.camera-mode-toggle span { padding: 0 8px; border-radius: 16px; }
+.camera-mode-toggle[aria-pressed="false"] span:first-child,
+.camera-mode-toggle[aria-pressed="true"] span:last-child { background: #68d9ca; color: #09241f; }
+body.camera-fly .godot-web-frame { pointer-events: none; }
+body.camera-fly .godot-web-frame-wrap { cursor: crosshair; touch-action: none; }
+.vp-top-gizmos { overflow-x: auto; scrollbar-width: none; }
+.vp-top-gizmos > * { flex-shrink: 0; }
+@media (max-width: 700px) {
+  .vp-top-gizmos .gizmo-val { display: none; }
+  .camera-mode-toggle span { padding-inline: 5px; }
+}
+/* Compact viewer and controls */
+.mobile-picker, .panel-head .sub, .preset-note, .ez-head-note, #ez-web-note-pill,
+#ez-godot-only-pill, #alpha-curve-hint, .icon-paste-hint, #combo-badge { display:none !important; }
+#engine-common-card > .panel-head, .header-meta > .pill, .guide-chip { display:none; }
+.ui-tooltip { max-width:min(320px, calc(100vw - 20px)); white-space:pre-line; }
+.lower-tabs-bar button { justify-content:center; }
+@media (max-width: 820px), (max-height: 520px) and (max-width: 1050px) {
+  html, body { height:100%; overflow:hidden; }
+  body { display:flex; flex-direction:column; height:100dvh; }
+  .site-header { flex:none; position:static; }
+  .shell { padding-inline:6px; min-width:0; }
+  .header-row { height:40px; min-height:0; gap:4px; flex-wrap:nowrap; padding-block:0; }
+  .header-left, .header-meta { min-width:0; gap:6px; }
+  .header-meta { flex:none; overflow:visible; }
+  .nav-back { font-size:0; padding:0; width:28px; height:30px; display:grid; place-items:center; }
+  .nav-back::before { content:"←"; font-size:16px; }
+  .brand { font-size:13px; white-space:nowrap; }
+  .brand-mark { display:none; }
+  .web-render-toggle-btn { padding:5px 8px; min-height:30px; }
+  .app-main { min-height:0; overflow:hidden; padding-top:4px; }
+  .mobile-picker { display:grid !important; grid-template-columns:1fr 1.4fr 1fr 34px; gap:4px; flex:none; margin:0 0 4px; }
+  .mobile-picker > * { width:100%; min-width:0; height:34px; padding:0 5px; border-radius:7px; border:1px solid var(--border); background:var(--panel-2); color:var(--text); font:600 12px system-ui; }
+  .mobile-picker #mobile-presets { font-size:20px; color:#68d9ca; }
+  .workspace-layout, .workspace-layout.sidebar-collapsed { display:block; position:relative; flex:none; margin:0 0 3px; min-width:0; }
+  .workspace-layout .selector-sidebar, .vp-sidebar-open-btn, .selector-sidebar .sidebar-group, .selector-sidebar .sidebar-head {display:none !important;}
+  .workspace-layout.show-presets .selector-sidebar { display:flex !important; position:absolute; left:0; right:0; top:0; background:var(--panel); padding:8px; z-index:40; align-items:stretch; }
+  .workspace-layout.show-presets .sidebar-body { display:flex; flex-direction:column; gap:5px; }
+  .selector-sidebar .thumb-strip { display:flex; flex-flow:row; overflow:auto; }
+  .selector-sidebar .thumb-btn { width:72px; flex:none; }
+  .sidebar-nav-row button { min-width:32px; min-height:30px; }
+  .workspace-layout .stage-panel { padding:0; overflow:hidden; border-radius:9px; }
+  .vp-resize-handle { height:15px; }
+  .vp-resize-readout { display:none; }
+  .vp-top-gizmos { max-width:calc(100% - 8px); top:4px; padding:3px; gap:2px; }
+  .vp-top-gizmos .gizmo-label,.vp-top-gizmos .gizmo-val,.vp-top-gizmos .gizmo-sep { display:none; }
+  .vp-top-gizmos .gizmo-dial, .vp-top-gizmos .gizmo-icon-btn { width:32px; height:32px; min-width:0; padding:3px; justify-content:center; }
+  .camera-mode-toggle span { padding:2px 5px; }
+  body.is-godot-web:not(.is-web-ab) #vp-bottom-dock {left:auto; right:5px; transform:none; bottom:5px; padding:3px; }
+  body.is-godot-web:not(.is-web-ab) .godot-web-dock {left:5px; right:auto; bottom:5px; transform:none; padding:3px; gap:3px; max-width:calc(100% - 126px);}
+  .godot-web-dock .gw-dock-btn, #vp-bottom-dock button {font-size:11px; padding:4px 7px; min-height:28px;}
+  .gw-status-pill:not(.is-warn) {display:none;}
+  .gw-status-pill.is-warn {position:fixed; top:42px; left:8px; max-width:calc(100vw - 16px); overflow:hidden; text-overflow:ellipsis; pointer-events:none;}
+  .godot-web-limits-popover { max-height:calc(100% - 88px); overflow:auto; top:42px; }
+  .lower-tabs-bar { padding:3px; gap:2px; margin:0 0 4px; border-radius:8px; }
+  .lower-tabs-bar button { flex:1 0 auto; font-size:12px; padding:5px; min-height:33px; border-radius:6px; }
+  .lower-tabs-bar .tab-badge { display:none; }
+  .lower-scroll-area { overflow:auto; min-height:0; padding-right:0; overscroll-behavior:contain; padding-bottom:env(safe-area-inset-bottom); }
+  .lower-tab-pane > .panel { padding:8px; margin-bottom:6px; border-radius:9px; }
+  .panel-head, .compact-head { margin-bottom:6px; }
+  .panel h2 {font-size:14px;}
+  .control-deck,.deck-group,.toggle-group,.shared-inline-row,.live-bar,.guide-pillar-bar,.guide-preset-bar {gap:5px;}
+  .control-deck {margin-bottom:5px; padding:0; flex-wrap:wrap;}
+  .deck-group {min-width:0;}
+  .deck-label {font-size:10px;}
+  .segmented button,.toggle-group button,.live-bar button,.guide-pillar-bar button,.guide-preset-bar button {padding:5px 7px; font-size:11px; min-height:30px;}
+  .live-slider-row { min-height:33px; }
+  .live-sliders { gap:4px 8px; }
+  .ab-mode-bar { gap:3px; padding:3px; margin-bottom:3px; }
+  .ab-mode-pill { display:none; }
+  .ab-mode-actions {gap:3px;}
+  .ab-mode-actions .mini-btn {padding:4px 6px;}
+}
+@media (max-height:520px) and (min-width:560px) and (max-width:1050px) {
+  .app-main {display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr); gap:0 6px;}
+  .mobile-picker {grid-area:1/1/2/2;}
+  .workspace-layout {grid-area:2/1/4/2; --vp-height:calc(100dvh - 89px) !important;}
+  .vp-resize-handle {display:none;}
+  .lower-tabs-bar {grid-area:1/2/2/3;}
+  .ab-mode-bar {grid-area:2/2/3/3;}
+  .lower-scroll-area {grid-area:3/2/4/3;}
+}
+@media (max-width: 700px), (max-height:520px) and (max-width:1050px) {
+  .live-sliders, .live-sliders.compact-2col {grid-template-columns:minmax(0,1fr);}
+  .guide-head, .guide-preset-row, .guide-pillar-bar {min-width:0; max-width:100%;}
+  .guide-preset-row, .guide-pillar-bar {display:flex; flex-wrap:nowrap; overflow-x:auto; gap:4px; scrollbar-width:thin;}
+  #guide-preset-tabs button, .guide-pillar-bar button, .guide-preset-row button {flex:0 0 auto; padding:5px 8px;}
+}
+@media (max-width:355px) {
+  .vp-top-gizmos {gap:1px;}
+  .vp-top-gizmos .gizmo-dial, .vp-top-gizmos .gizmo-icon-btn {width:28px; height:30px; min-width:0;}
+}
+@media (max-width:700px), (max-height:520px) and (max-width:1050px) {
+  .guide-cards-grid {grid-template-columns:minmax(0,1fr);}
+  .guide-card, .guide-field-row select {min-width:0;max-width:100%;}
+  .guide-inline-row, .guide-field-row {flex-wrap:wrap;}
 }

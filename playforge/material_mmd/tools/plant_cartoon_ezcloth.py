@@ -1,20 +1,4 @@
-"""Unified EzCloth authoring script for all 5 cartoon characters in Blender 4.3.
-
-Characters:
-  - hayakawa  (CiciToon, rigged 257j)     -> Hair 55 + Skirt 80 = 135 bones, 14 colliders
-  - firefly   (HSR Official, PMX rig)     -> Hair 55 + Skirt 80 = 135 bones, 14 colliders
-  - kiana_hof (HI3 Official, PMX rig)     -> Hair 55 + Skirt 80 = 135 bones, 14 colliders
-  - kiana     (HI3 Swimsuit, rigged 217j) -> Hair 55 only       =  55 bones, 14 colliders
-  - furina    (Genshin Official, PMX rig) -> Hair 55 + Skirt 80 = 135 bones, 14 colliders
-
-Inputs (read-only, never modified):
-  D:/Github/output/godot-material-mmd/assets/{slug}/{slug}.glb
-  (+ source PMX binaries for firefly, kiana_hof, furina)
-
-Outputs (kept strictly outside Git repo & public GCS):
-  D:/Github/output/godot-material-mmd/assets/{slug}/{slug}_ezcloth.glb
-  D:/Github/output/godot-material-mmd/assets/{slug}/{slug}_ezcloth.json
-"""
+"""Generate local EzCloth GLBs and metadata from read-only source models in Blender 4.3."""
 
 from __future__ import annotations
 
@@ -30,10 +14,14 @@ import bpy
 from mathutils import Matrix, Vector
 from mathutils.kdtree import KDTree
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from extra_ezcloth_specs import EXTRA_SPECS, authored_hair_weight, filter_skirt_entries
+from ezcloth_wind_profiles import apply_wind_profile
+from ezcloth_collider_fit import fit_contact_surfaces, fit_root_rails
+from ezcloth_paths import fit_paths, wing_paths, ribbons, garment_grid
+
 ASSETS_ROOT = Path(os.environ.get("MMD_ASSETS_ROOT", r"D:\Github\output\godot-material-mmd"))
 
-ROW_PIN_HAIR = [0.0, 0.16, 0.38, 0.64, 0.86, 1.0]
-ROW_PIN_SKIRT = [0.0, 0.14, 0.36, 0.62, 0.84, 1.0]
 
 CANONICAL_BODY_BONES = [
     "Hips", "Spine", "Chest", "Neck", "Head",
@@ -80,11 +68,19 @@ MMD_TO_CANONICAL = {
     "右ひじ": "R_LowerArm",
     "右手首": "R_Hand",
     "左足": "L_UpperLeg",
+    # MMD D bones are the deform chain used by several imported character rigs.
+    # Treat them as the same anatomical chain when transferring PMX weights.
+    "左足D": "L_UpperLeg",
     "左ひざ": "L_LowerLeg",
+    "左ひざD": "L_LowerLeg",
     "左足首": "L_Foot",
+    "左足首D": "L_Foot",
     "右足": "R_UpperLeg",
+    "右足D": "R_UpperLeg",
     "右ひざ": "R_LowerLeg",
+    "右ひざD": "R_LowerLeg",
     "右足首": "R_Foot",
+    "右足首D": "R_Foot",
 }
 
 KIANA_BODY_BONE_MAP = {
@@ -123,6 +119,15 @@ CHAR_SPECS = {
         "exclude_body_vg_sub": ["PB_Backpack", "Hair", "Skirt"],
         "hair_style": "hayakawa",
         "skirt_z_cap_offset": 0.08,
+        "skirt_grid_cols": 20,
+        "skirt_grid_rows": 7,
+        "skirt_back_clearance_m": 0.037,
+        # The jump reference exposes the thigh beyond the checked skirt. Fit
+        # against a broader body-surface percentile and let it use the measured
+        # upper-leg envelope instead of the generic toon cap. The rest-clearance
+        # pass below still prevents a start-frame push-out.
+        "thigh_collider_radius_max": 0.097,
+        "thigh_collider_percentile": 0.72,
         "hair_dangling_mode": "pb_hair",
         "skirt_dangling_mode": "vg_skirt",
     },
@@ -145,7 +150,7 @@ CHAR_SPECS = {
         "has_skirt": True,
         "hair_mats": ["Mat_20_Mat_20"],
         "skirt_mats": ["Mat_09_Mat_09", "Mat_10_1", "Mat_21_Mat_21", "Mat_16_Mat_16"],
-        "skirt_mats_below_waist": ["Mat_15_Mat_15"],
+        "wing_mats": ["Mat_15_Mat_15"],
         "face_mats": ["Mat_25_Mat_25"],
         "body_mats": [
             "Mat_00_Mat_00", "Mat_03_Mat_03", "Mat_04_Mat_04", "Mat_05_Mat_05",
@@ -164,6 +169,8 @@ CHAR_SPECS = {
         "skirt_dangling_mode": "pmx_physics",
     },
     "kiana_hof": {
+        "pmx_skirt_bone_prefixes": ("yq_", "zq_"),
+        "tail_prefixes": ("qhds_",),
         "mode": "pmx_rig",
         "pmx_path": r"D:\Github\output\mihoyo-official-toon\extracted\kiana_hof\琪亚娜—终焉律者\琪亚娜1.0.pmx",
         "body_bone_map": DEFAULT_BODY_BONE_MAP,
@@ -193,6 +200,8 @@ CHAR_SPECS = {
         "skirt_dangling_mode": "pmx_physics",
     },
     "furina": {
+        "pmx_skirt_bone_prefixes": ("HB1_",),
+        "tail_prefixes": ("HB2_", "HB3_", "HB4_"),
         "mode": "pmx_rig",
         "pmx_path": r"D:\Github\output\mihoyo-official-toon\extracted\furina\【芙宁娜】.pmx",
         "body_bone_map": DEFAULT_BODY_BONE_MAP,
@@ -202,7 +211,7 @@ CHAR_SPECS = {
             "Mat_23_Mat_23", "Mat_24_1", "Mat_25_2", "Mat_26_3",
             "Mat_27_Mat_27", "Mat_28_Mat_28", "Mat_29_1", "Mat_30_2",
         ],
-        "skirt_mats_below_waist": ["Mat_15_1", "Mat_19_Mat_19", "Mat_21_Mat_21"],
+        "skirt_mats_below_waist": ["Mat_15_1"],
         "face_mats": ["Mat_00_Mat_00"],
         "body_mats": [
             "Mat_00_Mat_00", "Mat_12_Mat_12", "Mat_14_2", "Mat_17_Mat_17", "Mat_20_Mat_20",
@@ -300,6 +309,7 @@ def make_simmesh_object(name, verts_local, faces, alphas, parent_arm, anchor_bon
         try:
             vs = [bm_verts[i] for i in f]
             face = bm.faces.new(vs)
+            face.smooth = True
             if face.calc_area() < 1e-8:
                 degen += 1
         except ValueError:
@@ -325,6 +335,7 @@ def make_simmesh_object(name, verts_local, faces, alphas, parent_arm, anchor_bon
         vcol = nt.nodes.new("ShaderNodeVertexColor")
         vcol.layer_name = "Color"
         nt.links.new(vcol.outputs["Color"], bsdf.inputs["Base Color"])
+        nt.links.new(vcol.outputs["Alpha"], bsdf.inputs["Alpha"])
         bsdf.inputs["Roughness"].default_value = 0.65
     mesh.materials.append(mat)
 
@@ -569,10 +580,20 @@ def align_and_rig_from_pmx(slug: str, spec: dict, mesh_objs: list) -> tuple[obje
 
     # Build canonical 19-bone positions in Blender world space
     canon_pos: dict[str, Vector] = {}
+    canon_pos_priority: dict[str, int] = {}
     for binfo in pmx["bones"]:
         cn = MMD_TO_CANONICAL.get(binfo["name"])
         if cn:
+            # Prefer MMD's deform variant when both the ordinary and D bone
+            # exist; render weights are commonly authored against the D chain.
+            priority = 1 if binfo["name"].endswith("D") and cn in (
+                "L_UpperLeg", "L_LowerLeg", "L_Foot",
+                "R_UpperLeg", "R_LowerLeg", "R_Foot",
+            ) else 0
+            if cn in canon_pos and priority < canon_pos_priority[cn]:
+                continue
             canon_pos[cn] = best_fn(binfo["pos"]) * best_sc + best_off
+            canon_pos_priority[cn] = priority
 
     missing = [cn for cn in CANONICAL_BODY_BONES if cn not in canon_pos]
     if missing:
@@ -626,6 +647,10 @@ def align_and_rig_from_pmx(slug: str, spec: dict, mesh_objs: list) -> tuple[obje
     bpy.context.view_layer.update()
 
     # Transfer weights to every GLB mesh vertex via KDTree + record physics-sub flags per (obj, vi)
+    # Keep the source garment guides and their actual painted influences.
+    guides = {b["name"]: best_fn(b["pos"]) * best_sc + best_off for b in pmx["bones"]}
+    source_weights = {}
+    tail_weights = {}
     pmx_vw = pmx["verts_weights"]
     b2c = pmx["bone_to_canon"]
     b_sub = pmx["bone_is_non_core_sub"]
@@ -651,12 +676,20 @@ def align_and_rig_from_pmx(slug: str, spec: dict, mesh_objs: list) -> tuple[obje
             for bi, w in pmx_vw[pi]:
                 if bi < 0 or bi >= len(b2c) or w <= 1e-5:
                     continue
+                name = pmx["bones"][bi]["name"]
+                if slug in ("ellen_campus", "furina", "firefly", "kiana_hof"):
+                    source_weights.setdefault((obj.name, v.index), []).append((name, w))
+                if name.startswith(spec.get("tail_prefixes", ())):
+                    tail_weights.setdefault((obj.name, v.index), []).append((name, w))
                 cn = b2c[bi]
                 acc[cn] = acc.get(cn, 0.0) + w
+                prefixes = spec.get("pmx_skirt_bone_prefixes", ())
+                if prefixes and pmx["bones"][bi]["name"].startswith(prefixes):
+                    hips_sub_w += w
                 if b_sub[bi]:
                     if cn == "Head":
                         head_sub_w += w
-                    elif cn in ("Hips", "Spine", "Chest", "L_UpperLeg", "R_UpperLeg"):
+                    elif not prefixes and cn in ("Hips", "Spine", "Chest", "L_UpperLeg", "R_UpperLeg"):
                         hips_sub_w += w
             s = sum(acc.values())
             if s < 1e-5:
@@ -679,7 +712,7 @@ def align_and_rig_from_pmx(slug: str, spec: dict, mesh_objs: list) -> tuple[obje
     print(f"  [{slug}] Weight transfer complete: verts={total_verts} fallback={unskinned_fallback} ({unskinned_fallback*100.0/max(1,total_verts):.2f}%)")
     if total_verts > 0 and (unskinned_fallback / total_verts) > 0.01:
         raise RuntimeError(f"[{slug}] Too many unskinned fallback verts: {unskinned_fallback}/{total_verts}")
-    return arm_obj, head_sub_map, hips_sub_map, mean_err
+    return arm_obj, head_sub_map, hips_sub_map, mean_err, guides, tail_weights, source_weights
 
 
 # ---------------------------------------------------------------------------
@@ -729,273 +762,65 @@ def pt_az_deg(p: Vector, center: Vector) -> float:
     return math.degrees(math.atan2(p.x - center.x, -(p.y - center.y)))
 
 
-def build_hair_simmesh(
-    slug: str,
-    hair_style: str,
-    hair_entries: list[tuple[object, int, Vector]],
-    head_pos_b: Vector,
-    floor_z: float,
-):
-    pts = [wp for _, _, wp in hair_entries]
-    if len(pts) < 20:
-        raise RuntimeError(f"[{slug}] Expected hair verts >= 20, got {len(pts)}")
-
-    rows = 6
-    verts_world: list[Vector] = []
-    alphas: list[float] = []
-    col_chains: list[list[int]] = []
-    col_meta: list[dict] = []
-
-    if hair_style == "pigtails":
-        # Kiana twin pigtails: columns 0..1 right tail, 2..4 back hair, 5..6 left tail,
-        # 7 side L, 8..9 bangs, 10 side R.
-        l_tail_pts = [p for p in pts if p.x > head_pos_b.x + 0.085 and p.z < head_pos_b.z + 0.14]
-        r_tail_pts = [p for p in pts if p.x < head_pos_b.x - 0.085 and p.z < head_pos_b.z + 0.14]
-        core_pts = [p for p in pts if abs(p.x - head_pos_b.x) <= 0.115]
-
-        def build_tail_col(label, tail_pool, x_off, kind):
-            if len(tail_pool) < 8:
-                tail_pool = core_pts
-            zs = [p.z for p in tail_pool]
-            z_hi = min(head_pos_b.z + 0.12, max(zs) - 0.01)
-            z_lo = max(floor_z + 0.08, min(zs) + 0.01)
-            chain_pts = []
-            for r in range(rows):
-                t = r / float(rows - 1)
-                zt = z_hi + (z_lo - z_hi) * t
-                bh = max(0.04, (z_hi - z_lo) * 0.16)
-                band = [p for p in tail_pool if abs(p.z - zt) <= bh]
-                if len(band) < 3:
-                    band = [p for p in tail_pool if abs(p.z - zt) <= bh * 2.5]
-                if band:
-                    cx = sum(p.x for p in band) / len(band) + x_off
-                    cy = sum(p.y for p in band) / len(band)
-                    pos = Vector((cx, cy, zt))
-                else:
-                    pos = chain_pts[-1] + Vector((x_off * 0.2, 0.0, -0.08)) if chain_pts else head_pos_b + Vector((x_off, 0.04, 0.05))
-                if r > 0 and (pos - chain_pts[-1]).length < 0.014:
-                    pos = chain_pts[-1] + Vector((0.0, 0.0, -0.018))
-                chain_pts.append(pos)
-            return label, kind, 0.0, chain_pts
-
-        def build_angle_col(label, deg, hw_deg, z_top_def, z_bot_def, kind, pool):
-            wedge = [p for p in pool if ang_diff_deg(pt_az_deg(p, head_pos_b), deg) <= hw_deg]
-            if len(wedge) >= 5:
-                zs = [p.z for p in wedge]
-                if kind == "mantle":
-                    z_lo = max(min(zs), head_pos_b.z - 0.34)
-                    z_hi = min(head_pos_b.z + 0.13, max(zs) - 0.015)
-                elif kind == "side":
-                    z_lo = max(min(zs), head_pos_b.z - 0.22)
-                    z_hi = min(head_pos_b.z + 0.10, max(zs) - 0.015)
-                else:
-                    z_lo = max(min(zs), head_pos_b.z + 0.025)
-                    z_hi = min(head_pos_b.z + 0.15, max(zs) - 0.01)
-                if z_hi - z_lo < 0.08:
-                    z_hi, z_lo = z_top_def, z_bot_def
-            else:
-                z_hi, z_lo = z_top_def, z_bot_def
-            rad_dir = Vector((math.sin(math.radians(deg)), -math.cos(math.radians(deg)), 0.0))
-            chain_pts = []
-            for r in range(rows):
-                t = r / float(rows - 1)
-                zt = z_hi + (z_lo - z_hi) * t
-                bh = max(0.032, (z_hi - z_lo) * 0.18)
-                band = [p for p in wedge if abs(p.z - zt) <= bh]
-                if len(band) < 3:
-                    band = [p for p in wedge if abs(p.z - zt) <= bh * 2.4]
-                if band:
-                    rs = [Vector((p.x - head_pos_b.x, p.y - head_pos_b.y, 0.0)).dot(rad_dir) for p in band]
-                    r_pick = percentile([max(0.055, rv) for rv in rs], 0.68, 0.095)
-                    pos = Vector((head_pos_b.x + rad_dir.x * r_pick, head_pos_b.y + rad_dir.y * r_pick, zt))
-                else:
-                    r_fb = 0.095 + 0.018 * t
-                    pos = Vector((head_pos_b.x + rad_dir.x * r_fb, head_pos_b.y + rad_dir.y * r_fb, zt))
-                if r > 0 and (pos - chain_pts[-1]).length < 0.014:
-                    pos = chain_pts[-1] + Vector((0.0, 0.0, -0.016))
-                chain_pts.append(pos)
-            return label, kind, deg, chain_pts
-
-        built_cols = [
-            build_tail_col("tail_r_out", r_tail_pts, -0.025, "tail"),
-            build_tail_col("tail_r_in", r_tail_pts, 0.025, "tail"),
-            build_angle_col("back_r1", -150.0, 26.0, head_pos_b.z + 0.10, head_pos_b.z - 0.25, "mantle", core_pts),
-            build_angle_col("back_c0", 180.0, 26.0, head_pos_b.z + 0.10, head_pos_b.z - 0.25, "mantle", core_pts),
-            build_angle_col("back_l1", 150.0, 26.0, head_pos_b.z + 0.10, head_pos_b.z - 0.25, "mantle", core_pts),
-            build_tail_col("tail_l_in", l_tail_pts, -0.025, "tail"),
-            build_tail_col("tail_l_out", l_tail_pts, 0.025, "tail"),
-            build_angle_col("side_l", 56.0, 26.0, head_pos_b.z + 0.09, head_pos_b.z - 0.18, "side", core_pts),
-            build_angle_col("bang_l", 20.0, 24.0, head_pos_b.z + 0.14, head_pos_b.z + 0.03, "bang", core_pts),
-            build_angle_col("bang_r", -20.0, 24.0, head_pos_b.z + 0.14, head_pos_b.z + 0.03, "bang", core_pts),
-            build_angle_col("side_r", -56.0, 26.0, head_pos_b.z + 0.09, head_pos_b.z - 0.18, "side", core_pts),
-        ]
-        for label, kind, deg, chain_pts in built_cols:
-            s_idx = len(verts_world)
-            for r, p in enumerate(chain_pts):
-                verts_world.append(p)
-                alphas.append(ROW_PIN_HAIR[r])
-            col_chains.append([s_idx + r for r in range(rows)])
-            col_meta.append({"label": label, "kind": kind, "deg": deg, "indices": col_chains[-1]})
-    else:
-        # Standard / long_tail (kiana_hof) / back_tails (furina)
-        is_long = hair_style == "long_tail"
-        is_back_tails = hair_style == "back_tails"
-        col_specs = [
-            ("back_r3", -102.0, 24.0, head_pos_b.z + 0.10, head_pos_b.z - 0.34, "mantle"),
-            ("back_r2", -128.0, 22.0, head_pos_b.z + 0.10, head_pos_b.z - (0.65 if is_long else (0.48 if is_back_tails else 0.36)), "mantle"),
-            ("back_r1", -154.0, 22.0, head_pos_b.z + 0.10, head_pos_b.z - (0.98 if is_long else (0.58 if is_back_tails else 0.37)), "mantle"),
-            ("back_c0",  180.0, 24.0, head_pos_b.z + 0.10, head_pos_b.z - (1.08 if is_long else (0.60 if is_back_tails else 0.37)), "mantle"),
-            ("back_l1",  154.0, 22.0, head_pos_b.z + 0.10, head_pos_b.z - (0.98 if is_long else (0.58 if is_back_tails else 0.37)), "mantle"),
-            ("back_l2",  128.0, 22.0, head_pos_b.z + 0.10, head_pos_b.z - (0.65 if is_long else (0.48 if is_back_tails else 0.36)), "mantle"),
-            ("back_l3",  102.0, 24.0, head_pos_b.z + 0.10, head_pos_b.z - 0.34, "mantle"),
-            ("side_l",    54.0, 24.0, head_pos_b.z + 0.08, head_pos_b.z - 0.23, "side"),
-            ("bang_l",    20.0, 24.0, head_pos_b.z + 0.13, head_pos_b.z + 0.03, "bang"),
-            ("bang_r",   -20.0, 24.0, head_pos_b.z + 0.13, head_pos_b.z + 0.03, "bang"),
-            ("side_r",   -54.0, 24.0, head_pos_b.z + 0.08, head_pos_b.z - 0.23, "side"),
-        ]
-        # Track actual sweeping back trajectory for long_tail / back_tails
-        for label, deg, hw_deg, z_top_def, z_bot_def, kind in col_specs:
-            wedge = [p for p in pts if ang_diff_deg(pt_az_deg(p, head_pos_b), deg) <= hw_deg]
-            if len(wedge) >= 6:
-                zs = [p.z for p in wedge]
-                if kind == "mantle":
-                    max_drop = 1.25 if is_long else (0.68 if is_back_tails else 0.42)
-                    z_lo = max(floor_z + 0.10, min(zs), head_pos_b.z - max_drop)
-                    z_hi = min(head_pos_b.z + 0.115, max(zs) - 0.015)
-                elif kind == "side":
-                    z_lo = max(floor_z + 0.15, min(zs), head_pos_b.z - 0.26)
-                    z_hi = min(head_pos_b.z + 0.095, max(zs) - 0.015)
-                else:
-                    z_lo = max(min(zs), head_pos_b.z + 0.025)
-                    z_hi = min(head_pos_b.z + 0.145, max(zs) - 0.01)
-                if z_hi - z_lo < 0.08:
-                    z_hi, z_lo = z_top_def, z_bot_def
-            else:
-                z_hi, z_lo = z_top_def, z_bot_def
-
-            rad_dir = Vector((math.sin(math.radians(deg)), -math.cos(math.radians(deg)), 0.0))
-            chain_pts = []
-            for r in range(rows):
-                t = r / float(rows - 1)
-                zt = z_hi + (z_lo - z_hi) * t
-                bh = max(0.036, (z_hi - z_lo) * 0.16)
-                band = [p for p in wedge if abs(p.z - zt) <= bh]
-                if len(band) < 3:
-                    band = [p for p in wedge if abs(p.z - zt) <= bh * 2.5]
-                if band:
-                    if (is_long or is_back_tails) and kind == "mantle" and r >= 2:
-                        # Use real slice centroid X and outer-biased back Y so tails hug swept ponytail!
-                        cx = sum(p.x for p in band) / len(band)
-                        cy = percentile([p.y for p in band], 0.72, head_pos_b.y + 0.12)
-                        pos = Vector((cx, cy, zt))
-                    else:
-                        rs = [Vector((p.x - head_pos_b.x, p.y - head_pos_b.y, 0.0)).dot(rad_dir) for p in band]
-                        r_pick = percentile([max(0.055, rv) for rv in rs], 0.68, 0.095)
-                        pos = Vector((head_pos_b.x + rad_dir.x * r_pick, head_pos_b.y + rad_dir.y * r_pick, zt))
-                else:
-                    r_fb = 0.095 + 0.025 * t if kind == "mantle" else (0.088 + 0.016 * t if kind == "side" else 0.094)
-                    pos = Vector((head_pos_b.x + rad_dir.x * r_fb, head_pos_b.y + rad_dir.y * r_fb, zt))
-                if r > 0 and (pos - chain_pts[-1]).length < 0.014:
-                    pos = chain_pts[-1] + Vector((0.0, 0.0, -0.016))
-                chain_pts.append(pos)
-
-            s_idx = len(verts_world)
-            for r, p in enumerate(chain_pts):
-                verts_world.append(p)
-                alphas.append(ROW_PIN_HAIR[r])
-            col_chains.append([s_idx + r for r in range(rows)])
-            col_meta.append({"label": label, "kind": kind, "deg": deg, "indices": col_chains[-1]})
-
-    faces = []
-    quad_pairs = [(10, 0), (0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (8, 9)]
-    for c0, c1 in quad_pairs:
-        for r in range(rows - 1):
-            a, b = col_chains[c0][r], col_chains[c1][r]
-            d, e = col_chains[c1][r + 1], col_chains[c0][r + 1]
-            faces.append((a, b, d, e))
-
-    return verts_world, faces, alphas, col_chains, col_meta
+def hair_influence(spec, obj, vi, wp, head, head_sub):
+    mode = spec["hair_dangling_mode"]
+    if mode == "authored":
+        return authored_hair_weight(spec, obj, vi, wp, head, smoothstep)
+    if mode in ("pb_hair", "pigtail_ramp"):
+        groups = [(obj.vertex_groups[g.group].name, g.weight) for g in obj.data.vertices[vi].groups]
+        if mode == "pb_hair":
+            return min(1.0, sum(w for name,w in groups if name.startswith("PB_") and "Hair" in name))
+        dx = abs(wp.x-head.x)
+        if dx > 0.095:
+            return smoothstep(0.085, 0.145, dx)
+        hair = sum(w for name,w in groups if "Hair" in name)
+        return min(1.0, max(hair*0.85, smoothstep(0.02, 0.18, head.z+0.06-wp.z)*0.92))
+    ramp = smoothstep(0.01, 0.19, head.z+0.04-wp.z)
+    return max(head_sub.get((obj.name, vi), 0.0), ramp*(0.95 if wp.y > head.y-0.02 else 0.72))
 
 
-# ---------------------------------------------------------------------------
-# Skirt SimMesh & 80 bone chains (closed 360-deg cone)
-# ---------------------------------------------------------------------------
 
-def build_skirt_simmesh(
-    slug: str,
-    skirt_entries: list[tuple[object, int, Vector]],
-    hips_pos_b: Vector,
-):
-    pts = [wp for _, _, wp in skirt_entries]
-    if len(pts) < 40:
-        raise RuntimeError(f"[{slug}] Expected skirt verts >= 40, got {len(pts)}")
-
-    xs = [p.x for p in pts]
-    ys = [p.y for p in pts]
-    zs = [p.z for p in pts]
-    cx = sum(xs) / len(xs)
-    cy = sum(ys) / len(ys)
-    z_top = max(zs) - 0.006
-    z_bot = min(zs) + 0.006
-    if z_top - z_bot < 0.12:
-        raise RuntimeError(f"[{slug}] Skirt Z span too small: {z_top - z_bot:.3f}m")
-
-    cols = 16
-    rows = 6
-    radii_grid = [[0.14 for _ in range(rows)] for _ in range(cols)]
-    for r in range(rows):
-        t = r / float(rows - 1)
-        zt = z_top + (z_bot - z_top) * t
-        bh = max(0.036, (z_top - z_bot) * 0.15)
-        all_rs = []
-        for c in range(cols):
-            ang_deg = -180.0 + (360.0 * c / float(cols))
-            bin_rs = []
-            for p in pts:
-                if abs(p.z - zt) > bh:
-                    continue
-                pd = math.degrees(math.atan2(p.x - cx, -(p.y - cy)))
-                if abs((pd - ang_deg + 180.0) % 360.0 - 180.0) <= 20.0:
-                    rv = math.hypot(p.x - cx, p.y - cy)
-                    bin_rs.append(rv)
-                    all_rs.append(rv)
-            radii_grid[c][r] = median(bin_rs) if len(bin_rs) >= 3 else -1.0
-        fb_r = median(all_rs, 0.12 + 0.06 * t)
-        for c in range(cols):
-            if radii_grid[c][r] < 0.0:
-                radii_grid[c][r] = fb_r
-
-    smooth_grid = [[0.0 for _ in range(rows)] for _ in range(cols)]
-    for r in range(rows):
-        for c in range(cols):
-            val = 0.25 * radii_grid[(c - 1) % cols][r] + 0.50 * radii_grid[c][r] + 0.25 * radii_grid[(c + 1) % cols][r]
-            smooth_grid[c][r] = max(0.088, val + 0.005)
-
-    verts_world = []
-    alphas = []
-    col_chains = []
-    col_meta = []
-    for c in range(cols):
-        ang_deg = -180.0 + (360.0 * c / float(cols))
-        rad = math.radians(ang_deg)
-        dx, dy = math.sin(rad), -math.cos(rad)
-        s_idx = len(verts_world)
-        for r in range(rows):
-            t = r / float(rows - 1)
-            zt = z_top + (z_bot - z_top) * t
-            rv = smooth_grid[c][r]
-            verts_world.append(Vector((cx + dx * rv, cy + dy * rv, zt)))
-            alphas.append(ROW_PIN_SKIRT[r])
-        col_chains.append([s_idx + r for r in range(rows)])
-        col_meta.append({"label": f"skirt_{c:02d}", "deg": ang_deg, "indices": col_chains[-1]})
-
-    faces = []
-    for c in range(cols):
-        cn = (c + 1) % cols
-        for r in range(rows - 1):
-            faces.append((col_chains[c][r], col_chains[cn][r], col_chains[cn][r + 1], col_chains[c][r + 1]))
-
-    return verts_world, faces, alphas, col_chains, col_meta, Vector((cx, cy, hips_pos_b.z)), z_top, z_bot
+def build_skirt_simmesh(slug, entries, hips, cols=16, rows=6):
+    """Choose a local hem per sector so short front panels do not follow long coat tails."""
+    pts = [wp for _, _, wp in entries]
+    top, bottom = max(p.z for p in pts), min(p.z for p in pts)
+    if len(pts) < 40 or top - bottom < 0.10:
+        raise ValueError(f"{slug}: insufficient lower garment geometry")
+    seeds, chains, meta = [], [], []
+    for col in range(cols):
+        # Furina has an open coat with no front fabric. Spread the roots across its back arc.
+        angle = (101 + 158*col/max(1, cols-1)) if slug == "furina" else -180 + 360*col/cols
+        def deviation(point):
+            return ang_diff_deg(pt_az_deg(point, hips), angle)
+        ordered = sorted(pts, key=deviation)
+        sector_half_angle = 24 if slug == "ellen_campus" else 15
+        sector = [p for p in ordered if deviation(p) <= sector_half_angle] or ordered[:12]
+        if len(sector) < 8:
+            sector = ordered[:12]
+        # Keep the reference on the actual garment even on open or asymmetric panels.
+        z0 = max(p.z for p in sector)
+        z1 = min(p.z for p in sector)
+        if z0-z1 < 0.09:
+            sector = ordered[:max(24, len(ordered)//10)]
+            z0, z1 = max(p.z for p in sector), min(p.z for p in sector)
+        chain = []
+        ellen_root = None
+        if slug == "ellen_campus":
+            upper_band = [p for p in sector if p.z >= z0 - 0.070]
+            if upper_band:
+                ellen_root = max(upper_band, key=lambda p: math.hypot(p.x - hips.x, p.y - hips.y))
+        for row in range(rows):
+            z = z0+(z1-z0)*row/max(1, rows-1)
+            sample = min(sector, key=lambda p: abs(p.z-z) + 0.002*deviation(p))
+            if row == 0 and ellen_root is not None:
+                sample = ellen_root
+            radius = math.hypot(sample.x-hips.x, sample.y-hips.y)
+            theta = math.radians(angle)
+            chain.append(len(seeds))
+            seeds.append(Vector((hips.x + radius*math.sin(theta), hips.y - radius*math.cos(theta), z)))
+        chains.append(chain)
+        meta.append({"label": f"skirt_{col:02d}", "deg": angle, "indices": chain})
+    return seeds, chains, meta, top, bottom
 
 
 # ---------------------------------------------------------------------------
@@ -1143,9 +968,11 @@ def build_eve_colliders(
     l_la_ra, l_la_rb = seg_radius(lla, lha, 0.62, 0.024, 0.040)
     r_ua_ra, r_ua_rb = seg_radius(rua, rla, 0.62, 0.030, 0.048)
     r_la_ra, r_la_rb = seg_radius(rla, rha, 0.62, 0.024, 0.040)
-    l_th_ra, l_th_rb = seg_radius(lul, lll, 0.62, 0.044, 0.078)
+    thigh_r_max = float(spec.get("thigh_collider_radius_max", 0.078))
+    thigh_q = float(spec.get("thigh_collider_percentile", 0.62))
+    l_th_ra, l_th_rb = seg_radius(lul, lll, thigh_q, 0.044, thigh_r_max)
     l_cf_ra, l_cf_rb = seg_radius(lll, lft, 0.60, 0.030, 0.056)
-    r_th_ra, r_th_rb = seg_radius(rul, rll, 0.62, 0.044, 0.078)
+    r_th_ra, r_th_rb = seg_radius(rul, rll, thigh_q, 0.044, thigh_r_max)
     r_cf_ra, r_cf_rb = seg_radius(rll, rft, 0.60, 0.030, 0.056)
 
     # Convert Blender box half-extents (x=left, y=back, z=up) -> Godot (x=left, y=up, z=back-negated)
@@ -1367,19 +1194,74 @@ def verify_exported_glb(glb_path: Path, expected_bones: int, expected_orig_mats:
 
     assert len(skins) >= 1, f"Missing skins in {glb_path}"
     joint_names = [nodes[j].get("name", "") for j in skins[0]["joints"]]
-    ez_bones = [n for n in joint_names if n.startswith("EzHair_") or n.startswith("EzSkirt_")]
+    ez_bones = [n for n in joint_names if n.startswith("Ez") and n[-5:].replace("_", "").isdigit()]
     assert len(ez_bones) == expected_bones, f"Expected {expected_bones} Ez bones, got {len(ez_bones)} in {glb_path}"
 
-    sim_names = ["SimMesh_Hair"] + (["SimMesh_Skirt"] if has_skirt else [])
+    sim_names = {"SimMesh_" + n[2:].rsplit("_", 2)[0] for n in ez_bones}
     for sn in sim_names:
         found = [m for m in meshes if m.get("name", "").startswith(sn)]
         assert len(found) == 1, f"Missing {sn} in {glb_path}"
         attrs = found[0]["primitives"][0]["attributes"]
         assert "COLOR_0" in attrs, f"{sn} missing COLOR_0 in {glb_path}: {list(attrs.keys())}"
+        assert g["accessors"][attrs["COLOR_0"]]["type"] == "VEC4", f"{sn} lost pin alpha in {glb_path}"
         assert "COLOR_1" not in attrs, f"{sn} has duplicate COLOR_1 in {glb_path}: {list(attrs.keys())}"
 
     missing_mats = [m for m in expected_orig_mats if m not in mats]
     assert not missing_mats, f"Missing original materials in {glb_path}: {missing_mats}"
+
+
+def rebind_himeko_skin(mesh_objs, body_bone_map, bone_pos):
+    """Recover body weights for the MMD motion preview from the neutral A-pose."""
+    hips = body_bone_map["Hips"]
+    rebound = 0
+    for obj in mesh_objs:
+        if obj.type != "MESH":
+            continue
+        for vertex in obj.data.vertices:
+            wp = obj.matrix_world @ vertex.co
+            side = "L" if wp.x >= 0 else "R"
+            names = [f"{side}_{name}" for name in ("UpperLeg", "LowerLeg", "Foot")]
+            thigh, knee, ankle = (bone_pos[name] for name in names)
+            if wp.z > thigh.z + 0.060 or abs(wp.x) > 0.285:
+                # This source also assigns wrist and torso vertices to leg
+                # helpers. Restore the sleeve and hand along the arm axis.
+                elbow = bone_pos[f"{side}_LowerArm"]
+                wrist = bone_pos[f"{side}_Hand"]
+                x = abs(wp.x)
+                arm = smoothstep(0.113, 0.185, x) * (1 - smoothstep(1.365, 1.42, wp.z))
+                if arm > 0:
+                    fore = smoothstep(abs(elbow.x)-0.04, abs(elbow.x)+0.04, x)
+                    palm = smoothstep(abs(wrist.x)-0.03, abs(wrist.x)+0.03, x)
+                    weights = {body_bone_map["Chest"]: 1-arm,
+                               body_bone_map[f"{side}_UpperArm"]: arm*(1-fore),
+                               body_bone_map[f"{side}_LowerArm"]: arm*(fore-palm),
+                               body_bone_map[f"{side}_Hand"]: arm*palm}
+                else:
+                    spine = smoothstep(bone_pos["Hips"].z+0.01, bone_pos["Spine"].z, wp.z)
+                    chest = smoothstep(bone_pos["Spine"].z, bone_pos["Chest"].z, wp.z)
+                    head = smoothstep(bone_pos["Neck"].z-0.025, bone_pos["Neck"].z+0.025, wp.z)
+                    weights = {hips: 1-spine, body_bone_map["Spine"]: spine-chest,
+                               body_bone_map["Chest"]: chest-head, body_bone_map["Head"]: head}
+            else:
+
+                # Blend into the pelvis above the crotch. Below it, a vertex must
+                # never follow the opposite leg, even when the ankles touch.
+                pelvis = smoothstep(thigh.z - 0.085, thigh.z + 0.045, wp.z)
+                pelvis = max(pelvis, smoothstep(thigh.z - 0.12, thigh.z, wp.z)
+                             * (1 - smoothstep(0.0, 0.046, abs(wp.x))))
+                upper = smoothstep(knee.z - 0.065, knee.z + 0.065, wp.z)
+                foot = 1 - smoothstep(ankle.z - 0.028, ankle.z + 0.044, wp.z)
+                weights = {hips: pelvis}
+                for name, weight in zip(names, (upper, 1-upper-foot, foot)):
+                    weights[body_bone_map[name]] = weight * (1-pelvis)
+            for index in [g.group for g in vertex.groups]:
+                obj.vertex_groups[index].remove([vertex.index])
+            for actual, weight in weights.items():
+                if weight > 1e-6:
+                    (obj.vertex_groups.get(actual) or obj.vertex_groups.new(name=actual)).add([vertex.index], weight, "REPLACE")
+            rebound += 1
+    print(f"  [himeko] Geometric body rebind: {rebound} vertices")
+    return rebound
 
 
 # ---------------------------------------------------------------------------
@@ -1428,7 +1310,7 @@ def process_character(slug: str):
     pmx_err = 0.0
 
     if spec["mode"] == "pmx_rig":
-        arm_obj, head_sub_map, hips_sub_map, pmx_err = align_and_rig_from_pmx(slug, spec, mesh_objs)
+        arm_obj, head_sub_map, hips_sub_map, pmx_err, guides, tail_weights, source_weights = align_and_rig_from_pmx(slug, spec, mesh_objs)
     else:
         arms = [o for o in bpy.context.scene.objects if o.type == "ARMATURE"]
         if not arms:
@@ -1454,18 +1336,46 @@ def process_character(slug: str):
     head_pos_b = bone_pos["Head"]
     hips_pos_b = bone_pos["Hips"]
 
+    if slug == "himeko":
+        rebind_himeko_skin(mesh_objs, bb_map, bone_pos)
+
+    details = []
+    if slug in ("ellen_campus", "firefly", "furina", "kiana_hof"):
+        from importlib import import_module
+        module = import_module("ez_" + ("ellen" if slug == "ellen_campus" else slug))
+        details = module.build(mesh_objs, bone_pos, guides, source_weights)
+    reserved = {(o.name, i) for item in details for o, i, _ in item["entries"]}
+    if len(reserved) != sum(len(item["entries"]) for item in details):
+        raise ValueError(f"{slug}: overlapping detail weights")
     # Gather hair vertices
     hair_entries = collect_verts_by_mats(mesh_objs, spec["hair_mats"])
-    h_verts_w, h_faces, h_alphas, h_chains, h_meta = build_hair_simmesh(
-        slug, spec["hair_style"], hair_entries, head_pos_b, floor_z
-    )
-    h_verts_l = [mw_arm_inv @ p for p in h_verts_w]
+    painted = [(o, i, p, hair_influence(spec, o, i, p, head_pos_b, head_sub_map))
+               for o, i, p in hair_entries]
+    painted = [entry for entry in painted if entry[3] > (0.02 if spec["hair_dangling_mode"] == "pb_hair" else 0.04)]
+    from ezcloth_paths import hair_paths
+    h_verts_w, h_chains, h_meta, hair_tree = hair_paths(hair_entries, painted, head_pos_b)
+    if slug == "furina":
+        # Keep the established long-lock clustering. Remove just the isolated
+        # high curl after clustering, since it now has its own PMX chain.
+        keep = [ch for ch in h_chains if min(h_verts_w[i].z for i in ch) < head_pos_b.z + .18]
+        if len(keep) != len(h_chains)-1:
+            raise ValueError("Expected a single Furina crown curl")
+        h_verts_w = [h_verts_w[i] for ch in keep for i in ch]
+        h_chains = [list(range(i,i+6)) for i in range(0,len(h_verts_w),6)]
+        h_meta = [{"label": f"hair_{i:02d}", "indices": ch} for i,ch in enumerate(h_chains)]
+    painted = [e for e in painted if (e[0].name,e[1]) not in reserved]
+    wing_entries = collect_verts_by_mats(mesh_objs, spec.get("wing_mats", []))
+    wing_entries = [e for e in wing_entries if (e[0].name, e[1]) not in reserved]
+    wing_chains = []
+    if wing_entries:
+        seeds, wing_chains = wing_paths(wing_entries)
+        wing_points, wing_tree = fit_paths(wing_entries, seeds, wing_chains)
 
     # Gather skirt vertices (if enabled)
     has_skirt = bool(spec["has_skirt"])
+    tail_chains, tail_entries, tail_points = [], [], []
     s_entries = []
-    s_verts_w = []; s_faces = []; s_alphas = []; s_chains = []; s_meta = []
-    s_verts_l = []; skirt_center_b = hips_pos_b; skirt_z_top = hips_pos_b.z; skirt_z_bot = hips_pos_b.z - 0.35
+    s_verts_w, s_chains = [], []
     if has_skirt:
         s_entries = collect_verts_by_mats(mesh_objs, spec["skirt_mats"])
         extra_pats = spec.get("skirt_mats_below_waist", [])
@@ -1476,7 +1386,7 @@ def process_character(slug: str):
         dedup = {}
         for o, vi, wp in s_entries:
             dedup[(o.name, vi)] = (o, vi, wp)
-        s_entries = list(dedup.values())
+        s_entries = [e for e in dedup.values() if (e[0].name, e[1]) not in reserved]
         if spec["skirt_dangling_mode"] == "vg_skirt":
             # Hayakawa: keep strictly *Skirt* weighted verts
             filtered = []
@@ -1486,62 +1396,102 @@ def process_character(slug: str):
                 if sw > 0.05:
                     filtered.append((o, vi, wp))
             s_entries = filtered
-        s_verts_w, s_faces, s_alphas, s_chains, s_meta, skirt_center_b, skirt_z_top, skirt_z_bot = build_skirt_simmesh(
-            slug, s_entries, hips_pos_b
+        if spec.get("tail_prefixes"):
+            tail_entries = [e for e in s_entries if (e[0].name, e[1]) in tail_weights]
+            from ezcloth_paths import tail_paths
+            tail_points, tail_chains, tail_tree = tail_paths(slug, tail_entries, guides, tail_weights)
+        # Include the partially pinned triangles crossing the waist for projection.
+        coat_surface = s_entries
+        s_entries = filter_skirt_entries(spec, s_entries, hips_sub_map)
+        s_entries = [e for e in s_entries if e[2].z <= hips_pos_b.z + spec.get("skirt_root_offset", 0.0)]
+        s_verts_w, s_chains, s_meta, skirt_z_top, skirt_z_bot = build_skirt_simmesh(
+            slug, s_entries, hips_pos_b,
+            cols=int(spec.get("skirt_grid_cols", 16)),
+            rows=int(spec.get("skirt_grid_rows", 6)),
         )
-        s_verts_l = [mw_arm_inv @ p for p in s_verts_w]
+        if spec.get("tail_prefixes"):
+            fabric = {o.name for o, _, _ in s_entries}
+            coat_surface = [e for e in coat_surface if e[0].name in fabric]
+            from ezcloth_paths import coat_seeds
+            coat_seeds(slug, guides, s_verts_w, s_chains, hips_pos_b.z)
+        else:
+            coat_surface = s_entries
+        s_verts_w, skirt_tree = fit_paths(coat_surface, s_verts_w, s_chains, taper=True)
+        # Insert a surface-fitted transition across large, asymmetric hem steps.
+        # Do not smooth away either of the authored endpoint lengths.
+        if slug in ("kiana_hof", "firefly"):
+            refined, chains, labels = [], [], []
+            closed = not spec.get("tail_prefixes")
+            for ci, chain in enumerate(s_chains):
+                other = s_chains[(ci + 1) % len(s_chains)]
+                drop = abs(s_verts_w[chain[-1]].z - s_verts_w[other[-1]].z)
+                divisions = 1
+                if closed or ci + 1 < len(s_chains):
+                    divisions = min(4, math.ceil(drop / (0.065 if closed else 0.115))) or 1
+                for j in range(divisions):
+                    path = [s_verts_w[k] for k in chain]
+                    if j:
+                        seeds = [s_verts_w[k].lerp(s_verts_w[l], j/divisions) for k,l in zip(chain,other)]
+                        path, _ = fit_paths(coat_surface, seeds, [list(range(len(seeds)))], taper=True)
+                    ids = list(range(len(refined), len(refined)+len(path)))
+                    labels.append({"label": f"skirt_{len(chains):02d}", "indices": ids})
+                    refined.extend(path)
+                    chains.append(ids)
+            s_verts_w, s_chains, s_meta = refined, chains, labels
 
-    # Plant 55 Hair Bones + 80 Skirt Bones on Armature
     bpy.ops.object.select_all(action="DESELECT")
     arm_obj.select_set(True)
     bpy.context.view_layer.objects.active = arm_obj
     bpy.ops.object.mode_set(mode="EDIT")
     ebones = arm_obj.data.edit_bones
 
-    hair_bone_defs = []
-    for ci, ch in enumerate(h_chains):
-        parent_eb = ebones[head_bone_actual]
-        for r in range(len(ch) - 1):
-            p0, p1 = h_verts_l[ch[r]], h_verts_l[ch[r + 1]]
-            if (p1 - p0).length < 0.008:
-                p1 = p0 + Vector((0.0, 0.0, -0.02))
-            bname = f"EzHair_{ci:02d}_{r:02d}"
-            eb = ebones.new(bname)
-            eb.head = p0
-            eb.tail = p1
-            eb.use_connect = False
-            eb.use_deform = True
-            eb.parent = parent_eb
-            parent_eb = eb
-            hair_bone_defs.append((bname, h_verts_w[ch[r]], h_verts_w[ch[r + 1]], ci, r))
+    def plant(prefix, anchor, points, chains):
+        defs = []
+        for ci, chain in enumerate(chains):
+            parent = ebones[anchor]
+            for row, (i, j) in enumerate(zip(chain, chain[1:])):
+                name = f"Ez{prefix}_{ci:02d}_{row:02d}"
+                bone = ebones.new(name)
+                bone.head, bone.tail = mw_arm_inv @ points[i], mw_arm_inv @ points[j]
+                bone.parent = parent
+                bone.use_connect = row > 0
+                bone.use_deform = True
+                parent = bone
+                defs.append((name, points[i], points[j], ci, row))
+        return defs
 
-    skirt_bone_defs = []
-    if has_skirt:
-        for ci, ch in enumerate(s_chains):
-            parent_eb = ebones[hips_bone_actual]
-            for r in range(len(ch) - 1):
-                p0, p1 = s_verts_l[ch[r]], s_verts_l[ch[r + 1]]
-                if (p1 - p0).length < 0.008:
-                    p1 = p0 + Vector((0.0, 0.0, -0.02))
-                bname = f"EzSkirt_{ci:02d}_{r:02d}"
-                eb = ebones.new(bname)
-                eb.head = p0
-                eb.tail = p1
-                eb.use_connect = False
-                eb.use_deform = True
-                eb.parent = parent_eb
-                parent_eb = eb
-                skirt_bone_defs.append((bname, s_verts_w[ch[r]], s_verts_w[ch[r + 1]], ci, r))
-
+    tail_defs = plant("Tail", hips_bone_actual, tail_points, tail_chains)
+    hair_bone_defs = plant("Hair", head_bone_actual, h_verts_w, h_chains)
+    skirt_bone_defs = plant("Skirt", hips_bone_actual, s_verts_w, s_chains)
+    wing_defs = plant("Wing", bb_map["Chest"], wing_points, wing_chains) if wing_chains else []
+    for item in details:
+        label = item["id"].capitalize()
+        anchor = bb_map.get(item["anchor"], item["anchor"])
+        points, chains = [], []
+        for path in item["paths"]:
+            chains.append(list(range(len(points), len(points)+len(path))))
+            points.extend(path)
+        defs = plant(label, anchor, points, chains)
+        item.update(label=label, anchor=anchor, points=points, chains=chains, defs=defs)
     bpy.ops.object.mode_set(mode="OBJECT")
     bpy.context.view_layer.update()
+
+    # On coarse garments some cells have no interior render vertex. Include each
+    # such cell at its closest corner, within the glTF four-influence budget.
+    support = {}
+    if has_skirt and len(s_entries) < len(skirt_bone_defs)*2:
+        for name, a, b, _, _ in skirt_bone_defs:
+            midpoint = (a+b)*0.5
+            o, vi, _ = min((e for e in s_entries if len(support.get((e[0].name,e[1]), [])) < 2),
+                           key=lambda e: (e[2]-midpoint).length_squared)
+            support.setdefault((o.name, vi), []).append(name)
 
     # Helper to bind a vertex to nearest 3 Ez bones smoothly
     def get_vg(obj, name):
         vg = obj.vertex_groups.get(name)
         return vg if vg is not None else obj.vertex_groups.new(name=name)
 
-    def bind_to_ez_bones(obj, vi: int, wp: Vector, bone_defs, anchor_name: str, w_free: float, clear_vgs: list[str], keep_non_clear_weight: bool = False):
+    def bind_to_ez_bones(obj, vi: int, wp: Vector, bone_defs, anchor_name: str, w_free: float, clear_vgs: list[str], keep_non_clear_weight: bool = False, max_reach=None):
         # Preserve original non-clear anchor weight if requested (Hayakawa skirt)
         non_clear = 0.0
         if keep_non_clear_weight:
@@ -1574,7 +1524,12 @@ def process_character(slug: str):
         if w_scale <= 0.001:
             return
         dists = [(dist_point_to_segment(wp, a, b), bn) for bn, a, b, _, _ in bone_defs]
-        dists.sort(key=lambda x: x[0])
+        required = support.get((obj.name, vi), ())
+        dists.sort(key=lambda x: (x[1] not in required, x[0]))
+        if max_reach is not None:
+            dists = [(d, name) for d, name in dists if d <= max_reach]
+            if not dists:
+                raise ValueError(f"No local ribbon segment for {obj.name}/{vi}")
         top = dists[:3]
         raw_ws = [1.0 / ((d + 0.016) ** 2.3) for d, _ in top]
         s_raw = sum(raw_ws) or 1.0
@@ -1584,44 +1539,9 @@ def process_character(slug: str):
                 get_vg(obj, bn).add([vi], bw, "REPLACE")
 
     # Re-skin Hair vertices
-    hair_mode = spec["hair_dangling_mode"]
-    hair_reskinned = 0
-    # Pre-cache scalp Z threshold per character
-    hair_min_z = min(wp.z for _, _, wp in hair_entries)
-    for obj, vi, wp in hair_entries:
-        if hair_mode == "pb_hair":
-            vgs_idx = {vg.index: vg.name for vg in obj.vertex_groups}
-            pb_names = [vg.name for vg in obj.vertex_groups if vg.name.startswith("PB_") and "Hair" in vg.name]
-            pb_w = sum(g.weight for g in obj.data.vertices[vi].groups if g.group in vgs_idx and vgs_idx[g.group].startswith("PB_") and "Hair" in vgs_idx[g.group])
-            if pb_w <= 0.02:
-                continue
-            bind_to_ez_bones(obj, vi, wp, hair_bone_defs, head_bone_actual, min(1.0, pb_w), pb_names, keep_non_clear_weight=False)
-            hair_reskinned += 1
-        elif hair_mode == "pigtail_ramp":
-            # Kiana: pigtails + lower side/back hair swing freely; scalp stays locked to Head
-            vgs_idx = {vg.index: vg.name for vg in obj.vertex_groups}
-            dist_x = abs(wp.x - head_pos_b.x)
-            is_tail = dist_x > 0.095
-            hair_vg_w = sum(g.weight for g in obj.data.vertices[vi].groups if "Hair" in vgs_idx.get(g.group, "") and not vgs_idx.get(g.group, "").startswith("EzHair_"))
-            if is_tail:
-                w_free = smoothstep(0.085, 0.145, dist_x)
-            else:
-                drop = head_pos_b.z + 0.06 - wp.z
-                w_free = max(hair_vg_w * 0.85, smoothstep(0.02, 0.18, drop) * 0.92)
-            if w_free <= 0.04:
-                continue
-            bind_to_ez_bones(obj, vi, wp, hair_bone_defs, head_bone_actual, min(1.0, w_free), [], keep_non_clear_weight=False)
-            hair_reskinned += 1
-        else:
-            # pmx_physics: combine PMX sub-bone weight + smooth height drop below crown
-            sub_w = head_sub_map.get((obj.name, vi), 0.0)
-            drop = (head_pos_b.z + 0.04) - wp.z
-            ramp_w = smoothstep(0.01, 0.19, drop)
-            w_free = max(sub_w, ramp_w * (0.95 if wp.y > head_pos_b.y - 0.02 else 0.72))
-            if w_free <= 0.04:
-                continue
-            bind_to_ez_bones(obj, vi, wp, hair_bone_defs, head_bone_actual, min(1.0, w_free), [], keep_non_clear_weight=False)
-            hair_reskinned += 1
+    hair_reskinned = len(painted)
+    for obj, vi, wp, weight in painted:
+        bind_to_ez_bones(obj, vi, wp, hair_bone_defs, head_bone_actual, weight, [])
 
     # Re-skin Skirt vertices
     skirt_reskinned = 0
@@ -1640,28 +1560,132 @@ def process_character(slug: str):
                 sub_w = hips_sub_map.get((obj.name, vi), 0.0)
                 t_drop = (skirt_z_top - wp.z) / max(0.05, skirt_z_top - skirt_z_bot)
                 ramp_w = smoothstep(0.02, 0.28, t_drop)
-                w_free = max(sub_w * 0.95, ramp_w)
+                w_free = sub_w * ramp_w if spec.get("pmx_skirt_bone_prefixes") else max(sub_w * 0.95, ramp_w)
                 if w_free <= 0.04:
                     continue
                 bind_to_ez_bones(obj, vi, wp, skirt_bone_defs, hips_bone_actual, min(1.0, w_free), [], keep_non_clear_weight=False)
                 skirt_reskinned += 1
 
-    # Build SimMesh_Hair (& SimMesh_Skirt if applicable)
-    make_simmesh_object("SimMesh_Hair", h_verts_l, h_faces, h_alphas, arm_obj, head_bone_actual)
-    sim_rest_pts_g = [b_to_g_vec(p) for p in h_verts_w]
-    if has_skirt:
-        make_simmesh_object("SimMesh_Skirt", s_verts_l, s_faces, s_alphas, arm_obj, hips_bone_actual)
-        sim_rest_pts_g.extend([b_to_g_vec(p) for p in s_verts_w])
+    for obj, vi, wp in tail_entries:
+        weights = tail_weights[obj.name, vi]
+        source = max(weights, key=lambda pair: pair[1])[0]
+        # Never mix crossing ribbons, even where their surfaces touch.
+        ci = int(source[2])-2 if slug == "furina" else int(source.split("_")[-1])
+        local_defs = [d for d in tail_defs if max(0, d[3]-1) == ci] if slug == "furina" else tail_defs
+        bind_to_ez_bones(obj, vi, wp, local_defs, hips_bone_actual, min(1.0, sum(w for _, w in weights)), [],
+                         max_reach=0.149 if slug == "furina" else None)
 
-    # Compute Eve-style 14 tight-fitted colliders
-    colliders, shrunk_cnt = build_eve_colliders(slug, spec, mesh_objs, arm_obj, bone_pos, floor_z, sim_rest_pts_g)
+    wing_reskinned = 0
+    for obj, vi, wp in wing_entries:
+        side = int(wp.x >= 0)
+        chain = wing_chains[side]
+        drop = wing_points[chain[0]].z - wp.z
+        bind_to_ez_bones(obj, vi, wp, [b for b in wing_defs if b[3] == side],
+                         bb_map["Chest"], smoothstep(0, 0.085, drop), [])
+        wing_reskinned += 1
+
+    # Restrict interpolation to neighboring segments of a single strip.
+    for item in details:
+        groups = [[b for b in item["defs"] if b[3] == ci] for ci in range(len(item["chains"]))]
+        for idx, (obj, vi, wp) in enumerate(item["entries"]):
+            if "chain_ids" in item:
+                group = groups[item["chain_ids"][idx]]
+            else:
+                group = min(groups, key=lambda g: min(dist_point_to_segment(wp, b[1], b[2]) for b in g))
+            nearest = min(group, key=lambda b: dist_point_to_segment(wp, b[1], b[2]))
+            _, a, b, ci, row = nearest
+            along = (wp-a).dot(b-a) / max((b-a).length_squared, 1e-10)
+            blend = smoothstep(0, 0.8, row + along)
+            bind_to_ez_bones(obj, vi, wp, [d for d in group if abs(d[4]-row) <= 1],
+                             item["anchor"], blend, [])
+
+    parts_meta = {}
+    sim_rest_pts_g = []
+    def make_part(label, anchor, points, chains, tree, width, bound, labels):
+        topology = {}
+        if label == "Tail" and slug == "furina":
+            # HB2 has two connected columns. HB3 and HB4 keep separate edges.
+            verts, faces, pins, errors, grid = garment_grid(points, chains[:2], tree, False)
+            for chain in chains[2:]:
+                offset = len(verts)
+                v, f, pin, err = ribbons(points, [chain], tree, width)
+                verts.extend(v)
+                faces.extend(tuple(offset+i for i in face) for face in f)
+                pins.extend(pin)
+                errors.extend(err)
+                grid.append([[offset+2*i, offset+2*i+1] for i in range(len(chain))])
+            topology = {"gridRows": grid, "panelStarts": [0, 2, 3],
+                        "gridVertices": [b_to_g(v) for v in verts]}
+        elif label == "Skirt" or (label == "Tail" and slug == "kiana_hof"):
+            closed = label == "Skirt" and not spec.get("tail_prefixes")
+            verts, faces, pins, errors, grid = garment_grid(points, chains, tree, closed)
+            topology = {"closedLoop": closed, "gridRows": grid,
+                        "gridVertices": [b_to_g(v) for v in verts]}
+        else:
+            verts, faces, pins, errors = ribbons(points, chains, tree, width)
+        if label == "Skirt" and slug == "ellen_campus":
+            # Flare the outer rails across the waistband. Keep the planted
+            # centerlines on the render surface and preserve the skin bind offset.
+            for column in grid:
+                for row, padding in enumerate((.016, .006)):
+                    rail = verts[column[row][0]]
+                    side = max(-1., min(1., (rail.x - hips_pos_b.x) / .132))
+                    rail.x += padding * side
+            topology["gridVertices"] = [b_to_g(v) for v in verts]
+            topology["skinClearanceM"] = .018
+        name = "SimMesh_" + label
+        _, bad = make_simmesh_object(name, [mw_arm_inv @ v for v in verts], faces, pins, arm_obj, anchor)
+        if bad or not bound:
+            raise ValueError(f"{slug}/{label}: {bad} degenerate faces, {bound} bound vertices")
+        sim_rest_pts_g.extend(b_to_g_vec(p) for p in points)
+        parts_meta[label.lower()] = {
+            "simMeshNode": name, "anchorBone": anchor, "bonePrefix": "Ez"+label+"_",
+            "cols": len(chains), "rows": len(chains[0]), "verts": len(verts),
+            "tris": 2*len(faces), "quads": len(faces), "chains": len(chains),
+            "bonesPerChain": len(chains[0])-1, "boneCount": len(faces),
+            "reskinnedVerts": bound, "meta": labels, "closedLoop": False, **topology,
+            "centerlines": [[b_to_g(points[i]) for i in ch] for ch in chains],
+            "maxSurfaceErrorMm": max(errors), "meanSurfaceErrorMm": round(sum(errors)/len(errors),2),
+        }
+
+    make_part("Hair", head_bone_actual, h_verts_w, h_chains, hair_tree, 0.024, hair_reskinned, h_meta)
+    if has_skirt:
+        make_part("Skirt", hips_bone_actual, s_verts_w, s_chains, skirt_tree, 0.045, skirt_reskinned, s_meta)
+    if tail_chains:
+        make_part("Tail", hips_bone_actual, tail_points, tail_chains, tail_tree, 0.035, len(tail_entries), [])
+    if wing_chains:
+        make_part("Wing", bb_map["Chest"], wing_points, wing_chains, wing_tree, 0.042, wing_reskinned, [])
+
+    # Body fitting must not shrink a limb to clear a tiny cuff/backstop.
+    body_fit_points = sim_rest_pts_g.copy()
+    from ezcloth_paths import surface
+    for item in details:
+        tree = item.get("surface") or surface(item["entries"])[0]
+        make_part(item["label"], item["anchor"], item["points"], item["chains"], tree,
+                  item["width"], len(item["entries"]), [])
+        data = parts_meta[item["id"]]
+        if item.get("normal") is not None:
+            data["outwardNormal"] = b_to_g_dir(item["normal"])
+        if item["id"] == "frontcloth":
+            # The sash curves from the chest around the hip to the back.
+            data["normalOrigin"] = b_to_g(bone_pos["Hips"])
+        data["detail"] = True
+        print(f"  DETAIL {slug} {item['id']} bones={data['boneCount']} verts={data['reskinnedVerts']} max_mm={data['maxSurfaceErrorMm']}")
+
+    if "skirt_back_clearance_m" in spec:
+        parts_meta["skirt"]["backClearanceM"] = spec["skirt_back_clearance_m"]
+
+    colliders, shrunk_cnt = build_eve_colliders(slug, spec, mesh_objs, arm_obj, bone_pos, floor_z, body_fit_points)
+    fit_contact_surfaces(slug, colliders)
+    fit_root_rails(slug, parts_meta)
+    apply_wind_profile(slug, parts_meta, colliders)
 
     # Export {slug}_ezcloth.glb (only real character meshes + SimMesh_* + Armature, never Icosphere bone shapes)
     bpy.ops.object.select_all(action="DESELECT")
     arm_obj.select_set(True)
     for o in mesh_objs:
         o.select_set(True)
-    for nm in ("SimMesh_Hair", "SimMesh_Skirt"):
+    for nm in (part["simMeshNode"] for part in parts_meta.values()):
         so = bpy.data.objects.get(nm)
         if so is not None:
             so.select_set(True)
@@ -1680,46 +1704,11 @@ def process_character(slug: str):
         export_def_bones=False,
     )
 
-    total_bones = len(hair_bone_defs) + len(skirt_bone_defs)
+    total_bones = sum(part["boneCount"] for part in parts_meta.values())
     verify_exported_glb(out_glb, total_bones, orig_mat_names, has_skirt)
 
-    # Save metadata JSON
-    parts_meta = {
-        "hair": {
-            "simMeshNode": "SimMesh_Hair",
-            "anchorBone": head_bone_actual,
-            "bonePrefix": "EzHair_",
-            "cols": 11,
-            "rows": 6,
-            "verts": len(h_verts_l),
-            "tris": len(h_faces) * 2,
-            "chains": len(h_chains),
-            "bonesPerChain": 5,
-            "boneCount": len(hair_bone_defs),
-            "reskinnedVerts": hair_reskinned,
-            "meta": h_meta,
-        }
-    }
-    if has_skirt:
-        parts_meta["skirt"] = {
-            "simMeshNode": "SimMesh_Skirt",
-            "anchorBone": hips_bone_actual,
-            "bonePrefix": "EzSkirt_",
-            "cols": 16,
-            "rows": 6,
-            "verts": len(s_verts_l),
-            "tris": len(s_faces) * 2,
-            "chains": len(s_chains),
-            "bonesPerChain": 5,
-            "boneCount": len(skirt_bone_defs),
-            "reskinnedVerts": skirt_reskinned,
-            "closedLoop": True,
-            "centerGodot": b_to_g(skirt_center_b),
-            "meta": s_meta,
-        }
-
     meta = {
-        "version": 2,
+        "version": 4,
         "slug": slug,
         "sourceGlb": f"{slug}.glb",
         "outputGlb": f"{slug}_ezcloth.glb",
@@ -1751,7 +1740,8 @@ def process_character(slug: str):
 
 def main():
     argv = sys.argv
-    slugs = ["hayakawa", "firefly", "kiana_hof", "kiana", "furina"]
+    CHAR_SPECS.update(EXTRA_SPECS)
+    slugs = list(CHAR_SPECS)
     if "--" in argv:
         extra = argv[argv.index("--") + 1 :]
         for i, tok in enumerate(extra):

@@ -1,0 +1,609 @@
+{
+  "schemaVersion": 1,
+  "status": "pending_toolbag",
+  "populatedCount": 0,
+  "totalSlots": 30,
+  "reason": "Marmoset Toolbag not installed on G16-7630 or alexkang-work; AlexKang PC unreachable.",
+  "slots": [
+    {
+      "slug": "hayakawa",
+      "view": "front",
+      "expectedPathWebp": "shots/marmoset/hayakawa_front.webp",
+      "expectedPathPng": "shots/marmoset/hayakawa_front.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        0.0,
+        0.832,
+        3.466977
+      ],
+      "camTarget": [
+        0.0,
+        0.8,
+        -0.0
+      ]
+    },
+    {
+      "slug": "hayakawa",
+      "view": "face",
+      "expectedPathWebp": "shots/marmoset/hayakawa_face.webp",
+      "expectedPathPng": "shots/marmoset/hayakawa_face.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 900,
+      "fovVDeg": 23.91317,
+      "camPos": [
+        0.064,
+        1.408,
+        1.178977
+      ],
+      "camTarget": [
+        0.0,
+        1.408,
+        -0.0
+      ]
+    },
+    {
+      "slug": "hayakawa",
+      "view": "back",
+      "expectedPathWebp": "shots/marmoset/hayakawa_back.webp",
+      "expectedPathPng": "shots/marmoset/hayakawa_back.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        0.88,
+        0.832,
+        -3.306977
+      ],
+      "camTarget": [
+        0.0,
+        0.8,
+        -0.0
+      ]
+    },
+    {
+      "slug": "kiana_hof",
+      "view": "front",
+      "expectedPathWebp": "shots/marmoset/kiana_hof_front.webp",
+      "expectedPathPng": "shots/marmoset/kiana_hof_front.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        0.0,
+        0.888876,
+        4.339056
+      ],
+      "camTarget": [
+        0.0,
+        0.854688,
+        -0.0
+      ]
+    },
+    {
+      "slug": "kiana_hof",
+      "view": "face",
+      "expectedPathWebp": "shots/marmoset/kiana_hof_face.webp",
+      "expectedPathPng": "shots/marmoset/kiana_hof_face.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 900,
+      "fovVDeg": 23.91317,
+      "camPos": [
+        0.068375,
+        1.512798,
+        1.945929
+      ],
+      "camTarget": [
+        0.0,
+        1.512798,
+        -0.0
+      ]
+    },
+    {
+      "slug": "kiana_hof",
+      "view": "back",
+      "expectedPathWebp": "shots/marmoset/kiana_hof_back.webp",
+      "expectedPathPng": "shots/marmoset/kiana_hof_back.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        1.623908,
+        0.923063,
+        -3.740774
+      ],
+      "camTarget": [
+        0.0,
+        0.854688,
+        -0.0
+      ]
+    },
+    {
+      "slug": "furina",
+      "view": "front",
+      "expectedPathWebp": "shots/marmoset/furina_front.webp",
+      "expectedPathPng": "shots/marmoset/furina_front.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        0.0,
+        0.895653,
+        3.875919
+      ],
+      "camTarget": [
+        0.0,
+        0.861205,
+        -0.0
+      ]
+    },
+    {
+      "slug": "furina",
+      "view": "face",
+      "expectedPathWebp": "shots/marmoset/furina_face.webp",
+      "expectedPathPng": "shots/marmoset/furina_face.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 900,
+      "fovVDeg": 23.91317,
+      "camPos": [
+        0.068896,
+        1.524333,
+        1.464544
+      ],
+      "camTarget": [
+        0.0,
+        1.524333,
+        -0.0
+      ]
+    },
+    {
+      "slug": "furina",
+      "view": "back",
+      "expectedPathWebp": "shots/marmoset/furina_back.webp",
+      "expectedPathPng": "shots/marmoset/furina_back.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        1.63629,
+        0.930102,
+        -3.273075
+      ],
+      "camTarget": [
+        0.0,
+        0.861205,
+        -0.0
+      ]
+    },
+    {
+      "slug": "firefly",
+      "view": "front",
+      "expectedPathWebp": "shots/marmoset/firefly_front.webp",
+      "expectedPathPng": "shots/marmoset/firefly_front.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        0.0,
+        0.857989,
+        3.651639
+      ],
+      "camTarget": [
+        0.0,
+        0.82499,
+        -0.0
+      ]
+    },
+    {
+      "slug": "firefly",
+      "view": "face",
+      "expectedPathWebp": "shots/marmoset/firefly_face.webp",
+      "expectedPathPng": "shots/marmoset/firefly_face.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 900,
+      "fovVDeg": 23.91317,
+      "camPos": [
+        0.065999,
+        1.460232,
+        1.341668
+      ],
+      "camTarget": [
+        0.0,
+        1.460232,
+        -0.0
+      ]
+    },
+    {
+      "slug": "firefly",
+      "view": "back",
+      "expectedPathWebp": "shots/marmoset/firefly_back.webp",
+      "expectedPathPng": "shots/marmoset/firefly_back.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        1.56748,
+        0.890989,
+        -3.074146
+      ],
+      "camTarget": [
+        0.0,
+        0.82499,
+        -0.0
+      ]
+    },
+    {
+      "slug": "ellen_campus",
+      "view": "front",
+      "expectedPathWebp": "shots/marmoset/ellen_campus_front.webp",
+      "expectedPathPng": "shots/marmoset/ellen_campus_front.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        0.0,
+        0.816612,
+        3.929923
+      ],
+      "camTarget": [
+        0.0,
+        0.785204,
+        0.0
+      ]
+    },
+    {
+      "slug": "ellen_campus",
+      "view": "face",
+      "expectedPathWebp": "shots/marmoset/ellen_campus_face.webp",
+      "expectedPathPng": "shots/marmoset/ellen_campus_face.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 900,
+      "fovVDeg": 23.91317,
+      "camPos": [
+        0.062816,
+        1.389812,
+        1.731351
+      ],
+      "camTarget": [
+        0.0,
+        1.389812,
+        0.0
+      ]
+    },
+    {
+      "slug": "ellen_campus",
+      "view": "back",
+      "expectedPathWebp": "shots/marmoset/ellen_campus_back.webp",
+      "expectedPathPng": "shots/marmoset/ellen_campus_back.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        1.491888,
+        0.848021,
+        -3.380279
+      ],
+      "camTarget": [
+        0.0,
+        0.785204,
+        0.0
+      ]
+    },
+    {
+      "slug": "bronya",
+      "view": "front",
+      "expectedPathWebp": "shots/marmoset/bronya_front.webp",
+      "expectedPathPng": "shots/marmoset/bronya_front.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        0.0,
+        0.753785,
+        3.117156
+      ],
+      "camTarget": [
+        0.0,
+        0.724724,
+        3.5e-05
+      ]
+    },
+    {
+      "slug": "bronya",
+      "view": "face",
+      "expectedPathWebp": "shots/marmoset/bronya_face.webp",
+      "expectedPathPng": "shots/marmoset/bronya_face.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 900,
+      "fovVDeg": 23.91317,
+      "camPos": [
+        0.058122,
+        1.284146,
+        1.082895
+      ],
+      "camTarget": [
+        0.0,
+        1.284146,
+        3.5e-05
+      ]
+    },
+    {
+      "slug": "bronya",
+      "view": "back",
+      "expectedPathWebp": "shots/marmoset/bronya_back.webp",
+      "expectedPathPng": "shots/marmoset/bronya_back.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        1.380391,
+        0.782846,
+        -2.608521
+      ],
+      "camTarget": [
+        0.0,
+        0.724724,
+        3.5e-05
+      ]
+    },
+    {
+      "slug": "kiana",
+      "view": "front",
+      "expectedPathWebp": "shots/marmoset/kiana_front.webp",
+      "expectedPathPng": "shots/marmoset/kiana_front.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        0.0,
+        0.846993,
+        3.603366
+      ],
+      "camTarget": [
+        0.0,
+        0.814347,
+        0.000108
+      ]
+    },
+    {
+      "slug": "kiana",
+      "view": "face",
+      "expectedPathWebp": "shots/marmoset/kiana_face.webp",
+      "expectedPathPng": "shots/marmoset/kiana_face.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 900,
+      "fovVDeg": 23.91317,
+      "camPos": [
+        0.065292,
+        1.44278,
+        1.318157
+      ],
+      "camTarget": [
+        0.0,
+        1.44278,
+        0.000108
+      ]
+    },
+    {
+      "slug": "kiana",
+      "view": "back",
+      "expectedPathWebp": "shots/marmoset/kiana_back.webp",
+      "expectedPathPng": "shots/marmoset/kiana_back.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        1.550678,
+        0.879639,
+        -3.031848
+      ],
+      "camTarget": [
+        0.0,
+        0.814347,
+        0.000108
+      ]
+    },
+    {
+      "slug": "mei",
+      "view": "front",
+      "expectedPathWebp": "shots/marmoset/mei_front.webp",
+      "expectedPathPng": "shots/marmoset/mei_front.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        -0.0,
+        0.868473,
+        3.676674
+      ],
+      "camTarget": [
+        -0.0,
+        0.835003,
+        0.000103
+      ]
+    },
+    {
+      "slug": "mei",
+      "view": "face",
+      "expectedPathWebp": "shots/marmoset/mei_face.webp",
+      "expectedPathPng": "shots/marmoset/mei_face.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 900,
+      "fovVDeg": 23.91317,
+      "camPos": [
+        0.06694,
+        1.479298,
+        1.333783
+      ],
+      "camTarget": [
+        -0.0,
+        1.479298,
+        0.000103
+      ]
+    },
+    {
+      "slug": "mei",
+      "view": "back",
+      "expectedPathWebp": "shots/marmoset/mei_back.webp",
+      "expectedPathPng": "shots/marmoset/mei_back.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        1.589819,
+        0.901943,
+        -3.090746
+      ],
+      "camTarget": [
+        -0.0,
+        0.835003,
+        0.000103
+      ]
+    },
+    {
+      "slug": "theresa",
+      "view": "front",
+      "expectedPathWebp": "shots/marmoset/theresa_front.webp",
+      "expectedPathPng": "shots/marmoset/theresa_front.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        -0.0,
+        0.738443,
+        3.128998
+      ],
+      "camTarget": [
+        -0.0,
+        0.709972,
+        -0.0
+      ]
+    },
+    {
+      "slug": "theresa",
+      "view": "face",
+      "expectedPathWebp": "shots/marmoset/theresa_face.webp",
+      "expectedPathPng": "shots/marmoset/theresa_face.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 900,
+      "fovVDeg": 23.91317,
+      "camPos": [
+        0.056942,
+        1.258037,
+        1.136033
+      ],
+      "camTarget": [
+        -0.0,
+        1.258037,
+        -0.0
+      ]
+    },
+    {
+      "slug": "theresa",
+      "view": "back",
+      "expectedPathWebp": "shots/marmoset/theresa_back.webp",
+      "expectedPathPng": "shots/marmoset/theresa_back.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        1.352369,
+        0.766914,
+        -2.630757
+      ],
+      "camTarget": [
+        -0.0,
+        0.709972,
+        -0.0
+      ]
+    },
+    {
+      "slug": "himeko",
+      "view": "front",
+      "expectedPathWebp": "shots/marmoset/himeko_front.webp",
+      "expectedPathPng": "shots/marmoset/himeko_front.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        -0.0,
+        0.873628,
+        3.595994
+      ],
+      "camTarget": [
+        -0.0,
+        0.839958,
+        0.000227
+      ]
+    },
+    {
+      "slug": "himeko",
+      "view": "face",
+      "expectedPathWebp": "shots/marmoset/himeko_face.webp",
+      "expectedPathPng": "shots/marmoset/himeko_face.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 900,
+      "fovVDeg": 23.91317,
+      "camPos": [
+        0.067341,
+        1.488112,
+        1.239072
+      ],
+      "camTarget": [
+        -0.0,
+        1.488112,
+        0.000227
+      ]
+    },
+    {
+      "slug": "himeko",
+      "view": "back",
+      "expectedPathWebp": "shots/marmoset/himeko_back.webp",
+      "expectedPathPng": "shots/marmoset/himeko_back.png",
+      "status": "pending_toolbag",
+      "width": 900,
+      "height": 1200,
+      "fovVDeg": 39.59775,
+      "camPos": [
+        1.59934,
+        0.907299,
+        -3.00631
+      ],
+      "camTarget": [
+        -0.0,
+        0.839958,
+        0.000227
+      ]
+    }
+  ]
+}

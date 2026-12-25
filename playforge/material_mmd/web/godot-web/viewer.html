@@ -21,6 +21,7 @@
       touch-action: none;
     }
     #canvas {
+      touch-action: none;
       display: block;
       outline: none;
       cursor: grab;
@@ -88,10 +89,9 @@
 <body>
   <canvas id="canvas" tabindex="0">WebGL2 캔버스를 지원하지 않는 브라우저입니다.</canvas>
   <div id="loading-overlay">
-    <span class="ld-badge">Godot 4.7.2 · WebGL2 WASM</span>
-    <div class="ld-title" id="ld-title">Godot 웹 렌더러 초기화 중…</div>
+    <div class="ld-title" id="ld-title">Godot 웹 라이브</div>
     <div class="ld-bar-wrap"><div class="ld-bar-fill" id="ld-bar"></div></div>
-    <div class="ld-status" id="ld-status">싱글 스레드 Compatibility (GLES3/WebGL2) 엔진 로드 대기 중 (약 38 MB)</div>
+    <div class="ld-status" id="ld-status">불러오는 중…</div>
   </div>
 
   <script src="mmd_web.js"></script>
@@ -105,7 +105,7 @@
       executable: "mmd_web",
       experimentalVK: false,
       fileSizes: {
-        "mmd_web.pck": 260640,
+        "mmd_web.pck": 422836,
         "mmd_web.wasm": 39514754,
       },
       focusCanvas: false,
@@ -118,7 +118,7 @@
     const barEl = document.getElementById("ld-bar");
     const statusEl = document.getElementById("ld-status");
 
-    const EZCLOTH_SLUGS = new Set(["hayakawa", "firefly", "kiana_hof", "kiana", "furina"]);
+    const EZCLOTH_SLUGS = new Set(["hayakawa", "firefly", "kiana_hof", "kiana", "furina", "bronya", "ellen_campus", "himeko", "mei", "theresa", "nocturne", "camellya", "nanally", "chitose", "avywenna", "tololo"]);
     let bridgeReady = false;
     let pendingParams = null;
     let pendingCharMsg = null;
@@ -214,9 +214,9 @@
           if (ezGlbRes.ok) {
             glbRes = ezGlbRes;
             srcKind = "local_server_ezcloth_glb";
-            if (ezJsonRes.ok) {
-              try { ezSpec = await ezJsonRes.json(); } catch { ezSpec = {}; }
-            }
+          }
+          if (ezJsonRes.ok) {
+            try { ezSpec = await ezJsonRes.json(); } catch { ezSpec = {}; }
           }
         }
         const [finalGlbRes, mRes] = await Promise.all([
@@ -380,7 +380,7 @@
         }
       } else if (msg.type === "reset_ezcloth") {
         if (bridgeReady && window.__godotWebBridge && typeof window.__godotWebBridge.resetEzCloth === "function") {
-          window.__godotWebBridge.resetEzCloth();
+          window.__godotWebBridge.resetEzCloth(JSON.stringify(msg.config || {}));
         }
       }
     });
@@ -407,7 +407,7 @@
           const pct = Math.min(96, Math.max(6, (current / total) * 96));
           const mbCur = (current / (1024 * 1024)).toFixed(1);
           const mbTot = (total / (1024 * 1024)).toFixed(1);
-          setProgress(pct, `WASM / PCK 다운로드 중… ${mbCur} / ${mbTot} MB (${Math.round(pct)}%)`);
+          setProgress(pct, `${mbCur} / ${mbTot} MB (${Math.round(pct)}%)`);
         } else {
           setProgress(50, "엔진 컴파일 및 셰이더 초기화 중…");
         }
