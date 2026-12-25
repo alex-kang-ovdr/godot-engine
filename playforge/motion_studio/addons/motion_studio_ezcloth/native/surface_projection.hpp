@@ -57,6 +57,23 @@ class SurfaceProjection {
     std::vector<Group> groups;
     std::vector<Batch> batches;
 
+    // Conservative buckets: a collision can add work, never hide a moved
+    // endpoint. Keep masks outside the hot SIMD arrays for the dense path.
+    std::vector<uint64_t> endpoints, mobile;
+    uint64_t touched=0;
+
+    void prepare_masks(size_t vertices) {
+        auto mask=[vertices](const int *ids) {
+            uint64_t bits=0;
+            for (int k=0;k<4;++k) bits|=uint64_t(1) << (size_t(ids[k])*64/vertices);
+            return bits;
+        };
+        endpoints.reserve(batches.size());
+        mobile.reserve(groups.size());
+        for (const auto &b:batches) endpoints.push_back(mask(b.a)|mask(b.b));
+        for (const auto &g:groups) mobile.push_back(mask(g.ids));
+    }
+
     // Each wave contains only independent edges. Finish the entire wave
     // before its dependants so adjacent batches seldom read fresh stores.
     // Each vertex still sees the original Gauss-Seidel correction order.
@@ -126,11 +143,16 @@ class SurfaceProjection {
         }
     }
 
-    bool stretch_pass(Offset *offsets) const {
+    template<bool Track, bool Selective=false>
+    bool stretch_pass(Offset *offsets) {
         using namespace btClothSimd;
         const V4 one=VectorSetFloat1(1);
         bool changed=false;
         for (const auto &e:batches) {
+            // Propagate immediately to later neighbours in this pass. An
+            // earlier neighbour remains marked for the following pass.
+            if constexpr (Selective)
+                if (!(touched & endpoints[&e-batches.data()])) continue;
             XYZ a=gather(e.a,offsets), b=gather(e.b,offsets);
             XYZ d=e.span+b-a;
             V4 sq=btCloth::Dot(d,d);
@@ -144,6 +166,7 @@ class SurfaceProjection {
             }
             scatter(e.a,offsets,u);
             scatter(e.b,offsets,v);
+            if constexpr (Track) touched|=endpoints[&e-batches.data()];
             changed=true;
         }
         return changed;
@@ -233,7 +256,7 @@ class SurfaceProjection {
 
     // Project against each body plane and the travel sphere on each pass.
     // The final trim only shortens offsets that cross a plane.
-    template<bool Trim>
+    template<bool Trim, bool Track=false>
     bool constrain() {
         using namespace btClothSimd;
         const V4 one=VectorSetFloat1(1), zero=VectorSetFloat1(0);
@@ -270,6 +293,7 @@ class SurfaceProjection {
             }
             if (dirty) {
                 scatter(g.ids,delta.data(),x);
+                if constexpr (Track) touched|=mobile[&g-groups.data()];
                 changed=true;
             }
         }
@@ -308,7 +332,7 @@ class SurfaceProjection {
     }
 
 public:
-    void prepare(const Surface &c) {
+    void prepare(const Surface &c, bool sparse_stretch=false) {
         std::vector<int> ids;
         for (int i=0;i<int(c.sim.inv_mass.size());++i)
             if (c.sim.inv_mass[i]) ids.push_back(i);
@@ -329,6 +353,9 @@ public:
         delta.resize(c.targets.size());
         targets.resize(c.targets.size());
         schedule(c);
+        endpoints.clear();
+        mobile.clear();
+        if (sparse_stretch && batches.size()>=64) prepare_masks(c.targets.size());
     }
 
     void project(Surface &c,const std::vector<Capsule> &shapes,bool stretch) {
@@ -336,9 +363,21 @@ public:
         contacts(c,shapes);
         if (stretch) spans(c);
         bool settled=false;
+        bool track=stretch && !endpoints.empty();
+        touched=0;
         for (int pass=0;pass<4;++pass) {
-            bool changed=stretch && stretch_pass(delta.data());
-            if (!constrain<false>() && !changed) { settled=true; break; }
+            bool changed;
+            if (track) {
+                changed=pass==0 ? stretch_pass<true>(delta.data()) : stretch_pass<true,true>(delta.data());
+                changed=constrain<false,true>() || changed;
+                // Dense activity makes the mask branch more expensive than
+                // the full sweep. Once dense, stay dense until the next frame.
+                if (touched==UINT64_MAX) track=false;
+            } else {
+                changed=stretch && stretch_pass<false>(delta.data());
+                changed=constrain<false>() || changed;
+            }
+            if (!changed) { settled=true; break; }
         }
         if (constrain<true>()) settled=false;
         // Only a settled iteration followed by no trim proves the strain

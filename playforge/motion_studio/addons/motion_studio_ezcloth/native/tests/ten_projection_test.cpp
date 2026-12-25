@@ -48,7 +48,10 @@ static void exercise(SurfaceProjection &projection, int w, int h, unsigned seed,
     ref.sim.prepare(ref.radius, .2f);
     const auto rest = ref.sim.current;
     Surface got = ref;
+    Surface sparse = ref;
+    SurfaceProjection selective;
     projection.prepare(got);
+    selective.prepare(sparse, true);
     for (int frame = 0; frame < 64; ++frame) {
         for (int i = 0; i < w*h; ++i) {
             Vec target = rest[i];
@@ -63,6 +66,9 @@ static void exercise(SurfaceProjection &projection, int w, int h, unsigned seed,
             ref.targets[i] = got.targets[i] = target;
             ref.sim.previous[i] = got.sim.previous[i] = ref.sim.current[i];
             ref.sim.current[i] = got.sim.current[i] = p;
+            sparse.targets[i] = target;
+            sparse.sim.previous[i] = got.sim.previous[i];
+            sparse.sim.current[i] = p;
         }
         auto c = ref.targets[w]; // Always mobile; boundary at radius + travel + 1 = 3 cm.
         const Vec axis{0,0,2};
@@ -89,7 +95,10 @@ static void exercise(SurfaceProjection &projection, int w, int h, unsigned seed,
         bool stretch = (frame % 4 < 2) != bool((frame / 8) % 2);
         ref.project(shapes, stretch);
         projection.project(got, shapes, stretch);
+        selective.project(sparse, shapes, stretch);
         for (int i = 0; i < w*h; ++i) {
+            equal(ref.sim.current[i], sparse.sim.current[i], "sparse position", w,h,frame,i);
+            equal(ref.sim.previous[i], sparse.sim.previous[i], "sparse history", w,h,frame,i);
             equal(ref.sim.current[i], got.sim.current[i], "position", w,h,frame,i);
             equal(ref.sim.previous[i], got.sim.previous[i], "previous", w,h,frame,i);
             equal(ref.sim.current[i]-ref.sim.previous[i], got.sim.current[i]-got.sim.previous[i],
@@ -98,7 +107,68 @@ static void exercise(SurfaceProjection &projection, int w, int h, unsigned seed,
     }
 }
 
-int main() {
+// One local pull or capsule must wake dependent batches in the same sweep.
+// Alternate execution order to reduce cache and clock bias in --bench mode.
+static void local_activity(bool bench) {
+    constexpr int w=32, count=w*w;
+    Surface full;
+    std::vector<int32_t> triangles;
+    for (int i=0;i<count;++i) {
+        full.sim.current.push_back({float(i%w),float(i/w),0});
+        full.sim.inv_mass.push_back(i<w ? 0.f : 1.f);
+        full.weights.push_back(full.sim.inv_mass.back());
+        full.travel.push_back(i<w ? 0.f : 3.f);
+        if (i%w<w-1 && i+w<count)
+            triangles.insert(triangles.end(),{i,i+1,i+w,i+1,i+w+1,i+w});
+    }
+    if (!full.topology(triangles.data(),int(triangles.size()),1,1,1)) std::abort();
+    full.sim.prepare(full.radius,.2f);
+    Surface sparse=full;
+    SurfaceProjection dense, selective;
+    dense.prepare(full);
+    selective.prepare(sparse,true);
+    for (int mode=0;mode<4;++mode) {
+        std::vector<double> times[2];
+        const char *names[]={"idle","pull","contact","dense"};
+        for (int f=0;f<(bench ? 1100 : 80);++f) {
+            const int center=w+(f*137)%(count-w);
+            full.sim.current=full.targets;
+            if (mode==1) full.sim.current[center].z=5.f;
+            if (mode==3) for (int i=w;i<count;++i) full.sim.current[i].z=float((i+f)%7)-3;
+            std::vector<Capsule> shapes;
+            if (mode==2) {
+                auto c=full.targets[center];
+                c.z=.25f;
+                shapes.push_back({c,c,.4f,.4f,{}});
+                full.sim.current[center].z=.20f;
+            }
+            full.sim.previous=full.targets;
+            sparse.sim.current=full.sim.current;
+            sparse.sim.previous=full.sim.previous;
+            for (int i=0;i<2;++i) {
+                int index=(i+f)%2;
+                auto start=std::chrono::steady_clock::now();
+                (index ? selective : dense).project(index ? sparse : full,shapes,true);
+                auto elapsed=std::chrono::steady_clock::now()-start;
+                if (bench && f>=100) times[index].push_back(std::chrono::duration<double,std::micro>(elapsed).count());
+            }
+            for (int j=0;j<count;++j) {
+                equal(full.sim.current[j],sparse.sim.current[j],"local position",w,w,f,j);
+                equal(full.sim.previous[j],sparse.sim.previous[j],"local history",w,w,f,j);
+            }
+        }
+        if (bench) for (int i=0;i<2;++i) {
+            auto &samples=times[i];
+            std::sort(samples.begin(),samples.end());
+            std::printf("BENCH %s sparse=%d median_us=%.2f p95_us=%.2f\n",names[mode],i,
+                        samples[samples.size()/2],samples[samples.size()*95/100]);
+        }
+    }
+    std::puts("PASS sparse projection: rest, pull, contact, dense, bitwise positions/history");
+}
+
+int main(int argc, char **argv) {
+    local_activity(argc>1 && std::strcmp(argv[1],"--bench")==0);
     SurfaceProjection projection;
     for (int i = 0; i < 12; ++i)
         exercise(projection, 2+i%5, 2+(i*3)%7, 6589+i);

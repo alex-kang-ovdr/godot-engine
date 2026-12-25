@@ -79,7 +79,9 @@ struct Surface {
             }
         }
         distance_active.clear();
-        for (int i = 0; i < int(p.size()); ++i) {
+        // Free sheets and standalone spring plans have no authored travel.
+        const int travel_count = int(std::min(p.size(), travel.size()));
+        for (int i = 0; i < travel_count; ++i) {
             if (m[i] <= 0.f || travel[i] <= 0.f) continue;
             const float dw = (i < int(distance_mask.size())) ? distance_mask[i] : 1.f;
             if (dw > 0.f) distance_active.push_back(i);
@@ -90,7 +92,7 @@ struct Surface {
                 if (m[i] <= 0.f) continue;
                 const float dw = (i < int(distance_mask.size())) ? distance_mask[i] : 1.f;
                 if (dw <= 0.f) continue;
-                const float max_d = max_dist_cm >= 0.f ? std::min(max_dist_cm, travel[i]) : -1.f;
+                const float max_d = max_dist_cm >= 0.f && i < travel_count ? std::min(max_dist_cm, travel[i]) : -1.f;
                 const float eff_dk = dist_k * dw;
                 const float eff_nk = normal_k * dw;
                 const bool sphere_active = max_d >= 0.f && eff_dk > 0.f;

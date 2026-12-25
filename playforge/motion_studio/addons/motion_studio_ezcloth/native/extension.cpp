@@ -12,6 +12,7 @@ using namespace godot;
 #include "surface_projection.hpp"
 #include "constraint_profile.hpp"
 #include "packed_substeps.hpp"
+#include "part_rest.hpp"
 #include "lod_contacts.hpp"
 
 // Animated anchors, colliders and per-vertex travel limits share one solver.
@@ -76,6 +77,8 @@ class EzClothSolver : public RefCounted {
     int64_t render_count=0, transfer_ns=0, skin_ns=0;
     int64_t elapsed = 0;
     ez::PackedSubsteps substeps;
+    ez::PartRest rest;
+    bool partial_sleep=false;
     float damping=0, pull=0, follow=0, rotation=0, teleport=0, frame_rate=60, friction=.2f;
     float standard_k=.98f, stretch_k=.78f, bend_k=.22f;
     float dist_k=0, dist_max_cm=-1, dist_normal_k=1, dist_min_normal_cm=0, dist_max_normal_cm=-10;
@@ -175,6 +178,7 @@ public:
         out["level"]=lod.level;
         out["iterations"]=passes;
         out["sub_steps"]=steps;
+        out["part_sleeping"]=rest.sleeping;
         out["hz"]=frame_rate;
         return out;
     }
@@ -199,9 +203,9 @@ public:
     Ref<EzClothCollisionSet> get_collision_set() const { return collision_set; }
     bool set_collider_frames(const Array &values) { return profile.set_frames(values); }
     bool set_reference_normals(const PackedVector3Array &values) { return profile.set_normals(values); }
-    bool set_standard_rest_scale(float scale) { return ready && cloth.sim.set_standard_rest_scale(scale); }
+    bool set_standard_rest_scale(float scale) { rest.wake(); return ready && cloth.sim.set_standard_rest_scale(scale); }
     float get_standard_rest_scale() const { return cloth.sim.standard_rest_scale(); }
-    bool set_mass_scale(float scale) { return ready && cloth.sim.set_mass_scale(scale); }
+    bool set_mass_scale(float scale) { rest.wake(); return ready && cloth.sim.set_mass_scale(scale); }
     float get_particle_mass(int index) const { return ready ? cloth.sim.particle_mass(index) : 0.f; }
     bool configure(const PackedVector3Array &vertices, const PackedInt32Array &indices,
                    const PackedFloat32Array &alpha, const Dictionary &settings) {
@@ -291,6 +295,8 @@ public:
 private:
     bool prepare_constraints(const Dictionary &settings) {
         auto &sim=cloth.sim;
+        rest.wake();
+        partial_sleep=packed_constraints && bool(settings.get("partialSleep",true));
         apply_tuning_options(settings);
         if (settings.has("distanceMask")) {
             PackedFloat32Array dmask=settings.get("distanceMask",PackedFloat32Array());
@@ -332,7 +338,7 @@ private:
             std::vector<ez::Link> tethers;
             tethers.swap(sim.stretch);
             sim.prepare(cloth.radius,friction);
-            if (!rail) projection.prepare(cloth);
+            if (!rail) projection.prepare(cloth,settings.get("sparseStretch",false));
             substeps.prepare(sim,std::move(tethers),width);
         } else {
             sim.prepare(cloth.radius,friction);
@@ -739,6 +745,12 @@ private:
             prev=p-v;
         }
         if (!sim.distance.empty()) cloth.compute_target_normals();
+        // Linked layers and shared/LOD contacts can move independently of
+        // this part's inputs. Always run those paths in full.
+        const bool can_rest=partial_sleep && !reset && lod.level<0 && limits.is_null() &&
+            sim.layered.empty() && sim.external_layered.empty() &&
+            frame.origin==origin && frame.basis==basis;
+        if (!can_rest) rest.wake();
         if (!reset) {
             if (profile.active) profile.prepare_normals(cloth);
             const auto start=std::chrono::steady_clock::now();
@@ -748,7 +760,7 @@ private:
                 profile.step(cloth,shapes,dt,from_world(acceleration),motion_delta(frame,dt),width);
             } else if (!packed_constraints && sim_mode==2) {
                 cloth.step_xpbd(dt,cm(acceleration),0.f,shapes,steps);
-            } else {
+            } else if (!can_rest || !rest.begin(cloth,last,shapes,cm(acceleration),dt)) {
                 interpolated=shapes;
                 for (int k=0;k<steps;++k) {
                     float t=float(k+1)/steps;
@@ -771,6 +783,7 @@ private:
                     sim.project_contacts(shapes,dt,width);
                     sim.solve_layered(true);
                 }
+                if (can_rest) rest.finish(cloth);
             }
             // Common world-space limits run after every simulation backend.
             // Move the history with the correction to avoid injecting velocity.
