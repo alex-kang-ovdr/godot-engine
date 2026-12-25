@@ -1,5 +1,7 @@
 # EzCloth Cutting Lab
 
+이 샘플은 MotionStudio 코어 없이도 실행할 수 있다. Windows 실행 스크립트는 샘플에 EzCloth 애드온 연결이 없을 때만 공유 애드온으로 정션을 만든다. [네이티브 빌드 안내](../../addons/motion_studio_ezcloth/README.md)에 따라 DLL을 먼저 준비한다. 엔진 및 로컬 캐릭터 데이터는 저장소에 포함되지 않는다.
+
 [실험 페이지에서 실행](https://playhub-dev-2611.web.app/Experiments/ezcloth-cutting/) · PC와 모바일의 WebGL 2 브라우저에서 렌더링한다. 개발 PC를 종료해도 위 주소는 유지된다.
 
 Windows에서 [Run_Cutting_Lab.cmd](Run_Cutting_Lab.cmd)를 실행한다. MotionStudio의 Godot 4.8과 이 프로젝트의 기존 local/nm/eve.glb 및 local/nm/tachy.glb를 사용한다. 기존 비교 장면은 그대로 두고 [전용 장면](demo/cutting_lab.tscn)에서 같은 Avatar와 EzCloth 헤어 시뮬레이션을 불러온다. 기본 캐릭터는 타키다. 원본 GLB에는 쓰지 않는다. 처음 준비할 때는 Node.js로 `node tools/extract_cutting_idle.mjs`를 실행해 로컬 모션 묶음에서 대기 동작 두 개를 추출한다. 로컬 원본은 작업 폴더에 두고 웹 빌드에서는 최적화한 모델 두 개를 불러온다.

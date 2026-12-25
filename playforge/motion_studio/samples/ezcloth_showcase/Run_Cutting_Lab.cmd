@@ -2,6 +2,14 @@
 setlocal
 set "engine=%~dp0..\..\engine\Godot_v4.8-stable_win64.exe"
 if not exist "%engine%" goto missing
+if not exist "%~dp0addons\motion_studio_ezcloth" (
+    if not exist "%~dp0..\..\addons\motion_studio_ezcloth\plugin.cfg" goto missing
+    mklink /J "%~dp0addons\motion_studio_ezcloth" "%~dp0..\..\addons\motion_studio_ezcloth" >nul || exit /b 1
+)
+if not exist "%~dp0addons\motion_studio_ezcloth\bin\ezcloth.dll" (
+    echo Build the EzCloth native addon before running the showcase.
+    exit /b 1
+)
 if not exist "%~dp0local\nm\eve.glb" goto missing
 if not exist "%~dp0local\nm\tachy.glb" goto missing
 if not exist "%~dp0local\cutting_idle.json" node "%~dp0tools\extract_cutting_idle.mjs"
