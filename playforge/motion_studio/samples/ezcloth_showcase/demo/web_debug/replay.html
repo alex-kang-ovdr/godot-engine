@@ -67,19 +67,41 @@
     <div class="zoom"><button id="in" aria-label="확대">＋</button><button id="out" aria-label="축소">−</button></div>
   </section>
   <aside id="tuning" hidden>
-    <div class="toolbar-row">
+    <div id="tuning-tabs-row" class="toolbar-row">
       <div class="seg" id="tuning-tabs">
         <button data-pane="cloth" class="active">클로스 튜닝</button>
         <button data-pane="wind">바람 조절</button>
       </div>
       <label class="chip-toggle"><input type="checkbox" id="chk-ez-enabled" checked>EzCloth</label>
     </div>
-    <div class="toolbar-row">
+    <div id="tuning-io-row" class="toolbar-row">
       <div class="seg tuning-io">
         <button id="btn-tuning-save">저장</button><button id="btn-tuning-load">로드</button><button id="btn-tuning-reset">리셋</button>
       </div>
       <span class="mono" role="status" id="tuning-status">준비 중</span>
     </div>
+    <section id="lod-panel" class="card lod-panel">
+      <h3>LOD · 충돌 품질</h3>
+      <div class="lod-controls">
+        <label>Cloth LOD<select id="cloth-lod"><option value="auto">Auto</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4 · OFF</option></select></label>
+        <label>Collision<select id="collision-lod"><option value="auto">Auto</option><option value="-1">-1 · Legacy 복원</option><option value="0">0 · Hull64</option><option value="1">1 · Hull32</option><option value="2">2 · Hull16</option><option value="3">3 · Simple</option><option value="4">4 · OFF</option></select></label>
+        <label>Character LOD<select id="character-lod"><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
+        <label class="chip-toggle"><input type="checkbox" id="chk-triangle-contact">Triangle Contact</label>
+      </div>
+      <div class="part-lod-row">
+        <label>부위<select id="lod-part"><option value="">선택</option></select></label>
+        <label>Cloth<select id="part-cloth-lod"><option value="inherit">상속</option><option value="auto">Auto</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4 · OFF</option></select></label>
+        <label>Collision<select id="part-collision-lod"><option value="inherit">상속</option><option value="auto">Auto</option><option value="-1">-1 · Legacy 복원</option><option value="0">0 · Hull64</option><option value="1">1 · Hull32</option><option value="2">2 · Hull16</option><option value="3">3 · Simple</option><option value="4">4 · OFF</option></select></label>
+        <button id="btn-apply-part-lod" type="button">부위 적용</button>
+      </div>
+      <small class="lod-help">Auto는 캐릭터 LOD를 따릅니다. 0~2는 캡슐을 64·32·16면 Hull로 근사합니다. Legacy는 기존 충돌 순서를 복원합니다. 삼각형 접촉은 0~3에서 적용됩니다.</small>
+    </section>
+    <section class="card benchmark-card">
+      <div class="benchmark-heading"><h3>LOD 벤치마크</h3><button id="btn-benchmark-start" type="button">시작</button><button id="btn-benchmark-cancel" type="button" disabled>취소</button></div>
+      <div id="benchmark-status" class="mono small">대기</div>
+      <small class="lod-help">동일 클립에서 준비 8프레임 후 최대 60프레임을 측정합니다. 침투는 공통 캡슐 대비 최댓값, 간격은 평균입니다.</small>
+      <div class="benchmark-scroll"><table><thead><tr><th>Case</th><th>Cloth</th><th>충돌</th><th>P95</th><th>입자</th><th>접촉</th><th>침투</th><th>간격</th></tr></thead><tbody id="benchmark-rows"><tr><td colspan="8">측정 결과 없음</td></tr></tbody></table></div>
+    </section>
     <div id="pane-cloth" class="card">
       <h3 id="part-title">주 메시</h3>
       <div id="ez-sliders" class="slider-grid"></div>

@@ -8,7 +8,7 @@ def stage_extension(project: Path, *, sheet: bool = False) -> None:
     dest = project / "addons" / "motion_studio_ezcloth"
     for subdir in ("runtime", "bin"):
         (dest / subdir).mkdir(parents=True, exist_ok=True)
-    for script in ("binding.gd", "chain.gd", "cloth.gd"):
+    for script in ("binding.gd", "chain.gd", "cloth.gd", "cloth_lod.gd"):
         shutil.copy2(source / "runtime" / script, dest / "runtime" / script)
     for name in (("ezcloth", "ezcloth_sheet") if sheet else ("ezcloth",)):
         for suffix in (".dll", ".wasm"):

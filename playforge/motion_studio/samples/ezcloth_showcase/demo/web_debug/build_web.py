@@ -407,7 +407,7 @@ def export_godot_web() -> None:
     stage_demo.mkdir(parents=True, exist_ok=True)
     GODOT_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    for fn in ("main.tscn", "main.gd", "replay.gd", "web_asset.gd", "live_solver.gd", "live.gd",
+    for fn in ("main.tscn", "main.gd", "replay.gd", "web_asset.gd", "live_solver.gd", "live.gd", "lod_benchmark.gd",
                "cape_skin.gd", "gideon_cloth_skin.gd", "countess_hair_skin.gd", "web_skin.gd", "ten_skin.gd", "patch_binding.gd", "turntable.gd", "shogun_waist.gd",
                "shogun_panels.gd", "shogun_debug.gd"):
         shutil.copy2(WEB_DEBUG_DIR / fn, stage_demo.parent / fn)

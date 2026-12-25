@@ -69,9 +69,89 @@ let ready = false;
 let running = true;
 let alpha = true;
 let wire = false;
+let latestState = null;
 function send(type, params = {}) {
   if (ready) player.contentWindow.postMessage({type: "gd_cmd", cmd: {type, ...params}}, location.origin);
 }
+const lodSelects = {cloth:el("cloth-lod"), collision:el("collision-lod"), character:el("character-lod")};
+const partSelect = el("lod-part");
+const partClothSelect = el("part-cloth-lod");
+const partCollisionSelect = el("part-collision-lod");
+const triangleContactInput = el("chk-triangle-contact");
+const benchmarkRows = el("benchmark-rows");
+const benchmarkStatus = el("benchmark-status");
+const benchmarkStart = el("btn-benchmark-start");
+const benchmarkCancel = el("btn-benchmark-cancel");
+const lodValue = value => value === "auto" || value === "inherit" ? value : Math.max(-1, Math.min(4, Math.round(Number(value))));
+function setSelectUnlessFocused(select, value) {
+  if (value !== undefined && document.activeElement !== select) select.value = String(value);
+}
+let partSnapshot = "";
+let benchmarkSnapshot = "";
+function renderLodState(state) {
+  const lod = state.lod || {};
+  setSelectUnlessFocused(lodSelects.cloth, lod.cloth);
+  setSelectUnlessFocused(lodSelects.collision, lod.collision);
+  setSelectUnlessFocused(lodSelects.character, lod.character);
+  if (typeof state.triangle_contact === "boolean" && document.activeElement !== triangleContactInput) triangleContactInput.checked = state.triangle_contact;
+  const available = Array.isArray(lod.parts_available) ? lod.parts_available : Object.keys(lod.parts || {});
+  const prior = partSelect.value;
+  const ids = available.map(part => typeof part === "string" ? part : String(part.id ?? "")).filter(Boolean);
+  if (partSelect.options.length !== ids.length + 1 || ids.some((id, i) => partSelect.options[i + 1]?.value !== id)) {
+    partSelect.replaceChildren(new Option("선택", ""));
+    available.forEach(part => {
+      const id = typeof part === "string" ? part : String(part.id ?? "");
+      if (id) partSelect.add(new Option(typeof part === "string" ? part : String(part.label ?? id), id));
+    });
+    if ([...partSelect.options].some(option => option.value === prior)) partSelect.value = prior;
+  }
+  const override = (lod.parts || {})[partSelect.value] || {};
+  // Telemetry is frequent. Only replace a draft when the selected part or
+  // the committed override changes, including after a successful Apply.
+  const snapshot = JSON.stringify([state.model, partSelect.value, override]);
+  if (snapshot === partSnapshot) return;
+  partSnapshot = snapshot;
+  setSelectUnlessFocused(partClothSelect, override.cloth ?? "inherit");
+  setSelectUnlessFocused(partCollisionSelect, override.collision ?? "inherit");
+}
+function renderBenchmark(benchmark) {
+  if (!benchmark || typeof benchmark !== "object") return;
+  const status = String(benchmark.status || "idle");
+  const progress = Number(benchmark.progress);
+  benchmarkStatus.textContent = `${status.toUpperCase()}${Number.isFinite(progress) ? ` · ${Math.round(progress * 100)}%` : ""}`;
+  benchmarkStart.disabled = status === "running";
+  benchmarkCancel.disabled = status !== "running";
+  const rows = Array.isArray(benchmark.rows) ? benchmark.rows : [];
+  const snapshot = JSON.stringify([status, rows]);
+  if (snapshot === benchmarkSnapshot) return;
+  benchmarkSnapshot = snapshot;
+  el("lod-panel").inert = status === "running";
+  benchmarkRows.replaceChildren();
+  if (!rows.length) {
+    const tr = document.createElement("tr"), td = document.createElement("td");
+    td.colSpan = 8;
+    td.textContent = status === "running" ? "첫 샘플 대기 중…" : "측정 결과 없음";
+    tr.append(td); benchmarkRows.append(tr); return;
+  }
+  const fmt = (value, suffix = "") => Number.isFinite(Number(value)) ? `${Number(value).toFixed(2)}${suffix}` : "—";
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    const values = [row.label ?? row.case ?? "—", fmt(row.cloth_ms," ms"), fmt(row.collision_ms," ms"), fmt(row.p95_ms," ms"), row.particles ?? "—", fmt(row.contacts), fmt(row.penetration_mm," mm"), fmt(row.gap_mm," mm")];
+    values.forEach(value => { const td = document.createElement("td"); td.textContent = String(value); tr.append(td); });
+    benchmarkRows.append(tr);
+  }
+}
+Object.entries(lodSelects).forEach(([key, select]) => select.addEventListener("change", () => {
+  send("set_lod", {[key === "character" ? "character_lod" : `${key}_lod`]:lodValue(select.value)});
+}));
+partSelect.addEventListener("change", () => renderLodState(latestState || {}));
+el("btn-apply-part-lod").onclick = () => {
+  if (!partSelect.value) return;
+  send("set_lod", {part:partSelect.value, cloth_lod:lodValue(partClothSelect.value), collision_lod:lodValue(partCollisionSelect.value)});
+};
+triangleContactInput.addEventListener("change", event => send("set_triangle_contact", {enabled:event.target.checked}));
+benchmarkStart.onclick = () => send("benchmark", {action:"start"});
+benchmarkCancel.onclick = () => send("benchmark", {action:"cancel"});
 const { WIND_SLIDERS, WIND_PRESETS, buildSliderGroup } = MotionTuning;
 const windState = {...WIND_PRESETS.calm};
 let active = null;
@@ -199,8 +279,14 @@ function load() {
     el("physics-toolbar").inert = true;
     el("tuning-status").textContent = "준비 중";
   }
-  el("physics-toolbar").hidden = el("tuning-toggle").hidden = el("map-time").hidden = !paragon;
-  el("tuning").hidden = !paragon || !panelOpen;
+  el("physics-toolbar").hidden = !paragon;
+  el("tuning-toggle").hidden = !live;
+  el("map-time").hidden = !paragon;
+  el("tuning-tabs-row").hidden = el("tuning-io-row").hidden = !paragon;
+  el("pane-cloth").hidden = !paragon;
+  el("pane-wind").hidden = true;
+  el("tuning").hidden = !live || !panelOpen;
+  el("tuning").inert = !live;
   el("forces").hidden = !live || paragon;
   updateArmorControls();
   clips.forEach((btn, i) => {
@@ -239,6 +325,9 @@ el("out").onclick = () => send("set_camera", {zoom_factor: 1.25});
 window.addEventListener("message", event => {
   if (event.origin !== location.origin || event.source !== player.contentWindow || event.data?.type !== "gd_state") return;
   const state = event.data.state;
+  latestState = state;
+  renderLodState(state);
+  renderBenchmark(state.benchmark);
   if (!ready) {
     ready = true;
     load();

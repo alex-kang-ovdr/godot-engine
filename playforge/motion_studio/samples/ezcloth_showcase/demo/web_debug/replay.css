@@ -64,6 +64,26 @@ footer { color:var(--muted); font-size:12px; padding:7px 14px; border-top:1px so
 #tuning input {min-width:0; cursor:pointer; accent-color:var(--teal)}
 #tuning .toolbar-row {justify-content:space-between}
 #tuning-status {color:var(--teal);font-size:11px}
+.lod-panel {margin:8px 0;padding:8px}
+.lod-panel h3,.benchmark-card h3 {margin:0 0 6px;color:var(--teal);font-size:12px}
+.lod-controls,.part-lod-row {display:flex;align-items:end;gap:5px;flex-wrap:wrap}
+.lod-controls label,.part-lod-row label {display:grid;gap:3px;color:var(--muted);font-size:10px}
+.lod-controls select,.part-lod-row select {min-width:88px;padding:3px 5px;font-size:10px}
+.lod-controls .chip-toggle {display:flex;align-items:center;align-self:end;color:var(--text);padding:4px}
+.lod-controls .chip-toggle input {width:auto}
+.part-lod-row {margin-top:7px;padding-top:7px;border-top:1px solid var(--border)}
+.part-lod-row button,.benchmark-heading button {padding:4px 7px;font-size:10px}
+.lod-help {display:block;margin-top:6px;color:var(--muted);font-size:9px;line-height:1.35}
+.benchmark-card {margin-bottom:8px;padding:8px;min-width:0}
+.benchmark-heading {display:flex;align-items:center;gap:4px}
+.benchmark-heading h3 {flex:1}
+#benchmark-status {margin:0 0 5px;color:var(--orange)}
+.benchmark-scroll {overflow-x:auto}
+.benchmark-card table {width:100%;border-collapse:collapse;white-space:nowrap;font:9px/1.3 ui-monospace,monospace}
+.benchmark-card th,.benchmark-card td {padding:3px 4px;border-bottom:1px solid var(--border);text-align:right}
+.benchmark-card th:first-child,.benchmark-card td:first-child {text-align:left}
+.benchmark-card th {color:var(--muted)}
+.benchmark-card td {color:var(--text)}
 #wind-compass {display:block;margin:10px auto 4px}
 #wind-readout {text-align:center;margin-bottom:12px}
 #wind-presets {display:flex;flex-wrap:wrap;justify-content:center}

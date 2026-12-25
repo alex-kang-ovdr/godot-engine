@@ -61,6 +61,7 @@ struct Distance {
 #include "layered.hpp"
 
 class Solver {
+    friend struct LodContacts;
     friend class FreeSheet;
     friend class PackedSubsteps;
     friend class ConstraintProfile;

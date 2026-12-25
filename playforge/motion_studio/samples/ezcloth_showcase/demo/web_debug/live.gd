@@ -10,6 +10,8 @@ var lengths := [240,240,180]
 const TICK := 1.0/60.0
 const INPUT_DIR := "user://ezcloth-input"
 var solver := Live.new()
+var lod_control := preload("lod_benchmark.gd").new()
+var _saved_frame := 0
 var manifest := {}
 var clip_id := 0
 var seek_to := -1
@@ -234,6 +236,7 @@ func select_clip(id: String, clip: int) -> void:
 		if solver.cape != null and solver.bone_mode:
 			yaw = PI + 0.25
 			_orbit()
+	lod_control.bind(solver)
 	lengths = Live.lengths(solver.model)
 	clip_id = clip
 	credit = 0
@@ -328,6 +331,31 @@ func _advance(index: int) -> bool:
 	return true
 
 func command(cmd: Dictionary) -> void:
+	if lod_control.running():
+		if cmd.get("type") == "benchmark" and cmd.get("action") == "cancel":
+			lod_control.finish("cancelled")
+			_restart(_saved_frame)
+		return
+	if cmd.get("type") in ["benchmark", "set_lod", "set_triangle_contact"]:
+		if status != "playing":
+			return
+		lod_control.bind(solver)
+		match cmd.type:
+			"benchmark":
+				if cmd.get("action") == "start":
+					_saved_frame = maxi(0, shown)
+					lod_control.start(lengths[clip_id])
+			"set_lod":
+				lod_control.set_lod(cmd)
+			"set_triangle_contact":
+				lod_control.triangle_contact = bool(cmd.get("enabled", false))
+				lod_control.apply()
+		return
+	_handle_command(cmd)
+	if status == "playing" and cmd.get("type") in ["tuning", "set_ezcloth_part", "armor", "mapping", "force"]:
+		lod_control.bind(solver)
+
+func _handle_command(cmd: Dictionary) -> void:
 	match cmd.get("type"):
 		"set_turntable":
 			if bool(cmd.get("reset", false)):
@@ -503,7 +531,14 @@ func command(cmd: Dictionary) -> void:
 
 func _tick(dt: float) -> void:
 	# Bound catch-up work; never skip a constraint step or use a huge dt.
-	if seek_to >= 0:
+	if lod_control.running():
+		if not _advance(lod_control.frame):
+			lod_control.finish("error")
+			return
+		lod_control.sample()
+		if not lod_control.running():
+			_restart(_saved_frame)
+	elif seek_to >= 0:
 		for i in 8:
 			if not _advance(shown + 1):
 				return
@@ -566,7 +601,8 @@ func _process(dt: float) -> void:
 	if elapsed < 0.05:
 		return
 	elapsed = 0
-	var state := {"status":status, "frame":shown, "count":lengths[clip_id], "lengths":lengths,
+	var state := {"lod":lod_control.lod, "benchmark":lod_control.benchmark, "triangle_contact":lod_control.triangle_contact,
+		"status":status, "frame":shown, "count":lengths[clip_id], "lengths":lengths,
 		"playing":playing, "loop":looping, "auto_cycle":auto_cycle, "fps":1.0/TICK, "speed":speed,
 		"cam_dist":distance, "jump_active":solver.jump_active, "jump_y":solver.jump_y,
 		"turntable_degrees":turntable.rotation_degrees.y, "camera_yaw":yaw,

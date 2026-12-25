@@ -1,4 +1,5 @@
 #include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/godot.hpp>
 #include <godot_cpp/variant/variant.hpp>
@@ -6,10 +7,12 @@
 
 using namespace godot;
 #include "bone_mapping.hpp"
+#include "collision_set.hpp"
 #include "free_sheet.hpp"
 #include "surface_projection.hpp"
 #include "constraint_profile.hpp"
 #include "packed_substeps.hpp"
+#include "lod_contacts.hpp"
 
 // Animated anchors, colliders and per-vertex travel limits share one solver.
 // GDScript performs skinning outside the measured simulation interval.
@@ -30,6 +33,10 @@ bool valid(Vector3 v) { return v.is_finite() && v.length_squared()<1.e12f; }
 class EzClothSolver : public RefCounted {
     GDCLASS(EzClothSolver, RefCounted)
     ez::Surface cloth;
+    ez::LodContacts lod;
+    Dictionary baseline, overrides;
+    int passes=1;
+    double step_us=0;
     ez::SurfaceProjection projection;
     ez::ConstraintProfile profile;
     // Clip inputs and source constraints use SI. Legacy links use centimetres.
@@ -74,6 +81,7 @@ class EzClothSolver : public RefCounted {
     float dist_k=0, dist_max_cm=-1, dist_normal_k=1, dist_min_normal_cm=0, dist_max_normal_cm=-10;
     bool packed_constraints=false;
     int64_t last_advance_ns=0;
+    Ref<EzClothCollisionSet> collision_set;
     int steps=3, width=8, rail=0, sim_mode=0;
     bool enable_standard=true, stretch=true, enable_bend=true, enable_distance=false, ready=false;
     float previous_dt=0;
@@ -111,6 +119,13 @@ class EzClothSolver : public RefCounted {
 
 protected:
     static void _bind_methods() {
+        ClassDB::bind_method(D_METHOD("set_lod_settings","settings"),&EzClothSolver::set_lod_settings);
+        ClassDB::bind_method(D_METHOD("set_collision_lod","level"),&EzClothSolver::set_collision_lod);
+        ClassDB::bind_method(D_METHOD("set_triangle_contact","enabled"),&EzClothSolver::set_triangle_contact);
+        ClassDB::bind_method(D_METHOD("set_collision_measurement","enabled"),&EzClothSolver::set_collision_measurement);
+        ClassDB::bind_method(D_METHOD("get_collision_stats"),&EzClothSolver::get_collision_stats);
+        ClassDB::bind_method(D_METHOD("set_collision_set","set"),&EzClothSolver::set_collision_set);
+        ClassDB::bind_method(D_METHOD("get_collision_set"),&EzClothSolver::get_collision_set);
         ClassDB::bind_method(D_METHOD("set_standard_rest_scale","scale"),&EzClothSolver::set_standard_rest_scale);
         ClassDB::bind_method(D_METHOD("get_standard_rest_scale"),&EzClothSolver::get_standard_rest_scale);
         ClassDB::bind_method(D_METHOD("set_mass_scale","scale"),&EzClothSolver::set_mass_scale);
@@ -139,6 +154,49 @@ protected:
     }
 
 public:
+    bool set_collision_lod(int level) {
+        if (level< -1 || level>4) return false;
+        if (level!=lod.level) { last.clear(); lod.set_level(level); }
+        return true;
+    }
+    bool set_triangle_contact(bool enabled) { lod.triangles=enabled; return true; }
+    void set_collision_measurement(bool enabled) { lod.measure=enabled; }
+    Dictionary get_collision_stats() const {
+        Dictionary out;
+        out["serial"]=int64_t(lod.serial);
+        out["particles"]=lod.particle_count(cloth.sim);
+        out["contacts"]=int64_t(lod.stats.contacts);
+        out["plane_tests"]=int64_t(lod.stats.plane_tests);
+        out["collision_us"]=lod.contact_us;
+        out["cloth_us"]=step_us;
+        out["penetration_mm"]=lod.penetration;
+        out["gap_sum_mm"]=lod.gap;
+        out["samples"]=lod.samples;
+        out["level"]=lod.level;
+        out["iterations"]=passes;
+        out["sub_steps"]=steps;
+        out["hz"]=frame_rate;
+        return out;
+    }
+    bool set_lod_settings(const Dictionary &settings) {
+        if (!ready) return false;
+        if (overrides==settings) return true;
+        Dictionary opts=baseline.duplicate();
+        const char *keys[]={"target_framerate","sub_steps","enable_standard","enable_stretch","enable_bend","enable_distance"};
+        const char *native[]={"targetFramerate","subSteps","enableStandard","enableStretch","enableBend","enableDistance"};
+        for (int i=0;i<6;++i) if (settings.has(keys[i])) opts[native[i]]=settings[keys[i]];
+        if (profile.active) {
+            // Authored graphs have one solve and their own constraint weights.
+            frame_rate=option(opts,"targetFramerate",60,1,240);
+        } else {
+            if (!prepare_constraints(opts)) return false;
+            passes=int(option(settings,"iterations",1,1,64));
+        }
+        overrides=settings.duplicate();
+        return true;
+    }
+    void set_collision_set(const Ref<EzClothCollisionSet> &set) { collision_set=set; }
+    Ref<EzClothCollisionSet> get_collision_set() const { return collision_set; }
     bool set_collider_frames(const Array &values) { return profile.set_frames(values); }
     bool set_reference_normals(const PackedVector3Array &values) { return profile.set_normals(values); }
     bool set_standard_rest_scale(float scale) { return ready && cloth.sim.set_standard_rest_scale(scale); }
@@ -203,6 +261,12 @@ public:
             }
             sim.prepare(cloth.radius*(units*.01f),friction);
         }
+        if (!EzClothCollisionSet::from_settings(settings,collision_set)) return false;
+        baseline=settings.duplicate(true);
+        overrides=Dictionary();
+        passes=1;
+        lod=ez::LodContacts{};
+        lod.indices.assign(indices.ptr(),indices.ptr()+indices.size());
         ready=true;
         return true;
     }
@@ -211,7 +275,17 @@ public:
         // Authored graphs contain their own weights and require configure() to replace.
         if (!ready || profile.active || settings.has("constraintProfile")) return false;
         if (bool(settings.get("packedConstraints",packed_constraints))!=packed_constraints) return false;
-        return prepare_constraints(settings);
+        Ref<EzClothCollisionSet> next=collision_set;
+        if (settings.has("colliders") && !EzClothCollisionSet::from_settings(settings,next)) return false;
+        if (!prepare_constraints(settings)) return false;
+        collision_set=next;
+        baseline=settings.duplicate(true);
+        if (!overrides.is_empty()) {
+            Dictionary saved=overrides;
+            overrides=Dictionary();
+            return set_lod_settings(saved);
+        }
+        return true;
     }
 
 private:
@@ -616,6 +690,13 @@ public:
 
     PackedVector3Array advance(const PackedVector3Array &target, const PackedVector4Array &capsules,
                                Transform3D frame, Vector3 acceleration, float dt, bool reset) {
+        return advance_impl(target,capsules,frame,acceleration,dt,reset,collision_set);
+    }
+
+private:
+    PackedVector3Array advance_impl(const PackedVector3Array &target, const PackedVector4Array &capsules,
+                               Transform3D frame, Vector3 acceleration, float dt, bool reset,
+                               const Ref<EzClothCollisionSet> &limits) {
         const auto start_advance=std::chrono::steady_clock::now();
         last_advance_ns=0;
         auto &sim=cloth.sim;
@@ -631,7 +712,13 @@ public:
                     !valid({a.x,a.y,a.z}) || !valid({b.x,b.y,b.z})) return {};
             shapes.push_back({from_world({a.x,a.y,a.z}),from_world({b.x,b.y,b.z}),a.w*units,b.w*units,{}});
         }
-        if (!profile.valid_frames(shapes.size())) return {};
+        if (!profile.valid_frames(shapes.size()) || (limits.is_valid() && !limits->ready())) return {};
+        lod.begin();
+        step_us=0;
+        if (lod.level>=0) {
+            lod.reference.swap(shapes);
+            shapes.clear();
+        }
         Vec shift=cm(frame.origin-origin);
         reset=reset || previous_dt==0 || dt<=1.e-6f ||
             (teleport>0 && ez::length(shift)>teleport*dt);
@@ -670,7 +757,7 @@ public:
                         interpolated[i].b=last[i].b+(shapes[i].b-last[i].b)*t;
                     }
                     if (packed_constraints) substeps.step(sim,dt/steps,cm(acceleration),interpolated,steps,k);
-                    else sim.step(dt/steps,cm(acceleration),0,interpolated,1,width,steps,k);
+                    else sim.step(dt/steps,cm(acceleration),0,interpolated,passes,width,steps,k);
                 }
                 if (rail) {
                     if (stretch) cloth.constrain_rail(rail);
@@ -685,8 +772,26 @@ public:
                     sim.solve_layered(true);
                 }
             }
-            elapsed+=std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now()-start).count();
+            // Common world-space limits run after every simulation backend.
+            // Move the history with the correction to avoid injecting velocity.
+            const auto contact_start=std::chrono::steady_clock::now();
+            const float pad=cloth.radius*.01f*units;
+            if (lod.level>=0) lod.project(sim,pad,units);
+            if (lod.level!=4 && limits.is_valid() && !limits->empty()) {
+                for (int i=0;i<target.size();++i) {
+                    if (!sim.inv_mass[i] || (!sim.collision_enabled.empty() && !sim.collision_enabled[i])) continue;
+                    Vector3 p=to_world(sim.current[i]);
+                    Vector3 corrected=limits->project_lod(p,cloth.radius*.01f,lod.level);
+                    Vec offset=from_world(corrected-p);
+                    sim.current[i]+=offset;
+                    sim.previous[i]+=offset;
+                }
+            }
+            const auto end=std::chrono::steady_clock::now();
+            lod.contact_us=std::chrono::duration<double,std::micro>(end-contact_start).count();
+            step_us=std::chrono::duration<double,std::micro>(end-start).count();
+            elapsed+=std::chrono::duration_cast<std::chrono::nanoseconds>(end-start).count();
+            lod.audit(sim,pad,units);
         }
         last=shapes;
         origin=frame.origin;
@@ -706,6 +811,7 @@ public:
 
 static void initialize(ModuleInitializationLevel level) {
     if (level==MODULE_INITIALIZATION_LEVEL_SCENE) {
+        ClassDB::register_class<EzClothCollisionSet>();
         ClassDB::register_class<EzClothSolver>();
         ClassDB::register_class<EzClothBoneMap>();
     }

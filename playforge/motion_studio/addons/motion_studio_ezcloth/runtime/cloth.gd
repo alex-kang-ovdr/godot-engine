@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Binding = preload("binding.gd")
+const ClothLod = preload("cloth_lod.gd")
 const LIBRARY := "res://addons/motion_studio_ezcloth/bin/ezcloth.gdextension"
 var solver: RefCounted
 var settings: Dictionary
@@ -9,6 +10,9 @@ var points := PackedVector3Array()
 var triangles := PackedInt32Array()
 var _elapsed := 0.0
 var _pending_reset := true
+var cloth_lod_level := 0
+var collision_lod_level := -1
+var _lod_settings: Dictionary = {}
 
 static func available() -> bool:
 	if not ClassDB.class_exists("EzClothSolver") and FileAccess.file_exists(LIBRARY):
@@ -42,6 +46,51 @@ func configure(vertices: PackedVector3Array, indices: PackedInt32Array,
 	acceleration += _vector(settings.get("simpleExternalForce", {})) * settings.get("targetFramerate", 60)
 	_elapsed = 0.0
 	_pending_reset = true
+	cloth_lod_level = 0
+	collision_lod_level = -1
+	_lod_settings = {}
+	return true
+
+## Apply independently selected cloth and collider quality levels. Level 0
+## restores native baseline; level 4 turns cloth simulation off / collision off.
+func apply_lod(cloth_level: int, collision_level: int) -> bool:
+	if not solver or cloth_level < 0 or cloth_level > ClothLod.MAX_LEVEL or collision_level < -1 or collision_level > ClothLod.MAX_LEVEL:
+		return false
+	var policy := ClothLod.new()
+	return apply_lod_settings(cloth_level, collision_level, policy.settings_for(cloth_level))
+
+## Controller entry point allowing per-instance editable preset values.
+func apply_lod_settings(cloth_level: int, collision_level: int, lod_settings: Dictionary) -> bool:
+	if not solver or cloth_level < 0 or cloth_level > ClothLod.MAX_LEVEL or collision_level < -1 or collision_level > ClothLod.MAX_LEVEL:
+		return false
+	if not solver.has_method("set_lod_settings") or not solver.has_method("set_collision_lod"):
+		return false
+	if not solver.set_lod_settings(lod_settings):
+		return false
+	if not solver.set_collision_lod(collision_level):
+		return false
+	if cloth_lod_level == ClothLod.MAX_LEVEL and cloth_level < ClothLod.MAX_LEVEL:
+		_pending_reset = true
+		_elapsed = 0.0
+	cloth_lod_level = cloth_level
+	collision_lod_level = collision_level
+	_lod_settings = lod_settings.duplicate(true)
+	return true
+
+## Direct level selection for character/showcase drivers that do not need a name map.
+func set_character_lod(level: int, policy: ClothLod = null, part: String = "") -> bool:
+	if level < 0:
+		return false
+	if policy == null:
+		policy = ClothLod.new()
+	var levels := policy.resolve_level(level, part)
+	return apply_lod_settings(levels.cloth, levels.collision, policy.settings_for(levels.cloth))
+
+## Enables/disables triangle contact in native collision routing.
+func set_triangle_contact(enabled: bool) -> bool:
+	if not solver or not solver.has_method("set_triangle_contact"):
+		return false
+	solver.set_triangle_contact(enabled)
 	return true
 
 func update_settings(cloth: Dictionary) -> bool:
@@ -55,6 +104,17 @@ func update_settings(cloth: Dictionary) -> bool:
 	acceleration += _vector(settings.get("simpleExternalForce", {})) * settings.get("targetFramerate", 60)
 	return true
 
+# Share the same native handle across surfaces. The owner updates drivers once
+# before the simulation steps. Do not also submit those shapes as capsules.
+func set_collision_set(shared: RefCounted) -> bool:
+	if not solver or (shared and not shared.is_class("EzClothCollisionSet")):
+		return false
+	solver.set_collision_set(shared)
+	return true
+
+func get_collision_set() -> RefCounted:
+	return solver.get_collision_set() if solver else null
+
 # Inputs are world-space metres. Each capsule has two centres and two radii.
 func step(targets: PackedVector3Array, frame: Transform3D, shapes: Array, dt: float, reset: bool) -> bool:
 	if not solver or targets.size() != points.size() or not is_finite(dt) or dt < 0:
@@ -65,13 +125,21 @@ func step(targets: PackedVector3Array, frame: Transform3D, shapes: Array, dt: fl
 		var b: Vector3 = shape[1]
 		caps.append(Vector4(a.x, a.y, a.z, shape[2]))
 		caps.append(Vector4(b.x, b.y, b.z, shape[3]))
-	var tick := 1.0 / clampf(settings.get("targetFramerate", 60), 1.0, 240.0)
+	if cloth_lod_level == ClothLod.MAX_LEVEL:
+		var reset_points: PackedVector3Array = solver.advance(targets, caps, frame, acceleration, 0.0, true)
+		if reset_points.is_empty():
+			return false
+		points = reset_points
+		_pending_reset = true
+		_elapsed = 0.0
+		return true
+	var tick := 1.0 / clampf(_lod_settings.get("target_framerate", settings.get("targetFramerate", 60)), 1.0, 240.0)
 	var fixed: bool = settings.get("useFixedTimeStep", true)
 	reset = reset or _pending_reset or dt == 0.0
 	if reset:
 		_elapsed = 0.0
 	else:
-		_elapsed = minf(_elapsed + dt, tick * clampi(settings.get("subSteps", 3), 1, 16))
+		_elapsed = minf(_elapsed + dt, tick * clampi(_lod_settings.get("sub_steps", settings.get("subSteps", 3)), 1, 16))
 	if not reset and fixed and _elapsed + 1e-8 < tick:
 		return true
 	while true:
