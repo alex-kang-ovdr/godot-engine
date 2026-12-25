@@ -1,4 +1,4 @@
-extends RefCounted
+extends "patch_binding.gd"
 
 # 3-column upper shoulder rows (2x3=6), then six increasingly close stations
 # across 5 lower rails (6x5=30) = 36 total bones. Greatly reduces fork strain
@@ -10,15 +10,17 @@ const COUNT := 36
 const NEIGHBORS := 10
 const FORK_NEIGHBORS := 40
 
-var parents := PackedInt32Array()
-var rest := PackedVector3Array()
-var indices := PackedInt32Array()
-var weights := PackedFloat32Array()
-var _patches: Array[Dictionary] = []
 var _widths := PackedFloat32Array()
 
 func build(actor: RefCounted) -> bool:
 	var points: PackedVector3Array = actor.sim_rest
+	if not _begin_patch_layout(points.size()):
+		return false
+	rest.clear()
+	parents.clear()
+	indices.clear()
+	weights.clear()
+	_widths.clear()
 	if points.size() < NEIGHBORS or actor.cloak_section.vertices.is_empty():
 		return false
 	var bounds := AABB(points[0], Vector3.ZERO)
@@ -88,7 +90,7 @@ func build(actor: RefCounted) -> bool:
 		for k in 4:
 			indices.append(ids[k] if k < ids.size() else 0)
 			weights.append(mix_weights[ids[k]] / total if k < ids.size() else 0.0)
-	return true
+	return _finish_patch_layout(true)
 
 func _add_row(mix_weights: Dictionary, base: int, row: int, x: float, amount: float) -> void:
 	if amount <= 0.0:
@@ -147,72 +149,9 @@ func _add_patch(points: PackedVector3Array, target: Vector2, row: int) -> bool:
 		var offset := points[i] - origin
 		gradients.append(Vector2(yy * offset.x - xy * offset.y, xx * offset.y - xy * offset.x) / det)
 	var patch := {"ids": PackedInt32Array(ids), "gradients": gradients}
-	var frame := _frame(patch, points, Basis.IDENTITY)
+	var frame := _patch_frame(patch, points, Basis.IDENTITY)
 	patch.inverse = frame.affine_inverse()
+	patch.pivot = frame.origin
 	_patches.append(patch)
 	rest.append(frame.origin)
 	return true
-
-static func _frame(patch: Dictionary, points: PackedVector3Array, fallback: Basis) -> Transform3D:
-	var origin := Vector3.ZERO
-	var dx := Vector3.ZERO
-	var dy := Vector3.ZERO
-	var ids: PackedInt32Array = patch.ids
-	var gradients: PackedVector2Array = patch.gradients
-	for k in ids.size():
-		var p := points[ids[k]]
-		origin += p
-		dx += p * gradients[k].x
-		dy += p * gradients[k].y
-	var normal := dx.cross(dy)
-	var basis := fallback
-	if normal.length_squared() > 1e-8 and dx.length_squared() > 1e-8:
-		var x := dx.normalized()
-		var z := normal.normalized()
-		basis = Basis(x, z.cross(x), z)
-	return Transform3D(basis, origin / ids.size())
-
-func append_pose(palette: Array[Transform3D], points: PackedVector3Array) -> void:
-	var base := palette.size()
-	for patch in _patches:
-		var inverse: Transform3D = patch.inverse
-		palette.append(_frame(patch, points, inverse.basis.transposed()) * inverse)
-	# Smooth fork-band twist around each row center so outer rails never
-	# counter-rotate across the 3->5 rail transition (rows 1 and 2).
-	var row1_center := palette[base + 4]
-	for i in [3, 5]:
-		var joint := palette[base + i]
-		var pivot := joint * rest[i]
-		joint.basis = joint.basis.slerp(row1_center.basis, 0.50)
-		joint.origin = pivot - joint.basis * rest[i]
-		palette[base + i] = joint
-	var row2_center := palette[base + 8]
-	for pair in [[6, 0.65], [7, 0.40], [9, 0.40], [10, 0.65]]:
-		var i: int = pair[0]
-		var w: float = pair[1]
-		var joint := palette[base + i]
-		var pivot := joint * rest[i]
-		joint.basis = joint.basis.slerp(row2_center.basis, w)
-		joint.origin = pivot - joint.basis * rest[i]
-		palette[base + i] = joint
-	# Align lower-rail bone axes with actual parent->child chain vectors so
-	# bone orientations stream along strong wind while preserving surface twist.
-	for i in range(6, 31):
-		var child := i + 5
-		var p_pos := palette[base + i] * rest[i]
-		var c_pos := palette[base + child] * rest[child]
-		var r_seg := rest[child] - rest[i]
-		var cur_seg := c_pos - p_pos
-		if r_seg.length_squared() < 1e-8 or cur_seg.length_squared() < 1e-8:
-			continue
-		var cur_dir: Vector3 = (palette[base + i].basis * r_seg).normalized()
-		var tgt_dir := cur_seg.normalized()
-		var d := clampf(cur_dir.dot(tgt_dir), -1.0, 1.0)
-		if d < 0.9999 and d > -0.999:
-			var swing := Quaternion(cur_dir, tgt_dir)
-			var w := 0.55 if i < 11 else 0.92
-			var q_delta := Quaternion.IDENTITY.slerp(swing, w)
-			var joint := palette[base + i]
-			joint.basis = (Basis(q_delta) * joint.basis).orthonormalized()
-			joint.origin = p_pos - joint.basis * rest[i]
-			palette[base + i] = joint

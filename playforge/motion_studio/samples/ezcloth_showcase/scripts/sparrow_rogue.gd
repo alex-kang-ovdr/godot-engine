@@ -82,6 +82,7 @@ var map_src_idx := PackedInt32Array()
 var map_bary_dist := PackedFloat32Array()
 
 # Y-fork cloak bones (11 virtual bones) & split-aware skinning
+var _triangle_map: RefCounted
 var cloak_bone_defs: Array[Dictionary] = []
 var cloak_bone_skin_bones := PackedInt32Array()
 var cloak_bone_skin_weights := PackedFloat32Array()
@@ -186,20 +187,6 @@ static func compute_normals(points: PackedVector3Array, indices: PackedInt32Arra
 		var len_sq := normals[i].length_squared()
 		normals[i] = normals[i] / sqrt(len_sq) if len_sq > 1e-12 else Vector3.UP
 	return normals
-
-static func _tri_basis(a: Vector3, b: Vector3, c: Vector3) -> Basis:
-	var x := b - a
-	var x_sq := x.length_squared()
-	if x_sq < 1e-10:
-		return Basis.IDENTITY
-	x /= sqrt(x_sq)
-	var z := x.cross(c - a)
-	var z_sq := z.length_squared()
-	if z_sq < 1e-10:
-		return Basis.IDENTITY
-	z /= sqrt(z_sq)
-	var y := z.cross(x)
-	return Basis(x, y, z)
 
 static func _classify_bone_group_fallback(bone_name: String) -> String:
 	var n := bone_name.to_lower()
@@ -355,6 +342,9 @@ func load_character(json_path: String, motion_path: String) -> bool:
 
 	cloak_bone_defs.clear()
 	if manifest.has("cloakBones"):
+		_triangle_map = ClassDB.instantiate("EzClothBoneMap")
+		if _triangle_map == null:
+			return false
 		for cb_var in manifest.cloakBones:
 			var cb: Dictionary = cb_var
 			var tri: Array = cb.simTri
@@ -1186,23 +1176,10 @@ func _solve_cloak_bones() -> void:
 		_cloak_bone_anim_skin[k] = skin_xforms[bidx]
 		if def.isRoot:
 			continue
-		var tri: PackedInt32Array = def.simTri
-		var bry: Vector3 = def.simBary
-		var i0 := tri[0]
-		var i1 := tri[1]
-		var i2 := tri[2]
-		var from_b := _tri_basis(sim_targets[i0], sim_targets[i1], sim_targets[i2])
-		var to_b := _tri_basis(sim_points[i0], sim_points[i1], sim_points[i2])
-		var delta_q := (to_b * from_b.transposed()).get_rotation_quaternion().normalized()
-		var angle := Quaternion.IDENTITY.angle_to(delta_q)
-		if angle > limit_rad and angle > 1e-5:
-			delta_q = Quaternion.IDENTITY.slerp(delta_q, limit_rad / angle)
-		var after := sim_points[i0] * bry.x + sim_points[i1] * bry.y + sim_points[i2] * bry.z
-		var solved_rot := (delta_q * anim_rot).normalized()
-		world_pos[bidx] = after
-		world_rot[bidx] = solved_rot
-		var basis := Basis(solved_rot)
-		skin_xforms[bidx] = Transform3D(basis, after - basis * bone_rest[bidx])
+		var pose: Transform3D = _triangle_map.triangle_pose(sim_points, sim_targets, def.simTri, def.simBary, anim_rot, limit_rad)
+		world_pos[bidx] = pose.origin
+		world_rot[bidx] = pose.basis.get_rotation_quaternion()
+		skin_xforms[bidx] = Transform3D(pose.basis, pose.origin - pose.basis * bone_rest[bidx])
 
 static func _xf_shapes(shapes: Array, xf: Transform3D) -> Array:
 	if xf == Transform3D.IDENTITY:

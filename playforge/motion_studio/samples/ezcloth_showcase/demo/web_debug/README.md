@@ -76,3 +76,25 @@ $project = (Resolve-Path '../../../..').Path
 `tests/paragon_motion_test.gd`는 고정된 테스트 변환으로 스킨별 트랙 매핑과 불완전한 입력 거부를 검사한다. `verify_live.gd`는 데스크톱에서 실시간 경로를 사용해 21클립의 좌표, 바람 반응과 리셋 재현성을 검사한다. 브라우저에서는 정지 후 같은 프레임에서 바람과 중력을 조정하고 복원하여 전체 입자와 표시 메시의 해시 변화를 확인할 수 있다. 데스크톱과 WebAssembly 간의 비트 일치를 전제하지 않는다.
 
 `nm/verify_web_viewer.gd`는 테스트 프로젝트의 `res://local/nm`에 NM 원본 세 파일이 있는 상태에서 실행한다. 헤어 카드의 고정과 분리, 속눈썹 재질 전환, 점프, 카메라, 튜닝 저장과 복원을 확인한다.
+
+## 공통 본 매핑
+
+`addons/motion_studio_ezcloth/native/bone_mapping.hpp`의 `EzClothBoneMap`이 본 변환을 계산한다. TEN은 입자와 바디 본의 쌍, 툰은 가중치가 있는 패치와 체인, 파라곤은 표면 패치 또는 삼각형, MMD는 체인과 지지점을 입력한다. 각 어댑터가 로드 시 바인딩을 구성하고 프레임마다 솔버의 현재 좌표를 전달한다. 물리 설정과 프로필은 기존 페이지에서 관리한다.
+
+Windows 확장과 `build_wasm.py`로 생성한 웹 확장은 같은 소스 버전을 사용한다. MMD에서는 `sync_ezcloth_extension.py --bin-dir <motion_studio_ezcloth/bin>`으로 두 바이너리를 함께 복사한 뒤 에디터 임포트와 웹 내보내기를 실행한다. 이전 확장에는 `EzClothBoneMap`이 없으므로 새 스크립트와 함께 사용할 수 없다.
+
+`godot --headless --path . -s res://tests/bone_map_switch.gd -- <dist/live>`로 동일한 뷰어 안에서 모델 9회 로드와 매핑 모드 전환을 검사한다. 모드를 바꿀 때 입자 좌표, 리그 본 개수와 렌더 메시의 스킨 연결을 확인한다.
+
+## TEN 본 매핑과 CPU 비교
+
+실시간 재생 화면의 **본 매핑 ON/OFF** 또는 `replay.html?id=ten_02&mapping=bone`으로 선택한다. 기존 표면 모드는 렌더 위치와 법선을 매번 다시 만든다. 본 모드는 로드 시 원본 바디 본과 입자 인덱스 쌍마다 보조 본을 만들고 정점의 두 가중치 분포를 4개 또는 8개 슬롯으로 나눈다. 매 스텝에는 원본 본 변환에 입자와 목표점 사이의 변위만 더한다. 별도 프록시가 없는 메시에는 물리 입력용 스키닝이 남는다.
+
+`ten_skin.gd`가 일반 TEN JSON의 입자 본과 미리 제작된 툰 리그를 함께 처리한다. 원본 클립 전용 입력이나 리본은 자동 바인딩에서 제외한다. 본 출력은 표면 전송의 정점별 이동 제한, 바닥 보정과 법선 재계산을 그대로 재현하지 않는다.
+
+프로젝트 루트에서 다음 명령으로 비교한다. 인수는 live 폴더, 반복 횟수, 클립별 최대 프레임, 모델 ID 순이다. live 폴더 옆 replay 폴더에 해당 모델의 .bin이 필요하다.
+
+```text
+godot --headless --path . -s res://tests/bone_mapping_bench.gd -- D:/Github/output/MotionStudio/ezcloth-layered-web/dist/live 2 240 ten_02 ten_03
+```
+
+모드 0은 표면, 1은 본이다. 표본은 워밍업과 클립 초기화를 제외하고 모드 순서를 교대로 바꿔 수집한다. `step_us`, `draw_us`, `total_us`는 각각 스텝, 그리기 준비, 두 구간 합계의 중앙값과 95백분위수다. GPU 실행과 초기 바인딩은 제외한다. 입자 해시와 모드 전환 시 복원한 표면을 비교하고, 15프레임마다 CPU에서 웨이트를 재구성해 정점 차이를 mm로 기록한다. 이 검증용 계산은 측정 구간 밖에 있다.

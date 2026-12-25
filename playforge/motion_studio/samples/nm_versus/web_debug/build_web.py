@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import runpy
 import shutil
 import struct
 import subprocess
@@ -21,19 +22,19 @@ import tempfile
 import time
 from pathlib import Path
 
-import imageio_ffmpeg
-
 WEB_DEBUG_DIR = Path(__file__).resolve().parent
 DEMO_DIR = WEB_DEBUG_DIR.parent
-PROJECT_ROOT = DEMO_DIR.parents[2]
+PROJECT_ROOT = DEMO_DIR
+SHOWCASE_DIR = DEMO_DIR.parent / "ezcloth_showcase"
 LOCAL_NM = PROJECT_ROOT / "local" / "nm"
-OUT_ROOT = Path(r"D:\Github\output\MotionStudio\web-viewer")
+OUT_ROOT = Path(os.environ.get("WEB_VIEWER_OUT", PROJECT_ROOT / "local" / "nm-web"))
 STAGE_DIR = OUT_ROOT / "_stage"
 DIST_DIR = OUT_ROOT / "dist"
 ASSETS_DIR = DIST_DIR / "assets"
 CLIPS_DIR = ASSETS_DIR / "clips"
 GODOT_OUT_DIR = DIST_DIR / "godot"
-GODOT_BIN = Path(r"D:\Github\GoDot-Engine\Godot_v4.7.2-stable_win64_console.exe")
+GODOT_BIN = Path(os.environ.get("GODOT_BIN", r"D:\Github\GoDotProjects\Godot_v4.7.2-stable_win64_console.exe"))
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 ALPHA_KEYWORDS = ("hair", "hr_", "tail", "brow", "lash", "shadow", "tear", "plastic", "alpha", "mask")
 STAGE_FILES = [
@@ -107,6 +108,19 @@ html, body, canvas {
     for (var k in delta) entry[k] = delta[k];
     q.push(entry);
   }
+  function canvasPoint(touch) {
+    var canvas = document.querySelector("canvas");
+    if (!canvas) return {x: 0, y: 0};
+    var rect = canvas.getBoundingClientRect();
+    return {
+      x: (touch.clientX - rect.left) / Math.max(1, rect.width),
+      y: (touch.clientY - rect.top) / Math.max(1, rect.height)
+    };
+  }
+  function pushPointer(phase, touch, dx, dy) {
+    var p = canvasPoint(touch);
+    window.__gdCmdQueue.push({type: "pointer", phase: phase, x: p.x, y: p.y, dx: dx || 0, dy: dy || 0});
+  }
   var prevPinchDist = 0;
   var prevPinchMidY = 0;
   var prevSingle = null;
@@ -123,6 +137,7 @@ html, body, canvas {
       if (e.type === "touchmove" && prevPinchDist > 6 && d > 6) {
         pushCamDelta({ zoom_factor: d / prevPinchDist, pan_dy: midY - prevPinchMidY });
       }
+      if (e.type === "touchstart") pushPointer("end", t0, 0, 0);
       prevPinchDist = d;
       prevPinchMidY = midY;
       prevSingle = null;
@@ -136,13 +151,15 @@ html, body, canvas {
       }
       if (e.type === "touchstart") {
         prevSingle = { x: s0.clientX, y: s0.clientY };
+        pushPointer("start", s0, 0, 0);
       } else if (e.type === "touchmove") {
         if (prevSingle) {
-          pushCamDelta({ orbit_dx: s0.clientX - prevSingle.x, orbit_dy: s0.clientY - prevSingle.y });
+          pushPointer("move", s0, s0.clientX - prevSingle.x, s0.clientY - prevSingle.y);
         }
         prevSingle = { x: s0.clientX, y: s0.clientY };
       }
     } else {
+      if (prevSingle) pushPointer("end", {clientX: prevSingle.x, clientY: prevSingle.y}, 0, 0);
       prevPinchDist = 0;
       prevPinchMidY = 0;
       prevSingle = null;
@@ -181,7 +198,7 @@ def _ffmpeg_reencode(ff: str, raw: bytes, keep_png: bool, max_dim: int, tmp_dir:
     else:
         cmd = [ff, "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-vf", vf, "-q:v", "4", "-pix_fmt", "yuvj420p", str(dst)]
         mime = "image/jpeg"
-    subprocess.run(cmd, check=True)
+    subprocess.run(cmd, check=True, creationflags=NO_WINDOW)
     return dst.read_bytes(), mime
 
 
@@ -306,7 +323,7 @@ def split_motions() -> None:
 
 
 def export_godot_web() -> None:
-    stage_demo = STAGE_DIR / "addons" / "motion_studio_nm" / "demo"
+    stage_demo = STAGE_DIR
     if STAGE_DIR.exists():
         shutil.rmtree(STAGE_DIR)
     stage_demo.mkdir(parents=True, exist_ok=True)
@@ -320,6 +337,14 @@ def export_godot_web() -> None:
         uid = DEMO_DIR / (fn + ".uid")
         if uid.exists():
             shutil.copy2(uid, stage_demo / (fn + ".uid"))
+
+    helper = SHOWCASE_DIR / "addons/motion_studio_ezcloth/native/stage_web.py"
+    runpy.run_path(str(helper))["stage_extension"](STAGE_DIR)
+
+    stage_bg = STAGE_DIR / "addons" / "paragon_materials" / "runtime"
+    stage_bg.mkdir(parents=True, exist_ok=True)
+    for fn in ("paragon_studio_env.gd", "stage_background.gd", "stage_turntable.gd"):
+        shutil.copy2(SHOWCASE_DIR / "addons" / "paragon_materials" / "runtime" / fn, stage_bg / fn)
 
     (STAGE_DIR / "project.godot").write_text(
         """config_version=5
@@ -358,7 +383,7 @@ export_path=""
 script_export_mode=0
 
 [preset.0.options]
-variant/extensions_support=false
+variant/extensions_support=true
 variant/thread_support=false
 vram_texture_compression/for_desktop=true
 vram_texture_compression/for_mobile=false
@@ -371,10 +396,10 @@ progressive_web_app/enabled=false
     )
 
     print("GODOT import stage...")
-    subprocess.run([str(GODOT_BIN), "--headless", "--path", str(STAGE_DIR), "--editor", "--import", "--quit"], check=True)
+    subprocess.run([str(GODOT_BIN), "--headless", "--path", str(STAGE_DIR), "--editor", "--import", "--quit"], check=True, creationflags=NO_WINDOW)
     print("GODOT export Web release...")
     out_html = GODOT_OUT_DIR / "index.html"
-    subprocess.run([str(GODOT_BIN), "--headless", "--path", str(STAGE_DIR), "--export-release", "Web", str(out_html)], check=True)
+    subprocess.run([str(GODOT_BIN), "--headless", "--path", str(STAGE_DIR), "--export-release", "Web", str(out_html)], check=True, creationflags=NO_WINDOW)
     if not out_html.is_file() or not (GODOT_OUT_DIR / "index.wasm").is_file() or not (GODOT_OUT_DIR / "index.pck").is_file():
         raise RuntimeError("Godot Web export missing required files (index.html/index.wasm/index.pck)")
 
@@ -386,7 +411,7 @@ progressive_web_app/enabled=false
             html = BRIDGE_SNIPPET + html
         out_html.write_text(html, encoding="utf-8")
 
-    for fn in ("index.wasm", "index.pck", "index.js", "index.html"):
+    for fn in ("index.wasm", "index.side.wasm", "ezcloth.wasm", "index.pck", "index.js", "index.html"):
         p = GODOT_OUT_DIR / fn
         if p.exists():
             print(f"  WEB {fn}: {p.stat().st_size / 1e6:.2f} MB")
@@ -394,19 +419,48 @@ progressive_web_app/enabled=false
 
 def copy_frontend() -> None:
     DIST_DIR.mkdir(parents=True, exist_ok=True)
+    shared = SHOWCASE_DIR / "demo" / "web_debug"
+    (DIST_DIR / "replay").mkdir(exist_ok=True)
+    for name in ("tuning.js", "tuning.css"):
+        shutil.copy2(shared / name, DIST_DIR / "replay" / name)
+    shutil.copy2(WEB_DEBUG_DIR / "paragon.js", DIST_DIR / "replay" / "paragon.js")
     ver = str(int(time.time()))
     for fn in ("index.html", "style.css", "app.js"):
         src = WEB_DEBUG_DIR / fn
         dst = DIST_DIR / fn
         if fn == "index.html":
             html = src.read_text(encoding="utf-8")
+            for name in ("tuning.js", "tuning.css", "paragon.js"):
+                html = html.replace(f'"replay/{name}"', f'"replay/{name}?v={ver}"')
             html = html.replace('href="style.css"', f'href="style.css?v={ver}"')
             html = html.replace('src="app.js"', f'src="app.js?v={ver}"')
             html = html.replace('src="/godot/index.html"', f'src="/godot/index.html?v={ver}"')
+            html = html.replace('data-engine="/engine/index.html?live=1"', f'data-engine="/engine/index.html?live=1&v={ver}"')
             dst.write_text(html, encoding="utf-8")
         else:
             shutil.copy2(src, dst)
     print(f"FRONTEND copied -> {DIST_DIR} (v={ver})")
+
+
+def include_paragon(source: Path) -> None:
+    """Install the second engine and its data under the NM workbench."""
+    if not (source / "engine" / "index.pck").is_file():
+        raise FileNotFoundError(f"Set PARAGON_DIST to the existing EzCloth web dist folder: {source}")
+    if source.resolve() == DIST_DIR.resolve():
+        raise ValueError("Build the NM and Paragon exports in separate output folders")
+    for name in ("engine", "live", "paragon_textures"):
+        shutil.copytree(source / name, DIST_DIR / name, dirs_exist_ok=True)
+    for data in (source / "replay").glob("*.bin"):
+        shutil.copy2(data, DIST_DIR / "replay" / data.name)
+    entry = DIST_DIR / "index.html"
+    html = entry.read_text(encoding="utf-8").replace('data-paragon="0"', 'data-paragon="1"')
+    entry.write_text(html, encoding="utf-8")
+    # Older bookmarks always open the common workbench, preserving the clip.
+    (DIST_DIR / "replay.html").write_text(
+        '<!doctype html><meta charset="utf-8"><script>'
+        'const q=new URLSearchParams(location.search);'
+        'if(!q.has("id"))q.set("id",location.hash==="#shogun"?"countess_shogun":"sparrow_rogue");'
+        'location.replace("/?"+q+location.hash)</script>', encoding="utf-8")
 
 
 def main() -> None:
@@ -414,15 +468,17 @@ def main() -> None:
     skip_godot = "--skip-godot" in os.sys.argv
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-    ff = imageio_ffmpeg.get_ffmpeg_exe()
-
     if not skip_glb:
+        import imageio_ffmpeg
+        ff = imageio_ffmpeg.get_ffmpeg_exe()
         optimize_glb(LOCAL_NM / "eve.glb", ASSETS_DIR / "eve_web.glb", ff, 1024)
         optimize_glb(LOCAL_NM / "tachy.glb", ASSETS_DIR / "tachy_web.glb", ff, 1024)
     split_motions()
     if not skip_godot:
         export_godot_web()
     copy_frontend()
+    if "--paragon" in os.sys.argv:
+        include_paragon(Path(os.environ.get("PARAGON_DIST", PROJECT_ROOT / "local" / "ezcloth-web" / "dist")))
     print(f"BUILD_WEB_DONE dist={DIST_DIR}")
 
 

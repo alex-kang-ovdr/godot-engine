@@ -1,4 +1,4 @@
-extends RefCounted
+extends "patch_binding.gd"
 
 # 4 independent waist-cloth islands x 4 vertical levels x 2 lateral columns = 32 bones.
 # Blends authored body weights at pinned roots so pin_drift_max_mm stays 0.0mm.
@@ -11,13 +11,8 @@ const PATCH_SIZE := 10
 # with its original body weights once, before keeping the four strongest slots.
 const FULL_WAIST_TRAVEL_CM := 85.0
 
-var rest := PackedVector3Array()
-var parents := PackedInt32Array()
-var indices := PackedInt32Array()
-var weights := PackedFloat32Array()
 var _base := 0
 var _component := PackedInt32Array()
-var _patches: Array[Dictionary] = []
 var _island_meta: Array[Dictionary] = []
 
 func build(actor: RefCounted, base: int) -> bool:
@@ -32,12 +27,13 @@ func build(actor: RefCounted, base: int) -> bool:
 		return false
 	if sources.size() != vertices.size() * 3 or bary.size() != vertices.size() * 4:
 		return false
+	if not _begin_patch_layout(points.size()):
+		return false
 	_base = base
 	rest.clear()
 	parents.clear()
 	indices.clear()
 	weights.clear()
-	_patches.clear()
 	_island_meta.clear()
 
 	var adjacency: Array[Array] = []
@@ -146,7 +142,7 @@ func build(actor: RefCounted, base: int) -> bool:
 				for vi in patch_ids:
 					heights.append(points[vi].y - y)
 				var patch := {"ids": patch_ids, "triangles": patch_triangles, "heights": heights}
-				var frame := _frame(patch, points, Vector3.BACK)
+				var frame := _patch_frame(patch, points, Basis(Vector3.RIGHT, Vector3.UP, Vector3.BACK))
 				if not frame.is_finite():
 					return false
 				patch.normal = frame.basis.z
@@ -228,39 +224,4 @@ func build(actor: RefCounted, base: int) -> bool:
 		for k in 4:
 			indices.append(int(ids[k]) if k < keep else 0)
 			weights.append(float(mix[ids[k]]) / wsum if k < keep else 0.0)
-	return true
-
-func append_pose(palette: Array[Transform3D], points: PackedVector3Array) -> void:
-	if points.size() != _component.size():
-		return
-	for patch in _patches:
-		var frame := _frame(patch, points, patch.normal)
-		palette.append(frame * patch.inverse)
-
-func _frame(patch: Dictionary, points: PackedVector3Array, fallback_normal: Vector3) -> Transform3D:
-	var origin := Vector3.ZERO
-	var ids: PackedInt32Array = patch.ids
-	for id in ids:
-		origin += points[id]
-	origin /= ids.size()
-	var normal := Vector3.ZERO
-	var tris: PackedInt32Array = patch.triangles
-	for k in range(0, tris.size(), 3):
-		var a: Vector3 = points[tris[k]]
-		var b: Vector3 = points[tris[k + 1]]
-		var c: Vector3 = points[tris[k + 2]]
-		normal += (b - a).cross(c - a)
-	if normal.length_squared() < 1e-12:
-		normal = fallback_normal
-	else:
-		normal = normal.normalized()
-	var tangent := Vector3.ZERO
-	for k in ids.size():
-		tangent += (points[ids[k]] - origin) * patch.heights[k]
-	tangent = tangent.slide(normal)
-	if tangent.length_squared() < 1e-8:
-		tangent = (Vector3.RIGHT if absf(normal.x) < 0.9 else Vector3.UP).slide(normal)
-	tangent = tangent.normalized()
-	var lateral := tangent.cross(normal).normalized()
-	normal = lateral.cross(tangent).normalized()
-	return Transform3D(Basis(lateral, tangent, normal), origin)
+	return _finish_patch_layout()

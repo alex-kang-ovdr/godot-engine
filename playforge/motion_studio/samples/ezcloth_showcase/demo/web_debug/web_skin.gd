@@ -83,13 +83,18 @@ func bind_ten(rig: Skeleton3D, solver: RefCounted, dynamic_list: Array) -> void:
 	_anchor_bones = ts.anchor_bones.duplicate()
 	_body_rest = solver.model.rest.duplicate()
 	for dyn in dynamic_list:
+		if ts.generated:
+			var binding: Dictionary = ts.render_weights(meshes.size(), dyn.render_map, dyn.rest_vertices.size())
+			dyn.skin_bones = binding.joints
+			dyn.skin_weights = binding.weights
 		var arr: Array = (dyn.arrays as Array).duplicate()
 		arr[Mesh.ARRAY_VERTEX] = dyn.rest_vertices
 		arr[Mesh.ARRAY_NORMAL] = dyn.rest_normals
 		arr[Mesh.ARRAY_BONES] = dyn.skin_bones
 		arr[Mesh.ARRAY_WEIGHTS] = dyn.skin_weights
 		var m := ArrayMesh.new()
-		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		var flags := Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if dyn.skin_bones.size() == 8 * dyn.rest_vertices.size() else 0
+		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
 		meshes.append(m)
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

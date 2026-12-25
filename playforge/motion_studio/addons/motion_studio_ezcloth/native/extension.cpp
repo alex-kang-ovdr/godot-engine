@@ -5,6 +5,7 @@
 #include <chrono>
 
 using namespace godot;
+#include "bone_mapping.hpp"
 #include "free_sheet.hpp"
 #include "surface_projection.hpp"
 #include "constraint_profile.hpp"
@@ -704,7 +705,10 @@ public:
 };
 
 static void initialize(ModuleInitializationLevel level) {
-    if (level==MODULE_INITIALIZATION_LEVEL_SCENE) ClassDB::register_class<EzClothSolver>();
+    if (level==MODULE_INITIALIZATION_LEVEL_SCENE) {
+        ClassDB::register_class<EzClothSolver>();
+        ClassDB::register_class<EzClothBoneMap>();
+    }
 }
 static void terminate(ModuleInitializationLevel) {}
 

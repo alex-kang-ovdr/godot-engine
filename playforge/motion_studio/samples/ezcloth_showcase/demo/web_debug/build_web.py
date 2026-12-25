@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import runpy
 import shutil
 import struct
 import subprocess
@@ -342,28 +343,13 @@ def split_motions() -> None:
 
 
 def stage_live_solver() -> None:
-    addon_src = PROJECT_ROOT / "addons" / "motion_studio_ezcloth"
-    addon_dst = STAGE_DIR / "addons" / "motion_studio_ezcloth"
-    (addon_dst / "runtime").mkdir(parents=True, exist_ok=True)
-    (addon_dst / "bin").mkdir(exist_ok=True)
+    helper = PROJECT_ROOT / "addons/motion_studio_ezcloth/native/stage_web.py"
+    runpy.run_path(str(helper))["stage_extension"](STAGE_DIR, sheet=True)
     (STAGE_DIR / "scripts").mkdir(parents=True, exist_ok=True)
     (STAGE_DIR / "core").mkdir(exist_ok=True)
     shutil.copy2(PROJECT_ROOT / "core/oda_motion.gd", STAGE_DIR / "core" / "oda_motion.gd")
-    for name in ("binding", "chain", "cloth"):
-        shutil.copy2(addon_src / "runtime" / (name + ".gd"), addon_dst / "runtime" / (name + ".gd"))
-    for name in ("paragon_motion", "paragon_ten", "sparrow_rogue", "ten", "ten_motion", "ten_cloth"):
+    for name in ("paragon_motion", "paragon_ten", "sparrow_rogue", "ten", "ten_motion", "hair_ten", "wet_load"):
         shutil.copy2(PROJECT_ROOT / "scripts" / (name + ".gd"), STAGE_DIR / "scripts" / (name + ".gd"))
-    for name in ("ezcloth", "ezcloth_sheet"):
-        wasm = OUT_ROOT / "web-native" / (name + ".wasm")
-        if not wasm.is_file():
-            raise FileNotFoundError(f"Build the web extensions with build_wasm.py first: {wasm}")
-        shutil.copy2(wasm, addon_dst / "bin" / wasm.name)
-        # The export editor itself runs on Windows and scans both extensions.
-        shutil.copy2(addon_src / "bin" / (name + ".dll"), addon_dst / "bin" / (name + ".dll"))
-        descriptor = name + ".gdextension"
-        config = (addon_src / "bin" / descriptor).read_text(encoding="utf-8")
-        config += f'\nweb.wasm32 = "res://addons/motion_studio_ezcloth/bin/{wasm.name}"\n'
-        (addon_dst / "bin" / descriptor).write_text(config, encoding="utf-8")
 
 
 def copy_live_inputs() -> None:
@@ -422,7 +408,7 @@ def export_godot_web() -> None:
     GODOT_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     for fn in ("main.tscn", "main.gd", "replay.gd", "web_asset.gd", "live_solver.gd", "live.gd",
-               "cape_skin.gd", "gideon_cloth_skin.gd", "countess_hair_skin.gd", "web_skin.gd", "ten_skin.gd", "turntable.gd", "shogun_waist.gd",
+               "cape_skin.gd", "gideon_cloth_skin.gd", "countess_hair_skin.gd", "web_skin.gd", "ten_skin.gd", "patch_binding.gd", "turntable.gd", "shogun_waist.gd",
                "shogun_panels.gd", "shogun_debug.gd"):
         shutil.copy2(WEB_DEBUG_DIR / fn, stage_demo.parent / fn)
     for fn in STAGE_FILES:
