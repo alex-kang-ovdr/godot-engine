@@ -9,7 +9,21 @@ const DEFAULT_WIND := [1.0,0.0,10.0,0.45,4.2]
 var turntable := Stage.new()
 var idle
 var dynamics
+const ChestProfiler = preload("res://scripts/chest_profiler.gd")
+var chest_profile := ChestProfiler.new()
+const PLAYBACK_RATES := [0.25, 0.5, 1.0, 1.5, 2.0]
+var playback_rate := 1.0
+var _tick_credit := 0.0
+var chest_mode := "C"
+const DEFAULT_SOFT_MASK := 1 | 2 | 4
+var soft_mask := DEFAULT_SOFT_MASK
+var arm_fold_enabled: bool:
+	get: return idle != null and idle.clip_index in [Idle.ARM_FOLD, Idle.ARMS_CROSSED]
+var chest_debug_enabled := false
+var chest_debug := preload("res://scripts/chest_debug.gd").new()
 var spin := 0.0
+var roll_degrees := 0.0
+var roll_speed := 0.0
 var wind := DEFAULT_WIND.duplicate()
 var pitch := 0.0
 var camera_mode := false
@@ -61,6 +75,8 @@ var _camera_initialized := false
 var loading_role := ""
 
 func _ready() -> void:
+	add_child(chest_debug)
+	chest_debug.hide()
 	get_viewport().msaa_3d = Viewport.MSAA_4X
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
@@ -153,10 +169,14 @@ func load_actor(id: String) -> void:
 	_finish_actor()
 
 func _finish_actor() -> void:
+	chest_debug.hide()
+	if role == "shogun":
+		chest_debug_enabled = false
+	chest_profile.reset(chest_mode)
 	# 최초 부팅 때만 기본 프레이밍을 잡고, 이후 캐릭터 전환에서는 턴테이블과 카메라를 그대로 유지한다.
 	if not _camera_initialized:
 		turntable.rotation.y = 0
-	actor.rotation.y = turntable.rotation.y
+	_apply_actor_rotation()
 	if role == "shogun":
 		idle = null
 		dynamics = null
@@ -197,7 +217,7 @@ func _finish_actor() -> void:
 	set_wind(wind)
 	idle = Idle.new()
 	dynamics = Dynamics.new()
-	if not idle.setup(actor) or not dynamics.setup(actor.rig,role,Dynamics.Mode.DYNAMIC):
+	if not idle.setup(actor) or not dynamics.setup(actor.rig,role,ChestProfiler.MODES[chest_mode],soft_mask):
 		push_error("Missing idle clip or EzCloth solver for "+role)
 		get_tree().quit(1)
 		return
@@ -205,6 +225,7 @@ func _finish_actor() -> void:
 	links = actor.hair.link_count()
 	tie = Tie.new()
 	tie.setup(actor)
+	tie.arm_driver = dynamics
 	if tie.available and not tie.set_solver(TieTen.new()):
 		push_error("EzCloth tie solver unavailable")
 		get_tree().quit(1)
@@ -233,6 +254,58 @@ func _finish_actor() -> void:
 		framing(false)
 	else:
 		update_camera()
+
+func toggle_arm_fold() -> void:
+	if not idle: return
+	chest_profile.reset(chest_mode)
+	idle.set_clip(0 if arm_fold_enabled else Idle.ARM_FOLD)
+	elapsed = 0.0
+	pose()
+	hud.queue_redraw()
+
+func toggle_chest_debug() -> void:
+	if not dynamics: return
+	chest_debug_enabled = not chest_debug_enabled
+	_refresh_debug()
+	hud.queue_redraw()
+
+func _refresh_debug() -> void:
+	chest_debug.visible = chest_debug_enabled and chest_mode != "A"
+	if chest_debug.visible:
+		chest_debug.refresh(dynamics)
+
+func set_chest_mode(value: String) -> bool:
+	if role == "shogun" or not dynamics or not ChestProfiler.MODES.has(value):
+		return false
+	if value == chest_mode:
+		return true
+	return _replace_chest(value, DEFAULT_SOFT_MASK if value == "C" else 0)
+
+func set_soft_mask(mask: int) -> bool:
+	if mask < 0 or mask > 7 or not dynamics or chest_mode != "C" or role not in ["eve", "tachy"]:
+		return false
+	if mask == soft_mask:
+		return true
+	return _replace_chest(chest_mode, mask)
+
+func _replace_chest(value: String, mask: int) -> bool:
+	var next := Dynamics.new()
+	if not next.setup(actor.rig, role, ChestProfiler.MODES[value], mask):
+		return false
+	dynamics.restore()
+	dynamics = next
+	tie.arm_driver = dynamics
+	chest_mode = value
+	soft_mask = mask
+	chest_profile.live = ChestProfiler.Samples.new(value)
+	pose()
+	hud.queue_redraw()
+	return true
+
+func start_chest_profile(pair := "AB") -> bool:
+	if role == "shogun" or not dynamics:
+		return false
+	return chest_profile.start(actor.rig, role, pair)
 
 func choose_tool(id: int) -> void:
 	# 도구/메뉴 전환 시 카메라 위치·회전·줌·Fly 상태를 일절 변경하지 않는다.
@@ -306,9 +379,21 @@ func set_wind(values:Array) -> void:
 	actor.hair.params.wind_freq=wind[4]
 	hud.queue_redraw()
 
+# Roll around the actor's forward axis at body centre, after stage yaw.
+# The stage stays horizontal and the camera remains independent.
+func _apply_actor_rotation() -> void:
+	var pivot := Vector3.UP * (0.94 if role == "shogun" else 0.90)
+	var orientation := Basis(Vector3.UP, turntable.rotation.y) * Basis(Vector3.FORWARD, deg_to_rad(roll_degrees))
+	actor.transform = Transform3D(orientation, pivot - orientation * pivot)
+
+func set_roll(degrees: float) -> void:
+	roll_degrees = wrapf(degrees, -180.0, 180.0)
+	_apply_actor_rotation()
+	hud.queue_redraw()
+
 func set_turn(degrees:float) -> void:
 	turntable.rotation.y=wrapf(deg_to_rad(degrees),-PI,PI)
-	actor.rotation.y=turntable.rotation.y
+	_apply_actor_rotation()
 	hud.queue_redraw()
 
 func gizmo_value(cmd:String) -> float:
@@ -325,12 +410,16 @@ func gizmo_value(cmd:String) -> float:
 
 func gizmo(cmd:String,value:=0.0) -> void:
 	match cmd:
+		"roll":
+			roll_speed = 0.0
+			set_roll(value)
+		"roll_spin": roll_speed = clampf(value, -90.0, 90.0)
 		"turn": set_turn(value)
 		"motion":
-			# 쇼군뿐만 아니라 이브·타키도 대기/질주/공격 3단계 모션을 순환한다.
 			if role == "shogun":
 				actor.cycle_motion()
 			elif idle != null:
+				chest_profile.reset(chest_mode)
 				idle.cycle_motion()
 				elapsed = 0.0
 				pose(0.0)
@@ -360,7 +449,13 @@ func gizmo(cmd:String,value:=0.0) -> void:
 				fly_position=Vector3(0,height,0)+camera.basis.z*(span*0.5/tan(deg_to_rad(19.0)))
 				if hud.visible: fly_position+=camera.basis.x*camera.h_offset
 			update_camera()
+		"speed":
+			if value in PLAYBACK_RATES:
+				playback_rate = value
+				_tick_credit = 0.0
 		"home":
+			playback_rate = 1.0
+			_tick_credit = 0.0
 			paused=false
 			elapsed=0.0
 			framing(false)
@@ -380,6 +475,8 @@ func framing(full:bool) -> void:
 	cancel()
 	fly=false
 	spin=0.0
+	roll_degrees=0.0
+	roll_speed=0.0
 	set_turn(0.0)
 	yaw=0.0
 	pitch=0.13 if full else 0.0
@@ -454,16 +551,32 @@ func pose(dt:=0.0) -> void:
 		hair_pull.advance(dt)
 		hair_cut.advance(dt)
 		return
-	var steps:=maxi(1,roundi(dt/Dynamics.DT))
-	for i in steps:
-		dynamics.restore()
-		elapsed+=dt/steps
-		idle.sample(elapsed)
-		if not dynamics.step(dt==0.0): push_error("EzCloth dynamics failed")
+	_step_chest(dt, true)
 	actor.hair.tick(actor.rig.global_transform*actor.rig.get_bone_global_pose(actor.hair.head_bone),1.0/60)
 	hair_pull.advance(dt)
 	tie.wind=actor.hair.last_wind_vec
 	hair_cut.advance(dt)
+
+func _step_chest(dt: float, animate: bool) -> void:
+	dynamics.set_contact(pressure, pull)
+	dynamics.forearm_support = idle != null and idle.clip_index == Idle.ARMS_CROSSED
+	var steps:=maxi(1,roundi(dt/Dynamics.DT))
+	for i in steps:
+		dynamics.restore()
+		if animate:
+			elapsed+=dt/steps
+			idle.sample(elapsed)
+		if dt > 0.0 and chest_profile.status == "running":
+			chest_profile.compare(i)
+		if not dynamics.step(dt==0.0):
+			push_error("EzCloth dynamics failed")
+		elif dt > 0.0:
+			chest_profile.live.record(dynamics)
+	if dt > 0.0:
+		chest_profile.end_frame()
+		if hud.visible and Engine.get_physics_frames() % 12 == 0:
+			hud.queue_redraw()
+	_refresh_debug()
 
 func _physics_process(dt: float) -> void:
 	if not actor or (role != "shogun" and not actor.hair): return
@@ -471,17 +584,30 @@ func _physics_process(dt: float) -> void:
 		var move:=Vector3(float(fly_keys.has("D"))-float(fly_keys.has("A")),
 			float(fly_keys.has("E"))-float(fly_keys.has("Q")),float(fly_keys.has("S"))-float(fly_keys.has("W")))
 		translate_camera(move.normalized()*dt*1.2)
+	# Keep every solver on its normal fixed step, including hair and tie.
+	# Fly controls and the web UI stay on wall time.
+	_tick_credit += playback_rate
+	while _tick_credit >= 1.0:
+		_tick_credit -= 1.0
+		_simulation_tick(dt)
+
+func _simulation_tick(dt: float) -> void:
 	var old_count:int=suit.count+tie.count
 	water.advance(dt,paused)
 	pressure.advance(dt)
 	if pull.active or pull.held: pull.advance(dt)
 	if not paused and not dragging:
 		if not pull.held and not pressure.held:
-			if spin!=0.0 and not turntable.pointer_claimed and not water.held and not hair_pull.held and tie.grab_row<0: set_turn(turntable.rotation_degrees.y+spin*dt)
+			if not turntable.pointer_claimed and not water.held and not hair_pull.held and tie.grab_row < 0:
+				if spin != 0.0: set_turn(turntable.rotation_degrees.y + spin * dt)
+				if roll_speed != 0.0: set_roll(roll_degrees + roll_speed * dt)
 			water.advance_hair(dt)
 			pose(dt)
 			water.pose_hair()
 			tie.advance(dt)
+		elif dynamics:
+			# Keep the picked pose stable while its local contact is simulated.
+			_step_chest(dt, false)
 		suit.advance(dt)
 	if old_count!=suit.count+tie.count: _damage_changed()
 	feedback_time -= dt

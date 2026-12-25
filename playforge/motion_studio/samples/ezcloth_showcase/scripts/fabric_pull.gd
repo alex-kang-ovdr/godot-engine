@@ -13,6 +13,7 @@ const SOLVER_ITERATIONS := 8
 var held := false
 var active := false
 var offsets := PackedVector3Array()
+var contact_pins: Array = []
 
 var _suit
 var _material: ShaderMaterial
@@ -42,6 +43,7 @@ func reset() -> void:
 	_upload()
 
 func _reset_state() -> void:
+	contact_pins = []
 	held = false
 	active = false
 	_camera = null
@@ -69,6 +71,7 @@ func press(camera: Camera3D, screen: Vector2, hit: Dictionary = {}) -> bool:
 	_press_world = hit.world
 	_screen_origin = screen
 	_pull_center = hit.rest
+	contact_pins = hit.get("pins", [])
 	_plane_normal = camera.global_transform.basis.z.normalized()
 	if _plane_normal.is_zero_approx():
 		_plane_normal = Vector3.FORWARD

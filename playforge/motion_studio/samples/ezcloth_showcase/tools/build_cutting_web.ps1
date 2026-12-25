@@ -8,13 +8,14 @@ $logs = Join-Path $sample '..\..\test-results\tearing\mobile'
 foreach($dir in @($stage,$logs,"$out\engine","$out\assets")) {New-Item -ItemType Directory -Force -Path $dir | Out-Null}
 
 # Cutting Lab + 개선 쇼군(LayeredSpring + 가죽 로인클로스 + 솔리드 충돌체 뷰) 통합 스테이징 목록
-$files = @('scripts/cutting_idle.gd','scripts/chest_dynamics.gd','demo/web_debug/nm/sb_motion.gd','local/cutting_idle.json','addons/paragon_materials/runtime/stage_turntable.gd','scripts/suit_tear.gd','scripts/suit_tear.gdshader','scripts/hair_cut.gd','scripts/waist_cut_patch.gd','demo/cutting_lab.gd','demo/cutting_overlay.gd','demo/cutting_mobile/main.gd','demo/cutting_mobile/main.tscn')
+$files = @('scripts/cutting_idle.gd','scripts/chest_dynamics.gd','scripts/chest_profiler.gd','demo/web_debug/nm/sb_motion.gd','local/cutting_idle.json','addons/paragon_materials/runtime/stage_turntable.gd','scripts/suit_tear.gd','scripts/suit_tear.gdshader','scripts/hair_cut.gd','scripts/waist_cut_patch.gd','demo/cutting_lab.gd','demo/cutting_overlay.gd','demo/cutting_mobile/main.gd','demo/cutting_mobile/main.tscn')
 $files += @('scripts/abdomen.gd','scripts/tie_cut.gd','scripts/tie_ten.gd','scripts/hair_ten.gd','scripts/fabric_pull.gd','scripts/fabric_press.gd','scripts/hair_pull.gd','scripts/water_jet.gd','scripts/wet_hair.gd','scripts/wet_load.gd','addons/paragon_materials/shaders/hair_wetness.gdshaderinc')
 $files += @('core/oda_motion.gd','scripts/sparrow_rogue.gd','scripts/paragon_motion.gd','scripts/paragon_ten.gd','scripts/shogun_cutting_actor.gd','scripts/shogun_tear.gdshader')
-$files += @('demo/web_debug/shogun_panels.gd','demo/web_debug/shogun_waist.gd','demo/web_debug/shogun_debug.gd')
+$files += @('demo/web_debug/patch_binding.gd','demo/web_debug/shogun_panels.gd','demo/web_debug/shogun_waist.gd','demo/web_debug/shogun_debug.gd')
 $files += @('addons/paragon_materials/runtime/paragon_material_library.gd','addons/paragon_materials/presets/countess_shogun_ue.json','addons/paragon_materials/shaders/paragon_hair_common.gdshaderinc','addons/paragon_materials/shaders/paragon_hair_fringe.gdshader')
 foreach($sh in @('layered_pbr','skin','eye','eyelash','hair')) { $files += "addons/paragon_materials/shaders/paragon_${sh}.gdshader" }
 foreach($item in @('avatar.gd','full_body.gd','hair.gd','ezcloth_hair.gd','nutty.gd','hair_bangs.gdshader','hair_core.gdshader','hair_wisp.gdshader','eyelash.gdshader')) { $files += "demo/web_debug/nm/$item" }
+$files += 'scripts/chest_debug.gd'
 node "$sample/tools/extract_cutting_idle.mjs"
 if ($LASTEXITCODE -ne 0) {throw 'Idle extraction failed'}
 
@@ -22,7 +23,7 @@ if ($LASTEXITCODE -ne 0) {throw 'Idle extraction failed'}
 $addonSrc = Join-Path $msRoot 'addons\motion_studio_ezcloth'
 $addonDst = Join-Path $stage 'addons\motion_studio_ezcloth'
 foreach($sub in @('runtime','bin')) { New-Item -ItemType Directory -Force -Path (Join-Path $addonDst $sub) | Out-Null }
-foreach($rt in @('binding.gd','chain.gd','cloth.gd')) {
+foreach($rt in @('binding.gd','chain.gd','cloth_lod.gd','cloth.gd')) {
     Copy-Item -LiteralPath (Join-Path $addonSrc "runtime\$rt") -Destination (Join-Path $addonDst "runtime\$rt") -Force
 }
 foreach($bf in @('ezcloth.wasm','ezcloth_sheet.wasm','ezcloth.dll','ezcloth_sheet.dll','ezcloth.gdextension','ezcloth_sheet.gdextension')) {

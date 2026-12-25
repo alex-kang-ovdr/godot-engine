@@ -1,7 +1,7 @@
 extends RefCounted
 
 const WetLoad = preload("res://scripts/wet_load.gd")
-## The four EVE accessory islands use the suit atlas. Give them a private
+## The EVE accessory islands use the suit atlas. Give them a private
 ## skeleton so the cloth can separate without editing the avatar's bones.
 const BANDS := 12
 const TOP := 1.395
@@ -14,6 +14,7 @@ const DEPTH := [0.105, 0.124, 0.136, 0.143, 0.150, 0.152, 0.153,
 	0.154, 0.155, 0.156, 0.159, 0.160, 0.158]
 
 var ten: RefCounted
+var arm_driver: RefCounted
 var _ten_time := 0.0
 var _ten_rows := 0
 var _ten_cut := -1
@@ -35,6 +36,8 @@ var partial_side := 0.0
 var partial_fraction: float = 0.0
 var _gaps: Array[Vector2] = []
 var _widths: Array[Vector2] = []
+var _front_index_count := 0
+var _proxy_widths: Array[Vector2] = []
 var _source: Array
 var _ids: PackedInt32Array
 var _intact: ArrayMesh
@@ -128,14 +131,20 @@ func _extract(arrays: Array) -> PackedInt32Array:
 	var selected := {}
 	for root in bounds:
 		var box: AABB = bounds[root]
-		if box.end.z >= 0.165 and absf(box.get_center().x) <= 0.03 and box.size.x <= 0.08:
-			selected[root] = true
-	if selected.size() != 4: return PackedInt32Array()
+		# The two shorter back panels sit behind the front blade and clasp.
+		var backing := box.end.z >= 0.15 and box.position.y > 1.23 and box.position.y < 1.25 and box.end.y > 1.44
+		if (box.end.z >= 0.165 or backing) and absf(box.get_center().x) <= 0.03 and box.size.x <= 0.08:
+			selected[root] = backing
+	if selected.size() != 6: return PackedInt32Array()
 	var tie := PackedInt32Array()
+	var back := PackedInt32Array()
 	var suit := PackedInt32Array()
 	for id in ids:
-		if selected.has(roots[id]): tie.append(id)
-		else: suit.append(id)
+		if not selected.has(roots[id]): suit.append(id)
+		elif selected[roots[id]]: back.append(id)
+		else: tie.append(id)
+	_front_index_count = tie.size()
+	tie.append_array(back)
 	arrays[Mesh.ARRAY_INDEX] = suit
 	return tie
 
@@ -180,6 +189,9 @@ func _panels(a: Array, ids: PackedInt32Array, material: Material) -> ArrayMesh:
 	st.set_custom_format(0,SurfaceTool.CUSTOM_RGB_FLOAT)
 	st.set_material(material)
 	for i in range(0, ids.size(), 3):
+		# The backing follows the blade without widening the simulation grid.
+		if i == _front_index_count and partial_row < 0:
+			_proxy_widths = _widths.duplicate()
 		var face: Array[Vertex] = [vertices[ids[i]], vertices[ids[i+1]], vertices[ids[i+2]]]
 		var high := maxf(face[0].p.y, maxf(face[1].p.y, face[2].p.y))
 		var band := clampi(floori((TOP - high) / PITCH), 0, BANDS-1)
@@ -293,7 +305,7 @@ func _configure_ten(inv: Transform3D) -> bool:
 		for i in rows:
 			var row := piece.first+i
 			var p := _rest[row] + Vector3.BACK * _lift(_rest[row].y)
-			var w := _widths[row]
+			var w := _proxy_widths[row]
 			var half_width := clampf((w.y-w.x)*0.5,0.005,0.04) if w.y > w.x else 0.024
 			for col in [-1,0,1]:
 				var offset: Vector3 = Vector3.RIGHT * col * half_width
@@ -337,7 +349,7 @@ func _advance_ten(dt: float, frame: Transform3D, inv: Transform3D) -> bool:
 	var force := inv.basis * WetLoad.load_accel(ten,Vector3.DOWN*9.81,wind,WetLoad.TIE,wetness)
 	while _ten_time >= TEN_STEP:
 		_ten_time -= TEN_STEP
-		if not ten.tick(self,force): return false
+		if not ten.tick(self,force,inv): return false
 		strip.basis = frame.basis.orthonormalized()
 		for piece_index in _pieces.size():
 			var piece: Piece = _pieces[piece_index]

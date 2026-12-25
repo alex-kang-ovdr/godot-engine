@@ -255,17 +255,11 @@ func _draw() -> void:
 	button(Vector2(40, 359), 226, "Pull fabric", lab.tool_id == 3 and not lab.camera_mode, "P")
 	button(Vector2(40, 406), 226, "Water spray", lab.tool_id == 4 and not lab.camera_mode, "W")
 	button(Vector2(40, 453), 226, "Press", lab.tool_id == 5 and not lab.camera_mode, "B")
-	# 전 캐릭터 공통 대기/질주/공격 모션 순환 버튼과 쇼군 전용 충돌체 버튼을 표시한다.
+	# 모션 이름은 캐릭터의 현재 클립에서 읽는다.
 	var m_label: String = lab.actor.clip_label() if lab.role == "shogun" else (lab.idle.clip_label() if lab.idle else "대기")
 	button(Vector2(40, 500), 226, "Motion: " + m_label, false, "M")
 	if lab.role == "shogun":
 		button(Vector2(40, 547), 226, "Colliders", lab.actor.show_colliders, "K")
-	elif lab.role == "eve":
-		if lab.tie.available:
-			label(Vector2(48, 571), "Tie · EzCloth 60Hz", 13, MUTED)
-		label(Vector2(48, 618), "Hair · EzCloth 60Hz", 13, MUTED)
-	elif lab.role == "tachy":
-		label(Vector2(48, 571), "Hair · EzCloth 60Hz", 13, MUTED)
 	_draw_top_gizmos(right)
 	var state := "PAUSED" if lab.paused else "LIVE"
 	draw_circle(Vector2(right - 105, 44), 4, GOLD if lab.paused else Color("8fe3c0"))

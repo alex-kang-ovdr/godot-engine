@@ -281,11 +281,18 @@ const url=process.argv[2]||'http://127.0.0.1:8794/';
         await page.waitForTimeout(550);await shot('tachy-cut');
         await page.locator('#gizmo-reset-btn').tap();await waitState('tool','suit');
       }
-      // 타키·이브 대기(0) -> 질주(1) -> 공격(2) -> 대기(0) 모션 순환 검증
+      // 이브·타키 모션과 표시 이름을 함께 확인한다.
       assert.equal(await page.locator('[data-cmd=motion]').isVisible(),true,role+' motion button should be visible');
       await tap('motion');await waitState('clip',1);
-      await page.waitForTimeout(350);await shot(role+'-sprint');
+      await waitState('motion','팔 모으기');
+      await page.waitForTimeout(2300);await shot(role+'-fold');
       await tap('motion');await waitState('clip',2);
+      await waitState('motion','팔짱');
+      await tap('motion');await waitState('clip',3);
+      await waitState('motion','걷기');
+      await page.waitForTimeout(350);await shot(role+'-walk');
+      await tap('motion');await waitState('clip',4);
+      await waitState('motion','공격');
       await page.waitForTimeout(350);await shot(role+'-attack');
       await tap('motion');await waitState('clip',0);
     }

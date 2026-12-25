@@ -38,6 +38,10 @@ func measure(rate:int, half_cut:bool) -> bool:
 	tie.partial_fraction = 0.5 if half_cut else 0.0
 	var cloth := TieTen.new()
 	if not cloth.setup(rest,indices,rate): return false
+	var counts: Dictionary = cloth.solver.read_spring_counts()
+	if counts.distance != 0 or cloth.settings.constraintProfile.has("normalCm"):
+		push_error("Tie Distance or Min Normal active")
+		return false
 	var times := PackedFloat64Array()
 	var peak := 0.0
 	var sag := 0.0
@@ -69,5 +73,5 @@ func measure(rate:int, half_cut:bool) -> bool:
 			limit += minf(0.018,absf(p.x)*0.38)*smoothstep(1.16,1.26,p.y)
 			penetration = maxf(penetration,limit-p.z)
 	times.sort()
-	print("TIE half=%s solver=%s mean_us=%.2f p50=%d p95=%d sag_mm=%.2f peak_x_mm=%.2f penetration_mm=%.2f native_slit_mm=%.2f" % [half_cut, "MinNormal%d"%rate,total/N,times[N/2],times[int(N*0.95)],1000*sag,1000*peak,1000*penetration,1000*slit])
+	print("TIE half=%s rate=%d distance=%d min_normal=off mean_us=%.2f p50=%d p95=%d sag_mm=%.2f peak_x_mm=%.2f penetration_mm=%.2f native_slit_mm=%.2f" % [half_cut, rate, counts.distance,total/N,times[N/2],times[int(N*0.95)],1000*sag,1000*peak,1000*penetration,1000*slit])
 	return true

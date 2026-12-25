@@ -95,7 +95,9 @@ func run() -> void:
 	lab.set_physics_process(false)
 	lab.set_process_unhandled_input(false)
 	check(lab.role=="tachy" and lab.idle.clip_name=="tachy/P_Eve_Tachy_Idle","initial clip")
+	check(lab.set_chest_mode("C"), "surface mode")
 	portable()
+	check(lab.set_chest_mode("B"), "bone mode")
 	if render:
 		for i in 8: await RenderingServer.frame_post_draw
 	await process_frame

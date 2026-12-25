@@ -67,8 +67,10 @@
   addEventListener('message', e => {
     if(e.origin!==location.origin || e.source!==parent || e.data?.type!=='cut-command') return;
     const {cmd,value}=e.data;
+    if(cmd==='soft_mask' && Number.isInteger(value) && value>=0 && value<=7) enqueue([cmd,value]);
+    if(cmd==='soft_toggle' && [1,2,4].includes(value)) enqueue([cmd,value]);
     if(actions.includes(cmd)) enqueue([cmd]);
-    if(['turn','spin','yaw','light','azimuth','strength','backlight','fly'].includes(cmd) && Number.isFinite(value)) enqueue([cmd,value]);
+    if(['roll','roll_spin','speed','turn','spin','yaw','light','azimuth','strength','backlight','fly'].includes(cmd) && Number.isFinite(value)) enqueue([cmd,value]);
     if(cmd==='fly') document.querySelector('canvas')?.focus({preventScroll:true});
   });
   const pair = () => {

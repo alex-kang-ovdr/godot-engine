@@ -53,7 +53,7 @@ func _run() -> void:
 		var after := body.mesh.surface_get_arrays(s)
 		for ch in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_BONES, Mesh.ARRAY_WEIGHTS, Mesh.ARRAY_INDEX]:
 			if s == 0 and ch == Mesh.ARRAY_INDEX:
-				_check(before[ch].size() - after[ch].size() == 5097, "four tie islands only")
+				_check(before[ch].size() - after[ch].size() == 8385, "front and back tie islands only")
 			else:
 				_check(before[ch] == after[ch], "preserve surface %d channel %d" % [s,ch])
 	print("PANELS vertices=",panel.mesh.surface_get_array_len(0)," indices=",panel.mesh.surface_get_array_index_len(0)," bones=",tie._cloth.get_bone_count())

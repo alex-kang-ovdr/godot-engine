@@ -79,6 +79,16 @@ func _publish(busy: bool = false) -> void:
 		"hanging":hanging_val,"armor_hit":suit.last_hit_armor,
 		"idle":idle_name,"wind":wind,"turn":turntable.rotation_degrees.y,"spin":spin,"yaw":gizmo_value("yaw"),"pitch":rad_to_deg(pitch),"height":height,"span":span,"light":light_yaw,"fly":fly,"backlight":backlight,
 		"total":links,"paused":paused,"busy":busy}
+	payload["roll"] = roll_degrees
+	payload["roll_spin"] = roll_speed
+	payload["speed"] = playback_rate
+	payload["chest_mode"] = chest_mode
+	if dynamics and role in ["eve", "tachy"] and chest_mode == "C":
+		var stats: Dictionary = dynamics.soft_stats()
+		payload["soft_stats"] = stats
+		payload["soft_mask"] = stats.get("mask", 0)
+		payload["chest_step_us"] = dynamics.last_step_us
+		payload["chest_frame"] = chest_profile.live.report()
 	# 이브·타키·쇼군 모두 현재 모션 라벨과 인덱스를 웹 UI로 동기화한다.
 	payload["tieEz"] = role == "eve" and tie.ten != null
 	payload["hairEz"] = role != "shogun" and actor.hair.ten != null
@@ -103,7 +113,7 @@ func _process(_dt:float) -> void:
 		return
 	if not actor or not suit: return
 	state_time+=_dt
-	if state_time>=0.14 and (last_depth!=pressure.depth or last_wet!=water.wet or last_hair_wet!=water.hair_wet.wet or (spin!=0 and not paused)):
+	if state_time>=0.14 and (role != "shogun" or last_depth!=pressure.depth or last_wet!=water.wet or last_hair_wet!=water.hair_wet.wet or ((spin!=0 or roll_speed!=0) and not paused)):
 		last_depth=pressure.depth
 		last_hair_wet=water.hair_wet.wet
 		last_wet=water.wet
@@ -114,6 +124,16 @@ func _process(_dt:float) -> void:
 	for e in events:
 		if not pending.is_empty(): break
 		match e[0]:
+			"speed":
+				gizmo("speed", float(e[1]))
+				_publish()
+			"soft_mask", "soft_toggle":
+				var mask := int(e[1])
+				if e[0] == "soft_toggle":
+					mask = soft_mask ^ mask
+				if not set_soft_mask(mask):
+					push_warning("EzCloth soft body settings rejected")
+				_publish()
 			"eve","tachy","shogun":
 				if role!=e[0]: load_actor(e[0])
 			"down","move","up":
@@ -154,8 +174,9 @@ func _process(_dt:float) -> void:
 					"fringe":
 						camera_mode=false
 						toggle_fringe()
-					"home","full","motion","collider": gizmo(e[0])
-					"turn","light","backlight","yaw","azimuth","strength","fly","spin": gizmo(e[0],e[1])
+					"home","full","collider": gizmo(e[0])
+					"motion": gizmo("motion")
+					"roll","roll_spin","turn","light","backlight","yaw","azimuth","strength","fly","spin": gizmo(e[0],e[1])
 				_publish()
 
 func _orbit(delta:Vector2,zoom:float) -> void:

@@ -317,7 +317,7 @@ func compute_wind(t: float) -> Vector3:
 	var world_dir := Vector3(sin(az) * cos(el), sin(el), cos(az) * cos(el))
 	var pulse := maxf(0.0, 0.75 + gust * (0.65 * sin(t * freq) + 0.35 * cos(t * freq * 1.63)))
 	var world_wind := world_dir * (strength * 2.2 * pulse)
-	var local_wind := Basis(Vector3.UP, -rotation.y) * world_wind
+	var local_wind := basis.transposed() * world_wind
 	last_wind_vec = local_wind
 	return local_wind
 

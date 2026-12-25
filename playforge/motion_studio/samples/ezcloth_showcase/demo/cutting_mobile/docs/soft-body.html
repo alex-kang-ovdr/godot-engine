@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EzCloth · 연체 물리 구현</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10171f;color:#e6eef5;font:15px/1.65 system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+main{width:min(1080px,92%);margin:auto;padding:24px 0 32px}
+header,nav,.row,footer{display:flex;align-items:center;gap:12px;justify-content:space-between}
+header,footer{color:#adbdcb;font-size:13px}
+header b,output,small{font:600 13px/1.5 ui-monospace,Consolas,monospace;color:#67e5cf;letter-spacing:.04em}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.05em;margin:12px 0 16px;line-height:1.25}
+h2{font-size:clamp(23px,3vw,31px);line-height:1.3;letter-spacing:-.04em;margin:4px 0 12px}
+h3{font-size:16px;margin-bottom:4px}
+p{color:#c1cdd8}
+nav{gap:0;border-bottom:1px solid #364452;margin-bottom:24px}
+button,input{cursor:pointer}
+button{font:inherit;color:#bdcbd7;border:0;background:none;padding:11px 4px;min-height:44px}
+nav button{flex:1;border-bottom:3px solid transparent;font-weight:650}
+button:hover,button[aria-pressed=true],a{color:#67e5cf}
+button[aria-pressed=true]{border-color:currentColor}
+:focus-visible{outline:3px solid #ffd38a;outline-offset:2px}
+section{display:grid;grid-template-columns:1.23fr 1fr;gap:clamp(22px,4vw,44px);align-items:center}
+figure{background:#0b1118;border:1px solid #2a3947;border-radius:14px;margin:0;padding:16px}
+svg{width:100%;display:block;font:14px system-ui;overflow:visible}
+figcaption{font-size:13px;color:#aebfcc;margin-top:10px}
+input{width:100%;margin:0;height:32px;accent-color:#64e3cd}
+label{font-weight:600;font-size:14px}
+#formula{color:#ffd38a;font:15px/1.6 Consolas,monospace;margin:14px 0}
+#steps{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin:24px 0 18px}
+article{border-top:1px solid #364452;padding-top:12px;font-size:14px}
+footer{border-top:1px solid #364452;padding-top:12px;flex-wrap:wrap}
+footer button{color:#10171f;background:#67e5cf;padding:8px 16px;border-radius:8px;font-weight:700}
+footer button:hover{background:#adfff1;color:#10171f}
+@media(max-width:800px){section{grid-template-columns:1fr}figure{max-width:560px;width:100%;justify-self:center}#steps{grid-template-columns:1fr;gap:12px}main{padding-top:14px}nav button{font-size:14px}article{padding-top:10px}}
+@media(max-width:480px){header,header b,footer{font-size:12px}nav button{font-size:13px;padding:9px 0}figure{padding:12px}nav{margin-bottom:18px}}
+</style>
+<main>
+<header><b>EZCLOTH / SOLVER</b><span>네이티브 API v1 · 이브 / 타키</span></header>
+<div class="row" style="flex-wrap:wrap"><h1>연체 물리 구현</h1><a href="soft-body-perf.html">성능 비교 →</a><a href="soft-body-api.html" style="padding:8px 0">구현 구조 · API · 설정 UI →</a></div>
+<nav aria-label="구현 단계">
+<button>01 기준 형상</button><button>02 신장</button><button>03 체적</button><button>04 검증</button>
+</nav>
+<section>
+<div aria-live="polite"><small id="name"></small><h2 id="title"></h2><p id="summary"></p>
+<div id="formula"></div><p id="detail"></p></div>
+<figure>
+<svg viewBox="0 0 420 236" role="img" aria-labelledby="caption"></svg>
+<div class="row"><label for="control"></label><output for="control"></output></div>
+<input id="control" type="range" min="0" max="100">
+<figcaption id="caption"></figcaption>
+</figure>
+</section>
+<div id="steps"></div>
+<footer><span>개념도와 예시값<br><a href="https://x.com/ru__ru__ru__ru/status/2136337948304154794" target="_blank" rel="noopener">참고 영상 ↗</a> · FEM 모델링 1편</span><button id="next"></button></footer>
+</main>
+<script>
+const pages=[
+{
+ id:'rest',name:'REST SHAPE OFFSET',title:'중력으로 두 번 처지지 않게',
+ summary:'서 있는 모습으로 제작한 메시에 이미 처짐이 반영됐다면, 중력을 다시 적용할 때 표면이 더 내려간다. 부위별 기준 위치를 먼저 보정한다.',
+ formula:'x₀ = x_bind + w · Δlocal',
+ detail:'Δlocal은 본의 로컬 좌표로 저장한 보정량이다. 고정점은 가중치 w를 0으로 둔다. 도식 예시는 서 있을 때 20 mm 내려간다고 가정한다.',
+ label:'위쪽 기준 보정',max:30,value:15,unit:' mm',
+ caption:'점선은 제작 형상, 민트색은 중력 적용 후의 단면이다. 20 mm를 보정하면 예시의 두 윤곽이 일치한다.',
+ steps:[['준비','무풍·무접촉에서 중력만 켜고 안정된 위치를 측정한다. 제작 형상과의 차이를 역방향으로 반영해 오차가 줄 때까지 반복한다.'],
+ ['솔버 연결','바인드 시 보정된 좌표로 기준 길이와 기준 체적을 만든다. 매 프레임 본의 회전만 따라가며 보정량을 누적하지 않는다.'],
+ ['확인','기립·숙이기·눕기에서 중력 방향을 확인한다. 초기화 시 현재 위치와 이전 위치를 함께 맞춰 첫 프레임의 튐을 검사한다.']]
+},
+{
+ id:'stretch',name:'NONLINEAR STRETCH',title:'늘어날수록 강하게 당기기',
+ summary:'작은 움직임에는 부드럽게 반응하고, 많이 늘어난 구간에서만 복원 강성을 높인다. 압축에는 기존 설정을 유지한다.',
+ formula:'ε = max(0, L / L₀ − 1)',
+ detail:'현재 길이 L을 유효 기준 길이 L₀와 비교한다. 예시에서는 신장률 5~20% 사이에 smoothstep을 적용해 정규화 강성을 0.2에서 0.9까지 높인다.',
+ label:'신장률',max:30,value:14,unit:'%',
+ caption:'점선은 고정 강성, 민트색은 가변 강성이다. 세로축은 정규화한 제약 강성이며 재료의 영률이나 힘을 뜻하지 않는다.',
+ steps:[['빌드','기존 Standard 쌍과 기준 길이를 재사용한다. 재질별 시작·종료 신장률과 강성 상한을 미리 검증한다. 길이가 0인 쌍은 건너뛴다.'],
+ ['반복 계산','젖음에 따른 길이 보정을 먼저 반영한다. 신장 구간에서만 양 끝의 기존 강성 비율을 유지하며 보정량을 조절한다.'],
+ ['최적화','solver.hpp의 일반 경로와 패킹 경로를 모두 검증한다. constraint_profile.hpp의 직접 패킹 경로도 같은 결과를 내야 한다.']]
+},
+{
+ id:'volume',name:'VOLUME CONSTRAINT',title:'눌린 만큼 주변으로 퍼지게',
+ summary:'현재 좌우 3×4 표면 패치는 뒤가 열려 있다. 각 패치에 본을 따라가는 가상 뒷면과 옆면을 연결해 닫힌 공간을 만든다.',
+ formula:'C = V / V₀ − 1',
+ detail:'기준 체적 V₀와 현재 체적 V의 차이를 줄인다. 도식은 두께가 일정한 타원기둥 근사다. 높이를 줄이면 단면적이 유지되도록 폭을 늘린다.',
+ label:'세로 압축률',max:35,value:22,unit:'%',
+ caption:'점선은 원래 단면, 민트색은 같은 체적을 유지한 단면이다. 실제 3D 솔버에서는 삼각형으로 둘러싸인 부피를 계산한다.',
+ steps:[['폐곡면 빌드','삼각형 방향과 모서리 연결을 검사한다. 가상 뒷면의 역질량은 0으로 둔다. 열린 경계나 0에 가까운 체적은 계산에서 제외한다.'],
+ ['체적 투영','삼각형별 부호 있는 사면체 체적과 기울기를 합산한다. 역질량과 보존 강도에 따라 보정하고, 고정점은 움직이지 않는다.'],
+ ['접촉과 절단','신장·굽힘 뒤에 체적을 풀고 충돌을 다시 검사한다. 커팅랩에서는 절단되는 천과 별도의 표면에만 적용한다. 연결이 달라질 때는 다시 구성한다.']]
+},
+{
+ id:'verify',name:'ROLLOUT & PROFILING',title:'한 번에 한 기능씩 비교하기',
+ summary:'이브와 타키의 같은 모션을 같은 시간 간격으로 재생한다. 전체 해제 상태부터 기능을 하나씩 더해 어느 단계에서 오차와 연산 시간이 달라지는지 기록한다.',
+ formula:'기준 → 형상 → 신장 → 체적',
+ detail:'커팅랩은 세 옵션을 모두 켠 상태로 시작한다. 전체 끔으로 이전 설정을 비교하고 기본으로 복원한다. 본 솔버는 전체 움직임과 팔 접촉을 맡고, 표면 파티클은 국소 변형을 맡는다. 기존 본 매핑을 유지한다.',
+ label:'누적 적용 단계',max:3,value:3,unit:'',
+ caption:'슬라이더로 비교할 설정을 고른다. 단계는 실험 순서를 나타낸다. 각 기능을 단독으로 켠 경우도 별도로 측정한다.',
+ steps:[['01  정확도','무풍·무접촉으로 시작해 기립 오차와 최대 신장률을 기록한다. 팔짱과 팔 모으기에서 체적 오차, 관통 깊이, 해제 후 복귀 시간을 비교한다.'],
+ ['02  성능','동일 입력으로 30프레임 예열 후 300프레임씩 5회 측정한다. 네이티브에서 프레임당 가슴 물리 평균·p95를 측정한다. 웹에서는 현재 설정의 이동평균을 표시한다.'],
+ ['03  통과 조건','전체 해제 시 기존 결과와 일치해야 한다. 핀 이탈·비유한 값·반전이 없어야 한다. 체적 오차와 p95 허용치는 기기별 기준 측정 후 정한다.']]
+}]
+const $=s=>document.querySelector(s), tabs=[...document.querySelectorAll('nav button')], range=$('input')
+let index=0
+const mint='#67e5cf',gold='#ffd38a',muted='#aec0d1'
+const path=(d,c=mint,dash='',fill='none')=>`<path d="${d}" stroke="${c}" stroke-width="2" stroke-dasharray="${dash}" fill="${fill}"/>`
+const label=(x,y,t,c=muted)=>`<text x="${x}" y="${y}" fill="${c}" text-anchor="middle">${t}</text>`
+const dot=(x,y)=>`<circle cx="${x}" cy="${y}" r="5" fill="${gold}"/>`
+function draw(){
+ const v=Number(range.value), p=pages[index]
+ let s='', val=v+p.unit
+ if(index===0){
+   const d=2.5*(20-v)
+   const shape=(offset,r=1)=>`M92 36 C${92+224*r} 36 ${92+224*r} ${174+offset*4/3} 92 174 Z`
+   s=path('M92 18V202',muted)+path(shape(d),mint,'','#67e5cf15')
+   for(let i=1;i<6;i++)s+=path(shape(d,i/6),'#32645f')
+   s+=path(shape(0),muted,'5 5')+dot(260,105+d/2)
+   s+=label(51,111,'고정면')+label(339,76,'중력 ↓',gold)+label(339,148,'잔여 처짐')+label(339,170,(20-v)+' mm',mint)
+   s+=label(210,228,'제작 위치 대비 이동량')
+ }else if(index===1){
+   const k=x=>{const t=Math.min(1,Math.max(0,(x-5)/15));return .2+.7*t*t*(3-2*t)}
+   const y=x=>190-158*k(x),x=t=>54+11*t
+   s=label(76,18,'강성')+path('M54 32V190H384',muted)
+   for(const a of [0,.2,.5,.9])s+=label(29,195-158*a,a)+path('M54 '+(190-158*a)+'h330','#253542')
+   for(const a of [0,5,10,15,20,25,30])s+=label(x(a),215,a+'%')
+   s+=path('M54 158.4H384',muted,'5 5')+path(Array.from({length:121},(_,i)=>(i?'L':'M')+x(i/4)+' '+y(i/4)).join(' '))
+   s+=path('M'+x(v)+' 190V'+y(v),gold,'3 4')+dot(x(v),y(v))+label(Math.min(375,x(v)+4),y(v)-15,k(v).toFixed(2),gold)
+ }else if(index===2){
+   const f=1-v/100
+   const oval=(r,h,c,dash='')=>`<ellipse cx="210" cy="116" rx="${r}" ry="${h}" fill="none" stroke="${c}" stroke-width="2" stroke-dasharray="${dash}"/>`
+   for(let i=1;i<=5;i++)s+=oval(22*i/f,78*f,'#32645f')
+   s+=oval(110,78,muted,'5 5')+oval(110/f,78*f,mint)
+   s+=label(210,24,'압축 ↓',gold)+label(210,121,'체적 100%',mint)+label(210,223,'가로 폭 +'+Math.round((1/f-1)*100)+'%')
+   s+=dot(210-110/f,116)+dot(210+110/f,116)
+ }else{
+   val=['기준','형상까지','신장까지','체적까지'][v]
+   ;['기존 솔버','기준 형상 보정','비선형 신장','체적 보존'].forEach((t,i)=>{
+     const y=34+i*55,c=i<=v?mint:muted
+     if(i<3)s+=path('M50 '+y+'v55','#40515e')
+     s+=`<circle cx="50" cy="${y}" r="15" fill="#10171f" stroke="${c}"/>`+label(50,y+5,i,c)+label(176,y+5,t,c)+label(346,y+5,i<=v?'적용':'꺼짐',c)
+   })
+ }
+ $('output').textContent=val
+ range.setAttribute('aria-valuetext',val)
+ $('svg').innerHTML=s
+}
+function show(i){
+ index=i
+ const p=pages[i]
+ tabs.forEach((b,j)=>b.setAttribute('aria-pressed',i===j))
+ for(const k of ['name','title','summary','formula','detail','caption'])$('#'+k).textContent=p[k]
+ $('label').textContent=p.label
+ range.max=p.max
+ range.value=p.value
+ $('#steps').innerHTML=p.steps.map(([a,b])=>`<article><h3>${a}</h3><p>${b}</p></article>`).join('')
+ $('#next').textContent=i===3?'처음으로 ↑':'다음 장 →'
+ draw()
+}
+function select(i){
+ show(i)
+ try{history.replaceState(null,'','#'+pages[i].id)}catch{}
+ tabs[i].focus({preventScroll:true})
+ window.scrollTo(0,0)
+}
+tabs.forEach((b,i)=>b.onclick=()=>select(i))
+$('#next').onclick=()=>select((index+1)%4)
+range.oninput=draw
+show(Math.max(0,pages.findIndex(p=>'#'+p.id===location.hash)))
+</script>
+</html>

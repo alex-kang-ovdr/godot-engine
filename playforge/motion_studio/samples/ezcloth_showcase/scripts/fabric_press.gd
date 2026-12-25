@@ -5,6 +5,9 @@ const DEPTH := 0.0384
 var held := false
 var depth := 0.0
 var center := Vector3.ZERO
+var contact_pins: Array = []
+var displacement: Vector3:
+	get: return _axis * depth
 var _target := Vector3.ZERO
 var _velocity := 0.0
 var _suit
@@ -29,6 +32,7 @@ func move(camera:Camera3D,p:Vector2) -> void:
 	var hit:Dictionary=_suit.impact(camera,p,true)
 	_touching=not hit.is_empty()
 	if not _touching: return
+	contact_pins = hit.get("pins", [])
 	_target=hit.rest
 	_axis=camera.project_ray_normal(p).normalized()
 	if not _active or center.distance_squared_to(_target)>0.0121:
@@ -44,6 +48,7 @@ func release() -> void:
 
 func reset() -> void:
 	release()
+	contact_pins = []
 	_active=false
 	depth=0.0
 	_time=0.0
