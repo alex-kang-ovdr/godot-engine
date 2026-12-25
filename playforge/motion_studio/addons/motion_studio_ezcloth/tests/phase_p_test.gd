@@ -5,7 +5,7 @@ const Preview = preload("../runtime/preview.gd")
 
 func _initialize() -> void:
 	if not Cloth.available():
-		push_error("Missing Phase P native extension")
+		push_error("Missing EzClothSolver native extension")
 		quit(1)
 		return
 	if not _solver():
@@ -54,7 +54,7 @@ func _solver() -> bool:
 			assert(solver.points[i].is_equal_approx(frame * grid[i]))
 		assert(solver.step(grid, Transform3D.IDENTITY, [], 0.0, true))
 		assert(solver.points[-1].is_equal_approx(grid[-1]))
-		print("PASS Phase P width=%d tip_z=%.6fm" % [width, reference[-1].z])
+		print("PASS EzClothSolver width=%d tip_z=%.6fm" % [width, reference[-1].z])
 	return true
 
 func _motion() -> bool:
@@ -73,7 +73,7 @@ func _motion() -> bool:
 			var frame := Preview.torso_frame(pose).translated_local(Vector3(0, 0.18, -0.13))
 			var targets: PackedVector3Array = frame * effect.rest
 			mesh.clear_surfaces()
-			assert(effect.preview(pose, 0, 1.0 / 60, j == 0, Callable(), mesh).contains("Phase P"))
+			assert(effect.preview(pose, 0, 1.0 / 60, j == 0, Callable(), mesh).contains("ezCloth"))
 			for i in targets.size():
 				var d := targets[i].distance_to(effect.points[i])
 				assert(is_finite(d) and d <= 0.4501)
@@ -82,5 +82,5 @@ func _motion() -> bool:
 				max_lag = maxf(max_lag, d)
 			samples += 1
 	assert(max_lag > 0.001)
-	print("PASS ODA Phase P clips=%d samples=%d max_offset=%.6fm" % [rig.names.size(), samples, max_lag])
+	print("PASS ODA EzClothSolver clips=%d samples=%d max_offset=%.6fm" % [rig.names.size(), samples, max_lag])
 	return true

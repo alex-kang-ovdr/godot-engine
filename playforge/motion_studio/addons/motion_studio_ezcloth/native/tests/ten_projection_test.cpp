@@ -1,4 +1,4 @@
-#include "../ten_projection.hpp"
+#include "../surface_projection.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -17,7 +17,7 @@ static void equal(Vec a, Vec b, const char *field, int w, int h, int frame, int 
     }
 }
 
-static void exercise(TenProjection &projection, int w, int h, unsigned seed, bool mixed = false) {
+static void exercise(SurfaceProjection &projection, int w, int h, unsigned seed, bool mixed = false) {
     std::mt19937 rng(seed);
     auto noise = [&]() { return (int(rng() % 2049) - 1024) / 1024.f; };
     Surface ref;
@@ -99,10 +99,10 @@ static void exercise(TenProjection &projection, int w, int h, unsigned seed, boo
 }
 
 int main() {
-    TenProjection projection;
+    SurfaceProjection projection;
     for (int i = 0; i < 12; ++i)
         exercise(projection, 2+i%5, 2+(i*3)%7, 6589+i);
     for (int n : {13,16,23,31,32,3}) exercise(projection, n,n, 901+n);
     for (int width : {7, 16, 33, 64}) exercise(projection, width, 6, 810+width, true);
-    std::puts("PASS TEN projection: 22 meshes, 1408 frames, bitwise positions/history/velocity");
+    std::puts("PASS surface projection: 22 meshes, 1408 frames, bitwise positions/history/velocity");
 }

@@ -10,7 +10,12 @@ const CATALOG := "res://local/paragon_characters/catalog.json"
 var output: String
 
 func _initialize() -> void:
-	var args := OS.get_cmdline_user_args()
+	var raw_args := OS.get_cmdline_user_args()
+	var header_only := "--header-only" in raw_args
+	var args := PackedStringArray()
+	for tok in raw_args:
+		if tok != "--header-only":
+			args.append(tok)
 	if args.is_empty():
 		push_error("Expected output directory, optionally one character ID")
 		quit(1)
@@ -26,13 +31,13 @@ func _initialize() -> void:
 		quit(1)
 		return
 	var models: Array = catalog.characters.duplicate()
-	for id in ["ten_02", "ten_03"]:
+	for id in ["ten_01", "ten_02", "ten_03", "ten_05", "ten_06", "ten_07", "ten_09", "ten_10", "ten_12", "ten_13", "ten_14", "ten_16", "toon_hayakawa", "toon_ellen", "toon_firefly"]:
 		models.append({"id": id, "label": id.to_upper()})
 	var completed := 0
 	for entry in models:
 		if args.size() > 1 and args[1] != entry.id:
 			continue
-		if not _capture(entry):
+		if not _capture(entry, header_only):
 			push_error("Replay capture failed for " + entry.id)
 			quit(1)
 			return
@@ -41,7 +46,7 @@ func _initialize() -> void:
 		push_error("No matching characters")
 		quit(1)
 		return
-	print("PASS native replay: ", completed, " characters")
+	print("PASS native replay: ", completed, " characters", " (header-only)" if header_only else "")
 	quit()
 
 func _save(name: String, data: Dictionary) -> bool:
@@ -55,7 +60,7 @@ func _save(name: String, data: Dictionary) -> bool:
 	print(name, " ", raw.size(), " bytes")
 	return true
 
-func _capture(entry: Dictionary) -> bool:
+func _capture(entry: Dictionary, header_only := false) -> bool:
 	var model: RefCounted
 	var header := {"label": entry.label, "sections": [], "wire": PackedInt32Array()}
 	if entry.has("manifest"):
@@ -70,9 +75,10 @@ func _capture(entry: Dictionary) -> bool:
 		_paragon_header(header, model, entry.materials)
 	else:
 		model = Ten.new()
-		if not model.load_character("res://local/" + entry.id + ".json", true, true, true):
+		var use_proxy := FileAccess.file_exists("res://local/" + str(entry.id) + ".proxy.json")
+		if not model.load_character("res://local/" + str(entry.id) + ".json", true, true, use_proxy):
 			return false
-		_ten_header(header, model)
+		_ten_header(header, model, str(entry.id))
 	header.lengths = Live.lengths(model)
 	header.labels = ["달리기", "킥", "점프"]
 	if model is Paragon:
@@ -83,6 +89,8 @@ func _capture(entry: Dictionary) -> bool:
 			header.labels = ["ODA 달리기", "ODA 킥", "ODA 점프"]
 	if header.wire.is_empty() or not _save(entry.id, header):
 		return false
+	if header_only:
+		return true
 	var sizes: Array[int] = []
 	for section in header.sections:
 		if section.dynamic:
@@ -117,8 +125,7 @@ func _paragon_header(header: Dictionary, model: Paragon, materials_path: String)
 		if parsed is Dictionary:
 			materials = parsed.get("materials", {})
 	var sections := model.sections.duplicate()
-	if not model.has_cloth_render:
-		sections.append(model.cloak_section)
+	# Do NOT emit fake untextured PROCEDURAL_SKIRT slab when has_cloth_render is false (sparrow_default).
 	for s in sections:
 		if not s.visibleByDefault and not s.isCloak and not _extra_section(s.name, model.motion is Paragon.HeroMotion):
 			continue
@@ -133,25 +140,79 @@ func _paragon_header(header: Dictionary, model: Paragon, materials_path: String)
 			"tangents": s.get("tangents", PackedFloat32Array()),
 		})
 
-func _ten_header(header: Dictionary, model: Ten) -> void:
+func _ten_header(header: Dictionary, model: Ten, id: String) -> void:
 	header.bone_count = model.bones.size()
+	var render_parts := {}
+	var render_path := "res://local/" + id + ".render.json"
+	if FileAccess.file_exists(render_path):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(render_path))
+		if parsed is Dictionary and parsed.get("parts") is Dictionary:
+			render_parts = parsed.parts
 	var offset := 0
 	for part in model.parts:
 		var kind: String = part.kind
-		if kind == "skirt":
+		if part.name.begins_with("F_Hair"):
+			kind = "hair"
+		elif kind == "skirt":
 			kind = "cloth"
 		elif part.name.begins_with("F_Face") or part.name.begins_with("F_B"):
 			kind = "skin"
+		var verts: PackedVector3Array = part.vertices
+		var idxs: PackedInt32Array = part.indices
+		var bones: PackedInt32Array = part.joints
+		var weights: PackedFloat32Array = part.weights
+		var uvs := PackedVector2Array()
+		var texture := PackedByteArray()
+		var shadow_texture := PackedByteArray()
+		var render_map := PackedInt32Array()
+		var skin_bones := PackedInt32Array()
+		var skin_weights := PackedFloat32Array()
+		var is_toon := false
+		var render_kind := ""
+		var double_sided := true
+		var alpha_mode := "opaque"
+		if render_parts.has(part.name):
+			var rm: Dictionary = render_parts[part.name]
+			verts = Ten.vectors(rm.vertices)
+			idxs = PackedInt32Array(rm.indices)
+			bones = PackedInt32Array(rm.joints)
+			weights = PackedFloat32Array(rm.weights)
+			var raw_uv: Array = rm.uvs
+			for k in range(0, raw_uv.size(), 2):
+				uvs.append(Vector2(raw_uv[k], raw_uv[k + 1]))
+			texture = Marshalls.base64_to_raw(str(rm.texture_b64))
+			if rm.has("shadow_texture_b64") and str(rm.shadow_texture_b64) != "":
+				shadow_texture = Marshalls.base64_to_raw(str(rm.shadow_texture_b64))
+			if rm.has("render_map"):
+				render_map = PackedInt32Array(rm.render_map)
+			if rm.has("bone_joints") and rm.has("bone_weights"):
+				skin_bones = PackedInt32Array(rm.bone_joints)
+				skin_weights = PackedFloat32Array(rm.bone_weights)
+			is_toon = bool(rm.get("toon", false))
+			render_kind = str(rm.get("render_kind", ""))
+			double_sided = bool(rm.get("double_sided", true))
+			alpha_mode = str(rm.get("alpha_mode", "opaque"))
 		header.sections.append({
 			"name": part.name, "kind": kind, "dynamic": part.kind != "body",
-			"vertices": part.vertices, "normals": Paragon.compute_normals(part.vertices, part.indices),
-			"uvs": PackedVector2Array(), "indices": part.indices, "bones": part.joints,
-			"weights": part.weights, "texture": PackedByteArray(),
+			"vertices": verts, "normals": Paragon.compute_normals(verts, idxs),
+			"uvs": uvs, "indices": idxs, "bones": bones,
+			"weights": weights, "texture": texture,
+			"skin_bones": skin_bones, "skin_weights": skin_weights,
+			"shadow_texture": shadow_texture,
+			"toon": is_toon, "render_kind": render_kind,
+			"double_sided": double_sided, "alpha_mode": alpha_mode,
+			"render_map": render_map, "outward_normals": true,
 		})
-		if part.has("cloth"):
+		if part.has("ribbons"):
+			for ribbon in part.ribbons:
+				var r_idxs := Ten.Cloth.grid_indices(Ten.Ribbon.WIDTH, ribbon.centers.size())
+				for index in r_idxs:
+					header.wire.append(index + offset)
+				offset += ribbon.rest.size()
+		elif part.has("cloth"):
 			for index in part.cloth.triangles:
 				header.wire.append(index + offset)
-			offset += part.proxy.vertices.size()
+			offset += part.proxy.vertices.size() if part.has("proxy") else part.vertices.size()
 
 func _extra_section(section: String, native_motion: bool) -> bool:
 	var name := section.to_lower()

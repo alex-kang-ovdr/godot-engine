@@ -39,6 +39,7 @@ uniform int ue5_shading_model = 0; // 0=DefaultLit, 1=ClearCoat, 2=Cloth
 uniform bool ue_normal_flip_y = true;
 uniform float normal_strength : hint_range(0.0, 2.0) = 1.0;
 uniform float mask1_tile : hint_range(0.5, 32.0) = 1.0;
+uniform float mask_harden : hint_range(1.0, 4.0) = 1.0;
 uniform float detail_tile : hint_range(2.0, 96.0) = 26.0;
 uniform float detail_strength : hint_range(0.0, 1.5) = 0.65;
 uniform int debug_view_mode = 0;
@@ -107,6 +108,13 @@ uniform float fuzz_power : hint_range(1.0, 6.0) = 2.2;
 uniform float weave_scale : hint_range(8.0, 256.0) = 96.0;
 uniform float weave_bump_strength : hint_range(0.0, 0.5) = 0.14;
 
+// Procedural ClearCoat / Cloth BxDF / iridescence / direct cavity AO controls
+uniform float clearcoat_strength : hint_range(0.0, 1.0) = 1.0;
+uniform float clearcoat_roughness : hint_range(0.02, 1.0) = 0.12;
+uniform float cloth_fuzz_strength : hint_range(0.0, 2.0) = 0.55;
+uniform float metal_iridescence : hint_range(0.0, 0.25) = 0.0;
+uniform float cavity_ao_direct : hint_range(0.0, 0.6) = 0.0;
+
 // Gem / optional cosmic emissive accent
 uniform vec3 gem_emissive_color : source_color = vec3(0.55, 0.02, 0.03);
 uniform float gem_emissive_strength : hint_range(0.0, 4.0) = 0.0;
@@ -120,6 +128,8 @@ uniform float rim_power : hint_range(1.0, 8.0) = 3.6;
 varying vec3 v_base_lin;
 varying vec4 v_pbr_mrsa;   // metallic, roughness, ue_specular, material_ao
 varying vec4 v_pbr_custom; // Cloth: (fuzz_lin.rgb, cloth_w); ClearCoat: (cc, cc_rough, 0, 0)
+varying float v_cc_w;
+varying float v_cloth_w;
 
 vec3 _srgb_to_lin(vec3 c) {
 	return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878);
@@ -188,6 +198,10 @@ float select_channel(vec4 m1, vec4 m2, vec4 rgb_tex, int src) {
 	return rgb_tex.b;
 }
 
+float harden_mask(float w) {
+	return mask_harden > 1.001 ? clamp((w - 0.5) * mask_harden + 0.5, 0.0, 1.0) : clamp(w, 0.0, 1.0);
+}
+
 vec3 blend_angle_corrected_normals(vec3 base_n, vec3 detail_n) {
 	vec3 t = base_n * vec3(2.0, 2.0, 2.0) + vec3(-1.0, -1.0, 0.0);
 	vec3 u = detail_n * vec3(-2.0, -2.0, 2.0) + vec3(1.0, 1.0, -1.0);
@@ -245,42 +259,42 @@ void fragment() {
 	vec4 pbr = l0_bg_pbr;
 
 	if (l1_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l1_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l1_src));
 		col = mix(col, l1_m1r_color, w);
 		pbr = mix(pbr, l1_m1r_pbr, w);
 	}
 	if (l2_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l2_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l2_src));
 		col = mix(col, l2_m1g_color, w);
 		pbr = mix(pbr, l2_m1g_pbr, w);
 	}
 	if (l3_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l3_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l3_src));
 		col = mix(col, l3_m1b_color, w);
 		pbr = mix(pbr, l3_m1b_pbr, w);
 	}
 	if (l4_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l4_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l4_src));
 		col = mix(col, l4_m1a_color, w);
 		pbr = mix(pbr, l4_m1a_pbr, w);
 	}
 	if (l5_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l5_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l5_src));
 		col = mix(col, l5_m2r_color, w);
 		pbr = mix(pbr, l5_m2r_pbr, w);
 	}
 	if (l6_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l6_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l6_src));
 		col = mix(col, l6_m2g_color, w);
 		pbr = mix(pbr, l6_m2g_pbr, w);
 	}
 	if (l7_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l7_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l7_src));
 		col = mix(col, l7_extra_color, w);
 		pbr = mix(pbr, l7_extra_pbr, w);
 	}
 	if (l8_enabled) {
-		float w = clamp(select_channel(m1, m2, rgba, l8_src), 0.0, 1.0);
+		float w = harden_mask(select_channel(m1, m2, rgba, l8_src));
 		col = mix(col, l8_extra_color, w);
 		pbr = mix(pbr, l8_extra_pbr, w);
 	}
@@ -383,6 +397,9 @@ void fragment() {
 	vec3 base_lin = OUTPUT_IS_SRGB ? _srgb_to_lin(raw_col) : raw_col;
 	vec3 albedo_out = raw_col;
 
+	float out_cc_w = 0.0;
+	float out_cc_rough = max(clearcoat_roughness, 0.02);
+	float out_cloth_w = 0.0;
 	if (use_tex_pbr_mrsa) {
 		vec4 mrsa = texture(tex_pbr_mrsa, uv);
 		metal = clamp(mrsa.r, 0.0, 1.0);
@@ -390,6 +407,9 @@ void fragment() {
 		ue_spec = clamp(mrsa.b, 0.0, 1.0);
 		ao = clamp(mrsa.a, 0.0, 1.0);
 		cust = use_tex_pbr_custom ? texture(tex_pbr_custom, uv) : vec4(0.0);
+		out_cc_w = (ue5_shading_model == 1 && use_tex_pbr_custom) ? clamp(cust.x, 0.0, 1.0) : 0.0;
+		out_cc_rough = out_cc_w > 0.001 ? max(cust.y, 0.02) : 0.04;
+		out_cloth_w = (ue5_shading_model == 2 && use_tex_pbr_custom) ? clamp(cust.a, 0.0, 1.0) : 0.0;
 		// UE 5.6.1 SkyLightingDiffuseShared.ush:126 adds ClothFuzz * Cloth to indirect diffuse
 		if (ue5_shading_model == 2 && use_tex_pbr_custom) {
 			vec3 ind_lin = clamp(base_lin + cust.rgb * cust.a, vec3(0.0), vec3(1.0));
@@ -404,7 +424,7 @@ void fragment() {
 		}
 		em += gem_emissive_color * (gem_emissive_strength * gem_w);
 	} else {
-		// Procedural fallback (e.g., Gideon Default with no UE5 bake)
+		// Procedural path (Paragon Shogun / Gideon without baked UE5 G-buffer textures)
 		vec3 n_view = dot(NORMAL, NORMAL) > 1e-6 ? normalize(NORMAL) : vec3(0.0, 0.0, 1.0);
 		vec3 v_view = dot(VIEW, VIEW) > 1e-6 ? normalize(VIEW) : vec3(0.0, 0.0, 1.0);
 		float ndv = clamp(dot(n_view, v_view), 0.0, 1.0);
@@ -414,6 +434,10 @@ void fragment() {
 		float fuzz = fuzz_fres * (silk_w * silk_sheen_strength + (wool_w + fabric_w * 0.7) * l0_sheen);
 		vec3 sheen_tint = mix(pcol * 1.32 + vec3(0.015), silk_sheen_color, clamp(silk_w + fabric_w * 0.45, 0.0, 1.0));
 		pcol = mix(pcol, sheen_tint, clamp(fuzz, 0.0, 0.72));
+		if (metal_iridescence > 0.001 && metal_w > 0.01) {
+			float iri = pow(max(1.0 - ndv, 0.0), 2.4) * metal_iridescence * metal_w;
+			pcol += mix(vec3(0.32, 0.42, 0.78), vec3(0.62, 0.48, 0.86), 0.5 + 0.5 * sin(ndv * 8.0)) * iri;
+		}
 		albedo_out = clamp(pcol, vec3(0.0), vec3(1.2));
 		base_lin = OUTPUT_IS_SRGB ? _srgb_to_lin(albedo_out) : albedo_out;
 
@@ -422,9 +446,14 @@ void fragment() {
 			float tr = texture(tex_roughness, uv).r;
 			rough *= mix(0.80, 1.20, tr);
 		}
-		rough = clamp(rough + grime * 0.20 - wear * 0.14 - scratch * 0.08, 0.06, 0.98);
+		rough = clamp(rough + grime * 0.20 - wear * 0.14 - scratch * 0.08, 0.04, 0.98);
 		metal = clamp(pbr.x * (1.0 - grime * 0.65) + wear * metal_w * 0.12, 0.0, 1.0);
 		ue_spec = clamp(pbr.z * mix(1.0, 0.52, clamp(wool_w + fabric_w * 0.85, 0.0, 1.0)), 0.0, 1.0);
+		out_cc_w = clamp(cc_w * clearcoat_strength, 0.0, 1.0);
+		out_cc_rough = clamp(clearcoat_roughness + grime * 0.28, 0.02, 1.0);
+		out_cloth_w = clamp(cloth_w * cloth_fuzz_strength, 0.0, 1.0);
+		vec3 fuzz_lin = OUTPUT_IS_SRGB ? _srgb_to_lin(silk_sheen_color) : silk_sheen_color;
+		cust = out_cc_w > 0.001 ? vec4(out_cc_w, out_cc_rough, 0.0, 0.0) : vec4(fuzz_lin, out_cloth_w);
 		float up_mask = smoothstep(-0.1, 0.55, n_view.y);
 		em += rim_color * (pow(max(1.0 - ndv, 0.0), rim_power) * rim_strength * ao * up_mask);
 		em += gem_emissive_color * (gem_emissive_strength * gem_w);
@@ -433,16 +462,18 @@ void fragment() {
 	v_base_lin = base_lin;
 	v_pbr_mrsa = vec4(metal, rough, ue_spec, ao);
 	v_pbr_custom = cust;
+	v_cc_w = out_cc_w;
+	v_cloth_w = out_cloth_w;
 
 	ALBEDO = albedo_out;
 	METALLIC = metal;
 	ROUGHNESS = rough;
 	// Match UE5 dielectric F0 = 0.08 * ue_spec inside Godot's 0.16 * SPECULAR^2
 	SPECULAR = sqrt(clamp(ue_spec * 0.5, 0.0, 1.0));
-	CLEARCOAT = 0.0;
-	CLEARCOAT_ROUGHNESS = 0.04;
+	CLEARCOAT = out_cc_w;
+	CLEARCOAT_ROUGHNESS = out_cc_rough;
 	AO = ao;
-	AO_LIGHT_AFFECT = 0.0;
+	AO_LIGHT_AFFECT = cavity_ao_direct;
 	EMISSION = em;
 
 	if (debug_view_mode == 1) {
@@ -453,6 +484,7 @@ void fragment() {
 		SPECULAR = 0.0;
 		CLEARCOAT = 0.0;
 		AO = 0.0;
+		AO_LIGHT_AFFECT = 0.0;
 	} else if (debug_view_mode == 2) {
 		ALBEDO = vec3(0.461);
 		METALLIC = 0.0;
@@ -460,6 +492,7 @@ void fragment() {
 		SPECULAR = 0.0;
 		CLEARCOAT = 0.0;
 		AO = 1.0;
+		AO_LIGHT_AFFECT = 0.0;
 		EMISSION = vec3(0.0);
 	} else if (debug_view_mode == 3) {
 		ALBEDO = vec3(0.461);
@@ -468,6 +501,7 @@ void fragment() {
 		SPECULAR = 0.50;
 		CLEARCOAT = 0.0;
 		AO = 1.0;
+		AO_LIGHT_AFFECT = 0.0;
 		EMISSION = vec3(0.0);
 	}
 }
@@ -506,10 +540,11 @@ void light() {
 				float a2 = r * r * r * r;
 				vec3 diff_col = v_base_lin * (1.0 - metal);
 				vec3 spec_col = mix(vec3(0.08 * ue_spec), v_base_lin, metal);
+				float direct_ao = cavity_ao_direct > 0.001 ? mix(1.0, v_pbr_mrsa.a, cavity_ao_direct) : 1.0;
 
-				if (ue5_shading_model == 1 && use_tex_pbr_custom && v_pbr_custom.x > 0.001) {
+				if (v_cc_w > 0.001) {
 					// Verbatim UE 5.6.1 ClearCoatBxDF (ShadingModels.ush:400-595)
-					float cc = clamp(v_pbr_custom.x, 0.0, 1.0);
+					float cc = clamp(v_cc_w, 0.0, 1.0);
 					float cc_r = max(v_pbr_custom.y, 0.02);
 					float cc_a2 = cc_r * cc_r * cc_r * cc_r;
 					float f_coat = 0.04 + 0.96 * ue5_pow5(1.0 - voh);
@@ -528,17 +563,17 @@ void light() {
 					vec3 f_bot = ue5_f_schlick(spec_col, b_voh);
 					vec3 f_def = ue5_f_schlick(spec_col, voh);
 					vec3 spec_bot = (ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, b_nov, nol)) * mix(f_def, fres_coeff * trans * f_bot, cc);
-					SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol) * (diff_bot + spec_top + spec_bot);
-				} else if (ue5_shading_model == 2 && use_tex_pbr_custom && v_pbr_custom.a > 0.001) {
+					SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol * direct_ao) * (diff_bot + spec_top + spec_bot);
+				} else if (v_cloth_w > 0.001) {
 					// Verbatim UE 5.6.1 ClothBxDF (ShadingModels.ush:736-773)
-					float cloth = clamp(v_pbr_custom.a, 0.0, 1.0);
+					float cloth = clamp(v_cloth_w, 0.0, 1.0);
 					vec3 spec1 = ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, nov, nol) * ue5_f_schlick(spec_col, voh);
 					vec3 spec2 = ue5_d_inv_ggx(a2, noh) * ue5_vis_cloth(nov, nol) * ue5_f_schlick(v_pbr_custom.rgb, voh);
-					SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol) * (diff_col * (1.0 / PI) + mix(spec1, spec2, cloth));
+					SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol * direct_ao) * (diff_col * (1.0 / PI) + mix(spec1, spec2, cloth));
 				} else {
 					// Verbatim UE 5.6.1 DefaultLitBxDF (ShadingModels.ush:275-330)
 					vec3 spec = ue5_d_ggx(a2, noh) * ue5_vis_smith_joint_approx(a2, nov, nol) * ue5_f_schlick(spec_col, voh);
-					SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol) * (diff_col * (1.0 / PI) + spec);
+					SPECULAR_LIGHT += LIGHT_COLOR * (ATTENUATION * nol * direct_ao) * (diff_col * (1.0 / PI) + spec);
 				}
 			}
 		}

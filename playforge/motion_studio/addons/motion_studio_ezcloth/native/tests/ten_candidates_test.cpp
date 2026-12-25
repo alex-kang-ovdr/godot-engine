@@ -1,4 +1,4 @@
-#include "../ten_candidates.hpp"
+#include "../contact_candidates.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -7,7 +7,7 @@ using namespace ez;
 
 // Compare every ordered candidate list before and after simulated contacts.
 // Non-contiguous movable IDs exercise pins and all four scalar tail lengths.
-static void exercise(TenCandidates &cache, int count) {
+static void exercise(ContactCandidates &cache, int count) {
     std::mt19937 random(173 + count);
     auto value = [&]() { return (int(random() % 2049) - 1024) / 512.f; };
     std::vector<Vec> x(2*count);
@@ -50,7 +50,7 @@ static void exercise(TenCandidates &cache, int count) {
 }
 
 int main() {
-    TenCandidates cache;
+    ContactCandidates cache;
     for (int n : {32,33,34,35,363,56,193,111,115,3}) exercise(cache,n);
-    std::puts("PASS TEN candidates: ordered bounds, pins, tails and contact handoff");
+    std::puts("PASS contact candidates: ordered bounds, pins, tails and contact handoff");
 }

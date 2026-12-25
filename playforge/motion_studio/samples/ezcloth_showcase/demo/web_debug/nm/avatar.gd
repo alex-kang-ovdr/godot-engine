@@ -1,5 +1,7 @@
 extends Node3D
 
+var numbered_tail := false
+
 const Body = preload("full_body.gd")
 const Hair = preload("hair.gd")
 const EzClothHair = preload("ezcloth_hair.gd")
@@ -329,7 +331,7 @@ func _finalize_loaded_model(model: Node, role: String) -> bool:
 		var head_idx: int = rig.find_bone("Bip001-Head")
 		if face and head_idx >= 0:
 			var ez := EzClothHair.new()
-			ez.setup_eve(rig, head_idx, face, bangs_mesh)
+			ez.setup_eve(rig, head_idx, face, bangs_mesh, numbered_tail)
 			hair = ez
 			add_child(ez.debug_mesh)
 	elif role == "tachy":

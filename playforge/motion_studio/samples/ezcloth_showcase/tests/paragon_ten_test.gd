@@ -23,7 +23,7 @@ func _exercise(model: Runtime) -> bool:
 	var cfg := model.cloak_cloth.settings
 	if cfg.subSteps != 1 or not cfg.sourceMotion or cfg.targetFramerate != 60:
 		return false
-	if cfg.tenProfile.tethers.size() != 4 * model.sim_moving_count:
+	if cfg.constraintProfile.tethers.size() != 4 * model.sim_moving_count:
 		return false
 	for i in model.sim_rest.size():
 		if model.sim_travel_cm[i] > model.sim_raw_max_dist_cm[i] + 0.0001:
@@ -44,8 +44,15 @@ func _exercise(model: Runtime) -> bool:
 				var d := model.sim_points[i].distance_to(model.sim_targets[i])
 				if not is_finite(d) or d > 1.5:
 					return false
-				if (not f or model.sim_travel_cm[i] == 0 or model.sim_alpha[i] <= Runtime.FIXED_ALPHA_THRESHOLD) and d > 0.00001:
-					return false
+				var pinned := model.sim_travel_cm[i] == 0 or model.sim_alpha[i] <= Runtime.FIXED_ALPHA_THRESHOLD
+				if pinned or f == 0:
+					var expected: Vector3 = model.sim_targets[i]
+					# The sample projects movable points above the stage after a reset.
+					if not pinned and model.collidable_groups.get("floor",true):
+						var radius := maxf(0.005,float(cfg.get("particleRadius",0.8))*0.01)
+						expected.y = maxf(expected.y,model.ground_plane_y-model.stage_jump_y+radius)
+					if model.sim_points[i].distance_to(expected) > 0.00001:
+						return false
 			peak = maxf(peak, model.sim_peak_offset_m)
 			moving += int(model.sim_peak_offset_m > 0.001)
 			if surface:

@@ -1,5 +1,5 @@
 #include "../free_sheet.hpp"
-#include "../ten_substeps.hpp"
+#include "../packed_substeps.hpp"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -17,7 +17,7 @@ static void check(Vec ref, Vec got, const char *field, int width, int count,
     }
 }
 
-static int exercise(TenSubsteps &plan, int width, int cols, int rows, int variant) {
+static int exercise(PackedSubsteps &plan, int width, int cols, int rows, int variant) {
     Surface sheet;
     Solver &ref=sheet.sim;
     std::vector<int32_t> tri;
@@ -97,7 +97,7 @@ static int exercise(TenSubsteps &plan, int width, int cols, int rows, int varian
 }
 
 int main() {
-    TenSubsteps plan;
+    PackedSubsteps plan;
     int runs=0, total=0;
     for (int width : {8,4,1}) {
         // Reuse the same plan across sizes to catch stale batches and tails.
@@ -108,5 +108,5 @@ int main() {
             ++runs;
         }
     }
-    std::printf("PASS TEN substeps: %d cases, %d substeps, bitwise positions/history\n",runs,total);
+    std::printf("PASS packed substeps: %d cases, %d substeps, bitwise positions/history\n",runs,total);
 }

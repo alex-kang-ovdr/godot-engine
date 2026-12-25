@@ -5,3 +5,4 @@ reloadable = false
 
 [libraries]
 windows.x86_64 = "res://addons/motion_studio_ezcloth/bin/ezcloth_sheet.dll"
+web.wasm32 = "res://addons/motion_studio_ezcloth/bin/ezcloth_sheet.wasm"

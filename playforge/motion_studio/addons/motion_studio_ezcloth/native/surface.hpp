@@ -26,6 +26,8 @@ struct Surface {
     std::vector<std::array<int, 4>> bend_quads;
     std::vector<Vec> targets, offsets;
     std::vector<float> weights, travel;
+    std::vector<float> distance_mask;
+    std::vector<int> distance_active;
     float radius = 1, slack = .04f;
 
     void add_bend(int a, int b, int c, int d, float stiffness) {
@@ -76,11 +78,25 @@ struct Surface {
                 add_bend(q[0], q[1], q[2], q[3], bend_k);
             }
         }
+        distance_active.clear();
+        for (int i = 0; i < int(p.size()); ++i) {
+            if (m[i] <= 0.f || travel[i] <= 0.f) continue;
+            const float dw = (i < int(distance_mask.size())) ? distance_mask[i] : 1.f;
+            if (dw > 0.f) distance_active.push_back(i);
+        }
         if (enable_distance) {
+            const bool normal_in_range = max_normal_cm >= -5.f || min_normal_cm >= -5.f;
             for (int i = 0; i < int(p.size()); ++i) {
                 if (m[i] <= 0.f) continue;
+                const float dw = (i < int(distance_mask.size())) ? distance_mask[i] : 1.f;
+                if (dw <= 0.f) continue;
                 const float max_d = max_dist_cm >= 0.f ? std::min(max_dist_cm, travel[i]) : -1.f;
-                sim.distance.push_back({i, max_d, dist_k, min_normal_cm, max_normal_cm, normal_k});
+                const float eff_dk = dist_k * dw;
+                const float eff_nk = normal_k * dw;
+                const bool sphere_active = max_d >= 0.f && eff_dk > 0.f;
+                const bool normal_active = eff_nk > 0.f && normal_in_range;
+                if (!sphere_active && !normal_active) continue;
+                sim.distance.push_back({i, max_d, eff_dk, min_normal_cm, max_normal_cm, eff_nk});
             }
         }
     }
@@ -171,7 +187,7 @@ struct Surface {
                 const float kk = std::clamp(link.stiffness, 0.005f, 1.f);
                 const float alpha = ((1.f - kk) / kk) * 0.025f;
                 const float w_sum = wa + wb + alpha * inv_sdt2;
-                const float corr = (len - link.rest) / (len * w_sum);
+                const float corr = (len - link.rest * sim.standard_rest_scale()) / (len * w_sum);
                 if (wa > 0.f) x[link.a] += d * (corr * wa);
                 if (wb > 0.f) x[link.b] -= d * (corr * wb);
             }
@@ -202,6 +218,8 @@ struct Surface {
                 }
             }
             sim.project_contacts(colliders, sdt, 1);
+            // XPBD 충돌 보정 직후 레이어 분리 제약을 적용해 다중 층 관통을 방지한다.
+            sim.solve_layered(k == s_count - 1);
             for (int i = 0; i < n; ++i) {
                 if (m[i] <= 0.f) { x[i] = targets[i]; vel[i] = Vec{}; continue; }
                 vel[i] = (x[i] - saved[i]) * (1.f / sdt);
@@ -246,12 +264,17 @@ struct Surface {
             float taper = degenerate ? 0.f : dr/std::sqrt(sq*(sq-dr*dr));
             btCloth::FContactBounds bounds(s.a,s.b,std::max(s.ra,s.rb));
             for (int i=0; i<int(p.size()); ++i) {
-                if (!sim.inv_mass[i] || bounds.Reject(targets[i],travel[i]+radius)) continue;
+                if (!sim.inv_mass[i]) continue;
+                // 충돌 비활성화된 파티클은 캡슐 접촉 평면 투영에서 제외해 뿌리 씹힘·되돌림을 차단한다.
+                if (sim.collision_enabled.size()==p.size() && sim.collision_enabled[i]==0) continue;
+                const bool unmasked_tip = !distance_mask.empty() && i < int(distance_mask.size()) && distance_mask[i] <= 0.f;
+                const float reach_d = unmasked_tip ? std::max(travel[i], 200.f) : travel[i];
+                if (bounds.Reject(targets[i], reach_d + radius)) continue;
                 Vec hit, normal;
                 float gap;
                 btCloth::CapsuleContactPrecomputed(s.a,s.b,axis,sq>1.e-8f ? 1/sq : 0.f,
                     s.ra,s.rb,sq,taper,degenerate,targets[i],0.f,hit,normal,gap);
-                if (gap<=travel[i]+radius)
+                if (gap <= reach_d + radius)
                     planes.push_back({i,normal,std::min(0.f,radius-gap),std::max(0.f,gap)});
             }
         }
@@ -274,11 +297,22 @@ struct Surface {
                 float depth=pl.bound-dot(offsets[pl.i],pl.normal);
                 if (depth>0) { offsets[pl.i]+=pl.normal*depth; changed=true; }
             }
-            for (int i=0; i<int(p.size()); ++i) {
-                float sq=dot(offsets[i],offsets[i]);
-                if (sq>travel[i]*travel[i]) {
-                    offsets[i]=offsets[i]*(travel[i]/std::sqrt(sq));
-                    changed=true;
+            if (distance_mask.empty()) {
+                for (int i=0; i<int(p.size()); ++i) {
+                    if (!sim.inv_mass[i] || travel[i] <= 0.f) continue;
+                    float sq=dot(offsets[i],offsets[i]);
+                    if (sq>travel[i]*travel[i]) {
+                        offsets[i]=offsets[i]*(travel[i]/std::sqrt(sq));
+                        changed=true;
+                    }
+                }
+            } else {
+                for (int i : distance_active) {
+                    float sq=dot(offsets[i],offsets[i]);
+                    if (sq>travel[i]*travel[i]) {
+                        offsets[i]=offsets[i]*(travel[i]/std::sqrt(sq));
+                        changed=true;
+                    }
                 }
             }
             if (!changed) break;
@@ -302,6 +336,10 @@ struct Surface {
             if (sq>=1.e-8f && dv>0) v-=diff*(dv/sq);
             prev[i]=result-v;
             p[i]=result;
+        }
+        // Phase O+Q 변형률 블렌드 이후에도 레이어 역전이 발생하지 않도록 최종 보정한다.
+        if (!sim.layered.empty() || !sim.external_layered.empty()) {
+            sim.solve_layered(true);
         }
     }
 };

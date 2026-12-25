@@ -84,8 +84,8 @@ func _register(id: String, cloths: Array) -> void:
 	var row := {"total":0, "moving":0, "links":0, "tethers":0, "hinges":0, "ns":[]}
 	for cloth in cloths:
 		var travel: PackedFloat32Array = cloth.settings.travelCm
-		if cloth.settings.has("tenProfile"):
-			var profile: Dictionary = cloth.settings.tenProfile
+		if cloth.settings.has("constraintProfile"):
+			var profile: Dictionary = cloth.settings.constraintProfile
 			row.links += int(profile.links.size() / 4)
 			row.tethers += int(profile.tethers.size() / 4)
 			row.hinges += int(profile.quads.size() / 10)

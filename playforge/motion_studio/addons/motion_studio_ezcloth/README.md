@@ -1,6 +1,22 @@
-# Motion Studio ezCloth · Phase P
+# Motion Studio EzCloth
 
 Godot 4.7.2용 애드온이다. Motion Studio에서 ezCloth를 켜면 ODA 모션에 7×9 격자를 붙여 시뮬레이션한다. 네이티브 확장이 없으면 화면에 `ezCloth grid (native build missing)`을 표시하고 기존 가중치 격자로 돌아간다.
+
+## 공통 솔버 API
+
+캐릭터와 의상은 [Cloth](runtime/cloth.gd)를 통해 같은 `EzClothSolver` 인스턴스 형식을 쓴다. 네이티브 클래스 이름을 직접 참조하는 외부 프로젝트는 이 이름으로 바꾸고, DLL과 WASM을 런타임 스크립트와 함께 갱신해야 한다. 독립 시트 API인 `EzClothFreeSheet`는 별도 확장에 남아 있다.
+
+| 입력 | 설정 | 동작 |
+|---|---|---|
+| 삼각형 메시 | 기본값 | 메시에서 스프링과 거리 제약을 만든다. |
+| 패킹한 메시 제약 | `packedConstraints = true` | 접힘과 고정점 제약에 최적화된 서브스텝과 표면 투영을 사용한다. |
+| 미리 만든 제약 | `constraintProfile` | 한 서브스텝에서 제공된 링크만 사용한다. 프로필이 패킹 옵션보다 우선한다. |
+
+프로필의 `links`는 입자 인덱스 두 개, 원래 길이(cm), 역질량 합으로 정규화한 강성 순서의 실수 배열이다. `tethers`, `quads`, `normalCm`은 선택 항목이다. `transferMotion`을 켜면 11개 값의 `motion` 배열이 필요하다. 프로필 교체 및 입력 방식 변경 시 `configure()`를 다시 호출한다.
+
+- `solver.set_mass_scale(scale)`은 초기 질량을 기준으로 움직이는 입자의 질량과 역질량을 갱신한다.
+- `solver.set_standard_rest_scale(scale)`은 기존 Standard 연결의 목표 길이에 배율을 곱한다. 기본값은 1이며 입력 값 0.97은 3% 수축을 뜻한다.
+- 두 배율은 독립적이다. 젖음, 풍력, 부위별 계수는 호출하는 샘플이 계산한다.
 
 ## TEN 데모 실행
 
@@ -36,7 +52,7 @@ py -3 "$native/import_ten.py" $studio "$archive/03-Demo-Maps-Graphs-Lua.zip"
 ## 실행 구조
 
 - [네이티브 솔버](native/solver.hpp)는 패치된 btCloth 헤더의 SIMD 적분, 표준 스프링, 충돌 후보와 접촉 계산을 사용한다. Stretch와 Bend는 Phase P의 순차 순회를 따른다. 캡슐 중심축의 반올림 오차가 축 방향 법선을 만들면 안정적인 수직 법선으로 보정한다.
-- [Godot 연결부](native/extension.cpp)는 미터를 cm로 변환한다. [표면 제약](native/surface.hpp)은 애니메이션 포즈별 에지 길이, 접촉 평면, 이동 범위와 보정 속도를 계산한다. 일반 메시에는 가장 가까운 고정점을 기준으로 Stretch 링크를 만든다.
+- [Godot 연결부](native/extension.cpp)는 월드 좌표를 미터로 받고 설정에 맞게 내부 단위로 변환한다. [표면 제약](native/surface.hpp)은 애니메이션 포즈별 에지 길이, 접촉 평면, 이동 범위와 보정 속도를 계산한다. 일반 메시에는 가장 가까운 고정점을 기준으로 Stretch 링크를 만든다.
 - [GDScript API](runtime/cloth.gd)에서 인스턴스마다 `configure(vertices, indices, weights, settings)`를 한 번 호출한 뒤 `step(targets, frame, shapes, dt, reset)`으로 진행한다. 인덱스는 삼각형 단위, 가중치는 0~1이다. 월드 정점과 캡슐은 미터, 그래프 설정은 UE 단위다. 결과는 `points`에 담긴다. 입력 토폴로지나 설정이 바뀌면 다시 구성한다.
 - [TEN 입력 변환기](native/import_ten.py)는 Phase M 자료에서 메시, 이동 정점 마스크와 17본의 스키닝 변환만 사용한다. 기존 솔버 출력을 읽어 재생하지 않는다. TEN_02는 원본 모델과 HKT를 읽는 검증된 Studio 도구로 트윈테일 가중치를 재생성한다. 4개 체인에 각각 3열×5행을 만들고 중심선 회전을 16개 본에 매핑한다. TEN_03 장발과 두 치마는 표면 방식이다.
 - UE 그래프의 XYZ는 Godot XZY로 옮긴다. Vision 원본의 Y축은 UE 내보내기에서 이미 반전된다. 원본 Vision 좌표를 직접 변환할 때는 X, Z, −Y 순서다.

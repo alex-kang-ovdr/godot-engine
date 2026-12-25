@@ -8,6 +8,12 @@ const SHADER_PATHS := {
 	"eye": "res://addons/paragon_materials/shaders/paragon_eye.gdshader",
 	"eyelash": "res://addons/paragon_materials/shaders/paragon_eyelash.gdshader",
 }
+# 이방성 헤어 반투명 외곽 프린지 패스(기존 SHADER_PATHS 5종 계약 유지)
+const HAIR_FRINGE_SHADER_PATH := "res://addons/paragon_materials/shaders/paragon_hair_fringe.gdshader"
+# 내장 UE 공식 매칭 프리셋 경로
+const BUILTIN_PRESETS := {
+	"countess_shogun": "res://addons/paragon_materials/presets/countess_shogun_ue.json",
+}
 
 const CHANNEL_MAP := {
 	"M1.R": 0,
@@ -37,13 +43,14 @@ const SHARED_DETAIL_BINDINGS := {
 }
 
 var _shaders := {}
+var _hair_fringe_shader: Shader = null
 var _textures := {}
 var _shared_textures := {}
 var _materials := {}
 var last_error := ""
 
 func _ensure_shaders() -> bool:
-	if _shaders.size() == SHADER_PATHS.size():
+	if _shaders.size() == SHADER_PATHS.size() and _hair_fringe_shader != null:
 		return true
 	_shaders.clear()
 	for key in SHADER_PATHS.keys():
@@ -56,6 +63,13 @@ func _ensure_shaders() -> bool:
 			last_error = "Failed to load Paragon shader: " + path
 			return false
 		_shaders[key] = sh
+	if not ResourceLoader.exists(HAIR_FRINGE_SHADER_PATH):
+		last_error = "Missing Paragon hair fringe shader: " + HAIR_FRINGE_SHADER_PATH
+		return false
+	_hair_fringe_shader = load(HAIR_FRINGE_SHADER_PATH) as Shader
+	if _hair_fringe_shader == null:
+		last_error = "Failed to load Paragon hair fringe shader: " + HAIR_FRINGE_SHADER_PATH
+		return false
 	return true
 
 func _load_texture(base_dir: String, filename: String, is_shared := false) -> Texture2D:
@@ -66,18 +80,30 @@ func _load_texture(base_dir: String, filename: String, is_shared := false) -> Te
 		return _shared_textures[full_path]
 	if _textures.has(full_path):
 		return _textures[full_path]
-	var abs_path := ProjectSettings.globalize_path(full_path) if full_path.begins_with("res://") else full_path
-	if not FileAccess.file_exists(abs_path):
+	var img := Image.new()
+	var loaded := false
+	# Web .pck 내부 리소스는 globalize_path로 열 수 없으므로 res:// FileAccess 버퍼 읽기를 우선 시도한다.
+	if FileAccess.file_exists(full_path):
+		var bytes := FileAccess.get_file_as_bytes(full_path)
+		if not bytes.is_empty():
+			var ext := filename.get_extension().to_lower()
+			var err := FAILED
+			if ext == "png":
+				err = img.load_png_from_buffer(bytes)
+			elif ext == "jpg" or ext == "jpeg":
+				err = img.load_jpg_from_buffer(bytes)
+			elif ext == "webp":
+				err = img.load_webp_from_buffer(bytes)
+			loaded = (err == OK and not img.is_empty())
+	if not loaded:
+		var abs_path := ProjectSettings.globalize_path(full_path) if full_path.begins_with("res://") else full_path
+		if FileAccess.file_exists(abs_path):
+			img = Image.load_from_file(abs_path)
+			loaded = (img != null and not img.is_empty())
+	if not loaded:
 		if is_shared:
 			return null
-		last_error = "Missing texture file: " + abs_path
-		push_warning(last_error)
-		return null
-	var img := Image.load_from_file(abs_path)
-	if img == null or img.is_empty():
-		if is_shared:
-			return null
-		last_error = "Failed to decode texture: " + abs_path
+		last_error = "Missing or unreadable texture file: " + full_path
 		push_warning(last_error)
 		return null
 	if not img.is_compressed() and not img.has_mipmaps():
@@ -102,23 +128,34 @@ static func _linear_to_shader_color(arr: Array) -> Color:
 static func _as_vec4(arr: Array) -> Vector4:
 	return Vector4(float(arr[0]), float(arr[1]), float(arr[2]), float(arr[3]))
 
-func load_from_manifest(manifest_path: String) -> bool:
+# 내장 프리셋(예: countess_shogun)을 지정 텍스처 디렉터리와 함께 로드한다.
+func load_preset(preset_id: String, texture_dir: String) -> bool:
+	if not BUILTIN_PRESETS.has(preset_id):
+		last_error = "Unknown preset: " + preset_id
+		return false
+	return load_from_manifest(str(BUILTIN_PRESETS[preset_id]), texture_dir)
+
+# 하위 호환을 유지하며 texture_dir_override가 주어지면 매니페스트 경로 대신 해당 폴더에서 텍스처를 읽는다.
+func load_from_manifest(manifest_path: String, texture_dir_override: String = "") -> bool:
 	last_error = ""
 	_materials.clear()
 	_textures.clear()
 	if not _ensure_shaders():
 		return false
-	var abs_manifest := ProjectSettings.globalize_path(manifest_path) if manifest_path.begins_with("res://") else manifest_path
-	if not FileAccess.file_exists(abs_manifest):
-		last_error = "Missing Paragon material manifest: " + abs_manifest
+	# Web .pck 내부 매니페스트 호환을 위해 res:// 경로 직접 읽기를 우선 시도한다.
+	var read_path := manifest_path
+	if not FileAccess.file_exists(read_path):
+		read_path = ProjectSettings.globalize_path(manifest_path) if manifest_path.begins_with("res://") else manifest_path
+	if not FileAccess.file_exists(read_path):
+		last_error = "Missing Paragon material manifest: " + read_path
 		return false
-	var text := FileAccess.get_file_as_string(abs_manifest)
+	var text := FileAccess.get_file_as_string(read_path)
 	var parsed: Variant = JSON.parse_string(text)
 	if not parsed is Dictionary or not parsed.has("materials"):
-		last_error = "Invalid Paragon material manifest JSON: " + abs_manifest
+		last_error = "Invalid Paragon material manifest JSON: " + read_path
 		return false
 
-	var base_dir := manifest_path.get_base_dir()
+	var base_dir := texture_dir_override if not texture_dir_override.is_empty() else manifest_path.get_base_dir()
 	var shared_dir := base_dir.get_base_dir().path_join("_shared")
 	var mats_dict: Dictionary = parsed.materials
 	var use_linear_flag: bool = bool(parsed.get("linearColors", true))
@@ -131,14 +168,23 @@ func load_from_manifest(manifest_path: String) -> bool:
 			return false
 		var mat := ShaderMaterial.new()
 		mat.shader = _shaders[shader_key]
-
 		var tex_dict: Dictionary = spec.get("textures", {})
+		var fringe: ShaderMaterial = null
+		if shader_key == "hair" and tex_dict.has("tex_alpha") and _hair_fringe_shader != null:
+			# 2패스 헤어: 불투명 코어 + 반투명 프린지 next_pass(파라미터 동일 미러링)
+			fringe = ShaderMaterial.new()
+			fringe.shader = _hair_fringe_shader
+			fringe.render_priority = 2
+			mat.next_pass = fringe
 		for uniform_name in tex_dict.keys():
 			var fname := str(tex_dict[uniform_name])
 			var tex := _load_texture(base_dir, fname, false)
 			if tex != null:
 				mat.set_shader_parameter(uniform_name, tex)
 				mat.set_shader_parameter("use_" + uniform_name, true)
+				if fringe != null:
+					fringe.set_shader_parameter(uniform_name, tex)
+					fringe.set_shader_parameter("use_" + uniform_name, true)
 
 		# Auto-bind shared UE4 Global MaterialLayer detail textures unless explicitly overridden
 		if SHARED_DETAIL_BINDINGS.has(shader_key):
@@ -156,22 +202,23 @@ func load_from_manifest(manifest_path: String) -> bool:
 		var params_dict: Dictionary = spec.get("params", {})
 		for param_name in params_dict.keys():
 			var val: Variant = params_dict[param_name]
+			var out_val: Variant = val
 			if val is Array:
 				var arr: Array = val
 				if arr.size() == 3:
-					var c := _linear_to_shader_color(arr) if use_linear_flag else Color(
+					out_val = _linear_to_shader_color(arr) if use_linear_flag else Color(
 						clampf(float(arr[0]), 0.0, 1.0),
 						clampf(float(arr[1]), 0.0, 1.0),
 						clampf(float(arr[2]), 0.0, 1.0),
 						1.0
 					)
-					mat.set_shader_parameter(param_name, c)
 				elif arr.size() == 4:
-					mat.set_shader_parameter(param_name, _as_vec4(arr))
+					out_val = _as_vec4(arr)
 			elif val is String and CHANNEL_MAP.has(val):
-				mat.set_shader_parameter(param_name, CHANNEL_MAP[val])
-			else:
-				mat.set_shader_parameter(param_name, val)
+				out_val = CHANNEL_MAP[val]
+			mat.set_shader_parameter(param_name, out_val)
+			if fringe != null:
+				fringe.set_shader_parameter(param_name, out_val)
 
 		var layers_dict: Dictionary = spec.get("layers", {})
 		for slot_key_var in layers_dict.keys():
@@ -222,4 +269,7 @@ func get_shader_count() -> int:
 func set_debug_view_mode(mode: int) -> void:
 	for mat in _materials.values():
 		if mat is ShaderMaterial:
-			(mat as ShaderMaterial).set_shader_parameter("debug_view_mode", mode)
+			var sm := mat as ShaderMaterial
+			sm.set_shader_parameter("debug_view_mode", mode)
+			if sm.next_pass is ShaderMaterial:
+				(sm.next_pass as ShaderMaterial).set_shader_parameter("debug_view_mode", mode)

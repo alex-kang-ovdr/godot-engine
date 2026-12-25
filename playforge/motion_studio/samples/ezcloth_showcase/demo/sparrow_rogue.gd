@@ -1,5 +1,9 @@
 extends Node3D
 
+const TearSurface = preload("res://scripts/tear_surface.gd")
+var tear := TearSurface.new()
+var mend := Button.new()
+
 const SparrowRuntime = preload("res://scripts/sparrow_rogue.gd")
 const ClothHistory = preload("res://addons/motion_studio_ezcloth/runtime/cloth_history.gd")
 const ParagonLib = preload("res://addons/paragon_materials/runtime/paragon_material_library.gd")
@@ -316,6 +320,7 @@ func _switch_character(idx: int) -> bool:
 	var manifest_path := str(entry.manifest)
 	var mat_path := str(entry.get("materials", ""))
 
+	tear = TearSurface.new()
 	_loaded = sparrow.load_character(manifest_path, _motion_path)
 	if not _loaded:
 		stats_line1.text = "Load failed: %s" % sparrow.last_error
@@ -674,7 +679,7 @@ func _setup_ui() -> void:
 	root_col.add_child(sbs_label_row)
 
 	var help := Label.new()
-	help.text = "Right-drag orbit | Wheel zoom | Space pause | Ctrl+Z/Y Undo/Redo | Ctrl+S/O Save/Load | Paint ON: Left-drag"
+	help.text = "Left-drag cloth to pull / tear   |   R mend   |   Right-drag orbit   |   Wheel zoom   |   Space pause   |   Ctrl+Z/Y Undo/Redo   |   Ctrl+S/O Save/Load   |   Paint ON: Left-drag"
 	help.modulate = Color("8ca3bc")
 	help.add_theme_font_size_override("font_size", 11)
 	root_col.add_child(help)
@@ -694,6 +699,8 @@ func _setup_ui() -> void:
 	frame_label.custom_minimum_size.x = 104
 	frame_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	bar.add_child(frame_label)
+	mend.pressed.connect(_mend_cloth)
+	bar.add_child(mend)
 
 	file_dialog.access = FileDialog.ACCESS_FILESYSTEM
 	file_dialog.filters = PackedStringArray(["*.json ; Cloth Preset JSON"])
@@ -1291,6 +1298,25 @@ func _physics_process(dt: float) -> void:
 			_pending_reset = true
 	if _playing or _pending_reset:
 		_advance_frame(1.0 / 60.0, _pending_reset)
+	elif tear.moving():
+		_draw_all()
+
+func _mend_cloth() -> void:
+	tear = TearSurface.new()
+	_draw_all()
+
+func _cloth_mask(count: int) -> PackedFloat32Array:
+	var mask := PackedFloat32Array()
+	mask.resize(count)
+	for i in count:
+		if not sparrow.has_cloth_render:
+			if sparrow.sim_travel_cm[i] > 0: mask[i] = sparrow.sim_alpha[i]
+			continue
+		for j in 3:
+			var v := sparrow.map_src_idx[3*i+j]
+			if sparrow.sim_travel_cm[v] > 0:
+				mask[i] += sparrow.sim_alpha[v]*sparrow.map_bary_dist[4*i+j]
+	return mask
 
 func _draw_all() -> void:
 	if not _loaded: return
@@ -1306,6 +1332,20 @@ func _draw_all() -> void:
 	var c_pts := sparrow.cloak_points if sim_on else sparrow.cloak_targets
 	var c_nrm := sparrow.cloak_normals if sim_on else sparrow.cloak_target_normals
 	var s_pts := sparrow.sim_points if sim_on else sparrow.sim_targets
+	var c_ids: PackedInt32Array = sparrow.cloak_section.indices
+	var can_tear := sim_on and not "hair" in str(sparrow.cloak_section.get("name", "")).to_lower()
+	if can_tear and tear.points.is_empty():
+		tear.bind_surface(c_pts, c_ids, _cloth_mask(c_pts.size()))
+	if can_tear:
+		tear.step(c_pts)
+		if tear.moving() or tear.tear_count > 0:
+			c_pts = tear.points
+			c_ids = tear.indices
+			c_nrm = SparrowRuntime.compute_normals(c_pts,c_ids)
+	elif tear.grip >= 0:
+		tear.release()
+	mend.text = "Mend [R]  ·  %d" % tear.tear_count
+	mend.disabled = tear.tear_count == 0
 
 	_surface_upload_ms = 0.0
 	if vm == VIEW_SURFACE or vm == VIEW_SIDE_BY_SIDE:
@@ -1315,15 +1355,22 @@ func _draw_all() -> void:
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = c_pts
 		var raw_c_tan: PackedFloat32Array = sparrow.cloak_section.get("tangents", PackedFloat32Array())
-		var c_oriented := _orient_render_surface(c_pts, c_nrm, raw_c_tan, sparrow.cloak_section.indices)
+		if can_tear and tear.tear_count > 0 and not raw_c_tan.is_empty():
+			raw_c_tan = raw_c_tan.duplicate()
+			for i in range(raw_c_tan.size()/4,c_pts.size()):
+				for j in 4: raw_c_tan.append(raw_c_tan[tear.source[i]*4+j])
+		var c_oriented := _orient_render_surface(c_pts, c_nrm, raw_c_tan, c_ids)
 		arrays[Mesh.ARRAY_NORMAL] = c_oriented.normals
 		var c_uvs: PackedVector2Array = sparrow.cloak_section.get("uvs", PackedVector2Array())
+		if can_tear and tear.tear_count > 0 and not c_uvs.is_empty():
+			c_uvs = c_uvs.duplicate()
+			for i in range(c_uvs.size(),c_pts.size()): c_uvs.append(c_uvs[tear.source[i]])
 		if c_uvs.size() == c_pts.size():
 			arrays[Mesh.ARRAY_TEX_UV] = c_uvs
 		var c_tan: PackedFloat32Array = c_oriented.tangents
 		if c_tan.size() == c_pts.size() * 4:
 			arrays[Mesh.ARRAY_TANGENT] = c_tan
-		arrays[Mesh.ARRAY_INDEX] = sparrow.cloak_section.indices
+		arrays[Mesh.ARRAY_INDEX] = c_ids
 		cloak_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		_surface_upload_ms = float(Time.get_ticks_usec() - tu0) * 0.001
 
@@ -1539,6 +1586,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_open_load_dialog(); return
 		elif event.keycode == KEY_SPACE:
 			_toggle_play(); return
+		elif event.keycode == KEY_R:
+			_mend_cloth(); return
 
 	if paint_toggle.button_pressed and simmesh_opt.selected != SIM_OFF:
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
@@ -1563,6 +1612,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_draw_brush_cursor(_last_cursor_hit)
 			return
 
+	if _loaded and sim_toggle.button_pressed and simmesh_opt.selected < SIM_GRAYSCALE:
+		if tear.pointer(event,camera,rig_primary.position):
+			if tear.grip >= 0 and mode_opt.selected == VIEW_BONE:
+				mode_opt.select(VIEW_SURFACE)
+			return
 	if event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT):
 		_yaw -= event.relative.x * 0.008
 		_pitch = clampf(_pitch - event.relative.y * 0.006, -1.1, 0.45)

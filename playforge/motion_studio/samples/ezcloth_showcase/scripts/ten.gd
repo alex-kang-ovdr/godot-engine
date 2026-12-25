@@ -1,10 +1,9 @@
 extends RefCounted
 
-const Cloth = preload("cloth.gd")
-const Binding = preload("binding.gd")
-const TenCloth = preload("ten_cloth.gd")
+const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
+const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
 const Motion = preload("ten_motion.gd")
-const Ribbon = preload("chain.gd")
+const Ribbon = preload("res://addons/motion_studio_ezcloth/runtime/chain.gd")
 const CLIPS := [0, 240, 480, 660]
 var bones := PackedStringArray()
 var rest := PackedVector3Array()
@@ -28,9 +27,9 @@ func load_character(path: String, body := true, packed_links := true, use_proxy 
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not data is Dictionary or data.get("version") != 1 or data.poses.size() != CLIPS.back():
 		return false
-	using_links = packed_links and TenCloth.links_available()
+	using_links = packed_links and Cloth.available()
 	if packed_links and not using_links:
-		push_warning("Rebuild ezcloth_sheet for TEN distance constraints. Using Phase P.")
+		push_warning("Packed constraints unavailable. Using the generic default configuration.")
 	using_proxy = false
 	var proxies := {}
 	if use_proxy:
@@ -59,30 +58,34 @@ func load_character(path: String, body := true, packed_links := true, use_proxy 
 			"indices": PackedInt32Array(item.indices), "alpha": PackedFloat32Array(item.alpha),
 			"points": PackedVector3Array(), "targets": PackedVector3Array()
 		}
+		if item.has("cloth_rig"):
+			part.cloth_rig = item.cloth_rig
 		if item.has("kp") and item.settings.get("mapToBones", false) and not proxies.has(item.name):
 			part.ribbons = []
 			part.kp_joints = PackedInt32Array(item.kp.joints)
 			part.kp_weights = PackedFloat32Array(item.kp.weights)
-			part.settings = item.settings
+			part.settings = item.settings.duplicate(true)
+			if using_links and not part.settings.has("constraintProfile"):
+				part.settings.packedConstraints = true
 			if use_proxy:
 				part.settings.subSteps = 1
 			for chain in item.kp.chains:
 				var ribbon := Ribbon.new()
-				if using_links:
-					ribbon.cloth = TenCloth.new()
-				if not ribbon.configure(chain, part.vertices, part.kp_joints, part.kp_weights, item.settings):
+				if not ribbon.configure(chain, part.vertices, part.kp_joints, part.kp_weights, part.settings):
 					return false
 				part.ribbons.append(ribbon)
 		elif part.kind != "body":
-			var cloth: Cloth = TenCloth.new() if using_links else Cloth.new()
-			var settings: Dictionary = item.settings
+			var cloth: Cloth = Cloth.new()
+			var settings: Dictionary = item.settings.duplicate(true)
+			if using_links and not settings.has("constraintProfile"):
+				settings.packedConstraints = true
 			settings.travelCm = PackedFloat32Array(item.travelCm)
 			if use_proxy:
 				if not proxies.has(item.name) or not _bind_proxy(part, cloth, proxies[item.name], settings):
 					push_error("Invalid TEN simulation proxy for " + item.name)
 					return false
 				if proxies[item.name].has("motion"):
-					if not cloth.settings.has("tenProfile") or not proxies[item.name].motion is Dictionary or item.name != item.name.get_file():
+					if not cloth.settings.has("constraintProfile") or not proxies[item.name].motion is Dictionary or item.name != item.name.get_file():
 						return false
 					var motion := Motion.new()
 					var input_path: String = path.get_basename() + "." + item.name + ".tenmotion"
@@ -91,6 +94,10 @@ func load_character(path: String, body := true, packed_links := true, use_proxy 
 						return false
 					part.motion = motion
 				using_proxy = true
+			elif item.has("proxy") and using_links:
+				if not _bind_proxy(part, cloth, item.proxy, settings):
+					push_error("Invalid embedded TEN simulation proxy for " + item.name)
+					return false
 			elif not cloth.configure(part.vertices, part.indices, part.alpha, settings):
 				push_error("Cannot configure section " + part.name)
 				return false
@@ -113,7 +120,7 @@ func _bind_proxy(part: Dictionary, cloth: Cloth, mesh: Dictionary, settings: Dic
 		mask.append(1.0 if distance > 0 else 0.0)
 	var options := settings.duplicate()
 	options.travelCm = travel
-	options.subSteps = 1
+	options.subSteps = int(settings.get("subSteps", 1))
 	if mesh.has("profile"):
 		if not mesh.profile is Dictionary or not mesh.profile.get("gravity") is Array or mesh.profile.gravity.size() != 3:
 			return false
@@ -131,15 +138,23 @@ func _bind_proxy(part: Dictionary, cloth: Cloth, mesh: Dictionary, settings: Dic
 			if not profile.get(key) is float and not profile.get(key) is int:
 				return false
 			options[key] = profile[key]
-		options.tenProfile = profile
+		options.constraintProfile = profile
 		options.sourceMotion = mesh.has("motion")
+		options.erase("packedConstraints")
+	if not options.has("constraintProfile"):
+		options.packedConstraints = true
 	if not cloth.configure(low, PackedInt32Array(mesh.indices), mask, options):
 		return false
 	if not cloth.solver.has_method("bind_render") or not cloth.solver.bind_render(
 			PackedInt32Array(mesh.ids), PackedFloat32Array(mesh.influence), settings.travelCm):
 		return false
-	part.proxy = {"vertices": low, "weights": PackedFloat32Array(mesh.weights),
-			"joints": PackedInt32Array(mesh.joints), "travel": settings.travelCm}
+	part.proxy = {
+		"vertices": low, "indices": PackedInt32Array(mesh.indices),
+		"weights": PackedFloat32Array(mesh.weights), "joints": PackedInt32Array(mesh.joints),
+		"alpha": mask, "travelCm": travel,
+		"ids": PackedInt32Array(mesh.ids), "influence": PackedFloat32Array(mesh.influence),
+		"travel": settings.travelCm,
+	}
 	return true
 
 # Reconstruct solver history on a seek. Skipping rigid pieces during warm-up
@@ -200,7 +215,7 @@ func sample(index: int, reset := false, skip_body := false) -> bool:
 			if part.has("proxy"):
 				var mesh: Dictionary = part.proxy
 				goals = cloth.solver.skin_proxy(mesh.vertices, mesh.joints, mesh.weights, skin)
-				if cloth.settings.has("tenProfile") and shapes.size() == cloth.settings.limits.size():
+				if cloth.settings.has("constraintProfile") and shapes.size() == cloth.settings.limits.size():
 					# Retargeted capsules rotate with their driving bones. Preserve
 					# that rotation even for spheres or a twist around the axis.
 					var current: Array[Transform3D] = []

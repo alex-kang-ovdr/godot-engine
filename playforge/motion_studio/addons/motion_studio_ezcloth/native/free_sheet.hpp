@@ -6,7 +6,7 @@
 namespace ez {
 
 // Pack opposite vertices of each fold with the edge constraints at setup.
-// Both the free sheet and the animated TEN character use this solver path.
+// Both the free sheet and animated surfaces use this solver path.
 inline bool pack_fold_links(Solver &sim, float stiffness) {
     for (const Bend &q : sim.bend) {
         int a = q.ids[0], b = q.ids[1];

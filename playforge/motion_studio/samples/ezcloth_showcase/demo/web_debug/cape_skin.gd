@@ -1,10 +1,13 @@
 extends RefCounted
 
-# A common stem, then six increasingly close stations on each of three rails.
-# The Web renderer appends these joints to the existing body palette.
+# 3-column upper shoulder rows (2x3=6), then six increasingly close stations
+# across 5 lower rails (6x5=30) = 36 total bones. Greatly reduces fork strain
+# and covers the flared outer hem without pulling edges toward 3 narrow rails.
 const LEVELS := [0.065, 0.14, 0.35, 0.525, 0.665, 0.785, 0.88, 0.957]
-const COUNT := 20
-const NEIGHBORS := 12
+const UPPER_LANES := [-0.75, 0.0, 0.75]
+const LOWER_LANES := [-1.0, -0.5, 0.0, 0.5, 1.0]
+const COUNT := 36
+const NEIGHBORS := 10
 const FORK_NEIGHBORS := 40
 
 var parents := PackedInt32Array()
@@ -30,15 +33,27 @@ func build(actor: RefCounted) -> bool:
 		var y: float = top - LEVELS[row] * height
 		var width := 0.0
 		for p in points:
-			if absf(p.y - y) < height * 0.045:
+			if absf(p.y - y) < height * 0.05:
 				width = maxf(width, absf(p.x - center))
-		# Place the outer rails inside the free edges, including the tapered hem.
-		width = maxf(width * 0.78, bounds.size.x * 0.1)
+		# Cover flared hem edges tightly to eliminate outer-edge overshoot.
+		width = maxf(width * 0.80, bounds.size.x * 0.12)
 		_widths.append(width)
-		for lane in ([0] if row < 2 else [-1, 0, 1]):
-			parents.append(row - 1 if row < 3 else rest.size() - 3)
-			if not _add_patch(points, Vector2(center + lane * width, y), row):
-				return false
+		if row < 2:
+			for li in UPPER_LANES.size():
+				var lane: float = UPPER_LANES[li]
+				parents.append(-1 if row == 0 else li)
+				if not _add_patch(points, Vector2(center + lane * width, y), row):
+					return false
+		else:
+			for li in LOWER_LANES.size():
+				var lane: float = LOWER_LANES[li]
+				if row == 2:
+					var par_col := 0 if li <= 1 else (2 if li >= 3 else 1)
+					parents.append(3 + par_col)
+				else:
+					parents.append(rest.size() - LOWER_LANES.size())
+				if not _add_patch(points, Vector2(center + lane * width, y), row):
+					return false
 	var section: Dictionary = actor.cloak_section
 	for i in section.vertices.size():
 		var p: Vector3 = section.vertices[i]
@@ -48,23 +63,21 @@ func build(actor: RefCounted) -> bool:
 			row += 1
 		var t := inverse_lerp(LEVELS[row], LEVELS[row + 1], depth)
 		if row == 1:
-			# Ease the transition but retain a nonzero slope at either end.
 			t = lerpf(t, smoothstep(0.0, 1.0, t), 0.25)
 		var free := 0.0
 		for k in 3:
 			var particle: int = actor.map_src_idx[i * 3 + k]
 			if actor.sim_travel_cm[particle] > 0.0:
 				free += actor.map_bary_dist[i * 4 + k]
-		# Retain authored body weights at the collar. Blend only beside the pins.
 		free = clampf(free, 0.0, 1.0)
 		var mix_weights := {}
 		for k in 4:
-			var id: int = section.bones[4*i+k]
-			var w: float = section.weights[4*i+k] * (1.0 - free)
+			var id: int = section.bones[4 * i + k]
+			var w: float = section.weights[4 * i + k] * (1.0 - free)
 			if w > 0:
 				mix_weights[id] = mix_weights.get(id, 0.0) + w
 		_add_row(mix_weights, actor.bone_names.size(), row, p.x - center, free * (1.0 - t))
-		_add_row(mix_weights, actor.bone_names.size(), row+1, p.x - center, free * t)
+		_add_row(mix_weights, actor.bone_names.size(), row + 1, p.x - center, free * t)
 		var ids := mix_weights.keys()
 		ids.sort_custom(func(a, b): return mix_weights[a] > mix_weights[b])
 		var total := 0.0
@@ -78,23 +91,30 @@ func build(actor: RefCounted) -> bool:
 	return true
 
 func _add_row(mix_weights: Dictionary, base: int, row: int, x: float, amount: float) -> void:
-	if amount <= 0:
+	if amount <= 0.0:
 		return
-	if row < 2:
-		mix_weights[base + row] = amount
-		return
-	var middle := base + 3 + (row - 2) * 3
 	var u := clampf(x / _widths[row], -1.0, 1.0)
-	mix_weights[middle] = amount * (1.0 - absf(u))
-	mix_weights[middle + (1 if u > 0 else -1)] = amount * absf(u)
+	if row < 2:
+		var row_base := base + row * 3
+		if u <= 0.0:
+			var f := clampf((u + 0.75) / 0.75, 0.0, 1.0)
+			mix_weights[row_base] = mix_weights.get(row_base, 0.0) + amount * (1.0 - f)
+			mix_weights[row_base + 1] = mix_weights.get(row_base + 1, 0.0) + amount * f
+		else:
+			var f := clampf(u / 0.75, 0.0, 1.0)
+			mix_weights[row_base + 1] = mix_weights.get(row_base + 1, 0.0) + amount * (1.0 - f)
+			mix_weights[row_base + 2] = mix_weights.get(row_base + 2, 0.0) + amount * f
+		return
+	var row_base := base + 6 + (row - 2) * 5
+	var pos := clampf((u + 1.0) * 2.0, 0.0, 4.0)
+	var i0 := mini(int(floor(pos)), 3)
+	var f := pos - float(i0)
+	mix_weights[row_base + i0] = mix_weights.get(row_base + i0, 0.0) + amount * (1.0 - f)
+	mix_weights[row_base + i0 + 1] = mix_weights.get(row_base + i0 + 1, 0.0) + amount * f
 
-# Precompute a local least-squares plane. A small patch smooths the rotation
-# across triangle boundaries and avoids a flipped pose from one folded face.
 func _add_patch(points: PackedVector3Array, target: Vector2, row: int) -> bool:
-	# The stem carries both shoulders. Fit across the width instead of
-	# extrapolating a narrow central fold all the way to the outer edges.
-	var count := mini(FORK_NEIGHBORS, points.size()) if row <= 3 else NEIGHBORS
-	var x_scale := 0.2 if row < 2 else 1.0
+	var count := mini(FORK_NEIGHBORS, points.size()) if row <= 2 else NEIGHBORS
+	var x_scale := 0.55 if row < 2 else 1.0
 	var ids: Array[int] = []
 	var distances := PackedFloat32Array()
 	for i in points.size():
@@ -126,7 +146,7 @@ func _add_patch(points: PackedVector3Array, target: Vector2, row: int) -> bool:
 	for i in ids:
 		var offset := points[i] - origin
 		gradients.append(Vector2(yy * offset.x - xy * offset.y, xx * offset.y - xy * offset.x) / det)
-	var patch := {"ids":PackedInt32Array(ids), "gradients":gradients}
+	var patch := {"ids": PackedInt32Array(ids), "gradients": gradients}
 	var frame := _frame(patch, points, Basis.IDENTITY)
 	patch.inverse = frame.affine_inverse()
 	_patches.append(patch)
@@ -157,12 +177,42 @@ func append_pose(palette: Array[Transform3D], points: PackedVector3Array) -> voi
 	for patch in _patches:
 		var inverse: Transform3D = patch.inverse
 		palette.append(_frame(patch, points, inverse.basis.transposed()) * inverse)
-	# Share twist only at the fork. Rotate about each sampled joint, keeping
-	# its position on the sheet and leaving the three lower rails independent.
-	var center := palette[base + 3]
-	for i in [2, 4]:
+	# Smooth fork-band twist around each row center so outer rails never
+	# counter-rotate across the 3->5 rail transition (rows 1 and 2).
+	var row1_center := palette[base + 4]
+	for i in [3, 5]:
 		var joint := palette[base + i]
 		var pivot := joint * rest[i]
-		joint.basis = joint.basis.slerp(center.basis, 0.65)
+		joint.basis = joint.basis.slerp(row1_center.basis, 0.50)
 		joint.origin = pivot - joint.basis * rest[i]
 		palette[base + i] = joint
+	var row2_center := palette[base + 8]
+	for pair in [[6, 0.65], [7, 0.40], [9, 0.40], [10, 0.65]]:
+		var i: int = pair[0]
+		var w: float = pair[1]
+		var joint := palette[base + i]
+		var pivot := joint * rest[i]
+		joint.basis = joint.basis.slerp(row2_center.basis, w)
+		joint.origin = pivot - joint.basis * rest[i]
+		palette[base + i] = joint
+	# Align lower-rail bone axes with actual parent->child chain vectors so
+	# bone orientations stream along strong wind while preserving surface twist.
+	for i in range(6, 31):
+		var child := i + 5
+		var p_pos := palette[base + i] * rest[i]
+		var c_pos := palette[base + child] * rest[child]
+		var r_seg := rest[child] - rest[i]
+		var cur_seg := c_pos - p_pos
+		if r_seg.length_squared() < 1e-8 or cur_seg.length_squared() < 1e-8:
+			continue
+		var cur_dir: Vector3 = (palette[base + i].basis * r_seg).normalized()
+		var tgt_dir := cur_seg.normalized()
+		var d := clampf(cur_dir.dot(tgt_dir), -1.0, 1.0)
+		if d < 0.9999 and d > -0.999:
+			var swing := Quaternion(cur_dir, tgt_dir)
+			var w := 0.55 if i < 11 else 0.92
+			var q_delta := Quaternion.IDENTITY.slerp(swing, w)
+			var joint := palette[base + i]
+			joint.basis = (Basis(q_delta) * joint.basis).orthonormalized()
+			joint.origin = p_pos - joint.basis * rest[i]
+			palette[base + i] = joint

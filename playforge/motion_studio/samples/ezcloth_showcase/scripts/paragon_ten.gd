@@ -1,10 +1,10 @@
 extends "sparrow_rogue.gd"
 
 # Keep the imported APEX render binding, including signed barycentric weights
-# and the offset along the face normal. Only the low mesh goes to EzClothTen.
-const TenCloth = preload("ten_cloth.gd")
+# and the offset along the face normal. Only the low mesh goes to EzClothSolver.
 const MOTION := [0, 1, 2, 6, 0, 1, 1, 90, 180, 0, 1]
 var _last_shapes := {}
+var collider_frames: Array[Transform3D] = []
 var main_ns := 0
 var rails_ns := 0
 
@@ -40,7 +40,8 @@ func load_character(json_path: String, motion_path: String = "") -> bool:
 	for chain in strap_chains:
 		var opts: Dictionary = chain.cloth.settings.duplicate(true)
 		opts.subSteps = 1
-		var rail := TenCloth.new()
+		opts.packedConstraints = true
+		var rail := Cloth.new()
 		var mask := PackedFloat32Array()
 		for distance in opts.travelCm:
 			mask.append(1.0 if distance > 0 else 0.0)
@@ -56,11 +57,14 @@ func _ten_defaults() -> void:
 	default_settings.merge({
 		"targetFramerate": 60, "useFixedTimeStep": true, "subSteps": 1,
 		"gravity": {"x": 0.0, "y": 0.0, "z": -981.0},
-		"particleMass": 1.0 if hair else 0.03, "particleFriction": 0.5,
-		"particleRadius": 1.0 if hair else 0.8, "damping": 0.001,
-		"standardStiffness": 0.98 if hair else 0.96,
-		"stretchStiffness": 1.0, "bendStiffness": 0.22 if hair else 0.32,
-		"allowedStretch": 0.04, "simulationMethod": SIM_PHASE_P_PROJECT,
+		"particleMass": 1.0 if hair else 0.03, "particleFriction": 0.42,
+		"particleRadius": 0.9 if hair else 0.8, "damping": 0.055 if hair else 0.048,
+		"worldDampingLocation": 0.18 if hair else 0.22,
+		"worldDampingRotation": 0.22 if hair else 0.28,
+		"standardStiffness": 0.98 if hair else 0.94,
+		"stretchStiffness": 1.0 if hair else 0.98, "bendStiffness": 0.24 if hair else 0.26,
+		"allowedStretch": 0.03 if hair else 0.04, "simulationMethod": SIM_PHASE_P_PROJECT,
+		"distanceRootBand": 0.40 if character_id == "sparrow_rogue" else (0.50 if hair else 0.28),
 	}, true)
 	sim_settings = default_settings.duplicate(true)
 	# Respect small authored ranges at the roots (notably Countess hair)
@@ -82,9 +86,14 @@ func reconfigure_cloak_alpha() -> bool:
 	var cfg := sim_settings.duplicate(true)
 	cfg.travelCm = sim_travel_cm
 	cfg.sourceMotion = true
-	cfg.tenProfile = _profile()
-	var cloth := TenCloth.new()
-	if cfg.tenProfile.is_empty() or not cloth.configure(sim_rest, sim_indices, sim_alpha, cfg):
+	cfg.constraintProfile = _profile()
+	if cfg.constraintProfile.has("distanceMask"):
+		cfg.distanceMask = cfg.constraintProfile.distanceMask
+	# 충돌 활성 그래프 마스크가 전달된 경우 TEN 솔버 설정에 그대로 포워딩한다.
+	if sim_settings.has("collisionMask"):
+		cfg.collisionMask = sim_settings.collisionMask
+	var cloth := Cloth.new()
+	if cfg.constraintProfile.is_empty() or not cloth.configure(sim_rest, sim_indices, sim_alpha, cfg):
 		return false
 	cloak_cloth = cloth
 	_last_shapes.clear()
@@ -129,6 +138,7 @@ func _build_colliders() -> Array:
 		if collidable_groups[sphere_defs[i].group]:
 			_add_frame(i, i, shapes, frames, current)
 	_last_shapes = current
+	collider_frames = frames
 	if not cloak_cloth.solver.set_collider_frames(frames):
 		push_error("Invalid Paragon collider frames")
 	return shapes
@@ -136,11 +146,33 @@ func _build_colliders() -> Array:
 func _add_frame(a: int, b: int, shapes: Array, frames: Array[Transform3D], current: Dictionary) -> void:
 	var key := Vector2i(a, b)
 	var shape: Array = shapes[current.size()]
+	if str(sphere_defs[a].group) == "floor":
+		var floor_xf := Transform3D(Basis.IDENTITY, (shape[0] + shape[1]) * 0.5)
+		frames.append(floor_xf)
+		frames.append(floor_xf)
+		current[key] = floor_xf
+		return
 	var rotation := skin_xforms[sphere_defs[a].bone].basis
 	var now := Transform3D(rotation, (shape[0] + shape[1]) * 0.5)
+	if stage_xf != Transform3D.IDENTITY:
+		now = stage_xf * now
 	frames.append(_last_shapes.get(key, now))
 	frames.append(now)
 	current[key] = now
+
+static func _eval_spring_curve(t: float, curve: Dictionary) -> float:
+	var tt := clampf(t, 0.0, 1.0)
+	var ry := clampf(float(curve.get("root_y", 1.0)), 0.0, 1.0)
+	var mx := clampf(float(curve.get("mid_x", 0.5)), 0.08, 0.92)
+	var my := clampf(float(curve.get("mid_y", 1.0)), 0.0, 1.0)
+	var ty := clampf(float(curve.get("tip_y", 1.0)), 0.0, 1.0)
+	if tt <= mx:
+		var u := tt / mx
+		var s := u * u * (3.0 - 2.0 * u)
+		return lerpf(ry, my, s)
+	var u2 := (tt - mx) / (1.0 - mx)
+	var s2 := u2 * u2 * (3.0 - 2.0 * u2)
+	return lerpf(my, ty, s2)
 
 func _profile() -> Dictionary:
 	var count := sim_rest.size()
@@ -154,6 +186,10 @@ func _profile() -> Dictionary:
 		movable.append(int(sim_alpha[i] > FIXED_ALPHA_THRESHOLD and sim_travel_cm[i] > 0))
 	var mass := float(sim_settings.particleMass)
 	var stiffness := float(sim_settings.standardStiffness) if sim_settings.enableStandard else 0.0
+	var lat_k := clampf(float(sim_settings.get("lateralStiffness", 1.0)), 0.0, 1.0)
+	var std_cv: Dictionary = sim_settings.get("standardCurve", {})
+	var str_cv: Dictionary = sim_settings.get("stretchCurve", {})
+	var bnd_cv: Dictionary = sim_settings.get("bendCurve", {})
 	var opposite := {}
 	for k in range(0, sim_indices.size(), 3):
 		for j in 3:
@@ -164,15 +200,21 @@ func _profile() -> Dictionary:
 				return {}
 			var key := Vector2i(mini(a, b), maxi(a, b))
 			if opposite.has(key):
-				_hinge(quads, movable, c, opposite[key], a, b)
+				_hinge(quads, movable, c, opposite[key], a, b, bnd_cv)
 				continue
 			opposite[key] = c
 			neighbours[a].append(b)
 			neighbours[b].append(a)
 			var free := movable[a] + movable[b]
-			if free:
+			if free and stiffness > 0.0:
 				var cm := sim_rest[a].distance_to(sim_rest[b]) * 100.0
-				links.append_array([a, b, cm, stiffness * mass / free])
+				var k_edge := stiffness * (_eval_spring_curve(0.5 * (sim_depth_t[a] + sim_depth_t[b]), std_cv) if not std_cv.is_empty() else 1.0)
+				if lat_k < 0.999 and cm > 1e-4:
+					var ed := (sim_rest[b] - sim_rest[a]).normalized()
+					if absf(ed.y) < 0.5:
+						k_edge *= lat_k
+				if k_edge > 0.0:
+					links.append_array([a, b, cm, k_edge * mass / free])
 
 	# Waist panels and leg panels form separate islands. A tether may only
 	# select a pin on the same connected component, even at folded seams.
@@ -194,7 +236,7 @@ func _profile() -> Dictionary:
 				if not seen.has(other):
 					seen[other] = true
 					island.append(other)
-		if pins.is_empty():
+		if pins.is_empty() or stretch <= 0.0:
 			continue
 		for i in island:
 			if not movable[i]:
@@ -206,14 +248,35 @@ func _profile() -> Dictionary:
 				if d < length:
 					length = d
 					nearest = pin
-			tethers.append_array([nearest, i, length * 100.0 * (1.0 + sim_settings.allowedStretch), stretch])
-	if links.is_empty() or quads.is_empty() or tethers.is_empty():
+			var k_teth := stretch * (_eval_spring_curve(sim_depth_t[i], str_cv) if not str_cv.is_empty() else 1.0)
+			if k_teth > 0.0:
+				tethers.append_array([nearest, i, length * 100.0 * (1.0 + float(sim_settings.allowedStretch)), k_teth])
+	if count < 3:
 		return {}
-	return {"links": links, "tethers": tethers, "quads": quads, "normalCm": sim_travel_cm,
+	var normal_cm := sim_travel_cm
+	if bool(sim_settings.get("useMaxNormalDist", false)):
+		var cap_cm := maxf(0.0, float(sim_settings.get("maxNormalDistCm", 25.0)))
+		normal_cm = PackedFloat32Array()
+		normal_cm.resize(sim_travel_cm.size())
+		for i in sim_travel_cm.size():
+			normal_cm[i] = minf(sim_travel_cm[i], cap_cm)
+	# Long-chain optimization: keep distance/normal constraints active only near fixed roots.
+	var en_dist := bool(sim_settings.get("enableLocalRange", true))
+	var is_hair := "hair" in str(cloak_section.name).to_lower()
+	var root_band := clampf(float(sim_settings.get("distanceRootBand", 0.40 if character_id == "sparrow_rogue" else (0.50 if is_hair else 0.28))), 0.0, 1.0)
+	var dist_mask := PackedFloat32Array()
+	dist_mask.resize(count)
+	for i in count:
+		if not en_dist or not movable[i]:
+			dist_mask[i] = 0.0
+		else:
+			dist_mask[i] = 1.0 if sim_depth_t[i] <= root_band else 0.0
+	return {"links": links, "tethers": tethers, "quads": quads, "normalCm": normal_cm,
+		"distanceMask": dist_mask,
 		"motion": PackedFloat32Array(MOTION), "transferMotion": true,
 		"dampingPerSecond": float(sim_settings.damping)}
 
-func _hinge(out: PackedFloat32Array, movable: PackedInt32Array, a: int, b: int, c: int, d: int) -> void:
+func _hinge(out: PackedFloat32Array, movable: PackedInt32Array, a: int, b: int, c: int, d: int, bnd_cv: Dictionary = {}) -> void:
 	# Opposite vertices a,b share edge c,d. Preserve the signed rest fold,
 	# not a flat target. The profile stores inverse centimetres.
 	var edge := sim_rest[d] - sim_rest[c]
@@ -235,4 +298,11 @@ func _hinge(out: PackedFloat32Array, movable: PackedInt32Array, a: int, b: int, 
 	var inv_area := edge.length_squared() / (n.length() * m.length())
 	var curvature := -center.dot(bisector) * inv_area * 0.01
 	var bend := float(sim_settings.bendStiffness) if sim_settings.enableBend else 0.0
+	if bend <= 0.0:
+		return
+	if not bnd_cv.is_empty():
+		var t_q := 0.25 * (sim_depth_t[a] + sim_depth_t[b] + sim_depth_t[c] + sim_depth_t[d])
+		bend *= _eval_spring_curve(t_q, bnd_cv)
+	if bend <= 0.0:
+		return
 	out.append_array([a, b, c, d, wa, wb, wc, wd, -bend * sim_settings.particleMass / total, curvature])

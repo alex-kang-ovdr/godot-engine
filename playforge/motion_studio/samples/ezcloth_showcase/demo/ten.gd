@@ -1,5 +1,8 @@
 extends Node3D
 
+const TearSurface = preload("res://scripts/tear_surface.gd")
+var tear := TearSurface.new()
+
 const Character = preload("res://scripts/ten.gd")
 const COLORS := {"hair": Color("ff9861"), "skirt": Color("52ddd4"), "body": Color("9aabc7")}
 var model := Character.new()
@@ -45,9 +48,11 @@ func _ready() -> void:
 	var ui := CanvasLayer.new()
 	add_child(ui)
 	var margin := MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(margin)
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 24)
 	var stack := VBoxContainer.new()
+	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(stack)
 	var top := HBoxContainer.new()
 	stack.add_child(top)
@@ -77,7 +82,7 @@ func _ready() -> void:
 	stack.add_child(counter)
 	stack.add_spacer(false)
 	var help := Label.new()
-	help.text = "Right-drag to orbit    /    Wheel to zoom    /    Space to pause"
+	help.text = "Left-drag skirt to pull / tear    /    R mend    /    Right-drag orbit    /    Wheel zoom    /    Space pause"
 	help.modulate = Color("93a8bf")
 	stack.add_child(help)
 	var controls := HBoxContainer.new()
@@ -100,10 +105,11 @@ func _change_method(_index: int) -> void:
 		_draw_pose()
 
 func _load_preset(id: int, choose_default := true) -> void:
+	tear = TearSurface.new()
 	var path := "res://local/ten_0%d.json" % (id + 2)
-	var available := FileAccess.file_exists(path.get_basename() + ".proxy.json") and Character.TenCloth.links_available()
+	var available := FileAccess.file_exists(path.get_basename() + ".proxy.json") and Character.Cloth.available()
 	if available:
-		available = ClassDB.class_has_method("EzClothTen", "skin_proxy")
+		available = ClassDB.class_has_method("EzClothSolver", "skin_proxy")
 	method.set_item_disabled(2, not available)
 	if choose_default and method.selected != 1:
 		var original_motion := false
@@ -149,7 +155,10 @@ func _finish_seek() -> void:
 func _physics_process(_dt: float) -> void:
 	if seeking and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_finish_seek()
-	if not loaded or not running: return
+	if not loaded: return
+	if not running:
+		if tear.moving(): _draw_pose()
+		return
 	frame += 1
 	if frame == Character.CLIPS[animation.selected + 1]:
 		frame = Character.CLIPS[animation.selected]
@@ -171,6 +180,13 @@ func _draw_pose() -> void:
 	for part in model.parts:
 		var points: PackedVector3Array = part.points if simulation.button_pressed else part.targets
 		var indices: PackedInt32Array = part.indices
+		if part.kind == "skirt" and simulation.button_pressed:
+			if tear.points.is_empty(): tear.bind_surface(points,indices,part.alpha)
+			tear.step(points)
+			points = tear.points
+			indices = tear.indices
+		elif part.kind == "skirt" and tear.grip >= 0:
+			tear.release()
 		var normals := PackedVector3Array()
 		normals.resize(points.size())
 		for k in range(0, indices.size(), 3):
@@ -184,7 +200,8 @@ func _draw_pose() -> void:
 		for i in points.size():
 			normals[i] = normals[i].normalized()
 			if part.kind != "body":
-				peak = maxf(peak, points[i].distance_to(part.targets[i]))
+				var original := i if i < part.targets.size() else tear.source[i]
+				peak = maxf(peak, points[i].distance_to(part.targets[original]))
 		var arrays := []
 		arrays.resize(Mesh.ARRAY_MAX)
 		arrays[Mesh.ARRAY_VERTEX] = points
@@ -193,6 +210,7 @@ func _draw_pose() -> void:
 		geometry.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 		geometry.surface_set_material(geometry.get_surface_count()-1, materials[part.kind])
 	counter.text = "Frame %03d  /  %d      Peak offset %.1f cm" % [int(scrub.value)+1, int(scrub.max_value)+1, peak*100]
+	counter.text += "      Tears %d" % tear.tear_count
 	_orbit()
 
 func _orbit() -> void:
@@ -201,6 +219,11 @@ func _orbit() -> void:
 	view.look_at(center, Vector3.UP)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
+		tear = TearSurface.new()
+		_draw_pose()
+		return
+	if loaded and simulation.button_pressed and tear.pointer(event,view,Vector3.ZERO): return
 	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
 		yaw -= event.relative.x * 0.008
 		_orbit()

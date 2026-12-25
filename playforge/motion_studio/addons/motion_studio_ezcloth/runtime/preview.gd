@@ -43,4 +43,4 @@ func preview(pose: Dictionary, height: float, dt: float, restart: bool, bone: Ca
 		mesh.surface_set_color(Color("ffac52").lerp(Color("ed526b"), weights[i]).lightened((i % COLS) * 0.024))
 		mesh.surface_add_vertex(points[i])
 	mesh.surface_end()
-	return "    /    ezCloth Phase P"
+	return "    /    ezCloth solver"

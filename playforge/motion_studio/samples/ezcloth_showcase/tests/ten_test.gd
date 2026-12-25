@@ -15,8 +15,8 @@ func _exercise(id: String, links: bool) -> bool:
 	if not ten.load_character("res://local/ten_" + id + ".json", false, links) or ten.using_links != links:
 		return false
 	assert(ten.parts.size() == 2)
-	if id == "02":
-		assert(ten.parts[0].ribbons.size() == 4)
+	if links:
+		assert(ten.parts[0].has("proxy"))
 	var peak := {}
 	var animated := {}
 	var reference := []
@@ -32,8 +32,10 @@ func _exercise(id: String, links: bool) -> bool:
 				var d: float = part.points[j].distance_to(part.targets[j])
 				assert(is_finite(d))
 				if part.has("cloth"):
-					assert(d <= part.cloth.settings.travelCm[j] * 0.01 + 0.0001)
-				if i in Ten.CLIPS or (part.has("cloth") and part.alpha[j] == 0):
+					var max_tr: PackedFloat32Array = part.proxy.travel if part.has("proxy") else part.cloth.settings.travelCm
+					assert(d <= max_tr[j] * 0.01 + 0.0001)
+				var is_pin: bool = (part.proxy.travel[j] == 0.0) if part.has("proxy") else (part.alpha[j] == 0.0)
+				if i in Ten.CLIPS or (part.has("cloth") and is_pin):
 					assert(d < 0.0001)
 				max_offset = maxf(max_offset, d)
 			for ribbon in part.get("ribbons", []):

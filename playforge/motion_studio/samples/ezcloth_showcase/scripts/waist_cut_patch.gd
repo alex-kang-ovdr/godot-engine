@@ -1,0 +1,185 @@
+extends RefCounted
+## 허리천 아래 조각의 잘리지 않은 단면을 원래 스키닝 표면에 고정한다.
+const WetLoad = preload("res://scripts/wet_load.gd")
+const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
+const Profile = preload("res://scripts/paragon_ten.gd")
+var cloth := Cloth.new()
+var source: Dictionary
+var vertices := PackedInt32Array()
+var seam := {} # 조각 정점 번호 -> 단면상의 위치 (0..1)
+var pinned := PackedInt32Array()
+var openings: Array[Vector2] = []
+var fraction := 0.0
+var targets := PackedVector3Array()
+var triangles := PackedInt32Array()
+var pivot := Vector3.ZERO
+var anchor_error := 0.0
+var _resume := PackedVector3Array()
+var _rest := PackedVector3Array()
+
+func setup(actor, surface: Dictionary, remap: Dictionary, indices: PackedInt32Array, info: Dictionary) -> bool:
+	source = surface
+	triangles = indices
+	vertices.resize(remap.size())
+	for v in remap:
+		vertices[remap[v]] = v
+		if info.seam.has(v):
+			seam[remap[v]] = info.seam[v]
+	openings.append(info.opening)
+	fraction = info.opening.y - info.opening.x
+	_follow(actor)
+	_rest = targets.duplicate()
+	return _configure(actor)
+
+func _follow(actor) -> void:
+	var skin: Skin = source.node.skin
+	var poses := {}
+	var bones: PackedInt32Array = source.arr[Mesh.ARRAY_BONES]
+	var weights: PackedFloat32Array = source.arr[Mesh.ARRAY_WEIGHTS]
+	var rest: PackedVector3Array = source.arr[Mesh.ARRAY_VERTEX]
+	targets.resize(vertices.size())
+	for i in vertices.size():
+		var v := vertices[i]
+		var p := Vector3.ZERO
+		for k in range(v * 4, v * 4 + 4):
+			if weights[k] <= 0: continue
+			var b := bones[k]
+			if not poses.has(b):
+				poses[b] = actor.rig.get_bone_global_pose(skin.get_bind_bone(b)) * skin.get_bind_pose(b)
+			p += (poses[b] * rest[v]) * weights[k]
+		targets[i] = p
+
+func _configure(actor) -> bool:
+	pinned.clear()
+	var alpha := PackedFloat32Array()
+	var travel := PackedFloat32Array()
+	alpha.resize(vertices.size())
+	alpha.fill(1.0)
+	travel.resize(vertices.size())
+	var model = actor.model
+	var profile := Profile.new()
+	profile.cloak_section = model.cloak_section
+	profile.character_id = model.character_id
+	profile.sim_rest = _rest
+	profile.sim_indices = triangles
+	profile.sim_depth_t.resize(vertices.size())
+	var mask: PackedFloat32Array = model.cloak_cloth.settings.get("collisionMask", PackedFloat32Array())
+	var collisions := PackedFloat32Array()
+	var original: PackedVector3Array = model.sim_rest
+	var mesh_rest: PackedVector3Array = source.arr[Mesh.ARRAY_VERTEX]
+	for i in vertices.size():
+		var nearest := 0
+		var best := INF
+		var p := mesh_rest[vertices[i]]
+		for j in original.size():
+			var d := original[j].distance_squared_to(p)
+			if d < best:
+				best = d
+				nearest = j
+		profile.sim_depth_t[i] = model.sim_depth_t[nearest]
+		travel[i] = model.sim_travel_cm[nearest]
+		alpha[i] = model.sim_alpha[nearest]
+		if mask.size() == original.size(): collisions.append(mask[nearest])
+	for i in seam:
+		var u: float = seam[i]
+		var connected := true
+		for gap in openings:
+			if (gap.x <= 0.0 or u > gap.x + 0.0001) and (gap.y >= 1.0 or u < gap.y - 0.0001):
+				connected = false
+				break
+		if connected:
+			pinned.append(i)
+			alpha[i] = 0.0
+			travel[i] = 0.0
+	if pinned.is_empty(): return false
+	var cfg: Dictionary = actor.model.cloak_cloth.settings.duplicate(true)
+	cfg.travelCm = travel
+	profile.sim_alpha = alpha
+	profile.sim_travel_cm = travel
+	profile.sim_settings = cfg
+	cfg.constraintProfile = profile._profile()
+	cfg.distanceMask = cfg.constraintProfile.distanceMask
+	if not collisions.is_empty(): cfg.collisionMask = collisions
+	return cloth.configure(_rest, triangles, alpha, cfg)
+
+func advance(actor, flap: Dictionary, dt: float) -> void:
+	_follow(actor)
+	var model = actor.model
+	var pelvis: int = model.bone_index["pelvis"]
+	var frame := Transform3D(Basis(model.world_rot[pelvis]), model.world_pos[pelvis])
+	cloth.acceleration = model.cloak_cloth.acceleration
+	if not WetLoad.apply_scales(cloth.solver,WetLoad.scales(WetLoad.WAIST,actor.waist_wetness).x,actor.waist_wetness*WetLoad.SHRINK):
+		push_error("Invalid cut panel mass scale")
+	if not model.collider_frames.is_empty():
+		cloth.solver.set_collider_frames(model.collider_frames)
+	# Preserve the deformed pose when a second swipe changes the constraint graph.
+	var goal := targets
+	if not _resume.is_empty():
+		goal = _resume
+		_resume = PackedVector3Array()
+		for i in pinned: goal[i] = targets[i]
+	if not cloth.step(goal, frame, model.active_shapes, dt, false):
+		push_error("Waist cut EzCloth step failed")
+		return
+	pivot = Vector3.ZERO
+	anchor_error = 0.0
+	for i in pinned:
+		pivot += targets[i]
+		anchor_error = maxf(anchor_error, targets[i].distance_to(cloth.points[i]))
+	pivot /= pinned.size()
+	var points := cloth.points.duplicate()
+	var avg := Vector3.ZERO
+	for i in points.size():
+		points[i] -= pivot
+		avg += points[i]
+	var xf: Transform3D = actor.rig.global_transform
+	var world := xf * pivot
+	flap.vel = ((world - flap.prev_anchor) / maxf(dt, 0.0001)).limit_length(3.0)
+	flap.prev_anchor = world
+	flap.cur_dir = (xf.basis * avg).normalized()
+	flap.node.global_transform = Transform3D(xf.basis, world)
+	flap.node.mesh.surface_update_vertex_region(0, 0, points.to_byte_array())
+
+# 후속 칼질을 현재 단면에 투영한다. 기존 절단 구간과 합집합을 취해 중복 베기를 제외한다.
+func recut(actor, camera: Camera3D, start: Vector2, end: Vector2) -> bool:
+	_follow(actor)
+	var left := Vector2.ZERO
+	var right := Vector2.ZERO
+	for i in seam:
+		if seam[i] <= 0.0001: left = camera.unproject_position(actor.rig.global_transform * targets[i])
+		if seam[i] >= 0.9999: right = camera.unproject_position(actor.rig.global_transform * targets[i])
+	var axis := right - left
+	var span := axis.length()
+	if span < 2.0: return false
+	axis /= span
+	var a := start - left
+	var b := end - left
+	var tol := clampf(span * 0.09, 4.0, 14.0)
+	if absf(axis.cross(a)) > tol or absf(axis.cross(b)) > tol: return false
+	var lo := clampf(minf(a.dot(axis), b.dot(axis)) / span, 0.0, 1.0)
+	var hi := clampf(maxf(a.dot(axis), b.dot(axis)) / span, 0.0, 1.0)
+	if hi <= lo: return false
+	var next: Array[Vector2] = []
+	for gap in openings:
+		if gap.y < lo - 0.001 or gap.x > hi + 0.001:
+			next.append(gap)
+		else:
+			lo = minf(lo, gap.x)
+			hi = maxf(hi, gap.y)
+	next.append(Vector2(lo,hi))
+	var total := 0.0
+	for gap in next: total += gap.y - gap.x
+	if total <= fraction + 0.0001: return true
+	if total < 0.9999:
+		var old := openings
+		var previous_pins := pinned.duplicate()
+		var pose := cloth.points.duplicate()
+		openings = next
+		if not _configure(actor):
+			openings = old
+			pinned = previous_pins
+			return true
+		_resume = pose
+	openings = next
+	fraction = minf(1.0, total)
+	return true

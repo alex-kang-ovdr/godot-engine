@@ -33,7 +33,10 @@ func _initialize() -> void:
 			continue
 		var is_cape: bool = id == "sparrow_rogue"
 		var is_shogun: bool = id == "countess_shogun"
-		if (solver.cape != null) != is_cape or (solver.waist != null) != is_shogun or solver.bone_count != (20 if is_cape or is_shogun else 11) or not _weights_ok(solver):
+		var is_gideon: bool = id == "gideon_default"
+		var is_countess: bool = id == "countess_default"
+		var exp_bones := 36 if is_cape else (32 if is_shogun else (18 if is_gideon else (24 if is_countess else 11)))
+		if (solver.cape != null) != is_cape or (solver.waist != null) != is_shogun or (solver.gideon_skin != null) != is_gideon or (solver.countess_hair != null) != is_countess or solver.bone_count != exp_bones or not _weights_ok(solver):
 			push_error("Invalid skin binding: " + id)
 			failed = true
 			continue
@@ -106,6 +109,10 @@ func _weights_ok(solver: Live) -> bool:
 	var limit: int = solver.model.bone_names.size() + (CapeSkin.COUNT if solver.cape != null else 0)
 	if solver.waist:
 		limit += Live.Panels.HAIR_BONES + solver.bone_count
+	if solver.gideon_skin:
+		limit += solver.bone_count
+	if solver.countess_hair:
+		limit += solver.bone_count
 	if vertices.is_empty() or bones.size() != vertices.size() * 4 or weights.size() != bones.size():
 		print("BINDING shape vertices=", vertices.size(), " indices=", bones.size(), " weights=", weights.size())
 		return false
@@ -129,8 +136,8 @@ func _weights_ok(solver: Live) -> bool:
 		if solver.bone_count != CapeSkin.COUNT or cape_used.count(1) != CapeSkin.COUNT:
 			print("BINDING cape count=", solver.bone_count, " used=", cape_used.count(1), " parents=", solver.cape.parents)
 			return false
-		var expected := PackedInt32Array([-1, 0, 1, 1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
-		if solver.cape.parents != expected or solver.cape.rest.size() != 2 + 3 * 6:
+		var expected := PackedInt32Array([-1, -1, -1, 0, 1, 2, 3, 3, 4, 5, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30])
+		if solver.cape.parents != expected or solver.cape.rest.size() != CapeSkin.COUNT:
 			print("BINDING cape tree parents=", solver.cape.parents, " rest=", solver.cape.rest.size())
 			return false
 	return true

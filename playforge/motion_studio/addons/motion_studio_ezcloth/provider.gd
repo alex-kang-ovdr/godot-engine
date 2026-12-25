@@ -17,7 +17,7 @@ func _exit_tree() -> void:
 	ExtRegistry.unregister_extension("ezcloth")
 
 static func is_native_available() -> bool:
-	return ClassDB.class_exists("EzClothPhaseP") or ClassDB.class_exists("EzClothFreeSheet") or ClassDB.class_exists("EzClothTen") or FileAccess.file_exists("res://addons/motion_studio_ezcloth/bin/ezcloth.gdextension")
+	return ClassDB.class_exists("EzClothSolver") or ClassDB.class_exists("EzClothFreeSheet") or FileAccess.file_exists("res://addons/motion_studio_ezcloth/bin/ezcloth.gdextension")
 
 func describe() -> Dictionary:
 	return {

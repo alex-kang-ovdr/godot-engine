@@ -28,8 +28,8 @@ func _exercise(id: String) -> bool:
 				continue
 			if part.cloth.settings.subSteps != 1:
 				return false
-			if part.cloth.settings.has("tenProfile"):
-				var profile: Dictionary = part.cloth.settings.tenProfile
+			if part.cloth.settings.has("constraintProfile"):
+				var profile: Dictionary = part.cloth.settings.constraintProfile
 				if profile.tethers.is_empty() or profile.quads.is_empty() or profile.normalCm.size() != part.cloth.points.size():
 					return false
 				if frame == 0 and part.cloth.solver.set_reference_normals(PackedVector3Array()):

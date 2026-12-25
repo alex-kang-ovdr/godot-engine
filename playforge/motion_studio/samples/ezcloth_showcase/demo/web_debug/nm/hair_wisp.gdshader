@@ -15,7 +15,10 @@ uniform vec3 backlight_col : source_color = vec3(0.45, 0.25, 0.14);
 uniform float backlight_strength : hint_range(0.0, 1.5) = 0.58;
 uniform float rim_translucency : hint_range(0.0, 1.0) = 0.24;
 
+#include "res://addons/paragon_materials/shaders/hair_wetness.gdshaderinc"
+
 void fragment() {
+	float wet = lock_wetness((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 	float u = fract(UV.x);
 	vec4 tex = texture(albedo_tex, UV);
 	bool is_wisp = (is_wisp_only > 0.5) || (u >= wisp_u_cutoff);
@@ -34,10 +37,10 @@ void fragment() {
 		ALPHA = pow(fringe, wisp_softness) * core_fringe_opacity;
 	}
 	float fresnel = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.4);
-	ALBEDO = tex.rgb * tint.rgb;
-	ROUGHNESS = roughness_val;
+	ALBEDO = tex.rgb * tint.rgb * (1.0 - 0.42 * wet);
+	ROUGHNESS = mix(roughness_val, 0.21, wet);
 	METALLIC = 0.0;
-	SPECULAR = specular_val;
+	SPECULAR = mix(specular_val, 0.78, wet);
 	BACKLIGHT = backlight_col * backlight_strength;
-	EMISSION = (tex.rgb * 0.45 + backlight_col * 0.55) * fresnel * rim_translucency;
+	EMISSION = (tex.rgb * 0.45 + backlight_col * 0.55) * fresnel * (1.0 - 0.5 * wet) * rim_translucency;
 }

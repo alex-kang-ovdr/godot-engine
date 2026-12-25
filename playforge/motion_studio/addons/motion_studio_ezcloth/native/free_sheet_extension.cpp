@@ -6,7 +6,6 @@
 #include "free_sheet.hpp"
 
 using namespace godot;
-#include "ten_solver.hpp"
 
 class EzClothFreeSheet : public RefCounted {
     GDCLASS(EzClothFreeSheet, RefCounted)
@@ -64,7 +63,6 @@ public:
 static void initialize_sheet(ModuleInitializationLevel level) {
     if (level == MODULE_INITIALIZATION_LEVEL_SCENE) {
         ClassDB::register_class<EzClothFreeSheet>();
-        ClassDB::register_class<EzClothTen>();
     }
 }
 static void terminate_sheet(ModuleInitializationLevel) {}

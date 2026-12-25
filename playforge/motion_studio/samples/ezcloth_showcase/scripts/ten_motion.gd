@@ -52,7 +52,7 @@ func sample(part: Dictionary, frame: int, reset: bool) -> bool:
 		return false
 	if not solver.set_reference_normals(normals) or not solver.set_collider_frames(pairs):
 		return false
-	var g: Array = part.cloth.settings.tenProfile.gravity
+	var g: Array = part.cloth.settings.constraintProfile.gravity
 	part.cloth.points = solver.advance(targets, caps, bone, Vector3(g[0],g[1],g[2]), DT, false)
 	if part.cloth.points.size() != targets.size():
 		return false

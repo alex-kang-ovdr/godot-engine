@@ -14,7 +14,10 @@ uniform vec3 backlight_col : source_color = vec3(0.45, 0.25, 0.14);
 uniform float backlight_strength : hint_range(0.0, 1.5) = 0.45;
 uniform float rim_translucency : hint_range(0.0, 1.0) = 0.22;
 
+#include "res://addons/paragon_materials/shaders/hair_wetness.gdshaderinc"
+
 void fragment() {
+	float wet = lock_wetness((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 	float u = fract(UV.x);
 	if (u >= wisp_u_cutoff) {
 		discard;
@@ -38,12 +41,12 @@ void fragment() {
 		SPECULAR = 0.1;
 		EMISSION = heat * 0.55;
 	} else {
-		ALBEDO = tex.rgb * tint.rgb;
+		ALBEDO = tex.rgb * tint.rgb * (1.0 - 0.42 * wet);
 		ALPHA = a;
-		ROUGHNESS = roughness_val;
+		ROUGHNESS = mix(roughness_val, 0.21, wet);
 		METALLIC = 0.0;
-		SPECULAR = specular_val;
+		SPECULAR = mix(specular_val, 0.78, wet);
 		BACKLIGHT = backlight_col * backlight_strength;
-		EMISSION = (tex.rgb * 0.45 + backlight_col * 0.55) * fresnel * rim_translucency * mix(1.0, 1.35, tip_fac);
+		EMISSION = (tex.rgb * 0.45 + backlight_col * 0.55) * fresnel * (1.0 - 0.5 * wet) * rim_translucency * mix(1.0, 1.35, tip_fac);
 	}
 }

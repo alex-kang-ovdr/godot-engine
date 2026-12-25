@@ -30,11 +30,11 @@ const STANDARD_PBR_BALANCE := {
 }
 
 const CUBEMAP_BG_PARAMS := {
-	"arena": {"gain": 1.05, "gamma": 2.0},
-	"ue4_studio": {"gain": 0.55, "gamma": 2.2},
-	"dramatic_rim": {"gain": 1.15, "gamma": 2.0},
-	"neutral_lab": {"gain": 0.95, "gamma": 2.2},
-	"hero_select": {"gain": 0.85, "gamma": 2.2},
+	"arena": {"gain": 0.45, "gamma": 1.15},
+	"ue4_studio": {"gain": 0.28, "gamma": 1.25},
+	"dramatic_rim": {"gain": 0.42, "gamma": 1.05},
+	"neutral_lab": {"gain": 0.30, "gamma": 1.15},
+	"hero_select": {"gain": 0.32, "gamma": 1.15},
 }
 
 static func _apply_cubemap_bg(sky_mat: ShaderMaterial, bg_id: String) -> void:

@@ -52,6 +52,14 @@ static void springs(int width) {
         packed.standard.push_back({2*i, 2*i+1, 1, 1});
     }
     packed.prepare(0,0);
+    Solver scaled = packed;
+    for (float w : {1.f, .5f, 0.f}) {
+        check(scaled.set_mass_scale(1.f+w) && scaled.set_standard_rest_scale(1.f-.03f*w), "independent scales accepted");
+        scaled.previous = scaled.current;
+        scaled.step(.01f, {}, 0, {}, 1, width);
+        for (int i=0; i<23; ++i)
+            check(near(scaled.current[2*i+1]-scaled.current[2*i], {0,1.f-.03f*w,0}), "Standard shrink and restore");
+    }
     packed.step(.01f, {}, 0, {}, 1, width);
     for (int i = 0; i < 23; ++i) {
         const float y = i % 2 ? 0.f : .5f;

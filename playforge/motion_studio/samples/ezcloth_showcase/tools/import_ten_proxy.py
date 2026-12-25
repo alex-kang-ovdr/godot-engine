@@ -58,7 +58,7 @@ def attachments(op, triangles, sim, display, source, moving):
 
 
 def simulation_profile(path, cloth):
-    """Accept only the TEN single-pass configuration implemented by EzClothTen."""
+    """Accept only the TEN single-pass configuration implemented by EzClothSolver."""
     data = json.loads(path.read_bytes())
     cfg, = data["configs"]
     sim, = data["cloths"]

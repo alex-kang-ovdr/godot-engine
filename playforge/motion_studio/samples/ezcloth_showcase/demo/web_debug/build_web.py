@@ -23,7 +23,7 @@ from pathlib import Path
 
 WEB_DEBUG_DIR = Path(__file__).resolve().parent
 DEMO_DIR = WEB_DEBUG_DIR / "nm"
-PROJECT_ROOT = WEB_DEBUG_DIR.parents[3]
+PROJECT_ROOT = WEB_DEBUG_DIR.parents[1]
 LOCAL_NM = Path(os.getenv("EZCLOTH_NM_ASSETS", PROJECT_ROOT / "local" / "nm"))
 OUT_ROOT = Path(os.getenv("EZCLOTH_WEB_OUT", PROJECT_ROOT / "local" / "ezcloth-web"))
 STAGE_DIR = OUT_ROOT / "_stage"
@@ -31,7 +31,7 @@ DIST_DIR = OUT_ROOT / "dist"
 ASSETS_DIR = DIST_DIR / "assets"
 CLIPS_DIR = ASSETS_DIR / "clips"
 GODOT_OUT_DIR = DIST_DIR / "engine"
-GODOT_BIN = Path(os.getenv("GODOT_BIN", r"D:\Github\GoDot-Engine\Godot_v4.7.2-stable_win64_console.exe"))
+GODOT_BIN = Path(os.getenv("GODOT_BIN", r"D:\Github\GoDotProjects\Godot_v4.7.2-stable_win64_console.exe"))
 
 ALPHA_KEYWORDS = ("hair", "hr_", "tail", "brow", "lash", "shadow", "tear", "plastic", "alpha", "mask")
 STAGE_FILES = [
@@ -342,26 +342,28 @@ def split_motions() -> None:
 
 
 def stage_live_solver() -> None:
-    source = WEB_DEBUG_DIR.parents[1]
-    target = STAGE_DIR / source.relative_to(PROJECT_ROOT)
-    (target / "runtime").mkdir(parents=True, exist_ok=True)
-    (target / "bin").mkdir(exist_ok=True)
+    addon_src = PROJECT_ROOT / "addons" / "motion_studio_ezcloth"
+    addon_dst = STAGE_DIR / "addons" / "motion_studio_ezcloth"
+    (addon_dst / "runtime").mkdir(parents=True, exist_ok=True)
+    (addon_dst / "bin").mkdir(exist_ok=True)
+    (STAGE_DIR / "scripts").mkdir(parents=True, exist_ok=True)
     (STAGE_DIR / "core").mkdir(exist_ok=True)
-    shutil.copy2(PROJECT_ROOT / "core/oda_motion.gd", STAGE_DIR / "core")
-    for name in ("binding", "chain", "cloth", "paragon_motion", "paragon_ten", "sparrow_rogue",
-                 "ten", "ten_motion", "ten_cloth"):
-        shutil.copy2(source / "runtime" / (name + ".gd"), target / "runtime")
+    shutil.copy2(PROJECT_ROOT / "core/oda_motion.gd", STAGE_DIR / "core" / "oda_motion.gd")
+    for name in ("binding", "chain", "cloth"):
+        shutil.copy2(addon_src / "runtime" / (name + ".gd"), addon_dst / "runtime" / (name + ".gd"))
+    for name in ("paragon_motion", "paragon_ten", "sparrow_rogue", "ten", "ten_motion", "ten_cloth"):
+        shutil.copy2(PROJECT_ROOT / "scripts" / (name + ".gd"), STAGE_DIR / "scripts" / (name + ".gd"))
     for name in ("ezcloth", "ezcloth_sheet"):
         wasm = OUT_ROOT / "web-native" / (name + ".wasm")
         if not wasm.is_file():
             raise FileNotFoundError(f"Build the web extensions with build_wasm.py first: {wasm}")
-        shutil.copy2(wasm, target / "bin")
+        shutil.copy2(wasm, addon_dst / "bin" / wasm.name)
         # The export editor itself runs on Windows and scans both extensions.
-        shutil.copy2(source / "bin" / (name + ".dll"), target / "bin")
+        shutil.copy2(addon_src / "bin" / (name + ".dll"), addon_dst / "bin" / (name + ".dll"))
         descriptor = name + ".gdextension"
-        config = (source / "bin" / descriptor).read_text(encoding="utf-8")
+        config = (addon_src / "bin" / descriptor).read_text(encoding="utf-8")
         config += f'\nweb.wasm32 = "res://addons/motion_studio_ezcloth/bin/{wasm.name}"\n'
-        (target / "bin" / descriptor).write_text(config, encoding="utf-8")
+        (addon_dst / "bin" / descriptor).write_text(config, encoding="utf-8")
 
 
 def copy_live_inputs() -> None:
@@ -392,14 +394,18 @@ def copy_live_inputs() -> None:
                 raise FileNotFoundError(stem.with_suffix(".motion.json"))
             shutil.copyfile(os.environ["EZCLOTH_ODA_MOTION"], live / (key + ".oda.json"))
             files[key].append(key + ".oda.json")
-    for key in ("ten_02", "ten_03"):
-        names = [key + ".json", key + ".proxy.json"]
-        names.extend(sorted(p.name for p in local.glob(key + ".*.tenmotion")))
-        if len(names) != 4:
-            raise RuntimeError(f"Expected both hair and outfit source motions for {key}")
-        for name in names:
-            shutil.copy2(local / name, live)
-        files[key] = names
+    for key in ("ten_01", "ten_02", "ten_03", "ten_05", "ten_06", "ten_07", "ten_09", "ten_10", "ten_12", "ten_13", "ten_14", "ten_16", "toon_hayakawa", "toon_ellen", "toon_firefly"):
+        proxy_names = [key + ".json", key + ".proxy.json"]
+        proxy_names.extend(sorted(p.name for p in local.glob(key + ".*.tenmotion")))
+        if len(proxy_names) == 4 and (local / (key + ".proxy.json")).is_file():
+            for name in proxy_names:
+                shutil.copy2(local / name, live)
+            files[key] = proxy_names
+        elif (local / (key + ".json")).is_file():
+            shutil.copy2(local / (key + ".json"), live / (key + ".json"))
+            files[key] = [key + ".json"]
+        else:
+            raise RuntimeError(f"Missing TEN source input for {key}")
     (live / "manifest.json").write_text(json.dumps(files), encoding="utf-8")
 
 
@@ -409,14 +415,14 @@ def export_godot_web() -> None:
     stage_paragon(PROJECT_ROOT, STAGE_DIR, DIST_DIR)
     stage_bg = STAGE_DIR / "addons" / "paragon_materials" / "runtime"
     stage_bg.mkdir(parents=True, exist_ok=True)
-    for fn in ("paragon_studio_env.gd", "stage_background.gd"):
+    for fn in ("paragon_studio_env.gd", "stage_background.gd", "stage_turntable.gd"):
         shutil.copy2(PROJECT_ROOT / "addons" / "paragon_materials" / "runtime" / fn, stage_bg / fn)
     stage_demo = STAGE_DIR / WEB_DEBUG_DIR.relative_to(PROJECT_ROOT) / "nm"
     stage_demo.mkdir(parents=True, exist_ok=True)
     GODOT_OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     for fn in ("main.tscn", "main.gd", "replay.gd", "web_asset.gd", "live_solver.gd", "live.gd",
-               "cape_skin.gd", "web_skin.gd", "turntable.gd", "shogun_waist.gd",
+               "cape_skin.gd", "gideon_cloth_skin.gd", "countess_hair_skin.gd", "web_skin.gd", "ten_skin.gd", "turntable.gd", "shogun_waist.gd",
                "shogun_panels.gd", "shogun_debug.gd"):
         shutil.copy2(WEB_DEBUG_DIR / fn, stage_demo.parent / fn)
     for fn in STAGE_FILES:
@@ -500,7 +506,7 @@ progressive_web_app/enabled=false
 
 def copy_frontend() -> None:
     DIST_DIR.mkdir(parents=True, exist_ok=True)
-    shared = PROJECT_ROOT / "addons" / "motion_studio_ezcloth" / "demo" / "web_debug"
+    shared = WEB_DEBUG_DIR
     (DIST_DIR / "replay").mkdir(exist_ok=True)
     for name in ("tuning.js", "tuning.css"):
         shutil.copy2(shared / name, DIST_DIR / "replay" / name)

@@ -26,7 +26,7 @@ def build():
                         ignore=shutil.ignore_patterns("*.obj", "*.o", "__pycache__"))
     for name in ["SConstruct", "binding_generator.py", "build_profile.py", "doc_source_generator.py"]:
         shutil.copy2(root / "godot-cpp" / name, cpp / name)
-    src = WEB_DEBUG_DIR.parents[1] / "native"
+    src = WEB_DEBUG_DIR.parents[1] / "addons" / "motion_studio_ezcloth" / "native"
     (work / "native").mkdir(exist_ok=True)
     for file in [*src.glob("*.hpp"), src / "extension.cpp", src / "free_sheet_extension.cpp"]:
         shutil.copy2(file, work / "native" / file.name)

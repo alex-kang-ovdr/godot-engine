@@ -1,7 +1,7 @@
 extends RefCounted
 
-const Cloth = preload("cloth.gd")
-const Binding = preload("binding.gd")
+const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
+const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
 const OdaMotion = preload("res://core/oda_motion.gd")
 
 const MODE_SURFACE := 0
@@ -42,7 +42,7 @@ const ALPHA_PRESETS := [
 const STRAP_WIDTH := 3
 const STRAP_HALF_WIDTH := 0.025
 const STRAP_DUMMY_CM := 6.0
-const STRAP_LIMIT_ANGLE := 70.0
+const STRAP_LIMIT_ANGLE := 135.0
 const LOWER_BODY_BONES := ["pelvis", "thigh_l", "calf_l", "foot_l", "thigh_r", "calf_r", "foot_r"]
 
 var manifest := {}
@@ -102,12 +102,18 @@ var collidable_groups := {
 	"lower_leg": true,
 	"floor": true,
 }
+const FLOOR_SPHERE_RADIUS := 40.0
 var collider_radius_scale := 1.0
+var ground_plane_y := 0.0
 
 # Secondary strap chains (front skirt straps / ponytail)
 var strap_chains: Array[Dictionary] = []
+var _feather_mount := {}
 
 # Per-frame simulation state
+var stage_xf := Transform3D.IDENTITY
+var stage_yaw := 0.0
+var stage_jump_y := 0.0
 var world_rot: Array[Quaternion] = []
 var world_pos := PackedVector3Array()
 var skin_xforms: Array[Transform3D] = []
@@ -224,6 +230,7 @@ func _load_motion(path: String, _character: String) -> OdaMotion:
 func load_character(json_path: String, motion_path: String) -> bool:
 	_loaded = false
 	last_error = ""
+	_feather_mount.clear()
 	if not FileAccess.file_exists(json_path):
 		last_error = "Missing manifest: " + json_path
 		return false
@@ -294,6 +301,8 @@ func load_character(json_path: String, motion_path: String) -> bool:
 		if entry.isCloak:
 			cloak_section = entry
 
+	_init_sparrow_feather_mount()
+
 	var sm: Dictionary = manifest.simMesh
 	var sm_bufs: Dictionary = sm.buffers
 	sim_rest = _vec3_array(raw, int(sm_bufs.vertices[0]), int(sm_bufs.vertices[1]))
@@ -342,6 +351,8 @@ func load_character(json_path: String, motion_path: String) -> bool:
 	map_src_idx = _i32_array(raw, int(cm_bufs.srcIdx[0]), int(cm_bufs.srcIdx[1]))
 	map_bary_dist = _f32_array(raw, int(cm_bufs.baryDist[0]), int(cm_bufs.baryDist[1]))
 
+	_sanitize_cloak_mapping()
+
 	cloak_bone_defs.clear()
 	if manifest.has("cloakBones"):
 		for cb_var in manifest.cloakBones:
@@ -379,7 +390,7 @@ func load_character(json_path: String, motion_path: String) -> bool:
 	collider_radius_scale = 1.0
 
 	if not reconfigure_cloak_alpha():
-		last_error = "EzClothPhaseP failed to configure SimMesh (native build missing?)"
+		last_error = "EzClothSolver failed to configure SimMesh (native build missing?)"
 		return false
 
 	sphere_defs.clear()
@@ -398,6 +409,8 @@ func load_character(json_path: String, motion_path: String) -> bool:
 	standalone_ids.clear()
 	for sid in manifest.colliders.standaloneSpheres:
 		standalone_ids.append(int(sid))
+
+	_sanitize_and_refit_paragon_colliders()
 
 	if not _configure_straps():
 		last_error = "Failed to configure secondary strap EzCloth ribbons"
@@ -659,9 +672,297 @@ func load_settings_file(path: String) -> Dictionary:
 		return {"ok": false, "data": {}, "error": last_error}
 	return {"ok": true, "data": parsed, "error": ""}
 
+func _sanitize_cloak_mapping() -> void:
+	if sim_rest.is_empty() or map_src_idx.is_empty() or map_bary_dist.is_empty():
+		return
+	var verts: PackedVector3Array = cloak_section.vertices
+	@warning_ignore("integer_division")
+	var cnt := mini(verts.size(), map_src_idx.size() / 3)
+	for k in cnt:
+		var s := k * 3
+		var b := k * 4
+		var b0 := map_bary_dist[b]
+		var b1 := map_bary_dist[b + 1]
+		var b2 := map_bary_dist[b + 2]
+		if minf(b0, minf(b1, b2)) >= 0.0:
+			continue
+		b0 = maxf(b0, 0.0)
+		b1 = maxf(b1, 0.0)
+		b2 = maxf(b2, 0.0)
+		var bsum := b0 + b1 + b2
+		if bsum > 1e-6:
+			b0 /= bsum; b1 /= bsum; b2 /= bsum
+		else:
+			b0 = 1.0 / 3.0; b1 = 1.0 / 3.0; b2 = 1.0 / 3.0
+		var p0 := sim_rest[map_src_idx[s]]
+		var p1 := sim_rest[map_src_idx[s + 1]]
+		var p2 := sim_rest[map_src_idx[s + 2]]
+		var proj := p0 * b0 + p1 * b1 + p2 * b2
+		var fn := (p1 - p0).cross(p2 - p0)
+		var l2 := fn.length_squared()
+		fn = (fn / sqrt(l2)) if l2 > 1e-12 else Vector3.UP
+		map_bary_dist[b] = b0
+		map_bary_dist[b + 1] = b1
+		map_bary_dist[b + 2] = b2
+		map_bary_dist[b + 3] = (verts[k] - proj).dot(fn)
+
+func _init_sparrow_feather_mount() -> void:
+	_feather_mount.clear()
+	var feather_sec := {}
+	var hair_sec := {}
+	for s in sections:
+		var sname := str(s.name)
+		if sname == "M08_Feather":
+			feather_sec = s
+		elif sname == "M06_Hairsheets" or (hair_sec.is_empty() and sname == "M09_Hairsheets"):
+			hair_sec = s
+	if feather_sec.is_empty() or hair_sec.is_empty():
+		return
+	var f_bi := int(bone_index.get("feathers", -1))
+	var p1_bi := int(bone_index.get("ponytail_01", -1))
+	var p2_bi := int(bone_index.get("ponytail_02", -1))
+	var hd_bi := int(bone_index.get("head", -1))
+	if f_bi < 0 or p1_bi < 0 or p2_bi < 0 or hd_bi < 0:
+		return
+
+	# Keep M08_Feather 100% bound to the dedicated feathers bone (prevents LBS shrinkage).
+	var f_verts: PackedVector3Array = feather_sec.vertices
+	var f_count := f_verts.size()
+	var f_bones: PackedInt32Array = feather_sec.bones
+	var f_weights: PackedFloat32Array = feather_sec.weights
+	if f_count == 0 or f_bones.size() < f_count * 4 or f_weights.size() < f_count * 4:
+		return
+	for fv in f_count:
+		var fb := fv * 4
+		f_bones[fb] = f_bi
+		f_bones[fb + 1] = 0
+		f_bones[fb + 2] = 0
+		f_bones[fb + 3] = 0
+		f_weights[fb] = 1.0
+		f_weights[fb + 1] = 0.0
+		f_weights[fb + 2] = 0.0
+		f_weights[fb + 3] = 0.0
+	feather_sec.bones = f_bones
+	feather_sec.weights = f_weights
+
+	var pony_set := {}
+	for bn in ["ponytail_01", "ponytail_02", "ponytail_03", "ponytail_04"]:
+		var bi := int(bone_index.get(bn, -1))
+		if bi >= 0:
+			pony_set[bi] = true
+	var h_verts: PackedVector3Array = hair_sec.vertices
+	var h_bones: PackedInt32Array = hair_sec.bones
+	var h_weights: PackedFloat32Array = hair_sec.weights
+	var hair_candidates := PackedInt32Array()
+	for hv in h_verts.size():
+		var hb := hv * 4
+		for k in 4:
+			if h_weights[hb + k] > 0.0 and pony_set.has(h_bones[hb + k]):
+				hair_candidates.append(hv)
+				break
+	if hair_candidates.is_empty():
+		return
+
+	var pairs: Array = []
+	for fv in f_count:
+		var fp := f_verts[fv]
+		var best_d2 := INF
+		var best_hv := -1
+		for hv in hair_candidates:
+			var d2 := fp.distance_squared_to(h_verts[hv])
+			if d2 < best_d2:
+				best_d2 = d2
+				best_hv = hv
+		if best_hv >= 0:
+			pairs.append([best_d2, best_hv])
+	if pairs.is_empty():
+		return
+	pairs.sort_custom(func(p0: Array, p1: Array) -> bool: return float(p0[0]) < float(p1[0]))
+	var sample_n := mini(12, pairs.size())
+	var anchor_sum := Vector3.ZERO
+	var sum1 := 0.0
+	var sum2 := 0.0
+	var sumh := 0.0
+	for si in sample_n:
+		var hv: int = pairs[si][1]
+		anchor_sum += h_verts[hv]
+		var hb := hv * 4
+		for k in 4:
+			var bi := h_bones[hb + k]
+			var w := h_weights[hb + k]
+			if w <= 0.0:
+				continue
+			if bi == p1_bi:
+				sum1 += w
+			elif bi == p2_bi:
+				sum2 += w
+			elif bi == hd_bi:
+				sumh += w
+	var w_tot := sum1 + sum2 + sumh
+	if w_tot <= 1e-6:
+		return
+	_feather_mount = {
+		"bi": f_bi,
+		"p1": p1_bi,
+		"p2": p2_bi,
+		"hd": hd_bi,
+		"anchor": anchor_sum / float(sample_n),
+		"w1": sum1 / w_tot,
+		"w2": sum2 / w_tot,
+		"wh": sumh / w_tot,
+	}
+
+func _sync_sparrow_feather_bone() -> void:
+	if _feather_mount.is_empty():
+		return
+	var f_bi: int = _feather_mount.bi
+	var p1: int = _feather_mount.p1
+	var p2: int = _feather_mount.p2
+	var hd: int = _feather_mount.hd
+	var anchor_rest: Vector3 = _feather_mount.anchor
+	var w1: float = _feather_mount.w1
+	var w2: float = _feather_mount.w2
+	var wh: float = _feather_mount.wh
+	var anchor_now := (skin_xforms[p1] * anchor_rest) * w1 \
+		+ (skin_xforms[p2] * anchor_rest) * w2 \
+		+ (skin_xforms[hd] * anchor_rest) * wh
+	var q1 := world_rot[p1].normalized()
+	var q2 := world_rot[p2].normalized()
+	var qh := world_rot[hd].normalized()
+	var q_p12 := q1.slerp(q2, w2 / maxf(1e-5, w1 + w2)).normalized()
+	var q_now := q_p12.slerp(qh, wh).normalized()
+	var basis := Basis(q_now)
+	world_rot[f_bi] = q_now
+	world_pos[f_bi] = anchor_now + basis * (bone_rest[f_bi] - anchor_rest)
+	skin_xforms[f_bi] = Transform3D(basis, anchor_now - basis * anchor_rest)
+
+func _sanitize_and_refit_paragon_colliders() -> void:
+	# Replace corrupt/oversized/duplicate UE4 collision spheres with tight
+	# anatomical ClothSim-Modeling colliders derived from actual bone rest poses.
+	var s := 1.15 if character_id == "gideon_default" else 1.0
+	var is_sparrow := character_id == "sparrow_default" or character_id == "sparrow_rogue"
+	var defs: Array[Dictionary] = []
+	var conns: Array = []
+	var standalones: Array[int] = []
+	var add_sph := func(bname: String, grp: String, offset: Vector3, rad: float) -> int:
+		var bi := int(bone_index.get(bname, -1))
+		if bi < 0:
+			return -1
+		var idx := defs.size()
+		defs.append({
+			"bone": bi,
+			"boneName": bname,
+			"group": grp,
+			"center": bone_rest[bi] + offset,
+			"radius": rad * s,
+		})
+		return idx
+
+	# 1. Ground plane proxy on root.
+	var root_i: int = add_sph.call("root", "floor", Vector3.ZERO, FLOOR_SPHERE_RADIUS / s)
+	if root_i >= 0:
+		standalones.append(root_i)
+
+	# 2. Head (snug occiput-fitted sphere) + Neck tapered capsule.
+	var head_i: int = add_sph.call("head", "head", Vector3(0.0, 0.055 * s, 0.010 * s if is_sparrow else 0.0), 0.072 if is_sparrow else 0.076)
+	var neck_b := "neck_01" if bone_index.has("neck_01") else ("neck_02" if bone_index.has("neck_02") else "")
+	var neck_i: int = add_sph.call(neck_b, "head", Vector3(0.0, 0.0, 0.004 * s) if is_sparrow else Vector3.ZERO, 0.044 if is_sparrow else 0.052) if neck_b != "" else -1
+	var head_base_i: int = add_sph.call("head", "head", Vector3(0.0, 0.010 * s, (-0.002 if is_sparrow else -0.008) * s), 0.042 if is_sparrow else 0.048)
+	if head_i >= 0:
+		standalones.append(head_i)
+	if neck_i >= 0 and head_base_i >= 0:
+		conns.append([neck_i, head_base_i])
+
+	# 3. Torso spine chain (tight, no duplicate spheres, no 17.9cm pelvis bubble).
+	var pel_i: int = add_sph.call("pelvis", "torso", Vector3(0.0, 0.0, -0.010 * s), 0.118)
+	var sp1_i: int = add_sph.call("spine_01", "torso", Vector3(0.0, 0.0, -0.008 * s), 0.106)
+	var sp2_i: int = add_sph.call("spine_02", "torso", Vector3(0.0, 0.0, -0.006 * s), 0.114 if is_sparrow else 0.116)
+	var sp3_i: int = add_sph.call("spine_03", "torso", Vector3(0.0, 0.0, -0.010 * s), 0.112 if is_sparrow else 0.120)
+	if pel_i >= 0 and sp1_i >= 0: conns.append([pel_i, sp1_i])
+	if sp1_i >= 0 and sp2_i >= 0: conns.append([sp1_i, sp2_i])
+	if sp2_i >= 0 and sp3_i >= 0: conns.append([sp2_i, sp3_i])
+
+	if is_sparrow:
+		# Pectoral chest spheres + collarbone/trapezius capsules so ponytail glides smoothly over shoulder/chest.
+		var ch_l: int = add_sph.call("spine_03", "torso", Vector3(0.068 * s, 0.056 * s, 0.036 * s), 0.060)
+		var ch_r: int = add_sph.call("spine_03", "torso", Vector3(-0.068 * s, 0.056 * s, 0.036 * s), 0.060)
+		if ch_l >= 0: standalones.append(ch_l)
+		if ch_r >= 0: standalones.append(ch_r)
+		if neck_b != "":
+			var col_start: int = add_sph.call(neck_b, "torso", Vector3(0.0, 0.0, 0.004 * s), 0.040)
+			var sh_l: int = add_sph.call("upperarm_l", "torso", Vector3(-0.025 * s, -0.024 * s, 0.014 * s), 0.048)
+			var sh_r: int = add_sph.call("upperarm_r", "torso", Vector3(0.025 * s, -0.024 * s, 0.014 * s), 0.048)
+			if col_start >= 0 and sh_l >= 0: conns.append([col_start, sh_l])
+			if col_start >= 0 and sh_r >= 0: conns.append([col_start, sh_r])
+
+	# 4. Upper & lower arm tapered capsules (NO clavicle/shoulder/hand spheres).
+	for side in ["l", "r"]:
+		var ua: int = add_sph.call("upperarm_" + side, "upper_arm", Vector3.ZERO, 0.046 if is_sparrow else 0.050)
+		var la_u: int = add_sph.call("lowerarm_" + side, "upper_arm", Vector3.ZERO, 0.038 if is_sparrow else 0.040)
+		var la_l: int = add_sph.call("lowerarm_" + side, "lower_arm", Vector3.ZERO, 0.038 if is_sparrow else 0.040)
+		var hn: int = add_sph.call("hand_" + side, "lower_arm", Vector3.ZERO, 0.030)
+		if ua >= 0 and la_u >= 0: conns.append([ua, la_u])
+		if la_l >= 0 and hn >= 0: conns.append([la_l, hn])
+
+	# 5. Leg tapered capsules covering glutes seamlessly (NO separate hip sphere, NO corrupt links).
+	for side in ["l", "r"]:
+		var th: int = add_sph.call("thigh_" + side, "upper_leg", Vector3(0.0, -0.008 * s, -0.025 * s), 0.096)
+		var cf_u: int = add_sph.call("calf_" + side, "upper_leg", Vector3.ZERO, 0.056)
+		var cf_l: int = add_sph.call("calf_" + side, "lower_leg", Vector3.ZERO, 0.056)
+		var ft: int = add_sph.call("foot_" + side, "lower_leg", Vector3(0.0, 0.020 * s, -0.004 * s), 0.036)
+		if th >= 0 and cf_u >= 0: conns.append([th, cf_u])
+		if cf_l >= 0 and ft >= 0: conns.append([cf_l, ft])
+
+	if not defs.is_empty():
+		sphere_defs = defs
+		connection_defs = conns
+		standalone_ids = standalones
+
+func _append_authored_chain(list: Array, existing_names: Dictionary, chain_name: String, bnames: Array) -> void:
+	if existing_names.has(chain_name):
+		return
+	var ids: Array = []
+	var pos: Array = []
+	for bn in bnames:
+		var bi := int(bone_index.get(bn, -1))
+		if bi < 0:
+			return
+		ids.append(bi)
+		var rp := bone_rest[bi]
+		pos.append([rp.x, rp.y, rp.z])
+	if ids.size() < 2:
+		return
+	var parent_bi := bone_parents[int(ids[0])]
+	if parent_bi < 0:
+		parent_bi = int(bone_index.get("pelvis", 0))
+	list.append({
+		"name": chain_name,
+		"parentBone": parent_bi,
+		"boneNames": bnames,
+		"boneIndices": ids,
+		"positions": pos,
+	})
+	existing_names[chain_name] = true
+
 func _configure_straps() -> bool:
 	strap_chains.clear()
-	for c_var in manifest.strapChains:
+	var chain_specs: Array = manifest.strapChains.duplicate(true)
+	var existing := {}
+	for c_var in chain_specs:
+		existing[str(c_var.name)] = true
+	if character_id == "sparrow_default":
+		_append_authored_chain(chain_specs, existing, "skirt_front_cloth", ["skirt_front_cloth_01", "skirt_front_cloth_02"])
+		_append_authored_chain(chain_specs, existing, "skirt_back_cloth", ["skirt_back_cloth_01", "skirt_back_cloth_02"])
+		_append_authored_chain(chain_specs, existing, "skirt_cloth_l", ["skirt_cloth_l_01", "skirt_cloth_l_02"])
+		_append_authored_chain(chain_specs, existing, "front_strap", ["front_strap_01", "front_strap_02"])
+		_append_authored_chain(chain_specs, existing, "back_tail_cloth", ["back_tail_cloth_01", "back_tail_cloth_02"])
+		_append_authored_chain(chain_specs, existing, "chest_cloth_l", ["chest_cloth_l_01", "chest_cloth_l_02"])
+		_append_authored_chain(chain_specs, existing, "chest_cloth_r", ["chest_cloth_r_01", "chest_cloth_r_02"])
+	elif character_id == "sparrow_rogue":
+		_append_authored_chain(chain_specs, existing, "back_tail_cloth", ["back_tail_cloth_01", "back_tail_cloth_02"])
+		_append_authored_chain(chain_specs, existing, "front_strap", ["front_strap_01", "front_strap_02"])
+		_append_authored_chain(chain_specs, existing, "ponytail_hood", ["ponytail_hood_01", "ponytail_hood_02", "ponytail_hood_03", "ponytail_hood_04"])
+	for c_var in chain_specs:
 		var ch: Dictionary = c_var
 		var ids := PackedInt32Array()
 		for bi in ch.boneIndices:
@@ -676,38 +977,46 @@ func _configure_straps() -> bool:
 		var axis := centers[0].direction_to(tip)
 		if axis.is_zero_approx():
 			return false
-		var side := axis.cross(Vector3.BACK if absf(axis.z) < 0.9 else Vector3.RIGHT).normalized() * STRAP_HALF_WIDTH
+		var is_hair_strap := "ponytail" in str(ch.name)
+		var half_w := 0.010 if is_hair_strap else STRAP_HALF_WIDTH
+		var side := axis.cross(Vector3.BACK if absf(axis.z) < 0.9 else Vector3.RIGHT).normalized() * half_w
 		var rest := PackedVector3Array()
 		var alpha := PackedFloat32Array()
 		var travel := PackedFloat32Array()
+		var dist_mask := PackedFloat32Array()
 		var rows := centers.size()
+		var root_rows := maxi(1, int(ceil(float(rows - 1) * 0.4)))
 		for r in rows:
 			rest.append_array([centers[r] - side, centers[r], centers[r] + side])
 			var t := float(r) / float(rows - 1)
 			var w := 0.0 if r == 0 else clampf(remap(t, 0.0, 0.5, 0.0, 1.0), 0.0, 1.0)
 			alpha.append_array([w, w, w])
-			var tr := 0.0 if r == 0 else 28.0 * t
+			var tr := 0.0 if r == 0 else (45.0 * t if is_hair_strap else 28.0 * t)
 			travel.append_array([tr, tr, tr])
+			# Long chains keep distance constraints active near fixed roots only.
+			var dm := 1.0 if ((r <= 1) if is_hair_strap else (rows < 4 or r <= root_rows)) else 0.0
+			dist_mask.append_array([dm, dm, dm])
 		var strap_settings := {
-			"gravity": {"x": 0.0, "y": 0.0, "z": -740.0},
-			"standardStiffness": 0.85,
-			"stretchStiffness": 0.65,
-			"bendStiffness": 0.14,
+			"gravity": {"x": 0.0, "y": 0.0, "z": -540.0 if is_hair_strap else -740.0},
+			"standardStiffness": 0.90 if is_hair_strap else 0.88,
+			"stretchStiffness": 0.82 if is_hair_strap else 0.72,
+			"bendStiffness": 0.07 if is_hair_strap else 0.18,
 			"enableStretch": true,
 			"enableBend": true,
-			"damping": 0.08,
-			"stiffness": 0.015,
-			"worldDampingLocation": 0.25,
-			"worldDampingRotation": 0.25,
-			"allowedStretch": 0.08,
-			"particleRadius": 1.2,
-			"particleFriction": 0.22,
+			"damping": 0.022 if is_hair_strap else 0.06,
+			"stiffness": 0.010 if is_hair_strap else 0.015,
+			"worldDampingLocation": 0.10 if is_hair_strap else 0.25,
+			"worldDampingRotation": 0.12 if is_hair_strap else 0.25,
+			"allowedStretch": 0.04 if is_hair_strap else 0.06,
+			"particleRadius": 0.8 if is_hair_strap else 1.0,
+			"particleFriction": 0.05 if is_hair_strap else 0.25,
 			"fixedVertexAlpha": 10,
 			"subSteps": 3,
 			"targetFramerate": 60,
 			"useFixedTimeStep": true,
 			"railWidth": STRAP_WIDTH,
 			"travelCm": travel,
+			"distanceMask": dist_mask,
 		}
 		var cloth := Cloth.new()
 		if not cloth.configure(rest, Cloth.grid_indices(STRAP_WIDTH, rows), alpha, strap_settings):
@@ -718,6 +1027,7 @@ func _configure_straps() -> bool:
 			"ids": ids,
 			"centers": centers,
 			"rest": rest,
+			"alpha": alpha,
 			"cloth": cloth,
 		})
 	return true
@@ -807,7 +1117,13 @@ func _build_colliders() -> Array:
 		var g := str(sphere_defs[sid].group)
 		if not collidable_groups.get(g, true):
 			continue
-		shapes.append([centers[sid], centers[sid], _scaled_radius(sphere_defs[sid]), _scaled_radius(sphere_defs[sid])])
+		if g == "floor":
+			var px := world_pos[bone_index["pelvis"]].x if bone_index.has("pelvis") else 0.0
+			var pz := world_pos[bone_index["pelvis"]].z if bone_index.has("pelvis") else 0.0
+			var c_floor := Vector3(px, ground_plane_y - stage_jump_y - FLOOR_SPHERE_RADIUS, pz)
+			shapes.append([c_floor, c_floor, FLOOR_SPHERE_RADIUS, FLOOR_SPHERE_RADIUS])
+		else:
+			shapes.append([centers[sid], centers[sid], _scaled_radius(sphere_defs[sid]), _scaled_radius(sphere_defs[sid])])
 		active_shape_groups.append(g)
 	return shapes
 
@@ -888,8 +1204,26 @@ func _solve_cloak_bones() -> void:
 		var basis := Basis(solved_rot)
 		skin_xforms[bidx] = Transform3D(basis, after - basis * bone_rest[bidx])
 
+static func _xf_shapes(shapes: Array, xf: Transform3D) -> Array:
+	if xf == Transform3D.IDENTITY:
+		return shapes
+	var out: Array = []
+	out.resize(shapes.size())
+	for i in shapes.size():
+		var sh: Array = shapes[i]
+		out[i] = [xf * (sh[0] as Vector3), xf * (sh[1] as Vector3), sh[2], sh[3]]
+	return out
+
 func _step_straps(pelvis_xf: Transform3D, dt: float, reset: bool) -> bool:
+	var use_stage := stage_xf != Transform3D.IDENTITY
+	var sxf_inv := stage_xf.affine_inverse() if use_stage else Transform3D.IDENTITY
 	var lower_shapes := _build_lower_body_colliders()
+	var lower_shapes_w := _xf_shapes(lower_shapes, stage_xf) if use_stage else lower_shapes.duplicate()
+	if collidable_groups.get("floor", true):
+		var pel_w := stage_xf * world_pos[bone_index["pelvis"]] if bone_index.has("pelvis") else Vector3.ZERO
+		var fc_w := Vector3(pel_w.x, ground_plane_y - FLOOR_SPHERE_RADIUS, pel_w.z)
+		lower_shapes_w.append([fc_w, fc_w, FLOOR_SPHERE_RADIUS, FLOOR_SPHERE_RADIUS])
+	var active_shapes_w := _xf_shapes(active_shapes, stage_xf) if use_stage else active_shapes
 	max_strap_angle_deg = 0.0
 	for ch in strap_chains:
 		var cloth: Cloth = ch.cloth
@@ -899,14 +1233,23 @@ func _step_straps(pelvis_xf: Transform3D, dt: float, reset: bool) -> bool:
 		var p_idx: int = ch.parentBone
 		var parent_xf := skin_xforms[p_idx] if bone_names.size() > p_idx else pelvis_xf
 		var targets := parent_xf * rest
+		var targets_w := stage_xf * targets if use_stage else targets
 		var anchor := Transform3D(parent_xf.basis, parent_xf * centers[0])
-		var use_shapes := lower_shapes if ch.name != "ponytail" else active_shapes
-		if not cloth.step(targets, anchor, use_shapes, dt, reset):
+		var anchor_w := stage_xf * anchor if use_stage else anchor
+		var use_shapes := lower_shapes_w if not ("ponytail" in str(ch.name)) else active_shapes_w
+		if not cloth.step(targets_w, anchor_w, use_shapes, dt, reset):
 			return false
+		var pts_local := sxf_inv * cloth.points if use_stage else cloth.points
+		if collidable_groups.get("floor", true):
+			var fy_s := ground_plane_y - stage_jump_y + 0.005
+			for si in range(STRAP_WIDTH, pts_local.size()):
+				if pts_local[si].y < fy_s:
+					pts_local[si].y = fy_s
+		ch["local_points"] = pts_local
 		var animated: Array[Transform3D] = []
 		for i in ids.size():
 			animated.append(Transform3D(parent_xf.basis, parent_xf * centers[i]))
-		var poses := Binding.chain_poses(animated, targets, cloth.points, STRAP_WIDTH, STRAP_LIMIT_ANGLE)
+		var poses := Binding.chain_poses(animated, targets, pts_local, STRAP_WIDTH, STRAP_LIMIT_ANGLE)
 		if poses.size() != ids.size():
 			return false
 		var base_q := parent_xf.basis.get_rotation_quaternion()
@@ -919,6 +1262,7 @@ func _step_straps(pelvis_xf: Transform3D, dt: float, reset: bool) -> bool:
 			skin_xforms[bidx] = Transform3D(basis, world_pos[bidx] - basis * bone_rest[bidx])
 			var deg := rad_to_deg(base_q.angle_to(q))
 			max_strap_angle_deg = maxf(max_strap_angle_deg, deg)
+	_sync_sparrow_feather_bone()
 	return true
 
 func step_rest() -> bool:
@@ -939,6 +1283,7 @@ func step_rest() -> bool:
 	cloak_target_normals = compute_normals(cloak_targets, cloak_section.indices)
 	cloak_normals = compute_normals(cloak_points, cloak_section.indices)
 	_solve_cloak_bones()
+	_sync_sparrow_feather_bone()
 	_measure_offsets()
 	return true
 
@@ -955,11 +1300,26 @@ func step(clip_key: String, time: float, dt: float, reset: bool, enable_straps :
 	var pelvis_idx: int = bone_index["pelvis"]
 	var pelvis_xf := skin_xforms[pelvis_idx]
 	var pelvis_frame := Transform3D(Basis(world_rot[pelvis_idx]), world_pos[pelvis_idx])
+	var use_stage := stage_xf != Transform3D.IDENTITY
+	var sxf_inv := stage_xf.affine_inverse() if use_stage else Transform3D.IDENTITY
+	var sim_targets_w := stage_xf * sim_targets if use_stage else sim_targets
+	var shapes_w := _xf_shapes(active_shapes, stage_xf) if use_stage else active_shapes
+	var solver_frame := pelvis_frame
+	if use_stage:
+		var wdr := clampf(float(sim_settings.get("worldDampingRotation", 0.0)), 0.0, 1.0)
+		var wdl := clampf(float(sim_settings.get("worldDampingLocation", 0.0)), 0.0, 1.0)
+		var damp_xf := Transform3D(Basis(Vector3.UP, stage_yaw * wdr), Vector3(0.0, stage_jump_y * wdl, 0.0))
+		solver_frame = damp_xf * pelvis_frame
 
-	if not cloak_cloth.step(sim_targets, pelvis_frame, active_shapes, dt, reset):
-		last_error = "EzClothPhaseP step failed"
+	if not cloak_cloth.step(sim_targets_w, solver_frame, shapes_w, dt, reset):
+		last_error = "EzClothSolver step failed"
 		return false
-	sim_points = cloak_cloth.points
+	sim_points = sxf_inv * cloak_cloth.points if use_stage else cloak_cloth.points
+	if collidable_groups.get("floor", true):
+		var floor_y_l := ground_plane_y - stage_jump_y + maxf(0.005, float(sim_settings.get("particleRadius", 0.8)) * 0.01)
+		for i in sim_points.size():
+			if sim_alpha[i] > FIXED_ALPHA_THRESHOLD and sim_travel_cm[i] > 0.0 and sim_points[i].y < floor_y_l:
+				sim_points[i].y = floor_y_l
 	var t1 := Time.get_ticks_usec()
 	sim_solve_ms = float(t1 - t0) * 0.001
 

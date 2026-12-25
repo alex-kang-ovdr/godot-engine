@@ -102,36 +102,35 @@ static func _build_hdri_texture(preset: int, raw_linear := false) -> ImageTextur
 	# so keep GLES3 walls in sRGB (~0.04..0.16) and softbox peaks at <= 1.0 sRGB (avoid cubic blowup).
 	var peak := 1.0 if compat else 2.0
 
-	# Warm amber-gold studio cyclorama matched directly to UE 5.6.1 DefaultCubemap + sRGB target_gamma=2.2
-	var sky_top := Color(0.82, 0.52, 0.18)
-	var sky_mid := Color(0.78, 0.48, 0.16)
-	var floor_col := Color(0.20, 0.12, 0.04)
-	var bounce_col := Color(0.50, 0.30, 0.10)
+	# Neutral-cool high-contrast studio cyclorama calibrated for metals, dark lacquer & clearcoat
+	var sky_top := Color(0.22, 0.26, 0.34)
+	var sky_mid := Color(0.16, 0.18, 0.22)
+	var floor_col := Color(0.025, 0.028, 0.036)
+	var bounce_col := Color(0.07, 0.075, 0.09)
 	var key_dir := Vector3(0.45, 0.58, 0.68).normalized()
-	var key_col := Color(1.0 * peak, 0.94 * peak, 0.84 * peak)
+	var key_col := Color(1.0 * peak, 0.97 * peak, 0.92 * peak)
 	var strip_l_dir := Vector3(-0.32, 0.18, 0.93).normalized()
 	var strip_r_dir := Vector3(0.38, 0.22, 0.90).normalized()
-	var strip_col := Color(1.0 * peak, 0.90 * peak, 0.72 * peak)
-	var top_col := Color(1.0 * peak, 0.92 * peak, 0.78 * peak)
+	var strip_col := Color(0.96 * peak, 0.97 * peak, 1.0 * peak)
+	var top_col := Color(0.96 * peak, 0.97 * peak, 1.0 * peak)
 	var rim_dir := Vector3(-0.60, 0.36, -0.71).normalized()
-	var rim_col := Color(0.92 * peak, 0.84 * peak, 0.70 * peak)
+	var rim_col := Color(0.86 * peak, 0.92 * peak, 1.0 * peak)
 	var back_warm_dir := Vector3(0.62, 0.32, -0.70).normalized()
-	var back_warm_col := Color(1.0 * peak, 0.84 * peak, 0.58 * peak)
+	var back_warm_col := Color(0.94 * peak, 0.92 * peak, 0.88 * peak)
 	var fill_dir := Vector3(-0.52, 0.30, 0.80).normalized()
-	var fill_col := Color(0.72 * peak, 0.56 * peak, 0.38 * peak)
+	var fill_col := Color(0.32 * peak, 0.35 * peak, 0.40 * peak)
 
 	if preset == PRESET_UE4_STUDIO and raw_linear:
-		# Raw-linear (no tonemap/PP) IBL matched directly to UE 5.6.1 DefaultCubemap + sRGB target_gamma=2.2
-		sky_top = Color(0.82, 0.52, 0.18)
-		sky_mid = Color(0.78, 0.48, 0.16)
-		floor_col = Color(0.20, 0.12, 0.04)
-		bounce_col = Color(0.50, 0.30, 0.10)
-		key_col = Color(1.0, 0.94, 0.84)
-		strip_col = Color(1.0, 0.90, 0.72)
-		top_col = Color(1.0, 0.92, 0.78)
-		rim_col = Color(0.92, 0.84, 0.70)
-		back_warm_col = Color(1.0, 0.84, 0.58)
-		fill_col = Color(0.72, 0.56, 0.38)
+		sky_top = Color(0.22, 0.26, 0.34)
+		sky_mid = Color(0.16, 0.18, 0.22)
+		floor_col = Color(0.025, 0.028, 0.036)
+		bounce_col = Color(0.07, 0.075, 0.09)
+		key_col = Color(1.0, 0.97, 0.92)
+		strip_col = Color(0.96, 0.97, 1.0)
+		top_col = Color(0.96, 0.97, 1.0)
+		rim_col = Color(0.86, 0.92, 1.0)
+		back_warm_col = Color(0.94, 0.92, 0.88)
+		fill_col = Color(0.32, 0.35, 0.40)
 	elif preset == PRESET_DRAMATIC_RIM:
 		sky_top = Color(0.055, 0.058, 0.068)
 		sky_mid = Color(0.075, 0.078, 0.090)
@@ -151,14 +150,16 @@ static func _build_hdri_texture(preset: int, raw_linear := false) -> ImageTextur
 		fill_col = Color(0.60 * peak, 0.61 * peak, 0.63 * peak)
 		back_warm_col = Color(0.82 * peak, 0.80 * peak, 0.78 * peak)
 	elif preset == PRESET_UE_HERO_SELECT:
-		sky_top = Color(0.38, 0.365, 0.345)
-		sky_mid = Color(0.46, 0.44, 0.415)
-		floor_col = Color(0.22, 0.205, 0.19)
-		bounce_col = Color(0.42, 0.39, 0.355)
-		key_col = Color(1.0 * peak, 0.95 * peak, 0.88 * peak)
-		rim_col = Color(0.90 * peak, 0.93 * peak, 0.98 * peak)
-		fill_col = Color(0.65 * peak, 0.63 * peak, 0.60 * peak)
-		back_warm_col = Color(0.92 * peak, 0.86 * peak, 0.78 * peak)
+		sky_top = Color(0.30, 0.34, 0.42)
+		sky_mid = Color(0.22, 0.24, 0.29)
+		floor_col = Color(0.045, 0.048, 0.056)
+		bounce_col = Color(0.12, 0.125, 0.14)
+		key_col = Color(1.0 * peak, 0.97 * peak, 0.92 * peak)
+		strip_col = Color(0.96 * peak, 0.98 * peak, 1.0 * peak)
+		top_col = Color(0.96 * peak, 0.97 * peak, 1.0 * peak)
+		rim_col = Color(0.88 * peak, 0.93 * peak, 1.0 * peak)
+		fill_col = Color(0.40 * peak, 0.42 * peak, 0.46 * peak)
+		back_warm_col = Color(0.92 * peak, 0.90 * peak, 0.86 * peak)
 	elif preset == PRESET_ARENA:
 		sky_top = Color(0.08, 0.13, 0.23)
 		sky_mid = Color(0.13, 0.21, 0.35)
@@ -199,8 +200,8 @@ static func _build_hdri_texture(preset: int, raw_linear := false) -> ImageTextur
 			var g := base_g
 			var b := base_b
 
-			# Overhead softbox strip (disabled for UE4_STUDIO so horizontal clay floor matches UE5)
-			var top_band := _smoothstep(0.68, 0.94, elev) * (0.0 if preset == PRESET_UE4_STUDIO else 0.92)
+			# Overhead softbox strip (softened for UE4_STUDIO so upward-facing metals gleam without blowing out the floor)
+			var top_band := _smoothstep(0.68, 0.94, elev) * (0.35 if preset == PRESET_UE4_STUDIO else 0.92)
 			r += top_col.r * top_band
 			g += top_col.g * top_band
 			b += top_col.b * top_band
@@ -390,44 +391,44 @@ static func apply_preset(rig: Dictionary, preset: int) -> void:
 		fill.light_color = Color("e8eaee")
 		fill.light_energy = 0.45
 	elif preset == PRESET_UE_HERO_SELECT:
-		sky_mat.set_shader_parameter("bg_bottom", Color("4c4945"))
-		sky_mat.set_shader_parameter("bg_top", Color("6b6761"))
-		env.ambient_light_energy = 0.78
-		env.tonemap_exposure = 0.98
+		sky_mat.set_shader_parameter("bg_bottom", Color("242830"))
+		sky_mat.set_shader_parameter("bg_top", Color("404652"))
+		env.ambient_light_energy = 0.55
+		env.tonemap_exposure = 0.96
 		env.glow_intensity = 0.14
 		env.glow_strength = 0.40
-		env.glow_hdr_threshold = 1.75
-		env.adjustment_contrast = 1.04
-		env.adjustment_saturation = 1.02
-		key.light_color = Color("fff6e8")
-		key.light_energy = 1.95
-		key.shadow_opacity = 0.84
-		rim.light_color = Color("eef2f8")
-		rim.light_energy = 0.90
-		fill.light_color = Color("eae6df")
-		fill.light_energy = 0.42
+		env.glow_hdr_threshold = 1.70
+		env.adjustment_contrast = 1.05
+		env.adjustment_saturation = 1.04
+		key.light_color = Color(1.0, 0.97, 0.93)
+		key.light_energy = 1.85
+		key.shadow_opacity = 0.86
+		rim.light_color = Color(0.88, 0.93, 1.0)
+		rim.light_energy = 0.95
+		fill.light_color = Color(0.90, 0.93, 0.98)
+		fill.light_energy = 0.36
 	else:
-		# PRESET_UE4_STUDIO (calibrated directly against true-sRGB UE 5.6.1 target_gamma=2.2)
-		sky_mat.set_shader_parameter("bg_bottom", Color("000000"))
-		sky_mat.set_shader_parameter("bg_top", Color("020203"))
+		# PRESET_UE4_STUDIO (고대비 중립-쿨 스튜디오 사이클로라마, UE5 반사 대비 매칭)
+		sky_mat.set_shader_parameter("bg_bottom", Color("0b0d12"))
+		sky_mat.set_shader_parameter("bg_top", Color("181d26"))
 		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 		env.ambient_light_color = Color.WHITE
 		env.ambient_light_sky_contribution = 1.0
-		env.ambient_light_energy = 0.22
-		env.background_energy_multiplier = 0.95
-		env.tonemap_exposure = 0.82
+		env.ambient_light_energy = 0.48
+		env.background_energy_multiplier = 1.0
+		env.tonemap_exposure = 0.96
 		env.glow_intensity = 0.14
 		env.glow_strength = 0.40
 		env.glow_hdr_threshold = 1.60
-		env.adjustment_contrast = 1.04
-		env.adjustment_saturation = 1.02
-		key.light_color = Color(1.0, 0.96, 0.90)
-		key.light_energy = 0.50
+		env.adjustment_contrast = 1.05
+		env.adjustment_saturation = 1.04
+		key.light_color = Color(1.0, 0.97, 0.93)
+		key.light_energy = 1.75
 		key.shadow_opacity = 0.88
-		rim.light_color = Color(0.88, 0.93, 1.0)
-		rim.light_energy = 0.33
-		fill.light_color = Color(0.95, 0.96, 0.98)
-		fill.light_energy = 0.20
+		rim.light_color = Color(0.84, 0.91, 1.0)
+		rim.light_energy = 0.88
+		fill.light_color = Color(0.90, 0.93, 0.98)
+		fill.light_energy = 0.32
 
 static func set_postprocess_enabled(rig: Dictionary, enabled: bool) -> void:
 	rig["postprocess_enabled"] = enabled

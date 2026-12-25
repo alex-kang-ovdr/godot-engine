@@ -2,9 +2,16 @@
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/godot.hpp>
 #include <godot_cpp/variant/variant.hpp>
-#include "surface.hpp"
+#include <chrono>
 
 using namespace godot;
+#include "free_sheet.hpp"
+#include "surface_projection.hpp"
+#include "constraint_profile.hpp"
+#include "packed_substeps.hpp"
+
+// Animated anchors, colliders and per-vertex travel limits share one solver.
+// GDScript performs skinning outside the measured simulation interval.
 using ez::Vec;
 
 namespace {
@@ -19,12 +26,53 @@ float option(const Dictionary &d, const char *key, float fallback, float lo=0, f
 bool valid(Vector3 v) { return v.is_finite() && v.length_squared()<1.e12f; }
 }
 
-class EzClothPhaseP : public RefCounted {
-    GDCLASS(EzClothPhaseP, RefCounted)
+class EzClothSolver : public RefCounted {
+    GDCLASS(EzClothSolver, RefCounted)
     ez::Surface cloth;
+    ez::SurfaceProjection projection;
+    ez::ConstraintProfile profile;
+    // Clip inputs and source constraints use SI. Legacy links use centimetres.
+    float units=100;
+    Vec from_world(Vector3 v) const { return {units*v.x,units*v.y,units*v.z}; }
+    Vector3 to_world(Vec v) const { return units==1 ? Vector3(v.x,v.y,v.z) : metres(v); }
+    PackedFloat32Array transfer_motion;
+    Transform3D motion_delta(Transform3D frame, float dt) const {
+        if (transfer_motion.is_empty()) return {};
+        auto blend=[&](int i, float speed) {
+            const float *v=transfer_motion.ptr()+i;
+            if (!v[0]) return 0.f;
+            if (speed>=v[2]) return v[4];
+            if (speed<=v[1]) return v[3];
+            return v[3]+(v[4]-v[3])*((speed-v[1])/(v[2]-v[1]));
+        };
+        Vector3 shift=frame.origin-origin;
+        Quaternion q=(frame.basis*basis.transposed()).get_rotation_quaternion();
+        float angle=2*std::acos(std::min(1.f,std::abs(float(q.w))));
+        float t=blend(1,shift.length()/dt), r=blend(6,angle*57.29578f/dt);
+        if (t==0 && r==0) return {};
+        Basis turn(Quaternion().slerp(q,r));
+        return {turn,(origin+shift*t-turn.xform(origin))*units};
+    }
+    struct Attachment {
+        int vertex, count, ids[9];
+        float radius, weight[9];
+    };
+    std::vector<Attachment> attachments;
+    struct Face {
+        int vertex, index, a, b, c;
+        float u, v, w, height;
+    };
+    std::vector<Face> faces;
+    int display_count=0;
+    std::vector<Transform3D> palette;
+    int64_t render_count=0, transfer_ns=0, skin_ns=0;
+    int64_t elapsed = 0;
+    ez::PackedSubsteps substeps;
     float damping=0, pull=0, follow=0, rotation=0, teleport=0, frame_rate=60, friction=.2f;
     float standard_k=.98f, stretch_k=.78f, bend_k=.22f;
     float dist_k=0, dist_max_cm=-1, dist_normal_k=1, dist_min_normal_cm=0, dist_max_normal_cm=-10;
+    bool packed_constraints=false;
+    int64_t last_advance_ns=0;
     int steps=3, width=8, rail=0, sim_mode=0;
     bool enable_standard=true, stretch=true, enable_bend=true, enable_distance=false, ready=false;
     float previous_dt=0;
@@ -54,7 +102,7 @@ class EzClothPhaseP : public RefCounted {
         rotation=option(settings,"worldDampingRotation",.2f);
         teleport=bool(settings.get("resetAfterTeleport",true)) ? option(settings,"teleportVelocity",1500,0,1.e6f) : 0;
         frame_rate=option(settings,"targetFramerate",60,1,240);
-        steps=int(option(settings,"subSteps",3,1,16));
+        steps=int(option(settings,"subSteps",settings.has("constraintProfile") ? 1 : 3,1,16));
         sim_mode=int(option(settings,"simulationMethod",0,0,2));
         width=int(option(settings,"particleWidth",8,1,8));
         if (width!=4 && width!=8) width=1;
@@ -62,17 +110,51 @@ class EzClothPhaseP : public RefCounted {
 
 protected:
     static void _bind_methods() {
-        ClassDB::bind_method(D_METHOD("configure","vertices","triangles","weights","settings"),&EzClothPhaseP::configure);
-        ClassDB::bind_method(D_METHOD("update_settings","settings"),&EzClothPhaseP::update_settings);
-        ClassDB::bind_method(D_METHOD("advance","targets","capsules","transform","acceleration","dt","reset"),&EzClothPhaseP::advance);
+        ClassDB::bind_method(D_METHOD("set_standard_rest_scale","scale"),&EzClothSolver::set_standard_rest_scale);
+        ClassDB::bind_method(D_METHOD("get_standard_rest_scale"),&EzClothSolver::get_standard_rest_scale);
+        ClassDB::bind_method(D_METHOD("set_mass_scale","scale"),&EzClothSolver::set_mass_scale);
+        ClassDB::bind_method(D_METHOD("get_particle_mass","index"),&EzClothSolver::get_particle_mass);
+        ClassDB::bind_method(D_METHOD("configure","vertices","triangles","weights","settings"),&EzClothSolver::configure);
+        ClassDB::bind_method(D_METHOD("skin_proxy","vertices","joints","weights","transforms"),&EzClothSolver::skin_proxy);
+        ClassDB::bind_method(D_METHOD("read_skin_ns"),&EzClothSolver::read_skin_ns);
+        ClassDB::bind_method(D_METHOD("bind_render","ids","weights","travel_cm"),&EzClothSolver::bind_render);
+        ClassDB::bind_method(D_METHOD("bind_triangles","rows","count"),&EzClothSolver::bind_triangles);
+        ClassDB::bind_method(D_METHOD("transfer_motion","skin","animated"),&EzClothSolver::transfer_clip);
+        ClassDB::bind_method(D_METHOD("transfer","skin"),&EzClothSolver::transfer);
+        ClassDB::bind_method(D_METHOD("read_transfer_ns"),&EzClothSolver::read_transfer_ns);
+        ClassDB::bind_method(D_METHOD("set_collider_frames","frames"),&EzClothSolver::set_collider_frames);
+        ClassDB::bind_method(D_METHOD("set_reference_normals","normals"),&EzClothSolver::set_reference_normals);
+        ClassDB::bind_method(D_METHOD("read_ns"),&EzClothSolver::read_ns);
+        ClassDB::bind_method(D_METHOD("read_spring_counts"),&EzClothSolver::read_spring_counts);
+        ClassDB::bind_method(D_METHOD("read_last_advance_ns"),&EzClothSolver::read_last_advance_ns);
+        ClassDB::bind_method(D_METHOD("update_settings","settings"),&EzClothSolver::update_settings);
+        ClassDB::bind_method(D_METHOD("set_layered_external_links","links"),&EzClothSolver::set_layered_external_links);
+        ClassDB::bind_method(D_METHOD("set_layered_internal_links","links"),&EzClothSolver::set_layered_internal_links);
+        ClassDB::bind_method(D_METHOD("bind_layered_external","inner_rest","inner_triangles","options"),&EzClothSolver::bind_layered_external);
+        ClassDB::bind_method(D_METHOD("update_layered_reference","inner_positions"),&EzClothSolver::update_layered_reference);
+        ClassDB::bind_method(D_METHOD("clear_layered_links"),&EzClothSolver::clear_layered_links);
+        ClassDB::bind_method(D_METHOD("read_layered_stats"),&EzClothSolver::read_layered_stats);
+        ClassDB::bind_method(D_METHOD("advance","targets","capsules","transform","acceleration","dt","reset"),&EzClothSolver::advance);
     }
 
 public:
+    bool set_collider_frames(const Array &values) { return profile.set_frames(values); }
+    bool set_reference_normals(const PackedVector3Array &values) { return profile.set_normals(values); }
+    bool set_standard_rest_scale(float scale) { return ready && cloth.sim.set_standard_rest_scale(scale); }
+    float get_standard_rest_scale() const { return cloth.sim.standard_rest_scale(); }
+    bool set_mass_scale(float scale) { return ready && cloth.sim.set_mass_scale(scale); }
+    float get_particle_mass(int index) const { return ready ? cloth.sim.particle_mass(index) : 0.f; }
     bool configure(const PackedVector3Array &vertices, const PackedInt32Array &indices,
                    const PackedFloat32Array &alpha, const Dictionary &settings) {
         ready=false;
+        elapsed=0;
+        attachments.clear();
+        faces.clear();
+        display_count=0;
+        render_count=transfer_ns=skin_ns=0;
         if (vertices.size()<3 || vertices.size()>65535 || alpha.size()!=vertices.size() ||
             indices.is_empty() || indices.size()%3 || indices.size()>vertices.size()*12) return false;
+        units=bool(settings.get("sourceMotion",false)) && settings.has("constraintProfile") ? 1.f : 100.f;
         cloth=ez::Surface{};
         auto &sim=cloth.sim;
         float mass=option(settings,"particleMass",15,.001f,10000);
@@ -91,40 +173,452 @@ public:
             sim.current.push_back(cm(vertices[i]));
             sim.inv_mass.push_back(w>0 ? 1/mass : 0.f);
         }
-        apply_tuning_options(settings);
-        if (!cloth.topology(indices.ptr(),int(indices.size()),
-                            enable_standard ? standard_k : 0.f,
-                            stretch ? stretch_k : 0.f,
-                            enable_bend ? bend_k : 0.f)) return false;
-        cloth.rebuild_springs(enable_standard ? standard_k : 0.f,
-                              stretch ? stretch_k : 0.f,
-                              enable_bend ? bend_k : 0.f,
-                              enable_distance, dist_k, dist_max_cm,
-                              dist_normal_k, dist_min_normal_cm, dist_max_normal_cm);
-        sim.prepare(cloth.radius,friction);
+        profile=ez::ConstraintProfile{};
+        projection=ez::SurfaceProjection{};
+        substeps=ez::PackedSubsteps{};
+        transfer_motion.clear();
+        previous_dt=0;
+        last_advance_ns=0;
+        last.clear();
         rail=int(option(settings,"railWidth",0,0,16));
         if (rail && vertices.size()%rail) return false;
-        previous_dt=0;
-        last.clear();
+        packed_constraints=bool(settings.get("packedConstraints",false)) && !settings.has("constraintProfile");
+        // Build topology once. The constraints can come from a mesh or a supplied graph.
+        if (!cloth.topology(indices.ptr(),int(indices.size()),0,0,0)) return false;
+        if (!prepare_constraints(settings)) return false;
+        if (settings.has("constraintProfile")) {
+            if (settings["constraintProfile"].get_type()!=Variant::DICTIONARY || steps!=1) return false;
+            Dictionary data=settings["constraintProfile"];
+            if (!data.has("links") && !data.has("tethers") && !data.has("quads") && !data.has("normalCm")) return false;
+            if (!profile.configure(cloth,data,indices,units)) return false;
+            if (bool(data.get("transferMotion",false))) {
+                transfer_motion=data.get("motion",PackedFloat32Array());
+                if (transfer_motion.size()!=11) return false;
+                for (int i=0;i<11;++i) if (!std::isfinite(transfer_motion[i])) return false;
+                for (int j:{1,6}) {
+                    const auto *v=transfer_motion.ptr()+j;
+                    if (v[1]<0 || v[2]<v[1] || v[3]<0 || v[3]>1 || v[4]<0 || v[4]>1) return false;
+                }
+            }
+            sim.prepare(cloth.radius*(units*.01f),friction);
+        }
         ready=true;
         return true;
     }
 
     bool update_settings(const Dictionary &settings) {
-        if (!ready) return false;
+        // Authored graphs contain their own weights and require configure() to replace.
+        if (!ready || profile.active || settings.has("constraintProfile")) return false;
+        if (bool(settings.get("packedConstraints",packed_constraints))!=packed_constraints) return false;
+        return prepare_constraints(settings);
+    }
+
+private:
+    bool prepare_constraints(const Dictionary &settings) {
+        auto &sim=cloth.sim;
         apply_tuning_options(settings);
+        if (settings.has("distanceMask")) {
+            PackedFloat32Array dmask=settings.get("distanceMask",PackedFloat32Array());
+            const int n=int(cloth.sim.current.size());
+            if (!dmask.is_empty()) {
+                if (dmask.size()!=n) return false;
+                cloth.distance_mask.assign(n, 1.f);
+                for (int i=0;i<n;++i) {
+                    if (!std::isfinite(dmask[i]) || dmask[i]<0.f) return false;
+                    cloth.distance_mask[i]=dmask[i];
+                }
+            } else {
+                cloth.distance_mask.clear();
+            }
+        }
+        if (settings.has("collisionMask")) {
+            // 런타임 그래프 변경 시 충돌 활성 마스크를 즉시 갱신하고 prepare()에서 collidable 목록을 재구축한다.
+            PackedFloat32Array cmask=settings.get("collisionMask",PackedFloat32Array());
+            const int n=int(cloth.sim.current.size());
+            if (!cmask.is_empty()) {
+                if (cmask.size()!=n) return false;
+                cloth.sim.collision_enabled.assign(n, 1);
+                for (int i=0;i<n;++i) {
+                    if (!std::isfinite(cmask[i]) || cmask[i]<0.f) return false;
+                    cloth.sim.collision_enabled[i]=cmask[i]>=0.5f ? 1 : 0;
+                }
+            } else {
+                cloth.sim.collision_enabled.clear();
+            }
+        }
+        if (settings.has("constraintProfile")) return true;
         cloth.rebuild_springs(enable_standard ? standard_k : 0.f,
                               stretch ? stretch_k : 0.f,
                               enable_bend ? bend_k : 0.f,
                               enable_distance, dist_k, dist_max_cm,
                               dist_normal_k, dist_min_normal_cm, dist_max_normal_cm);
-        cloth.sim.prepare(cloth.radius,friction);
+        if (packed_constraints) {
+            if (!ez::pack_fold_links(sim,bend_k)) return false;
+            std::vector<ez::Link> tethers;
+            tethers.swap(sim.stretch);
+            sim.prepare(cloth.radius,friction);
+            if (!rail) projection.prepare(cloth);
+            substeps.prepare(sim,std::move(tethers),width);
+        } else {
+            sim.prepare(cloth.radius,friction);
+        }
         return true;
+    }
+
+public:
+    // Render vertices stay in their own skinned rest frame. Transfer the
+    // simulated displacement, preserving pinned vertices and travel limits.
+    bool bind_render(const PackedInt32Array &ids, const PackedFloat32Array &weights,
+                     const PackedFloat32Array &travel_cm) {
+        if (!ready || travel_cm.is_empty() || travel_cm.size()>65535 || ids.size()%travel_cm.size() ||
+            weights.size()!=ids.size()) return false;
+        const int stride=int(ids.size()/travel_cm.size());
+        if (stride<1 || stride>9) return false;
+        std::vector<Attachment> next;
+        for (int64_t i=0;i<travel_cm.size();++i) {
+            float radius=travel_cm[i];
+            if (!std::isfinite(radius) || radius<0 || radius>10000) return false;
+            Attachment link{};
+            link.vertex=int(i);
+            link.radius=radius;
+            float sum=0;
+            for (int j=0;j<stride;++j) {
+                int k=ids[stride*i+j];
+                float w=weights[stride*i+j];
+                if (k<0 || size_t(k)>=cloth.targets.size() || !std::isfinite(w) || w<0 || w>1) return false;
+                if (w>0) {
+                    link.ids[link.count]=k;
+                    link.weight[link.count++]=w;
+                }
+                sum+=w;
+            }
+            if (std::abs(sum-1)>1.e-5f) return false;
+            if (radius>0) next.push_back(link);
+        }
+        if (next.empty()) return false;
+        faces.clear();
+        display_count=0;
+        attachments.swap(next);
+        render_count=travel_cm.size();
+        return true;
+    }
+
+    // Each display point is bound in the local frames of up to eight
+    // triangles. The fourth coefficient is its signed height in metres.
+    bool bind_triangles(const PackedFloat32Array &rows, int count) {
+        if (!ready || !profile.active || units!=1 || count<=0 || count>render_count ||
+            rows.is_empty() || rows.size()%8 || rows.size()>count*64) return false;
+        std::vector<Face> next;
+        std::vector<bool> seen(render_count);
+        int prev=-1, index=-1;
+        float sum=0;
+        for (int i=0;i<rows.size();i+=8) {
+            for (int j=0;j<8;++j) {
+                float x=rows[i+j];
+                if (!std::isfinite(x) || std::abs(x)>1.e6f) return false;
+                if (j<4 && (x<0 || x!=int(x) || x>=(j ? int(cloth.targets.size()) : render_count))) return false;
+            }
+            int id=int(rows[i]);
+            if (id!=prev) {
+                if (seen[id] || (prev>=0 && std::abs(sum-1)>1.e-4f)) return false;
+                prev=id;
+                seen[id]=true;
+                ++index;
+                sum=0;
+            }
+            sum+=rows[i+4]+rows[i+5]+rows[i+6];
+            next.push_back({id,index,int(rows[i+1]),int(rows[i+2]),int(rows[i+3]),
+                            rows[i+4],rows[i+5],rows[i+6],rows[i+7]});
+        }
+        if (index+1!=count || std::abs(sum-1)>1.e-4f) return false;
+        faces.swap(next);
+        display_count=count;
+        return true;
+    }
+
+    // Project the animated-to-simulated displacement from the original
+    // Z-up rig into the skinned, retargeted Y-up Godot character.
+    PackedVector3Array transfer_clip(const PackedVector3Array &skin, const PackedVector3Array &animated) {
+        if (!ready || !previous_dt || !profile.active || units!=1 || !render_count ||
+            skin.size()!=render_count || animated.size()!=display_count) return {};
+        const auto start=std::chrono::steady_clock::now();
+        PackedVector3Array result=skin;
+        Vector3 *out=result.ptrw();
+        const auto &x=cloth.sim.current;
+        auto apply=[&](int i,Vector3 v) { out[i]+=Vector3(v.x,v.z,-v.y); };
+        if (faces.empty()) {
+            for (const auto &a:attachments) {
+                Vec shift{};
+                for (int k=0;k<a.count;++k) {
+                    int j=a.ids[k];
+                    shift+=(x[j]-cloth.targets[j])*a.weight[k];
+                }
+                apply(a.vertex,to_world(shift));
+            }
+        } else {
+            const auto *base=animated.ptr();
+            Vector3 v;
+            int prev=-1;
+            for (const Face &f:faces) {
+                if (f.vertex!=prev) {
+                    if (prev>=0) apply(prev,v);
+                    prev=f.vertex;
+                    if (!valid(base[f.index])) return {};
+                    v=-base[f.index];
+                }
+                Vector3 a=to_world(x[f.a]), b=to_world(x[f.b]), c=to_world(x[f.c]);
+                v+=a*f.u+b*f.v+c*f.w+(b-a).cross(c-a).normalized()*f.height;
+            }
+            apply(prev,v);
+        }
+        transfer_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now()-start).count();
+        return result;
+    }
+
+    // Additional skinning belongs to proxy preparation, outside read_ns().
+    PackedVector3Array skin_proxy(const PackedVector3Array &vertices, const PackedInt32Array &joints,
+                                  const PackedFloat32Array &weights, const Array &transforms) {
+        if (!ready || !render_count || vertices.size()!=int64_t(cloth.targets.size()) ||
+            joints.size()!=vertices.size()*4 || weights.size()!=joints.size()) return {};
+        const auto start=std::chrono::steady_clock::now();
+        palette.resize(transforms.size());
+        for (int i=0;i<transforms.size();++i) {
+            const Variant &entry=transforms[i];
+            if (entry.get_type()!=Variant::TRANSFORM3D) return {};
+            palette[i]=static_cast<Transform3D>(entry);
+        }
+        PackedVector3Array goals;
+        goals.resize(vertices.size());
+        auto *out=goals.ptrw();
+        const auto *v=vertices.ptr();
+        const auto *idx=joints.ptr();
+        const auto *w=weights.ptr();
+        for (size_t i=0;i<cloth.targets.size();++i) {
+            Vector3 p;
+            double sum=0;
+            for (size_t j=i*4;j<i*4+4;++j) {
+                if (w[j]==0) continue;
+                if (!std::isfinite(w[j]) || w[j]<0 || size_t(idx[j])>=palette.size()) return {};
+                p+=palette[idx[j]].xform(v[i])*w[j];
+                sum+=w[j];
+            }
+            if (sum<=0 || !p.is_finite()) return {};
+            out[i]=p/real_t(sum);
+        }
+        skin_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now()-start).count();
+        return goals;
+    }
+
+    int64_t read_skin_ns() {
+        auto ns=skin_ns;
+        skin_ns=0;
+        return ns;
+    }
+
+
+    int64_t read_transfer_ns() {
+        auto ns=transfer_ns;
+        transfer_ns=0;
+        return ns;
+    }
+
+    PackedVector3Array transfer(const PackedVector3Array &skin) {
+        if (!ready || units!=100 || !render_count || skin.size()!=render_count || !previous_dt) return {};
+        const auto start=std::chrono::steady_clock::now();
+        PackedVector3Array result=skin;
+        auto *out=result.ptrw();
+        auto &offset=cloth.offsets;
+        for (size_t i=0;i<offset.size();++i) offset[i]=cloth.sim.current[i]-cloth.targets[i];
+        for (const auto &a:attachments) {
+            Vec d=offset[a.ids[0]]*a.weight[0];
+            for (int k=1;k<a.count;++k) d+=offset[a.ids[k]]*a.weight[k];
+            float sq=ez::dot(d,d);
+            if (sq>a.radius*a.radius) d=d*(a.radius/std::sqrt(sq));
+            out[a.vertex]+=metres(d);
+        }
+        transfer_ns+=std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now()-start).count();
+        return result;
+    }
+
+
+    // Return all substeps since the previous read, including catch-up frames.
+    int64_t read_last_advance_ns() const { return last_advance_ns; }
+    int64_t read_ns() { auto result=elapsed; elapsed=0; return result; }
+
+    Dictionary read_spring_counts() const {
+        Dictionary out;
+        out["standard"] = cloth.sim.active_standard_count();
+        out["stretch"] = cloth.sim.active_stretch_count();
+        out["bend"] = profile.active ? profile.active_quad_count() : cloth.sim.active_bend_count();
+        out["distance"] = profile.active ? profile.active_distance_count() : (enable_distance ? cloth.sim.active_distance_count() : static_cast<int>(cloth.distance_active.size()));
+        out["layered"] = cloth.sim.active_layered_count();
+        out["movable"] = cloth.sim.movable_count();
+        out["collidable"] = cloth.sim.active_collidable_count();
+        return out;
+    }
+
+    // 내부 단위(units==1: m, units==100: cm)에 맞춰 외부 LayeredSpring 링크를 자동 생성한다.
+    int bind_layered_external(const PackedVector3Array &inner_rest, const PackedInt32Array &inner_triangles,
+                              const Dictionary &options) {
+        if (!ready || inner_rest.size() < 3 || inner_triangles.size() < 3 || inner_triangles.size() % 3 != 0) {
+            return 0;
+        }
+        const float cm_scale = units * 0.01f;
+        std::vector<Vec> inner_u;
+        inner_u.reserve(inner_rest.size());
+        for (int i = 0; i < inner_rest.size(); ++i) {
+            if (!valid(inner_rest[i])) return 0;
+            inner_u.push_back(from_world(inner_rest[i]));
+        }
+        ez::LayeredBindOptions opt;
+        opt.min_gap = option(options, "minGapCm", 0.6f, 0.f, 100.f) * cm_scale;
+        opt.min_gap_floor = option(options, "minGapFloorCm", 0.25f, 0.f, 100.f) * cm_scale;
+        opt.max_gap = option(options, "maxGapCm", -1.f, -1.f, 1000.f);
+        if (opt.max_gap > 0.f) opt.max_gap *= cm_scale;
+        opt.rest_gap_ratio = option(options, "restGapRatio", 0.65f, 0.f, 1.f);
+        opt.max_bind_dist = option(options, "maxBindDistCm", 18.f, 0.1f, 1000.f) * cm_scale;
+        opt.stiffness = option(options, "stiffness", 0.90f, 0.f, 1.f);
+        opt.max_stiffness = option(options, "maxGapStiffness", 0.25f, 0.f, 1.f);
+        opt.clamp_to_rest_gap = bool(options.get("clampToRestGap", true));
+        opt.inner_vertex_offset = std::max(0, int(option(options, "innerVertexOffset", 0.f, 0.f, 1.e6f)));
+        if (options.has("outwardHint")) {
+            Variant hv = options["outwardHint"];
+            if (hv.get_type() == Variant::VECTOR3) {
+                Vector3 h = hv;
+                if (h.is_finite()) opt.outward_hint = {h.x, h.y, h.z};
+            }
+        }
+        const bool append = bool(options.get("append", false));
+        auto &sim = cloth.sim;
+        std::vector<Vec> outer_u;
+        const auto &src_outer = cloth.rest_pos.empty() ? sim.current : cloth.rest_pos;
+        outer_u.reserve(src_outer.size());
+        for (const Vec &p : src_outer) outer_u.push_back(p * cm_scale);
+        auto links = ez::build_external_layered_links(
+            outer_u, sim.inv_mass, inner_u, inner_triangles.ptr(), int(inner_triangles.size()), opt);
+        if (!append) {
+            sim.external_layered.clear();
+            if (opt.inner_vertex_offset == 0) sim.external_ref_pos.clear();
+        }
+        const size_t needed = size_t(opt.inner_vertex_offset) + inner_u.size();
+        if (sim.external_ref_pos.size() < needed) sim.external_ref_pos.resize(needed);
+        for (size_t i = 0; i < inner_u.size(); ++i) {
+            sim.external_ref_pos[size_t(opt.inner_vertex_offset) + i] = inner_u[i];
+        }
+        sim.external_layered.insert(sim.external_layered.end(), links.begin(), links.end());
+        sim.layered_stats.external_count = static_cast<int>(sim.external_layered.size());
+        return static_cast<int>(links.size());
+    }
+
+    // [outer, i0, i1, i2, u, v, w, normal_sign, min_gap_cm, max_gap_cm, stiffness, max_gap_stiffness]
+    bool set_layered_external_links(const PackedFloat32Array &links) {
+        if (!ready || links.size() % 12 != 0) return false;
+        auto &sim = cloth.sim;
+        const int n = static_cast<int>(sim.current.size());
+        std::vector<ez::ExternalLayeredLink> next;
+        next.reserve(links.size() / 12);
+        for (int k = 0; k < links.size(); k += 12) {
+            for (int j = 0; j < 12; ++j) if (!std::isfinite(links[k + j])) return false;
+            ez::ExternalLayeredLink l{};
+            l.outer = int(links[k]);
+            l.inner[0] = int(links[k + 1]);
+            l.inner[1] = int(links[k + 2]);
+            l.inner[2] = int(links[k + 3]);
+            if (l.outer < 0 || l.outer >= n || l.inner[0] < 0 || l.inner[1] < 0 || l.inner[2] < 0) return false;
+            l.bary[0] = links[k + 4]; l.bary[1] = links[k + 5]; l.bary[2] = links[k + 6];
+            l.normal_sign = links[k + 7] >= 0.f ? 1.f : -1.f;
+            l.min_gap = std::max(0.f, links[k + 8]) * (units*.01f);
+            l.max_gap = links[k + 9] * (units*.01f);
+            l.stiffness = std::clamp(links[k + 10], 0.f, 1.f);
+            l.max_stiffness = std::clamp(links[k + 11], 0.f, 1.f);
+            next.push_back(l);
+        }
+        sim.external_layered.swap(next);
+        sim.layered_stats.external_count = static_cast<int>(sim.external_layered.size());
+        return true;
+    }
+
+    // 수동으로 직렬화된 내부 LayeredSpring 링크 설정 (stride=13).
+    // [outer, i0, i1, i2, u, v, w, normal_sign, min_gap_cm, max_gap_cm, stiffness, max_gap_stiffness, outer_share]
+    bool set_layered_internal_links(const PackedFloat32Array &links) {
+        if (!ready || links.size() % 13 != 0) return false;
+        auto &sim = cloth.sim;
+        const int n = static_cast<int>(sim.current.size());
+        std::vector<ez::LayeredLink> next;
+        next.reserve(links.size() / 13);
+        for (int k = 0; k < links.size(); k += 13) {
+            for (int j = 0; j < 13; ++j) if (!std::isfinite(links[k + j])) return false;
+            ez::LayeredLink l{};
+            l.outer = int(links[k]);
+            l.inner[0] = int(links[k + 1]);
+            l.inner[1] = int(links[k + 2]);
+            l.inner[2] = int(links[k + 3]);
+            if (l.outer < 0 || l.outer >= n || l.inner[0] < 0 || l.inner[0] >= n ||
+                l.inner[1] < 0 || l.inner[1] >= n || l.inner[2] < 0 || l.inner[2] >= n) return false;
+            l.bary[0] = links[k + 4]; l.bary[1] = links[k + 5]; l.bary[2] = links[k + 6];
+            l.normal_sign = links[k + 7] >= 0.f ? 1.f : -1.f;
+            l.min_gap = std::max(0.f, links[k + 8]) * (units*.01f);
+            l.max_gap = links[k + 9] * (units*.01f);
+            l.stiffness = std::clamp(links[k + 10], 0.f, 1.f);
+            l.max_stiffness = std::clamp(links[k + 11], 0.f, 1.f);
+            l.outer_share = std::clamp(links[k + 12], 0.f, 1.f);
+            next.push_back(l);
+        }
+        sim.layered.swap(next);
+        sim.layered_stats.internal_count = static_cast<int>(sim.layered.size());
+        return true;
+    }
+
+    bool update_layered_reference(const PackedVector3Array &inner_positions) {
+        if (!ready) return false;
+        auto &ref = cloth.sim.external_ref_pos;
+        ref.resize(inner_positions.size());
+        for (int i = 0; i < inner_positions.size(); ++i) {
+            if (!valid(inner_positions[i])) return false;
+            ref[i] = from_world(inner_positions[i]);
+        }
+        return true;
+    }
+
+    void clear_layered_links() {
+        auto &sim = cloth.sim;
+        sim.layered.clear();
+        sim.external_layered.clear();
+        sim.external_ref_pos.clear();
+        sim.layered_stats = ez::LayeredStats{};
+    }
+
+    Dictionary read_layered_stats() const {
+        const auto &st = cloth.sim.layered_stats;
+        const float to_cm = 100.f / units;
+        const bool has_pre = st.pre_min_gap < 1.e8f;
+        const bool has_post = st.post_min_gap < 1.e8f;
+        const float pre_cm = has_pre ? st.pre_min_gap * to_cm : 0.f;
+        const float post_cm = has_post ? st.post_min_gap * to_cm : 0.f;
+        Dictionary out;
+        out["count"] = st.internal_count + st.external_count;
+        out["internal_count"] = st.internal_count;
+        out["external_count"] = st.external_count;
+        out["corrections"] = st.corrections;
+        out["pre_inversions"] = st.pre_inversions;
+        out["post_inversions"] = st.post_inversions;
+        out["pre_min_gap_cm"] = pre_cm;
+        out["min_gap_cm"] = post_cm;
+        out["pre_min_gap_mm"] = pre_cm * 10.f;
+        out["min_gap_mm"] = post_cm * 10.f;
+        out["solve_ns"] = st.last_solve_ns;
+        return out;
     }
 
     PackedVector3Array advance(const PackedVector3Array &target, const PackedVector4Array &capsules,
                                Transform3D frame, Vector3 acceleration, float dt, bool reset) {
+        const auto start_advance=std::chrono::steady_clock::now();
+        last_advance_ns=0;
         auto &sim=cloth.sim;
+        sim.reset_layered_stats();
         if (!ready || target.size()!=int(sim.current.size()) || capsules.size()%2 ||
                 !valid(acceleration) || !valid(frame.origin) || !frame.basis.is_finite() ||
                 !std::isfinite(dt) || dt<0) return {};
@@ -134,19 +628,21 @@ public:
             Vector4 a=capsules[i], b=capsules[i+1];
             if (!a.is_finite() || !b.is_finite() || a.w<0 || b.w<0 || a.w>100 || b.w>100 ||
                     !valid({a.x,a.y,a.z}) || !valid({b.x,b.y,b.z})) return {};
-            shapes.push_back({cm({a.x,a.y,a.z}),cm({b.x,b.y,b.z}),a.w*100,b.w*100,{}});
+            shapes.push_back({from_world({a.x,a.y,a.z}),from_world({b.x,b.y,b.z}),a.w*units,b.w*units,{}});
         }
+        if (!profile.valid_frames(shapes.size())) return {};
         Vec shift=cm(frame.origin-origin);
         reset=reset || previous_dt==0 || dt<=1.e-6f ||
             (teleport>0 && ez::length(shift)>teleport*dt);
         dt=std::clamp(dt,1.e-6f,steps/frame_rate);
-        float retain=std::pow(1-damping,dt*frame_rate)*(previous_dt>0 ? dt/previous_dt : 1);
-        float attraction=1-std::pow(1-pull,dt*frame_rate);
+        float retain=profile.active ? 0 : std::pow(1-damping,dt*frame_rate)*(previous_dt>0 ? dt/previous_dt : 1);
+        float attraction=profile.active ? 0 : sim.scaled_pull(1-std::pow(1-pull,dt*frame_rate));
         Basis delta=frame.basis*basis.transposed();
         for (int i=0;i<target.size();++i) {
-            Vec t=cloth.targets[i]=cm(target[i]);
+            Vec t=cloth.targets[i]=from_world(target[i]);
             Vec &p=sim.current[i], &prev=sim.previous[i];
             if (reset || !sim.inv_mass[i]) { p=prev=t; continue; }
+            if (profile.active) continue;
             Vec v=(p-prev)*retain;
             Vector3 rel=metres(p)-origin;
             p+=shift*follow+cm(delta.xform(rel)-rel)*rotation;
@@ -154,13 +650,15 @@ public:
             p+=(t-p)*(attraction+(1-attraction)*inverse*inverse);
             prev=p-v;
         }
-        if (!sim.distance.empty()) {
-            cloth.compute_target_normals();
-        }
+        if (!sim.distance.empty()) cloth.compute_target_normals();
         if (!reset) {
+            if (profile.active) profile.prepare_normals(cloth);
+            const auto start=std::chrono::steady_clock::now();
             if (last.size()==shapes.size()) for (size_t i=0;i<last.size();++i)
                 shapes[i].velocity=(shapes[i].a-last[i].a+shapes[i].b-last[i].b)*(.5f/dt);
-            if (sim_mode==2) {
+            if (profile.active) {
+                profile.step(cloth,shapes,dt,from_world(acceleration),motion_delta(frame,dt),width);
+            } else if (!packed_constraints && sim_mode==2) {
                 cloth.step_xpbd(dt,cm(acceleration),0.f,shapes,steps);
             } else {
                 interpolated=shapes;
@@ -170,16 +668,24 @@ public:
                         interpolated[i].a=last[i].a+(shapes[i].a-last[i].a)*t;
                         interpolated[i].b=last[i].b+(shapes[i].b-last[i].b)*t;
                     }
-                    sim.step(dt/steps,cm(acceleration),0,interpolated,1,width,steps,k);
+                    if (packed_constraints) substeps.step(sim,dt/steps,cm(acceleration),interpolated,steps,k);
+                    else sim.step(dt/steps,cm(acceleration),0,interpolated,1,width,steps,k);
                 }
                 if (rail) {
                     if (stretch) cloth.constrain_rail(rail);
+                    sim.solve_layered(true);
+                } else if (packed_constraints) {
+                    projection.project(cloth,shapes,stretch);
+                    sim.solve_layered(true);
                 } else if (sim_mode==0) {
                     cloth.project(shapes,stretch);
                 } else {
                     sim.project_contacts(shapes,dt,width);
+                    sim.solve_layered(true);
                 }
             }
+            elapsed+=std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now()-start).count();
         }
         last=shapes;
         origin=frame.origin;
@@ -189,15 +695,16 @@ public:
         result.resize(target.size());
         auto *out=result.ptrw();
         for (int i=0;i<target.size();++i) {
-            out[i]=metres(sim.current[i]);
+            out[i]=to_world(sim.current[i]);
             if (!valid(out[i])) { previous_dt=0; return {}; }
         }
+        last_advance_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start_advance).count();
         return result;
     }
 };
 
 static void initialize(ModuleInitializationLevel level) {
-    if (level==MODULE_INITIALIZATION_LEVEL_SCENE) ClassDB::register_class<EzClothPhaseP>();
+    if (level==MODULE_INITIALIZATION_LEVEL_SCENE) ClassDB::register_class<EzClothSolver>();
 }
 static void terminate(ModuleInitializationLevel) {}
 

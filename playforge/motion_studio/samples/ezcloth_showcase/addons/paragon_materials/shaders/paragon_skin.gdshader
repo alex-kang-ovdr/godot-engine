@@ -29,6 +29,9 @@ uniform float normal_strength : hint_range(0.0, 2.0) = 0.85;
 uniform int debug_view_mode = 0;
 
 uniform vec3 base_tint : source_color = vec3(1.0, 0.96, 0.94);
+uniform float colour_scale : hint_range(0.2, 2.0) = 1.0;
+uniform bool ao_from_rgba_alpha = false;
+uniform float ao_strength : hint_range(0.0, 1.0) = 0.52;
 uniform vec3 fallback_skin_color : source_color = vec3(0.76, 0.56, 0.45);
 uniform vec3 sss_color : source_color = vec3(0.84, 0.22, 0.14);
 uniform float sss_strength : hint_range(0.0, 1.2) = 0.34;
@@ -109,7 +112,7 @@ float ggx_d(float ndh, float r) {
 
 void fragment() {
 	vec4 alb_tex = use_tex_albedo ? texture(tex_albedo, UV) : vec4(fallback_skin_color, 0.55);
-	vec3 alb = alb_tex.rgb * base_tint;
+	vec3 alb = alb_tex.rgb * base_tint * colour_scale;
 
 	float spec_m = 0.45;
 	if (use_tex_spec) {
@@ -128,8 +131,9 @@ void fragment() {
 	float sss_m = 0.78;
 	if (use_tex_rgba) {
 		vec4 rgba = texture(tex_rgba, UV);
-		ao = mix(1.0, clamp(rgba.r, 0.22, 1.0), 0.52);
-		sss_m = clamp(mix(0.45, 1.0, rgba.g), 0.25, 1.0);
+		float ao_raw = ao_from_rgba_alpha ? rgba.a : rgba.r;
+		ao = mix(1.0, clamp(ao_raw, 0.22, 1.0), ao_strength);
+		sss_m = ao_from_rgba_alpha ? 0.78 : clamp(mix(0.45, 1.0, rgba.g), 0.25, 1.0);
 	}
 
 	float pore_mask = 1.0;
