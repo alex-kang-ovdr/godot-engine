@@ -52,5 +52,9 @@ func _run() -> void:
 		var world: Vector3 = lab.actor.global_basis * lab.actor.model.cloak_cloth.acceleration
 		print("Shogun world Z direction ", direction, " ", world)
 		check(world.is_equal_approx(Vector3(0, 0, -19.62 if direction == 4 else 19.62)), "front/back gravity")
+	lab.set_wind([2, -90, 0, 0.5, TAU / 4.0])
+	var peak: Vector3 = lab.actor.global_basis * lab.actor.compute_wind(1.0)
+	var trough: Vector3 = lab.actor.global_basis * lab.actor.compute_wind(3.0)
+	check(peak.normalized().is_equal_approx(Vector3.FORWARD) and peak.length() > trough.length(), "wind direction and period")
 	print("FAIL" if failed else "PASS cutting gravity")
 	quit(int(failed))

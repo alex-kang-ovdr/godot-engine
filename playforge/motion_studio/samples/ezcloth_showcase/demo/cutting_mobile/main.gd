@@ -124,6 +124,9 @@ func _process(_dt:float) -> void:
 	for e in events:
 		if not pending.is_empty(): break
 		match e[0]:
+			"wind_params":
+				set_wind(e[1])
+				_publish()
 			"speed", "gravity_dir", "gravity_scale":
 				gizmo(e[0], float(e[1]))
 				_publish()

@@ -67,6 +67,10 @@
   addEventListener('message', e => {
     if(e.origin!==location.origin || e.source!==parent || e.data?.type!=='cut-command') return;
     const {cmd,value}=e.data;
+    if(cmd==='wind_params' && Array.isArray(value) && value.length===5 && value.every(Number.isFinite)) {
+      if(queue.at(-1)?.[0]===cmd) queue.pop();
+      enqueue([cmd,value]);
+    }
     if(cmd==='soft_mask' && Number.isInteger(value) && value>=0 && value<=7) enqueue([cmd,value]);
     if(cmd==='soft_toggle' && [1,2,4].includes(value)) enqueue([cmd,value]);
     if(actions.includes(cmd)) enqueue([cmd]);
