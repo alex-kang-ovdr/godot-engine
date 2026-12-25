@@ -7,7 +7,7 @@
 
 using namespace godot;
 #include "bone_mapping.hpp"
-#include "collision_set.hpp"
+#include "bone_solver.hpp"
 #include "free_sheet.hpp"
 #include "surface_projection.hpp"
 #include "constraint_profile.hpp"
@@ -34,6 +34,100 @@ bool valid(Vector3 v) { return v.is_finite() && v.length_squared()<1.e12f; }
 class EzClothSolver : public RefCounted {
     GDCLASS(EzClothSolver, RefCounted)
     ez::Surface cloth;
+    Vector3 rest_offset;
+    int soft_mask=0;
+    struct RegionPair {
+        int a, b;
+        float gap;
+        Vector3 local_axis, axis;
+        int bone_a=-1, bone_b=-1;
+    };
+    std::vector<RegionPair> region_pairs;
+    std::vector<Vector3> region_shifts;
+    bool separation_enabled=true;
+
+    bool configure_pairs(const Dictionary &volume) {
+        if (!volume.has("separation")) return true;
+        if (volume["separation"].get_type()!=Variant::ARRAY) return false;
+        const Array pairs=volume["separation"];
+        const auto &regions=cloth.sim.volume;
+        if (pairs.size()>regions.count()/2) return false;
+        std::vector<int> owners(cloth.weights.size(),-1);
+        for (int i=0; i<pairs.size(); ++i) {
+            if (pairs[i].get_type()!=Variant::DICTIONARY) return false;
+            const Dictionary d=pairs[i];
+            if (d.size()!=3 || d.get("regions",Variant()).get_type()!=Variant::PACKED_INT32_ARRAY) return false;
+            const PackedInt32Array ids=d["regions"];
+            if (ids.size()!=2 || !regions.claim_region(ids[0],owners) || !regions.claim_region(ids[1],owners)) return false;
+            Variant gap=d.get("gapM",Variant());
+            if (gap.get_type()!=Variant::FLOAT && gap.get_type()!=Variant::INT) return false;
+            RegionPair pair{ids[0],ids[1],float(gap),{},{}};
+            if (!std::isfinite(pair.gap) || pair.gap<0) return false;
+            if (d.get("axisBones",Variant()).get_type()==Variant::PACKED_INT32_ARRAY) {
+                const PackedInt32Array bones=d["axisBones"];
+                if (bones.size()!=2 || bones[0]<0 || bones[1]<0 || bones[0]==bones[1]) return false;
+                pair.bone_a=bones[0];
+                pair.bone_b=bones[1];
+            } else {
+                if (d.get("axisLocal",Variant()).get_type()!=Variant::VECTOR3) return false;
+                pair.local_axis=d["axisLocal"];
+                if (!valid(pair.local_axis) || pair.local_axis.length_squared()<1.e-14f) return false;
+            }
+            region_pairs.push_back(pair);
+        }
+        region_shifts.resize(regions.count());
+        return true;
+    }
+
+    bool configure_soft(const Dictionary &settings) {
+        soft_mask=0;
+        rest_offset=Vector3();
+        if (!settings.has("softBody")) return true;
+        if (settings["softBody"].get_type()!=Variant::DICTIONARY) return false;
+        const Dictionary data=settings["softBody"];
+        auto &sim=cloth.sim;
+        auto read=[](const Dictionary &d,const char *key,float &out) {
+            if (!d.has(key)) return true;
+            Variant v=d[key];
+            if (v.get_type()!=Variant::FLOAT && v.get_type()!=Variant::INT) return false;
+            out=float(v);
+            return out>=0 && out<=1;
+        };
+        int fields=0;
+        if (data.has("restOffsetLocalM")) {
+            // Authored constraint profiles already specify independent bind lengths.
+            if (settings.has("constraintProfile") || data["restOffsetLocalM"].get_type()!=Variant::VECTOR3) return false;
+            rest_offset=Vector3(data["restOffsetLocalM"]);
+            if (!valid(rest_offset)) return false;
+            for (size_t i=0; i<sim.current.size(); ++i)
+                sim.current[i]+=from_world(rest_offset)*cloth.weights[i];
+            soft_mask|=1;
+            ++fields;
+        }
+        if (data.has("nonlinearStretch")) {
+            if (data["nonlinearStretch"].get_type()!=Variant::DICTIONARY) return false;
+            const Dictionary d=data["nonlinearStretch"];
+            auto &c=sim.curve;
+            if (!read(d,"start",c.start) || !read(d,"end",c.end) || c.start>=c.end ||
+                !read(d,"low",c.low) || !read(d,"high",c.high) || c.low>c.high) return false;
+            c.enabled=true;
+            soft_mask|=2;
+            ++fields;
+        }
+        if (data.has("volume")) {
+            if (data["volume"].get_type()!=Variant::DICTIONARY) return false;
+            const Dictionary d=data["volume"];
+            if (d.has("boundary") && d["boundary"].get_type()!=Variant::STRING) return false;
+            const String boundary=d.get("boundary","closed");
+            float depth=.03f;
+            sim.volume_strength=.8f;
+            if ((boundary!="closed" && boundary!="back") || !read(d,"strength",sim.volume_strength) ||
+                !read(d,"depthM",depth) || depth<=0 || sim.volume_strength<=0) return false;
+            soft_mask|=4;
+            ++fields;
+        }
+        return fields==data.size();
+    }
     ez::LodContacts lod;
     Dictionary baseline, overrides;
     int passes=1;
@@ -84,7 +178,9 @@ class EzClothSolver : public RefCounted {
     float dist_k=0, dist_max_cm=-1, dist_normal_k=1, dist_min_normal_cm=0, dist_max_normal_cm=-10;
     bool packed_constraints=false;
     int64_t last_advance_ns=0;
+    Ref<EzClothBoneSolver> bone_source;
     Ref<EzClothCollisionSet> collision_set;
+    int64_t bone_reset_id = -1;
     int steps=3, width=8, rail=0, sim_mode=0;
     bool enable_standard=true, stretch=true, enable_bend=true, enable_distance=false, ready=false;
     float previous_dt=0;
@@ -122,6 +218,10 @@ class EzClothSolver : public RefCounted {
 
 protected:
     static void _bind_methods() {
+        ClassDB::bind_method(D_METHOD("get_soft_body_version"),&EzClothSolver::get_soft_body_version);
+        ClassDB::bind_method(D_METHOD("get_soft_body_stats"),&EzClothSolver::get_soft_body_stats);
+        ClassDB::bind_method(D_METHOD("set_region_separation_enabled","enabled"),&EzClothSolver::set_region_separation_enabled);
+        ClassDB::bind_method(D_METHOD("get_region_shift","region"),&EzClothSolver::get_region_shift);
         ClassDB::bind_method(D_METHOD("set_lod_settings","settings"),&EzClothSolver::set_lod_settings);
         ClassDB::bind_method(D_METHOD("set_collision_lod","level"),&EzClothSolver::set_collision_lod);
         ClassDB::bind_method(D_METHOD("set_triangle_contact","enabled"),&EzClothSolver::set_triangle_contact);
@@ -154,6 +254,7 @@ protected:
         ClassDB::bind_method(D_METHOD("clear_layered_links"),&EzClothSolver::clear_layered_links);
         ClassDB::bind_method(D_METHOD("read_layered_stats"),&EzClothSolver::read_layered_stats);
         ClassDB::bind_method(D_METHOD("advance","targets","capsules","transform","acceleration","dt","reset"),&EzClothSolver::advance);
+        ClassDB::bind_method(D_METHOD("advance_from_bones","bones","capsules","transform","acceleration","dt","reset"),&EzClothSolver::advance_from_bones);
     }
 
 public:
@@ -203,6 +304,23 @@ public:
     Ref<EzClothCollisionSet> get_collision_set() const { return collision_set; }
     bool set_collider_frames(const Array &values) { return profile.set_frames(values); }
     bool set_reference_normals(const PackedVector3Array &values) { return profile.set_normals(values); }
+    int get_soft_body_version() const { return 1; }
+    void set_region_separation_enabled(bool enabled) {
+        separation_enabled=enabled;
+        if (!enabled) std::fill(region_shifts.begin(),region_shifts.end(),Vector3());
+    }
+    Vector3 get_region_shift(int region) const {
+        return ready && region>=0 && region<int(region_shifts.size()) ? region_shifts[region] : Vector3();
+    }
+    Dictionary get_soft_body_stats() const {
+        Dictionary d;
+        const auto &sim=cloth.sim;
+        d["mask"]=ready ? soft_mask : 0;
+        d["regions"]=sim.volume.count();
+        d["volumeError"]=sim.volume.max_error();
+        d["maxStrain"]=sim.curve.max_strain;
+        return d;
+    }
     bool set_standard_rest_scale(float scale) { rest.wake(); return ready && cloth.sim.set_standard_rest_scale(scale); }
     float get_standard_rest_scale() const { return cloth.sim.standard_rest_scale(); }
     bool set_mass_scale(float scale) { rest.wake(); return ready && cloth.sim.set_mass_scale(scale); }
@@ -211,6 +329,9 @@ public:
                    const PackedFloat32Array &alpha, const Dictionary &settings) {
         ready=false;
         elapsed=0;
+        region_pairs.clear();
+        region_shifts.clear();
+        separation_enabled=true;
         attachments.clear();
         faces.clear();
         display_count=0;
@@ -247,7 +368,15 @@ public:
         if (rail && vertices.size()%rail) return false;
         packed_constraints=bool(settings.get("packedConstraints",false)) && !settings.has("constraintProfile");
         // Build topology once. The constraints can come from a mesh or a supplied graph.
+        if (!configure_soft(settings)) return false;
         if (!cloth.topology(indices.ptr(),int(indices.size()),0,0,0)) return false;
+        if (soft_mask & 4) {
+            const Dictionary data=settings["softBody"];
+            const Dictionary d=data["volume"];
+            if (!cloth.sim.volume.build(cloth.rest_pos,cloth.tri_indices,
+                    float(d.get("depthM",.03f))*units,String(d.get("boundary","closed"))=="back")) return false;
+            if (!configure_pairs(d)) return false;
+        }
         if (!prepare_constraints(settings)) return false;
         if (settings.has("constraintProfile")) {
             if (settings["constraintProfile"].get_type()!=Variant::DICTIONARY || steps!=1) return false;
@@ -265,6 +394,7 @@ public:
             }
             sim.prepare(cloth.radius*(units*.01f),friction);
         }
+        if (cloth.sim.curve.enabled && cloth.sim.standard.empty()) return false;
         if (!EzClothCollisionSet::from_settings(settings,collision_set)) return false;
         baseline=settings.duplicate(true);
         overrides=Dictionary();
@@ -278,6 +408,7 @@ public:
     bool update_settings(const Dictionary &settings) {
         // Authored graphs contain their own weights and require configure() to replace.
         if (!ready || profile.active || settings.has("constraintProfile")) return false;
+        if (settings.get("softBody",Variant())!=baseline.get("softBody",Variant())) return false;
         if (bool(settings.get("packedConstraints",packed_constraints))!=packed_constraints) return false;
         Ref<EzClothCollisionSet> next=collision_set;
         if (settings.has("colliders") && !EzClothCollisionSet::from_settings(settings,next)) return false;
@@ -694,18 +825,41 @@ public:
         return out;
     }
 
+    PackedVector3Array advance_from_bones(const Ref<EzClothBoneSolver> &bones,
+            const PackedVector4Array &capsules, Transform3D frame, Vector3 acceleration, float dt, bool reset) {
+        if (bones.is_null()) return {};
+        const auto id = bones->get_reset_id();
+        auto points = advance_impl((soft_mask & 1) ? bones->shifted_targets(cloth.weights,rest_offset)
+                                                   : bones->surface_targets(), capsules, frame, acceleration, dt,
+                              reset || bones != bone_source || id != bone_reset_id,
+                              collision_set.is_valid() ? collision_set : bones->get_collision_set(),bones.ptr());
+        if (!points.is_empty()) {
+            bone_source = bones;
+            bone_reset_id = id;
+        }
+        return points;
+    }
+
     PackedVector3Array advance(const PackedVector3Array &target, const PackedVector4Array &capsules,
                                Transform3D frame, Vector3 acceleration, float dt, bool reset) {
+        bone_source.unref();
         return advance_impl(target,capsules,frame,acceleration,dt,reset,collision_set);
     }
 
 private:
     PackedVector3Array advance_impl(const PackedVector3Array &target, const PackedVector4Array &capsules,
                                Transform3D frame, Vector3 acceleration, float dt, bool reset,
-                               const Ref<EzClothCollisionSet> &limits) {
+                               const Ref<EzClothCollisionSet> &limits, const EzClothBoneSolver *from_bones=nullptr) {
         const auto start_advance=std::chrono::steady_clock::now();
         last_advance_ns=0;
         auto &sim=cloth.sim;
+        if (separation_enabled && !region_pairs.empty()) {
+            std::fill(region_shifts.begin(),region_shifts.end(),Vector3());
+            for (auto &pair:region_pairs) {
+                if (pair.bone_a<0) pair.axis=frame.basis.xform(pair.local_axis);
+                else if (!from_bones || !from_bones->input_axis(pair.bone_a,pair.bone_b,pair.axis)) return {};
+            }
+        }
         sim.reset_layered_stats();
         if (!ready || target.size()!=int(sim.current.size()) || capsules.size()%2 ||
                 !valid(acceleration) || !valid(frame.origin) || !frame.basis.is_finite() ||
@@ -732,8 +886,13 @@ private:
         float retain=profile.active ? 0 : std::pow(1-damping,dt*frame_rate)*(previous_dt>0 ? dt/previous_dt : 1);
         float attraction=profile.active ? 0 : sim.scaled_pull(1-std::pow(1-pull,dt*frame_rate));
         Basis delta=frame.basis*basis.transposed();
+        sim.curve.max_strain=0;
+        const bool shift_targets=(soft_mask & 1) && !from_bones;
+        const Vec offset=shift_targets ? from_world(frame.basis.xform(rest_offset)) : Vec{};
         for (int i=0;i<target.size();++i) {
-            Vec t=cloth.targets[i]=from_world(target[i]);
+            Vec t=from_world(target[i]);
+            if (shift_targets) t+=offset*cloth.weights[i];
+            cloth.targets[i]=t;
             Vec &p=sim.current[i], &prev=sim.previous[i];
             if (reset || !sim.inv_mass[i]) { p=prev=t; continue; }
             if (profile.active) continue;
@@ -770,6 +929,7 @@ private:
                     }
                     if (packed_constraints) substeps.step(sim,dt/steps,cm(acceleration),interpolated,steps,k);
                     else sim.step(dt/steps,cm(acceleration),0,interpolated,passes,width,steps,k);
+                    sim.project_volume(cloth.targets);
                 }
                 if (rail) {
                     if (stretch) cloth.constrain_rail(rail);
@@ -817,6 +977,11 @@ private:
             out[i]=to_world(sim.current[i]);
             if (!valid(out[i])) { previous_dt=0; return {}; }
         }
+        if (separation_enabled) for (const auto &pair:region_pairs) {
+            Vector3 shift=sim.volume.separate(out,pair.a,pair.b,pair.axis,pair.gap);
+            region_shifts[pair.a]=shift;
+            region_shifts[pair.b]=-shift;
+        }
         last_advance_ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start_advance).count();
         return result;
     }
@@ -825,6 +990,7 @@ private:
 static void initialize(ModuleInitializationLevel level) {
     if (level==MODULE_INITIALIZATION_LEVEL_SCENE) {
         ClassDB::register_class<EzClothCollisionSet>();
+        ClassDB::register_class<EzClothBoneSolver>();
         ClassDB::register_class<EzClothSolver>();
         ClassDB::register_class<EzClothBoneMap>();
     }

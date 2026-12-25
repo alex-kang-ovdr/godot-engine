@@ -12,4 +12,5 @@ sheet_test = env.Program("../bin/free_sheet_test", source=["tests/free_sheet_tes
 projection_test = env.Program("../bin/ten_projection_test", source=["tests/ten_projection_test.cpp"])
 substeps_test = env.Program("../bin/ten_substeps_test", source=["tests/ten_substeps_test.cpp"])
 candidates_test = env.Program("../bin/ten_candidates_test", source=["tests/ten_candidates_test.cpp"])
-Default(library, test, sheet, sheet_test, projection_test, substeps_test, candidates_test)
+volume_test = env.Program("../bin/soft_volume_test", source=["tests/soft_volume_test.cpp"])
+Default(library, test, sheet, sheet_test, projection_test, substeps_test, candidates_test, volume_test)

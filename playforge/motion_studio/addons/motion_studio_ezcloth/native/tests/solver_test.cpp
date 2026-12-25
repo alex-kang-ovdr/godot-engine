@@ -16,6 +16,24 @@ static bool near(Vec a, Vec b, float tolerance = 1.e-5f) {
 }
 
 static void springs(int width) {
+    auto length_after_step = [width](float initial, float scale) {
+        Solver s;
+        s.current = {{}, {initial,0,0}};
+        s.inv_mass = {0,1};
+        s.standard = {{0,1,1,.4f}};
+        s.curve.enabled = true;
+        s.prepare(0,0);
+        check(s.set_standard_rest_scale(scale), "standard scale");
+        s.step(.01f, {}, 0, {}, 1, width);
+        check(near(s.current[0],{}), "nonlinear pin");
+        return s.current[1].x;
+    };
+    check(std::abs(length_after_step(.8f,1.f)-.88f)<1.e-5f, "authored compression");
+    check(std::abs(length_after_step(1.02f,1.f)-1.016f)<1.e-5f, "low tension");
+    check(std::abs(length_after_step(1.125f,1.f)-1.05625f)<1.e-5f, "smooth midpoint");
+    check(std::abs(length_after_step(1.3f,1.f)-1.03f)<1.e-5f, "high tension");
+    check(std::abs(length_after_step(1.f,.8f)-.82f)<1.e-5f, "wet length precedes strain");
+
     Solver s;
     s.current = {{}, {0.5f,0,0}, {3,1,0}, {}, {1,0,0}, {}, {2,2,2}, {2,2,2}};
     s.inv_mass = {0,1,1,1,1,1,1,1};

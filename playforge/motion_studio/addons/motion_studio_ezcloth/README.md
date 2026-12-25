@@ -1,5 +1,113 @@
 # Motion Studio EzCloth
 
+## 볼륨 영역 분리와 본 접촉
+
+`softBody.volume.separation`에 서로 독립적인 영역 쌍을 등록한다. 영역 번호는 볼륨 빌드에 성공한 연결 성분의 순서이며 0부터 시작한다. 한 영역이나 입자를 여러 쌍에 중복 등록할 수 없다.
+
+```gdscript
+settings.softBody.volume.separation = [{
+    "regions": PackedInt32Array([0, 1]),
+    "axisBones": PackedInt32Array([0, 1]),
+    "gapM": 0.0015
+}]
+```
+
+`advance_from_bones`는 Sync 적용 전 두 본의 위치 차이로 축을 정한다. 일반 표면은 `axisBones` 대신 `axisLocal: Vector3.RIGHT`처럼 프레임 기준 방향을 지정한다. 첫 영역이 축의 양의 방향에 놓인다. 두 본이 같은 위치에 있으면 해당 프레임은 분리를 생략한다.
+
+코어는 충돌 계산 후 출력 표면 전체와 고정점을 같은 만큼 평행 이동한다. 각 영역이 부족한 간격의 절반씩 이동하며 시뮬레이션 속도에는 반영하지 않는다. 렌더 본에도 `get_region_shift(region)`의 월드 이동량을 한 번 적용한다. `set_region_separation_enabled(false)`로 재설정 없이 분리만 끌 수 있다.
+
+본 솔버의 `collisionSoftDepthM`은 0부터 `boneRadius`까지 설정한다. 기본값 0은 기존 접촉을 유지한다. 외곽에서는 침투 깊이에 따라 한 번 보정한 뒤 내부 반경만 반복 투영한다. 두 값은 미터 단위이며 표면의 `particleRadius`는 센티미터 단위다.
+
+## 네이티브 본 솔버와 A~E 예제
+
+[가이드](docs/pipelines/guide.html)는 도식과 의사코드만 담은 단일 HTML이다.
+애드온 폴더에서 `python docs/pipelines/build_guide.py <출력폴더>`를 실행하면 가이드만 배포한다.
+A~C의 망토와 가슴 배치는 설명용 예시다. 아래 개발 검증용 스크립트는 작은 격자와 본으로 동작을 검사한다.
+
+| 흐름 | 계산 순서 | 예제 |
+|---|---|---|
+| A | 애니메이션 → 파티클 → 본 매핑 | [a_particle.gd](docs/pipelines/examples/a_particle.gd) |
+| B | 애니메이션 → 본 솔버 | [b_bone.gd](docs/pipelines/examples/b_bone.gd) |
+| C | 애니메이션 → 본 솔버 → 파티클 → 보조 본 매핑 | [c_combined.gd](docs/pipelines/examples/c_combined.gd) |
+| D | 심 메시 → 파티클 → 가중 변위 전달 → 렌더 메시 | [d_mapped.gd](docs/pipelines/examples/d_mapped.gd) |
+| E | 렌더 정점 → 파티클 → 같은 정점 버퍼 | [e_direct.gd](docs/pipelines/examples/e_direct.gd) |
+
+`EzClothBoneSolver`는 기존 ezcloth 확장에 포함된다. Kawaii 플러그인이나 프로필을 읽지 않는다.
+기존 DLL과 WASM은 다시 빌드해야 한다. [SkeletonModifier3D 어댑터](runtime/bone_modifier.gd)를
+Skeleton3D 아래에 추가하고 실제 본 이름을 부모부터 지정한다.
+
+```gdscript
+var modifier = preload("res://addons/motion_studio_ezcloth/runtime/bone_modifier.gd").new()
+rig.add_child(modifier)
+var ok = modifier.configure(["Root", "Tip"], PackedVector3Array([Vector3.DOWN * 0.2, Vector3.DOWN * 0.1]),
+        {"targetFramerate": 60, "angularLimit": 25.0, "damping": 0.18})
+if ok:
+    modifier.acceleration = Vector3(1.0, -9.8, 0)
+```
+
+본마다 가상 끝점 벡터 하나를 로컬 미터 단위로 준다. 길이는 0보다 커야 한다.
+본 이름과 계층은 설정 시에만 조회하며 리그 계층을 바꾸면 다시 설정한다.
+직접 호출할 때는 `configure(parents, local_tips, settings)`에 부모 인덱스 배열을 넘긴다.
+루트는 −1이며 각 부모는 자식보다 먼저 와야 한다. `advance(world_pose, acceleration, dt, reset)`는
+매 프레임 새로 샘플링한 월드 포즈 배열, 월드 가속도(m/s²), 초 단위 시간과 리셋 여부를 받아
+월드 포즈 배열을 반환한다. 빈 결과는 잘못된 입력이다. 반사되거나 전단된 기저는 지원하지 않는다.
+
+| 옵션 | 기본값 | 의미 |
+|---|---:|---|
+| targetFramerate / maxSubsteps | 60 / 8 | 고정 주파수(1~240 Hz)와 한 호출의 최대 적분 횟수(1~32) |
+| damping / stiffness | 0.15 / 0.08 | 한 스텝당 속도 감쇠와 입력 자세 복원 비율(0~1) |
+| alpha / angularLimit | 1 / 45 | 출력 블렌드(0~1)와 부모를 따라간 기준 자세에 대한 회전 상한(도) |
+| teleportDistance / teleportRotation | 1 / 120 | 루트 이동(m)과 회전(도) 초기화 기준. 0은 해당 감지 비활성화 |
+
+첫 호출, 명시적 리셋, dt=0, 루트 순간이동은 체인 전체를 입력 자세로 초기화한다.
+여러 체인의 리셋이나 설정을 분리하려면 인스턴스를 별도로 만든다.
+C의 `bind_surface`는 타깃당 본 하나와 로컬 점 하나를 저장한다. 본을 먼저 갱신한 다음
+`advance_from_bones`를 호출한다. 출력 본을 다시 같은 프레임의 본 솔버 입력으로 쓰지 않는다.
+본 솔버의 충돌과 Sync Bone은 선택 기능이다. Kawaii 플러그인이나 전용 JSON은 필요 없다.
+검증 스크립트는 [본 제약](tests/bone_solver_test.gd)과 [결합 및 초기화](tests/bone_pipeline_test.gd)에서 확인할 수 있다.
+
+### 공통 충돌체와 Sync Bone
+
+본과 파티클은 같은 `EzClothCollisionSet` 객체를 참조할 수 있다. 충돌체는 시작할 때 한 번 구성하고,
+각 프레임에 드라이버 본을 읽은 후 월드 변환을 한 번만 갱신한다. 물리 출력 전의 애니메이션 포즈를 사용한다.
+
+```gdscript
+var settings = {
+    "colliders": [
+        {"type": "capsule", "source": 0, "radius": 0.045, "height": 0.22},
+        {"type": "plane", "transform": Transform3D.IDENTITY}
+    ],
+    "boneRadius": 0.008, "collisionSubdivisions": 2,
+    "syncBones": [{"source": 1, "target": 0, "scale": Vector3(0, 0.25, 0),
+                   "direction": Vector3.UP}]
+}
+var ok = modifier.configure(["ChestHelper"], PackedVector3Array([Vector3.FORWARD * 0.09]),
+                            settings, ["UpperArm", "Shoulder"])
+if ok:
+    cloth.set_collision_set(modifier.get_collision_set()) # cloth.configure 이후
+```
+
+- `source`는 드라이버 배열의 인덱스이고 `target`은 시뮬레이션 본 배열의 인덱스다.
+  충돌체의 `transform`은 드라이버 기준이며 source를 생략하면 월드 기준이다. 거리 단위는 m이고
+  크기는 명시한 수치를 사용한다. 변환의 스케일은 충돌체 크기에 적용되지 않는다.
+- `sphere`는 radius를 사용하고 inner=true면 내부로 제한한다. `capsule`과 `taperedCapsule`은
+  로컬 Y축을 따라 양 끝 중심 사이 거리 height를 사용한다. 테이퍼는 −Y 쪽 radius와 +Y 쪽 endRadius를 준다.
+  `box`는 halfExtents, `plane`은 로컬 +Y 법선을 사용한다.
+- 본 끝점에 더해 collisionSubdivisions(0~8)개 중간점을 검사한다. 길이와 회전 상한이 우선이다.
+  고정 루트나 각도 범위 때문에 빠져나올 수 없는 경우와 샘플 사이에는 관통이 남을 수 있다.
+- 직접 호출할 때는 매 프레임 `bones.set_driver_poses(world_poses, rig.global_transform)` 후
+  `bones.advance()`와 `cloth.solver.advance_from_bones()` 순으로 실행한다. 후자는 자체 세트가
+  없으면 본의 세트를 사용한다. 파티클만 쓸 때는 `get_collision_set().set_driver_poses(world_poses)`로 갱신한다.
+  명시적으로 공유한 객체를 재구성할 때는 그 객체의 configure를 사용한다. 솔버를 다시 configure하면 다시 연결한다.
+- 공통 제약은 파티클 계산 후 위치와 이력을 보정하며 고정점과 collisionMask를 존중한다.
+  기존 캡슐 입력은 기존 속도·마찰 계산을 유지한다. 같은 형상을 두 경로에 중복 등록하지 않는다.
+- Sync Bone은 초기화 시점의 스켈레톤 공간 기준 위치에서 변위를 구한다. scale을 곱한 뒤
+  direction의 0은 양방향, 1은 양수, −1은 음수만 전달한다. attenuation=true이면
+  innerDistance와 outerDistance 사이에서 감쇠율이 0부터 maxAttenuation(기본 1)까지 증가한다.
+  루트는 이동하고 하위 본은 부모와의 거리를 유지한다. 리셋 시 기준 위치를 다시 잡는다.
+
+[형상 및 감쇠](tests/bone_features_test.gd) · [외부 드라이버](tests/bone_driver_test.gd) · [충돌체 공유](tests/shared_collision_test.gd)
+
 Godot 4.7.2용 애드온이다. Motion Studio에서 ezCloth를 켜면 ODA 모션에 7×9 격자를 붙여 시뮬레이션한다. 네이티브 확장이 없으면 화면에 `ezCloth grid (native build missing)`을 표시하고 기존 가중치 격자로 돌아간다.
 
 ## 공통 솔버 API

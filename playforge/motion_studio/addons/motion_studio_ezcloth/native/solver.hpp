@@ -59,6 +59,20 @@ struct Distance {
 
 // LayeredSpring(단방향/질량 가중 법선 분리 제약 및 중립면 투영) 헤더 포함.
 #include "layered.hpp"
+#include "soft_volume.hpp"
+
+struct StretchCurve {
+    bool enabled = false;
+    float start = .05f, end = .2f, low = .2f, high = .9f;
+    float max_strain = 0;
+
+    float tension(float len, float rest) {
+        const float strain = len / rest - 1.f;
+        max_strain = std::max(max_strain, strain);
+        const float t = std::clamp((strain - start) / (end - start), 0.f, 1.f);
+        return low + (high - low) * (t*t*(3.f-2.f*t));
+    }
+};
 
 class Solver {
     friend struct LodContacts;
@@ -84,6 +98,27 @@ class Solver {
 
     void solve_standard(int width, int passes) {
         if (pairs.empty()) return;
+        // Optional scalar path shares the prebuilt Standard pairs. Compression
+        // retains authored stiffness. Tension replaces it, keeping mass ratios.
+        if (curve.enabled) {
+            for (int pass=0; pass<passes; ++pass) for (size_t i=0; i<pairs.size(); ++i) {
+                const auto &p = pairs[i];
+                const Vec d = current[p.ParticleB] - current[p.ParticleA];
+                const float sq = dot(d,d), base = rests[i] * standard_scale;
+                if (sq <= 1.e-16f || base <= 1.e-8f) continue;
+                const float len = std::sqrt(sq);
+                const float upper = base * stretch_limit, lower = base * compression_limit;
+                float factor;
+                if (len < lower) factor = 1.f - lower / len;
+                else if (len > upper) {
+                    const float k = curve.tension(len,base);
+                    factor = (1.f - upper / len) * k / (p.StiffnessA-p.StiffnessB);
+                } else continue;
+                current[p.ParticleA] += d * (factor * p.StiffnessA);
+                current[p.ParticleB] += d * (factor * p.StiffnessB);
+            }
+            return;
+        }
 #if EZCLOTH_PACKED_STANDARD
         if (width >= 4 && !aligned.empty()) {
             for (size_t i = 0; i < current.size(); ++i) {
@@ -253,6 +288,12 @@ public:
     std::vector<ExternalLayeredLink> external_layered;
     std::vector<Vec> external_ref_pos;
     LayeredStats layered_stats;
+    StretchCurve curve;
+    SoftVolume volume;
+    float volume_strength = 0;
+    void project_volume(const std::vector<Vec> &targets) {
+        if (volume_strength > 0) volume.solve(current, targets, inv_mass, volume_strength);
+    }
     float stretch_limit = 1, compression_limit = 1;
 
     // A ribbon/panel is one solver. Uniform scaling cancels in normalized

@@ -186,7 +186,11 @@ struct Surface {
                 const float sq = dot(d, d);
                 if (sq < 1.e-12f) continue;
                 const float len = std::sqrt(sq);
-                const float kk = std::clamp(link.stiffness, 0.005f, 1.f);
+                const float base = link.rest * sim.standard_rest_scale();
+                const float stiffness = sim.curve.enabled && base > 1.e-8f && len > base
+                    ? sim.curve.tension(len,base) : link.stiffness;
+                if (stiffness <= 0 && sim.curve.enabled) continue;
+                const float kk = std::clamp(stiffness, 0.005f, 1.f);
                 const float alpha = ((1.f - kk) / kk) * 0.025f;
                 const float w_sum = wa + wb + alpha * inv_sdt2;
                 const float corr = (len - link.rest * sim.standard_rest_scale()) / (len * w_sum);
@@ -219,6 +223,7 @@ struct Surface {
                     batch.SolveDistance(prev.data(), sim.shape.data(), sim.normals.data(), 1.f, true);
                 }
             }
+            sim.project_volume(targets);
             sim.project_contacts(colliders, sdt, 1);
             // XPBD 충돌 보정 직후 레이어 분리 제약을 적용해 다중 층 관통을 방지한다.
             sim.solve_layered(k == s_count - 1);

@@ -51,6 +51,7 @@ def build(root):
     subprocess.run([str(output / "free_sheet_test.exe")], check=True)
     subprocess.run([str(output / "ten_projection_test.exe")], check=True)
     subprocess.run([str(output / "ten_substeps_test.exe")], check=True)
+    subprocess.run([str(output / "soft_volume_test.exe")], check=True)
     shutil.copyfile(HERE / "ezcloth.gdextension.in", output / "ezcloth.gdextension")
     shutil.copyfile(HERE / "ezcloth_sheet.gdextension.in", output / "ezcloth_sheet.gdextension")
 

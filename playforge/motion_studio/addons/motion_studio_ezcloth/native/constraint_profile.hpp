@@ -379,7 +379,7 @@ public:
             delta+=normal[i]*(std::clamp(z,0.f,limits[i])-z);
             x[i]=s.targets[i]+delta;
         }
-        if (!packed_solve(sim,width)) {
+        if (sim.curve.enabled || !packed_solve(sim,width)) {
             sim.solve_standard(width,1);
             bend(x);
         }
@@ -393,6 +393,7 @@ public:
                 x[l.b]+=d*inv*(std::min(0.f,l.rest-sq*inv)*l.stiffness);
             }
         }
+        sim.project_volume(s.targets);
         // Small rigs are cheaper to scan directly than to pack and refresh.
         // 충돌 활성 마스크가 반영된 collidable 목록만 캡슐 충돌 검사에 전달한다.
         if (!frames.empty() && shapes.size()>=12 && sim.collidable.size()>=32) {
