@@ -1,0 +1,102 @@
+extends SceneTree
+
+const Lab = preload("res://demo/cutting_lab.tscn")
+const DT := 1.0 / 60.0
+
+var lab
+var errors := 0
+
+func check(ok: bool, message: String) -> void:
+	if not ok:
+		push_error(message)
+		errors += 1
+
+func run_role(role: String, zone_id: int, row: int) -> void:
+	if role == "eve":
+		lab.load_actor("eve")
+		# Ponytail picking is intentionally disabled from the front.
+		lab.yaw = deg_to_rad(155.0)
+		lab.update_camera()
+	lab.choose_tool(1)
+	var hair = lab.actor.hair
+	var target:Vector3 = lab.hair_cut.center(zone_id, row)
+	var point: Vector2 = lab.camera.unproject_position(target)
+	check(lab.hair_pull.press(lab.camera, point), role + " press")
+	var selected:int=lab.hair_pull._strand_id
+	check(selected >= 0 and hair.strands[selected].zone == hair.strands[zone_id].zone, role + " target strand")
+	var selected_st: Dictionary = hair.strands[selected]
+	var zone: int = selected_st.zone
+	var neighbor := -1
+	var root: Vector3 = (hair.p_pos[selected_st.left_ids[0]] + hair.p_pos[selected_st.right_ids[0]]) * 0.5
+	var neighbor_distance := INF
+	for id in hair.strands.size():
+		if id == selected or hair.strands[id].zone != zone: continue
+		var st: Dictionary = hair.strands[id]
+		var candidate: Vector3 = (hair.p_pos[st.left_ids[0]] + hair.p_pos[st.right_ids[0]]) * 0.5
+		var d := root.distance_to(candidate)
+		if d < neighbor_distance:
+			neighbor_distance = d
+			neighbor = id
+	check(neighbor >= 0, role + " same-zone neighbor exists")
+	if neighbor<0: return
+	var other_zone := -1
+	for id in hair.strands.size():
+		if hair.strands[id].zone != zone:
+			other_zone = id
+			break
+	if role=="eve": check(other_zone >= 0, role + " other zone exists")
+	var initial: PackedVector3Array = hair.p_pos.duplicate()
+	var links:int = hair.link_count()
+	var destination := point + Vector2(150, -72)
+	for i in 30:
+		lab.hair_pull.move(point.lerp(destination, float(i + 1) / 30.0))
+		lab.hair_pull.advance(DT)
+	check(lab.hair_pull.held, role + " remains held")
+	var selected_delta := average_delta(hair, selected, initial)
+	var neighbor_delta := average_delta(hair, neighbor, initial)
+	var other_delta := average_delta(hair, other_zone, initial) if other_zone>=0 else Vector3.ZERO
+	print("FOLLOW ",role," strand=",selected," neighbor=",neighbor," primary_mm=",selected_delta.length()*1000," neighbor_mm=",neighbor_delta.length()*1000," dot=",neighbor_delta.normalized().dot(selected_delta.normalized()))
+	check(selected_delta.length() > 0.01, role + " selected strand moved")
+	var ratio:=neighbor_delta.length()/maxf(selected_delta.length(),0.0001)
+	check(ratio>0.25 and ratio<0.97,role+" neighboring lock follows with attenuation")
+	check(neighbor_delta.normalized().dot(selected_delta.normalized())>0.90,role+" neighboring lock direction")
+	if role=="tachy": check(average_delta(hair,9,initial).length()<0.0001,"far-side hair should stay free")
+	else: check(hair._tail_strand_ids.size()==10,"all outer ponytail chains active")
+	check(other_delta.length() < 0.0001, role + " other zone stays put")
+	for id in hair.p_pos.size():
+		if hair.p_inv_mass[id] <= 0.0:
+			check(hair.p_pos[id].distance_to(initial[id]) < 0.0001, role + " pinned root preserved")
+	check(links == hair.link_count(), role + " links preserved during pull")
+	lab.hair_pull.release()
+	for i in 30: lab.hair_pull.advance(DT)
+	check(not lab.hair_pull.held and lab.hair_pull._strand_id==-1, role + " release clears held state")
+	# Resume the normal hair physics after the deterministic pull-only interval.
+	hair.tick(lab.actor.rig.global_transform * lab.actor.rig.get_bone_global_pose(hair.head_bone), DT)
+	check(not lab.hair_pull.held and links == hair.link_count(), role + " physics resumes after release")
+
+func average_delta(hair, strand_id: int, before: PackedVector3Array) -> Vector3:
+	var st: Dictionary = hair.strands[strand_id]
+	var sum := Vector3.ZERO
+	var count := 0
+	for id in st.left_ids:
+		sum += hair.p_pos[id] - before[id]
+		count += 1
+	for id in st.right_ids:
+		sum += hair.p_pos[id] - before[id]
+		count += 1
+	return sum / maxf(1.0, float(count))
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func run() -> void:
+	root.size = Vector2i(1440, 900)
+	lab = Lab.instantiate()
+	root.add_child(lab)
+	lab.set_physics_process(false)
+	lab.set_process_unhandled_input(false)
+	await process_frame
+	run_role("tachy", 1, 2)
+	run_role("eve", 8, 4)
+	print("HAIR FOLLOW errors=", errors)
+	quit(1 if errors else 0)

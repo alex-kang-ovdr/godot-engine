@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>클로스 커팅 구현 방식 해설</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --background: #0d141d;
+    --foreground: #f2f5f7;
+    --muted-foreground: #9fb0c2;
+    --card: #131c28;
+    --secondary: #192433;
+    --secondary-foreground: #e2eaf2;
+    --border: #2a3748;
+    --ring: #f1bd7a;
+    --primary: #f1bd7a;
+    --primary-foreground: #1b1712;
+    --accent-surface: #172230;
+    --destructive: #ef6461;
+    --code-background: #0a1119;
+    --chart-1: #f1bd7a;
+    --chart-2: #56efda;
+    --chart-3: #6aa9ff;
+    --chart-4: #c084fc;
+    --chart-5: #f472b6;
+    --chart-6: #4ade80;
+    --radius: 10px;
+    --font-sans: system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  body {
+    background: var(--background);
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 18px 16px 24px;
+  }
+  body.embed {
+    max-width: none;
+    padding: 12px 14px 16px;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .deck {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+  }
+  .tabs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: thin;
+  }
+  .tab {
+    flex: 1 0 auto;
+    height: 34px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--secondary);
+    color: var(--secondary-foreground, var(--foreground));
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+  }
+  .tab:hover { border-color: var(--ring); }
+  .tab[aria-selected="true"] {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .slide { display: none; flex-direction: column; gap: 14px; }
+  .slide.active { display: flex; }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .slide-head { display: flex; flex-direction: column; gap: 4px; }
+  h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+  }
+  h3 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  p { margin: 0; color: var(--muted-foreground); font-size: 13px; }
+  code {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    background: var(--code-background);
+    color: var(--foreground);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .stat {
+    background: var(--secondary);
+    border-radius: var(--radius);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .stat strong { font-size: 15px; font-weight: 600; color: var(--foreground); }
+  .stat span { font-size: 12px; color: var(--muted-foreground); }
+  .svg-box-short { width: 100%; height: 185px; display: block; }
+  .shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  figure { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+  figure img {
+    width: 100%;
+    height: 225px;
+    object-fit: cover;
+    object-position: center 32%;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    display: block;
+  }
+  figcaption { font-size: 12px; color: var(--muted-foreground); }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th { font-weight: 600; color: var(--foreground); background: var(--secondary); white-space: nowrap; }
+  td { color: var(--muted-foreground); }
+  td:first-child { color: var(--foreground); font-weight: 500; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  .col-block {
+    background: var(--secondary);
+    border-radius: var(--radius);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .col-block ul {
+    margin: 0;
+    padding-left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+  .pill-list { display: flex; flex-direction: column; gap: 8px; }
+  .kv {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    font-size: 12.5px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .kv:last-child { border-bottom: none; padding-bottom: 0; }
+  .kv span:first-child { color: var(--muted-foreground); }
+  .kv span:last-child { color: var(--foreground); font-weight: 500; text-align: right; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted-foreground); }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 10px; height: 10px; display: inline-block; border-radius: 2px; }
+  .demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .seg { display: inline-flex; gap: 4px; }
+  .btn {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--secondary);
+    color: var(--secondary-foreground, var(--foreground));
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--ring); }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .btn.primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-foreground);
+  }
+  canvas#cutDemo {
+    width: 100%;
+    height: 270px;
+    display: block;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    touch-action: none;
+    cursor: crosshair;
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 2px;
+  }
+  .nav-status { font-size: 12.5px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .note {
+    background: var(--accent-surface, var(--secondary));
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    font-size: 12.5px;
+    color: var(--foreground);
+  }
+  .src-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .src-list span { font-size: 12px; color: var(--muted-foreground); margin-right: 2px; }
+  @media (max-width: 560px) {
+    .grid-2, .grid-3, .shots { grid-template-columns: 1fr; }
+    figure img { height: 220px; }
+    .svg-box-short { height: 145px; }
+  }
+</style>
+</head>
+<body>
+<script>if(new URLSearchParams(location.search).get('embed')==='1')document.body.classList.add('embed');</script>
+
+<div class="deck" role="region" aria-label="클로스 커팅 구현 방식 해설 발표자료">
+  <div class="tabs" role="tablist" aria-label="슬라이드 선택">
+    <button class="tab" role="tab" aria-selected="true" data-slide="0">전체 구조</button>
+    <button class="tab" role="tab" aria-selected="false" data-slide="1">직선 클리핑</button>
+    <button class="tab" role="tab" aria-selected="false" data-slide="2">부분 완전 절단</button>
+    <button class="tab" role="tab" aria-selected="false" data-slide="3">쇼군 19스트립</button>
+    <button class="tab" role="tab" aria-selected="false" data-slide="4">엔진 비교</button>
+    <button class="tab" role="tab" aria-selected="false" data-slide="5">라이브 데모</button>
+  </div>
+
+  <!-- Slide 1: 전체 구조 -->
+  <section class="slide active" data-index="0">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>실시간 클로스 커팅 4단계 파이프라인</h2>
+        <p>헤어·허리천·넥타이·갑옷 장식을 단일 커팅 도구로 통합해, 원본 GLB 수정 없이 칼날 경로에 따라 메시를 나누고 연결된 천의 움직임을 계산합니다.</p>
+      </div>
+      <svg class="svg-box-short" viewBox="0 0 680 180" role="img" aria-label="클로스 커팅 4단계 처리 흐름">
+        <rect x="8" y="28" width="146" height="106" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="1"/>
+        <text x="81" y="54" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--foreground)">1. 스키닝 교차 판정</text>
+        <text x="81" y="76" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">표면별 1회 스키닝</text>
+        <text x="81" y="93" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">2D 선분 교차 검사</text>
+        <text x="81" y="114" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--chart-1)">skin_cache</text>
+
+        <line x1="154" y1="81" x2="176" y2="81" stroke="var(--muted-foreground)" stroke-width="1.5"/>
+        <polygon points="176,77 183,81 176,85" fill="var(--muted-foreground)"/>
+
+        <rect x="183" y="28" width="146" height="106" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="1"/>
+        <text x="256" y="54" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--foreground)">2. 절단 폭 비율 분류</text>
+        <text x="256" y="76" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">폭 15%~86% 부분 절단</text>
+        <text x="256" y="93" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">초과 통과 시 완전 분리</text>
+        <text x="256" y="114" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--chart-2)">_classify_strip</text>
+
+        <line x1="329" y1="81" x2="351" y2="81" stroke="var(--muted-foreground)" stroke-width="1.5"/>
+        <polygon points="351,77 358,81 351,85" fill="var(--muted-foreground)"/>
+
+        <rect x="358" y="28" width="146" height="106" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="1"/>
+        <text x="431" y="54" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--foreground)">3. 간선 클리핑 분할</text>
+        <text x="431" y="76" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">교점 정점 생성 및 보간</text>
+        <text x="431" y="93" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">공유 간선 캐시 재사용</text>
+        <text x="431" y="114" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--chart-3)">_split_surface</text>
+
+        <line x1="504" y1="81" x2="526" y2="81" stroke="var(--muted-foreground)" stroke-width="1.5"/>
+        <polygon points="526,77 533,81 526,85" fill="var(--muted-foreground)"/>
+
+        <rect x="533" y="28" width="139" height="106" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="1"/>
+        <text x="602" y="54" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--foreground)">4. 물리 및 링크 해제</text>
+        <text x="602" y="76" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">남은 연결부 시뮬레이션</text>
+        <text x="602" y="93" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">완전 절단 시 낙하 파편</text>
+        <text x="602" y="114" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--chart-4)">hanging_flaps</text>
+
+        <line x1="8" y1="158" x2="672" y2="158" stroke="var(--border)" stroke-width="1"/>
+        <text x="81" y="173" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground)">오클루전 방향 보호</text>
+        <text x="256" y="173" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground)">재절단 시 즉시 낙하</text>
+        <text x="431" y="173" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground)">CUSTOM0~3 전수 보간</text>
+        <text x="602" y="173" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground)">EzCloth 링크 즉시 정리</text>
+      </svg>
+      <div class="grid-3">
+        <div class="stat">
+          <strong>통합 커팅 도구</strong>
+          <span>넥타이·헤어·허리천·어깨·로인클로스 등 모든 EzCloth 부위를 한 번에 판정합니다.</span>
+        </div>
+        <div class="stat">
+          <strong>직선 삼각형 클리핑</strong>
+          <span>칼날선을 걸친 삼각형을 정확히 분할해 톱니 모양 대신 매끈한 직선 단면을 만듭니다.</span>
+        </div>
+        <div class="stat">
+          <strong>원본 GLB 비파괴</strong>
+          <span>인스턴스 로컬 배열에서만 분할·링크 제거를 수행해 초기화 시 즉시 복원됩니다.</span>
+        </div>
+      </div>
+      <div class="note src-list">
+        <span>핵심 소스</span>
+        <code>scripts/hair_cut.gd</code>
+        <code>scripts/tie_cut.gd</code>
+        <code>scripts/shogun_cutting_actor.gd</code>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 2: 직선 클리핑 -->
+  <section class="slide" data-index="1">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>칼날 교점 기반 직선 삼각형 클리핑</h2>
+        <p>단순히 삼각형을 통째로 삭제하던 방식의 날카로운 톱니 단면을 제거하기 위해 교차 간선을 직접 분할합니다.</p>
+      </div>
+      <svg class="svg-box-short" viewBox="0 0 680 185" role="img" aria-label="통째 제거 톱니 단면과 직선 클리핑 분할 비교">
+        <!-- Left: jagged removal -->
+        <rect x="12" y="12" width="314" height="162" rx="8" fill="var(--secondary)" stroke="var(--border)"/>
+        <text x="169" y="34" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--foreground)">기존 방식: 삼각형 통째 제거</text>
+        <!-- Mesh triangles kept (jagged bottom) -->
+        <polygon points="48,56 128,56 88,108" fill="var(--card)" stroke="var(--muted-foreground)" stroke-opacity="0.72" stroke-width="1.3"/>
+        <polygon points="128,56 208,56 168,128" fill="var(--card)" stroke="var(--muted-foreground)" stroke-opacity="0.72" stroke-width="1.3"/>
+        <polygon points="208,56 288,56 248,104" fill="var(--card)" stroke="var(--muted-foreground)" stroke-opacity="0.72" stroke-width="1.3"/>
+        <polygon points="128,56 168,128 88,108" fill="var(--card)" stroke="var(--muted-foreground)" stroke-opacity="0.72" stroke-width="1.3"/>
+        <polygon points="208,56 248,104 168,128" fill="var(--card)" stroke="var(--muted-foreground)" stroke-opacity="0.72" stroke-width="1.3"/>
+        <!-- Cut line -->
+        <line x1="36" y1="98" x2="300" y2="98" stroke="var(--destructive)" stroke-width="1.8" stroke-dasharray="5,4"/>
+        <text x="169" y="154" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">칼날선을 지나는 삼각형이 들쭉날쭉하게 남음</text>
+
+        <!-- Right: exact blade clipping -->
+        <rect x="354" y="12" width="314" height="162" rx="8" fill="var(--secondary)" stroke="var(--border)"/>
+        <text x="511" y="34" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--foreground)">현재 방식: 1개 삼각형을 3개로 분할</text>
+        <!-- Upper kept trapezoid clipped cleanly at y=98 -->
+        <polygon points="390,56 470,56 470,98 390,98" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.3"/>
+        <polygon points="470,56 550,56 550,98 470,98" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.3"/>
+        <polygon points="550,56 630,56 630,98 550,98" fill="var(--card)" stroke="var(--chart-2)" stroke-width="1.3"/>
+        <line x1="390" y1="56" x2="470" y2="98" stroke="var(--border)" stroke-width="1"/>
+        <line x1="470" y1="56" x2="550" y2="98" stroke="var(--border)" stroke-width="1"/>
+        <line x1="550" y1="56" x2="630" y2="98" stroke="var(--border)" stroke-width="1"/>
+        <!-- Lower detached strip -->
+        <polygon points="390,109 470,109 430,136" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.2" opacity="0.8"/>
+        <polygon points="470,109 550,109 510,136" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.2" opacity="0.8"/>
+        <polygon points="550,109 630,109 590,136" fill="var(--card)" stroke="var(--chart-1)" stroke-width="1.2" opacity="0.8"/>
+        <!-- Blade line & square intersection markers -->
+        <line x1="378" y1="98" x2="642" y2="98" stroke="var(--chart-2)" stroke-width="1.8"/>
+        <rect x="466" y="94" width="8" height="8" fill="var(--chart-1)"/>
+        <rect x="546" y="94" width="8" height="8" fill="var(--chart-1)"/>
+        <text x="511" y="154" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">교점 비율 t = d0 / (d0 - d1)로 매끈한 절단선 생성</text>
+      </svg>
+      <div class="grid-2">
+        <div class="col-block">
+          <h3>정점 속성 전수 보간 (<code>_clip_surface_edge</code>)</h3>
+          <ul>
+            <li>위치·법선·<code>UV</code>·<code>UV2</code>·컬러·탄젠트를 교점 비율 <code>t</code>로 보간</li>
+            <li><code>ARRAY_CUSTOM0..3</code> 전 슬롯 보간으로 쇼군 <code>v_armor</code>·이브 헤어 커스텀 채널 길이 불일치 차단</li>
+            <li><code>_merge_skin_weights</code>로 두 정점 본 가중치를 합산 후 상위 4본만 정규화</li>
+          </ul>
+        </div>
+        <div class="col-block">
+          <h3>워터타이트 간선 캐시</h3>
+          <ul>
+            <li><code>edge_cache[Vector3i(strip_id, min, max)]</code> 키로 인접 삼각형의 공유 간선을 1회만 생성</li>
+            <li>Godot 4 PackedArray COW 복사를 피하기 위해 딕셔너리 참조 컨텍스트에 직접 기록</li>
+            <li>분할 후 매달린 조각의 힌지 정점도 실제 클리핑 정점에서 추출해 틈새 0mm 유지</li>
+          </ul>
+        </div>
+      </div>
+      <div class="note">부호 거리 <code>abs(d) &lt; 1e-4</code>는 칼날선 위 정점으로 간주하고, 분할 비율 <code>t</code>는 <code>0.001..0.999</code>로 클램프해 퇴화 삼각형을 방지합니다.</div>
+    </div>
+  </section>
+
+  <!-- Slide 3: 부분 / 완전 절단 -->
+  <section class="slide" data-index="2">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>부분 절단(매달림)과 완전 절단(낙하) 분기</h2>
+        <p>허리천과 넥타이는 일부만 자르면 매달립니다. 헤어는 가닥 한쪽만 베어도 절단선 아래가 바로 떨어집니다.</p>
+      </div>
+      <svg viewBox="0 0 680 68" style="width:100%;height:68px;display:block" role="img" aria-label="절단 폭 비율 기준 분기 막대">
+        <rect x="8" y="20" width="100" height="24" rx="4" fill="var(--secondary)" stroke="var(--border)"/>
+        <text x="58" y="36" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">절단 전</text>
+        <rect x="112" y="20" width="468" height="24" rx="4" fill="var(--chart-1)" opacity="0.26" stroke="var(--chart-1)"/>
+        <text x="346" y="36" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--foreground)">부분 절단 · 남은 폭으로 연결된 천 시뮬레이션</text>
+        <rect x="584" y="20" width="88" height="24" rx="4" fill="var(--chart-2)" opacity="0.28" stroke="var(--chart-2)"/>
+        <text x="628" y="36" text-anchor="middle" font-size="11" font-weight="600" fill="var(--foreground)">완전 분리</text>
+        <text x="112" y="60" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground)">0%</text>
+        <text x="584" y="60" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground)">100%</text>
+      </svg>
+      <div class="shots">
+        <figure>
+          <img src="./img/thumb_waist_partial.jpg" alt="쇼군 허리천 부분 절단 매달림">
+          <figcaption>쇼군 허리천(<code>M16_WaistCloth</code>): 잘리지 않은 단면의 정점을 원래 천에 연결합니다. 아래 조각은 기존 EzCloth의 중력과 감쇠, 충돌 설정으로 움직입니다.</figcaption>
+        </figure>
+        <figure>
+          <img style="object-position:center 28%" src="./img/thumb_tie_partial.jpg" alt="이브 넥타이 부분 절단 기울어짐">
+          <figcaption>이브 넥타이(<code>tie_cut.gd</code>): 각 높이의 실제 폭과 칼날이 겹친 구간만 벌어집니다. 기존 넥타이 물리 계산을 유지하고 2초 후 복구를 시작합니다.</figcaption>
+        </figure>
+      </div>
+      <div class="note">같은 곳을 여러 번 그어도 절단 폭은 늘지 않습니다. 남은 연결부까지 자르면 조각이 떨어집니다.</div>
+    </div>
+  </section>
+
+  <!-- Slide 4: 쇼군 19스트립 -->
+  <section class="slide" data-index="3">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>쇼군 19개 EzCloth 스트립과 상부 반복 절단</h2>
+        <p>갑옷 장식·허리천·헤어·로인클로스까지 전 부위를 커팅 대상으로 등록하고, 다리 본체 보호 및 픽커 자동 동기화를 결합합니다.</p>
+      </div>
+      <div class="shots">
+        <figure>
+          <img src="./img/thumb_loincloth_lower.jpg" alt="쇼군 로인클로스 하단 1차 절단">
+          <figcaption>1차 하단 절단: <code>loincloth_fr</code> 링크 39 → 28, 삼각형 1,652 → 928개(356개 직선 클리핑).</figcaption>
+        </figure>
+        <figure>
+          <img src="./img/thumb_loincloth_upper.jpg" alt="쇼군 로인클로스 상단 2차 절단">
+          <figcaption>2차 상단 절단: 링크 28 → 17, 삼각형 928 → 69개. 오비 아래까지 절단돼 안쪽 타이즈가 노출됩니다.</figcaption>
+        </figure>
+      </div>
+      <div class="grid-2">
+        <div class="col-block">
+          <h3>쇼군 19개 스트립 구성</h3>
+          <div class="pill-list">
+            <div class="kv"><span>헤어 3종 메시</span><span>5 스트립 (BL/BC/BR/SL/SR)</span></div>
+            <div class="kv"><span>허리천 (<code>M16_WaistCloth</code>)</span><span>4 스트립 (이중 본 열)</span></div>
+            <div class="kv"><span>어깨·장식 (<code>M00</code>)</span><span>6 스트립 (어깨 2, 술 4)</span></div>
+            <div class="kv"><span>하반신 갑옷 (<code>M01</code>)</span><span>4 스트립 (힙플랩 2, 로인 2)</span></div>
+          </div>
+        </div>
+        <div class="col-block">
+          <h3>상부 반복 절단 및 안전장치</h3>
+          <ul>
+            <li><code>_expand_shogun_lowerbody_owners</code>로 <code>pelvis</code> 전용 상단 마운팅 캡 섬만 <code>loincloth_fr</code> 소유로 편입(다리 본체 보호)</li>
+            <li>카메라 방향(<code>facing</code>)으로 뒷면 오클루전 보호</li>
+            <li>상부 재절단 시 기존 <code>hanging_flaps</code>를 낙하 전환하되 <code>prev_flap_count</code>로 신규 조각 보존</li>
+            <li>절단 직후 <code>suit_tear.gd</code>가 라이브 메시 변경을 감지해 픽커를 자동 재구성</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 5: 엔진 비교 -->
+  <section class="slide" data-index="4">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>캐릭터별 커팅 규모 및 구현 방식 비교</h2>
+        <p>런타임 삼각형 클리핑(<code>hair_cut.gd</code>)과 사전 평면 분할 사설 스켈레톤(<code>tie_cut.gd</code>)을 부위 특성에 맞춰 병행합니다.</p>
+      </div>
+      <div class="col-block">
+        <h3>캐릭터별 커팅 가능 스트립과 링크 수</h3>
+        <div class="legend">
+          <span class="legend-item"><span class="sw" style="background:var(--chart-1)"></span>스트립 / 스트랜드</span>
+          <span class="legend-item"><span class="sw" style="background:var(--chart-2)"></span>EzCloth 링크 (÷50 스케일)</span>
+        </div>
+        <svg class="svg-box-short" viewBox="0 0 680 170" role="img" aria-label="캐릭터별 커팅 스트립과 링크 수 비교">
+          <line x1="60" y1="138" x2="640" y2="138" stroke="var(--border)" stroke-width="1"/>
+          <line x1="60" y1="98" x2="640" y2="98" stroke="var(--border)" stroke-dasharray="2,3" stroke-width="1"/>
+          <line x1="60" y1="58" x2="640" y2="58" stroke="var(--border)" stroke-dasharray="2,3" stroke-width="1"/>
+          <line x1="60" y1="18" x2="640" y2="18" stroke="var(--border)" stroke-dasharray="2,3" stroke-width="1"/>
+          <text x="50" y="142" text-anchor="end" font-size="10" fill="var(--muted-foreground)">0</text>
+          <text x="50" y="102" text-anchor="end" font-size="10" fill="var(--muted-foreground)">8</text>
+          <text x="50" y="62" text-anchor="end" font-size="10" fill="var(--muted-foreground)">16</text>
+          <text x="50" y="22" text-anchor="end" font-size="10" fill="var(--muted-foreground)">24</text>
+
+          <!-- Scale: 120px = 24 => 5px per unit -->
+          <!-- Eve: 18 strands + 1 tie = 19, links = 1026/50 = 20.52 -->
+          <rect x="130" y="43" width="38" height="95" fill="var(--chart-1)"/>
+          <text x="149" y="37" text-anchor="middle" font-size="10.5" fill="var(--foreground)">18+1</text>
+          <rect x="174" y="35" width="38" height="103" fill="var(--chart-2)"/>
+          <text x="193" y="29" text-anchor="middle" font-size="10.5" fill="var(--foreground)">1,026</text>
+          <text x="171" y="158" text-anchor="middle" font-size="11.5" fill="var(--foreground)">이브 (헤어+넥타이)</text>
+
+          <!-- Tachy: 10 strands, links = 340/50 = 6.8 -->
+          <rect x="310" y="88" width="38" height="50" fill="var(--chart-1)"/>
+          <text x="329" y="82" text-anchor="middle" font-size="10.5" fill="var(--foreground)">10</text>
+          <rect x="354" y="104" width="38" height="34" fill="var(--chart-2)"/>
+          <text x="373" y="98" text-anchor="middle" font-size="10.5" fill="var(--foreground)">340</text>
+          <text x="351" y="158" text-anchor="middle" font-size="11.5" fill="var(--foreground)">타키 (헤어)</text>
+
+          <!-- Shogun: 19 strips, links = 39 (raw label) -->
+          <rect x="490" y="43" width="38" height="95" fill="var(--chart-1)"/>
+          <text x="509" y="37" text-anchor="middle" font-size="10.5" fill="var(--foreground)">19</text>
+          <rect x="534" y="134" width="38" height="4" fill="var(--chart-2)"/>
+          <text x="553" y="128" text-anchor="middle" font-size="10.5" fill="var(--foreground)">39</text>
+          <text x="531" y="158" text-anchor="middle" font-size="11.5" fill="var(--foreground)">쇼군 (전 부위 6메시)</text>
+        </svg>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>구분</th>
+              <th><code>hair_cut.gd</code> 런타임 클리핑</th>
+              <th><code>tie_cut.gd</code> 사전 평면 분할</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>적용 대상</td>
+              <td>이브·타키 헤어, 쇼군 전체 19스트립</td>
+              <td>이브 넥타이 (12밴드, 24본)</td>
+            </tr>
+            <tr>
+              <td>분할 시점</td>
+              <td>절단 시점에 칼날 직선 교점 계산</td>
+              <td>로드 시 수평 밴드(20mm) 사전 절단</td>
+            </tr>
+            <tr>
+              <td>메시 재구성</td>
+              <td>동적 <code>ArrayMesh</code> 교체 및 캐시 보간</td>
+              <td>재빌드 없음(사설 스켈레톤 <code>TieCloth</code> 본 분리)</td>
+            </tr>
+            <tr>
+              <td>부분 절단·복구</td>
+              <td>남은 단면 고정, EzCloth 시뮬레이션과 재절단</td>
+              <td>실제 폭에 따른 부분 절단, 2초 후 복구 시작</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 6: 라이브 데모 -->
+  <section class="slide" data-index="5">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>직선 삼각형 클리핑 라이브 시뮬레이터</h2>
+        <p>천 조각 위를 드래그해 절단해 보세요. 일부만 그으면 남은 폭에 매달려 흔들리고, 연결부까지 자르면 분리되어 떨어집니다.</p>
+      </div>
+      <div class="demo-bar">
+        <div class="seg" role="group" aria-label="절단 방식">
+          <button class="btn primary" id="modeClip" type="button">직선 클리핑</button>
+          <button class="btn" id="modeBlock" type="button">통째 제거</button>
+        </div>
+        <button class="btn primary" id="toggleWire" type="button">와이어프레임 켬</button>
+        <button class="btn" id="resetCutDemo" type="button">초기화</button>
+      </div>
+      <canvas id="cutDemo" width="696" height="270" aria-label="드래그 가능한 클로스 커팅 캔버스"></canvas>
+      <div class="note">기본 상태는 55% 부분 직선 클리핑 단면입니다. 두 방식 전환 후 같은 높이를 그어 단면 매끈함 차이를 비교할 수 있습니다.</div>
+    </div>
+  </section>
+
+  <div class="nav">
+    <button class="btn" id="prevBtn" type="button">이전</button>
+    <span class="nav-status" id="navStatus">1 / 6</span>
+    <button class="btn primary" id="nextBtn" type="button">다음</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll('.tab')];
+  const slides = [...document.querySelectorAll('.slide')];
+  const prevBtn = document.getElementById('prevBtn');
+  const nextBtn = document.getElementById('nextBtn');
+  const navStatus = document.getElementById('navStatus');
+  let active = 0;
+
+  // Cloth cutting triangulated demo state
+  const canvas = document.getElementById('cutDemo');
+  const ctx = canvas.getContext('2d');
+  const modeClip = document.getElementById('modeClip');
+  const modeBlock = document.getElementById('modeBlock');
+  const toggleWire = document.getElementById('toggleWire');
+  const resetCutDemo = document.getElementById('resetCutDemo');
+
+  let clipMode = true;
+  let showWire = true;
+  let keptTris = [];
+  let flap = null; // { tris, hingeX, hingeY, angle, vel, restSide }
+  let debris = []; // { tris, cx, cy, vx, vy, angle, spin }
+  let dragA = null;
+  let dragB = null;
+  let rafId = 0;
+  let lastTs = 0;
+
+  function makeStrip() {
+    keptTris = [];
+    flap = null;
+    debris = [];
+    const cols = 6;
+    const rows = 5;
+    const x0 = 232;
+    const y0 = 24;
+    const cw = 38;
+    const ch = 44;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const ax = x0 + c * cw, ay = y0 + r * ch;
+        const bx = ax + cw, by = ay;
+        const cx = ax + cw, cy = ay + ch;
+        const dx = ax, dy = ay + ch;
+        keptTris.push([{ x: ax, y: ay }, { x: bx, y: by }, { x: cx, y: cy }]);
+        keptTris.push([{ x: ax, y: ay }, { x: cx, y: cy }, { x: dx, y: dy }]);
+      }
+    }
+  }
+
+  function applyCut(p0, p1, presetAngle) {
+    const dx = p1.x - p0.x;
+    const dy = p1.y - p0.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 16) return;
+    const ux = dx / len, uy = dy / len;
+    // Signed side relative to blade line (keep upper root y=24 side)
+    const rootD = ux * (24 - p0.y) - uy * (346 - p0.x);
+    const keepSign = rootD >= 0 ? 1 : -1;
+    const sideOf = (pt) => (ux * (pt.y - p0.y) - uy * (pt.x - p0.x)) * keepSign;
+
+    // Sever existing dangling flap if blade crosses it
+    if (flap) {
+      const fhx = flap.hingeX, fhy = flap.hingeY;
+      const cosA = Math.cos(flap.angle), sinA = Math.sin(flap.angle);
+      const hitFlap = flap.tris.some(t => t.some(v => {
+        const wx = fhx + (v.x - fhx) * cosA - (v.y - fhy) * sinA;
+        const wy = fhy + (v.x - fhx) * sinA + (v.y - fhy) * cosA;
+        return Math.abs(ux * (wy - p0.y) - uy * (wx - p0.x)) < 16 &&
+          (wx - p0.x) * ux + (wy - p0.y) * uy >= -10 &&
+          (wx - p0.x) * ux + (wy - p0.y) * uy <= len + 10;
+      }));
+      if (hitFlap && !keptTris.some(t => {
+        const s0 = sideOf(t[0]), s1 = sideOf(t[1]), s2 = sideOf(t[2]);
+        return (s0 < 0 || s1 < 0 || s2 < 0) && (s0 > 0 || s1 > 0 || s2 > 0);
+      })) {
+        detachFlap(ux * 60);
+        return;
+      }
+    }
+
+    // Measure horizontal coverage of stroke over strip x=[232..460]
+    const minX = 232, maxX = 460;
+    const cutLo = Math.max(minX, Math.min(p0.x, p1.x));
+    const cutHi = Math.min(maxX, Math.max(p0.x, p1.x));
+    const cov = Math.max(0, Math.min(1, (cutHi - cutLo) / (maxX - minX)));
+    if (cov < 0.14) return;
+    const isPartial = cov <= 0.86;
+    const hingeOnRight = p1.x < maxX - 8 && (p0.x <= minX + 12 || (p0.x + p1.x) * 0.5 < (minX + maxX) * 0.5);
+
+    const nextKept = [];
+    const detached = [];
+    let bestHinge = null;
+
+    keptTris.forEach(tri => {
+      const ds = tri.map(sideOf);
+      const outFlags = ds.map(d => d < 0);
+      const outCount = outFlags.filter(Boolean).length;
+      if (outCount === 0) {
+        nextKept.push(tri);
+      } else if (outCount === 3) {
+        detached.push(tri);
+      } else if (!clipMode) {
+        // Jagged block removal drops entire straddling triangle
+        detached.push(tri);
+      } else {
+        // Exact blade-line triangle split (1 -> 3 triangles)
+        let i0 = 0;
+        if (outFlags[0] === outFlags[1]) i0 = 2;
+        else if (outFlags[0] === outFlags[2]) i0 = 1;
+        const i1 = (i0 + 1) % 3, i2 = (i0 + 2) % 3;
+        const v0 = tri[i0], v1 = tri[i1], v2 = tri[i2];
+        const d0 = ds[i0], d1 = ds[i1], d2 = ds[i2];
+        const t1 = Math.max(0.001, Math.min(0.999, d0 / (d0 - d1)));
+        const t2 = Math.max(0.001, Math.min(0.999, d0 / (d0 - d2)));
+        const m1 = { x: v0.x + (v1.x - v0.x) * t1, y: v0.y + (v1.y - v0.y) * t1 };
+        const m2 = { x: v0.x + (v2.x - v0.x) * t2, y: v0.y + (v2.y - v0.y) * t2 };
+        if (outFlags[i0]) {
+          detached.push([v0, m1, m2]);
+          nextKept.push([m1, v1, v2], [m1, v2, m2]);
+        } else {
+          nextKept.push([v0, m1, m2]);
+          detached.push([m1, v1, v2], [m1, v2, m2]);
+        }
+        [m1, m2].forEach(pt => {
+          if (!bestHinge || (hingeOnRight ? pt.x > bestHinge.x : pt.x < bestHinge.x)) {
+            bestHinge = { x: pt.x, y: pt.y };
+          }
+        });
+      }
+    });
+
+    if (detached.length === 0) return;
+    if (flap) detachFlap(ux * 50);
+    keptTris = nextKept;
+
+    if (isPartial) {
+      if (!bestHinge) {
+        bestHinge = { x: hingeOnRight ? cutHi : cutLo, y: (p0.y + p1.y) * 0.5 };
+      }
+      // 오른쪽 힌지일 때 반시계(-각도)로 회전해야 잘린 왼쪽 끝이 중력 방향으로 자연스럽게 아래로 처진다.
+      const sagDir = hingeOnRight ? -1 : 1;
+      flap = {
+        tris: detached,
+        hingeX: bestHinge.x,
+        hingeY: bestHinge.y,
+        angle: presetAngle ?? (sagDir * 0.28),
+        vel: presetAngle !== undefined ? 0 : (sagDir * 0.8),
+        side: sagDir
+      };
+    } else {
+      spawnDebris(detached, ux * 45, 25, hingeOnRight ? 1.8 : -1.8);
+    }
+  }
+
+  function detachFlap(vx) {
+    if (!flap) return;
+    const f = flap;
+    const cosA = Math.cos(f.angle), sinA = Math.sin(f.angle);
+    const transformed = f.tris.map(t => t.map(v => ({
+      x: f.hingeX + (v.x - f.hingeX) * cosA - (v.y - f.hingeY) * sinA,
+      y: f.hingeY + (v.x - f.hingeX) * sinA + (v.y - f.hingeY) * cosA
+    })));
+    spawnDebris(transformed, vx, 30, f.side * 2.1);
+    flap = null;
+  }
+
+  function spawnDebris(tris, vx, vy, spin) {
+    let sx = 0, sy = 0, n = 0;
+    tris.forEach(t => t.forEach(v => { sx += v.x; sy += v.y; n++; }));
+    const cx = sx / Math.max(1, n), cy = sy / Math.max(1, n);
+    debris.push({
+      tris: tris.map(t => t.map(v => ({ x: v.x - cx, y: v.y - cy }))),
+      cx, cy, vx, vy, angle: 0, spin
+    });
+  }
+
+  function drawTris(tris, fill, stroke, ox = 0, oy = 0, rot = 0, px = 0, py = 0) {
+    ctx.save();
+    if (rot !== 0 || ox !== 0 || oy !== 0) {
+      ctx.translate(px + ox, py + oy);
+      ctx.rotate(rot);
+      ctx.translate(-px, -py);
+    }
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = showWire ? 1 : 0.6;
+    tris.forEach(t => {
+      ctx.beginPath();
+      ctx.moveTo(t[0].x, t[0].y);
+      ctx.lineTo(t[1].x, t[1].y);
+      ctx.lineTo(t[2].x, t[2].y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  function renderCut() {
+    const W = canvas.width, H = canvas.height;
+    ctx.fillStyle = '#0e1621';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle mounting bar at top of cloth strip
+    ctx.fillStyle = '#263447';
+    ctx.fillRect(216, 16, 260, 10);
+
+    const clothFill = '#a52632';
+    const wireCol = showWire ? 'rgba(245,232,228,0.52)' : '#a52632';
+    drawTris(keptTris, clothFill, wireCol);
+
+    if (flap) {
+      drawTris(flap.tris, '#8d1f2a', showWire ? 'rgba(241,189,122,0.72)' : '#8d1f2a', 0, 0, flap.angle, flap.hingeX, flap.hingeY);
+      // Square hinge marker
+      ctx.fillStyle = '#f1bd7a';
+      ctx.fillRect(flap.hingeX - 4, flap.hingeY - 4, 8, 8);
+    }
+
+    debris.forEach(d => {
+      drawTris(d.tris, '#751a24', showWire ? 'rgba(159,176,194,0.6)' : '#751a24', d.cx, d.cy, d.angle, 0, 0);
+    });
+
+    if (dragA && dragB) {
+      ctx.strokeStyle = '#56efda';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(dragA.x, dragA.y);
+      ctx.lineTo(dragB.x, dragB.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.fillStyle = 'rgba(232,238,246,0.7)';
+    ctx.font = '12px sans-serif';
+    ctx.fillText(clipMode ? '직선 클리핑 모드 (천 위를 드래그)' : '통째 제거 모드 (톱니 단면 비교)', 14, 24);
+    if (flap) {
+      ctx.fillStyle = '#f1bd7a';
+      ctx.fillText('부분 절단 힌지 고정 중 (조각을 다시 그으면 낙하)', 14, H - 14);
+    }
+  }
+
+  function stepAnim(ts) {
+    if (active !== 5) { rafId = 0; return; }
+    const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+    lastTs = ts;
+    let moving = false;
+    if (flap) {
+      const target = flap.side * 0.32 + Math.sin(ts * 0.0022) * 0.06;
+      flap.vel += ((target - flap.angle) * 14.0 - flap.vel * 3.1) * dt;
+      flap.angle = Math.max(-0.96, Math.min(0.96, flap.angle + flap.vel * dt));
+      moving = true;
+    }
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const d = debris[i];
+      d.vy += 320 * dt;
+      d.cx += d.vx * dt;
+      d.cy += d.vy * dt;
+      d.angle += d.spin * dt;
+      if (d.cy > 420) debris.splice(i, 1);
+      else moving = true;
+    }
+    renderCut();
+    if (moving) rafId = requestAnimationFrame(stepAnim);
+    else rafId = 0;
+  }
+
+  function kickAnim() {
+    if (active === 5 && !rafId) {
+      lastTs = 0;
+      rafId = requestAnimationFrame(stepAnim);
+    }
+  }
+
+  function seedDemo() {
+    makeStrip();
+    applyCut({ x: 210, y: 120 }, { x: 382, y: 112 }, -0.30);
+    renderCut();
+    kickAnim();
+  }
+
+  function canvasPos(e) {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) * (canvas.width / r.width),
+      y: (e.clientY - r.top) * (canvas.height / r.height)
+    };
+  }
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    dragA = canvasPos(e);
+    dragB = dragA;
+    renderCut();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragA) return;
+    dragB = canvasPos(e);
+    renderCut();
+  });
+  function endDrag() {
+    if (!dragA || !dragB) return;
+    applyCut(dragA, dragB);
+    dragA = null;
+    dragB = null;
+    renderCut();
+    kickAnim();
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+
+  modeClip.addEventListener('click', () => {
+    clipMode = true;
+    modeClip.classList.add('primary');
+    modeBlock.classList.remove('primary');
+    seedDemo();
+  });
+  modeBlock.addEventListener('click', () => {
+    clipMode = false;
+    modeBlock.classList.add('primary');
+    modeClip.classList.remove('primary');
+    seedDemo();
+  });
+  toggleWire.addEventListener('click', () => {
+    showWire = !showWire;
+    toggleWire.classList.toggle('primary', showWire);
+    toggleWire.textContent = showWire ? '와이어프레임 켬' : '와이어프레임 끔';
+    renderCut();
+  });
+  resetCutDemo.addEventListener('click', seedDemo);
+
+  function showSlide(idx) {
+    active = Math.max(0, Math.min(slides.length - 1, idx));
+    tabs.forEach((t, i) => t.setAttribute('aria-selected', String(i === active)));
+    slides.forEach((s, i) => s.classList.toggle('active', i === active));
+    prevBtn.disabled = active === 0;
+    nextBtn.disabled = active === slides.length - 1;
+    navStatus.textContent = `${active + 1} / ${slides.length}`;
+    if (active === 5) {
+      renderCut();
+      kickAnim();
+    }
+  }
+  tabs.forEach((t, i) => t.addEventListener('click', () => showSlide(i)));
+  prevBtn.addEventListener('click', () => showSlide(active - 1));
+  nextBtn.addEventListener('click', () => showSlide(active + 1));
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') showSlide(active + 1);
+    if (e.key === 'ArrowLeft') showSlide(active - 1);
+  });
+
+  seedDemo();
+})();
+</script>
+</body>
+</html>

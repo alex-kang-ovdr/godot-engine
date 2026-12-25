@@ -1,0 +1,597 @@
+extends Node3D
+
+const Avatar = preload("res://demo/web_debug/nm/avatar.gd")
+const ShogunActor = preload("res://scripts/shogun_cutting_actor.gd")
+const Idle = preload("res://scripts/cutting_idle.gd")
+const Dynamics = preload("res://scripts/chest_dynamics.gd")
+const Stage = preload("res://addons/paragon_materials/runtime/stage_turntable.gd")
+const DEFAULT_WIND := [1.0,0.0,10.0,0.45,4.2]
+var turntable := Stage.new()
+var idle
+var dynamics
+var spin := 0.0
+var wind := DEFAULT_WIND.duplicate()
+var pitch := 0.0
+var camera_mode := false
+var orbiting := false
+var fly := false
+var fly_position := Vector3.ZERO
+var fly_keys := {}
+var light_yaw := 0.0
+var backlight := 1.0
+var lights: Array[DirectionalLight3D] = []
+const Suit = preload("res://scripts/suit_tear.gd")
+const HairTen = preload("res://scripts/hair_ten.gd")
+const TieTen = preload("res://scripts/tie_ten.gd")
+const Tie = preload("res://scripts/tie_cut.gd")
+const HairCut = preload("res://scripts/hair_cut.gd")
+const HairPull = preload("res://scripts/hair_pull.gd")
+var hair_pull
+const Pull = preload("res://scripts/fabric_pull.gd")
+const Press = preload("res://scripts/fabric_press.gd")
+var pressure
+const Jet = preload("res://scripts/water_jet.gd")
+const TOOLS := ["suit","hair","tie","pull","water","press"]
+var pull
+var water
+const Hud = preload("res://demo/cutting_overlay.gd")
+var actor
+var suit
+var tie
+var hair_cut
+var role := "tachy"
+var tool_id := 0
+var camera := Camera3D.new()
+var hud := Hud.new()
+var yaw := 0.0
+var height := 1.36
+var span := 1.0
+var elapsed := 0.0
+var paused := false
+var dragging := false
+var start := Vector2.ZERO
+var tip := Vector2.ZERO
+var feedback := ""
+var feedback_time := 0.0
+var last_preview := false
+var links := 0
+# 최초 부팅 이후에는 캐릭터/메뉴 전환 시 카메라 각도·거리·모드를 변경하지 않는다.
+var _camera_initialized := false
+# 데스크톱에서 캐릭터 전환 시 1프레임 로딩 오버레이를 표시하기 위한 대상 캐릭터 ID.
+var loading_role := ""
+
+func _ready() -> void:
+	get_viewport().msaa_3d = Viewport.MSAA_4X
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("273846")
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("dce1ef")
+	env.ambient_light_energy = 0.43
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 0.91
+	camera.environment = env
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	add_child(camera)
+	add_child(turntable)
+	turntable.camera = camera
+	turntable.position.y = -Stage.TOP_Y
+	for spec in [[Vector3(-31,-38,0),"ffe8d5",1.32],[Vector3(-15,42,0),"d7e6ff",0.52],[Vector3(-35,151,0),"b6ecff",2.05],[Vector3(7,-120,0),"ffc389",0.56]]:
+		var light := DirectionalLight3D.new()
+		light.rotation_degrees = spec[0]
+		light.light_color = Color(spec[1])
+		light.light_energy = spec[2]
+		add_child(light)
+		lights.append(light)
+	var backdrop := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(24,12)
+	backdrop.mesh = quad
+	camera.add_child(backdrop)
+	backdrop.position.z = -6.0
+	backdrop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := ShaderMaterial.new()
+	mat.shader = Shader.new()
+	mat.shader.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+void fragment(){
+	vec2 p = (SCREEN_UV-vec2(.596,.40))*vec2(1.38,.94);
+	float halo=exp(-dot(p,p)*5.);
+	float grain=fract(52.982*fract(dot(FRAGCOORD.xy,vec2(.06711,.005838))))-.5;
+	vec3 rgb=mix(vec3(.055,.076,.10),vec3(.32,.39,.425),halo)+grain*.013;
+	ALBEDO=OUTPUT_IS_SRGB?rgb:pow(rgb,vec3(2.2));
+}"""
+	backdrop.material_override = mat
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	layer.add_child(hud)
+	hud.lab = self
+	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	get_viewport().size_changed.connect(update_camera)
+	load_actor("eve" if "eve" in OS.get_cmdline_user_args() else "tachy")
+
+func request_actor(id: String) -> void:
+	# 데스크톱 메뉴/단축키 캐릭터 전환 시 로딩 오버레이가 먼저 그려지도록 1프레임 지연 로드한다.
+	if id == role or not loading_role.is_empty():
+		return
+	cancel()
+	loading_role = id
+	hud.queue_redraw()
+	call_deferred("_finish_deferred_load", id)
+
+func _finish_deferred_load(id: String) -> void:
+	await get_tree().process_frame
+	if loading_role != id:
+		return
+	load_actor(id)
+
+func load_actor(id: String) -> void:
+	if actor:
+		if hair_cut:
+			hair_cut.reset()
+		actor.free()
+	role = id
+	# 쇼군 캐릭터는 기존 개선 솔버(LayeredSpring + 가죽 로인클로스 + 솔리드 충돌체) 어댑터를 사용한다.
+	if id == "shogun":
+		actor = ShogunActor.new()
+		add_child(actor)
+		if not actor.load_shogun():
+			push_error("Missing Shogun assets for Cutting Lab")
+			get_tree().quit(1)
+			return
+		_finish_actor()
+		return
+	actor = Avatar.new()
+	actor.numbered_tail = true
+	add_child(actor)
+	if not actor.load_skin(role) or not actor.hair:
+		push_error("Missing EzCloth character in res://local/nm/")
+		get_tree().quit(1)
+		return
+	_finish_actor()
+
+func _finish_actor() -> void:
+	# 최초 부팅 때만 기본 프레이밍을 잡고, 이후 캐릭터 전환에서는 턴테이블과 카메라를 그대로 유지한다.
+	if not _camera_initialized:
+		turntable.rotation.y = 0
+	actor.rotation.y = turntable.rotation.y
+	if role == "shogun":
+		idle = null
+		dynamics = null
+		set_wind(wind)
+		links = actor.link_count()
+		tie = Tie.new()
+		tie.available = false
+		tie.fabric = null
+		suit = Suit.new()
+		suit.setup(actor)
+		pull = Pull.new()
+		pull.setup(suit)
+		pressure = Press.new()
+		pressure.setup(suit)
+		water = Jet.new()
+
+		hair_cut = HairCut.new()
+		hair_cut.setup(actor)
+		water.setup(actor, suit, tie, hair_cut)
+		hair_pull = HairPull.new()
+		hair_pull.setup(actor, hair_cut)
+		elapsed = 0.0
+		feedback_time = 0
+		dragging = false
+		pose()
+		loading_role = ""
+		if not _camera_initialized:
+			_camera_initialized = true
+			framing(false)
+		else:
+			update_camera()
+		return
+	actor.hair.apply_preset("Natural")
+	if not actor.hair.set_solver(HairTen.new()):
+		push_error("EzCloth hair solver unavailable for "+role)
+		get_tree().quit(1)
+		return
+	set_wind(wind)
+	idle = Idle.new()
+	dynamics = Dynamics.new()
+	if not idle.setup(actor) or not dynamics.setup(actor.rig,role,Dynamics.Mode.DYNAMIC):
+		push_error("Missing idle clip or EzCloth solver for "+role)
+		get_tree().quit(1)
+		return
+	idle.sample(0.0)
+	links = actor.hair.link_count()
+	tie = Tie.new()
+	tie.setup(actor)
+	if tie.available and not tie.set_solver(TieTen.new()):
+		push_error("EzCloth tie solver unavailable")
+		get_tree().quit(1)
+		return
+	suit = Suit.new()
+	suit.setup(actor)
+	tie.share_wet_material(suit._material)
+	pull=Pull.new()
+	pull.setup(suit)
+	pressure=Press.new()
+	pressure.setup(suit)
+	water=Jet.new()
+
+	hair_cut = HairCut.new()
+	hair_cut.setup(actor)
+	water.setup(actor, suit, tie, hair_cut)
+	hair_pull=HairPull.new()
+	hair_pull.setup(actor,hair_cut)
+	elapsed = 0.0
+	feedback_time = 0
+	dragging = false
+	pose()
+	loading_role = ""
+	if not _camera_initialized:
+		_camera_initialized = true
+		framing(false)
+	else:
+		update_camera()
+
+func choose_tool(id: int) -> void:
+	# 도구/메뉴 전환 시 카메라 위치·회전·줌·Fly 상태를 일절 변경하지 않는다.
+	cancel()
+	hair_pull.reset()
+	if id == 2:
+		# 넥타이 전용 도구는 통합 커팅(id=1)으로 단일화한다.
+		id = 1
+	feedback_time = 0
+	tool_id = id
+	camera_mode = false
+	hud.queue_redraw()
+
+func update_camera() -> void:
+	camera.size = span
+	camera.projection = Camera3D.PROJECTION_PERSPECTIVE if fly else Camera3D.PROJECTION_ORTHOGONAL
+	camera.fov=38.0
+	camera.rotation=Vector3(-pitch,yaw,0)
+	camera.position = fly_position if fly else Vector3(0,height,0)+camera.basis.z*3
+	camera.h_offset = 0.0 if fly else -span*0.16
+	hud.queue_redraw()
+
+func toggle_fringe() -> void:
+	if role != "eve" or tool_id != 1: return
+	if cos(yaw-turntable.rotation.y) > 0.8:
+		# 메뉴 선택 시 카메라를 자동 변경하지 않으므로, 앞머리 토글에서 직접 후면 시점으로 복귀시킨다.
+		yaw = turntable.rotation.y + 2.53
+		pitch = 0.0
+		height = 1.08
+		span = 1.48
+		update_camera()
+		return
+	cancel()
+	feedback_time = 0
+	yaw = turntable.rotation.y
+	pitch = 0.0
+	height = 1.6
+	span = 0.38
+	update_camera()
+
+func waist_view() -> void:
+	var close := tool_id==0 and span<0.46
+	choose_tool(0)
+	if not close:
+		height=1.137
+		span=0.24
+		update_camera()
+
+func _damage_changed() -> void:
+	hud.queue_redraw()
+
+func finish_stroke() -> bool:
+	if tool_id == 1:
+		# 통합 커팅: 이브 넥타이와 헤어/허리천/갑옷 장식 등 모든 EzCloth 부위를 한 번에 판정한다.
+		var tie_hit: bool = tie.stroke(camera, start, tip) if tie.available else false
+		var cut_hit: bool = hair_cut.stroke(camera, start, tip)
+		return tie_hit or cut_hit
+	return suit.stroke(camera, start, tip)
+
+func set_wind(values:Array) -> void:
+	if values.size()!=5: return
+	var limits := [[0,3],[-180,180],[-45,60],[0,1.5],[0.5,12]]
+	for i in 5: wind[i]=clampf(values[i],limits[i][0],limits[i][1])
+	if role == "shogun":
+		actor.set_wind_params(wind)
+		hud.queue_redraw()
+		return
+	actor.hair.set_wind_angles(wind[1],wind[2])
+	actor.hair.params.wind_strength=wind[0]
+	actor.hair.params.wind_gust=wind[3]
+	actor.hair.params.wind_freq=wind[4]
+	hud.queue_redraw()
+
+func set_turn(degrees:float) -> void:
+	turntable.rotation.y=wrapf(deg_to_rad(degrees),-PI,PI)
+	actor.rotation.y=turntable.rotation.y
+	hud.queue_redraw()
+
+func gizmo_value(cmd:String) -> float:
+	match cmd:
+		"turn": return turntable.rotation_degrees.y
+		"light": return light_yaw
+		"yaw": return wrapf(rad_to_deg(yaw),-180,180)
+		"azimuth": return wind[1]
+		"strength": return wind[0]
+		"backlight": return backlight
+		"fly": return float(fly)
+		"spin": return spin
+	return 0.0
+
+func gizmo(cmd:String,value:=0.0) -> void:
+	match cmd:
+		"turn": set_turn(value)
+		"motion":
+			# 쇼군뿐만 아니라 이브·타키도 대기/질주/공격 3단계 모션을 순환한다.
+			if role == "shogun":
+				actor.cycle_motion()
+			elif idle != null:
+				idle.cycle_motion()
+				elapsed = 0.0
+				pose(0.0)
+		"collider":
+			if role == "shogun":
+				actor.set_show_colliders(not actor.show_colliders)
+		"light":
+			light_yaw=wrapf(value,-180,180)
+			lights[0].rotation_degrees.y=-38.0+light_yaw
+		"backlight":
+			backlight=clampf(value,0,3)
+			lights[2].light_energy=2.05*backlight
+			lights[3].light_energy=0.56*backlight
+		"yaw":
+			yaw=deg_to_rad(value)
+			update_camera()
+		"spin": spin=clampf(value,-90,90)
+		"azimuth","strength":
+			var next:=wind.duplicate()
+			next[1 if cmd=="azimuth" else 0]=value
+			set_wind(next)
+		"fly":
+			cancel()
+			camera_mode=true
+			fly=value>0.5
+			if fly:
+				fly_position=Vector3(0,height,0)+camera.basis.z*(span*0.5/tan(deg_to_rad(19.0)))
+				if hud.visible: fly_position+=camera.basis.x*camera.h_offset
+			update_camera()
+		"home":
+			paused=false
+			elapsed=0.0
+			framing(false)
+			choose_tool(0)
+			gizmo("light",0)
+			gizmo("backlight",1)
+			set_wind(DEFAULT_WIND)
+			reset()
+		"full": framing(true)
+	hud.queue_redraw()
+
+func translate_camera(movement:Vector3) -> void:
+	fly_position=(fly_position+camera.basis*movement).limit_length(12.0)
+	update_camera()
+
+func framing(full:bool) -> void:
+	cancel()
+	fly=false
+	spin=0.0
+	set_turn(0.0)
+	yaw=0.0
+	pitch=0.13 if full else 0.0
+	height=(0.92 if full else 1.18) if role == "shogun" else (0.86 if full else 1.355)
+	span=(2.08 if full else 1.45) if role == "shogun" else (2.05 if full else 0.96)
+	update_camera()
+
+func orbit(delta:Vector2) -> void:
+	yaw-=delta.x*0.008
+	pitch=clampf(pitch+delta.y*0.006,-1.35,1.35)
+	update_camera()
+
+func pull_target() -> String:
+	if hair_pull.held: return "hair"
+	if tie.grab_row>=0: return "tie"
+	if pull.held: return "suit"
+	return ""
+
+func begin_press(p:Vector2) -> void:
+	if turntable.begin_pointer(p): return
+	if camera_mode:
+		orbiting=true
+	elif tool_id==3:
+		if not tie.grab(camera,p):
+			if hair_pull.press(camera,p):
+				var fabric:Dictionary=suit.impact(camera,p)
+				if not fabric.is_empty() and camera.global_position.distance_to(fabric.world)+0.016<hair_pull.hit_distance:
+					hair_pull.release()
+					pull.press(camera,p,fabric)
+			else:
+				pull.press(camera,p)
+	elif tool_id==4:
+		water.press(camera,p)
+	elif tool_id==5:
+		pressure.press(camera,p)
+	else:
+		dragging=true
+	start=p
+	tip=p
+
+func release_press() -> void:
+	turntable.end_pointer()
+	orbiting=false
+	if pull.held: pull.release()
+	hair_pull.release()
+	tie.grab_row=-1
+	water.held=false
+	pressure.release()
+
+func move_press(p:Vector2) -> void:
+	if turntable.drag_pointer(p):
+		set_turn(turntable.rotation_degrees.y)
+	elif orbiting: orbit(p-tip)
+	elif pressure.held: pressure.move(camera,p)
+	elif hair_pull.held: hair_pull.move(p)
+	elif tie.grab_row>=0: tie.drag_grab(camera,p)
+	elif pull.held:
+		pull.move(p)
+		if not pull.held: _damage_changed()
+	elif dragging and tool_id==0: last_preview=suit.preview(camera,start,p)
+	tip=p
+	hud.queue_redraw()
+
+func pose(dt:=0.0) -> void:
+	if role == "shogun":
+		var steps_s := maxi(1, roundi(dt / (1.0 / 60.0)))
+		for i in steps_s:
+			var step_dt := 0.0 if dt == 0.0 else dt / steps_s
+			elapsed += step_dt
+			if not actor.step_sim(step_dt, actor.compute_wind(elapsed), dt == 0.0):
+				push_error("Shogun EzCloth simulation failed")
+		hair_pull.advance(dt)
+		hair_cut.advance(dt)
+		return
+	var steps:=maxi(1,roundi(dt/Dynamics.DT))
+	for i in steps:
+		dynamics.restore()
+		elapsed+=dt/steps
+		idle.sample(elapsed)
+		if not dynamics.step(dt==0.0): push_error("EzCloth dynamics failed")
+	actor.hair.tick(actor.rig.global_transform*actor.rig.get_bone_global_pose(actor.hair.head_bone),1.0/60)
+	hair_pull.advance(dt)
+	tie.wind=actor.hair.last_wind_vec
+	hair_cut.advance(dt)
+
+func _physics_process(dt: float) -> void:
+	if not actor or (role != "shogun" and not actor.hair): return
+	if fly and not fly_keys.is_empty():
+		var move:=Vector3(float(fly_keys.has("D"))-float(fly_keys.has("A")),
+			float(fly_keys.has("E"))-float(fly_keys.has("Q")),float(fly_keys.has("S"))-float(fly_keys.has("W")))
+		translate_camera(move.normalized()*dt*1.2)
+	var old_count:int=suit.count+tie.count
+	water.advance(dt,paused)
+	pressure.advance(dt)
+	if pull.active or pull.held: pull.advance(dt)
+	if not paused and not dragging:
+		if not pull.held and not pressure.held:
+			if spin!=0.0 and not turntable.pointer_claimed and not water.held and not hair_pull.held and tie.grab_row<0: set_turn(turntable.rotation_degrees.y+spin*dt)
+			water.advance_hair(dt)
+			pose(dt)
+			water.pose_hair()
+			tie.advance(dt)
+		suit.advance(dt)
+	if old_count!=suit.count+tie.count: _damage_changed()
+	feedback_time -= dt
+	if feedback_time >= -dt or dragging: hud.queue_redraw()
+
+func cancel() -> void:
+	fly_keys.clear()
+	release_press()
+	dragging = false
+	last_preview = false
+	suit.cancel_preview()
+	hud.queue_redraw()
+
+func reset() -> void:
+	cancel()
+	pull.reset()
+	hair_pull.reset()
+	water.reset()
+	pressure.reset()
+	suit.reset()
+	hair_cut.reset()
+	if role == "shogun":
+		actor.reset_sim()
+	else:
+		pose()
+		tie.reset()
+	notice("Restored")
+
+func notice(message: String) -> void:
+	feedback = message
+	feedback_time = 1.8
+	hud.queue_redraw()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if fly and event is InputEventKey and event.keycode in [KEY_W,KEY_A,KEY_S,KEY_D,KEY_Q,KEY_E]:
+		var key:=OS.get_keycode_string(event.keycode)
+		if event.pressed: fly_keys[key]=true
+		else: fly_keys.erase(key)
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_1: request_actor("eve")
+			KEY_2: request_actor("tachy")
+			KEY_3: request_actor("shogun")
+			KEY_M: gizmo("motion")
+			KEY_K: gizmo("collider")
+			KEY_F: choose_tool(0)
+			KEY_P: choose_tool(3)
+			KEY_W: choose_tool(4)
+			KEY_B: choose_tool(5)
+			KEY_C:
+				cancel()
+				camera_mode=true
+			KEY_HOME: gizmo("home")
+			KEY_G: framing(true)
+			KEY_H: choose_tool(1)
+			KEY_T: choose_tool(1)
+			KEY_V:
+				if tool_id==1: toggle_fringe()
+				else: waist_view()
+			KEY_R: reset()
+			KEY_SPACE: paused = not paused
+			KEY_ESCAPE: cancel()
+		hud.queue_redraw()
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				if hud.visible and event.double_click and hud.double_click(event.position): return
+				if hud.visible and hud.click(event.position): return
+				begin_press(event.position)
+			else:
+				if hud.sliding>=0: hud.end_slide(event.position)
+				if pull.held: pull.move(event.position)
+				release_press()
+			if not event.pressed and dragging:
+				dragging = false
+				tip = event.position
+				var ok := finish_stroke()
+				if ok:
+					if tool_id == 0:
+						notice("Armor scratched & dented" if suit.last_hit_armor else "Fabric torn")
+					else:
+						notice("Cut")
+				else:
+					notice("Drag across fabric or armor" if tool_id == 0 else "Cross a live cloth, tie, or hair strand")
+			hud.queue_redraw()
+		elif event.pressed and not dragging and event.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+			var direction:=1.0 if event.button_index==MOUSE_BUTTON_WHEEL_UP else -1.0
+			if hud.visible and hud.wheel(event.position,direction): return
+			if fly:
+				translate_camera(Vector3.FORWARD*direction*0.09)
+				return
+			if event.button_index == MOUSE_BUTTON_WHEEL_UP: span = maxf(0.16,span*0.9)
+			if event.button_index == MOUSE_BUTTON_WHEEL_DOWN: span = minf(2.6,span/0.9)
+			update_camera()
+	if event is InputEventMouseMotion:
+		if hud.sliding>=0:
+			if event.button_mask & MOUSE_BUTTON_MASK_LEFT: hud.slide(event.position)
+			else: hud.sliding=-1
+		elif dragging or orbiting or turntable.pointer_claimed or not pull_target().is_empty() or water.held or pressure.held:
+			if not event.button_mask & MOUSE_BUTTON_MASK_LEFT: cancel()
+			else: move_press(event.position)
+		elif event.button_mask & MOUSE_BUTTON_MASK_RIGHT:
+			if fly:
+				orbit(event.relative)
+				return
+			height = clampf(height+event.relative.y*span/get_viewport().size.y,0.12,1.87)
+			update_camera()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and suit:
+		hud.sliding=-1
+		cancel()

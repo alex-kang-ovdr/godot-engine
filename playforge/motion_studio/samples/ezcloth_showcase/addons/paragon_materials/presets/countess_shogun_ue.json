@@ -1,0 +1,903 @@
+{
+  "version": 1,
+  "character": "Countess_Shogun",
+  "source": "Epic ParagonCountess VaultCache TenLayerBlend & MaterialLayer defaults",
+  "linearColors": true,
+  "materials": {
+    "M00_ShogunHeadShoulder": {
+      "shader": "layered_pbr",
+      "textures": {
+        "tex_rgb": "T_ShoGun_ShoulderHead_RGBA.png",
+        "tex_normal": "T_Shogun_ShoulderHead_N.png",
+        "tex_mask1": "T_ShoGun_ShoulderHead_MASK01.png",
+        "tex_mask2": "T_ShoGun_ShoulderHead_MASK02.png"
+      },
+      "params": {
+        "ue_normal_flip_y": true,
+        "rgb_mode": 0,
+        "mask_harden": 2.0,
+        "ao_strength": 0.78,
+        "cavity_ao_direct": 0.2,
+        "wear_strength": 0.14,
+        "grime_strength": 0.18,
+        "scratch_strength": 0.12,
+        "grime_color": [
+          0.06,
+          0.055,
+          0.065
+        ],
+        "wear_tint": [
+          0.76,
+          0.74,
+          0.8
+        ],
+        "detail_tile": 24.0,
+        "detail_strength": 0.55,
+        "clearcoat_strength": 1.0,
+        "clearcoat_roughness": 0.1,
+        "cloth_fuzz_strength": 0.25,
+        "metal_iridescence": 0.03,
+        "silk_sheen_color": [
+          0.32,
+          0.015,
+          0.025
+        ],
+        "silk_sheen_strength": 0.1,
+        "fuzz_core_darkness": 0.16,
+        "rim_strength": 0.0
+      },
+      "layers": {
+        "l0_bg": {
+          "color": [
+            0.11,
+            0.1,
+            0.13
+          ],
+          "pbr": [
+            0.94,
+            0.25,
+            0.9,
+            4.0
+          ]
+        },
+        "l1_m1r": {
+          "src": "M1.G",
+          "color": [
+            0.38,
+            0.37,
+            0.44
+          ],
+          "pbr": [
+            0.95,
+            0.2,
+            0.96,
+            4.0
+          ]
+        },
+        "l2_m1g": {
+          "src": "M1.B",
+          "color": [
+            0.045,
+            0.085,
+            0.34
+          ],
+          "pbr": [
+            0.0,
+            0.64,
+            0.42,
+            3.0
+          ]
+        },
+        "l3_m1b": {
+          "src": "M1.R",
+          "color": [
+            0.24,
+            0.008,
+            0.015
+          ],
+          "pbr": [
+            0.0,
+            0.58,
+            0.44,
+            3.0
+          ]
+        },
+        "l4_m1a": {
+          "src": "M2.B",
+          "color": [
+            0.76,
+            0.56,
+            0.24
+          ],
+          "pbr": [
+            0.96,
+            0.22,
+            0.98,
+            4.0
+          ]
+        },
+        "l5_m2r": {
+          "src": "M2.G",
+          "color": [
+            0.022,
+            0.02,
+            0.024
+          ],
+          "pbr": [
+            0.0,
+            0.44,
+            0.36,
+            0.0
+          ]
+        }
+      }
+    },
+    "M01_lowerbody": {
+      "shader": "layered_pbr",
+      "textures": {
+        "tex_rgb": "T_ShoGun_Lower_RGBA.png",
+        "tex_normal": "T_Countess_Shogun_Lower_N.png",
+        "tex_mask1": "T_ShoGun_Lower_MASK01.png",
+        "tex_mask2": "T_ShoGun_Lower_MASK02.png"
+      },
+      "params": {
+        "ue_normal_flip_y": true,
+        "rgb_mode": 0,
+        "mask_harden": 2.0,
+        "ao_strength": 0.78,
+        "cavity_ao_direct": 0.2,
+        "wear_strength": 0.14,
+        "grime_strength": 0.18,
+        "scratch_strength": 0.12,
+        "grime_color": [
+          0.055,
+          0.05,
+          0.06
+        ],
+        "wear_tint": [
+          0.74,
+          0.72,
+          0.78
+        ],
+        "detail_tile": 26.0,
+        "detail_strength": 0.5,
+        "clearcoat_strength": 1.0,
+        "clearcoat_roughness": 0.1,
+        "cloth_fuzz_strength": 0.25,
+        "metal_iridescence": 0.03,
+        "silk_sheen_color": [
+          0.32,
+          0.015,
+          0.025
+        ],
+        "silk_sheen_strength": 0.1,
+        "fuzz_core_darkness": 0.16,
+        "rim_strength": 0.0
+      },
+      "layers": {
+        "l0_bg": {
+          "color": [
+            0.11,
+            0.1,
+            0.13
+          ],
+          "pbr": [
+            0.94,
+            0.25,
+            0.9,
+            4.0
+          ]
+        },
+        "l1_m1r": {
+          "src": "M1.B",
+          "color": [
+            0.24,
+            0.008,
+            0.015
+          ],
+          "pbr": [
+            0.0,
+            0.58,
+            0.44,
+            3.0
+          ]
+        },
+        "l2_m1g": {
+          "src": "M1.G",
+          "color": [
+            0.045,
+            0.085,
+            0.34
+          ],
+          "pbr": [
+            0.0,
+            0.64,
+            0.42,
+            3.0
+          ]
+        },
+        "l3_m1b": {
+          "src": "M1.R",
+          "color": [
+            0.22,
+            0.21,
+            0.26
+          ],
+          "pbr": [
+            0.92,
+            0.24,
+            0.88,
+            4.0
+          ]
+        },
+        "l4_m1a": {
+          "src": "M2.B",
+          "color": [
+            0.022,
+            0.02,
+            0.024
+          ],
+          "pbr": [
+            0.0,
+            0.44,
+            0.36,
+            0.0
+          ]
+        },
+        "l5_m2r": {
+          "src": "M2.G",
+          "color": [
+            0.006,
+            0.007,
+            0.01
+          ],
+          "pbr": [
+            0.88,
+            0.16,
+            0.92,
+            5.0
+          ]
+        }
+      }
+    },
+    "M02_Upperbody": {
+      "shader": "layered_pbr",
+      "textures": {
+        "tex_rgb": "T_ShoGun_Upper_RGBA.png",
+        "tex_normal": "T_Countess_Shogun_Upper_N.png",
+        "tex_mask1": "T_ShoGun_Upper_MASK01.png",
+        "tex_mask2": "T_ShoGun_Upper_MASK02.png"
+      },
+      "params": {
+        "ue_normal_flip_y": true,
+        "rgb_mode": 0,
+        "mask_harden": 2.0,
+        "ao_strength": 0.78,
+        "cavity_ao_direct": 0.2,
+        "wear_strength": 0.14,
+        "grime_strength": 0.18,
+        "scratch_strength": 0.12,
+        "grime_color": [
+          0.055,
+          0.05,
+          0.06
+        ],
+        "wear_tint": [
+          0.74,
+          0.72,
+          0.78
+        ],
+        "detail_tile": 26.0,
+        "detail_strength": 0.52,
+        "clearcoat_strength": 1.0,
+        "clearcoat_roughness": 0.1,
+        "cloth_fuzz_strength": 0.25,
+        "metal_iridescence": 0.03,
+        "silk_sheen_color": [
+          0.32,
+          0.015,
+          0.025
+        ],
+        "silk_sheen_strength": 0.1,
+        "fuzz_core_darkness": 0.16,
+        "gem_emissive_color": [
+          0.68,
+          0.02,
+          0.022
+        ],
+        "gem_emissive_strength": 0.65,
+        "rim_strength": 0.0
+      },
+      "layers": {
+        "l0_bg": {
+          "color": [
+            0.11,
+            0.1,
+            0.13
+          ],
+          "pbr": [
+            0.94,
+            0.25,
+            0.9,
+            4.0
+          ]
+        },
+        "l1_m1r": {
+          "src": "M1.B",
+          "color": [
+            0.24,
+            0.008,
+            0.015
+          ],
+          "pbr": [
+            0.0,
+            0.58,
+            0.44,
+            3.0
+          ]
+        },
+        "l2_m1g": {
+          "src": "M2.B",
+          "color": [
+            0.045,
+            0.085,
+            0.34
+          ],
+          "pbr": [
+            0.0,
+            0.64,
+            0.42,
+            3.0
+          ]
+        },
+        "l3_m1b": {
+          "src": "M1.G",
+          "color": [
+            0.76,
+            0.56,
+            0.24
+          ],
+          "pbr": [
+            0.96,
+            0.22,
+            0.98,
+            4.0
+          ]
+        },
+        "l4_m1a": {
+          "src": "M1.R",
+          "color": [
+            0.38,
+            0.37,
+            0.44
+          ],
+          "pbr": [
+            0.95,
+            0.2,
+            0.96,
+            4.0
+          ]
+        },
+        "l5_m2r": {
+          "src": "M2.G",
+          "color": [
+            0.3125,
+            0.008,
+            0.012
+          ],
+          "pbr": [
+            0.05,
+            0.08,
+            0.92,
+            6.0
+          ]
+        },
+        "l6_m2g": {
+          "src": "M2.R",
+          "color": [
+            0.014,
+            0.013,
+            0.016
+          ],
+          "pbr": [
+            0.0,
+            0.44,
+            0.36,
+            0.0
+          ]
+        },
+        "l7_extra": {
+          "src": "M2.A",
+          "color": [
+            0.006,
+            0.007,
+            0.01
+          ],
+          "pbr": [
+            0.88,
+            0.16,
+            0.92,
+            5.0
+          ]
+        }
+      }
+    },
+    "M03_Swords_holster": {
+      "shader": "layered_pbr",
+      "textures": {
+        "tex_rgb": "T_Countess_Sword_Holster_RGB.png",
+        "tex_normal": "T_Countess_Sword_holster_normals_DEMO.png",
+        "tex_mask1": "T_Countess_Sword_Holster_Mask.png"
+      },
+      "params": {
+        "ue_normal_flip_y": true,
+        "rgb_mode": 0,
+        "mask_harden": 2.0,
+        "ao_strength": 0.76,
+        "cavity_ao_direct": 0.2,
+        "wear_strength": 0.3,
+        "scratch_strength": 0.24,
+        "grime_strength": 0.16,
+        "detail_tile": 22.0,
+        "weave_bump_strength": 0.0,
+        "clearcoat_strength": 1.0,
+        "clearcoat_roughness": 0.08,
+        "rim_strength": 0.0,
+        "gem_emissive_color": [
+          0.6,
+          0.018,
+          0.028
+        ],
+        "gem_emissive_strength": 0.75
+      },
+      "layers": {
+        "l0_bg": {
+          "color": [
+            0.01,
+            0.01,
+            0.013
+          ],
+          "pbr": [
+            0.82,
+            0.16,
+            0.9,
+            5.0
+          ]
+        },
+        "l1_m1r": {
+          "src": "M1.B",
+          "color": [
+            0.18,
+            0.01,
+            0.016
+          ],
+          "pbr": [
+            0.0,
+            0.45,
+            0.52,
+            0.0
+          ]
+        },
+        "l2_m1g": {
+          "src": "M1.R",
+          "color": [
+            0.2,
+            0.21,
+            0.24
+          ],
+          "pbr": [
+            0.96,
+            0.16,
+            0.92,
+            4.0
+          ]
+        },
+        "l3_m1b": {
+          "src": "M1.G",
+          "color": [
+            0.52,
+            0.01,
+            0.018
+          ],
+          "pbr": [
+            0.05,
+            0.08,
+            0.92,
+            6.0
+          ]
+        }
+      }
+    },
+    "M04_Mouth": {
+      "shader": "layered_pbr",
+      "textures": {
+        "tex_rgb": "T_TeethAndTongue_D2.png",
+        "tex_normal": "T_TeethAndTongue_N.png"
+      },
+      "params": {
+        "ue_normal_flip_y": true,
+        "rgb_mode": 1,
+        "detail_strength": 0.0,
+        "weave_bump_strength": 0.0,
+        "rim_strength": 0.0
+      },
+      "layers": {
+        "l0_bg": {
+          "color": [
+            0.65,
+            0.58,
+            0.55
+          ],
+          "pbr": [
+            0.0,
+            0.3,
+            0.62,
+            0.0
+          ]
+        }
+      }
+    },
+    "M05_Eyeballs": {
+      "shader": "eye",
+      "textures": {
+        "tex_eye_albedo": "T_EyeScleraBaseColor_Example_2.png",
+        "tex_iris_override": "T_EyeIrisBaseColor_Example_3.png"
+      },
+      "params": {
+        "iris_tint": [
+          0.84,
+          0.9,
+          0.86
+        ],
+        "sclera_tint": [
+          0.86,
+          0.85,
+          0.84
+        ],
+        "iris_brightness": 1.05,
+        "iris_radius": 0.15,
+        "pupil_scale": 0.38,
+        "eye_glow_strength": 0.0,
+        "parallax_depth": 0.026,
+        "cornea_roughness": 0.028,
+        "limbus_darkening": 0.72,
+        "eyelid_ao_min": 0.64
+      }
+    },
+    "M08_Eyelashes": {
+      "shader": "eyelash",
+      "textures": {
+        "tex_albedo": "T_Universal_Eyelashes_D.png"
+      },
+      "params": {
+        "lash_color": [
+          0.025,
+          0.014,
+          0.014
+        ],
+        "alpha_scissor": 0.34
+      }
+    },
+    "M09_Hair": {
+      "shader": "hair",
+      "textures": {
+        "tex_alpha": "T_FemaleHairSet01_Opacity.png",
+        "tex_roots": "T_FemaleHairSet01_Roots.png",
+        "tex_depth": "T_FemaleHairSet01_Depth.png",
+        "tex_id": "T_FemaleHairSet01_ID.png",
+        "tex_dye_mask": "T_Count_hair_mask_demo.png"
+      },
+      "params": {
+        "root_color": [
+          0.004,
+          0.003,
+          0.004
+        ],
+        "mid_color": [
+          0.018,
+          0.005,
+          0.007
+        ],
+        "tip_color": [
+          0.048,
+          0.009,
+          0.011
+        ],
+        "dye_color": [
+          0.16,
+          0.06,
+          0.07
+        ],
+        "dye_strength": 0.3,
+        "dye_power": 1.8,
+        "invert_dye_mask": false,
+        "hair_brightness": 1.0,
+        "lit_albedo_gain": 0.38,
+        "lit_albedo_gamma": 1.0,
+        "hair_lit_desat": 0.18,
+        "invert_roots": true,
+        "use_height_dye": false,
+        "tip_curve_power": 1.0,
+        "specular_tint": [
+          0.9,
+          0.72,
+          0.72
+        ],
+        "alpha_scissor": 0.36,
+        "core_cutoff": 0.52,
+        "spec_strength": 0.36,
+        "secondary_tint_mix": 0.5,
+        "scatter_strength": 0.14,
+        "anisotropy_shift": 0.1,
+        "strand_along_binormal": true,
+        "roughness_val": 0.38
+      }
+    },
+    "M11_Eyebrows": {
+      "shader": "hair",
+      "textures": {
+        "tex_alpha": "T_FemaleHairSet01_Opacity.png",
+        "tex_roots": "T_FemaleHairSet01_Roots.png",
+        "tex_depth": "T_FemaleHairSet01_Depth.png",
+        "tex_id": "T_FemaleHairSet01_ID.png"
+      },
+      "params": {
+        "root_color": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mid_color": [
+          0.015,
+          0.015,
+          0.015
+        ],
+        "tip_color": [
+          0.035,
+          0.035,
+          0.035
+        ],
+        "hair_brightness": 1.0,
+        "lit_albedo_gain": 0.7,
+        "alpha_scissor": 0.3,
+        "core_cutoff": 0.48,
+        "spec_strength": 0.28,
+        "scatter_strength": 0.1,
+        "roughness_val": 0.24
+      }
+    },
+    "M12_Hair_under_back": {
+      "shader": "hair",
+      "textures": {
+        "tex_alpha": "T_FemaleHairSet01_Opacity.png",
+        "tex_roots": "T_FemaleHairSet01_Roots.png",
+        "tex_depth": "T_FemaleHairSet01_Depth.png",
+        "tex_id": "T_FemaleHairSet01_ID.png",
+        "tex_dye_mask": "T_Count_hair_mask_demo.png"
+      },
+      "params": {
+        "root_color": [
+          0.004,
+          0.003,
+          0.004
+        ],
+        "mid_color": [
+          0.018,
+          0.005,
+          0.007
+        ],
+        "tip_color": [
+          0.048,
+          0.009,
+          0.011
+        ],
+        "dye_color": [
+          0.16,
+          0.06,
+          0.07
+        ],
+        "dye_strength": 0.3,
+        "dye_power": 1.8,
+        "invert_dye_mask": false,
+        "hair_brightness": 1.0,
+        "lit_albedo_gain": 0.38,
+        "lit_albedo_gamma": 1.0,
+        "hair_lit_desat": 0.18,
+        "invert_roots": true,
+        "use_height_dye": false,
+        "tip_curve_power": 1.0,
+        "specular_tint": [
+          0.9,
+          0.72,
+          0.72
+        ],
+        "alpha_scissor": 0.36,
+        "core_cutoff": 0.52,
+        "spec_strength": 0.36,
+        "secondary_tint_mix": 0.5,
+        "scatter_strength": 0.14,
+        "anisotropy_shift": 0.1,
+        "strand_along_binormal": true,
+        "roughness_val": 0.38
+      }
+    },
+    "M13_Hair_under_sides": {
+      "shader": "hair",
+      "textures": {
+        "tex_alpha": "T_FemaleHairSet01_Opacity.png",
+        "tex_roots": "T_FemaleHairSet01_Roots.png",
+        "tex_depth": "T_FemaleHairSet01_Depth.png",
+        "tex_id": "T_FemaleHairSet01_ID.png",
+        "tex_dye_mask": "T_Count_hair_mask_demo.png"
+      },
+      "params": {
+        "root_color": [
+          0.004,
+          0.003,
+          0.004
+        ],
+        "mid_color": [
+          0.018,
+          0.005,
+          0.007
+        ],
+        "tip_color": [
+          0.048,
+          0.009,
+          0.011
+        ],
+        "dye_color": [
+          0.16,
+          0.06,
+          0.07
+        ],
+        "dye_strength": 0.3,
+        "dye_power": 1.8,
+        "invert_dye_mask": false,
+        "hair_brightness": 1.0,
+        "lit_albedo_gain": 0.38,
+        "lit_albedo_gamma": 1.0,
+        "hair_lit_desat": 0.18,
+        "invert_roots": true,
+        "use_height_dye": false,
+        "tip_curve_power": 1.0,
+        "specular_tint": [
+          0.9,
+          0.72,
+          0.72
+        ],
+        "alpha_scissor": 0.36,
+        "core_cutoff": 0.52,
+        "spec_strength": 0.36,
+        "secondary_tint_mix": 0.5,
+        "scatter_strength": 0.14,
+        "anisotropy_shift": 0.1,
+        "strand_along_binormal": true,
+        "roughness_val": 0.38
+      }
+    },
+    "M14_Shogun_ShoulderSkin": {
+      "shader": "skin",
+      "textures": {
+        "tex_albedo": "T_Shogun_ShoulderHead_D.png",
+        "tex_normal": "T_Shogun_ShoulderHead_N.png",
+        "tex_rgba": "T_ShoGun_ShoulderHead_RGBA.png"
+      },
+      "params": {
+        "ue_normal_flip_y": true,
+        "normal_strength": 0.85,
+        "ao_from_rgba_alpha": true,
+        "ao_strength": 0.55,
+        "colour_scale": 0.64,
+        "base_tint": [
+          0.9,
+          0.912,
+          1.0
+        ],
+        "sss_color": [
+          0.78,
+          0.18,
+          0.12
+        ],
+        "sss_strength": 0.18,
+        "wrap_amount": 0.22,
+        "diffuse_exposure": 0.8,
+        "roughness_base": 0.48,
+        "spec_intensity": 0.44,
+        "pore_tile": 20.42,
+        "pore_strength": 0.38,
+        "rim_strength": 0.0
+      }
+    },
+    "M15_Shogun_HeadSkin": {
+      "shader": "skin",
+      "textures": {
+        "tex_albedo": "T_Shogun_ShoulderHead_D.png",
+        "tex_normal": "T_Shogun_ShoulderHead_N.png",
+        "tex_rgba": "T_ShoGun_ShoulderHead_RGBA.png"
+      },
+      "params": {
+        "ue_normal_flip_y": true,
+        "normal_strength": 0.85,
+        "ao_from_rgba_alpha": true,
+        "ao_strength": 0.55,
+        "colour_scale": 0.64,
+        "base_tint": [
+          0.9,
+          0.912,
+          1.0
+        ],
+        "sss_color": [
+          0.78,
+          0.18,
+          0.12
+        ],
+        "sss_strength": 0.18,
+        "wrap_amount": 0.22,
+        "diffuse_exposure": 0.8,
+        "roughness_base": 0.48,
+        "spec_intensity": 0.42,
+        "pore_tile": 20.42,
+        "pore_strength": 0.36,
+        "rim_strength": 0.0
+      }
+    },
+    "M16_WaistCloth": {
+      "shader": "layered_pbr",
+      "textures": {
+        "tex_rgb": "T_ShoGun_Lower_RGBA.png",
+        "tex_normal": "T_Countess_Shogun_Lower_N.png",
+        "tex_mask1": "T_ShoGun_Lower_MASK01.png"
+      },
+      "params": {
+        "ue_normal_flip_y": true,
+        "rgb_mode": 0,
+        "mask_harden": 2.0,
+        "ao_strength": 0.72,
+        "cavity_ao_direct": 0.18,
+        "wear_strength": 0.08,
+        "grime_strength": 0.14,
+        "detail_tile": 30.0,
+        "detail_strength": 0.55,
+        "cloth_fuzz_strength": 0.25,
+        "silk_sheen_color": [
+          0.28,
+          0.012,
+          0.022
+        ],
+        "silk_sheen_strength": 0.1,
+        "fuzz_core_darkness": 0.24,
+        "rim_strength": 0.0
+      },
+      "layers": {
+        "l0_bg": {
+          "color": [
+            0.18,
+            0.007,
+            0.013
+          ],
+          "pbr": [
+            0.0,
+            0.6,
+            0.44,
+            3.0
+          ]
+        },
+        "l1_m1r": {
+          "src": "M1.B",
+          "color": [
+            0.26,
+            0.01,
+            0.018
+          ],
+          "pbr": [
+            0.0,
+            0.58,
+            0.44,
+            3.0
+          ]
+        }
+      }
+    }
+  }
+}

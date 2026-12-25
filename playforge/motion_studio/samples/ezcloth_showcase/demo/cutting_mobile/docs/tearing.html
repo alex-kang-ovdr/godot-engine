@@ -1,0 +1,1087 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>의상 찢기 구현 방식 해설 및 텍스처 재질 현황</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --background: #0d141d;
+    --foreground: #f2f5f7;
+    --muted-foreground: #9fb0c2;
+    --card: #131c28;
+    --secondary: #192433;
+    --secondary-foreground: #e2eaf2;
+    --border: #2a3748;
+    --ring: #f1bd7a;
+    --primary: #f1bd7a;
+    --primary-foreground: #1b1712;
+    --accent-surface: #172230;
+    --destructive: #ef6461;
+    --code-background: #0a1119;
+    --chart-1: #f1bd7a;
+    --chart-2: #56efda;
+    --chart-3: #6aa9ff;
+    --chart-4: #c084fc;
+    --chart-5: #f472b6;
+    --chart-6: #4ade80;
+    --radius: 10px;
+    --font-sans: system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  body {
+    background: var(--background);
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 18px 16px 24px;
+  }
+  body.embed {
+    max-width: none;
+    padding: 12px 14px 16px;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .deck {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+  }
+  .tabs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: thin;
+  }
+  .tab {
+    flex: 1 0 auto;
+    height: 34px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--secondary);
+    color: var(--secondary-foreground, var(--foreground));
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+  }
+  .tab:hover { border-color: var(--ring); }
+  .tab[aria-selected="true"] {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .slide { display: none; flex-direction: column; gap: 14px; }
+  .slide.active { display: flex; }
+  .panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .slide-head {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+  }
+  h3 {
+    margin: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  p { margin: 0; color: var(--muted-foreground); font-size: 13px; }
+  code {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    background: var(--code-background);
+    color: var(--foreground);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .stat {
+    background: var(--secondary);
+    border-radius: var(--radius);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .stat strong {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .stat span {
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  .svg-box {
+    width: 100%;
+    height: 220px;
+    display: block;
+  }
+  .svg-box-tall {
+    width: 100%;
+    height: 250px;
+    display: block;
+  }
+  .svg-box-short {
+    width: 100%;
+    height: 185px;
+    display: block;
+  }
+  .shots {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  figure {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  figure img {
+    width: 100%;
+    height: 215px;
+    object-fit: cover;
+    object-position: center 35%;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    display: block;
+  }
+  figcaption {
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  .mem-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .mem-cell {
+    background: var(--secondary);
+    border-radius: 6px;
+    padding: 10px 8px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .mem-cell .ch {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--foreground);
+  }
+  .mem-cell .desc {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .table-wrap { overflow-x: auto; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    font-weight: 600;
+    color: var(--foreground);
+    background: var(--secondary);
+    white-space: nowrap;
+  }
+  td { color: var(--muted-foreground); }
+  td:first-child { color: var(--foreground); font-weight: 500; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+  .pill-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .kv {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    font-size: 12.5px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .kv:last-child { border-bottom: none; padding-bottom: 0; }
+  .kv span:first-child { color: var(--muted-foreground); }
+  .kv span:last-child { color: var(--foreground); font-weight: 500; text-align: right; }
+  .col-block {
+    background: var(--secondary);
+    border-radius: var(--radius);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .col-block ul {
+    margin: 0;
+    padding-left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sw {
+    width: 10px;
+    height: 10px;
+    display: inline-block;
+    border-radius: 2px;
+  }
+  .demo-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .seg {
+    display: inline-flex;
+    gap: 4px;
+  }
+  .btn {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--secondary);
+    color: var(--secondary-foreground, var(--foreground));
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--ring); }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  .btn.primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--primary-foreground);
+  }
+  .slider-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--foreground);
+    flex: 1 1 200px;
+  }
+  .slider-wrap input[type="range"] {
+    flex: 1 1 auto;
+    accent-color: var(--primary);
+    cursor: pointer;
+  }
+  canvas#tearDemo {
+    width: 100%;
+    height: 270px;
+    display: block;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    touch-action: none;
+    cursor: crosshair;
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 2px;
+  }
+  .nav-status {
+    font-size: 12.5px;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+  }
+  .note {
+    background: var(--accent-surface, var(--secondary));
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    font-size: 12.5px;
+    color: var(--foreground);
+  }
+  .src-list {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .src-list span {
+    font-size: 12px;
+    color: var(--muted-foreground);
+    margin-right: 2px;
+  }
+  .mono-label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  @media (max-width: 560px) {
+    .grid-2, .grid-3, .shots { grid-template-columns: 1fr; }
+    .mem-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    figure img { height: 220px; }
+    .svg-box { height: 210px; }
+    .svg-box-short { height: 140px; }
+  }
+</style>
+</head>
+<body>
+<script>if(new URLSearchParams(location.search).get('embed')==='1')document.body.classList.add('embed');</script>
+
+<div class="deck" role="region" aria-label="의상 찢기 구현 방식 해설 발표자료">
+  <div class="tabs" role="tablist" aria-label="슬라이드 선택">
+    <button class="tab" role="tab" aria-selected="true" data-slide="0">전체 구조</button>
+    <button class="tab" role="tab" aria-selected="false" data-slide="1">좌표 고정</button>
+    <button class="tab" role="tab" aria-selected="false" data-slide="2">단면 5층</button>
+    <button class="tab" role="tab" aria-selected="false" data-slide="3">천 갑옷 분기</button>
+    <button class="tab" role="tab" aria-selected="false" data-slide="4">텍스처 현황</button>
+    <button class="tab" role="tab" aria-selected="false" data-slide="5">라이브 데모</button>
+  </div>
+
+  <!-- Slide 1: 전체 구조 -->
+  <section class="slide active" data-index="0">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>실시간 의상 찢기 4단계 파이프라인</h2>
+        <p>메시 리메시 없이 바인드 포즈 3D 거리장(SDF)만으로 직선 절개와 금속 손상을 GPU에서 합성합니다.</p>
+      </div>
+      <svg class="svg-box-short" viewBox="0 0 680 180" role="img" aria-label="의상 찢기 4단계 처리 흐름">
+        <rect x="8" y="28" width="146" height="106" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="1"/>
+        <text x="81" y="54" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--foreground)">1. CPU 스냅샷 피킹</text>
+        <text x="81" y="76" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">포즈 기준 스키닝</text>
+        <text x="81" y="93" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">최대 256회 레이캐스트</text>
+        <text x="81" y="114" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--chart-1)">TriangleMesh</text>
+
+        <line x1="154" y1="81" x2="176" y2="81" stroke="var(--muted-foreground)" stroke-width="1.5"/>
+        <polygon points="176,77 183,81 176,85" fill="var(--muted-foreground)"/>
+
+        <rect x="183" y="28" width="146" height="106" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="1"/>
+        <text x="256" y="54" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--foreground)">2. 바인드 좌표 고정</text>
+        <text x="256" y="76" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">무게중심 보간 좌표</text>
+        <text x="256" y="93" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">9점 균등 호길이 샘플</text>
+        <text x="256" y="114" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--chart-2)">CUSTOM0.xyzw</text>
+
+        <line x1="329" y1="81" x2="351" y2="81" stroke="var(--muted-foreground)" stroke-width="1.5"/>
+        <polygon points="351,77 358,81 351,85" fill="var(--muted-foreground)"/>
+
+        <rect x="358" y="28" width="146" height="106" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="1"/>
+        <text x="431" y="54" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--foreground)">3. GPU 8세그먼트 SDF</text>
+        <text x="431" y="76" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">바운딩 구 조기 탈락</text>
+        <text x="431" y="93" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">선분 거리와 노이즈</text>
+        <text x="431" y="114" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--chart-3)">paths[72]</text>
+
+        <line x1="504" y1="81" x2="526" y2="81" stroke="var(--muted-foreground)" stroke-width="1.5"/>
+        <polygon points="526,77 533,81 526,85" fill="var(--muted-foreground)"/>
+
+        <rect x="533" y="28" width="139" height="106" rx="8" fill="var(--secondary)" stroke="var(--border)" stroke-width="1"/>
+        <text x="602" y="54" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--foreground)">4. 천 갑옷 분기</text>
+        <text x="602" y="76" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">실밥 피부 노출 합성</text>
+        <text x="602" y="93" text-anchor="middle" font-size="11" fill="var(--muted-foreground)">금속 흠집 찌그러짐</text>
+        <text x="602" y="114" text-anchor="middle" font-size="10.5" font-family="var(--font-mono)" fill="var(--chart-4)">v_armor mix</text>
+
+        <line x1="8" y1="158" x2="672" y2="158" stroke="var(--border)" stroke-width="1"/>
+        <text x="81" y="173" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground)">드래그 시작 1회 생성</text>
+        <text x="256" y="173" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground)">최대 8개 동시 슬롯</text>
+        <text x="431" y="173" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground)">보유 2.0초 후 복구 1.5초</text>
+        <text x="602" y="173" text-anchor="middle" font-size="10.5" fill="var(--muted-foreground)">단일 드로우콜 유지</text>
+      </svg>
+      <div class="grid-3">
+        <div class="stat">
+          <strong>리메시 없음</strong>
+          <span>원본 버퍼 유지 상태로 최대 8개 절개 및 원형 파단을 실시간 렌더링합니다.</span>
+        </div>
+        <div class="stat">
+          <strong>UV 심 무관 3D 거리장</strong>
+          <span>텍스처 UV가 아닌 바인드 포즈 3D 공간에서 계산해 이음새가 끊기지 않습니다.</span>
+        </div>
+        <div class="stat">
+          <strong>WebGL2 10샘플러</strong>
+          <span>쇼군 통합 셰이더는 16샘플러 한도 내에서 8레이어 PBR과 피부 노출을 병행합니다.</span>
+        </div>
+      </div>
+      <div class="note src-list">
+        <span>핵심 소스</span>
+        <code>scripts/suit_tear.gd</code>
+        <code>scripts/suit_tear.gdshader</code>
+        <code>scripts/shogun_tear.gdshader</code>
+        <code>scripts/abdomen.gd</code>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 2: 좌표 고정 및 데이터 -->
+  <section class="slide" data-index="1">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>바인드 좌표 고정과 GPU 데이터 패킹</h2>
+        <p>애니메이션 중 손상 위치가 미끄러지지 않도록 모든 절개 경로와 갑옷 판별값을 정점 바인드 공간에 저장합니다.</p>
+      </div>
+      <div class="mem-row">
+        <div class="mem-cell">
+          <span class="ch">CUSTOM0.x</span>
+          <span class="desc">바인드 X (m)</span>
+        </div>
+        <div class="mem-cell">
+          <span class="ch">CUSTOM0.y</span>
+          <span class="desc">바인드 Y (m)</span>
+        </div>
+        <div class="mem-cell">
+          <span class="ch">CUSTOM0.z</span>
+          <span class="desc">바인드 Z (m)</span>
+        </div>
+        <div class="mem-cell">
+          <span class="ch">CUSTOM0.w</span>
+          <span class="desc">갑옷 플래그 (0 또는 1)</span>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="col-block">
+          <h3>GPU 유니폼 슬롯 규격</h3>
+          <div class="pill-list">
+            <div class="kv"><span>동시 절개 상한</span><span><code>cut_count</code> (최대 8)</span></div>
+            <div class="kv"><span>조기 탈락 경계구</span><span><code>bounds[8]</code> (중심 xyz, 반경 w)</span></div>
+            <div class="kv"><span>스트로크 폴리라인</span><span><code>paths[72]</code> (8×9점, w=호길이)</span></div>
+            <div class="kv"><span>원형 파단 구분</span><span><code>paths[slot*9].w &lt; 0</code></span></div>
+            <div class="kv"><span>복구 진행률</span><span><code>closure[8]</code> (2.0초 유지 + 1.5초)</span></div>
+            <div class="kv"><span>몸통 프레임 보정</span><span><code>torso_frame</code> (3×3 회전)</span></div>
+          </div>
+        </div>
+        <div class="col-block">
+          <h3>커팅 연동 픽커 자동 동기화</h3>
+          <p><code>hair_cut.gd</code>가 갑옷 판(<code>loincloth_fr</code>)을 절단해 메시를 교체하면 기존 픽커에 보이지 않는 유령 삼각형이 남습니다.</p>
+          <svg viewBox="0 0 310 120" style="width:100%;height:120px;display:block" role="img" aria-label="커팅 후 픽커 자동 동기화 흐름">
+            <rect x="4" y="14" width="88" height="44" rx="6" fill="var(--card)" stroke="var(--border)"/>
+            <text x="48" y="34" text-anchor="middle" font-size="11" font-weight="600" fill="var(--foreground)">갑옷 절단</text>
+            <text x="48" y="49" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" fill="var(--muted-foreground)">hair_cut.gd</text>
+
+            <line x1="92" y1="36" x2="108" y2="36" stroke="var(--muted-foreground)" stroke-width="1.3"/>
+            <polygon points="108,32 114,36 108,40" fill="var(--muted-foreground)"/>
+
+            <rect x="114" y="14" width="88" height="44" rx="6" fill="var(--card)" stroke="var(--border)"/>
+            <text x="158" y="34" text-anchor="middle" font-size="11" font-weight="600" fill="var(--foreground)">참조 변경 감지</text>
+            <text x="158" y="49" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" fill="var(--muted-foreground)">mesh != ref</text>
+
+            <line x1="202" y1="36" x2="218" y2="36" stroke="var(--muted-foreground)" stroke-width="1.3"/>
+            <polygon points="218,32 224,36 218,40" fill="var(--muted-foreground)"/>
+
+            <rect x="224" y="14" width="82" height="44" rx="6" fill="var(--card)" stroke="var(--border)"/>
+            <text x="265" y="34" text-anchor="middle" font-size="11" font-weight="600" fill="var(--foreground)">픽커 재구성</text>
+            <text x="265" y="49" text-anchor="middle" font-size="9.5" font-family="var(--font-mono)" fill="var(--muted-foreground)">CUSTOM0.w</text>
+
+            <rect x="4" y="74" width="302" height="36" rx="6" fill="var(--card)" stroke="var(--border)"/>
+            <text x="155" y="96" text-anchor="middle" font-size="11" fill="var(--foreground)">절단 후 드러난 안쪽 골반 타이즈가 즉시 피킹 및 찢기 가능</text>
+          </svg>
+        </div>
+      </div>
+      <div class="note">드래그 길이는 양끝을 <code>LENGTH_SCALE = 0.70</code>으로 균등 트리밍하고, 곡률 부위에서도 팔다리를 건너뛰지 않도록 75mm 초과 점프 구간은 분리합니다.</div>
+    </div>
+  </section>
+
+  <!-- Slide 3: 찢김 단면 5층 해부 -->
+  <section class="slide" data-index="2">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>거리값(edge) 기준 찢김 단면 5층 합성</h2>
+        <p>단면 하나의 부호 거리 <code>edge</code>를 기준으로 접힌 립, 올 풀림 실, 내부 그림자, 속살 피부와 안감을 겹쳐 그립니다.</p>
+      </div>
+      <svg class="svg-box-short" viewBox="0 0 680 185" role="img" aria-label="찢김 단면 5층 구조도">
+        <line x1="28" y1="128" x2="652" y2="128" stroke="var(--border)" stroke-width="1"/>
+        <!-- Profile curve -->
+        <polyline points="30,74 140,74 185,68 232,54 275,78 308,118 338,122 650,122" fill="none" stroke="var(--chart-1)" stroke-width="2.5"/>
+        <!-- Vertical guide lines with square marks -->
+        <rect x="136" y="70" width="8" height="8" fill="var(--chart-2)"/>
+        <line x1="140" y1="78" x2="140" y2="128" stroke="var(--border)" stroke-dasharray="3,3"/>
+        <text x="122" y="34" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--foreground)">1. 원단 말림</text>
+        <text x="122" y="50" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--muted-foreground)">+9 ~ +18mm</text>
+        <text x="122" y="146" text-anchor="middle" font-size="10" fill="var(--muted-foreground)">롤 음영 50%</text>
+
+        <rect x="228" y="50" width="8" height="8" fill="var(--chart-3)"/>
+        <line x1="232" y1="58" x2="232" y2="128" stroke="var(--border)" stroke-dasharray="3,3"/>
+        <text x="232" y="20" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--foreground)">2. 접힌 립</text>
+        <text x="232" y="36" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--muted-foreground)">+3.0mm (h +1.9)</text>
+        <text x="232" y="146" text-anchor="middle" font-size="10" fill="var(--muted-foreground)">화면 기울기 법선</text>
+
+        <rect x="271" y="74" width="8" height="8" fill="var(--chart-4)"/>
+        <line x1="275" y1="82" x2="275" y2="128" stroke="var(--border)" stroke-dasharray="3,3"/>
+        <text x="342" y="34" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--foreground)">3. 절단 실 릿지</text>
+        <text x="342" y="50" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--muted-foreground)">+1.8mm</text>
+        <text x="308" y="166" text-anchor="middle" font-size="10" fill="var(--muted-foreground)">베이지 원사 하이라이트</text>
+
+        <rect x="304" y="114" width="8" height="8" fill="var(--chart-5)"/>
+        <line x1="308" y1="122" x2="308" y2="128" stroke="var(--border)" stroke-dasharray="3,3"/>
+        <text x="392" y="76" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--foreground)">4. 파이버 올 풀림</text>
+        <text x="392" y="92" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--muted-foreground)">edge = 0 ~ -9mm</text>
+        <text x="392" y="146" text-anchor="middle" font-size="10" fill="var(--muted-foreground)">경사사 158Hz + 잔털 255Hz</text>
+
+        <rect x="505" y="118" width="8" height="8" fill="var(--chart-6)"/>
+        <text x="530" y="76" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--foreground)">5. 내부 피부 / 안감</text>
+        <text x="530" y="92" text-anchor="middle" font-size="10" font-family="var(--font-mono)" fill="var(--muted-foreground)">edge &lt; 0</text>
+        <text x="530" y="146" text-anchor="middle" font-size="10" fill="var(--muted-foreground)">미러 UV 샘플링 + AO 보정</text>
+      </svg>
+      <div class="shots">
+        <figure>
+          <img src="./img/thumb_cloth_tear.jpg" alt="쇼군 상체 복부 찢김 근접 렌더">
+          <figcaption>쇼군 복부: 우하단 어깨 피부 아일랜드 <code>vec4(0.75, 0.82, 0.08, 0.06)</code> 및 흰색 올 풀림 단면.</figcaption>
+        </figure>
+        <figure>
+          <img src="./img/thumb_tights_tear.jpg" alt="쇼군 하반신 타이즈 외부 및 내부 찢김 근접 렌더">
+          <figcaption>쇼군 하반신: <code>cloth_ao &gt;= 0.82</code> 보정으로 외부 허벅지 및 절단 후 내부 골반 타이즈 모두 맑은 속살 노출.</figcaption>
+        </figure>
+      </div>
+      <div class="note">이브/타키는 별도 <code>abdomen.gd</code> 89×89 스키닝 복부 메시를 배치하고, 배꼽 창 영역에서 바인드 해시 디더로 <code>discard</code>해 깊이 정렬과 입체 음영을 유지합니다.</div>
+    </div>
+  </section>
+
+  <!-- Slide 4: 천 vs 갑옷 분기 및 상호작용 -->
+  <section class="slide" data-index="3">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>천과 금속 갑옷 분기 및 물리 상호작용 통합</h2>
+        <p>정점별 <code>v_armor</code>와 8레이어 PBR 클래스로 찢김·흠집 분기를 결정하고, 당기기·누르기·물 분사와 결합합니다.</p>
+      </div>
+      <div class="grid-2">
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <div class="col-block">
+            <h3>천과 타이즈 (<code>v_armor = 0</code>)</h3>
+            <ul>
+              <li>8세그먼트 테이퍼 슬릿(<code>pow(4u(1-u), 0.72)</code>)</li>
+              <li>속살 피부 노출(<code>M16_WaistCloth</code>는 어두운 안감)</li>
+              <li>내부 금속성 및 클리어코트 제거로 생피부 대비 유지</li>
+              <li>탄성 당기기 9링 PBD 허용, 16.5cm 초과 시 원형 파단</li>
+            </ul>
+          </div>
+          <div class="col-block">
+            <h3>금속 갑옷 (<code>v_armor = 1</code>)</h3>
+            <ul>
+              <li>찢김과 <code>discard</code> 없이 생철 흠집 및 도장 까짐 합성</li>
+              <li>정점 셰이더 3D 찌그러짐(함몰 -9.5mm, 외곽 융기 +3.0mm)</li>
+              <li>주 흠집 골, 밝은 베벨, 평행 잔 스크래치 3줄 절차 생성</li>
+              <li>고무줄 당기기 차단(<code>last_hit_armor = true</code>)</li>
+            </ul>
+          </div>
+          <div class="col-block">
+            <h3>쇼군 <code>M01_lowerbody</code> 섬 분류</h3>
+            <p>Union-Find로 연결 섬을 묶어 다리 본(<code>thigh_twist</code>, <code>calf</code>)을 포함한 6개 타이즈 섬(<code>y &gt; 0.18</code>) 전체를 속살 노출 대상으로 통일하고, 독립 갑옷 판(<code>loincloth</code>, <code>hip_flap</code>, 부츠 굽)은 100% 갑옷으로 보호합니다.</p>
+          </div>
+        </div>
+        <figure style="justify-content:center">
+          <img style="height:310px" src="./img/thumb_armor_damage.jpg" alt="쇼군 흉갑 금속 흠집 및 찌그러짐 렌더">
+          <figcaption>쇼군 흉갑(<code>M02_Upperbody</code>): 금속 함몰·생철 베벨과 클리어코트 박리 효과. 하단 경계는 천과 혼합 블렌드됩니다.</figcaption>
+        </figure>
+      </div>
+      <div class="grid-3">
+        <div class="stat">
+          <strong>당기기</strong>
+          <span><code>fabric_pull.gd</code> 9링 PBD 동심원 변위(최대 72mm)</span>
+        </div>
+        <div class="stat">
+          <strong>누르기</strong>
+          <span><code>press_offset</code> 가우시안 함몰(갑옷 15% 감쇠)</span>
+        </div>
+        <div class="stat">
+          <strong>물 분사</strong>
+          <span><code>wet_spots[16]</code> 흘러내리는 물방울 및 젖음 클리어코트</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 5: 텍스처 및 재질 사용 현황 -->
+  <section class="slide" data-index="4">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>캐릭터별 텍스처 및 셰이더 샘플러 사용 현황</h2>
+        <p>Godot 4.7.2 런타임 감사 결과 기준입니다. 쇼군은 UE4 멀티레이어 시스템을 WebGL2 16샘플러 예산 안에 맞춰 통합했습니다.</p>
+      </div>
+      <div class="grid-2">
+        <div class="col-block">
+          <h3>메시 서피스 고유 텍스처 수</h3>
+          <div class="legend">
+            <span class="legend-item"><span class="sw" style="background:var(--chart-1)"></span>메시</span>
+            <span class="legend-item"><span class="sw" style="background:var(--chart-2)"></span>서피스</span>
+            <span class="legend-item"><span class="sw" style="background:var(--chart-3)"></span>고유 텍스처</span>
+          </div>
+          <svg class="svg-box-short" viewBox="0 0 320 185" role="img" aria-label="캐릭터별 메시, 서피스, 고유 텍스처 수 막대 차트">
+            <line x1="36" y1="150" x2="306" y2="150" stroke="var(--border)" stroke-width="1"/>
+            <line x1="36" y1="112" x2="306" y2="112" stroke="var(--border)" stroke-dasharray="2,3" stroke-width="1"/>
+            <line x1="36" y1="74" x2="306" y2="74" stroke="var(--border)" stroke-dasharray="2,3" stroke-width="1"/>
+            <line x1="36" y1="36" x2="306" y2="36" stroke="var(--border)" stroke-dasharray="2,3" stroke-width="1"/>
+            <text x="28" y="153" text-anchor="end" font-size="10" fill="var(--muted-foreground)">0</text>
+            <text x="28" y="115" text-anchor="end" font-size="10" fill="var(--muted-foreground)">12</text>
+            <text x="28" y="77" text-anchor="end" font-size="10" fill="var(--muted-foreground)">24</text>
+            <text x="28" y="39" text-anchor="end" font-size="10" fill="var(--muted-foreground)">36</text>
+
+            <!-- Eve: 7, 19, 29 (scale: 114px = 36 => 3.167 px/u) -->
+            <rect x="52" y="128" width="18" height="22" fill="var(--chart-1)"/>
+            <text x="61" y="124" text-anchor="middle" font-size="9.5" fill="var(--foreground)">7</text>
+            <rect x="74" y="90" width="18" height="60" fill="var(--chart-2)"/>
+            <text x="83" y="86" text-anchor="middle" font-size="9.5" fill="var(--foreground)">19</text>
+            <rect x="96" y="58" width="18" height="92" fill="var(--chart-3)"/>
+            <text x="105" y="54" text-anchor="middle" font-size="9.5" fill="var(--foreground)">29</text>
+            <text x="83" y="168" text-anchor="middle" font-size="11" fill="var(--foreground)">이브 (53MB)</text>
+
+            <!-- Tachy: 4, 16, 25 -->
+            <rect x="142" y="137" width="18" height="13" fill="var(--chart-1)"/>
+            <text x="151" y="133" text-anchor="middle" font-size="9.5" fill="var(--foreground)">4</text>
+            <rect x="164" y="99" width="18" height="51" fill="var(--chart-2)"/>
+            <text x="173" y="95" text-anchor="middle" font-size="9.5" fill="var(--foreground)">16</text>
+            <rect x="186" y="71" width="18" height="79" fill="var(--chart-3)"/>
+            <text x="195" y="67" text-anchor="middle" font-size="9.5" fill="var(--foreground)">25</text>
+            <text x="173" y="168" text-anchor="middle" font-size="11" fill="var(--foreground)">타키 (48MB)</text>
+
+            <!-- Shogun: 21, 17, 32 -->
+            <rect x="232" y="83" width="18" height="67" fill="var(--chart-1)"/>
+            <text x="241" y="79" text-anchor="middle" font-size="9.5" fill="var(--foreground)">21</text>
+            <rect x="254" y="96" width="18" height="54" fill="var(--chart-2)"/>
+            <text x="263" y="92" text-anchor="middle" font-size="9.5" fill="var(--foreground)">17</text>
+            <rect x="276" y="49" width="18" height="101" fill="var(--chart-3)"/>
+            <text x="285" y="45" text-anchor="middle" font-size="9.5" fill="var(--foreground)">32</text>
+            <text x="263" y="168" text-anchor="middle" font-size="11" fill="var(--foreground)">쇼군 (26MB)</text>
+          </svg>
+        </div>
+        <div class="col-block">
+          <h3>WebGL2 16샘플러 한도 대비</h3>
+          <p>모든 셰이더가 한도(16) 아래에서 안전하게 컴파일됩니다.</p>
+          <svg class="svg-box-short" viewBox="0 0 320 185" role="img" aria-label="셰이더별 sampler2D 선언 수">
+            <!-- Limit line at x = 112 + 16*11 = 288 -->
+            <line x1="288" y1="18" x2="288" y2="154" stroke="var(--destructive)" stroke-width="1.5" stroke-dasharray="4,3"/>
+            <text x="284" y="13" text-anchor="end" font-size="9.5" fill="var(--destructive)">한도 16</text>
+
+            <!-- Rows: y=26, 52, 78, 104, 130 (x0=116, scale=10.75 px/sampler) -->
+            <text x="110" y="39" text-anchor="end" font-size="10" font-family="var(--font-mono)" fill="var(--foreground)">layered_pbr</text>
+            <rect x="116" y="27" width="118" height="16" fill="var(--chart-4)"/>
+            <text x="240" y="39" font-size="10" fill="var(--foreground)">11</text>
+
+            <text x="110" y="65" text-anchor="end" font-size="10" font-family="var(--font-mono)" fill="var(--foreground)">shogun_tear</text>
+            <rect x="116" y="53" width="108" height="16" fill="var(--chart-1)"/>
+            <text x="230" y="65" font-size="10" fill="var(--foreground)">10</text>
+
+            <text x="110" y="91" text-anchor="end" font-size="10" font-family="var(--font-mono)" fill="var(--foreground)">paragon_skin</text>
+            <rect x="116" y="79" width="86" height="16" fill="var(--chart-2)"/>
+            <text x="208" y="91" font-size="10" fill="var(--foreground)">8</text>
+
+            <text x="110" y="117" text-anchor="end" font-size="10" font-family="var(--font-mono)" fill="var(--foreground)">paragon_hair</text>
+            <rect x="116" y="105" width="65" height="16" fill="var(--chart-5)"/>
+            <text x="187" y="117" font-size="10" fill="var(--foreground)">6</text>
+
+            <text x="110" y="143" text-anchor="end" font-size="10" font-family="var(--font-mono)" fill="var(--foreground)">suit_tear</text>
+            <rect x="116" y="131" width="54" height="16" fill="var(--chart-3)"/>
+            <text x="176" y="143" font-size="10" fill="var(--foreground)">5</text>
+
+            <line x1="116" y1="154" x2="294" y2="154" stroke="var(--border)" stroke-width="1"/>
+            <text x="116" y="169" font-size="9.5" fill="var(--muted-foreground)">0</text>
+            <text x="202" y="169" font-size="9.5" fill="var(--muted-foreground)">8</text>
+            <text x="288" y="169" text-anchor="end" font-size="9.5" fill="var(--muted-foreground)">16</text>
+          </svg>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>캐릭터</th>
+              <th>재질 구조</th>
+              <th>주요 텍스처 해상도</th>
+              <th>찢김/갑옷 셰이더</th>
+              <th>특이사항</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>이브</td>
+              <td>glTF ORM PBR</td>
+              <td>수트·얼굴 2048², 레이스·헤어 1024²</td>
+              <td style="white-space:nowrap"><code>suit_tear</code><br>5샘플러</td>
+              <td><code>Metal01/02</code> 갑옷 분기, <code>Abdomen</code> 배꼽 메시</td>
+            </tr>
+            <tr>
+              <td>타키</td>
+              <td>glTF ORM PBR</td>
+              <td>수트·등갑옷·얼굴 2048², 위스프 512²</td>
+              <td style="white-space:nowrap"><code>suit_tear</code><br>5샘플러</td>
+              <td><code>Boost</code> 갑옷 분기, <code>WireEmissive</code> 8² 더미</td>
+            </tr>
+            <tr>
+              <td>쇼군</td>
+              <td>UE4 TenLayerBlend</td>
+              <td>전체 1024² (홍채 512²) + 공유 6종</td>
+              <td style="white-space:nowrap"><code>shogun_tear</code><br>10샘플러</td>
+              <td>미사용 3슬롯 제거 후 피부 2종 교체, 2패스 이방성 헤어</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 6: 라이브 인터랙티브 데모 -->
+  <section class="slide" data-index="5">
+    <div class="panel">
+      <div class="slide-head">
+        <h2>찢기 거리장(SDF) 및 복구 라이브 시뮬레이터</h2>
+        <p>캔버스 위를 드래그해 절개선을 긋고, 재질 분기와 복구 진행률(<code>closure</code>)을 직접 조정해 보세요.</p>
+      </div>
+      <div class="demo-bar">
+        <div class="seg" role="group" aria-label="재질 모드">
+          <button class="btn primary" id="modeCloth" type="button">천과 타이즈</button>
+          <button class="btn" id="modeArmor" type="button">금속 갑옷</button>
+        </div>
+        <label class="slider-wrap">
+          <span>복구 <code>closure</code></span>
+          <input type="range" id="closureSlider" min="0" max="1" step="0.01" value="0">
+          <span class="mono-label" id="closureVal">0.00</span>
+        </label>
+        <button class="btn" id="clearDemo" type="button">초기화</button>
+      </div>
+      <canvas id="tearDemo" width="696" height="270" aria-label="드래그 가능한 찢기 SDF 캔버스"></canvas>
+      <div class="note">천 모드: 테이퍼 함수 <code>pow(4u(1-u), 0.72)</code>와 지퍼 복구 <code>smoothstep</code> + 파이버 실밥 시뮬레이션. 갑옷 모드: 함몰·외곽 융기·생철 베벨·잔 스크래치 3줄 합성.</div>
+    </div>
+  </section>
+
+  <div class="nav">
+    <button class="btn" id="prevBtn" type="button">이전</button>
+    <span class="nav-status" id="navStatus">1 / 6</span>
+    <button class="btn primary" id="nextBtn" type="button">다음</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll('.tab')];
+  const slides = [...document.querySelectorAll('.slide')];
+  const prevBtn = document.getElementById('prevBtn');
+  const nextBtn = document.getElementById('nextBtn');
+  const navStatus = document.getElementById('navStatus');
+  let active = 0;
+
+  function showSlide(idx) {
+    active = Math.max(0, Math.min(slides.length - 1, idx));
+    tabs.forEach((t, i) => t.setAttribute('aria-selected', String(i === active)));
+    slides.forEach((s, i) => s.classList.toggle('active', i === active));
+    prevBtn.disabled = active === 0;
+    nextBtn.disabled = active === slides.length - 1;
+    navStatus.textContent = `${active + 1} / ${slides.length}`;
+    if (active === 5) renderDemo();
+  }
+  tabs.forEach((t, i) => t.addEventListener('click', () => showSlide(i)));
+  prevBtn.addEventListener('click', () => showSlide(active - 1));
+  nextBtn.addEventListener('click', () => showSlide(active + 1));
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') showSlide(active + 1);
+    if (e.key === 'ArrowLeft') showSlide(active - 1);
+  });
+
+  // Live SDF tear simulator using theme tokens
+  const canvas = document.getElementById('tearDemo');
+  const ctx = canvas.getContext('2d');
+  const modeCloth = document.getElementById('modeCloth');
+  const modeArmor = document.getElementById('modeArmor');
+  const closureSlider = document.getElementById('closureSlider');
+  const closureVal = document.getElementById('closureVal');
+  const clearDemo = document.getElementById('clearDemo');
+
+  let armorMode = false;
+  let closure = 0;
+  let dragStart = null;
+  let dragTip = null;
+  let strokes = [
+    { ax: 165, ay: 105, bx: 515, by: 165, seed: 1.317 }
+  ];
+
+  function hash(x) {
+    let h = Math.sin(x * 127.1 + 311.7) * 43758.5453123;
+    return h - Math.floor(h);
+  }
+  function fiberNoise(x) {
+    const i = Math.floor(x);
+    const f = x - i;
+    const s = f * f * (3 - 2 * f);
+    return (hash(i) * (1 - s) + hash(i + 1) * s) - 0.5;
+  }
+  function smoothstep(e0, e1, x) {
+    const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-6, e1 - e0)));
+    return t * t * (3 - 2 * t);
+  }
+  function cssVar(name, fallback) {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  }
+
+  function renderDemo() {
+    const W = canvas.width;
+    const H = canvas.height;
+    const isDark = cssVar('--background', '').startsWith('#0') || cssVar('--background', '').startsWith('#1') || cssVar('--background', '').startsWith('#2');
+    const bgBase = armorMode ? (isDark ? '#1e232c' : '#2e3642') : (isDark ? '#15171d' : '#1f232c');
+    const weaveCol = armorMode ? 'rgba(210,220,235,0.06)' : 'rgba(255,255,255,0.04)';
+    ctx.fillStyle = bgBase;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle fabric twill or brushed metal grain
+    ctx.strokeStyle = weaveCol;
+    ctx.lineWidth = 1;
+    if (armorMode) {
+      for (let y = 0; y < H; y += 6) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+    } else {
+      for (let x = -H; x < W + H; x += 14) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + H, H); ctx.stroke();
+      }
+    }
+
+    const list = dragStart && dragTip ? [...strokes, { ax: dragStart.x, ay: dragStart.y, bx: dragTip.x, by: dragTip.y, seed: 4.19 }] : strokes;
+    list.forEach((st, idx) => {
+      const dx = st.bx - st.ax;
+      const dy = st.by - st.ay;
+      const len = Math.hypot(dx, dy);
+      if (len < 12) return;
+      const ux = dx / len;
+      const uy = dy / len;
+      const nx = -uy;
+      const ny = ux;
+      const trim = len * 0.15;
+      const effLen = len * 0.70;
+      const steps = Math.max(40, Math.floor(effLen / 2.2));
+      const sx = st.ax + ux * trim;
+      const sy = st.ay + uy * trim;
+
+      if (armorMode) {
+        const strength = 1 - closure;
+        if (strength <= 0.01) return;
+        // Dent shadow bowl + ridge
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 42;
+        ctx.strokeStyle = `rgba(0,0,0,${0.32 * strength})`;
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + ux * effLen, sy + uy * effLen); ctx.stroke();
+        ctx.lineWidth = 50;
+        ctx.strokeStyle = `rgba(215,226,240,${0.12 * strength})`;
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + ux * effLen, sy + uy * effLen); ctx.stroke();
+        ctx.restore();
+
+        // Parallel fine scratches
+        [-18, -11, 13].forEach((off, si) => {
+          ctx.beginPath();
+          ctx.strokeStyle = `rgba(225,235,248,${0.65 * strength})`;
+          ctx.lineWidth = 1.2;
+          for (let i = 0; i <= steps; i++) {
+            const u = i / steps;
+            const d = u * effLen;
+            if (hash(Math.floor(d * 0.08) + si * 5.7 + idx) < 0.28) continue;
+            const j = fiberNoise(d * 0.07 + si * 3.1) * 4.5;
+            const px = sx + ux * d + nx * (off + j);
+            const py = sy + uy * d + ny * (off + j);
+            if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        });
+
+        // Bare steel bevel & dark gouge core
+        ctx.beginPath();
+        ctx.strokeStyle = `rgba(232,240,250,${0.92 * strength})`;
+        ctx.lineWidth = 9;
+        ctx.lineCap = 'round';
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const d = u * effLen;
+          const j = fiberNoise(d * 0.14 + st.seed) * 4.2;
+          const px = sx + ux * d + nx * j;
+          const py = sy + uy * d + ny * j;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.strokeStyle = `rgba(14,16,22,${0.95 * strength})`;
+        ctx.lineWidth = 3.8;
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const d = u * effLen;
+          const j = fiberNoise(d * 0.14 + st.seed) * 4.2;
+          const px = sx + ux * d + nx * j;
+          const py = sy + uy * d + ny * j;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      } else {
+        const topPts = [];
+        const botPts = [];
+        const maxW = Math.min(28, effLen * 0.115);
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const d = u * effLen;
+          const s = d * 0.012 + st.seed;
+          const taper = Math.pow(Math.max(0, 4 * u * (1 - u)), 0.72);
+          const zip = smoothstep(0, 0.27, closure - 0.73 * (1 - Math.abs(u * 2 - 1)));
+          const w = Math.max(0, maxW * taper * (1 - closure) - 18 * zip);
+          const drift = fiberNoise(s * 58) * 0.22;
+          const frayTop = fiberNoise(s * 119 + 4) * 0.25 + fiberNoise(s * 383 + 9) * 0.14;
+          const frayBot = fiberNoise(s * 119 - 4) * 0.25 + fiberNoise(s * 383 - 9) * 0.14;
+          const wt = w * (1 + drift + frayTop);
+          const wb = w * (1 - drift + frayBot);
+          topPts.push([sx + ux * d + nx * wt, sy + uy * d + ny * wt, wt, wb, sx + ux * d, sy + uy * d]);
+          botPts.push([sx + ux * d - nx * wb, sy + uy * d - ny * wb]);
+        }
+
+        // Rolled lip shadow
+        ctx.beginPath();
+        topPts.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+        for (let i = botPts.length - 1; i >= 0; i--) ctx.lineTo(botPts[i][0], botPts[i][1]);
+        ctx.closePath();
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = 'rgba(0,0,0,0.52)';
+        ctx.stroke();
+
+        // Inner skin cavity
+        ctx.fillStyle = '#d7cbc6';
+        ctx.fill();
+
+        // Edge AO darkening
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = 'rgba(72,48,42,0.55)';
+        ctx.stroke();
+
+        // Yarn ridge
+        ctx.lineWidth = 1.8;
+        ctx.strokeStyle = 'rgba(218,205,186,0.9)';
+        ctx.stroke();
+
+        // Frayed warp threads
+        ctx.lineWidth = 1.15;
+        for (let i = 3; i < topPts.length - 3; i += 3) {
+          const p = topPts[i];
+          const w = p[2];
+          if (w < 2.2) continue;
+          const r = hash(i * 1.8 + idx * 7.3);
+          ctx.strokeStyle = `rgba(116,98,82,${0.32 + 0.45 * r})`;
+          const span = r > 0.87 ? Math.min(w * 1.65, 22) : Math.min(w * 0.72, 11);
+          ctx.beginPath();
+          ctx.moveTo(p[0], p[1]);
+          ctx.lineTo(p[0] - nx * span + ux * (r - 0.5) * 4, p[1] - ny * span + uy * (r - 0.5) * 4);
+          ctx.stroke();
+          const b = botPts[i];
+          ctx.beginPath();
+          ctx.moveTo(b[0], b[1]);
+          ctx.lineTo(b[0] + nx * span * 0.8 - ux * (r - 0.5) * 4, b[1] + ny * span * 0.8 - uy * (r - 0.5) * 4);
+          ctx.stroke();
+        }
+      }
+    });
+
+    // Prompt hint in corner
+    ctx.fillStyle = 'rgba(235,240,248,0.62)';
+    ctx.font = '12px sans-serif';
+    ctx.fillText(armorMode ? '드래그해서 금속 흠집 추가' : '드래그해서 절개선 추가', 14, 22);
+  }
+
+  function pointerPos(e) {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) * (canvas.width / r.width),
+      y: (e.clientY - r.top) * (canvas.height / r.height)
+    };
+  }
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    dragStart = pointerPos(e);
+    dragTip = dragStart;
+    renderDemo();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragStart) return;
+    dragTip = pointerPos(e);
+    renderDemo();
+  });
+  function finishDrag() {
+    if (!dragStart || !dragTip) return;
+    if (Math.hypot(dragTip.x - dragStart.x, dragTip.y - dragStart.y) >= 18) {
+      if (strokes.length >= 8) strokes.shift();
+      strokes.push({ ax: dragStart.x, ay: dragStart.y, bx: dragTip.x, by: dragTip.y, seed: strokes.length * 1.317 + 0.5 });
+    }
+    dragStart = null;
+    dragTip = null;
+    renderDemo();
+  }
+  canvas.addEventListener('pointerup', finishDrag);
+  canvas.addEventListener('pointercancel', finishDrag);
+
+  modeCloth.addEventListener('click', () => {
+    armorMode = false;
+    modeCloth.classList.add('primary');
+    modeArmor.classList.remove('primary');
+    renderDemo();
+  });
+  modeArmor.addEventListener('click', () => {
+    armorMode = true;
+    modeArmor.classList.add('primary');
+    modeCloth.classList.remove('primary');
+    renderDemo();
+  });
+  closureSlider.addEventListener('input', () => {
+    closure = parseFloat(closureSlider.value);
+    closureVal.textContent = closure.toFixed(2);
+    renderDemo();
+  });
+  clearDemo.addEventListener('click', () => {
+    strokes = [];
+    renderDemo();
+  });
+  renderDemo();
+})();
+</script>
+</body>
+</html>
