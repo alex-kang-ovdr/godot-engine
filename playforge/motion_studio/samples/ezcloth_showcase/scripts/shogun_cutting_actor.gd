@@ -36,6 +36,7 @@ var clip_index := 0
 var anim_time := 0.0
 var show_colliders := false
 var show_sim_mesh := false
+var mesh_focus := ""
 var last_col_stats := {"disabled": 0, "active": 0, "colliding": 0}
 var last_wind_vec := Vector3.ZERO
 var wind_params := [1.0, 0.0, 10.0, 0.45, 4.2]
@@ -422,7 +423,10 @@ func _refresh_debug_overlay() -> void:
 		"active": int(col_pts.get("active_count", 0)),
 		"colliding": int(col_pts.get("colliding_count", 0)),
 	}
-	panel_debug.draw(col_shapes, armor.panels if show_sim_mesh else [], show_colliders, false, show_sim_mesh, model.sim_points, model.sim_alpha, show_sim_mesh, PackedFloat32Array(), model.sim_indices, PackedVector3Array(), false, PackedVector3Array(), show_colliders, 0.0, col_pts)
+	var panels: Array = armor.panels if show_sim_mesh else []
+	if mesh_focus not in ["","all"]:
+		panels = panels.filter(func(panel): return panel.kind == mesh_focus)
+	panel_debug.draw(col_shapes, panels, show_colliders, false, show_sim_mesh, model.sim_points, model.sim_alpha, show_sim_mesh and mesh_focus in ["","all"], PackedFloat32Array(), model.sim_indices, PackedVector3Array(), false, PackedVector3Array(), show_colliders, 0.0, col_pts)
 
 func set_show_colliders(on: bool) -> void:
 	show_colliders = on

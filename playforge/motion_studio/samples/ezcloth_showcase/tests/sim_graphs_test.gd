@@ -238,12 +238,24 @@ func run() -> void:
 			assert(found_points and lab.cloth_view.range_count > 0)
 			var default_standard: float = g.standard_defaults[id]
 			var default_stretch: float = g.stretch_defaults[id]
+			var other_hair := "hair" if id == "fringe" else "fringe"
+			var untouched := solvers_for(lab,role,other_hair) if role == "eve" and id in ["hair","fringe"] else []
 			assert(g.change(lab,"ez_standard_set",{"part":id,"value":0.37}))
 			assert(is_equal_approx(g.data[id].standard,0.37))
 			assert(is_equal_approx(g.data[id].stretch,default_stretch))
 			for i in 3: lab._physics_process(1.0/60)
 			if role == "eve" and id in ["hair","fringe"]:
-				var other := "hair" if id == "fringe" else "fringe"
+				var other := other_hair
+				assert(untouched == solvers_for(lab,role,other))
+				var fills := 0
+				for j in mesh.get_surface_count():
+					if mesh.surface_get_material(j) == lab.cloth_view.fill: fills += 1
+				assert(fills == cloths_for(lab,role,id).size())
+				for mode in [3,2,0,1]:
+					g.part_view = mode
+					lab._set_view_mode(1)
+					assert(lab.cloth_view.visible == (mode != 0))
+					assert((lab.cloth_view.bone_count > 0) == (mode == 2))
 				assert(not cloths_for(lab,role,other).is_empty())
 				for cloth in cloths_for(lab,role,other):
 					assert(is_equal_approx(cloth.settings.standardStiffness,g.standard_defaults[other]))

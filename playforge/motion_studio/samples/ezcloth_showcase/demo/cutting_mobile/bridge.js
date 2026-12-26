@@ -121,7 +121,7 @@
   };
   const actions = ['eve','tachy','shogun','suit','hair','cut','pull','water','press','camera','fringe','tie','home','full','motion','collider','view_mode','lod'];
   // DEV_ONLY_BEGIN
-  actions.push('graph_open','graph_close');
+  actions.push('graph_open','graph_close','graph_view');
   // DEV_ONLY_END
   addEventListener('message', e => {
     if(e.origin!==location.origin || e.source!==parent || e.data?.type!=='cut-command') return;

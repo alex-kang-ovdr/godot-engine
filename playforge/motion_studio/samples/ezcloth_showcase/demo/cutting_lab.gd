@@ -307,8 +307,10 @@ func _set_view_mode(mode: int) -> void:
 	if mode not in [1,4]: sim_graphs.overlay = false
 	view_mode = mode
 	# Keep the editor open while hiding accessory, hair and chest mesh overlays.
-	if sim_graphs.overlay and sim_graphs.active == "reference_pose": mode = 0
+	if sim_graphs.overlay and (role != "shogun" or sim_graphs.active == "reference_pose" or sim_graphs.part_view != 1):
+		mode = 0
 	if role == "shogun":
+		actor.mesh_focus = sim_graphs.part if sim_graphs.overlay else ""
 		actor.show_sim_mesh = mode in [1,4]
 		actor.set_show_colliders(mode in [3,4])
 	else:

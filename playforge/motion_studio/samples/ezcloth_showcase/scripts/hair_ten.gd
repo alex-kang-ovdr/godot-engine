@@ -25,8 +25,6 @@ const STEP := 1.0/60.0
 
 # Select before configuring ribbons. The two-pass baseline remains available for A/B runs.
 var contact_mode := "edge"
-var graph_curves: Dictionary = {}
-## Optional per selectable hair part curves. Empty preserves the legacy shared profile.
 var graph_curves_by_part: Dictionary = {}
 var _effective_mass := PackedFloat32Array()
 var ribbons: Array[Dictionary] = []
@@ -52,6 +50,10 @@ func _rotation_frame(h) -> Transform3D:
 	# World inertia is opposite to rig rotation in the head-local simulation.
 	# The head pose is sampled before solving. Its origin already drives acceleration.
 	return Transform3D(h.previous.basis.orthonormalized().transposed(), Vector3.ZERO)
+
+func _curves_for_zone(h, zone: int) -> Dictionary:
+	var part_id := "fringe" if zone == h.Zone.FRONT_BANG else "hair"
+	return graph_curves_by_part.get(part_id, {})
 
 # Keep the common driver indices, including the gaps left by palm spheres.
 func bind_body(h, shapes: Array[Dictionary]) -> bool:
@@ -153,7 +155,7 @@ func update_body(rig: Skeleton3D, head_world: Transform3D, poses: Array[Transfor
 		_local_poses[tail_shapes[i].source] = inv * tail_poses[i]
 	return tail_set.set_driver_poses(_local_poses)
 
-func configure(h) -> bool:
+func configure(h, target_part := "") -> bool:
 	# Standalone viewers have no arm or torso drivers.
 	if not _arm_set:
 		_arm_set = ClassDB.instantiate("EzClothCollisionSet")
@@ -161,7 +163,10 @@ func configure(h) -> bool:
 		face.source = 0
 		var poses: Array[Transform3D] = [h.face_pose]
 		if not _arm_set.configure([face]) or not _arm_set.set_driver_poses(poses): return false
-	_effective_mass = h.p_inv_mass.duplicate()
+	if quad_count != h.sim_quads.size() or _effective_mass.size() != h.p_inv_mass.size():
+		target_part = ""
+	if target_part.is_empty():
+		_effective_mass = h.p_inv_mass.duplicate()
 	var frame := _rotation_frame(h)
 	var rows := PackedInt32Array()
 	rows.resize(h.strands.size())
@@ -169,11 +174,15 @@ func configure(h) -> bool:
 	for q in h.sim_quads:
 		rows[h.p_strand_id[q.a]] += 1
 	var next: Array[Dictionary] = []
+	if not target_part.is_empty():
+		for old_ribbon in ribbons:
+			if not SimGraphs.hair_part(old_ribbon.zone, h.Zone.FRONT_BANG, target_part): next.append(old_ribbon)
 	for sid in rows.size():
 		if rows[sid] < 2: continue
 		var strand: Dictionary = h.strands[sid]
 		var part_id := "fringe" if strand.zone == h.Zone.FRONT_BANG else "hair"
-		var curves: Dictionary = graph_curves_by_part.get(part_id, graph_curves)
+		if not target_part.is_empty() and part_id != target_part: continue
+		var curves: Dictionary = _curves_for_zone(h, strand.zone)
 		var ids := PackedInt32Array()
 		var pose := PackedVector3Array()
 		var m := Profile.new()
@@ -187,6 +196,7 @@ func configure(h) -> bool:
 				m.sim_rest.append(h.p_rest[id])
 				m.sim_depth_t.append(float(r)/(rows[sid]-1))
 				var depth := float(r) / (rows[sid] - 1)
+				if not target_part.is_empty(): _effective_mass[id] = h.p_inv_mass[id]
 				if SimGraphs.fixed(curves,depth): _effective_mass[id] = 0.0
 				var mobile := _effective_mass[id] > 0.0
 				m.sim_alpha.append(1.0 if mobile else 0.0)
@@ -242,12 +252,17 @@ func configure(h) -> bool:
 		cloth.solver.set_collision_set(_collision_set(h, strand.zone))
 		var region: Vector2 = [WetLoad.BANG,WetLoad.TAIL,WetLoad.LONG][strand.zone]
 		next.append({"region":region,"wet":0.0,"scale":Vector2.ONE,"sid":sid,"ids":ids,"cloth":cloth,"rest":m.sim_rest,"zone":strand.zone})
+	if not target_part.is_empty(): next.sort_custom(func(a,b): return a.sid < b.sid)
 	ribbons = next
 	_style = Vector2.INF
 	_limit_settings = Vector2.INF
 	quad_count = h.sim_quads.size()
-	elapsed = 0.0
+	if target_part.is_empty(): elapsed = 0.0
 	return true
+
+func configure_part(h, part: String) -> bool:
+	if part not in ["hair", "fringe"]: return false
+	return configure(h, part)
 
 # Bind topology once, including the filtered pairs after a cut. The native
 # pass works across all solver ribbons, in the common head-local frame.
@@ -289,8 +304,7 @@ func _bind_style(h, style: Vector2) -> bool:
 # all ribbons have shared their predictions for strand separation.
 func _bind_limits(h, tuning: Vector2) -> bool:
 	for ribbon in ribbons:
-		var part_id := "fringe" if ribbon.zone == h.Zone.FRONT_BANG else "hair"
-		var curves: Dictionary = graph_curves_by_part.get(part_id, graph_curves)
+		var curves: Dictionary = _curves_for_zone(h, ribbon.zone)
 		var indices := PackedInt32Array()
 		var radii := PackedFloat32Array()
 		var planes := PackedVector4Array()

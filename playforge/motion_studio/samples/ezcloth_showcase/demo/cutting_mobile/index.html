@@ -268,14 +268,14 @@
     .gizmo-icon-btn[aria-pressed="true"] { border-color: #42e5d4; color: #42e5d4; background: #14302d; }
     .tools { width: min(100%, 620px); }
     /* DEV_ONLY_BEGIN */
-    #deform-btn[aria-expanded=true] { color:#6ae7da; border-color:#42e5d4; background:#14302d; }
+    :is(#deform-btn,#ezcloth-btn)[aria-expanded=true] { color:#6ae7da; border-color:#42e5d4; background:#14302d; }
     @media(max-width:470px) {
-      body:has(#deform-btn:not([hidden])) h1 span { display:none; }
-      body:has(#deform-btn:not([hidden])) .header-actions { justify-content:flex-end; }
+      body:has(#ezcloth-btn:not([hidden])) h1 span { display:none; }
+      body:has(#ezcloth-btn:not([hidden])) .header-actions { justify-content:flex-end; }
     }
     @media(max-width:390px) {
-      body:has(#deform-btn:not([hidden])) .docs-btn { padding:0 5px; font-size:11px; }
-      body:has(#deform-btn:not([hidden])) .docs-btn svg { display:none; }
+      body:has(#ezcloth-btn:not([hidden])) .docs-btn { padding:0 5px; font-size:11px; }
+      body:has(#ezcloth-btn:not([hidden])) .docs-btn svg { display:none; }
     }
     /* DEV_ONLY_END */
     .tools button { height: 44px; }
@@ -289,7 +289,7 @@
     #walk-params-actions #walk-save { background:#68e7d4; color:#0c1521; }
     #walk-params-panel { position:absolute; z-index:8; bottom:calc(100% - 1px); width:100%; max-height:calc(100dvh - 125px); overflow:auto; padding:9px; border:1px solid #415164; border-radius:12px 12px 0 0; background:#0c1521f5; color:#e7f1ff; }
     #walk-params-panel:not([hidden]) + #walk-params-actions { border-radius:0 0 12px 12px; }
-    html[data-fixed] :is(#walk-secondary-row,#sim-graph-panel,#sim-graph-reopen) { display:none !important; }
+    html[data-fixed] :is(#walk-secondary-row,#sim-graph-panel) { display:none !important; }
     #walk-editor { display:flex; align-items:center; gap:6px; margin-bottom:9px; font-size:12px; color:#acbdcc; }
     #walk-editor button { height:29px; flex:1; justify-content:center; font-size:12px; border-radius:7px; background:#172636; border:1px solid #344456; }
     #walk-editor button[aria-pressed=true] { background:#40372d; color:#ffc57b; border-color:#ac8352; }
@@ -570,19 +570,15 @@
     .min-normal button[aria-pressed="false"] ~ * { opacity:.4; cursor:not-allowed; }
     .min-normal input:disabled { cursor:not-allowed; }
     @media(max-width:480px) { .graph-option button,.graph-option label { font-size:10px; } }
-    #sim-graph-reopen {
-      position: absolute;
-      left: 10px;
-      bottom: 10px;
-      z-index: 4;
-      height: 32px;
-      padding: 0 11px;
-      border: 1px solid #4a5e74;
-      border-radius: 16px;
-      background: rgba(12, 21, 33, 0.92);
-      color: var(--gold);
-      font-size: 12px;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    #sim-graph-view { padding:0; width:26px; flex:none; color:var(--cyan,#63e6d4); }
+    #sim-graph-view svg { width:17px; height:17px; }
+    #sim-graph-view[data-mode="0"] { color:#8997a7; }
+    @media(max-width:410px) {
+      body:has(#ezcloth-btn:not([hidden])) h1 { display:none; }
+      body:has(#ezcloth-btn:not([hidden])) .header-actions { grid-column:1/-1; margin:0 5px; gap:3px; justify-content:space-between; }
+      body:has(#ezcloth-btn:not([hidden])) .actors { min-width:0; flex:1; max-width:165px; }
+      body:has(#ezcloth-btn:not([hidden])) .docs-btn { padding:0 4px; font-size:11px; }
+      body:has(#ezcloth-btn:not([hidden])) .docs-btn svg { display:none; }
     }
     @media (max-width: 600px) {
       #sim-graph-panel {
@@ -669,6 +665,7 @@
     </button>
     <!-- DEV_ONLY_BEGIN -->
     <button type="button" id="deform-btn" class="docs-btn" aria-controls="walk-secondary-row" aria-expanded="false" hidden>Deform</button>
+    <button type="button" id="ezcloth-btn" class="docs-btn" aria-controls="sim-graph-panel" aria-expanded="false" hidden>EzCloth</button>
     <!-- DEV_ONLY_END -->
     <div class="actors group" role="group" aria-label="캐릭터">
       <button data-cmd="eve" aria-pressed="false">이브</button>
@@ -752,10 +749,10 @@
       </header>
       <div id="bone-fields"></div>
     </section>
-    <button type="button" id="sim-graph-reopen" hidden aria-controls="sim-graph-panel" title="그래프 편집">그래프 편집</button>
     <section id="sim-graph-panel" role="region" aria-label="심메시 그래프 조절" hidden>
       <div class="sim-graph-head">
         <select class="sim-graph-parts" aria-label="적용 부위"></select>
+        <button type="button" id="sim-graph-view" class="sim-graph-icon" aria-label="선택 부위 보기"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg></button>
         <select id="chest-mapping" aria-label="가슴 매핑 방식" hidden>
           <option value="C">C 본</option><option value="D">D 표면</option>
         </select>
@@ -1183,6 +1180,7 @@
     // DEV_ONLY_BEGIN
       receiveBones(state);
       receiveGraphs(state);
+      syncPartView(state.part_view ?? 1);
     // DEV_ONLY_END
       if (Number.isInteger(state.view_mode)) syncViewMode(state.view_mode);
     // DEV_ONLY_BEGIN
@@ -1288,13 +1286,27 @@
     }
     let latestBoneRole='';
     const simGraphPanel = find('#sim-graph-panel');
-    const simGraphReopen = find('#sim-graph-reopen');
+    const clothButton = find('#ezcloth-btn');
+    const partView = find('#sim-graph-view');
+    function syncPartView(mode) {
+      if (partView.dataset.mode === String(mode)) return;
+      partView.dataset.mode = mode;
+      partView.title = '선택 부위 · ' + ['숨김','심메시','본','파티클'][mode];
+      partView.setAttribute('aria-label',partView.title + ' · 탭하여 전환');
+      partView.querySelector('path').setAttribute('d',[
+        'M3 3l18 18M9 5Q16 3 22 12l-3 4M5 7l-3 5q5 8 14 6',
+        'M3 5h18v14H3zM3 12h18M9 5v14M15 5v14',
+        'M5 19l1-6L19 5l-8 13zM6 13l5 5M5 19l4-4',
+        'M6 6h2v2H6zM16 6h2v2h-2zM6 16h2v2H6zM16 16h2v2h-2zM11 11h2v2h-2z'
+      ][mode]);
+    }
     const simGraphStatus = find('#sim-graph-status');
     function syncSimGraphVisibility(open = false, clothView = false) {
       const visible = clothView && open && Object.keys(graphData).length > 0;
       const opening = visible && simGraphPanel.hidden;
       simGraphPanel.hidden = !visible;
-      simGraphReopen.hidden = fixedProfile || !clothView || visible || !ready;
+      clothButton.hidden = fixedProfile || !ready;
+      clothButton.setAttribute('aria-expanded',String(visible));
       if (opening) {
         if (!walkParamsPanel.hidden) showWalkParams(false);
         drawAllSimGraphs();
@@ -1318,7 +1330,8 @@
     });
     // DEV_ONLY_BEGIN
     find('#sim-graph-close').addEventListener('click', () => sendCommand('graph_close'));
-    simGraphReopen.addEventListener('click', () => sendCommand('graph_open'));
+    clothButton.addEventListener('click', () => sendCommand(simGraphPanel.hidden ? 'graph_open' : 'graph_close'));
+    partView.addEventListener('click', () => sendCommand('graph_view'));
 
     // SimMesh 3-in-1-row real-time curve editor (Ref Pos 강성 / 레퍼런스 포즈 / 밴딩 강성)
     const GRAPH_KEYS = ['base', 'reference_pose', 'bend'];

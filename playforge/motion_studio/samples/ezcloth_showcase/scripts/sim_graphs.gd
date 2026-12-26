@@ -58,6 +58,7 @@ var data := {}
 var saved := ""
 var dirty := false
 var overlay := false
+var part_view := 1 # 1 graph, 3 particles, 2 mapped bones, 0 hidden
 var authored_ranges := {}
 const PARAMS := ["fixed_pct","standard","stretch","standard_enabled","stretch_enabled","ref_enabled","bend_enabled","volume_enabled","volume","bend_angle","min_normal","min_cm"]
 var extra_defaults := {}
@@ -301,13 +302,11 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 			elif not lab.dynamics.apply_surface_graphs(next): return false
 			lab._apply_cloth_slomo()
 		elif id in ["hair", "fringe"]:
-			var hair_parts: Dictionary = overrides.duplicate(true)
-			hair_parts[id] = next
-			lab.actor.hair.ten.graph_curves_by_part = {}
-			for hair_part_id in ["hair", "fringe"]:
-				if hair_parts.has(hair_part_id): lab.actor.hair.ten.graph_curves_by_part[hair_part_id] = hair_parts[hair_part_id]
-			lab.actor.hair.ten.graph_curves = hair_parts.get("hair", {})
-			lab.actor.hair.ten.quad_count = -1
+			var hair = lab.actor.hair
+			hair.ten.graph_curves_by_part[id] = next
+			if not hair.ten.configure_part(hair,id):
+				hair.ten.graph_curves_by_part[id] = overrides[id]
+				return false
 		elif id == "tie":
 			lab.tie.ten.graph_curves = next
 			lab.tie._ten_rows = -1

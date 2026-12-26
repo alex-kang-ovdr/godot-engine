@@ -78,15 +78,20 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 	var focus := ""
 	if sim_graphs and sim_graphs.overlay and mode in [1,4]:
 		focus = sim_graphs.part
+		mode = sim_graphs.part_view
+		if mode == 0:
+			visible = false
+			return
 		constraint_mode = 0
-	var ref_only: bool = not focus.is_empty() and sim_graphs.active == "reference_pose"
+	var graph_view := mode == 1 and not focus.is_empty()
+	var ref_only: bool = graph_view and sim_graphs.active == "reference_pose"
 	if ref_only: mode = 0
 	var bones := mode == 2 or mode == 4
 	var solid := not shogun and mode in [1,4]
 	var particles := not shogun and mode in [3,4]
 	var has_tie: bool = tie != null and tie.available and tie.ten != null
-	var show_points: bool = not focus.is_empty() and sim_graphs.active == "base" and mode != 4
-	var show_ranges: bool = not focus.is_empty() and sim_graphs.active in ["base", "reference_pose"]
+	var show_points: bool = graph_view and sim_graphs.active == "base" or (shogun and mode == 3 and not focus.is_empty())
+	var show_ranges: bool = graph_view and sim_graphs.active in ["base", "reference_pose"]
 	visible = bones or solid or particles or constraint_mode != 0 or show_points or show_ranges
 	if not visible: return
 	var segments := PackedVector3Array()
@@ -115,7 +120,8 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 			mask = h.ten._constraints.read_contact_mask()
 		for ribbon in h.ten.ribbons:
 			var part_id := "fringe" if ribbon.zone == h.Zone.FRONT_BANG else "hair"
-			if show_ranges and focus in [part_id,"all"]: _ranges(ribbon.cloth, head)
+			if focus not in ["",part_id,"all"]: continue
+			if show_ranges: _ranges(ribbon.cloth, head)
 			if constraint_mode: _append_constraints(segments, ribbon.cloth, head, constraint_mode)
 			if not solid and not particles: continue
 			var points := PackedVector3Array()
@@ -127,7 +133,7 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 					graph.append(sim_graphs.heat(part_id, t, h.p_vtx_stiff[id]) if sim_graphs else h.p_vtx_stiff[id])
 			var ribbon_points := hair_points and focus in ["", part_id, "all"]
 			_surface(ribbon.cloth, points, graph, ribbon_points, ribbon.ids, mask)
-		if has_tie:
+		if has_tie and focus in ["","all","tie"]:
 			if show_ranges and focus in ["tie","all"]: _ranges(tie.ten, tie._frame())
 			if constraint_mode: _append_constraints(segments, tie.ten, tie._frame(), constraint_mode)
 			if solid or particles:
@@ -138,6 +144,7 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 						for i in heat.size(): heat[i] = sim_graphs.heat("tie", 1.0 - heat[i], heat[i])
 				_surface(tie.ten, tie._frame() * tie.ten.points, heat, particles or (show_points and focus in ["tie","all"]))
 		for k in dynamics.patches.size():
+			if focus not in ["","all","chest"]: break
 			var patch = dynamics.patches[k]
 			if show_ranges and focus in ["chest","all"] and dynamics.mirrored_grid:
 				_ranges(patch, Transform3D.IDENTITY)
@@ -186,20 +193,22 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 					previous = point
 	else:
 		var hair = actor.hair
-		var mapped := {}
-		for strand in hair.strands:
-			for id in strand.bones: mapped[id] = true
-		if dynamics and not dynamics._inputs.is_empty():
-			for id in dynamics.tips: mapped[id] = true
-		lines.surface_begin(Mesh.PRIMITIVE_LINES, material)
-		for i in rig.get_bone_count():
-			var parent := rig.get_bone_parent(i)
-			if parent < 0 or mapped.has(i): continue
-			_line(world * rig.get_bone_global_pose(parent).origin, world * rig.get_bone_global_pose(i).origin, BONE)
-		lines.surface_end()
+		if focus.is_empty():
+			var mapped := {}
+			for strand in hair.strands:
+				for id in strand.bones: mapped[id] = true
+			if dynamics and not dynamics._inputs.is_empty():
+				for id in dynamics.tips: mapped[id] = true
+			lines.surface_begin(Mesh.PRIMITIVE_LINES, material)
+			for i in rig.get_bone_count():
+				var parent := rig.get_bone_parent(i)
+				if parent < 0 or mapped.has(i): continue
+				_line(world * rig.get_bone_global_pose(parent).origin, world * rig.get_bone_global_pose(i).origin, BONE)
+			lines.surface_end()
 		var head: Transform3D = world * rig.get_bone_global_pose(hair.head_bone)
 		for sid in hair.strands.size():
 			var st: Dictionary = hair.strands[sid]
+			if not focus.is_empty() and not sim_graphs.hair_part(st.zone,hair.Zone.FRONT_BANG,focus): continue
 			var rows: int = st.rows
 			if hair_cut: rows = hair_cut._limits.get(sid, rows)
 			var end_u := float(rows - 1) / maxi(1, st.rows - 1)
@@ -213,12 +222,12 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 					# The last mapped joint ends on the live rail, including after a cut.
 					tip = head * ((hair.p_pos[st.left_ids[rows-1]] + hair.p_pos[st.right_ids[rows-1]]) * 0.5)
 				_bone(start, tip)
-		if dynamics and not dynamics._inputs.is_empty():
+		if focus in ["","all","chest"] and dynamics and not dynamics._inputs.is_empty():
 			for i in 2:
 				var input: Transform3D = dynamics._inputs[i]
 				var pivot: Vector3 = input.origin + dynamics.sync_shift[i] + dynamics.touch_shift[i]
 				_bone(pivot, input * (Vector3.BACK * dynamics.lever_length + dynamics.offsets[i]))
-	if has_tie:
+	if has_tie and focus in ["","all","tie"]:
 		var cloth: Skeleton3D = tie._cloth
 		for piece in tie._pieces:
 			for i in piece.pos.size()-1:

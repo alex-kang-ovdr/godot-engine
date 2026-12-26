@@ -205,6 +205,7 @@ func _publish(busy: bool = false) -> void:
 	if view_mode in [1,2] and dynamics and sim_graphs.labels.has("chest"):
 		payload["bone_options"] = dynamics.bone_options
 	payload["graph_editing"] = graph_return_mode >= 0
+	payload["part_view"] = sim_graphs.part_view
 	if graph_return_mode >= 0 and not busy:
 		payload.merge({"graph_metrics":_graph_metrics(), "ez_graphs":sim_graphs.data, "graph_labels":sim_graphs.labels, "graph_dirty":sim_graphs.dirty,
 			"graph_revision":sim_graphs.revision, "active_graph":sim_graphs.active, "graph_part":sim_graphs.part})
@@ -271,18 +272,20 @@ func _process(_dt:float) -> void:
 				graph_return_mode = -1
 				sim_graphs.overlay = false
 				var next_view := int(VIEW_CYCLE[(VIEW_CYCLE.find(view_mode)+1) % VIEW_CYCLE.size()])
-				# DEV_ONLY_BEGIN
-				if next_view == 1:
-					graph_return_mode = 1
-					sim_graphs.overlay = true
-				# DEV_ONLY_END
 				_set_view_mode(next_view)
 				_publish()
 			# DEV_ONLY_BEGIN
+			"graph_view":
+				if graph_return_mode < 0: continue
+				var cycle := [1,3,0] if role == "shogun" else [1,3,2,0]
+				sim_graphs.part_view = cycle[(cycle.find(sim_graphs.part_view)+1) % cycle.size()]
+				_set_view_mode(1)
+				_publish()
 			"graph_open", "graph_close":
 				if e[0] == "graph_open":
-					if view_mode != 1: continue
-					graph_return_mode = 1
+					if graph_return_mode >= 0: continue
+					graph_return_mode = view_mode
+					sim_graphs.part_view = 1
 					sim_graphs.overlay = true
 					_set_view_mode(1)
 				else:
@@ -312,6 +315,7 @@ func _process(_dt:float) -> void:
 			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_fixed_pct_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set","ez_ref_enabled_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set":
 				if graph_return_mode >= 0 and e.size() == 2 and e[1] is Dictionary:
 					if sim_graphs.change(self, e[0], e[1]):
+						if e[0] == "ez_curve_select": sim_graphs.part_view = 1
 						constraint_mode = 0
 						sim_graphs.overlay = true
 						_set_view_mode(view_mode)
