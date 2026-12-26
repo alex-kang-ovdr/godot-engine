@@ -295,9 +295,9 @@ func _bind_limits(h, tuning: Vector2) -> bool:
 			var minimum: float = h.p_support[id] + tuning.y - n.dot(h.p_rest[id])
 			var radius: float = h.p_max_dist[id] * tuning.x
 			if ribbon.zone == h.Zone.FRONT_BANG: radius = minf(radius, 0.18)
+			var depth := float(i / 2) / maxi(1, ribbon.ids.size() / 2 - 1)
 			if graph_curves.has("reference_pose"):
-				var depth := float(i / 2) / maxi(1, ribbon.ids.size() / 2 - 1)
-				radius = SimGraphs.travel_cm(graph_curves,depth,0.0) * 0.01
+				radius = SimGraphs.travel_cm(graph_curves,depth,radius * 100.0) * 0.01
 			if ribbon.zone == h.Zone.TACHY_HAIR and h.p_row[id] < 2:
 				minimum = maxf(0.0, minimum)
 			indices.append(i)

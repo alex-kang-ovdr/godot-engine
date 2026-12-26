@@ -16,7 +16,8 @@ static func distance_strength(curves: Dictionary, t: float) -> float:
 	return 0.0 if k <= FREE_LIMIT else k
 
 static func travel_cm(curves: Dictionary, t: float, fallback: float) -> float:
-	return 100.0 * sample(curves.reference_pose,t) if curves.has("reference_pose") else fallback
+	if not curves.has("reference_pose") or distance_strength(curves,t) <= 0.0: return fallback
+	return 100.0 * sample(curves.reference_pose,t)
 
 static func bind_radial_mask(profile: Dictionary, curves: Dictionary, depths: PackedFloat32Array) -> void:
 	if not curves.has("base"): return
@@ -156,6 +157,7 @@ func _refresh() -> void:
 
 func heat(id: String, t: float, original: float) -> float:
 	if part != "all" and part != id: return original
+	if active == "reference_pose" and distance_strength(overrides[id],t) <= 0.0: return original
 	if overlay and active == "bend": return sample(data[id].bend, t)
 	if not overrides.get(id, {}).has(active): return original
 	return sample(overrides[id][active], t)

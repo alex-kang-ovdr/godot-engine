@@ -13,6 +13,8 @@ var material := StandardMaterial3D.new()
 
 var range_mesh := MultiMesh.new()
 var range_count := 0
+var range_links := PackedVector3Array()
+var range_colors := PackedColorArray()
 
 func _ready() -> void:
 	var spheres := MultiMeshInstance3D.new()
@@ -26,10 +28,12 @@ func _ready() -> void:
 	tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	tint.no_depth_test = true
 	tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	tint.albedo_color = Color(0.2, 0.77, 1.0, 0.14)
+	tint.vertex_color_use_as_albedo = true
+	tint.albedo_color = Color(1,1,1,0.10)
 	tint.render_priority = 7
 	sphere.material = tint
 	range_mesh.transform_format = MultiMesh.TRANSFORM_3D
+	range_mesh.use_colors = true
 	range_mesh.mesh = sphere
 	spheres.multimesh = range_mesh
 	add_child(spheres)
@@ -63,11 +67,15 @@ func _line(a: Vector3, b: Vector3, color: Color) -> void:
 func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0, hair_cut = null) -> void:
 	lines.clear_surfaces()
 	range_count = 0
+	range_links.clear()
+	range_colors.clear()
 	range_mesh.visible_instance_count = 0
 	var focus := ""
 	if sim_graphs and sim_graphs.overlay and mode in [1,4]:
 		focus = sim_graphs.part
 		constraint_mode = 0
+	var ref_only: bool = not focus.is_empty() and sim_graphs.active == "reference_pose"
+	if ref_only: mode = 0
 	var bones := mode == 2 or mode == 4
 	var solid := not shogun and mode in [1,4]
 	var particles := not shogun and mode in [3,4]
@@ -93,7 +101,7 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 				if show_points: _surface(panel.cloth, actor.rig.global_transform * panel.points, PackedFloat32Array(), true)
 				if show_ranges: _ranges(panel.cloth, frame)
 				else: _append_constraints(segments, panel.cloth, frame, constraint_mode)
-	if not shogun and (solid or particles or constraint_mode):
+	if not shogun and (solid or particles or constraint_mode or show_ranges):
 		var h = actor.hair
 		var head: Transform3D = actor.rig.global_transform * actor.rig.get_bone_global_pose(h.head_bone)
 		var mask := PackedByteArray()
@@ -135,7 +143,7 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 			if solid:
 				for weight in dynamics.surface_weights: graph.append(1.0 - weight)
 			_surface(patch, points, graph, particles)
-	if range_count: range_mesh.visible_instance_count = range_count
+	if not range_links.is_empty(): _draw_ranges(ref_only)
 	if not segments.is_empty():
 		lines.surface_begin(Mesh.PRIMITIVE_LINES, constraint_material)
 		lines.surface_set_color(CONSTRAINT_COLORS[constraint_mode])
@@ -170,18 +178,41 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 	lines.surface_end()
 
 func _ranges(cloth, frame: Transform3D) -> void:
-	var bounds: PackedVector4Array = cloth.solver.read_reference_spheres()
-	var required := range_count + bounds.size()
-	if required > range_mesh.instance_count:
-		var previous := range_mesh.buffer
-		range_mesh.instance_count = maxi(64, required * 2)
-		if range_count:
-			previous.resize(range_mesh.instance_count * 12)
-			range_mesh.buffer = previous
-	for b in bounds:
-		var sphere := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * b.w), Vector3(b.x,b.y,b.z))
-		range_mesh.set_instance_transform(range_count, frame * sphere)
+	# Native Distance geometry contains target, particle, and a tick across the
+	# sphere boundary. Free particles never enter this stream.
+	var geometry: PackedVector3Array = cloth.solver.read_constraint_lines(1)
+	for i in range(0,geometry.size(),4):
+		var center := geometry[i]
+		var radius := center.distance_to((geometry[i+2] + geometry[i+3]) * 0.5)
+		range_links.append(frame * center)
+		range_links.append(frame * geometry[i+1])
+		range_colors.append(Palette.range_color(radius))
+		if radius <= 0.000001: continue
+		if range_count == range_mesh.instance_count:
+			var previous := range_mesh.buffer
+			range_mesh.instance_count = maxi(64,range_count * 2)
+			if range_count:
+				previous.resize(range_mesh.instance_count * 16) # 3x4 transform + RGBA
+				range_mesh.buffer = previous
+		var sphere := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * radius),center)
+		range_mesh.set_instance_transform(range_count,frame * sphere)
+		range_mesh.set_instance_color(range_count,range_colors[-1])
 		range_count += 1
+
+func _draw_ranges(ref_only: bool) -> void:
+	range_mesh.visible_instance_count = range_count
+	lines.surface_begin(Mesh.PRIMITIVE_LINES,constraint_material)
+	for i in range_colors.size():
+		_line(range_links[2*i],range_links[2*i+1],range_colors[i])
+	lines.surface_end()
+	if not ref_only: return
+	lines.surface_begin(Mesh.PRIMITIVE_POINTS,dots)
+	for i in range_colors.size():
+		lines.surface_set_color(Color.WHITE)
+		lines.surface_add_vertex(range_links[2*i])
+		lines.surface_set_color(range_colors[i])
+		lines.surface_add_vertex(range_links[2*i+1])
+	lines.surface_end()
 
 func _append_constraints(segments: PackedVector3Array, cloth, frame: Transform3D, mode: int) -> void:
 	if not cloth or not cloth.solver: return

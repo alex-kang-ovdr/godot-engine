@@ -154,7 +154,7 @@ func _process(_dt:float) -> void:
 					if sim_graphs.change(self, e[0], e[1]):
 						constraint_mode = 0
 						sim_graphs.overlay = true
-						cloth_view.refresh(actor, tie, view_mode, role == "shogun", dynamics, constraint_mode, hair_cut)
+						_set_view_mode(view_mode)
 					_publish()
 			"wind_params":
 				set_wind(e[1])

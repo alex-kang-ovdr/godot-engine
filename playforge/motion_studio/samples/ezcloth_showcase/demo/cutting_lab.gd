@@ -296,6 +296,8 @@ func toggle_arm_fold() -> void:
 func _set_view_mode(mode: int) -> void:
 	if mode not in [1,4]: sim_graphs.overlay = false
 	view_mode = mode
+	# Keep the editor open while hiding accessory, hair and chest mesh overlays.
+	if sim_graphs.overlay and sim_graphs.active == "reference_pose": mode = 0
 	if role == "shogun":
 		actor.show_sim_mesh = mode in [1,4]
 		actor.set_show_colliders(mode in [3,4])
@@ -307,7 +309,7 @@ func _set_view_mode(mode: int) -> void:
 		hair.view_mode = mode
 		hair.params.debug_sim_mesh = mode != 0
 		hair._draw_debug(actor.rig.global_transform * actor.rig.get_bone_global_pose(hair.head_bone))
-	cloth_view.refresh(actor, tie, mode, role == "shogun", dynamics, constraint_mode, hair_cut)
+	cloth_view.refresh(actor, tie, view_mode, role == "shogun", dynamics, constraint_mode, hair_cut)
 
 func toggle_chest_debug() -> void:
 	if not dynamics: return
@@ -501,7 +503,7 @@ func gizmo(cmd:String,value:=0.0) -> void:
 		"constraint_mode":
 			sim_graphs.overlay = false
 			constraint_mode = (constraint_mode + 1) % 5
-			cloth_view.refresh(actor, tie, view_mode, role == "shogun", dynamics, constraint_mode, hair_cut)
+			_set_view_mode(view_mode)
 		"view_mode": _set_view_mode((view_mode + 1) % 5)
 		"turn": set_turn(value)
 		"motion":

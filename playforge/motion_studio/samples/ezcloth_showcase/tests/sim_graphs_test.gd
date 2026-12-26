@@ -111,12 +111,22 @@ func run() -> void:
 					else: assert(lab.tie._ten_rows > 0)
 			var quarter := {"points":[{"x":0,"y":0.25},{"x":0.5,"y":0.25},{"x":1,"y":0.25}]}
 			assert(g.change(lab,"ez_curve_set",{"part":id,"graph":"reference_pose","activeGraph":"reference_pose","curve":quarter}))
+			lab._set_view_mode(1)
 			for i in 3: lab._physics_process(1.0/60)
+			assert(lab.view_mode == 1 and lab.cloth_view.range_count > 0)
+			assert(lab.cloth_view.range_links.size() == lab.cloth_view.range_count * 2)
+			if role == "shogun": assert(not lab.actor.show_sim_mesh)
+			else: assert(not lab.actor.hair.params.debug_sim_mesh and not lab.chest_debug.visible)
+			for j in lab.cloth_view.mesh.get_surface_count():
+				assert(lab.cloth_view.mesh.surface_get_material(j) != lab.cloth_view.fill)
+			for color in lab.cloth_view.range_colors:
+				assert(color.is_equal_approx(lab.cloth_view.Palette.range_color(0.25)))
 			for solver in solvers_for(lab, role, id):
 				var spheres: PackedVector4Array = solver.read_reference_spheres()
 				if role != "shogun": assert(not spheres.is_empty())
 				for sphere in spheres: assert(is_equal_approx(sphere.w, 0.25))
 			assert(g.change(lab,"ez_curve_select",{"part":id,"activeGraph":"base"}))
+			lab._set_view_mode(1)
 			for i in 3: lab._physics_process(1.0/60)
 			var found_points := false
 			var mesh: ImmediateMesh = lab.cloth_view.mesh
@@ -167,6 +177,10 @@ func run() -> void:
 				assert(solver.read_constraint_lines(1).is_empty())
 				assert(solver.read_spring_counts().movable > 0)
 				assert(solver.read_spring_counts().standard > 0)
+			assert(g.change(lab,"ez_curve_select",{"part":id,"activeGraph":"reference_pose"}))
+			lab._set_view_mode(1)
+			assert(lab.cloth_view.range_count == 0 and lab.cloth_view.range_links.is_empty())
+			assert(lab.cloth_view.mesh.get_surface_count() == 0)
 			var stored := JSON.stringify(g.overrides)
 			print("PASS free ", role, " ", id)
 			g.mark_saved()
