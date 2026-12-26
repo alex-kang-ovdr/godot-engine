@@ -205,6 +205,7 @@ class EzClothSolver : public RefCounted {
     Ref<EzClothCollisionSet> collision_set;
     int64_t bone_reset_id = -1;
     int steps=3, width=8, rail=0, sim_mode=0;
+    bool reference_pose_off=false;
     bool enable_standard=true, stretch=true, enable_bend=true, enable_reference_pose=false, ready=false;
     float previous_dt=0;
     float slow_motion_factor=1.f;
@@ -226,6 +227,9 @@ class EzClothSolver : public RefCounted {
         stretch=settings.get("enableStretch",true);
         enable_bend=settings.get("enableBend",true);
         enable_reference_pose=settings.get(pose_enabled_key(settings),false);
+        // Legacy distance options select a solver path. An explicit Ref Pos OFF
+        // also disables the target pull and the final projection on that path.
+        reference_pose_off=!bool(settings.get("enableReferencePose",settings.get("enable_reference_pose",true)));
         standard_k=option(settings,"standardStiffness",.98f);
         stretch_k=option(settings,"stretchStiffness",.78f);
         bend_k=option(settings,"bendStiffness",.22f);
@@ -790,7 +794,7 @@ public:
             if (settings["constraintProfile"].get_type()!=Variant::DICTIONARY || steps!=1) return false;
             Dictionary data=settings["constraintProfile"];
             if (!data.has("links") && !data.has("tethers") && !data.has("quads") && !data.has("normalCm") && !data.has("minNormalCm")) return false;
-            if (!profile.configure(cloth,data,indices,units)) return false;
+            if (!profile.configure(cloth,data,indices,units,reference_pose_off)) return false;
             if (profile.min_only && min_slack_cm>=0.f) profile.set_min_slack(min_slack_cm);
             profile.limit_reference_pose_travel=enable_reference_pose;
             if (bool(data.get("transferMotion",false))) {
@@ -901,6 +905,8 @@ private:
                 return true;
             }),sim.bend.end());
         }
+        if (reference_pose_off && !settings.has("constraintProfile")) cloth.reference_pose_mask.assign(sim.current.size(),0.f);
+        else if (!settings.has(mask_key)) cloth.reference_pose_mask.clear();
         cloth.weighted_travel=settings.get("weightedTravel",false);
         if (cloth.weighted_travel) {
             if (packed_constraints || cloth.reference_pose_mask.size()!=sim.current.size()) return false;
@@ -1375,7 +1381,7 @@ private:
         // Detect teleports in driver time. Only the simulation integrates scaled time.
         dt=std::clamp(dt*slow_motion_factor,1.e-6f,steps/frame_rate);
         float retain=profile.active ? 0 : std::pow(1-damping,dt*frame_rate)*(previous_dt>0 ? dt/previous_dt : 1);
-        float attraction=profile.active ? 0 : sim.scaled_pull(1-std::pow(1-pull,dt*frame_rate));
+        float attraction=profile.active || reference_pose_off ? 0 : sim.scaled_pull(1-std::pow(1-pull,dt*frame_rate));
         Basis delta=frame.basis*basis.transposed();
         sim.curve.max_strain=0;
         const bool shift_targets=(soft_mask & 1) && !from_bones;
@@ -1394,8 +1400,10 @@ private:
             Vec v=(p-prev)*retain;
             Vector3 rel=metres(p)-origin;
             p+=shift*follow+cm(delta.xform(rel)-rel)*rotation;
-            float inverse=1-cloth.weights[i];
-            p+=(t-p)*(attraction+(1-attraction)*inverse*inverse);
+            if (!reference_pose_off) {
+                const float inverse=1-cloth.weights[i];
+                p+=(t-p)*(attraction+(1-attraction)*inverse*inverse);
+            }
             prev=p-v;
         }
         if (surface_min_enabled || !sim.reference_pose.empty()) cloth.compute_target_normals();

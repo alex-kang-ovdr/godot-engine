@@ -81,7 +81,25 @@ func check_distance_strength() -> void:
 		assert(solver.read_constraint_lines(2).is_empty() == (not enabled))
 	print("PASS Min Normal 6.5cm / OFF, independent radial travel")
 
+func check_ref_switch() -> void:
+	var cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd").new()
+	var rest := PackedVector3Array([Vector3.ZERO,Vector3.RIGHT,Vector3.DOWN,Vector3(1,-1,0)])
+	var moved := rest.duplicate()
+	for i in moved.size(): moved[i].x += 0.04
+	var cfg := {"enableReferencePose":false,"independentPins":true,"enableStandard":false,
+		"enableStretch":false,"enableBend":false,"stiffness":1.0,"maxTravelCm":0.1}
+	assert(cloth.configure(rest,cloth.grid_indices(2,2),PackedFloat32Array([0,0,0.5,1]),cfg))
+	var solver = cloth.solver
+	solver.advance(rest,PackedVector4Array(),Transform3D.IDENTITY,Vector3.ZERO,1.0/60,true)
+	var pos: PackedVector3Array = solver.advance(moved,PackedVector4Array(),Transform3D.IDENTITY,Vector3.ZERO,1.0/60,false)
+	assert(pos[0].is_equal_approx(moved[0]))
+	for i in [2,3]: assert(pos[i].is_equal_approx(rest[i]))
+	assert(solver.read_spring_counts().reference_pose == 0)
+	assert(solver.read_reference_spheres().is_empty())
+	print("PASS Ref Pos OFF skips attraction and travel, keeps pins")
+
 func run() -> void:
+	check_ref_switch()
 	var ramp := {"reference_pose":{"points":[{"x":0,"y":0},{"x":0.5,"y":0.5},{"x":1,"y":1}]}}
 	for y in [0.0, 0.5, 1.0]:
 		assert(is_equal_approx(preload("res://scripts/sim_graphs.gd").travel_cm(ramp,y,-1.0), y * 10.0))
@@ -181,6 +199,8 @@ func run() -> void:
 				assert(g.tune_bones(lab,{"enabled":false}))
 				for tick in 6: lab._physics_process(1.0/60)
 				assert(not lab.dynamics.surface_active)
+				assert(lab.dynamics.patches[0].solver.read_spring_counts().reference_pose == 0)
+				assert(not lab.dynamics.patches[0].settings.get("softBody",{}).has("restOffsetLocalM"))
 				for delta in lab.dynamics.render_deltas: assert(delta.length() < 0.00001)
 				assert(g.tune_bones(lab,{}))
 				assert(g.change(lab,"ez_curve_reset",{"part":id,"graph":"all"}))
@@ -293,7 +313,10 @@ func run() -> void:
 				for i in 3: lab._physics_process(1.0/60)
 				for cloth in cloths_for(lab,role,id):
 					assert(cloth.settings.enableStretch == enabled)
-					if not enabled: assert(cloth.solver.read_reference_spheres().is_empty())
+					if not enabled:
+						assert(cloth.settings.get("enableReferencePose",true) == false)
+						assert(cloth.solver.read_spring_counts().reference_pose == 0)
+						assert(cloth.solver.read_reference_spheres().is_empty())
 					assert(cloth.settings.enableBend == enabled)
 					if not enabled:
 						assert(cloth.read_spring_counts().bend == 0)

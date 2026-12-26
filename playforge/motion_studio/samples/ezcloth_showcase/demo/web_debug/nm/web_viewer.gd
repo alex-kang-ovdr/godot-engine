@@ -17,7 +17,6 @@ const ZERO_G_PRESET := {
 	"stretch_stiffness": 0.72,
 	"damping": 0.04,
 	"local_range_scale": 1.50,
-	"local_range_stiffness": 0.10,
 	"face_clearance_mm": 1.5,
 	"gravity_scale": 0.0,
 	"wind_strength": 0.55,
@@ -688,7 +687,7 @@ func _apply_tuning_dict(cfg: Dictionary, target: String = "both") -> void:
 	var avs := _target_avatars(target)
 	if cfg.has("ez_params") and cfg.ez_params is Dictionary:
 		var ep: Dictionary = cfg.ez_params
-		for k in ["enabled", "stiffness", "lateral_stiffness", "bend_stiffness", "stretch_stiffness", "damping", "local_range_scale", "local_range_stiffness", "face_clearance_mm", "gravity_scale", "bang_alpha_stiff", "bang_bend_stiffness", "bang_max_bend_deg", "bang_lift", "side_wisp_scale", "iterations", "substeps", "debug_sim_mesh"]:
+		for k in ["enabled", "stiffness", "lateral_stiffness", "bend_stiffness", "stretch_stiffness", "damping", "local_range_scale", "face_clearance_mm", "gravity_scale", "side_wisp_scale", "iterations", "substeps", "debug_sim_mesh"]:
 			if ep.has(k):
 				for h in hairs:
 					h.params[k] = ep[k]
@@ -824,7 +823,7 @@ func apply_command(cmd: Dictionary) -> void:
 			if cmd.has("reset_cloth") and bool(cmd.reset_cloth):
 				for h in hairs:
 					h.reset_state()
-			for k in ["enabled", "stiffness", "lateral_stiffness", "bend_stiffness", "stretch_stiffness", "damping", "local_range_scale", "local_range_stiffness", "face_clearance_mm", "gravity_scale", "bang_alpha_stiff", "bang_bend_stiffness", "bang_max_bend_deg", "bang_lift", "side_wisp_scale", "iterations", "substeps", "debug_sim_mesh"]:
+			for k in ["enabled", "stiffness", "lateral_stiffness", "bend_stiffness", "stretch_stiffness", "damping", "local_range_scale", "face_clearance_mm", "gravity_scale", "side_wisp_scale", "iterations", "substeps", "debug_sim_mesh"]:
 				if cmd.has(k):
 					for h in hairs:
 						h.params[k] = cmd[k]
@@ -951,7 +950,7 @@ func get_telemetry() -> Dictionary:
 	var cur_dur := motions.duration(cur_clip) if motions.has_clip(cur_clip) else 1.0
 	var ez_out := {}
 	if h:
-		for k in ["enabled", "stiffness", "lateral_stiffness", "bend_stiffness", "stretch_stiffness", "damping", "local_range_scale", "local_range_stiffness", "face_clearance_mm", "gravity_scale", "bang_alpha_stiff", "bang_bend_stiffness", "bang_max_bend_deg", "bang_lift", "side_wisp_scale", "wind_strength", "wind_azimuth_deg", "wind_elevation_deg", "wind_gust", "wind_freq", "iterations", "substeps", "debug_sim_mesh"]:
+		for k in ["enabled", "stiffness", "lateral_stiffness", "bend_stiffness", "stretch_stiffness", "damping", "local_range_scale", "face_clearance_mm", "gravity_scale", "side_wisp_scale", "wind_strength", "wind_azimuth_deg", "wind_elevation_deg", "wind_gust", "wind_freq", "iterations", "substeps", "debug_sim_mesh"]:
 			ez_out[k] = h.params.get(k, 0.0)
 	var hair_out := {}
 	if av:

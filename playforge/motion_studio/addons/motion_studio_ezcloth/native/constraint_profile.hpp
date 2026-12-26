@@ -235,7 +235,7 @@ public:
     const auto &radial_indices() const { return min_only ? radial_active : reference_pose_active; }
     int active_reference_pose_count() const { return min_only && !limit_reference_pose_travel ? 0 : static_cast<int>(radial_indices().size()); }
     int active_min_normal_count() const { return min_enabled ? static_cast<int>(reference_pose_active.size()) : 0; }
-    bool configure(Surface &s, const Dictionary &data, const PackedInt32Array &indices, float scale) {
+    bool configure(Surface &s, const Dictionary &data, const PackedInt32Array &indices, float scale, bool reference_pose_off=false) {
         units=scale;
         for (float &r:s.travel) r*=units*.01f;
         triangle_ids.assign(indices.ptr(),indices.ptr()+indices.size());
@@ -276,6 +276,11 @@ public:
         radial_mask=read("radialMask",1);
         if (data.has("radialMask") && radial_mask.size()!=count) return false;
         for (int i=0;i<radial_mask.size();++i) if (radial_mask[i]<0.f || radial_mask[i]>1.f) return false;
+        // Keep the independently selected Min Normal planes.
+        if (reference_pose_off) {
+            radial_mask.resize(count);
+            radial_mask.fill(0.f);
+        }
         radial_active.clear();
         reference_pose_active.clear();
         for (int i=0;i<count;++i) {

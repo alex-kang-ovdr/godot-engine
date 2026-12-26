@@ -15,7 +15,7 @@ var outward := PackedVector3Array()
 var reference := PackedVector3Array()
 var dt := 0.0
 var _empty := PackedVector4Array()
-var _limits: RefCounted
+var _collision_set: RefCounted
 var _local_poses: Array[Transform3D] = []
 
 func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := PackedVector3Array(), grabbed := -1, attached := -1, rotation_frame := Transform3D.IDENTITY) -> bool:
@@ -57,7 +57,8 @@ func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := 
 	cfg.standardStiffness = graph_curves.get("standard",1.0)
 	cfg.stretchStiffness = graph_curves.get("stretch",cfg.stretchStiffness)
 	cfg.targetFramerate = rate
-	cfg.enableDistance = true
+	cfg.enableReferencePose = graph_curves.get("ref_enabled",true)
+	# The profile shares its attachment mask with independent Min Normal planes.
 	cfg.enableLocalRange = true
 	cfg.distanceRootBand = 1.0
 	cfg.independentPins = true
@@ -76,7 +77,7 @@ func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := 
 	cfg.constraintProfile.distanceMask = mask
 	dt = 1.0/rate
 	if not configure(rest,indices,model.sim_alpha,cfg): return false
-	_limits = null
+	_collision_set = null
 	points = solver.advance(rest if pose.is_empty() else pose,_empty,rotation_frame,acceleration,dt,true)
 	return points.size() == rest.size()
 
@@ -85,18 +86,18 @@ func tick(tie:Tie, force:Vector3, inv := Transform3D.IDENTITY, rotation_frame :=
 	# instance so the world-space set used by the bone and surface stays intact.
 	var driver = tie.collision_driver
 	if driver != null and not driver.garment_shapes.is_empty():
-		if not _limits:
-			_limits = ClassDB.instantiate("EzClothCollisionSet")
-			if not _limits.configure(driver.garment_shapes): return false
+		if not _collision_set:
+			_collision_set = ClassDB.instantiate("EzClothCollisionSet")
+			if not _collision_set.configure(driver.garment_shapes): return false
 			_local_poses.resize(driver.garment_shapes.size())
-			solver.set_collision_set(_limits)
+			solver.set_collision_set(_collision_set)
 		driver.update_garment_poses()
 		for i in _local_poses.size():
 			_local_poses[i] = inv * driver.garment_poses[i]
-		if not _limits.set_driver_poses(_local_poses): return false
-	elif _limits:
+		if not _collision_set.set_driver_poses(_local_poses): return false
+	elif _collision_set:
 		solver.set_collision_set(null)
-		_limits = null
+		_collision_set = null
 	# Min Normal uses the bind pose. Animated contact comes only from the collision set.
 	if graph_curves.get("min_normal",true) and not solver.set_reference_normals(outward): return false
 	if tie.grab_row >= 0:

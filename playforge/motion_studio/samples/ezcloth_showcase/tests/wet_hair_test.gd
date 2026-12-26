@@ -61,7 +61,8 @@ func run_role(role: String, rate: float = 0.75) -> void:
 				var actual: float = ribbon.cloth.solver.get_particle_mass(j)
 				var base: float = ribbon.cloth.settings.particleMass if lab.actor.hair.p_inv_mass[ribbon.ids[j]] > 0 and lab.actor.hair.p_max_dist[ribbon.ids[j]] > 0 else 0.0
 				check(is_equal_approx(actual,base*expected.x),role+" native particle mass")
-			check(is_equal_approx(ribbon.cloth.solver.get_standard_rest_scale(),1.0-0.03*strength),role+" Standard shrink")
+			var shrink := 0.06 if ribbon.zone == lab.actor.hair.Zone.PONYTAIL else 0.03
+			check(is_equal_approx(ribbon.cloth.solver.get_standard_rest_scale(),1.0-shrink*strength),role+" Standard shrink")
 			check(ribbon.scale.is_equal_approx(expected),role+" local mass and wind scale")
 	var drop := dry[lane].y - soaked[lane].y
 	var neighbors := 0

@@ -270,14 +270,14 @@ func run() -> void:
 		"target": "both",
 		"opaque_compare": true,
 		"char_yaw_deg": 75.0,
-		"ez_params": {"stiffness": 0.42, "bang_lift": 1.85},
+		"ez_params": {"stiffness": 0.42, "gravity_scale": 1.85},
 		"hair_params": {"bangs_opacity": 0.62},
 		"wind": {"strength": 1.9, "azimuth_deg": -90.0, "elevation_deg": 24.0, "gust": 0.7, "freq": 5.5, "show_gizmo": false},
 	})
 	for _i in 5:
 		await physics_frame
 		viewer._physics_process(dt)
-	var apply_ok: bool = is_equal_approx(float(viewer.eve.hair.params.bang_lift), 1.85) \
+	var apply_ok: bool = is_equal_approx(float(viewer.eve.hair.params.gravity_scale), 1.85) \
 		and is_equal_approx(float(viewer.tachy.hair.params.stiffness), 0.42) \
 		and is_equal_approx(float(viewer.eve.hair_mat_params.bangs_opacity), 0.62) \
 		and viewer.opaque_compare \
@@ -289,7 +289,7 @@ func run() -> void:
 		viewer._physics_process(dt)
 	var reset_errs: int = viewer.eve.hair.audit_errors() + viewer.tachy.hair.audit_errors()
 	var reset_ok: bool = is_equal_approx(float(viewer.eve.hair.params.stiffness), 0.52) \
-		and is_equal_approx(float(viewer.eve.hair.params.bang_lift), 1.25) \
+		and is_equal_approx(float(viewer.eve.hair.params.gravity_scale), 1.15) \
 		and is_equal_approx(float(viewer.eve.hair_mat_params.bangs_opacity), 0.80) \
 		and (not viewer.opaque_compare) \
 		and is_equal_approx(float(viewer.eve.hair.params.wind_strength), 0.28) \

@@ -64,6 +64,9 @@ const PARAMS := ["fixed_pct","standard","stretch","standard_enabled","stretch_en
 var extra_defaults := {}
 
 static func bind_options(config: Dictionary, curves: Dictionary) -> void:
+	# Omitted selects each asset's authored solver. Explicit OFF also gates
+	# the integration pull, final travel projection and per-ribbon constraints.
+	if not curves.get("ref_enabled",true): config.enableReferencePose = false
 	if curves.has("standard_enabled"): config.enableStandard = curves.standard_enabled
 	if curves.has("stretch_enabled"): config.enableStretch = curves.stretch_enabled
 	if curves.has("bend_enabled"): config.enableBend = curves.bend_enabled

@@ -108,12 +108,6 @@ window.MotionTuning = (() => {
 
   const HAIR_PHYS_SLIDERS = [
     ["face_clearance_mm", "Face Clearance (mm)", 1.00, 8.00, 0.25, 2],
-    ["tail_anti_clump", "Ponytail Anti-Clump", 0.40, 1.60, 0.05, 2],
-    ["tail_anti_splay", "Ponytail Anti-Splay", 0.40, 1.60, 0.05, 2],
-    ["bang_alpha_stiff", "Bang Alpha Stiffness", 0.00, 1.00, 0.02, 2],
-    ["bang_bend_stiffness", "Bang Bend Stiffness", 0.20, 1.00, 0.02, 2],
-    ["bang_max_bend_deg", "Bang Maximum Bend Angle (°)", 2.0, 75.0, 0.5, 1],
-    ["bang_lift", "Bang Lift", 0.00, 2.00, 0.05, 2],
     ["side_wisp_scale", "Side Wisp Scale", 0.00, 1.00, 0.05, 2],
   ];
 
@@ -294,12 +288,6 @@ window.MotionTuning = (() => {
     gust: "돌풍(주기적 강약 변화) 진폭(0~1.5). 높일수록 불규칙하게 강해졌다 약해집니다.",
     freq: "난류 진동 주파수(Hz, 0.5~12). 높일수록 잔물결처럼 빠르게 흔들립니다.",
     face_clearance_mm: "얼굴 표면으로부터 앞머리·옆머리가 유지할 최소 이격 거리(mm). 관통을 방지합니다.",
-    tail_anti_clump: "포니테일 가닥끼리 뭉치지 않게 밀어내는 반발 계수(0.4~1.6).",
-    tail_anti_splay: "포니테일 가닥이 과하게 퍼지지 않게 모으는 응집 계수(0.4~1.6).",
-    bang_alpha_stiff: "앞머리 알파 기반 강성 배율(0~1). 높일수록 뿌리 쪽 형태가 단단히 고정됩니다.",
-    bang_bend_stiffness: "앞머리 전용 굽힘 강성(0.2~1.0). 높일수록 이마 위에서 갈라지지 않고 단정히 유지됩니다.",
-    bang_max_bend_deg: "앞머리 최대 허용 꺾임 각도(2°~75°). 과도하게 들리거나 뒤집히는 것을 막습니다.",
-    bang_lift: "앞머리 끝단이 바람에 살짝 떠오르는 부양력 배율(0~2.0).",
     side_wisp_scale: "귀밑 옆머리 가닥의 흔들림 스케일(0~1.0).",
     bangs_opacity: "앞머리 메인 카드 불투명도(0.25~1.0).",
     wisp_opacity: "잔머리(Wisp) 카드 불투명도(0.15~1.0).",

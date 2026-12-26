@@ -3,6 +3,7 @@ extends RefCounted
 var gravity_vector := Vector3.DOWN
 
 const WaistCutPatch = preload("res://scripts/waist_cut_patch.gd")
+const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 ## Cut the live EzCloth cards and partition the corresponding skinned hair triangles.
 ## Works on instance-local solver arrays. The imported GLBs stay untouched.
 var actor
@@ -39,7 +40,7 @@ func setup(a) -> void:
 	if _is_shogun:
 		_setup_shogun(a)
 		return
-	for key in ["standard_links","bend_links","stretch_links","sim_quads","_chain_groups","p_inv_mass"]:
+	for key in ["standard_links","bend_links","stretch_links","sim_quads","p_inv_mass"]:
 		_original[key] = hair.get(key).duplicate()
 	for id in hair.strands.size():
 		var st: Dictionary = hair.strands[id]
@@ -305,6 +306,56 @@ func _strip_anchor_bone(id: int, row: int) -> int:
 		return int(ids[clampi(row, 0, ids.size() - 1)])
 	return int(hair.head_bone)
 
+func _make_flap_cloth(bone_xf: Transform3D, anchor_local: Vector3, rest_dir_local: Vector3,
+		arm_len: float) -> Dictionary:
+	var rest_local := PackedVector3Array()
+	var weights := PackedFloat32Array()
+	var width_axis := rest_dir_local.cross(Vector3.UP)
+	if width_axis.length_squared() < 1e-6:
+		width_axis = rest_dir_local.cross(Vector3.RIGHT)
+	width_axis = width_axis.normalized()
+	for row in 4:
+		for col in 3:
+			var across := float(col - 1) * arm_len * 0.11
+			var along := float(row) / 3.0
+			var point := anchor_local + rest_dir_local * arm_len * along + width_axis * across
+			rest_local.append(point)
+			weights.append(0.0 if row == 0 else 1.0)
+	var targets := bone_xf * rest_local
+	var cloth := Cloth.new()
+	if not cloth.configure(targets, Cloth.grid_indices(3, 4), weights, {
+		"gravity": {"z": -981.0}, "standardStiffness": 0.92,
+		"stretchStiffness": 0.82, "bendStiffness": 0.18,
+		"damping": 0.16, "particleMass": 2.4, "particleRadius": 0.0,
+		"enableReferencePose": false, "windScale": 0.55,
+		"targetFramerate": 60.0, "subSteps": 2, "useFixedTimeStep": false,
+		"resetAfterTeleport": false, "maxTravelCm": 55.0
+	}):
+		return {}
+	return {"cloth": cloth, "rest_local": rest_local, "rest_dir_local": rest_dir_local,
+		"arm_len": arm_len}
+
+func _advance_hanging_cloth(flap: Dictionary, dt: float, wind_w: Vector3) -> void:
+	var a_bone := int(flap.anchor_bone)
+	var bone_xf: Transform3D = actor.rig.global_transform * actor.rig.get_bone_global_pose(a_bone)
+	var anchor_w: Vector3 = bone_xf * (flap.anchor_local as Vector3)
+	var targets: PackedVector3Array = bone_xf * (flap.rest_local as PackedVector3Array)
+	var cloth = flap.cloth
+	cloth.solver.set_wind(wind_w)
+	if not cloth.step(targets, Transform3D.IDENTITY, [], minf(dt, 0.05), false):
+		return
+	var points: PackedVector3Array = cloth.points
+	var hinge := points[1]
+	var tip := points[10]
+	var cur_dir := (tip - hinge).normalized()
+	if cur_dir.is_zero_approx():
+		cur_dir = (bone_xf.basis * (flap.rest_dir_local as Vector3)).normalized()
+	flap.cur_dir = cur_dir
+	flap.prev_anchor = anchor_w
+	flap.age = float(flap.get("age", 0.0)) + dt
+	var rest_dir_w := (bone_xf.basis * (flap.rest_dir_local as Vector3)).normalized()
+	flap.node.global_transform = Transform3D(Basis(Quaternion(rest_dir_w, cur_dir)), anchor_w)
+
 # 기존 매달린 조각(hanging_flap)을 다시 베면 완전 분리되어 낙하 파편(debris)으로 전환한다.
 func _sever_hanging_flaps(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 	if hanging_flaps.is_empty():
@@ -353,9 +404,6 @@ func _filter_hair_links() -> void:
 	hair.bend_links = hair.bend_links.filter(func(l): return not (l.a in removed or l.b in removed))
 	hair.stretch_links = hair.stretch_links.filter(func(l): return not (l.idx in removed or l.anchor in removed))
 	hair.sim_quads = hair.sim_quads.filter(func(q): return not (q.a in removed or q.b in removed or q.c in removed or q.d in removed))
-	hair._chain_groups = hair._chain_groups.duplicate(true)
-	for group in hair._chain_groups:
-		group.pairs = group.pairs.filter(func(p): return not (p.la in removed or p.lb in removed))
 
 # 절단선이 라이브 삼각형으로 남아 있는 스트립 폭 중 일부(15%~86%)만 지나갔는지 판정하고 힌지 좌표를 계산한다.
 func _classify_strip_cut(id: int, cam: Camera3D, start: Vector2, end: Vector2, blade: Vector2, cut_mid_w: Vector3, skin_cache: Array) -> Dictionary:
@@ -1082,7 +1130,14 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 			var a_local: Vector3 = bone_xf.affine_inverse() * pivot
 			var com_local := (com_sum / float(maxi(1, vertices.size())))
 			var arm_len := clampf(com_local.length(), 0.14, 0.45)
-			var rest_dir := com_local.normalized() if com_local.length() > 1e-4 else Vector3.DOWN
+			var rest_dir_w := com_local.normalized() if com_local.length() > 1e-4 else Vector3.DOWN
+			var rest_dir_local := (bone_xf.basis.orthonormalized().inverse() * rest_dir_w).normalized()
+			var flap_cloth := _make_flap_cloth(bone_xf, a_local, rest_dir_local, arm_len)
+			if flap_cloth.is_empty():
+				var drift := rest_dir_w * 0.18
+				debris.append({"node": part, "age": 0.0, "velocity": drift,
+					"spin": Vector3(0.65, 0.4, 1.1 + 0.11 * (id % 5))})
+				continue
 			var kick := cam.global_basis.x * blade.x * 0.18 + cam.global_basis.z * 0.10
 			hanging_flaps.append({
 				"node": part,
@@ -1090,8 +1145,11 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 				"row": row,
 				"anchor_bone": a_bone,
 				"anchor_local": a_local,
-				"rest_dir": rest_dir,
-				"cur_dir": rest_dir,
+				"rest_dir": rest_dir_w,
+				"rest_dir_local": rest_dir_local,
+				"cloth": flap_cloth.cloth,
+				"rest_local": flap_cloth.rest_local,
+				"cur_dir": rest_dir_w,
 				"arm_len": arm_len,
 				"vel": kick,
 				"prev_anchor": pivot,
@@ -1122,42 +1180,13 @@ func advance(dt: float) -> void:
 	# 매달린 부분 절단 조각 진자·바람·관성 물리 시뮬레이션(2서브스텝)
 	if not hanging_flaps.is_empty() and dt > 0.0:
 		var wind_w: Vector3 = actor.last_wind_vec if _is_shogun else (hair.last_wind_vec if hair else Vector3.ZERO)
-		var sub_dt := minf(dt, 0.05) * 0.5
 		for flap in hanging_flaps:
 			if not is_instance_valid(flap.node): continue
 			if flap.has("patch"):
 				flap.patch.advance(actor, flap, dt)
 				continue
-			var a_bone := int(flap.anchor_bone)
-			var bone_xf: Transform3D = actor.rig.global_transform * actor.rig.get_bone_global_pose(a_bone)
-			var anchor_w: Vector3 = bone_xf * (flap.anchor_local as Vector3)
-			var prev_a: Vector3 = flap.prev_anchor
-			var inertia: Vector3 = ((prev_a - anchor_w) / maxf(dt, 0.004)).limit_length(1.8)
-			flap.prev_anchor = anchor_w
-			var cur_d: Vector3 = flap.cur_dir
-			var rest_d: Vector3 = flap.rest_dir
-			var arm := float(flap.arm_len)
-			var vel: Vector3 = flap.vel
-			# 중력으로 약 30° 자연스럽게 벌어져 매달리며, 최대 회전각을 55°로 제한해 과도한 뒤집힘을 막는다.
-			var h_side := float(flap.hinge_side)
-			var sag_target := (rest_d + gravity_vector * 0.52 + Vector3(0.24 * h_side, 0.0, 0.18)).normalized()
-			for _s in 2:
-				var acc: Vector3 = gravity_vector * 3.6 + wind_w * 1.4 + inertia * 1.1 + (sag_target - cur_d) * 9.5
-				acc -= cur_d * acc.dot(cur_d)
-				vel = (vel + acc * sub_dt) * exp(-3.8 * sub_dt)
-				cur_d = (cur_d + vel * (sub_dt / arm)).normalized()
-				var ang := rest_d.angle_to(cur_d)
-				if ang > 0.96:
-					var axis := rest_d.cross(cur_d)
-					if axis.length() > 1e-5:
-						cur_d = Basis(axis.normalized(), 0.96) * rest_d
-					vel *= 0.4
-				vel -= cur_d * vel.dot(cur_d)
-			flap.cur_dir = cur_d
-			flap.vel = vel
-			flap.age = float(flap.age) + dt
-			var rot_b := Basis(Quaternion(rest_d, cur_d))
-			flap.node.global_transform = Transform3D(rot_b, anchor_w)
+			if flap.has("cloth"):
+				_advance_hanging_cloth(flap, dt, wind_w)
 	for i in range(debris.size()-1,-1,-1):
 		var d: Dictionary = debris[i]
 		d.age += dt

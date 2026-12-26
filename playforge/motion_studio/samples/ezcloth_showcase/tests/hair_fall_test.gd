@@ -4,6 +4,10 @@ const Lab = preload("res://demo/cutting_lab.tscn")
 var errors := 0
 
 func _initialize() -> void:
+	var pack := OS.get_environment("SHOGUN_PCK")
+	if not pack.is_empty() and not ProjectSettings.load_resource_pack(pack, false):
+		quit(1)
+		return
 	call_deferred("run")
 
 func check(ok: bool, why: String) -> void:

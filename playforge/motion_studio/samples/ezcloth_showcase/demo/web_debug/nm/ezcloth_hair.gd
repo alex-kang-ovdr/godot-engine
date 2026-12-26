@@ -4,8 +4,6 @@ extends RefCounted
 # Every simulated hair chain (Eve front bangs, ponytail, and Tachy hair) is built as a uniform
 # 2-column rectangular quad strip (cols >= 2) with rung-width + diagonal shear links, parallel-
 # transported rest frames, and 3-axis orthonormal swing+twist bone reconstruction.
-# Front bangs (Zone.FRONT_BANG) use grain-aligned vertex alpha stiffness (COLOR_0.a) and
-# skyward billowing lift.
 
 enum Zone { FRONT_BANG = 0, PONYTAIL = 1, TACHY_HAIR = 2 }
 
@@ -35,15 +33,10 @@ const PRESETS := {
 		"lateral_stiffness": 0.24,
 		"bend_stiffness": 0.14,
 		"stretch_stiffness": 0.80,
-		"damping": 0.045,
+		"damping": 0.07,
 		"local_range_scale": 1.25,
-		"local_range_stiffness": 0.12,
 		"face_clearance_mm": 1.5,
-		"gravity_scale": 1.05,
-		"bang_alpha_stiff": 0.78,
-		"bang_bend_stiffness": 0.58,
-		"bang_max_bend_deg": 28.0,
-		"bang_lift": 1.00,
+		"gravity_scale": 1.0,
 		"wind_strength": 0.00,
 		"iterations": 3,
 		"substeps": 2,
@@ -55,13 +48,8 @@ const PRESETS := {
 		"stretch_stiffness": 0.72,
 		"damping": 0.024,
 		"local_range_scale": 1.85,
-		"local_range_stiffness": 0.03,
 		"face_clearance_mm": 1.5,
 		"gravity_scale": 1.20,
-		"bang_alpha_stiff": 0.65,
-		"bang_bend_stiffness": 0.48,
-		"bang_max_bend_deg": 36.0,
-		"bang_lift": 1.35,
 		"wind_strength": 0.00,
 		"iterations": 3,
 		"substeps": 2,
@@ -73,13 +61,8 @@ const PRESETS := {
 		"stretch_stiffness": 0.68,
 		"damping": 0.015,
 		"local_range_scale": 2.50,
-		"local_range_stiffness": 0.01,
 		"face_clearance_mm": 1.5,
 		"gravity_scale": 1.15,
-		"bang_alpha_stiff": 0.78,
-		"bang_bend_stiffness": 0.56,
-		"bang_max_bend_deg": 32.0,
-		"bang_lift": 1.25,
 		"wind_strength": 0.28,
 		"iterations": 3,
 		"substeps": 2,
@@ -91,13 +74,8 @@ const PRESETS := {
 		"stretch_stiffness": 0.95,
 		"damping": 0.26,
 		"local_range_scale": 0.30,
-		"local_range_stiffness": 0.90,
 		"face_clearance_mm": 1.5,
 		"gravity_scale": 0.40,
-		"bang_alpha_stiff": 1.00,
-		"bang_bend_stiffness": 0.94,
-		"bang_max_bend_deg": 6.0,
-		"bang_lift": 0.15,
 		"wind_strength": 0.00,
 		"iterations": 4,
 		"substeps": 2,
@@ -109,13 +87,8 @@ const PRESETS := {
 		"stretch_stiffness": 0.76,
 		"damping": 0.035,
 		"local_range_scale": 1.75,
-		"local_range_stiffness": 0.06,
 		"face_clearance_mm": 1.5,
 		"gravity_scale": 0.95,
-		"bang_alpha_stiff": 0.72,
-		"bang_bend_stiffness": 0.52,
-		"bang_max_bend_deg": 36.0,
-		"bang_lift": 1.40,
 		"wind_strength": 1.80,
 		"iterations": 3,
 		"substeps": 2,
@@ -130,13 +103,8 @@ var params := {
 	"stretch_stiffness": 0.80,
 	"damping": 0.045,
 	"local_range_scale": 1.25,
-	"local_range_stiffness": 0.12,
 	"face_clearance_mm": 1.5,
 	"gravity_scale": 1.05,
-	"bang_alpha_stiff": 0.78,
-	"bang_bend_stiffness": 0.58,
-	"bang_max_bend_deg": 32.0,
-	"bang_lift": 1.15,
 	"wind_strength": 0.00,
 	"wind_dir": Vector3(1.0, 0.18, 0.35),
 	"wind_azimuth_deg": 20.0,
@@ -166,7 +134,6 @@ var _tail_tie_rest := Transform3D.IDENTITY
 var _tail_strand_ids: Array[int] = []
 var _bang_strand_ids: Array[int] = []
 var _tachy_strand_ids: Array[int] = []
-var _chain_groups: Array[Dictionary] = []     # {strands: Array[int], pairs: Array[Dictionary]}
 
 # Flat btCloth particle buffers (in Head-local space).
 var ten: RefCounted
@@ -201,7 +168,6 @@ var view_mode := 4
 
 var previous := Transform3D.IDENTITY
 var last_speed := Vector3.ZERO
-var _last_grav_local := Vector3.ZERO
 var _clock := 0.0
 var fresh := true
 var _min_gap_seen := INF
@@ -252,7 +218,6 @@ func _clear_data() -> void:
 	_tail_strand_ids.clear()
 	_bang_strand_ids.clear()
 	_tachy_strand_ids.clear()
-	_chain_groups.clear()
 	standard_links.clear()
 	stretch_links.clear()
 	bend_links.clear()
@@ -642,8 +607,6 @@ func setup_eve(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D, bangs_
 		if bones.size() >= 2:
 			front_bang_strands.append(_add_2col_card_strand(prefix, 0, bones, skin, 0.14, Zone.FRONT_BANG, 5, 0.022))
 	_bang_strand_ids = front_bang_strands.duplicate()
-	if front_bang_strands.size() >= 2:
-		_register_anti_clump_group(front_bang_strands, 1, 0.68, 0.014, 0.026)
 
 	# Sample baked root-to-tip vertex alpha stiffness (COLOR_0.a) onto Front Bangs.
 	var alpha_pts := PackedVector3Array()
@@ -700,8 +663,6 @@ func setup_eve(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D, bangs_
 		if tbones.size() >= 2:
 			tail_strands.append(_add_2col_card_strand(tprefix, 2, tbones, skin, 0.38, Zone.PONYTAIL, 10, 0.028))
 	_tail_strand_ids = tail_strands.duplicate()
-	if tail_strands.size() >= 2:
-		_register_anti_clump_group(tail_strands, 2, 0.72, 0.024, 0.042)
 
 	var qs := quad_quality_stats()
 	var bva_str := "%.2f->%.2f" % [root_sum / maxf(1.0, float(fb_cnt)), tip_sum / maxf(1.0, float(fb_cnt))]
@@ -723,36 +684,8 @@ func setup_tachy(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D) -> v
 			var rows := 6 if rig.get_bone_name(bones[0]).ends_with("00") else 5
 			tach_strands.append(_add_2col_card_strand(prefix, 0, bones, skin, 0.22, Zone.TACHY_HAIR, rows, 0.028))
 	_tachy_strand_ids = tach_strands.duplicate()
-	if tach_strands.size() >= 2:
-		_register_anti_clump_group(tach_strands, 1, 0.68, 0.018, 0.036)
 	var qs := quad_quality_stats()
 	print("EZCLOTH tachy particles=", p_pos.size(), " links=", standard_links.size() + bend_links.size() + stretch_links.size(), " bones=", _total_bones, " strands=", strands.size(), " quads=", qs.quad_count, " min_cols=", qs.min_cols, " dy_err=", snappedf(float(qs.max_dy_err), 0.001), " corner_deg=", snappedf(float(qs.avg_corner_deg), 0.1), " inter_links=", inter_chain_link_count())
-
-func _register_anti_clump_group(s_ids: Array[int], start_row: int, ratio: float, min_d: float, max_d: float) -> void:
-	var pairs: Array[Dictionary] = []
-	for i in s_ids.size():
-		var sa: Dictionary = strands[s_ids[i]]
-		var la: Array = sa.left_ids
-		var ra: Array = sa.right_ids
-		for j in range(i + 1, s_ids.size()):
-			var sb: Dictionary = strands[s_ids[j]]
-			var lb: Array = sb.left_ids
-			var rb: Array = sb.right_ids
-			var rows := mini(int(sa.rows), int(sb.rows))
-			for r in range(start_row, rows):
-				var la_i := int(la[r])
-				var ra_i := int(ra[r])
-				var lb_i := int(lb[r])
-				var rb_i := int(rb[r])
-				var ca := 0.5 * (p_rest[la_i] + p_rest[ra_i])
-				var cb := 0.5 * (p_rest[lb_i] + p_rest[rb_i])
-				var diff := cb - ca
-				var rest_d := diff.length()
-				var sep := clampf(rest_d * ratio, min_d, max_d)
-				var dir := (diff / rest_d) if rest_d > 0.0005 else Vector3(1.0 if (j % 2 == 0) else -1.0, 0.0, 0.15).normalized()
-				pairs.append({"la": la_i, "ra": ra_i, "lb": lb_i, "rb": rb_i, "sep": sep, "dir": dir})
-	if not pairs.is_empty():
-		_chain_groups.append({"strands": s_ids.duplicate(), "pairs": pairs})
 
 func apply_preset(preset_name: String) -> void:
 	if not PRESETS.has(preset_name):
@@ -797,7 +730,6 @@ func tick(head_world: Transform3D, dt: float) -> void:
 		if ten and ten.ticks > 0: ten.quad_count = -1
 		previous = head_world
 		last_speed = Vector3.ZERO
-		_last_grav_local = grav_local
 		fresh = false
 		for i in p_pos.size():
 			p_pos[i] = p_rest[i]
@@ -805,7 +737,6 @@ func tick(head_world: Transform3D, dt: float) -> void:
 	var count := p_pos.size()
 	var speed := (head_world.origin - previous.origin) / dt
 	var accel_local := head_world.basis.inverse() * ((last_speed - speed) / dt).limit_length(42.0)
-	var grav_delta := (grav_local - _last_grav_local) * float(params.gravity_scale)
 	last_speed = speed
 	previous = head_world
 
@@ -821,23 +752,17 @@ func tick(head_world: Transform3D, dt: float) -> void:
 
 	var range_scale := maxf(0.05, float(params.local_range_scale))
 	var clearance := maxf(0.001, float(params.face_clearance_mm) * 0.001)
-	var grav_scale := float(params.gravity_scale)
-	var bang_alpha_s := clampf(float(params.get("bang_alpha_stiff", 0.78)), 0.0, 1.0)
-	var bang_max_rad := deg_to_rad(clampf(float(params.get("bang_max_bend_deg", 32.0)), 1.0, 60.0))
-
-	var base_force := accel_local * 1.35 + grav_delta * 0.75 + grav_local * ((grav_scale - 1.0) * 0.45)
+	var acceleration := accel_local + grav_local * float(params.gravity_scale)
 
 	# Other viewers can instantiate the same hair without a cutting lab.
 	if not ten and not set_solver(preload("res://scripts/hair_ten.gd").new()):
 		push_error("EzCloth hair setup failed")
 		return
-	if not ten.advance(self,dt,base_force,grav_local,head_world.basis.inverse()*last_wind_vec,accel_local * 1.35):
+	if not ten.advance(self,dt,acceleration,head_world.basis.inverse()*last_wind_vec):
 		push_error("Native hair solver failed")
 		return
 
-	# Commit the shared ribbon contacts and style before mapping the solver pose.
-	var style := Vector2(bang_max_rad, bang_alpha_s)
-	if not ten.finish_projection(self, Vector2(range_scale, clearance), style):
+	if not ten.finish_projection(self, Vector2(range_scale, clearance)):
 		push_error("EzCloth hair projection failed")
 		return
 

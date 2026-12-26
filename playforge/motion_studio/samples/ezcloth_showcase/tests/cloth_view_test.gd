@@ -64,10 +64,15 @@ func run() -> void:
 			else:
 				# The tail hull replaces the old torso segment.
 				var ten = lab.actor.hair.ten
-				if not ten._endpoints.is_empty() or ten._arm_sources.size() != 4 or lab.dynamics.garment_shapes.size() != lab.dynamics.arm_shapes.size() + 2:
+				if ten._arm_sources.size() != 4 or lab.dynamics.garment_shapes.size() != lab.dynamics.arm_shapes.size() + 2:
 					push_error("Unexpected body collider count for " + role)
 					quit(1)
 					return
+				for ribbon in ten.ribbons:
+					if ribbon.cloth.solver.get_collision_set() != ten._collision_set(lab.actor.hair,ribbon.zone):
+						push_error("Hair ribbon is not using the shared collider set")
+						quit(1)
+						return
 				var hair = lab.actor.hair.debug_mesh
 				if hair.visible != (mode in [1,4]) or lab.chest_debug.visible != (mode != 0):
 					quit(1)

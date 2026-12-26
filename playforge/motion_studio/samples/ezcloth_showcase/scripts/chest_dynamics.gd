@@ -62,8 +62,6 @@ var anchors := PackedVector3Array()
 var speeds := PackedVector3Array()
 var offsets := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
 var frames: Array[Transform3D] = []
-var follow := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
-var velocity := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
 var pin_error := 0.0
 var range_error := 0.0
 var bone_solver: RefCounted
@@ -387,6 +385,7 @@ func apply_surface_graphs(curves: Dictionary) -> bool:
 	var soft: Dictionary = cfg.get("softBody",{})
 	var volume: Dictionary = soft.get("volume",{})
 	Graphs.bind_options(cfg,curves)
+	if not curves.get("ref_enabled",true): soft.erase("restOffsetLocalM")
 	cfg.standardStiffness = curves.get("standard",cfg.standardStiffness)
 	cfg.stretchStiffness = curves.get("stretch",0.78)
 	if not cfg.get("enableStandard",true) or cfg.standardStiffness == 0:
@@ -532,29 +531,6 @@ func restore() -> void:
 		rig.set_bone_pose(tips[i], base[i])
 	base.clear()
 
-# Follow the simulated surface in its own chest frame. A damped response
-# creates a short recoil on direction changes without driving an idle cycle.
-func _rebound(i: int, target: Vector3, cut: bool) -> Vector3:
-	if cut:
-		follow[i] = Vector3.ZERO
-		velocity[i] = Vector3.ZERO
-		return Vector3.ZERO
-	var omega := TAU * float(profile.hz)
-	var accel := (target - follow[i]) * omega * omega - velocity[i] * (2.0 * 0.44 * omega)
-	velocity[i] = (velocity[i] + accel * DT).limit_length(0.65)
-	follow[i] += velocity[i] * DT
-	var radius: float = profile.travel
-	if follow[i].length() > radius:
-		var n := follow[i].normalized()
-		follow[i] = n * radius
-		velocity[i] -= n * maxf(0, velocity[i].dot(n))
-	# Roll off the last 15% of travel before the physical stop.
-	var knee := radius * 0.85
-	var excess := follow[i].length() - knee
-	if excess > 0.0:
-		return follow[i].normalized() * (knee + (radius - knee) * tanh(excess / (radius - knee)))
-	return follow[i]
-
 func step(reset := false) -> bool:
 	var start := Time.get_ticks_usec()
 	var ok := _solve(reset)
@@ -609,7 +585,6 @@ func _solve(reset: bool) -> bool:
 		elif mode == Mode.DYNAMIC:
 			shift *= Vector3(0.62, 1.0, 0.52)
 			shift.z -= 0.22 * shift.y
-			shift = _rebound(i, shift, cut)
 		values.append(f.basis * shift)
 	for i in 2:
 		var d := values[0] if mode == Mode.SHARED else values[i].lerp(values[1-i], 0.09 if mode == Mode.DYNAMIC else 0.14)

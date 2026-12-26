@@ -2,6 +2,7 @@ extends RefCounted
 ## Saturated mass / dry mass and exposed wind area / dry area.
 ## Evaluate per ribbon or panel, without resetting the native solver or changing its pins.
 const SHRINK := 0.03
+const PONYTAIL_SHRINK := 0.06
 # Short two-bone panels need more contraction than long ribbons.
 const SHORT_HAIR_SHRINK := 0.12
 const BANG := Vector2(1.65, 0.50)

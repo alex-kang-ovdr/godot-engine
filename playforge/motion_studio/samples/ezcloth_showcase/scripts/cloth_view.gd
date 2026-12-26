@@ -114,10 +114,7 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 	if not shogun and (solid or particles or constraint_mode or show_ranges):
 		var h = actor.hair
 		var head: Transform3D = actor.rig.global_transform * actor.rig.get_bone_global_pose(h.head_bone)
-		var mask := PackedByteArray()
 		var hair_points: bool = particles or (show_points and focus in ["hair","fringe","all"])
-		if hair_points and h.ten._constraints:
-			mask = h.ten._constraints.read_contact_mask()
 		for ribbon in h.ten.ribbons:
 			var part_id := "fringe" if ribbon.zone == h.Zone.FRONT_BANG else "hair"
 			if focus not in ["",part_id,"all"]: continue
@@ -132,7 +129,7 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 					var t := float(graph.size() / 2) / maxi(1, ribbon.ids.size() / 2 - 1)
 					graph.append(sim_graphs.heat(part_id, t, h.p_vtx_stiff[id]) if sim_graphs else h.p_vtx_stiff[id])
 			var ribbon_points := hair_points and focus in ["", part_id, "all"]
-			_surface(ribbon.cloth, points, graph, ribbon_points, ribbon.ids, mask)
+			_surface(ribbon.cloth, points, graph, ribbon_points)
 		if has_tie and focus in ["","all","tie"]:
 			if show_ranges and focus in ["tie","all"]: _ranges(tie.ten, tie._frame())
 			if constraint_mode: _append_constraints(segments, tie.ten, tie._frame(), constraint_mode)
@@ -304,8 +301,7 @@ func _append_constraints(segments: PackedVector3Array, cloth, frame: Transform3D
 	var local: PackedVector3Array = cloth.solver.read_constraint_lines(mode)
 	segments.append_array(frame * local)
 
-func _surface(cloth, points: PackedVector3Array, graph: PackedFloat32Array, particles: bool,
-		ids := PackedInt32Array(), mask := PackedByteArray()) -> void:
+func _surface(cloth, points: PackedVector3Array, graph: PackedFloat32Array, particles: bool) -> void:
 	if points.is_empty(): return
 	var triangles: PackedInt32Array = cloth.triangles
 	if not graph.is_empty() and not triangles.is_empty():
@@ -320,7 +316,6 @@ func _surface(cloth, points: PackedVector3Array, graph: PackedFloat32Array, part
 	lines.surface_begin(Mesh.PRIMITIVE_POINTS, dots)
 	for i in points.size():
 		var state := states[i]
-		if state == 1 and not mask.is_empty() and mask[ids[i]]: state = 2
 		lines.surface_set_color(STATES[state])
 		lines.surface_add_vertex(points[i])
 	lines.surface_end()
