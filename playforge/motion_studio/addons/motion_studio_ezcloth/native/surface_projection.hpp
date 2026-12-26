@@ -341,12 +341,12 @@ public:
             auto &g=groups[j];
             for (int k=0;k<4;++k) g.ids[k]=ids[std::min(4*j+k,ids.size()-1)];
             g.travel=btClothSimd::VectorGather4(g.ids,[&](int i){
-                const bool unmasked = !c.distance_mask.empty() && i < int(c.distance_mask.size()) && c.distance_mask[i] <= 0.f;
+                const bool unmasked = !c.reference_pose_mask.empty() && i < int(c.reference_pose_mask.size()) && c.reference_pose_mask[i] <= 0.f;
                 return unmasked ? 1.e6f : c.travel[i];
             });
             g.travel_sq=g.travel*g.travel;
             g.reach=btClothSimd::VectorGather4(g.ids,[&](int i){
-                const bool unmasked = !c.distance_mask.empty() && i < int(c.distance_mask.size()) && c.distance_mask[i] <= 0.f;
+                const bool unmasked = !c.reference_pose_mask.empty() && i < int(c.reference_pose_mask.size()) && c.reference_pose_mask[i] <= 0.f;
                 return (unmasked ? std::max(c.travel[i], 200.f) : c.travel[i]) + c.radius;
             });
         }

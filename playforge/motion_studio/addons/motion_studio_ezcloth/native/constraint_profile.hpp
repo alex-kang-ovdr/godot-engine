@@ -2,8 +2,20 @@
 #include "free_sheet.hpp"
 #include "contact_candidates.hpp"
 #include <cfloat>
+#include <initializer_list>
 
 namespace ez {
+
+// Resolve aliases only when configuring the solver. Canonical keys win even
+// if their value is false or zero.
+inline const char *pose_key(const Dictionary &settings, std::initializer_list<const char *> keys) {
+    for (auto key : keys) if (settings.has(key)) return key;
+    return *keys.begin();
+}
+
+inline const char *pose_mask_key(const Dictionary &settings) {
+    return pose_key(settings, {"referencePoseMask", "reference_pose_mask", "distanceMask", "distance_mask", "localRangeMask", "local_range_mask"});
+}
 
 // Single-iteration profile data. Rest data comes from the source rig, not
 // from a second topology pass over the retargeted display mesh.
@@ -12,7 +24,7 @@ class ConstraintProfile {
     std::vector<Quad> quads;
     std::vector<Vec> normals;
     std::vector<float> limits;
-    std::vector<int> distance_active;
+    std::vector<int> reference_pose_active;
     float damping=0, units=100;
     std::vector<Transform3D> frames;
     std::vector<Vec> mesh_normals;
@@ -212,7 +224,7 @@ class ConstraintProfile {
 public:
     bool active=false;
     int active_quad_count() const { return static_cast<int>(quads.size()); }
-    int active_distance_count() const { return static_cast<int>(distance_active.size()); }
+    int active_reference_pose_count() const { return static_cast<int>(reference_pose_active.size()); }
     bool configure(Surface &s, const Dictionary &data, const PackedInt32Array &indices, float scale) {
         units=scale;
         for (float &r:s.travel) r*=units*.01f;
@@ -235,22 +247,23 @@ public:
             limits.assign(ranges.ptr(),ranges.ptr()+count);
             for (float &r:limits) { if (r<0) return false; r*=units*.01f; }
         }
-        if (data.has("distanceMask")) {
-            PackedFloat32Array dmask=data.get("distanceMask",PackedFloat32Array());
+        const auto mask_key=pose_mask_key(data);
+        if (data.has(mask_key)) {
+            PackedFloat32Array dmask=data.get(mask_key,PackedFloat32Array());
             if (!dmask.is_empty()) {
                 if (dmask.size()!=count) return false;
-                s.distance_mask.assign(count, 1.f);
+                s.reference_pose_mask.assign(count, 1.f);
                 for (int i=0;i<count;++i) {
                     if (!std::isfinite(dmask[i]) || dmask[i]<0.f) return false;
-                    s.distance_mask[i]=dmask[i];
+                    s.reference_pose_mask[i]=dmask[i];
                 }
             }
         }
-        distance_active.clear();
+        reference_pose_active.clear();
         for (int i=0;i<count;++i) {
             if (sim.inv_mass[i]<=0.f) continue;
-            const float dw = (i<int(s.distance_mask.size())) ? s.distance_mask[i] : 1.f;
-            if (!limits.empty() && dw>0.f) distance_active.push_back(i);
+            const float dw = (i<int(s.reference_pose_mask.size())) ? s.reference_pose_mask[i] : 1.f;
+            if (!limits.empty() && dw>0.f) reference_pose_active.push_back(i);
         }
         damping=float(data.get("dampingPerSecond",0.f));
         if (!(damping>=0 && damping<=1)) return false;
@@ -316,7 +329,7 @@ public:
     }
     bool valid_frames(size_t n) const { return frames.empty() || frames.size()==2*n; }
     void prepare_normals(const Surface &s) {
-        if (!distance_active.empty() && normals.empty()) update_normals(s.targets,normals);
+        if (!reference_pose_active.empty() && normals.empty()) update_normals(s.targets,normals);
     }
     bool set_normals(const PackedVector3Array &input) {
         if (!active || input.size()!=int(limits.size())) return false;
@@ -351,8 +364,8 @@ public:
             sim.previous[i]=p;
             x[i]=p+v+g;
         }
-        // Apply distance/normal leash ONLY on root-masked/active vertices (long-chain tips skip this entirely).
-        for (int i:distance_active) {
+        // Apply reference pose/normal leash ONLY on root-masked/active vertices (long-chain tips skip this entirely).
+        for (int i:reference_pose_active) {
             Vec pred=x[i];
             Vec delta=pred-s.targets[i];
             float r=s.travel[i];

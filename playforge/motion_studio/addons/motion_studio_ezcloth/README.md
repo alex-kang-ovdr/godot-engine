@@ -1,5 +1,24 @@
 # Motion Studio EzCloth
 
+## 레퍼런스 포즈 (Reference Pose)
+
+애니메이션 목표 위치를 기준으로 입자의 이동 반경과 법선 방향 이탈을 제한한다.
+설정과 LOD의 활성화 키는 `enableReferencePose` 또는 `enable_reference_pose`다.
+기존 `enableDistance`, `enable_distance`, `enableLocalRange`, `enable_local_range`도 읽는다.
+새 키가 우선하며 같은 이름에서는 camelCase가 snake_case보다 우선한다.
+
+| 설정 | 의미 |
+| --- | --- |
+| `referencePoseStiffness` | 반경 제약 강성 |
+| `referencePoseMaxCm` | 이동 반경 상한(cm). 음수면 이 상한으로 제한하지 않는다 |
+| `referencePoseNormalStiffness` | 법선 방향 강성 |
+| `referencePoseMinNormalCm`, `referencePoseMaxNormalCm` | 법선 방향 하한과 상한(cm) |
+| `referencePoseMask` | 입자별 가중치. 설정 또는 `constraintProfile`에 지정 |
+
+위 키는 `reference_pose_*` 형태도 지원한다. 이전 `distance*`, `localRange*`와 해당 snake_case 키도 호환된다.
+`read_spring_counts()`의 `reference_pose`와 호환 필드 `distance`는 같은 수를 반환한다.
+LOD 전환 거리, 텔레포트 거리, 외부 라이브러리의 `SolveDistance` 명칭은 그대로 사용한다.
+
 ## 볼륨 영역 분리와 본 접촉
 
 `softBody.volume.separation`에 서로 독립적인 영역 쌍을 등록한다. 영역 번호는 볼륨 빌드에 성공한 연결 성분의 순서이며 0부터 시작한다. 한 영역이나 입자를 여러 쌍에 중복 등록할 수 없다.

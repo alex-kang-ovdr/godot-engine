@@ -7,9 +7,9 @@ const AUTO := -99
 
 ## Values are deliberately editable at runtime. Level 0 means native baseline.
 var presets: Dictionary = {
-	1: {"target_framerate": 60, "sub_steps": 2, "iterations": 3, "enable_standard": true, "enable_stretch": true, "enable_bend": true, "enable_distance": false},
-	2: {"target_framerate": 30, "sub_steps": 1, "iterations": 2, "enable_standard": true, "enable_stretch": true, "enable_bend": false, "enable_distance": false},
-	3: {"target_framerate": 15, "sub_steps": 1, "iterations": 1, "enable_standard": true, "enable_stretch": false, "enable_bend": false, "enable_distance": false},
+	1: {"target_framerate": 60, "sub_steps": 2, "iterations": 3, "enable_standard": true, "enable_stretch": true, "enable_bend": true, "enable_reference_pose": false},
+	2: {"target_framerate": 30, "sub_steps": 1, "iterations": 2, "enable_standard": true, "enable_stretch": true, "enable_bend": false, "enable_reference_pose": false},
+	3: {"target_framerate": 15, "sub_steps": 1, "iterations": 1, "enable_standard": true, "enable_stretch": false, "enable_bend": false, "enable_reference_pose": false},
 }
 ## Distance cutoffs map monotonically to levels 1..4.
 var distance_thresholds := PackedFloat32Array([5.0, 10.0, 20.0, 35.0])
@@ -39,9 +39,14 @@ func set_preset(level: int, values: Dictionary) -> bool:
 	for key in ["target_framerate", "sub_steps", "iterations"]:
 		if values.has(key):
 			clean[key] = int(values[key])
-	for key in ["enable_standard", "enable_stretch", "enable_bend", "enable_distance"]:
+	for key in ["enable_standard", "enable_stretch", "enable_bend", "enable_reference_pose"]:
 		if values.has(key):
 			clean[key] = bool(values[key])
+	if not clean.has("enable_reference_pose"):
+		for alias in ["enableReferencePose", "enable_distance", "enableDistance", "enable_local_range", "enableLocalRange"]:
+			if values.has(alias):
+				clean.enable_reference_pose = bool(values[alias])
+				break
 	if clean.has("target_framerate") and (clean.target_framerate < 1 or clean.target_framerate > 240):
 		return false
 	if clean.has("sub_steps") and (clean.sub_steps < 1 or clean.sub_steps > 16):

@@ -15,7 +15,7 @@
     ["bend_stiffness", "Bend", 0.00, 1.00, 0.01, 2],
     ["stretch_stiffness", "Stretch", 0.10, 1.00, 0.01, 2],
     ["damping", "Damping", 0.005, 0.45, 0.005, 3],
-    ["local_range_scale", "Local Range", 0.20, 3.00, 0.05, 2],
+    ["local_range_scale", "레퍼런스 포즈", 0.20, 3.00, 0.05, 2],
     ["local_range_stiffness", "Range Stiff", 0.00, 1.00, 0.01, 2],
     ["face_clearance_mm", "Face Gap mm", 1.00, 8.00, 0.25, 2],
     ["gravity_scale", "Gravity", 0.00, 2.00, 0.05, 2],

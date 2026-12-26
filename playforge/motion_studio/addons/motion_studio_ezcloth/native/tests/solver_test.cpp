@@ -38,7 +38,7 @@ static void springs(int width) {
     s.current = {{}, {0.5f,0,0}, {3,1,0}, {}, {1,0,0}, {}, {2,2,2}, {2,2,2}};
     s.inv_mass = {0,1,1,1,1,1,1,1};
     s.stretch = {{0,1,1,.5f}, {0,2,1,.8f}, {0,3,0,.5f}, {0,4,1,.5f}};
-    s.distance = {{6,1,1}, {7,-1,0,-10,.25f,1}};
+    s.reference_pose = {{6,1,1}, {7,-1,0,-10,.25f,1}};
     s.shape.resize(8);
     s.normals.resize(8, {0,1,0});
     s.prepare(0,0);
@@ -47,7 +47,7 @@ static void springs(int width) {
     check(near(before[1], s.current[1]) && near(before[3], s.current[3]) &&
           near(before[4], s.current[4]), "slack, zero and exact-limit stretch");
     check(near(s.current[2], before[2] * (1.f - .8f * .05f / std::sqrt(10.f))), "stretch clamp");
-    check(near(s.current[6], before[6] / std::sqrt(12.f)), "distance");
+    check(near(s.current[6], before[6] / std::sqrt(12.f)), "reference pose");
     check(near(s.current[7], {2,.25f,2}), "normal distance");
 
     Solver folded;
@@ -150,6 +150,6 @@ int main() {
                       near(actual.previous[i],scalar.previous[i]), "packet and tail contact parity");
             }
         }
-        std::printf("PASS width=%d Verlet standard stretch bend distance capsule friction\n", width);
+        std::printf("PASS width=%d Verlet standard stretch bend reference pose capsule friction\n", width);
     }
 }

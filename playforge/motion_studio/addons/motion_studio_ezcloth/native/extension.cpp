@@ -196,19 +196,23 @@ class EzClothSolver : public RefCounted {
     bool partial_sleep=false;
     float damping=0, pull=0, follow=0, rotation=0, teleport=0, frame_rate=60, friction=.2f;
     float standard_k=.98f, stretch_k=.78f, bend_k=.22f;
-    float dist_k=0, dist_max_cm=-1, dist_normal_k=1, dist_min_normal_cm=0, dist_max_normal_cm=-10;
+    float reference_pose_k=0, reference_pose_max_cm=-1, reference_pose_normal_k=1, reference_pose_min_normal_cm=0, reference_pose_max_normal_cm=-10;
     bool packed_constraints=false;
     int64_t last_advance_ns=0;
     Ref<EzClothBoneSolver> bone_source;
     Ref<EzClothCollisionSet> collision_set;
     int64_t bone_reset_id = -1;
     int steps=3, width=8, rail=0, sim_mode=0;
-    bool enable_standard=true, stretch=true, enable_bend=true, enable_distance=false, ready=false;
+    bool enable_standard=true, stretch=true, enable_bend=true, enable_reference_pose=false, ready=false;
     float previous_dt=0;
     float slow_motion_factor=1.f;
     Vector3 origin;
     Basis basis;
     std::vector<ez::Capsule> last, shapes, interpolated;
+
+    static const char *pose_enabled_key(const Dictionary &settings) {
+        return ez::pose_key(settings, {"enableReferencePose", "enable_reference_pose", "enableDistance", "enable_distance", "enableLocalRange", "enable_local_range"});
+    }
 
     void apply_tuning_options(const Dictionary &settings) {
         cloth.slack=option(settings,"allowedStretch",.04f,0,2.f);
@@ -219,15 +223,15 @@ class EzClothSolver : public RefCounted {
         enable_standard=settings.get("enableStandard",true);
         stretch=settings.get("enableStretch",true);
         enable_bend=settings.get("enableBend",true);
-        enable_distance=settings.get("enableDistance",false);
+        enable_reference_pose=settings.get(pose_enabled_key(settings),false);
         standard_k=option(settings,"standardStiffness",.98f);
         stretch_k=option(settings,"stretchStiffness",.78f);
         bend_k=option(settings,"bendStiffness",.22f);
-        dist_k=option(settings,"distanceStiffness",0.f);
-        dist_max_cm=option(settings,"distanceMaxCm",-1.f,-1.f,1000.f);
-        dist_normal_k=option(settings,"distanceNormalStiffness",1.f);
-        dist_min_normal_cm=option(settings,"distanceMinNormalCm",0.f,-10.f,100.f);
-        dist_max_normal_cm=option(settings,"distanceMaxNormalCm",-10.f,-10.f,100.f);
+        reference_pose_k=option(settings,ez::pose_key(settings, {"referencePoseStiffness", "reference_pose_stiffness", "distanceStiffness", "distance_stiffness", "localRangeStiffness", "local_range_stiffness"}),0.f);
+        reference_pose_max_cm=option(settings,ez::pose_key(settings, {"referencePoseMaxCm", "reference_pose_max_cm", "distanceMaxCm", "distance_max_cm", "localRangeMaxCm", "local_range_max_cm"}),-1.f,-1.f,1000.f);
+        reference_pose_normal_k=option(settings,ez::pose_key(settings, {"referencePoseNormalStiffness", "reference_pose_normal_stiffness", "distanceNormalStiffness", "distance_normal_stiffness", "localRangeNormalStiffness", "local_range_normal_stiffness"}),1.f);
+        reference_pose_min_normal_cm=option(settings,ez::pose_key(settings, {"referencePoseMinNormalCm", "reference_pose_min_normal_cm", "distanceMinNormalCm", "distance_min_normal_cm", "localRangeMinNormalCm", "local_range_min_normal_cm"}),0.f,-10.f,100.f);
+        reference_pose_max_normal_cm=option(settings,ez::pose_key(settings, {"referencePoseMaxNormalCm", "reference_pose_max_normal_cm", "distanceMaxNormalCm", "distance_max_normal_cm", "localRangeMaxNormalCm", "local_range_max_normal_cm"}),-10.f,-10.f,100.f);
         damping=option(settings,"damping",.054f);
         pull=option(settings,"stiffness",.016f);
         follow=option(settings,"worldDampingLocation",.3f);
@@ -324,9 +328,11 @@ public:
         if (!ready) return false;
         if (overrides==settings) return true;
         Dictionary opts=baseline.duplicate();
-        const char *keys[]={"target_framerate","sub_steps","enable_standard","enable_stretch","enable_bend","enable_distance"};
-        const char *native[]={"targetFramerate","subSteps","enableStandard","enableStretch","enableBend","enableDistance"};
-        for (int i=0;i<6;++i) if (settings.has(keys[i])) opts[native[i]]=settings[keys[i]];
+        const char *keys[]={"target_framerate","sub_steps","enable_standard","enable_stretch","enable_bend"};
+        const char *native[]={"targetFramerate","subSteps","enableStandard","enableStretch","enableBend"};
+        for (int i=0;i<5;++i) if (settings.has(keys[i])) opts[native[i]]=settings[keys[i]];
+        const auto pose_key=pose_enabled_key(settings);
+        if (settings.has(pose_key)) opts["enableReferencePose"]=settings[pose_key];
         if (profile.active) {
             // Authored graphs have one solve and their own constraint weights.
             frame_rate=option(opts,"targetFramerate",60,1,240);
@@ -341,7 +347,7 @@ public:
     Ref<EzClothCollisionSet> get_collision_set() const { return collision_set; }
     bool set_collider_frames(const Array &values) { return profile.set_frames(values); }
     bool set_reference_normals(const PackedVector3Array &values) { return profile.set_normals(values); }
-    // Sparse local ranges in metres, relative to the current animated targets.
+    // Sparse reference pose limits in metres, relative to the current animated targets.
     // Plane xyz is the unit normal, w the signed minimum offset from the target.
     bool set_projection_limits(const PackedInt32Array &indices,const PackedFloat32Array &radii,const PackedVector4Array &planes) {
         if (!ready || indices.size()!=radii.size() || indices.size()!=planes.size() ||
@@ -699,18 +705,19 @@ private:
         rest.wake();
         partial_sleep=packed_constraints && bool(settings.get("partialSleep",true));
         apply_tuning_options(settings);
-        if (settings.has("distanceMask")) {
-            PackedFloat32Array dmask=settings.get("distanceMask",PackedFloat32Array());
+        const auto mask_key=ez::pose_mask_key(settings);
+        if (settings.has(mask_key)) {
+            PackedFloat32Array dmask=settings.get(mask_key,PackedFloat32Array());
             const int n=int(cloth.sim.current.size());
             if (!dmask.is_empty()) {
                 if (dmask.size()!=n) return false;
-                cloth.distance_mask.assign(n, 1.f);
+                cloth.reference_pose_mask.assign(n, 1.f);
                 for (int i=0;i<n;++i) {
                     if (!std::isfinite(dmask[i]) || dmask[i]<0.f) return false;
-                    cloth.distance_mask[i]=dmask[i];
+                    cloth.reference_pose_mask[i]=dmask[i];
                 }
             } else {
-                cloth.distance_mask.clear();
+                cloth.reference_pose_mask.clear();
             }
         }
         if (settings.has("collisionMask")) {
@@ -732,8 +739,8 @@ private:
         cloth.rebuild_springs(enable_standard ? standard_k : 0.f,
                               stretch ? stretch_k : 0.f,
                               enable_bend ? bend_k : 0.f,
-                              enable_distance, dist_k, dist_max_cm,
-                              dist_normal_k, dist_min_normal_cm, dist_max_normal_cm);
+                              enable_reference_pose, reference_pose_k, reference_pose_max_cm,
+                              reference_pose_normal_k, reference_pose_min_normal_cm, reference_pose_max_normal_cm);
         if (packed_constraints) {
             if (!ez::pack_fold_links(sim,bend_k)) return false;
             std::vector<ez::Link> tethers;
@@ -938,7 +945,8 @@ public:
         out["projection_limits"] = int(projection_limits.size());
         out["virtual_points"] = int(samples==Samples::Off ? 0 : cloth.edges.size()+
             (samples==Samples::Triangle ? cloth.tri_indices.size()/3 : 0));
-        out["distance"] = profile.active ? profile.active_distance_count() : (enable_distance ? cloth.sim.active_distance_count() : static_cast<int>(cloth.distance_active.size()));
+        out["reference_pose"] = profile.active ? profile.active_reference_pose_count() : (enable_reference_pose ? cloth.sim.active_reference_pose_count() : static_cast<int>(cloth.reference_pose_active.size()));
+        out["distance"] = out["reference_pose"]; // Legacy telemetry.
         out["layered"] = cloth.sim.active_layered_count();
         out["movable"] = cloth.sim.movable_count();
         out["collidable"] = cloth.sim.active_collidable_count();
@@ -1184,7 +1192,7 @@ private:
             p+=(t-p)*(attraction+(1-attraction)*inverse*inverse);
             prev=p-v;
         }
-        if (!sim.distance.empty()) cloth.compute_target_normals();
+        if (!sim.reference_pose.empty()) cloth.compute_target_normals();
         // Linked layers and shared/LOD contacts can move independently of
         // this part's inputs. Always run those paths in full.
         // Wind is specified as dry acceleration. Mass scaling never changes gravity.

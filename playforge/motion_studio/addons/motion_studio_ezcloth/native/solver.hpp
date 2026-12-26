@@ -51,7 +51,7 @@ struct Bend {
     int ids[4];
     float weights[4], factors[4];
 };
-struct Distance {
+struct ReferencePose {
     int ParticleIndex;
     float MaxDistance, Stiffness;
     float MinNormalDistance = -10, MaxNormalDistance = -10, NormalStiffness = 0;
@@ -166,13 +166,13 @@ class Solver {
             solve_layered(false);
             return;
         }
-        for (const Distance &limit : distance) {
+        for (const ReferencePose &limit : reference_pose) {
             if (!inv_mass[limit.ParticleIndex]) continue;
             const int index = 0;
-            btCloth::Spring::TBatch<float, Distance, Vec> batch{&limit, &index, current.data()};
+            btCloth::Spring::TBatch<float, ReferencePose, Vec> batch{&limit, &index, current.data()};
             batch.SolveDistance(previous.data(), shape.data(), normals.data(), 1.f, false);
         }
-        // Distance 제약이 외곽 입자를 내곽 삼각형 뒤로 되돌리는 현상을 막기 위해 최종 스텝 직후 보정한다.
+        // ReferencePose 제약이 외곽 입자를 내곽 삼각형 뒤로 되돌리는 현상을 막기 위해 최종 스텝 직후 보정한다.
         solve_layered(true);
     }
 
@@ -288,7 +288,7 @@ public:
     std::vector<uint8_t> collision_enabled;
     std::vector<Link> standard, stretch;
     std::vector<Bend> bend;
-    std::vector<Distance> distance;
+    std::vector<ReferencePose> reference_pose;
     // LayeredSpring 데이터: 내부 링크, 외부 시트 링크, 라이브 내곽 참조 정점 버퍼, 프레임 통계.
     std::vector<LayeredLink> layered;
     std::vector<ExternalLayeredLink> external_layered;
@@ -369,13 +369,13 @@ public:
             }
             return !active;
         }), bend.end());
-        distance.erase(std::remove_if(distance.begin(), distance.end(), [&](const Distance &d) {
+        reference_pose.erase(std::remove_if(reference_pose.begin(), reference_pose.end(), [&](const ReferencePose &d) {
             if (d.ParticleIndex < 0 || d.ParticleIndex >= int(count) || inv_mass[d.ParticleIndex] <= 0.f) return true;
             const bool sphere_active = d.MaxDistance >= 0.f && d.Stiffness > 0.f;
             const bool normal_active = d.NormalStiffness > 0.f && (d.MaxNormalDistance >= -5.f || d.MinNormalDistance >= -5.f);
             return !sphere_active && !normal_active;
-        }), distance.end());
-        if (!distance.empty()) {
+        }), reference_pose.end());
+        if (!reference_pose.empty()) {
             if (shape.size() != count) shape = current;
             normals.resize(count);
         }
@@ -423,7 +423,7 @@ public:
     int active_standard_count() const { return static_cast<int>(pairs.size()); }
     int active_stretch_count() const { return static_cast<int>(stretch.size()); }
     int active_bend_count() const { return static_cast<int>(bend.size()); }
-    int active_distance_count() const { return static_cast<int>(distance.size()); }
+    int active_reference_pose_count() const { return static_cast<int>(reference_pose.size()); }
     int active_layered_count() const { return static_cast<int>(layered.size() + external_layered.size()); }
     int movable_count() const { return static_cast<int>(movable.size()); }
     int active_collidable_count() const { return static_cast<int>(collidable.size()); }

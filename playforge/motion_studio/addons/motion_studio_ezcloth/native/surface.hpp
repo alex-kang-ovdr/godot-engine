@@ -26,8 +26,8 @@ struct Surface {
     std::vector<std::array<int, 4>> bend_quads;
     std::vector<Vec> targets, offsets;
     std::vector<float> weights, travel;
-    std::vector<float> distance_mask;
-    std::vector<int> distance_active;
+    std::vector<float> reference_pose_mask;
+    std::vector<int> reference_pose_active;
     float radius = 1, slack = .04f;
 
     void add_bend(int a, int b, int c, int d, float stiffness) {
@@ -44,12 +44,12 @@ struct Surface {
     }
 
     void rebuild_springs(float standard_k, float stretch_k, float bend_k,
-                         bool enable_distance, float dist_k, float max_dist_cm,
+                         bool enable_reference_pose, float reference_pose_k, float reference_pose_max_cm,
                          float normal_k, float min_normal_cm, float max_normal_cm) {
         sim.standard.clear();
         sim.stretch.clear();
         sim.bend.clear();
-        sim.distance.clear();
+        sim.reference_pose.clear();
         const auto &p = rest_pos;
         const auto &m = sim.inv_mass;
         if (standard_k > 0.f) {
@@ -78,27 +78,27 @@ struct Surface {
                 add_bend(q[0], q[1], q[2], q[3], bend_k);
             }
         }
-        distance_active.clear();
+        reference_pose_active.clear();
         // Free sheets and standalone spring plans have no authored travel.
         const int travel_count = int(std::min(p.size(), travel.size()));
         for (int i = 0; i < travel_count; ++i) {
             if (m[i] <= 0.f || travel[i] <= 0.f) continue;
-            const float dw = (i < int(distance_mask.size())) ? distance_mask[i] : 1.f;
-            if (dw > 0.f) distance_active.push_back(i);
+            const float dw = (i < int(reference_pose_mask.size())) ? reference_pose_mask[i] : 1.f;
+            if (dw > 0.f) reference_pose_active.push_back(i);
         }
-        if (enable_distance) {
+        if (enable_reference_pose) {
             const bool normal_in_range = max_normal_cm >= -5.f || min_normal_cm >= -5.f;
             for (int i = 0; i < int(p.size()); ++i) {
                 if (m[i] <= 0.f) continue;
-                const float dw = (i < int(distance_mask.size())) ? distance_mask[i] : 1.f;
+                const float dw = (i < int(reference_pose_mask.size())) ? reference_pose_mask[i] : 1.f;
                 if (dw <= 0.f) continue;
-                const float max_d = max_dist_cm >= 0.f && i < travel_count ? std::min(max_dist_cm, travel[i]) : -1.f;
-                const float eff_dk = dist_k * dw;
+                const float max_d = reference_pose_max_cm >= 0.f && i < travel_count ? std::min(reference_pose_max_cm, travel[i]) : -1.f;
+                const float eff_dk = reference_pose_k * dw;
                 const float eff_nk = normal_k * dw;
                 const bool sphere_active = max_d >= 0.f && eff_dk > 0.f;
                 const bool normal_active = eff_nk > 0.f && normal_in_range;
                 if (!sphere_active && !normal_active) continue;
-                sim.distance.push_back({i, max_d, eff_dk, min_normal_cm, max_normal_cm, eff_nk});
+                sim.reference_pose.push_back({i, max_d, eff_dk, min_normal_cm, max_normal_cm, eff_nk});
             }
         }
     }
@@ -157,7 +157,7 @@ struct Surface {
         return !edges.empty();
     }
 
-    // XPBD compliance-weighted substeps with standard/stretch/bend/distance/contacts.
+    // XPBD compliance-weighted substeps with standard/stretch/bend/reference pose/contacts.
     void step_xpbd(float dt, Vec gravity, float damping, const std::vector<Capsule> &colliders, int substeps) {
         auto &x = sim.current;
         auto &prev = sim.previous;
@@ -215,11 +215,11 @@ struct Surface {
                     if (m[i] > 0.f) x[i] += delta * (quad.factors[j] * 0.28f);
                 }
             }
-            if (!sim.distance.empty()) {
-                for (const Distance &limit : sim.distance) {
+            if (!sim.reference_pose.empty()) {
+                for (const ReferencePose &limit : sim.reference_pose) {
                     if (m[limit.ParticleIndex] <= 0.f) continue;
                     const int index = 0;
-                    btCloth::Spring::TBatch<float, Distance, Vec> batch{&limit, &index, x.data()};
+                    btCloth::Spring::TBatch<float, ReferencePose, Vec> batch{&limit, &index, x.data()};
                     batch.SolveDistance(prev.data(), sim.shape.data(), sim.normals.data(), 1.f, true);
                 }
             }
@@ -274,7 +274,7 @@ struct Surface {
                 if (!sim.inv_mass[i]) continue;
                 // 충돌 비활성화된 파티클은 캡슐 접촉 평면 투영에서 제외해 뿌리 씹힘·되돌림을 차단한다.
                 if (sim.collision_enabled.size()==p.size() && sim.collision_enabled[i]==0) continue;
-                const bool unmasked_tip = !distance_mask.empty() && i < int(distance_mask.size()) && distance_mask[i] <= 0.f;
+                const bool unmasked_tip = !reference_pose_mask.empty() && i < int(reference_pose_mask.size()) && reference_pose_mask[i] <= 0.f;
                 const float reach_d = unmasked_tip ? std::max(travel[i], 200.f) : travel[i];
                 if (bounds.Reject(targets[i], reach_d + radius)) continue;
                 Vec hit, normal;
@@ -304,7 +304,7 @@ struct Surface {
                 float depth=pl.bound-dot(offsets[pl.i],pl.normal);
                 if (depth>0) { offsets[pl.i]+=pl.normal*depth; changed=true; }
             }
-            if (distance_mask.empty()) {
+            if (reference_pose_mask.empty()) {
                 for (int i=0; i<int(p.size()); ++i) {
                     if (!sim.inv_mass[i] || travel[i] <= 0.f) continue;
                     float sq=dot(offsets[i],offsets[i]);
@@ -314,7 +314,7 @@ struct Surface {
                     }
                 }
             } else {
-                for (int i : distance_active) {
+                for (int i : reference_pose_active) {
                     float sq=dot(offsets[i],offsets[i]);
                     if (sq>travel[i]*travel[i]) {
                         offsets[i]=offsets[i]*(travel[i]/std::sqrt(sq));

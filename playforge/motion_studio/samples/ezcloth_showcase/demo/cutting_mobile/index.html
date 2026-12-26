@@ -484,6 +484,8 @@
   <script>
     const find = selector => document.querySelector(selector);
     const engine = find('#engine');
+    const referencePoseLabel = '레퍼런스 포즈';
+    find('[data-doc="collision"]').title = '충돌과 ' + referencePoseLabel + ' 제약';
     const initialRole = new URLSearchParams(location.search).get('role') === 'eve' ? 'eve' : 'tachy';
     const requestedContact = new URLSearchParams(location.search).get('contact');
     const contactMode = ['legacy', 'history', 'edge1', 'edge', 'triangle'].includes(requestedContact) ? requestedContact : 'edge';

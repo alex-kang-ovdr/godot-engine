@@ -50,9 +50,9 @@ window.MotionTuning = (() => {
     ["bend_max_angle_deg", "Bend Max Angle (°)", 1.0, 180.0, 1.0, 0],
     ["stitch_stiffness", "Stitch Stiffness", 0.00, 1.00, 0.01, 2],
     ["allowed_stitch_distance", "Allowed Stitch Distance (m)", 0.00, 0.50, 0.005, 3],
-    ["local_range_scale", "Local Range Scale", 0.20, 3.00, 0.05, 2],
-    ["local_range_max_cm", "Local Range Max (cm)", -1.0, 100.0, 0.5, 1],
-    ["local_range_stiffness", "Local Range Stiffness", 0.00, 1.00, 0.01, 2],
+    ["local_range_scale", "레퍼런스 포즈 배율", 0.20, 3.00, 0.05, 2],
+    ["local_range_max_cm", "레퍼런스 포즈 최대 거리 (cm)", -1.0, 100.0, 0.5, 1],
+    ["local_range_stiffness", "레퍼런스 포즈 강성", 0.00, 1.00, 0.01, 2],
     ["collision_active", "Collision Active (≥0.5)", 0.00, 1.00, 0.05, 2],
     ["min_normal_dist", "Min Normal Distance (m)", -0.20, 0.05, 0.005, 3],
     ["max_normal_dist", "Max Normal Distance (m)", 0.00, 0.35, 0.005, 3],
@@ -187,7 +187,7 @@ window.MotionTuning = (() => {
     { id: "stretch", short: "Stretch", label: "Stretch Spring", toggleKey: "enable_stretch", curveKey: "stretch_curve", color: "#5caeff", keys: ["stretch_stiffness", "allowed_stretch", "stretch_rigid_factor"], boolKeys: ["stretch_use_substep"] },
     { id: "bend", short: "Bend", label: "Bend Spring", toggleKey: "enable_bend", curveKey: "bend_curve", color: "#ffda47", keys: ["bend_stiffness", "bend_curvature", "bend_flatness", "bend_max_angle_deg"], boolKeys: ["bend_use_substep"] },
     { id: "stitch", short: "Stitch", label: "Stitch Spring", toggleKey: "enable_stitch", curveKey: "stitch_curve", color: "#e879f9", keys: ["stitch_stiffness", "allowed_stitch_distance"], boolKeys: ["stitch_use_substep"] },
-    { id: "local_range", short: "LocalRange", label: "Local Range Spring", toggleKey: "enable_local_range", curveKey: "local_range_curve", color: "#ffa85b", keys: ["local_range_scale", "local_range_max_cm", "local_range_stiffness", "min_normal_dist", "max_normal_dist", "normal_stiffness"], boolKeys: [] },
+    { id: "local_range", short: "Reference Pose", label: "레퍼런스 포즈", toggleKey: "enable_local_range", curveKey: "local_range_curve", color: "#ffa85b", keys: ["local_range_scale", "local_range_max_cm", "local_range_stiffness", "min_normal_dist", "max_normal_dist", "normal_stiffness"], boolKeys: [] },
     { id: "collision", short: "Collision", label: "Collision Mask · Contact", toggleKey: "enable_collision", curveKey: "collision_curve", color: "#38bdf8", keys: ["collision_active", "particle_radius", "particle_friction", "radius_scale"], boolKeys: [] },
     { id: "solver", short: "Solver", label: "Solver · Damping · Detail", toggleKey: null, curveKey: null, color: "#8ea5c0", keys: ["damping", "world_damp_loc", "world_damp_rot", "wind_scale", "iterations", "substeps"], boolKeys: [] },
   ];
@@ -247,9 +247,9 @@ window.MotionTuning = (() => {
     stitch_stiffness: "별도 SolveStitch 스프링의 봉합 강성(0~1). 인접 패널·심(seam) 경계 파티클이 갈라지지 않게 끌어당깁니다.",
     allowed_stitch_distance: "스티치 봉합을 적용하기 전 허용하는 간격 오차(m, 0~0.5). 이 거리를 초과할 때만 당깁니다.",
     stitch_use_substep: "Stitch(봉합) 스프링 제약을 서브스텝마다 적용해 고속 움직임에서도 경계 벌어짐을 막습니다.",
-    // Local Range Spring
+    // 레퍼런스 포즈
     local_range_scale: "원래 본 포즈에서 벗어날 수 있는 최대 이동 범위 배율(0.2~3.0). 높일수록 넓게 찰랑거립니다.",
-    local_range_max_cm: "최대 허용 이탈 거리 상한(cm, -1=제한 해제). 0 이상으로 설정하면 Local Range 반경을 이 값으로 클램프합니다.",
+    local_range_max_cm: "최대 허용 이탈 거리 상한(cm, -1=제한 해제). 0 이상으로 설정하면 레퍼런스 포즈 반경을 이 값으로 클램프합니다.",
     local_range_stiffness: "원래 본 포즈로 끌어당기는 복원 스프링 강도(0~1). 0이면 자유롭게 흐르고, 높일수록 포즈를 강하게 따라갑니다.",
     min_normal_dist: "표면 법선 안쪽(-) 최소 허용 거리(m). 라벨 클릭으로 ON/OFF 전환하며, 신체 쪽 파고듦을 제한합니다.",
     max_normal_dist: "표면 법선 바깥쪽(+) 최대 허용 거리(m). 라벨 클릭으로 ON/OFF 전환하며, 과도하게 뜨는 현상을 막습니다.",

@@ -143,7 +143,7 @@ public:
         groups.clear();
         pins.clear();
         if (width<4 || links.size()<4 || links.size()!=sim.movable.size() || sim.aligned.empty()
-            || !sim.stretch.empty() || !sim.bend.empty() || !sim.distance.empty()) return;
+            || !sim.stretch.empty() || !sim.bend.empty() || !sim.reference_pose.empty()) return;
         for (Vec f : sim.forces) if (f.x || f.y || f.z) return;
         for (size_t j=0;j<links.size();++j) {
             const Link &e=links[j];
