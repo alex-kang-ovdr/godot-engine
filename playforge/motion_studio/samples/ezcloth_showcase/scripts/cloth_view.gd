@@ -1,55 +1,241 @@
 extends MeshInstance3D
-## World-space overlay of active solver constraints.
+## World-space overlay for rig hierarchy and the cuttable accessory.
+const Palette = preload("res://demo/web_debug/shogun_debug.gd")
+const STATES := [Palette.COLOR_PT_DISABLED, Palette.COLOR_PT_ACTIVE, Palette.COLOR_PT_COLLIDING]
+const BONE := Color(1.0, 0.78, 0.24, 0.90)
 const CONSTRAINT_COLORS := [Color.TRANSPARENT, Color("55dfff"), Color("ffae48"), Color("71ffb5"), Color("e592ff")]
 var constraint_material := StandardMaterial3D.new()
+var sim_graphs: RefCounted
+var fill := StandardMaterial3D.new()
+var dots := StandardMaterial3D.new()
 var lines := ImmediateMesh.new()
+var material := StandardMaterial3D.new()
+
+var range_mesh := MultiMesh.new()
+var range_count := 0
+var range_links := PackedVector3Array()
+var range_colors := PackedColorArray()
 
 func _ready() -> void:
+	var spheres := MultiMeshInstance3D.new()
+	spheres.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var sphere := SphereMesh.new()
+	sphere.radial_segments = 16
+	sphere.rings = 8
+	sphere.height = 2.0
+	sphere.radius = 1.0
+	var tint := StandardMaterial3D.new()
+	tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tint.no_depth_test = true
+	tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tint.vertex_color_use_as_albedo = true
+	tint.albedo_color = Color(1,1,1,0.10)
+	tint.render_priority = 7
+	sphere.material = tint
+	range_mesh.transform_format = MultiMesh.TRANSFORM_3D
+	range_mesh.use_colors = true
+	range_mesh.mesh = sphere
+	spheres.multimesh = range_mesh
+	add_child(spheres)
 	mesh = lines
 	top_level = true
 	global_transform = Transform3D.IDENTITY
-	constraint_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	constraint_material.vertex_color_use_as_albedo = true
-	constraint_material.no_depth_test = true
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.no_depth_test = true
+	material.vertex_color_use_as_albedo = true
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	for mat in [fill, dots, constraint_material]:
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.vertex_color_use_as_albedo = true
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat.no_depth_test = true
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fill.render_priority = 2
+	material.render_priority = 3
+	constraint_material.render_priority = 8
+	dots.render_priority = 10
+	dots.use_point_size = true
+	dots.point_size = 6.0
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	hide()
 
-func refresh(actor, tie, _mode: int, shogun: bool, dynamics, constraint_mode := 0, hair_cut = null) -> void:
+func _line(a: Vector3, b: Vector3, color: Color) -> void:
+	lines.surface_set_color(color)
+	lines.surface_add_vertex(a)
+	lines.surface_add_vertex(b)
+
+func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0, hair_cut = null) -> void:
 	lines.clear_surfaces()
-	visible = constraint_mode != 0
-	if not visible: return
+	range_count = 0
+	range_links.clear()
+	range_colors.clear()
+	range_mesh.visible_instance_count = 0
+	var focus := ""
+	if sim_graphs and sim_graphs.overlay and mode in [1,4]:
+		focus = sim_graphs.part
+		constraint_mode = 0
+	var ref_only: bool = not focus.is_empty() and sim_graphs.active == "reference_pose"
+	if ref_only: mode = 0
+	var bones := mode == 2 or mode == 4
+	var solid := not shogun and mode in [1,4]
+	var particles := not shogun and mode in [3,4]
 	var has_tie: bool = tie != null and tie.available and tie.ten != null
+	var show_points: bool = not focus.is_empty() and sim_graphs.active == "base" and mode != 4
+	var show_ranges: bool = not focus.is_empty() and sim_graphs.active in ["base", "reference_pose"]
+	visible = bones or solid or particles or constraint_mode != 0 or show_points or show_ranges
+	if not visible: return
 	var segments := PackedVector3Array()
-	if shogun:
+	if shogun and (constraint_mode or show_points or show_ranges):
 		var frame: Transform3D = actor.rig.global_transform * actor.model.stage_xf.affine_inverse()
-		_append_constraints(segments, actor.model.cloak_cloth, frame, constraint_mode)
-		for chain in actor.model.strap_chains:
-			_append_constraints(segments, chain.cloth, frame, constraint_mode)
-		if hair_cut:
-			for flap in hair_cut.hanging_flaps:
-				if flap.has("patch"): _append_constraints(segments, flap.patch.cloth, frame, constraint_mode)
+		if focus.is_empty():
+			_append_constraints(segments, actor.model.cloak_cloth, frame, constraint_mode)
+			for chain in actor.model.strap_chains:
+				_append_constraints(segments, chain.cloth, frame, constraint_mode)
+			if hair_cut:
+				for flap in hair_cut.hanging_flaps:
+					if flap.has("patch"): _append_constraints(segments, flap.patch.cloth, frame, constraint_mode)
 		for panel in actor.armor.panels:
+			if focus not in ["","all",panel.kind]: continue
 			var tuning: Dictionary = actor.armor.group_tuning.get(panel.kind, {})
 			if tuning.get("enabled", true):
-				_append_constraints(segments, panel.cloth, frame, constraint_mode)
-	else:
+				if show_points: _surface(panel.cloth, actor.rig.global_transform * panel.points, PackedFloat32Array(), true)
+				if show_ranges: _ranges(panel.cloth, frame)
+				else: _append_constraints(segments, panel.cloth, frame, constraint_mode)
+	if not shogun and (solid or particles or constraint_mode or show_ranges):
 		var h = actor.hair
 		var head: Transform3D = actor.rig.global_transform * actor.rig.get_bone_global_pose(h.head_bone)
+		var mask := PackedByteArray()
+		var hair_points: bool = particles or (show_points and focus in ["hair","all"])
+		if hair_points and h.ten._constraints:
+			mask = h.ten._constraints.read_contact_mask()
 		for ribbon in h.ten.ribbons:
-			_append_constraints(segments, ribbon.cloth, head, constraint_mode)
+			if show_ranges and focus in ["hair","all"]: _ranges(ribbon.cloth, head)
+			if constraint_mode: _append_constraints(segments, ribbon.cloth, head, constraint_mode)
+			if not solid and not particles: continue
+			var points := PackedVector3Array()
+			var graph := PackedFloat32Array()
+			for id in ribbon.ids:
+				points.append(head * h.p_pos[id])
+				if solid:
+					var t := float(graph.size() / 2) / maxi(1, ribbon.ids.size() / 2 - 1)
+					graph.append(sim_graphs.heat("hair", t, h.p_vtx_stiff[id]) if sim_graphs else h.p_vtx_stiff[id])
+			_surface(ribbon.cloth, points, graph, hair_points, ribbon.ids, mask)
 		if has_tie:
-			_append_constraints(segments, tie.ten, tie._frame(), constraint_mode)
+			if show_ranges and focus in ["tie","all"]: _ranges(tie.ten, tie._frame())
+			if constraint_mode: _append_constraints(segments, tie.ten, tie._frame(), constraint_mode)
+			if solid or particles:
+				var heat := PackedFloat32Array()
+				if solid:
+					heat = tie.ten.stiffness_graph.duplicate()
+					if sim_graphs:
+						for i in heat.size(): heat[i] = sim_graphs.heat("tie", 1.0 - heat[i], heat[i])
+				_surface(tie.ten, tie._frame() * tie.ten.points, heat, particles or (show_points and focus in ["tie","all"]))
 		for k in dynamics.patches.size():
 			var patch = dynamics.patches[k]
-			var frame: Transform3D = Transform3D.IDENTITY if dynamics.mode == dynamics.Mode.COMBINED else dynamics.frames[k]
-			_append_constraints(segments, patch, frame, constraint_mode)
+			if constraint_mode and focus.is_empty():
+				var frame: Transform3D = Transform3D.IDENTITY if dynamics.mode == dynamics.Mode.COMBINED else dynamics.frames[k]
+				_append_constraints(segments, patch, frame, constraint_mode)
+			if not solid and not particles: continue
+			var points: PackedVector3Array = patch.points
+			if dynamics.mode != dynamics.Mode.COMBINED:
+				points = dynamics.frames[k] * points
+			var graph := PackedFloat32Array()
+			if solid:
+				for weight in dynamics.surface_weights: graph.append(1.0 - weight)
+			_surface(patch, points, graph, particles)
+	if not range_links.is_empty(): _draw_ranges(ref_only)
 	if not segments.is_empty():
 		lines.surface_begin(Mesh.PRIMITIVE_LINES, constraint_material)
 		lines.surface_set_color(CONSTRAINT_COLORS[constraint_mode])
 		for vertex in segments: lines.surface_add_vertex(vertex)
 		lines.surface_end()
+	if not bones: return
+	lines.surface_begin(Mesh.PRIMITIVE_LINES, material)
+	if bones:
+		var rig: Skeleton3D = actor.rig
+		if shogun:
+			for i in actor.get_cut_strip_count():
+				var strip: Dictionary = actor.get_cut_strip(i)
+				var previous := Vector3.ZERO
+				for j in strip.ids.size():
+					var point: Vector3 = rig.global_transform * (rig.get_bone_global_pose(strip.ids[j]) * strip.rests[j])
+					if j > 0: _line(previous, point, BONE)
+					previous = point
+		else:
+			var transform := rig.global_transform
+			for i in rig.get_bone_count():
+				var parent := rig.get_bone_parent(i)
+				if parent < 0: continue
+				_line(transform * rig.get_bone_global_pose(parent).origin, transform * rig.get_bone_global_pose(i).origin, BONE)
+	if has_tie:
+		var cloth: Skeleton3D = tie._cloth
+		for piece in tie._pieces:
+			for i in piece.pos.size()-1:
+				var row: int = piece.first+i
+				var a: Vector3 = cloth.get_bone_global_pose(2*row) * tie._rest[row]
+				var b: Vector3 = cloth.get_bone_global_pose(2*row+1) * tie._rest[row+1]
+				_line(cloth.global_transform*a, cloth.global_transform*b, BONE)
+	lines.surface_end()
+
+func _ranges(cloth, frame: Transform3D) -> void:
+	# Native Distance geometry contains target, particle, and a tick across the
+	# sphere boundary. Free particles never enter this stream.
+	var geometry: PackedVector3Array = cloth.solver.read_constraint_lines(1)
+	for i in range(0,geometry.size(),4):
+		var center := geometry[i]
+		var radius := center.distance_to((geometry[i+2] + geometry[i+3]) * 0.5)
+		range_links.append(frame * center)
+		range_links.append(frame * geometry[i+1])
+		range_colors.append(Palette.range_color(radius))
+		if radius <= 0.000001: continue
+		if range_count == range_mesh.instance_count:
+			var previous := range_mesh.buffer
+			range_mesh.instance_count = maxi(64,range_count * 2)
+			if range_count:
+				previous.resize(range_mesh.instance_count * 16) # 3x4 transform + RGBA
+				range_mesh.buffer = previous
+		var sphere := Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * radius),center)
+		range_mesh.set_instance_transform(range_count,frame * sphere)
+		range_mesh.set_instance_color(range_count,range_colors[-1])
+		range_count += 1
+
+func _draw_ranges(ref_only: bool) -> void:
+	range_mesh.visible_instance_count = range_count
+	lines.surface_begin(Mesh.PRIMITIVE_LINES,constraint_material)
+	for i in range_colors.size():
+		_line(range_links[2*i],range_links[2*i+1],range_colors[i])
+	lines.surface_end()
+	if not ref_only: return
+	lines.surface_begin(Mesh.PRIMITIVE_POINTS,dots)
+	for i in range_colors.size():
+		lines.surface_set_color(Color.WHITE)
+		lines.surface_add_vertex(range_links[2*i])
+		lines.surface_set_color(range_colors[i])
+		lines.surface_add_vertex(range_links[2*i+1])
+	lines.surface_end()
 
 func _append_constraints(segments: PackedVector3Array, cloth, frame: Transform3D, mode: int) -> void:
 	if not cloth or not cloth.solver: return
 	var local: PackedVector3Array = cloth.solver.read_constraint_lines(mode)
 	segments.append_array(frame * local)
+
+func _surface(cloth, points: PackedVector3Array, graph: PackedFloat32Array, particles: bool,
+		ids := PackedInt32Array(), mask := PackedByteArray()) -> void:
+	if points.is_empty(): return
+	var triangles: PackedInt32Array = cloth.triangles
+	if not graph.is_empty() and not triangles.is_empty():
+		lines.surface_begin(Mesh.PRIMITIVE_TRIANGLES, fill)
+		for i in triangles:
+			lines.surface_set_color(Palette._stiff_color(graph[i % graph.size()]))
+			lines.surface_add_vertex(points[i])
+		lines.surface_end()
+	if not particles: return
+	var states: PackedByteArray = cloth.solver.read_particle_states()
+	if states.size() != points.size(): return
+	lines.surface_begin(Mesh.PRIMITIVE_POINTS, dots)
+	for i in points.size():
+		var state := states[i]
+		if state == 1 and not mask.is_empty() and mask[ids[i]]: state = 2
+		lines.surface_set_color(STATES[state])
+		lines.surface_add_vertex(points[i])
+	lines.surface_end()

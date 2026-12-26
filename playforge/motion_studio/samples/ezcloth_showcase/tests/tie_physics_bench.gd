@@ -15,7 +15,6 @@ func _initialize() -> void:
 		var y := Tie.TOP - Tie.PITCH*i
 		var p := Vector3(-0.006 if i == 0 else 0.0, y, Tie.DEPTH[i])
 		tie._rest.append(p)
-		p.z += tie._lift(y)
 		for col in [-1,0,1]:
 			rest.append(p + Vector3.RIGHT * 0.024 * col)
 	for half_cut in [false,true]:
@@ -38,14 +37,25 @@ func measure(rate:int, half_cut:bool) -> bool:
 	tie.partial_fraction = 0.5 if half_cut else 0.0
 	var cloth := TieTen.new()
 	if not cloth.setup(rest,indices,rate): return false
+	if cloth.settings.particleRadius != 0.0 or cloth.settings.has("collisionRadiiCm"): return false
+	if cloth.settings.bendStiffness != TieTen.BEND_STIFFNESS: return false
+	for i in range(3, rest.size()):
+		var depth := clampf((Tie.TOP-rest[i].y)/(Tie.PITCH*Tie.BANDS),0,1)
+		if not is_equal_approx(cloth.settings.travelCm[i], lerpf(TieTen.ROOT_TRAVEL_CM,TieTen.TIP_TRAVEL_CM,depth)): return false
+	var planes: PackedFloat32Array = cloth.settings.constraintProfile.minNormalCm
+	if planes.size() != rest.size(): return false
+	for i in rest.size():
+		var row := (Tie.TOP-rest[i].y)/Tie.PITCH
+		var expected := lerpf(TieTen.ROOT_SLACK_CM, TieTen.MIN_NORMAL_SLACK_CM, smoothstep(2,5,row))
+		if not is_equal_approx(planes[i],-expected): return false
 	var counts: Dictionary = cloth.solver.read_spring_counts()
-	if counts.distance != 0 or cloth.settings.constraintProfile.has("normalCm"):
-		push_error("Tie Distance or Min Normal active")
+	if counts.distance != rest.size()-3 or counts.bend <= 0 or counts.get("min_normal",0) != rest.size()-3 or cloth.settings.constraintProfile.has("normalCm"):
+		push_error("Expected Distance and Min Normal on free tie particles")
 		return false
 	var times := PackedFloat64Array()
 	var peak := 0.0
 	var sag := 0.0
-	var penetration := 0.0
+	var inward := 0.0
 	var slit := 0.0
 	var total := 0.0
 	for f in range(-WARM,N):
@@ -67,11 +77,10 @@ func measure(rate:int, half_cut:bool) -> bool:
 		for i in range(3,pts.size()):
 			var p := pts[i]
 			if not p.is_finite(): return false
-			var u := clampf((Tie.TOP-p.y)/Tie.PITCH,0,12)
-			var j := mini(floori(u),11)
-			var limit := lerpf(Tie.DEPTH[j],Tie.DEPTH[j+1],u-j)+tie._lift(p.y)
-			limit += minf(0.018,absf(p.x)*0.38)*smoothstep(1.16,1.26,p.y)
-			penetration = maxf(penetration,limit-p.z)
+			# Both constraints apply to the complete connected strip without external contacts.
+			if p.distance_to(cloth.reference[i]) > cloth.settings.travelCm[i]*0.01 + 0.00001: return false
+			if cloth.reference[i].z-p.z > -planes[i]*0.01 + 0.00001: return false
+			inward = maxf(inward,cloth.reference[i].z-p.z)
 	times.sort()
-	print("TIE half=%s rate=%d distance=%d min_normal=off mean_us=%.2f p50=%d p95=%d sag_mm=%.2f peak_x_mm=%.2f penetration_mm=%.2f native_slit_mm=%.2f" % [half_cut, rate, counts.distance,total/N,times[N/2],times[int(N*0.95)],1000*sag,1000*peak,1000*penetration,1000*slit])
-	return true
+	print("TIE half=%s rate=%d distance=%d min_normal=on mean_us=%.2f p50=%d p95=%d sag_mm=%.2f peak_x_mm=%.2f inward_mm=%.2f native_slit_mm=%.2f" % [half_cut, rate, counts.distance,total/N,times[N/2],times[int(N*0.95)],1000*sag,1000*peak,1000*inward,1000*slit])
+	return inward > 0.0 and inward <= TieTen.MIN_NORMAL_SLACK_CM * 0.01 + 0.00001

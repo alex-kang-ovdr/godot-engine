@@ -49,7 +49,7 @@ func tug_hair() -> void:
 	var hair=lab.actor.hair
 	var before:int=hair.link_count()
 	var is_eve:bool=lab.role=="eve"
-	var point:Vector2=lab.camera.unproject_position(lab.hair_cut.center(8,4) if is_eve else lab.hair_cut.center(1,2))
+	var point:Vector2=lab.camera.unproject_position(lab.hair_cut.center(lab.actor.hair._tail_strand_ids[0],4) if is_eve else lab.hair_cut.center(1,2))
 	lab.begin_press(point)
 	check(lab.hair_pull.held,lab.role+" grab hair")
 	if not lab.hair_pull.held:

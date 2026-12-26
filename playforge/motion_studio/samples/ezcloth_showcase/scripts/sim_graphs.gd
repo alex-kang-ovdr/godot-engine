@@ -1,0 +1,211 @@
+extends RefCounted
+
+# Only edited curves are passed to solvers. Identity curves are UI defaults.
+const KEYS := ["base", "reference_pose", "bend"]
+const FREE_LIMIT := 0.01
+const FIXED := 1.0
+
+static func strength(curves: Dictionary, t: float) -> float:
+	return sample(curves.base,t) if curves.has("base") else 1.0
+
+static func fixed(curves: Dictionary, t: float) -> bool:
+	return curves.has("base") and strength(curves,t) >= FIXED
+
+static func distance_strength(curves: Dictionary, t: float) -> float:
+	var k := strength(curves,t)
+	return 0.0 if k <= FREE_LIMIT else k
+
+static func travel_cm(curves: Dictionary, t: float, fallback: float) -> float:
+	if not curves.has("reference_pose") or distance_strength(curves,t) <= 0.0: return fallback
+	return 100.0 * sample(curves.reference_pose,t)
+
+static func bind_radial_mask(profile: Dictionary, curves: Dictionary, depths: PackedFloat32Array) -> void:
+	if not curves.has("base"): return
+	var weights := PackedFloat32Array()
+	for t in depths: weights.append(distance_strength(curves,t))
+	profile.radialMask = weights
+
+var labels := {}
+var overrides := {}
+var part := ""
+var active := "base"
+var revision := 0
+var data := {}
+var saved := ""
+var dirty := false
+var overlay := false
+var authored_ranges := {}
+var standard_defaults := {}
+var stretch_defaults := {}
+
+static func sample(curve: Dictionary, t: float) -> float:
+	var pts: Array = curve.points
+	var y := float(pts.back().y)
+	for i in range(1, pts.size()):
+		if t <= pts[i].x:
+			var w := smoothstep(float(pts[i-1].x), float(pts[i].x), t)
+			y = lerpf(pts[i-1].y, pts[i].y, w)
+			break
+	return lerpf(curve.get("y_min", 0.0), curve.get("y_max", 1.0), y)
+
+static func _valid(curve: Variant) -> bool:
+	if not curve is Dictionary or not curve.get("points") is Array: return false
+	var pts: Array = curve.points
+	if pts.size() < 3 or pts.size() > 5: return false
+	var prev := -1.0
+	for p in pts:
+		if not p is Dictionary: return false
+		for axis in ["x", "y"]:
+			if typeof(p.get(axis)) not in [TYPE_FLOAT, TYPE_INT]: return false
+			if not is_finite(p[axis]) or p[axis] < 0 or p[axis] > 1: return false
+		if p.x - prev < 0.029: return false
+		prev = p.x
+	return pts.front().x == 0 and pts.back().x == 1
+
+func start(lab) -> void:
+	labels = {"hair":"헤어"}
+	if lab.role == "shogun":
+		labels = lab.actor.graph_parts()
+	elif lab.tie.available and lab.tie.ten:
+		labels.tie = "넥타이"
+	overrides = {}
+	authored_ranges = {}
+	standard_defaults = {}
+	stretch_defaults = {}
+	for key in labels:
+		overrides[key] = {}
+		authored_ranges[key] = _range_preview(lab,key)
+		if lab.role == "shogun":
+			standard_defaults[key] = lab.actor.armor.group_tuning[key].stiffness
+			stretch_defaults[key] = lab.actor.armor.group_tuning[key].stretch_stiffness
+		elif key == "tie":
+			standard_defaults[key] = lab.tie.ten.settings.standardStiffness
+			stretch_defaults[key] = lab.tie.ten.settings.stretchStiffness
+		else:
+			standard_defaults[key] = lab.actor.hair.params.stiffness
+			stretch_defaults[key] = lab.actor.hair.params.stretch_stiffness
+	part = labels.keys().front() if labels else ""
+	active = "base"
+	lab.cloth_view.sim_graphs = self
+	overlay = false
+	_refresh()
+	mark_saved()
+
+# The original radii can differ across ribbons in a group. Preview a
+# representative strip and retain every original radius until the first edit.
+func _range_preview(lab, id: String) -> Dictionary:
+	var radii := PackedFloat32Array()
+	var stride := 3
+	if lab.role == "shogun":
+		for panel in lab.actor.armor.panels:
+			if panel.kind == id and not panel.is_loincloth and panel.cloth.settings.travelCm.size() > radii.size():
+				radii = panel.cloth.settings.travelCm
+	elif id == "tie":
+		radii = lab.tie.ten.settings.travelCm
+	else:
+		stride = 2
+		var hair = lab.actor.hair
+		for ribbon in hair.ten.ribbons:
+			if ribbon.ids.size() <= radii.size(): continue
+			radii = PackedFloat32Array()
+			for idx in ribbon.ids:
+				radii.append(hair.p_max_dist[idx] * hair.params.local_range_scale * 100.0)
+	var pts := []
+	var last := maxi(0, radii.size() / stride - 1)
+	for t in [0.0,0.5,1.0]:
+		var cm := 0.0 if radii.is_empty() else radii[roundi(t * last) * stride]
+		pts.append({"x":t,"y":clampf(cm * 0.01,0.0,1.0)})
+	return {"y_min":0,"y_max":1,"points":pts}
+
+func mark_saved() -> void:
+	saved = JSON.stringify(data)
+	dirty = false
+
+func restore(lab, json: String) -> void:
+	var stored: Variant = JSON.parse_string(json)
+	if not stored is Dictionary: return
+	for id in labels:
+		if not stored.get(id) is Dictionary: continue
+		for param in ["standard","stretch"]:
+			if stored[id].has(param):
+				change(lab,"ez_" + param + "_set",{"part":id,"value":stored[id][param]})
+		for key in KEYS:
+			if stored[id].has(key):
+				change(lab, "ez_curve_set", {"part":id,"graph":key,"curve":stored[id][key]})
+	part = labels.keys().front() if labels else ""
+	active = "base"
+	if lab.role == "shogun":
+		lab.actor.armor.graph_active_part = part
+		lab.actor.armor.graph_active = active
+	mark_saved()
+
+func _refresh() -> void:
+	revision += 1
+	data = {}
+	for id in labels:
+		data[id] = {"standard":overrides[id].get("standard",standard_defaults[id]),
+			"stretch":overrides[id].get("stretch",stretch_defaults[id])}
+		for key in KEYS:
+			var y := 1.0
+			if key == "base": y = 0.999
+			if key == "reference_pose":
+				data[id][key] = overrides[id].get(key,authored_ranges[id])
+				continue
+			data[id][key] = overrides[id].get(key, {"y_min":0,"y_max":1,
+				"points":[{"x":0,"y":1.0 if key == "base" else y},{"x":0.5,"y":y},{"x":1,"y":y}]})
+	dirty = JSON.stringify(data) != saved
+
+func heat(id: String, t: float, original: float) -> float:
+	if part != "all" and part != id: return original
+	if active == "reference_pose" and distance_strength(overrides[id],t) <= 0.0: return original
+	if overlay and active == "bend": return sample(data[id].bend, t)
+	if not overrides.get(id, {}).has(active): return original
+	return sample(overrides[id][active], t)
+
+func change(lab, cmd: String, msg: Dictionary) -> bool:
+	var target := str(msg.get("part",""))
+	var key := str(msg.get("graph",""))
+	var selected := str(msg.get("activeGraph",active))
+	if selected not in KEYS or (target != "all" and not labels.has(target)): return false
+	match cmd:
+		"ez_standard_set", "ez_stretch_set":
+			if typeof(msg.get("value")) not in [TYPE_FLOAT,TYPE_INT]: return false
+			if not is_finite(msg.value) or msg.value < 0 or msg.value > 1: return false
+		"ez_curve_set":
+			if key not in KEYS or not _valid(msg.get("curve")): return false
+		"ez_curve_reset":
+			if key not in ["all","graphs","standard","stretch"] and key not in KEYS: return false
+		"ez_curve_select": pass
+		_: return false
+	for id in labels:
+		if id != target and target != "all": continue
+		var next: Dictionary = overrides[id].duplicate(true)
+		if cmd in ["ez_standard_set","ez_stretch_set"]:
+			var param := "standard" if cmd == "ez_standard_set" else "stretch"
+			var defaults := standard_defaults if param == "standard" else stretch_defaults
+			if is_equal_approx(msg.value,defaults[id]): next.erase(param)
+			else: next[param] = float(msg.value)
+		elif cmd == "ez_curve_set":
+			next[key] = {"points":msg.curve.points.duplicate(true),"y_min":0,"y_max":1}
+		elif cmd == "ez_curve_reset":
+			if key == "all": next.clear()
+			elif key == "graphs":
+				for graph in KEYS: next.erase(graph)
+			else: next.erase(key)
+		if next == overrides[id]: continue
+		if lab.role == "shogun":
+			if not lab.actor.apply_graphs(id, next, selected): return false
+		elif id == "hair":
+			lab.actor.hair.ten.graph_curves = next
+			lab.actor.hair.ten.quad_count = -1
+		elif id == "tie":
+			lab.tie.ten.graph_curves = next
+			lab.tie._ten_rows = -1
+		overrides[id] = next
+	part = target
+	active = selected
+	if lab.role == "shogun":
+		lab.actor.armor.graph_active_part = part
+		lab.actor.armor.graph_active = active
+	_refresh()
+	return true

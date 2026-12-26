@@ -27,7 +27,7 @@ func run() -> void:
 		lab.update_camera()
 		for i in 12: lab._physics_process(1.0 / 60)
 		var cut = lab.hair_cut
-		var id := 8 if role == "eve" else 2
+		var id: int = lab.actor.hair._tail_strand_ids[0] if role == "eve" else 2
 		var row := 4 if role == "eve" else 1
 		if role == "shogun":
 			id = lab.water.hair_wet.lanes[0]

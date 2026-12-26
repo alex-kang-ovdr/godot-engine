@@ -141,7 +141,7 @@ func run() -> void:
 		click(button,false)
 		if scene.tool_id!=1: errors+=1
 		if role == "eve": scene.gizmo("yaw",145)
-		var center:Vector3 = scene.hair_cut.center(8,4) if role=="eve" else scene.hair_cut.center(1,2)
+		var center:Vector3 = scene.hair_cut.center(scene.actor.hair._tail_strand_ids[0],4) if role=="eve" else scene.hair_cut.center(1,2)
 		var p:Vector2 = scene.camera.unproject_position(center)
 		key(KEY_P)
 		click(p,true)
@@ -164,7 +164,7 @@ func run() -> void:
 			var fringe:Vector2 = scene.camera.unproject_position(scene.hair_cut.center(1,2))
 			drag(fringe-Vector2(100,1),fringe+Vector2(140,1))
 			print("FRINGE links=",scene.actor.hair.link_count()," detached triangles=",scene.hair_cut.detached_triangles)
-			if scene.hair_cut.cuts!=1 or scene.hair_cut._limits.has(8): errors+=1
+			if scene.hair_cut.cuts!=1 or scene.hair_cut._limits.has(scene.actor.hair._tail_strand_ids[0]): errors+=1
 			key(KEY_R)
 			scene.framing(false)
 			key(KEY_T)

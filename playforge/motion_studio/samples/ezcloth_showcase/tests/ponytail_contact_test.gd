@@ -26,9 +26,7 @@ func run_contact(rate: float) -> void:
 		push_error("Expected Edge as the default ponytail preset")
 		failed = true
 	lab.load_actor("eve")
-	lab.actor.hair.ten.slow_motion_factor = rate
-	for ribbon in lab.actor.hair.ten.ribbons:
-		ribbon.cloth.solver.slow_motion_factor = rate
+	lab.gizmo("cloth_slomo", rate)
 	lab.set_wind([0, 0, 0, 0, 1])
 	lab.pose(0.0)
 	var hair = lab.actor.hair

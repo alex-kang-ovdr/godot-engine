@@ -419,8 +419,8 @@ func stroke(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 		var st: Dictionary = hair.strands[id]
 		# Protect the occluded fringe from strokes on the back of the head.
 		var facing := cam.global_basis.z.dot(actor.global_basis.z)
-		if st.zone < 2 and facing < -0.2: continue
-		if st.zone == 2 and facing > 0.8: continue
+		if st.zone == hair.Zone.FRONT_BANG and facing < -0.2: continue
+		if st.zone == hair.Zone.PONYTAIL and facing > 0.8: continue
 		var stop: int = _limits.get(id,st.rows)
 		for r in range(1,stop):
 			var a := cam.unproject_position(center(id,r-1))
@@ -430,7 +430,7 @@ func stroke(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 			var ra := cam.unproject_position(_head() * hair.p_pos[st.right_ids[r-1]])
 			var rb := cam.unproject_position(_head() * hair.p_pos[st.right_ids[r]])
 			# EVE's visual tail extends past the last bone by about 30 cm.
-			if st.zone == 2 and r == st.rows-1:
+			if st.zone == hair.Zone.PONYTAIL and r == st.rows-1:
 				var ext: Vector2 = (b-a).normalized()*(0.30*cam.get_viewport().size.y/cam.size)
 				b += ext; lb += ext; rb += ext
 			var hit_c := Geometry2D.segment_intersects_segment(start-blade*6,end+blade*6,a,b) is Vector2

@@ -13,6 +13,23 @@
   function fail(message) { send({type:'cut-error', message}); }
   window.CutBridge = {
     initialRole,
+    loadGraphs(role) {
+      try {
+        const current=localStorage.getItem('cutting.graphs.v2.'+role);
+        if(current) return current;
+        // v1 used relative inverse radii and 1 meant a spring multiplier, not a pin.
+        // Only bend curves have identical semantics. Keep the old record untouched.
+        const old=JSON.parse(localStorage.getItem('cutting.graphs.v1.'+role) || '{}');
+        return JSON.stringify(Object.fromEntries(Object.entries(old).filter(([,p])=>p?.bend).map(([id,p])=>[id,{bend:p.bend}])));
+      }
+      catch { return '{}'; }
+    },
+    saveGraphs(role,json) {
+      let ok=false;
+      try { localStorage.setItem('cutting.graphs.v2.'+role,json); ok=true; } catch {}
+      send({type:'graph-saved',role,ok});
+      return ok;
+    },
     contactMode: new URLSearchParams(location.search).get('contact') || 'edge',
     fail,
     state(json) {
@@ -66,10 +83,17 @@
       } catch(e) { console.error(e); fail('캐릭터를 불러올 수 없습니다. 연결을 확인해 주세요.') }
     }
   };
-  const actions = ['eve','tachy','shogun','suit','hair','cut','pull','water','press','camera','fringe','tie','home','full','motion','collider','constraint_mode'];
+  const actions = ['eve','tachy','shogun','suit','hair','cut','pull','water','press','camera','fringe','tie','home','full','motion','collider','view_mode','constraint_mode','lod'];
   addEventListener('message', e => {
     if(e.origin!==location.origin || e.source!==parent || e.data?.type!=='cut-command') return;
     const {cmd,value}=e.data;
+    if(cmd==='ez_curve_save') enqueue([cmd]);
+    if(['ez_curve_select','ez_curve_set','ez_curve_reset','ez_standard_set','ez_stretch_set'].includes(cmd) && value && typeof value==='object') {
+      const last=queue.at(-1);
+      if(cmd==='ez_curve_set' && last?.[0]===cmd && last[1].part===value.part && last[1].graph===value.graph) queue.pop();
+      enqueue([cmd,value]);
+      return;
+    }
     if(cmd==='wind_params' && Array.isArray(value) && value.length===5 && value.every(Number.isFinite)) {
       if(queue.at(-1)?.[0]===cmd) queue.pop();
       enqueue([cmd,value]);
@@ -77,12 +101,12 @@
     if(cmd==='soft_mask' && Number.isInteger(value) && value>=0 && value<=7) enqueue([cmd,value]);
     if(cmd==='soft_toggle' && [1,2,4].includes(value)) enqueue([cmd,value]);
     if(actions.includes(cmd)) enqueue([cmd]);
-    if(['gravity_dir','gravity_scale','speed','turn','spin','yaw','light','azimuth','strength','backlight','fly'].includes(cmd) && Number.isFinite(value)) enqueue([cmd,value]);
-    if(cmd==='fly') document.querySelector('canvas')?.focus({preventScroll:true});
+    if(['gravity_dir','gravity_scale','speed','cloth_slomo','turn','spin','yaw','light','azimuth','strength','backlight'].includes(cmd) && Number.isFinite(value)) enqueue([cmd,value]);
   });
   const pair = () => {
     const [a,b] = pointers.values();
-    return [(a[0]+b[0])*0.5,(a[1]+b[1])*0.5,Math.hypot((a[0]-b[0])*innerWidth,(a[1]-b[1])*innerHeight)];
+    const ax=a[0]*innerWidth, ay=a[1]*innerHeight, bx=b[0]*innerWidth, by=b[1]*innerHeight;
+    return [(a[0]+b[0])*0.5,(a[1]+b[1])*0.5,Math.hypot(ax-bx,ay-by)];
   };
   const pos = e => [e.clientX/innerWidth,e.clientY/innerHeight];
   // Use the original contact for every sample, including the release.
@@ -119,10 +143,6 @@
     if(!pointers.size){touchStart=null;if(multi)enqueue(['sync']);multi=false;}
   }
   for(const type of ['pointerup','pointercancel','lostpointercapture']) addEventListener(type,finish,true);
-  const flyKeys=new Set(['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE']);
-  for(const type of ['keydown','keyup']) addEventListener(type,e=>{
-    if(flyKeys.has(e.code)&&!e.repeat) enqueue(['key',e.code.slice(-1),type==='keydown']);
-  },true);
   addEventListener('blur',()=>{pointers.clear();enqueue(['cancel'])});
   addEventListener('wheel',e=>{e.preventDefault();enqueue(['orbit',0,0,Math.exp(Math.sign(e.deltaY)*0.10)])},{passive:false});
   addEventListener('error',e=>{if(e.message)fail('3D 실행 오류 · '+e.message.slice(0,90))});

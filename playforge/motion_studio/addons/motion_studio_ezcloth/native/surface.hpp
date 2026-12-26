@@ -27,6 +27,7 @@ struct Surface {
     std::vector<Vec> targets, offsets;
     std::vector<float> weights, travel;
     std::vector<float> reference_pose_mask;
+    bool weighted_travel=false;
     std::vector<int> reference_pose_active;
     float radius = 1, slack = .04f;
 
@@ -82,7 +83,7 @@ struct Surface {
         // Free sheets and standalone spring plans have no authored travel.
         const int travel_count = int(std::min(p.size(), travel.size()));
         for (int i = 0; i < travel_count; ++i) {
-            if (m[i] <= 0.f || travel[i] <= 0.f) continue;
+            if (m[i] <= 0.f || (!weighted_travel && travel[i] <= 0.f)) continue;
             const float dw = (i < int(reference_pose_mask.size())) ? reference_pose_mask[i] : 1.f;
             if (dw > 0.f) reference_pose_active.push_back(i);
         }
@@ -123,7 +124,7 @@ struct Surface {
         }
     }
 
-    bool topology(const int32_t *index, int count, float standard, float stretch, float bend) {
+    bool topology(const int32_t *index, int count, float standard, float stretch, float bend, bool allow_fixed=false) {
         std::map<std::pair<int,int>, int> opposite;
         const auto &p = sim.current;
         const auto &m = sim.inv_mass;
@@ -154,7 +155,7 @@ struct Surface {
         rebuild_springs(standard, stretch, bend, false, 0.f, -1.f, 0.f, -10.f, -10.f);
         offsets.resize(p.size());
         targets = p;
-        return !edges.empty();
+        return !edges.empty() || (allow_fixed && std::none_of(m.begin(),m.end(),[](float w){return w>0.f;}));
     }
 
     // XPBD compliance-weighted substeps with standard/stretch/bend/reference pose/contacts.
@@ -179,6 +180,7 @@ struct Surface {
                 if (m[i] <= 0.f) continue;
                 x[i] += vel[i] * (sdt * damp_k) + gravity * (sdt * sdt);
             }
+            if (sim.has_interactions()) sim.apply_inputs(sdt);
             for (const Link &link : sim.standard) {
                 const float wa = m[link.a], wb = m[link.b];
                 if (wa + wb <= 0.f) continue;
@@ -275,7 +277,7 @@ struct Surface {
                 // 충돌 비활성화된 파티클은 캡슐 접촉 평면 투영에서 제외해 뿌리 씹힘·되돌림을 차단한다.
                 if (sim.collision_enabled.size()==p.size() && sim.collision_enabled[i]==0) continue;
                 const bool unmasked_tip = !reference_pose_mask.empty() && i < int(reference_pose_mask.size()) && reference_pose_mask[i] <= 0.f;
-                const float reach_d = unmasked_tip ? std::max(travel[i], 200.f) : travel[i];
+                const float reach_d = (unmasked_tip || (weighted_travel && reference_pose_mask[i]<1.f)) ? std::max(travel[i], 200.f) : travel[i];
                 if (bounds.Reject(targets[i], reach_d + radius)) continue;
                 Vec hit, normal;
                 float gap;
@@ -309,7 +311,8 @@ struct Surface {
                     if (!sim.inv_mass[i] || travel[i] <= 0.f) continue;
                     float sq=dot(offsets[i],offsets[i]);
                     if (sq>travel[i]*travel[i]) {
-                        offsets[i]=offsets[i]*(travel[i]/std::sqrt(sq));
+                        const float scale=travel[i]/std::sqrt(sq);
+                        offsets[i]=offsets[i]*(weighted_travel ? 1.f+reference_pose_mask[i]*(scale-1.f) : scale);
                         changed=true;
                     }
                 }

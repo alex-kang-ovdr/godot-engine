@@ -4,6 +4,7 @@ const WetLoad = preload("res://scripts/wet_load.gd")
 ## One native TEN ribbon per strand so that wet mass and wind are local.
 const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 const Profile = preload("res://scripts/paragon_ten.gd")
+const SimGraphs = preload("res://scripts/sim_graphs.gd")
 # Bind-pose cross sections in mm: height, half width, back Z, front Z.
 # Both hulls meet at Spine1 (1198 mm), with a 20 mm overlap for bending.
 const WAIST := [
@@ -28,6 +29,8 @@ var _head_from_rig := Basis.IDENTITY
 
 # Select before configuring ribbons. The two-pass baseline remains available for A/B runs.
 var contact_mode := "edge"
+var graph_curves: Dictionary = {}
+var _effective_mass := PackedFloat32Array()
 var ribbons: Array[Dictionary] = []
 var quad_count := -1
 var elapsed := 0.0
@@ -149,6 +152,7 @@ func update_body(rig: Skeleton3D, head_world: Transform3D, poses: Array[Transfor
 	return tail_set.set_driver_poses(_local_poses)
 
 func configure(h) -> bool:
+	_effective_mass = h.p_inv_mass.duplicate()
 	_head_from_rig = h.rig.get_bone_global_rest(h.head_bone).basis.orthonormalized().transposed()
 	var frame := _rotation_frame(h)
 	var rows := PackedInt32Array()
@@ -172,13 +176,16 @@ func configure(h) -> bool:
 				pose.append(h.p_pos[id])
 				m.sim_rest.append(h.p_rest[id])
 				m.sim_depth_t.append(float(r)/(rows[sid]-1))
-				m.sim_alpha.append(1.0 if h.p_inv_mass[id] > 0 else 0.0)
-				m.sim_travel_cm.append(h.p_max_dist[id]*100.0)
+				var depth := float(r) / (rows[sid] - 1)
+				if SimGraphs.fixed(graph_curves,depth): _effective_mass[id] = 0.0
+				var mobile := _effective_mass[id] > 0.0
+				m.sim_alpha.append(1.0 if mobile else 0.0)
+				m.sim_travel_cm.append(SimGraphs.travel_cm(graph_curves,depth,h.p_max_dist[id]*100.0) if mobile else 0.0)
 		m.sim_indices = Cloth.grid_indices(2,rows[sid])
 		var cfg := m.sim_settings
 		cfg.slowMotionFactor = slow_motion_factor
-		cfg.standardStiffness = h.params.stiffness
-		cfg.stretchStiffness = h.params.stretch_stiffness
+		cfg.standardStiffness = graph_curves.get("standard",h.params.stiffness)
+		cfg.stretchStiffness = graph_curves.get("stretch",h.params.stretch_stiffness)
 		cfg.bendStiffness = h.params.bend_stiffness
 		cfg.allowedStretch = 0.08
 		var damping: float = h.params.damping
@@ -208,8 +215,11 @@ func configure(h) -> bool:
 		# The shared hair pass handles face clearance, local range and moving limbs.
 		cfg.enableLocalRange = false
 		cfg.sourceMotion = true
+		cfg.independentPins = true
 		cfg.travelCm = m.sim_travel_cm
+		m.graph_curves = graph_curves
 		cfg.constraintProfile = m._profile()
+		SimGraphs.bind_radial_mask(cfg.constraintProfile, graph_curves, m.sim_depth_t)
 		cfg.constraintProfile.transferMotion = strand.zone == h.Zone.PONYTAIL
 		if cfg.constraintProfile.transferMotion:
 			cfg.constraintProfile.motion = PackedFloat32Array(TAIL_MOTION)
@@ -243,7 +253,7 @@ func _bind_style(h, style: Vector2) -> bool:
 		if zone in [h.Zone.PONYTAIL, h.Zone.FRONT_BANG] or (zone == h.Zone.TACHY_HAIR and h.p_row[i] >= 2):
 			radius = minf(h._head_radius, h.p_rest[i].distance_to(h._face_center_local) - 0.002)
 		radii.append(radius if radius > 0.02 else 0.0)
-	if not next.configure(h.p_rest, h.p_inv_mass, h._face_center_local, radii, mask): return false
+	if not next.configure(h.p_rest, _effective_mass, h._face_center_local, radii, mask): return false
 	for ribbon in ribbons:
 		if ribbon.zone not in [h.Zone.FRONT_BANG, h.Zone.PONYTAIL]: continue
 		for col in 2:
@@ -279,12 +289,15 @@ func _bind_limits(h, tuning: Vector2) -> bool:
 		var planes := PackedVector4Array()
 		for i in ribbon.ids.size():
 			var id: int = ribbon.ids[i]
-			if h.p_inv_mass[id] <= 0: continue
+			if _effective_mass[id] <= 0: continue
 			if ribbon.zone == h.Zone.PONYTAIL and h.p_row[id] >= h.TAIL_ROOT_RANGE.size(): continue
 			var n: Vector3 = h.p_norm[id]
 			var minimum: float = h.p_support[id] + tuning.y - n.dot(h.p_rest[id])
 			var radius: float = h.p_max_dist[id] * tuning.x
 			if ribbon.zone == h.Zone.FRONT_BANG: radius = minf(radius, 0.18)
+			var depth := float(i / 2) / maxi(1, ribbon.ids.size() / 2 - 1)
+			if graph_curves.has("reference_pose"):
+				radius = SimGraphs.travel_cm(graph_curves,depth,radius * 100.0) * 0.01
 			if ribbon.zone == h.Zone.TACHY_HAIR and h.p_row[id] < 2:
 				minimum = maxf(0.0, minimum)
 			indices.append(i)

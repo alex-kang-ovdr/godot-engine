@@ -18,6 +18,38 @@ const PROFILES := {
 const SHARED := {"gain": 0.68, "damping": 0.120, "travel": 0.032, "tilt": 0.0}
 const WEIGHTS := [0, 0, 0, 0.72, 0.89, 0.73, 0.88, 1.0, 0.90, 0.75, 0.94, 0.78]
 
+# Bind-pose suit samples in mm, averaged across the sagittal plane.
+# Each row stores inner/outer X, Y relative to the joint, then seven Z samples.
+const SURFACES := {
+	"eve": [
+		[18,70,50,88,88,89,90,90,89,89],
+		[10,86,30,109,107,108,111,115,108,99],
+		[6,99,10,122,120,125,130,130,127,105],
+		[5,105,-5,127,127,134,137,139,131,111],
+		[5,108,-20,129,129,136,139,140,133,110],
+		[5,106,-35,129,129,134,136,137,130,108],
+		[8,99,-50,128,127,129,130,128,121,99],
+		[20,83,-64,124,126,120,119,116,103,82]],
+	"tachy": [
+		[18,78,50,79,81,83,82,79,74,66],
+		[10,93,30,91,97,101,102,99,93,75],
+		[6,103,10,100,110,119,124,124,120,103],
+		[5,111,-5,104,118,129,134,136,129,112],
+		[5,115,-20,106,122,134,140,140,128,113],
+		[5,115,-35,109,118,133,140,139,134,114],
+		[8,108,-50,111,111,126,133,137,132,118],
+		[20,94,-64,114,112,107,121,124,122,115]]
+}
+var columns := 3
+var rows := 4
+const SAMPLE_WEIGHTS := [0.68, 0.12, 0.20]
+var mirrored_grid := false
+var surface_weights := PackedFloat32Array(WEIGHTS)
+var surface_rest := PackedVector3Array()
+var samples := PackedInt32Array([7,4,10])
+var shell_center := Vector3(0,-0.010,0.0465)
+var shell_radius := 0.046
+
 var rig: Skeleton3D
 var mode: int
 var profile: Dictionary
@@ -43,6 +75,9 @@ var _bind_axes: Array[Basis] = []
 var _capsules := PackedVector4Array()
 var arm_shapes: Array[Dictionary] = []
 var arm_poses: Array[Transform3D] = []
+# Outward colliders for garments. Keep them out of the chest's own solve.
+var garment_shapes: Array[Dictionary] = []
+var garment_poses: Array[Transform3D] = []
 var _arm_ids := PackedInt32Array()
 var _palm_offsets := PackedVector3Array()
 var _drivers: Array[Transform3D] = []
@@ -92,7 +127,39 @@ var _reset_next := true
 var last_step_us := 0
 var surface_delta := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
 
-func setup(skeleton: Skeleton3D, role: String, method: int, mask: int = 0) -> bool:
+const LOD_ROWS := [[0,1,2,3,4,5,6,7],[0,1,2,4,6,7],[0,2,4,7]]
+const LOD_COLS := [[0,1,2,3,4,5,6],[0,2,3,4,6],[0,3,6]]
+
+func _build_surface(role: String, lod: int) -> void:
+	if SURFACES.has(role):
+		var origin := rig.get_bone_global_rest(tips[0]).origin
+		var center := Vector3(0.056,-0.018,0.068) if role == "eve" else Vector3(0.063,-0.023,0.068)
+		shell_center = center - Vector3(origin.x,0,origin.z)
+		shell_radius = 0.071 if role == "eve" else 0.070
+		if mode == Mode.COMBINED:
+			mirrored_grid = true
+			columns = LOD_COLS[lod].size()
+			rows = LOD_ROWS[lod].size()
+			var col_peak := 4 - lod if lod < 2 else 1
+			samples = PackedInt32Array([LOD_ROWS[lod].find(4)*columns+col_peak,LOD_ROWS[lod].find(2)*columns+col_peak,(rows-2 if lod != 2 else rows-1)*columns+col_peak])
+			surface_weights.clear()
+			for row in LOD_ROWS[lod]:
+				var data: Array = SURFACES[role][row]
+				for col in LOD_COLS[lod]:
+					var t := float(col)/6.0
+					var x := lerpf(data[0],data[1],t)
+					rest.append(Vector3(x,data[2],data[3+col])*0.001 - Vector3(origin.x,0,origin.z))
+					var mobility: float = [0,0.46,0.80,0.95,1,0.96,0.85,0.66][row]
+					surface_weights.append(mobility * (1.0 - 0.2 * absf(2*t-1)))
+			return
+	# Legacy non-combined profiles use the original light grid.
+	for row in rows:
+		for col in columns:
+			rest.append(Vector3((col - 1) * 0.039, (2 - row) * 0.038,
+				[0.032, 0.069, 0.093, 0.065][row] * (lever_length / 0.093) - absf(col - 1) * 0.016))
+
+func setup(skeleton: Skeleton3D, role: String, method: int, mask: int = 0, lod: int = 0) -> bool:
+	if lod < 0 or lod >= LOD_ROWS.size(): return false
 	if not PROFILES.has(role) or method < Mode.SKIN or method > Mode.COMBINED:
 		return false
 	if mask < 0 or mask > 7 or (mask != 0 and (method != Mode.COMBINED or role not in ["eve", "tachy"])):
@@ -113,12 +180,7 @@ func setup(skeleton: Skeleton3D, role: String, method: int, mask: int = 0) -> bo
 		return false
 	if mode == Mode.SKIN:
 		return true
-	# The three fixed vertices follow the collar. Columns run medial to
-	# lateral. Solve in metres around a moving, mirrored chest frame.
-	for row in 4:
-		for col in 3:
-			rest.append(Vector3((col - 1) * 0.039, (2 - row) * 0.038,
-				[0.032, 0.069, 0.093, 0.065][row] * (lever_length / 0.093) - absf(col - 1) * 0.016))
+	_build_surface(role, lod)
 	var settings := {
 		"targetFramerate": 120, "subSteps": 1, "gravity": {"z": 0},
 		"damping": profile.damping, "stiffness": 0.025 if mode in [Mode.SHARED, Mode.DYNAMIC] else 0.010,
@@ -134,7 +196,7 @@ func setup(skeleton: Skeleton3D, role: String, method: int, mask: int = 0) -> bo
 				soft.nonlinearStretch = {"start": 0.05, "end": 0.2, "low": 0.2, "high": 0.9}
 			if mask & 4:
 				_volume_enabled = true
-				soft.volume = {"boundary": "back", "strength": 0.8, "separation": [{
+				soft.volume = {"depthM": shell_radius, "boundary": "back", "strength": 0.8, "separation": [{
 					"regions": PackedInt32Array([0, 1]), "axisBones": PackedInt32Array([0, 1]), "gapM": 0.0015
 				}]}
 			settings.softBody = soft
@@ -178,6 +240,20 @@ func _build_arm_shapes() -> void:
 		arm_shapes.append(shape)
 		arm_poses.append(Transform3D.IDENTITY)
 	_drivers.resize(arm_shapes.size() + 2)
+	garment_shapes.assign(arm_shapes)
+	for side in 2:
+		garment_shapes.append({"type": "sphere", "source": arm_shapes.size() + side, "radius": shell_radius})
+	garment_poses.resize(garment_shapes.size())
+
+func update_garment_poses() -> void:
+	for i in arm_poses.size():
+		garment_poses[i] = arm_poses[i]
+	for i in 2:
+		var joint := rig.global_transform * rig.get_bone_global_pose(tips[i])
+		var local := shell_center
+		if i == 1: local.x = -local.x
+		var center := joint.origin + joint.basis.orthonormalized() * _bind_axes[i] * local
+		garment_poses[arm_poses.size() + i] = Transform3D(Basis.IDENTITY, center)
 
 func _update_arm_shapes(world: Transform3D) -> void:
 	# Traverse wrist to shoulder, reusing the previous endpoint on each side.
@@ -238,12 +314,16 @@ func _setup_native(settings: Dictionary) -> bool:
 	for i in 2:
 		for k in rest.size():
 			ids.append(i)
-			vertices.append(rest[k])
-			weights.append(WEIGHTS[k])
-		for index in Cloth.grid_indices(3, 4):
+			var p := rest[k]
+			if i == 1 and mirrored_grid: p.x = -p.x
+			vertices.append(p)
+			weights.append(surface_weights[k])
+		for index in Cloth.grid_indices(columns, rows):
 			triangles.append(i * rest.size() + index)
+	surface_rest = vertices
 	settings.maxTravelCm = 1.2
 	settings.particleRadius = SURFACE_RADIUS * 100.0
+	settings.contactIterations = 2
 	settings.stiffness = 0.26
 	settings.damping = 0.36
 	var patch := Cloth.new()
@@ -312,12 +392,12 @@ func _native_step(reset: bool) -> bool:
 			_region_shift[i] = patch.solver.get_region_shift(i) if forearm_support and _volume_enabled else Vector3.ZERO
 			parent.origin += _region_shift[i]
 			var first := i * rest.size()
-			for k in 3:
-				pin_error = maxf(pin_error, points[first + k].distance_to(parent * rest[k]))
-			# Only the residual displacement is added to the simulated parent.
-			surface_delta[i] = (points[first + 7] - parent * rest[7]) * 0.68 \
-					+ (points[first + 4] - parent * rest[4]) * 0.12 \
-					+ (points[first + 10] - parent * rest[10]) * 0.20
+			for k in columns:
+				pin_error = maxf(pin_error, points[first + k].distance_to(parent * surface_rest[first + k]))
+			surface_delta[i] = Vector3.ZERO
+			for j in samples.size():
+				var id := first + samples[j]
+				surface_delta[i] += (points[id] - parent * surface_rest[id]) * SAMPLE_WEIGHTS[j]
 	for i in 2:
 		var joint: Transform3D = solved[i]
 		var arm := _inputs[i].basis.z * lever_length

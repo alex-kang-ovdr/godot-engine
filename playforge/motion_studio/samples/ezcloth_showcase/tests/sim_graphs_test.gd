@@ -1,0 +1,204 @@
+extends SceneTree
+
+func _initialize() -> void:
+	run.call_deferred()
+
+# Base edits must leave Standard links and the independent bend profile intact.
+func check_spring_depth() -> void:
+	var panels = preload("res://demo/web_debug/shogun_panels.gd").new()
+	var cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd").new()
+	var rest := PackedVector3Array()
+	var weights := PackedFloat32Array()
+	for row in 5:
+		for x in 3:
+			rest.append(Vector3(0.04*x, -0.04*row, 0))
+			weights.append(1.0 if row == 4 else 0.0)
+	var bend_count := -1
+	var bend_pts := [{"x":0.0,"y":1.0},{"x":0.5,"y":0.0},{"x":1.0,"y":0.0}]
+	for reverse in [false,true]:
+		var pts := [{"x":0.0,"y":1.0},{"x":0.5,"y":0.0},{"x":1.0,"y":0.0}]
+		if reverse:
+			pts[0].y = 0.0
+			pts[2].y = 1.0
+		panels.graph_overrides.hair = {"base":{"points":pts},"bend":{"points":bend_pts}}
+		var config := {"enableStandard":true,"enableBend":true,"enableStretch":false}
+		panels._spring_samples(config,"hair",4,{})
+		assert(cloth.configure(rest,cloth.grid_indices(3,5),weights,config))
+		var counts: Dictionary = cloth.read_spring_counts()
+		print("DEPTH tip=",reverse," standard=",counts.standard," bend=",counts.bend)
+		assert(counts.standard == 7)
+		if bend_count < 0: bend_count = counts.bend
+		else: assert(counts.bend == bend_count)
+		assert(not config.has("standardScaleSamples"))
+
+func cloths_for(lab, role: String, id: String) -> Array:
+	var cloths := []
+	if role == "shogun":
+		for panel in lab.actor.armor.panels:
+			if panel.kind == id: cloths.append(panel.cloth)
+	elif id == "hair":
+		for ribbon in lab.actor.hair.ten.ribbons: cloths.append(ribbon.cloth)
+	else:
+		cloths.append(lab.tie.ten)
+	return cloths
+
+func solvers_for(lab, role: String, id: String) -> Array:
+	var solvers := []
+	for cloth in cloths_for(lab,role,id): solvers.append(cloth.solver)
+	return solvers
+
+func check_distance_strength() -> void:
+	var cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd").new()
+	var rest := PackedVector3Array([Vector3.ZERO,Vector3.RIGHT,Vector3.DOWN,Vector3(1,-1,0)])
+	var cfg := {"sourceMotion":true,"independentPins":true,"constraintProfile":{
+		"links":PackedFloat32Array(),"radialMask":PackedFloat32Array([0,0,0.5,0])}}
+	assert(cloth.configure(rest,cloth.grid_indices(2,2),PackedFloat32Array([0,0,1,1]),cfg))
+	var solver = cloth.solver
+	assert(solver.set_projection_limits(PackedInt32Array([2,3]),PackedFloat32Array([0.25,0.25]),
+		PackedVector4Array([Vector4(0,0,1,0),Vector4(0,0,1,0)])))
+	solver.advance(rest,PackedVector4Array(),Transform3D.IDENTITY,Vector3.ZERO,1.0/60,true)
+	var pose := rest.duplicate()
+	pose[2].x += 0.75
+	pose[3].x += 0.75
+	var out: PackedVector3Array = solver.finish_projection(pose,PackedInt32Array([0,1,2,3]))
+	assert(is_equal_approx(out[2].x,0.50) and is_equal_approx(out[3].x,1.75))
+	assert(solver.read_reference_spheres().size() == 1)
+	print("PASS Distance half strength and Free")
+
+func run() -> void:
+	check_distance_strength()
+	check_spring_depth()
+	var pack := OS.get_environment("SHOGUN_PCK")
+	if not pack.is_empty() and not ProjectSettings.load_resource_pack(pack, false):
+		quit(1)
+		return
+	var lab = preload("res://demo/cutting_lab.tscn").instantiate()
+	root.add_child(lab)
+	lab.set_physics_process(false)
+	var roles := ["tachy", "eve"]
+	if not pack.is_empty(): roles.append("shogun")
+	for role in roles:
+		lab.load_actor(role)
+		lab._set_view_mode(1)
+		var g = lab.sim_graphs
+		assert(g.labels.has("hair") and g.labels.has("tie") == (role == "eve"))
+		assert(not g.change(lab, "ez_curve_set", {"part":"hair","graph":"base","curve":{"points":[]}}))
+		for id in g.labels:
+			assert(not g.dirty)
+			assert(g.change(lab,"ez_curve_select",{"part":id,"activeGraph":"base"}))
+			assert(not g.dirty)
+			for key in ["base","reference_pose","bend"]:
+				var curve := {"points":[{"x":0,"y":0.8},{"x":0.5,"y":0.45},{"x":1,"y":0.2}]}
+				assert(g.change(lab, "ez_curve_set", {"part":id,"graph":key,"activeGraph":key,"curve":curve}))
+				g.overlay = true
+				assert(g.dirty)
+				for i in 3: lab._physics_process(1.0/60)
+				if key == "base":
+					var found := false
+					var mesh: ImmediateMesh = lab.cloth_view.mesh
+					for j in mesh.get_surface_count():
+						if mesh.surface_get_material(j) == lab.cloth_view.dots: found = true
+					assert(found)
+				if key == "reference_pose" and id == "hair":
+					assert(lab.cloth_view.range_count > 0)
+				assert(is_equal_approx(g.heat(id,0.5,1.0),0.45))
+				if role == "shogun":
+					assert(lab.actor.armor.graph_overrides[id].has(key))
+				else:
+					var ten = lab.tie.ten if id == "tie" else lab.actor.hair.ten
+					assert(ten.graph_curves.has(key))
+					if id == "hair": assert(ten.quad_count >= 0)
+					else: assert(lab.tie._ten_rows > 0)
+			var quarter := {"points":[{"x":0,"y":0.25},{"x":0.5,"y":0.25},{"x":1,"y":0.25}]}
+			assert(g.change(lab,"ez_curve_set",{"part":id,"graph":"reference_pose","activeGraph":"reference_pose","curve":quarter}))
+			lab._set_view_mode(1)
+			for i in 3: lab._physics_process(1.0/60)
+			assert(lab.view_mode == 1 and lab.cloth_view.range_count > 0)
+			assert(lab.cloth_view.range_links.size() == lab.cloth_view.range_count * 2)
+			if role == "shogun": assert(not lab.actor.show_sim_mesh)
+			else: assert(not lab.actor.hair.params.debug_sim_mesh and not lab.chest_debug.visible)
+			for j in lab.cloth_view.mesh.get_surface_count():
+				assert(lab.cloth_view.mesh.surface_get_material(j) != lab.cloth_view.fill)
+			for color in lab.cloth_view.range_colors:
+				assert(color.is_equal_approx(lab.cloth_view.Palette.range_color(0.25)))
+			for solver in solvers_for(lab, role, id):
+				var spheres: PackedVector4Array = solver.read_reference_spheres()
+				if role != "shogun": assert(not spheres.is_empty())
+				for sphere in spheres: assert(is_equal_approx(sphere.w, 0.25))
+			assert(g.change(lab,"ez_curve_select",{"part":id,"activeGraph":"base"}))
+			lab._set_view_mode(1)
+			for i in 3: lab._physics_process(1.0/60)
+			var found_points := false
+			var mesh: ImmediateMesh = lab.cloth_view.mesh
+			for j in mesh.get_surface_count():
+				if mesh.surface_get_material(j) == lab.cloth_view.dots: found_points = true
+			assert(found_points and lab.cloth_view.range_count > 0)
+			var default_standard: float = g.standard_defaults[id]
+			var default_stretch: float = g.stretch_defaults[id]
+			assert(g.change(lab,"ez_standard_set",{"part":id,"value":0.37}))
+			assert(is_equal_approx(g.data[id].standard,0.37))
+			assert(is_equal_approx(g.data[id].stretch,default_stretch))
+			for i in 3: lab._physics_process(1.0/60)
+			for cloth in cloths_for(lab,role,id): assert(is_equal_approx(cloth.settings.standardStiffness,0.37))
+			for cloth in cloths_for(lab,role,id): assert(is_equal_approx(cloth.settings.stretchStiffness,default_stretch))
+			assert(g.change(lab,"ez_stretch_set",{"part":id,"value":0.63}))
+			assert(is_equal_approx(g.data[id].stretch,0.63))
+			assert(is_equal_approx(g.data[id].standard,0.37))
+			for i in 3: lab._physics_process(1.0/60)
+			for cloth in cloths_for(lab,role,id):
+				assert(is_equal_approx(cloth.settings.standardStiffness,0.37))
+				assert(is_equal_approx(cloth.settings.stretchStiffness,0.63))
+			var pinned := {"points":[{"x":0,"y":1},{"x":0.5,"y":1},{"x":1,"y":1}]}
+			assert(g.change(lab,"ez_curve_set",{"part":id,"graph":"base","activeGraph":"base","curve":pinned}))
+			for i in 3: lab._physics_process(1.0/60)
+			assert(is_equal_approx(g.data[id].standard,0.37))
+			assert(is_equal_approx(g.data[id].stretch,0.63))
+			for cloth in cloths_for(lab,role,id):
+				assert(is_equal_approx(cloth.settings.standardStiffness,0.37))
+				assert(is_equal_approx(cloth.settings.stretchStiffness,0.63))
+			var solvers := solvers_for(lab, role, id)
+			assert(not solvers.is_empty())
+			for solver in solvers:
+				var states: PackedByteArray = solver.read_particle_states()
+				assert(not states.is_empty())
+				for state in states: assert(state == 0)
+			var free := {"points":[{"x":0,"y":0},{"x":0.5,"y":0.005},{"x":1,"y":0.01}]}
+			assert(g.change(lab,"ez_curve_set",{"part":id,"graph":"base","activeGraph":"base","curve":free}))
+			for i in 3: lab._physics_process(1.0/60)
+			assert(is_equal_approx(g.data[id].standard,0.37))
+			assert(is_equal_approx(g.data[id].stretch,0.63))
+			for cloth in cloths_for(lab,role,id):
+				assert(is_equal_approx(cloth.settings.standardStiffness,0.37))
+				assert(is_equal_approx(cloth.settings.stretchStiffness,0.63))
+			solvers = solvers_for(lab, role, id)
+			if id == "tie": assert(lab.tie.ten.solver.read_spring_counts().min_normal > 0)
+			assert(not solvers.is_empty())
+			for solver in solvers:
+				assert(solver.read_constraint_lines(1).is_empty())
+				assert(solver.read_spring_counts().movable > 0)
+				assert(solver.read_spring_counts().standard > 0)
+			assert(g.change(lab,"ez_curve_select",{"part":id,"activeGraph":"reference_pose"}))
+			lab._set_view_mode(1)
+			assert(lab.cloth_view.range_count == 0 and lab.cloth_view.range_links.is_empty())
+			assert(lab.cloth_view.mesh.get_surface_count() == 0)
+			var stored := JSON.stringify(g.overrides)
+			print("PASS free ", role, " ", id)
+			g.mark_saved()
+			assert(not g.dirty)
+			assert(g.change(lab,"ez_curve_reset",{"part":id,"graph":"all"}))
+			assert(g.dirty)
+			g.restore(lab,stored)
+			assert(not g.dirty and g.overrides[id].size() == 5)
+			assert(is_equal_approx(g.data[id].standard,0.37))
+			assert(is_equal_approx(g.data[id].stretch,0.63))
+			for i in 3: lab._physics_process(1.0/60)
+			for cloth in cloths_for(lab,role,id):
+				assert(is_equal_approx(cloth.settings.standardStiffness,0.37))
+				assert(is_equal_approx(cloth.settings.stretchStiffness,0.63))
+			assert(g.change(lab,"ez_curve_reset",{"part":id,"graph":"all"}))
+			g.mark_saved()
+			lab._physics_process(1.0/60)
+			assert(g.overrides[id].is_empty())
+			print("PASS graphs ", role, " ", id)
+	lab.free()
+	quit(0)

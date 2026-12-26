@@ -1,14 +1,24 @@
 extends "res://addons/motion_studio_ezcloth/runtime/cloth.gd"
 ## Three-column tie proxy in chest-local metres.
 const Profile = preload("res://scripts/paragon_ten.gd")
+const SimGraphs = preload("res://scripts/sim_graphs.gd")
 const Tie = preload("res://scripts/tie_cut.gd")
+const ROOT_TRAVEL_CM := 0.5
+const TIP_TRAVEL_CM := 6.0
+const BEND_STIFFNESS := 0.9
+const ROOT_SLACK_CM := 0.1
+const MIN_NORMAL_SLACK_CM := 0.6
+var stiffness_graph := PackedFloat32Array()
+var graph_curves: Dictionary = {}
+var outward := PackedVector3Array()
+
 var reference := PackedVector3Array()
 var dt := 0.0
 var _empty := PackedVector4Array()
 var _limits: RefCounted
 var _local_poses: Array[Transform3D] = []
 
-func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := PackedVector3Array(), grabbed := -1) -> bool:
+func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := PackedVector3Array(), grabbed := -1, attached := -1) -> bool:
 	var model := Profile.new()
 	model.cloak_section = {"name":"tie"}
 	model.default_settings = {"enableStandard":true,"enableStretch":true,"enableBend":true}
@@ -16,29 +26,52 @@ func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := 
 	model.sim_rest = rest
 	model.sim_indices = indices
 	reference = rest.duplicate()
+	var attached_count := rest.size() if attached < 0 else attached
+	stiffness_graph.resize(rest.size())
+	outward.resize(rest.size())
+	outward.fill(Vector3.BACK)
+	var minimum_cm := PackedFloat32Array()
+	minimum_cm.resize(rest.size())
 	for i in rest.size():
 		var depth := clampf((Tie.TOP-rest[i].y)/(Tie.PITCH*Tie.BANDS),0,1)
+		# Hold the first two moving rows near the knot, blend to full slack by row five.
+		var blend := smoothstep(2.0, 5.0, depth * Tie.BANDS)
+		minimum_cm[i] = -lerpf(ROOT_SLACK_CM, MIN_NORMAL_SLACK_CM, blend)
 		model.sim_depth_t.append(depth)
-		var pinned := i < 3 or i == grabbed
+		var pinned := i < 3 or i == grabbed or (i < attached_count and SimGraphs.fixed(graph_curves,depth))
+		stiffness_graph[i] = 1.0 - depth if not pinned else 1.0
 		model.sim_alpha.append(0.0 if pinned else 1.0)
-		model.sim_travel_cm.append(0.0 if pinned else 100.0)
+		var travel_cm := 0.0 if pinned else lerpf(ROOT_TRAVEL_CM, TIP_TRAVEL_CM, depth)
+		if not pinned: travel_cm = SimGraphs.travel_cm(graph_curves,depth,travel_cm)
+		model.sim_travel_cm.append(travel_cm)
 	var cfg := model.sim_settings
+	if solver: cfg.slowMotionFactor = solver.slow_motion_factor
 	# Convert velocity retention to TEN’s per-second damping.
-	cfg.damping = 1.0 - pow(0.962, 120.0)
+	cfg.damping = 1.0 - pow(0.95, 120.0)
 	cfg.allowedStretch = 0.01
-	# Allow for the thickness of both folded panels behind the proxy centre.
-	cfg.particleRadius = 2.8
-	cfg.standardStiffness = 1.0
+	# Point contacts still use the shared animated body colliders.
+	cfg.particleRadius = 0.0
+	cfg.bendStiffness = BEND_STIFFNESS
+	cfg.contactIterations = 8
+	cfg.standardStiffness = graph_curves.get("standard",1.0)
+	cfg.stretchStiffness = graph_curves.get("stretch",cfg.stretchStiffness)
 	cfg.targetFramerate = rate
-	cfg.enableDistance = false
-	cfg.enableLocalRange = false
+	cfg.enableDistance = true
+	cfg.enableLocalRange = true
+	cfg.distanceRootBand = 1.0
+	cfg.independentPins = true
 	cfg.travelCm = model.sim_travel_cm
 	cfg.sourceMotion = true
+	model.graph_curves = graph_curves
 	cfg.constraintProfile = model._profile()
+	SimGraphs.bind_radial_mask(cfg.constraintProfile, graph_curves, model.sim_depth_t)
 	cfg.constraintProfile.transferMotion = false
-	# A source profile can activate the normal leash independently of enableDistance.
 	cfg.constraintProfile.erase("normalCm")
-	cfg.constraintProfile.erase("distanceMask")
+	cfg.constraintProfile.minNormalCm = minimum_cm
+	# A detached piece has no anchor and must keep falling after a full cut.
+	var mask: PackedFloat32Array = cfg.constraintProfile.distanceMask
+	for i in range(attached_count, rest.size()): mask[i] = 0.0
+	cfg.constraintProfile.distanceMask = mask
 	dt = 1.0/rate
 	if not configure(rest,indices,model.sim_alpha,cfg): return false
 	_limits = null
@@ -46,21 +79,24 @@ func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := 
 	return points.size() == rest.size()
 
 func tick(tie:Tie, force:Vector3, inv := Transform3D.IDENTITY) -> bool:
-	# Same arm descriptors and animated transforms as the chest. Keep a local
+	# Shared arm and torso descriptors with animated transforms. Keep a local
 	# instance so the world-space set used by the bone and surface stays intact.
-	var driver = tie.arm_driver
-	if driver != null and not driver.arm_shapes.is_empty():
+	var driver = tie.collision_driver
+	if driver != null and not driver.garment_shapes.is_empty():
 		if not _limits:
 			_limits = ClassDB.instantiate("EzClothCollisionSet")
-			if not _limits.configure(driver.arm_shapes): return false
-			_local_poses.resize(driver.arm_shapes.size())
+			if not _limits.configure(driver.garment_shapes): return false
+			_local_poses.resize(driver.garment_shapes.size())
 			solver.set_collision_set(_limits)
+		driver.update_garment_poses()
 		for i in _local_poses.size():
-			_local_poses[i] = inv * driver.arm_poses[i]
+			_local_poses[i] = inv * driver.garment_poses[i]
 		if not _limits.set_driver_poses(_local_poses): return false
 	elif _limits:
 		solver.set_collision_set(null)
 		_limits = null
+	# Min Normal uses the bind pose. Animated contact comes only from the collision set.
+	if not solver.set_reference_normals(outward): return false
 	if tie.grab_row >= 0:
 		reference[3*tie.grab_row+1] = inv * tie._grab_point
 	points = solver.advance(reference,_empty,Transform3D.IDENTITY,force,dt,false)

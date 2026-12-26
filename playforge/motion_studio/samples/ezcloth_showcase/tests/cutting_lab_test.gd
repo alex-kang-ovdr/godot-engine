@@ -120,7 +120,7 @@ func _run() -> void:
 		lab.span = 1.48 if role == "eve" else 0.64
 		lab.update_camera()
 		await record("long",16)
-		var id := 8 if role=="eve" else 2
+		var id: int = lab.actor.hair._tail_strand_ids[0] if role=="eve" else 2
 		var row := 4 if role=="eve" else 1
 		var pivot:Vector3 = lab.hair_cut.center(id,row).lerp(lab.hair_cut.center(id,row+1),0.35 if role=="eve" else 0.05)
 		var p:Vector2 = lab.camera.unproject_position(pivot)
@@ -173,7 +173,7 @@ func _run() -> void:
 			await record("fringe",15)
 			var fringe:Vector2 = lab.camera.unproject_position(cut.center(1,2))
 			await drag(fringe-Vector2(100,1),fringe+Vector2(145,1),"bangs")
-			check(cut.cuts==1 and not cut._limits.has(8),"fringe cut through to ponytail")
+			check(cut.cuts==1 and not cut._limits.has(hair._tail_strand_ids[0]),"fringe cut through to ponytail")
 			for i in 22:
 				lab._physics_process(1.0/60)
 				if movie: await record("")

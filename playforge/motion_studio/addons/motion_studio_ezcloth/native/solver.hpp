@@ -279,6 +279,24 @@ class Solver {
 public:
     std::vector<Vec> current, previous, forces, shape, normals;
     std::vector<float> inv_mass;
+    // Only touched particles pay for interaction. Targets persist across steps,
+    // forces across substeps of one advance. Both are in simulation coordinates.
+    struct LocalForce { int index; Vec force; };
+    struct DynamicAttachment { int index; Vec target; float strength; };
+    std::vector<LocalForce> local_forces;
+    std::vector<DynamicAttachment> dynamic_attachments;
+    bool has_interactions() const { return !local_forces.empty() || !dynamic_attachments.empty(); }
+    void apply_inputs(float dt) {
+        for (const auto &f:local_forces)
+            current[f.index]+=f.force*(inv_mass[f.index]*dt*dt);
+        // Project before springs and contacts, so the surrounding mesh reacts
+        // in the same substep and the target cannot override collision limits.
+        for (const auto &a:dynamic_attachments) {
+            Vec &p=current[a.index];
+            const float blend=a.strength==1.f ? 1.f : 1.f-std::pow(1.f-a.strength,60.f*dt);
+            p+=(a.target-p)*blend;
+        }
+    }
     // Union of actual contacts over the substeps of the latest advance.
     std::vector<unsigned char> contacts_this_step;
     void mark_contact(int i) {
@@ -452,6 +470,7 @@ public:
         btCloth::Integrate(width, movable.data(), static_cast<int>(movable.size()),
             current.data(), previous.data(), forces.data(), particles.data(), gravity,
             1.f - std::clamp(damping, 0.f, 1.f), dt * dt);
+        if (has_interactions()) apply_inputs(dt);
         const float weight = std::pow(float(std::max(1, substeps)), -1.725f) * .05f;
         solve_springs(width, std::max(1, iterations), weight, step_index == substeps - 1);
     }

@@ -18,7 +18,7 @@ const assert = require("node:assert/strict");
     await page.goto(process.argv[2], {waitUntil:"domcontentloaded"});
     const wait = (fn,arg) => page.waitForFunction(fn,arg,{timeout:120000});
     const tap = name => page.locator('[data-cmd="' + name + '"]').first().tap();
-    await wait(() => window.lab?.role === "tachy" && lab.soft_mask === 7 && lab.speed === 1 && lab.gravity_dir === 0 && lab.gravity_scale === 1);
+    await wait(() => window.lab?.role === "tachy" && lab.soft_mask === 7 && lab.speed === 1 && lab.cloth_slomo === 0.75 && lab.gravity_dir === 0 && lab.gravity_scale === 1);
     async function checkPanel(id) {
       const toolbar = await page.locator("#vp-top-gizmos").boundingBox();
       const panel = page.locator(id);
@@ -28,12 +28,12 @@ const assert = require("node:assert/strict");
     }
     const gravity = page.locator("#gizmo-gravity");
     assert.equal(await gravity.innerText(), "G");
-    assert.equal(await gravity.evaluate(e => e.nextElementSibling.id), "gizmo-char-yaw");
+    assert.equal(await gravity.evaluate(e => e.nextElementSibling.id), "gizmo-view-mode");
     await gravity.tap();
     await checkPanel("#gravity-panel");
     await page.locator('[data-gravity-dir="1"]').tap();
     await wait(() => lab.gravity_dir === 1);
-    for (const [dir, label] of [[4, "앞 (−Z)"], [5, "뒤 (+Z)"]]) {
+    for (const [dir, label] of [[4, "앞 (+Z)"], [5, "뒤 (−Z)"]]) {
       const button = page.locator('[data-gravity-dir="' + dir + '"]');
       assert.equal(await button.innerText(), label);
       await button.tap();
@@ -50,6 +50,24 @@ const assert = require("node:assert/strict");
     await wait(() => lab.gravity_dir === 0 && lab.gravity_scale === 1);
     await gravity.tap();
     console.log("PASS gravity");
+    const view = page.locator("#gizmo-view-mode");
+    assert.equal(await view.evaluate(e => e.nextElementSibling.id), "gizmo-constraint-mode");
+    for (const [mode,label] of [[1,"심메시"],[2,"본"],[3,"충돌체"],[4,"전체"],[0,"기본"]]) {
+      await view.tap();
+      await wait(m => lab.view_mode === m, mode);
+      assert.equal(await view.getAttribute("title"), "보기 모드: " + label);
+    }
+    console.log("PASS view cycle");
+    const constraint = page.locator("#gizmo-constraint-mode");
+    assert.equal(await constraint.evaluate(e => e.nextElementSibling.id), "gizmo-lod");
+    for (const [mode, label] of [[1,"디스턴스"],[2,"미니멈 노멀"],[3,"스트레치 스프링"],[4,"밴드 스프링"],[0,"끔"]]) {
+      await constraint.tap();
+      await wait(m => lab.constraint_mode === m, mode);
+      assert.equal(await constraint.getAttribute("title"), "제약 시각화: " + label);
+      assert.equal(await constraint.getAttribute("aria-label"), "제약 시각화: " + label + " · 탭하여 전환");
+      assert.equal(await constraint.getAttribute("aria-pressed"), String(mode !== 0));
+    }
+    console.log("PASS constraint visualization cycle");
     const wind = page.locator('button[aria-controls="wind-panel"]');
     assert.equal(await wind.count(), 1);
     await wind.tap();
@@ -75,15 +93,34 @@ const assert = require("node:assert/strict");
     console.log("PASS single wind button, presets, power, gust and period");
     await page.locator("#gizmo-speed").tap();
     await checkPanel("#speed-panel");
-    await page.locator('[data-speed="0.5"]').tap();
-    await wait(() => lab.speed === 0.5);
+    await wait(() => lab.speed === 1 && lab.cloth_slomo === 0.75);
+    await page.locator('[data-speed="0.75"]').tap();
+    await wait(() => lab.speed === 0.75);
+    await page.locator('[data-cloth-slomo="0.5"]').tap();
+    await wait(() => lab.cloth_slomo === 0.5);
+    await page.locator('[data-speed="1"]').tap();
+    await wait(() => lab.speed === 1 && lab.cloth_slomo === 0.5);
+    await page.locator('[data-cloth-slomo="1"]').tap();
+    await wait(() => lab.cloth_slomo === 1);
     await page.locator("#gizmo-reset-btn").tap();
     await wait(() => lab.speed === 1 && lab.gravity_dir === 0 && lab.gravity_scale === 1);
     await wait(() => lab.wind[0] === 1 && lab.wind[1] === 0 && lab.wind[4] === 4.2);
-    console.log("PASS speed and reset");
+    console.log("PASS independent global and cloth slomo presets and reset");
     for (const role of ["tachy", "eve"]) {
       if (role === "eve") await tap("eve");
       await wait(r => lab.role === r && !lab.busy && lab.soft_mask === 7, role);
+      const lod = page.locator("#gizmo-lod");
+      const full = await page.evaluate(() => lab.model_triangles);
+      let previous = full;
+      for (const level of [1,2,0]) {
+        await lod.tap();
+        await wait(i => lab.lod === i && lab.chest_particles === [112,60,24][i],level);
+        const count = await page.evaluate(() => lab.model_triangles);
+        assert(level ? count < previous : count === full);
+        assert.equal(await lod.innerText(),String(level));
+        console.log("PASS LOD",role,level,count);
+        previous = count;
+      }
       await tap("motion");
       await wait(() => lab.clip === 1);
       await tap("motion");

@@ -150,10 +150,10 @@ func run() -> void:
 	print("WV_EYELASH_TOGGLE eve_lash=", viewer.eve.eyelash_materials.size(), " tachy_lash=", viewer.tachy.eyelash_materials.size(), " off_ok=", off_ok, " on_ok=", on_ok, " ok=", lash_ok)
 	if not lash_ok: errors += 1
 
-	# 6. Uniform 2-col quad cards, isolated Front Bangs (skyward updraft lift) vs locked Side Hair, ponytail arm capsules
+	# 6. Uniform 2-col quad cards, Front Bangs (skyward updraft lift), ponytail chain independence
 	var eve_q: Dictionary = viewer.eve.hair.quad_quality_stats()
 	var tachy_q: Dictionary = viewer.tachy.hair.quad_quality_stats()
-	var quad_ok: bool = (int(eve_q.min_cols) == 2) and (int(eve_q.two_col_cards) == 12) and (int(eve_q.quad_count) == 64) and (float(eve_q.max_dy_err) < 0.05) and (absf(float(eve_q.avg_corner_deg) - 90.0) < 6.0) \
+	var quad_ok: bool = (int(eve_q.min_cols) == 2) and (int(eve_q.two_col_cards) == 14) and (int(eve_q.quad_count) == 106) and (float(eve_q.max_dy_err) < 0.05) and (absf(float(eve_q.avg_corner_deg) - 90.0) < 6.0) \
 		and (int(tachy_q.min_cols) == 2) and (int(tachy_q.two_col_cards) == 10) and (int(tachy_q.quad_count) == 40) and (float(tachy_q.max_dy_err) < 0.05) and (absf(float(tachy_q.avg_corner_deg) - 90.0) < 6.0)
 	print("WV_QUAD_CARDS eve=", eve_q, " tachy=", tachy_q, " ok=", quad_ok)
 	if not quad_ok: errors += 1
@@ -162,9 +162,7 @@ func run() -> void:
 	viewer.apply_command({"type": "set_motion", "clip_key": "eve/Eve_Sword_Beta_Idle", "role": "eve"})
 	viewer.apply_command({"type": "set_ezcloth", "preset": "Free Flow", "reset_cloth": true, "target": "eve"})
 	viewer.apply_command({"type": "set_wind", "strength": 3.0, "azimuth_deg": -165.0, "elevation_deg": 12.0, "gust": 0.45, "freq": 4.2, "target": "eve"})
-	var min_arm_clr := 99.0
 	var max_bend := 0.0
-	var max_side := 0.0
 	var max_tail_root_mm := 0.0
 	var min_tail_sep_mm := 9999.0
 	var max_tail_indep_mm := 0.0
@@ -175,9 +173,7 @@ func run() -> void:
 	for _i in 90:
 		await physics_frame
 		viewer._physics_process(dt)
-		min_arm_clr = minf(min_arm_clr, viewer.eve.hair.min_ponytail_arm_clearance())
 		max_bend = maxf(max_bend, viewer.eve.hair.max_bang_joint_bend_deg())
-		max_side = maxf(max_side, viewer.eve.hair.max_side_root_disp_mm())
 		max_tail_root_mm = maxf(max_tail_root_mm, viewer.eve.hair.ponytail_root_drift_mm())
 		min_tail_sep_mm = minf(min_tail_sep_mm, viewer.eve.hair.ponytail_min_chain_sep_mm())
 		max_tail_indep_mm = maxf(max_tail_indep_mm, viewer.eve.hair.ponytail_chain_independence_mm())
@@ -190,9 +186,7 @@ func run() -> void:
 	for _i in 90:
 		await physics_frame
 		viewer._physics_process(dt)
-		min_arm_clr = minf(min_arm_clr, viewer.eve.hair.min_ponytail_arm_clearance())
 		max_bend = maxf(max_bend, viewer.eve.hair.max_bang_joint_bend_deg())
-		max_side = maxf(max_side, viewer.eve.hair.max_side_root_disp_mm())
 		max_tail_root_mm = maxf(max_tail_root_mm, viewer.eve.hair.ponytail_root_drift_mm())
 		min_tail_sep_mm = minf(min_tail_sep_mm, viewer.eve.hair.ponytail_min_chain_sep_mm())
 		max_tail_indep_mm = maxf(max_tail_indep_mm, viewer.eve.hair.ponytail_chain_independence_mm())
@@ -205,9 +199,7 @@ func run() -> void:
 	for _i in 90:
 		await physics_frame
 		viewer._physics_process(dt)
-		min_arm_clr = minf(min_arm_clr, viewer.eve.hair.min_ponytail_arm_clearance())
 		max_bend = maxf(max_bend, viewer.eve.hair.max_bang_joint_bend_deg())
-		max_side = maxf(max_side, viewer.eve.hair.max_side_root_disp_mm())
 		max_tail_root_mm = maxf(max_tail_root_mm, viewer.eve.hair.ponytail_root_drift_mm())
 		min_tail_sep_mm = minf(min_tail_sep_mm, viewer.eve.hair.ponytail_min_chain_sep_mm())
 		max_tail_indep_mm = maxf(max_tail_indep_mm, viewer.eve.hair.ponytail_chain_independence_mm())
@@ -217,14 +209,13 @@ func run() -> void:
 		peak_tip_mm = maxf(peak_tip_mm, float(bp2.tip_mm))
 		w3_errs += viewer.eve.hair.audit_errors()
 	var tail_c: int = viewer.eve.hair.ponytail_chain_count()
-	var arm_c: int = viewer.eve.hair.arm_collider_count()
 	var inter_links: int = viewer.eve.hair.inter_chain_link_count()
 	var bs_gap: float = viewer.eve.hair.min_face_gap() * 1000.0
 	var va: Dictionary = viewer.eve.hair.bang_vtx_alpha_stats()
 	var va_ok: bool = bool(va.sampled) and float(va.root_avg) >= 0.85 and float(va.tip_avg) <= 0.35 and (peak_tip_mm > peak_r1_mm * 1.6) and (peak_lift_y_mm >= 22.0)
 	var tail_indep_ok: bool = (max_tail_root_mm < 0.05) and (inter_links == 0) and (min_tail_sep_mm >= 16.0) and (max_tail_indep_mm >= 18.0)
-	var bsat_ok: bool = (tail_c == 4) and (arm_c == 4) and (min_arm_clr >= -0.002) and (max_side < 0.05) and (w3_errs == 0) and (bs_gap >= 1.49) and va_ok and tail_indep_ok
-	print("WV_BANG_SIDE_ARM_TAIL tail_chains=", tail_c, " arm_caps=", arm_c, " min_arm_mm=", snappedf(min_arm_clr * 1000.0, 0.1), " root_drift_mm=", snappedf(max_tail_root_mm, 0.001), " inter_links=", inter_links, " min_tail_sep_mm=", snappedf(min_tail_sep_mm, 0.1), " tail_indep_mm=", snappedf(max_tail_indep_mm, 0.1), " max_side_mm=", snappedf(max_side, 0.001), " max_bang_deg=", snappedf(max_bend, 0.01), " lift_y_mm=", snappedf(peak_lift_y_mm, 0.2), " gap_mm=", snappedf(bs_gap, 0.01), " vtx_alpha=", va.root_avg, "->", va.tip_avg, " sampled=", va.sampled, " r1_mm=", snappedf(peak_r1_mm, 0.2), " tip_mm=", snappedf(peak_tip_mm, 0.2), " errs=", w3_errs, " ok=", bsat_ok)
+	var bsat_ok: bool = (tail_c == 4) and (w3_errs == 0) and (bs_gap >= 1.49) and va_ok and tail_indep_ok
+	print("WV_BANG_TAIL tail_chains=", tail_c, " root_drift_mm=", snappedf(max_tail_root_mm, 0.001), " inter_links=", inter_links, " min_tail_sep_mm=", snappedf(min_tail_sep_mm, 0.1), " tail_indep_mm=", snappedf(max_tail_indep_mm, 0.1), " max_bang_deg=", snappedf(max_bend, 0.01), " lift_y_mm=", snappedf(peak_lift_y_mm, 0.2), " gap_mm=", snappedf(bs_gap, 0.01), " vtx_alpha=", va.root_avg, "->", va.tip_avg, " sampled=", va.sampled, " r1_mm=", snappedf(peak_r1_mm, 0.2), " tip_mm=", snappedf(peak_tip_mm, 0.2), " errs=", w3_errs, " ok=", bsat_ok)
 	if not bsat_ok: errors += 1
 
 	# 7. Character turntable yaw scrub & position-only ballistic jump (no motion switch)

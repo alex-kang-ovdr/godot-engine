@@ -11,7 +11,10 @@ var idle
 var dynamics
 const ChestProfiler = preload("res://scripts/chest_profiler.gd")
 var chest_profile := ChestProfiler.new()
-const PLAYBACK_RATES := [0.25, 0.5, 1.0, 1.5, 2.0]
+const PLAYBACK_RATES := [0.25, 0.5, 0.75, 1.0, 1.5, 2.0]
+const CLOTH_RATES := [0.05, 0.1, 0.25, 0.5, 0.75, 1.0]
+const DEFAULT_CLOTH_SLOMO := 0.75
+var cloth_slomo := DEFAULT_CLOTH_SLOMO
 var playback_rate := 1.0
 var _tick_credit := 0.0
 var chest_mode := "C"
@@ -19,10 +22,17 @@ const DEFAULT_SOFT_MASK := 1 | 2 | 4
 var soft_mask := DEFAULT_SOFT_MASK
 var arm_fold_enabled: bool:
 	get: return idle != null and idle.clip_index in [Idle.ARM_FOLD, Idle.ARMS_CROSSED]
+var view_mode := 0
+var constraint_mode := 0
+var lod_level := 0
+var model_lod := preload("res://scripts/model_lod.gd").new()
+var cloth_view := preload("res://scripts/cloth_view.gd").new()
+var sim_graphs := preload("res://scripts/sim_graphs.gd").new()
 var chest_debug_enabled := false
 var chest_debug := preload("res://scripts/chest_debug.gd").new()
 var spin := 0.0
-const GRAVITY_DIRECTIONS := [Vector3.DOWN, Vector3.UP, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]
+# Front faces the default camera (+Z) in the cutting lab.
+const GRAVITY_DIRECTIONS := [Vector3.DOWN, Vector3.UP, Vector3.LEFT, Vector3.RIGHT, Vector3.BACK, Vector3.FORWARD]
 var gravity_dir := 0
 var gravity_scale := 1.0
 var wind := DEFAULT_WIND.duplicate()
@@ -55,9 +65,6 @@ var suit
 var tie
 var hair_cut
 var role := "tachy"
-var contact_mode := "edge"
-var constraint_mode := 0
-var cloth_view := preload("res://scripts/cloth_view.gd").new()
 var tool_id := 0
 var camera := Camera3D.new()
 var hud := Hud.new()
@@ -77,6 +84,7 @@ var links := 0
 var _camera_initialized := false
 # 데스크톱에서 캐릭터 전환 시 1프레임 로딩 오버레이를 표시하기 위한 대상 캐릭터 ID.
 var loading_role := ""
+var contact_mode := "edge"
 
 func _ready() -> void:
 	add_child(cloth_view)
@@ -174,6 +182,7 @@ func load_actor(id: String) -> void:
 	_finish_actor()
 
 func _finish_actor() -> void:
+	model_lod.entries.clear()
 	chest_debug.hide()
 	if role == "shogun":
 		chest_debug_enabled = false
@@ -207,7 +216,10 @@ func _finish_actor() -> void:
 		feedback_time = 0
 		dragging = false
 		_apply_gravity()
+		_apply_cloth_slomo()
 		pose()
+		sim_graphs.start(self)
+		_set_view_mode(view_mode)
 		loading_role = ""
 		if not _camera_initialized:
 			_camera_initialized = true
@@ -218,7 +230,7 @@ func _finish_actor() -> void:
 	actor.hair.apply_preset("Natural")
 	var hair_solver := HairTen.new()
 	hair_solver.contact_mode = contact_mode
-	hair_solver.slow_motion_factor = 0.75
+	hair_solver.slow_motion_factor = cloth_slomo
 	if not actor.hair.set_solver(hair_solver):
 		push_error("EzCloth hair solver unavailable for "+role)
 		get_tree().quit(1)
@@ -226,7 +238,7 @@ func _finish_actor() -> void:
 	set_wind(wind)
 	idle = Idle.new()
 	dynamics = Dynamics.new()
-	if not idle.setup(actor) or not dynamics.setup(actor.rig,role,ChestProfiler.MODES[chest_mode],soft_mask):
+	if not idle.setup(actor) or not dynamics.setup(actor.rig,role,ChestProfiler.MODES[chest_mode],soft_mask,lod_level):
 		push_error("Missing idle clip or EzCloth solver for "+role)
 		get_tree().quit(1)
 		return
@@ -234,11 +246,9 @@ func _finish_actor() -> void:
 	links = actor.hair.link_count()
 	tie = Tie.new()
 	tie.setup(actor)
-	tie.arm_driver = dynamics
+	tie.collision_driver = dynamics
 	if not actor.hair.ten.bind_body(actor.hair, dynamics.arm_shapes):
-		push_error("EzCloth hair body setup failed")
-		get_tree().quit(1)
-		return
+		push_error("EzCloth hair body binding failed")
 	if tie.available and not tie.set_solver(TieTen.new()):
 		push_error("EzCloth tie solver unavailable")
 		get_tree().quit(1)
@@ -254,6 +264,9 @@ func _finish_actor() -> void:
 
 	hair_cut = HairCut.new()
 	hair_cut.setup(actor)
+	model_lod.bind(actor,role)
+	if lod_level != 0 and not model_lod.apply(lod_level,hair_cut):
+		push_error("Model LOD unavailable")
 	water.setup(actor, suit, tie, hair_cut)
 	hair_pull=HairPull.new()
 	hair_pull.setup(actor,hair_cut)
@@ -261,7 +274,10 @@ func _finish_actor() -> void:
 	feedback_time = 0
 	dragging = false
 	_apply_gravity()
+	_apply_cloth_slomo()
 	pose()
+	sim_graphs.start(self)
+	_set_view_mode(view_mode)
 	loading_role = ""
 	if not _camera_initialized:
 		_camera_initialized = true
@@ -277,6 +293,24 @@ func toggle_arm_fold() -> void:
 	pose()
 	hud.queue_redraw()
 
+func _set_view_mode(mode: int) -> void:
+	if mode not in [1,4]: sim_graphs.overlay = false
+	view_mode = mode
+	# Keep the editor open while hiding accessory, hair and chest mesh overlays.
+	if sim_graphs.overlay and sim_graphs.active == "reference_pose": mode = 0
+	if role == "shogun":
+		actor.show_sim_mesh = mode in [1,4]
+		actor.set_show_colliders(mode in [3,4])
+	else:
+		chest_debug_enabled = mode != 0
+		chest_debug.view_mode = mode if mode else 4
+		_refresh_debug()
+		var hair = actor.hair
+		hair.view_mode = mode
+		hair.params.debug_sim_mesh = mode != 0
+		hair._draw_debug(actor.rig.global_transform * actor.rig.get_bone_global_pose(hair.head_bone))
+	cloth_view.refresh(actor, tie, view_mode, role == "shogun", dynamics, constraint_mode, hair_cut)
+
 func toggle_chest_debug() -> void:
 	if not dynamics: return
 	chest_debug_enabled = not chest_debug_enabled
@@ -286,7 +320,7 @@ func toggle_chest_debug() -> void:
 func _refresh_debug() -> void:
 	chest_debug.visible = chest_debug_enabled and chest_mode != "A"
 	if chest_debug.visible:
-		chest_debug.refresh(dynamics)
+		chest_debug.refresh(dynamics, actor.hair)
 
 func set_chest_mode(value: String) -> bool:
 	if role == "shogun" or not dynamics or not ChestProfiler.MODES.has(value):
@@ -302,19 +336,28 @@ func set_soft_mask(mask: int) -> bool:
 		return true
 	return _replace_chest(chest_mode, mask)
 
-func _replace_chest(value: String, mask: int) -> bool:
+func set_lod_level(level: int) -> bool:
+	if level < 0 or level > 2 or role == "shogun" or chest_mode != "C": return false
+	if level == lod_level: return true
+	return _replace_chest(chest_mode,soft_mask,level)
+
+func _replace_chest(value: String, mask: int, level: int = -1) -> bool:
+	if level < 0: level = lod_level
 	var next := Dynamics.new()
-	if not next.setup(actor.rig, role, ChestProfiler.MODES[value], mask):
+	if not next.setup(actor.rig, role, ChestProfiler.MODES[value], mask, level):
 		return false
-	if not actor.hair.ten.bind_body(actor.hair, next.arm_shapes):
-		return false
+	if level != lod_level and not model_lod.apply(level,hair_cut): return false
+	lod_level = level
 	dynamics.restore()
 	dynamics = next
 	dynamics.gravity_vector = GRAVITY_DIRECTIONS[gravity_dir] * gravity_scale
-	tie.arm_driver = dynamics
+	tie.collision_driver = dynamics
+	if not actor.hair.ten.bind_body(actor.hair, dynamics.arm_shapes):
+		push_error("EzCloth hair body binding failed")
 	chest_mode = value
 	soft_mask = mask
 	chest_profile.live = ChestProfiler.Samples.new(value)
+	_apply_cloth_slomo()
 	pose()
 	hud.queue_redraw()
 	return true
@@ -396,6 +439,28 @@ func set_wind(values:Array) -> void:
 	actor.hair.params.wind_freq=wind[4]
 	hud.queue_redraw()
 
+# Only pass the parameter on selection or solver replacement. All clocks,
+# animation sampling and fixed step scheduling retain their normal cadence.
+func _apply_cloth_slomo() -> void:
+	if role == "shogun":
+		actor.model.cloak_cloth.solver.slow_motion_factor = cloth_slomo
+		for flap in hair_cut.hanging_flaps:
+			if flap.has("patch"): flap.patch.cloth.solver.slow_motion_factor = cloth_slomo
+		for chain in actor.model.strap_chains:
+			chain.cloth.solver.slow_motion_factor = cloth_slomo
+		for panel in actor.armor.panels:
+			panel.cloth.solver.slow_motion_factor = cloth_slomo
+		return
+	actor.hair.ten.slow_motion_factor = cloth_slomo
+	for ribbon in actor.hair.ten.ribbons:
+		ribbon.cloth.solver.slow_motion_factor = cloth_slomo
+	if tie.available and tie.ten:
+		tie.ten.solver.slow_motion_factor = cloth_slomo
+	if dynamics.bone_solver:
+		dynamics.bone_solver.slow_motion_factor = cloth_slomo
+	for patch in dynamics.patches:
+		patch.solver.slow_motion_factor = cloth_slomo
+
 func _apply_gravity() -> void:
 	var gravity: Vector3 = GRAVITY_DIRECTIONS[gravity_dir] * gravity_scale
 	if role == "shogun":
@@ -425,9 +490,6 @@ func gizmo_value(cmd:String) -> float:
 
 func gizmo(cmd:String,value:=0.0) -> void:
 	match cmd:
-		"constraint_mode":
-			constraint_mode = (constraint_mode + 1) % 5
-			cloth_view.refresh(actor, tie, 0, role == "shogun", dynamics, constraint_mode, hair_cut)
 		"gravity_dir":
 			if not is_finite(value) or value != floorf(value) or value < 0 or value >= GRAVITY_DIRECTIONS.size():
 				return
@@ -437,6 +499,12 @@ func gizmo(cmd:String,value:=0.0) -> void:
 			if not is_finite(value): return
 			gravity_scale = clampf(value, 0.0, 2.0)
 			_apply_gravity()
+		"lod": set_lod_level((lod_level+1)%3)
+		"constraint_mode":
+			sim_graphs.overlay = false
+			constraint_mode = (constraint_mode + 1) % 5
+			_set_view_mode(view_mode)
+		"view_mode": _set_view_mode((view_mode + 1) % 5)
 		"turn": set_turn(value)
 		"motion":
 			if role == "shogun":
@@ -472,17 +540,24 @@ func gizmo(cmd:String,value:=0.0) -> void:
 				fly_position=Vector3(0,height,0)+camera.basis.z*(span*0.5/tan(deg_to_rad(19.0)))
 				if hud.visible: fly_position+=camera.basis.x*camera.h_offset
 			update_camera()
+		"cloth_slomo":
+			if value in CLOTH_RATES:
+				cloth_slomo = value
+				_apply_cloth_slomo()
 		"speed":
 			if value in PLAYBACK_RATES:
 				playback_rate = value
 				_tick_credit = 0.0
 		"home":
+			set_lod_level(0)
 			constraint_mode = 0
-			cloth_view.hide()
+			_set_view_mode(0)
 			gravity_dir = 0
 			gravity_scale = 1.0
 			_apply_gravity()
 			playback_rate = 1.0
+			cloth_slomo = DEFAULT_CLOTH_SLOMO
+			_apply_cloth_slomo()
 			_tick_credit = 0.0
 			paused=false
 			elapsed=0.0
@@ -578,7 +653,8 @@ func pose(dt:=0.0) -> void:
 		hair_cut.advance(dt)
 		return
 	_step_chest(dt, true)
-	actor.hair.tick(actor.rig.global_transform*actor.rig.get_bone_global_pose(actor.hair.head_bone),1.0/60)
+	var head_world: Transform3D = actor.rig.global_transform * actor.rig.get_bone_global_pose(actor.hair.head_bone)
+	actor.hair.tick(head_world,1.0/60)
 	hair_pull.advance(dt)
 	tie.wind=actor.hair.last_wind_vec
 	hair_cut.advance(dt)
@@ -619,8 +695,8 @@ func _physics_process(dt: float) -> void:
 	while _tick_credit >= 1.0:
 		_tick_credit -= 1.0
 		_simulation_tick(dt)
-	if constraint_mode:
-		cloth_view.refresh(actor, tie, 0, role == "shogun", dynamics, constraint_mode, hair_cut)
+	if view_mode != 0 or constraint_mode != 0:
+		cloth_view.refresh(actor, tie, view_mode, role == "shogun", dynamics, constraint_mode, hair_cut)
 
 func _simulation_tick(dt: float) -> void:
 	var old_count:int=suit.count+tie.count
