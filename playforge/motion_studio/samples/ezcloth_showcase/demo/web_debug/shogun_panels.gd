@@ -471,7 +471,7 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 	var config := {
 		"travelCm": travel,
 		"independentPins": true,
-		"weightedTravel": not curves.is_empty(),
+		"weightedTravel": curves.size() > int(curves.has("wind_scale")),
 		"distanceMask": dist_mask,
 		"collisionMask": collision_mask,
 		"simulationMethod": eff_sim_method,
@@ -552,7 +552,7 @@ func _sheet(kind: String, parent: int, ids: PackedInt32Array, root: Vector3, tip
 		"prev_seg_q_loc": [],
 		"has_prev_pose": false,
 		"points": built.rest,
-		"cloth": built.cloth,
+		"cloth": built.cloth, "wet_load": WetLoad.new(),
 		"divisions": divisions,
 	})
 	return true
@@ -1208,8 +1208,9 @@ func step(actor: RefCounted, wind: Vector3, gravity: float, reset: bool) -> bool
 		var bind_targets: PackedVector3Array = (xf * (panel.get("bind_rest", panel.rest) as PackedVector3Array)) if is_lc else targets
 		var pid := str(panel.get("panel_id", ""))
 		var targets_w := sxf * targets if use_stage else targets
-		var gt: Dictionary = group_tuning.get(panel.kind, default_group_params(panel.kind))
-		if graph_active_part in [panel.kind, "all"] and (graph_active == "bend" or graph_overrides.get(panel.kind, {}).has(graph_active)):
+		var gt: Dictionary = group_tuning[panel.kind]
+		var overrides: Dictionary = graph_overrides[panel.kind]
+		if graph_active_part in [panel.kind, "all"] and (graph_active == "bend" or overrides.has(graph_active)):
 			var heat := PackedFloat32Array()
 			heat.resize(panel.points.size())
 			var rows: int = panel.points.size() / 3
@@ -1226,7 +1227,7 @@ func step(actor: RefCounted, wind: Vector3, gravity: float, reset: bool) -> bool
 				solved_panel_pts_w[pid] = targets_w
 			if is_lc:
 				# 물리를 꺼도 기본 5도 외곽 회전 안전거리와 다리 겹침 방지 보정은 유지한다.
-				_pose(panel, bind_targets, xf, leg_shapes_mesh, reset, gravity * float(gt.get("gravity_scale", 1.0)))
+				_pose(panel, bind_targets, xf, leg_shapes_mesh, reset)
 			continue
 		var cloth: Cloth = panel.cloth
 		# LayeredSpring 활성화 시 직전 단계에서 확정된 내곽 참조 정점을 갱신한다.
@@ -1245,9 +1246,10 @@ func step(actor: RefCounted, wind: Vector3, gravity: float, reset: bool) -> bool
 		var w_scale := (0.70 if is_lc else (0.35 if panel.kind == "armor" else 1.0)) * float(gt.get("wind_scale", 1.0))
 		# 젖은 패널은 고정점과 중력을 유지하고 질량과 바람 반응만 조절한다.
 		var wet := float(panel.get("wetness", 0.0))
-		var region := WetLoad.LONG if panel.kind == "hair" else (WetLoad.LEATHER if is_lc else WetLoad.TASSEL)
-		cloth.acceleration = WetLoad.load_accel(cloth,gravity_direction * 9.81 * g_scale,wind * w_scale,region,wet,WetLoad.SHORT_HAIR_SHRINK if panel.kind == "hair" else WetLoad.SHRINK)
+		var region := WetLoad.SHORT_HAIR if panel.kind == "hair" else (WetLoad.LEATHER if is_lc else WetLoad.TASSEL)
+		cloth.acceleration = panel.wet_load.load_accel(cloth,gravity_direction * 9.81 * g_scale,wind * w_scale,region,wet,WetLoad.SHORT_HAIR_SHRINK if panel.kind == "hair" else WetLoad.SHRINK,overrides.get("wind_scale",1.0))
 		var start := Time.get_ticks_usec()
+		if not cloth.set_ground_plane(actor.collidable_groups.get("floor", true), actor.ground_plane_y): return false
 		if not cloth.step(targets_w, frame, panel_shapes_w, DT, reset):
 			return false
 		solve_us += Time.get_ticks_usec() - start
@@ -1266,16 +1268,7 @@ func step(actor: RefCounted, wind: Vector3, gravity: float, reset: bool) -> bool
 				min_post_mm = minf(min_post_mm, float(st.get("min_gap_mm", 0.0)))
 				panel_stats[pid] = st
 		panel.points = sxf_inv * cloth.points if use_stage else cloth.points
-		var fy_p: float = float(actor.ground_plane_y) - float(actor.stage_jump_y) + 0.005
-		var pts_p := panel.points as PackedVector3Array
-		var p_changed := false
-		for pi in range(3, pts_p.size()):
-			if pts_p[pi].y < fy_p:
-				pts_p[pi].y = fy_p
-				p_changed = true
-		if p_changed:
-			panel.points = pts_p
-		_pose(panel, bind_targets, xf, leg_shapes_mesh, reset, g_scale)
+		_pose(panel, bind_targets, xf, leg_shapes_mesh, reset)
 	_last_layered_stats = {
 		"enabled": layered_enabled,
 		"links": total_links,
@@ -1289,9 +1282,9 @@ func step(actor: RefCounted, wind: Vector3, gravity: float, reset: bool) -> bool
 	}
 	return true
 
-func _pose(panel: Dictionary, targets: PackedVector3Array, xf: Transform3D, leg_shapes: Array = [], reset := false, gravity_eff := 1.0) -> void:
+func _pose(panel: Dictionary, targets: PackedVector3Array, xf: Transform3D, leg_shapes: Array = [], reset := false) -> void:
 	if bool(panel.get("is_loincloth", false)):
-		_pose_loincloth(panel, targets, xf, leg_shapes, reset, gravity_eff)
+		_pose_loincloth(panel, targets, xf, leg_shapes, reset)
 		return
 	var hard: bool = panel.kind == "armor"
 	var points: PackedVector3Array = panel.points
@@ -1518,7 +1511,7 @@ static func _eval_suffix_leg_ok(
 # Phase A) 보수적 루트(rel_q_root)로 벨트 고정(이탈 0mm) 상태에서 관통 0·연속 단일 분기 루트(final_th, final_sw)를 확정한다.
 # Phase B) 모든 개별 본(fr 6본 / bk 4본)을 순회하며 EzCloth 물리 굽힘 + 중력 드레이프 + 본별 무릎 감싸기 보정을 적용해
 #          철판이 아닌 두꺼운 가죽처럼 매끄러운 곡선으로 휘게 만든다(극단 자세 실패 시 Phase A 폴백).
-func _pose_loincloth(panel: Dictionary, bind_targets: PackedVector3Array, xf: Transform3D, leg_shapes: Array, reset := false, gravity_eff := 1.0) -> void:
+func _pose_loincloth(panel: Dictionary, bind_targets: PackedVector3Array, xf: Transform3D, leg_shapes: Array, reset := false) -> void:
 	var points: PackedVector3Array = panel.points
 	var divs: int = int(panel.divisions)
 	var out_sign: float = float(panel.get("outward_sign", 1.0))
@@ -1928,8 +1921,9 @@ func _pose_loincloth(panel: Dictionary, bind_targets: PackedVector3Array, xf: Tr
 		next_drape_u[j] = 1.0
 
 	var bone_hinge_deg := 18.0 if nb >= 5 else 24.0
-	var grav_w := clampf(gravity_eff, 0.0, 1.5)
-	var flex_w_b := clampf((145.0 - final_th) / 55.0, 0.45, 1.0)
+	# Limit the transfer of relative rail rotation to the rigid skin.
+	# Gravity already acts on the rails, so it must not be added again here.
+	var flex_w_b := clampf((145.0 - final_th) / 55.0, 0.45, 0.72)
 	var bone_rel_loc: Array[Quaternion] = []
 	bone_rel_loc.resize(nb)
 	for j in nb:
@@ -1959,22 +1953,13 @@ func _pose_loincloth(panel: Dictionary, bind_targets: PackedVector3Array, xf: Tr
 			var d_rel_loc := (bone_rel_loc[j - 1].inverse() * bone_rel_loc[j]).normalized()
 			var d_rel_w := (q_pel * d_rel_loc * q_pel_inv).normalized()
 			var q_phys_j := (prev_q * d_rel_w).normalized()
-			# 2) 두꺼운 가죽 중력 드레이프: 수평에 가까워질수록(sin(elev)) 아래쪽으로 묵직하게 말려 떨어진다.
+			# Gravity has already been integrated by Cloth.step. Only enforce the rig limits.
 			var q_target_j := q_phys_j
 			var rest_dir_j := (b_rests[j] - b_rests[j - 1]) if j == nb - 1 else (b_rests[j + 1] - b_rests[j])
 			var seg_axis_j := (xf.basis * rest_dir_j)
 			seg_axis_j = axis0 if seg_axis_j.length_squared() < 1e-10 else seg_axis_j.normalized()
 			var prev_dir := (Basis(prev_q) * seg_axis_j).normalized()
-			var prev_elev := acos(clampf(prev_dir.dot(gravity_direction), -1.0, 1.0))
-			if grav_w > 0.001 and prev_elev > deg_to_rad(5.0):
-				var frac_j := float(j) / float(maxi(nb - 1, 1))
-				# 4~5mm 두꺼운 안장 가죽 수준의 중력 드레이프로 과도한 쳐짐 없이 자연스러운 곡선을 형성한다.
-				var drape_cap := (lerpf(6.5, 11.5, frac_j) if nb >= 5 else lerpf(7.0, 12.0, frac_j)) * grav_w
-				var drape_rad := minf(prev_elev - deg_to_rad(3.0), deg_to_rad(drape_cap) * sin(prev_elev))
-				if drape_rad > 1e-4:
-					var drape_ax := prev_dir.cross(gravity_direction)
-					if drape_ax.length_squared() > 1e-8:
-						q_target_j = (Quaternion(drape_ax.normalized(), drape_rad) * q_phys_j).normalized()
+			var prev_elev := acos(clampf(prev_dir.dot(Vector3.DOWN), -1.0, 1.0))
 			var targ_elev := acos(clampf((Basis(q_target_j) * seg_axis_j).normalized().dot(Vector3.DOWN), -1.0, 1.0))
 			if targ_elev > max_world_elev_rad:
 				var et_j := clampf((targ_elev - max_world_elev_rad) / maxf(targ_elev - prev_elev, 1e-4), 0.0, 1.0)
@@ -2046,40 +2031,13 @@ func _pose_loincloth(panel: Dictionary, bind_targets: PackedVector3Array, xf: Tr
 	panel.prev_rel_q = rel_q_final
 	panel.has_prev_pose = true
 
-	# 최종 본 포즈 반영 및 디버그/텔레메트리 포인트 동기화(루트 오프셋 0 고정).
-	var sync_pts := points.duplicate() if lifted_any else PackedVector3Array()
-	if drape_ok:
-		panel.prev_drape_u = next_drape_u
-		for j in nb:
-			skin[ids[j]] = bone_poses[j]
-		if lifted_any:
-			var sync_anchor := bind_targets[1]
-			for k in divs:
-				var u_k := (float(k) / float(maxi(divs - 1, 1))) * float(maxi(nb - 1, 0))
-				var j0 := clampi(int(floor(u_k)), 0, maxi(nb - 1, 0))
-				var j1 := clampi(j0 + 1, 0, maxi(nb - 1, 0))
-				var turn_s := Basis(bone_q[j0].slerp(bone_q[j1], clampf(u_k - float(j0), 0.0, 1.0)).normalized()).orthonormalized()
-				var a: int = k * 3
-				for lane in 3:
-					sync_pts[a + lane + 3] = sync_anchor + turn_s * (bind_targets[a + lane + 3] - bind_targets[a + 1])
-				sync_anchor += turn_s * (bind_targets[a + 4] - bind_targets[a + 1])
-			panel.points = sync_pts
-	else:
-		var zero_u: Array[float] = []
-		zero_u.resize(nb)
-		for j in nb:
-			zero_u[j] = 0.0
-			skin[ids[j]] = base_bone_poses[j]
-		panel.prev_drape_u = zero_u
-		if lifted_any:
-			var sync_anchor_b := bind_targets[1]
-			for k in divs:
-				var a: int = k * 3
-				var turn_sb := Basis(base_seg_q[k]).orthonormalized()
-				for lane in 3:
-					sync_pts[a + lane + 3] = sync_anchor_b + turn_sb * (bind_targets[a + lane + 3] - bind_targets[a + 1])
-				sync_anchor_b += turn_sb * (bind_targets[a + 4] - bind_targets[a + 1])
-			panel.points = sync_pts
+	# Skin transforms are output only. All downstream particle consumers see
+	# the same EzCloth state, including debug views, picking, and cuts.
+	if not drape_ok:
+		next_drape_u.fill(0.0)
+	panel.prev_drape_u = next_drape_u
+	for j in nb:
+		skin[ids[j]] = bone_poses[j] if drape_ok else base_bone_poses[j]
 
 static func _limit(from: Quaternion, to: Quaternion, degrees: float) -> Quaternion:
 	var angle := from.angle_to(to)

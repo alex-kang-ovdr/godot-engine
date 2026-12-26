@@ -1,10 +1,9 @@
 extends RefCounted
-## Drag a live strand by temporarily offsetting its existing dynamic particles.
+## Drag a live strand through temporary EzCloth dynamic attachments.
 ## This tool never edits links, inverse masses, meshes, or HairCut state.
 
 const PICK_RADIUS_PX := 22.0
 const MAX_PULL := 0.19
-const RELAX_STEPS := 6
 
 var held := false
 
@@ -18,11 +17,13 @@ var _press_world := Vector3.ZERO
 var _plane_normal := Vector3.ZERO
 var _target_local := Vector3.ZERO
 var _neighbors: Array[Dictionary] = []
-var _initial := PackedVector3Array()
 var _origin := Vector2.ZERO
 var _held_time := 0.0
 var _release_time := 0.0
 var _pick_distance := INF
+var active := false
+var _shogun_particle := -1
+var _shogun_base := Vector3.ZERO
 
 ## Distance from camera to the selected centerline hit, for competition with
 ## other screen-space picks. INF means no active selection.
@@ -36,8 +37,6 @@ func setup(actor, hair_cut) -> void:
 	_clear_drag()
 
 var _is_shogun := false
-var _shogun_offset := Vector3.ZERO
-var _shogun_vel := Vector3.ZERO
 
 func press(camera: Camera3D, screen: Vector2) -> bool:
 	_clear_drag()
@@ -58,7 +57,6 @@ func press(camera: Camera3D, screen: Vector2) -> bool:
 	if _plane_normal.is_zero_approx():
 		_plane_normal = Vector3.FORWARD
 	_target_local = Vector3.ZERO
-	_initial = _hair.p_pos.duplicate()
 	_origin = screen
 	_cache_neighbors()
 	_pick_distance = float(pick.distance)
@@ -92,15 +90,21 @@ func _press_shogun(camera: Camera3D, screen: Vector2) -> bool:
 			best_world = w
 	if best_lane < 0:
 		return false
+	var panel: Dictionary = _actor.get_hair_lane_panel(best_lane)
+	if panel.is_empty() or not panel.has("cloth") or panel.points.size() < 2:
+		return false
 	_is_shogun = true
 	_camera = camera
 	_strand_id = best_lane
+	_shogun_particle = mini(4, panel.points.size() - 1)
+	_shogun_base = panel.cloth.points[_shogun_particle]
 	_press_world = best_world
 	_plane_normal = camera.global_transform.basis.z.normalized()
 	_origin = screen
 	_target_local = Vector3.ZERO
 	_pick_distance = best_depth
 	held = true
+	active = true
 	return true
 
 func move(screen: Vector2) -> void:
@@ -127,7 +131,7 @@ func reset() -> void:
 	_clear_drag()
 
 func _mid(st:Dictionary, r:int) -> Vector3:
-	return (_initial[st.left_ids[r]]+_initial[st.right_ids[r]])*0.5
+	return (_hair.p_pos[st.left_ids[r]]+_hair.p_pos[st.right_ids[r]])*0.5
 
 # Use head-local distance at press time. Crossing the screen later cannot
 # catch a second lock or pull hair through the opposite side of the head.
@@ -142,6 +146,8 @@ func _cache_neighbors() -> void:
 		var rows:=int(_hair_cut._limits.get(id,st.rows))
 		if rows<=1: continue
 		var selected:=mini(row,rows-1)
+		if _hair.p_inv_mass[st.left_ids[selected]] <= 0.0 and _hair.p_inv_mass[st.right_ids[selected]] <= 0.0:
+			continue
 		var distance:=anchor.distance_to(_mid(st,selected))
 		for r in range(1,rows):
 			var d:=anchor.distance_to(_mid(st,r))
@@ -157,25 +163,46 @@ func _cache_neighbors() -> void:
 			gain=0.40+0.53*gain
 		else: gain*=0.87
 		if gain<0.035: continue
-		var base:=PackedVector3Array()
-		var fixed:=PackedByteArray()
-		for r in rows:
-			base.append(_mid(st,r))
-			fixed.append(int(_hair.p_inv_mass[st.left_ids[r]]<=0 or _hair.p_inv_mass[st.right_ids[r]]<=0))
-		_neighbors.append({"id":id,"base":base,"fixed":fixed,"row":selected,
+		var ribbon: Dictionary = {}
+		if _hair.ten == null:
+			continue
+		for candidate in _hair.ten.ribbons:
+			if int(candidate.get("sid", -1)) == id:
+				ribbon = candidate
+				break
+		if ribbon.is_empty():
+			continue
+		var local_particles := PackedInt32Array()
+		var base_targets := PackedVector3Array()
+		var factors := PackedFloat32Array()
+		for row_id in rows:
+			var pull_factor := smoothstep(0.0, float(selected), float(row_id))
+			for global_id in [st.left_ids[row_id], st.right_ids[row_id]]:
+				var local_id: int = ribbon.ids.find(global_id)
+				if local_id >= 0 and _hair.p_inv_mass[global_id] > 0.0:
+					local_particles.append(local_id)
+					base_targets.append(ribbon.cloth.points[local_id])
+					factors.append(pull_factor)
+		if local_particles.is_empty():
+			continue
+		_neighbors.append({"id":id,"ribbon":ribbon,"particles":local_particles,"base_targets":base_targets,"factors":factors,"row":selected,
 			"gain":gain,"offset":Vector3.ZERO,"lag":1.0-gain})
 
 func advance(dt: float) -> void:
 	if _strand_id < 0 or dt <= 0.0: return
 	if _is_shogun:
-		var goal := _target_local if held else Vector3.ZERO
-		_shogun_vel += ((goal - _shogun_offset) * 180.0 - _shogun_vel * 16.0) * minf(dt, 0.05)
-		_shogun_offset += _shogun_vel * minf(dt, 0.05)
-		_actor.hair_pull_offsets[_strand_id] = _shogun_offset
-		_actor.apply_hair_pull_offsets()
-		if not held and _shogun_offset.length_squared() < 1e-6 and _shogun_vel.length_squared() < 1e-4:
-			_actor.hair_pull_offsets.erase(_strand_id)
-			_actor.apply_hair_pull_offsets()
+		if held: _held_time += dt
+		else: _release_time += dt
+		var strength := smoothstep(0.0, 0.07, _held_time)
+		strength *= 1.0 - smoothstep(0.0, 0.22, _release_time)
+		var panel: Dictionary = _actor.get_hair_lane_panel(_strand_id)
+		if panel.is_empty() or _actor.cut_hair_lanes.has(_strand_id):
+			_clear_drag()
+		elif strength > 0.0001:
+			var delta: Vector3 = _actor.model.stage_xf.basis * _target_local
+			_actor.set_hair_pull_attachment(_strand_id, _shogun_particle, _shogun_base + delta, strength)
+		else:
+			_actor.clear_hair_pull_attachment(_strand_id, _shogun_particle)
 			_clear_drag()
 		return
 	if held: _held_time+=dt
@@ -185,40 +212,25 @@ func advance(dt: float) -> void:
 		var lag:float=lock.lag
 		var strength:=smoothstep(0.0,0.065+0.06*lag,_held_time)
 		strength*=1.0-smoothstep(0.0,0.20+0.10*lag,_release_time)
-		if strength<=0.0: continue
+		if strength<=0.0:
+			_remove_lock_attachments(lock)
+			continue
 		var st:Dictionary=_hair.strands[lock.id]
-		if _hair_cut._limits.get(lock.id,st.rows)<lock.base.size(): continue
+		if _hair_cut._limits.get(lock.id,st.rows)<=lock.row:
+			_remove_lock_attachments(lock)
+			continue
 		live=true
-		lock.offset=lock.offset.lerp(_target_local*lock.gain,1.0-exp(-dt/(0.035+0.09*lag)))
-		_solve(st,lock,strength)
-	if live: _hair._apply_to_skeleton()
-	else: _clear_drag()
-
-func _solve(st:Dictionary,lock:Dictionary,strength:float) -> void:
-	var base:PackedVector3Array=lock.base
-	var fixed:PackedByteArray=lock.fixed
-	var rows:=base.size()
-	var center:=base.duplicate()
-	for r in rows:
-		if fixed[r]: continue
-		center[r]+=lock.offset*smoothstep(0.0,float(lock.row),float(r))
-	for iteration in RELAX_STEPS:
-		for r in range(1,rows):
-			var edge:=center[r]-center[r-1]
-			var length:=base[r].distance_to(base[r-1])
-			var correction:=edge-edge.normalized()*clampf(edge.length(),length*0.88,length*1.06)
-			if not fixed[r-1]: center[r-1]+=correction*0.5
-			if not fixed[r]: center[r]-=correction*(1.0 if fixed[r-1] else 0.5)
-	for r in rows:
-		if fixed[r]: continue
-		for id in [st.left_ids[r],st.right_ids[r]]:
-			var target:=_initial[id]+center[r]-base[r]
-			# Drag is applied after the native solve. Respect the same root graph.
-			if st.zone == _hair.Zone.PONYTAIL and r < _hair.TAIL_ROOT_RANGE.size():
-				var rest: Vector3 = _hair.p_rest[id]
-				var radius: float = _hair.p_max_dist[id] * maxf(0.05, _hair.params.local_range_scale)
-				target = rest + (target - rest).limit_length(radius)
-			_hair.p_pos[id]=_hair.p_pos[id].lerp(target,strength)
+		lock.offset=lock.offset.lerp(_target_local,1.0-exp(-dt/(0.035+0.09*lag)))
+		var ribbon = lock.ribbon
+		for i in lock.particles.size():
+			var particle: int = lock.particles[i]
+			var target: Vector3 = lock.base_targets[i] + lock.offset * lock.factors[i]
+			if not ribbon.cloth.solver.set_dynamic_attachment(particle, target, strength * lock.gain):
+				return
+	if not live:
+		_clear_drag()
+	else:
+		active = true
 
 func _pick_strand(camera: Camera3D, screen: Vector2) -> Dictionary:
 	var best := {}
@@ -269,10 +281,13 @@ func _head_transform():
 	return _actor.rig.global_transform * _actor.rig.get_bone_global_pose(_hair.head_bone)
 
 func _clear_drag() -> void:
+	for lock in _neighbors:
+		_remove_lock_attachments(lock)
+	if _is_shogun and _actor != null and _shogun_particle >= 0:
+		_actor.clear_hair_pull_attachment(_strand_id, _shogun_particle)
 	held = false
+	active = false
 	_is_shogun = false
-	_shogun_offset = Vector3.ZERO
-	_shogun_vel = Vector3.ZERO
 	_camera = null
 	_strand_id = -1
 	_row = 0.0
@@ -282,5 +297,13 @@ func _clear_drag() -> void:
 	_neighbors.clear()
 	_held_time = 0.0
 	_release_time = 0.0
-	_initial.clear()
+	_shogun_particle = -1
+	_shogun_base = Vector3.ZERO
 	_pick_distance = INF
+
+func _remove_lock_attachments(lock: Dictionary) -> void:
+	var ribbon = lock.get("ribbon")
+	if ribbon == null or not is_instance_valid(ribbon.cloth.solver):
+		return
+	for particle in lock.get("particles", PackedInt32Array()):
+		ribbon.cloth.solver.remove_dynamic_attachment(int(particle))

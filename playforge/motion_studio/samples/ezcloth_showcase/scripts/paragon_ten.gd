@@ -150,7 +150,7 @@ func _build_colliders() -> Array:
 		if collidable_groups[sphere_defs[a].group] or collidable_groups[sphere_defs[b].group]:
 			_add_frame(a, b, shapes, frames, current)
 	for i in standalone_ids:
-		if collidable_groups[sphere_defs[i].group]:
+		if sphere_defs[i].group != "floor" and collidable_groups[sphere_defs[i].group]:
 			_add_frame(i, i, shapes, frames, current)
 	_last_shapes = current
 	collider_frames = frames
@@ -161,12 +161,6 @@ func _build_colliders() -> Array:
 func _add_frame(a: int, b: int, shapes: Array, frames: Array[Transform3D], current: Dictionary) -> void:
 	var key := Vector2i(a, b)
 	var shape: Array = shapes[current.size()]
-	if str(sphere_defs[a].group) == "floor":
-		var floor_xf := Transform3D(Basis.IDENTITY, (shape[0] + shape[1]) * 0.5)
-		frames.append(floor_xf)
-		frames.append(floor_xf)
-		current[key] = floor_xf
-		return
 	var rotation := skin_xforms[sphere_defs[a].bone].basis
 	var now := Transform3D(rotation, (shape[0] + shape[1]) * 0.5)
 	if stage_xf != Transform3D.IDENTITY:

@@ -397,7 +397,7 @@ func start_chest_profile(pair := "AB") -> bool:
 func choose_tool(id: int) -> void:
 	# 도구/메뉴 전환 시 카메라 위치·회전·줌·Fly 상태를 일절 변경하지 않는다.
 	cancel()
-	hair_pull.reset()
+	if not owns_remote("pull"): hair_pull.reset()
 	if id == 2:
 		# 넥타이 전용 도구는 통합 커팅(id=1)으로 단일화한다.
 		id = 1
@@ -445,12 +445,15 @@ func _damage_changed() -> void:
 	hud.queue_redraw()
 
 func finish_stroke() -> bool:
-	if tool_id == 1:
+	return stroke_at(TOOLS[tool_id], camera, start, tip)
+
+func stroke_at(tool: String, cam: Camera3D, first: Vector2, last: Vector2) -> bool:
+	if tool == "hair":
 		# 통합 커팅: 이브 넥타이와 헤어/허리천/갑옷 장식 등 모든 EzCloth 부위를 한 번에 판정한다.
-		var tie_hit: bool = tie.stroke(camera, start, tip) if tie.available else false
-		var cut_hit: bool = hair_cut.stroke(camera, start, tip)
+		var tie_hit: bool = tie.stroke(cam, first, last) if tie.available else false
+		var cut_hit: bool = hair_cut.stroke(cam, first, last)
 		return tie_hit or cut_hit
-	return suit.stroke(camera, start, tip)
+	return suit.stroke(cam, first, last)
 
 func set_wind(values:Array) -> void:
 	if values.size()!=5: return
@@ -623,23 +626,48 @@ func pull_target() -> String:
 	if pull.held: return "suit"
 	return ""
 
+func owns_remote(_tool: String) -> bool:
+	return false
+
+func begin_hold(tool: String, cam: Camera3D, p: Vector2) -> void:
+	if tool == "pull":
+		if not tie.grab(cam,p):
+			if hair_pull.press(cam,p):
+				var fabric:Dictionary=suit.impact(cam,p)
+				if not fabric.is_empty() and cam.global_position.distance_to(fabric.world)+0.016<hair_pull.hit_distance:
+					hair_pull.release()
+					pull.press(cam,p,fabric)
+			else:
+				pull.press(cam,p)
+	elif tool == "water":
+		water.press(cam,p)
+	elif tool == "press":
+		pressure.press(cam,p)
+
+func release_hold(tool: String) -> void:
+	if tool == "pull":
+		if pull.held: pull.release()
+		hair_pull.release()
+		tie.grab_row=-1
+	elif tool == "water":
+		water.held=false
+	elif tool == "press":
+		pressure.release()
+
+func move_pull(cam: Camera3D, p: Vector2) -> void:
+	if hair_pull.held: hair_pull.move(p)
+	elif tie.grab_row>=0: tie.drag_grab(cam,p)
+	elif pull.held:
+		pull.move(p)
+		if not pull.held: _damage_changed()
+
 func begin_press(p:Vector2) -> void:
 	if turntable.begin_pointer(p): return
 	if camera_mode:
 		orbiting=true
-	elif tool_id==3:
-		if not tie.grab(camera,p):
-			if hair_pull.press(camera,p):
-				var fabric:Dictionary=suit.impact(camera,p)
-				if not fabric.is_empty() and camera.global_position.distance_to(fabric.world)+0.016<hair_pull.hit_distance:
-					hair_pull.release()
-					pull.press(camera,p,fabric)
-			else:
-				pull.press(camera,p)
-	elif tool_id==4:
-		water.press(camera,p)
-	elif tool_id==5:
-		pressure.press(camera,p)
+	elif tool_id in [3,4,5]:
+		var tool: String = TOOLS[tool_id]
+		if not owns_remote(tool): begin_hold(tool, camera, p)
 	else:
 		dragging=true
 	start=p
@@ -648,22 +676,15 @@ func begin_press(p:Vector2) -> void:
 func release_press() -> void:
 	turntable.end_pointer()
 	orbiting=false
-	if pull.held: pull.release()
-	hair_pull.release()
-	tie.grab_row=-1
-	water.held=false
-	pressure.release()
+	for tool in ["pull", "water", "press"]:
+		if not owns_remote(tool): release_hold(tool)
 
 func move_press(p:Vector2) -> void:
 	if turntable.drag_pointer(p):
 		set_turn(turntable.rotation_degrees.y)
 	elif orbiting: orbit(p-tip)
-	elif pressure.held: pressure.move(camera,p)
-	elif hair_pull.held: hair_pull.move(p)
-	elif tie.grab_row>=0: tie.drag_grab(camera,p)
-	elif pull.held:
-		pull.move(p)
-		if not pull.held: _damage_changed()
+	elif pressure.held and not owns_remote("press"): pressure.move(camera,p)
+	elif not owns_remote("pull") and not pull_target().is_empty(): move_pull(camera,p)
 	elif dragging and tool_id==0: last_preview=suit.preview(camera,start,p)
 	tip=p
 	hud.queue_redraw()
@@ -705,6 +726,10 @@ func pose(dt:=0.0) -> void:
 	hair_cut.advance(dt)
 
 func _step_chest(dt: float, animate: bool) -> void:
+	if dynamics.wind_enabled:
+		var wind_world: Vector3 = actor.hair.last_wind_vec
+		dynamics.bone_solver.set_wind(wind_world)
+		for patch in dynamics.patches: patch.solver.set_wind(wind_world)
 	dynamics.set_contact(pressure, pull)
 	dynamics.forearm_support = idle != null and idle.clip_index == Idle.ARMS_CROSSED
 	var steps:=maxi(1,roundi(dt/Dynamics.DT))
@@ -835,7 +860,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				begin_press(event.position)
 			else:
 				if hud.sliding>=0: hud.end_slide(event.position)
-				if pull.held: pull.move(event.position)
+				if pull.held and not owns_remote("pull"): pull.move(event.position)
 				release_press()
 			if not event.pressed and dragging:
 				dragging = false

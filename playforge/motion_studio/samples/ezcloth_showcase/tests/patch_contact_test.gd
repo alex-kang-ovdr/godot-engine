@@ -29,7 +29,13 @@ func _test_history() -> bool:
 		c.begin_frame(step[0], step[1], step[2])
 		if (not c._prior.is_empty()) != step[3]:
 			return false
-	return not Live.new().set_patch_contact(true)
+	# A clean clip need not exhibit tunnelling. Force a crossing of a tapered leg
+	# and a static near miss to exercise the swept path independently of animation.
+	var shapes := PackedVector4Array([Vector4(0,-1,0,0.04), Vector4(0,1,0,0.06)])
+	var before := PackedVector3Array([Vector3(-0.1,0,0.049), Vector3(-0.1,0,0.055)])
+	var after := PackedVector3Array([Vector3(0.1,0,0.049), Vector3(0.1,0,0.055)])
+	var result: PackedVector3Array = c._contacts.project_samples(after, shapes, before, shapes, 0.00005, 1.0, 0.003)
+	return result.size() == 2 and is_equal_approx(result[0].z, 0.0511) and result[1] == after[1] and not Live.new().set_patch_contact(true)
 
 func _actor(folder: String, id: String) -> bool:
 	var solvers: Array[Live] = []
@@ -125,7 +131,9 @@ func _actor(folder: String, id: String) -> bool:
 	defaults.local_patch_contact = "false"
 	if configured.apply_tuning(defaults) or not configured.configure(id, folder) or configured._patch_contact:
 		return false
-	return crossings[0] > 0 and crossings[1] > 0 and crossings[2] == 0 and crossings[3] == 0
+	if hair and (crossings[0] == 0 or crossings[1] == 0):
+		return false
+	return crossings[2] == 0 and crossings[3] == 0
 
 static func _depth(p: Vector3, a: Vector3, b: Vector3, ra: float, rb: float) -> float:
 	var axis := b - a

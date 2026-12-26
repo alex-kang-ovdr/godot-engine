@@ -154,8 +154,55 @@ class EzClothCollisionSet : public RefCounted {
         return result;
     }
 
+    // Display samples use the solver's capsule encoding (two xyz/radius rows).
+    // A previous sample selects swept mode, with one shared or one per-point capsule.
+    struct SampleHit { Vector3 offset; float depth; };
+    static SampleHit sample_hit(Vector3 p, Vector4 a, Vector4 b) {
+        const Vector3 start(a.x,a.y,a.z), axis=Vector3(b.x,b.y,b.z)-start;
+        const float sq=axis.length_squared();
+        const float t=sq>1e-12f ? std::clamp(float((p-start).dot(axis)/sq),0.f,1.f) : 0.f;
+        const Vector3 offset=p-start-axis*t;
+        return {offset,float(a.w+(b.w-a.w)*t-offset.length())};
+    }
+    PackedVector3Array project_samples(PackedVector3Array points,const PackedVector4Array &caps,
+            const PackedVector3Array &prior,const PackedVector4Array &old,float margin,float gain,float limit) const {
+        const bool swept=!prior.is_empty();
+        if (caps.is_empty() || caps.size()%2 || !std::isfinite(margin+gain+limit) ||
+            margin<0 || gain<0 || limit<0 || (swept && (prior.size()!=points.size() ||
+            old.size()!=caps.size() || (caps.size()!=2 && caps.size()!=2*points.size())))) return {};
+        for (const auto &rows:{&caps,&old}) for (int64_t i=0;i<rows->size();++i)
+            if (!(*rows)[i].is_finite() || (*rows)[i].w<0) return {};
+        for (int64_t i=0;i<points.size();++i) {
+            const Vector3 p=points[i];
+            if (!p.is_finite() || (swept && !prior[i].is_finite())) return {};
+            SampleHit best{Vector3(),-margin};
+            if (!swept) {
+                for (int64_t j=0;j<caps.size();j+=2) {
+                    const auto hit=sample_hit(p,caps[j],caps[j+1]);
+                    if (hit.depth>best.depth) best=hit;
+                }
+            } else {
+                const int64_t j=caps.size()==2 ? 0 : 2*i;
+                const auto a=sample_hit(prior[i],old[j],old[j+1]), b=sample_hit(p,caps[j],caps[j+1]);
+                const Vector3 travel=b.offset-a.offset;
+                if (a.depth>=0 || b.depth>=0 || travel.length_squared()<1e-4f) continue;
+                const float t=-a.offset.dot(travel)/travel.length_squared();
+                if (t<=0 || t>=1) continue;
+                // Confirm the closest relative approach against the interpolated taper.
+                best=sample_hit(prior[i].lerp(p,t),old[j].lerp(caps[j],t),old[j+1].lerp(caps[j+1],t));
+                if (best.depth<=0) continue;
+                best.depth=(best.depth+margin)/t-margin;
+            }
+            if (best.depth> -margin && best.offset.length_squared()>1e-14f)
+                points.set(i,p+best.offset.normalized()*std::min(limit,(best.depth+margin)*gain));
+        }
+        return points;
+    }
+
 protected:
     static void _bind_methods() {
+        ClassDB::bind_method(D_METHOD("project_samples","points","capsules","prior","old_capsules","margin","gain","limit"),
+                &EzClothCollisionSet::project_samples);
         ClassDB::bind_method(D_METHOD("bind_strip","vertices","bones","weights","count"), &EzClothCollisionSet::bind_strip);
         ClassDB::bind_method(D_METHOD("project_strip","poses","normal","pad","max_step"), &EzClothCollisionSet::project_strip);
         ClassDB::bind_method(D_METHOD("configure","colliders"), &EzClothCollisionSet::configure);

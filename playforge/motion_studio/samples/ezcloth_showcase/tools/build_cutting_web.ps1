@@ -16,7 +16,7 @@ $logs = Join-Path $sample '..\..\test-results\tearing\mobile'
 foreach($dir in @($stage,$logs,"$out\engine","$out\assets")) {New-Item -ItemType Directory -Force -Path $dir | Out-Null}
 
 # Cutting Lab + 개선 쇼군(LayeredSpring + 가죽 로인클로스 + 솔리드 충돌체 뷰) 통합 스테이징 목록
-$files = @('scripts/model_lod.gd','scripts/model_lod.res','scripts/cloth_view.gd','scripts/sim_graphs.gd','scripts/cutting_idle.gd','scripts/walk_landing.gd','scripts/chest_dynamics.gd','scripts/chest_profiler.gd','demo/web_debug/nm/sb_motion.gd','local/cutting_idle.json','addons/paragon_materials/runtime/stage_turntable.gd','scripts/suit_tear.gd','scripts/suit_tear.gdshader','scripts/hair_cut.gd','scripts/waist_cut_patch.gd','demo/cutting_lab.gd','demo/cutting_overlay.gd','demo/cutting_mobile/main.gd','demo/cutting_mobile/main.tscn')
+$files = @('scripts/model_lod.gd','scripts/model_lod.res','scripts/cloth_view.gd','scripts/sim_graphs.gd','scripts/cutting_idle.gd','scripts/walk_landing.gd','scripts/chest_dynamics.gd','scripts/chest_profiler.gd','demo/web_debug/nm/sb_motion.gd','local/cutting_idle.json','addons/paragon_materials/runtime/stage_turntable.gd','scripts/suit_tear.gd','scripts/suit_tear.gdshader','scripts/hair_cut.gd','scripts/waist_cut_patch.gd','demo/cutting_lab.gd','demo/cutting_overlay.gd','demo/cutting_mobile/live_input.gd','demo/cutting_mobile/main.gd','demo/cutting_mobile/main.tscn')
 $files += @('scripts/abdomen.gd','scripts/tie_cut.gd','scripts/tie_ten.gd','scripts/hair_ten.gd','scripts/fabric_pull.gd','scripts/fabric_press.gd','scripts/hair_pull.gd','scripts/water_jet.gd','scripts/wet_hair.gd','scripts/wet_load.gd','addons/paragon_materials/shaders/hair_wetness.gdshaderinc')
 $files += @('core/oda_motion.gd','scripts/sparrow_rogue.gd','scripts/paragon_motion.gd','scripts/paragon_ten.gd','scripts/shogun_cutting_actor.gd','scripts/shogun_tear.gdshader')
 $files += @('demo/web_debug/patch_binding.gd','demo/web_debug/shogun_panels.gd','demo/web_debug/shogun_waist.gd','demo/web_debug/shogun_debug.gd')
@@ -27,7 +27,7 @@ $files += 'scripts/chest_debug.gd'
 node "$sample/tools/extract_cutting_idle.mjs"
 if ($LASTEXITCODE -ne 0) {throw 'Idle extraction failed'}
 
-# 기존 cutting_web_patch.gd 폴백 대신 실제 네이티브 EzCloth(WASM/DLL) 애드온을 단일 소스로 스테이징한다.
+# 네이티브 EzCloth(WASM/DLL) 애드온을 단일 소스로 스테이징한다.
 $addonSrc = Join-Path $msRoot 'addons\motion_studio_ezcloth'
 $addonDst = Join-Path $stage 'addons\motion_studio_ezcloth'
 foreach($sub in @('runtime','bin')) { New-Item -ItemType Directory -Force -Path (Join-Path $addonDst $sub) | Out-Null }
@@ -150,6 +150,12 @@ if ($Experiment) {
         node "$sample/tools/cutting_assets.mjs" "$out/assets"
         if ($LASTEXITCODE -ne 0) { throw 'Missing character assets for experiment' }
     }
+}
+
+# Cached optimized models may predate the fringe skin bake.
+if (Test-Path "$out/assets/eve.glb") {
+    python "$sample/tools/bake_eve_fringe.py" "$out/assets/eve.glb" "$out/assets/eve.glb"
+    if ($LASTEXITCODE) { throw 'Eve fringe skin bake failed' }
 }
 
 node "$sample/tools/build_cutting_cache.mjs" $out

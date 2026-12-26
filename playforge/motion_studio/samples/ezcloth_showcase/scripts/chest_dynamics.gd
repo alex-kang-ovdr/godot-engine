@@ -52,6 +52,14 @@ var mode: int
 var profile: Dictionary
 # The authored standing rest pose already includes normal downward sag.
 var gravity_vector := Vector3.DOWN
+var wind_enabled := false
+
+func set_wind_scale(value: float) -> void:
+	wind_enabled = value > 0
+	bone_solver.wind_scale = value
+	for patch in patches:
+		patch.solver.wind_scale = value
+
 var spine: int
 var lever_length := 0.093
 var tips: Array[int] = []
@@ -332,7 +340,7 @@ func _setup_native(settings: Dictionary) -> bool:
 			sync.append({"source": 6 + i, "target": i, "scale": Vector3(0.35, 1.05, 0.25),
 				"direction": Vector3(-1 if i == 0 else 1, 1, -1)})
 	if not bone_solver.configure(PackedInt32Array([-1, -1]), PackedVector3Array([arm, arm]), {
-			"targetFramerate": 120,
+			"targetFramerate": 120, "windScale": 0.0,
 			"colliders": arm_shapes, "boneRadius": CONTACT_RADIUS, "collisionSubdivisions": 2,
 			"syncBones": sync,
 			"teleportDistance": 0.12}) or not tune_motion(bone_options):
@@ -363,6 +371,7 @@ func _setup_native(settings: Dictionary) -> bool:
 	settings.contactIterations = 2
 	settings.stiffness = 0.26
 	settings.damping = 0.36
+	settings.windScale = 0.0
 	_surface_settings = settings.duplicate(true)
 	_surface_weights = surface_weights.duplicate()
 	var patch := Cloth.new()
@@ -427,6 +436,7 @@ func apply_surface_graphs(curves: Dictionary) -> bool:
 		curves.get("ref_enabled",true) or curves.get("min_normal",false) or _volume_enabled)
 	surface_weights = weights
 	patches[0] = patch
+	set_wind_scale(curves.get("wind_scale",0.0))
 	_reset_next = true
 	return true
 

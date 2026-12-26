@@ -1,6 +1,7 @@
 extends RefCounted
 ## 허리천 아래 조각의 잘리지 않은 단면을 원래 스키닝 표면에 고정한다.
 const WetLoad = preload("res://scripts/wet_load.gd")
+var _wet_load := WetLoad.new()
 const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 const Profile = preload("res://scripts/paragon_ten.gd")
 var cloth := Cloth.new()
@@ -107,7 +108,7 @@ func advance(actor, flap: Dictionary, dt: float) -> void:
 	_follow(actor)
 	var model = actor.model
 	var stage: Transform3D = model.stage_xf
-	cloth.acceleration = WetLoad.load_accel(cloth, model.cloak_cloth.acceleration,
+	cloth.acceleration = _wet_load.load_accel(cloth, model.cloak_cloth.acceleration,
 		model.cloak_cloth.solver.get_wind(), WetLoad.WAIST, actor.waist_wetness)
 	if not model.collider_frames.is_empty():
 		cloth.solver.set_collider_frames(model.collider_frames)
@@ -117,6 +118,7 @@ func advance(actor, flap: Dictionary, dt: float) -> void:
 		goal = _resume
 		_resume = PackedVector3Array()
 		for i in pinned: goal[i] = targets[i]
+	if not cloth.set_ground_plane(model.collidable_groups.get("floor",true), model.ground_plane_y): return
 	if not cloth.step(stage * goal, model.cloth_stage_frame, model.cloth_stage_shapes, dt, false):
 		push_error("Waist cut EzCloth step failed")
 		return

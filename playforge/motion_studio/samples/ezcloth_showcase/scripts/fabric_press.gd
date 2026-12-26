@@ -1,6 +1,7 @@
 extends RefCounted
 const Deform = preload("res://addons/playforge_material_deform/runtime/deform_binder.gd")
 ## Damped contact on the posed suit. Keep one ray picker for the whole stroke.
+const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 const STEP := 1.0/120.0
 const DEPTH := 0.0384
 var held := false
@@ -10,7 +11,12 @@ var contact_pins: Array = []
 var displacement: Vector3:
 	get: return _axis * depth
 var _target := Vector3.ZERO
-var _velocity := 0.0
+# One free depth sample in contact-local space. The two rim vertices are fixed.
+const REST := [Vector3.ZERO, Vector3.RIGHT * 0.03, Vector3.UP * 0.03]
+var _rest := PackedVector3Array(REST)
+var _patch := Cloth.new()
+var _impulse := false
+var _restart := true
 var _suit
 var _touching := false
 var _active := false
@@ -26,7 +32,7 @@ func press(camera:Camera3D,p:Vector2) -> void:
 	move(camera,p)
 	if _touching:
 		# A tap may begin and end between two simulation ticks.
-		_velocity=1.176
+		_impulse=true
 
 func move(camera:Camera3D,p:Vector2) -> void:
 	if not held: return
@@ -39,7 +45,8 @@ func move(camera:Camera3D,p:Vector2) -> void:
 	if not _active or center.distance_squared_to(_target)>0.0121:
 		center=_target
 		depth=0.0
-		_velocity=0.0
+		_restart=true
+		_impulse=false
 	_active=true
 
 func release() -> void:
@@ -53,22 +60,54 @@ func reset() -> void:
 	_active=false
 	depth=0.0
 	_time=0.0
-	_velocity=0.0
+	_restart=true
+	_impulse=false
 	_upload()
 
+func _prepare() -> bool:
+	if not _patch.solver and not _patch.configure(_rest, PackedInt32Array([0,1,2]),
+			PackedFloat32Array([1,0,0]), {
+				"enableStandard":false, "enableBend":false, "enableStretch":false,
+				"enableReferencePose":false, "simulationMethod":1,
+				"targetFramerate":120, "subSteps":1, "particleMass":1.0,
+				"stiffness":0.0, "damping":0.084, "gravity":{"z":0}
+			}): return false
+	_patch.solver.clear_dynamic_attachments()
+	_restart = false
+	return _patch.step(_rest, Transform3D.IDENTITY, [], 0, true)
+
 func advance(dt:float) -> void:
-	if not _active: return
+	if not _active or dt <= 0: return
+	if _restart and not _prepare():
+		push_error("EzCloth press initialization failed")
+		reset()
+		return
 	_time+=minf(dt,0.1)
 	while _time>=STEP:
 		_time-=STEP
 		center=center.lerp(_target,1.0-exp(-54.0*STEP))
-		var goal:=DEPTH if _touching else 0.0
-		_velocity+=((goal-depth)*780.0-_velocity*(36.0 if _touching else 16.0))*STEP
-		depth=clampf(depth+_velocity*STEP,-DEPTH*0.5,DEPTH*1.25)
-	if not _touching and absf(depth)<0.00008 and absf(_velocity)<0.002:
-		depth=0.0
-		_velocity=0.0
-		_active=false
+		# The native attachment drives both push-in and elastic return.
+		var goal := Vector3.BACK * DEPTH if _touching else Vector3.ZERO
+		var strength := 0.40 if _touching else 0.1054
+		if not _patch.solver.set_dynamic_attachment(0,goal,strength):
+			push_error("EzCloth press attachment rejected")
+			reset()
+			return
+		if _impulse:
+			_patch.solver.apply_local_force(0,Vector3.BACK * (1.08 / STEP))
+			_impulse=false
+		var previous := depth
+		if not _patch.step(_rest,Transform3D.IDENTITY,[],STEP,false):
+			push_error("EzCloth press step failed")
+			reset()
+			return
+		depth = _patch.points[0].z
+		if not _touching and absf(depth)<0.00008 and absf(depth-previous)<0.002*STEP:
+			depth=0.0
+			_active=false
+			_restart=true
+			_time=0.0
+			break
 	_upload()
 
 func _upload() -> void:

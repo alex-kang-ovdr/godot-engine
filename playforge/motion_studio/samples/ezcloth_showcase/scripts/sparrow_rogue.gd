@@ -1110,13 +1110,10 @@ func _build_colliders() -> Array:
 		var g := str(sphere_defs[sid].group)
 		if not collidable_groups.get(g, true):
 			continue
+		# The authored floor slot still controls the plane, but is not a body sphere.
 		if g == "floor":
-			var px := world_pos[bone_index["pelvis"]].x if bone_index.has("pelvis") else 0.0
-			var pz := world_pos[bone_index["pelvis"]].z if bone_index.has("pelvis") else 0.0
-			var c_floor := Vector3(px, ground_plane_y - stage_jump_y - FLOOR_SPHERE_RADIUS, pz)
-			shapes.append([c_floor, c_floor, FLOOR_SPHERE_RADIUS, FLOOR_SPHERE_RADIUS])
-		else:
-			shapes.append([centers[sid], centers[sid], _scaled_radius(sphere_defs[sid]), _scaled_radius(sphere_defs[sid])])
+			continue
+		shapes.append([centers[sid], centers[sid], _scaled_radius(sphere_defs[sid]), _scaled_radius(sphere_defs[sid])])
 		active_shape_groups.append(g)
 	return shapes
 
@@ -1143,7 +1140,7 @@ func _build_lower_body_colliders() -> Array:
 		var g := str(sphere_defs[sid].group)
 		if not collidable_groups.get(g, true):
 			continue
-		if lower_set.has(sphere_defs[sid].boneName):
+		if g != "floor" and lower_set.has(sphere_defs[sid].boneName):
 			shapes.append([centers[sid], centers[sid], _scaled_radius(sphere_defs[sid]), _scaled_radius(sphere_defs[sid])])
 	return shapes
 
@@ -1198,11 +1195,7 @@ func _step_straps(pelvis_xf: Transform3D, dt: float, reset: bool) -> bool:
 	var use_stage := stage_xf != Transform3D.IDENTITY
 	var sxf_inv := stage_xf.affine_inverse() if use_stage else Transform3D.IDENTITY
 	var lower_shapes := _build_lower_body_colliders()
-	var lower_shapes_w := _xf_shapes(lower_shapes, stage_xf) if use_stage else lower_shapes.duplicate()
-	if collidable_groups.get("floor", true):
-		var pel_w := stage_xf * world_pos[bone_index["pelvis"]] if bone_index.has("pelvis") else Vector3.ZERO
-		var fc_w := Vector3(pel_w.x, ground_plane_y - FLOOR_SPHERE_RADIUS, pel_w.z)
-		lower_shapes_w.append([fc_w, fc_w, FLOOR_SPHERE_RADIUS, FLOOR_SPHERE_RADIUS])
+	var lower_shapes_w := _xf_shapes(lower_shapes, stage_xf) if use_stage else lower_shapes
 	var active_shapes_w := _xf_shapes(active_shapes, stage_xf) if use_stage else active_shapes
 	max_strap_angle_deg = 0.0
 	for ch in strap_chains:
@@ -1217,14 +1210,10 @@ func _step_straps(pelvis_xf: Transform3D, dt: float, reset: bool) -> bool:
 		var anchor := Transform3D(parent_xf.basis, parent_xf * centers[0])
 		var anchor_w := stage_xf * anchor if use_stage else anchor
 		var use_shapes := lower_shapes_w if not ("ponytail" in str(ch.name)) else active_shapes_w
+		if not cloth.set_ground_plane(collidable_groups.get("floor",true), ground_plane_y): return false
 		if not cloth.step(targets_w, anchor_w, use_shapes, dt, reset):
 			return false
 		var pts_local := sxf_inv * cloth.points if use_stage else cloth.points
-		if collidable_groups.get("floor", true):
-			var fy_s := ground_plane_y - stage_jump_y + 0.005
-			for si in range(STRAP_WIDTH, pts_local.size()):
-				if pts_local[si].y < fy_s:
-					pts_local[si].y = fy_s
 		ch["local_points"] = pts_local
 		var animated: Array[Transform3D] = []
 		for i in ids.size():
@@ -1292,15 +1281,11 @@ func step(clip_key: String, time: float, dt: float, reset: bool, enable_straps :
 		var damp_xf := Transform3D(Basis(Vector3.UP, stage_yaw * wdr), Vector3(0.0, stage_jump_y * wdl, 0.0))
 		cloth_stage_frame = damp_xf * pelvis_frame
 
+	if not cloak_cloth.set_ground_plane(collidable_groups.get("floor",true), ground_plane_y): return false
 	if not cloak_cloth.step(sim_targets_w, cloth_stage_frame, cloth_stage_shapes, dt, reset):
 		last_error = "EzClothSolver step failed"
 		return false
 	sim_points = sxf_inv * cloak_cloth.points if use_stage else cloak_cloth.points
-	if collidable_groups.get("floor", true):
-		var floor_y_l := ground_plane_y - stage_jump_y + maxf(0.005, float(sim_settings.get("particleRadius", 0.8)) * 0.01)
-		for i in sim_points.size():
-			if sim_alpha[i] > FIXED_ALPHA_THRESHOLD and sim_travel_cm[i] > 0.0 and sim_points[i].y < floor_y_l:
-				sim_points[i].y = floor_y_l
 	var t1 := Time.get_ticks_usec()
 	sim_solve_ms = float(t1 - t0) * 0.001
 

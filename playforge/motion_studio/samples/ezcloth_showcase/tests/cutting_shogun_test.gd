@@ -27,6 +27,13 @@ func count_strip_tris(strip_id: int) -> int:
 	return cnt
 
 func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if "--pack" in args:
+		var index := args.find("--pack") + 1
+		if index >= args.size() or not ProjectSettings.load_resource_pack(args[index], false):
+			push_error("Failed to mount Shogun test pack")
+			quit(1)
+			return
 	var render := DisplayServer.get_name() != "headless"
 	var out := ProjectSettings.globalize_path("res://../../test-results/tearing/shogun")
 	DirAccess.make_dir_recursive_absolute(out)

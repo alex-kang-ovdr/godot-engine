@@ -60,7 +60,7 @@ var dirty := false
 var overlay := false
 var part_view := 1 # 1 graph, 3 particles, 2 mapped bones, 0 hidden
 var authored_ranges := {}
-const PARAMS := ["fixed_pct","standard","stretch","standard_enabled","stretch_enabled","ref_enabled","bend_enabled","volume_enabled","volume","bend_angle","min_normal","min_cm"]
+const PARAMS := ["wind_scale","fixed_pct","standard","stretch","standard_enabled","stretch_enabled","ref_enabled","bend_enabled","volume_enabled","volume","bend_angle","min_normal","min_cm"]
 var extra_defaults := {}
 
 static func bind_options(config: Dictionary, curves: Dictionary) -> void:
@@ -120,7 +120,7 @@ func start(lab) -> void:
 	for key in labels:
 		overrides[key] = {}
 		# Null uses the authored per-particle support planes.
-		extra_defaults[key] = {"fixed_pct":0.0,"standard_enabled":true,"stretch_enabled":true,"ref_enabled":true,"bend_enabled":true,"volume_enabled":false,"volume":0.8,"bend_angle":180.0,"min_normal":lab.role != "shogun","min_cm":null}
+		extra_defaults[key] = {"wind_scale":0.0 if key == "chest" else 1.0,"fixed_pct":0.0,"standard_enabled":true,"stretch_enabled":true,"ref_enabled":true,"bend_enabled":true,"volume_enabled":false,"volume":0.8,"bend_angle":180.0,"min_normal":lab.role != "shogun","min_cm":null}
 		authored_ranges[key] = _range_preview(lab,key)
 		if lab.role == "shogun":
 			standard_defaults[key] = lab.actor.armor.group_tuning[key].stiffness
@@ -249,6 +249,9 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 	match cmd:
 		"ez_min_normal_set", "ez_ref_enabled_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set", "ez_volume_enabled_set":
 			if typeof(msg.get("value")) != TYPE_BOOL: return false
+		"ez_wind_scale_set":
+			if typeof(msg.get("value")) not in [TYPE_FLOAT,TYPE_INT]: return false
+			if not is_finite(msg.value) or msg.value < 0 or msg.value > 2: return false
 		"ez_fixed_pct_set":
 			if typeof(msg.get("value")) not in [TYPE_FLOAT,TYPE_INT]: return false
 			if not is_finite(msg.value) or msg.value < 0 or msg.value > 100: return false
@@ -269,7 +272,7 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 	for id in labels:
 		if id != target and target != "all": continue
 		var next: Dictionary = overrides[id].duplicate(true)
-		if cmd in ["ez_ref_enabled_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set","ez_fixed_pct_set","ez_min_cm_set","ez_min_normal_set","ez_bend_angle_set"]:
+		if cmd in ["ez_wind_scale_set","ez_ref_enabled_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set","ez_fixed_pct_set","ez_min_cm_set","ez_min_normal_set","ez_bend_angle_set"]:
 			var param := cmd.trim_prefix("ez_").trim_suffix("_set")
 			if msg.value == extra_defaults[id][param]: next.erase(param)
 			else: next[param] = msg.value
@@ -295,6 +298,24 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 					next.erase("min_normal")
 					next.erase("min_cm")
 		if next == overrides[id]: continue
+		# Wind is a live native property. Keep particle history and pins intact.
+		if cmd == "ez_wind_scale_set" or (cmd == "ez_curve_reset" and key == "wind_scale"):
+			var scale: float = next.get("wind_scale",extra_defaults[id].wind_scale)
+			if lab.role == "shogun":
+				lab.actor.armor.graph_overrides[id] = next
+			elif id == "chest":
+				lab.dynamics.set_wind_scale(scale)
+			elif id == "tie":
+				lab.tie.ten.graph_curves = next
+			else:
+				var hair = lab.actor.hair
+				hair.ten.graph_curves_by_part[id] = next
+				for ribbon in hair.ten.ribbons:
+					if hair_part(ribbon.zone,hair.Zone.FRONT_BANG,id):
+						ribbon.wind_enabled = scale > 0
+						ribbon.cloth.solver.wind_scale = scale * ribbon.scale.y
+			overrides[id] = next
+			continue
 		if lab.role == "shogun":
 			if not lab.actor.apply_graphs(id, next, selected): return false
 		elif id == "chest":

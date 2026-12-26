@@ -13,12 +13,15 @@
   let buffer, busy = false, tool = '', touchStart = null;
   function enqueue(cmd) {
     if (busy) return;
+    if (cmd[0] === 'down' && live?.occupied(tool)) return;
     if (cmd[0] === 'move' && queue.at(-1)?.[0] === 'move') queue.pop();
     queue.push(cmd);
   }
+  const live = fixedProfile && window.createCuttingSession(enqueue);
   function fail(message) { send({type:'cut-error', message}); }
   window.CutBridge = {
     initialRole,
+    gesture(phase, name, x, y, view) { live?.gesture(phase,name,x,y,JSON.parse(view)); },
     get locked() {return fixedProfile !== null},
     loadWalk() {return JSON.stringify(profile.walk || null)},
     loadGraphs(role) {
@@ -68,6 +71,7 @@
     state(json) {
       const state = JSON.parse(json);
       tool = state.tool;
+      live?.state(state);
       send({type:'cut-state', ...state});
     },
     get ready() {return Boolean(buffer)},
@@ -135,7 +139,7 @@
       return;
     }
     if(cmd==='ez_curve_save') enqueue([cmd]);
-    if(['ez_curve_select','ez_curve_set','ez_curve_reset','ez_fixed_pct_set','ez_standard_set','ez_stretch_set','ez_min_normal_set','ez_min_cm_set','ez_bend_angle_set','ez_ref_enabled_set','ez_standard_enabled_set','ez_stretch_enabled_set','ez_bend_enabled_set','ez_volume_enabled_set','ez_volume_set'].includes(cmd) && value && typeof value==='object') {
+    if(['ez_curve_select','ez_curve_set','ez_curve_reset','ez_wind_scale_set','ez_fixed_pct_set','ez_standard_set','ez_stretch_set','ez_min_normal_set','ez_min_cm_set','ez_bend_angle_set','ez_ref_enabled_set','ez_standard_enabled_set','ez_stretch_enabled_set','ez_bend_enabled_set','ez_volume_enabled_set','ez_volume_set'].includes(cmd) && value && typeof value==='object') {
       const last=queue.at(-1);
       if(cmd==='ez_curve_set' && last?.[0]===cmd && last[1].part===value.part && last[1].graph===value.graph) queue.pop();
       enqueue([cmd,value]);
@@ -182,7 +186,10 @@
     enqueue(multi?['cancel']:['down',...pos(e)]);
   },true);
   addEventListener('pointermove',e=>{
-    if(!pointers.has(e.pointerId))return;
+    if(!pointers.has(e.pointerId)){
+      if(e.target.tagName==='CANVAS')live?.hover(tool,...pos(e));
+      return;
+    }
     e.preventDefault();
     if(e.buttons===2){enqueue(['rotate',e.movementX,e.movementY]);return;}
     const old=pointers.size===2?pair():null;

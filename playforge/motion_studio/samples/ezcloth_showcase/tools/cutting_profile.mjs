@@ -10,7 +10,7 @@ const PARTS = {
   shogun: new Set(['hair', 'armor', 'tassel']),
 };
 const CURVES = new Set(['base', 'reference_pose', 'bend']);
-const PARAMS = new Set(['fixed_pct', 'standard', 'stretch', 'volume', 'volume_enabled', 'standard_enabled', 'stretch_enabled', 'ref_enabled', 'bend_enabled', 'bend_angle', 'min_normal', 'min_cm']);
+const PARAMS = new Set(['wind_scale', 'fixed_pct', 'standard', 'stretch', 'volume', 'volume_enabled', 'standard_enabled', 'stretch_enabled', 'ref_enabled', 'bend_enabled', 'bend_angle', 'min_normal', 'min_cm']);
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -42,7 +42,9 @@ function validPart(part, id) {
       if (id !== 'chest' || !isObject(value) || !Object.entries(value).every(([k,v]) =>
           k === 'enabled' ? typeof v === 'boolean' : Object.hasOwn(boneLimits,k) && finiteIn(v,0,boneLimits[k]))) return false;
     } else if (PARAMS.has(key)) {
-      if (key === 'fixed_pct') {
+      if (key === 'wind_scale') {
+        if (!finiteIn(value, 0, 2)) return false;
+      } else if (key === 'fixed_pct') {
         if (!finiteIn(value, 0, 100)) return false;
       } else if (key === 'standard' || key === 'stretch' || key === 'volume') {
         if (!finiteIn(value, 0, 1)) return false;

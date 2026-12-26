@@ -1,6 +1,9 @@
 extends RefCounted
 
+const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
+var _palette := Binding.StripPalette.new()
 const WetLoad = preload("res://scripts/wet_load.gd")
+var _wet_load := WetLoad.new()
 ## The EVE accessory islands use the suit atlas. Give them a private
 ## skeleton so the cloth can separate without editing the avatar's bones.
 const BANDS := 12
@@ -56,6 +59,7 @@ var _front := float(BANDS)
 
 class Piece:
 	var first := 0
+	var launch := PackedVector3Array()
 	var pos := PackedVector3Array()
 	var basis := Basis.IDENTITY
 
@@ -355,9 +359,20 @@ func _advance_ten(dt: float, frame: Transform3D, inv: Transform3D) -> bool:
 		if not _configure_ten(inv): return false
 	_ten_time += minf(dt,0.1)
 	var gravity_world := gravity_vector.limit_length(2.0) * 9.81
-	var force := WetLoad.load_accel(ten,inv.basis * gravity_world,inv.basis * wind,WetLoad.TIE,wetness)
+	var force := _wet_load.load_accel(ten,inv.basis * gravity_world,inv.basis * wind,WetLoad.TIE,wetness,WetLoad.SHRINK,ten.graph_curves.get("wind_scale",1.0))
 	while _ten_time >= TEN_STEP:
 		_ten_time -= TEN_STEP
+		# Apply blade momentum once, after the new topology and wet mass are bound.
+		for piece_index in range(1, _pieces.size()):
+			var loose := _pieces[piece_index]
+			for row in loose.launch.size():
+				var acceleration := inv.basis * loose.launch[row] / TEN_STEP
+				for col in 3:
+					var id: int = _ten_starts[piece_index] + row * 3 + col
+					var mass: float = ten.solver.get_particle_mass(id)
+					if mass > 0.0 and not ten.solver.apply_local_force(id, acceleration * mass):
+						return false
+			loose.launch.clear()
 		if not ten.tick(self,force,inv,_rotation_frame(inv)): return false
 		strip.basis = frame.basis.orthonormalized()
 		for piece_index in _pieces.size():
@@ -508,7 +523,7 @@ func stroke(camera: Camera3D, start: Vector2, end: Vector2) -> bool:
 		loose.pos = strip.pos.slice(row)
 		for j in loose.pos.size():
 			var impulse := strip.basis.z * (0.47 - 0.015*j) + camera.global_basis.x * blade.x * 0.18
-			loose.pos[j] += TEN_STEP * impulse
+			loose.launch.append(impulse)
 		strip.pos.resize(row+1)
 		_pieces.append(loose)
 		_age = 0.0
@@ -576,6 +591,7 @@ func _render() -> void:
 		for id in range(ceili(_front)*2, BANDS*2):
 			_cloth.set_bone_pose(id, hidden)
 	for piece in _pieces:
+		_palette.poses.resize(2 * (piece.pos.size() - 1))
 		var do_gap := piece.first == 0 and partial_row > 0 and partial_row < piece.pos.size()
 		for i in piece.pos.size():
 			var row := piece.first+i
@@ -594,30 +610,10 @@ func _render() -> void:
 				# Uncut vertices use the upper bone. The open lip follows the next simulated band.
 				var gap := (piece.pos[i+1]-pos) * (0.48 * partial_fraction)
 				pose_lo.origin += inv.basis * gap
-			if i > 0: _cloth.set_bone_pose(2*row-1, pose_hi)
-			if i < piece.pos.size()-1: _cloth.set_bone_pose(2*row, pose_lo)
-		if piece.first == 0 and ten and ten._limits and piece.pos.size() > 1:
-			_resolve_skin(piece.pos.size()-1)
-
-var _contact_mesh: Mesh
-var _contact_set: RefCounted
-var _skin_poses: Array[Transform3D] = []
-
-func _resolve_skin(spans: int) -> void:
-	var limits: RefCounted = ten._limits
-	var mesh: Mesh = _cloth.get_node("Necktie").mesh
-	if mesh != _contact_mesh or limits != _contact_set:
-		var arrays := mesh.surface_get_arrays(0)
-		limits.bind_strip(arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_BONES], arrays[Mesh.ARRAY_WEIGHTS], 2*BANDS)
-		_contact_mesh = mesh
-		_contact_set = limits
-	var to_local := _frame().affine_inverse() * _rig.global_transform
-	_skin_poses.resize(2*spans)
-	for i in _skin_poses.size():
-		_skin_poses[i] = to_local * _cloth.get_bone_pose(i)
-	var shifts: PackedFloat32Array = limits.project_strip(_skin_poses, ten.outward[0], 0.001, PITCH*0.5)
-	var axis: Vector3 = to_local.basis.inverse() * ten.outward[0]
-	for i in range(1,_skin_poses.size()):
-		var offset := shifts[(i+1) >> 1]
-		if offset > 0:
-			_cloth.set_bone_pose_position(i, _cloth.get_bone_pose_position(i) + axis * offset)
+			if i > 0: _palette.poses[2*i-1] = pose_hi
+			if i < piece.pos.size()-1: _palette.poses[2*i] = pose_lo
+		if piece.first == 0 and ten:
+			_palette.apply(_cloth, 0, ten.solver.get_collision_set(), _cloth.get_node("Necktie").mesh,
+				_frame().affine_inverse() * _rig.global_transform, ten.outward[0], 0.001, PITCH * 0.5)
+		else:
+			_palette.apply(_cloth, 2 * piece.first)

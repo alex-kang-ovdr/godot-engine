@@ -194,7 +194,6 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 			var mapped := {}
 			for strand in hair.strands:
 				for id in strand.bones: mapped[id] = true
-				for id in strand.get("followers", []): mapped[id] = true
 			if dynamics and not dynamics._inputs.is_empty():
 				for id in dynamics.tips: mapped[id] = true
 			lines.surface_begin(Mesh.PRIMITIVE_LINES, material)
@@ -220,11 +219,6 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 					# The last mapped joint ends on the live rail, including after a cut.
 					tip = head * ((hair.p_pos[st.left_ids[rows-1]] + hair.p_pos[st.right_ids[rows-1]]) * 0.5)
 				_bone(start, tip)
-				if st.has("followers"):
-					var joint := world * rig.get_bone_global_pose(st.followers[k])
-					var offset: Vector3 = rig.get_bone_rest(st.followers[mini(k+1,st.followers.size()-1)]).origin
-					var fraction := clampf((end_u - st.bone_u[k]) / (st.bone_u[k+1] - st.bone_u[k]), 0.0, 1.0)
-					_bone(joint.origin, joint * (offset * fraction))
 		if focus in ["","all","chest"] and dynamics and not dynamics._inputs.is_empty():
 			for i in 2:
 				var input: Transform3D = dynamics._inputs[i]

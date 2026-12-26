@@ -118,6 +118,33 @@ func run() -> void:
 		lab.load_actor(role)
 		lab._set_view_mode(1)
 		var g = lab.sim_graphs
+		for id in g.labels:
+			var baseline := 0.0 if id == "chest" else 1.0
+			assert(g.data[id].wind_scale == baseline)
+			assert(not g.change(lab,"ez_wind_scale_set",{"part":id,"value":2.01}))
+			assert(g.change(lab,"ez_wind_scale_set",{"part":id,"value":0.35}))
+			lab._physics_process(1.0/60)
+			if role == "shogun":
+				assert(lab.actor.armor.graph_overrides[id].wind_scale == 0.35)
+			elif id == "chest":
+				assert(is_equal_approx(lab.dynamics.bone_solver.wind_scale,0.35))
+				assert(is_equal_approx(lab.dynamics.patches[0].solver.wind_scale,0.35))
+			elif id == "tie":
+				assert(is_equal_approx(lab.tie.ten.solver.wind_scale,0.35))
+			else:
+				for ribbon in lab.actor.hair.ten.ribbons:
+					var selected: bool = g.hair_part(ribbon.zone,lab.actor.hair.Zone.FRONT_BANG,id)
+					assert(is_equal_approx(ribbon.cloth.solver.wind_scale,0.35 if selected else 1.0))
+			var saved_wind: String = g.profile_json()
+			assert(g.change(lab,"ez_curve_reset",{"part":id,"graph":"wind_scale"}))
+			assert(g.data[id].wind_scale == baseline)
+			g.restore(lab,saved_wind)
+			assert(is_equal_approx(g.data[id].wind_scale,0.35))
+			assert(g.change(lab,"ez_curve_reset",{"part":id,"graph":"wind_scale"}))
+			if id == "chest":
+				assert(lab.dynamics.bone_solver.wind_scale == 0 and lab.dynamics.patches[0].solver.wind_scale == 0)
+		g.mark_saved()
+		print("PASS wind scales ",role)
 		assert(g.labels.has("fringe") == (role == "eve"))
 		assert(g.labels.has("hair") and g.labels.has("tie") == (role == "eve"))
 		assert(not g.change(lab, "ez_curve_set", {"part":"hair","graph":"base","curve":{"points":[]}}))

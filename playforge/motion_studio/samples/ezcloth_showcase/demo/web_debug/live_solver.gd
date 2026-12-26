@@ -139,7 +139,6 @@ var ten_sim_part_idx := PackedInt32Array()
 var _sim_triangles := PackedInt32Array()
 var stage_yaw := 0.0
 var stage_jump_y := 0.0
-const GROUND_SPHERE_RADIUS := 40.0
 var ground_plane_enabled := true
 var ground_plane_y := 0.0
 
@@ -383,22 +382,6 @@ func configure(id: String, folder: String) -> bool:
 				var fb_names: Array = ["Head", "UpperTorso02", "LeftUpperArm", "RightUpperArm"] if is_hair else ["UpperTorso02", "UpperTorso01", "LowerTorso", "LeftUpperLeg", "RightUpperLeg"]
 				rb_info_tp = _build_mesh_root_bone_options(ten.bones, ten.rest, j_tp, w_tp, def_al_tp, 0.01, fb_names)
 			var idx_tp_s: PackedInt32Array = part.proxy.indices if part.has("proxy") else part.indices
-			var rest_leg_min := PackedFloat32Array()
-			var rest_verts_tp := PackedVector3Array()
-			if id.begins_with("toon_") and part.kind == "skirt":
-				var rest_world := {}
-				for bi in ten.bones.size():
-					rest_world[ten.bones[bi]] = Transform3D(Basis.IDENTITY, ten.rest[bi])
-				var rest_shapes := Binding.colliders(s_def, rest_world)
-				rest_verts_tp = verts.duplicate()
-				rest_leg_min.resize(verts.size())
-				for vi in verts.size():
-					var sd_min := INF
-					for si in range(1, rest_shapes.size()):
-						var sh: Array = rest_shapes[si]
-						var res_sd := _point_capsule_sd_and_normal(verts[vi], sh[0], sh[1], float(sh[2]), float(sh[3]), ten.rest[1])
-						sd_min = minf(sd_min, float(res_sd[0]))
-					rest_leg_min[vi] = sd_min
 			ten_parts.append({
 				"id": "hair" if is_hair else "skirt",
 				"label": "헤어" if is_hair else ("원피스" if str(part.name).begins_with("F_CS_") else "스커트"),
@@ -484,8 +467,6 @@ func configure(id: String, folder: String) -> bool:
 				"root_bones_custom": false,
 				"custom_alpha": PackedFloat32Array(),
 				"custom_travel": PackedFloat32Array(),
-				"rest_leg_min": rest_leg_min,
-				"rest_verts": rest_verts_tp,
 			})
 		model = ten
 		var has_cloth_rig := false
@@ -1745,6 +1726,16 @@ func _rebuild_ten_part(idx: int) -> bool:
 		configured = next_cloth.configure(mesh_verts, mesh_indices, next_al, opts)
 	if not configured:
 		return false
+	if tp.enable_stitch and float(tp.stitch_stiffness) > 0.001:
+		var rows := PackedFloat32Array()
+		for pair in tp.stitch_pairs:
+			var a := int(pair[0])
+			var b := int(pair[1])
+			var depth := 0.5 * (depth_t[a] + depth_t[b])
+			var strength := clampf(float(tp.stitch_stiffness) * eval_spring_curve(depth, tp.stitch_curve), 0.0, 1.0)
+			rows.append_array([a, b, float(pair[2]) + float(tp.allowed_stitch_distance), strength])
+		if not next_cloth.solver.set_stitches(rows):
+			return false
 	if part.has("proxy"):
 		var p_mesh: Dictionary = part.proxy
 		var r_trav := PackedFloat32Array()
@@ -2039,16 +2030,16 @@ func apply_part_tuning(part_id: String, patch: Dictionary) -> bool:
 				var nv := bool(patch[flag])
 				if nv != bool(tp.get(flag, false)):
 					tp[flag] = nv
-					if flag in ["enable_standard", "enable_stretch", "enable_bend", "enable_local_range", "enable_collision", "use_max_normal_dist", "use_mesh_topology", "use_fixed_timestep", "reset_after_teleport"]:
+					if flag in ["enable_standard", "enable_stretch", "enable_bend", "enable_stitch", "enable_local_range", "enable_collision", "use_max_normal_dist", "use_mesh_topology", "use_fixed_timestep", "reset_after_teleport"]:
 						rebuild = true
 		for k in ["stiffness", "lateral_stiffness", "shear_stiffness", "stretch_stiffness", "stretch_rigid_factor", "bend_stiffness", "bend_flatness", "stitch_stiffness", "collision_active", "damping", "particle_friction", "local_range_stiffness", "world_damp_loc", "world_damp_rot", "normal_stiffness", "min_translation_blend", "max_translation_blend"]:
 			if patch.has(k):
 				var fv := clampf(float(patch[k]), 0.0, 1.0)
 				if not is_equal_approx(fv, float(tp.get(k, fv))):
 					tp[k] = fv
-					if k not in ["normal_stiffness", "stitch_stiffness", "min_translation_blend", "max_translation_blend"]:
+					if k not in ["normal_stiffness", "min_translation_blend", "max_translation_blend"]:
 						rebuild = true
-		for pair in [["stretch_limit", 0.5, 2.0, true], ["compression_limit", 0.5, 1.0, true], ["bend_curvature", 0.0, 2.0, true], ["bend_max_angle_deg", 1.0, 180.0, true], ["allowed_stitch_distance", 0.0, 0.5, false], ["local_range_max_cm", -1.0, 100.0, true], ["top_pin_band", 0.0, 0.5, true], ["particle_mass", 0.01, 50.0, true], ["dummy_bone_length", 0.0, 20.0, false], ["limit_angle", 0.0, 180.0, false], ["target_framerate", 15.0, 240.0, true], ["teleport_velocity", 0.0, 5000.0, true]]:
+		for pair in [["stretch_limit", 0.5, 2.0, true], ["compression_limit", 0.5, 1.0, true], ["bend_curvature", 0.0, 2.0, true], ["bend_max_angle_deg", 1.0, 180.0, true], ["allowed_stitch_distance", 0.0, 0.5, true], ["local_range_max_cm", -1.0, 100.0, true], ["top_pin_band", 0.0, 0.5, true], ["particle_mass", 0.01, 50.0, true], ["dummy_bone_length", 0.0, 20.0, false], ["limit_angle", 0.0, 180.0, false], ["target_framerate", 15.0, 240.0, true], ["teleport_velocity", 0.0, 5000.0, true]]:
 			var pk: String = pair[0]
 			if patch.has(pk):
 				var pv := clampf(float(patch[pk]), float(pair[1]), float(pair[2]))
@@ -2768,62 +2759,6 @@ static func _compute_sim_mesh_bone_roots(verts: PackedVector3Array, indices: Pac
 			depth_t[top_idx] = 0.0
 	return {"depth_t": depth_t, "alpha": alpha, "travel": travel}
 
-static func _point_capsule_sd_and_normal(p: Vector3, a: Vector3, b: Vector3, ra: float, rb: float, fallback_center: Vector3) -> Array:
-	var ab := b - a
-	var l2 := ab.length_squared()
-	var t := clampf((p - a).dot(ab) / l2, 0.0, 1.0) if l2 > 1e-8 else 0.0
-	var c := a + ab * t
-	var r := lerpf(ra, rb, t)
-	var d := p - c
-	var dist := d.length()
-	var n: Vector3
-	if dist > 1e-4:
-		n = d / dist
-	else:
-		var h := p - fallback_center
-		h.y = 0.0
-		n = h.normalized() if h.length_squared() > 1e-6 else Vector3.BACK
-	return [dist - r, n]
-
-static func _project_skirt_leg_clearance(
-	pts: PackedVector3Array,
-	alpha: PackedFloat32Array,
-	rest_verts: PackedVector3Array,
-	rest_leg_min: PackedFloat32Array,
-	shapes: Array,
-	pelvis_pos: Vector3,
-	margin: float,
-) -> Dictionary:
-	var before := pts.duplicate()
-	var changed := false
-	var count := mini(pts.size(), mini(alpha.size(), mini(rest_verts.size(), rest_leg_min.size())))
-	for _pass_i in 2:
-		for vi in count:
-			if alpha[vi] <= 0.04:
-				continue
-			var rmin := rest_leg_min[vi]
-			var req := minf(margin, maxf(0.006, rmin)) if absf(rest_verts[vi].x) > 0.025 else minf(margin, rmin)
-			var p := pts[vi]
-			var moved := false
-			for si in range(1, shapes.size()):
-				var sh: Array = shapes[si]
-				if float(sh[2]) > 2.0 or float(sh[3]) > 2.0:
-					continue
-				var res := _point_capsule_sd_and_normal(p, sh[0], sh[1], float(sh[2]), float(sh[3]), pelvis_pos)
-				var sd := float(res[0])
-				if sd < req:
-					p += (res[1] as Vector3) * (req - sd)
-					moved = true
-			if moved:
-				pts[vi] = p
-				changed = true
-	var delta := PackedVector3Array()
-	delta.resize(pts.size())
-	if changed:
-		for vi in pts.size():
-			delta[vi] = pts[vi] - before[vi]
-	return {"pts": pts, "changed": changed, "delta": delta}
-
 const TEN_BONE_PARENTS := {
 	"UpperTorso01": "LowerTorso",
 	"UpperTorso02": "UpperTorso01",
@@ -3070,7 +3005,6 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 	var particle_targets := []
 	var deferred := {}
 	var defer_surface := bone_mode and ten_skin != null and bone_count > 0
-	var part_leg_shapes: Array = []
 	var part_enabled: Array[bool] = []
 	var sim := PackedVector3Array()
 	ten_active_shapes.clear()
@@ -3096,12 +3030,7 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 				sh[3] = float(sh[3]) * radius_scale
 		ten_active_shapes.append_array(shapes)
 		var shapes_w := _xf_shapes(shapes, sxf) if use_stage else shapes.duplicate()
-		if ground_plane_enabled:
-			var ten_root_w := sxf * ten.root.origin if use_stage else ten.root.origin
-			var gc_w := Vector3(ten_root_w.x, ground_plane_y - GROUND_SPHERE_RADIUS, ten_root_w.z)
-			shapes_w.append([gc_w, gc_w, GROUND_SPHERE_RADIUS, GROUND_SPHERE_RADIUS])
 		var part_on := all_on and bool(tp.enabled)
-		var y_min_w := ground_plane_y + maxf(0.005, float(tp.get("particle_radius", 1.0)) * 0.01)
 		var accel := _gravity[i] * float(tp.gravity_scale) + wind * float(tp.wind_scale)
 		if part.has("ribbons"):
 			var palette := skin.duplicate()
@@ -3114,17 +3043,9 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 				var ra: PackedFloat32Array = tp.ribbon_alphas[r_i]
 				if part_on:
 					rib.cloth.acceleration = accel
+					if not rib.cloth.set_ground_plane(ground_plane_enabled, ground_plane_y): return {}
 					if not rib.apply(head_w, palette, shapes_w, do_reset):
 						return {}
-					if ground_plane_enabled:
-						var rpts_g := rib.cloth.points as PackedVector3Array
-						var r_g_chg := false
-						for rgi in mini(rpts_g.size(), ra.size()):
-							if ra[rgi] > 0.04 and rpts_g[rgi].y < y_min_w:
-								rpts_g[rgi].y = y_min_w
-								r_g_chg = true
-						if r_g_chg:
-							rib.cloth.points = rpts_g
 					if use_stage:
 						for bi in rib.ids:
 							palette[bi] = sxf_inv * palette[bi]
@@ -3168,70 +3089,20 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 				var goals_w := sxf * goals if use_stage else goals
 				var targets_w := sxf * targets if use_stage else targets
 				if part_on:
+					if not part.cloth.set_ground_plane(ground_plane_enabled, ground_plane_y): return {}
 					part.cloth.acceleration = accel
 					var dt_ten_p := DT * clampf(float(tp.get("slow_motion_factor", 1.0)), 0.05, 2.0)
 					if not part.cloth.step(goals_w, frame_w, shapes_w, dt_ten_p, do_reset):
 						return {}
-					if bool(tp.get("enable_stitch", false)) and float(tp.get("stitch_stiffness", 0.0)) > 0.001:
-						var st_k_p := clampf(float(tp.get("stitch_stiffness", 0.0)), 0.0, 1.0)
-						var st_allow_p := maxf(0.0, float(tp.get("allowed_stitch_distance", 0.05)))
-						var st_cv_p: Dictionary = tp.get("stitch_curve", Panels.DEFAULT_SPRING_CURVE)
-						var sp_pts := part.cloth.points as PackedVector3Array
-						var sp_dt: PackedFloat32Array = tp.depth_t
-						var sp_al: PackedFloat32Array = p_mesh.alpha
-						for pair_s in tp.get("stitch_pairs", []):
-							var ia := int(pair_s[0]); var ib := int(pair_s[1]); var rest_l := float(pair_s[2])
-							if ia >= sp_pts.size() or ib >= sp_pts.size(): continue
-							var d_s := sp_pts[ib] - sp_pts[ia]
-							var dl_s := d_s.length()
-							if dl_s > rest_l + st_allow_p and dl_s > 0.0001:
-								var w_st := st_k_p * eval_spring_curve(0.5 * (sp_dt[ia] + sp_dt[ib]), st_cv_p) * 0.5
-								var corr_s := d_s * (((dl_s - (rest_l + st_allow_p)) * w_st) / dl_s)
-								if sp_al[ia] > 0.04: sp_pts[ia] += corr_s
-								if sp_al[ib] > 0.04: sp_pts[ib] -= corr_s
-						part.cloth.points = sp_pts
-					var proj_delta := PackedVector3Array()
-					var proj_changed := false
-					if character_id.begins_with("toon_") and part.kind == "skirt" and shapes_w.size() > 1 and tp.has("rest_leg_min") and (tp.rest_leg_min as PackedFloat32Array).size() > 0:
-						var margin := clampf(float(tp.get("particle_radius", 1.2)) * 0.011, 0.010, 0.018)
-						var proj := _project_skirt_leg_clearance(
-							(part.cloth.points as PackedVector3Array).duplicate(),
-							p_mesh.alpha,
-							tp.rest_verts,
-							tp.rest_leg_min,
-							shapes_w,
-							frame_w.origin,
-							margin,
-						)
-						if bool(proj.changed):
-							part.cloth.points = proj.pts
-							proj_delta = proj.delta
-							proj_changed = true
-					if ground_plane_enabled:
-						var gp_pts := (part.cloth.points as PackedVector3Array).duplicate()
-						var gp_al: PackedFloat32Array = p_mesh.alpha
-						var gp_chg := false
-						var gp_cnt := mini(gp_pts.size(), gp_al.size())
-						for gvi in gp_cnt:
-							if gp_al[gvi] > 0.04 and gp_pts[gvi].y < y_min_w:
-								var lift := y_min_w - gp_pts[gvi].y
-								gp_pts[gvi].y = y_min_w
-								if not proj_changed:
-									proj_delta.resize(gp_pts.size())
-									proj_changed = true
-								proj_delta[gvi].y += lift
-								gp_chg = true
-						if gp_chg:
-							part.cloth.points = gp_pts
 					if defer_surface:
-						deferred[i] = [proj_delta, y_min_w]
+						deferred[i] = true
 					else:
-						part.points = _proxy_surface(part, targets_w, proj_delta, y_min_w, ground_plane_enabled, sxf_inv, use_stage)
+						part.points = _proxy_surface(part, targets_w, sxf_inv, use_stage)
 						if part.points.size() != targets.size():
 							return {}
 				else:
 					if defer_surface:
-						deferred[i] = []
+						deferred[i] = false
 					part.points = targets
 					part.cloth.points = goals_w
 				part_sim_pts.append(sxf_inv * part.cloth.points if use_stage else part.cloth.points)
@@ -3244,20 +3115,11 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 			else:
 				var targets_m_w := sxf * targets if use_stage else targets
 				if part_on:
+					if not part.cloth.set_ground_plane(ground_plane_enabled, ground_plane_y): return {}
 					part.cloth.acceleration = accel
 					var dt_ten_m := DT * clampf(float(tp.get("slow_motion_factor", 1.0)), 0.05, 2.0)
 					if not part.cloth.step(targets_m_w, frame_w, shapes_w, dt_ten_m, do_reset):
 						return {}
-					if ground_plane_enabled:
-						var gm_pts := (part.cloth.points as PackedVector3Array).duplicate()
-						var gm_al: PackedFloat32Array = part.alpha
-						var gm_chg := false
-						for gvi in mini(gm_pts.size(), gm_al.size()):
-							if gm_al[gvi] > 0.04 and gm_pts[gvi].y < y_min_w:
-								gm_pts[gvi].y = y_min_w
-								gm_chg = true
-						if gm_chg:
-							part.cloth.points = gm_pts
 					part.points = sxf_inv * part.cloth.points if use_stage else part.cloth.points
 				else:
 					part.points = targets
@@ -3271,48 +3133,18 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 		if not part.has("proxy"):
 			part_sim_pts.append(PackedVector3Array() if part.has("ribbons") else part.points)
 		part_enabled.append(part_on)
-		part_leg_shapes.append(shapes.slice(1) if (character_id.begins_with("toon_") and part.kind == "skirt" and shapes.size() > 1) else [])
 		cloth.append(part.points)
 	var us := 0.0 if do_reset else float(Time.get_ticks_usec() - t0)
 	ten.previous = index
-	var sample := {"skin": skin, "body_skin": skin.duplicate(), "cloth": cloth, "surface_cloth": cloth.duplicate(), "sim": sim, "part_sim": part_sim_pts, "particle_targets": particle_targets, "part_leg_shapes": part_leg_shapes, "part_enabled": part_enabled, "us": us}
+	var sample := {"skin": skin, "body_skin": skin.duplicate(), "cloth": cloth, "surface_cloth": cloth.duplicate(), "sim": sim, "part_sim": part_sim_pts, "particle_targets": particle_targets, "part_enabled": part_enabled, "us": us}
 	if not deferred.is_empty():
 		sample.deferred = deferred
 		sample.stage = sxf if use_stage else Transform3D.IDENTITY
-		sample.use_ground = ground_plane_enabled
 	map_sample(sample)
 	return sample
 
-static func _proxy_surface(part: Dictionary, targets_w: PackedVector3Array, proj_delta: PackedVector3Array,
-		y_min_w: float, use_ground: bool, sxf_inv: Transform3D, use_stage: bool) -> PackedVector3Array:
-	var p_mesh: Dictionary = part.proxy
+static func _proxy_surface(part: Dictionary, targets_w: PackedVector3Array, sxf_inv: Transform3D, use_stage: bool) -> PackedVector3Array:
 	var tr_pts: PackedVector3Array = part.cloth.solver.transfer(targets_w)
-	if not proj_delta.is_empty() and not tr_pts.is_empty():
-		var p_ids: PackedInt32Array = p_mesh.ids
-		var p_inf: PackedFloat32Array = p_mesh.influence
-		var p_trav: PackedFloat32Array = p_mesh.travel
-		var n_disp := tr_pts.size()
-		@warning_ignore("integer_division")
-		var stride := p_ids.size() / maxi(1, n_disp)
-		if stride > 0 and p_ids.size() == n_disp * stride and p_inf.size() == p_ids.size():
-			var n_pd := proj_delta.size()
-			for di in n_disp:
-				if di < p_trav.size() and p_trav[di] <= 0.0:
-					continue
-				var d_acc := Vector3.ZERO
-				var base_k := di * stride
-				for kk in stride:
-					var pid := p_ids[base_k + kk]
-					var pw := p_inf[base_k + kk]
-					if pw > 0.0 and pid >= 0 and pid < n_pd:
-						d_acc += proj_delta[pid] * pw
-				if d_acc.length_squared() > 1e-12:
-					tr_pts[di] += d_acc
-	if use_ground and not tr_pts.is_empty():
-		var tr_trav: PackedFloat32Array = p_mesh.travel
-		for di in mini(tr_pts.size(), tr_trav.size()):
-			if tr_trav[di] > 0.0 and tr_pts[di].y < y_min_w:
-				tr_pts[di].y = y_min_w
 	return sxf_inv * tr_pts if use_stage else tr_pts
 
 # Only the current live sample can switch back to surface without advancing.
@@ -3322,9 +3154,8 @@ func _restore_surface(sample: Dictionary) -> void:
 	for i in sample.deferred:
 		var part: Dictionary = model.parts[i]
 		var t := Binding.skin(part.vertices, part.joints, part.weights, sample.body_skin)
-		var args: Array = sample.deferred[i]
-		if not args.is_empty():
-			t = _proxy_surface(part, stage * t if moved else t, args[0], args[1], sample.use_ground, stage.affine_inverse(), moved)
+		if sample.deferred[i]:
+			t = _proxy_surface(part, stage * t if moved else t, stage.affine_inverse(), moved)
 		sample.surface_cloth[i] = t
 	sample.erase("deferred")
 
@@ -3362,7 +3193,7 @@ func map_sample(sample: Dictionary) -> void:
 			var lims: Array[float] = []
 			for tp in ten_parts:
 				lims.append(float(tp.get("limit_angle", 180.0)))
-			sample.skin = ten_skin.solve_palette(sample.body_skin, sample.part_sim, sample.part_enabled, lims, sample.get("part_leg_shapes", []), 0.014, get_ground_plane_local_y(), sample.get("particle_targets", []))
+			sample.skin = ten_skin.solve_palette(sample.body_skin, sample.part_sim, sample.part_enabled, lims, sample.get("particle_targets", []))
 			sample.cloth = []
 		else:
 			if sample.has("body_skin"):

@@ -133,3 +133,32 @@ static func chain_poses(animated: Array[Transform3D], rest: PackedVector3Array,
 		pose.basis = Basis(Quaternion.IDENTITY.slerp(rotations[i], blend)) * pose.basis
 		result.append(pose if pose.is_finite() else animated[i])
 	return result
+
+
+## Two bones per band, ordered from the pinned end. Resolve the actual skin
+## envelope with the solver's collision set before writing the palette once.
+class StripPalette:
+	var poses: Array[Transform3D] = []
+	var _local: Array[Transform3D] = []
+	var _mesh: Mesh
+	var _contacts: RefCounted
+
+	func apply(rig: Skeleton3D, first: int, contacts: RefCounted = null, mesh: Mesh = null,
+			to_solver := Transform3D.IDENTITY, normal := Vector3.BACK, margin := 0.0, max_step := 0.0) -> void:
+		if contacts and mesh and not poses.is_empty():
+			if mesh != _mesh or contacts != _contacts:
+				var arrays := mesh.surface_get_arrays(0)
+				contacts.bind_strip(arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_BONES],
+					arrays[Mesh.ARRAY_WEIGHTS], rig.get_bone_count())
+				_mesh = mesh
+				_contacts = contacts
+			_local.resize(poses.size())
+			for i in poses.size():
+				_local[i] = to_solver * poses[i]
+			var shifts: PackedFloat32Array = contacts.project_strip(_local, normal, margin, max_step)
+			var axis := to_solver.basis.inverse() * normal.normalized()
+			if shifts.size() == (poses.size() >> 1) + 1:
+				for i in range(1, poses.size()):
+					poses[i].origin += axis * shifts[(i + 1) >> 1]
+		for i in poses.size():
+			rig.set_bone_pose(first + i, poses[i])

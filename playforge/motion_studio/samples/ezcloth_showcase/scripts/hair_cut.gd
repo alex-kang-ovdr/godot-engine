@@ -45,7 +45,6 @@ func setup(a) -> void:
 	for id in hair.strands.size():
 		var st: Dictionary = hair.strands[id]
 		for b in st.bones: _bone_strand[b] = id
-		for b in st.get("followers", []): _bone_strand[b] = id
 	for slot in actor.translucent_slots:
 		if slot.kind != "hair": continue
 		var mesh: MeshInstance3D = slot.mesh
@@ -342,7 +341,8 @@ func _advance_hanging_cloth(flap: Dictionary, dt: float, wind_w: Vector3) -> voi
 	var anchor_w: Vector3 = bone_xf * (flap.anchor_local as Vector3)
 	var targets: PackedVector3Array = bone_xf * (flap.rest_local as PackedVector3Array)
 	var cloth = flap.cloth
-	cloth.solver.set_wind(wind_w)
+	cloth.acceleration = gravity_vector * 9.81
+	if not cloth.solver.set_wind(wind_w): return
 	if not cloth.step(targets, Transform3D.IDENTITY, [], minf(dt, 0.05), false):
 		return
 	var points: PackedVector3Array = cloth.points

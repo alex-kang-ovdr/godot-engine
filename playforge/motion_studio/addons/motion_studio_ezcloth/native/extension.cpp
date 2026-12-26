@@ -158,6 +158,23 @@ class EzClothSolver : public RefCounted {
     ez::SurfaceProjection projection;
     ez::ConstraintProfile profile;
     // Clip inputs and source constraints use SI. Legacy links use centimetres.
+    struct Stitch { int a,b; float maximum,strength; };
+    std::vector<Stitch> stitches;
+    void project_stitches() {
+        auto &sim=cloth.sim;
+        for (const auto &s:stitches) {
+            const float wa=sim.inv_mass[s.a], wb=sim.inv_mass[s.b];
+            const Vec d=sim.current[s.b]-sim.current[s.a];
+            const float sq=ez::dot(d,d);
+            if (wa+wb<=0 || sq<=s.maximum*s.maximum) continue;
+            // Rebase history too: closing a seam must not launch either endpoint.
+            const Vec delta=d*((1.f-s.maximum/std::sqrt(sq))*s.strength/(wa+wb));
+            sim.current[s.a]+=delta*wa;
+            sim.previous[s.a]+=delta*wa;
+            sim.current[s.b]+=delta*(-wb);
+            sim.previous[s.b]+=delta*(-wb);
+        }
+    }
     float units=100;
     Vec from_world(Vector3 v) const { return {units*v.x,units*v.y,units*v.z}; }
     Vector3 to_world(Vec v) const { return units==1 ? Vector3(v.x,v.y,v.z) : metres(v); }
@@ -282,6 +299,7 @@ protected:
         ClassDB::bind_method(D_METHOD("get_wind_scale"),&EzClothSolver::get_wind_scale);
         ADD_PROPERTY(PropertyInfo(Variant::FLOAT,"wind_scale",PROPERTY_HINT_RANGE,"0,100,0.01"),"set_wind_scale","get_wind_scale");
         ClassDB::bind_method(D_METHOD("apply_local_force","index","force"),&EzClothSolver::apply_local_force);
+        ClassDB::bind_method(D_METHOD("set_stitches","rows"),&EzClothSolver::set_stitches);
         ClassDB::bind_method(D_METHOD("set_dynamic_attachment","index","target","strength"),&EzClothSolver::set_dynamic_attachment,DEFVAL(1.f));
         ClassDB::bind_method(D_METHOD("remove_dynamic_attachment","index"),&EzClothSolver::remove_dynamic_attachment);
         ClassDB::bind_method(D_METHOD("clear_dynamic_attachments"),&EzClothSolver::clear_dynamic_attachments);
@@ -685,6 +703,22 @@ public:
         inputs.push_back({i,from_world(force)});
         return true;
     }
+    // Packed rows: endpoint A, endpoint B, maximum separation (m), stiffness.
+    bool set_stitches(const PackedFloat32Array &rows) {
+        if (!ready || rows.size()%4) return false;
+        std::vector<Stitch> next;
+        next.reserve(rows.size()/4);
+        const auto count=cloth.sim.current.size();
+        for (int64_t i=0;i<rows.size();i+=4) {
+            const float a=rows[i], b=rows[i+1], limit=rows[i+2]*units, k=rows[i+3];
+            if (!(a>=0 && a<count && b>=0 && b<count && a!=b &&
+                  a==std::floor(a) && b==std::floor(b) && std::isfinite(limit) &&
+                  limit>=0 && k>=0 && k<=1)) return false;
+            next.push_back({int(a),int(b),limit,k});
+        }
+        stitches.swap(next);
+        return true;
+    }
     bool set_dynamic_attachment(int i,Vector3 target,float strength) {
         if (!movable_particle(i) || !valid(target) || !std::isfinite(strength) || strength<0 || strength>1) return false;
         auto &inputs=cloth.sim.dynamic_attachments;
@@ -715,6 +749,7 @@ public:
         if (scale.get_type()!=Variant::FLOAT && scale.get_type()!=Variant::INT) return false;
         wind_scale=float(scale);
         if (!std::isfinite(wind_scale) || wind_scale<0 || wind_scale>100) return false;
+        stitches.clear();
         contact_radii_m.clear();
         projection_limits.clear();
         region_pairs.clear();
@@ -1153,6 +1188,7 @@ public:
         out["standard"] = cloth.sim.active_standard_count();
         out["stretch"] = cloth.sim.active_stretch_count();
         out["bend"] = profile.active ? profile.active_quad_count() : cloth.sim.active_bend_count();
+        out["stitch"] = int(stitches.size());
         out["projection_limits"] = int(projection_limits.size());
         out["virtual_points"] = int(samples==Samples::Off ? 0 : cloth.edges.size()+
             (samples==Samples::Triangle ? cloth.tri_indices.size()/3 : 0));
@@ -1411,7 +1447,7 @@ private:
         // this part's inputs. Always run those paths in full.
         // Wind is specified as dry acceleration. Mass scaling never changes gravity.
         acceleration+=wind*sim.wind_response(wind_scale);
-        const bool can_rest=partial_sleep && !sim.has_interactions() && !reset && lod.level<0 && limits.is_null() &&
+        const bool can_rest=partial_sleep && stitches.empty() && !sim.has_interactions() && !reset && lod.level<0 && limits.is_null() &&
             sim.layered.empty() && sim.external_layered.empty() &&
             frame.origin==origin && frame.basis==basis;
         if (!can_rest) rest.wake();
@@ -1455,6 +1491,7 @@ private:
                 }
                 if (can_rest) rest.finish(cloth);
             }
+            project_stitches();
             if (surface_min_enabled) for (int i=0;i<int(sim.current.size());++i) {
                 if (!sim.inv_mass[i]) continue;
                 const Vec n=sim.normals[i];

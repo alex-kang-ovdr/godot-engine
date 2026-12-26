@@ -108,8 +108,3 @@ func run() -> void:
 	print("SHOGUN_TURN failed=", failed)
 	lab.queue_free()
 	quit(int(failed))
-
-
-
-
-\n

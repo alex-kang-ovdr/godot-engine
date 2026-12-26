@@ -16,6 +16,23 @@ var last_hair_wet := 0.0
 var last_wet:=0.0
 var last_depth:=0.0
 var bridge
+var live_input = preload("res://demo/cutting_mobile/live_input.gd").new()
+var live_tool := ""
+
+func owns_remote(tool: String) -> bool:
+	return live_input.owners.has(tool)
+
+func _live_view() -> Array:
+	return [get_viewport().get_visible_rect().size.aspect(), yaw, pitch, height, camera.size, turntable.rotation.y]
+
+func _gesture(phase: String, x := 0.0, y := 0.0) -> void:
+	if live_tool.is_empty(): return
+	bridge.gesture(phase, live_tool, x, y, JSON.stringify(_live_view()))
+	if phase in ["up", "cancel"]: live_tool = ""
+
+func cancel() -> void:
+	_gesture("cancel")
+	super.cancel()
 var saved_walk: Variant
 
 func _ready() -> void:
@@ -99,7 +116,9 @@ func _resume_actor(id: String) -> void:
 
 func load_actor(id:String) -> void:
 	if not pending.is_empty() or (actor and id == role): return
-	if actor: cancel()
+	if actor:
+		live_input.clear(self)
+		cancel()
 	if _parked.has(id):
 		_park_actor()
 		_resume_actor(id)
@@ -247,6 +266,7 @@ func _publish(busy: bool = false) -> void:
 		payload["collider"] = actor.show_colliders
 		payload["col_stats"] = actor.last_col_stats
 		payload["layered_inv"] = actor.last_layered_inv()
+	if bridge.locked: payload["live_view"] = _live_view()
 	bridge.state(JSON.stringify(payload))
 
 func _process(_dt:float) -> void:
@@ -312,7 +332,7 @@ func _process(_dt:float) -> void:
 				if e[1] == role and int(e[2]) == sim_graphs.revision:
 					sim_graphs.mark_saved()
 					_publish()
-			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_fixed_pct_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set","ez_ref_enabled_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set":
+			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_wind_scale_set", "ez_fixed_pct_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set","ez_ref_enabled_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set":
 				if graph_return_mode >= 0 and e.size() == 2 and e[1] is Dictionary:
 					if sim_graphs.change(self, e[0], e[1]):
 						if e[0] == "ez_curve_select": sim_graphs.part_view = 1
@@ -362,15 +382,24 @@ func _process(_dt:float) -> void:
 			# DEV_ONLY_END
 			"eve","tachy","shogun":
 				if role!=e[0]: load_actor(e[0])
+			"peer":
+				live_input.receive(self,e)
+				if e[2] != "move": _publish()
 			"down","move","up":
 				var p := Vector2(e[1],e[2])*get_viewport().get_visible_rect().size
 				if e[0]=="down":
+					if owns_remote(TOOLS[tool_id]): continue
 					begin_press(p)
+					if bridge.locked and not camera_mode and not turntable.pointer_claimed:
+						live_tool = "hair" if tool_id == 2 else TOOLS[tool_id]
+						_gesture("down",e[1],e[2])
 					if tool_id in [3,5]: _publish()
 				elif e[0]=="move":
+					_gesture("move",e[1],e[2])
 					move_press(p)
 				else:
-					if pull.held: pull.move(p)
+					_gesture("up",e[1],e[2])
+					if not owns_remote("pull") and pull.held: pull.move(p)
 					release_press()
 					if dragging:
 						dragging=false

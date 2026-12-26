@@ -1,6 +1,7 @@
 extends Node3D
 
 const WetLoad = preload("res://scripts/wet_load.gd")
+var _wet_load := WetLoad.new()
 
 # Cutting Lab에서 개선된 파라곤 쇼군(LayeredSpring + 가죽 로인클로스 + 충돌 마스크 그래프 + 솔리드 충돌체 뷰)을
 # 기존 솔버 모듈 복제 없이 그대로 구동하는 어댑터 액터.
@@ -49,7 +50,6 @@ var skin_texture_mat: ShaderMaterial
 var cut_hair_lanes := {}
 # 전체 19개 EzCloth 스트립의 절단 상태 기록(strip_id -> {"mode": "partial"|"full", "row": int}).
 var cut_strips := {}
-var hair_pull_offsets := {}
 
 var _skin := Skin.new()
 var waist_wetness := 0.0
@@ -432,25 +432,19 @@ func set_show_colliders(on: bool) -> void:
 	show_colliders = on
 	_refresh_debug_overlay()
 
-func apply_hair_pull_offsets() -> void:
-	if rig == null or _last_palette.is_empty():
+func set_hair_pull_attachment(lane: int, particle: int, target: Vector3, strength: float) -> bool:
+	if cut_hair_lanes.has(lane):
+		return false
+	var panel: Dictionary = get_hair_lane_panel(lane)
+	if panel.is_empty() or particle < 0 or particle >= panel.cloth.points.size():
+		return false
+	return panel.cloth.solver.set_dynamic_attachment(particle, target, strength)
+
+func clear_hair_pull_attachment(lane: int, particle: int) -> void:
+	var panel: Dictionary = get_hair_lane_panel(lane)
+	if panel.is_empty() or particle < 0 or particle >= panel.cloth.points.size():
 		return
-	var palette := _last_palette.duplicate()
-	for lane in hair_pull_offsets:
-		var off: Vector3 = hair_pull_offsets[lane]
-		if off.length_squared() <= 1e-8 or cut_hair_lanes.has(lane):
-			continue
-		var p := get_hair_lane_panel(int(lane))
-		if p.is_empty():
-			continue
-		var ids: PackedInt32Array = p.ids
-		for k in ids.size():
-			var bi := ids[k]
-			if bi >= 0 and bi < palette.size():
-				var gain := 0.45 if k == 0 else 1.0
-				palette[bi].origin += off * gain
-	for i in palette.size():
-		rig.set_bone_pose(i, palette[i])
+	panel.cloth.solver.remove_dynamic_attachment(particle)
 
 # 피킹 삼각형의 스키닝 가중치로 EzCloth가 구동하는 천만 구분한다.
 func wet_cloth_target(pins: Array) -> String:
@@ -488,7 +482,7 @@ func step_sim(dt: float, wind_vec: Vector3, reset := false) -> bool:
 	model.stage_yaw = yaw if reset else model.stage_yaw + wrapf(yaw - model.stage_yaw,-PI,PI)
 	model.stage_xf = Transform3D(basis.orthonormalized(),Vector3.ZERO)
 	var gravity := gravity_vector * _base_gravity.length()
-	model.cloak_cloth.acceleration = WetLoad.load_accel(model.cloak_cloth,gravity,wind_vec,WetLoad.WAIST,waist_wetness)
+	model.cloak_cloth.acceleration = _wet_load.load_accel(model.cloak_cloth,gravity,wind_vec,WetLoad.WAIST,waist_wetness)
 	for i in model.strap_chains.size():
 		model.strap_chains[i].cloth.acceleration = gravity
 		if not model.strap_chains[i].cloth.solver.set_wind(wind_vec): return false
@@ -507,12 +501,9 @@ func step_sim(dt: float, wind_vec: Vector3, reset := false) -> bool:
 	_last_palette = palette
 	for i in palette.size():
 		rig.set_bone_pose(i, palette[i])
-	if not hair_pull_offsets.is_empty():
-		apply_hair_pull_offsets()
 	_refresh_debug_overlay()
 	return true
 
 func reset_sim() -> void:
 	anim_time = 0.0
-	hair_pull_offsets.clear()
 	step_sim(0.0, Vector3.ZERO, true)

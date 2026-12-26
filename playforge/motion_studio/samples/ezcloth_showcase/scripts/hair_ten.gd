@@ -204,6 +204,7 @@ func configure(h, target_part := "") -> bool:
 		cfg.stretchStiffness = curves.get("stretch",h.params.stretch_stiffness)
 		cfg.bendStiffness = h.params.bend_stiffness
 		SimGraphs.bind_options(cfg, curves)
+		cfg.windScale = curves.get("wind_scale",1.0)
 		cfg.allowedStretch = 0.08
 		var damping: float = h.params.damping
 		if strand.zone == h.Zone.PONYTAIL:
@@ -246,7 +247,7 @@ func configure(h, target_part := "") -> bool:
 		if seed.size() != ids.size(): return false
 		cloth.solver.set_collision_set(_collision_set(h, strand.zone))
 		var region: Vector2 = [WetLoad.BANG,WetLoad.TAIL,WetLoad.LONG][strand.zone]
-		next.append({"region":region,"wet":0.0,"scale":Vector2.ONE,"sid":sid,"ids":ids,"cloth":cloth,"rest":m.sim_rest,"zone":strand.zone})
+		next.append({"wind_enabled":cfg.windScale > 0,"region":region,"wet":0.0,"scale":Vector2.ONE,"sid":sid,"ids":ids,"cloth":cloth,"rest":m.sim_rest,"zone":strand.zone})
 	if not target_part.is_empty(): next.sort_custom(func(a,b): return a.sid < b.sid)
 	ribbons = next
 	_limit_settings = Vector2.INF
@@ -309,10 +310,10 @@ func advance(h,dt:float,acceleration:Vector3,wind:Vector3) -> bool:
 				var next := WetLoad.scales(ribbon.region,wet)
 				var shrink := WetLoad.PONYTAIL_SHRINK if ribbon.zone == h.Zone.PONYTAIL else WetLoad.SHRINK
 				if not WetLoad.apply_scales(cloth.solver,next.x,wet*shrink): return false
-				cloth.solver.wind_scale = next.y
+				cloth.solver.wind_scale = next.y * _curves_for_zone(h,ribbon.zone).get("wind_scale",1.0)
 				ribbon.scale = next
 				ribbon.wet = wet
-			if not cloth.solver.set_wind(wind): return false
+			if ribbon.wind_enabled and not cloth.solver.set_wind(wind): return false
 			var pts: PackedVector3Array = cloth.solver.advance(ribbon.rest,_empty,frame,acceleration,STEP,false)
 			if pts.size() != ids.size(): return false
 			cloth.points = pts

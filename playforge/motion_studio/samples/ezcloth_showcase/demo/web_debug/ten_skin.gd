@@ -1,6 +1,5 @@
 extends RefCounted
 
-const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
 
 # Flat bind-space cloth bone solver for Ten / Toon characters.
 # Body bones occupy 0..body_bone_count-1; planted cloth chains append starting
@@ -140,30 +139,12 @@ func build(ten_model: RefCounted, generated_mapping: bool = false) -> bool:
 		if not cluster.configure_clusters(bones_data):
 			return false
 
-		var rest_leg_min := PackedFloat32Array()
-		if str(part.get("kind", "")) == "skirt":
-			var rest_world := {}
-			for bi in ten_model.bones.size():
-				rest_world[ten_model.bones[bi]] = Transform3D(Basis.IDENTITY, ten_model.rest[bi])
-			var p_set: Dictionary = part.settings if part.has("settings") else part.cloth.settings
-			var rest_shapes := Binding.colliders(p_set, rest_world)
-			rest_leg_min.resize(n_local)
-			for k in n_local:
-				var sd_min := INF
-				for si in range(1, rest_shapes.size()):
-					var sh: Array = rest_shapes[si]
-					var res_sd := _cap_sd_normal(rest_positions[k], sh[0], sh[1], float(sh[2]), float(sh[3]), ten_model.rest[anchor_b])
-					sd_min = minf(sd_min, float(res_sd[0]))
-				rest_leg_min[k] = sd_min
-
 		total_bones += n_local
 		per_part_counts.append(n_local)
 		_parts.append({
 			"anchor_bone": anchor_b,
 			"base": base_idx,
 			"cluster_map": cluster,
-			"rest_leg_min": rest_leg_min,
-			"rest_positions": rest_positions,
 		})
 	return total_bones > 0
 
@@ -283,9 +264,6 @@ func solve_palette(
 	part_sim_pts: Array,
 	part_enabled: Array[bool],
 	limit_angles: Array[float],
-	part_leg_shapes: Array = [],
-	bone_margin: float = 0.014,
-	ground_y_local: float = -999.0,
 	particle_targets: Array = [],
 ) -> Array[Transform3D]:
 	if generated:
@@ -314,33 +292,6 @@ func solve_palette(
 		if positions.size() != n_local:
 			continue
 
-		if pi < part_leg_shapes.size() and part_leg_shapes[pi] is Array and not (part_leg_shapes[pi] as Array).is_empty() and pd.has("rest_leg_min"):
-			var leg_shapes: Array = part_leg_shapes[pi]
-			var rmins: PackedFloat32Array = pd.rest_leg_min
-			var rpos: PackedVector3Array = pd.rest_positions
-			var pelvis_pos: Vector3 = body_skin[anchor_b].origin if anchor_b < body_skin.size() else Vector3.ZERO
-			if rmins.size() == n_local and rpos.size() == n_local:
-				for _pass_i in 2:
-					for k in n_local:
-						var rmin := rmins[k]
-						var req := minf(bone_margin, maxf(0.008, rmin)) if (absf(rpos[k].x) > 0.025 and rmin > -0.005) else minf(bone_margin, rmin)
-						var pk := positions[k]
-						for sh in leg_shapes:
-							var sh_a: Array = sh
-							if float(sh_a[2]) > 2.0 or float(sh_a[3]) > 2.0:
-								continue
-							var res := _cap_sd_normal(pk, sh_a[0], sh_a[1], float(sh_a[2]), float(sh_a[3]), pelvis_pos)
-							var sd := float(res[0])
-							if sd < req:
-								pk += (res[1] as Vector3) * (req - sd)
-						positions[k] = pk
-
-		if ground_y_local > -900.0:
-			var g_min := ground_y_local + 0.005
-			for k in n_local:
-				if positions[k].y < g_min:
-					positions[k].y = g_min
-
 		var max_ang_deg: float = float(limit_angles[pi]) if pi < limit_angles.size() else 180.0
 		cluster_map.apply_clusters(palette, sim_pts, positions, max_ang_deg)
 
@@ -353,20 +304,3 @@ static func _patch_centroid(pts: PackedVector3Array, ids: PackedInt32Array, ws: 
 		if vi >= 0 and vi < pts.size():
 			acc += pts[vi] * ws[i]
 	return acc
-
-static func _cap_sd_normal(p: Vector3, a: Vector3, b: Vector3, ra: float, rb: float, fallback_center: Vector3) -> Array:
-	var ab := b - a
-	var l2 := ab.length_squared()
-	var t := clampf((p - a).dot(ab) / l2, 0.0, 1.0) if l2 > 1e-8 else 0.0
-	var c := a + ab * t
-	var r := lerpf(ra, rb, t)
-	var d := p - c
-	var dist := d.length()
-	var n: Vector3
-	if dist > 1e-4:
-		n = d / dist
-	else:
-		var h := p - fallback_center
-		h.y = 0.0
-		n = h.normalized() if h.length_squared() > 1e-6 else Vector3.BACK
-	return [dist - r, n]

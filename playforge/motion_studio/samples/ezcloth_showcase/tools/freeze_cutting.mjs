@@ -34,7 +34,9 @@ const bridge = readFileSync(join(source, 'engine/bridge.js'), 'utf8');
 if (!html.includes('<html lang="ko">') || !bridge.includes('const fixedProfile = null;'))
   throw Error('Expected editable Cutting Lab template');
 const releaseHTML = stripDevOnly(html,'index.html').replace('<html lang="ko">','<html lang="ko" data-fixed>');
-const releaseBridge = stripDevOnly(bridge,'bridge.js').replace('const fixedProfile = null;', () => 'const fixedProfile = '+JSON.stringify(profile)+';');
+const live = ['live_overlay.js','live_session.js'].map(file =>
+  readFileSync(new URL('../demo/cutting_mobile/'+file,import.meta.url),'utf8')).join('\n');
+const releaseBridge = live+'\n'+stripDevOnly(bridge,'bridge.js').replace('const fixedProfile = null;', () => 'const fixedProfile = '+JSON.stringify(profile)+';');
 new Function(releaseBridge);
 for (const match of releaseHTML.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(match[1]);
 // Keep stale exports, backup scripts and local profiles out of uploads.

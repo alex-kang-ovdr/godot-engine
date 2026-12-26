@@ -1,6 +1,6 @@
 extends SceneTree
 const Lab = preload("res://demo/cutting_lab.tscn")
-const Patch = preload("res://scripts/cutting_web_patch.gd")
+const Patch = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 var lab
 var errors := 0
 var output := ""
@@ -30,17 +30,18 @@ func advance() -> void:
 	lab._physics_process(1.0/60)
 	peak=maxf(peak,lab.dynamics.offsets[0].length())
 
-func portable() -> void:
+func native_patch() -> void:
 	var patch:=Patch.new()
 	var rest:PackedVector3Array=lab.dynamics.rest.duplicate()
 	var original:=rest.duplicate()
-	check(patch.configure(rest,Patch.grid_indices(3,4),PackedFloat32Array(lab.dynamics.WEIGHTS),
-		lab.dynamics.patches[0].settings),"portable configure")
+	check(patch.configure(rest,Patch.grid_indices(lab.dynamics.columns,lab.dynamics.rows),lab.dynamics.surface_weights,
+		{"targetFramerate":120,"subSteps":1,"maxTravelCm":3.9,"damping":0.08,"stiffness":0.01}),"native configure")
 	patch.acceleration=Vector3(3,1,0)
-	for i in 120: check(patch.step(rest,Transform3D.IDENTITY,[],1.0/120,i==0),"portable step")
-	var d:=patch.points[7].distance_to(rest[7])
-	check(rest==original and patch.points[0]==rest[0] and d>0.0001 and d<=0.0391,"portable solver drift or alias")
-	print("WEB patch displacement mm=",d*1000)
+	for i in 120: check(patch.step(rest,Transform3D.IDENTITY,[],1.0/120,i==0),"native step")
+	var id:int=lab.dynamics.samples[0]
+	var d:=patch.points[id].distance_to(rest[id])
+	check(rest==original and patch.points[0]==rest[0] and d>0.0001 and d<=0.0391,"native solver drift or alias")
+	print("EzCloth patch displacement mm=",d*1000)
 
 func tug_hair() -> void:
 	lab.choose_tool(1)
@@ -49,11 +50,20 @@ func tug_hair() -> void:
 	var hair=lab.actor.hair
 	var before:int=hair.link_count()
 	var is_eve:bool=lab.role=="eve"
+	var saved_yaw:float=lab.yaw
+	if is_eve:
+		# The selected outer strands sit behind the head. Aim from the back so
+		# the normal visibility filter allows the ponytail pick.
+		lab.yaw=deg_to_rad(155.0)
+		lab.update_camera()
 	var point:Vector2=lab.camera.unproject_position(lab.hair_cut.center(lab.actor.hair._tail_strand_ids[0],4) if is_eve else lab.hair_cut.center(1,2))
 	lab.begin_press(point)
 	check(lab.hair_pull.held,lab.role+" grab hair")
 	if not lab.hair_pull.held:
 		lab.release_press()
+		if is_eve:
+			lab.yaw=saved_yaw
+			lab.update_camera()
 		return
 	var strand:Dictionary=hair.strands[lab.hair_pull._strand_id]
 	var start:PackedVector3Array=hair.p_pos.duplicate()
@@ -73,6 +83,9 @@ func tug_hair() -> void:
 		for j in (2 if i%2==0 else 3): advance()
 		await record(lab.role+"-released" if i==24 else "")
 	check(before==hair.link_count() and lab.hair_cut.cuts==0 and lab.suit.count==0 and lab.hair_pull._strand_id<0,"hair release")
+	if is_eve:
+		lab.yaw=saved_yaw
+		lab.update_camera()
 	lab.gizmo("home")
 
 func frame_fabric(close:bool) -> void:
@@ -96,7 +109,7 @@ func run() -> void:
 	lab.set_process_unhandled_input(false)
 	check(lab.role=="tachy" and lab.idle.clip_name=="tachy/P_Eve_Tachy_Idle","initial clip")
 	check(lab.set_chest_mode("C"), "surface mode")
-	portable()
+	native_patch()
 	check(lab.set_chest_mode("B"), "bone mode")
 	if render:
 		for i in 8: await RenderingServer.frame_post_draw

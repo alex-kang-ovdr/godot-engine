@@ -346,9 +346,10 @@ func _finalize_loaded_model(model: Node, role: String) -> bool:
 		var strands := model.find_child("F_Hair_015", true, false)
 		var face := model.find_child("F_Face_015", true, false)
 		if strands and face:
-			var fallback_hair := Hair.new()
-			fallback_hair.setup(strands, face)
-			hair = fallback_hair
+			var cards := Hair.new()
+			if not cards.setup(strands, face):
+				return false
+			hair = cards
 	return _finalize_rig_bindings(role)
 
 func _finalize_rig_bindings(role: String) -> bool:

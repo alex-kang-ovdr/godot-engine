@@ -87,8 +87,6 @@
     .group button { flex: 1; }
     .group button[aria-pressed="true"] { color: var(--gold); background: #34302b; }
     .header-actions { grid-area: actors; display: flex; align-items: center; gap: 8px; margin-right: var(--edge); }
-    .actors { width: 192px; }
-    .actors button { height: 38px; padding-inline: 6px; }
     /* 기술 설명 발표자료 버튼과 모달 뷰어 */
     .docs-btn {
       height: 44px;
@@ -326,8 +324,6 @@
       .header-actions { gap: 5px; }
       .docs-btn { height: 42px; padding: 0 8px; font-size: 11.5px; gap: 4px; }
       .docs-btn svg { width: 14px; height: 14px; }
-      .actors { width: 138px; }
-      .actors button { height: 36px; padding-inline: 3px; font-size: 12px; }
       .tools button { padding-inline: 2px; font-size: 12px; gap: 2px; }
       .tools svg { width: 16px; height: 16px; }
       .vp-top-gizmos { top: 5px; gap: 3px; padding: 3px 5px; }
@@ -337,8 +333,6 @@
       :root { --edge: 8px; }
       .docs-btn { padding: 0 6px; font-size: 11px; }
       .docs-btn svg { display: none; }
-      .actors { width: 126px; }
-      .actors button { padding-inline: 2px; font-size: 11.5px; }
 
       .tools button { min-width: 0; padding-inline: 0; font-size: 0; letter-spacing: 0; }
       .tools button svg { width: 14px; height: 14px; }
@@ -347,7 +341,7 @@
     @media (max-height: 500px) {
       :root { --edge: 8px; font-size: 13px; }
       body { grid-template-rows: 48px minmax(0,1fr) auto; }
-      .actors button, .tools button { height: 34px; }
+      .tools button { height: 34px; }
       .tools button { flex-direction: row; font-size: 12px; }
       .tools svg { display:none; }
       .dock { padding-block: 4px; }
@@ -576,7 +570,6 @@
     @media(max-width:410px) {
       body:has(#ezcloth-btn:not([hidden])) h1 { display:none; }
       body:has(#ezcloth-btn:not([hidden])) .header-actions { grid-column:1/-1; margin:0 5px; gap:3px; justify-content:space-between; }
-      body:has(#ezcloth-btn:not([hidden])) .actors { min-width:0; flex:1; max-width:165px; }
       body:has(#ezcloth-btn:not([hidden])) .docs-btn { padding:0 4px; font-size:11px; }
       body:has(#ezcloth-btn:not([hidden])) .docs-btn svg { display:none; }
     }
@@ -649,6 +642,26 @@
     #sim-graph-panel { max-height:calc(100% - 54px); overflow-y:auto; }
     @media(max-height:510px) { .sim-graph-canvas { height:86px; } }
     /* DEV_ONLY_END */
+    .header-actions { position:relative; }
+    .cut-live-status { display:flex; align-items:center; gap:5px; padding:0 6px; color:#b8e9e2; white-space:nowrap; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; }
+    .cut-live-status svg { width:17px; height:17px; }
+    .cut-live-status[data-offline="true"] { color:#f0a17d; }
+    #actor-btn { gap:5px; }
+    #actor-btn svg { display:block; width:14px; height:14px; }
+    #actor-btn[aria-expanded="true"] svg { transform:rotate(180deg); }
+    #actor-panel { position:absolute; top:calc(100% + 10px); right:0; z-index:12; width:min(306px,calc(100vw - 16px)); padding:10px; border:1px solid #415164; border-radius:12px; background:#0c1521f5; box-shadow:0 8px 24px #0007; backdrop-filter:blur(8px); }
+    .actor-heading { display:flex; justify-content:space-between; font-size:11px; color:#aebdca; margin:0 2px 7px; }
+    .actor-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:5px; }
+    .actor-grid button { height:38px; padding:0 6px; border:1px solid var(--line); border-radius:8px; background:#141e2b; color:#cdd9e6; font-size:13px; }
+    .actor-grid button[aria-pressed="true"] { color:var(--gold); background:#34302b; border-color:#9e7b49; }
+    @media(max-width:760px) {
+      #actor-panel { position:fixed; top:calc(58px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%); }
+      .cut-live-status { gap:3px; padding:0 2px; font-size:11px; }
+      .cut-live-status svg { width:15px; height:15px; }
+    }
+    @media(max-width:370px) { .cut-live-status svg, h1 svg { display:none; } }
+    @media(max-width:310px) { h1 span { display:none; } }
+    @media(max-height:500px) and (max-width:760px) { #actor-panel { top:calc(50px + env(safe-area-inset-top)); } }
   </style>
 </head>
 <body>
@@ -660,6 +673,10 @@
     <span>EzCloth <small>Cutting Lab</small></span>
   </h1>
   <div class="header-actions">
+    <div class="cut-live-status" role="status" aria-live="polite" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14a5 5 0 0 1 4 5v1"/></svg>
+      <span class="cut-live-main"></span>
+    </div>
     <button type="button" id="tech-docs-btn" class="docs-btn" aria-haspopup="dialog" aria-controls="tech-docs-modal">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/></svg>기술 설명
     </button>
@@ -667,10 +684,17 @@
     <button type="button" id="deform-btn" class="docs-btn" aria-controls="walk-secondary-row" aria-expanded="false" hidden>Deform</button>
     <button type="button" id="ezcloth-btn" class="docs-btn" aria-controls="sim-graph-panel" aria-expanded="false" hidden>EzCloth</button>
     <!-- DEV_ONLY_END -->
-    <div class="actors group" role="group" aria-label="캐릭터">
+    <button type="button" class="docs-btn" id="actor-btn" aria-controls="actor-panel" aria-expanded="false" title="캐릭터 선택" disabled>
+      <span id="actor-btn-label">타키</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    <div id="actor-panel" role="region" aria-label="캐릭터 선택" hidden>
+      <div class="actor-heading"><strong>캐릭터 선택</strong><span class="cut-live-role"></span></div>
+      <div class="actor-grid" role="group" aria-label="캐릭터">
       <button data-cmd="eve" aria-pressed="false">이브</button>
       <button data-cmd="tachy" aria-pressed="true">타키</button>
       <button data-cmd="shogun" aria-pressed="false">쇼군</button>
+      </div>
     </div>
   </div>
   <main>
@@ -786,6 +810,12 @@
           <button type="button" class="spring-toggle" id="volume-toggle" aria-pressed="false">볼륨</button>
           <input type="range" min="0" max="1" step="0.01" id="volume-slider" aria-label="볼륨 강성" disabled>
           <input type="number" min="0" max="1" step="0.01" inputmode="decimal" id="volume-value" aria-label="볼륨 강성 직접 입력" disabled>
+        </div>
+        <div class="spring-field" style="grid-column:1/-1" title="선택 부위의 바람 배율 · 0은 바람 끔 · 1은 기존 세기">
+          <label for="wind_scale-slider">WindScale</label>
+          <input type="range" min="0" max="2" step="0.01" id="wind_scale-slider" aria-label="부위별 바람 배율">
+          <input type="number" min="0" max="2" step="0.01" inputmode="decimal" id="wind_scale-value" aria-label="바람 배율 직접 입력">
+          <span class="unit">×</span>
         </div>
       </div>
       <div class="sim-graphs-row" role="tablist" aria-label="심메시 커브 선택">
@@ -1077,6 +1107,27 @@
     let latestTool = 'suit';
     let switchingRole = '';
     const initializedRoles = new Set();
+    const actorButton = find('#actor-btn');
+    const actorPanel = find('#actor-panel');
+    function showActors(open) {
+      actorPanel.hidden = !open;
+      actorButton.setAttribute('aria-expanded', String(open));
+    }
+    function labelActor(role) {
+      find('#actor-btn-label').textContent = ROLE_LABELS[role];
+      actorButton.setAttribute('aria-label', '캐릭터 선택, 현재 ' + ROLE_LABELS[role]);
+    }
+    actorButton.addEventListener('click', () => showActors(actorPanel.hidden));
+    document.addEventListener('pointerdown', e => {
+      if (!actorPanel.hidden && !actorPanel.contains(e.target) && !actorButton.contains(e.target)) showActors(false);
+    }, true);
+    window.addEventListener('blur', () => showActors(false));
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !actorPanel.hidden) {
+        showActors(false);
+        actorButton.focus();
+      }
+    });
     const ROLE_LABELS = { eve: '이브', tachy: '타키', shogun: '쇼군' };
     let latestState = { gravity_dir: 0, gravity_scale: 1, turn: 0, light: 0, yaw: 0, backlight: 1, spin: 0, wind: [1, 0, 10, 0.45, 4.2] };
 
@@ -1136,7 +1187,9 @@
         startup.hidden = true;
       }
       if (state.role) {
+        if (latestRole !== state.role) labelActor(state.role);
         latestRole = state.role;
+        actorButton.disabled = false;
         if (state.model_id) initializedRoles.add(state.role);
       }
     // DEV_ONLY_BEGIN
@@ -1195,6 +1248,12 @@
       button.addEventListener('click', () => {
         if (!ready || button.disabled) return;
         const cmd = button.dataset.cmd;
+        if (Object.hasOwn(ROLE_LABELS, cmd)) {
+          showActors(false);
+          actorButton.focus();
+          if (cmd === latestRole) return;
+          actorButton.disabled = true;
+        }
         if (['eve', 'tachy', 'shogun'].includes(cmd) && cmd !== latestRole) {
           showSwitching(cmd);
         }
@@ -1395,7 +1454,7 @@
     }
     const syncAngle = bindOptionSlider('bend_angle', value=>value+'°');
     const syncMinNormal = bindOptionSlider('min_cm', value=>value.toFixed(1)+' cm');
-    const springs = ['standard','stretch','volume','fixed_pct'].map(key => {
+    const springs = ['standard','stretch','volume','fixed_pct','wind_scale'].map(key => {
       const slider = find('#'+key+'-slider'), field = find('#'+key+'-value');
       function commit(value) {
         if (slider.disabled || !Number.isFinite(value)) return syncSprings();
@@ -1406,7 +1465,7 @@
       }
       slider.addEventListener('input', () => {
         field.value = slider.value;
-        if (graphPart === 'chest') commit(slider.valueAsNumber);
+        if (graphPart === 'chest' || key === 'wind_scale') commit(slider.valueAsNumber);
       });
       slider.addEventListener('change', () => commit(slider.valueAsNumber));
       field.addEventListener('change', () => commit(field.valueAsNumber));
@@ -1670,6 +1729,7 @@
       for (const pid of Object.keys(ezGraphs)) {
         if (!ezGraphs[pid] || typeof ezGraphs[pid] !== 'object') continue;
         graphData[pid] = {
+          wind_scale: Number(ezGraphs[pid].wind_scale ?? (pid === 'chest' ? 0 : 1)),
           fixed_pct: Number(ezGraphs[pid].fixed_pct ?? 0),
           standard: Number(ezGraphs[pid].standard),
           stretch: Number(ezGraphs[pid].stretch),
@@ -2094,6 +2154,13 @@
     window.addEventListener('message', event => {
       if (event.origin !== location.origin || event.source !== engine.contentWindow) return;
       const data = event.data;
+      if (data?.type === 'cut-presence') {
+        const status = find('.cut-live-status');
+        status.hidden = false;
+        status.dataset.offline = String(data.offline);
+        find('.cut-live-main').textContent = data.offline ? '연결 끊김' : data.total + '명 접속';
+        find('.cut-live-role').textContent = data.offline ? '' : '같은 캐릭터 ' + data.count + '명';
+      }
       if (data?.type === 'cut-state') updateState(data);
     // DEV_ONLY_BEGIN
       if (data?.type === 'graph-saved' && data.role === latestRole)
@@ -2114,6 +2181,7 @@
       if (Object.hasOwn(ROLE_LABELS, button.dataset.cmd))
         button.setAttribute('aria-pressed', String(button.dataset.cmd === initialRole));
     }
+    labelActor(initialRole);
     showSwitching(initialRole);
     const requestedContact = new URLSearchParams(location.search).get('contact');
     const contactMode = ['legacy', 'history', 'edge1', 'edge', 'triangle'].includes(requestedContact) ? requestedContact : 'edge';

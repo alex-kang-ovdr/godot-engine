@@ -8,6 +8,8 @@ var settings: Dictionary
 var acceleration := Vector3.ZERO
 var points := PackedVector3Array()
 var triangles := PackedInt32Array()
+var _ground_set: RefCounted
+var _ground_y := INF
 var _elapsed := 0.0
 var _pending_reset := true
 var cloth_lod_level := 0
@@ -39,6 +41,8 @@ func configure(vertices: PackedVector3Array, indices: PackedInt32Array,
 	if not next.configure(vertices, indices, weights, native_settings):
 		return false
 	solver = next
+	_ground_set = null
+	_ground_y = INF
 	settings = native_settings
 	points = vertices
 	triangles = indices
@@ -109,11 +113,34 @@ func update_settings(cloth: Dictionary) -> bool:
 func set_collision_set(shared: RefCounted) -> bool:
 	if not solver or (shared and not shared.is_class("EzClothCollisionSet")):
 		return false
+	_ground_set = null
+	_ground_y = INF
 	solver.set_collision_set(shared)
 	return true
 
 func get_collision_set() -> RefCounted:
 	return solver.get_collision_set() if solver else null
+
+## World-space floor for parts driven by capsule arrays. The native contact
+## pass updates position and history together, respecting pins and collision LOD.
+## Parts with a custom collision set must include the plane in that set instead.
+func set_ground_plane(enabled: bool, height: float) -> bool:
+	if not solver or not is_finite(height): return false
+	if not enabled:
+		if _ground_set and solver.get_collision_set() == _ground_set:
+			solver.set_collision_set(null)
+		_ground_set = null
+		_ground_y = INF
+		return true
+	if solver.get_collision_set() != _ground_set: return false
+	if height == _ground_y: return true
+	var plane := ClassDB.instantiate("EzClothCollisionSet") as RefCounted
+	if not plane or not plane.configure([{"type":"plane", "transform":Transform3D(Basis.IDENTITY,Vector3.UP * height)}]):
+		return false
+	solver.set_collision_set(plane)
+	_ground_set = plane
+	_ground_y = height
+	return true
 
 # Inputs are world-space metres. Each capsule has two centres and two radii.
 func step(targets: PackedVector3Array, frame: Transform3D, shapes: Array, dt: float, reset: bool) -> bool:
