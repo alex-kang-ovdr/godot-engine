@@ -1,11 +1,11 @@
 #ifndef MS_DEFORM_SURFACE
 #define MS_DEFORM_SURFACE
 
+#include "res://addons/playforge_material_deform/shaders/quality.gdshaderinc"
+uniform bool deform_surface_enabled = true;
+
 // Packed triangle link: base vertex, triangle selector, two 8-bit barycentric weights.
 // Callers choose the grid stride per LOD and the vertex attribute holding the links.
-#ifndef MSD_SURFACE_CAPACITY
-#define MSD_SURFACE_CAPACITY 112
-#endif
 uniform int surface_lod = -1;
 uniform vec3 surface_motion[MSD_SURFACE_CAPACITY];
 

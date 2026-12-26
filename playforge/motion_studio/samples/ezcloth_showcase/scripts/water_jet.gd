@@ -1,6 +1,7 @@
 extends RefCounted
+const Deform = preload("res://addons/playforge_material_deform/runtime/deform_binder.gd")
 
-const SLOT_COUNT := 16
+const SLOT_COUNT := Deform.Limits.WET_SPOTS
 const DRY_DELAY := 2.0
 const DRY_DURATION := 3.0
 const SHOT_TIME := 0.34
@@ -9,7 +10,6 @@ const PULSE_LENGTH := 0.155
 const JET_SEGMENTS := 8
 const DROPLET_CAPACITY := 64
 const INSTANCE_CAPACITY := SLOT_COUNT * JET_SEGMENTS + DROPLET_CAPACITY
-const WET_SHADER_PARAMETER := "wet_spots"
 
 const WetHair = preload("res://scripts/wet_hair.gd")
 var hair_wet = WetHair.new()
@@ -336,9 +336,7 @@ func _publish_wetness() -> void:
 		targets.append(tie.fabric)
 	for material in targets:
 		if material is ShaderMaterial:
-			material.set_shader_parameter(WET_SHADER_PARAMETER, _spots)
-			material.set_shader_parameter("wet_count", count)
-			material.set_shader_parameter("wet_time", _elapsed)
+			Deform.wet(material, _spots, count, _elapsed)
 
 func _update_droplets(dt: float) -> void:
 	for i in range(_droplets.size() - 1, -1, -1):

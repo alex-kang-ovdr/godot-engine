@@ -44,12 +44,14 @@ def _required_addons_for_sample(sample_dir: Path) -> list[str]:
                 needed.add(name)
     # Shader includes don't appear in the showcase project.godot.
     if sample_dir.name == "ezcloth_showcase":
-        needed.add("motion_studio_deform")
+        needed.add("playforge_material_deform")
     return sorted(needed)
 
 
 def ensure_addon_link(sample_dir: Path, addon_name: str) -> dict[str, str]:
     src = ADDONS_SRC_DIR / addon_name
+    if addon_name == "playforge_material_deform":
+        src = ADDON_ROOT.parent / "rendering" / "addons" / addon_name
     if sample_dir.name == "nm_versus" and addon_name == "paragon_materials":
         src = SAMPLES_DIR / "ezcloth_showcase" / "addons" / addon_name
     if not src.is_dir():

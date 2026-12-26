@@ -1,6 +1,9 @@
 #ifndef MS_DEFORM_REGIONS
 #define MS_DEFORM_REGIONS
 
+#include "res://addons/playforge_material_deform/shaders/quality.gdshaderinc"
+uniform bool deform_regions_enabled = true;
+
 // Apply two mirrored, bind-space spherical fields and return their smooth weights.
 // Displacements are mesh-local. Mirroring the displacement direction is up to the caller.
 vec2 msd_regions(vec3 bind_pos, vec4 first_region, vec4 second_region,

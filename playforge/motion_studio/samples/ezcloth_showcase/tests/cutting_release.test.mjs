@@ -35,7 +35,7 @@ test('public suit keeps the spherical response without region editing', () => {
 });
 
 test('both materials resolve the same standalone deformation library', () => {
-  const root = 'res://addons/motion_studio_deform/shaders/';
+  const root = 'res://addons/playforge_material_deform/shaders/';
   function dependencies(material) {
     const seen = new Set();
     function visit(src) {
@@ -43,7 +43,7 @@ test('both materials resolve the same standalone deformation library', () => {
         if (seen.has(path)) continue;
         assert.ok(path.startsWith(root), path);
         seen.add(path);
-        const code = readFileSync(new URL('../../../'+path.slice(6), import.meta.url),'utf8');
+        const code = readFileSync(new URL('../../../../rendering/'+path.slice(6), import.meta.url),'utf8');
         assert.doesNotMatch(code,/landing_|shogun|tachy|\bsampler2D\b|DEV_ONLY/);
         visit(code);
       }
@@ -51,7 +51,7 @@ test('both materials resolve the same standalone deformation library', () => {
     visit(readFileSync(new URL('../scripts/'+material+'_tear.gdshader',import.meta.url),'utf8'));
     return seen;
   }
-  const shared = ['interaction','damage','noise','wetness'];
+  const shared = ['interaction','damage','noise','wetness','limits','quality'];
   const modules = names => new Set(names.map(name=>root+name+'.gdshaderinc'));
   assert.deepEqual(dependencies('shogun'), modules(shared));
   assert.deepEqual(dependencies('suit'), modules([...shared,'regions','surface']));

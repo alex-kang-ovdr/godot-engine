@@ -1,4 +1,5 @@
 extends RefCounted
+const Deform = preload("res://addons/playforge_material_deform/runtime/deform_binder.gd")
 
 # Fixed-rate, additive chest pass for the Bip001 and MMD skins. Call restore BEFORE
 # sampling animation, then step AFTER the upper body pose has been evaluated.
@@ -133,7 +134,7 @@ var render_deltas := PackedVector3Array()
 
 func update_render_surface(suit) -> void:
 	# Once after the last substep. Only 112 vectors cross the render boundary.
-	if render_deltas.is_empty(): render_deltas.resize(112)
+	if render_deltas.is_empty(): render_deltas.resize(Deform.Limits.SURFACE_CAPACITY)
 	var points: PackedVector3Array = patches[0].points
 	for side in 2:
 		var driver := _surface_drivers[side]

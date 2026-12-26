@@ -1,4 +1,4 @@
-﻿param([string]$Engine='D:\Github\GoDotProjects\Godot_v4.7.2-stable_win64_console.exe',
+param([string]$Engine='D:\Github\GoDotProjects\Godot_v4.7.2-stable_win64_console.exe',
     [string]$OutputDir=$env:CUT_ROOT, [switch]$Experiment, [switch]$Publish, [string]$Profile=$env:CUT_PROFILE)
 $ErrorActionPreference='Stop'
 if ($Publish) { $Experiment = $true }
@@ -47,15 +47,19 @@ foreach($item in $files){
 }
 # Stage every shared deformation shader include as a regular project file so the
 # Web export and its PCK contain the current editor addon sources.
-$deformShaders = Join-Path $msRoot 'addons\motion_studio_deform\shaders'
+$deformShaders = Join-Path $msRoot '..\rendering\addons\playforge_material_deform\shaders'
 if (-not (Test-Path -LiteralPath $deformShaders -PathType Container)) { throw "Missing deformation shader directory: $deformShaders" }
 $deformIncludes = @(Get-ChildItem -LiteralPath $deformShaders -Filter '*.gdshaderinc' -File)
 if ($deformIncludes.Count -eq 0) { throw "No deformation shader includes found in $deformShaders" }
-$deformStage = Join-Path $stage 'addons\motion_studio_deform\shaders'
+$deformStage = Join-Path $stage 'addons\playforge_material_deform\shaders'
 New-Item -ItemType Directory -Force -Path $deformStage | Out-Null
 foreach($include in $deformIncludes) {
     Copy-Item -LiteralPath $include.FullName -Destination (Join-Path $deformStage $include.Name) -Force
 }
+$deformRuntime = Join-Path (Split-Path $deformShaders) 'runtime'
+$runtimeStage = Join-Path (Split-Path $deformStage) 'runtime'
+New-Item -ItemType Directory -Force -Path $runtimeStage | Out-Null
+Copy-Item -Path "$deformRuntime/*.gd" -Destination $runtimeStage -Force
 if ($Experiment) {
     node "$sample/tools/strip_dev_only.mjs" "$sample/demo/cutting_mobile/main.gd" "$stage/demo/cutting_mobile/main.gd"
     if ($LASTEXITCODE -ne 0) { throw 'Failed to strip developer commands' }

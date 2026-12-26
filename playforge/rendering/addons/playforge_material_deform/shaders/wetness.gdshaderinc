@@ -1,14 +1,17 @@
 #ifndef MS_DEFORM_WETNESS
 #define MS_DEFORM_WETNESS
 
-#include "res://addons/motion_studio_deform/shaders/noise.gdshaderinc"
+#include "res://addons/playforge_material_deform/shaders/quality.gdshaderinc"
+uniform bool deform_wetness_enabled = true;
+
+#include "res://addons/playforge_material_deform/shaders/noise.gdshaderinc"
 
 uniform int wet_count = 0;
-uniform vec4 wet_spots[16];
+uniform vec4 wet_spots[MSD_WET_SPOTS];
 uniform float wet_time = 0.0;
 
 float msd_wet_mask(vec3 bind_pos, vec2 sheet) {
-	float mottling = msd_cells(sheet * 41.0) * 0.14 + msd_cells(sheet * 154.0) * 0.08;
+	float mottling = deform_quality == 0 ? 0.0 : msd_cells(sheet * 41.0) * 0.14 + msd_cells(sheet * 154.0) * 0.08;
 	float wet = 0.0;
 	for (int j = 0; j < wet_count; j++) {
 		vec3 d = bind_pos - wet_spots[j].xyz;
@@ -21,6 +24,7 @@ float msd_wet_mask(vec3 bind_pos, vec2 sheet) {
 
 // xy: normal-map offset, z: bead coverage, w: specular glint.
 vec4 msd_droplets(vec2 sheet, float wet, float pixel) {
+	if (deform_quality < 2) { return vec4(0.0); }
 	vec2 grid = sheet * vec2(92.0, 71.0);
 	float column = msd_hash(floor(grid.x));
 	grid.y += wet_time * step(0.65, column) * column * 1.45;

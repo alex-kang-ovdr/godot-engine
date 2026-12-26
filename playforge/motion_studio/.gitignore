@@ -12,5 +12,5 @@ samples/*/addons/motion_studio/
 samples/*/addons/motion_studio_nm/
 samples/*/addons/motion_studio_kawaii/
 samples/*/addons/motion_studio_ezcloth/
-samples/*/addons/motion_studio_deform/
+samples/*/addons/playforge_material_deform/
 samples/*/.godot/
