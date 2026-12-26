@@ -1,7 +1,7 @@
 extends RefCounted
 
 const Dynamics = preload("res://scripts/chest_dynamics.gd")
-const MODES := {"A": Dynamics.Mode.DYNAMIC, "B": Dynamics.Mode.BONE, "C": Dynamics.Mode.COMBINED, "D": Dynamics.Mode.COMBINED}
+const MODES := {"A": Dynamics.Mode.DYNAMIC, "B": Dynamics.Mode.BONE, "C": Dynamics.Mode.COMBINED, "D": Dynamics.Mode.COMBINED, "E": Dynamics.Mode.COMBINED}
 const WARMUP := 30
 const LENGTH := 180
 const WINDOW := 120

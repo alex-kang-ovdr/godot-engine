@@ -7,6 +7,7 @@
 
 using namespace godot;
 #include "bone_mapping.hpp"
+#include "surface_frame.hpp"
 #include "bone_solver.hpp"
 #include "ribbon_constraints.hpp"
 #include "free_sheet.hpp"
@@ -1587,6 +1588,7 @@ static void initialize(ModuleInitializationLevel level) {
         ClassDB::register_class<EzClothBoneSolver>();
         ClassDB::register_class<EzClothSolver>();
         ClassDB::register_class<EzClothBoneMap>();
+        ClassDB::register_class<EzClothSurfaceFrame>();
     }
 }
 static void terminate(ModuleInitializationLevel) {}

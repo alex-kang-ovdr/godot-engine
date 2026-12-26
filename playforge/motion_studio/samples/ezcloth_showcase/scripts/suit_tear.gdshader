@@ -18,10 +18,15 @@ uniform mat3 torso_frame = mat3(1.0);
 #include "res://addons/playforge_material_deform/shaders/damage.gdshaderinc"
 #include "res://addons/playforge_material_deform/shaders/wetness.gdshaderinc"
 
-// Render-space residuals after the large bone motion. No CPU vertex skinning.
+// Positions remain GPU mapped. Sparse CPU skinning supplies smooth frame rotations.
 #include "res://addons/playforge_material_deform/shaders/surface.gdshaderinc"
 #include "res://addons/playforge_material_deform/shaders/regions.gdshaderinc"
 varying vec3 surface_view_delta;
+uniform bool surface_smooth = false;
+uniform sampler2D surface_rotation : filter_nearest, repeat_disable;
+vec3 rotate_frame(vec4 q, vec3 v) {
+	return v + 2.0 * cross(q.xyz, cross(q.xyz,v) + q.w*v);
+}
 // Mirrored surface center and spherical radius, in bind-space metres.
 uniform vec4 landing_hip_region = vec4(0.094,0.985,-0.092,0.15);
 uniform vec4 landing_thigh_region = vec4(0.104,0.812,-0.08,0.20);
@@ -55,7 +60,20 @@ void vertex() {
 		int stride = surface_lod == 0 ? 7 : (surface_lod == 1 ? 5 : 3);
 		vec3 offset = msd_surface_delta(int(CUSTOM1[surface_lod]), stride) * CUSTOM1.w;
 		VERTEX += transpose(mat3(MODEL_MATRIX)) * offset;
-		surface_view_delta = mat3(VIEW_MATRIX) * offset;
+		if (surface_smooth && CUSTOM2.x > 0.0 && deform_quality > 0) {
+			int id = int(CUSTOM2.x) - 1;
+			vec4 q = texelFetch(surface_rotation, ivec2(id % 256, id / 256), 0);
+			float sign_b = dot(cross(NORMAL,TANGENT),BINORMAL) < 0.0 ? -1.0 : 1.0;
+			NORMAL = normalize(rotate_frame(q,NORMAL));
+			vec3 t = rotate_frame(q,TANGENT);
+			t -= NORMAL * dot(NORMAL,t);
+			if (dot(t,t) > 1e-10) {
+				TANGENT = normalize(t);
+				BINORMAL = sign_b * cross(NORMAL,TANGENT);
+			}
+		} else {
+			surface_view_delta = mat3(VIEW_MATRIX) * offset;
+		}
 	}
 	bool landing_active = any(notEqual(abs(landing_offsets) + abs(landing_forward) + abs(landing_lateral), vec4(0.0)));
 	// DEV_ONLY_BEGIN
@@ -87,7 +105,7 @@ void vertex() {
 }
 
 void fragment() {
-	if (deform_surface_enabled && deform_quality > 0 && surface_lod >= 0 && surface_lod <= 2) {
+	if (deform_surface_enabled && !surface_smooth && deform_quality > 0 && surface_lod >= 0 && surface_lod <= 2) {
 		NORMAL = msd_surface_normal(VERTEX, surface_view_delta, NORMAL);
 	}
 	vec3 base = texture(diffuse_map, UV).rgb;

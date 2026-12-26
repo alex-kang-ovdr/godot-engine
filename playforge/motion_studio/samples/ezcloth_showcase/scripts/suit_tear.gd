@@ -72,6 +72,9 @@ static func _pack_custom0(verts: PackedVector3Array, armor_flags: PackedFloat32A
 # 24-bit integer: cell origin + diagonal bit, then two 8-bit barycentric weights.
 # The same binding survives index-only render LOD changes and GPU skinning.
 const Chest = preload("res://scripts/chest_dynamics.gd")
+var bone_map: RefCounted
+var smooth_surface := true
+var _surface_frames: Array[Dictionary] = []
 var mapped_vertices := 0
 var mapping_bind_us := 0
 
@@ -130,13 +133,75 @@ func apply_deform_profile(profile: Deform.Profile) -> void:
 	if abdomen.material:
 		Deform.apply_profile(abdomen.material, profile)
 
+# Dense output IDs are stable when a model LOD replaces just the index buffer.
+func _frame_ids(links: PackedFloat32Array) -> PackedFloat32Array:
+	var ids := PackedFloat32Array()
+	ids.resize(links.size() / 4)
+	var count := 0
+	for i in ids.size():
+		if links[4*i+3] > 0:
+			count += 1
+			ids[i] = count
+	return ids
+
+func _bind_frames(lod: int) -> void:
+	_surface_frames.clear()
+	for mat in [_material,lace]:
+		if mat: mat.set_shader_parameter("surface_smooth",false)
+	if lod < 0 or not smooth_surface or not ClassDB.class_exists("EzClothSurfaceFrame"): return
+	var mesh: ArrayMesh = _body.mesh
+	for surface in mesh.get_surface_count():
+		var mat := mesh.surface_get_material(surface)
+		if not mat or (mat != _material and mat != lace): continue
+		var a := mesh.surface_get_arrays(surface)
+		var links: PackedFloat32Array = a[Mesh.ARRAY_CUSTOM1]
+		var frame = ClassDB.instantiate("EzClothSurfaceFrame")
+		if not frame.bind_surface([a[Mesh.ARRAY_VERTEX],a[Mesh.ARRAY_NORMAL],a[Mesh.ARRAY_INDEX],
+				a[Mesh.ARRAY_BONES],a[Mesh.ARRAY_WEIGHTS]],links,lod,Chest.LOD_COLS[lod].size(),112): continue
+		var ids: PackedInt32Array = frame.bind_indices()
+		var bones := PackedInt32Array()
+		var rests: Array[Transform3D] = []
+		var palette: Array[Transform3D] = []
+		for id in ids:
+			var bone := _body.skin.get_bind_bone(id)
+			if bone < 0: bone = _rig.find_bone(_body.skin.get_bind_name(id))
+			if bone < 0: break
+			bones.append(bone)
+			rests.append(_body.skin.get_bind_pose(id))
+		if bones.size() != ids.size(): continue
+		palette.resize(ids.size())
+		_surface_frames.append({"frame":frame,"bones":bones,"rests":rests,"palette":palette,
+			"material":mat,"texture":null,"image":null})
+
 func set_surface_mode(enabled: bool, lod: int) -> void:
+	_bind_frames(lod if enabled else -1)
 	for mat in [_material,lace]:
 		if mat: Deform.surface_lod(mat, lod if enabled else -1)
 
 func upload_surface(deltas: PackedVector3Array) -> void:
 	Deform.surface_motion(_material, deltas)
 	if lace: Deform.surface_motion(lace, deltas)
+	if _surface_frames.is_empty(): return
+	var local := Transform3D(_body.global_basis.transposed(),Vector3.ZERO) * deltas
+	for section in _surface_frames:
+		var palette: Array = section.palette
+		var bones: PackedInt32Array = section.bones
+		var rests: Array = section.rests
+		for i in bones.size():
+			palette[i] = _rig.get_bone_global_pose(bones[i]) * rests[i]
+		var bytes: PackedByteArray = section.frame.rotations(palette,local)
+		if bytes.is_empty():
+			section.material.set_shader_parameter("surface_smooth",false)
+			continue
+		var height := bytes.size() / 4096
+		if section.texture == null:
+			section.image = Image.create_from_data(256,height,false,Image.FORMAT_RGBAF,bytes)
+			section.texture = ImageTexture.create_from_image(section.image)
+			section.material.set_shader_parameter("surface_rotation",section.texture)
+			section.material.set_shader_parameter("surface_smooth",true)
+		else:
+			section.image.set_data(256,height,false,Image.FORMAT_RGBAF,bytes)
+			section.texture.update(section.image)
 
 static func _const_armor_flags(count_v: int, value: float) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
@@ -281,6 +346,8 @@ static func _classify_shogun_lowerbody_armor(mi: MeshInstance3D, rig: Skeleton3D
 	return out
 
 func setup(actor) -> void:
+	_surface_frames.clear()
+	mapped_vertices = 0
 	_material = null
 	lace = null
 	materials.clear()
@@ -399,6 +466,9 @@ func setup(actor) -> void:
 			arrays[Mesh.ARRAY_CUSTOM1] = _surface_links(arrays[Mesh.ARRAY_VERTEX],actor.source)
 			flags &= ~(Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
 			flags |= Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT
+			arrays[Mesh.ARRAY_CUSTOM2] = _frame_ids(arrays[Mesh.ARRAY_CUSTOM1])
+			flags &= ~(Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
+			flags |= Mesh.ARRAY_CUSTOM_R_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT
 		copy.add_surface_from_arrays(src.surface_get_primitive_type(surface), arrays, [], {}, flags)
 		copy.surface_set_material(surface, mat)
 		copy.surface_set_name(surface, src.surface_get_name(surface))

@@ -2,6 +2,7 @@ extends "res://demo/cutting_lab.gd"
 
 var pending := ""
 var graph_return_mode := -1
+var editor_view := 0
 const VIEW_CYCLE := [0, 1, 3, 2]
 # Only the active character is stepped by CuttingLab. Its scene root also
 # owns detached pieces, which are siblings of the actor in stage space.
@@ -109,7 +110,8 @@ func _resume_actor(id: String) -> void:
 	set_wind(wind)
 	_apply_gravity()
 	_apply_cloth_slomo()
-	sim_graphs.overlay = graph_return_mode >= 0
+	sim_graphs.part_view = editor_view
+	sim_graphs.overlay = graph_return_mode >= 0 and editor_view != 0
 	_set_view_mode(view_mode)
 	update_camera()
 	_publish()
@@ -150,7 +152,8 @@ func _install(data:PackedByteArray) -> void:
 		_finish_actor()
 		sim_graphs.restore(self, bridge.loadGraphs(role))
 		# DEV_ONLY_BEGIN
-		if graph_return_mode >= 0 and view_mode == 1:
+		if graph_return_mode >= 0 and editor_view != 0:
+			sim_graphs.part_view = editor_view
 			sim_graphs.overlay = true
 			_set_view_mode(1)
 		# DEV_ONLY_END
@@ -169,7 +172,8 @@ func _install(data:PackedByteArray) -> void:
 	_finish_actor()
 	sim_graphs.restore(self, bridge.loadGraphs(role))
 	# DEV_ONLY_BEGIN
-	if graph_return_mode >= 0 and view_mode == 1:
+	if graph_return_mode >= 0 and editor_view != 0:
+		sim_graphs.part_view = editor_view
 		sim_graphs.overlay = true
 		_set_view_mode(1)
 	# DEV_ONLY_END
@@ -220,11 +224,10 @@ func _publish(busy: bool = false) -> void:
 	payload["view_mode"] = view_mode
 	payload["model_id"] = str(actor.get_instance_id())
 	# DEV_ONLY_BEGIN
-	if view_mode != 1: graph_return_mode = -1
-	if view_mode in [1,2] and dynamics and sim_graphs.labels.has("chest"):
+	if (graph_return_mode >= 0 or view_mode in [1,2]) and dynamics and sim_graphs.labels.has("chest"):
 		payload["bone_options"] = dynamics.bone_options
 	payload["graph_editing"] = graph_return_mode >= 0
-	payload["part_view"] = sim_graphs.part_view
+	payload["part_view"] = editor_view
 	if graph_return_mode >= 0 and not busy:
 		payload.merge({"graph_metrics":_graph_metrics(), "ez_graphs":sim_graphs.data, "graph_labels":sim_graphs.labels, "graph_dirty":sim_graphs.dirty,
 			"graph_revision":sim_graphs.revision, "active_graph":sim_graphs.active, "graph_part":sim_graphs.part})
@@ -242,7 +245,10 @@ func _publish(busy: bool = false) -> void:
 	payload["cloth_slomo"] = cloth_slomo
 	payload["chest_mode"] = chest_mode
 	# DEV_ONLY_BEGIN
-	if dynamics and role in ["eve", "tachy"] and chest_mode in ["C","D"]:
+	payload["surface_bones"] = suit.bone_map.children.size() if suit and suit.bone_map else 0
+	# DEV_ONLY_END
+	# DEV_ONLY_BEGIN
+	if dynamics and role in ["eve", "tachy"] and chest_mode in ["C","D","E"]:
 		var stats: Dictionary = dynamics.soft_stats()
 		payload["soft_stats"] = stats
 		payload["soft_mask"] = stats.get("mask", 0)
@@ -289,30 +295,32 @@ func _process(_dt:float) -> void:
 		if not pending.is_empty(): break
 		match e[0]:
 			"view_mode":
-				graph_return_mode = -1
+				editor_view = 0
 				sim_graphs.overlay = false
 				var next_view := int(VIEW_CYCLE[(VIEW_CYCLE.find(view_mode)+1) % VIEW_CYCLE.size()])
+				if graph_return_mode >= 0: graph_return_mode = next_view
 				_set_view_mode(next_view)
 				_publish()
 			# DEV_ONLY_BEGIN
 			"graph_view":
 				if graph_return_mode < 0: continue
 				var cycle := [1,3,0] if role == "shogun" else [1,3,2,0]
-				sim_graphs.part_view = cycle[(cycle.find(sim_graphs.part_view)+1) % cycle.size()]
-				_set_view_mode(1)
+				editor_view = cycle[(cycle.find(editor_view)+1) % cycle.size()]
+				sim_graphs.part_view = editor_view
+				sim_graphs.overlay = editor_view != 0
+				_set_view_mode(1 if sim_graphs.overlay else graph_return_mode)
 				_publish()
 			"graph_open", "graph_close":
 				if e[0] == "graph_open":
 					if graph_return_mode >= 0: continue
 					graph_return_mode = view_mode
-					sim_graphs.part_view = 1
-					sim_graphs.overlay = true
-					_set_view_mode(1)
+					editor_view = 0
 				else:
-					var next := graph_return_mode if graph_return_mode >= 0 else view_mode
+					if sim_graphs.overlay and graph_return_mode >= 0:
+						sim_graphs.overlay = false
+						_set_view_mode(graph_return_mode)
 					graph_return_mode = -1
-					sim_graphs.overlay = false
-					_set_view_mode(next)
+					editor_view = 0
 				_publish()
 			# DEV_ONLY_END
 			"lod":
@@ -320,7 +328,7 @@ func _process(_dt:float) -> void:
 				_publish()
 			# DEV_ONLY_BEGIN
 			"bone_tune":
-				if view_mode in [1,2] and e.size() == 2 and e[1] is Dictionary:
+				if (graph_return_mode >= 0 or view_mode in [1,2]) and e.size() == 2 and e[1] is Dictionary:
 					var values: Dictionary = sim_graphs.bone_overrides.duplicate() if not e[1].is_empty() else {}
 					values.merge(e[1],true)
 					if not sim_graphs.tune_bones(self,values): push_warning("Invalid bone settings")
@@ -334,10 +342,7 @@ func _process(_dt:float) -> void:
 					_publish()
 			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_wind_scale_set", "ez_fixed_pct_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set","ez_ref_enabled_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set":
 				if graph_return_mode >= 0 and e.size() == 2 and e[1] is Dictionary:
-					if sim_graphs.change(self, e[0], e[1]):
-						if e[0] == "ez_curve_select": sim_graphs.part_view = 1
-						constraint_mode = 0
-						sim_graphs.overlay = true
+					if sim_graphs.change(self, e[0], e[1]) and sim_graphs.overlay:
 						_set_view_mode(view_mode)
 					_publish()
 			# DEV_ONLY_END
@@ -349,7 +354,7 @@ func _process(_dt:float) -> void:
 				_publish()
 			# DEV_ONLY_BEGIN
 			"chest_mapping":
-				if role != "shogun" and e[1] in ["C","D"]:
+				if role != "shogun" and e[1] in ["C","D","E"]:
 					set_chest_mode(e[1])
 					_publish()
 			"soft_mask", "soft_toggle":

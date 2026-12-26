@@ -263,7 +263,6 @@ func _finish_actor() -> void:
 		return
 	suit = Suit.new()
 	suit.setup(actor)
-	_bind_chest_surface()
 	landing.bind_regions(suit)
 	tie.share_wet_material(suit._material)
 	pull=Pull.new()
@@ -277,6 +276,7 @@ func _finish_actor() -> void:
 	model_lod.bind(actor,role)
 	if lod_level != 0 and not model_lod.apply(lod_level,hair_cut):
 		push_error("Model LOD unavailable")
+	_bind_chest_surface()
 	water.setup(actor, suit, tie, hair_cut)
 	hair_pull=HairPull.new()
 	hair_pull.setup(actor,hair_cut)
@@ -336,7 +336,19 @@ func _refresh_debug() -> void:
 		chest_debug.refresh(dynamics, actor.hair, view_mode in [2,4])
 
 func _bind_chest_surface() -> void:
-	dynamics.direct_surface = chest_mode == "D"
+	dynamics.direct_surface = chest_mode in ["D","E"]
+	if suit.bone_map:
+		if chest_mode == "E" and suit.bone_map.lod == lod_level and suit._body.mesh == suit.bone_map.mapped_mesh:
+			return
+		suit.bone_map.detach()
+		suit.bone_map = null
+	if chest_mode == "E":
+		var mapping := preload("res://scripts/chest_bone_map.gd").new()
+		if mapping.setup(suit,dynamics,lod_level):
+			suit.bone_map = mapping
+			return
+		push_warning("E binding unavailable, restoring D surface")
+		chest_mode = "D"
 	suit.set_surface_mode(dynamics.direct_surface,lod_level)
 
 func set_chest_mode(value: String) -> bool:
@@ -344,11 +356,11 @@ func set_chest_mode(value: String) -> bool:
 		return false
 	if value == chest_mode:
 		return true
-	var mask := soft_mask if chest_mode in ["C","D"] else DEFAULT_SOFT_MASK
-	return _replace_chest(value, mask if value in ["C","D"] else 0)
+	var mask := soft_mask if chest_mode in ["C","D","E"] else DEFAULT_SOFT_MASK
+	return _replace_chest(value, mask if value in ["C","D","E"] else 0)
 
 func set_soft_mask(mask: int) -> bool:
-	if mask < 0 or mask > 7 or not dynamics or chest_mode not in ["C","D"] or role not in ["eve", "tachy"]:
+	if mask < 0 or mask > 7 or not dynamics or chest_mode not in ["C","D","E"] or role not in ["eve", "tachy"]:
 		return false
 	if mask == soft_mask:
 		return true
@@ -360,7 +372,7 @@ func set_soft_mask(mask: int) -> bool:
 	return true
 
 func set_lod_level(level: int) -> bool:
-	if level < 0 or level > 2 or role == "shogun" or chest_mode not in ["C","D"]: return false
+	if level < 0 or level > 2 or role == "shogun" or chest_mode not in ["C","D","E"]: return false
 	if level == lod_level: return true
 	return _replace_chest(chest_mode,soft_mask,level)
 
@@ -745,7 +757,7 @@ func _step_chest(dt: float, animate: bool) -> void:
 		else:
 			if dynamics.direct_surface and i == steps-1:
 				var start := Time.get_ticks_usec()
-				dynamics.update_render_surface(suit)
+				dynamics.update_render_surface(suit.bone_map if suit.bone_map else suit)
 				dynamics.last_step_us += Time.get_ticks_usec()-start
 			if dt > 0.0: chest_profile.live.record(dynamics)
 	if dt > 0.0:

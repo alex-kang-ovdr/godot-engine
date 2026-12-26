@@ -149,7 +149,7 @@
       if(queue.at(-1)?.[0]===cmd) queue.pop();
       enqueue([cmd,value]);
     }
-    if(cmd==='chest_mapping' && ['C','D'].includes(value)) enqueue([cmd,value]);
+    if(cmd==='chest_mapping' && ['C','D','E'].includes(value)) enqueue([cmd,value]);
     if(cmd==='soft_mask' && Number.isInteger(value) && value>=0 && value<=7) enqueue([cmd,value]);
     if(cmd==='soft_toggle' && [1,2,4].includes(value)) enqueue([cmd,value]);
     if(cmd==='walk_region_view' && Array.isArray(value) && [0,1,2].includes(value[0]) && Number.isFinite(value[1])) enqueue([cmd,...value]);

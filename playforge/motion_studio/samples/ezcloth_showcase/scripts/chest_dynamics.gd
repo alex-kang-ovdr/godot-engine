@@ -31,6 +31,12 @@ const SURFACE_ROWS := [
 	[8,113,-54,112,112,123,131,133,127,98],
 	[20,95,-72,115,114,114,106,96,72,41]]
 const EVE_OUTER_X := [80,93,104,111,114,109,99,91]
+# Arm-side anchors follow the torso behind the widest part of the shell.
+# X/Z in mm. Keep the interior samples and LOD indices unchanged.
+const SIDE_RIM := {
+	"eve": [[87,49],[96,48],[102,48],[107,49],[109,50],[106,50],[101,49],[96,46]],
+	"tachy": [[93,43],[104,44],[113,46],[116,48],[117,49],[115,48],[108,46],[99,43]],
+}
 var columns := 3
 var rows := 4
 const SAMPLE_WEIGHTS := [0.68, 0.12, 0.20]
@@ -136,6 +142,9 @@ const LOD_COLS := [[0,1,2,3,4,5,6],[0,2,3,4,6],[0,3,6]]
 # Bind coordinates in metres. Y is relative to the chest joint.
 static func surface_point(role: String, row: int, col: int) -> Vector3:
 	var data: Array = SURFACE_ROWS[row]
+	if col == 6 and SIDE_RIM.has(role):
+		var rim: Array = SIDE_RIM[role][row]
+		return Vector3(rim[0],data[2],rim[1])*0.001
 	var outer: float = EVE_OUTER_X[row] if role == "eve" else data[1]
 	return Vector3(lerpf(data[0],outer,col/6.0),data[2],data[3+col]+(1 if role == "eve" else 0))*0.001
 

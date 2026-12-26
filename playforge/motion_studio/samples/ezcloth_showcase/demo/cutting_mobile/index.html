@@ -382,21 +382,12 @@
     @media(max-width:400px) {
     }
     /* DEV_ONLY_BEGIN */
-    #bone-panel { position:absolute; z-index:4; left:50%; transform:translateX(-50%); bottom:6px; width:min(510px,calc(100% - 12px)); max-height:calc(100% - 50px); overflow:auto; padding:9px; background:#0b121cf5; border:1px solid #415164; border-radius:12px; font:600 12px system-ui; }
-    #bone-panel header { display:flex; align-items:center; gap:6px; }
-    #bone-panel strong { margin-right:auto; color:#8cebdc; }
-    #bone-panel button { height:26px; padding:0 8px; background:#213347; font-size:11px; }
-    #bone-panel .bone-switch, #sim-graph-panel .bone-switch { height:26px; padding:0 5px; border:1px solid #52667a; color:#c8d2df; background:#1a2634; font:600 11px system-ui; flex:none; }
-    #bone-panel .bone-switch[aria-pressed=true], #sim-graph-panel .bone-switch[aria-pressed=true] { color:#abffed; background:#16473f; border-color:#51cdb6; }
-    #bone-fields:has(input:disabled) { opacity:.5; }
-    @media(max-width:400px) {
-      #sim-graph-panel .bone-switch { padding:0 2px; font-size:10px; }
-      #sim-graph-panel:has(.bone-switch:not([hidden])) .sim-graph-head { gap:2px; }
-      #sim-graph-panel:has(.bone-switch:not([hidden])) #chest-mapping { width:68px; }
-      #sim-graph-panel:has(.bone-switch:not([hidden])) #sim-graph-save { padding:0 3px; }
-      #bone-panel header { gap:3px; }
-    }
-    #bone-panel #bone-save { color:#09201f; background:#68e7d4; }
+    #chest-settings { display:flex; align-items:center; gap:8px; }
+    #chest-tabs { display:flex; flex:1; gap:2px; padding:2px; border-radius:8px; background:#0a121c; border:1px solid #35495c; }
+    #chest-tabs button { flex:1; height:25px; border:1px solid transparent; background:transparent; color:#aabbcd; font:600 12px system-ui; border-radius:6px; }
+    #chest-tabs [aria-selected=true] { color:#abffed; background:#16473f; border-color:#51cdb6; }
+    #cloth-settings { display:flex; flex-direction:column; gap:6px; }
+    #sim-graph-panel #bone-simulation { height:26px; flex:none; padding:0 5px; font-size:11px; }
     #bone-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 12px; margin-top:6px; }
     #bone-fields label { display:grid; grid-template-columns:1fr auto; color:#c6d5e6; font-size:11px; }
     #bone-fields output { color:#78e3d1; font-variant-numeric:tabular-nums; }
@@ -604,7 +595,7 @@
     @media(max-width:450px) {
       .sim-graph-head { gap:3px; }
       #sim-graph-panel select.sim-graph-parts { width:90px; }
-      #sim-graph-panel:has(#chest-mapping:not([hidden])) select.sim-graph-parts { width:56px; }
+
       #chest-mapping { max-width:82px; font-size:10px; }
       #graph-cost { font-size:9px; }
       #sim-graph-panel .spring-field .spring-toggle::after { content:''; }
@@ -764,23 +755,11 @@
       </div>
     </div>
     <!-- DEV_ONLY_BEGIN -->
-    <section id="bone-panel" aria-label="가슴 본 설정" hidden>
-      <header><strong>가슴 본</strong>
-        <button type="button" class="bone-switch" aria-pressed="true" aria-label="가슴 본 시뮬레이션">본 ON</button>
-        <button type="button" id="bone-reset">기본값</button>
-        <button type="button" id="bone-save" title="현재 캐릭터의 본과 그래프 설정 저장">저장</button>
-        <button type="button" id="bone-close" aria-label="가슴 본 설정 닫기">×</button>
-      </header>
-      <div id="bone-fields"></div>
-    </section>
-    <section id="sim-graph-panel" role="region" aria-label="심메시 그래프 조절" hidden>
+    <section id="sim-graph-panel" role="region" aria-label="EzCloth 설정" hidden>
       <div class="sim-graph-head">
         <select class="sim-graph-parts" aria-label="적용 부위"></select>
         <button type="button" id="sim-graph-view" class="sim-graph-icon" aria-label="선택 부위 보기"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg></button>
-        <select id="chest-mapping" aria-label="가슴 매핑 방식" hidden>
-          <option value="C">C 본</option><option value="D">D 표면</option>
-        </select>
-        <button type="button" id="graph-bone-toggle" class="bone-switch" aria-pressed="true" aria-label="가슴 본 시뮬레이션" hidden>본 ON</button>
+        <button type="button" class="spring-toggle" id="bone-simulation" aria-pressed="true" aria-controls="bone-fields" aria-label="본 시뮬레이션" hidden>본</button>
         <span id="graph-cost" title="선택 부위 솔버별 최근 1회 실행 시간의 합"></span>
         <span id="sim-graph-status">Ref Pos 강성</span>
         <div class="sim-graph-actions">
@@ -789,6 +768,19 @@
           <button type="button" id="sim-graph-close" class="sim-graph-icon" aria-label="그래프 팝업 접기" title="팝업 접기">×</button>
         </div>
       </div>
+      <div id="chest-settings" hidden>
+        <div id="chest-tabs" role="tablist" aria-label="가슴 물리 설정">
+          <button type="button" id="tab-bone" role="tab" aria-controls="bone-panel" aria-selected="false" tabindex="-1">Bone</button>
+          <button type="button" id="tab-cloth" role="tab" aria-controls="cloth-settings" aria-selected="true">Cloth</button>
+        </div>
+        <select id="chest-mapping" aria-label="가슴 매핑 방식">
+          <option value="C">C 본</option><option value="D">D 표면</option><option value="E">E 본 매핑</option>
+        </select>
+      </div>
+      <div id="bone-panel" role="tabpanel" aria-labelledby="tab-bone" hidden>
+        <div id="bone-fields"></div>
+      </div>
+      <div id="cloth-settings">
       <div class="spring-controls" role="group" aria-label="고정점 선택 및 스프링 강성">
         <div class="spring-field pin-range" title="뿌리부터 고정할 범위 · 0%는 원래 고정점만 유지">
           <label for="fixed_pct-value">고정점 선택</label>
@@ -856,6 +848,7 @@
             </div>
           </div>
         </div>
+      </div>
       </div>
     </section>
     <!-- DEV_ONLY_END -->
@@ -1089,7 +1082,6 @@
     }
     deformButton.addEventListener('click', () => {
       if (!ready || switchingRole || !walkSettings) return;
-      if (!bonePanel.hidden) { boneDismissed=true; bonePanel.hidden=true; }
       if (walkParamsPanel.hidden && !simGraphPanel.hidden) sendCommand('graph_close');
       showWalkParams(walkParamsPanel.hidden);
     });
@@ -1135,6 +1127,7 @@
     function showSwitching(role) {
     // DEV_ONLY_BEGIN
       graphVersion = '';
+      showChestTab(false);
       graphDrag = null;
       graphData = {};
       syncSimGraphVisibility();
@@ -1205,7 +1198,7 @@
     // DEV_ONLY_END
       if (state.tool) latestTool = state.tool;
     // DEV_ONLY_BEGIN
-      if (['C','D'].includes(state.chest_mode)) chestMapping.value = state.chest_mode;
+      if (['C','D','E'].includes(state.chest_mode)) chestMapping.value = state.chest_mode;
     // DEV_ONLY_END
       for (const button of commands) {
         button.disabled = state.busy;
@@ -1228,7 +1221,7 @@
       if (Number.isFinite(state.yaw)) latestState.yaw = state.yaw;
       if (Number.isFinite(state.backlight)) latestState.backlight = state.backlight;
       if (Number.isFinite(state.spin)) latestState.spin = state.spin;
-      lodButton.hidden = state.role === 'shogun' || !['C','D'].includes(state.chest_mode);
+      lodButton.hidden = state.role === 'shogun' || !['C','D','E'].includes(state.chest_mode);
       if (Number.isInteger(state.lod)) syncLod(state.lod);
     // DEV_ONLY_BEGIN
       receiveBones(state);
@@ -1237,7 +1230,7 @@
     // DEV_ONLY_END
       if (Number.isInteger(state.view_mode)) syncViewMode(state.view_mode);
     // DEV_ONLY_BEGIN
-      syncSimGraphVisibility(state.graph_editing, state.view_mode === 1);
+      syncSimGraphVisibility(state.graph_editing);
     // DEV_ONLY_END
       if (Array.isArray(state.wind) && state.wind.length === 5) latestState.wind = state.wind.slice();
       syncGizmos();
@@ -1298,11 +1291,45 @@
     const viewModeLabels = ['기본', '심메시', '본', '충돌체'];
     // DEV_ONLY_BEGIN
     const bonePanel = find('#bone-panel');
-    let boneDismissed = false;
-    const boneSwitches = document.querySelectorAll('.bone-switch');
-    for (const button of boneSwitches) button.addEventListener('click',()=>{
-      sendValue('bone_tune',{enabled:button.getAttribute('aria-pressed') !== 'true'});
-    });
+    const clothSettings = find('#cloth-settings');
+    const chestSettings = find('#chest-settings');
+    const chestTabs = [...find('#chest-tabs').querySelectorAll('[role=tab]')];
+    function showChestTab(bone) {
+      const chest = graphPart === 'chest';
+      bone = chest && bone;
+      chestSettings.hidden = !chest;
+      boneSimulation.hidden = !chest;
+      bonePanel.hidden = !bone;
+      clothSettings.hidden = bone;
+      if (chest) {
+        clothSettings.setAttribute('role','tabpanel');
+        clothSettings.setAttribute('aria-labelledby','tab-cloth');
+      } else {
+        clothSettings.removeAttribute('role');
+        clothSettings.removeAttribute('aria-labelledby');
+      }
+      for (const tab of chestTabs) {
+        const active = tab.id === (bone ? 'tab-bone' : 'tab-cloth');
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+      }
+      const reset = find('#sim-graph-reset');
+      reset.title = bone ? '가슴 본 물리 초기화' : '선택 부위 클로스 초기화';
+      reset.setAttribute('aria-label',reset.title);
+    }
+    for (const tab of chestTabs) {
+      tab.addEventListener('click', () => {
+        showChestTab(tab.id === 'tab-bone');
+        if (bonePanel.hidden) drawAllSimGraphs();
+      });
+      tab.addEventListener('keydown', e => {
+        if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+        e.preventDefault();
+        const target = e.key === 'Home' ? chestTabs[0] : e.key === 'End' ? chestTabs[1] : chestTabs.find(t => t !== tab);
+        target.focus();
+        target.click();
+      });
+    }
     const boneFields = [
       ['stiffness','복원 강성',1,0.001,''],['damping','감쇠',1,0.001,''],
       ['angle','회전 한계',180,0.1,'°'],['alpha','본 블렌드',1,0.01,''],
@@ -1321,21 +1348,14 @@
       });
       return {key,slider,update};
     });
-    find('#bone-close').onclick=()=>{boneDismissed=true;bonePanel.hidden=true};
-    find('#bone-reset').onclick=()=>sendValue('bone_tune',{});
-    find('#bone-save').onclick=()=>sendCommand('ez_curve_save');
+    const boneSimulation = find('#bone-simulation');
+    boneSimulation.addEventListener('click', () => {
+      sendValue('bone_tune', {enabled:boneSimulation.getAttribute('aria-pressed') !== 'true'});
+    });
     function receiveBones(state) {
-      if (state.view_mode !== 2 || state.role !== latestBoneRole) boneDismissed=false;
-      latestBoneRole=state.role;
-      const enabled = state.bone_options?.enabled !== false;
-      for (const button of boneSwitches) {
-        button.setAttribute('aria-pressed',String(enabled));
-        button.textContent=enabled?'본 ON':'본 OFF';
-      }
-      const visible = state.view_mode===2 && state.bone_options && !state.busy && !boneDismissed;
-      if (visible && bonePanel.hidden && !walkParamsPanel.hidden) showWalkParams(false);
-      bonePanel.hidden=!visible;
-      if (!visible) return;
+      if (!state.graph_editing || !state.bone_options) return;
+      const enabled = state.bone_options.enabled !== false;
+      boneSimulation.setAttribute('aria-pressed', String(enabled));
       for (const {key,slider,update} of boneFields) {
         slider.disabled = !enabled;
         if (slider.matches(':active')) continue;
@@ -1343,7 +1363,6 @@
         update();
       }
     }
-    let latestBoneRole='';
     const simGraphPanel = find('#sim-graph-panel');
     const clothButton = find('#ezcloth-btn');
     const partView = find('#sim-graph-view');
@@ -1360,8 +1379,8 @@
       ][mode]);
     }
     const simGraphStatus = find('#sim-graph-status');
-    function syncSimGraphVisibility(open = false, clothView = false) {
-      const visible = clothView && open && Object.keys(graphData).length > 0;
+    function syncSimGraphVisibility(open = false) {
+      const visible = open && Object.keys(graphData).length > 0;
       const opening = visible && simGraphPanel.hidden;
       simGraphPanel.hidden = !visible;
       clothButton.hidden = fixedProfile || !ready;
@@ -1707,8 +1726,7 @@
       for (const b of refButtons) b.setAttribute('aria-pressed',String(b.dataset.refCurve === refCurve));
       syncSprings();
       graphParts.value = graphPart;
-      chestMapping.hidden = graphPart !== 'chest';
-      find('#graph-bone-toggle').hidden = chestMapping.hidden;
+      showChestTab(!bonePanel.hidden);
       for (const card of simGraphPanel.querySelectorAll('[data-graph]')) {
         card.setAttribute('aria-selected', String(card.dataset.graph === (activeGraph === 'bend' ? 'bend' : 'base')));
       }
@@ -1721,6 +1739,7 @@
     }
     function drawAllSimGraphs() {
       syncGraphChrome();
+      if (clothSettings.hidden) return;
       drawSimGraph(refCurve);
       drawSimGraph('bend');
     }
@@ -1793,7 +1812,8 @@
       });
     }
     find('#sim-graph-reset').addEventListener('click', () => {
-      sendValue('ez_curve_reset', { part: graphPart, graph: 'all' });
+      if (!bonePanel.hidden) sendValue('bone_tune', {});
+      else sendValue('ez_curve_reset', { part: graphPart, graph: 'all' });
     });
     for (const card of simGraphPanel.querySelectorAll('[data-graph]')) {
       const curveKey = () => card.dataset.graph === 'bend' ? 'bend' : refCurve;
