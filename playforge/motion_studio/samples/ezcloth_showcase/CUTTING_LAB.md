@@ -63,6 +63,10 @@ node tools/cutting_assets.mjs
 node tools/serve_cutting.mjs
 ~~~
 
+한 탭에서는 처음 선택한 캐릭터의 모델과 솔버를 보관한다. 다른 캐릭터를 보는 동안에는 해당 장면을 숨기고 처리를 중지한다. 다시 선택하면 절단, 젖음, 모션과 그래프 편집 상태를 이어서 사용한다. 카메라와 턴테이블, 바람, 중력, 시간 배율은 현재 설정을 공유한다. 새로고침하면 메모리의 장면은 해제되고 저장된 파일에서 다시 초기화한다.
+
+HTTPS 또는 localhost에서 엔진과 캐릭터 파일을 처음 사용할 때 브라우저 캐시에 저장한다. 웹 내보내기 후 모델이나 엔진 파일을 따로 교체했다면 배포 전에 `node tools/build_cutting_cache.mjs <웹 출력 폴더>`로 파일별 버전을 갱신한다. 그래프 설정 API는 캐시하지 않는다. `node tests/cutting_cache.cjs http://127.0.0.1:8794/`로 새로고침과 캐릭터 재선택 시 다운로드 여부를 확인한다.
+
 별도 터미널에서 cloudflared tunnel --url http://127.0.0.1:8794 로 연결한다. Chrome과 Playwright를 설치한 환경에서 node tests/cutting_mobile.cjs 뒤에 접속 URL을 붙여 두 캐릭터의 터치 조작을 확인한다. [모바일 증적 폴더](../../test-results/tearing/mobile/)에 스크린샷이 저장된다.
 
 [타키 복부 수정 전](../../test-results/tearing/waist/before_tachy_wide.png) · [수정 후](../../test-results/tearing/waist/tachy_wide.png) · [이브 복부](../../test-results/tearing/waist/eve_wide.png)
@@ -89,3 +93,18 @@ node tools/serve_cutting.mjs
 [복구 시간 검증 영상](../../test-results/tearing/repair/EzCloth-Cutting.mp4) · [프레임별 검사 결과](../../test-results/tearing/repair/gpu.log). 복구 영상은 카메라와 자세를 고정하고 60 Hz 시뮬레이션을 24 fps로 표본화한다. 손을 뗀 순간부터 시간을 표시한다. 120번째 물리 스텝에 복구를 시작하고 165번째에 절반, 210번째에 완료한다.
 
 [GPU 로그](../../test-results/tearing/cutting/gpu.log) · [영상](../../test-results/tearing/cutting/EzCloth-Cutting.mp4) · [이브 포니테일](../../test-results/tearing/cutting/eve_fall.png) · [이브 앞머리](../../test-results/tearing/cutting/eve_bangs.png) · [타키 의상](../../test-results/tearing/cutting/tachy_motion.png) · [타키 커팅](../../test-results/tearing/cutting/tachy_fall.png)
+
+## 개발용 편집 기능과 배포
+
+- 로컬 편집 빌드는 `./tools/build_cutting_web.ps1`로 생성한다.
+- 저장된 튜닝을 고정한 배포본은 `./tools/build_cutting_web.ps1 -Experiment`로 생성한다. 출력은 기본적으로 `local/cutting-web-experiment`이다.
+- PlayHub Dev에 게시할 때는 `./tools/build_cutting_web.ps1 -Publish`를 사용한다. 배포용 Godot 내보내기와 프로필 검증을 자동 실행한다. 편집 폴더를 직접 업로드하지 않는다.
+- 개발용 기능은 `demo/cutting_mobile/index.html`, `bridge.js`, `main.gd`, `scripts/suit_tear.gdshader`에서 각 언어의 한 줄 주석으로 `DEV_ONLY_BEGIN`과 `DEV_ONLY_END`를 각각 독립된 줄에 둔다. UI, 이벤트, 저장 요청, 상태 전송을 모두 감싼다. 저장값 읽기와 물리 적용은 블록 밖에 둔다.
+- `node --test tests/cutting_release.test.mjs tests/cutting_profile.test.mjs`로 마커와 프로필 처리를 검사한다. 배포 과정에서 현재 소스의 편집 코드 제거 결과가 PCK에 없으면 업로드 전에 중단한다.
+
+
+### 착지 반응 영역 편집
+
+편집 패널을 펼치면 선택한 부위의 중심이 양쪽 의상 뒷면에 흰 점으로 나타난다. 빨강은 영향이 큰 곳, 파랑은 영향이 작은 곳이다. 히트맵은 보행 속도와 무관하게 정점별 감쇠 가중치를 보여 준다. 패널을 접으면 기존 시점으로 돌아간다.
+
+상하와 좌우는 cm 단위이며 좌우의 양수는 몸 바깥쪽이다. 깊이는 기준 자세의 의상 표면에서 자동으로 찾는다. 구 반경은 엉덩이 15cm, 허벅지 20cm가 기본이다. 저장 파일의 `range`는 기본 반경에 대한 배율로 유지한다. 이전 프로필의 세 번째 오프셋은 읽을 수 있지만 깊이 계산에는 사용하지 않는다.

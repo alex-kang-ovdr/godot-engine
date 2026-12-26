@@ -43,46 +43,18 @@ const url=process.argv[2]||'http://127.0.0.1:8794/';
       try{await page.waitForFunction(([key,val])=>!window.lastState.busy&&window.lastState[key]===val,[key,val],{timeout:150000})}
       catch(e){await shot('failed-'+key);throw e}
     }
-    if (process.argv.includes('--hair-physics')) {
-      const hair=page.locator('#hair-physics'), tie=page.locator('#tie-physics');
-      for (const role of ['tachy','eve']) {
-        if(role==='eve'){await tap(role);await waitState('role',role)}
-        const before=await camSnap();
-        assert(await hair.isVisible());
-        assert.equal(await tie.isVisible(),role==='eve');
-        assert.equal(await page.evaluate(()=>window.lastState.hairEz),true);
-        assert((await hair.innerText()).includes('EzCloth 60Hz'));
-        assert.equal(await hair.evaluate(el=>el.tagName),'SPAN');
+    if (process.argv.includes('--hair-physics') || process.argv.includes('--tie-physics')) {
+      for (const role of ['tachy','eve','tachy']) {
+        if (await page.evaluate(()=>window.lastState.role) !== role) {
+          await tap(role);
+          await waitState('role',role);
+        }
+        assert.equal(await page.locator('#physics-toggles,#hair-physics,#tie-physics').count(),0);
         assert.equal(await page.evaluate(()=>window.lastState.hairEz),true);
         assert.equal(await page.evaluate(()=>window.lastState.tieEz),role==='eve');
-        if(role==='eve'){
-          assert((await tie.innerText()).includes('EzCloth 60Hz'));
-          assert.equal(await tie.evaluate(el=>el.tagName),'SPAN');
-          assert.equal(await page.evaluate(()=>window.lastState.hairEz),true);
-        }
-        assertCamSame(before,await camSnap(),'hair selection moved camera');
-        await shot(role+'-hair60');
       }
-      await tap('tachy');await waitState('role','tachy');
-      assert.equal(await page.evaluate(()=>window.lastState.hairEz),true);
       assert.equal(errors,0);
-      console.log('HAIR SWITCH OK');
-      return;
-    }
-    if (process.argv.includes('--tie-physics')) {
-      const control=page.locator('#tie-physics');
-      assert(await control.isHidden());
-      await tap('eve'); await waitState('role','eve');
-      const before=await camSnap();
-      assert.equal(await page.evaluate(()=>window.lastState.tieEz),true);
-      assert((await control.innerText()).includes('EzCloth 60Hz'));
-      assert.equal(await control.evaluate(el=>el.tagName),'SPAN');
-      assertCamSame(before,await camSnap(),'tie status moved camera');
-      await shot('tie-ez60');
-      await tap('tachy'); await waitState('role','tachy');
-      assert(await control.isHidden());
-      assert.equal(errors,0);
-      console.log('TIE SWITCH OK');
+      console.log('PASS physics active without status badges');
       return;
     }
     async function sendCmd(cmd,value){

@@ -18,32 +18,23 @@ const PROFILES := {
 const SHARED := {"gain": 0.68, "damping": 0.120, "travel": 0.032, "tilt": 0.0}
 const WEIGHTS := [0, 0, 0, 0.72, 0.89, 0.73, 0.88, 1.0, 0.90, 0.75, 0.94, 0.78]
 
-# Bind-pose suit samples in mm, averaged across the sagittal plane.
-# Each row stores inner/outer X, Y relative to the joint, then seven Z samples.
-const SURFACES := {
-	"eve": [
-		[18,70,50,88,88,89,90,90,89,89],
-		[10,86,30,109,107,108,111,115,108,99],
-		[6,99,10,122,120,125,130,130,127,105],
-		[5,105,-5,127,127,134,137,139,131,111],
-		[5,108,-20,129,129,136,139,140,133,110],
-		[5,106,-35,129,129,134,136,137,130,108],
-		[8,99,-50,128,127,129,130,128,121,99],
-		[20,83,-64,124,126,120,119,116,103,82]],
-	"tachy": [
-		[18,78,50,79,81,83,82,79,74,66],
-		[10,93,30,91,97,101,102,99,93,75],
-		[6,103,10,100,110,119,124,124,120,103],
-		[5,111,-5,104,118,129,134,136,129,112],
-		[5,115,-20,106,122,134,140,140,128,113],
-		[5,115,-35,109,118,133,140,139,134,114],
-		[8,108,-50,111,111,126,133,137,132,118],
-		[20,94,-64,114,112,107,121,124,122,115]]
-}
+# Shared half-surface in mm. Fit Eve's width per row before mirroring.
+# Inner/outer X, joint-relative Y, then seven depth samples.
+const SURFACE_ROWS := [
+	[18,85,58,73,74,74,73,68,60,49],
+	[10,100,34,88,94,97,97,92,79,51],
+	[6,110,12,99,110,119,123,122,114,63],
+	[5,117,-5,104,119,130,135,135,125,98],
+	[5,121,-20,106,122,135,140,139,131,98],
+	[5,121,-37,109,118,134,140,136,130,95],
+	[8,113,-54,112,112,123,131,133,127,98],
+	[20,95,-72,115,114,114,106,96,72,41]]
+const EVE_OUTER_X := [80,93,104,111,114,109,99,91]
 var columns := 3
 var rows := 4
 const SAMPLE_WEIGHTS := [0.68, 0.12, 0.20]
 var mirrored_grid := false
+var surface_pins := PackedInt32Array()
 var surface_weights := PackedFloat32Array(WEIGHTS)
 var surface_rest := PackedVector3Array()
 var samples := PackedInt32Array([7,4,10])
@@ -130,8 +121,29 @@ var surface_delta := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
 const LOD_ROWS := [[0,1,2,3,4,5,6,7],[0,1,2,4,6,7],[0,2,4,7]]
 const LOD_COLS := [[0,1,2,3,4,5,6],[0,2,3,4,6],[0,3,6]]
 
+# Bind coordinates in metres. Y is relative to the chest joint.
+static func surface_point(role: String, row: int, col: int) -> Vector3:
+	var data: Array = SURFACE_ROWS[row]
+	var outer: float = EVE_OUTER_X[row] if role == "eve" else data[1]
+	return Vector3(lerpf(data[0],outer,col/6.0),data[2],data[3+col]+(1 if role == "eve" else 0))*0.001
+
+var direct_surface := false
+var _surface_drivers: Array[Transform3D] = [Transform3D.IDENTITY,Transform3D.IDENTITY]
+var render_deltas := PackedVector3Array()
+
+func update_render_surface(suit) -> void:
+	# Once after the last substep. Only 112 vectors cross the render boundary.
+	if render_deltas.is_empty(): render_deltas.resize(112)
+	var points: PackedVector3Array = patches[0].points
+	for side in 2:
+		var driver := _surface_drivers[side]
+		var start := side*rest.size()
+		for id in range(start,start+rest.size()):
+			render_deltas[id] = points[id] - driver * surface_rest[id]
+	suit.upload_surface(render_deltas)
+
 func _build_surface(role: String, lod: int) -> void:
-	if SURFACES.has(role):
+	if role in ["eve", "tachy"]:
 		var origin := rig.get_bone_global_rest(tips[0]).origin
 		var center := Vector3(0.056,-0.018,0.068) if role == "eve" else Vector3(0.063,-0.023,0.068)
 		shell_center = center - Vector3(origin.x,0,origin.z)
@@ -141,18 +153,23 @@ func _build_surface(role: String, lod: int) -> void:
 			columns = LOD_COLS[lod].size()
 			rows = LOD_ROWS[lod].size()
 			var col_peak := 4 - lod if lod < 2 else 1
-			samples = PackedInt32Array([LOD_ROWS[lod].find(4)*columns+col_peak,LOD_ROWS[lod].find(2)*columns+col_peak,(rows-2 if lod != 2 else rows-1)*columns+col_peak])
+			samples = PackedInt32Array([LOD_ROWS[lod].find(4)*columns+col_peak,LOD_ROWS[lod].find(2)*columns+col_peak,(rows-2)*columns+col_peak])
 			surface_weights.clear()
+			surface_pins.clear()
 			for row in LOD_ROWS[lod]:
-				var data: Array = SURFACES[role][row]
 				for col in LOD_COLS[lod]:
 					var t := float(col)/6.0
-					var x := lerpf(data[0],data[1],t)
-					rest.append(Vector3(x,data[2],data[3+col])*0.001 - Vector3(origin.x,0,origin.z))
-					var mobility: float = [0,0.46,0.80,0.95,1,0.96,0.85,0.66][row]
+					rest.append(surface_point(role,row,col) - Vector3(origin.x,0,origin.z))
+					# Columns run from sternum to arm on both mirrored halves.
+					if row == 0 or row == 7 or col == 6:
+						surface_pins.append(rest.size()-1)
+						surface_weights.append(0.0)
+						continue
+					var mobility: float = [0,0.46,0.80,0.95,1,0.96,0.85,0][row]
 					surface_weights.append(mobility * (1.0 - 0.2 * absf(2*t-1)))
 			return
 	# Legacy non-combined profiles use the original light grid.
+	surface_pins = PackedInt32Array(range(columns))
 	for row in rows:
 		for col in columns:
 			rest.append(Vector3((col - 1) * 0.039, (2 - row) * 0.038,
@@ -392,9 +409,12 @@ func _native_step(reset: bool) -> bool:
 			_region_shift[i] = patch.solver.get_region_shift(i) if forearm_support and _volume_enabled else Vector3.ZERO
 			parent.origin += _region_shift[i]
 			var first := i * rest.size()
-			for k in columns:
+			for k in surface_pins:
 				pin_error = maxf(pin_error, points[first + k].distance_to(parent * surface_rest[first + k]))
 			surface_delta[i] = Vector3.ZERO
+			if direct_surface:
+				_surface_drivers[i] = parent
+				continue
 			for j in samples.size():
 				var id := first + samples[j]
 				surface_delta[i] += (points[id] - parent * surface_rest[id]) * SAMPLE_WEIGHTS[j]

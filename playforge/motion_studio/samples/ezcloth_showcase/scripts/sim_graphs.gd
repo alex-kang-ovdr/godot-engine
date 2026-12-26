@@ -2,14 +2,15 @@ extends RefCounted
 
 # Only edited curves are passed to solvers. Identity curves are UI defaults.
 const KEYS := ["base", "reference_pose", "bend"]
+const REF_MAX_CM := 10.0
 const FREE_LIMIT := 0.01
-const FIXED := 1.0
 
 static func strength(curves: Dictionary, t: float) -> float:
 	return sample(curves.base,t) if curves.has("base") else 1.0
 
 static func fixed(curves: Dictionary, t: float) -> bool:
-	return curves.has("base") and strength(curves,t) >= FIXED
+	var end := float(curves.get("fixed_pct", 0.0))
+	return end > 0.0 and t * 100.0 <= end + 0.00001
 
 static func distance_strength(curves: Dictionary, t: float) -> float:
 	var k := strength(curves,t)
@@ -17,7 +18,7 @@ static func distance_strength(curves: Dictionary, t: float) -> float:
 
 static func travel_cm(curves: Dictionary, t: float, fallback: float) -> float:
 	if not curves.has("reference_pose") or distance_strength(curves,t) <= 0.0: return fallback
-	return 100.0 * sample(curves.reference_pose,t)
+	return REF_MAX_CM * sample(curves.reference_pose,t)
 
 static func bind_radial_mask(profile: Dictionary, curves: Dictionary, depths: PackedFloat32Array) -> void:
 	if not curves.has("base"): return
@@ -35,6 +36,14 @@ var saved := ""
 var dirty := false
 var overlay := false
 var authored_ranges := {}
+const PARAMS := ["fixed_pct","standard","stretch","bend_angle","min_normal","min_cm"]
+var extra_defaults := {}
+
+static func bind_options(config: Dictionary, curves: Dictionary) -> void:
+	if curves.has("bend_angle"): config.bendMaxAngleDeg = curves.bend_angle
+	if curves.has("min_normal"): config.enableMinNormal = curves.min_normal
+	if curves.has("min_cm"): config.minNormalSlackCm = curves.min_cm
+
 var standard_defaults := {}
 var stretch_defaults := {}
 
@@ -70,10 +79,13 @@ func start(lab) -> void:
 		labels.tie = "넥타이"
 	overrides = {}
 	authored_ranges = {}
+	extra_defaults = {}
 	standard_defaults = {}
 	stretch_defaults = {}
 	for key in labels:
 		overrides[key] = {}
+		# Null uses the authored per-particle support planes.
+		extra_defaults[key] = {"fixed_pct":0.0,"bend_angle":180.0,"min_normal":lab.role != "shogun","min_cm":null}
 		authored_ranges[key] = _range_preview(lab,key)
 		if lab.role == "shogun":
 			standard_defaults[key] = lab.actor.armor.group_tuning[key].stiffness
@@ -114,8 +126,15 @@ func _range_preview(lab, id: String) -> Dictionary:
 	var last := maxi(0, radii.size() / stride - 1)
 	for t in [0.0,0.5,1.0]:
 		var cm := 0.0 if radii.is_empty() else radii[roundi(t * last) * stride]
-		pts.append({"x":t,"y":clampf(cm * 0.01,0.0,1.0)})
+		pts.append({"x":t,"y":clampf(cm / REF_MAX_CM,0.0,1.0)})
 	return {"y_min":0,"y_max":1,"points":pts}
+
+func profile_json() -> String:
+	var profile := overrides.duplicate(true)
+	for id in profile:
+		# An explicit zero distinguishes independent strength from legacy pins.
+		if profile[id].has("base"): profile[id].fixed_pct = data[id].fixed_pct
+	return JSON.stringify(profile)
 
 func mark_saved() -> void:
 	saved = JSON.stringify(data)
@@ -126,7 +145,14 @@ func restore(lab, json: String) -> void:
 	if not stored is Dictionary: return
 	for id in labels:
 		if not stored.get(id) is Dictionary: continue
-		for param in ["standard","stretch"]:
+		# Legacy curves used a flat strength of 1 at the root to add pins.
+		if not stored[id].has("fixed_pct") and _valid(stored[id].get("base")):
+			var end := 0.0
+			for point in stored[id].base.points:
+				if point.y < 1.0: break
+				end = float(point.x)
+			if end > 0.0: change(lab,"ez_fixed_pct_set",{"part":id,"value":end*100.0})
+		for param in PARAMS:
 			if stored[id].has(param):
 				change(lab,"ez_" + param + "_set",{"part":id,"value":stored[id][param]})
 		for key in KEYS:
@@ -145,14 +171,15 @@ func _refresh() -> void:
 	for id in labels:
 		data[id] = {"standard":overrides[id].get("standard",standard_defaults[id]),
 			"stretch":overrides[id].get("stretch",stretch_defaults[id])}
+		for param in extra_defaults[id]:
+			data[id][param] = overrides[id].get(param,extra_defaults[id][param])
 		for key in KEYS:
 			var y := 1.0
-			if key == "base": y = 0.999
 			if key == "reference_pose":
 				data[id][key] = overrides[id].get(key,authored_ranges[id])
 				continue
 			data[id][key] = overrides[id].get(key, {"y_min":0,"y_max":1,
-				"points":[{"x":0,"y":1.0 if key == "base" else y},{"x":0.5,"y":y},{"x":1,"y":y}]})
+				"points":[{"x":0,"y":y},{"x":0.5,"y":y},{"x":1,"y":y}]})
 	dirty = JSON.stringify(data) != saved
 
 func heat(id: String, t: float, original: float) -> float:
@@ -168,19 +195,33 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 	var selected := str(msg.get("activeGraph",active))
 	if selected not in KEYS or (target != "all" and not labels.has(target)): return false
 	match cmd:
+		"ez_min_normal_set":
+			if typeof(msg.get("value")) != TYPE_BOOL: return false
+		"ez_fixed_pct_set":
+			if typeof(msg.get("value")) not in [TYPE_FLOAT,TYPE_INT]: return false
+			if not is_finite(msg.value) or msg.value < 0 or msg.value > 100: return false
+		"ez_min_cm_set", "ez_bend_angle_set":
+			if typeof(msg.get("value")) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(msg.value): return false
+			if cmd == "ez_min_cm_set":
+				if msg.value < 0 or msg.value > 10: return false
+			elif msg.value < 1 or msg.value > 180: return false
 		"ez_standard_set", "ez_stretch_set":
 			if typeof(msg.get("value")) not in [TYPE_FLOAT,TYPE_INT]: return false
 			if not is_finite(msg.value) or msg.value < 0 or msg.value > 1: return false
 		"ez_curve_set":
 			if key not in KEYS or not _valid(msg.get("curve")): return false
 		"ez_curve_reset":
-			if key not in ["all","graphs","standard","stretch"] and key not in KEYS: return false
+			if key not in ["all","graphs"] and key not in PARAMS and key not in KEYS: return false
 		"ez_curve_select": pass
 		_: return false
 	for id in labels:
 		if id != target and target != "all": continue
 		var next: Dictionary = overrides[id].duplicate(true)
-		if cmd in ["ez_standard_set","ez_stretch_set"]:
+		if cmd in ["ez_fixed_pct_set","ez_min_cm_set","ez_min_normal_set","ez_bend_angle_set"]:
+			var param := cmd.trim_prefix("ez_").trim_suffix("_set")
+			if msg.value == extra_defaults[id][param]: next.erase(param)
+			else: next[param] = msg.value
+		elif cmd in ["ez_standard_set","ez_stretch_set"]:
 			var param := "standard" if cmd == "ez_standard_set" else "stretch"
 			var defaults := standard_defaults if param == "standard" else stretch_defaults
 			if is_equal_approx(msg.value,defaults[id]): next.erase(param)
@@ -191,7 +232,13 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 			if key == "all": next.clear()
 			elif key == "graphs":
 				for graph in KEYS: next.erase(graph)
-			else: next.erase(key)
+				for param in extra_defaults[id]: next.erase(param)
+			else:
+				next.erase(key)
+				if key == "bend": next.erase("bend_angle")
+				if key == "reference_pose":
+					next.erase("min_normal")
+					next.erase("min_cm")
 		if next == overrides[id]: continue
 		if lab.role == "shogun":
 			if not lab.actor.apply_graphs(id, next, selected): return false

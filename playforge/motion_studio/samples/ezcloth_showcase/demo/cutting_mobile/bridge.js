@@ -1,5 +1,11 @@
 (() => {
   const send = data => parent.postMessage(data, location.origin);
+  // Replaced at packaging time. A fixed build never reads editor storage.
+  const fixedProfile = null;
+  let profile = fixedProfile || {};
+  // DEV_ONLY_BEGIN
+  const profileReady = fetch('../api/cutting-profile', {cache:'no-store'}).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  // DEV_ONLY_END
   const queue = [], pointers = new Map();
   // Overlap the first character transfer with the WebAssembly bootstrap.
   const initialRole = new URLSearchParams(location.search).get('role') === 'eve' ? 'eve' : 'tachy';
@@ -13,23 +19,50 @@
   function fail(message) { send({type:'cut-error', message}); }
   window.CutBridge = {
     initialRole,
+    get locked() {return fixedProfile !== null},
+    loadWalk() {return JSON.stringify(profile.walk || null)},
     loadGraphs(role) {
+      // DEV_ONLY_BEGIN
+      if (fixedProfile || profile.graphs?.[role]) return JSON.stringify(profile.graphs?.[role] || {});
       try {
-        const current=localStorage.getItem('cutting.graphs.v2.'+role);
+        const current=localStorage.getItem('cutting.graphs.v3.'+role);
         if(current) return current;
+        // v2 normalized Ref.Pos against 100 cm. Preserve the original record.
+        const previous=localStorage.getItem('cutting.graphs.v2.'+role);
+        if(previous) {
+          const parts=JSON.parse(previous);
+          for(const part of Object.values(parts)) {
+            for(const point of part.reference_pose?.points || []) point.y=Math.min(1,point.y*10);
+          }
+          return JSON.stringify(parts);
+        }
         // v1 used relative inverse radii and 1 meant a spring multiplier, not a pin.
         // Only bend curves have identical semantics. Keep the old record untouched.
         const old=JSON.parse(localStorage.getItem('cutting.graphs.v1.'+role) || '{}');
         return JSON.stringify(Object.fromEntries(Object.entries(old).filter(([,p])=>p?.bend).map(([id,p])=>[id,{bend:p.bend}])));
       }
       catch { return '{}'; }
+      // DEV_ONLY_END
+      return JSON.stringify(profile.graphs?.[role] || {});
     },
-    saveGraphs(role,json) {
+    // DEV_ONLY_BEGIN
+    async saveGraphs(role,json,revision) {
+      if (fixedProfile) return;
       let ok=false;
-      try { localStorage.setItem('cutting.graphs.v2.'+role,json); ok=true; } catch {}
+      try {
+        const res = await fetch('../api/cutting-profile', {method:'POST',
+          headers:{'Content-Type':'application/json'}, body:JSON.stringify({role,graphs:JSON.parse(json)})});
+        if (!res.ok) throw Error('save');
+        const saved = await res.json();
+        if (!saved.graphs?.[role]) throw Error('invalid save');
+        profile.graphs = saved.graphs;
+        try { localStorage.setItem('cutting.graphs.v3.'+role,json); } catch {}
+        ok=true;
+        enqueue(['graph_saved',role,revision]);
+      } catch {}
       send({type:'graph-saved',role,ok});
-      return ok;
     },
+    // DEV_ONLY_END
     contactMode: new URLSearchParams(location.search).get('contact') || 'edge',
     fail,
     state(json) {
@@ -79,27 +112,42 @@
         const magic = new DataView(body).getUint32(0,true);
         if (role === 'shogun' ? magic !== 0x43504447 : magic !== 0x46546c67) throw Error('invalid '+assetName);
         send({type:'cut-loading',progress:1});
+        // DEV_ONLY_BEGIN
+        profile=await profileReady;
+        // DEV_ONLY_END
         buffer=new Uint8Array(body);
       } catch(e) { console.error(e); fail('캐릭터를 불러올 수 없습니다. 연결을 확인해 주세요.') }
     }
   };
-  const actions = ['eve','tachy','shogun','suit','hair','cut','pull','water','press','camera','fringe','tie','home','full','motion','collider','view_mode','constraint_mode','lod'];
+  const actions = ['eve','tachy','shogun','suit','hair','cut','pull','water','press','camera','fringe','tie','home','full','motion','collider','view_mode','lod'];
+  // DEV_ONLY_BEGIN
+  actions.push('graph_open','graph_close');
+  // DEV_ONLY_END
   addEventListener('message', e => {
     if(e.origin!==location.origin || e.source!==parent || e.data?.type!=='cut-command') return;
     const {cmd,value}=e.data;
+    // DEV_ONLY_BEGIN
     if(cmd==='ez_curve_save') enqueue([cmd]);
-    if(['ez_curve_select','ez_curve_set','ez_curve_reset','ez_standard_set','ez_stretch_set'].includes(cmd) && value && typeof value==='object') {
+    if(['ez_curve_select','ez_curve_set','ez_curve_reset','ez_fixed_pct_set','ez_standard_set','ez_stretch_set','ez_min_normal_set','ez_min_cm_set','ez_bend_angle_set'].includes(cmd) && value && typeof value==='object') {
       const last=queue.at(-1);
       if(cmd==='ez_curve_set' && last?.[0]===cmd && last[1].part===value.part && last[1].graph===value.graph) queue.pop();
       enqueue([cmd,value]);
       return;
     }
+    if(cmd==='walk_settings' && value && typeof value==='object') {
+      if(queue.at(-1)?.[0]===cmd) queue.pop();
+      enqueue([cmd,value]);
+    }
+    if(cmd==='chest_mapping' && ['C','D'].includes(value)) enqueue([cmd,value]);
+    if(cmd==='soft_mask' && Number.isInteger(value) && value>=0 && value<=7) enqueue([cmd,value]);
+    if(cmd==='soft_toggle' && [1,2,4].includes(value)) enqueue([cmd,value]);
+    if(cmd==='walk_region_view' && Array.isArray(value) && [0,1,2].includes(value[0]) && Number.isFinite(value[1])) enqueue([cmd,...value]);
+    if(cmd==='walk_preview') enqueue([cmd]);
+    // DEV_ONLY_END
     if(cmd==='wind_params' && Array.isArray(value) && value.length===5 && value.every(Number.isFinite)) {
       if(queue.at(-1)?.[0]===cmd) queue.pop();
       enqueue([cmd,value]);
     }
-    if(cmd==='soft_mask' && Number.isInteger(value) && value>=0 && value<=7) enqueue([cmd,value]);
-    if(cmd==='soft_toggle' && [1,2,4].includes(value)) enqueue([cmd,value]);
     if(actions.includes(cmd)) enqueue([cmd]);
     if(['gravity_dir','gravity_scale','speed','cloth_slomo','turn','spin','yaw','light','azimuth','strength','backlight'].includes(cmd) && Number.isFinite(value)) enqueue([cmd,value]);
   });

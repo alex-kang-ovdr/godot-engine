@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include <tuple>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -69,8 +70,94 @@ class EzClothCollisionSet : public RefCounted {
         return (distance > 1.e-7f ? b.xform(p/distance) : fallback)*gap;
     }
 
+    // Two endpoint bones per strip span. Adjacent endpoints share a row
+    // translation even when their rotations or cut lip offsets differ.
+    struct Sample { Vector3 rest; int a,b; float u,v; };
+    std::vector<Sample> samples;
+    void bind_strip(const PackedVector3Array &vertices,const PackedInt32Array &bones,
+                    const PackedFloat32Array &weights,int count) {
+        samples.clear();
+        if (bones.size()!=4*vertices.size() || weights.size()!=bones.size()) return;
+        for (int i=0;i<vertices.size();++i) {
+            const int k=4*i, a=bones[k], b=bones[k+1];
+            if (a<0 || b<0 || a>=count || b>=count || weights[k+2] || weights[k+3]) continue;
+            samples.push_back({vertices[i],a,b,weights[k],weights[k+1]});
+        }
+        // UV seams and flat-shaded faces often repeat the same contact.
+        auto key=[](const Sample &s) { return std::tie(s.a,s.b,s.u,s.v,s.rest.x,s.rest.y,s.rest.z); };
+        std::sort(samples.begin(),samples.end(),[&](const Sample &a,const Sample &b){ return key(a)<key(b); });
+        samples.erase(std::unique(samples.begin(),samples.end(),[&](const Sample &a,const Sample &b){
+            return key(a)==key(b);
+        }),samples.end());
+    }
+
+    PackedFloat32Array project_strip(const Array &poses,Vector3 normal,float pad,float max_step) const {
+        const int count=poses.size();
+        PackedFloat32Array result;
+        if (!count || count%2 || normal.is_zero_approx()) return result;
+        normal.normalize();
+        std::vector<Transform3D> skin(count);
+        for (int i=0;i<count;++i) skin[i]=poses[i];
+        result.resize(count/2+1);
+        result.fill(0);
+        float *shift=result.ptrw();
+        struct Bound { const Shape *shape; Vector3 extent; };
+        std::vector<Bound> bounds;
+        for (const Shape &s:shapes) {
+            if (s.inner || (s.kind!=SPHERE && s.kind!=CAPSULE && s.kind!=TAPER)) continue;
+            const float r=pad+(s.kind==SPHERE?s.radius:std::max(s.radius,s.end_radius));
+            Vector3 extent(r,r,r);
+            if (s.kind!=SPHERE) extent+=s.world.basis.get_column(1).abs()*(s.height*.5f);
+            bounds.push_back({&s,extent});
+        }
+        // Solve unilateral contact along the garment normal. Keep row zero
+        // pinned. Recheck after shared rows move against overlapping shapes.
+        for (int pass=0;pass<4;++pass) {
+            bool moved=false;
+            for (const auto &v:samples) {
+                if (v.a>=count || v.b>=count) continue;
+                int a=(v.a+1)/2, b=(v.b+1)/2;
+                float free_weight=(a?v.u:0.f)+(b?v.v:0.f);
+                if (free_weight<1.e-4f) continue;
+                Vector3 p=skin[v.a].xform(v.rest)*v.u+skin[v.b].xform(v.rest)*v.v;
+                float depth=shift[a]*v.u+shift[b]*v.v;
+                p+=normal*depth;
+                for (const Bound &box:bounds) {
+                    const Shape &s=*box.shape;
+                    const Vector3 d=(p-s.world.origin).abs();
+                    if (d.x>box.extent.x || d.y>box.extent.y || d.z>box.extent.z) continue;
+                    if (correction(s,p,pad,normal).length_squared()<1.e-12f) continue;
+                    float lo=0, hi=(s.world.origin-p).dot(normal)+pad+s.radius;
+                    if (s.kind!=SPHERE) {
+                        float h=s.world.basis.get_column(1).dot(normal)*s.height*.5f;
+                        hi+=std::max(-h,h+s.end_radius-s.radius);
+                    }
+                    for (int k=0;k<10;++k) {
+                        float mid=(lo+hi)*.5f;
+                        if (correction(s,p+normal*mid,pad,normal).length_squared()>0) lo=mid;
+                        else hi=mid;
+                    }
+                    const float target=(depth+hi+.00001f)/free_weight;
+                    if (a) shift[a]=std::max(shift[a],target);
+                    if (b) shift[b]=std::max(shift[b],target);
+                    moved=true;
+                    break;
+                }
+            }
+            if (!moved) break;
+            // Spread a large contact across connected rows to avoid a sharp fold.
+            if (max_step>0) {
+                for (int i=count/2-1;i>0;--i) shift[i]=std::max(shift[i],shift[i+1]-max_step);
+                for (int i=2;i<=count/2;++i) shift[i]=std::max(shift[i],shift[i-1]-max_step);
+            }
+        }
+        return result;
+    }
+
 protected:
     static void _bind_methods() {
+        ClassDB::bind_method(D_METHOD("bind_strip","vertices","bones","weights","count"), &EzClothCollisionSet::bind_strip);
+        ClassDB::bind_method(D_METHOD("project_strip","poses","normal","pad","max_step"), &EzClothCollisionSet::project_strip);
         ClassDB::bind_method(D_METHOD("configure","colliders"), &EzClothCollisionSet::configure);
         ClassDB::bind_method(D_METHOD("set_driver_poses","poses"), &EzClothCollisionSet::set_driver_poses);
         ClassDB::bind_method(D_METHOD("get_hull_edges","index"), &EzClothCollisionSet::get_hull_edges);

@@ -61,7 +61,7 @@ func run() -> void:
 						var inv: Transform3D = d.arm_poses[j].inverse()
 						var shape: Dictionary = d.arm_shapes[j]
 						for k in points.size():
-							if k % d.rest.size() < d.columns:
+							if d.surface_weights[k % d.rest.size()] == 0.0:
 								continue
 							var p := inv * points[k]
 							var t := clampf(p.y / shape.height + 0.5, 0, 1)

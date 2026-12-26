@@ -2,6 +2,8 @@ extends "sparrow_rogue.gd"
 
 # Keep the imported APEX render binding, including signed barycentric weights
 # and the offset along the face normal. Only the low mesh goes to EzClothSolver.
+# Local-space accessories inherit rig rotation only. Fade discontinuous jumps in degrees/s.
+const RIG_ROTATION := [0, 0, 0, 0, 0, 0, 1, 1000, 2400, 0.85, 0]
 const MOTION := [0, 1, 2, 6, 0, 1, 1, 90, 180, 0, 1]
 var _last_shapes := {}
 var collider_frames: Array[Transform3D] = []
@@ -68,6 +70,12 @@ func _ten_defaults() -> void:
 		"allowedStretch": 0.03 if hair else 0.04, "simulationMethod": SIM_PHASE_P_PROJECT,
 		"distanceRootBand": 0.40 if character_id == "sparrow_rogue" else (0.50 if hair else 0.28),
 	}, true)
+	# The waist hem needs a travel bound through the last row, even on fast turns.
+	var waist := character_id == "countess_shogun" and not hair
+	if waist:
+		default_settings.distanceRootBand = 1.0
+		default_settings.travelCapCm = 10.0
+		default_settings.damping = 0.97 # Damping per second, not per step.
 	sim_settings = default_settings.duplicate(true)
 	# Respect small authored ranges at the roots (notably Countess hair)
 	# without restoring the uncapped 3 m travel of the Rogue cape.
@@ -86,7 +94,12 @@ func reconfigure_cloak_alpha() -> bool:
 	sim_settings.targetFramerate = 60
 	sim_settings.useFixedTimeStep = true
 	var cfg := sim_settings.duplicate(true)
+	# Preserve the original mobility field used by render skinning and cut picking.
 	cfg.travelCm = sim_travel_cm
+	if cfg.has("travelCapCm"):
+		var capped := sim_travel_cm.duplicate()
+		for i in capped.size(): capped[i] = minf(capped[i],cfg.travelCapCm)
+		cfg.travelCm = capped
 	cfg.sourceMotion = true
 	cfg.constraintProfile = _profile()
 	if cfg.constraintProfile.has("distanceMask"):

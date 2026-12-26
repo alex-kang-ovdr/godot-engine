@@ -51,23 +51,16 @@ const assert = require("node:assert/strict");
     await gravity.tap();
     console.log("PASS gravity");
     const view = page.locator("#gizmo-view-mode");
-    assert.equal(await view.evaluate(e => e.nextElementSibling.id), "gizmo-constraint-mode");
-    for (const [mode,label] of [[1,"심메시"],[2,"본"],[3,"충돌체"],[4,"전체"],[0,"기본"]]) {
+    assert.equal(await view.evaluate(e => e.nextElementSibling.id), "gizmo-lod");
+    for (const [mode,label] of [[1,"심메시"],[3,"충돌체"],[2,"본"],[0,"기본"]]) {
       await view.tap();
       await wait(m => lab.view_mode === m, mode);
+      assert(await page.locator("#sim-graph-panel").isHidden());
       assert.equal(await view.getAttribute("title"), "보기 모드: " + label);
+      assert.equal(await page.locator('#toolbar-tip').textContent(), "보기 모드: " + label);
     }
     console.log("PASS view cycle");
-    const constraint = page.locator("#gizmo-constraint-mode");
-    assert.equal(await constraint.evaluate(e => e.nextElementSibling.id), "gizmo-lod");
-    for (const [mode, label] of [[1,"디스턴스"],[2,"미니멈 노멀"],[3,"스트레치 스프링"],[4,"밴드 스프링"],[0,"끔"]]) {
-      await constraint.tap();
-      await wait(m => lab.constraint_mode === m, mode);
-      assert.equal(await constraint.getAttribute("title"), "제약 시각화: " + label);
-      assert.equal(await constraint.getAttribute("aria-label"), "제약 시각화: " + label + " · 탭하여 전환");
-      assert.equal(await constraint.getAttribute("aria-pressed"), String(mode !== 0));
-    }
-    console.log("PASS constraint visualization cycle");
+    assert.equal(await page.locator("#gizmo-constraint-mode").count(),0);
     const wind = page.locator('button[aria-controls="wind-panel"]');
     assert.equal(await wind.count(), 1);
     await wind.tap();

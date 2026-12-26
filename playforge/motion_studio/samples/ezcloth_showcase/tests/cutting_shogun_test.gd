@@ -189,6 +189,14 @@ func _run() -> void:
 			print("WAIST fraction=", patch.fraction, " pins=", patch.pinned.size(), " error=", patch.anchor_error)
 			check(absf(patch.fraction - 0.5) < 0.12 and patch.pinned.size() > 1, "waist cut width or seam anchors incorrect")
 			check(patch.anchor_error < 0.001, "waist seam separated")
+			var turn_start: float = lab.gizmo_value("turn")
+			var seam_error := 0.0
+			for step in 48:
+				lab.set_turn(turn_start + sin(PI * (step+1)/48.0)*25.0)
+				lab._physics_process(1.0/60.0)
+				seam_error = maxf(seam_error,patch.anchor_error)
+			print("WAIST turn seam mm=",seam_error*1000.0)
+			check(seam_error < 0.001,"turn separated waist cut seam")
 			check(patch.cloth.settings.damping == lab.actor.model.cloak_cloth.settings.damping and patch.cloth.acceleration == lab.actor.model.cloak_cloth.acceleration, "waist solver settings changed")
 			var left := Vector2.ZERO
 			var right := Vector2.ZERO

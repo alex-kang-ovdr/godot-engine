@@ -42,6 +42,9 @@ def _required_addons_for_sample(sample_dir: Path) -> list[str]:
             name = m.group(1)
             if (ADDONS_SRC_DIR / name).is_dir():
                 needed.add(name)
+    # Shader includes don't appear in the showcase project.godot.
+    if sample_dir.name == "ezcloth_showcase":
+        needed.add("motion_studio_deform")
     return sorted(needed)
 
 

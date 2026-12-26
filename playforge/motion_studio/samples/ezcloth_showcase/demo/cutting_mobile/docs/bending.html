@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EzCloth · 밴딩 솔버</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c131d;color:#e8eff8;font:15px/1.65 system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+main{width:min(1040px,92%);margin:auto;padding:28px 0 56px}
+header,section{border-bottom:1px solid #2b394b;padding:20px 0}
+h1,h2,h3,p{margin:0 0 10px}h1{font-size:clamp(26px,4.6vw,46px);line-height:1.25;letter-spacing:-.04em}
+h2{font-size:21px}h3{font-size:16px}p,li,figcaption{color:#b9c8d9}b,strong{color:#fff}small,output{color:#70e6cc;font-weight:700;font-variant-numeric:tabular-nums}
+small{letter-spacing:.12em}em{color:#ffce79;font-style:normal}figure,article{margin:0;background:#111e2c;border:1px solid #2a3c50;border-radius:15px;padding:18px;min-width:0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:center}
+svg{display:block;width:100%;max-height:290px}svg text{font:14px system-ui;fill:#d7e7f7}figcaption,footer{font-size:13px}
+label{display:flex;justify-content:space-between}input{width:100%;margin:4px 0 12px;accent-color:#69dfc4;height:23px}
+code{font:14px/1.7 ui-monospace,monospace;color:#a3dfef}button{border:1px solid #49627a;color:#e4effa;background:#1b2d40;border-radius:7px;padding:7px 12px;cursor:pointer}
+.result{display:flex;align-items:center;justify-content:space-between;font-size:17px}.result output{font-size:30px}
+ol{padding-left:22px}li{margin:8px 0}footer{padding-top:16px;color:#91a6be}summary{cursor:pointer;padding:8px 0;color:#7fe6cd}
+@media(max-width:700px){.grid{grid-template-columns:1fr;gap:12px}main{padding-top:4px}figure,article{padding:12px}body{font-size:14px}}
+</style>
+<main>
+<header>
+<small>EZCLOTH　 /　 CONSTRAINTS　 01</small>
+<h1>밴딩 솔버는 어떻게 접힘을 줄일까?</h1>
+<p>두 삼각형이 만나는 모서리를 중심으로 네 입자의 위치를 조정합니다. <b>밴딩 강성</b>은 위치별 복원력을, <b>굽힘 각도</b>는 그 강성에 곱하는 보정량을 정합니다.</p>
+</header>
+<section class="grid">
+<figure>
+<svg viewBox="0 0 400 235" role="img" aria-label="공유 모서리 CD를 중심으로 A와 B가 양쪽에 있는 두 삼각형">
+<defs><marker id="tip" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#ffcc75"/></marker></defs>
+<path d="M28 139L165 62L232 188Z" fill="#163b52" stroke="#70bfe8" stroke-width="2"/>
+<path d="M165 62L365 95L232 188Z" fill="#15443f" stroke="#61d8b4" stroke-width="2"/>
+<path d="M165 62L232 188" stroke="#ffcc75" stroke-width="4"/>
+<g fill="#e3f4ff"><circle cx="28" cy="139" r="6"/><circle cx="365" cy="95" r="6"/><circle cx="165" cy="62" r="6"/><circle cx="232" cy="188" r="6"/></g>
+<g><text x="12" y="165">A</text><text x="374" y="93">B</text><text x="150" y="49">C</text><text x="235" y="212">D</text><text x="88" y="152">면 1</text><text x="273" y="124">면 2</text></g>
+<path d="M133 123L100 53M255 111L275 39" stroke="#ffcc75" stroke-width="2" marker-end="url(#tip)" marker-mid="url(#tip)"/>
+<text x="66" y="37">법선 1</text><text x="263" y="25">법선 2</text>
+</svg>
+<figcaption>노란 선은 두 삼각형의 공통 모서리 CD입니다. A와 B는 각 면의 반대편 꼭짓점입니다.</figcaption>
+</figure>
+<div><small>01　 /　 제약 생성</small><h2>네 입자가 하나의 접힘을 만듭니다</h2>
+<ol><li>메시를 구성할 때 모서리를 공유하는 두 삼각형을 한 쌍으로 묶습니다.</li>
+<li>초기 형상과 입자의 역질량으로 네 점의 보정 비율을 계산합니다. 고정점의 역질량은 0이어서 위치가 바뀌지 않습니다.</li>
+<li>네 점의 뿌리부터 끝까지의 위치값을 평균 내어 밴딩 강성 그래프를 읽습니다. 그래프 값이 0인 제약은 계산 목록에서 빠집니다.</li></ol></div>
+</section>
+<section>
+<small>02　 /　 각도 실험</small><h2>90°로 설정하면 어디까지 접힐까?</h2>
+<p>90°는 기본 강성을 <em>1.225배</em>로 보정합니다. 실제 접힘 각도는 중력, 충돌, 고정점과 다른 제약의 영향으로 90°를 넘을 수 있습니다. 180°에서는 기본 강성이 그대로 적용됩니다.</p>
+<div class="grid">
+<article>
+<label for="angle">굽힘 각도 <output id="angleText"></output></label><input id="angle" type="range" min="1" max="180" value="90">
+<label for="base">기본 강성 <output id="baseText"></output></label><input id="base" type="range" min="0" max="1" step=".01" value=".6">
+<label for="local">선택 위치의 그래프 값 <output id="localText"></output></label><input id="local" type="range" min="0" max="1" step=".01" value=".8">
+<div class="result"><span>최종 강성</span><output id="result"></output></div>
+<button type="button" id="reset">예시값 복원</button>
+</article>
+<figure>
+<svg viewBox="0 0 360 214" role="img" aria-label="굽힘 각도에 따른 최종 강성 그래프">
+<g stroke="#344a60"><path d="M36 18H336M36 96H336M36 174H336M36 18V174"/></g>
+<g><text x="13" y="23">1</text><text x="4" y="101">0.5</text><text x="14" y="179">0</text><text x="30" y="199">1°</text><text x="171" y="199">90°</text><text x="304" y="199">180°</text></g>
+<path id="curve" fill="none" stroke="#66dfc1" stroke-width="3"/>
+<path id="guide" stroke="#ffca71" stroke-dasharray="4 4"/><circle id="point" r="6" fill="#ffca71"/>
+</svg>
+<figcaption>가로축은 각도 설정값, 세로축은 최종 강성입니다. 노란 점이 현재 예시입니다. <span id="note"></span></figcaption>
+</figure>
+</div>
+<p id="math"></p>
+<code>보정 배율 = 1 + (180 − 각도) ÷ 180 × 0.45<br>최종 강성 = min(1, 기본 강성 × 보정 배율) × 그래프 값</code>
+<p>예시는 다른 강성 배율을 1로 둔 계산입니다. 기본 강성이 0.9이면 약 136°에서 이미 상한에 도달합니다. 그 아래에서는 각도를 더 줄여도 강도가 같으므로 위치별 그래프를 조절하세요. 이 페이지의 조절값은 실험용이며 캐릭터 설정에 저장되지 않습니다.</p>
+</section>
+<section><small>03　 /　 반복 계산</small><h2>남은 오차를 네 점에 나눠 적용합니다</h2>
+<div class="grid"><article><h3>초기 곡률을 보존하는 경로</h3><p>이브·타키의 헤어와 넥타이에 사용합니다. 현재 두 면의 법선으로 중간 방향을 구하고, 초기 곡률을 반영해 보정 벡터를 계산합니다. 원래 휘어 있던 부위가 굴곡을 유지할 수 있습니다.</p></article>
+<article><h3>격자 메시 경로</h3><p>쇼군의 패널에 사용합니다. 네 점의 위치에 초기 면적에서 구한 가중치를 곱해 더합니다. 이 합이 작아지도록 보정해 접힘을 완화합니다. 이 경로에는 초기 곡률 항이 없습니다.</p></article></div>
+<details><summary>계산식과 최적화 보기</summary>
+<p>각 꼭짓점의 위치를 xᵢ, 가중치를 wᵢ, 역질량을 mᵢ⁻¹로 둡니다. 곡률 보존 경로에서 두 면의 비정규화 법선을 n, m으로 둡니다.</p>
+<code>e = D − C<br>n = e × (A − C),　m = (B − C) × e<br>방향 = normalize(normalize(n) + normalize(m))<br>곡률 항 = 초기 곡률 × 방향 × |n| × |m| ÷ |e|²<br>오차 = Σ(wᵢ xᵢ) + 곡률 항<br>보정 계수ᵢ = −최종 강성 × wᵢ × mᵢ⁻¹ ÷ Σ(wⱼ² mⱼ⁻¹)<br>새 위치ᵢ = xᵢ + 오차 × 보정 계수ᵢ</code>
+<p>위 계수식은 동일한 입자 질량을 쓰는 프로필의 기본형입니다. 격자 경로는 분모에 Σmⱼ⁻¹ ÷ 4를 씁니다. 실제 구현은 0으로 나누지 않도록 작은 분모를 보호합니다.</p>
+<p>각도 배율과 그래프 샘플은 제약을 구성할 때 계산합니다. 매 반복에서는 현재 위치로 오차를 다시 구합니다. 각도 자체를 측정하는 역삼각함수는 쓰지 않습니다.</p></details>
+</section>
+<footer>EzCloth Cutting Lab　·　구현 참조　extension.cpp / constraint_profile.hpp / surface.hpp / solver.hpp / paragon_ten.gd</footer>
+</main>
+<script>
+const get=id=>document.getElementById(id);
+function update(){
+ const angle=+get('angle').value,k=+get('base').value,g=+get('local').value;
+ const gain=a=>1+(180-a)/180*.45, strength=a=>Math.min(1,k*gain(a))*g;
+ const x=a=>36+300*(a-1)/179,y=a=>174-156*strength(a);
+ get('angleText').value=angle+'°';get('baseText').value=k.toFixed(2);get('localText').value=g.toFixed(2);
+ get('result').value=strength(angle).toFixed(3);
+ get('math').textContent='현재 계산　min(1, '+k.toFixed(2)+' × '+gain(angle).toFixed(4)+') × '+g.toFixed(2)+' = '+strength(angle).toFixed(3);
+ get('note').textContent=strength(angle)===0?'이 위치의 제약이 제외됩니다.':k*gain(angle)>=1?'그래프를 곱하기 전 강성이 상한 1에 도달했습니다.':'각도를 줄이면 굽힘 저항이 커집니다.';
+ get('curve').setAttribute('d',Array.from({length:180},(_,i)=>(i?'L':'M')+x(i+1)+' '+y(i+1)).join(' '));
+ get('guide').setAttribute('d','M'+x(angle)+' 174V'+y(angle)+'H36');
+ get('point').setAttribute('cx',x(angle));get('point').setAttribute('cy',y(angle));
+}
+document.querySelectorAll('input').forEach(el=>el.oninput=update);
+get('reset').onclick=()=>{document.querySelectorAll('input').forEach(el=>el.value=el.defaultValue);update()};update();
+</script>
+</html>

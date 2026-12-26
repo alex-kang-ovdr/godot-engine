@@ -25,6 +25,23 @@ func run() -> void:
 			if lab.cloth_view.visible != check_overlay or (check_overlay and lab.cloth_view.mesh.get_surface_count() == 0):
 				quit(1)
 				return
+			var view = lab.cloth_view
+			if mode in [2,4]:
+				var surface: int = view.mesh.get_surface_count() - 1
+				var verts: PackedVector3Array = view.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+				if view.bone_count < 2 or verts.size() != 24 * view.bone_count or view.mesh.surface_get_material(surface) != view.bone_material:
+					push_error("Missing solid mapped bones for " + role)
+					quit(1)
+					return
+				for k in range(0, verts.size(), 3):
+					if not verts[k].is_finite() or (verts[k+1]-verts[k]).cross(verts[k+2]-verts[k]).length_squared() <= 0.0:
+						push_error("Degenerate mapped bone face")
+						quit(1)
+						return
+				print("PASS octahedra ", role, " mode=", mode, " count=", view.bone_count)
+			elif view.bone_count != 0:
+				quit(1)
+				return
 			if role != "shogun" and mode in [1,3]:
 				var overlay: Mesh = lab.cloth_view.mesh
 				var colors: PackedColorArray = overlay.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
@@ -52,7 +69,7 @@ func run() -> void:
 					quit(1)
 					return
 				var hair = lab.actor.hair.debug_mesh
-				if hair.visible != (mode in [1,2,4]) or lab.chest_debug.visible != (mode != 0):
+				if hair.visible != (mode in [1,4]) or lab.chest_debug.visible != (mode != 0):
 					quit(1)
 					return
 				if mode in [3,4]:
@@ -66,7 +83,7 @@ func run() -> void:
 							push_error("Missing solid collider geometry")
 							quit(1)
 							return
-				if mode in [1,2,4] and (hair.mesh.get_surface_count() == 0 or lab.chest_debug.mesh.get_surface_count() == 0):
+				if mode in [1,4] and (hair.mesh.get_surface_count() == 0 or lab.chest_debug.mesh.get_surface_count() == 0):
 					quit(1)
 					return
 		if not check_constraints(lab):
@@ -90,6 +107,16 @@ func check_hair_contacts(lab) -> bool:
 	var poses: Array[Transform3D] = lab.dynamics.arm_poses.duplicate()
 	for ribbon in ten.ribbons:
 		if ribbon.cloth.solver.get_collision_set() != (ten._arm_set if ribbon.zone == h.Zone.FRONT_BANG else ten.tail_set): return false
+	var face: Dictionary = h.face_shape
+	if face.type != "taperedCapsule" or face.radius >= face.endRadius: return false
+	if not ten._local_poses[poses.size()].is_equal_approx(h.face_pose): return false
+	var axis := Vector3.UP * (0.5 * float(face.height))
+	var chin: Vector3 = h._head_rest * (h.face_pose * -axis)
+	var skull: Vector3 = h._head_rest * (h.face_pose * axis)
+	if chin.y >= skull.y or chin.z <= skull.z: return false
+	if absf(chin.y-face.radius-1.50) > 0.009 or absf(skull.z-face.endRadius+0.064) > 0.004: return false
+	if absf(skull.y+face.endRadius-1.698) > 0.004: return false
+	print("PASS ",lab.role," chin ",chin," r=",face.radius," skull ",skull," r=",face.endRadius)
 	for source in ten._arm_sources:
 		if not (head * ten._local_poses[source]).is_equal_approx(poses[source]): return false
 	for i in poses.size():
@@ -139,11 +166,23 @@ func check_hair_contacts(lab) -> bool:
 		print("PASS ", lab.role, " neck taper ", neck.radius, " -> ", neck.endRadius, " height=", neck.height)
 		var local: Array[Transform3D] = ten._local_poses.duplicate()
 		for shape in ten.tail_shapes:
-			if not (head * local[shape.source]).is_equal_approx(ten.tail_poses[shape.source - poses.size()]): return false
+			if not (head * local[shape.source]).is_equal_approx(ten.tail_poses[shape.source - ten.tail_shapes[0].source]): return false
 		local.fill(Transform3D(Basis.IDENTITY, Vector3(10,10,10)))
+		# Move each cap onto the same mobile particle, with all other shapes far away.
+		for sign_y in [-1.0,1.0]:
+			var radius: float = face.radius if sign_y < 0 else face.endRadius
+			var outward: Vector3 = Vector3.UP * float(sign_y)
+			local[poses.size()] = Transform3D(Basis.IDENTITY,tip-axis*sign_y-outward*(radius-0.012))
+			if not ten.tail_set.set_driver_poses(local) or not reset_probe(solver, seed): return false
+			var hit: PackedVector3Array = solver.finish_projection(h.p_pos,ribbon.ids)
+			if hit.is_empty() or (hit[-1]-tip).dot(outward) < 0.01 or solver.read_particle_states()[-1] != 2:
+				push_error("Missing face cap contact " + str(sign_y))
+				return false
+			print("PASS ",lab.role," face cap ",sign_y," push mm=",(hit[-1]-tip).dot(outward)*1000.0)
+		local[poses.size()].origin = Vector3(10,10,10)
 		for shape in ten.tail_shapes:
 			var probe := Vector3.RIGHT * 0.005
-			if shape.type == "hull": probe.y = -0.10 if shape.source == poses.size() else 0.12
+			if shape.type == "hull": probe.y = -0.10 if shape.source == ten.tail_shapes[0].source else 0.12
 			local[shape.source] = Transform3D(Basis.IDENTITY, tip - probe)
 			if not ten.tail_set.set_driver_poses(local): return false
 			if not reset_probe(solver, seed): return false

@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 const source = new URL('../local/nm/', import.meta.url);
-const target = new URL('../local/cutting-web/assets/', import.meta.url);
+const target = process.argv[2] ? pathToFileURL(resolve(process.argv[2]) + sep) : new URL('../local/cutting-web/assets/', import.meta.url);
 const padding = size => (4 - size % 4) % 4;
 
 function parse(bytes) {
@@ -116,6 +117,7 @@ function pack(json, views) {
 
 mkdirSync(target, { recursive: true });
 for (const name of ['eve.glb', 'tachy.glb']) {
+  if (process.argv[2] && existsSync(new URL(name, target))) continue;
   const original = readFileSync(new URL(name, source));
   const { json, views } = parse(original);
   optimizeImages(json, views);

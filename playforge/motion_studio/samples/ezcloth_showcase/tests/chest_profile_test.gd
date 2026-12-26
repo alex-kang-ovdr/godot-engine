@@ -16,12 +16,12 @@ func _run() -> void:
 	for role in ["eve", "tachy"]:
 		if lab.role != role:
 			lab.load_actor(role)
-		for mode in ["A", "B", "C", "B"]:
+		for mode in ["A", "B", "C", "D", "B"]:
 			var before: float = lab.elapsed
 			assert(lab.set_chest_mode(mode))
 			assert(lab.chest_mode == mode and before == lab.elapsed)
-			assert(lab.soft_mask == (7 if mode == "C" else 0))
-			if mode == "C":
+			assert(lab.soft_mask == (7 if mode in ["C","D"] else 0))
+			if mode in ["C","D"]:
 				assert(lab.dynamics.soft_stats().mask == 7)
 			lab.pose(DT)
 			assert(lab.chest_profile.snapshot().live.n == 1)

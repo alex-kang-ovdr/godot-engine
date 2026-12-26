@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#10171f">
-<title>EzCloth · 접촉과 끼임 방지 가이드</title>
+<title>EzCloth · 클로스 설정</title>
 <style>
 :root{color-scheme:dark;--bg:#10171f;--panel:#0b121a;--surface:#17222d;--line:#344454;--ink:#edf4fa;--sub:#aebfce;--mint:#69e4cd;--amber:#ffc778;--red:#f27d72;--blue:#87aecd;--mono:ui-monospace,"Cascadia Code",Consolas,monospace}
 *{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.62 system-ui,-apple-system,"Segoe UI",sans-serif;word-break:keep-all;overflow-wrap:anywhere}a{color:var(--mint);text-decoration:none}a:hover{text-decoration:underline}main{width:min(1160px,calc(100% - 36px));margin:auto;padding:22px 0 64px}header,.headrow,.controls-head,.toolbar,.inline{display:flex;align-items:center;justify-content:space-between;gap:12px}header,.headrow,.toolbar{flex-wrap:wrap}header{font:600 12px var(--mono);letter-spacing:.08em;color:var(--mint)}header a{font:600 13px system-ui;letter-spacing:0}.eyebrow{font:600 12px var(--mono);letter-spacing:.1em;color:var(--mint)}h1,h2,h3,p{margin:0}h1{font-size:clamp(30px,5vw,54px);line-height:1.1;letter-spacing:-.055em;margin:18px 0 12px;max-width:860px}h1 em{font-style:normal;color:var(--mint)}h2{font-size:clamp(20px,2.6vw,27px);letter-spacing:-.04em}h3{font-size:16px;letter-spacing:-.02em}.intro{max-width:760px;color:var(--sub);font-size:16px}.hero-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}.tag{padding:4px 9px;border:1px solid var(--line);border-radius:999px;font:600 11px var(--mono);color:var(--sub)}section{margin-top:42px}.section-head{display:flex;align-items:baseline;gap:12px;margin-bottom:14px}.num{font:600 12px var(--mono);color:var(--mint)}.lede{color:var(--sub);margin:5px 0 18px}.rule{border:0;border-top:1px solid var(--line);margin:24px 0}.panel{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}.phase-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.phase{position:relative;overflow:hidden}.phase:before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--mint)}.phase.second:before{background:var(--amber)}.phase h3{display:flex;justify-content:space-between;gap:8px}.phase h3 small{font:600 11px var(--mono);color:var(--mint)}.phase.second h3 small{color:var(--amber)}.phase p{color:var(--sub);font-size:14px;margin-top:10px}.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}.chips code,.key{font:12px var(--mono);color:#b8eee5;background:#132522;border:1px solid #21433e;border-radius:5px;padding:3px 7px}.phase.second .chips code{color:#ffdb9d;background:#2a2115;border-color:#554025}.pipeline{display:grid;grid-template-columns:repeat(4,1fr);gap:0;padding:0;list-style:none}.pipeline li{position:relative;padding:12px 14px;border-top:2px solid var(--line);background:linear-gradient(180deg,#17222d66,transparent);min-height:90px}.pipeline li:before{content:attr(data-step);display:block;font:600 11px var(--mono);color:var(--mint);margin-bottom:6px}.pipeline li:not(:last-child):after{content:"›";position:absolute;right:-5px;top:28px;color:var(--mint);z-index:1}.pipeline strong{display:block;font-size:14px}.pipeline small{color:var(--sub);font-size:12px}.lab{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(290px,.75fr);gap:14px;align-items:start}.visual{padding:0;overflow:hidden}.visual-top{display:flex;justify-content:space-between;align-items:center;padding:13px 16px;border-bottom:1px solid var(--line);font:600 11px var(--mono);color:var(--sub);letter-spacing:.06em}.live{display:flex;align-items:center;gap:7px;color:var(--mint)}.live:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 11px currentColor}.viz-wrap{padding:12px;background:radial-gradient(ellipse at 50% 80%,#253440 0%,#0b121a 72%)}svg{display:block;width:100%;height:auto;max-height:380px}.viz-caption{border-top:1px solid var(--line);padding:12px 16px;color:var(--sub);font-size:12px}.control-panel{padding:0}.controls-head{padding:14px 16px;border-bottom:1px solid var(--line)}.controls-head span{font:600 11px var(--mono);color:var(--sub)}.control-body{padding:14px 16px}.mode-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:14px}.mode-tabs button{min-height:38px}.mode-tabs button[aria-pressed=true]{color:var(--mint);border-color:var(--mint);background:#163431}.controls{display:grid;gap:13px}.control{display:grid;gap:5px}.control-head{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:13px;font-weight:650}.control-head output{font:600 12px var(--mono);color:var(--mint)}.hint{color:var(--sub);font-size:11px;line-height:1.45}.control select,.control input[type=range]{width:100%}select,button{font:inherit;color:var(--ink);background:#182431;border:1px solid #405160;border-radius:7px;min-height:38px;padding:7px 10px}select{cursor:pointer}button{cursor:pointer}button:hover{border-color:var(--mint)}:focus-visible{outline:3px solid var(--amber);outline-offset:2px}input{accent-color:var(--mint)}input[type=range]{height:23px;margin:0}.checkline{display:flex;gap:9px;align-items:flex-start;cursor:pointer;font-size:13px}.checkline input{width:17px;height:17px;margin:2px 0 0;flex:none}.checkline span{display:grid}.checkline small{color:var(--sub);font-size:11px;font-weight:400}.disabled{opacity:.43}.order-note{padding:10px;border-left:2px solid var(--amber);background:#221c13;color:#e4c99f;font-size:12px;margin-top:13px}.statusbar{min-height:28px;padding:8px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--mint)}.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--sub);padding:0 16px 13px}.legend span{display:flex;gap:6px;align-items:center}.swatch{width:9px;height:9px;border-radius:50%;background:var(--mint)}.swatch.edge{background:var(--amber)}.swatch.target{background:var(--red)}.tuning-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.tune{padding:14px;border-top:2px solid var(--mint)}.tune:nth-child(2){border-color:var(--amber)}.tune:nth-child(3){border-color:var(--blue)}.tune h3{font-size:14px}.tune p{font-size:13px;color:var(--sub);margin-top:7px}.tune b{color:var(--ink)}.tune code,.codebox code{font:12px var(--mono);color:#b8eee5}.api-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.api-block{padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:12px}.api-block h3{margin-bottom:9px}.api-block p{color:var(--sub);font-size:13px;margin:8px 0}.codebox{position:relative;background:#080d13;border:1px solid var(--line);border-radius:10px;padding:14px;overflow:auto}.codebox pre{margin:0;white-space:pre;min-width:max-content;font:12px/1.7 var(--mono);color:#d6e4ef}.codebox button{position:sticky;float:right;top:0;z-index:1;font-size:12px;min-height:32px}.note{font-size:12px;color:var(--sub);margin-top:9px}.placeholder{min-height:72px;border:1px dashed #4b5b68;border-radius:10px;padding:14px;color:var(--sub);font-size:13px;background:#111a23}footer{margin-top:36px;border-top:1px solid var(--line);padding-top:14px;color:var(--sub);font-size:12px}.only2{display:none}body[data-phase="2"] .only1{display:none}body[data-phase="2"] .only2{display:block}body[data-phase="2"] .only2.inline{display:flex}body[data-phase="1"] .only2{display:none}
@@ -13,18 +13,184 @@
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{animation:none!important;transition:none!important}}
 .hero-eyebrow{margin-top:34px}.midpoint-compare{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}.compare-card{padding:14px;border:1px solid var(--line);border-radius:10px;background:#111a23}.compare-card h3{font-size:14px}.compare-card p{font-size:13px;color:var(--sub);margin-top:7px}.mini-diagram{display:block;width:100%;height:72px;margin:10px 0 4px}.presets{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.presets a{padding:8px 11px;border:1px solid var(--line);border-radius:7px;color:var(--ink);font-size:12px;background:#17222d}.presets a:hover{border-color:var(--mint);text-decoration:none;color:var(--mint)}
 @media(max-width:520px){.midpoint-compare{grid-template-columns:1fr}.mini-diagram{height:66px}}
+.guide-jump,.guide-legend,.guide-modes,.spring-key{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.guide-jump{margin:22px 0 10px;padding:10px 0;border-block:1px solid var(--line);gap:4px 18px}
+.guide-jump a{padding:7px 0;font-size:14px;font-weight:650}
+.guide-jump a:last-child{color:var(--amber)}
+.guide-jump a:hover{text-decoration:underline}
+section[id],#contacts{scroll-margin-top:16px}
+.spring-lab,.guide-pair{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.spring-lab{align-items:center;background:linear-gradient(115deg,#0b121a,#12212c)}
+.spring-lab>div,.guide-pair>*{min-width:0}
+.spring-pick{display:grid;grid-template-columns:1.25fr 1fr .8fr 1fr;gap:4px}
+.spring-pick button{font:600 13px system-ui;padding:8px 2px;border-radius:7px;min-height:38px;border:1px solid var(--line);background:var(--surface);color:var(--sub)}
+.spring-pick button[aria-pressed=true]{color:#061d19;background:var(--mint);border-color:var(--mint)}
+.spring-plot{margin:12px 0 6px;background:#0a111a;border-radius:10px}
+.spring-key,.guide-legend,.guide-modes{font:600 13px/1.5 var(--mono)}
+.spring-key span:first-child{color:var(--amber)}
+.spring-key span:last-child,#spring-readout,.guide-modes{color:var(--mint)}
+.spring-result h3{font-size:clamp(19px,2vw,25px);margin:12px 0}
+.spring-result p,.guide-params p,.guide-pair p,.guide-api p{margin:6px 0;color:var(--sub);word-break:keep-all;overflow-wrap:anywhere}
+#spring-readout{padding-top:12px;margin-top:14px;border-top:1px solid var(--line);font:600 14px/1.6 var(--mono)}
+.guide-pair{margin-top:18px;gap:14px}
+.guide-pair article{border-left:2px solid var(--mint);padding-left:14px}
+.guide-pair article+article{border-color:var(--amber)}
+.guide-pair h3,.guide-params h3{font-size:16px}
+.guide-params article{display:grid;grid-template-columns:minmax(160px,25%) 1fr;gap:16px;padding:14px 0}
+.guide-params article+article{border-top:1px solid var(--line)}
+.guide-params article:first-child{padding-top:0}.guide-params article:last-child{padding-bottom:0}
+.guide-params small{display:block;color:var(--mint);font:600 13px/1.6 var(--mono);margin-top:3px}
+.guide-params p{margin:0}
+.guide-views{display:grid;grid-template-columns:repeat(4,1fr);padding:0;list-style:none;gap:8px;counter-reset:step}
+.guide-views li{counter-increment:step;border-top:2px solid var(--mint);background:var(--surface);padding:14px;color:var(--sub);font-size:14px}
+.guide-views li:before{content:"0" counter(step);font:600 12px var(--mono);color:var(--mint);margin-right:8px}
+.guide-views b{color:var(--ink);font-size:16px}.guide-views span{display:block;color:var(--amber);margin:9px 0 4px}
+.guide-legend span:first-child{color:#ff8384}.guide-legend span:nth-child(2){color:#73ec91}.guide-legend span:last-child{color:#ffdc61}
+.guide-legend+.note{margin-bottom:16px}
+.guide-api details{border-bottom:1px solid var(--line);padding:0 4px 4px}
+.guide-api summary{cursor:pointer;font-weight:650;padding:14px 0;color:var(--ink)}
+.guide-api details[open] summary,.guide-api summary::marker{color:var(--mint)}
+.guide-api p{margin:0 0 14px}.guide-api code{font:500 .9em/1.7 var(--mono);color:var(--amber);white-space:normal;overflow-wrap:anywhere}
+.guide-api pre{background:#070f17;padding:14px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.8 var(--mono)}
+.guide-modes{margin:0 0 12px}
+.guide-break{border-top:1px solid var(--line);padding-top:32px;margin-top:42px}
+.guide-break h2{margin:12px 0;font-size:clamp(24px,3vw,36px);line-height:1.25}
+@media(max-width:760px){.spring-lab,.guide-pair,.guide-params article{grid-template-columns:1fr}.guide-views{grid-template-columns:repeat(2,1fr)}.guide-params article{gap:6px}.guide-params small{display:inline-block;margin-left:8px}.spring-pick button{font-size:12px}.guide-jump{gap:0 12px}.guide-jump a{font-size:13px}.guide-views li{padding:10px}.spring-result h3{margin:6px 0}}
 </style>
 </head>
 <body data-phase="1">
 <main>
 <header><span>EZCLOTH / CUTTING LAB / FIELD GUIDE 04</span><a href="soft-body.html">← 연체 물리 가이드</a></header>
-<div class="eyebrow hero-eyebrow">CONTACT SYSTEMS · 2 PHASES</div>
-<h1>이브 포니테일이 몸에 닿을 때<br><em>튕김과 떨림 줄이기</em></h1>
+<div class="eyebrow hero-eyebrow">EZCLOTH · SIMULATION SETTINGS</div>
+<h1>클로스 설정</h1>
+<p class="intro">넥타이가 늘어지거나 포니테일이 몸을 뚫고 지나갈 때, 먼저 어떤 거리가 변하는지 살펴보세요. 입자 사이의 길이, 접힌 각도, 기준 자세에서 벗어난 거리는 서로 다른 설정으로 조절합니다.</p>
+<nav class="guide-jump" aria-label="클로스 설정 목차">
+<a href="#springs">01 스프링</a><a href="#parameters">02 파라미터</a><a href="#views">03 뷰모드</a><a href="#api">04 개발 API</a><a href="#contacts">05 충돌 가이드</a><a href="#contact-lab">접촉 실험대 ↓</a>
+</nav>
+
+<section id="springs">
+<div class="section-head"><span class="num">01</span><h2>어떤 움직임을 줄일까요?</h2></div>
+<div class="spring-lab panel">
+<div>
+<div class="spring-pick" role="group" aria-label="제약 비교">
+<button type="button" data-spring="standard" aria-pressed="true">Standard</button>
+<button type="button" data-spring="stretch" aria-pressed="false">Stretch</button>
+<button type="button" data-spring="bend" aria-pressed="false">Bend</button>
+<button type="button" data-spring="ref" aria-pressed="false">Ref Pos</button>
+</div>
+<svg class="spring-plot" viewBox="0 0 344 180" role="img" aria-labelledby="spring-caption">
+<defs><pattern id="cloth-grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" stroke="#1a2a38" fill="none"/></pattern></defs>
+<rect width="344" height="180" rx="10" fill="url(#cloth-grid)"/>
+<g id="cloth-example"></g>
+</svg>
+<label class="control"><span class="control-head"><span>보정 강도</span><output id="spring-gain" for="spring-range">0.65</output></span>
+<input id="spring-range" type="range" min="0" max="1" step="0.01" value="0.65"></label>
+<p class="note">한 번의 보정 방향을 단순화한 도식입니다. 이 페이지에서 조절한 값은 캐릭터에 저장되지 않습니다.</p>
+</div>
+<div class="spring-result" aria-live="polite">
+<div class="spring-key"><span>● 보정 전</span><span>● 보정 후</span></div>
+<h3 id="spring-caption">Standard · 이웃 입자 간격</h3>
+<p id="spring-rule"></p><p id="spring-action"></p>
+<div id="spring-readout"></div>
+</div>
+</div>
+<div class="guide-pair">
+<article><h3>Standard와 Stretch를 구분하는 법</h3><p>짧게 눌린 링크도 원래 길이로 돌아가야 한다면 Standard를 봅니다. Stretch는 허용 길이를 넘겼을 때만 작동합니다. 이미 느슨한 링크에 Stretch를 더 줘도 펴지지 않습니다.</p></article>
+<article><h3>구부러짐과 위치를 구분하는 법</h3><p>길이는 일정한데 천이 접히면 Bend를 봅니다. 모양은 유지되는데 전체가 몸에서 멀어지면 Ref Pos 반경과 강성을 확인합니다.</p></article>
+</div>
+</section>
+
+<section id="parameters">
+<div class="section-head"><span class="num">02</span><h2>그래프 편집과 파라미터</h2></div>
+<p class="lede">그래프 편집을 열고 헤어·넥타이 등 조절할 부위를 먼저 고르세요. 가로축은 뿌리 0%에서 끝 100%까지의 위치입니다. <b>전체</b>를 선택하면 현재 캐릭터의 여러 부위에 같은 편집을 적용합니다.</p>
+<div class="guide-params panel">
+<article><h3>Standard / Stretch <small>각 0–1</small></h3><p>Standard와 Stretch는 선택한 부위 전체에 각각 적용됩니다. 둘 다 한 번에 바꾸면 어떤 링크가 문제인지 구분하기 어렵습니다. 먼저 Standard로 국소 변형을 잡고 과도하게 늘어나는 구간만 Stretch로 확인합니다.</p></article>
+<article><h3>고정점 선택 <small>0–100%</small></h3><p>뿌리부터 지정 깊이까지 고정합니다. 0%는 모델의 기본 고정점을 유지하고, 100%는 해당 범위 전체를 고정합니다. 입자 행 단위로 변하므로 값을 조금 바꿔도 다음 행에 닿기 전까지는 결과가 같을 수 있습니다.</p></article>
+<article><h3>Ref Pos 강성 <small>1 → Free</small></h3><p>기준 위치에서 벗어난 입자를 얼마나 강하게 보정할지 정합니다. 1은 최대 강성이며 고정점은 위 슬라이더에서 따로 정합니다. 0.01 이하는 Free로 처리해 반경 제약과 구체 표시를 생략합니다. 다른 스프링과 충돌은 계속 작동합니다.</p></article>
+<article><h3>Ref.Pos 이동 범위 <small>위 0 · 중간 5 · 아래 10 cm</small></h3><p>애니메이션이 만드는 기준 위치를 중심으로 움직일 수 있는 반경입니다. 아래로 내릴수록 여유가 커집니다. 뿌리는 작게, 끝은 크게 두면 뿌리 이탈을 줄이면서 끝의 움직임을 유지할 수 있습니다.</p></article>
+<article><h3>Min Normal <small>켜기 / 끄기 · 0–10 cm</small></h3><p>가운데 그래프 아래에서 기준면 안쪽으로 허용할 깊이를 조절합니다. 작게 설정하면 깊이 파고드는 것을 막고, 크게 설정하면 접촉에 여유가 생깁니다. 꺼진 상태에서는 거리 입력이 비활성화됩니다. 반경은 모든 방향을, 이 제약은 법선의 한쪽을 제한합니다.</p></article>
+<article><h3>밴딩 강성 <small>Hard → Soft · 1–180°</small></h3><p>위쪽일수록 접힘을 강하게 억제합니다. 아래 각도는 작을수록 저항을 더합니다. 180°는 기본 강성, 90°는 강성에 1.225배를 적용하며 상한은 1입니다. 지정 각도에서 움직임이 멈추는 방식은 아닙니다. <a href="bending.html">밴딩 계산 보기 ↗</a></p></article>
+</div>
+<p class="note">그래프마다 3·4·5개의 점을 선택해 움직일 수 있습니다. 변경 후 그래프 패널의 <b>저장</b>을 누르세요. 실험용 고정 프로필에서는 편집이 제한됩니다.</p>
+<div class="guide-pair">
+<article><h3>시간과 외력</h3><p>Global Slomo는 모션과 시뮬레이션의 진행 속도를 함께 바꿉니다. Cloth Slomo는 솔버에만 적용되며 기본은 0.75입니다. 접촉을 비교할 때는 두 배율과 중력 방향, 바람 세기·방향을 동일하게 맞추세요.</p></article>
+<article><h3>젖음과 LOD</h3><p>물에 젖으면 부위별 질량·바람 반응과 Standard 목표 길이가 변합니다. 마른 상태를 먼저 비교하세요. LOD를 바꾸면 표시 메시나 시뮬레이션 해상도가 달라질 수 있으므로 고정점 경계도 다시 확인합니다.</p></article>
+</div>
+<div class="guide-api">
+<details><summary>걷기 착지 · 엉덩이와 허벅지 개별 설정</summary>
+<p>이브와 타키의 아래쪽 <b>엉덩이</b>와 <b>허벅지</b> 버튼은 각 부위의 움직임을 켜거나 끕니다. 둘 다 켜거나 끌 수 있습니다. 패널 위쪽 <b>편집 부위</b>는 동작을 유지한 채 조절할 대상만 바꿉니다.</p>
+<p>앞뒤·좌우·상하별로 강도를 올리면 진폭이 커지고, 감쇠를 올리면 빨리 가라앉습니다. 주기를 늘리면 더 천천히 흔들립니다. 이 효과는 걷기 중 발이 닿을 때 의상 표면에 적용됩니다.</p>
+<p>중심 오프셋은 각 축에서 −10~10 cm입니다. 양수는 좌우로는 몸 바깥쪽, 상하로는 위쪽, 앞뒤로는 앞쪽입니다. 영향 범위는 기본 반경의 50~150%입니다. <b>기본값</b>은 편집 중인 부위만 초기화하고 <b>저장하기</b>는 두 부위의 설정과 켜짐 상태를 함께 기록합니다.</p>
+</details>
+</div>
+</section>
+
+<section id="views">
+<div class="section-head"><span class="num">03</span><h2>뷰모드로 원인 찾기</h2></div>
+<p class="lede">보기 아이콘을 누를 때마다 아래 순서로 전환됩니다. 같은 걷기 구간을 반복하고, 두 손가락을 좌우로 움직여 뒤쪽도 살펴보세요.</p>
+<ol class="guide-views">
+<li><b>기본</b><span>최종 외형</span>끝이 늘어나는 순간과 관통 위치를 찾습니다.</li>
+<li><b>심메시</b><span>면과 색 분포</span>고정 경계에서 한 줄만 꺾이는지, 부위별 강성이 급변하는지 봅니다.</li>
+<li><b>충돌체</b><span>접촉과 간격</span>구체·캡슐·컨벡스의 빈틈과 입자가 닿는 위치를 비교합니다.</li>
+<li><b>본</b><span>리깅과 매핑</span>헤어 시작점이 머리를 따라오는지, 본과 표면이 함께 움직이는지 봅니다.</li>
+</ol>
+<div class="guide-legend"><span>● 빨강 · 고정</span><span>● 초록 · 이동 가능</span><span>● 노랑 · 접촉 중</span></div>
+<p class="note">점 색은 입자의 현재 상태입니다. 심메시 면의 색은 그래프 분포입니다. 초록 점도 Ref Pos 반경이나 스프링의 영향을 받을 수 있습니다.</p>
+<div class="guide-params panel">
+<article><h3>Ref Pos 강성 선택</h3><p>심메시 위에 고정·이동·접촉 입자와 이동 반경을 함께 봅니다. 고정점 슬라이더를 움직이며 빨간 점이 어느 행까지 확장되는지 확인합니다.</p></article>
+<article><h3>가운데 Ref.Pos 선택</h3><p>심메시를 숨기고 반투명 구체와 기준 위치에서 현재 입자로 이어지는 선을 봅니다. 이동 범위를 벗어나는 구간에서 반경과 강성을 나누어 조절합니다. Free 구간에는 구체가 없습니다.</p></article>
+<article><h3>밴딩 강성 선택</h3><p>면 색의 변화와 실제 접힘 위치를 겹쳐 봅니다. 넥타이 상단만 뻣뻣하다면 끝점은 그대로 두고 뿌리 근처 점만 Soft 쪽으로 옮겨 비교하세요.</p></article>
+</div>
+</section>
+
+<section id="api">
+<div class="section-head"><span class="num">04</span><h2>UI 밖에서 쓰는 EzCloth API</h2></div>
+<p class="lede">아래 이름은 Godot에서 호출하는 공개 메서드입니다. 항목을 펼치면 호출 시점과 용도를 볼 수 있습니다. 그래프 저장용 키와 네이티브 솔버 설정 키는 구분해서 사용하세요.</p>
+<div class="guide-api">
+<details open><summary>시작하기 · 메시 구성과 한 프레임 실행</summary>
+<p><code>runtime/cloth.gd</code>의 <code>configure(vertices, indices, weights, cloth)</code>는 정점·삼각형·가중치·설정으로 솔버를 만듭니다. 구성에 성공한 뒤 <code>step(targets, frame, shapes, dt, reset)</code>으로 기준점과 충돌체를 넘깁니다. 월드 위치는 m, 시간은 초, 이름이 Cm으로 끝나는 설정은 cm 단위입니다.</p>
+<p><code>cloth.solver</code>에서 네이티브 <code>EzClothSolver</code>를 얻습니다. 직접 구동할 때는 <code>advance(targets, capsules, transform, acceleration, dt, reset)</code>를 사용합니다. 같은 프레임에 래퍼의 step과 직접 advance를 둘 다 호출하면 두 번 진행됩니다.</p>
+<p>초기 강성 키는 <code>standardStiffness</code>, <code>stretchStiffness</code>, <code>bendStiffness</code>입니다. <code>bendMaxAngleDeg</code>는 저항 보정에 사용합니다. <code>fixed_pct</code>는 Cutting Lab에서 가중치를 계산하는 부위별 설정입니다.</p>
+</details>
+<details><summary>질량·바람·수축 · 젖은 천 재현</summary>
+<p><code>set_mass_scale(scale)</code>은 움직이는 입자의 원래 질량에 0.01~100배를 적용합니다. 고정점은 유지됩니다. <code>get_particle_mass(index)</code>로 결과를 읽습니다. 질량을 높이면 같은 힘에 대한 가속도가 작아집니다. 중력 가속도 자체는 바뀌지 않습니다.</p>
+<p><code>set_wind(wind)</code>로 바람 벡터를 지정하고 <code>set_wind_scale(scale)</code>로 0~100배 조절합니다. <code>set_standard_rest_scale(scale)</code>은 이미 만든 Standard 쌍의 목표 길이를 바꿉니다. 0.97은 3% 수축, 1은 원래 길이입니다. 가닥 사이에 새 스티치를 만들지 않습니다.</p>
+<p>예를 들어 이브 포니테일이 완전히 젖으면 질량 배율은 1.20, 바람 배율은 0.80입니다. 질량까지 반영한 바람 반응은 마른 상태의 약 67%입니다. <code>set_slow_motion_factor(factor)</code>는 솔버의 시간 배율만 0.05~2 범위에서 바꿉니다.</p>
+</details>
+<details><summary>입자를 잡고 놓기 · 일회성 힘과 지속 부착</summary>
+<p><code>apply_local_force(index, force)</code>는 다음 물리 스텝에 사용할 힘을 더합니다. 같은 입자에 여러 번 주면 합산하고 처리 후 비웁니다. 계속 미는 동안은 스텝마다 입력합니다.</p>
+<p><code>set_dynamic_attachment(index, target, strength)</code>는 움직일 수 있는 입자를 목표점에 붙입니다. 강도는 0~1이며 같은 인덱스로 다시 호출하면 목표를 갱신합니다. 손을 떼면 <code>remove_dynamic_attachment(index)</code>로 해제하고 전체 취소는 <code>clear_dynamic_attachments()</code>를 사용합니다.</p>
+<p>예시에서 <code>i</code>는 움직일 수 있는 시뮬레이션 입자 번호이고 <code>target</code>은 솔버 좌표계의 목표점입니다. 구성에 실패하거나 고정점이면 입력 결과를 확인하세요.</p>
+<pre># 누르거나 움직일 때
+solver.set_dynamic_attachment(i, target, 0.7)
+# 놓을 때
+solver.remove_dynamic_attachment(i)</pre>
+</details>
+<details><summary>충돌체 공유 · 기준면과 LOD</summary>
+<p><code>EzClothCollisionSet.configure(colliders)</code>로 공통 형상을 만들고 매 스텝 전에 소유자가 <code>set_driver_poses(poses)</code>를 한 번 호출합니다. 헤어·넥타이·본 솔버는 같은 객체를 <code>set_collision_set(shared)</code>로 연결합니다. 공유한 캡슐을 개별 입력에 중복으로 넣지 마세요.</p>
+<p><code>set_reference_normals(normals)</code>로 기준 법선을 전달합니다. <code>enableMinNormal</code>은 제약 사용 여부, <code>minNormalSlackCm</code>은 안쪽 허용 거리입니다. <code>referencePoseStiffness</code>와 <code>referencePoseMaxCm</code>은 기준 자세 강성과 반경 설정입니다.</p>
+<p>메시 래퍼의 <code>apply_lod(cloth_level, collision_level)</code>은 천과 충돌 품질을 따로 지정합니다. 0은 기본 품질, 4는 해당 계산을 끕니다. <code>set_triangle_contact(enabled)</code>는 삼각형 접촉을 켜고 끕니다. 앱의 3단계 LOD 버튼과 API의 단계 수는 다릅니다.</p>
+</details>
+<details><summary>레이어와 본 · 서로 다른 메시 연결</summary>
+<p>바깥 천의 <code>bind_layered_external(inner_rest, inner_triangles, options)</code>로 안쪽 면에 대한 링크를 만들고 <code>update_layered_reference(inner_positions)</code>로 움직인 기준면을 공급합니다. 미리 만든 링크는 <code>set_layered_external_links(links)</code> 또는 <code>set_layered_internal_links(links)</code>로 전달합니다. <code>read_layered_stats()</code>로 확인하고 <code>clear_layered_links()</code>로 해제합니다.</p>
+<p><code>EzClothBoneMap.configure_segments()</code>와 <code>segment_poses()</code>는 입자의 움직임을 본 자세로 옮깁니다. 본 자체의 물리는 <code>EzClothBoneSolver.configure(parents, local_tips, settings)</code>로 구성하고 <code>advance(world_pose, acceleration, dt, reset)</code>로 진행합니다. 본 솔버의 <code>apply_local_force</code>에는 입자 번호 대신 본 솔버의 인덱스를 넣습니다.</p>
+<p>본을 따라가는 표면 기준점은 <code>bind_surface(joints, local_points)</code>로 등록하고 <code>surface_targets()</code>로 읽습니다. 렌더 메시로 전달할 때는 메시 솔버의 <code>bind_render(ids, weights, travel_cm)</code>와 <code>transfer(skin)</code>을 사용합니다.</p>
+</details>
+<details><summary>디버그 · 제약선, 입자 상태, 처리 시간</summary>
+<p><code>read_particle_states()</code>는 0 고정, 1 이동 가능, 2 접촉 중을 반환합니다. <code>read_reference_spheres()</code>의 각 항목은 중심 XYZ와 반경 W입니다. 첫 스텝 이후 <code>read_constraint_lines(mode)</code>로 선분의 양 끝점을 읽습니다.</p>
+<div class="guide-modes"><span>1 · Ref Pos</span><span>2 · Min Normal</span><span>3 · Stretch</span><span>4 · Bend</span></div>
+<p>위 번호는 API의 제약선 종류입니다. 보기 버튼의 순서와는 별개입니다. <code>read_spring_counts()</code>로 활성 제약 수를 확인하고 <code>read_last_advance_ns()</code>로 직전 스텝 시간을 읽습니다. 나노초를 1,000,000으로 나누면 ms입니다.</p>
+<p>충돌만 자세히 측정하려면 <code>set_collision_measurement(true)</code>로 켜고 같은 모션에서 <code>get_collision_stats()</code>를 수집한 후 다시 끕니다. 디버그용 배열 읽기는 표시하거나 측정하는 동안에만 호출하세요.</p>
+</details>
+</div>
+</section>
+<div id="contacts" class="guide-break"><div class="eyebrow">CONTACT SYSTEMS · 2 PHASES</div>
+<h2>이브 포니테일이 몸에 닿을 때<br>튕김과 떨림 줄이기</h2></div>
 <p class="intro">EzCloth 충돌 옵션은 입자 접촉을 보완하는 가상 접촉점, 접선 방향 마찰, 그리고 끼임 복구를 단계적으로 추가합니다. 아래 설정은 시작점과 작동 위치를 설명합니다. 데모 패널은 개념 시각화이며 네이티브 솔버를 실행하지 않습니다.</p>
-<div class="hero-meta"><span class="tag">1차 · virtual edge</span><span class="tag">기본 · 2차 Edge + 끼임 복구</span><span class="tag">거리 단위 · m</span><span class="tag">05 · 이브 실측 결과</span></div>
+<div class="hero-meta"><span class="tag">1차 · virtual edge</span><span class="tag">기본 · 2차 Edge + 끼임 복구</span><span class="tag">거리 단위 · m</span><span class="tag">09 · 이브 실측 결과</span></div>
 
 <section>
-<div class="section-head"><span class="num">01</span><h2>두 단계의 기능</h2></div>
+<div class="section-head"><span class="num">05</span><h2>두 단계의 기능</h2></div>
 <div class="phase-grid">
 <article class="panel phase"><h3>1차 · 접촉 안정성 <small>EDGE</small></h3><p>기존 입자 접촉의 마찰 경로를 선택하고, 천의 모서리 중점을 가상 접촉점으로 샘플링합니다. 서로 가까워진 영역을 감지해 우선순위가 높은 형상 쪽으로 끼임을 풀 수 있습니다.</p><div class="chips"><code>collisionFrictionMode</code><code>virtualCollisionMode = "edge"</code><code>pinchDetection</code><code>pinchRadius</code><code>pinchPriority</code></div></article>
 <article class="panel phase second"><h3>2차 · 끼임 복구와 검사 순서 <small>EDGE / TRIANGLE</small></h3><p>기본 Edge는 모서리만 검사합니다. Triangle 선택 시 삼각형 중심도 검사합니다. anti-pinch 강도로 감긴 입자를 애니메이션 목표 위치 쪽으로 유도하고, 필요하면 탄성 계산 앞에도 접촉 처리를 넣습니다.</p><div class="chips"><code>virtualCollisionMode = "triangle"</code><code>antiPinchStiffness</code><code>collisionOrder</code><code>contactIterations</code></div></article>
@@ -46,8 +212,8 @@
 <p class="note">같은 선분이라면 검사 위치는 같습니다. Edge와 Triangle에서는 기존 중점 검사를 생략합니다. 가상점은 질량이 없고, 보정량은 연결된 입자의 역질량에 따라 분배됩니다. 고정점은 움직이지 않습니다.</p>
 </section>
 
-<section>
-<div class="section-head"><span class="num">02</span><h2>접촉 실험대</h2></div>
+<section id="contact-lab">
+<div class="section-head"><span class="num">06</span><h2>접촉 실험대</h2></div>
 <p class="lede">단계를 바꾸고 값을 조정해 시각화가 어떻게 달라지는지 살펴보세요. 궤적과 샘플 표시는 설정 설명용입니다.</p>
 <div class="lab">
 <div class="panel visual">
@@ -93,7 +259,7 @@
 </section>
 
 <section>
-<div class="section-head"><span class="num">03</span><h2>튜닝 순서</h2></div>
+<div class="section-head"><span class="num">07</span><h2>튜닝 순서</h2></div>
 <p class="lede">먼저 충돌 샘플을 필요한 만큼만 늘리고, 그다음 마찰과 복구를 다듬습니다.</p>
 <div class="tuning-grid">
 <article class="panel tune"><h3>01 · 접촉 구멍 확인</h3><p>입자 사이 모서리에서 천이 새면 <b>edge</b>부터 켭니다. 면 중앙이 계속 통과하는 경우 <b>triangle</b>을 비교합니다. 열린 영역이나 밀집한 메시에서 불필요한 샘플은 피합니다.</p></article>
@@ -104,7 +270,7 @@
 </section>
 
 <section>
-<div class="section-head"><span class="num">04</span><h2>설정 예시</h2></div>
+<div class="section-head"><span class="num">08</span><h2>설정 예시</h2></div>
 <p class="lede">샘플 키와 값은 현재 실험대에서 선택한 설정에 맞춰 갱신됩니다. 프로젝트의 설정 사전에 필요한 항목을 옮겨 적용하세요.</p>
 <nav class="presets" aria-label="설정 프리셋"><a target="_blank" rel="noopener" href="../?role=eve&amp;contact=legacy">기존 Standard 2회</a><a target="_blank" rel="noopener" href="../?role=eve&amp;contact=history">이력 마찰만 변경</a><a target="_blank" rel="noopener" href="../?role=eve&amp;contact=edge1">1차 Edge</a><a target="_blank" rel="noopener" href="../?role=eve&amp;contact=edge">2차 Edge · 기본</a><a target="_blank" rel="noopener" href="../?role=eve&amp;contact=triangle">triangle + anti-pinch + pre/post</a></nav>
 <div class="codebox"><button type="button" id="copy">코드 복사</button><pre id="config"></pre></div>
@@ -112,9 +278,52 @@
 </section>
 
 <section>
-<div class="section-head"><span class="num">05</span><h2>측정 결과</h2></div>
+<div class="section-head"><span class="num">09</span><h2>측정 결과</h2></div>
 <p class="lede">2차 Edge는 면 중심 검사를 생략하고 모서리 중점과 실제 입자에서 몸과의 접촉을 처리합니다. 아래 표는 마찰 조정 전 비교 기록입니다. 현재 2차 Edge의 유지 구간 떨림은 0.75배속에서 0.220 mm, 1배속에서 0.586 mm입니다.</p>
-<style>.bench{overflow:auto}.bench table{border-collapse:collapse;width:100%;font:13px/1.6 var(--mono);white-space:nowrap}.bench :is(td,th){padding:10px 8px;text-align:right;border-bottom:1px solid var(--line)}.bench tr>*:first-child{text-align:left}.bench tbody tr:last-child{color:var(--mint);background:#163431}</style>
+<style>.bench{overflow:auto}.bench table{border-collapse:collapse;width:100%;font:13px/1.6 var(--mono);white-space:nowrap}.bench :is(td,th){padding:10px 8px;text-align:right;border-bottom:1px solid var(--line)}.bench tr>*:first-child{text-align:left}.bench tbody tr:last-child{color:var(--mint);background:#163431}.guide-jump,.guide-legend,.guide-modes,.spring-key{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.guide-jump{margin:22px 0 10px;padding:10px 0;border-block:1px solid var(--line);gap:4px 18px}
+.guide-jump a{padding:7px 0;font-size:14px;font-weight:650}
+.guide-jump a:last-child{color:var(--amber)}
+.guide-jump a:hover{text-decoration:underline}
+section[id],#contacts{scroll-margin-top:16px}
+.spring-lab,.guide-pair{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.spring-lab{align-items:center;background:linear-gradient(115deg,#0b121a,#12212c)}
+.spring-lab>div,.guide-pair>*{min-width:0}
+.spring-pick{display:grid;grid-template-columns:1.25fr 1fr .8fr 1fr;gap:4px}
+.spring-pick button{font:600 13px system-ui;padding:8px 2px;border-radius:7px;min-height:38px;border:1px solid var(--line);background:var(--surface);color:var(--sub)}
+.spring-pick button[aria-pressed=true]{color:#061d19;background:var(--mint);border-color:var(--mint)}
+.spring-plot{margin:12px 0 6px;background:#0a111a;border-radius:10px}
+.spring-key,.guide-legend,.guide-modes{font:600 13px/1.5 var(--mono)}
+.spring-key span:first-child{color:var(--amber)}
+.spring-key span:last-child,#spring-readout,.guide-modes{color:var(--mint)}
+.spring-result h3{font-size:clamp(19px,2vw,25px);margin:12px 0}
+.spring-result p,.guide-params p,.guide-pair p,.guide-api p{margin:6px 0;color:var(--sub);word-break:keep-all;overflow-wrap:anywhere}
+#spring-readout{padding-top:12px;margin-top:14px;border-top:1px solid var(--line);font:600 14px/1.6 var(--mono)}
+.guide-pair{margin-top:18px;gap:14px}
+.guide-pair article{border-left:2px solid var(--mint);padding-left:14px}
+.guide-pair article+article{border-color:var(--amber)}
+.guide-pair h3,.guide-params h3{font-size:16px}
+.guide-params article{display:grid;grid-template-columns:minmax(160px,25%) 1fr;gap:16px;padding:14px 0}
+.guide-params article+article{border-top:1px solid var(--line)}
+.guide-params article:first-child{padding-top:0}.guide-params article:last-child{padding-bottom:0}
+.guide-params small{display:block;color:var(--mint);font:600 13px/1.6 var(--mono);margin-top:3px}
+.guide-params p{margin:0}
+.guide-views{display:grid;grid-template-columns:repeat(4,1fr);padding:0;list-style:none;gap:8px;counter-reset:step}
+.guide-views li{counter-increment:step;border-top:2px solid var(--mint);background:var(--surface);padding:14px;color:var(--sub);font-size:14px}
+.guide-views li:before{content:"0" counter(step);font:600 12px var(--mono);color:var(--mint);margin-right:8px}
+.guide-views b{color:var(--ink);font-size:16px}.guide-views span{display:block;color:var(--amber);margin:9px 0 4px}
+.guide-legend span:first-child{color:#ff8384}.guide-legend span:nth-child(2){color:#73ec91}.guide-legend span:last-child{color:#ffdc61}
+.guide-legend+.note{margin-bottom:16px}
+.guide-api details{border-bottom:1px solid var(--line);padding:0 4px 4px}
+.guide-api summary{cursor:pointer;font-weight:650;padding:14px 0;color:var(--ink)}
+.guide-api details[open] summary,.guide-api summary::marker{color:var(--mint)}
+.guide-api p{margin:0 0 14px}.guide-api code{font:500 .9em/1.7 var(--mono);color:var(--amber);white-space:normal;overflow-wrap:anywhere}
+.guide-api pre{background:#070f17;padding:14px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.8 var(--mono)}
+.guide-modes{margin:0 0 12px}
+.guide-break{border-top:1px solid var(--line);padding-top:32px;margin-top:42px}
+.guide-break h2{margin:12px 0;font-size:clamp(24px,3vw,36px);line-height:1.25}
+@media(max-width:760px){.spring-lab,.guide-pair,.guide-params article{grid-template-columns:1fr}.guide-views{grid-template-columns:repeat(2,1fr)}.guide-params article{gap:6px}.guide-params small{display:inline-block;margin-left:8px}.spring-pick button{font-size:12px}.guide-jump{gap:0 12px}.guide-jump a{font-size:13px}.guide-views li{padding:10px}.spring-result h3{margin:6px 0}}
+</style>
 <div class="panel bench"><table><thead><tr><th>이브 프리셋</th><th>최대 이동 mm</th><th>유지 떨림 mm</th><th>해제 떨림 mm</th><th>하강 m/s</th><th>처리 ms</th></tr></thead><tbody>
 <tr><td>Legacy</td><td>21.17</td><td>0.2712</td><td>1.1107</td><td>0.0125</td><td>0.638</td></tr>
 <tr><td>History</td><td>22.86</td><td>0.3519</td><td>1.5051</td><td>0.0178</td><td>0.990</td></tr>
@@ -126,7 +335,7 @@
 <p class="note">이브 포니테일은 2차 Edge가 기본입니다. 1차 Edge의 후처리 2회를 적분 전·후 각 1회로 바꾸고 끼임 복구를 켭니다. 허벅지 상단 캡슐 두 개는 충돌을 유지하면서 끼임 판정에서 제외합니다. Triangle은 면 중심도 검사하며 마찰값은 0.28입니다. 2차 Edge는 마찰 0.50, 보정 속도 상한 0.025 m/s, 추가 감쇠 0.025를 사용합니다. 그 외 프리셋은 마찰 0.26입니다.</p>
 </section>
 
-<footer>EzCloth · Cutting Lab / 접촉 옵션 설명용 독립 문서</footer>
+<footer>EzCloth · Cutting Lab / 클로스 설정 · 스프링과 접촉 제약</footer>
 </main>
 <script>
 const $=id=>document.getElementById(id);const body=document.body;
@@ -151,6 +360,55 @@ for(const id of ['friction','virtual','pinch','pinchA','pinchB','radius','priori
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('config').textContent);$('copy').textContent='복사 완료';setTimeout(()=>$('copy').textContent='코드 복사',1300)}catch{$('copy').textContent='복사 권한 없음';setTimeout(()=>$('copy').textContent='코드 복사',1300)}};
 const preset=new URLSearchParams(location.search).get('contact') || "edge";if(preset){if(preset==='legacy'){$('friction').value='legacy';$('virtual').value='off';$('pinch').checked=false;$('iterations').value=2;body.dataset.phase='1'}else if(preset==='history'){$('friction').value='history';$('virtual').value='off';$('pinch').checked=false;$('iterations').value=2;body.dataset.phase='1'}else if(preset==='edge1'){$('friction').value='history';$('virtual').value='edge';$('pinch').checked=true;$('iterations').value=2;body.dataset.phase='1'}else if(preset==='triangle'||preset==='edge'){$('friction').value='history';$('virtual').value=preset;$('pinch').checked=true;$('radius').value='.005';$('stiff').value='.15';$('iterations').value=1;$('order').value='pre_post';body.dataset.phase='2'}$('phase1').setAttribute('aria-pressed',body.dataset.phase==='1');$('phase2').setAttribute('aria-pressed',body.dataset.phase==='2')}
 update();
+</script>
+<script>
+(() => {
+  const examples = {
+    standard:['Standard · 이웃 입자 간격','인접한 입자가 너무 가까워지거나 멀어지면 원래 간격으로 되돌립니다. 도식은 눌린 링크가 펴지는 예입니다.','넥타이 한가운데가 늘거나 뭉치면 심메시에서 이웃 입자 간격을 확인하세요.'],
+    stretch:['Stretch · 늘어남 제한','뿌리에서 먼 입자까지의 연결이 허용 길이를 초과한 만큼만 당깁니다. 길이가 짧아질 때는 밀어내지 않습니다.','달릴 때 끝이 지나치게 늘어지면 Stretch를 올려 보세요. 가만히 있을 때의 접힘은 Bend로 확인합니다.'],
+    bend:['Bend · 접힘 저항','서로 이웃한 면이 접힐 때 저항합니다. 도식은 두 면을 옆에서 본 단면입니다. 아래 슬라이더는 저항 차이를 보여 줍니다.','허리천이 판처럼 움직이면 강성을 낮추고, 특정 줄만 꺾이면 해당 구간의 강성 변화를 완만하게 조절하세요.'],
+    ref:['Ref Pos · 기준점에서의 거리','점선 원은 움직일 수 있는 반경입니다. 입자가 원 밖으로 나가면 기준점 방향으로 초과한 거리만큼 보정합니다.','끝이 지나치게 멀리 움직이면 먼저 반경을 조절하고, 돌아오는 정도는 Ref Pos 강성으로 맞추세요.']
+  };
+  const get = id => document.getElementById(id);
+  const slider = get('spring-range');
+  let kind = 'standard';
+  const amber='#ffc778', mint='#69e4cd', pale='#91acc4';
+  const dot=(x,y,c,r=6)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" stroke="#09121b" stroke-width="2"/>`;
+  const line=(x,y,u,v,c,dash='')=>`<line x1="${x}" y1="${y}" x2="${u}" y2="${v}" stroke="${c}" stroke-width="3" stroke-dasharray="${dash}"/>`;
+  const label=(x,y,t,c=pale)=>`<text x="${x}" y="${y}" text-anchor="middle" fill="${c}" font-size="12" font-weight="600">${t}</text>`;
+  function paint(){
+    const k=Number(slider.value);
+    get('spring-gain').value=k.toFixed(2);
+    let art='', readout='';
+    if(kind==='bend'){
+      const a=(65-55*k)*Math.PI/180;
+      const x=164+112*Math.cos(a), y=136-112*Math.sin(a);
+      art=line(45,136,296,136,pale,'4 5')+line(45,136,164,136,mint)+line(164,136,211.3,34.5,amber,'6 4')+line(164,136,x,y,mint)+dot(45,136,pale)+dot(164,136,pale)+dot(211.3,34.5,amber)+dot(x,y,mint)+label(164,161,'접히는 모서리')+label(113,35,'접힘 방향',amber);
+      readout='예시 단면의 꺾임  65° → '+(65-55*k).toFixed(1)+'°';
+    } else if(kind==='ref'){
+      const x=290-115*k;
+      art='<circle cx="111" cy="86" r="64" fill="#69e4cd12" stroke="#69e4cd" stroke-dasharray="4 4"/>'+line(111,86,290,86,amber,'5 5')+line(111,86,x,86,mint)+dot(111,86,pale)+dot(290,86,amber,8)+dot(x,86,mint)+label(111,67,'기준점')+label(111,168,'반경 5 cm',mint)+label(264,65,'현재 위치',amber);
+      readout='기준점까지  14 cm → '+(14-9*k).toFixed(1)+' cm';
+    } else {
+      const short=kind==='standard', start=short?4:12, goal=8;
+      const x0=40+start*22, x=40+(start+(goal-start)*k)*22;
+      art=line(216,32,216,148,pale,'4 4')+label(216,20,short?'원래 길이 8 cm':'허용 길이 8 cm')+line(40,63,x0,63,amber,'7 4')+line(40,117,x,117,mint)+dot(40,63,pale)+dot(40,117,pale)+dot(x0,63,amber)+dot(x,117,mint)+label(71,48,'보정 전',amber)+label(71,143,'보정 후',mint);
+      readout='연결 길이  '+start+' cm → '+(start+(goal-start)*k).toFixed(1)+' cm';
+    }
+    get('cloth-example').innerHTML=art;
+    get('spring-readout').textContent=readout;
+  }
+  const buttons=document.querySelectorAll('[data-spring]');
+  function choose(key){
+    kind=key;
+    for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.spring===kind));
+    ['spring-caption','spring-rule','spring-action'].forEach((id,i)=>get(id).textContent=examples[kind][i]);
+    paint();
+  }
+  for(const b of buttons)b.addEventListener('click',()=>choose(b.dataset.spring));
+  slider.addEventListener('input',paint);
+  choose(kind);
+})();
 </script>
 </body>
 </html>

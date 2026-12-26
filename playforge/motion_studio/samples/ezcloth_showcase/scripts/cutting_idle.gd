@@ -4,6 +4,7 @@ const Motion = preload("res://demo/web_debug/nm/sb_motion.gd")
 const DATA_PATH := "res://local/cutting_idle.json"
 const ARM_FOLD := 1
 const ARMS_CROSSED := 2
+const WALK := 3
 const ATTACK := 4
 const CLIP_LABELS := ["대기", "팔 모으기", "팔짱", "걷기", "공격"]
 const TRACKS := [0, 0, 0, 1, 2]

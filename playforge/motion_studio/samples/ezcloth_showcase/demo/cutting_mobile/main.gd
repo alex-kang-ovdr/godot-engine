@@ -1,12 +1,22 @@
 extends "res://demo/cutting_lab.gd"
 
 var pending := ""
-var _cached_install_wait := 0
+var graph_return_mode := -1
+const VIEW_CYCLE := [0, 1, 3, 2]
+# Only the active character is stepped by CuttingLab. Its scene root also
+# owns detached pieces, which are siblings of the actor in stage space.
+const ROLE_FIELDS := [
+	"actor", "idle", "dynamics", "suit", "tie", "hair_cut", "hair_pull",
+	"pull", "pressure", "water", "model_lod", "sim_graphs", "links", "elapsed"
+]
+var _parked := {}
+var _stage: Node3D
 var state_time := 0.0
 var last_hair_wet := 0.0
 var last_wet:=0.0
 var last_depth:=0.0
 var bridge
+var saved_walk: Variant
 
 func _ready() -> void:
 	bridge = JavaScriptBridge.get_interface("CutBridge")
@@ -19,32 +29,101 @@ func _ready() -> void:
 	set_process_unhandled_input(false)
 	Engine.max_fps = 45
 
+# DEV_ONLY_BEGIN
+var _walk_camera := []
+var _walk_region := 0
+
+func _preview_region(part: int, cover: float) -> void:
+	if role == "shogun": return
+	for mat in [suit._material,suit.lace]:
+		if mat: mat.set_shader_parameter("landing_preview",part)
+	if part and _walk_camera.is_empty():
+		_walk_camera = [yaw,pitch,height,span]
+		yaw = turntable.rotation.y + PI
+		pitch = 0.0
+		span = 0.92
+		height = 0.90 - span * clampf(cover,0.0,0.8) * 0.5
+		update_camera()
+	elif not part and not _walk_camera.is_empty():
+		yaw = _walk_camera[0]
+		pitch = _walk_camera[1]
+		height = _walk_camera[2]
+		span = _walk_camera[3]
+		_walk_camera.clear()
+		update_camera()
+	_walk_region = part
+# DEV_ONLY_END
+
+func _park_actor() -> void:
+	# DEV_ONLY_BEGIN
+	if _walk_region: _preview_region(0,0.0)
+	# DEV_ONLY_END
+	landing.reset(suit)
+	_stage.hide()
+	_stage.process_mode = Node.PROCESS_MODE_DISABLED
+	var state := {"stage":_stage, "lod":lod_level, "mode":chest_mode, "mask":soft_mask}
+	for field in ROLE_FIELDS:
+		state[field] = get(field)
+	_parked[role] = state
+	chest_debug.hide()
+	feedback_time = 0.0
+
+func _resume_actor(id: String) -> void:
+	var state: Dictionary = _parked[id]
+	_parked.erase(id)
+	role = id
+	_stage = state.stage
+	for field in ROLE_FIELDS:
+		set(field, state[field])
+	cloth_view.sim_graphs = sim_graphs
+	_stage.process_mode = Node.PROCESS_MODE_INHERIT
+	_stage.show()
+	if role != "shogun": landing.bind_regions(suit)
+	chest_profile.reset(chest_mode)
+	chest_debug_enabled = false
+	actor.basis = Basis(Vector3.UP, turntable.rotation.y)
+	if dynamics and (state.lod != lod_level or state.mode != chest_mode or state.mask != soft_mask):
+		var target := lod_level
+		lod_level = state.lod
+		if not _replace_chest(chest_mode, soft_mask, target):
+			chest_mode = state.mode
+			soft_mask = state.mask
+			push_warning("Cached character could not switch LOD")
+	set_wind(wind)
+	_apply_gravity()
+	_apply_cloth_slomo()
+	sim_graphs.overlay = graph_return_mode >= 0
+	_set_view_mode(view_mode)
+	update_camera()
+	_publish()
+
 func load_actor(id:String) -> void:
-	if not pending.is_empty(): return
-	if id == "shogun" and ShogunActor.is_pck_mounted():
-		# 이미 마운트된 쇼군으로 재전환할 때도 로딩 창이 화면에 그려지도록 2프레임 대기 후 설치한다.
-		pending = id
-		if actor:
-			cancel()
-			_publish(true)
-		_cached_install_wait = 2
+	if not pending.is_empty() or (actor and id == role): return
+	if actor: cancel()
+	if _parked.has(id):
+		_park_actor()
+		_resume_actor(id)
 		return
 	pending = id
-	if actor:
-		cancel()
-		_publish(true)
-	bridge.request(id)
+	if actor: _publish(true)
+	if id == "shogun" and ShogunActor.is_pck_mounted():
+		_install(PackedByteArray())
+	else:
+		bridge.request(id)
 
 func _install(data:PackedByteArray) -> void:
 	if actor:
-		if hair_cut: hair_cut.reset()
-		actor.free()
+		_park_actor()
+		model_lod = preload("res://scripts/model_lod.gd").new()
+		sim_graphs = preload("res://scripts/sim_graphs.gd").new()
+	_stage = Node3D.new()
+	add_child(_stage)
 	role = pending
 	pending = ""
 	if role == "shogun":
 		# 쇼군 PCK 마운트 후 LayeredSpring + 가죽 로인클로스 액터를 초기화한다.
 		actor = ShogunActor.new()
-		add_child(actor)
+		_stage.add_child(actor)
 		if not actor.load_shogun(data):
 			bridge.fail("쇼군 캐릭터 파일을 열 수 없습니다.")
 			set_process(false)
@@ -53,9 +132,12 @@ func _install(data:PackedByteArray) -> void:
 		sim_graphs.restore(self, bridge.loadGraphs(role))
 		_publish()
 		return
+	saved_walk = JSON.parse_string(bridge.loadWalk())
+	if bridge.locked and saved_walk is Dictionary:
+		if landing.apply_profile(saved_walk): walk_secondary_enabled = landing.parts != 0
 	actor = Avatar.new()
 	actor.numbered_tail = true
-	add_child(actor)
+	_stage.add_child(actor)
 	if not actor.load_skin_from_buffer(role,data) or not actor.hair:
 		bridge.fail("캐릭터 파일을 열 수 없습니다.")
 		set_process(false)
@@ -85,12 +167,17 @@ func _publish(busy: bool = false) -> void:
 		"idle":idle_name,"wind":wind,"turn":turntable.rotation_degrees.y,"spin":spin,"yaw":gizmo_value("yaw"),"pitch":rad_to_deg(pitch),"height":height,"span":span,"light":light_yaw,"backlight":backlight,
 		"total":links,"paused":paused,"busy":busy}
 	payload["view_mode"] = view_mode
-	if view_mode in [1,4] and not busy:
+	payload["model_id"] = str(actor.get_instance_id())
+	# DEV_ONLY_BEGIN
+	if view_mode != 1: graph_return_mode = -1
+	payload["graph_editing"] = graph_return_mode >= 0
+	if graph_return_mode >= 0 and not busy:
 		payload.merge({"ez_graphs":sim_graphs.data, "graph_labels":sim_graphs.labels, "graph_dirty":sim_graphs.dirty,
 			"graph_revision":sim_graphs.revision, "active_graph":sim_graphs.active, "graph_part":sim_graphs.part})
 	payload["constraint_mode"] = constraint_mode
 	payload["graph_overlay"] = sim_graphs.active if sim_graphs.overlay else ""
 	payload["range_count"] = cloth_view.range_count
+	# DEV_ONLY_END
 	payload["lod"] = lod_level
 	payload["model_triangles"] = model_lod.triangles if role != "shogun" else 0
 	payload["chest_particles"] = dynamics.surface_rest.size() if dynamics else 0
@@ -100,16 +187,26 @@ func _publish(busy: bool = false) -> void:
 	payload["speed"] = playback_rate
 	payload["cloth_slomo"] = cloth_slomo
 	payload["chest_mode"] = chest_mode
-	if dynamics and role in ["eve", "tachy"] and chest_mode == "C":
+	# DEV_ONLY_BEGIN
+	if dynamics and role in ["eve", "tachy"] and chest_mode in ["C","D"]:
 		var stats: Dictionary = dynamics.soft_stats()
 		payload["soft_stats"] = stats
 		payload["soft_mask"] = stats.get("mask", 0)
 		payload["chest_step_us"] = dynamics.last_step_us
 		payload["chest_frame"] = chest_profile.live.report()
+	# DEV_ONLY_END
 	# 이브·타키·쇼군 모두 현재 모션 라벨과 인덱스를 웹 UI로 동기화한다.
 	payload["tieEz"] = role == "eve" and tie.ten != null
 	payload["hairEz"] = role != "shogun" and actor.hair.ten != null
 	payload["motion"] = actor.clip_label() if is_shogun else (idle.clip_label() if idle else "대기")
+	# DEV_ONLY_BEGIN
+	payload["walk_secondary_enabled"] = walk_secondary_enabled
+	payload["walk_region_view"] = _walk_region
+	payload["walk_params"] = landing.parameters()
+	payload["walk_thigh_params"] = landing.parameters(1)
+	payload["walk_parts"] = landing.parts if walk_secondary_enabled else 0
+	if not bridge.locked and saved_walk is Dictionary: payload["saved_walk"] = saved_walk
+	# DEV_ONLY_END
 	payload["clip"] = actor.clip_index if is_shogun else (idle.clip_index if idle else 0)
 	if is_shogun:
 		payload["collider"] = actor.show_colliders
@@ -119,11 +216,6 @@ func _publish(busy: bool = false) -> void:
 
 func _process(_dt:float) -> void:
 	if not pending.is_empty():
-		if _cached_install_wait > 0:
-			_cached_install_wait -= 1
-			if _cached_install_wait == 0:
-				_install(PackedByteArray())
-			return
 		if bridge.ready:
 			var data:PackedByteArray = JavaScriptBridge.js_buffer_to_packed_byte_array(bridge.take())
 			_install(data)
@@ -141,27 +233,54 @@ func _process(_dt:float) -> void:
 	for e in events:
 		if not pending.is_empty(): break
 		match e[0]:
-			"view_mode", "constraint_mode", "lod":
+			"view_mode":
+				graph_return_mode = -1
+				sim_graphs.overlay = false
+				_set_view_mode(VIEW_CYCLE[(VIEW_CYCLE.find(view_mode)+1) % VIEW_CYCLE.size()])
+				_publish()
+			# DEV_ONLY_BEGIN
+			"graph_open", "graph_close":
+				if e[0] == "graph_open":
+					if graph_return_mode < 0: graph_return_mode = view_mode
+					sim_graphs.overlay = true
+					_set_view_mode(1)
+				else:
+					var next := graph_return_mode if graph_return_mode >= 0 else view_mode
+					graph_return_mode = -1
+					sim_graphs.overlay = false
+					_set_view_mode(next)
+				_publish()
+			# DEV_ONLY_END
+			"lod":
 				gizmo(e[0])
 				_publish()
+			# DEV_ONLY_BEGIN
 			"ez_curve_save":
-				if view_mode in [1,4] and sim_graphs.dirty:
-					if bridge.saveGraphs(role, JSON.stringify(sim_graphs.overrides)):
-						sim_graphs.mark_saved()
+				if graph_return_mode >= 0:
+					bridge.saveGraphs(role, sim_graphs.profile_json(), sim_graphs.revision)
+			"graph_saved":
+				if e[1] == role and int(e[2]) == sim_graphs.revision:
+					sim_graphs.mark_saved()
 					_publish()
-			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_standard_set", "ez_stretch_set":
-				if view_mode in [1,4] and e.size() == 2 and e[1] is Dictionary:
+			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_fixed_pct_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set":
+				if graph_return_mode >= 0 and e.size() == 2 and e[1] is Dictionary:
 					if sim_graphs.change(self, e[0], e[1]):
 						constraint_mode = 0
 						sim_graphs.overlay = true
 						_set_view_mode(view_mode)
 					_publish()
+			# DEV_ONLY_END
 			"wind_params":
 				set_wind(e[1])
 				_publish()
 			"speed", "cloth_slomo", "gravity_dir", "gravity_scale":
 				gizmo(e[0], float(e[1]))
 				_publish()
+			# DEV_ONLY_BEGIN
+			"chest_mapping":
+				if role != "shogun" and e[1] in ["C","D"]:
+					set_chest_mode(e[1])
+					_publish()
 			"soft_mask", "soft_toggle":
 				var mask := int(e[1])
 				if e[0] == "soft_toggle":
@@ -169,6 +288,27 @@ func _process(_dt:float) -> void:
 				if not set_soft_mask(mask):
 					push_warning("EzCloth soft body settings rejected")
 				_publish()
+			"walk_region_view":
+				_preview_region(int(e[1]),float(e[2]))
+				_publish()
+			"walk_settings":
+				if role in ["eve","tachy"] and e.size() == 2 and e[1] is Dictionary and landing.apply_profile(e[1]):
+					landing.bind_regions(suit)
+					if walk_secondary_enabled != (landing.parts != 0):
+						walk_secondary_enabled = landing.parts != 0
+					_publish()
+			"walk_preview":
+				if role in ["eve", "tachy"] and landing.parts != 0:
+					walk_secondary_enabled = true
+					paused = false
+					if idle.clip_index != Idle.WALK:
+						cancel()
+						chest_profile.reset(chest_mode)
+						idle.set_clip(Idle.WALK)
+						elapsed = 0.0
+						pose()
+					_publish()
+			# DEV_ONLY_END
 			"eve","tachy","shogun":
 				if role!=e[0]: load_actor(e[0])
 			"down","move","up":

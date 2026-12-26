@@ -1,14 +1,22 @@
-﻿param([string]$Engine='D:\Github\GoDotProjects\Godot_v4.7.2-stable_win64_console.exe')
+﻿param([string]$Engine='D:\Github\GoDotProjects\Godot_v4.7.2-stable_win64_console.exe',
+    [string]$OutputDir=$env:CUT_ROOT, [switch]$Experiment, [switch]$Publish, [string]$Profile=$env:CUT_PROFILE)
 $ErrorActionPreference='Stop'
+if ($Publish) { $Experiment = $true }
 $sample = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $msRoot = (Resolve-Path (Join-Path $sample '..\..')).Path
-$out = Join-Path $sample 'local\cutting-web'
+$out = if ($OutputDir) { $OutputDir } else { Join-Path $sample 'local\cutting-web' }
 $stage = Join-Path $sample 'local\cutting-stage'
+$releaseDir = "$out-experiment"
+if ($Experiment) {
+    $stage += '-experiment'
+    $editorRoot = $out
+    $out += '-release-stage'
+}
 $logs = Join-Path $sample '..\..\test-results\tearing\mobile'
 foreach($dir in @($stage,$logs,"$out\engine","$out\assets")) {New-Item -ItemType Directory -Force -Path $dir | Out-Null}
 
 # Cutting Lab + 개선 쇼군(LayeredSpring + 가죽 로인클로스 + 솔리드 충돌체 뷰) 통합 스테이징 목록
-$files = @('scripts/model_lod.gd','scripts/model_lod.res','scripts/cloth_view.gd','scripts/sim_graphs.gd','scripts/cutting_idle.gd','scripts/chest_dynamics.gd','scripts/chest_profiler.gd','demo/web_debug/nm/sb_motion.gd','local/cutting_idle.json','addons/paragon_materials/runtime/stage_turntable.gd','scripts/suit_tear.gd','scripts/suit_tear.gdshader','scripts/hair_cut.gd','scripts/waist_cut_patch.gd','demo/cutting_lab.gd','demo/cutting_overlay.gd','demo/cutting_mobile/main.gd','demo/cutting_mobile/main.tscn')
+$files = @('scripts/model_lod.gd','scripts/model_lod.res','scripts/cloth_view.gd','scripts/sim_graphs.gd','scripts/cutting_idle.gd','scripts/walk_landing.gd','scripts/chest_dynamics.gd','scripts/chest_profiler.gd','demo/web_debug/nm/sb_motion.gd','local/cutting_idle.json','addons/paragon_materials/runtime/stage_turntable.gd','scripts/suit_tear.gd','scripts/suit_tear.gdshader','scripts/hair_cut.gd','scripts/waist_cut_patch.gd','demo/cutting_lab.gd','demo/cutting_overlay.gd','demo/cutting_mobile/main.gd','demo/cutting_mobile/main.tscn')
 $files += @('scripts/abdomen.gd','scripts/tie_cut.gd','scripts/tie_ten.gd','scripts/hair_ten.gd','scripts/fabric_pull.gd','scripts/fabric_press.gd','scripts/hair_pull.gd','scripts/water_jet.gd','scripts/wet_hair.gd','scripts/wet_load.gd','addons/paragon_materials/shaders/hair_wetness.gdshaderinc')
 $files += @('core/oda_motion.gd','scripts/sparrow_rogue.gd','scripts/paragon_motion.gd','scripts/paragon_ten.gd','scripts/shogun_cutting_actor.gd','scripts/shogun_tear.gdshader')
 $files += @('demo/web_debug/patch_binding.gd','demo/web_debug/shogun_panels.gd','demo/web_debug/shogun_waist.gd','demo/web_debug/shogun_debug.gd')
@@ -36,6 +44,23 @@ foreach($item in $files){
     $dest=Join-Path $stage $item
     New-Item -ItemType Directory -Path (Split-Path $dest) -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $sample $item) -Destination $dest -Force
+}
+# Stage every shared deformation shader include as a regular project file so the
+# Web export and its PCK contain the current editor addon sources.
+$deformShaders = Join-Path $msRoot 'addons\motion_studio_deform\shaders'
+if (-not (Test-Path -LiteralPath $deformShaders -PathType Container)) { throw "Missing deformation shader directory: $deformShaders" }
+$deformIncludes = @(Get-ChildItem -LiteralPath $deformShaders -Filter '*.gdshaderinc' -File)
+if ($deformIncludes.Count -eq 0) { throw "No deformation shader includes found in $deformShaders" }
+$deformStage = Join-Path $stage 'addons\motion_studio_deform\shaders'
+New-Item -ItemType Directory -Force -Path $deformStage | Out-Null
+foreach($include in $deformIncludes) {
+    Copy-Item -LiteralPath $include.FullName -Destination (Join-Path $deformStage $include.Name) -Force
+}
+if ($Experiment) {
+    node "$sample/tools/strip_dev_only.mjs" "$sample/demo/cutting_mobile/main.gd" "$stage/demo/cutting_mobile/main.gd"
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to strip developer commands' }
+    node "$sample/tools/strip_dev_only.mjs" "$sample/scripts/suit_tear.gdshader" "$stage/scripts/suit_tear.gdshader"
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to strip heatmap shader' }
 }
 $utf8NoBom = New-Object System.Text.UTF8Encoding $false
 [System.IO.File]::WriteAllText("$stage\project.godot", @"
@@ -110,3 +135,28 @@ if (-not $web.Contains('src="bridge.js"')) {
 }
 Get-ChildItem "$out/engine" |Select-Object Name,Length
 Get-Item "$out/assets/shogun.pck" |Select-Object Name,Length
+
+if ($Experiment) {
+    foreach ($model in 'eve.glb','tachy.glb') {
+        if (Test-Path "$editorRoot/assets/$model") {
+            Copy-Item -LiteralPath "$editorRoot/assets/$model" -Destination "$out/assets/$model" -Force
+        }
+    }
+    if (!(Test-Path "$out/assets/eve.glb") -or !(Test-Path "$out/assets/tachy.glb")) {
+        node "$sample/tools/cutting_assets.mjs" "$out/assets"
+        if ($LASTEXITCODE -ne 0) { throw 'Missing character assets for experiment' }
+    }
+}
+
+node "$sample/tools/build_cutting_cache.mjs" $out
+if ($LASTEXITCODE -ne 0) { throw 'Failed to version mobile cache' }
+
+if ($Experiment) {
+    if (-not $Profile) { $Profile = Join-Path $sample 'local/cutting-profile.json' }
+    node "$sample/tools/freeze_cutting.mjs" $out $Profile $releaseDir
+    if ($LASTEXITCODE -ne 0) { throw 'Could not freeze saved cutting settings' }
+}
+
+if ($Publish) {
+    & "$PSScriptRoot/publish_cutting_web.ps1" -Stage $out -Profile $Profile
+}

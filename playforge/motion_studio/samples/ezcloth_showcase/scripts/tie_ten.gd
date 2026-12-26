@@ -18,7 +18,7 @@ var _empty := PackedVector4Array()
 var _limits: RefCounted
 var _local_poses: Array[Transform3D] = []
 
-func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := PackedVector3Array(), grabbed := -1, attached := -1) -> bool:
+func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := PackedVector3Array(), grabbed := -1, attached := -1, rotation_frame := Transform3D.IDENTITY) -> bool:
 	var model := Profile.new()
 	model.cloak_section = {"name":"tie"}
 	model.default_settings = {"enableStandard":true,"enableStretch":true,"enableBend":true}
@@ -52,6 +52,7 @@ func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := 
 	# Point contacts still use the shared animated body colliders.
 	cfg.particleRadius = 0.0
 	cfg.bendStiffness = BEND_STIFFNESS
+	SimGraphs.bind_options(cfg, graph_curves)
 	cfg.contactIterations = 8
 	cfg.standardStiffness = graph_curves.get("standard",1.0)
 	cfg.stretchStiffness = graph_curves.get("stretch",cfg.stretchStiffness)
@@ -65,7 +66,8 @@ func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := 
 	model.graph_curves = graph_curves
 	cfg.constraintProfile = model._profile()
 	SimGraphs.bind_radial_mask(cfg.constraintProfile, graph_curves, model.sim_depth_t)
-	cfg.constraintProfile.transferMotion = false
+	cfg.constraintProfile.transferMotion = true
+	cfg.constraintProfile.motion = PackedFloat32Array(Profile.RIG_ROTATION)
 	cfg.constraintProfile.erase("normalCm")
 	cfg.constraintProfile.minNormalCm = minimum_cm
 	# A detached piece has no anchor and must keep falling after a full cut.
@@ -75,10 +77,10 @@ func setup(rest:PackedVector3Array, indices:PackedInt32Array, rate:int, pose := 
 	dt = 1.0/rate
 	if not configure(rest,indices,model.sim_alpha,cfg): return false
 	_limits = null
-	points = solver.advance(rest if pose.is_empty() else pose,_empty,Transform3D.IDENTITY,acceleration,dt,true)
+	points = solver.advance(rest if pose.is_empty() else pose,_empty,rotation_frame,acceleration,dt,true)
 	return points.size() == rest.size()
 
-func tick(tie:Tie, force:Vector3, inv := Transform3D.IDENTITY) -> bool:
+func tick(tie:Tie, force:Vector3, inv := Transform3D.IDENTITY, rotation_frame := Transform3D.IDENTITY) -> bool:
 	# Shared arm and torso descriptors with animated transforms. Keep a local
 	# instance so the world-space set used by the bone and surface stays intact.
 	var driver = tie.collision_driver
@@ -96,8 +98,8 @@ func tick(tie:Tie, force:Vector3, inv := Transform3D.IDENTITY) -> bool:
 		solver.set_collision_set(null)
 		_limits = null
 	# Min Normal uses the bind pose. Animated contact comes only from the collision set.
-	if not solver.set_reference_normals(outward): return false
+	if graph_curves.get("min_normal",true) and not solver.set_reference_normals(outward): return false
 	if tie.grab_row >= 0:
 		reference[3*tie.grab_row+1] = inv * tie._grab_point
-	points = solver.advance(reference,_empty,Transform3D.IDENTITY,force,dt,false)
+	points = solver.advance(reference,_empty,rotation_frame,force,dt,false)
 	return points.size() == reference.size()

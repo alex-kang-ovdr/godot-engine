@@ -319,9 +319,8 @@ func compute_wind(t: float) -> Vector3:
 	var world_dir := Vector3(cos(az) * cos(el), sin(el), sin(az) * cos(el))
 	var pulse := maxf(0.0, 0.75 + gust * (0.65 * sin(t * freq) + 0.35 * cos(t * freq * 1.63)))
 	var world_wind := world_dir * (strength * 2.2 * pulse)
-	var local_wind := basis.transposed() * world_wind
-	last_wind_vec = local_wind
-	return local_wind
+	last_wind_vec = world_wind
+	return world_wind
 
 func get_hair_lane_count() -> int:
 	return _hair_lane_panels.size()
@@ -480,11 +479,11 @@ func step_sim(dt: float, wind_vec: Vector3, reset := false) -> bool:
 		return false
 	if not reset and dt > 0.0:
 		anim_time += dt
-	# 액터 노드 자체가 turntable rotation.y를 따르므로 stage_xf는 IDENTITY로 두어 이중 회전을 방지한다.
-	model.stage_yaw = 0.0
-	model.stage_xf = Transform3D.IDENTITY
-	var local_gravity := global_basis.orthonormalized().transposed() * gravity_vector
-	var gravity := local_gravity * _base_gravity.length()
+	# Solve in stage space. Both cloth paths return actor-local points for skinning.
+	var yaw := rotation.y
+	model.stage_yaw = yaw if reset else model.stage_yaw + wrapf(yaw - model.stage_yaw,-PI,PI)
+	model.stage_xf = Transform3D(basis.orthonormalized(),Vector3.ZERO)
+	var gravity := gravity_vector * _base_gravity.length()
 	model.cloak_cloth.acceleration = WetLoad.load_accel(model.cloak_cloth,gravity,wind_vec,WetLoad.WAIST,waist_wetness)
 	for i in model.strap_chains.size():
 		model.strap_chains[i].cloth.acceleration = gravity
@@ -496,7 +495,7 @@ func step_sim(dt: float, wind_vec: Vector3, reset := false) -> bool:
 	armor.skin = model.skin_xforms.duplicate()
 	for i in Panels.HAIR_BONES:
 		armor.skin.append(armor.skin[armor.head])
-	armor.gravity_direction = local_gravity.normalized()
+	armor.gravity_direction = gravity_vector.normalized()
 	if not armor.step(model, wind_vec, gravity_vector.length(), reset):
 		return false
 	var palette := armor.skin.duplicate()
