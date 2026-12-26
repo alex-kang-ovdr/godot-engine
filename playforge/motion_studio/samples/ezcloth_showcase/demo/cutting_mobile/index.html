@@ -670,7 +670,7 @@
           <canvas class="sim-graph-canvas" data-graph-canvas="base" width="240" height="128" aria-label="입자 고정도와 이동 반경 그래프 편집기"></canvas>
         </div>
         <div class="sim-graph-card" role="tab" tabindex="0" data-graph="reference_pose" aria-selected="false" title="Ref.Pos · 세로축 0–100cm · 더블클릭 초기화">
-          <div class="sim-graph-card-head"><span class="sim-graph-title">Ref.Pos</span><span class="sim-graph-range" data-graph-range="reference_pose">100–0cm</span></div>
+          <div class="sim-graph-card-head"><span class="sim-graph-title">Ref.Pos</span><span class="sim-graph-range" data-graph-range="reference_pose">0–100cm</span></div>
           <canvas class="sim-graph-canvas" data-graph-canvas="reference_pose" width="240" height="128" aria-label="레퍼런스 포즈 그래프 편집기"></canvas>
         </div>
         <div class="sim-graph-card" role="tab" tabindex="0" data-graph="bend" aria-selected="false" title="밴드(Bend) 굽힘 강성 그라데이션 (위=탄탄, 아래=부드러움 · 더블클릭 초기화)">
@@ -1084,7 +1084,7 @@
       }
       return { y_min: safe.y_min, y_max: safe.y_max, points: pts };
     }
-    const graphAxis = { base:['Fixed','Free'], reference_pose:['100cm','0cm'], bend:['Hard','Soft'] };
+    const graphAxis = { base:['Fixed','Free'], reference_pose:['0cm','100cm'], bend:['Hard','Soft'] };
     function graphValue(gk, value) {
       if (gk === 'base' && value <= 0.01) return 'Free';
       if (gk === 'base' && value === 1) return 'Fixed';
@@ -1094,6 +1094,8 @@
       return value.toFixed(2);
     }
     const GRAPH_PAD = { l: 53, r: 10, t: 10, b: 14 };
+    // The same transform maps values to canvas fractions and pointer fractions back to values.
+    const graphY = (gk, y) => gk === 'reference_pose' ? y : 1 - y;
     function drawSimGraph(gk) {
       const canvas = simGraphPanel.querySelector(`[data-graph-canvas="${gk}"]`);
       if (!canvas) return;
@@ -1104,7 +1106,7 @@
       const w = canvas.width, h = canvas.height;
       const pw = w - GRAPH_PAD.l - GRAPH_PAD.r;
       const ph = h - GRAPH_PAD.t - GRAPH_PAD.b;
-      const toXY = (x, y) => [GRAPH_PAD.l + x * pw, GRAPH_PAD.t + (1 - y) * ph];
+      const toXY = (x, y) => [GRAPH_PAD.l + x * pw, GRAPH_PAD.t + graphY(gk, y) * ph];
       ctx.clearRect(0, 0, w, h);
 
       // Subtle background gradient matching heatmap polarity (red=fixed/strong -> cyan=free/soft)
@@ -1272,7 +1274,7 @@
       };
       const xyToNorm = (cx, cy) => [
         Math.max(0, Math.min(1, (cx - GRAPH_PAD.l) / (canvas.width - GRAPH_PAD.l - GRAPH_PAD.r))),
-        Math.max(0, Math.min(1, 1 - (cy - GRAPH_PAD.t) / (canvas.height - GRAPH_PAD.t - GRAPH_PAD.b))),
+        graphY(gk, Math.max(0, Math.min(1, (cy - GRAPH_PAD.t) / (canvas.height - GRAPH_PAD.t - GRAPH_PAD.b)))),
       ];
       canvas.addEventListener('pointerdown', ev => {
         ev.stopPropagation();
@@ -1283,7 +1285,7 @@
         let best = 0, bestD = Infinity;
         for (let i = 0; i < cv.points.length; i++) {
           const px = GRAPH_PAD.l + cv.points[i].x * pw;
-          const py = GRAPH_PAD.t + (1 - cv.points[i].y) * ph;
+          const py = GRAPH_PAD.t + graphY(gk, cv.points[i].y) * ph;
           const d = Math.hypot(cx - px, cy - py);
           if (d < bestD) { bestD = d; best = i; }
         }
