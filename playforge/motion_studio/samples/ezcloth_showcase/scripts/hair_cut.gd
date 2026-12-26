@@ -45,6 +45,7 @@ func setup(a) -> void:
 	for id in hair.strands.size():
 		var st: Dictionary = hair.strands[id]
 		for b in st.bones: _bone_strand[b] = id
+		for b in st.get("followers", []): _bone_strand[b] = id
 	for slot in actor.translucent_slots:
 		if slot.kind != "hair": continue
 		var mesh: MeshInstance3D = slot.mesh

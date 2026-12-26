@@ -35,6 +35,16 @@ func run() -> void:
 				tips.append((head.basis*span).y*1000)
 				bones.append((h.rig.global_basis*axis).y*1000)
 				if (r.cloth.solver.read_spring_counts().projection_limits == 0) != free: failed = true
+			for side in ["LF","RF"]:
+				var prefix: String = "EzHair_Side_" + side + "_"
+				var first: int = h.rig.find_bone(prefix+"01")
+				var last: int = h.rig.find_bone(prefix+"03")
+				var pivot: Vector3 = h.rig.get_bone_global_pose(first).origin
+				var delta: Vector3 = h.rig.get_bone_global_pose(last).origin - pivot
+				var rise: float = (h.rig.global_basis * delta).y * 1000.0
+				var anchor: Vector3 = h.rig.get_bone_global_pose(h.head_bone) * (h._head_rest_inv * h.rig.get_bone_global_rest(first)).origin
+				print(side," rise_mm=",rise)
+				if pivot.distance_to(anchor) > 0.0001 or not is_finite(rise) or (rise < 5 if up else rise > 0): failed = true
 			print("MEASURE free=",free," phase=",phase," tips_mm=",tips," bones_mm=",bones)
 			if tips.size() != 4: failed = true
 			for i in tips.size():
@@ -44,5 +54,3 @@ func run() -> void:
 	lab.free()
 	print("FAIL" if failed else "PASS fringe gravity")
 	quit(1 if failed else 0)
-
-\n

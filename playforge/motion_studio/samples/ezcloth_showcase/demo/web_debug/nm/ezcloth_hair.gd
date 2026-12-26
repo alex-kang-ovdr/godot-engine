@@ -14,6 +14,12 @@ const EVE_FRONT_BANG_PREFIXES := [
 	"EzHair_Bang_L1_",
 ]
 
+# The bangs surface also weights two temple chains. Share the outer ribbons.
+const EVE_FRINGE_FOLLOWERS := {
+	"EzHair_Bang_L1_": "EzHair_Side_LF_",
+	"EzHair_Bang_R1_": "EzHair_Side_RF_",
+}
+
 const EVE_TAIL_PREFIXES := [
 	"Ab-TL-HairB",
 	"EzTail_L_",
@@ -606,6 +612,15 @@ func setup_eve(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D, bangs_
 		var bones := _find_chain_bones(prefix)
 		if bones.size() >= 2:
 			front_bang_strands.append(_add_2col_card_strand(prefix, 0, bones, skin, 0.14, Zone.FRONT_BANG, 5, 0.022))
+			if EVE_FRINGE_FOLLOWERS.has(prefix):
+				var followers := _find_chain_bones(EVE_FRINGE_FOLLOWERS[prefix])
+				if followers.size() == bones.size():
+					var st := strands[front_bang_strands[-1]]
+					st.followers = followers
+					var binds: Array[Transform3D] = []
+					for id in followers:
+						binds.append(_head_rest_inv * rig.get_bone_global_rest(id))
+					st.follower_bind = binds
 	_bang_strand_ids = front_bang_strands.duplicate()
 
 	# Sample baked root-to-tip vertex alpha stiffness (COLOR_0.a) onto Front Bangs.
@@ -790,6 +805,8 @@ func _apply_to_skeleton() -> void:
 		var rloc: Array = st.rest_locals
 		var rframes: Array = st.rest_frames
 		var roffs: Array = st.bone_rest_offsets
+		var follows := st.has("followers")
+		var follower_pose: Transform3D
 		for k in bones.size():
 			var u0: float = bone_u[k]
 			var u1: float = bone_u[k + 1]
@@ -808,6 +825,12 @@ func _apply_to_skeleton() -> void:
 			if k == 0 and st.zone == Zone.PONYTAIL:
 				tf.origin = rloc[k].origin
 			rig.set_bone_global_pose(int(bones[k]), head_pose * tf)
+			if follows:
+				# Share the change of orientation, keeping the follower's own root and bone lengths.
+				var bind: Transform3D = st.follower_bind[k]
+				var pivot := bind.origin if k == 0 else follower_pose * rig.get_bone_rest(st.followers[k]).origin
+				follower_pose = Transform3D(rot_b * bind.basis, pivot)
+				rig.set_bone_global_pose(st.followers[k], head_pose * follower_pose)
 
 func _zone_border_color(z: int, strand_id: int = -1) -> Color:
 	if z == Zone.FRONT_BANG:
