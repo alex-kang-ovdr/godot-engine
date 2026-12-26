@@ -17,23 +17,27 @@ SHORT_MAP = {
     "fortlab": "playforge_material_fortlab",
     "unreal": "playforge_material_unreal",
     "studio": "playforge_material_studio",
+    "deform": "playforge_material_deform",
 }
+DEPENDENCIES = {"playforge_material_unreal": ["playforge_material_deform"]}
 ADDON_REF_RE = re.compile(r"res://addons/(playforge_material_[a-z0-9_]+)/")
 
 
 def _resolve_names(raw: str) -> list[str]:
-    if raw.strip().lower() == "all":
-        return list(SHORT_MAP.values())
+    tokens = list(SHORT_MAP.values()) if raw.strip().lower() == "all" else raw.split(",")
     names: list[str] = []
-    for token in raw.split(","):
+    for token in tokens:
         key = token.strip()
         if not key:
             continue
         folder = SHORT_MAP.get(key, key)
         if not (ADDONS_SRC / folder).is_dir():
             raise ValueError(f"Unknown addon: {key} (expected {folder})")
-        if folder not in names:
-            names.append(folder)
+        for selected in [*DEPENDENCIES.get(folder, []), folder]:
+            if selected not in names:
+                if not (ADDONS_SRC / selected).is_dir():
+                    raise ValueError(f"Missing dependency for {folder}: {selected}")
+                names.append(selected)
     return names
 
 
@@ -42,7 +46,12 @@ def _detect_from_project(target_dir: Path) -> list[str]:
     if not proj.is_file():
         raise FileNotFoundError(f"project.godot not found in {target_dir}")
     text = proj.read_text(encoding="utf-8", errors="replace")
-    found = sorted({m.group(1) for m in ADDON_REF_RE.finditer(text) if (ADDONS_SRC / m.group(1)).is_dir()})
+    declared = {m.group(1) for m in ADDON_REF_RE.finditer(text) if (ADDONS_SRC / m.group(1)).is_dir()}
+    found: list[str] = []
+    for folder in sorted(declared):
+        for selected in [*DEPENDENCIES.get(folder, []), folder]:
+            if selected not in found and (ADDONS_SRC / selected).is_dir():
+                found.append(selected)
     return found
 
 
@@ -86,7 +95,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True, help="Target Godot project directory.")
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--addons", help="Comma-separated list (yebis,npr,fortlab,unreal,studio or folder names or 'all').")
+    group.add_argument("--addons", help="Comma-separated list (yebis,npr,fortlab,unreal,studio,deform or folder names or 'all').")
     group.add_argument("--from-project", action="store_true", help="Detect addons declared in target/project.godot.")
     args = parser.parse_args()
 

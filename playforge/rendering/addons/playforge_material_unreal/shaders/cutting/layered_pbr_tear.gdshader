@@ -116,21 +116,9 @@ uniform vec3 rim_color : source_color = vec3(0.62, 0.78, 0.96);
 uniform float rim_strength : hint_range(0.0, 1.5) = 0.0;
 uniform float rim_power : hint_range(1.0, 8.0) = 3.6;
 
-// Cutting Lab 인터랙션 유니폼(suit_tear.gdshader와 동일 규격)
-uniform int cut_count = 0;
-uniform float closure[8];
-uniform vec4 bounds[8];
-uniform vec4 paths[72];
-uniform int wet_count = 0;
-uniform vec4 wet_spots[16];
-uniform float wet_time = 0.0;
-uniform vec3 press_center;
-uniform vec3 press_offset;
-uniform bool pull_active = false;
-uniform vec3 pull_center;
-uniform float pull_radius = 0.031;
-uniform float pull_limit = 0.072;
-uniform vec3 pull_offsets[9];
+#include "res://addons/playforge_material_deform/shaders/interaction.gdshaderinc"
+#include "res://addons/playforge_material_deform/shaders/damage.gdshaderinc"
+#include "res://addons/playforge_material_deform/shaders/wetness.gdshaderinc"
 
 varying vec3 rest;
 varying float strain;
@@ -148,41 +136,10 @@ vec3 _srgb_to_lin(vec3 c) {
 void vertex() {
 	rest = CUSTOM0.xyz;
 	strain = 0.0;
-	if (dot(press_offset, press_offset) > 0.0) {
-		float r = length(rest - press_center) / 0.085;
-		float dent = exp(-6.2 * r * r);
-		float rim = 0.14 * exp(-26.0 * (r - 0.64) * (r - 0.64));
-		vec3 offset = press_offset * (dent - rim) * (1.0 - smoothstep(0.78, 1.0, r));
-		VERTEX += transpose(mat3(MODEL_MATRIX)) * offset;
+	if (deform_interaction_enabled) {
+		msd_contact_vertex(rest, rest - press_center, 0.0,
+			transpose(mat3(MODEL_MATRIX)), VERTEX, strain);
 	}
-	if (pull_active) {
-		vec3 delta = rest - pull_center;
-		float ring = min(length(delta) * (8.0 / pull_radius), 8.0);
-		int i = min(int(ring), 7);
-		vec3 drag = mix(pull_offsets[i], pull_offsets[i + 1], ring - float(i));
-		strain = clamp(length(drag) / pull_limit, 0.0, 1.0);
-		VERTEX += transpose(mat3(MODEL_MATRIX)) * drag;
-	}
-}
-
-float hash(float x) {
-	x = fract(x * 0.1031);
-	x *= x + 33.33;
-	return fract(x * (x + x));
-}
-
-float fiber_noise(float x) {
-	float i = floor(x);
-	float f = fract(x);
-	return mix(hash(i), hash(i + 1.0), f * f * (3.0 - 2.0 * f)) - 0.5;
-}
-
-float cells(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	f = f * f * (3.0 - 2.0 * f);
-	float h = dot(i, vec2(1.0, 317.0));
-	return mix(mix(hash(h), hash(h + 1.0), f.x), mix(hash(h + 317.0), hash(h + 318.0), f.x), f.y);
 }
 
 float ue5_pow5(float x) {
@@ -465,33 +422,9 @@ void fragment() {
 	float pixel = max(0.00015, min(length(dx), length(dy)));
 
 	// 1) 누르기 기울기 및 음영 보강
-	if (dot(press_offset, press_offset) > 0.0) {
-		vec3 rel = rest - press_center;
-		float r = length(rel) / 0.085;
-		float dent = exp(-6.2 * r * r);
-		float rim = 0.14 * exp(-26.0 * (r - 0.64) * (r - 0.64));
-		float slope = (-12.4 * r * dent + 52.0 * (r - 0.64) * rim) * (1.0 - smoothstep(0.78, 1.0, r));
-		vec3 view_push = mat3(VIEW_MATRIX) * press_offset;
-		float amount = -dot(view_push, NORMAL) / 0.085;
-		vec3 radial = dFdx(VERTEX) * dot(rel, dx) / max(dot(dx, dx), 1e-10)
-			+ dFdy(VERTEX) * dot(rel, dy) / max(dot(dy, dy), 1e-10);
-		radial -= NORMAL * dot(radial, NORMAL);
-		NORMAL = normalize(NORMAL + radial / max(length(radial), 0.0001) * slope * amount);
-		base *= 1.0 - 0.55 * max(amount, 0.0) * dent;
-	}
-
-	// 2) 당기기 주름 핀치 및 패싯 노멀 블렌드
-	if (pull_active) {
-		vec3 rel = rest - pull_center;
-		float r = length(rel) / pull_radius;
-		float tension = clamp(length(pull_offsets[0]) / pull_limit, 0.0, 1.0);
-		float pinch = (1.0 - smoothstep(0.0, 1.0, r)) * tension;
-		float angle = atan(rel.y + rel.z * 0.42, rel.x + 0.00001);
-		float pleat = cos(angle * 9.0 + r * 3.0);
-		base *= 1.0 + pinch * (0.25 * pleat - 0.29);
-		vec3 facet = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)) + vec3(0.0, 0.0, 1e-8));
-		NORMAL = normalize(mix(NORMAL, faceforward(facet, -NORMAL, facet), min(strain, pinch) * 0.7));
-		NORMAL_MAP.xy += vec2(cos(angle), sin(angle)) * pinch * (0.40 + 0.14 * pleat);
+	if (deform_interaction_enabled) {
+		msd_contact_fragment(rest, rest - press_center, dx, dy, VERTEX,
+			mat3(VIEW_MATRIX), strain, 1e-8, NORMAL, NORMAL_MAP, base);
 	}
 
 	// 3) 찢김 및 원형 구멍(pull 파단 포함) + 올 풀림 + 안감/피부 노출
@@ -500,161 +433,96 @@ void fragment() {
 	float offset = 0.0;
 	float half_width = 0.0;
 	float overlap = 0.0;
-	for (int cut = 0; cut < cut_count; cut++) {
-		if (bounds[cut].w <= 0.0) { continue; }
-		float repair = closure[cut];
-		vec3 delta = rest - bounds[cut].xyz;
-		if (dot(delta, delta) > bounds[cut].w * bounds[cut].w) {
-			continue;
-		}
-		int first = cut * 9;
-		if (paths[first].w < 0.0) {
-			vec3 rel = rest - bounds[cut].xyz;
-			float radius = -paths[first].w * (1.0 - repair);
-			float phi = atan(rel.y + rel.z * 0.37, rel.x + 0.00001);
-			float rim = radius * (1.0 + 0.027 * cos(phi * 11.0) + 0.021 * sin(phi * 21.0));
-			float sd = length(rel) - rim + 0.009 * smoothstep(0.85, 1.0, repair);
-			overlap += 1.0 - smoothstep(-0.005, 0.001, sd);
-			if (sd < edge) {
-				edge = sd;
-				along = rel.x + float(cut) * 1.317;
-				offset = rel.y + rel.z * 0.37;
-				half_width = radius;
+	if (deform_damage_enabled && cut_count > 0) {
+		for (int cut = 0; cut < cut_count; cut++) {
+			if (bounds[cut].w <= 0.0) { continue; }
+			float repair = closure[cut];
+			vec3 delta = rest - bounds[cut].xyz;
+			if (dot(delta, delta) > bounds[cut].w * bounds[cut].w) {
+				continue;
 			}
-			continue;
-		}
-		float total = paths[first + 8].w;
-		float nearest = 0.0049;
-		float arc = 0.0;
-		float side = 0.0;
-		for (int i = 0; i < 8; i++) {
-			vec4 a = paths[first + i];
-			vec4 b = paths[first + i + 1];
-			vec3 ab = b.xyz - a.xyz;
-			float t = clamp(dot(rest - a.xyz, ab) / max(dot(ab, ab), 1e-10), 0.0, 1.0);
-			vec3 rel = rest - (a.xyz + t * ab);
-			float ds = dot(rel, rel);
-			if (ds < nearest) {
-				nearest = ds;
-				arc = mix(a.w, b.w, t);
-				side = sign(dot(cross(face, ab), rel));
+			int first = cut * MSD_PATH_SAMPLES;
+			if (paths[first].w < 0.0) {
+				vec3 rel = rest - bounds[cut].xyz;
+				msd_round_cut(rel, cut, repair, overlap, edge, along, offset, half_width);
+				continue;
 			}
+			float total = paths[first + MSD_PATH_SAMPLES - 1].w;
+			float nearest = 0.0049;
+			float arc = 0.0;
+			float side = 0.0;
+			for (int i = 0; i < MSD_PATH_SAMPLES - 1; i++) {
+				vec4 a = paths[first + i];
+				vec4 b = paths[first + i + 1];
+				msd_nearest_segment(rest, face, a, b, nearest, arc, side);
+			}
+			if (nearest >= 0.0049) {
+				continue;
+			}
+			msd_stroke_cut(nearest, arc, side, max(total, 1e-4), cut, repair, overlap, edge, along, offset, half_width);
 		}
-		if (nearest >= 0.0049) {
-			continue;
+
+		float merged = smoothstep(1.0, 1.8, overlap);
+		edge -= 0.006 * merged;
+		if (edge < 0.018) {
+			float roll = 1.0 - smoothstep(0.0, 0.007, abs(edge - 0.003));
+			float h_lip = 0.0019 * roll - 0.0022 * (1.0 - smoothstep(-0.004, 0.001, edge));
+			NORMAL = msd_relief_normal(VERTEX, NORMAL, h_lip);
+
+			float aa = min(0.0035, pixel * 0.75);
+			float inside = 1.0 - smoothstep(-aa, aa, edge);
+			float shade = smoothstep(0.0, 0.017, -edge);
+			vec2 weave = vec2(rest.x + rest.z * 0.43, rest.y - rest.z * 0.17);
+			float twill = sin(dot(weave, vec2(1260.0, -1740.0))) * cos(dot(weave, vec2(1770.0, 1280.0)));
+			float folds = msd_fiber_noise(along * 47.0 + offset * 16.0);
+			vec3 lining = mix(vec3(0.008, 0.005, 0.006), vec3(0.06, 0.032, 0.035), shade);
+			lining *= 0.91 + 0.38 * folds + 0.10 * cos(offset * 274.0 + folds * 3.2);
+			lining *= 1.0 + 0.41 * twill * (1.0 - smoothstep(0.0006, 0.002, pixel));
+
+			// 쇼군 상체(가슴/허리/어깨/팔)와 다리 높이 기준 피부 노출 영역
+			float torso_y = smoothstep(1.02, 1.04, rest.y) * (1.0 - smoothstep(1.56, 1.60, rest.y));
+			float leg_y = smoothstep(0.18, 0.22, rest.y) * (1.0 - smoothstep(0.95, 0.98, rest.y));
+			float exposed = has_skin ? max(torso_y * 0.92, leg_y * 0.55) : 0.0;
+			vec2 st = vec2(rest.x + 0.57 * rest.z, rest.y + 0.29 * rest.z);
+			vec2 uv_skin = skin_patch.xy + skin_patch.zw * (abs(fract(st * vec2(8.7, 6.9) + 0.13) * 2.0 - 1.0) * 2.0 - 1.0);
+			vec3 dermis = texture(skin_diffuse, uv_skin).rgb;
+			vec3 detail = texture(skin_normal, uv_skin).rgb;
+			float pore = (msd_hash(dot(floor(st * 1150.0), vec2(1.0, 327.0))) - 0.5) * (1.0 - smoothstep(0.0004, 0.0014, pixel));
+			float occlusion = smoothstep(0.0, 0.005, -edge);
+			dermis *= mix(vec3(0.29, 0.19, 0.16), vec3(0.96, 0.91, 0.88), occlusion) * (1.0 + 0.062 * pore);
+			lining = mix(lining, dermis, exposed);
+
+			float rolled = 1.0 - smoothstep(0.0, 0.009, abs(edge - 0.003));
+			float ridge = 1.0 - smoothstep(0.0005, 0.002 + aa, abs(edge - 0.0018));
+			float grain = msd_hash(floor(along * 607.0) + sign(offset) * 12.0);
+			float lip_light = offset > 0.0 ? 0.53 : 0.29;
+			vec3 yarn = mix(vec3(0.36, 0.30, 0.24), vec3(0.86, 0.79, 0.69), grain);
+			base *= 1.0 - 0.50 * rolled;
+			base = mix(base, yarn, ridge * lip_light * (0.53 + 0.47 * grain));
+			base = mix(base, lining, inside);
+
+			float r, fiber, fuzz;
+			msd_cut_threads(along, offset, half_width, aa, edge, inside, merged, r, fiber, fuzz);
+			base = mix(base, yarn * (0.37 + 0.63 * r), max(fiber, 0.63 * fuzz));
+
+			rough = mix(rough, mix(0.79, 0.57 + pore * 0.045, exposed * inside), max(inside, ridge));
+			ue_spec = mix(ue_spec, 0.32, inside * exposed);
+			metal *= 1.0 - max(inside, ridge);
+			out_cc_w *= 1.0 - max(inside, ridge);
+			out_cloth_w *= 1.0 - max(inside, ridge);
+			NORMAL_MAP = mix(NORMAL_MAP, detail, inside * exposed);
+			NORMAL_MAP_DEPTH = mix(NORMAL_MAP_DEPTH, 0.31 * exposed, inside);
+			em *= 1.0 - inside;
 		}
-		float s = arc + float(cut) * 1.317;
-		float u = arc / max(total, 1e-4);
-		float taper = pow(max(4.0 * u * (1.0 - u), 0.0), 0.72);
-		float width = 0.5 * min(0.029, (total / 0.70) * 0.115) * taper * (1.0 - repair);
-		float drift = fiber_noise(s * 58.0) * 0.22;
-		float fray = fiber_noise(s * 119.0 + side * 4.0) * 0.27
-			+ fiber_noise(s * 383.0 + side * 9.0) * 0.16;
-		float lip = width * (1.0 + drift * side + fray);
-		float zip = smoothstep(0.0, 0.27, repair - 0.73 * (1.0 - abs(u * 2.0 - 1.0)));
-		float distance_to_lip = sqrt(nearest) - lip + 0.021 * zip;
-		overlap += 1.0 - smoothstep(-0.005, 0.001, distance_to_lip);
-		if (distance_to_lip < edge) {
-			edge = distance_to_lip;
-			along = s;
-			offset = sqrt(nearest) * side;
-			half_width = width;
-		}
-	}
-
-	float merged = smoothstep(1.0, 1.8, overlap);
-	edge -= 0.006 * merged;
-	if (edge < 0.018) {
-		float roll = 1.0 - smoothstep(0.0, 0.007, abs(edge - 0.003));
-		float h_lip = 0.0019 * roll - 0.0022 * (1.0 - smoothstep(-0.004, 0.001, edge));
-		vec3 px = dFdx(VERTEX);
-		vec3 py = dFdy(VERTEX);
-		vec3 tangent_x = cross(py, NORMAL);
-		vec3 tangent_y = cross(NORMAL, px);
-		float det_uv = dot(px, tangent_x);
-		vec3 slope = dFdx(h_lip) * tangent_x + dFdy(h_lip) * tangent_y;
-		NORMAL = normalize(NORMAL - slope * sign(det_uv) / max(abs(det_uv), 1e-12));
-
-		float aa = min(0.0035, pixel * 0.75);
-		float inside = 1.0 - smoothstep(-aa, aa, edge);
-		float shade = smoothstep(0.0, 0.017, -edge);
-		vec2 weave = vec2(rest.x + rest.z * 0.43, rest.y - rest.z * 0.17);
-		float twill = sin(dot(weave, vec2(1260.0, -1740.0))) * cos(dot(weave, vec2(1770.0, 1280.0)));
-		float folds = fiber_noise(along * 47.0 + offset * 16.0);
-		vec3 lining = mix(vec3(0.008, 0.005, 0.006), vec3(0.06, 0.032, 0.035), shade);
-		lining *= 0.91 + 0.38 * folds + 0.10 * cos(offset * 274.0 + folds * 3.2);
-		lining *= 1.0 + 0.41 * twill * (1.0 - smoothstep(0.0006, 0.002, pixel));
-
-		// 쇼군 상체(가슴/허리/어깨/팔)와 다리 높이 기준 피부 노출 영역
-		float torso_y = smoothstep(1.02, 1.04, rest.y) * (1.0 - smoothstep(1.56, 1.60, rest.y));
-		float leg_y = smoothstep(0.18, 0.22, rest.y) * (1.0 - smoothstep(0.95, 0.98, rest.y));
-		float exposed = has_skin ? max(torso_y * 0.92, leg_y * 0.55) : 0.0;
-		vec2 st = vec2(rest.x + 0.57 * rest.z, rest.y + 0.29 * rest.z);
-		vec2 uv_skin = skin_patch.xy + skin_patch.zw * (abs(fract(st * vec2(8.7, 6.9) + 0.13) * 2.0 - 1.0) * 2.0 - 1.0);
-		vec3 dermis = texture(skin_diffuse, uv_skin).rgb;
-		vec3 detail = texture(skin_normal, uv_skin).rgb;
-		float pore = (hash(dot(floor(st * 1150.0), vec2(1.0, 327.0))) - 0.5) * (1.0 - smoothstep(0.0004, 0.0014, pixel));
-		float occlusion = smoothstep(0.0, 0.005, -edge);
-		dermis *= mix(vec3(0.29, 0.19, 0.16), vec3(0.96, 0.91, 0.88), occlusion) * (1.0 + 0.062 * pore);
-		lining = mix(lining, dermis, exposed);
-
-		float rolled = 1.0 - smoothstep(0.0, 0.009, abs(edge - 0.003));
-		float ridge = 1.0 - smoothstep(0.0005, 0.002 + aa, abs(edge - 0.0018));
-		float grain = hash(floor(along * 607.0) + sign(offset) * 12.0);
-		float lip_light = offset > 0.0 ? 0.53 : 0.29;
-		vec3 yarn = mix(vec3(0.36, 0.30, 0.24), vec3(0.86, 0.79, 0.69), grain);
-		base *= 1.0 - 0.50 * rolled;
-		base = mix(base, yarn, ridge * lip_light * (0.53 + 0.47 * grain));
-		base = mix(base, lining, inside);
-
-		float bend = offset / max(half_width, 0.003);
-		float warp = (along + offset * 0.23 + 0.0028 * bend * bend + 0.0007 * sin(201.0 * offset + along * 15.0)) * 158.0;
-		float strand = floor(warp);
-		float r = hash(strand + 1.8);
-		float thread = abs(fract(warp) - (0.25 + r * 0.49)) / 158.0;
-		float radius = 0.00020 + 0.00044 * hash(strand + 17.2);
-		float span = r > 0.87 ? 0.09 : (0.001 + 0.014 * hash(strand + 7.0 * sign(offset)));
-		float fiber = (1.0 - smoothstep(max(0.0, radius - aa), radius + aa, thread))
-			* smoothstep(-span - aa, -span + aa, edge) * inside;
-		float loose = (along - offset * 0.39 + 0.0018 * sin(240.0 * offset + along * 82.0)) * 255.0;
-		float curl = abs(fract(loose) - 0.5) / 255.0;
-		float fuzz = (1.0 - smoothstep(0.0, 0.00038 + aa, curl))
-			* smoothstep(-0.009 * hash(floor(loose)) - aa, 0.0, edge) * inside;
-		fiber *= (1.0 - merged) * (1.0 - smoothstep(0.003, 0.008, -edge));
-		fuzz *= 1.0 - merged;
-		base = mix(base, yarn * (0.37 + 0.63 * r), max(fiber, 0.63 * fuzz));
-
-		rough = mix(rough, mix(0.79, 0.57 + pore * 0.045, exposed * inside), max(inside, ridge));
-		ue_spec = mix(ue_spec, 0.32, inside * exposed);
-		metal *= 1.0 - max(inside, ridge);
-		out_cc_w *= 1.0 - max(inside, ridge);
-		out_cloth_w *= 1.0 - max(inside, ridge);
-		NORMAL_MAP = mix(NORMAL_MAP, detail, inside * exposed);
-		NORMAL_MAP_DEPTH = mix(NORMAL_MAP_DEPTH, 0.31 * exposed, inside);
-		em *= 1.0 - inside;
 	}
 
 	// 4) 물 분사 젖음 및 흘러내리는 물방울 반짝임
-	if (wet_count > 0) {
+	if (deform_wetness_enabled && wet_count > 0) {
 		vec2 sheet = rest.xy + rest.z * vec2(0.67, -0.23);
-		float mottling = cells(sheet * 41.0) * 0.14 + cells(sheet * 154.0) * 0.08;
-		float wet = 0.0;
-		for (int j = 0; j < wet_count; j++) {
-			vec3 d = rest - wet_spots[j].xyz;
-			d.y = (d.y + 0.014) * 0.84;
-			float r = length(d) * 9.0 + mottling;
-			wet = max(wet, wet_spots[j].w * (1.0 - smoothstep(0.61, 1.16, r)));
-		}
-		vec2 grid = sheet * vec2(92.0, 71.0);
-		float column = hash(floor(grid.x));
-		grid.y += wet_time * step(0.65, column) * column * 1.45;
-		float id = dot(floor(grid), vec2(1.0, 307.0));
-		vec2 bead = fract(grid) - 0.5 + (vec2(hash(id), hash(id + 8.1)) - 0.5) * 0.48;
-		float radius = 0.065 + hash(id + 1.78) * 0.16;
-		float aa = min(0.17, pixel * 69.0);
-		float drop = (1.0 - smoothstep(radius - aa, radius + aa, length(bead)))
-			* smoothstep(0.22, 0.7, hash(id + 4.31)) * wet * (1.0 - smoothstep(0.0016, 0.004, pixel));
-		float glint = pow(max(0.0, 1.0 - length(bead / radius - vec2(-0.32, 0.38))), 3.0);
+		float wet = msd_wet_mask(rest, sheet);
+		vec4 droplets = msd_droplets(sheet, wet, pixel);
+		float drop = droplets.z;
+		float glint = droplets.w;
 		base *= mix(vec3(1.0), vec3(0.29, 0.38, 0.46), wet);
 		base += wet * vec3(0.006, 0.014, 0.022) + drop * (0.06 + glint * 1.6) * vec3(0.65, 0.89, 1.0);
 		rough = mix(rough, 0.18 - 0.11 * drop, wet);
@@ -662,7 +530,7 @@ void fragment() {
 		metal *= 1.0 - 0.61 * wet;
 		out_cc_w = max(out_cc_w, wet * 0.85);
 		out_cc_rough = mix(out_cc_rough, 0.06, wet);
-		NORMAL_MAP.xy += 0.32 * drop * bead / radius;
+		NORMAL_MAP.xy += droplets.xy;
 	}
 
 	vec3 base_lin = OUTPUT_IS_SRGB ? _srgb_to_lin(base) : base;

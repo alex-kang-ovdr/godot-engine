@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Package PlayForge Material addons into 5 standalone ZIPs + 1 combined Suite ZIP,
-and optionally verify all 6 packages in isolated blank Godot 4.7.2 sandboxes.
+"""Package PlayForge Material addons into 6 standalone ZIPs + 1 combined Suite ZIP,
+and optionally verify all 7 packages in isolated blank Godot 4.7.2 sandboxes.
 """
 from __future__ import annotations
 
@@ -20,12 +20,12 @@ RESULTS_DIR = ROOT / "results" / "package_verify"
 VERSION = "1.0.0"
 
 ADDONS = [
-    ("yebis", "playforge_material_yebis", f"PlayForgeMaterial-Yebis-{VERSION}.zip", ["tests/yebis/test_yebis_contracts.gd"]),
-    ("npr", "playforge_material_npr", f"PlayForgeMaterial-NPR-{VERSION}.zip", ["tests/npr/test_npr_standalone.gd"]),
-    ("fortlab", "playforge_material_fortlab", f"PlayForgeMaterial-FortLab-{VERSION}.zip", ["tests/fortlab/test_fortlab_standalone.gd"]),
+    ("yebis", ["playforge_material_yebis"], f"PlayForgeMaterial-Yebis-{VERSION}.zip", ["tests/yebis/test_yebis_contracts.gd"]),
+    ("npr", ["playforge_material_npr"], f"PlayForgeMaterial-NPR-{VERSION}.zip", ["tests/npr/test_npr_standalone.gd"]),
+    ("fortlab", ["playforge_material_fortlab"], f"PlayForgeMaterial-FortLab-{VERSION}.zip", ["tests/fortlab/test_fortlab_standalone.gd"]),
     (
         "unreal",
-        "playforge_material_unreal",
+        ["playforge_material_unreal", "playforge_material_deform"],
         f"PlayForgeMaterial-Unreal-{VERSION}.zip",
         [
             "tests/unreal/studio_test.gd",
@@ -34,7 +34,8 @@ ADDONS = [
             "tests/unreal/tear_test.gd",
         ],
     ),
-    ("studio", "playforge_material_studio", f"PlayForgeMaterial-Studio-{VERSION}.zip", ["tests/studio/test_studio_bridge.gd"]),
+    ("studio", ["playforge_material_studio"], f"PlayForgeMaterial-Studio-{VERSION}.zip", ["tests/studio/test_studio_bridge.gd"]),
+    ("deform", ["playforge_material_deform"], f"PlayForgeMaterial-Deform-{VERSION}.zip", ["tests/deform/test_deform.gd"]),
 ]
 SUITE_ZIP = f"PlayForgeMaterial-Suite-{VERSION}.zip"
 
@@ -43,6 +44,10 @@ BAD_LOG_RE = re.compile(r"SCRIPT ERROR|SHADER ERROR|ERROR:|WARNING:|failed|FAIL:
 KNOWN_GODOT_HEADLESS_GLSL_IMPORT_RE = re.compile(
     r"ShaderFile: The function `is_visible_in_tree\(\)`|Attempting to parent and popup a dialog that already has a parent\."
 )
+
+
+def _run_hidden(command, **kwargs):
+    return subprocess.run(command, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **kwargs)
 
 
 def _should_skip(path: Path) -> bool:
@@ -87,7 +92,7 @@ def _check_log(log_path: Path, allow_known_glsl_import: bool = False) -> list[st
 
 
 def _write_project(sandbox: Path, title: str, enabled_folders: list[str]) -> None:
-    enabled = ", ".join(f'"res://addons/{f}/plugin.cfg"' for f in enabled_folders)
+    enabled = ", ".join(f'"res://addons/{f}/plugin.cfg"' for f in enabled_folders if (sandbox / "addons" / f / "plugin.cfg").is_file())
     content = (
         "config_version=5\n\n"
         "[application]\n"
@@ -114,6 +119,8 @@ def verify_package(godot: str, label: str, zip_path: Path, folders: list[str], t
     for rel in test_scripts:
         sub = Path(rel).parts[1]
         src_sub = TESTS_DIR / sub
+        if sub == "deform" and not src_sub.is_dir():
+            src_sub = (ADDONS_DIR / "playforge_material_deform").resolve().parents[1] / "tests/deform"
         dst_sub = sandbox / "tests" / sub
         if src_sub.is_dir() and not dst_sub.exists():
             dst_sub.parent.mkdir(parents=True, exist_ok=True)
@@ -121,7 +128,7 @@ def verify_package(godot: str, label: str, zip_path: Path, folders: list[str], t
 
     has_glsl = any(p.suffix == ".glsl" for p in (sandbox / "addons").rglob("*"))
     imp1_log = sandbox / "import1.log"
-    p1 = subprocess.run([godot, "--headless", "--import", "--path", str(sandbox), "--log-file", str(imp1_log)], capture_output=True, text=True)
+    p1 = _run_hidden([godot, "--headless", "--import", "--path", str(sandbox), "--log-file", str(imp1_log)], capture_output=True, text=True)
     imp1_bad = _check_log(imp1_log, allow_known_glsl_import=has_glsl)
     if p1.returncode != 0 or imp1_bad:
         print(f"FAIL [{label}] import1 rc={p1.returncode} bad={imp1_bad[:5]}", file=sys.stderr)
@@ -129,7 +136,7 @@ def verify_package(godot: str, label: str, zip_path: Path, folders: list[str], t
 
     if has_glsl:
         imp2_log = sandbox / "import2.log"
-        p2 = subprocess.run([godot, "--headless", "--import", "--path", str(sandbox), "--log-file", str(imp2_log)], capture_output=True, text=True)
+        p2 = _run_hidden([godot, "--headless", "--import", "--path", str(sandbox), "--log-file", str(imp2_log)], capture_output=True, text=True)
         imp2_bad = _check_log(imp2_log, allow_known_glsl_import=False)
         if p2.returncode != 0 or imp2_bad:
             print(f"FAIL [{label}] import2 rc={p2.returncode} bad={imp2_bad[:5]}", file=sys.stderr)
@@ -147,7 +154,7 @@ def verify_package(godot: str, label: str, zip_path: Path, folders: list[str], t
             cmd.extend(["--", glb_dir])
         elif rel.endswith("manifest_test.gd") and paragon_dir and Path(paragon_dir).is_dir():
             cmd.extend(["--", paragon_dir])
-        pt = subprocess.run(cmd, capture_output=True, text=True)
+        pt = _run_hidden(cmd, capture_output=True, text=True)
         tbad = _check_log(tlog, allow_known_glsl_import=False)
         if pt.returncode != 0 or tbad:
             print(f"FAIL [{label}] {rel} rc={pt.returncode} bad={tbad[:5]}", file=sys.stderr)
@@ -159,7 +166,7 @@ def verify_package(godot: str, label: str, zip_path: Path, folders: list[str], t
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verify", action="store_true", help="Verify all 6 ZIPs in isolated blank Godot sandboxes.")
+    parser.add_argument("--verify", action="store_true", help="Verify all 7 ZIPs in isolated blank Godot sandboxes.")
     parser.add_argument("--godot", default="godot", help="Path to Godot 4.7.2 console executable.")
     parser.add_argument("--glb-dir", default="", help="Optional folder containing eve.glb and tachy.glb for glb_test.gd.")
     parser.add_argument("--paragon-dir", default="", help="Optional folder containing Paragon character texture folders for manifest_test.gd.")
@@ -168,12 +175,14 @@ def main() -> int:
     built: list[tuple[str, Path, list[str], list[str]]] = []
     all_folders: list[str] = []
     all_tests: list[str] = []
-    for key, folder, zip_name, tests in ADDONS:
+    for key, folders, zip_name, tests in ADDONS:
         zpath = DIST_DIR / zip_name
-        cnt = build_zip(zpath, [folder])
+        cnt = build_zip(zpath, folders)
         print(f"PACK {zip_name} files={cnt} bytes={zpath.stat().st_size}")
-        built.append((key, zpath, [folder], tests))
-        all_folders.append(folder)
+        built.append((key, zpath, folders, tests))
+        for folder in folders:
+            if folder not in all_folders:
+                all_folders.append(folder)
         all_tests.extend(tests)
 
     suite_path = DIST_DIR / SUITE_ZIP
@@ -192,7 +201,7 @@ def main() -> int:
             ok = False
     if not ok:
         return 1
-    print("ALL_PACKAGES_VERIFIED 6/6")
+    print("ALL_PACKAGES_VERIFIED 7/7")
     return 0
 
 

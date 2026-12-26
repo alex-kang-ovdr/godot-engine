@@ -15,22 +15,26 @@ SHORT_MAP = {
     "fortlab": "playforge_material_fortlab",
     "unreal": "playforge_material_unreal",
     "studio": "playforge_material_studio",
+    "deform": "playforge_material_deform",
 }
+DEPENDENCIES = {"playforge_material_unreal": ["playforge_material_deform"]}
 
 
 def _resolve(raw: str) -> list[str]:
-    if raw.strip().lower() == "all":
-        return list(SHORT_MAP.values())
+    tokens = list(SHORT_MAP.values()) if raw.strip().lower() == "all" else raw.split(",")
     out: list[str] = []
-    for tok in raw.split(","):
+    for tok in tokens:
         key = tok.strip()
         if not key:
             continue
         folder = SHORT_MAP.get(key, key)
         if not (ADDONS_SRC / folder).is_dir():
             raise ValueError(f"Unknown addon: {key}")
-        if folder not in out:
-            out.append(folder)
+        for selected in [*DEPENDENCIES.get(folder, []), folder]:
+            if not (ADDONS_SRC / selected).is_dir():
+                raise ValueError(f"Missing dependency for {folder}: {selected}")
+            if selected not in out:
+                out.append(selected)
     return out
 
 

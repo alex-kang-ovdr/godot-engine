@@ -7,6 +7,7 @@ const REQUIRED_UNIFORMS := [
 	"cut_count", "closure", "bounds", "paths",
 	"wet_count", "wet_spots", "press_offset",
 	"pull_active", "pull_offsets", "has_skin", "torso_frame",
+	"deform_interaction_enabled", "deform_wetness_enabled", "deform_damage_enabled",
 ]
 
 var errors := 0
