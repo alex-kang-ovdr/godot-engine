@@ -14,7 +14,7 @@ const DEPTH := [0.105, 0.124, 0.136, 0.143, 0.150, 0.152, 0.153,
 	0.154, 0.155, 0.156, 0.159, 0.160, 0.158]
 
 var ten: RefCounted
-var arm_driver: RefCounted
+var collision_driver: RefCounted
 var _ten_time := 0.0
 var _ten_rows := 0
 var _ten_cut := -1
@@ -306,7 +306,7 @@ func _configure_ten(inv: Transform3D) -> bool:
 		total_rows += rows
 		for i in rows:
 			var row := piece.first+i
-			var p := _rest[row] + Vector3.BACK * _lift(_rest[row].y)
+			var p := _rest[row]
 			var w := _proxy_widths[row]
 			var half_width := clampf((w.y-w.x)*0.5,0.005,0.04) if w.y > w.x else 0.024
 			for col in [-1,0,1]:
@@ -334,7 +334,8 @@ func _configure_ten(inv: Transform3D) -> bool:
 				pose.append(pose[src])
 				for k in range(maxi(0,partial_row*12),ids.size()):
 					if ids[k] == src: ids[k] = dst
-	if not ten.setup(rest,ids,60,pose,3*grab_row+1 if grab_row >= 0 else -1): return false
+	var attached := rest.size() if _pieces.size() == 1 else _ten_starts[1]
+	if not ten.setup(rest,ids,60,pose,3*grab_row+1 if grab_row >= 0 else -1,attached): return false
 	_ten_grab = grab_row
 	_ten_rows = total_rows
 	_ten_cut = partial_row
@@ -349,7 +350,7 @@ func _advance_ten(dt: float, frame: Transform3D, inv: Transform3D) -> bool:
 		if not _configure_ten(inv): return false
 	_ten_time += minf(dt,0.1)
 	var gravity_world := gravity_vector.limit_length(2.0) * 9.81
-	var force := inv.basis * WetLoad.load_accel(ten,gravity_world,wind,WetLoad.TIE,wetness)
+	var force := WetLoad.load_accel(ten,inv.basis * gravity_world,inv.basis * wind,WetLoad.TIE,wetness)
 	while _ten_time >= TEN_STEP:
 		_ten_time -= TEN_STEP
 		if not ten.tick(self,force,inv): return false
@@ -382,7 +383,7 @@ func reset() -> void:
 	var frame := _frame()
 	strip.basis = frame.basis.orthonormalized()
 	for p in _rest:
-		strip.pos.append(frame * (p + Vector3.BACK * _lift(p.y)))
+		strip.pos.append(frame * p)
 	_pieces.append(strip)
 	_render()
 
@@ -392,9 +393,6 @@ func share_wet_material(source: ShaderMaterial) -> void:
 	fabric.set_shader_parameter("has_abdomen",false)
 	_intact.surface_set_material(0, fabric)
 	_cloth.get_node("Necktie").mesh.surface_set_material(0,fabric)
-
-func _lift(y: float) -> float:
-	return 0.008 * smoothstep(1.14, 1.25, y) * (1.0 - smoothstep(1.26, TOP, y))
 
 func center_world(fraction: float) -> Vector3:
 	if not available: return Vector3.ZERO

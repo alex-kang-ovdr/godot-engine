@@ -50,6 +50,7 @@ func _install(data:PackedByteArray) -> void:
 			set_process(false)
 			return
 		_finish_actor()
+		sim_graphs.restore(self, bridge.loadGraphs(role))
 		_publish()
 		return
 	actor = Avatar.new()
@@ -60,6 +61,7 @@ func _install(data:PackedByteArray) -> void:
 		set_process(false)
 		return
 	_finish_actor()
+	sim_graphs.restore(self, bridge.loadGraphs(role))
 	_publish()
 
 func update_camera() -> void:
@@ -80,13 +82,23 @@ func _publish(busy: bool = false) -> void:
 		"fringe":tool_id==1 and role=="eve" and cos(yaw-turntable.rotation.y)>0.8,
 		"pressing":pressure.held,"depth":pressure.depth,"hair_wet":water.hair_wet.wet,"wet":water.wet,"pulling":not pull_target().is_empty(),"grab":pull_target(),"cuts":suit.count+tie.count,"links":link_val,
 		"hanging":hanging_val,"armor_hit":suit.last_hit_armor,
-		"idle":idle_name,"wind":wind,"turn":turntable.rotation_degrees.y,"spin":spin,"yaw":gizmo_value("yaw"),"pitch":rad_to_deg(pitch),"height":height,"span":span,"light":light_yaw,"fly":fly,"backlight":backlight,
+		"idle":idle_name,"wind":wind,"turn":turntable.rotation_degrees.y,"spin":spin,"yaw":gizmo_value("yaw"),"pitch":rad_to_deg(pitch),"height":height,"span":span,"light":light_yaw,"backlight":backlight,
 		"total":links,"paused":paused,"busy":busy}
-	payload["contact_mode"] = contact_mode
+	payload["view_mode"] = view_mode
+	if view_mode in [1,4] and not busy:
+		payload.merge({"ez_graphs":sim_graphs.data, "graph_labels":sim_graphs.labels, "graph_dirty":sim_graphs.dirty,
+			"graph_revision":sim_graphs.revision, "active_graph":sim_graphs.active, "graph_part":sim_graphs.part})
 	payload["constraint_mode"] = constraint_mode
+	payload["graph_overlay"] = sim_graphs.active if sim_graphs.overlay else ""
+	payload["range_count"] = cloth_view.range_count
+	payload["lod"] = lod_level
+	payload["model_triangles"] = model_lod.triangles if role != "shogun" else 0
+	payload["chest_particles"] = dynamics.surface_rest.size() if dynamics else 0
+	payload["contact_mode"] = contact_mode
 	payload["gravity_dir"] = gravity_dir
 	payload["gravity_scale"] = gravity_scale
 	payload["speed"] = playback_rate
+	payload["cloth_slomo"] = cloth_slomo
 	payload["chest_mode"] = chest_mode
 	if dynamics and role in ["eve", "tachy"] and chest_mode == "C":
 		var stats: Dictionary = dynamics.soft_stats()
@@ -129,10 +141,25 @@ func _process(_dt:float) -> void:
 	for e in events:
 		if not pending.is_empty(): break
 		match e[0]:
+			"view_mode", "constraint_mode", "lod":
+				gizmo(e[0])
+				_publish()
+			"ez_curve_save":
+				if view_mode in [1,4] and sim_graphs.dirty:
+					if bridge.saveGraphs(role, JSON.stringify(sim_graphs.overrides)):
+						sim_graphs.mark_saved()
+					_publish()
+			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_standard_set", "ez_stretch_set":
+				if view_mode in [1,4] and e.size() == 2 and e[1] is Dictionary:
+					if sim_graphs.change(self, e[0], e[1]):
+						constraint_mode = 0
+						sim_graphs.overlay = true
+						cloth_view.refresh(actor, tie, view_mode, role == "shogun", dynamics, constraint_mode, hair_cut)
+					_publish()
 			"wind_params":
 				set_wind(e[1])
 				_publish()
-			"speed", "gravity_dir", "gravity_scale":
+			"speed", "cloth_slomo", "gravity_dir", "gravity_scale":
 				gizmo(e[0], float(e[1]))
 				_publish()
 			"soft_mask", "soft_toggle":
@@ -159,9 +186,6 @@ func _process(_dt:float) -> void:
 						tip=p
 						finish_stroke()
 					_publish()
-			"key":
-				if fly and e[2]: fly_keys[e[1]]=true
-				else: fly_keys.erase(e[1])
 			"rotate": orbit(Vector2(e[1],e[2]))
 			"orbit":
 				cancel()
@@ -182,17 +206,14 @@ func _process(_dt:float) -> void:
 					"fringe":
 						camera_mode=false
 						toggle_fringe()
-					"home","full","collider","constraint_mode": gizmo(e[0])
+					"home","full","collider": gizmo(e[0])
 					"motion": gizmo("motion")
-					"turn","light","backlight","yaw","azimuth","strength","fly","spin": gizmo(e[0],e[1])
+					"turn","light","backlight","yaw","azimuth","strength","spin": gizmo(e[0],e[1])
 				_publish()
 
 func _orbit(delta:Vector2,zoom:float) -> void:
 	var size := get_viewport().get_visible_rect().size
-	if fly:
-		translate_camera(Vector3(-delta.x/size.x,delta.y/size.y,log(zoom))*span)
-		return
-	yaw -= delta.x/size.x*4.6
+	set_turn(turntable.rotation_degrees.y+delta.x/size.x*360.0)
 	height = clampf(height+delta.y*camera.size/size.y,0.12,1.87)
 	span = clampf(span*zoom,0.16,2.6)
 	update_camera()

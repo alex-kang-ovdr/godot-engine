@@ -19,6 +19,29 @@
 `read_spring_counts()`의 `reference_pose`와 호환 필드 `distance`는 같은 수를 반환한다.
 LOD 전환 거리, 텔레포트 거리, 외부 라이브러리의 `SolveDistance` 명칭은 그대로 사용한다.
 
+## 동적 부착, 국소 힘, 바람
+
+좌표와 벡터는 솔버 입력 포즈와 같은 좌표계를 쓴다. 입자는 시뮬레이션 메시의 인덱스, 본은 `configure`에 전달한 관절 배열의 인덱스로 지정한다. 최초 포즈를 초기화한 뒤 입력을 전달한다.
+
+```gdscript
+# 드래그 중에는 같은 입자의 목표를 갱신한다. 놓을 때 한 번 해제한다.
+mesh_solver.set_dynamic_attachment(particle, target_m, 0.8)
+mesh_solver.remove_dynamic_attachment(particle)
+
+# 다음 물리 갱신에만 적용할 힘
+mesh_solver.apply_local_force(particle, Vector3.RIGHT * 2.0)
+bone_solver.apply_local_force(joint, Vector3.UP * 0.5)
+
+for solver in [mesh_solver, bone_solver]:
+    solver.set_wind(Vector3.RIGHT * 3.0)
+    solver.wind_scale = 0.4
+```
+
+- **DynamicAttachment**는 움직일 수 있는 입자만 받는다. 강도는 60 Hz 기준 0~1이며 기본값은 1이다. 예측 위치를 목표로 당긴 다음 스프링과 접촉 제약이 위치를 조정할 수 있다. `clear_dynamic_attachments()`로 모두 해제한다. 기존 고정점과 토폴로지는 유지된다.
+- **ApplyLocalForce**는 같은 인덱스에 여러 번 호출하면 힘을 합산한다. 입자는 현재 역질량을 곱하고 본은 단위 질량을 쓴다. 한 번의 갱신에 포함된 모든 서브스텝에 적용한다. 본의 고정 스텝이 아직 누적되지 않았으면 다음 갱신까지 보류한다. 포즈 리셋은 대기 중인 힘을 지운다.
+- **WindScale**은 `windScale` 또는 `wind_scale`로 설정한다. 범위는 0~100이고 기본값은 1이다. `set_wind`는 건조 상태 기준 바람 가속도(m/s²)를 유지한다. 입자에는 `wind × wind_scale / mass_scale`, 본에는 `wind × wind_scale`이 적용된다. 기존 가속도 인자에 같은 바람을 중복해서 더하지 않는다.
+- `configure`로 솔버를 다시 구성하면 부착, 대기 중인 힘, 바람 벡터가 초기화된다. 절단이나 LOD 전환으로 인덱스가 바뀌면 새 인덱스로 다시 등록한다.
+
 ## 볼륨 영역 분리와 본 접촉
 
 `softBody.volume.separation`에 서로 독립적인 영역 쌍을 등록한다. 영역 번호는 볼륨 빌드에 성공한 연결 성분의 순서이며 0부터 시작한다. 한 영역이나 입자를 여러 쌍에 중복 등록할 수 없다.

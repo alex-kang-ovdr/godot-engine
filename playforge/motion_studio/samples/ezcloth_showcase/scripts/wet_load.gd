@@ -25,7 +25,8 @@ static func apply_scales(solver:RefCounted, mass:float, shrink:float) -> bool:
 # aerodynamic acceleration by area / mass. Pins and history stay in the solver.
 static func load_accel(cloth: RefCounted, gravity:Vector3, wind:Vector3, region:Vector2, wet:float, shrink:float = SHRINK) -> Vector3:
 	var scale := scales(region,wet)
-	if not apply_scales(cloth.solver,scale.x,wet*shrink):
+	if not apply_scales(cloth.solver,scale.x,wet*shrink) or not cloth.solver.set_wind(wind):
 		push_error("Invalid EzCloth wet load")
-		return gravity + wind
-	return gravity + wind * (scale.y / scale.x)
+		return gravity
+	cloth.solver.wind_scale = scale.y
+	return gravity

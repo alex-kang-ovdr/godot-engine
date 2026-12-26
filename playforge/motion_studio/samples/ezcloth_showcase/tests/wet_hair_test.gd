@@ -22,10 +22,7 @@ func hair_point(role: String) -> Vector3:
 
 func prepare(role: String, rate: float) -> void:
 	lab.load_actor(role)
-	if role == "eve":
-		lab.actor.hair.ten.slow_motion_factor = rate
-		for ribbon in lab.actor.hair.ten.ribbons:
-			ribbon.cloth.solver.slow_motion_factor = rate
+	lab.gizmo("cloth_slomo", rate)
 	lab.framing(false)
 	lab.yaw = deg_to_rad(155.0)
 	lab.update_camera()

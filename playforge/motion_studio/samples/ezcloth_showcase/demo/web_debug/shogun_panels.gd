@@ -5,6 +5,7 @@ const WetLoad = preload("res://scripts/wet_load.gd")
 # Each independent strip is a 3-column EzCloth sheet. Only orthonormal
 # segment poses reach the plate bones, never the stretch of a contact vertex.
 const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
+const SimGraphs = preload("res://scripts/sim_graphs.gd")
 const DT := 1.0 / 60.0
 const HAIR_BONES := 10
 const HAIR_TOP := 1.63
@@ -37,6 +38,9 @@ var solve_us := 0.0
 var hair_base := 0
 var head := -1
 var group_tuning: Dictionary = {}
+var graph_overrides: Dictionary = {}
+var graph_active_part := ""
+var graph_active := ""
 # LayeredSpring 런타임 제어 플래그 및 허리천(내곽 참조 메시) 휴지 캐시.
 var layered_enabled := true
 var _waist_rest := PackedVector3Array()
@@ -54,6 +58,54 @@ var _actor_sections: Array = []
 func _init() -> void:
 	for kind in ["armor", "tassel", "hair"]:
 		group_tuning[kind] = default_group_params(kind)
+		graph_overrides[kind] = {}
+
+func set_graphs(kind: String, curves: Dictionary, active: String) -> bool:
+	if kind not in ["armor", "tassel", "hair"]:
+		return false
+	var next := {}
+	for key in ["base", "reference_pose", "bend"]:
+		if curves.has(key):
+			var curve: Variant = curves[key]
+			if not curve is Dictionary or not curve.has("points") or not curve.points is Array or curve.points.size() < 3 or curve.points.size() > 5:
+				return false
+			next[key] = curve.duplicate(true)
+	if curves.has("standard"): next.standard = curves.standard
+	if curves.has("stretch"): next.stretch = curves.stretch
+	var tuned: Dictionary = group_tuning[kind]
+	var prev_graphs: Dictionary = graph_overrides[kind]
+	graph_overrides[kind] = next
+	if not set_group_tuning(kind, {}, tuned.get("use_alpha_curve", false), tuned.get("alpha_curve", DEFAULT_GROUP_CURVE), true):
+		graph_overrides[kind] = prev_graphs
+		return false
+	graph_active_part = kind
+	graph_active = active if active in ["", "base", "reference_pose", "bend"] else ""
+	return true
+
+# On the three-column grid, every edge midpoint and hinge centroid falls
+# on a quarter-row. Bake both authored and interactive curves at those sites.
+func _spring_samples(config: Dictionary, kind: String, divisions: int, gt: Dictionary) -> void:
+	var curves: Dictionary = graph_overrides.get(kind, {})
+	var steps := 4 * divisions
+	for spec in [["stretch", ""], ["bend", "bend"]]:
+		var authored: Dictionary = gt.get(spec[0] + "_curve", DEFAULT_SPRING_CURVE)
+		if not curves.has(spec[1]) and _is_flat_spring_curve(authored): continue
+		if not config.has("springDepth"):
+			var depth := PackedFloat32Array()
+			for row in divisions + 1:
+				for lane in 3: depth.append(float(row) / divisions)
+			config.springDepth = depth
+		var samples := PackedFloat32Array()
+		for i in steps + 1:
+			var t := float(i) / steps
+			var factor := _graph_value(kind, spec[1], t)
+			var scale := eval_spring_curve(t, authored) * factor
+			samples.append(clampf(scale, 0.0, 1.0))
+		config[spec[0] + "ScaleSamples"] = samples
+
+func _graph_value(kind: String, key: String, t: float) -> float:
+	var curves: Dictionary = graph_overrides.get(kind, {})
+	return SimGraphs.sample(curves[key], t) if curves.has(key) else 1.0
 
 static func eval_alpha_curve(t: float, curve: Dictionary) -> float:
 	var fe := clampf(float(curve.get("fixed_end", 0.10)), 0.0, 0.92)
@@ -351,6 +403,7 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 	# 로인클로스 갑옷은 Sprint_Fwd 골반 전경 시에도 수평까지 크게 스윙할 수 있도록 이동 반경을 넓힌다.
 	var range_factor := 220.0 if is_loincloth else (22.0 if hard else 62.0)
 	var range_cm := root.distance_to(tip) * range_factor * range_scale
+	var curves: Dictionary = graph_overrides.get(kind,{})
 	var root_rows := maxi(1, int(ceil(float(divisions) * 0.4)))
 	for row in divisions + 1:
 		var t := float(row) / divisions
@@ -370,8 +423,11 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 				else:
 					m = mob
 					tr = t * range_cm * (0.15 + 0.85 * mob)
+		if SimGraphs.fixed(curves,t):
+			m = 0.0
+			tr = 0.0
 		if en_range and m > 0.0:
-			tr = maxf(tr * eval_spring_curve(t, rng_cv), 0.05)
+			tr = SimGraphs.travel_cm(curves,t,maxf(tr * eval_spring_curve(t, rng_cv), 0.05))
 		if not en_range and m > 0.0:
 			tr = 500.0
 		# 로인클로스 갑옷은 뿌리부터 자유롭게 휘어지도록 근위부 거리 제한(distanceMask)을 해제한다.
@@ -380,7 +436,7 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 			bind_rest.append(p + side * lane)
 			mask.append(m)
 			travel.append(tr)
-			dist_mask.append(dm)
+			dist_mask.append(dm * SimGraphs.distance_strength(curves,t))
 	var rest := bind_rest.duplicate()
 	if is_loincloth and absf(standoff_deg) > 0.001 and absf(outward_sign) > 0.001:
 		# 오른손 Y-up 기준: +X축 주위 -각도(fr)는 +Z 전방 외곽, +각도(bk)는 -Z 후방 외곽으로 기울인다.
@@ -389,9 +445,6 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 		var q_standoff := Quaternion(standoff_axis, deg_to_rad(-standoff_deg * outward_sign))
 		for i in bind_rest.size():
 			rest[i] = root + q_standoff * (bind_rest[i] - root)
-	var std_mul := mean_spring_curve(gt.get("standard_curve", DEFAULT_SPRING_CURVE))
-	var str_mul := mean_spring_curve(gt.get("stretch_curve", DEFAULT_SPRING_CURVE))
-	var bnd_mul := mean_spring_curve(gt.get("bend_curve", DEFAULT_SPRING_CURVE))
 	var raw_bend := float(gt.get("bend_stiffness", 0.96 if hard else 0.16))
 	# 앞/뒤 로인클로스가 철판이 아닌 묵직한 두꺼운 가죽처럼 휘어지도록 굽힘 강성(0.14/0.96)과 점성 감쇠를 균형 조정한다.
 	# 전면 판(loincloth_fr)은 로컬 복원 강성을 0.004로 낮춰 더 자유롭게 휘고, 후면 판(loincloth_bk)은 레이어드 관통 0 유지를 위해 0.008 상한을 유지한다.
@@ -417,6 +470,8 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 	var cloth := Cloth.new()
 	var config := {
 		"travelCm": travel,
+		"independentPins": true,
+		"weightedTravel": not curves.is_empty(),
 		"distanceMask": dist_mask,
 		"collisionMask": collision_mask,
 		"simulationMethod": eff_sim_method,
@@ -426,9 +481,9 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 		"enableStandard": bool(gt.get("enable_standard", true)),
 		"enableStretch": bool(gt.get("enable_stretch", true)),
 		"enableBend": bool(gt.get("enable_bend", true)),
-		"standardStiffness": clampf(float(gt.get("stiffness", 0.99 if hard else 0.9)) * std_mul, 0.0, 1.0),
-		"stretchStiffness": clampf(float(gt.get("stretch_stiffness", 1.0)) * str_mul, 0.0, 1.0),
-		"bendStiffness": clampf(eff_bend * bnd_mul, 0.0, 1.0),
+		"standardStiffness": curves.get("standard", gt.get("stiffness", 0.99 if hard else 0.9)),
+		"stretchStiffness": curves.get("stretch", gt.get("stretch_stiffness", 1.0)),
+		"bendStiffness": clampf(eff_bend, 0.0, 1.0),
 		"allowedStretch": clampf(eff_stretch, 0.0, 0.5),
 		"stiffness": clampf(eff_local_k, 0.0, 1.0),
 		"damping": clampf(eff_damping, 0.0, 1.0),
@@ -438,6 +493,7 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 		"particleFriction": clampf(eff_friction, 0.0, 1.0),
 		"fixedVertexAlpha": 10,
 	}
+	_spring_samples(config, kind, divisions, gt)
 	if not cloth.configure(rest, Cloth.grid_indices(3, divisions + 1), mask, config):
 		return {}
 	return {"rest": rest, "bind_rest": bind_rest, "mask": mask, "collision_mask": collision_mask, "cloth": cloth}
@@ -830,7 +886,7 @@ func set_layered_enabled(enabled: bool) -> void:
 func get_layered_telemetry() -> Dictionary:
 	return _last_layered_stats.duplicate(true)
 
-func set_group_tuning(kind: String, cfg: Dictionary, use_curve: bool, curve: Dictionary) -> bool:
+func set_group_tuning(kind: String, cfg: Dictionary, use_curve: bool, curve: Dictionary, force_rebuild := false) -> bool:
 	if kind not in ["armor", "tassel", "hair"]:
 		return false
 	var prev: Dictionary = group_tuning.get(kind, default_group_params(kind)).duplicate(true)
@@ -926,7 +982,7 @@ func set_group_tuning(kind: String, cfg: Dictionary, use_curve: bool, curve: Dic
 			if not is_equal_approx(float(nc[key]), float(pc[key])):
 				rebuild = true
 				break
-	if rebuild:
+	if rebuild or force_rebuild:
 		var sel_rb_set := {}
 		for bv in next.get("root_bones", _default_root_bones(kind)):
 			sel_rb_set[str(bv)] = true
@@ -968,6 +1024,7 @@ func set_group_tuning(kind: String, cfg: Dictionary, use_curve: bool, curve: Dic
 			p.prev_rel_q = []
 			p.has_prev_pose = false
 			p.points = b.rest
+			b.cloth.solver.slow_motion_factor = p.cloth.solver.slow_motion_factor
 			p.cloth = b.cloth
 			if bool(p.get("is_loincloth", false)):
 				p.seg_check_pts = _extract_loincloth_seg_check_pts(item.ids, int(p.divisions), float(p.get("outward_sign", 0.0)))
@@ -1149,6 +1206,17 @@ func step(actor: RefCounted, wind: Vector3, gravity: float, reset: bool) -> bool
 		var pid := str(panel.get("panel_id", ""))
 		var targets_w := sxf * targets if use_stage else targets
 		var gt: Dictionary = group_tuning.get(panel.kind, default_group_params(panel.kind))
+		if graph_active_part in [panel.kind, "all"] and (graph_active == "bend" or graph_overrides.get(panel.kind, {}).has(graph_active)):
+			var heat := PackedFloat32Array()
+			heat.resize(panel.points.size())
+			var rows: int = panel.points.size() / 3
+			for row in rows:
+				var hv := _graph_value(panel.kind, graph_active, float(row) / float(maxi(rows - 1, 1)))
+				for lane in 3:
+					heat[row * 3 + lane] = hv
+			panel.heat = heat
+		else:
+			panel.erase("heat")
 		if not bool(gt.get("enabled", true)):
 			panel.points = targets
 			if pid == "shoulderpad_l" or pid == "shoulderpad_r":

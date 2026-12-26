@@ -9,6 +9,8 @@ var main_ns := 0
 var rails_ns := 0
 
 const HeroMotion = preload("paragon_motion.gd")
+const SimGraphs = preload("res://scripts/sim_graphs.gd")
+var graph_curves: Dictionary = {}
 
 func _load_motion(path: String, id: String) -> OdaMotion:
 	# An explicit file keeps the historical cross-character benchmark reproducible.
@@ -183,7 +185,7 @@ func _profile() -> Dictionary:
 	var movable := PackedInt32Array()
 	for i in count:
 		neighbours.append([])
-		movable.append(int(sim_alpha[i] > FIXED_ALPHA_THRESHOLD and sim_travel_cm[i] > 0))
+		movable.append(int(sim_alpha[i] > FIXED_ALPHA_THRESHOLD and (sim_travel_cm[i] > 0 or sim_settings.get("independentPins",false))))
 	var mass := float(sim_settings.particleMass)
 	var stiffness := float(sim_settings.standardStiffness) if sim_settings.enableStandard else 0.0
 	var lat_k := clampf(float(sim_settings.get("lateralStiffness", 1.0)), 0.0, 1.0)
@@ -208,7 +210,8 @@ func _profile() -> Dictionary:
 			var free := movable[a] + movable[b]
 			if free and stiffness > 0.0:
 				var cm := sim_rest[a].distance_to(sim_rest[b]) * 100.0
-				var k_edge := stiffness * (_eval_spring_curve(0.5 * (sim_depth_t[a] + sim_depth_t[b]), std_cv) if not std_cv.is_empty() else 1.0)
+				var depth := 0.5 * (sim_depth_t[a] + sim_depth_t[b])
+				var k_edge := stiffness * (_eval_spring_curve(depth, std_cv) if not std_cv.is_empty() else 1.0)
 				if lat_k < 0.999 and cm > 1e-4:
 					var ed := (sim_rest[b] - sim_rest[a]).normalized()
 					if absf(ed.y) < 0.5:
@@ -303,6 +306,9 @@ func _hinge(out: PackedFloat32Array, movable: PackedInt32Array, a: int, b: int, 
 	if not bnd_cv.is_empty():
 		var t_q := 0.25 * (sim_depth_t[a] + sim_depth_t[b] + sim_depth_t[c] + sim_depth_t[d])
 		bend *= _eval_spring_curve(t_q, bnd_cv)
+	if graph_curves.has("bend"):
+		var graph_depth := 0.25 * (sim_depth_t[a] + sim_depth_t[b] + sim_depth_t[c] + sim_depth_t[d])
+		bend *= SimGraphs.sample(graph_curves.bend, graph_depth)
 	if bend <= 0.0:
 		return
 	out.append_array([a, b, c, d, wa, wb, wc, wd, -bend * sim_settings.particleMass / total, curvature])

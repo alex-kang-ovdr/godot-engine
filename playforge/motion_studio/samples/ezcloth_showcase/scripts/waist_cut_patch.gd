@@ -100,6 +100,7 @@ func _configure(actor) -> bool:
 	cfg.constraintProfile = profile._profile()
 	cfg.distanceMask = cfg.constraintProfile.distanceMask
 	if not collisions.is_empty(): cfg.collisionMask = collisions
+	cfg.slowMotionFactor = actor.model.cloak_cloth.solver.slow_motion_factor
 	return cloth.configure(_rest, triangles, alpha, cfg)
 
 func advance(actor, flap: Dictionary, dt: float) -> void:
@@ -107,9 +108,8 @@ func advance(actor, flap: Dictionary, dt: float) -> void:
 	var model = actor.model
 	var pelvis: int = model.bone_index["pelvis"]
 	var frame := Transform3D(Basis(model.world_rot[pelvis]), model.world_pos[pelvis])
-	cloth.acceleration = model.cloak_cloth.acceleration
-	if not WetLoad.apply_scales(cloth.solver,WetLoad.scales(WetLoad.WAIST,actor.waist_wetness).x,actor.waist_wetness*WetLoad.SHRINK):
-		push_error("Invalid cut panel mass scale")
+	cloth.acceleration = WetLoad.load_accel(cloth, model.cloak_cloth.acceleration,
+		model.cloak_cloth.solver.get_wind(), WetLoad.WAIST, actor.waist_wetness)
 	if not model.collider_frames.is_empty():
 		cloth.solver.set_collider_frames(model.collider_frames)
 	# Preserve the deformed pose when a second swipe changes the constraint graph.

@@ -52,7 +52,7 @@ class EzClothSolver : public RefCounted {
         int index;
         float radius;
         Vector3 normal;
-        float minimum;
+        float minimum, strength;
     };
     std::vector<ProjectionLimit> projection_limits;
     Vector3 rest_offset;
@@ -268,6 +268,10 @@ protected:
         ClassDB::bind_method(D_METHOD("set_wind_scale","scale"),&EzClothSolver::set_wind_scale);
         ClassDB::bind_method(D_METHOD("get_wind_scale"),&EzClothSolver::get_wind_scale);
         ADD_PROPERTY(PropertyInfo(Variant::FLOAT,"wind_scale",PROPERTY_HINT_RANGE,"0,100,0.01"),"set_wind_scale","get_wind_scale");
+        ClassDB::bind_method(D_METHOD("apply_local_force","index","force"),&EzClothSolver::apply_local_force);
+        ClassDB::bind_method(D_METHOD("set_dynamic_attachment","index","target","strength"),&EzClothSolver::set_dynamic_attachment,DEFVAL(1.f));
+        ClassDB::bind_method(D_METHOD("remove_dynamic_attachment","index"),&EzClothSolver::remove_dynamic_attachment);
+        ClassDB::bind_method(D_METHOD("clear_dynamic_attachments"),&EzClothSolver::clear_dynamic_attachments);
         ClassDB::bind_method(D_METHOD("get_particle_mass","index"),&EzClothSolver::get_particle_mass);
         ClassDB::bind_method(D_METHOD("configure","vertices","triangles","weights","settings"),&EzClothSolver::configure);
         ClassDB::bind_method(D_METHOD("skin_proxy","vertices","joints","weights","transforms"),&EzClothSolver::skin_proxy);
@@ -279,8 +283,9 @@ protected:
         ClassDB::bind_method(D_METHOD("read_transfer_ns"),&EzClothSolver::read_transfer_ns);
         ClassDB::bind_method(D_METHOD("set_collider_frames","frames"),&EzClothSolver::set_collider_frames);
         ClassDB::bind_method(D_METHOD("set_projection_limits","indices","radii","planes"),&EzClothSolver::set_projection_limits);
-        ClassDB::bind_method(D_METHOD("read_particle_states"),&EzClothSolver::read_particle_states);
+        ClassDB::bind_method(D_METHOD("read_reference_spheres"),&EzClothSolver::read_reference_spheres);
         ClassDB::bind_method(D_METHOD("read_constraint_lines","mode"),&EzClothSolver::read_constraint_lines);
+        ClassDB::bind_method(D_METHOD("read_particle_states"),&EzClothSolver::read_particle_states);
         ClassDB::bind_method(D_METHOD("finish_projection","positions","indices"),&EzClothSolver::finish_projection);
         ClassDB::bind_method(D_METHOD("set_reference_normals","normals"),&EzClothSolver::set_reference_normals);
         ClassDB::bind_method(D_METHOD("read_ns"),&EzClothSolver::read_ns);
@@ -362,14 +367,33 @@ public:
             if (i<0 || i>=int(cloth.sim.current.size()) || (j && i<=indices[j-1]) ||
                     !valid(n) || !n.is_normalized() || !std::isfinite(p.w) ||
                     !std::isfinite(radii[j]) || radii[j]<0) return false;
-            next.push_back({i,radii[j],n,float(p.w)});
+            const float strength=profile.active ? profile.radial_strength(i) : 1.f;
+            next.push_back({i,strength>0.f ? radii[j] : -1.f,n,float(p.w),strength});
         }
         projection_limits.swap(next);
         return true;
     }
     // Finalize external contacts in solver order. Move history with the correction
     // so the next integration starts from the rendered pose without a new impulse.
+    PackedByteArray read_particle_states() const {
+        const auto &sim=cloth.sim;
+        PackedByteArray result;
+        result.resize(sim.inv_mass.size());
+        auto *out=result.ptrw();
+        for (size_t i=0;i<sim.inv_mass.size();++i)
+            out[i]=sim.inv_mass[i]<=0 ? 0 : (i<sim.contacts_this_step.size() && sim.contacts_this_step[i] ? 2 : 1);
+        return result;
+    }
+
+    PackedVector4Array read_reference_spheres() const {
+        PackedVector4Array spheres;
+        constraint_geometry(1,&spheres);
+        return spheres;
+    }
     PackedVector3Array read_constraint_lines(int mode) const {
+        return constraint_geometry(mode,nullptr);
+    }
+    PackedVector3Array constraint_geometry(int mode,PackedVector4Array *spheres) const {
         PackedVector3Array out;
         if (!ready || previous_dt<=0 || mode<1 || mode>4) return out;
         const auto &sim=cloth.sim;
@@ -396,6 +420,10 @@ public:
         } else {
             auto radius=[&](int i,float r) {
                 Vector3 t=to_world(cloth.targets[i]), p=to_world(sim.current[i]);
+                if (spheres) {
+                    if (r>0.f) spheres->push_back(Vector4(t.x,t.y,t.z,r));
+                    return;
+                }
                 line(t,p);
                 Vector3 axis=(p-t).normalized();
                 if (axis.is_zero_approx()) axis=Vector3(1,0,0);
@@ -413,11 +441,11 @@ public:
             };
             if (profile.active) {
                 if (mode==1 && profile.active_reference_pose_count()) {
-                    for (int i:profile.limit_indices()) radius(i,cloth.travel[i]/units);
+                    for (int i:profile.radial_indices()) radius(i,cloth.travel[i]/units);
                 } else if (mode==2 && !profile.limit_indices().empty()) {
                     std::vector<Vec> fallback;
                     const auto &normals=profile.reference_normals(cloth,fallback);
-                    for (int i:profile.limit_indices()) plane(i,to_world(normals[i]),0.f);
+                    for (int i:profile.limit_indices()) plane(i,to_world(normals[i]),profile.minimum(i)/units);
                 }
             } else {
                 if (mode==1 && !rail && (packed_constraints || sim_mode==0))
@@ -431,21 +459,11 @@ public:
                 }
             }
             for (const auto &l:projection_limits) if (sim.inv_mass[l.index]) {
-                if (mode==1) radius(l.index,l.radius);
+                if (mode==1) { if (l.radius>=0.f) radius(l.index,l.radius); }
                 else plane(l.index,l.normal,l.minimum);
             }
         }
         return out;
-    }
-
-    PackedByteArray read_particle_states() const {
-        const auto &sim=cloth.sim;
-        PackedByteArray result;
-        result.resize(sim.inv_mass.size());
-        auto *out=result.ptrw();
-        for (size_t i=0;i<sim.inv_mass.size();++i)
-            out[i]=sim.inv_mass[i]<=0 ? 0 : (i<sim.contacts_this_step.size() && sim.contacts_this_step[i] ? 2 : 1);
-        return result;
     }
 
     bool contact_active(int i) const {
@@ -567,7 +585,9 @@ public:
             Vector3 t=to_world(cloth.targets[i]), d=out[i]-t;
             const Vector3 &n=limit.normal;
             d+=n*std::max(0.f,limit.minimum-float(d.dot(n)));
-            d=d.limit_length(limit.radius);
+            if (limit.radius<0.f) { out[i]=t+d; continue; }
+            const Vector3 bound=d.limit_length(limit.radius);
+            d=limit.strength==1.f ? bound : d.lerp(bound,limit.strength);
             // Clearance takes precedence if the animated plane exceeds the range.
             out[i]=t+d+n*std::max(0.f,limit.minimum-float(d.dot(n)));
             if (!valid(out[i])) return {};
@@ -629,6 +649,41 @@ public:
         wind_scale=value;
         rest.wake();
     }
+    bool movable_particle(int i) const {
+        return ready && i>=0 && i<int(cloth.sim.inv_mass.size()) && cloth.sim.inv_mass[i]>0;
+    }
+    bool apply_local_force(int i,Vector3 force) {
+        if (!movable_particle(i) || !valid(force)) return false;
+        auto &inputs=cloth.sim.local_forces;
+        for (auto &f:inputs) if (f.index==i) {
+            Vec sum=f.force+from_world(force);
+            if (!valid(to_world(sum))) return false;
+            f.force=sum;
+            return true;
+        }
+        inputs.push_back({i,from_world(force)});
+        return true;
+    }
+    bool set_dynamic_attachment(int i,Vector3 target,float strength) {
+        if (!movable_particle(i) || !valid(target) || !std::isfinite(strength) || strength<0 || strength>1) return false;
+        auto &inputs=cloth.sim.dynamic_attachments;
+        for (auto &a:inputs) if (a.index==i) {
+            a.target=from_world(target);
+            a.strength=strength;
+            return true;
+        }
+        inputs.push_back({i,from_world(target),strength});
+        return true;
+    }
+    bool remove_dynamic_attachment(int i) {
+        auto &inputs=cloth.sim.dynamic_attachments;
+        for (auto it=inputs.begin();it!=inputs.end();++it) if (it->index==i) {
+            inputs.erase(it);
+            return true;
+        }
+        return false;
+    }
+    void clear_dynamic_attachments() { cloth.sim.dynamic_attachments.clear(); }
     float get_particle_mass(int index) const { return ready ? cloth.sim.particle_mass(index) : 0.f; }
     bool configure(const PackedVector3Array &vertices, const PackedInt32Array &indices,
                    const PackedFloat32Array &alpha, const Dictionary &settings) {
@@ -664,6 +719,8 @@ public:
                 contact_radii_m.push_back(radii[i]*.01f);
             }
         }
+        // An explicitly authored zero-radius sphere can still be a soft constraint.
+        const bool independent_pins=settings.get("independentPins",false);
         float travel=option(settings,"maxTravelCm",45,0,10000);
         PackedFloat32Array ranges=settings.get("travelCm",PackedFloat32Array());
         if (!ranges.is_empty() && ranges.size()!=vertices.size()) return false;
@@ -673,7 +730,7 @@ public:
             if (!valid(vertices[i]) || !std::isfinite(w) || w<0 || w>1) return false;
             float range=ranges.is_empty() ? w*travel : ranges[i];
             if (!std::isfinite(range) || range<0 || range>10000) return false;
-            if (w<=fixed || range==0) w=0;
+            if (w<=fixed || (!independent_pins && range==0)) w=0;
             cloth.weights.push_back(w);
             cloth.travel.push_back(w>0 ? range : 0);
             sim.current.push_back(cm(vertices[i]));
@@ -692,7 +749,7 @@ public:
         packed_constraints=bool(settings.get("packedConstraints",false)) && !settings.has("constraintProfile");
         // Build topology once. The constraints can come from a mesh or a supplied graph.
         if (!configure_soft(settings)) return false;
-        if (!cloth.topology(indices.ptr(),int(indices.size()),0,0,0)) return false;
+        if (!cloth.topology(indices.ptr(),int(indices.size()),0,0,0,independent_pins)) return false;
         if (soft_mask & 4) {
             const Dictionary data=settings["softBody"];
             const Dictionary d=data["volume"];
@@ -704,8 +761,9 @@ public:
         if (settings.has("constraintProfile")) {
             if (settings["constraintProfile"].get_type()!=Variant::DICTIONARY || steps!=1) return false;
             Dictionary data=settings["constraintProfile"];
-            if (!data.has("links") && !data.has("tethers") && !data.has("quads") && !data.has("normalCm")) return false;
+            if (!data.has("links") && !data.has("tethers") && !data.has("quads") && !data.has("normalCm") && !data.has("minNormalCm")) return false;
             if (!profile.configure(cloth,data,indices,units)) return false;
+            profile.limit_reference_pose_travel=enable_reference_pose;
             if (bool(data.get("transferMotion",false))) {
                 transfer_motion=data.get("motion",PackedFloat32Array());
                 if (transfer_motion.size()!=11) return false;
@@ -749,6 +807,26 @@ public:
 private:
     bool prepare_constraints(const Dictionary &settings) {
         auto &sim=cloth.sim;
+        // Sample once when building mesh constraints, before the solver packs its batches.
+        // Authored profiles and packed fold links have separate coefficient formats.
+        const bool graded=settings.has("springDepth");
+        PackedFloat32Array depth, standard_scale, stretch_scale, bend_scale;
+        if (graded) {
+            if (packed_constraints || settings.has("constraintProfile")) return false;
+            auto read_unit=[&](const char *key,PackedFloat32Array &out) {
+                if (!settings.has(key)) return true;
+                if (settings[key].get_type()!=Variant::PACKED_FLOAT32_ARRAY) return false;
+                out=settings[key];
+                for (int64_t i=0;i<out.size();++i)
+                    if (!std::isfinite(out[i]) || out[i]<0.f || out[i]>1.f) return false;
+                return true;
+            };
+            if (!read_unit("springDepth",depth) || depth.size()!=int64_t(sim.current.size()) ||
+                !read_unit("standardScaleSamples",standard_scale) ||
+                !read_unit("stretchScaleSamples",stretch_scale) ||
+                !read_unit("bendScaleSamples",bend_scale)) return false;
+        } else if (settings.has("standardScaleSamples") || settings.has("stretchScaleSamples") ||
+                   settings.has("bendScaleSamples")) return false;
         for (const char *key:{"virtualCollisionMode","collisionFrictionMode","collisionOrder"})
             if (settings.has(key) && settings[key].get_type()!=Variant::STRING) return false;
         if (settings.has("pinchDetection") && settings["pinchDetection"].get_type()!=Variant::BOOL) return false;
@@ -790,6 +868,11 @@ private:
                 cloth.reference_pose_mask.clear();
             }
         }
+        cloth.weighted_travel=settings.get("weightedTravel",false);
+        if (cloth.weighted_travel) {
+            if (packed_constraints || cloth.reference_pose_mask.size()!=sim.current.size()) return false;
+            for (float k:cloth.reference_pose_mask) if (k>1.f) return false;
+        }
         if (settings.has("collisionMask")) {
             // 런타임 그래프 변경 시 충돌 활성 마스크를 즉시 갱신하고 prepare()에서 collidable 목록을 재구축한다.
             PackedFloat32Array cmask=settings.get("collisionMask",PackedFloat32Array());
@@ -811,6 +894,25 @@ private:
                               enable_bend ? bend_k : 0.f,
                               enable_reference_pose, reference_pose_k, reference_pose_max_cm,
                               reference_pose_normal_k, reference_pose_min_normal_cm, reference_pose_max_normal_cm);
+        if (graded) {
+            auto sample=[](const PackedFloat32Array &values,float t) {
+                const int64_t last=values.size()-1;
+                const double x=double(t)*last;
+                const int64_t i=int64_t(x);
+                if (i>=last) return values[last];
+                return values[i]+float(x-i)*(values[i+1]-values[i]);
+            };
+            if (!standard_scale.is_empty()) for (auto &edge:sim.standard)
+                edge.stiffness *= sample(standard_scale,0.5f*(depth[edge.a]+depth[edge.b]));
+            if (!stretch_scale.is_empty()) for (auto &tether:sim.stretch)
+                tether.stiffness *= sample(stretch_scale,depth[tether.b]);
+            if (!bend_scale.is_empty()) for (auto &hinge:sim.bend) {
+                const auto &v=hinge.ids;
+                const float t=0.25f*(depth[v[0]]+depth[v[1]]+depth[v[2]]+depth[v[3]]);
+                const float scale=sample(bend_scale,t);
+                for (float &k:hinge.factors) k *= scale;
+            }
+        }
         if (packed_constraints) {
             if (!ez::pack_fold_links(sim,bend_k)) return false;
             std::vector<ez::Link> tethers;
@@ -1017,6 +1119,7 @@ public:
             (samples==Samples::Triangle ? cloth.tri_indices.size()/3 : 0));
         out["reference_pose"] = profile.active ? profile.active_reference_pose_count() : (enable_reference_pose ? cloth.sim.active_reference_pose_count() : static_cast<int>(cloth.reference_pose_active.size()));
         out["distance"] = out["reference_pose"]; // Legacy telemetry.
+        if (profile.active && profile.min_only) out["min_normal"] = profile.active_min_normal_count();
         out["layered"] = cloth.sim.active_layered_count();
         out["movable"] = cloth.sim.movable_count();
         out["collidable"] = cloth.sim.active_collidable_count();
@@ -1234,7 +1337,7 @@ private:
             shapes.clear();
         }
         Vec shift=cm(frame.origin-origin);
-        reset=reset || previous_dt==0 || dt<=1.e-6f ||
+        reset=reset || sim.movable_count()==0 || previous_dt==0 || dt<=1.e-6f ||
             (teleport>0 && ez::length(shift)>teleport*dt);
         // Detect teleports in driver time. Only the simulation integrates scaled time.
         dt=std::clamp(dt*slow_motion_factor,1.e-6f,steps/frame_rate);
@@ -1267,7 +1370,7 @@ private:
         // this part's inputs. Always run those paths in full.
         // Wind is specified as dry acceleration. Mass scaling never changes gravity.
         acceleration+=wind*sim.wind_response(wind_scale);
-        const bool can_rest=partial_sleep && !reset && lod.level<0 && limits.is_null() &&
+        const bool can_rest=partial_sleep && !sim.has_interactions() && !reset && lod.level<0 && limits.is_null() &&
             sim.layered.empty() && sim.external_layered.empty() &&
             frame.origin==origin && frame.basis==basis;
         if (!can_rest) rest.wake();
@@ -1370,6 +1473,7 @@ private:
             elapsed+=std::chrono::duration_cast<std::chrono::nanoseconds>(end-start).count();
             lod.audit(sim,pad,units);
         }
+        sim.local_forces.clear();
         last=shapes;
         origin=frame.origin;
         basis=frame.basis;

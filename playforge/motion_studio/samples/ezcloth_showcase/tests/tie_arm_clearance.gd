@@ -25,6 +25,7 @@ func run() -> void:
 	var transforms: Array[Transform3D] = []
 	transforms.resize(2 * tie.BANDS)
 	var minimum := INF
+	var torso := INF
 	for frame in 1200:
 		if frame == 600:
 			lab.gizmo("motion")
@@ -44,14 +45,17 @@ func run() -> void:
 			var p := Vector3.ZERO
 			for j in range(k * 4, k * 4 + 2):
 				p += transforms[bones[j]] * vertices[k] * weights[j]
-			for j in driver.arm_shapes.size():
-				var shape: Dictionary = driver.arm_shapes[j]
-				var local: Vector3 = driver.arm_poses[j].inverse() * p
+			for j in driver.garment_shapes.size():
+				var shape: Dictionary = driver.garment_shapes[j]
+				var local: Vector3 = driver.garment_poses[j].inverse() * p
 				var radius: float = shape.radius
 				if shape.type == "taperedCapsule":
 					var t := clampf(local.y / shape.height + 0.5, 0, 1)
 					local.y -= (t - 0.5) * shape.height
 					radius = lerpf(radius, shape.endRadius, t)
-				minimum = minf(minimum, local.length() - radius)
-	print("Tie skin vs arm clearance mm=", minimum * 1000)
-	quit(0 if is_finite(minimum) and minimum >= 0 else 1)
+				if j < driver.arm_shapes.size():
+					minimum = minf(minimum, local.length() - radius)
+				else:
+					torso = minf(torso, local.length() - radius)
+	print("Tie skin vs arm clearance mm=", minimum * 1000, " torso mm=", torso * 1000)
+	quit(0 if is_finite(minimum) and minimum >= 0 and is_finite(torso) and torso >= 0 else 1)

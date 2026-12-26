@@ -23,8 +23,10 @@ class ConstraintProfile {
     struct Quad : Bend { float curvature; };
     std::vector<Quad> quads;
     std::vector<Vec> normals;
+    bool supplied_normals=false;
     std::vector<float> limits;
-    std::vector<int> reference_pose_active;
+    std::vector<int> reference_pose_active, radial_active;
+    PackedFloat32Array radial_mask;
     float damping=0, units=100;
     std::vector<Transform3D> frames;
     std::vector<Vec> mesh_normals;
@@ -224,14 +226,13 @@ class ConstraintProfile {
 public:
     bool active=false;
     int active_quad_count() const { return static_cast<int>(quads.size()); }
-    const auto &bend_quads() const { return quads; }
-    const auto &limit_indices() const { return reference_pose_active; }
-    const std::vector<Vec> &reference_normals(const Surface &s, std::vector<Vec> &fallback) const {
-        if (!normals.empty()) return normals;
-        update_normals(s.targets,fallback);
-        return fallback;
-    }
-    int active_reference_pose_count() const { return static_cast<int>(reference_pose_active.size()); }
+    bool min_only=false;
+    bool limit_reference_pose_travel=false;
+    float radial_strength(int i) const { return radial_mask.is_empty() ? 1.f : radial_mask[i]; }
+    bool radial_enabled(int i) const { return radial_strength(i)>0.f; }
+    const auto &radial_indices() const { return min_only ? radial_active : reference_pose_active; }
+    int active_reference_pose_count() const { return min_only && !limit_reference_pose_travel ? 0 : static_cast<int>(radial_indices().size()); }
+    int active_min_normal_count() const { return static_cast<int>(reference_pose_active.size()); }
     bool configure(Surface &s, const Dictionary &data, const PackedInt32Array &indices, float scale) {
         units=scale;
         for (float &r:s.travel) r*=units*.01f;
@@ -248,11 +249,14 @@ public:
         };
         auto ids=[&](float v){return v>=0 && v<count && v==int(v);};
         // A graph of springs alone does not require animated normals or motion curves.
-        if (data.has("normalCm")) {
-            auto ranges=read("normalCm",1);
+        // A signed lower plane can optionally share the radial travel constraint.
+        min_only=data.has("minNormalCm");
+        if (min_only && data.has("normalCm")) return false;
+        if (min_only || data.has("normalCm")) {
+            auto ranges=read(min_only ? "minNormalCm" : "normalCm",1);
             if (ranges.size()!=count) return false;
             limits.assign(ranges.ptr(),ranges.ptr()+count);
-            for (float &r:limits) { if (r<0) return false; r*=units*.01f; }
+            for (float &r:limits) { if (!min_only && r<0) return false; r*=units*.01f; }
         }
         const auto mask_key=pose_mask_key(data);
         if (data.has(mask_key)) {
@@ -266,11 +270,18 @@ public:
                 }
             }
         }
+        // Radial travel may be disabled independently of minimum-normal clearance.
+        radial_mask=read("radialMask",1);
+        if (data.has("radialMask") && radial_mask.size()!=count) return false;
+        for (int i=0;i<radial_mask.size();++i) if (radial_mask[i]<0.f || radial_mask[i]>1.f) return false;
+        radial_active.clear();
         reference_pose_active.clear();
         for (int i=0;i<count;++i) {
             if (sim.inv_mass[i]<=0.f) continue;
             const float dw = (i<int(s.reference_pose_mask.size())) ? s.reference_pose_mask[i] : 1.f;
-            if (!limits.empty() && dw>0.f) reference_pose_active.push_back(i);
+            if (limits.empty() || dw<=0.f) continue;
+            if (min_only && radial_enabled(i)) radial_active.push_back(i);
+            if (min_only || radial_enabled(i)) reference_pose_active.push_back(i);
         }
         damping=float(data.get("dampingPerSecond",0.f));
         if (!(damping>=0 && damping<=1)) return false;
@@ -335,12 +346,21 @@ public:
         return true;
     }
     bool valid_frames(size_t n) const { return frames.empty() || frames.size()==2*n; }
+    const auto &bend_quads() const { return quads; }
+    const auto &limit_indices() const { return reference_pose_active; }
+    float minimum(int i) const { return min_only ? limits[i] : 0.f; }
+    const std::vector<Vec> &reference_normals(const Surface &s, std::vector<Vec> &fallback) const {
+        if (!normals.empty()) return normals;
+        update_normals(s.targets,fallback);
+        return fallback;
+    }
     void prepare_normals(const Surface &s) {
-        if (!reference_pose_active.empty() && normals.empty()) update_normals(s.targets,normals);
+        if (!reference_pose_active.empty() && !supplied_normals) update_normals(s.targets,normals);
     }
     bool set_normals(const PackedVector3Array &input) {
         if (!active || input.size()!=int(limits.size())) return false;
         for (int i=0;i<input.size();++i) if (!input[i].is_finite() || input[i].length_squared()>4) return false;
+        supplied_normals=true;
         normals.resize(input.size());
         for (int i=0;i<input.size();++i) normals[i]={input[i].x,input[i].y,input[i].z};
         return true;
@@ -371,8 +391,9 @@ public:
             sim.previous[i]=p;
             x[i]=p+v+g;
         }
+        if (sim.has_interactions()) sim.apply_inputs(dt);
         // Apply reference pose/normal leash ONLY on root-masked/active vertices (long-chain tips skip this entirely).
-        for (int i:reference_pose_active) {
+        if (!min_only) for (int i:reference_pose_active) {
             Vec pred=x[i];
             Vec delta=pred-s.targets[i];
             float r=s.travel[i];
@@ -415,6 +436,20 @@ public:
             }
         }
         sim.project_volume(s.targets);
+        // Enforce the one-sided plane after stretch, before contact projection.
+        if (min_only && limit_reference_pose_travel) for (int i:radial_active) {
+            const Vec delta=x[i]-s.targets[i];
+            const float r=s.travel[i], sq=dot(delta,delta);
+            if (sq>r*r) {
+                const Vec bound=s.targets[i]+delta*(r/std::sqrt(sq));
+                const float k=radial_strength(i);
+                x[i]=k==1.f ? bound : x[i]+(bound-x[i])*k;
+            }
+        }
+        if (min_only) for (int i:reference_pose_active) {
+            float z=dot(x[i]-s.targets[i],normal[i]);
+            if (z<limits[i]) x[i]+=normal[i]*(limits[i]-z);
+        }
         // Small rigs are cheaper to scan directly than to pack and refresh.
         // 충돌 활성 마스크가 반영된 collidable 목록만 캡슐 충돌 검사에 전달한다.
         if (!frames.empty() && shapes.size()>=12 && sim.collidable.size()>=32) {
@@ -427,7 +462,7 @@ public:
         sim.solve_layered(true);
         update_normals(x,mesh_normals);
         frames.clear();
-        normals.clear();
+        supplied_normals=false; // Retain the last directions for debug reads.
     }
 };
 } // namespace ez

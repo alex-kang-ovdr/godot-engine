@@ -23,6 +23,10 @@ func _run() -> void:
 	lab.load_actor("eve")
 	lab.set_wind([0, 0, 0, 0, 1])
 	lab.gizmo("gravity_scale", 2.0)
+	for direction in [4, 5]:
+		lab.gizmo("gravity_dir", float(direction))
+		var expected := Vector3(0, 0, 2 if direction == 4 else -2)
+		check(lab.actor.hair.gravity_vector == expected and lab.tie.gravity_vector == expected, "front/back gravity for hair and tie")
 	var tips := PackedVector3Array()
 	for direction in [2, 3]:
 		lab.gizmo("gravity_dir", float(direction))
@@ -51,7 +55,7 @@ func _run() -> void:
 		lab.pose(1.0 / 60.0)
 		var world: Vector3 = lab.actor.global_basis * lab.actor.model.cloak_cloth.acceleration
 		print("Shogun world Z direction ", direction, " ", world)
-		check(world.is_equal_approx(Vector3(0, 0, -19.62 if direction == 4 else 19.62)), "front/back gravity")
+		check(world.is_equal_approx(Vector3(0, 0, 19.62 if direction == 4 else -19.62)), "front/back gravity")
 	lab.set_wind([2, -90, 0, 0.5, TAU / 4.0])
 	var peak: Vector3 = lab.actor.global_basis * lab.actor.compute_wind(1.0)
 	var trough: Vector3 = lab.actor.global_basis * lab.actor.compute_wind(3.0)

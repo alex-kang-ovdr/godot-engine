@@ -35,6 +35,7 @@ var hair: Variant = null
 var clip_index := 0
 var anim_time := 0.0
 var show_colliders := false
+var show_sim_mesh := false
 var last_col_stats := {"disabled": 0, "active": 0, "colliding": 0}
 var last_wind_vec := Vector3.ZERO
 var wind_params := [1.0, 0.0, 10.0, 0.45, 4.2]
@@ -325,6 +326,20 @@ func compute_wind(t: float) -> Vector3:
 func get_hair_lane_count() -> int:
 	return _hair_lane_panels.size()
 
+func graph_parts() -> Dictionary:
+	if armor == null or armor.panels.is_empty():
+		return {}
+	return {"hair": "머리카락", "armor": "갑옷·로인클로스", "tassel": "술 장식"}
+
+func apply_graphs(part: String, curves: Dictionary, active: String) -> bool:
+	if armor == null or not graph_parts().has(part):
+		return false
+	# curves is a sparse override set; an empty dictionary restores the group's original tuning.
+	if not armor.set_graphs(part, curves, active):
+		return false
+	# Rebuild cloth state so row-range and stiffness graph edits take effect immediately.
+	return step_sim(0.0, Vector3.ZERO, true)
+
 func get_hair_lane_panel(lane: int) -> Dictionary:
 	if lane >= 0 and lane < _hair_lane_panels.size():
 		return _hair_lane_panels[lane]
@@ -375,112 +390,40 @@ func get_debug_collider_shapes() -> Array:
 	out.append_array(armor._build_loincloth_leg_shapes(model, 0.0))
 	return out
 
-static func _classify_point_contact(p: Vector3, pr_m: float, shapes: Array, ground_y: float, contact_eps := 0.006) -> Dictionary:
-	var best_sd := INF
-	var best_n := Vector3.UP
-	var hit := false
-	for sh in shapes:
-		if not sh is Array or (sh as Array).size() < 4:
-			continue
-		var ra := float(sh[2])
-		var rb := float(sh[3])
-		if ra <= 0.0 or rb <= 0.0 or ra > 2.0 or rb > 2.0:
-			continue
-		var a: Vector3 = sh[0]
-		var b: Vector3 = sh[1]
-		var ab := b - a
-		var ab2 := ab.length_squared()
-		var t := clampf((p - a).dot(ab) / ab2, 0.0, 1.0) if ab2 > 1e-10 else 0.0
-		var c := a + ab * t
-		var r := ra + (rb - ra) * t
-		var diff := p - c
-		var dist := diff.length()
-		var sd := dist - (r + pr_m)
-		if sd < best_sd:
-			best_sd = sd
-			best_n = (diff / dist) if dist > 1e-6 else Vector3.UP
-			if sd <= contact_eps:
-				hit = true
-	var sd_g := p.y - (ground_y + pr_m)
-	if sd_g < best_sd:
-		best_sd = sd_g
-		best_n = Vector3.UP
-	if sd_g <= contact_eps:
-		hit = true
-	return {"hit": hit, "normal": best_n}
+static func _group_particles(cloth, points: PackedVector3Array, groups: Array) -> void:
+	if not cloth or not cloth.solver: return
+	var states: PackedByteArray = cloth.solver.read_particle_states()
+	for i in mini(states.size(), points.size()):
+		groups[states[i]].append(points[i])
 
 func _collect_collider_particles() -> Dictionary:
-	var dis_pos := PackedVector3Array()
-	var act_pos := PackedVector3Array()
-	var hit_pos := PackedVector3Array()
-	var hit_nrm := PackedVector3Array()
-	var shapes := get_debug_collider_shapes()
-	var lc_legs: Array = armor._build_loincloth_leg_shapes(model, 0.0)
-	var gy := 0.0
-
-	# 허리천(메인 천) 입자 분류
-	var main_pr := clampf(float(model.sim_settings.get("particleRadius", 1.0)) * 0.01, 0.0, 0.05)
-	for i in mini(model.sim_points.size(), model.sim_alpha.size()):
-		if model.sim_alpha[i] <= Paragon.FIXED_ALPHA_THRESHOLD:
-			continue
-		var ct := _classify_point_contact(model.sim_points[i], main_pr, shapes, gy)
-		if bool(ct.hit):
-			hit_pos.append(model.sim_points[i])
-			hit_nrm.append(ct.normal as Vector3)
-		else:
-			act_pos.append(model.sim_points[i])
-
-	# 쇼군 갑옷/로인클로스/어깨장식/헤어 패널 입자 분류(뿌리 비활성 collision_mask 반영)
+	var groups := [PackedVector3Array(), PackedVector3Array(), PackedVector3Array()]
+	_group_particles(model.cloak_cloth, model.sim_points, groups)
 	for panel in armor.panels:
 		var gt: Dictionary = armor.group_tuning.get(panel.kind, Panels.default_group_params(str(panel.kind)))
-		if not bool(gt.get("enabled", true)):
-			continue
-		var pts: PackedVector3Array = panel.get("points", PackedVector3Array())
-		var mask: PackedFloat32Array = panel.get("mask", PackedFloat32Array())
-		var cm: PackedFloat32Array = panel.get("collision_mask", PackedFloat32Array())
-		var is_lc := bool(panel.get("is_loincloth", false))
-		var p_shapes := lc_legs if is_lc else shapes
-		var pr_m := 0.005 if is_lc else clampf(float(gt.get("particle_radius", 0.7)) * 0.01, 0.0, 0.05)
-		for i in mini(pts.size(), mask.size()):
-			if mask[i] <= 0.04:
-				continue
-			var col_on := (i >= cm.size()) or (cm[i] >= 0.5)
-			var p := pts[i]
-			if not col_on:
-				dis_pos.append(p)
-			else:
-				var ct := _classify_point_contact(p, pr_m, p_shapes, gy)
-				if bool(ct.hit):
-					hit_pos.append(p)
-					hit_nrm.append(ct.normal as Vector3)
-				else:
-					act_pos.append(p)
-
+		if gt.get("enabled", true):
+			_group_particles(panel.cloth, panel.points, groups)
+	# Keep the existing bridge keys for pinned, free and contacting particles.
 	return {
-		"disabled_pos": dis_pos,
-		"active_pos": act_pos,
-		"colliding_pos": hit_pos,
-		"colliding_nrm": hit_nrm,
-		"disabled_count": dis_pos.size(),
-		"active_count": act_pos.size(),
-		"colliding_count": hit_pos.size(),
+		"disabled_pos": groups[0], "active_pos": groups[1], "colliding_pos": groups[2],
+		"disabled_count": groups[0].size(), "active_count": groups[1].size(), "colliding_count": groups[2].size(),
 	}
 
 func _refresh_debug_overlay() -> void:
 	if panel_debug == null:
 		return
-	if not show_colliders:
+	if not show_colliders and not show_sim_mesh:
 		last_col_stats = {"disabled": 0, "active": 0, "colliding": 0}
 		panel_debug.draw([], [], false, false, false, PackedVector3Array(), PackedFloat32Array(), false, PackedFloat32Array(), PackedInt32Array(), PackedVector3Array(), false, PackedVector3Array(), false, 0.0, {})
 		return
-	var col_shapes := get_debug_collider_shapes()
-	var col_pts := _collect_collider_particles()
+	var col_shapes := get_debug_collider_shapes() if show_colliders else []
+	var col_pts := _collect_collider_particles() if show_colliders else {}
 	last_col_stats = {
 		"disabled": int(col_pts.get("disabled_count", 0)),
 		"active": int(col_pts.get("active_count", 0)),
 		"colliding": int(col_pts.get("colliding_count", 0)),
 	}
-	panel_debug.draw(col_shapes, [], true, false, false, PackedVector3Array(), PackedFloat32Array(), false, PackedFloat32Array(), PackedInt32Array(), PackedVector3Array(), false, PackedVector3Array(), true, 0.0, col_pts)
+	panel_debug.draw(col_shapes, armor.panels if show_sim_mesh else [], show_colliders, false, show_sim_mesh, model.sim_points, model.sim_alpha, show_sim_mesh, PackedFloat32Array(), model.sim_indices, PackedVector3Array(), false, PackedVector3Array(), show_colliders, 0.0, col_pts)
 
 func set_show_colliders(on: bool) -> void:
 	show_colliders = on
@@ -544,7 +487,8 @@ func step_sim(dt: float, wind_vec: Vector3, reset := false) -> bool:
 	var gravity := local_gravity * _base_gravity.length()
 	model.cloak_cloth.acceleration = WetLoad.load_accel(model.cloak_cloth,gravity,wind_vec,WetLoad.WAIST,waist_wetness)
 	for i in model.strap_chains.size():
-		model.strap_chains[i].cloth.acceleration = gravity + wind_vec
+		model.strap_chains[i].cloth.acceleration = gravity
+		if not model.strap_chains[i].cloth.solver.set_wind(wind_vec): return false
 	# armor.step()은 armor.skin을 직접 갱신하므로 반드시 step 호출 직전에 바디 팔레트 + 헤어 슬롯으로 시드한다.
 	var key := current_clip_name()
 	if not model.step(key, anim_time, 1.0 / 60.0, reset, true, Paragon.MODE_SIM_ONLY):

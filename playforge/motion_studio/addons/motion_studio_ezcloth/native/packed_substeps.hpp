@@ -172,6 +172,7 @@ public:
     void step(Solver &sim, float dt, Vec gravity, const std::vector<Capsule> &shapes, int steps, int k) {
 #if EZCLOTH_PACKED_SSE
         if (!sim.curve.enabled && integrate(sim,dt,gravity,shapes)) {
+            if (sim.has_interactions()) sim.apply_inputs(dt);
             solve(sim);
             return;
         }

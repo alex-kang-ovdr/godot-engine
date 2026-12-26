@@ -12,10 +12,10 @@ const COLOR_FREE := Color("56efda")
 const COLOR_COL_BODY := Color(0.95, 0.54, 0.19, 1.0)
 const COLOR_COL_LEG := Color(0.91, 0.43, 0.27, 1.0)
 const COLOR_COL_GROUND := Color(0.16, 0.42, 0.46, 1.0)
-const COLOR_PT_DISABLED := Color(0.45, 0.51, 0.60, 1.0)
-const COLOR_PT_ACTIVE := Color(0.14, 0.96, 0.72, 1.0)
-const COLOR_PT_COLLIDING := Color(1.0, 0.14, 0.18, 1.0)
-const COLOR_CONTACT_RING := Color(1.0, 0.88, 0.16, 1.0)
+const COLOR_PT_DISABLED := Color(1.0, 0.14, 0.18, 1.0) # pinned
+const COLOR_PT_ACTIVE := Color(0.18, 0.94, 0.30, 1.0) # free
+const COLOR_PT_COLLIDING := Color(1.0, 0.84, 0.12, 1.0) # contact
+const COLOR_CONTACT_RING := Color(1.0, 0.84, 0.12, 1.0)
 
 var node := MeshInstance3D.new()
 var _mesh := ImmediateMesh.new()
@@ -162,7 +162,7 @@ func draw(shapes: Array, panels: Array, show_colliders: bool, show_bones: bool, 
 		if show_ground_plane:
 			_add_solid_ground_plane(col_vertices, col_normals, col_colors, ground_y - 0.002, 0.78, COLOR_COL_GROUND)
 			_add_ground_plane(line_vertices, line_colors, ground_y + 0.002, 0.78, 8)
-		# 비활성(회색 소형) -> 활성(민트 중형) -> 충돌 중(적색 대형 + 금색 접촉 링) 순으로 겹침 우선순위를 보장한다.
+		# 핀(적색) -> 자유(녹색) -> 접촉(황색) 순으로 겹침 우선순위를 보장한다.
 		if not col_particles.is_empty():
 			var dis_pos: PackedVector3Array = col_particles.get("disabled_pos", PackedVector3Array())
 			var act_pos: PackedVector3Array = col_particles.get("active_pos", PackedVector3Array())
@@ -176,7 +176,7 @@ func draw(shapes: Array, panels: Array, show_colliders: bool, show_bones: bool, 
 				var hp := hit_pos[hi]
 				var hn := hit_nrm[hi] if hi < hit_nrm.size() else Vector3.UP
 				_add_solid_octahedron(pt_vertices, pt_normals, pt_colors, hp, 0.0105, COLOR_PT_COLLIDING)
-				_add_contact_ring(line_vertices, line_colors, hp, hn, 0.0145, COLOR_CONTACT_RING)
+				if hi < hit_nrm.size(): _add_contact_ring(line_vertices, line_colors, hp, hn, 0.0145, COLOR_CONTACT_RING)
 
 	for panel_value in panels:
 		if not panel_value is Dictionary:

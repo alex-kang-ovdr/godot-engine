@@ -36,6 +36,14 @@ func run() -> void:
 			var d = lab.dynamics
 			check(lab.arm_fold_enabled and d.arm_shapes.size() == 6, "arm setup")
 			if mode == "C":
+				check(d.columns == 7 and d.rows == 8 and d.surface_rest.size() == 112, "both fitted grids")
+				for k in d.rest.size():
+					var mirrored: Vector3 = d.surface_rest[k] * Vector3(-1,1,1)
+					check(mirrored.is_equal_approx(d.surface_rest[k + d.rest.size()]), "asymmetric bind surface")
+				var shell_error := 0.0
+				for point in d.rest:
+					shell_error += absf(point.distance_to(d.shell_center) - d.shell_radius)
+				check(shell_error / d.rest.size() < 0.006, "garment sphere fit")
 				check(d.patches[0].solver.get_collision_set() == d.bone_solver.get_collision_set(), "shared colliders")
 			var peak := 0.0
 			var previous := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
@@ -53,7 +61,7 @@ func run() -> void:
 						var inv: Transform3D = d.arm_poses[j].inverse()
 						var shape: Dictionary = d.arm_shapes[j]
 						for k in points.size():
-							if k % d.rest.size() < 3:
+							if k % d.rest.size() < d.columns:
 								continue
 							var p := inv * points[k]
 							var t := clampf(p.y / shape.height + 0.5, 0, 1)
@@ -125,7 +133,7 @@ func _check_palm_sync(d) -> void:
 		d._upper_world[i] = original
 		var forearm: Transform3D = d.arm_poses[i*3+1]
 		var own: Vector3 = d._sync_driver(i)
-		d.arm_poses[i*3+1] = d._inputs[i].translated_local(d.rest[7])
+		d.arm_poses[i*3+1] = d._inputs[i].translated_local(d.surface_rest[i * d.rest.size() + d.samples[0]])
 		check(d._sync_driver(i).is_equal_approx(own) and d._sync_driver(1-i).is_equal_approx(opposite), "forearm drove Sync")
 		d.arm_poses[i*3+1] = forearm
 		var hand := 2 if i == 0 else 5

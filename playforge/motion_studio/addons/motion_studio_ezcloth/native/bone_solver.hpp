@@ -18,6 +18,7 @@ class EzClothBoneSolver : public RefCounted {
         Vector3 tip, current, previous;
         Transform3D input, last_input, sample, solved, output;
         Vector3 raw_origin, last_origin, shift;
+        Vector3 pending_force;
         Quaternion swing;
     };
     std::vector<Joint> joints;
@@ -25,6 +26,9 @@ class EzClothBoneSolver : public RefCounted {
     PackedVector3Array offsets, targets;
     bool initialized = false;
     double tick = 1.0 / 60, remainder = 0;
+    float slow_motion_factor=1.f;
+    float wind_scale=1.f;
+    Vector3 wind;
     float damping = .15f, stiffness = .08f, alpha = 1, limit = 0;
     float teleport = 1, rotation_cos = 0;
     int max_steps = 8;
@@ -92,7 +96,15 @@ class EzClothBoneSolver : public RefCounted {
 
     Quaternion swing_for(Vector3 arm,Vector3 delta) const {
         if (delta.length_squared()<=1.e-16f || limit<=0) return {};
-        Quaternion q(arm.normalized(),delta.normalized());
+        // Preserve small tip deflections from light winds and local forces.
+        // The two-vector constructor snaps nearly parallel axes to identity.
+        const Vector3 a=arm.normalized(), b=delta.normalized();
+        const float cosine=a.dot(b);
+        Quaternion q;
+        if (cosine>.9999f) {
+            const Vector3 c=a.cross(b);
+            q=Quaternion(c.x,c.y,c.z,1.f+cosine).normalized();
+        } else q=Quaternion(a,b);
         if (q.w<0) q=-q;
         float angle=q.get_angle();
         return angle>limit ? Quaternion().slerp(q,limit/angle) : q;
@@ -169,7 +181,8 @@ class EzClothBoneSolver : public RefCounted {
             j.sample = fraction >= 1 ? j.input : j.last_input.interpolate_with(j.input, fraction);
             Transform3D base = follow_parent(j, false);
             Vector3 arm = base.basis.xform(j.tip);
-            Vector3 predicted = j.current + (j.current-j.previous)*(1-damping) + force;
+            Vector3 predicted = j.current + (j.current-j.previous)*(1-damping) +
+                force + j.pending_force*float(tick*tick);
             predicted = predicted.lerp(base.origin + arm, stiffness);
             j.swing = swing_for(arm,predicted-base.origin);
             if (collisions.is_valid() && !collisions->empty()) constrain(j,base.origin,arm);
@@ -188,10 +201,41 @@ protected:
         ClassDB::bind_method(D_METHOD("advance","world_pose","acceleration","dt","reset"), &EzClothBoneSolver::advance);
         ClassDB::bind_method(D_METHOD("bind_surface","joints","local_points"), &EzClothBoneSolver::bind_surface);
         ClassDB::bind_method(D_METHOD("surface_targets"), &EzClothBoneSolver::surface_targets);
+        ClassDB::bind_method(D_METHOD("set_slow_motion_factor","factor"), &EzClothBoneSolver::set_slow_motion_factor);
+        ClassDB::bind_method(D_METHOD("get_slow_motion_factor"), &EzClothBoneSolver::get_slow_motion_factor);
+        ADD_PROPERTY(PropertyInfo(Variant::FLOAT,"slow_motion_factor",PROPERTY_HINT_RANGE,"0.05,2,0.01"),"set_slow_motion_factor","get_slow_motion_factor");
+        ClassDB::bind_method(D_METHOD("set_wind_scale","scale"), &EzClothBoneSolver::set_wind_scale);
+        ClassDB::bind_method(D_METHOD("get_wind_scale"), &EzClothBoneSolver::get_wind_scale);
+        ADD_PROPERTY(PropertyInfo(Variant::FLOAT,"wind_scale",PROPERTY_HINT_RANGE,"0,100,0.01"),"set_wind_scale","get_wind_scale");
+        ClassDB::bind_method(D_METHOD("set_wind","wind"), &EzClothBoneSolver::set_wind);
+        ClassDB::bind_method(D_METHOD("get_wind"), &EzClothBoneSolver::get_wind);
+        ClassDB::bind_method(D_METHOD("apply_local_force","index","force"), &EzClothBoneSolver::apply_local_force);
         ClassDB::bind_method(D_METHOD("get_reset_id"), &EzClothBoneSolver::get_reset_id);
     }
 
 public:
+    float get_slow_motion_factor() const { return slow_motion_factor; }
+    void set_slow_motion_factor(float value) {
+        if (std::isfinite(value) && value>=.05f && value<=2.f) slow_motion_factor=value;
+    }
+    float get_wind_scale() const { return wind_scale; }
+    void set_wind_scale(float value) {
+        if (std::isfinite(value) && value>=0.f && value<=100.f) wind_scale=value;
+    }
+    Vector3 get_wind() const { return wind; }
+    bool set_wind(Vector3 value) {
+        if (!value.is_finite() || value.length_squared()>1.e12f) return false;
+        wind=value;
+        return true;
+    }
+    bool apply_local_force(int index,Vector3 force) {
+        if (index<0 || index>=int(joints.size()) || !force.is_finite() ||
+            force.length_squared()>1.e12f) return false;
+        Vector3 combined=joints[index].pending_force+force;
+        if (!combined.is_finite() || combined.length_squared()>1.e12f) return false;
+        joints[index].pending_force=combined;
+        return true;
+    }
     void set_collision_set(const Ref<EzClothCollisionSet> &value) { collisions=value; }
     Ref<EzClothCollisionSet> get_collision_set() const { return collisions; }
     bool set_driver_poses(const Array &poses,Transform3D frame) {
@@ -243,6 +287,12 @@ public:
         bone_radius=radius;
         soft_depth=depth;
         samples=1+int(subdivisions);
+        float configured_slow_motion, configured_wind_scale;
+        if (!number(settings,settings.has("slowMotionFactor") ? "slowMotionFactor" : "slow_motion_factor",1,.05f,2.f,configured_slow_motion) ||
+            !number(settings,settings.has("windScale") ? "windScale" : "wind_scale",1,0,100,configured_wind_scale)) return false;
+        slow_motion_factor=configured_slow_motion;
+        wind_scale=configured_wind_scale;
+        wind=Vector3();
         joints.swap(built);
         tick = 1.0/fps;
         damping = damp;
@@ -283,15 +333,17 @@ public:
             for (Joint &j : joints) {
                 j.current = j.previous = j.input.xform(j.tip);
                 j.swing = Quaternion();
+                j.pending_force=Vector3();
             }
         } else {
-            const double elapsed = std::min(dt, tick * max_steps);
+            const double elapsed = std::min(dt*slow_motion_factor, tick * max_steps);
             double total = remainder + elapsed;
             int count = std::min(max_steps, int(std::floor(total/tick + 1.e-6)));
             for (int s=0; s<count; ++s) {
                 double fraction = ((s+1)*tick - remainder)/elapsed;
-                integrate(float(std::clamp(fraction,0.0,1.0)), acceleration*float(tick*tick));
+                integrate(float(std::clamp(fraction,0.0,1.0)), (acceleration+wind*wind_scale)*float(tick*tick));
             }
+            if (count>0) for (Joint &j:joints) j.pending_force=Vector3();
             remainder = std::max(0.0,total - count*tick);
         }
         for (Joint &j : joints) {

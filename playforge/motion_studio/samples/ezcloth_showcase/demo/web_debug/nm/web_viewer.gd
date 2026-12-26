@@ -1014,7 +1014,6 @@ func get_telemetry() -> Dictionary:
 		"show_sim_mesh": bool(h.params.debug_sim_mesh) if h else false,
 		"opaque_compare": opaque_compare,
 		"eyelash_mats": av.eyelash_materials.size() if av else 0,
-		"arm_colliders": av.hair.arm_collider_count() if (av and av.hair) else 0,
 		"tail_chains": av.hair.ponytail_chain_count() if (av and av.hair) else 0,
 		"bang_vtx_alpha": av.hair.bang_vtx_alpha_stats() if (av and av.hair and av.hair.has_method("bang_vtx_alpha_stats")) else {},
 		"quad_stats": av.hair.quad_quality_stats() if (av and av.hair and av.hair.has_method("quad_quality_stats")) else {},

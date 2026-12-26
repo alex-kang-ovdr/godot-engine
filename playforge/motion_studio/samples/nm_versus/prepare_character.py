@@ -871,27 +871,26 @@ def plant_eve_ponytail_chains(arm_obj: bpy.types.Object, tail_obj: bpy.types.Obj
         cid = int(vert_chain[i])
         chain_vert_counts[cid] += 1
         d_tie = float(tie_dists[i])
-        z = float(coords[i, 2])
-        if d_tie <= 0.058 or z >= 1.635:
+        if d_tie <= 0.010:
             tie_w = 1.0
         else:
-            t_tie = max(
-                float(np.clip((0.115 - d_tie) / 0.057, 0.0, 1.0)),
-                float(np.clip((z - 1.560) / 0.075, 0.0, 1.0)),
-            )
-            tie_w = 0.5 * (1.0 - math.cos(math.pi * t_tie))
-        if tie_w >= 0.999:
+            t_move = float(np.clip((d_tie - 0.010) / (0.220 - 0.010), 0.0, 1.0))
+            t_move = t_move * t_move * (3.0 - 2.0 * t_move)
+            moving_w = max(0.001, t_move)
+            tie_w = 1.0 - moving_w
+        if tie_w >= 1.0:
             vg_tie.add([i], 1.0, "REPLACE")
             continue
         rem = 1.0 - tie_w
         drow = chain_dists[cid][i]
         keep_k = min(3, len(drow))
         top_idx = np.argpartition(drow, keep_k - 1)[:keep_k]
-        raw_w = np.exp(-(drow[top_idx] ** 2) * inv_2s2)
+        nearest = drow[top_idx].astype(np.float64)
+        # Subtract the nearest distance before exponentiation so at least one
+        # Gaussian remains exactly 1 even for vertices far from their chain.
+        raw_w = np.exp(-((nearest * nearest) - (float(nearest.min()) ** 2)) * inv_2s2)
         wsum = float(raw_w.sum())
-        if wsum < 1e-8:
-            vg_tie.add([i], 1.0, "REPLACE")
-            continue
+        assert wsum > 0.0 and math.isfinite(wsum), f"Invalid ponytail Gaussian weights at vertex {i}"
         norm_w = (raw_w / wsum) * rem
         if tie_w > 0.005:
             vg_tie.add([i], tie_w, "REPLACE")
@@ -1620,7 +1619,7 @@ def verify_deformation(arm_obj: bpy.types.Object, body_mesh: bpy.types.Object, h
         f0 = eval_verts(arm_obj, face_obj)
         tie_b = arm_obj.data.bones["Ab-TL-HairB01"]
         tie_co = np.array([tie_b.head_local.x, tie_b.head_local.y, tie_b.head_local.z], dtype=np.float32)
-        tie_mask = np.linalg.norm(t0 - tie_co[None, :], axis=1) < 0.055
+        tie_mask = np.linalg.norm(t0 - tie_co[None, :], axis=1) <= 0.010
         best_cid = max(range(1, 10), key=lambda c: float(arm_obj.data.bones[f"EzTail_{c:02d}_01"].head_local.z - arm_obj.data.bones[f"EzTail_{c:02d}_07"].tail_local.z))
         test_prefix = f"EzTail_{best_cid:02d}_"
         test_bone = f"{test_prefix}03"

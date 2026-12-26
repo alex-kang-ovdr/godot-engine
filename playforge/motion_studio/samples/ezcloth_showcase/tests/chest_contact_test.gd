@@ -24,7 +24,7 @@ func run() -> void:
 	lab.set_physics_process(false)
 	lab.set_turn(63.0)
 	var initial: Transform3D = lab.actor.transform
-	var axes := [Vector3.DOWN, Vector3.UP, Vector3.LEFT, Vector3.RIGHT, Vector3.FORWARD, Vector3.BACK]
+	var axes := [Vector3.DOWN, Vector3.UP, Vector3.LEFT, Vector3.RIGHT, Vector3.BACK, Vector3.FORWARD]
 	lab.gizmo("gravity_scale", 2.5)
 	for i in axes.size():
 		lab.gizmo("gravity_dir", float(i))
