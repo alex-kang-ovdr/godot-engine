@@ -100,6 +100,18 @@ func run() -> void:
 		var g = lab.sim_graphs
 		assert(g.labels.has("hair") and g.labels.has("tie") == (role == "eve"))
 		assert(not g.change(lab, "ez_curve_set", {"part":"hair","graph":"base","curve":{"points":[]}}))
+		if role == "eve":
+			# Metre-scale profiles must cook the backing and solve in the same units.
+			for key in ["volume","stretch","ref","bend"]:
+				assert(g.change(lab,"ez_"+key+"_enabled_set",{"part":"tie","value":key=="volume"}))
+				for tick in 90:
+					lab._physics_process(1.0/60)
+					assert(lab.tie.ten != null)
+				var stats: Dictionary = lab.tie.ten.solver.get_soft_body_stats()
+				assert(stats.regions == 1 and stats.volumeError < 0.95)
+			assert(g.change(lab,"ez_curve_reset",{"part":"tie","graph":"all"}))
+			lab._physics_process(1.0/60)
+			assert(lab.tie.ten.solver.get_soft_body_stats().regions == 0)
 		for id in g.labels:
 			assert(not g.dirty)
 			assert(g.change(lab,"ez_curve_select",{"part":id,"activeGraph":"base"}))
@@ -169,10 +181,24 @@ func run() -> void:
 			assert(not g.change(lab,"ez_bend_angle_set",{"part":id,"value":0}))
 			assert(g.change(lab,"ez_bend_angle_set",{"part":id,"value":90.0}))
 			assert(g.change(lab,"ez_min_cm_set",{"part":id,"value":6.5}))
+			assert(g.change(lab,"ez_volume_set",{"part":id,"value":0.43}))
+			assert(not g.change(lab,"ez_volume_set",{"part":id,"value":1.1}))
+			assert(not g.data[id].volume_enabled)
 			for enabled in [false,true]:
+				assert(g.change(lab,"ez_stretch_enabled_set",{"part":id,"value":enabled}))
+				assert(g.change(lab,"ez_ref_enabled_set",{"part":id,"value":enabled}))
+				assert(g.change(lab,"ez_bend_enabled_set",{"part":id,"value":enabled}))
+				assert(g.change(lab,"ez_volume_enabled_set",{"part":id,"value":not enabled}))
 				assert(g.change(lab,"ez_min_normal_set",{"part":id,"value":enabled}))
 				for i in 3: lab._physics_process(1.0/60)
 				for cloth in cloths_for(lab,role,id):
+					assert(cloth.settings.enableStretch == enabled)
+					if not enabled: assert(cloth.solver.read_reference_spheres().is_empty())
+					assert(cloth.settings.enableBend == enabled)
+					if not enabled:
+						assert(cloth.read_spring_counts().bend == 0)
+						assert(is_equal_approx(cloth.settings.softBody.volume.strength,0.43))
+					assert((cloth.solver.get_soft_body_stats().regions > 0) == (not enabled))
 					assert(cloth.settings.get("enableMinNormal",true) == enabled)
 					assert(is_equal_approx(cloth.settings.minNormalSlackCm,6.5))
 					assert(is_equal_approx(cloth.settings.bendMaxAngleDeg,90.0))

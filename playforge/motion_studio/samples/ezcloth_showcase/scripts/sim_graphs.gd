@@ -13,6 +13,7 @@ static func fixed(curves: Dictionary, t: float) -> bool:
 	return end > 0.0 and t * 100.0 <= end + 0.00001
 
 static func distance_strength(curves: Dictionary, t: float) -> float:
+	if not curves.get("ref_enabled",true): return 0.0
 	var k := strength(curves,t)
 	return 0.0 if k <= FREE_LIMIT else k
 
@@ -21,7 +22,7 @@ static func travel_cm(curves: Dictionary, t: float, fallback: float) -> float:
 	return REF_MAX_CM * sample(curves.reference_pose,t)
 
 static func bind_radial_mask(profile: Dictionary, curves: Dictionary, depths: PackedFloat32Array) -> void:
-	if not curves.has("base"): return
+	if not curves.has("base") and curves.get("ref_enabled",true): return
 	var weights := PackedFloat32Array()
 	for t in depths: weights.append(distance_strength(curves,t))
 	profile.radialMask = weights
@@ -36,10 +37,14 @@ var saved := ""
 var dirty := false
 var overlay := false
 var authored_ranges := {}
-const PARAMS := ["fixed_pct","standard","stretch","bend_angle","min_normal","min_cm"]
+const PARAMS := ["fixed_pct","standard","stretch","stretch_enabled","ref_enabled","bend_enabled","volume_enabled","volume","bend_angle","min_normal","min_cm"]
 var extra_defaults := {}
 
 static func bind_options(config: Dictionary, curves: Dictionary) -> void:
+	if curves.has("stretch_enabled"): config.enableStretch = curves.stretch_enabled
+	if curves.has("bend_enabled"): config.enableBend = curves.bend_enabled
+	if curves.get("volume_enabled", false) and curves.get("volume", 0.8) > 0:
+		config.softBody = {"volume":{"boundary":"back","strength":curves.get("volume", 0.8)}}
 	if curves.has("bend_angle"): config.bendMaxAngleDeg = curves.bend_angle
 	if curves.has("min_normal"): config.enableMinNormal = curves.min_normal
 	if curves.has("min_cm"): config.minNormalSlackCm = curves.min_cm
@@ -85,7 +90,7 @@ func start(lab) -> void:
 	for key in labels:
 		overrides[key] = {}
 		# Null uses the authored per-particle support planes.
-		extra_defaults[key] = {"fixed_pct":0.0,"bend_angle":180.0,"min_normal":lab.role != "shogun","min_cm":null}
+		extra_defaults[key] = {"fixed_pct":0.0,"stretch_enabled":true,"ref_enabled":true,"bend_enabled":true,"volume_enabled":false,"volume":0.8,"bend_angle":180.0,"min_normal":lab.role != "shogun","min_cm":null}
 		authored_ranges[key] = _range_preview(lab,key)
 		if lab.role == "shogun":
 			standard_defaults[key] = lab.actor.armor.group_tuning[key].stiffness
@@ -195,7 +200,7 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 	var selected := str(msg.get("activeGraph",active))
 	if selected not in KEYS or (target != "all" and not labels.has(target)): return false
 	match cmd:
-		"ez_min_normal_set":
+		"ez_min_normal_set", "ez_ref_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set", "ez_volume_enabled_set":
 			if typeof(msg.get("value")) != TYPE_BOOL: return false
 		"ez_fixed_pct_set":
 			if typeof(msg.get("value")) not in [TYPE_FLOAT,TYPE_INT]: return false
@@ -205,7 +210,7 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 			if cmd == "ez_min_cm_set":
 				if msg.value < 0 or msg.value > 10: return false
 			elif msg.value < 1 or msg.value > 180: return false
-		"ez_standard_set", "ez_stretch_set":
+		"ez_standard_set", "ez_stretch_set", "ez_volume_set":
 			if typeof(msg.get("value")) not in [TYPE_FLOAT,TYPE_INT]: return false
 			if not is_finite(msg.value) or msg.value < 0 or msg.value > 1: return false
 		"ez_curve_set":
@@ -217,7 +222,7 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 	for id in labels:
 		if id != target and target != "all": continue
 		var next: Dictionary = overrides[id].duplicate(true)
-		if cmd in ["ez_fixed_pct_set","ez_min_cm_set","ez_min_normal_set","ez_bend_angle_set"]:
+		if cmd in ["ez_ref_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set","ez_fixed_pct_set","ez_min_cm_set","ez_min_normal_set","ez_bend_angle_set"]:
 			var param := cmd.trim_prefix("ez_").trim_suffix("_set")
 			if msg.value == extra_defaults[id][param]: next.erase(param)
 			else: next[param] = msg.value
@@ -235,7 +240,10 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 				for param in extra_defaults[id]: next.erase(param)
 			else:
 				next.erase(key)
-				if key == "bend": next.erase("bend_angle")
+				if key == "base": next.erase("ref_enabled")
+				if key == "bend":
+					next.erase("bend_angle")
+					next.erase("bend_enabled")
 				if key == "reference_pose":
 					next.erase("min_normal")
 					next.erase("min_cm")

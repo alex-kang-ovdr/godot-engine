@@ -774,7 +774,14 @@ public:
         if (soft_mask & 4) {
             const Dictionary data=settings["softBody"];
             const Dictionary d=data["volume"];
-            if (!cloth.sim.volume.build(cloth.rest_pos,cloth.tri_indices,
+            // Topology is cooked in cm. Source-motion profiles subsequently
+            // solve in metres, so rest volume and correction limits must match.
+            std::vector<Vec> metric_rest;
+            if (units==1.f) {
+                metric_rest.reserve(vertices.size());
+                for (int i=0;i<vertices.size();++i) metric_rest.push_back(from_world(vertices[i]));
+            }
+            if (!cloth.sim.volume.build(units==1.f ? metric_rest : cloth.rest_pos,cloth.tri_indices,
                     float(d.get("depthM",.03f))*units,String(d.get("boundary","closed"))=="back")) return false;
             if (!configure_pairs(d)) return false;
         }

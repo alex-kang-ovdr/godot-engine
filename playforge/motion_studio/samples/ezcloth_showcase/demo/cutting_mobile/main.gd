@@ -262,7 +262,7 @@ func _process(_dt:float) -> void:
 				if e[1] == role and int(e[2]) == sim_graphs.revision:
 					sim_graphs.mark_saved()
 					_publish()
-			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_fixed_pct_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set":
+			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_fixed_pct_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set","ez_ref_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set":
 				if graph_return_mode >= 0 and e.size() == 2 and e[1] is Dictionary:
 					if sim_graphs.change(self, e[0], e[1]):
 						constraint_mode = 0

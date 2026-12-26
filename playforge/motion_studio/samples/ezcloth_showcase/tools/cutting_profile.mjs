@@ -10,7 +10,7 @@ const PARTS = {
   shogun: new Set(['hair', 'armor', 'tassel']),
 };
 const CURVES = new Set(['base', 'reference_pose', 'bend']);
-const PARAMS = new Set(['fixed_pct', 'standard', 'stretch', 'bend_angle', 'min_normal', 'min_cm']);
+const PARAMS = new Set(['fixed_pct', 'standard', 'stretch', 'volume', 'volume_enabled', 'stretch_enabled', 'ref_enabled', 'bend_enabled', 'bend_angle', 'min_normal', 'min_cm']);
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -40,11 +40,11 @@ function validPart(part) {
     if (PARAMS.has(key)) {
       if (key === 'fixed_pct') {
         if (!finiteIn(value, 0, 100)) return false;
-      } else if (key === 'standard' || key === 'stretch') {
+      } else if (key === 'standard' || key === 'stretch' || key === 'volume') {
         if (!finiteIn(value, 0, 1)) return false;
       } else if (key === 'bend_angle') {
         if (!finiteIn(value, 1, 180)) return false;
-      } else if (key === 'min_normal') {
+      } else if (key === 'min_normal' || key === 'bend_enabled' || key === 'stretch_enabled' || key === 'ref_enabled' || key === 'volume_enabled') {
         if (typeof value !== 'boolean') return false;
       } else if (!finiteIn(value, 0, 10)) return false;
     } else if (CURVES.has(key)) {
