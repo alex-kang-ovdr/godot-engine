@@ -1,17 +1,18 @@
 extends RefCounted
+const Deform = preload("res://addons/playforge_material_deform/runtime/deform_binder.gd")
 ## The suit's unused CUSTOM0 channel stores the position before skinning.
 ## Cast against the posed fabric once per drag, then keep damage in that space.
 const FABRIC = preload("res://scripts/suit_tear.gdshader")
 const SHOGUN_FABRIC = preload("res://scripts/shogun_tear.gdshader")
 const Abdomen = preload("res://scripts/abdomen.gd")
 var abdomen := Abdomen.new()
-const MAX_CUTS := 8
+const MAX_CUTS := Deform.Limits.MAX_CUTS
 const HOLD := 2.0
 const REPAIR := 1.5
 var _ages: Array[float] = []
 var _active: Array[int] = []
 var _closure := PackedFloat32Array()
-const SAMPLES := 9
+const SAMPLES := Deform.Limits.PATH_SAMPLES
 const LENGTH_SCALE := 0.70
 # Clear patches measured on the bind mesh: EVE's upper arm and Tachy's forehead.
 const SKIN := {
@@ -123,13 +124,19 @@ func _surface_links(vertices: PackedVector3Array, role: String) -> PackedFloat32
 	mapping_bind_us += Time.get_ticks_usec()-begin
 	return links
 
+func apply_deform_profile(profile: Deform.Profile) -> void:
+	for material in materials:
+		Deform.apply_profile(material, profile)
+	if abdomen.material:
+		Deform.apply_profile(abdomen.material, profile)
+
 func set_surface_mode(enabled: bool, lod: int) -> void:
 	for mat in [_material,lace]:
-		if mat: mat.set_shader_parameter("surface_lod",lod if enabled else -1)
+		if mat: Deform.surface_lod(mat, lod if enabled else -1)
 
 func upload_surface(deltas: PackedVector3Array) -> void:
-	_material.set_shader_parameter("surface_motion",deltas)
-	if lace: lace.set_shader_parameter("surface_motion",deltas)
+	Deform.surface_motion(_material, deltas)
+	if lace: Deform.surface_motion(lace, deltas)
 
 static func _const_armor_flags(count_v: int, value: float) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
@@ -583,8 +590,8 @@ func _limit() -> int:
 
 func _set_closure(values: PackedFloat32Array) -> void:
 	for mat in materials:
-		mat.set_shader_parameter("closure", values)
-	if abdomen.material: abdomen.material.set_shader_parameter("closure",values)
+		Deform.closure(mat, values)
+	if abdomen.material: Deform.closure(abdomen.material, values)
 
 func _skin_frame() -> void:
 	if _spine < 0: return
@@ -619,9 +626,7 @@ func _upload(paths: PackedVector4Array, bounds: PackedVector4Array, size: int) -
 	_set_closure(_closure)
 	abdomen.update(paths,bounds,size)
 	for mat in materials:
-		mat.set_shader_parameter("paths", paths)
-		mat.set_shader_parameter("bounds", bounds)
-		mat.set_shader_parameter("cut_count", size)
+		Deform.cuts(mat, paths, bounds, size)
 
 func preview(camera: Camera3D, start: Vector2, end: Vector2) -> bool:
 	return _draw(camera, start, end, false)

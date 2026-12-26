@@ -20,14 +20,14 @@ if (!pack.includes(suitShader))
   throw Error('Rebuild the Cutting Lab PCK with the current suit shader before publishing.');
 const shogunShader = readFileSync(new URL('../scripts/shogun_tear.gdshader', import.meta.url));
 if (!pack.includes(shogunShader)) throw Error('Rebuild the Cutting Lab PCK with the current Shogun shader.');
-const deformShaderDir = new URL('../../../addons/motion_studio_deform/shaders/', import.meta.url);
-const deformIncludes = readdirSync(deformShaderDir, {withFileTypes:true})
-  .filter(item=>item.isFile() && item.name.endsWith('.gdshaderinc'))
-  .map(item=>item.name);
-if (!deformIncludes.length) throw Error('No deformation shader includes found; rebuild the showcase stage.');
-for (const name of deformIncludes) {
-  const include = readFileSync(new URL(name, deformShaderDir));
-  if (!pack.includes(include)) throw Error('Rebuild the Cutting Lab PCK with the current deformation include: ' + name);
+const deformRoot = new URL('../../../../rendering/addons/playforge_material_deform/', import.meta.url);
+for (const [folder,extension] of [['shaders','.gdshaderinc'],['runtime','.gd']]) {
+  const dir = new URL(folder+'/',deformRoot);
+  const files = readdirSync(dir).filter(name=>name.endsWith(extension));
+  if (!files.length) throw Error('Missing Deform '+folder);
+  for (const name of files) {
+    if (!pack.includes(readFileSync(new URL(name,dir)))) throw Error('Stale Deform package: '+name);
+  }
 }
 const html = readFileSync(join(source, 'index.html'), 'utf8');
 const bridge = readFileSync(join(source, 'engine/bridge.js'), 'utf8');

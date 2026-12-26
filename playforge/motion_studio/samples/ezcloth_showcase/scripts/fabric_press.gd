@@ -1,4 +1,5 @@
 extends RefCounted
+const Deform = preload("res://addons/playforge_material_deform/runtime/deform_binder.gd")
 ## Damped contact on the posed suit. Keep one ray picker for the whole stroke.
 const STEP := 1.0/120.0
 const DEPTH := 0.0384
@@ -77,5 +78,4 @@ func _upload() -> void:
 		targets.append(_suit.abdomen.material)
 	for mat in targets:
 		if mat:
-			mat.set_shader_parameter("press_center",center)
-			mat.set_shader_parameter("press_offset",_axis*depth)
+			Deform.press(mat, center, _axis * depth)

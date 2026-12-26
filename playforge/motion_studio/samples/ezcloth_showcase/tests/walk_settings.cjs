@@ -28,8 +28,10 @@ const closeArray = (actual, expected, message) => {
     assert(pack.ok(), "missing web export");
     const bytes = await pack.body();
     const fs = require('node:fs'), path = require('node:path');
-    const shaders = path.join(__dirname,'../../../addons/motion_studio_deform/shaders');
+    const shaders = path.join(__dirname,'../../../../rendering/addons/playforge_material_deform/shaders');
+    const runtime = path.join(shaders, '../runtime');
     for (const file of ['suit_tear','shogun_tear'].map(name=>path.join(__dirname,'../scripts/'+name+'.gdshader'))
+      .concat(fs.readdirSync(runtime).filter(name=>name.endsWith('.gd')).map(name=>path.join(runtime,name)))
       .concat(fs.readdirSync(shaders).filter(name=>name.endsWith('.gdshaderinc')).map(name=>path.join(shaders,name)))) {
       assert(bytes.includes(fs.readFileSync(file)), 'stale or missing shader in web export: '+path.basename(file));
     }

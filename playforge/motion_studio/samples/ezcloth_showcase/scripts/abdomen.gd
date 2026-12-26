@@ -1,4 +1,5 @@
 extends RefCounted
+const Deform = preload("res://addons/playforge_material_deform/runtime/deform_binder.gd")
 ## A separate skinned abdominal surface in metres. The grid is denser in the
 ## umbilical fold. Its four-weight profile follows the suit's centerline in bind pose.
 const HALF := 44
@@ -124,6 +125,4 @@ func update(paths:PackedVector4Array,bounds:PackedVector4Array,size:int) -> void
 	if not node:return
 	node.visible = size>0
 	if not node.visible:return
-	material.set_shader_parameter("paths",paths)
-	material.set_shader_parameter("bounds",bounds)
-	material.set_shader_parameter("cut_count",size)
+	Deform.cuts(material, paths, bounds, size)

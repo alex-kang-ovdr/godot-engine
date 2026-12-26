@@ -12,6 +12,16 @@ func _check(ok: bool, note: String) -> void:
 		push_error(note)
 		failures += 1
 
+func _valid_channel(arrays: Array, vertices: PackedVector3Array, armor: float) -> bool:
+	var channel: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0]
+	if channel.size() != vertices.size() * 4:
+		return false
+	for i in vertices.size():
+		var k := i * 4
+		if Vector3(channel[k], channel[k + 1], channel[k + 2]) != vertices[i] or channel[k + 3] != armor:
+			return false
+	return true
+
 func _run() -> void:
 	var camera := Camera3D.new()
 	root.add_child(camera)
@@ -38,7 +48,21 @@ func _run() -> void:
 			if original.surface_get_material(side).resource_name=="MI_P_EVE_09_lace":
 				_check(suit.lace!=null and body.mesh.surface_get_material(side)==suit.lace,"cuttable lace")
 				continue
+			var source := original.surface_get_material(side)
+			if source.resource_name in ["MI_P_EVE_09_Metal01_Layered", "MI_P_EVE_09_Metal02_Layered", "MI_CH_P_EVE_10_Boost"]:
+				var armor := body.mesh.surface_get_material(side) as ShaderMaterial
+				_check(armor != null and armor in suit.materials and armor.shader == Suit.FABRIC and armor.get_shader_parameter("armor_override") == 1.0, role+" armor binding")
+				_check(_valid_channel(body.mesh.surface_get_arrays(side), original.surface_get_arrays(side)[Mesh.ARRAY_VERTEX], 1.0), role+" armor channel")
+				continue
 			_check(original.surface_get_material(side) == body.mesh.surface_get_material(side), role+" other materials")
+		var profile := Suit.Deform.Profile.new()
+		profile.damage = false
+		profile.quality = Suit.Deform.Profile.Quality.LOW
+		suit.apply_deform_profile(profile)
+		for target in suit.materials:
+			_check(target.get_shader_parameter("deform_damage_enabled") == false and target.get_shader_parameter("deform_quality") == 0, role+" low profile")
+		suit.apply_deform_profile(Suit.Deform.Profile.new())
+		_check(suit._material.get_shader_parameter("deform_damage_enabled") == true and suit._material.get_shader_parameter("deform_quality") == 2, role+" restore preset")
 		await process_frame
 		var start := camera.unproject_position(Vector3(-0.11, 1.31, 0.13))
 		var end := camera.unproject_position(Vector3(0.11, 1.11, 0.10))
@@ -61,7 +85,7 @@ func _run() -> void:
 		_check(not suit.stroke(camera, Vector2.ZERO, Vector2(40, 0)), role+" miss")
 		_check(suit.count == 1, role+" count preserved")
 		var a := suit._body.mesh.surface_get_arrays(0)
-		_check(a[Mesh.ARRAY_CUSTOM0] == suit._rest.to_byte_array().to_float32_array(), role+" rest channel")
+		_check(_valid_channel(a, suit._rest, 0.0), role+" rest channel")
 		_check(a[Mesh.ARRAY_BONES] == suit._bones, role+" bones")
 		# Move the whole skeleton without moving its mesh instance. Moving the
 		# camera with it must pick the same pattern coordinates in a new pose.
