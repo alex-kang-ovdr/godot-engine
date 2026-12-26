@@ -311,8 +311,7 @@ struct Surface {
                     if (!sim.inv_mass[i] || travel[i] <= 0.f) continue;
                     float sq=dot(offsets[i],offsets[i]);
                     if (sq>travel[i]*travel[i]) {
-                        const float scale=travel[i]/std::sqrt(sq);
-                        offsets[i]=offsets[i]*(weighted_travel ? 1.f+reference_pose_mask[i]*(scale-1.f) : scale);
+                        offsets[i]=offsets[i]*(travel[i]/std::sqrt(sq));
                         changed=true;
                     }
                 }
@@ -320,7 +319,8 @@ struct Surface {
                 for (int i : reference_pose_active) {
                     float sq=dot(offsets[i],offsets[i]);
                     if (sq>travel[i]*travel[i]) {
-                        offsets[i]=offsets[i]*(travel[i]/std::sqrt(sq));
+                        const float scale=travel[i]/std::sqrt(sq);
+                        offsets[i]=offsets[i]*(weighted_travel ? 1.f+reference_pose_mask[i]*(scale-1.f) : scale);
                         changed=true;
                     }
                 }

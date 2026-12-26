@@ -34,7 +34,7 @@ class EzClothBoneSolver : public RefCounted {
     int max_steps = 8;
     int64_t reset_id = 0;
     Ref<EzClothCollisionSet> collisions;
-    float bone_radius = 0, soft_depth = 0;
+    float bone_radius = 0, soft_depth = 0, sync_gain = 1;
     int samples = 1;
     struct Sync {
         int source, target;
@@ -81,7 +81,7 @@ class EzClothBoneSolver : public RefCounted {
                 float dist=skeleton.xform(s.position).distance_to(j.raw_origin);
                 offset*=1-s.attenuation*std::clamp((dist-s.inner)/(s.outer-s.inner),0.f,1.f);
             }
-            j.shift+=skeleton.basis.xform(offset)*alpha;
+            j.shift+=skeleton.basis.xform(offset)*(alpha*sync_gain);
         }
         for (Joint &j:joints) {
             if (j.parent<0) j.input.origin+=j.shift;
@@ -200,6 +200,7 @@ protected:
         ClassDB::bind_method(D_METHOD("configure","parents","local_tips","settings"), &EzClothBoneSolver::configure);
         ClassDB::bind_method(D_METHOD("advance","world_pose","acceleration","dt","reset"), &EzClothBoneSolver::advance);
         ClassDB::bind_method(D_METHOD("bind_surface","joints","local_points"), &EzClothBoneSolver::bind_surface);
+        ClassDB::bind_method(D_METHOD("set_motion_options","settings"), &EzClothBoneSolver::set_motion_options);
         ClassDB::bind_method(D_METHOD("surface_targets"), &EzClothBoneSolver::surface_targets);
         ClassDB::bind_method(D_METHOD("set_slow_motion_factor","factor"), &EzClothBoneSolver::set_slow_motion_factor);
         ClassDB::bind_method(D_METHOD("get_slow_motion_factor"), &EzClothBoneSolver::get_slow_motion_factor);
@@ -286,6 +287,7 @@ public:
         drivers_ready=false;
         bone_radius=radius;
         soft_depth=depth;
+        sync_gain=1.f;
         samples=1+int(subdivisions);
         float configured_slow_motion, configured_wind_scale;
         if (!number(settings,settings.has("slowMotionFactor") ? "slowMotionFactor" : "slow_motion_factor",1,.05f,2.f,configured_slow_motion) ||
@@ -306,6 +308,25 @@ public:
         surface_ids.clear();
         offsets.clear();
         targets.clear();
+        return true;
+    }
+
+    // Update response without losing joint history, contacts or bound surfaces.
+    bool set_motion_options(const Dictionary &settings) {
+        float damp, stiff, blend, degrees, depth, gain;
+        if (joints.empty() ||
+            !number(settings,"damping",damping,0,1,damp) ||
+            !number(settings,"stiffness",stiffness,0,1,stiff) ||
+            !number(settings,"alpha",alpha,0,1,blend) ||
+            !number(settings,"angularLimit",Math::rad_to_deg(limit),0,180,degrees) ||
+            !number(settings,"collisionSoftDepthM",soft_depth,0,bone_radius,depth) ||
+            !number(settings,"syncGain",sync_gain,0,2,gain)) return false;
+        damping=damp;
+        stiffness=stiff;
+        alpha=blend;
+        limit=Math::deg_to_rad(degrees);
+        soft_depth=depth;
+        sync_gain=gain;
         return true;
     }
 

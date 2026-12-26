@@ -36,6 +36,11 @@ var rows := 4
 const SAMPLE_WEIGHTS := [0.68, 0.12, 0.20]
 var mirrored_grid := false
 var surface_pins := PackedInt32Array()
+var bone_options := {}
+var _bone_defaults := {}
+var surface_active := true
+var _surface_settings := {}
+var _surface_weights := PackedFloat32Array()
 var surface_weights := PackedFloat32Array(WEIGHTS)
 var surface_rest := PackedVector3Array()
 var samples := PackedInt32Array([7,4,10])
@@ -298,25 +303,41 @@ func _sync_driver(i: int) -> Vector3:
 	var amount := forward * inward * 0.02
 	return Vector3(-amount if i == 0 else amount, amount, -amount)
 
+func tune_motion(values: Dictionary) -> bool:
+	var next := _bone_defaults.duplicate()
+	next.merge(values,true)
+	if not bone_solver.set_motion_options({"stiffness":next.stiffness,"damping":next.damping,
+			"alpha":next.alpha if next.enabled else 0.0,"angularLimit":next.angle,
+			"syncGain":next.sync,"collisionSoftDepthM":next.soft_mm * 0.001}): return false
+	if bone_options.get("enabled",true) != next.enabled:
+		_reset_next = true
+		touch_shift.fill(Vector3.ZERO)
+		sync_shift.fill(Vector3.ZERO)
+		offsets.fill(Vector3.ZERO)
+	bone_options = next
+	return true
+
 func _setup_native(settings: Dictionary) -> bool:
 	if not Cloth.available() or not ClassDB.class_exists("EzClothBoneSolver"):
 		return false
 	bone_solver = ClassDB.instantiate("EzClothBoneSolver")
 	_build_arm_shapes()
+	var arm := Vector3.BACK * lever_length
+	var omega := TAU * float(profile.hz)
+	var defaults := {"enabled":true,"stiffness":pow(omega * DT, 2),"damping":1.7 * profile.damping,
+		"angle":rad_to_deg(2.0 * asin(profile.travel / (2.0 * lever_length))),
+		"alpha":1.0,"sync":1.0,"soft_mm":SOFT_DEPTH * 1000.0}
+	_bone_defaults = defaults
 	var sync := []
 	if not arm_shapes.is_empty():
 		for i in 2:
 			sync.append({"source": 6 + i, "target": i, "scale": Vector3(0.35, 1.05, 0.25),
 				"direction": Vector3(-1 if i == 0 else 1, 1, -1)})
-	var arm := Vector3.BACK * lever_length
-	var omega := TAU * float(profile.hz)
 	if not bone_solver.configure(PackedInt32Array([-1, -1]), PackedVector3Array([arm, arm]), {
-			"targetFramerate": 120, "damping": 1.7 * profile.damping,
+			"targetFramerate": 120,
 			"colliders": arm_shapes, "boneRadius": CONTACT_RADIUS, "collisionSubdivisions": 2,
-			"collisionSoftDepthM": SOFT_DEPTH,
 			"syncBones": sync,
-			"angularLimit": rad_to_deg(2.0 * asin(profile.travel / (2.0 * lever_length))),
-			"stiffness": pow(omega * DT, 2), "teleportDistance": 0.12}):
+			"teleportDistance": 0.12}) or not tune_motion(bone_options):
 		return false
 	for id in tips:
 		# Align the virtual arm with model forward, independent of mirrored joint axes.
@@ -344,6 +365,8 @@ func _setup_native(settings: Dictionary) -> bool:
 	settings.contactIterations = 2
 	settings.stiffness = 0.26
 	settings.damping = 0.36
+	_surface_settings = settings.duplicate(true)
+	_surface_weights = surface_weights.duplicate()
 	var patch := Cloth.new()
 	if not patch.configure(vertices, triangles, weights, settings) or not bone_solver.bind_surface(ids, vertices):
 		return false
@@ -351,6 +374,61 @@ func _setup_native(settings: Dictionary) -> bool:
 	if _volume_enabled:
 		patch.solver.set_region_separation_enabled(forearm_support)
 	patches.append(patch)
+	return true
+
+# Both halves share the authored mobility coordinate, including after a LOD change.
+func graph_depth(i: int) -> float:
+	return _surface_weights[i % _surface_weights.size()]
+
+func apply_surface_graphs(curves: Dictionary) -> bool:
+	if not mirrored_grid or patches.is_empty(): return false
+	const Graphs = preload("res://scripts/sim_graphs.gd")
+	var cfg := _surface_settings.duplicate(true)
+	var soft: Dictionary = cfg.get("softBody",{})
+	var volume: Dictionary = soft.get("volume",{})
+	Graphs.bind_options(cfg,curves)
+	cfg.standardStiffness = curves.get("standard",cfg.standardStiffness)
+	cfg.stretchStiffness = curves.get("stretch",0.78)
+	if not cfg.get("enableStandard",true) or cfg.standardStiffness == 0:
+		soft.erase("nonlinearStretch")
+	if not volume.is_empty():
+		volume.strength = curves.get("volume",0.8)
+		if volume.strength == 0: soft.erase("volume")
+	cfg.erase("softBody")
+	if not soft.is_empty(): cfg.softBody = soft
+	if curves.get("min_normal",false): cfg.minNormalSlackCm = curves.get("min_cm",0.0)
+	var weights := _surface_weights.duplicate()
+	var depths := PackedFloat32Array()
+	var travel := PackedFloat32Array()
+	var mask := PackedFloat32Array()
+	for i in weights.size():
+		var t := graph_depth(i)
+		if Graphs.fixed(curves,t): weights[i] = 0
+		depths.append(t)
+		travel.append(Graphs.travel_cm(curves,t,cfg.maxTravelCm*t))
+		mask.append(Graphs.distance_strength(curves,t))
+	if curves.has("base") or curves.has("reference_pose") or curves.has("ref_enabled"):
+		cfg.travelCm = travel + travel
+		cfg.distanceMask = mask + mask
+		cfg.weightedTravel = true
+		cfg.independentPins = true
+	if curves.has("bend"):
+		cfg.springDepth = depths + depths
+		var values := PackedFloat32Array()
+		for i in 65: values.append(Graphs.sample(curves.bend,i/64.0))
+		cfg.bendScaleSamples = values
+	var patch := Cloth.new()
+	if not patch.configure(surface_rest,patches[0].triangles,weights + weights,cfg): return false
+	patch.solver.set_collision_set(bone_solver.get_collision_set())
+	_volume_enabled = soft.has("volume")
+	if _volume_enabled: patch.solver.set_region_separation_enabled(forearm_support)
+	# No active surface constraints means follow the animated targets exactly.
+	surface_active = cfg.get("enableStandard",true) and cfg.standardStiffness > 0 or (
+		cfg.enableStretch and cfg.stretchStiffness > 0) or cfg.get("enableBend",true) or (
+		curves.get("ref_enabled",true) or curves.get("min_normal",false) or _volume_enabled)
+	surface_weights = weights
+	patches[0] = patch
+	_reset_next = true
 	return true
 
 func soft_stats() -> Dictionary:
@@ -371,7 +449,11 @@ func _native_step(reset: bool) -> bool:
 		var anim := world * rig.get_bone_global_pose(tips[i])
 		_inputs[i] = Transform3D(anim.basis.orthonormalized() * _bind_axes[i], anim.origin)
 	var restart := reset or _reset_next
-	if not arm_shapes.is_empty():
+	var simulate: bool = bone_options.enabled
+	if not simulate and not arm_shapes.is_empty():
+		for j in range(6, _drivers.size()): _drivers[j] = _inputs[0]
+		if not bone_solver.set_driver_poses(_drivers,_inputs[0]): return false
+	elif not arm_shapes.is_empty():
 		var frame := _inputs[0]
 		# A mode switch can happen with arms already folded. Always bind at zero pressure.
 		if restart:
@@ -394,31 +476,37 @@ func _native_step(reset: bool) -> bool:
 			_contact_inputs[i] = _inputs[i].translated(touch_shift[i])
 		if not bone_solver.set_driver_poses(_drivers, frame):
 			return false
-	var inputs := _inputs if arm_shapes.is_empty() else _contact_inputs
-	var solved: Array = bone_solver.advance(inputs, (gravity_vector - Vector3.DOWN) * 9.81, DT, restart and arm_shapes.is_empty())
+	var inputs := _inputs if not simulate or arm_shapes.is_empty() else _contact_inputs
+	# Alpha zero already passes the animation through. Resetting every tick also
+	# resets advance_from_bones and prevents the independent surface solve.
+	var reset_bones := restart and (not simulate or arm_shapes.is_empty())
+	var solved: Array = bone_solver.advance(inputs, (gravity_vector - Vector3.DOWN) * 9.81, DT, reset_bones)
 	if solved.size() != 2:
 		return false
 	if mode == Mode.COMBINED:
 		var patch = patches[0]
 		var points: PackedVector3Array = patch.solver.advance_from_bones(bone_solver, _capsules,
-				world, Vector3.ZERO, DT, reset or _reset_next)
+				world, Vector3.ZERO, DT, restart) if surface_active else bone_solver.surface_targets()
 		if points.size() != 2 * rest.size():
 			return false
 		patch.points = points
 		for i in 2:
 			var parent: Transform3D = solved[i]
-			_region_shift[i] = patch.solver.get_region_shift(i) if forearm_support and _volume_enabled else Vector3.ZERO
+			_region_shift[i] = patch.solver.get_region_shift(i) if surface_active and forearm_support and _volume_enabled else Vector3.ZERO
 			parent.origin += _region_shift[i]
 			var first := i * rest.size()
 			for k in surface_pins:
 				pin_error = maxf(pin_error, points[first + k].distance_to(parent * surface_rest[first + k]))
 			surface_delta[i] = Vector3.ZERO
 			if direct_surface:
-				_surface_drivers[i] = parent
+				_surface_drivers[i] = parent if simulate else solved[i]
 				continue
 			for j in samples.size():
 				var id := first + samples[j]
 				surface_delta[i] += (points[id] - parent * surface_rest[id]) * SAMPLE_WEIGHTS[j]
+	if not simulate:
+		_reset_next = false
+		return true
 	for i in 2:
 		var joint: Transform3D = solved[i]
 		var arm := _inputs[i].basis.z * lever_length

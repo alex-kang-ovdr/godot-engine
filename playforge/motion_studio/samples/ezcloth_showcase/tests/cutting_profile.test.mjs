@@ -63,7 +63,8 @@ test('POST merges valid walk and sparse role graph overrides', async () => {
   assert.equal(walkResponse.status, 200);
   assert.deepEqual((await walkResponse.json()).walk, walk);
 
-  const graphOverride = { hair: { base: curve, standard: 0.37 }, tie: { min_normal: false, bend_enabled: false, stretch_enabled: false, ref_enabled: false, volume_enabled: true, volume: 0.43 } };
+  assert.equal((await post({ role: 'tachy', graphs: { fringe: { standard: 0.51 } } })).status, 400);
+  const graphOverride = { fringe: { standard: 0.51 }, chest: { standard: 0.17, bone: { enabled:false, stiffness:0.05, sync:1.2 } }, hair: { base: curve, standard: 0.37 }, tie: { min_normal: false, bend_enabled: false, standard_enabled: false, stretch_enabled: false, ref_enabled: false, volume_enabled: true, volume: 0.43 } };
   const graphResponse = await post({ role: 'eve', graphs: graphOverride });
   assert.equal(graphResponse.status, 200);
   const merged = await graphResponse.json();

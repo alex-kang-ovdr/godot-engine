@@ -350,18 +350,26 @@ func set_soft_mask(mask: int) -> bool:
 		return false
 	if mask == soft_mask:
 		return true
-	return _replace_chest(chest_mode, mask)
+	if not _replace_chest(chest_mode, mask): return false
+	if sim_graphs.labels.has("chest"):
+		sim_graphs.extra_defaults.chest.volume_enabled = bool(mask & 4)
+		sim_graphs.overrides.chest.erase("volume_enabled")
+		sim_graphs._refresh()
+	return true
 
 func set_lod_level(level: int) -> bool:
 	if level < 0 or level > 2 or role == "shogun" or chest_mode not in ["C","D"]: return false
 	if level == lod_level: return true
 	return _replace_chest(chest_mode,soft_mask,level)
 
-func _replace_chest(value: String, mask: int, level: int = -1) -> bool:
+func _replace_chest(value: String, mask: int, level: int = -1, graph_edit: Variant = null) -> bool:
 	if level < 0: level = lod_level
 	var next := Dynamics.new()
+	next.bone_options = sim_graphs.bone_overrides.duplicate()
 	if not next.setup(actor.rig, role, ChestProfiler.MODES[value], mask, level):
 		return false
+	var curves: Dictionary = sim_graphs.overrides.get("chest",{}) if graph_edit == null else graph_edit
+	if next.mirrored_grid and not curves.is_empty() and not next.apply_surface_graphs(curves): return false
 	if level != lod_level and not model_lod.apply(level,hair_cut): return false
 	lod_level = level
 	dynamics.restore()

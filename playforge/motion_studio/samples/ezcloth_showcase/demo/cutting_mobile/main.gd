@@ -130,6 +130,11 @@ func _install(data:PackedByteArray) -> void:
 			return
 		_finish_actor()
 		sim_graphs.restore(self, bridge.loadGraphs(role))
+		# DEV_ONLY_BEGIN
+		if graph_return_mode >= 0 and view_mode == 1:
+			sim_graphs.overlay = true
+			_set_view_mode(1)
+		# DEV_ONLY_END
 		_publish()
 		return
 	saved_walk = JSON.parse_string(bridge.loadWalk())
@@ -144,6 +149,11 @@ func _install(data:PackedByteArray) -> void:
 		return
 	_finish_actor()
 	sim_graphs.restore(self, bridge.loadGraphs(role))
+	# DEV_ONLY_BEGIN
+	if graph_return_mode >= 0 and view_mode == 1:
+		sim_graphs.overlay = true
+		_set_view_mode(1)
+	# DEV_ONLY_END
 	_publish()
 
 func update_camera() -> void:
@@ -154,6 +164,28 @@ func update_camera() -> void:
 
 func _damage_changed() -> void:
 	if pending.is_empty(): _publish()
+
+# DEV_ONLY_BEGIN
+# Sum the latest solver step times only for the selected part.
+func _graph_metrics() -> Dictionary:
+	var parts := []
+	var selected: String = sim_graphs.part
+	if role == "shogun":
+		for panel in actor.armor.panels:
+			if selected in ["all",panel.kind]: parts.append(panel.cloth)
+	else:
+		if selected in ["all","hair","fringe"]:
+			for ribbon in actor.hair.ten.ribbons:
+				if sim_graphs.hair_part(ribbon.zone,actor.hair.Zone.FRONT_BANG,selected):
+					parts.append(ribbon.cloth)
+		if selected in ["all","tie"] and tie.available and tie.ten: parts.append(tie.ten)
+		if selected in ["all","chest"] and dynamics and dynamics.surface_active: parts.append_array(dynamics.patches)
+	var elapsed_ns := 0
+	for cloth in parts:
+		if cloth and cloth.solver:
+			elapsed_ns += int(cloth.solver.read_last_advance_ns())
+	return {"ns":elapsed_ns}
+# DEV_ONLY_END
 
 func _publish(busy: bool = false) -> void:
 	var is_shogun := role == "shogun"
@@ -170,9 +202,11 @@ func _publish(busy: bool = false) -> void:
 	payload["model_id"] = str(actor.get_instance_id())
 	# DEV_ONLY_BEGIN
 	if view_mode != 1: graph_return_mode = -1
+	if view_mode in [1,2] and dynamics and sim_graphs.labels.has("chest"):
+		payload["bone_options"] = dynamics.bone_options
 	payload["graph_editing"] = graph_return_mode >= 0
 	if graph_return_mode >= 0 and not busy:
-		payload.merge({"ez_graphs":sim_graphs.data, "graph_labels":sim_graphs.labels, "graph_dirty":sim_graphs.dirty,
+		payload.merge({"graph_metrics":_graph_metrics(), "ez_graphs":sim_graphs.data, "graph_labels":sim_graphs.labels, "graph_dirty":sim_graphs.dirty,
 			"graph_revision":sim_graphs.revision, "active_graph":sim_graphs.active, "graph_part":sim_graphs.part})
 	payload["constraint_mode"] = constraint_mode
 	payload["graph_overlay"] = sim_graphs.active if sim_graphs.overlay else ""
@@ -222,7 +256,7 @@ func _process(_dt:float) -> void:
 		return
 	if not actor or not suit: return
 	state_time+=_dt
-	if state_time>=0.14 and (role != "shogun" or last_depth!=pressure.depth or last_wet!=water.wet or last_hair_wet!=water.hair_wet.wet or (spin!=0 and not paused)):
+	if state_time>=0.14 and (sim_graphs.overlay or role != "shogun" or last_depth!=pressure.depth or last_wet!=water.wet or last_hair_wet!=water.hair_wet.wet or (spin!=0 and not paused)):
 		last_depth=pressure.depth
 		last_hair_wet=water.hair_wet.wet
 		last_wet=water.wet
@@ -236,12 +270,19 @@ func _process(_dt:float) -> void:
 			"view_mode":
 				graph_return_mode = -1
 				sim_graphs.overlay = false
-				_set_view_mode(VIEW_CYCLE[(VIEW_CYCLE.find(view_mode)+1) % VIEW_CYCLE.size()])
+				var next_view := int(VIEW_CYCLE[(VIEW_CYCLE.find(view_mode)+1) % VIEW_CYCLE.size()])
+				# DEV_ONLY_BEGIN
+				if next_view == 1:
+					graph_return_mode = 1
+					sim_graphs.overlay = true
+				# DEV_ONLY_END
+				_set_view_mode(next_view)
 				_publish()
 			# DEV_ONLY_BEGIN
 			"graph_open", "graph_close":
 				if e[0] == "graph_open":
-					if graph_return_mode < 0: graph_return_mode = view_mode
+					if view_mode != 1: continue
+					graph_return_mode = 1
 					sim_graphs.overlay = true
 					_set_view_mode(1)
 				else:
@@ -255,14 +296,20 @@ func _process(_dt:float) -> void:
 				gizmo(e[0])
 				_publish()
 			# DEV_ONLY_BEGIN
+			"bone_tune":
+				if view_mode in [1,2] and e.size() == 2 and e[1] is Dictionary:
+					var values: Dictionary = sim_graphs.bone_overrides.duplicate() if not e[1].is_empty() else {}
+					values.merge(e[1],true)
+					if not sim_graphs.tune_bones(self,values): push_warning("Invalid bone settings")
+					_publish()
 			"ez_curve_save":
-				if graph_return_mode >= 0:
+				if graph_return_mode >= 0 or (view_mode == 2 and sim_graphs.labels.has("chest")):
 					bridge.saveGraphs(role, sim_graphs.profile_json(), sim_graphs.revision)
 			"graph_saved":
 				if e[1] == role and int(e[2]) == sim_graphs.revision:
 					sim_graphs.mark_saved()
 					_publish()
-			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_fixed_pct_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set","ez_ref_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set":
+			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_fixed_pct_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set","ez_ref_enabled_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set":
 				if graph_return_mode >= 0 and e.size() == 2 and e[1] is Dictionary:
 					if sim_graphs.change(self, e[0], e[1]):
 						constraint_mode = 0

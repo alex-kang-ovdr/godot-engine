@@ -26,6 +26,8 @@ const STEP := 1.0/60.0
 # Select before configuring ribbons. The two-pass baseline remains available for A/B runs.
 var contact_mode := "edge"
 var graph_curves: Dictionary = {}
+## Optional per selectable hair part curves. Empty preserves the legacy shared profile.
+var graph_curves_by_part: Dictionary = {}
 var _effective_mass := PackedFloat32Array()
 var ribbons: Array[Dictionary] = []
 var quad_count := -1
@@ -170,6 +172,8 @@ func configure(h) -> bool:
 	for sid in rows.size():
 		if rows[sid] < 2: continue
 		var strand: Dictionary = h.strands[sid]
+		var part_id := "fringe" if strand.zone == h.Zone.FRONT_BANG else "hair"
+		var curves: Dictionary = graph_curves_by_part.get(part_id, graph_curves)
 		var ids := PackedInt32Array()
 		var pose := PackedVector3Array()
 		var m := Profile.new()
@@ -183,17 +187,17 @@ func configure(h) -> bool:
 				m.sim_rest.append(h.p_rest[id])
 				m.sim_depth_t.append(float(r)/(rows[sid]-1))
 				var depth := float(r) / (rows[sid] - 1)
-				if SimGraphs.fixed(graph_curves,depth): _effective_mass[id] = 0.0
+				if SimGraphs.fixed(curves,depth): _effective_mass[id] = 0.0
 				var mobile := _effective_mass[id] > 0.0
 				m.sim_alpha.append(1.0 if mobile else 0.0)
-				m.sim_travel_cm.append(SimGraphs.travel_cm(graph_curves,depth,h.p_max_dist[id]*100.0) if mobile else 0.0)
+				m.sim_travel_cm.append(SimGraphs.travel_cm(curves,depth,h.p_max_dist[id]*100.0) if mobile else 0.0)
 		m.sim_indices = Cloth.grid_indices(2,rows[sid])
 		var cfg := m.sim_settings
 		cfg.slowMotionFactor = slow_motion_factor
-		cfg.standardStiffness = graph_curves.get("standard",h.params.stiffness)
-		cfg.stretchStiffness = graph_curves.get("stretch",h.params.stretch_stiffness)
+		cfg.standardStiffness = curves.get("standard",h.params.stiffness)
+		cfg.stretchStiffness = curves.get("stretch",h.params.stretch_stiffness)
 		cfg.bendStiffness = h.params.bend_stiffness
-		SimGraphs.bind_options(cfg, graph_curves)
+		SimGraphs.bind_options(cfg, curves)
 		cfg.allowedStretch = 0.08
 		var damping: float = h.params.damping
 		if strand.zone == h.Zone.PONYTAIL:
@@ -224,9 +228,9 @@ func configure(h) -> bool:
 		cfg.sourceMotion = true
 		cfg.independentPins = true
 		cfg.travelCm = m.sim_travel_cm
-		m.graph_curves = graph_curves
+		m.graph_curves = curves
 		cfg.constraintProfile = m._profile()
-		SimGraphs.bind_radial_mask(cfg.constraintProfile, graph_curves, m.sim_depth_t)
+		SimGraphs.bind_radial_mask(cfg.constraintProfile, curves, m.sim_depth_t)
 		cfg.constraintProfile.transferMotion = true
 		cfg.constraintProfile.motion = PackedFloat32Array(Profile.RIG_ROTATION)
 		cfg.constraintProfile.erase("normalCm")
@@ -285,6 +289,8 @@ func _bind_style(h, style: Vector2) -> bool:
 # all ribbons have shared their predictions for strand separation.
 func _bind_limits(h, tuning: Vector2) -> bool:
 	for ribbon in ribbons:
+		var part_id := "fringe" if ribbon.zone == h.Zone.FRONT_BANG else "hair"
+		var curves: Dictionary = graph_curves_by_part.get(part_id, graph_curves)
 		var indices := PackedInt32Array()
 		var radii := PackedFloat32Array()
 		var planes := PackedVector4Array()
@@ -297,8 +303,8 @@ func _bind_limits(h, tuning: Vector2) -> bool:
 			var radius: float = h.p_max_dist[id] * tuning.x
 			if ribbon.zone == h.Zone.FRONT_BANG: radius = minf(radius, 0.18)
 			var depth := float(i / 2) / maxi(1, ribbon.ids.size() / 2 - 1)
-			if graph_curves.has("reference_pose"):
-				radius = SimGraphs.travel_cm(graph_curves,depth,radius * 100.0) * 0.01
+			if curves.has("reference_pose"):
+				radius = SimGraphs.travel_cm(curves,depth,radius * 100.0) * 0.01
 			if ribbon.zone == h.Zone.TACHY_HAIR and h.p_row[id] < 2:
 				minimum = maxf(0.0, minimum)
 			indices.append(i)

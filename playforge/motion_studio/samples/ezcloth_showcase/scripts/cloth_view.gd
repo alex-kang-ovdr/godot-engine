@@ -110,11 +110,12 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 		var h = actor.hair
 		var head: Transform3D = actor.rig.global_transform * actor.rig.get_bone_global_pose(h.head_bone)
 		var mask := PackedByteArray()
-		var hair_points: bool = particles or (show_points and focus in ["hair","all"])
+		var hair_points: bool = particles or (show_points and focus in ["hair","fringe","all"])
 		if hair_points and h.ten._constraints:
 			mask = h.ten._constraints.read_contact_mask()
 		for ribbon in h.ten.ribbons:
-			if show_ranges and focus in ["hair","all"]: _ranges(ribbon.cloth, head)
+			var part_id := "fringe" if ribbon.zone == h.Zone.FRONT_BANG else "hair"
+			if show_ranges and focus in [part_id,"all"]: _ranges(ribbon.cloth, head)
 			if constraint_mode: _append_constraints(segments, ribbon.cloth, head, constraint_mode)
 			if not solid and not particles: continue
 			var points := PackedVector3Array()
@@ -123,8 +124,9 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 				points.append(head * h.p_pos[id])
 				if solid:
 					var t := float(graph.size() / 2) / maxi(1, ribbon.ids.size() / 2 - 1)
-					graph.append(sim_graphs.heat("hair", t, h.p_vtx_stiff[id]) if sim_graphs else h.p_vtx_stiff[id])
-			_surface(ribbon.cloth, points, graph, hair_points, ribbon.ids, mask)
+					graph.append(sim_graphs.heat(part_id, t, h.p_vtx_stiff[id]) if sim_graphs else h.p_vtx_stiff[id])
+			var ribbon_points := hair_points and focus in ["", part_id, "all"]
+			_surface(ribbon.cloth, points, graph, ribbon_points, ribbon.ids, mask)
 		if has_tie:
 			if show_ranges and focus in ["tie","all"]: _ranges(tie.ten, tie._frame())
 			if constraint_mode: _append_constraints(segments, tie.ten, tie._frame(), constraint_mode)
@@ -137,6 +139,8 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 				_surface(tie.ten, tie._frame() * tie.ten.points, heat, particles or (show_points and focus in ["tie","all"]))
 		for k in dynamics.patches.size():
 			var patch = dynamics.patches[k]
+			if show_ranges and focus in ["chest","all"] and dynamics.mirrored_grid:
+				_ranges(patch, Transform3D.IDENTITY)
 			if constraint_mode and focus.is_empty():
 				var frame: Transform3D = Transform3D.IDENTITY if dynamics.mode == dynamics.Mode.COMBINED else dynamics.frames[k]
 				_append_constraints(segments, patch, frame, constraint_mode)
@@ -146,8 +150,12 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 				points = dynamics.frames[k] * points
 			var graph := PackedFloat32Array()
 			if solid:
-				for weight in dynamics.surface_weights: graph.append(1.0 - weight)
-			_surface(patch, points, graph, particles)
+				for i in dynamics.surface_weights.size():
+					var value: float = 1.0 - dynamics.surface_weights[i]
+					if sim_graphs and dynamics.mirrored_grid and sim_graphs.labels.has("chest"):
+						value = sim_graphs.heat("chest", dynamics.graph_depth(i), value)
+					graph.append(value)
+			_surface(patch, points, graph, particles or (show_points and focus in ["chest","all"]))
 	if not range_links.is_empty(): _draw_ranges(ref_only)
 	if not segments.is_empty():
 		lines.surface_begin(Mesh.PRIMITIVE_LINES, constraint_material)

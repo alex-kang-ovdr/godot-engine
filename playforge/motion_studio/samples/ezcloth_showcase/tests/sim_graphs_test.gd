@@ -36,8 +36,10 @@ func cloths_for(lab, role: String, id: String) -> Array:
 	if role == "shogun":
 		for panel in lab.actor.armor.panels:
 			if panel.kind == id: cloths.append(panel.cloth)
-	elif id == "hair":
-		for ribbon in lab.actor.hair.ten.ribbons: cloths.append(ribbon.cloth)
+	elif id in ["hair","fringe"]:
+		for ribbon in lab.actor.hair.ten.ribbons:
+			if lab.sim_graphs.hair_part(ribbon.zone,lab.actor.hair.Zone.FRONT_BANG,id):
+				cloths.append(ribbon.cloth)
 	else:
 		cloths.append(lab.tie.ten)
 	return cloths
@@ -98,6 +100,7 @@ func run() -> void:
 		lab.load_actor(role)
 		lab._set_view_mode(1)
 		var g = lab.sim_graphs
+		assert(g.labels.has("fringe") == (role == "eve"))
 		assert(g.labels.has("hair") and g.labels.has("tie") == (role == "eve"))
 		assert(not g.change(lab, "ez_curve_set", {"part":"hair","graph":"base","curve":{"points":[]}}))
 		if role == "eve":
@@ -112,8 +115,78 @@ func run() -> void:
 			assert(g.change(lab,"ez_curve_reset",{"part":"tie","graph":"all"}))
 			lab._physics_process(1.0/60)
 			assert(lab.tie.ten.solver.get_soft_body_stats().regions == 0)
+		assert(g.labels.has("chest") == (role != "shogun"))
 		for id in g.labels:
 			assert(not g.dirty)
+			if id == "chest":
+				var original_solver: RefCounted = lab.dynamics.bone_solver
+				var original_patch: RefCounted = lab.dynamics.patches[0]
+				assert(not g.tune_bones(lab,{"enabled":1}))
+				lab.dynamics.gravity_vector = Vector3.RIGHT
+				var moving := 0.0
+				for tick in 24:
+					lab._physics_process(1.0/60)
+					moving = maxf(moving,lab.dynamics.offsets[0].length())
+				assert(moving > 0.0001)
+				assert(g.tune_bones(lab,{"enabled":false}))
+				var surface_motion := 0.0
+				var reset_id := -1
+				for tick in 12:
+					lab._physics_process(1.0/60)
+					# Bone pass-through must preserve the particle solver history.
+					if tick == 0: reset_id = original_solver.get_reset_id()
+					assert(original_solver.get_reset_id() == reset_id)
+					for side in 2:
+						assert(lab.dynamics.offsets[side].is_zero_approx())
+						assert(lab.dynamics.rig.get_bone_pose(lab.dynamics.tips[side]).is_equal_approx(lab.dynamics.base[side]))
+					for delta in lab.dynamics.render_deltas: surface_motion = maxf(surface_motion,delta.length())
+				assert(surface_motion > 0.000001)
+				assert(g.tune_bones(lab,{"enabled":true,"stiffness":0.08}))
+				assert(original_solver == lab.dynamics.bone_solver and original_patch == lab.dynamics.patches[0])
+				for tick in 12: lab._physics_process(1.0/60)
+				assert(lab.dynamics.offsets[0].length() > 0.0001)
+				print("PASS bone toggle ",role," enabled_mm=",moving*1000," disabled_mm=0 surface_mm=",surface_motion*1000)
+				lab.dynamics.gravity_vector = Vector3.DOWN
+				assert(not g.tune_bones(lab,{"soft_mm":34}))
+				assert(g.tune_bones(lab,{"stiffness":0.067,"sync":0.55}))
+				var bone_saved: String = g.profile_json()
+				assert(g.tune_bones(lab,{}))
+				g.restore(lab,bone_saved)
+				assert(is_equal_approx(lab.dynamics.bone_options.stiffness,0.067))
+				assert(g.change(lab,"ez_standard_set",{"part":id,"value":0.17}))
+				assert(g.change(lab,"ez_stretch_enabled_set",{"part":id,"value":true}))
+				assert(g.change(lab,"ez_fixed_pct_set",{"part":id,"value":50}))
+				var chest_ramp := {"points":[{"x":0,"y":0.1},{"x":0.5,"y":0.4},{"x":1,"y":0.8}]}
+				for key in ["base","reference_pose","bend"]:
+					assert(g.change(lab,"ez_curve_set",{"part":id,"graph":key,"activeGraph":key,"curve":chest_ramp}))
+				for chest_mode in ["C","D"]:
+					assert(lab.set_chest_mode(chest_mode))
+					for chest_lod in [1,0]:
+						assert(lab.set_lod_level(chest_lod))
+						for chest_tick in 4: lab._physics_process(1.0/60)
+						assert(is_equal_approx(lab.dynamics.bone_options.sync,0.55))
+						var chest_patch = lab.dynamics.patches[0]
+						assert(is_equal_approx(chest_patch.settings.standardStiffness,0.17))
+						assert(chest_patch.settings.enableStretch and chest_patch.solver.get_soft_body_stats().regions == 2)
+						assert(not chest_patch.solver.read_reference_spheres().is_empty())
+						assert(chest_patch.settings.springDepth.size() == chest_patch.points.size())
+						var chest_half_count: int = chest_patch.points.size()/2
+						assert(chest_patch.settings.travelCm.slice(0,chest_half_count) == chest_patch.settings.travelCm.slice(chest_half_count))
+				assert(g.change(lab,"ez_standard_enabled_set",{"part":id,"value":false}))
+				assert(lab.dynamics.patches[0].read_spring_counts().standard == 0)
+				assert(g.change(lab,"ez_volume_enabled_set",{"part":id,"value":false}))
+				assert(lab.dynamics.soft_stats().regions == 0)
+				for option in ["stretch_enabled","bend_enabled","ref_enabled","min_normal"]:
+					assert(g.change(lab,"ez_"+option+"_set",{"part":id,"value":false}))
+				assert(g.tune_bones(lab,{"enabled":false}))
+				for tick in 6: lab._physics_process(1.0/60)
+				assert(not lab.dynamics.surface_active)
+				for delta in lab.dynamics.render_deltas: assert(delta.length() < 0.00001)
+				assert(g.tune_bones(lab,{}))
+				assert(g.change(lab,"ez_curve_reset",{"part":id,"graph":"all"}))
+				assert(g.overrides.chest.is_empty() and lab.dynamics.soft_stats().regions == 2)
+				print("PASS chest graphs ",role)
+				continue
 			assert(g.change(lab,"ez_curve_select",{"part":id,"activeGraph":"base"}))
 			assert(not g.dirty)
 			for key in ["base","reference_pose","bend"]:
@@ -135,9 +208,10 @@ func run() -> void:
 					assert(lab.actor.armor.graph_overrides[id].has(key))
 				else:
 					var ten = lab.tie.ten if id == "tie" else lab.actor.hair.ten
-					assert(ten.graph_curves.has(key))
-					if id == "hair": assert(ten.quad_count >= 0)
-					else: assert(lab.tie._ten_rows > 0)
+					if id == "tie":
+						assert(ten.graph_curves.has(key) and lab.tie._ten_rows > 0)
+					else:
+						assert(ten.graph_curves_by_part[id].has(key) and ten.quad_count >= 0)
 			var midpoint := {"points":[{"x":0,"y":0.5},{"x":0.5,"y":0.5},{"x":1,"y":0.5}]}
 			assert(g.change(lab,"ez_curve_set",{"part":id,"graph":"reference_pose","activeGraph":"reference_pose","curve":midpoint}))
 			lab._set_view_mode(1)
@@ -168,6 +242,11 @@ func run() -> void:
 			assert(is_equal_approx(g.data[id].standard,0.37))
 			assert(is_equal_approx(g.data[id].stretch,default_stretch))
 			for i in 3: lab._physics_process(1.0/60)
+			if role == "eve" and id in ["hair","fringe"]:
+				var other := "hair" if id == "fringe" else "fringe"
+				assert(not cloths_for(lab,role,other).is_empty())
+				for cloth in cloths_for(lab,role,other):
+					assert(is_equal_approx(cloth.settings.standardStiffness,g.standard_defaults[other]))
 			for cloth in cloths_for(lab,role,id): assert(is_equal_approx(cloth.settings.standardStiffness,0.37))
 			for cloth in cloths_for(lab,role,id): assert(is_equal_approx(cloth.settings.stretchStiffness,default_stretch))
 			assert(g.change(lab,"ez_stretch_set",{"part":id,"value":0.63}))
@@ -177,6 +256,15 @@ func run() -> void:
 			for cloth in cloths_for(lab,role,id):
 				assert(is_equal_approx(cloth.settings.standardStiffness,0.37))
 				assert(is_equal_approx(cloth.settings.stretchStiffness,0.63))
+			assert(not g.change(lab,"ez_standard_enabled_set",{"part":id,"value":0}))
+			for enabled in [false,true]:
+				assert(g.change(lab,"ez_standard_enabled_set",{"part":id,"value":enabled}))
+				for i in 3: lab._physics_process(1.0/60)
+				for cloth in cloths_for(lab,role,id):
+					assert(cloth.settings.enableStandard == enabled)
+					assert((cloth.read_spring_counts().standard > 0) == enabled)
+					assert(is_equal_approx(cloth.settings.standardStiffness,0.37))
+					assert(cloth.settings.enableStretch and cloth.settings.enableBend)
 			assert(not g.change(lab,"ez_min_cm_set",{"part":id,"value":10.1}))
 			assert(not g.change(lab,"ez_bend_angle_set",{"part":id,"value":0}))
 			assert(g.change(lab,"ez_bend_angle_set",{"part":id,"value":90.0}))
@@ -230,6 +318,9 @@ func run() -> void:
 			assert(JSON.parse_string(independent)[id].fixed_pct == 0)
 			g.restore(lab, JSON.stringify({id:{"base":pinned}}))
 			assert(g.data[id].fixed_pct == 100)
+			if role == "eve" and id == "hair":
+				assert(g.data.fringe.fixed_pct == 100)
+				assert(g.change(lab,"ez_curve_reset",{"part":"fringe","graph":"all"}))
 			g.restore(lab, independent)
 			assert(g.data[id].fixed_pct == 0)
 			var free := {"points":[{"x":0,"y":0},{"x":0.5,"y":0.005},{"x":1,"y":0.01}]}

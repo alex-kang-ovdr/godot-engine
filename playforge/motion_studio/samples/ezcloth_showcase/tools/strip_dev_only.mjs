@@ -16,7 +16,7 @@ export function stripDevOnly(source, name) {
   }
   if (!blocks || inside) throw Error(name + ' missing or incomplete DEV_ONLY block');
   const text = output.join('\n');
-  const leak = text.match(/DEV_ONLY|api\/cutting-profile|localStorage|sim-graph-|soft-controls|data-soft|walk-secondary-row|walk-params-|walk_settings|walk_region_view|landing_preview|landing_weight|walk_preview|chest_mapping|chest-mapping|soft_toggle|soft_mask['"]\s*[,)]|graph_open|graph_close|ez_curve_|saveGraphs|graph_saved/);
+  const leak = text.match(/DEV_ONLY|bone-panel|bone_tune|deform-btn|graph_metrics|api\/cutting-profile|localStorage|sim-graph-|soft-controls|data-soft|walk-secondary-row|walk-params-|walk_settings|walk_region_view|landing_preview|landing_weight|walk_preview|chest_mapping|chest-mapping|soft_toggle|soft_mask['"]\s*[,)]|graph_open|graph_close|ez_curve_|saveGraphs|graph_saved/);
   if (leak) throw Error(name + ' contains editor code: ' + leak[0]);
   return text;
 }

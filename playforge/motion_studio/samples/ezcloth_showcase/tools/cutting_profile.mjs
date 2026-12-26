@@ -5,12 +5,12 @@ import { dirname, join } from 'node:path';
 const MAX_BODY_BYTES = 64 * 1024;
 const ROLES = ['eve', 'tachy', 'shogun'];
 const PARTS = {
-  eve: new Set(['hair', 'tie']),
-  tachy: new Set(['hair']),
+  eve: new Set(['hair', 'fringe', 'tie', 'chest']),
+  tachy: new Set(['hair', 'chest']),
   shogun: new Set(['hair', 'armor', 'tassel']),
 };
 const CURVES = new Set(['base', 'reference_pose', 'bend']);
-const PARAMS = new Set(['fixed_pct', 'standard', 'stretch', 'volume', 'volume_enabled', 'stretch_enabled', 'ref_enabled', 'bend_enabled', 'bend_angle', 'min_normal', 'min_cm']);
+const PARAMS = new Set(['fixed_pct', 'standard', 'stretch', 'volume', 'volume_enabled', 'standard_enabled', 'stretch_enabled', 'ref_enabled', 'bend_enabled', 'bend_angle', 'min_normal', 'min_cm']);
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -34,17 +34,21 @@ function validCurve(curve) {
   return curve.points[0].x === 0 && curve.points.at(-1).x === 1;
 }
 
-function validPart(part) {
+const boneLimits = { stiffness:1, damping:1, alpha:1, angle:180, sync:2, soft_mm:33 };
+function validPart(part, id) {
   if (!isObject(part)) return false;
   for (const [key, value] of Object.entries(part)) {
-    if (PARAMS.has(key)) {
+    if (key === 'bone') {
+      if (id !== 'chest' || !isObject(value) || !Object.entries(value).every(([k,v]) =>
+          k === 'enabled' ? typeof v === 'boolean' : Object.hasOwn(boneLimits,k) && finiteIn(v,0,boneLimits[k]))) return false;
+    } else if (PARAMS.has(key)) {
       if (key === 'fixed_pct') {
         if (!finiteIn(value, 0, 100)) return false;
       } else if (key === 'standard' || key === 'stretch' || key === 'volume') {
         if (!finiteIn(value, 0, 1)) return false;
       } else if (key === 'bend_angle') {
         if (!finiteIn(value, 1, 180)) return false;
-      } else if (key === 'min_normal' || key === 'bend_enabled' || key === 'stretch_enabled' || key === 'ref_enabled' || key === 'volume_enabled') {
+      } else if (key === 'min_normal' || key === 'bend_enabled' || key === 'standard_enabled' || key === 'stretch_enabled' || key === 'ref_enabled' || key === 'volume_enabled') {
         if (typeof value !== 'boolean') return false;
       } else if (!finiteIn(value, 0, 10)) return false;
     } else if (CURVES.has(key)) {
@@ -61,7 +65,7 @@ function validGraphs(graphs) {
   for (const [role, parts] of Object.entries(graphs)) {
     if (!ROLES.includes(role) || !isObject(parts)) return false;
     for (const [part, data] of Object.entries(parts)) {
-      if (!PARTS[role].has(part) || !validPart(data)) return false;
+      if (!PARTS[role].has(part) || !validPart(data, part)) return false;
     }
   }
   return true;

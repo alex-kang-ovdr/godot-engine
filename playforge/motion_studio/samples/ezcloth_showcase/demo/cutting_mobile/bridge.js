@@ -127,8 +127,15 @@
     if(e.origin!==location.origin || e.source!==parent || e.data?.type!=='cut-command') return;
     const {cmd,value}=e.data;
     // DEV_ONLY_BEGIN
+    if(cmd==='bone_tune' && value && typeof value==='object') {
+      const last=queue.at(-1);
+      if(last?.[0]===cmd && Object.keys(value).length && Object.keys(last[1]).length)
+        Object.assign(last[1],value);
+      else enqueue([cmd,value]);
+      return;
+    }
     if(cmd==='ez_curve_save') enqueue([cmd]);
-    if(['ez_curve_select','ez_curve_set','ez_curve_reset','ez_fixed_pct_set','ez_standard_set','ez_stretch_set','ez_min_normal_set','ez_min_cm_set','ez_bend_angle_set','ez_ref_enabled_set','ez_stretch_enabled_set','ez_bend_enabled_set','ez_volume_enabled_set','ez_volume_set'].includes(cmd) && value && typeof value==='object') {
+    if(['ez_curve_select','ez_curve_set','ez_curve_reset','ez_fixed_pct_set','ez_standard_set','ez_stretch_set','ez_min_normal_set','ez_min_cm_set','ez_bend_angle_set','ez_ref_enabled_set','ez_standard_enabled_set','ez_stretch_enabled_set','ez_bend_enabled_set','ez_volume_enabled_set','ez_volume_set'].includes(cmd) && value && typeof value==='object') {
       const last=queue.at(-1);
       if(cmd==='ez_curve_set' && last?.[0]===cmd && last[1].part===value.part && last[1].graph===value.graph) queue.pop();
       enqueue([cmd,value]);

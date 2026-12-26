@@ -27,6 +27,28 @@ static func bind_radial_mask(profile: Dictionary, curves: Dictionary, depths: Pa
 	for t in depths: weights.append(distance_strength(curves,t))
 	profile.radialMask = weights
 
+## Maps hair ribbons to the selectable graph parts. `hair` retains all legacy
+## non-fringe hair (including Tachy hair); Eve's front bang is its own part.
+static func hair_part(zone: int, fringe_zone: int, part: String) -> bool:
+	if part == "all": return true
+	if part == "fringe": return zone == fringe_zone
+	if part == "hair": return zone != fringe_zone
+	return false
+
+const BONE_LIMITS := {"stiffness":1.0,"damping":1.0,"angle":180.0,"alpha":1.0,"sync":2.0,"soft_mm":33.0}
+var bone_overrides := {}
+
+func tune_bones(lab, values: Dictionary) -> bool:
+	if not labels.has("chest"): return false
+	for key in values:
+		if key == "enabled" and typeof(values[key]) == TYPE_BOOL: continue
+		if not BONE_LIMITS.has(key) or typeof(values[key]) not in [TYPE_INT,TYPE_FLOAT]: return false
+		if not is_finite(values[key]) or values[key] < 0 or values[key] > BONE_LIMITS[key]: return false
+	if not lab.dynamics.tune_motion(values): return false
+	bone_overrides = values.duplicate()
+	_refresh()
+	return true
+
 var labels := {}
 var overrides := {}
 var part := ""
@@ -37,10 +59,11 @@ var saved := ""
 var dirty := false
 var overlay := false
 var authored_ranges := {}
-const PARAMS := ["fixed_pct","standard","stretch","stretch_enabled","ref_enabled","bend_enabled","volume_enabled","volume","bend_angle","min_normal","min_cm"]
+const PARAMS := ["fixed_pct","standard","stretch","standard_enabled","stretch_enabled","ref_enabled","bend_enabled","volume_enabled","volume","bend_angle","min_normal","min_cm"]
 var extra_defaults := {}
 
 static func bind_options(config: Dictionary, curves: Dictionary) -> void:
+	if curves.has("standard_enabled"): config.enableStandard = curves.standard_enabled
 	if curves.has("stretch_enabled"): config.enableStretch = curves.stretch_enabled
 	if curves.has("bend_enabled"): config.enableBend = curves.bend_enabled
 	if curves.get("volume_enabled", false) and curves.get("volume", 0.8) > 0:
@@ -77,11 +100,14 @@ static func _valid(curve: Variant) -> bool:
 	return pts.front().x == 0 and pts.back().x == 1
 
 func start(lab) -> void:
+	bone_overrides = {}
 	labels = {"hair":"헤어"}
+	if lab.role == "eve": labels = {"hair":"포니테일", "fringe":"앞머리"}
 	if lab.role == "shogun":
 		labels = lab.actor.graph_parts()
 	elif lab.tie.available and lab.tie.ten:
 		labels.tie = "넥타이"
+	if lab.role in ["eve","tachy"] and lab.dynamics.mirrored_grid: labels.chest = "가슴"
 	overrides = {}
 	authored_ranges = {}
 	extra_defaults = {}
@@ -90,11 +116,17 @@ func start(lab) -> void:
 	for key in labels:
 		overrides[key] = {}
 		# Null uses the authored per-particle support planes.
-		extra_defaults[key] = {"fixed_pct":0.0,"stretch_enabled":true,"ref_enabled":true,"bend_enabled":true,"volume_enabled":false,"volume":0.8,"bend_angle":180.0,"min_normal":lab.role != "shogun","min_cm":null}
+		extra_defaults[key] = {"fixed_pct":0.0,"standard_enabled":true,"stretch_enabled":true,"ref_enabled":true,"bend_enabled":true,"volume_enabled":false,"volume":0.8,"bend_angle":180.0,"min_normal":lab.role != "shogun","min_cm":null}
 		authored_ranges[key] = _range_preview(lab,key)
 		if lab.role == "shogun":
 			standard_defaults[key] = lab.actor.armor.group_tuning[key].stiffness
 			stretch_defaults[key] = lab.actor.armor.group_tuning[key].stretch_stiffness
+		elif key == "chest":
+			extra_defaults[key].stretch_enabled = false
+			extra_defaults[key].min_normal = false
+			extra_defaults[key].volume_enabled = bool(lab.soft_mask & 4)
+			standard_defaults[key] = lab.dynamics.patches[0].settings.standardStiffness
+			stretch_defaults[key] = 0.78
 		elif key == "tie":
 			standard_defaults[key] = lab.tie.ten.settings.standardStiffness
 			stretch_defaults[key] = lab.tie.ten.settings.stretchStiffness
@@ -117,12 +149,17 @@ func _range_preview(lab, id: String) -> Dictionary:
 		for panel in lab.actor.armor.panels:
 			if panel.kind == id and not panel.is_loincloth and panel.cloth.settings.travelCm.size() > radii.size():
 				radii = panel.cloth.settings.travelCm
+	elif id == "chest":
+		var max_cm: float = lab.dynamics.patches[0].settings.maxTravelCm
+		radii = PackedFloat32Array([0.0,max_cm*0.5,max_cm])
+		stride = 1
 	elif id == "tie":
 		radii = lab.tie.ten.settings.travelCm
 	else:
 		stride = 2
 		var hair = lab.actor.hair
 		for ribbon in hair.ten.ribbons:
+			if not hair_part(ribbon.zone, hair.Zone.FRONT_BANG, id): continue
 			if ribbon.ids.size() <= radii.size(): continue
 			radii = PackedFloat32Array()
 			for idx in ribbon.ids:
@@ -136,20 +173,26 @@ func _range_preview(lab, id: String) -> Dictionary:
 
 func profile_json() -> String:
 	var profile := overrides.duplicate(true)
+	if profile.has("chest") and not bone_overrides.is_empty(): profile.chest.bone = bone_overrides
 	for id in profile:
 		# An explicit zero distinguishes independent strength from legacy pins.
 		if profile[id].has("base"): profile[id].fixed_pct = data[id].fixed_pct
 	return JSON.stringify(profile)
 
 func mark_saved() -> void:
-	saved = JSON.stringify(data)
+	saved = JSON.stringify([data,bone_overrides])
 	dirty = false
 
 func restore(lab, json: String) -> void:
 	var stored: Variant = JSON.parse_string(json)
 	if not stored is Dictionary: return
+	# Profiles written before Eve's fringe was selectable stored one `hair`
+	# section for every ribbon. Mirror it into the new section when absent.
+	if labels.has("fringe") and stored.get("hair") is Dictionary and not stored.has("fringe"):
+		stored.fringe = stored.hair.duplicate(true)
 	for id in labels:
 		if not stored.get(id) is Dictionary: continue
+		if id == "chest" and stored[id].get("bone") is Dictionary: tune_bones(lab,stored[id].bone)
 		# Legacy curves used a flat strength of 1 at the root to add pins.
 		if not stored[id].has("fixed_pct") and _valid(stored[id].get("base")):
 			var end := 0.0
@@ -185,7 +228,7 @@ func _refresh() -> void:
 				continue
 			data[id][key] = overrides[id].get(key, {"y_min":0,"y_max":1,
 				"points":[{"x":0,"y":y},{"x":0.5,"y":y},{"x":1,"y":y}]})
-	dirty = JSON.stringify(data) != saved
+	dirty = JSON.stringify([data,bone_overrides]) != saved
 
 func heat(id: String, t: float, original: float) -> float:
 	if part != "all" and part != id: return original
@@ -200,7 +243,7 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 	var selected := str(msg.get("activeGraph",active))
 	if selected not in KEYS or (target != "all" and not labels.has(target)): return false
 	match cmd:
-		"ez_min_normal_set", "ez_ref_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set", "ez_volume_enabled_set":
+		"ez_min_normal_set", "ez_ref_enabled_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set", "ez_volume_enabled_set":
 			if typeof(msg.get("value")) != TYPE_BOOL: return false
 		"ez_fixed_pct_set":
 			if typeof(msg.get("value")) not in [TYPE_FLOAT,TYPE_INT]: return false
@@ -222,7 +265,7 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 	for id in labels:
 		if id != target and target != "all": continue
 		var next: Dictionary = overrides[id].duplicate(true)
-		if cmd in ["ez_ref_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set","ez_fixed_pct_set","ez_min_cm_set","ez_min_normal_set","ez_bend_angle_set"]:
+		if cmd in ["ez_ref_enabled_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set","ez_fixed_pct_set","ez_min_cm_set","ez_min_normal_set","ez_bend_angle_set"]:
 			var param := cmd.trim_prefix("ez_").trim_suffix("_set")
 			if msg.value == extra_defaults[id][param]: next.erase(param)
 			else: next[param] = msg.value
@@ -250,8 +293,20 @@ func change(lab, cmd: String, msg: Dictionary) -> bool:
 		if next == overrides[id]: continue
 		if lab.role == "shogun":
 			if not lab.actor.apply_graphs(id, next, selected): return false
-		elif id == "hair":
-			lab.actor.hair.ten.graph_curves = next
+		elif id == "chest":
+			var enabled: bool = next.get("volume_enabled",extra_defaults.chest.volume_enabled)
+			var mask: int = (lab.soft_mask | 4) if enabled else (lab.soft_mask & ~4)
+			if mask != lab.soft_mask:
+				if not lab._replace_chest(lab.chest_mode,mask,-1,next): return false
+			elif not lab.dynamics.apply_surface_graphs(next): return false
+			lab._apply_cloth_slomo()
+		elif id in ["hair", "fringe"]:
+			var hair_parts: Dictionary = overrides.duplicate(true)
+			hair_parts[id] = next
+			lab.actor.hair.ten.graph_curves_by_part = {}
+			for hair_part_id in ["hair", "fringe"]:
+				if hair_parts.has(hair_part_id): lab.actor.hair.ten.graph_curves_by_part[hair_part_id] = hair_parts[hair_part_id]
+			lab.actor.hair.ten.graph_curves = hair_parts.get("hair", {})
 			lab.actor.hair.ten.quad_count = -1
 		elif id == "tie":
 			lab.tie.ten.graph_curves = next
