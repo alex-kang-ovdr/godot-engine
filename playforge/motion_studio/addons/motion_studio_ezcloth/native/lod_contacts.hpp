@@ -74,6 +74,7 @@ struct LodContacts {
             if (!simple) fit(c);
             for (int i:sim.collidable) {
                 Vec d=correction(sim.current[i],sim.previous[i],pad,c,simple);
+                if (dot(d,d)>0) sim.mark_contact(i);
                 sim.current[i]+=d;
                 sim.previous[i]+=d;
             }
@@ -92,6 +93,7 @@ struct LodContacts {
                     int i=indices[k+j];
                     if (!sim.collision_enabled.empty() && !sim.collision_enabled[i]) continue;
                     Vec offset=d*(3*sim.inv_mass[i]/w);
+                    if (dot(offset,offset)>0) sim.mark_contact(i);
                     sim.current[i]+=offset; sim.previous[i]+=offset;
                 }
             }

@@ -17,10 +17,12 @@ class EzClothCollisionSet : public RefCounted {
     struct Shape {
         Kind kind;
         int source;
-        Transform3D local, world;
+        Transform3D local, world, previous;
         Vector3 extent;
         float radius, end_radius, height;
         bool inner;
+        bool pinch_enabled=true;
+        int pinch_priority=0;
         unsigned mask=0xffffffffu;
         ez::hull::Hull hull;
     };
@@ -71,8 +73,83 @@ protected:
     static void _bind_methods() {
         ClassDB::bind_method(D_METHOD("configure","colliders"), &EzClothCollisionSet::configure);
         ClassDB::bind_method(D_METHOD("set_driver_poses","poses"), &EzClothCollisionSet::set_driver_poses);
+        ClassDB::bind_method(D_METHOD("get_hull_edges","index"), &EzClothCollisionSet::get_hull_edges);
+        ClassDB::bind_method(D_METHOD("get_hull_triangles","index"), &EzClothCollisionSet::get_hull_triangles);
     }
 public:
+    // Local line pairs for debug drawing. Clip each plane intersection to the
+    // cooked hull once, so the viewer need only transform the cached edges.
+    PackedVector3Array get_hull_edges(int index) const { return hull_geometry(index,false); }
+    PackedVector3Array get_hull_triangles(int index) const { return hull_geometry(index,true); }
+private:
+    PackedVector3Array hull_geometry(int index,bool solid) const {
+        PackedVector3Array edges;
+        if (index<0 || index>=int(shapes.size()) || shapes[index].kind!=HULL) return edges;
+        const auto &planes=shapes[index].hull.planes;
+        std::vector<std::vector<int>> faces(solid ? planes.size() : 0);
+        auto normal=[](const ez::hull::Plane &p) { return Vector3(p.normal.x,p.normal.y,p.normal.z); };
+        for (size_t i=0;i<planes.size();++i) for (size_t j=0;j<i;++j) {
+            const Vector3 a=normal(planes[i]), b=normal(planes[j]), d=a.cross(b);
+            if (d.length_squared()<1.e-10f) continue;
+            const Vector3 p=(b.cross(d)*planes[i].offset+d.cross(a)*planes[j].offset)/d.length_squared();
+            float lo=-INFINITY, hi=INFINITY;
+            for (const auto &plane:planes) {
+                const Vector3 n=normal(plane);
+                const float k=n.dot(d), gap=plane.offset-n.dot(p);
+                if (std::abs(k)<1.e-6f) {
+                    if (gap < -1.e-6f) { hi=lo; break; }
+                } else if (k>0) hi=std::min(hi,gap/k);
+                else lo=std::max(lo,gap/k);
+                if (lo>=hi) break;
+            }
+            if (hi-lo>1.e-5f && std::isfinite(lo) && std::isfinite(hi)) {
+                if (solid) {
+                    faces[i].push_back(int(edges.size()));
+                    faces[j].push_back(int(edges.size()));
+                }
+                edges.push_back(p+d*lo);
+                edges.push_back(p+d*hi);
+            }
+        }
+        if (!solid) return edges;
+        // Fan each face from its centroid using only its own clipped edges.
+        PackedVector3Array triangles;
+        for (size_t j=0;j<faces.size();++j) {
+            const auto &face=faces[j];
+            if (face.size()<3) continue;
+            const Vector3 n=normal(planes[j]);
+            Vector3 center;
+            for (int i:face) center+=edges[i]+edges[i+1];
+            center/=float(2*face.size());
+            for (int i:face) {
+                const bool flip=(edges[i]-center).cross(edges[i+1]-center).dot(n)>0;
+                triangles.push_back(center);
+                triangles.push_back(edges[i+int(flip)]);
+                triangles.push_back(edges[i+int(!flip)]);
+            }
+        }
+        return triangles;
+    }
+public:
+    // Endpoint-driven contacts for deforming segments in simulation space.
+    // Coincident endpoints represent a sphere. Cache once per driver update.
+    struct Segment {
+        Vector3 a, axis;
+        float radius, inverse;
+        Segment(Vector3 start,Vector3 end,float r):a(start),axis(end-start),radius(r) {
+            const float sq=axis.length_squared();
+            inverse=sq<1.e-8f ? 0.f : 1.f/sq;
+        }
+        Vector3 closest(Vector3 p) const {
+            return a+axis*std::clamp(float((p-a).dot(axis))*inverse,0.f,1.f);
+        }
+        Vector3 project(Vector3 p) const {
+            const Vector3 c=closest(p), d=p-c;
+            const float sq=d.length_squared();
+            if (sq>=radius*radius || sq<=1.e-8f) return p;
+            return c+(d/std::sqrt(sq))*radius;
+        }
+    };
     static bool from_settings(const Dictionary &settings,Ref<EzClothCollisionSet> &out) {
         Variant list=settings.get("colliders",Array());
         if (list.get_type()!=Variant::ARRAY) return false;
@@ -145,9 +222,12 @@ public:
                 !index(d,"source",-1,s.source)) return false;
             s.local=t;
             s.inner=bool(inner);
+            Variant pinch=d.get("pinchEnabled",true);
+            if (pinch.get_type()!=Variant::BOOL || !index(d,"pinchPriority",0,s.pinch_priority)) return false;
+            s.pinch_enabled=bool(pinch);
             if (!frame_valid(s.local) || (s.inner && s.kind!=SPHERE)) return false;
             s.local.basis=s.local.basis.orthonormalized();
-            s.world=s.local;
+            s.previous=s.world=s.local;
             if (s.kind==BOX && (!vector(d,"halfExtents",{},s.extent) ||
                 s.extent[s.extent.min_axis_index()]<=0)) return false;
             if (s.kind<=TAPER && !scalar(d,"radius",-1,0,100,s.radius)) return false;
@@ -174,14 +254,75 @@ public:
             (poses[s.source].get_type()!=Variant::TRANSFORM3D ||
              !frame_valid(Transform3D(poses[s.source])))) return false;
         for (Shape &s:shapes) if (s.source>=0) {
+            s.previous=s.world;
             s.world=Transform3D(poses[s.source])*s.local;
             s.world.basis=s.world.basis.orthonormalized();
+            if (!resolved) s.previous=s.world;
         }
         resolved=true;
         return true;
     }
     bool ready() const { return resolved; }
     bool empty() const { return shapes.empty(); }
+    // Travel is displacement per step in the same space as the driven shapes.
+    // Constrain relative velocity without turning the depenetration into a kick.
+    Vector3 project_sliding(Vector3 p,float radius,int level,Vector3 &travel,float drag) const {
+        bool ignored;
+        return project_filtered(p,radius,level,travel,drag,false,-1.f,ignored);
+    }
+
+    // Resolve overlaps against the original query point. Testing against the
+    // already corrected position makes the winner depend on traversal order.
+    Vector3 project_filtered(Vector3 p,float radius,int level,Vector3 &travel,float drag,
+                             bool history,float pinch_radius,bool &pinched) const {
+        pinched=false;
+        const Vector3 query=p;
+        const int count=level<0 ? int(shapes.size()) : (level<4 ? int(active[level].size()) : 0);
+        auto at=[&](int n)->const Shape& { return level<0 ? shapes[n] : shapes[active[level][n]]; };
+        auto suppressed=[&](int n) {
+            const Shape &s=at(n);
+            if (pinch_radius<0 || !s.pinch_enabled) return false;
+            const Vector3 a=correction(s,query,radius+pinch_radius,Vector3(1,0,0));
+            if (a.length_squared()<1.e-16f) return false;
+            for (int m=0;m<count;++m) {
+                const Shape &other=at(m);
+                if (m==n || !other.pinch_enabled || other.pinch_priority<s.pinch_priority ||
+                    (other.pinch_priority==s.pinch_priority && m>n)) continue;
+                const Vector3 b=correction(other,query,radius+pinch_radius,Vector3(1,0,0));
+                if (a.dot(b)<0) return true;
+            }
+            return false;
+        };
+        for (int i=0;i<count;++i) {
+            const Shape &s=at(i);
+            const Vector3 push=correction(s,p,radius,Vector3(1,0,0));
+            if (push.length_squared()<1.e-16f && pinch_radius<0) continue;
+            if (suppressed(i)) { pinched=true; continue; }
+            if (push.length_squared()<1.e-16f) continue;
+            p+=push;
+            const Vector3 normal=push.normalized();
+            Vector3 surface;
+            if (s.source>=0) {
+                const Vector3 local=s.world.xform_inv(p);
+                surface=(p-s.previous.xform(local)).limit_length(radius);
+            }
+            const Vector3 relative=travel-surface;
+            const float speed=relative.dot(normal);
+            const Vector3 tangent=relative-normal*speed;
+            if (history) {
+                // The normal projection changes current position; friction
+                // changes only previous position in the surface frame.
+                travel+=push-tangent*drag;
+            } else {
+                if (drag>0) {
+                    p-=(tangent*drag).limit_length(radius);
+                    p+=correction(s,p,radius,normal);
+                }
+                travel=surface+tangent*(1.f-drag)+normal*std::max(0.f,speed);
+            }
+        }
+        return p;
+    }
     Vector3 project_lod(Vector3 p,float radius,int level) const {
         if (level<0) return project(p,radius);
         if (level<4) for (int i:active[level]) p+=correction(shapes[i],p,radius,Vector3(1,0,0));

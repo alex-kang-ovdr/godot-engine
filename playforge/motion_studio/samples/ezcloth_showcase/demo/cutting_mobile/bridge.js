@@ -2,7 +2,8 @@
   const send = data => parent.postMessage(data, location.origin);
   const queue = [], pointers = new Map();
   // Overlap the first character transfer with the WebAssembly bootstrap.
-  let first = fetch('../assets/tachy.glb').then(r=>r.ok?r.arrayBuffer():null).catch(()=>null);
+  const initialRole = new URLSearchParams(location.search).get('role') === 'eve' ? 'eve' : 'tachy';
+  let first = fetch('../assets/' + initialRole + '.glb').then(r=>r.ok?r.arrayBuffer():null).catch(()=>null);
   let buffer, busy = false, tool = '', touchStart = null;
   function enqueue(cmd) {
     if (busy) return;
@@ -11,6 +12,8 @@
   }
   function fail(message) { send({type:'cut-error', message}); }
   window.CutBridge = {
+    initialRole,
+    contactMode: new URLSearchParams(location.search).get('contact') || 'edge',
     fail,
     state(json) {
       const state = JSON.parse(json);
@@ -28,7 +31,7 @@
       pointers.clear();
       try {
         send({type:'cut-loading',progress:0.05});
-        let body=role==='tachy'?await first:null;
+        let body=role===initialRole?await first:null;
         first=null;
         // 쇼군은 Cloud Run MIME 화이트리스트 호환을 위해 단일 shogun.pck로 전송하고 GDPC 매직을 검증한다.
         const assetName = role === 'shogun' ? 'shogun.pck' : role + '.glb';

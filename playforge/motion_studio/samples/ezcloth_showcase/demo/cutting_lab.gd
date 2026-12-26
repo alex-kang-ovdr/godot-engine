@@ -55,6 +55,7 @@ var suit
 var tie
 var hair_cut
 var role := "tachy"
+var contact_mode := "edge"
 var tool_id := 0
 var camera := Camera3D.new()
 var hud := Hud.new()
@@ -127,7 +128,7 @@ void fragment(){
 	hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	get_viewport().size_changed.connect(update_camera)
-	load_actor("eve" if "eve" in OS.get_cmdline_user_args() else "tachy")
+	load_actor("eve" if "eve" in OS.get_cmdline_user_args() else role)
 
 func request_actor(id: String) -> void:
 	# 데스크톱 메뉴/단축키 캐릭터 전환 시 로딩 오버레이가 먼저 그려지도록 1프레임 지연 로드한다.
@@ -212,7 +213,10 @@ func _finish_actor() -> void:
 			update_camera()
 		return
 	actor.hair.apply_preset("Natural")
-	if not actor.hair.set_solver(HairTen.new()):
+	var hair_solver := HairTen.new()
+	hair_solver.contact_mode = contact_mode
+	hair_solver.slow_motion_factor = 0.75
+	if not actor.hair.set_solver(hair_solver):
 		push_error("EzCloth hair solver unavailable for "+role)
 		get_tree().quit(1)
 		return
@@ -228,6 +232,10 @@ func _finish_actor() -> void:
 	tie = Tie.new()
 	tie.setup(actor)
 	tie.arm_driver = dynamics
+	if not actor.hair.ten.bind_body(actor.hair, dynamics.arm_shapes):
+		push_error("EzCloth hair body setup failed")
+		get_tree().quit(1)
+		return
 	if tie.available and not tie.set_solver(TieTen.new()):
 		push_error("EzCloth tie solver unavailable")
 		get_tree().quit(1)
@@ -294,6 +302,8 @@ func set_soft_mask(mask: int) -> bool:
 func _replace_chest(value: String, mask: int) -> bool:
 	var next := Dynamics.new()
 	if not next.setup(actor.rig, role, ChestProfiler.MODES[value], mask):
+		return false
+	if not actor.hair.ten.bind_body(actor.hair, next.arm_shapes):
 		return false
 	dynamics.restore()
 	dynamics = next
@@ -584,6 +594,9 @@ func _step_chest(dt: float, animate: bool) -> void:
 		chest_profile.end_frame()
 		if hud.visible and Engine.get_physics_frames() % 12 == 0:
 			hud.queue_redraw()
+	var head_world: Transform3D = actor.rig.global_transform * actor.rig.get_bone_global_pose(actor.hair.head_bone)
+	if not actor.hair.ten.update_body(actor.rig, head_world, dynamics.arm_poses):
+		push_error("EzCloth hair body poses failed")
 	_refresh_debug()
 
 func _physics_process(dt: float) -> void:

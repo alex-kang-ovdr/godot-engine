@@ -1,26 +1,19 @@
 extends RefCounted
 
 # EzCloth (btCloth::Spring architecture) uniform 2-column quad-card simMesh -> Skeleton3D bone solver.
-# Every hair chain (Eve front bangs, side hair, ponytail, and Tachy hair) is built as a uniform
+# Every simulated hair chain (Eve front bangs, ponytail, and Tachy hair) is built as a uniform
 # 2-column rectangular quad strip (cols >= 2) with rung-width + diagonal shear links, parallel-
 # transported rest frames, and 3-axis orthonormal swing+twist bone reconstruction.
-# Front bangs (Zone.FRONT_BANG) and side hair (Zone.SIDE_HAIR) are strictly isolated with
-# independent grain-aligned vertex alpha stiffness (COLOR_0.a) and skyward billowing lift.
+# Front bangs (Zone.FRONT_BANG) use grain-aligned vertex alpha stiffness (COLOR_0.a) and
+# skyward billowing lift.
 
-enum Zone { FRONT_BANG = 0, SIDE_HAIR = 1, PONYTAIL = 2, TACHY_HAIR = 3 }
+enum Zone { FRONT_BANG = 0, PONYTAIL = 1, TACHY_HAIR = 2 }
 
 const EVE_FRONT_BANG_PREFIXES := [
 	"EzHair_Bang_R1_",
 	"EzHair_Bang_CR_",
 	"EzHair_Bang_CL_",
 	"EzHair_Bang_L1_",
-]
-
-const EVE_SIDE_HAIR_PREFIXES := [
-	"EzHair_Side_R_",
-	"EzHair_Side_RF_",
-	"EzHair_Side_LF_",
-	"EzHair_Side_L_",
 ]
 
 const EVE_TAIL_PREFIXES := [
@@ -51,7 +44,6 @@ const PRESETS := {
 		"bang_bend_stiffness": 0.58,
 		"bang_max_bend_deg": 28.0,
 		"bang_lift": 1.00,
-		"side_wisp_scale": 0.45,
 		"wind_strength": 0.00,
 		"iterations": 3,
 		"substeps": 2,
@@ -70,7 +62,6 @@ const PRESETS := {
 		"bang_bend_stiffness": 0.48,
 		"bang_max_bend_deg": 36.0,
 		"bang_lift": 1.35,
-		"side_wisp_scale": 0.55,
 		"wind_strength": 0.00,
 		"iterations": 3,
 		"substeps": 2,
@@ -89,7 +80,6 @@ const PRESETS := {
 		"bang_bend_stiffness": 0.56,
 		"bang_max_bend_deg": 32.0,
 		"bang_lift": 1.25,
-		"side_wisp_scale": 0.45,
 		"wind_strength": 0.28,
 		"iterations": 3,
 		"substeps": 2,
@@ -108,7 +98,6 @@ const PRESETS := {
 		"bang_bend_stiffness": 0.94,
 		"bang_max_bend_deg": 6.0,
 		"bang_lift": 0.15,
-		"side_wisp_scale": 0.15,
 		"wind_strength": 0.00,
 		"iterations": 4,
 		"substeps": 2,
@@ -127,7 +116,6 @@ const PRESETS := {
 		"bang_bend_stiffness": 0.52,
 		"bang_max_bend_deg": 36.0,
 		"bang_lift": 1.40,
-		"side_wisp_scale": 0.50,
 		"wind_strength": 1.80,
 		"iterations": 3,
 		"substeps": 2,
@@ -149,7 +137,6 @@ var params := {
 	"bang_bend_stiffness": 0.58,
 	"bang_max_bend_deg": 32.0,
 	"bang_lift": 1.15,
-	"side_wisp_scale": 0.45,
 	"wind_strength": 0.00,
 	"wind_dir": Vector3(1.0, 0.18, 0.35),
 	"wind_azimuth_deg": 20.0,
@@ -170,21 +157,9 @@ var _head_rest := Transform3D.IDENTITY
 var _head_rest_inv := Transform3D.IDENTITY
 var _face_center_local := Vector3.ZERO
 var _head_radius := 0.072
-var _torso_a := Vector3.ZERO
-var _torso_b := Vector3.ZERO
-var _torso_radius := 0.105
-var _chest_bone := -1
-var _pelvis_bone := -1
-var _l_uarm_bone := -1
-var _l_farm_bone := -1
-var _l_hand_bone := -1
-var _r_uarm_bone := -1
-var _r_farm_bone := -1
-var _r_hand_bone := -1
-var _live_ta := Vector3.ZERO
-var _live_tb := Vector3.ZERO
-var _live_arm_capsules: Array[Dictionary] = [] # {a, b, r}
-var _live_arm_spheres: Array[Dictionary] = []  # {c, r}
+# Head-local distance graph (metres). Only row zero is pinned.
+# At the default 1.25 scale the next rows travel 15, 80 and 250 mm.
+const TAIL_ROOT_RANGE := [0.0, 0.012, 0.064, 0.200]
 var _tail_tie_bone := -1
 var _tail_tie_rest := Transform3D.IDENTITY
 var _tail_strand_ids: Array[int] = []
@@ -220,6 +195,8 @@ var strands: Array[Dictionary] = []        # {name, sheet, zone, rows, cols, lef
 var debug_mesh := MeshInstance3D.new()
 var _imm := ImmediateMesh.new()
 var _debug_mat := StandardMaterial3D.new()
+## 1 simulated ribbon mesh, 2 driven skeleton bones, 3 active colliders, 4 all.
+var view_mode := 4
 
 var previous := Transform3D.IDENTITY
 var last_speed := Vector3.ZERO
@@ -269,8 +246,6 @@ func _clear_data() -> void:
 	p_zone.clear()
 	p_vtx_stiff.clear()
 	_vtx_alpha_sampled = false
-	_live_arm_capsules.clear()
-	_live_arm_spheres.clear()
 	_tail_tie_bone = -1
 	_tail_tie_rest = Transform3D.IDENTITY
 	_tail_strand_ids.clear()
@@ -299,9 +274,6 @@ func _compute_face_planes(face: MeshInstance3D) -> PackedVector3Array:
 		hi = hi.max(lv)
 	_face_center_local = (lo + hi) * 0.5 + Vector3(0.0, 0.020, 0.0)
 	_head_radius = clampf((hi.x - lo.x) * 0.44, 0.062, 0.082)
-	_torso_a = _head_rest_inv * (_head_rest.origin + Vector3(0.0, -0.14, -0.01))
-	_torso_b = _head_rest_inv * (_head_rest.origin + Vector3(0.0, -0.58, -0.02))
-	_torso_radius = 0.105
 	return skin
 
 func _support_along(skin: PackedVector3Array, n: Vector3) -> float:
@@ -393,14 +365,11 @@ func _add_particle(p: Vector3, skin: PackedVector3Array, row: int, rows: int, ma
 	if row > 0:
 		p += n * maxf(0.0, sup + base_clearance - p.dot(n))
 	var im := 0.0 if row == 0 else (0.65 + 0.55 * t)
-	if zone == Zone.SIDE_HAIR:
-		im = 0.0 if row <= rows - 2 else 0.55
-		max_d = 0.0 if row <= rows - 2 else max_tip_range
-	elif zone == Zone.FRONT_BANG:
+	if zone == Zone.FRONT_BANG:
 		im = 0.0 if row == 0 else lerpf(0.22, 1.05, t)
 	elif zone == Zone.PONYTAIL:
 		im = 0.0 if row == 0 else (0.14 if row == 1 else lerpf(0.50, 1.15, t))
-		max_d = 0.0 if row == 0 else (0.012 if row == 1 else max_tip_range * pow(t, 1.55))
+		max_d = TAIL_ROOT_RANGE[row] if row < TAIL_ROOT_RANGE.size() else max_tip_range
 	var idx := p_pos.size()
 	p_pos.append(p)
 	p_rest.append(p)
@@ -450,6 +419,8 @@ func _add_2col_card_strand(prefix: String, sheet: int, bone_indices: Array[int],
 			if not gn.is_zero_approx():
 				var gsup := _support_along(skin, gn)
 				gp += gn * maxf(0.0, gsup + base_clr - gp.dot(gn))
+		elif zone == Zone.PONYTAIL and _tail_tie_bone >= 0:
+			gp = _tail_tie_rest.origin + (gp - _tail_tie_rest.origin).limit_length(0.006)
 		guide_pts.append(gp)
 
 	var g_cum: Array[float] = [0.0]
@@ -511,8 +482,9 @@ func _add_2col_card_strand(prefix: String, sheet: int, bone_indices: Array[int],
 	var left_ids: Array[int] = []
 	var right_ids: Array[int] = []
 	for r in row_cnt:
-		var pl := centers[r] - sides[r] * hw
-		var pr := centers[r] + sides[r] * hw
+		var width := 0.006 if zone == Zone.PONYTAIL and r == 0 else hw
+		var pl := centers[r] - sides[r] * width
+		var pr := centers[r] + sides[r] * width
 		left_ids.append(_add_particle(pl, skin, r, row_cnt, max_tip_range, zone, sheet, st_id))
 		right_ids.append(_add_particle(pr, skin, r, row_cnt, max_tip_range, zone, sheet, st_id))
 
@@ -594,41 +566,6 @@ func _add_2col_card_strand(prefix: String, sheet: int, bone_indices: Array[int],
 	_total_bones += bone_indices.size()
 	return st_id
 
-func _cache_body_bones() -> void:
-	_chest_bone = rig.find_bone("Bip001-Spine2")
-	if _chest_bone < 0:
-		_chest_bone = rig.find_bone("Bip001-Spine1")
-	_pelvis_bone = rig.find_bone("Bip001-Pelvis")
-	_l_uarm_bone = rig.find_bone("Bip001-L-UpperArm")
-	_l_farm_bone = rig.find_bone("Bip001-L-Forearm")
-	_l_hand_bone = rig.find_bone("Bip001-L-Hand")
-	_r_uarm_bone = rig.find_bone("Bip001-R-UpperArm")
-	_r_farm_bone = rig.find_bone("Bip001-R-Forearm")
-	_r_hand_bone = rig.find_bone("Bip001-R-Hand")
-
-static func _push_sphere(pt: Vector3, c: Vector3, radius: float) -> Vector3:
-	var d := pt - c
-	var l := d.length()
-	if l < radius and l > 0.0001:
-		return c + (d / l) * radius
-	return pt
-
-func _push_capsule(pt: Vector3, a: Vector3, b: Vector3, radius: float) -> Vector3:
-	var cp := _closest_on_seg(pt, a, b)
-	return _push_sphere(pt, cp, radius)
-
-static func _clamp_dir_cone(dir: Vector3, ref_dir: Vector3, max_rad: float) -> Vector3:
-	if dir.is_zero_approx() or ref_dir.is_zero_approx():
-		return ref_dir.normalized()
-	var dn := dir.normalized()
-	var rn := ref_dir.normalized()
-	var dot_v := clampf(dn.dot(rn), -1.0, 1.0)
-	var ang := acos(dot_v)
-	if ang <= max_rad or ang < 1e-5:
-		return dn
-	var q := Quaternion(rn, dn)
-	return (Quaternion.IDENTITY.slerp(q, max_rad / ang) * rn).normalized()
-
 func _sample_alpha_to_rail(ids: Array, alpha_pts: PackedVector3Array, alpha_vals: PackedFloat32Array, set_bang_mass: bool) -> void:
 	var cnt := ids.size()
 	var prev_s := 1.0
@@ -674,7 +611,6 @@ func setup_eve(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D, bangs_
 	_head_rest = rig.get_bone_global_rest(head_idx)
 	_head_rest_inv = _head_rest.affine_inverse()
 	_clear_data()
-	_cache_body_bones()
 	source_label = "eve"
 	var skin := _compute_face_planes(face)
 
@@ -688,15 +624,7 @@ func setup_eve(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D, bangs_
 	if front_bang_strands.size() >= 2:
 		_register_anti_clump_group(front_bang_strands, 1, 0.68, 0.014, 0.026)
 
-	# Sheet 1: 4 Side Hair 2-column uniform quad cards (4 rows x 2 cols each = 32p, 12q, 12b).
-	# Strictly isolated: zero links between Front Bangs and Side Hair.
-	var side_strands: Array[int] = []
-	for sprefix in EVE_SIDE_HAIR_PREFIXES:
-		var sbones := _find_chain_bones(sprefix)
-		if sbones.size() >= 2:
-			side_strands.append(_add_2col_card_strand(sprefix, 1, sbones, skin, 0.014, Zone.SIDE_HAIR, 4, 0.022))
-
-	# Sample baked root-to-tip vertex alpha stiffness (COLOR_0.a) independently onto Front Bangs & Side Hair.
+	# Sample baked root-to-tip vertex alpha stiffness (COLOR_0.a) onto Front Bangs.
 	var alpha_pts := PackedVector3Array()
 	var alpha_vals := PackedFloat32Array()
 	var min_sa := 1.0
@@ -734,11 +662,6 @@ func setup_eve(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D, bangs_
 		root_sum += 0.5 * (p_vtx_stiff[int(l_ids[0])] + p_vtx_stiff[int(r_ids[0])])
 		tip_sum += 0.5 * (p_vtx_stiff[int(l_ids[-1])] + p_vtx_stiff[int(r_ids[-1])])
 		fb_cnt += 1
-	for st_idx in side_strands:
-		var st: Dictionary = strands[st_idx]
-		_sample_alpha_to_rail(st.left_ids, alpha_pts, alpha_vals, false)
-		_sample_alpha_to_rail(st.right_ids, alpha_pts, alpha_vals, false)
-
 	# Cache rigid hair-tie anchor bone (Ab-TL-HairB01) and lock it out of simulation chains.
 	_tail_tie_bone = rig.find_bone("Ab-TL-HairB01")
 	if _tail_tie_bone >= 0:
@@ -769,7 +692,6 @@ func setup_tachy(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D) -> v
 	_head_rest = rig.get_bone_global_rest(head_idx)
 	_head_rest_inv = _head_rest.affine_inverse()
 	_clear_data()
-	_cache_body_bones()
 	source_label = "tachy"
 	var skin := _compute_face_planes(face)
 
@@ -810,27 +732,6 @@ func _register_anti_clump_group(s_ids: Array[int], start_row: int, ratio: float,
 	if not pairs.is_empty():
 		_chain_groups.append({"strands": s_ids.duplicate(), "pairs": pairs})
 
-func _separate_chain_groups() -> void:
-	for grp in _chain_groups:
-		var pairs: Array = grp.pairs
-		for entry in pairs:
-			var la: int = int(entry.la)
-			var ra: int = int(entry.ra)
-			var lb: int = int(entry.lb)
-			var rb: int = int(entry.rb)
-			var ca := 0.5 * (p_pos[la] + p_pos[ra])
-			var cb := 0.5 * (p_pos[lb] + p_pos[rb])
-			var diff := cb - ca
-			var dist := diff.length()
-			var min_sep: float = float(entry.sep)
-			if dist < min_sep:
-				var dir: Vector3 = (diff / dist) if dist > 0.0005 else (entry.dir as Vector3)
-				var push := dir * ((min_sep - dist) * 0.45)
-				if p_inv_mass[la] > 0.0: p_pos[la] -= push
-				if p_inv_mass[ra] > 0.0: p_pos[ra] -= push
-				if p_inv_mass[lb] > 0.0: p_pos[lb] += push
-				if p_inv_mass[rb] > 0.0: p_pos[rb] += push
-
 func apply_preset(preset_name: String) -> void:
 	if not PRESETS.has(preset_name):
 		return
@@ -850,33 +751,6 @@ func reset_state() -> void:
 	_peak_seen = 0.0
 	for i in p_pos.size():
 		p_pos[i] = p_rest[i]
-
-func _closest_on_seg(pt: Vector3, a: Vector3, b: Vector3) -> Vector3:
-	var ab := b - a
-	var denom := ab.length_squared()
-	if denom < 1e-8:
-		return a
-	return a + ab * clampf((pt - a).dot(ab) / denom, 0.0, 1.0)
-
-func _clamp_rail_arc(ids: Array, bang_max_rad: float, bang_alpha_s: float) -> void:
-	var acc_q := Quaternion.IDENTITY
-	var cnt := ids.size()
-	for r in range(cnt - 1):
-		var pa := int(ids[r])
-		var pb := int(ids[r + 1])
-		var rest_d := p_rest[pb] - p_rest[pa]
-		var seg_l := rest_d.length()
-		if seg_l < 1e-5:
-			continue
-		var rd := rest_d / seg_l
-		var seg_s := clampf(0.5 * (p_vtx_stiff[pa] + p_vtx_stiff[pb]) * bang_alpha_s, 0.0, 1.0)
-		var d_cur := p_pos[pb] - p_pos[pa]
-		# Relative-only progressive cone allows smooth skyward billowing arcs without sharp single-joint kinks.
-		var max_step := bang_max_rad * (lerpf(0.55, 0.30, seg_s) if r == 0 else lerpf(1.05, 0.55, seg_s))
-		var ref_d := rd if r == 0 else (acc_q * rd)
-		d_cur = _clamp_dir_cone(d_cur, ref_d, max_step)
-		p_pos[pb] = p_pos[pa] + d_cur * seg_l
-		acc_q = Quaternion(rd, d_cur)
 
 func tick(head_world: Transform3D, dt: float) -> void:
 	if not rig or head_bone < 0 or p_pos.is_empty():
@@ -907,36 +781,6 @@ func tick(head_world: Transform3D, dt: float) -> void:
 			p_pos[i] = p_rest[i]
 
 	var count := p_pos.size()
-	# Live animated torso capsule + L/R UpperArm & Forearm capsules + Shoulder/Hand spheres in Head-local space.
-	var head_inv := rig.get_bone_global_pose(head_bone).affine_inverse()
-	_live_ta = _torso_a
-	_live_tb = _torso_b
-	if _chest_bone >= 0 and _pelvis_bone >= 0:
-		_live_ta = head_inv * rig.get_bone_global_pose(_chest_bone).origin + Vector3(0.0, 0.05, 0.01)
-		_live_tb = head_inv * rig.get_bone_global_pose(_pelvis_bone).origin
-	_live_arm_capsules.clear()
-	_live_arm_spheres.clear()
-	if _l_uarm_bone >= 0:
-		var lu := head_inv * rig.get_bone_global_pose(_l_uarm_bone).origin
-		_live_arm_spheres.append({"c": lu, "r": 0.088})
-		if _l_farm_bone >= 0:
-			var lf := head_inv * rig.get_bone_global_pose(_l_farm_bone).origin
-			_live_arm_capsules.append({"a": lu, "b": lf, "r": 0.068})
-			if _l_hand_bone >= 0:
-				var lh := head_inv * rig.get_bone_global_pose(_l_hand_bone).origin
-				_live_arm_capsules.append({"a": lf, "b": lh, "r": 0.056})
-				_live_arm_spheres.append({"c": lh, "r": 0.052})
-	if _r_uarm_bone >= 0:
-		var ru := head_inv * rig.get_bone_global_pose(_r_uarm_bone).origin
-		_live_arm_spheres.append({"c": ru, "r": 0.088})
-		if _r_farm_bone >= 0:
-			var rf := head_inv * rig.get_bone_global_pose(_r_farm_bone).origin
-			_live_arm_capsules.append({"a": ru, "b": rf, "r": 0.068})
-			if _r_hand_bone >= 0:
-				var rh := head_inv * rig.get_bone_global_pose(_r_hand_bone).origin
-				_live_arm_capsules.append({"a": rf, "b": rh, "r": 0.056})
-				_live_arm_spheres.append({"c": rh, "r": 0.052})
-
 	var speed := (head_world.origin - previous.origin) / dt
 	var accel_local := head_world.basis.inverse() * ((last_speed - speed) / dt).limit_length(42.0)
 	var grav_delta := (grav_local - _last_grav_local) * float(params.gravity_scale)
@@ -958,7 +802,6 @@ func tick(head_world: Transform3D, dt: float) -> void:
 	var grav_scale := float(params.gravity_scale)
 	var bang_alpha_s := clampf(float(params.get("bang_alpha_stiff", 0.78)), 0.0, 1.0)
 	var bang_max_rad := deg_to_rad(clampf(float(params.get("bang_max_bend_deg", 32.0)), 1.0, 60.0))
-	var side_scale := clampf(float(params.get("side_wisp_scale", 0.45)), 0.0, 1.0)
 
 	var base_force := accel_local * 1.35 + grav_delta * 0.75 + grav_local * ((grav_scale - 1.0) * 0.45)
 
@@ -966,128 +809,22 @@ func tick(head_world: Transform3D, dt: float) -> void:
 	if not ten and not set_solver(preload("res://scripts/hair_ten.gd").new()):
 		push_error("EzCloth hair setup failed")
 		return
-	if not ten.advance(self,dt,base_force,grav_local,head_world.basis.inverse()*last_wind_vec):
+	if not ten.advance(self,dt,base_force,grav_local,head_world.basis.inverse()*last_wind_vec,accel_local * 1.35):
 		push_error("Native hair solver failed")
 		return
 
-	# 2b. Smooth relative anti-kink arc on both rails of Front Bangs & temple lock on both rails of Side Hair.
-	for st in strands:
-		var sz: int = int(st.zone)
-		if sz == Zone.SIDE_HAIR:
-			var l_ids: Array = st.left_ids
-			var r_ids: Array = st.right_ids
-			for rail_v in [l_ids, r_ids]:
-				var rail: Array = rail_v
-				var rcnt: int = rail.size()
-				for k in range(mini(rcnt - 1, 3)):
-					var id_lock := int(rail[k])
-					p_pos[id_lock] = p_rest[id_lock]
-				if rcnt >= 2:
-					var tip_id := int(rail[rcnt - 1])
-					var base_id := int(rail[rcnt - 2])
-					var rest_dir := (p_rest[tip_id] - p_rest[base_id]).normalized()
-					var seg_l := p_rest[base_id].distance_to(p_rest[tip_id])
-					var d_tip := _clamp_dir_cone(p_pos[tip_id] - p_pos[base_id], rest_dir, deg_to_rad(12.0 * side_scale))
-					var cand := p_pos[base_id] + d_tip * seg_l
-					p_pos[tip_id] = p_rest[tip_id] + (cand - p_rest[tip_id]).limit_length(0.014 * side_scale)
-		elif sz == Zone.FRONT_BANG:
-			_clamp_rail_arc(st.left_ids, bang_max_rad, bang_alpha_s)
-			_clamp_rail_arc(st.right_ids, bang_max_rad, bang_alpha_s)
-
-	# 2c. Pairwise anti-clumping repulsion keeps independent chain strips separated.
-	_separate_chain_groups()
-
-	# 3. DistanceLink (Local Range + outward forehead supporting plane) & Cranium/Torso/Arm Colliders.
-	for i in count:
-		if p_inv_mass[i] <= 0.0:
-			continue
-		var cur := p_pos[i]
-		var n := p_norm[i]
-		var sup := p_support[i]
-		var lim := p_max_dist[i] * range_scale
-		var z_i: int = p_zone[i]
-
-		if z_i == Zone.FRONT_BANG:
-			lim = minf(lim, 0.18)
-		elif z_i == Zone.SIDE_HAIR:
-			lim = minf(lim, 0.014 * side_scale)
-
-		var use_head_sphere: bool = (z_i == Zone.PONYTAIL) or (z_i == Zone.FRONT_BANG) or (z_i == Zone.TACHY_HAIR and p_row[i] >= 2)
-		var is_long: bool = (z_i == Zone.PONYTAIL) or (z_i == Zone.TACHY_HAIR and p_row[i] >= 2)
-		if use_head_sphere:
-			var r_head := minf(_head_radius, p_rest[i].distance_to(_face_center_local) - 0.002)
-			if r_head > 0.02:
-				cur = _push_sphere(cur, _face_center_local, r_head)
-		if is_long and ((z_i == Zone.PONYTAIL and p_row[i] >= 2) or (z_i != Zone.PONYTAIL and p_row[i] >= 2)):
-			cur = _push_capsule(cur, _live_ta, _live_tb, 0.130)
-			for sp in _live_arm_spheres:
-				cur = _push_sphere(cur, sp.c, float(sp.r))
-			for cap in _live_arm_capsules:
-				cur = _push_capsule(cur, cap.a, cap.b, float(cap.r))
-
-		# Hard outward supporting-plane clearance & Local Range clamp.
-		var min_plane := sup + clearance
-		var proj := cur.dot(n)
-		if proj < min_plane:
-			cur += n * (min_plane - proj)
-		var offset := cur - p_rest[i]
-		# Front Bangs are exempt from downward outward-only clamp so tips can soar upward over the crown.
-		var restrict_outward_rest: bool = (z_i == Zone.SIDE_HAIR) or (z_i == Zone.TACHY_HAIR and p_row[i] < 2)
-		if restrict_outward_rest:
-			var nd := offset.dot(n)
-			if nd < 0.0:
-				offset -= n * nd
-		offset = offset.limit_length(lim)
-		cur = p_rest[i] + offset
-		proj = cur.dot(n)
-		if proj < min_plane:
-			cur += n * (min_plane - proj)
-
-		# Constrained tangent-slide projection for ponytail vs animated arm capsules.
-		if z_i == Zone.PONYTAIL and p_row[i] >= 2:
-			for _ai in 6:
-				var pushed := false
-				for cap in _live_arm_capsules:
-					var cp := _closest_on_seg(cur, cap.a, cap.b)
-					var d_cap := cur - cp
-					var dl_cap := d_cap.length()
-					var cr: float = float(cap.r)
-					if dl_cap < cr:
-						pushed = true
-						var u := (d_cap / dl_cap) if dl_cap > 0.0001 else (cur - p_rest[i]).normalized()
-						if u.is_zero_approx():
-							u = Vector3.UP
-						var out_pt := cp + u * (cr + 0.0005)
-						var off_out := out_pt - p_rest[i]
-						if off_out.length() > lim:
-							var to_rest := p_rest[i] - out_pt
-							var tang := to_rest - u * to_rest.dot(u)
-							if tang.length() < 0.001:
-								tang = u.cross(Vector3.UP if absf(u.y) < 0.9 else Vector3.RIGHT)
-							if not tang.is_zero_approx():
-								var slide := minf(tang.length(), (off_out.length() - lim) * 1.5 + 0.008)
-								out_pt += tang.normalized() * slide
-								var cp2 := _closest_on_seg(out_pt, cap.a, cap.b)
-								var d2 := out_pt - cp2
-								var l2 := d2.length()
-								if l2 > 0.0001:
-									out_pt = cp2 + (d2 / l2) * (cr + 0.0005)
-						cur = out_pt
-				if not pushed:
-					break
-				var off2 := cur - p_rest[i]
-				if off2.length() > lim:
-					cur = p_rest[i] + off2.limit_length(lim)
-				proj = cur.dot(n)
-				if proj < min_plane:
-					cur += n * (min_plane - proj)
-		p_pos[i] = cur
+	# Commit the shared ribbon contacts and style before mapping the solver pose.
+	var style := Vector2(bang_max_rad, bang_alpha_s)
+	if not ten.finish_projection(self, Vector2(range_scale, clearance), style):
+		push_error("EzCloth hair projection failed")
+		return
 
 	for i in count:
 		if p_inv_mass[i] <= 0.0:
 			continue
-		var gap := p_pos[i].dot(p_norm[i]) - p_support[i]
-		_min_gap_seen = minf(_min_gap_seen, gap)
+		if p_zone[i] != Zone.PONYTAIL or p_row[i] < TAIL_ROOT_RANGE.size():
+			var gap := p_pos[i].dot(p_norm[i]) - p_support[i]
+			_min_gap_seen = minf(_min_gap_seen, gap)
 		_peak_seen = maxf(_peak_seen, p_pos[i].distance_to(p_rest[i]))
 
 	_apply_to_skeleton()
@@ -1119,13 +856,15 @@ func _apply_to_skeleton() -> void:
 			var cur_basis := _make_ribbon_basis(r0 - l0, c1 - c0, rf.z)
 			var rot_b := cur_basis * rf.transposed()
 			var tf := Transform3D(rot_b * (rloc[k] as Transform3D).basis, c0 + rot_b * (roffs[k] as Vector3))
+			# The simulation starts at the tie, but each skinned root has its own
+			# bind offset. Rotating that offset makes the joint orbit the tie.
+			if k == 0 and st.zone == Zone.PONYTAIL:
+				tf.origin = rloc[k].origin
 			rig.set_bone_global_pose(int(bones[k]), head_pose * tf)
 
 func _zone_border_color(z: int, strand_id: int = -1) -> Color:
 	if z == Zone.FRONT_BANG:
 		return Color(1.0, 0.54, 0.68, 0.94)
-	if z == Zone.SIDE_HAIR:
-		return Color(0.32, 0.96, 0.66, 0.94)
 	if z == Zone.PONYTAIL and strand_id >= 0:
 		var slot := _tail_strand_ids.find(strand_id)
 		var pal := [Color("38e8ff"), Color("5caeff"), Color("ffbe4f"), Color("d478ff")]
@@ -1136,107 +875,68 @@ func _zone_border_color(z: int, strand_id: int = -1) -> Color:
 	return Color(0.28, 0.95, 1.0, 0.92)
 
 func _draw_debug(head_world: Transform3D) -> void:
-	var show := bool(params.debug_sim_mesh)
+	var show := bool(params.debug_sim_mesh) and view_mode != 3
 	debug_mesh.visible = show
 	if not show:
 		return
 	_imm.clear_surfaces()
+	var show_mesh := view_mode == 1 or view_mode == 4
+	var show_bones := view_mode == 2 or view_mode == 4
+	if not ((show_mesh and not sim_quads.is_empty()) or (show_bones and not strands.is_empty())):
+		return
 
-	# Surface 0: Translucent uniform quad-card strip fills.
-	if not sim_quads.is_empty():
-		_imm.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-		for q in sim_quads:
-			var qz: int = int(q.zone)
-			var qa_id: int = int(q.a)
-			var fc := Color(0.95, 0.48, 0.68, 0.18) if qz == Zone.FRONT_BANG else (Color(0.26, 0.92, 0.64, 0.16) if qz == Zone.SIDE_HAIR else Color(0.20, 0.86, 0.96, 0.14))
-			if qz == Zone.PONYTAIL:
-				var bc := _zone_border_color(qz, p_strand_id[qa_id])
-				fc = Color(bc.r, bc.g, bc.b, 0.22)
-			var pa := head_world * p_pos[qa_id]
-			var pb := head_world * p_pos[int(q.b)]
-			var pc := head_world * p_pos[int(q.c)]
-			var pd := head_world * p_pos[int(q.d)]
-			for v in [pa, pb, pc, pa, pc, pd]:
-				_imm.surface_set_color(fc)
-				_imm.surface_add_vertex(v)
-		_imm.surface_end()
-
-	# Surface 1: Crisp rectangular quad borders, subtle shear diagonals, cohesion links, markers, and colliders.
+	# Actual deformed simMesh: a readable through-model card wireframe.
 	_imm.surface_begin(Mesh.PRIMITIVE_LINES)
-	var col_shear := Color(1.0, 0.78, 0.35, 0.28)
-	var col_coh := Color(1.0, 0.68, 0.25, 0.42)
-	for lk in standard_links:
-		var a: int = lk.a
-		var b: int = lk.b
-		var lkind: int = int(lk.kind)
-		var c: Color
-		if lkind <= 1:
-			c = _zone_border_color(p_zone[a], p_strand_id[a])
-		elif lkind == 2:
-			c = col_shear
-		else:
-			c = col_coh
-		_imm.surface_set_color(c)
-		_imm.surface_add_vertex(head_world * p_pos[a])
-		_imm.surface_set_color(c)
-		_imm.surface_add_vertex(head_world * p_pos[b])
+	if show_mesh:
+		for q in sim_quads:
+			var ids: Array[int] = [int(q.a), int(q.b), int(q.c), int(q.d)]
+			var c := _zone_border_color(int(q.zone), p_strand_id[int(q.a)])
+			for edge in 4:
+				var a := ids[edge]
+				var b := ids[(edge + 1) % 4]
+				_imm.surface_set_color(c)
+				_imm.surface_add_vertex(head_world * p_pos[a])
+				_imm.surface_set_color(c)
+				_imm.surface_add_vertex(head_world * p_pos[b])
+		# Subtle diagonals expose the actual quad topology through the card.
+		for lk in standard_links:
+			if int(lk.kind) != 2:
+				continue
+			var a: int = lk.a
+			var b: int = lk.b
+			_imm.surface_set_color(Color(1.0, 0.78, 0.35, 0.42))
+			_imm.surface_add_vertex(head_world * p_pos[a])
+			_imm.surface_set_color(Color(1.0, 0.78, 0.35, 0.42))
+			_imm.surface_add_vertex(head_world * p_pos[b])
+	if show_bones:
+		# Draw the posed skeleton segments used by each strand, plus small
+		# cross-sections aligned to bone axes to make depth/orientation legible.
+		var drawn_bones := {}
+		for st in strands:
+			for bone_value in st.bones:
+				var bone := int(bone_value)
+				if drawn_bones.has(bone) or bone < 0:
+					continue
+				drawn_bones[bone] = true
+				var pose := rig.get_bone_global_pose(bone)
+				var child_w := rig.global_transform * pose.origin
+				var parent_id := rig.get_bone_parent(bone)
+				if parent_id >= 0:
+					var parent_w := rig.global_transform * rig.get_bone_global_pose(parent_id).origin
+					var c := _zone_border_color(int(st.zone), -1)
+					_imm.surface_set_color(Color.WHITE)
+					_imm.surface_add_vertex(parent_w)
+					_imm.surface_set_color(Color.WHITE)
+					_imm.surface_add_vertex(child_w)
+					var side := pose.basis.x.normalized() * 0.003
+					var depth := pose.basis.z.normalized() * 0.003
+					for off in [side, -side, depth, -depth]:
+						_imm.surface_set_color(c)
+						_imm.surface_add_vertex(child_w + off)
+						_imm.surface_set_color(c)
+						_imm.surface_add_vertex(child_w - off)
 
-	var r := 0.007
-	for i in p_pos.size():
-		var wp := head_world * p_pos[i]
-		var mc := Color.WHITE if p_inv_mass[i] <= 0.0 else Color("ff9248")
-		if p_zone[i] == Zone.FRONT_BANG:
-			mc = Color(0.20, 0.96, 0.88).lerp(Color(1.0, 0.35, 0.65), p_vtx_stiff[i])
-		elif p_zone[i] == Zone.SIDE_HAIR:
-			mc = Color(0.25, 0.98, 0.66) if p_inv_mass[i] > 0.0 else Color.WHITE
-		for ax in [Vector3.RIGHT * r, Vector3.UP * r, Vector3.BACK * r]:
-			_imm.surface_set_color(mc)
-			_imm.surface_add_vertex(wp - ax)
-			_imm.surface_set_color(mc)
-			_imm.surface_add_vertex(wp + ax)
-
-	# Bright white anchor cross at rigid ponytail hair-tie bone (Ab-TL-HairB01).
-	if _tail_tie_bone >= 0:
-		var tie_w := head_world * _tail_tie_rest.origin
-		var tr := 0.018
-		for ax in [Vector3.RIGHT * tr, Vector3.UP * tr, Vector3.BACK * tr]:
-			_imm.surface_set_color(Color.WHITE)
-			_imm.surface_add_vertex(tie_w - ax)
-			_imm.surface_set_color(Color.WHITE)
-			_imm.surface_add_vertex(tie_w + ax)
-
-	# Emerald wireframe capsules for torso and L/R arm colliders.
-	var col_cap := Color(0.22, 0.96, 0.56, 0.78)
-	var all_caps: Array[Dictionary] = [{"a": _live_ta, "b": _live_tb, "r": 0.130}]
-	all_caps.append_array(_live_arm_capsules)
-	for cap in all_caps:
-		var wa: Vector3 = head_world * (cap.a as Vector3)
-		var wb: Vector3 = head_world * (cap.b as Vector3)
-		var cr: float = float(cap.r)
-		var axis := (wb - wa).normalized()
-		if axis.is_zero_approx():
-			continue
-		var ref_up := Vector3.UP if absf(axis.dot(Vector3.UP)) < 0.92 else Vector3.RIGHT
-		var u := axis.cross(ref_up).normalized() * cr
-		var v := axis.cross(u).normalized() * cr
-		for off in [u, -u, v, -v]:
-			_imm.surface_set_color(col_cap)
-			_imm.surface_add_vertex(wa + off)
-			_imm.surface_set_color(col_cap)
-			_imm.surface_add_vertex(wb + off)
-		for center in [wa, wb]:
-			var segs := 10
-			for s in segs:
-				var a0 := TAU * float(s) / float(segs)
-				var a1 := TAU * float(s + 1) / float(segs)
-				_imm.surface_set_color(col_cap)
-				_imm.surface_add_vertex(center + u * cos(a0) + v * sin(a0))
-				_imm.surface_set_color(col_cap)
-				_imm.surface_add_vertex(center + u * cos(a1) + v * sin(a1))
 	_imm.surface_end()
-
-func arm_collider_count() -> int:
-	return _live_arm_capsules.size()
 
 func ponytail_chain_count() -> int:
 	var n := 0
@@ -1251,6 +951,10 @@ func ponytail_root_drift_mm() -> float:
 		var head_inv := rig.get_bone_global_pose(head_bone).affine_inverse()
 		var tie_local := head_inv * rig.get_bone_global_pose(_tail_tie_bone)
 		mx = maxf(mx, tie_local.origin.distance_to(_tail_tie_rest.origin) * 1000.0)
+		for sid in _tail_strand_ids:
+			var strand := strands[sid]
+			var root := head_inv * rig.get_bone_global_pose(strand.bones[0])
+			mx = maxf(mx, root.origin.distance_to(strand.rest_locals[0].origin) * 1000.0)
 	for i in p_pos.size():
 		if p_zone[i] == Zone.PONYTAIL and p_row[i] == 0:
 			mx = maxf(mx, p_pos[i].distance_to(p_rest[i]) * 1000.0)
@@ -1299,16 +1003,6 @@ func inter_chain_link_count() -> int:
 			n += 1
 	return n
 
-func min_ponytail_arm_clearance() -> float:
-	var min_c := 99.0
-	for i in p_pos.size():
-		if p_zone[i] != Zone.PONYTAIL or p_row[i] < 2:
-			continue
-		for cap in _live_arm_capsules:
-			var cp := _closest_on_seg(p_pos[i], cap.a, cap.b)
-			min_c = minf(min_c, p_pos[i].distance_to(cp) - float(cap.r))
-	return min_c
-
 func max_bang_joint_bend_deg() -> float:
 	var mx := 0.0
 	for st in strands:
@@ -1337,13 +1031,6 @@ func max_bang_lift_y_mm() -> float:
 			var tip_id := int(rail[-1])
 			mx = maxf(mx, (p_pos[tip_id].y - p_rest[tip_id].y) * 1000.0)
 	return mx if mx > -900.0 else 0.0
-
-func max_side_root_disp_mm() -> float:
-	var mx := 0.0
-	for i in p_pos.size():
-		if p_zone[i] == Zone.SIDE_HAIR and p_row[i] <= 2:
-			mx = maxf(mx, p_pos[i].distance_to(p_rest[i]) * 1000.0)
-	return mx
 
 func bang_vtx_alpha_stats() -> Dictionary:
 	var rsum := 0.0
@@ -1471,6 +1158,8 @@ func audit_errors() -> int:
 			continue
 		if p_inv_mass[i] <= 0.0:
 			continue
+		if p_zone[i] == Zone.PONYTAIL and p_row[i] >= TAIL_ROOT_RANGE.size():
+			continue # No bind-pose range or plane on the free length.
 		var d := p - p_rest[i]
 		if d.length() > p_max_dist[i] * range_scale + 0.0025:
 			errs += 1

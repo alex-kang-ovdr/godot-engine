@@ -10,6 +10,9 @@ var bridge
 
 func _ready() -> void:
 	bridge = JavaScriptBridge.get_interface("CutBridge")
+	role = bridge.initialRole
+	if bridge.contactMode in ["legacy", "history", "edge1", "edge", "triangle"]:
+		contact_mode = bridge.contactMode
 	super._ready()
 	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	hud.hide()
@@ -79,6 +82,7 @@ func _publish(busy: bool = false) -> void:
 		"hanging":hanging_val,"armor_hit":suit.last_hit_armor,
 		"idle":idle_name,"wind":wind,"turn":turntable.rotation_degrees.y,"spin":spin,"yaw":gizmo_value("yaw"),"pitch":rad_to_deg(pitch),"height":height,"span":span,"light":light_yaw,"fly":fly,"backlight":backlight,
 		"total":links,"paused":paused,"busy":busy}
+	payload["contact_mode"] = contact_mode
 	payload["gravity_dir"] = gravity_dir
 	payload["gravity_scale"] = gravity_scale
 	payload["speed"] = playback_rate

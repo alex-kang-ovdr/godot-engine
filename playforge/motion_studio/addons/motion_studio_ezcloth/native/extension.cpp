@@ -8,6 +8,7 @@
 using namespace godot;
 #include "bone_mapping.hpp"
 #include "bone_solver.hpp"
+#include "ribbon_constraints.hpp"
 #include "free_sheet.hpp"
 #include "surface_projection.hpp"
 #include "constraint_profile.hpp"
@@ -34,6 +35,26 @@ bool valid(Vector3 v) { return v.is_finite() && v.length_squared()<1.e12f; }
 class EzClothSolver : public RefCounted {
     GDCLASS(EzClothSolver, RefCounted)
     ez::Surface cloth;
+    Vector3 wind;
+    float wind_scale=1.f;
+    // Optional per-particle radii for the shared world-space collision set.
+    std::vector<float> contact_radii_m;
+    int contact_iterations=1;
+    bool sliding_contacts=false;
+    bool history_friction=false, pre_contacts=false;
+    float pinch_radius=-1.f, anti_pinch=0;
+    enum class Samples { Off, Edge, Triangle };
+    Samples samples=Samples::Off;
+    int virtual_hits=0, pinched_count=0;
+    std::vector<uint8_t> pinched_mask;
+    float projection_speed=0;
+    struct ProjectionLimit {
+        int index;
+        float radius;
+        Vector3 normal;
+        float minimum;
+    };
+    std::vector<ProjectionLimit> projection_limits;
     Vector3 rest_offset;
     int soft_mask=0;
     struct RegionPair {
@@ -184,6 +205,7 @@ class EzClothSolver : public RefCounted {
     int steps=3, width=8, rail=0, sim_mode=0;
     bool enable_standard=true, stretch=true, enable_bend=true, enable_distance=false, ready=false;
     float previous_dt=0;
+    float slow_motion_factor=1.f;
     Vector3 origin;
     Basis basis;
     std::vector<ez::Capsule> last, shapes, interpolated;
@@ -192,6 +214,8 @@ class EzClothSolver : public RefCounted {
         cloth.slack=option(settings,"allowedStretch",.04f,0,2.f);
         cloth.radius=option(settings,"particleRadius",1,0,100);
         friction=option(settings,"particleFriction",.2f);
+        sliding_contacts=settings.get("slidingContacts",false);
+        projection_speed=option(settings,"projectionSpeedMps",0,0,100);
         enable_standard=settings.get("enableStandard",true);
         stretch=settings.get("enableStretch",true);
         enable_bend=settings.get("enableBend",true);
@@ -231,7 +255,15 @@ protected:
         ClassDB::bind_method(D_METHOD("get_collision_set"),&EzClothSolver::get_collision_set);
         ClassDB::bind_method(D_METHOD("set_standard_rest_scale","scale"),&EzClothSolver::set_standard_rest_scale);
         ClassDB::bind_method(D_METHOD("get_standard_rest_scale"),&EzClothSolver::get_standard_rest_scale);
+        ClassDB::bind_method(D_METHOD("set_slow_motion_factor","factor"),&EzClothSolver::set_slow_motion_factor);
+        ClassDB::bind_method(D_METHOD("get_slow_motion_factor"),&EzClothSolver::get_slow_motion_factor);
+        ADD_PROPERTY(PropertyInfo(Variant::FLOAT,"slow_motion_factor",PROPERTY_HINT_RANGE,"0.05,2,0.01"),"set_slow_motion_factor","get_slow_motion_factor");
         ClassDB::bind_method(D_METHOD("set_mass_scale","scale"),&EzClothSolver::set_mass_scale);
+        ClassDB::bind_method(D_METHOD("set_wind","wind"),&EzClothSolver::set_wind);
+        ClassDB::bind_method(D_METHOD("get_wind"),&EzClothSolver::get_wind);
+        ClassDB::bind_method(D_METHOD("set_wind_scale","scale"),&EzClothSolver::set_wind_scale);
+        ClassDB::bind_method(D_METHOD("get_wind_scale"),&EzClothSolver::get_wind_scale);
+        ADD_PROPERTY(PropertyInfo(Variant::FLOAT,"wind_scale",PROPERTY_HINT_RANGE,"0,100,0.01"),"set_wind_scale","get_wind_scale");
         ClassDB::bind_method(D_METHOD("get_particle_mass","index"),&EzClothSolver::get_particle_mass);
         ClassDB::bind_method(D_METHOD("configure","vertices","triangles","weights","settings"),&EzClothSolver::configure);
         ClassDB::bind_method(D_METHOD("skin_proxy","vertices","joints","weights","transforms"),&EzClothSolver::skin_proxy);
@@ -242,6 +274,9 @@ protected:
         ClassDB::bind_method(D_METHOD("transfer","skin"),&EzClothSolver::transfer);
         ClassDB::bind_method(D_METHOD("read_transfer_ns"),&EzClothSolver::read_transfer_ns);
         ClassDB::bind_method(D_METHOD("set_collider_frames","frames"),&EzClothSolver::set_collider_frames);
+        ClassDB::bind_method(D_METHOD("set_projection_limits","indices","radii","planes"),&EzClothSolver::set_projection_limits);
+        ClassDB::bind_method(D_METHOD("read_particle_states"),&EzClothSolver::read_particle_states);
+        ClassDB::bind_method(D_METHOD("finish_projection","positions","indices"),&EzClothSolver::finish_projection);
         ClassDB::bind_method(D_METHOD("set_reference_normals","normals"),&EzClothSolver::set_reference_normals);
         ClassDB::bind_method(D_METHOD("read_ns"),&EzClothSolver::read_ns);
         ClassDB::bind_method(D_METHOD("read_spring_counts"),&EzClothSolver::read_spring_counts);
@@ -270,6 +305,8 @@ public:
         out["serial"]=int64_t(lod.serial);
         out["particles"]=lod.particle_count(cloth.sim);
         out["contacts"]=int64_t(lod.stats.contacts);
+        out["virtual_contacts"]=virtual_hits;
+        out["pinched_particles"]=pinched_count;
         out["plane_tests"]=int64_t(lod.stats.plane_tests);
         out["collision_us"]=lod.contact_us;
         out["cloth_us"]=step_us;
@@ -304,6 +341,180 @@ public:
     Ref<EzClothCollisionSet> get_collision_set() const { return collision_set; }
     bool set_collider_frames(const Array &values) { return profile.set_frames(values); }
     bool set_reference_normals(const PackedVector3Array &values) { return profile.set_normals(values); }
+    // Sparse local ranges in metres, relative to the current animated targets.
+    // Plane xyz is the unit normal, w the signed minimum offset from the target.
+    bool set_projection_limits(const PackedInt32Array &indices,const PackedFloat32Array &radii,const PackedVector4Array &planes) {
+        if (!ready || indices.size()!=radii.size() || indices.size()!=planes.size() ||
+                indices.size()>int(cloth.sim.current.size())) return false;
+        std::vector<ProjectionLimit> next;
+        next.reserve(indices.size());
+        for (int j=0;j<indices.size();++j) {
+            const int i=indices[j];
+            const Vector4 p=planes[j];
+            Vector3 n(p.x,p.y,p.z);
+            if (i<0 || i>=int(cloth.sim.current.size()) || (j && i<=indices[j-1]) ||
+                    !valid(n) || !n.is_normalized() || !std::isfinite(p.w) ||
+                    !std::isfinite(radii[j]) || radii[j]<0) return false;
+            next.push_back({i,radii[j],n,float(p.w)});
+        }
+        projection_limits.swap(next);
+        return true;
+    }
+    // Finalize external contacts in solver order. Move history with the correction
+    // so the next integration starts from the rendered pose without a new impulse.
+    PackedByteArray read_particle_states() const {
+        const auto &sim=cloth.sim;
+        PackedByteArray result;
+        result.resize(sim.inv_mass.size());
+        auto *out=result.ptrw();
+        for (size_t i=0;i<sim.inv_mass.size();++i)
+            out[i]=sim.inv_mass[i]<=0 ? 0 : (i<sim.contacts_this_step.size() && sim.contacts_this_step[i] ? 2 : 1);
+        return result;
+    }
+
+    bool contact_active(int i) const {
+        const auto &sim=cloth.sim;
+        return sim.inv_mass[i]>0 && (sim.collision_enabled.empty() || sim.collision_enabled[i]);
+    }
+    float contact_radius(int i) const {
+        return contact_radii_m.empty() ? cloth.radius*.01f : contact_radii_m[i];
+    }
+    float contact_drag(float dt) const {
+        return sliding_contacts || history_friction ? 1.f-std::pow(1.f-friction,dt*60.f) : 0.f;
+    }
+    Vector3 project_contact(const EzClothCollisionSet &set,int i,Vector3 p,float radius,float drag) {
+        auto &sim=cloth.sim;
+        if (!sliding_contacts && !history_friction && pinch_radius<0) return set.project_lod(p,radius,lod.level);
+        Vector3 travel=to_world(sim.current[i]-sim.previous[i]);
+        bool pinched;
+        Vector3 projected=set.project_filtered(p,radius,lod.level,travel,drag,history_friction,pinch_radius,pinched);
+        if (pinched && !pinched_mask[i]) {
+            pinched_mask[i]=1;
+            ++pinched_count;
+            if (anti_pinch>0) {
+                // A single bounded return towards the animated reference each step.
+                Vector3 pull=(to_world(cloth.targets[i])-projected)*anti_pinch;
+                Vector3 unused;
+                projected=set.project_filtered(projected+pull.limit_length(std::max(radius,pinch_radius)),
+                    radius,lod.level,unused,0,false,pinch_radius,pinched);
+            }
+        }
+        if (projected!=p && (sliding_contacts || history_friction))
+            sim.previous[i]=sim.current[i]-from_world(travel);
+        return projected;
+    }
+
+    // Reuse the unique mesh edges and triangle indices cooked by Surface::topology.
+    // The Jacobian of a midpoint/centroid has equal weights (1/N); solve
+    // the correction using the current inverse masses, leaving fixed pins alone.
+    bool project_virtual(const EzClothCollisionSet &set,float dt) {
+        auto &sim=cloth.sim;
+        bool changed=false;
+        auto sample=[&](int a,int b,int c) {
+            const int ids[]={a,b,c};
+            const int count=c<0 ? 2 : 3;
+            Vector3 center,travel;
+            float sum=0,radius=0;
+            for (int k=0;k<count;++k) {
+                const int i=ids[k];
+                if (!sim.collision_enabled.empty() && !sim.collision_enabled[i]) return;
+                sum+=sim.inv_mass[i];
+                center+=to_world(sim.current[i]);
+                travel+=to_world(sim.current[i]-sim.previous[i]);
+                radius+=contact_radius(i);
+            }
+            if (sum<=0) return;
+            center/=count;
+            travel/=count;
+            const Vector3 prior=travel;
+            bool pinched;
+            Vector3 push=set.project_filtered(center,radius/count,lod.level,travel,0,false,pinch_radius,pinched)-center;
+            if (push.length_squared()<1.e-10f) return;
+            if (projection_speed>0) push=push.limit_length(projection_speed*dt);
+            const Vec delta=from_world(push);
+            const Vec dv=sliding_contacts || history_friction ? from_world(travel-prior) : Vec{};
+            for (int k=0;k<count;++k) {
+                const int i=ids[k];
+                if (!sim.inv_mass[i]) continue;
+                const float share=count*sim.inv_mass[i]/sum;
+                sim.current[i]+=delta*share;
+                sim.previous[i]+=(delta-dv)*share;
+            }
+            ++virtual_hits;
+            changed=true;
+        };
+        for (const auto &edge:cloth.edges) sample(edge.a,edge.b,-1);
+        if (samples==Samples::Triangle) {
+            const auto &tri=cloth.tri_indices;
+            for (size_t i=0;i<tri.size();i+=3) sample(tri[i],tri[i+1],tri[i+2]);
+        }
+        return changed;
+    }
+
+    bool project_particles(const EzClothCollisionSet &set,float drag) {
+        auto &sim=cloth.sim;
+        bool changed=false;
+        for (int i=0;i<int(sim.current.size());++i) {
+            if (!contact_active(i)) continue;
+            const Vector3 p=to_world(sim.current[i]);
+            const Vector3 d=project_contact(set,i,p,contact_radius(i),sim.contacts_this_step[i] ? 0.f : drag)-p;
+            if (d==Vector3()) continue;
+            sim.mark_contact(i);
+            const Vec delta=from_world(d);
+            sim.current[i]+=delta;
+            sim.previous[i]+=delta;
+            changed|=d.length_squared()>1.e-10f;
+        }
+        return changed;
+    }
+    PackedVector3Array finish_projection(const PackedVector3Array &positions,const PackedInt32Array &indices) {
+        auto &sim=cloth.sim;
+        if (!ready || previous_dt<=0 || indices.size()!=int(sim.current.size())) return {};
+        const bool contacts=lod.level!=4 && collision_set.is_valid() && !collision_set->empty();
+        if (contacts && !collision_set->ready()) return {};
+        PackedVector3Array result;
+        result.resize(indices.size());
+        Vector3 *out=result.ptrw();
+        for (int i=0;i<indices.size();++i) {
+            int j=indices[i];
+            if (j<0 || j>=positions.size() || !valid(positions[j])) return {};
+            const Vector3 predicted=to_world(sim.current[i]);
+            out[i]=sim.inv_mass[i] ? positions[j] : predicted;
+            // Style constraints can flip a whole chain across a collider in one
+            // frame. Limit only their correction, before hard limits and contacts.
+            if (projection_speed>0 && sim.inv_mass[i])
+                out[i]=predicted+(out[i]-predicted).limit_length(projection_speed*previous_dt);
+        }
+        for (const auto &limit:projection_limits) {
+            int i=limit.index;
+            if (!sim.inv_mass[i]) continue;
+            Vector3 t=to_world(cloth.targets[i]), d=out[i]-t;
+            const Vector3 &n=limit.normal;
+            d+=n*std::max(0.f,limit.minimum-float(d.dot(n)));
+            d=d.limit_length(limit.radius);
+            // Clearance takes precedence if the animated plane exceeds the range.
+            out[i]=t+d+n*std::max(0.f,limit.minimum-float(d.dot(n)));
+            if (!valid(out[i])) return {};
+        }
+        const float drag=contact_drag(previous_dt);
+        for (int i=0;i<int(indices.size());++i) {
+            if (!sim.inv_mass[i]) continue;
+            // External constraints and range limits can undo the advance pass.
+            // Resolve contacts before committing position and velocity history.
+            if (contacts && (sim.collision_enabled.empty() || sim.collision_enabled[i])) {
+                const float radius=contact_radii_m.empty() ? cloth.radius*.01f : contact_radii_m[i];
+                const Vector3 before=out[i];
+                // Friction is paid once, even when style projection reopens contact.
+                out[i]=project_contact(*collision_set.ptr(),i,out[i],radius,sim.contacts_this_step[i] ? 0.f : drag);
+                if (before!=out[i]) sim.mark_contact(i);
+            }
+            Vec target=from_world(out[i]);
+            sim.previous[i]+=target-sim.current[i];
+            sim.current[i]=target;
+        }
+        rest.wake();
+        return result;
+    }
     int get_soft_body_version() const { return 1; }
     void set_region_separation_enabled(bool enabled) {
         separation_enabled=enabled;
@@ -323,12 +534,37 @@ public:
     }
     bool set_standard_rest_scale(float scale) { rest.wake(); return ready && cloth.sim.set_standard_rest_scale(scale); }
     float get_standard_rest_scale() const { return cloth.sim.standard_rest_scale(); }
+    float get_slow_motion_factor() const { return slow_motion_factor; }
+    void set_slow_motion_factor(float value) {
+        if (!std::isfinite(value) || value<.05f || value>2.f || value==slow_motion_factor) return;
+        slow_motion_factor=value;
+        rest.wake();
+    }
     bool set_mass_scale(float scale) { rest.wake(); return ready && cloth.sim.set_mass_scale(scale); }
+    Vector3 get_wind() const { return wind; }
+    bool set_wind(Vector3 value) {
+        if (!valid(value)) return false;
+        if (wind!=value) { wind=value; rest.wake(); }
+        return true;
+    }
+    float get_wind_scale() const { return wind_scale; }
+    void set_wind_scale(float value) {
+        if (!std::isfinite(value) || value<0 || value>100 || wind_scale==value) return;
+        wind_scale=value;
+        rest.wake();
+    }
     float get_particle_mass(int index) const { return ready ? cloth.sim.particle_mass(index) : 0.f; }
     bool configure(const PackedVector3Array &vertices, const PackedInt32Array &indices,
                    const PackedFloat32Array &alpha, const Dictionary &settings) {
         ready=false;
         elapsed=0;
+        wind=Vector3();
+        const Variant scale=settings.get("windScale",settings.get("wind_scale",1.f));
+        if (scale.get_type()!=Variant::FLOAT && scale.get_type()!=Variant::INT) return false;
+        wind_scale=float(scale);
+        if (!std::isfinite(wind_scale) || wind_scale<0 || wind_scale>100) return false;
+        contact_radii_m.clear();
+        projection_limits.clear();
         region_pairs.clear();
         region_shifts.clear();
         separation_enabled=true;
@@ -342,6 +578,16 @@ public:
         cloth=ez::Surface{};
         auto &sim=cloth.sim;
         float mass=option(settings,"particleMass",15,.001f,10000);
+        if (settings.has("collisionRadiiCm")) {
+            if (settings["collisionRadiiCm"].get_type()!=Variant::PACKED_FLOAT32_ARRAY) return false;
+            const PackedFloat32Array radii=settings["collisionRadiiCm"];
+            if (radii.size()!=vertices.size()) return false;
+            contact_radii_m.reserve(radii.size());
+            for (int i=0; i<radii.size(); ++i) {
+                if (!std::isfinite(radii[i]) || radii[i]<0 || radii[i]>100) return false;
+                contact_radii_m.push_back(radii[i]*.01f);
+            }
+        }
         float travel=option(settings,"maxTravelCm",45,0,10000);
         PackedFloat32Array ranges=settings.get("travelCm",PackedFloat32Array());
         if (!ranges.is_empty() && ranges.size()!=vertices.size()) return false;
@@ -362,6 +608,7 @@ public:
         substeps=ez::PackedSubsteps{};
         transfer_motion.clear();
         previous_dt=0;
+        slow_motion_factor=option(settings,"slowMotionFactor",option(settings,"slow_motion_factor",1.f,.05f,2.f),.05f,2.f);
         last_advance_ns=0;
         last.clear();
         rail=int(option(settings,"railWidth",0,0,16));
@@ -426,6 +673,29 @@ public:
 private:
     bool prepare_constraints(const Dictionary &settings) {
         auto &sim=cloth.sim;
+        for (const char *key:{"virtualCollisionMode","collisionFrictionMode","collisionOrder"})
+            if (settings.has(key) && settings[key].get_type()!=Variant::STRING) return false;
+        if (settings.has("pinchDetection") && settings["pinchDetection"].get_type()!=Variant::BOOL) return false;
+        auto valid_range=[&](const char *key,float high) {
+            const Variant value=settings.get(key,0.f);
+            if (value.get_type()!=Variant::FLOAT && value.get_type()!=Variant::INT) return false;
+            const float v=value;
+            return std::isfinite(v) && v>=0 && v<=high;
+        };
+        if (!valid_range("pinchRadius",.1f) || !valid_range("antiPinchStiffness",1.f)) return false;
+        const String mode=settings.get("virtualCollisionMode","off");
+        const String response=settings.get("collisionFrictionMode","legacy");
+        const String order=settings.get("collisionOrder","post");
+        if ((mode!="off" && mode!="edge" && mode!="triangle") ||
+            (response!="legacy" && response!="history") || (order!="post" && order!="pre_post")) return false;
+        samples=mode=="triangle" ? Samples::Triangle : mode=="edge" ? Samples::Edge : Samples::Off;
+        history_friction=response=="history";
+        pre_contacts=order=="pre_post";
+        pinch_radius=bool(settings.get("pinchDetection",false)) ? option(settings,"pinchRadius",.005f,0,.1f) : -1.f;
+        anti_pinch=option(settings,"antiPinchStiffness",0);
+        pinched_mask.assign(pinch_radius>=0 ? sim.current.size() : 0,0);
+        contact_iterations=int(option(settings,"contactIterations",1,1,16));
+        virtual_hits=pinched_count=0;
         rest.wake();
         partial_sleep=packed_constraints && bool(settings.get("partialSleep",true));
         apply_tuning_options(settings);
@@ -665,6 +935,9 @@ public:
         out["standard"] = cloth.sim.active_standard_count();
         out["stretch"] = cloth.sim.active_stretch_count();
         out["bend"] = profile.active ? profile.active_quad_count() : cloth.sim.active_bend_count();
+        out["projection_limits"] = int(projection_limits.size());
+        out["virtual_points"] = int(samples==Samples::Off ? 0 : cloth.edges.size()+
+            (samples==Samples::Triangle ? cloth.tri_indices.size()/3 : 0));
         out["distance"] = profile.active ? profile.active_distance_count() : (enable_distance ? cloth.sim.active_distance_count() : static_cast<int>(cloth.distance_active.size()));
         out["layered"] = cloth.sim.active_layered_count();
         out["movable"] = cloth.sim.movable_count();
@@ -853,6 +1126,9 @@ private:
         const auto start_advance=std::chrono::steady_clock::now();
         last_advance_ns=0;
         auto &sim=cloth.sim;
+        sim.contacts_this_step.assign(sim.current.size(),0);
+        virtual_hits=pinched_count=0;
+        std::fill(pinched_mask.begin(),pinched_mask.end(),0);
         if (separation_enabled && !region_pairs.empty()) {
             std::fill(region_shifts.begin(),region_shifts.end(),Vector3());
             for (auto &pair:region_pairs) {
@@ -882,7 +1158,8 @@ private:
         Vec shift=cm(frame.origin-origin);
         reset=reset || previous_dt==0 || dt<=1.e-6f ||
             (teleport>0 && ez::length(shift)>teleport*dt);
-        dt=std::clamp(dt,1.e-6f,steps/frame_rate);
+        // Detect teleports in driver time. Only the simulation integrates scaled time.
+        dt=std::clamp(dt*slow_motion_factor,1.e-6f,steps/frame_rate);
         float retain=profile.active ? 0 : std::pow(1-damping,dt*frame_rate)*(previous_dt>0 ? dt/previous_dt : 1);
         float attraction=profile.active ? 0 : sim.scaled_pull(1-std::pow(1-pull,dt*frame_rate));
         Basis delta=frame.basis*basis.transposed();
@@ -895,7 +1172,11 @@ private:
             cloth.targets[i]=t;
             Vec &p=sim.current[i], &prev=sim.previous[i];
             if (reset || !sim.inv_mass[i]) { p=prev=t; continue; }
-            if (profile.active) continue;
+            if (profile.active) {
+                // Profile integration stores velocity as a displacement per step.
+                if (dt!=previous_dt && previous_dt>0) prev=p-(p-prev)*(dt/previous_dt);
+                continue;
+            }
             Vec v=(p-prev)*retain;
             Vector3 rel=metres(p)-origin;
             p+=shift*follow+cm(delta.xform(rel)-rel)*rotation;
@@ -906,6 +1187,8 @@ private:
         if (!sim.distance.empty()) cloth.compute_target_normals();
         // Linked layers and shared/LOD contacts can move independently of
         // this part's inputs. Always run those paths in full.
+        // Wind is specified as dry acceleration. Mass scaling never changes gravity.
+        acceleration+=wind*sim.wind_response(wind_scale);
         const bool can_rest=partial_sleep && !reset && lod.level<0 && limits.is_null() &&
             sim.layered.empty() && sim.external_layered.empty() &&
             frame.origin==origin && frame.basis==basis;
@@ -915,6 +1198,11 @@ private:
             const auto start=std::chrono::steady_clock::now();
             if (last.size()==shapes.size()) for (size_t i=0;i<last.size();++i)
                 shapes[i].velocity=(shapes[i].a-last[i].a+shapes[i].b-last[i].b)*(.5f/dt);
+            // Optional early pass for moving body shapes, before backend integration.
+            if (pre_contacts && lod.level!=4 && limits.is_valid() && !limits->empty()) {
+                if (samples!=Samples::Off) project_virtual(*limits.ptr(),dt);
+                project_particles(*limits.ptr(),contact_drag(dt));
+            }
             if (profile.active) {
                 profile.step(cloth,shapes,dt,from_world(acceleration),motion_delta(frame,dt),width);
             } else if (!packed_constraints && sim_mode==2) {
@@ -946,18 +1234,56 @@ private:
                 if (can_rest) rest.finish(cloth);
             }
             // Common world-space limits run after every simulation backend.
-            // Move the history with the correction to avoid injecting velocity.
+            // Resolve shared world contacts and commit their velocity corrections.
             const auto contact_start=std::chrono::steady_clock::now();
             const float pad=cloth.radius*.01f*units;
             if (lod.level>=0) lod.project(sim,pad,units);
             if (lod.level!=4 && limits.is_valid() && !limits->empty()) {
-                for (int i=0;i<target.size();++i) {
-                    if (!sim.inv_mass[i] || (!sim.collision_enabled.empty() && !sim.collision_enabled[i])) continue;
-                    Vector3 p=to_world(sim.current[i]);
-                    Vector3 corrected=limits->project_lod(p,cloth.radius*.01f,lod.level);
-                    Vec offset=from_world(corrected-p);
+                auto active=[&](int i) {
+                    return sim.inv_mass[i]>0 && (sim.collision_enabled.empty() || sim.collision_enabled[i]);
+                };
+                const float drag=contact_drag(dt);
+                auto radius=[&](int i) { return contact_radii_m.empty() ? cloth.radius*.01f : contact_radii_m[i]; };
+                auto move=[&](int i,Vec offset) {
+                    if (dot(offset,offset)>0) sim.mark_contact(i);
                     sim.current[i]+=offset;
                     sim.previous[i]+=offset;
+                };
+                // Reuse structural links for edge contacts. A pair of particles
+                // can sit outside a capsule while their connecting edge crosses it.
+                for (int pass=0;pass<contact_iterations;++pass) {
+                    bool changed=false;
+                    if (samples!=Samples::Off) changed=project_virtual(*limits.ptr(),dt);
+                    else if (pass>0) for (const auto &link:sim.standard) {
+                        int a=link.a,b=link.b;
+                        if (!active(a) || !active(b)) continue;
+                        Vector3 pa=to_world(sim.current[a]),pb=to_world(sim.current[b]);
+                        float r=std::min(radius(a),radius(b));
+                        if (pa.distance_squared_to(pb)<r*r) continue;
+                        Vector3 center=(pa+pb)*.5f;
+                        float w=2.f*sim.inv_mass[a]/(sim.inv_mass[a]+sim.inv_mass[b]);
+                        Vector3 delta;
+                        if (sliding_contacts || history_friction || pinch_radius>=0) {
+                            // Resolve shared normal velocity once. Endpoints already handle friction.
+                            Vector3 travel=to_world((sim.current[a]-sim.previous[a]+sim.current[b]-sim.previous[b])*.5f);
+                            const Vector3 before=travel;
+                            bool pinched;
+                            delta=limits->project_filtered(center,r,lod.level,travel,0.f,false,pinch_radius,pinched)-center;
+                            if (delta.length_squared()<1.e-10f) continue;
+                            if (projection_speed>0) delta=delta.limit_length(projection_speed*dt);
+                            const Vec dv=sliding_contacts || history_friction ? from_world(travel-before) : Vec{};
+                            sim.previous[a]-=dv*w;
+                            sim.previous[b]-=dv*(2.f-w);
+                        } else {
+                            delta=limits->project_lod(center,r,lod.level)-center;
+                            if (delta.length_squared()<1.e-10f) continue;
+                        }
+                        move(a,from_world(delta)*w);
+                        move(b,from_world(delta)*(2.f-w));
+                        changed=true;
+                    }
+                    changed|=project_particles(*limits.ptr(),drag);
+                    if (pass && !changed) break;
                 }
             }
             const auto end=std::chrono::steady_clock::now();
@@ -990,6 +1316,7 @@ private:
 static void initialize(ModuleInitializationLevel level) {
     if (level==MODULE_INITIALIZATION_LEVEL_SCENE) {
         ClassDB::register_class<EzClothCollisionSet>();
+        ClassDB::register_class<EzClothRibbonConstraints>();
         ClassDB::register_class<EzClothBoneSolver>();
         ClassDB::register_class<EzClothSolver>();
         ClassDB::register_class<EzClothBoneMap>();

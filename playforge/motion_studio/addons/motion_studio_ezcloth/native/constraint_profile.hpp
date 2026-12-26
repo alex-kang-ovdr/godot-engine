@@ -85,6 +85,7 @@ class ConstraintProfile {
             Vec point=start+n*c.ra;
             Vec speed=(move+cross(spin,point-center))/dt;
             const float gap=distance-radius;
+            if (gap<=0) sim.mark_contact(i);
             Solver::solve_contact(x,sim.previous[i],point,n,speed,dt,p,band,gap,false);
         }
     }

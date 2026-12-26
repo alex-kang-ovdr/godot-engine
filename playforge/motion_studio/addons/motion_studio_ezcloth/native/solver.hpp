@@ -266,6 +266,7 @@ class Solver {
                 }
                 normal = normal * (1.f / std::sqrt(dot(normal, normal)));
                 Vec velocity=btCloth::PointVelocity(point,center,angular,c.velocity);
+                if (gap<=0) mark_contact(i);
                 solve_contact(current[i], previous[i], point, normal, velocity, dt, p, band, gap, tapered);
             }
         };
@@ -278,6 +279,11 @@ class Solver {
 public:
     std::vector<Vec> current, previous, forces, shape, normals;
     std::vector<float> inv_mass;
+    // Union of actual contacts over the substeps of the latest advance.
+    std::vector<unsigned char> contacts_this_step;
+    void mark_contact(int i) {
+        if (size_t(i)<contacts_this_step.size()) contacts_this_step[i]=1;
+    }
     // 입자별 충돌 처리 활성 여부(0: 비활성, 1: 활성). 비어 있으면 전체 이동 입자 충돌 활성.
     std::vector<uint8_t> collision_enabled;
     std::vector<Link> standard, stretch;
@@ -321,6 +327,7 @@ public:
     float standard_rest_scale() const { return standard_scale; }
     // The rest-pose spring is a force. Its acceleration falls with mass.
     float scaled_pull(float pull) const { return std::min(1.f, pull / mass_scale); }
+    float wind_response(float scale) const { return scale / mass_scale; }
     float particle_mass(int i) const {
         return i >= 0 && size_t(i) < particles.size() ? particles[i].Mass : 0.f;
     }
@@ -436,8 +443,8 @@ public:
     }
 
     // UClothSimulator advances collisions before Verlet. The bridge applies
-    // its final deformation limits only after all substeps. SlowMotionFactor
-    // is 1 in MotionStudioCloth, and Standard ignores the stepping weight.
+    // its final deformation limits only after all substeps. The bridge has
+    // already applied SlowMotionFactor to dt. Standard ignores the stepping weight.
     void step(float dt, Vec gravity, float damping, const std::vector<Capsule> &colliders,
               int iterations, int width, int substeps = 1, int step_index = 0) {
         if (dt <= 0 || movable.empty()) return;

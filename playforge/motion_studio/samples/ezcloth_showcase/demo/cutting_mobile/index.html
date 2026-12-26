@@ -369,7 +369,7 @@
     </div>
   </div>
   <main>
-    <iframe id="engine" src="./engine/index.html" title="EzCloth 3D 실험 화면" allow="fullscreen"></iframe>
+    <iframe id="engine" title="EzCloth 3D 실험 화면" allow="fullscreen"></iframe>
     <div class="vp-top-gizmos" id="vp-top-gizmos" role="toolbar" aria-label="카메라 모드 및 원형 조절 아이콘">
       <button type="button" id="camera-mode-toggle" class="camera-mode-toggle" aria-pressed="false" aria-label="카메라 모드 전환" title="Orbit / Fly"><span>Orbit</span><span>Fly</span></button>
       <button type="button" class="gizmo-icon-btn gizmo-gravity" id="gizmo-gravity" aria-label="중력 설정" aria-controls="gravity-panel" aria-expanded="false" title="중력 설정"><span aria-hidden="true">G</span></button>
@@ -472,6 +472,7 @@
         <div class="docs-tabs" role="tablist" aria-label="발표자료 주제">
           <button type="button" role="tab" data-doc="tearing" aria-selected="true">의상 찢기 · 재질</button>
           <button type="button" role="tab" data-doc="cutting" aria-selected="false">클로스 커팅</button>
+          <button type="button" role="tab" data-doc="collision" aria-selected="false">충돌 가이드</button>
           <button type="button" role="tab" data-doc="soft" aria-selected="false">연체 물리</button>
         </div>
         <a id="tech-docs-ext" class="docs-ext" href="./docs/tearing.html" target="_blank" rel="noopener">새 탭</a>
@@ -483,6 +484,10 @@
   <script>
     const find = selector => document.querySelector(selector);
     const engine = find('#engine');
+    const initialRole = new URLSearchParams(location.search).get('role') === 'eve' ? 'eve' : 'tachy';
+    const requestedContact = new URLSearchParams(location.search).get('contact');
+    const contactMode = ['legacy', 'history', 'edge1', 'edge', 'triangle'].includes(requestedContact) ? requestedContact : 'edge';
+    engine.src = './engine/index.html?role=' + initialRole + '&contact=' + contactMode;
     const startup = find('#startup');
     const statusText = find('#status');
     const progress = find('#progress');
@@ -893,6 +898,7 @@
     const DOC_URLS = {
       tearing: './docs/tearing.html',
       cutting: './docs/cutting.html',
+      collision: './docs/collision-guide.html',
       soft: './docs/soft-body.html'
     };
     function selectDoc(topic) {
