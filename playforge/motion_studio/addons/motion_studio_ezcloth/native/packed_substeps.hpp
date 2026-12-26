@@ -136,6 +136,7 @@ class PackedSubsteps {
 #endif
 
 public:
+    const std::vector<Link> &stretch_links() const { return links; }
     void prepare(const Solver &sim, std::vector<Link> tethers, int w) {
         width=w;
         links=std::move(tethers);

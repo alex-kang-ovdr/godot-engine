@@ -224,6 +224,13 @@ class ConstraintProfile {
 public:
     bool active=false;
     int active_quad_count() const { return static_cast<int>(quads.size()); }
+    const auto &bend_quads() const { return quads; }
+    const auto &limit_indices() const { return reference_pose_active; }
+    const std::vector<Vec> &reference_normals(const Surface &s, std::vector<Vec> &fallback) const {
+        if (!normals.empty()) return normals;
+        update_normals(s.targets,fallback);
+        return fallback;
+    }
     int active_reference_pose_count() const { return static_cast<int>(reference_pose_active.size()); }
     bool configure(Surface &s, const Dictionary &data, const PackedInt32Array &indices, float scale) {
         units=scale;

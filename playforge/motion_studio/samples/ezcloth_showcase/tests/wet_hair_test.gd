@@ -18,10 +18,14 @@ func hair_point(role: String) -> Vector3:
 			if lane.kind == "hair":
 				return lab.hair_cut.center(i, 0).lerp(lab.hair_cut.center(i, 1), 0.55)
 		return Vector3.ZERO
-	return lab.hair_cut.center(5, 2) if role == "tachy" else lab.hair_cut.center(8, 4)
+	return lab.hair_cut.center(5, 2) if role == "tachy" else lab.hair_cut.center(lab.actor.hair._tail_strand_ids[0], 4)
 
-func prepare(role: String) -> void:
+func prepare(role: String, rate: float) -> void:
 	lab.load_actor(role)
+	if role == "eve":
+		lab.actor.hair.ten.slow_motion_factor = rate
+		for ribbon in lab.actor.hair.ten.ribbons:
+			ribbon.cloth.solver.slow_motion_factor = rate
 	lab.framing(false)
 	lab.yaw = deg_to_rad(155.0)
 	lab.update_camera()
@@ -35,11 +39,11 @@ func tips() -> PackedVector3Array:
 		out.append(lab.hair_cut.center(wet.lanes[i], wet.rows(i) - 1))
 	return out
 
-func run_role(role: String) -> void:
-	prepare(role)
+func run_role(role: String, rate: float = 0.75) -> void:
+	prepare(role, rate)
 	for i in 72: lab._physics_process(DT)
 	var dry := tips()
-	prepare(role)
+	prepare(role, rate)
 	var p: Vector2 = lab.camera.unproject_position(hair_point(role))
 	var hit: bool = lab.water.press(lab.camera, p)
 	check(hit and lab.water._aim.has("lane"), role + " water.press hit hair")
@@ -69,7 +73,12 @@ func run_role(role: String) -> void:
 		if i == lane or wet.strength(i) < 0.1: continue
 		neighbors += 1
 		convergence += dry[i].distance_to(dry[lane]) - soaked[i].distance_to(soaked[lane])
-	print("WET HAIR ", role, " lane=", lane, " wet=", wet.wet, " drop=", drop, " nearby=", neighbors, " convergence=", convergence)
+	print("WET HAIR ", role, " rate=", rate, " lane=", lane, " wet=", wet.wet, " drop=", drop, " nearby=", neighbors, " convergence=", convergence)
+	if role == "eve":
+		check(neighbors >= 2, "Eve wet ponytail includes neighboring strands")
+		if rate == 0.75:
+			check(convergence / maxi(1, neighbors) > 0.005, "Eve wet tips close by 5 mm on average at default speed")
+		check(drop > 0.04, "Eve wet ponytail retains gravity sag")
 	check(wet.wet == 1.0, role + " saturated")
 	check(drop > 0.001, role + " tip drooped vs dry motion")
 	check(neighbors > 0 and convergence > 0.0, role + " wet strands gathered")
@@ -93,6 +102,11 @@ func run_role(role: String) -> void:
 	check(wet.wet == 0.0, role + " reset clears hair wetness")
 
 func _initialize() -> void:
+	var pack := OS.get_environment("SHOGUN_PCK")
+	if not pack.is_empty() and not ProjectSettings.load_resource_pack(pack, false):
+		push_error("Failed loading SHOGUN_PCK")
+		quit(1)
+		return
 	call_deferred("run")
 
 func run() -> void:
@@ -102,8 +116,15 @@ func run() -> void:
 	lab.set_physics_process(false)
 	lab.set_process_unhandled_input(false)
 	await process_frame
-	for role in ["tachy","eve","shogun"]:
+	var roles := OS.get_cmdline_user_args()
+	if roles.is_empty():
+		roles = PackedStringArray(["tachy", "eve", "shogun"])
+	for role in roles:
+		if role not in ["tachy", "eve", "shogun"]:
+			check(false, "Unknown wet hair test role: " + role)
+			continue
 		run_role(role)
+		if role == "eve": run_role(role, 1.0)
 		if role != "shogun": check(lab.actor.hair.ten != null,role+" TEN solver active")
 	print("WET HAIR errors=", errors)
 	quit(1 if errors else 0)

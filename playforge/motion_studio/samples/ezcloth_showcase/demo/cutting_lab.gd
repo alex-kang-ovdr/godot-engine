@@ -56,6 +56,8 @@ var tie
 var hair_cut
 var role := "tachy"
 var contact_mode := "edge"
+var constraint_mode := 0
+var cloth_view := preload("res://scripts/cloth_view.gd").new()
 var tool_id := 0
 var camera := Camera3D.new()
 var hud := Hud.new()
@@ -77,6 +79,7 @@ var _camera_initialized := false
 var loading_role := ""
 
 func _ready() -> void:
+	add_child(cloth_view)
 	add_child(chest_debug)
 	chest_debug.hide()
 	get_viewport().msaa_3d = Viewport.MSAA_4X
@@ -422,6 +425,9 @@ func gizmo_value(cmd:String) -> float:
 
 func gizmo(cmd:String,value:=0.0) -> void:
 	match cmd:
+		"constraint_mode":
+			constraint_mode = (constraint_mode + 1) % 5
+			cloth_view.refresh(actor, tie, 0, role == "shogun", dynamics, constraint_mode, hair_cut)
 		"gravity_dir":
 			if not is_finite(value) or value != floorf(value) or value < 0 or value >= GRAVITY_DIRECTIONS.size():
 				return
@@ -471,6 +477,8 @@ func gizmo(cmd:String,value:=0.0) -> void:
 				playback_rate = value
 				_tick_credit = 0.0
 		"home":
+			constraint_mode = 0
+			cloth_view.hide()
 			gravity_dir = 0
 			gravity_scale = 1.0
 			_apply_gravity()
@@ -611,6 +619,8 @@ func _physics_process(dt: float) -> void:
 	while _tick_credit >= 1.0:
 		_tick_credit -= 1.0
 		_simulation_tick(dt)
+	if constraint_mode:
+		cloth_view.refresh(actor, tie, 0, role == "shogun", dynamics, constraint_mode, hair_cut)
 
 func _simulation_tick(dt: float) -> void:
 	var old_count:int=suit.count+tie.count

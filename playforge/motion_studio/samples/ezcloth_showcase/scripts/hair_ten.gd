@@ -181,6 +181,7 @@ func configure(h) -> bool:
 		cfg.stretchStiffness = h.params.stretch_stiffness
 		cfg.bendStiffness = h.params.bend_stiffness
 		cfg.allowedStretch = 0.08
+		var damping: float = h.params.damping
 		if strand.zone == h.Zone.PONYTAIL:
 			cfg.slidingContacts = true
 			# VCP modes replace the second pass's Standard midpoint probes.
@@ -194,10 +195,16 @@ func configure(h) -> bool:
 				cfg.collisionOrder = "pre_post"
 				cfg.antiPinchStiffness = 0.15
 			cfg.contactIterations = 1 if contact_mode in ["edge", "triangle"] else 2
-			# Let the tail slide off the wider hip caps after contact.
-			cfg.particleFriction = 0.28 if contact_mode == "triangle" else 0.26
-			cfg.projectionSpeedMps = 0.08
-		cfg.damping = 1.0-pow(1.0-clampf(h.params.damping,0.004,0.7),60.0)
+			if contact_mode == "edge":
+				# Both passes correct shared edges. Bound their correction and
+				# damp residual motion without changing the solver time scale.
+				cfg.particleFriction = 0.50
+				cfg.projectionSpeedMps = 0.025
+				damping += 0.025
+			else:
+				cfg.particleFriction = 0.28 if contact_mode == "triangle" else 0.26
+				cfg.projectionSpeedMps = 0.08
+		cfg.damping = 1.0-pow(1.0-clampf(damping,0.004,0.7),60.0)
 		# The shared hair pass handles face clearance, local range and moving limbs.
 		cfg.enableLocalRange = false
 		cfg.sourceMotion = true

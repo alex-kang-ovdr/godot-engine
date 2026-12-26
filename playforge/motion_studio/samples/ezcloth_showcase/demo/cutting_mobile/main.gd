@@ -83,6 +83,7 @@ func _publish(busy: bool = false) -> void:
 		"idle":idle_name,"wind":wind,"turn":turntable.rotation_degrees.y,"spin":spin,"yaw":gizmo_value("yaw"),"pitch":rad_to_deg(pitch),"height":height,"span":span,"light":light_yaw,"fly":fly,"backlight":backlight,
 		"total":links,"paused":paused,"busy":busy}
 	payload["contact_mode"] = contact_mode
+	payload["constraint_mode"] = constraint_mode
 	payload["gravity_dir"] = gravity_dir
 	payload["gravity_scale"] = gravity_scale
 	payload["speed"] = playback_rate
@@ -181,7 +182,7 @@ func _process(_dt:float) -> void:
 					"fringe":
 						camera_mode=false
 						toggle_fringe()
-					"home","full","collider": gizmo(e[0])
+					"home","full","collider","constraint_mode": gizmo(e[0])
 					"motion": gizmo("motion")
 					"turn","light","backlight","yaw","azimuth","strength","fly","spin": gizmo(e[0],e[1])
 				_publish()

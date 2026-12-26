@@ -135,7 +135,7 @@ func _cache_neighbors() -> void:
 	var grab:Dictionary = _hair.strands[_strand_id]
 	var row:=clampi(roundi(_row),1,grab.rows-1)
 	var anchor:=_mid(grab,row)
-	var radius:float=[0.088,0.085,0.245,0.155][grab.zone]
+	var radius:float=[0.088,0.245,0.155][grab.zone]
 	for id in _hair.strands.size():
 		var st:Dictionary=_hair.strands[id]
 		if st.zone!=grab.zone: continue
@@ -152,7 +152,7 @@ func _cache_neighbors() -> void:
 		var separation:float=distance*0.78+root_gap*0.22
 		var gain:=1.0-smoothstep(0.0,radius,separation)
 		if id==_strand_id: gain=1.0
-		elif grab.zone==2 and rows==st.rows:
+		elif grab.zone==_hair.Zone.PONYTAIL and rows==st.rows:
 			# The ponytail shares one tie, even where the tips fan out.
 			gain=0.40+0.53*gain
 		else: gain*=0.87
@@ -213,6 +213,11 @@ func _solve(st:Dictionary,lock:Dictionary,strength:float) -> void:
 		if fixed[r]: continue
 		for id in [st.left_ids[r],st.right_ids[r]]:
 			var target:=_initial[id]+center[r]-base[r]
+			# Drag is applied after the native solve. Respect the same root graph.
+			if st.zone == _hair.Zone.PONYTAIL and r < _hair.TAIL_ROOT_RANGE.size():
+				var rest: Vector3 = _hair.p_rest[id]
+				var radius: float = _hair.p_max_dist[id] * maxf(0.05, _hair.params.local_range_scale)
+				target = rest + (target - rest).limit_length(radius)
 			_hair.p_pos[id]=_hair.p_pos[id].lerp(target,strength)
 
 func _pick_strand(camera: Camera3D, screen: Vector2) -> Dictionary:
@@ -222,11 +227,11 @@ func _pick_strand(camera: Camera3D, screen: Vector2) -> Dictionary:
 	for id in _hair.strands.size():
 		var st: Dictionary = _hair.strands[id]
 		var limit: int = int(_hair_cut._limits.get(id, st.rows))
-		if st.zone == 2 and camera.global_basis.z.dot(_actor.global_basis.z)>0.8: continue
+		if st.zone == _hair.Zone.PONYTAIL and camera.global_basis.z.dot(_actor.global_basis.z)>0.8: continue
 		for r in range(1, mini(int(st.rows), limit)):
 			var a: Vector3 = _hair_cut.center(id, r - 1)
 			var b: Vector3 = _hair_cut.center(id, r)
-			if st.zone==2 and r==st.rows-1: b+=a.direction_to(b)*0.28
+			if st.zone==_hair.Zone.PONYTAIL and r==st.rows-1: b+=a.direction_to(b)*0.28
 			var sa := camera.unproject_position(a)
 			var sb := camera.unproject_position(b)
 			var segment := sb - sa
@@ -237,9 +242,11 @@ func _pick_strand(camera: Camera3D, screen: Vector2) -> Dictionary:
 				continue
 			var world := a.lerp(b, t)
 			var depth := camera.global_position.distance_to(world)
-			# Favor the foremost visible strand when overlapping hair cards are
-			# within the pick radius; screen distance breaks close depth ties.
-			if depth < best_depth - 0.012 or (absf(depth - best_depth) <= 0.012 and screen_distance < best_screen):
+			# The closest centerline on screen is the user's intended target.
+			# Depth only resolves near-identical screen hits, where cards overlap.
+			var closer_on_screen := screen_distance < best_screen - 0.75
+			var screen_tie := absf(screen_distance - best_screen) <= 0.75
+			if best.is_empty() or closer_on_screen or (screen_tie and depth < best_depth - 0.012) or (screen_tie and absf(depth - best_depth) <= 0.012 and screen_distance < best_screen):
 				best = {"strand": id, "row": float(r - 1) + t, "world": world, "distance": depth}
 				best_screen = screen_distance
 				best_depth = depth

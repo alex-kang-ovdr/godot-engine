@@ -14,16 +14,28 @@ func check(ok: bool, message: String) -> void:
 func run_role(role: String, zone_id: int, row: int) -> void:
 	if role == "eve":
 		lab.load_actor("eve")
+		zone_id = lab.actor.hair._tail_strand_ids[0]
 		# Ponytail picking is intentionally disabled from the front.
+		lab.yaw = deg_to_rad(155.0)
+		lab.update_camera()
+	elif role == "tachy_back":
 		lab.yaw = deg_to_rad(155.0)
 		lab.update_camera()
 	lab.choose_tool(1)
 	var hair = lab.actor.hair
 	var target:Vector3 = lab.hair_cut.center(zone_id, row)
 	var point: Vector2 = lab.camera.unproject_position(target)
-	check(lab.hair_pull.press(lab.camera, point), role + " press")
+	if not lab.hair_pull.press(lab.camera, point):
+		check(false, role + " press")
+		return
 	var selected:int=lab.hair_pull._strand_id
-	check(selected >= 0 and hair.strands[selected].zone == hair.strands[zone_id].zone, role + " target strand")
+	if selected < 0 or selected >= hair.strands.size():
+		check(false, role + " invalid strand")
+		lab.hair_pull.release()
+		return
+	check(hair.strands[selected].zone == hair.strands[zone_id].zone, role + " target strand")
+	if role.begins_with("tachy"):
+		check(selected == zone_id, role + " picks the clicked visible strand")
 	var selected_st: Dictionary = hair.strands[selected]
 	var zone: int = selected_st.zone
 	var neighbor := -1
@@ -60,8 +72,16 @@ func run_role(role: String, zone_id: int, row: int) -> void:
 	var ratio:=neighbor_delta.length()/maxf(selected_delta.length(),0.0001)
 	check(ratio>0.25 and ratio<0.97,role+" neighboring lock follows with attenuation")
 	check(neighbor_delta.normalized().dot(selected_delta.normalized())>0.90,role+" neighboring lock direction")
-	if role=="tachy": check(average_delta(hair,9,initial).length()<0.0001,"far-side hair should stay free")
-	else: check(hair._tail_strand_ids.size()==10,"all outer ponytail chains active")
+	if role.begins_with("tachy"): check(average_delta(hair,9,initial).length()<0.0001,role+" far-side hair should stay free")
+	else:
+		check(hair._tail_strand_ids.size()==10,"all outer ponytail chains active")
+		check(hair.ponytail_root_drift_mm() < 0.1, "mapped roots follow the head under pull")
+		for sid in hair._tail_strand_ids:
+			var strand: Dictionary = hair.strands[sid]
+			for root_row in range(1, hair.TAIL_ROOT_RANGE.size()):
+				var radius: float = hair.TAIL_ROOT_RANGE[root_row] * hair.params.local_range_scale
+				for id in [strand.left_ids[root_row], strand.right_ids[root_row]]:
+					check(hair.p_pos[id].distance_to(hair.p_rest[id]) <= radius + 0.0001, "pull respects root distance graph")
 	check(other_delta.length() < 0.0001, role + " other zone stays put")
 	for id in hair.p_pos.size():
 		if hair.p_inv_mass[id] <= 0.0:
@@ -97,6 +117,7 @@ func run() -> void:
 	lab.set_process_unhandled_input(false)
 	await process_frame
 	run_role("tachy", 1, 2)
-	run_role("eve", 8, 4)
+	run_role("tachy_back", 1, 2)
+	run_role("eve", -1, 4)
 	print("HAIR FOLLOW errors=", errors)
 	quit(1 if errors else 0)

@@ -9,6 +9,12 @@ func _initialize() -> void:
 	run.call_deferred()
 
 func run() -> void:
+	# Exercise both the showcase default and real time against the same limits.
+	for rate in [0.75, 1.0]:
+		run_contact(rate)
+	quit(int(failed))
+
+func run_contact(rate: float) -> void:
 	seed(4781)
 	var lab = Lab.instantiate()
 	root.add_child(lab)
@@ -20,6 +26,9 @@ func run() -> void:
 		push_error("Expected Edge as the default ponytail preset")
 		failed = true
 	lab.load_actor("eve")
+	lab.actor.hair.ten.slow_motion_factor = rate
+	for ribbon in lab.actor.hair.ten.ribbons:
+		ribbon.cloth.solver.slow_motion_factor = rate
 	lab.set_wind([0, 0, 0, 0, 1])
 	lab.pose(0.0)
 	var hair = lab.actor.hair
@@ -27,7 +36,11 @@ func run() -> void:
 	hair.reset_state()
 	var d = lab.dynamics
 	hair.ten.update_body(hair.rig, head, d.arm_poses)
-	print("CONTACT_SETUP chains=", hair.ponytail_chain_count(), " shapes=", hair.ten.tail_shapes.size(), " fixed_hz=60 wind=0")
+	print("CONTACT_SETUP chains=", hair.ponytail_chain_count(), " shapes=", hair.ten.tail_shapes.size(), " fixed_hz=60 wind=0 slomo=", rate)
+	for ribbon in hair.ten.ribbons:
+		if ribbon.cloth.solver.slow_motion_factor != rate:
+			push_error("Incorrect solver time scale")
+			failed = true
 	var peak_step := 0.0
 	var peak_accel := 0.0
 	var root_mm := 0.0
@@ -59,7 +72,8 @@ func run() -> void:
 			var states: PackedByteArray = ribbon.cloth.solver.read_particle_states()
 			if states.size() != ribbon.ids.size():
 				push_error("Missing contact states")
-				quit(1)
+				failed = true
+				lab.free()
 				return
 			for j in range(2, states.size()):
 				var id: int = ribbon.ids[j]
@@ -96,4 +110,4 @@ func run() -> void:
 	if peak_step > 60.0 or peak_accel > 170.0 or jitter > 0.75 or release_jitter > 3.0 or root_mm > 0.1 or hair.audit_errors() != 0:
 		push_error("Ponytail impact, jitter or pin regression")
 		failed = true
-	quit(int(failed))
+	lab.free()

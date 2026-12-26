@@ -113,7 +113,7 @@
 
 <section>
 <div class="section-head"><span class="num">05</span><h2>측정 결과</h2></div>
-<p class="lede">2차 Edge는 면 중심 검사를 생략하고 모서리 중점과 실제 입자에서 몸과의 접촉을 처리합니다. 아래 수치는 현재 골반 충돌체로 다시 측정한 결과입니다.</p>
+<p class="lede">2차 Edge는 면 중심 검사를 생략하고 모서리 중점과 실제 입자에서 몸과의 접촉을 처리합니다. 아래 표는 마찰 조정 전 비교 기록입니다. 현재 2차 Edge의 유지 구간 떨림은 0.75배속에서 0.220 mm, 1배속에서 0.586 mm입니다.</p>
 <style>.bench{overflow:auto}.bench table{border-collapse:collapse;width:100%;font:13px/1.6 var(--mono);white-space:nowrap}.bench :is(td,th){padding:10px 8px;text-align:right;border-bottom:1px solid var(--line)}.bench tr>*:first-child{text-align:left}.bench tbody tr:last-child{color:var(--mint);background:#163431}</style>
 <div class="panel bench"><table><thead><tr><th>이브 프리셋</th><th>최대 이동 mm</th><th>유지 떨림 mm</th><th>해제 떨림 mm</th><th>하강 m/s</th><th>처리 ms</th></tr></thead><tbody>
 <tr><td>Legacy</td><td>21.17</td><td>0.2712</td><td>1.1107</td><td>0.0125</td><td>0.638</td></tr>
@@ -123,7 +123,7 @@
 <tr><td>2차 Edge · 기본</td><td>27.59</td><td>0.6547</td><td>2.1540</td><td>0.0230</td><td>0.926</td></tr>
 </tbody></table></div>
 <p class="note">Windows · Godot 헤드리스 · ponytail_contact_test.gd · 프리셋별 240스텝 1회. 떨림은 연속 프레임의 변위 차이 RMS로, 의도한 가속도 포함합니다. 하강은 접촉 중 아래 방향 속도입니다. 처리 시간은 본 매핑을 포함한 hair.tick 평균이며 모바일 프레임 시간과 다릅니다.</p>
-<p class="note">이브 포니테일은 2차 Edge가 기본입니다. 1차 Edge의 후처리 2회를 적분 전·후 각 1회로 바꾸고 끼임 복구를 켭니다. 허벅지 상단 캡슐 두 개는 충돌을 유지하면서 끼임 판정에서 제외합니다. Triangle은 면 중심도 검사하며 마찰값은 0.28입니다. 나머지 프리셋은 0.26입니다.</p>
+<p class="note">이브 포니테일은 2차 Edge가 기본입니다. 1차 Edge의 후처리 2회를 적분 전·후 각 1회로 바꾸고 끼임 복구를 켭니다. 허벅지 상단 캡슐 두 개는 충돌을 유지하면서 끼임 판정에서 제외합니다. Triangle은 면 중심도 검사하며 마찰값은 0.28입니다. 2차 Edge는 마찰 0.50, 보정 속도 상한 0.025 m/s, 추가 감쇠 0.025를 사용합니다. 그 외 프리셋은 마찰 0.26입니다.</p>
 </section>
 
 <footer>EzCloth · Cutting Lab / 접촉 옵션 설명용 독립 문서</footer>
@@ -140,7 +140,8 @@ function update(){const mode=$('virtual').value,pinch=$('pinch').checked,second=
  $('vizCaption').textContent=mode==='off'?'가상 샘플을 끈 상태입니다. 반복이 2회 이상이면 기존 Standard 중점도 검사합니다.':mode==='triangle'?'모서리 중점에 삼각형 중심을 더해 면 내부 접촉 후보를 표시합니다.':'모서리 중점을 접촉 후보로 추가합니다. 실제 접촉 판정과 보정은 solver에서 수행됩니다.';
  $('orderNote').textContent=order==='pre_post'?'solver step 시작의 적분 전 투영과 기존 적분 후 접촉을 수행합니다. 내부의 모든 서브스텝에 반복 삽입되는 설정은 아닙니다.':'접촉 보정은 탄성 제약 뒤에 실행됩니다. 기본 순서입니다.';
  $('status').textContent=(mode==='off'?'기존 중점 경로':mode==='triangle'?'TRIANGLE · edge + 면 중심 샘플':'EDGE · 모서리 중점 샘플')+(pinch?' · 끼임 감지 on':' · 끼임 감지 off')+' · '+$('iterations').value+'회';
- const opts={collisionFrictionMode:$('friction').value,virtualCollisionMode:mode,pinchDetection:pinch,contactIterations:Number($('iterations').value),slidingContacts:true,particleFriction:mode==='triangle'?0.28:0.26,projectionSpeedMps:0.08};
+ const edgeDefault=second && mode==='edge';
+ const opts={collisionFrictionMode:$('friction').value,virtualCollisionMode:mode,pinchDetection:pinch,contactIterations:Number($('iterations').value),slidingContacts:true,particleFriction:edgeDefault?0.50:mode==='triangle'?0.28:0.26,projectionSpeedMps:edgeDefault?0.025:0.08};
  if(pinch){opts.pinchRadius=Number($('radius').value)}
  if(second){opts.antiPinchStiffness=Number($('stiff').value);opts.collisionOrder=order}
  $('config').textContent='var collision_settings := {\n'+Object.entries(opts).map(([k,v])=>'    "'+k+'": '+JSON.stringify(v)).join(',\n')+'\n}\n\n# shape 생성/구성 때 collider별로 별도 전달\nvar shape_a_settings := {\n    "pinchEnabled": '+$('pinchA').checked+',\n    "pinchPriority": '+$('priority').value+'\n}\nvar shape_b_settings := {\n    "pinchEnabled": '+$('pinchB').checked+',\n    "pinchPriority": 1\n}\n# 두 형상이 활성일 때 priority 숫자가 높은 쪽이 우선';

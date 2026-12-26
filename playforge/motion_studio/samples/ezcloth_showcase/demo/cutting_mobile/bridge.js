@@ -66,7 +66,7 @@
       } catch(e) { console.error(e); fail('캐릭터를 불러올 수 없습니다. 연결을 확인해 주세요.') }
     }
   };
-  const actions = ['eve','tachy','shogun','suit','hair','cut','pull','water','press','camera','fringe','tie','home','full','motion','collider'];
+  const actions = ['eve','tachy','shogun','suit','hair','cut','pull','water','press','camera','fringe','tie','home','full','motion','collider','constraint_mode'];
   addEventListener('message', e => {
     if(e.origin!==location.origin || e.source!==parent || e.data?.type!=='cut-command') return;
     const {cmd,value}=e.data;

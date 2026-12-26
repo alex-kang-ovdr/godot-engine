@@ -280,6 +280,7 @@ protected:
         ClassDB::bind_method(D_METHOD("set_collider_frames","frames"),&EzClothSolver::set_collider_frames);
         ClassDB::bind_method(D_METHOD("set_projection_limits","indices","radii","planes"),&EzClothSolver::set_projection_limits);
         ClassDB::bind_method(D_METHOD("read_particle_states"),&EzClothSolver::read_particle_states);
+        ClassDB::bind_method(D_METHOD("read_constraint_lines","mode"),&EzClothSolver::read_constraint_lines);
         ClassDB::bind_method(D_METHOD("finish_projection","positions","indices"),&EzClothSolver::finish_projection);
         ClassDB::bind_method(D_METHOD("set_reference_normals","normals"),&EzClothSolver::set_reference_normals);
         ClassDB::bind_method(D_METHOD("read_ns"),&EzClothSolver::read_ns);
@@ -368,6 +369,75 @@ public:
     }
     // Finalize external contacts in solver order. Move history with the correction
     // so the next integration starts from the rendered pose without a new impulse.
+    PackedVector3Array read_constraint_lines(int mode) const {
+        PackedVector3Array out;
+        if (!ready || previous_dt<=0 || mode<1 || mode>4) return out;
+        const auto &sim=cloth.sim;
+        auto line=[&](Vector3 a,Vector3 b) { out.push_back(a); out.push_back(b); };
+        auto spring=[&](int a,int b) {
+            if (sim.inv_mass[a] || sim.inv_mass[b]) line(to_world(sim.current[a]),to_world(sim.current[b]));
+        };
+        if (mode==3) {
+            for (const auto &l:packed_constraints ? substeps.stretch_links() : sim.stretch)
+                spring(l.a,l.b);
+        } else if (mode==4) {
+            if (profile.active) {
+                for (const auto &q:profile.bend_quads()) {
+                    for (float f:q.factors) if (std::abs(f)>1.e-12f) {
+                        line(to_world(sim.current[q.ids[0]]),to_world(sim.current[q.ids[1]]));
+                        break;
+                    }
+                }
+            } else if (packed_constraints && enable_bend && bend_k>0) {
+                for (const auto &q:cloth.bend_quads) spring(q[0],q[1]);
+            } else {
+                for (const auto &q:sim.bend) line(to_world(sim.current[q.ids[0]]),to_world(sim.current[q.ids[1]]));
+            }
+        } else {
+            auto radius=[&](int i,float r) {
+                Vector3 t=to_world(cloth.targets[i]), p=to_world(sim.current[i]);
+                line(t,p);
+                Vector3 axis=(p-t).normalized();
+                if (axis.is_zero_approx()) axis=Vector3(1,0,0);
+                Vector3 bound=t+axis*r;
+                Vector3 tick=axis.cross(std::abs(axis.y)<.9f ? Vector3(0,1,0) : Vector3(1,0,0)).normalized()*.004f;
+                line(bound-tick,bound+tick);
+            };
+            auto plane=[&](int i,Vector3 n,float minimum) {
+                if (n.is_zero_approx()) return;
+                n.normalize();
+                Vector3 bound=to_world(cloth.targets[i])+n*minimum;
+                Vector3 tick=n.cross(std::abs(n.y)<.9f ? Vector3(0,1,0) : Vector3(1,0,0)).normalized()*.004f;
+                line(bound,bound+n*.015f);
+                line(bound-tick,bound+tick);
+            };
+            if (profile.active) {
+                if (mode==1 && profile.active_reference_pose_count()) {
+                    for (int i:profile.limit_indices()) radius(i,cloth.travel[i]/units);
+                } else if (mode==2 && !profile.limit_indices().empty()) {
+                    std::vector<Vec> fallback;
+                    const auto &normals=profile.reference_normals(cloth,fallback);
+                    for (int i:profile.limit_indices()) plane(i,to_world(normals[i]),0.f);
+                }
+            } else {
+                if (mode==1 && !rail && (packed_constraints || sim_mode==0))
+                    for (int i:cloth.reference_pose_active) radius(i,cloth.travel[i]/units);
+                for (const auto &d:sim.reference_pose) {
+                    int i=d.ParticleIndex;
+                    if (mode==1 && d.Stiffness>0 && d.MaxDistance>=0)
+                        radius(i,d.MaxDistance/units);
+                    if (mode==2 && d.NormalStiffness>0 && d.MinNormalDistance>=-5.f)
+                        plane(i,to_world(sim.normals[i]),d.MinNormalDistance/units);
+                }
+            }
+            for (const auto &l:projection_limits) if (sim.inv_mass[l.index]) {
+                if (mode==1) radius(l.index,l.radius);
+                else plane(l.index,l.normal,l.minimum);
+            }
+        }
+        return out;
+    }
+
     PackedByteArray read_particle_states() const {
         const auto &sim=cloth.sim;
         PackedByteArray result;
