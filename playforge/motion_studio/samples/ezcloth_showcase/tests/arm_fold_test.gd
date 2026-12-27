@@ -93,13 +93,19 @@ func run() -> void:
 							wrist_height += lab.actor.rig.get_bone_global_pose(arm_ids[index]).origin.y * 0.5
 						for index in [1, 6]:
 							elbow_height += lab.actor.rig.get_bone_global_pose(arm_ids[index]).origin.y * 0.5
-						check(wrist_height > elbow_height + 0.06, "folded wrist height")
+						if role == "tachy":
+							var right_hand: Vector3 = lab.actor.rig.get_bone_global_pose(arm_ids[7]).origin
+							var right_elbow: Vector3 = lab.actor.rig.get_bone_global_pose(arm_ids[6]).origin
+							check(right_hand.y > right_elbow.y + 0.06, "supporting wrist height")
+						else:
+							check(wrist_height > elbow_height + 0.06, "folded wrist height")
 					lab.toggle_chest_debug()
 					check(lab.chest_debug.mesh.get_surface_count() == 1, "debug mesh")
 					lab.toggle_chest_debug()
 			if folded:
 				print(role, " forearm gap mm=", closest_surface * 1000.0)
-				check(closest_surface > 0 and closest_surface < 0.004, "particle contact fit")
+				# Tachy supports with the palm. The glove test measures its contact.
+				check(closest_surface > 0 and (role == "tachy" or closest_surface < 0.004), "forearm clearance")
 			lab.set_turn(37)
 			lab.pose(0.0)
 			lab.set_turn(0)

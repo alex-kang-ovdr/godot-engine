@@ -10,7 +10,7 @@ if ($LASTEXITCODE) { throw 'Release gate failed' }
 node "$PSScriptRoot/build_cutting_cache.mjs" $release
 if ($LASTEXITCODE) { throw 'Cache manifest failed' }
 if ($CheckOnly) { return }
-foreach ($dir in 'engine','assets','docs') {
+foreach ($dir in 'engine','assets') {
     gcloud storage rsync "$release/$dir" "$bucket/$dir" --recursive --checksums-only --cache-control=no-cache
     if ($LASTEXITCODE) { throw "Upload failed for $dir" }
 }

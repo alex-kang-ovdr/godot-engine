@@ -39,7 +39,8 @@ export function stripCuttingTechnicalDocs(html) {
     '    retry.addEventListener',
     'technical description handlers'
   );
-  if (/tech-docs|data-doc|DOC_URLS|\.\/docs\//.test(release))
-    throw new Error('Technical description references remain in release HTML');
+  release = release.replaceAll('./docs/img/loading-', './assets/loading-');
+  const remaining = release.match(/tech-docs|data-doc|DOC_URLS|\.\/docs\//);
+  if (remaining) throw new Error(`Technical description reference remains: ${remaining[0]}`);
   return release;
 }

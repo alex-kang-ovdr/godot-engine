@@ -71,7 +71,7 @@
   "scripts/chest_motion.gd": "885661b84b34955ae9d49f2b1ba95d187668ab8fa77335e08e194742ce6dcba9",
   "scripts/chest_profiler.gd": "0c235a35eec9f32bbe28ead331ee917b8368b5d548a84d6461b72e642334486b",
   "scripts/cloth_view.gd": "3680450ee7b97e7a02902224ce689c5508bd034c521a6a4b892477bc97fdb56d",
-  "scripts/cutting_idle.gd": "56d7fe9ab242bca46a68b71ddd160abbfaa0fb3f33e5efff4b0f59dfc6df6768",
+  "scripts/cutting_idle.gd": "bc5646824dfcca9e9fa610b60883fc601f64fd17676108945413b1046fad5519",
   "scripts/ezcloth_profiles/chest.gd": "493099a1f1c3a5e14a5278289ed8befa1e64654eabe1574df69c2acf62cb3ecb",
   "scripts/ezcloth_profiles/common.gd": "16f7741dc2cb45d668f0814c10d542f6f82064f4befc4b8b3f8bdf972e5e764e",
   "scripts/ezcloth_profiles/cut.gd": "8a7050f60b3db6b1441dbdc3aa6837de6655f257f2276fb0db6aa302832b741a",

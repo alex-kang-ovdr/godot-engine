@@ -157,14 +157,20 @@ func _build_folded_arms() -> void:
 		var hand := rest[3].origin - rest[2].origin
 		var thumb_side := rest[4].origin - rest[5].origin
 		var reach := Vector3(-64, 23, -47) if left else Vector3(80, -5, 23)
-		if not left and role_key == "tachy":
-			# Lift the inner wrist and angle the fingers forward to clear the suit.
-			toward_wrist = Vector3(191, 195, 57)
-			reach = Vector3(80, 15, 43)
+		var thumb_hint := Vector3.UP
+		if role_key == "tachy":
+			if left:
+				# Leave room for the supporting palm above the outer forearm.
+				toward_wrist = Vector3(-210, -24, 180)
+			else:
+				toward_elbow = Vector3(-85, -219, 44)
+				toward_wrist = Vector3(191, 66, 90)
+				reach = Vector3(80, 0, 15)
+				thumb_hint = Vector3(0, 0.8, 1)
 		var turns := [
 			_axes(toward_elbow, toward_wrist) * _axes(upper, lower).transposed(),
 			_axes(toward_wrist, -toward_elbow) * _axes(lower, -upper).transposed(),
-			_axes(reach, Vector3.UP) * _axes(hand, thumb_side).transposed()
+			_axes(reach, thumb_hint) * _axes(hand, thumb_side).transposed()
 		]
 		for i in 3:
 			var local: Basis = spine_rest.transposed() * turns[i] * rest[i].basis.orthonormalized()
@@ -174,6 +180,13 @@ func _build_folded_arms() -> void:
 				if i == 0:
 					contact = Basis(Vector3.BACK, 0.021) * Basis(Vector3.RIGHT, 0.018)
 				local = spine_rest.transposed() * contact * spine_rest * local
+			if role_key == "tachy" and not left and i == 2:
+				# Start with the thumb upright, then turn the palm up before contact.
+				var approach := _axes(reach, Vector3(0, 2.5, 1)) * _axes(hand, thumb_side).transposed()
+				var entry := spine_rest.transposed() * Basis(Vector3.BACK, 0.055) * approach * rest[i].basis.orthonormalized()
+				_folded.append({"id": ids[i], "parent": rig.get_bone_parent(ids[i]),
+					"basis": local, "entry": entry, "leading": false, "outer": false})
+				continue
 			_folded.append({"id": ids[i], "parent": rig.get_bone_parent(ids[i]),
 				"basis": local, "leading": left, "outer": left and i > 0})
 
@@ -192,6 +205,9 @@ func _fold_arms(amount: float = 1.0) -> void:
 	for joint in _folded:
 		var parent := rig.get_bone_global_pose(joint.parent).basis.orthonormalized()
 		var goal: Basis = joint.basis
+		if joint.has("entry"):
+			var entry: Basis = joint.entry
+			goal = entry.slerp(goal, smoothstep(0.28, 0.46, amount))
 		var local: Basis = parent.transposed() * chest * (sweep * goal if joint.outer else goal)
 		var target := local.orthonormalized().get_rotation_quaternion()
 		var sampled := rig.get_bone_pose_rotation(joint.id)

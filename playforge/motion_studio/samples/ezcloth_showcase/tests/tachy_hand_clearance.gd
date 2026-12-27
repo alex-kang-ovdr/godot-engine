@@ -36,10 +36,12 @@ func run() -> void:
 	lab.toggle_arm_fold()
 	var d = lab.dynamics
 	var worst := INF
+	var supported := 0
 	for f in 300:
 		lab.pose(1.0/60.0)
 		d.update_garment_poses()
 		var gap := INF
+		var below := INF
 		for weights in samples:
 			var p := Vector3.ZERO
 			for row in weights:
@@ -48,7 +50,11 @@ func run() -> void:
 			for i in 2:
 				var delta: Vector3 = p-d.garment_poses[d.arm_poses.size()+i].origin
 				gap = minf(gap, delta.length() - d.shell_radius)
+				if i == 0 and delta.y < -0.025 and delta.z > 0 and absf(delta.x) < 0.045:
+					below = minf(below,delta.length() - d.shell_radius)
+		if f >= 120 and f < 180 and below < 0.010: supported += 1
 		worst = minf(worst,gap)
+	print("Supported frames ",supported," / 60")
 	print("Tachy right glove vertices=", samples.size(), " minimum clearance mm=",worst*1000)
 	lab.free()
-	quit(0 if not samples.is_empty() and worst > 0.001 and worst < 0.012 else 1)
+	quit(0 if supported == 60 and not samples.is_empty() and worst > 0.001 and worst < 0.012 else 1)
