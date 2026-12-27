@@ -4,9 +4,17 @@
   const fixedProfile = null;
   let profile = fixedProfile || {};
   // DEV_ONLY_BEGIN
+  let contactModeKey = "", contactStart, lastTap;
   const profileReady = fetch('../api/cutting-profile', {cache:'no-store'}).then(r => r.ok ? r.json() : {}).catch(() => ({}));
   // DEV_ONLY_END
   const queue = [], pointers = new Map();
+  function persistedGraphs(graphs) {
+    if (!graphs || typeof graphs !== 'object' || Array.isArray(graphs)) return {};
+    for (const part of Object.values(graphs)) {
+      if (part && typeof part === 'object' && !Array.isArray(part)) delete part.fixed_span_cm;
+    }
+    return graphs;
+  }
   // Overlap the first character transfer with the WebAssembly bootstrap.
   const initialRole = new URLSearchParams(location.search).get('role') === 'eve' ? 'eve' : 'tachy';
   let first = fetch('../assets/' + initialRole + '.glb').then(r=>r.ok?r.arrayBuffer():null).catch(()=>null);
@@ -29,7 +37,7 @@
       if (fixedProfile || profile.graphs?.[role]) return JSON.stringify(profile.graphs?.[role] || {});
       try {
         const current=localStorage.getItem('cutting.graphs.v3.'+role);
-        if(current) return current;
+        if(current) return JSON.stringify(persistedGraphs(JSON.parse(current)));
         // v2 normalized Ref.Pos against 100 cm. Preserve the original record.
         const previous=localStorage.getItem('cutting.graphs.v2.'+role);
         if(previous) {
@@ -37,12 +45,12 @@
           for(const part of Object.values(parts)) {
             for(const point of part.reference_pose?.points || []) point.y=Math.min(1,point.y*10);
           }
-          return JSON.stringify(parts);
+          return JSON.stringify(persistedGraphs(parts));
         }
         // v1 used relative inverse radii and 1 meant a spring multiplier, not a pin.
         // Only bend curves have identical semantics. Keep the old record untouched.
         const old=JSON.parse(localStorage.getItem('cutting.graphs.v1.'+role) || '{}');
-        return JSON.stringify(Object.fromEntries(Object.entries(old).filter(([,p])=>p?.bend).map(([id,p])=>[id,{bend:p.bend}])));
+        return JSON.stringify(persistedGraphs(Object.fromEntries(Object.entries(old).filter(([,p])=>p?.bend).map(([id,p])=>[id,{bend:p.bend}]))));
       }
       catch { return '{}'; }
       // DEV_ONLY_END
@@ -53,24 +61,31 @@
       if (fixedProfile) return;
       let ok=false;
       try {
+        const graphs = persistedGraphs(JSON.parse(json));
+        const stored = JSON.stringify(graphs);
         const res = await fetch('../api/cutting-profile', {method:'POST',
-          headers:{'Content-Type':'application/json'}, body:JSON.stringify({role,graphs:JSON.parse(json)})});
+          headers:{'Content-Type':'application/json'}, body:JSON.stringify({role,graphs})});
         if (!res.ok) throw Error('save');
         const saved = await res.json();
         if (!saved.graphs?.[role]) throw Error('invalid save');
         profile.graphs = saved.graphs;
-        try { localStorage.setItem('cutting.graphs.v3.'+role,json); } catch {}
+        try { localStorage.setItem('cutting.graphs.v3.'+role,stored); } catch {}
         ok=true;
         enqueue(['graph_saved',role,revision]);
       } catch {}
       send({type:'graph-saved',role,ok});
     },
     // DEV_ONLY_END
-    contactMode: new URLSearchParams(location.search).get('contact') || 'edge',
+    contactMode: new URLSearchParams(location.search).get('contact') || '',
     fail,
     state(json) {
       const state = JSON.parse(json);
       tool = state.tool;
+      // DEV_ONLY_BEGIN
+      const modeKey = state.graph_editing && state.part_view === 3 ?
+        [state.role,state.graph_part,state.contact_bone,state.contact_vcp].join('/') : '';
+      if (modeKey !== contactModeKey) { lastTap = contactStart = null; contactModeKey = modeKey; }
+      // DEV_ONLY_END
       live?.state(state);
       send({type:'cut-state', ...state});
     },
@@ -131,6 +146,16 @@
     if(e.origin!==location.origin || e.source!==parent || e.data?.type!=='cut-command') return;
     const {cmd,value}=e.data;
     // DEV_ONLY_BEGIN
+    if(cmd==='chest38' && value && typeof value==='object' && !Array.isArray(value)) {
+      enqueue([cmd,value]);
+      return;
+    }
+    if(cmd==='contact_tab' && ['cloth','bone','contact','leave','vcp'].includes(value)) { enqueue([cmd,value]); return; }
+    if(cmd==='contact_graph' && value && typeof value==='object') {
+      if(queue.at(-1)?.[0]===cmd) queue.pop();
+      enqueue([cmd,value]);
+      return;
+    }
     if(cmd==='bone_tune' && value && typeof value==='object') {
       const last=queue.at(-1);
       if(last?.[0]===cmd && Object.keys(value).length && Object.keys(last[1]).length)
@@ -139,7 +164,7 @@
       return;
     }
     if(cmd==='ez_curve_save') enqueue([cmd]);
-    if(['ez_curve_select','ez_curve_set','ez_curve_reset','ez_wind_scale_set','ez_fixed_pct_set','ez_standard_set','ez_stretch_set','ez_min_normal_set','ez_min_cm_set','ez_bend_angle_set','ez_ref_enabled_set','ez_standard_enabled_set','ez_stretch_enabled_set','ez_bend_enabled_set','ez_volume_enabled_set','ez_volume_set'].includes(cmd) && value && typeof value==='object') {
+    if(['ez_standard_iterations_set','ez_volume_iterations_set','ez_stretch_iterations_set','ez_bend_iterations_set','ez_ref_iterations_set','ez_curve_select','ez_curve_set','ez_curve_reset','ez_wind_scale_set','ez_fixed_pct_set','ez_fixed_cm_set','ez_standard_set','ez_stretch_set','ez_min_normal_set','ez_min_cm_set','ez_bend_angle_set','ez_virtual_collision_mode_set','ez_ref_enabled_set','ez_use_rest_pos_set','ez_standard_enabled_set','ez_stretch_enabled_set','ez_bend_enabled_set','ez_volume_enabled_set','ez_volume_set'].includes(cmd) && value && typeof value==='object') {
       const last=queue.at(-1);
       if(cmd==='ez_curve_set' && last?.[0]===cmd && last[1].part===value.part && last[1].graph===value.graph) queue.pop();
       enqueue([cmd,value]);
@@ -181,6 +206,13 @@
     if(e.button===2){pointers.set(e.pointerId,pos(e));multi=true;enqueue(['cancel']);return;}
     pointers.set(e.pointerId,pos(e));
     multi=pointers.size>1;
+    // DEV_ONLY_BEGIN
+    if(contactModeKey) {
+      if(multi) { lastTap=contactStart=null; enqueue(['cancel']); }
+      else contactStart={x:e.clientX,y:e.clientY,t:e.timeStamp};
+      return;
+    }
+    // DEV_ONLY_END
     touchStart = !multi && tool==='pull' && e.pointerType==='touch' ? pos(e) : null;
     enqueue(multi?['cancel']:['down',...pos(e)]);
   },true);
@@ -193,6 +225,13 @@
     if(e.buttons===2){enqueue(['rotate',e.movementX,e.movementY]);return;}
     const old=pointers.size===2?pair():null;
     pointers.set(e.pointerId,pos(e));
+    // DEV_ONLY_BEGIN
+    if(contactModeKey && !multi) {
+      if(contactStart && Math.hypot(e.clientX-contactStart.x,e.clientY-contactStart.y)>12)
+        lastTap=contactStart=null;
+      return;
+    }
+    // DEV_ONLY_END
     if(old) {
       const current=pair();
       enqueue(['orbit',current[0]-old[0],current[1]-old[1],Math.max(0.6,Math.min(1.6,old[2]/Math.max(1,current[2])))]);
@@ -200,6 +239,20 @@
   },true);
   function finish(e){
     if(!pointers.delete(e.pointerId))return;
+    // DEV_ONLY_BEGIN
+    if(contactModeKey && !multi) {
+      const now=e.timeStamp;
+      if(e.type==='pointerup' && contactStart && now-contactStart.t<400 &&
+          Math.hypot(e.clientX-contactStart.x,e.clientY-contactStart.y)<=12) {
+        if(lastTap && now-lastTap.t<=380 && Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y)<24) {
+          enqueue(['contact_toggle',...pos(e)]);
+          lastTap=null;
+        } else lastTap={x:e.clientX,y:e.clientY,t:now};
+      } else lastTap=null;
+      contactStart=null;
+      return;
+    }
+    // DEV_ONLY_END
     if(!multi)enqueue(e.type==='pointerup'?['up',...dragPos(e)]:['cancel']);
     if(!pointers.size){touchStart=null;if(multi)enqueue(['sync']);multi=false;}
   }

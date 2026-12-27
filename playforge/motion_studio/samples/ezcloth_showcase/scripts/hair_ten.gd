@@ -5,25 +5,16 @@ const WetLoad = preload("res://scripts/wet_load.gd")
 const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 const Profile = preload("res://scripts/paragon_ten.gd")
 const SimGraphs = preload("res://scripts/sim_graphs.gd")
-# Bind-pose cross sections in mm: height, half width, back Z, front Z.
-# Both hulls meet at Spine1 (1198 mm), with a 20 mm overlap for bending.
-const WAIST := [
-	Vector4(960,159,-131,66), Vector4(997,155,-134,78),
-	Vector4(1060,139,-105,106), Vector4(1110,121,-70,114),
-	Vector4(1170,92,-37,114), Vector4(1208,86,-28,116)]
-const CHEST := [
-	Vector4(1188,85,-28,113), Vector4(1235,94,-36,121),
-	Vector4(1305,115,-65,141), Vector4(1355,132,-77,112),
-	Vector4(1390,144,-74,80), Vector4(1430,112,-63,52),
-	Vector4(1460,57,-52,43)]
-# Upper cap follows the pelvis while the tapered shaft aims at the knee.
-const HIP_CENTER := Vector3(0.074, -0.012, -0.037)
-const HIP_RADIUS := 0.133
+const HairData = preload("res://scripts/ezcloth_profiles/hair.gd")
+const WAIST := HairData.WAIST
+const CHEST := HairData.CHEST
+const HIP_CENTER := HairData.HIP_CENTER
+const HIP_RADIUS := HairData.HIP_RADIUS
 var _pelvis := -1
-const STEP := 1.0/60.0
+const STEP := HairData.STEP
 
 # Select before configuring ribbons. The two-pass baseline remains available for A/B runs.
-var contact_mode := "edge"
+var contact_mode := HairData.CONTACT_MODE_DEFAULT
 var graph_curves_by_part: Dictionary = {}
 var _effective_mass := PackedFloat32Array()
 var ribbons: Array[Dictionary] = []
@@ -42,10 +33,9 @@ var _arm_sources := PackedInt32Array()
 var _local_poses: Array[Transform3D] = []
 var _empty := PackedVector4Array()
 
-func _rotation_frame(h) -> Transform3D:
-	# World inertia is opposite to rig rotation in the head-local simulation.
-	# The head pose is sampled before solving. Its origin already drives acceleration.
-	return Transform3D(h.previous.basis.orthonormalized().transposed(), Vector3.ZERO)
+# The solver receives the world-to-head frame and transfers both motion channels.
+func _motion_frame(h) -> Transform3D:
+	return h.previous.orthonormalized().inverse()
 
 func _curves_for_zone(h, zone: int) -> Dictionary:
 	var part_id := "fringe" if zone == h.Zone.FRONT_BANG else "hair"
@@ -57,7 +47,7 @@ func bind_body(h, shapes: Array[Dictionary]) -> bool:
 	_arm_sources.clear()
 	_local_poses.resize(shapes.size()+1)
 	for shape in shapes:
-		if shape.type == "taperedCapsule":
+		if shape.type == "taperedCapsule" and not shape.get("isHand", false):
 			capsules.append(shape)
 			_arm_sources.append(shape.source)
 	# The head-local capsule is stationary in solver space, including during turns.
@@ -95,9 +85,9 @@ func _bind_tail(rig: Skeleton3D, first: int, capsules: Array[Dictionary], includ
 	_torso_rest.clear()
 	_pelvis = rig.find_bone("Bip001-Pelvis") if include_legs else -1
 	if include_legs and _pelvis < 0: return false
-	var pairs := [["Spine","Spine1"],["Spine2","Spine1"],["Neck","Head"]]
+	var pairs: Array = HairData.BODY_COLLIDERS.torso_joint_pairs.duplicate(true)
 	if include_legs:
-		pairs.append_array([["L-Thigh","L-Calf"],["L-Calf","L-Foot"],["R-Thigh","R-Calf"],["R-Calf","R-Foot"]])
+		pairs.append_array(HairData.BODY_COLLIDERS.leg_joint_pairs.duplicate(true))
 	for pair in pairs:
 		var a := rig.find_bone("Bip001-" + pair[0])
 		var b := rig.find_bone("Bip001-" + pair[1])
@@ -108,15 +98,15 @@ func _bind_tail(rig: Skeleton3D, first: int, capsules: Array[Dictionary], includ
 		if i < 2:
 			_torso_rest.append(rig.get_bone_global_rest(a).basis.inverse())
 			var points := _torso_cloud(WAIST if i == 0 else CHEST, rig.get_bone_global_rest(b).origin)
-			tail_shapes.append({"type":"hull","points":points,"planes":64,"source":first+i,"pinchPriority":3})
+			tail_shapes.append({"type":"hull","points":points,"planes":HairData.BODY_COLLIDERS.hull_planes,"source":first+i,"pinchPriority":HairData.BODY_COLLIDERS.hull_pinch_priority})
 		else:
-			var radii := Vector2(0.058,0.044) if i == 2 else Vector2(0.056,0.034)
+			var radii: Vector2 = HairData.BODY_COLLIDERS.neck_radii if i == 2 else HairData.BODY_COLLIDERS.leg_radii
 			if i == 3 or i == 5:
 				var center := rig.get_bone_global_rest(_pelvis) * _hip_center(i)
 				height = center.distance_to(rig.get_bone_global_rest(b).origin)
-				radii = Vector2(HIP_RADIUS,0.056)
+				radii = Vector2(HIP_RADIUS,HairData.BODY_COLLIDERS.hip_end_radius)
 			# The upper thigh caps overlap at the pelvis by design. Keep their contacts without treating this seam as a pinch.
-			tail_shapes.append({"type":"taperedCapsule","source":first+i,"pinchPriority":2,"pinchEnabled":i != 3 and i != 5,"height":height,"radius":radii.x,"endRadius":radii.y})
+			tail_shapes.append({"type":"taperedCapsule","source":first+i,"pinchPriority":HairData.BODY_COLLIDERS.tail_pinch_priority,"pinchEnabled":i != 3 and i != 5,"height":height,"radius":radii.x,"endRadius":radii.y})
 	tail_poses.resize(tail_shapes.size())
 	_local_poses.resize(first + tail_shapes.size())
 	tail_set = ClassDB.instantiate("EzClothCollisionSet")
@@ -163,7 +153,7 @@ func configure(h, target_part := "") -> bool:
 		target_part = ""
 	if target_part.is_empty():
 		_effective_mass = h.p_inv_mass.duplicate()
-	var frame := _rotation_frame(h)
+	var frame := _motion_frame(h)
 	var rows := PackedInt32Array()
 	rows.resize(h.strands.size())
 	rows.fill(1)
@@ -183,9 +173,14 @@ func configure(h, target_part := "") -> bool:
 		var pose := PackedVector3Array()
 		var m := Profile.new()
 		m.cloak_section = {"name":"hair"}
-		m.default_settings = {"enableStandard":true,"enableStretch":true,"enableBend":true}
+		m.default_settings = Profile.TenData.ENABLED.duplicate(true)
 		m._ten_defaults()
+		var length_cm := 0.0
+		var last_center := Vector3.ZERO
 		for r in rows[sid]:
+			var center: Vector3 = (h.p_rest[strand.left_ids[r]] + h.p_rest[strand.right_ids[r]]) * 0.5
+			if r > 0: length_cm += center.distance_to(last_center) * 100.0
+			last_center = center
 			for id in [strand.left_ids[r],strand.right_ids[r]]:
 				ids.append(id)
 				pose.append(h.p_pos[id])
@@ -193,7 +188,7 @@ func configure(h, target_part := "") -> bool:
 				m.sim_depth_t.append(float(r)/(rows[sid]-1))
 				var depth := float(r) / (rows[sid] - 1)
 				if not target_part.is_empty(): _effective_mass[id] = h.p_inv_mass[id]
-				if SimGraphs.fixed(curves,depth): _effective_mass[id] = 0.0
+				if SimGraphs.fixed(curves,depth,length_cm): _effective_mass[id] = 0.0
 				var mobile := _effective_mass[id] > 0.0
 				m.sim_alpha.append(1.0 if mobile else 0.0)
 				m.sim_travel_cm.append(SimGraphs.travel_cm(curves,depth,h.p_max_dist[id]*100.0) if mobile else 0.0)
@@ -204,50 +199,50 @@ func configure(h, target_part := "") -> bool:
 		cfg.stretchStiffness = curves.get("stretch",h.params.stretch_stiffness)
 		cfg.bendStiffness = h.params.bend_stiffness
 		SimGraphs.bind_options(cfg, curves)
-		cfg.windScale = curves.get("wind_scale",1.0)
-		cfg.allowedStretch = 0.08
+		cfg.windScale = curves.get("wind_scale",HairData.HAIR_TEN.wind_default_scale)
+		cfg.allowedStretch = HairData.HAIR_TEN.allowed_stretch
 		var damping: float = h.params.damping
 		if strand.zone == h.Zone.PONYTAIL:
-			cfg.slidingContacts = true
+			cfg.slidingContacts = HairData.FLAGS.slidingContacts
 			# VCP modes replace the second pass's Standard midpoint probes.
 			if contact_mode != "legacy":
 				cfg.collisionFrictionMode = "history"
 			if contact_mode in ["edge1", "edge", "triangle"]:
-				cfg.virtualCollisionMode = "triangle" if contact_mode == "triangle" else "edge"
-				cfg.pinchDetection = true
-				cfg.pinchRadius = 0.005
+				cfg.pinchDetection = HairData.FLAGS.pinchDetection
+				cfg.pinchRadius = HairData.HAIR_TEN.pinch_radius
 			if contact_mode in ["edge", "triangle"]:
 				cfg.collisionOrder = "pre_post"
-				cfg.antiPinchStiffness = 0.15
-			cfg.contactIterations = 1 if contact_mode in ["edge", "triangle"] else 2
+				cfg.antiPinchStiffness = HairData.HAIR_TEN.edge_anti_pinch_stiffness
+			cfg.contactIterations = HairData.CONTACT_ITERATIONS_BY_MODE.get(contact_mode, HairData.CONTACT_ITERATIONS_BY_MODE.legacy)
 			if contact_mode == "edge":
 				# Both passes correct shared edges. Bound their correction and
 				# damp residual motion without changing the solver time scale.
-				cfg.particleFriction = 0.50
-				cfg.projectionSpeedMps = 0.025
+				cfg.particleFriction = HairData.HAIR_TEN.edge_particle_friction
+				cfg.projectionSpeedMps = HairData.HAIR_TEN.edge_projection_speed_mps
 			else:
-				cfg.particleFriction = 0.28 if contact_mode == "triangle" else 0.26
-				cfg.projectionSpeedMps = 0.08
-		cfg.damping = 1.0-pow(1.0-clampf(damping,0.004,0.7),60.0)
+				cfg.particleFriction = HairData.HAIR_TEN.triangle_particle_friction if contact_mode == "triangle" else HairData.HAIR_TEN.other_particle_friction
+				cfg.projectionSpeedMps = HairData.HAIR_TEN.projection_speed_mps
+		cfg.damping = 1.0-pow(1.0-clampf(damping,HairData.HAIR_TEN.damping_min,HairData.HAIR_TEN.damping_max),HairData.HAIR_TEN.damping_rate)
 		# The shared hair pass handles face clearance, local range and moving limbs.
-		cfg.enableLocalRange = false
-		cfg.sourceMotion = true
-		cfg.independentPins = true
+		cfg.enableLocalRange = HairData.FLAGS.enableLocalRange
+		cfg.sourceMotion = HairData.FLAGS.sourceMotion
+		cfg.independentPins = HairData.FLAGS.independentPins
 		cfg.travelCm = m.sim_travel_cm
 		m.graph_curves = curves
 		cfg.constraintProfile = m._profile()
 		SimGraphs.bind_radial_mask(cfg.constraintProfile, curves, m.sim_depth_t)
 		cfg.constraintProfile.transferMotion = true
-		cfg.constraintProfile.motion = PackedFloat32Array(Profile.RIG_ROTATION)
+		cfg.constraintProfile.motion = PackedFloat32Array(Profile.LOCAL_FRAME)
 		cfg.constraintProfile.erase("normalCm")
 		cfg.constraintProfile.erase("distanceMask")
+		SimGraphs.bind_contact(cfg, curves.get("contact", {}), m.sim_depth_t)
 		var cloth := Cloth.new()
 		if not cloth.configure(m.sim_rest,m.sim_indices,m.sim_alpha,cfg): return false
 		var seed: PackedVector3Array = cloth.solver.advance(pose,_empty,frame,Vector3.ZERO,STEP,true)
 		if seed.size() != ids.size(): return false
 		cloth.solver.set_collision_set(_collision_set(h, strand.zone))
 		var region: Vector2 = [WetLoad.BANG,WetLoad.TAIL,WetLoad.LONG][strand.zone]
-		next.append({"wind_enabled":cfg.windScale > 0,"region":region,"wet":0.0,"scale":Vector2.ONE,"sid":sid,"ids":ids,"cloth":cloth,"rest":m.sim_rest,"zone":strand.zone})
+		next.append({"span_cm":length_cm,"wind_enabled":cfg.windScale > 0,"region":region,"wet":0.0,"scale":Vector2.ONE,"sid":sid,"ids":ids,"cloth":cloth,"rest":m.sim_rest,"zone":strand.zone})
 	if not target_part.is_empty(): next.sort_custom(func(a,b): return a.sid < b.sid)
 	ribbons = next
 	_limit_settings = Vector2.INF
@@ -297,7 +292,7 @@ func finish_projection(h, tuning: Vector2) -> bool:
 
 func advance(h,dt:float,acceleration:Vector3,wind:Vector3) -> bool:
 	if quad_count != h.sim_quads.size() and not configure(h): return false
-	var frame := _rotation_frame(h)
+	var frame := _motion_frame(h)
 	elapsed += minf(dt,0.1)
 	while elapsed + 1e-8 >= STEP:
 		elapsed -= STEP
@@ -310,7 +305,7 @@ func advance(h,dt:float,acceleration:Vector3,wind:Vector3) -> bool:
 				var next := WetLoad.scales(ribbon.region,wet)
 				var shrink := WetLoad.PONYTAIL_SHRINK if ribbon.zone == h.Zone.PONYTAIL else WetLoad.SHRINK
 				if not WetLoad.apply_scales(cloth.solver,next.x,wet*shrink): return false
-				cloth.solver.wind_scale = next.y * _curves_for_zone(h,ribbon.zone).get("wind_scale",1.0)
+				cloth.solver.wind_scale = next.y * _curves_for_zone(h,ribbon.zone).get("wind_scale",HairData.HAIR_TEN.wind_default_scale)
 				ribbon.scale = next
 				ribbon.wet = wet
 			if ribbon.wind_enabled and not cloth.solver.set_wind(wind): return false

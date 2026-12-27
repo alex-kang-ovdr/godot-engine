@@ -71,7 +71,7 @@ public:
     }
 
     template<class V>
-    V separate(V *points, int a, int b, V axis, float gap) const {
+    V separate(V *points, int a, int b, V axis, float gap, const uint8_t *anchors=nullptr) const {
         auto project = [&](V v) { return v.x*axis.x + v.y*axis.y + v.z*axis.z; };
         const float n2 = project(axis);
         if (!points || a < 0 || b < 0 || a == b || a >= count() || b >= count() ||
@@ -79,14 +79,15 @@ public:
         axis = axis * (1.f / std::sqrt(n2));
         const auto &first = patches[a].vertices;
         const auto &second = patches[b].vertices;
-        float lo = project(points[first.front()]), hi = project(points[second.front()]);
-        for (int i : first) lo = std::min(lo, project(points[i]));
-        for (int i : second) hi = std::max(hi, project(points[i]));
+        // A shared seam belongs to both regions and must not create a gap.
+        float lo = std::numeric_limits<float>::max(), hi = -lo;
+        for (int i : first) if (!anchors || !anchors[i]) lo = std::min(lo, project(points[i]));
+        for (int i : second) if (!anchors || !anchors[i]) hi = std::max(hi, project(points[i]));
         const float overlap = hi + gap - lo;
         if (!(overlap > 0)) return {};
         V shift = axis * (0.5f * overlap);
-        for (int i : first) points[i] += shift;
-        for (int i : second) points[i] -= shift;
+        for (int i : first) if (!anchors || !anchors[i]) points[i] += shift;
+        for (int i : second) if (!anchors || !anchors[i]) points[i] -= shift;
         return shift;
     }
 

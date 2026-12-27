@@ -48,6 +48,55 @@ func _ready() -> void:
 	Engine.max_fps = 45
 
 # DEV_ONLY_BEGIN
+var _experiment: Node2D
+var _experiment_host: SubViewportContainer
+var _experiment_drag := Vector2.INF
+
+func _chest38(patch: Dictionary) -> void:
+	if not patch.get("active",true):
+		if _experiment_host:
+			_experiment_host.queue_free()
+			_experiment_host = null
+			_experiment = null
+			_experiment_drag = Vector2.INF
+			_stage.show()
+			set_physics_process(true)
+		return
+	if role!="eve": return
+	if not _experiment:
+		cancel()
+		_experiment_host = SubViewportContainer.new()
+		_experiment_host.stretch = true
+		_experiment_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_experiment_host)
+		_experiment_host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		var viewport := SubViewport.new()
+		viewport.own_world_3d = true
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		_experiment_host.add_child(viewport)
+		_experiment = preload("res://demo/chest38_lab.tscn").instantiate()
+		_experiment.embedded = true
+		viewport.add_child(_experiment)
+		if not _experiment.ready_to_run:
+			_chest38({"active":false})
+			return
+		_stage.hide()
+		set_physics_process(false)
+	_experiment.configure(patch)
+
+func _experiment_input(e: Array) -> void:
+	match e[0]:
+		"down": _experiment_drag = Vector2(e[1],e[2])
+		"move":
+			if _experiment_drag != Vector2.INF:
+				var p := Vector2(e[1],e[2])
+				var delta := p-_experiment_drag
+				_experiment.yaw -= delta.x*4.0
+				_experiment.pitch = clampf(_experiment.pitch+delta.y*3.0,-1.4,1.4)
+				_experiment_drag = p
+		"up","cancel": _experiment_drag = Vector2.INF
+		"orbit": _experiment.camera.size = clampf(_experiment.camera.size*float(e[3]),0.16,1.0)
+
 var _walk_camera := []
 var _walk_region := 0
 
@@ -229,8 +278,16 @@ func _publish(busy: bool = false) -> void:
 	payload["graph_editing"] = graph_return_mode >= 0
 	payload["part_view"] = editor_view
 	if graph_return_mode >= 0 and not busy:
-		payload.merge({"graph_metrics":_graph_metrics(), "ez_graphs":sim_graphs.data, "graph_labels":sim_graphs.labels, "graph_dirty":sim_graphs.dirty,
+		payload["contact_graph"] = sim_graphs.contact_graph(self,sim_graphs.part)
+		payload["contact_bone"] = contact_bone
+		payload["contact_vcp"] = contact_vcp
+		if role != "shogun": payload["contact_ids"] = chest_debug._selected
+	if graph_return_mode >= 0 and not busy:
+		payload.merge({"graph_metrics":_graph_metrics(), "ez_graphs":sim_graphs.editor_graphs(self), "graph_labels":sim_graphs.labels, "graph_dirty":sim_graphs.dirty,
 			"graph_revision":sim_graphs.revision, "active_graph":sim_graphs.active, "graph_part":sim_graphs.part})
+		var virtual_modes := {}
+		for id in sim_graphs.labels: virtual_modes[id] = sim_graphs.effective_virtual_collision_mode(self,id)
+		payload.virtual_collision_effective = virtual_modes
 	payload["constraint_mode"] = constraint_mode
 	payload["graph_overlay"] = sim_graphs.active if sim_graphs.overlay else ""
 	payload["range_count"] = cloth_view.range_count
@@ -244,6 +301,9 @@ func _publish(busy: bool = false) -> void:
 	payload["speed"] = playback_rate
 	payload["cloth_slomo"] = cloth_slomo
 	payload["chest_mode"] = chest_mode
+	# DEV_ONLY_BEGIN
+	payload["chest38"] = _experiment.settings() if _experiment else {"active":false}
+	# DEV_ONLY_END
 	# DEV_ONLY_BEGIN
 	if dynamics and role in ["eve", "tachy"] and chest_mode == "D":
 		var stats: Dictionary = dynamics.soft_stats()
@@ -290,6 +350,15 @@ func _process(_dt:float) -> void:
 	var events: Array = JSON.parse_string(bridge.drain())
 	for e in events:
 		if not pending.is_empty(): break
+		# DEV_ONLY_BEGIN
+		if e[0]=="chest38" and e.size()==2 and e[1] is Dictionary:
+			_chest38(e[1])
+			_publish()
+			continue
+		if _experiment:
+			_experiment_input(e)
+			continue
+		# DEV_ONLY_END
 		match e[0]:
 			"view_mode":
 				editor_view = 0
@@ -318,17 +387,38 @@ func _process(_dt:float) -> void:
 						_set_view_mode(graph_return_mode)
 					graph_return_mode = -1
 					editor_view = 0
+					contact_bone = false
+					contact_vcp = false
 				_publish()
 			# DEV_ONLY_END
 			"lod":
 				gizmo(e[0])
 				_publish()
 			# DEV_ONLY_BEGIN
+			"contact_tab":
+				if graph_return_mode >= 0:
+					contact_bone = e[1] == "bone" and sim_graphs.part == "chest"
+					contact_vcp = e[1] == "vcp" and role != "shogun"
+					if editor_view == 3: _focus_contacts(true)
+					_publish()
+			"contact_toggle":
+				if graph_return_mode >= 0 and editor_view == 3 and e.size() == 3:
+					toggle_contact(Vector2(e[1],e[2])*get_viewport().get_visible_rect().size)
+					_publish()
+			"contact_graph":
+				if graph_return_mode >= 0 and e[1] is Dictionary and e[1].get("part") == sim_graphs.part:
+					var msg: Dictionary = e[1].duplicate()
+					var target = msg.get("part")
+					msg.erase("part")
+					if sim_graphs.change(self,"contact_graph",{"part":target,"contact":msg}) and editor_view == 3:
+						_focus_contacts(true)
+					_publish()
 			"bone_tune":
 				if (graph_return_mode >= 0 or view_mode in [1,2]) and e.size() == 2 and e[1] is Dictionary:
 					var values: Dictionary = sim_graphs.bone_overrides.duplicate() if not e[1].is_empty() else {}
 					values.merge(e[1],true)
 					if not sim_graphs.tune_bones(self,values): push_warning("Invalid bone settings")
+					if editor_view == 3: _focus_contacts(true)
 					_publish()
 			"ez_curve_save":
 				if graph_return_mode >= 0 or (view_mode == 2 and sim_graphs.labels.has("chest")):
@@ -337,7 +427,7 @@ func _process(_dt:float) -> void:
 				if e[1] == role and int(e[2]) == sim_graphs.revision:
 					sim_graphs.mark_saved()
 					_publish()
-			"ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_wind_scale_set", "ez_fixed_pct_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set","ez_ref_enabled_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set":
+			"ez_standard_iterations_set", "ez_volume_iterations_set", "ez_stretch_iterations_set", "ez_bend_iterations_set", "ez_ref_iterations_set", "ez_curve_select", "ez_curve_set", "ez_curve_reset", "ez_wind_scale_set", "ez_fixed_pct_set", "ez_fixed_cm_set", "ez_standard_set", "ez_stretch_set", "ez_min_normal_set", "ez_min_cm_set", "ez_bend_angle_set","ez_virtual_collision_mode_set","ez_ref_enabled_set","ez_use_rest_pos_set","ez_standard_enabled_set","ez_stretch_enabled_set","ez_bend_enabled_set","ez_volume_enabled_set","ez_volume_set":
 				if graph_return_mode >= 0 and e.size() == 2 and e[1] is Dictionary:
 					if sim_graphs.change(self, e[0], e[1]) and sim_graphs.overlay:
 						_set_view_mode(view_mode)

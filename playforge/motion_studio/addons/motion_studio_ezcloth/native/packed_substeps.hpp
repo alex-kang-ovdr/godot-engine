@@ -114,23 +114,30 @@ class PackedSubsteps {
 
     void solve(Solver &sim) const {
         using namespace btClothSimd;
-        btCloth::SpringFast::SolveStandardFast(sim.plan,sim.aligned.data(),1,
-            sim.stretch_limit,sim.compression_limit,sim.standard_rest_scale(),1,width);
+        for (int i=0; i<sim.standard_iterations; ++i)
+            btCloth::SpringFast::SolveStandardFast(sim.plan,sim.aligned.data(),1,
+                sim.stretch_limit,sim.compression_limit,sim.standard_rest_scale(),1,width);
         const V one=VectorSetFloat1(1.f);
-        for (const auto &g : groups) {
-            __m128 a=_mm_load_ps(&sim.aligned[g.ids[0]].x), b=_mm_load_ps(&sim.aligned[g.ids[1]].x);
-            __m128 c=_mm_load_ps(&sim.aligned[g.ids[2]].x), d=_mm_load_ps(&sim.aligned[g.ids[3]].x);
-            _MM_TRANSPOSE4_PS(a,b,c,d);
-            XYZ x{{V{a},V{b},V{c}}};
-            XYZ delta=x-XYZ::Gather(g.anchors,sim.current.data());
-            V sq=btCloth::Dot(delta,delta);
-            V active=VectorCompareGT(sq,g.rest_sq);
-            if (VectorMaskBits(active)) {
-                V len=VectorSqrt(VectorSelect(active,sq,one));
-                XYZ corrected=x+delta*((g.rest/len-one)*g.stiffness);
-                for (int k=0;k<3;++k) x[k]=VectorSelect(active,corrected[k],x[k]);
+        for (int pass=0;pass<sim.stretch_iterations;++pass) {
+            for (const auto &g : groups) {
+                __m128 a=_mm_load_ps(&sim.aligned[g.ids[0]].x), b=_mm_load_ps(&sim.aligned[g.ids[1]].x);
+                __m128 c=_mm_load_ps(&sim.aligned[g.ids[2]].x), d=_mm_load_ps(&sim.aligned[g.ids[3]].x);
+                _MM_TRANSPOSE4_PS(a,b,c,d);
+                XYZ x{{V{a},V{b},V{c}}};
+                XYZ delta=x-XYZ::Gather(g.anchors,sim.current.data());
+                V sq=btCloth::Dot(delta,delta);
+                V active=VectorCompareGT(sq,g.rest_sq);
+                if (VectorMaskBits(active)) {
+                    V len=VectorSqrt(VectorSelect(active,sq,one));
+                    XYZ corrected=x+delta*((g.rest/len-one)*g.stiffness);
+                    for (int k=0;k<3;++k) x[k]=VectorSelect(active,corrected[k],x[k]);
+                }
+                x.Scatter(g.ids,sim.current.data(),15);
             }
-            x.Scatter(g.ids,sim.current.data(),15);
+            if (pass+1<sim.stretch_iterations) for (size_t i=0;i<sim.current.size();++i) {
+                const Vec v=sim.current[i];
+                sim.aligned[i]={v.x,v.y,v.z,0};
+            }
         }
     }
 #endif
@@ -144,7 +151,7 @@ public:
         groups.clear();
         pins.clear();
         if (width<4 || links.size()<4 || links.size()!=sim.movable.size() || sim.aligned.empty()
-            || !sim.stretch.empty() || !sim.bend.empty() || !sim.reference_pose.empty()) return;
+            || !sim.stretch.empty() || !sim.bend.empty() || !sim.distance_springs.empty()) return;
         for (Vec f : sim.forces) if (f.x || f.y || f.z) return;
         for (size_t j=0;j<links.size();++j) {
             const Link &e=links[j];

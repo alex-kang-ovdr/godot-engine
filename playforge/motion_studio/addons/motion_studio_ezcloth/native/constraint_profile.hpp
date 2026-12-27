@@ -14,7 +14,7 @@ inline const char *pose_key(const Dictionary &settings, std::initializer_list<co
 }
 
 inline const char *pose_mask_key(const Dictionary &settings) {
-    return pose_key(settings, {"referencePoseMask", "reference_pose_mask", "distanceMask", "distance_mask", "localRangeMask", "local_range_mask"});
+    return pose_key(settings, {"distanceSpringMask", "referencePoseMask", "reference_pose_mask", "distanceMask", "distance_mask", "localRangeMask", "local_range_mask"});
 }
 
 // Single-iteration profile data. Rest data comes from the source rig, not
@@ -199,10 +199,11 @@ class ConstraintProfile {
             p[i]={v.x,v.y,v.z,0};
         }
         if (!sim.pairs.empty()) {
-            btCloth::SpringFast::SolveStandardFast(sim.plan,p,1,1,1,sim.standard_rest_scale(),1,width,
-                btCloth::SpringFast::ESchedulerMode::ExactDag,units==1);
+            for (int i=0; i<sim.standard_iterations; ++i)
+                btCloth::SpringFast::SolveStandardFast(sim.plan,p,1,1,1,sim.standard_rest_scale(),1,width,
+                    btCloth::SpringFast::ESchedulerMode::ExactDag,units==1);
         }
-        for (const Block &q:blocks) {
+        for (int pass=0;pass<sim.bend_iterations;++pass) for (const Block &q:blocks) {
             XYZ a=load4(p,q.ids[0]), b=load4(p,q.ids[1]), c=load4(p,q.ids[2]), d=load4(p,q.ids[3]);
             XYZ e=d-c, n=cross4(e,a-c), m=cross4(b-c,e);
             V u=inv4(n), v=inv4(m);
@@ -235,7 +236,8 @@ public:
     const auto &radial_indices() const { return min_only ? radial_active : reference_pose_active; }
     int active_reference_pose_count() const { return min_only && !limit_reference_pose_travel ? 0 : static_cast<int>(radial_indices().size()); }
     int active_min_normal_count() const { return min_enabled ? static_cast<int>(reference_pose_active.size()) : 0; }
-    bool configure(Surface &s, const Dictionary &data, const PackedInt32Array &indices, float scale, bool reference_pose_off=false) {
+    bool configure(Surface &s, const Dictionary &data, const PackedInt32Array &indices, float scale,
+                   bool reference_pose_off=false, bool bend_enabled=true) {
         units=scale;
         for (float &r:s.travel) r*=units*.01f;
         triangle_ids.assign(indices.ptr(),indices.ptr()+indices.size());
@@ -313,7 +315,7 @@ public:
             }
         }
         quads.clear();
-        if (data.has("quads")) {
+        if (bend_enabled && data.has("quads")) {
             PackedFloat32Array raw_q = data.get("quads", PackedFloat32Array());
             if (!raw_q.is_empty()) {
                 auto rows=read("quads",10);
@@ -400,9 +402,9 @@ public:
         }
         if (sim.has_interactions()) sim.apply_inputs(dt);
         // Apply reference pose/normal leash ONLY on root-masked/active vertices (long-chain tips skip this entirely).
-        if (!min_only) for (int i:reference_pose_active) {
+        if (!min_only) for (int pass=0;pass<sim.distance_iterations;++pass) for (int i:reference_pose_active) {
             Vec pred=x[i];
-            Vec delta=pred-s.targets[i];
+            Vec delta=pred-s.centres()[i];
             float r=s.travel[i];
             if (tapered) {
                 // Project both limits using the same normalized direction.
@@ -426,35 +428,39 @@ public:
             }
             float z=dot(delta,normal[i]);
             delta+=normal[i]*(std::clamp(z,0.f,limits[i])-z);
-            x[i]=s.targets[i]+delta;
+            x[i]=s.centres()[i]+delta;
         }
         if (sim.curve.enabled || !packed_solve(sim,width)) {
             sim.solve_standard(width,1);
-            bend(x);
+            for (int pass=0;pass<sim.bend_iterations;++pass) bend(x);
         }
-        for (const Link &l:sim.stretch) {
-            Vec d=x[l.b]-x[l.a];
-            float sq=dot(d,d);
-            if (units!=1) {
-                if (sq>l.rest*l.rest) x[l.b]+=d*((l.rest/std::sqrt(sq)-1)*l.stiffness);
-            } else if (sq>1.e-16f) {
-                float inv=inv_sqrt(sq);
-                x[l.b]+=d*inv*(std::min(0.f,l.rest-sq*inv)*l.stiffness);
+        for (int pass=0;pass<sim.stretch_iterations;++pass) {
+            for (const Link &l:sim.stretch) {
+                Vec d=x[l.b]-x[l.a];
+                float sq=dot(d,d);
+                if (units!=1) {
+                    if (sq>l.rest*l.rest) x[l.b]+=d*((l.rest/std::sqrt(sq)-1)*l.stiffness);
+                } else if (sq>1.e-16f) {
+                    float inv=inv_sqrt(sq);
+                    x[l.b]+=d*inv*(std::min(0.f,l.rest-sq*inv)*l.stiffness);
+                }
             }
         }
         sim.project_volume(s.targets);
         // Enforce the one-sided plane after stretch, before contact projection.
-        if (min_only && limit_reference_pose_travel) for (int i:radial_active) {
-            const Vec delta=x[i]-s.targets[i];
+        if (min_only && limit_reference_pose_travel) for (int pass=0;pass<sim.distance_iterations;++pass) for (int i:radial_active) {
+            const Vec delta=x[i]-s.centres()[i];
             const float r=s.travel[i], sq=dot(delta,delta);
             if (sq>r*r) {
-                const Vec bound=s.targets[i]+delta*(r/std::sqrt(sq));
+                const Vec bound=s.centres()[i]+delta*(r/std::sqrt(sq));
                 const float k=radial_strength(i);
                 x[i]=k==1.f ? bound : x[i]+(bound-x[i])*k;
             }
         }
+        // Minimum-normal clearance is its own enable-controlled constraint and
+        // stays independent of the radial distance pass count.
         if (min_only && min_enabled) for (int i:reference_pose_active) {
-            float z=dot(x[i]-s.targets[i],normal[i]);
+            float z=dot(x[i]-s.centres()[i],normal[i]);
             if (z<limits[i]) x[i]+=normal[i]*(limits[i]-z);
         }
         // Small rigs are cheaper to scan directly than to pack and refresh.

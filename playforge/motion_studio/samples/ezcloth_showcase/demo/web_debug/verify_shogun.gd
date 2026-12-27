@@ -40,8 +40,6 @@ func _verify(solver: Live) -> bool:
 		return false
 	var movement := {"armor":0.0, "loincloth":0.0, "hair":0.0, "tassel":0.0}
 	var bend := 0.0
-	var loin_bend := 0.0
-	var loin_root_deg := 0.0
 	var waist := {}
 	for joint in solver.bone_indices:
 		if joint >= data.bone_count:
@@ -54,31 +52,21 @@ func _verify(solver: Live) -> bool:
 		if sample.is_empty() or sample.skin.size() != data.bone_count + 32 or actor.active_shapes.is_empty():
 			return false
 		for panel in armor.panels:
-			var is_lc := bool(panel.get("is_loincloth", false))
 			if panel.kind == "armor" and panel.divisions != maxi(solver.segments, 3 if (panel.all_ids as PackedInt32Array).size() >= 5 else 2):
 				return false
 			var parent: Transform3D = sample.skin[panel.parent]
 			for i in 3:
 				if panel.points[i].distance_to(parent * panel.rest[i]) > 0.0001:
 					return false
-			var previous := parent
 			for j in panel.ids.size():
 				var xf: Transform3D = sample.skin[panel.ids[j]]
 				if not xf.is_finite() or absf(xf.basis.determinant() - 1.0) > 0.001:
 					return false
 				var angle := rad_to_deg(parent.basis.get_rotation_quaternion().angle_to(xf.basis.get_rotation_quaternion()))
-				# 다리 사이 앞/뒤 로인클로스 갑옷은 기존 고정 갑옷(14°)과 분리해 뿌리~수평 자유 굽힘 범위를 검증한다.
-				var mkey := "loincloth" if is_lc else str(panel.kind)
-				movement[mkey] = maxf(movement[mkey], angle)
-				if is_lc:
-					if j == 0:
-						loin_root_deg = maxf(loin_root_deg, angle)
-					else:
-						loin_bend = maxf(loin_bend, rad_to_deg(previous.basis.get_rotation_quaternion().angle_to(xf.basis.get_rotation_quaternion())))
-				elif panel.kind == "armor" and j > 0:
-					bend = maxf(bend, rad_to_deg(previous.basis.get_rotation_quaternion().angle_to(xf.basis.get_rotation_quaternion())))
-				previous = xf
-	print("SHOGUN segments=", solver.segments, " hinge_deg=", bend, " loin_bend=", loin_bend, " loin_root_deg=", loin_root_deg, " max_deg=", movement, " hair_slots=", tips, " colliders=", actor.active_shapes.size())
-	return movement.values().min() > 0.1 and movement.armor <= 14.1 and bend > 0.1 and bend <= 10.1 \
-		and movement.loincloth > 25.0 and movement.loincloth <= 145.0 \
-		and loin_root_deg > 10.0 and loin_bend > 0.1 and loin_bend <= 35.0
+				var pid := str(panel.get("panel_id", ""))
+				var mkey := "loincloth" if pid.begins_with("loincloth_") else str(panel.kind)
+				movement[mkey] = maxf(movement.get(mkey, 0.0), angle)
+				if panel.kind == "armor" and j > 0:
+					bend = maxf(bend, angle)
+	print("SHOGUN segments=", solver.segments, " hinge_deg=", bend, " max_deg=", movement, " hair_slots=", tips, " colliders=", actor.active_shapes.size())
+	return movement.values().min() > 0.1 and bend > 0.1

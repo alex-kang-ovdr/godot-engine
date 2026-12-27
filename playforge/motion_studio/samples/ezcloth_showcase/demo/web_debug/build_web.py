@@ -348,7 +348,11 @@ def stage_live_solver() -> None:
     (STAGE_DIR / "scripts").mkdir(parents=True, exist_ok=True)
     (STAGE_DIR / "core").mkdir(exist_ok=True)
     shutil.copy2(PROJECT_ROOT / "core/oda_motion.gd", STAGE_DIR / "core" / "oda_motion.gd")
-    for name in ("paragon_motion", "paragon_ten", "sparrow_rogue", "ten", "ten_motion", "hair_ten", "wet_load"):
+    profiles = STAGE_DIR / "scripts" / "ezcloth_profiles"
+    profiles.mkdir(exist_ok=True)
+    for source in (PROJECT_ROOT / "scripts" / "ezcloth_profiles").glob("*.gd"):
+        shutil.copy2(source, profiles / source.name)
+    for name in ("sim_graphs", "paragon_motion", "paragon_ten", "sparrow_rogue", "ten", "ten_motion", "hair_ten", "wet_load"):
         shutil.copy2(PROJECT_ROOT / "scripts" / (name + ".gd"), STAGE_DIR / "scripts" / (name + ".gd"))
 
 

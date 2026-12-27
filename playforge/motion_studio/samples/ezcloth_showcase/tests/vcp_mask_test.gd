@@ -1,0 +1,60 @@
+extends SceneTree
+const Contacts = preload("res://scripts/part_contacts.gd")
+const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
+func _initialize():
+	run.call_deferred()
+
+func run():
+	var points := PackedVector3Array([Vector3.ZERO,Vector3(0.08,0,0),Vector3(0,0.08,0)])
+	var shape := {"type":"sphere","radius":0.002,"transform":Transform3D(Basis.IDENTITY,(points[1]+points[2])/3.0),"virtualCollisionPointCollisionEnabled":false}
+	var cloth := Cloth.new()
+	assert(cloth.configure(points,PackedInt32Array([0,1,2]),PackedFloat32Array([1,1,1]),{"gravity":{"z":0.0},"particleRadius":0.1,"virtualCollisionMode":"centroid","colliders":[shape]}))
+	var solver = cloth.solver
+	var shapes = solver.get_collision_set()
+	assert(shapes.get_vcp_count()==0 and not shapes.set_vcp_enabled(1,true))
+	for enabled in [false,true,false]:
+		assert(shapes.set_vcp_enabled(0,enabled) and shapes.is_vcp_enabled(0)==enabled)
+		for reset in [true,false]: solver.advance(points,PackedVector4Array(),Transform3D.IDENTITY,Vector3.ZERO,1.0/60,reset)
+		assert((solver.get_collision_stats().virtual_contacts>0)==enabled)
+	shape.transform.origin = Vector3(0.001,0,0)
+	assert(shapes.configure([shape]))
+	var result: PackedVector3Array
+	for reset in [true,false]: result = solver.advance(points,PackedVector4Array(),Transform3D.IDENTITY,Vector3.ZERO,1.0/60,reset)
+	assert(result[0].distance_to(points[0])>0.0001)
+	print("PASS VCP mask independent of particle contacts")
+	var lab = preload("res://demo/cutting_lab.tscn").instantiate()
+	root.add_child(lab)
+	lab.set_physics_process(false)
+	lab.load_actor("tachy")
+	assert(lab.set_chest_mode("D"))
+	var g = lab.sim_graphs
+	assert(Contacts.vcp_selection(lab,"chest").size()==32)
+	assert(Contacts.toggle(lab,"chest",false,0,true))
+	assert(Contacts.toggle(lab,"chest",false,4,true))
+	assert(Contacts.selection(lab,"chest",false).size()==36)
+	var json: String = g.profile_json()
+	g.start(lab)
+	g.restore(lab,json)
+	lab.pose(1.0/60)
+	var restored = lab.dynamics.patches[0].solver.get_collision_set()
+	assert(restored.get_vcp_count()==32 and restored.is_vcp_enabled(0) and not restored.is_vcp_enabled(4))
+	print("PASS VCP selection roundtrip")
+	for lod in [1,2,0]:
+		assert(lab.set_lod_level(lod))
+		lab.pose(1.0/60)
+		var patch = lab.dynamics.patches[0]
+		assert(patch.settings.virtualCollisionMode == ["centroid","centroid","off"][lod])
+		assert(patch.solver.read_spring_counts().virtual_points == [364,180,0][lod])
+		assert(patch.solver.get_collision_set().get_vcp_count()==32)
+		assert(not patch.solver.get_collision_set().is_vcp_enabled(4))
+		assert(not g.dirty)
+	assert(g.change(lab,"ez_virtual_collision_mode_set",{"part":"chest","value":2}))
+	assert(lab.set_lod_level(1))
+	assert(lab.dynamics.patches[0].settings.virtualCollisionMode=="off")
+	assert(g.change(lab,"ez_curve_reset",{"part":"chest","graph":"contact"}))
+	lab.pose(1.0/60)
+	assert(lab.dynamics.patches[0].settings.virtualCollisionMode=="centroid")
+	assert(Contacts.vcp_selection(lab,"chest").has(4))
+	print("PASS automatic LOD, manual override, mask retention and reset")
+	lab.free()
+	quit()

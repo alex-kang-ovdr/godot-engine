@@ -37,7 +37,7 @@ func run() -> void:
 		joints.append(joint)
 		palette.append(Transform3D.IDENTITY)
 	var failed := ids.size() < 500
-	for clip in 5:
+	for clip in 4:
 		lab.idle.set_clip(clip)
 		var worst := -INF
 		var outside := 0

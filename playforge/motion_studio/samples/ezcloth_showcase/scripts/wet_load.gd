@@ -1,21 +1,22 @@
 extends RefCounted
+const Profile = preload("res://scripts/ezcloth_profiles/wet.gd")
 ## Saturated mass / dry mass and exposed wind area / dry area.
 ## Evaluate per ribbon or panel, without resetting the native solver or changing its pins.
-const SHRINK := 0.03
-const PONYTAIL_SHRINK := 0.06
+const SHRINK = Profile.SHRINK
+const PONYTAIL_SHRINK = Profile.PONYTAIL_SHRINK
 # Short two-bone panels need more contraction than long ribbons.
-const SHORT_HAIR_SHRINK := 0.18
-const SHORT_HAIR := Vector2(2.60, 0.75)
-const BANG := Vector2(1.65, 0.50)
-const SIDE := Vector2(1.40, 0.60)
+const SHORT_HAIR_SHRINK = Profile.SHORT_HAIR_SHRINK
+const SHORT_HAIR = Profile.SHORT_HAIR
+const BANG = Profile.BANG
+const SIDE = Profile.SIDE
 # Long ponytail ribbons share the gust even when only some tips are saturated.
 # With mass scaling the saturated wind response is 0.80 / 1.20 of dry.
-const TAIL := Vector2(1.20, 0.80)
-const LONG := Vector2(2.60, 0.42)
-const TIE := Vector2(1.75, 0.45)
-const WAIST := Vector2(2.80, 0.40)
-const TASSEL := Vector2(2.00, 0.46)
-const LEATHER := Vector2(1.55, 0.65)
+const TAIL = Profile.TAIL
+const LONG = Profile.LONG
+const TIE = Profile.TIE
+const WAIST = Profile.WAIST
+const TASSEL = Profile.TASSEL
+const LEATHER = Profile.LEATHER
 
 static func scales(region:Vector2, wet:float) -> Vector2:
 	return Vector2.ONE.lerp(region,clampf(wet,0.0,1.0))

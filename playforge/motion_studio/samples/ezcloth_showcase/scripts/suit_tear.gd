@@ -78,51 +78,76 @@ var _surface_frames: Array[Dictionary] = []
 var mapped_vertices := 0
 var mapping_bind_us := 0
 
+var _surface_role := "eve"
+
 func _surface_links(vertices: PackedVector3Array, role: String) -> PackedFloat32Array:
 	var begin := Time.get_ticks_usec()
 	var links := PackedFloat32Array()
 	links.resize(vertices.size()*4)
 	var joint_y := _rig.get_bone_global_rest(_rig.find_bone("Ab-L-Breast")).origin.y
-	var grid := PackedVector3Array()
-	for row in Chest.SURFACE_ROWS.size():
-		for col in 7:
-			grid.append(Chest.surface_point(role,row,col))
+	_surface_role = role
+	var grids: Array[PackedVector3Array] = []
+	for lod in 3:
+		var points := PackedVector3Array()
+		for row in Chest.LOD_ROWS[lod]: points.append_array(Chest.grid_row(role,row,lod))
+		grids.append(points)
 	for index in vertices.size():
 		var p := vertices[index]
 		if p.z < 0.025 or absf(p.x) > 0.125 or absf(p.y-joint_y) > 0.075: continue
 		var xy := Vector2(absf(p.x),p.y-joint_y)
 		for lod in 3:
 			var rows: Array = Chest.LOD_ROWS[lod]
-			var cols: Array = Chest.LOD_COLS[lod]
+			var stride := Chest.grid_columns(role,lod)
+			var grid := grids[lod]
 			if xy.y > grid[0].y or xy.y < grid[-1].y: break
 			var r := 0
-			while r+2 < rows.size() and xy.y < grid[rows[r+1]*7].y: r += 1
-			var top: int = rows[r]*7
-			var bottom: int = rows[r+1]*7
+			while r+2 < rows.size() and xy.y < grid[(r+1)*stride].y: r += 1
+			var top: int = r*stride
+			var bottom: int = (r+1)*stride
 			var v := inverse_lerp(grid[top].y,grid[bottom].y,xy.y)
+			# Intersect this Y slice with each triangle. The side turns back
+			# toward the torso, so X alone cannot identify a column.
+			var point := Vector3(xy.x,xy.y,p.z)
 			var c := 0
-			while c+2 < cols.size() and xy.x > lerpf(grid[top+cols[c+1]].x,grid[bottom+cols[c+1]].x,v): c += 1
-			var a := grid[top+cols[c]]
-			var b := grid[top+cols[c+1]]
-			var d := grid[bottom+cols[c]]
-			var e := grid[bottom+cols[c+1]]
-			var x := xy.x - lerpf(a.x,d.x,v)
-			var u := x / (b.x-a.x)
-			var second := u+v > 1.0
-			if second:
-				u = (lerpf(b.x,e.x,v)-xy.x)/(e.x-d.x)
-				v = 1.0-v
+			var u := 0.0
+			var second := false
+			var best := INF
+			for col in stride-1:
+				var a := grid[top+col]
+				var b := grid[top+col+1]
+				var d := grid[bottom+col]
+				var e := grid[bottom+col+1]
+				var dir := b-a
+				var diff := point-a.lerp(d,v)
+				var t := clampf(diff.dot(dir)/dir.length_squared(),0,1-v)
+				var dist := (diff-dir*t).length_squared()
+				if dist < best:
+					best = dist
+					c = col
+					u = t
+					second = false
+				dir = d-e
+				diff = point-b.lerp(e,v)
+				t = clampf(diff.dot(dir)/dir.length_squared(),0,v)
+				dist = (diff-dir*t).length_squared()
+				if dist < best:
+					best = dist
+					c = col
+					u = t
+					second = true
+			if second: v = 1.0-v
 			if lod == 0:
-				if u < 0.0: break
-				var z := e.z*(1.0-u-v)+d.z*u+b.z*v if second else a.z*(1.0-u-v)+b.z*u+d.z*v
-				var fade := (1.0-smoothstep(0.025,0.055,absf(z-p.z))) * smoothstep(0.005,0.022,xy.x)
+				var fade := (1.0-smoothstep(0.025,0.055,sqrt(best))) * smoothstep(0.005,0.022,xy.x)
 				if fade <= 0.0: break
 				links[4*index+3] = fade
 				mapped_vertices += 1
-			var k := r*cols.size()+c
-			if p.x < 0: k += rows.size()*cols.size()
+			var k := r*stride+c
+			if p.x < 0: k += rows.size()*stride
 			var wu := clampi(roundi(u*255.0),0,255)
 			var wv := clampi(roundi(v*255.0),0,255-wu)
+			# Float32 has two-unit spacing above 2^24. Preserve the
+			# triangle and avoid rounding the last weight into the next byte.
+			if k >= 128: wv &= ~1
 			links[index*4+lod] = float(((k*2+int(second))<<16) | (wu<<8) | wv)
 	mapping_bind_us += Time.get_ticks_usec()-begin
 	return links
@@ -157,7 +182,7 @@ func _bind_frames(lod: int) -> void:
 		var links: PackedFloat32Array = a[Mesh.ARRAY_CUSTOM1]
 		var frame = ClassDB.instantiate("EzClothSurfaceFrame")
 		if not frame.bind_surface([a[Mesh.ARRAY_VERTEX],a[Mesh.ARRAY_NORMAL],a[Mesh.ARRAY_INDEX],
-				a[Mesh.ARRAY_BONES],a[Mesh.ARRAY_WEIGHTS]],links,lod,Chest.LOD_COLS[lod].size(),112): continue
+				a[Mesh.ARRAY_BONES],a[Mesh.ARRAY_WEIGHTS]],links,lod,Chest.grid_columns(_surface_role,lod),Chest.SURFACE_CAPACITY): continue
 		var ids: PackedInt32Array = frame.bind_indices()
 		var bones := PackedInt32Array()
 		var rests: Array[Transform3D] = []
@@ -176,11 +201,13 @@ func _bind_frames(lod: int) -> void:
 func set_surface_mode(enabled: bool, lod: int) -> void:
 	_bind_frames(lod if enabled else -1)
 	for mat in [_material,lace]:
-		if mat: Deform.surface_lod(mat, lod if enabled else -1)
+		if mat:
+			mat.set_shader_parameter("surface_stride",Chest.grid_columns(_surface_role,lod))
+			Deform.surface_lod(mat, lod if enabled else -1)
 
 func upload_surface(deltas: PackedVector3Array) -> void:
-	Deform.surface_motion(_material, deltas)
-	if lace: Deform.surface_motion(lace, deltas)
+	_material.set_shader_parameter("surface_motion",deltas)
+	if lace: lace.set_shader_parameter("surface_motion",deltas)
 	if _surface_frames.is_empty(): return
 	var local := Transform3D(_body.global_basis.transposed(),Vector3.ZERO) * deltas
 	for section in _surface_frames:

@@ -87,7 +87,7 @@ func run() -> void:
 				push_error("Invalid render triangle or displacement at LOD " + str(lod))
 				quit(1)
 				return
-			if lab.dynamics.render_deltas.size() != 112 or lab.dynamics.surface_delta[0] != Vector3.ZERO:
+			if lab.dynamics.render_deltas.size() != 224:
 				quit(1)
 				return
 		print("PASS ",role," direct surface LOD")
@@ -109,7 +109,7 @@ func check_links(lab, lod: int) -> bool:
 		var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var links: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM1]
 		var motion: PackedVector3Array = mat.get_shader_parameter("surface_motion")
-		if motion.size() != 112 or links.size() != vertices.size()*4: return false
+		if motion.size() != 224 or links.size() != vertices.size()*4: return false
 		for i in vertices.size():
 			var gain := links[i*4+3]
 			if gain == 0: continue

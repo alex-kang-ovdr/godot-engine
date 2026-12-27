@@ -1,12 +1,13 @@
 extends RefCounted
+const Profile = preload("res://scripts/ezcloth_profiles/wet.gd")
 const Deform = preload("res://addons/playforge_material_deform/runtime/deform_binder.gd")
 
 const SLOT_COUNT := Deform.Limits.WET_SPOTS
-const DRY_DELAY := 2.0
-const DRY_DURATION := 3.0
-const SHOT_TIME := 0.34
-const REPEAT_INTERVAL := 0.14
-const PULSE_LENGTH := 0.155
+const DRY_DELAY = Profile.DRY_DELAY
+const DRY_DURATION = Profile.DRY_DURATION
+const SHOT_TIME = Profile.SHOT_TIME
+const REPEAT_INTERVAL = Profile.REPEAT_INTERVAL
+const PULSE_LENGTH = Profile.PULSE_LENGTH
 const JET_SEGMENTS := 8
 const DROPLET_CAPACITY := 64
 const INSTANCE_CAPACITY := SLOT_COUNT * JET_SEGMENTS + DROPLET_CAPACITY
@@ -276,7 +277,7 @@ func _complete_shot(shot: Dictionary) -> void:
 		var direction := Vector3(_rng.randf_range(-1.0, 1.0), _rng.randf_range(0.1, 1.0), _rng.randf_range(-1.0, 1.0)).normalized()
 		_droplets.append({
 			"position": target + direction * _rng.randf_range(0.0, 0.018),
-			"velocity": direction * _rng.randf_range(0.16, 0.52) + Vector3.UP * _rng.randf_range(0.08, 0.24),
+
 			"age": 0.0,
 			"life": _rng.randf_range(0.22, 0.55),
 			"size": _rng.randf_range(0.0015, 0.005),
@@ -345,10 +346,6 @@ func _update_droplets(dt: float) -> void:
 		if age >= float(drop["life"]):
 			_droplets.remove_at(i)
 			continue
-		var velocity: Vector3 = drop["velocity"]
-		velocity.y -= 1.6 * dt
-		drop["velocity"] = velocity
-		drop["position"] = (drop["position"] as Vector3) + velocity * dt
 		drop["age"] = age
 		_droplets[i] = drop
 

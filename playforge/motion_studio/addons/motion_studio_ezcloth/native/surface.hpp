@@ -25,6 +25,9 @@ struct Surface {
     std::vector<Vec> rest_pos;
     std::vector<std::array<int, 4>> bend_quads;
     std::vector<Vec> targets, offsets;
+    // Optional independent DistanceSpring centres. Pins and volume keep their original drivers.
+    std::vector<Vec> distance_targets;
+    const std::vector<Vec> &centres() const { return distance_targets.empty() ? targets : distance_targets; }
     std::vector<float> weights, travel;
     std::vector<float> reference_pose_mask;
     bool weighted_travel=false;
@@ -50,7 +53,7 @@ struct Surface {
         sim.standard.clear();
         sim.stretch.clear();
         sim.bend.clear();
-        sim.reference_pose.clear();
+        sim.distance_springs.clear();
         const auto &p = rest_pos;
         const auto &m = sim.inv_mass;
         if (standard_k > 0.f) {
@@ -99,7 +102,7 @@ struct Surface {
                 const bool sphere_active = max_d >= 0.f && eff_dk > 0.f;
                 const bool normal_active = eff_nk > 0.f && normal_in_range;
                 if (!sphere_active && !normal_active) continue;
-                sim.reference_pose.push_back({i, max_d, eff_dk, min_normal_cm, max_normal_cm, eff_nk});
+                sim.distance_springs.push_back({i, max_d, eff_dk, min_normal_cm, max_normal_cm, eff_nk});
             }
         }
     }
@@ -199,30 +202,36 @@ struct Surface {
                 if (wa > 0.f) x[link.a] += d * (corr * wa);
                 if (wb > 0.f) x[link.b] -= d * (corr * wb);
             }
-            for (const Link &link : sim.stretch) {
-                const float wb = m[link.b];
-                if (wb <= 0.f) continue;
-                const Vec d = x[link.b] - x[link.a];
-                const float sq = dot(d, d);
-                if (link.rest >= 0.f && sq <= link.rest * link.rest) continue;
-                const float len = std::sqrt(sq);
-                const float corr = (len - link.rest) * std::clamp(link.stiffness, 0.f, 1.f) * 0.35f;
-                x[link.b] -= d * (corr / len);
-            }
-            for (const Bend &quad : sim.bend) {
-                Vec delta{};
-                for (int j = 0; j < 4; ++j) delta += x[quad.ids[j]] * quad.weights[j];
-                for (int j = 0; j < 4; ++j) {
-                    const int i = quad.ids[j];
-                    if (m[i] > 0.f) x[i] += delta * (quad.factors[j] * 0.28f);
+            for (int pass=0; pass<sim.stretch_iterations; ++pass) {
+                for (const Link &link : sim.stretch) {
+                    const float wb = m[link.b];
+                    if (wb <= 0.f) continue;
+                    const Vec d = x[link.b] - x[link.a];
+                    const float sq = dot(d, d);
+                    if (link.rest >= 0.f && sq <= link.rest * link.rest) continue;
+                    const float len = std::sqrt(sq);
+                    const float corr = (len - link.rest) * std::clamp(link.stiffness, 0.f, 1.f) * 0.35f;
+                    x[link.b] -= d * (corr / len);
                 }
             }
-            if (!sim.reference_pose.empty()) {
-                for (const ReferencePose &limit : sim.reference_pose) {
-                    if (m[limit.ParticleIndex] <= 0.f) continue;
-                    const int index = 0;
-                    btCloth::Spring::TBatch<float, ReferencePose, Vec> batch{&limit, &index, x.data()};
-                    batch.SolveDistance(prev.data(), sim.shape.data(), sim.normals.data(), 1.f, true);
+            for (int pass=0; pass<sim.bend_iterations; ++pass) {
+                for (const Bend &quad : sim.bend) {
+                    Vec delta{};
+                    for (int j = 0; j < 4; ++j) delta += x[quad.ids[j]] * quad.weights[j];
+                    for (int j = 0; j < 4; ++j) {
+                        const int i = quad.ids[j];
+                        if (m[i] > 0.f) x[i] += delta * (quad.factors[j] * 0.28f);
+                    }
+                }
+            }
+            if (!sim.distance_springs.empty()) {
+                for (int pass=0; pass<sim.distance_iterations; ++pass) {
+                    for (const DistanceSpring &limit : sim.distance_springs) {
+                        if (m[limit.ParticleIndex] <= 0.f) continue;
+                        const int index = 0;
+                        btCloth::Spring::TBatch<float, DistanceSpring, Vec> batch{&limit, &index, x.data()};
+                        batch.SolveDistance(prev.data(), sim.shape.data(), sim.normals.data(), 1.f, true);
+                    }
                 }
             }
             sim.project_volume(targets);
@@ -306,7 +315,19 @@ struct Surface {
                 float depth=pl.bound-dot(offsets[pl.i],pl.normal);
                 if (depth>0) { offsets[pl.i]+=pl.normal*depth; changed=true; }
             }
-            if (reference_pose_mask.empty()) {
+            if (!distance_targets.empty()) {
+                for (int pass=0;pass<sim.distance_iterations;++pass) {
+                    for (int i : reference_pose_active) {
+                        const Vec delta=offsets[i]+(targets[i]-distance_targets[i]);
+                        const float sq=dot(delta,delta);
+                        if (sq>travel[i]*travel[i]) {
+                            const float strength=weighted_travel ? reference_pose_mask[i] : 1.f;
+                            offsets[i]+=delta*((travel[i]/std::sqrt(sq)-1.f)*strength);
+                            changed=true;
+                        }
+                    }
+                }
+            } else if (reference_pose_mask.empty()) {
                 for (int i=0; i<int(p.size()); ++i) {
                     if (!sim.inv_mass[i] || travel[i] <= 0.f) continue;
                     float sq=dot(offsets[i],offsets[i]);
@@ -316,7 +337,10 @@ struct Surface {
                     }
                 }
             } else {
-                for (int i : reference_pose_active) {
+                // A hard radius is idempotent. Weighted limits need each pass
+                // even when the reference uses the ordinary pose targets.
+                const int repeats=weighted_travel ? sim.distance_iterations : 1;
+                for (int repeat=0; repeat<repeats; ++repeat) for (int i : reference_pose_active) {
                     float sq=dot(offsets[i],offsets[i]);
                     if (sq>travel[i]*travel[i]) {
                         const float scale=travel[i]/std::sqrt(sq);

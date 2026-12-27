@@ -20,11 +20,13 @@ inline bool pack_fold_links(Solver &sim, float stiffness) {
 }
 
 inline void project_tethers(Solver &sim, const std::vector<Link> &tethers) {
-    for (const Link &link : tethers) {
-        const Vec d = sim.current[link.b] - sim.current[link.a];
-        const float sq = dot(d, d);
-        if (sq > link.rest * link.rest)
-            sim.current[link.b] += d * ((link.rest / std::sqrt(sq) - 1.f) * link.stiffness);
+    for (int pass=0;pass<sim.stretch_iterations;++pass) {
+        for (const Link &link : tethers) {
+            const Vec d = sim.current[link.b] - sim.current[link.a];
+            const float sq = dot(d, d);
+            if (sq > link.rest * link.rest)
+                sim.current[link.b] += d * ((link.rest / std::sqrt(sq) - 1.f) * link.stiffness);
+        }
     }
 }
 

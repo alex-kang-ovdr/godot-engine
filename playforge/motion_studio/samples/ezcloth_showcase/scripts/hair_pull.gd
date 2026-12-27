@@ -1,9 +1,10 @@
 extends RefCounted
+const Profile = preload("res://scripts/ezcloth_profiles/interaction.gd")
 ## Drag a live strand through temporary EzCloth dynamic attachments.
 ## This tool never edits links, inverse masses, meshes, or HairCut state.
 
 const PICK_RADIUS_PX := 22.0
-const MAX_PULL := 0.19
+const MAX_PULL = Profile.HAIR_MAX_PULL
 
 var held := false
 
@@ -18,8 +19,6 @@ var _plane_normal := Vector3.ZERO
 var _target_local := Vector3.ZERO
 var _neighbors: Array[Dictionary] = []
 var _origin := Vector2.ZERO
-var _held_time := 0.0
-var _release_time := 0.0
 var _pick_distance := INF
 var active := false
 var _shogun_particle := -1
@@ -116,7 +115,7 @@ func move(screen: Vector2) -> void:
 		return
 	if _is_shogun:
 		var world_d: Vector3 = point - start
-		_target_local = (_actor.global_basis.inverse() * world_d).limit_length(0.11)
+		_target_local = (_actor.global_basis.inverse() * world_d).limit_length(Profile.PANEL_PULL_LIMIT)
 		return
 	var head: Variant = _head_transform()
 	if head == null:
@@ -139,7 +138,7 @@ func _cache_neighbors() -> void:
 	var grab:Dictionary = _hair.strands[_strand_id]
 	var row:=clampi(roundi(_row),1,grab.rows-1)
 	var anchor:=_mid(grab,row)
-	var radius:float=[0.088,0.245,0.155][grab.zone]
+	var radius:float=Profile.HAIR_RADII[grab.zone]
 	for id in _hair.strands.size():
 		var st:Dictionary=_hair.strands[id]
 		if st.zone!=grab.zone: continue
@@ -155,14 +154,14 @@ func _cache_neighbors() -> void:
 				distance=d
 				selected=r
 		var root_gap:=_mid(st,0).distance_to(_mid(grab,0))
-		var separation:float=distance*0.78+root_gap*0.22
+		var separation:float=distance*Profile.HAIR_DISTANCE+root_gap*Profile.HAIR_ROOT
 		var gain:=1.0-smoothstep(0.0,radius,separation)
 		if id==_strand_id: gain=1.0
 		elif grab.zone==_hair.Zone.PONYTAIL and rows==st.rows:
 			# The ponytail shares one tie, even where the tips fan out.
-			gain=0.40+0.53*gain
-		else: gain*=0.87
-		if gain<0.035: continue
+			gain=Profile.HAIR_MIN+Profile.HAIR_GAIN*gain
+		else: gain*=Profile.HAIR_NEIGHBOR
+		if gain<Profile.HAIR_CUTOFF: continue
 		var ribbon: Dictionary = {}
 		if _hair.ten == null:
 			continue
@@ -186,33 +185,24 @@ func _cache_neighbors() -> void:
 		if local_particles.is_empty():
 			continue
 		_neighbors.append({"id":id,"ribbon":ribbon,"particles":local_particles,"base_targets":base_targets,"factors":factors,"row":selected,
-			"gain":gain,"offset":Vector3.ZERO,"lag":1.0-gain})
+			"gain":gain})
 
 func advance(dt: float) -> void:
 	if _strand_id < 0 or dt <= 0.0: return
 	if _is_shogun:
-		if held: _held_time += dt
-		else: _release_time += dt
-		var strength := smoothstep(0.0, 0.07, _held_time)
-		strength *= 1.0 - smoothstep(0.0, 0.22, _release_time)
 		var panel: Dictionary = _actor.get_hair_lane_panel(_strand_id)
 		if panel.is_empty() or _actor.cut_hair_lanes.has(_strand_id):
 			_clear_drag()
-		elif strength > 0.0001:
+		elif held:
 			var delta: Vector3 = _actor.model.stage_xf.basis * _target_local
-			_actor.set_hair_pull_attachment(_strand_id, _shogun_particle, _shogun_base + delta, strength)
+			_actor.set_hair_pull_attachment(_strand_id, _shogun_particle, _shogun_base + delta, 1.0)
 		else:
 			_actor.clear_hair_pull_attachment(_strand_id, _shogun_particle)
 			_clear_drag()
 		return
-	if held: _held_time+=dt
-	else: _release_time+=dt
 	var live:=false
 	for lock in _neighbors:
-		var lag:float=lock.lag
-		var strength:=smoothstep(0.0,0.065+0.06*lag,_held_time)
-		strength*=1.0-smoothstep(0.0,0.20+0.10*lag,_release_time)
-		if strength<=0.0:
+		if not held:
 			_remove_lock_attachments(lock)
 			continue
 		var st:Dictionary=_hair.strands[lock.id]
@@ -220,12 +210,11 @@ func advance(dt: float) -> void:
 			_remove_lock_attachments(lock)
 			continue
 		live=true
-		lock.offset=lock.offset.lerp(_target_local,1.0-exp(-dt/(0.035+0.09*lag)))
 		var ribbon = lock.ribbon
 		for i in lock.particles.size():
 			var particle: int = lock.particles[i]
-			var target: Vector3 = lock.base_targets[i] + lock.offset * lock.factors[i]
-			if not ribbon.cloth.solver.set_dynamic_attachment(particle, target, strength * lock.gain):
+			var target: Vector3 = lock.base_targets[i] + _target_local * lock.factors[i]
+			if not ribbon.cloth.solver.set_dynamic_attachment(particle, target, lock.gain):
 				return
 	if not live:
 		_clear_drag()
@@ -295,8 +284,6 @@ func _clear_drag() -> void:
 	_plane_normal = Vector3.ZERO
 	_target_local = Vector3.ZERO
 	_neighbors.clear()
-	_held_time = 0.0
-	_release_time = 0.0
 	_shogun_particle = -1
 	_shogun_base = Vector3.ZERO
 	_pick_distance = INF

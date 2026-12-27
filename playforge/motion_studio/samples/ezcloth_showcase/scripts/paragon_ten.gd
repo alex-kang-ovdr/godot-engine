@@ -1,10 +1,12 @@
 extends "sparrow_rogue.gd"
+const TenData = preload("res://scripts/ezcloth_profiles/ten.gd")
 
 # Keep the imported APEX render binding, including signed barycentric weights
 # and the offset along the face normal. Only the low mesh goes to EzClothSolver.
 # Local-space accessories inherit rig rotation only. Fade discontinuous jumps in degrees/s.
-const RIG_ROTATION := [0, 0, 0, 0, 0, 0, 1, 1000, 2400, 0.85, 0]
-const MOTION := [0, 1, 2, 6, 0, 1, 1, 90, 180, 0, 1]
+const LOCAL_FRAME = TenData.LOCAL_FRAME
+const RIG_ROTATION = TenData.RIG_ROTATION
+const MOTION = TenData.MOTION
 var _last_shapes := {}
 var collider_frames: Array[Transform3D] = []
 var main_ns := 0
@@ -12,6 +14,7 @@ var rails_ns := 0
 
 const HeroMotion = preload("paragon_motion.gd")
 const SimGraphs = preload("res://scripts/sim_graphs.gd")
+const ShogunProfile = preload("res://scripts/ezcloth_profiles/shogun.gd")
 var graph_curves: Dictionary = {}
 
 func _load_motion(path: String, id: String) -> OdaMotion:
@@ -43,7 +46,7 @@ func load_character(json_path: String, motion_path: String = "") -> bool:
 	# and the authored angle limits, with the same clock as the main cloth.
 	for chain in strap_chains:
 		var opts: Dictionary = chain.cloth.settings.duplicate(true)
-		opts.subSteps = 1
+		opts.subSteps = TenData.CLOCK.subSteps
 		opts.packedConstraints = true
 		var rail := Cloth.new()
 		var mask := PackedFloat32Array()
@@ -58,24 +61,15 @@ func load_character(json_path: String, motion_path: String = "") -> bool:
 
 func _ten_defaults() -> void:
 	var hair := "hair" in str(cloak_section.name).to_lower()
-	default_settings.merge({
-		"targetFramerate": 60, "useFixedTimeStep": true, "subSteps": 1,
-		"gravity": {"x": 0.0, "y": 0.0, "z": -981.0},
-		"particleMass": 1.0 if hair else 0.03, "particleFriction": 0.42,
-		"particleRadius": 0.9 if hair else 0.8, "damping": 0.055 if hair else 0.048,
-		"worldDampingLocation": 0.18 if hair else 0.22,
-		"worldDampingRotation": 0.22 if hair else 0.28,
-		"standardStiffness": 0.98 if hair else 0.94,
-		"stretchStiffness": 1.0 if hair else 0.98, "bendStiffness": 0.24 if hair else 0.26,
-		"allowedStretch": 0.03 if hair else 0.04, "simulationMethod": SIM_PHASE_P_PROJECT,
-		"distanceRootBand": 0.40 if character_id == "sparrow_rogue" else (0.50 if hair else 0.28),
-	}, true)
+	default_settings.merge(TenData.CLOCK,true)
+	default_settings.merge(TenData.BASE.duplicate(true),true)
+	default_settings.merge(TenData.HAIR if hair else TenData.FABRIC,true)
+	default_settings.simulationMethod = SIM_PHASE_P_PROJECT
+	if character_id == "sparrow_rogue": default_settings.distanceRootBand = TenData.ROGUE_ROOT
 	# The waist hem needs a travel bound through the last row, even on fast turns.
 	var waist := character_id == "countess_shogun" and not hair
 	if waist:
-		default_settings.distanceRootBand = 1.0
-		default_settings.travelCapCm = 10.0
-		default_settings.damping = 0.97 # Damping per second, not per step.
+		default_settings.merge(ShogunProfile.SHOGUN_CLOAK_DEFAULTS, true)
 	sim_settings = default_settings.duplicate(true)
 	# Respect small authored ranges at the roots (notably Countess hair)
 	# without restoring the uncapped 3 m travel of the Rogue cape.
@@ -90,9 +84,7 @@ func reconfigure_cloak_alpha() -> bool:
 	# Imported studio presets may contain a different solver or tick rate.
 	simulation_method = SIM_PHASE_P_PROJECT
 	sim_settings.simulationMethod = simulation_method
-	sim_settings.subSteps = 1
-	sim_settings.targetFramerate = 60
-	sim_settings.useFixedTimeStep = true
+	sim_settings.merge(TenData.CLOCK,true)
 	var cfg := sim_settings.duplicate(true)
 	# Preserve the original mobility field used by render skinning and cut picking.
 	cfg.travelCm = sim_travel_cm
@@ -100,7 +92,7 @@ func reconfigure_cloak_alpha() -> bool:
 		var capped := sim_travel_cm.duplicate()
 		for i in capped.size(): capped[i] = minf(capped[i],cfg.travelCapCm)
 		cfg.travelCm = capped
-	cfg.sourceMotion = true
+	cfg.sourceMotion = TenData.FLAGS.sourceMotion
 	cfg.constraintProfile = _profile()
 	if cfg.constraintProfile.has("distanceMask"):
 		cfg.distanceMask = cfg.constraintProfile.distanceMask
@@ -265,7 +257,7 @@ func _profile() -> Dictionary:
 		return {}
 	var normal_cm := sim_travel_cm
 	if bool(sim_settings.get("useMaxNormalDist", false)):
-		var cap_cm := maxf(0.0, float(sim_settings.get("maxNormalDistCm", 25.0)))
+		var cap_cm := maxf(0.0, float(sim_settings.get("maxNormalDistCm", TenData.MAX_NORMAL_CM)))
 		normal_cm = PackedFloat32Array()
 		normal_cm.resize(sim_travel_cm.size())
 		for i in sim_travel_cm.size():
@@ -273,7 +265,7 @@ func _profile() -> Dictionary:
 	# Long-chain optimization: keep distance/normal constraints active only near fixed roots.
 	var en_dist := bool(sim_settings.get("enableLocalRange", true))
 	var is_hair := "hair" in str(cloak_section.name).to_lower()
-	var root_band := clampf(float(sim_settings.get("distanceRootBand", 0.40 if character_id == "sparrow_rogue" else (0.50 if is_hair else 0.28))), 0.0, 1.0)
+	var root_band := clampf(float(sim_settings.get("distanceRootBand", TenData.ROGUE_ROOT if character_id == "sparrow_rogue" else (TenData.HAIR if is_hair else TenData.FABRIC).distanceRootBand)), 0.0, 1.0)
 	var dist_mask := PackedFloat32Array()
 	dist_mask.resize(count)
 	for i in count:

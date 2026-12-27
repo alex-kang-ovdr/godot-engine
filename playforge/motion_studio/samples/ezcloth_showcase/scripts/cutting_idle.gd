@@ -3,11 +3,10 @@ extends RefCounted
 const Motion = preload("res://demo/web_debug/nm/sb_motion.gd")
 const DATA_PATH := "res://local/cutting_idle.json"
 const ARM_FOLD := 1
-const ARMS_CROSSED := 2
-const WALK := 3
-const ATTACK := 4
-const CLIP_LABELS := ["대기", "팔 모으기", "팔짱", "걷기", "공격"]
-const TRACKS := [0, 0, 0, 1, 2]
+const WALK := 2
+const ATTACK := 3
+const CLIP_LABELS := ["대기", "팔 모으기", "걷기", "공격"]
+const TRACKS := [0, 0, 1, 2]
 const ROLE_CLIPS := {
 	"eve": [
 		"eve/Eve_Sword_Beta_Idle",
@@ -76,8 +75,8 @@ func set_clip(idx: int) -> void:
 		return
 	var list: Array = ROLE_CLIPS[role_key]
 	clip_index = posmod(idx, CLIP_LABELS.size())
-	if clip_index in [ARM_FOLD, ARMS_CROSSED] and _folded.is_empty():
-		clip_index = ARMS_CROSSED + 1
+	if clip_index == ARM_FOLD and _folded.is_empty():
+		clip_index = WALK
 	clip_name = str(list[TRACKS[clip_index]])
 
 func cycle_motion() -> void:
@@ -108,7 +107,7 @@ func sample(t: float) -> bool:
 		standing.bp += pose.bp - reference.bp
 		pose = standing
 	actor.apply_animation_pose(pose, 0)
-	if clip_index in [ARM_FOLD, ARMS_CROSSED]:
+	if clip_index == ARM_FOLD:
 		_fold_arms(_test_fold_amount(t))
 	return true
 
@@ -130,8 +129,6 @@ func _build_folded_arms() -> void:
 	if _spine < 0:
 		return
 	var spine_rest := rig.get_bone_global_rest(_spine).basis.orthonormalized()
-	# Pivot the entire grip about each shoulder, keeping both wrists aligned.
-	var lowered := spine_rest.transposed() * Basis(Vector3.RIGHT, 0.09) * spine_rest
 	for side in ["Left", "Right"]:
 		var left: bool = side == "Left"
 		var sign_x := 1.0 if left else -1.0
@@ -151,7 +148,7 @@ func _build_folded_arms() -> void:
 		var roll := Basis(Quaternion(shoulder, Vector3(sign_x, -0.15, 0.32).normalized()))
 		var clavicle := spine_rest.transposed() * roll * rest[6].basis.orthonormalized()
 		_folded.append({"id": ids[6], "parent": rig.get_bone_parent(ids[6]),
-			"basis": clavicle, "crossed": clavicle, "leading": left, "outer": false})
+			"basis": clavicle, "leading": left, "outer": false})
 		var upper := rest[1].origin - rest[0].origin
 		var lower := rest[2].origin - rest[1].origin
 		# Chest-relative directions in mm. Keep the inner forearm below the chest.
@@ -160,20 +157,17 @@ func _build_folded_arms() -> void:
 		var hand := rest[3].origin - rest[2].origin
 		var thumb_side := rest[4].origin - rest[5].origin
 		var reach := Vector3(-64, 23, -47) if left else Vector3(80, -5, 23)
+		if not left and role_key == "tachy":
+			# Lift the inner wrist and angle the fingers forward to clear the suit.
+			toward_wrist = Vector3(191, 195, 57)
+			reach = Vector3(80, 15, 43)
 		var turns := [
 			_axes(toward_elbow, toward_wrist) * _axes(upper, lower).transposed(),
 			_axes(toward_wrist, -toward_elbow) * _axes(lower, -upper).transposed(),
 			_axes(reach, Vector3.UP) * _axes(hand, thumb_side).transposed()
 		]
-		# Level the forearms slightly, carrying each hand with its wrist.
-		var level := spine_rest.transposed() * Basis(Vector3.BACK, 0.135 if left else 0.015) * spine_rest
-		var upper_drop := lowered if left else spine_rest.transposed() * Basis(Vector3.RIGHT, 0.13) * spine_rest
 		for i in 3:
 			var local: Basis = spine_rest.transposed() * turns[i] * rest[i].basis.orthonormalized()
-			var crossed := upper_drop * local if i == 0 else level * lowered * local
-			if i == 2:
-				# Roll the gloves away from the opposite upper arm.
-				crossed = spine_rest.transposed() * Basis(Vector3.UP, 0.16 if left else -0.07) * spine_rest * crossed
 			# Bring the inner forearm up to the garment instead of lifting at a distance.
 			if not left:
 				var contact := Basis(Vector3.BACK, 0.055)
@@ -181,7 +175,7 @@ func _build_folded_arms() -> void:
 					contact = Basis(Vector3.BACK, 0.021) * Basis(Vector3.RIGHT, 0.018)
 				local = spine_rest.transposed() * contact * spine_rest * local
 			_folded.append({"id": ids[i], "parent": rig.get_bone_parent(ids[i]),
-				"basis": local, "crossed": crossed, "leading": left, "outer": left and i > 0})
+				"basis": local, "leading": left, "outer": left and i > 0})
 
 static func _axes(direction: Vector3, hint: Vector3) -> Basis:
 	var x := direction.normalized()
@@ -197,7 +191,7 @@ func _fold_arms(amount: float = 1.0) -> void:
 	var sweep := Basis(Vector3.UP, 0.55 * sin(PI * upper * upper))
 	for joint in _folded:
 		var parent := rig.get_bone_global_pose(joint.parent).basis.orthonormalized()
-		var goal: Basis = joint.crossed if clip_index == ARMS_CROSSED else joint.basis
+		var goal: Basis = joint.basis
 		var local: Basis = parent.transposed() * chest * (sweep * goal if joint.outer else goal)
 		var target := local.orthonormalized().get_rotation_quaternion()
 		var sampled := rig.get_bone_pose_rotation(joint.id)

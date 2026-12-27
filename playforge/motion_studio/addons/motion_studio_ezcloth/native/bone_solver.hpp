@@ -24,11 +24,20 @@ class EzClothBoneSolver : public RefCounted {
     std::vector<Joint> joints;
     PackedInt32Array surface_ids;
     PackedVector3Array offsets, targets;
+    // Shared kinematic anchors may span independently simulated regions.
+    struct FramePin { int index; Vector3 local; };
+    std::vector<FramePin> frame_pins;
+    std::vector<uint8_t> pin_mask;
+    Transform3D pin_frame;
+    void apply_frame_pins(Vector3 *dst) const {
+        for (const auto &p : frame_pins) dst[p.index]=pin_frame.xform(p.local);
+    }
     bool initialized = false;
     double tick = 1.0 / 60, remainder = 0;
     float slow_motion_factor=1.f;
     float wind_scale=1.f;
     Vector3 wind;
+    float max_tip_travel = 0; // Metres from animated tip, zero disables the limit.
     float damping = .15f, stiffness = .08f, alpha = 1, limit = 0;
     float teleport = 1, rotation_cos = 0;
     int max_steps = 8;
@@ -198,9 +207,12 @@ protected:
         ClassDB::bind_method(D_METHOD("set_collision_set","set"), &EzClothBoneSolver::set_collision_set);
         ClassDB::bind_method(D_METHOD("get_collision_set"), &EzClothBoneSolver::get_collision_set);
         ClassDB::bind_method(D_METHOD("configure","parents","local_tips","settings"), &EzClothBoneSolver::configure);
-        ClassDB::bind_method(D_METHOD("advance","world_pose","acceleration","dt","reset"), &EzClothBoneSolver::advance);
+        ClassDB::bind_method(D_METHOD("advance","world_pose","acceleration","dt","reset","animated_pose"), &EzClothBoneSolver::advance, DEFVAL(Array()));
+        ClassDB::bind_method(D_METHOD("limit_tip_delta","delta"), &EzClothBoneSolver::limit_tip_delta);
         ClassDB::bind_method(D_METHOD("bind_surface","joints","local_points"), &EzClothBoneSolver::bind_surface);
         ClassDB::bind_method(D_METHOD("set_motion_options","settings"), &EzClothBoneSolver::set_motion_options);
+        ClassDB::bind_method(D_METHOD("bind_surface_pins","indices","local_points"), &EzClothBoneSolver::bind_surface_pins);
+        ClassDB::bind_method(D_METHOD("set_surface_pin_frame","frame"), &EzClothBoneSolver::set_surface_pin_frame);
         ClassDB::bind_method(D_METHOD("surface_targets"), &EzClothBoneSolver::surface_targets);
         ClassDB::bind_method(D_METHOD("set_slow_motion_factor","factor"), &EzClothBoneSolver::set_slow_motion_factor);
         ClassDB::bind_method(D_METHOD("get_slow_motion_factor"), &EzClothBoneSolver::get_slow_motion_factor);
@@ -257,12 +269,13 @@ public:
     bool configure(const PackedInt32Array &parents, const PackedVector3Array &tips,
                    const Dictionary &settings) {
         if (parents.is_empty() || parents.size() != tips.size()) return false;
-        float fps, damp, stiff, blend, degrees, distance, rotation, steps;
+        float fps, damp, stiff, blend, degrees, distance, rotation, steps, travel;
         if (!number(settings,"targetFramerate",60,1,240,fps) ||
             !number(settings,"damping",.15f,0,1,damp) ||
             !number(settings,"stiffness",.08f,0,1,stiff) ||
             !number(settings,"alpha",1,0,1,blend) ||
             !number(settings,"angularLimit",45,0,180,degrees) ||
+            !number(settings,"maxTipTravelM",0,0,1.e6f,travel) ||
             !number(settings,"teleportDistance",1,0,1.e6f,distance) ||
             !number(settings,"teleportRotation",120,0,180,rotation) ||
             !number(settings,"maxSubsteps",8,1,32,steps) || steps != std::floor(steps)) return false;
@@ -301,10 +314,13 @@ public:
         stiffness = stiff;
         alpha = blend;
         limit = Math::deg_to_rad(degrees);
+        max_tip_travel = travel;
         teleport = distance;
         rotation_cos = rotation > 0 ? std::cos(Math::deg_to_rad(rotation)*.5f) : 0;
         max_steps = int(steps);
         initialized = false;
+        frame_pins.clear();
+        pin_mask.clear();
         surface_ids.clear();
         offsets.clear();
         targets.clear();
@@ -330,7 +346,15 @@ public:
         return true;
     }
 
-    bool solve(const Array &pose, Vector3 acceleration, double dt, bool reset) {
+    Vector3 limit_tip_delta(Vector3 delta) const {
+        return max_tip_travel > 0 ? delta.limit_length(max_tip_travel) : delta;
+    }
+    bool solve(const Array &pose, Vector3 acceleration, double dt, bool reset, const Array &animated_pose) {
+        if (!animated_pose.is_empty()) {
+            if (animated_pose.size() != pose.size()) return false;
+            for (int i=0; i<pose.size(); ++i)
+                if (animated_pose[i].get_type()!=Variant::TRANSFORM3D || !valid_pose(animated_pose[i])) return false;
+        }
         if ((!links.empty() && !drivers_ready) || (collisions.is_valid() && !collisions->ready())) return false;
         if (joints.empty() || pose.size() != int(joints.size()) || !std::isfinite(dt) ||
             dt < 0 || !acceleration.is_finite() || acceleration.length_squared() > 1.e12f) return false;
@@ -367,11 +391,22 @@ public:
             if (count>0) for (Joint &j:joints) j.pending_force=Vector3();
             remainder = std::max(0.0,total - count*tick);
         }
-        for (Joint &j : joints) {
+        for (int i=0; i<pose.size(); ++i) {
+            Joint &j=joints[i];
             j.output = j.input;
             if (!reset && alpha > 0) {
                 j.output = follow_parent(j, true);
                 j.output.basis = Basis(Quaternion().slerp(j.swing,alpha))*j.output.basis;
+            }
+            // Limit the published frame before children, surface pins and skinning
+            // consume it. Contact offsets and Sync count toward the same budget.
+            if (max_tip_travel > 0) {
+                const Vector3 rest_tip = animated_pose.is_empty()
+                    ? j.raw_origin + Transform3D(pose[i]).basis.xform(j.tip)
+                    : Transform3D(animated_pose[i]).xform(j.tip);
+                const Vector3 delta = j.output.xform(j.tip) - rest_tip;
+                if (delta.length_squared() > max_tip_travel * max_tip_travel)
+                    j.output.origin += limit_tip_delta(delta) - delta;
             }
             j.last_input = j.input;
             j.last_origin = j.raw_origin;
@@ -380,8 +415,8 @@ public:
         return true;
     }
 
-    Array advance(const Array &pose, Vector3 acceleration, double dt, bool reset) {
-        if (!solve(pose,acceleration,dt,reset)) return {};
+    Array advance(const Array &pose, Vector3 acceleration, double dt, bool reset, const Array &animated_pose=Array()) {
+        if (!solve(pose,acceleration,dt,reset,animated_pose)) return {};
         Array out;
         out.resize(joints.size());
         for (int i=0; i<out.size(); ++i) out[i] = joints[i].output;
@@ -395,17 +430,42 @@ public:
         for (int i=0; i<ids.size(); ++i)
             if (ids[i] < 0 || ids[i] >= int(joints.size()) || !points[i].is_finite() ||
                 points[i].length_squared() > 1.e12f) return false;
+        frame_pins.clear();
+        pin_mask.clear();
         surface_ids = ids;
         offsets = points;
         targets.resize(ids.size());
         return true;
     }
 
+    bool bind_surface_pins(const PackedInt32Array &indices, const PackedVector3Array &points) {
+        if (indices.size()!=points.size() || indices.size()>surface_ids.size()) return false;
+        std::vector<FramePin> pins;
+        std::vector<uint8_t> mask(indices.is_empty() ? 0 : surface_ids.size(),0);
+        for (int k=0;k<indices.size();++k) {
+            const int i=indices[k];
+            if (i<0 || i>=surface_ids.size() || mask[i] || !points[k].is_finite()) return false;
+            pins.push_back({i,points[k]});
+            mask[i]=1;
+        }
+        frame_pins.swap(pins);
+        pin_mask.swap(mask);
+        pin_frame=Transform3D();
+        return true;
+    }
+    bool set_surface_pin_frame(Transform3D frame) {
+        if (!frame.is_finite()) return false;
+        pin_frame=frame;
+        return true;
+    }
+    const uint8_t *surface_pin_mask() const { return pin_mask.empty() ? nullptr : pin_mask.data(); }
+
     PackedVector3Array surface_targets() {
         if (!initialized || surface_ids.is_empty()) return {};
         Vector3 *dst = targets.ptrw();
         for (int i=0; i<surface_ids.size(); ++i)
             dst[i] = joints[surface_ids[i]].output.xform(offsets[i]);
+        apply_frame_pins(dst);
         return targets;
     }
     // Apply bind-local offsets before transforming. Never mutate the shared
@@ -415,6 +475,7 @@ public:
         Vector3 *dst = targets.ptrw();
         for (int i=0; i<surface_ids.size(); ++i)
             dst[i] = joints[surface_ids[i]].output.xform(offsets[i] + delta * weights[i]);
+        apply_frame_pins(dst);
         return targets;
     }
     // Use the animated axis before Sync Bone displacement and contact response.

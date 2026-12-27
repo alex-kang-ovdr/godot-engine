@@ -8,6 +8,7 @@ func _initialize() -> void:
 	var mask := PackedFloat32Array([0, 1, 0])
 	var expected := PackedVector3Array()
 	for keys in [
+		["enableDistanceSpring", "distanceSpringMask", "distanceSpringMaxCm", "distanceSpringStiffness"],
 		["enableReferencePose", "referencePoseMask", "referencePoseMaxCm", "referencePoseStiffness"],
 		["enable_reference_pose", "reference_pose_mask", "reference_pose_max_cm", "reference_pose_stiffness"],
 		["enableDistance", "distanceMask", "distanceMaxCm", "distanceStiffness"],
@@ -26,7 +27,7 @@ func _initialize() -> void:
 			fail("configuration", keys)
 			return
 		var counts: Dictionary = cloth.solver.read_spring_counts()
-		if counts.reference_pose != 1 or counts.distance != counts.reference_pose:
+		if counts.distance_spring != 1 or counts.reference_pose != 1 or counts.distance != counts.reference_pose:
 			fail("mask or telemetry", keys)
 			return
 		var lod := Lod.new()
@@ -40,6 +41,8 @@ func _initialize() -> void:
 			fail("solver output", keys)
 			return
 		expected = out
+		if keys[0] == "enableDistanceSpring":
+			settings.distanceSpringMask = PackedFloat32Array([1, 1, 0])
 		settings.enableReferencePose = true
 		settings.referencePoseMask = PackedFloat32Array([1, 1, 0])
 		settings.enableDistance = false

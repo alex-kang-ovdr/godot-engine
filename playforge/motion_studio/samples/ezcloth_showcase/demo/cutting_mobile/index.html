@@ -379,8 +379,7 @@
     .gravity-scale-row { display:grid; grid-template-columns:auto minmax(70px,1fr) 42px; align-items:center; gap:9px; }
     #gravity-scale { width:100%; height:28px; margin:0; accent-color:var(--gold); touch-action:pan-x; }
     #gravity-scale-value { text-align:right; font-variant-numeric:tabular-nums; }
-    @media(max-width:400px) {
-    }
+
     /* DEV_ONLY_BEGIN */
     #chest-settings { display:flex; align-items:center; gap:8px; }
     #chest-tabs { display:flex; flex:1; gap:2px; padding:2px; border-radius:8px; background:#0a121c; border:1px solid #35495c; }
@@ -536,6 +535,21 @@
       touch-action: none;
       cursor: crosshair;
     }
+    #contact-graph { display:flex; flex-direction:column; gap:3px; min-width:0; }
+    .sim-graphs-row[hidden], #contact-graph[hidden] { display:none; }
+    #contact-graph-canvas { display:block; width:100%; height:108px; border:1px solid #1c2a3a; border-radius:7px; background:#080e16; touch-action:none; cursor:crosshair; }
+    #contact-graph-canvas:focus-visible { outline:2px solid #fff; outline-offset:2px; }
+    #vcp-pick { padding:2px 6px; font:inherit; border-radius:5px; color:inherit; background:#1a2736; border:1px solid #425368; }
+    #vcp-pick[aria-pressed=true] { color:#72edcf; border-color:currentColor; }
+    #contact-hint { margin:2px 0; color:#b8c8da; font-size:10px; text-align:center; }
+    #contact-live { font:600 11px system-ui; color:#cee1ef; font-variant-numeric:tabular-nums; }
+    #contact-head { display:flex; align-items:center; flex-wrap:wrap; gap:3px 6px; color:#d8e3eb; font:600 11px system-ui; }
+    #contact-head .ref-curves { margin-right:auto; }
+    #virtual-contact-mode { max-width:136px; height:22px; padding:0 4px; font-size:10px; }
+    #contact-head button[data-contact-kind=radius][aria-pressed=true] { color:#ffce84; background:#40321f; }
+    #contact-graph-canvas { height:148px; }
+    #chest-tabs button { white-space:nowrap; padding-inline:2px; }
+    @media(max-height:510px) { #contact-graph-canvas { height:96px; } }
     .graph-option { border-top:1px solid #354254; padding-top:1px; cursor:default; }
     .graph-option { display:flex; align-items:center; gap:4px; min-height:24px; }
     .graph-option > :is(label,button) { flex:none; }
@@ -552,7 +566,13 @@
     .graph-option button[aria-pressed="mixed"] { border-color:var(--gold); }
     .graph-option input[type=range] { flex:1; width:100%; min-width:0; margin:0; height:16px; accent-color:#63e3ca; }
     .min-normal button[aria-pressed="false"] { background:#121b25; color:#97a6b9; }
-    .min-normal button[aria-pressed="false"] ~ * { opacity:.4; cursor:not-allowed; }
+    #min-normal-toggle[aria-pressed="false"] ~ .option-track { opacity:.4; cursor:not-allowed; }
+    #rest-pos-toggle { padding:0 4px; white-space:nowrap; }
+    #rest-pos-toggle[aria-pressed=true] { color:#ffce84; background:#40321f; border-color:#cf974b; }
+    @media(max-width:370px) {
+      .min-normal:has(#rest-pos-toggle:not([hidden])) { flex-wrap:wrap; }
+      .min-normal:has(#rest-pos-toggle:not([hidden])) .option-track { order:1; flex-basis:100%; }
+    }
     .min-normal input:disabled { cursor:not-allowed; }
     @media(max-width:480px) { .graph-option button,.graph-option label { font-size:10px; } }
     #sim-graph-view { padding:0; width:26px; flex:none; color:var(--cyan,#63e6d4); }
@@ -582,12 +602,14 @@
     }
     .sim-graph-parts { min-width:0; flex:0 1 auto; overflow-x:auto; scrollbar-width:none; }
     select.sim-graph-parts { width:126px; height:28px; color:var(--gold); font:600 12px system-ui; padding:0 4px; }
-    #sim-graph-panel .spring-toggle { min-width:0; width:fit-content; padding:0 4px; height:18px; font:700 10px/1 system-ui; border:1px solid #607187; border-radius:5px; background:#1c2635; color:#b5c5d7; white-space:nowrap; }
-    .spring-toggle::after { content:' OFF'; font-size:9px; }
-    #sim-graph-panel .spring-toggle[aria-pressed=true] { color:#abffed; background:#16473f; border-color:#51cdb6; }
-    .spring-toggle[aria-pressed=true]::after { content:' ON'; }
-    .spring-toggle[aria-pressed=mixed]::after { content:' ±'; }
-    #sim-graph-panel input:disabled, .sim-graph-card:has(.spring-toggle[aria-pressed=false]) canvas { opacity:.45; }
+    #bone-simulation::after { content:' OFF'; font-size:9px; }
+    #bone-simulation[aria-pressed=true]::after { content:' ON'; }
+    #sim-graph-panel #bone-simulation[aria-pressed=true] { color:#abffed; background:#16473f; border-color:#51cdb6; }
+    #sim-graph-panel .spring-cycle { display:inline-flex; align-items:center; min-width:0; width:fit-content; padding:0 5px; height:21px; gap:5px; font:700 10px/1 system-ui; border:1px solid #607187; border-radius:5px; background:#1c2635; color:#b5c5d7; white-space:nowrap; font-variant-numeric:tabular-nums; }
+    #sim-graph-panel .spring-cycle b { font:700 10px/1 system-ui; color:var(--gold); }
+    #sim-graph-panel .spring-cycle[aria-valuenow="0"] { color:#8b9bad; background:#17202b; border-color:#3a4655; }
+    #sim-graph-panel .spring-cycle:not([aria-valuenow="0"]) { color:#abffed; background:#16473f; border-color:#51cdb6; }
+    #sim-graph-panel input:disabled, .sim-graph-card:has(.spring-cycle[aria-valuenow="0"]) canvas { opacity:.45; }
     .sim-graph-actions { flex:none; }
     #graph-cost { font:600 10px monospace; color:#a1bfda; white-space:nowrap; }
     #graph-cost { margin-left:auto; }
@@ -596,39 +618,59 @@
       #sim-graph-panel select.sim-graph-parts { width:90px; }
 
       #graph-cost { font-size:9px; }
-      #sim-graph-panel .spring-field .spring-toggle::after { content:''; }
     }
     .spring-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 8px; }
     .spring-field { display:flex; align-items:center; gap:4px; min-width:0; }
     .spring-field label { font:600 11px system-ui; white-space:nowrap; color:#cdd9e6; }
+    .spring-field.wind-field { grid-column:1 / -1; }
     .spring-field input { min-width:0; margin:0; }
     .spring-field input[type=range] { flex:1; width:100%; height:20px; accent-color:#63e3ca; touch-action:pan-y; }
     .spring-field input[type=number] { flex:none; width:39px; appearance:textfield; padding:3px 0; background:#101b26; color:#fff; border:1px solid #587185; border-radius:6px; font:600 11px monospace; text-align:center; }
     .spring-field input::-webkit-inner-spin-button { appearance:none; margin:0; }
-    .pin-range .unit { font-size:11px; color:#acc2d4; }
+    .pin-range { flex-wrap:nowrap; }
+    .pin-range .pin-unit { white-space:nowrap; height:22px; padding:0 5px; border:1px solid #405c70; border-radius:6px; background:#142432; color:#abffed; font:650 10px system-ui; }
+    .pin-range .pin-unit:focus-visible { outline:2px solid #68e7d4; outline-offset:1px; }
     @media(max-width:560px) {
       #sim-graph-status { display:none; }
       .spring-controls { gap:4px; }
       .spring-field { gap:2px; }
       .spring-field input[type=number] { width:32px; font-size:10px; }
-      .pin-range input[type=number] { width:25px; }
+      .pin-range input[type=number] { width:34px; }
       .spring-field label { font-size:10px; }
-      #sim-graph-panel .spring-toggle { padding:0 2px; font-size:9px; }
-      #sim-graph-panel .spring-toggle::after { font-size:8px; }
     }
     @container (max-width:355px) {
-      #sim-graph-panel #ref-toggle::after { content:''; }
       .sim-graph-card-head { gap:2px; }
       .ref-curves button { padding:0 2px; font-size:10px; }
     }
     @media(max-width:400px) {
-      #sim-graph-panel .spring-field .spring-toggle::after { content:''; }
     }
     #sim-graph-save { width:auto; padding:0 8px; font-size:11px; font-weight:700; }
     #sim-graph-save:disabled { opacity:.46; cursor:default; }
     #sim-graph-save:enabled { background:#62ead0; border-color:#62ead0; color:#071c1b; }
     .sim-graph-head { justify-content:space-between; }
     #sim-graph-panel { max-height:calc(100% - 54px); overflow-y:auto; }
+    body.chest38 :is(.header-actions > :not(#chest38-btn,#chest38-actions,#tech-docs-btn), main > :not(#engine,#startup), .dock > :not(#chest38-panel)) { display:none !important; }
+    #chest38-btn { color:#68e7d4; }
+    #chest38-actions { display:flex; gap:5px; align-items:center; }
+    #chest38-panel { width:min(100%,620px); display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 8px; font-size:12px; }
+    #chest38-panel :is(select,button,input) { min-width:0; height:34px; padding:0 4px; color:#e2eaf2; background:#141e2a; border:1px solid #344456; border-radius:7px; font:600 12px system-ui; }
+    #chest38-panel label { display:flex; align-items:center; gap:5px; color:#afbdce; }
+    #chest38-panel input { flex:1; width:0; color:#82eddf; }
+    #chest38-panel input:disabled { opacity:.55; }
+    #chest38-modes { grid-column:1/-1; display:grid; grid-template-columns:1fr 1.4fr 1fr 1fr; gap:3px; }
+    #chest38-panel button[aria-pressed=true], #chest38-pause[aria-pressed=true] { color:#68e7d4; background:#14302d; border-color:#42e5d4; }
+    #chest38-time { grid-column:1/-1; color:#afbdce; text-align:center; font-variant-numeric:tabular-nums; }
+    @media(max-width:590px) {
+      body:has(#chest38-btn:not([hidden])) h1 { display:none; }
+      body:has(#chest38-btn:not([hidden])) .header-actions { grid-column:1/-1; margin:0 5px; gap:3px; justify-content:space-between; }
+      body:has(#chest38-btn:not([hidden])) .docs-btn { padding:0 5px; font-size:11px; }
+      body:has(#chest38-btn:not([hidden])) .docs-btn svg { display:none; }
+    }
+    @media(max-height:500px) and (min-width:560px) {
+      #chest38-panel { grid-template-columns:repeat(4,minmax(0,1fr)); }
+      #chest38-modes { grid-column:3/-1; grid-row:1; }
+      #chest38-time { grid-column:3/-1; align-self:center; }
+    }
     @media(max-height:510px) { .sim-graph-canvas { height:86px; } }
     /* DEV_ONLY_END */
     .header-actions { position:relative; }
@@ -672,6 +714,12 @@
     <!-- DEV_ONLY_BEGIN -->
     <button type="button" id="deform-btn" class="docs-btn" aria-controls="walk-secondary-row" aria-expanded="false" hidden>Deform</button>
     <button type="button" id="ezcloth-btn" class="docs-btn" aria-controls="sim-graph-panel" aria-expanded="false" hidden>EzCloth</button>
+    <div id="chest38-actions" hidden>
+      <strong>이브 · Chest 38</strong>
+      <button class="docs-btn" id="chest38-pulse">충격</button>
+      <button class="docs-btn" id="chest38-pause" aria-pressed="false">일시정지</button>
+    </div>
+    <button id="chest38-btn" class="docs-btn" aria-controls="chest38-panel" aria-expanded="false" hidden>가슴 설정</button>
     <!-- DEV_ONLY_END -->
     <button type="button" class="docs-btn" id="actor-btn" aria-controls="actor-panel" aria-expanded="false" title="캐릭터 선택" disabled>
       <span id="actor-btn-label">타키</span>
@@ -741,9 +789,9 @@
       <label class="gravity-scale-row" for="gravity-scale"><span>세기</span><input id="gravity-scale" type="range" min="0" max="2" step="0.1" value="1" aria-label="중력 세기"><output id="gravity-scale-value" for="gravity-scale">1.0×</output></label>
     </div>
     <div id="speed-panel" role="group" aria-label="시간 배율 선택" hidden>
-      <div class="rate-row" role="group" aria-label="Global Slomo">
-        <span class="rate-title">Global Slomo</span><div class="rate-options">
-          <button type="button" data-speed="0.25">0.25×</button><button type="button" data-speed="0.5">0.5×</button><button type="button" data-speed="0.75">0.75×</button><button type="button" data-speed="1" aria-pressed="true">1×</button><button type="button" data-speed="1.5">1.5×</button><button type="button" data-speed="2">2×</button>
+      <div class="rate-row" role="group" aria-label="Anim Speed">
+        <span class="rate-title">Anim Speed</span><div class="rate-options">
+          <button type="button" data-speed="0" aria-label="애니메이션 일시정지" title="애니메이션 일시정지">0×</button><button type="button" data-speed="0.25">0.25×</button><button type="button" data-speed="0.5">0.5×</button><button type="button" data-speed="0.75">0.75×</button><button type="button" data-speed="1" aria-pressed="true">1×</button><button type="button" data-speed="1.5">1.5×</button>
         </div>
       </div>
       <div class="rate-row" role="group" aria-label="Cloth Slomo">
@@ -759,7 +807,7 @@
         <button type="button" id="sim-graph-view" class="sim-graph-icon" aria-label="선택 부위 보기"><svg viewBox="0 0 24 24" aria-hidden="true"><path/></svg></button>
         <button type="button" class="spring-toggle" id="bone-simulation" aria-pressed="true" aria-controls="bone-fields" aria-label="본 시뮬레이션" hidden>본</button>
         <span id="graph-cost" title="선택 부위 솔버별 최근 1회 실행 시간의 합"></span>
-        <span id="sim-graph-status">Ref Pos 강성</span>
+        <span id="sim-graph-status">Dist 강성</span>
         <div class="sim-graph-actions">
           <button type="button" id="sim-graph-save" class="sim-graph-icon" title="현재 캐릭터의 배포용 그래프 저장" disabled>저장</button>
           <button type="button" id="sim-graph-reset" class="sim-graph-icon" aria-label="선택 부위 초기화" title="선택 부위의 강성과 그래프 기본값 복원">↺</button>
@@ -767,9 +815,10 @@
         </div>
       </div>
       <div id="chest-settings" hidden>
-        <div id="chest-tabs" role="tablist" aria-label="가슴 물리 설정">
+        <div id="chest-tabs" role="tablist" aria-label="물리 설정">
+          <button type="button" id="tab-cloth" role="tab" aria-controls="cloth-settings" aria-selected="true">Cloth 솔버</button>
+          <button type="button" id="tab-contact" role="tab" aria-controls="contact-graph" aria-selected="false" tabindex="-1">Cloth 충돌</button>
           <button type="button" id="tab-bone" role="tab" aria-controls="bone-panel" aria-selected="false" tabindex="-1">Bone</button>
-          <button type="button" id="tab-cloth" role="tab" aria-controls="cloth-settings" aria-selected="true">Cloth</button>
         </div>
       </div>
       <div id="bone-panel" role="tabpanel" aria-labelledby="tab-bone" hidden>
@@ -777,28 +826,27 @@
       </div>
       <div id="cloth-settings">
       <div class="spring-controls" role="group" aria-label="고정점 선택 및 스프링 강성">
-        <div class="spring-field pin-range" title="뿌리부터 고정할 범위 · 0%는 원래 고정점만 유지">
-          <label for="fixed_pct-value">고정점 선택</label>
+        <div class="spring-field pin-range" title="뿌리부터 고정할 범위 · 0은 원래 고정점만 유지">
+          <button type="button" id="fixed-unit" class="pin-unit" aria-label="고정점 단위 변경" aria-live="polite">고정점 선택 <span>%</span></button>
           <input type="range" min="0" max="100" step="1" id="fixed_pct-slider" aria-label="뿌리부터 고정할 범위(%)">
           <input type="number" min="0" max="100" step="1" inputmode="numeric" id="fixed_pct-value" aria-label="고정 범위 직접 입력(%)">
-          <span class="unit">%</span>
         </div>
         <div class="spring-field">
-          <button type="button" class="spring-toggle" id="standard-toggle" aria-pressed="true">Standard</button>
+          <button type="button" class="spring-cycle" data-spring-cycle="standard" aria-label="Standard 반복 횟수" aria-pressed="true" aria-valuenow="1"><span>Standard</span><b>x1</b></button>
           <input type="range" min="0" max="1" step="0.01" id="standard-slider" aria-label="Standard 강성">
           <input type="number" min="0" max="1" step="0.01" inputmode="decimal" id="standard-value" aria-label="Standard 강성 직접 입력">
         </div>
         <div class="spring-field">
-          <button type="button" class="spring-toggle" id="stretch-toggle" aria-pressed="true">Stretch</button>
+          <button type="button" class="spring-cycle" data-spring-cycle="stretch" aria-label="Stretch 반복 횟수" aria-pressed="true" aria-valuenow="1"><span>Stretch</span><b>x1</b></button>
           <input type="range" min="0" max="1" step="0.01" id="stretch-slider" aria-label="Stretch 강성">
           <input type="number" min="0" max="1" step="0.01" inputmode="decimal" id="stretch-value" aria-label="Stretch 강성 직접 입력">
         </div>
         <div class="spring-field">
-          <button type="button" class="spring-toggle" id="volume-toggle" aria-pressed="false">볼륨</button>
+          <button type="button" class="spring-cycle" data-spring-cycle="volume" aria-label="볼륨 반복 횟수" aria-pressed="false" aria-valuenow="0"><span>볼륨</span><b>Off</b></button>
           <input type="range" min="0" max="1" step="0.01" id="volume-slider" aria-label="볼륨 강성" disabled>
           <input type="number" min="0" max="1" step="0.01" inputmode="decimal" id="volume-value" aria-label="볼륨 강성 직접 입력" disabled>
         </div>
-        <div class="spring-field" style="grid-column:1/-1" title="선택 부위의 바람 배율 · 0은 바람 끔 · 1은 기존 세기">
+        <div class="spring-field wind-field" title="선택 부위의 바람 배율 · 0은 바람 끔 · 1은 기존 세기">
           <label for="wind_scale-slider">WindScale</label>
           <input type="range" min="0" max="2" step="0.01" id="wind_scale-slider" aria-label="부위별 바람 배율">
           <input type="number" min="0" max="2" step="0.01" inputmode="decimal" id="wind_scale-value" aria-label="바람 배율 직접 입력">
@@ -806,29 +854,30 @@
         </div>
       </div>
       <div class="sim-graphs-row" role="tablist" aria-label="심메시 커브 선택">
-        <div class="sim-graph-card" role="tab" tabindex="0" data-graph="base" aria-selected="true" title="Ref Pos · 강성 1–Free / 반경 0–10cm · 더블클릭으로 선택 곡선 초기화">
+        <div class="sim-graph-card" role="tab" tabindex="0" data-graph="base" aria-selected="true" title="DistanceSpring · 강성 1–Free / 반경 0–10cm · 더블클릭으로 선택 곡선 초기화">
           <div class="sim-graph-card-head">
-            <button type="button" class="spring-toggle" id="ref-toggle" aria-pressed="true">Ref Pos</button>
-            <div class="ref-curves" role="group" aria-label="Ref Pos 편집 곡선">
+            <button type="button" class="spring-cycle" data-spring-cycle="ref" aria-label="Dist 반복 횟수" aria-pressed="true" aria-valuenow="1"><span>Dist</span><b>x1</b></button>
+            <div class="ref-curves" role="group" aria-label="Dist 편집 곡선">
               <button type="button" data-ref-curve="base" aria-pressed="true">강성</button>
               <button type="button" data-ref-curve="reference_pose" aria-pressed="false">반경</button>
             </div>
-          <div class="sim-graph-pts" role="group" aria-label="Ref Pos 제어점 개수">
+          <div class="sim-graph-pts" role="group" aria-label="Dist 제어점 개수">
             <button type="button" data-graph-pts="3" aria-pressed="true" title="제어점 3개">3</button>
             <button type="button" data-graph-pts="4" aria-pressed="false" title="제어점 4개">4</button>
           </div>
           </div>
-          <canvas class="sim-graph-canvas" data-graph-canvas="base" width="240" height="152" aria-label="Ref Pos 강성 및 이동 반경 그래프 편집기"></canvas>
+          <canvas class="sim-graph-canvas" data-graph-canvas="base" width="240" height="152" aria-label="Dist 강성 및 이동 반경 그래프 편집기"></canvas>
           <div class="graph-option min-normal" title="기준면 안쪽으로 허용할 거리 · 기본은 부위별 설정">
             <button type="button" id="min-normal-toggle" aria-pressed="false">Min Normal</button>
             <div class="option-track">
               <input type="range" id="min_cm-slider" aria-label="Min Normal 허용 거리(cm)" min="0" max="10" step="0.1">
               <output id="min-cm-tip" for="min_cm-slider" hidden></output>
             </div>
+            <button type="button" id="rest-pos-toggle" hidden aria-pressed="false" title="꺼짐 · 본 포즈를 반영한 RefPos / 켜짐 · 초기 형상 RestPos">RestPos 사용</button>
           </div>
         </div>
         <div class="sim-graph-card" role="tab" tabindex="0" data-graph="bend" aria-selected="false" title="밴딩 강성 그라데이션 (위=탄탄, 아래=부드러움 · 더블클릭 초기화)">
-          <div class="sim-graph-card-head"><button type="button" class="spring-toggle" id="bend-toggle" aria-pressed="true">밴딩 강성</button><span class="sim-graph-range" data-graph-range="bend">Hard–Soft</span>
+          <div class="sim-graph-card-head"><button type="button" class="spring-cycle" data-spring-cycle="bend" aria-label="밴딩 강성 반복 횟수" aria-pressed="true" aria-valuenow="1"><span>밴딩 강성</span><b>x1</b></button><span class="sim-graph-range" data-graph-range="bend">Hard–Soft</span>
           <div class="sim-graph-pts" role="group" aria-label="밴딩 제어점 개수">
             <button type="button" data-graph-pts="3" aria-pressed="true" title="제어점 3개">3</button>
             <button type="button" data-graph-pts="4" aria-pressed="false" title="제어점 4개">4</button>
@@ -845,6 +894,23 @@
         </div>
       </div>
       </div>
+      <section id="contact-graph" role="tabpanel" aria-labelledby="tab-contact" hidden>
+        <div id="contact-head">충돌 디테일
+          <div class="ref-curves" role="group" aria-label="파티클 충돌 편집">
+            <button type="button" data-contact-kind="radius" aria-pressed="true">충돌 반경</button>
+            <button type="button" data-contact-kind="use" aria-pressed="false">사용 유무</button>
+          </div>
+          <label for="virtual-contact-mode">VCP</label>
+          <select id="virtual-contact-mode" aria-label="가상점 충돌 단계">
+            <option value="auto" selected>자동 LOD</option>
+            <option value="0">0 · 삼각형 중심</option><option value="1">1 · 삼각형 중심</option><option value="2">2 · 파티클</option>
+          </select>
+          <output id="virtual-contact-effective" aria-live="polite"></output>
+          <output id="contact-live" aria-live="polite"></output>
+        </div>
+        <canvas id="contact-graph-canvas" width="720" height="296" tabindex="0" role="application" aria-label="파티클 단계별 충돌 그래프. 좌우 방향키로 점 선택, 상하 방향키로 값 조절"></canvas>
+        <p id="contact-hint"><button type="button" id="vcp-pick" aria-pressed="false">VCP 편집</button> <span id="vcp-hint">민트색 충돌체 사용 중 · 더블 탭 전환</span></p>
+      </section>
     </section>
     <!-- DEV_ONLY_END -->
     <div id="startup">
@@ -855,6 +921,20 @@
   </main>
   <footer class="dock">
     <!-- DEV_ONLY_BEGIN -->
+    <section id="chest38-panel" aria-label="이브 가슴 실험 설정" hidden>
+      <select id="chest38-mapping" aria-label="매핑 방식">
+        <option value="0">Direct Bone</option><option value="1">Quad Bone</option><option value="2" selected>Direct GPU Surface</option>
+      </select>
+      <select id="chest38-debug" aria-label="디버그 레이어">
+        <option value="0">표면만</option><option value="1">연결선</option><option value="2">본 방향</option><option value="3">사각형</option>
+      </select>
+      <div id="chest38-modes" role="group" aria-label="제약 단계 · 앞 단계까지 함께 적용">
+        <button>Standard</button><button>Reference Pose</button><button>Volume</button><button>Stretch</button>
+      </div>
+      <label>Stretch 강도<input id="chest38-stiffness" type="number" inputmode="decimal" min="0" max="1" step="any"></label>
+      <label>허용 비율<input id="chest38-slack" type="number" inputmode="decimal" min="0" max="0.2" step="any"></label>
+      <span id="chest38-time"></span>
+    </section>
     <div id="walk-secondary-row" hidden>
       <section id="walk-params-panel" aria-label="엉덩이와 허벅지 변형 설정" hidden>
         <div id="walk-editor" role="group" aria-label="편집 부위">
@@ -931,6 +1011,61 @@
     const retry = find('#retry');
     const commands = document.querySelectorAll('[data-cmd]');
     // DEV_ONLY_BEGIN
+    const chest38Button = find('#chest38-btn');
+    const chest38Panel = find('#chest38-panel');
+    const chest38Pause = find('#chest38-pause');
+    const chest38Modes = [0,3,1,2,4];
+    const chest38Steps = chest38Panel.querySelectorAll('#chest38-modes button');
+    const chest38Fields = ['mapping','debug','stiffness','slack'];
+    const sendChest38 = patch => sendValue('chest38',patch);
+    chest38Button.addEventListener('click', () => {
+      if (switchingRole || !ready) return;
+      if (!simGraphPanel.hidden) sendCommand('graph_close');
+      if (!walkParamsPanel.hidden) showWalkParams(false);
+      sendChest38({active:chest38Panel.hidden});
+    });
+    find('#chest38-pulse').addEventListener('click', () => sendChest38({pulse:true}));
+    chest38Pause.addEventListener('click', () => sendChest38({paused:chest38Pause.getAttribute('aria-pressed') !== 'true'}));
+    chest38Steps.forEach((button,index) => button.addEventListener('click', () => {
+      const enabled = button.getAttribute('aria-pressed') === 'true';
+      sendChest38({mode:chest38Modes[enabled ? index : index+1]});
+    }));
+    for (const key of chest38Fields) {
+      const field = find('#chest38-'+key);
+      field.addEventListener('change', () => {
+        if (field.type === 'number') {
+          field.value = field.value === '' ? field.defaultValue :
+            Math.max(+field.min,Math.min(+field.max,field.valueAsNumber));
+        }
+        sendChest38({[key]:Number(field.value)});
+      });
+    }
+    let openChest38 = new URLSearchParams(location.search).get('chest38') === '1';
+    function syncChest38(state) {
+      const data = state.chest38;
+      chest38Button.hidden = fixedProfile || state.role !== 'eve';
+      const active = !chest38Button.hidden && !!data?.active;
+      document.body.classList.toggle('chest38',active);
+      chest38Panel.hidden = find('#chest38-actions').hidden = !active;
+      chest38Button.setAttribute('aria-expanded',String(active));
+      chest38Button.textContent = active ? '실험 종료' : '가슴 설정';
+      if (!active) return;
+      chest38Pause.setAttribute('aria-pressed',String(data.paused));
+      chest38Pause.textContent = data.paused ? '재생' : '일시정지';
+      const depth = chest38Modes.indexOf(data.mode);
+      chest38Steps.forEach((button,index) => button.setAttribute('aria-pressed',String(index < depth)));
+      for (const key of chest38Fields) {
+        const field = find('#chest38-'+key);
+        if (field.type === 'number') {
+          field.disabled = data.mode !== 4;
+          if (document.activeElement === field) continue;
+          field.defaultValue = data[key];
+        }
+        field.value = data[key];
+      }
+      const timing = us => Number.isFinite(us) ? us.toFixed(1)+' µs' : '—';
+      find('#chest38-time').textContent = '시뮬레이션 '+timing(data.step_us)+' · 매핑 '+timing(data.map_us);
+    }
     const deformButton = find('#deform-btn');
     const fixedProfile = document.documentElement.hasAttribute('data-fixed');
     const walkFold = find('#walk-params-close');
@@ -1181,6 +1316,11 @@
       }
     // DEV_ONLY_BEGIN
       const walkSecondaryVisible = !fixedProfile && ['eve', 'tachy'].includes(state.role);
+      syncChest38(state);
+      if (openChest38 && ready && !state.busy && !switchingRole && !chest38Button.hidden) {
+        openChest38 = false;
+        if (!state.chest38?.active) chest38Button.click();
+      }
       deformButton.hidden = !walkSecondaryVisible;
       deformButton.disabled = !!state.busy;
       if (walkRole !== state.role && !walkParamsPanel.hidden) showWalkParams(false);
@@ -1287,38 +1427,40 @@
     const clothSettings = find('#cloth-settings');
     const chestSettings = find('#chest-settings');
     const chestTabs = [...find('#chest-tabs').querySelectorAll('[role=tab]')];
+    let clothPage = 'cloth';
     function showChestTab(bone) {
       const chest = graphPart === 'chest';
       bone = chest && bone;
-      chestSettings.hidden = !chest;
+      chestSettings.hidden = false;
+      find('#tab-bone').hidden = !chest;
       boneSimulation.hidden = !chest;
+      const collision = !bone && clothPage === 'contact';
       bonePanel.hidden = !bone;
-      clothSettings.hidden = bone;
-      if (chest) {
-        clothSettings.setAttribute('role','tabpanel');
-        clothSettings.setAttribute('aria-labelledby','tab-cloth');
-      } else {
-        clothSettings.removeAttribute('role');
-        clothSettings.removeAttribute('aria-labelledby');
-      }
+      clothSettings.hidden = bone || collision;
+      find('#contact-graph').hidden = !collision;
+      clothSettings.setAttribute('role','tabpanel');
+      clothSettings.setAttribute('aria-labelledby','tab-cloth');
       for (const tab of chestTabs) {
-        const active = tab.id === (bone ? 'tab-bone' : 'tab-cloth');
+        const active = tab.id === (bone ? 'tab-bone' : collision ? 'tab-contact' : 'tab-cloth');
         tab.setAttribute('aria-selected', String(active));
         tab.tabIndex = active ? 0 : -1;
       }
       const reset = find('#sim-graph-reset');
-      reset.title = bone ? '가슴 본 물리 초기화' : '선택 부위 클로스 초기화';
+      reset.title = bone ? '가슴 본 물리 초기화' : collision ? '충돌 설정 초기화' : '선택 부위 클로스 초기화';
       reset.setAttribute('aria-label',reset.title);
     }
     for (const tab of chestTabs) {
       tab.addEventListener('click', () => {
+        if (tab.id !== 'tab-bone') clothPage = tab.id.slice(4);
         showChestTab(tab.id === 'tab-bone');
+        sendValue('contact_tab',tab.id.slice(4));
         if (bonePanel.hidden) drawAllSimGraphs();
       });
       tab.addEventListener('keydown', e => {
         if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
         e.preventDefault();
-        const target = e.key === 'Home' ? chestTabs[0] : e.key === 'End' ? chestTabs[1] : chestTabs.find(t => t !== tab);
+        const tabs=chestTabs.filter(t=>!t.hidden);
+        const target = e.key==='Home' ? tabs[0] : e.key==='End' ? tabs.at(-1) : tabs[(tabs.indexOf(tab)+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length];
         target.focus();
         target.click();
       });
@@ -1362,14 +1504,15 @@
     function syncPartView(mode) {
       if (partView.dataset.mode === String(mode)) return;
       partView.dataset.mode = mode;
-      partView.title = '선택 부위 · ' + ['숨김','심메시','본','파티클'][mode];
+      partView.title = '선택 부위 · ' + ['숨김','심메시','본','충돌'][mode];
       partView.setAttribute('aria-label',partView.title + ' · 탭하여 전환');
       partView.querySelector('path').setAttribute('d',[
         'M3 3l18 18M9 5Q16 3 22 12l-3 4M5 7l-3 5q5 8 14 6',
         'M3 5h18v14H3zM3 12h18M9 5v14M15 5v14',
         'M5 19l1-6L19 5l-8 13zM6 13l5 5M5 19l4-4',
-        'M6 6h2v2H6zM16 6h2v2h-2zM6 16h2v2H6zM16 16h2v2h-2zM11 11h2v2h-2z'
+        'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M7 12h10M12 7v10'
       ][mode]);
+      drawAllSimGraphs();
     }
     const simGraphStatus = find('#sim-graph-status');
     function syncSimGraphVisibility(open = false) {
@@ -1404,10 +1547,10 @@
     clothButton.addEventListener('click', () => sendCommand(simGraphPanel.hidden ? 'graph_open' : 'graph_close'));
     partView.addEventListener('click', () => sendCommand('graph_view'));
 
-    // SimMesh 3-in-1-row real-time curve editor (Ref Pos 강성 / 레퍼런스 포즈 / 밴딩 강성)
+    // SimMesh 3-in-1-row real-time curve editor (DistanceSpring 강성 / 레퍼런스 포즈 / 밴딩 강성)
     const GRAPH_KEYS = ['base', 'reference_pose', 'bend'];
     const GRAPH_LABELS = {
-      base: 'Ref Pos 강성',
+      base: 'Dist 강성',
       reference_pose: '이동 범위',
       bend: '밴딩 강성',
     };
@@ -1421,17 +1564,183 @@
     let graphDrag = null;
     let lastGraphPushMs = 0;
     let graphData = {};
+    let fixedUnit = 'pct';
+    let fixedUnitSelection = '';
+    let fixedUnitRole = '';
     let graphVersion = '';
+    let contactGraph = {depth:[0,1],radius:[0,0],use:[1,1,1,1],useDepth:[0,1/3,2/3,1]};
+    let contactKind = 'radius', contactIndex = 0, contactDrag = null, contactPushTimer = 0;
+    let virtualCollisionEffective = {}, virtualCollisionRole = 'tachy';
+    const contactCanvas = find('#contact-graph-canvas');
+    const contactCtx = contactCanvas.getContext('2d');
+    const contactKinds = [...document.querySelectorAll('[data-contact-kind]')];
+    const contactX = i=>54+264*(contactKind==='use'?contactGraph.useDepth[i]:i/(contactGraph.depth.length-1));
+    const contactY = val=>18+104*(1-val/(contactKind==='use'?1:5));
+    function drawContactGraph() {
+      const ctx=contactCtx, binary=contactKind==='use', values=contactGraph[contactKind];
+      const color=binary?'#68e7d4':'#ffbf72';
+      ctx.setTransform(2,0,0,2,0,0);
+      ctx.clearRect(0,0,360,148);
+      ctx.font='600 11px system-ui';
+      ctx.textBaseline='middle';
+      ctx.textAlign='right';
+      ctx.strokeStyle='#223447';
+      ctx.lineWidth=1;
+      for(let i=0;i<=(binary?1:5);i++){
+        const y=contactY(i);
+        ctx.beginPath();ctx.moveTo(54,y);ctx.lineTo(318,y);ctx.stroke();
+        ctx.fillStyle='#becddd';
+        ctx.fillText(binary?(i?'1 ON':'0 OFF'):i+' cm',41,y);
+      }
+      ctx.textAlign='center';
+      const last=values.length-1, step=264/last;
+      const dot=Math.max(2,Math.min(11,step*.39));
+      for (let i=0;i<=last;i++) {
+        const x=contactX(i);
+        ctx.strokeStyle=i===contactIndex?'#6a8098':'#223447';
+        ctx.beginPath();ctx.moveTo(x,18);ctx.lineTo(x,122);ctx.stroke();
+      }
+      ctx.fillStyle='#becddd';
+      ctx.fillText('뿌리',54,139);ctx.fillText('끝',318,139);
+      ctx.fillText('위치 '+((binary?contactGraph.useDepth:contactGraph.depth)[contactIndex]*100).toFixed(1)+'%',186,139);
+      ctx.beginPath();ctx.moveTo(54,contactY(values[0]));
+      for(let i=1;i<=last;i++){
+        const x=contactX(i), from=contactY(values[i-1]), to=contactY(values[i]);
+        if(binary){const mid=(contactX(i-1)+x)/2;ctx.lineTo(mid,from);ctx.lineTo(mid,to);ctx.lineTo(x,to);}
+        else ctx.bezierCurveTo(x-step*2/3,from,x-step/3,to,x,to);
+      }
+      ctx.strokeStyle=color;ctx.lineWidth=2.5;ctx.stroke();
+      function drawPoint(i){
+        const v=values[i], selected=i===contactIndex;
+        const x=contactX(i), y=contactY(v), size=selected?Math.max(dot,8):dot;
+        ctx.beginPath();ctx.arc(x,y,size,0,Math.PI*2);
+        ctx.fillStyle=binary&&!v?'#52627a':color;ctx.fill();
+        ctx.strokeStyle=selected?'#fff':'#09131e';ctx.lineWidth=selected?2:1;ctx.stroke();
+        if(binary && size>=8){ctx.fillStyle=v?'#0b1621':'white';ctx.fillText(String(v),x,y);}
+      }
+      values.forEach((_,i)=>{if(i!==contactIndex)drawPoint(i);});
+      drawPoint(contactIndex);
+      const selected=values[contactIndex];
+      find('#contact-live').textContent=(contactIndex+1)+' / '+values.length+(binary?' 제어점 · ':' 단계 · ')+(binary?(selected?'1 ON':'0 OFF'):Number(selected).toFixed(2)+' cm');
+    }
+    for(const button of contactKinds) button.addEventListener('click',()=>{
+      contactKind=button.dataset.contactKind;
+      contactIndex=Math.min(contactIndex,contactGraph[contactKind].length-1);
+      for(const b of contactKinds)b.setAttribute('aria-pressed',String(b===button));
+      drawContactGraph();
+    });
+    function pushContact(final) {
+      const flush=()=>{
+        contactPushTimer=0;
+        sendValue('contact_graph',{part:graphPart,depth:contactGraph.depth.slice(),radius:contactGraph.radius.slice(),use:contactGraph.use.slice(),useDepth:contactGraph.useDepth.slice()});
+      };
+      if(final){clearTimeout(contactPushTimer);flush();}
+      else if(!contactPushTimer)contactPushTimer=setTimeout(flush,65);
+    }
+    function syncContactGraph(value) {
+      if(contactDrag||contactPushTimer)return;
+      if(!value.depth || value.depth.length<2)return;
+      contactGraph={depth:value.depth.slice(),radius:value.radius.slice(),useDepth:value.useDepth.slice(),use:value.use.map(v=>v>=.5?1:0)};
+      contactIndex=Math.min(contactIndex,contactGraph[contactKind].length-1);
+      if(!find('#contact-graph').hidden)drawContactGraph();
+    }
+    function readContact(e) {
+      const r=contactCanvas.getBoundingClientRect();
+      const x=(e.clientX-r.left)*360/r.width, y=(e.clientY-r.top)*148/r.height;
+      const index=contactKind==='use'?[0,1,2,3].reduce((a,b)=>Math.abs(contactX(a)-x)<=Math.abs(contactX(b)-x)?a:b):
+        Math.round(Math.max(0,Math.min(1,(x-54)/264))*(contactGraph.depth.length-1));
+      return {index,x,y,radius:Math.round(Math.max(0,Math.min(1,(122-y)/104))*500)/100};
+    }
+    function moveContact(e,final) {
+      const {index,x,y,radius}=readContact(e);
+      if(contactKind==='use'){
+        const d=contactGraph.useDepth, i=contactIndex;
+        if(Math.hypot(x-contactDrag.x,y-contactDrag.y)>5)contactDrag.moved=true;
+        if(contactDrag.moved){
+          if(i===1||i===2)d[i]=Math.max(d[i-1]+.08,Math.min(d[i+1]-.08,Math.round((x-54)/264*1000)/1000));
+          contactGraph.use[i]=Math.abs(y-contactDrag.y)>10?Number(y<=70):contactDrag.original;
+        }else if(final)contactGraph.use[i]=1-contactDrag.original;
+        drawContactGraph();
+        if(final||contactDrag.moved)pushContact(final);
+        return;
+      }
+      const values=contactGraph[contactKind], start=contactIndex, count=Math.abs(index-start);
+      const initial=values[start];
+      for(let j=count?1:0;j<=count;j++){
+        const i=start+j*Math.sign(index-start);
+        values[i]=count?Math.round(100*(initial+(radius-initial)*j/count))/100:radius;
+      }
+      contactIndex=index;
+      drawContactGraph();pushContact(final);
+    }
+    contactCanvas.addEventListener('pointerdown',e=>{
+      if(contactDrag||e.button!==0)return;
+      e.preventDefault();e.stopPropagation();
+      const {index,x,y}=readContact(e);
+      contactIndex=index;
+      contactDrag={id:e.pointerId,x,y,original:contactGraph.use[index]};
+      contactCanvas.setPointerCapture(e.pointerId);
+      moveContact(e,false);
+    });
+    contactCanvas.addEventListener('pointermove',e=>{
+      if(contactDrag?.id===e.pointerId)moveContact(e,false);
+    });
+    for(const type of ['pointerup','pointercancel','lostpointercapture'])contactCanvas.addEventListener(type,e=>{
+      if(contactDrag?.id!==e.pointerId)return;
+      if(type==='pointerup')moveContact(e,true);
+      contactDrag=null;
+    });
+    contactCanvas.addEventListener('keydown',e=>{
+      if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))return;
+      e.preventDefault();
+      if(e.key==='ArrowLeft'||e.key==='ArrowRight')contactIndex=Math.max(0,Math.min(contactGraph[contactKind].length-1,contactIndex+(e.key==='ArrowRight'?1:-1)));
+      else {
+        const values=contactGraph[contactKind];
+        if(contactKind==='use')values[contactIndex]=e.key===' '?1-values[contactIndex]:Number(e.key==='ArrowUp');
+        else if(e.key!==' ')values[contactIndex]=Math.max(0,Math.min(5,Math.round(values[contactIndex]*10+(e.key==='ArrowUp'?1:-1))/10));
+        pushContact(true);
+      }
+      drawContactGraph();
+    });
     const graphParts = simGraphPanel.querySelector('.sim-graph-parts');
     const graphSave = find('#sim-graph-save');
-    const toggles = {ref_enabled:find('#ref-toggle'),standard_enabled:find('#standard-toggle'),stretch_enabled:find('#stretch-toggle'),bend_enabled:find('#bend-toggle'),volume_enabled:find('#volume-toggle')};
-    for (const [key,button] of Object.entries(toggles)) {
+    const restPosToggle = find('#rest-pos-toggle');
+    const springCycles = [...simGraphPanel.querySelectorAll('[data-spring-cycle]')];
+    function springCycleValue(part,key) {
+      const enabledKey = key+'_enabled';
+      const enabled = part[enabledKey] !== false;
+      const iterations = Number(part[key+'_iterations'] ?? 1);
+      return enabled ? Math.max(1, Math.min(3, Number.isFinite(iterations) ? Math.round(iterations) : 1)) : 0;
+    }
+    function paintSpringCycle(button,value) {
+      button.setAttribute('aria-valuenow',String(value));
+      button.setAttribute('aria-pressed',String(value !== 0));
+      button.querySelector('b').textContent = value === 0 ? 'Off' : 'x'+value;
+    }
+    for (const button of springCycles) {
       for (const event of ['dblclick','keydown']) button.addEventListener(event,e=>e.stopPropagation());
-      button.addEventListener('click', e=>{
-        e.stopPropagation();
-        sendValue('ez_'+key+'_set',{part:graphPart,value:button.getAttribute('aria-pressed') !== 'true'});
+      button.addEventListener('click',event=>{
+        event.stopPropagation();
+        const key = button.dataset.springCycle;
+        const part = graphData[activePartKey()];
+        const previous = part ? springCycleValue(part,key) : Number(button.getAttribute('aria-valuenow')) || 0;
+        const value = previous === 0 ? 1 : previous === 3 ? 0 : previous + 1;
+        if (part) {
+          part[key+'_iterations'] = value;
+          part[key+'_enabled'] = value !== 0;
+        }
+        paintSpringCycle(button,value);
+        if (['standard','stretch','volume'].includes(key)) {
+          const slider = find('#'+key+'-slider'), field = find('#'+key+'-value');
+          slider.disabled = field.disabled = value === 0;
+        }
+        sendValue('ez_'+key+'_iterations_set',{part:graphPart,value});
       });
     }
+    restPosToggle.addEventListener('click',event=>{
+      event.stopPropagation();
+      sendValue('ez_use_rest_pos_set',{part:graphPart,value:restPosToggle.getAttribute('aria-pressed') !== 'true'});
+    });
     const minToggle = find('#min-normal-toggle');
     minToggle.addEventListener('click', () => {
       const value = minToggle.getAttribute('aria-pressed') !== 'true';
@@ -1466,7 +1775,7 @@
     }
     const syncAngle = bindOptionSlider('bend_angle', value=>value+'°');
     const syncMinNormal = bindOptionSlider('min_cm', value=>value.toFixed(1)+' cm');
-    const springs = ['standard','stretch','volume','fixed_pct','wind_scale'].map(key => {
+    const springs = ['standard','stretch','volume','wind_scale'].map(key => {
       const slider = find('#'+key+'-slider'), field = find('#'+key+'-value');
       function commit(value) {
         if (slider.disabled || !Number.isFinite(value)) return syncSprings();
@@ -1485,22 +1794,105 @@
       field.addEventListener('blur', () => { if (field.value === '') syncSprings(); });
       return {key,slider,field};
     });
+    const fixedUnitButton = find('#fixed-unit');
+    const fixedSlider = find('#fixed_pct-slider');
+    const fixedField = find('#fixed_pct-value');
+    function fixedTargets() {
+      return graphPart === 'all' ? Object.keys(graphData) : [activePartKey()];
+    }
+    function hasFixedCm(part) {
+      return typeof part?.fixed_cm === 'number' && Number.isFinite(part.fixed_cm);
+    }
+    function fixedSpan(part) {
+      return Number.isFinite(part?.fixed_span_cm) ? Math.max(0, part.fixed_span_cm) : 0;
+    }
+    function fixedValue(part, unit) {
+      const span = fixedSpan(part);
+      if (unit === 'cm') return hasFixedCm(part) ? part.fixed_cm : Number(part?.fixed_pct ?? 0) * span / 100;
+      if (hasFixedCm(part)) return span > 0 ? part.fixed_cm * 100 / span : 0;
+      return Number(part?.fixed_pct ?? 0);
+    }
+    function ensureFixedUnit(role = fixedUnitRole) {
+      fixedUnitRole = role || fixedUnitRole;
+      const selection = fixedUnitRole + '/' + graphPart;
+      if (selection === fixedUnitSelection) return;
+      const targets = fixedTargets().map(pid => graphData[pid]).filter(Boolean);
+      fixedUnit = targets.length > 0 && targets.every(hasFixedCm) ? 'cm' : 'pct';
+      fixedUnitSelection = selection;
+    }
+    function syncFixedRange() {
+      ensureFixedUnit();
+      const targets = fixedTargets().map(pid => graphData[pid]).filter(Boolean);
+      if (!targets.length) return;
+      const values = targets.map(part => fixedValue(part, fixedUnit));
+      const value = values[0];
+      const mixed = values.some(other => Math.abs(other - value) > 0.051);
+      let max = fixedUnit === 'cm'
+        ? Math.min(...targets.map(fixedSpan))
+        : 100;
+      if (!Number.isFinite(max)) max = 0;
+      fixedSlider.min = '0';
+      fixedSlider.max = String(fixedUnit === 'cm' ? max : 100);
+      fixedSlider.step = fixedUnit === 'cm' ? '0.1' : '1';
+      fixedField.min = fixedSlider.min;
+      fixedField.max = fixedSlider.max;
+      fixedField.step = fixedSlider.step;
+      fixedField.inputMode = fixedUnit === 'cm' ? 'decimal' : 'numeric';
+      const unit = fixedUnit === 'cm' ? 'cm' : '%';
+      fixedUnitButton.querySelector('span').textContent = unit;
+      fixedUnitButton.setAttribute('aria-label', `고정점 선택 단위 변경, 현재 ${fixedUnit === 'cm' ? '센티미터' : '퍼센트'}, ${fixedUnit === 'cm' ? '퍼센트' : '센티미터'}로 전환`);
+      fixedUnitButton.title = `단위 변경 (${fixedUnit === 'cm' ? '%' : 'cm'})`;
+      fixedSlider.setAttribute('aria-label', `뿌리부터 고정할 범위(${unit})`);
+      fixedField.setAttribute('aria-label', `고정 범위 직접 입력(${unit})`);
+      if (document.activeElement === fixedField || fixedSlider.matches(':active')) return;
+      fixedSlider.value = String(Math.min(max, Math.max(0, value || 0)));
+      fixedField.placeholder = mixed ? '혼합' : '';
+      fixedField.value = mixed ? '' : String(fixedUnit === 'cm' ? Number(value.toFixed(1)) : Math.round(value));
+    }
+    function commitFixedValue(rawValue) {
+      if (!Number.isFinite(rawValue)) return syncFixedRange();
+      const max = Number(fixedSlider.max);
+      fixedSlider.value = String(Math.min(max, Math.max(0, rawValue)));
+      const value = fixedSlider.valueAsNumber;
+      fixedField.value = fixedUnit === 'cm' ? value.toFixed(1) : String(value);
+      for (const pid of fixedTargets()) {
+        const part = graphData[pid];
+        if (!part) continue;
+        if (fixedUnit === 'cm') {
+          part.fixed_cm = value;
+          part.fixed_pct = fixedSpan(part) > 0 ? value * 100 / fixedSpan(part) : 0;
+        } else {
+          part.fixed_pct = value;
+          part.fixed_cm = null;
+        }
+      }
+      sendValue(fixedUnit === 'cm' ? 'ez_fixed_cm_set' : 'ez_fixed_pct_set', {part:graphPart,value});
+    }
+    fixedUnitButton.addEventListener('click', () => {
+      fixedUnit = fixedUnit === 'cm' ? 'pct' : 'cm';
+      syncFixedRange();
+    });
+    fixedSlider.addEventListener('input', () => {
+      fixedField.value = fixedUnit === 'cm' ? Number(fixedSlider.value).toFixed(1) : fixedSlider.value;
+      if (graphPart === 'chest') commitFixedValue(fixedSlider.valueAsNumber);
+    });
+    fixedSlider.addEventListener('change', () => commitFixedValue(fixedSlider.valueAsNumber));
+    fixedField.addEventListener('change', () => commitFixedValue(fixedField.valueAsNumber));
+    fixedField.addEventListener('keydown', e => { if (e.key === 'Enter') fixedField.blur(); });
+    fixedField.addEventListener('blur', () => { if (fixedField.value === '') syncFixedRange(); });
     function syncSprings() {
+      restPosToggle.hidden = graphPart !== 'chest';
       const current = graphData[activePartKey()];
       if (!current) return;
-      for (const [key,button] of Object.entries(toggles)) {
-        const mixed = graphPart === 'all' && Object.values(graphData).some(p=>p[key] !== current[key]);
-        button.setAttribute('aria-pressed',mixed ? 'mixed' : String(current[key]));
-      }
+      restPosToggle.setAttribute('aria-pressed',String(current.use_rest_pos));
+      for (const button of springCycles) paintSpringCycle(button,springCycleValue(current,button.dataset.springCycle));
       const mixedNormal = graphPart === 'all' && Object.values(graphData).some(p => p.min_normal !== current.min_normal);
       minToggle.setAttribute('aria-pressed', mixedNormal ? 'mixed' : String(current.min_normal));
-      syncAngle(current.bend_angle, toggles.bend_enabled.getAttribute('aria-pressed') === 'true');
+      syncAngle(current.bend_angle, current.bend_enabled !== false);
       syncMinNormal(current.min_cm, current.min_normal && !mixedNormal);
+      syncFixedRange();
       for (const {key,slider,field} of springs) {
-        if (['standard','stretch','volume'].includes(key)) {
-          const toggle = toggles[key+'_enabled'];
-          slider.disabled = field.disabled = toggle.getAttribute('aria-pressed') !== 'true';
-        }
+        if (['standard','stretch','volume'].includes(key)) slider.disabled = field.disabled = current[key+'_enabled'] === false;
         if (document.activeElement === field || slider.matches(':active')) continue;
         const value = current[key];
         const mixed = graphPart === 'all' && Object.values(graphData).some(p => p[key] !== value);
@@ -1515,6 +1907,13 @@
         find('#graph-cost').textContent = Math.round(state.graph_metrics.ns/1000)+' µs';
       }
       graphSave.disabled = fixedProfile || !state.ez_graphs;
+      virtualCollisionEffective = state.virtual_collision_effective || {};
+      virtualCollisionRole = state.role || virtualCollisionRole;
+      syncVirtualCollisionStatus();
+      find('#vcp-pick').hidden = state.role === 'shogun';
+      find('#vcp-pick').setAttribute('aria-pressed',String(!!state.contact_vcp));
+      find('#vcp-hint').textContent = state.contact_vcp ? '민트색 VCP 사용 · 충돌체 더블 탭 전환' : '민트색 충돌체 사용 중 · 더블 탭 전환';
+      if (state.contact_graph && !contactDrag && !contactPushTimer) syncContactGraph(state.contact_graph);
       if (graphDrag || !state.ez_graphs) return;
       const version = state.role + '/' + state.graph_revision;
       if (version === graphVersion) return;
@@ -1526,7 +1925,7 @@
         graphParts.replaceChildren(...parts.map(([part,label])=>new Option(label,part)));
       }
       graphData = {};
-      syncGraphStateFromEngine(state.ez_graphs, state.active_graph, state.graph_part);
+      syncGraphStateFromEngine(state.ez_graphs, state.active_graph, state.graph_part, state.role);
     }
     function cloneCurve(cv) {
       return {
@@ -1719,6 +2118,9 @@
       for (const b of refButtons) b.setAttribute('aria-pressed',String(b.dataset.refCurve === refCurve));
       syncSprings();
       graphParts.value = graphPart;
+      const virtualMode = Number(graphData[activePartKey()]?.virtual_collision_mode ?? -1);
+      find('#virtual-contact-mode').value = virtualMode < 0 ? 'auto' : String(virtualMode);
+      syncVirtualCollisionStatus();
       showChestTab(!bonePanel.hidden);
       for (const card of simGraphPanel.querySelectorAll('[data-graph]')) {
         card.setAttribute('aria-selected', String(card.dataset.graph === (activeGraph === 'bend' ? 'bend' : 'base')));
@@ -1730,21 +2132,38 @@
       }
       simGraphStatus.textContent = GRAPH_LABELS[activeGraph];
     }
+    function syncVirtualCollisionStatus() {
+      const part = activePartKey();
+      const virtualMode = Number(graphData[part]?.virtual_collision_mode ?? -1);
+      const effectiveMode = Number(virtualCollisionEffective[part] ?? (virtualCollisionRole === 'shogun' ? 1 : 0));
+      find('#virtual-contact-effective').textContent = virtualMode < 0 ? ['0 중심','1 중심','2 파티클'][effectiveMode] : '';
+    }
     function drawAllSimGraphs() {
+      if (!graphData[activePartKey()]) return;
       syncGraphChrome();
+      if (!find('#contact-graph').hidden) { drawContactGraph(); return; }
       if (clothSettings.hidden) return;
       drawSimGraph(refCurve);
       drawSimGraph('bend');
     }
-    function syncGraphStateFromEngine(ezGraphs, engActive, engPart) {
+    function syncGraphStateFromEngine(ezGraphs, engActive, engPart, role) {
       if (graphDrag) return;
+      if (graphPart === 'chest' && engPart !== 'chest') sendValue('contact_tab','leave');
       for (const pid of Object.keys(ezGraphs)) {
         if (!ezGraphs[pid] || typeof ezGraphs[pid] !== 'object') continue;
         graphData[pid] = {
           wind_scale: Number(ezGraphs[pid].wind_scale ?? (pid === 'chest' ? 0 : 1)),
           fixed_pct: Number(ezGraphs[pid].fixed_pct ?? 0),
+          fixed_cm: typeof ezGraphs[pid].fixed_cm === 'number' && Number.isFinite(ezGraphs[pid].fixed_cm) ? ezGraphs[pid].fixed_cm : null,
+          fixed_span_cm: Number.isFinite(ezGraphs[pid].fixed_span_cm) ? Math.max(0, ezGraphs[pid].fixed_span_cm) : 0,
+          standard_iterations: Number(ezGraphs[pid].standard_iterations ?? 1),
+          stretch_iterations: Number(ezGraphs[pid].stretch_iterations ?? 1),
+          volume_iterations: Number(ezGraphs[pid].volume_iterations ?? 1),
+          ref_iterations: Number(ezGraphs[pid].ref_iterations ?? 1),
+          bend_iterations: Number(ezGraphs[pid].bend_iterations ?? 1),
           standard: Number(ezGraphs[pid].standard),
           stretch: Number(ezGraphs[pid].stretch),
+          use_rest_pos: ezGraphs[pid].use_rest_pos === true,
           ref_enabled: ezGraphs[pid].ref_enabled !== false,
           standard_enabled: ezGraphs[pid].standard_enabled !== false,
           stretch_enabled: ezGraphs[pid].stretch_enabled !== false,
@@ -1752,6 +2171,7 @@
           volume_enabled: !!ezGraphs[pid].volume_enabled,
           volume: Number(ezGraphs[pid].volume ?? 0.8),
           bend_angle: Number(ezGraphs[pid].bend_angle ?? 180),
+          virtual_collision_mode: Number(ezGraphs[pid].virtual_collision_mode ?? -1),
           min_normal: !!ezGraphs[pid].min_normal,
           min_cm: ezGraphs[pid].min_cm ?? null,
           base: sanitizeUiCurve(ezGraphs[pid].base, true),
@@ -1762,6 +2182,7 @@
       const normEngActive = engActive === 'distance' ? 'reference_pose' : engActive;
       if (GRAPH_KEYS.includes(normEngActive)) activeGraph = normEngActive;
       if (engPart === 'all' || graphData[engPart]) graphPart = engPart;
+      ensureFixedUnit(role);
       if (!simGraphPanel.hidden) drawAllSimGraphs();
     }
     function selectGraph(gk, send = true) {
@@ -1788,8 +2209,16 @@
       }
     }
     graphParts.addEventListener('change', () => {
+      if (graphPart === 'chest' && graphParts.value !== 'chest') sendValue('contact_tab','leave');
       graphPart = graphParts.value;
+      ensureFixedUnit(fixedUnitRole);
       selectGraph(activeGraph);
+    });
+    find('#vcp-pick').addEventListener('click', e => {
+      sendValue('contact_tab', e.currentTarget.getAttribute('aria-pressed') === 'true' ? 'contact' : 'vcp');
+    });
+    find('#virtual-contact-mode').addEventListener('change', e => {
+      sendValue('ez_virtual_collision_mode_set', {part:graphPart,value:e.currentTarget.value === 'auto' ? -1 : Number(e.currentTarget.value)});
     });
     function pointCurve(button) {
       return button.closest('[data-graph]').dataset.graph === 'bend' ? 'bend' : refCurve;
@@ -1806,6 +2235,7 @@
     }
     find('#sim-graph-reset').addEventListener('click', () => {
       if (!bonePanel.hidden) sendValue('bone_tune', {});
+      else if (!find('#contact-graph').hidden) sendValue('ez_curve_reset',{part:graphPart,graph:'contact'});
       else sendValue('ez_curve_reset', { part: graphPart, graph: 'all' });
     });
     for (const card of simGraphPanel.querySelectorAll('[data-graph]')) {
@@ -1945,7 +2375,7 @@
     function syncSpeed(rate) {
       speedButton.classList.toggle('scaled', rate !== 1);
       speedButton.querySelector('span').textContent = rate + '×';
-      speedButton.setAttribute('aria-label', '시간 배율 ' + rate + '×');
+      speedButton.setAttribute('aria-label', rate === 0 ? '애니메이션 일시정지' : 'Anim Speed ' + rate + '×');
       for (const option of speedPanel.querySelectorAll('[data-speed]'))
         option.setAttribute('aria-pressed', String(Number(option.dataset.speed) === rate));
     }
@@ -2149,6 +2579,7 @@
       let topic = latestTool === 'hair' ? 'cutting' : 'tearing';
       // DEV_ONLY_BEGIN
       if (!simGraphPanel.hidden && activeGraph === 'bend') topic = 'bend';
+      if (!chest38Panel.hidden) topic = 'pipeline';
       // DEV_ONLY_END
       selectDoc(topic);
       docsModal.hidden = false;

@@ -124,7 +124,7 @@ func _take(role: String, mode: String) -> void:
 		if frame >= COUNT - 12:
 			residual = maxf(residual, mm)
 		times.append(total)
-		raw.store_csv_line([frame,total,left.x,left.y,left.z,right.x,right.y,right.z,d.surface_delta[0].length()*1000])
+		raw.store_csv_line([frame,total,left.x,left.y,left.z,right.x,right.y,right.z,d.render_deltas[d.samples[0]].length()*1000 if not d.render_deltas.is_empty() else 0.0])
 		if render and frame % 2 == 0 and (not preview or frame in [0, 304, 478]):
 			await RenderingServer.frame_post_draw
 			var img := root.get_texture().get_image()

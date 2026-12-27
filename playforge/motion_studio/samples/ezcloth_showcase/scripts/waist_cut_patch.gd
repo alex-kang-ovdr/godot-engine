@@ -4,6 +4,7 @@ const WetLoad = preload("res://scripts/wet_load.gd")
 var _wet_load := WetLoad.new()
 const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 const Profile = preload("res://scripts/paragon_ten.gd")
+const ShogunProfile = preload("res://scripts/ezcloth_profiles/shogun.gd")
 var cloth := Cloth.new()
 var source: Dictionary
 var vertices := PackedInt32Array()
@@ -84,8 +85,9 @@ func _configure(actor) -> bool:
 	for i in seam:
 		var u: float = seam[i]
 		var connected := true
+		var edge_epsilon := float(ShogunProfile.WAIST_CUT.edge_epsilon)
 		for gap in openings:
-			if (gap.x <= 0.0 or u > gap.x + 0.0001) and (gap.y >= 1.0 or u < gap.y - 0.0001):
+			if (gap.x <= 0.0 or u > gap.x + edge_epsilon) and (gap.y >= 1.0 or u < gap.y - edge_epsilon):
 				connected = false
 				break
 		if connected:
@@ -135,7 +137,6 @@ func advance(actor, flap: Dictionary, dt: float) -> void:
 		avg += points[i]
 	var xf: Transform3D = actor.rig.global_transform
 	var world := xf * pivot
-	flap.vel = ((world - flap.prev_anchor) / maxf(dt, 0.0001)).limit_length(3.0)
 	flap.prev_anchor = world
 	flap.cur_dir = (xf.basis * avg).normalized()
 	flap.node.global_transform = Transform3D(xf.basis, world)
@@ -151,18 +152,19 @@ func recut(actor, camera: Camera3D, start: Vector2, end: Vector2) -> bool:
 		if seam[i] >= 0.9999: right = camera.unproject_position(actor.rig.global_transform * targets[i])
 	var axis := right - left
 	var span := axis.length()
-	if span < 2.0: return false
+	if span < float(ShogunProfile.WAIST_CUT.min_span_px): return false
 	axis /= span
 	var a := start - left
 	var b := end - left
-	var tol := clampf(span * 0.09, 4.0, 14.0)
+	var tol := clampf(span * float(ShogunProfile.WAIST_CUT.tolerance_scale), float(ShogunProfile.WAIST_CUT.tolerance_min_px), float(ShogunProfile.WAIST_CUT.tolerance_max_px))
 	if absf(axis.cross(a)) > tol or absf(axis.cross(b)) > tol: return false
 	var lo := clampf(minf(a.dot(axis), b.dot(axis)) / span, 0.0, 1.0)
 	var hi := clampf(maxf(a.dot(axis), b.dot(axis)) / span, 0.0, 1.0)
 	if hi <= lo: return false
 	var next: Array[Vector2] = []
 	for gap in openings:
-		if gap.y < lo - 0.001 or gap.x > hi + 0.001:
+		var merge_epsilon := float(ShogunProfile.WAIST_CUT.merge_epsilon)
+		if gap.y < lo - merge_epsilon or gap.x > hi + merge_epsilon:
 			next.append(gap)
 		else:
 			lo = minf(lo, gap.x)
@@ -170,8 +172,8 @@ func recut(actor, camera: Camera3D, start: Vector2, end: Vector2) -> bool:
 	next.append(Vector2(lo,hi))
 	var total := 0.0
 	for gap in next: total += gap.y - gap.x
-	if total <= fraction + 0.0001: return true
-	if total < 0.9999:
+	if total <= fraction + float(ShogunProfile.WAIST_CUT.fraction_epsilon): return true
+	if total < float(ShogunProfile.WAIST_CUT.full_epsilon):
 		var old := openings
 		var previous_pins := pinned.duplicate()
 		var pose: PackedVector3Array = actor.model.stage_xf.affine_inverse() * cloth.points

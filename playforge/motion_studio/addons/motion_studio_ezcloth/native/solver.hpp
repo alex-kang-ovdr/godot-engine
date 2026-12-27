@@ -1,4 +1,5 @@
 #pragma once
+#include <limits>
 
 #include <algorithm>
 #include <array>
@@ -51,7 +52,7 @@ struct Bend {
     int ids[4];
     float weights[4], factors[4];
 };
-struct ReferencePose {
+struct DistanceSpring {
     int ParticleIndex;
     float MaxDistance, Stiffness;
     float MinNormalDistance = -10, MaxNormalDistance = -10, NormalStiffness = 0;
@@ -98,6 +99,7 @@ class Solver {
 
     void solve_standard(int width, int passes) {
         if (pairs.empty()) return;
+        passes = std::max(1, passes) * standard_iterations;
         // Optional scalar path shares the prebuilt Standard pairs. Compression
         // retains authored stiffness. Tension replaces it, keeping mass ratios.
         if (curve.enabled) {
@@ -141,23 +143,27 @@ class Solver {
         solve_standard(width, passes);
         // Phase P: skip slack links before evaluating the square root.
         // All positions and distances here use the archive's centimetres.
-        for (const Link &link : stretch) {
-            if (!inv_mass[link.b]) continue;
-            const Vec d = current[link.b] - current[link.a];
-            const float sq = dot(d, d);
-            if (link.rest >= 0 && sq <= link.rest * link.rest) continue;
-            const float len = sq > 1.e-16f ? std::sqrt(sq) : FLT_MIN;
-            const float error = std::clamp(len - link.rest, 0.f, 1.f);
-            if (error <= 0) continue;
-            current[link.b] += d * ((-error * link.stiffness * weight) / len);
+        for (int pass=0; pass<stretch_iterations; ++pass) {
+            for (const Link &link : stretch) {
+                if (!inv_mass[link.b]) continue;
+                const Vec d = current[link.b] - current[link.a];
+                const float sq = dot(d, d);
+                if (link.rest >= 0 && sq <= link.rest * link.rest) continue;
+                const float len = sq > 1.e-16f ? std::sqrt(sq) : FLT_MIN;
+                const float error = std::clamp(len - link.rest, 0.f, 1.f);
+                if (error <= 0) continue;
+                current[link.b] += d * ((-error * link.stiffness * weight) / len);
+            }
         }
-        for (const Bend &quad : bend) {
-            Vec delta{};
-            for (int j = 0; j < 4; ++j) delta += current[quad.ids[j]] * quad.weights[j];
-            // Keep all four sequential writes, including repeated indices.
-            for (int j = 0; j < 4; ++j) {
-                const int i = quad.ids[j];
-                if (inv_mass[i]) current[i] += delta * (quad.factors[j] * weight);
+        for (int pass=0; pass<bend_iterations; ++pass) {
+            for (const Bend &quad : bend) {
+                Vec delta{};
+                for (int j = 0; j < 4; ++j) delta += current[quad.ids[j]] * quad.weights[j];
+                // Keep all four sequential writes, including repeated indices.
+                for (int j = 0; j < 4; ++j) {
+                    const int i = quad.ids[j];
+                    if (inv_mass[i]) current[i] += delta * (quad.factors[j] * weight);
+                }
             }
         }
         // 서브스텝 중간에도 외곽/내곽 레이어 역전을 예방하기 위해 법선 분리 제약을 선적용한다.
@@ -166,13 +172,15 @@ class Solver {
             solve_layered(false);
             return;
         }
-        for (const ReferencePose &limit : reference_pose) {
-            if (!inv_mass[limit.ParticleIndex]) continue;
-            const int index = 0;
-            btCloth::Spring::TBatch<float, ReferencePose, Vec> batch{&limit, &index, current.data()};
-            batch.SolveDistance(previous.data(), shape.data(), normals.data(), 1.f, false);
+        for (int pass=0; pass<distance_iterations; ++pass) {
+            for (const DistanceSpring &limit : distance_springs) {
+                if (!inv_mass[limit.ParticleIndex]) continue;
+                const int index = 0;
+                btCloth::Spring::TBatch<float, DistanceSpring, Vec> batch{&limit, &index, current.data()};
+                batch.SolveDistance(previous.data(), shape.data(), normals.data(), 1.f, false);
+            }
         }
-        // ReferencePose 제약이 외곽 입자를 내곽 삼각형 뒤로 되돌리는 현상을 막기 위해 최종 스텝 직후 보정한다.
+        // DistanceSpring 제약이 외곽 입자를 내곽 삼각형 뒤로 되돌리는 현상을 막기 위해 최종 스텝 직후 보정한다.
         solve_layered(true);
     }
 
@@ -286,6 +294,11 @@ public:
     std::vector<LocalForce> local_forces;
     std::vector<DynamicAttachment> dynamic_attachments;
     bool has_interactions() const { return !local_forces.empty() || !dynamic_attachments.empty(); }
+    int standard_iterations = 1;
+    int volume_iterations = 1;
+    int stretch_iterations = 1;
+    int bend_iterations = 1;
+    int distance_iterations = 1;
     void apply_inputs(float dt) {
         for (const auto &f:local_forces)
             current[f.index]+=f.force*(inv_mass[f.index]*dt*dt);
@@ -306,7 +319,7 @@ public:
     std::vector<uint8_t> collision_enabled;
     std::vector<Link> standard, stretch;
     std::vector<Bend> bend;
-    std::vector<ReferencePose> reference_pose;
+    std::vector<DistanceSpring> distance_springs;
     // LayeredSpring 데이터: 내부 링크, 외부 시트 링크, 라이브 내곽 참조 정점 버퍼, 프레임 통계.
     std::vector<LayeredLink> layered;
     std::vector<ExternalLayeredLink> external_layered;
@@ -316,7 +329,8 @@ public:
     SoftVolume volume;
     float volume_strength = 0;
     void project_volume(const std::vector<Vec> &targets) {
-        if (volume_strength > 0) volume.solve(current, targets, inv_mass, volume_strength);
+        if (volume_strength > 0) for (int i=0; i<volume_iterations; ++i)
+            volume.solve(current, targets, inv_mass, volume_strength);
     }
     float stretch_limit = 1, compression_limit = 1;
 
@@ -387,13 +401,13 @@ public:
             }
             return !active;
         }), bend.end());
-        reference_pose.erase(std::remove_if(reference_pose.begin(), reference_pose.end(), [&](const ReferencePose &d) {
+        distance_springs.erase(std::remove_if(distance_springs.begin(), distance_springs.end(), [&](const DistanceSpring &d) {
             if (d.ParticleIndex < 0 || d.ParticleIndex >= int(count) || inv_mass[d.ParticleIndex] <= 0.f) return true;
             const bool sphere_active = d.MaxDistance >= 0.f && d.Stiffness > 0.f;
             const bool normal_active = d.NormalStiffness > 0.f && (d.MaxNormalDistance >= -5.f || d.MinNormalDistance >= -5.f);
             return !sphere_active && !normal_active;
-        }), reference_pose.end());
-        if (!reference_pose.empty()) {
+        }), distance_springs.end());
+        if (!distance_springs.empty()) {
             if (shape.size() != count) shape = current;
             normals.resize(count);
         }
@@ -441,7 +455,7 @@ public:
     int active_standard_count() const { return static_cast<int>(pairs.size()); }
     int active_stretch_count() const { return static_cast<int>(stretch.size()); }
     int active_bend_count() const { return static_cast<int>(bend.size()); }
-    int active_reference_pose_count() const { return static_cast<int>(reference_pose.size()); }
+    int active_reference_pose_count() const { return static_cast<int>(distance_springs.size()); }
     int active_layered_count() const { return static_cast<int>(layered.size() + external_layered.size()); }
     int movable_count() const { return static_cast<int>(movable.size()); }
     int active_collidable_count() const { return static_cast<int>(collidable.size()); }

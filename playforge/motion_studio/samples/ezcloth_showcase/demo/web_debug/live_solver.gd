@@ -10,17 +10,13 @@ const GideonSkin = preload("gideon_cloth_skin.gd")
 const CountessHair = preload("countess_hair_skin.gd")
 const PatchContact = preload("patch_contact.gd")
 const Panels = preload("shogun_panels.gd")
+const ShogunProfile = preload("res://scripts/ezcloth_profiles/shogun.gd")
+const ViewerProfile = preload("res://scripts/ezcloth_profiles/viewers.gd")
 const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
 const DT := 1.0/60.0
-const JUMP_GRAVITY := 15.5
-const JUMP_VELOCITY := 4.31277173
-const DEFAULT_ALPHA_CURVE := {
-	"fixed_end": 0.10,
-	"free_start": 0.56,
-	"mid_x": 0.34,
-	"mid_y": 0.42,
-	"free_floor": 0.20,
-}
+const JUMP_GRAVITY := ViewerProfile.LIVE_JUMP.gravity
+const JUMP_VELOCITY := ViewerProfile.LIVE_JUMP.velocity
+const DEFAULT_ALPHA_CURVE := ShogunProfile.DEFAULT_GROUP_CURVE
 
 const ODA_KEYS := ["oda_female_run", "oda_kick", "oda_female_jump"]
 var model: RefCounted
@@ -39,8 +35,8 @@ var gideon_skin: GideonSkin
 var countess_hair: CountessHair
 var _patch_contact: PatchContact
 var armor: Panels
-var segments := 4
-var radius_scale := 1.0
+var segments := ShogunProfile.DEFAULT_SEGMENTS
+var radius_scale := ShogunProfile.DEFAULT_COLLIDER_RADIUS_SCALE
 var _tuning: Dictionary = {}
 var _tuning_ready := false
 var _resume_reset := false
@@ -49,85 +45,71 @@ var jump_vy := 0.0
 var jump_active := false
 
 var selected_part := "all"
-var main_enabled := true
-var main_enable_standard := true
-var main_enable_stretch := true
-var main_enable_bend := true
-var main_enable_stitch := false
-var main_enable_local_range := true
-var main_enable_collision := true
-var main_collision_active := 1.0
-var main_wind_scale := 1.0
-var main_use_curve := false
+var main_enabled := ViewerProfile.LIVE_DEFAULTS.enabled
+var main_enable_standard := ViewerProfile.LIVE_DEFAULTS.enable_standard
+var main_enable_stretch := ViewerProfile.LIVE_DEFAULTS.enable_stretch
+var main_enable_bend := ViewerProfile.LIVE_DEFAULTS.enable_bend
+var main_enable_stitch := ViewerProfile.LIVE_DEFAULTS.enable_stitch
+var main_enable_local_range := ViewerProfile.LIVE_DEFAULTS.enable_local_range
+var main_enable_collision := ViewerProfile.LIVE_DEFAULTS.enable_collision
+var main_collision_active := ViewerProfile.LIVE_DEFAULTS.collision_active
+var main_wind_scale := ViewerProfile.LIVE_DEFAULTS.wind_scale
+var main_use_curve := ViewerProfile.LIVE_DEFAULTS.use_curve
 var main_curve := DEFAULT_ALPHA_CURVE.duplicate(true)
-var main_use_max_nd := false
-var main_max_nd := 0.25
-var main_use_min_nd := false
-var main_min_nd := -0.04
-var main_normal_stiffness := 1.0
-var main_lateral_stiffness := 1.0
-var main_shear_stiffness := 1.0
-var main_stretch_limit := 1.0
-var main_compression_limit := 1.0
-var main_standard_use_substep := false
-var main_stretch_rigid_factor := 0.0
-var main_stretch_use_substep := false
-var main_bend_curvature := 1.0
-var main_bend_flatness := 0.0
-var main_bend_max_angle_deg := 180.0
-var main_bend_use_substep := false
-var main_stitch_stiffness := 0.0
-var main_allowed_stitch_distance := 0.05
-var main_stitch_use_substep := false
-var main_local_range_max_cm := -1.0
-var main_pin_mode := 0
-var main_fixed_vertex_alpha := 10
-var main_top_pin_band := 0.10
-var main_particle_mass := 15.0
-var main_double_sided := true
-var main_dummy_bone_length := 0.0
-var main_limit_angle := 180.0
-var main_use_mesh_topology := true
-var main_use_substep_collidable := true
-var main_use_fixed_timestep := true
-var main_target_framerate := 60.0
-var main_teleport_velocity := 1500.0
-var main_reset_after_teleport := true
-var main_use_blend_translation := false
-var main_min_translation_blend := 0.0
-var main_max_translation_blend := 1.0
-var main_simulation_method := 0
-var main_iterations := 3
-var main_substeps := 1
-var main_slow_motion_factor := 1.0
-var main_spring_curves := {
-	"standard_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-	"stretch_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-	"bend_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-	"stitch_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-	"local_range_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-	"collision_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-}
-var straps_enabled := true
-var straps_enable_standard := true
-var straps_enable_stretch := true
-var straps_enable_bend := true
-var straps_enable_stitch := false
-var straps_enable_local_range := true
-var straps_enable_collision := true
-var straps_collision_active := 1.0
-var straps_wind_scale := 1.0
-var straps_gravity_scale := 1.0
-var straps_use_curve := false
+var main_use_max_nd := ViewerProfile.LIVE_DEFAULTS.use_max_nd
+var main_max_nd := ViewerProfile.LIVE_DEFAULTS.max_nd
+var main_use_min_nd := ViewerProfile.LIVE_DEFAULTS.use_min_nd
+var main_min_nd := ViewerProfile.LIVE_DEFAULTS.min_nd
+var main_normal_stiffness := ViewerProfile.LIVE_DEFAULTS.normal_stiffness
+var main_lateral_stiffness := ViewerProfile.LIVE_DEFAULTS.lateral_stiffness
+var main_shear_stiffness := ViewerProfile.LIVE_DEFAULTS.shear_stiffness
+var main_stretch_limit := ViewerProfile.LIVE_DEFAULTS.stretch_limit
+var main_compression_limit := ViewerProfile.LIVE_DEFAULTS.compression_limit
+var main_standard_use_substep := ViewerProfile.LIVE_DEFAULTS.standard_use_substep
+var main_stretch_rigid_factor := ViewerProfile.LIVE_DEFAULTS.stretch_rigid_factor
+var main_stretch_use_substep := ViewerProfile.LIVE_DEFAULTS.stretch_use_substep
+var main_bend_curvature := ViewerProfile.LIVE_DEFAULTS.bend_curvature
+var main_bend_flatness := ViewerProfile.LIVE_DEFAULTS.bend_flatness
+var main_bend_max_angle_deg := ViewerProfile.LIVE_DEFAULTS.bend_max_angle_deg
+var main_bend_use_substep := ViewerProfile.LIVE_DEFAULTS.bend_use_substep
+var main_stitch_stiffness := ViewerProfile.LIVE_DEFAULTS.stitch_stiffness
+var main_allowed_stitch_distance := ViewerProfile.LIVE_DEFAULTS.allowed_stitch_distance
+var main_stitch_use_substep := ViewerProfile.LIVE_DEFAULTS.stitch_use_substep
+var main_local_range_max_cm := ViewerProfile.LIVE_DEFAULTS.local_range_max_cm
+var main_pin_mode := ViewerProfile.LIVE_DEFAULTS.pin_mode
+var main_fixed_vertex_alpha := ViewerProfile.LIVE_DEFAULTS.fixed_vertex_alpha
+var main_top_pin_band := ViewerProfile.LIVE_DEFAULTS.top_pin_band
+var main_particle_mass := ViewerProfile.LIVE_DEFAULTS.particle_mass
+var main_double_sided := ViewerProfile.LIVE_DEFAULTS.double_sided
+var main_dummy_bone_length := ViewerProfile.LIVE_DEFAULTS.dummy_bone_length
+var main_limit_angle := ViewerProfile.LIVE_DEFAULTS.limit_angle
+var main_use_mesh_topology := ViewerProfile.LIVE_DEFAULTS.use_mesh_topology
+var main_use_substep_collidable := ViewerProfile.LIVE_DEFAULTS.use_substep_collidable
+var main_use_fixed_timestep := ViewerProfile.LIVE_DEFAULTS.use_fixed_timestep
+var main_target_framerate := ViewerProfile.LIVE_DEFAULTS.target_framerate
+var main_teleport_velocity := ViewerProfile.LIVE_DEFAULTS.teleport_velocity
+var main_reset_after_teleport := ViewerProfile.LIVE_DEFAULTS.reset_after_teleport
+var main_use_blend_translation := ViewerProfile.LIVE_DEFAULTS.use_blend_translation
+var main_min_translation_blend := ViewerProfile.LIVE_DEFAULTS.min_translation_blend
+var main_max_translation_blend := ViewerProfile.LIVE_DEFAULTS.max_translation_blend
+var main_simulation_method := ViewerProfile.LIVE_DEFAULTS.simulation_method
+var main_iterations := ViewerProfile.LIVE_DEFAULTS.iterations
+var main_substeps := ViewerProfile.LIVE_DEFAULTS.substeps
+var main_slow_motion_factor := ViewerProfile.LIVE_DEFAULTS.slow_motion_factor
+var main_spring_curves := _default_spring_curves()
+var straps_enabled := ViewerProfile.LIVE_DEFAULTS.enabled
+var straps_enable_standard := ViewerProfile.LIVE_DEFAULTS.enable_standard
+var straps_enable_stretch := ViewerProfile.LIVE_DEFAULTS.enable_stretch
+var straps_enable_bend := ViewerProfile.LIVE_DEFAULTS.enable_bend
+var straps_enable_stitch := ViewerProfile.LIVE_DEFAULTS.enable_stitch
+var straps_enable_local_range := ViewerProfile.LIVE_DEFAULTS.enable_local_range
+var straps_enable_collision := ViewerProfile.LIVE_DEFAULTS.enable_collision
+var straps_collision_active := ViewerProfile.LIVE_DEFAULTS.collision_active
+var straps_wind_scale := ViewerProfile.LIVE_DEFAULTS.wind_scale
+var straps_gravity_scale := ViewerProfile.LIVE_DEFAULTS.gravity_scale
+var straps_use_curve := ViewerProfile.LIVE_DEFAULTS.use_curve
 var straps_curve := DEFAULT_ALPHA_CURVE.duplicate(true)
-var straps_spring_curves := {
-	"standard_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-	"stretch_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-	"bend_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-	"stitch_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-	"local_range_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-	"collision_curve": Panels.DEFAULT_SPRING_CURVE.duplicate(true),
-}
+var straps_spring_curves := _default_spring_curves()
 var straps_tuning: Dictionary = {}
 var strap_defaults: Array[Dictionary] = []
 var ten_parts: Array[Dictionary] = []
@@ -237,65 +219,65 @@ func configure(id: String, folder: String) -> bool:
 	jump_vy = 0.0
 	jump_active = false
 	selected_part = "all"
-	main_enabled = true
-	main_enable_standard = true
-	main_enable_stretch = true
-	main_enable_bend = true
-	main_enable_stitch = false
-	main_enable_local_range = true
-	main_wind_scale = 1.0
-	main_use_curve = false
+	main_enabled = ViewerProfile.LIVE_DEFAULTS.enabled
+	main_enable_standard = ViewerProfile.LIVE_DEFAULTS.enable_standard
+	main_enable_stretch = ViewerProfile.LIVE_DEFAULTS.enable_stretch
+	main_enable_bend = ViewerProfile.LIVE_DEFAULTS.enable_bend
+	main_enable_stitch = ViewerProfile.LIVE_DEFAULTS.enable_stitch
+	main_enable_local_range = ViewerProfile.LIVE_DEFAULTS.enable_local_range
+	main_wind_scale = ViewerProfile.LIVE_DEFAULTS.wind_scale
+	main_use_curve = ViewerProfile.LIVE_DEFAULTS.use_curve
 	main_curve = DEFAULT_ALPHA_CURVE.duplicate(true)
-	main_use_max_nd = false
-	main_max_nd = 0.25
-	main_use_min_nd = false
-	main_min_nd = -0.04
-	main_normal_stiffness = 1.0
-	main_lateral_stiffness = 1.0
-	main_shear_stiffness = 1.0
-	main_stretch_limit = 1.0
-	main_compression_limit = 1.0
-	main_standard_use_substep = false
-	main_stretch_rigid_factor = 0.0
-	main_stretch_use_substep = false
-	main_bend_curvature = 1.0
-	main_bend_flatness = 0.0
-	main_bend_max_angle_deg = 180.0
-	main_bend_use_substep = false
-	main_stitch_stiffness = 0.0
-	main_allowed_stitch_distance = 0.05
-	main_stitch_use_substep = false
-	main_local_range_max_cm = -1.0
-	main_pin_mode = 0
-	main_fixed_vertex_alpha = 10
-	main_top_pin_band = 0.10
-	main_particle_mass = 15.0
-	main_double_sided = true
-	main_dummy_bone_length = 0.0
-	main_limit_angle = 180.0
-	main_use_mesh_topology = true
-	main_use_substep_collidable = true
-	main_use_fixed_timestep = true
-	main_target_framerate = 60.0
-	main_teleport_velocity = 1500.0
-	main_reset_after_teleport = true
-	main_use_blend_translation = false
-	main_min_translation_blend = 0.0
-	main_max_translation_blend = 1.0
-	main_simulation_method = 0
-	main_iterations = 3
-	main_substeps = 1
-	main_slow_motion_factor = 1.0
+	main_use_max_nd = ViewerProfile.LIVE_DEFAULTS.use_max_nd
+	main_max_nd = ViewerProfile.LIVE_DEFAULTS.max_nd
+	main_use_min_nd = ViewerProfile.LIVE_DEFAULTS.use_min_nd
+	main_min_nd = ViewerProfile.LIVE_DEFAULTS.min_nd
+	main_normal_stiffness = ViewerProfile.LIVE_DEFAULTS.normal_stiffness
+	main_lateral_stiffness = ViewerProfile.LIVE_DEFAULTS.lateral_stiffness
+	main_shear_stiffness = ViewerProfile.LIVE_DEFAULTS.shear_stiffness
+	main_stretch_limit = ViewerProfile.LIVE_DEFAULTS.stretch_limit
+	main_compression_limit = ViewerProfile.LIVE_DEFAULTS.compression_limit
+	main_standard_use_substep = ViewerProfile.LIVE_DEFAULTS.standard_use_substep
+	main_stretch_rigid_factor = ViewerProfile.LIVE_DEFAULTS.stretch_rigid_factor
+	main_stretch_use_substep = ViewerProfile.LIVE_DEFAULTS.stretch_use_substep
+	main_bend_curvature = ViewerProfile.LIVE_DEFAULTS.bend_curvature
+	main_bend_flatness = ViewerProfile.LIVE_DEFAULTS.bend_flatness
+	main_bend_max_angle_deg = ViewerProfile.LIVE_DEFAULTS.bend_max_angle_deg
+	main_bend_use_substep = ViewerProfile.LIVE_DEFAULTS.bend_use_substep
+	main_stitch_stiffness = ViewerProfile.LIVE_DEFAULTS.stitch_stiffness
+	main_allowed_stitch_distance = ViewerProfile.LIVE_DEFAULTS.allowed_stitch_distance
+	main_stitch_use_substep = ViewerProfile.LIVE_DEFAULTS.stitch_use_substep
+	main_local_range_max_cm = ViewerProfile.LIVE_DEFAULTS.local_range_max_cm
+	main_pin_mode = ViewerProfile.LIVE_DEFAULTS.pin_mode
+	main_fixed_vertex_alpha = ViewerProfile.LIVE_DEFAULTS.fixed_vertex_alpha
+	main_top_pin_band = ViewerProfile.LIVE_DEFAULTS.top_pin_band
+	main_particle_mass = ViewerProfile.LIVE_DEFAULTS.particle_mass
+	main_double_sided = ViewerProfile.LIVE_DEFAULTS.double_sided
+	main_dummy_bone_length = ViewerProfile.LIVE_DEFAULTS.dummy_bone_length
+	main_limit_angle = ViewerProfile.LIVE_DEFAULTS.limit_angle
+	main_use_mesh_topology = ViewerProfile.LIVE_DEFAULTS.use_mesh_topology
+	main_use_substep_collidable = ViewerProfile.LIVE_DEFAULTS.use_substep_collidable
+	main_use_fixed_timestep = ViewerProfile.LIVE_DEFAULTS.use_fixed_timestep
+	main_target_framerate = ViewerProfile.LIVE_DEFAULTS.target_framerate
+	main_teleport_velocity = ViewerProfile.LIVE_DEFAULTS.teleport_velocity
+	main_reset_after_teleport = ViewerProfile.LIVE_DEFAULTS.reset_after_teleport
+	main_use_blend_translation = ViewerProfile.LIVE_DEFAULTS.use_blend_translation
+	main_min_translation_blend = ViewerProfile.LIVE_DEFAULTS.min_translation_blend
+	main_max_translation_blend = ViewerProfile.LIVE_DEFAULTS.max_translation_blend
+	main_simulation_method = ViewerProfile.LIVE_DEFAULTS.simulation_method
+	main_iterations = ViewerProfile.LIVE_DEFAULTS.iterations
+	main_substeps = ViewerProfile.LIVE_DEFAULTS.substeps
+	main_slow_motion_factor = ViewerProfile.LIVE_DEFAULTS.slow_motion_factor
 	main_spring_curves = _default_spring_curves()
-	straps_enabled = true
-	straps_enable_standard = true
-	straps_enable_stretch = true
-	straps_enable_bend = true
-	straps_enable_stitch = false
-	straps_enable_local_range = true
-	straps_wind_scale = 1.0
-	straps_gravity_scale = 1.0
-	straps_use_curve = false
+	straps_enabled = ViewerProfile.LIVE_DEFAULTS.enabled
+	straps_enable_standard = ViewerProfile.LIVE_DEFAULTS.enable_standard
+	straps_enable_stretch = ViewerProfile.LIVE_DEFAULTS.enable_stretch
+	straps_enable_bend = ViewerProfile.LIVE_DEFAULTS.enable_bend
+	straps_enable_stitch = ViewerProfile.LIVE_DEFAULTS.enable_stitch
+	straps_enable_local_range = ViewerProfile.LIVE_DEFAULTS.enable_local_range
+	straps_wind_scale = ViewerProfile.LIVE_DEFAULTS.wind_scale
+	straps_gravity_scale = ViewerProfile.LIVE_DEFAULTS.gravity_scale
+	straps_use_curve = ViewerProfile.LIVE_DEFAULTS.use_curve
 	straps_curve = DEFAULT_ALPHA_CURVE.duplicate(true)
 	straps_spring_curves = _default_spring_curves()
 	straps_tuning.clear()
@@ -393,17 +375,17 @@ func configure(id: String, folder: String) -> bool:
 				"enable_local_range": true,
 				"enable_collision": true,
 				"collision_active": 1.0,
-				"stiffness": float(s_def.get("standardStiffness", 0.96)),
-				"lateral_stiffness": 1.0,
+				"stiffness": float(s_def.get("standardStiffness", ViewerProfile.LIVE_TEN_FALLBACKS.standardStiffness)),
+				"lateral_stiffness": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.lateral_stiffness,
 				"shear_stiffness": 1.0,
 				"stretch_limit": 1.0,
 				"compression_limit": 1.0,
 				"standard_use_substep": false,
-				"stretch_stiffness": float(s_def.get("stretchStiffness", 0.70)),
-				"allowed_stretch": float(s_def.get("allowedStretch", 0.04)),
+				"stretch_stiffness": float(s_def.get("stretchStiffness", ViewerProfile.LIVE_TEN_FALLBACKS.stretchStiffness)),
+				"allowed_stretch": float(s_def.get("allowedStretch", ViewerProfile.LIVE_TEN_FALLBACKS.allowedStretch)),
 				"stretch_rigid_factor": 0.0,
 				"stretch_use_substep": false,
-				"bend_stiffness": float(s_def.get("bendStiffness", 0.24)),
+				"bend_stiffness": float(s_def.get("bendStiffness", ViewerProfile.LIVE_TEN_FALLBACKS.bendStiffness)),
 				"bend_curvature": 1.0,
 				"bend_flatness": 0.0,
 				"bend_max_angle_deg": 180.0,
@@ -411,38 +393,38 @@ func configure(id: String, folder: String) -> bool:
 				"stitch_stiffness": 0.0,
 				"allowed_stitch_distance": 0.05,
 				"stitch_use_substep": false,
-				"damping": float(s_def.get("damping", 0.11)),
-				"particle_friction": float(s_def.get("particleFriction", 0.20)),
-				"particle_radius": float(s_def.get("particleRadius", 1.0)),
-				"world_damp_loc": float(s_def.get("worldDampingLocation", 0.0)),
-				"world_damp_rot": float(s_def.get("worldDampingRotation", 0.0)),
-				"local_range_scale": 1.0,
+				"damping": float(s_def.get("damping", ViewerProfile.LIVE_TEN_FALLBACKS.damping)),
+				"particle_friction": float(s_def.get("particleFriction", ViewerProfile.LIVE_TEN_FALLBACKS.particleFriction)),
+				"particle_radius": float(s_def.get("particleRadius", ViewerProfile.LIVE_TEN_FALLBACKS.particleRadius)),
+				"world_damp_loc": float(s_def.get("worldDampingLocation", ViewerProfile.LIVE_TEN_FALLBACKS.worldDampingLocation)),
+				"world_damp_rot": float(s_def.get("worldDampingRotation", ViewerProfile.LIVE_TEN_FALLBACKS.worldDampingRotation)),
+				"local_range_scale": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.local_range_scale,
 				"local_range_max_cm": -1.0,
-				"local_range_stiffness": float(s_def.get("stiffness", 0.0)),
+				"local_range_stiffness": float(s_def.get("stiffness", ViewerProfile.LIVE_TEN_FALLBACKS.stiffness)),
 				"use_min_normal_dist": false,
 				"min_normal_dist": -0.04,
 				"use_max_normal_dist": false,
 				"max_normal_dist": 0.25,
 				"normal_stiffness": 1.0,
 				"pin_mode": 0,
-				"fixed_vertex_alpha": int(s_def.get("fixedVertexAlpha", 10)),
+				"fixed_vertex_alpha": int(s_def.get("fixedVertexAlpha", ViewerProfile.LIVE_TEN_FALLBACKS.fixedVertexAlpha)),
 				"top_pin_band": 0.10,
-				"particle_mass": float(s_def.get("particleMass", 15.0)),
-				"double_sided": bool(s_def.get("doubleSided", true)),
+				"particle_mass": float(s_def.get("particleMass", ViewerProfile.LIVE_TEN_FALLBACKS.particleMass)),
+				"double_sided": bool(s_def.get("doubleSided", ViewerProfile.LIVE_TEN_FALLBACKS.doubleSided)),
 				"dummy_bone_length": 0.0,
 				"limit_angle": 180.0,
 				"use_mesh_topology": true,
 				"use_substep_collidable": true,
-				"use_fixed_timestep": bool(s_def.get("useFixedTimeStep", true)),
-				"target_framerate": float(s_def.get("targetFramerate", 60.0)),
-				"teleport_velocity": float(s_def.get("teleportVelocity", 1500.0)),
-				"reset_after_teleport": bool(s_def.get("resetAfterTeleport", true)),
+				"use_fixed_timestep": bool(s_def.get("useFixedTimeStep", ViewerProfile.LIVE_TEN_FALLBACKS.useFixedTimeStep)),
+				"target_framerate": float(s_def.get("targetFramerate", ViewerProfile.LIVE_TEN_FALLBACKS.targetFramerate)),
+				"teleport_velocity": float(s_def.get("teleportVelocity", ViewerProfile.LIVE_TEN_FALLBACKS.teleportVelocity)),
+				"reset_after_teleport": bool(s_def.get("resetAfterTeleport", ViewerProfile.LIVE_TEN_FALLBACKS.resetAfterTeleport)),
 				"use_blend_translation": false,
 				"min_translation_blend": 0.0,
 				"max_translation_blend": 1.0,
-				"simulation_method": int(s_def.get("simulationMethod", 0)),
+				"simulation_method": int(s_def.get("simulationMethod", ViewerProfile.LIVE_TEN_FALLBACKS.simulationMethod)),
 				"iterations": 3,
-				"substeps": int(s_def.get("subSteps", 1)),
+				"substeps": int(s_def.get("subSteps", ViewerProfile.LIVE_TEN_FALLBACKS.subSteps)),
 				"slow_motion_factor": 1.0,
 				"gravity_scale": 1.0,
 				"wind_scale": 1.0,
@@ -550,25 +532,25 @@ func configure(id: String, folder: String) -> bool:
 		if not actor.strap_chains.is_empty():
 			var s0: Dictionary = strap_defaults[0].settings
 			straps_tuning = {
-				"stiffness": float(s0.get("standardStiffness", 0.85)),
+				"stiffness": float(s0.get("standardStiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.standardStiffness)),
 				"lateral_stiffness": 1.0,
-				"stretch_stiffness": float(s0.get("stretchStiffness", 0.65)),
-				"allowed_stretch": float(s0.get("allowedStretch", 0.04)),
-				"bend_stiffness": float(s0.get("bendStiffness", 0.14)),
-				"damping": float(s0.get("damping", 0.08)),
-				"particle_friction": float(s0.get("particleFriction", 0.22)),
-				"particle_radius": float(s0.get("particleRadius", 1.0)),
-				"world_damp_loc": float(s0.get("worldDampingLocation", 0.0)),
-				"world_damp_rot": float(s0.get("worldDampingRotation", 0.0)),
+				"stretch_stiffness": float(s0.get("stretchStiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.stretchStiffness)),
+				"allowed_stretch": float(s0.get("allowedStretch", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.allowedStretch)),
+				"bend_stiffness": float(s0.get("bendStiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.bendStiffness)),
+				"damping": float(s0.get("damping", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.damping)),
+				"particle_friction": float(s0.get("particleFriction", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.particleFriction)),
+				"particle_radius": float(s0.get("particleRadius", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.particleRadius)),
+				"world_damp_loc": float(s0.get("worldDampingLocation", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.worldDampingLocation)),
+				"world_damp_rot": float(s0.get("worldDampingRotation", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.worldDampingRotation)),
 				"local_range_scale": 1.0,
-				"local_range_stiffness": float(s0.get("stiffness", 0.016)),
-				"use_min_normal_dist": false,
-				"min_normal_dist": -0.04,
-				"use_max_normal_dist": false,
-				"max_normal_dist": 0.25,
-				"normal_stiffness": 1.0,
-				"iterations": 3,
-				"substeps": int(s0.get("subSteps", 1)),
+				"local_range_stiffness": float(s0.get("stiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.stiffness)),
+				"use_min_normal_dist": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.use_min_normal_dist,
+				"min_normal_dist": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.min_normal_dist,
+				"use_max_normal_dist": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.use_max_normal_dist,
+				"max_normal_dist": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.max_normal_dist,
+				"normal_stiffness": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.normal_stiffness,
+				"iterations": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.iterations,
+				"substeps": int(s0.get("subSteps", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.subSteps)),
 			}
 		model = actor
 		_sim_triangles = actor.sim_indices.duplicate()
@@ -612,7 +594,7 @@ func set_patch_contact(local_contact: bool, swept_contact: bool = false) -> bool
 	return true
 
 func _patch_contact_active() -> bool:
-	return main_enabled and main_enable_collision and main_collision_active >= 0.5 and bool(_tuning.get("enabled", true))
+	return main_enabled and main_enable_collision and main_collision_active >= 0.5 and bool(_tuning.get("enabled", ViewerProfile.LIVE_DEFAULTS.enabled))
 
 func get_tuning_defaults() -> Dictionary:
 	if model is Paragon:
@@ -668,20 +650,7 @@ func get_active_shapes() -> Array:
 	return []
 
 # 솔리드 충돌체 뷰모드용 형상 목록을 반환한다.
-# 쇼군은 로인클로스 물리 충돌과 1:1 일치하도록 기본 다리 캡슐 대신 비중첩 해부학 다리 캡슐을 사용한다.
 func get_debug_collider_shapes() -> Array:
-	if model is Paragon and armor != null:
-		var actor := model as Paragon
-		var out: Array = []
-		var raw_shapes: Array = actor.active_shapes
-		var grps: Array = actor.active_shape_groups
-		for i in raw_shapes.size():
-			var grp := str(grps[i]) if i < grps.size() else ""
-			if grp == "upper_leg" or grp == "lower_leg":
-				continue
-			out.append(raw_shapes[i])
-		out.append_array(armor._build_loincloth_leg_shapes(actor, 0.0))
-		return out
 	return get_active_shapes()
 
 # 단일 파티클이 캡슐/구체/바닥 충돌체와 접촉 중(dist <= r + pr_m + contact_eps)인지 판정하고 법선을 반환한다.
@@ -753,7 +722,6 @@ func get_collider_debug_particles(sim_points: PackedVector3Array) -> Dictionary:
 
 		# 2) 쇼군 갑옷/로인클로스/어깨장식/헤어 패널 입자 분류.
 		if armor != null:
-			var lc_legs: Array = armor._build_loincloth_leg_shapes(actor, 0.0)
 			for panel in armor.panels:
 				var gt: Dictionary = armor.group_tuning.get(panel.kind, Panels.default_group_params(str(panel.kind)))
 				if not bool(gt.get("enabled", true)):
@@ -761,9 +729,8 @@ func get_collider_debug_particles(sim_points: PackedVector3Array) -> Dictionary:
 				var pts: PackedVector3Array = panel.get("points", PackedVector3Array())
 				var mask: PackedFloat32Array = panel.get("mask", PackedFloat32Array())
 				var cm: PackedFloat32Array = panel.get("collision_mask", PackedFloat32Array())
-				var is_lc := bool(panel.get("is_loincloth", false))
-				var p_shapes := lc_legs if is_lc else debug_shapes
-				var pr_m := 0.005 if is_lc else clampf(float(gt.get("particle_radius", 0.7)) * 0.01, 0.0, 0.05)
+				var p_shapes := debug_shapes
+				var pr_m := clampf(float(gt.get("particle_radius", 0.7)) * 0.01, 0.0, 0.05)
 				for i in mini(pts.size(), mask.size()):
 					if mask[i] <= 0.04:
 						continue
@@ -806,7 +773,7 @@ func get_collider_debug_particles(sim_points: PackedVector3Array) -> Dictionary:
 						else:
 							act_pos.append(p)
 	elif model is Ten:
-		var all_on := bool(_tuning.get("enabled", true))
+		var all_on := bool(_tuning.get("enabled", ViewerProfile.LIVE_DEFAULTS.enabled))
 		var cm_ten := get_heatmap_values("collision")
 		var n_ten := mini(sim_points.size(), ten_sim_alpha.size())
 		for i in n_ten:
@@ -1024,7 +991,7 @@ func get_parts_meta() -> Array:
 func get_parts_telemetry() -> Dictionary:
 	var out := {}
 	if model is Ten:
-		var all_on := bool(_tuning.get("enabled", true))
+		var all_on := bool(_tuning.get("enabled", ViewerProfile.LIVE_DEFAULTS.enabled))
 		for i in ten_parts.size():
 			var tp: Dictionary = ten_parts[i]
 			var part: Dictionary = model.parts[i]
@@ -1151,21 +1118,21 @@ func get_parts_telemetry() -> Dictionary:
 	var cfg: Dictionary = actor.sim_settings
 	out["main"] = {
 		"label": _main_part_label(),
-		"enabled": bool(_tuning.get("enabled", true)) and main_enabled,
+		"enabled": bool(_tuning.get("enabled", ViewerProfile.LIVE_DEFAULTS.enabled)) and main_enabled,
 		"enable_standard": main_enable_standard,
 		"enable_stretch": main_enable_stretch,
 		"enable_bend": main_enable_bend,
 		"enable_local_range": main_enable_local_range,
 		"enable_collision": main_enable_collision,
 		"collision_active": main_collision_active,
-		"stiffness": float(cfg.get("standardStiffness", 0.9)),
+		"stiffness": float(cfg.get("standardStiffness", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.standardStiffness)),
 		"lateral_stiffness": main_lateral_stiffness,
-		"bend_stiffness": float(cfg.get("bendStiffness", 0.25)),
-		"stretch_stiffness": float(cfg.get("stretchStiffness", 1.0)),
-		"allowed_stretch": float(cfg.get("allowedStretch", 0.04)),
-		"damping": float(cfg.get("damping", 0.001)),
+		"bend_stiffness": float(cfg.get("bendStiffness", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.bendStiffness)),
+		"stretch_stiffness": float(cfg.get("stretchStiffness", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.stretchStiffness)),
+		"allowed_stretch": float(cfg.get("allowedStretch", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.allowedStretch)),
+		"damping": float(cfg.get("damping", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.damping)),
 		"local_range_scale": float(_tuning.get("local_range_scale", _tuning.get("travel_scale", 1.0))),
-		"local_range_stiffness": float(cfg.get("stiffness", 0.0)),
+		"local_range_stiffness": float(cfg.get("stiffness", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.stiffness)),
 		"use_min_normal_dist": main_use_min_nd,
 		"min_normal_dist": main_min_nd,
 		"use_max_normal_dist": main_use_max_nd,
@@ -1174,10 +1141,10 @@ func get_parts_telemetry() -> Dictionary:
 		"iterations": main_iterations,
 		"substeps": main_substeps,
 		"slow_motion_factor": main_slow_motion_factor,
-		"particle_friction": float(cfg.get("particleFriction", 0.5)),
-		"particle_radius": float(cfg.get("particleRadius", 1.0)),
-		"world_damp_loc": float(cfg.get("worldDampingLocation", 0.0)),
-		"world_damp_rot": float(cfg.get("worldDampingRotation", 0.0)),
+		"particle_friction": float(cfg.get("particleFriction", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.particleFriction)),
+		"particle_radius": float(cfg.get("particleRadius", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.particleRadius)),
+		"world_damp_loc": float(cfg.get("worldDampingLocation", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.worldDampingLocation)),
+		"world_damp_rot": float(cfg.get("worldDampingRotation", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.worldDampingRotation)),
 		"gravity_scale": gravity_scale,
 		"wind_scale": main_wind_scale,
 		"use_alpha_curve": main_use_curve,
@@ -1215,32 +1182,32 @@ func get_parts_telemetry() -> Dictionary:
 					s_act += 1
 		out["straps"] = {
 			"label": _straps_part_label(),
-			"enabled": bool(_tuning.get("enabled", true)) and straps_enabled,
+			"enabled": bool(_tuning.get("enabled", ViewerProfile.LIVE_DEFAULTS.enabled)) and straps_enabled,
 			"enable_standard": straps_enable_standard,
 			"enable_stretch": straps_enable_stretch,
 			"enable_bend": straps_enable_bend,
 			"enable_local_range": straps_enable_local_range,
 			"enable_collision": straps_enable_collision,
 			"collision_active": straps_collision_active,
-			"stiffness": float(straps_tuning.get("stiffness", 0.85)),
-			"lateral_stiffness": float(straps_tuning.get("lateral_stiffness", 1.0)),
-			"bend_stiffness": float(straps_tuning.get("bend_stiffness", 0.14)),
-			"stretch_stiffness": float(straps_tuning.get("stretch_stiffness", 0.65)),
-			"allowed_stretch": float(straps_tuning.get("allowed_stretch", 0.04)),
-			"damping": float(straps_tuning.get("damping", 0.08)),
-			"local_range_scale": float(straps_tuning.get("local_range_scale", 1.0)),
-			"local_range_stiffness": float(straps_tuning.get("local_range_stiffness", 0.016)),
-			"use_min_normal_dist": bool(straps_tuning.get("use_min_normal_dist", false)),
-			"min_normal_dist": float(straps_tuning.get("min_normal_dist", -0.04)),
-			"use_max_normal_dist": bool(straps_tuning.get("use_max_normal_dist", false)),
-			"max_normal_dist": float(straps_tuning.get("max_normal_dist", 0.25)),
-			"normal_stiffness": float(straps_tuning.get("normal_stiffness", 1.0)),
-			"iterations": int(straps_tuning.get("iterations", 3)),
-			"substeps": int(straps_tuning.get("substeps", 1)),
-			"particle_friction": float(straps_tuning.get("particle_friction", 0.22)),
-			"particle_radius": float(straps_tuning.get("particle_radius", 1.0)),
-			"world_damp_loc": float(straps_tuning.get("world_damp_loc", 0.0)),
-			"world_damp_rot": float(straps_tuning.get("world_damp_rot", 0.0)),
+			"stiffness": float(straps_tuning.get("stiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.standardStiffness)),
+			"lateral_stiffness": float(straps_tuning.get("lateral_stiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.lateral_stiffness)),
+			"bend_stiffness": float(straps_tuning.get("bend_stiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.bendStiffness)),
+			"stretch_stiffness": float(straps_tuning.get("stretch_stiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.stretchStiffness)),
+			"allowed_stretch": float(straps_tuning.get("allowed_stretch", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.allowedStretch)),
+			"damping": float(straps_tuning.get("damping", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.damping)),
+			"local_range_scale": float(straps_tuning.get("local_range_scale", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.local_range_scale)),
+			"local_range_stiffness": float(straps_tuning.get("local_range_stiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.stiffness)),
+			"use_min_normal_dist": bool(straps_tuning.get("use_min_normal_dist", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.use_min_normal_dist)),
+			"min_normal_dist": float(straps_tuning.get("min_normal_dist", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.min_normal_dist)),
+			"use_max_normal_dist": bool(straps_tuning.get("use_max_normal_dist", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.use_max_normal_dist)),
+			"max_normal_dist": float(straps_tuning.get("max_normal_dist", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.max_normal_dist)),
+			"normal_stiffness": float(straps_tuning.get("normal_stiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.normal_stiffness)),
+			"iterations": int(straps_tuning.get("iterations", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.iterations)),
+			"substeps": int(straps_tuning.get("substeps", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.subSteps)),
+			"particle_friction": float(straps_tuning.get("particle_friction", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.particleFriction)),
+			"particle_radius": float(straps_tuning.get("particle_radius", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.particleRadius)),
+			"world_damp_loc": float(straps_tuning.get("world_damp_loc", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.worldDampingLocation)),
+			"world_damp_rot": float(straps_tuning.get("world_damp_rot", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.worldDampingRotation)),
 			"gravity_scale": straps_gravity_scale,
 			"wind_scale": straps_wind_scale,
 			"use_alpha_curve": straps_use_curve,
@@ -1264,7 +1231,7 @@ func get_parts_telemetry() -> Dictionary:
 		for kind in ["armor", "tassel", "hair"]:
 			var gt := armor.get_group_telemetry(kind)
 			gt["label"] = labels[kind]
-			if not bool(_tuning.get("enabled", true)):
+			if not bool(_tuning.get("enabled", ViewerProfile.LIVE_DEFAULTS.enabled)):
 				gt["enabled"] = false
 			out[kind] = gt
 	return out
@@ -1314,7 +1281,7 @@ func _rebuild_straps() -> bool:
 	var actor := model as Paragon
 	if actor.strap_chains.is_empty():
 		return true
-	var range_scale := clampf(float(straps_tuning.get("local_range_scale", 1.0)), 0.2, 3.0)
+	var range_scale := clampf(float(straps_tuning.get("local_range_scale", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.local_range_scale)), 0.2, 3.0)
 	var fe := clampf(float(straps_curve.get("fixed_end", 0.10)), 0.0, 0.92)
 	var s0: Dictionary = strap_defaults[0].settings
 	var ch0_is_hair := "ponytail" in str(actor.strap_chains[0].name)
@@ -1790,7 +1757,7 @@ func _apply_ten_tuning(params: Dictionary) -> bool:
 	if next.has("selected_part") and next.selected_part is String:
 		selected_part = str(next.selected_part)
 	var baseline: Dictionary = _tuning if _tuning_ready else get_tuning_defaults()
-	if _tuning_ready and not bool(_tuning.get("enabled", true)) and bool(next.enabled):
+	if _tuning_ready and not bool(_tuning.get("enabled", ViewerProfile.LIVE_DEFAULTS.enabled)) and bool(next.enabled):
 		_resume_reset = true
 	gravity_scale = float(next.gravity_scale)
 	radius_scale = float(next.radius_scale)
@@ -1954,7 +1921,7 @@ func apply_tuning(params: Dictionary) -> bool:
 			actor.sim_alpha = previous_alpha
 			return false
 		_resume_reset = true
-	if _tuning_ready and not bool(_tuning.get("enabled", true)) and bool(next.enabled):
+	if _tuning_ready and not bool(_tuning.get("enabled", ViewerProfile.LIVE_DEFAULTS.enabled)) and bool(next.enabled):
 		_resume_reset = true
 	gravity_scale = float(next.gravity_scale)
 	straps_gravity_scale = gravity_scale
@@ -2386,25 +2353,25 @@ func reset_part(part_id: String) -> bool:
 		tp.enable_local_range = true
 		tp.enable_collision = true
 		tp.collision_active = 1.0
-		tp.stiffness = float(s_def.get("standardStiffness", 0.96))
+		tp.stiffness = float(s_def.get("standardStiffness", ViewerProfile.LIVE_TEN_FALLBACKS.standardStiffness))
 		tp.lateral_stiffness = 1.0
-		tp.stretch_stiffness = float(s_def.get("stretchStiffness", 0.70))
-		tp.allowed_stretch = float(s_def.get("allowedStretch", 0.04))
-		tp.bend_stiffness = float(s_def.get("bendStiffness", 0.24))
-		tp.damping = float(s_def.get("damping", 0.11))
-		tp.particle_friction = float(s_def.get("particleFriction", 0.20))
-		tp.particle_radius = float(s_def.get("particleRadius", 1.0))
-		tp.world_damp_loc = float(s_def.get("worldDampingLocation", 0.0))
-		tp.world_damp_rot = float(s_def.get("worldDampingRotation", 0.0))
+		tp.stretch_stiffness = float(s_def.get("stretchStiffness", ViewerProfile.LIVE_TEN_FALLBACKS.stretchStiffness))
+		tp.allowed_stretch = float(s_def.get("allowedStretch", ViewerProfile.LIVE_TEN_FALLBACKS.allowedStretch))
+		tp.bend_stiffness = float(s_def.get("bendStiffness", ViewerProfile.LIVE_TEN_FALLBACKS.bendStiffness))
+		tp.damping = float(s_def.get("damping", ViewerProfile.LIVE_TEN_FALLBACKS.damping))
+		tp.particle_friction = float(s_def.get("particleFriction", ViewerProfile.LIVE_TEN_FALLBACKS.particleFriction))
+		tp.particle_radius = float(s_def.get("particleRadius", ViewerProfile.LIVE_TEN_FALLBACKS.particleRadius))
+		tp.world_damp_loc = float(s_def.get("worldDampingLocation", ViewerProfile.LIVE_TEN_FALLBACKS.worldDampingLocation))
+		tp.world_damp_rot = float(s_def.get("worldDampingRotation", ViewerProfile.LIVE_TEN_FALLBACKS.worldDampingRotation))
 		tp.local_range_scale = 1.0
-		tp.local_range_stiffness = float(s_def.get("stiffness", 0.0))
+		tp.local_range_stiffness = float(s_def.get("stiffness", ViewerProfile.LIVE_TEN_FALLBACKS.stiffness))
 		tp.use_min_normal_dist = false
 		tp.min_normal_dist = -0.04
 		tp.use_max_normal_dist = false
 		tp.max_normal_dist = 0.25
 		tp.normal_stiffness = 1.0
 		tp.iterations = 3
-		tp.substeps = int(s_def.get("subSteps", 1))
+		tp.substeps = int(s_def.get("subSteps", ViewerProfile.LIVE_TEN_FALLBACKS.subSteps))
 		tp.slow_motion_factor = 1.0
 		tp.gravity_scale = 1.0
 		tp.wind_scale = 1.0
@@ -2424,25 +2391,25 @@ func reset_part(part_id: String) -> bool:
 	var actor := model as Paragon
 	if part_id == "all" or part_id == "main":
 		var defs: Dictionary = actor.default_settings
-		main_enabled = true
-		main_enable_standard = true
-		main_enable_stretch = true
-		main_enable_bend = true
-		main_enable_local_range = true
-		main_enable_collision = true
-		main_collision_active = 1.0
-		main_wind_scale = 1.0
-		main_use_curve = false
+		main_enabled = ViewerProfile.LIVE_DEFAULTS.enabled
+		main_enable_standard = ViewerProfile.LIVE_DEFAULTS.enable_standard
+		main_enable_stretch = ViewerProfile.LIVE_DEFAULTS.enable_stretch
+		main_enable_bend = ViewerProfile.LIVE_DEFAULTS.enable_bend
+		main_enable_local_range = ViewerProfile.LIVE_DEFAULTS.enable_local_range
+		main_enable_collision = ViewerProfile.LIVE_DEFAULTS.enable_collision
+		main_collision_active = ViewerProfile.LIVE_DEFAULTS.collision_active
+		main_wind_scale = ViewerProfile.LIVE_DEFAULTS.wind_scale
+		main_use_curve = ViewerProfile.LIVE_DEFAULTS.use_curve
 		main_curve = DEFAULT_ALPHA_CURVE.duplicate(true)
-		main_use_max_nd = false
-		main_max_nd = 0.25
-		main_use_min_nd = false
-		main_min_nd = -0.04
-		main_normal_stiffness = 1.0
-		main_lateral_stiffness = 1.0
-		main_iterations = 3
-		main_substeps = 1
-		main_slow_motion_factor = 1.0
+		main_use_max_nd = ViewerProfile.LIVE_DEFAULTS.use_max_nd
+		main_max_nd = ViewerProfile.LIVE_DEFAULTS.max_nd
+		main_use_min_nd = ViewerProfile.LIVE_DEFAULTS.use_min_nd
+		main_min_nd = ViewerProfile.LIVE_DEFAULTS.min_nd
+		main_normal_stiffness = ViewerProfile.LIVE_DEFAULTS.normal_stiffness
+		main_lateral_stiffness = ViewerProfile.LIVE_DEFAULTS.lateral_stiffness
+		main_iterations = ViewerProfile.LIVE_DEFAULTS.iterations
+		main_substeps = ViewerProfile.LIVE_DEFAULTS.substeps
+		main_slow_motion_factor = ViewerProfile.LIVE_DEFAULTS.slow_motion_factor
 		main_spring_curves = _default_spring_curves()
 		main_root_bones = main_default_root_bones.duplicate()
 		main_root_bones_custom = false
@@ -2456,23 +2423,23 @@ func reset_part(part_id: String) -> bool:
 			"enable_bend": true,
 			"enable_local_range": true,
 			"stiffness": defs.standardStiffness,
-			"lateral_stiffness": 1.0,
+			"lateral_stiffness": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.lateral_stiffness,
 			"stretch_stiffness": defs.stretchStiffness,
-			"allowed_stretch": float(defs.get("allowedStretch", 0.04)),
+			"allowed_stretch": float(defs.get("allowedStretch", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.allowedStretch)),
 			"bend_stiffness": defs.bendStiffness,
 			"damping": defs.damping,
 			"particle_friction": defs.particleFriction,
-			"particle_radius": float(defs.get("particleRadius", 1.0)),
-			"world_damp_loc": float(defs.get("worldDampingLocation", 0.0)),
-			"world_damp_rot": float(defs.get("worldDampingRotation", 0.0)),
-			"local_range_scale": 1.0,
-			"local_range_stiffness": float(defs.get("stiffness", 0.0)),
-			"use_min_normal_dist": false,
-			"min_normal_dist": -0.04,
-			"use_max_normal_dist": false,
-			"max_normal_dist": 0.25,
-			"normal_stiffness": 1.0,
-			"iterations": 3,
+			"particle_radius": float(defs.get("particleRadius", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.particleRadius)),
+			"world_damp_loc": float(defs.get("worldDampingLocation", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.worldDampingLocation)),
+			"world_damp_rot": float(defs.get("worldDampingRotation", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.worldDampingRotation)),
+			"local_range_scale": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.local_range_scale,
+			"local_range_stiffness": float(defs.get("stiffness", ViewerProfile.LIVE_MAIN_TUNING_FALLBACKS.stiffness)),
+			"use_min_normal_dist": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.use_min_normal_dist,
+			"min_normal_dist": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.min_normal_dist,
+			"use_max_normal_dist": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.use_max_normal_dist,
+			"max_normal_dist": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.max_normal_dist,
+			"normal_stiffness": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.normal_stiffness,
+			"iterations": ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.iterations,
 			"substeps": 1,
 			"slow_motion_factor": 1.0,
 			"wind_scale": 1.0,
@@ -2498,40 +2465,40 @@ func reset_part(part_id: String) -> bool:
 		_resume_reset = true
 		return ok_m
 	if part_id == "straps" and not actor.strap_chains.is_empty():
-		straps_enabled = true
-		straps_enable_standard = true
-		straps_enable_stretch = true
-		straps_enable_bend = true
-		straps_enable_local_range = true
-		straps_enable_collision = true
-		straps_collision_active = 1.0
-		straps_wind_scale = 1.0
+		straps_enabled = ViewerProfile.LIVE_DEFAULTS.enabled
+		straps_enable_standard = ViewerProfile.LIVE_DEFAULTS.enable_standard
+		straps_enable_stretch = ViewerProfile.LIVE_DEFAULTS.enable_stretch
+		straps_enable_bend = ViewerProfile.LIVE_DEFAULTS.enable_bend
+		straps_enable_local_range = ViewerProfile.LIVE_DEFAULTS.enable_local_range
+		straps_enable_collision = ViewerProfile.LIVE_DEFAULTS.enable_collision
+		straps_collision_active = ViewerProfile.LIVE_DEFAULTS.collision_active
+		straps_wind_scale = ViewerProfile.LIVE_DEFAULTS.wind_scale
 		straps_gravity_scale = gravity_scale
-		straps_use_curve = false
+		straps_use_curve = ViewerProfile.LIVE_DEFAULTS.use_curve
 		straps_curve = DEFAULT_ALPHA_CURVE.duplicate(true)
 		straps_spring_curves = _default_spring_curves()
 		straps_root_bones = straps_default_root_bones.duplicate()
 		var s0: Dictionary = strap_defaults[0].settings
 		straps_tuning = {
-			"stiffness": float(s0.get("standardStiffness", 0.85)),
+			"stiffness": float(s0.get("standardStiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.standardStiffness)),
 			"lateral_stiffness": 1.0,
-			"stretch_stiffness": float(s0.get("stretchStiffness", 0.65)),
-			"allowed_stretch": float(s0.get("allowedStretch", 0.04)),
-			"bend_stiffness": float(s0.get("bendStiffness", 0.14)),
-			"damping": float(s0.get("damping", 0.08)),
-			"particle_friction": float(s0.get("particleFriction", 0.22)),
-			"particle_radius": float(s0.get("particleRadius", 1.0)),
-			"world_damp_loc": float(s0.get("worldDampingLocation", 0.0)),
-			"world_damp_rot": float(s0.get("worldDampingRotation", 0.0)),
+			"stretch_stiffness": float(s0.get("stretchStiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.stretchStiffness)),
+			"allowed_stretch": float(s0.get("allowedStretch", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.allowedStretch)),
+			"bend_stiffness": float(s0.get("bendStiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.bendStiffness)),
+			"damping": float(s0.get("damping", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.damping)),
+			"particle_friction": float(s0.get("particleFriction", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.particleFriction)),
+			"particle_radius": float(s0.get("particleRadius", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.particleRadius)),
+			"world_damp_loc": float(s0.get("worldDampingLocation", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.worldDampingLocation)),
+			"world_damp_rot": float(s0.get("worldDampingRotation", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.worldDampingRotation)),
 			"local_range_scale": 1.0,
-			"local_range_stiffness": float(s0.get("stiffness", 0.016)),
+			"local_range_stiffness": float(s0.get("stiffness", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.stiffness)),
 			"use_min_normal_dist": false,
 			"min_normal_dist": -0.04,
 			"use_max_normal_dist": false,
 			"max_normal_dist": 0.25,
 			"normal_stiffness": 1.0,
 			"iterations": 3,
-			"substeps": int(s0.get("subSteps", 1)),
+			"substeps": int(s0.get("subSteps", ViewerProfile.LIVE_STRAP_TUNING_FALLBACKS.subSteps)),
 		}
 		var ok_s := _rebuild_straps()
 		_resume_reset = true
@@ -2863,7 +2830,7 @@ func step_stage_only(clip: int, frame: int) -> Dictionary:
 	if model is Paragon:
 		if _tuning_ready:
 			wind = _wind_at(frame * DT)
-		if not bool(_tuning.get("enabled", true)):
+		if not bool(_tuning.get("enabled", ViewerProfile.LIVE_DEFAULTS.enabled)):
 			return _skin_only_frame(clip, frame)
 		var step_reset := _resume_reset
 		if not main_enabled:
@@ -2906,7 +2873,7 @@ func step_stage_only(clip: int, frame: int) -> Dictionary:
 
 func trigger_jump(velocity := JUMP_VELOCITY) -> void:
 	jump_y = 0.0
-	jump_vy = clampf(float(velocity), 1.5, 8.0)
+	jump_vy = clampf(float(velocity), float(ViewerProfile.LIVE_JUMP.min_velocity), float(ViewerProfile.LIVE_JUMP.max_velocity))
 	jump_active = true
 
 func advance_jump(dt: float) -> void:
@@ -2934,7 +2901,7 @@ func step(clip: int, frame: int, reset: bool) -> Dictionary:
 	if model is Paragon:
 		if _tuning_ready:
 			wind = _wind_at(frame * DT)
-		if not bool(_tuning.get("enabled", true)):
+		if not bool(_tuning.get("enabled", ViewerProfile.LIVE_DEFAULTS.enabled)):
 			return _skin_only_frame(clip, frame)
 		var step_reset := reset or _resume_reset
 		if not main_enabled:
@@ -2996,7 +2963,7 @@ func _step_ten_direct(index: int, reset: bool, allow_same_frame := false) -> Dic
 	_last_ten_skin = skin
 	ten.root = world.LowerTorso
 	var do_reset := reset or (not allow_same_frame and (ten.previous + 1 != index or index in Ten.CLIPS))
-	var all_on := bool(_tuning.get("enabled", true))
+	var all_on := bool(_tuning.get("enabled", ViewerProfile.LIVE_DEFAULTS.enabled))
 	var sxf := Transform3D(Basis(Vector3.UP, stage_yaw), Vector3(0.0, stage_jump_y, 0.0))
 	var use_stage := not is_zero_approx(stage_yaw) or not is_zero_approx(stage_jump_y)
 	var sxf_inv := sxf.affine_inverse() if use_stage else Transform3D.IDENTITY

@@ -3,6 +3,7 @@ extends RefCounted
 const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
 const OdaMotion = preload("res://core/oda_motion.gd")
+const ViewerProfile = preload("res://scripts/ezcloth_profiles/viewers.gd")
 
 const MODE_SURFACE := 0
 const MODE_BONE := 1
@@ -32,17 +33,11 @@ const COLLIDABLE_GROUP_ORDER := [
 	"floor",
 ]
 
-const ALPHA_PRESETS := [
-	{"label": "Default (Soft Flow)", "pin_end": 0.10, "mid_t": 0.34, "mid_alpha": 0.58, "free_start": 0.56, "max_alpha": 0.80},
-	{"label": "Ultra Soft / Flowing", "pin_end": 0.10, "mid_t": 0.22, "mid_alpha": 0.92, "free_start": 0.36, "max_alpha": 1.00},
-	{"label": "Medium / Balanced", "pin_end": 0.10, "mid_t": 0.46, "mid_alpha": 0.34, "free_start": 0.80, "max_alpha": 0.54},
-	{"label": "Stiff / Heavy", "pin_end": 0.10, "mid_t": 0.55, "mid_alpha": 0.14, "free_start": 0.92, "max_alpha": 0.32},
-]
-
-const STRAP_WIDTH := 3
-const STRAP_HALF_WIDTH := 0.025
-const STRAP_DUMMY_CM := 6.0
-const STRAP_LIMIT_ANGLE := 135.0
+const ALPHA_PRESETS := ViewerProfile.SPARROW_ALPHA_PRESETS
+const STRAP_WIDTH := ViewerProfile.SPARROW_STRAP.width
+const STRAP_HALF_WIDTH := ViewerProfile.SPARROW_STRAP.half_width
+const STRAP_DUMMY_CM := ViewerProfile.SPARROW_STRAP.dummy_cm
+const STRAP_LIMIT_ANGLE := ViewerProfile.SPARROW_STRAP.limit_angle
 const LOWER_BODY_BONES := ["pelvis", "thigh_l", "calf_l", "foot_l", "thigh_r", "calf_r", "foot_r"]
 
 var manifest := {}
@@ -103,8 +98,8 @@ var collidable_groups := {
 	"lower_leg": true,
 	"floor": true,
 }
-const FLOOR_SPHERE_RADIUS := 40.0
-var collider_radius_scale := 1.0
+const FLOOR_SPHERE_RADIUS := ViewerProfile.SPARROW_STRAP.floor_sphere_radius
+var collider_radius_scale := ViewerProfile.SPARROW_STRAP.collider_radius_scale
 var ground_plane_y := 0.0
 
 # Secondary strap chains (front skirt straps / ponytail)
@@ -971,46 +966,37 @@ func _configure_straps() -> bool:
 		if axis.is_zero_approx():
 			return false
 		var is_hair_strap := "ponytail" in str(ch.name)
-		var half_w := 0.010 if is_hair_strap else STRAP_HALF_WIDTH
+		var half_w := float(ViewerProfile.SPARROW_STRAP.hair_half_width) if is_hair_strap else STRAP_HALF_WIDTH
 		var side := axis.cross(Vector3.BACK if absf(axis.z) < 0.9 else Vector3.RIGHT).normalized() * half_w
 		var rest := PackedVector3Array()
 		var alpha := PackedFloat32Array()
 		var travel := PackedFloat32Array()
 		var dist_mask := PackedFloat32Array()
 		var rows := centers.size()
-		var root_rows := maxi(1, int(ceil(float(rows - 1) * 0.4)))
+		var root_rows := maxi(1, int(ceil(float(rows - 1) * float(ViewerProfile.SPARROW_STRAP.root_rows_fraction))))
 		for r in rows:
 			rest.append_array([centers[r] - side, centers[r], centers[r] + side])
 			var t := float(r) / float(rows - 1)
 			var w := 0.0 if r == 0 else clampf(remap(t, 0.0, 0.5, 0.0, 1.0), 0.0, 1.0)
 			alpha.append_array([w, w, w])
-			var tr := 0.0 if r == 0 else (45.0 * t if is_hair_strap else 28.0 * t)
+			var tr := 0.0 if r == 0 else (float(ViewerProfile.SPARROW_STRAP.hair_travel_cm) * t if is_hair_strap else float(ViewerProfile.SPARROW_STRAP.cloth_travel_cm) * t)
 			travel.append_array([tr, tr, tr])
 			# Long chains keep distance constraints active near fixed roots only.
-			var dm := 1.0 if ((r <= 1) if is_hair_strap else (rows < 4 or r <= root_rows)) else 0.0
+			var dm := 1.0 if ((r <= int(ViewerProfile.SPARROW_STRAP.hair_distance_rows)) if is_hair_strap else (rows < 4 or r <= root_rows)) else 0.0
 			dist_mask.append_array([dm, dm, dm])
-		var strap_settings := {
-			"gravity": {"x": 0.0, "y": 0.0, "z": -540.0 if is_hair_strap else -740.0},
-			"standardStiffness": 0.90 if is_hair_strap else 0.88,
-			"stretchStiffness": 0.82 if is_hair_strap else 0.72,
-			"bendStiffness": 0.07 if is_hair_strap else 0.18,
-			"enableStretch": true,
-			"enableBend": true,
-			"damping": 0.022 if is_hair_strap else 0.06,
-			"stiffness": 0.010 if is_hair_strap else 0.015,
-			"worldDampingLocation": 0.10 if is_hair_strap else 0.25,
-			"worldDampingRotation": 0.12 if is_hair_strap else 0.25,
-			"allowedStretch": 0.04 if is_hair_strap else 0.06,
-			"particleRadius": 0.8 if is_hair_strap else 1.0,
-			"particleFriction": 0.05 if is_hair_strap else 0.25,
-			"fixedVertexAlpha": 10,
-			"subSteps": 3,
-			"targetFramerate": 60,
-			"useFixedTimeStep": true,
+		var strap_settings: Dictionary = ViewerProfile.SPARROW_STRAP.hair.duplicate(true) if is_hair_strap else ViewerProfile.SPARROW_STRAP.cloth.duplicate(true)
+		strap_settings.merge({
+			"gravity": {"x": 0.0, "y": 0.0, "z": float(ViewerProfile.SPARROW_STRAP.gravity_hair) if is_hair_strap else float(ViewerProfile.SPARROW_STRAP.gravity_cloth)},
+			"enableStretch": ViewerProfile.SPARROW_STRAP.enableStretch,
+			"enableBend": ViewerProfile.SPARROW_STRAP.enableBend,
+			"fixedVertexAlpha": ViewerProfile.SPARROW_STRAP.fixedVertexAlpha,
+			"subSteps": ViewerProfile.SPARROW_STRAP.subSteps,
+			"targetFramerate": ViewerProfile.SPARROW_STRAP.targetFramerate,
+			"useFixedTimeStep": ViewerProfile.SPARROW_STRAP.useFixedTimeStep,
 			"railWidth": STRAP_WIDTH,
 			"travelCm": travel,
 			"distanceMask": dist_mask,
-		}
+		}, true)
 		var cloth := Cloth.new()
 		if not cloth.configure(rest, Cloth.grid_indices(STRAP_WIDTH, rows), alpha, strap_settings):
 			return false

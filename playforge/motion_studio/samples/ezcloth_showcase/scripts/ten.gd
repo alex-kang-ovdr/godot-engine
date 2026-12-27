@@ -4,6 +4,7 @@ const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
 const Motion = preload("ten_motion.gd")
 const Ribbon = preload("res://addons/motion_studio_ezcloth/runtime/chain.gd")
+const ViewerProfile = preload("res://scripts/ezcloth_profiles/viewers.gd")
 const CLIPS := [0, 240, 480, 660]
 var bones := PackedStringArray()
 var rest := PackedVector3Array()
@@ -68,7 +69,7 @@ func load_character(path: String, body := true, packed_links := true, use_proxy 
 			if using_links and not part.settings.has("constraintProfile"):
 				part.settings.packedConstraints = true
 			if use_proxy:
-				part.settings.subSteps = 1
+				part.settings.subSteps = int(ViewerProfile.TEN_PROXY_OVERRIDES.use_proxy_substeps)
 			for chain in item.kp.chains:
 				var ribbon := Ribbon.new()
 				if not ribbon.configure(chain, part.vertices, part.kp_joints, part.kp_weights, part.settings):
@@ -130,11 +131,12 @@ func _bind_proxy(part: Dictionary, cloth: Cloth, mesh: Dictionary, settings: Dic
 				return false
 			profile[key] = PackedFloat32Array(profile[key])
 		var g: Array = profile.gravity
-		options.gravity = {"x": g[0]*100, "y": -g[1]*100, "z": g[2]*100}
+		var gravity_scale := float(ViewerProfile.TEN_PROXY_OVERRIDES.gravity_to_solver_scale)
+		options.gravity = {"x": g[0]*gravity_scale, "y": -g[1]*gravity_scale, "z": g[2]*gravity_scale}
 		options.simpleExternalForce = {}
-		options.targetFramerate = 60
-		options.resetAfterTeleport = false
-		for key in ["particleMass", "particleRadius", "particleFriction"]:
+		options.targetFramerate = ViewerProfile.TEN_PROXY_OVERRIDES.targetFramerate
+		options.resetAfterTeleport = ViewerProfile.TEN_PROXY_OVERRIDES.resetAfterTeleport
+		for key in ViewerProfile.TEN_PROXY_OVERRIDES.profile_float_fields:
 			if not profile.get(key) is float and not profile.get(key) is int:
 				return false
 			options[key] = profile[key]

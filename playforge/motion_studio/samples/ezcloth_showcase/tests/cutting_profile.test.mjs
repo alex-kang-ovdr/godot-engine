@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -65,7 +65,11 @@ test('POST merges valid walk and sparse role graph overrides', async () => {
 
   assert.equal((await post({ role: 'tachy', graphs: { fringe: { standard: 0.51 } } })).status, 400);
   assert.equal((await post({ role: 'eve', graphs: { chest: { wind_scale: 2.01 } } })).status, 400);
-  const graphOverride = { fringe: { wind_scale: 1.35, standard: 0.51 }, chest: { wind_scale: 0, standard: 0.17, bone: { enabled:false, stiffness:0.05, sync:1.2 } }, hair: { base: curve, standard: 0.37 }, tie: { min_normal: false, bend_enabled: false, standard_enabled: false, stretch_enabled: false, ref_enabled: false, volume_enabled: true, volume: 0.43 } };
+  assert.equal((await post({ role: 'eve', graphs: { hair: { reference_mode: 'rest' } } })).status, 400);
+  assert.equal((await post({ role: 'eve', graphs: { chest: { reference_mode: 'world' } } })).status, 400);
+  assert.equal((await post({role:'eve',graphs:{hair:{use_rest_pos:true}}})).status,400);
+  assert.equal((await post({role:'eve',graphs:{chest:{use_rest_pos:1}}})).status,400);
+  const graphOverride = { fringe: { wind_scale: 1.35, standard: 0.51 }, chest: { wind_scale: 0, standard: 0.17, use_rest_pos:true, reference_mode: 'rest', bone: { enabled:false, stiffness:0.05, sync:1.2 } }, hair: { base: curve, standard: 0.37 }, tie: { min_normal: false, bend_enabled: false, standard_enabled: false, stretch_enabled: false, ref_enabled: false, volume_enabled: true, volume: 0.43 } };
   const graphResponse = await post({ role: 'eve', graphs: graphOverride });
   assert.equal(graphResponse.status, 200);
   const merged = await graphResponse.json();
@@ -147,4 +151,68 @@ test('handler leaves other routes to the caller', () => {
   const res = { writeHead() { wrote = true; }, end() { wrote = true; } };
   assert.equal(handleProfile(req, res, file), false);
   assert.equal(wrote, false);
+});
+
+test('collision tab saves independent shape IDs and binary particle masks', async () => {
+  const contact = {radius:[0,0.3,2.1,5],use:[1,0,1,0]};
+  const chest = {contact,colliders:{bone:[0,1,4],cloth:[2,3,5]}};
+  const submit = () => post({role:'eve',graphs:{chest}});
+  assert.equal((await submit()).status,200);
+  assert.deepEqual(readProfile(file).graphs.eve.chest,chest);
+  contact.use[2]=0.5;
+  assert.equal((await submit()).status,400);
+  assert.equal(readProfile(file).graphs.eve.chest.contact.use[2],1);
+});
+
+test('contact depths are ordered, masks are binary and iteration counts are bounded', async () => {
+  const contact={depth:[0,.1,.3,.6,1],radius:[0,.2,.5,.6,1],use:[1,1,0,0,1]};
+  const tie={contact,standard_iterations:3,volume_iterations:2};
+  const submit=()=>post({role:'eve',graphs:{tie}});
+  assert.equal((await submit()).status,200);
+  assert.deepEqual(readProfile(file).graphs.eve.tie,tie);
+  for(const n of [0,1.5,4,9]) {
+    tie.standard_iterations=n;
+    assert.equal((await submit()).status,400);
+  }
+  tie.standard_iterations=2;
+  contact.useDepth=[0,.2,.7,1];
+  assert.equal((await submit()).status,400);
+  contact.use=[0,1,1,0];
+  assert.equal((await submit()).status,200);
+  assert.deepEqual(readProfile(file).graphs.eve.tie,tie);
+  contact.depth[2]=.1;
+  assert.equal((await submit()).status,400);
+});
+
+test('fixed range uses a single authored unit and excludes derived display lengths', async () => {
+  const submit = tie => post({role:'eve', graphs:{tie}});
+  assert.equal((await submit({fixed_cm:3.5})).status, 200);
+  assert.deepEqual(readProfile(file).graphs.eve.tie, {fixed_cm:3.5});
+  for (const bad of [{fixed_cm:-1},{fixed_cm:1001},{fixed_cm:4,fixed_pct:10},{fixed_span_cm:25}])
+    assert.equal((await submit(bad)).status, 400);
+  assert.equal((await submit({fixed_pct:25})).status, 200);
+});
+
+test('fixed range saves together with the active VCP selection and collider layout', async () => {
+  const tie = {fixed_cm:3.5, virtual_collision_mode:0, colliders:{layout:2,cloth:[0,3],vcp:[3]}};
+  const submit = () => post({role:'eve', graphs:{tie}});
+  assert.equal((await submit()).status,200);
+  assert.deepEqual(readProfile(file).graphs.eve.tie, tie);
+  tie.colliders.vcp = [3,3];
+  assert.equal((await submit()).status,400);
+  tie.colliders.vcp = [];
+  tie.virtual_collision_mode = 3;
+  assert.equal((await submit()).status,400);
+});
+
+test('spring passes round trip and prior selector values migrate on read', async () => {
+  const tie = {standard_iterations:1,stretch_iterations:2,ref_iterations:3,bend_enabled:false,volume_iterations:3};
+  assert.equal((await post({role:'eve',graphs:{tie}})).status,200);
+  assert.deepEqual(readProfile(file).graphs.eve.tie,tie);
+  for (const key of ['stretch','ref','bend','volume','standard']) {
+    assert.equal((await post({role:'eve',graphs:{tie:{[key+'_iterations']:4}}})).status,400);
+  }
+  const legacy = join(directory,'legacy-passes.json');
+  writeFileSync(legacy,JSON.stringify({graphs:{eve:{tie:{volume_enabled:false,volume_iterations:5,standard_iterations:8}}}}));
+  assert.deepEqual(readProfile(legacy).graphs.eve.tie,{volume_enabled:false,volume_iterations:3,standard_iterations:3});
 });

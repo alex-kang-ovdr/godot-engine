@@ -3,18 +3,18 @@ extends RefCounted
 const Binding = preload("res://addons/motion_studio_ezcloth/runtime/binding.gd")
 var _palette := Binding.StripPalette.new()
 const WetLoad = preload("res://scripts/wet_load.gd")
+const TieData = preload("res://scripts/ezcloth_profiles/tie.gd")
 var _wet_load := WetLoad.new()
 ## The EVE accessory islands use the suit atlas. Give them a private
 ## skeleton so the cloth can separate without editing the avatar's bones.
-const BANDS := 12
-const TOP := 1.395
-const PITCH := 0.020
-const TEN_STEP := 1.0 / 60.0
-const REPAIR_DELAY := 2.0
-const REPAIR_TIME := 1.5
+const BANDS := TieData.BANDS
+const TOP := TieData.TOP
+const PITCH := TieData.PITCH
+const TEN_STEP := TieData.TEN_STEP
+const REPAIR_DELAY := TieData.REPAIR_DELAY
+const REPAIR_TIME := TieData.REPAIR_TIME
 # Centre line of the folded panels, measured on the bind mesh (metres).
-const DEPTH := [0.105, 0.124, 0.136, 0.143, 0.150, 0.152, 0.153,
-	0.154, 0.155, 0.156, 0.159, 0.160, 0.158]
+const DEPTH := TieData.DEPTH
 
 var ten: RefCounted
 var collision_driver: RefCounted
@@ -22,12 +22,13 @@ var _ten_time := 0.0
 var _ten_rows := 0
 var _ten_cut := -1
 var _ten_gaps: Array[Vector2] = []
+var _lip_pairs: Array[Vector2i] = []
 var _ten_starts: Array[int] = []
 var _ten_grab := -1
 var wetness := 0.0
 var wind := Vector3.ZERO
 ## World-space gravity direction and strength multiplier (magnitude is clamped to 0..2).
-var gravity_vector := Vector3.DOWN
+var gravity_vector := TieData.DEFAULT_GRAVITY
 var fabric: ShaderMaterial
 var grab_row := -1
 var _grab_point := Vector3.ZERO
@@ -93,7 +94,7 @@ func setup(actor) -> void:
 	_collar.clear()
 	_rest.clear()
 	for i in BANDS + 1:
-		_rest.append(Vector3(-0.006 if i == 0 else 0.0, TOP - PITCH*i, DEPTH[i]))
+		_rest.append(Vector3(TieData.GEOMETRY.root_x_offset if i == 0 else 0.0, TOP - PITCH*i, DEPTH[i]))
 	for i in BANDS * 2:
 		_cloth.add_bone("Hem%d" % i)
 	var panel := MeshInstance3D.new()
@@ -138,8 +139,8 @@ func _extract(arrays: Array) -> PackedInt32Array:
 	for root in bounds:
 		var box: AABB = bounds[root]
 		# The two shorter back panels sit behind the front blade and clasp.
-		var backing := box.end.z >= 0.15 and box.position.y > 1.23 and box.position.y < 1.25 and box.end.y > 1.44
-		if (box.end.z >= 0.165 or backing) and absf(box.get_center().x) <= 0.03 and box.size.x <= 0.08:
+		var backing := box.end.z >= TieData.GEOMETRY.back_panel_z_min and box.position.y > TieData.GEOMETRY.back_panel_y_min and box.position.y < TieData.GEOMETRY.back_panel_y_max and box.end.y > TieData.GEOMETRY.back_panel_y_end_min
+		if (box.end.z >= TieData.GEOMETRY.front_panel_z_min or backing) and absf(box.get_center().x) <= TieData.GEOMETRY.panel_center_x_max and box.size.x <= TieData.GEOMETRY.panel_width_x_max:
 			selected[root] = backing
 	if selected.size() != 6: return PackedInt32Array()
 	var tie := PackedInt32Array()
@@ -307,6 +308,7 @@ func _configure_ten(inv: Transform3D) -> bool:
 	var pose := PackedVector3Array()
 	var ids := PackedInt32Array()
 	_ten_starts.clear()
+	_lip_pairs.clear()
 	var total_rows := 0
 	for piece in _pieces:
 		var rows := piece.pos.size()
@@ -317,7 +319,7 @@ func _configure_ten(inv: Transform3D) -> bool:
 			var row := piece.first+i
 			var p := _rest[row]
 			var w := _proxy_widths[row]
-			var half_width := clampf((w.y-w.x)*0.5,0.005,0.04) if w.y > w.x else 0.024
+			var half_width := clampf((w.y-w.x)*0.5,TieData.GEOMETRY.half_width_min,TieData.GEOMETRY.half_width_max) if w.y > w.x else TieData.GEOMETRY.fallback_pick_radius
 			for col in [-1,0,1]:
 				var offset: Vector3 = Vector3.RIGHT * col * half_width
 				rest.append(p + offset)
@@ -339,6 +341,7 @@ func _configure_ten(inv: Transform3D) -> bool:
 			for col in free:
 				var src: int = start+partial_row*3+col
 				var dst := rest.size()
+				_lip_pairs.append(Vector2i(src, dst))
 				rest.append(rest[src])
 				pose.append(pose[src])
 				for k in range(maxi(0,partial_row*12),ids.size()):
@@ -358,7 +361,7 @@ func _advance_ten(dt: float, frame: Transform3D, inv: Transform3D) -> bool:
 	if _ten_grab != grab_row or _ten_rows != total_rows or _ten_cut != partial_row or _ten_gaps != _gaps:
 		if not _configure_ten(inv): return false
 	_ten_time += minf(dt,0.1)
-	var gravity_world := gravity_vector.limit_length(2.0) * 9.81
+	var gravity_world := gravity_vector.limit_length(TieData.GRAVITY.magnitude_limit) * TieData.GRAVITY.acceleration_mps2
 	var force := _wet_load.load_accel(ten,inv.basis * gravity_world,inv.basis * wind,WetLoad.TIE,wetness,WetLoad.SHRINK,ten.graph_curves.get("wind_scale",1.0))
 	while _ten_time >= TEN_STEP:
 		_ten_time -= TEN_STEP
@@ -606,10 +609,12 @@ func _render() -> void:
 				pos = piece.pos[i-1].lerp(pos, _front-(row-1))
 			var pose_hi := inv * Transform3D(turn, pos - turn*_rest[row])
 			var pose_lo := pose_hi
-			if do_gap and row == partial_row:
-				# Uncut vertices use the upper bone. The open lip follows the next simulated band.
-				var gap := (piece.pos[i+1]-pos) * (0.48 * partial_fraction)
-				pose_lo.origin += inv.basis * gap
+			if do_gap and row == partial_row and not _lip_pairs.is_empty():
+				# The lower lip maps to the duplicated solver vertices at the seam.
+				var gap := Vector3.ZERO
+				for pair in _lip_pairs:
+					gap += ten.points[pair.y] - ten.points[pair.x]
+				pose_lo.origin += inv.basis * (_frame().basis * (gap / _lip_pairs.size()))
 			if i > 0: _palette.poses[2*i-1] = pose_hi
 			if i < piece.pos.size()-1: _palette.poses[2*i] = pose_lo
 		if piece.first == 0 and ten:

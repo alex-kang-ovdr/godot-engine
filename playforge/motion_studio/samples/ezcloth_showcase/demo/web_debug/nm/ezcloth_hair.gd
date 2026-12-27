@@ -7,117 +7,15 @@ extends RefCounted
 
 enum Zone { FRONT_BANG = 0, PONYTAIL = 1, TACHY_HAIR = 2 }
 
-const EVE_FRONT_BANG_PREFIXES := [
-	"EzHair_Bang_R1_",
-	"EzHair_Bang_CR_",
-	"EzHair_Bang_CL_",
-	"EzHair_Bang_L1_",
-]
-
-const EVE_TAIL_PREFIXES := [
-	"Ab-TL-HairB",
-	"EzTail_L_",
-	"EzTail_R_",
-	"EzTail_Outer_",
-]
-
-const TACHY_HAIR_PREFIXES := [
-	"Ab_Hair_R4_", "Ab_Hair_R3_", "Ab_Hair_R2_", "Ab_Hair_R1_",
-	"Ab_Hair_KR", "Ab_Hair_KL",
-	"Ab_Hair_L1_", "Ab_Hair_L2_", "Ab_Hair_L3_", "Ab_Hair_L4_",
-]
-
-const PRESETS := {
-	"Natural": {
-		"stiffness": 0.72,
-		"lateral_stiffness": 0.24,
-		"bend_stiffness": 0.14,
-		"stretch_stiffness": 0.80,
-		"damping": 0.07,
-		"local_range_scale": 1.25,
-		"face_clearance_mm": 1.5,
-		"gravity_scale": 1.0,
-		"wind_strength": 0.00,
-		"iterations": 3,
-		"substeps": 2,
-	},
-	"Silky": {
-		"stiffness": 0.58,
-		"lateral_stiffness": 0.12,
-		"bend_stiffness": 0.06,
-		"stretch_stiffness": 0.72,
-		"damping": 0.024,
-		"local_range_scale": 1.85,
-		"face_clearance_mm": 1.5,
-		"gravity_scale": 1.20,
-		"wind_strength": 0.00,
-		"iterations": 3,
-		"substeps": 2,
-	},
-	"Free Flow": {
-		"stiffness": 0.52,
-		"lateral_stiffness": 0.08,
-		"bend_stiffness": 0.03,
-		"stretch_stiffness": 0.68,
-		"damping": 0.015,
-		"local_range_scale": 2.50,
-		"face_clearance_mm": 1.5,
-		"gravity_scale": 1.15,
-		"wind_strength": 0.28,
-		"iterations": 3,
-		"substeps": 2,
-	},
-	"Stiff": {
-		"stiffness": 0.96,
-		"lateral_stiffness": 0.78,
-		"bend_stiffness": 0.72,
-		"stretch_stiffness": 0.95,
-		"damping": 0.26,
-		"local_range_scale": 0.30,
-		"face_clearance_mm": 1.5,
-		"gravity_scale": 0.40,
-		"wind_strength": 0.00,
-		"iterations": 4,
-		"substeps": 2,
-	},
-	"Wind Test": {
-		"stiffness": 0.66,
-		"lateral_stiffness": 0.18,
-		"bend_stiffness": 0.10,
-		"stretch_stiffness": 0.76,
-		"damping": 0.035,
-		"local_range_scale": 1.75,
-		"face_clearance_mm": 1.5,
-		"gravity_scale": 0.95,
-		"wind_strength": 1.80,
-		"iterations": 3,
-		"substeps": 2,
-	},
-}
-
-var params := {
-	"enabled": true,
-	"stiffness": 0.72,
-	"lateral_stiffness": 0.24,
-	"bend_stiffness": 0.14,
-	"stretch_stiffness": 0.80,
-	"damping": 0.045,
-	"local_range_scale": 1.25,
-	"face_clearance_mm": 1.5,
-	"gravity_scale": 1.05,
-	"wind_strength": 0.00,
-	"wind_dir": Vector3(1.0, 0.18, 0.35),
-	"wind_azimuth_deg": 20.0,
-	"wind_elevation_deg": 10.0,
-	"wind_gust": 0.45,
-	"wind_freq": 4.2,
-	"iterations": 3,
-	"substeps": 2,
-	"debug_sim_mesh": false,
-}
+const HairData = preload("res://scripts/ezcloth_profiles/hair.gd")
+const EVE_FRONT_BANG_PREFIXES := HairData.EVE_FRONT_BANG_PREFIXES
+const EVE_TAIL_PREFIXES := HairData.EVE_TAIL_PREFIXES
+const TACHY_HAIR_PREFIXES := HairData.TACHY_HAIR_PREFIXES
+const PRESETS := HairData.PRESETS
+var params: Dictionary = HairData.DEFAULT_PARAMS.duplicate(true)
 
 ## World-space gravity direction and strength multiplier (magnitude is clamped to 0..2).
-var gravity_vector := Vector3.DOWN
+var gravity_vector := HairData.DEFAULT_GRAVITY
 
 var rig: Skeleton3D
 var head_bone := -1
@@ -128,7 +26,7 @@ var face_shape: Dictionary
 var face_pose: Transform3D
 # Head-local distance graph (metres). Only row zero is pinned.
 # At the default 1.25 scale the next rows travel 15, 80 and 250 mm.
-const TAIL_ROOT_RANGE := [0.0, 0.012, 0.064, 0.200]
+const TAIL_ROOT_RANGE := HairData.TAIL_ROOT_RANGE
 var _tail_tie_bone := -1
 var _tail_tie_rest := Transform3D.IDENTITY
 var _tail_strand_ids: Array[int] = []
@@ -167,7 +65,6 @@ var _debug_mat := StandardMaterial3D.new()
 var view_mode := 4
 
 var previous := Transform3D.IDENTITY
-var last_speed := Vector3.ZERO
 var _clock := 0.0
 var fresh := true
 var _min_gap_seen := INF
@@ -242,22 +139,22 @@ func _compute_face_planes(face: MeshInstance3D) -> PackedVector3Array:
 		skin[i] = lv
 		lo = lo.min(lv)
 		hi = hi.max(lv)
-	_face_center_local = (lo + hi) * 0.5 + Vector3(0.0, 0.020, 0.0)
+	_face_center_local = (lo + hi) * 0.5 + Vector3(0.0, HairData.FACE_COLLIDER.face_center_up_bias_m, 0.0)
 	# Fit in model space (+Z forward) before rotating into the Head solver frame.
 	# The face mesh includes the neck, so only the forward band defines the chin.
 	var width := upper.x - lower.x
 	var mid := (upper.x + lower.x) * 0.5
 	var chin_y := upper.y
 	for v in raw:
-		if v.z > upper.z - width * 0.27 and absf(v.x-mid) < width * 0.18:
+		if v.z > upper.z - width * HairData.FACE_COLLIDER.chin_band_depth_scale and absf(v.x-mid) < width * HairData.FACE_COLLIDER.chin_band_width_scale:
 			chin_y = minf(chin_y,v.y)
-	var small := clampf(width * 0.29,0.042,0.050)
-	var large := clampf(width * 0.51,0.074,0.084)
+	var small := clampf(width * HairData.FACE_COLLIDER.chin_width_scale,HairData.FACE_COLLIDER.chin_radius_min_m,HairData.FACE_COLLIDER.chin_radius_max_m)
+	var large := clampf(width * HairData.FACE_COLLIDER.skull_width_scale,HairData.FACE_COLLIDER.skull_radius_min_m,HairData.FACE_COLLIDER.skull_radius_max_m)
 	var chin := _head_rest_inv * Vector3(mid,chin_y+small,upper.z-small)
 	var skull := _head_rest_inv * Vector3(mid,upper.y-large,lower.z+large)
 	face_pose = Transform3D(Basis(Quaternion(Vector3.UP,chin.direction_to(skull))),chin.lerp(skull,0.5))
 	face_shape = {"type":"taperedCapsule","height":chin.distance_to(skull),"radius":small,
-		"endRadius":large,"pinchEnabled":false}
+		"endRadius":large}.merged(HairData.FACE_SHAPE_OPTIONS, true)
 	return skin
 
 func _support_along(skin: PackedVector3Array, n: Vector3) -> float:
@@ -343,19 +240,19 @@ func _add_particle(p: Vector3, skin: PackedVector3Array, row: int, rows: int, ma
 	if n.is_zero_approx():
 		n = Vector3.BACK
 	var sup := _support_along(skin, n)
-	var base_clearance := maxf(0.001, float(params.face_clearance_mm) * 0.001)
+	var base_clearance := maxf(HairData.HAIR_TEN.face_fallback_clearance_m, float(params.face_clearance_mm) * 0.001)
 	var t := float(row) / float(maxi(rows - 1, 1))
-	var max_d := 0.0 if row == 0 else max_tip_range * pow(t, 1.05 if zone == Zone.FRONT_BANG else 0.85)
+	var max_d := 0.0 if row == 0 else max_tip_range * pow(t, HairData.CARD_DATA.range_power_bang if zone == Zone.FRONT_BANG else HairData.CARD_DATA.range_power_other)
 	if row > 0:
 		p += n * maxf(0.0, sup + base_clearance - p.dot(n))
-	var im := 0.0 if row == 0 else (0.65 + 0.55 * t)
+	var im := 0.0 if row == 0 else (HairData.CARD_DATA.default_mass.x + HairData.CARD_DATA.default_mass.y * t)
 	if zone == Zone.FRONT_BANG:
-		im = 0.0 if row == 0 else lerpf(0.22, 1.05, t)
+		im = 0.0 if row == 0 else lerpf(HairData.CARD_DATA.bang_mass.x, HairData.CARD_DATA.bang_mass.y, t)
 	elif zone == Zone.PONYTAIL:
-		im = 0.0 if row == 0 else (0.14 if row == 1 else lerpf(0.50, 1.15, t))
+		im = 0.0 if row == 0 else (HairData.CARD_DATA.tail_mass_first if row == 1 else lerpf(HairData.CARD_DATA.tail_mass.x, HairData.CARD_DATA.tail_mass.y, t))
 		max_d = TAIL_ROOT_RANGE[row] if row < TAIL_ROOT_RANGE.size() else max_tip_range
 	if zone == Zone.TACHY_HAIR and row == 1:
-		max_d = minf(max_d,0.010)
+		max_d = minf(max_d,HairData.CARD_DATA.tachy_row_one_range_m)
 	var idx := p_pos.size()
 	p_pos.append(p)
 	p_rest.append(p)
@@ -367,7 +264,7 @@ func _add_particle(p: Vector3, skin: PackedVector3Array, row: int, rows: int, ma
 	p_row.append(row)
 	p_strand_id.append(strand_id)
 	p_zone.append(zone)
-	p_vtx_stiff.append(1.0 if row == 0 else pow(1.0 - t, 1.35))
+	p_vtx_stiff.append(1.0 if row == 0 else pow(1.0 - t, HairData.CARD_DATA.stiffness_exponent))
 	return idx
 
 func _add_2col_card_strand(prefix: String, sheet: int, bone_indices: Array[int], skin: PackedVector3Array, max_tip_range: float, zone: int, rows: int, card_width: float) -> int:
@@ -381,7 +278,7 @@ func _add_2col_card_strand(prefix: String, sheet: int, bone_indices: Array[int],
 		bone_pts.append(rl.origin)
 	if bone_pts.size() >= 2:
 		var tip_dir := (bone_pts[-1] - bone_pts[-2]).normalized()
-		var seg_len := clampf(bone_pts[-2].distance_to(bone_pts[-1]), 0.025, 0.14)
+		var seg_len := clampf(bone_pts[-2].distance_to(bone_pts[-1]), HairData.CARD_DATA.segment_length_m.x, HairData.CARD_DATA.segment_length_m.y)
 		bone_pts.append(bone_pts[-1] + tip_dir * seg_len)
 	else:
 		bone_pts.append(bone_pts[-1] + Vector3.DOWN * 0.04)
@@ -396,7 +293,7 @@ func _add_2col_card_strand(prefix: String, sheet: int, bone_indices: Array[int],
 		bone_u.append(s / total_len)
 
 	# Face-cleared & chord-equalized centerline resampling (keeps every quad height uniform).
-	var base_clr := maxf(0.001, float(params.face_clearance_mm) * 0.001) + 0.0025
+	var base_clr := maxf(HairData.HAIR_TEN.face_fallback_clearance_m, float(params.face_clearance_mm) * 0.001) + HairData.CARD_DATA.face_clearance_extra_m
 	var guide_pts: Array[Vector3] = []
 	for k in bone_pts.size():
 		var gp: Vector3 = bone_pts[k]
@@ -406,7 +303,7 @@ func _add_2col_card_strand(prefix: String, sheet: int, bone_indices: Array[int],
 				var gsup := _support_along(skin, gn)
 				gp += gn * maxf(0.0, gsup + base_clr - gp.dot(gn))
 		elif zone == Zone.PONYTAIL and _tail_tie_bone >= 0:
-			gp = _tail_tie_rest.origin + (gp - _tail_tie_rest.origin).limit_length(0.006)
+			gp = _tail_tie_rest.origin + (gp - _tail_tie_rest.origin).limit_length(HairData.CARD_DATA.tail_tie_radius_m)
 		guide_pts.append(gp)
 
 	var g_cum: Array[float] = [0.0]
@@ -468,7 +365,7 @@ func _add_2col_card_strand(prefix: String, sheet: int, bone_indices: Array[int],
 	var left_ids: Array[int] = []
 	var right_ids: Array[int] = []
 	for r in row_cnt:
-		var width := 0.006 if zone == Zone.PONYTAIL and r == 0 else hw
+		var width := HairData.CARD_DATA.tail_root_width_m if zone == Zone.PONYTAIL and r == 0 else hw
 		var pl := centers[r] - sides[r] * width
 		var pr := centers[r] + sides[r] * width
 		left_ids.append(_add_particle(pl, skin, r, row_cnt, max_tip_range, zone, sheet, st_id))
@@ -500,8 +397,8 @@ func _add_2col_card_strand(prefix: String, sheet: int, bone_indices: Array[int],
 		standard_links.append({"a": la, "b": rb, "len": p_rest[la].distance_to(p_rest[rb]), "kind": 2, "lateral": true})
 		standard_links.append({"a": ra, "b": lb, "len": p_rest[ra].distance_to(p_rest[lb]), "kind": 2, "lateral": true})
 		# Stretch tethers from root edge
-		stretch_links.append({"anchor": anchor_l, "idx": lb, "max_len": cum_l * 1.08})
-		stretch_links.append({"anchor": anchor_r, "idx": rb, "max_len": cum_r * 1.08})
+		stretch_links.append({"anchor": anchor_l, "idx": lb, "max_len": cum_l * HairData.CARD_DATA.stretch_link_scale})
+		stretch_links.append({"anchor": anchor_r, "idx": rb, "max_len": cum_r * HairData.CARD_DATA.stretch_link_scale})
 		# Skip-one bend springs on both rails
 		if r >= 2:
 			bend_links.append({"a": left_ids[r - 2], "b": lb, "len": p_rest[left_ids[r - 2]].distance_to(p_rest[lb])})
@@ -565,7 +462,7 @@ func _sample_alpha_to_rail(ids: Array, alpha_pts: PackedVector3Array, alpha_vals
 				var a_sum := 0.0
 				for vi in alpha_pts.size():
 					var d2 := pt.distance_squared_to(alpha_pts[vi])
-					if d2 <= 0.000784: # 0.028m^2
+					if d2 <= HairData.CARD_DATA.alpha_sample_radius_sq:
 						var w := 1.0 / maxf(0.000004, d2)
 						w_sum += w
 						a_sum += alpha_vals[vi] * w
@@ -582,14 +479,14 @@ func _sample_alpha_to_rail(ids: Array, alpha_pts: PackedVector3Array, alpha_vals
 						var w := 1.0 / maxf(0.000004, nearest[ni].x)
 						kw += w
 						ka += nearest[ni].y * w
-					s_val = ka / kw if kw > 0.0 else pow(1.0 - float(r) / float(maxi(cnt - 1, 1)), 1.35)
+					s_val = ka / kw if kw > 0.0 else pow(1.0 - float(r) / float(maxi(cnt - 1, 1)), HairData.CARD_DATA.stiffness_exponent)
 			else:
-				s_val = pow(1.0 - float(r) / float(maxi(cnt - 1, 1)), 1.35)
+				s_val = pow(1.0 - float(r) / float(maxi(cnt - 1, 1)), HairData.CARD_DATA.stiffness_exponent)
 			s_val = clampf(minf(s_val, prev_s), 0.0, 1.0)
 		prev_s = s_val
 		p_vtx_stiff[pid] = s_val
 		if set_bang_mass:
-			p_inv_mass[pid] = 0.0 if r == 0 else lerpf(1.05, 0.20, s_val)
+			p_inv_mass[pid] = 0.0 if r == 0 else lerpf(HairData.CARD_DATA.mass_fallback.x, HairData.CARD_DATA.mass_fallback.y, s_val)
 
 func setup_eve(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D, bangs_mesh: MeshInstance3D = null, numbered_tail := false) -> void:
 	rig = skeleton
@@ -605,7 +502,7 @@ func setup_eve(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D, bangs_
 	for prefix in EVE_FRONT_BANG_PREFIXES:
 		var bones := _find_chain_bones(prefix)
 		if bones.size() >= 2:
-			front_bang_strands.append(_add_2col_card_strand(prefix, 0, bones, skin, 0.14, Zone.FRONT_BANG, 5, 0.022))
+			front_bang_strands.append(_add_2col_card_strand(prefix, 0, bones, skin, HairData.CARD_DATA.front_bang.tip_range, Zone.FRONT_BANG, HairData.CARD_DATA.front_bang.rows, HairData.CARD_DATA.front_bang.width))
 	_bang_strand_ids = front_bang_strands.duplicate()
 
 	# Sample baked root-to-tip vertex alpha stiffness (COLOR_0.a) onto Front Bangs.
@@ -631,7 +528,7 @@ func setup_eve(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D, bangs_
 				alpha_vals.append(a)
 				min_sa = minf(min_sa, a)
 				max_sa = maxf(max_sa, a)
-	if alpha_pts.size() > 0 and (max_sa - min_sa) > 0.15:
+	if alpha_pts.size() > 0 and (max_sa - min_sa) > HairData.CARD_DATA.alpha_valid_span:
 		_vtx_alpha_sampled = true
 
 	var root_sum := 0.0
@@ -661,7 +558,7 @@ func setup_eve(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D, bangs_
 		if tprefix == "Ab-TL-HairB" and _tail_tie_bone >= 0:
 			tbones.erase(_tail_tie_bone)
 		if tbones.size() >= 2:
-			tail_strands.append(_add_2col_card_strand(tprefix, 2, tbones, skin, 0.38, Zone.PONYTAIL, 10, 0.028))
+			tail_strands.append(_add_2col_card_strand(tprefix, 2, tbones, skin, HairData.CARD_DATA.eve_tail.tip_range, Zone.PONYTAIL, HairData.CARD_DATA.eve_tail.rows, HairData.CARD_DATA.eve_tail.width))
 	_tail_strand_ids = tail_strands.duplicate()
 
 	var qs := quad_quality_stats()
@@ -682,7 +579,7 @@ func setup_tachy(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D) -> v
 		var bones := _find_chain_bones(prefix)
 		if bones.size() >= 2:
 			var rows := 6 if rig.get_bone_name(bones[0]).ends_with("00") else 5
-			tach_strands.append(_add_2col_card_strand(prefix, 0, bones, skin, 0.22, Zone.TACHY_HAIR, rows, 0.028))
+			tach_strands.append(_add_2col_card_strand(prefix, 0, bones, skin, HairData.CARD_DATA.tachy.tip_range, Zone.TACHY_HAIR, rows, HairData.CARD_DATA.tachy.width))
 	_tachy_strand_ids = tach_strands.duplicate()
 	var qs := quad_quality_stats()
 	print("EZCLOTH tachy particles=", p_pos.size(), " links=", standard_links.size() + bend_links.size() + stretch_links.size(), " bones=", _total_bones, " strands=", strands.size(), " quads=", qs.quad_count, " min_cols=", qs.min_cols, " dy_err=", snappedf(float(qs.max_dy_err), 0.001), " corner_deg=", snappedf(float(qs.avg_corner_deg), 0.1), " inter_links=", inter_chain_link_count())
@@ -714,7 +611,7 @@ func tick(head_world: Transform3D, dt: float) -> void:
 		return
 	var _t0 := Time.get_ticks_usec()
 	_clock += dt
-	var grav_world := gravity_vector.limit_length(2.0) * 9.81
+	var grav_world := gravity_vector.limit_length(HairData.GRAVITY.magnitude_limit) * HairData.GRAVITY.acceleration_mps2
 	var grav_local := head_world.basis.inverse() * grav_world
 
 	if not bool(params.enabled):
@@ -726,33 +623,29 @@ func tick(head_world: Transform3D, dt: float) -> void:
 		last_solve_us = Time.get_ticks_usec() - _t0
 		return
 
-	if fresh or head_world.origin.distance_to(previous.origin) > 0.45:
+	if fresh or head_world.origin.distance_to(previous.origin) > HairData.MOTION.teleport_reset_m:
 		if ten and ten.ticks > 0: ten.quad_count = -1
 		previous = head_world
-		last_speed = Vector3.ZERO
 		fresh = false
 		for i in p_pos.size():
 			p_pos[i] = p_rest[i]
 
 	var count := p_pos.size()
-	var speed := (head_world.origin - previous.origin) / dt
-	var accel_local := head_world.basis.inverse() * ((last_speed - speed) / dt).limit_length(42.0)
-	last_speed = speed
 	previous = head_world
 
-	var az: float = deg_to_rad(float(params.get("wind_azimuth_deg", 20.0)))
-	var el: float = deg_to_rad(float(params.get("wind_elevation_deg", 10.0)))
+	var az: float = deg_to_rad(float(params.get("wind_azimuth_deg", HairData.WIND.azimuth_deg)))
+	var el: float = deg_to_rad(float(params.get("wind_elevation_deg", HairData.WIND.elevation_deg)))
 	var wdir := Vector3(cos(az) * cos(el), sin(el), sin(az) * cos(el)).normalized()
 	params["wind_dir"] = wdir
 	var w_str := float(params.wind_strength)
-	var gust_amp: float = float(params.get("wind_gust", 0.45))
-	var wfreq: float = maxf(0.2, float(params.get("wind_freq", 4.2)))
-	var wave: float = maxf(0.0, 0.72 + gust_amp * (0.72 * sin(_clock * wfreq) + 0.28 * cos(_clock * wfreq * 2.21)))
-	last_wind_vec = wdir * w_str * wave * 9.2
+	var gust_amp: float = float(params.get("wind_gust", HairData.WIND.gust))
+	var wfreq: float = maxf(HairData.WIND.frequency_floor, float(params.get("wind_freq", HairData.WIND.frequency)))
+	var wave: float = maxf(0.0, HairData.WIND.base_wave + gust_amp * (HairData.WIND.primary_wave * sin(_clock * wfreq) + HairData.WIND.secondary_wave * cos(_clock * wfreq * HairData.WIND.secondary_frequency)))
+	last_wind_vec = wdir * w_str * wave * HairData.WIND.acceleration_scale
 
 	var range_scale := maxf(0.05, float(params.local_range_scale))
-	var clearance := maxf(0.001, float(params.face_clearance_mm) * 0.001)
-	var acceleration := accel_local + grav_local * float(params.gravity_scale)
+	var clearance := maxf(HairData.MOTION.face_clearance_floor_m, float(params.face_clearance_mm) * 0.001)
+	var acceleration := grav_local * float(params.gravity_scale)
 
 	# Other viewers can instantiate the same hair without a cutting lab.
 	if not ten and not set_solver(preload("res://scripts/hair_ten.gd").new()):
@@ -1096,7 +989,7 @@ func peak_motion() -> float:
 
 func audit_errors() -> int:
 	var errs := 0
-	var clearance := maxf(0.001, float(params.face_clearance_mm) * 0.001)
+	var clearance := maxf(HairData.MOTION.face_clearance_floor_m, float(params.face_clearance_mm) * 0.001)
 	var range_scale := maxf(0.05, float(params.local_range_scale))
 	for i in p_pos.size():
 		var p := p_pos[i]
@@ -1110,6 +1003,6 @@ func audit_errors() -> int:
 		var d := p - p_rest[i]
 		if d.length() > p_max_dist[i] * range_scale + 0.0025:
 			errs += 1
-		if p.dot(p_norm[i]) - p_support[i] < clearance - 0.0001:
+		if p.dot(p_norm[i]) - p_support[i] < clearance - HairData.MOTION.projection_tolerance_m:
 			errs += 1
 	return errs

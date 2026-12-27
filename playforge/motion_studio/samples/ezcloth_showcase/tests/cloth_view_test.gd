@@ -79,7 +79,7 @@ func run() -> void:
 					return
 				if mode in [3,4]:
 					var solids: Node3D = lab.chest_debug.solids
-					if not solids.is_visible_in_tree() or solids.get_child_count() != 9 + ten.tail_shapes.size():
+					if not solids.is_visible_in_tree() or solids.get_child_count() != lab.dynamics.garment_shapes.size() + 1 + ten.tail_shapes.size():
 						push_error("Wrong solid collider count for " + role)
 						quit(1)
 						return
@@ -139,14 +139,14 @@ func check_hair_contacts(lab) -> bool:
 		if baseline.is_empty(): return false
 		for i in poses.size():
 			# Move just this shape over the tip. Each arm must resolve contact,
-			# while a palm sphere alone must leave the tip unchanged.
+			# while hand shapes including tapered thumbs must leave it unchanged.
 			poses[i] = head * Transform3D(Basis.IDENTITY, tip - Vector3.RIGHT * 0.005)
 			if not ten.update_body(h.rig, head, poses): return false
 			if not reset_probe(solver, seed): return false
 			var pts: PackedVector3Array = solver.finish_projection(h.p_pos, ribbon.ids)
 			if pts.is_empty(): return false
 			var shift := pts[-1].distance_to(tip)
-			if lab.dynamics.arm_shapes[i].type == "taperedCapsule":
+			if i < 4: # Only the two upper arms and forearms are bound by default.
 				if shift < 0.02 or solver.read_particle_states()[-1] != 2: return false
 			elif pts[-1].distance_to(baseline[-1]) > 0.0001: return false
 			poses[i].origin = Vector3(10,10,10)
@@ -236,6 +236,16 @@ func check_constraints(lab) -> bool:
 	var start: float = lab.elapsed
 	for i in 12: lab._physics_process(1.0/60)
 	if absf(lab.elapsed - start - 0.15) > 0.0001: return false
+	lab.gizmo("speed", 0.0)
+	var frozen: float = lab.elapsed
+	var clip_time: float = lab.actor.anim_time if lab.role == "shogun" else frozen
+	var before: PackedVector3Array = (lab.actor.model.sim_points if lab.role == "shogun" else lab.actor.hair.p_pos).duplicate()
+	for i in 12: lab._physics_process(1.0/60)
+	if lab.elapsed != frozen or lab.cloth_slomo != 0.5: return false
+	if lab.role == "shogun" and lab.actor.anim_time != clip_time: return false
+	if before == (lab.actor.model.sim_points if lab.role == "shogun" else lab.actor.hair.p_pos): return false
+	print("PASS animation paused with active cloth ", lab.role)
+	lab.gizmo("speed", 0.75)
 	if lab.role == "shogun":
 		if lab.actor.model.cloak_cloth.solver.slow_motion_factor != 0.5: return false
 		for panel in lab.actor.armor.panels:

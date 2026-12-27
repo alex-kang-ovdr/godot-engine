@@ -5,6 +5,7 @@ var numbered_tail := false
 const Body = preload("full_body.gd")
 const Hair = preload("hair.gd")
 const EzClothHair = preload("ezcloth_hair.gd")
+const HairData = preload("res://scripts/ezcloth_profiles/hair.gd")
 const HairCoreShader = preload("hair_core.gdshader")
 const HairWispShader = preload("hair_wisp.gdshader")
 const HairBangsShader = preload("hair_bangs.gdshader")
@@ -29,11 +30,7 @@ const BIP001_MAP := {
 	"RightFoot": "Bip001-R-Foot",
 }
 
-const TACHY_HAIR_PREFIXES := [
-	"Ab_Hair_KL", "Ab_Hair_KR",
-	"Ab_Hair_L1_", "Ab_Hair_L2_", "Ab_Hair_L3_", "Ab_Hair_L4_",
-	"Ab_Hair_R1_", "Ab_Hair_R2_", "Ab_Hair_R3_", "Ab_Hair_R4_",
-]
+const TACHY_HAIR_PREFIXES := HairData.TACHY_AVATAR_PREFIXES
 
 const SWORD_GRIP_LOCAL_POS := Vector3(0.0, 0.0588, 0.0262)
 const SWORD_GRIP_LOCAL_BASIS := Basis(
@@ -524,49 +521,6 @@ func apply_animation_pose(frame: Dictionary, face: float, yaw_override := NAN) -
 			if _bone_cache.has(bn):
 				rig.set_bone_pose_rotation(_bone_cache[bn], SWORD_GRIP_R_FINGERS[bn])
 	return _collect_actor_points()
-
-func apply_nm_blend(anim_pts: Dictionary, sim_world: Dictionary, weight: float) -> void:
-	if not rig or weight <= 0.001 or anim_pts.is_empty() or sim_world.is_empty():
-		return
-	var local_sim: Dictionary = {}
-	for key in sim_world:
-		local_sim[key] = to_local(sim_world[key])
-	# Keep pelvis anchored to feet along Y so character never sinks through Y=0.
-	var pelvis_anim: Vector3 = anim_pts.LowerTorso
-	var pelvis_sim: Vector3 = local_sim.LowerTorso
-	var p_delta: Vector3 = (pelvis_sim - pelvis_anim).limit_length(0.14) * weight
-	p_delta.y = maxf(p_delta.y, -0.06)
-	var cur_pel: Transform3D = rig.get_bone_global_pose(bones.LowerTorso)
-	var new_pel_origin: Vector3 = cur_pel.origin + p_delta / unit
-	var torso_a: Vector3 = (anim_pts.UpperTorso01 - anim_pts.LowerTorso).normalized()
-	var torso_s: Vector3 = (local_sim.UpperTorso01 - local_sim.LowerTorso).normalized()
-	var pel_rot_d: Quaternion = Quaternion.IDENTITY.slerp(Quaternion(torso_a, torso_s), weight * 0.85)
-	rig.set_bone_global_pose(bones.LowerTorso, Transform3D(Basis(pel_rot_d) * cur_pel.basis, new_pel_origin))
-
-	# Blend upper body & arm chain orientation deltas in topological order.
-	var chain := [
-		["UpperTorso01", "UpperTorso02", 0.90],
-		["UpperTorso02", "Head", 0.95],
-		["Head", "Crown", 0.80],
-		["LeftUpperArm", "LeftLowerArm", 0.65],
-		["LeftLowerArm", "LeftHand", 0.55],
-		["RightUpperArm", "RightLowerArm", 0.65],
-		["RightLowerArm", "RightHand", 0.55],
-	]
-	for item in chain:
-		var k0: String = item[0]
-		var k1: String = item[1]
-		var w: float = weight * float(item[2])
-		if not (bones.has(k0) and anim_pts.has(k0) and anim_pts.has(k1) and local_sim.has(k0) and local_sim.has(k1)):
-			continue
-		var d_anim: Vector3 = anim_pts[k0].direction_to(anim_pts[k1])
-		var d_sim: Vector3 = local_sim[k0].direction_to(local_sim[k1])
-		if d_anim.is_zero_approx() or d_sim.is_zero_approx():
-			continue
-		var rot_d: Quaternion = Quaternion.IDENTITY.slerp(Quaternion(d_anim, d_sim), w)
-		var bidx: int = bones[k0]
-		var cur_tf: Transform3D = rig.get_bone_global_pose(bidx)
-		rig.set_bone_global_pose(bidx, Transform3D(Basis(rot_d) * cur_tf.basis, cur_tf.origin))
 
 func _orient_bone(key: String, pos: Vector3, desired_dir: Vector3, rest_axis: Vector3, turn: Basis) -> Transform3D:
 	var rest: Transform3D = bind[key]

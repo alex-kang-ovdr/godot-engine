@@ -11,16 +11,17 @@ const Panels = preload("res://demo/web_debug/shogun_panels.gd")
 const Waist = preload("res://demo/web_debug/shogun_waist.gd")
 const PanelDebug = preload("res://demo/web_debug/shogun_debug.gd")
 const Materials = preload("res://addons/paragon_materials/runtime/paragon_material_library.gd")
+const ShogunProfile = preload("res://scripts/ezcloth_profiles/shogun.gd")
 
-const SHOGUN_JSON := "res://local/paragon_characters/countess_shogun.json"
-const SHOGUN_MOTION := "res://local/paragon_motions/countess.motion.json"
-const SHOGUN_MANIFEST := "res://local/paragon_textures/countess_shogun/materials.json"
-const SHOGUN_TEX_DIR := "res://local/paragon_textures/countess_shogun"
-const PCK_CACHE_PATH := "user://shogun.pck"
-const TEAR_SECTION_NAMES := ["M02_Upperbody", "M01_lowerbody", "M16_WaistCloth", "M00_ShogunHeadShoulder"]
-const HAIR_SECTION_NAMES := ["M09_Hair", "M12_Hair_under_back", "M13_Hair_under_sides"]
-const CLIP_LABELS := ["대기", "질주", "공격"]
-const CLIP_KEYS := ["Idle_Relaxed", "Sprint_Fwd", "Primary_Attack_A_Normal"]
+const SHOGUN_JSON := ShogunProfile.ACTOR_DATA.json
+const SHOGUN_MOTION := ShogunProfile.ACTOR_DATA.motion
+const SHOGUN_MANIFEST := ShogunProfile.ACTOR_DATA.manifest
+const SHOGUN_TEX_DIR := ShogunProfile.ACTOR_DATA.texture_dir
+const PCK_CACHE_PATH := ShogunProfile.ACTOR_DATA.pck_cache
+const TEAR_SECTION_NAMES := ShogunProfile.ACTOR_DATA.tear_sections
+const HAIR_SECTION_NAMES := ShogunProfile.ACTOR_DATA.hair_sections
+const CLIP_LABELS := ShogunProfile.ACTOR_DATA.clip_labels
+const CLIP_KEYS := ShogunProfile.ACTOR_DATA.clip_keys
 
 static var _pck_mounted := false
 
@@ -38,9 +39,11 @@ var anim_time := 0.0
 var show_colliders := false
 var show_sim_mesh := false
 var mesh_focus := ""
+var _editor_collider_part := ""
+var _editor_collider_disabled: Dictionary = {"hair": {}, "armor": {}, "tassel": {}}
 var last_col_stats := {"disabled": 0, "active": 0, "colliding": 0}
 var last_wind_vec := Vector3.ZERO
-var wind_params := [1.0, 0.0, 10.0, 0.45, 4.2]
+var wind_params: Array = ShogunProfile.ACTOR_DATA.wind_params.duplicate(true)
 
 var tear_meshes: Array[MeshInstance3D] = []
 var hair_meshes: Array[Dictionary] = []
@@ -54,7 +57,7 @@ var cut_strips := {}
 var _skin := Skin.new()
 var waist_wetness := 0.0
 var gravity_vector := Vector3.DOWN
-var _base_gravity := Vector3(0.0, -9.81, 0.0)
+var _base_gravity: Vector3 = ShogunProfile.BASE_GRAVITY
 var _hair_lane_panels: Array[Dictionary] = []
 var _cut_strips_meta: Array[Dictionary] = []
 var _last_palette: Array[Transform3D] = []
@@ -103,7 +106,7 @@ func load_shogun(pck_bytes := PackedByteArray()) -> bool:
 	if not waist.build(model, model.bone_names.size() + Panels.HAIR_BONES):
 		push_error("Shogun waist build failed")
 		return false
-	if not armor.build(model, 4):
+	if not armor.build(model, ShogunProfile.DEFAULT_SEGMENTS):
 		push_error("Shogun panels build failed")
 		return false
 	armor.set_layered_enabled(true)
@@ -310,7 +313,7 @@ func set_wind_params(values: Array) -> void:
 # Cutting Lab 바람 파라미터를 쇼군 로컬 공간 가속도 벡터로 변환(터너테이블 이중 회전 방지).
 func compute_wind(t: float) -> Vector3:
 	var strength := float(wind_params[0])
-	if strength <= 0.005:
+	if strength <= float(ShogunProfile.WIND.deadzone):
 		last_wind_vec = Vector3.ZERO
 		return Vector3.ZERO
 	var az := deg_to_rad(float(wind_params[1]))
@@ -318,8 +321,8 @@ func compute_wind(t: float) -> Vector3:
 	var gust := float(wind_params[3])
 	var freq := float(wind_params[4])
 	var world_dir := Vector3(cos(az) * cos(el), sin(el), sin(az) * cos(el))
-	var pulse := maxf(0.0, 0.75 + gust * (0.65 * sin(t * freq) + 0.35 * cos(t * freq * 1.63)))
-	var world_wind := world_dir * (strength * 2.2 * pulse)
+	var pulse := maxf(0.0, float(ShogunProfile.WIND.base_pulse) + gust * (float(ShogunProfile.WIND.gust_sine) * sin(t * freq) + float(ShogunProfile.WIND.gust_cosine) * cos(t * freq * float(ShogunProfile.WIND.frequency_ratio))))
+	var world_wind := world_dir * (strength * float(ShogunProfile.WIND.acceleration_scale) * pulse)
 	last_wind_vec = world_wind
 	return world_wind
 
@@ -379,16 +382,75 @@ func last_layered_inv() -> int:
 func get_debug_collider_shapes() -> Array:
 	if model == null or armor == null:
 		return []
-	var out: Array = []
-	var raw_shapes: Array = model.active_shapes
-	var grps: Array = model.active_shape_groups
-	for i in raw_shapes.size():
-		var grp := str(grps[i]) if i < grps.size() else ""
-		if grp == "upper_leg" or grp == "lower_leg":
+	return model.active_shapes
+
+# Editor mode displays only common body colliders used by this panel group.
+# The per-part exclusions remain in memory when the normal overlay is restored.
+func editor_colliders(part: String, editing: bool) -> void:
+	_editor_collider_part = part if editing and part in ["hair", "armor", "tassel"] and _editor_part_has_enabled_panels(part) else ""
+	if armor != null:
+		armor.editor_collider_disabled = _editor_collider_disabled
+	panel_debug.editor_disabled = _editor_collider_disabled.get(_editor_collider_part,{})
+	panel_debug.editor_focus = not _editor_collider_part.is_empty()
+	_refresh_debug_overlay()
+
+func set_contact_ids(part: String, ids: Array) -> void:
+	var disabled := {}
+	for i in model.active_shapes.size():
+		if not ids.has(i) and not ids.has(float(i)): disabled[i] = true
+	_editor_collider_disabled[part] = disabled
+	armor.editor_collider_disabled = _editor_collider_disabled
+
+func toggle_editor_collider(part: String, camera: Camera3D, screen: Vector2) -> bool:
+	if model == null or armor == null or camera == null or part != _editor_collider_part or not _editor_part_has_enabled_panels(part):
+		return false
+	var inv := rig.global_transform.affine_inverse()
+	var ray_origin := inv * camera.project_ray_origin(screen)
+	var ray_end := ray_origin + inv.basis * camera.project_ray_normal(screen) * float(ShogunProfile.COLLIDER_PICK.ray_length)
+	var best_id := -1
+	var best_distance := INF
+	for i in model.active_shapes.size():
+		var shape: Array = model.active_shapes[i]
+		if shape.size() < 4:
 			continue
-		out.append(raw_shapes[i])
-	out.append_array(armor._build_loincloth_leg_shapes(model, 0.0))
-	return out
+		if maxf(float(shape[2]),float(shape[3])) > float(ShogunProfile.COLLIDER_PICK.max_shape_radius): continue
+		var shape_a: Vector3 = shape[0]
+		var shape_b: Vector3 = shape[1]
+		var closest := Geometry3D.get_closest_points_between_segments(ray_origin, ray_end, shape_a, shape_b)
+		if closest.size() < 2:
+			continue
+		var ray_point: Vector3 = closest[0]
+		var collider_point: Vector3 = closest[1]
+		var ray_distance := ray_origin.distance_to(ray_point)
+		var axis_len_sq := shape_b.distance_squared_to(shape_a)
+		var axis_t := clampf(((collider_point - shape_a).dot(shape_b - shape_a)) / maxf(axis_len_sq, float(ShogunProfile.COLLIDER_PICK.axis_epsilon)), 0.0, 1.0)
+		var radius := lerpf(float(shape[2]), float(shape[3]), axis_t)
+		if ray_point.distance_to(collider_point) <= radius and ray_distance < best_distance:
+			best_distance = ray_distance
+			best_id = i
+	if best_id < 0:
+		return false
+	var disabled: Dictionary = _editor_collider_disabled.get(part, {})
+	if disabled.has(best_id):
+		disabled.erase(best_id)
+	else:
+		disabled[best_id] = true
+	_editor_collider_disabled[part] = disabled
+	armor.editor_collider_disabled = _editor_collider_disabled
+	panel_debug.editor_disabled = disabled
+	_refresh_debug_overlay()
+	return true
+
+func _editor_part_has_enabled_panels(part: String) -> bool:
+	if armor == null:
+		return false
+	var gt: Dictionary = armor.group_tuning.get(part, {})
+	if not bool(gt.get("enabled", true)):
+		return false
+	for panel in armor.panels:
+		if str(panel.kind) == part:
+			return true
+	return false
 
 static func _group_particles(cloth, points: PackedVector3Array, groups: Array) -> void:
 	if not cloth or not cloth.solver: return
@@ -417,7 +479,7 @@ func _refresh_debug_overlay() -> void:
 		panel_debug.draw([], [], false, false, false, PackedVector3Array(), PackedFloat32Array(), false, PackedFloat32Array(), PackedInt32Array(), PackedVector3Array(), false, PackedVector3Array(), false, 0.0, {})
 		return
 	var col_shapes := get_debug_collider_shapes() if show_colliders else []
-	var col_pts := _collect_collider_particles() if show_colliders else {}
+	var col_pts := _collect_collider_particles() if show_colliders and _editor_collider_part.is_empty() else {}
 	last_col_stats = {
 		"disabled": int(col_pts.get("disabled_count", 0)),
 		"active": int(col_pts.get("active_count", 0)),
@@ -456,7 +518,7 @@ func wet_cloth_target(pins: Array) -> String:
 			target = "waist"
 		else:
 			for panel in armor.panels:
-				if (panel.kind == "tassel" or panel.is_loincloth) and bone in panel.ids:
+				if (panel.kind == "tassel" or str(panel.get("panel_id", "")).begins_with("loincloth_")) and bone in panel.ids:
 					target = panel.panel_id
 					break
 		weights[target] = float(weights.get(target, 0.0)) + float(pin[2])
@@ -469,7 +531,7 @@ func wet_cloth_target(pins: Array) -> String:
 func set_cloth_wetness(amounts: Dictionary) -> void:
 	waist_wetness = amounts.get("waist", 0.0)
 	for panel in armor.panels:
-		if panel.kind == "tassel" or panel.is_loincloth:
+		if panel.kind == "tassel" or str(panel.get("panel_id", "")).begins_with("loincloth_"):
 			panel.wetness = amounts.get(panel.panel_id, 0.0)
 
 func step_sim(dt: float, wind_vec: Vector3, reset := false) -> bool:

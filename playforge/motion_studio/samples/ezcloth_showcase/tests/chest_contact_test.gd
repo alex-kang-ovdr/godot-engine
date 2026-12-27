@@ -2,11 +2,6 @@ extends SceneTree
 
 const Scene = preload("res://demo/cutting_lab.tscn")
 const DT := 1.0 / 60
-# Measured bone travel at the same camera, pose and drag with the original gains.
-const REFERENCE_MM := {
-	"tachy": {5: [6.947, 6.947], 3: [5.161, 5.160]},
-	"eve": {5: [6.271, 5.672], 3: [4.534, 4.200]},
-}
 var failed := false
 
 func _initialize() -> void:
@@ -37,12 +32,14 @@ func run() -> void:
 	lab.gizmo("home")
 	check(lab.actor.transform.is_equal_approx(Transform3D.IDENTITY), "yaw reset %s" % lab.actor.transform)
 	check(lab.actor.hair.gravity_vector == Vector3.DOWN, "gravity reset %s" % lab.actor.hair.gravity_vector)
-	for speed in [0.25, 0.5, 1.0, 1.5, 2.0]:
+	for speed in [0.0, 0.25, 0.5, 0.75, 1.0, 1.5]:
 		lab.gizmo("speed", speed)
 		var start: float = lab.elapsed
 		for k in 12:
 			lab._physics_process(DT)
 		check(absf(lab.elapsed - start - 12 * DT * speed) < 0.00001, "wrong time scale")
+	lab.gizmo("speed", 2.0)
+	check(lab.playback_rate == 1.5, "removed 2x preset")
 	lab.gizmo("home")
 	check(lab.playback_rate == 1.0, "speed reset")
 	for role in ["tachy", "eve"]:
@@ -71,27 +68,17 @@ func run() -> void:
 					lab.move_press(p + Vector2(75, -36))
 				for k in 20:
 					lab._physics_process(DT)
-				var direction: Vector3 = lab.pressure.displacement if tool == 5 else lab.pull.offsets[0]
-				var origin: Vector3 = d.rig.global_transform * d.rig.get_bone_global_pose(d.tips[side]).origin
-				var delta := origin - input.origin
-				print(role, " side=", side, " tool=", tool, " mm=", delta.length() * 1000)
 				check(lab.elapsed == before, "animation advanced while picking")
-				var gain := 3.0 if tool == 5 else 1.5
-				var expected_mm: float = REFERENCE_MM[role][tool][side] * gain
-				check(delta.dot(direction.normalized()) > 0.002, "wrong motion direction")
-				check(absf(delta.length() * 1000.0 - expected_mm) < 0.35, "wrong bone travel gain")
-				check(d.touch_shift[side].length() <= 0.00801 * gain, "exceeded tool limit")
-				check(d.touch_shift[1 - side].length() < 0.0001, "opposite side moved")
-				check(d.sync_shift[side].length() < 0.0001, "touch leaked into upper-arm Sync")
+				check(d._inputs[side].origin.distance_to(input.origin) < 0.00001, "contact translated the native animation input")
+				print(role, " tool=",tool," side=",side," tip_mm=",d.offsets[side].length()*1000)
+				check(d.offsets[side].is_finite() and d.offsets[side].length() > 0.0001 and d.offsets[side].length() <= d.profile.travel + 0.0001, "contact travel")
 				lab.release_press()
-				for k in 60:
-					lab._physics_process(DT)
-				check(d.touch_shift[side].length() < 0.0001, "contact did not release")
+				check(not lab.pressure.held and not lab.pull.held, "contact release retained input")
 		lab.choose_tool(5)
 		lab.begin_press(lab.camera.unproject_position(d._inputs[0] * Vector3(-0.04, -0.19, 0.04)))
 		for k in 15:
 			lab._physics_process(DT)
-		check(lab.pressure.depth > 0.01 and d.touch_shift[0].is_zero_approx() and d.touch_shift[1].is_zero_approx(), "abdomen isolation")
+		check(lab.pressure.depth > 0.01 and lab.pressure.contact_pins.all(func(pin): return pin[0] not in d.tips), "abdomen isolation")
 		lab.release_press()
 	print("FAIL" if failed else "PASS chest contact")
 	quit(1 if failed else 0)

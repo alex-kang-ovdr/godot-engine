@@ -1,23 +1,41 @@
 # Motion Studio EzCloth
 
-## 레퍼런스 포즈 (Reference Pose)
+## DistanceSpring · Dist
 
-애니메이션 목표 위치를 기준으로 입자의 이동 반경과 법선 방향 이탈을 제한한다.
-설정과 LOD의 활성화 키는 `enableReferencePose` 또는 `enable_reference_pose`다.
-기존 `enableDistance`, `enable_distance`, `enableLocalRange`, `enable_local_range`도 읽는다.
-새 키가 우선하며 같은 이름에서는 camelCase가 snake_case보다 우선한다.
+입자의 이동 반경과 법선 방향 이탈을 제한한다. 기본 기준점은 `advance`로 받은 목표 위치다.
+설정과 LOD에는 `enableDistanceSpring`을 사용한다. 기존 `enableReferencePose`, `enableDistance`, `enableLocalRange`와 각 snake_case 키도 읽는다.
 
 | 설정 | 의미 |
 | --- | --- |
-| `referencePoseStiffness` | 반경 제약 강성 |
-| `referencePoseMaxCm` | 이동 반경 상한(cm). 음수면 이 상한으로 제한하지 않는다 |
-| `referencePoseNormalStiffness` | 법선 방향 강성 |
-| `referencePoseMinNormalCm`, `referencePoseMaxNormalCm` | 법선 방향 하한과 상한(cm) |
-| `referencePoseMask` | 입자별 가중치. 설정 또는 `constraintProfile`에 지정 |
+| `distanceSpringStiffness` | 반경 제약 강성 |
+| `distanceSpringMaxCm` | 이동 반경 상한(cm). 음수면 이 상한으로 제한하지 않는다 |
+| `distanceSpringNormalStiffness` | 법선 방향 강성 |
+| `distanceSpringMinNormalCm`, `distanceSpringMaxNormalCm` | 법선 방향 하한과 상한(cm) |
+| `distanceSpringMask` | 입자별 가중치. 설정 또는 `constraintProfile`에 지정 |
 
-위 키는 `reference_pose_*` 형태도 지원한다. 이전 `distance*`, `localRange*`와 해당 snake_case 키도 호환된다.
-`read_spring_counts()`의 `reference_pose`와 호환 필드 `distance`는 같은 수를 반환한다.
-LOD 전환 거리, 텔레포트 거리, 외부 라이브러리의 `SolveDistance` 명칭은 그대로 사용한다.
+기존 `referencePose*`, `distance*`, `localRange*`와 해당 snake_case 키도 호환된다.
+`read_spring_counts()`의 `distance_spring`, `reference_pose`, `distance`는 같은 수를 반환한다.
+
+### RestPos와 RefPos 선택
+
+`configure` 이후 심메시의 바인드 공간 위치(m)와 단위 법선을 등록한다. 인덱스와 가중치는 입자당 1~4개로 개수가 동일해야 한다. 0인 영향은 건너뛰며 양수 가중치는 정규화한다.
+포즈가 갱신되면 `advance` 또는 `advance_from_bones` 전에 행렬 배열을 전달한다. 각 행렬은 현재 본의 전역 변환에 바인드 전역 변환의 역행렬을 곱한 값이다. 결과 공간은 솔버의 목표점과 같아야 한다.
+
+```gdscript
+# 초기화 또는 심메시 LOD 교체 시
+if not solver.bind_reference_skin(vertices, normals, indices, weights):
+    return false
+
+# 포즈 갱신 시
+if not solver.update_reference_pose(palette, mode == "RefPos"):
+    return false
+```
+
+- **RestPos**는 모든 기준점에 `palette[0]`만 적용한다. 캐릭터가 이동해도 부위의 초기 형상이 유지된다.
+- **RefPos**는 위치에 본 가중치를 적용한다. 법선에는 각 본의 역전치 행렬을 적용한 후 가중합을 정규화한다.
+- 고정점과 볼륨의 목표, Standard의 자연 길이는 기존 입력을 유지한다. 새 포즈를 보낼 때까지 마지막 기준면을 재사용한다.
+- `get_reference_positions()`, `get_reference_normals()`로 기준면을 확인한다. `clear_reference_skin()` 또는 재구성으로 바인딩을 지운다.
+- 쇼케이스의 이브·타키 가슴은 척추와 각 측면 본에 심메시 자체 가중치를 적용한다. 렌더 메시의 스키닝 결과를 읽지 않는다.
 
 ## 동적 부착, 국소 힘, 바람
 

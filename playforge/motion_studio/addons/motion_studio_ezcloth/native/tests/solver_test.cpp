@@ -15,6 +15,76 @@ static bool near(Vec a, Vec b, float tolerance = 1.e-5f) {
     return dot(a - b, a - b) <= tolerance * tolerance;
 }
 
+static void independent_iterations(int width) {
+    auto standard_result = [width](int count) {
+        Solver s;
+        s.current = {{0,0,0},{1.25f,0,0}};
+        s.inv_mass = {0,1};
+        s.standard = {{0,1,1,.5f}};
+        s.standard_iterations = count;
+        s.prepare(0,0);
+        s.step(.01f,{},0,{},1,width);
+        return s.current[1].x;
+    };
+    check(std::abs(standard_result(1)-standard_result(4))>1.e-4f,
+          "standard iterations repeat Standard only");
+
+    auto volume_error = [](int count) {
+        Solver s;
+        const std::vector<Vec> rest{{0,0,0},{1,0,0},{1,1,0},{0,1,0}};
+        const std::vector<int32_t> triangles{0,1,2,0,3,2};
+        std::vector<Vec> targets=rest;
+        for (auto &v:targets) v={10,20+v.x,30+v.y};
+        s.current=targets;
+        s.current[2].x-=.15f;
+        s.inv_mass={0,0,1,0};
+        check(s.volume.build(rest,triangles,.25f),"iteration volume build");
+        s.volume_strength=1.f;
+        s.volume_iterations=count;
+        s.project_volume(targets);
+        return s.volume.max_error();
+    };
+    check(volume_error(4)<volume_error(1),"volume iterations repeat volume projection");
+
+    auto stretch_result = [](int count) {
+        Solver s;
+        s.current={{0,0,0},{2,0,0}};
+        s.inv_mass={0,1};
+        s.stretch={{0,1,1,.5f}};
+        s.stretch_iterations=count;
+        s.prepare(0,0);
+        s.step(.01f,{},0,{},1,1);
+        return s.current[1].x;
+    };
+    check(stretch_result(3)<stretch_result(1),"stretch iterations repeat stretch only");
+
+    auto bend_result = [](int count) {
+        Solver s;
+        s.current={{0,1,0},{1,1,0},{1,3,0}};
+        s.inv_mass={1,0,1};
+        s.bend={{{0,0,1,2},{.5f,.5f,-.5f,-.5f},{-.25f,-.25f,.5f,.5f}}};
+        s.bend_iterations=count;
+        s.prepare(0,0);
+        s.step(.01f,{},0,{},1,1);
+        return s.current[0].x;
+    };
+    check(bend_result(3)>bend_result(1),"bend iterations repeat bend only");
+
+    auto distance_result = [](int count) {
+        Solver s;
+        s.current={{0,0,0},{2,0,0}};
+        s.inv_mass={0,1};
+        s.distance_springs={{1,1,.5f}};
+        s.distance_iterations=count;
+        s.shape={{0,0,0},{0,0,0}};
+        s.normals={{0,1,0},{0,1,0}};
+        s.prepare(0,0);
+        s.step(.01f,{},0,{},1,1);
+        return s.current[1].x;
+    };
+    check(distance_result(3)<distance_result(1),"distance iterations repeat distance only");
+}
+
 static void springs(int width) {
     auto length_after_step = [width](float initial, float scale) {
         Solver s;
@@ -38,7 +108,7 @@ static void springs(int width) {
     s.current = {{}, {0.5f,0,0}, {3,1,0}, {}, {1,0,0}, {}, {2,2,2}, {2,2,2}};
     s.inv_mass = {0,1,1,1,1,1,1,1};
     s.stretch = {{0,1,1,.5f}, {0,2,1,.8f}, {0,3,0,.5f}, {0,4,1,.5f}};
-    s.reference_pose = {{6,1,1}, {7,-1,0,-10,.25f,1}};
+    s.distance_springs = {{6,1,1}, {7,-1,0,-10,.25f,1}};
     s.shape.resize(8);
     s.normals.resize(8, {0,1,0});
     s.prepare(0,0);
@@ -129,6 +199,7 @@ int main() {
     const auto ref = integrate(1);
     for (int width : {1,4,8}) {
         springs(width);
+        independent_iterations(width);
         Solver order;
         order.current = {{1,0,0}};
         order.prepare(0,0);

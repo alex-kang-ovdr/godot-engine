@@ -50,7 +50,7 @@ const closeArray = (actual, expected, message) => {
     assert.equal(await hip.getAttribute("aria-pressed"), "false");
     assert.equal(await thigh.getAttribute("aria-pressed"), "false");
     await hip.tap();
-    await wait(() => lab.walk_secondary_enabled && lab.clip === 3 && lab.walk_parts === 1);
+    await wait(() => lab.walk_secondary_enabled && lab.clip === 2 && lab.walk_parts === 1);
     await panel.waitFor({state:"visible"});
     await thigh.tap();
     await wait(() => lab.walk_parts === 3);
@@ -147,7 +147,7 @@ const closeArray = (actual, expected, message) => {
     await wait(() => lab.walk_thigh_params[0] === 0.55);
     closeArray(await page.evaluate(() => lab.walk_params),values,'reset affected other part');
     await page.locator('#walk-params-close').tap();
-    for (let clip = 1; clip <= 3; clip++) {
+    for (let clip = 1; clip <= 2; clip++) {
       await page.locator('[data-cmd="motion"]').tap();
       await wait(n => lab.clip === n, clip);
     }

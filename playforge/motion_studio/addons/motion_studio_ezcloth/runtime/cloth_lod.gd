@@ -43,7 +43,7 @@ func set_preset(level: int, values: Dictionary) -> bool:
 		if values.has(key):
 			clean[key] = bool(values[key])
 	if not clean.has("enable_reference_pose"):
-		for alias in ["enableReferencePose", "enable_distance", "enableDistance", "enable_local_range", "enableLocalRange"]:
+		for alias in ["enableDistanceSpring", "enable_distance_spring", "enableReferencePose", "enable_distance", "enableDistance", "enable_local_range", "enableLocalRange"]:
 			if values.has(alias):
 				clean.enable_reference_pose = bool(values[alias])
 				break

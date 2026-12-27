@@ -1,9 +1,10 @@
 extends RefCounted
+const Profile = preload("res://scripts/ezcloth_profiles/interaction.gd")
 const Deform = preload("res://addons/playforge_material_deform/runtime/deform_binder.gd")
 ## Damped contact on the posed suit. Keep one ray picker for the whole stroke.
 const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
-const STEP := 1.0/120.0
-const DEPTH := 0.0384
+const STEP = Profile.STEP
+const DEPTH = Profile.PRESS_DEPTH
 var held := false
 var depth := 0.0
 var center := Vector3.ZERO
@@ -12,7 +13,7 @@ var displacement: Vector3:
 	get: return _axis * depth
 var _target := Vector3.ZERO
 # One free depth sample in contact-local space. The two rim vertices are fixed.
-const REST := [Vector3.ZERO, Vector3.RIGHT * 0.03, Vector3.UP * 0.03]
+const REST = Profile.REST
 var _rest := PackedVector3Array(REST)
 var _patch := Cloth.new()
 var _impulse := false
@@ -42,7 +43,7 @@ func move(camera:Camera3D,p:Vector2) -> void:
 	contact_pins = hit.get("pins", [])
 	_target=hit.rest
 	_axis=camera.project_ray_normal(p).normalized()
-	if not _active or center.distance_squared_to(_target)>0.0121:
+	if not _active or center.distance_squared_to(_target)>Profile.PRESS_RESTART_SQ:
 		center=_target
 		depth=0.0
 		_restart=true
@@ -66,12 +67,7 @@ func reset() -> void:
 
 func _prepare() -> bool:
 	if not _patch.solver and not _patch.configure(_rest, PackedInt32Array([0,1,2]),
-			PackedFloat32Array([1,0,0]), {
-				"enableStandard":false, "enableBend":false, "enableStretch":false,
-				"enableReferencePose":false, "simulationMethod":1,
-				"targetFramerate":120, "subSteps":1, "particleMass":1.0,
-				"stiffness":0.0, "damping":0.084, "gravity":{"z":0}
-			}): return false
+			PackedFloat32Array([1,0,0]), Profile.PRESS_SOLVER): return false
 	_patch.solver.clear_dynamic_attachments()
 	_restart = false
 	return _patch.step(_rest, Transform3D.IDENTITY, [], 0, true)
@@ -82,19 +78,19 @@ func advance(dt:float) -> void:
 		push_error("EzCloth press initialization failed")
 		reset()
 		return
-	_time+=minf(dt,0.1)
+	_time+=minf(dt,Profile.FRAME_CAP)
 	while _time>=STEP:
 		_time-=STEP
-		center=center.lerp(_target,1.0-exp(-54.0*STEP))
+		center = _target
 		# The native attachment drives both push-in and elastic return.
 		var goal := Vector3.BACK * DEPTH if _touching else Vector3.ZERO
-		var strength := 0.40 if _touching else 0.1054
+		var strength := Profile.PRESS_GAIN if _touching else Profile.REST_GAIN
 		if not _patch.solver.set_dynamic_attachment(0,goal,strength):
 			push_error("EzCloth press attachment rejected")
 			reset()
 			return
 		if _impulse:
-			_patch.solver.apply_local_force(0,Vector3.BACK * (1.08 / STEP))
+			_patch.solver.apply_local_force(0,Vector3.BACK * (Profile.IMPULSE / STEP))
 			_impulse=false
 		var previous := depth
 		if not _patch.step(_rest,Transform3D.IDENTITY,[],STEP,false):
@@ -102,7 +98,7 @@ func advance(dt:float) -> void:
 			reset()
 			return
 		depth = _patch.points[0].z
-		if not _touching and absf(depth)<0.00008 and absf(depth-previous)<0.002*STEP:
+		if not _touching and absf(depth)<Profile.PRESS_SETTLE and absf(depth-previous)<Profile.PRESS_SPEED*STEP:
 			depth=0.0
 			_active=false
 			_restart=true

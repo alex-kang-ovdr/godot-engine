@@ -77,7 +77,6 @@
       ez_params: { ...(lastState?.ez_params || {}) },
       hair_params: { ...(lastState?.hair_params || {}) },
       wind: { ...windState, show_gizmo: Boolean(document.getElementById("chk-wind-gizmo")?.checked ?? true) },
-      nm_enabled: Boolean(lastState?.nm_enabled ?? true),
       show_sword: Boolean(lastState?.show_sword ?? true),
       enforce_grip: Boolean(lastState?.enforce_grip ?? true),
       char_yaw_deg: Math.round(Number(lastState?.char_yaw_deg ?? 0)),
@@ -518,16 +517,10 @@
   document.getElementById("chk-wind-gizmo").addEventListener("change", (e) => sendCmd({ type: "set_wind", show_gizmo: e.target.checked }));
 
   // Cheat & Debug
-  let impulseStr = 1.0;
-  document.getElementById("sl-impulse-str").addEventListener("input", (e) => {
-    impulseStr = Number(e.target.value);
-    document.getElementById("vl-impulse-str").textContent = impulseStr.toFixed(2);
-  });
-  document.getElementById("chk-nm-enabled").addEventListener("change", (e) => sendCmd({ type: "trigger_cheat", nm_enabled: e.target.checked }));
   document.getElementById("chk-show-sword").addEventListener("change", (e) => sendCmd({ type: "trigger_cheat", show_sword: e.target.checked }));
   document.getElementById("chk-enforce-grip").addEventListener("change", (e) => sendCmd({ type: "trigger_cheat", enforce_grip: e.target.checked }));
   document.querySelectorAll("[data-cheat]").forEach((btn) => {
-    btn.addEventListener("click", () => sendCmd({ type: "trigger_cheat", action: btn.dataset.cheat, strength: impulseStr }));
+    btn.addEventListener("click", () => sendCmd({ type: "trigger_cheat", action: btn.dataset.cheat }));
   });
   document.getElementById("chk-auto-orbit").addEventListener("change", (e) => sendCmd({ type: "set_camera", auto_orbit: e.target.checked }));
   document.getElementById("sl-orbit-speed").addEventListener("input", (e) => {
@@ -605,7 +598,7 @@
       ["Frame Avg", avg.toFixed(1) + " ms", ""],
       ["Frame P95", p95.toFixed(1) + " ms", p95 > 24 ? "warn" : ""],
       ["EzCloth", Number(s.ezcloth_ms).toFixed(2) + " ms", ""],
-      ["Anim / NM", `${Number(s.anim_ms).toFixed(1)} / ${Number(s.nm_ms).toFixed(1)} ms`, ""],
+      ["Anim", `${Number(s.anim_ms).toFixed(1)} ms`, ""],
       ["Draw Calls", s.draw_calls, ""],
       ["Triangles", Math.round((s.primitives || 0) / 1000) + "k", ""],
       ["Static Mem", staticMemLabel, ""],
@@ -678,7 +671,6 @@
     const chkMap = [
       ["chk-sim-mesh", s.show_sim_mesh],
       ["chk-wind-gizmo", s.show_wind_gizmo],
-      ["chk-nm-enabled", s.nm_enabled],
       ["chk-opaque-cmp", s.opaque_compare],
       ["chk-stiff-map", s.hair_params ? Number(s.hair_params.show_stiff_map) > 0.5 : undefined],
       ["chk-ez-enabled", s.ez_params ? s.ez_params.enabled : undefined],
@@ -723,7 +715,7 @@
       }
     }
 
-    profSamples.push({ frame: Number(s.frame_ms) || 0, ez: Number(s.ezcloth_ms) || 0, anim: (Number(s.anim_ms) || 0) + (Number(s.nm_ms) || 0) });
+    profSamples.push({ frame: Number(s.frame_ms) || 0, ez: Number(s.ezcloth_ms) || 0, anim: (Number(s.anim_ms) || 0) });
     if (profSamples.length > 60) profSamples.shift();
     updateKPIs(s);
     if (document.getElementById("pane-profiler").classList.contains("active")) drawProfilerChart();

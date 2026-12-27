@@ -60,12 +60,12 @@ func run() -> void:
 	print("WV_WIND calm_mm=", snappedf(peak_calm, 0.1), " wind_mm=", snappedf(peak_wind, 0.1), " mag=", snappedf(wind_mag, 0.01), " gap_mm=", snappedf(gap_mm, 0.01), " errs=", w_errs, " ok=", wind_ok)
 	if not wind_ok: errors += 1
 
-	# 3. Cheat NM impulse + Camera presets + Profiler telemetry
+	# 3. Retired impulse command stays inactive + Camera presets + Profiler telemetry
 	viewer.apply_command({"type": "trigger_cheat", "action": "hit_front", "strength": 1.2})
 	for _i in 12:
 		await physics_frame
 		viewer._physics_process(dt)
-	var nm_ok: bool = viewer._eve_nm_age < 0.35
+	var nm_ok: bool = not viewer.eve.has_method("apply_nm_blend") and not viewer.get_telemetry().nm_enabled
 	var cam_ok := true
 	for p in ["face", "upper", "full", "side", "back", "grip"]:
 		viewer.apply_command({"type": "set_camera", "preset": p})

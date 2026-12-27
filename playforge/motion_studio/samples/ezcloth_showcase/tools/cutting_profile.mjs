@@ -10,7 +10,7 @@ const PARTS = {
   shogun: new Set(['hair', 'armor', 'tassel']),
 };
 const CURVES = new Set(['base', 'reference_pose', 'bend']);
-const PARAMS = new Set(['wind_scale', 'fixed_pct', 'standard', 'stretch', 'volume', 'volume_enabled', 'standard_enabled', 'stretch_enabled', 'ref_enabled', 'bend_enabled', 'bend_angle', 'min_normal', 'min_cm']);
+const PARAMS = new Set(['standard_iterations','volume_iterations','stretch_iterations','bend_iterations','ref_iterations','wind_scale', 'fixed_pct', 'fixed_cm', 'standard', 'stretch', 'volume', 'volume_enabled', 'standard_enabled', 'stretch_enabled', 'ref_enabled', 'use_rest_pos', 'reference_mode', 'bend_enabled', 'bend_angle', 'min_normal', 'min_cm']);
 
 function isObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -36,14 +36,38 @@ function validCurve(curve) {
 
 const boneLimits = { stiffness:1, damping:1, alpha:1, angle:180, sync:2, soft_mm:33 };
 function validPart(part, id) {
-  if (!isObject(part)) return false;
+  if (!isObject(part) || ('fixed_cm' in part && 'fixed_pct' in part)) return false;
   for (const [key, value] of Object.entries(part)) {
     if (key === 'bone') {
       if (id !== 'chest' || !isObject(value) || !Object.entries(value).every(([k,v]) =>
           k === 'enabled' ? typeof v === 'boolean' : Object.hasOwn(boneLimits,k) && finiteIn(v,0,boneLimits[k]))) return false;
+    } else if (key === 'contact') {
+      if (!isObject(value)) return false;
+      const {depth, radius, use, useDepth} = value;
+      if (useDepth !== undefined && (depth === undefined || !Array.isArray(useDepth) || useDepth.length !== 4 ||
+          useDepth[0] !== 0 || useDepth[3] !== 1 || !useDepth.every((t,i) => finiteIn(t,0,1) && (!i || t > useDepth[i-1])))) return false;
+      const count = depth === undefined ? 4 : depth?.length;
+      if (Object.keys(value).length !== (depth === undefined ? 2 : useDepth === undefined ? 3 : 4)) return false;
+      if (depth !== undefined && (!Array.isArray(depth) || count < 2 || count > 512 ||
+          !depth.every((t,i) => finiteIn(t,0,1) && (!i || t > depth[i-1])))) return false;
+      if (!Array.isArray(radius) || radius.length !== count || !radius.every(v => finiteIn(v,0,5))) return false;
+      if (!Array.isArray(use) || use.length !== (useDepth === undefined ? count : 4) || !use.every(v => v === 0 || v === 1)) return false;
+    } else if (key === 'colliders') {
+      if (!isObject(value) || Object.keys(value).some(k => !['bone','cloth','vcp','layout'].includes(k))) return false;
+      if (!Object.entries(value).every(([k,ids]) => k === "layout" ? ids === 2 : Array.isArray(ids) && ids.every(v => Number.isInteger(v) && v >= 0) && new Set(ids).size === ids.length)) return false;
+    } else if (key === 'virtual_collision_mode') {
+      if (!Number.isInteger(value) || !finiteIn(value, -1, 2)) return false;
     } else if (PARAMS.has(key)) {
-      if (key === 'wind_scale') {
+      if (key === 'use_rest_pos') {
+        if (id !== 'chest' || typeof value !== 'boolean') return false;
+      } else if (key === 'reference_mode') {
+        if (id !== 'chest' || !['rest', 'skinned'].includes(value)) return false;
+      } else if (key.endsWith('_iterations')) {
+        if (!Number.isInteger(value) || !finiteIn(value,1,3)) return false;
+      } else if (key === 'wind_scale') {
         if (!finiteIn(value, 0, 2)) return false;
+      } else if (key === 'fixed_cm') {
+        if (!finiteIn(value, 0, 1000)) return false;
       } else if (key === 'fixed_pct') {
         if (!finiteIn(value, 0, 100)) return false;
       } else if (key === 'standard' || key === 'stretch' || key === 'volume') {
@@ -118,6 +142,16 @@ export function readProfile(file) {
   }
   let parsed;
   try { parsed = JSON.parse(source); } catch { throw new Error('Malformed cutting profile JSON'); }
+  // The former two selectors allowed 1..8. Upgrade on read without rewriting the file.
+  if (isObject(parsed?.graphs)) for (const parts of Object.values(parsed.graphs)) {
+    if (!isObject(parts)) continue;
+    for (const part of Object.values(parts)) {
+      if (!isObject(part)) continue;
+      for (const key of ['standard_iterations','volume_iterations']) {
+        if (Number.isInteger(part[key]) && finiteIn(part[key],4,8)) part[key] = 3;
+      }
+    }
+  }
   if (!validProfile(parsed)) throw new Error('Invalid cutting profile data');
   return parsed;
 }

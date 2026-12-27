@@ -1,4 +1,5 @@
 extends RefCounted
+const Profile = preload("res://scripts/ezcloth_profiles/cut.gd")
 ## Local tear interaction solved by the native EzCloth cloth constraints.
 const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 var points := PackedVector3Array()
@@ -73,15 +74,7 @@ func _configure_solver() -> bool:
 					alpha.append(0.0 if fixed else clampf(_mobile[source[id]], 0.0, 1.0))
 				faces.append(local[id])
 	_local_grip = local.get(grip,-1)
-	if not _cloth.configure(vertices, faces, alpha, {
-		"gravity": {"x": 0.0, "y": 0.0, "z": 0.0},
-		"enableStandard": true, "enableStretch": true, "enableBend": true,
-		"standardStiffness": 0.62, "stretchStiffness": 0.52, "bendStiffness": 0.12,
-		"enableReferencePose": false, "damping": 0.34,
-		"particleMass": 1.0, "particleRadius": 0.0, "maxTravelCm": 100.0,
-		"targetFramerate": 60.0, "subSteps": 2, "useFixedTimeStep": false,
-		"resetAfterTeleport": false
-	}): return false
+	if not _cloth.configure(vertices, faces, alpha, Profile.TEAR): return false
 	return _cloth.step(vertices, Transform3D.IDENTITY, [], 0.0, true)
 
 func _build_graph() -> void:
@@ -205,7 +198,7 @@ func step(x: PackedVector3Array) -> void:
 		targets.append(target)
 	if grip >= 0 and not _cloth.solver.set_dynamic_attachment(_local_grip, targets[_local_grip] + _pull, 1.0):
 		return
-	if not _cloth.step(targets, Transform3D.IDENTITY, [], 1.0 / 60.0, false): return
+	if not _cloth.step(targets, Transform3D.IDENTITY, [], 1.0 / Profile.TEAR.targetFramerate, false): return
 	for i in _local_ids.size(): points[_local_ids[i]] = _cloth.points[i]
 	var strain := 0.0
 	for k in range(0, _edges.size(), 2):
@@ -218,9 +211,9 @@ func step(x: PackedVector3Array) -> void:
 			strain = maxf(strain, (points[a].distance_to(points[b]) - rest) / rest)
 			# Measure the requested pull too: native spring constraints deliberately
 			# cap the solved edge strain while a user can keep pulling against them.
-			strain = maxf(strain, _pull.length() / maxf(0.025, rest) - 1.0)
+			strain = maxf(strain, _pull.length() / maxf(Profile.MIN_SPAN, rest) - 1.0)
 	peak_strain = maxf(peak_strain, strain)
-	if grip >= 0 and strain > 0.58 and _pull.length() > 0.068:
+	if grip >= 0 and strain > Profile.BREAK_STRAIN and _pull.length() > Profile.BREAK_PULL:
 		if _fracture():
 			release()
 			_build_graph()
@@ -252,7 +245,7 @@ func _trace(direction: Vector3, used: Dictionary) -> Array:
 		walk.append(best)
 		travelled += _base[source[v]].distance_to(_base[source[best]])
 		v = best
-		if travelled > 0.13 or not _interior(v): break
+		if travelled > Profile.SEAM_LIMIT or not _interior(v): break
 	return walk
 
 # Walk an oriented triangle fan, stopping at the other cut edge. Compute every
@@ -302,7 +295,7 @@ func _fracture() -> bool:
 		points.append(points[v])
 		_seam[v] = true
 		_seam[copy] = true
-		_lip_side[v] = -_pull.normalized() * 0.006
-		_lip_side[copy] = _pull.normalized() * 0.006
+		_lip_side[v] = -_pull.normalized() * Profile.LIP_OFFSET
+		_lip_side[copy] = _pull.normalized() * Profile.LIP_OFFSET
 	tear_count += 1
 	return true

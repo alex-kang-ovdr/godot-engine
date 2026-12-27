@@ -1,4 +1,5 @@
 extends RefCounted
+const Profile = preload("res://scripts/ezcloth_profiles/cut.gd")
 
 var gravity_vector := Vector3.DOWN
 
@@ -316,21 +317,14 @@ func _make_flap_cloth(bone_xf: Transform3D, anchor_local: Vector3, rest_dir_loca
 	width_axis = width_axis.normalized()
 	for row in 4:
 		for col in 3:
-			var across := float(col - 1) * arm_len * 0.11
+			var across := float(col - 1) * arm_len * Profile.FLAP_WIDTH
 			var along := float(row) / 3.0
 			var point := anchor_local + rest_dir_local * arm_len * along + width_axis * across
 			rest_local.append(point)
 			weights.append(0.0 if row == 0 else 1.0)
 	var targets := bone_xf * rest_local
 	var cloth := Cloth.new()
-	if not cloth.configure(targets, Cloth.grid_indices(3, 4), weights, {
-		"gravity": {"z": -981.0}, "standardStiffness": 0.92,
-		"stretchStiffness": 0.82, "bendStiffness": 0.18,
-		"damping": 0.16, "particleMass": 2.4, "particleRadius": 0.0,
-		"enableReferencePose": false, "windScale": 0.55,
-		"targetFramerate": 60.0, "subSteps": 2, "useFixedTimeStep": false,
-		"resetAfterTeleport": false, "maxTravelCm": 55.0
-	}):
+	if not cloth.configure(targets, Cloth.grid_indices(3, 4), weights, Profile.FLAP):
 		return {}
 	return {"cloth": cloth, "rest_local": rest_local, "rest_dir_local": rest_dir_local,
 		"arm_len": arm_len}
@@ -341,9 +335,9 @@ func _advance_hanging_cloth(flap: Dictionary, dt: float, wind_w: Vector3) -> voi
 	var anchor_w: Vector3 = bone_xf * (flap.anchor_local as Vector3)
 	var targets: PackedVector3Array = bone_xf * (flap.rest_local as PackedVector3Array)
 	var cloth = flap.cloth
-	cloth.acceleration = gravity_vector * 9.81
+	cloth.acceleration = gravity_vector * (-Profile.FLAP.gravity.z * 0.01)
 	if not cloth.solver.set_wind(wind_w): return
-	if not cloth.step(targets, Transform3D.IDENTITY, [], minf(dt, 0.05), false):
+	if not cloth.step(targets, Transform3D.IDENTITY, [], minf(dt, Profile.MAX_DT), false):
 		return
 	var points: PackedVector3Array = cloth.points
 	var hinge := points[1]
@@ -389,12 +383,7 @@ func _sever_hanging_flaps(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 		var row := int(flap.row)
 		actor.cut_strips[sid] = {"mode": "full", "row": row}
 		var kick := cam.global_basis.x * blade.x * 0.24 + cam.global_basis.z * 0.16
-		debris.append({
-			"node": flap.node,
-			"age": 0.0,
-			"velocity": (flap.vel as Vector3) + kick,
-			"spin": Vector3(0.75, 0.5, 1.25 + 0.12 * (sid % 5)),
-		})
+		_detach(flap.node, kick)
 		hanging_flaps.remove_at(i)
 		cuts += 1
 		severed_any = true
@@ -676,12 +665,7 @@ func _stroke_shogun(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 		var fl_side := float(selected[fl_sid].side)
 		if blade.cross(cam.unproject_position(fl.node.global_position) - start) * fl_side > 0.0:
 			var kick_f := cam.global_basis.x * blade.x * 0.20 + cam.global_basis.z * 0.12
-			debris.append({
-				"node": fl.node,
-				"age": 0.0,
-				"velocity": (fl.vel as Vector3) + kick_f,
-				"spin": Vector3(0.7, 0.45, 1.2 + 0.1 * (fl_sid % 5)),
-			})
+			_detach(fl.node, kick_f)
 			hanging_flaps.remove_at(fi)
 	for sid in broken:
 		var info: Dictionary = selected[sid]
@@ -1122,7 +1106,7 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 				continue
 			part.custom_aabb = AABB(Vector3(-2,-2,-2), Vector3(4,4,4))
 			hanging_flaps.append({"node":part, "strip_id":id, "row":row, "patch":patch,
-				"prev_anchor":pivot, "cur_dir":Vector3.DOWN, "vel":Vector3.ZERO, "arm_len":0.15})
+				"prev_anchor":pivot, "cur_dir":Vector3.DOWN, "arm_len":0.15})
 			patch.advance(actor, hanging_flaps.back(), 0.0)
 		elif is_partial:
 			# 부분 절단 조각은 힌지 본에 매달린 3D 감쇠 진자로 실시간 시뮬레이션한다.
@@ -1136,10 +1120,8 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 			var flap_cloth := _make_flap_cloth(bone_xf, a_local, rest_dir_local, arm_len)
 			if flap_cloth.is_empty():
 				var drift := rest_dir_w * 0.18
-				debris.append({"node": part, "age": 0.0, "velocity": drift,
-					"spin": Vector3(0.65, 0.4, 1.1 + 0.11 * (id % 5))})
+				_detach(part, drift)
 				continue
-			var kick := cam.global_basis.x * blade.x * 0.18 + cam.global_basis.z * 0.10
 			hanging_flaps.append({
 				"node": part,
 				"strip_id": id,
@@ -1152,7 +1134,6 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 				"rest_local": flap_cloth.rest_local,
 				"cur_dir": rest_dir_w,
 				"arm_len": arm_len,
-				"vel": kick,
 				"prev_anchor": pivot,
 				"hinge_side": float(info.get("hinge_side", 1.0)),
 				"age": 0.0,
@@ -1162,23 +1143,26 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 			if drift.length_squared() < 1e-5:
 				drift = Vector3.DOWN * 0.18
 			drift += cam.global_basis.x * blade.x * (0.24 + 0.04 * (id % 4)) + cam.global_basis.z * 0.2
-			debris.append({"node": part, "age": 0.0, "velocity": drift, "spin": Vector3(0.65, 0.4, 1.1 + 0.11 * (id % 5))})
+			_detach(part, drift)
 	return true
 
+# Detached render pieces follow a free native particle. The remaining two
+# vertices supply the minimum triangle topology and have no constraints.
+func _detach(node: Node3D, launch: Vector3) -> void:
+	var cloth := Cloth.new()
+	var p := node.global_position
+	var rest := PackedVector3Array([p, p + Vector3.RIGHT * 0.01, p + Vector3.UP * 0.01])
+	if not cloth.configure(rest, PackedInt32Array([0,1,2]), PackedFloat32Array([1,0,0]), Profile.DEBRIS):
+		node.queue_free()
+		push_error("EzCloth detached piece setup failed")
+		return
+	if not cloth.step(rest, Transform3D.IDENTITY, [], 0.0, true) or not cloth.solver.apply_local_force(0, launch * cloth.solver.get_particle_mass(0) * Profile.DEBRIS.targetFramerate):
+		node.queue_free()
+		push_error("EzCloth detached piece launch failed")
+		return
+	debris.append({"node":node, "cloth":cloth, "rest":rest, "age":0.0})
+
 func advance(dt: float) -> void:
-	# Inactive rows are retained only as skinning samples at the cut lip. Follow
-	# the last live rail instead of feeding forces into the retired springs.
-	if not _is_shogun:
-		for id in _limits:
-			var st: Dictionary = hair.strands[id]
-			var limit: int = _limits[id]
-			for rail in [st.left_ids,st.right_ids]:
-				var delta: Vector3 = hair.p_pos[rail[limit-1]]-hair.p_rest[rail[limit-1]]
-				for r in range(limit,st.rows):
-					var p: int = rail[r]
-					hair.p_pos[p] = hair.p_rest[p]+delta
-		if not _limits.is_empty(): hair._apply_to_skeleton()
-	# 매달린 부분 절단 조각 진자·바람·관성 물리 시뮬레이션(2서브스텝)
 	if not hanging_flaps.is_empty() and dt > 0.0:
 		var wind_w: Vector3 = actor.last_wind_vec if _is_shogun else (hair.last_wind_vec if hair else Vector3.ZERO)
 		for flap in hanging_flaps:
@@ -1191,10 +1175,14 @@ func advance(dt: float) -> void:
 	for i in range(debris.size()-1,-1,-1):
 		var d: Dictionary = debris[i]
 		d.age += dt
-		d.velocity += gravity_vector * (9.81*dt)
-		d.velocity *= exp(-1.65*dt)
-		d.node.global_position += d.velocity*dt
-		d.node.rotation += d.spin*dt
-		if d.node.global_position.y < -0.4:
+		var cloth: RefCounted = d.cloth
+		cloth.acceleration = gravity_vector * (-Profile.FLAP.gravity.z * 0.01)
+		if dt > 0.0 and not cloth.step(d.rest, Transform3D.IDENTITY, [], dt, false):
+			push_error("EzCloth detached piece step failed")
+			d.node.queue_free()
+			debris.remove_at(i)
+			continue
+		d.node.global_position = cloth.points[0]
+		if d.node.global_position.y < -0.4 or d.age > 8.0:
 			d.node.queue_free()
 			debris.remove_at(i)

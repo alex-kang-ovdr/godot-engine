@@ -23,13 +23,14 @@ func run() -> void:
 			assert(lab.chest_mode == "D" and lab.dynamics.direct_surface)
 			assert(rig.get_bone_count() == initial_bones)
 			assert(lab.suit._body.skin == skin)
-			assert(not lab.suit.smooth_surface and lab.suit._surface_frames.is_empty())
-			assert(lab.suit._material.get_shader_parameter("surface_smooth") == false)
+			assert(lab.suit.smooth_surface == (not lab.suit._surface_frames.is_empty()))
+			assert(lab.suit._material.get_shader_parameter("surface_smooth") == lab.suit.smooth_surface)
 			assert(lab.suit._material.get_shader_parameter("surface_lod") == level)
 			for frame in 4:
 				lab._step_chest(1.0 / 60.0, true)
-			assert(lab.dynamics.render_deltas.size() == 112)
-			assert(lab.suit._material.get_shader_parameter("surface_motion").size() == 112)
+			assert(lab.dynamics.render_deltas.size() == 224)
+			assert(lab.suit._material.get_shader_parameter("surface_motion").size() == 224)
+			assert(lab.suit._material.get_shader_parameter("surface_stride") == lab.dynamics.columns)
 			assert(_check_links(lab, level))
 			print("PASS direct surface ", role, " LOD", level)
 	lab.free()
@@ -62,7 +63,7 @@ func _check_links(lab, lod: int) -> bool:
 			var v := float(code & 255) / 255.0
 			if u + v > 1.00001: return false
 			var motion: PackedVector3Array = mat.get_shader_parameter("surface_motion")
-			if motion.size() != 112: return false
+			if motion.size() != 224: return false
 			var gain := links[i * 4 + 3]
 			var diff := gain * (motion[k] * (1.0 - u - v) + motion[k + step] * u + motion[k + step * lab.dynamics.columns] * v)
 			if not diff.is_finite(): return false

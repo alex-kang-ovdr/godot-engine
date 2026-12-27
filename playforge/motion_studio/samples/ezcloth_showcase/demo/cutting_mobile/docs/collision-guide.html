@@ -105,7 +105,7 @@ section[id],#contacts{scroll-margin-top:16px}
 <p class="lede">그래프 편집을 열고 헤어·넥타이 등 조절할 부위를 먼저 고르세요. 가로축은 뿌리 0%에서 끝 100%까지의 위치입니다. <b>전체</b>를 선택하면 현재 캐릭터의 여러 부위에 같은 편집을 적용합니다.</p>
 <div class="guide-params panel">
 <article><h3>Standard / Stretch <small>각 0–1</small></h3><p>Standard와 Stretch는 선택한 부위 전체에 각각 적용됩니다. 둘 다 한 번에 바꾸면 어떤 링크가 문제인지 구분하기 어렵습니다. 먼저 Standard로 국소 변형을 잡고 과도하게 늘어나는 구간만 Stretch로 확인합니다.</p></article>
-<article><h3>고정점 선택 <small>0–100%</small></h3><p>뿌리부터 지정 깊이까지 고정합니다. 0%는 모델의 기본 고정점을 유지하고, 100%는 해당 범위 전체를 고정합니다. 입자 행 단위로 변하므로 값을 조금 바꿔도 다음 행에 닿기 전까지는 결과가 같을 수 있습니다.</p></article>
+<article><h3>고정점 선택 <small>% / cm</small></h3><p>제목을 누르면 단위만 바뀝니다. 슬라이더나 숫자를 바꾸면 선택한 단위로 저장합니다. %는 부위별 고정 비율이고 cm는 뿌리 또는 기본 고정점에서 잰 거리입니다. 0은 원래 고정점만 유지합니다. 가닥 길이와 입자 간격이 다르면 환산값은 근사치입니다.</p></article>
 <article><h3>Ref Pos 강성 <small>1 → Free</small></h3><p>기준 위치에서 벗어난 입자를 얼마나 강하게 보정할지 정합니다. 1은 최대 강성이며 고정점은 위 슬라이더에서 따로 정합니다. 0.01 이하는 Free로 처리해 반경 제약과 구체 표시를 생략합니다. 다른 스프링과 충돌은 계속 작동합니다.</p></article>
 <article><h3>Ref.Pos 이동 범위 <small>위 0 · 중간 5 · 아래 10 cm</small></h3><p>애니메이션이 만드는 기준 위치를 중심으로 움직일 수 있는 반경입니다. 아래로 내릴수록 여유가 커집니다. 뿌리는 작게, 끝은 크게 두면 뿌리 이탈을 줄이면서 끝의 움직임을 유지할 수 있습니다.</p></article>
 <article><h3>Min Normal <small>켜기 / 끄기 · 0–10 cm</small></h3><p>가운데 그래프 아래에서 기준면 안쪽으로 허용할 깊이를 조절합니다. 작게 설정하면 깊이 파고드는 것을 막고, 크게 설정하면 접촉에 여유가 생깁니다. 꺼진 상태에서는 거리 입력이 비활성화됩니다. 반경은 모든 방향을, 이 제약은 법선의 한쪽을 제한합니다.</p></article>
@@ -113,7 +113,7 @@ section[id],#contacts{scroll-margin-top:16px}
 </div>
 <p class="note">그래프마다 3·4·5개의 점을 선택해 움직일 수 있습니다. 변경 후 그래프 패널의 <b>저장</b>을 누르세요. 실험용 고정 프로필에서는 편집이 제한됩니다.</p>
 <div class="guide-pair">
-<article><h3>시간과 외력</h3><p>Global Slomo는 모션과 시뮬레이션의 진행 속도를 함께 바꿉니다. Cloth Slomo는 솔버에만 적용되며 기본은 0.75입니다. 접촉을 비교할 때는 두 배율과 중력 방향, 바람 세기·방향을 동일하게 맞추세요.</p></article>
+<article><h3>시간과 외력</h3><p>Anim Speed는 모션 재생 속도를 바꿉니다. 0×에서는 현재 자세를 유지하고 천과 머리카락은 계속 움직입니다. Cloth Slomo는 솔버에만 적용되며 기본은 0.75입니다. 접촉을 비교할 때는 두 배율과 중력 방향, 바람 세기·방향을 동일하게 맞추세요.</p></article>
 <article><h3>젖음과 LOD</h3><p>물에 젖으면 부위별 질량·바람 반응과 Standard 목표 길이가 변합니다. 마른 상태를 먼저 비교하세요. LOD를 바꾸면 표시 메시나 시뮬레이션 해상도가 달라질 수 있으므로 고정점 경계도 다시 확인합니다.</p></article>
 </div>
 <div class="guide-api">
@@ -243,7 +243,7 @@ solver.remove_dynamic_attachment(i)</pre>
 <div class="mode-tabs" role="group" aria-label="기능 단계"><button type="button" id="phase1" aria-pressed="true">1차 · EDGE</button><button type="button" id="phase2" aria-pressed="false">2차 · EDGE 기본</button></div>
 <div class="controls">
 <label class="control"><span class="control-head"><span>마찰 경로</span></span><select id="friction"><option value="legacy">legacy · 기존 동작</option><option value="history">history · 접선 이력 보정</option></select><span class="hint">history는 이전 위치의 접선 성분을 보정하고 위치 드래그를 적용하지 않습니다.</span></label>
-<label class="control"><span class="control-head"><span>가상 접촉 샘플</span></span><select id="virtual"><option value="off">off · 기존 중점 경로</option><option value="edge" selected>edge · 모서리 중점</option><option value="triangle">triangle · 중점 + 면 중심</option></select><span class="hint">1차는 edge, 2차는 triangle을 추가했습니다. 코어 기본값은 off, 이브 포니테일은 2차 Edge입니다.</span></label>
+<label class="control"><span class="control-head"><span>가상 접촉 샘플</span></span><select id="virtual"><option value="off">off · VCP 끔</option><option value="centroid" selected>centroid · 삼각형 중심</option><option value="edge">edge · 중점 (Deprecated)</option><option value="triangle">triangle · 중점 + 면 중심</option></select><span class="hint">1차는 edge, 2차는 triangle을 추가했습니다. 코어 기본값은 off, 이브 포니테일은 2차 Edge입니다.</span></label>
 <label class="checkline"><input id="pinch" type="checkbox" checked><span>끼임 감지 사용 <small>pinchDetection · 가까운 영역을 검사합니다.</small></span></label>
 <div class="inline"><label class="checkline"><input id="pinchA" type="checkbox" checked><span>형상 A · pinchEnabled</span></label><label class="checkline"><input id="pinchB" type="checkbox" checked><span>형상 B · pinchEnabled</span></label></div>
 <label class="control" id="radiusWrap"><span class="control-head"><span>감지 반경 · m</span><output id="radiusOut">0.005 m</output></span><input id="radius" type="range" min="0.005" max="0.12" step="0.005" value="0.005"><span class="hint">모델의 크기와 접촉 간격에 맞춰 조절합니다.</span></label>
@@ -261,8 +261,9 @@ solver.remove_dynamic_attachment(i)</pre>
 <section>
 <div class="section-head"><span class="num">07</span><h2>튜닝 순서</h2></div>
 <p class="lede">먼저 충돌 샘플을 필요한 만큼만 늘리고, 그다음 마찰과 복구를 다듬습니다.</p>
+<p class="note">클로스 솔버의 Standard, Stretch, 볼륨, Dist, 밴딩 강성 제목 버튼은 반복 횟수를 순환합니다. Off는 해당 제약을 끄고, x1·x2·x3은 한 스텝에서 적용할 횟수입니다. 반복이 많을수록 계산량이 늘어납니다.</p>
 <div class="tuning-grid">
-<article class="panel tune"><h3>01 · 접촉 구멍 확인</h3><p>입자 사이 모서리에서 천이 새면 <b>edge</b>부터 켭니다. 면 중앙이 계속 통과하는 경우 <b>triangle</b>을 비교합니다. 열린 영역이나 밀집한 메시에서 불필요한 샘플은 피합니다.</p></article>
+<article class="panel tune"><h3>01 · 접촉 구멍 확인</h3><p>쇼케이스 LOD 0·1은 <b>centroid</b>, LOD 2는 <b>off</b>입니다. <b>edge</b>는 이전 버전 호환용입니다. 열린 영역이나 밀집한 메시에서 불필요한 샘플은 피합니다.</p></article>
 <article class="panel tune"><h3>02 · 미끄럼과 떨림 확인</h3><p>기존 느낌을 유지하려면 <b>legacy</b>로 시작합니다. 접선 방향 이력을 쓰는 새 경로가 필요하면 <b>history</b>를 시험하고, 정지 마찰처럼 고정되는 느낌과 튐을 함께 확인합니다.</p></article>
 <article class="panel tune"><h3>03 · 끼임 복구만 강화</h3><p>감지 반경은 실제 충돌 간격에 맞춥니다. 반경을 크게 잡으면 떨어진 부위도 경쟁할 수 있습니다. <b>antiPinchStiffness</b>는 낮은 값부터 올려 목표 애니메이션을 따라가는지 확인합니다.</p></article>
 </div>
@@ -343,12 +344,12 @@ function togglePhase(n){body.dataset.phase=String(n);$('phase1').setAttribute('a
 function update(){const mode=$('virtual').value,pinch=$('pinch').checked,second=body.dataset.phase==='2',order=$('order').value;
  $('radius').disabled=!pinch;$('radiusWrap').classList.toggle('disabled',!pinch);$('pinchA').disabled=!pinch;$('pinchB').disabled=!pinch;
  $('radiusOut').textContent=Number($('radius').value).toFixed(3)+' m';$('priorityOut').textContent='A · '+$('priority').value;$('stiffOut').textContent=Number($('stiff').value).toFixed(2);$('iterOut').textContent=$('iterations').value+'회';
- $('edgeDots').style.display=mode==='off'?'none':'block';$('triDots').style.display=mode==='triangle'?'block':'none';$('pinchMarks').style.display=pinch?'block':'none';
- document.querySelector('.triLegend').hidden=mode!=='triangle';document.querySelector('.pinchLegend').hidden=!pinch;
- $('vizState').textContent=mode==='off'?'PARTICLE ONLY':mode.toUpperCase()+' ACTIVE';$('modeLabel').textContent=mode==='off'?'CONTACT / PARTICLE PAIRS ONLY':mode==='triangle'?'SAMPLED CONTACT / EDGE + TRIANGLE CENTROIDS':'SAMPLED CONTACT / EDGE MIDPOINTS';
- $('vizCaption').textContent=mode==='off'?'가상 샘플을 끈 상태입니다. 반복이 2회 이상이면 기존 Standard 중점도 검사합니다.':mode==='triangle'?'모서리 중점에 삼각형 중심을 더해 면 내부 접촉 후보를 표시합니다.':'모서리 중점을 접촉 후보로 추가합니다. 실제 접촉 판정과 보정은 solver에서 수행됩니다.';
+ $('edgeDots').style.display=mode==='off'||mode==='centroid'?'none':'block';$('triDots').style.display=mode==='triangle'||mode==='centroid'?'block':'none';$('pinchMarks').style.display=pinch?'block':'none';
+ document.querySelector('.triLegend').hidden=mode!=='triangle'&&mode!=='centroid';document.querySelector('.pinchLegend').hidden=!pinch;
+ $('vizState').textContent=mode==='off'?'PARTICLE ONLY':mode.toUpperCase()+' ACTIVE';$('modeLabel').textContent=mode==='off'?'CONTACT / PARTICLE PAIRS ONLY':mode==='centroid'?'TRIANGLE CENTROIDS':mode==='triangle'?'SAMPLED CONTACT / EDGE + TRIANGLE CENTROIDS':'SAMPLED CONTACT / EDGE MIDPOINTS';
+ $('vizCaption').textContent=mode==='centroid'?'LOD 0·1은 삼각형마다 중심점 한 개를 사용합니다. LOD 2는 VCP를 끕니다.':mode==='off'?'가상 샘플을 끈 상태입니다. 반복이 2회 이상이면 기존 Standard 중점도 검사합니다.':mode==='triangle'?'모서리 중점에 삼각형 중심을 더해 면 내부 접촉 후보를 표시합니다.':'모서리 중점을 접촉 후보로 추가합니다. 실제 접촉 판정과 보정은 solver에서 수행됩니다.';
  $('orderNote').textContent=order==='pre_post'?'solver step 시작의 적분 전 투영과 기존 적분 후 접촉을 수행합니다. 내부의 모든 서브스텝에 반복 삽입되는 설정은 아닙니다.':'접촉 보정은 탄성 제약 뒤에 실행됩니다. 기본 순서입니다.';
- $('status').textContent=(mode==='off'?'기존 중점 경로':mode==='triangle'?'TRIANGLE · edge + 면 중심 샘플':'EDGE · 모서리 중점 샘플')+(pinch?' · 끼임 감지 on':' · 끼임 감지 off')+' · '+$('iterations').value+'회';
+ $('status').textContent=(mode==='centroid'?'CENTROID · 삼각형 중심':mode==='off'?'VCP 끔':mode==='triangle'?'TRIANGLE · edge + 면 중심 샘플':'EDGE · 모서리 중점 샘플')+(pinch?' · 끼임 감지 on':' · 끼임 감지 off')+' · '+$('iterations').value+'회';
  const edgeDefault=second && mode==='edge';
  const opts={collisionFrictionMode:$('friction').value,virtualCollisionMode:mode,pinchDetection:pinch,contactIterations:Number($('iterations').value),slidingContacts:true,particleFriction:edgeDefault?0.50:mode==='triangle'?0.28:0.26,projectionSpeedMps:edgeDefault?0.025:0.08};
  if(pinch){opts.pinchRadius=Number($('radius').value)}
@@ -358,7 +359,7 @@ function update(){const mode=$('virtual').value,pinch=$('pinch').checked,second=
 $('phase1').onclick=()=>togglePhase(1);$('phase2').onclick=()=>togglePhase(2);
 for(const id of ['friction','virtual','pinch','pinchA','pinchB','radius','priority','stiff','order','iterations'])$(id).addEventListener('input',()=>{if(id==='virtual'&&$('virtual').value==='triangle'&&body.dataset.phase==='1'){togglePhase(2);$('virtual').value='triangle';update()}else update()});
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('config').textContent);$('copy').textContent='복사 완료';setTimeout(()=>$('copy').textContent='코드 복사',1300)}catch{$('copy').textContent='복사 권한 없음';setTimeout(()=>$('copy').textContent='코드 복사',1300)}};
-const preset=new URLSearchParams(location.search).get('contact') || "edge";if(preset){if(preset==='legacy'){$('friction').value='legacy';$('virtual').value='off';$('pinch').checked=false;$('iterations').value=2;body.dataset.phase='1'}else if(preset==='history'){$('friction').value='history';$('virtual').value='off';$('pinch').checked=false;$('iterations').value=2;body.dataset.phase='1'}else if(preset==='edge1'){$('friction').value='history';$('virtual').value='edge';$('pinch').checked=true;$('iterations').value=2;body.dataset.phase='1'}else if(preset==='triangle'||preset==='edge'){$('friction').value='history';$('virtual').value=preset;$('pinch').checked=true;$('radius').value='.005';$('stiff').value='.15';$('iterations').value=1;$('order').value='pre_post';body.dataset.phase='2'}$('phase1').setAttribute('aria-pressed',body.dataset.phase==='1');$('phase2').setAttribute('aria-pressed',body.dataset.phase==='2')}
+const preset=new URLSearchParams(location.search).get('contact') || "centroid";if(preset){if(preset==='legacy'){$('friction').value='legacy';$('virtual').value='off';$('pinch').checked=false;$('iterations').value=2;body.dataset.phase='1'}else if(preset==='history'){$('friction').value='history';$('virtual').value='off';$('pinch').checked=false;$('iterations').value=2;body.dataset.phase='1'}else if(preset==='edge1'){$('friction').value='history';$('virtual').value='edge';$('pinch').checked=true;$('iterations').value=2;body.dataset.phase='1'}else if(preset==='centroid'||preset==='triangle'||preset==='edge'){$('friction').value='history';$('virtual').value=preset;$('pinch').checked=true;$('radius').value='.005';$('stiff').value='.15';$('iterations').value=1;$('order').value='pre_post';body.dataset.phase='2'}$('phase1').setAttribute('aria-pressed',body.dataset.phase==='1');$('phase2').setAttribute('aria-pressed',body.dataset.phase==='2')}
 update();
 </script>
 <script>

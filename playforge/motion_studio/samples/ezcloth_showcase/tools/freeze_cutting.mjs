@@ -3,6 +3,9 @@ import {cpSync, readFileSync, writeFileSync, existsSync, readdirSync} from 'node
 import {resolve, join, relative, sep} from 'node:path';
 import {stripDevOnly} from './strip_dev_only.mjs';
 import {readProfile} from './cutting_profile.mjs';
+import {checkDemo} from './check_demo_physics.mjs';
+
+checkDemo();
 
 const [source, settings, destination = source + '-experiment'] = process.argv.slice(2);
 if (!source || !settings || resolve(source) === resolve(destination)) throw Error('Expected editor directory, saved profile and separate output directory');

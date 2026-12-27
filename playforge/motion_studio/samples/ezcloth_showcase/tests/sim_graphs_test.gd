@@ -99,6 +99,7 @@ func check_ref_switch() -> void:
 	print("PASS Ref Pos OFF skips attraction and travel, keeps pins")
 
 func run() -> void:
+	check_virtual_collision_mode()
 	check_ref_switch()
 	var ramp := {"reference_pose":{"points":[{"x":0,"y":0},{"x":0.5,"y":0.5},{"x":1,"y":1}]}}
 	for y in [0.0, 0.5, 1.0]:
@@ -108,7 +109,7 @@ func run() -> void:
 	var pack := OS.get_environment("SHOGUN_PCK")
 	if not pack.is_empty() and not ProjectSettings.load_resource_pack(pack, false):
 		quit(1)
-		return
+
 	var lab = preload("res://demo/cutting_lab.tscn").instantiate()
 	root.add_child(lab)
 	lab.set_physics_process(false)
@@ -194,6 +195,22 @@ func run() -> void:
 				lab.dynamics.gravity_vector = Vector3.DOWN
 				assert(not g.tune_bones(lab,{"soft_mm":34}))
 				assert(g.tune_bones(lab,{"stiffness":0.067,"sync":0.55}))
+				# Pre-removal profiles must not silently switch the active reference.
+				g.restore(lab,JSON.stringify({"chest":{"reference_mode":"rest","standard":0.17}}))
+				assert(lab.dynamics.reference_mode == "skinned")
+				assert(not g.change(lab,"ez_reference_mode_set",{"part":"chest","value":"rest"}))
+				assert(not g.profile_json().contains("reference_mode"))
+				assert(not g.data.chest.use_rest_pos)
+				assert(g.change(lab,"ez_use_rest_pos_set",{"part":id,"value":true}))
+				assert(lab.dynamics.reference_mode == "rest" and g.data.chest.ref_enabled)
+				var rest_saved: String = g.profile_json()
+				assert(g.change(lab,"ez_use_rest_pos_set",{"part":id,"value":false}))
+				assert(lab.dynamics.reference_mode == "skinned")
+				g.restore(lab,rest_saved)
+				assert(lab.dynamics.reference_mode == "rest")
+				assert(g.change(lab,"ez_curve_reset",{"part":id,"graph":"base"}))
+				assert(lab.dynamics.reference_mode == "skinned" and not g.data.chest.use_rest_pos)
+				assert(is_equal_approx(g.data.chest.standard,0.17))
 				var bone_saved: String = g.profile_json()
 				assert(g.tune_bones(lab,{}))
 				g.restore(lab,bone_saved)
@@ -209,6 +226,11 @@ func run() -> void:
 					for chest_lod in [1,0]:
 						assert(lab.set_lod_level(chest_lod))
 						for chest_tick in 4: lab._physics_process(1.0/60)
+						var expected_vcp: String = ["centroid","centroid","off"][chest_lod]
+						assert(lab.dynamics.patches[0].settings.virtualCollisionMode == expected_vcp)
+						for ribbon in lab.actor.hair.ten.ribbons:
+							assert(ribbon.cloth.settings.virtualCollisionMode == expected_vcp)
+						if role == "eve": assert(lab.tie.ten.settings.virtualCollisionMode == expected_vcp)
 						assert(is_equal_approx(lab.dynamics.bone_options.sync,0.55))
 						var chest_patch = lab.dynamics.patches[0]
 						assert(is_equal_approx(chest_patch.settings.standardStiffness,0.17))
@@ -341,7 +363,7 @@ func run() -> void:
 				for cloth in cloths_for(lab,role,id):
 					assert(cloth.settings.enableStretch == enabled)
 					if not enabled:
-						assert(cloth.settings.get("enableReferencePose",true) == false)
+						assert(cloth.settings.get("enableDistanceSpring",true) == false)
 						assert(cloth.solver.read_spring_counts().reference_pose == 0)
 						assert(cloth.solver.read_reference_spheres().is_empty())
 					assert(cloth.settings.enableBend == enabled)
@@ -426,3 +448,31 @@ func run() -> void:
 			print("PASS graphs ", role, " ", id)
 	lab.free()
 	quit(0)
+
+func check_virtual_collision_mode() -> void:
+	const Graphs = preload("res://scripts/sim_graphs.gd")
+	var cfg := {}
+	Graphs.bind_options(cfg,{})
+	assert(cfg.virtualCollisionMode == "centroid", "default preset must use the centroid")
+	for pair in [[0,"centroid"],[1,"centroid"],[2,"off"]]:
+		cfg = {}
+		Graphs.bind_options(cfg,{"virtual_collision_mode":pair[0]})
+		assert(cfg.virtualCollisionMode == pair[1], "virtual collision mode mapping mismatch: " + str(pair))
+	assert("virtual_collision_mode" in Graphs.PARAMS, "virtual collision mode must persist in graph params")
+	var graphs = Graphs.new()
+	graphs.overrides = {"hair":{}}
+	var lab := {"role":"tachy", "lod_level":0}
+	for pair in [[0,"centroid"],[1,"centroid"],[2,"off"]]:
+		lab.lod_level = pair[0]
+		var runtime: Dictionary = graphs.runtime_curves(lab,"hair")
+		cfg = {}
+		Graphs.bind_options(cfg,runtime)
+		assert(cfg.virtualCollisionMode == pair[1], "automatic VCP LOD mismatch: " + str(pair))
+	graphs.overrides.hair.virtual_collision_mode = 2
+	lab.lod_level = 0
+	assert(graphs.runtime_curves(lab,"hair").virtual_collision_mode == 2, "manual VCP mode must override automatic LOD")
+	graphs.overrides.hair.erase("virtual_collision_mode")
+	lab.role = "shogun"
+	lab.lod_level = 0
+	assert(graphs.runtime_curves(lab,"hair").virtual_collision_mode == 1, "Shogun automatic VCP uses detail 1")
+	print("PASS automatic VCP LOD 0 and 1 centroid / 2 off, manual override, Shogun centroid")

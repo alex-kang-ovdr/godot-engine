@@ -15,6 +15,7 @@ var bone_material := StandardMaterial3D.new()
 var bone_count := 0
 var range_mesh := MultiMesh.new()
 var range_count := 0
+var contact_view := false
 var range_links := PackedVector3Array()
 var range_colors := PackedColorArray()
 
@@ -83,6 +84,10 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 			visible = false
 			return
 		constraint_mode = 0
+	contact_view = mode == 3 and not focus.is_empty()
+	if contact_view and sim_graphs.bone_focus:
+		hide()
+		return
 	var graph_view := mode == 1 and not focus.is_empty()
 	var ref_only: bool = graph_view and sim_graphs.active == "reference_pose"
 	if ref_only: mode = 0
@@ -160,6 +165,7 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 						value = sim_graphs.heat("chest", dynamics.graph_depth(i), value)
 					graph.append(value)
 			_surface(patch, points, graph, particles or (show_points and focus in ["chest","all"]))
+	if contact_view: range_mesh.visible_instance_count = range_count
 	if not range_links.is_empty(): _draw_ranges(ref_only)
 	if not segments.is_empty():
 		lines.surface_begin(Mesh.PRIMITIVE_LINES, constraint_material)
@@ -222,7 +228,7 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 		if focus in ["","all","chest"] and dynamics and not dynamics._inputs.is_empty():
 			for i in 2:
 				var input: Transform3D = dynamics._inputs[i]
-				var pivot: Vector3 = input.origin + dynamics.sync_shift[i] + dynamics.touch_shift[i]
+				var pivot: Vector3 = input.origin + dynamics.sync_shift[i]
 				_bone(pivot, input * (Vector3.BACK * dynamics.lever_length + dynamics.offsets[i]))
 	if has_tie and focus in ["","all","tie"]:
 		var cloth: Skeleton3D = tie._cloth
@@ -313,9 +319,25 @@ func _surface(cloth, points: PackedVector3Array, graph: PackedFloat32Array, part
 	if not particles: return
 	var states: PackedByteArray = cloth.solver.read_particle_states()
 	if states.size() != points.size(): return
+	var mask: PackedFloat32Array = cloth.settings.get("collisionMask",PackedFloat32Array())
+	var radii: PackedFloat32Array = cloth.settings.get("collisionRadiiCm",PackedFloat32Array())
+	var base_cm: float = cloth.settings.get("particleRadius",preload("res://scripts/ezcloth_profiles/common.gd").DEFAULT_RADIUS_CM)
+	if contact_view and range_mesh.instance_count < range_count + points.size():
+		var buf := range_mesh.buffer
+		range_mesh.instance_count = maxi(128,2*(range_count+points.size()))
+		if range_count:
+			buf.resize(range_mesh.instance_count*16)
+			range_mesh.buffer = buf
 	lines.surface_begin(Mesh.PRIMITIVE_POINTS, dots)
 	for i in points.size():
 		var state := states[i]
-		lines.surface_set_color(STATES[state])
+		var enabled := not contact_view or mask.is_empty() or mask[i] > 0.0
+		if contact_view and enabled and state != 0:
+			var radius := (base_cm if radii.is_empty() else radii[i])*0.01
+			if radius > 0.0:
+				range_mesh.set_instance_transform(range_count,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*radius),points[i]))
+				range_mesh.set_instance_color(range_count,Color.GOLD if state == 2 else Color.AQUA)
+				range_count += 1
+		lines.surface_set_color(STATES[state] if enabled or state == 0 else Color.GRAY)
 		lines.surface_add_vertex(points[i])
 	lines.surface_end()

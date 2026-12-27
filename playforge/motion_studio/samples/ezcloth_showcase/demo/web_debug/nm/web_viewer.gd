@@ -7,29 +7,15 @@ extends Node3D
 
 const Arena = preload("arena.gd")
 const Avatar = preload("avatar.gd")
-const Body = preload("full_body.gd")
 const SbMotion = preload("sb_motion.gd")
+const ViewerProfile = preload("res://scripts/ezcloth_profiles/viewers.gd")
 
-const ZERO_G_PRESET := {
-	"stiffness": 0.58,
-	"lateral_stiffness": 0.25,
-	"bend_stiffness": 0.14,
-	"stretch_stiffness": 0.72,
-	"damping": 0.04,
-	"local_range_scale": 1.50,
-	"face_clearance_mm": 1.5,
-	"gravity_scale": 0.0,
-	"wind_strength": 0.55,
-	"iterations": 3,
-	"substeps": 2,
-}
+const ZERO_G_PRESET := ViewerProfile.ZERO_G_PRESET
 
 var arena := Arena.new()
 var motions := SbMotion.new()
 var eve := Avatar.new()
 var tachy := Avatar.new()
-var eve_body := Body.new()
-var tachy_body := Body.new()
 var eve_sword: Node3D
 var tachy_sword: Node3D
 var wind_gizmo := Node3D.new()
@@ -48,8 +34,6 @@ var _pending_clip_tachy := ""
 
 var eve_loaded := false
 var tachy_loaded := false
-var eve_body_ready := false
-var tachy_body_ready := false
 var active_char := "eve" # "eve", "tachy", "both"
 
 var clip_eve := "eve/Eve_Sword_Beta_Idle"
@@ -61,25 +45,20 @@ var playback_speed := 1.0
 var looping := true
 var auto_cycle := false
 var lock_root := true
-var nm_enabled := true
 var show_sword := true
 var enforce_grip := true
 var show_wind_gizmo := true
 var force_wind_gizmo := false
 var opaque_compare := false
-var _eve_pts: Dictionary = {}
-var _tachy_pts: Dictionary = {}
-var _eve_nm_age := 10.0
-var _tachy_nm_age := 10.0
 var _clock := 0.0
 
 # Character turntable yaw & position-only vertical jump (no animation clip change).
 const JUMP_VEL := 4.2
-const JUMP_GRAV := 15.5
+const JUMP_DURATION := 0.54
 var char_yaw_deg := 0.0
 var _cur_char_yaw_deg := 0.0
 var jump_y := 0.0
-var jump_vy := 0.0
+var _jump: Tween
 var jump_active := false
 var _pending := {"eve": {}, "tachy": {}}
 
@@ -105,7 +84,6 @@ var _was_pinching := false
 
 # Profiler metrics
 var _anim_ms := 0.0
-var _nm_ms := 0.0
 var _ez_ms := 0.0
 var _last_frame_ms := 16.6
 var _push_accum := 0.0
@@ -202,8 +180,6 @@ func _build_wind_gizmo() -> void:
 func _ready() -> void:
 	_is_web = OS.has_feature("web")
 	add_child(arena)
-	add_child(eve_body)
-	add_child(tachy_body)
 	add_child(eve)
 	add_child(tachy)
 
@@ -239,7 +215,6 @@ func _ready() -> void:
 				tachy.hair.apply_preset("Free Flow")
 		_layout_characters()
 		_sample_actors(0.0)
-		_setup_bodies_if_needed()
 		_loading = false
 		_load_msg = "Ready"
 		print("WEB_VIEWER_READY clips=", motions.clips.size(), " eve=", eve_loaded, " tachy=", tachy_loaded)
@@ -310,7 +285,6 @@ func _accept_asset(body: PackedByteArray) -> void:
 			av.set_hair_opaque_compare(opaque_compare)
 			_layout_characters()
 			_sample_actors(0.0)
-			_setup_bodies_if_needed()
 			print("WEB_GLB_LOADED ", role, " bytes=", body.size())
 		else:
 			_load_msg = "ERR GLB parse failed: " + role
@@ -329,7 +303,6 @@ func _accept_asset(body: PackedByteArray) -> void:
 				clip_time_tachy = 0.0
 				_pending_clip_tachy = ""
 			_sample_actors(0.0)
-			_setup_bodies_if_needed()
 	_pump_queue()
 
 func _apply_actor_transforms() -> void:
@@ -350,24 +323,6 @@ func _layout_characters() -> void:
 	tachy_sword.visible = show_t and show_sword
 	_apply_actor_transforms()
 
-func _actor_world_pts(av: Node3D, pts: Dictionary) -> Dictionary:
-	var out: Dictionary = {}
-	for k in pts:
-		out[k] = av.to_global(pts[k])
-	return out
-
-func _setup_bodies_if_needed() -> void:
-	if eve_loaded and not eve_body_ready and not _eve_pts.is_empty():
-		eve_body.setup(_actor_world_pts(eve, _eve_pts))
-		for pt in eve_body.parts.values():
-			pt.freeze = not nm_enabled
-		eve_body_ready = true
-	if tachy_loaded and not tachy_body_ready and not _tachy_pts.is_empty():
-		tachy_body.setup(_actor_world_pts(tachy, _tachy_pts))
-		for pt in tachy_body.parts.values():
-			pt.freeze = not nm_enabled
-		tachy_body_ready = true
-
 func _sample_actors(dt: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	if eve_loaded and eve.visible:
@@ -386,7 +341,7 @@ func _sample_actors(dt: float) -> void:
 						clip_time_eve = dur_e
 			var yaw_e := 0.22 if active_char == "both" else 0.0
 			var fe := motions.sample(clip_eve, clip_time_eve)
-			_eve_pts = eve.apply_animation_pose(fe, 0.0, yaw_e)
+			eve.apply_animation_pose(fe, 0.0, yaw_e)
 			eve_sword.global_transform = eve.weapon_transform()
 			eve_sword.visible = show_sword
 	if tachy_loaded and tachy.visible:
@@ -405,7 +360,7 @@ func _sample_actors(dt: float) -> void:
 						clip_time_tachy = dur_t
 			var yaw_t := -0.22 if active_char == "both" else 0.0
 			var ft := motions.sample(clip_tachy, clip_time_tachy)
-			_tachy_pts = tachy.apply_animation_pose(ft, 0.0, yaw_t)
+			tachy.apply_animation_pose(ft, 0.0, yaw_t)
 			tachy_sword.global_transform = tachy.weapon_transform()
 			tachy_sword.visible = show_sword
 	_anim_ms = float(Time.get_ticks_usec() - t0) / 1000.0
@@ -438,55 +393,12 @@ func _physics_process(dt: float) -> void:
 		if absf(char_yaw_deg - _cur_char_yaw_deg) < 0.05:
 			_cur_char_yaw_deg = char_yaw_deg
 
-	# Position-only vertical ballistic jump (does NOT switch or alter animation clip/pose).
+	# Playback of a root animation. Hair motion remains entirely native.
 	if jump_active and dt > 0.0:
-		jump_y += jump_vy * dt
-		jump_vy -= JUMP_GRAV * dt
-		if jump_y <= 0.0:
-			jump_y = 0.0
-			jump_vy = 0.0
-			jump_active = false
+		jump_active = _jump.custom_step(dt)
 
 	_apply_actor_transforms()
 	_sample_actors(dt)
-
-	var t_nm := Time.get_ticks_usec()
-	if eve_loaded and eve.visible and eve_body_ready and not _eve_pts.is_empty():
-		var ew := _actor_world_pts(eve, _eve_pts)
-		if nm_enabled:
-			eve_body.drive(ew, dt)
-			_eve_nm_age += dt
-			var nw := 0.72 * (1.0 - smoothstep(0.18, 0.62, _eve_nm_age))
-			if nw > 0.001:
-				eve.apply_nm_blend(_eve_pts, eve_body.output(), nw)
-				eve_sword.global_transform = eve.weapon_transform()
-		else:
-			eve_body.reset_pose(ew)
-	if tachy_loaded and tachy.visible and tachy_body_ready and not _tachy_pts.is_empty():
-		var tw := _actor_world_pts(tachy, _tachy_pts)
-		if nm_enabled:
-			tachy_body.drive(tw, dt)
-			_tachy_nm_age += dt
-			var nw2 := 0.72 * (1.0 - smoothstep(0.18, 0.62, _tachy_nm_age))
-			if nw2 > 0.001:
-				tachy.apply_nm_blend(_tachy_pts, tachy_body.output(), nw2)
-				tachy_sword.global_transform = tachy.weapon_transform()
-		else:
-			tachy_body.reset_pose(tw)
-	_nm_ms = float(Time.get_ticks_usec() - t_nm) / 1000.0
-
-	# Ground clearance lift for heels (except KnockDown).
-	for pair in [[eve, eve_loaded, clip_eve, eve_sword], [tachy, tachy_loaded, clip_tachy, tachy_sword]]:
-		var av: Node3D = pair[0]
-		if bool(pair[1]) and av.visible and av.rig and av._root_idx >= 0 and not ("KnockDown" in str(pair[2])):
-			var lf_y: float = av.rig.get_bone_global_pose(av.bones["LeftFoot"]).origin.y * av.unit
-			var rf_y: float = av.rig.get_bone_global_pose(av.bones["RightFoot"]).origin.y * av.unit
-			var min_fy: float = minf(lf_y, rf_y)
-			var min_allowed: float = av.ankle_height() - 0.015
-			if min_fy < min_allowed:
-				var rp: Vector3 = av.rig.get_bone_pose_position(av._root_idx)
-				av.rig.set_bone_pose_position(av._root_idx, rp + Vector3(0.0, (min_allowed - min_fy) / maxf(0.01, av.unit), 0.0))
-				(pair[3] as Node3D).global_transform = av.weapon_transform()
 
 	# EzCloth hair solver tick + microsecond profiling.
 	var ez_sum := 0.0
@@ -712,11 +624,6 @@ func _apply_tuning_dict(cfg: Dictionary, target: String = "both") -> void:
 		opaque_compare = bool(cfg.opaque_compare)
 		for av in avs:
 			av.set_hair_opaque_compare(opaque_compare)
-	if cfg.has("nm_enabled"):
-		nm_enabled = bool(cfg.nm_enabled)
-		for b in [eve_body, tachy_body]:
-			for pt in b.parts.values():
-				pt.freeze = not nm_enabled
 	if cfg.has("show_sword"):
 		show_sword = bool(cfg.show_sword)
 		_layout_characters()
@@ -769,7 +676,6 @@ func apply_command(cmd: Dictionary) -> void:
 				if active_char == "both" and cam_dist < 3.4:
 					cam_dist = 4.0
 				_sample_actors(0.0)
-				_setup_bodies_if_needed()
 		"set_motion":
 			var key := str(cmd.get("clip_key", ""))
 			var crole := str(cmd.get("role", key.get_slice("/", 0)))
@@ -874,7 +780,12 @@ func apply_command(cmd: Dictionary) -> void:
 				_apply_actor_transforms()
 		"trigger_jump":
 			jump_active = true
-			jump_vy = clampf(float(cmd.get("velocity", JUMP_VEL)), 1.5, 8.0)
+			var height := 0.56 * clampf(float(cmd.get("velocity", JUMP_VEL)), 1.5, 8.0) / JUMP_VEL
+			if _jump: _jump.kill()
+			_jump = create_tween().set_trans(Tween.TRANS_QUAD)
+			_jump.pause()
+			_jump.tween_property(self, "jump_y", height, JUMP_DURATION * 0.5).set_ease(Tween.EASE_OUT)
+			_jump.tween_property(self, "jump_y", 0.0, JUMP_DURATION * 0.5).set_ease(Tween.EASE_IN)
 		"apply_tuning_state":
 			_apply_tuning_dict(cmd, str(cmd.get("target", "both")))
 		"reset_tuning":
@@ -883,17 +794,12 @@ func apply_command(cmd: Dictionary) -> void:
 			opaque_compare = false
 			show_wind_gizmo = true
 			force_wind_gizmo = false
-			nm_enabled = true
 			show_sword = true
 			enforce_grip = true
 			char_yaw_deg = 0.0
 			_cur_char_yaw_deg = 0.0
 			jump_y = 0.0
-			jump_vy = 0.0
 			jump_active = false
-			for b in [eve_body, tachy_body]:
-				for pt in b.parts.values():
-					pt.freeze = false
 			for h in _target_hairs("both"):
 				h.apply_preset("Free Flow")
 				h.params["enabled"] = true
@@ -907,40 +813,19 @@ func apply_command(cmd: Dictionary) -> void:
 			_layout_characters()
 		"trigger_cheat":
 			var action := str(cmd.get("action", ""))
-			var str_val := float(cmd.get("strength", 1.0))
-			if cmd.has("nm_enabled"):
-				nm_enabled = bool(cmd.nm_enabled)
-				for b in [eve_body, tachy_body]:
-					for pt in b.parts.values():
-						pt.freeze = not nm_enabled
 			if cmd.has("show_sword"):
 				show_sword = bool(cmd.show_sword)
 				_layout_characters()
 			if cmd.has("enforce_grip"):
 				enforce_grip = bool(cmd.enforce_grip)
-			var imp := Vector3.ZERO
-			match action:
-				"hit_front": imp = Vector3(0.0, 0.15, -1.0)
-				"hit_back": imp = Vector3(0.0, 0.15, 1.0)
-				"hit_left": imp = Vector3(1.0, 0.12, 0.0)
-				"hit_right": imp = Vector3(-1.0, 0.12, 0.0)
-				"hit_heavy": imp = Vector3(0.2, 0.28, -1.35); str_val *= 1.55
-				"reset_all":
-					clip_time_eve = 0.0; clip_time_tachy = 0.0
-					_eve_nm_age = 10.0; _tachy_nm_age = 10.0
-					char_yaw_deg = 0.0; _cur_char_yaw_deg = 0.0
-					jump_y = 0.0; jump_vy = 0.0; jump_active = false
-					_apply_actor_transforms()
-					for h in _target_hairs("both"):
-						h.reset_state()
-					set_camera_preset("upper")
-			if not imp.is_zero_approx() and nm_enabled:
-				if eve.visible and eve_body_ready:
-					_eve_nm_age = 0.0
-					eve_body.hit(imp, str_val)
-				if tachy.visible and tachy_body_ready:
-					_tachy_nm_age = 0.0
-					tachy_body.hit(imp, str_val)
+			if action == "reset_all":
+				clip_time_eve = 0.0; clip_time_tachy = 0.0
+				char_yaw_deg = 0.0; _cur_char_yaw_deg = 0.0
+				jump_y = 0.0; jump_active = false
+				_apply_actor_transforms()
+				for h in _target_hairs("both"):
+					h.reset_state()
+				set_camera_preset("upper")
 
 func get_telemetry() -> Dictionary:
 	var av := _primary_avatar()
@@ -988,7 +873,7 @@ func get_telemetry() -> Dictionary:
 		"frame_ms": snappedf(_last_frame_ms, 0.01),
 		"ezcloth_ms": snappedf(_ez_ms, 0.01),
 		"anim_ms": snappedf(_anim_ms, 0.01),
-		"nm_ms": snappedf(_nm_ms, 0.01),
+		"nm_ms": 0.0,
 		"draw_calls": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
 		"primitives": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 		"objects": int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
@@ -1007,7 +892,7 @@ func get_telemetry() -> Dictionary:
 		"wind_live_mag": snappedf(h.last_wind_vec.length(), 0.01) if h else 0.0,
 		"ez_params": ez_out,
 		"hair_params": hair_out,
-		"nm_enabled": nm_enabled,
+		"nm_enabled": false,
 		"show_sword": show_sword,
 		"enforce_grip": enforce_grip,
 		"show_sim_mesh": bool(h.params.debug_sim_mesh) if h else false,

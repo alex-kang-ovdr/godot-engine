@@ -22,13 +22,40 @@ class EzClothCollisionSet : public RefCounted {
         Vector3 extent;
         float radius, end_radius, height;
         bool inner;
-        bool pinch_enabled=true;
+        Vector3 bounds;
+        void update_bounds() {
+            const Basis &b=world.basis;
+            if (kind==BOX) {
+                bounds=b.get_column(0).abs()*extent.x + b.get_column(1).abs()*extent.y +
+                       b.get_column(2).abs()*extent.z;
+            } else if (kind<=TAPER) {
+                const float r=std::max(radius,end_radius);
+                bounds=Vector3(r,r,r)+b.get_column(1).abs()*(height*.5f);
+            }
+        }
+        bool outside(Vector3 p,float pad) const {
+            if (kind>BOX || inner) return false;
+            const Vector3 d=p-world.origin;
+            pad+=1.e-6f;
+            return std::abs(d.x)>bounds.x+pad || std::abs(d.y)>bounds.y+pad ||
+                   std::abs(d.z)>bounds.z+pad;
+        }
+        bool pinch_enabled=true, vcp_enabled=true;
         int pinch_priority=0;
         unsigned mask=0xffffffffu;
         ez::hull::Hull hull;
     };
     std::vector<Shape> shapes;
     std::vector<int> active[4];
+    // Index 4 is the unmasked path. The real-particle lists stay independent.
+    std::vector<int> vcp[5];
+    void rebuild_vcp() {
+        for (auto &ids:vcp) ids.clear();
+        for (int i=0;i<int(shapes.size());++i) if (shapes[i].vcp_enabled) {
+            vcp[4].push_back(i);
+            for (int l=0;l<4;++l) if (shapes[i].mask & (1u<<l)) vcp[l].push_back(i);
+        }
+    }
     int drivers = 0;
     bool resolved = true;
 
@@ -101,15 +128,6 @@ class EzClothCollisionSet : public RefCounted {
         result.resize(count/2+1);
         result.fill(0);
         float *shift=result.ptrw();
-        struct Bound { const Shape *shape; Vector3 extent; };
-        std::vector<Bound> bounds;
-        for (const Shape &s:shapes) {
-            if (s.inner || (s.kind!=SPHERE && s.kind!=CAPSULE && s.kind!=TAPER)) continue;
-            const float r=pad+(s.kind==SPHERE?s.radius:std::max(s.radius,s.end_radius));
-            Vector3 extent(r,r,r);
-            if (s.kind!=SPHERE) extent+=s.world.basis.get_column(1).abs()*(s.height*.5f);
-            bounds.push_back({&s,extent});
-        }
         // Solve unilateral contact along the garment normal. Keep row zero
         // pinned. Recheck after shared rows move against overlapping shapes.
         for (int pass=0;pass<4;++pass) {
@@ -122,15 +140,19 @@ class EzClothCollisionSet : public RefCounted {
                 Vector3 p=skin[v.a].xform(v.rest)*v.u+skin[v.b].xform(v.rest)*v.v;
                 float depth=shift[a]*v.u+shift[b]*v.v;
                 p+=normal*depth;
-                for (const Bound &box:bounds) {
-                    const Shape &s=*box.shape;
-                    const Vector3 d=(p-s.world.origin).abs();
-                    if (d.x>box.extent.x || d.y>box.extent.y || d.z>box.extent.z) continue;
+                for (const Shape &s:shapes) {
+                    if (s.inner || s.kind>BOX || s.outside(p,pad)) continue;
                     if (correction(s,p,pad,normal).length_squared()<1.e-12f) continue;
-                    float lo=0, hi=(s.world.origin-p).dot(normal)+pad+s.radius;
-                    if (s.kind!=SPHERE) {
-                        float h=s.world.basis.get_column(1).dot(normal)*s.height*.5f;
-                        hi+=std::max(-h,h+s.end_radius-s.radius);
+                    // Support distance along the strip normal bounds the exit
+                    // for a rotated box as well as a tapered or round shape.
+                    float lo=0, hi=(s.world.origin-p).dot(normal)+pad;
+                    if (s.kind==BOX) {
+                        hi+=s.world.basis.xform_inv(normal).abs().dot(s.extent);
+                    } else if (s.kind==SPHERE) {
+                        hi+=s.radius;
+                    } else {
+                        const float h=s.world.basis.get_column(1).dot(normal)*s.height*.5f;
+                        hi+=std::max(s.radius-h,s.end_radius+h);
                     }
                     for (int k=0;k<10;++k) {
                         float mid=(lo+hi)*.5f;
@@ -205,6 +227,9 @@ protected:
                 &EzClothCollisionSet::project_samples);
         ClassDB::bind_method(D_METHOD("bind_strip","vertices","bones","weights","count"), &EzClothCollisionSet::bind_strip);
         ClassDB::bind_method(D_METHOD("project_strip","poses","normal","pad","max_step"), &EzClothCollisionSet::project_strip);
+        ClassDB::bind_method(D_METHOD("set_vcp_enabled","index","enabled"), &EzClothCollisionSet::set_vcp_enabled);
+        ClassDB::bind_method(D_METHOD("is_vcp_enabled","index"), &EzClothCollisionSet::is_vcp_enabled);
+        ClassDB::bind_method(D_METHOD("get_vcp_count","level"), &EzClothCollisionSet::get_vcp_count, DEFVAL(-1));
         ClassDB::bind_method(D_METHOD("configure","colliders"), &EzClothCollisionSet::configure);
         ClassDB::bind_method(D_METHOD("set_driver_poses","poses"), &EzClothCollisionSet::set_driver_poses);
         ClassDB::bind_method(D_METHOD("get_hull_edges","index"), &EzClothCollisionSet::get_hull_edges);
@@ -359,6 +384,9 @@ public:
             Variant pinch=d.get("pinchEnabled",true);
             if (pinch.get_type()!=Variant::BOOL || !index(d,"pinchPriority",0,s.pinch_priority)) return false;
             s.pinch_enabled=bool(pinch);
+            const Variant enabled=d.get("virtualCollisionPointCollisionEnabled",true);
+            if (enabled.get_type()!=Variant::BOOL) return false;
+            s.vcp_enabled=bool(enabled);
             if (!frame_valid(s.local) || (s.inner && s.kind!=SPHERE)) return false;
             s.local.basis=s.local.basis.orthonormalized();
             s.previous=s.world=s.local;
@@ -370,6 +398,7 @@ public:
             if ((s.kind==TAPER || s.kind==CAPSULE) &&
                 !scalar(d,"height",-1,1.e-6f,1000,s.height)) return false;
             count=std::max(count,s.source+1);
+            s.update_bounds();
             next.push_back(std::move(s));
         }
         shapes.swap(next);
@@ -378,6 +407,7 @@ public:
             for (int i=0;i<int(shapes.size());++i)
                 if (shapes[i].mask & (1u<<l)) active[l].push_back(i);
         }
+        rebuild_vcp();
         drivers=count;
         resolved=!drivers;
         return true;
@@ -391,12 +421,27 @@ public:
             s.previous=s.world;
             s.world=Transform3D(poses[s.source])*s.local;
             s.world.basis=s.world.basis.orthonormalized();
+            s.update_bounds();
             if (!resolved) s.previous=s.world;
         }
         resolved=true;
         return true;
     }
     bool ready() const { return resolved; }
+    bool set_vcp_enabled(int index,bool enabled) {
+        if (index<0 || index>=int(shapes.size())) return false;
+        if (shapes[index].vcp_enabled!=enabled) {
+            shapes[index].vcp_enabled=enabled;
+            rebuild_vcp();
+        }
+        return true;
+    }
+    bool is_vcp_enabled(int index) const {
+        return index>=0 && index<int(shapes.size()) && shapes[index].vcp_enabled;
+    }
+    int get_vcp_count(int level=-1) const {
+        return level>=4 ? 0 : int(vcp[level<0 ? 4 : level].size());
+    }
     bool empty() const { return shapes.empty(); }
     // Travel is displacement per step in the same space as the driven shapes.
     // Constrain relative velocity without turning the depenetration into a kick.
@@ -408,11 +453,13 @@ public:
     // Resolve overlaps against the original query point. Testing against the
     // already corrected position makes the winner depend on traversal order.
     Vector3 project_filtered(Vector3 p,float radius,int level,Vector3 &travel,float drag,
-                             bool history,float pinch_radius,bool &pinched) const {
+                             bool history,float pinch_radius,bool &pinched,bool virtual_point=false) const {
         pinched=false;
         const Vector3 query=p;
-        const int count=level<0 ? int(shapes.size()) : (level<4 ? int(active[level].size()) : 0);
-        auto at=[&](int n)->const Shape& { return level<0 ? shapes[n] : shapes[active[level][n]]; };
+        if (level>=4) return p;
+        const auto *ids=virtual_point ? &vcp[level<0 ? 4 : level] : (level<0 ? nullptr : &active[level]);
+        const int count=ids ? int(ids->size()) : int(shapes.size());
+        auto at=[&](int n)->const Shape& { return shapes[ids ? (*ids)[n] : n]; };
         auto suppressed=[&](int n) {
             const Shape &s=at(n);
             if (pinch_radius<0 || !s.pinch_enabled) return false;
@@ -429,6 +476,9 @@ public:
         };
         for (int i=0;i<count;++i) {
             const Shape &s=at(i);
+            // Query the corrected point, since a preceding shape can push it
+            // into this one. Pinch suppression also tests the original point.
+            if (s.outside(p,radius) && (pinch_radius<0 || s.outside(query,radius+pinch_radius))) continue;
             const Vector3 push=correction(s,p,radius,Vector3(1,0,0));
             if (push.length_squared()<1.e-16f && pinch_radius<0) continue;
             if (suppressed(i)) { pinched=true; continue; }

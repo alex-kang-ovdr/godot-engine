@@ -76,7 +76,9 @@ public:
                     }
                     if(x.output>=0) {
                         float code=links[i*4+lod];
-                        if(!(code>=0 && code<=16777215)) return false;
+                        // Above 127 the packed link uses 25 bits. The encoder
+                        // clears bit zero so the float still represents it exactly.
+                        if(!(code>=0 && code<33554432.f)) return false;
                         int link=int(code), dir=(link&65536)?-1:1;
                         x.a=(link>>17)+(dir<0?stride+1:0);
                         x.b=x.a+dir; x.c=x.a+dir*stride;

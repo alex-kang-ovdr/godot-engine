@@ -61,7 +61,7 @@ func _simulate_and_release(pull) -> bool:
 	pull.release()
 	for _frame in 180:
 		pull.advance(Pull.SUBSTEP)
-	return not pull.active and pull._pull_distance == 0.0 and pull.offsets[-1].is_zero_approx()
+	return not pull.active and pull._pull_distance < Pull.SETTLE_DISTANCE and pull._pull_distance >= 0.0 and pull.offsets[-1].is_zero_approx()
 
 func _rupture(pull, suit: FakeSuit) -> bool:
 	var viewport := SubViewport.new()

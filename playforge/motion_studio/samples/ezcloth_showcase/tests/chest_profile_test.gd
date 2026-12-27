@@ -30,7 +30,7 @@ func _run() -> void:
 		lab.pose(DT)
 		lab.chest_profile.stop()
 		assert(lab.chest_profile.status == "cancelled")
-		assert(lab.idle.CLIP_LABELS == ["대기", "팔 모으기", "팔짱", "걷기", "공격"])
+		assert(lab.idle.CLIP_LABELS == ["대기", "팔 모으기", "걷기", "공격"])
 		for clip in lab.idle.CLIP_LABELS.size():
 			if clip > 0:
 				lab.gizmo("motion")
@@ -66,7 +66,10 @@ func _check_fold(rig: Skeleton3D) -> void:
 		var elbow := rig.get_bone_global_pose(rig.find_bone(prefix + "Forearm")).origin
 		var wrist := rig.get_bone_global_pose(rig.find_bone(prefix + "Hand")).origin
 		assert(wrist.is_finite() and absf(wrist.distance_to(elbow) - 0.244) < 0.012)
-		assert((wrist - center).dot(axis) * (-1.0 if side == "L" else 1.0) > 0.035)
+		# The glove reaches across the midline with the wrist held near the center.
+		var finger := rig.get_bone_global_pose(rig.find_bone(prefix + "Finger2")).origin
+		var direction := -1.0 if side == "L" else 1.0
+		assert((wrist - center).dot(axis) * direction > 0 and (finger - center).dot(axis) * direction > 0.07)
 		assert(wrist.y > elbow.y + 0.06)
 		wrists.append(wrist)
 	assert(wrists[0].distance_to(wrists[1]) > 0.10)

@@ -5,6 +5,7 @@ var tear := TearSurface.new()
 var mend := Button.new()
 
 const SparrowRuntime = preload("res://scripts/sparrow_rogue.gd")
+const ViewerProfile = preload("res://scripts/ezcloth_profiles/viewers.gd")
 const ClothHistory = preload("res://addons/motion_studio_ezcloth/runtime/cloth_history.gd")
 const ParagonLib = preload("res://addons/paragon_materials/runtime/paragon_material_library.gd")
 const ParagonStudioEnv = preload("res://addons/paragon_materials/runtime/paragon_studio_env.gd")
@@ -759,6 +760,11 @@ func _add_spring_slider(parent: Control, key: String, label: String, min_v: floa
 	)
 	_spring_sliders[key] = [sl, vl, fmt, is_gravity, is_int]
 
+func _add_profile_spring_slider(parent: Control, key: String, label: String) -> void:
+	var spec: Dictionary = ViewerProfile.SPARROW_VIEWER_SPRINGS[key]
+	_add_spring_slider(parent, key, label, float(spec.min), float(spec.max), float(spec.step), float(spec.default),
+		str(spec.get("fmt", "%.2f")), bool(spec.get("gravity", false)), bool(spec.get("integer", false)))
+
 func _build_tuning_panel(parent: Control) -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.06, 0.09, 0.14, 0.88)
@@ -773,35 +779,35 @@ func _build_tuning_panel(parent: Control) -> void:
 	# Tab 1: Springs (On/Off + Live Tuning)
 	var sc := _make_tab_scroll("Springs")
 	_add_spring_check(sc, "enableStandard", "Standard Spring")
-	_add_spring_slider(sc, "standardStiffness", "  Standard Stiffness", 0.0, 1.0, 0.02, 0.72)
+	_add_profile_spring_slider(sc, "standardStiffness", "  Standard Stiffness")
 	sc.add_child(HSeparator.new())
 	_add_spring_check(sc, "enableStretch", "Stretch (Tether)")
-	_add_spring_slider(sc, "stretchStiffness", "  Stretch Stiffness", 0.0, 1.0, 0.02, 0.45)
-	_add_spring_slider(sc, "allowedStretch", "  Allowed Stretch", 0.0, 0.50, 0.01, 0.14)
+	_add_profile_spring_slider(sc, "stretchStiffness", "  Stretch Stiffness")
+	_add_profile_spring_slider(sc, "allowedStretch", "  Allowed Stretch")
 	sc.add_child(HSeparator.new())
 	_add_spring_check(sc, "enableBend", "Bend Spring")
-	_add_spring_slider(sc, "bendStiffness", "  Bend Stiffness", 0.0, 1.0, 0.02, 0.08)
+	_add_profile_spring_slider(sc, "bendStiffness", "  Bend Stiffness")
 	sc.add_child(HSeparator.new())
 	_add_spring_check(sc, "enableDistance", "Distance (No Inward)")
-	_add_spring_slider(sc, "distanceMinNormalCm", "  Min Normal (cm, 0=NoIn)", -5.0, 10.0, 0.25, 0.0)
-	_add_spring_slider(sc, "distanceNormalStiffness", "  Normal Stiffness", 0.0, 1.0, 0.05, 1.0)
-	_add_spring_slider(sc, "distanceMaxNormalCm", "  Max Normal (-10=Off)", -10.0, 40.0, 1.0, -10.0, "%.0f")
-	_add_spring_slider(sc, "distanceStiffness", "  Radial Stiffness", 0.0, 1.0, 0.02, 0.0)
-	_add_spring_slider(sc, "distanceMaxCm", "  Radial Max (-1=Off)", -1.0, 80.0, 1.0, -1.0, "%.0f")
+	_add_profile_spring_slider(sc, "distanceMinNormalCm", "  Min Normal (cm, 0=NoIn)")
+	_add_profile_spring_slider(sc, "distanceNormalStiffness", "  Normal Stiffness")
+	_add_profile_spring_slider(sc, "distanceMaxNormalCm", "  Max Normal (-10=Off)")
+	_add_profile_spring_slider(sc, "distanceStiffness", "  Radial Stiffness")
+	_add_profile_spring_slider(sc, "distanceMaxCm", "  Radial Max (-1=Off)")
 	sc.add_child(HSeparator.new())
 	var phys_lbl := Label.new()
 	phys_lbl.text = "Global Physics"
 	phys_lbl.add_theme_color_override("font_color", Color("52ddd4"))
 	phys_lbl.add_theme_font_size_override("font_size", 12)
 	sc.add_child(phys_lbl)
-	_add_spring_slider(sc, "gravityZ", "Gravity Z (cm/s²)", -1800.0, 0.0, 20.0, -920.0, "%.0f", true)
-	_add_spring_slider(sc, "damping", "Damping", 0.0, 0.35, 0.005, 0.035, "%.3f")
-	_add_spring_slider(sc, "stiffness", "Target Pull", 0.0, 0.25, 0.002, 0.002, "%.3f")
-	_add_spring_slider(sc, "worldDampingLocation", "World Damp Loc", 0.0, 1.0, 0.02, 0.18)
-	_add_spring_slider(sc, "worldDampingRotation", "World Damp Rot", 0.0, 1.0, 0.02, 0.18)
-	_add_spring_slider(sc, "subSteps", "SubSteps", 1.0, 8.0, 1.0, 3.0, "%.0f", false, true)
-	_add_spring_slider(sc, "particleRadius", "Particle Radius (cm)", 0.0, 5.0, 0.1, 1.6, "%.1f")
-	_add_spring_slider(sc, "particleFriction", "Friction", 0.0, 1.0, 0.02, 0.22)
+	_add_profile_spring_slider(sc, "gravityZ", "Gravity Z (cm/s²)")
+	_add_profile_spring_slider(sc, "damping", "Damping")
+	_add_profile_spring_slider(sc, "stiffness", "Target Pull")
+	_add_profile_spring_slider(sc, "worldDampingLocation", "World Damp Loc")
+	_add_profile_spring_slider(sc, "worldDampingRotation", "World Damp Rot")
+	_add_profile_spring_slider(sc, "subSteps", "SubSteps")
+	_add_profile_spring_slider(sc, "particleRadius", "Particle Radius (cm)")
+	_add_profile_spring_slider(sc, "particleFriction", "Friction")
 	var rst_phys := Button.new()
 	rst_phys.text = "Reset Physics Defaults"
 	rst_phys.pressed.connect(func():
@@ -932,7 +938,8 @@ func _sync_all_ui_from_runtime() -> void:
 		var vl: Label = info[1]
 		var fmt: String = info[2]
 		var is_grav: bool = info[3]
-		var v := float(sparrow.sim_settings.get("gravity", {}).get("z", -920.0)) if is_grav else float(sparrow.sim_settings.get(key, sl.value))
+		var viewer_gravity_default := float(ViewerProfile.SPARROW_VIEWER_SPRINGS.gravityZ.default)
+		var v := float(sparrow.sim_settings.get("gravity", {}).get("z", viewer_gravity_default)) if is_grav else float(sparrow.sim_settings.get(key, sl.value))
 		sl.value = v
 		vl.text = fmt % v
 	for grp in _collider_checks.keys():

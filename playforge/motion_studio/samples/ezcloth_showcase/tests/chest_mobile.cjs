@@ -116,8 +116,6 @@ const assert = require("node:assert/strict");
       }
       await tap("motion");
       await wait(() => lab.clip === 1);
-      await tap("motion");
-      await wait(() => lab.clip === 2);
       for (const mask of [0, 7]) {
         await page.locator('[data-soft="0"]').tap();
         await wait(m => lab.soft_mask === m && lab.chest_frame?.n > 0, mask);

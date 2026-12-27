@@ -1,8 +1,9 @@
 extends RefCounted
+const Profile = preload("res://scripts/ezcloth_profiles/wet.gd")
 ## 같은 물방울로 인접한 가닥도 젖는다. 강도와 건조 시간은 가닥별로 유지한다.
-const HOLD := 4.0
-const DRY := 6.0
-const RADIUS := 0.15
+const HOLD = Profile.HOLD
+const DRY = Profile.DRY
+const RADIUS = Profile.RADIUS
 var wet := 0.0
 var _actor
 var _cut
@@ -55,7 +56,7 @@ func soak(lane: int, row: int) -> void:
 			distance = minf(distance, impact.distance_to(_cut.center(lanes[i], r)))
 		if distance >= RADIUS:
 			continue
-		_amount[i] = minf(1.0, _amount[i] + 0.45 * (1.0 - smoothstep(0.025, RADIUS, distance)))
+		_amount[i] = minf(1.0, _amount[i] + Profile.SPLASH_GAIN * (1.0 - smoothstep(Profile.FULL_RADIUS, RADIUS, distance)))
 		_peak[i] = _amount[i]
 		_age[i] = 0.0
 		wet = maxf(wet, _amount[i])

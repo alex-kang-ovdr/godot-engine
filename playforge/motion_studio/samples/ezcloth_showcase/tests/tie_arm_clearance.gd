@@ -35,7 +35,7 @@ func run() -> void:
 	for frame in 1200:
 		if frame == 600:
 			lab.gizmo("motion")
-			assert(lab.idle.clip_index == lab.idle.ARMS_CROSSED)
+			assert(lab.idle.clip_index == lab.idle.WALK)
 		lab.pose(1.0 / 60)
 		if frame % 600 >= 300:
 			tie.wind = Vector3.ZERO
@@ -52,11 +52,15 @@ func run() -> void:
 		for j in driver.garment_shapes.size():
 			var shape: Dictionary = driver.garment_shapes[j]
 			var local_points: PackedVector3Array = driver.garment_poses[j].inverse() * positions
-			var radius: float = shape.radius
+			var radius: float = shape.get("radius",0.0)
 			var height: float = shape.get("height",0.0)
 			var delta: float = shape.get("endRadius",radius) - radius
 			var gap := INF
 			for local in local_points:
+				if shape.type == "box":
+					var q: Vector3 = local.abs() - shape.halfExtents
+					gap = minf(gap,q.max(Vector3.ZERO).length()+minf(0.0,q[q.max_axis_index()]))
+					continue
 				var t := clampf(local.y / height + 0.5, 0, 1) if height else 0.0
 				local.y -= (t - 0.5) * height
 				gap = minf(gap, local.length() - radius - t*delta)

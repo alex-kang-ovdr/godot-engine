@@ -19,7 +19,10 @@ uniform mat3 torso_frame = mat3(1.0);
 #include "res://addons/playforge_material_deform/shaders/wetness.gdshaderinc"
 
 // Positions remain GPU mapped. Sparse CPU skinning supplies smooth frame rotations.
+#undef MSD_SURFACE_CAPACITY
+#define MSD_SURFACE_CAPACITY 224
 #include "res://addons/playforge_material_deform/shaders/surface.gdshaderinc"
+uniform int surface_stride = 7;
 #include "res://addons/playforge_material_deform/shaders/regions.gdshaderinc"
 varying vec3 surface_view_delta;
 uniform bool surface_smooth = false;
@@ -57,7 +60,7 @@ void vertex() {
 	v_armor = armor_override >= 0.0 ? armor_override : CUSTOM0.w;
 	surface_view_delta = vec3(0.0);
 	if (deform_surface_enabled && surface_lod >= 0 && surface_lod <= 2 && CUSTOM1.w > 0.0 && v_armor < 0.5) {
-		int stride = surface_lod == 0 ? 7 : (surface_lod == 1 ? 5 : 3);
+		int stride = surface_stride;
 		vec3 offset = msd_surface_delta(int(CUSTOM1[surface_lod]), stride) * CUSTOM1.w;
 		VERTEX += transpose(mat3(MODEL_MATRIX)) * offset;
 		if (surface_smooth && CUSTOM2.x > 0.0 && deform_quality > 0) {

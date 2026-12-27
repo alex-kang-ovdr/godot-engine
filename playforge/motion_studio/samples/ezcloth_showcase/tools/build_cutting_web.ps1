@@ -1,6 +1,8 @@
 param([string]$Engine='D:\Github\GoDotProjects\Godot_v4.7.2-stable_win64_console.exe',
-    [string]$OutputDir=$env:CUT_ROOT, [switch]$Experiment, [switch]$Publish, [string]$Profile=$env:CUT_PROFILE)
+    [string]$OutputDir=$env:CUT_ROOT, [string]$ShogunPack, [switch]$Experiment, [switch]$Publish, [string]$Profile=$env:CUT_PROFILE)
 $ErrorActionPreference='Stop'
+node "$PSScriptRoot/check_demo_physics.mjs"
+if ($LASTEXITCODE -ne 0) { throw 'Demo physics review required' }
 if ($Publish) { $Experiment = $true }
 $sample = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $msRoot = (Resolve-Path (Join-Path $sample '..\..')).Path
@@ -23,7 +25,12 @@ $files += @('demo/web_debug/patch_binding.gd','demo/web_debug/shogun_panels.gd',
 $files += @('addons/paragon_materials/runtime/paragon_material_library.gd','addons/paragon_materials/presets/countess_shogun_ue.json','addons/paragon_materials/shaders/paragon_hair_common.gdshaderinc','addons/paragon_materials/shaders/paragon_hair_fringe.gdshader')
 foreach($sh in @('layered_pbr','skin','eye','eyelash','hair')) { $files += "addons/paragon_materials/shaders/paragon_${sh}.gdshader" }
 foreach($item in @('avatar.gd','full_body.gd','hair.gd','ezcloth_hair.gd','nutty.gd','hair_bangs.gdshader','hair_core.gdshader','hair_wisp.gdshader','eyelash.gdshader')) { $files += "demo/web_debug/nm/$item" }
-$files += 'scripts/chest_debug.gd'
+$files += @('scripts/chest_debug.gd','scripts/part_contacts.gd','scripts/hand_shapes.gd')
+if (-not $Experiment) {
+    python "$sample/tools/build_chest38.py"
+    if ($LASTEXITCODE) { throw 'Eve panel binding failed' }
+    $files += @('local/chest38.json','demo/chest38_lab.tscn','demo/chest38_lab.gd','demo/chest38_rig.gd','demo/chest38_solver.gd','demo/chest38_surface.gdshader')
+}
 node "$sample/tools/extract_cutting_idle.mjs"
 if ($LASTEXITCODE -ne 0) {throw 'Idle extraction failed'}
 
@@ -31,7 +38,7 @@ if ($LASTEXITCODE -ne 0) {throw 'Idle extraction failed'}
 $addonSrc = Join-Path $msRoot 'addons\motion_studio_ezcloth'
 $addonDst = Join-Path $stage 'addons\motion_studio_ezcloth'
 foreach($sub in @('runtime','bin')) { New-Item -ItemType Directory -Force -Path (Join-Path $addonDst $sub) | Out-Null }
-foreach($rt in @('binding.gd','chain.gd','cloth_lod.gd','cloth.gd')) {
+foreach($rt in @('binding.gd','chain.gd','cloth_lod.gd','cloth.gd','profile.gd')) {
     Copy-Item -LiteralPath (Join-Path $addonSrc "runtime\$rt") -Destination (Join-Path $addonDst "runtime\$rt") -Force
 }
 foreach($bf in @('ezcloth.wasm','ezcloth_sheet.wasm','ezcloth.dll','ezcloth_sheet.dll','ezcloth.gdextension','ezcloth_sheet.gdextension')) {
@@ -40,6 +47,7 @@ foreach($bf in @('ezcloth.wasm','ezcloth_sheet.wasm','ezcloth.dll','ezcloth_shee
     Copy-Item -LiteralPath $srcBin -Destination (Join-Path $addonDst "bin\$bf") -Force
 }
 
+$files += @(Get-ChildItem -LiteralPath (Join-Path $sample 'scripts/ezcloth_profiles') -File -Filter '*.gd' | ForEach-Object { "scripts/ezcloth_profiles/$($_.Name)" })
 foreach($item in $files){
     $dest=Join-Path $stage $item
     New-Item -ItemType Directory -Path (Split-Path $dest) -Force | Out-Null
@@ -119,12 +127,17 @@ foreach($req in @('index.html','index.js','index.pck','index.wasm','index.side.w
 }
 
 # 쇼군 단일 PCK 패킹(Cloud Run .bin 미지원 회피).
-$pckProc=Start-Process -FilePath $Engine -WorkingDirectory $sample -ArgumentList "--headless --path . -s res://tools/pack_shogun_pck.gd -- `"$out\assets\shogun.pck`"" -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$logs/pack_shogun.log" -RedirectStandardError "$logs/pack_shogun.err"
-if ($pckProc.ExitCode -ne 0 -or -not (Test-Path -LiteralPath "$out\assets\shogun.pck") -or (Get-Item -LiteralPath "$out\assets\shogun.pck").Length -le 0) {
-    Get-Content "$logs/pack_shogun.err" -Head 25
-    throw 'Shogun PCK packing failed'
+if ($ShogunPack) {
+    if ((Get-Item -LiteralPath $ShogunPack).Length -le 0) { throw 'Empty Shogun pack' }
+    Copy-Item -LiteralPath $ShogunPack -Destination "$out/assets/shogun.pck" -Force
+} else {
+    $pckProc=Start-Process -FilePath $Engine -WorkingDirectory $sample -ArgumentList "--headless --path . -s res://tools/pack_shogun_pck.gd -- `"$out\assets\shogun.pck`"" -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput "$logs/pack_shogun.log" -RedirectStandardError "$logs/pack_shogun.err"
+    if ($pckProc.ExitCode -ne 0 -or -not (Test-Path -LiteralPath "$out\assets\shogun.pck") -or (Get-Item -LiteralPath "$out\assets\shogun.pck").Length -le 0) {
+        Get-Content "$logs/pack_shogun.err" -Head 25
+        throw 'Shogun PCK packing failed'
+    }
+    Get-Content "$logs/pack_shogun.log" -Tail 5
 }
-Get-Content "$logs/pack_shogun.log" -Tail 5
 
 Copy-Item -LiteralPath "$sample/demo/cutting_mobile/index.html" -Destination $out -Force
 # 기술 설명 버튼과 연결되는 발표자료 HTML/썸네일 자산을 웹 출력 폴더에 함께 복사한다.

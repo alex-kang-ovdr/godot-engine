@@ -92,6 +92,9 @@ void fragment() {
 	particle_node.material_override = _particle_material
 	particle_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
+var editor_focus := false
+var editor_disabled := {}
+
 func bind(rig: Skeleton3D) -> void:
 	if node.get_parent() != rig:
 		if node.get_parent() != null:
@@ -157,6 +160,8 @@ func draw(shapes: Array, panels: Array, show_colliders: bool, show_bones: bool, 
 			if ra <= 0.0 or rb <= 0.0 or ra > 2.0 or rb > 2.0:
 				continue
 			var color := COLOR_COL_BODY if i % 2 == 0 else COLOR_COL_LEG
+			if editor_focus:
+				color = Color(0.57,0.63,0.72,0.16) if editor_disabled.has(i) else Color(0.06,0.96,0.76,0.46)
 			# 피부 Z-파이팅 방지를 위해 반경에 +1.5mm 여유를 더해 솔리드 테이퍼드 캡슐/구체로 생성한다.
 			_add_solid_tapered_capsule(col_vertices, col_normals, col_colors, a, b, ra + 0.0015, rb + 0.0015, color)
 		if show_ground_plane:

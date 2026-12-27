@@ -1,57 +1,40 @@
 extends RefCounted
 const Deform = preload("res://addons/playforge_material_deform/runtime/deform_binder.gd")
+const ChestProfile = preload("res://scripts/ezcloth_profiles/chest.gd")
 
 # Fixed-rate, additive chest pass for the Bip001 and MMD skins. Call restore BEFORE
 # sampling animation, then step AFTER the upper body pose has been evaluated.
 const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
-const DT := 1.0 / 120.0
+const DT = ChestProfile.SOLVER.dt
 enum Mode { SKIN, SHARED, CONTOUR, DYNAMIC, BONE, COMBINED }
-const DYNAMIC_PROFILES := {
-	"himeko": {"gain": 1.18, "damping": 0.096, "travel": 0.036, "tilt": 0.38, "hz": 3.85},
-	"eve": {"gain": 1.32, "damping": 0.088, "travel": 0.044, "tilt": 0.48, "hz": 3.65},
-	"tachy": {"gain": 1.16, "damping": 0.095, "travel": 0.039, "tilt": 0.44, "hz": 3.95},
-}
-const PROFILES := {
-	"himeko": {"gain": 0.54, "damping": 0.110, "travel": 0.019, "tilt": 0.30},
-	"eve": {"gain": 0.64, "damping": 0.100, "travel": 0.024, "tilt": 0.40},
-	"tachy": {"gain": 0.55, "damping": 0.115, "travel": 0.020, "tilt": 0.34},
-}
-const SHARED := {"gain": 0.68, "damping": 0.120, "travel": 0.032, "tilt": 0.0}
-const WEIGHTS := [0, 0, 0, 0.72, 0.89, 0.73, 0.88, 1.0, 0.90, 0.75, 0.94, 0.78]
+const PROFILES = ChestProfile.PROFILES
+const WEIGHTS = ChestProfile.WEIGHTS
+const SURFACE_ROWS = ChestProfile.SURFACE_ROWS
 
-# Shared half-surface in mm. Fit Eve's width per row before mirroring.
-# Inner/outer X, joint-relative Y, then seven depth samples.
-const SURFACE_ROWS := [
-	[18,85,58,73,74,74,73,68,60,49],
-	[10,100,34,88,94,97,97,92,79,51],
-	[6,110,12,99,110,119,123,122,114,63],
-	[5,117,-5,104,119,130,135,135,125,98],
-	[5,121,-20,106,122,135,140,139,131,98],
-	[5,121,-37,109,118,134,140,136,130,95],
-	[8,113,-54,112,112,123,131,133,127,98],
-	[20,95,-72,115,114,114,106,96,72,41]]
-const EVE_OUTER_X := [80,93,104,111,114,109,99,91]
-# Arm-side anchors follow the torso behind the widest part of the shell.
-# X/Z in mm. Keep the interior samples and LOD indices unchanged.
-const SIDE_RIM := {
-	"eve": [[87,49],[96,48],[102,48],[107,49],[109,50],[106,50],[101,49],[96,46]],
-	"tachy": [[93,43],[104,44],[113,46],[116,48],[117,49],[115,48],[108,46],[99,43]],
-}
-var columns := 3
-var rows := 4
-const SAMPLE_WEIGHTS := [0.68, 0.12, 0.20]
+# Bind-space horizontal sections in mm. Each row stores joint-relative Y
+# followed by seven (X,Z) pairs. Interior points follow the suit arc to the
+# rearward arm-side pin. Mirror one half so the central edges meet at X=0.
+var columns := ChestProfile.GRID.columns
+var rows := ChestProfile.GRID.rows
 var mirrored_grid := false
 var surface_pins := PackedInt32Array()
+var _centre_rest := PackedVector3Array()
 var bone_options := {}
 var _bone_defaults := {}
 var surface_active := true
 var _surface_settings := {}
+var pin_distances_cm := PackedFloat32Array()
 var _surface_weights := PackedFloat32Array()
-var surface_weights := PackedFloat32Array(WEIGHTS)
+var surface_weights := PackedFloat32Array(WEIGHTS.duplicate())
 var surface_rest := PackedVector3Array()
+var reference_mode := "skinned"
+var _reference_active := false
+var _spine_inverse := Transform3D.IDENTITY
+var _tip_inverse: Array[Transform3D] = []
+var _palette: Array[Transform3D] = [Transform3D.IDENTITY,Transform3D.IDENTITY,Transform3D.IDENTITY]
 var samples := PackedInt32Array([7,4,10])
-var shell_center := Vector3(0,-0.010,0.0465)
-var shell_radius := 0.046
+var shell_center: Vector3 = ChestProfile.SURFACE_DEFAULT.center
+var shell_radius: float = ChestProfile.SURFACE_DEFAULT.radius
 
 var rig: Skeleton3D
 var mode: int
@@ -67,7 +50,7 @@ func set_wind_scale(value: float) -> void:
 		patch.solver.wind_scale = value
 
 var spine: int
-var lever_length := 0.093
+var lever_length := ChestProfile.DYNAMIC.leverLength
 var tips: Array[int] = []
 var patches: Array = []
 var rest := PackedVector3Array()
@@ -87,35 +70,30 @@ var arm_poses: Array[Transform3D] = []
 # Outward colliders for garments. Keep them out of the chest's own solve.
 var garment_shapes: Array[Dictionary] = []
 var garment_poses: Array[Transform3D] = []
+# Endpoints in upper-arm bone space (metres), fitted to the skinned arm.
+# Mirror X on the right. Both chest solvers and garment/hair use these poses.
+const UPPER_ARM = ChestProfile.UPPER_ARM
+var _upper_arm_bind: Array[Transform3D] = []
 var _arm_ids := PackedInt32Array()
-var _palm_offsets := PackedVector3Array()
+var _hands: Array[RefCounted] = []
+var contacts := preload("res://scripts/part_contacts.gd").new()
 var _drivers: Array[Transform3D] = []
-var _upper_midpoints := PackedVector3Array()
-var _upper_world := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
-var _contact_inputs: Array[Transform3D] = [Transform3D.IDENTITY, Transform3D.IDENTITY]
-var forearm_support := false:
-	set(value):
-		if forearm_support != value and _volume_enabled and not patches.is_empty():
-			patches[0].solver.set_region_separation_enabled(value)
-		forearm_support = value
 var _volume_enabled := false
 var _region_shift := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
-var _support_target := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
 var sync_shift := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
-const TOUCH_LIMIT := 0.008
-const PRESS_GAIN := 3.0
-const PULL_GAIN := 1.5
-var touch_shift := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
-var _touch_target := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
+const TOUCH_LIMIT = ChestProfile.CONTACT.touchLimit
+const PRESS_GAIN = ChestProfile.CONTACT.pressGain
+const PULL_GAIN = ChestProfile.CONTACT.pullGain
 
 # Reuse the picker’s interpolated skin weights. World-space tool displacements
 # remain aligned with the camera even when the actor is turned.
 func set_contact(press, pull) -> void:
-	_touch_target.fill(Vector3.ZERO)
+	if bone_solver == null or _inputs.size() != 2:
+		return
 	if press.depth != 0.0:
-		_add_contact(press.contact_pins, press.displacement * 0.18, PRESS_GAIN)
+		_add_contact(press.contact_pins, press.displacement * ChestProfile.DYNAMIC.pressDisplacementScale, PRESS_GAIN)
 	if pull.active:
-		_add_contact(pull.contact_pins, pull.offsets[0] * 0.20, PULL_GAIN)
+		_add_contact(pull.contact_pins, pull.offsets[0] * ChestProfile.DYNAMIC.pullDisplacementScale, PULL_GAIN)
 
 func _add_contact(pins: Array, displacement: Vector3, gain: float) -> void:
 	# Sum the picked triangle's weights before applying the original cap.
@@ -127,34 +105,63 @@ func _add_contact(pins: Array, displacement: Vector3, gain: float) -> void:
 			weights[side] += float(pin[2])
 	for side in 2:
 		if weights[side] > 0.0:
-			_touch_target[side] += (displacement * weights[side]).limit_length(TOUCH_LIMIT) * gain
+			var force := (displacement * weights[side] / TOUCH_LIMIT).limit_length(1.0) * gain
+			bone_solver.apply_local_force(side, force)
 
-const CONTACT_RADIUS := 0.033
-const SOFT_DEPTH := 0.008
-const SURFACE_RADIUS := 0.003
+const CONTACT_RADIUS = ChestProfile.CONTACT.radius
+const SOFT_DEPTH = ChestProfile.CONTACT.softDepth
+const SURFACE_RADIUS = ChestProfile.CONTACT.surfaceRadius
 var _reset_next := true
 var last_step_us := 0
-var surface_delta := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
 
-const LOD_ROWS := [[0,1,2,3,4,5,6,7],[0,1,2,4,6,7],[0,2,4,7]]
-const LOD_COLS := [[0,1,2,3,4,5,6],[0,2,3,4,6],[0,3,6]]
+const LOD_ROWS = ChestProfile.LOD_ROWS
+const LOD_COLS = ChestProfile.LOD_COLS
 
 # Bind coordinates in metres. Y is relative to the chest joint.
 static func surface_point(role: String, row: int, col: int) -> Vector3:
-	var data: Array = SURFACE_ROWS[row]
-	if col == 6 and SIDE_RIM.has(role):
-		var rim: Array = SIDE_RIM[role][row]
-		return Vector3(rim[0],data[2],rim[1])*0.001
-	var outer: float = EVE_OUTER_X[row] if role == "eve" else data[1]
-	return Vector3(lerpf(data[0],outer,col/6.0),data[2],data[3+col]+(1 if role == "eve" else 0))*0.001
+	var data: Array = SURFACE_ROWS[role][row]
+	return Vector3(data[1+2*col],data[0],data[2+2*col])*0.001
+
+const SURFACE_CAPACITY = ChestProfile.SURFACE_CAPACITY
+
+static func grid_columns(role: String, lod: int) -> int:
+	return LOD_COLS[lod].size() * (2 if role == "tachy" else 1)
+
+# Sample the authored contour by arc length only at bind time. Physics and
+# triangle lookup use the same positions, including the two exact end pins.
+static func grid_row(role: String, row: int, lod: int) -> PackedVector3Array:
+	var result := PackedVector3Array()
+	if role != "tachy":
+		for c in LOD_COLS[lod]: result.append(surface_point(role,row,c))
+		return result
+	var arc := PackedFloat32Array([0.0])
+	var points := PackedVector3Array([surface_point(role,row,0)])
+	for c in range(1,7):
+		var p := surface_point(role,row,c)
+		arc.append(arc[-1] + points[-1].distance_to(p))
+		points.append(p)
+	var count := grid_columns(role,lod)
+	var segment := 0
+	result.append(points[0])
+	for c in range(1,count-1):
+		var length := arc[-1] * c / (count-1)
+		while segment < 5 and length > arc[segment+1]: segment += 1
+		var t := inverse_lerp(arc[segment],arc[segment+1],length)
+		result.append(points[segment].lerp(points[segment+1],t))
+	result.append(points[-1])
+	return result
 
 var direct_surface := false
 var _surface_drivers: Array[Transform3D] = [Transform3D.IDENTITY,Transform3D.IDENTITY]
 var render_deltas := PackedVector3Array()
 
 func update_render_surface(suit) -> void:
-	# Once after the last substep. Only 112 vectors cross the render boundary.
-	if render_deltas.is_empty(): render_deltas.resize(Deform.Limits.SURFACE_CAPACITY)
+	# Once after the last substep. Upload one contiguous buffer.
+	if render_deltas.is_empty(): render_deltas.resize(SURFACE_CAPACITY)
+	if not surface_active:
+		render_deltas.fill(Vector3.ZERO)
+		suit.upload_surface(render_deltas)
+		return
 	var points: PackedVector3Array = patches[0].points
 	for side in 2:
 		var driver := _surface_drivers[side]
@@ -166,35 +173,38 @@ func update_render_surface(suit) -> void:
 func _build_surface(role: String, lod: int) -> void:
 	if role in ["eve", "tachy"]:
 		var origin := rig.get_bone_global_rest(tips[0]).origin
-		var center := Vector3(0.056,-0.018,0.068) if role == "eve" else Vector3(0.063,-0.023,0.068)
+		var shell: Dictionary = ChestProfile.SHELL[role]
+		var center: Vector3 = shell.center
 		shell_center = center - Vector3(origin.x,0,origin.z)
-		shell_radius = 0.071 if role == "eve" else 0.070
+		shell_radius = shell.radius
 		if mode == Mode.COMBINED:
 			mirrored_grid = true
-			columns = LOD_COLS[lod].size()
+			columns = grid_columns(role,lod)
 			rows = LOD_ROWS[lod].size()
-			var col_peak := 4 - lod if lod < 2 else 1
+			var col_peak: int = roundi((columns-1)/3.0) if role == "tachy" else LOD_COLS[lod].find(2) if lod < 2 else 1
 			samples = PackedInt32Array([LOD_ROWS[lod].find(4)*columns+col_peak,LOD_ROWS[lod].find(2)*columns+col_peak,(rows-2)*columns+col_peak])
 			surface_weights.clear()
 			surface_pins.clear()
 			for row in LOD_ROWS[lod]:
-				for col in LOD_COLS[lod]:
-					var t := float(col)/6.0
-					rest.append(surface_point(role,row,col) - Vector3(origin.x,0,origin.z))
+				var line := grid_row(role,row,lod)
+				for col in columns:
+					var t := float(col)/(columns-1) if role == "tachy" else float(LOD_COLS[lod][col])/6.0
+					rest.append(line[col] - Vector3(origin.x,0,origin.z))
 					# Columns run from sternum to arm on both mirrored halves.
-					if row == 0 or row == 7 or col == 6:
+					if row == 0 or row == 7 or col == 0 or col == columns-1:
 						surface_pins.append(rest.size()-1)
 						surface_weights.append(0.0)
 						continue
-					var mobility: float = [0,0.46,0.80,0.95,1,0.96,0.85,0][row]
+					var mobility: float = ChestProfile.DYNAMIC.rowMobility[row]
 					surface_weights.append(mobility * (1.0 - 0.2 * absf(2*t-1)))
 			return
 	# Legacy non-combined profiles use the original light grid.
 	surface_pins = PackedInt32Array(range(columns))
 	for row in rows:
 		for col in columns:
-			rest.append(Vector3((col - 1) * 0.039, (2 - row) * 0.038,
-				[0.032, 0.069, 0.093, 0.065][row] * (lever_length / 0.093) - absf(col - 1) * 0.016))
+			var grid: Dictionary = ChestProfile.GRID
+			rest.append(Vector3((col - 1) * grid.legacyXStep, (2 - row) * grid.legacyYStep,
+				grid.legacyZ[row] * (lever_length / grid.legacyZLever) - absf(col - 1) * grid.legacySideZ))
 
 func setup(skeleton: Skeleton3D, role: String, method: int, mask: int = 0, lod: int = 0) -> bool:
 	if lod < 0 or lod >= LOD_ROWS.size(): return false
@@ -204,13 +214,11 @@ func setup(skeleton: Skeleton3D, role: String, method: int, mask: int = 0, lod: 
 		return false
 	rig = skeleton
 	mode = method
-	profile = SHARED if mode == Mode.SHARED else PROFILES[role]
-	if mode >= Mode.DYNAMIC:
-		profile = DYNAMIC_PROFILES[role]
+	profile = PROFILES[role]
 	if role == "himeko":
 		spine = rig.find_bone("Chest")
 		tips = [rig.find_bone("Bust_2.L"), rig.find_bone("Bust_2.R")]
-		lever_length = 0.054
+		lever_length = ChestProfile.DYNAMIC.himekoLeverLength
 	else:
 		spine = rig.find_bone("Bip001-Spine2")
 		tips = [rig.find_bone("Ab-L-Breast"), rig.find_bone("Ab-R-Breast")]
@@ -218,39 +226,36 @@ func setup(skeleton: Skeleton3D, role: String, method: int, mask: int = 0, lod: 
 		return false
 	if mode == Mode.SKIN:
 		return true
-	_build_surface(role, lod)
-	var settings := {
-		"targetFramerate": 120, "subSteps": 1, "gravity": {"z": 0},
-		"damping": profile.damping, "stiffness": 0.025 if mode in [Mode.SHARED, Mode.DYNAMIC] else 0.010,
-		"standardStiffness": 0.012, "bendStiffness": 0.004,
-		"enableStretch": false, "maxTravelCm": profile.travel * 100.0,
-	}
-	if mode >= Mode.BONE:
+	if mode in [Mode.SHARED, Mode.CONTOUR]:
+		return false
+	if mode == Mode.COMBINED:
+		_build_surface(role, lod)
+	var settings: Dictionary = ChestProfile.SURFACE_SETTINGS.duplicate(true)
+	settings.damping = profile.damping * ChestProfile.SURFACE_SETTINGS.dampingScale
+	settings.maxTravelCm = profile.travel * 100.0
+	settings.erase("dampingScale")
+	if mode == Mode.DYNAMIC or mode >= Mode.BONE:
 		if mask != 0:
 			var soft := {}
 			if mask & 1:
-				soft.restOffsetLocalM = Vector3(0, 0.003, 0)
+				soft.restOffsetLocalM = ChestProfile.DYNAMIC.softRestOffsetM
 			if mask & 2:
-				soft.nonlinearStretch = {"start": 0.05, "end": 0.2, "low": 0.2, "high": 0.9}
+				soft.nonlinearStretch = ChestProfile.DYNAMIC.nonlinearStretch.duplicate(true)
 			if mask & 4:
 				_volume_enabled = true
-				soft.volume = {"depthM": shell_radius, "boundary": "back", "strength": 0.8, "separation": [{
-					"regions": PackedInt32Array([0, 1]), "axisBones": PackedInt32Array([0, 1]), "gapM": 0.0015
+				soft.volume = {"depthM": shell_radius, "boundary": "back", "strength": ChestProfile.DYNAMIC.volumeStrength, "separation": [{
+					"regions": PackedInt32Array([0, 1]), "axisBones": PackedInt32Array([0, 1]), "gapM": ChestProfile.DYNAMIC.volumeGapM
 				}]}
 			settings.softBody = soft
+		settings.virtualCollisionMode = preload("res://scripts/sim_graphs.gd").vcp_mode(lod)
+		_build_arm_shapes(role)
 		if not _setup_native(settings):
 			return false
 		return mask == 0 or soft_stats().get("mask", 0) == mask
-	for side in (1 if mode == Mode.SHARED else 2):
-		var cloth := Cloth.new()
-		if not cloth.configure(rest, Cloth.grid_indices(3, 4), PackedFloat32Array(WEIGHTS), settings):
-			return false
-		patches.append(cloth)
-		anchors.append(Vector3.ZERO)
-		speeds.append(Vector3.ZERO)
-	return true
+	return false
 
-func _build_arm_shapes() -> void:
+func _build_arm_shapes(role: String) -> void:
+	const HandShapes = preload("res://scripts/hand_shapes.gd")
 	for side in ["L", "R"]:
 		for part in ["UpperArm", "Forearm", "Hand"]:
 			var id := rig.find_bone("Bip001-" + side + "-" + part)
@@ -258,29 +263,39 @@ func _build_arm_shapes() -> void:
 				_arm_ids.clear()
 				return
 			_arm_ids.append(id)
-		# Fixed bind-space lever. Only UpperArm transforms it at runtime.
-		_upper_midpoints.append(rig.get_bone_rest(_arm_ids[-2]).origin * 0.5)
-		var hand := rig.get_bone_global_rest(_arm_ids[-1])
-		var knuckle := rig.find_bone("Bip001-" + side + "-Finger2")
-		var offset := Vector3.ZERO
-		if knuckle >= 0:
-			offset = hand.affine_inverse() * rig.get_bone_global_rest(knuckle).origin
-		_palm_offsets.append(offset * 0.5)
 	for i in _arm_ids.size():
-		var shape := {"type": "sphere", "source": i, "radius": 0.034}
 		if i % 3 != 2:
 			var a := rig.get_bone_global_rest(_arm_ids[i]).origin
 			var b := rig.get_bone_global_rest(_arm_ids[i + 1]).origin
-			shape = {"type": "taperedCapsule", "source": i,
+			var shape := {"type": "taperedCapsule", "source": arm_shapes.size(), "virtualCollisionPointCollisionEnabled": false,
 				"height": (rig.global_basis * (b - a)).length(),
-				"radius": 0.049 if i % 3 == 0 else 0.037,
-				"endRadius": 0.037 if i % 3 == 0 else 0.025}
-		arm_shapes.append(shape)
-		arm_poses.append(Transform3D.IDENTITY)
-	_drivers.resize(arm_shapes.size() + 2)
+				"radius": ChestProfile.BONE_SOLVER.armRadius if i % 3 == 0 else ChestProfile.BONE_SOLVER.forearmRadius,
+				"endRadius": ChestProfile.BONE_SOLVER.armEndRadius if i % 3 == 0 else ChestProfile.BONE_SOLVER.forearmEndRadius}
+			if i % 3 == 0 and UPPER_ARM.has(role):
+				var fit: Array = UPPER_ARM[role]
+				var mirror := Vector3(1 if i == 0 else -1, 1, 1)
+				var start: Vector3 = fit[0] * mirror
+				var end: Vector3 = fit[1] * mirror
+				shape.height = start.distance_to(end)
+				shape.radius = fit[2]
+				shape.endRadius = fit[3]
+				_upper_arm_bind.append(Transform3D(Basis(Quaternion(Vector3.UP, start.direction_to(end))), (start + end) * 0.5))
+			arm_shapes.append(shape)
+			arm_poses.append(Transform3D.IDENTITY)
+	for side in ["L", "R"]:
+		var hand_shapes = HandShapes.new()
+		if not hand_shapes.build(rig, side, arm_shapes.size(), role):
+			arm_shapes.clear()
+			arm_poses.clear()
+			return
+		_hands.append(hand_shapes)
+		for shape in hand_shapes.shapes:
+			arm_shapes.append(shape)
+			arm_poses.append(Transform3D.IDENTITY)
+	_drivers.resize(arm_shapes.size())
 	garment_shapes.assign(arm_shapes)
 	for side in 2:
-		garment_shapes.append({"type": "sphere", "source": arm_shapes.size() + side, "radius": shell_radius})
+		garment_shapes.append({"type": "sphere", "source": arm_shapes.size() + side, "radius": shell_radius, "virtualCollisionPointCollisionEnabled": false})
 	garment_poses.resize(garment_shapes.size())
 
 func update_garment_poses() -> void:
@@ -299,24 +314,18 @@ func _update_arm_shapes(world: Transform3D) -> void:
 	for i in range(_arm_ids.size() - 1, -1, -1):
 		var joint := world * rig.get_bone_global_pose(_arm_ids[i])
 		var p := joint.origin
-		if i % 3 == 0:
-			_upper_world[i / 3] = joint * _upper_midpoints[i / 3]
-		if i % 3 == 2:
-			# Keep the forearm endpoint at the wrist, not the palm centre.
-			arm_poses[i] = Transform3D(Basis.IDENTITY, joint * _palm_offsets[i / 3])
-		else:
-			arm_poses[i] = Transform3D(Basis(Quaternion(Vector3.UP, (end - p).normalized())), (p + end) * 0.5)
+		if i % 3 != 2:
+			var shape_index := i - int(i / 3)
+			if i % 3 == 0 and not _upper_arm_bind.is_empty():
+				arm_poses[shape_index] = joint.orthonormalized() * _upper_arm_bind[i / 3]
+			else:
+				arm_poses[shape_index] = Transform3D(Basis(Quaternion(Vector3.UP, (end - p).normalized())), (p + end) * 0.5)
+			_drivers[shape_index] = arm_poses[shape_index]
 		end = p
-		_drivers[i] = arm_poses[i]
-
-# One ipsilateral upper-arm driver per side. Forward swing closes the gap
-# to the chest. Abduction fades it out, even with arms raised in front.
-func _sync_driver(i: int) -> Vector3:
-	var local := _inputs[i].affine_inverse() * _upper_world[i]
-	var forward := smoothstep(-0.045, 0.025, local.z)
-	var inward := 1.0 - smoothstep(0.090, 0.150, absf(local.x))
-	var amount := forward * inward * 0.02
-	return Vector3(-amount if i == 0 else amount, amount, -amount)
+	var offset := 4
+	for hand in _hands:
+		hand.update(rig, world, arm_poses, _drivers, offset)
+		offset += hand.shapes.size()
 
 func tune_motion(values: Dictionary) -> bool:
 	var next := _bone_defaults.duplicate()
@@ -326,7 +335,6 @@ func tune_motion(values: Dictionary) -> bool:
 			"syncGain":next.sync,"collisionSoftDepthM":next.soft_mm * 0.001}): return false
 	if bone_options.get("enabled",true) != next.enabled:
 		_reset_next = true
-		touch_shift.fill(Vector3.ZERO)
 		sync_shift.fill(Vector3.ZERO)
 		offsets.fill(Vector3.ZERO)
 	bone_options = next
@@ -336,31 +344,30 @@ func _setup_native(settings: Dictionary) -> bool:
 	if not Cloth.available() or not ClassDB.class_exists("EzClothBoneSolver"):
 		return false
 	bone_solver = ClassDB.instantiate("EzClothBoneSolver")
-	_build_arm_shapes()
 	var arm := Vector3.BACK * lever_length
 	var omega := TAU * float(profile.hz)
-	var defaults := {"enabled":true,"stiffness":pow(omega * DT, 2),"damping":1.7 * profile.damping,
-		"angle":rad_to_deg(2.0 * asin(profile.travel / (2.0 * lever_length))),
-		"alpha":1.0,"sync":1.0,"soft_mm":SOFT_DEPTH * 1000.0}
+	var defaults := ChestProfile.BONE_DEFAULTS.duplicate(true)
+	defaults.stiffness = pow(omega * DT * ChestProfile.BONE_DEFAULTS.stiffnessFrequencyScale, 2)
+	defaults.damping = ChestProfile.BONE_DEFAULTS.dampingScale * profile.damping
+	defaults.angle = rad_to_deg(2.0 * asin(profile.travel / (2.0 * lever_length)))
+	defaults.soft_mm = ChestProfile.BONE_DEFAULTS.softMm
+	defaults.erase("softMm")
+	# Derived authored bone settings complete the data defaults above.
 	_bone_defaults = defaults
-	var sync := []
-	if not arm_shapes.is_empty():
-		for i in 2:
-			sync.append({"source": 6 + i, "target": i, "scale": Vector3(0.35, 1.05, 0.25),
-				"direction": Vector3(-1 if i == 0 else 1, 1, -1)})
+	var sync: Array = ChestProfile.BONE_SOLVER.sync.duplicate(true)
 	if not bone_solver.configure(PackedInt32Array([-1, -1]), PackedVector3Array([arm, arm]), {
-			"targetFramerate": 120, "windScale": 0.0,
-			"colliders": arm_shapes, "boneRadius": CONTACT_RADIUS, "collisionSubdivisions": 2,
-			"syncBones": sync,
-			"teleportDistance": 0.12}) or not tune_motion(bone_options):
+			"targetFramerate": ChestProfile.BONE_SOLVER.targetFramerate, "windScale": ChestProfile.BONE_SOLVER.windScale,
+			"colliders": arm_shapes, "boneRadius": CONTACT_RADIUS, "collisionSubdivisions": ChestProfile.BONE_SOLVER.collisionSubdivisions,
+			"syncBones": sync if not arm_shapes.is_empty() else [],
+			"maxTipTravelM": profile.travel, "teleportDistance": ChestProfile.BONE_SOLVER.teleportDistance}) or not tune_motion(bone_options):
 		return false
 	for id in tips:
 		# Align the virtual arm with model forward, independent of mirrored joint axes.
 		_bind_axes.append(rig.get_bone_global_rest(id).basis.orthonormalized().transposed())
 		_inputs.append(Transform3D.IDENTITY)
-	if mode == Mode.BONE:
+	if mode == Mode.BONE or mode == Mode.DYNAMIC:
 		return true
-	# Disconnected grids in one solve. Each point has one prebound driver.
+	# Both chest halves share one native surface solve.
 	var ids := PackedInt32Array()
 	var vertices := PackedVector3Array()
 	var weights := PackedFloat32Array()
@@ -375,26 +382,78 @@ func _setup_native(settings: Dictionary) -> bool:
 		for index in Cloth.grid_indices(columns, rows):
 			triangles.append(i * rest.size() + index)
 	surface_rest = vertices
-	settings.maxTravelCm = 1.2
-	settings.particleRadius = SURFACE_RADIUS * 100.0
-	settings.contactIterations = 2
-	settings.stiffness = 0.26
-	settings.damping = 0.36
-	settings.windScale = 0.0
+	settings.maxTravelCm = ChestProfile.SOLVER.maxTravelCm
+	settings.particleRadius = ChestProfile.SOLVER.particleRadiusCm
+	settings.contactIterations = ChestProfile.SOLVER.contactIterations
+	settings.boundedVirtualContacts = ChestProfile.SOLVER.boundedVirtualContacts
+	settings.volumeIterations = ChestProfile.SOLVER.volumeIterations
+	settings.stiffness = ChestProfile.SOLVER.stiffness
+	settings.damping = ChestProfile.SOLVER.damping
+	settings.windScale = ChestProfile.SOLVER.windScale
 	_surface_settings = settings.duplicate(true)
 	_surface_weights = surface_weights.duplicate()
+	pin_distances_cm = preload("res://addons/motion_studio_ezcloth/runtime/profile.gd").anchor_distances_cm(
+			surface_rest.slice(0, _surface_weights.size()), _surface_weights)
 	var patch := Cloth.new()
 	if not patch.configure(vertices, triangles, weights, settings) or not bone_solver.bind_surface(ids, vertices):
 		return false
-	patch.solver.set_collision_set(bone_solver.get_collision_set())
+	if mirrored_grid:
+		# Separate volume patches share a single spine-driven centre line.
+		# Both copies of a row use exactly the same bind point, including the corners.
+		_spine_inverse = rig.get_bone_global_rest(spine).affine_inverse()
+		var centre_ids := PackedInt32Array()
+		var centre_points := PackedVector3Array()
+		var bind_origin := rig.get_bone_global_rest(tips[0]).origin
+		for row in rows:
+			var k := row*columns
+			var p := bind_origin+surface_rest[k]
+			p.x = 0.0
+			_centre_rest.append(p)
+			for side in 2:
+				centre_ids.append(side*rest.size()+k)
+				centre_points.append(p)
+		if not bone_solver.bind_surface_pins(centre_ids,centre_points): return false
+		if not _bind_reference(patch,settings,{}): return false
+	patch.solver.set_collision_set(contacts.sets.get("chest",bone_solver.get_collision_set()))
 	if _volume_enabled:
-		patch.solver.set_region_separation_enabled(forearm_support)
+		patch.solver.set_region_separation_enabled(true)
 	patches.append(patch)
 	return true
 
 # Both halves share the authored mobility coordinate, including after a LOD change.
 func graph_depth(i: int) -> float:
 	return _surface_weights[i % _surface_weights.size()]
+
+# Both halves share the spine and each uses its own solved joint. Use the
+# authored SimMesh gradient, independent of the editable pins and Dist mask.
+func _bind_reference(patch, settings: Dictionary, curves: Dictionary) -> bool:
+	reference_mode = "rest" if curves.get("use_rest_pos",false) else curves.get("reference_mode","skinned")
+	_reference_active = curves.get("ref_enabled",true) or curves.get("min_normal",false)
+	if not _reference_active: return true
+	_tip_inverse.clear()
+	var vertices := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var indices := PackedInt32Array()
+	var weights := PackedFloat32Array()
+	var shift: Vector3 = settings.get("softBody",{}).get("restOffsetLocalM",Vector3.ZERO)
+	for side in 2:
+		var origin := rig.get_bone_global_rest(tips[side]).origin
+		# Solved joint frames already have the bind rotation removed.
+		_tip_inverse.append(Transform3D(Basis.IDENTITY,-origin))
+		for j in rest.size():
+			var k := side*rest.size()+j
+			var w := _surface_weights[j]
+			vertices.append(_centre_rest[j/columns] if j%columns == 0 else origin+surface_rest[k]+shift*w)
+			indices.append(0)
+			indices.append(side+1)
+			weights.append(1.0-w)
+			weights.append(w)
+			var col := j%columns
+			var u := surface_rest[k+int(col<columns-1)]-surface_rest[k-int(col>0)]
+			var v := surface_rest[k+(columns if j<rest.size()-columns else 0)]-surface_rest[k-(columns if j>=columns else 0)]
+			var normal := v.cross(u).normalized()
+			normals.append(normal if side == 0 else -normal)
+	return patch.solver.bind_reference_skin(vertices,normals,indices,weights)
 
 func apply_surface_graphs(curves: Dictionary) -> bool:
 	if not mirrored_grid or patches.is_empty(): return false
@@ -405,11 +464,11 @@ func apply_surface_graphs(curves: Dictionary) -> bool:
 	Graphs.bind_options(cfg,curves)
 	if not curves.get("ref_enabled",true): soft.erase("restOffsetLocalM")
 	cfg.standardStiffness = curves.get("standard",cfg.standardStiffness)
-	cfg.stretchStiffness = curves.get("stretch",0.78)
+	cfg.stretchStiffness = curves.get("stretch",ChestProfile.STRETCH_STIFFNESS)
 	if not cfg.get("enableStandard",true) or cfg.standardStiffness == 0:
 		soft.erase("nonlinearStretch")
 	if not volume.is_empty():
-		volume.strength = curves.get("volume",0.8)
+		volume.strength = curves.get("volume",ChestProfile.DYNAMIC.surfaceDefaultVolume)
 		if volume.strength == 0: soft.erase("volume")
 	cfg.erase("softBody")
 	if not soft.is_empty(): cfg.softBody = soft
@@ -420,32 +479,34 @@ func apply_surface_graphs(curves: Dictionary) -> bool:
 	var mask := PackedFloat32Array()
 	for i in weights.size():
 		var t := graph_depth(i)
-		if Graphs.fixed(curves,t): weights[i] = 0
+		if Graphs.fixed(curves,t,pin_distances_cm[i]): weights[i] = 0
 		depths.append(t)
 		travel.append(Graphs.travel_cm(curves,t,cfg.maxTravelCm*t))
 		mask.append(Graphs.distance_strength(curves,t))
 	if curves.has("base") or curves.has("reference_pose") or curves.has("ref_enabled"):
 		cfg.travelCm = travel + travel
 		cfg.distanceMask = mask + mask
-		cfg.weightedTravel = true
-		cfg.independentPins = true
+		cfg.weightedTravel = ChestProfile.FLAGS.weightedTravel
+		cfg.independentPins = ChestProfile.FLAGS.independentPins
 	if curves.has("bend"):
 		cfg.springDepth = depths + depths
 		var values := PackedFloat32Array()
 		for i in 65: values.append(Graphs.sample(curves.bend,i/64.0))
 		cfg.bendScaleSamples = values
+	Graphs.bind_contact(cfg, curves.get("contact", {}), depths + depths)
 	var patch := Cloth.new()
 	if not patch.configure(surface_rest,patches[0].triangles,weights + weights,cfg): return false
-	patch.solver.set_collision_set(bone_solver.get_collision_set())
+	if not _bind_reference(patch,cfg,curves): return false
+	patch.solver.set_collision_set(contacts.sets.get("chest",bone_solver.get_collision_set()))
 	_volume_enabled = soft.has("volume")
-	if _volume_enabled: patch.solver.set_region_separation_enabled(forearm_support)
+	if _volume_enabled: patch.solver.set_region_separation_enabled(true)
 	# No active surface constraints means follow the animated targets exactly.
 	surface_active = cfg.get("enableStandard",true) and cfg.standardStiffness > 0 or (
 		cfg.enableStretch and cfg.stretchStiffness > 0) or cfg.get("enableBend",true) or (
 		curves.get("ref_enabled",true) or curves.get("min_normal",false) or _volume_enabled)
 	surface_weights = weights
 	patches[0] = patch
-	set_wind_scale(curves.get("wind_scale",0.0))
+	set_wind_scale(curves.get("wind_scale",ChestProfile.SOLVER.windScale))
 	_reset_next = true
 	return true
 
@@ -462,47 +523,37 @@ func soft_stats() -> Dictionary:
 func _native_step(reset: bool) -> bool:
 	var world := rig.global_transform
 	_update_arm_shapes(world)
+	if (contacts.sets.has("chest") or contacts.sets.has("bone")) and not contacts.update_surface(self): return false
 	for i in 2:
 		base.append(rig.get_bone_pose(tips[i]))
 		var anim := world * rig.get_bone_global_pose(tips[i])
 		_inputs[i] = Transform3D(anim.basis.orthonormalized() * _bind_axes[i], anim.origin)
 	var restart := reset or _reset_next
 	var simulate: bool = bone_options.enabled
-	if not simulate and not arm_shapes.is_empty():
-		for j in range(6, _drivers.size()): _drivers[j] = _inputs[0]
-		if not bone_solver.set_driver_poses(_drivers,_inputs[0]): return false
-	elif not arm_shapes.is_empty():
+	if not arm_shapes.is_empty():
 		var frame := _inputs[0]
-		# A mode switch can happen with arms already folded. Always bind at zero pressure.
 		if restart:
-			for j in range(6, _drivers.size()):
-				_drivers[j] = frame
-			touch_shift.fill(Vector3.ZERO)
 			if not bone_solver.set_driver_poses(_drivers, frame) or bone_solver.advance(_inputs, Vector3.ZERO, DT, true).is_empty():
 				return false
-		for i in 2:
-			var drive := _sync_driver(i)
-			if not restart:
-				drive = _support_target[i].lerp(drive, 1.0 - exp(-14.0 * DT))
-			_support_target[i] = drive
-			_drivers[i + 6] = frame.translated_local(drive)
-			var target := _touch_target[i].limit_length(TOUCH_LIMIT * maxf(PRESS_GAIN, PULL_GAIN))
-			touch_shift[i] = touch_shift[i].lerp(target, 1.0 - exp(-32.0 * DT))
-			if touch_shift[i].length_squared() < 1.0e-12:
-				touch_shift[i] = Vector3.ZERO
-			# Touch translates the animated input directly, outside Sync.
-			_contact_inputs[i] = _inputs[i].translated(touch_shift[i])
 		if not bone_solver.set_driver_poses(_drivers, frame):
 			return false
-	var inputs := _inputs if not simulate or arm_shapes.is_empty() else _contact_inputs
+	var inputs := _inputs
 	# Alpha zero already passes the animation through. Resetting every tick also
 	# resets advance_from_bones and prevents the independent surface solve.
 	var reset_bones := restart and (not simulate or arm_shapes.is_empty())
-	var solved: Array = bone_solver.advance(inputs, (gravity_vector - Vector3.DOWN) * 9.81, DT, reset_bones)
+	var solved: Array = bone_solver.advance(inputs, (gravity_vector - Vector3.DOWN) * 9.81, DT, reset_bones, _inputs)
 	if solved.size() != 2:
 		return false
 	if mode == Mode.COMBINED:
 		var patch = patches[0]
+		if mirrored_grid:
+			_palette[0] = world * rig.get_bone_global_pose(spine) * _spine_inverse
+			if not bone_solver.set_surface_pin_frame(_palette[0]): return false
+		if _reference_active and surface_active:
+			var skinned := reference_mode == "skinned"
+			if skinned:
+				for i in 2: _palette[i+1] = solved[i] * _tip_inverse[i]
+			if not patch.solver.update_reference_pose(_palette,skinned): return false
 		var points: PackedVector3Array = patch.solver.advance_from_bones(bone_solver, _capsules,
 				world, Vector3.ZERO, DT, restart) if surface_active else bone_solver.surface_targets()
 		if points.size() != 2 * rest.size():
@@ -510,18 +561,13 @@ func _native_step(reset: bool) -> bool:
 		patch.points = points
 		for i in 2:
 			var parent: Transform3D = solved[i]
-			_region_shift[i] = patch.solver.get_region_shift(i) if surface_active and forearm_support and _volume_enabled else Vector3.ZERO
+			_region_shift[i] = patch.solver.get_region_shift(i) if surface_active and _volume_enabled else Vector3.ZERO
 			parent.origin += _region_shift[i]
 			var first := i * rest.size()
 			for k in surface_pins:
-				pin_error = maxf(pin_error, points[first + k].distance_to(parent * surface_rest[first + k]))
-			surface_delta[i] = Vector3.ZERO
-			if direct_surface:
-				_surface_drivers[i] = parent if simulate else solved[i]
-				continue
-			for j in samples.size():
-				var id := first + samples[j]
-				surface_delta[i] += (points[id] - parent * surface_rest[id]) * SAMPLE_WEIGHTS[j]
+				var expected := _palette[0] * _centre_rest[k/columns] if mirrored_grid and k%columns == 0 else parent * surface_rest[first+k]
+				pin_error = maxf(pin_error, points[first+k].distance_to(expected))
+			_surface_drivers[i] = solved[i]
 	if not simulate:
 		_reset_next = false
 		return true
@@ -529,17 +575,18 @@ func _native_step(reset: bool) -> bool:
 		var joint: Transform3D = solved[i]
 		var arm := _inputs[i].basis.z * lever_length
 		sync_shift[i] = joint.origin - inputs[i].origin
-		var translation := sync_shift[i] + touch_shift[i] + _region_shift[i]
-		var delta := joint.basis.z * lever_length - arm + surface_delta[i] + translation
+		# The native output drives both skinning and the rig. Region separation
+		# is already in the particle positions for direct surface mapping.
+		var translation := joint.origin - _inputs[i].origin
+		var delta := joint.basis.z * lever_length - arm + translation
+		var rotation := joint.basis * _inputs[i].basis.transposed()
 		if not delta.is_finite():
 			return false
-		delta = delta.limit_length(profile.travel)
-		var swing := Quaternion(arm.normalized(), (arm + delta - translation).normalized())
 		var parent := world * rig.get_bone_global_pose(rig.get_bone_parent(tips[i]))
 		var pose := base[i]
 		var r := parent.basis.orthonormalized()
-		pose.basis = r.transposed() * Basis(swing) * r * pose.basis
-		pose.origin += parent.basis.inverse() * (arm + delta - swing * arm)
+		pose.basis = r.transposed() * rotation * r * pose.basis
+		pose.origin += parent.basis.inverse() * translation
 		rig.set_bone_pose(tips[i], pose)
 		offsets[i] = _inputs[i].basis.transposed() * delta
 	_reset_next = false
@@ -561,60 +608,6 @@ func _solve(reset: bool) -> bool:
 		return true
 	if not base.is_empty():
 		return false
-	if mode >= Mode.BONE:
+	if mode == Mode.DYNAMIC or mode >= Mode.BONE:
 		return _native_step(reset)
-	var chest := rig.global_transform * rig.get_bone_global_pose(spine)
-	var axes := chest.basis.orthonormalized()
-	var values := PackedVector3Array()
-	frames.clear()
-	for i in 2:
-		base.append(rig.get_bone_pose(tips[i]))
-		var pivot := rig.global_transform * rig.get_bone_global_pose(tips[i]).origin
-		var mirror := Vector3(1 if i == 0 else -1, 1, 1)
-		frames.append(Transform3D(axes * Basis.from_scale(mirror), pivot))
-	for i in patches.size():
-		var f := frames[i]
-		if mode == Mode.SHARED:
-			f.origin = (frames[0].origin + frames[1].origin) * 0.5
-		# Sample acceleration at the surface, including angular inertia. Filter
-		# the 30 Hz clip's velocity corners before applying the inertial force.
-		var anchor := f * Vector3(0, 0, minf(0.075, lever_length))
-		var delta := anchor - anchors[i]
-		var cut := reset or delta.length() > 0.12
-		var v := Vector3.ZERO if cut else speeds[i].lerp(delta / DT, 0.24)
-		var force := f.basis.transposed() * ((speeds[i] - v) / DT)
-		anchors[i] = anchor
-		speeds[i] = v
-		var patch = patches[i]
-		patch.acceleration = Vector3.ZERO if cut else f.basis.transposed() * (gravity_vector - Vector3.DOWN) * 9.81 + force * (float(profile.gain) / sqrt(1.0 + force.length_squared() / 100.0))
-		if not patch.step(rest, Transform3D.IDENTITY, [], DT, cut):
-			return false
-		var p: PackedVector3Array = patch.points
-		for k in p.size():
-			if not p[k].is_finite():
-				return false
-			var d := p[k].distance_to(rest[k])
-			if k < 3:
-				pin_error = maxf(pin_error, d)
-			range_error = maxf(range_error, d - WEIGHTS[k] * float(profile.travel))
-		var shift := (p[7] - rest[7]) * 0.68 + (p[4] - rest[4]) * 0.12 + (p[10] - rest[10]) * 0.20
-		if mode == Mode.CONTOUR:
-			shift *= Vector3(0.55, 1.0, 0.48)
-			shift.z -= 0.17 * shift.y
-		elif mode == Mode.DYNAMIC:
-			shift *= Vector3(0.62, 1.0, 0.52)
-			shift.z -= 0.22 * shift.y
-		values.append(f.basis * shift)
-	for i in 2:
-		var d := values[0] if mode == Mode.SHARED else values[i].lerp(values[1-i], 0.09 if mode == Mode.DYNAMIC else 0.14)
-		offsets[i] = axes.transposed() * d
-		var parent := rig.global_transform * rig.get_bone_global_pose(rig.get_bone_parent(tips[i]))
-		# Measure the lever from the driven joint to the front of the garment.
-		var lever := axes.z * lever_length
-		var swing := Quaternion.IDENTITY.slerp(Quaternion(lever.normalized(), (lever + d).normalized()), profile.tilt)
-		var pose := base[i]
-		pose.origin += parent.basis.inverse() * (d - (swing * lever - lever))
-		var r := parent.basis.orthonormalized()
-		pose.basis = r.transposed() * Basis(swing) * r * pose.basis
-		rig.set_bone_pose(tips[i], pose)
-	return true
+	return false
