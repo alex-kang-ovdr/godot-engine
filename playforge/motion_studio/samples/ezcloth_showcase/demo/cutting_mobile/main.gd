@@ -245,10 +245,7 @@ func _publish(busy: bool = false) -> void:
 	payload["cloth_slomo"] = cloth_slomo
 	payload["chest_mode"] = chest_mode
 	# DEV_ONLY_BEGIN
-	payload["surface_bones"] = suit.bone_map.children.size() if suit and suit.bone_map else 0
-	# DEV_ONLY_END
-	# DEV_ONLY_BEGIN
-	if dynamics and role in ["eve", "tachy"] and chest_mode in ["C","D","E"]:
+	if dynamics and role in ["eve", "tachy"] and chest_mode == "D":
 		var stats: Dictionary = dynamics.soft_stats()
 		payload["soft_stats"] = stats
 		payload["soft_mask"] = stats.get("mask", 0)
@@ -353,10 +350,6 @@ func _process(_dt:float) -> void:
 				gizmo(e[0], float(e[1]))
 				_publish()
 			# DEV_ONLY_BEGIN
-			"chest_mapping":
-				if role != "shogun" and e[1] in ["C","D","E"]:
-					set_chest_mode(e[1])
-					_publish()
 			"soft_mask", "soft_toggle":
 				var mask := int(e[1])
 				if e[0] == "soft_toggle":

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>애니메이션에서 렌더 표면까지 — EzCloth 커팅랩</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d141d;color:#eef4fa;font:15px/1.65 system-ui,sans-serif;word-break:keep-all}main{max-width:1100px;margin:auto;padding:clamp(14px,3vw,36px)}
+h1,h2,p,figure{margin:0}h1{font-size:clamp(21px,3vw,32px);letter-spacing:-.04em}h2{font-size:21px;line-height:1.4}p{color:#c0cfdb;margin:12px 0}button{background:transparent;color:#bfcedc;border:1px solid #354655;font:inherit;font-size:14px;cursor:pointer;border-radius:6px;min-height:38px;padding:5px 12px}button:hover{background:#203142}button[aria-current]{color:#0a2421;background:#78e4cb;border-color:transparent}button:disabled{opacity:.35;cursor:default}
+nav{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;margin:18px 0}nav button{padding:4px;font-size:13px}
+article{display:grid;grid-template-columns:1.55fr 1fr;gap:24px;align-items:center}figure{background:#101f2c;border:1px solid #263d50;border-radius:10px;overflow:hidden}svg{display:block;width:100%;font:16px system-ui,sans-serif}
+figcaption,footer{display:flex;align-items:center;gap:10px;padding:10px 12px}figcaption{border-top:1px solid #2a4050;color:#aabed0;font-size:12px}input{width:0;flex:1;accent-color:#78e4cb}footer{padding:16px 0;justify-content:space-between}small,summary{color:#9fb4c6}summary{cursor:pointer;padding:10px 0}details{border-top:1px solid #304151}code{display:block;color:#80e3cf;font-size:13px;overflow-wrap:anywhere}strong{color:#ffce80}#formula{font-size:15px;color:#ffce80;margin:14px 0}#api{margin-top:16px}#output{min-height:2em}a{color:#78e4cb}
+@media(max-width:740px){article{grid-template-columns:1fr;gap:14px}nav{grid-template-columns:repeat(3,1fr);margin:12px 0}figure{width:100%;max-width:460px;margin:auto}p{font-size:14px;margin:8px 0}h2{font-size:19px}figcaption{gap:6px;padding:6px 8px}#formula,#api{margin:8px 0}footer{padding:10px 0}}
+</style>
+<main>
+<h1>애니메이션에서 렌더 표면까지</h1>
+<nav aria-label="처리 단계"></nav>
+<article>
+<figure>
+<svg viewBox="0 0 500 360" role="img" aria-labelledby="diagram"></svg>
+<figcaption><button id="play">재생</button><input aria-label="예시 모션 시점" type="range" min="0" max="1000" value="60"><span>모션 예시</span></figcaption>
+</figure>
+<section aria-live="polite"><h2></h2><p id="body"></p><div id="formula"></div><p id="output"></p><code id="api"></code></section>
+</article>
+<footer><button id="prev">이전</button><small id="counter"></small><button id="next">다음</button></footer>
+<details><summary>전신 심 메시 구성</summary>
+<p>이브 의상 메시를 몸 중심에서 왼쪽으로 55 mm 떨어진 평면으로 잘라 윤곽을 추출했다. 그림은 LOD 0의 중심 입자 열을 옆에서 본 모습이다. 움직임은 단계별 차이를 강조한 예시다. 두 패치에 각각 7열 × 8행의 입자가 있다. 한쪽의 경계 26개는 고정되고 내부 30개는 움직인다. 양쪽 중앙 경계는 같은 척추 기준을 따른다.</p>
+<p>60 Hz 틱마다 솔버를 두 번 실행하고 마지막 결과를 한 번만 렌더 표면에 전달한다.</p>
+</details>
+<details><summary>어떤 연산을 줄였나?</summary>
+<p>이브 전신에서 직접 매핑은 프레임당 회전 텍스처 48 KiB와 그 생성을 위한 CPU 정점 스키닝을 생략한다. 두 재질에 각각 112개 벡터를 전달한다. 방향 보정은 프래그먼트 미분을 사용하며 스무딩 경로처럼 탄젠트까지 별도로 회전하지 않는다.</p>
+<p>출력만 별도로 재생한 CPU 중앙값은 직접 매핑 6 μs, 보조 본 45개 44 μs, CPU 스무딩 126 μs였다. 전신 프레임 중앙값은 각각 2.609, 2.672, 2.743 ms다. Godot 4.7.2 Forward+, 1100 × 740, i9-13900HX, RTX 4070 Laptop, 팔 모으기 360프레임 기준이다.</p>
+</details>
+</main>
+<script>
+const steps=[
+['애님 포즈','애니메이션이 기준 자세를 만든다','이전 스텝에서 적용한 물리 변환을 복원하고 현재 시각의 애니메이션을 샘플링한다. 척추와 좌우 중심 본의 위치와 방향을 읽는다.','60 Hz 한 틱 → 120 Hz 두 스텝','점선은 정지 자세다. 왼쪽 가슴 중심을 확대했다. 슬라이더를 움직이면 몸통을 따라 중심 본이 움직인다.','idle.sample(elapsed)'],
+['본 솔버','중심 본 두 개가 큰 움직임을 맡는다','애니메이션 포즈에 팔의 움직임과 접촉 입력을 반영한다. 본 솔버는 관성, 감쇠와 회전 제한을 적용해 좌우 변환을 구한다.','노란 점은 입력, 민트색 점은 결과','본의 움직임이 바뀌어도 입자별 변형은 다음 단계에서 따로 계산한다.','bone_solver.advance(inputs, …)'],
+['심 메시','성긴 입자망을 본에 연결한다','좌우에 각각 56개 입자를 배치한다. 중앙 경계는 척추를 따르고 다른 경계는 각 중심 본을 따라간다. 고정 입자는 본과 함께 움직이지만 물리 힘에는 밀리지 않는다.','한쪽 패치 = 고정 26개 + 동적 30개','중심 열의 입자 8개를 표시했다. 양 끝 사각형은 고정 입자이고 가운데 원 6개는 동적 입자다.','bind_surface_pins() / set_surface_pin_frame()'],
+['RefPos','매 스텝 기준 위치를 갱신한다','스키닝 기준 모드에서는 척추와 중심 본의 변환을 입자 가중치로 섞는다. 바인드 위치에 설정한 오프셋도 반영한다. 기준 위치와 노멀은 입자 이동 범위를 정하는 데 쓰인다.','기준점 = (1 − w) × 척추점 + w × 본점','점선은 척추 기준이고 노란 원은 갱신한 기준점이다. 이 단계에서 렌더 메시 전체를 CPU로 스키닝하지 않는다.','update_reference_pose(palette, skinned)'],
+['EzCloth','제약을 풀어 최종 입자를 구한다','Standard가 이웃 간격을 조절하고 Stretch가 과한 늘어남을 억제한다. Reference Pose는 기준점 주변 이동을 제한하고 Volume은 눌린 부위의 부피를 유지한다.','변위 Δ = 최종 위치 − 본이 만든 위치','노란 기준점과 민트색 결과를 비교해 보자. GPU로 보낼 때는 본의 이동을 빼서 이중 변형을 막는다.','advance_from_bones() → update_render_surface()'],
+['표면 매핑','삼각형 하나로 렌더 정점을 옮긴다','바인딩할 때 렌더 정점마다 심 메시 삼각형과 세 가중치를 저장한다. GPU가 세 입자의 변위를 보간하고 경계 감쇠를 곱해 기존 스키닝 결과에 더한다.','예시 ΔP = 0.5 ΔA + 0.3 ΔB + 0.2 ΔC','단면 밖의 이웃 입자까지 포함한 삼각형을 오른쪽에 펼쳤다. 흰 점 P가 렌더 정점이다. 예시는 경계 감쇠가 1인 경우다. 마지막에 화면 미분으로 노멀을 보정한다.','msd_surface_delta() → msd_surface_normal()']
+];
+const $=s=>document.querySelector(s),svg=$('svg'),range=$('input'),nav=$('nav');
+let stage=0,raf=0,last=0;
+const mint='#78e4cb',gold='#ffce80',ghost='#7594b2',white='#f2f7ff';
+const line=(a,b,c,w=2,d='')=>'<line x1="'+a[0]+'" y1="'+a[1]+'" x2="'+b[0]+'" y2="'+b[1]+'" stroke="'+c+'" stroke-width="'+w+'" stroke-dasharray="'+d+'"/>';
+const dot=([x,y],c,r=5)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>';
+const label=(x,y,t,c=white)=>'<text x="'+x+'" y="'+y+'" fill="'+c+'" text-anchor="middle">'+t+'</text>';
+const box=([x,y])=>'<rect x="'+(x-4)+'" y="'+(y-4)+'" width="8" height="8" fill="'+gold+'"/>';
+const mix=(a,b,w)=>a.map((v,i)=>v+(b[i]-v)*w);
+// Left suit slice, X = +55 mm. Coordinates are [height from joint, forward depth] in mm.
+const contour=[[76, 57.2], [72, 60.4], [68, 63.8], [64, 67.9], [60, 75.2], [56, 78.3], [52, 82.6], [48, 87.8], [44, 92.8], [40, 97.8], [36, 102.6], [32, 107.4], [28, 112.0], [24, 116.2], [20, 120.0], [16, 123.5], [12, 126.7], [8, 129.5], [4, 131.9], [0, 133.9], [-4, 135.5], [-8, 136.8], [-12, 137.6], [-16, 138.1], [-20, 138.2], [-24, 138.0], [-28, 137.2], [-32, 136.2], [-36, 134.6], [-40, 132.7], [-44, 130.1], [-48, 126.8], [-52, 123.1], [-56, 118.5], [-60, 112.9], [-64, 108.5], [-68, 107.5], [-72, 107.7], [-76, 107.9], [-80, 107.9], [-84, 107.9]];
+const particles=[[58,78],[34,102.6],[12,125.2],[-5,135.5],[-20,138.2],[-37,134.3],[-54,120.2],[-72,112]];
+const path=(points,color,width=2,dash='')=>'<polyline points="'+points.join(' ')+'" fill="none" stroke="'+color+'" stroke-width="'+width+'" stroke-linejoin="round" stroke-dasharray="'+dash+'"/>';
+function draw(){
+ const t=range.value*Math.PI/500, sway=Math.sin(t), lag=Math.sin(t-1.1);
+ const base=[132+6*sway,169+10*Math.cos(t)];
+ const angle=.09*sway, swing=angle+.18*lag;
+ function project([h,z],a,origin=base){
+  const x=(z-46.2)*1.93,y=-h*1.93;
+  return [origin[0]+x*Math.cos(a)-y*Math.sin(a),origin[1]+x*Math.sin(a)+y*Math.cos(a)];
+ }
+ const amount=h=>Math.max(0,Math.sin(Math.PI*(58-h)/130));
+ function solve(p){
+  const [x,y]=project(p,swing),w=amount(p[0]);
+  return [x+w*(8+7*lag),y+w*13*Math.cos(t-.7)];
+ }
+ const tip=[-10,113],anim=project(tip,angle),bone=project(tip,swing);
+ const surface=contour.map(p=>stage===5?solve(p):project(p,stage?swing:angle));
+ const bind=contour.map(p=>project(p,0,[132,169]));
+ const driver=particles.map(p=>project(p,swing));
+ const refs=particles.map(p=>mix(project(p,angle),project(p,swing),amount(p[0])));
+ const final=particles.map(solve);
+ let o='<title id="diagram">이브 왼쪽 가슴 중심 단면. '+steps[stage][1]+'</title>';
+ const call=(p,y,text,color)=>path([p,[365,y],[382,y]],color,1.2)+label(433,y+6,text,color);
+ const note=(p,y,text,color)=>path([p,[104,y],[92,y]],color,1.2)+label(53,y+6,text,color);
+ const upper=surface[0],lower=surface.at(-1);
+ o+='<path fill="#1a3447" d="M 0 0 H '+(upper[0]-18)+' L '+surface.join(' L ')+' L '+lower[0]+' 360 H 0 Z"/>';
+ o+='<path fill="#25465a" d="M 0 0 H 111 Q 225 152 184 360 H 0 Z"/>';
+ o+=path(surface,'#426983',9)+path(surface,stage===5?white:'#9fbdd2',2.5);
+ o+=label(78,26,'좌측 가슴 단면',white)+label(441,26,'앞쪽 →',ghost);
+ if(stage<2)o+=path(stage?contour.map(p=>project(p,angle)):bind,stage?gold:ghost,1.8,'5 5');
+ const end=stage?bone:anim;
+ const axis=mix(base,end,.2);
+ const tint=stage<2?mint:'#799bb0';
+ o+='<polygon points="'+[base,[axis[0],axis[1]-11],end,[axis[0],axis[1]+11]].join(' ')+'" fill="'+tint+'" fill-opacity=".3" stroke="'+tint+'" stroke-width="2"/>';
+ o+=dot(base,white,6)+dot(end,tint,6)+note(base,137,'본 뿌리',white);
+ if(stage===0){
+  o+=call(surface[Math.floor(surface.length*.28)],77,'의상 단면',white)+call(anim,192,'중심 본',mint);
+ }else if(stage===1){
+  o+=line(base,anim,gold,2,'4 4')+dot(anim,gold,5);
+  const higher=anim[1]<bone[1];
+  o+=call(anim,higher?111:247,'입력',gold)+call(bone,higher?247:111,'솔버 결과',mint);
+ }else{
+  const pts=stage===3?refs:stage>=4?final:driver;
+  if(stage===3)o+=path(particles.map(p=>project(p,angle)),white,2,'4 5');
+  if(stage===4||stage===5){
+   const before=stage===4?refs:driver;
+   o+=path(before,gold,1.6,'4 4');
+   for(let i=1;i<7;i++)o+=line(before[i],pts[i],gold,1.3)+dot(before[i],gold,3.5);
+  }
+  o+=path(pts,stage===3?gold:mint,2);
+  pts.forEach((p,i)=>{o+=i===0||i===7?box(p):dot(p,stage===3?gold:mint,5)});
+  if(stage===2)o+=call(pts[0],62,'고정',gold)+call(pts[4],179,'동적 입자',mint)+call(pts[7],292,'고정',gold);
+  if(stage===3)o+=call(pts[3],102,'기준점',gold)+call(project(particles[5],angle),260,'척추 기준',white);
+  if(stage===4)o+=call(refs[3],100,'RefPos',gold)+call(pts[5],261,'결과',mint);
+  if(stage===5){
+   // Unfold the neighbouring triangle out of the section plane.
+   const a=[367,221],b=[411,118],c=[474,211];
+   const p=mix(mix(a,b,.375),c,.2);
+   o+=line(pts[4],[368,177],ghost,1.5,'4 4')+path([a,b,c,a],mint,2);
+   [a,b,c].forEach((v,i)=>{o+=line(v,p,gold,1.5)+dot(v,mint)+label(v[0],v[1]+(i===1?-12:23),'ABC'[i])});
+   o+=dot(p,white,6)+label(p[0]+15,p[1]-7,'P')+label(420,279,'삼각형 전개',white);
+   o+=call(surface[Math.floor(surface.length*.22)],62,'렌더 표면',white);
+  }
+ }
+ svg.innerHTML=o;
+}
+function select(i){
+ stage=i;const a=steps[i];
+ [...nav.children].forEach((b,n)=>{if(n===i)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current')});
+ ['h2','#body','#formula','#output','#api'].forEach((sel,n)=>$(sel).textContent=a[n+1]);
+ $('#prev').disabled=i===0;$('#next').disabled=i===5;$('#counter').textContent=(i+1)+' / 6';
+ history.replaceState(null,'','#step-'+(i+1));draw();
+}
+steps.forEach((a,i)=>{const b=document.createElement('button');b.textContent=(i+1)+' '+a[0];b.onclick=()=>select(i);nav.append(b)});
+$('#prev').onclick=()=>select(stage-1);$('#next').onclick=()=>select(stage+1);
+function stop(){cancelAnimationFrame(raf);raf=0;$('#play').textContent='재생'}
+function tick(now){if(now-last>=33){range.value=(+range.value+Math.round((now-last)/4))%1000;last=now;draw()}raf=requestAnimationFrame(tick)}
+$('#play').onclick=()=>{if(raf)return stop();last=performance.now();$('#play').textContent='정지';raf=requestAnimationFrame(tick)};
+range.oninput=()=>{stop();draw()};
+new IntersectionObserver(([entry])=>{if(!entry.isIntersecting)stop()}).observe(svg);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+function restoreStep(){select(/^#step-[1-6]$/.test(location.hash)?Number(location.hash.slice(-1))-1:0)}
+window.addEventListener("hashchange",restoreStep);
+restoreStep();
+</script>
+</html>

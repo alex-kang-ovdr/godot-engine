@@ -72,8 +72,8 @@ static func _pack_custom0(verts: PackedVector3Array, armor_flags: PackedFloat32A
 # 24-bit integer: cell origin + diagonal bit, then two 8-bit barycentric weights.
 # The same binding survives index-only render LOD changes and GPU skinning.
 const Chest = preload("res://scripts/chest_dynamics.gd")
-var bone_map: RefCounted
-var smooth_surface := true
+# Optional CPU skin/normal pass for comparison. Default to GPU surface deformation.
+var smooth_surface := false
 var _surface_frames: Array[Dictionary] = []
 var mapped_vertices := 0
 var mapping_bind_us := 0
