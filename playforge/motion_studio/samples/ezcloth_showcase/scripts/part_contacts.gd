@@ -64,6 +64,33 @@ static func toggle(lab, part: String, bone: bool, id: int, vcp := false) -> bool
 	var opts: Dictionary = lab.sim_graphs.overrides[part]
 	var slots: Dictionary = opts.get("colliders",{}).duplicate()
 	slots["vcp" if vcp else ("bone" if bone else "cloth")] = ids
+	return _commit_selection(lab,part,slots)
+
+# One edit and one native rebind for both masks. Bone contacts have no VCP.
+static func cycle(lab, part: String, bone: bool, id: int) -> bool:
+	if bone: return toggle(lab,part,true,id)
+	if id < 0 or not lab.sim_graphs.labels.has(part): return false
+	var d = lab.dynamics
+	if part == "chest" and id >= d.arm_shapes.size() and id < d.garment_shapes.size(): return false
+	var active := selection(lab,part,false)
+	var virtual := vcp_selection(lab,part)
+	if id not in active:
+		active.append(id)
+	elif id not in virtual and lab.sim_graphs.effective_virtual_collision_mode(lab,part) < 2:
+		virtual.append(id)
+	else:
+		active.erase(id)
+		virtual.erase(id)
+	active.sort()
+	virtual.sort()
+	var slots: Dictionary = lab.sim_graphs.overrides[part].get("colliders",{}).duplicate()
+	slots.cloth = active
+	slots.vcp = virtual
+	return _commit_selection(lab,part,slots)
+
+static func _commit_selection(lab, part: String, slots: Dictionary) -> bool:
+	var d = lab.dynamics
+	var opts: Dictionary = lab.sim_graphs.overrides[part]
 	slots.layout = 2
 	var old: Dictionary = opts.duplicate()
 	opts.colliders = slots

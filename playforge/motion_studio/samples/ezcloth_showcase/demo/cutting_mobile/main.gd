@@ -1,6 +1,7 @@
 extends "res://demo/cutting_lab.gd"
 
 var pending := ""
+var _first_draw := -1
 var graph_return_mode := -1
 var editor_view := 0
 const VIEW_CYCLE := [0, 1, 3, 2]
@@ -191,6 +192,8 @@ func _install(data:PackedByteArray) -> void:
 	role = pending
 	pending = ""
 	if role == "shogun":
+		_first_draw = Engine.get_frames_drawn()
+		bridge.preparing()
 		# 쇼군 PCK 마운트 후 LayeredSpring + 가죽 로인클로스 액터를 초기화한다.
 		actor = ShogunActor.new()
 		_stage.add_child(actor)
@@ -206,7 +209,6 @@ func _install(data:PackedByteArray) -> void:
 			sim_graphs.overlay = true
 			_set_view_mode(1)
 		# DEV_ONLY_END
-		_publish()
 		return
 	saved_walk = JSON.parse_string(bridge.loadWalk())
 	if bridge.locked and saved_walk is Dictionary:
@@ -260,6 +262,7 @@ func _graph_metrics() -> Dictionary:
 # DEV_ONLY_END
 
 func _publish(busy: bool = false) -> void:
+	if _first_draw >= 0: return
 	var is_shogun := role == "shogun"
 	var link_val: int = actor.link_count() if is_shogun else actor.hair.link_count()
 	var idle_name: String = actor.current_clip_name() if is_shogun else idle.clip_name
@@ -280,7 +283,6 @@ func _publish(busy: bool = false) -> void:
 	if graph_return_mode >= 0 and not busy:
 		payload["contact_graph"] = sim_graphs.contact_graph(self,sim_graphs.part)
 		payload["contact_bone"] = contact_bone
-		payload["contact_vcp"] = contact_vcp
 		if role != "shogun": payload["contact_ids"] = chest_debug._selected
 	if graph_return_mode >= 0 and not busy:
 		payload.merge({"graph_metrics":_graph_metrics(), "ez_graphs":sim_graphs.editor_graphs(self), "graph_labels":sim_graphs.labels, "graph_dirty":sim_graphs.dirty,
@@ -339,6 +341,11 @@ func _process(_dt:float) -> void:
 			_install(data)
 		return
 	if not actor or not suit: return
+	# Do not unlock input until the first Shogun draw and a subsequent engine tick.
+	if _first_draw >= 0:
+		if Engine.get_frames_drawn() <= _first_draw: return
+		_first_draw = -1
+		_publish()
 	state_time+=_dt
 	if state_time>=0.14 and (sim_graphs.overlay or role != "shogun" or last_depth!=pressure.depth or last_wet!=water.wet or last_hair_wet!=water.hair_wet.wet or (spin!=0 and not paused)):
 		last_depth=pressure.depth
@@ -388,7 +395,6 @@ func _process(_dt:float) -> void:
 					graph_return_mode = -1
 					editor_view = 0
 					contact_bone = false
-					contact_vcp = false
 				_publish()
 			# DEV_ONLY_END
 			"lod":
@@ -398,7 +404,6 @@ func _process(_dt:float) -> void:
 			"contact_tab":
 				if graph_return_mode >= 0:
 					contact_bone = e[1] == "bone" and sim_graphs.part == "chest"
-					contact_vcp = e[1] == "vcp" and role != "shogun"
 					if editor_view == 3: _focus_contacts(true)
 					_publish()
 			"contact_toggle":

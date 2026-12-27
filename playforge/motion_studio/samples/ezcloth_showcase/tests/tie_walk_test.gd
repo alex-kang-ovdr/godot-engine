@@ -11,7 +11,7 @@ func run() -> void:
 	root.add_child(lab)
 	lab.set_physics_process(false)
 	lab.load_actor("eve")
-	for i in 2: lab.gizmo("motion")
+	for i in lab.idle.WALK: lab.gizmo("motion")
 	if lab.idle.CLIP_LABELS[lab.idle.clip_index] != "걷기" or not lab.tie.available:
 		quit(1)
 		return

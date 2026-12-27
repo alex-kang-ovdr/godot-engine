@@ -16,8 +16,9 @@
     return graphs;
   }
   // Overlap the first character transfer with the WebAssembly bootstrap.
-  const initialRole = new URLSearchParams(location.search).get('role') === 'eve' ? 'eve' : 'tachy';
-  let first = fetch('../assets/' + initialRole + '.glb').then(r=>r.ok?r.arrayBuffer():null).catch(()=>null);
+  const requestedRole = new URLSearchParams(location.search).get('role');
+  const initialRole = ['eve','tachy','shogun'].includes(requestedRole) ? requestedRole : 'tachy';
+  let first = initialRole === 'shogun' ? null : fetch('../assets/' + initialRole + '.glb').then(r=>r.ok?r.arrayBuffer():null).catch(()=>null);
   let buffer, busy = false, tool = '', touchStart = null;
   function enqueue(cmd) {
     if (busy) return;
@@ -78,12 +79,13 @@
     // DEV_ONLY_END
     contactMode: new URLSearchParams(location.search).get('contact') || '',
     fail,
+    preparing() { send({type:'cut-preparing'}); },
     state(json) {
       const state = JSON.parse(json);
       tool = state.tool;
       // DEV_ONLY_BEGIN
       const modeKey = state.graph_editing && state.part_view === 3 ?
-        [state.role,state.graph_part,state.contact_bone,state.contact_vcp].join('/') : '';
+        [state.role,state.graph_part,state.contact_bone].join('/') : '';
       if (modeKey !== contactModeKey) { lastTap = contactStart = null; contactModeKey = modeKey; }
       // DEV_ONLY_END
       live?.state(state);
@@ -150,7 +152,7 @@
       enqueue([cmd,value]);
       return;
     }
-    if(cmd==='contact_tab' && ['cloth','bone','contact','leave','vcp'].includes(value)) { enqueue([cmd,value]); return; }
+    if(cmd==='contact_tab' && ['cloth','bone','contact','leave'].includes(value)) { enqueue([cmd,value]); return; }
     if(cmd==='contact_graph' && value && typeof value==='object') {
       if(queue.at(-1)?.[0]===cmd) queue.pop();
       enqueue([cmd,value]);

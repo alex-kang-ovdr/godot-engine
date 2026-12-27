@@ -10,6 +10,7 @@ checkDemo();
 
 const [source, settings, destination = source + '-experiment'] = process.argv.slice(2);
 if (!source || !settings || resolve(source) === resolve(destination)) throw Error('Expected editor directory, saved profile and separate output directory');
+if (existsSync(join(destination,'docs'))) throw Error('Stale docs in release directory. Choose a clean destination.');
 if (!existsSync(settings)) throw Error('Save the tuning profile before publishing.');
 const profile = readProfile(settings);
 if (!profile.walk || !profile.graphs || !Object.keys(profile.graphs).length)

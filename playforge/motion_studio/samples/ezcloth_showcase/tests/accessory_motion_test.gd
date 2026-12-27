@@ -34,7 +34,7 @@ func run() -> void:
 		for mode in ["still","turn","walk"]:
 			lab.set_turn(0)
 			lab.elapsed = 0.0
-			lab.idle.set_clip(2)
+			lab.idle.set_clip(lab.idle.WALK)
 			lab.pose(0.0)
 			h.reset_state()
 			lab.tie.reset()

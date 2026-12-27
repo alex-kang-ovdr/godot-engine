@@ -66,7 +66,7 @@ def hit(triangles, origin, direction):
 
 def rim_points():
     """Mirror chest_dynamics.gd surface_point('eve', row, col) in row-major order."""
-    source = (LOCAL.parent / "scripts/chest_dynamics.gd").read_text(encoding="utf8")
+    source = (LOCAL.parent / "scripts/ezcloth_profiles/chest.gd").read_text(encoding="utf8")
 
     def constant(name):
         value = re.search(rf"^const {name} := (.*?)(?=^[a-zA-Z#]|\Z)", source, re.M | re.S)

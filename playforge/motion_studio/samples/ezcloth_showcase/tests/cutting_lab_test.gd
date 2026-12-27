@@ -164,6 +164,19 @@ func _run() -> void:
 			var mid:Vector2 = lab.camera.unproject_position(cut.center(id,2))
 			var n:int = hair.link_count()
 			check(cut.stroke(lab.camera,mid-Vector2(200,1),mid+Vector2(200,1)) and hair.link_count()<n,"repeat cut")
+		var remaining := 0
+		for s in cut._surfaces: remaining += s.ids.size()
+		for frame in (290 if role == 'eve' else 218): cut.advance(1.0/60)
+		var waiting := 0
+		for s in cut._surfaces: waiting += s.ids.size()
+		check(waiting == remaining and cut.cuts > 0, role+" early repair")
+		for frame in 44: cut.advance(1.0/60)
+		var during := 0
+		for s in cut._surfaces: during += s.ids.size()
+		check(during > remaining and cut.cuts > 0, role+" progressive repair")
+		for frame in 60: cut.advance(1.0/60)
+		check(cut.cuts == 0 and hair.link_count()==lab.links and cut.removed.is_empty(), role+" automatic repair")
+		for s in cut._surfaces: check(s.node.mesh==s.original, role+" original mesh")
 		lab.reset()
 		check(hair.link_count()==lab.links and lab.suit.count==0 and cut.removed.is_empty(),"reset")
 		for s in cut._surfaces: check(s.node.mesh==s.original,"reset mesh")

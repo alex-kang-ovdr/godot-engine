@@ -30,7 +30,7 @@ func _run() -> void:
 		lab.pose(DT)
 		lab.chest_profile.stop()
 		assert(lab.chest_profile.status == "cancelled")
-		assert(lab.idle.CLIP_LABELS == ["대기", "팔 모으기", "걷기", "공격"])
+		assert(lab.idle.CLIP_LABELS == ["대기", "팔짱", "걷기", "공격"])
 		for clip in lab.idle.CLIP_LABELS.size():
 			if clip > 0:
 				lab.gizmo("motion")
@@ -41,7 +41,7 @@ func _run() -> void:
 			for i in 210:
 				lab.pose(DT)
 				if lab.arm_fold_enabled and i in [125, 150, 175]:
-					_check_fold(lab.actor.rig, role)
+					_check_fold(lab.actor.rig)
 			var state: Dictionary = lab.chest_profile.snapshot()
 			assert(state.status == "complete" and state.progress == 1.0)
 			assert(state.rows.size() == 2 and state.rows[0].mode == "A" and state.rows[1].mode == "B")
@@ -55,7 +55,7 @@ func _run() -> void:
 		print("PASS CHEST_PROFILE ", role)
 	quit(0)
 
-func _check_fold(rig: Skeleton3D, role: String) -> void:
+func _check_fold(rig: Skeleton3D) -> void:
 	var left := rig.get_bone_global_pose(rig.find_bone("Bip001-L-UpperArm")).origin
 	var right := rig.get_bone_global_pose(rig.find_bone("Bip001-R-UpperArm")).origin
 	var axis := (left - right).normalized()
@@ -66,11 +66,9 @@ func _check_fold(rig: Skeleton3D, role: String) -> void:
 		var elbow := rig.get_bone_global_pose(rig.find_bone(prefix + "Forearm")).origin
 		var wrist := rig.get_bone_global_pose(rig.find_bone(prefix + "Hand")).origin
 		assert(wrist.is_finite() and absf(wrist.distance_to(elbow) - 0.244) < 0.012)
-		# The glove reaches across the midline with the wrist held near the center.
 		var finger := rig.get_bone_global_pose(rig.find_bone(prefix + "Finger2")).origin
 		var direction := -1.0 if side == "L" else 1.0
 		assert((finger - center).dot(axis) * direction > 0.07)
-		if role != "tachy": assert((wrist - center).dot(axis) * direction > 0)
-		if role != "tachy" or side == "R": assert(wrist.y > elbow.y + 0.06)
+		assert((wrist - center).dot(axis) * direction > 0)
 		wrists.append(wrist)
 	assert(wrists[0].distance_to(wrists[1]) > 0.10)

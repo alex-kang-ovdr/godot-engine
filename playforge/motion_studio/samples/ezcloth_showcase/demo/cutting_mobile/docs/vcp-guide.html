@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>가상 충돌점 개선안 | EzCloth</title>
+<style>
+:root{color-scheme:dark;--ink:#ecf3fb;--dim:#adc0d2;--rule:#33485c;--point:#6be4c5;--warn:#ffca78;--panel:#112333;--base:#0d141d}
+*{box-sizing:border-box}body{background:var(--base);color:var(--ink);margin:0;font:15px/1.6 system-ui,sans-serif;word-break:keep-all}
+main{max-width:1080px;margin:auto;padding:clamp(12px,3vw,30px)}
+h1,h2,p,figure{margin:0}h1{font-size:clamp(21px,3vw,30px);letter-spacing:-.04em}h2{font-size:21px;line-height:1.4}
+.intro,summary,small{color:var(--dim)}.intro{font-size:14px;margin:4px 0 14px}
+nav{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;margin-bottom:18px}
+button{font:inherit;font-size:14px;color:var(--ink);border:1px solid var(--rule);background:transparent;border-radius:6px;min-height:40px;padding:5px 12px;cursor:pointer}
+nav button{padding:4px;font-size:13px}
+button[aria-current]{background:var(--point);color:var(--base);border-color:transparent}button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
+article{display:grid;grid-template-columns:1.45fr 1fr;align-items:center;gap:24px}
+figure{background:var(--panel);padding:14px;border-radius:10px}
+svg{display:block;width:100%;font:16px system-ui,sans-serif}svg text{fill:var(--ink)}
+figcaption{font-size:14px;text-align:center;color:var(--point);min-height:2em;font-variant-numeric:tabular-nums}
+label,footer{display:flex;align-items:center;gap:10px}label{font-size:14px;border-top:1px solid var(--rule);padding-top:8px}
+input{width:0;flex:1;accent-color:var(--point);min-height:32px;margin:0}
+output{min-width:48px;text-align:right;font-variant-numeric:tabular-nums}
+section p{margin-top:12px;color:var(--dim)}b{font-weight:600;color:var(--ink)}#trade b{color:var(--warn)}
+footer{justify-content:space-between;padding:14px 0}details{border-top:1px solid var(--rule);padding:12px 0;font-size:14px}summary{cursor:pointer}details p{margin-top:10px}code{overflow-wrap:anywhere}
+@media(max-width:760px){nav{grid-template-columns:repeat(3,1fr);margin-bottom:12px}article{grid-template-columns:1fr;gap:16px}figure{padding:10px}svg{max-width:500px;margin:auto}h2{font-size:19px}section p{margin-top:7px;font-size:14px}figcaption,label{font-size:13px}}
+</style>
+<main>
+<h1>가상 충돌점(VCP) 개선안</h1>
+<p class="intro">입자 사이의 빈틈을 어디까지 검사할까? 아래 그림은 설계 예시이며 실제 솔버 설정은 바뀌지 않습니다.</p>
+<nav aria-label="개선 항목"></nav>
+<article>
+<figure>
+<svg viewBox="0 0 460 258" role="img" aria-labelledby="title"></svg>
+<figcaption aria-live="polite"></figcaption>
+<label><span></span><input type="range" min="0" step="1"><output></output></label>
+</figure>
+<section aria-live="polite"><h2></h2><p id="now"></p><p id="plan"></p><p id="trade"></p></section>
+</article>
+<footer><button id="prev">이전</button><small></small><button id="next">다음</button></footer>
+<details><summary>비교 기준과 구현 순서</summary>
+<p>가상 충돌점은 실제 입자의 위치를 보간한 검사 지점입니다. 충돌하면 원래 입자에 보정을 나눠 주므로 가상점 자체의 질량이나 별도 적분 단계가 필요하지 않습니다.</p>
+<p><b>P0</b> 활성 마스크와 밀도를 먼저 정합니다. <b>P1</b> 선택한 패턴과 보정 대상은 메시를 준비할 때 계산합니다. <b>P2</b> 프레임마다 검사할 충돌체를 줄이고 이전 접촉을 재사용합니다.</p>
+<p>Havok Cloth 2015.1 매뉴얼 3609~3612쪽과 <code>hclMeshGraph.cpp</code>에서 입자별 밀도, 선택 범위와 소유권을 확인했습니다. EzCloth 비교 기준은 <code>extension.cpp</code>의 <code>cook_vcp()</code>, <code>project_virtual()</code> 및 <code>collision_set.hpp</code>입니다. 팬 경계 상자와 접촉 캐시는 EzCloth에 제안하는 최적화입니다.</p>
+<p>그림의 개수는 예시 메시를 기준으로 계산합니다. 실제 성능은 같은 모션에서 후보 수, 접촉 시간, 최대 관통 깊이와 떨림을 함께 측정해야 합니다.</p>
+</details>
+<script>
+const pages=[
+['density','입자별 밀도','필요한 곳에 가상점을 더 놓기','centroid 모드는 삼각형마다 중심점 한 개를 검사합니다. 작은 충돌체가 두 점 사이를 지나갈 수 있습니다.','입자마다 밀도를 지정합니다. 모서리는 양 끝의 최댓값, 면 내부는 세 꼭짓점의 최댓값으로 분할합니다. 그림은 세 꼭짓점에 같은 값을 준 경우입니다.','밀도 1은 중심점만, 2는 세 중점만 만듭니다. 3부터는 모서리와 내부를 함께 세분합니다.','밀도',0,5,3],
+['mask','활성 마스크','접촉이 잦은 영역만 검사하기','충돌체별 VCP 허용 여부와 실제 입자의 충돌 플래그를 확인합니다. 실제 입자 충돌을 유지하면서 가상점만 끌 독립 영역 설정은 없습니다.','실제 입자에 별도의 VCP 마스크를 칠합니다. 예시에서는 세 꼭짓점이 모두 활성인 면에만 중심점을 만듭니다.','경계에서 검사가 빠질 수 있습니다. 손이나 팔의 이동 범위보다 한 줄 넓게 칠한 뒤 관통을 확인합니다.','활성 열',0,5,2],
+['patterns','패턴 사전','보간 가중치 한 벌을 여러 면에서 공유하기','현재 사전에는 중점과 무게중심 두 패턴이 있습니다. 많은 위치를 모두 개별 저장하면 데이터가 늘어납니다.','밀도별 가중치 목록을 한 번 만들고 각 면은 패턴 번호로 가중치를 참조합니다. 예시는 밀도 4의 면 내부 세 점을 같은 순서로 배치합니다.','위치 계산과 충돌 검사는 점마다 필요합니다. 줄어드는 것은 중복된 가중치 저장량입니다.','공유 면 수',1,5,3],
+['owner','보정 대상','고정점 옆에서 보정이 몰리지 않게 하기','현재는 역질량과 보간 가중치로 보정을 나눕니다. 제한 모드에서는 실제 접촉을 우선하고 입자별로 가장 큰 가상점 보정만 남깁니다.','바인딩할 때 각 가상점과 가장 가까운 이동 가능 입자를 연결합니다. 소유 입자별로 후보를 묶고 최종 보정은 기존 역질량 분배를 유지합니다.','고정 상태나 절단으로 연결이 바뀌면 해당 묶음을 갱신해야 합니다. 모든 입자가 고정되면 이 점은 제외합니다.','고정 입자',0,3,1],
+['bounds','팬 경계 상자','멀리 있는 충돌체를 묶음 단위로 거르기','하나의 입자를 공유하는 모서리와 면을 팬으로 묶습니다. 현재 각 가상점에서 충돌체별 범위를 확인합니다.','팬 전체를 감싸는 축 정렬 경계 상자(AABB)를 만듭니다. 상자와 겹친 충돌체만 각 가상점에서 정밀 검사합니다.','실제 적용 시 입자 반경과 이동 여유를 더해야 합니다. 작은 팬은 상자 계산 비용이 더 클 수 있습니다.','원 위치',0,100,46],
+['history','접촉 이력','지난 프레임의 접촉을 먼저 확인하기','이전 위치는 속도와 마찰 계산에 사용합니다. 가상점과 충돌체의 조합을 다음 프레임의 우선 후보로 저장하지는 않습니다.','가상점 ID와 충돌체 ID를 저장합니다. 다음 스텝에서 거리와 방향을 다시 검사하고 유효한 후보부터 풉니다. 새 접촉 후보도 계속 검사합니다.','떨어진 점에는 이전 보정을 적용하지 않습니다. 절단, LOD 전환, 충돌체 교체 시 관련 기록을 비웁니다.','프레임',1,6,3]
+];
+const $=s=>document.querySelector(s),bar=$('input'),nav=$('nav'),svg=$('svg');
+const green='var(--point)',gold='var(--warn)',ink='var(--ink)',dim='var(--dim)',rule='var(--rule)';
+const tri=[[84,199],[230,39],[376,199]];
+const mix=(a,b,t)=>a.map((x,i)=>x+(b[i]-x)*t);
+const path=(p,c=dim,w=2,d='')=>'<polyline points="'+p.join(' ')+'" fill="none" stroke="'+c+'" stroke-width="'+w+'" stroke-dasharray="'+d+'"/>';
+const dot=([x,y],c,r=5)=>'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"/>';
+const box=([x,y],c)=>'<rect x="'+(x-6)+'" y="'+(y-6)+'" width="12" height="12" fill="'+c+'"/>';
+const txt=(x,y,t,c=ink)=>'<text x="'+x+'" y="'+y+'" text-anchor="middle" style="fill:'+c+'">'+t+'</text>';
+const face=p=>path([...p,p[0]])+p.map(v=>dot(v,ink,6)).join('');
+const bary=(p,w)=>[0,1].map(j=>p.reduce((sum,v,i)=>sum+v[j]*w[i],0));
+const center=p=>bary(p,[1/3,1/3,1/3]);
+let page=0;
+function draw(){
+ const n=+bar.value;
+ let g='',result='';
+ if(page===0){
+  const edge=[],inside=[];
+  for(let i=0;i<3;i++)for(let k=1;k<n;k++)edge.push(mix(tri[i],tri[(i+1)%3],k/n));
+  if(n===1)inside.push(center(tri));
+  for(let i=1;i<n;i++)for(let j=1;j<n-i;j++)inside.push(bary(tri,[i/n,j/n,1-(i+j)/n]));
+  g=face(tri)+edge.map(v=>dot(v,green)).join('')+inside.map(v=>dot(v,gold)).join('');
+  g+=txt(100,240,'● 실제 입자')+txt(230,240,'● 모서리',green)+txt(360,240,'● 면 내부',gold);
+  result='모서리 '+edge.length+'개 + 내부 '+inside.length+'개 = 가상점 '+(edge.length+inside.length)+'개';
+ }else if(page===1){
+  const point=(x,y)=>[45+x*74,30+y*61];
+  for(let x=0;x<5;x++)for(let y=0;y<3;y++){
+   const a=point(x,y),b=point(x+1,y),c=point(x,y+1),d=point(x+1,y+1);
+   g+=path([a,b,d,c,a],rule)+path([b,c],rule);
+   if(x<n)g+=dot(center([a,b,c]),green)+dot(center([b,c,d]),green);
+  }
+  for(let x=0;x<=5;x++)for(let y=0;y<=3;y++)g+=box(point(x,y),n&&x<=n?green:dim);
+  g+=txt(230,244,'■ 실제 입자 24개 유지     ● 활성 가상점',dim);
+  result='전체 30개 중 '+n*6+'개 검사 · '+(30-n*6)+'개 생략';
+ }else if(page===2){
+  const weights=[[.5,.25,.25],[.25,.5,.25],[.25,.25,.5]];
+  const pattern=p=>face(p)+weights.map((w,i)=>dot(bary(p,w),i===0?gold:green,4)).join('');
+  g+=pattern([[39,107],[107,28],[175,107]])+txt(307,54,'면 내부 패턴 한 벌')+txt(307,86,'½ A + ¼ B + ¼ C',gold);
+  for(let i=0;i<n;i++){
+   const x=230+(i-(n-1)/2)*88;
+   g+=path([[230,120],[x,151]],dim,1.5)+pattern([[x-37,225],[x,156],[x+37,225]]);
+  }
+  result='가중치 세트 '+3*n+'개 → 3개 공유 · 검사점 '+3*n+'개';
+ }else if(page===3){
+  const p=bary(tri,[.65,.25,.1]);
+  const candidates=tri.slice(n).sort((a,b)=>Math.hypot(a[0]-p[0],a[1]-p[1])-Math.hypot(b[0]-p[0],b[1]-p[1]));
+  g=path([...tri,tri[0]],dim);
+  for(const v of candidates)g+=path([p,v],v===candidates[0]?green:rule,v===candidates[0]?4:2,'6 4');
+  tri.forEach((v,i)=>{g+=(i<n?box(v,gold):dot(v,ink,7))+txt(v[0],v[1]+(i===1?-15:26),'ABC'[i],i<n?gold:ink)});
+  g+=dot(p,green,7)+txt(322,66,'■ 고정',gold)+txt(337,93,'● 가상점',green);
+  result=candidates.length?'소유 입자 '+ 'ABC'[tri.indexOf(candidates[0])]+' · 이동 가능 '+candidates.length+'개':'이동 가능한 입자가 없어 검사 제외';
+ }else if(page===4){
+  const a=[193,190],ring=[[94,151],[108,83],[180,49],[248,74],[285,135]];
+  const x=29+4*n,y=106,r=25,over=x+r>=84&&x-r<=295;
+  g=path([[84,39],[295,39],[295,200],[84,200],[84,39]],over?green:dim,2,'7 5')+path(ring);
+  ring.forEach((v,i)=>{g+=path([a,v])+dot(v,ink);if(i)g+=dot(center([a,ring[i-1],v]),over?green:dim,6)});
+  g+=dot(a,ink,7)+'<circle cx="'+x+'" cy="'+y+'" r="'+r+'" stroke="'+gold+'" stroke-width="3" fill="none"/>'+txt(230,239,'점선은 팬 범위, 원은 충돌체');
+  result=over?'범위 겹침 · 가상점 4개 정밀 검사':'범위 밖 · 가상점 4개 검사 생략';
+ }else{
+  const seq=[86,141,195,249,303,367],y=[77,112,124,114,84,53],at=i=>[seq[i],y[i]];
+  g+=path([[35,135],[425,135]],gold,4)+txt(230,164,'충돌체 표면',gold);
+  for(let i=0;i<6;i++){
+   if(i)g+=path([at(i-1),at(i)],dim,1.5,'4 4');
+   g+=dot(at(i),i===n-1?green:dim,i===n-1?8:4)+txt(seq[i],210,i+1,i===n-1?green:dim);
+  }
+  g+='<circle cx="'+seq[n-1]+'" cy="'+y[n-1]+'" r="24" fill="none" stroke="'+green+'" stroke-width="2"/>'+txt(230,244,'프레임별 가상점 위치');
+  result=['접촉 전','새 접촉 기록','이전 후보 재검사','이전 후보 재검사','분리 감지 · 기록 삭제','이전 접촉 없음'][n-1];
+ }
+ $('output').textContent=page===4?n+'%':n;
+ $('figcaption').textContent=result;
+ svg.innerHTML='<title id="title">'+pages[page][2]+' — '+result+'</title>'+g;
+}
+function show(){
+ page=Math.max(0,pages.findIndex(p=>p[0]===location.hash.slice(1)));
+ const [id,name,heading,now,plan,trade,control,min,max,val]=pages[page];
+ [...nav.children].forEach((el,i)=>i===page?el.setAttribute('aria-current','step'):el.removeAttribute('aria-current'));
+ $('h2').textContent=heading;
+ for(const [sel,key,v] of [['#now','현재',now],['#plan','제안',plan],['#trade','주의',trade]])$(sel).innerHTML='<b>'+key+'</b> '+v;
+ $('label span').textContent=control;bar.min=min;bar.max=max;bar.value=val;
+ $('#prev').disabled=!page;$('#next').disabled=page===5;
+ $('small').textContent='P'+Math.floor(page/2)+' 개선안  '+(page+1)+' / 6';draw();
+}
+function go(i){if(pages[i])location.hash=pages[i][0]}
+pages.forEach(([id,name],i)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>go(i);nav.append(b)});
+$('#prev').onclick=()=>go(page-1);$('#next').onclick=()=>go(page+1);bar.oninput=draw;
+addEventListener('hashchange',show);show();
+</script>
+</html>

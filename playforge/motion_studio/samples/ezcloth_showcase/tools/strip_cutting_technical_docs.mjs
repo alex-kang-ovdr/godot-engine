@@ -24,7 +24,7 @@ function removeUniqueRange(html, startMarker, endMarker, label) {
 export function stripCuttingTechnicalDocs(html) {
   let release = removeUniqueRange(
     html,
-    '    /* 기술 설명 발표자료 버튼과 모달 뷰어 */',
+    '    #tech-docs-modal {',
     '    main {',
     'technical description CSS'
   );
@@ -42,5 +42,5 @@ export function stripCuttingTechnicalDocs(html) {
   release = release.replaceAll('./docs/img/loading-', './assets/loading-');
   const remaining = release.match(/tech-docs|data-doc|DOC_URLS|\.\/docs\//);
   if (remaining) throw new Error(`Technical description reference remains: ${remaining[0]}`);
-  return release;
+  return release.replace('    /* 기술 설명 발표자료 버튼과 모달 뷰어 */', '').replaceAll('docs-btn', 'header-btn');
 }

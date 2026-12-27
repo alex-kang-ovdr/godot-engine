@@ -25,11 +25,43 @@ func run() -> void:
 				var ids := Contacts.selection(lab,part,false)
 				assert(not ids.is_empty())
 				assert(lab.chest_debug.solids.visible)
+				if part == "chest":
+					var debug = lab.chest_debug
+					var palm := 20
+					var original := Contacts.vcp_selection(lab,part).has(palm)
+					for step in 3:
+						var was_active := palm in Contacts.selection(lab,part,false)
+						var was_virtual := palm in Contacts.vcp_selection(lab,part)
+						assert(Contacts.cycle(lab,part,false,palm))
+						lab._focus_contacts(true)
+						assert((palm in Contacts.selection(lab,part,false)) == (not was_virtual))
+						assert((palm in Contacts.vcp_selection(lab,part)) == (was_active and not was_virtual))
+					assert(original == Contacts.vcp_selection(lab,part).has(palm))
+					var before := Contacts.vcp_selection(lab,part).has(palm)
+					assert(debug.solids.get_child(palm).material_override == (debug._virtual if before else debug._active))
+					assert(Contacts.toggle(lab,part,false,palm,true))
+					lab._focus_contacts(true)
+					assert(debug.solids.get_child(palm).material_override == (debug._active if before else debug._virtual))
+					assert(g.change(lab,"ez_virtual_collision_mode_set",{"part":part,"value":2}))
+					lab._focus_contacts(true)
+					assert(debug._vcp_ids.is_empty() and debug.solids.get_child(palm).material_override == debug._active)
+					assert(g.change(lab,"ez_virtual_collision_mode_set",{"part":part,"value":-1}))
+					assert(Contacts.toggle(lab,part,false,palm,true))
+					lab._focus_contacts(true)
 				var id: int = ids[0]
 				var screen: Vector2 = lab.camera.unproject_position(lab.chest_debug.solids.get_child(id).global_position)
-				assert(lab.chest_debug.pick(lab.camera,screen) >= 0)
+				var picked: int = lab.chest_debug.pick(lab.camera,screen)
+				assert(picked >= 0)
+				var original_color = lab.chest_debug.solids.get_child(picked).material_override
+				for step in 3:
+					var previous = lab.chest_debug.solids.get_child(picked).material_override
+					assert(lab.toggle_contact(screen))
+					assert(lab.chest_debug.solids.get_child(picked).material_override != previous)
+				assert(lab.chest_debug.solids.get_child(picked).material_override == original_color)
 				assert(Contacts.toggle(lab,part,false,id))
 				assert(id not in Contacts.selection(lab,part,false))
+				lab._focus_contacts(true)
+				assert(lab.chest_debug.solids.get_child(id).material_override == lab.chest_debug._inactive)
 				if part == "chest":
 					assert(id in Contacts.selection(lab,part,true))
 					assert(Contacts.toggle(lab,part,true,1))

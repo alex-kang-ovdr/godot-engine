@@ -11,6 +11,9 @@ const DEBRIS := {
 	"enableStandard":false, "enableStretch":false, "enableBend":false,
 	"enableDistanceSpring":false, "simulationMethod":1, "stiffness":0.0,
 	"targetFramerate":60, "particleMass":1.0, "damping":0.027}
+const REPAIR_DELAY := 5.0
+const REPAIR_TIME := 1.5
+const REPAIR_STEPS := 30
 const MAX_DT := 0.05
 const FLAP_WIDTH := 0.11
 const TEAR := {

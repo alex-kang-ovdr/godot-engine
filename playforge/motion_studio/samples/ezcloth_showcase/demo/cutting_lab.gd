@@ -38,13 +38,14 @@ var cloth_view := preload("res://scripts/cloth_view.gd").new()
 var sim_graphs := preload("res://scripts/sim_graphs.gd").new()
 var chest_debug_enabled := false
 var contact_bone := false
-var contact_vcp := false
 const PartContacts = preload("res://scripts/part_contacts.gd")
 
 func _focus_contacts(editing: bool) -> void:
 	var part: String = sim_graphs.part
 	sim_graphs.bone_focus = editing and part == "chest" and contact_bone
+	var vcp_enabled := editing and not sim_graphs.bone_focus and sim_graphs.effective_virtual_collision_mode(self,part) < 2
 	if role == "shogun":
+		actor.panel_debug.editor_vcp = vcp_enabled
 		actor.editor_colliders(part, editing)
 		return
 	if not editing or not dynamics:
@@ -54,11 +55,8 @@ func _focus_contacts(editing: bool) -> void:
 	var ids := PartContacts.selection(self,part,bone)
 	if bone and not dynamics.bone_options.enabled: ids = []
 	var skip := range(dynamics.arm_shapes.size(),dynamics.garment_shapes.size()) if part == "chest" else []
-	if contact_vcp and not bone:
-		var count: int = dynamics.garment_shapes.size() + actor.hair.ten.tail_shapes.size() + 1
-		skip = range(count).filter(func(id): return id not in ids)
-		ids = PartContacts.vcp_selection(self,part)
-	chest_debug.focus(true,ids,skip)
+	var virtual_ids := PartContacts.vcp_selection(self,part) if vcp_enabled else []
+	chest_debug.focus(true,ids,skip,virtual_ids)
 
 func toggle_contact(point: Vector2) -> bool:
 	if not sim_graphs.overlay or sim_graphs.part_view != 3: return false
@@ -74,7 +72,7 @@ func toggle_contact(point: Vector2) -> bool:
 	var bone := part == "chest" and contact_bone
 	if bone and not dynamics.bone_options.enabled: return false
 	var id: int = chest_debug.pick(camera,point)
-	if id < 0 or not PartContacts.toggle(self,part,bone,id,contact_vcp and not bone): return false
+	if id < 0 or not PartContacts.cycle(self,part,bone,id): return false
 	_focus_contacts(true)
 	return true
 
@@ -438,6 +436,7 @@ func _replace_chest(value: String, mask: int, level: int = -1, graph_edit: Varia
 		if not sim_graphs.set_virtual_lod(self,level,true): push_warning("Could not apply virtual collision LOD")
 		_apply_cloth_slomo()
 	pose()
+	if sim_graphs.overlay and sim_graphs.part_view == 3: _focus_contacts(true)
 	hud.queue_redraw()
 	return true
 

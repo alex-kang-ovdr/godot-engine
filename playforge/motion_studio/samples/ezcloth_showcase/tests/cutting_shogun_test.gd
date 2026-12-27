@@ -272,6 +272,12 @@ func _run() -> void:
 		if render:
 			await RenderingServer.frame_post_draw
 			root.get_texture().get_image().save_png(out.path_join("shogun_loincloth_upper_cut.png"))
+		for frame in 280: lab.hair_cut.advance(1.0/60)
+		check(count_strip_tris(sid_lc) == tris_after2, "recut should restart delay")
+		for frame in 56: lab.hair_cut.advance(1.0/60)
+		check(count_strip_tris(sid_lc) > tris_after2 and lab.hair_cut.cuts > 0, "loincloth progressive repair")
+		for frame in 50: lab.hair_cut.advance(1.0/60)
+		check(lab.actor.cut_strips.is_empty() and count_strip_tris(sid_lc) == init_lc_tris, "loincloth automatic repair")
 		lab.reset()
 		check(lab.actor.link_count() == total_links and count_strip_tris(sid_lc) == init_lc_tris, "shogun loincloth reset failed")
 		lab.framing(false)
@@ -399,6 +405,8 @@ func _run() -> void:
 	if render:
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png(out.path_join("shogun_hair_cut.png"))
+	for frame in 391: lab.hair_cut.advance(1.0 / 60.0)
+	check(lab.hair_cut.cuts == 0 and lab.actor.link_count() == total_links and lab.actor.cut_hair_lanes.is_empty(), "shogun hair automatic repair")
 	lab.reset()
 	check(lab.actor.link_count() == total_links and lab.hair_cut.debris.is_empty() and lab.hair_cut.hanging_flaps.is_empty(), "shogun hair reset failed")
 

@@ -7,6 +7,8 @@ const HULL := Color(0.17, 0.91, 0.76, 0.27)
 var solids := Node3D.new()
 var _solid_material := StandardMaterial3D.new()
 var _driver_id := 0
+var _virtual := StandardMaterial3D.new()
+var _vcp_ids := []
 var _active := StandardMaterial3D.new()
 var _inactive := StandardMaterial3D.new()
 var _focus := false
@@ -14,9 +16,10 @@ var _selected := []
 var _skip := []
 var _faces: Array[PackedVector3Array] = []
 
-func focus(enabled: bool, selected: Array, skip: Array = []) -> void:
+func focus(enabled: bool, selected: Array, skip: Array = [], vcp_ids: Array = []) -> void:
 	_focus = enabled
 	_selected = selected
+	_vcp_ids = vcp_ids
 	_skip = skip
 	_tint()
 
@@ -24,7 +27,11 @@ func _tint() -> void:
 	for i in solids.get_child_count():
 		var item := solids.get_child(i) as MeshInstance3D
 		item.visible = not _focus or i not in _skip
-		item.material_override = (_active if i in _selected else _inactive) if _focus else _solid_material
+		var mat := _solid_material
+		if _focus:
+			mat = _inactive
+			if i in _selected: mat = _virtual if i in _vcp_ids else _active
+		item.material_override = mat
 
 func pick(camera: Camera3D, point: Vector2) -> int:
 	if not _focus or not solids.is_visible_in_tree(): return -1
@@ -59,10 +66,12 @@ var view_mode := 4
 
 func _ready() -> void:
 	add_child(solids)
-	for mat in [_active,_inactive]:
+	for mat in [_active,_inactive,_virtual]:
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.no_depth_test = true
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_virtual.albedo_color = Color(1.0,0.62,0.10,0.58)
+	_virtual.render_priority = 2
 	_active.albedo_color = Color(0.06,0.96,0.76,0.46)
 	_active.render_priority = 1
 	_inactive.albedo_color = Color(0.57,0.63,0.72,0.16)

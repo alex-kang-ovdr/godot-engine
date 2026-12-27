@@ -10,6 +10,8 @@ const Cloth = preload("res://addons/motion_studio_ezcloth/runtime/cloth.gd")
 var actor
 var hair
 var cuts := 0
+var _cut_age := 0.0
+var _repair_step := 0
 # 일부만 잘려 매달린 채 진자·바람 물리 시뮬레이션 중인 조각 목록.
 var partial_cuts := 0
 var hanging_flaps: Array[Dictionary] = []
@@ -241,6 +243,14 @@ func _group_cards(ids: PackedInt32Array, owners: PackedInt32Array) -> void:
 	for v in owners.size(): owners[v] = winner.get(root[v],-1)
 
 func reset() -> void:
+	_restore_meshes()
+	if not _is_shogun: hair.reset_state()
+
+func _restore_meshes() -> void:
+	_cut_age = 0.0
+	_repair_step = 0
+	for s in _surfaces:
+		s.erase("repair")
 	for f in hanging_flaps:
 		if is_instance_valid(f.node): f.node.free()
 	hanging_flaps.clear()
@@ -275,7 +285,6 @@ func reset() -> void:
 	_limits.clear()
 	cuts = 0
 	detached_triangles = 0
-	hair.reset_state()
 
 func _head() -> Transform3D:
 	return actor.rig.global_transform * actor.rig.get_bone_global_pose(hair.head_bone)
@@ -446,6 +455,13 @@ func _classify_strip_cut(id: int, cam: Camera3D, start: Vector2, end: Vector2, b
 
 func stroke(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 	if start.distance_to(end) < 4: return false
+	var hit := _cut(cam, start, end)
+	if hit:
+		_cut_age = 0.0
+		_repair_step = 0
+	return hit
+
+func _cut(cam: Camera3D, start: Vector2, end: Vector2) -> bool:
 	# 기존 절단선의 연결 폭을 먼저 갱신한다.
 	if _sever_hanging_flaps(cam, start, end):
 		return true
@@ -1022,6 +1038,7 @@ func _split_surface(s: Dictionary, cam: Camera3D, start: Vector2, blade: Vector2
 		var is_partial := bool(info.get("partial", false))
 		var pivot: Vector3 = (info.get("hinge_world", center(id, row)) as Vector3) if is_partial else center(id, row)
 		var indices: PackedInt32Array = pieces[id].duplicate()
+		_queue_repair(s, indices, screen_pts, start, blade)
 		detached_triangles += indices.size() / 3
 		var part := MeshInstance3D.new()
 		var mesh := ArrayMesh.new()
@@ -1162,7 +1179,51 @@ func _detach(node: Node3D, launch: Vector3) -> void:
 		return
 	debris.append({"node":node, "cloth":cloth, "rest":rest, "age":0.0})
 
+# Group the missing skinned triangles once, in order from the blade to the tip.
+# The original vertex attributes and bone bindings stay in s.arr.
+func _queue_repair(s: Dictionary, ids: PackedInt32Array, points: PackedVector2Array, start: Vector2, blade: Vector2) -> void:
+	var depth := PackedFloat32Array()
+	var far := 0.0001
+	for k in range(0, ids.size(), 3):
+		var p := (points[ids[k]] + points[ids[k+1]] + points[ids[k+2]]) / 3.0
+		var d := absf(blade.cross(p - start))
+		depth.append(d)
+		far = maxf(far, d)
+	if not s.has("repair"):
+		s.repair = []
+		for i in Profile.REPAIR_STEPS: s.repair.append(PackedInt32Array())
+	var bands: Array = s.repair
+	for i in depth.size():
+		var slot := mini(int(depth[i] / far * Profile.REPAIR_STEPS), Profile.REPAIR_STEPS - 1)
+		for j in 3: bands[slot].append(ids[3*i+j])
+
+func _repair(dt: float) -> void:
+	_cut_age += dt
+	if _cut_age < Profile.REPAIR_DELAY: return
+	var progress := (_cut_age - Profile.REPAIR_DELAY) / Profile.REPAIR_TIME
+	if progress >= 0.999999:
+		_restore_meshes()
+		return
+	var step := int(progress * Profile.REPAIR_STEPS)
+	if step <= _repair_step: return
+	if _repair_step == 0:
+		for flap in hanging_flaps:
+			if is_instance_valid(flap.node): flap.node.free()
+		hanging_flaps.clear()
+	var changed := {}
+	for s in _surfaces:
+		if not s.has("repair"): continue
+		for i in range(_repair_step, step):
+			var band: PackedInt32Array = s.repair[i]
+			if band.is_empty(): continue
+			s.ids.append_array(band)
+			s.repair[i] = PackedInt32Array()
+			changed[s.node] = s.original
+	for node in changed: _rebuild_hair(node, changed[node])
+	_repair_step = step
+
 func advance(dt: float) -> void:
+	if cuts > 0 and dt > 0.0: _repair(dt)
 	if not hanging_flaps.is_empty() and dt > 0.0:
 		var wind_w: Vector3 = actor.last_wind_vec if _is_shogun else (hair.last_wind_vec if hair else Vector3.ZERO)
 		for flap in hanging_flaps:
