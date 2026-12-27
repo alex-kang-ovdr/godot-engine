@@ -114,6 +114,9 @@ var _feather_mount := {}
 # Per-frame simulation state
 var stage_xf := Transform3D.IDENTITY
 var stage_yaw := 0.0
+# Cut panels must share the exact frame and collider sample of their source sheet.
+var cloth_stage_frame := Transform3D.IDENTITY
+var cloth_stage_shapes: Array = []
 var stage_jump_y := 0.0
 var world_rot: Array[Quaternion] = []
 var world_pos := PackedVector3Array()
@@ -1281,14 +1284,15 @@ func step(clip_key: String, time: float, dt: float, reset: bool, enable_straps :
 	var sxf_inv := stage_xf.affine_inverse() if use_stage else Transform3D.IDENTITY
 	var sim_targets_w := stage_xf * sim_targets if use_stage else sim_targets
 	var shapes_w := _xf_shapes(active_shapes, stage_xf) if use_stage else active_shapes
-	var solver_frame := pelvis_frame
-	if use_stage:
+	cloth_stage_frame = pelvis_frame
+	cloth_stage_shapes = shapes_w
+	if use_stage or not is_zero_approx(stage_yaw):
 		var wdr := clampf(float(sim_settings.get("worldDampingRotation", 0.0)), 0.0, 1.0)
 		var wdl := clampf(float(sim_settings.get("worldDampingLocation", 0.0)), 0.0, 1.0)
 		var damp_xf := Transform3D(Basis(Vector3.UP, stage_yaw * wdr), Vector3(0.0, stage_jump_y * wdl, 0.0))
-		solver_frame = damp_xf * pelvis_frame
+		cloth_stage_frame = damp_xf * pelvis_frame
 
-	if not cloak_cloth.step(sim_targets_w, solver_frame, shapes_w, dt, reset):
+	if not cloak_cloth.step(sim_targets_w, cloth_stage_frame, cloth_stage_shapes, dt, reset):
 		last_error = "EzClothSolver step failed"
 		return false
 	sim_points = sxf_inv * cloak_cloth.points if use_stage else cloak_cloth.points

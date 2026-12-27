@@ -70,8 +70,8 @@ func set_graphs(kind: String, curves: Dictionary, active: String) -> bool:
 			if not curve is Dictionary or not curve.has("points") or not curve.points is Array or curve.points.size() < 3 or curve.points.size() > 5:
 				return false
 			next[key] = curve.duplicate(true)
-	if curves.has("standard"): next.standard = curves.standard
-	if curves.has("stretch"): next.stretch = curves.stretch
+	for param in SimGraphs.PARAMS:
+		if curves.has(param): next[param] = curves[param]
 	var tuned: Dictionary = group_tuning[kind]
 	var prev_graphs: Dictionary = graph_overrides[kind]
 	graph_overrides[kind] = next
@@ -493,6 +493,9 @@ func _build_panel_cloth(kind: String, root: Vector3, tip: Vector3, transverse: V
 		"particleFriction": clampf(eff_friction, 0.0, 1.0),
 		"fixedVertexAlpha": 10,
 	}
+	config.enableMinNormal = curves.get("min_normal",false)
+	if config.enableMinNormal: config.minNormalSlackCm = 0.0
+	SimGraphs.bind_options(config, curves)
 	_spring_samples(config, kind, divisions, gt)
 	if not cloth.configure(rest, Cloth.grid_indices(3, divisions + 1), mask, config):
 		return {}

@@ -11,6 +11,8 @@ var dots := StandardMaterial3D.new()
 var lines := ImmediateMesh.new()
 var material := StandardMaterial3D.new()
 
+var bone_material := StandardMaterial3D.new()
+var bone_count := 0
 var range_mesh := MultiMesh.new()
 var range_count := 0
 var range_links := PackedVector3Array()
@@ -44,12 +46,14 @@ func _ready() -> void:
 	material.no_depth_test = true
 	material.vertex_color_use_as_albedo = true
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	for mat in [fill, dots, constraint_material]:
+	for mat in [fill, dots, constraint_material, bone_material]:
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.vertex_color_use_as_albedo = true
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		mat.no_depth_test = true
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bone_material.render_priority = 9
+	bone_material.cull_mode = BaseMaterial3D.CULL_BACK
 	fill.render_priority = 2
 	material.render_priority = 3
 	constraint_material.render_priority = 8
@@ -66,6 +70,7 @@ func _line(a: Vector3, b: Vector3, color: Color) -> void:
 
 func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0, hair_cut = null) -> void:
 	lines.clear_surfaces()
+	bone_count = 0
 	range_count = 0
 	range_links.clear()
 	range_colors.clear()
@@ -150,23 +155,61 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 		for vertex in segments: lines.surface_add_vertex(vertex)
 		lines.surface_end()
 	if not bones: return
-	lines.surface_begin(Mesh.PRIMITIVE_LINES, material)
-	if bones:
-		var rig: Skeleton3D = actor.rig
-		if shogun:
-			for i in actor.get_cut_strip_count():
-				var strip: Dictionary = actor.get_cut_strip(i)
+	var rig: Skeleton3D = actor.rig
+	var world := rig.global_transform
+	if shogun:
+		for i in actor.get_cut_strip_count():
+			var strip: Dictionary = actor.get_cut_strip(i)
+			var count: int = strip.ids.size()
+			var cut: Dictionary = actor.cut_strips.get(i, {})
+			if cut.get("mode", "") == "full": count = mini(count, int(cut.row) + 1)
+			# Waist patches drive two independent columns, not their midpoint.
+			for column in (2 if strip.is_waist else 1):
 				var previous := Vector3.ZERO
-				for j in strip.ids.size():
-					var point: Vector3 = rig.global_transform * (rig.get_bone_global_pose(strip.ids[j]) * strip.rests[j])
-					if j > 0: _line(previous, point, BONE)
+				for j in count:
+					var id: int = strip.ids[j]
+					var rest: Vector3 = strip.rests[j]
+					if strip.is_waist:
+						var pair: Dictionary = strip.waist_cols[j]
+						id = pair.bl if column == 0 else pair.br
+						rest = pair.rl if column == 0 else pair.rr
+					var point: Vector3 = world * (rig.get_bone_global_pose(id) * rest)
+					if j > 0: _bone(previous, point)
 					previous = point
-		else:
-			var transform := rig.global_transform
-			for i in rig.get_bone_count():
-				var parent := rig.get_bone_parent(i)
-				if parent < 0: continue
-				_line(transform * rig.get_bone_global_pose(parent).origin, transform * rig.get_bone_global_pose(i).origin, BONE)
+	else:
+		var hair = actor.hair
+		var mapped := {}
+		for strand in hair.strands:
+			for id in strand.bones: mapped[id] = true
+		if dynamics and not dynamics._inputs.is_empty():
+			for id in dynamics.tips: mapped[id] = true
+		lines.surface_begin(Mesh.PRIMITIVE_LINES, material)
+		for i in rig.get_bone_count():
+			var parent := rig.get_bone_parent(i)
+			if parent < 0 or mapped.has(i): continue
+			_line(world * rig.get_bone_global_pose(parent).origin, world * rig.get_bone_global_pose(i).origin, BONE)
+		lines.surface_end()
+		var head: Transform3D = world * rig.get_bone_global_pose(hair.head_bone)
+		for sid in hair.strands.size():
+			var st: Dictionary = hair.strands[sid]
+			var rows: int = st.rows
+			if hair_cut: rows = hair_cut._limits.get(sid, rows)
+			var end_u := float(rows - 1) / maxi(1, st.rows - 1)
+			for k in st.bones.size():
+				if st.bone_u[k] >= end_u: break
+				var start := world * rig.get_bone_global_pose(st.bones[k]).origin
+				var tip: Vector3
+				if k + 1 < st.bones.size() and st.bone_u[k+1] < end_u:
+					tip = world * rig.get_bone_global_pose(st.bones[k+1]).origin
+				else:
+					# The last mapped joint ends on the live rail, including after a cut.
+					tip = head * ((hair.p_pos[st.left_ids[rows-1]] + hair.p_pos[st.right_ids[rows-1]]) * 0.5)
+				_bone(start, tip)
+		if dynamics and not dynamics._inputs.is_empty():
+			for i in 2:
+				var input: Transform3D = dynamics._inputs[i]
+				var pivot: Vector3 = input.origin + dynamics.sync_shift[i] + dynamics.touch_shift[i]
+				_bone(pivot, input * (Vector3.BACK * dynamics.lever_length + dynamics.offsets[i]))
 	if has_tie:
 		var cloth: Skeleton3D = tie._cloth
 		for piece in tie._pieces:
@@ -174,8 +217,33 @@ func refresh(actor, tie, mode: int, shogun: bool, dynamics, constraint_mode := 0
 				var row: int = piece.first+i
 				var a: Vector3 = cloth.get_bone_global_pose(2*row) * tie._rest[row]
 				var b: Vector3 = cloth.get_bone_global_pose(2*row+1) * tie._rest[row+1]
-				_line(cloth.global_transform*a, cloth.global_transform*b, BONE)
-	lines.surface_end()
+				_bone(cloth.global_transform*a, cloth.global_transform*b)
+	if bone_count: lines.surface_end()
+
+# One triangle surface for all mapped joints. The broad end marks the head.
+func _bone(a: Vector3, b: Vector3) -> void:
+	var length := a.distance_to(b)
+	if length < 0.0001: return
+	if bone_count == 0: lines.surface_begin(Mesh.PRIMITIVE_TRIANGLES, bone_material)
+	bone_count += 1
+	var axis := (b - a) / length
+	var radius := minf(length * 0.16, 0.012)
+	var u := axis.cross(Vector3.UP if absf(axis.y) < 0.96 else Vector3.RIGHT).normalized() * radius
+	var center := a.lerp(b, 0.22)
+	var corner := u
+	for i in 4:
+		var next := axis.cross(corner)
+		_face(a, center + corner, center + next)
+		_face(b, center + next, center + corner)
+		corner = next
+
+func _face(a: Vector3, b: Vector3, c: Vector3) -> void:
+	var normal := (c - a).cross(b - a).normalized()
+	var light := 0.75 + 0.25 * normal.dot(Vector3(-0.48, 0.80, 0.36))
+	lines.surface_set_color(Color(0.30 * light, 0.94 * light, light))
+	lines.surface_add_vertex(a)
+	lines.surface_add_vertex(b)
+	lines.surface_add_vertex(c)
 
 func _ranges(cloth, frame: Transform3D) -> void:
 	# Native Distance geometry contains target, particle, and a tick across the

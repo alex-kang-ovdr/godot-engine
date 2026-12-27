@@ -55,6 +55,8 @@ class EzClothSolver : public RefCounted {
         float minimum, strength;
     };
     std::vector<ProjectionLimit> projection_limits;
+    bool surface_min_enabled=false;
+    float min_slack_cm=-1.f; // Negative selects authored per-particle offsets.
     Vector3 rest_offset;
     int soft_mask=0;
     struct RegionPair {
@@ -227,6 +229,13 @@ class EzClothSolver : public RefCounted {
         standard_k=option(settings,"standardStiffness",.98f);
         stretch_k=option(settings,"stretchStiffness",.78f);
         bend_k=option(settings,"bendStiffness",.22f);
+        // Bake the editor's soft bend angle once, before packing either topology.
+        if (bend_k>0 && settings.has("bendMaxAngleDeg")) {
+            const float angle=option(settings,"bendMaxAngleDeg",180.f,1.f,180.f);
+            const float adjusted=std::min(1.f,bend_k*(1.f+(180.f-angle)/180.f*.45f));
+            profile.bend_gain=adjusted/bend_k;
+            bend_k=adjusted;
+        }
         reference_pose_k=option(settings,ez::pose_key(settings, {"referencePoseStiffness", "reference_pose_stiffness", "distanceStiffness", "distance_stiffness", "localRangeStiffness", "local_range_stiffness"}),0.f);
         reference_pose_max_cm=option(settings,ez::pose_key(settings, {"referencePoseMaxCm", "reference_pose_max_cm", "distanceMaxCm", "distance_max_cm", "localRangeMaxCm", "local_range_max_cm"}),-1.f,-1.f,1000.f);
         reference_pose_normal_k=option(settings,ez::pose_key(settings, {"referencePoseNormalStiffness", "reference_pose_normal_stiffness", "distanceNormalStiffness", "distance_normal_stiffness", "localRangeNormalStiffness", "local_range_normal_stiffness"}),1.f);
@@ -368,7 +377,8 @@ public:
                     !valid(n) || !n.is_normalized() || !std::isfinite(p.w) ||
                     !std::isfinite(radii[j]) || radii[j]<0) return false;
             const float strength=profile.active ? profile.radial_strength(i) : 1.f;
-            next.push_back({i,strength>0.f ? radii[j] : -1.f,n,float(p.w),strength});
+            if (!profile.min_enabled && strength<=0.f) continue;
+            next.push_back({i,strength>0.f ? radii[j] : -1.f,n,min_slack_cm>=0.f ? -.01f*min_slack_cm : float(p.w),strength});
         }
         projection_limits.swap(next);
         return true;
@@ -442,12 +452,15 @@ public:
             if (profile.active) {
                 if (mode==1 && profile.active_reference_pose_count()) {
                     for (int i:profile.radial_indices()) radius(i,cloth.travel[i]/units);
-                } else if (mode==2 && !profile.limit_indices().empty()) {
+                } else if (mode==2 && profile.min_enabled && !profile.limit_indices().empty()) {
                     std::vector<Vec> fallback;
                     const auto &normals=profile.reference_normals(cloth,fallback);
                     for (int i:profile.limit_indices()) plane(i,to_world(normals[i]),profile.minimum(i)/units);
                 }
             } else {
+                if (mode==2 && surface_min_enabled && sim.normals.size()==sim.current.size())
+                    for (int i=0;i<int(sim.current.size());++i) if (sim.inv_mass[i])
+                        plane(i,to_world(sim.normals[i]),-.01f*min_slack_cm);
                 if (mode==1 && !rail && (packed_constraints || sim_mode==0))
                     for (int i:cloth.reference_pose_active) radius(i,cloth.travel[i]/units);
                 for (const auto &d:sim.reference_pose) {
@@ -460,7 +473,7 @@ public:
             }
             for (const auto &l:projection_limits) if (sim.inv_mass[l.index]) {
                 if (mode==1) { if (l.radius>=0.f) radius(l.index,l.radius); }
-                else plane(l.index,l.normal,l.minimum);
+                else if (profile.min_enabled) plane(l.index,l.normal,l.minimum);
             }
         }
         return out;
@@ -584,6 +597,10 @@ public:
             if (!sim.inv_mass[i]) continue;
             Vector3 t=to_world(cloth.targets[i]), d=out[i]-t;
             const Vector3 &n=limit.normal;
+            if (!profile.min_enabled) {
+                if (limit.radius>=0.f) out[i]=t+d.lerp(d.limit_length(limit.radius),limit.strength);
+                continue;
+            }
             d+=n*std::max(0.f,limit.minimum-float(d.dot(n)));
             if (limit.radius<0.f) { out[i]=t+d; continue; }
             const Vector3 bound=d.limit_length(limit.radius);
@@ -737,6 +754,10 @@ public:
             sim.inv_mass.push_back(w>0 ? 1/mass : 0.f);
         }
         profile=ez::ConstraintProfile{};
+        profile.min_enabled=settings.get("enableMinNormal",true);
+        // Unprofiled sheets use the winding of their animated target triangles.
+        min_slack_cm=settings.has("minNormalSlackCm") ? option(settings,"minNormalSlackCm",0.f,0.f,10.f) : -1.f;
+        surface_min_enabled=!settings.has("constraintProfile") && min_slack_cm>=0.f && profile.min_enabled;
         projection=ez::SurfaceProjection{};
         substeps=ez::PackedSubsteps{};
         transfer_motion.clear();
@@ -763,6 +784,7 @@ public:
             Dictionary data=settings["constraintProfile"];
             if (!data.has("links") && !data.has("tethers") && !data.has("quads") && !data.has("normalCm") && !data.has("minNormalCm")) return false;
             if (!profile.configure(cloth,data,indices,units)) return false;
+            if (profile.min_only && min_slack_cm>=0.f) profile.set_min_slack(min_slack_cm);
             profile.limit_reference_pose_travel=enable_reference_pose;
             if (bool(data.get("transferMotion",false))) {
                 transfer_motion=data.get("motion",PackedFloat32Array());
@@ -867,6 +889,10 @@ private:
             } else {
                 cloth.reference_pose_mask.clear();
             }
+            if (!bend_scale.is_empty()) sim.bend.erase(std::remove_if(sim.bend.begin(),sim.bend.end(),[](const auto &h) {
+                for (float k:h.factors) if (k!=0.f) return false;
+                return true;
+            }),sim.bend.end());
         }
         cloth.weighted_travel=settings.get("weightedTravel",false);
         if (cloth.weighted_travel) {
@@ -1365,7 +1391,7 @@ private:
             p+=(t-p)*(attraction+(1-attraction)*inverse*inverse);
             prev=p-v;
         }
-        if (!sim.reference_pose.empty()) cloth.compute_target_normals();
+        if (surface_min_enabled || !sim.reference_pose.empty()) cloth.compute_target_normals();
         // Linked layers and shared/LOD contacts can move independently of
         // this part's inputs. Always run those paths in full.
         // Wind is specified as dry acceleration. Mass scaling never changes gravity.
@@ -1413,6 +1439,13 @@ private:
                     sim.solve_layered(true);
                 }
                 if (can_rest) rest.finish(cloth);
+            }
+            if (surface_min_enabled) for (int i=0;i<int(sim.current.size());++i) {
+                if (!sim.inv_mass[i]) continue;
+                const Vec n=sim.normals[i];
+                const float z=ez::dot(sim.current[i]-cloth.targets[i],n);
+                const float minimum=-.01f*min_slack_cm*units;
+                if (z<minimum) sim.current[i]+=n*(minimum-z);
             }
             // Common world-space limits run after every simulation backend.
             // Resolve shared world contacts and commit their velocity corrections.

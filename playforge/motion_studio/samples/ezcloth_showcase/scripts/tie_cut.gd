@@ -293,6 +293,11 @@ func set_solver(next: RefCounted) -> bool:
 		return false
 	return true
 
+# Apply both turntable and animated spine rotation in bind space. Pivot at
+# chest height so a lean does not swing the tie about the character's feet.
+func _rotation_frame(inv: Transform3D) -> Transform3D:
+	return Transform3D(inv.basis.orthonormalized(), Vector3.UP * TOP)
+
 func _configure_ten(inv: Transform3D) -> bool:
 	var rest := PackedVector3Array()
 	var pose := PackedVector3Array()
@@ -335,7 +340,7 @@ func _configure_ten(inv: Transform3D) -> bool:
 				for k in range(maxi(0,partial_row*12),ids.size()):
 					if ids[k] == src: ids[k] = dst
 	var attached := rest.size() if _pieces.size() == 1 else _ten_starts[1]
-	if not ten.setup(rest,ids,60,pose,3*grab_row+1 if grab_row >= 0 else -1,attached): return false
+	if not ten.setup(rest,ids,60,pose,3*grab_row+1 if grab_row >= 0 else -1,attached,_rotation_frame(inv)): return false
 	_ten_grab = grab_row
 	_ten_rows = total_rows
 	_ten_cut = partial_row
@@ -353,7 +358,7 @@ func _advance_ten(dt: float, frame: Transform3D, inv: Transform3D) -> bool:
 	var force := WetLoad.load_accel(ten,inv.basis * gravity_world,inv.basis * wind,WetLoad.TIE,wetness)
 	while _ten_time >= TEN_STEP:
 		_ten_time -= TEN_STEP
-		if not ten.tick(self,force,inv): return false
+		if not ten.tick(self,force,inv,_rotation_frame(inv)): return false
 		strip.basis = frame.basis.orthonormalized()
 		for piece_index in _pieces.size():
 			var piece: Piece = _pieces[piece_index]
@@ -591,3 +596,28 @@ func _render() -> void:
 				pose_lo.origin += inv.basis * gap
 			if i > 0: _cloth.set_bone_pose(2*row-1, pose_hi)
 			if i < piece.pos.size()-1: _cloth.set_bone_pose(2*row, pose_lo)
+		if piece.first == 0 and ten and ten._limits and piece.pos.size() > 1:
+			_resolve_skin(piece.pos.size()-1)
+
+var _contact_mesh: Mesh
+var _contact_set: RefCounted
+var _skin_poses: Array[Transform3D] = []
+
+func _resolve_skin(spans: int) -> void:
+	var limits: RefCounted = ten._limits
+	var mesh: Mesh = _cloth.get_node("Necktie").mesh
+	if mesh != _contact_mesh or limits != _contact_set:
+		var arrays := mesh.surface_get_arrays(0)
+		limits.bind_strip(arrays[Mesh.ARRAY_VERTEX], arrays[Mesh.ARRAY_BONES], arrays[Mesh.ARRAY_WEIGHTS], 2*BANDS)
+		_contact_mesh = mesh
+		_contact_set = limits
+	var to_local := _frame().affine_inverse() * _rig.global_transform
+	_skin_poses.resize(2*spans)
+	for i in _skin_poses.size():
+		_skin_poses[i] = to_local * _cloth.get_bone_pose(i)
+	var shifts: PackedFloat32Array = limits.project_strip(_skin_poses, ten.outward[0], 0.001, PITCH*0.5)
+	var axis: Vector3 = to_local.basis.inverse() * ten.outward[0]
+	for i in range(1,_skin_poses.size()):
+		var offset := shifts[(i+1) >> 1]
+		if offset > 0:
+			_cloth.set_bone_pose_position(i, _cloth.get_bone_pose_position(i) + axis * offset)

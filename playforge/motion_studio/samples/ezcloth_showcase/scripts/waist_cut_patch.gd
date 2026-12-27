@@ -77,7 +77,7 @@ func _configure(actor) -> bool:
 				best = d
 				nearest = j
 		profile.sim_depth_t[i] = model.sim_depth_t[nearest]
-		travel[i] = model.sim_travel_cm[nearest]
+		travel[i] = model.cloak_cloth.settings.travelCm[nearest]
 		alpha[i] = model.sim_alpha[nearest]
 		if mask.size() == original.size(): collisions.append(mask[nearest])
 	for i in seam:
@@ -106,8 +106,7 @@ func _configure(actor) -> bool:
 func advance(actor, flap: Dictionary, dt: float) -> void:
 	_follow(actor)
 	var model = actor.model
-	var pelvis: int = model.bone_index["pelvis"]
-	var frame := Transform3D(Basis(model.world_rot[pelvis]), model.world_pos[pelvis])
+	var stage: Transform3D = model.stage_xf
 	cloth.acceleration = WetLoad.load_accel(cloth, model.cloak_cloth.acceleration,
 		model.cloak_cloth.solver.get_wind(), WetLoad.WAIST, actor.waist_wetness)
 	if not model.collider_frames.is_empty():
@@ -118,16 +117,16 @@ func advance(actor, flap: Dictionary, dt: float) -> void:
 		goal = _resume
 		_resume = PackedVector3Array()
 		for i in pinned: goal[i] = targets[i]
-	if not cloth.step(goal, frame, model.active_shapes, dt, false):
+	if not cloth.step(stage * goal, model.cloth_stage_frame, model.cloth_stage_shapes, dt, false):
 		push_error("Waist cut EzCloth step failed")
 		return
+	var points := stage.affine_inverse() * cloth.points
 	pivot = Vector3.ZERO
 	anchor_error = 0.0
 	for i in pinned:
 		pivot += targets[i]
-		anchor_error = maxf(anchor_error, targets[i].distance_to(cloth.points[i]))
+		anchor_error = maxf(anchor_error, targets[i].distance_to(points[i]))
 	pivot /= pinned.size()
-	var points := cloth.points.duplicate()
 	var avg := Vector3.ZERO
 	for i in points.size():
 		points[i] -= pivot
@@ -173,7 +172,7 @@ func recut(actor, camera: Camera3D, start: Vector2, end: Vector2) -> bool:
 	if total < 0.9999:
 		var old := openings
 		var previous_pins := pinned.duplicate()
-		var pose := cloth.points.duplicate()
+		var pose: PackedVector3Array = actor.model.stage_xf.affine_inverse() * cloth.points
 		openings = next
 		if not _configure(actor):
 			openings = old

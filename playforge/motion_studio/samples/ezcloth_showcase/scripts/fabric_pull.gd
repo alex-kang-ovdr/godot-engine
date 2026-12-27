@@ -1,8 +1,9 @@
 extends RefCounted
+const Deform = preload("res://addons/playforge_material_deform/runtime/deform_binder.gd")
 ## A small, radial PBD pull patch. The shader samples `offsets` by rest-space
 ## radius (0..0.031 m); values are world-space displacement vectors in metres.
 
-const NODE_COUNT := 9
+const NODE_COUNT := Deform.Limits.PULL_NODES
 const PATCH_RADIUS := 0.031
 const HOLE_RADIUS := 0.0155
 const BREAK_DISTANCE := 0.165
@@ -173,8 +174,4 @@ func _upload() -> void:
 	for material in targets:
 		if material == null:
 			continue
-		material.set_shader_parameter("pull_center", _pull_center)
-		material.set_shader_parameter("pull_radius",PATCH_RADIUS)
-		material.set_shader_parameter("pull_limit",MAX_PULL)
-		material.set_shader_parameter("pull_offsets", offsets)
-		material.set_shader_parameter("pull_active", active)
+		Deform.pull(material, _pull_center, PATCH_RADIUS, MAX_PULL, offsets, active)

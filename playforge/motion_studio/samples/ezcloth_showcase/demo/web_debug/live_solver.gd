@@ -1473,8 +1473,6 @@ func _build_ten_mesh_profile(verts: PackedVector3Array, indices: PackedInt32Arra
 	var bnd_k := float(opts.bendStiffness) if bool(opts.enableBend) else 0.0
 	var b_curv := clampf(float(opts.get("bendCurvature", 1.0)), 0.0, 2.0)
 	var b_flat := clampf(float(opts.get("bendFlatness", 0.0)), 0.0, 1.0)
-	var b_max_ang := clampf(float(opts.get("bendMaxAngleDeg", 180.0)), 1.0, 180.0)
-	bnd_k = clampf(bnd_k * (1.0 + (180.0 - b_max_ang) / 180.0 * 0.45), 0.0, 1.0)
 	var shear_k := clampf(float(opts.get("shearStiffness", 1.0)), 0.0, 1.0)
 	var allowed := clampf(float(opts.get("allowedStretch", 0.04)), 0.0, 0.5)
 	var use_topo := bool(opts.get("useMeshTopology", true))

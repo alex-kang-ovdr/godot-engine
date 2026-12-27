@@ -12,10 +12,11 @@ func run() -> void:
 	root.add_child(lab)
 	lab.set_physics_process(false)
 	lab.load_actor("eve")
+	if "--mode-c" in OS.get_cmdline_user_args(): lab.set_chest_mode("C")
 	lab.gizmo("motion")
 	var tie = lab.tie
 	var driver = lab.dynamics
-	if lab.chest_mode != "C" or not lab.arm_fold_enabled or not tie.available:
+	if lab.chest_mode not in ["C","D"] or not lab.arm_fold_enabled or not tie.available:
 		quit(1)
 		return
 	var arrays: Array = tie._cloth.get_node("Necktie").mesh.surface_get_arrays(0)
@@ -24,6 +25,11 @@ func run() -> void:
 	var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
 	var transforms: Array[Transform3D] = []
 	transforms.resize(2 * tie.BANDS)
+	var ids := PackedInt32Array()
+	for i in vertices.size():
+		if vertices[i].y <= tie.TOP: ids.append(i)
+	var positions := PackedVector3Array()
+	positions.resize(ids.size())
 	var minimum := INF
 	var torso := INF
 	for frame in 1200:
@@ -39,23 +45,24 @@ func run() -> void:
 			return
 		for i in transforms.size():
 			transforms[i] = tie._cloth.global_transform * tie._cloth.get_bone_global_pose(i)
-		for k in vertices.size():
-			if vertices[k].y > tie.TOP:
-				continue
-			var p := Vector3.ZERO
-			for j in range(k * 4, k * 4 + 2):
-				p += transforms[bones[j]] * vertices[k] * weights[j]
-			for j in driver.garment_shapes.size():
-				var shape: Dictionary = driver.garment_shapes[j]
-				var local: Vector3 = driver.garment_poses[j].inverse() * p
-				var radius: float = shape.radius
-				if shape.type == "taperedCapsule":
-					var t := clampf(local.y / shape.height + 0.5, 0, 1)
-					local.y -= (t - 0.5) * shape.height
-					radius = lerpf(radius, shape.endRadius, t)
-				if j < driver.arm_shapes.size():
-					minimum = minf(minimum, local.length() - radius)
-				else:
-					torso = minf(torso, local.length() - radius)
-	print("Tie skin vs arm clearance mm=", minimum * 1000, " torso mm=", torso * 1000)
+		for i in ids.size():
+			var k := ids[i]
+			var j := 4*k
+			positions[i] = transforms[bones[j]] * vertices[k] * weights[j] + transforms[bones[j+1]] * vertices[k] * weights[j+1]
+		for j in driver.garment_shapes.size():
+			var shape: Dictionary = driver.garment_shapes[j]
+			var local_points: PackedVector3Array = driver.garment_poses[j].inverse() * positions
+			var radius: float = shape.radius
+			var height: float = shape.get("height",0.0)
+			var delta: float = shape.get("endRadius",radius) - radius
+			var gap := INF
+			for local in local_points:
+				var t := clampf(local.y / height + 0.5, 0, 1) if height else 0.0
+				local.y -= (t - 0.5) * height
+				gap = minf(gap, local.length() - radius - t*delta)
+			if j < driver.arm_shapes.size():
+				minimum = minf(minimum, gap)
+			else:
+				torso = minf(torso, gap)
+	print(lab.chest_mode," Tie skin vs arm clearance mm=", minimum * 1000, " torso mm=", torso * 1000)
 	quit(0 if is_finite(minimum) and minimum >= 0 and is_finite(torso) and torso >= 0 else 1)

@@ -34,12 +34,12 @@ func _ready() -> void:
 	global_transform = Transform3D.IDENTITY
 
 ## Rebuild the overlay from the current live dynamics state.
-func refresh(dynamics: Dynamics, hair = null) -> void:
+func refresh(dynamics: Dynamics, hair = null, mapped_overlay := false) -> void:
 	_immediate.clear_surfaces()
 	if not dynamics or dynamics._inputs.is_empty():
 		return
 	var show_mesh := view_mode == 1 or view_mode == 4
-	var show_bones := view_mode == 2 or view_mode == 4
+	var show_bones := not mapped_overlay and view_mode in [2,4]
 	var show_colliders := view_mode == 3 or view_mode == 4
 	solids.visible = show_colliders
 	if show_colliders:
@@ -86,7 +86,7 @@ func _update_solids(dynamics: Dynamics, hair) -> void:
 		for shape in dynamics.garment_shapes: _add_solid(shape)
 		if tail:
 			for shape in tail.tail_shapes: _add_solid(shape)
-		if hair: _add_solid({"type":"sphere", "radius":hair._head_radius})
+		if hair: _add_solid(hair.face_shape)
 	var index := 0
 	for pose in dynamics.garment_poses:
 		solids.get_child(index).transform = pose
@@ -97,7 +97,7 @@ func _update_solids(dynamics: Dynamics, hair) -> void:
 			index += 1
 	if hair:
 		var head: Transform3D = hair.rig.global_transform * hair.rig.get_bone_global_pose(hair.head_bone)
-		solids.get_child(index).position = head * hair._face_center_local
+		solids.get_child(index).transform = head * hair.face_pose
 
 func _add_solid(shape: Dictionary) -> void:
 	var vertices := PackedVector3Array()

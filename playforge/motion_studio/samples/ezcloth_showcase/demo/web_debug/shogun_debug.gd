@@ -282,9 +282,9 @@ func draw(shapes: Array, panels: Array, show_colliders: bool, show_bones: bool, 
 
 static func range_color(m: float) -> Color:
 	if m < 0.0: return Color("526172")
-	if m < 0.10: return Color("4285ff").lerp(Color("35e5cc"),m/0.10)
-	if m < 0.50: return Color("35e5cc").lerp(Color("ffda47"),(m-0.10)/0.40)
-	return Color("ffda47").lerp(Color("ff7038"),clampf((m-0.50)*2.0,0.0,1.0))
+	if m < 0.025: return Color("4285ff").lerp(Color("35e5cc"),m/0.025)
+	if m < 0.05: return Color("35e5cc").lerp(Color("ffda47"),(m-0.025)/0.025)
+	return Color("ffda47").lerp(Color("ff7038"),clampf((m-0.05)*20.0,0.0,1.0))
 
 static func _stiff_color(s: float) -> Color:
 	if s >= 0.96:

@@ -1,17 +1,18 @@
 extends RefCounted
+const Deform = preload("res://addons/playforge_material_deform/runtime/deform_binder.gd")
 ## The suit's unused CUSTOM0 channel stores the position before skinning.
 ## Cast against the posed fabric once per drag, then keep damage in that space.
 const FABRIC = preload("res://scripts/suit_tear.gdshader")
 const SHOGUN_FABRIC = preload("res://scripts/shogun_tear.gdshader")
 const Abdomen = preload("res://scripts/abdomen.gd")
 var abdomen := Abdomen.new()
-const MAX_CUTS := 8
+const MAX_CUTS := Deform.Limits.MAX_CUTS
 const HOLD := 2.0
 const REPAIR := 1.5
 var _ages: Array[float] = []
 var _active: Array[int] = []
 var _closure := PackedFloat32Array()
-const SAMPLES := 9
+const SAMPLES := Deform.Limits.PATH_SAMPLES
 const LENGTH_SCALE := 0.70
 # Clear patches measured on the bind mesh: EVE's upper arm and Tachy's forehead.
 const SKIN := {
@@ -66,6 +67,76 @@ static func _pack_custom0(verts: PackedVector3Array, armor_flags: PackedFloat32A
 		out[j + 2] = v.z
 		out[j + 3] = armor_flags[i] if i < armor_flags.size() else 0.0
 	return out
+
+# One rest-space triangle per render vertex and LOD. Each float holds an exact
+# 24-bit integer: cell origin + diagonal bit, then two 8-bit barycentric weights.
+# The same binding survives index-only render LOD changes and GPU skinning.
+const Chest = preload("res://scripts/chest_dynamics.gd")
+var mapped_vertices := 0
+var mapping_bind_us := 0
+
+func _surface_links(vertices: PackedVector3Array, role: String) -> PackedFloat32Array:
+	var begin := Time.get_ticks_usec()
+	var links := PackedFloat32Array()
+	links.resize(vertices.size()*4)
+	var joint_y := _rig.get_bone_global_rest(_rig.find_bone("Ab-L-Breast")).origin.y
+	var grid := PackedVector3Array()
+	for row in Chest.SURFACE_ROWS.size():
+		for col in 7:
+			grid.append(Chest.surface_point(role,row,col))
+	for index in vertices.size():
+		var p := vertices[index]
+		if p.z < 0.025 or absf(p.x) > 0.125 or absf(p.y-joint_y) > 0.075: continue
+		var xy := Vector2(absf(p.x),p.y-joint_y)
+		for lod in 3:
+			var rows: Array = Chest.LOD_ROWS[lod]
+			var cols: Array = Chest.LOD_COLS[lod]
+			if xy.y > grid[0].y or xy.y < grid[-1].y: break
+			var r := 0
+			while r+2 < rows.size() and xy.y < grid[rows[r+1]*7].y: r += 1
+			var top: int = rows[r]*7
+			var bottom: int = rows[r+1]*7
+			var v := inverse_lerp(grid[top].y,grid[bottom].y,xy.y)
+			var c := 0
+			while c+2 < cols.size() and xy.x > lerpf(grid[top+cols[c+1]].x,grid[bottom+cols[c+1]].x,v): c += 1
+			var a := grid[top+cols[c]]
+			var b := grid[top+cols[c+1]]
+			var d := grid[bottom+cols[c]]
+			var e := grid[bottom+cols[c+1]]
+			var x := xy.x - lerpf(a.x,d.x,v)
+			var u := x / (b.x-a.x)
+			var second := u+v > 1.0
+			if second:
+				u = (lerpf(b.x,e.x,v)-xy.x)/(e.x-d.x)
+				v = 1.0-v
+			if lod == 0:
+				if u < 0.0: break
+				var z := e.z*(1.0-u-v)+d.z*u+b.z*v if second else a.z*(1.0-u-v)+b.z*u+d.z*v
+				var fade := (1.0-smoothstep(0.025,0.055,absf(z-p.z))) * smoothstep(0.005,0.022,xy.x)
+				if fade <= 0.0: break
+				links[4*index+3] = fade
+				mapped_vertices += 1
+			var k := r*cols.size()+c
+			if p.x < 0: k += rows.size()*cols.size()
+			var wu := clampi(roundi(u*255.0),0,255)
+			var wv := clampi(roundi(v*255.0),0,255-wu)
+			links[index*4+lod] = float(((k*2+int(second))<<16) | (wu<<8) | wv)
+	mapping_bind_us += Time.get_ticks_usec()-begin
+	return links
+
+func apply_deform_profile(profile: Deform.Profile) -> void:
+	for material in materials:
+		Deform.apply_profile(material, profile)
+	if abdomen.material:
+		Deform.apply_profile(abdomen.material, profile)
+
+func set_surface_mode(enabled: bool, lod: int) -> void:
+	for mat in [_material,lace]:
+		if mat: Deform.surface_lod(mat, lod if enabled else -1)
+
+func upload_surface(deltas: PackedVector3Array) -> void:
+	Deform.surface_motion(_material, deltas)
+	if lace: Deform.surface_motion(lace, deltas)
 
 static func _const_armor_flags(count_v: int, value: float) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
@@ -324,6 +395,10 @@ func setup(actor) -> void:
 			arrays[Mesh.ARRAY_CUSTOM0] = _pack_custom0(v_cur, arm_f)
 			flags &= ~(Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 			flags |= Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+		if surface == 0 or is_lace:
+			arrays[Mesh.ARRAY_CUSTOM1] = _surface_links(arrays[Mesh.ARRAY_VERTEX],actor.source)
+			flags &= ~(Mesh.ARRAY_FORMAT_CUSTOM_MASK << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
+			flags |= Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT
 		copy.add_surface_from_arrays(src.surface_get_primitive_type(surface), arrays, [], {}, flags)
 		copy.surface_set_material(surface, mat)
 		copy.surface_set_name(surface, src.surface_get_name(surface))
@@ -515,8 +590,8 @@ func _limit() -> int:
 
 func _set_closure(values: PackedFloat32Array) -> void:
 	for mat in materials:
-		mat.set_shader_parameter("closure", values)
-	if abdomen.material: abdomen.material.set_shader_parameter("closure",values)
+		Deform.closure(mat, values)
+	if abdomen.material: Deform.closure(abdomen.material, values)
 
 func _skin_frame() -> void:
 	if _spine < 0: return
@@ -551,9 +626,7 @@ func _upload(paths: PackedVector4Array, bounds: PackedVector4Array, size: int) -
 	_set_closure(_closure)
 	abdomen.update(paths,bounds,size)
 	for mat in materials:
-		mat.set_shader_parameter("paths", paths)
-		mat.set_shader_parameter("bounds", bounds)
-		mat.set_shader_parameter("cut_count", size)
+		Deform.cuts(mat, paths, bounds, size)
 
 func preview(camera: Camera3D, start: Vector2, end: Vector2) -> bool:
 	return _draw(camera, start, end, false)

@@ -8,6 +8,13 @@ const Stage = preload("res://addons/paragon_materials/runtime/stage_turntable.gd
 const DEFAULT_WIND := [1.0,0.0,10.0,0.45,4.2]
 var turntable := Stage.new()
 var idle
+var landing := preload("res://scripts/walk_landing.gd").new()
+var _walk_framed := false
+var walk_secondary_enabled := false:
+	set(value):
+		walk_secondary_enabled = value
+		if not value: landing.reset(suit)
+		elif idle and idle.clip_index == Idle.WALK: _frame_walk(true)
 var dynamics
 const ChestProfiler = preload("res://scripts/chest_profiler.gd")
 var chest_profile := ChestProfiler.new()
@@ -17,7 +24,7 @@ const DEFAULT_CLOTH_SLOMO := 0.75
 var cloth_slomo := DEFAULT_CLOTH_SLOMO
 var playback_rate := 1.0
 var _tick_credit := 0.0
-var chest_mode := "C"
+var chest_mode := "D"
 const DEFAULT_SOFT_MASK := 1 | 2 | 4
 var soft_mask := DEFAULT_SOFT_MASK
 var arm_fold_enabled: bool:
@@ -157,6 +164,7 @@ func _finish_deferred_load(id: String) -> void:
 	load_actor(id)
 
 func load_actor(id: String) -> void:
+	landing.reset(suit)
 	if actor:
 		if hair_cut:
 			hair_cut.reset()
@@ -255,6 +263,8 @@ func _finish_actor() -> void:
 		return
 	suit = Suit.new()
 	suit.setup(actor)
+	_bind_chest_surface()
+	landing.bind_regions(suit)
 	tie.share_wet_material(suit._material)
 	pull=Pull.new()
 	pull.setup(suit)
@@ -306,8 +316,9 @@ func _set_view_mode(mode: int) -> void:
 		chest_debug.view_mode = mode if mode else 4
 		_refresh_debug()
 		var hair = actor.hair
-		hair.view_mode = mode
-		hair.params.debug_sim_mesh = mode != 0
+		# ClothView owns mapped bone geometry. Keep the hair overlay mesh-only.
+		hair.view_mode = 1
+		hair.params.debug_sim_mesh = mode in [1,4]
 		hair._draw_debug(actor.rig.global_transform * actor.rig.get_bone_global_pose(hair.head_bone))
 	cloth_view.refresh(actor, tie, view_mode, role == "shogun", dynamics, constraint_mode, hair_cut)
 
@@ -320,24 +331,29 @@ func toggle_chest_debug() -> void:
 func _refresh_debug() -> void:
 	chest_debug.visible = chest_debug_enabled and chest_mode != "A"
 	if chest_debug.visible:
-		chest_debug.refresh(dynamics, actor.hair)
+		chest_debug.refresh(dynamics, actor.hair, view_mode in [2,4])
+
+func _bind_chest_surface() -> void:
+	dynamics.direct_surface = chest_mode == "D"
+	suit.set_surface_mode(dynamics.direct_surface,lod_level)
 
 func set_chest_mode(value: String) -> bool:
 	if role == "shogun" or not dynamics or not ChestProfiler.MODES.has(value):
 		return false
 	if value == chest_mode:
 		return true
-	return _replace_chest(value, DEFAULT_SOFT_MASK if value == "C" else 0)
+	var mask := soft_mask if chest_mode in ["C","D"] else DEFAULT_SOFT_MASK
+	return _replace_chest(value, mask if value in ["C","D"] else 0)
 
 func set_soft_mask(mask: int) -> bool:
-	if mask < 0 or mask > 7 or not dynamics or chest_mode != "C" or role not in ["eve", "tachy"]:
+	if mask < 0 or mask > 7 or not dynamics or chest_mode not in ["C","D"] or role not in ["eve", "tachy"]:
 		return false
 	if mask == soft_mask:
 		return true
 	return _replace_chest(chest_mode, mask)
 
 func set_lod_level(level: int) -> bool:
-	if level < 0 or level > 2 or role == "shogun" or chest_mode != "C": return false
+	if level < 0 or level > 2 or role == "shogun" or chest_mode not in ["C","D"]: return false
 	if level == lod_level: return true
 	return _replace_chest(chest_mode,soft_mask,level)
 
@@ -356,6 +372,7 @@ func _replace_chest(value: String, mask: int, level: int = -1) -> bool:
 		push_error("EzCloth hair body binding failed")
 	chest_mode = value
 	soft_mask = mask
+	_bind_chest_surface()
 	chest_profile.live = ChestProfiler.Samples.new(value)
 	_apply_cloth_slomo()
 	pose()
@@ -641,7 +658,20 @@ func move_press(p:Vector2) -> void:
 	tip=p
 	hud.queue_redraw()
 
+# Keep the same view for on/off comparisons. Never override a manual pan or zoom.
+func _frame_walk(walking: bool) -> void:
+	if walking == _walk_framed: return
+	if walking and not walk_secondary_enabled: return
+	var expected := 1.355 if walking else 0.96
+	_walk_framed = false
+	if fly or not is_equal_approx(span, 0.96) or not is_equal_approx(height, expected): return
+	if not is_zero_approx(yaw) or not is_zero_approx(pitch): return
+	_walk_framed = walking
+	height = 0.96 if walking else 1.355
+	update_camera()
+
 func pose(dt:=0.0) -> void:
+	if dt == 0.0: _frame_walk(role != "shogun" and idle.clip_index == Idle.WALK)
 	if role == "shogun":
 		var steps_s := maxi(1, roundi(dt / (1.0 / 60.0)))
 		for i in steps_s:
@@ -653,6 +683,11 @@ func pose(dt:=0.0) -> void:
 		hair_cut.advance(dt)
 		return
 	_step_chest(dt, true)
+	if walk_secondary_enabled:
+		if idle.clip_index == Idle.WALK and dt > 0.0:
+			landing.advance(actor, suit, dt)
+		else:
+			landing.reset(suit)
 	var head_world: Transform3D = actor.rig.global_transform * actor.rig.get_bone_global_pose(actor.hair.head_bone)
 	actor.hair.tick(head_world,1.0/60)
 	hair_pull.advance(dt)
@@ -672,8 +707,12 @@ func _step_chest(dt: float, animate: bool) -> void:
 			chest_profile.compare(i)
 		if not dynamics.step(dt==0.0):
 			push_error("EzCloth dynamics failed")
-		elif dt > 0.0:
-			chest_profile.live.record(dynamics)
+		else:
+			if dynamics.direct_surface and i == steps-1:
+				var start := Time.get_ticks_usec()
+				dynamics.update_render_surface(suit)
+				dynamics.last_step_us += Time.get_ticks_usec()-start
+			if dt > 0.0: chest_profile.live.record(dynamics)
 	if dt > 0.0:
 		chest_profile.end_frame()
 		if hud.visible and Engine.get_physics_frames() % 12 == 0:

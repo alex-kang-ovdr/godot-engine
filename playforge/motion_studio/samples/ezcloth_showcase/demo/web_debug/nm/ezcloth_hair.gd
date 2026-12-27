@@ -156,7 +156,8 @@ var head_bone := -1
 var _head_rest := Transform3D.IDENTITY
 var _head_rest_inv := Transform3D.IDENTITY
 var _face_center_local := Vector3.ZERO
-var _head_radius := 0.072
+var face_shape: Dictionary
+var face_pose: Transform3D
 # Head-local distance graph (metres). Only row zero is pinned.
 # At the default 1.25 scale the next rows travel 15, 80 and 250 mm.
 const TAIL_ROOT_RANGE := [0.0, 0.012, 0.064, 0.200]
@@ -267,13 +268,31 @@ func _compute_face_planes(face: MeshInstance3D) -> PackedVector3Array:
 	skin.resize(raw.size())
 	var lo := Vector3(INF, INF, INF)
 	var hi := Vector3(-INF, -INF, -INF)
+	var lower := raw[0]
+	var upper := raw[0]
 	for i in raw.size():
+		lower = lower.min(raw[i])
+		upper = upper.max(raw[i])
 		var lv := _head_rest_inv * raw[i]
 		skin[i] = lv
 		lo = lo.min(lv)
 		hi = hi.max(lv)
 	_face_center_local = (lo + hi) * 0.5 + Vector3(0.0, 0.020, 0.0)
-	_head_radius = clampf((hi.x - lo.x) * 0.44, 0.062, 0.082)
+	# Fit in model space (+Z forward) before rotating into the Head solver frame.
+	# The face mesh includes the neck, so only the forward band defines the chin.
+	var width := upper.x - lower.x
+	var mid := (upper.x + lower.x) * 0.5
+	var chin_y := upper.y
+	for v in raw:
+		if v.z > upper.z - width * 0.27 and absf(v.x-mid) < width * 0.18:
+			chin_y = minf(chin_y,v.y)
+	var small := clampf(width * 0.29,0.042,0.050)
+	var large := clampf(width * 0.51,0.074,0.084)
+	var chin := _head_rest_inv * Vector3(mid,chin_y+small,upper.z-small)
+	var skull := _head_rest_inv * Vector3(mid,upper.y-large,lower.z+large)
+	face_pose = Transform3D(Basis(Quaternion(Vector3.UP,chin.direction_to(skull))),chin.lerp(skull,0.5))
+	face_shape = {"type":"taperedCapsule","height":chin.distance_to(skull),"radius":small,
+		"endRadius":large,"pinchEnabled":false}
 	return skin
 
 func _support_along(skin: PackedVector3Array, n: Vector3) -> float:
@@ -370,6 +389,8 @@ func _add_particle(p: Vector3, skin: PackedVector3Array, row: int, rows: int, ma
 	elif zone == Zone.PONYTAIL:
 		im = 0.0 if row == 0 else (0.14 if row == 1 else lerpf(0.50, 1.15, t))
 		max_d = TAIL_ROOT_RANGE[row] if row < TAIL_ROOT_RANGE.size() else max_tip_range
+	if zone == Zone.TACHY_HAIR and row == 1:
+		max_d = minf(max_d,0.010)
 	var idx := p_pos.size()
 	p_pos.append(p)
 	p_rest.append(p)
@@ -699,7 +720,8 @@ func setup_tachy(skeleton: Skeleton3D, head_idx: int, face: MeshInstance3D) -> v
 	for prefix in TACHY_HAIR_PREFIXES:
 		var bones := _find_chain_bones(prefix)
 		if bones.size() >= 2:
-			tach_strands.append(_add_2col_card_strand(prefix, 0, bones, skin, 0.22, Zone.TACHY_HAIR, 5, 0.028))
+			var rows := 6 if rig.get_bone_name(bones[0]).ends_with("00") else 5
+			tach_strands.append(_add_2col_card_strand(prefix, 0, bones, skin, 0.22, Zone.TACHY_HAIR, rows, 0.028))
 	_tachy_strand_ids = tach_strands.duplicate()
 	if tach_strands.size() >= 2:
 		_register_anti_clump_group(tach_strands, 1, 0.68, 0.018, 0.036)

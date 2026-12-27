@@ -226,13 +226,15 @@ class ConstraintProfile {
 public:
     bool active=false;
     int active_quad_count() const { return static_cast<int>(quads.size()); }
-    bool min_only=false;
+    bool min_only=false, min_enabled=true;
+    float bend_gain=1.f;
+    void set_min_slack(float cm) { std::fill(limits.begin(),limits.end(),-.01f*units*cm); }
     bool limit_reference_pose_travel=false;
     float radial_strength(int i) const { return radial_mask.is_empty() ? 1.f : radial_mask[i]; }
     bool radial_enabled(int i) const { return radial_strength(i)>0.f; }
     const auto &radial_indices() const { return min_only ? radial_active : reference_pose_active; }
     int active_reference_pose_count() const { return min_only && !limit_reference_pose_travel ? 0 : static_cast<int>(radial_indices().size()); }
-    int active_min_normal_count() const { return static_cast<int>(reference_pose_active.size()); }
+    int active_min_normal_count() const { return min_enabled ? static_cast<int>(reference_pose_active.size()) : 0; }
     bool configure(Surface &s, const Dictionary &data, const PackedInt32Array &indices, float scale) {
         units=scale;
         for (float &r:s.travel) r*=units*.01f;
@@ -317,7 +319,7 @@ public:
                         if (!ids(rows[i+j])) return false;
                         int p=q.ids[j]=int(rows[i+j]);
                         q.weights[j]=rows[i+4+j];
-                        q.factors[j]=q.weights[j]*rows[i+8]*sim.inv_mass[p];
+                        q.factors[j]=q.weights[j]*rows[i+8]*sim.inv_mass[p]*bend_gain;
                     }
                     q.curvature=rows[i+9]*(100.f/units);
                     for (int j=0;j<4;++j) for (int k=0;k<j;++k)
@@ -355,7 +357,7 @@ public:
         return fallback;
     }
     void prepare_normals(const Surface &s) {
-        if (!reference_pose_active.empty() && !supplied_normals) update_normals(s.targets,normals);
+        if ((!min_only || min_enabled) && !reference_pose_active.empty() && !supplied_normals) update_normals(s.targets,normals);
     }
     bool set_normals(const PackedVector3Array &input) {
         if (!active || input.size()!=int(limits.size())) return false;
@@ -446,7 +448,7 @@ public:
                 x[i]=k==1.f ? bound : x[i]+(bound-x[i])*k;
             }
         }
-        if (min_only) for (int i:reference_pose_active) {
+        if (min_only && min_enabled) for (int i:reference_pose_active) {
             float z=dot(x[i]-s.targets[i],normal[i]);
             if (z<limits[i]) x[i]+=normal[i]*(limits[i]-z);
         }

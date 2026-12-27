@@ -26,7 +26,7 @@ func check_spring_depth() -> void:
 		assert(cloth.configure(rest,cloth.grid_indices(3,5),weights,config))
 		var counts: Dictionary = cloth.read_spring_counts()
 		print("DEPTH tip=",reverse," standard=",counts.standard," bend=",counts.bend)
-		assert(counts.standard == 7)
+		assert(counts.standard == 7 and counts.bend == 0)
 		if bend_count < 0: bend_count = counts.bend
 		else: assert(counts.bend == bend_count)
 		assert(not config.has("standardScaleSamples"))
@@ -64,8 +64,25 @@ func check_distance_strength() -> void:
 	assert(is_equal_approx(out[2].x,0.50) and is_equal_approx(out[3].x,1.75))
 	assert(solver.read_reference_spheres().size() == 1)
 	print("PASS Distance half strength and Free")
+	for enabled in [true,false]:
+		cfg.enableMinNormal = enabled
+		cfg.minNormalSlackCm = 6.5
+		assert(cloth.configure(rest,cloth.grid_indices(2,2),PackedFloat32Array([0,0,1,1]),cfg))
+		solver = cloth.solver
+		assert(solver.set_projection_limits(PackedInt32Array([2,3]),PackedFloat32Array([0.25,0.25]),
+			PackedVector4Array([Vector4(0,0,1,0),Vector4(0,0,1,0)])))
+		solver.advance(rest,PackedVector4Array(),Transform3D.IDENTITY,Vector3.ZERO,1.0/60,true)
+		pose[3].z = -0.12
+		out = solver.finish_projection(pose,PackedInt32Array([0,1,2,3]))
+		assert(is_equal_approx(out[2].x,0.50))
+		assert(is_equal_approx(out[3].z,-0.065 if enabled else -0.12))
+		assert(solver.read_constraint_lines(2).is_empty() == (not enabled))
+	print("PASS Min Normal 6.5cm / OFF, independent radial travel")
 
 func run() -> void:
+	var ramp := {"reference_pose":{"points":[{"x":0,"y":0},{"x":0.5,"y":0.5},{"x":1,"y":1}]}}
+	for y in [0.0, 0.5, 1.0]:
+		assert(is_equal_approx(preload("res://scripts/sim_graphs.gd").travel_cm(ramp,y,-1.0), y * 10.0))
 	check_distance_strength()
 	check_spring_depth()
 	var pack := OS.get_environment("SHOGUN_PCK")
@@ -109,8 +126,8 @@ func run() -> void:
 					assert(ten.graph_curves.has(key))
 					if id == "hair": assert(ten.quad_count >= 0)
 					else: assert(lab.tie._ten_rows > 0)
-			var quarter := {"points":[{"x":0,"y":0.25},{"x":0.5,"y":0.25},{"x":1,"y":0.25}]}
-			assert(g.change(lab,"ez_curve_set",{"part":id,"graph":"reference_pose","activeGraph":"reference_pose","curve":quarter}))
+			var midpoint := {"points":[{"x":0,"y":0.5},{"x":0.5,"y":0.5},{"x":1,"y":0.5}]}
+			assert(g.change(lab,"ez_curve_set",{"part":id,"graph":"reference_pose","activeGraph":"reference_pose","curve":midpoint}))
 			lab._set_view_mode(1)
 			for i in 3: lab._physics_process(1.0/60)
 			assert(lab.view_mode == 1 and lab.cloth_view.range_count > 0)
@@ -120,11 +137,11 @@ func run() -> void:
 			for j in lab.cloth_view.mesh.get_surface_count():
 				assert(lab.cloth_view.mesh.surface_get_material(j) != lab.cloth_view.fill)
 			for color in lab.cloth_view.range_colors:
-				assert(color.is_equal_approx(lab.cloth_view.Palette.range_color(0.25)))
+				assert(color.is_equal_approx(lab.cloth_view.Palette.range_color(0.05)))
 			for solver in solvers_for(lab, role, id):
 				var spheres: PackedVector4Array = solver.read_reference_spheres()
 				if role != "shogun": assert(not spheres.is_empty())
-				for sphere in spheres: assert(is_equal_approx(sphere.w, 0.25))
+				for sphere in spheres: assert(is_equal_approx(sphere.w, 0.05))
 			assert(g.change(lab,"ez_curve_select",{"part":id,"activeGraph":"base"}))
 			lab._set_view_mode(1)
 			for i in 3: lab._physics_process(1.0/60)
@@ -148,6 +165,18 @@ func run() -> void:
 			for cloth in cloths_for(lab,role,id):
 				assert(is_equal_approx(cloth.settings.standardStiffness,0.37))
 				assert(is_equal_approx(cloth.settings.stretchStiffness,0.63))
+			assert(not g.change(lab,"ez_min_cm_set",{"part":id,"value":10.1}))
+			assert(not g.change(lab,"ez_bend_angle_set",{"part":id,"value":0}))
+			assert(g.change(lab,"ez_bend_angle_set",{"part":id,"value":90.0}))
+			assert(g.change(lab,"ez_min_cm_set",{"part":id,"value":6.5}))
+			for enabled in [false,true]:
+				assert(g.change(lab,"ez_min_normal_set",{"part":id,"value":enabled}))
+				for i in 3: lab._physics_process(1.0/60)
+				for cloth in cloths_for(lab,role,id):
+					assert(cloth.settings.get("enableMinNormal",true) == enabled)
+					assert(is_equal_approx(cloth.settings.minNormalSlackCm,6.5))
+					assert(is_equal_approx(cloth.settings.bendMaxAngleDeg,90.0))
+					if id == "tie": assert((cloth.read_spring_counts().min_normal > 0) == enabled)
 			var pinned := {"points":[{"x":0,"y":1},{"x":0.5,"y":1},{"x":1,"y":1}]}
 			assert(g.change(lab,"ez_curve_set",{"part":id,"graph":"base","activeGraph":"base","curve":pinned}))
 			for i in 3: lab._physics_process(1.0/60)
@@ -156,12 +185,27 @@ func run() -> void:
 			for cloth in cloths_for(lab,role,id):
 				assert(is_equal_approx(cloth.settings.standardStiffness,0.37))
 				assert(is_equal_approx(cloth.settings.stretchStiffness,0.63))
+			assert(g.data[id].fixed_pct == 0)
+			for solver in solvers_for(lab,role,id):
+				assert(solver.read_spring_counts().movable > 0)
+			assert(not g.change(lab,"ez_fixed_pct_set",{"part":id,"value":101}))
+			assert(g.change(lab,"ez_fixed_pct_set",{"part":id,"value":30}))
+			assert(g.fixed(g.overrides[id], 0.3) and not g.fixed(g.overrides[id],0.31))
+			assert(g.change(lab,"ez_fixed_pct_set",{"part":id,"value":100}))
+			for i in 3: lab._physics_process(1.0/60)
 			var solvers := solvers_for(lab, role, id)
 			assert(not solvers.is_empty())
 			for solver in solvers:
 				var states: PackedByteArray = solver.read_particle_states()
 				assert(not states.is_empty())
 				for state in states: assert(state == 0)
+			assert(g.change(lab,"ez_fixed_pct_set",{"part":id,"value":0}))
+			var independent: String = g.profile_json()
+			assert(JSON.parse_string(independent)[id].fixed_pct == 0)
+			g.restore(lab, JSON.stringify({id:{"base":pinned}}))
+			assert(g.data[id].fixed_pct == 100)
+			g.restore(lab, independent)
+			assert(g.data[id].fixed_pct == 0)
 			var free := {"points":[{"x":0,"y":0},{"x":0.5,"y":0.005},{"x":1,"y":0.01}]}
 			assert(g.change(lab,"ez_curve_set",{"part":id,"graph":"base","activeGraph":"base","curve":free}))
 			for i in 3: lab._physics_process(1.0/60)
@@ -188,7 +232,8 @@ func run() -> void:
 			assert(g.change(lab,"ez_curve_reset",{"part":id,"graph":"all"}))
 			assert(g.dirty)
 			g.restore(lab,stored)
-			assert(not g.dirty and g.overrides[id].size() == 5)
+			assert(not g.dirty and g.data[id].min_normal)
+			assert(is_equal_approx(g.data[id].min_cm,6.5) and is_equal_approx(g.data[id].bend_angle,90.0))
 			assert(is_equal_approx(g.data[id].standard,0.37))
 			assert(is_equal_approx(g.data[id].stretch,0.63))
 			for i in 3: lab._physics_process(1.0/60)

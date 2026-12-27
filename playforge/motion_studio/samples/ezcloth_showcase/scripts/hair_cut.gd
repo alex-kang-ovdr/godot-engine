@@ -1122,8 +1122,6 @@ func advance(dt: float) -> void:
 	# 매달린 부분 절단 조각 진자·바람·관성 물리 시뮬레이션(2서브스텝)
 	if not hanging_flaps.is_empty() and dt > 0.0:
 		var wind_w: Vector3 = actor.last_wind_vec if _is_shogun else (hair.last_wind_vec if hair else Vector3.ZERO)
-		if _is_shogun:
-			wind_w = Basis(Vector3.UP, actor.rotation.y) * wind_w
 		var sub_dt := minf(dt, 0.05) * 0.5
 		for flap in hanging_flaps:
 			if not is_instance_valid(flap.node): continue

@@ -1,13 +1,17 @@
 import http from 'node:http';
 import {readFileSync,statSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {resolve,sep} from 'node:path';
+import {handleProfile} from './cutting_profile.mjs';
 import {gzipSync} from 'node:zlib';
-const root=new URL('../local/cutting-web/',import.meta.url);
+const root=process.env.CUT_ROOT ? pathToFileURL(resolve(process.env.CUT_ROOT)+sep) : new URL('../local/cutting-web/',import.meta.url);
+const profile=process.env.CUT_PROFILE || fileURLToPath(new URL('../local/cutting-profile.json',import.meta.url));
 const types={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',pck:'application/octet-stream',wasm:'application/wasm',glb:'model/gltf-binary'};
 const cache=new Map();
 // 네이티브 EzCloth WASM(side module 포함), 쇼군 단일 PCK 및 기술 설명 발표자료(docs/) 서빙 허용.
-const allowed=/^(?:index\.html|docs\/(?:(?:tearing|cutting)\.html|img\/[a-z0-9_-]+\.jpg)|engine\/(?:bridge\.js|ezcloth(?:_sheet)?\.wasm|index(?:\.side|\.audio(?:\.position)?\.worklet)?\.(?:wasm|png|pck|js|html))|assets\/(?:(?:eve|tachy)\.glb|shogun\.pck))$/;
+const allowed=/^(?:index\.html|docs\/(?:[a-z0-9-]+\.html|img\/[a-z0-9_-]+\.jpg)|engine\/(?:cache-worker\.js|bridge\.js|ezcloth(?:_sheet)?\.wasm|index(?:\.side|\.audio(?:\.position)?\.worklet)?\.(?:wasm|png|pck|js|html))|assets\/(?:(?:eve|tachy)\.glb|shogun\.pck))$/;
 const server=http.createServer((req,res)=>{
+  if(process.env.CUT_FIXED!=='1' && handleProfile(req,res,profile)) return;
   const key=req.url.split('?')[0].slice(1)||'index.html';
   if(!allowed.test(key) || !['GET','HEAD'].includes(req.method)){res.writeHead(404);res.end();return}
   try {

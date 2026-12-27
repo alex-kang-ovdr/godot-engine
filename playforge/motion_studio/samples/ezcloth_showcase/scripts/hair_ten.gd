@@ -22,10 +22,6 @@ const HIP_CENTER := Vector3(0.074, -0.012, -0.037)
 const HIP_RADIUS := 0.133
 var _pelvis := -1
 const STEP := 1.0/60.0
-# Transfer only rig rotation. Translation already enters through head acceleration.
-# Fade out discontinuous pose jumps (degrees/s) without kicking the tail.
-const TAIL_MOTION := [0, 0, 0, 0, 0, 0, 1, 1000, 2400, 0.85, 0]
-var _head_from_rig := Basis.IDENTITY
 
 # Select before configuring ribbons. The two-pass baseline remains available for A/B runs.
 var contact_mode := "edge"
@@ -52,27 +48,31 @@ var _empty := PackedVector4Array()
 
 func _rotation_frame(h) -> Transform3D:
 	# World inertia is opposite to rig rotation in the head-local simulation.
-	return Transform3D(_head_from_rig * h.rig.global_basis.orthonormalized().transposed(), Vector3.ZERO)
+	# The head pose is sampled before solving. Its origin already drives acceleration.
+	return Transform3D(h.previous.basis.orthonormalized().transposed(), Vector3.ZERO)
 
 # Keep the common driver indices, including the gaps left by palm spheres.
 func bind_body(h, shapes: Array[Dictionary]) -> bool:
 	var capsules: Array[Dictionary] = []
 	_arm_sources.clear()
-	_local_poses.resize(shapes.size())
+	_local_poses.resize(shapes.size()+1)
 	for shape in shapes:
 		if shape.type == "taperedCapsule":
 			capsules.append(shape)
 			_arm_sources.append(shape.source)
-	_arm_set = null
-	if not capsules.is_empty():
-		_arm_set = ClassDB.instantiate("EzClothCollisionSet")
-		if not _arm_set.configure(capsules): return false
+	# The head-local capsule is stationary in solver space, including during turns.
+	var face: Dictionary = h.face_shape.duplicate()
+	face.source = shapes.size()
+	_local_poses[face.source] = h.face_pose
+	capsules.append(face)
+	_arm_set = ClassDB.instantiate("EzClothCollisionSet")
+	if not _arm_set.configure(capsules): return false
 	tail_shapes.clear()
 	_tail_bones.clear()
 	tail_set = null
 	var ponytail: bool = h.Zone.PONYTAIL in h.p_zone
 	if ponytail or h.Zone.TACHY_HAIR in h.p_zone:
-		if not _bind_tail(h.rig, shapes.size(), capsules, ponytail): return false
+		if not _bind_tail(h.rig, shapes.size()+1, capsules, ponytail): return false
 	for ribbon in ribbons:
 		ribbon.cloth.solver.set_collision_set(_collision_set(h, ribbon.zone))
 	return true
@@ -152,8 +152,14 @@ func update_body(rig: Skeleton3D, head_world: Transform3D, poses: Array[Transfor
 	return tail_set.set_driver_poses(_local_poses)
 
 func configure(h) -> bool:
+	# Standalone viewers have no arm or torso drivers.
+	if not _arm_set:
+		_arm_set = ClassDB.instantiate("EzClothCollisionSet")
+		var face: Dictionary = h.face_shape.duplicate()
+		face.source = 0
+		var poses: Array[Transform3D] = [h.face_pose]
+		if not _arm_set.configure([face]) or not _arm_set.set_driver_poses(poses): return false
 	_effective_mass = h.p_inv_mass.duplicate()
-	_head_from_rig = h.rig.get_bone_global_rest(h.head_bone).basis.orthonormalized().transposed()
 	var frame := _rotation_frame(h)
 	var rows := PackedInt32Array()
 	rows.resize(h.strands.size())
@@ -187,6 +193,7 @@ func configure(h) -> bool:
 		cfg.standardStiffness = graph_curves.get("standard",h.params.stiffness)
 		cfg.stretchStiffness = graph_curves.get("stretch",h.params.stretch_stiffness)
 		cfg.bendStiffness = h.params.bend_stiffness
+		SimGraphs.bind_options(cfg, graph_curves)
 		cfg.allowedStretch = 0.08
 		var damping: float = h.params.damping
 		if strand.zone == h.Zone.PONYTAIL:
@@ -220,9 +227,8 @@ func configure(h) -> bool:
 		m.graph_curves = graph_curves
 		cfg.constraintProfile = m._profile()
 		SimGraphs.bind_radial_mask(cfg.constraintProfile, graph_curves, m.sim_depth_t)
-		cfg.constraintProfile.transferMotion = strand.zone == h.Zone.PONYTAIL
-		if cfg.constraintProfile.transferMotion:
-			cfg.constraintProfile.motion = PackedFloat32Array(TAIL_MOTION)
+		cfg.constraintProfile.transferMotion = true
+		cfg.constraintProfile.motion = PackedFloat32Array(Profile.RIG_ROTATION)
 		cfg.constraintProfile.erase("normalCm")
 		cfg.constraintProfile.erase("distanceMask")
 		var cloth := Cloth.new()
@@ -245,15 +251,10 @@ func _bind_style(h, style: Vector2) -> bool:
 	var next: RefCounted = ClassDB.instantiate("EzClothRibbonConstraints")
 	var radii := PackedFloat32Array()
 	var mask := PackedByteArray()
+	# Contact is owned by the shared collision set. No secondary sphere projection.
 	mask.resize(h.p_rest.size())
-	mask.fill(0)
-	for i in h.p_rest.size():
-		var zone: int = h.p_zone[i]
-		var radius := 0.0
-		if zone in [h.Zone.PONYTAIL, h.Zone.FRONT_BANG] or (zone == h.Zone.TACHY_HAIR and h.p_row[i] >= 2):
-			radius = minf(h._head_radius, h.p_rest[i].distance_to(h._face_center_local) - 0.002)
-		radii.append(radius if radius > 0.02 else 0.0)
-	if not next.configure(h.p_rest, _effective_mass, h._face_center_local, radii, mask): return false
+	radii.resize(h.p_rest.size())
+	if not next.configure(h.p_rest, _effective_mass, Vector3.ZERO, radii, mask): return false
 	for ribbon in ribbons:
 		if ribbon.zone not in [h.Zone.FRONT_BANG, h.Zone.PONYTAIL]: continue
 		for col in 2:

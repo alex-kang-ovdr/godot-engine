@@ -20,7 +20,27 @@ func run() -> void:
 			if lab.lod_level != lod or d.surface_rest.size() != [112,60,24][lod] or (count >= prev if lod else count != full):
 				quit(1)
 				return
+			for k in d.rest.size():
+				var pinned: bool = k < d.columns or k >= (d.rows-1)*d.columns or k % d.columns == d.columns-1
+				if pinned != (d.surface_weights[k] == 0.0):
+					push_error("Incorrect surface border at %s / %d / %d" % [role,lod,k])
+					quit(1)
+					return
+			for k in d.samples:
+				assert(d.surface_weights[k] > 0.0)
 			for i in 90: lab._physics_process(1.0/60)
+			var states: PackedByteArray = d.patches[0].solver.read_particle_states()
+			var pins := 0
+			for k in states.size():
+				if states[k] == 0: pins += 1
+				if (states[k] == 0) != (d.surface_weights[k % d.rest.size()] == 0.0):
+					push_error("Native fixed particle mismatch")
+					quit(1)
+					return
+			print("Surface pins=", pins, " error_mm=", d.pin_error*1000)
+			if states.size() != d.surface_rest.size() or d.pin_error > 0.0001:
+				quit(1)
+				return
 			if lab.idle.clip_index != 1 or d.soft_stats().regions != 2 or not d.offsets[0].is_finite():
 				quit(1)
 				return
