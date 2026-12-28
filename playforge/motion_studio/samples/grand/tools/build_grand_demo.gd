@@ -417,6 +417,52 @@ func _build_course_stage() -> bool:
 	_add_block(stage, "StairLanding", Vector3(2.4, 0.64, 1.10), Vector3(-4.5, 0.32, -2.43), "4f6474")
 	_add_block(stage, "SlopeRamp", Vector3(2.4, 0.20, 2.60), Vector3(-4.5, 1.0343, -4.2228), "4e675e", Vector3(22.0, 0.0, 0.0))
 	_add_block(stage, "SlopeTopDeck", Vector3(2.4, 1.614, 1.60), Vector3(-4.5, 0.807, -6.19), "3e5864")
+	# Vertical Ladder platform + visual rails/rungs (mesh-only Ladder so raycasts hit LadderPlatform cleanly)
+	_add_block(stage, "LadderPlatform", Vector3(2.6, 3.20, 2.2), Vector3(6.2, 1.60, -9.8), "3a5268")
+	var ladder := Node3D.new()
+	ladder.name = "Ladder"
+	ladder.position = Vector3(6.2, 0.0, -8.62)
+	stage.add_child(ladder)
+	var rail_mat := StandardMaterial3D.new()
+	rail_mat.albedo_color = Color("364552")
+	rail_mat.roughness = 0.55
+	var rung_mat := StandardMaterial3D.new()
+	rung_mat.albedo_color = Color("e0b84c")
+	rung_mat.roughness = 0.48
+	for rspec in [["LadderRailL", -0.30], ["LadderRailR", 0.30]]:
+		var rmi := MeshInstance3D.new()
+		rmi.name = str(rspec[0])
+		var rbm := BoxMesh.new()
+		rbm.size = Vector3(0.055, 3.30, 0.055)
+		rmi.mesh = rbm
+		rmi.position = Vector3(float(rspec[1]), 1.65, 0.0)
+		rmi.material_override = rail_mat
+		ladder.add_child(rmi)
+	for ri in 9:
+		var gmi := MeshInstance3D.new()
+		gmi.name = "LadderRung%d" % ri
+		var gbm := BoxMesh.new()
+		gbm.size = Vector3(0.62, 0.04, 0.04)
+		gmi.mesh = gbm
+		gmi.position = Vector3(0.0, 0.32 + float(ri) * 0.36, 0.0)
+		gmi.material_override = rung_mat
+		ladder.add_child(gmi)
+	# Wide High Ledge Wall + cyan HangLedgeTrim (mesh-only trim) for jump-grab & left/right shimmy
+	_add_block(stage, "HangLedgeWall", Vector3(5.2, 2.35, 2.4), Vector3(-5.6, 1.175, -10.8), "334b63")
+	var trim := MeshInstance3D.new()
+	trim.name = "HangLedgeTrim"
+	var tbm := BoxMesh.new()
+	tbm.size = Vector3(5.2, 0.06, 0.06)
+	trim.mesh = tbm
+	trim.position = Vector3(-5.6, 2.33, -9.59)
+	var trim_mat := StandardMaterial3D.new()
+	trim_mat.albedo_color = Color("5eead4")
+	trim_mat.roughness = 0.42
+	trim_mat.emission_enabled = true
+	trim_mat.emission = Color("5eead4")
+	trim_mat.emission_energy_multiplier = 0.35
+	trim.material_override = trim_mat
+	stage.add_child(trim)
 
 	for node in stage.find_children("*", "", true, false):
 		node.owner = stage
@@ -535,6 +581,7 @@ func _build_grand_history_and_v6() -> bool:
 		{"id": "FatigueSpeedScale", "name": "FatigueSpeedScale", "type": "float", "value": 1.0, "min": 0.5, "max": 1.2},
 		{"id": "ArchetypeStyle", "name": "ArchetypeStyle (0..2)", "type": "int", "value": 0, "min": 0, "max": 2},
 		{"id": "WeaponDrawn", "name": "WeaponDrawn", "type": "bool", "value": false},
+		{"id": "StrafeMode", "name": "StrafeMode", "type": "bool", "value": false},
 		{"id": "WeaponType", "name": "WeaponType (0:None 1:Sword)", "type": "int", "value": 0, "min": 0, "max": 2},
 		{"id": "AttackDirection", "name": "AttackDirection (0..3)", "type": "int", "value": 0, "min": 0, "max": 3},
 		{"id": "ComboStep", "name": "ComboStep (0..2)", "type": "int", "value": 0, "min": 0, "max": 2},
@@ -596,7 +643,7 @@ func _build_grand_history_and_v6() -> bool:
 	var anim_bundles := {
 		"BaseExploration": ["Idle", "Walk", "Run", "RunSprint", "Turn180", "StrafeForward", "StrafeRight", "StrafeBack", "StrafeLeft"],
 		"CombatSword": ["IdleSword", "SwordDraw", "SwordSheath", "SwordRun", "SwordAttack0", "SwordAttack90", "SwordAttack180", "SwordAttack270", "SwordExtend"],
-		"ParkourTraversal": ["JumpSpot", "RunJump", "RunDiveRoll", "ALS_Mantle_1m", "ClimbJumpUp", "ClimbHang", "ALS_Mantle_2m", "DropDown"],
+		"ParkourTraversal": ["JumpSpot", "RunJump", "RunDiveRoll", "ALS_Mantle_1m", "VaultLowWallIdle", "ClimbJumpUp", "ClimbHang", "WallHangShuffleLeft", "WallClimbUp", "ALS_Mantle_2m", "DropDown"],
 	}
 	ok = ok and _g(b, h, w, {"op": "anim_set", "sets": anim_sets, "active_set": "StreetBrawler"})
 	ok = ok and _g(b, h, w, {"op": "anim_bundle", "bundles": anim_bundles, "active_bundle": "BaseExploration"})
@@ -623,6 +670,9 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _add_state(b, h, w, "RunToIdle", "Run To Idle", "RunToIdle", 500, 300, "Locomotion", false, "once", 1.5, 0.0)
 	ok = ok and _add_state(b, h, w, "Turn180", "Turn 180", "Turn180", 710, 60, "Locomotion", false, "once", 1.2, 0.0)
 	ok = ok and _add_state(b, h, w, "Strafe", "Strafe (2D)", "StrafeForward", 500, 430, "Locomotion", true, "motion", 3.2, 0.0)
+	ok = ok and _add_state(b, h, w, "StrafeSwordDraw", "Strafe Draw (Upper)", "StrafeForward", 500, 350, "Locomotion", true, "motion", 3.0, 0.0)
+	ok = ok and _add_state(b, h, w, "StrafeSwordSheath", "Strafe Sheath (Upper)", "StrafeForward", 500, 270, "Locomotion", true, "motion", 3.0, 0.0)
+	ok = ok and _add_state(b, h, w, "StrafeSwordAttack", "Strafe Attack (Upper)", "StrafeForward", 710, 310, "Locomotion", true, "motion", 2.9, 0.0)
 	ok = ok and _add_state(b, h, w, "StrafeForward", "Strafe Fwd", "StrafeForward", 710, 400, "Locomotion", true, "motion", 3.2, 0.0)
 	ok = ok and _add_state(b, h, w, "StrafeRight", "Strafe Right", "StrafeRight", 900, 400, "Locomotion", true, "motion", 3.0, 0.0)
 	ok = ok and _add_state(b, h, w, "StrafeBack", "Strafe Back", "StrafeBack", 710, 500, "Locomotion", true, "motion", 2.8, 0.0)
@@ -647,10 +697,18 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _add_state(b, h, w, "LandHard", "Land Hard", "InAirToLandHard", 1520, 280, "Parkour", false, "once", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "RunDiveRoll", "Dive Roll", "RunDiveRoll", 1120, 400, "Parkour", false, "roll", 4.8, 0.0)
 	ok = ok and _add_state(b, h, w, "VaultWall", "Vault Wall (ALS)", "ALS_Mantle_1m", 1320, 400, "Parkour", false, "climb", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "ClimbJumpUp", "Climb Jump Up", "ClimbJumpUp", 1120, 520, "Parkour", false, "once", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "ClimbHang", "Climb Hang", "ClimbHang", 1320, 520, "Parkour", true, "motion", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "VaultOver", "Vault Over", "VaultLowWallIdle", 1320, 310, "Parkour", false, "climb", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "ClimbJumpUp", "Climb Jump Up", "ClimbJumpUp", 1120, 520, "Parkour", false, "climb", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "ClimbHang", "Climb Hang", "ClimbHang", 1320, 520, "Parkour", true, "hang", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "HangShimmyLeft", "Hang Shimmy L", "WallHangShuffleLeft", 1120, 620, "Parkour", true, "hang", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "HangShimmyRight", "Hang Shimmy R", "WallHangShuffleLeft", 1320, 620, "Parkour", true, "hang", 0.0, 0.0, {"mirror": true})
+	ok = ok and _add_state(b, h, w, "ClimbFromHang", "Climb From Hang", "ClimbUp", 1520, 620, "Parkour", false, "climb", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "LadderMount", "Ladder Mount", "ClimbJumpUp", 1120, 720, "Parkour", false, "climb", 0.0, 0.0, {"clip_speed": 0.9})
+	ok = ok and _add_state(b, h, w, "LadderIdle", "Ladder Idle", "ClimbHang", 1320, 720, "Parkour", true, "hang", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "LadderClimbUp", "Ladder Climb Up", "WallClimbUp", 1520, 720, "Parkour", true, "hang", 0.0, 0.0, {"clip_speed": 1.25})
+	ok = ok and _add_state(b, h, w, "LadderTopOut", "Ladder Top Out", "ClimbUp", 1720, 720, "Parkour", false, "climb", 0.0, 0.0)
 	ok = ok and _add_state(b, h, w, "ClimbUp", "Climb Up (ALS)", "ALS_Mantle_2m", 1520, 520, "Parkour", false, "climb", 0.0, 0.0)
-	ok = ok and _add_state(b, h, w, "DropDown", "Drop Down", "DropDown", 1520, 400, "Parkour", false, "once", 0.0, 0.0)
+	ok = ok and _add_state(b, h, w, "DropDown", "Drop Down", "DropDown", 1520, 400, "Parkour", false, "climb", 0.0, 0.0)
 
 	# 4. MeleeCombat (4-phase cancel window hosts + clip slots)
 	ok = ok and _add_state(b, h, w, "SwordDraw", "Sword Draw", "SwordDraw", 80, 820, "MeleeCombat", false, "once", 0.0, 0.0)
@@ -689,6 +747,9 @@ func _build_grand_history_and_v6() -> bool:
 	# Blends, Selectors, Upper-Body Layers (Ribcage excl. Neck1 preserves Head/LookAt!)
 	ok = ok and _g(b, h, w, {"op": "blend", "id": "Walk", "mode": "speed", "clips": ["Walk", "Run"]})
 	ok = ok and _g(b, h, w, {"op": "blend", "id": "Strafe", "mode": "direction", "clips": ["StrafeForward", "StrafeRight", "StrafeBack", "StrafeLeft"]})
+	ok = ok and _g(b, h, w, {"op": "blend", "id": "StrafeSwordDraw", "mode": "direction", "clips": ["StrafeForward", "StrafeRight", "StrafeBack", "StrafeLeft"]})
+	ok = ok and _g(b, h, w, {"op": "blend", "id": "StrafeSwordSheath", "mode": "direction", "clips": ["StrafeForward", "StrafeRight", "StrafeBack", "StrafeLeft"]})
+	ok = ok and _g(b, h, w, {"op": "blend", "id": "StrafeSwordAttack", "mode": "direction", "clips": ["StrafeForward", "StrafeRight", "StrafeBack", "StrafeLeft"]})
 	ok = ok and _g(b, h, w, {"op": "blend", "id": "InCover", "mode": "var_1d", "param_x": "WalkSpeed", "min_x": 0.0, "max_x": 2.0, "clips": ["InCoverIdle", "InCoverWalk"]})
 	ok = ok and _g(b, h, w, {"op": "blend", "id": "CoverStanding", "mode": "var_1d", "param_x": "WalkSpeed", "min_x": 0.0, "max_x": 2.0, "clips": ["CoverStandingIdle", "CoverStandingWalk"]})
 
@@ -701,6 +762,18 @@ func _build_grand_history_and_v6() -> bool:
 			"op": "layer", "id": lid, "clip": "IdleSword", "bone": "Ribcage",
 			"exclude_bones": ["Neck1"], "weight": 0.0, "weight_var": "WeaponDrawn", "additive": false,
 		})
+	ok = ok and _g(b, h, w, {
+		"op": "layer", "id": "StrafeSwordDraw", "clip": "SwordDraw", "bone": "Ribcage",
+		"exclude_bones": ["Neck1"], "weight": 1.0, "additive": false,
+	})
+	ok = ok and _g(b, h, w, {
+		"op": "layer", "id": "StrafeSwordSheath", "clip": "SwordDraw", "bone": "Ribcage",
+		"exclude_bones": ["Neck1"], "weight": 1.0, "additive": false,
+	})
+	ok = ok and _g(b, h, w, {
+		"op": "layer", "id": "StrafeSwordAttack", "clip": "SwordAttack0", "bone": "Spine2",
+		"exclude_bones": ["Neck1"], "weight": 1.0, "additive": false,
+	})
 
 	# Notify events & variable sets
 	ok = ok and _g(b, h, w, {"op": "state_notify", "id": "SwordDraw", "enter_event": "WeaponDraw", "exit_event": "SwordDrawn"})
@@ -754,6 +827,11 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "SprintToRun", "RunSprint", "Run", "running", 14, 0.18)
 	ok = ok and _link(b, h, w, "SprintToIdle", "RunSprint", "Idle", "idle", 10, 0.22)
 	ok = ok and _link(b, h, w, "StrafeToIdle", "Strafe", "Idle", "idle", 10, 0.18)
+	ok = ok and _link(b, h, w, "StrafeToIdleSword", "Strafe", "IdleSword", "event", 14, 0.18, 0.0, {"event_name": "StrafeIdleSword"})
+	ok = ok and _link(b, h, w, "IdleEnterStrafe", "Idle", "Strafe", "event", 24, 0.14, 0.0, {"event_name": "EnterStrafe"})
+	ok = ok and _link(b, h, w, "IdleSwordEnterStrafe", "IdleSword", "Strafe", "event", 24, 0.14, 0.0, {"event_name": "EnterStrafe"})
+	ok = ok and _link(b, h, w, "WalkEnterStrafe", "Walk", "Strafe", "event", 24, 0.14, 0.0, {"event_name": "EnterStrafe"})
+	ok = ok and _link(b, h, w, "RunEnterStrafe", "Run", "Strafe", "event", 24, 0.14, 0.0, {"event_name": "EnterStrafe"})
 	ok = ok and _link(b, h, w, "StrafeToSprint", "Strafe", "RunSprint", "sensor:sprint", 20, 0.16)
 	for s_dir in ["sensor:walkback", "sensor:walkleft", "sensor:walkright", "sensor:runback", "sensor:runleft", "sensor:runright"]:
 		var tag: String = str(s_dir).replace("sensor:", "")
@@ -774,6 +852,15 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "ToggleArmInjuryEv", "Idle", "Idle", "event", 5, 0.0, 0.0, {"event_name": "ToggleArmInjury", "key": "U", "allow_self": true, "self_mode": "continue"})
 	ok = ok and _link(b, h, w, "ToggleArmInjurySwEv", "IdleSword", "IdleSword", "event", 5, 0.0, 0.0, {"event_name": "ToggleArmInjury", "allow_self": true, "self_mode": "continue"})
 	ok = ok and _link(b, h, w, "ToggleArmInjuryRagEv", "Ragdoll", "Ragdoll", "event", 5, 0.0, 0.0, {"event_name": "ToggleArmInjury", "allow_self": true, "self_mode": "continue"})
+	ok = ok and _link(b, h, w, "ToggleStrafeIdleEv", "Idle", "Idle", "event", 5, 0.0, 0.0, {"event_name": "ToggleStrafeMode", "key": "M", "allow_self": true, "self_mode": "continue"})
+	ok = ok and _link(b, h, w, "ToggleStrafeSwEv", "IdleSword", "IdleSword", "event", 5, 0.0, 0.0, {"event_name": "ToggleStrafeMode", "allow_self": true, "self_mode": "continue"})
+	ok = ok and _link(b, h, w, "ToggleStrafeStrEv", "Strafe", "Strafe", "event", 5, 0.0, 0.0, {"event_name": "ToggleStrafeMode", "allow_self": true, "self_mode": "continue"})
+	ok = ok and _link(b, h, w, "StrafeDrawEv", "Strafe", "StrafeSwordDraw", "event", 70, 0.12, 0.0, {"event_name": "StrafeDraw"})
+	ok = ok and _link(b, h, w, "StrafeSheathEv", "Strafe", "StrafeSwordSheath", "event", 70, 0.12, 0.0, {"event_name": "StrafeSheath"})
+	ok = ok and _link(b, h, w, "StrafeAttackEv", "Strafe", "StrafeSwordAttack", "event", 70, 0.10, 0.0, {"event_name": "HeavyAttack"})
+	ok = ok and _link(b, h, w, "StrafeDrawDone", "StrafeSwordDraw", "Strafe", "event", 30, 0.15, 0.0, {"event_name": "StrafeActionDone"})
+	ok = ok and _link(b, h, w, "StrafeSheathDone", "StrafeSwordSheath", "Strafe", "event", 30, 0.15, 0.0, {"event_name": "StrafeActionDone"})
+	ok = ok and _link(b, h, w, "StrafeAttackDone", "StrafeSwordAttack", "Strafe", "event", 30, 0.15, 0.0, {"event_name": "StrafeActionDone"})
 
 	# Weapon Draw / Sheath (E)
 	ok = ok and _link(b, h, w, "DrawSwordEv", "Idle", "SwordDraw", "event", 60, 0.12, 0.0, {"event_name": "WeaponToggle", "key": "E"})
@@ -805,9 +892,42 @@ func _build_grand_history_and_v6() -> bool:
 	for dsrc in ["Walk", "Run", "RunSprint", "Strafe", "IdleSword"]:
 		ok = ok and _link(b, h, w, "Dodge_" + dsrc, dsrc, "RunDiveRoll", "event", 64, 0.08, 0.0, {"event_name": "Dodge"})
 	ok = ok and _link(b, h, w, "VaultDone", "VaultWall", "Idle", "finished", 25, 0.15)
-	ok = ok and _link(b, h, w, "ClimbEv", "Idle", "ClimbJumpUp", "event", 60, 0.12, 0.0, {"event_name": "Climb"})
+	for vsrc in ["Idle", "Walk", "Run", "RunSprint", "Strafe", "IdleSword"]:
+		ok = ok and _link(b, h, w, "VaultOver_" + vsrc, vsrc, "VaultOver", "event", 70, 0.10, 0.0, {"event_name": "VaultOver", "key": "O"} if vsrc == "Idle" else {"event_name": "VaultOver"})
+		ok = ok and _link(b, h, w, "LadderMount_" + vsrc, vsrc, "LadderMount", "event", 66, 0.10, 0.0, {"event_name": "LadderMount", "key": "N"} if vsrc == "Idle" else {"event_name": "LadderMount"})
+	ok = ok and _link(b, h, w, "VaultOverDone", "VaultOver", "Idle", "finished", 25, 0.15)
+	ok = ok and _link(b, h, w, "ClimbEv", "Idle", "ClimbJumpUp", "event", 60, 0.12, 0.0, {"event_name": "Climb", "key": "P"})
 	ok = ok and _link(b, h, w, "ClimbGrab", "ClimbJumpUp", "ClimbHang", "finished", 25, 0.12)
 	ok = ok and _link(b, h, w, "ClimbUpEv", "ClimbHang", "ClimbUp", "event", 30, 0.14, 0.0, {"event_name": "Continue"})
+	ok = ok and _link(b, h, w, "HangShimmyLEv", "ClimbHang", "HangShimmyLeft", "event", 34, 0.10, 0.0, {"event_name": "ShimmyLeft"})
+	ok = ok and _link(b, h, w, "HangShimmyLHeld", "ClimbHang", "HangShimmyLeft", "held:left", 28, 0.10)
+	ok = ok and _link(b, h, w, "HangShimmyREv", "ClimbHang", "HangShimmyRight", "event", 34, 0.10, 0.0, {"event_name": "ShimmyRight"})
+	ok = ok and _link(b, h, w, "HangShimmyRHeld", "ClimbHang", "HangShimmyRight", "held:right", 28, 0.10)
+	ok = ok and _link(b, h, w, "ShimmyLToREv", "HangShimmyLeft", "HangShimmyRight", "event", 34, 0.10, 0.0, {"event_name": "ShimmyRight"})
+	ok = ok and _link(b, h, w, "ShimmyLToRHeld", "HangShimmyLeft", "HangShimmyRight", "held:right", 28, 0.10)
+	ok = ok and _link(b, h, w, "ShimmyRToLEv", "HangShimmyRight", "HangShimmyLeft", "event", 34, 0.10, 0.0, {"event_name": "ShimmyLeft"})
+	ok = ok and _link(b, h, w, "ShimmyRToLHeld", "HangShimmyRight", "HangShimmyLeft", "held:left", 28, 0.10)
+	ok = ok and _link(b, h, w, "ShimmyLStopEv", "HangShimmyLeft", "ClimbHang", "event", 32, 0.10, 0.0, {"event_name": "ShimmyStop"})
+	ok = ok and _link(b, h, w, "ShimmyLStopRel", "HangShimmyLeft", "ClimbHang", "released:left", 24, 0.10)
+	ok = ok and _link(b, h, w, "ShimmyRStopEv", "HangShimmyRight", "ClimbHang", "event", 32, 0.10, 0.0, {"event_name": "ShimmyStop"})
+	ok = ok and _link(b, h, w, "ShimmyRStopRel", "HangShimmyRight", "ClimbHang", "released:right", 24, 0.10)
+	for hsid in ["ClimbHang", "HangShimmyLeft", "HangShimmyRight"]:
+		ok = ok and _link(b, h, w, hsid + "_ClimbEv", hsid, "ClimbFromHang", "event", 36, 0.14, 0.0, {"event_name": "ClimbFromHang"})
+		ok = ok and _link(b, h, w, hsid + "_ClimbJump", hsid, "ClimbFromHang", "pressed:jump", 30, 0.14)
+		if hsid != "ClimbHang":
+			ok = ok and _link(b, h, w, hsid + "_DropEv", hsid, "DropDown", "event", 35, 0.12, 0.0, {"event_name": "DropDown"})
+		ok = ok and _link(b, h, w, hsid + "_DropCrouch", hsid, "DropDown", "pressed:crouch", 29, 0.12)
+	ok = ok and _link(b, h, w, "ClimbFromHangDone", "ClimbFromHang", "Idle", "finished", 25, 0.15)
+	ok = ok and _link(b, h, w, "LadderMountDone", "LadderMount", "LadderIdle", "finished", 25, 0.12)
+	ok = ok and _link(b, h, w, "LadderUpEv", "LadderIdle", "LadderClimbUp", "event", 34, 0.10, 0.0, {"event_name": "LadderUp"})
+	ok = ok and _link(b, h, w, "LadderUpHeld", "LadderIdle", "LadderClimbUp", "held:forward", 28, 0.10)
+	ok = ok and _link(b, h, w, "LadderPauseEv", "LadderClimbUp", "LadderIdle", "event", 32, 0.10, 0.0, {"event_name": "LadderPause"})
+	ok = ok and _link(b, h, w, "LadderPauseRel", "LadderClimbUp", "LadderIdle", "released:forward", 24, 0.10)
+	for lsid in ["LadderIdle", "LadderClimbUp"]:
+		ok = ok and _link(b, h, w, lsid + "_TopOut", lsid, "LadderTopOut", "event", 42, 0.14, 0.0, {"event_name": "LadderTopOut"})
+		ok = ok and _link(b, h, w, lsid + "_DropEv", lsid, "DropDown", "event", 35, 0.12, 0.0, {"event_name": "DropDown"})
+		ok = ok and _link(b, h, w, lsid + "_DropCrouch", lsid, "DropDown", "pressed:crouch", 29, 0.12)
+	ok = ok and _link(b, h, w, "LadderTopOutDone", "LadderTopOut", "Idle", "finished", 25, 0.15)
 	ok = ok and _link(b, h, w, "DropDownEv", "ClimbHang", "DropDown", "event", 35, 0.12, 0.0, {"event_name": "DropDown"})
 	ok = ok and _link(b, h, w, "ClimbUpDone", "ClimbUp", "Idle", "finished", 25, 0.15)
 	ok = ok and _link(b, h, w, "DropDone", "DropDown", "Idle", "finished", 25, 0.15)
@@ -828,7 +948,8 @@ func _build_grand_history_and_v6() -> bool:
 		var l_opts := {"event_name": "ChainExtend", "key": "L"} if msrc == "Idle" else {"event_name": "ChainExtend"}
 		var s_opts := {"event_name": "Shove", "key": "H"} if msrc == "Idle" else {"event_name": "Shove"}
 		ok = ok and _link(b, h, w, "Kick_" + msrc, msrc, "MeleeKick", "event", 66, 0.08, 0.0, k_opts)
-		ok = ok and _link(b, h, w, "Atk_" + msrc, msrc, "SwordAttack", "event", 68, 0.08, 0.0, h_opts)
+		if msrc != "Strafe":
+			ok = ok and _link(b, h, w, "Atk_" + msrc, msrc, "SwordAttack", "event", 68, 0.08, 0.0, h_opts)
 		if msrc in ["Idle", "IdleSword"]:
 			ok = ok and _link(b, h, w, "Ext_" + msrc, msrc, "SwordExtend", "event", 68, 0.08, 0.0, l_opts)
 			ok = ok and _link(b, h, w, "Shove_" + msrc, msrc, "WallPush", "event", 58, 0.10, 0.0, s_opts)
@@ -862,6 +983,12 @@ func _build_grand_history_and_v6() -> bool:
 	# HAT-native Generators: Docking warp (Cover / Vault / Climb) & N-clip Pose Matching recovery
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "IntoCover", "kind": "docking", "clips": ["IntoCover"], "params": {"u_start": 0.0, "u_end": 0.55, "warp_y": false, "warp_rotation": true}})
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "VaultWall", "kind": "docking", "clips": ["ALS_Mantle_1m"], "params": {"u_start": 0.0, "u_end": 0.78, "xz_start": 0.24, "xz_end": 0.78, "y_start": 0.18, "y_end": 0.76, "anim_span_fwd": 0.787, "anim_span_y": 1.212, "lock_xz_end": 0.22, "lock_y_start": 0.20, "lock_y_end": 0.42, "rot_end": 0.20, "warp_y": true, "warp_rotation": true, "no_collision": true}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "VaultOver", "kind": "docking", "clips": ["VaultLowWallIdle"], "params": {"u_start": 0.14, "u_end": 0.72, "warp_y": false, "warp_rotation": true, "no_collision": true}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "ClimbJumpUp", "kind": "docking", "clips": ["ClimbJumpUp"], "params": {"u_start": 0.10, "u_end": 0.90, "xz_start": 0.15, "xz_end": 0.85, "y_start": 0.12, "y_end": 0.88, "warp_y": true, "warp_rotation": true, "no_collision": true}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "ClimbFromHang", "kind": "docking", "clips": ["ClimbUp"], "params": {"u_start": 0.35, "u_end": 0.85, "xz_start": 0.35, "xz_end": 0.85, "y_start": 0.50, "y_end": 0.85, "warp_y": true, "warp_rotation": true, "no_collision": true}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "DropDown", "kind": "docking", "clips": ["DropDown"], "params": {"u_start": 0.05, "u_end": 0.55, "warp_y": true, "warp_rotation": false, "no_collision": true}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "LadderMount", "kind": "docking", "clips": ["ClimbJumpUp"], "params": {"u_start": 0.08, "u_end": 0.88, "warp_y": true, "warp_rotation": true, "no_collision": true}})
+	ok = ok and _g(b, h, w, {"op": "generator", "id": "LadderTopOut", "kind": "docking", "clips": ["ClimbUp"], "params": {"u_start": 0.35, "u_end": 0.85, "xz_start": 0.35, "xz_end": 0.85, "y_start": 0.50, "y_end": 0.85, "warp_y": true, "warp_rotation": true, "no_collision": true}})
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "ClimbUp", "kind": "docking", "clips": ["ALS_Mantle_2m"], "params": {"u_start": 0.0, "u_end": 0.86, "xz_start": 0.45, "xz_end": 0.86, "y_start": 0.10, "y_end": 0.86, "anim_span_fwd": 0.787, "anim_span_y": 2.424, "lock_xz_end": 0.20, "lock_y_start": 0.14, "lock_y_end": 0.28, "rot_end": 0.20, "warp_y": true, "warp_rotation": true, "no_collision": true}})
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "RecoverFront", "kind": "pose_matching", "clips": ["ALS_GetUp_Front", "ALS_GetUp_Back"], "params": {"blend_sec": 0.25}})
 	ok = ok and _g(b, h, w, {"op": "generator", "id": "RecoverBack", "kind": "pose_matching", "clips": ["ALS_GetUp_Back", "ALS_GetUp_Front"], "params": {"blend_sec": 0.25}})
@@ -871,7 +998,7 @@ func _build_grand_history_and_v6() -> bool:
 	ok = ok and _link(b, h, w, "ImpactRagdollEv", "*", "Ragdoll", "event", 95, 0.08, 0.0, {"event_name": "ImpactRagdoll"})
 
 	# Hit Reactions & NM Active-Balance Pushback (excluded from Ragdoll & RunDiveRoll so dodges evade cleanly)
-	var hit_sources := loco_sources + ["IntoCover", "InCover", "CoverStanding", "MeleeKick", "SwordAttack", "SwordExtend", "WallPush", "CarryIdle", "CarryWalk", "PickupBody", "SwordDraw", "SwordSheath"]
+	var hit_sources := loco_sources + ["StrafeSwordDraw", "StrafeSwordSheath", "StrafeSwordAttack", "IntoCover", "InCover", "CoverStanding", "MeleeKick", "SwordAttack", "SwordExtend", "WallPush", "CarryIdle", "CarryWalk", "PickupBody", "SwordDraw", "SwordSheath"]
 	for hsrc in hit_sources:
 		ok = ok and _link(b, h, w, "HitL_" + hsrc, hsrc, "HitStaggerLight", "event", 86, 0.06, 0.0, {"event_name": "HitLight"})
 		ok = ok and _link(b, h, w, "HitH_" + hsrc, hsrc, "HitStaggerHeavy", "event", 88, 0.06, 0.0, {"event_name": "HitHeavy"})
@@ -942,7 +1069,7 @@ func _build_grand_history_and_v6() -> bool:
 	for slot in b.bindings:
 		var cname := str(b.bindings[slot])
 		clips_map[cname] = cname
-	for c_all in ["WalkStrafeBack", "WalkStrafeLeft", "WalkStrafeRight", "SwordRun", "InAirToLandHard", "MeleeKick0", "MeleeKick90", "MeleeKick180", "MeleeKick270", "SwordAttack0", "SwordAttack90", "SwordAttack180", "SwordAttack270", "SwordExtend", "SwordExtend01", "SwordExtend02", "ALS_GetUp_Front", "ALS_GetUp_Back", "ALS_Mantle_1m", "ALS_Mantle_2m", "OverheadPickup", "OverheadCarryIdle", "OverheadCarryWalk", "OverheadThrow"]:
+	for c_all in ["WalkStrafeBack", "WalkStrafeLeft", "WalkStrafeRight", "SwordRun", "InAirToLandHard", "MeleeKick0", "MeleeKick90", "MeleeKick180", "MeleeKick270", "SwordAttack0", "SwordAttack90", "SwordAttack180", "SwordAttack270", "SwordExtend", "SwordExtend01", "SwordExtend02", "ALS_GetUp_Front", "ALS_GetUp_Back", "ALS_Mantle_1m", "ALS_Mantle_2m", "VaultLowWallIdle", "WallHangShuffleLeft", "WallClimbUp", "OverheadPickup", "OverheadCarryIdle", "OverheadCarryWalk", "OverheadThrow"]:
 		clips_map[c_all] = c_all
 
 	var char_doc := {

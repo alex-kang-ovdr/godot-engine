@@ -707,6 +707,242 @@ func run() -> void:
 		return
 	print("PASS: Stairs FootIK (no Turn180, yaw<=%.1f deg), 22deg Slope (tilt=%.1f/%.1f deg), Ledge clamp (drop=%.3f), & Turn banking (+%.1f/%.1f deg) verified" % [max_stop_yaw_deg, tilt_l, tilt_r, lc_drop, rad_to_deg(bank_left_peak), rad_to_deg(bank_right_min)])
 
+	# 3g. Verify VaultOver (VaultLowWallIdle over LowVaultBarrier at z=-4.5)
+	h_actor.position = Vector3(0.0, 0.0, -3.45)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	studio.action("play")
+	await step_physics(4)
+	studio.raise_event_live("VaultOver")
+	var vo_entered := false
+	var vo_hand_ik := false
+	for _voi in 110:
+		await physics_frame
+		if h_actor.state == "VaultOver":
+			vo_entered = true
+			if bool(h_actor.get_variable("HandIkOn", false)):
+				vo_hand_ik = true
+		elif vo_entered:
+			break
+	await step_physics(6)
+	var vo_end: Vector3 = h_actor.global_position
+	studio.action("stop")
+	if not check(vo_entered and vo_hand_ik and absf(vo_end.y) < 0.12 and vo_end.z <= -5.15 and str(h_actor.state) == "Idle",
+		"VaultOver failed (entered=%s hand_ik=%s end=%s state=%s)" % [str(vo_entered), str(vo_hand_ik), str(vo_end), h_actor.state], studio):
+		return
+	print("PASS: VaultOver verified (end=%s, hand_ik=%s)" % [str(vo_end), str(vo_hand_ik)])
+
+	# 3h. Verify Jump-Grab Hang -> ShimmyRight (mirror=true) -> ShimmyLeft -> ClimbFromHang & DropDown on HangLedgeWall
+	h_actor.position = Vector3(-5.6, 0.0, -8.55)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	studio.action("play")
+	await step_physics(4)
+	studio.raise_event_live("Climb")
+	var hg_jumped := false
+	var hg_hung := false
+	for _hgi in 90:
+		await physics_frame
+		if h_actor.state == "ClimbJumpUp":
+			hg_jumped = true
+		elif h_actor.state == "ClimbHang":
+			hg_hung = true
+			break
+	await step_physics(10)
+	var hg_hang_y := float(h_actor.global_position.y)
+	var hg_hang_x0 := float(h_actor.global_position.x)
+	var hg_mode := str(h_actor.mode)
+	var hg_ik := bool(h_actor.get_variable("HandIkOn", false))
+	if not check(hg_jumped and hg_hung and hg_mode == "hang" and absf(hg_hang_y - 2.41) < 0.15 and hg_ik,
+		"ClimbJumpUp->ClimbHang failed (jumped=%s hung=%s mode=%s y=%.2f ik=%s state=%s)" % [str(hg_jumped), str(hg_hung), hg_mode, hg_hang_y, str(hg_ik), h_actor.state], studio):
+		return
+	studio.raise_event_live("ShimmyRight")
+	await step_physics(32)
+	var sr_state := str(h_actor.state)
+	var sr_mirror := bool(h_actor.graph.nodes.get("HangShimmyRight", {}).get("playback", {}).get("mirror", false))
+	var sr_x := float(h_actor.global_position.x)
+	var sr_dx := sr_x - hg_hang_x0
+	studio.raise_event_live("ShimmyLeft")
+	await step_physics(40)
+	var sl_state := str(h_actor.state)
+	var sl_mirror := bool(h_actor.graph.nodes.get("HangShimmyLeft", {}).get("playback", {}).get("mirror", false))
+	var sl_x := float(h_actor.global_position.x)
+	var sl_dx := sl_x - sr_x
+	if not check(sr_state == "HangShimmyRight" and sr_mirror and sr_dx >= 0.30 and sl_state == "HangShimmyLeft" and not sl_mirror and sl_dx <= -0.30,
+		"Hang shimmy failed (sr=%s/%s dx=%.2f, sl=%s/%s dx=%.2f)" % [sr_state, str(sr_mirror), sr_dx, sl_state, str(sl_mirror), sl_dx], studio):
+		return
+	studio.raise_event_live("ClimbFromHang")
+	var cfh_entered := false
+	for _cfhi in 140:
+		await physics_frame
+		if h_actor.state == "ClimbFromHang":
+			cfh_entered = true
+		elif cfh_entered:
+			break
+	await step_physics(6)
+	var cfh_end: Vector3 = h_actor.global_position
+	if not check(cfh_entered and absf(cfh_end.y - 2.35) < 0.12 and cfh_end.z <= -9.75 and str(h_actor.state) == "Idle",
+		"ClimbFromHang failed (entered=%s end=%s state=%s)" % [str(cfh_entered), str(cfh_end), h_actor.state], studio):
+		return
+	# Verify DropDown from ClimbHang onto floor (y≈0.0)
+	studio.action("stop")
+	await process_frame
+	h_actor.position = Vector3(-5.6, 0.0, -8.55)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	studio.action("play")
+	await step_physics(4)
+	studio.raise_event_live("Climb")
+	for _ddi0 in 70:
+		await physics_frame
+		if h_actor.state == "ClimbHang":
+			break
+	await step_physics(6)
+	studio.raise_event_live("DropDown")
+	var dd_entered := false
+	for _ddi in 100:
+		await physics_frame
+		if h_actor.state == "DropDown":
+			dd_entered = true
+		elif dd_entered:
+			break
+	await step_physics(4)
+	var dd_end: Vector3 = h_actor.global_position
+	studio.action("stop")
+	if not check(dd_entered and absf(dd_end.y) < 0.12 and str(h_actor.state) == "Idle",
+		"DropDown from ClimbHang failed (entered=%s end=%s state=%s)" % [str(dd_entered), str(dd_end), h_actor.state], studio):
+		return
+	print("PASS: Hang ledge (y=%.2f), ShimmyR (+%.2fm, mirror=true), ShimmyL (%.2fm), ClimbFromHang (y=%.2f), & DropDown verified" % [hg_hang_y, sr_dx, sl_dx, cfh_end.y])
+
+	# 3i. Verify LadderMount -> LadderIdle -> LadderClimbUp -> LadderTopOut on LadderPlatform (top_y=3.20)
+	h_actor.position = Vector3(6.2, 0.0, -7.70)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	studio.action("play")
+	await step_physics(4)
+	studio.raise_event_live("LadderMount")
+	var ld_mounted := false
+	for _ldi0 in 90:
+		await physics_frame
+		if h_actor.state == "LadderIdle":
+			ld_mounted = true
+			break
+	var ld_y0 := float(h_actor.global_position.y)
+	var ld_mode := str(h_actor.mode)
+	if not check(ld_mounted and ld_mode == "hang" and absf(ld_y0 - 1.85) < 0.15,
+		"LadderMount->LadderIdle failed (mounted=%s mode=%s y=%.2f state=%s)" % [str(ld_mounted), ld_mode, ld_y0, h_actor.state], studio):
+		return
+	studio.raise_event_live("LadderUp")
+	var ld_climbing := false
+	var ld_top_out := false
+	var ld_peak_y := ld_y0
+	for _ldi in 280:
+		await physics_frame
+		ld_peak_y = maxf(ld_peak_y, float(h_actor.global_position.y))
+		if h_actor.state == "LadderClimbUp":
+			ld_climbing = true
+		elif h_actor.state == "LadderTopOut":
+			ld_top_out = true
+		elif ld_top_out:
+			break
+	await step_physics(6)
+	var ld_end: Vector3 = h_actor.global_position
+	studio.action("stop")
+	if not check(ld_climbing and ld_top_out and absf(ld_end.y - 3.20) < 0.12 and ld_end.z <= -8.80 and str(h_actor.state) == "Idle",
+		"Ladder climb failed (climbing=%s top_out=%s peak_y=%.2f end=%s state=%s)" % [str(ld_climbing), str(ld_top_out), ld_peak_y, str(ld_end), h_actor.state], studio):
+		return
+	print("PASS: LadderMount (y=%.2f) -> LadderClimbUp -> LadderTopOut (end=%s) verified" % [ld_y0, str(ld_end)])
+
+	# 3j. Verify StrafeMode 4-dir locomotion + Upper-Body Draw / Attack / Sheath Blending
+	h_actor.position = Vector3(0.0, 0.0, 3.0)
+	h_actor.rotation_degrees.y = 0.0
+	h_actor.orbit = 0.0
+	h_actor.velocity = Vector3.ZERO
+	studio.action("play")
+	await step_physics(4)
+	studio.raise_event_live("ToggleStrafeMode")
+	await step_physics(2)
+	if not check(bool(h_actor.get_variable("StrafeMode", false)) and bool(h_actor.face_view),
+		"ToggleStrafeMode did not enable StrafeMode & face_view", studio):
+		return
+	var st_fwd_ok := true
+	var dir_states := []
+	for k in ["W", "D", "S", "A"]:
+		h_actor.set_key(k, true)
+		await step_physics(16)
+		dir_states.append(str(h_actor.state))
+		var sfwd: Vector3 = -h_actor.global_basis.z
+		sfwd.y = 0.0
+		if sfwd.normalized().dot(Vector3.FORWARD) < 0.90:
+			st_fwd_ok = false
+		h_actor.set_key(k, false)
+		await step_physics(4)
+	if not check(st_fwd_ok and dir_states.all(func(s): return s == "Strafe"),
+		"StrafeMode 4-dir check failed (fwd_ok=%s states=%s)" % [str(st_fwd_ok), str(dir_states)], studio):
+		return
+	# Verify upper-body draw / attack / sheath masks exclude Neck1 and lower body (Pelvis / thighs)
+	var draw_mask: Array = h_actor.layer_mixers.get("StrafeSwordDraw", {}).get("masked_bones", [])
+	var atk_mask: Array = h_actor.layer_mixers.get("StrafeSwordAttack", {}).get("masked_bones", [])
+	if not check(("Ribcage" in draw_mask) and not ("Neck1" in draw_mask) and not ("Pelvis" in draw_mask) and not ("LeftLegThigh1" in draw_mask)
+		and ("Spine2" in atk_mask) and not ("Neck1" in atk_mask) and not ("Pelvis" in atk_mask) and not ("LeftLegThigh1" in atk_mask),
+		"Strafe upper-body layer masks invalid (draw=%s atk=%s)" % [str(draw_mask.size()), str(atk_mask.size())], studio):
+		return
+	# Hold D (right strafe) while drawing, attacking, and sheathing!
+	h_actor.set_variable("WeaponDrawn", false)
+	h_actor.set_key("D", true)
+	await step_physics(12)
+	var sx0 := float(h_actor.global_position.x)
+	studio.raise_event_live("WeaponToggle")
+	await step_physics(4)
+	var sd_entered := str(h_actor.state) == "StrafeSwordDraw"
+	var sd_swapped_late := not bool(h_actor.get_variable("WeaponDrawn", true))
+	var sd_returned := false
+	for _sdi in 110:
+		await physics_frame
+		if str(h_actor.state) == "Strafe":
+			sd_returned = true
+			break
+	var sd_drawn := bool(h_actor.get_variable("WeaponDrawn", false))
+	var sx1 := float(h_actor.global_position.x)
+	if not check(sd_entered and sd_swapped_late and sd_returned and sd_drawn and sx1 > sx0 + 0.5,
+		"StrafeSwordDraw failed (entered=%s late_swap=%s returned=%s drawn=%s dx=%.2f state=%s)" % [str(sd_entered), str(sd_swapped_late), str(sd_returned), str(sd_drawn), sx1 - sx0, h_actor.state], studio):
+		return
+	studio.raise_event_live("HeavyAttack")
+	await step_physics(4)
+	var sa_entered := str(h_actor.state) == "StrafeSwordAttack"
+	var sa_returned := false
+	for _sai in 110:
+		await physics_frame
+		if str(h_actor.state) == "Strafe":
+			sa_returned = true
+			break
+	var sx2 := float(h_actor.global_position.x)
+	if not check(sa_entered and sa_returned and sx2 > sx1 + 0.5,
+		"StrafeSwordAttack failed (entered=%s returned=%s dx=%.2f state=%s)" % [str(sa_entered), str(sa_returned), sx2 - sx1, h_actor.state], studio):
+		return
+	studio.raise_event_live("WeaponToggle")
+	await step_physics(4)
+	var sh_entered := str(h_actor.state) == "StrafeSwordSheath"
+	var sh_swapped_late := bool(h_actor.get_variable("WeaponDrawn", false))
+	var sh_returned := false
+	for _shi in 110:
+		await physics_frame
+		if str(h_actor.state) == "Strafe":
+			sh_returned = true
+			break
+	var sh_drawn := bool(h_actor.get_variable("WeaponDrawn", true))
+	var sx3 := float(h_actor.global_position.x)
+	h_actor.set_key("D", false)
+	studio.raise_event_live("ToggleStrafeMode")
+	studio.action("stop")
+	if not check(sh_entered and sh_swapped_late and sh_returned and not sh_drawn and sx3 > sx2 + 0.5,
+		"StrafeSwordSheath failed (entered=%s late_swap=%s returned=%s drawn=%s dx=%.2f state=%s)" % [str(sh_entered), str(sh_swapped_late), str(sh_returned), str(sh_drawn), sx3 - sx2, h_actor.state], studio):
+		return
+	print("PASS: StrafeMode 4-dir (states=%s) & upper-body Draw/Attack/Sheath blend (dx=%.2f/%.2f/%.2f) verified" % [str(dir_states), sx1 - sx0, sx2 - sx1, sx3 - sx2])
+
 	# 4. Open Grand.character.json (v6 SSOT + NM.PoweredDrive + NM.Protect) & run live runtime verification
 	if not check(studio.open_preset("Grand.character.json"), "Failed to open Grand.character.json: " + studio.failure, studio):
 		return

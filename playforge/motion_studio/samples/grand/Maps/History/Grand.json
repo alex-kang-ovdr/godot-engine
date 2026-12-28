@@ -185,6 +185,18 @@
       "tool": "map_graph",
       "arguments": {
         "op": "variable",
+        "id": "StrafeMode",
+        "name": "StrafeMode",
+        "type": "bool",
+        "value": false
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "variable",
         "id": "WeaponType",
         "name": "WeaponType (0:None 1:Sword)",
         "type": "int",
@@ -681,8 +693,11 @@
             "RunJump",
             "RunDiveRoll",
             "ALS_Mantle_1m",
+            "VaultLowWallIdle",
             "ClimbJumpUp",
             "ClimbHang",
+            "WallHangShuffleLeft",
+            "WallClimbUp",
             "ALS_Mantle_2m",
             "DropDown"
           ]
@@ -1358,6 +1373,174 @@
       "arguments": {
         "op": "state_group",
         "id": "Strafe",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "StrafeSwordDraw",
+        "name": "Strafe Draw (Upper)",
+        "x": 500.0,
+        "y": 350.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "StrafeSwordDraw",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "StrafeSwordDraw",
+        "mode": "motion",
+        "speed": 3.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "StrafeSwordDraw",
+        "clip": "StrafeForward"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "StrafeSwordDraw",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "StrafeSwordSheath",
+        "name": "Strafe Sheath (Upper)",
+        "x": 500.0,
+        "y": 270.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "StrafeSwordSheath",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "StrafeSwordSheath",
+        "mode": "motion",
+        "speed": 3.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "StrafeSwordSheath",
+        "clip": "StrafeForward"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "StrafeSwordSheath",
+        "group": "Locomotion"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "StrafeSwordAttack",
+        "name": "Strafe Attack (Upper)",
+        "x": 710.0,
+        "y": 310.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "StrafeSwordAttack",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "StrafeSwordAttack",
+        "mode": "motion",
+        "speed": 2.9,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "StrafeSwordAttack",
+        "clip": "StrafeForward"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "StrafeSwordAttack",
         "group": "Locomotion"
       },
       "source": "MCP",
@@ -2487,6 +2670,62 @@
       "tool": "map_graph",
       "arguments": {
         "op": "state",
+        "id": "VaultOver",
+        "name": "Vault Over",
+        "x": 1320.0,
+        "y": 310.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "VaultOver",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "VaultOver",
+        "mode": "climb",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "VaultOver",
+        "clip": "VaultLowWallIdle"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "VaultOver",
+        "group": "Parkour"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
         "id": "ClimbJumpUp",
         "name": "Climb Jump Up",
         "x": 1120.0,
@@ -2512,7 +2751,7 @@
       "arguments": {
         "op": "physics",
         "id": "ClimbJumpUp",
-        "mode": "once",
+        "mode": "climb",
         "speed": 0.0,
         "launch": 0.0,
         "gravity": 9.8
@@ -2568,7 +2807,7 @@
       "arguments": {
         "op": "physics",
         "id": "ClimbHang",
-        "mode": "motion",
+        "mode": "hang",
         "speed": 0.0,
         "launch": 0.0,
         "gravity": 9.8
@@ -2590,6 +2829,401 @@
       "arguments": {
         "op": "state_group",
         "id": "ClimbHang",
+        "group": "Parkour"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "HangShimmyLeft",
+        "name": "Hang Shimmy L",
+        "x": 1120.0,
+        "y": 620.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "HangShimmyLeft",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "HangShimmyLeft",
+        "mode": "hang",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "HangShimmyLeft",
+        "clip": "WallHangShuffleLeft"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "HangShimmyLeft",
+        "group": "Parkour"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "HangShimmyRight",
+        "name": "Hang Shimmy R",
+        "x": 1320.0,
+        "y": 620.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "HangShimmyRight",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0,
+        "mirror": true
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "HangShimmyRight",
+        "mode": "hang",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "HangShimmyRight",
+        "clip": "WallHangShuffleLeft"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "HangShimmyRight",
+        "group": "Parkour"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "ClimbFromHang",
+        "name": "Climb From Hang",
+        "x": 1520.0,
+        "y": 620.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "ClimbFromHang",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "ClimbFromHang",
+        "mode": "climb",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "ClimbFromHang",
+        "clip": "ClimbUp"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "ClimbFromHang",
+        "group": "Parkour"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "LadderMount",
+        "name": "Ladder Mount",
+        "x": 1120.0,
+        "y": 720.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "LadderMount",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0,
+        "clip_speed": 0.9
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "LadderMount",
+        "mode": "climb",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "LadderMount",
+        "clip": "ClimbJumpUp"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "LadderMount",
+        "group": "Parkour"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "LadderIdle",
+        "name": "Ladder Idle",
+        "x": 1320.0,
+        "y": 720.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "LadderIdle",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "LadderIdle",
+        "mode": "hang",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "LadderIdle",
+        "clip": "ClimbHang"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "LadderIdle",
+        "group": "Parkour"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "LadderClimbUp",
+        "name": "Ladder Climb Up",
+        "x": 1520.0,
+        "y": 720.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "LadderClimbUp",
+        "loop": true,
+        "speed": -1.0,
+        "launch": 0.0,
+        "clip_speed": 1.25
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "LadderClimbUp",
+        "mode": "hang",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "LadderClimbUp",
+        "clip": "WallClimbUp"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "LadderClimbUp",
+        "group": "Parkour"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state",
+        "id": "LadderTopOut",
+        "name": "Ladder Top Out",
+        "x": 1720.0,
+        "y": 720.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "playback",
+        "id": "LadderTopOut",
+        "loop": false,
+        "speed": -1.0,
+        "launch": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "physics",
+        "id": "LadderTopOut",
+        "mode": "climb",
+        "speed": 0.0,
+        "launch": 0.0,
+        "gravity": 9.8
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_bind",
+      "arguments": {
+        "slot": "LadderTopOut",
+        "clip": "ClimbUp"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "state_group",
+        "id": "LadderTopOut",
         "group": "Parkour"
       },
       "source": "MCP",
@@ -2680,7 +3314,7 @@
       "arguments": {
         "op": "physics",
         "id": "DropDown",
-        "mode": "once",
+        "mode": "climb",
         "speed": 0.0,
         "launch": 0.0,
         "gravity": 9.8
@@ -4289,6 +4923,54 @@
       "tool": "map_graph",
       "arguments": {
         "op": "blend",
+        "id": "StrafeSwordDraw",
+        "mode": "direction",
+        "clips": [
+          "StrafeForward",
+          "StrafeRight",
+          "StrafeBack",
+          "StrafeLeft"
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "blend",
+        "id": "StrafeSwordSheath",
+        "mode": "direction",
+        "clips": [
+          "StrafeForward",
+          "StrafeRight",
+          "StrafeBack",
+          "StrafeLeft"
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "blend",
+        "id": "StrafeSwordAttack",
+        "mode": "direction",
+        "clips": [
+          "StrafeForward",
+          "StrafeRight",
+          "StrafeBack",
+          "StrafeLeft"
+        ]
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "blend",
         "id": "InCover",
         "mode": "var_1d",
         "param_x": "WalkSpeed",
@@ -4446,6 +5128,54 @@
         ],
         "weight": 0.0,
         "weight_var": "WeaponDrawn",
+        "additive": false
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "layer",
+        "id": "StrafeSwordDraw",
+        "clip": "SwordDraw",
+        "bone": "Ribcage",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "weight": 1.0,
+        "additive": false
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "layer",
+        "id": "StrafeSwordSheath",
+        "clip": "SwordDraw",
+        "bone": "Ribcage",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "weight": 1.0,
+        "additive": false
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "layer",
+        "id": "StrafeSwordAttack",
+        "clip": "SwordAttack0",
+        "bone": "Spine2",
+        "exclude_bones": [
+          "Neck1"
+        ],
+        "weight": 1.0,
         "additive": false
       },
       "source": "MCP",
@@ -4952,6 +5682,86 @@
         "priority": 10,
         "blend": 0.18,
         "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "StrafeToIdleSword",
+        "from": "Strafe",
+        "to": "IdleSword",
+        "when": "event",
+        "priority": 14,
+        "blend": 0.18,
+        "value": 0.0,
+        "event_name": "StrafeIdleSword"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "IdleEnterStrafe",
+        "from": "Idle",
+        "to": "Strafe",
+        "when": "event",
+        "priority": 24,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "EnterStrafe"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "IdleSwordEnterStrafe",
+        "from": "IdleSword",
+        "to": "Strafe",
+        "when": "event",
+        "priority": 24,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "EnterStrafe"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "WalkEnterStrafe",
+        "from": "Walk",
+        "to": "Strafe",
+        "when": "event",
+        "priority": 24,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "EnterStrafe"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "RunEnterStrafe",
+        "from": "Run",
+        "to": "Strafe",
+        "when": "event",
+        "priority": 24,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "EnterStrafe"
       },
       "source": "MCP",
       "delay": 0.0
@@ -5514,6 +6324,157 @@
         "event_name": "ToggleArmInjury",
         "allow_self": true,
         "self_mode": "continue"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ToggleStrafeIdleEv",
+        "from": "Idle",
+        "to": "Idle",
+        "when": "event",
+        "priority": 5,
+        "blend": 0.0,
+        "value": 0.0,
+        "event_name": "ToggleStrafeMode",
+        "key": "M",
+        "allow_self": true,
+        "self_mode": "continue"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ToggleStrafeSwEv",
+        "from": "IdleSword",
+        "to": "IdleSword",
+        "when": "event",
+        "priority": 5,
+        "blend": 0.0,
+        "value": 0.0,
+        "event_name": "ToggleStrafeMode",
+        "allow_self": true,
+        "self_mode": "continue"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ToggleStrafeStrEv",
+        "from": "Strafe",
+        "to": "Strafe",
+        "when": "event",
+        "priority": 5,
+        "blend": 0.0,
+        "value": 0.0,
+        "event_name": "ToggleStrafeMode",
+        "allow_self": true,
+        "self_mode": "continue"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "StrafeDrawEv",
+        "from": "Strafe",
+        "to": "StrafeSwordDraw",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "StrafeDraw"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "StrafeSheathEv",
+        "from": "Strafe",
+        "to": "StrafeSwordSheath",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "StrafeSheath"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "StrafeAttackEv",
+        "from": "Strafe",
+        "to": "StrafeSwordAttack",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "HeavyAttack"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "StrafeDrawDone",
+        "from": "StrafeSwordDraw",
+        "to": "Strafe",
+        "when": "event",
+        "priority": 30,
+        "blend": 0.15,
+        "value": 0.0,
+        "event_name": "StrafeActionDone"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "StrafeSheathDone",
+        "from": "StrafeSwordSheath",
+        "to": "Strafe",
+        "when": "event",
+        "priority": 30,
+        "blend": 0.15,
+        "value": 0.0,
+        "event_name": "StrafeActionDone"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "StrafeAttackDone",
+        "from": "StrafeSwordAttack",
+        "to": "Strafe",
+        "when": "event",
+        "priority": 30,
+        "blend": 0.15,
+        "value": 0.0,
+        "event_name": "StrafeActionDone"
       },
       "source": "MCP",
       "delay": 0.0
@@ -6290,6 +7251,215 @@
       "tool": "map_graph",
       "arguments": {
         "op": "link",
+        "id": "VaultOver_Idle",
+        "from": "Idle",
+        "to": "VaultOver",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "VaultOver",
+        "key": "O"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderMount_Idle",
+        "from": "Idle",
+        "to": "LadderMount",
+        "when": "event",
+        "priority": 66,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "LadderMount",
+        "key": "N"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "VaultOver_Walk",
+        "from": "Walk",
+        "to": "VaultOver",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "VaultOver"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderMount_Walk",
+        "from": "Walk",
+        "to": "LadderMount",
+        "when": "event",
+        "priority": 66,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "LadderMount"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "VaultOver_Run",
+        "from": "Run",
+        "to": "VaultOver",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "VaultOver"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderMount_Run",
+        "from": "Run",
+        "to": "LadderMount",
+        "when": "event",
+        "priority": 66,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "LadderMount"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "VaultOver_RunSprint",
+        "from": "RunSprint",
+        "to": "VaultOver",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "VaultOver"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderMount_RunSprint",
+        "from": "RunSprint",
+        "to": "LadderMount",
+        "when": "event",
+        "priority": 66,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "LadderMount"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "VaultOver_Strafe",
+        "from": "Strafe",
+        "to": "VaultOver",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "VaultOver"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderMount_Strafe",
+        "from": "Strafe",
+        "to": "LadderMount",
+        "when": "event",
+        "priority": 66,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "LadderMount"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "VaultOver_IdleSword",
+        "from": "IdleSword",
+        "to": "VaultOver",
+        "when": "event",
+        "priority": 70,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "VaultOver"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderMount_IdleSword",
+        "from": "IdleSword",
+        "to": "LadderMount",
+        "when": "event",
+        "priority": 66,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "LadderMount"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "VaultOverDone",
+        "from": "VaultOver",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.15,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
         "id": "ClimbEv",
         "from": "Idle",
         "to": "ClimbJumpUp",
@@ -6297,7 +7467,8 @@
         "priority": 60,
         "blend": 0.12,
         "value": 0.0,
-        "event_name": "Climb"
+        "event_name": "Climb",
+        "key": "P"
       },
       "source": "MCP",
       "delay": 0.0
@@ -6329,6 +7500,563 @@
         "blend": 0.14,
         "value": 0.0,
         "event_name": "Continue"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyLEv",
+        "from": "ClimbHang",
+        "to": "HangShimmyLeft",
+        "when": "event",
+        "priority": 34,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "ShimmyLeft"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyLHeld",
+        "from": "ClimbHang",
+        "to": "HangShimmyLeft",
+        "when": "held:left",
+        "priority": 28,
+        "blend": 0.1,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyREv",
+        "from": "ClimbHang",
+        "to": "HangShimmyRight",
+        "when": "event",
+        "priority": 34,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "ShimmyRight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyRHeld",
+        "from": "ClimbHang",
+        "to": "HangShimmyRight",
+        "when": "held:right",
+        "priority": 28,
+        "blend": 0.1,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ShimmyLToREv",
+        "from": "HangShimmyLeft",
+        "to": "HangShimmyRight",
+        "when": "event",
+        "priority": 34,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "ShimmyRight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ShimmyLToRHeld",
+        "from": "HangShimmyLeft",
+        "to": "HangShimmyRight",
+        "when": "held:right",
+        "priority": 28,
+        "blend": 0.1,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ShimmyRToLEv",
+        "from": "HangShimmyRight",
+        "to": "HangShimmyLeft",
+        "when": "event",
+        "priority": 34,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "ShimmyLeft"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ShimmyRToLHeld",
+        "from": "HangShimmyRight",
+        "to": "HangShimmyLeft",
+        "when": "held:left",
+        "priority": 28,
+        "blend": 0.1,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ShimmyLStopEv",
+        "from": "HangShimmyLeft",
+        "to": "ClimbHang",
+        "when": "event",
+        "priority": 32,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "ShimmyStop"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ShimmyLStopRel",
+        "from": "HangShimmyLeft",
+        "to": "ClimbHang",
+        "when": "released:left",
+        "priority": 24,
+        "blend": 0.1,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ShimmyRStopEv",
+        "from": "HangShimmyRight",
+        "to": "ClimbHang",
+        "when": "event",
+        "priority": 32,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "ShimmyStop"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ShimmyRStopRel",
+        "from": "HangShimmyRight",
+        "to": "ClimbHang",
+        "when": "released:right",
+        "priority": 24,
+        "blend": 0.1,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ClimbHang_ClimbEv",
+        "from": "ClimbHang",
+        "to": "ClimbFromHang",
+        "when": "event",
+        "priority": 36,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "ClimbFromHang"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ClimbHang_ClimbJump",
+        "from": "ClimbHang",
+        "to": "ClimbFromHang",
+        "when": "pressed:jump",
+        "priority": 30,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ClimbHang_DropCrouch",
+        "from": "ClimbHang",
+        "to": "DropDown",
+        "when": "pressed:crouch",
+        "priority": 29,
+        "blend": 0.12,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyLeft_ClimbEv",
+        "from": "HangShimmyLeft",
+        "to": "ClimbFromHang",
+        "when": "event",
+        "priority": 36,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "ClimbFromHang"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyLeft_ClimbJump",
+        "from": "HangShimmyLeft",
+        "to": "ClimbFromHang",
+        "when": "pressed:jump",
+        "priority": 30,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyLeft_DropEv",
+        "from": "HangShimmyLeft",
+        "to": "DropDown",
+        "when": "event",
+        "priority": 35,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "DropDown"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyLeft_DropCrouch",
+        "from": "HangShimmyLeft",
+        "to": "DropDown",
+        "when": "pressed:crouch",
+        "priority": 29,
+        "blend": 0.12,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyRight_ClimbEv",
+        "from": "HangShimmyRight",
+        "to": "ClimbFromHang",
+        "when": "event",
+        "priority": 36,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "ClimbFromHang"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyRight_ClimbJump",
+        "from": "HangShimmyRight",
+        "to": "ClimbFromHang",
+        "when": "pressed:jump",
+        "priority": 30,
+        "blend": 0.14,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyRight_DropEv",
+        "from": "HangShimmyRight",
+        "to": "DropDown",
+        "when": "event",
+        "priority": 35,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "DropDown"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HangShimmyRight_DropCrouch",
+        "from": "HangShimmyRight",
+        "to": "DropDown",
+        "when": "pressed:crouch",
+        "priority": 29,
+        "blend": 0.12,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "ClimbFromHangDone",
+        "from": "ClimbFromHang",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.15,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderMountDone",
+        "from": "LadderMount",
+        "to": "LadderIdle",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.12,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderUpEv",
+        "from": "LadderIdle",
+        "to": "LadderClimbUp",
+        "when": "event",
+        "priority": 34,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "LadderUp"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderUpHeld",
+        "from": "LadderIdle",
+        "to": "LadderClimbUp",
+        "when": "held:forward",
+        "priority": 28,
+        "blend": 0.1,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderPauseEv",
+        "from": "LadderClimbUp",
+        "to": "LadderIdle",
+        "when": "event",
+        "priority": 32,
+        "blend": 0.1,
+        "value": 0.0,
+        "event_name": "LadderPause"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderPauseRel",
+        "from": "LadderClimbUp",
+        "to": "LadderIdle",
+        "when": "released:forward",
+        "priority": 24,
+        "blend": 0.1,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderIdle_TopOut",
+        "from": "LadderIdle",
+        "to": "LadderTopOut",
+        "when": "event",
+        "priority": 42,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "LadderTopOut"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderIdle_DropEv",
+        "from": "LadderIdle",
+        "to": "DropDown",
+        "when": "event",
+        "priority": 35,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "DropDown"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderIdle_DropCrouch",
+        "from": "LadderIdle",
+        "to": "DropDown",
+        "when": "pressed:crouch",
+        "priority": 29,
+        "blend": 0.12,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderClimbUp_TopOut",
+        "from": "LadderClimbUp",
+        "to": "LadderTopOut",
+        "when": "event",
+        "priority": 42,
+        "blend": 0.14,
+        "value": 0.0,
+        "event_name": "LadderTopOut"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderClimbUp_DropEv",
+        "from": "LadderClimbUp",
+        "to": "DropDown",
+        "when": "event",
+        "priority": 35,
+        "blend": 0.12,
+        "value": 0.0,
+        "event_name": "DropDown"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderClimbUp_DropCrouch",
+        "from": "LadderClimbUp",
+        "to": "DropDown",
+        "when": "pressed:crouch",
+        "priority": 29,
+        "blend": 0.12,
+        "value": 0.0
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "LadderTopOutDone",
+        "from": "LadderTopOut",
+        "to": "Idle",
+        "when": "finished",
+        "priority": 25,
+        "blend": 0.15,
+        "value": 0.0
       },
       "source": "MCP",
       "delay": 0.0
@@ -6786,22 +8514,6 @@
         "blend": 0.08,
         "value": 0.0,
         "event_name": "LightAttack"
-      },
-      "source": "MCP",
-      "delay": 0.0
-    },
-    {
-      "tool": "map_graph",
-      "arguments": {
-        "op": "link",
-        "id": "Atk_Strafe",
-        "from": "Strafe",
-        "to": "SwordAttack",
-        "when": "event",
-        "priority": 68,
-        "blend": 0.08,
-        "value": 0.0,
-        "event_name": "HeavyAttack"
       },
       "source": "MCP",
       "delay": 0.0
@@ -7292,6 +9004,138 @@
       "tool": "map_graph",
       "arguments": {
         "op": "generator",
+        "id": "VaultOver",
+        "kind": "docking",
+        "clips": [
+          "VaultLowWallIdle"
+        ],
+        "params": {
+          "u_start": 0.14,
+          "u_end": 0.72,
+          "warp_y": false,
+          "warp_rotation": true,
+          "no_collision": true
+        }
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "generator",
+        "id": "ClimbJumpUp",
+        "kind": "docking",
+        "clips": [
+          "ClimbJumpUp"
+        ],
+        "params": {
+          "u_start": 0.1,
+          "u_end": 0.9,
+          "xz_start": 0.15,
+          "xz_end": 0.85,
+          "y_start": 0.12,
+          "y_end": 0.88,
+          "warp_y": true,
+          "warp_rotation": true,
+          "no_collision": true
+        }
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "generator",
+        "id": "ClimbFromHang",
+        "kind": "docking",
+        "clips": [
+          "ClimbUp"
+        ],
+        "params": {
+          "u_start": 0.35,
+          "u_end": 0.85,
+          "xz_start": 0.35,
+          "xz_end": 0.85,
+          "y_start": 0.5,
+          "y_end": 0.85,
+          "warp_y": true,
+          "warp_rotation": true,
+          "no_collision": true
+        }
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "generator",
+        "id": "DropDown",
+        "kind": "docking",
+        "clips": [
+          "DropDown"
+        ],
+        "params": {
+          "u_start": 0.05,
+          "u_end": 0.55,
+          "warp_y": true,
+          "warp_rotation": false,
+          "no_collision": true
+        }
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "generator",
+        "id": "LadderMount",
+        "kind": "docking",
+        "clips": [
+          "ClimbJumpUp"
+        ],
+        "params": {
+          "u_start": 0.08,
+          "u_end": 0.88,
+          "warp_y": true,
+          "warp_rotation": true,
+          "no_collision": true
+        }
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "generator",
+        "id": "LadderTopOut",
+        "kind": "docking",
+        "clips": [
+          "ClimbUp"
+        ],
+        "params": {
+          "u_start": 0.35,
+          "u_end": 0.85,
+          "xz_start": 0.35,
+          "xz_end": 0.85,
+          "y_start": 0.5,
+          "y_end": 0.85,
+          "warp_y": true,
+          "warp_rotation": true,
+          "no_collision": true
+        }
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "generator",
         "id": "ClimbUp",
         "kind": "docking",
         "clips": [
@@ -7757,6 +9601,150 @@
         "op": "link",
         "id": "HitNM_RunToIdle",
         "from": "RunToIdle",
+        "to": "NMStagger",
+        "when": "event",
+        "priority": 89,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitNMPush"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_StrafeSwordDraw",
+        "from": "StrafeSwordDraw",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_StrafeSwordDraw",
+        "from": "StrafeSwordDraw",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitNM_StrafeSwordDraw",
+        "from": "StrafeSwordDraw",
+        "to": "NMStagger",
+        "when": "event",
+        "priority": 89,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitNMPush"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_StrafeSwordSheath",
+        "from": "StrafeSwordSheath",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_StrafeSwordSheath",
+        "from": "StrafeSwordSheath",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitNM_StrafeSwordSheath",
+        "from": "StrafeSwordSheath",
+        "to": "NMStagger",
+        "when": "event",
+        "priority": 89,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitNMPush"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitL_StrafeSwordAttack",
+        "from": "StrafeSwordAttack",
+        "to": "HitStaggerLight",
+        "when": "event",
+        "priority": 86,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitLight"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitH_StrafeSwordAttack",
+        "from": "StrafeSwordAttack",
+        "to": "HitStaggerHeavy",
+        "when": "event",
+        "priority": 88,
+        "blend": 0.06,
+        "value": 0.0,
+        "event_name": "HitHeavy"
+      },
+      "source": "MCP",
+      "delay": 0.0
+    },
+    {
+      "tool": "map_graph",
+      "arguments": {
+        "op": "link",
+        "id": "HitNM_StrafeSwordAttack",
+        "from": "StrafeSwordAttack",
         "to": "NMStagger",
         "when": "event",
         "priority": 89,
@@ -8758,7 +10746,7 @@
       "delay": 0.0
     }
   ],
-  "cursor": 643,
+  "cursor": 782,
   "theme": {
     "label": "Grand · Hero MotionStudio",
     "color": "65ffcf",

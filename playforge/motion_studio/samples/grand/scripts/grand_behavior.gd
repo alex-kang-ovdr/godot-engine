@@ -10,8 +10,11 @@ extends "res://addons/motion_studio/runtime/behavior_script.gd"
 
 const Codec := preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
 
-const MELEE_STATES := ["MeleeKick", "SwordAttack", "SwordExtend", "WallPush"]
-const SWORD_ATTACK_STATES := ["SwordAttack", "SwordExtend"]
+const MELEE_STATES := ["MeleeKick", "SwordAttack", "SwordExtend", "WallPush", "StrafeSwordAttack"]
+const SWORD_ATTACK_STATES := ["SwordAttack", "SwordExtend", "StrafeSwordAttack"]
+const HANG_STATES := ["ClimbHang", "HangShimmyLeft", "HangShimmyRight"]
+const LADDER_STATES := ["LadderIdle", "LadderClimbUp"]
+const STRAFE_OVERLAY_STATES := ["StrafeSwordDraw", "StrafeSwordSheath", "StrafeSwordAttack"]
 const COVER_STATES := ["IntoCover", "InCover", "InCoverIdle", "InCoverWalk", "CoverStanding", "CoverStandingIdle", "CoverStandingWalk"]
 const STAMINA_REGEN_STATES := ["Idle", "IdleSword", "LookAround", "Walk", "InCover", "InCoverIdle", "CoverStanding", "CoverStandingIdle"]
 const CARRY_STATES := ["PickupBody", "CarryIdle", "CarryWalk", "ThrowBody"]
@@ -36,6 +39,10 @@ static var _carry_exceptions := {}   # victim_id -> {"carrier": Node3D, "timer":
 static var _thrown_lock := {}        # victim_id -> float (remaining seconds before recovery allowed)
 static var _nm_stagger_window := {}  # victim_id -> float (remaining seconds where next sword hit collapses into Ragdoll)
 var _mantle_ledge := {}       # actor_id -> {"edge": Vector3, "inward": Vector3, "right": Vector3, "top_y": float}
+var _vault_ledge := {}        # actor_id -> {"edge": Vector3, "inward": Vector3, "right": Vector3, "top_y": float}
+var _hang_ledge := {}         # actor_id -> {"edge": Vector3, "normal": Vector3, "inward": Vector3, "right": Vector3, "top_y": float, "min_s": float, "max_s": float, "origin": Vector3, "offset": float}
+var _ladder_info := {}        # actor_id -> {"x": float, "z": float, "normal": Vector3, "inward": Vector3, "right": Vector3, "top_y": float, "y": float}
+var _strafe_weapon_swapped := {} # actor_id -> bool
 
 func _aid(actor) -> int:
 	return actor.get_instance_id() if is_instance_valid(actor) else 0
@@ -104,8 +111,16 @@ func _get_clip_length(actor, state_id: String) -> float:
 	if not is_instance_valid(actor):
 		return 1.0
 	var ap: AnimationPlayer = (actor as Node).get_node_or_null("AnimationPlayer") as AnimationPlayer
-	if is_instance_valid(ap) and ap.has_animation(state_id):
-		return maxf(0.01, ap.get_animation(state_id).length)
+	var lookup := state_id
+	if state_id == "StrafeSwordDraw" or state_id == "StrafeSwordSheath":
+		lookup = "SwordDraw"
+	elif state_id == "StrafeSwordAttack":
+		lookup = "SwordAttack0"
+	if is_instance_valid(ap):
+		if ap.has_animation(lookup):
+			return maxf(0.01, ap.get_animation(lookup).length)
+		if ap.has_animation(state_id):
+			return maxf(0.01, ap.get_animation(state_id).length)
 	return 1.0
 
 func _update_cancel_phase(actor, state_id: String) -> void:
@@ -146,7 +161,7 @@ func _update_locomotion_vars(actor, state_id: String) -> void:
 		var local_v: Vector3 = actor3.global_basis.inverse() * Vector3(hv.x, 0.0, hv.y)
 		var deg := rad_to_deg(atan2(local_v.x, -local_v.z))
 		set_var(actor, "WalkDirection", clampf(deg, -180.0, 180.0))
-	elif state_id in ["Idle", "IdleSword", "LookAround", "InCoverIdle", "CoverStandingIdle", "CarryIdle"]:
+	elif state_id in ["Idle", "IdleSword", "LookAround", "InCoverIdle", "CoverStandingIdle", "CarryIdle"] or state_id in HANG_STATES or state_id in LADDER_STATES:
 		set_var(actor, "WalkSpeed", 0.0)
 	var mode := 0
 	if state_id == "RunSprint":
@@ -257,6 +272,340 @@ func _try_dock_obstacle(actor, state_id: String) -> void:
 			log_script(actor, "Grand: ClimbUp docked to %s" % str(cto))
 			return
 	set_var(actor, "DockingActive", false)
+
+func _try_dock_vault_over(actor) -> void:
+	var actor3 := actor as Node3D
+	if not is_instance_valid(actor3):
+		return
+	var id := _aid(actor)
+	var fwd := -actor3.global_basis.z
+	var hits := probe_surface_fan(actor, Vector3(0.0, 0.50, 0.0), fwd, 2.8, [-30.0, -15.0, 0.0, 15.0, 30.0])
+	if hits.is_empty():
+		set_var(actor, "DockingActive", false)
+		return
+	var best: Dictionary = hits[0]
+	var hn := Vector3(best.normal.x, 0.0, best.normal.z)
+	if hn.length_squared() < 0.0001:
+		set_var(actor, "DockingActive", false)
+		return
+	hn = hn.normalized()
+	var inward := -hn
+	var space := actor3.get_world_3d().direct_space_state
+	var d_xy: Vector3 = best.position + inward * 0.25
+	var dhit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		Vector3(d_xy.x, actor3.global_position.y + 1.85, d_xy.z),
+		Vector3(d_xy.x, actor3.global_position.y + 0.10, d_xy.z), 1, [actor3.get_rid()]))
+	var top_y := float(dhit.position.y) if not dhit.is_empty() else 0.85
+	var land_dist := 1.45
+	for probe_d in [0.75, 1.00, 1.25, 1.50, 1.85]:
+		var p_xy: Vector3 = best.position + inward * float(probe_d)
+		var phit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			Vector3(p_xy.x, top_y + 0.50, p_xy.z),
+			Vector3(p_xy.x, actor3.global_position.y - 0.15, p_xy.z), 1, [actor3.get_rid()]))
+		if phit.is_empty() or float(phit.position.y) < top_y - 0.45:
+			land_dist = float(probe_d) + 0.45
+			break
+	var land_pos := Vector3(best.position.x, actor3.global_position.y, best.position.z) + inward * land_dist
+	var face_yaw := atan2(hn.x, hn.z)
+	set_dock_target(actor, Transform3D(Basis(Vector3.UP, face_yaw), land_pos))
+	_vault_ledge[id] = {
+		"edge": Vector3(best.position.x, top_y, best.position.z),
+		"inward": inward,
+		"right": Vector3.UP.cross(hn).normalized(),
+		"top_y": top_y,
+	}
+	set_var(actor, "DockingActive", true)
+	log_script(actor, "Grand: VaultOver docked land=%s top_y=%.2f" % [str(land_pos), top_y])
+
+func _tick_vault_hand_ik(actor) -> void:
+	var ledge: Dictionary = _vault_ledge.get(_aid(actor), {})
+	if ledge.is_empty():
+		set_var(actor, "HandIkOn", false)
+		set_var(actor, "HandIkWeight", 0.0)
+		return
+	var rig := _find_skeleton(actor)
+	if not is_instance_valid(rig):
+		return
+	var l_idx := rig.find_bone("LeftArmPalm")
+	if l_idx < 0:
+		return
+	var u := clampf(float(actor.state_time) / _get_clip_length(actor, "VaultOver"), 0.0, 1.0)
+	var l_w := 0.90 * smoothstep(0.24, 0.34, u) * (1.0 - smoothstep(0.54, 0.66, u))
+	if l_w <= 0.01:
+		set_var(actor, "HandIkOn", false)
+		set_var(actor, "HandIkWeight", 0.0)
+		return
+	var cur_l: Vector3 = rig.get_bone_global_pose(l_idx).origin
+	var edge: Vector3 = ledge["edge"]
+	var inward: Vector3 = ledge["inward"]
+	var right_v: Vector3 = ledge["right"]
+	var l_goal_w: Vector3 = edge + inward * 0.25 - right_v * 0.22 + Vector3.UP * 0.04
+	var l_tgt: Vector3 = cur_l.lerp(rig.to_local(l_goal_w), l_w)
+	var r_idx := rig.find_bone("RightArmPalm")
+	var r_tgt: Vector3 = rig.get_bone_global_pose(r_idx).origin if r_idx >= 0 else Vector3.ZERO
+	set_var(actor, "HandIkOn", true)
+	set_var(actor, "HandIkWeight", 1.0)
+	set_var(actor, "LeftHandTargetX", clampf(l_tgt.x, -2.0, 2.0))
+	set_var(actor, "LeftHandTargetY", clampf(l_tgt.y, -1.0, 3.0))
+	set_var(actor, "LeftHandTargetZ", clampf(l_tgt.z, -2.0, 2.0))
+	set_var(actor, "RightHandTargetX", clampf(r_tgt.x, -2.0, 2.0))
+	set_var(actor, "RightHandTargetY", clampf(r_tgt.y, -1.0, 3.0))
+	set_var(actor, "RightHandTargetZ", clampf(r_tgt.z, -2.0, 2.0))
+
+func _try_dock_hang_ledge(actor) -> void:
+	var actor3 := actor as Node3D
+	if not is_instance_valid(actor3):
+		return
+	var id := _aid(actor)
+	var fwd := -actor3.global_basis.z
+	var hits := probe_surface_fan(actor, Vector3(0.0, 1.35, 0.0), fwd, 2.6, [-25.0, -12.0, 0.0, 12.0, 25.0])
+	if hits.is_empty():
+		return
+	var best: Dictionary = hits[0]
+	var hn := Vector3(best.normal.x, 0.0, best.normal.z)
+	if hn.length_squared() < 0.0001:
+		return
+	hn = hn.normalized()
+	var inward := -hn
+	var space := actor3.get_world_3d().direct_space_state
+	var down_xy: Vector3 = best.position + inward * 0.25
+	var dhit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		Vector3(down_xy.x, actor3.global_position.y + 3.20, down_xy.z),
+		Vector3(down_xy.x, actor3.global_position.y + 1.20, down_xy.z), 1, [actor3.get_rid()]))
+	if dhit.is_empty() or dhit.normal.y < 0.7:
+		return
+	var rel_h := float(dhit.position.y) - actor3.global_position.y
+	if rel_h < 1.85 or rel_h > 2.85:
+		return
+	var right_v := Vector3.UP.cross(hn).normalized()
+	var top_y := float(dhit.position.y)
+	var edge := Vector3(best.position.x, top_y, best.position.z)
+	var span_min := 0.0
+	var span_max := 0.0
+	for step_i in range(1, 9):
+		var off := float(step_i) * 0.35
+		var p_r := edge + right_v * off + hn * 0.50
+		var rh := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			Vector3(p_r.x, top_y - 0.35, p_r.z),
+			Vector3(p_r.x, top_y - 0.35, p_r.z) + inward * 1.1, 1, [actor3.get_rid()]))
+		if not rh.is_empty():
+			span_max = off
+		else:
+			break
+	for step_i in range(1, 9):
+		var off := float(step_i) * 0.35
+		var p_l := edge - right_v * off + hn * 0.50
+		var lh := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			Vector3(p_l.x, top_y - 0.35, p_l.z),
+			Vector3(p_l.x, top_y - 0.35, p_l.z) + inward * 1.1, 1, [actor3.get_rid()]))
+		if not lh.is_empty():
+			span_min = -off
+		else:
+			break
+	var hang_pos := edge + inward * 0.14 + Vector3.UP * 0.06
+	var face_yaw := atan2(hn.x, hn.z)
+	set_dock_target(actor, Transform3D(Basis(Vector3.UP, face_yaw), hang_pos))
+	_hang_ledge[id] = {
+		"edge": edge,
+		"normal": hn,
+		"inward": inward,
+		"right": right_v,
+		"top_y": top_y,
+		"min_s": span_min + 0.45,
+		"max_s": span_max - 0.45,
+		"origin": hang_pos,
+		"offset": 0.0,
+	}
+	set_var(actor, "DockingActive", true)
+	log_script(actor, "Grand: HangLedge docked top_y=%.2f span=[%.2f,%.2f]" % [top_y, span_min, span_max])
+
+func _tick_hang_and_shimmy(actor, state_id: String, dt: float) -> void:
+	var id := _aid(actor)
+	if not _hang_ledge.has(id):
+		return
+	var info: Dictionary = _hang_ledge[id]
+	var right_v: Vector3 = info["right"]
+	var inward: Vector3 = info["inward"]
+	var off: float = float(info["offset"])
+	var min_s: float = float(info["min_s"])
+	var max_s: float = float(info["max_s"])
+	if state_id == "HangShimmyLeft":
+		off = clampf(off - 0.85 * dt, min_s, max_s)
+	elif state_id == "HangShimmyRight":
+		off = clampf(off + 0.85 * dt, min_s, max_s)
+	info["offset"] = off
+	var origin: Vector3 = info["origin"]
+	var actor3 := actor as Node3D
+	actor3.global_position = origin + right_v * off
+	var hn: Vector3 = info["normal"]
+	actor3.rotation.y = atan2(hn.x, hn.z)
+	if "orbit" in actor:
+		actor.orbit = actor3.rotation.y
+	if "heading" in actor:
+		actor.heading = actor3.rotation.y
+	var rig := _find_skeleton(actor)
+	if is_instance_valid(rig):
+		var edge_now: Vector3 = (info["edge"] as Vector3) + right_v * off
+		var l_goal_w := edge_now + inward * 0.02 - right_v * 0.30
+		var r_goal_w := edge_now + inward * 0.02 + right_v * 0.30
+		var l_tgt := rig.to_local(l_goal_w)
+		var r_tgt := rig.to_local(r_goal_w)
+		var w := 0.85 if state_id == "ClimbHang" else 0.55
+		set_var(actor, "HandIkOn", true)
+		set_var(actor, "HandIkWeight", w)
+		set_var(actor, "LeftHandTargetX", clampf(l_tgt.x, -2.0, 2.0))
+		set_var(actor, "LeftHandTargetY", clampf(l_tgt.y, -1.0, 3.0))
+		set_var(actor, "LeftHandTargetZ", clampf(l_tgt.z, -2.0, 2.0))
+		set_var(actor, "RightHandTargetX", clampf(r_tgt.x, -2.0, 2.0))
+		set_var(actor, "RightHandTargetY", clampf(r_tgt.y, -1.0, 3.0))
+		set_var(actor, "RightHandTargetZ", clampf(r_tgt.z, -2.0, 2.0))
+
+func _try_dock_climb_from_hang(actor) -> void:
+	var id := _aid(actor)
+	if not _hang_ledge.has(id):
+		return
+	var info: Dictionary = _hang_ledge[id]
+	var right_v: Vector3 = info["right"]
+	var inward: Vector3 = info["inward"]
+	var hn: Vector3 = info["normal"]
+	var off: float = float(info["offset"])
+	var edge_now: Vector3 = (info["edge"] as Vector3) + right_v * off
+	var top_pos := Vector3(edge_now.x, float(info["top_y"]), edge_now.z) + inward * 0.48
+	set_dock_target(actor, Transform3D(Basis(Vector3.UP, atan2(hn.x, hn.z)), top_pos))
+	set_var(actor, "DockingActive", true)
+	log_script(actor, "Grand: ClimbFromHang docked top=%s" % str(top_pos))
+
+func _try_dock_drop_down(actor) -> void:
+	var id := _aid(actor)
+	var actor3 := actor as Node3D
+	if not is_instance_valid(actor3):
+		return
+	var out_dir := actor3.global_basis.z
+	var start_xz := actor3.global_position + out_dir * 0.48
+	if _hang_ledge.has(id):
+		var info: Dictionary = _hang_ledge[id]
+		var edge_now: Vector3 = (info["edge"] as Vector3) + (info["right"] as Vector3) * float(info["offset"])
+		start_xz = edge_now + (info["normal"] as Vector3) * 0.62
+	elif _ladder_info.has(id):
+		var linfo: Dictionary = _ladder_info[id]
+		start_xz = Vector3(float(linfo["x"]), actor3.global_position.y, float(linfo["z"])) + (linfo["normal"] as Vector3) * 0.62
+	var space := actor3.get_world_3d().direct_space_state
+	var fhit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+		Vector3(start_xz.x, actor3.global_position.y + 0.50, start_xz.z),
+		Vector3(start_xz.x, -0.50, start_xz.z), 1, [actor3.get_rid()]))
+	var floor_y := float(fhit.position.y) if not fhit.is_empty() else 0.0
+	var drop_pos := Vector3(start_xz.x, floor_y, start_xz.z)
+	set_dock_target(actor, Transform3D(actor3.global_basis, drop_pos))
+	set_var(actor, "DockingActive", true)
+
+func _try_dock_ladder_mount(actor) -> void:
+	var id := _aid(actor)
+	var actor3 := actor as Node3D
+	if not is_instance_valid(actor3):
+		return
+	var ladder_node := _find_stage_node(actor, "Ladder")
+	var plat_node := _find_stage_node(actor, "LadderPlatform")
+	var lx := actor3.global_position.x
+	var lz := actor3.global_position.z - 1.0
+	var hn := Vector3(0.0, 0.0, 1.0)
+	var top_y := 3.20
+	var matched := false
+	if is_instance_valid(ladder_node):
+		var d_lad := Vector2(ladder_node.global_position.x - actor3.global_position.x, ladder_node.global_position.z - actor3.global_position.z).length()
+		if d_lad <= 3.6:
+			lx = ladder_node.global_position.x
+			lz = ladder_node.global_position.z
+			matched = true
+	if is_instance_valid(plat_node) and matched:
+		var p_box := plat_node.get_node_or_null("Shape") as CollisionShape3D
+		if p_box != null and p_box.shape is BoxShape3D:
+			top_y = plat_node.global_position.y + (p_box.shape as BoxShape3D).size.y * 0.5
+	if not matched:
+		var fwd := -actor3.global_basis.z
+		var hits := probe_surface_fan(actor, Vector3(0.0, 1.20, 0.0), fwd, 2.8, [-20.0, 0.0, 20.0])
+		if hits.is_empty():
+			return
+		var best: Dictionary = hits[0]
+		hn = Vector3(best.normal.x, 0.0, best.normal.z).normalized()
+		lx = float(best.position.x) + hn.x * 0.08
+		lz = float(best.position.z) + hn.z * 0.08
+		var space := actor3.get_world_3d().direct_space_state
+		var dhit := space.intersect_ray(PhysicsRayQueryParameters3D.create(
+			Vector3(best.position.x - hn.x * 0.30, actor3.global_position.y + 4.5, best.position.z - hn.z * 0.30),
+			Vector3(best.position.x - hn.x * 0.30, actor3.global_position.y + 0.5, best.position.z - hn.z * 0.30), 1, [actor3.get_rid()]))
+		if not dhit.is_empty():
+			top_y = float(dhit.position.y)
+	var inward := -hn
+	var right_v := Vector3.UP.cross(hn).normalized()
+	var mount_pos := Vector3(lx, 1.85, lz) + inward * 0.14
+	var face_yaw := atan2(hn.x, hn.z)
+	set_dock_target(actor, Transform3D(Basis(Vector3.UP, face_yaw), mount_pos))
+	_ladder_info[id] = {
+		"x": lx,
+		"z": lz,
+		"normal": hn,
+		"inward": inward,
+		"right": right_v,
+		"top_y": top_y,
+		"y": 1.85,
+	}
+	set_var(actor, "DockingActive", true)
+	log_script(actor, "Grand: LadderMount docked (%s) top_y=%.2f" % [str(mount_pos), top_y])
+
+func _tick_ladder(actor, state_id: String, dt: float) -> void:
+	var id := _aid(actor)
+	if not _ladder_info.has(id):
+		return
+	var info: Dictionary = _ladder_info[id]
+	var hn: Vector3 = info["normal"]
+	var inward: Vector3 = info["inward"]
+	var right_v: Vector3 = info["right"]
+	var lx: float = float(info["x"])
+	var lz: float = float(info["z"])
+	var top_y: float = float(info["top_y"])
+	var cur_y: float = float(info["y"])
+	if state_id == "LadderClimbUp":
+		cur_y += 0.62 * dt
+		info["y"] = cur_y
+	var actor3 := actor as Node3D
+	actor3.global_position = Vector3(lx, cur_y, lz) + inward * 0.14
+	actor3.rotation.y = atan2(hn.x, hn.z)
+	if "orbit" in actor:
+		actor.orbit = actor3.rotation.y
+	if "heading" in actor:
+		actor.heading = actor3.rotation.y
+	var rig := _find_skeleton(actor)
+	if is_instance_valid(rig):
+		var phase := fmod(float(actor.state_time) * 1.25 / 1.50, 1.0) if state_id == "LadderClimbUp" else 0.0
+		var base_ry := snappedf(cur_y - 0.09, 0.36)
+		var l_ry := clampf(base_ry + (0.36 if phase > 0.5 else 0.0), 0.32, top_y)
+		var r_ry := clampf(base_ry + (0.0 if phase > 0.5 else 0.36), 0.32, top_y)
+		var l_goal := Vector3(lx, l_ry, lz) - right_v * 0.22
+		var r_goal := Vector3(lx, r_ry, lz) + right_v * 0.22
+		var l_tgt := rig.to_local(l_goal)
+		var r_tgt := rig.to_local(r_goal)
+		set_var(actor, "HandIkOn", true)
+		set_var(actor, "HandIkWeight", 0.50 if state_id == "LadderClimbUp" else 0.78)
+		set_var(actor, "LeftHandTargetX", clampf(l_tgt.x, -2.0, 2.0))
+		set_var(actor, "LeftHandTargetY", clampf(l_tgt.y, -1.0, 3.0))
+		set_var(actor, "LeftHandTargetZ", clampf(l_tgt.z, -2.0, 2.0))
+		set_var(actor, "RightHandTargetX", clampf(r_tgt.x, -2.0, 2.0))
+		set_var(actor, "RightHandTargetY", clampf(r_tgt.y, -1.0, 3.0))
+		set_var(actor, "RightHandTargetZ", clampf(r_tgt.z, -2.0, 2.0))
+	if state_id == "LadderClimbUp" and cur_y >= top_y + 0.08:
+		fire_event(actor, "LadderTopOut")
+
+func _try_dock_ladder_top_out(actor) -> void:
+	var id := _aid(actor)
+	if not _ladder_info.has(id):
+		return
+	var info: Dictionary = _ladder_info[id]
+	var hn: Vector3 = info["normal"]
+	var inward: Vector3 = info["inward"]
+	var top_pos := Vector3(float(info["x"]), float(info["top_y"]), float(info["z"])) + inward * 0.60
+	set_dock_target(actor, Transform3D(Basis(Vector3.UP, atan2(hn.x, hn.z)), top_pos))
+	set_var(actor, "DockingActive", true)
+	log_script(actor, "Grand: LadderTopOut docked top=%s" % str(top_pos))
 
 func _sync_arm_injury_gain(actor) -> void:
 	if not ("physical" in actor) or actor.physical == null or actor.physical.bodies.is_empty():
@@ -691,6 +1040,36 @@ func on_activate(actor, state_id: String) -> void:
 		_adjust_stamina(actor, -8.0)
 		set_var(actor, "CoverCrouched", false)
 		_try_dock_obstacle(actor, state_id)
+	elif state_id == "VaultOver":
+		_adjust_stamina(actor, -8.0)
+		set_var(actor, "CoverCrouched", false)
+		_try_dock_vault_over(actor)
+	elif state_id == "ClimbJumpUp":
+		_adjust_stamina(actor, -6.0)
+		set_var(actor, "CoverCrouched", false)
+		_try_dock_hang_ledge(actor)
+	elif state_id == "ClimbFromHang":
+		_adjust_stamina(actor, -8.0)
+		_try_dock_climb_from_hang(actor)
+	elif state_id == "LadderMount":
+		_adjust_stamina(actor, -5.0)
+		set_var(actor, "CoverCrouched", false)
+		_try_dock_ladder_mount(actor)
+	elif state_id == "LadderTopOut":
+		_adjust_stamina(actor, -6.0)
+		_try_dock_ladder_top_out(actor)
+	elif state_id == "DropDown":
+		_try_dock_drop_down(actor)
+	elif state_id == "StrafeSwordDraw":
+		_strafe_weapon_swapped[id] = false
+	elif state_id == "StrafeSwordSheath":
+		_strafe_weapon_swapped[id] = false
+	elif state_id == "StrafeSwordAttack":
+		set_var(actor, "WeaponDrawn", true)
+		set_var(actor, "WeaponType", 1)
+		_adjust_stamina(actor, -14.0)
+		_apply_torso_impulse(actor, 2.4)
+		set_var(actor, "CancelPhase", 0)
 	elif state_id == "WallPush":
 		_apply_torso_impulse(actor, 3.2)
 	elif state_id == "PickupBody":
@@ -753,6 +1132,32 @@ func on_pre_update(actor, state_id: String, dt: float) -> void:
 		actor.orbit = float(_cover_yaw[id])
 		if "heading" in actor:
 			actor.heading = float(_cover_yaw[id])
+	if bool(get_var(actor, "StrafeMode", false)) and state_id in ["Idle", "IdleSword", "Walk", "Run", "Strafe", "StrafeSwordDraw", "StrafeSwordSheath", "StrafeSwordAttack"]:
+		if "face_view" in actor:
+			actor.face_view = true
+		var moving_any: bool = false
+		var sprinting: bool = false
+		if "actions" in actor:
+			var acts = actor.actions
+			moving_any = acts.has("forward") or acts.has("back") or acts.has("left") or acts.has("right")
+			sprinting = acts.has("sprint")
+		if state_id in ["Idle", "IdleSword", "Walk", "Run"] and moving_any and not sprinting:
+			fire_event(actor, "EnterStrafe")
+		elif state_id == "Strafe" and not moving_any and bool(get_var(actor, "WeaponDrawn", false)):
+			fire_event(actor, "StrafeIdleSword")
+	if state_id in STRAFE_OVERLAY_STATES:
+		var olen := _get_clip_length(actor, state_id)
+		var ou := clampf(float(actor.state_time) / olen, 0.0, 1.0)
+		if state_id == "StrafeSwordDraw" and not bool(_strafe_weapon_swapped.get(id, false)) and ou >= 0.30:
+			_strafe_weapon_swapped[id] = true
+			set_var(actor, "WeaponDrawn", true)
+			set_var(actor, "WeaponType", 1)
+		elif state_id == "StrafeSwordSheath" and not bool(_strafe_weapon_swapped.get(id, false)) and ou >= 0.42:
+			_strafe_weapon_swapped[id] = true
+			set_var(actor, "WeaponDrawn", false)
+			set_var(actor, "WeaponType", 0)
+		if float(actor.state_time) >= olen:
+			fire_event(actor, "StrafeActionDone")
 	if state_id == "RunSprint":
 		_adjust_stamina(actor, -14.0 * dt)
 	elif state_id in STAMINA_REGEN_STATES:
@@ -780,6 +1185,12 @@ func on_pre_update(actor, state_id: String, dt: float) -> void:
 		_step_overhead_carry(actor, state_id)
 	elif state_id in ["VaultWall", "ClimbUp"]:
 		_tick_mantle_hand_ik(actor, state_id)
+	elif state_id == "VaultOver":
+		_tick_vault_hand_ik(actor)
+	elif state_id in HANG_STATES:
+		_tick_hang_and_shimmy(actor, state_id, dt)
+	elif state_id in LADDER_STATES:
+		_tick_ladder(actor, state_id, dt)
 	_check_melee_hit(actor, state_id)
 
 func on_generate(actor, state_id: String, _dt: float) -> void:
@@ -792,10 +1203,24 @@ func on_handle_event(actor, state_id: String, event_name: String) -> bool:
 		return false
 	match event_name:
 		"WeaponToggle":
+			if state_id == "Strafe":
+				var cur_drawn := bool(get_var(actor, "WeaponDrawn", false))
+				fire_event(actor, "StrafeSheath" if cur_drawn else "StrafeDraw")
+				log_script(actor, "Grand: Strafe WeaponToggle -> %s" % ("StrafeSheath" if cur_drawn else "StrafeDraw"))
+				return true
+			if state_id in ["StrafeSwordDraw", "StrafeSwordSheath"]:
+				return true
 			var drawn := not bool(get_var(actor, "WeaponDrawn", false))
 			set_var(actor, "WeaponDrawn", drawn)
 			set_var(actor, "WeaponType", 1 if drawn else 0)
 			log_script(actor, "Grand: WeaponToggle -> drawn=%s (%s)" % [str(drawn), state_id])
+			return true
+		"ToggleStrafeMode":
+			var sm := not bool(get_var(actor, "StrafeMode", false))
+			set_var(actor, "StrafeMode", sm)
+			if "face_view" in actor:
+				actor.face_view = sm
+			log_script(actor, "Grand: StrafeMode -> %s (%s)" % [str(sm), state_id])
 			return true
 		"CycleArchetype":
 			var next_idx := (int(get_var(actor, "ArchetypeStyle", 0)) + 1) % ARCHETYPES.size()
@@ -837,13 +1262,30 @@ func on_deactivate(actor, state_id: String) -> void:
 	elif state_id in MELEE_STATES:
 		set_var(actor, "CancelPhase", 0)
 		_swing_hit_done[_aid(actor)] = false
-	if state_id in ["IntoCover", "VaultWall", "ClimbUp"]:
+	if state_id in ["IntoCover", "VaultWall", "ClimbUp", "VaultOver", "ClimbFromHang", "DropDown", "LadderMount", "LadderTopOut"]:
 		clear_dock_target(actor)
 		set_var(actor, "DockingActive", false)
-	if state_id in ["VaultWall", "ClimbUp"]:
+	if state_id == "ClimbJumpUp" and _hang_ledge.has(_aid(actor)):
+		clear_dock_target(actor)
+		set_var(actor, "DockingActive", false)
+	if state_id in ["VaultWall", "ClimbUp", "VaultOver"]:
 		_mantle_ledge.erase(_aid(actor))
+		_vault_ledge.erase(_aid(actor))
 		if not bool(get_var(actor, "CarryingBody", false)):
 			set_var(actor, "HandIkOn", false)
 			set_var(actor, "HandIkWeight", 0.0)
+	if state_id in ["ClimbFromHang", "DropDown"]:
+		_hang_ledge.erase(_aid(actor))
+		_ladder_info.erase(_aid(actor))
+		if not bool(get_var(actor, "CarryingBody", false)):
+			set_var(actor, "HandIkOn", false)
+			set_var(actor, "HandIkWeight", 0.0)
+	if state_id == "LadderTopOut":
+		_ladder_info.erase(_aid(actor))
+		if not bool(get_var(actor, "CarryingBody", false)):
+			set_var(actor, "HandIkOn", false)
+			set_var(actor, "HandIkWeight", 0.0)
+	if state_id in ["StrafeSwordDraw", "StrafeSwordSheath"]:
+		_strafe_weapon_swapped.erase(_aid(actor))
 	if state_id == "ThrowBody" and _carrying.has(_aid(actor)):
 		_release_carried_body(actor, true)

@@ -11,6 +11,10 @@
       "x": 1320,
       "y": 1060
     },
+    "ClimbFromHang": {
+      "x": 1520,
+      "y": 620
+    },
     "ClimbHang": {
       "x": 1320,
       "y": 520
@@ -42,6 +46,14 @@
     "Falling": {
       "x": 1220,
       "y": 160
+    },
+    "HangShimmyLeft": {
+      "x": 1120,
+      "y": 620
+    },
+    "HangShimmyRight": {
+      "x": 1320,
+      "y": 620
     },
     "HitStaggerHeavy": {
       "x": 1320,
@@ -86,6 +98,22 @@
     "JumpSpot": {
       "x": 1120,
       "y": 40
+    },
+    "LadderClimbUp": {
+      "x": 1520,
+      "y": 720
+    },
+    "LadderIdle": {
+      "x": 1320,
+      "y": 720
+    },
+    "LadderMount": {
+      "x": 1120,
+      "y": 720
+    },
+    "LadderTopOut": {
+      "x": 1720,
+      "y": 720
     },
     "LandHard": {
       "x": 1520,
@@ -187,6 +215,18 @@
       "x": 900,
       "y": 400
     },
+    "StrafeSwordAttack": {
+      "x": 710,
+      "y": 310
+    },
+    "StrafeSwordDraw": {
+      "x": 500,
+      "y": 350
+    },
+    "StrafeSwordSheath": {
+      "x": 500,
+      "y": 270
+    },
     "SwordAttack": {
       "x": 710,
       "y": 820
@@ -238,6 +278,10 @@
     "Turn180": {
       "x": 710,
       "y": 60
+    },
+    "VaultOver": {
+      "x": 1320,
+      "y": 310
     },
     "VaultWall": {
       "x": 1320,
