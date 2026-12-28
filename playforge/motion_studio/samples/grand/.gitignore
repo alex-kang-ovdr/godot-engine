@@ -1,0 +1,14 @@
+.godot/
+.cooked/
+.local-assets/
+addons/motion_studio/
+addons/motion_studio_nm/
+test-results/
+Maps/History/.locks/
+Maps/History/.rollback/
+__pycache__/
+*.pyc
+*.log
+*.exit
+*.take.res
+*.uid

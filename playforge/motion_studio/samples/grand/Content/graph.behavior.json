@@ -1,0 +1,22 @@
+{
+  "bt": null,
+  "id": "4d6f74696f6e53747564696f476f646f",
+  "interchange": {
+    "coordinates": {
+      "forward": "-Z",
+      "handedness": "right",
+      "up": "+Y"
+    },
+    "evaluation": {
+      "fps": 60
+    },
+    "units": {
+      "angle": "radian",
+      "length": "m",
+      "time": "second"
+    }
+  },
+  "kind": "Behavior",
+  "st": "StateMachines",
+  "version": 6
+}

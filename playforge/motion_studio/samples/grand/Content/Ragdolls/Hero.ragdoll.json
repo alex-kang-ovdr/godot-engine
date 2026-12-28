@@ -1,0 +1,1523 @@
+{
+  "anchor": "Pelvis",
+  "bodies": {
+    "Head": {
+      "inertia": [
+        0.04,
+        0.04,
+        0.04
+      ],
+      "mass": 4.8,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0,
+        1.7736,
+        -0.0217,
+        0,
+        0,
+        0.7071,
+        0.7071
+      ],
+      "shapes": [
+        {
+          "height": 0.23,
+          "radius": 0.105,
+          "transform": [
+            0,
+            0.08,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "LeftArmForearm": {
+      "inertia": [
+        0.015,
+        0.015,
+        0.015
+      ],
+      "mass": 1.6,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        -0.4117,
+        1.4212,
+        0.0296,
+        -0.1439,
+        -0.0922,
+        0.9211,
+        -0.3499
+      ],
+      "shapes": [
+        {
+          "height": 0.238,
+          "radius": 0.045,
+          "transform": [
+            0.119,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "LeftArmUpperarm": {
+      "inertia": [
+        0.025,
+        0.025,
+        0.025
+      ],
+      "mass": 2.4,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        -0.1936,
+        1.5966,
+        0.0463,
+        -0.0202,
+        -0.0324,
+        0.9423,
+        -0.3326
+      ],
+      "shapes": [
+        {
+          "height": 0.28,
+          "radius": 0.055,
+          "transform": [
+            0.1402,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "LeftLegCalf": {
+      "inertia": [
+        0.045,
+        0.045,
+        0.045
+      ],
+      "mass": 4.2,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        -0.1144,
+        0.6109,
+        -0.0022,
+        -0.0548,
+        -0.0575,
+        -0.7218,
+        0.6875
+      ],
+      "shapes": [
+        {
+          "height": 0.501,
+          "radius": 0.065,
+          "transform": [
+            0.2505,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "LeftLegFoot": {
+      "inertia": [
+        0.015,
+        0.015,
+        0.015
+      ],
+      "mass": 1.5,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        -0.1388,
+        0.1168,
+        0.077,
+        0.3052,
+        0.3392,
+        -0.6613,
+        0.5954
+      ],
+      "shapes": [
+        {
+          "height": 0.151,
+          "radius": 0.05,
+          "transform": [
+            0.0754,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "LeftLegThigh1": {
+      "inertia": [
+        0.08,
+        0.08,
+        0.08
+      ],
+      "mass": 7.5,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        -0.0919,
+        1.0753,
+        -0.0003,
+        0.004,
+        -0.0011,
+        -0.7241,
+        0.6897
+      ],
+      "shapes": [
+        {
+          "height": 0.465,
+          "radius": 0.08,
+          "transform": [
+            0.2325,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Pelvis": {
+      "inertia": [
+        0.16,
+        0.16,
+        0.16
+      ],
+      "mass": 14,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0,
+        1.1263,
+        0.0353,
+        0.0012,
+        -0.0012,
+        0.7071,
+        0.7071
+      ],
+      "shapes": [
+        {
+          "height": 0.24,
+          "radius": 0.12,
+          "transform": [
+            0.0789,
+            0,
+            -0.0286,
+            -0.2409,
+            0,
+            -0.6648,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Ribcage": {
+      "inertia": [
+        0.15,
+        0.15,
+        0.15
+      ],
+      "mass": 14,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0,
+        1.5993,
+        0.0944,
+        0.0777,
+        -0.0777,
+        0.7028,
+        0.7028
+      ],
+      "shapes": [
+        {
+          "height": 0.27,
+          "radius": 0.135,
+          "transform": [
+            0.0724,
+            0,
+            -0.0757,
+            -0.5113,
+            0,
+            -0.4885,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "RightArmForearm": {
+      "inertia": [
+        0.015,
+        0.015,
+        0.015
+      ],
+      "mass": 1.6,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0.4117,
+        1.4212,
+        0.0296,
+        0.0922,
+        0.1439,
+        -0.3499,
+        0.9211
+      ],
+      "shapes": [
+        {
+          "height": 0.238,
+          "radius": 0.045,
+          "transform": [
+            0.119,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "RightArmUpperarm": {
+      "inertia": [
+        0.025,
+        0.025,
+        0.025
+      ],
+      "mass": 2.4,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0.1936,
+        1.5966,
+        0.0463,
+        0.0324,
+        0.0202,
+        -0.3326,
+        0.9423
+      ],
+      "shapes": [
+        {
+          "height": 0.28,
+          "radius": 0.055,
+          "transform": [
+            0.1402,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "RightLegCalf": {
+      "inertia": [
+        0.045,
+        0.045,
+        0.045
+      ],
+      "mass": 4.2,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0.1144,
+        0.6109,
+        -0.0022,
+        -0.0575,
+        -0.0548,
+        -0.6875,
+        0.7218
+      ],
+      "shapes": [
+        {
+          "height": 0.501,
+          "radius": 0.065,
+          "transform": [
+            0.2505,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "RightLegFoot": {
+      "inertia": [
+        0.015,
+        0.015,
+        0.015
+      ],
+      "mass": 1.5,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0.1388,
+        0.1168,
+        0.077,
+        0.3393,
+        0.3053,
+        -0.5954,
+        0.6612
+      ],
+      "shapes": [
+        {
+          "height": 0.151,
+          "radius": 0.05,
+          "transform": [
+            0.0754,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "RightLegThigh1": {
+      "inertia": [
+        0.08,
+        0.08,
+        0.08
+      ],
+      "mass": 7.5,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0.0919,
+        1.0753,
+        -0.0003,
+        -0.0011,
+        0.004,
+        -0.6897,
+        0.7241
+      ],
+      "shapes": [
+        {
+          "height": 0.465,
+          "radius": 0.08,
+          "transform": [
+            0.2325,
+            0,
+            0,
+            0,
+            0,
+            -0.7071,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    },
+    "Root": {
+      "angular_damping": 1,
+      "ccd": false,
+      "friction": 0.5,
+      "gravity": false,
+      "inertia": [
+        0.05,
+        0.05,
+        0.05
+      ],
+      "mass": 1,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0,
+        0,
+        0.0554,
+        0,
+        0,
+        0.7071,
+        0.7071
+      ],
+      "restitution": 0,
+      "shapes": [
+        {
+          "radius": 0.05,
+          "transform": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "type": "sphere"
+        }
+      ],
+      "simulated": false
+    },
+    "Spine2": {
+      "inertia": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "mass": 10,
+      "principal": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "rest": [
+        0,
+        1.2843,
+        -0.0214,
+        0.0765,
+        -0.0765,
+        0.703,
+        0.703
+      ],
+      "shapes": [
+        {
+          "height": 0.336,
+          "radius": 0.115,
+          "transform": [
+            0.1662,
+            0,
+            0.0227,
+            0.0956,
+            0,
+            -0.7006,
+            0.7071
+          ],
+          "type": "cap"
+        }
+      ]
+    }
+  },
+  "bodyOrder": [
+    "Root",
+    "Pelvis",
+    "Spine2",
+    "Ribcage",
+    "Head",
+    "LeftArmUpperarm",
+    "LeftArmForearm",
+    "RightArmUpperarm",
+    "RightArmForearm",
+    "LeftLegThigh1",
+    "LeftLegCalf",
+    "LeftLegFoot",
+    "RightLegThigh1",
+    "RightLegCalf",
+    "RightLegFoot"
+  ],
+  "driveSpeed": 6,
+  "driveStiffness": 110,
+  "exclusions": [
+    [
+      "Pelvis",
+      "Spine2"
+    ],
+    [
+      "Spine2",
+      "Ribcage"
+    ],
+    [
+      "Ribcage",
+      "Head"
+    ],
+    [
+      "Ribcage",
+      "LeftArmUpperarm"
+    ],
+    [
+      "LeftArmUpperarm",
+      "LeftArmForearm"
+    ],
+    [
+      "Ribcage",
+      "RightArmUpperarm"
+    ],
+    [
+      "RightArmUpperarm",
+      "RightArmForearm"
+    ],
+    [
+      "Pelvis",
+      "LeftLegThigh1"
+    ],
+    [
+      "LeftLegThigh1",
+      "LeftLegCalf"
+    ],
+    [
+      "LeftLegCalf",
+      "LeftLegFoot"
+    ],
+    [
+      "Pelvis",
+      "RightLegThigh1"
+    ],
+    [
+      "RightLegThigh1",
+      "RightLegCalf"
+    ],
+    [
+      "RightLegCalf",
+      "RightLegFoot"
+    ],
+    [
+      "LeftLegThigh1",
+      "RightLegThigh1"
+    ],
+    [
+      "Pelvis",
+      "Ribcage"
+    ],
+    [
+      "Pelvis",
+      "LeftArmForearm"
+    ],
+    [
+      "Pelvis",
+      "RightArmForearm"
+    ],
+    [
+      "Spine2",
+      "Head"
+    ]
+  ],
+  "faceAxis": [
+    -0.0035,
+    0,
+    -1
+  ],
+  "format": "MotionGraph",
+  "gravityCutoff": 2.5,
+  "id": "ragdoll_hero",
+  "joints": [
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 28,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 22,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Spine2",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Pelvis",
+      "parent_frame": [
+        0.1578,
+        0,
+        -0.0572,
+        0,
+        -0.1064,
+        0,
+        0.9943
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 30,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Ribcage",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Spine2",
+      "parent_frame": [
+        0.3325,
+        0,
+        0.0454,
+        0,
+        -0.0018,
+        0,
+        1
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 35,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "Head",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Ribcage",
+      "parent_frame": [
+        0.1447,
+        0,
+        -0.1515,
+        0,
+        0.1099,
+        0,
+        0.9939
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 75,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 45,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "LeftArmUpperarm",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Ribcage",
+      "parent_frame": [
+        -0.0131,
+        0.1936,
+        -0.0464,
+        0.0621,
+        0.0388,
+        0.9001,
+        0.4295
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 65,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 15,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 15,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "LeftArmForearm",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "LeftArmUpperarm",
+      "parent_frame": [
+        0.2804,
+        0,
+        0,
+        -0.0163,
+        0.1363,
+        0.0262,
+        0.9902
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 75,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 45,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "RightArmUpperarm",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Ribcage",
+      "parent_frame": [
+        -0.0131,
+        -0.1936,
+        -0.0464,
+        0.0621,
+        -0.0388,
+        0.9001,
+        -0.4295
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 65,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 15,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 15,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "RightArmForearm",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "RightArmUpperarm",
+      "parent_frame": [
+        0.2805,
+        0,
+        0,
+        0.0163,
+        0.1363,
+        -0.0262,
+        0.9902
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 28,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "LeftLegThigh1",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Pelvis",
+      "parent_frame": [
+        -0.0511,
+        0.0919,
+        -0.0353,
+        -0.0003,
+        0.0036,
+        0.9997,
+        0.0243
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 65,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 10,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 10,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "LeftLegCalf",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "LeftLegThigh1",
+      "parent_frame": [
+        0.465,
+        0,
+        0,
+        0.0004,
+        -0.0815,
+        0.0002,
+        0.9967
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 30,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 20,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 15,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "LeftLegFoot",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "LeftLegCalf",
+      "parent_frame": [
+        0.501,
+        0,
+        0,
+        -0.0404,
+        0.524,
+        -0.0239,
+        0.8504
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 55,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 28,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 25,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "RightLegThigh1",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "Pelvis",
+      "parent_frame": [
+        -0.0511,
+        -0.0919,
+        -0.0353,
+        -0.0003,
+        -0.0036,
+        0.9997,
+        -0.0243
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 65,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 10,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 10,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "RightLegCalf",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "RightLegThigh1",
+      "parent_frame": [
+        0.465,
+        0,
+        0,
+        -0.0004,
+        -0.0815,
+        -0.0002,
+        0.9967
+      ]
+    },
+    {
+      "angular": [
+        {
+          "damping": 2.5,
+          "degrees": 30,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 20,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        },
+        {
+          "damping": 2.5,
+          "degrees": 15,
+          "motion": "limited",
+          "position_drive": true,
+          "soft": true,
+          "stiffness": 18,
+          "velocity_drive": false
+        }
+      ],
+      "child": "RightLegFoot",
+      "child_frame": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "disable_collision": true,
+      "distance": 0,
+      "linear": [
+        "locked",
+        "locked",
+        "locked"
+      ],
+      "parent": "RightLegCalf",
+      "parent_frame": [
+        0.501,
+        0,
+        0,
+        0.0404,
+        0.5241,
+        0.0238,
+        0.8504
+      ]
+    }
+  ],
+  "kind": "Ragdoll",
+  "name": "Hero Ragdoll",
+  "offset": 1.126,
+  "origin": "Root",
+  "presets": {
+    "Loose": {
+      "ccd": false,
+      "damping": 0.6,
+      "drive": 0.25,
+      "friction": 0.4
+    },
+    "Normal": {
+      "ccd": true,
+      "damping": 2,
+      "drive": 1,
+      "friction": 0.7
+    },
+    "Stiff": {
+      "ccd": true,
+      "damping": 6,
+      "drive": 2,
+      "friction": 0.9
+    }
+  },
+  "skeleton": "sk_hero",
+  "version": 1
+}

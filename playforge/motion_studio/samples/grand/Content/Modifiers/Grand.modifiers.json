@@ -1,0 +1,44 @@
+{
+  "kind": "Modifiers",
+  "modifiers": {
+    "nm_drive_grand": {
+      "alpha": 1,
+      "enabled": true,
+      "name": "Grand Powered Drive",
+      "parameters": {
+        "damping": 3,
+        "gravityComp": 0.45,
+        "maxTorque": 35,
+        "stiffness": 28
+      },
+      "rootBone": "Pelvis",
+      "states": [
+        "Ragdoll"
+      ],
+      "type": "NM.PoweredDrive",
+      "version": 1
+    },
+    "nm_protect_grand": {
+      "alpha": 1,
+      "enabled": true,
+      "name": "Grand Ragdoll Protect",
+      "parameters": {
+        "damping": 3,
+        "fallSpeed": 120,
+        "maxTorque": 22,
+        "stiffness": 45
+      },
+      "rootBone": "Ribcage",
+      "states": [
+        "Ragdoll"
+      ],
+      "type": "NM.Protect",
+      "version": 1
+    }
+  },
+  "order": [
+    "nm_drive_grand",
+    "nm_protect_grand"
+  ],
+  "version": 6
+}

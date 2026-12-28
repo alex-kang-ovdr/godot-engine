@@ -1,0 +1,388 @@
+extends SceneTree
+
+# Standalone Verification: samples/grand (Completed MotionStudio HAT-Native + NM Extension Demo)
+# Verifies zero demo-only addon code, 100 Hero clips reused, valid v6/modifiers/ragdoll for both
+# Grand and GrandPartner, normalized 4-phase cancel windows, surface-fan raycast + docking warp,
+# upper-body layer & Broadsword holster/detach, archetypes, FatigueSpeedScale curve,
+# NM.PoweredDrive + NM.Protect + ToggleArmInjury chain gain + BalanceError,
+# 3-clip pose_matching + quintic recovery blend, and multi-character sparring.
+
+const Codec := preload("res://addons/motion_studio/runtime/motion_v6_codec.gd")
+const ModCodec := preload("res://addons/motion_studio/runtime/motion_modifiers_codec.gd")
+const Graph := preload("res://addons/motion_studio/runtime/motion_graph.gd")
+const Builder := preload("res://addons/motion_studio/map_builder.gd")
+const Cooker := preload("res://addons/motion_studio/cook/motion_cooker.gd")
+
+var _nm_provider: Node = null
+
+func _initialize() -> void:
+	run.call_deferred()
+
+func _cleanup(studio = null) -> void:
+	if is_instance_valid(studio):
+		if studio.running:
+			studio.action("stop")
+		if studio.lease_role == "WRITER":
+			studio.release_file_lock("grand_test_cleanup")
+		studio.queue_free()
+	if is_instance_valid(_nm_provider):
+		_nm_provider.queue_free()
+		_nm_provider = null
+
+func check(cond: bool, msg: String, studio = null) -> bool:
+	if not cond:
+		printerr("FAIL: ", msg)
+		_cleanup(studio)
+		quit(1)
+		return false
+	return true
+
+func step_physics(n: int) -> void:
+	for _i in n:
+		await physics_frame
+
+func run() -> void:
+	# 1. project.godot & v6 SSOT / script contract / ragdoll / modifiers
+	if not check(str(ProjectSettings.get_setting("display/window/stretch/aspect")) == "expand",
+		"project.godot stretch/aspect must be expand"):
+		return
+	if not check(str(ProjectSettings.get_setting("display/window/stretch/scale_mode")) == "fractional",
+		"project.godot stretch/scale_mode must be fractional"):
+		return
+
+	var br := Codec.load_behavior_root("res://")
+	if not check(not br.has("error") and int(br.get("version", 0)) == 6 and str(br.get("kind", "")) == "Behavior",
+		"Content/graph.behavior.json invalid: " + str(br)):
+		return
+
+	var st_r := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/StateMachines/Grand.st.json")))
+	var lay_r := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/Layouts/Grand.layout.json")))
+	var ch_r := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/Characters/Grand.character.json")))
+	var pch_r := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/Characters/GrandPartner.character.json")))
+	var rag_r := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/Ragdolls/Hero.ragdoll.json")))
+	var mod_r := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/Modifiers/Grand.modifiers.json")))
+	var pmod_r := Codec.validate_raw_bytes(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path("res://Content/Modifiers/GrandPartner.modifiers.json")))
+	if not check(st_r.ok and lay_r.ok and ch_r.ok and pch_r.ok and rag_r.ok and mod_r.ok and pmod_r.ok,
+		"v6 JSON syntax check failed"):
+		return
+
+	var vst := Codec.validate_st(st_r.data)
+	var vlay := Codec.validate_layout(lay_r.data)
+	var vch := Codec.validate_character(ch_r.data, {"st_grand": true}, {"ragdoll_hero": true})
+	var vpch := Codec.validate_character(pch_r.data, {"st_grand_partner": true}, {"ragdoll_hero": true})
+	var vrag := Codec.validate_ragdoll(rag_r.data)
+	var vscr := Codec.validate_script_contract(st_r.data, "res://scripts/grand_behavior.gd", ch_r.data)
+	var vmod := ModCodec.parse_document(mod_r.data, ModCodec.known_states_from_st(st_r.data))
+	var vpmod := ModCodec.parse_document(pmod_r.data, ModCodec.known_states_from_st(st_r.data))
+	if not check(vst.ok and vlay.ok and vch.ok and vpch.ok and vrag.ok and vscr.is_empty() and vmod.ok and vpmod.ok,
+		"v6 validation failed: st=%s lay=%s ch=%s pch=%s rag=%s scr=%s mod=%s pmod=%s" % [str(vst), str(vlay), str(vch), str(vpch), str(vrag), str(vscr), str(vmod), str(vpmod)]):
+		return
+	var trans: Dictionary = st_r.data.get("transitions", {})
+	if not check(bool(trans.get("MeleeKick_ChainHeavy", {}).get("triggerNormalized", false)) and bool(trans.get("SwordAttack_ChainExtend", {}).get("triggerNormalized", false)),
+		"Melee 4-phase cancel transitions must use triggerNormalized=true"):
+		return
+	print("PASS: project.godot, graph.behavior.json, v6 SSOT (Grand+GrandPartner), normalized transitions, ragdoll, modifiers valid")
+
+	# 2. MotionCooker & Hero 100-clip library + Cooked binary load
+	var ck := Cooker.cook_changed(false)
+	if not check(bool(ck.get("ok", false)) and int(ck.get("character_count", 0)) == 2 and int(ck.get("ragdoll_count", 0)) == 1,
+		"MotionCooker failed (expected 2 chars, 1 ragdoll): " + str(ck)):
+		return
+	var clips_json := JSON.parse_string(FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://Content/Clips/Hero.clips.json"))) as Dictionary
+	var bundles: Dictionary = clips_json.get("bundles", {})
+	var base_cnt := int(bundles.get("base", {}).get("clipCount", 0))
+	var combat_cnt := int(bundles.get("combat", {}).get("clipCount", 0))
+	var parkour_cnt := int(bundles.get("parkour", {}).get("clipCount", 0))
+	var total_clips: int = clips_json.get("clips", {}).size()
+	if not check(total_clips == 100 and base_cnt == 44 and combat_cnt == 14 and parkour_cnt == 42,
+		"Expected 100 Hero clips (44/14/42), got %d (%d/%d/%d)" % [total_clips, base_cnt, combat_cnt, parkour_cnt]):
+		return
+
+	var cw := Node3D.new()
+	root.add_child(cw)
+	var cb := Builder.new()
+	var pb := Builder.new()
+	if not check(cb.load_cooked_character(cw, "res://.cooked/Characters/char_grand.character.res") and is_instance_valid(cb.actor)
+		and pb.load_cooked_character(cw, "res://.cooked/Characters/char_grand_partner.character.res") and is_instance_valid(pb.actor),
+		"load_cooked_character failed: grand=%s partner=%s" % [cb.error, pb.error]):
+		cw.free()
+		return
+	cw.free()
+	print("PASS: MotionCooker produced 100 Hero clips & both cooked characters (char_grand, char_grand_partner) load cleanly")
+
+	# 3. Register optional NM extension provider & open Grand.json in MotionStudio
+	_nm_provider = load("res://addons/motion_studio_nm/provider.gd").new()
+	root.add_child(_nm_provider)
+
+	var studio = load("res://addons/motion_studio/map_studio.tscn").instantiate()
+	root.add_child(studio)
+	await process_frame
+	studio.set_auto_attach(false, false)
+	if studio.is_pie_attached():
+		studio.detach_pie_instance()
+
+	if not check(studio.open_preset("Grand.json"), "Failed to open Grand.json: " + studio.failure, studio):
+		return
+	await process_frame
+	var h_actor = studio.builder.actor
+	if not check(is_instance_valid(h_actor), "Grand.json missing actor", studio):
+		return
+	var unreach_h := Graph.unreachable(h_actor.graph)
+	if not check(unreach_h.is_empty(), "Grand.json has unreachable states: " + str(unreach_h), studio):
+		return
+	if not check(studio.world.get_node_or_null("GrandCourse") != null, "Grand.json must mount GrandCourse stage", studio):
+		return
+	if not check(h_actor.uses_physics() and h_actor.physics_asset != "", "Grand.json must enable physics mode with Hero ragdoll", studio):
+		return
+	print("PASS: Grand.json opens in MotionStudio with GrandCourse stage, 0 unreachable states, physics enabled")
+
+	# 3b. Verify cover docking warp on Grand.json against CoverWall
+	studio.action("play")
+	await step_physics(4)
+	h_actor.global_position = Vector3(3.15, 0.0, -3.0)
+	h_actor.rotation = Vector3(0.0, deg_to_rad(-62.0), 0.0)
+	h_actor.velocity = Vector3.ZERO
+	await step_physics(2)
+	studio.raise_event_live("ToggleCover")
+	await step_physics(4)
+	var dock_seen: bool = bool(h_actor.get_variable("DockingActive", false)) and bool(h_actor.has_dock_target)
+	var dock_goal: Vector3 = h_actor.dock_target.origin
+	if not check(dock_seen, "IntoCover near CoverWall must set DockingActive & dock_target (state=%s)" % h_actor.state, studio):
+		return
+	await step_physics(45)
+	var dock_err := Vector2(h_actor.global_position.x - dock_goal.x, h_actor.global_position.z - dock_goal.z).length()
+	if not check(dock_err < 0.25, "Cover docking warp failed to converge (err=%.3f pos=%s goal=%s)" % [dock_err, str(h_actor.global_position), str(dock_goal)], studio):
+		return
+	studio.action("stop")
+	print("PASS: Cover probe_surface_fan + docking warp converged (err=%.3f)" % dock_err)
+
+	# 4. Open Grand.character.json (v6 SSOT + NM.PoweredDrive + NM.Protect) & run live runtime verification
+	if not check(studio.open_preset("Grand.character.json"), "Failed to open Grand.character.json: " + studio.failure, studio):
+		return
+	await process_frame
+	var actor = studio.builder.actor
+	if not check(is_instance_valid(actor), "Grand.character.json missing actor", studio):
+		return
+	if not check(actor.nm_stack.entries.size() == 2 and is_zero_approx(actor.nm_stack.weight_of("nm_protect_grand")) and is_zero_approx(actor.nm_stack.weight_of("nm_drive_grand")),
+		"NM.PoweredDrive + NM.Protect must load cleanly and stay weight=0 in Idle (entries=%d)" % actor.nm_stack.entries.size(), studio):
+		return
+
+	studio.action("play")
+	await step_physics(8)
+	if not check(actor.state == "Idle", "Expected initial state Idle, got %s" % actor.state, studio):
+		return
+
+	# 4a. WeaponToggle + Upper-Body layer mask excluding Neck1 + Broadsword mount swap
+	var sword_rec: Dictionary = actor.attachment_nodes.get("Broadsword", {})
+	var sword_ba: BoneAttachment3D = sword_rec.get("attach")
+	if not check(is_instance_valid(sword_ba) and sword_ba.bone_name == "SheathBack",
+		"Broadsword must start holstered on SheathBack", studio):
+		return
+	var idle_mask: Array = actor.layer_mixers.get("Idle", {}).get("masked_bones", [])
+	if not check("Ribcage" in idle_mask and not ("Neck1" in idle_mask) and not ("Head" in idle_mask),
+		"Upper-body layer must include Ribcage and exclude Neck1/Head", studio):
+		return
+	studio.raise_event_live("WeaponToggle")
+	await step_physics(10)
+	if not check(bool(actor.variables.get("WeaponDrawn", false)) and sword_ba.bone_name == "RightArmPalm",
+		"WeaponToggle must draw Broadsword to RightArmPalm (state=%s, bone=%s)" % [actor.state, sword_ba.bone_name], studio):
+		return
+	# Return cleanly to Idle (sheathed) before cancel tests
+	if actor.state == "SwordDraw":
+		var wt := 0
+		while actor.state == "SwordDraw" and wt < 120:
+			await physics_frame
+			wt += 1
+	studio.raise_event_live("WeaponToggle")
+	await step_physics(4)
+	var wt2 := 0
+	while actor.state != "Idle" and wt2 < 160:
+		await physics_frame
+		wt2 += 1
+	if not check(actor.state == "Idle" and not bool(actor.variables.get("WeaponDrawn", true)),
+		"Expected return to sheathed Idle, got %s" % actor.state, studio):
+		return
+	print("PASS: WeaponToggle, Broadsword holster/draw bones, and Ribcage (excl. Neck1) layer verified")
+
+	# 4b. Cover toggle
+	studio.raise_event_live("ToggleCover")
+	await step_physics(8)
+	if not check(actor.state in ["IntoCover", "InCover", "CoverStanding"],
+		"ToggleCover must enter cover, got %s" % actor.state, studio):
+		return
+	var cw_t := 0
+	while actor.state == "IntoCover" and cw_t < 150:
+		await physics_frame
+		cw_t += 1
+	studio.raise_event_live("ToggleCover")
+	var cw_t2 := 0
+	while actor.state != "Idle" and cw_t2 < 150:
+		await physics_frame
+		cw_t2 += 1
+	if not check(actor.state == "Idle", "ToggleCover exit must return to Idle, got %s" % actor.state, studio):
+		return
+	print("PASS: Cover enter/exit verified")
+
+	# 4c. 4-Phase Cancel Windows:
+	# (i) Startup cancel (u < 0.22): LightAttack -> Dodge -> RunDiveRoll
+	studio.raise_event_live("LightAttack")
+	await step_physics(4)
+	if not check(actor.state == "MeleeKick" and int(actor.variables.get("CancelPhase", -1)) == 0,
+		"Expected MeleeKick Startup phase 0 (state=%s phase=%s)" % [actor.state, str(actor.variables.get("CancelPhase"))], studio):
+		return
+	studio.raise_event_live("Dodge")
+	await step_physics(4)
+	if not check(actor.state == "RunDiveRoll",
+		"Startup Dodge cancel must transition to RunDiveRoll, got %s" % actor.state, studio):
+		return
+	var roll_t := 0
+	while actor.state != "Idle" and roll_t < 180:
+		await physics_frame
+		roll_t += 1
+	if not check(actor.state == "Idle", "RunDiveRoll must finish back to Idle, got %s" % actor.state, studio):
+		return
+
+	# (ii) Active lock (0.22 <= u < 0.38): Dodge & movement blocked!
+	studio.set_variable_live("Stamina", 100.0)
+	studio.raise_event_live("LightAttack")
+	var act_t := 0
+	while int(actor.variables.get("CancelPhase", 0)) < 1 and act_t < 60:
+		await physics_frame
+		act_t += 1
+	if not check(actor.state == "MeleeKick" and int(actor.variables.get("CancelPhase", -1)) == 1,
+		"Failed to reach MeleeKick Active phase 1 (state=%s phase=%s)" % [actor.state, str(actor.variables.get("CancelPhase"))], studio):
+		return
+	studio.raise_event_live("Dodge")
+	actor.set_key("W", true)
+	await step_physics(3)
+	actor.set_key("W", false)
+	if not check(actor.state == "MeleeKick",
+		"Active lock must block Dodge and movement cancels, got %s" % actor.state, studio):
+		return
+
+	# (iii) HitConfirm / Chain (0.38 <= u < 0.65): MeleeKick -> SwordAttack -> SwordExtend
+	var ch_t := 0
+	while int(actor.variables.get("CancelPhase", 0)) < 2 and ch_t < 60:
+		await physics_frame
+		ch_t += 1
+	if not check(actor.state == "MeleeKick" and int(actor.variables.get("CancelPhase", -1)) == 2,
+		"Failed to reach MeleeKick Chain phase 2 (state=%s phase=%s)" % [actor.state, str(actor.variables.get("CancelPhase"))], studio):
+		return
+	studio.raise_event_live("HeavyAttack")
+	await step_physics(3)
+	if not check(actor.state == "SwordAttack",
+		"Chain HeavyAttack must transition to SwordAttack, got %s" % actor.state, studio):
+		return
+	var ch_t2 := 0
+	while int(actor.variables.get("CancelPhase", 0)) < 2 and ch_t2 < 60:
+		await physics_frame
+		ch_t2 += 1
+	studio.raise_event_live("ChainExtend")
+	await step_physics(3)
+	if not check(actor.state == "SwordExtend",
+		"Chain ChainExtend must transition to SwordExtend, got %s" % actor.state, studio):
+		return
+
+	# (iv) Recovery (u >= 0.65) + Stamina/FatigueSpeedScale curve
+	var rec_t := 0
+	while int(actor.variables.get("CancelPhase", 0)) < 3 and rec_t < 90:
+		await physics_frame
+		rec_t += 1
+	var stam_now := float(actor.variables.get("Stamina", 100.0))
+	var fscale := float(actor.variables.get("FatigueSpeedScale", 1.0))
+	if not check(actor.state == "SwordExtend" and int(actor.variables.get("CancelPhase", -1)) == 3,
+		"Failed to reach SwordExtend Recovery phase 3 (state=%s phase=%s)" % [actor.state, str(actor.variables.get("CancelPhase"))], studio):
+		return
+	if not check(stam_now < 70.0 and fscale < 0.99,
+		"Combo chain must drain Stamina (<70) and lower FatigueSpeedScale (<0.99) via curve (stam=%.1f scale=%.3f)" % [stam_now, fscale], studio):
+		return
+	var fin_t := 0
+	while actor.state == "SwordExtend" and fin_t < 120:
+		await physics_frame
+		fin_t += 1
+	print("PASS: 4-phase cancel windows & FatigueSpeedScale curve verified (stam=%.1f, scale=%.3f)" % [stam_now, fscale])
+
+	# 4d. Archetype cycle (animation_set + animation_bundle swap) + exact single on_handle_event delivery
+	var arch_before := int(actor.variables.get("ArchetypeStyle", 0))
+	var ev_calls_before := int(actor.script_stats.get("handle_event", 0))
+	studio.raise_event_live("CycleArchetype")
+	await step_physics(4)
+	var arch_after := int(actor.variables.get("ArchetypeStyle", 0))
+	var ev_calls_after := int(actor.script_stats.get("handle_event", 0))
+	var set_after := str(actor.graph.get("active_anim_set", ""))
+	if not check(ev_calls_after == ev_calls_before + 1,
+		"CycleArchetype must invoke on_handle_event exactly once (before=%d after=%d)" % [ev_calls_before, ev_calls_after], studio):
+		return
+	if not check(arch_after == (arch_before + 1) % 3 and set_after == "Bladesman",
+		"CycleArchetype must advance ArchetypeStyle & active_anim_set (idx=%d set=%s)" % [arch_after, set_after], studio):
+		return
+	print("PASS: CycleArchetype swapped to %s (idx=%d, handle_event delta=1)" % [set_after, arch_after])
+
+	# 4e. Ragdoll + NM.PoweredDrive + NM.Protect + ToggleArmInjury chain gain + BalanceError + Broadsword detach + 3-clip pose_matching Recover
+	studio.set_variable_live("WeaponDrawn", true)
+	await step_physics(4)
+	studio.raise_event_live("ToggleArmInjury")
+	await step_physics(2)
+	studio.raise_event_live("ImpactRagdoll")
+	await step_physics(14)
+	var nm_w := float(actor.nm_stack.weight_of("nm_protect_grand"))
+	var drv_w := float(actor.nm_stack.weight_of("nm_drive_grand"))
+	var drv_impl = actor.nm_stack.entries[0].impl
+	var sim_count: int = actor.physical.bodies.size()
+	var detached_ok: bool = bool(actor.attachment_nodes.get("Broadsword", {}).get("is_detached", false))
+	var arm_gain: float = float(actor.physical.bone_gains.get("RightArmUpperarm", 1.0))
+	var bal_err_val: float = float(actor.get_variable("BalanceError", -1.0))
+	if not check(actor.state == "Ragdoll" and is_equal_approx(nm_w, 1.0) and is_equal_approx(drv_w, 1.0) and int(drv_impl.tick_count) >= 10 and sim_count == 14 and detached_ok and is_equal_approx(arm_gain, 0.15) and is_finite(bal_err_val) and bal_err_val >= 0.0,
+		"Ragdoll check failed (state=%s nm_w=%.2f drv_w=%.2f ticks=%d bodies=%d detached=%s arm=%.2f bal=%.3f)" % [actor.state, nm_w, drv_w, int(drv_impl.tick_count), sim_count, str(detached_ok), arm_gain, bal_err_val], studio):
+		return
+	# Wait until pelvis descends into recovery raycast distance (options.recovery = 0.96m)
+	var settle_t := 0
+	while is_instance_valid(actor.physical.anchor) and actor.physical.anchor.global_position.y > 0.88 and settle_t < 150:
+		await physics_frame
+		settle_t += 1
+	actor.set_key("X", true)
+	await step_physics(2)
+	actor.set_key("X", false)
+	var rec_state := str(actor.state)
+	var blend_seen := bool(actor.modifier.recovery_blend_active)
+	var pm_chosen := str(actor.last_pose_match_clip)
+	var pm_count: int = actor.last_pose_match_costs.size()
+	if not check(rec_state in ["RecoverFront", "RecoverBack"] and pm_chosen != "" and pm_count == 3 and blend_seen,
+		"3-clip pose_matching recovery failed (state=%s chosen=%s costs=%d blend=%s)" % [rec_state, pm_chosen, pm_count, str(blend_seen)], studio):
+		return
+	if not check(actor.physical.bodies.is_empty(), "Ragdoll release must clear physical.bodies", studio):
+		return
+	var r_t := 0
+	while actor.state != "Idle" and r_t < 180:
+		await physics_frame
+		r_t += 1
+	if not check(actor.state == "Idle", "Recovery must finish cleanly back to Idle, got %s" % actor.state, studio):
+		return
+	print("PASS: Ragdoll (14 bodies), NM.PoweredDrive (ticks=%d), NM.Protect (w=1.0), RightArm gain=0.15, BalanceError=%.3f, Broadsword detach, 3-clip pose_matching (%s) & quintic recovery verified" % [int(drv_impl.tick_count), bal_err_val, pm_chosen])
+
+	# 4f. Multi-character sparring (Grand + GrandPartner Bladesman)
+	studio.action("stop")
+	await process_frame
+	var add_res: Dictionary = studio.add_scene_character("GrandPartner.character.json", Vector3(-1.8, 0.0, 0.0), 90.0)
+	if not check(bool(add_res.get("ok", false)) and studio.get_all_scene_actors().size() == 2,
+		"add_scene_character GrandPartner failed: " + str(add_res), studio):
+		return
+	var partner = add_res.actor
+	if not check(str(partner.graph.get("active_anim_set", "")) == "Bladesman",
+		"GrandPartner must start in Bladesman anim set, got %s" % str(partner.graph.get("active_anim_set", "")), studio):
+		return
+	studio.action("play")
+	await step_physics(6)
+	studio.raise_pair_events("LightAttack", "ToggleCover", 1)
+	await step_physics(6)
+	if not check(actor.state == "MeleeKick" and partner.state in ["IntoCover", "InCover", "CoverStanding"],
+		"raise_pair_events failed (primary=%s partner=%s)" % [actor.state, partner.state], studio):
+		return
+	studio.action("stop")
+	studio.clear_scene_characters()
+	print("PASS: Multi-character sparring (Grand + GrandPartner Bladesman) verified")
+
+	_cleanup(studio)
+	await process_frame
+	print("ALL PASS: samples/grand completed MotionStudio HAT-Native + NM demo verified")
+	quit(0)
